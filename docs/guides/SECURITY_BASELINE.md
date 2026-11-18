@@ -58,16 +58,29 @@
 
 | 机制 | 位置 | 行为 |
 | --- | --- | --- |
-| 只监听回环 | `server.listen(port, '127.0.0.1')` | 永不绑 `0.0.0.0` |
+| 只监听回环 | `server.listen(port, bindHost)` | 默认 `127.0.0.1`；只有 `config.access.bind` 显式改成 `0.0.0.0` 才对外监听，且启动日志打警告 |
 | 令牌门 | 请求最前面 | **所有**路由（读+写）都要 `x-console-token` 或 `?token=`；未配置时启动自动生成 192 bit 随机值 |
 | 定长比较 | `crypto.timingSafeEqual` | 比较前先比长度，避免 `!==` 短路带来的时延侧信道 |
-| Host 校验 | 请求最前面 | Host 必须是 `127.0.0.1:<port>` / `localhost:<port>` / `[::1]:<port>`，否则 403（DNS rebinding 硬化） |
-| CSRF | 非 GET 请求 | 必须 `content-type: application/json`；若带 `Origin`，其 host 必须等于本机 |
+| Host 校验 | 请求最前面 | 默认只认 `127.0.0.1:<port>` / `localhost:<port>` / `[::1]:<port>`；`config.access.publicHosts` 登记的域名额外放行（DNS rebinding 硬化仍成立：攻击者域名不在白名单） |
+| 失败限流 | 令牌校验后 | 连续失败超过 `access.failedAuthLimit`（默认 10）返回 429 + `Retry-After`；窗口 300 秒，鉴权成功即清零 |
+| CSRF | 非 GET 请求 | 必须 `content-type: application/json`；若带 `Origin`，其 host 必须命中同一份白名单且 scheme 与 `access.publicScheme` 一致 |
 | agent 令牌隔离 | 请求前缀白名单 | 带 `x-agent-token` 的请求默认拒绝，仅放行 `/api/status`、`/api/socialV2/*`、`/api/send/*`、`/api/images/*`、`/api/authorize/read`；管理端点（人格/提示词/思考强度/白名单/重启/令牌）一律 403 |
 | 空令牌拒绝 | `x-agent-token === ''` | 一律 403，避免"空 = 管理端"的绕过 |
 | 写操作不挂 GET | 全路由审查 | 会触发副作用的接口（表情强制同步、语音同步）一律 POST；GET 只读 |
 | 请求体限制 | `readBody()` | 声明长度或实际累计超过 1 MB → 413；30 秒读取超时 |
 | 安全响应头 | 全部响应 | `X-Frame-Options: DENY`、CSP、`nosniff`、`Referrer-Policy: no-referrer`、`Cache-Control: no-store` |
+
+### 4.1 公网暴露（内网穿透 / 反代）的前置条件
+
+控制台令牌是**管理端全权**：能改配置、重置账本、重启桥接、审批敏感操作。把 3111 或 3099 暴露到公网前，必须同时满足：
+
+1. **TLS 终结**：穿透侧或反代必须提供 HTTPS。桥接自身不终结 TLS，明文下令牌就是明文。配置 `access.publicScheme: "https"` 后 cookie 会带 `Secure` 并要求 `__Host-` 前缀，浏览器也不会再把令牌回传到 http。
+2. **域名白名单** + 不要通配：`access.publicHosts` 逐条登记，避免被接管的子域带来全站入口。
+3. **部署后立刻轮换一次令牌**（控制台「访问与安全」页或 `POST /api/console/token`）：`?token=` 可能已经进过浏览器历史、录屏或隧道日志。
+4. **确认没有把 `0.0.0.0` 绑到不该绑的网卡**：只有穿透终点在别的机器时才需要 `access.bind: "0.0.0.0"`。
+5. **接受两个已知限制**：穿透后来源 IP 全是 `127.0.0.1`（无法按 IP 审计/限流，`X-Forwarded-For` 可伪造，本项目不信任它）；`/console/**` 静态资源在鉴权之前放行，公网可拉到前端代码（开源代码，但会暴露版本）。
+
+完整设计、风险与两种拓扑见 `docs/_internal/CONSOLE_PUBLIC_ACCESS_PLAN.md`；用例 `npm run test:access`。
 
 ### 5. 秘密与落盘
 

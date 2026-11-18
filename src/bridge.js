@@ -54,6 +54,14 @@ import { resolveConnectionUpdate } from './upstream/snowluma-conn-update.mjs';
 import { hardenDir, manualDirCommand } from './state-acl.mjs';
 // HTTP 边界（docs/HTTP_BOUNDARY.md）：安全响应头集中一处，静态资源守卫在 src/http/static.mjs。
 import { SECURITY_HEADERS } from './http/security.mjs';
+import {
+  HSTS_HEADER,
+  createAuthThrottle,
+  describeAccess,
+  hostAllowed,
+  originAllowed,
+  readAccessConfig,
+} from './http/access.mjs';
 import { resolveStaticPath, serveConsolePage, serveStaticFile } from './http/static.mjs';
 import { extractForwardIds, forwardIdFromData, sanitizeForwardId, formatForwardResponse } from './forward.js';
 import {
@@ -1340,6 +1348,9 @@ function loadConfig() {
     questionTimeoutMs: file.questionTimeoutMs ?? 5 * 60 * 1000,
     consolePort: file.consolePort ?? 3100,
     consoleToken: file.consoleToken ?? '',
+    // 公网访问（内网穿透/反代）：默认等价于「只认回环、只绑 127.0.0.1」。
+    // 见 docs/_internal/CONSOLE_PUBLIC_ACCESS_PLAN.md 与 src/http/access.mjs。
+    access: readAccessConfig(file.access),
     security: {
       interceptNotify: true,
       ...(file.security ?? {})
@@ -5757,6 +5768,14 @@ async function main() {
 
   function startConsoleServer() {
     const port = cfg.consolePort ?? 3100;
+    // 访问边界（Host/Origin/绑定/失败限流）：默认与改造前完全一致，见 src/http/access.mjs。
+    const access = readAccessConfig(cfg.access);
+    const bindHost = access.bind;
+    const secureCookies = access.publicScheme === 'https';
+    const authThrottle = createAuthThrottle({
+      limit: access.failedAuthLimit,
+      windowSec: access.failedAuthWindowSec,
+    });
     // 控制台鉴权：优先用 config.consoleToken，未配置则自动生成并持久化，不再默认无鉴权。
     // 使用 let 以便控制台内手动修改令牌后热更新。
     const configuredToken = String(cfg.consoleToken ?? '').trim();
@@ -5831,7 +5850,9 @@ async function main() {
       };
       // 页面令牌的浏览器凭据（方案 B）：登录成功后种 HttpOnly cookie，刷新导航直接带上，
       // 服务端 200 出页，不再「401 门页 → 再跳 ?token=」。API 不认它，仍只认 x-console-token。
-      const CONSOLE_COOKIE = 'qq_console_token';
+      // 名字不带平台名：bridge 与具体平台解耦。`__Host-` 前缀要求 Secure + Path=/ + 无 Domain，
+      // 浏览器会拒绝不合规的同名 cookie，因此只在 https 时启用（也顺手挡掉子域投毒）。
+      const CONSOLE_COOKIE = secureCookies ? '__Host-console_token' : 'console_token';
       const readConsoleCookie = () => {
         const raw = String(req.headers.cookie ?? '');
         for (const part of raw.split(';')) {
@@ -5944,20 +5965,24 @@ async function main() {
         res.end();
         return;
       }
-      // Host 头校验（DNS rebinding 硬化）：控制台只监听 127.0.0.1，因此合法请求的 Host
-      // 只可能是 127.0.0.1 / localhost / [::1] 加本端口。攻击者用一个 TTL=0 的域名解析到
-      // 127.0.0.1 时，浏览器会把 evil.com:3100 当作同源，Origin 校验随之失效；卡住 Host
-      // 这一层后，这类请求在进入任何业务分支之前就被拒掉。
-      // 反代/端口转发场景会被一并拒绝——这是有意的（要远程访问请用 SSH 隧道并自行承担）。
+      // Host 头校验（DNS rebinding 硬化）：默认只认 127.0.0.1 / localhost / [::1] 加本端口。
+      // 攻击者用一个 TTL=0 的域名解析到本机时，浏览器会把 evil.com 当作同源，Origin 校验随之失效；
+      // 卡住 Host 这一层后，这类请求在进入任何业务分支之前就被拒掉。
+      // 公网访问（内网穿透/反代）需要在 config.access.publicHosts 里登记域名，
+      // 判断逻辑集中在 src/http/access.mjs；未登记时仍按回环处理（与改造前完全一致）。
       const hostHeader = String(req.headers.host ?? '');
       // 用**实际绑定端口**而不是配置值：测试夹具用 consolePort: 0 让系统分配端口，
       // 配置里那个 0 不是请求里的 Host 端口。请求必然发生在 listen 之后，所以这里拿得到。
       const boundPort = server.address()?.port ?? port;
-      const allowedHosts = [`127.0.0.1:${boundPort}`, `localhost:${boundPort}`, `[::1]:${boundPort}`];
-      if (!allowedHosts.includes(hostHeader.toLowerCase())) {
-        sendJson({ ok: false, error: `Host 头不被允许（${hostHeader || '缺失'}）：控制台只接受本机回环访问` }, 403);
+      if (!hostAllowed(hostHeader, { boundPort, access })) {
+        sendJson({
+          ok: false,
+          error: `Host 头不被允许（${hostHeader || '缺失'}）：如需公网访问，请在 config.access.publicHosts 里登记该域名`,
+        }, 403);
         return;
       }
+      // https 部署（穿透侧终结 TLS）时下发 HSTS：让浏览器后续直接走 https，避免令牌明文探路。
+      if (secureCookies) res.setHeader('Strict-Transport-Security', HSTS_HEADER['Strict-Transport-Security']);
       // 控制台静态资源（样式/脚本/图标）不含数据，浏览器加载页面时也不会带令牌头：
       // 放在鉴权之前，否则拆分后的 /console/js/app.js 会被 401 挡掉、页面只剩空壳。
       // 只放行资源子目录；页面本身（/ 与 /console/）仍走下面的令牌校验。
@@ -6035,6 +6060,22 @@ async function main() {
         return crypto.timingSafeEqual(a, b);
       })();
       if (consoleToken && (!tokenMatches || forceGate)) {
+        // 失败限流：穿透到公网后，扫描器会持续撞门。令牌是 192 bit 随机值、撞不出来，
+        // 这里挡的是日志膨胀与无谓的连接占用；计数是全局的，因为穿透后来源 IP 全是 127.0.0.1。
+        const throttleState = authThrottle.check();
+        if (throttleState.blocked) {
+          authThrottle.fail();
+          const retryAfter = String(throttleState.retryAfterSec || 60);
+          if (isConsolePage) {
+            res.writeHead(429, { 'content-type': 'text/plain; charset=utf-8', 'Retry-After': retryAfter, ...SECURITY_HEADERS });
+            res.end(`令牌错误次数过多，请 ${retryAfter} 秒后重试。`);
+          } else {
+            res.writeHead(429, { 'content-type': 'application/json; charset=utf-8', 'Retry-After': retryAfter, ...SECURITY_HEADERS });
+            res.end(JSON.stringify({ ok: false, error: `令牌错误次数过多，请 ${retryAfter} 秒后重试`, retryAfter: Number(retryAfter) }, null, 2));
+          }
+          return;
+        }
+        authThrottle.fail();
         if (isConsolePage) {
           // 门页是 public/console/gate/index.html：整页文档，与 pages/ 分开放（pages/ 会被
           // console-source 拼进控制台源码，整页文档混进去语义就错了）。
@@ -6058,8 +6099,13 @@ async function main() {
       if (tokenMatches && isConsolePage) {
         // 页面鉴权通过：种/续期页面 cookie（30 天滑动）。HttpOnly 让前端读不到，SameSite=Strict
         // 让别的站点发起的导航也不带它；API 不认 cookie，所以 CSRF 拿不到管理能力。
-        res.setHeader('Set-Cookie', `${CONSOLE_COOKIE}=${encodeURIComponent(consoleToken)}; Path=/; HttpOnly; SameSite=Strict; Max-Age=2592000`);
+        // https 部署时带 Secure（`__Host-` 前缀的硬性要求），明文 http 下则不加，否则 cookie 永远存不下。
+        authThrottle.reset();
+        const secureAttr = secureCookies ? '; Secure' : '';
+        res.setHeader('Set-Cookie', `${CONSOLE_COOKIE}=${encodeURIComponent(consoleToken)}; Path=/; HttpOnly; SameSite=Strict${secureAttr}; Max-Age=2592000`);
       }
+      // 鉴权通过（含 API 通道）：清零失败计数，避免正常使用中被历史失败拖进限流。
+      if (tokenMatches) authThrottle.reset();
       // 智能体调用隔离（集中关卡）。
       //
       // 背景：控制台令牌是「管理端全权」，会话令牌是「只能动自己这个会话」。MCP 工具进程
@@ -6127,13 +6173,9 @@ async function main() {
           return;
         }
         const origin = req.headers['origin'];
-        if (origin) {
-          let originHost = '';
-          try { originHost = new URL(String(origin)).host; } catch {}
-          if (![`127.0.0.1:${boundPort}`, `localhost:${boundPort}`, `[::1]:${boundPort}`].includes(originHost)) {
-            sendJson({ ok: false, error: '跨站请求被拒绝' }, 403);
-            return;
-          }
+        if (origin && !originAllowed(origin, { boundPort, access })) {
+          sendJson({ ok: false, error: '跨站请求被拒绝' }, 403);
+          return;
         }
       }
       try {
@@ -11959,8 +12001,12 @@ async function main() {
         sendJson({ ok: false, error: error?.message ?? String(error) }, status);
       }
     });
-    server.listen(port, '127.0.0.1', () => {
-      log(`本地控制台已启动：http://127.0.0.1:${port}`);
+    server.listen(port, bindHost, () => {
+      const loopback = bindHost === '127.0.0.1' || bindHost === 'localhost' || bindHost === '::1';
+      log(`本地控制台已启动：http://${loopback ? '127.0.0.1' : bindHost}:${port}（${describeAccess(access, { boundPort: server.address()?.port ?? port })}）`);
+      if (!loopback) {
+        log(`⚠ 控制台监听在 ${bindHost}（不只是本机回环）：任何能到达该端口的人都会看到登录页。请确认前面有防火墙或 TLS 反代。`);
+      }
     });
     // 端口被占用说明已有实例在跑：以 exit 2 退出，守护脚本会识别为"已有实例"而不是无限重启
     server.on('error', (error) => {

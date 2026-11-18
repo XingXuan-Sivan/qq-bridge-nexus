@@ -70,6 +70,26 @@ Agent 侧可以同时存多条平台的配置：`agents` 里每条都有自己�
 本文只列 0.3.0 起新增的配置段、工具开关和状态文件。所有字段都可省略，省略即取下表默认值；**默认值都是安全的**。
 修改 `config.json` 后需要重启桥接；修改 `socialV2.tools.*` 还需要重启 DSH（MCP 工具清单在 DSH 启动时读取）。
 
+## `access` —— 控制台与控制中心的访问边界（公网访问）
+
+默认不写这个段时行为与以前完全一致：只监听 `127.0.0.1`，Host/Origin 只认回环。要让内网穿透或反向代理进来，登记域名即可（**只放开 Host/Origin 白名单，鉴权不变**）：
+
+```jsonc
+"access": {
+  "bind": "127.0.0.1",                       // 穿透客户端与控制台同机时保持默认；只有穿透终点在别的机器才改 0.0.0.0
+  "publicHosts": ["nexus.example.com"],      // 逐条写，不接受通配符
+  "publicScheme": "https",                   // https 时 cookie 带 Secure（改名为 __Host-console_token）、下发 HSTS
+  "publicUrl": "https://nexus.example.com",  // 可选：对外展示的绝对地址（控制中心「打开控制台」链接）；不参与校验
+  "failedAuthLimit": 10,                     // 连续失败超过该次数返回 429（默认 10）
+  "failedAuthWindowSec": 300                 // 计数窗口（默认 300 秒）
+}
+```
+
+- 判断逻辑唯一真源：`src/http/access.mjs`（`hostAllowed` / `originAllowed`）。控制台 3111 与控制中心 3099 共用同一组 `publicHosts`。
+- 端口不是安全边界：回环主机名必须带实际绑定端口，公网域名允许空端口 / 绑定端口 / scheme 默认端口。隧道把服务映射到非标准端口时，把端口写进条目（`"publicHosts": ["example.com:8443"]`），只放行该域名的该端口。DNS rebinding 用的攻击者域名仍在 hostname 层被拒绝。
+- 没有真实来源 IP 可用（穿透后全是 `127.0.0.1`，`X-Forwarded-For` 可伪造），所以限流按全局计数，不按 IP。
+- 部署步骤、风险清单与两种典型拓扑见 `docs/_internal/CONSOLE_PUBLIC_ACCESS_PLAN.md`。
+
 ## `continuity` —— 人际连续性
 
 | 字段 | 默认 | 说明 |

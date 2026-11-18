@@ -36,7 +36,7 @@
 - 控制台已是分层目录：`public/console/index.html`（结构）、`public/console/css/{tokens,base,layout,components}.css`（按加载顺序分层）、`public/console/js/*.js`（公用模块 + `pages/<id>/page.js`）；`GET /`、`GET /console/` 与 `GET /console` 返回 index（失败 404「控制台页面缺失」）。
 - 静态资源只放行 `^/console/(css|js|img|fonts|pages|gate)/` 这六个子目录，且**排在令牌校验之前**——浏览器取 `<link>`/`<script>` 不会带 `x-console-token`，放在鉴权之后页面会白屏（实测：拆分后不前置时 `/console/js/app.js` 返回 401）。页面本身（`/`、`/console/`、`/console`）仍要求令牌。`pages/` 是页面片段目录（`pages/<id>/page.html`、同目录 `page.css` 与页面模块 `page.js`），由路由器在进入该页时按需 fetch，扩展名仍受白名单约束（`.html/.css/.js`）；`gate/` 是 401 门页自己的 `index.html`、`gate.css`、`gate.js`——门页是**整页文档**，不能并入 `pages/`（那里会被 `console-source` 拼进控制台源码）。
 - 无令牌或令牌失效时，页面入口返回 **401 + `public/console/gate/index.html` 的原文**（`src/bridge.js` 读文件，缺文件 500 兜底）。门页不内联脚本/样式，URL 不变，因此 `location.hash` 天然保留；提交后由 `api.js` 落盘令牌并 `replaceState` 还原 hash。
-- 页面鉴权通过后服务端种 `qq_console_token`（`Path=/; HttpOnly; SameSite=Strict; Max-Age=2592000`）：之后刷新导航由浏览器自动带上，直接 200，不再「401 → 门页 → 跳 `?token=`」闪一下。cookie **只**参与页面 GET，API 仍只认 `x-console-token`；页面取值优先级 `?token=` > cookie > 头。
+- 页面鉴权通过后服务端种页面 cookie（默认 `console_token`；`access.publicScheme: "https"` 时改用 `__Host-console_token` 并带 `Secure`，要求 `Secure + Path=/ + 无 Domain`；`Path=/; HttpOnly; SameSite=Strict; Max-Age=2592000`）：之后刷新导航由浏览器自动带上，直接 200，不再「401 → 门页 → 跳 `?token=`」闪一下。cookie **只**参与页面 GET，API 仍只认 `x-console-token`；页面取值优先级 `?token=` > cookie > 头。名字不带平台名：bridge 与具体平台解耦。
 - 守卫实现：`src/http/static.mjs` 的 `resolveStaticPath` / `serveStaticFile` / `sendNotFound`；用例 `scripts/test-http-boundary.mjs`（7 pass / 1 skip，符号链接用例在无权限环境自动跳过）。
 - 新增静态目录（例如将来的 `public/console/img/`）只需在 `resolveStaticPath` 的调用里登记前缀，不要另写一套校验。
 
@@ -116,7 +116,7 @@ export const SECURITY_HEADERS = {
 - 门页提交时拼成 `/?token=<新令牌>#<原页面>`；`api.js` 的 `bootstrapConsoleToken()` 落盘后 `replaceState` 回 `#<原页面>`。
 - 带 `?token=` 仍 401 ⇒ 令牌被拒：门页清掉本地令牌、抹掉地址栏里的失效令牌并提示「令牌无效或已更换」，不自动重试；`?manual=1` 跳过自动尝试（控制中心的手动入口）。
 - 控制台里 API 401 不弹原生 `prompt`，统一跳 `/?reauth=1#<原页面>`；服务端见到 `reauth=1` 时忽略仍然有效的页面 cookie、强制返回门页（否则会 401 → 控制台 → 401 循环）。门页清掉旧令牌并提示「登录状态已失效」，提交后回原页面。
-- 鉴权通过后服务端种 `qq_console_token`（HttpOnly / SameSite=Strict / 30 天滑动）：刷新导航直接 200，不再回门页；`page.js` 放 `<head>` 先于样式表，只在没有 cookie 且本地有令牌时于首绘前跳 `?token=`。
+- 鉴权通过后服务端种页面 cookie（默认 `console_token`，https 部署为 `__Host-console_token`；HttpOnly / SameSite=Strict / 30 天滑动，https 时带 Secure）：刷新导航直接 200，不再回门页；`page.js` 放 `<head>` 先于样式表，只在没有 cookie 且本地有令牌时于首绘前跳 `?token=`。
 
 ### 恢复顺序（三层保底）
 
@@ -169,7 +169,33 @@ export const SECURITY_HEADERS = {
 
 ---
 
-## 6. 验收清单（改这块时必须跑）
+## 6. 公网访问（`config.access`）
+
+默认行为与改造前一致：只绑 `127.0.0.1`、Host/Origin 只认回环、令牌失败不限流。要让内网穿透或反代进来，在 `config.json` 登记：
+
+```json
+"access": {
+  "bind": "127.0.0.1",
+  "publicHosts": ["nexus.example.com"],
+  "publicScheme": "https",
+  "publicUrl": "https://nexus.example.com",
+  "failedAuthLimit": 10,
+  "failedAuthWindowSec": 300
+}
+```
+
+- **只放开 Host / Origin 白名单与绑定地址，鉴权逻辑不变**：仍然要 `x-console-token`（页面可用 `?token=` 或 cookie 换一次）。
+- 判断逻辑唯一真源是 `src/http/access.mjs`：`hostAllowed` / `originAllowed` / `readAccessConfig` / `createAuthThrottle`，控制台（`src/bridge.js`）与控制中心（`src/launcher/control-center.mjs`）都调它，禁止各写一份。
+- **只校验 hostname**：回环主机名必须带实际绑定端口；公网域名允许空端口、绑定端口或 scheme 默认端口。端口不是安全边界（穿透会改写），hostname 才是——DNS rebinding 用的是攻击者域名，仍在 hostname 层被拒。隧道映射到非标准端口时把端口写进条目（`"publicHosts": ["example.com:8443"]`）：只放行该域名的该端口，同域名其它端口仍拒。
+- `publicScheme: "https"` 时：页面 cookie 带 `Secure`（且用 `__Host-` 前缀，浏览器强制要求）、响应带 `Strict-Transport-Security`、Origin 必须 `https://`。
+- `publicUrl` 只影响对外展示的绝对地址（控制中心的「打开控制台」链接），不参与校验；不写时按 `publicScheme://publicHosts[0]`（条目带端口则带上端口）拼。
+- 失败限流：连续失败超过 `failedAuthLimit` 后返回 `429 + Retry-After`，窗口滑出或鉴权成功即恢复。计数是全局的——穿透后来源 IP 全是 `127.0.0.1`，按 IP 计数无意义，`X-Forwarded-For` 默认可伪造，本设计**不信任**它。
+- 非回环绑定时启动日志会打警告；`docs/_internal/CONSOLE_PUBLIC_ACCESS_PLAN.md` 有完整的现状、风险与拓扑说明。
+- 用例：`npm run test:access`（Host / Origin / 配置归一化 / 限流，表驱动）。
+
+---
+
+## 7. 验收清单（改这块时必须跑）
 
 | 项 | 怎么验 |
 | --- | --- |
@@ -184,5 +210,8 @@ export const SECURITY_HEADERS = {
 | 面包屑 | 任意二级页的可点父级能回到父页，键盘 Tab 可达 |
 | 搜索层级 | 任意页面点开搜索候选，候选不被卡片遮挡（截图 + `z-index` 断言） |
 | CSP | 响应头不含 `unsafe-inline`；控制台与 401 门页都没有内联 `onclick=` / `<script>` |
+| 公网域名白名单 | 未登记时 `Host: evil.com` → 403；登记后同 Host → 200/401（不再 403），未登记域名仍 403 |
+| 限流 | 连续错令牌超过阈值 → 429 + `Retry-After`；正确令牌一次即清零 |
+| https cookie | `access.publicScheme: "https"` 时 `Set-Cookie` 含 `Secure` 且名为 `__Host-console_token` |
 
 自动化入口：`npm run test:console-static`（静态断言）、`npm run test:audit`（接口与集成）、新增 `test:http-boundary`（穿越/404 用例，随 HTTP 层抽取一起加）。

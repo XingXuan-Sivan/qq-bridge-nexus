@@ -38,6 +38,7 @@ import { CONFIG_VERSION, migrateConfig, platformViews, platformsForWrite, readPl
 import { agentRuntime } from '../agent-side/runtime.mjs';
 // 静态资源守卫与控制台共用一套：解码一次、拒绝穿越/盘符/符号链接/白名单外扩展名。
 import { resolveStaticPath, serveStaticFile } from '../http/static.mjs';
+import { HSTS_HEADER, hostAllowed, originAllowed, readAccessConfig } from '../http/access.mjs';
 
 const DEFAULT_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 // 路径都按「项目根目录」计算；离线测试可以传入临时根目录（见 scripts/test-control-center.mjs）。
@@ -746,7 +747,14 @@ export async function startControlCenter({ open = true, port: portOverride = nul
     'Cache-Control': 'no-store',
     'Content-Security-Policy': "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
   };
-  const allowedHosts = () => [`127.0.0.1:${server.address()?.port ?? port}`, `localhost:${server.address()?.port ?? port}`];
+  // 访问边界与控制台共用一份 config.access：默认只认回环，登记 publicHosts 后放行公网域名。
+  const accessOf = () => {
+    const cfg = bridgeConfig();
+    return readAccessConfig(cfg.valid ? cfg.value?.access : undefined);
+  };
+  const boundPortOf = () => server.address()?.port ?? port;
+  const hostOk = (host) => hostAllowed(host, { boundPort: boundPortOf(), access: accessOf() });
+  const originOk = (origin) => originAllowed(origin, { boundPort: boundPortOf(), access: accessOf() });
 
   async function readBody(req) {
     const chunks = [];
@@ -766,7 +774,9 @@ export async function startControlCenter({ open = true, port: portOverride = nul
     };
     try {
       const url = new URL(req.url ?? '/', `http://127.0.0.1:${port}`);
-      if (!allowedHosts().includes(String(req.headers.host ?? '').toLowerCase())) return send(403, { ok: false, error: '只接受本机访问' });
+      if (!hostOk(String(req.headers.host ?? ''))) return send(403, { ok: false, error: 'Host 不被允许：如需公网访问，请在 config.json 的 access.publicHosts 里登记该域名' });
+      // https 部署（穿透侧终结 TLS）时下发 HSTS，与控制台保持一致。
+      if (accessOf().publicScheme === 'https') res.setHeader('Strict-Transport-Security', HSTS_HEADER['Strict-Transport-Security']);
       if (req.method === 'GET' && (url.pathname === '/' || url.pathname === '/index.html')) {
         let html;
         try { html = fs.readFileSync(PAGE_FILE, 'utf8'); } catch { return send(500, '控制中心页面缺失：public/control-center/index.html', 'text/plain; charset=utf-8'); }
@@ -792,7 +802,7 @@ export async function startControlCenter({ open = true, port: portOverride = nul
       if (req.method !== 'GET') {
         if (!String(req.headers['content-type'] ?? '').includes('application/json')) return send(415, { ok: false, error: '请求必须是 application/json' });
         const origin = req.headers.origin;
-        if (origin) { let h = ''; try { h = new URL(String(origin)).host; } catch {} if (!allowedHosts().includes(h)) return send(403, { ok: false, error: '跨站请求被拒绝' }); }
+        if (origin && !originOk(origin)) return send(403, { ok: false, error: '跨站请求被拒绝' });
       }
       const body = req.method === 'POST' ? await readBody(req) : {};
       const p = url.pathname;
@@ -817,8 +827,13 @@ export async function startControlCenter({ open = true, port: portOverride = nul
         const cfg = bridgeConfig();
         const port = consolePort(cfg.valid ? cfg.value : {});
         const tok = cfg.valid ? consoleToken(cfg.value) : '';
-        if (!tok) return send(200, { ok: true, url: `http://127.0.0.1:${port}/`, auto: false, note: '还没有桥接控制台令牌（桥接首次启动后生成），打开后需要手动输入' });
-        return send(200, { ok: true, url: `http://127.0.0.1:${port}/?token=${encodeURIComponent(tok)}`, auto: true });
+        // 配了公网域名时给公网地址：否则从手机/外网点这个链接会指向访问者自己的 127.0.0.1。
+        // 默认不带端口（隧道一般是 443 → 3111）；对外端口特殊时用 access.publicUrl 写全。
+        const access = readAccessConfig(cfg.valid ? cfg.value?.access : undefined);
+        const base = access.publicUrl
+          || (access.public ? `${access.publicScheme}://${access.publicHosts[0]}` : `http://127.0.0.1:${port}`);
+        if (!tok) return send(200, { ok: true, url: `${base}/`, auto: false, note: '还没有桥接控制台令牌（桥接首次启动后生成），打开后需要手动输入' });
+        return send(200, { ok: true, url: `${base}/?token=${encodeURIComponent(tok)}`, auto: true });
       }
       if (req.method === 'POST' && p === '/api/bridge/start') { bridge.resetRestarts(); return send(200, bridge.start()); }
       if (req.method === 'POST' && p === '/api/bridge/stop') return send(200, await bridge.stop());
@@ -1078,7 +1093,7 @@ export async function startControlCenter({ open = true, port: portOverride = nul
 
   await new Promise((resolve, reject) => {
     server.once('error', reject);
-    server.listen(port, '127.0.0.1', resolve);
+    server.listen(port, readAccessConfig(bridgeConfig().value?.access).bind, resolve);
   }).catch((error) => {
     if (error?.code === 'EADDRINUSE') throw new Error(`端口 ${port} 被占用。可在 state/control-center.json 里改 "port"，或设置环境变量 QQ_BRIDGE_CONTROL_PORT`);
     throw error;
@@ -1088,7 +1103,14 @@ export async function startControlCenter({ open = true, port: portOverride = nul
   if (!bridgeConfig().valid) bridge.note(bridgeConfig().error);
   platform.note('接口平台尚未启动 —— 需要时点击「启动接口平台」。启动后桥接不会自动改道，要经平台收发请在「设置」里点「接入桥接」。');
   snowluma.note(snowInfo.ok ? `SnowLuma 目录：${snowInfo.dir}（${snowInfo.version}）。未启动 —— 需要时点击「启动 SnowLuma」。` : '尚未选择 SnowLuma 目录。');
+  const startupAccess = readAccessConfig(bridgeConfig().value?.access);
   log(`已启动：http://127.0.0.1:${server.address().port}/  （令牌在 state/control-center-token）`);
+  if (startupAccess.public) {
+    log(`公网访问已登记：${startupAccess.publicScheme}://${startupAccess.publicHosts[0]}:${server.address().port}/ （Host/Origin 已放行该域名，鉴权仍需控制中心令牌）`);
+  }
+  if (startupAccess.bind !== '127.0.0.1') {
+    log(`⚠ 控制中心监听在 ${startupAccess.bind}（不只是本机回环）：任何能到达该端口的人都会看到页面。请确认前面有防火墙或 TLS 反代。`);
+  }
   if (open) openBrowser(`http://127.0.0.1:${server.address().port}/#t=${token}`);
   return { server, bridge, snowluma, napcat, platform, token, port: server.address().port, shutdown, runCommand, settings, pageUrl };
 }

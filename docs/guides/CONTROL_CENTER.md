@@ -81,11 +81,28 @@ DSH（端口是否可达、桥接是否就绪）· 模式 / 权限级别 · 各�
 
 ## 安全
 
-- 只监听 `127.0.0.1`；只接受本机 Host；写操作只接受 JSON 与同源请求；接口必须带 `x-control-token`。
+- 默认只监听 `127.0.0.1`；只接受本机 Host；写操作只接受 JSON 与同源请求；接口必须带 `x-control-token`。
 - 令牌文件在 `state\` 下，运维 Agent 的文件工具读不到（`protected-paths.mjs`）。
 - 控制中心能做的事与桥接控制台相同（它就是用控制台令牌调用桥接的管理接口），不会因此多出任何能力；
   QQ 群友会话的 AI 与 MCP 工具没有调用控制中心的途径；L2/L3 运维 Agent 的每条命令都要你审批（不要批准访问 127.0.0.1:3099 或读取 state 的命令）。
 - 退出控制中心会先停止它启动的桥接和 SnowLuma（它们的输出管道依附于控制中心）。
+
+## 远程 / 公网访问
+
+控制台（3111）与控制中心（3099）**共用** `config.json` 的 `access` 段：
+
+```jsonc
+"access": {
+  "publicHosts": ["nexus.example.com"],
+  "publicScheme": "https",
+  "publicUrl": "https://nexus.example.com"   // 可选：控制中心「打开控制台」链接用的对外地址
+}
+```
+
+- 登记后两个服务的 Host / Origin 校验都会放行这个域名；鉴权不变（控制中心仍要 `x-control-token`，控制台仍要 `x-console-token`）。
+- 配了 `publicUrl`（或 `publicHosts`）后，控制中心的「打开控制台」按钮会给出公网地址；否则仍是 `http://127.0.0.1:<consolePort>`（在别人手机上点会指向他自己的本机，这是改造前的行为）。
+- 只想内网临时看：`ssh -L 3099:127.0.0.1:3099 <主机>` 仍然是最省事的方式，不需要改配置。
+- 暴露前请先读 `docs/guides/SECURITY_BASELINE.md` §4.1 的五个前置条件（TLS、无通配、轮换令牌、别乱绑 0.0.0.0、两个已知限制）。
 
 ## 和 `start.bat` 的关系
 

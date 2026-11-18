@@ -4,6 +4,7 @@
 //      群规则照样每次都在；没有计划的旧调用方（测试里直接 buildWakePromptV2）照旧完整给。
 //   ③ 平台话术按通道投递、行为提示词按台账复用、策略与开关可回滚。
 //   ④ 台账：一次唤醒落一行（字数 + 投递方式），读口回 24h 统计，超过阈值只告警不裁。
+//   ⑤ 压缩：桥接请求与平台通知（compaction 事件）共用一个失效出口。
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -124,12 +125,12 @@ test('③ 平台话术按通道投递、行为提示词按台账复用、策略�
     assert.equal(blocks.behavior?.fp?.length, 16, '行为提示词记了账');
 
     await h.deliverPrompt(GROUP, '', { wakeReason: 'atMention' });
-    assert.ok(!last().includes(platformFull), 'prefix 通道：首轮之后不再重复');
-    assert.ok(!last().includes(BLOCK_REFS.platform), 'prefix 通道连引用行也不给');
+    assert.ok(!last().includes(platformFull), 'prefix 通道：首轮之后不再重复全文');
+    assert.ok(last().includes(BLOCK_REFS.platform), 'prefix 通道给引用行：全文可能已被平台压缩掉');
     assert.ok(last().includes(BLOCK_REFS.behavior), '行为提示词只给一行引用');
     assert.ok(!last().includes(behaviorFull), '不再重复整段');
 
-    // 压缩 / 重置后：台账清空，两段都要重新完整给一次。
+    // 压缩后：台账清空，两段都要重新完整给一次。
     h.promptBlocks.forget(GROUP);
     await h.deliverPrompt(GROUP, '', { wakeReason: 'atMention' });
     assert.ok(last().includes(platformFull), '台账清空后平台话术重新带');
@@ -179,9 +180,9 @@ test('④ 台账：一次唤醒落一行（字数 + 投递方式），读口回 
     await h.deliverPrompt(GROUP, '', { wakeReason: 'atMention' });
     const second = rows();
     assert.equal(second.length, 2);
-    assert.equal(second[1].mode.platform, 'omit', 'prefix 通道第二轮不带');
+    assert.equal(second[1].mode.platform, 'ref', 'prefix 通道第二轮给引用行');
     assert.equal(second[1].mode.behavior, 'ref', '行为提示词第二轮只给引用行');
-    assert.equal(second[1].chars.platform, 0);
+    assert.equal(second[1].chars.platform, BLOCK_REFS.platform.length, '引用行也是实投字数');
     assert.equal(second[1].chars.behavior, BLOCK_REFS.behavior.length, '引用行的字数就是台账里的实投字数');
 
     // 读口：投递策略、最近一轮与 24h 统计（含超阈值计数）。
@@ -201,5 +202,39 @@ test('④ 台账：一次唤醒落一行（字数 + 投递方式），读口回 
       assert.equal(data.stats.budget.platform.fullRate, 0.5);
       assert.equal(data.stats.budget.behavior.fullRate, 0.5);
     } finally { await new Promise((r) => server.close(r)); }
+  } finally { await h.close(); }
+});
+
+test('⑤ 压缩：桥接请求与平台通知走同一个出口，都让台账失效', async () => {
+  const h = await bridgeHarness();
+  try {
+    h.setMode('reserved2');
+    h.state.profiles[GROUP] = { capability: 'chat-v2', behavior: 'social-v2' };
+    const sid = await h.ensureSession(GROUP);
+    const platformFull = h.platformPromptTextFor(GROUP);
+    const last = () => promptText(h.calls.prompts.filter((p) => p.sessionId === sid).at(-1));
+
+    await h.deliverPrompt(GROUP, '', { wakeReason: 'atMention' });
+    assert.ok(h.promptBlocks.get(GROUP)?.blocks?.platform, '首轮记了账');
+
+    // ① 桥接请求的压缩：compactSession 回执成功 → 台账清空。
+    const compacted = await h.compactConversation(GROUP, '测试压缩');
+    assert.equal(compacted.ok, true, compacted.error);
+    assert.equal(h.promptBlocks.get(GROUP), null, '压缩成功后台账必须清空');
+
+    // ② 平台自发的压缩：适配器翻成 compaction 事件，先 in_progress 不清、completed 清。
+    await h.deliverPrompt(GROUP, '', { wakeReason: 'atMention' });
+    assert.ok(h.promptBlocks.get(GROUP)?.blocks?.platform, '重新记账');
+    assert.equal(h.noteAgentCompactionEvent({ kind: 'compaction', sessionId: sid, status: 'in_progress' }), true, '事件被消费');
+    assert.ok(h.promptBlocks.get(GROUP)?.blocks?.platform, 'in_progress 不清台账：历史还没被替换');
+    h.noteAgentCompactionEvent({ kind: 'compaction', sessionId: sid, status: 'completed', compactionId: 'cmp_1' });
+    assert.equal(h.promptBlocks.get(GROUP), null, 'completed 清台账');
+
+    // ③ 清空后下一轮重新完整给，而不是继续拿引用行。
+    await h.deliverPrompt(GROUP, '', { wakeReason: 'atMention' });
+    assert.ok(last().includes(platformFull), '压缩后重新完整给');
+
+    // ④ 与本轮无关的事件不消费。
+    assert.equal(h.noteAgentCompactionEvent({ kind: 'text', sessionId: sid }), false);
   } finally { await h.close(); }
 });

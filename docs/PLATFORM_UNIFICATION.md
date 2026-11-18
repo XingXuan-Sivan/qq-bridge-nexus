@@ -257,7 +257,8 @@ public/console/components/platform-panel/ （C7 已删，内容拆入平台页�
 | `text` / `reasoning` | `delta` |
 | `tool` | `phase(start,end)` / `name` / `callId` / `summary` |
 | `permission` / `question` | `requestId` / `options` 或 `questions` |
-| `plan` / `usage` / `compaction` / `notice` | 对应载荷 |
+| `plan` / `usage` / `notice` | 对应载荷 |
+| `compaction` | `trigger('agent'｜'request')` / `status('in_progress'｜'completed')` / `compactionId`；`agent` = 平台自己做的，`request` = 桥接调 `compactSession` 的回执。内核只认 `completed`（历史真的被替换了才清投递台账）；平台没有这类通知就不产出，不伪造 |
 | `turn-end` | `stopReason` ← 回合边界由适配器给，bridge 不再猜 |
 
 ### 5.3 三条硬规则
@@ -518,12 +519,16 @@ ACP 是客户端 spawn 子进程，而且**必须自己实现 server 侧** —�
 | `listModels` / `selectModel` | config option（`category: 'model'` / `model_config`） | ✅ 同样按 option 存在与否降级 |
 | `readSettings` / `writeSettings` | 无 | ❌ |
 | `createWorkspace` / `renameWorkspace` | 无（`cwd` 是会话属性；多根走 `additionalDirectories`） | ❌ |
-| `compactSession` | 无「要求压缩」的方法（只有 Agent 主动发的 compaction 通知） | ❌ 不伪造 |
+| `compactSession` | 无「要求压缩」的方法（Agent 会主动发 `compaction_update`） | ❌ 请求侧不伪造；事件侧已接入（见下节事件映射） |
 
 **能力位来自协商，不是来自协议版本**：`initialize` 回执里的 `agentCapabilities` 才是唯一依据 ——
 `sessionCapabilities.list` / `.close` / `.resume` / `.delete`、`loadSession`、`promptCapabilities.*`。
 所以能力位声明**必须**在连接建立后求值；再看 `session/new` 回执有没有 `modes` 与带 `category` 的
 `configOptions`，决定 `permission` / `models`。`supports()` 因此不能是构造时的常量。
+
+另有一类**只收不回**的能力：`initialize` 的 `clientCapabilities.session.compaction` 告诉 Agent
+「可以向我报告上下文压缩」。不声明 Agent 就不发，桥接也就无法把投递台账与历史对齐
+（压缩后仍在发「和上次一样」）。它不产生任何 `AgentPort` 方法，所以不在上表里。
 
 **受理制**：DSH 的 `prompt()` 是「投递 + accepted 回执」，回复靠事件流；ACP v1 的 `session/prompt`
 **阻塞到回合结束**。适配器不能直接 await 它（会占住整轮），要把它当后台任务、立即回 accepted，
@@ -538,6 +543,8 @@ ACP 是客户端 spawn 子进程，而且**必须自己实现 server 侧** —�
 | `tool_call` / `tool_call_update` | `tool` |
 | `plan` | `plan` |
 | `current_mode_update` / `available_commands_update` / `session_info_update` | `notice` |
+| `compaction_update` | `compaction`（`in_progress` 只是开始，`completed` 才是既成事实） |
+| `compaction_summary_chunk` | 丢弃（摘要正文是历史内容，不是投递状态） |
 | `user_message_chunk` | 丢弃（桥接自己发的回声） |
 | （`session/prompt` 的 `stopReason`） | `turn-end` |
 
@@ -706,7 +713,7 @@ C0–C8 验收后，用户报了三类「界面文案与人格生效时机」的
 1. **解析只有一个入口** — 本地卡与外部 `provider:id` 都走 `resolvePersonaTarget()`；不要在新地方再写一套「读 roles 目录判断存在」。
 2. **写入只有一个写法** — 全局 `role` 与会话 `byKey` 都过 `safeRoleValue()`（`safeRoleName` 会吃掉冒号，写外部卡会被静默改名）。
 3. **生效只有一个开关** — 换卡后一律调 `applyRoleChange(roleSaveApplyDefault, keys)`，命令层不另写「立即唤醒」。
-4. **注入只有一个判据** — 没读过这一版卡就整段给，不分唤醒原因（新建 / 重置 / 人工 / 定时）。重置与压缩都要 `roleRefresh.forget(key)`。
+4. **注入只有一个判据** — 没读过这一版卡就整段给，不分唤醒原因（新建 / 重置 / 人工 / 定时）。重置与压缩都调 `clearPromptLedgers(key)`（压缩含桥接请求与平台侧 `compaction` 事件两条来源）。
 5. **目录类数据不做永久缓存** — 人格 / 平台 / 能力档的下拉每次打开都重拉（失败沿用上次结果），否则「在人格页新建了卡，回会话详情看不到」；「跟随全局（当前：…）」必须能写出可读名字，不允许只剩破折号。
 
 **门禁**：`test:audit` 129/129、`test:console-ui` 38/38（43 条隔离 mock 写请求）、`verify:repo` 80 通过 0 失败 0 跳过、`test-console-static` 全过、`node --check` 全过。

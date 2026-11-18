@@ -160,7 +160,7 @@ F1 与本文主题同源（都是「规则文本正确性」），随 P0 一并�
 | --- | --- | --- |
 | **B1** | 规则可以少给，但不能「给不到」：任何 `omit` / `ref` 都必须留一条可执行的全量获取路径（`admin（op=get_prompt）`） | `ref` 文案里写明 `section=full` / `section=behavior`；`tool` 通道天然满足 |
 | **B2** | 省略只在「同一对端会话 + 资产指纹未变」同时成立时允许 | `createBlockTracker.decide()` 的两个比较项（`sessionId` 与 `fp`） |
-| **B3** | 上下文重建（换会话 / `compact` / `/reset`）必须让省略立即失效 | 换会话由 `sessionId` 比较自动失效；`compact`/`reset` 调 `promptBlocks.forget(key)`（既有一处） |
+| **B3** | 上下文重建（换会话 / `compact` / `/reset`）必须让省略立即失效 | 换会话由 `sessionId` 比较自动失效；压缩的两条来源（桥接请求回执、适配器 `compaction` 事件）与 `reset` 都调同一个出口 `clearPromptLedgers(key)` |
 | **B4** | 预算只允许裁「可省内容」，不裁本轮状态与安全约束 | 不引入总硬裁：列举类块用 `maxChars`，总量只告警（§4.7） |
 | **B5** | 省 token 不得改变「回不回」的判据 | 规则层只影响「怎么说话」，不参与 `MESSAGE_PACING.md` 的 A1–A4 |
 
@@ -198,12 +198,15 @@ B1–B5 是验收前提：任何一条被破坏，方案即为错误，不接受
 | 通道（Agent 平台声明） | `full` 时 | 不变时 | 说明 |
 | --- | --- | --- | --- |
 | `none`（DSH 缺省） | 全量 | `ref` 一行 | 每轮都可投，靠 tracker 降到一行 |
-| `prefix` | 全量 | 空串（即 `omit`） | 首轮已进历史，之后不再重复 |
+| `prefix` | 全量 | `ref` 一行 | 首轮已进历史，但历史会被平台压缩换掉；引用行是「规则还在」的唯一凭据 |
 | `tool` | 空串 | 空串 | 对端自己拉，桥接不投、不记账 |
 | `system`（ACP） | 全量 | **全量** | 系统字段由对端按轮携带，不进 tracker |
 
-`omit` 不是「什么都不记」：`delivered()` 在不 `full` 时 `wakes += 1`，到 30 次或 12 小时自动重投 ——
-**这就是 DSH 静默压缩后的自愈路径**，不需要另写一套「刷新窗口」逻辑（`REFRESH_EVERY_WAKES` / `REFRESH_EVERY_MS` 就是它）。
+`prefix` 不变时**不给空串**：4,000 字换来的只是「首轮在历史里」这一个假设，而压缩会把它换成摘要。
+空投省下的 65 字远不够模型因为「不知道有规则」多走一步的代价（一步 = 8–13 万 token 输入）。
+
+`omit` 只留给「确实不该投」的通道（`tool` / `system`）与空内容；`delivered()` 在不 `full` 时 `wakes += 1`，
+到 30 次或 12 小时自动重投 —— 那是**平台没有压缩通知时的兜底**，不是主路径。
 
 调用侧只多一个函数：
 
@@ -216,7 +219,7 @@ function platformPromptDecide(key, sessionId) {
     return { delivery: 'full', track: false, … };        // 每轮全量，不进台账
   }
   const d = promptBlocks.decide(key, sessionId, 'platform', text);
-  return { ...d, delivery: d.full ? 'full' : (channel === 'prefix' ? 'omit' : 'ref'), channel };
+  return { ...d, delivery: d.full ? 'full' : 'ref', channel };
 }
 ```
 
@@ -233,6 +236,7 @@ behavior: '【行为规则】和上次一样，没有变化（完整内容用 ad
 - **`delivered()` 必须改成批量**：现在每个资产一次 `save()`，资产从 2 变 4 后每轮写盘翻倍。
   改成 `delivered(key, sessionId, plans)` 收一张 map、只 `save()` 一次（T0.1）。
 - `none` 通道不变时给 `ref` 而不是空串：新增能力档忘了写 `runtime` 时也自动拿到优化，不会退化回每轮全量。
+- `prefix` 通道同理给 `ref`：它约束的是「不重复全文」，不是「不发任何东西」。
 
 ### 4.3 平台话术接入（改动面）
 
@@ -241,8 +245,10 @@ behavior: '【行为规则】和上次一样，没有变化（完整内容用 ad
 3. **删除** `promptInjectedFor()` / `markPromptInjected()` / `state.profiles[key].promptInjected`，
    以及 `src/session/directory.mjs` 的归一化分支与 `deliverPromptNow` 里 `markPromptInjected` 的调用。
    存量会话的旧字段随白名单收紧自然丢弃，**不需要迁移脚本、不需要清**。
-4. 失效入口只剩 tracker 既有的 `forget(key)`：`compactSession()` 成功分支，与 `src/session/reset.mjs` 的 `forgetRoleSeen`
-   （已同时调 `promptBlocks.forget`）。**「话术保存后清标记」取消** —— 指纹比较已覆盖写口与手改两条路径。
+4. 失效只有一个出口 `clearPromptLedgers(key)`（同时清平台话术与行为两本台账），三处调用：
+   `noteCompaction(key, 'request')` —— `compactSession()` 成功回执；`noteAgentCompactionEvent()` —— 适配器翻出的
+   `compaction` 事件（平台自己压的，与桥接请求压的走同一个出口，各清一半会让台账与历史对不上）；
+   `forgetRoleSeen` —— `src/session/reset.mjs`。**「话术保存后清标记」取消** —— 指纹比较已覆盖写口与手改两条路径。
 5. `delivered()` 记账位置不变（`accepted.ok` 之后），保证「没送达就不记账」。
 
 与原方案的对比：原方案新增 3 个字段、3 处失效入口、1 处归一化白名单；现在**净减少一个状态字段与两处调用**，行为等价。
@@ -510,7 +516,7 @@ P2 必须一个提交（工具 `section` 参数与控制台分段可见性，不
 
 | 风险 | 触发条件 | 对策 |
 | --- | --- | --- |
-| 规则「看起来在、其实丢了」 | 早先那次 `full` 被 DSH 压缩掉（`prefix` 通道下本轮为空） | 30 唤醒 / 12h 由 tracker 自动重投；`compact`/`reset` 调 `forget`；`none` 通道每轮给 `ref`；拿全文靠 `admin（op=get_prompt）` |
+| 规则「看起来在、其实丢了」 | 早先那次 `full` 被平台压缩掉，历史里只剩摘要 | 压缩发生即清台账：桥接请求压缩的回执与适配器 `compaction` 事件走同一出口 `clearPromptLedgers`，下次唤醒重新完整注入；`prefix` / `none` 不变时给 `ref` 行而不是空串；平台不产出压缩通知时退回 30 唤醒 / 12h 兜底重投；拿全文靠 `admin（op=get_prompt）` |
 | 行为漂移（客服腔、复述、总结） | 行为提示词只留一行 | 用 `ref` 而非 `omit`；观察到漂移就把 `promptDelivery.refreshWakes` 调小（配置项，不改代码） |
 | 指纹比对失效 | 状态文件 `normalize` 丢字段 | tracker 的 `normalize` 已有 `fp` 正则校验；T0.8 加一条「4 个资产只写一次盘且读回一致」的单测 |
 | 首轮变长 | 多记了 `ref` 一行 | 可接受（+50 字符换后续每轮 −9,700） |

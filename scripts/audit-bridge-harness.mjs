@@ -386,7 +386,7 @@ export async function bridgeHarness({ config = {}, savedState, files = {}, globa
     writeRoleStateFull,
     stickerDescribeJob, learnerWaiters, stickerDescribeBlocker,
     tokenMiss, rotateAgentTokenV2, promptBlocks, stickerBlockTextV2, slangBlockText,
-    sessionLastInput, maybeAutoCompact, compactConversation, compactAttemptAt, recordSessionUsage, noteSendLimitedV2, sendLimitSummaryV2, runBackfill, scheduleBackfill, backfillNotices, seenMsgIds, backfillUnfinished, upstreamGap, noteUpstreamPacket,
+    sessionLastInput, maybeAutoCompact, compactConversation, compactAttemptAt, recordSessionUsage, noteCompaction, noteAgentCompactionEvent, noteSendLimitedV2, sendLimitSummaryV2, runBackfill, scheduleBackfill, backfillNotices, seenMsgIds, backfillUnfinished, upstreamGap, noteUpstreamPacket,
     getStickerDescriberSessionId() { return stickerDescriberSessionId; },
     getStickerEntries() { return stickerEntries; },
     emojiCdnCandidates, getImageDimensions, acceptImageBuffer, MAX_MEDIA_BYTES, bot,

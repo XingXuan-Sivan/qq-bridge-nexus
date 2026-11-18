@@ -213,8 +213,10 @@ export function createAcpPort({
       initializing = (async () => {
         const result = await client.request('initialize', {
           protocolVersion: ACP_PROTOCOL_VERSION,
-          // 不支持 fs / terminal 就**不声明**：声明了却收不到回执，Agent 会卡在等我们写文件。
-          clientCapabilities: {},
+          // 按需声明：不支持 fs / terminal 就不声明（声明了 Agent 会等我们写文件 / 执行命令）。
+          // `session.compaction` 是另一回事：它只收不回，Agent 据此报告上下文压缩，
+          // 桥接才能把提示词台账与历史对齐（否则压缩后仍在发「和上次一样」）。
+          clientCapabilities: { session: { compaction: {} } },
           clientInfo: { name: 'qq-bridge-nexus', version: clientVersion() },
         });
         const version = Number(result?.protocolVersion);

@@ -115,6 +115,11 @@ export const AGENT_EVENT_KINDS = Object.freeze([
  *   usage       `{ turn, step, retry, seq, at, model, provider, usage }`：一次模型调用的用量样本。
  *               `retry` 由适配器按平台的重试信号算出，账本不再自己维护重试轴。
  *   notice      `{ notice, ... }`：平台说了件内核不一定关心的事（模型切换 / 流错误 / 模式变更）。
+ *   compaction  `{ trigger:'agent'|'request', status?:'in_progress'|'completed', compactionId? }`：
+ *               会话上下文被压缩（长历史被换成了摘要）。`agent` 是平台自己做的（适配器翻译
+ *               平台通知，如 ACP 的 `compaction_update`），`request` 是桥接调 `compactSession`
+ *               得到的回执。内核只认 `completed`：那时历史才真的被替换，长文本台账必须失效。
+ *               平台没有这类通知时可以不产出 —— 能力差异由适配器声明，不伪造事件。
  *   turn-end    `{ reason: { kind:'completed'|'error'|'aborted', error? } }`。
  *   snapshot    `{ model?, baseline?: { tokenUsage, asOfSeq }, records }`：会话开场快照，
  *               `records` 是同形状的归一事件数组，只用于喂账本与重建进行中的回合。

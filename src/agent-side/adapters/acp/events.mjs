@@ -24,6 +24,8 @@ export const UPDATE_KINDS = Object.freeze({
   current_mode_update: 'notice',
   available_commands_update: 'notice',
   session_info_update: 'notice',
+  compaction_update: 'compaction',
+  compaction_summary_chunk: '',
   user_message_chunk: '',
 });
 
@@ -110,6 +112,16 @@ export function mapSessionUpdate(sessionId, update) {
           priority: trim(entry?.priority),
           status: trim(entry?.status),
         })),
+      };
+    case 'compaction':
+      // 上下文压缩：`in_progress` 只是开始，历史还没被替换；`completed` 才是既成事实。
+      // 摘要正文走 `compaction_summary_chunk`，那是历史内容本身，不是投递状态，不需要。
+      return {
+        kind: 'compaction',
+        sessionId,
+        trigger: 'agent',
+        compactionId: trim(raw.compactionId),
+        status: trim(raw.status),
       };
     default: {
       // notice 三种：模式变了 / 命令清单变了 / 会话信息变了。原始载荷照带，

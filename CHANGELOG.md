@@ -13,9 +13,10 @@
 ### 投递：同一份话术只发一次全文
 
 - **台账**：`platform` / `behavior` 与贴纸、黑话共用一套 `createBlockTracker`（`src/prompt-blocks.js`）——按 `sessionId` + 内容指纹记账，`delivered()` 一次批量落盘；强刷窗口 30 次唤醒 / 12 小时。
-- **按通道决定强度**：`runtime.prompt=none` 给引用（`ref`）、`prefix` 已经不重复注入故不带（`omit`）、`tool` 通道不投也不记账、`system` 通道由 Agent 自己挂着故唤醒块不带；引导唤醒强制给全文，但把指纹同时记进台账，下一轮立即转引用。
+- **按通道决定强度**：`runtime.prompt=none` 与 `prefix` 在内容不变时都给引用（`ref`）——`prefix` 不给空串，因为那份首轮全文会被平台压缩换成摘要，空投等于「规则看起来在、其实已经没了」；`tool` 通道不投也不记账、`system` 通道由 Agent 自己挂着故唤醒块不带；引导唤醒强制给全文，但把指纹同时记进台账，下一轮立即转引用。
 - **行为提示词同一口径**：`behaviorPrompt.injection` 三档 `auto` / `full` / `off`，`off` 后行为约束完全不出现在提示词里。原来的「摘要分支」与 `summaryChars` 删除——摘要省不下调用，还要多维护一套文本。
 - **引用文案**（`BLOCK_REFS`）只写「这份话术已在本会话上下文里 + 怎么取原文」，不再重复正文。
+- **压缩即重投**：历史被压缩后台账里的「已投」就与历史对不上，所以压缩发生就清台账、下次唤醒重新给全文。两条来源共用一个出口 `clearPromptLedgers`：桥接调 `compactSession` 的成功回执，与适配器翻出的归一 `compaction` 事件（`in_progress` 不清，`completed` 才清）；平台没有这类通知时退回 30 次唤醒 / 12 小时强刷，不伪造事件。
 
 ### 分段取用
 
@@ -30,7 +31,7 @@
 
 ### 门禁
 
-- 新增 `scripts/test-prompt-budget.mjs`（窗口统计、窗口外、坏行、跨文件轮转、空文件）；`test-prompt-blocks.mjs` 补端到端用例（两轮唤醒的 `mode` 与 `chars`、同一份台账的读口统计）；`test-prompt-registry.mjs` 把「超过阈值整块跳过」改成「唤醒路径不裁、插件追加段仍整块跳过」。
+- 新增 `scripts/test-prompt-budget.mjs`（窗口统计、窗口外、坏行、跨文件轮转、空文件）；`test-prompt-blocks.mjs` 补端到端用例（两轮唤醒的 `mode` 与 `chars`、同一份台账的读口统计、压缩事件清台账的三条分支）；`test-prompt-registry.mjs` 把「超过阈值整块跳过」改成「唤醒路径不裁、插件追加段仍整块跳过」；`test-acp-port.mjs` 钉住 `compaction_update` → `compaction` 的映射与摘要块丢弃。
 - `test:audit` 133/133、`test-console-ui` 56/56、`verify:repo` 107 通过、`verify:artifacts` 一致。
 
 ## 0.3.0 —— 2026-11-18

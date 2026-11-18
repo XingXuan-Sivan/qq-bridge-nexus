@@ -81,8 +81,8 @@ test('事件映射：v1 判别值 → 归一 kind，未知值不丢弃', () => {
   // 表里的每个值都必须落到 AGENT_EVENT_KINDS（空串是「确定丢弃」）。
   assert.deepEqual(Object.keys(UPDATE_KINDS).sort(), [
     'agent_message_chunk', 'agent_thought_chunk', 'available_commands_update',
-    'current_mode_update', 'plan', 'session_info_update', 'tool_call', 'tool_call_update',
-    'user_message_chunk',
+    'compaction_summary_chunk', 'compaction_update', 'current_mode_update', 'plan',
+    'session_info_update', 'tool_call', 'tool_call_update', 'user_message_chunk',
   ]);
 
   assert.deepEqual(
@@ -106,6 +106,11 @@ test('事件映射：v1 判别值 → 归一 kind，未知值不丢弃', () => {
   const plan = mapSessionUpdate('s1', { sessionUpdate: 'plan', entries: [{ content: '第一步', priority: 'high', status: 'pending' }] });
   assert.equal(plan.kind, 'plan');
   assert.equal(plan.entries[0].content, '第一步');
+
+  // 上下文压缩：事件带平台自己的 id 与进度；摘要正文是历史内容，内核不需要。
+  const compacted = mapSessionUpdate('s1', { sessionUpdate: 'compaction_update', compactionId: 'cmp_1', status: 'completed' });
+  assert.deepEqual(compacted, { kind: 'compaction', sessionId: 's1', trigger: 'agent', compactionId: 'cmp_1', status: 'completed' });
+  assert.equal(mapSessionUpdate('s1', { sessionUpdate: 'compaction_summary_chunk', compactionId: 'cmp_1', delta: '摘要' }), null, '摘要正文丢弃');
 });
 
 test('权限事件：requestId / 选项 kinds 原样交出（allow_always 也在，只是不会被选）', () => {

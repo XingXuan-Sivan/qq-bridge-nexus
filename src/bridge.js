@@ -4245,7 +4245,9 @@ async function main() {
    * 通道是对端的事实（`none` / `prefix` / `system` / `tool`），强度是内核的策略：
    * - `tool`：完全不投，模型自己拉；
    * - `system`：已随建会话交给执行体，唤醒块不再带（否则同一份规则注入两次）；
-   * - `none` / `prefix`：进台账，内容没变时 `none` 给一行引用、`prefix` 不给（首轮已进历史）。
+   * - `none` / `prefix`：进台账，内容没变时一律给一行引用。
+   *   `prefix` 不给空：首轮那份全文只是普通历史，平台压缩会把它整段换掉，空投等于
+   *   「规则看起来在、其实已经没了」——省下的 4,000 字远不够模型多走一步的代价。
    *
    * `forceFull` 只给引导唤醒用：不看台账、一律给全文，但照常带回指纹，让下一轮立即能用引用。
    * 返回的 plan 同时决定本轮正文（`delivery`）与要不要记账（`track`）。
@@ -4262,7 +4264,7 @@ async function main() {
     }
     const decided = promptBlocks.decide(key, sessionId, 'platform', text);
     if (forceFull) return { ...decided, full: true, delivery: 'full', channel };
-    return { ...decided, delivery: decided.full ? 'full' : (channel === 'prefix' ? 'omit' : 'ref'), channel };
+    return { ...decided, delivery: decided.full ? 'full' : 'ref', channel };
   }
 
   /** 本轮平台话术正文：由 plan 的 `delivery` 决定给全文、一行引用还是空。 */
@@ -4796,6 +4798,39 @@ async function main() {
     return cfg.slang?.enabled !== false ? (buildSlangContext(slangEntries, cfg.slang?.injectMax ?? 8) || '') : '';
   }
 
+  /** 会话历史被替换（压缩 / 重置）后，提示词台账必须整体失效。 */
+  function clearPromptLedgers(key) {
+    promptBlocks.forget(key);
+    roleRefresh.forget(key);
+  }
+
+  /**
+   * 压缩已经发生：台账清空，下一次唤醒重新完整注入。
+   *
+   * 两条来源共用一个出口：
+   * - `request`：桥接自己调的 `compactSession()` 成功回执（任何平台都有）；
+   * - `agent`：适配器把平台的压缩通知翻成 `compaction` 事件（例如 ACP 的 `compaction_update`）。
+   * 两个入口各清一半会让台账与历史对不上，所以不允许调用方直接调 `forget`。
+   */
+  function noteCompaction(key, source, detail = '') {
+    if (!key) return;
+    clearPromptLedgers(key);
+    const who = source === 'agent' ? '平台侧通知' : '桥接请求';
+    log(`[compact] ${key} 的上下文已压缩（${who}）${detail ? `：${detail}` : ''}；提示词台账已失效，下次唤醒重新完整注入`);
+  }
+
+  /**
+   * 平台侧压缩通知 → 台账失效。返回 true 表示事件已被消费，不再走投递链路。
+   * 只认 `compaction` 这个 kind，不认平台名：适配器翻出什么平台的通知都自动生效。
+   */
+  function noteAgentCompactionEvent(event) {
+    if (event?.kind !== 'compaction') return false;
+    // `in_progress` 还不算数：压缩没完成时历史仍是旧的，此时清台账会多发一遍全文。
+    if (event.status === 'in_progress') return true;
+    noteCompaction(reverse.get(event.sessionId), 'agent', event.compactionId ? `compaction=${event.compactionId}` : '');
+    return true;
+  }
+
   /**
    * 压缩一个 QQ 会话的上下文：让 Agent 平台执行 /compact（把较早的历史换成一条摘要，近期对话原样保留）。
    * 成功后让黑话表、表情块、角色卡在下一次唤醒时重新完整给一次（原来那份可能被压进了摘要）。
@@ -4809,9 +4844,7 @@ async function main() {
       const compacted = await withTimeout(agentPort.compactSession(sessionId), 300000, 'compactSession');
       const text = compacted.text;
       if (!compacted.ok) return { ok: false, error: text || compacted.kind };
-      promptBlocks.forget(key);
-      roleRefresh.forget(key);
-      log(`[compact] 已压缩 ${key} 的上下文（${reason}）：${text.slice(0, 120)}`);
+      noteCompaction(key, 'request', `${reason}${text ? ` ${text.slice(0, 120)}` : ''}`);
       appendActivity(`${key} [compact] 压缩上下文（${reason}）`);
       return { ok: true, text };
     } catch (error) {
@@ -16620,7 +16653,7 @@ async function main() {
       forgetAgentToken,
       forgetConversationCaches,
       // 人格卡「读到哪一版」的记录：重置 = 新上下文，下次唤醒要把卡重新整段给一遍。
-      forgetRoleSeen: (key) => { roleRefresh.forget(key); promptBlocks.forget(key); },
+      forgetRoleSeen: (key) => { clearPromptLedgers(key); },
       saveSocialV2State,
       saveState,
       send: sendToQQ,
@@ -17484,6 +17517,8 @@ async function main() {
             if (event.notice === 'stream-error') log('事件流错误:', event.error);
             continue;
           }
+          // 平台侧压缩通知：历史里那份长文本已被替换，台账必须同步失效。
+          if (noteAgentCompactionEvent(event)) continue;
           const key = reverse.get(event.sessionId);
           // 审批 / 提问不进回合文本，也不走回合通道。
           if (event.kind !== 'permission' && event.kind !== 'question') {

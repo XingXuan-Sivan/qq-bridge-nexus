@@ -959,7 +959,12 @@ export function createTokenLedger({
         steps: 0,
         tier: null,
         unpricedTokens: 0,
-        keys: new Set()
+        keys: new Set(),
+        // 按平台 / 按会话的桶内拆分：控制台的「分平台堆叠」与「点柱钻取」都靠它，
+        // 否则前端要为了点一根柱子再打一次接口。
+        byPlatform: {},
+        byKey: new Map(),
+        keyTurnSeen: new Set()
       });
     }
     const totals = { cost: 0, tokens: 0, turns: 0, steps: 0 };
@@ -976,15 +981,22 @@ export function createTokenLedger({
     //   ① 被淘汰采样的累计（evicted）② 投影基线自身 ③ 仍然逐轮可拆、且没被基线覆盖的采样（seq > 基线 seq）。
     // 非 live 采样绝不能计入：基线已经包含了它的历史，再算一次就是重复计费，offChartCost 会凭空变大。
     let ledgerCost = 0;
+    // 残差的两个可解释来源：投影基线自带的累计、已淘汰采样。剩下的才是「窗口之外的逐轮明细」。
+    let baselineCost = 0;
+    let evictedCost = 0;
     let ledgerBuckets = { ...ZERO_BUCKETS };
     for (const e of evicted.values()) {
       if (evictionCovered(e)) continue; // 已被投影基线覆盖：再加一次就是重复计费
-      ledgerCost += evictedAmount(e).cost;
+      const amount = evictedAmount(e).cost;
+      ledgerCost += amount;
+      evictedCost += amount;
       ledgerBuckets = addBuckets(ledgerBuckets, e.buckets);
     }
     for (const base of baselines.values()) {
       // 与 sessionView() 同口径：基线没有逐时明细，按快照时刻（缺失时取当前）整体计价。
-      ledgerCost += chargeOf(priceUsage(base.buckets, { model: base.model, at: base.t || now(), table: priceTable })).amount;
+      const amount = chargeOf(priceUsage(base.buckets, { model: base.model, at: base.t || now(), table: priceTable })).amount;
+      ledgerCost += amount;
+      baselineCost += amount;
       ledgerBuckets = addBuckets(ledgerBuckets, base.buckets);
     }
     for (const s of samples.values()) {
@@ -1008,12 +1020,28 @@ export function createTokenLedger({
       row.output += s.buckets.output;
       row.steps += 1;
       if (charge.tier) row.tier = row.tier === null || row.tier === charge.tier ? charge.tier : 'mixed';
-      row.keys.add(keyOf(s.sessionId) ?? s.key ?? null);
+      const sampleKey = keyOf(s.sessionId) ?? s.key ?? '';
+      const sampleMeta = keyMeta(sampleKey);
+      row.keys.add(sampleKey || null);
+      const pf = row.byPlatform[sampleMeta.platform]
+        ?? (row.byPlatform[sampleMeta.platform] = { cost: 0, tokens: 0 });
+      pf.cost += charge.amount;
+      pf.tokens += tokens;
+      const bk = row.byKey.get(sampleKey)
+        ?? { key: sampleKey, platform: sampleMeta.platform, kind: sampleMeta.kind, id: sampleMeta.id, valid: sampleMeta.valid, cost: 0, tokens: 0, turns: 0 };
+      bk.cost += charge.amount;
+      bk.tokens += tokens;
       const turnId = `${s.sessionId}|${s.turn}`;
       if (!rowTurnSeen[idx].has(turnId)) {
         rowTurnSeen[idx].add(turnId);
         row.turns += 1;
       }
+      const keyTurnId = `${sampleKey}|${s.turn}`;
+      if (!row.keyTurnSeen.has(keyTurnId)) {
+        row.keyTurnSeen.add(keyTurnId);
+        bk.turns += 1;
+      }
+      row.byKey.set(sampleKey, bk);
       // 窗口级轮次：跨桶的同一回合只算一次（所以各桶 turns 之和 ≥ totals.turns）。
       if (!turnSeen.has(turnId)) {
         turnSeen.add(turnId);
@@ -1029,6 +1057,8 @@ export function createTokenLedger({
       // 空桶也要有档位：用该时刻真实的峰谷归属，而不是留空。
       if (row.tier === null) row.tier = isPeakAt(row.t, priceTable) ? 'peak' : 'off';
       row.keys = [...row.keys].filter(Boolean);
+      row.byKey = [...row.byKey.values()].sort((a, b) => b.cost - a.cost || b.tokens - a.tokens);
+      delete row.keyTurnSeen;
     }
 
     let busiest = null;
@@ -1059,7 +1089,20 @@ export function createTokenLedger({
       countedSamples,
       // 时间轴之外的部分：图上画不出来，控制台会单独说明，避免"图上加起来 ≠ 总花费"引起误会。
       offChartCost: Math.max(0, ledgerCost - totals.cost),
-      offChartTokens: Math.max(0, ledgerTokens - totals.tokens)
+      offChartTokens: Math.max(0, ledgerTokens - totals.tokens),
+      // 权威总额（含窗口之外），控制台用它算「这一窗占累计的百分之几」。
+      ledgerCost,
+      ledgerTokens,
+      // 残差的可解释拆分：图上画不出来的那部分，按权重摊到「投影基线自带的累计」与
+      // 「已淘汰采样」上。不直接把 baselineCost 原样返回：桶里也累计了被基线覆盖的采样，
+      // 两者可能重叠，直接相加会出现「基线 + 窗口 > 总花费」的自相矛盾。
+      residual: (() => {
+        const gap = Math.max(0, ledgerCost - totals.cost);
+        const weight = baselineCost + evictedCost;
+        if (weight <= 0) return { baseline: 0, evicted: 0, outOfWindow: gap };
+        const baseline = gap * (baselineCost / weight);
+        return { baseline, evicted: gap - baseline, outOfWindow: 0 };
+      })()
     };
   }
 

@@ -19,18 +19,21 @@ const CHART_HTML = `<div class="row usage-chart-controls" id="usageChartControls
   <span class="meta">纵轴</span>
   <button type="button" class="tag active" data-usage-metric="cost">花费</button>
   <button type="button" class="tag" data-usage-metric="tokens">token</button>
+  <span class="meta">堆叠</span>
+  <button type="button" class="tag active" data-usage-stack="platform">分平台</button>
+  <button type="button" class="tag" data-usage-stack="none">合并</button>
 </div>
 <div class="usage-chart-head">
   <strong id="usageChartTotal">—</strong>
   <span class="meta" id="usageChartHint">读取中…</span>
 </div>
-<div class="usage-chart" id="usageChart">加载中…</div>
-<div class="usage-legend">
-  <span><i class="off"></i>空闲时段</span>
-  <span><i class="peak"></i>高峰时段</span>
-  <span><i class="mixed"></i>跨时段</span>
+<div class="usage-chart-wrap">
+  <div class="usage-chart" id="usageChart">加载中…</div>
+  <div class="usage-chart-tip" id="usageChartTip" hidden></div>
 </div>
-<div class="meta u-mt-6" id="usageChartNote"></div>`;
+<div class="usage-legend" id="usageChartLegend"></div>
+<div class="meta u-mt-6" id="usageChartNote"></div>
+<div class="usage-drill" id="usageDrill" hidden></div>`;
 
 const CONVERSATIONS_HTML = `<div id="usageConversations">加载中…</div>`;
 

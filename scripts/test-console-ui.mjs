@@ -1351,19 +1351,33 @@ try {
   if (!original) await test('Token usage trend chart renders bars, tiers and range/metric switching', async () => {
     await page.setViewportSize({ width: 1440, height: 1000 });
     await navigate('overview');
-    await page.waitForFunction(() => document.querySelectorAll('#usageChart svg rect.usage-bar-off, #usageChart svg rect.usage-bar-peak').length > 0);
+    try {
+      await page.waitForFunction(() => document.querySelectorAll('#usageChart svg rect.usage-bar, #usageChart svg rect.usage-seg').length > 0, null, { timeout: 8000 });
+    } catch {
+      const dump = await page.evaluate(() => ({
+        hours: document.querySelector('#usageChartControls [data-usage-hours].active')?.textContent,
+        metric: document.querySelector('#usageChartControls [data-usage-metric].active')?.textContent,
+        total: document.getElementById('usageChartTotal')?.textContent,
+        hint: document.getElementById('usageChartHint')?.textContent,
+        html: (document.getElementById('usageChart')?.innerHTML || '').slice(0, 160),
+      }));
+      throw new Error(`走势图未渲染：${JSON.stringify(dump)}`);
+    }
 
-    // 柱：空闲与高峰两类都要画出来（fixture 按真实峰谷规则生成）
+    // 柱：花费视图默认按平台堆叠，峰谷改用背景带表达
     const bars = await page.evaluate(() => ({
-      off: document.querySelectorAll('#usageChart svg rect.usage-bar-off').length,
-      peak: document.querySelectorAll('#usageChart svg rect.usage-bar-peak').length,
-      mixed: document.querySelectorAll('#usageChart svg rect.usage-bar-mixed').length,
+      bars: document.querySelectorAll('#usageChart svg rect.usage-bar').length,
+      segs: document.querySelectorAll('#usageChart svg rect.usage-seg').length,
+      bands: document.querySelectorAll('#usageChart svg rect.usage-band-top').length,
       grid: document.querySelectorAll('#usageChart svg line.usage-grid').length,
       axis: document.querySelectorAll('#usageChart svg text.usage-axis').length,
+      legend: document.getElementById('usageChartLegend')?.textContent || '',
     }));
-    assert(bars.off > 0 && bars.peak > 0, `走势图应画出空闲与高峰两类柱（${JSON.stringify(bars)}）`);
-    assert.equal(bars.grid, 3, '应有 3 条横向网格线');
-    assert(bars.axis >= 4, '应有纵轴刻度与横轴时间标签');
+    assert(bars.bars + bars.segs > 0, `走势图应画出柱子（${JSON.stringify(bars)}）`);
+    assert(bars.bands > 0, '细粒度视图应把高峰画成背景带');
+    assert.equal(bars.grid, 3, '应只留 3 条横向参考线（0 / ½ / 上限）');
+    assert(bars.axis >= 5, '应有纵轴刻度与横轴时间标签');
+    assert(/QQ/.test(bars.legend) && /lark/i.test(bars.legend), `图例应按平台分色（${bars.legend}）`);
 
     // 悬停提示：每个柱都要带 <title>，能读出该格的花费与时段
     const titles = await page.$$eval('#usageChart svg title', (nodes) => nodes.map((n) => n.textContent));
@@ -1371,10 +1385,14 @@ try {
     assert(titles.some((t) => /花费：¥/.test(t)), '提示里应包含该格花费');
     assert(titles.some((t) => /时段：高峰/.test(t)), '提示里应标注高峰时段');
 
+    assert(titles.some((t) => /平台：/.test(t)), '提示里应列出该格的平台构成');
+
     // 汇总行与"图外还有多少"的说明
     assert.match(await page.textContent('#usageChartTotal'), /^¥\d/, '应显示窗口内合计花费');
     assert.match(await page.textContent('#usageChartHint'), /每格 \d+ 分钟/, '应说明每格代表多长时间');
-    assert.match(await page.textContent('#usageChartNote'), /不在上图里/, '应说明时间轴之外还有多少花费（避免图合计 ≠ 总花费引起误解）');
+    assert.match(await page.textContent('#usageChartHint'), /占累计/, '合计应带出「占累计多少」的比例');
+    assert.match(await page.textContent('#usageChartNote'), /只有累计值/, '应说明时间轴之外还有多少花费（避免图合计 ≠ 总花费引起误解）');
+    assert.match(await page.textContent('#usageChartNote'), /开场基线/, '应把差额拆成开场基线与已淘汰两部分');
 
     // 切范围：重新请求并按生产同一套桶宽阶梯换粒度
     // （24h→30min / 3d→2h / 7d→6h / 30d→24h，桶数始终 ≤ 48）
@@ -1388,23 +1406,62 @@ try {
     await page.waitForFunction(() => /每格 \d+ 分钟/.test(document.getElementById('usageChartHint')?.textContent || '')
       && document.querySelector('#usageChartControls [data-usage-hours="720"]')?.classList.contains('active'));
     assert.match(await page.textContent('#usageChartHint'), /每格 1440 分钟/, '切到 30 天后桶宽变成 24 小时');
+    // 整日桶：峰谷带会变成斑马线，所以不画；跨天分隔与抽稀刻度顶上
     const coarse = await page.evaluate(() => ({
-      mixed: document.querySelectorAll('#usageChart svg rect.usage-bar-mixed').length,
+      bars: document.querySelectorAll('#usageChart svg rect.usage-bar').length,
+      segs: document.querySelectorAll('#usageChart svg rect.usage-seg').length,
       buckets: document.querySelectorAll('#usageChart svg rect.usage-hit').length,
+      bands: document.querySelectorAll('#usageChart svg rect.usage-band-top').length,
+      days: document.querySelectorAll('#usageChart svg line.usage-day-sep').length,
+      axis: document.querySelectorAll('#usageChart svg text.usage-axis').length,
     }));
-    assert(coarse.mixed > 0, `跨时段的粗桶应标为「跨时段」（${JSON.stringify(coarse)}）`);
+    assert.equal(coarse.bands, 0, '整日桶不画峰谷背景带');
+    assert(coarse.days > 0, '30 天视图应画跨天分隔线');
     assert(coarse.buckets <= 48, `30 天视图的桶数仍受上限约束（实得 ${coarse.buckets}）`);
 
-    // 切纵轴：不重新请求，直接重画成 token
+    // 切纵轴：不重新请求，直接重画成 token（堆叠成分变成 未命中/命中/输出）
     await page.click('#usageChartControls [data-usage-metric="tokens"]');
     assert.match(await page.textContent('#usageChartTotal'), /token/, '切到 token 后合计显示 token 数');
     assert.equal(await page.getAttribute('#usageChartControls [data-usage-metric="tokens"]', 'class'), 'tag active', 'token 按钮应处于选中态');
+    const tokensView = await page.evaluate(() => ({
+      legend: document.getElementById('usageChartLegend')?.textContent || '',
+      segs: document.querySelectorAll('#usageChart svg rect.usage-seg-hit').length,
+    }));
+    assert(/未命中输入/.test(tokensView.legend) && tokensView.segs > 0, `token 视图应按 未命中/命中/输出 堆叠（${JSON.stringify(tokensView)}）`);
     await page.click('#usageChartControls [data-usage-metric="cost"]');
     assert.match(await page.textContent('#usageChartTotal'), /^¥\d/, '切回花费');
 
     // 回到 24 小时，避免影响后续断言
     await page.click('#usageChartControls [data-usage-hours="24"]');
     await page.waitForFunction(() => document.querySelector('#usageChartControls [data-usage-hours="24"]')?.classList.contains('active'));
+
+    // 点柱子钻取：这一格由哪些会话构成
+    await page.evaluate(() => {
+      const svg = document.querySelector('#usageChart svg');
+      const bar = svg.querySelector('rect.usage-bar, rect.usage-seg');
+      const bx = Number(bar.getAttribute('x')) + Number(bar.getAttribute('width')) / 2;
+      const hit = [...svg.querySelectorAll('rect.usage-hit')].find((h) => {
+        const x = Number(h.getAttribute('x'));
+        return bx >= x && bx <= x + Number(h.getAttribute('width'));
+      });
+      hit.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    });
+    await page.waitForFunction(() => {
+      const el = document.getElementById('usageDrill');
+      return el && !el.hidden;
+    });
+    const drillText = await page.textContent('#usageDrill');
+    assert(/会话/.test(drillText) && /123456789/.test(drillText), `钻取应列出这一格的会话构成（${drillText.slice(0, 120)}）`);
+    await page.click('#usageDrill [data-usage-drill-close]');
+    await page.waitForFunction(() => document.getElementById('usageDrill')?.hidden === true);
+
+    // 堆叠开关：关掉分平台后图例只剩总花费
+    await page.click('#usageChartControls [data-usage-stack="none"]');
+    assert.equal(await page.getAttribute('#usageChartControls [data-usage-stack="none"]', 'class'), 'tag active', '「合并」按钮应处于选中态');
+    const merged = await page.evaluate(() => document.getElementById('usageChartLegend')?.textContent || '');
+    assert(/花费/.test(merged) && !/Lark/.test(merged), `关掉分平台后图例只留总花费（${merged}）`);
+    await page.click('#usageChartControls [data-usage-stack="platform"]');
+    assert.equal(await page.getAttribute('#usageChartControls [data-usage-stack="platform"]', 'class'), 'tag active', '分平台按钮应恢复选中');
   });
 
   if (!original) await test('Mobile and tablet layouts have no document-level horizontal overflow', async () => {

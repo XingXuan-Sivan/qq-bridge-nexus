@@ -15,9 +15,21 @@ import { alertBox, confirmBox } from '../../components/message-box/message-box.j
 // 也能直接用 CSS 变量跟随深浅主题。
 let usageChartHours = 24;
 let usageChartMetric = 'cost';
+// 花费视图可以按平台堆叠；token 视图按「未命中 / 命中 / 输出」堆叠，两者互补。
+let usageChartStack = 'platform';
 let usageChartData = null;
+let usageChartSig = '';
+let usageChartDrill = -1;
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
+const CHART_W = 960;
+const CHART_H = 260;
+const CHART_PAD = { l: 62, r: 14, t: 26, b: 36 };
+const CHART_DAY = 24 * 3600 * 1000;
+// 平台配色只按出现顺序取，避免为每个平台登记一个 CSS 变量；
+// 平台名本身走 registry 的 platformLabel()，这里只负责「第几根是什么颜色」。
+const CHART_PLATFORM_FILLS = ['var(--accent)', 'var(--ok)', 'var(--warn-fg-strong)', 'var(--err)', 'var(--accent-hover)'];
+
 function svgEl(name, attrs = {}) {
   const node = document.createElementNS(SVG_NS, name);
   for (const [k, v] of Object.entries(attrs)) node.setAttribute(k, String(v));
@@ -38,8 +50,155 @@ function usageBucketClock(ms, bucketMs) {
   const d = new Date(ms);
   const p = (n) => String(n).padStart(2, '0');
   // 桶宽 ≥ 1 天时只显示日期，否则显示「日 时:分」，跨天也能分辨。
-  if (bucketMs >= 24 * 3600 * 1000) return `${d.getMonth() + 1}/${d.getDate()}`;
+  if (bucketMs >= CHART_DAY) return `${d.getMonth() + 1}/${d.getDate()}`;
   return `${d.getMonth() + 1}/${d.getDate()} ${p(d.getHours())}:${p(d.getMinutes())}`;
+}
+function usageDayStart(ms) {
+  const d = new Date(ms);
+  d.setHours(0, 0, 0, 0);
+  return d.getTime();
+}
+// 纵轴刻度取一个「好看」的整数上限，避免出现 ¥1.87 这种读数。
+function usageNiceCeil(v) {
+  if (!(v > 0)) return 1;
+  const exp = 10 ** Math.floor(Math.log10(v));
+  const f = v / exp;
+  const step = f <= 1 ? 1 : f <= 1.5 ? 1.5 : f <= 2 ? 2 : f <= 3 ? 3 : f <= 4 ? 4 : f <= 5 ? 5 : f <= 8 ? 8 : 10;
+  return step * exp;
+}
+// P90 比平均值更能代表「普通一格有多高」：少数尖峰不该决定整张图的量程。
+function usageP90(sorted) {
+  if (!sorted.length) return 0;
+  return sorted[Math.max(0, Math.floor(0.9 * (sorted.length - 1)))];
+}
+function usageTierText(tier) {
+  return tier === 'peak' ? '高峰（单价 ×2）' : (tier === 'mixed' ? '跨时段' : '空闲');
+}
+
+// 悬浮提示：原生 <title> 没法做样式，但胜在便宜、且不会挡住点击钻取。
+// 这里把「贵不贵、这笔花得值不值」要看的东西都塞进去，省得回头再翻逐轮表。
+function usageChartTooltip(b, series, metric, sym) {
+  const span = `${usageBucketClock(b.t, series.bucketMs)} – ${usageBucketClock(b.t + series.bucketMs, series.bucketMs)}`;
+  const lines = [span];
+  if (metric === 'tokens') lines.push(`token：${usageNum(b.tokens)}`);
+  else lines.push(`花费：${usageMoney(b.cost, sym)} ｜ token：${usageNum(b.tokens)}`);
+  lines.push(`未命中：${usageNum(b.cacheMiss)} ｜ 命中：${usageNum(b.cacheHit)} ｜ 输出：${usageNum(b.output)}`);
+  const input = (Number(b.cacheMiss) || 0) + (Number(b.cacheHit) || 0) + (Number(b.cacheWrite) || 0);
+  if (input > 0) lines.push(`缓存命中率：${usagePct(b.cacheHit / input)}`);
+  if (b.tokens > 0 && b.cost > 0) lines.push(`均价：${usageMoney((b.cost / b.tokens) * 1e6, sym)} / 百万 token`);
+  lines.push(`步数：${usageNum(b.steps)} ｜ 轮次：${usageNum(b.turns)}`);
+  lines.push(`时段：${usageTierText(b.tier)}`);
+  const pfs = Object.entries(b.byPlatform || {})
+    .filter(([, v]) => (v?.cost || 0) > 0)
+    .map(([pf, v]) => `${platformLabel(pf)} ${usageMoney(v.cost, sym)}`);
+  if (pfs.length > 1) lines.push(`平台：${pfs.join(' ｜ ')}`);
+  // 会话一律写完整键（platform:type:id）：只写号码分不出平台，也分不出群聊 / 私聊。
+  const keyRows = b.byKey || [];
+  const sessions = keyRows.slice(0, 3).map((k) => k.key || k.id).filter(Boolean);
+  if (sessions.length) lines.push(`会话：${sessions.join('、')}${keyRows.length > sessions.length ? ` 等 ${keyRows.length} 个` : ''}`);
+  return lines.join('\n');
+}
+
+function renderUsageChartLegend(el, metric, platformOrder, bands) {
+  if (!el) return;
+  const parts = [];
+  if (metric === 'tokens') {
+    parts.push(['usage-seg-miss', '未命中输入'], ['usage-seg-hit', '命中输入'], ['usage-seg-out', '输出']);
+  } else if (usageChartStack === 'platform' && platformOrder.length > 1) {
+    platformOrder.forEach((pf, i) => parts.push([null, platformLabel(pf), CHART_PLATFORM_FILLS[i % CHART_PLATFORM_FILLS.length]]));
+  } else {
+    parts.push(['usage-bar', '花费']);
+  }
+  if (bands.length) {
+    parts.push(['usage-band-top usage-band-peak', '高峰时段']);
+    if (bands.some((b) => b.tier === 'mixed')) parts.push(['usage-band-top usage-band-mixed', '跨时段']);
+  }
+  el.innerHTML = parts.map(([cls, label, fill]) => (fill
+    ? `<span><i style="background:${fill}"></i>${esc(label)}</span>`
+    : `<span><i class="${cls}"></i>${esc(label)}</span>`)).join('');
+}
+
+// 合计、提示与注释单独成一步：数据没变时只更新文字，不重建 SVG（否则鼠标悬停会被轮询打断）。
+function updateUsageChartTexts(series, opts = {}) {
+  const metric = usageChartMetric;
+  const sym = series?.symbol || '¥';
+  const totals = series?.totals || {};
+  const windowTotal = metric === 'tokens' ? (Number(totals.tokens) || 0) : (Number(totals.cost) || 0);
+  const ledgerTotal = metric === 'tokens'
+    ? Number(series?.ledgerTokens ?? (windowTotal + (Number(series?.offChartTokens) || 0)))
+    : Number(series?.ledgerCost ?? (windowTotal + (Number(series?.offChartCost) || 0)));
+  const totalEl = document.getElementById('usageChartTotal');
+  const hintEl = document.getElementById('usageChartHint');
+  const noteEl = document.getElementById('usageChartNote');
+  if (totalEl) totalEl.textContent = metric === 'tokens' ? `${usageNum(windowTotal)} token` : usageMoney(windowTotal, sym);
+
+  const hint = [];
+  if (ledgerTotal > 0 && windowTotal > 0) {
+    const ledgerText = metric === 'tokens' ? `${usageNum(ledgerTotal)} token` : usageMoney(ledgerTotal, sym);
+    hint.push(`占累计 ${ledgerText} 的 ${usagePct(windowTotal / ledgerTotal)}`);
+  }
+  hint.push(`每格 ${Math.round(series.bucketMs / 60000)} 分钟`);
+  if (series.busiest) {
+    const b = series.busiest;
+    const value = metric === 'cost' ? usageMoney(b.cost, sym) : `${usageNum(b.tokens)} token`;
+    hint.push(`${metric === 'cost' ? '最贵' : '最多'}一格：${usageBucketClock(b.t, series.bucketMs)} ${value}`);
+  }
+  if (opts.clipped) hint.push('▲ 表示该格超出纵轴上限');
+  if (series.unpriced) hint.push('⚠️ 有模型没申报价目，这部分只计 token、不计钱');
+  if (hintEl) hintEl.textContent = `窗口内合计 ｜ ${hint.join(' ｜ ')}`;
+
+  // 图上一定得能看出「还有多少没画进来」，而且要能对上账：残差拆成基线 / 淘汰 / 窗外明细。
+  const notes = [];
+  const residual = series?.residual || {};
+  const off = Math.max(0, Number(series?.offChartCost) || 0);
+  if (off > 0.0001) {
+    notes.push(`图上只有最近 ${series.hours} 小时的逐时截面，剩下 ${usageMoney(off, sym)}（约 ${usageNum(series.offChartTokens)} token）只有累计值：`);
+    if (Number(residual.baseline) > 0.0001) notes.push(`· 开场基线覆盖的窗口外历史 ${usageMoney(residual.baseline, sym)}　重启时补发，只有累计值`);
+    if (Number(residual.evicted) > 0.0001) notes.push(`· 已淘汰的旧采样 ${usageMoney(residual.evicted, sym)}　超过账本容量后被折叠成累计值`);
+    if (Number(residual.outOfWindow) > 0.0001) notes.push(`· 窗口之外的逐轮明细 ${usageMoney(residual.outOfWindow, sym)}　只是不在这个时间窗里`);
+  }
+  if (Number(series?.countedSamples) === 0) {
+    notes.push('所选时间窗内没有采样：要么这段时间真的没调用，要么逐轮明细已被容量上限淘汰（累计总量仍然准确）。');
+  }
+  if (noteEl) noteEl.innerHTML = notes.map((n) => `<div>${n}</div>`).join('');
+}
+
+// 点柱钻取：桶里已经带了按会话的拆分，所以不用再打一次接口。
+function renderUsageChartDrill() {
+  const el = document.getElementById('usageDrill');
+  if (!el) return;
+  const series = usageChartData;
+  const b = series?.buckets?.[usageChartDrill];
+  if (!b) {
+    el.hidden = true;
+    el.innerHTML = '';
+    return;
+  }
+  const sym = series.symbol || '¥';
+  const rows = (b.byKey || []).slice(0, 8);
+  const total = Number(b.cost) || 0;
+  el.hidden = false;
+  el.innerHTML = '<div class="usage-drill-head">'
+    + `<span class="meta">${usageBucketClock(b.t, series.bucketMs)} 这一格 ｜ ${usageMoney(b.cost, sym)} ｜ ${usageNum(b.tokens)} token ｜ ${usageNum(b.steps)} 步</span>`
+    + '<button type="button" class="tag" data-usage-drill-close>关闭</button>'
+    + '</div><div id="usageDrillTable"></div>';
+  // 明细沿用控制台的通用表格组件：分页/横向滚动/数字对齐都不用再写一遍。
+  usageTable(document.getElementById('usageDrillTable'), {
+    sig: `drill|${usageChartDrill}|${b.t}|${rows.length}|${total}`,
+    columns: [
+      { label: '会话', width: 220 }, { label: '平台', width: 100 }, { label: '类型', width: 90 },
+      { label: '花费', width: 110 }, { label: 'token', width: 110 }, { label: '占比', width: 110 },
+    ],
+    rows: rows.map((k) => [
+      esc(k.id || k.key || '未归属'),
+      k.valid === false ? '—' : esc(platformLabel(k.platform)),
+      k.valid === false ? '<span class="tag tag--danger">未归属</span>' : `<span class="tag ${conversationTypeTone(k.kind)}">${esc(conversationTypeLabel(k.kind))}</span>`,
+      usageMoney(k.cost, sym),
+      usageNum(k.tokens),
+      total > 0 ? usagePct(k.cost / total) : '—',
+    ]),
+    pageSize: 8,
+  });
 }
 
 function renderUsageChart(series) {
@@ -59,85 +218,236 @@ function renderUsageChart(series) {
     return;
   }
   const metric = usageChartMetric;
+  const totals = series.totals || {};
   const values = buckets.map((b) => usageBucketValue(b, metric));
   const max = Math.max(...values, 0);
-  // 全零时给一个假上限，避免除零；同时让空图看起来是"平"的而不是报错。
-  const scaleMax = max > 0 ? max : 1;
 
-  const W = 960;
-  const H = 240;
-  const padL = 62;
-  const padR = 12;
-  const padT = 12;
-  const padB = 34;
-  const plotW = W - padL - padR;
-  const plotH = H - padT - padB;
+  // 数据没变就不重建 DOM：轮询会把鼠标下的柱子整个换掉，悬停与点击都会被打断。
+  const sig = [series.generatedAt, series.hours, series.bucketMs, metric, usageChartStack,
+    buckets.length, buckets[0]?.t, buckets[buckets.length - 1]?.t,
+    Math.round((totals.cost || 0) * 1e6), Number(totals.tokens) || 0, usageChartDrill].join('|');
+  if (sig === usageChartSig && box.querySelector('svg')) {
+    updateUsageChartTexts(series);
+    return;
+  }
+  usageChartSig = sig;
+
+  // 量程：默认按峰值；一根尖峰把其它柱子压扁时改用 P90，并把超高柱截断标注。
+  const nonZero = values.filter((v) => v > 0).sort((a, b) => a - b);
+  const p90 = usageP90(nonZero);
+  let scaleMax = max > 0 ? max : 1;
+  if (nonZero.length > 8 && max > p90 * 2.2) scaleMax = usageNiceCeil(p90 * 1.5);
+  const clipped = values.some((v) => v > scaleMax + 1e-9);
+
+  const { l: padL, r: padR, t: padT, b: padB } = CHART_PAD;
+  const plotW = CHART_W - padL - padR;
+  const plotH = CHART_H - padT - padB;
+  const xOf = (t) => padL + ((t - series.from) / Math.max(1, series.to - series.from)) * plotW;
   const step = plotW / buckets.length;
   const barW = Math.max(2, step * 0.72);
 
-  const svg = svgEl('svg', { viewBox: `0 0 ${W} ${H}`, role: 'img', 'aria-label': `${usageMetricLabel(metric)}随时间的走势图` });
+  const svg = svgEl('svg', { viewBox: `0 0 ${CHART_W} ${CHART_H}`, role: 'img', 'aria-label': `${usageMetricLabel(metric)}随时间的走势图` });
 
-  // 横向网格 + 纵轴刻度（3 条线即可：0 / 一半 / 最大）
-  // 窗口内完全没有用量时（max === 0）三条刻度都写 0：不能编出一个 ¥1 的假量程，
-  // 那会让人以为"有量但很小"。
+  // 峰谷从「给柱子上色」改成「背景带」：柱子只回答"花了多少"，贵不贵交给带子。
+  // 30 天视图一格就是一天，带子会变成斑马线，所以只在细粒度视图里画。
+  const bands = [];
+  if (series.bucketMs <= 3 * 3600 * 1000) {
+    for (const b of buckets) {
+      const tier = b.tier || 'off';
+      const last = bands[bands.length - 1];
+      if (last && last.tier === tier) last.to = b.t + series.bucketMs;
+      else bands.push({ tier, from: b.t, to: b.t + series.bucketMs });
+    }
+  }
+  for (const band of bands) {
+    if (band.tier === 'off') continue;
+    const x = xOf(band.from);
+    const w = Math.max(1, xOf(band.to) - x);
+    svg.appendChild(svgEl('rect', { class: `usage-band-fill usage-band-${band.tier}`, x, y: padT, width: w, height: plotH }));
+    svg.appendChild(svgEl('rect', { class: `usage-band-top usage-band-${band.tier}`, x, y: padT - 13, width: w, height: 5, rx: 2.5 }));
+  }
+
+  // 横向网格 + 纵轴刻度（0 / ½ / 上限）：和卡片里其它表格一样，只留必要参考线。
   for (let i = 0; i <= 2; i += 1) {
     const y = padT + plotH - (plotH * i) / 2;
-    svg.appendChild(svgEl('line', { class: 'usage-grid', x1: padL, y1: y, x2: W - padR, y2: y }));
+    svg.appendChild(svgEl('line', { class: 'usage-grid', x1: padL, y1: y, x2: CHART_W - padR, y2: y }));
     const label = svgEl('text', { class: 'usage-axis', x: padL - 8, y: y + 3, 'text-anchor': 'end' });
-    label.textContent = usageAxisValue(max > 0 ? (scaleMax * i) / 2 : 0, metric, sym);
+    label.textContent = usageAxisValue((scaleMax * i) / 2, metric, sym);
     svg.appendChild(label);
   }
 
-  // 柱：颜色 = 该桶的峰谷档位，所以"什么时候贵"是一眼可见的
+  // 跨天分隔 + 时间刻度：日刻度按视图抽稀（30 天每 5 天一个），细粒度视图再补正午点。
+  const marks = [];
+  const dayStep = series.hours > 240 ? 5 : 1;
+  const days = [];
+  for (let d = usageDayStart(series.from); d <= series.to; d += CHART_DAY) days.push(d);
+  days.forEach((d, i) => {
+    if (d > series.from && d < series.to && i % dayStep === 0) marks.push({ t: d, day: true });
+  });
+  if (series.hours <= 168) {
+    for (const d of days) {
+      const noon = d + 12 * 3600 * 1000;
+      if (noon > series.from && noon < series.to) marks.push({ t: noon, day: false });
+    }
+  }
+  marks.sort((a, b) => a.t - b.t);
+  for (const m of marks) {
+    if (!m.day) continue;
+    const x = xOf(m.t);
+    svg.appendChild(svgEl('line', { class: 'usage-day-sep', x1: x, y1: padT, x2: x, y2: padT + plotH }));
+  }
+
+  // 截断标记用的斜纹
+  const hatch = svgEl('pattern', { id: 'usageClipHatch', width: 6, height: 6, patternUnits: 'userSpaceOnUse', patternTransform: 'rotate(45)' });
+  hatch.appendChild(svgEl('line', { x1: 0, y1: 0, x2: 0, y2: 6, class: 'usage-clip-hatch' }));
+  const defs = svgEl('defs');
+  defs.appendChild(hatch);
+  svg.appendChild(defs);
+
+  // 窗口里出现过的平台（按花费倒序），分平台堆叠和图例都按这个顺序上色。
+  const platformOrder = [];
+  for (const b of buckets) {
+    for (const pf of Object.keys(b.byPlatform || {})) if (!platformOrder.includes(pf)) platformOrder.push(pf);
+  }
+  const platformCost = (pf) => buckets.reduce((acc, b) => acc + (b.byPlatform?.[pf]?.cost || 0), 0);
+  platformOrder.sort((a, b) => platformCost(b) - platformCost(a));
+
+  // 柱：花费视图按平台堆叠（只有一个平台时就是单色柱），token 视图按 未命中/命中/输出 堆叠。
   for (let i = 0; i < buckets.length; i += 1) {
     const b = buckets[i];
     const v = values[i];
     const x = padL + i * step + (step - barW) / 2;
-    const h = v > 0 ? Math.max(1.5, (v / scaleMax) * plotH) : 0;
-    const tooltip = svgEl('title');
-    tooltip.textContent = `${usageBucketClock(b.t, series.bucketMs)}\n${usageMetricLabel(metric)}：${usageAxisValue(v, metric, sym)}`
-      + `\n未命中输入：${usageNum(b.cacheMiss)} ｜ 命中输入：${usageNum(b.cacheHit)} ｜ 输出：${usageNum(b.output)}`
-      + `\n步数：${usageNum(b.steps)} ｜ 轮次：${usageNum(b.turns)}`
-      + `\n时段：${b.tier === 'peak' ? '高峰（单价 ×2）' : (b.tier === 'mixed' ? '跨时段' : '空闲')}`
-      + (b.keys?.length ? `\n会话：${b.keys.join('、')}` : '');
-    if (h > 0) {
-      const rect = svgEl('rect', { x, y: padT + plotH - h, width: barW, height: h, rx: 2, class: `usage-bar-${b.tier === 'peak' ? 'peak' : (b.tier === 'mixed' ? 'mixed' : 'off')}` });
-      rect.appendChild(tooltip);
-      svg.appendChild(rect);
+    const h = v > 0 ? Math.max(1.5, (Math.min(v, scaleMax) / scaleMax) * plotH) : 0;
+    const partial = b.t + series.bucketMs > series.generatedAt;
+    const picked = usageChartDrill === i;
+    // 钻取时其它柱子压暗，选中的那一格保持满亮度并在底部加一道底色，保证「选中」一眼可见。
+    const opacity = (partial ? 0.45 : 1) * (usageChartDrill >= 0 && !picked ? 0.28 : 1);
+    // 每一格包一层 <g>：命中区、底色和柱子同组，才能用 `.usage-bucket:hover` 让悬停的那一格自己亮起来。
+    const group = svgEl('g', { class: 'usage-bucket', 'data-usage-bucket': i });
+    group.appendChild(svgEl('rect', {
+      class: 'usage-hover', x: padL + i * step, y: padT, width: Math.max(2, step), height: plotH,
+    }));
+    if (picked) {
+      group.appendChild(svgEl('rect', {
+        class: 'usage-pick', x: padL + i * step, y: padT, width: Math.max(2, step), height: plotH,
+      }));
     }
-    // 透明命中区：0 值的桶也能 hover（鼠标移到空白处也要能看出那一刻是空闲还是高峰）
-    const hit = svgEl('rect', { x: padL + i * step, y: padT, width: step, height: plotH, class: 'usage-hit' });
-    hit.appendChild(tooltip.cloneNode(true));
-    svg.appendChild(hit);
+    const tooltip = svgEl('title');
+    tooltip.textContent = usageChartTooltip(b, series, metric, sym);
+
+    if (h > 0) {
+      const top = padT + plotH - h;
+      if (metric === 'tokens') {
+        const segs = [
+          ['usage-seg-miss', Number(b.cacheMiss) || 0],
+          ['usage-seg-hit', Number(b.cacheHit) || 0],
+          ['usage-seg-out', Number(b.output) || 0],
+        ];
+        const sum = segs.reduce((acc, [, n]) => acc + n, 0) || 1;
+        let acc = 0;
+        segs.forEach(([cls, n], si) => {
+          const segH = (n / sum) * h;
+          const y = top + acc;
+          acc += segH;
+          if (segH <= 0.2) return;
+          const rect = svgEl('rect', { class: `usage-seg ${cls}`, x, y, width: barW, height: segH, rx: si === segs.length - 1 ? 2 : 0, opacity });
+          rect.appendChild(tooltip.cloneNode(true));
+          group.appendChild(rect);
+        });
+      } else if (usageChartStack === 'platform' && platformOrder.length > 1 && b.byPlatform && Number(b.cost) > 0) {
+        let acc = 0;
+        const present = platformOrder.filter((pf) => (b.byPlatform[pf]?.cost || 0) > 0);
+        present.forEach((pf, pi) => {
+          const segH = ((b.byPlatform[pf].cost || 0) / b.cost) * h;
+          const y = top + acc;
+          acc += segH;
+          const rect = svgEl('rect', {
+            class: 'usage-seg usage-seg-platform', x, y, width: barW, height: Math.max(0.6, segH),
+            rx: pi === present.length - 1 ? 2 : 0, opacity,
+            fill: CHART_PLATFORM_FILLS[platformOrder.indexOf(pf) % CHART_PLATFORM_FILLS.length],
+          });
+          rect.appendChild(tooltip.cloneNode(true));
+          group.appendChild(rect);
+        });
+      } else {
+        const rect = svgEl('rect', { class: 'usage-bar', x, y: top, width: barW, height: h, rx: 2, opacity });
+        rect.appendChild(tooltip);
+        group.appendChild(rect);
+      }
+      if (clipped && v > scaleMax + 1e-9) {
+        group.appendChild(svgEl('rect', { class: 'usage-clip', x, y: top, width: barW, height: 12, fill: 'url(#usageClipHatch)' }));
+        const caret = svgEl('text', { class: 'usage-clip-mark', x: x + barW / 2, y: top - 4, 'text-anchor': 'middle' });
+        caret.textContent = '▲';
+        group.appendChild(caret);
+      }
+    }
+
+    // 透明命中区：0 值的桶也能 hover，点空白也能钻取这个时间格。悬停提示走 #usageChartTip，不用原生 title。
+    const hit = svgEl('rect', { class: 'usage-hit', x: padL + i * step, y: padT, width: Math.max(2, step), height: plotH, 'data-usage-bucket': i });
+    group.appendChild(hit);
+    svg.appendChild(group);
   }
 
-  // 横轴：最多 6 个刻度，避免挤在一起
-  const tickEvery = Math.max(1, Math.ceil(buckets.length / 6));
-  for (let i = 0; i < buckets.length; i += tickEvery) {
-    const label = svgEl('text', { class: 'usage-axis', x: padL + i * step + step / 2, y: H - padB + 16, 'text-anchor': 'middle' });
-    label.textContent = usageBucketClock(buckets[i].t, series.bucketMs);
-    svg.appendChild(label);
+  // 横轴刻度：有跨天标记时按标记走，否则退回到等距取 6 个。
+  if (marks.length) {
+    for (const m of marks) {
+      const label = svgEl('text', { class: 'usage-axis', x: xOf(m.t), y: CHART_H - padB + 18, 'text-anchor': 'middle' });
+      label.textContent = usageBucketClock(m.t, m.day ? CHART_DAY : series.bucketMs);
+      svg.appendChild(label);
+    }
+  } else {
+    const tickEvery = Math.max(1, Math.ceil(buckets.length / 6));
+    for (let i = 0; i < buckets.length; i += tickEvery) {
+      const label = svgEl('text', { class: 'usage-axis', x: padL + i * step + step / 2, y: CHART_H - padB + 18, 'text-anchor': 'middle' });
+      label.textContent = usageBucketClock(buckets[i].t, series.bucketMs);
+      svg.appendChild(label);
+    }
+  }
+
+  // 「现在」标线：最后一格还没走完，得让人知道右边缘不是"突然没量"。
+  const nowX = xOf(series.generatedAt);
+  if (nowX > padL && nowX < CHART_W - padR) {
+    svg.appendChild(svgEl('line', { class: 'usage-now', x1: nowX, y1: padT - 8, x2: nowX, y2: padT + plotH }));
+    // 标线贴着右边缘时文字改成右对齐，否则「现在」会被裁掉半个字。
+    const textRight = nowX > CHART_W - padR - 30;
+    const nowText = svgEl('text', {
+      class: 'usage-now-text', x: textRight ? nowX - 4 : nowX + 4, y: padT - 10,
+      'text-anchor': textRight ? 'end' : 'start',
+    });
+    nowText.textContent = '现在';
+    svg.appendChild(nowText);
   }
 
   box.innerHTML = '';
   box.appendChild(svg);
 
-  const windowTotal = buckets.reduce((sum, b) => sum + usageBucketValue(b, metric), 0);
-  totalEl.textContent = metric === 'tokens' ? `${usageNum(windowTotal)} token` : usageMoney(windowTotal, sym);
-  const busiest = series.busiest;
-  hintEl.textContent = `窗口内合计 ｜ 每格 ${Math.round(series.bucketMs / 60000)} 分钟`
-    + (busiest && metric === 'cost' ? ` ｜ 最贵一格：${usageBucketClock(busiest.t, series.bucketMs)} ${usageMoney(busiest.cost, sym)}` : '')
-    + (series.unpriced ? ' ｜ ⚠️ 有模型没申报价目，这部分只计 token、不计钱' : '');
+  // 悬停提示：跟着鼠标走、夹在图表框内；内容与原生 title 一致，只是即时弹出、样式跟控制台统一。
+  const tipEl = document.getElementById('usageChartTip');
+  const wrapEl = tipEl?.parentElement;
+  if (tipEl && wrapEl) {
+    const hideTip = () => { tipEl.hidden = true; tipEl.dataset.bucket = ''; };
+    svg.addEventListener('pointerleave', hideTip);
+    svg.addEventListener('pointermove', (ev) => {
+      const g = ev.target?.closest?.('g.usage-bucket');
+      const idx = g ? Number(g.dataset.usageBucket) : -1;
+      const bucket = buckets[idx];
+      if (!bucket) { hideTip(); return; }
+      if (tipEl.dataset.bucket !== String(idx)) {
+        tipEl.dataset.bucket = String(idx);
+        tipEl.textContent = usageChartTooltip(bucket, series, metric, sym);
+      }
+      tipEl.hidden = false;
+      const rect = wrapEl.getBoundingClientRect();
+      const left = Math.max(4, Math.min(rect.width - tipEl.offsetWidth - 4, ev.clientX - rect.left + 14));
+      const top = Math.max(4, Math.min(rect.height - tipEl.offsetHeight - 4, ev.clientY - rect.top + 14));
+      tipEl.style.left = `${left}px`;
+      tipEl.style.top = `${top}px`;
+    });
+  }
 
-  // 图上一定要能看出"还有多少没画进来"：投影基线覆盖的更早历史没有逐时明细。
-  const notes = [];
-  if (Number(series.offChartCost) > 0.0001) {
-    notes.push(`另有 ${usageMoney(series.offChartCost, sym)}（约 ${usageNum(series.offChartTokens)} token）属于更早的历史，只有累计值、没有逐时明细，因此不在上图里；所以本图合计会小于「总花费」。`);
-  }
-  if (series.countedSamples === 0) {
-    notes.push('所选时间窗内没有采样：要么这段时间真的没调用，要么逐轮明细已被容量上限淘汰（累计总量仍然准确）。');
-  }
-  noteEl.textContent = notes.join(' ');
+  renderUsageChartLegend(document.getElementById('usageChartLegend'), metric, platformOrder, bands);
+  updateUsageChartTexts(series, { clipped, scaleMax });
+  renderUsageChartDrill();
 }
 
 async function refreshUsageChart() {
@@ -575,6 +885,7 @@ export function init() {
   document.getElementById('usageChartControls').addEventListener('click', (ev) => {
     const hoursBtn = ev.target.closest('[data-usage-hours]');
     const metricBtn = ev.target.closest('[data-usage-metric]');
+    const stackBtn = ev.target.closest('[data-usage-stack]');
     if (hoursBtn) {
       usageChartHours = Number(hoursBtn.dataset.usageHours) || 24;
       document.querySelectorAll('#usageChartControls [data-usage-hours]').forEach((b) => b.classList.toggle('active', b === hoursBtn));
@@ -584,7 +895,27 @@ export function init() {
       document.querySelectorAll('#usageChartControls [data-usage-metric]').forEach((b) => b.classList.toggle('active', b === metricBtn));
       // 只换纵轴：不重新请求，直接重画现有数据。
       if (usageChartData) renderUsageChart(usageChartData);
+    } else if (stackBtn) {
+      usageChartStack = stackBtn.dataset.usageStack === 'none' ? 'none' : 'platform';
+      document.querySelectorAll('#usageChartControls [data-usage-stack]').forEach((b) => b.classList.toggle('active', b === stackBtn));
+      if (usageChartData) renderUsageChart(usageChartData);
     }
+  });
+
+  // 点柱子钻取：看这一格的会话构成；点「关闭」回到整图。
+  document.getElementById('usageChart').addEventListener('click', (ev) => {
+    const hit = ev.target.closest('[data-usage-bucket]');
+    if (!hit) return;
+    const idx = Number(hit.dataset.usageBucket);
+    usageChartDrill = usageChartDrill === idx ? -1 : idx;
+    if (usageChartData) renderUsageChart(usageChartData);
+  });
+
+  // 钻取面板在图表外面，关闭按钮得单独接。
+  document.getElementById('usageDrill').addEventListener('click', (ev) => {
+    if (!ev.target.closest('[data-usage-drill-close]')) return;
+    usageChartDrill = -1;
+    if (usageChartData) renderUsageChart(usageChartData);
   });
 
   document.getElementById('usageRefresh').addEventListener('click', () => {
@@ -620,11 +951,21 @@ export function init() {
   setInterval(() => {
     if (getCurrentPage() !== 'overview') return;
     refreshUsage();
-    refreshUsageChart();
     refreshUsageRecent();
   }, 3000);
+
+  // 走势图自己慢一档：分桶统计比重建表格贵，15 秒足够看出「实时」了。
+  setInterval(() => {
+    if (getCurrentPage() !== 'overview') return;
+    refreshUsageChart();
+  }, 15000);
 
   onPageRefresh('overview', () => setTimeout(() => refreshUsagePage(), 0));
   // 首次进入时片段刚注入，延后一拍再刷，避免在 DOM / 样式就绪前空转。
   setTimeout(() => refreshUsagePage(), 0);
+  // 走势图是单独的 15 秒节流，若首帧赶上接口还没就绪（刚写令牌 / 门页跳转），
+  // 就等 15 秒才出图——体验上像"坏了"。前 10 秒补两次，失败就不再补。
+  [2000, 6000].forEach((delay) => setTimeout(() => {
+    if (!usageChartData && getCurrentPage() === 'overview') refreshUsageChart();
+  }, delay));
 }

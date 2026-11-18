@@ -418,7 +418,15 @@ function usageSeriesFixture(hoursRaw) {
       steps,
       tier: tierOfBucket(t),
       unpricedTokens: 0,
-      keys: steps > 0 ? ['group:123456789'] : [],
+      keys: steps > 0 ? ['qq:group:123456789', 'lark:group:oc_9f2c1a'] : [],
+      byPlatform: steps > 0 ? {
+        qq: { cost: cost * 0.78, tokens: Math.round((cacheMiss + cacheHit + output) * 0.78) },
+        lark: { cost: cost * 0.22, tokens: Math.round((cacheMiss + cacheHit + output) * 0.22) },
+      } : {},
+      byKey: steps > 0 ? [
+        { key: 'qq:group:123456789', platform: 'qq', kind: 'group', id: '123456789', valid: true, cost: cost * 0.78, tokens: Math.round((cacheMiss + cacheHit + output) * 0.78), turns },
+        { key: 'lark:group:oc_9f2c1a', platform: 'lark', kind: 'group', id: 'oc_9f2c1a', valid: true, cost: cost * 0.22, tokens: Math.round((cacheMiss + cacheHit + output) * 0.22), turns: Math.max(1, Math.round(turns * 0.2)) },
+      ] : [],
     });
   }
   const totals = buckets.reduce((acc, b) => ({
@@ -445,6 +453,9 @@ function usageSeriesFixture(hoursRaw) {
     countedSamples: buckets.reduce((n, b) => n + b.steps, 0),
     offChartCost: 0.02,
     offChartTokens: 18000,
+    ledgerCost: totals.cost + 0.02,
+    ledgerTokens: totals.tokens + 18000,
+    residual: { baseline: 0.015, evicted: 0.003, outOfWindow: 0.002 },
   };
 }
 

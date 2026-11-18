@@ -2,8 +2,8 @@
 
 > **本文是「每轮唤醒提示词的固定成本」的唯一真源**：规则层的投递通道与强度、会话内复用判据、
 > 分块上限与总量观测、批次与验收。
-> 状态：**设计稿 v2，未实施**（2026-11-18）。v2 改为复用既有的 `createBlockTracker`，不再新增状态字段。
-> 批次见 §8，落地后台账放 `docs/_internal/PROMPT_BUDGET_LEDGER.md`。
+> 状态：**P0–P2 已落地**（0.3.1）——台账接管平台话术与行为提示词、`prompt.md` 三层分段、`admin（op=get_prompt）` 分段取用；P3（分块上限与可观测）待做。
+> 批次与门禁证据见 §8 与 `docs/_internal/PROMPT_BUDGET_LEDGER.md`。
 > 本文只写符号名与文件名、不写行号；改实现不必动本文，改**语义**必须同步 §3/§4/§7。
 
 ---
@@ -45,7 +45,7 @@
 
 ---
 
-## 2 现状（2026-11-18 实测）
+## 2 改造前基线（2026-11-18 取证）
 
 ### 2.1 装配链
 
@@ -87,7 +87,7 @@ deliverPromptNow
 
 行为提示词内部分布：`等、回与沉睡前观察` 1,330、`分条与节奏` 481、`反 AI 味` 373、`主动开话题` 307、`该说/不该说` 279、`保持主体性` 260、`漏看/迟到/离场` 183、`记忆卫生` 151。
 
-### 2.3 为什么现在每轮全量：三个开关都在默认值
+### 2.3 改造前为什么每轮全量：三个开关都在默认值
 
 | 开关 | 现状 | 后果 |
 | --- | --- | --- |
@@ -138,13 +138,27 @@ deliverPromptNow
 
 F1 与本文主题同源（都是「规则文本正确性」），随 P0 一并修；F2 的处置是**删除重复的那套状态**（T0.4），而不是补第三处清理。
 
+### 2.7 落地后实测（0.3.1）
+
+| 项 | 字符 | 说明 |
+| --- | --- | --- |
+| `prompt.md` 原文 | 6,613 | 含分层注释；控制台编辑的就是这份 |
+| resident | 2,620 | 每轮唤醒里的硬规则与场景（场景规则、认人、操作即动作、群聊不是客服队列、不当群管家、模式切换、发送与汇报禁令） |
+| boot | 1,734 | 工具协议 1–7 条 + 一句「低频说明见 `section=ondemand`」 |
+| ondemand | 2,123 | 工具协议 9 条低频 op（等特定的人 / 黑话 / 看图 / 引用与点名 / 合并转发 / 拍一拍 / 表情包 / 偷图 / 语音）+【学习群友策略】 |
+| 投递正文（resident + boot） | **4,356** | `platformPromptFor()` 拼进唤醒提示的那份 |
+| `full`（三层按序拼回） | 6,481 | `section=full` 取到的那份 |
+
+行为提示词正文未动（3,371 字符），改的只是投递方式。唤醒提示的金标夹具已同步重捕：
+52 条唤醒条目里的平台话术段等量缩短，4 条 reminder 不变，ondemand 层不出现在唤醒提示里。
+
 ---
 
 ## 3 不变式
 
 | 编号 | 断言 | 实现落点 |
 | --- | --- | --- |
-| **B1** | 规则可以少给，但不能「给不到」：任何 `omit` / `ref` 都必须留一条可执行的全量获取路径（`admin（op=get_prompt）`） | `ref` 文案里写明路径；`tool` 通道天然满足 |
+| **B1** | 规则可以少给，但不能「给不到」：任何 `omit` / `ref` 都必须留一条可执行的全量获取路径（`admin（op=get_prompt）`） | `ref` 文案里写明 `section=full` / `section=behavior`；`tool` 通道天然满足 |
 | **B2** | 省略只在「同一对端会话 + 资产指纹未变」同时成立时允许 | `createBlockTracker.decide()` 的两个比较项（`sessionId` 与 `fp`） |
 | **B3** | 上下文重建（换会话 / `compact` / `/reset`）必须让省略立即失效 | 换会话由 `sessionId` 比较自动失效；`compact`/`reset` 调 `promptBlocks.forget(key)`（既有一处） |
 | **B4** | 预算只允许裁「可省内容」，不裁本轮状态与安全约束 | 不引入总硬裁：列举类块用 `maxChars`，总量只告警（§4.7） |
@@ -191,12 +205,19 @@ B1–B5 是验收前提：任何一条被破坏，方案即为错误，不接受
 `omit` 不是「什么都不记」：`delivered()` 在不 `full` 时 `wakes += 1`，到 30 次或 12 小时自动重投 ——
 **这就是 DSH 静默压缩后的自愈路径**，不需要另写一套「刷新窗口」逻辑（`REFRESH_EVERY_WAKES` / `REFRESH_EVERY_MS` 就是它）。
 
-调用侧只有三行：
+调用侧只多一个函数：
 
 ```
-const d = promptBlocks.decide(key, sessionId, 'platform', platformPromptText);
-const text = d.empty ? '' : d.full ? platformPromptText
-  : (channel === 'prefix' ? '' : BLOCK_REFS.platform);
+function platformPromptDecide(key, sessionId) {
+  const channel = promptChannelOf(key).channel;          // none / prefix / system / tool
+  const text = platformPromptFor(key);                   // resident + boot
+  if (!text || channel === 'tool') return { delivery: 'omit', track: false, … };
+  if (channel === 'system' || promptDeliveryPolicy().platform === 'full') {
+    return { delivery: 'full', track: false, … };        // 每轮全量，不进台账
+  }
+  const d = promptBlocks.decide(key, sessionId, 'platform', text);
+  return { ...d, delivery: d.full ? 'full' : (channel === 'prefix' ? 'omit' : 'ref'), channel };
+}
 ```
 
 `bootstrap` 唤醒沿用现有写法 `blockPlan = null`（四个块照旧完整给、不记账、不计数）。
@@ -204,8 +225,8 @@ const text = d.empty ? '' : d.full ? platformPromptText
 `BLOCK_REFS` 新增两条，句式与既有两条一致：
 
 ```
-platform: '【平台规则】和上次一样，没有变化（完整内容用 admin（op=get_prompt） 查）。',
-behavior: '【行为规则】同上（完整内容用 admin（op=get_prompt）(section=behavior) 查）。',
+platform: '【平台规则】和上次一样，没有变化（完整内容用 admin（op=get_prompt）(section=full) 查，低频操作手册在 section=ondemand）。',
+behavior: '【行为规则】和上次一样，没有变化（完整内容用 admin（op=get_prompt）(section=behavior) 查）。',
 ```
 
 - 只记指纹不记正文，与 `state/prompt-block-state.json` 同一纪律、同一原子写。
@@ -234,9 +255,9 @@ behavior: '【行为规则】同上（完整内容用 admin（op=get_prompt）(s
 
 接入时三个改动点：
 
-- `behaviorPromptFor()` 拆 `behaviorPromptFull()` / `behaviorPromptRef()`；`wakePromptCtx` 增 `behaviorMode`，`core-behavior-prompt` 按 mode 渲染。
-- `behaviorPrompt.injection` 取值改为 `full | auto | off`（`summary` 分支删除，见 §4.5），`auto` = 走 tracker。
-- `off` 时不进 tracker：不记账、不计数。
+- 拆 `behaviorPromptFull()` / `behaviorPromptDecide()` / `behaviorPromptTextFor()`；`wakePromptCtx` 把 plan 交给 `core-behavior-prompt`。
+- `behaviorPrompt.injection` 取值 `full | auto | off`，缺省 `auto`（走台账）；`summary` 分支与 `summaryChars` 已删除（见 §4.5）。
+- `off` 时不进台账：不记账、不计数。
 
 ### 4.5 删除 `behaviorPrompt.injection = 'summary'`
 
@@ -254,32 +275,36 @@ behavior: '【行为规则】同上（完整内容用 admin（op=get_prompt）(s
 
 ```markdown
 <!-- section: resident -->
-【QQ 场景规则】
-…
+【QQ 场景规则】…、【认人：只认 QQ 号】…、【操作即动作，不是 API】…
+【群聊不是客服队列】…、【不要当群管家/主持人】…、【模式切换只能由管理员确认】…
+【发送与汇报禁令（违反即严重违规）】…
 <!-- /section -->
 
 <!-- section: boot -->
-【QQ 工具协议】第 1、2、3、4、5、7、8 条（每轮都可能用到的高频原语）
+【QQ 工具协议】第 1–7 条（发送 / 令牌与 get_prompt / 先读消息 / 已读水位 / 唤醒与自主权 / 等待与收尾 / 轻量记忆）
+末尾一句：低频操作的完整说明先取 section=ondemand
 <!-- /section -->
 
 <!-- section: ondemand -->
-【QQ 工具协议】其余 9 条 + 【学习群友策略】 + 【不要当群管家/主持人】
+【QQ 工具协议 · 按需部分】9 条（等特定的人 / 黑话 / 看图 / 引用与点名 / 合并转发 / 拍一拍 / 表情包 / 偷图 / 语音）
+【学习群友策略】
 <!-- /section -->
 ```
 
-| 层 | 内容 | 目标字符 | 投递 |
+| 层 | 内容 | 实测字符 | 投递 |
 | --- | --- | --- | --- |
-| resident | 场景规则（精简）、认人、操作即动作、发送与汇报禁令、**模式切换** | ≈1,800 | 会话级 `full` 一次 + `ref` 提醒 |
-| boot | 工具协议高频 7 条（发送 / 令牌与 get_prompt / 先读消息 / 已读水位 / 唤醒与自主权 / 等待与收尾 / 轻量记忆） | ≈1,400 | 会话级 `full` 一次，30 唤醒/12h 或压缩后重投 |
-| ondemand | 低频 op（合并转发、拍一拍、表情包、偷图、语音、看图、黑话、speakerIds、引用细节）+ 学习群友策略 + 群管家禁令 | ≈3,200 | **不主动投**；`admin（op=get_prompt）(section=ondemand)` 取 |
+| resident | 场景规则、认人、操作即动作、群聊不是客服队列、不当群管家、**模式切换**、发送与汇报禁令 | 2,620 | 会话级 `full` 一次 + 不变时一行 `ref` |
+| boot | 工具协议高频 7 条 | 1,734 | 与 resident 同一次投递，30 唤醒/12h 或压缩后重投 |
+| ondemand | 低频 op 9 条 + 学习群友策略 | 2,123 | **不主动投**；`admin（op=get_prompt）(section=ondemand)` 取 |
 
 - 分层判据只有一条：**每轮都可能用到的原语才进 resident/boot**。低频 op 的代价是「用错名字」，
   而这些 op 本身要求先看图/先确认，模型在看懂语境后现查手册是可接受的多一步。
 - 安全不变量必须留在 resident（对照 `RULES.md` 的硬校验清单：模式切换只能由管理员确认、发送禁令、认人只认 QQ 号）。
-- `prompt.md` 仍是唯一真源：控制台编辑的是全文，保存校验（≥500 字符 + 安全不变量）在**去掉注释后的全文**上做，
-  不会被分段破坏。`renderPlatformText()` 按层渲染，`/api/prompt/platform/:id` 接受 `section` 参数。
-- 这是一次工具 ABI 变更（`admin` 组新增可选参数）：要重跑 `npm run build:artifacts`，新会话生效，
-  正在跑的 QQ 会话需 `POST /api/session/reset`。
+- `prompt.md` 仍是唯一真源：控制台编辑的是全文（含分层注释），写口在**解析结果**上校验「三层齐全且每层非空」，
+  结构不合法直接拒绝；读侧遇到坏结构只降级（整份当 resident 投递）并记一次日志，`check-profiles` 把这类文件判失败。
+  `renderPlatformText()` 按层渲染，`GET /api/platform/prompts/:id?section=` 回渲染后的那一层。
+- `admin` 组新增可选参数 `section`。它不进 `artifacts/`（产物只由能力档与 `render.yml` 生成，`npm run verify:artifacts` 无变化）；
+  平台话术每次唤醒现读，改完当轮唤醒即生效，不需要重启。
 
 ### 4.7 预算：只观测，不硬裁
 
@@ -334,19 +359,19 @@ behavior: '【行为规则】同上（完整内容用 admin（op=get_prompt）(s
 
 ## 5 配置与 schema 变更
 
-| 键 / 字段 | 层 | 现状 | 目标 | 写口 |
+| 键 / 字段 | 层 | 改造前 | 落地值 | 写口 |
 | --- | --- | --- | --- | --- |
-| `runtime.prompt` | 能力档 `dsh/capabilities/chat-v2.yml` | 缺省（`none`） | `prefix` | 控制台能力档编辑器 |
-| `promptDelivery.platform` / `.behavior` | `config.json` | 无（视作 `auto`） | `auto`（按 tracker）/ `full`（每轮全量，等同今天） | 控制台注入块页 |
+| `runtime.prompt` | 能力档 `dsh/capabilities/chat-v2.yml` | 缺省（`none`） | `prefix`（ACP 档声明 `system`） | 控制台能力档编辑器 |
+| `promptDelivery.platform` | `config.json` | 无（视作 `auto`） | `auto` / `full`，缺省 `auto` | 控制台注入块页 |
 | `promptDelivery.refreshWakes` / `refreshHours` | `config.json` | 常量 30 / 12 | 同默认，可调（透传给 `createBlockTracker`） | 控制台注入块页 |
-| `behaviorPrompt.injection` | `config.json` | 缺省（`full`） | `full` / `auto` / `off`；`summary` 删除，存量迁移为 `auto` | 控制台注入块页 |
-| `limits.promptBlocks.total` | `config.json` | 未设（0 = 不限） | `20000`，**只告警不裁** | 控制台注入块页 |
+| `behaviorPrompt.injection` | `config.json` | 缺省（`full`） | `full` / `auto` / `off`，缺省 `auto`；`summary` 与 `summaryChars` 已不存在 | 控制台注入块页 |
+| `limits.promptBlocks.total` | `config.json` | 未设（0 = 不限） | `20000`，**只告警不裁**（P3） | 控制台注入块页 |
 | `state/prompt-block-state.json` | `state/` | `{key:{sessionId, blocks:{sticker,slang}}}` | 资产名增 `platform` / `behavior`，形状不变 | `createBlockTracker` |
-| `profile.promptInjected` | `state/sessions/<…>.json` | `{sessionId, at}` | **删除**（tracker 已承担，白名单收紧后旧值自然丢弃） | — |
-| `prompt.md` 段注释 | `profiles/platforms/<id>/prompt.md` | 无 | `<!-- section: resident / boot / ondemand -->` | 控制台平台话术页（原文编辑） |
-| `admin（op=get_prompt）` 的 `section` | 工具面 | 无 | `full` / `resident` / `boot` / `ondemand`（可选，缺省 `full`） | `src/mcp-snowluma-safe.js` + `/api/prompt/platform/:id` |
+| `profile.promptInjected` | `state/sessions/<…>.json` | `{sessionId, at}` | **已删除**（台账承担，白名单收紧后旧值自然丢弃） | — |
+| `prompt.md` 段注释 | `profiles/platforms/<id>/prompt.md` | 无 | 三层必填；缺标记即降级投递并让 `check-profiles` 判失败 | 控制台平台话术页 / `PUT /api/platform/prompts/:id` |
+| `admin（op=get_prompt）` 的 `section` | 工具面 | 无 | `full` / `resident` / `boot` / `ondemand` / `behavior`（可选；缺省回状态与各层体量） | `src/mcp-snowluma-safe.js` + `GET /api/socialV2/prompt?section=` |
 
-回滚字段是 `promptDelivery.platform = 'full'`，**没有 `enabled` 开关**：功能开关会制造第二条代码路径，策略值不会。
+回滚字段是 `promptDelivery.platform = 'full'` 与 `behaviorPrompt.injection = 'full'`，**没有 `enabled` 开关**：功能开关会制造第二条代码路径，策略值不会。
 
 ---
 
@@ -356,12 +381,12 @@ behavior: '【行为规则】同上（完整内容用 admin（op=get_prompt）(s
 - **存量配置**：`behaviorPrompt.injection: 'summary'` 迁移为 `auto` 并记一条日志；`promptDelivery` 缺省不写进 `config.json`（缺省即 `auto`）。
 - **存量行为档案**：不受影响（优化不改档案内容）。F1 修完后，已重置过的档案仍带着旧工具名，需人工核对一次正文。
 - **出厂副本**：`.defaults/<id>.yml` 只放文案，本次不改结构。
-- **回滚**：`promptDelivery.platform = 'full'` 与 `.behavior = 'full'` 两行即回到「每轮全量」（今天的行为），单一代码路径。
+- **回滚**：`promptDelivery.platform = 'full'` 与 `behaviorPrompt.injection = 'full'` 两行即回到「每轮全量」（写进 `config.json`，下一次唤醒生效），单一代码路径。
   能力档 `runtime.prompt` 改回 `none` 只是让平台话术从 `omit` 变 `ref`，不是完全回滚。
-  `prompt.md` 段注释即使保留也不影响（未启用分层时全文照发）。
-- **门禁夹具**：`scripts/fixtures/wake-prompt-golden.json` 是「重构不得改文本」的逐字节基线，
-  本方案是**故意改文本**，必须 `node scripts/test-prompt-golden.mjs --capture` 重捕，
-  且重捕的 diff 要人工确认「只包含规则块由全文变引用/消失」，确认结论写进台账。
+  分层标记是常态，没有「关掉分层」的开关：没有标记的文件整份当 resident 投递。
+- **门禁夹具**：`scripts/fixtures/wake-prompt-golden.json` 是「重构不得改文本」的逐字节基线。
+  本次是**故意改文本**，已用 `node scripts/test-prompt-golden.mjs --capture` 重捕：diff 只有 52 条唤醒条目里的平台话术段等量缩短、4 条 reminder 不变；
+  脱敏同时改为整行锚定，不再把规则正文里提到【会话令牌】的那句话一起吃掉。
 
 ---
 
@@ -372,7 +397,7 @@ behavior: '【行为规则】同上（完整内容用 admin（op=get_prompt）(s
 | 每轮 step=1 `cacheMiss` 中位数 | `state/token-usage.jsonl` 按 `sid+turn` 聚合 | 7,982 → **≤3,000** |
 | 常规轮规则层字符 | `state/prompt-budget.jsonl` 的 `chars.platform + chars.behavior` | 9,741 → **≤100**（`omit` + `ref`，`full` 那轮除外） |
 | 规则层 `full` 频率 | 同上，按 `sessionId` 统计 `mode=full` 占比 | **≤1/30 唤醒**（刷新窗口正常工作时） |
-| 首轮/重投字符 | 同上（`mode=full` 的那一轮） | 6,370 → **≤3,200**（P2 后） |
+| 首轮/重投字符 | 同上（`mode=full` 的那一轮） | 6,481 → **4,356**（resident + boot） |
 | 30 轮后上下文里规则副本数 | `prompt-budget.jsonl` 累计 `full` 次数 | 1（不再是 30） |
 | 旧工具名残留 | 唤醒提示全文 `grep -c 'qq_[a-z_]\+'` | 0 |
 | 被 @/点名必回率 | `state/scheduling.jsonl` | 不低于改造前 30 天均值 |
@@ -411,7 +436,7 @@ behavior: '【行为规则】同上（完整内容用 admin（op=get_prompt）(s
 而 F2 在 T0.4 里随 `promptInjected` 一起消失，不存在「先修一个待删字段」的中间态。
 
 **提交切分**：P0 一个提交（机制 + 平台话术 + F1）；P1 一个提交；
-P2 必须一个提交（工具 `section` 参数与 `artifacts` 同步，不能拆）；P3 一个提交。每批合入前跑 §7 门禁并把输出写进台账。
+P2 必须一个提交（工具 `section` 参数与控制台分段可见性，不能拆）；P3 一个提交；P4 一个提交（定版）。每批合入前跑 §7 门禁并把输出写进台账。
 
 ### P0 · 机制 + 平台话术（一个提交）
 
@@ -444,13 +469,13 @@ P2 必须一个提交（工具 `section` 参数与 `artifacts` 同步，不能�
 | 任务 | 内容 | 触及 |
 | --- | --- | --- |
 | T2.1 | `prompt.md` 加段注释并按 §4.6 重组（不改语义，只挪位置与精简重复表述） | `profiles/platforms/qq/prompt.md`、`prompt.default.md` |
-| T2.2 | `readPlatformPrompt()` / `renderPlatformText()` 支持按层渲染；未标注释的文件视为单层 `resident`（向后兼容） | `src/user-side/prompt.mjs` |
-| T2.3 | `/api/prompt/platform/:id?section=`、`admin（op=get_prompt）` 增可选 `section` | `src/bridge.js`、`src/mcp-snowluma-safe.js` |
-| T2.4 | 重建 artifacts 并更新 `docs/CAPABILITY_CONTRACT.md` 的工具面描述 | `npm run build:artifacts`、文档 |
-| T2.5 | 保存校验改为「去注释后全文」；控制台话术页显示分段预览 | `src/user-side/prompt.mjs`、`public/console/` |
+| T2.2 | `readPlatformPrompt()` / `renderPlatformText()` 按层渲染；未标注释或结构坏的文件降级为单层 `resident`（宁可多花 token，也不能让规则“看着在、其实没投”） | `src/user-side/prompt.mjs` |
+| T2.3 | `GET /api/socialV2/prompt?section=`、`GET /api/platform/prompts/:id?section=`、`admin（op=get_prompt）` 增可选 `section` | `src/bridge.js`、`src/mcp-snowluma-safe.js` |
+| T2.4 | `artifacts/` 只由能力档与 `render.yml` 生成，不含工具 schema：`npm run verify:artifacts` 确认无变化；`section` 写进 `qq_get_prompt` 的入参描述（模型直接看到） | `profiles/`、`src/mcp-snowluma-safe.js` |
+| T2.5 | 写口校验改为「解析后的三层齐全且每层非空」；控制台话术页显示各层体量与每轮投递量 | `src/user-side/prompt.mjs`、`public/console/` |
 | T2.6 | 真机验证：只给 resident+boot 时，模型仍能正确调用 8 组工具；低频 op 需要时会去查手册 | 部署验证 |
 
-预期：`full` 那次 6,370 → ≈3,200；压缩后重投成本同比例下降。
+预期：`full` 那次 6,481 → 投递 4,356；压缩后重投成本同比例下降。
 
 ### P3 · 分块上限与可观测（不引入总硬裁）
 
@@ -462,7 +487,15 @@ P2 必须一个提交（工具 `section` 参数与 `artifacts` 同步，不能�
 | T3.4 | 控制台注入块页：每块「本轮实际字符」列 + `promptDelivery` 两个策略选项 | `public/console/` |
 | T3.5 | `limits.promptBlocks.total = 20000`，只告警不裁 | `config.json` |
 
-### P4 · 缓存友好与压缩策略（可选，看 P0–P2 的实际收益再定）
+### P4 · 定版 0.3.1 与文档收口
+
+| 任务 | 内容 | 触及 |
+| --- | --- | --- |
+| T4.1 | 版本号 0.3.1 全部落点一致（`package.json`、`dsh-baseline.json`、README 徽标、`docs/release/`） | 见 `docs/release/PUBLISHING.md` |
+| T4.2 | 文档同步：本文 §2.7 / §5 / §7 与实现对齐，`docs/README.md` 索引状态改为已落地 | 文档 |
+| T4.3 | 全量门禁（§7）并写台账（`docs/_internal/PROMPT_BUDGET_LEDGER.md`） | `docs/_internal/` |
+
+### P5 · 缓存友好与压缩策略（未排期）
 
 - 复核 `compact` 的 `thresholdTokens` / `idleDelayMs`：每次压缩 = 一次全量重投 + 一轮 miss，压缩别太勤也别太迟。
 - 保持工具定义稳定：不在运行期按会话增删 `tools/list`（Manus 的 mask don't remove）。
@@ -501,3 +534,4 @@ P2 必须一个提交（工具 `section` 参数与 `artifacts` 同步，不能�
 | --- | --- |
 | 2026-11-18 | 初稿：现状取证（字符 / 账本 / 三开关）、B1–B5、三层投递、P0–P4 批次与验收 |
 | 2026-11-18 | v2 结构性修订：改为复用 `createBlockTracker`（删 `promptInjected` 整套状态与 3 处失效入口，F2 随之消失）；`system` 通道单列；删 `promptBudget.enabled` 与 `budget: protected`；删 `injection=summary`；新增 §4.10 可演进性推演；P0 合并为单提交；路由改 `/api/prompt/platform/:id` |
+| 2026-11-18 | 落地回写：P0–P2 已实施（台账接管 `platform`/`behavior`、三层分段、`section` 取用）；§2.7 补实测，§5 改为落地值，路由名改为 `/api/platform/prompts/:id`；P4 改为定版，缓存策略顺延为 P5 |

@@ -16,7 +16,19 @@ import { addBuckets, CN_HOLIDAYS, costOfBuckets, isPeakAt, priceTableFromCatalog
 import { withBuiltin } from '../src/pricing/builtins.mjs';
 import { mergeCatalog, normalizeLocalPricing } from '../src/pricing/store.mjs';
 import { DSH_MODEL_CATALOG, DSH_PRICE_TABLE } from './dsh-price-fixture.mjs';
-const PLATFORM_PROMPT_SAMPLE = '【平台】你在 QQ 里说话。\n\n1. 引用只在必要时用。\n2. 分条发送。';
+// 三层样本用真实的分层标记切开，各层字符数交由同一个解析器算：预览里的体量与实际投递一致。
+const PLATFORM_PROMPT_SAMPLE = [
+  '<!-- section: resident -->',
+  '【平台】你在 QQ 里说话。',
+  '<!-- /section -->',
+  '<!-- section: boot -->',
+  '1. 引用只在必要时用。',
+  '2. 分条发送。',
+  '<!-- /section -->',
+  '<!-- section: ondemand -->',
+  '3. 低频操作：拍一拍。',
+  '<!-- /section -->',
+].join('\n');
 
 import { listBehaviorTypes } from '../src/behaviors/types.mjs';
 import { toolCatalogSnapshot } from '../src/tools/catalog.mjs';
@@ -25,6 +37,7 @@ import { labelsPayload } from '../src/platforms/labels.mjs';
 import { platformPromiseOf } from '../src/platforms/registry.mjs';
 import { sessionToolsCard } from '../src/session/tools.mjs';
 import { createSilenceSchedule, peakPresetRanges } from '../src/silence-schedule.js';
+import { parsePlatformPrompt, PROMPT_SECTIONS } from '../src/user-side/prompt.mjs';
 
 export const projectRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const timestamp = '2026-09-20T08:30:00.000Z';
@@ -32,6 +45,25 @@ const timestamp = '2026-09-20T08:30:00.000Z';
 const FIXTURE_AGENT_TOOLS = readAgentPlatformTools({ root: joinPath(projectRoot, 'profiles', 'agent-platforms'), id: 'dsh' });
 // 用户平台声明的工具面也读真实那一份：会话工具卡在两处算出来的结论必须一致。
 const FIXTURE_PLATFORM_TOOLS = readPlatformTools({ root: joinPath(projectRoot, 'profiles', 'platforms'), id: 'qq' });
+
+/**
+ * 平台话术的预览载荷，与 GET /api/platform/prompts/<id> 同形：正文 + 各层字符数（已去注释）。
+ * 分层体量由真实解析器算，不在这里手抄第二套数字。
+ */
+function fixturePlatformPrompt({ withText = true } = {}) {
+  const parsed = parsePlatformPrompt(PLATFORM_PROMPT_SAMPLE);
+  const payload = {
+    id: 'qq',
+    platform: 'QQ',
+    chars: PLATFORM_PROMPT_SAMPLE.length,
+    sectionChars: Object.fromEntries(PROMPT_SECTIONS.map((name) => [name, parsed.sections[name].length])),
+    segmented: parsed.segmented,
+    problems: parsed.problems,
+    isFactory: true,
+  };
+  if (!withText) return payload;
+  return { ...payload, text: PLATFORM_PROMPT_SAMPLE, sections: parsed.sections, factoryText: PLATFORM_PROMPT_SAMPLE };
+}
 
 /**
  * 注册表响应补两样东西，算法直接调真实的那一份：
@@ -1487,8 +1519,8 @@ export async function startConsoleFixture({ port = 0, original = false, htmlPath
               { id: 'demo-external', name: 'demo-external', description: '离线预览用的外部技能。', path: 'C:/fixture/extensions/skills/demo-external', source: 'user', editable: true, active: true },
             ],
           });
-          case '/api/platform/prompts': return json({ ok: true, prompts: [{ id: 'qq', platform: 'QQ', chars: PLATFORM_PROMPT_SAMPLE.length }] });
-        case '/api/platform/prompts/qq': return json({ ok: true, id: 'qq', platform: 'QQ', text: PLATFORM_PROMPT_SAMPLE, chars: PLATFORM_PROMPT_SAMPLE.length, isFactory: true });
+          case '/api/platform/prompts': return json({ ok: true, prompts: [fixturePlatformPrompt({ withText: false })] });
+        case '/api/platform/prompts/qq': return json({ ok: true, ...fixturePlatformPrompt() });
         case '/api/capabilities': return json({ ok: true, capability: { id: body?.id ?? 'new-cap' }, capabilities: [] });
         case '/api/extensions': return json({
             ok: true,

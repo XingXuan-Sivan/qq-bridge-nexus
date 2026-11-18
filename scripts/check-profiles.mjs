@@ -10,7 +10,8 @@
 //   6. 能力档 audience 只认 access / owner，Agent 平台申报的 defaultCapability 必须真实存在；
 //   7. 渲染闭环：每份能力档都能被该平台的 render.yml 编译成行，不让效果默默装不出；
 //   8. tools.yml 的模块要声明它承担的效果，且效果必须是渲染层认识的；
-//   9. 平台话术与工具面双向对账：话术里只写中立工具名，且只能点本平台装得出的那些。
+//   9. 平台话术与工具面双向对账：话术里只写中立工具名，且只能点本平台装得出的那些；
+//  10. 平台话术按 resident / boot / ondemand 三层分段，结构坏了或空层即失败。
 // 用法：node scripts/check-profiles.mjs
 import fs from 'node:fs';
 import path from 'node:path';
@@ -27,6 +28,7 @@ import { flattenConfig, getEngine, listEngines } from '../src/behaviors/engines.
 import { factoryDir, listFactoryIds, readFactoryText } from '../src/profiles/factory.mjs';
 import { PLATFORMS_ROOT, AGENT_PLATFORMS_ROOT, SHARED_CAPABILITIES_DIR, agentCapabilitiesDir } from '../src/profiles/paths.mjs';
 import { agentPlatformPromptChannels } from '../src/agent-side/runtime-registry.mjs';
+import { parsePlatformPrompt, PROMPT_SECTIONS } from '../src/user-side/prompt.mjs';
 
 const problems = [];
 const warnings = [];
@@ -129,6 +131,15 @@ for (const platform of platforms) {
     }
     for (const op of ops) {
       if (ALL_TOOL_OPS.has(op) && !usableOps.has(op)) note(`平台 ${platform.id} 的 ${name} 用了 op=${op}，但承担它的工具没在 tools.yml 声明`);
+    }
+  }
+  // 分段：唤醒提示只带 resident + boot，ondemand 靠 admin（op=get_prompt）(section=ondemand) 现取。
+  // 结构坏了（未闭合、重名、顺序错、空层）读的时候就只能降级成全文，省 token 的效果静默消失，所以在这里判死。
+  for (const name of ['prompt.md', 'prompt.default.md']) {
+    const parsed = parsePlatformPrompt(fs.readFileSync(path.join(dir, name), 'utf8'));
+    for (const problem of parsed.problems) note(`平台 ${platform.id} 的 ${name} 分段不合法：${problem}`);
+    if (!parsed.segmented) {
+      note(`平台 ${platform.id} 的 ${name} 缺少分层标记，需要 <!-- section: ${PROMPT_SECTIONS.join(' --> / <!-- section: ')} -->`);
     }
   }
 

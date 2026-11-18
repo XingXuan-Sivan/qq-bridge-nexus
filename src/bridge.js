@@ -85,8 +85,11 @@ import { findNearToken, nearTokenError, tokenNoticeBlock, createTokenMissTracker
 import { createBlockTracker, BLOCK_REFS, REFRESH_EVERY_WAKES, REFRESH_EVERY_MS } from './prompt-blocks.js';
 import { PLATFORMS_ROOT, AGENT_PLATFORMS_ROOT, SHARED_CAPABILITIES_DIR, agentCapabilitiesDir } from './profiles/paths.mjs';
 import { createCapabilityStore, platformFlags, normalizeCapability, CAPABILITY_RUNTIME_DEFAULTS } from './capabilities/store.mjs';
-// 平台话术 = profiles/platforms/<id>/prompt.md，读写只经这一层（注入块 core-platform-prompt 用同一份）。
-import { readPlatformPrompt, listPlatformPrompts, writePlatformPrompt, restorePlatformPrompt, renderPlatformText } from './user-side/prompt.mjs';
+// 平台话术 = profiles/platforms/<id>/prompt.md 的三层正文，读写与分层解析只经这一层（注入块 core-platform-prompt 用同一份）。
+import {
+  readPlatformPrompt, listPlatformPrompts, writePlatformPrompt, restorePlatformPrompt,
+  renderPlatformText, deliveredPromptText, promptSectionText, PROMPT_SECTIONS, PROMPT_SECTION_VALUES, DELIVERED_PROMPT_SECTIONS,
+} from './user-side/prompt.mjs';
 // 发送调用的构造与后端称呼：实现是平台专属的（OneBot 动作名、NapCat 程序名），
 // 内核只经 src/user-side/user-platform.mjs 这一道门面问；统一出口是 sendAction
 // （段校验 → 能力降级 → 平台 transport/适配器），四处发送入口全部经它发出。
@@ -4254,7 +4257,7 @@ async function main() {
 
   /**
    * 平台提示词：QQ 里怎么用工具、怎么说话、怎么等。
-   * 只有新能力体系的会话才注入 —— 旧 `qq-*` 预设的 persona 里自带同段文字，重复注入会打架。
+   * 只给带能力档的会话：`capabilityOf(key)` 为空说明这个会话不跑本运行时。
    */
   const PLATFORM_PROMPT_ROOT = PLATFORMS_ROOT;
   function platformIdOf(key) {
@@ -4263,17 +4266,68 @@ async function main() {
     if (parsed) return parsed.platform;
     return platformOfConfig(bridgeCfg ?? {});
   }
+  // 分段结构坏了就降级成「整份当 resident」：规则照常全给，但每个平台只报一次，免得刷日志。
+  const promptStructureReported = new Set();
+  function readPlatformPromptFor(key) {
+    const id = platformIdOf(key);
+    const prompt = readPlatformPrompt({ root: PLATFORM_PROMPT_ROOT, id });
+    if ((!prompt.segmented || prompt.problems.length) && !promptStructureReported.has(id)) {
+      promptStructureReported.add(id);
+      const detail = prompt.problems.length ? prompt.problems.join('；') : '没有分层标记';
+      log(`⚠️ 平台话术没有分层（${id}）：${detail}。本次把全文当 resident 投递，请按 docs/PROMPT_BUDGET.md 的分段约定切开`);
+    }
+    return prompt;
+  }
+  /**
+   * 唤醒提示里的平台话术：resident + boot。
+   * ondemand 不进：低频 op 的散文写在磁盘上，模型需要时用 admin（op=get_prompt）(section=ondemand) 现取。
+   */
   function platformPromptFor(key) {
     if (!capabilityOf(key)) return '';
-    const id = platformIdOf(key);
     try {
-      const prompt = readPlatformPrompt({ root: PLATFORM_PROMPT_ROOT, id });
-      const vars = platformVarsFor(id);
-      return renderPlatformText(prompt.text, vars).trim();
+      const prompt = readPlatformPromptFor(key);
+      return renderPlatformText(deliveredPromptText(prompt), platformVarsFor(prompt.id)).trim();
     } catch (error) {
-      log(`⚠️ 读取平台话术失败（${id}）：${error?.message ?? error}`);
+      log(`⚠️ 读取平台话术失败（${platformIdOf(key)}）：${error?.message ?? error}`);
       return '';
     }
+  }
+  /** 按层取平台话术正文：只在被点名取用时走到这里，不进唤醒提示。 */
+  function platformPromptSectionFor(key, section) {
+    const prompt = readPlatformPromptFor(key);
+    return renderPlatformText(promptSectionText(prompt, section), platformVarsFor(prompt.id)).trim();
+  }
+  /** 各层体量：让模型与管理员知道「还有多少写在磁盘上、没进唤醒提示」。 */
+  function platformPromptSizesFor(key) {
+    try {
+      const prompt = readPlatformPromptFor(key);
+      return {
+        id: prompt.id,
+        segmented: prompt.segmented,
+        chars: {
+          ...prompt.sectionChars,
+          delivered: deliveredPromptText(prompt).length,
+          full: promptSectionText(prompt, 'full').length,
+        },
+      };
+    } catch (error) {
+      log(`⚠️ 读取平台话术失败（${platformIdOf(key)}）：${error?.message ?? error}`);
+      return null;
+    }
+  }
+
+  /**
+   * 规则层全文的取用入口：`admin（op=get_prompt）(section=)` 的合法取值。
+   *
+   * 平台话术三层 + `full`，再加行为档案的 `prompt` 原文 —— 行为档案不是平台话术的一层，
+   * 但两者的「取全文」只能走同一个入口，否则引用行会指向一个取不到东西的地方。
+   */
+  const RULE_SECTIONS = Object.freeze([...PROMPT_SECTION_VALUES, 'behavior']);
+  /** 行为规则体量：让模型知道磁盘上还有一份全文可取。 */
+  function behaviorPromptSizesFor(key) {
+    const text = behaviorPromptFull(key);
+    if (!text) return null;
+    return { id: behaviorFor(key)?.id ?? behaviorRefOf(key), chars: { full: text.length } };
   }
 
   /**
@@ -7140,7 +7194,16 @@ async function main() {
             }
             if (!id) { sendJson({ ok: false, error: '缺少平台 id' }, 400); return; }
             if (req.method === 'GET') {
-              sendJson({ ok: true, prompt: readPlatformPrompt({ root: platformRoot, id }) });
+              const prompt = readPlatformPrompt({ root: platformRoot, id });
+              // `section`：只看渲染后的那一层（控制台预览分段用）；不带就回整份（正文 + 各层字符数）。
+              const section = String(url.searchParams.get('section') ?? '').trim();
+              if (!section) { sendJson({ ok: true, prompt }); return; }
+              if (!PROMPT_SECTION_VALUES.includes(section)) {
+                sendJson({ ok: false, error: `section 只能是 ${PROMPT_SECTION_VALUES.join(' / ')}` }, 400);
+                return;
+              }
+              const text = renderPlatformText(promptSectionText(prompt, section), platformVarsFor(id)).trim();
+              sendJson({ ok: true, prompt: { id: prompt.id, platform: prompt.platform, section, chars: text.length, text } });
               return;
             }
             if (req.method === 'PUT') {
@@ -8846,6 +8909,24 @@ async function main() {
           if (req.headers['x-agent-token'] && !agentTokenOk(key, req.headers['x-agent-token'])) { sendJson({ ok: false, error: 'agent token 无效' }, 403); return; }
           if (req.headers['x-agent-token'] && !v2SessionAllowed(key)) { sendJson({ ok: false, error: '目标不在当前模式允许范围内' }, 403); return; }
           if (req.headers['x-agent-token'] && !v2ToolEnabled('getPrompt')) { sendJson({ ok: false, error: '工具未启用：admin（op=get_prompt）' }, 403); return; }
+          // `section`：只取规则正文的那一层。规则正文不跟状态一起回 ——
+          // 每层多少字、要不要取由调用方定，这就是引用行里「完整内容自己取」的那条路。
+          const section = String(url.searchParams.get('section') ?? '').trim();
+          if (section) {
+            if (!RULE_SECTIONS.includes(section)) {
+              sendJson({ ok: false, error: `section 只能是 ${RULE_SECTIONS.join(' / ')}` }, 400);
+              return;
+            }
+            let text = '';
+            try {
+              text = section === 'behavior' ? behaviorPromptFull(key) : platformPromptSectionFor(key, section);
+            } catch (error) {
+              sendJson({ ok: false, error: error?.message ?? '读取规则正文失败' }, 500);
+              return;
+            }
+            sendJson({ ok: true, key, section, chars: text.length, text });
+            return;
+          }
           const st = getSocialV2State(key);
           // 让 prompt 里的表情摘要尽量新鲜：按 TTL 同步一次 QQ 收藏表情（失败不阻塞）。
           if (cfg.socialV2?.sticker?.enabled !== false) {
@@ -8879,6 +8960,12 @@ async function main() {
               line: selfIdentityTextV2().trim() || null
             },
             role: { name: roleNameForPrompt, hint: roleHintForPrompt },
+            // 规则正文不进这里（每轮都带着就不叫省 token 了）：只给各层体量，正文用 `section` 现取。
+            rules: {
+              platform: platformPromptSizesFor(key),
+              behavior: behaviorPromptSizesFor(key),
+              hint: `正文不在本返回值里：平台话术用 section=${PROMPT_SECTIONS.join(' / ')} / full 取，行为规则用 section=behavior 取；唤醒提示每轮带 ${DELIVERED_PROMPT_SECTIONS.join(' + ')}。`,
+            },
             recommended: cfg.socialV2?.provideRecommendations === false ? null : {
               wake: cfg.socialV2?.wake ?? {},
               send: cfg.socialV2?.send ?? {},

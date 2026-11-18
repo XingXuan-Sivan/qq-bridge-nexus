@@ -404,6 +404,12 @@ try {
     assert.equal(await page.locator('#behaviorPromptSave').count(), 0, '提示词卡不再有独立保存按钮');
     // 平台话术与行为档案同在「话术与行为」，但各自有自己的宿主与保存路径。
     assert.equal(await page.locator('#platformPromptCard').count(), 1, '平台话术卡在「话术与行为」里');
+    await page.waitForSelector('#platformPromptCard .prompt-card-body', { timeout: 5000 });
+    // 分段体量行跟着正文一起出来：说清哪两层进唤醒提示、ondemand 有多少留在磁盘上。
+    const sectionNote = await page.locator('#platformPromptSections').textContent();
+    assert.match(sectionNote, /resident \+ boot = [\d,]+ \+ [\d,]+ 字/, '分段体量行给出每轮投递的层与字数');
+    assert.match(sectionNote, /ondemand [\d,]+ 字/, '分段体量行给出留在磁盘上的体量');
+    assert.doesNotMatch(sectionNote, /⚠️/, '分段结构合法时不报警');
     await page.waitForSelector('#behaviorPromptCard .prompt-card-body', { timeout: 5000 });
     assert.ok(await page.locator('#behaviorPromptCard [data-prompt-edit], #behaviorPromptCard [data-prompt-save]').count() > 0, '提示词卡有编辑/保存按钮');
     // 版式跟能力页同一套：面板自己出两段分区（清单 / 内容），分区里不再套一层卡。

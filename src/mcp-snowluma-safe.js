@@ -451,11 +451,16 @@ defineOp(
 // ── 二代仿真模式（reserved2）工具 ─────────────────────────────────────────
 defineOp(
   'qq_get_prompt',
-  '查看当前二代仿真模式的提示词/角色/推荐值/可用工具/当前唤醒配置（只读）。',
-  { key: z.string().describe('会话 key，格式 group:群号 或 private:QQ号'), token: z.string().describe('会话令牌（见唤醒提示中的【会话令牌】）') },
-  async ({ key, token }) => {
+  '查看当前二代仿真模式的提示词/角色/推荐值/可用工具/当前唤醒配置（只读）。规则正文不随状态返回：只取某一层时传 section。',
+  {
+    key: z.string().describe('会话 key，格式 group:群号 或 private:QQ号'),
+    token: z.string().describe('会话令牌（见唤醒提示中的【会话令牌】）'),
+    section: z.enum(['resident', 'boot', 'ondemand', 'full', 'behavior']).optional().describe('只取规则正文：resident=每轮都在的硬规则，boot=高频工具原语，ondemand=低频操作手册，full=平台话术三层全文，behavior=行为规则全文；省略则回状态与各层体量')
+  },
+  async ({ key, token, section }) => {
     try {
-      const data = await agentApi(`/api/socialV2/prompt?key=${encodeURIComponent(key)}`, { headers: { 'x-agent-token': token } });
+      const query = `key=${encodeURIComponent(key)}${section ? `&section=${encodeURIComponent(section)}` : ''}`;
+      const data = await agentApi(`/api/socialV2/prompt?${query}`, { headers: { 'x-agent-token': token } });
       return { content: [{ type: 'text', text: serializeModelData(data) }] };
     } catch (error) {
       return { content: [{ type: 'text', text: `获取提示词失败：${error?.message ?? error}` }], isError: true };

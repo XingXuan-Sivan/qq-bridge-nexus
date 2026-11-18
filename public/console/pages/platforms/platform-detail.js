@@ -417,31 +417,54 @@ function mountConfig(item) {
 function voiceHtml(item) {
   const hasBehaviors = (item.assets?.behaviors ?? []).length > 0;
   return `<div class="prompt-card" id="platformPromptCard"></div>
+    <p class="meta" id="platformPromptSections" role="status"></p>
     ${hasBehaviors ? '<div class="detail-sections" id="platformBehaviorsHost"></div>' : ''}`;
+}
+
+/**
+ * 分段体量：管理员要能一眼看出「每轮投递的是哪两层、还有多少留在磁盘上」。
+ * 数字来自后端的 sectionChars（已去掉分层注释），前端不重复解析。
+ */
+function promptSectionsNote(prompt) {
+  const n = (value) => Number(value ?? 0).toLocaleString('zh-CN');
+  if (!prompt?.segmented) {
+    const detail = (prompt?.problems ?? []).join('；');
+    return detail
+      ? `⚠️ 分段结构不合法（${detail}）：整份会当 resident 每轮投递，改完保存即可恢复。`
+      : '⚠️ 没有分层标记：整份会当 resident 每轮投递。按 resident / boot / ondemand 切开后才省 token。';
+  }
+  const chars = prompt.sectionChars ?? {};
+  return `每轮唤醒投递 resident + boot = ${n(chars.resident)} + ${n(chars.boot)} 字；`
+    + `ondemand ${n(chars.ondemand)} 字留在磁盘上，模型用 admin（op=get_prompt）(section=ondemand) 现取。`;
 }
 
 /** 平台提示词：正文来自 /api/platform/prompts/<id>，保存与还原都由提示词卡自己收口。 */
 async function mountVoice(item) {
   const host = root?.querySelector('#platformPromptCard');
   if (!host) return;
+  const note = root?.querySelector('#platformPromptSections');
+  const renderNote = (prompt) => { if (note) note.textContent = promptSectionsNote(prompt); };
   const resp = await api(`/api/platform/prompts/${encodeURIComponent(item.id)}`);
   const doc = resp?.prompt ?? resp;
   if (!resp?.ok || !doc) throw new Error(resp?.error || '读取平台提示词失败');
+  renderNote(doc);
   promptCard = mountPromptCard(host, {
     title: '平台提示词',
-    hint: '这一层只写「在这个平台怎么当人」：群聊礼仪、引用与分条、该说不该说、发送禁令。占位符 {platform}、{displayName}、{owner} 由适配器渲染；保存写入 prompt.md，下一轮唤醒生效。',
+    hint: '这一层只写「在这个平台怎么当人」：群聊礼仪、引用与分条、该说不该说、发送禁令。三层按 resident → boot → ondemand 顺序用 section 注释围出，只有 resident 与 boot 进唤醒提示；占位符 {platform}、{displayName}、{owner} 由适配器渲染。保存写入 prompt.md，下一轮唤醒生效。',
     value: doc.text ?? '',
     factory: doc.factoryText ?? '',
     onSave: async () => {
       const r = await api(`/api/platform/prompts/${encodeURIComponent(item.id)}`, 'PUT', { text: promptCard.getValue() });
       if (!r?.ok) throw new Error(r?.error || '保存失败');
       showConsoleToast('平台提示词已保存');
-      return { text: r.prompt?.text ?? promptCard.getValue(), factory: doc.factoryText ?? '' };
+      if (r.prompt) renderNote(r.prompt);
+      return { text: r.prompt?.text ?? promptCard.getValue(), factory: r.prompt?.factoryText ?? doc.factoryText ?? '' };
     },
     onRestore: async () => {
       const r = await api(`/api/platform/prompts/${encodeURIComponent(item.id)}/restore`, 'POST', {});
       if (!r?.ok) throw new Error(r?.error || '还原失败');
       showConsoleToast('已还原出厂');
+      if (r.prompt) renderNote(r.prompt);
       return { text: r.prompt?.text ?? '', factory: r.prompt?.factoryText ?? '' };
     },
   });

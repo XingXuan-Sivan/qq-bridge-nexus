@@ -26,7 +26,7 @@ export function blockFingerprint(text) {
 export const BLOCK_REFS = {
   slang: '【群聊黑话表】和上次一样，没有变化（需要时用 slang（op=slang_query） 查）。',
   sticker: '【表情包】策略和常用表情都和上次一样（完整列表用 act（op=list_stickers） 查，没备注的先 act（op=get_sticker_image） 看图）。',
-  platform: '【平台规则】和上次一样，没有变化（完整内容用 admin（op=get_prompt） 查）。',
+  platform: '【平台规则】和上次一样，没有变化（完整内容用 admin（op=get_prompt）(section=full) 查，低频操作手册在 section=ondemand）。',
   behavior: '【行为规则】和上次一样，没有变化（完整内容用 admin（op=get_prompt）(section=behavior) 查）。',
 };
 

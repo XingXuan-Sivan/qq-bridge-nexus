@@ -11,7 +11,7 @@ import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join as joinPath } from 'node:path';
 import { createScheduler } from '../src/scheduler/engine.js';
-import { parseKey } from '../src/session/key.mjs';
+import { isSessionKey, parseKey } from '../src/session/key.mjs';
 import { addBuckets, CN_HOLIDAYS, costOfBuckets, isPeakAt, priceTableFromCatalog, ratesAt, tierAt, totalTokensOf, ZERO_BUCKETS } from '../src/model-prices.js';
 import { withBuiltin } from '../src/pricing/builtins.mjs';
 import { mergeCatalog, normalizeLocalPricing } from '../src/pricing/store.mjs';
@@ -100,21 +100,28 @@ const PRICING_UNPRICED_MODEL = 'deepseek-chat-0715';
 // 所以本机覆盖一改，历史会话的金额与逐模型覆盖清单会一起变（与账本读取路径同一条规则）。
 const USAGE_CONVERSATIONS = [
   {
-    key: 'group:123456789', model: PRICING_DEFAULT_MODEL, turns: 42, steps: 231, unattributed: 0.02,
+    key: 'qq:group:123456789', model: PRICING_DEFAULT_MODEL, turns: 42, steps: 231, unattributed: 0.02,
     buckets: { cacheMiss: 41230, cacheHit: 1284000, cacheWrite: 0, output: 18420, reasoning: 0 },
   },
   {
-    key: 'private:100001', model: PRICING_DEFAULT_MODEL, turns: 9, steps: 48, unattributed: 0,
+    key: 'qq:private:100001', model: PRICING_DEFAULT_MODEL, turns: 9, steps: 48, unattributed: 0,
     buckets: { cacheMiss: 8600, cacheHit: 210400, cacheWrite: 0, output: 3900, reasoning: 0 },
   },
+  // 没有平台前缀的键在新口径下就是不合法的：卡片要把它画成「未归属」，
+  // 而不是替它猜一个 qq（猜错了就会把内部用量算进某个群的账）。
   {
     key: 'internal:黑话学习', model: PRICING_DEFAULT_MODEL, turns: 3, steps: 11, unattributed: 0,
     buckets: { cacheMiss: 2200, cacheHit: 18000, cacheWrite: 0, output: 900, reasoning: 0 },
   },
   // 会话单独选过、价目表里还没有的模型：token 照记，金额为 0（不是「免费」，是「没法算」）。
   {
-    key: 'group:555666777', model: PRICING_UNPRICED_MODEL, turns: 2, steps: 6, unattributed: 0,
+    key: 'qq:group:555666777', model: PRICING_UNPRICED_MODEL, turns: 2, steps: 6, unattributed: 0,
     buckets: { cacheMiss: 9000, cacheHit: 39000, cacheWrite: 0, output: 3200, reasoning: 0 },
+  },
+  // 第二个平台：平台列、平台筛选与「按平台拆分」都得有非 qq 的数据才验得出来。
+  {
+    key: 'lark:group:oc_9f2c1a', model: PRICING_DEFAULT_MODEL, turns: 7, steps: 33, unattributed: 0,
+    buckets: { cacheMiss: 7400, cacheHit: 168000, cacheWrite: 0, output: 4200, reasoning: 0 },
   },
 ];
 
@@ -221,6 +228,14 @@ function pricingFixture(state) {
   };
 }
 
+/** 账本 keyMeta() 的同形夹具：合法键拆出平台 / 类型 / id，非法键整条标成「未归属」。 */
+function fixtureKeyMeta(key) {
+  if (!isSessionKey(key)) return { platform: '', account: '', kind: '', id: '', valid: false };
+  const parsed = parseKey(key);
+  if (!parsed) return { platform: '', account: '', kind: '', id: '', valid: false };
+  return { platform: parsed.platform, account: parsed.account, kind: parsed.type, id: parsed.id, valid: true };
+}
+
 function usageSummaryFixture(state) {
   const priceTable = pricingTableFixture(state);
   // 金额一律按当前价目表现算：本机覆盖一改，已有 token 的金额跟着变（账本里不多存一份金额）。
@@ -230,6 +245,8 @@ function usageSummaryFixture(state) {
     const input = item.buckets.cacheMiss + item.buckets.cacheHit + item.buckets.cacheWrite;
     return {
       key: item.key,
+      // 与账本同一条规则：能 parseKey 才是合法会话键，否则整条记为「未归属」。
+      ...fixtureKeyMeta(item.key),
       sessionIds: [`fixture-session-${item.key.replace(/\W/g, '')}`],
       sessions: 1,
       buckets: item.buckets,
@@ -254,6 +271,40 @@ function usageSummaryFixture(state) {
   const input = buckets.cacheMiss + buckets.cacheHit + buckets.cacheWrite;
   const turns = conversations.reduce((acc, c) => acc + c.turns, 0);
   const steps = conversations.reduce((acc, c) => acc + c.steps, 0);
+  // 与账本同一条派生口径：四个指标按平台再切一刀（前端只负责画，不再重算）。
+  const byPlatformMap = new Map();
+  for (const c of conversations) {
+    const pid = c.platform || '';
+    const acc = byPlatformMap.get(pid) || {
+      platform: pid,
+      valid: Boolean(c.valid),
+      conversations: 0,
+      buckets: { ...ZERO_BUCKETS },
+      cost: 0,
+      turns: 0,
+      steps: 0,
+      unpriced: false,
+      unpricedTokens: 0,
+    };
+    acc.conversations += 1;
+    acc.buckets = addBuckets(acc.buckets, c.buckets);
+    acc.cost += c.cost;
+    acc.turns += c.turns;
+    acc.steps += c.steps;
+    acc.unpriced ||= c.unpriced;
+    acc.unpricedTokens += c.unpricedTokens;
+    byPlatformMap.set(pid, acc);
+  }
+  const byPlatform = [...byPlatformMap.values()].map((row) => {
+    const tokIn = row.buckets.cacheMiss + row.buckets.cacheHit + row.buckets.cacheWrite;
+    return {
+      ...row,
+      totalTokens: totalTokensOf(row.buckets),
+      inputTokens: tokIn,
+      cacheHitRate: tokIn > 0 ? row.buckets.cacheHit / tokIn : 0,
+      avgCostPerTurn: row.turns > 0 ? row.cost / row.turns : 0,
+    };
+  }).sort((a, b) => b.cost - a.cost || a.platform.localeCompare(b.platform));
   const peakNow = priceTable ? isPeakAt(USAGE_AT, priceTable) : null;
   return {
     ok: true,
@@ -288,6 +339,7 @@ function usageSummaryFixture(state) {
       cacheHitRate: input > 0 ? buckets.cacheHit / input : 0,
       avgCostPerTurn: turns > 0 ? cost / turns : 0,
       avgCostPerStep: steps > 0 ? cost / steps : 0,
+      byPlatform,
     },
     conversations,
     ledger: { file: '(fixture)', journalLines: 0, maxLines: 20000, droppedLines: 0, sessions: conversations.length, baselines: conversations.length, samples: steps, lastIngestAt: USAGE_AT, lastCompactedAt: 0, priceVersion: priceTable?.version ?? '' },
@@ -397,11 +449,14 @@ function usageSeriesFixture(hoursRaw) {
 }
 
 function usageTurnsFixture(key) {
-  const target = key || 'group:123456789';
+  const target = key || 'qq:group:123456789';
   const base = Date.parse(timestamp);
   const rows = [];
   for (let i = 0; i < 6; i += 1) {
     const buckets = { cacheMiss: 900 + i * 120, cacheHit: 32000 + i * 800, cacheWrite: 0, output: 420 + i * 30, reasoning: 0 };
+    // 最后一轮模拟「已并入开场基线」：金额照样算得出来，但不能再和其它行相加，
+    // 界面会给它挂一个「含基线」标记，而不是把金额抹成「—」。
+    const counted = i < 5;
     rows.push({
       sessionId: `fixture-session-${target.replace(/\W/g, '')}`,
       key: target,
@@ -413,23 +468,27 @@ function usageTurnsFixture(key) {
       model: 'deepseek-flash',
       provider: 'deepseek-official',
       buckets,
+      counted,
       cost: (buckets.cacheMiss / 1e6) * 1 + (buckets.cacheHit / 1e6) * 0.02 + (buckets.output / 1e6) * 4,
       tier: i === 1 ? 'peak' : (i === 4 ? 'mixed' : 'off'),
     });
   }
   const cost = rows.reduce((acc, t) => acc + t.cost, 0);
+  const countedCost = rows.filter((t) => t.counted).reduce((acc, t) => acc + t.cost, 0);
   return {
     ok: true,
     generatedAt: base,
     currency: 'CNY',
     symbol: USAGE_SYMBOL,
     key: target,
+    ...fixtureKeyMeta(target),
     sessionIds: [`fixture-session-${target.replace(/\W/g, '')}`],
     sessions: 1,
     steps: rows.reduce((acc, t) => acc + t.steps, 0),
+    turnTotal: rows.length,
     cost,
-    attributedCost: cost,
-    unattributedCost: 0.0123,
+    attributedCost: countedCost,
+    unattributedCost: cost - countedCost,
     buckets: rows.reduce((acc, t) => ({
       cacheMiss: acc.cacheMiss + t.buckets.cacheMiss,
       cacheHit: acc.cacheHit + t.buckets.cacheHit,
@@ -449,11 +508,14 @@ function usageTurnsFixture(key) {
 
 function usageRecentFixture() {
   const base = Date.parse(timestamp);
+  const keys = ['qq:group:123456789', 'qq:private:100001', 'lark:group:oc_9f2c1a'];
   const rows = [];
   for (let i = 0; i < 8; i += 1) {
+    const key = keys[i % keys.length];
     rows.push({
       time: base - i * 45_000,
-      key: i % 3 === 2 ? 'private:100001' : 'group:123456789',
+      key,
+      ...fixtureKeyMeta(key),
       sessionId: 'fixture-session',
       turn: 42 - Math.floor(i / 4),
       step: 1 + (i % 4),

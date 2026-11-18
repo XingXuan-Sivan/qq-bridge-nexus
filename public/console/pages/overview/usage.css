@@ -38,3 +38,6 @@
 #section-usage .usage-legend i.peak { background:var(--warn-fg-strong) }
 #section-usage .usage-legend i.off { background:var(--accent) }
 #section-usage .usage-legend i.mixed { background:var(--accent-hover) }
+/* 逐轮金额里「已含在开场基线」的部分：金额照常显示，但压暗并挂一个标记，提醒不能相加 */
+#section-usage .usage-cost-baseline { display:inline-flex; align-items:center; gap:6px; color:var(--muted); white-space:nowrap }
+#section-usage .usage-cost-baseline .tag { font-size:10px; padding:0 6px; line-height:16px; color:var(--muted) }

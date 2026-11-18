@@ -1,6 +1,7 @@
 // 令牌与花费 / 上下文压缩：已并入运行总览页，本模块由 overview/page.js 调 init()。
 import { api } from '../../js/api.js';
 import { esc, showConsoleToast } from '../../js/ui.js';
+import { conversationTypeLabel, conversationTypeTone, platformFilterOptions, platformLabel } from '../../js/registry.js';
 import { getCurrentPage, onPageRefresh, setConsolePage } from '../../js/router.js';
 import { setMsg } from '../../components/message/message.js';
 import { renderFields } from '../../components/form/form.js';
@@ -153,6 +154,10 @@ async function refreshUsageChart() {
 // 金额一律在渲染时算，价目表改了不需要重算历史。
 let usageSelectedKey = '';
 let usageConversationsCache = [];
+// 3 秒轮询会在数据变化时重建整个表格；筛选值必须存在模块里，
+// 否则用户刚选中「仅私聊」，下一条采样到达就把下拉退回「全部」。
+let usagePlatformFilter = 'all';
+let usageKindFilter = 'all';
 
 function usageNum(n) {
   const v = Number(n) || 0;
@@ -201,6 +206,51 @@ function usageTierTag(tier) {
   return '<span class="meta">—</span>';
 }
 
+// ── 会话 key 的展示 ─────────────────────────────────────────────────────
+// 平台 / 类型 / id 一律用服务端派生好的字段，前端不自己 split(':')：
+// `platform@account:` 前缀拆不对，旧写法（`private:123`）也没有平台，
+// 拆错就会把私聊画成群聊。
+function usagePlatformText(platform) {
+  return platform ? platformLabel(platform) : '—';
+}
+function usageKindTag(kind, valid) {
+  if (!valid) return '<span class="tag tag--danger">未归属</span>';
+  const tone = conversationTypeTone(kind);
+  return `<span class="tag${tone ? ' ' + tone : ''}">${esc(conversationTypeLabel(kind) || kind || '—')}</span>`;
+}
+function usageSessionLabel(meta, fallbackKey) {
+  if (!meta || !meta.valid) return String(fallbackKey ?? '—');
+  return [platformLabel(meta.platform), conversationTypeLabel(meta.kind), meta.id].filter(Boolean).join(' · ');
+}
+
+// ── 四指标按平台拆分 ─────────────────────────────────────────────────────
+// 多平台并存时顶部四个指标是「全部平台合计」；这一行把它们按平台拆开，
+// 否则接上第二个平台后没人看得出钱花在哪个平台。
+function renderUsagePlatformSplit(t, sym) {
+  const host = document.getElementById('usagePlatformSplit');
+  if (!host) return;
+  const list = Array.isArray(t.byPlatform) ? t.byPlatform.filter((p) => p.platform) : [];
+  // 只有一个平台时收起来：合计本来就等于它，拆开只是重复。
+  if (list.length < 2) {
+    host.hidden = true;
+    host.dataset.platformSig = '';
+    host.innerHTML = '';
+    return;
+  }
+  const sig = list.map((p) => [p.platform, p.cost, p.totalTokens, p.turns].join(',')).join('|');
+  if (host.dataset.platformSig === sig) return;
+  host.dataset.platformSig = sig;
+  host.hidden = false;
+  host.innerHTML = list.map((p) => (
+    '<span class="usage-platform-chip">'
+    + '<span class="usage-platform-chip-name">' + esc(platformLabel(p.platform)) + '</span>'
+    + '<span class="usage-platform-chip-value">' + usageMoney(p.cost, sym) + '</span>'
+    + '<span class="meta">' + usageNum(p.totalTokens) + ' token ｜ 命中 ' + usagePct(p.cacheHitRate)
+    + ' ｜ ' + usageNum(p.turns) + ' 轮 ｜ ' + usageMoney(p.avgCostPerTurn, sym) + '/轮</span>'
+    + '</span>'
+  )).join('');
+}
+
 function usageTable(box, { sig, ...opts }) {
   // 3 秒轮询不得打断用户正在用的搜索/筛选/分页：数据没变就不重建。
   if (box.dataset.usageSig === sig) return false;
@@ -212,8 +262,22 @@ function usageTable(box, { sig, ...opts }) {
 
 function usageKeyFilterOptions(selected) {
   return usageConversationsCache.length
-    ? usageConversationsCache.map((c) => ({ value: String(c.key ?? ''), label: String(c.key ?? '') }))
+    ? usageConversationsCache.map((c) => ({ value: String(c.key ?? ''), label: usageSessionLabel(c, c.key) }))
     : [{ value: selected || '', label: selected || '（暂无会话）' }];
+}
+
+// 平台下拉：登记过的平台 + 数据里出现过的（注册表还没加载完也不丢项）。
+function usagePlatformOptions() {
+  return platformFilterOptions(usageConversationsCache.map((c) => c.platform));
+}
+
+// 类型下拉：只列数据里出现过的类型；插件新增类型（channel / thread）也能直接筛。
+function usageKindOptions() {
+  const seen = new Set(usageConversationsCache.map((c) => String(c.kind ?? '')).filter(Boolean));
+  return [
+    { value: 'all', label: '全部类型' },
+    ...[...seen].sort().map((kind) => ({ value: kind, label: '仅' + conversationTypeLabel(kind) })),
+  ];
 }
 
 function renderUsageConversations(r) {
@@ -229,14 +293,17 @@ function renderUsageConversations(r) {
   const maxCost = Math.max(...list.map((x) => Number(x.cost) || 0), 0);
   const rows = list.map((c) => {
     const key = String(c.key ?? '');
-    const isInternal = key.startsWith('internal:');
-    const type = isInternal ? '<span class="tag tag--primary">内部</span>'
-      : (key.startsWith('private:') ? '<span class="tag tag--primary">私聊</span>' : '<span class="tag tag--success">群</span>');
     const b = c.buckets || {};
+    // 平台与类型是两列独立维度，ID 再单独一列：同一个群号出现在两个平台上不是同一个会话。
+    const name = c.valid
+      ? '<a class="usage-key-link" href="#sessions" data-open-session="' + esc(key) + '">' + esc(c.id) + '</a>'
+      : '<span class="meta">' + esc(key) + '</span>';
     return {
+      attrs: { 'data-filter-platform': String(c.platform ?? ''), 'data-filter-kind': String(c.kind ?? '') },
       cells: [
-        '<a class="usage-key-link" href="#sessions" data-open-session="' + esc(key) + '">' + esc(key) + '</a>',
-        type,
+        esc(usagePlatformText(c.platform)),
+        usageKindTag(c.kind, c.valid),
+        name,
         usageNum(c.turns),
         usageNum(c.steps),
         usageNum(b.cacheMiss),
@@ -248,22 +315,34 @@ function renderUsageConversations(r) {
       ],
     };
   });
-  const sig = 'conv:' + list.map((c) => [c.key, c.cost, c.turns, c.steps, c.buckets?.cacheHit, c.buckets?.cacheMiss].join(',')).join('|');
+  const sig = 'conv:' + list.map((c) => [c.key, c.cost, c.turns, c.steps, c.buckets?.cacheHit, c.buckets?.cacheMiss, c.platform, c.kind].join(',')).join('|');
   const changed = usageTable(box, {
     sig,
     columns: [
-      { label: '会话', width: 260 }, { label: '类型', width: 80 }, { label: '轮数', width: 70 }, { label: '步数', width: 70 },
+      { label: '平台', width: 100 }, { label: '类型', width: 80 }, { label: '会话', width: 200 },
+      { label: '轮数', width: 70 }, { label: '步数', width: 70 },
       { label: '未命中输入', width: 110 }, { label: '命中输入', width: 110 }, { label: '命中率', width: 80 }, { label: '输出', width: 90 },
       { label: '花费', width: 90 }, { label: '占比', width: 150 },
     ],
     rows,
     pageSize: 10,
     search: { placeholder: '搜索会话…' },
+    filters: [
+      { id: 'platform', label: '平台', value: usagePlatformFilter, options: usagePlatformOptions() },
+      { id: 'kind', label: '类型', value: usageKindFilter, options: usageKindOptions() },
+    ],
     meta: '共 ' + list.length + ' 个会话',
     empty: '没有匹配的会话。',
   });
   if (!changed) return;
   applyUsageBarWidths(box);
+  // 记住筛选值：下一次因新数据重建时用它把下拉复原（表格自身只负责隐藏行）。
+  box.querySelectorAll('[data-filter]').forEach((sel) => sel.addEventListener('change', () => {
+    const platform = box.querySelector('[data-filter="platform"]');
+    const kind = box.querySelector('[data-filter="kind"]');
+    usagePlatformFilter = platform ? platform.value : 'all';
+    usageKindFilter = kind ? kind.value : 'all';
+  }));
   const totals = r.totals || {};
   if (Number(totals.unattributedCost) > 0) {
     box.insertAdjacentHTML('beforeend', '<div class="meta u-p-8-10">其中 ' + usageMoney(totals.unattributedCost, sym) + ' 来自更早的回合：它们只剩累计值（在逐轮快照窗口之外），无法再拆到具体某一轮。</div>');
@@ -296,9 +375,19 @@ function renderUsageTurns(r) {
   const sym = r.symbol || '¥';
   const key = String(r.key || usageSelectedKey || '');
   if (scope) {
+    // 会话显示成「平台 · 类型 · id」。开场基线（整条会话日志的权威累计）会把之前的
+    // 采样整段覆盖，那些轮次的钱已经算在基线那一笔里了，所以这里拆成「逐轮可核」与
+    // 「已并入开场基线」两段，并说清后者不能和前者相加。
+    const covered = rowsData.filter((t) => t.counted === false).length;
+    const resolved = Number(r.attributedCost) || 0;
+    const coveredCost = Math.max(0, (Number(r.cost) || 0) - resolved);
+    const total = Number(r.turnTotal) || rowsData.length;
     scope.textContent = key
-      ? key + ' ｜ 共 ' + rowsData.length + ' 轮可追溯 ｜ 已归属 ' + usageMoney(r.attributedCost, sym)
-        + (Number(r.unattributedCost) > 0 ? ' ｜ 未逐轮归属 ' + usageMoney(r.unattributedCost, sym) : '')
+      ? usageSessionLabel(r, key) + ' ｜ 共 ' + total + ' 轮'
+        + (total > rowsData.length ? '（本次取回 ' + rowsData.length + ' 条）' : '')
+        + ' ｜ 逐轮可核 ' + usageMoney(resolved, sym)
+        + (coveredCost > 0 ? ' ｜ 已并入开场基线 ' + usageMoney(coveredCost, sym) + '（不计入逐轮合计）' : '')
+        + (covered > 0 ? ' ｜ 其中 ' + covered + ' 轮金额来自开场基线' : '')
       : '—';
   }
   if (!rowsData.length) {
@@ -308,6 +397,8 @@ function renderUsageTurns(r) {
   }
   const rows = rowsData.map((t) => {
     const b = t.buckets || {};
+    // 金额照常显示；被基线覆盖的轮次后面跟一个「含基线」标记，说明它不能和别的行相加。
+    const price = usageMoney(t.unpriced ? null : t.cost, sym);
     return {
       attrs: key ? { 'data-filter-key': key } : {},
       cells: [
@@ -318,18 +409,22 @@ function renderUsageTurns(r) {
         usageNum(b.cacheHit),
         usagePct(usageRate(b)),
         usageNum(b.output),
-        usageMoney(t.unpriced ? null : t.cost, sym),
+        t.counted === false
+          ? '<span class="usage-cost-baseline" title="这一轮的金额已包含在开场基线里，不能和其它行相加">' + price
+            + '<span class="tag">含基线</span></span>'
+          : price,
         usageTierTag(t.tier),
       ],
     };
   });
-  const sig = 'turns:' + key + ':' + rowsData.length + ':' + rowsData.reduce((s, t) => s + (Number(t.cost) || 0), 0).toFixed(4);
+  const sig = 'turns:' + key + ':' + rowsData.length + ':' + rowsData.filter((t) => t.counted === false).length
+    + ':' + rowsData.reduce((s, t) => s + (Number(t.cost) || 0), 0).toFixed(4);
   const changed = usageTable(box, {
     sig,
     columns: [
       { label: '轮次', width: 80 }, { label: '结束时间', width: 190 }, { label: '步数', width: 70 },
       { label: '未命中输入', width: 110 }, { label: '命中输入', width: 110 }, { label: '命中率', width: 80 },
-      { label: '输出', width: 90 }, { label: '花费', width: 90 }, { label: '时段', width: 90 },
+      { label: '输出', width: 90 }, { label: '花费', width: 130 }, { label: '时段', width: 90 },
     ],
     rows,
     filters: [{ id: 'key', label: '会话', value: key, options: usageKeyFilterOptions(key) }],
@@ -355,28 +450,32 @@ function renderUsageRecent(r) {
     box.innerHTML = '<span class="meta">（还没有调用记录）</span>';
     return;
   }
-  const rows = list.map((e) => {
-    const b = e.buckets || {};
-    return {
-      cells: [
-        esc(usageTime(e.at)),
-        esc(e.key || '—'),
-        '#' + esc(e.turn),
-        usageNum(e.steps),
-        usageNum(b.cacheMiss),
-        usageNum(b.cacheHit),
-        usageNum(b.output),
-        usageMoney(e.cost, sym),
-        usageTierTag(e.tier),
-      ],
-    };
-  });
-  const sig = 'recent:' + list.map((e) => [e.at, e.key, e.turn, e.cost].join(',')).join('|');
+  // 接口给的是「一次调用」：time / step / 扁平桶（cacheMiss、cacheHit…）。
+  // 早先这里按 e.at + e.steps + e.buckets 取，四个值永远是空，时间列恒为「—」。
+  const rows = list.map((e) => ({
+    cells: [
+      esc(usageTime(e.time)),
+      esc(usagePlatformText(e.platform)),
+      usageKindTag(e.kind, e.valid),
+      esc(e.valid ? e.id : (e.key || '—')),
+      '#' + usageNum(e.turn),
+      usageNum(e.step),
+      usageNum(e.cacheMiss),
+      usageNum(e.cacheHit),
+      usageNum(e.output),
+      usageMoney(e.unpriced ? null : e.cost, sym),
+      usageTierTag(e.tier),
+    ],
+  }));
+  // 签名带上 retry：同一步的重试是新记录，不变化就会被当成旧表不重画。
+  const sig = 'recent:' + list.map((e) => [e.time, e.key, e.turn, e.step, e.retry, e.cost].join(',')).join('|');
   usageTable(box, {
     sig,
     columns: [
-      { label: '时间', width: 190 }, { label: '会话', width: 200 }, { label: '轮', width: 70 }, { label: '步', width: 70 },
-      { label: '未命中', width: 100 }, { label: '命中', width: 100 }, { label: '输出', width: 90 }, { label: '花费', width: 90 }, { label: '时段', width: 90 },
+      { label: '时间', width: 170 }, { label: '平台', width: 90 }, { label: '类型', width: 70 }, { label: '会话', width: 140 },
+      { label: '轮', width: 60 }, { label: '步', width: 60 },
+      { label: '未命中', width: 100 }, { label: '命中', width: 100 }, { label: '输出', width: 80 },
+      { label: '花费', width: 80 }, { label: '时段', width: 80 },
     ],
     rows,
     pageSize: 20,
@@ -414,6 +513,7 @@ async function refreshUsage() {
     document.getElementById('metricUsagePerTurn').textContent = usageMoney(t.avgCostPerTurn, sym);
     document.getElementById('metricUsagePerTurnHint').textContent =
       `${usageNum(t.turns)} 轮 ｜ ${usageNum(t.steps)} 步 ｜ 当前${r.nowTier?.tier === 'peak' ? '高峰' : '空闲'}时段`;
+    renderUsagePlatformSplit(t, sym);
     renderUsageConversations(r);
     if (!usageSelectedKey) usageSelectedKey = String((r.conversations || [])[0]?.key ?? '');
     if (usageSelectedKey) refreshUsageTurns();

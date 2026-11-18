@@ -19,7 +19,7 @@ function renderCards() {
     }),
     cardHtml({
       id: 'section-usage-conversations',
-      title: '按会话（群 / 私聊）',
+      title: '按会话（平台 / 类型）',
       body: '<div data-usage-fields="conversations"></div>',
     }),
     // 标题右侧的 data-note 走 cardHtml 的 note；#usageTurnScope 带 id，只能放 body。

@@ -34,10 +34,30 @@ import {
   tierAt,
   totalTokensOf
 } from './model-prices.js';
+import { isSessionKey, parseKey } from './session/key.mjs';
 
 /** 采样键：同一回合同一步骤同一次重试只保留一条（后到覆盖先到）。 */
 function sampleKeyOf(sessionId, turn, step, retry) {
   return `${sessionId}|${turn}|${step}|${retry}`;
+}
+
+/**
+ * 会话 key → 控制台要的三列（平台 / 类型 / id）。
+ *
+ * 只认带平台的新形态 key：账本里要是还留着 `private:123` 这种没有平台的写法，
+ * 说明数据没迁移干净。这里明确标成不合法，而不是悄悄替它猜一个平台 ——
+ * 猜出来的归属会污染「按平台拆分」的每一个数字。
+ */
+function keyMeta(key) {
+  if (!isSessionKey(key)) return { platform: '', account: '', kind: '', id: '', valid: false };
+  const parsed = parseKey(key);
+  return {
+    platform: parsed.platform,
+    account: parsed.account,
+    kind: parsed.type,
+    id: parsed.id,
+    valid: true
+  };
 }
 
 /**
@@ -524,8 +544,6 @@ export function createTokenLedger({
           liveBuckets: { ...ZERO_BUCKETS },
           liveCost: 0,
           liveByTier: { peak: 0, off: 0 },
-          allCost: 0,
-          allByTier: { peak: 0, off: 0 },
           unpriced: false,
           unpricedTokens: 0,
           turns: new Map(),
@@ -536,13 +554,15 @@ export function createTokenLedger({
       const base = baselines.get(s.sessionId);
       const isLive = !base || s.seq > base.seq;
       const charge = chargeOf(priceUsage(s.buckets, { model: s.model, at: s.t || now(), table: priceTable }));
-      if (charge.unpriced) {
-        entry.unpriced = true;
-        entry.unpricedTokens += totalTokensOf(s.buckets);
-      }
-      entry.allCost += charge.amount;
-      if (charge.tier) entry.allByTier[charge.tier] += charge.amount;
+      if (s.model) entry.models.add(s.model);
+      // 被投影基线覆盖的采样：金额已经整体算进基线那一笔，这里只保留 token 与轮次结构，
+      // 不再累加金额。以前金额也照加，于是「逐轮金额之和」>「会话花费」，
+      // 控制台据此报出「已归属 > 总花费」，未定价提示也会把基线里算过的 token 再报一遍。
       if (isLive) {
+        if (charge.unpriced) {
+          entry.unpriced = true;
+          entry.unpricedTokens += totalTokensOf(s.buckets);
+        }
         entry.liveBuckets = addBuckets(entry.liveBuckets, s.buckets);
         entry.liveCost += charge.amount;
         if (charge.tier) entry.liveByTier[charge.tier] += charge.amount;
@@ -561,6 +581,10 @@ export function createTokenLedger({
           provider: s.provider,
           buckets: { ...ZERO_BUCKETS },
           cost: 0,
+          // 这一轮的钱是否「单独计价」：只有整轮采样都在基线之后才算单独计价。
+          // 被基线覆盖的轮次照样算出金额（这一轮自己花了多少是确定的），但金额已经
+          // 包含在开场基线那一笔里，不能和其它行相加 —— 界面据此打标记。
+          counted: true,
           tier: null,
           unpriced: false
         };
@@ -571,11 +595,19 @@ export function createTokenLedger({
       row.attempts += s.retry > 0 ? 1 : 0;
       if (s.t < row.startedAt) row.startedAt = s.t;
       if (s.t > row.endedAt) row.endedAt = s.t;
-      if (s.model) { row.model = s.model; entry.models.add(s.model); }
+      if (s.model) row.model = s.model;
       if (s.provider) row.provider = s.provider;
+      // 每轮的金额始终按这一轮的桶算出来：即使整轮都被开场基线覆盖，这一轮花了多少钱
+      // 仍然是确定的。它只是**不能和其它行相加**（那笔钱已经算在基线里了），所以用
+      // counted 标出「是否已单独计价」，界面据此给行打「含基线」标记，而不是把金额抹成「—」。
       row.cost += charge.amount;
-      row.unpriced ||= charge.unpriced;
+      // 档位由采样时间决定，与「是否被基线覆盖」无关，所以照常记下来（界面上仍要标峰谷）。
       if (charge.tier) row.tier = row.tier === null || row.tier === charge.tier ? charge.tier : 'mixed';
+      if (isLive) {
+        row.unpriced ||= charge.unpriced;
+      } else {
+        row.counted = false;
+      }
     }
     return index;
   }
@@ -635,8 +667,9 @@ export function createTokenLedger({
         }
         view.turns += entry.turns.size;
       }
-      // 能拆到具体某一轮的花费 = 所有采样的花费之和；差额是只剩累计值的历史。
-      const attributed = entry?.allCost ?? 0;
+      // 能拆到具体某一轮的花费 = 基线之后那些采样的花费之和（buildIndex 只把这些折进逐轮行）。
+      // 差额 = 投影基线 + 已被淘汰的累计：那部分只剩总量，再怎么算也拆不到某一轮。
+      const attributed = entry?.liveCost ?? 0;
       view.attributedCost += attributed;
       view.unattributedCost += Math.max(0, cost - attributed);
     }
@@ -648,14 +681,19 @@ export function createTokenLedger({
     return view;
   }
 
-  /** 某个会话的逐轮明细（新的在前）。 */
+  /**
+   * 某个会话的逐轮明细（最近的在前）。
+   *
+   * 排序必须按结束时间：按轮次号倒序时，同一会话里「今天新开的 session」轮次号只有 1、2，
+   * 会被排到历史轮次后面，再被 limit 截掉 —— 看上去就是「逐轮花费停在昨天」。
+   */
   function turnsOf(sessionIds, index) {
     const rows = [];
     for (const sid of sessionIds) {
       const entry = index.get(sid);
       if (entry) rows.push(...entry.turns.values());
     }
-    rows.sort((a, b) => b.turn - a.turn || b.endedAt - a.endedAt);
+    rows.sort((a, b) => b.endedAt - a.endedAt || b.turn - a.turn);
     return rows;
   }
 
@@ -733,12 +771,23 @@ export function createTokenLedger({
     const byKey = new Map();
     for (const sid of allSessionIds()) {
       const key = keyOf(sid) ?? (baselines.get(sid)?.key) ?? null;
-      const bucketKey = key ?? `未归属:${sid.slice(0, 8)}`;
+      // 没有 key 的会话单独成桶。以前写成 `未归属:${sid.slice(0, 8)}`，而 sid 都以
+      // `session-` 开头，于是所有这类会话被挤进同一个叫「未归属:session-」的假会话里。
+      const bucketKey = key ?? `未归属:${sid}`;
       if (!byKey.has(bucketKey)) byKey.set(bucketKey, []);
       byKey.get(bucketKey).push(sid);
     }
-    const conversations = [];
-    for (const [key, sids] of byKey) conversations.push(sessionView(key, sids, index));
+    const allConversations = [];
+    for (const [key, sids] of byKey) {
+      // 每条会话都带平台 / 类型 / id 三列：控制台直接展示与筛选，不再自己拆 key
+      //（`platform@account:` 前缀不是 split(':') 能拆对的）。
+      allConversations.push({ ...sessionView(key, sids, index), ...keyMeta(key) });
+    }
+    // 有一部分 base 行只是「这条会话已经算过」的去重标记（没有 key、也没有任何 token）。
+    // 让它们各占一行「未归属:session-…」只会把会话表撑成一堆空行，所以整行不进列表。
+    const conversations = allConversations.filter(
+      (c) => c.cost > 0 || c.turns > 0 || c.unpricedTokens > 0 || totalTokensOf(c.buckets) > 0
+    );
     conversations.sort((a, b) => b.cost - a.cost || totalTokensOf(b.buckets) - totalTokensOf(a.buckets));
 
     const totals = {
@@ -753,6 +802,8 @@ export function createTokenLedger({
       unpriced: false,
       unpricedTokens: 0
     };
+    // 按平台再切一刀：四个指标卡要说清「这笔钱是哪个平台花的」。
+    const platformAcc = new Map();
     for (const c of conversations) {
       totals.buckets = addBuckets(totals.buckets, c.buckets);
       totals.cost += c.cost;
@@ -764,7 +815,41 @@ export function createTokenLedger({
       totals.steps += c.steps;
       totals.unpriced ||= c.unpriced;
       totals.unpricedTokens += c.unpricedTokens;
+      const pid = c.platform || '';
+      let acc = platformAcc.get(pid);
+      if (!acc) {
+        acc = {
+          platform: pid,
+          valid: Boolean(c.valid),
+          conversations: 0,
+          buckets: { ...ZERO_BUCKETS },
+          cost: 0,
+          turns: 0,
+          steps: 0,
+          unpriced: false,
+          unpricedTokens: 0
+        };
+        platformAcc.set(pid, acc);
+      }
+      acc.conversations += 1;
+      acc.buckets = addBuckets(acc.buckets, c.buckets);
+      acc.cost += c.cost;
+      acc.turns += c.turns;
+      acc.steps += c.steps;
+      acc.unpriced ||= c.unpriced;
+      acc.unpricedTokens += c.unpricedTokens;
     }
+    // 与 totals 同一套派生口径：控制台拿到的就是能直接画的数，不再自己重算一遍。
+    const byPlatform = [...platformAcc.values()].map((row) => {
+      const inputTok = row.buckets.cacheMiss + row.buckets.cacheHit + row.buckets.cacheWrite;
+      return {
+        ...row,
+        totalTokens: totalTokensOf(row.buckets),
+        inputTokens: inputTok,
+        cacheHitRate: inputTok > 0 ? row.buckets.cacheHit / inputTok : 0,
+        avgCostPerTurn: row.turns > 0 ? row.cost / row.turns : 0
+      };
+    }).sort((a, b) => b.cost - a.cost || a.platform.localeCompare(b.platform));
     const totalTok = totalTokensOf(totals.buckets);
     const inputTok = totals.buckets.cacheMiss + totals.buckets.cacheHit + totals.buckets.cacheWrite;
     // 此刻的峰谷档位与货币口径：没有价目表时整块为 null，
@@ -800,7 +885,8 @@ export function createTokenLedger({
         inputTokens: inputTok,
         cacheHitRate: inputTok > 0 ? totals.buckets.cacheHit / inputTok : 0,
         avgCostPerTurn: totals.turns > 0 ? totals.cost / totals.turns : 0,
-        avgCostPerStep: totals.steps > 0 ? totals.cost / totals.steps : 0
+        avgCostPerStep: totals.steps > 0 ? totals.cost / totals.steps : 0,
+        byPlatform
       },
       conversations: conversations.slice(0, Math.max(1, Math.min(500, Number(limit) || 200))),
       // 账本里出现过的模型各自缺不缺价目：控制台用它提示「还差哪个模型」。
@@ -825,8 +911,12 @@ export function createTokenLedger({
       generatedAt: now(),
       currency: priceTable?.currency ?? '',
       symbol: priceTable?.symbol ?? '',
+      ...keyMeta(key),
       ...view,
       turnLimit,
+      // view.turns 是总轮数，但下面这个 turns 字段被明细数组占用（历史契约），
+      // 所以总轮数改叫 turnTotal：控制台据此显示「共 N 轮 / 本次取回 M 条」。
+      turnTotal: view.turns,
       turns: rows.slice(0, Math.max(1, Math.min(1000, Number(turnLimit) || 200)))
     };
   }
@@ -981,9 +1071,11 @@ export function createTokenLedger({
     const out = [];
     for (const s of all.slice(0, n)) {
       const charge = chargeOf(priceUsage(s.buckets, { model: s.model, at: s.t || now(), table: priceTable }));
+      const key = keyOf(s.sessionId) ?? s.key ?? null;
       out.push({
         time: s.t,
-        key: keyOf(s.sessionId) ?? s.key ?? null,
+        key,
+        ...keyMeta(key),
         sessionId: s.sessionId,
         turn: s.turn,
         step: s.step,

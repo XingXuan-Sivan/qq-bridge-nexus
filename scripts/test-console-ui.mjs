@@ -1091,27 +1091,46 @@ try {
     assert.match((await page.textContent('#metricUsageHitRate')).trim(), /%$/, '缓存命中率应为百分比');
     assert.match((await page.textContent('#metricUsagePerTurn')).trim(), /^¥\d/, '平均每轮应为货币金额');
 
-    // 按会话（群 / 私聊 / 内部）明细
+    // 按会话（平台 / 类型）：平台与类型是两列独立维度，ID 单独一列
     const conversations = await page.textContent('#usageConversations');
-    assert.match(conversations, /group:123456789/, '按会话表应列出群会话');
-    assert.match(conversations, /private:100001/, '按会话表应列出私聊会话');
-    assert.match(conversations, /internal:黑话学习/, '按会话表应列出内部（黑话学习）用量');
+    assert.match(conversations, /123456789/, '按会话表应列出群会话');
+    assert.match(conversations, /100001/, '按会话表应列出私聊会话');
+    assert.match(conversations, /黑话学习/, '按会话表应列出内部（黑话学习）用量');
+    assert.match(conversations, /群聊/, '类型列应把 group 画成群聊');
+    assert.match(conversations, /私聊/, '类型列应把 private 画成私聊');
+    assert.match(conversations, /未归属/, '没有平台前缀的键应标成未归属，而不是替它猜一个 qq');
     assert.match(conversations, /¥/, '按会话表应显示花费列');
     assert.match(conversations, /未命中输入/, '按会话表应拆分缓存命中 / 未命中');
+    assert.match(conversations, /lark/, '第二个平台应出现在平台列');
+
+    // 四指标按平台拆分：接入两个平台以上才出现，否则只是重复合计
+    assert.equal(await page.isVisible('#usagePlatformSplit'), true, '两个平台时应显示按平台拆分');
+    const split = await page.textContent('#usagePlatformSplit');
+    assert.match(split, /QQ/, '按平台拆分应列出 QQ');
+    assert.match(split, /lark/, '按平台拆分应列出第二个平台');
 
     // 会话名是链接：点它跳到「会话与审批」，并把搜索框预填成这个 key
-    await page.click('#usageConversations [data-open-session="group:123456789"]');
+    await page.click('#usageConversations [data-open-session="qq:group:123456789"]');
     await page.waitForFunction(() => location.hash === '#sessions');
     await page.waitForFunction(
-      () => (document.querySelector('[data-sessions-panel="sessions"] [data-table-search]')?.value || '') === 'group:123456789',
+      () => (document.querySelector('[data-sessions-panel="sessions"] [data-table-search]')?.value || '') === 'qq:group:123456789',
     );
     assert.equal(
       await page.inputValue('[data-sessions-panel="sessions"] [data-table-search]'),
-      'group:123456789',
+      'qq:group:123456789',
       '跳转后应把会话 key 预填进搜索框',
     );
     await navigate('overview');
-    await page.waitForFunction(() => (document.getElementById('usageConversations')?.textContent || '').includes('group:123456789'));
+    await page.waitForFunction(() => (document.getElementById('usageConversations')?.textContent || '').includes('123456789'));
+
+    // 平台筛选：只留该平台的行（其余行用 hidden 收起，不重建 DOM）
+    await page.selectOption('#usageConversations [data-filter="platform"]', 'lark');
+    await page.waitForFunction(() => {
+      const shown = [...document.querySelectorAll('#usageConversations tbody tr[data-filter-platform]')]
+        .filter((tr) => !tr.hidden);
+      return shown.length > 0 && shown.every((tr) => tr.dataset.filterPlatform === 'lark');
+    });
+    await page.selectOption('#usageConversations [data-filter="platform"]', 'all');
 
     // 三张表统一由表格组件渲染（工具栏 / 分页都在组件内）
     assert.equal(await page.locator('#usageConversations [data-table]').count(), 1, '按会话表应使用表格组件');
@@ -1127,20 +1146,39 @@ try {
     await page.waitForFunction(() => document.getElementById('usageMsg')?.textContent.includes('每 3 秒自动同步'));
 
     // 下钻逐轮：会话选择器就在工具栏里，选中即加载（不再有「加载」按钮）
-    await page.selectOption('#usageTurns [data-filter="key"]', 'group:123456789');
+    await page.selectOption('#usageTurns [data-filter="key"]', 'qq:group:123456789');
     await page.waitForFunction(() => /#\d+/.test(document.getElementById('usageTurns')?.textContent || ''));
     const turns = await page.textContent('#usageTurns');
     assert.match(turns, /#42/, '逐轮明细应显示轮次编号');
     assert.match(turns, /步数/, '逐轮明细应显示步数');
     assert.match(turns, /空闲|高峰|跨时段/, '逐轮明细应标注峰谷时段');
     assert.match(turns, /¥/, '逐轮明细应显示每轮花费');
+    assert.match(turns, /群聊/, '逐轮范围行应按「平台 · 类型 · id」显示，而不是原始 key');
+    const turnScope = await page.textContent('#usageTurnScope');
+    assert.match(turnScope, /QQ · 群聊 · 123456789/, '范围行应显示平台 · 类型 · id');
+    assert.match(turnScope, /逐轮可核/, '范围行应给出可逐轮核对的金额');
+    assert.match(turnScope, /已并入开场基线/, '范围行应单列出已并入开场基线的金额');
+    assert.match(turnScope, /其中 1 轮金额来自开场基线/, '被基线覆盖的轮次数量要说清楚');
+    // 被基线覆盖的那一轮：金额照常显示，但后面挂「含基线」标记（不能相加）
+    assert.match(await page.textContent('#usageTurns'), /含基线/, '已并入基线的轮次要挂标记');
+    assert.equal(await page.locator('#usageTurns .usage-cost-baseline').count(), 1, '只有被覆盖的那一轮带标记');
     assert.equal(await page.locator('#usageTurns [data-pager]').count(), 1, '逐轮明细应带分页');
 
     // 会话筛选与逐轮表同步
-    assert.equal(await page.inputValue('#usageTurns [data-filter="key"]'), 'group:123456789', '筛选器应跟随选中的会话');
+    assert.equal(await page.inputValue('#usageTurns [data-filter="key"]'), 'qq:group:123456789', '筛选器应跟随选中的会话');
 
-    // 实时流水
-    assert.match(await page.textContent('#usageRecent'), /group:123456789|private:100001/, '最近流水应列出采样');
+    // 实时流水：接口给的是 time / step / 扁平桶，卡片必须按这三个字段取值
+    assert.match(await page.textContent('#usageRecent'), /123456789/, '最近流水应列出采样');
+    assert.match(await page.textContent('#usageRecent'), /群聊/, '最近流水应有类型列');
+    await page.waitForFunction(() => {
+      const rows = [...document.querySelectorAll('#usageRecent tbody tr')];
+      if (!rows.length) return false;
+      return rows.every((tr) => {
+        const cells = [...tr.children].map((td) => td.textContent.trim());
+        // 时间列曾是固定破折号（读 e.at），步 / 未命中 曾恒为 0（读 e.steps / e.buckets）
+        return cells[0] !== '—' && /^\d[\d,]*$/.test(cells[5]) && cells[6] !== '0';
+      });
+    }, null, { timeout: 5000 });
   });
 
   // 价目表：跟着全局配置里的默认模型匹配，没有平台 / 模型切换；单价在格子里改，

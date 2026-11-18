@@ -21,3 +21,6 @@ mcp:
 skills:
   allow:
     - '*'
+runtime:
+  # 平台话术走首轮前缀：进过一次会话历史后不再每轮重复。
+  prompt: prefix

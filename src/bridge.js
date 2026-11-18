@@ -82,7 +82,7 @@ import { normalizeBackfillConfig, createUpstreamGapTracker, createSeenMessageIds
 import { createRoleRefreshTracker, roleFingerprint, buildRoleRefreshBlock, normalizeApplyMode } from './role-refresh.js';
 import { cleanImageQuery, searchBingImages, imageCandidatesText, createImageCandidateStore, createImageHourlyLimiter, IMAGE_SEARCH_PER_HOUR, IMAGE_SEND_PER_HOUR, IMAGE_PREVIEW_MAX_BYTES, IMAGE_SEND_MAX_BYTES } from './web-image.js';
 import { findNearToken, nearTokenError, tokenNoticeBlock, createTokenMissTracker } from './agent-token-guard.js';
-import { createBlockTracker, BLOCK_REFS } from './prompt-blocks.js';
+import { createBlockTracker, BLOCK_REFS, REFRESH_EVERY_WAKES, REFRESH_EVERY_MS } from './prompt-blocks.js';
 import { PLATFORMS_ROOT, AGENT_PLATFORMS_ROOT, SHARED_CAPABILITIES_DIR, agentCapabilitiesDir } from './profiles/paths.mjs';
 import { createCapabilityStore, platformFlags, normalizeCapability, CAPABILITY_RUNTIME_DEFAULTS } from './capabilities/store.mjs';
 // 平台话术 = profiles/platforms/<id>/prompt.md，读写只经这一层（注入块 core-platform-prompt 用同一份）。
@@ -1183,22 +1183,33 @@ function normalizePromptBlocks(raw) {
   return out;
 }
 
+/** 行为提示词的注入模式：full（每轮全量）/ auto（按会话复用）/ off（不注入）。 */
+function normalizeBehaviorPrompt(raw) {
+  const mode = String(raw?.injection ?? '').trim();
+  return { injection: ['full', 'auto', 'off'].includes(mode) ? mode : 'auto' };
+}
+
+/**
+ * 长文本投递（`config.promptDelivery`）：`auto` 交给台账按会话复用，`full` 每轮全量。
+ * 刷新窗口只影响「多久强制完整给一次」，缺省与 `src/prompt-blocks.js` 的常量一致。
+ * 行为提示词的开/关与回滚由 `behaviorPrompt.injection` 单独控制，不在这里重复一个开关。
+ */
+function normalizePromptDelivery(raw) {
+  const wakes = Math.round(Number(raw?.refreshWakes) || 0);
+  const hours = Number(raw?.refreshHours) || 0;
+  return {
+    platform: raw?.platform === 'full' ? 'full' : 'auto',
+    refreshWakes: wakes >= 1 && wakes <= 10000 ? wakes : REFRESH_EVERY_WAKES,
+    refreshHours: hours >= 1 && hours <= 24 * 30 ? hours : REFRESH_EVERY_MS / 3600_000,
+  };
+}
+
 /**
  * 注入预算（`config.limits.promptBlocks`）：0 表示不限。
  *
  * 单块默认上限只对「没有单独配置 maxChars 的块」生效——单独配过的块以自己的值为准，
- * 这样升级不会悄悄改掉用户已经调好的块。
+ * 这样改默认值不会悄悄改掉用户已经调好的块。
  */
-/** 行为提示词的注入模式：full / summary / off（默认 full）。 */
-function normalizeBehaviorPrompt(raw) {
-  const mode = String(raw?.injection ?? '').trim();
-  const summaryChars = Math.round(Number(raw?.summaryChars) || 0);
-  return {
-    injection: ['full', 'summary', 'off'].includes(mode) ? mode : 'full',
-    summaryChars: summaryChars >= 80 && summaryChars <= 20000 ? summaryChars : 600,
-  };
-}
-
 function normalizePromptBlockLimits(raw) {
   const out = { total: 0, perBlockDefault: 0 };
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return out;
@@ -1689,6 +1700,23 @@ function loadConfig() {
     }
   }
   cfg.behaviorPrompt = normalizeBehaviorPrompt(file.behaviorPrompt);
+  cfg.promptDelivery = normalizePromptDelivery(file.promptDelivery);
+  // `summary` 模式已并入 `auto`：截断正文会让操作流程断在半句话上，不再提供。
+  if (String(file.behaviorPrompt?.injection ?? '').trim() === 'summary'
+      || Object.hasOwn(file.behaviorPrompt ?? {}, 'summaryChars')) {
+    try {
+      const configFile = path.join(ROOT, 'config.json');
+      const fresh = readConfigObject(configFile);
+      if (fresh.behaviorPrompt && typeof fresh.behaviorPrompt === 'object') {
+        fresh.behaviorPrompt.injection = 'auto';
+        delete fresh.behaviorPrompt.summaryChars;
+        atomicWriteJson(configFile, fresh);
+        log('behaviorPrompt：summary 模式已并入 auto，summaryChars 已从 config.json 删除');
+      }
+    } catch (error) {
+      log(`⚠️ behaviorPrompt 迁移写盘失败：${error?.message ?? error}`);
+    }
+  }
   // 人格卡注入上限：注入块 `core-persona` 是唯一来源；旧键只做一次性迁移。
   // 迁移后 config.json 里不再保留 `limits.personaInjectChars` / `role.maxInjectChars`。
   {
@@ -4146,19 +4174,17 @@ async function main() {
     return runtimeOf(key).apply === 'passthrough';
   }
 
-  /** 这条对端会话是不是已经带过平台话术（换了会话就不算）。 */
-  function promptInjectedFor(key, sessionId = sessions.get(key)) {
-    const record = state.profiles?.[apiKey(key)]?.promptInjected;
-    return Boolean(sessionId && record && record.sessionId === sessionId);
-  }
-
-  /** 记下「这条对端会话已经带过平台话术」；按会话存，重建会话后自然重来一次。 */
-  function markPromptInjected(key, sessionId) {
-    if (!sessionId) return;
-    const profile = ensureSessionProfile(key);
-    if (!profile) return;
-    profile.promptInjected = { sessionId, at: Date.now() };
-    saveState();
+  /**
+   * 长文本投递策略（`config.promptDelivery`）：`auto` 交给台账按会话复用，`full` 每轮全量。
+   * 刷新窗口只影响台账「多久强制完整给一次」。
+   */
+  function promptDeliveryPolicy() {
+    const raw = cfg.promptDelivery && typeof cfg.promptDelivery === 'object' ? cfg.promptDelivery : {};
+    return {
+      platform: raw.platform === 'full' ? 'full' : 'auto',
+      refreshWakes: Math.max(1, Math.round(Number(raw.refreshWakes) || REFRESH_EVERY_WAKES)),
+      refreshHours: Math.max(1, Number(raw.refreshHours) || REFRESH_EVERY_MS / 3600_000),
+    };
   }
 
   /**
@@ -4196,13 +4222,34 @@ async function main() {
     log(`⚠️ ${resolved.reason}（会话 ${key}）`);
   }
 
-  /** 这次唤醒要不要带平台话术：`prefix` 是「首轮带一次」，所以要问这条对端会话带过没有。 */
-  function platformPromptTextFor(key) {
+  /**
+   * 平台话术这次怎么投。
+   *
+   * 通道是对端的事实（`none` / `prefix` / `system` / `tool`），强度是内核的策略：
+   * - `tool`：完全不投，模型自己拉；
+   * - `system`：系统字段每轮都在，不进台账；
+   * - `none` / `prefix`：进台账，内容没变时 `none` 给一行引用、`prefix` 不给（首轮已进历史）。
+   *
+   * 返回的 plan 同时决定本轮正文（`delivery`）与要不要记账（`track`）。
+   */
+  function platformPromptDecide(key, sessionId) {
     const resolved = promptChannelOf(key);
     notePromptDegrade(key, resolved);
-    if (resolved.channel === 'none') return platformPromptFor(key);
-    if (resolved.channel === 'prefix' && !promptInjectedFor(key)) return platformPromptFor(key);
-    return '';
+    const channel = resolved.channel;
+    const text = platformPromptFor(key);
+    if (!text || channel === 'tool') return { delivery: 'omit', fp: '', empty: true, full: false, track: false, channel };
+    if (channel === 'system' || promptDeliveryPolicy().platform === 'full') {
+      return { delivery: 'full', fp: '', empty: false, full: true, track: false, channel };
+    }
+    const decided = promptBlocks.decide(key, sessionId, 'platform', text);
+    return { ...decided, delivery: decided.full ? 'full' : (channel === 'prefix' ? 'omit' : 'ref'), channel };
+  }
+
+  /** 本轮平台话术正文：由 plan 的 `delivery` 决定给全文、一行引用还是空。 */
+  function platformPromptTextFor(key, plan) {
+    if (!plan) return platformPromptFor(key);
+    if (plan.delivery === 'full') return platformPromptFor(key);
+    return plan.delivery === 'ref' ? BLOCK_REFS.platform : '';
   }
 
   /**
@@ -4229,22 +4276,34 @@ async function main() {
     }
   }
 
-  /** 引擎行为提示词：读行为档案的 prompt 段；注入模式 full / summary / off。 */
-  function behaviorPromptFor(key) {
-    const behavior = behaviorFor(key);
-    if (!behavior?.prompt) return '';
+  /**
+   * 行为提示词这次怎么投：`off` 不投；`full` 每轮全量；`auto` 交给台账按会话复用。
+   * 软约束整段消失会让长会话退回客服腔，所以内容没变时也给一行引用，不给空。
+   */
+  function behaviorPromptDecide(key, sessionId) {
+    const text = behaviorPromptFull(key);
     const mode = behaviorPromptInjection();
-    if (mode === 'off') return '';
-    if (mode === 'summary') {
-      const limit = Math.max(80, Number(cfg.behaviorPrompt?.summaryChars) || 600);
-      if (behavior.prompt.length <= limit) return behavior.prompt;
-      return `${behavior.prompt.slice(0, limit).trimEnd()}\n（完整内容见「行为档案 › 提示词」）`;
-    }
-    return behavior.prompt;
+    if (!text || mode === 'off') return { delivery: 'omit', fp: '', empty: true, full: false, track: false };
+    if (mode === 'full') return { delivery: 'full', fp: '', empty: false, full: true, track: false };
+    return promptBlocks.decide(key, sessionId, 'behavior', text);
   }
+
+  /** 本轮行为提示词正文：由 plan 的 `delivery` 决定给全文、一行引用还是空。 */
+  function behaviorPromptTextFor(key, plan) {
+    if (!plan) return behaviorPromptFull(key);
+    if (plan.delivery === 'full') return behaviorPromptFull(key);
+    return plan.delivery === 'ref' ? BLOCK_REFS.behavior : '';
+  }
+
+  /** 引擎行为提示词全文：读行为档案的 `prompt` 段。 */
+  function behaviorPromptFull(key) {
+    const behavior = behaviorFor(key);
+    return behavior?.prompt ? String(behavior.prompt) : '';
+  }
+
   function behaviorPromptInjection() {
     const mode = String(cfg.behaviorPrompt?.injection ?? '').trim();
-    return ['full', 'summary', 'off'].includes(mode) ? mode : 'full';
+    return ['full', 'auto', 'off'].includes(mode) ? mode : 'auto';
   }
 
   /**
@@ -4637,18 +4696,16 @@ async function main() {
   // ── 角色卡变更后重新读卡（逻辑在 src/role-refresh.js）：记下每个会话读到的是哪一版卡 ─────────────
   const roleRefresh = createRoleRefreshTracker({ file: path.join(STATE_DIR, 'role-seen.json'), onError: (e) => log(`⚠️ 角色卡版本记录读写失败：${e?.message ?? e}`) });
 
-  // ── 不常变的大块只在变化时完整注入（逻辑在 src/prompt-blocks.js）：黑话表、表情包策略与常用表情 ─────
-  // 投递记账（指纹 / 唤醒次数）。文件名与注入块的定义分开：这里存的是**运行时状态**，
-  // 旧版叫 prompt-blocks.json，改名时做一次性迁移，避免丢掉「已发过完整块」的记录。
-  const promptBlockStateFile = path.join(STATE_DIR, 'prompt-block-state.json');
-  const legacyPromptBlockStateFile = path.join(STATE_DIR, 'prompt-blocks.json');
-  if (!fs.existsSync(promptBlockStateFile) && fs.existsSync(legacyPromptBlockStateFile)) {
-    try {
-      fs.renameSync(legacyPromptBlockStateFile, promptBlockStateFile);
-      log('注入块状态文件已迁移：state/prompt-blocks.json → state/prompt-block-state.json');
-    } catch (e) { log(`⚠️ 注入块状态文件迁移失败：${e?.message ?? e}`); }
-  }
-  const promptBlocks = createBlockTracker({ file: promptBlockStateFile, onError: (e) => log(`⚠️ 提示块记录读写失败：${e?.message ?? e}`) });
+  // ── 不常变的大块只在变化时完整注入（逻辑在 src/prompt-blocks.js）：黑话表、表情包策略、
+  // 平台话术、行为提示词 ────── 台账只记指纹 / 唤醒次数，不存正文。
+  const promptBlocks = createBlockTracker({
+    file: path.join(STATE_DIR, 'prompt-block-state.json'),
+    refresh: () => {
+      const policy = promptDeliveryPolicy();
+      return { every: policy.refreshWakes, ms: policy.refreshHours * 3600_000 };
+    },
+    onError: (e) => log(`⚠️ 提示块记录读写失败：${e?.message ?? e}`),
+  });
   /** 完整的表情块（与唤醒提示里原来那段一致；关掉表情体系或不附带时为空）。 */
   function stickerBlockTextV2() {
     const stickerCfg = cfg.socialV2?.sticker ?? {};
@@ -12780,8 +12837,6 @@ async function main() {
       }
       // 新版 DSH 事件流需要显式 follow 该会话，否则收不到 turn 事件。
       agentEvents.follow(sessionId);
-      // `system` 通道：平台话术已经在建会话时交出去了，记下来（会话详情与诊断看这件事）。
-      if (promptChannel.channel === 'system') markPromptInjected(key, sessionId);
       // P11：能力档声明了执行体权限档就钉一次；钉不上就丢弃会话 —— 宁可建不出会话，
       // 也不让它带着默认权限运行。纯聊天会话没有能力档，本就不钉。
       const pinned = await pinSessionPeerPermission(key, { reason: 'create', sessionId });
@@ -14088,8 +14143,6 @@ async function main() {
       }
       throw error;
     }
-    // 提示通道一次算清：唤醒块要不要带平台话术、投递成功后要不要记「已带过」都看它。
-    const promptChannel = promptChannelOf(key);
     let wakeState;
     let wakeToken;
     let wakeSnapshot;
@@ -14115,10 +14168,13 @@ async function main() {
       // 指纹在每次唤醒都要算：连引导唤醒也算，这样刚刚投递过整张卡就被记为「已读」，
       // 不会在下一次唤醒重复给一遍（以前引导唤醒记为 null，导致提前被当成未读）。
       roleFpAtBuild = currentRoleFingerprintV2(key);
-      // 引导唤醒总是完整给；其它唤醒按指纹决定黑话表 / 表情块给完整还是一行
+      // 引导唤醒总是完整给；其它唤醒按台账决定每个长块给完整正文还是一行引用。
+      // 平台话术与行为提示词另受「通道 + 投递策略」约束，判定在各自的 decide 里。
       blockPlan = opts.wakeReason === 'bootstrap' ? null : {
         sticker: promptBlocks.decide(key, sessionId, 'sticker', stickerBlockTextV2()),
         slang: promptBlocks.decide(key, sessionId, 'slang', slangBlockText()),
+        platform: platformPromptDecide(key, sessionId),
+        behavior: behaviorPromptDecide(key, sessionId),
       };
       promptText = buildWakePromptV2(key, opts.wakeReason, blockPlan);
       // 管理员托付在这次最终构建里已经写进提示词，取走，避免下次唤醒重复交代。
@@ -14196,14 +14252,10 @@ async function main() {
       return { ok: false, error: `${d.code}: ${d.detail}` };
     }
     markDshHealth(key, sessionId, 'online');
-    // `prefix` 通道：这条唤醒已经把平台话术带进会话历史，记下来，后续唤醒不再重复。
-    if (opts.wakeReason && promptChannel.channel === 'prefix' && !promptInjectedFor(key, sessionId)) {
-      markPromptInjected(key, sessionId);
-    }
     // 这次唤醒提示已经带着（或本来就是）当前这一版角色卡，记下来，下次不再重复给
     if (roleFpAtBuild) roleRefresh.markSeen(key, sessionId, roleFpAtBuild);
     if (opts.wakeReason) { tokenMiss.clearNotice(key); backfillNotices.delete(key); }
-    if (blockPlan) for (const [name, plan] of Object.entries(blockPlan)) promptBlocks.delivered(key, sessionId, name, plan);
+    if (blockPlan) promptBlocks.delivered(key, sessionId, blockPlan);
     if (wakeSnapshot && isCurrentSession(key, sessionId)
         && socialV2.conversations.get(canonicalV2Key(key)) === wakeState
         && wakeState.agentToken === wakeToken) {
@@ -15545,8 +15597,8 @@ async function main() {
       reason,
       blockPlan,
       preSleepMs,
-      platformPrompt: platformPromptTextFor(key),
-      behaviorPrompt: behaviorPromptFor(key),
+      platformPrompt: platformPromptTextFor(key, blockPlan?.platform),
+      behaviorPrompt: behaviorPromptTextFor(key, blockPlan?.behavior),
       roleName,
       identityText: selfIdentityTextV2(),
       agentToken: st.agentToken,
@@ -15587,11 +15639,26 @@ async function main() {
   }
 
   /**
+   * 预览用投递计划：走真实判定（只读，不动台账），但正文一律给全量，
+   * 好让人在控制台看到完整拼装结果。本来就该不投的块（`tool` 通道、空文本）保持不投。
+   */
+  function previewBlockPlan(key) {
+    const sessionId = sessions.get(key);
+    const full = (plan) => (plan.delivery === 'omit' ? plan : { ...plan, full: true, delivery: 'full' });
+    return {
+      sticker: { full: true },
+      slang: { full: true },
+      platform: full(platformPromptDecide(key, sessionId)),
+      behavior: full(behaviorPromptDecide(key, sessionId)),
+    };
+  }
+
+  /**
    * 注入块页的「按某个会话、某个原因预览」：走真实 ctx 与真实拼装，但**只读**——
    * 不取走托付/定时说明、不记账、不排队。预算与生产一致（wake 受总预算约束）。
    */
   function promptPreview(key, profile, reason) {
-    const wakeCtx = wakePromptCtx(key, reason, { sticker: { full: true }, slang: { full: true } });
+    const wakeCtx = wakePromptCtx(key, reason, previewBlockPlan(key));
     let ctx;
     if (profile === 'reminder') {
       ctx = { roleName: wakeCtx.roleName, identityText: wakeCtx.identityText, agentToken: wakeCtx.agentToken, preSleepMs: wakeCtx.preSleepMs };

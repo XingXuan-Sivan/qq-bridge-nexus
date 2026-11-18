@@ -401,9 +401,9 @@ export async function bridgeHarness({ config = {}, savedState, files = {}, globa
     effectiveMode, passiveAllowed, proactiveAllowed,
     runtimeOf, promptChannelOf, readAgentPermission, sessionAgentPayload,
     saveActiveAgentPlatform,
-    // 提示注入四条：通道解析、首轮前缀的「带过没有」、记账与档案写入。
+    // 提示注入四条：通道解析、每轮投递判定（平台话术 / 行为提示词）、档案写入。
     // 投递路径（deliverPrompt / ensureSession）在切片点之外，测试用它们直接钉语义。
-    platformPromptTextFor, promptInjectedFor, markPromptInjected, ensureSessionProfile,
+    platformPromptDecide, platformPromptTextFor, behaviorPromptDecide, behaviorPromptTextFor, previewBlockPlan, ensureSessionProfile,
     ext, handleNoticeEvent, handleMemberNotice, reconcileConversationMembers, sendOwnerDirect, tryHandleApprovalReply, looksLikeAdminChannelText,
     voiceCfg, voiceLibrary, resolveVoicePathForV2, resolveVoicePathForOperator,
     voiceBudgetCheck, sendVoiceV2, sendVoiceForV2, assertOutboundAuditOk,

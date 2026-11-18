@@ -113,7 +113,7 @@ test('直通建会话：不挂 preset，system 通道降级为首轮前缀并只
     const degrades = () => h.ext.audit.tail(200).filter((e) => e.event === 'passthrough_degraded').length;
     assert.equal(degrades(), 1, '建会话时记一条降级审计');
     h.promptChannelOf(PRIVATE);
-    h.platformPromptTextFor(PRIVATE);
+    h.platformPromptDecide(PRIVATE, null);
     assert.equal(degrades(), 1, '降级是静态事实：重复解析不再刷审计');
     assert.equal(h.calls.created.length, 1, '没有因为解析通道而额外建会话');
   } finally {
@@ -127,18 +127,25 @@ test('prefix 通道：首轮带一次平台话术，重建会话后重新带', a
     h.state.profiles[PRIVATE] = { ...DIRECT };
     const sessionId = await h.ensureSession(PRIVATE);
 
+    // 没有 plan（引导唤醒 / 预览）时给全文，首轮靠它把话术带进历史。
     const first = h.platformPromptTextFor(PRIVATE);
     assert.ok(first.length > 0, '首轮要把平台话术带进去');
-    assert.equal(h.promptInjectedFor(PRIVATE), false, '还没投递，不算带过');
 
-    h.markPromptInjected(PRIVATE, sessionId);
-    assert.equal(h.promptInjectedFor(PRIVATE), true);
-    assert.equal(h.platformPromptTextFor(PRIVATE), '', '带过的会话不再重复注入');
+    const plan = h.platformPromptDecide(PRIVATE, sessionId);
+    assert.equal(plan.delivery, 'full', '没投递过就给全文');
+    assert.equal(plan.track, true, '要记账，不然下次还会重复给');
+    assert.equal(h.platformPromptTextFor(PRIVATE, plan), first);
 
-    // 对端会话换了（重建/自愈）：旧的「带过」记录不适用于新会话，要再带一次。
+    h.promptBlocks.delivered(PRIVATE, sessionId, { platform: plan });
+    const later = h.platformPromptDecide(PRIVATE, sessionId);
+    assert.equal(later.delivery, 'omit', 'prefix 通道：首轮已进历史，之后不再重复');
+    assert.equal(h.platformPromptTextFor(PRIVATE, later), '');
+
+    // 对端会话换了（重建/自愈）：台账里的记录不适用于新会话，要再带一次。
     h.sessions.bindSession(PRIVATE, 'fixture-rebuilt');
-    assert.equal(h.promptInjectedFor(PRIVATE), false);
-    assert.equal(h.platformPromptTextFor(PRIVATE), first);
+    const again = h.platformPromptDecide(PRIVATE, 'fixture-rebuilt');
+    assert.equal(again.delivery, 'full');
+    assert.equal(h.platformPromptTextFor(PRIVATE, again), first);
   } finally {
     await h.close();
   }
@@ -156,8 +163,10 @@ test('tool 通道：完全不带平台话术，靠模型自己调 admin（op=get
     const resolved = h.promptChannelOf(PRIVATE);
     assert.equal(resolved.channel, 'tool');
     assert.equal(resolved.degraded, false, 'tool 是被认领的通道，不算降级');
-    assert.equal(h.platformPromptTextFor(PRIVATE), '', 'tool 通道不注入');
-    assert.equal(h.promptInjectedFor(PRIVATE), false, '不从唤醒块注入就不该记「带过」');
+    const plan = h.platformPromptDecide(PRIVATE, null);
+    assert.equal(plan.delivery, 'omit', 'tool 通道不注入');
+    assert.equal(plan.track, false, '不从唤醒块注入就不该记账');
+    assert.equal(h.platformPromptTextFor(PRIVATE, plan), '');
   } finally {
     await h.close();
   }

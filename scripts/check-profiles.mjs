@@ -9,7 +9,8 @@
 //   5. 工具面只住平台声明（tools.yml）：能力档只写效果，不得再存 tools / rows / preset；
 //   6. 能力档 audience 只认 access / owner，Agent 平台申报的 defaultCapability 必须真实存在；
 //   7. 渲染闭环：每份能力档都能被该平台的 render.yml 编译成行，不让效果默默装不出；
-//   8. tools.yml 的模块要声明它承担的效果，且效果必须是渲染层认识的。
+//   8. tools.yml 的模块要声明它承担的效果，且效果必须是渲染层认识的；
+//   9. 平台话术与工具面双向对账：话术里只写中立工具名，且只能点本平台装得出的那些。
 // 用法：node scripts/check-profiles.mjs
 import fs from 'node:fs';
 import path from 'node:path';
@@ -19,12 +20,13 @@ import {
   listPlatforms, loadPlatform, readPlatformTools, readAgentPlatformTools, PLATFORM_TOOL_RISKS,
 } from '../src/platforms/index.mjs';
 import { appliesPreset, createCapabilityStore } from '../src/capabilities/store.mjs';
-import { PLATFORM_TOOLS } from '../src/tools/catalog.mjs';
+import { PLATFORM_TOOLS, TOOL_GROUPS, opNamesOf } from '../src/tools/catalog.mjs';
 import { loadBehaviorProfiles, validateBehaviorText } from '../src/behaviors/index.mjs';
 import { loadBehaviorTypes, typeFields } from '../src/behaviors/types.mjs';
 import { flattenConfig, getEngine, listEngines } from '../src/behaviors/engines.mjs';
 import { factoryDir, listFactoryIds, readFactoryText } from '../src/profiles/factory.mjs';
 import { PLATFORMS_ROOT, AGENT_PLATFORMS_ROOT, SHARED_CAPABILITIES_DIR, agentCapabilitiesDir } from '../src/profiles/paths.mjs';
+import { agentPlatformPromptChannels } from '../src/agent-side/runtime-registry.mjs';
 
 const problems = [];
 const warnings = [];
@@ -76,6 +78,20 @@ try {
   note(`行为引擎定义加载失败：${error?.message ?? error}`);
 }
 
+/** 模型看得到的工具名只有两种：中立工具组（8 个）与组内 op；宿主名只用于解析旧名。 */
+const TOOL_GROUP_IDS = new Set(TOOL_GROUPS.map((group) => group.id));
+const HOST_TOOL_NAMES = new Set(TOOL_GROUPS.flatMap((group) => group.names));
+const ALL_TOOL_OPS = new Set(TOOL_GROUPS.flatMap((group) => group.ops.flatMap((op) => opNamesOf(op))));
+
+/** 话术里被点到的名字：`名字（` / `名字(` 是调用，`op=名字` 是组内动作。 */
+function calledNames(text) {
+  const raw = String(text ?? '');
+  return {
+    tools: new Set([...raw.matchAll(/(?<![a-z0-9_])([a-z][a-z0-9_]*)\s*[（(]/g)].map((m) => m[1])),
+    ops: new Set([...raw.matchAll(/op=([a-z][a-z0-9_]*)/g)].map((m) => m[1])),
+  };
+}
+
 // 1) 平台：platform.yml / tools.yml / prompt.md / prompt.default.md / behavior-types / behaviors
 const platforms = listPlatforms({ root: PLATFORMS_ROOT });
 if (platforms.length === 0) note('profiles/platforms 为空');
@@ -94,6 +110,26 @@ for (const platform of platforms) {
   }
   for (const tool of PLATFORM_TOOLS) {
     if (!tools.some((item) => item.flag === tool.flag)) note(`平台 ${platform.id} 的 tools.yml 缺 ${tool.flag}（工具面必须显式写全）`);
+  }
+  // 话术里点的东西必须本平台装得出来；且不得写模型看不见的宿主名（qq_*）。
+  const declared = new Set(tools.map((tool) => tool.flag));
+  const unusable = new Map(TOOL_GROUPS
+    .map((group) => [group.id, group.covers.filter((flag) => !declared.has(flag))])
+    .filter(([, missing]) => missing.length > 0));
+  const usableOps = new Set(TOOL_GROUPS
+    .flatMap((group) => group.ops.filter((op) => declared.has(op.flag)).flatMap((op) => opNamesOf(op))));
+  for (const name of ['prompt.md', 'prompt.default.md']) {
+    const { tools: called, ops } = calledNames(fs.readFileSync(path.join(dir, name), 'utf8'));
+    for (const tool of called) {
+      if (HOST_TOOL_NAMES.has(tool)) {
+        note(`平台 ${platform.id} 的 ${name} 写了宿主工具名 ${tool}：模型只看得见中立工具（${[...TOOL_GROUP_IDS].join(' / ')}）`);
+      } else if (unusable.has(tool)) {
+        note(`平台 ${platform.id} 的 ${name} 点了 ${tool}，但该组要求 tools.yml 声明 ${unusable.get(tool).join(' / ')}`);
+      }
+    }
+    for (const op of ops) {
+      if (ALL_TOOL_OPS.has(op) && !usableOps.has(op)) note(`平台 ${platform.id} 的 ${name} 用了 op=${op}，但承担它的工具没在 tools.yml 声明`);
+    }
   }
 
   const typesDir = path.join(dir, 'behavior-types');
@@ -331,7 +367,18 @@ for (const agentId of agentPlatformIds) {
   }
 }
 
-// 6) 旧目录残留：绕过 profiles/ 的第二套数据源必须不存在
+// 6) 能力档声明的提示注入通道必须被该 Agent 平台认领：装不出的通道写在档里，运行期只能降级。
+for (const agentId of agentPlatformIds) {
+  const channels = agentPlatformPromptChannels(agentId);
+  for (const capability of platformCapabilities.get(agentId) ?? []) {
+    const prompt = capability.runtime?.prompt ?? 'none';
+    if (prompt !== 'none' && !channels.includes(prompt)) {
+      note(`能力档 ${agentId}/${capability.id} 声明 runtime.prompt=${prompt}，但 ${agentId} 只认领 ${channels.join(' / ')}`);
+    }
+  }
+}
+
+// 7) 旧目录残留：绕过 profiles/ 的第二套数据源必须不存在
 for (const legacy of ['config/behaviors', 'config/platform', 'dsh/agent-presets']) {
   if (fs.existsSync(path.join(path.dirname(fileURLToPath(import.meta.url)), '..', legacy))) {
     note(`检测到旧数据目录 ${legacy}（四层模型只认 profiles/）`);

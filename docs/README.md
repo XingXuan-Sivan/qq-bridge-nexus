@@ -21,6 +21,7 @@
 | [AGENT_PLATFORM_EVOLUTION.md](AGENT_PLATFORM_EVOLUTION.md) | **Agent 平台适配层**：P0 目录迁移 / P1 build-install 分离 / P3 平台话术渲染的现状与不变式；P2 中立 Agent IR 的规划、触发条件与反模式 | ✅ P0/P1/P3 已落地；P2（意图 / 渲染分离）已于 2026-11-17 落地：能力档 `effects` + `profiles/agent-platforms/<id>/render.yml` + `adapters/render.mjs`，产物逐字节不变（见 §3.5「落地形态」） |
 | [PLATFORM_DECOUPLING.md](PLATFORM_DECOUPLING.md) | **两侧解耦规格**：地址模型（`platform[@account]:type:id`、多平台并存防串号）、`UserPlatform` / `AgentPlatform` 运行期契约、中立消息段与降级规则、`interface-platform` 合并取舍、插件接管连接的安全边界、B0–B8 迁移批次与验收 | ✅ B0–B8 已落地；B8 之后的缺口由 PLATFORM_UNIFICATION 接管 |
 | [INJECTION_PROFILE_CONFIG.md](INJECTION_PROFILE_CONFIG.md) | **注入块与提示词拼接**：块模型（slot / timing / profiles / scope）、注入块页、预算与上限迁移 | ✅ §2、§7 现行；§3–§5 已由 PROFILES_MODEL 取代 |
+| [PROMPT_BUDGET.md](PROMPT_BUDGET.md) | **提示词注入分层**：每轮唤醒的固定成本体检（平台话术 6,370 + 行为提示词 3,371 字符每轮全量）、复用既有 `createBlockTracker` 把二者注册为 `platform`/`behavior` 资产（`sessionId` + 指纹 + 30 唤醒/12h）、按通道决定 `full`/`ref`/`omit`、`prompt.md` 三层分段与 `admin（op=get_prompt）` 分段、分块上限与总量观测、`state/prompt-budget.jsonl` 与验收指标；P0–P4 批次 | 🧪 设计稿 v2（2026-11-18），未实施；动手改规则注入前先读 |
 | [HTTP_BOUNDARY.md](HTTP_BOUNDARY.md) | **HTTP 边界**：静态资源穿越守卫、未启用=404、先鉴权后存在性、CSP 与安全响应头、刷新/深链恢复、插件 UI 沙箱 | ✅ 改路由/静态资源前必读 |
 | [FOLDER_MAP.md](FOLDER_MAP.md) | 目录地图：每个顶层目录的作用、`scripts/` 命名约定、疑似过期的一次性脚本清单 | ✅ 现状描述 |
 
@@ -127,6 +128,7 @@
 | 加上一个用户侧平台（微信、B 站…）/ 多平台并存 / 让插件接管连接 | [PLATFORM_DECOUPLING.md](PLATFORM_DECOUPLING.md)、[PLATFORM_UNIFICATION.md](PLATFORM_UNIFICATION.md) §六 |
 | 决定「平台页 / 行为档案 / 能力档」三类界面资产各去哪 | [PLATFORM_UNIFICATION.md](PLATFORM_UNIFICATION.md) §7.3 |
 | 换 Agent 平台、加直通能力档、对端权限档怎么钉 | [EXECUTION_BODY_GENERALIZATION.md](EXECUTION_BODY_GENERALIZATION.md)、[CAPABILITY_CONTRACT.md](CAPABILITY_CONTRACT.md) §3.4 |
+| 每轮唤醒的提示词太长 / token 花得冤 / 规则能不能只发一次 | [PROMPT_BUDGET.md](PROMPT_BUDGET.md) |
 | 入站正文怎么写、消息外的动作用什么词、工具面还该不该按平台命名 | [CAPABILITY_CONTRACT.md](CAPABILITY_CONTRACT.md) |
 | 会话管理弹窗该怎么重排 / 价目表能不能自定义 / 模型与思考强度下拉为什么是灰的 | [CAPABILITY_CONTRACT.md](CAPABILITY_CONTRACT.md) §八 |
 | 在新设备上把桥接接进 DSH | [DSH_DEPLOYMENT.md](DSH_DEPLOYMENT.md)、[guides/DSH_SETUP.md](guides/DSH_SETUP.md) |

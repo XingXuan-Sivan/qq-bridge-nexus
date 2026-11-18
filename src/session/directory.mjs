@@ -167,14 +167,6 @@ export function normalizeProfile(raw, { key, now = Date.now } = {}) {
       checkedAt: Number(bindingRaw.checkedAt) > 0 ? Number(bindingRaw.checkedAt) : 0,
       createdAt: Number(bindingRaw.createdAt) > 0 ? Number(bindingRaw.createdAt) : 0,
     },
-    // 提示注入标记（能力档 `runtime.prompt: prefix`）：这条对端会话是否已经带过平台话术。
-    // 它是运行态而不是档案配置——换了对端会话就自然重来一次，删档时一起消失。
-    promptInjected: raw.promptInjected && typeof raw.promptInjected === 'object' && raw.promptInjected.sessionId
-      ? {
-        sessionId: normalizeString(raw.promptInjected.sessionId, 120),
-        at: Number(raw.promptInjected.at) > 0 ? Number(raw.promptInjected.at) : 0,
-      }
-      : null,
     updatedAt: Number(raw.updatedAt) > 0 ? Number(raw.updatedAt) : now(),
   };
 }
@@ -197,7 +189,6 @@ export function createProfile(key, patch = {}, now = Date.now) {
     permission: 'inherit',
     permissionMirror: null,
     binding: { agentRef: null, workspaceId: null, fingerprint: null, status: 'unknown', checkedAt: 0, createdAt: now() },
-    promptInjected: null,
     updatedAt: now(),
   };
   const profile = applyPatch(base, patch, now);
@@ -239,7 +230,6 @@ export function applyPatch(profile, patch, now = Date.now) {
   if (Object.hasOwn(p, 'wake')) next.wake = p.wake && typeof p.wake === 'object' ? p.wake : { config: null };
   if (Object.hasOwn(p, 'model')) next.model = p.model && typeof p.model === 'object' ? p.model : null;
   if (p.binding && typeof p.binding === 'object') next.binding = { ...next.binding, ...p.binding };
-  if (Object.hasOwn(p, 'promptInjected')) next.promptInjected = p.promptInjected && typeof p.promptInjected === 'object' ? p.promptInjected : null;
   next.updatedAt = now();
   return next;
 }

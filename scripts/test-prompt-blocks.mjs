@@ -1,4 +1,4 @@
-// 不常变的大块只在变化时完整注入（黑话表、表情包策略与常用表情）。全部离线、假数据。
+// 不常变的大块只在变化时完整注入（黑话表、表情包策略、平台话术、行为提示词）。全部离线、假数据。
 //   ① 模块：指纹、第一次完整、没变只给一行、内容变 / 会话换 / 满 N 次 / 满 M 小时 / forget 后重新完整、持久化 0600 不存内容；
 //   ② 端到端：第一次唤醒完整给 → 第二次只给一行 → 改了表情说明重新完整给；引导唤醒总是完整；
 //      群规则照样每次都在；没有计划的旧调用方（测试里直接 buildWakePromptV2）照旧完整给。
@@ -16,35 +16,46 @@ const promptText = (p) => (Array.isArray(p?.content) ? p.content.map((c) => Stri
 test('① 模块', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'blocks-'));
   try {
-    const file = path.join(dir, 'state', 'prompt-blocks.json');
+    const file = path.join(dir, 'state', 'prompt-block-state.json');
     let t = 1000;
-    const tr = createBlockTracker({ file, refreshEvery: 3, refreshMs: 10_000, now: () => t });
+    const tr = createBlockTracker({ file, refresh: () => ({ every: 3, ms: 10_000 }), now: () => t });
     const A = '【黑话表】甲：乙';
-    let d = tr.decide(GROUP, 's1', 'slang', A);
+    // 一次「判定 + 记账」：唤醒路径里这两步紧挨着，测试也按同一节奏走。
+    const take = (name, text, sessionId = 's1') => {
+      const plan = tr.decide(GROUP, sessionId, name, text);
+      tr.delivered(GROUP, sessionId, { [name]: plan });
+      return plan;
+    };
+    const d = tr.decide(GROUP, 's1', 'slang', A);
     assert.equal(d.full, true, '第一次完整');
-    tr.delivered(GROUP, 's1', 'slang', d);
-    d = tr.decide(GROUP, 's1', 'slang', A);
-    assert.equal(d.full, false, '没变只给一行');
-    tr.delivered(GROUP, 's1', 'slang', d);
+    assert.equal(d.delivery, 'full');
+    tr.delivered(GROUP, 's1', { slang: d });
+    assert.equal(tr.decide(GROUP, 's1', 'slang', A).full, false, '没变只给一行');
+    assert.equal(tr.decide(GROUP, 's1', 'slang', A).delivery, 'ref');
+    take('slang', A);
     assert.equal(tr.decide(GROUP, 's1', 'slang', A + '改').full, true, '内容变了');
     assert.equal(tr.decide(GROUP, 's2', 'slang', A).full, true, '会话换了');
-    tr.delivered(GROUP, 's1', 'slang', tr.decide(GROUP, 's1', 'slang', A));
-    tr.delivered(GROUP, 's1', 'slang', tr.decide(GROUP, 's1', 'slang', A));
+    take('slang', A);
+    take('slang', A);
     assert.equal(tr.decide(GROUP, 's1', 'slang', A).full, true, '满 3 次强制完整');
-    tr.delivered(GROUP, 's1', 'slang', tr.decide(GROUP, 's1', 'slang', A));
+    take('slang', A);
     t += 11_000;
     assert.equal(tr.decide(GROUP, 's1', 'slang', A).full, true, '满 10 秒强制完整');
-    tr.delivered(GROUP, 's1', 'slang', tr.decide(GROUP, 's1', 'slang', A));
+    take('slang', A);
     tr.forget(GROUP);
     assert.equal(tr.decide(GROUP, 's1', 'slang', A).full, true, 'forget 后完整');
     assert.equal(tr.decide(GROUP, 's1', 'slang', '').empty, true, '没有内容');
-    tr.delivered(GROUP, 's1', 'sticker', tr.decide(GROUP, 's1', 'sticker', 'X'));
+    // 不归台账管的条目（track=false）与空条目一并跳过，不报错也不记账。
+    tr.delivered(GROUP, 's1', { platform: { track: false, fp: 'x' }, behavior: null });
+    take('sticker', 'X');
     if (process.platform !== 'win32') assert.equal(fs.statSync(file).mode & 0o777, 0o600);
     assert.ok(!fs.readFileSync(file, 'utf8').includes('黑话'), '不存内容');
     assert.equal(createBlockTracker({ file, now: () => t }).decide(GROUP, 's1', 'sticker', 'X').full, false, '重启后读回');
     assert.equal(blockFingerprint('a'), blockFingerprint('a'));
     assert.match(BLOCK_REFS.slang, /slang（op=slang_query）/);
     assert.match(BLOCK_REFS.sticker, /act（op=list_stickers）/);
+    assert.match(BLOCK_REFS.platform, /admin（op=get_prompt）/);
+    assert.match(BLOCK_REFS.behavior, /section=behavior/);
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
 
@@ -75,5 +86,53 @@ test('② 端到端：完整 → 一行 → 改了重新完整；引导总完整
     assert.match(last(), /【表情包策略/, '引导唤醒总是完整');
 
     assert.match(h.buildWakePromptV2(GROUP, 'atMention'), /【表情包策略/, '没有计划的调用方照旧完整给');
+  } finally { await h.close(); }
+});
+
+test('③ 平台话术按通道投递、行为提示词按台账复用、策略与开关可回滚', async () => {
+  const h = await bridgeHarness();
+  try {
+    h.setMode('reserved2');
+    h.state.profiles[GROUP] = { capability: 'chat-v2', behavior: 'social-v2' };
+    const sid = await h.ensureSession(GROUP);
+    const platformFull = h.platformPromptTextFor(GROUP);
+    const behaviorFull = h.behaviorPromptTextFor(GROUP);
+    assert.ok(platformFull.length > 0 && behaviorFull.length > 0, '夹具里两段正文都在');
+    const last = () => promptText(h.calls.prompts.filter((p) => p.sessionId === sid).at(-1));
+
+    await h.deliverPrompt(GROUP, '', { wakeReason: 'atMention' });
+    assert.ok(last().includes(platformFull), '首轮把平台话术带进历史');
+    assert.ok(last().includes(behaviorFull), '首轮给完整行为提示词');
+    const blocks = h.promptBlocks.get(GROUP)?.blocks ?? {};
+    assert.equal(blocks.platform?.fp?.length, 16, '平台话术记了账');
+    assert.equal(blocks.behavior?.fp?.length, 16, '行为提示词记了账');
+
+    await h.deliverPrompt(GROUP, '', { wakeReason: 'atMention' });
+    assert.ok(!last().includes(platformFull), 'prefix 通道：首轮之后不再重复');
+    assert.ok(!last().includes(BLOCK_REFS.platform), 'prefix 通道连引用行也不给');
+    assert.ok(last().includes(BLOCK_REFS.behavior), '行为提示词只给一行引用');
+    assert.ok(!last().includes(behaviorFull), '不再重复整段');
+
+    // 压缩 / 重置后：台账清空，两段都要重新完整给一次。
+    h.promptBlocks.forget(GROUP);
+    await h.deliverPrompt(GROUP, '', { wakeReason: 'atMention' });
+    assert.ok(last().includes(platformFull), '台账清空后平台话术重新带');
+    assert.ok(last().includes(behaviorFull), '台账清空后行为提示词重新给全文');
+
+    // 回滚到每轮全量：正文每轮都在，且这两段都不再记账。
+    h.cfg.promptDelivery = { platform: 'full' };
+    h.cfg.behaviorPrompt = { injection: 'full' };
+    h.promptBlocks.forget(GROUP);
+    await h.deliverPrompt(GROUP, '', { wakeReason: 'atMention' });
+    assert.ok(last().includes(platformFull) && last().includes(behaviorFull));
+    const rolled = h.promptBlocks.get(GROUP)?.blocks ?? {};
+    assert.equal(rolled.platform, undefined, '平台话术全量不记账');
+    assert.equal(rolled.behavior, undefined, '行为提示词全量不记账');
+
+    // 行为提示词关掉：模型只按平台话术与调度信息行动。
+    h.cfg.behaviorPrompt = { injection: 'off' };
+    await h.deliverPrompt(GROUP, '', { wakeReason: 'atMention' });
+    assert.ok(!last().includes(behaviorFull));
+    assert.ok(!last().includes(BLOCK_REFS.behavior));
   } finally { await h.close(); }
 });

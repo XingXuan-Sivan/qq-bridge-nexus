@@ -1,10 +1,9 @@
-# 注入块、运行档案与配置归一（设计稿 v2）
+# 注入块、运行档案与配置归一
 
-> **已被取代的部分**：本文的 §3（运行相关对象）、§4（保存栏）、§5.2（迁移表）已由配置模型的存储分层取代（见 [`PROFILES_MODEL.md`](PROFILES_MODEL.md) §1.2），当前模型以 `PROFILES_MODEL.md` 为准；块模型（§2）、注入块页（§7）仍然有效。
+> **已被取代的部分**：§3（运行相关对象）、§4（保存栏）、§5.2（迁移表）已由配置模型的存储分层取代（见 [`PROFILES_MODEL.md`](PROFILES_MODEL.md) §1.2），当前模型以 `PROFILES_MODEL.md` 为准；「运行档案」页与 §7 的页面清单随四轴模型（应用方式 / 工具面 / 权限权威 / 行为）退役，§0 / §1 / §6 / §8–§10 是设计期的决策记录，只用于追溯。
 
-- 状态：设计稿。**P1（注册表 v2 + 26 块迁移）与 P2（注入块页、预算/人格上限迁移、插件页移除块卡）已实现**（提交 `4aef072`）；§2 的块模型以实现为准（`slot` 7 个、`timing` 4 种、`profiles` 3 种、`scope` v1 只做 global）。
-- 适用版本：`qq-bridge-nexus`（开发阶段，按“无历史包袱、不做兼容层”讨论）。
-- 本版相对 v1 的变化：注入块独立成页（「聊天行为 › 注入块」）；补全块模型（slot / timing / scope / settings / phase）；把运行相关对象拆成 7 个有明确职责的对象并给出页面归属、现状对比、合并/移除清单；补全局配置统一保存的修复方案。
+- 状态：§2（注入块模型与内置块清单）按实现维护，代码在 `src/plugins/prompt-blocks.mjs`；投递口径与体量指标见 [`PROMPT_BUDGET.md`](PROMPT_BUDGET.md)。
+- 适用版本：`qq-bridge-nexus`（按“无历史包袱、不做兼容层”维护）。
 
 ---
 
@@ -38,109 +37,109 @@
 
 ## 2. 注入块系统
 
-### 2.1 现状
-
-- 统一注册表已有：`src/plugins/prompt-blocks.mjs`（`id/owner/priority/maxChars/enabled/render`，按优先级拼接、按块限额、超总预算整块跳过，覆盖值来自 `config.promptBlocks`）。
-- 真正走注册表的只有 3 个 core 块：表情包、技能、记忆。
-- 没归一：人格卡、黑话表、在场人物、唤醒骨架、插件 `promptAdditions`（旧接口，仓库内无使用方）。
-- 真实投递顺序（你贴的那段）：时间 → 角色 → 身份 → 令牌 → 反 AI → 积极性 → 技能 → 表情包 → 首回复节奏 → 此刻状态 → 当前唤醒 → 参与度 → 沉睡前等待 → 行动前 → 引用规则 → 快照。
-- 其中“表情包”已经用了“和上次一样就只发一行”的策略——这是好模式，应泛化。
-
-### 2.2 块模型
+### 2.1 块定义
 
 ```js
 {
-  id: 'core-persona',
-  owner: 'core',                 // core | 插件 id
-  title: '人格卡',
-  description: '当前会话的人格提示词',
-  slot: 'persona',               // head | persona | behavior | resources | situation | action | tail
-  priority: 10,                  // 同一 slot 内排序
-  timing: 'on-change',           // every-wake | first | on-change | reason:<name>
-  scopes: ['global', 'runtime', 'session'],   // 允许在哪一级覆盖
-  maxChars: 6000,
-  locked: false,                 // 身份/令牌类为 true，只读不可关
-  settings: [ /* 字段规格，注入页用 renderFields 渲染 */ ],
-  render(ctx, { phase }) {}      // phase: 'full' | 'brief' | 'unchanged'
+  id: 'core-memory',             // ^[a-z][a-z0-9-]{1,39}$
+  owner: 'core',                 // core | plugin:<id> | declared（缺省按注册方推断）
+  label: '记忆',                  // 控制台显示名
+  priority: 210,                 // 同 slot 内升序
+  slot: 'situation',             // head | identity | behavior | resources | situation | action | tail
+  timing: 'every-wake',          // every-wake | reason | on-event | on-change
+  reasons: [],                   // timing=reason 时必填，支持 memberJoin 前缀匹配
+  profiles: ['wake'],            // wake | reminder | context
+  maxChars: 2400,                // null = 不限
+  settings: [],                  // 控制台字段规格（renderFields 渲染）
+  render(ctx) { return ''; }     // 返回空串 / 非字符串 = 本轮不注入
 }
 ```
 
-- 覆盖：`config.promptBlocks[id] = { enabled, maxChars, priority, scope, settings }`。
-- `core-persona` 是「不进注册表」的虚拟块：人格卡默认注入，覆盖接受 `enabled`（关掉后人格正文不进提示词，也不再排「读卡」唤醒，取卡接口返回空）与 `maxChars`（1000~20000，缺省 8000）；控制台注入块页把它列在表里，开关与上限都能改，关闭态直接标「已关闭」。`config.role.maxInjectChars` 与 `limits.personaInjectChars` 已在启动迁移时删除。
-- 总预算：`config.limits.promptAppendChars`（从 `plugins.json` 迁入）。
-- 投递记账：`state/prompt-blocks.json` 只记录“这次投递了哪些块、各多少字、指纹”，不存配置。
-- 插件 manifest 只能声明 `owner/slot/timing/scopes/settings`，内核校验（非法 slot/scope 拒绝注册并记日志）。
+- 覆盖：`config.promptBlocks[id] = { enabled, maxChars }`，对任意 owner 生效；`limits.promptBlocks.perBlockDefault` 只兜底「内置块且没单独配上限」的情况（插件块内部各段有自己的预算，不在此处再切一刀）。
+- `core-persona` 是**不进注册表**的虚拟块：人格卡由取卡路径单独注入，配置只认 `promptBlocks['core-persona'].enabled | maxChars`（缺省启用、上限 8000），控制台把它列在块表里、改的就是这两个键。
+- 插件 manifest 只能声明 `owner / slot / timing / reasons / profiles / settings / maxChars`；非法值拒绝注册并记日志，插件停用 / 卸载时按 `pluginId` 整体注销。
 
-### 2.3 内置块清单与内部配置
+### 2.2 slot / timing / profiles
 
-| 块 | slot / 优先级 | timing | 内部配置（settings） |
+- **slot（位置）**决定段落先后，同 slot 内按 priority 升序：
+  `head`（前情提要）→ `identity`（你是谁）→ `behavior`（怎么说话）→ `resources`（有哪些手段）→ `situation`（此刻处境）→ `action`（这次做什么）→ `tail`（临时材料）。
+- **timing（何时出现）**：
+  - `every-wake`：每次都试；
+  - `reason`：只在 `reasons` 命中的唤醒原因出现（`memberJoin` 会命中 `memberJoin:member_start`）；
+  - `on-event` / `on-change`：注册表不筛选，块自己按上下文返回空串决定不注。
+- **profiles（出现在哪种提示词）**：`wake`（唤醒）/ `reminder`（回合收尾提醒）/ `context`（唤醒前导段：当前时间、黑话表）。不写就是 `['wake']`。
+
+### 2.3 内置块清单
+
+| 块 | slot / 优先级 | timing | profiles | 单块上限 |
+| --- | --- | --- | --- | --- |
+| `core-backfill-notice` | head / 10 | on-event | wake | — |
+| `core-token-notice` | head / 20 | on-event | wake | — |
+| `core-persona-refresh` | head / 30 | on-event | wake | — |
+| `core-now` | head / 100 | every-wake | context | — |
+| `core-slang` | head / 110 | on-change | context | — |
+| `core-role` | identity / 100 | every-wake | wake + reminder | — |
+| `core-identity` | identity / 110 | every-wake | wake + reminder | — |
+| `core-token` | identity / 120 | every-wake | wake + reminder | — |
+| `core-initial-prompt` | identity / 130 | every-wake | wake | — |
+| `core-platform-prompt` | behavior / 145 | every-wake | wake | — |
+| `core-behavior-prompt` | behavior / 148 | every-wake | wake | — |
+| `core-proactivity` | behavior / 150 | every-wake | wake | — |
+| `core-skills` | resources / 160 | every-wake | wake | — |
+| `core-stickers` | resources / 170 | every-wake | wake | — |
+| `core-reply-rhythm` | situation / 180 | every-wake | wake | — |
+| `core-state` | situation / 190 | every-wake | wake | — |
+| `core-wake-info` | situation / 200 | every-wake | wake | — |
+| `core-memory` | situation / 210 | every-wake | wake | 2400 |
+| `core-people` | situation / 220 | every-wake | wake | 1600 |
+| `core-participation` | situation / 230 | every-wake | wake | 600 |
+| `core-pre-sleep` | situation / 240 | every-wake | wake | — |
+| `core-wake-task` | action / 100 | every-wake | wake | — |
+| `core-reminder` | action / 100 | every-wake | reminder | — |
+| `core-action` | action / 110 | every-wake | wake | — |
+| `core-owner-relay` | tail / 100 | on-event | wake | — |
+| `core-scheduled` | tail / 110 | on-event | wake | — |
+| `core-snapshot` | tail / 900 | on-event | wake | — |
+| `core-persona`（虚拟） | identity / — | on-change | wake | 默认 8000 |
+
+- 上限一列写「—」的是不限，但仍受 `limits.promptBlocks.perBlockDefault` 兜底与总量告警约束。
+- 部分块正文内部的预算由块自己决定（如技能清单按 `skills.maxChars`、黑话表按条数），不占注册表的 `maxChars`。
+
+### 2.4 三条渲染路径
+
+| 路径 | 用途 | 顺序 | 上限 |
 | --- | --- | --- | --- |
-| `core-wake-identity` | head / 0 | every-wake | 无（locked） |
-| `core-wake-token` | head / 1 | every-wake | 无（locked，仅 agent/v2 出现） |
-| `core-now` | head / 2 | every-wake | 时区格式、是否带日期 |
-| `core-persona` | persona / 10 | on-change | 开关、全文/一行的文案模板、`briefLine`、上限 |
-| `core-anti-ai` | behavior / 20 | every-wake | 开关、措辞档位 |
-| `core-proactivity` | behavior / 21 | every-wake | 开关、档位 |
-| `core-reply-rhythm` | behavior / 22 | every-wake | 默认 `quietMs`、是否强制短静默 |
-| `core-skills` | resources / 100 | on-change | 条数、描述截断长度 |
-| `core-stickers` | resources / 110 | on-change | 条数、策略（总是/变化才提） |
-| `core-slang` | resources / 120 | on-change | 提示条数、是否附候选 |
-| `core-people` | resources / 130 | every-wake | 最多人数、字段 |
-| `core-memory` | resources / 140 | every-wake | provider、上限（已有） |
-| `core-state` | situation / 200 | every-wake | 统计窗口、是否显示未读 |
-| `core-wake-info` | situation / 210 | every-wake | 是否显示原因/触发条件 |
-| `core-participation` | situation / 220 | every-wake | 两个统计窗口（1h / 5m） |
-| `core-pre-sleep` | situation / 230 | every-wake | 观察窗口时长（默认 300000）、是否强制 |
-| `core-action` | action / 300 | every-wake | 行动前检查项（可编辑列表） |
-| `core-quote-rule` | action / 310 | every-wake | 开关 |
-| `core-behavior-prompt`（引擎行为提示词，P10.9 计划：读 `config/behaviors/<id>.yml > prompt`，全量注入；摘要模式默认关）
-| `core-platform-prompt`（平台提示词，仅当会话方案带 `capability` 时注入；P10.9 起读 `config/platform/<platform>.yml`）
-- `core-snapshot` | tail / 900 | every-wake | 最多条数、是否带 recent、格式（JSON/文本） |
-| `core-unread-hint` | tail / 910 | every-wake | 是否提示 `readThroughSeq` 用法 |
+| `renderProfileSync(profile, ctx)` | 唤醒 / 回合收尾 / 前导段 | slot 顺序，再 priority | 只做单块 `maxChars`（超出截断）；不做总量裁剪，总量由调用方记台账并告警 |
+| `renderBlockSync(id, ctx)` | 需要就地拼接的单个段落（消息快照等） | — | 单块 `maxChars` |
+| `render(ctx)` | 插件追加段（异步） | priority | 单块 `maxChars` + `limits.maxPromptAppendChars` 总量栅栏：放不下的块**整块**跳过（`status='budget'`），不截半句 |
 
-> 表里是迁移后的目标形态；`head` 里的身份/令牌可拆可合，但都 `locked`。现在整段“唤醒骨架”拆成 `core-now / core-wake-identity / core-wake-token / core-state / core-wake-info / core-participation / core-pre-sleep / core-action / core-quote-rule / core-snapshot / core-unread-hint`。
-
-### 2.4 slot / timing / scope / phase
-
-- **slot（位置）**：决定段落先后。`head` → `persona` → `behavior` → `resources` → `situation` → `action` → `tail`。slot 内按 priority 排。
-- **timing（时机）**：
-  - `every-wake`：每次唤醒都发；
-  - `first`：每个会话第一次唤醒发；
-  - `on-change`：指纹变化才发全文，否则按 `brief`；
-  - `reason:<name>`：只在特定唤醒原因时发（如 `scheduled`）。
-- **scope（作用域）**：`global`（默认）/ `runtime`（某个运行档案）/ `session`（某会话）。覆盖就近原则：session > runtime > global。
-- **phase（阶段）**：块可以只实现 `full`，也可以实现 `brief`（一行）与 `unchanged`（空）。人格、技能、在场人物、表情包都走这套。
+- 块只返回自己的正文，分隔符（`\n\n`）由注册表统一加；拼接时跳过空块，不会留下空行。
+- 内置块的 `render` 必须是同步的；返回 Promise 会被判为失败（避免「偷偷异步」把文本变成空串）。
+- 每次渲染都把状态与字数记在块自己头上（`injected` / `truncated` / `empty` / `off` / `timing` / `budget` / `error`），控制台的「本轮实际」列与体量台账据此展示。
 
 ### 2.5 页面：聊天行为 › 注入块
 
-放在侧栏「聊天行为」分组**第一项**。
+四张卡，从上到下：
 
-```
-注入块
-┌ 预算条：已用 3.2k / 总 200k ｜ 预览 ｜ 恢复默认 ┐
-├ 左：块列表（按 slot 分组，可拖拽排序）
-│   每行：拖柄 · 标题 · owner pill · 时机 · 当前字数 · 开关
-├ 右：块详情
-│   ├ 运行设置：启用 / 上限 / 作用域 / 时机 / 排序
-│   ├ 实现设置：由块 settings 生成（renderFields）
-│   └ 最近投递：命中/裁剪/跳过、平均字数、最近指纹
-└ 预览抽屉：选会话 + 唤醒原因 → 拼装结果（分块高亮、字数、可临时关某块）
-```
+1. **上限与阈值**：总量告警阈值（`limits.promptBlocks.total`，字）、单块默认上限（`perBlockDefault`，`0` = 不兜底）、人格卡注入上限（`promptBlocks['core-persona'].maxChars`）。
+2. **投递策略**：平台话术投递（`auto` / `full`）、行为提示词注入（`auto` / `full` / `off`）、强刷窗口（多少次唤醒 / 多少小时）。
+3. **统计行**：告警阈值、近 24 小时样本数 / 均值 / 峰值 / 超阈值次数、平台与行为全文率、最近一轮（会话、原因、各段字数与投递方式）。数据来自 `state/prompt-budget.jsonl`。
+4. **块表**：每行「开关 / 标签 / 归属 / slot · timing / 单块上限 / 本轮实际」。「本轮实际」显示最近一次唤醒里这块实投多少字（有上限时写成 `已用 / 上限`），平台话术 / 行为提示词 / 快照 / 记忆四行另带投递方式标签：
 
-- 预览调用 `POST /api/prompt-preview {key, reason}`，返回 `{blocks:[{id,title,text,chars,phase,skipped}], total}`；不写 state、不调模型。
-- 插件页的插件详情里显示「贡献 N 个块」+「去注入块查看」，跳转带 `?owner=<plugin>`。
-- 顶部预算条同时显示“总预算”和“本次投递已用”。
+| 标签 | 含义 |
+| --- | --- |
+| 全文 | 这一轮给了完整正文 |
+| 引用 | 本会话上下文里已有，只给了一行引用 |
+| 不带 | 这一轮根本没放（通道不允许 / 内容为空 / 被关掉） |
+
+预览：选会话 + 唤醒原因 → `POST /api/prompt-preview {key, reason}`，返回分块正文与字数、是否超告警阈值；不写 state、不调模型。
+读写：`GET / PATCH /api/prompt-blocks`，body 为 `{ promptBlocks?, limits?, delivery? }`。
 
 ### 2.6 与插件的关系
 
 - 插件在 manifest 里声明块元数据；内核注册时校验并登记 `owner`。
 - 插件页只读展示；编辑统一在注入块页。
-- 插件被停用/卸载时，其块自动下线（注册表已有 `unregisterPlugin`）。
-
-### 2.7 迁移
-
-- 先扩展注册表（新增字段，旧块不填也能跑）；再把 5 处非标注入改成块；最后删旧拼装函数与 `promptAdditions`。
-- 迁移期间用“预览”对比新旧拼装结果，逐块对齐文案。
+- 插件被停用 / 卸载时，其块自动下线（注册表 `unregisterPlugin`）。
 
 ---
 

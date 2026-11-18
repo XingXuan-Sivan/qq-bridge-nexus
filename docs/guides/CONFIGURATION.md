@@ -67,7 +67,7 @@ Agent 侧可以同时存多条平台的配置：`agents` 里每条都有自己�
 `active.user` 只决定「默认用哪一个」：它是出站没有地址上下文时的兜底（`defaultAddress()` 读它），
 也是控制台与日志里「哪个账号是主账号」的答案，与 `/api/config/runtime` 的 `runtime.defaultUser` 是同一个值。
 
-本文只列 v0.3.0 起新增的配置段、工具开关和状态文件。所有字段都可省略，省略即取下表默认值；**默认值都是安全的**。
+本文只列 0.3.0 起新增的配置段、工具开关和状态文件。所有字段都可省略，省略即取下表默认值；**默认值都是安全的**。
 修改 `config.json` 后需要重启桥接；修改 `socialV2.tools.*` 还需要重启 DSH（MCP 工具清单在 DSH 启动时读取）。
 
 ## `continuity` —— 人际连续性
@@ -151,6 +151,24 @@ TOTP 秘密**不在** `config.json` 里：用 `npm run admin:totp-setup` 写入 
 “平台自己什么时候压”由平台在 `profiles/agent-platforms/<id>/platform.yml` 的 `modelCatalog.compact.approxTokens` 申报，桥接不内置任何平台的数字。
 
 压缩只把较早的历史换成摘要，桥接自己的记忆（群规则、话题、印象）不受影响；压缩后下一次唤醒会重新完整给黑话表、表情块和角色卡。
+
+## 提示词投递与体量观测（`promptDelivery` / `behaviorPrompt` / `limits.promptBlocks`）
+
+平台话术与行为约束不再每轮全量重发：同会话第一次给全文，之后只给一行引用。
+口径与验收指标见 [PROMPT_BUDGET.md](../PROMPT_BUDGET.md)，控制台入口是「注入块」页。
+
+| 字段 | 默认 | 说明 |
+| --- | --- | --- |
+| `promptDelivery.platform` | `"auto"` | `auto` = 每会话只发一次全文，之后给引用；`full` = 每轮全量（不再复用） |
+| `promptDelivery.refreshWakes` | `30` | 同一会话满这么多次唤醒后强制重新给一次全文（防止早先那次被对端压缩掉） |
+| `promptDelivery.refreshHours` | `12` | 同上，按小时计；两个条件任一满足就重发 |
+| `behaviorPrompt.injection` | `"auto"` | 行为提示词的注入方式：`auto` / `full` / `off`（`off` 后完全不出现在提示词里） |
+| `limits.promptBlocks.total` | `20000` | 唤醒提示词总量的**告警阈值**（字），不是硬预算：超过只写一条告警日志（同会话每小时最多一条），不裁任何块；`0` = 不告警 |
+| `limits.promptBlocks.perBlockDefault` | `0` | 没有单独配上限的内置块的默认字符上限；`0` = 不兜底。单块超出按字符截断；只有总量栅栏（`maxPromptAppendChars`）才会整块跳过 |
+
+- 单块上限也可以按块 id 写在 `promptBlocks.<id>.maxChars`（`null` = 不限）。插件块默认不限，由实现自己决定各段预算。
+- `limits.maxPromptAppendChars` 只管插件追加段的总量栅栏（整块跳过），与唤醒提示词无关。
+- 两个状态文件：`state/prompt-block-state.json`（会话 + 内容指纹，只存指纹不存正文）、`state/prompt-budget.jsonl`（一行一唤醒的字符数与投递方式，4MB 轮转）。删掉前者等于让所有会话重新收一次全文。
 
 ## 定时任务与定时静默
 
@@ -268,7 +286,8 @@ AI **收藏**群友的表情、**发送**收藏表情时，桥接会先自己下
 | `state/scheduler.json` |定时任务：总开关、默认时区、安全限制、任务列表、执行记录；0600 |
 | `state/silence-schedule.json` |定时静默：时间段、时区、静默期间的行为选项；0600 |
 | `state/sticker-describe-session.json` |一键补表情说明用的专用看图会话 ID 与 preset；删掉会在下次使用时重建 |
-| `state/prompt-blocks.json` |各会话上次完整拿到的黑话表 / 表情块指纹（只存指纹）；删掉只会让下一次唤醒重新完整给 |
+| `state/prompt-block-state.json` |各会话上次完整拿到的黑话表 / 表情块 / 平台话术 / 行为提示词指纹（只存指纹，不存正文）；删掉只会让下一次唤醒重新完整给 |
+| `state/prompt-budget.jsonl` | 唤醒提示词体量台账：一行一唤醒，记各段字符数与投递方式（`full` / `ref` / `omit`），4MB 轮转；控制台「注入块」页的统计行从这里读，可以随时删 |
 | `state/role-backups/` |「恢复默认人格」时，改过的那份角色卡先备份到这里（每个人格最多 10 份，0600）；可以随时删 |
 | `state/upstream-seen.json` |最后一次收到 QQ 事件包的时间（每分钟最多写一次），桥接停过之后用来发现断档、补收错过的消息；可以随时删 |
 | `state/current-role.json` | 当前人格与手动静默：`{ role, mode }`；可选的 `byKey` 按会话单独设置人格卡，值为人格名、外部引用 `provider:id`（如 `soulkit:saren`）或 `null`（这个会话不挂卡），不在里面的会话用全局 `role`。读的时候人格值与会话 key 都重新校验（本地名与 `provider:id` 走 `safeRoleValue`）；建议在控制台「人格与角色 → 按会话设置人格」或 QQ 里 `/role` 改 |

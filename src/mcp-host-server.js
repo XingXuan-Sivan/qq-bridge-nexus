@@ -73,7 +73,7 @@ async function gatewayInfo() {
   }
 }
 
-const server = new McpServer({ name: 'snowluma-host', version: '0.3.0' });
+const server = new McpServer({ name: 'snowluma-host', version: '0.3.1' });
 
 server.tool(
   'snowluma_status',

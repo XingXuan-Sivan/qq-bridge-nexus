@@ -4,6 +4,35 @@
 `0.1.0` 是本仓库**首个自有版本基线**；在此之前的上游时期版本号（v0.3.0 – v1.1.2）与本仓库版本线无关，
 原始记录存档于 [docs/release/legacy/CHANGELOG-v0.3.0-v1.1.2.md](docs/release/legacy/CHANGELOG-v0.3.0-v1.1.2.md)。
 
+## 0.3.1 —— 2026-11-18
+
+每轮唤醒的固定成本从「每轮全量」改成「同一会话只给一次全文」：平台话术与行为约束接入
+投递台账，之后各轮只给一行引用，AI 需要时用 `qq_get_prompt` 按段取原文。
+规格见 [docs/PROMPT_BUDGET.md](docs/PROMPT_BUDGET.md)。
+
+### 投递：同一份话术只发一次全文
+
+- **台账**：`platform` / `behavior` 与贴纸、黑话共用一套 `createBlockTracker`（`src/prompt-blocks.js`）——按 `sessionId` + 内容指纹记账，`delivered()` 一次批量落盘；强刷窗口 30 次唤醒 / 12 小时。
+- **按通道决定强度**：`runtime.prompt=none` 给引用（`ref`）、`prefix` 已经不重复注入故不带（`omit`）、`tool` 通道不投也不记账、`system` 通道由 Agent 自己挂着故唤醒块不带；引导唤醒强制给全文，但把指纹同时记进台账，下一轮立即转引用。
+- **行为提示词同一口径**：`behaviorPrompt.injection` 三档 `auto` / `full` / `off`，`off` 后行为约束完全不出现在提示词里。原来的「摘要分支」与 `summaryChars` 删除——摘要省不下调用，还要多维护一套文本。
+- **引用文案**（`BLOCK_REFS`）只写「这份话术已在本会话上下文里 + 怎么取原文」，不再重复正文。
+
+### 分段取用
+
+- `prompt.md` 三层分段，`admin（op=get_prompt）` 新增 `section` 参数：唤醒只带常驻段，AI 需要细节时按段取磁盘上的原文。
+- 内置块补上单块上限：记忆 2400、在场人物 1600、参与度 600 字；`limits.promptBlocks.perBlockDefault` 兜底没有单独配上限的内置块。单块超出按字符截断（`status=truncated`），不静默丢块。
+
+### 观测与告警
+
+- `limits.promptBlocks.total` 从「硬预算」改为**告警阈值**（默认 20000 字）：唤醒路径不再因总量裁块，超过只写一条告警日志（同一会话每小时最多一条）；插件追加段仍按 `maxPromptAppendChars` 整块跳过。
+- 新增 `state/prompt-budget.jsonl`（`src/prompt-budget.mjs`）：一行一唤醒，记 `chars.{platform,behavior,snapshot,memory,total}` 与 `mode.{platform,behavior}`，4MB 轮转；`stats()` 按窗口给出样本数、均值、峰值、超阈值次数与各资产全文率。
+- 控制台「注入块」页：统计行改为「告警阈值 / 近 24 小时样本·均值·峰值·超阈值 / 平台与行为全文率 / 最近一轮」；「最近字数」列改为「本轮实际」（实投字符 + 投递方式）；新增「投递策略」卡片（平台话术投递、行为提示词注入、强刷窗口）；注入块的读写口统一为 `GET` / `PATCH /api/prompt-blocks`。
+
+### 门禁
+
+- 新增 `scripts/test-prompt-budget.mjs`（窗口统计、窗口外、坏行、跨文件轮转、空文件）；`test-prompt-blocks.mjs` 补端到端用例（两轮唤醒的 `mode` 与 `chars`、同一份台账的读口统计）；`test-prompt-registry.mjs` 把「超过阈值整块跳过」改成「唤醒路径不裁、插件追加段仍整块跳过」。
+- `test:audit` 133/133、`test-console-ui` 56/56、`verify:repo` 107 通过、`verify:artifacts` 一致。
+
 ## 0.3.0 —— 2026-11-18
 
 内核与平台彻底分家：入站事件、出站动作、工具面、能力档四处都不再认识具体平台；

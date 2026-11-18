@@ -512,16 +512,17 @@ if (want('repo')) {
   check('repo', '控制台不消费旧平台端点（只读 /api/platforms/registry）', legacyConsumers.length === 0, legacyConsumers.join(', '));
 
   // ── 1e. 版本身份一致性 ──────────────────────────────────────────────────
-  // v0.1.5 曾带着自称 0.1.2-alpha.1 的 package-lock.json 发布出去（package.json 却是
-  // 0.1.5），三个 MCP server 的 serverInfo.version 也停在 0.1.0。版本漂移没有防线就会
-  // 复发，这里把「所有对外自称的版本号必须等于 package.json」固定下来。
+  // 仓库里所有对外自称的版本号（lock、bundle、子包、各 MCP server 的
+  // serverInfo.version）必须等于 package.json。漂移没有防线就会复发。
   const pkgJson = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
   const lockJson = JSON.parse(fs.readFileSync(path.join(ROOT, 'package-lock.json'), 'utf8'));
-  const bundlePkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'artifacts/dsh/qq-agent-presets/package.json'), 'utf8'));
   check('repo', 'package-lock.json 顶层 version 与 package.json 一致', lockJson.version === pkgJson.version, `lock=${lockJson.version} pkg=${pkgJson.version}`);
   check('repo', 'package-lock.json packages[""] version 与 package.json 一致', lockJson.packages?.['']?.version === pkgJson.version, `lock=${lockJson.packages?.['']?.version}`);
-  check('repo', 'qq-agent-presets bundle 版本与主包一致', bundlePkg.version === pkgJson.version, `bundle=${bundlePkg.version}`);
-  for (const f of ['src/mcp-snowluma-safe.js', 'src/mcp-host-server.js', 'src/mcp-web-search-safe.js']) {
+  for (const f of ['artifacts/dsh/qq-agent-presets/package.json', 'interface-platform/package.json']) {
+    const sub = JSON.parse(fs.readFileSync(path.join(ROOT, f), 'utf8'));
+    check('repo', `${f} 的 version 与主包一致`, sub.version === pkgJson.version, `声明=${sub.version} 主包=${pkgJson.version}`);
+  }
+  for (const f of ['src/mcp-snowluma-safe.js', 'src/mcp-host-server.js', 'src/mcp-web-search-safe.js', 'src/mcp-bridge-ext.js']) {
     const m = /new McpServer\(\{[^}]*version:\s*'([^']+)'/.exec(fs.readFileSync(path.join(ROOT, f), 'utf8'));
     check('repo', `${f} 的 MCP serverInfo.version 与主包一致`, m?.[1] === pkgJson.version, `声明=${m?.[1]} 主包=${pkgJson.version}`);
   }

@@ -44,6 +44,7 @@
 | 定时静默 | 按时间段（可多段、可选哪些天和时区）让 AI 停止一切唤醒省 token；消息照记，结束后给被直接找过的会话补一次唤醒；一键填入 DeepSeek 高峰时段 | [SILENCE.md](docs/guides/SILENCE.md) |
 | 人格切换即时生效 | 二代仿真里切换 / 修改人格后，下一次唤醒（或选「立即」马上）把新卡交给各会话，不用等会话重建；记忆和群规则不动 | [roles/README.md](roles/README.md) |
 | 长会话自动压缩 | 二代会话上一步读的上下文超过阈值（默认 30 万 token，控制台可调 5～80 万，或交给 DSH 自己约 80 万时压）就在空闲时压缩一次；黑话表、表情块只在变化时完整注入。实测群 A 每步从 679k 降到 33k | [CONFIGURATION.md](docs/guides/CONFIGURATION.md) |
+| 提示词按需复用 | 平台话术与行为约束不再每轮全量重发：同一会话第一次给全文，之后每次唤醒只给一行引用，AI 需要时用 `qq_get_prompt` 分段取原文；强刷窗口（30 次唤醒 / 12 小时）到点自动重新给全文；控制台「注入块」页能看到近 24 小时的平均 / 峰值字符数与全文率 | [PROMPT_BUDGET.md](docs/PROMPT_BUDGET.md) |
 | 令牌抄错自动恢复 | AI 把会话令牌抄错一两位时给出明确提示，连错 3 次自动换新令牌（不动会话和记忆）；二代里被拦的内部输出不再往群里发拦截通知 | [CHANGELOG.md](CHANGELOG.md) |
 | 易用性 | 定时静默可选「只在被 @ 或私聊时唤醒」；控制台「恢复默认人格」（改过的先备份）；总览页直接改发言上限、看被拦了几次；一键让 AI 看图补表情说明 | [SILENCE.md](docs/guides/SILENCE.md) |
 | 按会话设置人格卡 | 每个群 / 私聊可以单独用一张卡或不挂卡，没单独设置的跟随全局；管理员在 QQ 里发 `/role 名字` / `/role off` / `/role default` 只改当前会话；换卡只唤醒卡真的变了的会话 | [roles/README.md](roles/README.md) |
@@ -95,7 +96,7 @@ NapCat 要在它的 WebUI 里开启 WebSocket 服务端 `127.0.0.1:3001`）。�
 
 ---
 
-> ⚠️ **当前版本 `v0.3.0`，适配 DSH 0.2.0-rc.2 与 0.2.1**（0.2.1-rc.2 桌面版上实测，0.2.1-rc.3 桌面版已复核；协议面逐项核对：`npm run verify:adaptation`）。
+> ⚠️ **当前版本 `v0.3.1`，适配 DSH 0.2.0-rc.2 至 0.2.2-rc.2**（0.2.1-rc.2 桌面版上实测，0.2.1-rc.3 桌面版已复核，0.2.2-rc.2 为当前适配基线；协议面逐项核对：`npm run verify:adaptation`）。
 > 鉴权用 `~/.dsh` 里持久化的浏览器会话签名密钥**离线铸造 Cookie**（DSH 0.1.7 起进程启动 token 只存在于内存、不再落盘）；
 > agent preset 是 `@deepseek-ai/dsh-agent-preset` Cordis 行（由 `setup-dsh.mjs` 写入，旧的 `~/.dsh/.agent-presets/` 目录机制已废）。
 > DSH 0.2.0 时的适配改动（会话待处理队列解析、QQ 安全守卫的工具名单对账等）见 [docs/guides/DSH_020_ADAPTATION.md](docs/guides/DSH_020_ADAPTATION.md)。
@@ -105,7 +106,7 @@ NapCat 要在它的 WebUI 里开启 WebSocket 服务端 `127.0.0.1:3001`）。�
 > [`v0.1.5`](https://github.com/Derpyu520/qq-bridge/releases/tag/v0.1.5)；**DSH 0.1.7-rc.2** 用
 > [`v0.1.7`](https://github.com/Derpyu520/qq-bridge/releases/tag/v0.1.7)（这些是原版仓库的旧版本，本仓库不再维护）。
 >
-> 本仓库默认分支 `main` 是**已发布**的最新版本（当前 `0.1.1`）；`0.2.0`（平台解耦）定版在 `feat/platform-decoupling` 分支，合入后 main 即位 `0.2.0`。`git clone https://github.com/XingXuan-Sivan/qq-bridge-nexus.git` 直接拿到 main，无需切换分支；也可以下载 [Release ZIP](https://github.com/XingXuan-Sivan/qq-bridge-nexus/releases)。
+> 本仓库默认分支 `main` 是**已发布**的最新版本（当前 `0.3.0`）；`0.3.1`（提示词注入分层）在 `dev` 分支，定版后合入 main。`git clone https://github.com/XingXuan-Sivan/qq-bridge-nexus.git` 直接拿到 main，无需切换分支；也可以下载 [Release ZIP](https://github.com/XingXuan-Sivan/qq-bridge-nexus/releases)。
 
 ```
 QQ 消息 ──► SnowLuma / NapCat（OneBot v11 WS，可经接口平台）──► 本桥接进程 ──► DSH Web API（命令行版 127.0.0.1:3080 / 桌面版自动识别）

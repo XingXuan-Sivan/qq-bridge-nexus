@@ -1,4 +1,4 @@
-// 内置段落块化（P4 迁移第一批）的端到端测试：
+// 内置段落块化的端到端测试：
 // - core-memory 关掉后，wake prompt 里不再出现记忆摘要；
 // - core-memory 的 maxChars 能单独收紧，且不乱码、不截半句以外的内容。
 // 这里走 bridgeHarness 真跑 buildWakePromptV2，避免只测注册表而漏掉桥接接线。

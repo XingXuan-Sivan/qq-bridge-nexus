@@ -261,7 +261,7 @@ behavior: '【行为规则】和上次一样，没有变化（完整内容用 ad
 
 ### 4.5 删除 `behaviorPrompt.injection = 'summary'`
 
-`behaviorPromptFor()` 现有 `summary` 模式是「按 `summaryChars`（默认 600）截断 + 尾部提示」。
+`behaviorPromptFor()` 的 `summary` 模式曾是「按 `summaryChars`（默认 600）截断 + 尾部提示」。
 截断点与内容结构冲突：1,330 字符的【等、回与沉睡前观察】是操作流程，截在 600 字会得到「前半段规则 + 半句话」，
 比不给更危险（模型照着残句执行）。
 
@@ -488,13 +488,13 @@ P2 必须一个提交（工具 `section` 参数与控制台分段可见性，不
 | T3.5 | `limits.promptBlocks.total = 20000`，只告警不裁；`renderProfileSync` 不再有总量裁剪分支 | `config.example.json`、`src/plugins/prompt-blocks.mjs` |
 | T3.6 | 测试：台账窗口统计/轮转/坏行隔离（`test-prompt-budget.mjs`）；注册表两条渲染路径的总量语义（`test-prompt-registry.mjs`）；端到端一行一唤醒 + 读口统计（`test-prompt-blocks.mjs`）；控制台回填与保存载荷（`test-console-ui.mjs`） | `scripts/` |
 
-### P4 · 定版 0.3.1 与文档收口
+### P4 · 定版 0.3.1 与文档收口 —— 已落地
 
 | 任务 | 内容 | 触及 |
 | --- | --- | --- |
-| T4.1 | 版本号 0.3.1 全部落点一致（`package.json`、`dsh-baseline.json`、README 徽标、`docs/release/`） | 见 `docs/release/PUBLISHING.md` |
-| T4.2 | 文档同步：本文 §2.7 / §5 / §7 与实现对齐，`docs/README.md` 索引状态改为已落地 | 文档 |
-| T4.3 | 全量门禁（§7）并写台账（`docs/_internal/PROMPT_BUDGET_LEDGER.md`） | `docs/_internal/` |
+| T4.1 | 版本号全部落点一致：`package.json` / `package-lock.json` / `interface-platform/package.json` / `artifacts/dsh/qq-agent-presets/package.json` / 四个 MCP server 的 `serverInfo.version`；`verify:repo` 的版本身份检查覆盖上述全部落点 | `scripts/verify-adaptation.mjs` |
+| T4.2 | 文档同步：本文 §2.7 / §5 / §7 / §8、`docs/README.md` 索引状态、`INJECTION_PROFILE_CONFIG.md` §2（按实现重写）、`guides/CONFIGURATION.md`（新配置段与状态文件）、`guides/TESTING.md`（脚本清单）、`release/PUBLISHING.md`（门禁数） | 文档 |
+| T4.3 | 全量门禁：`test:audit` 133/133、`test-console-ui` 56/56、`verify:repo` 107、`verify:artifacts`、`check-profiles`、`privacy-scan`；发布说明 `docs/release/RELEASE_NOTES_v0.3.1.md` | `docs/release/` |
 
 ### P5 · 缓存友好与压缩策略（未排期）
 
@@ -516,7 +516,7 @@ P2 必须一个提交（工具 `section` 参数与控制台分段可见性，不
 | 首轮变长 | 多记了 `ref` 一行 | 可接受（+50 字符换后续每轮 −9,700） |
 | 金标夹具断层 | 重捕时混进无关改动 | 重捕 diff 人工审阅并写台账；`--capture` 只在专门提交里跑 |
 | 低频 op 忘记手册 | 分层后模型不查 | 首轮 `boot` 段保留一句「低频 op 见 admin（op=get_prompt）(section=ondemand)」；真机验证 T2.6 覆盖 |
-| 压缩策略改动引发回退 | P4 调 `compact` 参数 | P4 单列一批，可单独回滚；不在 P0–P3 里顺手改 |
+| 压缩策略改动引发回退 | P5 调 `compact` 参数 | P5 单列一批，可单独回滚；不在 P0–P4 里顺手改 |
 
 ---
 
@@ -536,3 +536,4 @@ P2 必须一个提交（工具 `section` 参数与控制台分段可见性，不
 | 2026-11-18 | 初稿：现状取证（字符 / 账本 / 三开关）、B1–B5、三层投递、P0–P4 批次与验收 |
 | 2026-11-18 | v2 结构性修订：改为复用 `createBlockTracker`（删 `promptInjected` 整套状态与 3 处失效入口，F2 随之消失）；`system` 通道单列；删 `promptBudget.enabled` 与 `budget: protected`；删 `injection=summary`；新增 §4.10 可演进性推演；P0 合并为单提交；路由改 `/api/prompt/platform/:id` |
 | 2026-11-18 | 落地回写：P0–P2 已实施（台账接管 `platform`/`behavior`、三层分段、`section` 取用）；§2.7 补实测，§5 改为落地值，路由名改为 `/api/platform/prompts/:id`；P4 改为定版，缓存策略顺延为 P5 |
+| 2026-11-18 | 0.3.1 定版：P3 落地（`state/prompt-budget.jsonl`、分块上限、总量告警阈值、控制台统计与本轮实投列）；P4 收口（版本落点、文档同步、全量门禁、`RELEASE_NOTES_v0.3.1.md`） |

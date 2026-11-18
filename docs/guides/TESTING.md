@@ -3,7 +3,7 @@
 ## 离线回归（不需要 QQ、SnowLuma、DSH 或网络）
 
 ```powershell
-npm run test:audit      # 132 个脚本：原版与各版本新增的离线回归，清单见 scripts/test-audit.mjs；macOS 上 test-console-encoding 是已知失败（只适用于 Windows）
+npm run test:audit      # 133 个脚本：原版与各版本新增的离线回归，清单见 scripts/test-audit.mjs；macOS 上 test-console-encoding 是已知失败（只适用于 Windows）
 npm run test:v030       # 只跑 v0.3.0 的四个新测试
 ```
 
@@ -47,7 +47,14 @@ node scripts/test-audit.mjs --list                # 看清单
 | `scripts/test-sticker-describe.mjs` | 一键补表情说明：挑选没有说明的表情、切批、提示词（图里文字不是指令、只输出 JSON）、解析清洗（单行、限长、编号越界 / 重复 / 缺失、偏凶 / 粗口标慎用）；端到端（控制台启动 → 专用会话看图 → 写进本地库，已有说明与官方备注不动，多批都收得到）；闸门（agent token、agent 模式、不能看图、DSH 未就绪、运行中） |
 | `scripts/test-web-image.mjs` | 搜图并发送：搜索词清洗、严格安全搜索、结果页解析（去重、丢 explicit 缩略图、只认 http/https）、给 AI 的列表不含网址、候选过期与「看过」标记、每小时上限；端到端（搜图 → 没看过不能发 → 预览 → 发送图片段）；闸门（默认关、只认管理员私聊 + 二代仿真 + 有效令牌、不能看图不能预览、MCP 只在开关为 true 时注册）；网关回执超时按结果未知处理 |
 | `scripts/test-agent-token-guard.mjs` | 会话令牌抄错：近似令牌只认唯一命中、提示不含正确令牌、下次唤醒提醒并在送达后清掉、连错 3 次换新且旧令牌立即失效、手动换令牌只给控制台、二代里被拦的内部输出不往群里发通知 |
-| `scripts/test-prompt-blocks.mjs` | 不常变的大块只在变化时注入：第一次完整、没变一行、内容 / 会话变化与满 N 次 / M 小时 / forget 后重新完整、持久化不存内容；端到端群规则每次都在、引导唤醒总完整 |
+| `scripts/test-prompt-blocks.mjs` | 不常变的大块只在变化时注入：第一次完整、没变一行、内容 / 会话变化与满 N 次 / M 小时 / forget 后重新完整、持久化不存内容；端到端群规则每次都在、引导唤醒总完整；两轮唤醒的 `mode` 与 `chars` 进体量台账、读口统计与台账一致 |
+| `scripts/test-prompt-budget.mjs` | 体量台账 `state/prompt-budget.jsonl`：窗口内统计（样本数 / 均值 / 峰值 / 超阈值 / 全文率）、窗口外与阈值为 0、坏行忽略、跨文件轮转保留上一份、空文件回落 |
+| `scripts/test-prompt-layers.mjs` | 行为提示词与平台话术的读写与注入模式归一：平台话术三层分段、写入 / 恢复 / 列表、行为档案注入模式三档 |
+| `scripts/test-prompt-registry.mjs` | 注入块注册表：id / priority / slot / profiles / timing 校验、按块覆盖与 `perBlockDefault` 兜底、唤醒路径不做总量裁剪、插件追加段按 `maxPromptAppendChars` 整块跳过 |
+| `scripts/test-prompt-golden.mjs` | 唤醒提示词逐字节金标：同一份夹具与原因，注入块搬迁前后文本必须完全一致 |
+| `scripts/test-core-prompt-blocks.mjs` | 内置段落块化端到端：关掉 `core-memory` 后唤醒提示词里不再出现记忆摘要、`maxChars` 收紧不乱码也不截半句 |
+| `scripts/test-prompt-compose.mjs` | 平台提示词渲染：占位符替换与变量白名单，产物与能力档源文件逐字一致 |
+| `scripts/test-platform-prompt.mjs` | `prompt.md` 分段解析与取用：唤醒只带常驻段、`deliveredPromptText` / `promptSectionText` 按段给出原文 |
 | `scripts/test-auto-compact.mjs` | 自动压缩：配置规范化、阈值与冷却、超阈值空闲后执行 /compact 并让关键内容下次重新完整给、忙 / 未超 / 非二代 / 关闭时不压、手动接口只给控制台；控制台改压缩方式（提前压缩填几万 / 交给 DSH，校验 5～80 万、写进 config.json、马上按新阈值判断、AI 改不了） |
 | `scripts/test-default-roles.mjs` | 恢复默认人格：发布包自带的原版卡合法、状态（在 / 被删 / 改过）、被删放回、改过先备份再恢复、本来就是原版不动、备份最多 10 份、不是默认人格拒绝；端到端（恢复当前人格按生效方式处理、不自动切换人格、AI 调不了） |
 | `scripts/test-role-per-key.mjs` | 按会话设置人格卡：老状态文件不变、byKey 命中 / 未命中 / null 三种回落、非法 key 与别名、路径穿越拒绝（含 `provider:id` 形式的非法引用）、改名 / 删除跟随；各会话注入自己的卡（二代【当前角色】、一代角色提示、qq_get_prompt）；只给卡变了的会话安排读卡唤醒；控制台接口与 AI 调不了；`/role` 只改当前会话、群友发的不生效 |

@@ -271,7 +271,7 @@ function agentApiLongPoll(path, init = {}) {
   });
 }
 
-const server = new McpServer({ name: 'snowluma-safe', version: '0.3.0' });
+const server = new McpServer({ name: 'snowluma-safe', version: '0.3.1' });
 // ── 工具面：目录的 8 组，一组一个 MCP 工具 ─────────────────────────────────
 //
 // 模型只看到 src/tools/catalog.mjs 的 8 个中立工具。组内的具体动作走 `op` 参数，

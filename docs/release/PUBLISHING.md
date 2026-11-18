@@ -6,10 +6,10 @@
 
 ```powershell
 npm ci
-npm run test:audit                 # Windows 上应全部通过（132/132）；macOS / Linux 上 test-console-encoding.mjs 是 Windows 专用，会跳过
+npm run test:audit                 # Windows 上应全部通过（133/133）；macOS / Linux 上 test-console-encoding.mjs 是 Windows 专用，会跳过
 npm run test:console-ui            # 控制台离线回归（56/56）
 node scripts/test-console-static.mjs
-npm run verify:repo                # 105 通过 / 0 失败
+npm run verify:repo                # 107 通过 / 0 失败
 npm run verify:artifacts           # 产物与仓库里的 patch 一致
 npm run privacy-scan               # 上游的隐私扫描：不应出现真实 QQ 号、本机路径、令牌
 git status --short                 # 确认没有 config.json / state/ / node_modules / audio/ 被跟踪
@@ -31,12 +31,12 @@ git remote add origin https://github.com/XingXuan-Sivan/qq-bridge-nexus.git   # 
 git push -u origin main
 ```
 
-标签不带 `v` 前缀（历史标签是 `0.1.0` / `0.1.1` / `0.2.0` / `0.2.1`），打附注标签并推送：
+标签不带 `v` 前缀（历史标签是 `0.1.0` / `0.1.1` / `0.2.0` / `0.2.1` / `0.3.0`），打附注标签并推送：
 
 ```powershell
 # 先确认 docs/release/RELEASE_NOTES_v<版本>.md 已提交
-git tag -a 0.3.0 -m "qq-bridge-nexus 0.3.0"
-git push origin main dev 0.3.0
+git tag -a 0.3.1 -m "qq-bridge-nexus 0.3.1"
+git push origin main dev 0.3.1
 ```
 
 > 不要向上游 `Derpyu520/qq-bridge` 推送；如需回馈上游，请在你的仓库里另开分支，通过 Pull Request 提交。
@@ -56,14 +56,14 @@ npm run release:zip
 
 ## 4. 创建 GitHub Release
 
-网页：仓库 → Releases → Draft a new release → 选择标签 `<版本>`（例如 `0.3.0`，不带 `v`）→ 标题 `<版本> - <主题>`（例如 `0.3.0 - 平台分离 / 控制台重排`）→
+网页：仓库 → Releases → Draft a new release → 选择标签 `<版本>`（例如 `0.3.1`，不带 `v`）→ 标题 `<版本> - <主题>`（例如 `0.3.1 - 提示词投递分层`）→
 正文粘贴 `docs/release/RELEASE_NOTES_v<版本>.md` 的内容 → 上传 `../release/` 下这个版本的两个文件 → Publish。
 
 或用 GitHub CLI：
 
 ```powershell
-gh release create 0.3.0 ../release/qq-bridge-nexus-v0.3.0.zip ../release/qq-bridge-nexus-v0.3.0.zip.sha256 `
-  --repo XingXuan-Sivan/qq-bridge-nexus --title "0.3.0 - 平台分离 / 控制台重排" --notes-file docs/release/RELEASE_NOTES_v0.3.0.md
+gh release create 0.3.1 ../release/qq-bridge-nexus-v0.3.1.zip ../release/qq-bridge-nexus-v0.3.1.zip.sha256 `
+  --repo XingXuan-Sivan/qq-bridge-nexus --title "0.3.1 - 提示词投递分层" --notes-file docs/release/RELEASE_NOTES_v0.3.1.md
 ```
 
 **不要**把 SnowLuma 的安装包、`node_modules`、你的 `config.json` 或 `state/` 作为 Release 附件上传。

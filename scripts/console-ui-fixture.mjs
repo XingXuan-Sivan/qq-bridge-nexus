@@ -674,6 +674,9 @@ export function makeFixtureState() {
     roleInjectMax: 6000,
     // 人格卡虚拟块的开关（promptBlocks['core-persona'].enabled）。
     personaEnabled: true,
+    // 长文本投递策略（config.promptDelivery.platform / config.behaviorPrompt.injection）。
+    promptDeliveryPlatform: 'auto',
+    behaviorInjection: 'auto',
     dshProvider: 'deepseek-official',
     dshModel: 'deepseek-flash',
     // Agent 平台的配置面与最近一次显式探活（P2 写口 / probe 的落点）：初值与注册表里的 config 一致。
@@ -1480,12 +1483,36 @@ export async function startConsoleFixture({ port = 0, original = false, htmlPath
             ok: true,
             profiles: ['wake', 'reminder', 'context'],
             slots: ['head', 'identity', 'behavior', 'resources', 'situation', 'action', 'tail'],
-            platformPrompt: '【平台】你在 QQ 里说话。\n\n1. 引用只在必要时用。\n2. 分条发送。',
-  limits: { total: 0, perBlockDefault: 0, roleInjectMaxChars: 6000 },
-            stats: { total: 26, maxTotalChars: 0, renders: 12, injected: 40, skipped: 1 },
+            limits: { total: 20000, perBlockDefault: 0, roleInjectMaxChars: 6000 },
+            delivery: { platform: state.promptDeliveryPlatform, refreshWakes: 30, refreshHours: 12, behaviorInjection: state.behaviorInjection },
+            lastWake: {
+              at: Date.parse(timestamp),
+              key: 'qq:group:123456789',
+              reason: 'atMention',
+              sessionId: 'sess-demo',
+              chars: { platform: 88, behavior: 3371, snapshot: 640, memory: 240, total: 4380 },
+              mode: { platform: 'ref', behavior: 'full' },
+            },
+            stats: {
+              renders: 12,
+              injected: 40,
+              skipped: 0,
+              budget: {
+                windowHours: 24,
+                samples: 9,
+                avgChars: 1380,
+                maxChars: 4380,
+                overThreshold: 0,
+                platform: { full: 2, ref: 7, omit: 0, fullRate: 2 / 9 },
+                behavior: { full: 9, ref: 0, omit: 0, fullRate: 1 },
+              },
+            },
             blocks: [
               { id: 'core-role', pluginId: 'core', owner: 'core', label: '当前角色', priority: 100, slot: 'identity', timing: 'every-wake', reasons: [], profiles: ['wake'], enabled: true, maxChars: null, calls: 12, failures: 0, lastError: null, lastRunAt: Date.parse(timestamp), lastChars: 220, lastStatus: 'injected' },
               { id: 'core-identity', pluginId: 'core', owner: 'core', label: '你的身份', priority: 110, slot: 'identity', timing: 'every-wake', reasons: [], profiles: ['wake'], enabled: true, maxChars: null, calls: 12, failures: 0, lastError: null, lastRunAt: Date.parse(timestamp), lastChars: 180, lastStatus: 'injected' },
+              { id: 'core-platform-prompt', pluginId: 'core', owner: 'core', label: '平台提示词', priority: 145, slot: 'behavior', timing: 'every-wake', reasons: [], profiles: ['wake'], enabled: true, maxChars: null, calls: 12, failures: 0, lastError: null, lastRunAt: Date.parse(timestamp), lastChars: 88, lastStatus: 'injected' },
+              { id: 'core-behavior-prompt', pluginId: 'core', owner: 'core', label: '行为提示词', priority: 148, slot: 'behavior', timing: 'every-wake', reasons: [], profiles: ['wake'], enabled: true, maxChars: null, calls: 12, failures: 0, lastError: null, lastRunAt: Date.parse(timestamp), lastChars: 3371, lastStatus: 'injected' },
+              { id: 'core-memory', pluginId: 'core', owner: 'core', label: '记忆摘要', priority: 155, slot: 'resources', timing: 'every-wake', reasons: [], profiles: ['wake'], enabled: true, maxChars: 2400, calls: 12, failures: 0, lastError: null, lastRunAt: Date.parse(timestamp), lastChars: 240, lastStatus: 'injected' },
               { id: 'core-stickers', pluginId: 'core', owner: 'core', label: '表情包策略', priority: 170, slot: 'resources', timing: 'every-wake', reasons: [], profiles: ['wake'], enabled: false, maxChars: 1200, calls: 8, failures: 0, lastError: null, lastRunAt: Date.parse(timestamp), lastChars: 0, lastStatus: 'off' },
               { id: 'core-wake-task', pluginId: 'core', owner: 'core', label: '这次要做什么', priority: 100, slot: 'action', timing: 'reason', reasons: ['bootstrap', 'timeout', 'replyCheck'], profiles: ['wake'], enabled: true, maxChars: null, calls: 12, failures: 0, lastError: null, lastRunAt: Date.parse(timestamp), lastChars: 640, lastStatus: 'injected' },
               { id: 'core-slang', pluginId: 'core', owner: 'core', label: '群聊黑话表', priority: 110, slot: 'tail', timing: 'on-change', reasons: [], profiles: ['context'], enabled: true, maxChars: null, calls: 12, failures: 0, lastError: null, lastRunAt: Date.parse(timestamp), lastChars: 96, lastStatus: 'injected' },
@@ -1499,7 +1526,6 @@ export async function startConsoleFixture({ port = 0, original = false, htmlPath
             reason: 'atMention',
             key: 'qq:group:123456789',
             chars: 812,
-            maxTotalChars: 0,
             text: '【当前角色】演示角色（完整角色卡请调用 qq_get_prompt 查看）\n\n【你的身份】离线预览。\n\n【此刻状态】未读 1 条。',
             blocks: [
               { id: 'core-role', slot: 'identity', status: 'injected', chars: 220, text: '【当前角色】演示角色' },
@@ -1671,7 +1697,7 @@ export async function startConsoleFixture({ port = 0, original = false, htmlPath
           }
           case '/api/memory/entries': return json({ ok: true, provider: 'local-digest', key: url.searchParams.get('key') || '', data: memoryEntryList(state, url.searchParams.get('key') || '') });
         case '/api/memory/sessions': return json({ ok: true, provider: 'local-digest', sessions: memorySessions(state) });
-          case '/api/memory': return json({ ok: true, config: state.memoryConfig, status: memoryStatusOf(state), ingest: ingestStatusOf(state), promptBlocks: { maxTotalChars: 200000, blocks: [] } });
+          case '/api/memory': return json({ ok: true, config: state.memoryConfig, status: memoryStatusOf(state), ingest: ingestStatusOf(state), promptBlocks: { blocks: [] } });
           case '/api/whitelist': return json(state.whitelist);
           case '/api/access': return json({ ok: true, access: state.access });
           case '/api/sessions': return json({ sessions: state.sessions.map((item) => ({
@@ -1822,21 +1848,25 @@ export async function startConsoleFixture({ port = 0, original = false, htmlPath
           }
           return json({ ok: true, item });
         }
-        if (method === 'PATCH' && path === '/api/config/promptBlocks') {
-          state.promptBlockPatches = body;
+        if (method === 'PATCH' && path === '/api/prompt-blocks') {
           const personaMax = Number(body.promptBlocks?.['core-persona']?.maxChars);
           if (personaMax >= 1000) state.roleInjectMax = personaMax;
           if (typeof body.promptBlocks?.['core-persona']?.enabled === 'boolean') state.personaEnabled = body.promptBlocks['core-persona'].enabled;
-          return json({ ok: true, promptBlocks: body.promptBlocks ?? {}, limits: { total: body.limits?.total ?? 0, perBlockDefault: body.limits?.perBlockDefault ?? 0, roleInjectMaxChars: state.roleInjectMax }, coreBlocks: { total: 0, maxTotalChars: 0 } });
+          if (body.delivery?.platform) state.promptDeliveryPlatform = body.delivery.platform;
+          if (body.delivery?.behaviorInjection) state.behaviorInjection = body.delivery.behaviorInjection;
+          return json({
+            ok: true,
+            promptBlocks: body.promptBlocks ?? {},
+            limits: { total: body.limits?.total ?? 0, perBlockDefault: body.limits?.perBlockDefault ?? 0, roleInjectMaxChars: state.roleInjectMax },
+            delivery: { platform: state.promptDeliveryPlatform, refreshWakes: body.delivery?.refreshWakes ?? 30, refreshHours: body.delivery?.refreshHours ?? 12, behaviorInjection: state.behaviorInjection },
+          });
         }
         return json({ ok: false, error: 'not found' }, 404);
       }
       if (method === 'POST') {
         switch (path) {
           case '/api/prompt-preview':
-            return json({ ok: true, profile: body.profile || 'wake', reason: body.reason || 'atMention', key: body.key || 'qq:group:123456789', chars: 812, maxTotalChars: 0, text: '【当前角色】演示角色（完整角色卡请调用 qq_get_prompt 查看）\n\n【你的身份】离线预览。', blocks: [{ id: 'core-role', slot: 'identity', status: 'injected', chars: 220, text: '【当前角色】演示角色' }] });
-          case '/api/config/promptBlocks':
-            return json({ ok: true, promptBlocks: body.promptBlocks ?? {}, limits: body.limits ?? { total: 0, perBlockDefault: 0 }, coreBlocks: { blocks: [], total: 0, maxTotalChars: 0 } });
+            return json({ ok: true, profile: body.profile || 'wake', reason: body.reason || 'atMention', key: body.key || 'qq:group:123456789', chars: 812, text: '【当前角色】演示角色（完整角色卡请调用 qq_get_prompt 查看）\n\n【你的身份】离线预览。', blocks: [{ id: 'core-role', slot: 'identity', status: 'injected', chars: 220, text: '【当前角色】演示角色' }] });
           case '/api/compact/config': {
             if (!['early', 'agent'].includes(body.mode)) return json({ ok: false, error: '压缩方式只能是「提前压缩」或「交给 Agent 平台」' }, 400);
             const blank = body.thresholdWan === undefined || body.thresholdWan === null || body.thresholdWan === '';

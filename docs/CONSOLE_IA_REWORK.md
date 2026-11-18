@@ -250,7 +250,7 @@ modelCatalog:
 | 安全拦截 | `POST /api/security` | `security` |
 | 定时静默 | `POST /api/silence` | `silence.schedule` |
 | 手动静默 | `POST /api/role-mode` | `silence.manual`（关闭写 `null`） |
-| 注入块 | `PATCH /api/config/promptBlocks` | `promptBlocks` |
+| 注入块与投递策略 | `PATCH /api/prompt-blocks` | `promptBlocks` / `limits.promptBlocks` / `promptDelivery` / `behaviorPrompt` |
 | 控制台令牌 | `POST /api/console/token` | `consoleToken` |
 
 三类不进 `config.json`，各有明确理由，都不算「第二种存储」：

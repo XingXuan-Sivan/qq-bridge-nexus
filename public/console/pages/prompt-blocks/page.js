@@ -1,4 +1,4 @@
-// 注入块页：读注入块注册表（/api/prompt-blocks），改开关/上限/预算，按会话预览渲染结果。
+// 注入块页：读注入块注册表（/api/prompt-blocks），改开关/上限/投递策略，按会话预览渲染结果。
 //
 // 约定：表格只用 table 组件产出，字段只用 renderFields；页面不自拼工具栏、分页与空态。
 import { api } from '../../js/api.js';
@@ -39,6 +39,21 @@ const STATUS_LABEL = {
 
 const PROFILE_LABEL = { wake: '唤醒', reminder: '收尾提醒', context: '前置上下文' };
 
+// 投递方式：full 全文、ref 一行引用、omit 本轮不带。
+const DELIVERY_LABEL = {
+  full: ['全文', 'tag tag--success'],
+  ref: ['引用', 'tag tag--info'],
+  omit: ['不带', 'tag'],
+};
+
+// 台账里按资产记字数；只有这几块能从「最近一次唤醒」直接对到自己的实投字数。
+const WAKE_ASSET = {
+  'core-platform-prompt': 'platform',
+  'core-behavior-prompt': 'behavior',
+  'core-snapshot': 'snapshot',
+  'core-memory': 'memory',
+};
+
 let payload = null;
 let sessions = [];
 
@@ -54,28 +69,55 @@ function summaryHtml() {
   const blocks = Array.isArray(payload?.blocks) ? payload.blocks : [];
   const enabled = blocks.filter((block) => block.enabled).length;
   const limits = payload?.limits ?? {};
+  const stats = payload?.stats ?? {};
+  const budget = stats.budget ?? {};
+  const lastWake = payload?.lastWake ?? null;
   const perProfile = (payload?.profiles ?? []).map((profile) => {
     const count = blocks.filter((block) => (block.profiles ?? ['wake']).includes(profile)).length;
     return `<span class="tag">${esc(PROFILE_LABEL[profile] || profile)} ${count} 块</span>`;
   }).join('');
-  const budget = Number(limits.total) > 0 ? `${Number(limits.total)} 字` : '不限';
-  const blockBudget = Number(limits.perBlockDefault) > 0 ? `${Number(limits.perBlockDefault)} 字` : '不限';
-  const stats = payload?.stats ?? {};
+  const threshold = Number(limits.total) > 0 ? `${Number(limits.total)} 字` : '不告警';
+  const blockLimit = Number(limits.perBlockDefault) > 0 ? `${Number(limits.perBlockDefault)} 字` : '不限';
   const persona = blocks.find((block) => block.id === 'core-persona');
+  const rate = (part) => `${Math.round((Number(part?.fullRate) || 0) * 100)}%`;
+  const samples = Number(budget.samples) || 0;
+  const wakeRow = samples
+    ? `<span class="tag">近 ${Number(budget.windowHours) || 24} 小时：${samples} 次 · 平均 ${Number(budget.avgChars) || 0} 字 · 峰值 ${Number(budget.maxChars) || 0} 字 · 超阈值 ${Number(budget.overThreshold) || 0} 次</span>
+      <span class="tag">平台全文 ${rate(budget.platform)}（${Number(budget.platform?.full) || 0}/${samples}）</span>
+      <span class="tag">行为全文 ${rate(budget.behavior)}（${Number(budget.behavior?.full) || 0}/${samples}）</span>`
+    : '<span class="tag">近 24 小时还没有唤醒记录</span>';
+  const lastWakeTag = lastWake
+    ? `<span class="tag">最近一轮 ${Number(lastWake.chars?.total) || 0} 字 · ${esc(lastWake.key)} · ${esc(lastWake.reason || '未记原因')}</span>`
+    : '';
   return `${perProfile}
     <span class="tag">启用 ${enabled}/${blocks.length}</span>
     ${persona && !persona.enabled ? '<span class="tag tag--warning">人格卡已关闭</span>' : ''}
-    <span class="tag">总预算 ${esc(budget)}</span>
-    <span class="tag">单块默认 ${esc(blockBudget)}</span>
+    <span class="tag">告警阈值 ${esc(threshold)}</span>
+    <span class="tag">单块默认 ${esc(blockLimit)}</span>
     <span class="tag">人格卡注入上限 ${Number(limits.roleInjectMaxChars) || 0} 字</span>
+    ${wakeRow}
+    ${lastWakeTag}
     <span class="tag">渲染 ${Number(stats.renders) || 0} 次 · 注入 ${Number(stats.injected) || 0} 次 · 跳过 ${Number(stats.skipped) || 0} 块</span>`;
+}
+
+// 「本轮实际」：受台账约束的块显示最近一次唤醒自己的实投字数与方式，其余块回落到注册表计数。
+function actualCellHtml(block) {
+  const asset = WAKE_ASSET[block.id];
+  const lastWake = payload?.lastWake ?? null;
+  if (asset && lastWake) {
+    const chars = Number(lastWake.chars?.[asset]) || 0;
+    const [modeLabel, modeCls] = DELIVERY_LABEL[lastWake.mode?.[asset]] || ['', 'tag'];
+    return `<span class="meta">${chars}${block.maxChars ? ` / ${Number(block.maxChars)}` : ''}</span> ${modeLabel ? `<span class="${modeCls}">${esc(modeLabel)}</span>` : ''}`;
+  }
+  if (!block.lastRunAt) return '<span class="meta">—</span>';
+  const chars = Number(block.lastChars) || 0;
+  return `<span class="meta">${chars}${block.maxChars ? ` / ${Number(block.maxChars)}` : ''}</span>`;
 }
 
 function rowHtml(block) {
   const [label, cls] = STATUS_LABEL[block.lastStatus] || [block.lastStatus || '未调用', 'tag'];
   const owner = block.owner || (block.pluginId === 'core' ? 'core' : `plugin:${block.pluginId}`);
   const when = block.lastRunAt ? new Date(block.lastRunAt).toLocaleTimeString('zh-CN', { hour12: false }) : '—';
-  const chars = block.lastRunAt ? (block.maxChars ? `${Number(block.lastChars) || 0} / ${block.maxChars}` : `${Number(block.lastChars) || 0}`) : '—';
   const detail = [block.lastError ? `错误：${block.lastError}` : '', Number(block.calls) ? `调用 ${Number(block.calls)} 次` : ''].filter(Boolean).join('\n');
   const reasons = Array.isArray(block.reasons) ? block.reasons : [];
   const timing = block.timing === 'reason' && reasons.length
@@ -98,7 +140,7 @@ function rowHtml(block) {
       `<div class="meta"${title}>${esc(timing)}</div><div class="row">${profiles}</div>`,
       `<span class="meta">${esc(owner)}</span>`,
       `<input type="number" data-block-max="${esc(block.id)}" min="0" max="200000" step="100" value="${block.maxChars ?? ''}" placeholder="跟随默认" aria-label="${esc(block.id)} 上限（留空跟随默认）">`,
-      `<span class="meta">${esc(chars)}</span>`,
+      actualCellHtml(block),
       `<span class="${cls}"${title}>${esc(label)}</span>`,
       `<span class="meta">${esc(when)}</span>`,
     ],
@@ -124,7 +166,7 @@ function tableMarkup() {
       { label: '时机', width: '180' },
       { label: '来源', width: '78' },
       { label: '上限', width: '170' },
-      { label: '最近字数', width: '90' },
+      { label: '本轮实际', width: '120' },
       { label: '状态' },
       { label: '最近', width: '96' },
     ],
@@ -158,12 +200,22 @@ function renderTable() {
   initDataTables(host, { onRefresh: () => { void load(); } });
 }
 
+// 表单回填：正被编辑的控件不抢回焦点与光标（保存后重读会走这里）。
+function setValue(id, value) {
+  const node = el(id);
+  if (!node || document.activeElement === node) return;
+  node.value = String(value);
+}
+
 function renderLimits() {
   const limits = payload?.limits ?? {};
-  const total = el('pbTotalLimit');
-  const block = el('pbBlockLimit');
-  if (total && document.activeElement !== total) total.value = String(Number(limits.total) || 0);
-  if (block && document.activeElement !== block) block.value = String(Number(limits.perBlockDefault) || 0);
+  const delivery = payload?.delivery ?? {};
+  setValue('pbTotalLimit', Number(limits.total) || 0);
+  setValue('pbBlockLimit', Number(limits.perBlockDefault) || 0);
+  setValue('pbDeliveryPlatform', delivery.platform === 'full' ? 'full' : 'auto');
+  setValue('pbDeliveryBehavior', delivery.behaviorInjection || 'auto');
+  setValue('pbDeliveryRefreshWakes', Number(delivery.refreshWakes) || 0);
+  setValue('pbDeliveryRefreshHours', Number(delivery.refreshHours) || 0);
 }
 
 function renderSummary() {
@@ -218,15 +270,22 @@ async function save() {
   }
   const total = Number(el('pbTotalLimit')?.value || 0) || 0;
   const perBlockDefault = Number(el('pbBlockLimit')?.value || 0) || 0;
+  const delivery = {
+    platform: el('pbDeliveryPlatform')?.value === 'full' ? 'full' : 'auto',
+    behaviorInjection: el('pbDeliveryBehavior')?.value || 'auto',
+    refreshWakes: Number(el('pbDeliveryRefreshWakes')?.value || 0) || 0,
+    refreshHours: Number(el('pbDeliveryRefreshHours')?.value || 0) || 0,
+  };
   if (msg) msg.textContent = '保存中…';
   try {
-    const result = await api('/api/config/promptBlocks', 'PATCH', {
+    const result = await api('/api/prompt-blocks', 'PATCH', {
       promptBlocks: overrides,
       limits: { total, perBlockDefault },
+      delivery,
     });
     if (msg) msg.textContent = '已保存，下一轮唤醒生效';
     showConsoleToast('注入块设置已保存');
-    // 重新读取：PATCH 只回 coreBlocks.status()，不含插件块和人格卡的虚拟块，
+    // 重新读取：PATCH 只回内存里刚校验过的配置，不含插件块和人格卡的虚拟块，
     // 直接拿它覆盖会把整张表换成一小部分。
     if (result?.ok === false) throw new Error(result?.error || '保存失败');
     await load();
@@ -265,9 +324,13 @@ async function preview() {
   if (msg) msg.textContent = '生成中…';
   try {
     const result = await api('/api/prompt-preview', 'POST', { key, profile, reason });
-    if (msg) msg.textContent = `已生成：${Number(result.chars) || 0} 字`;
-    const budget = Number(result.maxTotalChars) > 0 ? `${Number(result.maxTotalChars)} 字` : '不限';
-    body.innerHTML = `<div class="row"><span class="tag">${esc(PROFILE_LABEL[result.profile] || result.profile)}</span><span class="tag">${Number(result.chars) || 0} 字</span><span class="tag">预算 ${esc(budget)}</span><span class="tag">${esc(result.key)}</span></div>
+    const chars = Number(result.chars) || 0;
+    const threshold = Number(payload?.limits?.total) || 0;
+    const tone = threshold > 0
+      ? (chars > threshold ? '<span class="tag tag--warning">超过告警阈值</span>' : '<span class="tag tag--success">未超告警阈值</span>')
+      : '';
+    if (msg) msg.textContent = `已生成：${chars} 字`;
+    body.innerHTML = `<div class="row"><span class="tag">${esc(PROFILE_LABEL[result.profile] || result.profile)}</span><span class="tag">${chars} 字</span><span class="tag">阈值 ${threshold > 0 ? esc(`${threshold} 字`) : '不告警'}</span>${tone}<span class="tag">${esc(result.key)}</span></div>
       <pre class="code-area pb-preview-text">${esc(result.text || '')}</pre>
       ${previewBlocksTable(result.blocks)}`;
   } catch (error) {
@@ -288,14 +351,19 @@ function renderCards() {
   host.innerHTML = [
     cardHtml({
       title: '注入块',
-      description: '每次唤醒的提示词由这些块按「槽位 → 优先级」拼成，块之间统一空一行。关掉一块，当轮就不带它、预算立即回收；人格卡关掉后不再注入人格正文，也不再排读卡唤醒。单块上限留空表示跟随「单块默认上限」（0 = 不限）。改完点「保存修改」，下一轮唤醒生效。',
+      description: '每次唤醒的提示词由这些块按「槽位 → 优先级」拼成，块之间统一空一行。关掉一块，当轮就不带它；人格卡关掉后不再注入人格正文，也不再排读卡唤醒。单块上限留空表示跟随「单块默认上限」（0 = 不限）。改完点「保存修改」，下一轮唤醒生效。',
       body: '<div data-prompt-blocks-fields="summary"></div>',
     }),
     cardHtml({
       title: '块清单',
-      description: '表格按渲染顺序排列。预算填 0 表示不限：总预算用完时，排在后面的块整块跳过；单块默认上限只兜底「没有单独配过上限」的内置块。',
+      description: '表格按渲染顺序排列。「本轮实际」是最近一次唤醒（任意会话）里这块真正进到模型中的字数：平台话术与行为提示词还会跟一个投递方式标签（全文 / 引用 / 不带），其余块回落到注册表计数。总量只告警不裁块，单块默认上限只兜底「没有单独配过上限」的内置块。',
       body: `<div data-prompt-blocks-fields="limits"></div>
       <div data-prompt-blocks-fields="table"></div>`,
+    }),
+    cardHtml({
+      title: '投递策略',
+      description: '长文本（平台话术、行为提示词）第一次给全文，之后每次唤醒只给一行引用与取用方式，模型需要时再自己取；强刷窗口到点后强制再给一次全文，避免长对话里彻底读不到。这里改的是一个会话内的复用规则，与上面的单块开关无关。',
+      body: '<div data-prompt-blocks-fields="delivery"></div>',
     }),
     cardHtml({
       title: '按会话预览',
@@ -309,6 +377,7 @@ function renderCards() {
 function renderAll() {
   renderFields(hostFor('summary'), PROMPT_BLOCK_FIELDS.summary, { columns: 2 });
   renderFields(hostFor('limits'), PROMPT_BLOCK_FIELDS.limits, { columns: 2 });
+  renderFields(hostFor('delivery'), PROMPT_BLOCK_FIELDS.delivery, { columns: 2 });
   renderFields(hostFor('table'), PROMPT_BLOCK_FIELDS.table, { columns: 2 });
   renderFields(hostFor('preview'), PROMPT_BLOCK_FIELDS.preview, { columns: 2 });
   renderFields(hostFor('previewOut'), PROMPT_BLOCK_FIELDS.previewOut, { columns: 2 });

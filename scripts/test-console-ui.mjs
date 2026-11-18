@@ -1574,12 +1574,21 @@ try {
     await page.selectOption('#pbTable [data-filter="source"]', '');
     await page.waitForTimeout(150);
     assert.match(await page.locator('#pbSummaryRow').textContent(), /人格卡注入上限/);
+    // 汇总行：告警阈值与 24h 体量、投递方式；表格「本轮实际」带投递方式标签。
+    const summary = await page.locator('#pbSummaryRow').textContent();
+    assert.match(summary, /告警阈值 20000 字/, '总量是告警阈值，不是硬预算');
+    assert.match(summary, /近 24 小时：9 次/, '要显示台账窗口统计');
+    assert.match(summary, /平台全文 22%/, '要显示平台话术的全文投递占比');
+    const platformRow = await page.locator('#pbTable tbody tr').filter({ hasText: 'core-platform-prompt' }).textContent();
+    assert.match(platformRow, /88/, '本轮实际要取台账里的实投字数');
+    assert.match(platformRow, /引用/, '投递方式 ref 要标在行里');
+    assert.match(await page.locator('#pbTable tbody tr').filter({ hasText: 'core-behavior-prompt' }).textContent(), /全文/);
     const input = page.locator('[data-block-max="core-persona"]');
     const previous = await input.inputValue();
     // 保存后 load() 会重绘表格：等这次 GET 回来，否则下一次点击会落在旧的 DOM 上。
     const saveBlocks = async () => {
       const [req] = await Promise.all([
-        page.waitForRequest((r) => r.url().includes('/api/config/promptBlocks') && r.method() !== 'GET'),
+        page.waitForRequest((r) => r.url().includes('/api/prompt-blocks') && r.method() !== 'GET'),
         page.waitForResponse((r) => r.url().endsWith('/api/prompt-blocks') && r.request().method() === 'GET'),
         page.evaluate(() => document.getElementById('pbSave').click()),
       ]);
@@ -1594,6 +1603,17 @@ try {
     }, '9000');
     const saved = await saveBlocks();
     assert.equal(saved.promptBlocks['core-persona'].maxChars, 9000, '上限应写进 core-persona 块');
+    assert.equal(saved.limits.total, 20000, '告警阈值要随保存带上');
+    assert.equal(saved.delivery.platform, 'auto');
+
+    // 投递策略：改成每轮全文后，保存载荷与回读都要跟着变。
+    await page.selectOption('#pbDeliveryPlatform', 'full');
+    const switched = await saveBlocks();
+    assert.equal(switched.delivery.platform, 'full', '投递策略应写进 delivery');
+    await page.waitForFunction(() => document.getElementById('pbDeliveryPlatform')?.value === 'full');
+    await page.selectOption('#pbDeliveryPlatform', 'auto');
+    await saveBlocks();
+    await page.waitForFunction(() => document.getElementById('pbDeliveryPlatform')?.value === 'auto');
 
     // 关掉人格卡：载荷带 enabled:false，摘要卡片直接提示「已关闭」。
     await page.locator('[data-block-enabled="core-persona"]').click();

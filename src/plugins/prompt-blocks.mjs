@@ -1,4 +1,4 @@
-// 具名注入块注册表（P4）。
+// 具名注入块注册表。
 //
 // 每个块有自己的 id、owner、优先级、字符上限和 render()，内核按优先级拼进 wake prompt。
 // 与钩子的区别：钩子是「通知」，块是「内容」——块必须能单独关掉、单独限额，并且在
@@ -6,8 +6,11 @@
 //
 // 归属：owner 区分 core / plugin:<id> / declared，控制台按它分组与展示。
 // 这里只负责「收块、排序、限额、渲染、记账」，不关心 prompt 长什么样；
-// 拼接位置由 bridge 的 deliverPromptNow 决定，总预算由 plugins.json 的
-// limits.maxPromptAppendChars 兜底。
+// 拼接位置由 bridge 的 deliverPromptNow 决定。
+//
+// 两条渲染路径的边界：
+//   render()           插件追加段，按 limits.maxPromptAppendChars 做总量栅栏（整块跳过）；
+//   renderProfileSync() 唤醒/收尾/前导提示词，只做单块上限，总量只观测不裁。
 //
 // 覆盖：开关与上限可以按块 id 从配置覆盖（`setOverrides`），对任意 owner 生效；
 // 插件块默认不限（maxChars=null），块内部各段的预算由实现者自己决定。
@@ -41,7 +44,7 @@ function toText(value) {
   return typeof value === 'string' ? value : '';
 }
 
-export function createPromptBlockRegistry({ log = () => {}, maxTotalChars = 4000, now = () => Date.now() } = {}) {
+export function createPromptBlockRegistry({ log = () => {}, maxTotalChars = null, now = () => Date.now() } = {}) {
   // id -> { id, pluginId, owner, label, priority, maxChars, enabled, render, calls, failures,
   //         lastError, lastRunAt, lastChars, lastStatus, truncated, skipped }
   const blocks = new Map();
@@ -174,9 +177,9 @@ export function createPromptBlockRegistry({ log = () => {}, maxTotalChars = 4000
   }
 
   /**
-   * 渲染所有块。单个块失败只记在它自己头上，不影响其它块；超出总预算的块整块跳过
-   * （宁可少一块，也不截半句话）。关闭的块直接跳过（status='off'）。
-   * 返回的 blocks 报告用于控制台与排查。
+   * 渲染所有块（插件追加段）。单个块失败只记在它自己头上，不影响其它块；
+   * 设了 maxTotalChars 时，超出总预算的块整块跳过（宁可少一块，也不截半句话）。
+   * 关闭的块直接跳过（status='off'）。返回的 blocks 报告用于控制台与排查。
    */
   async function render(context = {}) {
     const ordered = [...blocks.values()].sort((a, b) => (a.priority - b.priority) || a.id.localeCompare(b.id));
@@ -209,7 +212,7 @@ export function createPromptBlockRegistry({ log = () => {}, maxTotalChars = 4000
       }
       const limit = live.maxChars;
       const clipped = limit !== null && text.length > limit ? text.slice(0, limit) : text;
-      if (total + clipped.length > maxTotalChars) {
+      if (maxTotalChars !== null && maxTotalChars > 0 && total + clipped.length > maxTotalChars) {
         stats.skipped += 1;
         finish(block, 'budget', 0);
         report.push({ id: block.id, owner: block.owner, status: 'budget', chars: 0 });
@@ -268,17 +271,18 @@ export function createPromptBlockRegistry({ log = () => {}, maxTotalChars = 4000
   }
 
   /**
-   * 按「档案」同步渲染一组块（P1 起唤醒提示词只走这一条路）。
+   * 按「档案」同步渲染一组块：唤醒提示词只走这一条路。
    *
    * 与 render() 的区别：
-   * - 固定按 slot 顺序排列（head → core → action → tail），同 slot 内再按 priority；
+   * - 固定按 slot 顺序排列（head → identity → behavior → resources → situation → action → tail），
+   *   同 slot 内再按 priority；
    * - 只渲染声明了该 profile 的块，并按 timing 过滤本轮不适用原因；
-   * - maxTotalChars 传 0 表示不限（唤醒提示词由各块自己的 maxChars 管，总预算在
-   *   config.limits.promptBlocks 落地前不设栅栏，避免重构前后行为变化）。
+   * - 不做总量裁剪：越靠后的块越接近「这一轮看什么」，总量栅栏会先牺牲消息快照。
+   *   总量由调用方记台账并告警（见 src/prompt-budget.mjs），文本一个字都不动。
    *
    * 块之间用 '\n\n' 连接；块的 render 只返回自己的正文，分隔符由这里统一加。
    */
-  function renderProfileSync(profile = 'wake', context = {}, { maxTotalChars = 0 } = {}) {
+  function renderProfileSync(profile = 'wake', context = {}) {
     const slotIndex = (slot) => {
       const index = PROMPT_BLOCK_SLOTS.indexOf(slot);
       return index === -1 ? PROMPT_BLOCK_SLOTS.length : index;
@@ -321,12 +325,6 @@ export function createPromptBlockRegistry({ log = () => {}, maxTotalChars = 4000
       }
       const limit = live.maxChars;
       const clipped = limit !== null && text.length > limit ? text.slice(0, limit) : text;
-      if (maxTotalChars > 0 && total + clipped.length > maxTotalChars) {
-        stats.skipped += 1;
-        finish(block, 'budget', 0);
-        report.push({ id: block.id, owner: block.owner, slot: block.slot, status: 'budget', chars: 0 });
-        continue;
-      }
       parts.push(clipped);
       total += clipped.length;
       stats.injected += 1;

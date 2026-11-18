@@ -327,8 +327,8 @@ behavior: '【行为规则】和上次一样，没有变化（完整内容用 ad
 | --- | --- |
 | `state/prompt-block-state.json` | 资产从 2 个变 4 个（`sticker` / `slang` / `platform` / `behavior`），形状不变 |
 | `state/prompt-budget.jsonl`（新增，一行一唤醒） | `{at, key, reason, sessionId, chars:{platform, behavior, snapshot, memory, total}, mode:{platform, behavior}}`，`mode` 取值为 `full` / `ref` / `omit` |
-| `GET /api/prompt-blocks` | 块状态增加 `ref` / `omit`；`stats` 增加 `avgWakeChars24h`、`refRate`、`omitRate` |
-| 控制台「注入块」页 | 每个块多一列「本轮实际字符」，顶部一行「近 24h 平均唤醒提示字符数」 |
+| `GET /api/prompt-blocks` | 块状态增加 `ref` / `omit`；`stats.budget` 给出窗口统计：`{windowHours, samples, avgChars, maxChars, overThreshold, platform:{full,ref,omit,fullRate}, behavior:{…}}`；`lastWake` 是最近一次唤醒的台账行（与 `prompt-budget.jsonl` 同形） |
+| 控制台「注入块」页 | 顶部汇总行显示告警阈值与近 24h 体量、平台/行为 `full` 率；表格「本轮实际」列给出最近一次唤醒的字数与投递方式标签 |
 | 审计 | 新增事件 `prompt_delivery_changed`（与 `passthrough_degraded` 同一审计流），只在 `full` ↔ `ref`/`omit` 切换时记一次，避免刷屏 |
 
 ### 4.9 外部依据（为什么按这套做）
@@ -365,7 +365,7 @@ behavior: '【行为规则】和上次一样，没有变化（完整内容用 ad
 | `promptDelivery.platform` | `config.json` | 无（视作 `auto`） | `auto` / `full`，缺省 `auto` | 控制台注入块页 |
 | `promptDelivery.refreshWakes` / `refreshHours` | `config.json` | 常量 30 / 12 | 同默认，可调（透传给 `createBlockTracker`） | 控制台注入块页 |
 | `behaviorPrompt.injection` | `config.json` | 缺省（`full`） | `full` / `auto` / `off`，缺省 `auto`；`summary` 与 `summaryChars` 已不存在 | 控制台注入块页 |
-| `limits.promptBlocks.total` | `config.json` | 未设（0 = 不限） | `20000`，**只告警不裁**（P3） | 控制台注入块页 |
+| `limits.promptBlocks.total` | `config.json` | 未设（0 = 不限） | `20000`，**只告警不裁**（已落地） | 控制台注入块页 |
 | `state/prompt-block-state.json` | `state/` | `{key:{sessionId, blocks:{sticker,slang}}}` | 资产名增 `platform` / `behavior`，形状不变 | `createBlockTracker` |
 | `profile.promptInjected` | `state/sessions/<…>.json` | `{sessionId, at}` | **已删除**（台账承担，白名单收紧后旧值自然丢弃） | — |
 | `prompt.md` 段注释 | `profiles/platforms/<id>/prompt.md` | 无 | 三层必填；缺标记即降级投递并让 `check-profiles` 判失败 | 控制台平台话术页 / `PUT /api/platform/prompts/:id` |
@@ -405,7 +405,7 @@ behavior: '【行为规则】和上次一样，没有变化（完整内容用 ad
 | 总量告警 | `prompt-budget.jsonl` 里 `total > 20000` 的行数 | 0（只告警不裁） |
 
 门禁（每批必跑）：`npm run test:audit`、`node scripts/test-prompt-golden.mjs`（重捕后）、
-`node scripts/test-core-prompt-blocks.mjs`、`node scripts/test-prompt-layers.mjs`、`node scripts/check-profiles.mjs`、
+`node scripts/test-core-prompt-blocks.mjs`、`node scripts/test-prompt-layers.mjs`、`node scripts/test-prompt-budget.mjs`、`node scripts/check-profiles.mjs`、
 `npm run verify:repo`、`npm run test:console-ui`。
 
 ---
@@ -477,15 +477,16 @@ P2 必须一个提交（工具 `section` 参数与控制台分段可见性，不
 
 预期：`full` 那次 6,481 → 投递 4,356；压缩后重投成本同比例下降。
 
-### P3 · 分块上限与可观测（不引入总硬裁）
+### P3 · 分块上限与可观测（不引入总硬裁）—— 已落地
 
 | 任务 | 内容 | 触及 |
 | --- | --- | --- |
-| T3.1 | `core-memory` / `core-people` / `core-participation` 各补一个 `maxChars` 常数 | `src/bridge.js` |
-| T3.2 | `state/prompt-budget.jsonl` 落盘（一行一唤醒，字段见 §4.8） | `src/bridge.js` |
-| T3.3 | `/api/prompt-blocks` 增 `ref`/`omit` 状态与 24h 均值 | `src/bridge.js` |
-| T3.4 | 控制台注入块页：每块「本轮实际字符」列 + `promptDelivery` 两个策略选项 | `public/console/` |
-| T3.5 | `limits.promptBlocks.total = 20000`，只告警不裁 | `config.json` |
+| T3.1 | `core-memory` / `core-people` / `core-participation` 各补一个 `maxChars` 常数（2400 / 1600 / 600） | `src/bridge.js` |
+| T3.2 | `state/prompt-budget.jsonl` 落盘（一行一唤醒，字段见 §4.8）+ `src/prompt-budget.mjs`（窗口统计、4MB 轮转） | `src/bridge.js`、`src/prompt-budget.mjs` |
+| T3.3 | `/api/prompt-blocks` 读口增 `delivery` / `lastWake` / `stats.budget`，写口同路径 `PATCH`（块开关、单块上限、告警阈值、投递策略） | `src/bridge.js` |
+| T3.4 | 控制台注入块页：「本轮实际」列（含投递方式标签）+ 汇总统计 + 投递策略卡片 | `public/console/` |
+| T3.5 | `limits.promptBlocks.total = 20000`，只告警不裁；`renderProfileSync` 不再有总量裁剪分支 | `config.example.json`、`src/plugins/prompt-blocks.mjs` |
+| T3.6 | 测试：台账窗口统计/轮转/坏行隔离（`test-prompt-budget.mjs`）；注册表两条渲染路径的总量语义（`test-prompt-registry.mjs`）；端到端一行一唤醒 + 读口统计（`test-prompt-blocks.mjs`）；控制台回填与保存载荷（`test-console-ui.mjs`） | `scripts/` |
 
 ### P4 · 定版 0.3.1 与文档收口
 

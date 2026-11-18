@@ -553,7 +553,7 @@ ctx.persona.register({
   - `POST /api/plugins/install` → 目录安装收 `{ path }`（JSON），zip 安装收原始 body；成功 `{ ok, plugin }`，失败 `{ ok: false, error }`
   - `DELETE /api/plugins/:id` → `{ ok, id, trash }`（`trash` 为相对路径；失败 `{ ok: false, error }`）
   - `PATCH /api/plugins/settings` → body 只认 `watch`、`filters.inbound`、`limits.{hookTimeoutMs,maxPromptAppendChars}`、`install.enabled`、`persona.provider`；其余字段（包括 `plugins`）忽略；校验失败整份不落盘，返回 `{ ok: false, error }`；成功 `{ ok, config, restartRequired, warnings }`
-  - `PATCH /api/config/promptBlocks` → body `{ promptBlocks: { <id>: { enabled?, maxChars? } } }`；`maxChars: null` 表示恢复默认；成功 `{ ok, promptBlocks, coreBlocks }`
+  - `PATCH /api/prompt-blocks` → body `{ promptBlocks?: { <id>: { enabled?, maxChars? } }, limits?: { total?, perBlockDefault? }, delivery?: { platform?, behaviorInjection?, refreshWakes?, refreshHours? } }`；`maxChars: null` 表示恢复默认；成功 `{ ok, promptBlocks, limits, delivery }`
 - 读取需要控制台令牌；这些接口都不在 agent token 白名单里，QQ 会话内的 AI 调不到。
 - 所有写接口要求 `Content-Type: application/json`（控制台的 `api()` 已自动带），否则返回 415；例外是插件 zip 上传（`application/zip`）与插件卸载的 `DELETE`（无请求体），Origin 校验对两者同样生效。
 

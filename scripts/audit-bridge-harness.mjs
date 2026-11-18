@@ -129,7 +129,9 @@ import { createSnowlumaHealth } from '../src/upstream/snowluma-health.mjs';
 // 上游编排的纯策略（P7 第四步）：bridge 的 import 会被本夹具剥掉，必须逐个注入。
 import { resolveConnectionUpdate } from '../src/upstream/snowluma-conn-update.mjs';
 import { buildCommandsPayload } from '../src/commands/payload.mjs';
-import { createPromptBlockRegistry, PROMPT_BLOCK_ID_RE } from '../src/plugins/prompt-blocks.mjs';
+import { createPromptBlockRegistry, PROMPT_BLOCK_ID_RE, PROMPT_BLOCK_PROFILES, PROMPT_BLOCK_SLOTS } from '../src/plugins/prompt-blocks.mjs';
+// 唤醒提示词台账：bridge 直接 import，夹具按同名补回。
+import { createPromptBudgetLog, PROMPT_TOTAL_WARN_CHARS } from '../src/prompt-budget.mjs';
 import * as tokenLedger from '../src/token-ledger.js';
 // 价目表的本机覆盖层与内置官方价（S8）：bridge.js 直接 import，夹具剥掉 import 后按同名补回。
 // 目录由 bridge 自己拼（ROOT 在 VM 里已指向 temp），所以这里用真实现即可。
@@ -557,6 +559,10 @@ export async function bridgeHarness({ config = {}, savedState, files = {}, globa
     resolveConnectionUpdate,
 createPromptBlockRegistry,
 PROMPT_BLOCK_ID_RE,
+PROMPT_BLOCK_PROFILES,
+PROMPT_BLOCK_SLOTS,
+createPromptBudgetLog,
+PROMPT_TOTAL_WARN_CHARS,
 createSkillIndex,
 createSkillStore,
 validateSkillText,

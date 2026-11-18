@@ -123,8 +123,16 @@ test('全局配置页：每个分区都写 config.json 顶层段，准入与会�
         enabled: true, timezone: 'Asia/Shanghai',
         ranges: [{ name: '夜间', enabled: true, start: '23:00', end: '07:00', days: 'every', weekdays: [], skipHolidays: false }],
       }, (c) => c.silence?.schedule?.enabled === true && c.silence.schedule.ranges.length === 1],
-      ['注入块', 'PATCH', '/api/config/promptBlocks', { promptBlocks: { 'core-persona': { enabled: false, maxChars: 8000 } } },
-        (c) => c.promptBlocks?.['core-persona']?.enabled === false && c.promptBlocks['core-persona'].maxChars === 8000],
+      ['注入块', 'PATCH', '/api/prompt-blocks', {
+        promptBlocks: { 'core-persona': { enabled: false, maxChars: 8000 } },
+        limits: { total: 18000 },
+        delivery: { platform: 'full', behaviorInjection: 'auto', refreshWakes: 20, refreshHours: 8 },
+      }, (c) => c.promptBlocks?.['core-persona']?.enabled === false
+        && c.promptBlocks['core-persona'].maxChars === 8000
+        && c.limits?.promptBlocks?.total === 18000
+        && c.promptDelivery?.platform === 'full'
+        && c.promptDelivery?.refreshWakes === 20
+        && c.behaviorPrompt?.injection === 'auto'],
       // 令牌放最后：它换的是后续请求的凭据，这里写回同一个值。
       ['控制台令牌', 'POST', '/api/console/token', { token: 'fixture-console-token' },
         (c) => c.consoleToken === 'fixture-console-token'],

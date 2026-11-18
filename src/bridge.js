@@ -83,6 +83,7 @@ import { createRoleRefreshTracker, roleFingerprint, buildRoleRefreshBlock, norma
 import { cleanImageQuery, searchBingImages, imageCandidatesText, createImageCandidateStore, createImageHourlyLimiter, IMAGE_SEARCH_PER_HOUR, IMAGE_SEND_PER_HOUR, IMAGE_PREVIEW_MAX_BYTES, IMAGE_SEND_MAX_BYTES } from './web-image.js';
 import { findNearToken, nearTokenError, tokenNoticeBlock, createTokenMissTracker } from './agent-token-guard.js';
 import { createBlockTracker, BLOCK_REFS, REFRESH_EVERY_WAKES, REFRESH_EVERY_MS } from './prompt-blocks.js';
+import { createPromptBudgetLog, PROMPT_TOTAL_WARN_CHARS } from './prompt-budget.mjs';
 import { PLATFORMS_ROOT, AGENT_PLATFORMS_ROOT, SHARED_CAPABILITIES_DIR, agentCapabilitiesDir } from './profiles/paths.mjs';
 import { createCapabilityStore, platformFlags, normalizeCapability, CAPABILITY_RUNTIME_DEFAULTS } from './capabilities/store.mjs';
 // 平台话术 = profiles/platforms/<id>/prompt.md 的三层正文，读写与分层解析只经这一层（注入块 core-platform-prompt 用同一份）。
@@ -1208,13 +1209,15 @@ function normalizePromptDelivery(raw) {
 }
 
 /**
- * 注入预算（`config.limits.promptBlocks`）：0 表示不限。
+ * 注入预算（`config.limits.promptBlocks`）。
  *
- * 单块默认上限只对「没有单独配置 maxChars 的块」生效——单独配过的块以自己的值为准，
+ * `total` 是唤醒提示词总量的告警阈值：超过只写日志与台账，不裁任何块——
+ * 按优先级裁块时，最先被牺牲的是排在尾部的消息快照，那等于这一轮什么都看不见。
+ * `perBlockDefault` 只对「没有单独配 maxChars 的块」生效：单独配过的块以自己的值为准，
  * 这样改默认值不会悄悄改掉用户已经调好的块。
  */
 function normalizePromptBlockLimits(raw) {
-  const out = { total: 0, perBlockDefault: 0 };
+  const out = { total: PROMPT_TOTAL_WARN_CHARS, perBlockDefault: 0 };
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return out;
   for (const key of ['total', 'perBlockDefault']) {
     const value = Number(raw[key]);
@@ -2232,10 +2235,10 @@ async function main() {
   const commandRegistry = createCommandRegistry({ log });
   commandRegistry.loadOverrides(cfg.commands ?? {});
 
-  // 内置段落的块化（P4 迁移第一批：贴纸 + 记忆摘要）。
+  // 内置段落的块化（贴纸 + 记忆摘要等）。
   // 与插件块共用 createPromptBlockRegistry 的排序/限额/错误隔离语义，但用自己的注册表：
-  // 插件块受 plugins.json 的 maxPromptAppendChars（4000）约束，内置段落沿用现有长度，不能互相挤占。
-  const corePromptBlocks = createPromptBlockRegistry({ log, maxTotalChars: 200000 });
+  // 内置段落的总量只观测不裁（见 src/prompt-budget.mjs），插件追加段另有自己的总预算。
+  const corePromptBlocks = createPromptBlockRegistry({ log });
   // 记忆 provider（docs/MEMORY_SUBSYSTEM.md §2.1）：内置 local-digest 由自己的 store 实现
   // 注入（digest）、写回（note）与管理（manage），数据在 state/local-memory.json；
   // 插件 provider（如 soulkit）走异步预热 + 缓存，注入时只读缓存。
@@ -2361,6 +2364,12 @@ async function main() {
     policyFor: (preset) => presetPolicy.get(preset),
     readSkill: (id) => readSkillText(id),
   });
+  // 列举类块的上限：记忆、在场人物、参与度随会话规模增长，必须有天花板。
+  // 截断由注册表统一做（status=truncated），不在这里各自 slice。
+  const CORE_MEMORY_MAX_CHARS = 2400;
+  const CORE_PEOPLE_MAX_CHARS = 1600;
+  const CORE_PARTICIPATION_MAX_CHARS = 600;
+
   // 注册/重注册抽成函数：控制台关掉或恢复某个内置块时，注册表按 'core' 整体重建。
   //
   // P1 起「醒来时说什么」只由这里的块决定，没有第二处硬编码拼接：
@@ -2468,18 +2477,18 @@ async function main() {
     // 记忆段：provider 由 memory.inject.provider 决定。同步 provider 直接渲染；
     // 异步 provider 只读唤醒前的预热缓存——拿不到就空着，不阻塞。
     registerCoreBlock({
-      id: 'core-memory', label: '记忆', slot: 'situation', priority: 210,
+      id: 'core-memory', label: '记忆', slot: 'situation', priority: 210, maxChars: CORE_MEMORY_MAX_CHARS,
       render: ({ key, memoryQuery } = {}) => {
         const injected = memoryRegistry.injectionSync({ key, query: memoryQuery });
         return injected.text || '';
       }
     });
     registerCoreBlock({
-      id: 'core-people', label: '在场人物', slot: 'situation', priority: 220,
+      id: 'core-people', label: '在场人物', slot: 'situation', priority: 220, maxChars: CORE_PEOPLE_MAX_CHARS,
       render: (ctx) => ctx.peopleText || ''
     });
     registerCoreBlock({
-      id: 'core-participation', label: '参与度', slot: 'situation', priority: 230,
+      id: 'core-participation', label: '参与度', slot: 'situation', priority: 230, maxChars: CORE_PARTICIPATION_MAX_CHARS,
       render: (ctx) => ctx.participationText || ''
     });
     registerCoreBlock({
@@ -4190,6 +4199,11 @@ async function main() {
     };
   }
 
+  /** 当前生效的唤醒提示词总量告警阈值；0 = 不告警。 */
+  function promptBlockWarnThreshold() {
+    return Number(cfg.limits?.promptBlocks?.total) || 0;
+  }
+
   /**
    * 平台话术这次怎么进：能力档声明的通道落到当前执行体上。
    *
@@ -4230,21 +4244,24 @@ async function main() {
    *
    * 通道是对端的事实（`none` / `prefix` / `system` / `tool`），强度是内核的策略：
    * - `tool`：完全不投，模型自己拉；
-   * - `system`：系统字段每轮都在，不进台账；
+   * - `system`：已随建会话交给执行体，唤醒块不再带（否则同一份规则注入两次）；
    * - `none` / `prefix`：进台账，内容没变时 `none` 给一行引用、`prefix` 不给（首轮已进历史）。
    *
+   * `forceFull` 只给引导唤醒用：不看台账、一律给全文，但照常带回指纹，让下一轮立即能用引用。
    * 返回的 plan 同时决定本轮正文（`delivery`）与要不要记账（`track`）。
    */
-  function platformPromptDecide(key, sessionId) {
+  function platformPromptDecide(key, sessionId, { forceFull = false } = {}) {
     const resolved = promptChannelOf(key);
     notePromptDegrade(key, resolved);
     const channel = resolved.channel;
     const text = platformPromptFor(key);
     if (!text || channel === 'tool') return { delivery: 'omit', fp: '', empty: true, full: false, track: false, channel };
-    if (channel === 'system' || promptDeliveryPolicy().platform === 'full') {
+    if (channel === 'system') return { delivery: 'omit', fp: '', empty: false, full: false, track: false, channel };
+    if (promptDeliveryPolicy().platform === 'full') {
       return { delivery: 'full', fp: '', empty: false, full: true, track: false, channel };
     }
     const decided = promptBlocks.decide(key, sessionId, 'platform', text);
+    if (forceFull) return { ...decided, full: true, delivery: 'full', channel };
     return { ...decided, delivery: decided.full ? 'full' : (channel === 'prefix' ? 'omit' : 'ref'), channel };
   }
 
@@ -4333,13 +4350,15 @@ async function main() {
   /**
    * 行为提示词这次怎么投：`off` 不投；`full` 每轮全量；`auto` 交给台账按会话复用。
    * 软约束整段消失会让长会话退回客服腔，所以内容没变时也给一行引用，不给空。
+   * `forceFull` 只给引导唤醒用，语义与平台话术一致。
    */
-  function behaviorPromptDecide(key, sessionId) {
+  function behaviorPromptDecide(key, sessionId, { forceFull = false } = {}) {
     const text = behaviorPromptFull(key);
     const mode = behaviorPromptInjection();
     if (!text || mode === 'off') return { delivery: 'omit', fp: '', empty: true, full: false, track: false };
     if (mode === 'full') return { delivery: 'full', fp: '', empty: false, full: true, track: false };
-    return promptBlocks.decide(key, sessionId, 'behavior', text);
+    const decided = promptBlocks.decide(key, sessionId, 'behavior', text);
+    return forceFull ? { ...decided, full: true, delivery: 'full' } : decided;
   }
 
   /** 本轮行为提示词正文：由 plan 的 `delivery` 决定给全文、一行引用还是空。 */
@@ -4759,6 +4778,12 @@ async function main() {
       return { every: policy.refreshWakes, ms: policy.refreshHours * 3600_000 };
     },
     onError: (e) => log(`⚠️ 提示块记录读写失败：${e?.message ?? e}`),
+  });
+  // ── 唤醒提示词体量台账（逻辑在 src/prompt-budget.mjs）：一行一唤醒，只记体量与投递方式。
+  // 常规轮规则层字符、规则层 full 频率、总量告警三个验收指标都从这里读。
+  const promptBudget = createPromptBudgetLog({
+    file: path.join(STATE_DIR, 'prompt-budget.jsonl'),
+    onError: (e) => log(`⚠️ 唤醒提示词台账读写失败：${e?.message ?? e}`),
   });
   /** 完整的表情块（与唤醒提示里原来那段一致；关掉表情体系或不附带时为空）。 */
   function stickerBlockTextV2() {
@@ -6278,9 +6303,10 @@ async function main() {
           }
           return;
         }
-        // 注入块：读配置与运行状态、预览渲染（写配置仍走 /api/config/promptBlocks）。
+        // 注入块：读配置、投递策略、最近一次唤醒体量与 24h 统计（写配置走同路径的 PATCH）。
         if (req.method === 'GET' && url.pathname === '/api/prompt-blocks') {
           const status = corePromptBlocks.status();
+          const policy = promptDeliveryPolicy();
           // 人格卡不经过注册表（它由唤醒流程直接拼进提示词），但它的开关、上限和块级配置同源，
           // 所以在这里补一行「虚拟块」，让控制台用同一张表管它。
           const personaLimit = Number(cfg.promptBlocks[PERSONA_BLOCK_ID]?.maxChars);
@@ -6293,6 +6319,13 @@ async function main() {
               ...cfg.limits.promptBlocks,
               roleInjectMaxChars: roleInjectMaxChars,
             },
+            delivery: {
+              platform: policy.platform,
+              refreshWakes: policy.refreshWakes,
+              refreshHours: policy.refreshHours,
+              behaviorInjection: behaviorPromptInjection(),
+            },
+            lastWake: promptBudget.last(),
             blocks: [
               ...status.blocks,
               {
@@ -6311,7 +6344,12 @@ async function main() {
                 synthetic: true,
               },
             ],
-            stats: { total: status.total, maxTotalChars: status.maxTotalChars, renders: status.renders, injected: status.injected, skipped: status.skipped },
+            stats: {
+              renders: status.renders,
+              injected: status.injected,
+              skipped: status.skipped,
+              budget: promptBudget.stats({ threshold: promptBlockWarnThreshold() }),
+            },
           });
           return;
         }
@@ -6328,8 +6366,9 @@ async function main() {
           }
           return;
         }
-        // 内置注入块开关（写 config.json）：与插件配置分开存，独立校验、独立原子写。
-        if (req.method === 'PATCH' && url.pathname === '/api/config/promptBlocks') {
+        // 注入块设置（写 config.json）：块开关/单块上限、总量告警阈值、投递策略。
+        // 与插件配置分开存，独立校验、独立原子写。
+        if (req.method === 'PATCH' && url.pathname === '/api/prompt-blocks') {
           try {
             const body = await readBody();
             const incoming = body?.promptBlocks && typeof body.promptBlocks === 'object' ? body.promptBlocks : {};
@@ -6355,13 +6394,31 @@ async function main() {
             const limits = body?.limits && typeof body.limits === 'object' && !Array.isArray(body.limits)
               ? normalizePromptBlockLimits({ ...(raw.limits?.promptBlocks ?? {}), ...body.limits })
               : normalizePromptBlockLimits(raw.limits?.promptBlocks);
+            // 投递策略与长文本台账共用一份配置：平台话术的 auto/full、刷新窗口、行为提示词的注入模式。
+            const delivery = body?.delivery && typeof body.delivery === 'object' && !Array.isArray(body.delivery)
+              ? body.delivery
+              : {};
+            const promptDelivery = normalizePromptDelivery({ ...(raw.promptDelivery ?? {}), ...delivery });
+            const behaviorPrompt = normalizeBehaviorPrompt(
+              delivery.behaviorInjection === undefined
+                ? raw.behaviorPrompt
+                : { ...(raw.behaviorPrompt ?? {}), injection: delivery.behaviorInjection },
+            );
             cfg.promptBlocks = normalized;
             roleInjectMaxChars = personaInjectCharsFromBlocks(normalized);
             roleInjectEnabled = personaInjectEnabledFromBlocks(normalized);
             cfg.limits.promptBlocks = limits;
+            cfg.promptDelivery = promptDelivery;
+            cfg.behaviorPrompt = behaviorPrompt;
             registerCoreBlocks();
-            atomicWriteJson(file, { ...raw, promptBlocks: normalized, limits: { ...(raw.limits ?? {}), promptBlocks: limits } });
-            sendJson({ ok: true, promptBlocks: normalized, limits, coreBlocks: corePromptBlocks.status() });
+            atomicWriteJson(file, {
+              ...raw,
+              promptBlocks: normalized,
+              limits: { ...(raw.limits ?? {}), promptBlocks: limits },
+              promptDelivery,
+              behaviorPrompt,
+            });
+            sendJson({ ok: true, promptBlocks: normalized, limits, delivery: { ...promptDelivery, behaviorInjection: behaviorPrompt.injection } });
           } catch (error) {
             sendJson({ ok: false, error: error?.message ?? String(error) }, 400);
           }
@@ -14199,6 +14256,55 @@ async function main() {
     return { ok: true, online, missing };
   }
 
+  // 台账告警与「投递方式变了」的状态只活在进程内：重启后第一次唤醒不补一条假的切换。
+  const budgetWarnedAt = new Map();
+  const lastDeliveryMode = new Map();
+
+  /**
+   * 一轮唤醒的体量落账：块字符来自注册表报告，总量是模型真正收到的文本长度。
+   * 越过总量阈值只写一条限频日志；规则层 full ↔ ref/omit 的切换写一次审计。
+   */
+  function noteWakeBudget({ key, sessionId, reason, render, snapshotChars, totalChars, blockPlan }) {
+    const charsOf = (id) => Number(render.blocks.find((block) => block.id === id)?.chars) || 0;
+    const modeOf = (id, plan) => {
+      if (!charsOf(id)) return 'omit';
+      return plan?.delivery === 'ref' ? 'ref' : 'full';
+    };
+    const entry = {
+      key,
+      reason,
+      sessionId,
+      chars: {
+        platform: charsOf('core-platform-prompt'),
+        behavior: charsOf('core-behavior-prompt'),
+        snapshot: snapshotChars,
+        memory: charsOf('core-memory'),
+        total: totalChars,
+      },
+      mode: {
+        platform: modeOf('core-platform-prompt', blockPlan?.platform),
+        behavior: modeOf('core-behavior-prompt', blockPlan?.behavior),
+      },
+    };
+    promptBudget.record(entry);
+    const threshold = promptBlockWarnThreshold();
+    if (threshold > 0 && totalChars > threshold) {
+      const at = Date.now();
+      if (at - (budgetWarnedAt.get(key) || 0) >= 3600_000) {
+        budgetWarnedAt.set(key, at);
+        log(`⚠️ 唤醒提示词 ${totalChars} 字，超过告警阈值 ${threshold} 字（会话 ${key}，原因 ${reason}）；只告警，不裁块`);
+      }
+    }
+    for (const asset of ['platform', 'behavior']) {
+      const id = `${key}|${asset}`;
+      const mode = entry.mode[asset];
+      const prev = lastDeliveryMode.get(id);
+      lastDeliveryMode.set(id, mode);
+      if (!prev || prev === mode || (prev !== 'full' && mode !== 'full')) continue;
+      try { ext.audit.append('prompt_delivery_changed', { key, asset, from: prev, to: mode, reason }); } catch {}
+    }
+  }
+
   async function deliverPromptNow(key, promptText, opts = {}) {
     if (!passiveAllowed(key)) throw new Error(`该会话不在准入范围内：${key}`);
     // Recheck queued wakes at dispatch time: no model call while paused/disabled
@@ -14235,6 +14341,8 @@ async function main() {
     let wakeSnapshot;
     let roleFpAtBuild = null;
     let blockPlan = null;
+    let wakeRender = null;
+    let snapshotChars = 0;
     if (opts.wakeReason) {
       if (wakeBlocked()) return skipWake();
       // 在途入站先落地：prompt 里的未读与「有没有未读」都按记账结果算，
@@ -14255,15 +14363,22 @@ async function main() {
       // 指纹在每次唤醒都要算：连引导唤醒也算，这样刚刚投递过整张卡就被记为「已读」，
       // 不会在下一次唤醒重复给一遍（以前引导唤醒记为 null，导致提前被当成未读）。
       roleFpAtBuild = currentRoleFingerprintV2(key);
-      // 引导唤醒总是完整给；其它唤醒按台账决定每个长块给完整正文还是一行引用。
-      // 平台话术与行为提示词另受「通道 + 投递策略」约束，判定在各自的 decide 里。
-      blockPlan = opts.wakeReason === 'bootstrap' ? null : {
-        sticker: promptBlocks.decide(key, sessionId, 'sticker', stickerBlockTextV2()),
-        slang: promptBlocks.decide(key, sessionId, 'slang', slangBlockText()),
-        platform: platformPromptDecide(key, sessionId),
-        behavior: behaviorPromptDecide(key, sessionId),
+      // 长块按台账决定给完整正文还是一行引用；引导唤醒不看台账、一律给全文，
+      // 但仍带回指纹去记账，下一轮立刻能用引用。平台话术与行为提示词另受
+      // 「通道 + 投递策略」约束，判定在各自的 decide 里。
+      const bootstrap = opts.wakeReason === 'bootstrap';
+      const planFor = (name, text) => {
+        const decided = promptBlocks.decide(key, sessionId, name, text);
+        return bootstrap && !decided.empty ? { ...decided, full: true, delivery: 'full' } : decided;
       };
-      promptText = buildWakePromptV2(key, opts.wakeReason, blockPlan);
+      blockPlan = {
+        sticker: planFor('sticker', stickerBlockTextV2()),
+        slang: planFor('slang', slangBlockText()),
+        platform: platformPromptDecide(key, sessionId, { forceFull: bootstrap }),
+        behavior: behaviorPromptDecide(key, sessionId, { forceFull: bootstrap }),
+      };
+      wakeRender = corePromptBlocks.renderProfileSync('wake', wakePromptCtx(key, opts.wakeReason, blockPlan));
+      promptText = wakeRender.text;
       // 管理员托付在这次最终构建里已经写进提示词，取走，避免下次唤醒重复交代。
       ownerRelayStore.take(key);
       scheduledNotes.take(key);
@@ -14271,7 +14386,10 @@ async function main() {
       if (wakeSnapshot) {
         // 快照也是注入块（core-snapshot）：正文在块里，拼接仍走注册表。
         const snapshotBlock = corePromptBlocks.renderBlockSync('core-snapshot', { snapshot: wakeSnapshot });
-        if (snapshotBlock.text) promptText += `\n\n${snapshotBlock.text}`;
+        if (snapshotBlock.text) {
+          promptText += `\n\n${snapshotBlock.text}`;
+          snapshotChars = snapshotBlock.text.length;
+        }
       }
       // 调度交代：溢出条数与「本轮合并了几次机会」。
       // 不参与注入块注册表：它只描述调度本身的账，不属于人格/规则/记忆任何一块。
@@ -14292,7 +14410,7 @@ async function main() {
       if (additions.appendText) modelText = `${modelText}\n\n${additions.appendText}`;
     }
     if (plugins) {
-      // 具名注入块（P4）：按 priority 排序、按块限额，超过总预算的块整块跳过。
+      // 具名注入块：按 priority 排序、按块限额，超过插件追加段总预算的块整块跳过。
       try {
         const injected = await plugins.promptBlocks({
           key,
@@ -14343,6 +14461,9 @@ async function main() {
     if (roleFpAtBuild) roleRefresh.markSeen(key, sessionId, roleFpAtBuild);
     if (opts.wakeReason) { tokenMiss.clearNotice(key); backfillNotices.delete(key); }
     if (blockPlan) promptBlocks.delivered(key, sessionId, blockPlan);
+    if (wakeRender) {
+      noteWakeBudget({ key, sessionId, reason: opts.wakeReason, render: wakeRender, snapshotChars, totalChars: modelText.length, blockPlan });
+    }
     if (wakeSnapshot && isCurrentSession(key, sessionId)
         && socialV2.conversations.get(canonicalV2Key(key)) === wakeState
         && wakeState.agentToken === wakeToken) {
@@ -15710,9 +15831,7 @@ async function main() {
   }
 
   function buildWakePromptV2Core(key, reason, blockPlan = null) {
-    return corePromptBlocks.renderProfileSync('wake', wakePromptCtx(key, reason, blockPlan), {
-      maxTotalChars: Number(cfg.limits?.promptBlocks?.total) || 0,
-    }).text;
+    return corePromptBlocks.renderProfileSync('wake', wakePromptCtx(key, reason, blockPlan)).text;
   }
 
   function buildWakeReminderPromptV2(key) {
@@ -15742,7 +15861,7 @@ async function main() {
 
   /**
    * 注入块页的「按某个会话、某个原因预览」：走真实 ctx 与真实拼装，但**只读**——
-   * 不取走托付/定时说明、不记账、不排队。预算与生产一致（wake 受总预算约束）。
+   * 不取走托付/定时说明、不记账、不排队。拼装不受总量影响（总量只告警）。
    */
   function promptPreview(key, profile, reason) {
     const wakeCtx = wakePromptCtx(key, reason, previewBlockPlan(key));
@@ -15754,9 +15873,8 @@ async function main() {
     } else {
       ctx = wakeCtx;
     }
-    const budget = profile === 'wake' ? Number(cfg.limits?.promptBlocks?.total) || 0 : 0;
-    const result = corePromptBlocks.renderProfileSync(profile, ctx, { maxTotalChars: budget });
-    return { profile, reason, key, text: result.text, chars: result.chars, maxTotalChars: budget, blocks: result.blocks };
+    const result = corePromptBlocks.renderProfileSync(profile, ctx);
+    return { profile, reason, key, text: result.text, chars: result.chars, blocks: result.blocks };
   }
 
   async function sendWakePromptV2(key, reason) {
@@ -15873,7 +15991,6 @@ async function main() {
     st.wakeConfig.wakeCount = (st.wakeConfig.wakeCount || 0) + 1;
     st.lastWakeReason = reason;
     saveSocialV2State();
-    const promptText = buildWakePromptV2(key, reason);
     log(`[reserved2] 唤醒 ${key}（${reason}）`);
     const refundBudget = () => {
       if (!budgetTier) return;
@@ -15883,7 +16000,7 @@ async function main() {
     try {
       pendingWakeKeys.add(key);
       armPendingWakeLease(key);
-      const result = await deliverPrompt(key, promptText, { wakeReason: reason });
+      const result = await deliverPrompt(key, '', { wakeReason: reason });
       const restoreFiniteSleep = () => {
         if (hadFiniteSleep) {
           st.wakeConfig.sleepUntil = prevSleepUntil;

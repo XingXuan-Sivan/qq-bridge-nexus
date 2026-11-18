@@ -135,8 +135,10 @@ const tests = [
   // 注入块重构（P1）：唤醒提示词按 slot/priority 拼装后，逐字节等于重构前的 golden 夹具
   // （4 种配置 × 14 个唤醒原因 + 收尾提醒），防止「谁来拼」的改动顺手改了「拼出什么」。
   'test-prompt-golden.mjs',
-  // 注册表 v2 语义（P2）：槽位顺序、reason 前缀匹配、profiles 筛选、单块/总预算、插件块豁免默认上限。
+  // 注册表 v2 语义（P2）：槽位顺序、reason 前缀匹配、profiles 筛选、单块上限、两条渲染路径的总量语义、插件块豁免默认上限。
   'test-prompt-registry.mjs',
+  // 唤醒台账：窗口统计、超阈值计数、full 率、最后一条、轮转与坏行隔离。
+  'test-prompt-budget.mjs',
   // 配置归一（P3）：定时任务/定时静默/插件配置的设置存 config，状态文件只留运行态，旧文件首读迁移。
   'test-config-unify.mjs',
   // 运行期组合语义：引擎由行为决定、能力由能力档决定、受众由能力档申报。

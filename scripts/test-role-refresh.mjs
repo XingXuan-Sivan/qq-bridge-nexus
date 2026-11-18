@@ -221,7 +221,7 @@ test('⑥ 关掉人格卡：不注入、不发「已清除角色」、不排读�
     if (!server.listening) await new Promise((r) => server.once('listening', r));
     const port = server.address().port;
     try {
-      const on = await call(port, '/api/config/promptBlocks', { method: 'PATCH', body: { promptBlocks: { 'core-persona': { enabled: true } } } });
+      const on = await call(port, '/api/prompt-blocks', { method: 'PATCH', body: { promptBlocks: { 'core-persona': { enabled: true } } } });
       assert.equal(on.status, 200, on.json?.error ?? on.body);
     } finally { await new Promise((r) => server.close(r)); }
     assert.ok(h.buildWakePromptV2(GROUP_KEY, 'atMention').includes(CARD_A), '打开后卡回到唤醒提示词');

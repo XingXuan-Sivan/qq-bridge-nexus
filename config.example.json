@@ -55,6 +55,14 @@
       "enabled": true
     }
   },
+  "promptDelivery": {
+    "platform": "auto",
+    "refreshWakes": 30,
+    "refreshHours": 12
+  },
+  "behaviorPrompt": {
+    "injection": "auto"
+  },
   "memory": {
     "inject": {
       "provider": "local-digest",
@@ -242,7 +250,11 @@
       "maxSendPerMinute": 10,
       "maxSendPerHour": 120
     },
-    "initialPromptMaxChars": 2000
+    "initialPromptMaxChars": 2000,
+    "promptBlocks": {
+      "total": 20000,
+      "perBlockDefault": 0
+    }
   },
   "permission": {
     "default": "read-only",

@@ -2,16 +2,32 @@
 //   ① 模块：指纹、第一次完整、没变只给一行、内容变 / 会话换 / 满 N 次 / 满 M 小时 / forget 后重新完整、持久化 0600 不存内容；
 //   ② 端到端：第一次唤醒完整给 → 第二次只给一行 → 改了表情说明重新完整给；引导唤醒总是完整；
 //      群规则照样每次都在；没有计划的旧调用方（测试里直接 buildWakePromptV2）照旧完整给。
+//   ③ 平台话术按通道投递、行为提示词按台账复用、策略与开关可回滚。
+//   ④ 台账：一次唤醒落一行（字数 + 投递方式），读口回 24h 统计，超过阈值只告警不裁。
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import http from 'node:http';
 import { blockFingerprint, createBlockTracker, BLOCK_REFS } from '../src/prompt-blocks.js';
 import { bridgeHarness } from './audit-bridge-harness.mjs';
 
 const GROUP = 'qq:group:456';
 const promptText = (p) => (Array.isArray(p?.content) ? p.content.map((c) => String(c?.text ?? '')).join('\n') : '');
+
+const CONSOLE = { 'x-console-token': 'fixture-console-token' };
+function call(port, pathname, { method = 'GET', body } = {}) {
+  return new Promise((resolve, reject) => {
+    const req = http.request({ host: '127.0.0.1', port, path: pathname, method, headers: { 'content-type': 'application/json', ...CONSOLE } }, (res) => {
+      let data = '';
+      res.on('data', (c) => { data += c; });
+      res.on('end', () => { let json = null; try { json = JSON.parse(data); } catch {} resolve({ status: res.statusCode, json, body: data }); });
+    });
+    req.on('error', reject);
+    req.end(body === undefined ? undefined : JSON.stringify(body));
+  });
+}
 
 test('① 模块', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'blocks-'));
@@ -134,5 +150,56 @@ test('③ 平台话术按通道投递、行为提示词按台账复用、策略�
     await h.deliverPrompt(GROUP, '', { wakeReason: 'atMention' });
     assert.ok(!last().includes(behaviorFull));
     assert.ok(!last().includes(BLOCK_REFS.behavior));
+  } finally { await h.close(); }
+});
+
+test('④ 台账：一次唤醒落一行（字数 + 投递方式），读口回 24h 统计，超阈值只告警不裁', async () => {
+  // 阈值压到 1 字：每一轮都必定越线，用来钉住「越线不改文本」。
+  const h = await bridgeHarness({ config: { limits: { promptBlocks: { total: 1 } } } });
+  try {
+    h.setMode('reserved2');
+    h.state.profiles[GROUP] = { capability: 'chat-v2', behavior: 'social-v2' };
+    const sid = await h.ensureSession(GROUP);
+    const behaviorFull = h.behaviorPromptTextFor(GROUP);
+    const last = () => promptText(h.calls.prompts.filter((p) => p.sessionId === sid).at(-1));
+    const rows = () => fs.readFileSync(path.join(h.temp, 'state', 'prompt-budget.jsonl'), 'utf8')
+      .trim().split('\n').map((line) => JSON.parse(line));
+
+    await h.deliverPrompt(GROUP, '', { wakeReason: 'atMention' });
+    const first = rows();
+    assert.equal(first.length, 1, '一次唤醒只落一行');
+    assert.equal(first[0].key, GROUP);
+    assert.equal(first[0].sessionId, sid);
+    assert.equal(first[0].reason, 'atMention');
+    assert.equal(first[0].mode.platform, 'full');
+    assert.equal(first[0].mode.behavior, 'full');
+    assert.ok(first[0].chars.total > 1, '整段总量记在台账里');
+    assert.ok(last().includes(behaviorFull), '越线只告警，文本一个字不少');
+
+    await h.deliverPrompt(GROUP, '', { wakeReason: 'atMention' });
+    const second = rows();
+    assert.equal(second.length, 2);
+    assert.equal(second[1].mode.platform, 'omit', 'prefix 通道第二轮不带');
+    assert.equal(second[1].mode.behavior, 'ref', '行为提示词第二轮只给引用行');
+    assert.equal(second[1].chars.platform, 0);
+    assert.equal(second[1].chars.behavior, BLOCK_REFS.behavior.length, '引用行的字数就是台账里的实投字数');
+
+    // 读口：投递策略、最近一轮与 24h 统计（含超阈值计数）。
+    const server = h.startConsoleServer();
+    if (!server.listening) await new Promise((r) => server.once('listening', r));
+    const port = server.address().port;
+    try {
+      const res = await call(port, '/api/prompt-blocks');
+      assert.equal(res.status, 200, res.body);
+      const data = res.json;
+      assert.equal(data.delivery.platform, 'auto');
+      assert.equal(data.delivery.behaviorInjection, 'auto');
+      assert.equal(data.limits.total, 1, '阈值取自配置');
+      assert.equal(data.lastWake.sessionId, sid);
+      assert.equal(data.stats.budget.samples, 2);
+      assert.equal(data.stats.budget.overThreshold, 2, '两轮都超阈值');
+      assert.equal(data.stats.budget.platform.fullRate, 0.5);
+      assert.equal(data.stats.budget.behavior.fullRate, 0.5);
+    } finally { await new Promise((r) => server.close(r)); }
   } finally { await h.close(); }
 });

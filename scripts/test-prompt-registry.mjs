@@ -1,4 +1,4 @@
-// 注入块注册表 v2：槽位顺序、时机筛选、档案筛选、单块上限、总预算、插件块豁免默认上限。
+// 注入块注册表 v2：槽位顺序、时机筛选、档案筛选、单块上限、两条渲染路径的总量语义、插件块豁免默认上限。
 // 纯单元测试，不启动桥接。
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -6,8 +6,8 @@ import { createPromptBlockRegistry } from '../src/plugins/prompt-blocks.mjs';
 
 const silentLog = () => {};
 
-function registry(defs, { overrides = {}, perBlockDefault = 0 } = {}) {
-  const reg = createPromptBlockRegistry({ log: silentLog, maxTotalChars: 0 });
+function registry(defs, { overrides = {}, perBlockDefault = 0, maxTotalChars = 0 } = {}) {
+  const reg = createPromptBlockRegistry({ log: silentLog, maxTotalChars });
   for (const def of defs) reg.register({ owner: 'core', ...def }, 'core');
   reg.setOverrides(overrides, { perBlockDefault });
   return reg;
@@ -77,12 +77,22 @@ test('单块上限截断记 truncated；perBlockDefault 只兜底没配上限的
   assert.equal(byId['plugin-block'].chars, 50, '插件块不吃 perBlockDefault');
 });
 
-test('总预算用完时整块跳过记 budget，不是截断', () => {
+test('唤醒路径不做总量裁剪：超过阈值照常全给，总量由调用方记台账', () => {
   const reg = registry([
     { id: 'core-a', slot: 'head', priority: 10, render: () => 'a'.repeat(10) },
     { id: 'core-b', slot: 'head', priority: 20, render: () => 'b'.repeat(10) },
-  ]);
-  const out = reg.renderProfileSync('wake', {}, { maxTotalChars: 15 });
+  ], { maxTotalChars: 15 });
+  const out = reg.renderProfileSync('wake', {});
+  assert.equal(out.text, `${'a'.repeat(10)}\n\n${'b'.repeat(10)}`);
+  assert.deepEqual(out.blocks.map((b) => b.status), ['injected', 'injected']);
+});
+
+test('插件追加段仍按 maxTotalChars 整块跳过记 budget，不是截断', async () => {
+  const reg = registry([
+    { id: 'core-a', slot: 'head', priority: 10, render: () => 'a'.repeat(10) },
+    { id: 'core-b', slot: 'head', priority: 20, render: () => 'b'.repeat(10) },
+  ], { maxTotalChars: 15 });
+  const out = await reg.render({});
   assert.equal(out.text, 'a'.repeat(10));
   assert.equal(out.blocks.find((b) => b.id === 'core-b').status, 'budget');
 });

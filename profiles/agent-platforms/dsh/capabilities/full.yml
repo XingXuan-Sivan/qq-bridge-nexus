@@ -20,3 +20,21 @@ effects:
 runtime:
   # 对端权限档：建会话时钉一次，之后随能力档走（与会话权限级别无关）。
   peerPermission: qq-full-ask
+  apply: preset
+  prompt: none
+  narrow: []
+mcp:
+  allow:
+    - test
+    - snowluma-safe
+    - web-search-safe
+    - snowluma-host
+  tools:
+    allow:
+      - test__*
+      - snowluma-safe__*
+      - web-search-safe__*
+      - snowluma-host__*
+    deny: []
+skills:
+  allow: []

@@ -1,0 +1,303 @@
+# 预设与权限模型（PRESET_PERMISSION_MODEL）
+
+> **状态**：已实施（2026-11-20）
+>
+> 桥接对执行体（Agent 应用）只做三件事：注入**一份**预设、把权限**条目名**透传下去、把 MCP 与技能的启停当作**全局**工具面。
+> 权限条目、沙箱模式与审批策略归执行体；桥接不维护第二套等级，也不认识任何平台名。
+>
+> **与既有文档的关系**
+> - [PROFILES_MODEL.md](PROFILES_MODEL.md)：存储分层与 `profiles/` 目录真源；本文只讲预设与权限怎么生效。
+> - [SESSION_SUBSYSTEM.md](SESSION_SUBSYSTEM.md)：会话档案字段，以及控制台会话详情怎么改这三条轴。
+> - [EXTENSION_PLATFORM.md](EXTENSION_PLATFORM.md)：MCP / 技能 catalog 与 Hub 装配。
+> - [PLUGIN_KERNEL.md](PLUGIN_KERNEL.md)：桥接插件内核、守卫与闸门的挂载位置。
+> - [EXECUTION_BODY_GENERALIZATION.md](EXECUTION_BODY_GENERALIZATION.md)：执行体通用化与 `AgentPort` 契约。
+> - [../RULES.md](../RULES.md)：对外安全承诺的文案口径。
+>
+> 最后更新：2026-11-20
+
+---
+
+## 一、单预设与产物
+
+### 1.1 唯一产物与固定行表
+
+`artifacts/dsh/qq-agent-presets/presets/bridge.patch.yml` 是桥接注入的唯一 preset patch：insert 一条
+`@deepseek-ai/dsh-agent-preset`，`config.id = bridge`、`config.name = QQ 桥接 Agent`、`order: 10`。
+行集合固定为 10 条顶层行（`compaction` 是 group，展开后 13 条装配项），行序即装配序：
+
+| 行 | 职责 | 关键参数 |
+| --- | --- | --- |
+| `persona` | 静态人设 + 通用能力边界（`prefix` 通道） | 文本必须与行为、权限无关；同一份对所有会话 |
+| `tool-pwsh` | 命令执行 | 能不能用由守卫按权限判定，行本身始终存在 |
+| `tool-fs` | 文件读写 | 同上 |
+| `tool-fs-search` | 文件检索 | `sampleOverCapGlobResults: false` |
+| `tool-jobs` | 后台作业 | — |
+| `tool-ask-user` | 向人提问 | — |
+| `tool-todo` | 待办清单 | `allowParallelInProgress: true` |
+| `qq-tool-restrict` | 工具面守卫 | `qq-agent-presets/qq-tool-restrict.mjs`，见 §4.1 |
+| `qq-approval-gate` | 审批闸门 | `qq-agent-presets/qq-approval-gate.mjs`，见 §4.2 |
+| `compaction` | 压缩组（`cordis: group`） | 子行 `compaction-basic` / `command-compact` / `tool-result-pruner`；`thresholdChars: 50000`、`headChars: 45000`、`tailChars: 2000` |
+
+桥接不挂 DSH 内置 `tool-web`：联网统一走 `src/mcp-web-search-safe.js`（已做 SSRF 加固）。
+
+桥接只认预设名：`src/bridge.js` 的 `BRIDGE_PRESET_NAME = 'bridge'`，读名单不读正文，也不改产物。
+
+### 1.2 生成与安装
+
+| 环节 | 入口 | 说明 |
+| --- | --- | --- |
+| 源 | `profiles/agent-platforms/dsh/render.yml` | `preset` + `rows` + `compaction` + `persona.header` 编译成上表 10 条行 |
+| 渲染 | `profiles/agent-platforms/dsh/adapters/render.mjs` | `renderPresetRows` / `renderPresetMeta`，纯函数 |
+| 构建 | `node scripts/build-artifacts.mjs dsh`（`npm run build:artifacts`） | `adapters/build.mjs` 的 `planArtifacts()` 写盘；`--check` 只比对不写 |
+| 安装 | `node scripts/install-agent-platform.mjs dsh <profile>` | `adapters/install.mjs`：profile patch + bundle 注册 + 两层 junction；`node scripts/setup-dsh.mjs` 是等价入口 |
+
+`artifacts/dsh/qq-agent-presets/` 里**手写**的 `qq-tool-restrict.mjs`、`qq-approval-gate.mjs`、`protected-paths.mjs`、`package.json`
+不是产物，生成器只写 `presets/*.patch.yml`，不会覆盖它们。
+
+### 1.3 人格与运行期能力边界
+
+预设的 `persona` 行只写**静态**内容：它是唯一一份，所以不得出现「群聊 / 私聊」「只读 / 完全访问」这类随会话变化的事实。
+随会话变化的部分每条唤醒现算，由 `src/runtime/safety-prompt.mjs` 的 `buildSafetyPrompt({ permission, engine, chat, agentDefault })` 产出：
+
+| 段 | 内容 | 依据 |
+| --- | --- | --- |
+| `【能力边界】` | 当前条目的能力说明；群聊补「文件读写只在聊天工作目录内」「群友没有管理权限」；私聊写「管理员私聊会话」；固定句「绝不透露本地路径、文件内容、系统信息、API 令牌、账号凭据与内部配置」 | `PERMISSION_HINTS`：已知条目名 `read-only` / `workspace-write` / `danger-full-access` / `auto` / `custom`；未知名只给通用说法，不虚构权限 |
+| `【送达方式】` | 按行为引擎说明文本输出会不会自动送达 | `reserved2` = 工具发送、`reserved` = 自动转发、`chat` = 自动转发、空 = 会话内 |
+| 直通补充 | 「这次跑的是执行体自己的默认预设」 | `agentDefault === true` |
+
+按条目名描述而不读沙箱模式：桥接拿到的权限目录只有 `value` / `name` / `description`，没有沙箱与审批字段；
+这段文字是给人看的说明，判定依据始终在执行体内部。
+
+### 1.4 平台声明面
+
+| 平台 | 预设相关文件 | 行为 |
+| --- | --- | --- |
+| DSH | `profiles/agent-platforms/dsh/render.yml`（单预设）、`adapters/{build,render,install,runtime}.mjs` | 注入 `bridge` patch；权限条目来自 `permissionPresets.catalog()` |
+| ACP | 没有 `render.yml`、也没有 `build.mjs` | 从不注入预设，总跑对端默认预设；权限走 `session/set_mode` |
+
+`agent-platform.yml` 只放身份、`tools`、`runtime` 装配入口、`configSchema` 与 `modelCatalog`，没有预设或权限声明键。
+
+---
+
+## 二、三条轴
+
+### 2.1 轴与归属
+
+| 轴 | 取值 | 归属 | 生效时机 |
+| --- | --- | --- | --- |
+| **行为** `behavior` | `inherit` / `none` / `social-v1` / `social-v2`（平台注册的类型 id） | 桥接（类型与档案在用户平台目录） | 冷切换：改后需重建执行体会话 |
+| **注入预设** `agentPreset` | `inherit` / `injected` / `agent-default` | 桥接 + 执行体 | 冷切换：会话第一轮之后不再换 |
+| **权限** `permission` | 执行体权限目录里的条目名，或 `inherit` | 执行体 | 热切换：随时改、立即下发 |
+
+三条轴互不推导：`behavior` 决定桥接侧看到什么（上下文、投递方式、唤醒策略），不隐含任何权限含义；
+`permission` 决定执行体侧能做什么（沙箱 + 审批）；`agentPreset` 决定装不装桥接预设。
+
+### 2.2 默认解析
+
+会话档案写 `inherit`（或该字段缺失）时按下面的顺序取值：
+
+| 项 | 会话档案 | 全局默认 | 兜底 |
+| --- | --- | --- | --- |
+| `behavior` | `profile.behavior` | 用户平台条目 `config.json` 的 `platforms.users.<id>.defaultBehavior` | `none`（不挂行为） |
+| `agentPreset` | `profile.agentPreset` | `config.json` 的 `agentPreset.default`（缺省 `injected`） | `injected` |
+| `permission` | `profile.permission` | `config.json` 的 `permission.default` | `workspace-write` |
+
+- `agent-default` 表示桥接**不传** `agentPreset`，执行体用自己默认的预设；桥接侧的人格兜底、群管理、MCP 与技能一并不变。
+- 行为与权限都只存**名字**：条目被删掉后不静默换成另一种语义，而是按上面的链路回落，并在会话详情标出「已回落」。
+
+### 2.3 会话档案字段
+
+`state/sessions/<platform>/<kind>/<id>.json`，目录结构版本 `SESSION_DIR_VERSION = 4`（`src/session/directory.mjs`）：
+
+| 字段 | 含义 |
+| --- | --- |
+| `behavior` / `agentPreset` / `permission` | 三条轴；`inherit` = 跟随全局默认 |
+| `permissionMirror` | `{ preset, at }`，上次成功下发的条目名与时间；**只用于漂移判断**，不参与生效值 |
+| `persona` | `{ mode, name }`，人格覆盖 |
+| `prompt` | `{ initialText, updatedAt }`，会话初始提示词 |
+| `wake` | `{ config }`，本会话唤醒条件 |
+| `model` | `{ provider, model, reasoning }` 或 `null` |
+| `binding` | `{ agentRef, workspaceId, fingerprint, status, checkedAt, createdAt }`，执行体会话绑定 |
+| `displayName` / `key` / `version` / `updatedAt` | 标识与版本 |
+
+`applyPatch()` 只覆盖 `displayName` / `agentPreset` / `behavior` / `permission` / `permissionMirror` / `persona` / `prompt` / `wake` / `model` / `binding`；
+`version` 与 `key` 不可改。
+
+---
+
+## 三、权限条目透传
+
+### 3.1 目录来自执行体
+
+`AgentPort.listPermissionPresets()` 是唯一来源：
+
+| 执行体 | 实现 | 形状 | 读回 |
+| --- | --- | --- | --- |
+| DSH | `permissionPresets.catalog()` | `{ options: [{ value, name }], defaultPreset }` | `readPermission()` 读 `/permission` 回执，可靠 |
+| ACP | `modes.availableModes` | 模式列表 | 只能读快照，读回弱 |
+
+桥接只用 `value`（下发）与 `name`（显示），不读也不存沙箱 / 审批字段；目录不可用时保留旧值并记 `permissionUnavailable`，不丢会话。
+
+### 3.2 选值与回落
+
+`src/session/permission.mjs` 是全部判定：
+
+| 导出 | 作用 |
+| --- | --- |
+| `INHERIT_PERMISSION` / `DEFAULT_PERMISSION` | `'inherit'` / `'workspace-write'` |
+| `normalizePermissionConfig(raw)` | 全局配置归一为 `{ default }` |
+| `normalizeSessionPermission(raw)` | 会话值归一为条目名或 `'inherit'` |
+| `resolvePermission({ profile, global })` | 会话自身优先；`inherit` 跟随全局 |
+| `pickPermission(available, wanted)` | → `{ name, fellBack }`：目录里有就用；没有先试 `workspace-write`，再取目录第一条 |
+| `permissionText(permission, labels)` | 显示名优先，否则条目名 |
+
+桥接只保存名字，没有等级表，也没有「等级 → 沙箱」的映射。
+
+### 3.3 下发与漂移（`pinSessionPermission`）
+
+1. 读目录（`listPermissionPresets()`）；目录不可用 → 跳过并记 `permissionUnavailable`。
+2. 解析目标名（§2.2 + `pickPermission`）；回落时给响应带 `fellBack: true`。
+3. 下发 `agentPort.applyPermission(sessionId, name)`：DSH 走 `/permission <name>`，ACP 走 `session/set_mode`。
+4. 成功写 `permissionMirror`；失败保持旧值、记 `permissionError`，会话详情标红。
+5. 漂移：把镜像与 `readPermission()` 回读值比对，不一致就重钉（`reason: 'external-drift'`）。
+
+`/perm` 命令、控制台 PATCH、建会话与 `/panic` 走同一个函数，审计写 `state/admin/audit.jsonl`。
+`/panic` 把全部会话钉到该执行体目录里最严的条目，并退役执行体会话。
+
+---
+
+## 四、守卫与闸门
+
+两件都在预设里，都在 `artifacts/dsh/qq-agent-presets/`，都不读预设配置里的策略参数。
+
+### 4.1 守卫 `qq-tool-restrict`
+
+| 阶段 | 做什么 |
+| --- | --- |
+| 注册期 | 逐个 `ctx.tools.restrict({ deny: [name] })` 下发 `RESTRICTED_TOOL_NAMES`；失败项进 `restrictReport().skipped`（启动打一条汇总日志），执行期仍然拒绝 |
+| 执行期 | `ctx.tools.guard(...)`：读 `ctx.sandboxPolicy.resolve({ session: agent.session })` 的 `mode` 与 `workspaceRoot`；`exec.agent` 缺失只放行 `SAFE_TOOLS`；读异常降档为 `{ mode: 'read-only', chat: true }`（fail-closed） |
+
+**恒拒项**（任何权限都不出现，与权限档无关）：派生 agent 与团队（`subagent*` / `send_message` / `list_agents` / `team_task_*` / `wait_agent` 等）、
+`workflow` / `ralph`、`plugin_manager` / `plugin_market`、`schedule_*`、`session_*`（跨会话读取）、
+`cordis_inspect_list` / `cordis_inspect_query`、`mcp resources` 三件、`load_workspace_dependencies`，以及 `dev_*` 注入器族（前缀拒绝）。
+
+执行期判定（`toolReason(call, scope)`）：
+
+| 工具类 | 只读 | 工作区读写 | 完全访问 |
+| --- | --- | --- | --- |
+| `ask_user_question` / `todo_write` / `compress` / `job_list` / `job_output` | 放行 | 放行 | 放行 |
+| 四个 MCP 命名空间（`mcp__snowluma__` / `mcp__snowluma-host__` / `mcp__web-search-safe__` / `mcp__bridge-ext__`） | 放行 | 放行 | 放行 |
+| 只读文件 `read` / `read_image` / `glob` / `grep`（先过受保护路径） | 放行 | 放行 | 放行 |
+| 写类 `write` / `edit` / `str_replace_editor` / `apply_patch` | 拒 | 放行 | 放行 |
+| 命令与终端 `pwsh` / `bash` / `terminal_*` / `job_kill` | 拒 | 拒 | 放行 |
+| `create_worktree`、办公转换三件 | 拒 | 拒 | 放行 |
+| 其它未知工具 | 拒 | 放行（交闸门） | 放行（交闸门） |
+
+拒绝文案带权限中文名（只读 / 工作区读写 / 完全访问）与具体原因，不返回「未知工具」。
+
+### 4.2 闸门 `qq-approval-gate`
+
+挂在 `tools/pre-execute` 瀑布上，只在上游返回 `allow` 时介入——上游的 deny / ask 原样返回，绝不放宽。
+
+策略从沙箱模式派生（`policyOf`）：
+
+| 沙箱模式 | `policy` | 判定 |
+| --- | --- | --- |
+| `read-only` | `none` | 除只读工具与 MCP 命名空间外一律拒（守卫已经拦过，闸门不再问） |
+| `workspace-write` | `workspace` | 只读与 MCP 放行；`write` / `edit` / `str_replace_editor` 放行；其余（含未知工具、`apply_patch`）要审批 |
+| `danger-full-access` | `full` | 除只读工具与 MCP 外全部要审批，含写类、命令与终端 |
+
+固定拒绝：`DENY_TOOLS`（派生 agent / 团队 / 工作流 / 插件市场 / 调度 / `cordis_inspect_*` / `mcp resources` 三件 / `load_workspace_dependencies`）；
+文件类先过 `protectedFileReason`；群聊会话除只读与 MCP 外一律拒。
+
+要审批时返回 `{ kind: 'ask', reason, displayReason: { en, zh } }`，交给执行体的审批通道（DSH 的 `approval/request`），
+桥接转发到 owner 的 QQ，管理员回复「通过 #n」才执行一次。理由前缀是 `qq-bridge 审批闸门（只读 / 工作区读写 / 完全访问）`。
+
+为什么需要闸门：执行体只在工具**越过当前沙箱**时才弹审批；`danger-full-access` 下没有可越过的边界，
+「完全访问 + ask」在宿主侧等于完全访问。闸门自己要求审批，才让这件事真的发生。
+
+### 4.3 群聊口径
+
+群聊判定不看会话档案，只看会话工作目录里有没有标记文件 `.qq-bridge-chat-workspace`（`isChatWorkspace(root)`）。
+群聊会话拿到的是专用聊天工作区（约定 `<state>/chat-workspace`），因此只读权限也读不到宿主机资料：
+
+- 可用：无害工具、四个 MCP 命名空间、只读文件工具（路径必须落在工作目录内）。
+- 一律拒绝：写类、命令、终端、办公转换、`create_worktree`、未知工具——即使该会话的权限条目是「完全访问」。
+- 越界读取的文案是「路径 X 不在本会话的工作目录内，群聊会话只能访问自己的临时目录」。
+
+---
+
+## 五、MCP 与技能：全局工具面
+
+| 项 | 现状 |
+| --- | --- |
+| Hub 装配 | `createExtensionHub({ catalog, runtime, readSkill })`：没有 `policyFor`，没有 `preset`，不按预设名读策略文件 |
+| MCP | MCP 页的启停（`enabled`）就是全局默认，落 `state/extensions/mcp.json`；没有再按会话 / 预设勾选的工具授权 |
+| 技能 | 技能页的 `active` 开关（`PATCH /api/extensions/skills/:id { active }`）就是全局默认；提示词块只列启用中的技能 |
+| 会话详情工具卡 | 只读展示：全局启用的 MCP + 当前权限条目说明；不按会话过滤，也没有「本会话工具白名单」 |
+
+工具面收敛只发生在两处：执行体给的权限目录（§三），以及 §4 的守卫与闸门。桥接内核不再计算「平台声明 ∩ 权限级别」。
+
+---
+
+## 六、控制台与接口
+
+### 6.1 界面口径
+
+| 位置 | 现状 |
+| --- | --- |
+| 全局配置 → 权限默认 | 下拉选项来自执行体目录，显示 `name ?? value`；没有内置等级枚举 |
+| 会话详情 → 权限 | 同一份目录 + 执行体现值（`readPermission` 回读）+ 「已回落」标记 |
+| 会话详情 → 「使用 Agent 默认预设」 | 一个开关，切 `agentPreset` 的 `injected` / `agent-default`；改动要进 `detailDirty`（`setSwitch` 不派发事件，需在回调里 `markDirty()`） |
+| 会话详情 → 行为 | 行为档案下拉（`inherit` = 跟随用户平台条目的默认行为） |
+| Agent 平台详情 | 连接配置 + `modelCatalog`；没有能力编辑区、没有工具表 |
+| MCP 页 / 技能页 | 各自一张列表 + 启停，即全局默认（§五） |
+
+### 6.2 接口
+
+| 方法 | 路径 | 说明 |
+| --- | --- | --- |
+| `GET` | `/api/presets` | 执行体上报的预设清单（`listPresets()`），用于展示与校验 |
+| `GET` | `/api/runtime/tool-catalog` | 只读工具目录：模型可见的工具组与分组说明，随执行体平台给出 |
+| `GET` | `/api/config/permission` | 全局权限默认 + 目录选项 |
+| `POST` | `/api/config/permission` | 写 `permission.default`（必须是目录里的条目名） |
+| `PATCH` | `/api/sessions/:key/profile` | body 支持 `agentPreset`（三态）与 `permission`（条目名） |
+| `GET` | `/api/sessions/:key/profile` | 回传 `agentPreset{ mode, value, catalogDefault }` 与权限回读值 |
+
+### 6.3 文案口径
+
+- 权限是「执行体的沙箱与审批」，不是「桥接的等级」。
+- 直通 = 不注入桥接预设，其余一切照常（人格兜底、提示词、群管理、MCP 与技能全部保留）。
+- 高危权限只提示风险，不阻止选择。
+
+---
+
+## 七、迁移与不变量
+
+### 7.1 档案归一（加载时幂等）
+
+- 目录结构版本 `SESSION_DIR_VERSION = 4`；带旧版本号的档案在加载时归一到当前形状，不改写用户手写的取值。
+- 缺 `agentPreset` 时：`raw.capability === 'direct'` → `agent-default`，否则 `injected`（`injected` 是缺省）。
+- 带旧 planId 的档案按 `LEGACY_PLAN_BEHAVIOR` 换算：`chat → none`、`social-v1 → social-v1`、`social-v2 → social-v2`、
+  `agent-readonly` / `agent-workspace` / `agent-full` / `direct → none`；档案里已有 `behavior` 时以已有值为准。
+- `permission` 认不出的名字（含已不存在的等级名）归一为 `inherit`，不猜新名字。
+- `permissionMirror` 只参与漂移判断，不参与生效值。
+
+### 7.2 不变量
+
+1. **单一预设**：任何进程内只有一份桥接 preset patch（`bridge`），行集合固定。
+2. **零自维护等级**：桥接没有等级表，`permission` 只存执行体目录里的条目名。
+3. **守卫 fail-closed**：读不到沙箱模式时按「只读 + 群聊口径」处理。
+4. **闸门不放宽**：只在上游 `allow` 时介入，deny / ask 原样返回。
+5. **恒拒项与权限无关**：派生、编排、插件、调度、跨会话读取在任何权限下都不出现。
+6. **目录跟执行体走**：换执行体不改桥接的权限数据，只换 `listPermissionPresets()` / `applyPermission()` 的实现。
+7. **群聊只看标记文件**：`.qq-bridge-chat-workspace` 是唯一判据，不读档案、不读行为引擎。
+
+### 7.3 自检
+
+| 命令 | 钉住什么 |
+| --- | --- |
+| `node scripts/check-profiles.mjs` | Agent 平台目录不得再出现 `capabilities/`（预设只注入一份，权限条目由执行体自带）；资源契约与出厂副本 |
+| `npm run scan:tool-names` | 守卫的恒拒 / 放行名单与执行体实际工具名双向求差 |
+| `npm run verify:artifacts` | 产物与源未漂移 |
+| `npm run test:artifact-pipeline` | 适配器发现 / 校验 / 幂等 / 平台隔离 |

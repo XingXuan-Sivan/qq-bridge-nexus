@@ -76,13 +76,6 @@ export const SLANG_FIELDS = {
         hint: '每次注入提示词最多带几条已确认黑话；太多会挤占上下文。',
       },
       {
-        name: 'slangLearnerPreset',
-        type: 'text',
-        label: '学习会话 preset',
-        placeholder: 'chat',
-        hint: '送研究时用哪个 DSH 预设开会话，一般保持 chat。',
-      },
-      {
         name: 'slangWorkspaceTitle',
         type: 'text',
         label: '学习工作区名',

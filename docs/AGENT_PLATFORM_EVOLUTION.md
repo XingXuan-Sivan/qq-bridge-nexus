@@ -33,16 +33,14 @@
 
 ```
 profiles/agent-platforms/<id>/
-├── agent-platform.yml     # 元信息（id/label/tools/capabilities）——不声明产物路径
+├── agent-platform.yml     # 元信息（id/label/tools/runtime/modelCatalog）——不声明产物路径
 ├── tools.yml              # 该平台的 Agent 模块目录（每个模块声明它承担哪些 effects）
-├── render.yml             # 渲染层：效果 → 插件行 / 行序 / 权限档 / 人格文案
-├── capabilities/<id>.yml  # 能力档：只写意图（effects / runtime / behavior / audience / mcp / skills）
-│                          # C4 起原 agents/<agent>/（preset.yml + agent.cordis.yml + 守卫薄壳）并入这里
+├── render.yml             # 单预设：插件行 / 行序 / 人格文案
 └── adapters/
     ├── build.mjs          # 意图 + render.yml → 产物（纯函数）
     ├── render.mjs         # renderPresetRows / renderPresetMeta（构建与运行期共用的纯函数）
     ├── install.mjs        # 产物 → 运行时（幂等，有副作用）
-    └── runtime.mjs        # 声明面：能力位、提示注入通道、权限权威和 modelCatalog
+    └── runtime.mjs        # 声明面：能力位与 modelCatalog
 
 artifacts/<id>/            # 产物根，目录名 = agent 平台 id（当前只有 artifacts/dsh/）
 ```
@@ -80,7 +78,7 @@ export async function install({ repoRoot, profile, env, log }) {
 - **必须抛错**：安装器被别的东西调用（测试、控制台 apply/rollback），`process.exit` 会杀宿主进程。
 - 幂等：重复运行为同一结果；已存在的用户设置不覆盖。
 
-`adapters/runtime.mjs` 是平台的**声明面**：能力位（`capabilities`）、提示注入通道（`RUNTIME_PROMPT`）、
+`adapters/runtime.mjs` 是平台的**声明面**：能力位（`capabilities`）、
 权限权威支持面（`RUNTIME_PERMISSION`）、`apply` 认领（`RUNTIME_APPLY`），以及 B3 新增的 `modelCatalog`。
 
 `modelCatalog` 是平台自描述的只读元数据：模型清单（`models`）、思考强度可选值、压缩策略的近似 token 数、
@@ -143,16 +141,14 @@ npm run verify:repo              # 含 P1/P3 的文本断言与全量语法检�
 把 `agents/<id>/agent.cordis.yml`（DSH 的 cordis 行列表）抽成平台无关的声明
 `agents/<id>/agent.yml`，再由各平台适配器把它渲染成自己的格式。收益是**同一份 Agent 定义可装到多个 Agent 平台**。
 
-> **2026-11-14 补记（C4）**：`agents/<id>/` 已经不存在——源是 `capabilities/<id>.yml` 的 `preset` + `rows` 段，
-> 渲染产物是 `artifacts/dsh/qq-agent-presets/presets/<id>.patch.yml`（golden 已立：`build-artifacts --check` 逐字节比对）。
-> 下文 §3.2–§3.5 里的 `agents/<id>/agent.yml` 请读作「能力档里的平台无关声明 + `platformSpecific.dsh.rows` 逃生舱」，
+> **2026-11-14 补记（C4）**：`agents/<id>/` 已经不存在——预设源是 `profiles/agent-platforms/<id>/render.yml`（`preset` + 行表 + 人格文案），
+> 渲染产物是 `artifacts/dsh/qq-agent-presets/presets/bridge.patch.yml`（golden 已立：`build-artifacts --check` 逐字节比对）。
+> 下文 §3.2–§3.5 里的 `agents/<id>/agent.yml` 请读作「平台无关声明 + `platformSpecific.dsh.rows` 逃生舱」，
 > 不要新建 `agents/` 目录。
 >
-> **2026-11-17 补记（S5）**：触发条件已经满足（ACP 在 C6 落地），实施按 [CAPABILITY_CONTRACT.md](CAPABILITY_CONTRACT.md)
-> §3.4 走完了：能力档只写 `effects`（意图），行由 `agent-platforms/<id>/render.yml` + `adapters/render.mjs` 编译。
-> **没有**引入 `platformSpecific` 逃生舱（DSH 的行语义全部收进渲染层），也没有新建 `agents/` ——
+> **2026-11-17 补记（S5）**：触发条件已经满足（ACP 在 C6 落地），意图/渲染分离落地，行由 `agent-platforms/<id>/render.yml` + `adapters/render.mjs` 编译。
 > 下文 §3.2 的结构与 §3.5 里 `platformSpecific.dsh.rows` 的写法是当时的草案，不再按它实施。
-> §3.5 第 1 条的「逐字节等于 golden」已达成：5 份产物正文逐字节不变，仅生成器文件头一行不同（见台账 §1.2）。
+> §3.5 第 1 条的「逐字节等于 golden」已达成：产物正文逐字节不变，仅生成器文件头一行不同（见台账 §1.2）。
 
 ### 3.2 提议结构（草案，不是最终版）
 
@@ -168,7 +164,7 @@ prompt:
     …
   platformText: qq      # 平台话术从 profiles/platforms/ 取，不在这里抄写
 
-capabilities:           # 「能拿到什么」，与现有 capability 预设同构
+capabilities:           # 「能拿到什么」，由工具面声明（tools.yml）决定
   local: { fs: none, shell: none }   # none / read / write
   network: read
   mcp: [snowluma-safe, snowluma-host, web-search-safe]
@@ -200,21 +196,21 @@ platformSpecific:       # 逃生舱：原样注入某个平台，不做翻译
 ### 3.4 触发条件（满足任意一条再启动）
 
 - 真要接第二个 Agent 平台（不是 PoC，是要能跑会话的）；
-- 控制台需要**跨平台编辑**同一份 Agent（否则编辑器只需要认 `capabilities/<id>.yml` 的字段约定）；
+- 控制台需要**跨平台编辑**同一份 Agent（否则编辑器只需要认 `render.yml` 行表的字段约定）；
 - DSH 的 cordis 行格式连续两次破坏性变更（说明「把格式当源」的代价已经超过迁移成本）。
 
 ### 3.5 实施步骤（2026-11-17 已按此落地）
 
 1. **先立黄金测试**：把现有 5 个预设的产物（现为 `artifacts/dsh/qq-agent-presets/presets/*.patch.yml`）固化成 golden；
    写「IR → dsh 行列表」的渲染器，逐字节等于 golden 才算迁移成功（不允许「语义等价」）。
-2. 写能力档里的平台无关声明（原计划为 `agents/<id>/agent.yml`，现为 `capabilities/<id>.yml` 的 `preset` 段），只搬能被两个平台理解的部分；
+2. 写平台无关声明（原计划为 `agents/<id>/agent.yml`，现落在 `profiles/agent-platforms/<id>/render.yml`），只搬能被两个平台理解的部分；
    搬不动的原样留在 `platformSpecific.dsh.rows`，并**统计数量作为债务指标**（目标：逐版本下降，但不必归零）。
 3. `adapters/build.mjs` 改为读 IR；对 `platformSpecific` 做「原样注入 + 位置校验」（仍要过 `normalizeRows` 的
    id 唯一、相对名改写、必需行检查）。
 4. 校验器的硬要求：**任何平台无法表达的能力必须报错**，禁止静默降级（安全边界不能因为「那个平台不支持」而消失）。
 5. 迁移期间保持现有产物可读：先用 IR 生成 `presets/*.patch.yml`，diff 为零后再删旧渲染路径。
 
-**落地形态**：中立层就是能力档的意图段（`effects` / `runtime` / `behavior` / `audience` / `mcp` / `skills`），平台层是 `profiles/agent-platforms/<id>/render.yml` + `adapters/render.mjs`（`renderPresetRows` / `renderPresetMeta`）：构建期与运行期共用同一份渲染，5 份 `presets/*.patch.yml` 行数与正文逐字节不变（仅文件头来源行改写）；原先的 `rows` / `preset` / `tools.agent` 字段已删，没有保留双读。
+**落地形态**：中立层是平台目录下的单份 `render.yml`（`preset` + 行表 + `compaction` + `persona`），平台层是 `adapters/render.mjs`（`renderPresetRows` / `renderPresetMeta`）：构建期与运行期共用同一份渲染，产物 `presets/bridge.patch.yml` 与源行表逐行对应；`tools.agent` 字段已删，没有保留双读。
 
 ### 3.6 验收标准
 

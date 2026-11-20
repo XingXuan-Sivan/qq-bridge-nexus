@@ -1,5 +1,7 @@
 # qq-bridge-nexus v0.2.0
 
+> 本文记录 v0.2.0 时期的模型；现行模型见 [PRESET_PERMISSION_MODEL.md](../PRESET_PERMISSION_MODEL.md)。
+
 内核不再认识具体平台：**平台解耦（B0–B8）**、**平台统一（C1–C9）**、**执行体通用化（P0–P6）**三批同版发布。
 
 ## 本版内容
@@ -21,7 +23,7 @@
 ### 执行体通用化（P0–P6）
 
 - **执行体可换**：`platforms.active.agent`（读视图 `runtime.defaultAgent`）；切换落盘并标 `requiresRestart`，把窗口显式报成 `active_pending_restart`，不假装热切换。
-- **四轴方案模型**：应用方式（`preset` / `passthrough`）、工具面、权限权威（`bridge` / `agent`）、行为四轴互不推导；能力档新增 `runtime` 段，新增 `direct` 直通档。
+- **四轴方案模型**：应用方式（`preset` / `passthrough`）、工具面、权限权威（`bridge` / `agent`）、行为四轴互不推导；预设新增 `runtime` 段，新增直通档。
 - **直通运行期**：提示注入四通道（`none` / `prefix` / `system` / `tool`），`system` 未被执行体认领时降级为 `prefix` 并记 `passthrough_degraded` 审计；权限权威两分，`agent` 权威下桥接不钉不回。
 - **会话详情一条给全**：`GET /api/sessions/<key>/agent`；代改对端档位 `POST /api/sessions/<key>/permission` 写后回读核对，不一致按 502 报错，`danger-full-access` 既不列也不接收。
 - **界面**：会话详情「执行体与权限」卡、全局配置「执行体」卡（模型卡按 `models` 能力位门控）、方案页「应用方式 / 权限权威」两列与只读生效方式块、平台详情能力位矩阵三行。
@@ -43,7 +45,7 @@ node scripts/setup-dsh.mjs      # 重新写入 preset / bundle，然后重启 DS
 
 - `config.json` 首次启动自动迁到 v2，迁移前备份 `config.json.bak-<YYYYMMDD-HHmm>`。
 - 会话配置一次性迁到 `state/sessions/`：幂等，`defaults.json` 的 `migratedAt` 是提交点，失败时不改动旧来源。
-- 内置资产：1 个平台 / 6 个能力档 / 7 个方案 / 6 个预设。
+- 内置资产：1 个平台 / 6 份预设 / 7 个方案。
 
 ## 已知限制
 

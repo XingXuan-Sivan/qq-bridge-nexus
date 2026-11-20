@@ -10,7 +10,6 @@ import { dataTableHtml, initDataTables } from '../../components/table/table.js';
 import { collapseHtml } from '../../components/collapse/collapse.js';
 import { bindCounters, bindSwitches, getSwitch, renderFields, setSwitch } from '../../components/form/form.js';
 import { getCurrentPage, onPageRefresh } from '../../js/router.js';
-import { permissionLevelLabel } from '../../js/permission-levels.js';
 import { SESSIONS_FIELDS } from './fields.js';
 import { cardHtml } from '../../components/card/card.js';
 // 平台名、会话类型与上限都从运行期元数据读（B7）：这里是唯一一处「页面认识平台」的地方，
@@ -23,7 +22,6 @@ import {
   loadModelCatalog,
   platformFilterOptions,
   platformLabel,
-  registryLabel,
 } from '../../js/registry.js';
 
 const MODE_LABEL = {
@@ -495,7 +493,7 @@ let detailCache = null;
 let detailDirty = false;
 let detailRendering = false; // 渲染期间会主动派发 change 同步下拉联动，不能把它当成用户编辑
 // 会话装到哪个 Agent 实例上（GET /api/sessions/:key/agent）：只用它的 `instanceForeign` ——
-// 换过平台才在危险操作里给「在新平台上重开」。执行体与对端权限档的正文在「平台 › 能力」，不在这里复述。
+// 换过平台才在危险操作里给「在新平台上重开」。执行体与工具面的正文在「平台 › 能力」，不在这里复述。
 let detailAgent = null;
 
 // 详情弹窗的模型目录：与平台详情页同一个读口（声明 + 实时），打开时取一次，
@@ -596,8 +594,14 @@ function syncDetailModelSelects(preferredModel = '', preferredReasoning = '') {
   if (preferredReasoning && efforts.some((e) => e.id === preferredReasoning)) reasonEl.value = preferredReasoning;
 }
 
-/** 能力档的受众：与能力档 yml 的 runtime 段同一套取值。 */
-const AUDIENCE_LABEL = { owner: '仅主人私聊', access: '按准入' };
+/**
+ * 权限条目的显示名：执行体目录下发的 `labels` 优先，缺省用条目名本身。
+ * 条目叫什么、解释成什么都在执行体那一侧，控制台不另维护一张中文表。
+ */
+function permissionLabel(data, name) {
+  if (!name) return '—';
+  return data.permission?.labels?.[name] || name;
+}
 
 /** 换过 Agent 平台后，才给「在新平台上重开」（动作在危险操作卡里）。 */
 function canReopenOnNewAgent() {
@@ -605,10 +609,11 @@ function canReopenOnNewAgent() {
 }
 
 /**
- * 「这个会话能用的工具」：求交结果（平台声明 ∩ 权限级别），默认折叠。
+ * 「这个会话能用的工具」：平台声明的工具面，默认折叠。
  *
  * 判定不在这里：`/api/sessions/<key>/profile` 的 `tools` 由 src/session/tools.mjs 算好，
- * 页面只把三列摆出来：组 / 能用 / 用不了（原因写在 title 里）。
+ * 页面只把三列摆出来：组 / 能用 / 用不了（原因写在 title 里）。权限条目不过滤工具，
+ * 由执行体在调用时解释，所以这里只按平台声明分组。
  */
 function toolsCardHtml(tools) {
   if (!tools || !Array.isArray(tools.groups) || !tools.groups.length) return '';
@@ -633,16 +638,12 @@ function toolsCardHtml(tools) {
 }
 
 /**
- * 运行卡底部的一行结论：把四项互相解释的配置拼成一句，缺省写「未设置」。
- * 只拼字符串，不新增字段：能力档的生效方式与受众读 `capabilities[]`，权限读后端下发的 effective。
+ * 运行卡底部的一行结论：把三条轴里会互相解释的配置拼成一句，缺省写「未设置」。
+ * 只拼字符串：预设读后端落位后的 `mode`，权限读落位后的 `effective`，前端不重算。
  */
 function runConclusion(data) {
-  const capabilities = Array.isArray(data.capabilities) ? data.capabilities : [];
-  const activeId = data.capability || data.defaultCapability || '';
-  const active = capabilities.find((item) => item.id === activeId) || null;
-  const capabilityText = active
-    ? `${active.label || active.id}（${registryLabel('apply', active.apply) || active.apply}${active.audience ? ` · ${AUDIENCE_LABEL[active.audience] ?? active.audience}` : ''}）`
-    : '无默认能力档';
+  const preset = data.agentPreset || {};
+  const presetText = `${preset.mode === 'agent-default' ? '执行体默认预设（直通）' : '桥接预设'}${preset.value === 'inherit' ? '（跟随全局）' : ''}`;
   const behaviorText = data.behavior === 'inherit'
     ? (data.defaultBehavior || '未绑定')
     : data.behavior === 'none' ? '不绑定' : (data.behavior || '未绑定');
@@ -650,7 +651,10 @@ function runConclusion(data) {
   const modelText = model?.model
     ? `${model.provider || '—'}/${model.model}${model.reasoning ? ` / ${model.reasoning}` : ''}`
     : '未设置';
-  return `生效：能力档 ${capabilityText} · 行为 ${behaviorText} · 权限 ${permissionLevelLabel(data.permission?.effective) || '—'} · 模型 ${modelText}`;
+  const permissionText = data.permission?.fellBack
+    ? `${permissionLabel(data, data.permission.effective)}（档案里的条目已不提供）`
+    : permissionLabel(data, data.permission?.effective);
+  return `生效：预设 ${presetText} · 行为 ${behaviorText} · 权限 ${permissionText} · 模型 ${modelText}`;
 }
 
 function renderDetail(data) {
@@ -688,7 +692,7 @@ function renderDetail(data) {
       <span class="meta">${data.sessionId ? esc(data.sessionId) : '还没有 DSH 会话，下一条消息到达时会自动创建'}</span>
     </div>
     <div class="session-detail-grid">
-      ${card('运行', '能力档决定装哪套预设与工具面；行为档案决定会话引擎；权限级别只过滤本会话能调用的平台工具。三项都默认跟随平台或全局。', ['run'],
+      ${card('运行', '预设决定装哪份 Agent 预设；行为档案决定会话引擎；权限条目由执行体解释（沙箱与审批），桥接只负责把名字下发。三项都默认跟随全局。', ['run'],
         `<p class="detail-conclusion">${esc(runConclusion(data))}</p>${toolsCardHtml(data.tools)}`)}
       ${card('人格与提示', '人格决定它用谁的语气；初始提示词只在 AI 第一次进入这个会话时读一次。', ['persona', 'prompt'])}
       ${card('唤醒与准入', '上面是本会话的唤醒条件；下面是准入——勾选改的是全局名单，管理命令和审批不受这里影响。', ['wakeAccess'])}
@@ -720,30 +724,29 @@ function renderDetail(data) {
   const personaHint = persona.resolved?.name && personaMode === 'inherit'
     ? `当前实际使用：${persona.resolved.name}` : '';
 
-  // 能力档与行为档案的选项：空 / inherit 表示「跟随平台默认」，下拉里把当前默认写进提示。
-  const capabilities = Array.isArray(data.capabilities) ? data.capabilities : [];
-  const capabilityLabelOf = (id) => (id ? (capabilities.find((c) => c.id === id)?.label || id) : '');
-  const defaultCapabilityLabel = capabilityLabelOf(data.defaultCapability) || '无默认能力档';
+  // 预设轴与行为档案的选项：`inherit` 表示「跟随全局默认」，提示里把当前默认写清。
+  const preset = data.agentPreset || {};
+  const presetName = (mode) => (mode === 'agent-default' ? '执行体默认预设（直通）' : '桥接预设');
   const behaviors = Array.isArray(data.behaviors) ? data.behaviors : [];
-  // 权限档位与措辞都以后端下发为准，页面不自带一份拷贝。
+  // 权限条目：选项、显示名与落位结论都以后端下发为准，页面不自带一份条目表。
+  const permission = data.permission || {};
   const permissionOptions = [
-    { value: 'inherit', label: `跟随全局（当前：${permissionLevelLabel(data.permission?.effective)}）` },
-    ...(data.permission?.options || [])
-      .filter((item) => item.value !== 'inherit')
-      .map((item) => ({ value: item.value, label: item.name || item.value })),
+    { value: 'inherit', label: `跟随全局默认（${permissionLabel(data, permission.catalogDefault || permission.effective)}）` },
+    ...(permission.options || []).map((item) => ({ value: item.value, label: item.name || item.value })),
   ];
+  const permissionHint = `当前生效：${permissionLabel(data, permission.effective)}${permission.pin ? `；已下发「${permissionLabel(data, permission.pin.preset)}」` : ''}。`;
+  const permissionWarn = permission.fellBack
+    ? `档案里的条目「${permissionLabel(data, permission.value)}」执行体已不提供，当前回落到「${permissionLabel(data, permission.effective)}」；重选一项就写回显式条目。`
+    : '';
 
   renderFields(formHost('run'), [
     {
-      name: 'detailCapability', type: 'select', label: '能力档', value: data.capability || '',
-      options: [
-        { value: '', label: `跟随平台默认（当前：${defaultCapabilityLabel}）` },
-        ...capabilities.map((c) => ({
-          value: c.id,
-          label: `${c.label || c.id}${c.audience === 'owner' ? '（仅主人私聊）' : ''}`,
-        })),
-      ],
-      hint: '空着就是平台默认能力档；正文（工具面、对端权限档、注入方式）在「平台 › 该 Agent 平台 › 能力」。',
+      // 开关只表达「注入哪份预设」：关 = 桥接预设，开 = 直通执行体默认预设。
+      name: 'detailAgentPreset', type: 'switch', span: 2, label: '使用 Agent 默认预设',
+      checked: preset.mode === 'agent-default', onLabel: '开', offLabel: '关',
+      hint: preset.value === 'inherit'
+        ? `当前跟随全局默认（${presetName(preset.catalogDefault)}）；拨动开关就为这个会话写显式值。`
+        : `显式指定：${presetName(preset.mode)}；全局默认是${presetName(preset.catalogDefault)}。`,
     },
     {
       name: 'detailBehavior', type: 'select', label: '行为档案', value: data.behavior || 'inherit',
@@ -755,10 +758,11 @@ function renderDetail(data) {
       hint: '行为档案决定会话引擎与调度参数；平台默认行为在「平台 › 用户平台 › 配置」里改。',
     },
     {
-      name: 'detailPermission', type: 'select', label: '权限级别',
-      value: data.permission?.value || 'inherit',
+      name: 'detailPermission', type: 'select', label: '权限条目',
+      value: permission.value || 'inherit',
       options: permissionOptions,
-      hint: `当前生效：${permissionLevelLabel(data.permission?.effective)}；只决定本会话能调用哪些平台工具。`,
+      hint: permissionHint,
+      warn: permissionWarn,
     },
     {
       name: 'detailModelProvider', type: 'select', label: '模型', value: data.model?.provider || '',
@@ -832,6 +836,12 @@ function renderDetail(data) {
   ], { columns: 2 });
 
   bindCounters(body);
+  // 开关是 <button role="switch">，状态在 aria-checked 上。详情宿主跨多次渲染复用，
+  // 用标记保证只装一次委托：装两次的话点一下会被两个委托各翻一次，看起来像点不动。
+  if (body.dataset.switchesBound !== '1') {
+    body.dataset.switchesBound = '1';
+    bindSwitches(body);
+  }
   body.querySelectorAll('select').forEach((el) => el.dispatchEvent(new Event('change', { bubbles: true })));
   syncDetailModelSelects(data.model?.model || data.effectiveModel?.model || '', data.model?.reasoning || '');
   document.getElementById('detailModelProvider')?.addEventListener('change', () => syncDetailModelSelects('', ''));
@@ -954,8 +964,12 @@ function buildDetailPatch() {
   const data = detailCache || {};
   const patch = {};
 
-  const capability = document.getElementById('detailCapability')?.value || '';
-  if (capability !== (data.capability || '')) patch.capability = capability;
+  // 开关只回写显式的两种预设注入方式；档案值是什么由后端落位成 mode 后下发。
+  const presetSwitch = document.getElementById('detailAgentPreset');
+  if (presetSwitch) {
+    const preset = getSwitch(presetSwitch) ? 'agent-default' : 'injected';
+    if (preset !== (data.agentPreset?.mode || 'injected')) patch.agentPreset = preset;
+  }
 
   const behavior = document.getElementById('detailBehavior')?.value || 'inherit';
   if (behavior !== (data.behavior || 'inherit')) patch.behavior = behavior;
@@ -1211,6 +1225,8 @@ export function init() {
   document.getElementById('sessionDetailSave')?.addEventListener('click', () => { void saveDetailAll(); });
 
   document.getElementById('sessionDetailBody')?.addEventListener('click', (event) => {
+    // 开关是自己画的 button[role=switch]：点它不会派发 change，脏标记在这里补。
+    if (event.target.closest('[role="switch"][data-field]')) detailDirty = true;
     if (event.target.closest('[data-detail-rebuild]')) { void detailRebuild(); return; }
     if (event.target.closest('[data-detail-reset]')) { void detailReset(); return; }
     if (event.target.closest('[data-detail-agent-reopen]')) { void detailAgentReopen(); return; }

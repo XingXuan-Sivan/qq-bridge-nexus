@@ -153,7 +153,7 @@
   color: var(--muted-soft);
 }
 
-/* ---- 大卡里再挂组件自己出的卡（能力档 / 行为档案）----
+/* ---- 大卡里再挂组件自己出的卡（平台提示词 / 行为档案）----
    它们走的是 cardHtml，这里统一降成同一套小卡：不叠阴影，底色降一档。 */
 .detail-panel .card {
   background: var(--surface);

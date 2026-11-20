@@ -109,7 +109,7 @@ export function selectField({ id, label, options = [], value, placeholder, hint,
 }
 
 /**
- * 就地替换下拉的选项（选项依赖别的字段时要重算，例如权限档随「允许 full」增删），并保住选中值。
+ * 就地替换下拉的选项（选项依赖别的字段时要重算，例如思考档位随模型变化），并保住选中值。
  * 只换 `<option>`，不重建控件本身：焦点、事件委托和同组其它字段都不受影响。
  * @param {HTMLSelectElement} select
  * @param {Array<{value:string, label:string}>} options

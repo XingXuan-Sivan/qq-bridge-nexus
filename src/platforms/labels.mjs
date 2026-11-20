@@ -51,7 +51,7 @@ export const SEGMENT_LABELS = Object.freeze({
   ext: '平台私有段',
 });
 
-/** Agent 侧效果词表（能力档 `effects` 与 `tools.yml` 模块 `effects` 共用）。 */
+/** Agent 侧效果词表（`tools.yml` 模块的 `effects` 用它出中文标签）。 */
 export const EFFECT_LABELS = Object.freeze({
   'fs.read': '读文件',
   'fs.write': '写文件',
@@ -62,20 +62,6 @@ export const EFFECT_LABELS = Object.freeze({
   'user.ask': '提问',
   'todo.manage': '任务清单',
   'approval.gate': '审批闸门',
-});
-
-/** 能力档的生效方式（`runtime.apply` 与执行体的 `applies` 声明）。 */
-export const APPLY_LABELS = Object.freeze({
-  preset: '装预设',
-  passthrough: '直通（不装预设）',
-});
-
-/** 提示注入通道（`runtime.prompt` 与执行体的 `promptChannels` 声明）。 */
-export const PROMPT_LABELS = Object.freeze({
-  none: '不注入',
-  system: '系统提示',
-  prefix: '首轮前缀',
-  tool: '工具拉取',
 });
 
 /** 会话类型（用户平台声明的 `conversationTypes`）。 */
@@ -102,8 +88,6 @@ export function labelsPayload() {
     capabilities: { ...CAPABILITY_LABELS },
     segments: { ...SEGMENT_LABELS },
     effects: { ...EFFECT_LABELS },
-    apply: { ...APPLY_LABELS },
-    prompt: { ...PROMPT_LABELS },
     conversations: { ...CONVERSATION_LABELS },
   };
 }

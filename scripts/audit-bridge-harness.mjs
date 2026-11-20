@@ -47,10 +47,9 @@ import { createSkillStore, validateSkillText } from '../src/extensions/skill-sto
 import { createMcpInventory } from '../src/extensions/mcp-inventory.mjs';
 import { createExtensionCatalog } from '../src/extensions/catalog.mjs';
 // P2 外部 MCP/Hub：bridge 直接 import，夹具按同名补回。
-import { createMcpStore } from '../src/extensions/mcp-store.mjs';
+import { createMcpStore, normalizeMcpConfig } from '../src/extensions/mcp-store.mjs';
 import { createSecretStore } from '../src/extensions/secrets.mjs';
 import { createMcpRuntime } from '../src/extensions/mcp-runtime.mjs';
-import { createPresetPolicy } from '../src/extensions/preset-policy.mjs';
 import { createExtensionHub } from '../src/extensions/hub.mjs';
 import { ensureHubToken, hubTokenMatches } from '../src/extensions/hub-token.mjs';
 import { AsyncLocalStorage } from 'node:async_hooks';
@@ -70,14 +69,13 @@ import { loadSessionState, saveSessionState } from '../src/session/store.mjs';
 // 会话档案目录（P1）：bridge 直接 import，夹具剥 import 后按同名补回。
 import { applyPatch, createProfile, createSessionDirectoryWriter, loadSessionDirectory, normalizeProfile } from '../src/session/directory.mjs';
 import { createAccessConfig, normalizeAccessConfig, normalizeAccessEntries, resolveAccess, resolveAccessSummary, wakeAccessAxis } from '../src/session/access.mjs';
-import { createCapabilityStore, platformFlags, normalizeCapability, CAPABILITY_RUNTIME_DEFAULTS } from '../src/capabilities/store.mjs';
 import { listAgentPlatformDirs, listPlatforms, loadPlatform, readPlatformTools, readAgentPlatformTools, PLATFORM_TOOL_RISKS } from '../src/platforms/index.mjs';
 // 会话工具卡（S6）：/profile 的 tools 字段由它算，夹具剥 import 后要按同名补回。
 import { sessionToolsCard } from '../src/session/tools.mjs';
 // 配置 v2（C2）：bridge.js 在 loadConfig 里做迁移与派生视图，夹具剥 import 后要按同名补回。
 // P2 又进了三个：写口按 id 打补丁要用扁平条目，切换默认执行体要用 setActivePlatform，
 // 「改完要不要重启」靠端点白名单判定 —— 都是纯函数，用真实现。
-import { AGENT_ENDPOINT_KEYS, CONFIG_VERSION, USER_TRANSPORT_KEYS, flatPlatformEntry, migrateConfig, patchPlatformConfig, platformViews, platformsForWrite, readPlatforms, setActivePlatform, userInstances } from '../src/config/platforms.mjs';
+import { AGENT_ENDPOINT_KEYS, CONFIG_VERSION, USER_TRANSPORT_KEYS, flatPlatformEntry, flatPlatforms, migrateConfig, patchPlatformConfig, platformViews, platformsForWrite, readPlatforms, setActivePlatform, userInstances } from '../src/config/platforms.mjs';
 // 发送调用构造与后端称呼（B5）：bridge.js 只经 src/user-side/user-platform.mjs 门面调用，
 // 夹具剥 import 后必须按门面的名字补回。实现本身在 adapters/qq/ 里。
 // B6 又从这里进了三个名字：统一出站、后端配置注入、插件平台注册表。
@@ -107,15 +105,16 @@ import { createAgentPort } from '../src/agent-side/port.mjs';
 // 平台注册表：快照拼装、单条查找、写口校验都是纯函数，用真实现。
 import { findRegistryPlatform, platformRegistrySnapshot, vetPlatformConfig } from '../src/platforms/registry.mjs';
 // 提示注入通道与平台实现查询都是注册表的纯查询（声明面来自 profiles/…/adapters/runtime.mjs），直接用真实现。
-import { agentPlatform, agentPlatformPeerPermissions, agentPlatformPromptChannels } from '../src/agent-side/runtime-registry.mjs';
+import { activeAgentPlatformId, agentPlatform, agentProviderRegistry } from '../src/agent-side/runtime-registry.mjs';
+import { buildSafetyPrompt } from '../src/runtime/safety-prompt.mjs';
 // 平台话术的读写（唤醒前缀、控制台提示词编辑器、还原出厂）：真实现，纯 fs。
 // 整体注入命名空间：以后那边新增导出不必再回来补一行，也不会出现「函数在 VM 里未定义、
 // 读话术静默变空串」这种看不出问题的夹具失真。
 import * as platformPromptLib from '../src/user-side/prompt.mjs';
 import { DSH_AGENT_CAPABILITIES, createDshPort } from '../src/agent-side/adapters/dsh/port.mjs';
 import { createDshHealth } from '../src/agent-side/adapters/dsh/health.mjs';
-import { normalizePermissionConfig, normalizeSessionPermission, resolvePermission, PERMISSION_LABEL, PERMISSION_LEVELS, SESSION_PERMISSIONS } from '../src/session/permission.mjs';
-import { capabilityCovers, toolCatalogSnapshot, TOOL_GROUPS, opNamesOf } from '../src/tools/catalog.mjs';
+import { DEFAULT_PERMISSION, INHERIT_PERMISSION, normalizePermissionConfig, normalizeSessionPermission, permissionText, pickPermission, resolvePermission } from '../src/session/permission.mjs';
+import { declaredToolFlags, toolCatalogSnapshot, TOOL_GROUPS, opNamesOf } from '../src/tools/catalog.mjs';
 import { createAdapterRegistry } from '../src/platforms/adapter-registry.mjs';
 
 import { migrateAccessModel, summarizeAccessConfig } from '../src/session/access-migrate.mjs';
@@ -145,6 +144,10 @@ import * as memoryDefaults from '../src/memory/defaults.mjs';
 import * as memoryIngest from '../src/memory/ingest.mjs';
 import * as memoryLocalStore from '../src/memory/local-store.mjs';
 import { SECURITY_HEADERS } from '../src/http/security.mjs';
+// 控制台的准入与静态页：bridge 直接 import，夹具剥 import 后按同名补回。
+// loadConfig 会读访问配置（readAccessConfig），控制台用例还会拉起 HTTP 服务。
+import * as httpAccessLib from '../src/http/access.mjs';
+import * as httpStaticLib from '../src/http/static.mjs';
 import { createAgentTurnCollector } from '../src/agent-side/collector.mjs';
 import { createDshEventPlane } from '../src/agent-side/adapters/dsh/events-plane.mjs';
 // 调度内核（src/scheduling/）：bridge 直接 import 这些纯函数，
@@ -158,7 +161,7 @@ import { oneBotToUnified } from '../src/user-side/adapters/qq/inbound.mjs';
 import { validateUnifiedEvent } from '../src/user-side/event.mjs';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
-export async function bridgeHarness({ config = {}, savedState, files = {}, globals = {}, botRequest = null, behavior = {}, platformTools = {}, capabilities = [],
+export async function bridgeHarness({ config = {}, savedState, files = {}, globals = {}, botRequest = null, behavior = {}, platformTools = {},
   // fetchDelay：按网关动作人为拖慢一条请求（目前只用于 get_msg），构造「入站还在解析」的窗口。
   fetchDelay = {} } = {}) {
   // 取 realpath：macOS 默认的 /var/folders 是 /private/var/folders 的软链接，而语音库解析会返回 realpath（挡 symlink 逃逸），
@@ -174,15 +177,6 @@ export async function bridgeHarness({ config = {}, savedState, files = {}, globa
     path.join(root, 'profiles', 'platforms', 'qq', 'platform.yml'),
     path.join(temp, 'profiles', 'platforms', 'qq', 'platform.yml'),
   );
-  fs.writeFileSync(path.join(temp, 'config.json'), JSON.stringify({
-    dsh: { authToken: 'fixture-only' }, ownerQQ: 123,
-    allow: { private: ['123'], groups: ['456'] }, consolePort: 0,
-    consoleToken: 'fixture-console-token', slang: { enabled: false }, ...config,
-  }));
-  if (savedState) fs.writeFileSync(path.join(temp, 'state/sessions.json'), JSON.stringify(savedState));
-  // 四层模型（profiles/）整份复制：平台、Agent 平台、能力预设、运行方案、行为档案都在这里，
-  // 只复制单个文件会让平台话术、工具表或方案列表缺项，测试就会读到空目录。
-  fs.cpSync(path.join(root, 'profiles'), path.join(temp, 'profiles'), { recursive: true });
   const merge = (base, patch) => {
     if (!patch || typeof patch !== 'object' || Array.isArray(patch)) return base;
     const out = { ...base };
@@ -196,6 +190,19 @@ export async function bridgeHarness({ config = {}, savedState, files = {}, globa
     }
     return out;
   };
+  fs.writeFileSync(path.join(temp, 'config.json'), JSON.stringify({
+    dsh: { authToken: 'fixture-only' }, ownerQQ: 123,
+    allow: { private: ['123'], groups: ['456'] }, consolePort: 0,
+    consoleToken: 'fixture-console-token', slang: { enabled: false },
+    // 平台条目的 defaultBehavior 决定「没选行为的会话」挂哪份档案。迁移从旧 `snowluma`
+    // 段搬它；留空等于没有行为，群聊会被当成 Agent 会话挡在准入门外。
+    snowluma: { defaultBehavior: 'social-v2' },
+    ...config,
+  }));
+  if (savedState) fs.writeFileSync(path.join(temp, 'state/sessions.json'), JSON.stringify(savedState));
+  // 四层模型（profiles/）整份复制：平台、Agent 平台、运行方案、行为档案都在这里，
+  // 只复制单个文件会让平台话术、工具表或方案列表缺项，测试就会读到空目录。
+  fs.cpSync(path.join(root, 'profiles'), path.join(temp, 'profiles'), { recursive: true });
   // 行为档案：测试传入的 behavior 合并进 config 段（兼容旧的 {v1:{...}} / {v2:{...}} 形状）。
   for (const id of ['social-v1', 'social-v2']) {
     const file = path.join(temp, 'profiles/platforms/qq/behaviors', `${id}.yml`);
@@ -216,14 +223,6 @@ export async function bridgeHarness({ config = {}, savedState, files = {}, globa
       else tool.defaultOff = true;
     }
     fs.writeFileSync(file, stringifyYaml(doc));
-  }
-  // 自定义能力档：写进同一个 Agent 平台的 capabilities 目录，内置档继续只读。
-  for (const capability of capabilities) {
-    if (!capability?.id) continue;
-    fs.writeFileSync(
-      path.join(temp, 'profiles/agent-platforms/dsh/capabilities', `${capability.id}.yml`),
-      stringifyYaml({ version: 1, builtin: false, note: capability.id, ...capability }),
-    );
   }
   // r4：额外状态文件（用于测试"启动时读到损坏/旧版文件"这类路径）。
   for (const [rel, content] of Object.entries(files)) {
@@ -271,10 +270,11 @@ export async function bridgeHarness({ config = {}, savedState, files = {}, globa
       prompt: async (params) => { calls.prompts.push(params); return success({}); },
     },
     respond: async (msg) => { calls.responds.push(msg); return success({}); },
-    // v0.3.0：会话斜杠命令（/permission）与权限预设目录、设置写穿。
+    // 会话斜杠命令（/permission）与执行体的权限条目目录、设置写穿。
     commands: { execute: async (sessionId, line) => { calls.commands.push({ sessionId, line }); const name = String(line).split(' ')[1] ?? ''; return success({ commandId: 'c', result: { kind: 'success', text: name ? `preset ${name}` : 'current preset workspace-write' } }); } },
-    permissionPresets: { catalog: async () => success({ options: [{ value: 'read-only' }, { value: 'workspace-write' }, { value: 'danger-full-access' }, { value: 'qq-full-ask' }], defaultPreset: 'workspace-write' }) },
-    agentPresets: { list: async () => success({ presets: [] }) },
+    permissionPresets: { catalog: async () => success({ options: [{ value: 'read-only', name: '只读' }, { value: 'workspace-write', name: '工作区写入' }, { value: 'danger-full-access', name: '完全访问' }], defaultPreset: 'workspace-write' }) },
+    // 桥接只认自己那一份预设：清单里有 `bridge` 才能为注入模式建会话。
+    agentPresets: { list: async () => success({ presets: [{ id: 'bridge', name: '桥接预设', isDefault: false }, { id: 'standard', name: '标准', isDefault: true }] }) },
     stopSessionWork: async (sessionId) => { calls.cancelled.push(sessionId); return { removed: 0 }; },
     callUnary: async (method, params) => {
       if (method === 'session.rename') calls.renames.push(params);
@@ -369,9 +369,13 @@ export async function bridgeHarness({ config = {}, savedState, files = {}, globa
   // 夹具不跑连接层，但动作（拍一拍/拉历史/存表情）同样要拿到这条连接：
   // 必须在 return 之前注入，否则 provider 永远停在默认的「没有客户端」。
   configureUserPlatformInbound(() => bot);
+  // 配置在真机上由 main() 读盘后落到模块级的 bridgeCfg；夹具没有 main() 的尾部，
+  // 这里补上同一步。必须复用 main() 已读到的这一份，不能重新 loadConfig()：
+  // 否则「夹具改 cfg 后引擎热生效」的语义会落到另一个对象上，测试改了等于没改。
+  bridgeCfg = cfg;
   return {
     ensureSession, ensureSlangLearnerSession, resolvePresetName, deliverPrompt, drainPromptQueue,
-    sendToQQ, sendStickerV2, collectStickerV2, handleIncoming, startConsoleServer, cfg, state, api: fixtureAgentClient, promptQueues,
+    sendToQQ, sendStickerV2, collectStickerV2, handleIncoming, startConsoleServer, cfg: bridgeCfg, state, api: fixtureAgentClient, promptQueues,
     getSocialV2State, appendSocialV2Message, recordSentMessagesV2, localMemory,
     buildWakePromptV2, buildWakeSnapshotV2, sendWakePromptV2, socialV2,
     trackTurnEvent, replayPendingWakeReasonsV2,
@@ -401,7 +405,9 @@ export async function bridgeHarness({ config = {}, savedState, files = {}, globa
     flushQueue, retireSession, sessions, getDshHealth, reconcileDshSessions, rebuildSession,
     profileModelOf, profileModelSignature, modelLabelForKey, sessionCanSeeImages, ensureChatModel,
     effectiveMode, passiveAllowed, proactiveAllowed,
-    runtimeOf, promptChannelOf, readAgentPermission, sessionAgentPayload,
+    agentPresetOf, agentPresetPayload, modePreset, passthroughOf,
+    permissionPayload, permissionResolvedOf, pinSessionPermission, permissionDrifted, refreshPermissionCatalog,
+    promptChannelOf, readAgentPermission, sessionAgentPayload,
     saveActiveAgentPlatform,
     // 提示注入四条：通道解析、每轮投递判定（平台话术 / 行为提示词）、档案写入。
     // 投递路径（deliverPrompt / ensureSession）在切片点之外，测试用它们直接钉语义。
@@ -413,14 +419,14 @@ export async function bridgeHarness({ config = {}, savedState, files = {}, globa
     // 这里统一映射成「改平台默认行为」，不再有第二个全局模式变量。
     setMode(value) {
       const behavior = value === 'reserved2' ? 'social-v2' : value === 'reserved' ? 'social-v1' : '';
-      cfg.platforms = cfg.platforms ?? {};
-      cfg.platforms.users = cfg.platforms.users ?? {};
-      cfg.platforms.users.qq = { ...(cfg.platforms.users.qq ?? {}), defaultBehavior: behavior };
+      bridgeCfg.platforms = bridgeCfg.platforms ?? {};
+      bridgeCfg.platforms.users = bridgeCfg.platforms.users ?? {};
+      bridgeCfg.platforms.users.qq = { ...(bridgeCfg.platforms.users.qq ?? {}), defaultBehavior: behavior };
     },
     setReady(value) { agentReady = value; },
     // 启动侧的一次性初始化（定时器补齐、静默监听）：夹具不跑连接层，由用例显式拉起。
     startOnce() { startSchedulerOnce(); startSilenceMonitorOnce(); },
-    setPresets(value) { dshPresetIds = value; dshDefaultPreset = 'standard'; },
+    setPresets(value) { dshPresetIds = value; dshDefaultPreset = value[0] ?? ''; },
     resetEpoch() { sessionEpoch++; },
   };
 `);
@@ -428,7 +434,7 @@ export async function bridgeHarness({ config = {}, savedState, files = {}, globa
   const context = vm.createContext({
     fs, os, path, http, crypto, fileURLToPath, URL, Buffer, AbortSignal, AsyncLocalStorage,
     // bridge.js 的 `import YAML from 'yaml'` 在 VM 里被剥掉，必须按同名补回：
-    // 能力档读写（capabilityStore / normalizeCapability）全走这个默认导出。
+    // 行为档案、平台声明面的读写全走这个默认导出。
     YAML,
     // 行为档案、行为类型、引擎定义与出厂副本：bridge 直接 import，夹具剥 import 后按同名补回。
     listBehaviorFiles: behaviorProfileLib.listBehaviorFiles,
@@ -453,19 +459,11 @@ export async function bridgeHarness({ config = {}, savedState, files = {}, globa
     // 这里注入 temp 版本，避免测试写到真实 profiles/ 或读到不存在的目录。
     PLATFORMS_ROOT: path.join(temp, 'profiles', 'platforms'),
     AGENT_PLATFORMS_ROOT: path.join(temp, 'profiles', 'agent-platforms'),
-    SHARED_CAPABILITIES_DIR: path.join(temp, 'profiles', 'capabilities'),
     SCHEMAS_ROOT: path.join(temp, 'profiles', 'schemas'),
-    // 能力档目录跟着活动 Agent 平台走；真实现按模块级 AGENT_PLATFORMS_ROOT 拼，
-    // 这里改成 temp 版本，读写的仍然是夹具复制过去的 capabilities。
-    agentCapabilitiesDir: (id) => path.join(temp, 'profiles', 'agent-platforms', String(id), 'capabilities'),
-    // 能力档的读写要归一（只保留意图字段，插件行由平台的渲染层生成）。
-    normalizeCapability,
-    // 能力档 runtime 段的缺省值（旧会话/未迁移方案按它处理）与提示通道查询。
-    CAPABILITY_RUNTIME_DEFAULTS,
+    activeAgentPlatformId,
     agentPlatform,
-    agentPlatformPromptChannels,
-    // 对端权限档的取值域由执行体自己申报（能力档建会话时钉档要靠它校验）。
-    agentPlatformPeerPermissions,
+    agentProviderRegistry,
+    buildSafetyPrompt,
     ...schedulingBatching,
     ...schedulingPacing,
     ...schedulingCursor,
@@ -474,7 +472,7 @@ export async function bridgeHarness({ config = {}, savedState, files = {}, globa
     listAgentPlatformDirs, listPlatforms, loadPlatform, readPlatformTools, readAgentPlatformTools, PLATFORM_TOOL_RISKS,
     sessionToolsCard,
     // 配置 v2（C2）：迁移、读归一与派生视图都是纯函数，用真实现。
-    AGENT_ENDPOINT_KEYS, CONFIG_VERSION, USER_TRANSPORT_KEYS, flatPlatformEntry, migrateConfig, patchPlatformConfig, platformViews, platformsForWrite, readPlatforms, setActivePlatform, userInstances,
+    AGENT_ENDPOINT_KEYS, CONFIG_VERSION, USER_TRANSPORT_KEYS, flatPlatformEntry, flatPlatforms, migrateConfig, patchPlatformConfig, platformViews, platformsForWrite, readPlatforms, setActivePlatform, userInstances,
     // `platforms.active` 的落地要真注册表；VM 里没有装配内置平台，桩掉。
     // 激活语义（fail-closed、可用 id 列表）由 scripts/test-platform-activate.mjs 覆盖。
     activatePlatforms: () => {},
@@ -507,6 +505,7 @@ export async function bridgeHarness({ config = {}, savedState, files = {}, globa
     // bridge.js 从 src/http/security.mjs 导入（夹具会剥掉 import），这里给同名常量。
     SECURITY_HEADERS,
     ...markdown, ...sensitive, ...wait, ...safeFetch, ...forward, ...slang, ...sticker, ...stickerLimits,
+    ...httpAccessLib, ...httpStaticLib,
     ...modelPrices, ...dshModel, ...quoteForward, ...roleCard, ...tokenLedger,
     createScheduler, parseRemindCommand, REMIND_HELP, formatTaskList, createScheduledNoteStore, scheduledPromptBlock, scheduledDirectPrompt, buildSkipNotice, describeInstant, createSilenceSchedule, peakPresetRanges, describeRange, DIRECT_PASS_MS, ...roleRefreshLib, ...stickerDescribeLib, ...webImageLib, ...tokenGuardLib, ...promptBlocksLib, ...autoCompactLib, ...defaultRolesLib, ...backfillLib, ...rolePerKeyLib, ...manualSilenceLib, ...voiceLib, ...stateAcl, ...bridgeExt, ...memoryRegistry, ...memoryDefaults, ...memoryIngest, ...memoryLocalStore,
     // 插件内核与人格解析在 VM 里桩掉：这个夹具只验证 bridge.js 的接线与主链，不加载真插件、不连 soulkit。
@@ -531,16 +530,16 @@ export async function bridgeHarness({ config = {}, savedState, files = {}, globa
     resolveAccessSummary,
     wakeAccessAxis,
     normalizePermissionConfig,
-  normalizeSessionPermission,
-  resolvePermission,
-  PERMISSION_LABEL,
-  PERMISSION_LEVELS,
-  SESSION_PERMISSIONS,
-    createCapabilityStore,
+    normalizeSessionPermission,
+    resolvePermission,
+    // 权限 = 执行体权限目录里的条目名，桥接只透传：目录、兜底、文案都由这些纯函数处理。
+    DEFAULT_PERMISSION,
+    INHERIT_PERMISSION,
+    permissionText,
+    pickPermission,
     createPricingStore,
     withBuiltin,
-    platformFlags,
-    capabilityCovers,
+    declaredToolFlags,
     TOOL_GROUPS,
     opNamesOf,
     createAdapterRegistry,
@@ -569,9 +568,9 @@ validateSkillText,
 createMcpInventory,
 createExtensionCatalog,
     createMcpStore,
+    normalizeMcpConfig,
     createSecretStore,
     createMcpRuntime,
-    createPresetPolicy,
     createExtensionHub,
     ensureHubToken,
     hubTokenMatches,
@@ -632,7 +631,11 @@ createExtensionCatalog,
   vm.runInContext(`Object.assign(globalThis, (() => { ${modelViewSource}\nreturn { compactModelMessage, compactModelData, serializeModelData }; })());`, context);
   vm.runInContext(source + '\nglobalThis.auditReady = main();', context);
   const bridge = await context.auditReady;
-  bridge.setPresets(['standard', 'chat', 'chat-v2', 'readonly', 'workspace', 'full']);
+  // 注入模式只用桥接自己那一份预设；`standard` 留着验证「非桥接预设不会被误用」。
+  bridge.setPresets(['bridge', 'standard']);
+  // 执行体就绪后桥接会拉一次权限目录（线上由探活循环干这件事）；夹具没有那个循环，
+  // 不在这里拉一次，`/perm` 与权限面板看到的目录就是空的。
+  await bridge.refreshPermissionCatalog();
   bridge.setReady(true);
   // 用例按 OneBot 报文写（与真网关同形），翻译与校验由适配器 + 入站管线做 ——
   // 这正是线上的那条路径（connect() 的 accept → pipeline.emit → deliver）。业务体只吃统一事件。
@@ -644,6 +647,9 @@ createExtensionCatalog,
   const handleIncomingRaw = (kind, id, raw, cfg, opts) => bridge.handleIncoming(kind, id, incomingOf(raw), cfg, opts);
   return {
     ...bridge,
+    // 会话档案 + 准入名单（迁移后的权威状态，测试要断言就地从这里读）。
+    get state() { return bridge.state; },
+    get cfg() { return bridge.cfg; },
     handleIncoming: handleIncomingRaw,
     calls,
     temp,

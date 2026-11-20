@@ -52,13 +52,36 @@ test('profile：无档案 404；建绑后返回默认档案与并集列表', asy
       assert.equal(got.status, 200);
       assert.equal(got.json.key, KEY);
       assert.equal(got.json.sessionId, sessionId);
-      assert.equal(got.json.behavior, 'inherit');
-      assert.equal(got.json.effectiveMode, 'chat');
+      assert.equal(got.json.behavior, 'inherit', '档案没选行为就是 inherit');
+      assert.equal(got.json.defaultBehavior, 'social-v2', 'inherit 落到平台条目的 defaultBehavior');
+      assert.equal(got.json.effectiveMode, 'reserved2', '行为档案的 engine 决定有效模式');
       assert.equal(got.json.access.passive, 'allow');
       assert.equal(got.json.access.passiveMode, 'allow');
       assert.equal(got.json.access.proactive, 'allow');
       assert.equal(typeof got.json.prompt.maxChars, 'number');
-      // `presets` 与顶层 `apply` 已从读口移除：能力档的生效方式随每一项 `capabilities[]` 下发。
+      // 预设轴只有「桥接预设 / 执行体默认预设（直通）」两态，可选项由执行体声明。
+      assert.deepEqual(got.json.agentPreset, {
+        mode: 'injected',
+        value: 'inherit',
+        options: [
+          { value: 'injected', name: '桥接预设' },
+          { value: 'agent-default', name: '执行体默认预设（直通）' },
+        ],
+        catalogDefault: 'injected',
+      });
+      // 权限是执行体目录里的条目名，桥接只透传：档案值 inherit + 落位后的条目名 + 目录快照。
+      assert.equal(got.json.permission.value, 'inherit');
+      assert.equal(got.json.permission.effective, 'workspace-write');
+      assert.equal(got.json.permission.fellBack, false);
+      assert.equal(got.json.permission.catalogDefault, 'workspace-write');
+      assert.deepEqual(got.json.permission.options.map((item) => item.value), ['read-only', 'workspace-write', 'danger-full-access']);
+      assert.equal(got.json.permission.labels['workspace-write'], '工作区写入');
+      // 权限只解释「能做多重的事」，不再决定工具面：工具卡按平台声明逐项标可用性。
+      assert.equal(typeof got.json.tools.total, 'number');
+      assert.equal(got.json.tools.permission, 'workspace-write');
+      assert.ok(Array.isArray(got.json.tools.groups));
+      assert.equal(got.json.capabilities, undefined, '读口不再下发能力档');
+      assert.equal(got.json.defaultCapability, undefined, '读口不再下发默认能力档');
       assert.equal(got.json.presets, undefined, '读口不再下发 presets');
       assert.equal(got.json.apply, undefined, '读口不再下发顶层 apply');
       assert.equal(got.json.dsh, undefined, '执行体字段统一叫 health');
@@ -66,11 +89,6 @@ test('profile：无档案 404；建绑后返回默认档案与并集列表', asy
       assert.equal(got.json.model, null, '会话没选模型就是 null');
       // 会话没选时生效值来自平台配置的现价，不再拿 deepseek-* 写死当兜底。
       assert.deepEqual(got.json.effectiveModel, { provider: 'deepseek-official', model: 'deepseek-flash', reasoning: 'max' });
-      const active = got.json.capabilities.find((item) => item.id === got.json.defaultCapability);
-      assert.ok(active, '默认能力档必须出现在 capabilities[] 里');
-      assert.equal(active.isDefault, true, '默认能力档由 isDefault 标出');
-      assert.equal(typeof active.apply, 'string', '每一项带自己的生效方式');
-      assert.equal(got.json.capabilities.filter((item) => item.isDefault).length, 1, '只有一项是默认能力档');
 
       const list = await call(port, '/api/sessions', { headers: ADMIN });
       const row = list.json.sessions.find((item) => item.key === KEY);

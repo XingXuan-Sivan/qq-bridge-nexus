@@ -1,5 +1,5 @@
 // 外部 MCP 配置存储：一条 server 一个目录 extensions/mcp/<id>/server.json。
-// 这里只做静态校验与持久化；连接/调用在 mcp-runtime，授权在 hub + preset-policy。
+// 这里只做静态校验与持久化；连接/调用在 mcp-runtime，授权在 hub（启停即全局默认）。
 import fs from 'node:fs';
 import path from 'node:path';
 

@@ -601,8 +601,9 @@ function ingestStatusOf(state) {
   return { config, enabled: config.enabled === true, baseUrl: config.baseUrl, pending: 0, enqueued: 0, sent: 0, accepted: 0, batches: 0, failed: 0, lastError: null, lastAt: null, lastStatus: 'idle' };
 }
 
-const PERMISSION_LABELS = { 'read-only': '只读', 'workspace-write': '工作区读写', 'full-ask': '完全访问 · 每次确认', full: '完全访问' };
-const SESSION_PERMISSION_ORDER = ['inherit', 'read-only', 'workspace-write', 'full-ask', 'full'];
+const PERMISSION_LABELS = { 'read-only': '只读', 'workspace-write': '工作区写入', 'danger-full-access': '完全访问' };
+const PERMISSION_ORDER = ['read-only', 'workspace-write', 'danger-full-access'];
+const DEFAULT_PERMISSION = 'workspace-write';
 
 /** 会话准入：白名单在 = 允许、黑名单在 = 拒绝（与 resolveAccessSummary 同一套语义）。 */
 function fixtureAccessSummary(state, key) {
@@ -617,83 +618,44 @@ function fixtureAccessSummary(state, key) {
   return out;
 }
 
-/** 会话权限级别：value 是档案值（inherit = 跟随全局），effective 是解析后的生效档。 */
+/** 权限条目：value 是档案值（inherit = 跟随全局），effective 是解析后的生效条目。 */
 function fixturePermissionState(state, key) {
   const value = state.sessionPermissions?.[key] ?? 'inherit';
-  const capability = fixtureCapabilities().find((item) => item.id === (fixtureSessionCapabilityId(state, key) || 'chat-v2')) ?? null;
+  const catalogDefault = state.permission?.default ?? DEFAULT_PERMISSION;
+  const wanted = value === 'inherit' ? catalogDefault : value;
+  // 目录里没有的条目按缺省回落：界面据此显示「档案里的条目已不提供」。
+  const effective = PERMISSION_ORDER.includes(wanted) ? wanted : DEFAULT_PERMISSION;
   return {
     value,
-    effective: value === 'inherit' ? state.permission.default : value,
-    options: SESSION_PERMISSION_ORDER.map((id) => ({ value: id, name: PERMISSION_LABELS[id] ?? id })),
+    effective,
+    fellBack: effective !== wanted,
+    options: PERMISSION_ORDER.map((id) => ({ value: id, name: PERMISSION_LABELS[id] })),
     labels: PERMISSION_LABELS,
-    // 对端权限档由能力档的 runtime 段决定；直通档不钉，所以这里是空串。
-    peerPermission: String(capability?.runtime?.peerPermission ?? ''),
-    peerPin: state.agentMirror?.[key] ?? null,
+    catalogDefault,
+    // 建会话时钉住的基线；改条目不重钉，所以这里与 value 未必一致。
+    pin: state.permissionMirror?.[key] ?? null,
   };
 }
 
-/**
- * 能力档：`runtime` 段是「怎么生效」的唯一真源，与控制台的显示同源。
- * 直通档（direct）用 passthrough + 不钉对端档位，覆盖「执行体自己说了算」那一路。
- */
-function fixtureCapabilities() {
-  return [
-    {
-      id: 'chat', label: '聊天 Agent', audience: 'access', builtin: true, behavior: 'social-v1',
-      effects: { 'web.access': 'mcp', 'user.ask': true, 'todo.manage': true },
-      mcp: { allow: ['*'], tools: { allow: ['*'], deny: [] } },
-      skills: { allow: ['*'] },
-      runtime: { apply: 'preset', prompt: 'none', peerPermission: '', narrow: [] },
-      note: '', hasGrants: true, usedBy: [], isDefault: false,
-    },
-    {
-      id: 'chat-v2', label: '二代仿真', audience: 'access', builtin: true, behavior: 'social-v2',
-      effects: { 'web.access': 'mcp', 'user.ask': true, 'todo.manage': true },
-      mcp: { allow: ['*'], tools: { allow: ['*'], deny: [] } },
-      skills: { allow: ['*'] },
-      runtime: { apply: 'preset', prompt: 'tool', peerPermission: '', narrow: [] },
-      note: '', hasGrants: true, usedBy: ['group:100003'], isDefault: true,
-    },
-    {
-      id: 'readonly', label: 'Agent · 只读', audience: 'owner', builtin: true, behavior: 'social-v2',
-      effects: { 'fs.read': true, 'fs.search': true, 'web.access': 'builtin', 'user.ask': true, 'todo.manage': true },
-      mcp: { allow: [], tools: { allow: [], deny: [] } },
-      skills: { allow: [] },
-      runtime: { apply: 'preset', prompt: 'none', peerPermission: 'read-only', narrow: [] },
-      note: '', hasGrants: false, usedBy: ['group:123456789'], isDefault: false,
-    },
-    {
-      id: 'direct', label: '直通 · 主人', audience: 'owner', builtin: true,
-      effects: {},
-      mcp: { allow: [], tools: { allow: [], deny: [] } },
-      skills: { allow: [] },
-      runtime: { apply: 'passthrough', prompt: 'system', peerPermission: '', narrow: [] },
-      note: '不装预设与沙箱，直接使用执行体自己的会话、工具与权限档', hasGrants: false, usedBy: ['private:100001'], isDefault: false,
-    },
-  ];
-}
+// 预设轴：injected = 挂桥接预设，agent-default = 直通（跑执行体自带的预设）。
+const AGENT_PRESET_OPTIONS = Object.freeze([
+  { value: 'injected', name: '桥接预设' },
+  { value: 'agent-default', name: '执行体默认预设（直通）' },
+]);
+// 夹具里显式走直通的会话：主人私聊。
+const FIXTURE_SESSION_PRESET = Object.freeze({ 'private:100001': 'agent-default' });
 
-// 会话显式挂的能力档：空串 = 跟随平台默认（chat-v2）。
-// 要验的两条路：直通档（不钉对端档位）、声明了 peerPermission 的只读档。
-const FIXTURE_SESSION_CAPABILITY = Object.freeze({ 'private:100001': 'direct', 'group:123456789': 'readonly' });
-
-/** 改过档的会话优先看 state：空串 = 跟随平台默认（chat-v2）。 */
-function fixtureSessionCapabilityId(state, key) {
-  return state.sessionCapabilities?.[key] ?? (FIXTURE_SESSION_CAPABILITY[key] ?? '');
+/** 预设轴取值：state 优先，其次夹具里显式挂的，缺省 injected。 */
+function fixturePresetMode(state, key) {
+  const raw = state.sessionPresetModes?.[key] ?? FIXTURE_SESSION_PRESET[key] ?? 'injected';
+  return raw === 'agent-default' ? 'agent-default' : 'injected';
 }
 
 /** 会话详情 ›「Agent 平台与执行体」的离线数据（与 GET /api/sessions/:key/agent 同形）。 */
 function fixtureSessionAgent(state, key) {
-  const capability = fixtureCapabilities().find((item) => item.id === (fixtureSessionCapabilityId(state, key) || 'chat-v2')) ?? null;
-  const runtime = capability?.runtime ?? { apply: 'preset', prompt: 'none', peerPermission: '', narrow: [] };
-  const peerPermission = String(runtime.peerPermission ?? '');
-  const current = state.agentPresets?.[key] ?? '';
-  // 声明了对端档位才去读：读不出来如实标，不拿档案里的旧值充数。
-  const peer = peerPermission
-    ? (current
-      ? { readable: true, preset: current, text: '', reason: '' }
-      : { readable: false, preset: '', text: '', reason: '会话还没建立' })
-    : null;
+  const mode = fixturePresetMode(state, key);
+  // 执行体自报的权限现值：读得到就如实给，读不到由桥接标 readable:false。
+  const peer = { readable: true, preset: 'workspace-write', text: 'current preset workspace-write', reason: '' };
   return {
     ok: true,
     key,
@@ -701,19 +663,14 @@ function fixtureSessionAgent(state, key) {
     instance: 'dsh',
     instanceForeign: state.sessionForeign?.[key] === true,
     agentPlatform: { id: 'dsh', label: 'DeepSeek Harness' },
-    capability: capability
-      ? {
-        id: capability.id,
-        label: capability.label,
-        note: capability.note,
-        audience: capability.audience,
-        apply: runtime.apply,
-        peerPermission,
-        prompt: runtime.prompt,
-      }
-      : null,
+    agentPreset: {
+      mode,
+      value: mode === 'injected' ? 'bridge' : 'agent-default',
+      options: AGENT_PRESET_OPTIONS.map((item) => ({ ...item })),
+      catalogDefault: 'injected',
+    },
     behavior: state.sessionBehaviors?.[key] ?? 'inherit',
-    promptChannel: { channel: runtime.prompt, requested: runtime.prompt, degraded: false },
+    promptChannel: { channel: 'prefix', requested: 'prefix', degraded: false },
     permission: { ...fixturePermissionState(state, key), peer },
   };
 }
@@ -770,12 +727,11 @@ export function makeFixtureState() {
     },
     agentProbes: {},
     defaultAgent: 'dsh',
-    // 对端权限档：执行体自报的现值（permission.peer）+ 建会话时钉住的基线（peerPin）。
-    agentPresets: { 'group:123456789': 'read-only' },
-    agentMirror: { 'group:123456789': { preset: 'read-only', at: timestamp } },
-    // 会话级选择：缺省 = 跟随平台默认；能力档由 FIXTURE_SESSION_CAPABILITY 决定。
+    // 建会话时钉住的权限基线（permission.pin）；改条目不重钉，所以与档案值未必一致。
+    permissionMirror: { 'group:123456789': { preset: 'workspace-write', at: timestamp } },
+    // 会话级选择：预设轴缺省 injected（挂桥接预设），显式的另见 FIXTURE_SESSION_PRESET。
+    sessionPresetModes: {},
     sessionBehaviors: { 'group:123456789': 'social-v2' },
-    sessionCapabilities: {},
     sessionPermissions: { 'group:123456789': 'workspace-write' },
     sessionForeign: {},
     // 用户实例（一条 `platforms.users` 条目 = 一个实例）。qq 是默认且在用；wx 是插件注册的
@@ -815,7 +771,7 @@ export function makeFixtureState() {
       proactiveCheckMaxMs: 900000, proactiveProbability: 0.2,
     },
     socialStates: { 'group:123456789': { phase: 'active' }, 'group:100003': { phase: 'idle' } },
-    v2: { enabled: true, agentPreset: 'chat-v2', provideRecommendations: true, tools: {} },
+    v2: { enabled: true, provideRecommendations: true, tools: {} },
     behaviors: {
       'social-v1': 'version: 1\nplatform: qq\nkind: social-v1\nlabel: 默认 v1\ndescription: 离线示例\nconfig:\n  triggerProbability: 0.2\n  contextWindow: 20\n',
       'social-v2': 'version: 1\nplatform: qq\nkind: social-v2\nlabel: 默认 v2\ndescription: 离线示例\nconfig:\n  wake:\n    defaultMode: diving\n  send:\n    burstEnabled: true\n',
@@ -1241,20 +1197,21 @@ export async function startConsoleFixture({ port = 0, original = false, htmlPath
         return json({ ok: true, send: state.limits.send });
       }
       if (path === '/api/config/permission') {
+        // 条目目录由执行体给，桥接只透传条目名与显示名。
+        const options = PERMISSION_ORDER.map((id) => ({ value: id, name: PERMISSION_LABELS[id] }));
         if (method === 'GET') {
-          return json({ ok: true, permission: state.permission, levels: ['read-only', 'workspace-write', 'full-ask', 'full'], labels: PERMISSION_LABELS });
+          return json({ ok: true, permission: state.permission, options, labels: PERMISSION_LABELS, catalogDefault: state.permission.default });
         }
-        // 会话权限级别的档案里只有 default 一项。
-        state.permission = { default: ['read-only', 'workspace-write', 'full-ask', 'full'].includes(body?.default) ? body.default : 'read-only' };
-        return json({ ok: true, permission: state.permission });
+        // 全局权限档案里只有 default 一项，值必须是目录里的条目。
+        state.permission = { default: PERMISSION_ORDER.includes(body?.default) ? body.default : DEFAULT_PERMISSION };
+        return json({ ok: true, permission: state.permission, options, labels: PERMISSION_LABELS, catalogDefault: state.permission.default });
       }
       if (method === 'POST' && /\/reset$/.test(path)) return json({ ok: true, requiresRestart: true });
       if (method === 'GET') {
         const profileMatch = path.match(/^\/api\/sessions\/([^/]+)\/profile$/);
         if (profileMatch) {
           const key = decodeURIComponent(profileMatch[1]);
-          const capabilityId = fixtureSessionCapabilityId(state, key);
-          const capability = fixtureCapabilities().find((item) => item.id === (capabilityId || 'chat-v2')) ?? null;
+          const presetMode = fixturePresetMode(state, key);
           // 会话值 → 平台配置 → null：与桥接同一个口径，缺任一项就是「未设置」。
           const platformModel = state.agentConfigs.dsh ?? {};
           const effectiveModel = platformModel.provider && platformModel.model
@@ -1267,13 +1224,13 @@ export async function startConsoleFixture({ port = 0, original = false, htmlPath
             sessionId: state.sessions.find((item) => item.key === key)?.sessionId ?? null,
             health: { key, status: 'online', checkedAt: timestamp, error: '' },
             access: fixtureAccessSummary(state, key),
-            // 会话级选择：`capability` 空 = 跟随平台默认；`behavior` 的 inherit = 用平台默认行为。
-            capability: capabilityId || null,
-            defaultCapability: 'chat-v2',
-            capabilities: fixtureCapabilities().map((item) => ({
-              id: item.id, label: item.label, audience: item.audience,
-              isDefault: item.id === 'chat-v2', apply: item.runtime.apply,
-            })),
+            // 预设轴：injected = 挂桥接预设，agent-default = 直通（跑执行体自带的预设）。
+            agentPreset: {
+              mode: presetMode,
+              value: presetMode === 'injected' ? 'bridge' : 'agent-default',
+              options: AGENT_PRESET_OPTIONS.map((item) => ({ ...item })),
+              catalogDefault: 'injected',
+            },
             behavior: state.sessionBehaviors?.[key] ?? 'inherit',
             defaultBehavior: state.userDefaultBehaviors.qq || null,
             behaviors: ['social-v1', 'social-v2'],
@@ -1282,11 +1239,10 @@ export async function startConsoleFixture({ port = 0, original = false, htmlPath
             prompt: { maxChars: 2000, text: '', updatedAt: 0 },
             wake: { triggers: { atMention: true } },
             permission: fixturePermissionState(state, key),
-            // 会话工具卡：夹具不手写求交，直接调后端的同一个函数。
+            // 会话工具卡：夹具不手写清单，直接调后端的同一个函数。
             tools: sessionToolsCard({
               declared: FIXTURE_PLATFORM_TOOLS,
-              level: fixturePermissionState(state, key).effective,
-              capability: capability ? { id: capability.id, label: capability.label } : null,
+              permission: fixturePermissionState(state, key).effective,
               platform: 'QQ',
             }),
             model: null,
@@ -1339,10 +1295,10 @@ export async function startConsoleFixture({ port = 0, original = false, htmlPath
             return json({ ok: true, agent: { id: 'dsh', label: 'DeepSeek Harness', mode: 'http', ready: true }, platform: 'qq', snowluma: { connected: true, good: true, lastPacketAgoMs: 12000 }, mode: state.mode, role: state.role, roleMode: state.roleMode, ownerQQ: state.whitelist.ownerQQ, allowGroups: ids('group'), allowPrivate: ids('private'), activity: '[08:30:00] 演示桥接已连接\n[08:30:12] group:123456789 · 已处理一条消息\n[08:30:20] 二代社交助手正在运行\n以上均为离线模拟数据。' });
           }
           case '/api/behaviors/kinds': return json({ ok: true, kinds: listBehaviorTypes() });
-          case '/api/runtime/capabilities': return json({
+          // 工具面只读接口：清单与风险来自声明面，权限条目由执行体解释。
+          case '/api/runtime/tool-catalog': return json({
             ok: true,
             catalog: toolCatalogSnapshot({ agentPlatform: 'dsh', agentTools: FIXTURE_AGENT_TOOLS }),
-            capabilities: fixtureCapabilities(),
           });
           // 行为档案：`usedBy` 与真实桥接同形（显式挂它的会话 + 把它设为默认行为的用户平台）。
           case '/api/config/behaviors': return json({
@@ -1403,7 +1359,6 @@ export async function startConsoleFixture({ port = 0, original = false, htmlPath
                   prompt: { active: true, hasDefault: true },
                   tools: [{ flag: 'sendGroup', label: '发群消息', desc: '往群里发一条消息', risk: 'send', defaultOff: false }],
                   behaviors: ['social-v1', 'social-v2'],
-                  capabilityProfiles: [],
                 },
               },
               {
@@ -1428,7 +1383,7 @@ export async function startConsoleFixture({ port = 0, original = false, htmlPath
                 outbound: { via: 'transport', owner: 'wx-adapter' },
                 configSchema: null,
                 config: {},
-                assets: { prompt: { active: false, hasDefault: false }, tools: [], behaviors: [], capabilityProfiles: [] },
+                assets: { prompt: { active: false, hasDefault: false }, tools: [], behaviors: [] },
               },
               {
                 side: 'agent',
@@ -1440,10 +1395,6 @@ export async function startConsoleFixture({ port = 0, original = false, htmlPath
                 active: true,
                 configured: state.defaultAgent === 'dsh',
                 capabilities: ['session', 'rename', 'permission', 'models', 'settings', 'workspace', 'events', 'compact'],
-                // 声明面三件套：能跑哪些应用方式、话术能走哪些通道、对端权限档可钉哪些值。
-                applies: ['preset', 'passthrough'],
-                promptChannels: ['prefix', 'tool'],
-                peerPermissions: ['read-only', 'workspace-write', 'qq-full-ask'],
                 conversationTypes: [],
                 limits: {},
                 inbound: false,
@@ -1472,12 +1423,10 @@ export async function startConsoleFixture({ port = 0, original = false, htmlPath
                   // 效果清单与真实注册表同源：dsh 的 tools.yml 里各模块声明的 effects。
                   tools: FIXTURE_AGENT_TOOLS,
                   behaviors: [],
-                  capabilityProfiles: ['chat', 'chat-v2', 'direct', 'full', 'readonly', 'workspace'],
                 },
               },
               {
-                // 第二个 Agent 平台：没被选中、也没设为默认。用来验「设为默认执行体」与多实例配置，
-                // 不声明能力档 —— 可选的几套能力档都由 dsh 提供。
+                // 第二个 Agent 平台：没被选中、也没设为默认。用来验「设为默认执行体」与多实例配置。
                 side: 'agent',
                 id: 'acp',
                 label: 'ACP 执行体',
@@ -1487,9 +1436,6 @@ export async function startConsoleFixture({ port = 0, original = false, htmlPath
                 active: false,
                 configured: state.defaultAgent === 'acp',
                 capabilities: ['session', 'events'],
-                applies: ['preset', 'passthrough'],
-                promptChannels: ['system', 'tool'],
-                peerPermissions: [],
                 conversationTypes: [],
                 limits: {},
                 inbound: false,
@@ -1510,7 +1456,6 @@ export async function startConsoleFixture({ port = 0, original = false, htmlPath
                   prompt: { active: false, hasDefault: false },
                   tools: [],
                   behaviors: [],
-                  capabilityProfiles: [],
                 },
               },
             ],
@@ -1620,7 +1565,6 @@ export async function startConsoleFixture({ port = 0, original = false, htmlPath
           });
           case '/api/platform/prompts': return json({ ok: true, prompts: [fixturePlatformPrompt({ withText: false })] });
         case '/api/platform/prompts/qq': return json({ ok: true, ...fixturePlatformPrompt() });
-        case '/api/capabilities': return json({ ok: true, capability: { id: body?.id ?? 'new-cap' }, capabilities: [] });
         case '/api/extensions': return json({
             ok: true,
             version: 2,
@@ -1873,18 +1817,15 @@ export async function startConsoleFixture({ port = 0, original = false, htmlPath
           state.access = { passive: axis(body?.passive), proactive: axis(body?.proactive) };
           return json({ ok: true, access: state.access });
         }
-        if (method === 'PATCH' && path.startsWith('/api/runtime/capabilities/')) {
-          const id = decodeURIComponent(path.slice('/api/runtime/capabilities/'.length));
-          state.capabilityPatches = state.capabilityPatches ?? {};
-          state.capabilityPatches[id] = body;
-          return json({ ok: true, capability: { id, label: body?.label, note: body?.note, mcp: body?.mcp, skills: body?.skills, builtin: true } });
-        }
-        // 会话档案：与真实 PATCH 同一条落点（capability 空 = 跟随平台默认，behavior 的 inherit = 用平台默认行为）。
+        // 会话档案：与真实 PATCH 同一条落点（预设轴空 = 跟随全局，behavior 的 inherit = 用平台默认行为）。
         const profilePatch = path.match(/^\/api\/sessions\/([^/]+)\/profile$/);
         if (method === 'PATCH' && profilePatch) {
           const key = decodeURIComponent(profilePatch[1]);
           if (body.displayName !== undefined) state.displayNames = { ...(state.displayNames ?? {}), [key]: String(body.displayName) };
-          if (body.capability !== undefined) state.sessionCapabilities = { ...(state.sessionCapabilities ?? {}), [key]: String(body.capability ?? '') };
+          if (body.agentPreset !== undefined) {
+            const raw = String(body.agentPreset ?? '');
+            state.sessionPresetModes = { ...(state.sessionPresetModes ?? {}), [key]: raw === 'agent-default' ? 'agent-default' : raw === 'injected' ? 'injected' : '' };
+          }
           if (body.behavior !== undefined) state.sessionBehaviors = { ...(state.sessionBehaviors ?? {}), [key]: String(body.behavior ?? '') || 'inherit' };
           if (body.permission !== undefined) state.sessionPermissions = { ...(state.sessionPermissions ?? {}), [key]: String(body.permission ?? '') || 'inherit' };
           return json({ ok: true, key, permission: fixturePermissionState(state, key), accessPersisted: true });

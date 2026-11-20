@@ -63,7 +63,9 @@ const VARIANTS = {
 
 async function captureVariant(config) {
   const bridge = await bridgeHarness({
-    config: { socialV2: { enabled: true }, ...config },
+    // 基线取的是「没配平台默认行为」的会话：行为档案不挂，行为提示词段不进唤醒提示。
+    // 夹具默认给平台配了默认行为，这里显式清空，保持与基线同一个输入。
+    config: { socialV2: { enabled: true }, snowluma: { defaultBehavior: '' }, ...config },
     savedState: { sessions: {}, socialV2: { conversations: {} } }
   });
   try {

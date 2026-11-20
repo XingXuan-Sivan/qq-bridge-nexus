@@ -365,7 +365,7 @@ MCP 删除回归新增了一条 `DELETE /api/extensions/mcp/test-ext`，`test-co
 
 预设页保存 `extensions.yml` 时走 `yaml.dump`，一次「原样保存」把 `allow: ['*']` 改成多行列表、并删掉文件头三行说明注释；`writeMeta` 同理。源码是权威源，注释也是维护信息。
 
-**规则**：结构化保存在写盘前必须保留一段固定说明头（现在是 `src/capabilities/store.mjs` 的 `CAPABILITY_HEADER`，写明 effects / behavior / runtime / audience / mcp / skills 各是什么），并在验收时 `git diff` 看格式变化；要逐字节保留既有注释就只能走 YAML 原文编辑或 CST，不要假装结构化保存无损。
+**规则**：结构化保存在写盘前必须保留一段固定说明头（预设源是手写 `render.yml`，桥接不重写它；还会被结构化改写的条目只剩 MCP/技能这类登记项），并在验收时 `git diff` 看格式变化；要逐字节保留既有注释就只能走 YAML 原文编辑或 CST，不要假装结构化保存无损。
 
 ### 1.63 删页不是只删目录：路由、静态基线和 legacy ID 会同时失配
 
@@ -615,7 +615,7 @@ MCP 编辑弹窗出现过三个问题：底栏「取消 / 测试连接」顺序�
 
 「默认级别」的 `full` 档要跟着「允许 full 档」出现/收起。两条弯路：把 `renderFields` 的 `options` 改成函数型值、在开关变化后整段重渲染——值在异步读回之后才知道，重渲染会把同组其它字段（TTL 之类）一起冲掉；在开关的 click 监听里直接 `getSwitch()`——`bindSwitches` 的委托挂在祖先容器上，自己的监听先跑，读到的是翻转前的状态。
 
-**规则**：组件层用 `setSelectOptions(select, options, value)` 就地换 `<option>`（焦点、事件委托、同组字段都不动），选项算法留在 `js/permission-levels.js`；开关翻转后用 `requestAnimationFrame` 再算。选中的值必须显式传回，否则换 option 会把用户刚改的选择拍回第一项。
+**规则**：组件层用 `setSelectOptions(select, options, value)` 就地换 `<option>`（焦点、事件委托、同组字段都不动），选项算法留在页面自己的选项函数（权限条目来自 `permission.options`，不在前端做等级映射）；开关翻转后用 `requestAnimationFrame` 再算。选中的值必须显式传回，否则换 option 会把用户刚改的选择拍回第一项。
 
 ## 2. 迁移一个页面的检查清单
 

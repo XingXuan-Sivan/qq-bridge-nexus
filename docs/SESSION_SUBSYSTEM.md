@@ -1,7 +1,7 @@
 # 会话子系统（模型 / 准入 / 迁移 / 分阶段计划）
 
-状态：**P0、P1 已实现；P2a（运行模式 + 预设）已实现；P2b 模型部分与主动检查点方案 A 已实现；P3 多管理员已实现（控制台仍单 token owner，见 D18）；准入已收敛为「两态单源」（见 §4、D19）；P4 会话固定档位与 P5 Agent 平台 / 权限档已实现（见 §5.4–§5.5）**。原「运行方案」层已整层退役：会话档案直接持有 `capability` 与 `behavior`，平台条目只剩条目级 `defaultBehavior`。P0 的 DSH 健康度/重建入口先落在会话表；P1 详情做成宽弹窗而非独立子页（见 D13/D14），档案 schema 并入 `src/session/directory.mjs`（见 D15）；方案 B（AI 跨会话工具）列入后续计划（D17）。
-关系：替代 `PARITY.md` D-3 的「会话页 = 列表 + 改标题 + 清理」范围；把「全局唯一运行模式」改成「每个会话自己选能力档与行为档案」。差异见 `PLAN_DEVIATIONS.md` D7–D15；未完成项见 `STATUS.md` #16。
+状态：**P0–P5 全部已实现**（会话档案目录、两态准入、行为档案与模型、三条轴、Agent 平台与权限条目）。会话档案直接持有 `behavior` / `agentPreset` / `permission` 三条轴与 `chatWorkspace`，平台条目只剩条目级 `defaultBehavior`，权限值是执行体权限目录里的条目名。P0 的 DSH 健康度/重建入口先落在会话表；P1 详情做成宽弹窗而非独立子页（见 D13/D14），档案 schema 并入 `src/session/directory.mjs`（见 D15）；方案 B（AI 跨会话工具）列入后续计划（D17）。
+关系：替代 `PARITY.md` D-3 的「会话页 = 列表 + 改标题 + 清理」范围；把「全局唯一运行模式」改成「每个会话自己选行为档案、注入预设与权限条目」。差异见 `PLAN_DEVIATIONS.md` D7–D15；未完成项见 `STATUS.md` #16。
 
 涉及：`state/sessions/` 档案目录、`src/session/`、`src/bridge.js` 的会话/准入/DSH 生命周期、控制台「会话与审批」页、访问与安全页、人格页与二代仿真页里按会话的入口、管理员模型。
 
@@ -14,7 +14,7 @@
 1. **覆盖不污染全局**：会话级配置只在该会话生效，任何读取失败都回落全局默认，绝不把会话值写回全局配置。
 2. **准入只有一个真相**：被动/主动的判定只读 `state/sessions/defaults.json` 的两份名单；会话档案里不再有准入字段，也不再有自己的允许/拒绝状态。
 3. **两态即语义**：每个轴只有 `allow`（白名单：默认拒绝、名单内允许）与 `deny`（黑名单：默认允许、名单内拒绝）两种模式；没有 `off`，也没有「显式拒绝优先」。管理命令、审批与 owner 私聊走独立通道，不受名单影响。
-4. **模式是行为档案的投影，不是过滤器**：`chat` / `reserved` / `reserved2` 由会话挂的 `behavior`（档案自己声明 `engine: v1|v2`）算出，会话只引用行为档案、不能直接挑模式。能力档 `audience: owner` 的会话只给主人与管理员私聊用（`capabilityBlocks`），准入轴仍是第二道闸门。
+4. **模式是行为档案的投影，不是过滤器**：`chat` / `reserved` / `reserved2` 由会话挂的 `behavior`（档案自己声明 `engine: v1|v2`）算出，会话只引用行为档案、不能直接挑模式。准入轴是独立的第二道闸门，不受行为档案或权限条目影响。
 5. **DSH 实例可丢弃**：任何 RPC 返回 `session/not-found` 只允许「退役 → 重建 → 重试一次」；不允许无限重建，也不允许静默不回复。
 6. **迁移一次、无旧读**：成功后删除旧文件与旧键，正式版本没有兼容读分支、没有 `.bak`、没有双写。
 7. **服务端校验权限**：owner/管理员边界在 HTTP 层校验；控制台隐藏按钮只是体验，不是授权。
@@ -26,7 +26,7 @@
 | 准入轴 | 被动、主动两根独立轴；每根轴一条全局名单，模式二选一：白名单（默认拒绝）或黑名单（默认允许） |
 | 迁移默认 | 完全保持现状：按旧默认选模式（旧默认 deny → 白名单，旧默认 allow → 黑名单），再把升级当次实际允许/拒绝的会话写成名单；不保留每会话三态 |
 | 运行模式 | 会话挂哪份行为档案（`inherit` 取用户平台条目的 `defaultBehavior`）；模式本身不单独存盘 |
-| 覆盖范围 | P1：显示名、准入（只读全局名单成员关系）、人格、提示词、唤醒、记忆清空、DSH 状态；P2：行为档案（模式与预设）、模型；P4：能力档；P5：Agent 平台与权限（对端档位只读） |
+| 覆盖范围 | P1：显示名、准入（只读全局名单成员关系）、人格、提示词、唤醒、记忆清空、DSH 状态；P2：行为档案（模式与预设）、模型；P4：三条轴落位（`agentPreset` / `behavior` / `permission` 与 `chatWorkspace`）；P5：Agent 平台与权限条目（条目名透传、回读与漂移重钉） |
 | 存储与迁移 | 一次性迁到 `state/sessions/` 目录（`defaults.json` + 每会话文件）；正式版本无旧文件、旧键、兼容读、`.bak` |
 | 清空上下文 | 拆成「重建 DSH 会话」与「重置会话状态」两个动作 |
 | 多管理员 | owner + 管理员两级；管理员不能改全局权限/管理员名单 |
@@ -37,7 +37,7 @@
 | 术语 | 含义 |
 | --- | --- |
 | 会话（session） | 一个 QQ 群或私聊，key 形如 `qq:group:123` / `qq:private:456` |
-| 会话档案（profile） | 这个会话的配置：显示名、能力档、行为档案、权限级别、人格、提示词、唤醒、模型、DSH 预算等 |
+| 会话档案（profile） | 这个会话的配置：显示名、行为档案、注入预设、权限条目、人格、提示词、唤醒、模型、`chatWorkspace` 等 |
 | 绑定（binding） | 会话 → Agent 平台的会话引用 `{ instance, sessionId }` + 建会话时的策略指纹；运行态，不是配置 |
 | 运行模式 | `chat`（聊天）/ `reserved`（一代仿真）/ `reserved2`（二代仿真）；由所挂行为档案的 `engine` 算出，不是会话上的独立字段 |
 | 被动 | 入站消息触发的回复（被 @、私聊、群内按策略参与） |
@@ -79,11 +79,12 @@ state/sessions/
 
 ```json
 {
-  "version": 3,
+  "version": 4,
   "key": "qq:group:100000003",
   "displayName": "技术闲聊群",
-  "capability": "chat-v2",
   "behavior": "social-v2",
+  "agentPreset": "injected",
+  "chatWorkspace": true,
   "persona": { "mode": "inherit", "name": null },
   "prompt": { "initialText": "", "updatedAt": 0 },
   "wake": { "config": null },
@@ -98,7 +99,6 @@ state/sessions/
     "checkedAt": 0,
     "createdAt": 0
   },
-  "promptInjected": null,
   "updatedAt": 0
 }
 ```
@@ -107,15 +107,15 @@ state/sessions/
 
 - `defaults.passive/proactive`：每轴一条全局名单；`{mode:'allow'|'deny', entries:[key]}`。`allow` = 白名单，`deny` = 黑名单；`entries` 是唯一准入数据，会话档案里没有第二份。
 - `defaults.migratedAt`：迁移提交点；0 表示旧来源仍有效、迁移未提交，非 0 表示目录已是唯一真相，启动只做旧源清理。
-- `capability`：会话选的能力档（`profiles/agent-platforms/<id>/capabilities/<id>.yml`）；`null` = 跟随 Agent 平台在 `agent-platform.yml` 里申报的 `defaultCapability`。
 - `behavior`：`inherit`（用所在用户平台条目的 `defaultBehavior`）/ `none`（不挂行为，纯聊天）/ 行为档案 id（`profiles/platforms/<id>/behaviors/<id>.yml`）。运行模式由它算出来（§5.1），存档里不再有 `mode`。
+- `agentPreset`：`inject` 的三态 `injected`（装桥接预设）/ `agent-default`（直通，用执行体默认预设）/ `inherit`（跟随 `config.agentPreset.default`，缺省 `injected`）。平台没有 `render.yml` 时恒为 `agent-default`（见 §5.2、§5.4）。
+- `chatWorkspace`：`true` 表示这是群聊会话，工作目录固定为 `state/chat-workspace`（目录里有标记文件 `.qq-bridge-chat-workspace`，执行体侧守卫靠它识别群聊）；私聊为 `false`，工作目录跟随 `sessionCwd`（默认 `state/agents`）。旧群聊档案复用时置一次并重建会话。
 - `persona`：`inherit`（按全局三层解析）/ `off`（本会话不挂卡）/ `card`（指定角色卡名）。
 - `prompt.initialText`：首次唤醒时注入一次的会话背景；空串表示没有。
 - `wake.config`：会话级唤醒配置；`null` 表示按推荐值/全局默认。
 - `model`：`null` 表示跟随全局；否则 `{provider, model, reasoning}`，保存前按 Agent 平台目录校验。
-- `permission`：`inherit` / `read-only` / `workspace-write` / `full-ask` / `full`；`inherit` = 跟随 `config.permission.default`。它只过滤本会话能调用哪些平台工具；对端权限档不归它管，见 §5.5。
-- `permissionMirror`：建会话时钉住的对端档位 `{preset, at}`（`pinSessionPeerPermission` 写入）；只做漂移核对的基线，不参与生效值计算，没钉过就是 `null`。
-- **`promptInjected`**：`{sessionId, at}`，提示注入标记——能力档 `runtime.prompt: prefix` 在这条对端会话上已经带过平台话术。它是运行态：换对端会话自然重来一次，删档时一起消失。
+- `permission`：`inherit` 或执行体权限目录里的条目名；`inherit` = 跟随 `config.permission.default`（缺省 `workspace-write`）。桥接不自建等级表，名字只是透传给执行体（`/permission <条目名>`）；目录里没有该名字时回落到目录默认并标 `fellBack`。它只决定本会话的沙箱与审批边界，守卫与闸门按解析后的沙箱模式执行（§5.5）。
+- `permissionMirror`：上一次成功下发/钉住的条目名 `{preset, at}`（`pinSessionPermission` 写入）；只做漂移核对的基线，不参与生效值计算，没钉过就是 `null`。
 - `binding`：运行态；`status` 取 `online` / `missing` / `unknown`；`fingerprint` 是建会话时的策略指纹，用于判断「需要重建」。放在同一文件里，删除档案即删除绑定，不留孤儿文件。
 - `binding.agentRef`：`{ instance, sessionId }`，`instance` 是**产生这个 id 的 Agent 平台**（`dsh` / 未来的 `acp:claude`）。只存 id 的话，换平台后同一个字符串在另一个平台可能恰好存在，映射会「意外命中」，两个平台的上下文串在一起；不存在则每条消息撞 404，看起来像「会话易失」。老档案的 `binding.sessionId`（裸 id）读入时归一成 `agentRef`，`instance` 留空，平台装好后由 `sessions.normalizeAll()` 补记并落盘（只补空值，不覆盖已明确的归属）。内存里 `state.sessions[key]` 也是这个形状，读写一律经 `src/session/registry.mjs`。
 - `key` 必须与文件路径完全一致（`platform/kind/id` 拼回 `key`）；不一致视为文件损坏，不进内存。
@@ -242,13 +242,12 @@ modeOfBehavior: engine 'v2' → reserved2；engine 'v1' → reserved；其余 �
 
 - 会话只有两个入口：档案的 `behavior`（`inherit` = 跟随）与用户平台条目上的 `defaultBehavior`（`platforms.users.<id>`，条目级键，不进 `options`，也不是适配器字段）。
 - 模式不单独存盘，没有「全局唯一运行模式」这回事；看一个会话跑什么，看它挂的行为档案。
-- 能力档 `audience: owner` 的会话只给主人与管理员私聊用（`capabilityBlocks`）；`audience: access` 的会话仍需过准入轴第二道闸门。
-- 能力档或行为档案变了会改变预设、提示词结构、记忆块与模型默认值，必须进入执行指纹（见 5.3）。
+- 行为档案或注入预设变了会改变预设、提示词结构、记忆块与模型默认值，必须进入执行指纹（见 5.3）；权限条目变化不重建会话，只即时下发。
 
 ### 5.2 预设与模型
 
-- 预设：`runtime.apply: passthrough` 的能力档**不装预设**（`modePreset()` 直接返回空，`direct` 是唯一一条直通档）；其余情况按能力档由 Agent 平台的 build 适配器渲染，会话不再单独存 `presetId`。
-- 能力档 id 与 Agent 平台预设 id 同名：会话只引用能力，不另写 preset 名。
+- 预设：只有一份桥接预设（id `bridge`，由 `profiles/agent-platforms/dsh/render.yml` 生成到 `artifacts/dsh/qq-agent-presets/presets/bridge.patch.yml`）。`agentPreset` 为 `injected` 时装它；为 `agent-default` 时**不装预设**（`passthroughOf()` 为真），执行体跑自己的默认预设。平台没有 `render.yml` 时恒按直通处理。
+- 会话只存轴值（`agentPreset`），不存具体 preset 名：preset id 由平台的 `adapters/runtime.mjs` 声明（`AGENT_PRESET_ID`）。
 - 模型：`profile.model` 优先；否则用 `cfg.agentPlatform` 全局默认。目录可用时校验 provider/model 是否在该平台的模型目录里，非法 400；**目录读不到时照存并回 `warnings`**（`模型未校验：目录不可用`），不拦不静默丢弃——管不到的东西不能假装校验过。
 - 会话级模型保存后不保证当前会话立刻换模型：下一次唤醒前按指纹判断重建；UI 明示「下次唤醒生效」。
 
@@ -261,39 +260,35 @@ modeOfBehavior: engine 'v2' → reserved2；engine 'v1' → reserved；其余 �
 - 新建后立即 `session.rename`（见 §7），标题不参与指纹。
 - 会话级 `agentToken` 轮换不重建会话，只让下一次唤醒带新 token；UI 提示「下一次唤醒生效」。
 
-### 5.4 提示注入通道（能力档 `runtime.prompt`）
+### 5.4 平台话术与人格的落点
 
-平台话术怎么进对端会话，由能力档的 `runtime.prompt` 决定，四个通道：
+平台话术只走**首轮前缀**，没有第二条通道：
 
-| 通道 | 行为 |
-| --- | --- |
-| `none` | 每次唤醒都带（引入 `runtime` 段之前的唯一行为） |
-| `prefix` | 只在首轮唤醒带一次，之后靠会话历史（`promptInjected` 记「这条对端会话已经带过」） |
-| `system` | 建会话时交给 Agent 平台的 system prompt，唤醒块不再带 |
-| `tool` | 完全不带，模型自己调 `admin`（`op=get_prompt`） |
+- `promptChannelOf()` 恒返回 `{ channel: 'prefix', requested: 'prefix', degraded: false }`。会话第一轮把平台话术整份放进唤醒消息，之后靠会话历史；台账在同一条对端会话内做指纹比对，内容没变时只给一行引用。
+- 执行体的 system prompt 不参与平台话术：那条通道只有部分执行体提供，用它会让同一份话术在两种执行体上落在不同位置，人格与边界的落点也会跟着漂。因此没有降级、没有 `degraded` 黄条。
+- 人格：注入模式下 `persona` 行（`@deepseek-ai/dsh-persona`，文本静态、与行为/权限无关）进系统提示词；直通模式不注入任何预设，人格与能力边界都走唤醒提示词块。
+- 能力边界：`buildSafetyPrompt({ permission, engine, chat, agentDefault })` 挂成唤醒块 `core-safety`（`slot: identity`、`priority: 95`）。文案按权限**条目名**给（`read-only` / `workspace-write` / `danger-full-access` / `auto` / `custom`），未知条目名只说「由执行体的沙箱与审批策略判定」——桥接拿不到目录项里的 sandbox/approval，这是刻意的取舍。
+- 送达方式：同一个块按 `engine` 追加「工具发送」（`reserved2`）/「自动转发」（`reserved`、`chat`）/ 会话内不提。
 
-- `system` 要求 Agent 平台在声明面里列出这个通道（`RUNTIME_PROMPT`，经 `agentPlatformPromptChannels()` 读出）。没声明就**降级为 `prefix`**，写一条 `passthrough_degraded` 审计 + 日志——降级要被看见，不能当成功。
-- `promptChannelOf(key)` 返回 `{ channel, requested, degraded, reason }`；建会话、每次唤醒与会话详情（§5.5）都用这一份判断，页面只负责在 `degraded` 时显示黄条。
-
-### 5.5 Agent 平台与权限（对端档位）
+### 5.5 Agent 平台与权限条目
 
 一个端点，只给控制台（带 `x-agent-token` 的请求一律 403——AI 不能自己提权，也不能把权限面读走）：
 
 | 端点 | 作用 |
 | --- | --- |
-| `GET /api/sessions/<key>/agent` | 会话详情「Agent 平台与执行体」块的唯一数据源：Agent 平台实例与 `instanceForeign`、能力档（id / label / `audience` / `apply` / `peerPermission` / `prompt`）、行为档案引用、`promptChannel`、权限块。一条请求给全，页面不用为凑一块打四个接口；非 GET 一律 405 |
+| `GET /api/sessions/<key>/agent` | 会话详情「Agent 平台与执行体」块的唯一数据源：Agent 平台实例与 `instanceForeign`、`agentPreset`（`mode` / `value` / `options` / `catalogDefault`）、行为档案引用、`promptChannel`、权限块。一条请求给全，页面不用为凑一块打四个接口；非 GET 一律 405 |
 
-**会话内没有改档写口**：对端权限档由能力档的 `runtime.peerPermission` 在**建会话时钉一次**（`pinSessionPeerPermission`，写不进去就丢弃这条会话）；要换档就是换能力档，让绑定按指纹重建。
+**权限轴就是条目名透传**：值来自执行体权限目录（`permissionPresets.catalog()`），桥接不自建表、不映射等级。`/perm`、控制台 `PATCH /api/sessions/<key>/profile`、`/panic` 都会即时下发（`pinSessionPermission`），不再等下一次建会话。
 
 `permission` 段分三个来源，读和写分得很开：
 
 | 字段 | 来源 | 说明 |
 | --- | --- | --- |
-| `value` / `effective` / `options` / `labels` | 会话档案 `permission` | 桥接侧四档级别（只读 / 工作区读写 / 完全访问·每次确认 / 完全访问）；写口是 `PATCH /api/sessions/<key>/profile` 的 `permission`。它只过滤本会话能调用哪些平台工具，不碰对端 |
-| `peer` | Agent 平台**此刻**的实际档位 | 只读。读不出来就 `readable: false` + `reason`，不拿档案里的旧值充数；能力档没声明 `peerPermission` 时连读都不读（`null` = 由对端决定） |
-| `peerPin` | 档案 `permissionMirror` | 建会话时钉住的那一档 + 时间，是漂移核对的基线 |
+| `value` / `effective` / `options` / `labels` / `catalogDefault` / `fellBack` | 会话档案 `permission` + 执行体目录 | `value` 是档案值（可能是 `inherit`），`effective` 是落位后的条目名；`options` 是目录条目 `{value, name, description}`；`fellBack` 标明目录里没有该名字、已回落。写口是 `PATCH /api/sessions/<key>/profile` 的 `permission` |
+| `peer` | Agent 平台**此刻**的实际条目 | 只读。读不出来就 `readable: false` + `reason`，不拿档案里的旧值充数 |
+| `pin` | 档案 `permissionMirror` | 上一次成功下发的条目名 + 时间，是漂移核对的基线 |
 
-- **漂移由后台钉回，不靠用户点**：每 60 秒核对一次「`peerPin` 与对端此刻档位」，不一致就记 `permission.drift` 审计并按能力档重新钉；钉不回去就 `panicAllSessions()` 把全会话降只读并私聊告警。对端界面能改档，所以基线必须有自动守卫。
+- **漂移由后台钉回，不靠用户点**：每 60 秒核对一次「`pin` 与对端此刻条目」，不一致就记 `permission.drift` 审计并按档案重新钉；钉不回去就 `panicAllSessions()` 把全会话降只读并私聊告警。对端界面能改条目，所以基线必须有自动守卫。
 - **重开**：会话建在**别的 Agent 平台实例**上（`instanceForeign`）时，这块提示「跟随建会话时的实例」并给「在新 Agent 平台上重开」（归档旧会话 + 新建，历史不跟过去）。
 
 ## 6. 会话可覆盖配置
@@ -316,7 +311,7 @@ modeOfBehavior: engine 'v2' → reserved2；engine 'v1' → reserved；其余 �
 | 项 | 行为 |
 | --- | --- |
 | 行为档案 | `inherit`（用平台条目的 `defaultBehavior`，下拉写出当前值）/ `none`（不挂行为）/ 指定档案 id |
-| 引擎与预设 | 不单独选：模式由行为档案的 `engine` 算出，预设由能力档的 `apply` / `rows` 决定 |
+| 引擎与预设 | 不单独选：模式由行为档案的 `engine` 算出；装不装桥接预设由 `agentPreset` 开关决定（「使用 Agent 默认预设」） |
 | 模型 | `inherit` / 指定 provider + model + 思考强度 |
 | 定时任务 | 详情页只读列出指向本会话的任务；不在此改任务 |
 
@@ -324,9 +319,9 @@ modeOfBehavior: engine 'v2' → reserved2；engine 'v1' → reserved；其余 �
 
 | 项 | 行为 |
 | --- | --- |
-| Agent 平台与执行体 | 一条 `GET /api/sessions/<key>/agent` 给全（§5.5）：Agent 平台实例、生效能力档（应用方式 / 受众 / 对端档位 / 提示注入通道）、对端权限档与钉住基线；建在旧实例上时给「在新 Agent 平台上重开」 |
-| 对端权限档 | 只读：由能力档在建会话时钉住，会话内没有写口；漂移由后台核对后重钉（§5.5） |
-| 权限级别 | `PATCH .../profile` 的 `permission`：`inherit` = 跟随 `config.permission.default`；四档（只读 / 工作区读写 / 完全访问·每次确认 / 完全访问），不再有总开关与限时授权 |
+| Agent 平台与执行体 | 一条 `GET /api/sessions/<key>/agent` 给全（§5.5）：Agent 平台实例、`agentPreset`（模式与选项）、行为档案引用、提示通道、权限条目与钉住基线；建在旧实例上时给「在新 Agent 平台上重开」 |
+| 执行体权限现值 | 只读：`permission.peer` 是执行体此刻的条目，读不出来如实标；漂移由后台核对后重钉（§5.5） |
+| 权限条目 | `PATCH .../profile` 的 `permission`：`inherit` = 跟随 `config.permission.default`（缺省 `workspace-write`），其余值是执行体权限目录里的条目名；不再有桥接自建的四档与总开关 |
 
 **明确仍全局**：回复风格与分条参数、静默时段/免打扰、上下文压缩阈值、记忆 provider 与预算、AI 工具总开关。
 
@@ -379,9 +374,9 @@ modeOfBehavior: engine 'v2' → reserved2；engine 'v1' → reserved；其余 �
 
 头部一行：显示名或 key、健康度、当前会话 id（没有时写「还没有 DSH 会话，下一条消息到达时会自动创建」）。名称在头部只读，改走列表行的「重命名」弹窗（`POST /api/session/rename` 是显示名的唯一写口，`PATCH .../profile` 收到 `displayName` 回 400）。
 
-卡片（`.detail-card` 网格；每卡独立保存、独立脏值状态）—— 三张常驻卡 + 两张默认收起的折叠卡。执行体与对端权限档的正文只在「平台 › 该 Agent 平台 › 能力」，会话详情不复述（运行卡的能力档提示给一句指路）：
+卡片（`.detail-card` 网格；每卡独立保存、独立脏值状态）—— 三张常驻卡 + 两张默认收起的折叠卡。执行体与权限现值的正文只在「平台 › 该 Agent 平台 › 能力」与「全局配置 › 权限条目」，会话详情不复述（运行卡给一句指路）：
 
-1. 运行：能力档（首项是「跟随平台默认（当前：…）」）、行为档案（`inherit` / `none` / 指定档案）、权限级别（`inherit` + 四档）、模型 / 具体模型 / 思考强度；卡底一行结论（生效：能力档 / 行为 / 权限 / 模型，模型按「会话值 → 平台配置 → 未设置」），再往下是「这个会话能用的工具（∩ 求交）」折叠卡（§4.5）。
+1. 运行：注入预设开关（「使用 Agent 默认预设」，`inherit` 时跟随全局）、行为档案（`inherit` / `none` / 指定档案）、权限条目（`inherit` + 执行体目录）、模型 / 具体模型 / 思考强度；卡底一行结论（生效：预设 / 行为 / 权限 / 模型，模型按「会话值 → 平台配置 → 未设置」），再往下是「这个会话能用的工具（∩ 求交）」折叠卡（§4.5）。
 2. 人格与提示：来源 `inherit` / `off` / `card`（卡名必须在本地角色库中）+ 初始提示词（首次唤醒注入一次）。
 3. 唤醒与准入：一张表单栅格。模式（潜水 / 活跃）与关键词同行，触发四项（@ / 名字 / 提问 / 拍一拍）整行，允许（被动 / 主动，改的是全局名单，§4）整行并写当前生效的名单模式，最后一行「额度」只读展示两档剩余 token、暂存与未读溢出条数（合批窗口与投递预算归平台行为档案，见 `MESSAGE_PACING.md` §6）。名单内容本身在「配置 › 准入」里改，会话详情不再给跳转按钮。
 4. 关联（`collapse`，默认收起）：记忆计数 / 清空本会话 / 去记忆页；定时任务计数 / 去定时任务。
@@ -440,12 +435,14 @@ key 不符合目录字符集时：迁移**中止并列出全部非法 key**，�
 
 ## 11. 分阶段计划
 
+> 本章是 P0–P3 的实施批次记录（勾选状态保留当时结果）；其中「运行模式」「管理员级别」相关表述随会话三条轴收敛而简化，现状以 §1 与 [PRESET_PERMISSION_MODEL.md](PRESET_PERMISSION_MODEL.md) 为准。
+
 | 阶段 | 内容 | 关键文件 | 完成判据 |
 | --- | --- | --- | --- |
 | P0 稳定性 | DSH 自愈、启动对账、确定性命名、详情页只读 DSH 状态与重建按钮 | `src/bridge.js`、`src/session/registry.mjs`、`src/session/store.mjs`、`pages/sessions/` | 手动删 DSH 会话后下一条消息自动重建并回复；启动对账把缺失标 `missing`；新会话标题为 `QQ·群/私聊 …`；`scripts/test-session-lifecycle.mjs` 全过 |
 | P1 档案与详情页 | `state/sessions/` 目录（`defaults.json` + 每会话文件）、迁移、准入双轴、列表并集、详情页 P1、入口迁移、双清空动作 | `src/session/store.mjs`、`src/session/profiles.mjs`（新）、`src/session/access.mjs`（新）、`src/bridge.js`、`pages/sessions/`、`pages/persona/`、`pages/social-v2/`、`pages/access/` | 迁移样例判定与旧配置一致；旧文件/旧键不存在；目录可被启动扫描完整读回；列表显示无 DSH 映射的会话；详情页每卡独立保存；删除档案不影响其它会话；`test-session-profiles` + UI 全过 |
 | P2 运行模式与模型 | 会话级 mode/model/preset、全量 `currentMode` 调用点改 `effectiveMode`、主动检查点（scheduler/v1/v2 主动发言；AI 跨会话工具作为方案 B 后续）、任务跳过通知 | `src/session/{mode,directory,access}.mjs`、`src/session/policy.mjs`、`src/scheduler/`、`src/bridge.js`、`pages/sessions/` | 同一时刻两个群可分别跑 v1/v2；改运行模式后下一次唤醒重建且工具集正确；主动被拒时任务跳过并通知；AI 跨会话发送明确拒绝并说明「尚未实现」（方案 B，D17）；`test-session-mode`/`test-session-model`/`test-session-proactive` 全过 |
-| P3 多管理员 | `admins[]`、capability、审批多人、通知、closed-agent 级别、审计 actor、访问页 | `src/admin/`、`src/bridge.js`、`pages/access/`、`pages/sessions/` | 管理员能审批但不能改全局模式/权限/名单；owner 可增删管理员；审计有 actor；`test-admins` 全过 |
+| P3 多管理员 | `admins[]`、capability、审批多人、通知、私聊管理边界、审计 actor、访问页 | `src/admin/`、`src/bridge.js`、`pages/access/`、`pages/sessions/` | 管理员能审批但不能改全局模式/权限/名单；owner 可增删管理员；审计有 actor；`test-admins` 全过 |
 
 ### 11.1 任务清单（执行时逐项勾，防止跳步）
 
@@ -487,10 +484,10 @@ key 不符合目录字符集时：迁移**中止并列出全部非法 key**，�
 **P2a 运行模式与预设（已完成）**
 
 - [x] 列出全部 `currentMode === …`、`effectiveMode(`、`modePreset(` 调用点，形成清单后再改。
-- [x] `effectiveMode(key)`：会话覆盖、closed-agent 排他、inactive 语义（`src/session/mode.mjs`）。
+- [x] `effectiveMode(key)`：会话覆盖、inactive 语义（模式由行为档案的 engine 推出，见 `src/bridge.js`）。
 - [x] 会话级 preset 保存校验（DSH 安全清单）与指纹变化重建（`modePreset` + `policy.getMode`）。
 - [x] 详情页运行模式/预设控件与「下次唤醒按指纹重建」提示。
-- [x] `test-session-mode.mjs`：`resolveEffectiveMode` 5/5（closed-agent 排他、非 owner inactive、覆盖、非法值）。
+- [x] `resolveEffectiveMode` 用例：行为档案 engine 推出的模式、非 owner inactive、会话覆盖、非法值。
 - [ ] `test-session-mode.mjs` 的集成用例：两群 v1/v2 并存、真实重建、主动拒绝（当前只有 resolver 单测）。
 
 **P2b 会话模型与主动检查点（已完成，方案 B 留后续）**
@@ -507,9 +504,9 @@ key 不符合目录字符集时：迁移**中止并列出全部非法 key**，�
 - [x] `config.admins[]` 归一化与校验（QQ、caps、maxLevel、notify、exemptPassive）。
 - [x] 服务端 capability 校验；owner 独占全局模式/权限/名单/控制台令牌。
 - [x] 审批：同会话任一有 `approve` 的管理员可答复；通知去重；审计 actor。
-- [x] closed-agent：owner/管理员私聊 + 各自 maxLevel（管理员最高 L2，L3 只 owner）。
+- [x] 管理通道：owner 与管理员私聊生效，群内管理类命令被拒。
 - [x] 访问与安全页管理员列表；会话页按权限隐藏/禁用保存**未做**（控制台仍单 token owner，见 D18）。
-- [x] `test-admins.mjs` 6/6：越权拒绝、审批能力、closed-agent 级别、私聊被动豁免。
+- [x] `test-admins.mjs` 6/6：越权拒绝、审批能力、私聊被动豁免。
 
 每阶段收尾固定动作：`node scripts/test-console-static.mjs`、`PLAYWRIGHT_MODULE=playwright-core node scripts/test-console-ui.mjs`、`npm run test:audit`、更新 `STATUS.md` 与 `PLAN_DEVIATIONS.md`、一阶段一提交。
 
@@ -567,10 +564,10 @@ key 不符合目录字符集时：迁移**中止并列出全部非法 key**，�
 - **发送者归因**：私聊不再写死 `sender:'私聊'`，统一走 `displaySenderName(kind, event)`（群名片 → 昵称 → QQ 号）；落库消息新增 `senderId`、`role`（owner/admin/member）与 `isAdmin`，模型能分清「谁说的」。AI 自己的消息仍是 `sender:'我'` + `isSelf:true`。
 - **身份字段（D23b）**：落库消息的身份拆成两个正交字段——`botRole`（桥接侧身份：owner/admin/member）与 `groupRole`（QQ 群身份：owner/admin/member）。`groupRole` 只对群消息有意义，私聊不写；两者为空时由 `compactModelMessage` 按既有空值剥离机制删掉，模型只在字段存在时看到。`role`/`isAdmin`/`ownerLabel`/`isOwner` 不再写入新消息（存量 `isOwner:true` 在模型视图里映射一次 `botRole:'owner'`）。`roleTagOf()` 按 `botRole` 给上下文行加【主人】/【管理员】前缀。
 
-### 2026-11-15（P4/P5）会话方案、Agent 平台与权限档
+### 2026-11-15（P4/P5）会话运行轴、Agent 平台与权限条目
 
-- **`planId` 取代 `mode`**：会话档案新增 `planId`（方案覆盖）；`effectiveMode` 改由方案投影——行为 kind 决定仿真引擎、能力档决定聊天 / Agent（`legacyModeOfPlan`），`mode` 退为迁移期字段。
-- **权限三字段**：`permission`（`inherit` + 四档）、`permissionMirror`（桥接最后一次代改的对端档位，只判漂移）、`promptInjected`（`prefix` 通道的「这条对端会话已带过话术」标记），三者都由 `src/session/directory.mjs` 的 `normalizeProfile` 白名单收口。
-- **两个新端点**：`GET /api/sessions/<key>/agent` 与 `POST /api/sessions/<key>/permission`（§5.5）；两权威、写后回读、漂移只标记、`danger-full-access` 不列也不接；`test-passthrough-plan` 6/6。
-- **详情弹窗**：「Agent 平台与权限」块（第 7 卡），运行卡加权限级别与限时 `full` 授权；旧「七卡」口径作废（§8.2）。
+- **方案层退役，三条轴进档案**：会话档案用 `behavior` / `agentPreset` / `permission` 表达运行选项，`mode` 由行为档案的 `engine` 算出；`agentPreset` 决定装不装桥接预设（直通模式由执行体跑自己的默认预设）。
+- **权限三字段**：`permission`（`inherit` 或执行体条目名）、`permissionMirror`（上一次成功下发的条目，只判漂移）、`binding`，三者都由 `src/session/directory.mjs` 的 `normalizeProfile` 白名单收口。
+- **两个新端点**：`GET /api/sessions/<key>/agent` 与会话详情 `PATCH /api/sessions/<key>/profile`（§5.5）；两权威、写后回读、漂移只标记；权限轴上没有「完全访问」这类桥接自建值，值域由执行体目录给。
+- **详情弹窗**：「Agent 平台与执行体」块（第 7 卡），运行卡放注入预设开关、行为档案与权限条目；旧「七卡」口径作废（§8.2）。
 

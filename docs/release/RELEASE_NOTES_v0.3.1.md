@@ -1,5 +1,7 @@
 # qq-bridge-nexus v0.3.1
 
+> 本文记录 v0.3.1 时期的模型；现行模型见 [PRESET_PERMISSION_MODEL.md](../PRESET_PERMISSION_MODEL.md)。
+
 每轮唤醒的固定成本从「每轮全量」改成「同一会话只给一次全文」：平台话术与行为约束
 第一次唤醒给全文，之后每次只给一行引用，AI 需要细节时按段取原文。
 规格与验收指标见 [docs/PROMPT_BUDGET.md](../PROMPT_BUDGET.md)。

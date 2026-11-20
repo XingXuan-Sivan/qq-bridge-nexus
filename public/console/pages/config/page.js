@@ -21,7 +21,6 @@ import { mountCompact, compactSection } from './compact.js';
 import { cardHtml } from '../../components/card/card.js';
 import { mountAgentModel } from '../../components/agent-model/agent-model.js';
 import { mountPricingPanel } from '../../components/pricing-panel/pricing-panel.js';
-import { permissionLevelOptions } from '../../js/permission-levels.js';
 
 const $ = (id) => document.getElementById(id);
 const requestStatusRefresh = () => document.dispatchEvent(new Event('console:refresh-status'));
@@ -44,16 +43,17 @@ async function reloadConfigSections() {
 // 只有「改完该整页一起保存」的表单才注册到这里；表格型数据（管理员、定时静默、
 // 工具开关、行为档案）单独保存，不跟页面级保存绑在一起——否则一项失败就得全部重来。
 /**
- * 默认级别下拉：档位与措词以后端 `levels` / `labels` 为准（与「会话详情 › 权限级别」同一套）。
- * 读不到下发字段时回退到 js/permission-levels.js 的静态文案。
+ * 默认权限条目下拉：条目名与显示名都来自 `/api/config/permission`（执行体提供的目录），
+ * 与「会话详情 › 权限条目」读的是同一份目录。
  */
-function fillPermissionOptions(levels, labels, current) {
+function fillPermissionOptions(options, labels, current) {
   const select = document.getElementById('permissionDefault');
   if (!select) return;
-  const options = Array.isArray(levels) && labels
-    ? levels.map((level) => ({ value: level, label: labels[level] || level }))
-    : permissionLevelOptions();
-  setSelectOptions(select, options, current ?? select.value);
+  const mapped = (Array.isArray(options) ? options : []).map((item) => ({
+    value: item.value,
+    label: labels?.[item.value] || item.name || item.value,
+  }));
+  setSelectOptions(select, mapped, current ?? select.value);
 }
 
 async function loadPermission() {
@@ -61,7 +61,7 @@ async function loadPermission() {
     const r = await api('/api/config/permission');
     if (r.ok === false) throw new Error(r.error || '读取失败');
     const p = r.permission ?? {};
-    fillPermissionOptions(r.levels, r.labels, p.default || 'read-only');
+    fillPermissionOptions(r.options, r.labels, p.default || r.catalogDefault || '');
     setMsg('permissionMsg', '');
     if (saveBar) saveBar.adoptIfPristine();
   } catch (error) {
@@ -86,11 +86,14 @@ const sendLimitSection = {
 
 const permissionSection = {
   id: 'permission',
-  label: '权限级别',
-  read: () => ({ default: document.getElementById('permissionDefault')?.value || 'read-only' }),
+  label: '权限条目',
+  read: () => ({ default: document.getElementById('permissionDefault')?.value || '' }),
   save: async (value) => {
+    if (!value?.default) return { ok: false, message: '先选一个权限条目' };
     const r = await api('/api/config/permission', 'POST', value);
     if (r.ok === false) return { ok: false, message: r.error || '保存失败' };
+    // 执行体可能刚换过目录：按响应把选项与选中项重铺一次，避免界面停在旧目录上。
+    fillPermissionOptions(r.options, r.labels, r.permission?.default ?? value.default);
     requestStatusRefresh();
     return { ok: true, message: '已保存，立即生效' };
   },
@@ -604,10 +607,10 @@ const CONFIG_CARDS = {
     },
     {
       id: 'section-permission',
-      title: '权限级别',
+      title: '权限条目',
       note: '保存后立即生效',
-      description: '级别只决定本会话能调用哪些桥接平台工具：会话没有能力档时恒只读，改级别不需要重建执行体会话。'
-        + '执行体自己的权限档由能力档的 runtime 段在建会话时钉住，与这里无关。',
+      description: '这里只选新建会话默认用哪一条权限条目：条目由执行体提供（名字与解释都在执行体那一侧），'
+        + '控制台只负责把名字下发；某个会话要单设就在「会话详情 › 权限条目」里改。',
       body: '<div data-overview-fields="permission"></div>',
     },
     {

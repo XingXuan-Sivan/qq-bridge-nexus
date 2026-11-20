@@ -20,7 +20,7 @@ import { SnowLumaWebSocketClient } from '@snowluma/sdk';
 import { agentRuntime, agentRuntimeId } from './agent-side/runtime.mjs';
 // 插件提供的 Agent 平台（`agent-provider:provide`）：注册表本身就是注入给插件内核的依赖，
 // 桥接不维护第二张表，也不在插件停用后再清另一份状态。
-import { agentPlatform, agentPlatformPeerPermissions, agentPlatformPromptChannels, agentProviderRegistry } from './agent-side/runtime-registry.mjs';
+import { activeAgentPlatformId, agentPlatform, agentProviderRegistry } from './agent-side/runtime-registry.mjs';
 import { mdToPlain, splitForPlatform, truncateText, truncateTextTail } from './md-to-plain.js';
 import { SENSITIVE_RE } from './sensitive.js';
 import { looksLikeUnfinished } from './v2-wait.js';
@@ -91,9 +91,9 @@ import { createRoleRefreshTracker, roleFingerprint, buildRoleRefreshBlock, norma
 import { cleanImageQuery, searchBingImages, imageCandidatesText, createImageCandidateStore, createImageHourlyLimiter, IMAGE_SEARCH_PER_HOUR, IMAGE_SEND_PER_HOUR, IMAGE_PREVIEW_MAX_BYTES, IMAGE_SEND_MAX_BYTES } from './web-image.js';
 import { findNearToken, nearTokenError, tokenNoticeBlock, createTokenMissTracker } from './agent-token-guard.js';
 import { createBlockTracker, BLOCK_REFS, REFRESH_EVERY_WAKES, REFRESH_EVERY_MS } from './prompt-blocks.js';
+import { buildSafetyPrompt } from './runtime/safety-prompt.mjs';
 import { createPromptBudgetLog, PROMPT_TOTAL_WARN_CHARS } from './prompt-budget.mjs';
-import { PLATFORMS_ROOT, AGENT_PLATFORMS_ROOT, SHARED_CAPABILITIES_DIR, agentCapabilitiesDir } from './profiles/paths.mjs';
-import { createCapabilityStore, platformFlags, normalizeCapability, CAPABILITY_RUNTIME_DEFAULTS } from './capabilities/store.mjs';
+import { PLATFORMS_ROOT, AGENT_PLATFORMS_ROOT } from './profiles/paths.mjs';
 // 平台话术 = profiles/platforms/<id>/prompt.md 的三层正文，读写与分层解析只经这一层（注入块 core-platform-prompt 用同一份）。
 import {
   readPlatformPrompt, listPlatformPrompts, writePlatformPrompt, restorePlatformPrompt,
@@ -116,15 +116,16 @@ import { findRegistryPlatform, platformRegistrySnapshot, vetPlatformConfig } fro
 import { listAgentPlatformDirs, listPlatforms, readPlatformTools, readAgentPlatformTools } from './platforms/index.mjs';
 import { createAdapterRegistry } from './platforms/adapter-registry.mjs';
 import {
-  PERMISSION_LABEL,
-  PERMISSION_LEVELS,
-  SESSION_PERMISSIONS,
+  DEFAULT_PERMISSION,
+  INHERIT_PERMISSION,
   normalizePermissionConfig,
   normalizeSessionPermission,
+  permissionText,
+  pickPermission,
   resolvePermission,
 } from './session/permission.mjs';
-import { toolCatalogSnapshot, TOOL_GROUPS, opNamesOf } from './tools/catalog.mjs';
-// 会话能用的工具（∩ 求交）的唯一判定：平台声明 ∩ 权限级别，控制台读它算好的结果。
+import { toolCatalogSnapshot, TOOL_GROUPS, opNamesOf, declaredToolFlags } from './tools/catalog.mjs';
+// 会话能用的工具：全局启用的 MCP 集合 + 权限说明，控制台读它算好的结果。
 import { sessionToolsCard } from './session/tools.mjs';
 import { decideCompact, effectiveCompactThreshold, inputTokensOf, normalizeCompactConfig, compactConfigFromConsole, declaredCompactPoint, COMPACT_THRESHOLD_MIN } from './auto-compact.js';
 import { pickUndescribed, isUndescribed, chunk, buildDescribePrompt, parseDescribeOutput, describeSummary, DESCRIBE_BATCH, DESCRIBE_MAX } from './sticker-describe.js';
@@ -170,7 +171,7 @@ import {
 // 业务规则全部在 src/social/* 与 src/admin/*，这里只接线。
 // 0.2.0：社交模型的容器词汇统一叫「会话」（conversation）；入站协议字段 `group_id`、会话 key 的
 // `qq:group:<id>` 段、关系状态值 member/left 属协议/文法面，保持不变。
-import { createBridgeExtensions, redactCredentials, memberEventFromNotice, processMemberEvent, joinWakeInstruction, checkCrossConversation, queryPresence, queryActivity, permissionCommandSucceeded, normalizeAgentPreset, parseOwnerCommandForGuard, createReconnectWatchdog, describeAgentError, agentErrorUserText, isConfigError, ownerRelayConfig, validateOwnerRelay, createOwnerRelayLimiter, createOwnerRelayStore, ownerRelayPromptBlock, ownerRelayResultText, ownerRelayNoticeText, validateOwnerConversationAccess, peekView, conversationRuleResultText, conversationRuleNoticeText } from './bridge-extensions.js';
+import { createBridgeExtensions, redactCredentials, memberEventFromNotice, processMemberEvent, joinWakeInstruction, checkCrossConversation, queryPresence, queryActivity, permissionCommandSucceeded, parseOwnerCommandForGuard, createReconnectWatchdog, describeAgentError, agentErrorUserText, isConfigError, ownerRelayConfig, validateOwnerRelay, createOwnerRelayLimiter, createOwnerRelayStore, ownerRelayPromptBlock, ownerRelayResultText, ownerRelayNoticeText, validateOwnerConversationAccess, peekView, conversationRuleResultText, conversationRuleNoticeText } from './bridge-extensions.js';
 // 插件内核：只提供四个稳定钩子与人格 provider 注册表，具体能力全部在 plugins/<id>/（docs/PLUGIN_KERNEL.md）。
 import { createPluginKernel } from './plugins/kernel.mjs';
 // 内置段落的块化（P4 第一批）：与插件块共用同一套注册表语义，但用自己的预算，避免改变现有 prompt 长度。
@@ -213,7 +214,6 @@ import { createExtensionCatalog } from './extensions/catalog.mjs';
 import { createMcpStore, normalizeMcpConfig } from './extensions/mcp-store.mjs';
 import { createSecretStore } from './extensions/secrets.mjs';
 import { createMcpRuntime } from './extensions/mcp-runtime.mjs';
-import { createPresetPolicy } from './extensions/preset-policy.mjs';
 import { createExtensionHub } from './extensions/hub.mjs';
 import { ensureHubToken, hubTokenMatches } from './extensions/hub-token.mjs';
 import { accountOfConfig, configureKeys, defaultAddress, formatKey, key as buildKey, parseKey, platformOfConfig, idOfKey, isGroupKey, isPrivateKey, withAddress } from './session/key.mjs';
@@ -676,28 +676,14 @@ async function listExternalPersonas() {
   }
 }
 
-// ── 预设名（旧配置归一用）────────────────────────────────────────────────
-// 预设名是「能力档名」，不带用户平台前缀（0.1.x 的 qq-chat / qq-chat-v2 由
-// normalizeAgentPreset 归一，旧 config.json 不必手改）。
-// 预设正文不在这里：它由假体渲染层（`profiles/agent-platforms/<id>/`）从能力档的
-// 效果声明生成，桥接只认名字，不读、不改。
-const PRESET_NAMES = { v1: 'chat', v2: 'chat-v2' };
+// ── 预设 ───────────────────────────────────────────────────────────────
+// 桥接只注入一份预设（`bridge`），正文由适配器编译成
+// `artifacts/dsh/qq-agent-presets/presets/bridge.patch.yml`，桥接只认名字，不读、不改。
+const BRIDGE_PRESET_NAME = 'bridge';
 
-/**
- * 预设源文件 = 能力档（C4）。
- * `profiles/agent-platforms/dsh/agents/<id>/agent.cordis.yml` 已删除：预设正文住在
- * `capabilities/<id>.yml` 的 `effects` 段（要哪些效果），插件行由该平台的 `render.yml`
- * + `adapters/render.mjs` 渲染成 `artifacts/dsh/qq-agent-presets/presets/<id>.patch.yml`，
- * 不再可手改。
- *
- * 目录跟着当前 Agent 平台走（`profiles/agent-platforms/<active>/capabilities/`），
- * 由 loadConfig() 按活动平台定下；顶层助手函数经 capabilitiesRoot() 取。
- */
-let capabilitiesDir = '';
-
-function capabilitiesRoot() {
-  if (!capabilitiesDir) throw new Error('能力档目录尚未确定：loadConfig() 还没跑');
-  return capabilitiesDir;
+/** 预设轴的两个取值；其它一律当「用桥接预设」。 */
+function normalizeAgentPresetMode(raw) {
+  return raw === 'agent-default' ? 'agent-default' : 'injected';
 }
 
 function dshHomeDir() {
@@ -1289,9 +1275,6 @@ function loadConfig() {
   }
   const file = migration.config;
   const platforms = readPlatforms(file);
-  // 能力档（工具面 + 预设正文）跟着当前 Agent 平台走，内核不认识具体平台 id。
-  const activeCapabilitiesDir = agentCapabilitiesDir(platforms.active.agent);
-  capabilitiesDir = activeCapabilitiesDir;
   const views = platformViews(platforms);
   const platform = normalizePlatform(views.platform);
   // owner 优先读结构化 `owner`，回落旧的 `ownerQQ`（裸数字按当前平台解释）。
@@ -1327,7 +1310,7 @@ function loadConfig() {
     userPlatform: { wsUrl: 'ws://127.0.0.1:3001', accessToken: '', ...views.userPlatform },
     // 空 => 每个会话在 state/agents/<key> 下建独立工作目录
     sessionCwd: file.sessionCwd ?? '',
-    agentPreset: file.agentPreset ?? 'chat',
+    agentPreset: file.agentPreset ?? { default: 'injected' },
     workspaceTitle: file.workspaceTitle ?? 'QQ 聊天',
     ownerQQ,
     // 结构化 owner：`{ platform, account, id }`。权限判定只认它；ownerQQ 只是旧字段视图。
@@ -1361,8 +1344,7 @@ function loadConfig() {
       extractCooldownMs: 5 * 60 * 1000,
       inferenceThresholds: [2, 4, 8],
       injectMax: 8,
-      learnerPreset: 'chat',
-      workspaceTitle: 'QQ 黑话学习',
+        workspaceTitle: 'QQ 黑话学习',
       autoResearch: true,
       ...(file.slang ?? {})
     },
@@ -1796,9 +1778,9 @@ function loadConfig() {
 
   // 系统级 v2 配置：从旧 socialV2 拆出，迁移后只保留 config.* 这些新键。
   // 平台工具的注册开关由平台声明决定（profiles/platforms/<id>/tools.yml）：
-  // 声明了就是「这个平台有」，defaultOff 的不默认注册。能力档不再保存工具面。
+  // 声明了就是「这个平台有」，defaultOff 的不默认注册。工具面只由这一份声明决定。
   const toolsPlatformId = activeUserPlatformId() || String(cfg.platforms?.active?.user ?? '');
-  cfg.tools = platformFlags(toolsPlatformId ? readPlatformTools({ root: PLATFORMS_ROOT, id: toolsPlatformId }) : []);
+  cfg.tools = declaredToolFlags(toolsPlatformId ? readPlatformTools({ root: PLATFORMS_ROOT, id: toolsPlatformId }) : []);
   // 旧的读点（webImage / ownerRelay / ownerGroupAccess / sendVoice / setStickerRemark）
   // 仍看 socialV2.tools；把它对齐到推导后的注册开关，避免两套开关各说各话。
   cfg.socialV2.tools = { ...cfg.socialV2.tools, ...cfg.tools };
@@ -1814,7 +1796,7 @@ function loadConfig() {
     promptBlocks: normalizePromptBlockLimits(file.limits?.promptBlocks),
   };
 
-  // 运行期参数（空转回收、重启是否清零），与行为/能力档无关。
+  // 运行期参数（空转回收、重启是否清零），与行为/权限都无关。
   cfg.runtime = {
     idleMinutes: Number(file.runtime?.idleMinutes) > 0 ? Number(file.runtime.idleMinutes) : 10,
     resetOnRestart: file.runtime?.resetOnRestart !== false,
@@ -1858,10 +1840,9 @@ function loadConfig() {
     set: (value) => { defaultSocialV2 = value; },
   });
 
-  // preset 名去用户平台前缀后（0.2.0），旧 config.json 里可能还是 qq-*；读入时统一归一。
-  cfg.agentPreset = normalizeAgentPreset(cfg.agentPreset) || PRESET_NAMES.v1;
-  if (cfg.slang) cfg.slang.learnerPreset = normalizeAgentPreset(cfg.slang.learnerPreset) || PRESET_NAMES.v1;
-  if (defaultSocialV2) defaultSocialV2.agentPreset = normalizeAgentPreset(defaultSocialV2.agentPreset) || PRESET_NAMES.v2;
+  // 预设轴只有一个开关：会话用桥接预设，还是用执行体自己的默认预设（直通）。
+  cfg.agentPreset = { default: normalizeAgentPresetMode(cfg.agentPreset?.default) };
+  if (defaultSocialV2) delete defaultSocialV2.agentPreset;
 
   return cfg;
 }
@@ -1908,7 +1889,28 @@ function ensureSessionProfile(rawKey, patch = {}) {
   return state.profiles[canonical];
 }
 
+/** 群聊会话工作目录里的标记文件：执行体侧的守卫只读得到工作目录，靠它认出群聊会话。 */
+const CHAT_WORKSPACE_MARKER = '.qq-bridge-chat-workspace';
+
+/** 群聊会话的工作目录：固定在一个空目录里，不碰仓库里的任何文件。 */
+function chatWorkspaceDir() {
+  const dir = path.join(STATE_DIR, 'chat-workspace');
+  fs.mkdirSync(dir, { recursive: true });
+  const marker = path.join(dir, CHAT_WORKSPACE_MARKER);
+  if (!fs.existsSync(marker)) fs.writeFileSync(marker, '');
+  return dir;
+}
+
+/** 会话该用哪个工作目录：群聊一律空目录，其余跟随配置（默认 `state/agents`）。 */
+function sessionWorkspaceDir(key) {
+  if (isGroupKey(key)) return chatWorkspaceDir();
+  const dir = bridgeCfg?.sessionCwd ? String(bridgeCfg.sessionCwd) : path.join(STATE_DIR, 'agents');
+  fs.mkdirSync(dir, { recursive: true });
+  return dir;
+}
+
 // ── 单实例锁 ─────────────────────────────────────────────────────────────────
+
 // 防止多个桥接进程同时运行（双实例会抢消息、互相覆盖映射）。
 // 锁文件存 PID；启动时若该 PID 仍存活则退出（exit 2 = 已有实例），
 // 否则接管。进程退出/崩溃后锁自动失效（PID 校验）。
@@ -2347,21 +2349,12 @@ async function main() {
     log,
     now: Date.now,
   });
-  // 能力档目录（当前 Agent 平台的 capabilities/<id>.yml）只装意图：效果、运行时档位、
-  // 受众与扩展授权。插件行由渲染层生成，不在这里。
-  const capabilityStore = createCapabilityStore({
-    root: capabilitiesRoot(),
-    sharedRoot: SHARED_CAPABILITIES_DIR,
-    log: (line) => log(line),
+  // 扩展授权不再按预设分文件：MCP 服务器与技能各自在 MCP 页 / 技能页维护启用状态，
+  // Hub 只按「已启用集合」展示与调用，不读 extensions/policies/<preset>.yml。
+  const GLOBAL_EXTENSION_POLICY = Object.freeze({
+    mcp: { allow: ['*'], tools: { allow: ['*'] } },
+    skills: { allow: ['*'] },
   });
-  // 会话没单独指定能力档时用哪一档：当前 Agent 平台在 agent-platform.yml 里申报的默认档。
-  // 声明面在进程生命周期内不变（改了要重启），所以只读一次。
-  const DECLARED_DEFAULT_CAPABILITY = String(
-    listAgentPlatformDirs({ root: AGENT_PLATFORMS_ROOT })
-      .find((item) => item.id === String(cfg.platforms?.active?.agent ?? ''))?.defaultCapability ?? '',
-  );
-  // 能力档 id 就是 Agent 预设 id，扩展授权按同一份档取。
-  const presetPolicy = createPresetPolicy({ capabilities: capabilityStore, log });
   const hubToken = ensureHubToken(path.join(extensionStateDir, 'hub-token'), { log });
   const extensionCatalog = createExtensionCatalog({
     skillIndex,
@@ -2372,7 +2365,7 @@ async function main() {
   const extensionHub = createExtensionHub({
     catalog: extensionCatalog,
     runtime: mcpRuntime,
-    policyFor: (preset) => presetPolicy.get(preset),
+    policyFor: () => GLOBAL_EXTENSION_POLICY,
     readSkill: (id) => readSkillText(id),
   });
   // 列举类块的上限：记忆、在场人物、参与度随会话规模增长，必须有天花板。
@@ -2410,6 +2403,11 @@ async function main() {
     });
 
     // —— 身份与说话方式（core）——
+    // 能力边界与送达方式每条唤醒现算：权限条目与行为档案都可能在会话运行中改掉。
+    registerCoreBlock({
+      id: 'core-safety', label: '能力边界', slot: 'identity', priority: 95, profiles: ['wake', 'reminder'],
+      render: (ctx) => ctx.safetyText || ''
+    });
     registerCoreBlock({
       id: 'core-role', label: '当前角色', slot: 'identity', priority: 100, profiles: ['wake', 'reminder'],
       render: (ctx) => (ctx.roleName ? `【当前角色】${ctx.roleName}（完整角色卡请调用 admin（op=get_prompt） 查看）` : '')
@@ -2453,16 +2451,8 @@ async function main() {
       render: ({ key, skillText } = {}) => {
         if (typeof skillText === 'string') return skillText;
         if (cfg.skills?.enabled === false) return '';
-        // 预设显式配了 skills.allow 时按白名单过滤；没配或空列表保持全量（内置 preset 没有 extensions.yml）。
-        let ids = null;
-        try {
-          const preset = modePreset(key, effectiveMode(key), cfg);
-          const allow = preset ? (presetPolicy.get(preset)?.skills?.allow ?? []) : [];
-          if (allow.length && !allow.includes('*')) ids = allow.slice();
-        } catch (error) {
-          log(`⚠️ 技能预设过滤失败，按全量处理：${error?.message ?? error}`);
-        }
-        return skillIndex.render({ maxChars: cfg.skills?.maxChars ?? 1200, ids });
+        // 技能不再按预设分文件授权：启用状态由技能页统一维护，这里只列启用中的那些。
+        return skillIndex.render({ maxChars: cfg.skills?.maxChars ?? 1200 });
       }
     });
     registerCoreBlock({
@@ -3307,7 +3297,7 @@ async function main() {
   }
 
   async function ensureSlangLearnerSession() {
-    const preset = resolvePresetName(cfg.slang?.learnerPreset || cfg.agentPreset, { strict: true });
+    const preset = resolvePresetName(BRIDGE_PRESET_NAME, { strict: true });
     if (!preset) throw new Error('黑话学习缺少已验证的安全 preset，拒绝创建或复用会话');
     const saved = readJsonSafe(SLANG_SESSION_FILE, null);
     // 旧记录没有 preset 元数据，无法证明其权限，必须重新创建。
@@ -3349,7 +3339,7 @@ async function main() {
   const stickerDescribeJob = { running: false, startedAt: 0, total: 0, done: 0, last: null };
 
   async function ensureStickerDescriberSession() {
-    const preset = resolvePresetName(cfg.slang?.learnerPreset || cfg.agentPreset, { strict: true });
+    const preset = resolvePresetName(BRIDGE_PRESET_NAME, { strict: true });
     if (!preset) throw new Error('缺少已验证的安全 preset，拒绝创建看图会话');
     const saved = readJsonSafe(STICKER_DESCRIBE_SESSION_FILE, null);
     if (stickerDescriberSessionId && saved?.preset === preset) {
@@ -4176,25 +4166,38 @@ async function main() {
     return keys.filter(Boolean);
   }
   /**
-   * 会话的能力档：档案显式指定优先，否则用 Agent 平台申报的默认档。
-   * 解析不到返回 null（平台没申报、或档位文件被删），按缺省运行时处理。
+   * 注入预设：`injected` = 用桥接注入的 `bridge` 预设；`agent-default` = 直通，
+   * 建会话时不传 `agentPreset`，执行体用它自己的默认预设。档案写 `inherit` 时跟随全局默认。
+   *
+   * 只有带 `render.yml` 的 Agent 平台才有那份预设产物；没有的平台（例如 ACP）一律按直通处理，
+   * 否则会拿着一个不存在的预设名去建会话。
    */
-  function capabilityOf(key) {
-    const id = state.profiles?.[key]?.capability || DECLARED_DEFAULT_CAPABILITY;
-    return id ? capabilityStore.get(id) : null;
+  function agentPresetOf(key) {
+    if (!agentPlatformInjectsPreset()) return 'agent-default';
+    const own = state.profiles?.[key]?.agentPreset;
+    if (own === 'injected' || own === 'agent-default') return own;
+    return normalizeAgentPresetMode(cfg.agentPreset?.default);
   }
 
-  /**
-   * 会话语义下的生效方式（能力档 `runtime` 段）。旧会话与未迁移档案没有能力档，
-   * 按缺省段处理：装预设、每次唤醒都带平台话术。
-   */
-  function runtimeOf(key) {
-    return capabilityOf(key)?.runtime ?? CAPABILITY_RUNTIME_DEFAULTS;
+  /** 当前 Agent 平台是否有一份桥接预设可注入。 */
+  function agentPlatformInjectsPreset() {
+    const id = activeAgentPlatformId();
+    if (!id) return false;
+    try {
+      return fs.existsSync(path.join(AGENT_PLATFORMS_ROOT, id, 'render.yml'));
+    } catch {
+      return false;
+    }
   }
 
-  /** 直通：不装预设、不套沙箱，会话跑在执行体原生环境里，桥接只做追加。 */
+  /** 直通：不注入任何预设，工具面与提示词全部交给执行体自己。 */
   function passthroughOf(key) {
-    return runtimeOf(key).apply === 'passthrough';
+    return agentPresetOf(key) === 'agent-default';
+  }
+
+  /** Agent／运维会话：行为档案为 `none`，不跑任何仿真内核。 */
+  function isAgentSession(key) {
+    return behaviorRefOf(key) === 'none';
   }
 
   /**
@@ -4216,38 +4219,14 @@ async function main() {
   }
 
   /**
-   * 平台话术这次怎么进：能力档声明的通道落到当前执行体上。
+   * 平台话术这次怎么进：统一走**首轮前缀**（`prefix`）。
    *
-   * - `none`：每次唤醒都带（引入 `runtime` 段之前的唯一行为）；
-   * - `prefix`：只在首轮唤醒带一次，之后靠会话历史；
-   * - `system`：建会话时交给执行体的 system prompt，唤醒块不再带；
-   * - `tool`：完全不带，模型自己调 `admin（op=get_prompt）`。
-   *
-   * `system` 要求执行体自己有入口（`RUNTIME_PROMPT` 声明）。没有就降到 `prefix`：
-   * 首轮前缀同样只进一次历史，但降级必须被看见（审计 + 日志），不能当成成功。
+   * 会话第一轮把平台话术整份放进唤醒消息，之后靠会话历史；台账在同一条会话内做指纹比对，
+   * 内容没变时只给一行引用。执行体的 system prompt 不参与——那条通道只有部分执行体提供，
+   * 用它会让「同一份话术在两种执行体上生效位置不同」，人格与边界的落点也就跟着漂。
    */
-  function promptChannelOf(key) {
-    const requested = runtimeOf(key).prompt;
-    if (requested !== 'system') return { channel: requested, requested, degraded: false };
-    const channels = agentPlatformPromptChannels(agentPort.id);
-    if (channels.includes('system')) return { channel: 'system', requested, degraded: false };
-    return {
-      channel: 'prefix',
-      requested,
-      degraded: true,
-      reason: `执行体 ${agentPort.id} 没有 system prompt 通道（它提供：${channels.join(' / ') || '无'}），平台话术改用首轮前缀注入`,
-    };
-  }
-
-  // 降级只记一次：这是「方案 + 执行体」的静态事实，不该每次唤醒都刷一条审计。
-  const notedPromptDegrades = new Set();
-  function notePromptDegrade(key, resolved) {
-    if (!resolved.degraded) return;
-    const id = `${key}|${resolved.requested}|${agentPort.id}`;
-    if (notedPromptDegrades.has(id)) return;
-    notedPromptDegrades.add(id);
-    ext.audit.append('passthrough_degraded', { key, requested: resolved.requested, channel: resolved.channel, reason: resolved.reason });
-    log(`⚠️ ${resolved.reason}（会话 ${key}）`);
+  function promptChannelOf() {
+    return { channel: 'prefix', requested: 'prefix', degraded: false };
   }
 
   /**
@@ -4264,12 +4243,10 @@ async function main() {
    * 返回的 plan 同时决定本轮正文（`delivery`）与要不要记账（`track`）。
    */
   function platformPromptDecide(key, sessionId, { forceFull = false } = {}) {
-    const resolved = promptChannelOf(key);
-    notePromptDegrade(key, resolved);
+    const resolved = promptChannelOf();
     const channel = resolved.channel;
     const text = platformPromptFor(key);
-    if (!text || channel === 'tool') return { delivery: 'omit', fp: '', empty: true, full: false, track: false, channel };
-    if (channel === 'system') return { delivery: 'omit', fp: '', empty: false, full: false, track: false, channel };
+    if (!text) return { delivery: 'omit', fp: '', empty: true, full: false, track: false, channel };
     if (promptDeliveryPolicy().platform === 'full') {
       return { delivery: 'full', fp: '', empty: false, full: true, track: false, channel };
     }
@@ -4287,7 +4264,7 @@ async function main() {
 
   /**
    * 平台提示词：QQ 里怎么用工具、怎么说话、怎么等。
-   * 只给带能力档的会话：`capabilityOf(key)` 为空说明这个会话不跑本运行时。
+   * 只给 Agent 会话：纯聊天会话没有本地工具，给了反而是错的行为线索。
    */
   const PLATFORM_PROMPT_ROOT = PLATFORMS_ROOT;
   function platformIdOf(key) {
@@ -4310,10 +4287,11 @@ async function main() {
   }
   /**
    * 唤醒提示里的平台话术：resident + boot。
+   * 直通会话不投：它跑执行体自带的预设，人设与场景说明都该由那份预设负责。
    * ondemand 不进：低频 op 的散文写在磁盘上，模型需要时用 admin（op=get_prompt）(section=ondemand) 现取。
    */
   function platformPromptFor(key) {
-    if (!capabilityOf(key)) return '';
+    if (passthroughOf(key)) return '';
     try {
       const prompt = readPlatformPromptFor(key);
       return renderPlatformText(deliveredPromptText(prompt), platformVarsFor(prompt.id)).trim();
@@ -4401,118 +4379,161 @@ async function main() {
     return String(bridgeCfg?.platforms?.users?.[platformIdOf(key)]?.defaultBehavior ?? '') || 'none';
   }
 
-  // ---- 会话权限级别（P11）----
-  // 桥接侧唯一的权限语义：只决定「这个会话还能不能调用某类平台工具」（见 src/tools/catalog.mjs
-  // 的 LEVEL_ALLOWS）。它不绑能力档、不绑 Agent 平台，也不写对端——对端的权限档由能力档的
-  // `runtime.peerPermission` 在建会话时钉一次（见 pinSessionPeerPermission）。
-  function permissionLevelOf(rawKey) {
+  // ---- 会话权限：执行体权限目录里的条目名 ----
+  // 桥接不维护自己的等级表：目录来自执行体（`permissionPresets.catalog()`），会话档案里存的名字
+  // 原样下发（`/permission <名字>`），具体是什么沙箱与审批策略由执行体解释。
+  let permissionOptions = [];   // [{ value, name, description }]
+  let permissionDefault = '';   // 执行体的默认预设名（catalog 的 defaultPreset）
+
+  async function refreshPermissionCatalog() {
+    try {
+      const { options, defaultPreset } = await agentPort.listPermissionPresets();
+      permissionOptions = (Array.isArray(options) ? options : [])
+        .map((item) => ({
+          value: String(item?.value ?? item?.name ?? ''),
+          name: String(item?.name ?? item?.value ?? ''),
+          description: String(item?.description ?? ''),
+        }))
+        .filter((item) => item.value);
+      permissionDefault = String(defaultPreset ?? '');
+    } catch (error) {
+      // 拿不到目录不致命：会话照常建，权限那一段在界面上标「执行体未提供目录」。
+      log(`读取执行体权限目录失败：${error?.message ?? error}`);
+    }
+    return permissionOptions;
+  }
+
+  function permissionNames() {
+    return permissionOptions.map((item) => item.value);
+  }
+
+  function permissionLabels() {
+    return Object.fromEntries(permissionOptions.map((item) => [item.value, item.name || item.value]));
+  }
+
+  /** 会话想要的权限条目名：档案值 → 全局默认。不保证目录里存在（落位见 permissionResolvedOf）。 */
+  function permissionWantedOf(rawKey) {
     const key = apiKey(rawKey);
-    // 纯聊天会话（没有任何能力档）恒只读：级别只对拿到工具的会话有意义。
-    return resolvePermission({ profile: state.profiles?.[key], global: cfg.permission, chat: !capabilityOf(key) });
+    return resolvePermission({ profile: state.profiles?.[key], global: cfg.permission });
+  }
+
+  /** 落到目录里：存在就用，不存在回落 `workspace-write`；目录未知时不做回落判断。 */
+  function permissionResolvedOf(rawKey) {
+    const wanted = permissionWantedOf(rawKey);
+    if (permissionOptions.length === 0) return { name: wanted, fellBack: false };
+    return pickPermission(permissionNames(), wanted);
   }
 
   /**
-   * 把能力档声明的对端权限档钉一次（只在建会话时）。
+   * 把会话的权限条目钉到执行体（建会话、改权限、发现漂移时各调一次）。
    *
-   * 取值域由执行体自己申报（`PEER_PERMISSIONS`）；它没申报（空数组 = 由对端决定）就不钉，
-   * 但能力档写了 peerPermission 就必须落下去 —— 写不进或回执不符就是失败，调用方据此丢弃会话
-   * （承诺的沙箱与审批策略没生效的会话不能拿来跑活）。
-   * 钉住的结果同时写进档案的 `permissionMirror`：控制台与外部漂移核对都以它为基线。
+   * 目录拿不到或名字不在目录里就落到 `workspace-write`，并在返回值里标 `fellBack` — 权限下不去
+   * 不该丢弃会话（工具面的实际边界由预设里的守卫按会话当前沙箱模式判定）。
    */
-  async function pinSessionPeerPermission(rawKey, { sessionId = null, reason = 'create' } = {}) {
+  async function pinSessionPermission(rawKey, { sessionId = null, reason = 'create' } = {}) {
     const key = apiKey(rawKey);
-    const wanted = String(runtimeOf(key).peerPermission ?? '').trim();
-    if (!wanted) return { ok: true, skipped: true, peerPermission: '' };
-    const declared = agentPlatformPeerPermissions(agentPort.id);
-    if (declared.length && !declared.includes(wanted)) {
-      const error = `能力档要求对端权限档「${wanted}」，但执行体 ${agentPort.id} 只认领 ${declared.join(' / ')}`;
-      ext.audit.append('permission.pin_failed', { key, peerPermission: wanted, reason, error });
-      return { ok: false, error };
+    if (permissionOptions.length === 0) await refreshPermissionCatalog();
+    const resolved = permissionResolvedOf(key);
+    const wanted = resolved.name;
+    if (resolved.fellBack) {
+      ext.audit.append('permission.fell_back', { key, requested: permissionWantedOf(key), applied: wanted, reason });
     }
     const target = sessionId || sessions.get(key);
-    if (!target) return { ok: true, skipped: true, peerPermission: wanted };
+    if (!target) return { ok: true, skipped: true, permission: wanted, fellBack: resolved.fellBack };
     if (!agentPort.supports('permission')) {
-      const error = `执行体 ${agentPort.id} 不支持写权限档，无法落实能力档要求的「${wanted}」`;
-      ext.audit.append('permission.pin_failed', { key, peerPermission: wanted, reason, error });
-      return { ok: false, error };
+      return { ok: true, skipped: true, permission: wanted, fellBack: resolved.fellBack, reason: 'permission_unsupported' };
     }
     try {
       const { value } = await agentPort.applyPermission(target, wanted);
       const ok = permissionCommandSucceeded(value, wanted);
-      ext.audit.append(ok ? 'permission.pin' : 'permission.pin_failed', { key, peerPermission: wanted, reason });
-      if (!ok) return { ok: false, peerPermission: wanted, error: `对端权限档写入回执不符合预期（要求 ${wanted}）` };
+      ext.audit.append(ok ? 'permission.pin' : 'permission.pin_failed', { key, permission: wanted, reason });
+      if (!ok) return { ok: false, permission: wanted, fellBack: resolved.fellBack, error: `执行体权限写入回执不符合预期（要求 ${wanted}）` };
       const profile = ensureSessionProfile(key);
       if (profile) {
         profile.permissionMirror = { preset: wanted, at: Date.now() };
         saveState();
       }
-      return { ok: true, peerPermission: wanted };
+      return { ok: true, permission: wanted, fellBack: resolved.fellBack };
     } catch (error) {
-      ext.audit.append('permission.pin_failed', { key, peerPermission: wanted, reason, error: String(error?.message ?? error) });
-      return { ok: false, peerPermission: wanted, error: String(error?.message ?? error) };
+      ext.audit.append('permission.pin_failed', { key, permission: wanted, reason, error: String(error?.message ?? error) });
+      return { ok: false, permission: wanted, fellBack: resolved.fellBack, error: String(error?.message ?? error) };
     }
   }
 
   /**
-   * 对端档位是否需要重新钉：能力档声明了档位，而档案里记下的不是它（含从没钉过的旧档案）。
-   * 纯聊天会话没有能力档，本就不钉。
+   * 权限条目是否需要重新钉：档案里记下的名字不是当前应生效的名字（含从没钉过的旧档案）。
    */
-  function peerPermissionDrifted(rawKey) {
+  function permissionDrifted(rawKey) {
     const key = apiKey(rawKey);
-    const wanted = String(runtimeOf(key).peerPermission ?? '').trim();
-    if (!wanted) return false;
-    return state.profiles?.[key]?.permissionMirror?.preset !== wanted;
+    return state.profiles?.[key]?.permissionMirror?.preset !== permissionResolvedOf(key).name;
   }
 
   /**
-   * 对端此刻的权限档：对端说什么就是什么。
+   * 对端此刻的权限条目：对端说什么就是什么。
    * 读不出来不等于没改（部分平台的会话要等一次事件才有快照），文案必须把这一点说清。
    */
   async function readAgentPermission(key) {
     const sessionId = sessions.get(key);
     if (!sessionId) return { readable: false, preset: '', text: '', reason: '会话还没建立' };
-    if (!agentPort.supports('permission')) return { readable: false, preset: '', text: '', reason: `执行体 ${agentPort.id} 不支持读写权限档` };
+    if (!agentPort.supports('permission')) return { readable: false, preset: '', text: '', reason: `执行体 ${agentPort.id} 不支持读写权限` };
     try {
       const { preset, text } = await agentPort.readPermission(sessionId);
-      return { readable: Boolean(preset), preset: preset || '', text: String(text ?? ''), reason: preset ? '' : '对端返回里没有可解析的档位' };
+      return { readable: Boolean(preset), preset: preset || '', text: String(text ?? ''), reason: preset ? '' : '对端返回里没有可解析的条目' };
     } catch (error) {
       return { readable: false, preset: '', text: '', reason: String(error?.message ?? error) };
     }
   }
 
-  /** 会话的权限段：级别是档案值（可改），对端权限档只读（改它 = 换能力档）。 */
+  /** 会话的权限段：档案值（`inherit` = 跟随全局）+ 落位后的生效名 + 目录 + 上次下发镜像。 */
   function permissionPayload(rawKey) {
     const key = apiKey(rawKey);
+    const resolved = permissionResolvedOf(key);
     return {
       value: normalizeSessionPermission(state.profiles?.[key]?.permission),
-      effective: permissionLevelOf(key),
-      options: SESSION_PERMISSIONS.map((value) => ({ value, name: PERMISSION_LABEL[value] ?? value })),
-      labels: PERMISSION_LABEL,
-      peerPermission: String(runtimeOf(key).peerPermission ?? ''),
-      peerPin: state.profiles?.[key]?.permissionMirror ?? null,
+      effective: resolved.name,
+      fellBack: resolved.fellBack,
+      options: permissionOptions.map((item) => ({ value: item.value, name: item.name, description: item.description })),
+      labels: permissionLabels(),
+      catalogDefault: permissionDefault,
+      pin: state.profiles?.[key]?.permissionMirror ?? null,
     };
   }
 
   /**
-   * 会话详情 › 「执行体与权限」的唯一数据源（§7.6）：一条请求给全，页面不再为了凑一块去打四个接口。
+   * 会话详情 › 「执行体与权限」的唯一数据源：一条请求给全，页面不再为了凑一块去打四个接口。
    *
-   * 权限分两档：`permission.value/effective` 是档案里的级别（桥接只拿它过滤本会话能调用的平台工具），
-   * `permission.peer` 是对端此刻的权限档 —— 只读展示，读不出来就如实标 `readable: false`
-   * （「读不出来」与「没改过」不是同件事）；能力档没声明对端档位时连读都不读，直接 null。
+   * `permission.value/effective` 是档案值与落位后的条目名，`permission.peer` 是执行体此刻的
+   * 回读值——读不出来就如实标 `readable: false`（「读不出来」与「没改过」不是同件事）。
    */
+  const AGENT_PRESET_OPTIONS = Object.freeze([
+    { value: 'injected', name: '桥接预设' },
+    { value: 'agent-default', name: '执行体默认预设（直通）' },
+  ]);
+
+  /** 会话的预设轴：档案值（`inherit` 跟随全局）+ 可选项 + 全局默认。 */
+  function agentPresetPayload(rawKey) {
+    const key = apiKey(rawKey);
+    const injectable = agentPlatformInjectsPreset();
+    return {
+      mode: agentPresetOf(key),
+      value: state.profiles?.[key]?.agentPreset ?? 'inherit',
+      // 平台没有那份预设有两种：只有直通可选，或两轴都可选。
+      options: (injectable ? AGENT_PRESET_OPTIONS : AGENT_PRESET_OPTIONS.filter((item) => item.value === 'agent-default'))
+        .map((item) => ({ ...item })),
+      catalogDefault: injectable ? normalizeAgentPresetMode(cfg.agentPreset?.default) : 'agent-default',
+    };
+  }
+
   async function sessionAgentPayload(rawKey) {
     const key = apiKey(rawKey);
     const profile = state.profiles?.[key] ?? null;
     const sessionId = sessions.get(key) ?? null;
     if (!profile && !sessionId) return null;
-    const capability = capabilityOf(key);
-    const runtime = runtimeOf(key);
     const impl = agentPlatform(agentPort.id);
     const instance = sessions.instanceOf(key) ?? agentPort.id;
     const permission = {
       ...permissionPayload(key),
-      // 对端此刻的档位：只读展示。读不出来如实标，不拿档案里的旧值充数。
-      peer: runtime.peerPermission ? await readAgentPermission(key) : null,
+      peer: await readAgentPermission(key),
     };
     return {
       key,
@@ -4521,29 +4542,18 @@ async function main() {
       // 会话绑在执行体实例上：与当前活动执行体不一致时界面要标「跟随建会话时的实例」。
       instanceForeign: instance !== agentPort.id,
       agentPlatform: { id: agentPort.id, label: impl?.label ?? agentPort.id },
-      // 会话生效的能力档（含受众与生效方式）与行为档案：界面直接用它渲染两张卡，
-      // 不再单独拉方案定义。
-      capability: capability
-        ? {
-          id: capability.id,
-          label: capability.label,
-          note: capability.note,
-          audience: capability.audience,
-          apply: runtime.apply,
-          peerPermission: runtime.peerPermission,
-          prompt: runtime.prompt,
-        }
-        : null,
+      // 注入预设：用桥接预设还是执行体默认预设；三个轴互相独立，界面按轴渲染。
+      agentPreset: agentPresetPayload(key),
       behavior: behaviorRefOf(key),
-      // 话术怎么进：`degraded` 为真时界面要显示黄条（降级的理由在 reason 里）。
-      promptChannel: promptChannelOf(key),
+      // 话术怎么进：统一首轮前缀，没有降级分支。
+      promptChannel: promptChannelOf(),
       permission,
     };
   }
 
-  /** 能力档的受众是 owner 时，只允许主人与管理员私聊使用。 */
-  function capabilityBlocks(key) {
-    if ((capabilityOf(key)?.audience ?? 'access') !== 'owner') return false;
+  /** Agent／运维会话（行为 `none`）只允许主人与管理员私聊使用。 */
+  function behaviorBlocks(key) {
+    if (!isAgentSession(key)) return false;
     return !(isOwnerPrivate(key) || isAdminPrivate(key));
   }
 
@@ -4574,7 +4584,7 @@ async function main() {
     }
   }
   function passiveAllowed(key) {
-    if (capabilityBlocks(key)) return false;
+    if (behaviorBlocks(key)) return false;
     return profileAccessAllowed('passive', key);
   }
   /** 当前生效的会话 key（供控制台下拉、定时目标、群成员对账等枚举用）。 */
@@ -4594,47 +4604,46 @@ async function main() {
       .map((parsed) => parsed.id);
   }
   function proactiveAllowed(key) {
-    if (capabilityBlocks(key)) return false;
+    if (behaviorBlocks(key)) return false;
     return profileAccessAllowed('proactive', key);
   }
   function schedulerTargetAllowed(key) {
     return proactiveAllowed(key);
   }
-  let permissionCatalog = null;  // DSH permissionPresets/catalog 的预设名列表；null = 未知
 
-  async function refreshPermissionCatalog() {
-    try {
-      const { options } = await agentPort.listPermissionPresets();
-      const names = options.map((o) => String(o.value ?? o.name ?? '')).filter(Boolean);
-      if (names) permissionCatalog = names;
-    } catch (error) {
-      // 拿不到目录不致命：能力档要求的拦位写不进去时，建会话那一步会 fail-closed。
-      log(`读取 DSH 权限预设目录失败：${error?.message ?? error}`);
-    }
-    return permissionCatalog;
+  /** 目录里最严的条目：优先 `read-only`，其次 `workspace-write`，再不行取第一条。 */
+  function mostRestrictivePermission() {
+    const names = permissionNames();
+    if (names.includes('read-only')) return 'read-only';
+    if (names.includes(DEFAULT_PERMISSION)) return DEFAULT_PERMISSION;
+    return names[0] ?? DEFAULT_PERMISSION;
   }
 
   /**
-   * 紧急关闭：把所有会话降为只读。
+   * 紧急关闭：把所有会话降到目录里最严的条目。
    *
-   * 两件事要一起做，缺一条都能被绕过：全局默认改只读（新会话与 inherit 的会话直接受限），
-   * 再把每份档案的 permission 显式写为只读（先前显式设过更高档的会话也被按住）。
-   * 只掐桥接侧的工具闸门——对端权限档不在这里改，真正断掉执行体要靠停止进程。
+   * 三件事一起做：全局默认改成最严条目（新会话与 `inherit` 的会话直接受限）、每份档案的
+   * `permission` 显式写成它（先前选过更高档的会话也按住）、正在跑的会话立刻下发一次。
    */
   async function panicAllSessions(reason = 'manual') {
     try {
-      const permission = { ...(cfg.permission ?? {}), default: 'read-only' };
+      if (permissionOptions.length === 0) await refreshPermissionCatalog();
+      const strictest = mostRestrictivePermission();
+      const permission = { ...(cfg.permission ?? {}), default: strictest };
       saveConfigSection('permission', permission);
       cfg.permission = permission;
       const keys = Object.keys(state.profiles ?? {});
       for (const key of keys) {
         const profile = state.profiles[key];
-        if (profile && typeof profile === 'object') profile.permission = 'read-only';
+        if (profile && typeof profile === 'object') profile.permission = strictest;
       }
       saveState();
-      ext.audit.append('panic', { reason, sessions: keys.length });
-      log(`已把所有会话降为只读（来源 ${reason}，会话 ${keys.length} 个）`);
-      return { ok: true };
+      for (const key of keys) {
+        if (sessions.get(key)) await pinSessionPermission(key, { reason: 'panic' });
+      }
+      ext.audit.append('panic', { reason, permission: strictest, sessions: keys.length });
+      log(`已把所有会话降为「${strictest}」（来源 ${reason}，会话 ${keys.length} 个）`);
+      return { ok: true, permission: strictest };
     } catch (error) {
       log(`⚠️ 紧急关闭失败：${error?.message ?? error}`);
       return { ok: false, error: String(error?.message ?? error) };
@@ -5066,12 +5075,13 @@ async function main() {
     return dshDefaultPreset || '';
   }
 
-  /** 会话的 Agent 预设；返回 undefined 表示「该会话没有可安全使用的 preset」 */
-  function modePreset(key, mode, cfg) {
-    // 直通：能力档明确要求「不装预设」——直通的含义就是不改执行体环境。
-    if (runtimeOf(key).apply === 'passthrough') return undefined;
-    const wanted = mode === 'reserved2' ? (cfg.socialV2?.agentPreset || cfg.agentPreset) : cfg.agentPreset;
-    return resolvePresetName(wanted, { strict: true }) || undefined;
+  /**
+   * 会话的 Agent 预设：注入模式固定用桥接那一份，直通模式返回 undefined（不传 agentPreset，
+   * 由执行体用它自己的默认预设）。名字必须在 DSH 清单里，否则 fail-closed 拒绝建会话。
+   */
+  function modePreset(key) {
+    if (passthroughOf(key)) return undefined;
+    return resolvePresetName(BRIDGE_PRESET_NAME, { strict: true }) || undefined;
   }
 
   /**
@@ -5134,7 +5144,7 @@ async function main() {
   // 指纹怎么拼、什么算「当前会话」在 session/policy.mjs（三条件：准入 + 映射 + 指纹）。
   const sessionPolicyImpl = createSessionPolicy({
     getMode: (key) => effectiveMode(key),
-    modePreset: (key, mode) => modePreset(key, mode, cfg),
+    modePreset: (key) => modePreset(key),
     getModel: (key) => profileModelSignature(key),
   });
 
@@ -5276,7 +5286,7 @@ async function main() {
     // 为什么：`sessionPolicy()` 包含 `modePreset()` 的结果，而 `modePreset()` 依赖
     // `dshPresetIds`（来自 DSH 的 `agentPresets/list`）。启动瞬间或一次瞬时失败时
     // 这个清单可能是空的，`resolvePresetName(strict)` 于是返回 ''，算出来的策略就变成
-    // `["reserved2","",null]` —— 与已存的 `["reserved2","chat-v2",null]` 不等，
+    // `["reserved2","",null]` —— 与已存的 `["reserved2","bridge",null]` 不等，
     // 于是**所有** QQ 会话在这一个 tick 里被集体退役：DSH 会话被停掉归档、agentToken 轮换、
     // 映射删除，每个群的上下文全丢，日志里只有一句「会话权限已变化」。
     // 一次网络抖动换来全体失忆，代价完全不成比例。清单为空时宁可不判定，等下一轮。
@@ -5755,8 +5765,8 @@ async function main() {
   // ── 本地控制台（独立 Web 面板，不依赖 DSH WebUI） ───────────────────────────
   // 模式/角色/静默状态都存 state/*.json，桥接即时感知；此服务只读写这些文件。
   function v2ToolEnabled(flag) {
-    // 会话级收紧只看权限级别（src/session/permission.mjs 的四档）；工具面本身由平台声明决定，
-    // 这里只回答「这个开关是不是被显式关掉了」。
+    // 平台工具是否注册由 tools.yml 的声明决定，会话不放宽也不收紧；这里只回答
+    // 「这个开关是不是被显式关掉了」。权限条目只影响执行体侧，不参与这里的判定。
     // 记忆工具已收编到记忆页（S5）：memory.providers['local-digest'].tools.enabled 优先，
     // 未显式配置时才回落到旧的 socialV2.tools.memory（兼容旧配置，不丢开关）。
     if (flag === 'memory') {
@@ -6018,7 +6028,7 @@ async function main() {
           sendJson({ ok: false, error: '未授权：需要有效的会话令牌', code: 'forbidden' }, 403);
           return;
         }
-        const preset = modePreset(key, effectiveMode(key), cfg);
+        const preset = modePreset(key);
         const action = url.pathname.slice('/api/extensions/hub/'.length);
         try {
           let result;
@@ -6120,7 +6130,7 @@ async function main() {
       //
       // 但「没带令牌」的智能体调用不能一律拒绝：会话令牌只在对话环境的唤醒提示里下发，
       // 跑在完整工具面上的会话本来就没有令牌，而 send（op=send_group_message）
-      // 这类工具必须在那里可用。这些端点各自按权限等级与能力档判定
+      // 这类工具必须在那里可用。这些端点各自按命令权限分级判定
       // （/api/send/* 看会话等级；/api/images/* 强制要令牌；/api/status 对智能体调用只回最小
       // 对象），所以这里把「无令牌智能体调用」限制到非对话环境会话面；整个 /api/socialV2/
       // 前缀一概不放——那里的 token 校验全是 `if (x-agent-token && …)`，放进来就等于退化成
@@ -7457,7 +7467,7 @@ async function main() {
           sendJson({ presets });
           return;
         }
-        // 默认平台（P2）：默认 Agent 平台与默认用户实例。会话行为、能力档都在会话与平台条目上，
+        // 默认平台（P2）：默认 Agent 平台与默认用户实例。行为与预设轴都在会话档案上，
         // 这里只回答「默认装配哪一个」。
         if (url.pathname === '/api/config/runtime') {
           // 默认执行体与默认用户实例都没有单独一份配置：它们读的就是 `platforms.active`，
@@ -7522,19 +7532,9 @@ async function main() {
             return;
           }
         }
-        // 能力预设的桥接侧补丁（工具可见集 / 平台提示词）：只读列表 + 单条保存。
-        /** 能力档被哪些会话显式引用；是否当前 Agent 平台的默认档。 */
-        const capabilityInUse = (capabilityId) => ({
-          sessions: Object.keys(state.profiles ?? {}).filter((key) => state.profiles[key]?.capability === capabilityId),
-          isDefault: DECLARED_DEFAULT_CAPABILITY === capabilityId,
-        });
-        if (req.method === 'GET' && (url.pathname === '/api/runtime/capabilities' || url.pathname === '/api/capabilities')) {
-          // 能力档只写意图：工具面是平台声明，插件行是执行体渲染层的产物，两者都不在这里回显。
-          const capabilities = capabilityStore.list().map((entry) => {
-            const used = capabilityInUse(entry.id);
-            return { ...entry, usedBy: used.sessions, isDefault: used.isDefault };
-          });
-          // Agent 侧工具表来自**当前执行体**的 tools.yml：换执行体就连模块清单与 provider 一起换。
+        // Agent 侧工具表来自**当前执行体**的 tools.yml：换执行体就连模块清单与 provider 一起换。
+        // 工具面不再按会话或档位配置，这里只是给控制台一张「平台声明了什么」的只读清单。
+        if (req.method === 'GET' && url.pathname === '/api/runtime/tool-catalog') {
           const agentId = runningAgentPlatformId();
           sendJson({
             ok: true,
@@ -7542,76 +7542,7 @@ async function main() {
               agentPlatform: agentId,
               agentTools: readAgentPlatformTools({ root: AGENT_PLATFORMS_ROOT, id: agentId }),
             }),
-            capabilities,
           });
-          return;
-        }
-        if (req.method === 'POST' && (url.pathname === '/api/capabilities' || url.pathname === '/api/runtime/capabilities')) {
-          const body = await readBody();
-          const id = String(body?.id ?? '').trim();
-          const label = String(body?.label ?? '').trim() || id;
-          const from = String(body?.from ?? body?.cloneFrom ?? '').trim();
-          try {
-            if (!id) throw new Error('请填能力 id');
-            if (capabilityStore.get(id)) throw new Error('这个能力 id 已存在');
-            const base = from ? capabilityStore.get(from) : null;
-            if (from && !base) throw new Error('模板能力不存在');
-            const created = capabilityStore.save(id, {
-              label,
-              note: body?.note ?? base?.note ?? '',
-              effects: base?.effects ?? {},
-              runtime: base?.runtime,
-              audience: base?.audience,
-              mcp: base?.mcp ?? [],
-              skills: base?.skills ?? [],
-            });
-            ext.audit.append('capability.create', { id, from: from || null });
-            sendJson({ ok: true, capability: created, capabilities: capabilityStore.list() });
-          } catch (error) {
-            sendJson({ ok: false, error: error?.message ?? '创建失败' }, 400);
-          }
-          return;
-        }
-        if (req.method === 'DELETE' && url.pathname.startsWith('/api/runtime/capabilities/')) {
-          const capabilityId = decodeURIComponent(url.pathname.slice('/api/runtime/capabilities/'.length));
-          try {
-            const used = capabilityInUse(capabilityId);
-            if (used.sessions.length) throw new Error(`这套能力正被会话引用（${used.sessions.join('、')}），先换掉再删`);
-            if (used.isDefault) throw new Error('这套能力是当前 Agent 平台的默认档，不能删');
-            const removed = capabilityStore.remove(capabilityId);
-            ext.audit.append('capability.remove', { id: capabilityId });
-            sendJson({ ok: true, removed, capabilities: capabilityStore.list() });
-          } catch (error) {
-            sendJson({ ok: false, error: error?.message ?? '删除失败' }, 400);
-          }
-          return;
-        }
-        if (req.method === 'POST' && /^\/api\/runtime\/capabilities\/[a-z][a-z0-9-]{1,39}\/reset$/.test(url.pathname)) {
-          const capabilityId = decodeURIComponent(url.pathname.split('/')[4]);
-          try {
-            const capability = capabilityStore.reset(capabilityId);
-            ext.audit.append('capability.reset', { id: capabilityId });
-            sendJson({ ok: true, capability, capabilities: capabilityStore.list() });
-          } catch (error) {
-            sendJson({ ok: false, error: error?.message ?? '重置失败' }, 400);
-          }
-          return;
-        }
-        if (req.method === 'PATCH' && url.pathname.startsWith('/api/runtime/capabilities/')) {
-          const capabilityId = decodeURIComponent(url.pathname.slice('/api/runtime/capabilities/'.length));
-          const body = await readBody();
-          try {
-            const saved = capabilityStore.save(capabilityId, {
-              label: body?.label,
-              note: body?.note,
-              mcp: body?.mcp,
-              skills: body?.skills,
-            });
-            ext.audit.append('capability.write', { id: capabilityId, mcp: saved.mcp.length, skills: saved.skills });
-            sendJson({ ok: true, capability: saved, capabilities: capabilityStore.list() });
-          } catch (error) {
-            sendJson({ ok: false, error: error?.message ?? '保存失败' }, 400);
-          }
           return;
         }
         if (req.method === 'POST' && url.pathname === '/api/role') {
@@ -8090,7 +8021,6 @@ async function main() {
         }
         if (req.method === 'POST' && url.pathname === '/api/slang/config') {
           const body = await readBody();
-          const oldPreset = cfg.slang?.learnerPreset;
           const oldWorkspaceTitle = cfg.slang?.workspaceTitle;
           const configFile = path.join(ROOT, 'config.json');
           const file = readConfigObject(configFile);
@@ -8101,7 +8031,6 @@ async function main() {
           if (merged.extractCooldownMs !== undefined) merged.extractCooldownMs = Math.max(0, Math.round(Number(merged.extractCooldownMs) || 0));
           if (merged.injectMax !== undefined) merged.injectMax = Math.min(30, Math.max(1, Math.round(Number(merged.injectMax) || 1)));
           if (merged.autoResearch !== undefined) merged.autoResearch = merged.autoResearch === true;
-          if (merged.learnerPreset !== undefined) merged.learnerPreset = String(merged.learnerPreset ?? '').trim();
           if (merged.workspaceTitle !== undefined) merged.workspaceTitle = String(merged.workspaceTitle ?? '').trim() || 'QQ 黑话学习';
           if (body.inferenceThresholds !== undefined) {
             const raw = Array.isArray(body.inferenceThresholds)
@@ -8113,10 +8042,7 @@ async function main() {
           file.slang = merged;
           atomicWriteJson(configFile, file);
           cfg.slang = { ...cfg.slang, ...merged };
-          if (body.learnerPreset !== undefined && String(body.learnerPreset ?? '').trim() !== String(oldPreset ?? '')) {
-            invalidateSlangLearnerSession();
-            log('黑话学习 preset 已变更，已重置学习会话');
-          } else if (body.workspaceTitle !== undefined && String(body.workspaceTitle ?? '').trim() !== String(oldWorkspaceTitle ?? '')) {
+          if (body.workspaceTitle !== undefined && String(body.workspaceTitle ?? '').trim() !== String(oldWorkspaceTitle ?? '')) {
             invalidateSlangLearnerSession();
             log('黑话学习工作区名已变更，已重置学习会话');
           }
@@ -8248,7 +8174,6 @@ async function main() {
             const resolved = personaResolver ? personaResolver.resolve(key) : null;
             const wake = profile?.wake?.config ?? socialV2?.conversations?.get(key)?.wakeConfig ?? null;
             const userPlatformId = platformIdOf(key);
-            const effectiveCapability = capabilityOf(key);
             sendJson({
               ok: true,
               key,
@@ -8269,27 +8194,17 @@ async function main() {
                 maxChars: Number(cfg.socialV2?.initialPromptMaxChars) || 2000,
               },
               wake,
-              // 会话级选择：`behavior` 的 inherit = 用平台默认行为；`capability` 空 = 用平台默认能力档。
+              // 会话级选择：`behavior` 的 inherit = 用平台默认行为；`agentPreset` 的 inherit = 用全局默认。
               behavior: profile?.behavior ?? 'inherit',
               defaultBehavior: String(bridgeCfg?.platforms?.users?.[platformIdOf(key)]?.defaultBehavior ?? '') || null,
               behaviors: [...(cfg.behaviors?.keys?.() ?? [])],
               effectiveMode: effectiveMode(key),
-              capability: profile?.capability ?? null,
-              defaultCapability: DECLARED_DEFAULT_CAPABILITY || null,
-              // `isDefault` / `apply` 随每一项下发：结论行只需要看当前生效那一项，页面不必自己比。
-              capabilities: capabilityStore.list().map((entry) => ({
-                id: entry.id,
-                label: entry.label,
-                audience: entry.audience,
-                isDefault: entry.id === DECLARED_DEFAULT_CAPABILITY,
-                apply: (entry.runtime ?? CAPABILITY_RUNTIME_DEFAULTS).apply,
-              })),
+              agentPreset: agentPresetPayload(key),
               permission: permissionPayload(key),
-              // 这个会话能调用的工具：平台声明 ∩ 权限级别（求交只在 src/session/tools.mjs 里算一次）。
+              // 这个会话能调用的工具：全局启用的 MCP 集合 + 当前权限能做什么。
               tools: sessionToolsCard({
                 declared: readPlatformTools({ root: PLATFORMS_ROOT, id: userPlatformId }),
-                level: permissionLevelOf(key),
-                capability: effectiveCapability ? { id: effectiveCapability.id, label: effectiveCapability.label } : null,
+                permission: permissionResolvedOf(key).name,
                 platform: platformProfileOf(userPlatformId)?.label ?? userPlatformId,
               }),
               model: profile?.model ?? null,
@@ -8341,11 +8256,11 @@ async function main() {
               else if (!cfg.behaviors?.has?.(raw)) { sendJson({ ok: false, error: '没有这个行为档案' }, 400); return; }
               else patch.behavior = raw;
             }
-            if (Object.hasOwn(body, 'capability')) {
-              const raw = String(body.capability ?? '').trim();
-              if (!raw) patch.capability = null;
-              else if (!capabilityStore.get(raw)) { sendJson({ ok: false, error: '没有这个能力档' }, 400); return; }
-              else patch.capability = raw;
+            if (Object.hasOwn(body, 'agentPreset')) {
+              const raw = String(body.agentPreset ?? '').trim();
+              if (!raw || raw === 'inherit') patch.agentPreset = 'inherit';
+              else if (!AGENT_PRESET_OPTIONS.some((item) => item.value === raw)) { sendJson({ ok: false, error: '预设轴取值无效' }, 400); return; }
+              else patch.agentPreset = raw;
             }
             if (body.access && typeof body.access === 'object') {
               const current = normalizeAccessConfig(state.defaults);
@@ -8397,9 +8312,11 @@ async function main() {
               }
             }
             if (Object.hasOwn(body, 'permission')) {
-              // 权限级别只过滤已使用能力档里的工具，不碰执行体侧权限档（那一档建会话时钉一次）。
-              const raw = String(body.permission ?? 'inherit').trim();
-              if (!SESSION_PERMISSIONS.includes(raw)) { sendJson({ ok: false, error: `权限级别无效：${raw}` }, 400); return; }
+              // 权限条目名原样存盘，能不能用由执行体目录决定；不在目录里就当场拒绝，
+              // 免得存下一个永远落不了位的名字（回落会让界面与实际不一致）。
+              const raw = String(body.permission ?? 'inherit').trim() || 'inherit';
+              const valid = raw === INHERIT_PERMISSION || permissionNames().includes(raw);
+              if (!valid) { sendJson({ ok: false, error: `权限条目无效：${raw}` }, 400); return; }
               patch.permission = raw;
             }
             if (body.prompt && typeof body.prompt === 'object' && Object.hasOwn(body.prompt, 'text')) {
@@ -8444,7 +8361,7 @@ async function main() {
           sendJson({ ok: false, error: '不支持的请求' }, 405);
           return;
         }
-        // P5 会话详情 › 执行体与权限（§7.6）：只读。写权限档是能力档在建会话时的事，
+        // P5 会话详情 › 执行体与权限（§7.6）：只读。改权限条目走会话 PATCH 并即时下发，
         // 级别走 PATCH /profile，所以这里没有对应的写口；AI 也不能读（它不需要知道控制台的判定依据）。
         const sessionAgentMatch = url.pathname.match(/^\/api\/sessions\/(.+)\/agent$/);
         if (sessionAgentMatch) {
@@ -8928,13 +8845,21 @@ async function main() {
           sendJson({ ok: true, send });
           return;
         }
-        // ── 全局配置：权限级别（config.permission；只存默认级别） ───────────────
+        // ── 全局配置：默认权限条目（config.permission；只存默认值） ─────────────
         if (req.method === 'GET' && url.pathname === '/api/config/permission') {
-          sendJson({ ok: true, permission: normalizePermissionConfig(cfg.permission), levels: PERMISSION_LEVELS, labels: PERMISSION_LABEL });
+          if (permissionOptions.length === 0) await refreshPermissionCatalog();
+          sendJson({
+            ok: true,
+            permission: normalizePermissionConfig(cfg.permission),
+            options: permissionOptions.map((item) => ({ ...item })),
+            labels: permissionLabels(),
+            catalogDefault: permissionDefault,
+          });
           return;
         }
         if (req.method === 'POST' && url.pathname === '/api/config/permission') {
           const body = await readBody();
+          if (permissionOptions.length === 0) await refreshPermissionCatalog();
           let next;
           try {
             next = normalizePermissionConfig(body);
@@ -8942,13 +8867,23 @@ async function main() {
             sendJson({ ok: false, error: error?.message ?? '权限配置无效' }, 400);
             return;
           }
+          if (permissionOptions.length && !permissionNames().includes(next.default)) {
+            sendJson({ ok: false, error: `执行体没有这个权限条目：${next.default}` }, 400);
+            return;
+          }
           saveConfigSection('permission', next);
           cfg.permission = next;
           ext.audit.append('config.permission.write', { ...next });
-          sendJson({ ok: true, permission: next, levels: PERMISSION_LEVELS, labels: PERMISSION_LABEL });
+          sendJson({
+            ok: true,
+            permission: next,
+            options: permissionOptions.map((item) => ({ ...item })),
+            labels: permissionLabels(),
+            catalogDefault: permissionDefault,
+          });
           return;
         }
-        // 平台工具的注册开关已并入能力预设的「平台工具」表，不再有独立的全局开关接口。
+        // 平台工具的注册开关在 tools.yml 里声明，不再有独立的全局开关接口。
         if (req.method === 'GET' && url.pathname === '/api/socialV2/activity') {
           sendJson({ ok: true, paused: socialV2.paused });
           return;
@@ -11655,9 +11590,9 @@ async function main() {
             sendJson({ ok: false, error: 'reserved2 模式读取图片必须携带 agent token' }, 403);
             return;
           }
-          // 纯聊天会话的图片已随消息内联，按需图片工具只对跑了能力档的会话开放。
-          if (!capabilityOf(key)) {
-            sendJson({ ok: false, error: '纯聊天会话的图片已自动内联，按需图片工具只对配置了能力档的会话开放' }, 403);
+          // 纯聊天会话的图片已随消息内联，按需图片工具只给 Agent 会话用。
+          if (!isAgentSession(key)) {
+            sendJson({ ok: false, error: '纯聊天会话的图片已自动内联，按需图片工具只给 Agent 会话用' }, 403);
             return;
           }
           if (agentToken && !agentTokenOk(key, agentToken)) {
@@ -11670,7 +11605,7 @@ async function main() {
             sendJson({ ok: false, error: '不在准入范围内' }, 403);
             return;
           }
-          // 服务端开关 = 能力档的「平台工具」表；令牌只决定是否绑定到某个对话环境会话。
+          // 服务端开关 = tools.yml 的平台工具声明；令牌只决定是否绑定到某个对话环境会话。
           if (!v2ToolEnabled('getImages')) {
             sendJson({ ok: false, error: '工具未启用：read_messages（op=get_message_images）' }, 403);
             return;
@@ -11729,10 +11664,10 @@ async function main() {
           const replyToMessageId = body.replyToMessageId;
           const atUserId = body.atUserId ?? null;
           const key = target.key;
-          // 安全边界：纯聊天会话（没有能力档）的自动转发已覆盖正常回复，发送工具不该成为
-          // prompt injection 的越权出口；跑能力档的会话按能力档的「平台工具」表放行。
-          if (!capabilityOf(key)) {
-            sendJson({ ok: false, error: '发送工具只对已配置能力档的会话开放' }, 403);
+          // 安全边界：纯聊天会话的自动转发已覆盖正常回复，发送工具不该成为
+          // prompt injection 的越权出口；Agent 会话按 tools.yml 的平台工具表放行。
+          if (!isAgentSession(key)) {
+            sendJson({ ok: false, error: '发送工具只对 Agent 会话开放' }, 403);
             return;
           }
           if (socialV2.paused && token) {
@@ -12984,6 +12919,11 @@ async function main() {
       if (owner && owner !== agentPort.id) {
         log(`会话 ${key} 的映射属于平台 ${owner}，当前是 ${agentPort.id}：撤销旧映射并按当前平台重建`);
         retireSession(key, { foreign: true });
+      } else if (isGroupKey(key) && state.profiles?.[key]?.chatWorkspace !== true) {
+        // 群聊会话必须落在群聊专用的空目录里：守卫只读得到执行体侧的工作目录，
+        // 靠标记文件认出群聊。旧档案记的是共享目录，重建一次才能换过去。
+        log(`会话 ${key} 是群聊但工作目录还不是群聊目录：退役并重建`);
+        retireSession(key);
       } else if (!isCurrentSession(key, existing)) {
         retireSession(key);
       } else if (getDshHealth(key, existing).status === 'missing') {
@@ -13000,15 +12940,15 @@ async function main() {
           retireSession(key);
         } else {
           if (epoch !== sessionEpoch || !isCurrentSession(key, existing)) throw new Error('会话创建期间已重置或权限已变化');
-          // 对端权限档由能力档声明、建会话时钉一次；能力档换了就重新落下（旧档案没记过也补一次）。
-          // 钉不上的能力会话直接丢弃：承诺的沙箱与审批策略没生效的会话不能拿来跑活。
-          if (peerPermissionDrifted(key)) {
-            const repinned = await pinSessionPeerPermission(key, { reason: 'capability-change', sessionId: existing });
-            if (!repinned.ok && capabilityOf(key)) {
-              log(`⛔ 无法为 ${key} 更新对端权限档：${repinned.error}；丢弃该会话`);
+          // 权限条目建会话时钉一次；档案里的值变了就重新落下（旧档案没记过也补一次）。
+          // 钉不上的 Agent 会话直接丢弃：承诺的沙箱与审批策略没生效的会话不能拿来跑活。
+          if (permissionDrifted(key)) {
+            const repinned = await pinSessionPermission(key, { reason: 'permission-change', sessionId: existing });
+            if (!repinned.ok && isAgentSession(key)) {
+              log(`⛔ 无法为 ${key} 更新权限条目：${repinned.error}；丢弃该会话`);
               try { await agentPort.archiveSession(existing); } catch {}
               retireSession(key);
-              throw new Error(`对端权限档设置失败（${repinned.error}），已拒绝继续使用该会话`);
+              throw new Error(`权限条目设置失败（${repinned.error}），已拒绝继续使用该会话`);
             }
           }
           markDshHealth(key, existing, 'online');
@@ -13018,37 +12958,36 @@ async function main() {
     }
     if (sessionPromises.has(key)) return sessionPromises.get(key);
     const promise = (async () => {
-      const dir = cfg.sessionCwd ? String(cfg.sessionCwd) : path.join(STATE_DIR, 'agents');
-      fs.mkdirSync(dir, { recursive: true });
+      const dir = sessionWorkspaceDir(key);
       let sessionId;
       let lastError = null;
-      // 直通：不装预设、不套沙箱，会话跑在执行体原生环境里。提示通道在这里一次算清：
-      // `system` 要求在建会话那一刻把平台话术交出去，后续唤醒块不再重复带。
+      // 直通：不传 agentPreset，执行体用它自己的默认预设；注入模式下用桥接那一份。
       const passthrough = passthroughOf(key);
-      const promptChannel = promptChannelOf(key);
-      notePromptDegrade(key, promptChannel);
-      const preset = passthrough ? undefined : modePreset(key, effectiveMode(key), cfg);
-      // 非直通会话必须 fail-closed：拿不到内置仿真 preset 就拒绝建会话，绝不让 DSH 用默认 preset
-      // （standard）顶上——那会把 bash/文件读写等本地工具暴露给 QQ 群里的任何人（见 RULES.md「无本地工具」）。
-      // 直通不挂预设，也就没有「preset 不可用」这一档：它本来就不装。
-      const strictPreset = !passthrough;
-      if (strictPreset && !preset) {
-        const wanted = effectiveMode(key) === 'reserved2' ? (cfg.socialV2?.agentPreset || cfg.agentPreset) : cfg.agentPreset;
-        throw new Error(`拒绝为 ${key} 创建会话：能力档 ${capabilityOf(key)?.id ?? '(默认)'} 需要 preset "${wanted}"，但它不在 DSH 可用清单中（${dshPresetIds.join(', ') || '未知'}）。回退到 DSH 默认 preset 会把本地工具暴露给 QQ 群；请先运行 node scripts/setup-dsh.mjs 并重启 DSH。`);
+      const promptChannel = promptChannelOf();
+      const preset = modePreset(key);
+      // 注入模式必须 fail-closed：桥接预设不在 DSH 清单里就拒绝建会话，绝不让执行体用默认预设顶上
+      // ——那会把 shell / 文件读写暴露给 QQ 群里的任何人（见 RULES.md）。
+      if (!passthrough && !preset) {
+        throw new Error(`拒绝为 ${key} 创建会话：桥接预设 "${BRIDGE_PRESET_NAME}" 不在执行体可用清单中（${dshPresetIds.join(', ') || '未知'}）。回退到执行体默认预设会把本地工具暴露给 QQ 群；请先运行 node scripts/setup-dsh.mjs 并重启执行体。`);
       }
-      // 归组：所有 QQ 会话挂到同一个 workspace（幂等创建），GUI 里不再散落「未分组」。
+      // 归组：会话按「群聊 / 运维」各挂一个 workspace（幂等创建），GUI 里不再散落「未分组」。
       try {
         const workspace = await agentPort.createWorkspace({ path: dir });
-        if (workspace.created && cfg.workspaceTitle) {
-          await agentPort.renameWorkspace({ workspaceId: workspace.workspaceId, title: cfg.workspaceTitle });
+        const title = isGroupKey(key) ? 'QQ 群聊' : cfg.workspaceTitle;
+        if (workspace.created && title) {
+          await agentPort.renameWorkspace({ workspaceId: workspace.workspaceId, title });
         }
         const params = { workspaceId: workspace.workspaceId };
         if (preset) params.agentPreset = preset;
-        // `system` 通道：平台话术作为 system prompt 交给执行体，唤醒块里不再带（避免注入两份）。
-        if (promptChannel.channel === 'system') params.systemPrompt = platformPromptFor(key);
         const value = await agentPort.ensureSession(params);
         sessionId = value.sessionId;
         markDshHealth(key, sessionId, 'online');
+        // 记下工作目录已归位，下次复用不必重建。
+        const profile = ensureSessionProfile(key);
+        if (profile && profile.chatWorkspace !== isGroupKey(key)) {
+          profile.chatWorkspace = isGroupKey(key);
+          saveState();
+        }
         // DSH 默认用首条消息/时间命名，侧栏里分不清是哪个群；创建后立刻钉一个确定性标题。
         await nameCreatedSession(key, sessionId);
         if (preset) log(`会话 ${key} 已挂载 preset ${preset}`);
@@ -13056,17 +12995,16 @@ async function main() {
         lastError = error;
       }
       if (!sessionId) {
-        throw new Error(`无法为 ${key} 创建 DSH 会话（能力档 ${capabilityOf(key)?.id ?? '(默认)'}，preset ${preset ?? '无'}）：${lastError?.message ?? '未知原因'}。已拒绝退化为 DSH 默认 preset 会话——那会把本地工具暴露给 QQ 群。`);
+        throw new Error(`无法为 ${key} 创建执行体会话（预设 ${preset ?? '执行体默认'}）：${lastError?.message ?? '未知原因'}。已拒绝退化为执行体默认预设会话——那会把本地工具暴露给 QQ 群。`);
       }
       // 新版 DSH 事件流需要显式 follow 该会话，否则收不到 turn 事件。
       agentEvents.follow(sessionId);
-      // P11：能力档声明了执行体权限档就钉一次；钉不上就丢弃会话 —— 宁可建不出会话，
-      // 也不让它带着默认权限运行。纯聊天会话没有能力档，本就不钉。
-      const pinned = await pinSessionPeerPermission(key, { reason: 'create', sessionId });
+      // 权限条目建会话时钉一次；钉不上就丢弃会话 —— 宁可建不出会话，也不让它带着默认权限运行。
+      const pinned = await pinSessionPermission(key, { reason: 'create', sessionId });
       if (!pinned.ok) {
-        log(`⛔ 无法为 ${key} 设置对端权限档：${pinned.error}；丢弃该会话`);
+        log(`⛔ 无法为 ${key} 设置权限条目：${pinned.error}；丢弃该会话`);
         try { await agentPort.archiveSession(sessionId); } catch {}
-        throw new Error(`对端权限档设置失败（${pinned.error}），已拒绝建会话`);
+        throw new Error(`权限条目设置失败（${pinned.error}），已拒绝建会话`);
       }
       // reset/清空工作区期间创建完成：丢弃，防止旧会话复活
       if (epoch !== sessionEpoch || policy !== sessionPolicy(key) || !passiveAllowed(key)) {
@@ -14018,8 +13956,8 @@ async function main() {
     }
   }
 
-  // 对端权限档漂移巡检：能力档钉下的档位被外部（执行体界面等）改掉 → 发现后按能力档钉回去；
-  // 钉不回去（执行体拒绝/回执不符）就把全平台会话降为只读，绝不让执行体带着更宽的档继续跑。
+  // 权限条目漂移巡检：桥接钉下的条目被外部（执行体界面等）改掉 → 发现后按档案钉回去；
+  // 钉不回去（执行体拒绝/回执不符）就把全平台会话降为最严条目，绝不让执行体带着更宽的档继续跑。
   {
     const t = setInterval(() => {
       void (async () => {
@@ -14032,11 +13970,11 @@ async function main() {
           const { readable, preset } = await readAgentPermission(key);
           if (!readable || preset === pinned) continue;
           ext.audit.append('permission.drift', { key, sessionId, expected: pinned, actual: preset });
-          log(`🚨 ${key} 的对端权限档被外部改为 ${preset}（能力档钉的是 ${pinned}），正在按能力档钉回`);
-          const restored = await pinSessionPeerPermission(key, { reason: 'external-drift' });
+          log(`🚨 ${key} 的权限条目被外部改为 ${preset}（桥接钉的是 ${pinned}），正在钉回`);
+          const restored = await pinSessionPermission(key, { reason: 'external-drift' });
           if (restored.ok) continue;
-          log(`⛔ 钉回失败（${restored.error}），按安全策略把全平台会话降为只读`);
-          await sendOwnerDirect(`🚨 告警：${key} 的对端权限档被外部改成「${preset}」（应为「${pinned}」），钉回失败，已把所有会话降为只读。请检查是否有人在执行体界面操作。`);
+          log(`⛔ 钉回失败（${restored.error}），按安全策略把全平台会话降为最严条目`);
+          await sendOwnerDirect(`🚨 告警：${key} 的权限条目被外部改成「${preset}」（应为「${pinned}」），钉回失败，已把所有会话降为最严条目。请检查是否有人在执行体界面操作。`);
           await panicAllSessions('external-drift');
           return;
         }
@@ -15878,12 +15816,19 @@ async function main() {
 
     const tokenNotice = tokenMiss.notice(key);
     const bfNotice = backfillNotices.get(key);
+    const chat = parseKey(String(key ?? ''))?.kind === 'group';
 
     return {
       key,
       reason,
       blockPlan,
       preSleepMs,
+      safetyText: buildSafetyPrompt({
+        permission: permissionResolvedOf(key).name,
+        engine: behaviorEngineOf(behaviorRefOf(key)),
+        chat,
+        agentDefault: agentPresetOf(key) === 'agent-default',
+      }),
       platformPrompt: platformPromptTextFor(key, blockPlan?.platform),
       behaviorPrompt: behaviorPromptTextFor(key, blockPlan?.behavior),
       roleName,
@@ -15920,6 +15865,12 @@ async function main() {
       identityText: selfIdentityTextV2(),
       agentToken: st.agentToken,
       preSleepMs: Math.max(0, Number(cfg.socialV2?.wake?.preSleepWaitMs) || 300000),
+      safetyText: buildSafetyPrompt({
+        permission: permissionResolvedOf(key).name,
+        engine: behaviorEngineOf(behaviorRefOf(key)),
+        chat: parseKey(String(key ?? ''))?.kind === 'group',
+        agentDefault: agentPresetOf(key) === 'agent-default',
+      }),
     }).text;
   }
 
@@ -16749,23 +16700,26 @@ async function main() {
         const labels = payload?.labels ?? {};
         const lines = [
           `本会话权限：${labels[payload?.effective] || payload?.effective || '—'}（${payload?.value === 'inherit' ? '跟随全局' : '单独设置'}）`,
-          `可选：${(payload?.options ?? []).map((level) => `${level}=${labels[level] || level}`).join(' / ')}`,
-          '用法：/perm <级别>；/perm show 只看状态。',
+          `可选：${(payload?.options ?? []).map((level) => `${level.value}=${level.name || level.value}`).join(' / ')}`,
+          '用法：/perm <条目名>；/perm show 只看状态。',
         ].filter(Boolean);
         return lines.join('\n');
       },
       set: async (key, level) => {
         const raw = String(level || '').trim();
-        if (!SESSION_PERMISSIONS.includes(raw)) return { ok: false, error: `级别无效：${raw}` };
+        const valid = raw === INHERIT_PERMISSION || permissionNames().includes(raw);
+        if (!valid) return { ok: false, error: `条目无效：${raw}` };
         try {
-          // 权限级别只过滤能力档里的工具；执行体侧那一档由能力档决定，命令里不改。
           const stored = ensureSessionProfile(key);
           stored.permission = raw;
           state.profiles[apiKey(key)] = stored;
           saveState();
           ext.audit.append('permission.change', { key, level: raw, by: 'command' });
+          // 命令改完立刻下发一次：QQ 侧改了权限却要等上下文重建才生效，等于没改。
+          const pinned = await pinSessionPermission(key, { reason: 'command' });
           const payload = permissionPayload(key);
           const label = payload?.labels?.[payload?.effective] || payload?.effective;
+          if (!pinned.ok) return { ok: false, error: `已存盘但下发失败：${pinned.error}` };
           return { ok: true, text: `已切到${label}` };
         } catch (error) {
           return { ok: false, error: error?.message ?? String(error) };

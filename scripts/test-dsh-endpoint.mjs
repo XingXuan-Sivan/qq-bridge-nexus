@@ -126,12 +126,9 @@ test('连接层接线：留空自动识别时，DSH 不可用期间定期重新�
 });
 
 test('preset：不再使用 DSH 0.2.1 不认的提示词变量（cwd）', () => {
-  // 源侧：能力档（预设正文在 render.yml 的 persona 段，两边都不许出现 {{cwd}}）。
-  for (const name of fs.readdirSync(new URL('../profiles/agent-platforms/dsh/capabilities/', import.meta.url))) {
-    if (!name.endsWith('.yml')) continue;
-    const f = new URL(`../profiles/agent-platforms/dsh/capabilities/${name}`, import.meta.url);
-    assert.ok(!fs.readFileSync(f, 'utf8').includes('{{cwd}}'), `${name} 不得使用 {{cwd}}`);
-  }
+  // 源侧：预设正文在 render.yml 的 persona.header 与各行正文里，全文件都不许出现 {{cwd}}。
+  const render = new URL('../profiles/agent-platforms/dsh/render.yml', import.meta.url);
+  assert.ok(!fs.readFileSync(render, 'utf8').includes('{{cwd}}'), 'render.yml 不得使用 {{cwd}}');
   for (const f of fs.readdirSync(new URL('../artifacts/dsh/qq-agent-presets/presets/', import.meta.url))) {
     assert.ok(!fs.readFileSync(new URL(`../artifacts/dsh/qq-agent-presets/presets/${f}`, import.meta.url), 'utf8').includes('{{cwd}}'), `${f} 不得使用 {{cwd}}`);
   }

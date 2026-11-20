@@ -136,24 +136,27 @@ test('keyPath 与 normalizeProfile 的边界', () => {
   assert.equal(keyPath('bad'), null);
   const fresh = normalizeProfile({ version: 2, key: 'qq:group:1' }, { key: 'qq:group:1' });
   assert.equal(fresh.behavior, 'inherit');
-  assert.equal(fresh.capability, null);
+  assert.equal(fresh.agentPreset, 'injected');
   assert.equal(normalizeProfile({ version: 2, key: 'qq:group:2' }, { key: 'qq:group:1' }), null);
 });
 
-test('v2 档案的 planId / mode 改写成能力档 + 行为', () => {
+test('旧档案的 planId / mode 只改写行为，直通档迁移成 agent-default', () => {
   const byPlan = normalizeProfile({ version: 2, key: 'qq:group:1', planId: 'social-v2' }, { key: 'qq:group:1' });
-  assert.equal(byPlan.capability, 'chat-v2');
+  assert.equal(byPlan.agentPreset, 'injected');
   assert.equal(byPlan.behavior, 'social-v2');
-  // 没有 planId 的老档案只有 mode：引擎能改写，能力档继续跟随 Agent 平台的默认档。
+  // 没有 planId 的老档案只有 mode：行为能改写，注入预设继续跟随全局默认。
   const byMode = normalizeProfile({ version: 2, key: 'qq:group:1', mode: 'reserved' }, { key: 'qq:group:1' });
-  assert.equal(byMode.capability, null);
   assert.equal(byMode.behavior, 'social-v1');
-  // 新字段写了就用新字段，旧 planId 不再参与。
+  // 老档案的 direct 能力档 = 直通，升级后必须仍然是直通。
+  const direct = normalizeProfile({ version: 3, key: 'qq:group:1', capability: 'direct', behavior: 'none' }, { key: 'qq:group:1' });
+  assert.equal(direct.agentPreset, 'agent-default');
+  assert.equal(direct.behavior, 'none');
+  // 新字段写了就用新字段，旧字段不再参与。
   const explicit = normalizeProfile(
-    { version: 3, key: 'qq:group:1', planId: 'social-v2', capability: 'readonly', behavior: 'none' },
+    { version: 4, key: 'qq:group:1', capability: 'direct', agentPreset: 'injected', behavior: 'none' },
     { key: 'qq:group:1' },
   );
-  assert.equal(explicit.capability, 'readonly');
+  assert.equal(explicit.agentPreset, 'injected');
   assert.equal(explicit.behavior, 'none');
 });
 

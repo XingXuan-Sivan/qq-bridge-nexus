@@ -66,8 +66,8 @@ export function parseOwnerCommand(text) {
 export const ADMIN_HELP = [
   '【管理通道命令】（由桥接直接执行，不经过 AI）',
   '/status —— 运行概览（会话权限分布、待审批、人物库、审计链）',
-  '/perm show —— 查看本会话权限；/perm <级别> —— 改本会话权限（只读 / 工作区读写 / 完全访问 · 每次确认 / 完全访问）',
-  '/panic —— 紧急关闭：全部会话降为只读并退役当前执行体会话',
+  '/perm show —— 查看本会话权限；/perm set <条目名> —— 改成执行体目录里的某个权限条目',
+  '/panic —— 紧急关闭：全局默认与所有会话降为目录里最严的权限条目，并对运行中的会话即时下发',
   '/approvals —— 查看待审批；回复「通过 #编号」/「拒绝 #编号」',
   '/whois <QQ> · /people [关键词] · /review —— 人物档案与待审核',
   '/person <QQ> name <称呼> | level <熟悉度> | avoid/ok <偏好> | alias <QQ> | forget',

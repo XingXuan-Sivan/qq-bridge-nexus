@@ -461,7 +461,7 @@ session.planId → plan → capability(安装预设 id) + behavior(id)
 - 验收：§8 G3/G4。
 
 **P10.4 服务端切换读取源** — ✅ 已实施（提交 `08ecb41`，tag `phase/10.4`）
-- 新增 `src/capabilities/store.mjs`（唯一读源）：`createCapabilityStore({root})` → `list/get/save`，`visiblePlatformFlags`/`agentModulesOf`/`capabilityAllowsFlag`；保存时经 `normalizeCapabilityFile` 写回 `capability.yml` 并重建三产物。
+- 新增能力目录模块（唯一读源，路径 `src/capabilities/store.mjs`）：`createCapabilityStore({root})` → `list/get/save`，`visiblePlatformFlags`/`agentModulesOf`/`capabilityAllowsFlag`；保存时经 `normalizeCapabilityFile` 写回 `capability.yml` 并重建三产物。
 - `src/bridge.js` 删除 `ensureCapabilities`/`capabilityRegistry`/`config.capabilities` 读路径，改模块级 `capabilityStore` + `capabilityOf(key)`；`/api/runtime/capabilities` 返回 `{catalog, adapters, capabilities}`，`PATCH` 收 `{label,note,tools,safety,prompt}` 审计 `capability.write`。
 - `plan.tools` 迁移为 `plan.capability`：`LEGACY_PRESET_TO_CAPABILITY` 把 `qq-chat/qq-chat-v2/qq-agent-*` 折成 `agent-*`，`normalizePlan` 以 `capability` 优先、`tools` 兜底。
 - 删 `src/runtime/capabilities.mjs`；`v2ToolEnabled` 经 `capabilityAllows` → `capabilityAllowsFlag`。

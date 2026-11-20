@@ -1,7 +1,6 @@
 # 桥接扩展平台（MCP / 技能 / 插件 / 预设）设计方案
 
-> 状态：**方案评审中（2026-11-08），未动工**。
-> 补记（2026-11-17，S5）：能力档已改为只写意图（`effects` / `runtime` / `behavior` / `audience` / 顶层 `mcp` / `skills`），插件行与预设展示名改由 `profiles/agent-platforms/<id>/render.yml` + `adapters/render.mjs` 渲染；旧的结构化预设编辑器（`src/presets/`）已连同 `templates/rows.yml` 删除，扩展授权改在「平台 › 能力」面板里改（见 [CAPABILITY_CONTRACT.md](CAPABILITY_CONTRACT.md) §3.4 与 [CONSOLE.md](CONSOLE.md) §9）。本文其余部分是评审时的形态，保留作设计依据。
+> 状态：**设计记录（2026-11-08 评审）**，其中「扩展授权」一节的设计目标已被现行模型取代 —— 扩展不再按预设授权：MCP 页的 `enabled` 与技能页的 `active` 就是全局默认，Hub 只做目录与调用，不按会话求交（见 [PRESET_PERMISSION_MODEL.md](PRESET_PERMISSION_MODEL.md) §五、[CONSOLE.md](CONSOLE.md) §9）。单份预设的生成链、`qq-tool-restrict` / `qq-approval-gate` 的现行判定见 §8.1 与 [PRESET_PERMISSION_MODEL.md](PRESET_PERMISSION_MODEL.md) §一/§四；其余章节保留评审当时的形态，凡与现行模型冲突处以上述两篇为准。
 > 关系：本文修订 ](./_internal/PLUGIN_ROADMAP.md) §9/§10 中「MCP 清单管理、skills、插件市场、平台适配器不做/暂缓」的旧结论；实施顺序以本文为准。
 > 读者：负责扩展页、DSH 预设、MCP 接入与插件市场的实现者。
 
@@ -14,9 +13,9 @@
 核心决定：
 
 1. **桥接聚合**：对 DSH 暴露一个稳定的扩展入口，不让每次增删 MCP / 技能都重启 DSH。
-2. **统一目录**：`extensions/` 放数据型扩展，`src/extensions/` 放实现，`state/extensions/` 放运行态；现有 `plugins/`、`skills/`、`profiles/agent-platforms/dsh/capabilities/` 继续作为内置来源，由 catalog 合并，不立刻大搬迁。
+2. **统一目录**：`extensions/` 放数据型扩展，`src/extensions/` 放实现，`state/extensions/` 放运行态；现有 `plugins/`、`skills/` 继续作为内置来源，由 catalog 合并，不立刻大搬迁。
 3. **预设是授权中心**：MCP 工具、技能、插件注入、工具清单都按 DSH preset 配置；预设可结构化编辑，也允许直接改 YAML 高级编辑。
-4. **默认保守、能力可显式解锁**：默认 preset 是安全集；开发者可以定义/选择 `workspace`、`operator` 甚至绑定到群。系统给警告与审计；临时 `arm` 只活在本次进程，长期权限靠建会话时的 preset。
+4. **默认保守**：默认预设只挂桥接需要的行；本地执行能力由执行体权限条目与守卫决定，不由预设声明。
 5. **两档暴露**：默认用 `ext_list` / `ext_describe` / `ext_call` 元工具吸收长尾与动态扩展；高频且稳定的工具再「提升」为带命名空间的直连工具。纯元工具会把参数校验退化成字符串 JSON，纯直连会把所有工具塞进所有预设的 schema，两者都不够好。
 6. **市场不建中心服务器**：复用「索引 JSON（provider + id）+ GitHub 安装源 + staging/备份回滚」；如果要做「扫描 GitHub 目标仓库」，作为独立的 source adapter，而不是假装 AstrBot 已经这么做。
 7. **先修事故**：`compress` 被 `qq-tool-restrict.mjs` 的执行期 guard 拒绝，是当前最高优先级；它是模型侧压缩工具，不属于本地执行面。
@@ -30,24 +29,24 @@
 | 页面 | 现在能做什么 | 缺口 |
 | --- | --- | --- |
 | 插件 | 列表、启停、重载、详情、zip/目录安装、卸载、注入块、运行设置 | 插件配置不可改；无测试/日志/市场；`plugins.<id>.config` 只读 |
-| MCP | 内置 server 真实工具清单；外部 MCP 新增/编辑/测试/刷新/日志/删除；Hub 元工具 | 技能尚未接入 Hub；预设策略目前只有 `chat-v2` 的 `extensions.yml`，编辑器在 P3 |
-| 技能 | 只读扫描 `SKILL.md` | 不能安装、编辑、启停、删除；不能分配 preset |
+| MCP | 内置 server 真实工具清单；外部 MCP 新增/编辑/测试/刷新/日志/删除；Hub 元工具 | 技能尚未接入 Hub；「哪个预设能用」不再是配置项 —— 启停即全局默认 |
+| 技能 | 只读扫描 `SKILL.md` | 不能安装、编辑、启停、删除；启停即全局默认，没有按预设分配 |
 | 工具参考 | 已并入 MCP 页（server 概览 + 工具参考） | 独立页面与导航已移除，旧 `#reference` 重定向到 `#mcp` |
-| 预设 | 改提示词只能改 `chat` / `chat-v2` | 五个 preset 写死在 `profiles/agent-platforms/dsh/capabilities/`；工具白名单藏在 `qq-tool-restrict.mjs`，不可见；三个 `readonly`/`workspace`/`full` 无入口 |
+| 预设 | 只读查看单份预设的行表与工具面 | 只有 `profiles/agent-platforms/dsh/render.yml` 一份；工具白名单由 `qq-tool-restrict.mjs` 在执行期按沙箱模式判定，界面只给只读结论 |
 
 关键代码位置：
 
 - `src/bridge.js:5309-5319` 的 `GET /api/extensions`：MCP 是 3 条字面量；`snowluma-safe` 的 `tools` 为空，但 `src/mcp-snowluma-safe.js:383-1463` 实际注册 36 个 `qq_*` 工具。
 - `public/console/pages/reference/fields.js:5-15`：9 条硬编码工具说明，页面不发请求。
 - `src/bridge.js:5321-5329`：`GET /api/presets` 只回 `{id, trust}`。
-- `profiles/agent-platforms/dsh/capabilities/<id>.yml` 是 preset 权威源（意图段：`effects` / `runtime` / `behavior` / `audience` / `mcp` / `skills`）；插件行与展示名在同平台的 `render.yml`，由 `adapters/render.mjs` 编译；`artifacts/dsh/qq-agent-presets/presets/*.patch.yml` 是生成物；`setup-dsh.mjs` 安装进 DSH profile。
-- `artifacts/dsh/qq-agent-presets/qq-tool-restrict.mjs:244-252`：执行期 guard 只放行 `SAFE_EXACT`（`ask_user_question`、`todo_write`）、三个 MCP 前缀与 L1 只读工具；`compress` 被拒。
+- `profiles/agent-platforms/dsh/render.yml` 是预设权威源（`preset` + 行表 + `compaction` + `persona.header`）；`adapters/render.mjs` 编译，`artifacts/dsh/qq-agent-presets/presets/bridge.patch.yml` 是生成物；`adapters/install.mjs` 安装进 DSH profile。预设只有这一份，id `bridge`。
+- `artifacts/dsh/qq-agent-presets/qq-tool-restrict.mjs`：注册期摘除派生/集成类工具；执行期按 `sandboxPolicy.resolve({session}).mode` 与工作目录判定，群聊会话（工作目录带 `.qq-bridge-chat-workspace` 标记）只放行 QQ 平台工具与只读检索；`compress` 属于模型侧无害工具，放行。
 
 ### 1.2 三个结构性问题
 
 1. **没有统一模型**：插件、技能、MCP、预设各自一套目录、状态、接口、页面；前端只能「有就显示、没有就留空」。
 2. **扩展改动与 DSH 生命周期绑死**：加 MCP server 要改 DSH profile、重启/重连；预设改 YAML 要手工 build/install；MCP 工具清单是连接时快照。
-3. **授权不可见**：什么 preset 能用哪些工具、哪些 MCP、哪些技能，藏在 YAML 与 `qq-tool-restrict.mjs` 里；控制台看不到，也就无法安全地让人改。
+3. **授权不再分层**：MCP 与技能的启停是全局默认，没有「哪个预设能用」这一层；工具面的收窄仍由 `qq-tool-restrict.mjs` 在执行期按沙箱模式判定，界面只展示只读结论。
 
 ### 1.3 `compress` 事故
 
@@ -66,7 +65,7 @@
 1. **桥接是扩展的 source of truth，DSH 只看到稳定入口。**
 2. **配置态与运行态分离**：JSON 是配置态；连接、工具清单、错误是运行态；不能用「配置写成功」冒充「运行态已生效」。
 3. **按 preset 授权，不按进程全局授权。** 同一个桥接进程可能服务 QQ 群、owner 私聊、运维 Agent；授权必须从会话 → preset → 扩展条目逐层求交。
-4. **默认保守、能力可显式解锁**：默认 preset 不含本地执行/文件/子代理；开发者可以选择或定义 `workspace` / `operator` preset，甚至把它接入群。系统在保存、绑定、首次生效时给警告并审计；临时 `arm` 仅本次进程，重启解除，长期权限由建会话时的 preset 决定——最终决定权在开发者。
+4. **默认保守**：默认预设不含本地执行/文件/子代理；需要这些能力时由执行体权限条目与守卫在执行期决定，不由预设声明。
 5. **保存前校验，失败可回滚**：安装、改 YAML、改 MCP 配置都走 staging/备份；不把半成品写进权威目录。
 6. **控制台先展示真实状态，再加写操作。** 不做「假开关」；不能执行的按钮不放。
 7. **不为兼容而保留旧实现**：v1 只读接口在 v2 页面落地时同步替换；不长期维护两套 catalog。
@@ -82,7 +81,7 @@
 | `mcp` | 一个 MCP server（stdio / SSE / Streamable HTTP）及其工具 | `extensions/mcp/<id>/server.json`，内置 server 仍由 `src/mcp-*.js` 提供 | 连接、工具清单、健康、错误 |
 | `skill` | 一份 `SKILL.md`，只注入 name/description，正文按需读 | `extensions/skills/<id>/SKILL.md`，内置来源 `DSH_HOME/skills`、仓库 `skills/`、插件自带 skills | 扫描结果、启用状态 |
 | `plugin` | 桥接进程内插件（钩子 / 人格 provider / 命令 / 注入块） | `plugins/<id>/plugin.json` + `plugins.json` | 加载状态、钩子、调用计数 |
-| `preset` | DSH agent preset（提示词、工具面、compaction、MCP/技能授权） | `profiles/agent-platforms/dsh/capabilities/<id>.yml`（意图）+ `profiles/agent-platforms/dsh/render.yml`（行模板与展示名） | 安装后的 patch / 当前会话绑定 |
+| `preset` | DSH agent preset（提示词、工具面、compaction） | `profiles/agent-platforms/dsh/render.yml` | 安装后的 patch / 当前会话的 `agentPreset` 开关 |
 
 说明：`preset` 不是「扩展」本身，但它是扩展授权的中心，所以放进同一个 catalog 视图；不把 preset 伪装成可安装插件。
 
@@ -125,7 +124,7 @@ state/extensions/               # 运行态（不提交）
   staging/                      # 安装临时目录
 ```
 
-现有 `plugins/`、`skills/`、`profiles/agent-platforms/dsh/capabilities/` **不搬**：catalog 通过 source adapter 合并；等 P4 市场稳定后再评估是否把第三方数据迁到 `extensions/`。
+现有 `plugins/`、`skills/` **不搬**：catalog 通过 source adapter 合并；等 P4 市场稳定后再评估是否把第三方数据迁到 `extensions/`。
 
 ### 3.4 Catalog 条目
 
@@ -166,7 +165,7 @@ state/extensions/               # 运行态（不提交）
 | 启停 / 配置 / 测试 / 刷新 | 允许（按类型能力） | 允许 |
 | 删除 / 卸载 / 改名 / 覆盖 | 禁止 | 允许 |
 | 更新 | 随桥接发布，不单独更新 | 允许按 source 更新，失败回滚 |
-| 物理位置 | 保持现有目录（`src/mcp-*.js`、`plugins/`、`skills/`、`profiles/agent-platforms/dsh/capabilities/`） | 统一 `extensions/<kind>/<id>/` |
+| 物理位置 | 保持现有目录（`src/mcp-*.js`、`plugins/`、`skills/`） | 统一 `extensions/<kind>/<id>/` |
 
 - 内置项由 source adapter 提供 manifest，catalog 标记 `source: "builtin"`；不要求把现有内置搬进 `extensions/`。
 - 内置项也必须有稳定 id、可显示的工具/技能/配置 schema；不能因为“内置”就只给一行只读摘要。
@@ -256,54 +255,36 @@ running → stopping → stopped
 - **测试**：临时 client 连接 → `tools/list` → 断开，返回工具数与耗时，不污染运行态。
 - **回滚**：新增 server 先测连再落盘；更新失败恢复旧配置；启动失败保留配置但标 error，不删用户数据。
 
-### 4.5 按会话 / 预设授权
+### 4.5 扩展授权：全局启停
 
-授权解析顺序：
+MCP 与技能没有「按会话 / 按预设」这一层授权：MCP 页的 `enabled`、技能页的 `active` 就是全局默认，Hub 只按这些状态暴露工具与技能。
 
-1. 会话是否有显式禁用（P4 再引入）；
-2. 会话 profile 的 `presetId`（未指定则用全局默认 preset）；
-3. preset 的 `extensions.mcp.allow` / `extensions.skills.allow` / `extensions.promote`；
-4. catalog 的 `enabled` 与 `health`；
-5. 工具级 `allow` / `deny`（deny 优先）。
+- 内置 QQ MCP（`mcp__snowluma__*`）：始终可见，工具面由 `socialV2.tools` 与守卫收窄。
+- 外部 MCP：创建时的开关决定是否启用；启用即对全部会话可见，桥接不做会话级二次授权。
+- 技能：`active` 的技能进入 `core-skills` 注入清单（`name` + `description` + 路径），正文由模型按需读。
+- 工具级 `deny` 由两个插件给：`qq-tool-restrict.mjs`（注册期摘除派生/集成类工具）与 `qq-approval-gate.mjs`（`tools/pre-execute` 上决定 allow / ask / deny）。
 
-默认值：
+### 4.6 能力边界：权限条目 → 沙箱模式 → 守卫与闸门
 
-- 内置 QQ MCP：保持现有 `mcp__snowluma__*` 行为；只由 preset 与 `socialV2.tools` 控制。
-- 外部 MCP：**是否启用由创建时的开关决定**；授权由创建时选择的 preset 决定。桥接不强制默认关闭，也不强制“未授权”。
-- 技能：默认不进注入清单；预设勾选后才进入 `core-skills`。是否默认勾选由创建/编辑者决定。
-- 提升工具：默认空；只对显式声明的 preset 提供。
+桥接不自建等级表：权限轴的值就是执行体权限目录里的条目名，桥接只保存名字、只透传 `/permission <条目名>`。执行期两个插件从 `ctx.sandboxPolicy.resolve({session})` 取 `mode` 与工作目录，按下表判定：
 
-### 4.6 能力档位与解锁
-
-默认 preset 是安全集；高权限不是“系统不提供”，而是“默认模板不提供，开发者可以自己定义/选择”。
-
-| 档位 | 能力 | 默认 preset | 说明 |
-| --- | --- | --- | --- |
-| `safe` | QQ MCP、搜索、记忆、`compress`、ask/todo | `chat-v2` | 群/好友默认；不含文件/执行 |
-| `workspace` | 读写 DSH 工作区、查看文件、项目操作；不含任意 shell | 可新建或基于 `workspace` | 可由开发者绑定到群 |
-| `operator` | shell、进程、完整 DSH 能力，包括操作电脑 | 可新建或基于 `full` | 可由开发者绑定到群 |
-| `custom` | 按工具 allow/deny 自由组合 | 用户定义 | 工具清单以 catalog 为准 |
+| 沙箱模式 | 守卫 `qq-tool-restrict` | 闸门 `qq-approval-gate` |
+| --- | --- | --- |
+| `read-only` | 放行 SAFE、只读文件、web 与 MCP 前缀；写类、shell、终端、office 一律拒 | 其余 deny |
+| `workspace-write` | 追加写类（`write` / `edit` / `str_replace_editor` / `apply_patch`）与未知工具 | 白名单写 allow，其余 ask |
+| `danger-full-access` | 追加 shell、终端、`create_worktree`、office | allow |
+| 群聊（工作目录带 `.qq-bridge-chat-workspace`） | 只放行 QQ 平台工具与只读检索 | 其余 deny |
 
 规则：
 
-- **默认模板保守，自定义不设上限。** `safe` / `workspace` / `operator` 只是内置模板；开发者可以 clone、改工具清单、绑到任意会话。
-- **高权限可入群。** 不强制“只能 owner 私聊”；在预设绑定/会话切换/首次生效时显示明确警告（会执行命令、读写文件、可操作电脑），确认后按开发者选择执行。
-- **`arm` 只改 Hub 授权，不改 DSH preset。** 它可以把当前会话在 Hub 层临时提升到另一个能力档位（例如 `/arm workspace`），但只覆盖经 Hub 暴露的扩展/MCP 工具；不会让已经创建的 DSH 会话获得 `read/write/edit/pwsh` 等原生工具。原生工具仍由建会话时的 preset 决定。`arm` 授权默认只活在本次进程内，重启自动解除；要长期高权限，应在建会话时选高权限 preset。
-- **guard 以 preset 声明为准。** 已知工具按 catalog 风险分级；默认安全集不含危险工具；自定义 preset 可以显式 allow；未在 catalog 中声明的工具仍拒绝（防止拼写/注入绕过），但不是把危险工具永久焊死。
-- **审计不阻断。** 记录谁在哪个会话、哪个 preset、什么时候使用了高权限工具；是否弹确认由 preset 的 `confirmDangerous` 决定（默认建议开启，但不是硬编码）。
-- 现有 `readonly` / `workspace` / `full` 可作为档位模板；是否需要把它们从 closed-agent 专用改成可复用 preset，在 P2 实现时确认。
+- **fail-closed**：拿不到 `exec.agent` 或执行体解析失败，只放行 SAFE 集，其余按拒绝处理。
+- **不放宽上游**：闸门只在上游返回 `ask` 时介入，不把上游的 deny/ask 改成 allow。
+- **审计不阻断**：拒因文案带工具名与当前权限，写入审计；`ask` 给中英两份 `displayReason`。
 
-### 4.7 `arm` 与切换预设的边界
+### 4.7 预设与权限变更何时生效
 
-DSH 的 `agentPresets.select()` 只允许在会话第一轮开始前调用；一旦会话已开始过一轮（`turnBoundary.lastTurn > 0` 或有未结束回合），会抛 `agent-preset/locked`。DSH 没有 rebind / 热换 preset 的公开 API，所以：
-
-- **`/arm` 可行，且只活在本次进程**：只更新桥接侧授权，不碰 DSH preset，不重建会话；重启桥接自动解除。它能让当前会话立即使用更多 Hub 工具（`ext_call`、提升工具、外部 MCP），但不能补出 DSH 原生工具。需要长期高权限时，必须在建会话时选对应 preset。
-- **`/preset` 分两种情况**：
-  - 会话“还没开始第一轮”：直接切换，不重建；
-  - 会话“已经开始过”：返回“DSH 已锁定，需要重开会话”；用户确认后，命令直接按新 preset 新建一个 DSH 会话（上下文清空），取消则什么都不做。绝不静默重置，也不伪造“切换成功”。
-- **新建会话**是 `/preset` 已开始分支的显式结果，不是副作用：回复里要说清“新会话、上下文会丢”，并保留原会话直到新会话创建成功。
-- **原生高权限能力**（工作区/文件/命令）只能在建会话时由 preset 提供；可以按 4.6 把 `workspace` / `operator` preset 绑定到群，但不要承诺“已运行的会话随时长出新工具”。
-- 如果未来确实要在已开始会话上换原生工具面，需要 DSH 层支持；桥接不伪造能力。
+- **预设**：会话档案的 `agentPreset` 决定装不装桥接预设（`injected` / `agent-default`）。执行体没有热换预设的公开 API，换预设在新建或重建会话时生效；平台目录没有 `render.yml` 时恒为 `agent-default`。
+- **权限**：`/permission <条目名>` 走执行体命令，控制台 `PATCH /api/sessions/<key>/profile` 与 `/panic` 同样即时下发；回读漂移由后台每 60 秒核对一次并重钉。
 
 
 ---
@@ -453,8 +434,8 @@ resolve source → preview manifest → staging download
 ### 8.1 权威源与生成链
 
 ```text
-profiles/agent-platforms/dsh/capabilities/<id>.yml   # 权威源：只写意图（effects / runtime / behavior / audience / mcp / skills）
-  → profiles/agent-platforms/dsh/render.yml       # 该平台的渲染规则：效果 → 行模板、展示名、行序、权限档、compaction
+profiles/agent-platforms/dsh/render.yml   # 权威源：preset + 行表 + compaction + persona.header
+  → profiles/agent-platforms/dsh/render.yml       # 该平台的渲染规则：效果 → 行模板、展示名、行序、compaction
   → profiles/agent-platforms/dsh/adapters/render.mjs（renderPresetRows，构建与运行期共用）
   → profiles/agent-platforms/dsh/adapters/build.mjs（planArtifacts，调度器 scripts/build-artifacts.mjs）
   → artifacts/dsh/qq-agent-presets/presets/<id>.patch.yml
@@ -463,15 +444,15 @@ profiles/agent-platforms/dsh/capabilities/<id>.yml   # 权威源：只写意图�
 
 预设编辑器只写意图段，再走渲染、生成、安装；不直接改生成物，否则下次 build 会覆盖。
 
-> S5 已删除旧的预设编辑器：现在改能力档的是「平台 › 能力」面板，它只写 `label` / `note` / `mcp` / `skills`（可勾的只有扩展授权，效果表与执行体工具面是只读结论）。下表 §8.2 / §8.5 是当时的编辑器设想。
+> 预设编辑器已不存在：平台详情只保留只读「工具面」卡（数据源 `GET /api/runtime/tool-catalog`），扩展启停在 MCP / 技能页。下表 §8.2 / §8.5 是评审时的编辑器设想。
 
 ### 8.2 结构化视图 + YAML 高级编辑
 
-结构化字段（按当前 preset 能力档位）：
+结构化字段（评审时设想）：
 
 - 基本信息：id、名称、说明、适用模式（chat / reserved / reserved2 / agent）、是否默认。
 - 提示词：正文、变量、长度预算。
-- 能力：档位（safe / workspace / operator / custom）、允许的工具清单、禁用的工具清单、MCP 扩展授权、提升工具名单。
+- 能力：允许的工具清单、禁用的工具清单、MCP 激活项、提升工具名单。
 - compaction：是否启用、阈值、是否允许 `compress`（默认允许）。
 - 扩展：允许的 MCP server、技能白名单。
 
@@ -599,16 +580,16 @@ P0 验收：`compress` 可被调用；`test-preset-local-tools.mjs` 把 `compres
 - 预设的 MCP allowlist 与工具级 allow/deny；Hub 执行期校验。
 - 验收：新增外部 server 不需要重启 DSH；未授权 preset 调用被拒；断线/超时/日志可见；`compress` 正常。
 
-**2026-11-09 状态：P2 已实现、验收并提交（`de95c4a`）。** 新增 `src/mcp-bridge-ext.js`（`ext_list/ext_describe/ext_call`）、`src/extensions/{mcp-store,secrets,mcp-runtime,preset-policy,hub,hub-token}.mjs`；bridge 接 4 条管理 API、Hub 内部 API 与 `state/extensions/hub-token`；MCP 页支持外部 MCP 新增/编辑/测试/刷新/日志/删除；`profiles/agent-platforms/dsh/agents/chat-v2/extensions.yml` 允许外部 MCP 与技能，其他预设无文件即拒绝。真机已验证外部 `test-ext` 的 CRUD/测试/日志，以及 Hub `list/describe/call` 与 401/403。2026-11-09 后续把 MCP 页重构为统一表格/四段弹窗：来源与状态用 `.pill`、失败提示进工具栏、工具栏筛选/刷新、操作列最多编辑/测试/删除、配置按连接方式自动套模板、footer 测试连接，并新增 `POST /api/extensions/mcp/test` 草稿测试（不落盘）；无 body DELETE 走通用 CSRF 例外。范围边界见 ](./_internal/EXTENSION_PLATFORM_DEVIATIONS.md) E7–E12（内置 MCP/插件工具暂不提升、tools/list_changed 先显式 refresh、ext_list 不自动连接、Hub 本身需一次 DSH 重启、外部 MCP 安全默认值、草稿测试 API 与无 body DELETE）。
+**2026-11-09 状态：P2 已实现、验收并提交（`de95c4a`）。** 新增 `src/mcp-bridge-ext.js`（`ext_list/ext_describe/ext_call`）、`src/extensions/{mcp-store,secrets,mcp-runtime,hub,hub-token}.mjs`；bridge 接 4 条管理 API、Hub 内部 API 与 `state/extensions/hub-token`；MCP 页支持外部 MCP 新增/编辑/测试/刷新/日志/删除；外部 MCP 与技能的启用是全局开关（MCP 页 `enabled` / 技能页 `active`），不再按预设目录给 `extensions.yml`。真机已验证外部 `test-ext` 的 CRUD/测试/日志，以及 Hub `list/describe/call` 与 401/403。2026-11-09 后续把 MCP 页重构为统一表格/四段弹窗：来源与状态用 `.pill`、失败提示进工具栏、工具栏筛选/刷新、操作列最多编辑/测试/删除、配置按连接方式自动套模板、footer 测试连接，并新增 `POST /api/extensions/mcp/test` 草稿测试（不落盘）；无 body DELETE 走通用 CSRF 例外。范围边界见 ](./_internal/EXTENSION_PLATFORM_DEVIATIONS.md) E7–E12（内置 MCP/插件工具暂不提升、tools/list_changed 先显式 refresh、ext_list 不自动连接、Hub 本身需一次 DSH 重启、外部 MCP 安全默认值、草稿测试 API 与无 body DELETE）。
 
 ### P3 技能 / 插件配置 / 预设编辑器
 
 - 技能导入/编辑/启停/删除 + preset 技能白名单 + `core-skills` 数据源切换；Hub 的 `ext_describe` 支持读技能正文。
 - 插件 `configSchema` 通用表单 + 日志/测试。
-- 预设结构化编辑 + YAML 高级编辑 + 校验/备份/apply/rollback；能力档位（safe/workspace/operator/custom）、危险工具声明与警告、绑定到群的确认流程；`compress` 开关归入 compaction 区块。
+- 预设只读展示 + 工具面只读卡；扩展启停是全局的（MCP `enabled` / 技能 `active`）；`compress` 归入 compaction 区块。
 - 验收：改预设不手工 build；保存失败可回滚；危险工具必须显式声明并给出警告；未知工具被拒绝。
 
-**2026-11-09 状态：P3 技能管理与插件 configSchema 子批已实现并验收。** 技能：外部技能存 `extensions/skills/<id>/SKILL.md`，状态 `state/extensions/skills-state.json`，备份 `state/extensions/skill-backups/`；支持新增、ZIP 导入（根目录或单层目录、无路径穿越、≤4MB/200 文件）、编辑、启停、删除，只读来源（DSH_HOME、仓库、额外目录）只能查看。`GET/POST /api/extensions/skills`、`POST /api/extensions/skills/import`、`GET/PATCH/DELETE /api/extensions/skills/<id>`；Hub `ext_describe` 支持 `skill` 读正文；`core-skills` 注入按当前 preset 的 `skills.allow` 过滤（未配置时保持全量，兼容无 extensions.yml 的内置 preset）。插件：`plugin.json` 可选 `configSchema`（受支持的 JSON Schema 子集），`PATCH /api/plugins/<id>/config` 写 `plugins.json` 并重载，`POST /api/plugins/<id>/test` 只校验；插件详情用 schema 动态表单 + 测试/日志，无 schema 显示原始 config。验收：`test-skill-store` 3/3、`test-plugin-config-schema` 4/4、技能/catalog/hub 相关 14/14、插件内核/清单 21/21、static 全过、UI 31/31、audit 101/101；真机 API 往返、ZIP 导入、启停/删除、Hub 技能正文、插件 config PATCH/test 与详情表单均通过。偏差见 E13/E14。预设编辑器随后完成：`src/presets/store.mjs` 以 `profiles/agent-platforms/dsh/agents/<id>/` 为源，提供元数据/扩展授权/YAML 读取写入、备份与 apply/rollback；`/api/extensions/presets` 系列 API；控制台新增预设页（列表 + 内联三段编辑器），保存前校验 YAML，应用执行 build + setup-dsh，失败回滚。`test-preset-store` 5/5、static 全过、UI 32/32、audit 102/102，真机 GET/PUT/validate/apply/rollback 均通过；共用 guard 无法按 preset 放行原生工具，见 E15。
+**2026-11-09 状态：P3 技能管理与插件 configSchema 子批已实现并验收。** 技能：外部技能存 `extensions/skills/<id>/SKILL.md`，状态 `state/extensions/skills-state.json`，备份 `state/extensions/skill-backups/`；支持新增、ZIP 导入（根目录或单层目录、无路径穿越、≤4MB/200 文件）、编辑、启停、删除，只读来源（DSH_HOME、仓库、额外目录）只能查看。`GET/POST /api/extensions/skills`、`POST /api/extensions/skills/import`、`GET/PATCH/DELETE /api/extensions/skills/<id>`；Hub `ext_describe` 支持 `skill` 读正文；`core-skills` 注入按技能页的 `active` 过滤（全局默认，不再按预设）。插件：`plugin.json` 可选 `configSchema`（受支持的 JSON Schema 子集），`PATCH /api/plugins/<id>/config` 写 `plugins.json` 并重载，`POST /api/plugins/<id>/test` 只校验；插件详情用 schema 动态表单 + 测试/日志，无 schema 显示原始 config。验收：`test-skill-store` 3/3、`test-plugin-config-schema` 4/4、技能/catalog/hub 相关 14/14、插件内核/清单 21/21、static 全过、UI 31/31、audit 101/101；真机 API 往返、ZIP 导入、启停/删除、Hub 技能正文、插件 config PATCH/test 与详情表单均通过。偏差见 E13/E14。预设编辑器随后完成：`src/presets/store.mjs` 以 `profiles/agent-platforms/dsh/agents/<id>/` 为源，提供元数据/扩展授权/YAML 读取写入、备份与 apply/rollback；`/api/extensions/presets` 系列 API；控制台新增预设页（列表 + 内联三段编辑器），保存前校验 YAML，应用执行 build + setup-dsh，失败回滚。`test-preset-store` 5/5、static 全过、UI 32/32、audit 102/102，真机 GET/PUT/validate/apply/rollback 均通过；共用 guard 无法按 preset 放行原生工具，见 E15。
 
 ### P4 市场与 GitHub source
 
@@ -635,7 +616,7 @@ P0 验收：`compress` 可被调用；`test-preset-local-tools.mjs` 把 `compres
 | MCP 暴露 | 每工具直接注册，无 server 前缀、无 list_changed；同名静默覆盖 | **不采用**；Hub 元工具 + 命名空间 + 显式 refresh/list_changed |
 | MCP 粒度 | server 级 + 全局 tool 开关 + persona | 桥接做 preset 级 MCP/工具授权；不复制全局-only |
 | MCP 安全 | stdio allowlist、禁 eval、HTTP/SSE；无独立审计 | 采用 allowlist/SSRF/超时；补审计与 secret 引用 |
-| 预设 | `abconf_*.json` + UMO 路由，插入序无优先级 | 不复制；桥接用显式 preset id + 会话绑定 + 能力档位 |
+| 预设 | `abconf_*.json` + UMO 路由，插入序无优先级 | 不复制；桥接用单预设 + 会话级 `agentPreset` 开关 + 权限条目 |
 | 会话插件 | enabled/disabled，disabled 优先 | 可借鉴；桥接 P5 再做会话覆盖 |
 | 目录 | 多存储碎片化，无统一 extensions | **不采用**；统一 catalog + `extensions/` 数据目录 |
 
@@ -684,7 +665,7 @@ AstrBot 的现状是「索引 JSON + GitHub 安装源」，不是逐仓库扫描
 > 实施过程中与本文档不一致的临时改动、分期调整、验收缺口，登记在 ](./_internal/EXTENSION_PLATFORM_DEVIATIONS.md)；阶段收尾必须回写本文档或明确不做。
 
 - 2026-11-08：初稿。基于当前控制台只读页、`qq-tool-restrict.mjs` 的 `compress` 事故、AstrBot 插件/MCP/技能/预设调研；提出桥接聚合、统一 catalog、元工具 + 提升工具、预设 YAML 与 GitHub source adapter。
-- 2026-11-08：按评审意见修订。能力模型从「永久 deny」改为「默认 preset 安全 + 能力档位显式解锁」，允许高权限 preset 绑定群；`arm` 后续收敛为进程内临时授权，重启解除；外部 MCP 启用状态由创建者决定；`stdio` 增加 `allowArbitraryCommand`、HTTP 增加 `allowPrivateNetwork`；预设编辑明确 YAML 原文优先、结构化保存会重写并警告；技能改为 `core-skills` 发现 + `ext_describe` 按需读正文。
+- 2026-11-08：按评审意见修订。能力模型从「永久 deny」改为「默认安全集 + 高权限显式解锁」，允许高权限预设绑定群；`arm` 后续收敛为进程内临时授权，重启解除；外部 MCP 启用状态由创建者决定；`stdio` 增加 `allowArbitraryCommand`、HTTP 增加 `allowPrivateNetwork`；预设编辑明确 YAML 原文优先、结构化保存会重写并警告；技能改为 `core-skills` 发现 + `ext_describe` 按需读正文。
 - 2026-11-08：补「内置/外置」统一规则（§3.5）与 `arm`/预设切换边界（§4.7、§8.4）。依据 DSH `agentPresets.select()` 的实现，已开始过第一轮的会话会返回 `agent-preset/locked`，没有 rebind；`arm` 只做 Hub 层授权，不承诺给已运行会话补原生工具。
 - 2026-11-08：按最新决策收敛：`arm` 仅本次进程有效、重启自动解除；`/preset` 未开始会话直接切，已开始的提示需重开会话，确认后按新 preset 新建会话；内置可启停/配置/测试，但不可删除/改名/覆盖/卸载/单独更新。
 - 2026-11-08：P0 启动。`compress` 加入 `qq-tool-restrict.mjs` 的 `SAFE_EXACT` 并补回归断言；偏差台账见 ](./_internal/EXTENSION_PLATFORM_DEVIATIONS.md)。

@@ -167,26 +167,30 @@ ok(registryCallers.length === 0, '页面源码里没有第二处平台注册表�
     && /side === 'user' \? \[\.\.\.TABS_COMMON, TAB_VOICE\] : TABS_COMMON/.test(detailJs),
     '平台详情固定三页，用户平台多一页话术与行为');
   ok(!/advancedHtml|id: 'advanced'/.test(detailJs), '不再有「高级」标签：资产各自落在能力与话术里');
-  ok(/assets\?\.capabilityProfiles \?\? \[\]\)\.length/.test(detailJs)
-    && /assets\?\.behaviors \?\? \[\]\)\.length/.test(detailJs), '能力档与行为档案按有无决定要不要挂面板');
+  ok(/assets\.tools \?\? \[\]\)\.length/.test(detailJs)
+    && /assets\?\.behaviors \?\? \[\]\)\.length/.test(detailJs), '工具面与行为档案按有无决定要不要挂面板');
   ok(!/id === 'qq'|id === 'dsh'/.test(detailJs), '详情不按平台 id 分支');
   const behaviorsPath = path.join(ROOT, 'public', 'console', 'pages', 'platforms', 'behaviors-panel.js');
   const behaviorsJs = fs.existsSync(behaviorsPath) ? fs.readFileSync(behaviorsPath, 'utf8') : '';
   ok(/platformOfBehavior\(item\) === platformId/.test(behaviorsJs), '行为档案按所属平台过滤（档案是平台的子资源）');
 
 }
-console.log('## P5：能力档的声明面（应用方式 / 注入通道 / 对端权限档）');
+console.log('## P5：能力位只列声明，权限条目由执行体解释');
 {
   const detailText = fs.readFileSync(path.join(ROOT, 'public', 'console', 'pages', 'platforms', 'platform-detail.js'), 'utf8');
-  ok(/capabilityMatrix/.test(detailText) && /promptChannels/.test(detailText) && /peerPermissions/.test(detailText),
-    '平台详情的能力位矩阵写出注入通道与对端权限档支持面');
+  ok(/capabilityMatrix\(item\)/.test(detailText)
+    && !/promptChannels|peerPermissions|capabilityProfiles/.test(detailText),
+    '平台详情的能力页只列声明的能力位与工具面，不再有注入通道 / 对端权限档 / 能力档');
+  ok(/\/api\/runtime\/tool-catalog/.test(detailText) && /dataTableHtml\(/.test(detailText),
+    '平台详情的工具面卡是只读表，清单来自 /api/runtime/tool-catalog');
   const sessionsText = fs.readFileSync(path.join(ROOT, 'public', 'console', 'pages', 'sessions', 'page.js'), 'utf8');
   // 执行体与对端权限档只在「平台 › 该 Agent 平台 › 能力」里读：会话详情不再复述一份只读卡。
   ok(!/detailAgentFields|promptChannelHtml/.test(sessionsText), '会话详情不再渲染执行体与对端权限卡（正文在平台 › 能力）');
   ok(/instanceForeign === true/.test(sessionsText) && /data-detail-agent-reopen/.test(sessionsText),
     '会话仍读 instanceForeign：换过 Agent 平台才在危险操作里给「在新平台上重开」');
-  ok(/registryLabel\('apply'/.test(sessionsText) && /AUDIENCE_LABEL/.test(sessionsText), '生效方式与受众标签跟能力档同一套取值（会话里不另存一份）');
-  ok(!/'POST', \{ preset \}|data-detail-agent-revert|data-detail-form="agent"/.test(sessionsText), '没有对端权限档的改档写口与「改回」按钮');
+  ok(/name: 'detailAgentPreset'/.test(sessionsText) && /使用 Agent 默认预设/.test(sessionsText),
+    '预设轴在会话详情里就是一个开关：桥接预设 / 执行体默认预设');
+  ok(!/data-detail-agent-revert|data-detail-form="agent"/.test(sessionsText), '没有「改回」按钮，预设轴只由开关表达');
   ok(/formHost\('wakeAccess'\)/.test(sessionsText) && !/data-open-global-access/.test(sessionsText),
     '唤醒与准入共用一张表单栅格，卡底不再挂「调整全局准入」跳转');
   const configText = fs.readFileSync(path.join(ROOT, 'public', 'console', 'pages', 'config', 'page.js'), 'utf8');
@@ -212,10 +216,9 @@ console.log('## P5：能力档的声明面（应用方式 / 注入通道 / 对�
   ok(!/section-agent-model/.test(configText) && /id="agentModelMount"/.test(configText),
     '模型控件与默认平台同住一张卡（不再拆第二张卡）');
   ok(/fixtureSessionAgent\(/.test(fixture) && /instanceForeign/.test(fixture), '离线夹具实现会话 /agent（带换过平台的实例标记）');
-  const permissionLevels = fs.readFileSync(path.join(ROOT, 'public', 'console', 'js', 'permission-levels.js'), 'utf8');
-  ok(/PERMISSION_LEVELS = \['read-only', 'workspace-write', 'full-ask', 'full'\]/.test(permissionLevels),
-    '权限级别的四档与后端 PERMISSION_LEVELS 一致');
-  ok(/fillPermissionOptions/.test(configText), '全局配置页优先用后端下发的 levels / labels 铺权限选项');
+  ok(!fs.existsSync(path.join(ROOT, 'public', 'console', 'js', 'permission-levels.js')), '控制台不再自带权限等级表');
+  ok(/\/api\/config\/permission/.test(configText) && /permission\.options/.test(sessionsText),
+    '权限条目下拉的选项与显示名都来自执行体下发的目录（/api/config/permission）');
 }
 console.log('## S6：平台详情按三问三标签（结论由接口下发）');
 {
@@ -242,8 +245,8 @@ console.log('## S6：平台详情按三问三标签（结论由接口下发）')
 console.log('## S7：会话详情三张常驻卡与 /profile 读口收口');
 {
   const sessionsJs = fs.readFileSync(path.join(ROOT, 'public', 'console', 'pages', 'sessions', 'page.js'), 'utf8');
-  ok(/function runConclusion\(data\)/.test(sessionsJs) && /生效：能力档/.test(sessionsJs) && /未设置/.test(sessionsJs),
-    '运行卡底部一行结论：能力档 / 行为 / 权限 / 模型，缺省写未设置');
+  ok(/function runConclusion\(data\)/.test(sessionsJs) && /生效：预设/.test(sessionsJs)
+    && /行为 \$\{behaviorText\} · 权限/.test(sessionsJs), '运行卡底部一行结论：预设 / 行为 / 权限 / 模型');
   ok(/hosts\.map\(\(host\) =>/.test(sessionsJs), 'card() 的第三参是宿主数组（一张卡可挂多个表单区）');
   ok(/\['persona', 'prompt'\]/.test(sessionsJs) && /\['wakeAccess'\]/.test(sessionsJs),
     '人格 + 提示合成一张卡，唤醒 + 准入共用一张表单栅格');
@@ -255,15 +258,15 @@ console.log('## S7：会话详情三张常驻卡与 /profile 读口收口');
   ok(/agentHealthTag\(data\.health/.test(sessionsJs) && /agentHealthTag\(entry\.health, entry\.sessionId\)/.test(sessionsJs)
     && !/detailDshLabel|dshCell|function healthCell/.test(sessionsJs),
     '健康度统一叫 health，列表行与详情头部共用 agentHealthTag');
-  ok(!/data-detail-form="agent"/.test(sessionsJs) && /平台 › 该 Agent 平台 › 能力/.test(sessionsJs),
-    '对端权限档只在平台的「能力」里解释：会话详情不再挂第二份只读卡');
+  ok(!/data-detail-form="agent"/.test(sessionsJs) && !/对端权限|peerPermission|capabilityMatrix/.test(sessionsJs),
+    '会话详情不再复述对端权限与能力档：正文在平台的「能力」里');
 
   const bridgeJs = fs.readFileSync(path.join(ROOT, 'src', 'bridge.js'), 'utf8');
   ok(/health: getDshHealth\(key, sessionId\)/.test(bridgeJs) && !/dsh: getDshHealth/.test(bridgeJs),
     '/profile 与列表下发 health');
   ok(!/presets: dshPresetIds\.slice\(\)/.test(bridgeJs), '读口不再下发 presets');
-  ok(/isDefault: entry\.id === DECLARED_DEFAULT_CAPABILITY/.test(bridgeJs) && /apply: \(entry\.runtime/.test(bridgeJs),
-    'capabilities[] 每项自带 isDefault 与 apply');
+  ok(/const AGENT_PRESET_OPTIONS = Object\.freeze\(\[/.test(bridgeJs) && /value: 'agent-default'/.test(bridgeJs),
+    '预设轴只有两态：桥接预设与执行体默认预设');
   ok(/effectiveModel: profileModelOf\(key\) \?\? platformModelView\(\)/.test(bridgeJs)
     && /const platformModelView = \(\) =>/.test(bridgeJs), '生效模型：会话值 → 平台配置 → null');
   ok(/warnings\.push\('模型未校验：目录不可用'\)/.test(bridgeJs), '模型目录不可用时按原值保存并带 warning');

@@ -158,9 +158,9 @@ function normalizeModelCatalog(raw) {
  * src/agent-side/builtin.mjs）。这类目录在统一注册表里报 `profile_only`，
  * 而不是凭空消失。
  *
- * 平台目录里装两样与执行体强相关的东西：`capabilities/`（意图层，跨平台可读）与
- * `tools.yml`（本执行体提供哪些模块、各承担哪个效果）。插件名、行序与人格文案
- * 不在这里，那是 `adapters/render.yml` 的事。
+ * 平台目录里装两样与执行体强相关的东西：`tools.yml`（本执行体提供哪些模块、各承担哪个
+ * 效果）与可选的 `adapters/render.yml`（单预设的行表）。插件名、行序与人格文案只在前者，
+ * 不在这里解析。
  */
 export function listAgentPlatformDirs({ root } = {}) {
   if (!root || !fs.existsSync(root)) return [];
@@ -176,11 +176,8 @@ export function listAgentPlatformDirs({ root } = {}) {
         id,
         label: String(meta.label ?? meta.name ?? id),
         source: path.join('profiles', 'agent-platforms', id),
-        capabilities: listYamlIds(path.join(dir, 'capabilities')),
-        // 该平台给「没单独指定能力档的会话」用的默认档（空串 = 由内核按聊天处理）。
-        // 它是平台作者的声明，与用户配置无关，所以与 modelCatalog 同在声明面。
-        defaultCapability: String(meta.defaultCapability ?? '').trim(),
         hasRuntime: fs.existsSync(path.join(dir, 'adapters', 'runtime.mjs')),
+        hasRender: fs.existsSync(path.join(dir, 'render.yml')),
         modelCatalog: normalizeModelCatalog(meta.modelCatalog),
         configSchema: meta.configSchema ?? null,
       };
@@ -190,7 +187,7 @@ export function listAgentPlatformDirs({ root } = {}) {
 /**
  * Agent 侧工具声明：`profiles/agent-platforms/<id>/tools.yml` 的 `modules`。
  *
- * 每个模块声明自己承担哪些**效果**（`fs.read` / `shell.exec` …），能力档只写效果、不写模块 id；
+ * 每个模块声明自己承担哪些**效果**（`fs.read` / `shell.exec` …），会话与权限都不改写这份声明；
  * 控制台的 Agent 工具表与构建期的渲染层都读这一份。目录缺失或没写 `modules` 时给空数组 ——
  * 空的执行体不是错误，它的工具面就是空的。
  */

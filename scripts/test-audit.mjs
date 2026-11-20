@@ -22,7 +22,7 @@ const tests = [
   // scripts/test-dsh-session-retire.mjs）。
   'test-dsh-inbox-projection.mjs',
   'test-md-to-plain.mjs', 'test-onebot-send-call.mjs', 'test-slang-learn.mjs', 'test-mux-reconnect.mjs',
-  'test-token-economy.mjs', 'test-qq-model-view.mjs', 'test-qq-preset-contract.mjs',
+  'test-token-economy.mjs', 'test-qq-model-view.mjs',
   'test-reply-wait.mjs', 'test-role-card.mjs',
   // 体检修复回归：无令牌智能体调用面、send-burst 失败回滚、唤醒限频重试、
   // 定时器类暂存唤醒补发、collector 生命周期、ownerQQ 覆盖语义、预设名校验、
@@ -71,7 +71,6 @@ const tests = [
   //    preset 挂了守卫、守卫的 restrict 名单覆盖全部已知本地工具、且执行期一律拒绝。
   //    这是唯一挡住"绕过桥接直连 OneBot HTTP"的东西（见 QSH_PLAN.md §0.1/§5.2），
   //    所以必须在每次回归里跑，而不是一次性验收。
-  'test-preset-local-tools.mjs',
   // SnowLuma 上游健康（被误诊成「qq-bridge 注入失败」的那个失败形态）：
   //   · good 必须取自心跳 status.good / get_status —— 取自 get_login_info 会**静默失效**
   //     （SDK 不校验 data 载荷，good 会永远停在 null，整条权威信号变成死分支）；
@@ -85,7 +84,6 @@ const tests = [
   // 对端权限档钉住与 fail-closed、审批编号绑定参数、入群唤醒、AI 工具的会话边界。
   'test-integration-v030.mjs',
   // 运维 Agent 的审批闸门 / 工具白名单 / 凭据路径保护（不依赖 Windows 沙箱）。
-  'test-agent-readonly-guard.mjs',
   // 插件内核（v1.2.0）：清单/配置坏输入只降级、钩子超时隔离、人格 provider 注册表、关闭流程。
   // 插件内核与配置 schema：清单校验、默认值/边界、无 schema 兼容。
   'test-plugin-kernel.mjs',
@@ -141,13 +139,11 @@ const tests = [
   'test-prompt-budget.mjs',
   // 配置归一（P3）：定时任务/定时静默/插件配置的设置存 config，状态文件只留运行态，旧文件首读迁移。
   'test-config-unify.mjs',
-  // 运行期组合语义：引擎由行为决定、能力由能力档决定、受众由能力档申报。
+  // 运行期组合语义：引擎由行为决定、预设只有一条桥接预设、权限条目由执行体解释。
   'test-runtime-combo.mjs',
-  'test-runtime-capabilities.mjs',
-  // 直通运行期（P5）：不挂预设、提示四通道、权限代改的回读与漂移、会话详情两个端点。
+  // 直通运行期（P5）：预设轴三态、前缀话术通道、权限代改的回读与漂移、会话详情两个端点。
   'test-passthrough-plan.mjs',
   'test-tool-catalog.mjs',
-  'test-capability-unify.mjs',
   'test-permission.mjs',
   'test-prompt-layers.mjs',
   'test-prompt-compose.mjs',
@@ -244,7 +240,6 @@ const tests = [
   'test-agent-port.mjs',
   // S5 第二消费者：同一份能力档意图，DSH 编译成插件行、ACP 编译成 session/new 报文；
   // 两个执行体的认领差异（提示通道 / 对端权限档）必须可计算，不静默失真。
-  'test-acp-capability-intent.mjs',
   // P1 Agent 侧插件化：owner 归属（同 owner 覆盖 / 换 owner 拒绝 / 按 owner 注销）、
   // 装配结论（离线 / 契约不合规 / 自证失败）与三条诊断码、插件内核的 agent-provider:provide。
   'test-agent-provider.mjs',

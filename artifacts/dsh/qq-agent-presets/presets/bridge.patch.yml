@@ -1,0 +1,60 @@
+# 本文件由 scripts/build-artifacts.mjs 生成，请勿手工编辑。
+# 源：profiles/agent-platforms/dsh/render.yml（预设元信息 + 行模板）。
+# 作用：把 bridge 作为一条 @deepseek-ai/dsh-agent-preset 行插入 profile（DSH 0.1.7+ 的 preset 机制）。
+# 守卫行 qq-tool-restrict 用裸说明符 qq-agent-presets/qq-tool-restrict.mjs：子行 name 按 profile 目录解析，
+# 该包以 link: 依赖注册在 profile package.json（node_modules junction 由 install.mjs 维护）。
+- insert:
+    - id: preset-bridge
+      name: '@deepseek-ai/dsh-agent-preset'
+      config:
+        id: bridge
+        name: QQ 桥接 Agent
+        description: QQ 桥接注入的通用 Agent：工具面固定，按会话当前权限由守卫与审批闸门放行。
+        order: 10
+        plugins:
+          - id: persona
+            name: '@deepseek-ai/dsh-persona'
+            config:
+              prefix: |-
+                You are an assistant deployed behind the QQ bridge.
+                The bridge relays exactly one QQ session to you at a time, and delivers your replies back to that session.
+                Some sessions are group chats with ordinary members; others are the operator's private channel.
+                Your local abilities are bounded by the permission preset and sandbox of the current session, together with the session-scoped guidance that arrives with each turn.
+                Never infer your abilities, your identity, or who you serve from this text alone.
+          - id: tool-pwsh
+            name: '@deepseek-ai/dsh-tool-pwsh'
+          - id: tool-fs
+            name: '@deepseek-ai/dsh-tool-fs'
+          - id: tool-fs-search
+            name: '@deepseek-ai/dsh-tool-fs-search'
+            config:
+              sampleOverCapGlobResults: false
+          - id: tool-jobs
+            name: '@deepseek-ai/dsh-tool-jobs'
+          - id: tool-ask-user
+            name: '@deepseek-ai/dsh-tool-ask-user'
+          - id: tool-todo
+            name: '@deepseek-ai/dsh-tool-todo'
+            config:
+              allowParallelInProgress: true
+          - id: qq-tool-restrict
+            name: qq-agent-presets/qq-tool-restrict.mjs
+          - id: qq-approval-gate
+            name: qq-agent-presets/qq-approval-gate.mjs
+          - id: compaction
+            name: cordis:group
+            group: true
+            isolate:
+              compaction: true
+              toolResultPruner: true
+            config:
+              - id: compaction-basic
+                name: '@deepseek-ai/dsh-compaction-basic'
+              - id: command-compact
+                name: '@deepseek-ai/dsh-command-compact'
+              - id: tool-result-pruner
+                name: '@deepseek-ai/dsh-compaction-tool-result-pruner'
+                config:
+                  thresholdChars: 50000
+                  headChars: 45000
+                  tailChars: 2000

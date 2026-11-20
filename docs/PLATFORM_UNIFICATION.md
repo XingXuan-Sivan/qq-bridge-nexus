@@ -6,7 +6,9 @@
 > [AGENT_PLATFORM_EVOLUTION.md](AGENT_PLATFORM_EVOLUTION.md) 的 P2「中立 Agent IR」**触发条件已满足**（要接第二个 Agent 平台），纳入本方案 C4。
 >
 > 最后更新：2026-11-17（标注运行方案层退役）。
-> **运行方案层已退役**：`profiles/plans/**`、`src/runtime/plans.mjs`、`/api/plans*`、`pages/plans/`、会话档案的 `planId` 已全部删除；能力档进会话档案 `capability`、行为档案进 `behavior`，用户平台条目只有条目级 `defaultBehavior`（配置 `CONFIG_VERSION = 4`）。文中涉及方案的部分保留为批次记录，现状以 [PROFILES_MODEL.md](PROFILES_MODEL.md) 为准。
+> **运行方案层已退役**：`profiles/plans/**`、`src/runtime/plans.mjs`、`/api/plans*`、`pages/plans/`、会话档案的 `planId` 已全部删除；会话档案只留 `behavior` / `agentPreset` / `permission` 三条轴，用户平台条目只有条目级 `defaultBehavior`（配置 `CONFIG_VERSION = 4`）。文中涉及方案的部分保留为批次记录，现状以 [PROFILES_MODEL.md](PROFILES_MODEL.md) 为准。
+> **现行状态（2026-11-20）**：预设已收敛为单份（`profiles/agent-platforms/dsh/render.yml` → `artifacts/dsh/qq-agent-presets/presets/bridge.patch.yml`），会话只有 `behavior` / `agentPreset` / `permission` 三条轴，权限由执行体权限条目名透传。本文 §三、§四、§八 记录的是 C 阶段的目标概念与配置模型（含按档拆分的预设层），按历史读；现状以 [PRESET_PERMISSION_MODEL.md](PRESET_PERMISSION_MODEL.md)、[PROFILES_MODEL.md](PROFILES_MODEL.md)、[SESSION_SUBSYSTEM.md](SESSION_SUBSYSTEM.md) 为准。
+>
 > 实施时按 §九 的批次走，不要凭记忆重构。
 
 ---
@@ -21,7 +23,7 @@
 | R4 | 界面**一个入口**看全两侧平台，能配、能测、能诊断 | 新增平台后界面自动出现，零前端改动；契约缺失当场标红 | ❌ 三份列表、三处入口 |
 | R5 | 无兼容层、无双源、目录可解释 | 全仓 `git grep` 无第二份平台清单；`check-profiles` 通过 | ❌ 见 §二 |
 
-**明确不含**：不追求"同一份配置装到任意 Agent 平台"（那是 P2 的完整愿景）；本方案只要求**能力档成为唯一真源、由各平台适配器渲染**。
+**明确不含**：不追求"同一份配置装到任意 Agent 平台"（那是 P2 的完整愿景）；本方案只要求**预设成为唯一真源、由各平台适配器渲染**。
 
 ---
 
@@ -61,12 +63,12 @@
 
 **C4 之后的形态**（当时的四段制，S5 已再拆一次）：一份 `capabilities/<id>.yml` 同时给出 `tools`（能做什么）、`preset`（DSH 预设列表里显示什么）、
 `rows`（插件行，渲染成 `artifacts/dsh/qq-agent-presets/presets/<id>.patch.yml`）、`extensions`（MCP/技能授权）四段；
-**能力档 id 就是 preset id**（`chat` / `chat-v2` / `readonly` / `workspace` / `full` / `direct`）。
+**（历史）档位 id 就是 preset id**（`chat` / `chat-v2` / `readonly` / `workspace` / `full` / `direct`）。
 P4 起再增 `runtime` 段（`apply` / `prompt` / `permission` / `narrow`）：`apply: passthrough` 的档不装预设、`rows` 可为空、不产 patch。
 
-**S5 起（2026-11-17）**：`tools` / `preset` / `rows` / `extensions` 四段全部移出 —— 能力档只写
-`effects`（要哪些效果）+ `runtime`（`apply` / `prompt` / `peerPermission` / `narrow`）+ `behavior` / `audience` + 顶层 `mcp` / `skills`；
-插件行、行序、权限档与预设展示名落到 `profiles/agent-platforms/<id>/render.yml`，由 `adapters/render.mjs` 编译（见 [CAPABILITY_CONTRACT.md](CAPABILITY_CONTRACT.md) §3.4）。
+**S5 起（2026-11-17，历史阶段）**：`tools` / `preset` / `rows` / `extensions` 四段全部移出 —— 当时的档只写
+`effects`（要哪些效果）+ `runtime`（`apply` / `prompt` / `narrow`）+ `behavior` / `audience` + 顶层 `mcp` / `skills`；
+插件行、行序与预设展示名落到 `profiles/agent-platforms/<id>/render.yml`，由 `adapters/render.mjs` 编译（现行形态见 [PRESET_PERMISSION_MODEL.md](PRESET_PERMISSION_MODEL.md) §一）。
 核对结果：那 5 份薄壳只是把裸说明符
 `qq-agent-presets/qq-tool-restrict.mjs` 转发一次，随 `agents/` 一起删除；权威实现留在 artifacts 里不动。
 
@@ -109,7 +111,7 @@ L1  平台声明（目录）    profiles/platforms/<id>/   profiles/agent-platfo
                          platform.yml + agent-platform.yml（身份 + configSchema）
                          能力面来自实现自报（用户侧 describePlatform / Agent 侧 runtime.mjs）
                                    │                        │
-L2  能力档（唯一）      —                          capabilities/<tier>.yml   ← 吸收原 agents/（C4 已落地）
+L2  预设（唯一，历史目标形态） —                 render.yml（单份行表）    ← 原按档拆分的 capabilities/ 已并回单份
                                                     （工具/MCP/技能/渲染参数）
                                    │                        │
 L3  行为档案            profiles/platforms/<id>/behaviors/<id>.yml
@@ -151,7 +153,7 @@ profiles/
 │       ├── agent-platform.yml      # + configSchema
 │       ├── adapters/{runtime,build,install}.mjs
 │       ├── tools.yml
-│       ├── capabilities/*.yml      # ★唯一能力档（chat / chat-v2 / readonly / workspace / full）
+│       ├── render.yml              # ★唯一预设（单份行表）
 │       └── (agents/ 已删除 → 预设正文并入 capability 的 preset + rows 段)
 ├── plans/*.yml + .defaults/
 └── schemas/                        # 6 份（+platform-runtime）
@@ -162,7 +164,7 @@ profiles/
 | 旧 | 新 | 处理 |
 | --- | --- | --- |
 | `agents/chat`（`agent.cordis.yml` + `preset.yml`） | `capabilities/chat.yml` + `artifacts/dsh/qq-agent-presets/presets/chat.patch.yml` | **已落地（C4）**：手工合并成一份 capability，预设由 build 适配器渲染 |
-| `agents/chat-v2` | `capabilities/chat-v2.yml`（保留独立档位） | **已落地（C4）**：按 §十一 Q1 拍板"不合并"——`chat-v2` 的 rows 与 `chat` 差异不只一个分支，硬塞进 `render.dsh.chatV2` 会让能力档失真 |
+| `agents/chat-v2` | `capabilities/chat-v2.yml`（当时保留独立档位） | **已落地（C4，历史）**：按 §十一 Q1 拍板"不合并"；该档位随后随能力层一起删除，预设收敛为单份 |
 | `agents/qq-tool-restrict.mjs`（5×549B） | `artifacts/dsh/qq-agent-presets/qq-tool-restrict.mjs`（13KB 权威） | **已落地（C4）**：核对确认是纯转发薄壳，随 `agents/` 一起删除 |
 | `capabilities/agent-chat.yml` | `capabilities/chat.yml`（去 `agent-` 前缀） | **已落地（C4）**：改名 + 字段重整（五个：`chat` / `chat-v2` / `readonly` / `workspace` / `full`） |
 | `plans/*.yml` 的 `agent:` 字段 | 删除，只留 `capability:` | **已落地（C4）**：12 处引用同步改完，`src/runtime/plans.mjs` 不再识别 `agent` |
@@ -178,7 +180,7 @@ profiles/
 | — | `src/platforms/registry.mjs` | 统一注册表：四个来源合成一张表 + `diagnostics` |
 | — | `src/agent-side/agent-port.mjs` | 中立契约 + `requireCapability()` |
 | `src/agent-side/agent-client.mjs` | **已删除**（C6.5 / P0） | 连接职责下沉进 `adapters/<id>/runtime.mjs` 的 `createRuntime`，装配期校验由 `src/agent-side/runtime.mjs` 的 `RUNTIME_MEMBERS` 承担（缺成员即抛错）；调用面本来就全在 `AgentPort`。见 EXECUTION_BODY_GENERALIZATION §4.1 |
-| `src/capabilities/store.mjs` | 扩为 capability 真源 + 渲染接口 | 吸收 agents/ 语义 |
+| 早期能力目录模块 | 扩为 capability 真源 + 渲染接口 | 吸收 agents/ 语义（该模块随后随能力层删除） |
 | `src/behaviors/index.mjs` | 保留 | 行为档案仍是平台子资源 |
 
 ### 4.4 删除清单（C8 收尾时逐项核销）
@@ -345,7 +347,7 @@ git grep -nE "\bapi\.(sessions?|workspace|settings|respond|stopSessionWork|callU
            └────────────┬────────────┘
                   平台详情（tabs）
    用户侧：概览 · 配置 · 话术与工具 · 行为（有档案才有）
-   Agent 侧：概览 · 能力（有声明的能力档才有）· 配置
+   Agent 侧：概览 · 能力（有声明的能力位才有）· 配置
 ```
 
 标签按「这一侧真有的资产」给，不按平台 id 分支；没有资产就不画那一栏（见 §9.3 的三处留白）。
@@ -357,14 +359,14 @@ git grep -nE "\bapi\.(sessions?|workspace|settings|respond|stopSessionWork|callU
 | 旧标签 | 权威存储 | 去向 | 理由 |
 | --- | --- | --- | --- |
 | **平台** | `profiles/platforms/<id>/` + 运行期注册表 | → 一级「平台」页的**列表 + 详情** | 它本来就该是独立页面，不该藏在"档案"里 |
-| **运行方案** | `profiles/plans/*.yml` | **已退役**：原计划进一级「方案」页；现已删除，能力档 / 行为档案分别在平台详情的能力与行为标签里改 | 会话只引用能力档与行为档案，没有跨平台的「组合壳」了 |
+| **运行方案** | `profiles/plans/*.yml` | **已退役**：原计划进一级「方案」页；现已删除，注入预设开关 / 行为档案 / 权限条目分别在会话详情与全局配置里改 | 会话只引用三条轴，没有跨平台的「组合壳」了 |
 | **行为档案** | `profiles/platforms/<id>/behaviors/` | → 平台详情 → 「行为」标签（仅用户侧平台有） | 档案是平台的**子资源**，靠平台过滤天然收窄 |
-| **能力预设** | `profiles/agent-platforms/<id>/capabilities/` | → 平台详情 → 「能力」标签（仅 Agent 侧有） | 同上是子资源；与 `agents/` 合并后名字只剩一套 |
+| **能力预设** | `render.yml`（单份行表）+ `tools.yml` | **已删除**：能力层随单预设收敛整层删除；平台详情「能力」页只展示注册表条目与只读工具面卡 | 权限条目由执行体目录给出，桥接不再按档声明能力 |
 
 **结论：`public/console/pages/behavior/` 整页删除**，`components/platform-panel/` 拆解：
 表格 → 平台页列表；提示词 + 工具表 → 平台详情「话术与工具」。
-`components/capability-panel/` 保留组件形态，但要改数据源（不要再自己拼 `/api/capabilities` 与 `/api/runtime/capabilities` 两份）。
-`pages/runtime/page.js` 改名 `pages/plans/page.js`，去掉「平台 · Agent」列的硬编码兜底（`AGENT_FALLBACK`）。
+`components/capability-panel/` 已删除：平台详情「能力」页改由注册表条目（一句话结论 + 分组清单）与只读工具面卡（`GET /api/runtime/tool-catalog`）拼装，页面不再自己调 `/api/capabilities`。
+`pages/runtime/page.js`（及改名后的 `pages/plans/page.js`）随运行方案层一起删除，控制台的平台/Agent 列表只由注册表渲染。
 
 ### 7.4 统一注册表（界面唯一数据源）
 
@@ -383,7 +385,7 @@ git grep -nE "\bapi\.(sessions?|workspace|settings|respond|stopSessionWork|callU
 
 **C1 已落地的字段**：`id` / `side` / `label` / `note` / `source` / `owner` / `active` / `capabilities` /
 `conversationTypes` / `limits` / `inbound` / `configSchema` / `config` / `assets` / `diagnostics`。
-`assets` 实际形状是 `{ prompt:{active,hasDefault}, tools, behaviors, capabilityProfiles }`（C4 起能力档列表就是预设列表，不再另给 `agentPresets`）；
+`assets` 实际形状是 `{ prompt:{active,hasDefault}, tools, behaviors, capabilityProfiles }`（C4 阶段档位列表就是预设列表，不再另给 `agentPresets`；该层随后删除）；
 `source` 只取 `builtin` / `plugin` / `profile-only` 三值（`profile-only` 是合成出来的，不再单设“只有目录”那一栏）。
 P2/P3 再加运行期事实：`configured`（配置面选的是哪条，与 `active` 不一致时出 `active_pending_restart`）、`enabled` /
 `inboundState` / `outbound`（用户侧每条实例各自的入站管线）、`probe`（Agent 侧上次探活结论）。
@@ -418,7 +420,7 @@ P2/P3 再加运行期事实：`configured`（配置面选的是哪条，与 `act
 | `public/console/pages/platforms/*` | **新增**：`page.html` + `page.js` + `page.css` + `platform-detail.js` + `fields.js` |
 | `public/console/pages/plans/*` | 由 `pages/runtime/` 改名，去掉 `AGENT_FALLBACK` |
 | `public/console/components/platform-panel/` | **删除**，表格逻辑并入 `pages/platforms/` |
-| `public/console/components/capability-panel/` | 改数据源为统一注册表 + 方案页复用 |
+| `public/console/components/capability-panel/` | **删除**：能力页改由注册表分组清单 + 只读工具面卡拼装 |
 | `public/console/js/platforms.js` | 改名 `js/registry.js`（读 `/api/platforms/registry`），函数签名保留 |
 | `public/console/js/router.js` | `consolePages` 加 `platforms`、`plans`，删 `behavior`；标题/描述同步 |
 | `public/console/index.html` | 导航加两项、删一项 |
@@ -427,7 +429,7 @@ P2/P3 再加运行期事实：`configured`（配置面选的是哪条，与 `act
 
 ---
 
-## 八、配置模型（当前 v3）
+## 八、配置模型（C 阶段 v3，历史）
 
 ```jsonc
 {
@@ -473,7 +475,7 @@ P2/P3 再加运行期事实：`configured`（配置面选的是哪条，与 `act
 | **C1** | 统一注册表：`src/platforms/registry.mjs`、`/api/platforms/registry`、`diagnostics`；旧三端点消费者改完并删除（已完成） | `bridge.js`、`src/platforms/*`、`src/user-side/metadata.mjs`、`src/runtime/adapters.mjs`（删 `snapshot()`） | `verify:repo` 新增“不得有第二份平台清单”断言；`test-platform-registry.mjs`（新，12 条） |
 | **C2** | 配置 v2 + 迁移 + `active` 生效（C2a 已完成）+ 两侧声明面 `configSchema` / `vars` 搬进平台目录（C2b 已完成：`src/runtime/adapters.mjs` 已删、插件注册通道迁到 `src/platforms/adapter-registry.mjs`） | `bridge.js`、`src/config/platforms.mjs`、`src/platforms/*`、`src/session/key.mjs`、`profiles/*/*.yml`、`mcp-snowluma-safe.js` | 迁移幂等；`configVersion` 断言；`useUserPlatform(active)` 有回归（`test-config-v2.mjs` 15 条、`test-platform-activate.mjs` 5 条）；`test-platform-adapter-registry.mjs` 6 条（vars/configSchema 在目录里、内核无内置清单） |
 | **C3** | 用户侧入站：`connect/onEvent` + 统一入站管线**（已完成）** | `src/user-side/{inbound,event,transport,user-platform,builtin}.mjs`、`src/user-side/adapters/qq/inbound.mjs`、`bridge.js` 入站 | `test-qq-inbound.mjs` 14 条；`test-transport-plugin` mock 平台端到端（收→准入→唤醒→发）；`test-platform-registry` 13 条 |
-| **C4** | 能力模型归一：capability 吸收 agents/、plan 去 `agent` 字段、preset 改渲染产物**（已完成）** | `src/capabilities/store.mjs`、`profiles/agent-platforms/dsh/*`、`adapters/build.mjs`、`scripts/check-profiles.mjs` | 渲染结果与现有 `artifacts/**/presets/*.patch.yml` 逐字节一致（golden）：`build-artifacts --check` 逐字节一致、`test-capability-unify` 17 条、`test:audit` 126/126 |
+| **C4** | 能力模型归一：capability 吸收 agents/、plan 去 `agent` 字段、preset 改渲染产物**（已完成）** | 早期能力目录模块、`profiles/agent-platforms/dsh/*`、`adapters/build.mjs`、`scripts/check-profiles.mjs` | 渲染结果与现有 `artifacts/**/presets/*.patch.yml` 逐字节一致（golden）：`build-artifacts --check` 逐字节一致、`test-capability-unify` 17 条、`test:audit` 126/126 |
 | **C5** | `AgentPort` 契约 + DSH 适配器 + bridge 调用面迁移 + 会话引用去平台化（**已完成**三批：契约与适配器、`bridge.js` 55 处调用面、`state/sessions/*.json` 的 `binding.agentRef`） | `src/agent-side/{port,agent-client,builtin}.mjs`、`src/agent-side/adapters/dsh/port.mjs`、`src/session/{ref,registry,directory,reset,migrate}.mjs`、`bridge.js`、`self-test.js` | `test-agent-port.mjs` 21 条（能力位 fail-closed + 每个动词落到哪个 RPC + 返回值形状）；`test-session-registry.mjs` 11 条（归一、认领、跨平台归属、指纹不被 `undefined` 抹掉）；`verify:repo` 新增五条：内核不直接调平台 RPC（`\bapi\.(sessions?|workspace|settings|respond|stopSessionWork|callUnary|agentPresets|permissionPresets|commands)\b`）、`api.setBaseUrl` 只能在 `bridge.js` 出现一次、`state.sessions` 的直接读写只在会话归一层、档案里不再出现 `binding.sessionId`、`sessions.get()` 之后不再取字段；`test-session-lifecycle` 6 条（含裸 id 复用与跨平台判废） |
 | **C6** | ACP 适配器（第二实现）**（已完成）**：`client.mjs`（stdio + 双向分发）、`events.mjs`（归一映射）、`port.mjs`（`AgentPort` 实现）、声明面 `profiles/agent-platforms/acp/`、`builtin.mjs` 注册 | `src/agent-side/adapters/acp/`、`profiles/agent-platforms/acp/`、`src/agent-side/builtin.mjs`、`src/agent-side/runtime.mjs`（装配期守卫）、`scripts/test-{acp-port,agent-port}.mjs` | **不改 `src/` 其余文件**跑通 session/prompt/permission/models：`test-acp-port.mjs` 14 条（离线夹具走真实 stdio）+ `test-agent-port.mjs` 30 条（含 5 条 ACP 契约一致性）；`check-profiles` 通过 |
 | **C7** | 界面 IA 重构（平台页 + 方案页，行为档案与能力预设并入平台详情）**（已完成）** | `public/console/**`、`scripts/console-source.mjs`、`test-console-*` | `test:console-static` 全过；`test:console-ui` 37/37（新增平台页、方案页、配置只读、两侧清单四条契约） |
@@ -580,7 +582,7 @@ v2 的判别值是另一套（`agent_message` / `state_update` / …），两者
 | `src/agent-side/adapters/acp/client.mjs` | 传输：NDJSON 编解码 + JSON-RPC 双向分发（`pending` / `handlers` 两张表）+ 子进程生命周期（`DEFERRED` = 先不回，稍后 `respond`） |
 | `src/agent-side/adapters/acp/events.mjs` | `session/update` → `AGENT_EVENT_KINDS`；`session/request_permission` → `kind: 'permission'` 事件 |
 | `src/agent-side/adapters/acp/port.mjs` | `AgentPort` 实现：核心五动词 + `session` / `permission` / `models` 三组 |
-| `profiles/agent-platforms/acp/` | 声明面：`agent-platform.yml`（含 `configSchema`）、`tools.yml`（空表）、`adapters/runtime.mjs`；`capabilities/README.md` 说明为何空 |
+| `profiles/agent-platforms/acp/` | 声明面：`agent-platform.yml`（含 `configSchema`）、`tools.yml`（空表）、`adapters/runtime.mjs`；不提供预设与权限条目，故没有 `render.yml` |
 | `src/agent-side/builtin.mjs` | 第二个内置平台（排在 dsh 之后 —— 顺序即默认 active） |
 | `scripts/test-acp-port.mjs` | 14 条；离线夹具 `scripts/fixtures/fake-acp-agent.mjs` 走真实 stdio，不起网络 |
 
@@ -588,7 +590,7 @@ v2 的判别值是另一套（`agent_message` / `state_update` / …），两者
 
 1. **能力位：未连接时乐观声明，连接后按回执收缩。** 闸门在方法之前执行，而唯一的初始化点就在方法里
    —— 未连接时返回空集会形成「初始化死锁」：`listPermissionPresets()` 被永久拒绝，控制台读不到模式
-   名单，L3 永远开不起来。所以未连接时按 v1 固定方法面声明，`initialize` 后只按 `sessionCapabilities.close`
+   名单，权限条目也切不动。所以未连接时按 v1 固定方法面声明，`initialize` 后只按 `sessionCapabilities.close`
    收缩 `session` 组。这不是猜对端：对端的真实差异只有这一个位。
 2. **受理制：三条信号先到者定局。** 本会话首条 `session/update` / `session/prompt` 响应 / 宽限期
    `acceptGraceMs`（默认 800ms）。响应一到**一律**补发 `turn-end`（含失败），否则内核永久判忙。
@@ -597,8 +599,8 @@ v2 的判别值是另一套（`agent_message` / `state_update` / …），两者
 3. **名单是会话级的 → 探测会话。** `modes` / `configOptions` 只出现在 `session/new` 的回执里，协议
    没有全局目录。`listPresets` / `listPermissionPresets` / `listModels` 在任何会话都没有时建一个
    探测会话去读（只建一次，失败不重试）。替代方案是回空表，那会让控制台在第一条消息前什么都看不到。
-4. **模式名不猜。** ACP 不规定 `availableModes` 叫法。声明面用与内核四级同名的规范名
-   （`read-only` / `workspace-write` / `full-ask` / `full`），对端没有就 fail-closed 并列出它实际提供的
+4. **模式名不猜。** ACP 不规定 `availableModes` 叫法，桥接也不维护等级：对端给什么名字就按条目名透传
+   （`listPermissionPresets()` 的返回即目录），对端没有就 fail-closed 并列出它实际提供的
    模式；绝不退回更宽的档。`applyPermission` 的回执契约是 `{ value: { ok, modeId } }`，
    `permissionCommandSucceeded` 判 `ok === true && modeId === wanted` —— `session/set_mode` 没有回执值，
    能确认的只有「RPC 成功」，`current_mode_update` 是事件、不保证先到，不假装能读到最终状态。
@@ -647,13 +649,13 @@ acp 的连接层已建立（`src/agent-side/adapters/acp/runtime.mjs`：按 `com
 
 1. **不做「健康」标签**（后续已补探活）：当时注册表没有 `health` 字段、探活端点也未实现，所以 §7.2 tab 图里的「健康」没做。P2 落了 `POST /api/platforms/registry/agent/<id>/probe`，结论回填成条目的 `probe` 字段，在「全局配置 › 运行」与平台详情里各显示一次 —— 仍不新开「健康」标签页。
 2. **「配置」当时只读**（后续已补写口）：C7 不改 `src/`，那一栏只能把声明面字段与当前值列成表。P2/P3 落了 `PATCH /api/platforms/registry/<side>/<id>/config`（两侧同一条路径，`vetPlatformConfig` 与诊断共用同一套 schema 规则），配置栏改成按 `configSchema` 生成的表单；连接参数写明「重启后生效」。
-3. **能力面板不按平台过滤**：`src/capabilities/store.mjs` 没有 `agentPlatform` 字段（能力档实际只有 DSH 一份）。因此：列表不再显示「Agent 平台」列（原来 `cap.agentPlatform || 'dsh'` 是造出来的值）；面板挂在哪个 Agent 平台下，写回路径就用哪个平台的目录（`createCapabilityPanel({ platformId })`）；不假装「这个平台只有这几套档」。
+3. **能力面板不按平台过滤**：早期能力目录模块没有 `agentPlatform` 字段（档位实际只有 DSH 一份）。因此：列表不再显示「Agent 平台」列（原来 `cap.agentPlatform || 'dsh'` 是造出来的值）；面板挂在哪个 Agent 平台下，写回路径就用哪个平台的目录（`createCapabilityPanel({ platformId })`）；不假装「这个平台只有这几套档」。
 
 **与 §7.6 预判的出入**
 
 | §7.6 的说法 | 实际 |
 | --- | --- |
-| `components/capability-panel/` 改数据源为统一注册表 | 注册表只回答「有哪些能力档」，档的正文仍在 `/api/runtime/capabilities`；组件只补了 `platformId` 参数（避免把资产正文塞进清单响应） |
+| 平台详情「能力」页的数据源 | 不用面板组件：分组清单来自统一注册表，工具面来自 `GET /api/runtime/tool-catalog`；权限条目在「全局配置 › 权限条目」 |
 | `pages/platforms/fields.js` 放页面字段规格 | 只放行为面板的两处宿主（清单表 + 备注）；其余卡片由 `cardHtml` 生成，不需要字段规格 |
 | `pages/plans/` 由 `pages/runtime/` 改名 | 编辑器宿主从 `fields.js` 的 custom 字段改成 `cardHtml` + `renderFields`，所以不再需要 `fields.js` |
 | 方案端点改名为 `/api/plans`（§7.4） | 本批不动 `src/`，留给了 C8；**C8 已改名**（`bridge.js` 三处路由 + 方案页 + 写载荷基线 + 控制台夹具），`/api/runtime/plans` 在代码与测试里已无引用（只剩文档里作为“原路径”的历史说明） |
@@ -661,7 +663,7 @@ acp 的连接层已建立（`src/agent-side/adapters/acp/runtime.mjs`：按 `com
 **测试**
 
 - `scripts/test-console-static.mjs`：新增「## C7：界面 IA」整段 —— 三处删除已生效、页面源码里没有第二处 `/api/platforms/registry` 调用、标签按资产给、详情不按平台 id 分支、行为档案按平台过滤、方案页无 `'dsh'` 且 `agentPlatform` 取自下拉；`PAGE_FRAGMENTS` 断言改为「每页片段都从 `pages/<id>/page.html` 注入」；`BARE_CONTROL_BASELINE` 删 `behavior: 4`。
-- `scripts/test-console-ui.mjs` 37 条（+3）：行为档案改走「平台 › 行为」、平台提示词走「话术与工具」、方案编辑器全部 `#planEdit*` 且 Agent 平台下拉 = 注册表里的声明者、能力档走「Agent 平台 › 能力」、两侧清单与「没有诊断就不渲染诊断卡」、配置标签只读。
+- `scripts/test-console-ui.mjs` 37 条（+3）：行为档案改走「平台 › 行为」、平台提示词走「话术与工具」、方案编辑器全部 `#planEdit*` 且 Agent 平台下拉 = 注册表里的声明者、档位走「Agent 平台 › 能力」、两侧清单与「没有诊断就不渲染诊断卡」、配置标签只读。
 - `scripts/console-ui-fixture.mjs`：qq / dsh 的注册表 mock 补上 `configSchema` 与 `config`（照抄两份声明面），预览里「配置」标签才有真表可看。
 
 ---
@@ -672,7 +674,7 @@ acp 的连接层已建立（`src/agent-side/adapters/acp/runtime.mjs`：按 `com
 
 | 文档 | 改了什么 |
 | --- | --- |
-| `PROFILES_MODEL.md` | 顶部横幅指向本方案；§一 层级表按 C2/C4/C7 的事实重写（能力预设 → 能力档，Agent 平台写「当前 DSH 与 ACP」，关系句写明方案不再有 `agent` 字段）；§二 目录树补 `behaviors/.defaults/`、`capabilities/.defaults/`、`plans/.defaults/`、`adapters/runtime.mjs`、`acp/` 平台 |
+| `PROFILES_MODEL.md` | 顶部横幅指向本方案；§一 层级表按 C2/C4/C7 的事实重写（能力预设 → 档位，Agent 平台写「当前 DSH 与 ACP」，关系句写明方案不再有 `agent` 字段）；§二 目录树补 `behaviors/.defaults/`、`capabilities/.defaults/`、`plans/.defaults/`、`adapters/runtime.mjs`、`acp/` 平台 |
 | `FOLDER_MAP.md` | 新增 `src/platforms/` 与 `src/config/` 两行；`src/agent-side/` 补 `adapters/acp/`；`src/user-side/metadata.mjs` 的端点改注册表；adapters 行区分 dsh 三份 / acp 一份；scripts 计数改 208；docs 树补本文件 |
 | `CONSOLE.md` | §4 数据源改 `js/registry.js`；§6/§7 的过期数字改为事实（契约 27 条、导航 15 个、截图页 `sessions` / `platforms` / `plans` / `persona` / `overview`）；契约清单里的方案端点随改名更新；P6 已补 §9「Agent 平台 / 方案 / 权限的界面口径」 |
 | `PLATFORM_DECOUPLING.md` | §6.1 加「已收口为 `GET /api/platforms/registry`」横幅，该节保留作设计演进记录 |
@@ -701,7 +703,7 @@ C0–C8 验收后，用户报了三类「界面文案与人格生效时机」的
 | 问题 | 根因 | 修法 |
 | --- | --- | --- |
 | 导航还叫「平台」「方案」 | C7 只改了页面内部标题 | `index.html` 与 `js/router.js` 的 `consolePages` 标题/副标题改「平台配置」「运行方案」；路由键不动 |
-| 能力档编辑页与行为档案页版式不一致 | 能力面板编辑器自画一套卡片层次，外层又套一层 `<section class="card">` | `renderEditor()` 改用 `.platform-stack/.platform-section/.form-stack/.form-actions` + `renderFields(..., { columns: 1, layout: 'inline' })`；删掉多余的 `<section>` 与 `.platform-detail .card{padding}` |
+| 档位编辑页与行为档案页版式不一致 | 能力面板编辑器自画一套卡片层次，外层又套一层 `<section class="card">` | `renderEditor()` 改用 `.platform-stack/.platform-section/.form-stack/.form-actions` + `renderFields(..., { columns: 1, layout: 'inline' })`；删掉多余的 `<section>` 与 `.platform-detail .card{padding}` |
 | 新建角色卡后会话下拉不更新 | `ensurePersonaCatalog()` 做了模块级永久缓存 | 去掉缓存：每次打开会话详情重拉 `/api/personas`，失败沿用上次结果 |
 | `/role` 切不了外部人格 | 命令层只认 `roles/*.md`，与「默认人格下拉」两套解析 | 抽 `resolvePersonaTarget()` 作为唯一入口（本地卡 → `provider:id` → 裸名唯一匹配），命令层依赖从 `sanitize/exists` 改为 `resolve/refresh` |
 | 切换人格后不重新注入 | `applyRoleChange` 是 HTTP 处理函数内的 `const`，命令层调用会 `ReferenceError` 被吞 | 搬到 `main()` 作用域并写成函数声明（`server.listen` 更早执行，`const` 会踩 TDZ） |
@@ -714,7 +716,7 @@ C0–C8 验收后，用户报了三类「界面文案与人格生效时机」的
 2. **写入只有一个写法** — 全局 `role` 与会话 `byKey` 都过 `safeRoleValue()`（`safeRoleName` 会吃掉冒号，写外部卡会被静默改名）。
 3. **生效只有一个开关** — 换卡后一律调 `applyRoleChange(roleSaveApplyDefault, keys)`，命令层不另写「立即唤醒」。
 4. **注入只有一个判据** — 没读过这一版卡就整段给，不分唤醒原因（新建 / 重置 / 人工 / 定时）。重置与压缩都调 `clearPromptLedgers(key)`（压缩含桥接请求与平台侧 `compaction` 事件两条来源）。
-5. **目录类数据不做永久缓存** — 人格 / 平台 / 能力档的下拉每次打开都重拉（失败沿用上次结果），否则「在人格页新建了卡，回会话详情看不到」；「跟随全局（当前：…）」必须能写出可读名字，不允许只剩破折号。
+5. **目录类数据不做永久缓存** — 人格 / 平台 / 权限条目的下拉每次打开都重拉（失败沿用上次结果），否则「在人格页新建了卡，回会话详情看不到」；「跟随全局（当前：…）」必须能写出可读名字，不允许只剩破折号。
 
 **门禁**：`test:audit` 129/129、`test:console-ui` 38/38（43 条隔离 mock 写请求）、`verify:repo` 80 通过 0 失败 0 跳过、`test-console-static` 全过、`node --check` 全过。
 
@@ -749,7 +751,7 @@ Q1 / Q2 已随 C4 落地（按默认建议执行）；其余仍待定。
 | # | 问题 | 默认建议 |
 | --- | --- | --- |
 | Q1 | `chat` 与 `chat-v2` 是否合并为一个 capability 档？ | **不合并（已落地）**：两者对应不同行为引擎，合并会让"档位"与"行为"耦合；实际采用 `capabilities/{chat,chat-v2,…}.yml` 平级 |
-| Q2 | 能力档目录保留 `capabilities/` 还是改 `tiers/`？ | **保留 `capabilities/`（已落地）**：少一个术语，`src/capabilities/store.mjs` 不用改名 |
+| Q2 | 档位目录保留 `capabilities/` 还是改 `tiers/`？ | **（历史）保留 `capabilities/`**：当时少一个术语，store 模块也不用改名 |
 | Q3 | 平台页是否提供"新增平台向导"？ | **不提供**：新平台必然要写代码或装插件，向导只能造出"配置目录孤岛"（`profile_only` 诊断）；页面上提供"如何新增"的说明与跳转 |
 | Q4 | `interface-platform/` 是否下线？ | **不下线（C8 已核实）**：“只被文档引用”这个假设不成立——`src/launcher/control-center.mjs` 负责托管它的进程，`scripts/build-release.mjs` 的发布清单必须有它，`test-platform` / `test-linux-support` / `test-quote-forward` 直接 import 它。它是桥接与 QQ 后端之间的实际接入层 |
 | Q5 | ACP 的 stdio 子进程由谁托管？ | **由适配器自己**（进程生命周期是"怎么连上平台"的一部分）；桥接只传 `cwd`/`env`/`mcpServers` |

@@ -223,7 +223,7 @@ export function capabilityLabel(name) {
   return registryLabel('capabilities', name);
 }
 
-/** 后端下发的标签表（`capabilities` / `segments` / `effects` / `apply` / `prompt` / `conversations`）。 */
+/** 后端下发的标签表（`capabilities` / `segments` / `effects` / `conversations`）。 */
 export function registryLabels() {
   return meta.labels ?? {};
 }
@@ -233,9 +233,4 @@ export function registryLabel(table, id) {
   const key = String(id ?? '').trim().toLowerCase();
   if (!key) return '';
   return registryLabels()[table]?.[key] ?? String(id).trim();
-}
-
-/** 一排能力标签的文案（逗号分隔），用于卡片上的「平台能力」一行。 */
-export function capabilitySummary(names = []) {
-  return names.map(capabilityLabel).join(' · ');
 }

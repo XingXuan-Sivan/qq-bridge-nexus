@@ -1,4 +1,4 @@
-// 运维 Agent（readonly / workspace / full 三个能力档）不得通过文件工具读取的桥接/DSH 机密文件。
+// 运维 Agent 不得通过文件工具读取的桥接/DSH 机密文件（群聊与只读会话另有目录与工具限制）。
 //
 // 为什么需要：Windows 上 DSH 沙箱不限制读，而这些文件里有能绕过管理通道的凭据 ——
 //   · 桥接控制台令牌（state/console-token、config.json 的 consoleToken）：拿到它就能调控制台 API；

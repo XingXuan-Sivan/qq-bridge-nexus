@@ -11,14 +11,14 @@ async function test(name, run) {
 }
 await test('switching the platform default behavior retires the old session', async (h) => {
   // 平台默认行为是配置项（config.json 的 platforms.users.<id>.defaultBehavior），换掉它会改变
-  // 会话指纹（引擎 + preset）：旧会话必须退役重建，否则模型会带着旧 preset 继续跑。
+  // 会话指纹（行为 + preset）：旧会话必须退役重建，否则模型会带着旧行为继续跑。
   h.setMode('reserved2');
   const before = await h.ensureSession('private:123');
-  assert.equal(h.calls.created.at(-1).agentPreset, 'chat-v2');
+  assert.equal(h.calls.created.at(-1).agentPreset, 'bridge');
   h.setMode('');
   const after = await h.ensureSession('private:123');
   assert.notEqual(after, before);
-  assert.equal(h.calls.created.at(-1).agentPreset, 'chat');
+  assert.equal(h.calls.created.at(-1).agentPreset, 'bridge');
   assert.ok(h.calls.cancelled.includes(before));
 });
 await test('unavailable preset catalogue fails closed for QQ and learner sessions', async (h) => {

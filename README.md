@@ -270,7 +270,7 @@ npm start          # 或双击 start.bat（守护模式：崩溃自动重启，�
 - **用 start.bat 启动**（守护模式），窗口别关——桥接崩溃会在 5 秒后自动拉起
 - 桥接异常/消息无反应时：双击 `restart.bat`（自动杀旧实例 → 清理锁 → 重新启动守护）
 - **重启 DSH 通常不需要动桥接**：每 5 秒探活，DSH 不可用期间收到的 QQ 消息在桥接进程内排队（最多 50 条/会话，满后丢最旧项），恢复后尝试补投。桥接进程退出会丢失内存队列；断线期间已经结束的回复暂不保证补发。
-- 修改 `config.json` 后重启桥接生效；人格（`roles/*.md`、当前角色）在控制台里改即生效，不用重启（二代仿真里下一次唤醒或选「立即」时生效）；修改 `profiles/agent-platforms/dsh/capabilities/<id>.yml`（能力档的 `effects` 段）或该平台的 `render.yml`（行模板 / 人设与权限档；改完要跑 `npm run build:artifacts` 重新生成 `artifacts/dsh/qq-agent-presets/presets/*.patch.yml`）或 MCP 配置后重启 DSH 生效
+- 修改 `config.json` 后重启桥接生效；人格（`roles/*.md`、当前角色）在控制台里改即生效，不用重启（二代仿真里下一次唤醒或选「立即」时生效）；修改 `profiles/agent-platforms/dsh/render.yml`（注入的那份预设：行表 / 静态人设 / 压缩预算；改完要跑 `npm run build:artifacts` 重新生成 `artifacts/dsh/qq-agent-presets/presets/bridge.patch.yml`）或 MCP 配置后重启 DSH 生效
 
 日志示例：
 
@@ -324,9 +324,9 @@ qq-bridge-nexus/       # fork 后的仓库目录名（上游仓库名为 dsh-qq�
     release/            # 发布说明与发布流程
     （design/ research/ audits/ 是本地开发文档，不随仓库发布）
   audio/                # 语音库（自己建，不入库）：把准备好的音频放这里，AI 可作 QQ 语音发出（用法见 docs/guides/VOICE.md）
-  profiles/             # 配置的唯一源（四轴：应用方式 / 工具面 / 权限权威 / 行为）：platforms/ agent-platforms/<id>/{capabilities,adapters}/ schemas/
+  profiles/             # 配置的唯一源（三条轴：预设注入 / 权限条目 / 行为）：platforms/ agent-platforms/<id>/{render.yml,tools.yml,adapters}/ schemas/
   artifacts/<agent平台>/  # 由该平台适配器生成的产物（当前只有 dsh/）
-    dsh/qq-agent-presets  # 预设 bundle（patch 由 npm run build:artifacts 生成，setup-dsh.mjs 装进 DSH）
+    dsh/qq-agent-presets  # 注入的单份预设 bundle（bridge.patch.yml 由 npm run build:artifacts 生成，setup-dsh.mjs 装进 DSH）
   plugins/              # 桥接运行时插件目录（用户插件放这里；示例 plugins/soulkit-persona）
   plugins.json          # 插件内核的本机配置（不入库；模板见 plugins.example.json）
   interface-platform/   # 接口平台：桥接与 QQ 后端之间的统一接入层

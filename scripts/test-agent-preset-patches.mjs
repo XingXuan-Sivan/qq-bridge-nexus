@@ -1,6 +1,6 @@
-// 钉住 DSH 0.1.7 preset 装配的「防漂移」契约（纯离线，不需要 DSH 在跑）：
-//   1. bundle patch（artifacts/dsh/qq-agent-presets/presets/*.patch.yml）与「能力档意图经
-//      渲染层编译」的结果逐字一致（意图是源，产物是纯生成物）；
+// 钉住 DSH preset 装配的「防漂移」契约（纯离线，不需要 DSH 在跑）：
+//   1. bundle patch（artifacts/dsh/qq-agent-presets/presets/<id>.patch.yml）与 render.yml
+//      编译的结果逐字一致（声明是源，产物是纯生成物）；
 //   2. patch 的形状符合新机制：insert 一条 @deepseek-ai/dsh-agent-preset 行，
 //      config 里带 id/name/description/order/plugins；
 //   3. 守卫行只能用「从 profile 目录可解析」的引用方式（裸说明符），
@@ -8,16 +8,23 @@
 //   4. 安全边界（qq-tool-restrict 的 fail-closed 白名单）就一份实现在 bundle 里。
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
-import { pathToFileURL } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { parse as parseYaml } from 'yaml';
 import {
-  BUNDLE_DIR, GUARD_SPECIFIER, PRESETS, REPO_ROOT,
-  buildPatches, patchFileFor, presetRowId,
-} from './build-agent-preset-patches.mjs';
-import { renderPreset } from '../profiles/agent-platforms/dsh/adapters/build.mjs';
+  GUARD_SPECIFIER,
+  PRESET_ID,
+  bundleDir,
+  patchFileFor,
+  planArtifacts,
+  presetRowId,
+  renderPreset,
+} from '../profiles/agent-platforms/dsh/adapters/build.mjs';
 
-const ROOT = REPO_ROOT;
+const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const BUNDLE_DIR = bundleDir(REPO_ROOT);
+const PATCH_FILE = patchFileFor(REPO_ROOT);
 const read = (p) => fs.readFileSync(p, 'utf8');
 const load = (p) => parseYaml(read(p));
 
@@ -29,49 +36,51 @@ function ok(cond, label) {
 
 console.log('## 1. 产物与源不漂移（--check 语义）');
 {
-  const results = buildPatches({ check: true, log: () => {} });
-  for (const { file, changed } of results) {
-    ok(!changed, `${path.relative(REPO_ROOT, file)} 与源一致（不一致请跑 node scripts/build-agent-preset-patches.mjs）`);
+  const { files } = planArtifacts({ repoRoot: REPO_ROOT });
+  ok(files.length === 1, `只产出一个 patch 文件（实际 ${files.length} 个）`);
+  for (const { path: file, content } of files) {
+    const current = fs.existsSync(file) ? read(file) : null;
+    ok(current === content, `${path.relative(REPO_ROOT, file)} 与源一致（不一致请跑 node scripts/build-artifacts.mjs dsh）`);
   }
 }
 
-console.log('## 2. patch 形状符合 DSH 0.1.7 的 preset 机制');
-for (const name of PRESETS) {
-  const file = patchFileFor(name);
-  ok(fs.existsSync(file), `${path.relative(REPO_ROOT, file)} 存在`);
-  const doc = load(file);
-  ok(Array.isArray(doc) && doc.length === 1 && Array.isArray(doc[0]?.insert), `${name}: 顶层是 [ { insert: [...] } ]`);
+console.log('## 2. patch 形状符合 DSH 的 preset 机制');
+{
+  ok(fs.existsSync(PATCH_FILE), `${path.relative(REPO_ROOT, PATCH_FILE)} 存在`);
+  const doc = load(PATCH_FILE);
+  ok(Array.isArray(doc) && doc.length === 1 && Array.isArray(doc[0]?.insert), '顶层是 [ { insert: [...] } ]');
   const row = doc[0].insert[0];
-  ok(row.id === presetRowId(name), `${name}: 行 id = ${presetRowId(name)}（非 preset 名，便于按行定位）`);
-  ok(row.name === '@deepseek-ai/dsh-agent-preset', `${name}: 行 name = @deepseek-ai/dsh-agent-preset`);
-  ok(row.config?.id === name, `${name}: config.id = ${name}（桥接按这个 id 解析 preset）`);
-  const { meta } = renderPreset(ROOT, name);
+  ok(row.id === presetRowId(), `行 id = ${presetRowId()}（非 preset 名，便于按行定位）`);
+  ok(row.name === '@deepseek-ai/dsh-agent-preset', '行 name = @deepseek-ai/dsh-agent-preset');
+  ok(row.config?.id === PRESET_ID, `config.id = ${PRESET_ID}（桥接按这个 id 解析 preset）`);
+  const { meta } = renderPreset(REPO_ROOT);
   ok(row.config.name === meta.name && row.config.description === meta.description && row.config.order === meta.order,
-    `${name}: dsh/render.yml 的 presets.${name} 原样带进 config`);
-  ok(Array.isArray(row.config.plugins) && row.config.plugins.length > 0, `${name}: config.plugins 非空（新机制里必填）`);
+    'render.yml 的 preset 元信息原样带进 config');
+  ok(Array.isArray(row.config.plugins) && row.config.plugins.length > 0, 'config.plugins 非空（新机制里必填）');
 
-  // 与渲染结果逐字对比：能力档写意图，行由 dsh/render.yml 编译，产物不再有第二份源。
-  const { rows: source } = renderPreset(ROOT, name);
-  assert.deepEqual(row.config.plugins, source, `${name}: config.plugins 必须与渲染层编译结果完全一致`);
-  ok(true, `${name}: config.plugins 与渲染结果逐字一致（${source.length} 行）`);
+  // 与渲染结果逐字对比：render.yml 写声明，行由渲染层编译，产物不再有第二份源。
+  const { rows: source } = renderPreset(REPO_ROOT);
+  assert.deepEqual(row.config.plugins, source, 'config.plugins 必须与渲染层编译结果完全一致');
+  ok(true, `config.plugins 与渲染结果逐字一致（${source.length} 行）`);
 
   // 人格正文是产品本体：单独再钉一次，防止「顺手改写/截断」。
   const srcPersona = source.find((r) => r.id === 'persona');
   const patchPersona = row.config.plugins.find((r) => r.id === 'persona');
   ok(typeof srcPersona?.config?.prefix === 'string' && srcPersona.config.prefix === patchPersona?.config?.prefix,
-    `${name}: persona.prefix 逐字一致（${srcPersona?.config?.prefix?.length ?? 0} 字符）`);
+    `persona.prefix 逐字一致（${srcPersona?.config?.prefix?.length ?? 0} 字符）`);
+  ok(row.config.plugins.some((r) => r.id === 'qq-tool-restrict'), 'config.plugins 里带 qq-tool-restrict 安全边界行');
 }
 
 console.log('## 3. 守卫行引用方式：只用「profile 目录可解析」的裸说明符');
-for (const name of PRESETS) {
-  const row = load(patchFileFor(name))[0].insert[0];
+{
+  const row = load(PATCH_FILE)[0].insert[0];
   const guard = row.config.plugins.find((r) => r.id === 'qq-tool-restrict');
-  ok(guard !== undefined, `${name}: 有 qq-tool-restrict 守卫行`);
-  ok(guard?.name === GUARD_SPECIFIER, `${name}: 守卫行 name = ${GUARD_SPECIFIER}`);
+  ok(guard !== undefined, '有 qq-tool-restrict 守卫行');
+  ok(guard?.name === GUARD_SPECIFIER, `守卫行 name = ${GUARD_SPECIFIER}`);
   const bad = row.config.plugins.filter((r) => typeof r.name === 'string' && (r.name.startsWith('.') || path.isAbsolute(r.name)));
-  ok(bad.length === 0, `${name}: 没有任何相对/绝对路径子行名（0.1.7 下会按 profile 目录解析而装不上）${bad.length ? `：${bad.map((r) => r.name).join(', ')}` : ''}`);
+  ok(bad.length === 0, `没有任何相对/绝对路径子行名（0.1.7 下会按 profile 目录解析而装不上）${bad.length ? `：${bad.map((r) => r.name).join(', ')}` : ''}`);
   const guardFile = path.join(BUNDLE_DIR, GUARD_SPECIFIER.slice('qq-agent-presets/'.length));
-  ok(fs.existsSync(guardFile), `${name}: 守卫实现存在（${path.relative(REPO_ROOT, guardFile)}）`);
+  ok(fs.existsSync(guardFile), `守卫实现存在（${path.relative(REPO_ROOT, guardFile)}）`);
 }
 
 console.log('## 4. bundle 声明与安全边界');
@@ -79,37 +88,40 @@ console.log('## 4. bundle 声明与安全边界');
   const pkg = JSON.parse(read(path.join(BUNDLE_DIR, 'package.json')));
   const patches = pkg.dsh?.bundle?.patch;
   ok(Array.isArray(patches), 'qq-agent-presets 的 dsh.bundle.patch 是数组（一个 bundle 可带多层 patch）');
-  for (const name of PRESETS) {
-    const declared = `./presets/${name}.patch.yml`;
-    ok(patches?.includes(declared), `bundle 列出了 ${declared}`);
-    ok(fs.existsSync(path.join(BUNDLE_DIR, declared)), `${declared} 存在`);
-  }
+  const declared = `./presets/${PRESET_ID}.patch.yml`;
+  ok(patches?.includes(declared), `bundle 列出了 ${declared}`);
+  ok(fs.existsSync(path.join(BUNDLE_DIR, declared)), `${declared} 存在`);
 
   const canonical = path.join(BUNDLE_DIR, 'qq-tool-restrict.mjs');
   const canonicalText = read(canonical);
-  for (const needle of ["const SAFE_PREFIXES", "'mcp__snowluma__'", "'mcp__web-search-safe__'", 'SAFE_EXACT', 'return `工具 "']) {
+  for (const needle of ["const SAFE_PREFIXES", "const SAFE_SET", "'mcp__snowluma__'", "'mcp__web-search-safe__'", 'return `工具']) {
     ok(canonicalText.includes(needle), `权威守卫包含 ${needle}`);
   }
-  // 一份实现：C4 起 preset 目录已随 agents/ 一起消失，守卫就只住在这里。
   const canonicalMod = await import(pathToFileURL(canonical).href);
   assert.equal(canonicalMod.name, 'qq-tool-restrict');
-  assert.deepEqual(canonicalMod.inject, ['tools']);
+  assert.deepEqual(canonicalMod.inject, ['tools', 'sandboxPolicy']);
   ok(true, '权威守卫导出 name/inject/apply');
 
-  // fail-closed 复检（独立于 test-audit-setup-guards.mjs 的那份假 ctx 测试）。
+  // fail-closed 复检（详见 test-audit-setup-guards.mjs 的完整矩阵）。
   let guardFn;
   const restricted = [];
-  canonicalMod.apply({ tools: { restrict: ({ deny }) => restricted.push(...deny), guard: (fn) => { guardFn = fn; } } });
-  ok(restricted.includes('pwsh') && restricted.includes('dev_install_package'), 'restrict 名单含本地执行面与开发注入器工具');
+  const chatRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'qq-chat-ws-'));
+  fs.writeFileSync(path.join(chatRoot, '.qq-bridge-chat-workspace'), '', 'utf8');
+  canonicalMod.apply({
+    tools: { restrict: ({ deny }) => restricted.push(...deny), guard: (fn) => { guardFn = fn; } },
+    sandboxPolicy: { resolve: () => ({ mode: 'workspace-write', workspaceRoot: chatRoot }) },
+  });
+  ok(restricted.includes('dev_install_package') && restricted.includes('workflow'),
+    'restrict 名单含开发注入器与跨会话/编排工具');
   for (const name of ['ask_user_question', 'todo_write', 'mcp__snowluma__qq_send_message', 'mcp__web-search-safe__web_fetch']) {
-    assert.equal(guardFn({ name }), undefined, `白名单应放行 ${name}`);
+    assert.equal(guardFn({ name, agent: { session: { id: 's1' } } }), undefined, `白名单应放行 ${name}`);
   }
   ok(true, '白名单放行 QQ MCP 与无害模型侧工具');
   let deniedAll = true;
-  for (const name of ['bash', 'read', 'write', 'dev_future_unknown_tool', 'mcp__other__x', '', null, undefined, 123]) {
-    if (typeof guardFn({ name }) !== 'string') deniedAll = false;
+  for (const name of ['bash', 'write', 'dev_future_unknown_tool', '', null, undefined, 123]) {
+    if (typeof guardFn({ name, agent: { session: { id: 's1' } } }) !== 'string') deniedAll = false;
   }
-  ok(deniedAll, '非法/未知/空工具名一律拒绝（fail-closed）');
+  ok(deniedAll, '群聊临时目录里的本地执行面与非法/空工具名一律拒绝（fail-closed）');
 }
 
 console.log(failures === 0 ? '\n✅ agent preset patch 契约通过' : `\n❌ ${failures} 项失败`);

@@ -1,5 +1,7 @@
 # qq-bridge-nexus v0.1.0
 
+> 本文记录 v0.1.0 时期的模型；现行模型见 [PRESET_PERMISSION_MODEL.md](../PRESET_PERMISSION_MODEL.md)。
+
 首个发布基线。
 
 本仓库起步于 [Derpyu520/qq-bridge](https://github.com/Derpyu520/qq-bridge) `v0.2.0-r3`，此后已整体重构：

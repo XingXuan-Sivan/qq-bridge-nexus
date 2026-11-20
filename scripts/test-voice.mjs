@@ -207,7 +207,7 @@ console.log('## 平台提示词已描述语音能力（否则 AI 不知道自己
   ok(preset.includes('op=list_voices'), '平台提示词提到 send（op=list_voices）');
   ok(preset.includes('verified=true'), '平台提示词说明 verified=true 的语义');
   ok(/不要假装发了语音/.test(preset), '平台提示词禁止假装发语音');
-  // 守卫的权威实现只有一份，在 qq-agent-presets bundle 里（能力档的 rows 以裸说明符引用它）。
+  // 守卫的权威实现只有一份，在 qq-agent-presets bundle 里（预设的 rows 以裸说明符引用它）。
   const restrict = fs.readFileSync(path.join(ROOT, 'artifacts/dsh', 'qq-agent-presets', 'qq-tool-restrict.mjs'), 'utf8');
   ok(restrict.includes("'mcp__snowluma__'"), 'preset 白名单以前缀放行 mcp__snowluma__*（覆盖语音工具）');
 }
@@ -217,7 +217,7 @@ console.log('## 控制台契约');
   const html = readConsoleSource();
   const bridgeSrc = fs.readFileSync(path.join(ROOT, 'src', 'bridge.js'), 'utf8');
   ok(html.includes('initVoiceSection'), '控制台只剩语音库卡，不再有全局 sendVoice 开关');
-  ok(bridgeSrc.includes('platformFlags('), '工具注册面由能力预设的平台工具表推导（platformFlags）');
+  ok(bridgeSrc.includes('declaredToolFlags('), '工具注册面由平台声明的工具表推导（declaredToolFlags）');
   const uniq = (a) => [...new Set(a)].sort();
   const views = uniq([...html.matchAll(/data-view="([a-z0-9-]+)"/g)].map((m) => m[1]));
   const pages = uniq([...html.matchAll(/data-page="([a-z0-9-]+)"/g)].map((m) => m[1]));

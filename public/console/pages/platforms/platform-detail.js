@@ -3,13 +3,13 @@
 // 标签按「看什么」切，两侧基本盘一致，用户平台多一页话术与行为：
 //   概览          这条实例此刻是什么状态（运行期、入站出站、探活、设为默认）+ 资产计数 + 诊断
 //   配置          可写项（条目开关、configSchema 生成的表单、Agent 平台的模型与思考强度）
-//   能力          能做什么（一句话结论 + 只读分组）+ 工具表或能力档 + 原始声明（折叠）
+//   能力          能做什么（一句话结论 + 只读分组）+ 工具面 + 原始声明（折叠）
 //   话术与行为    平台提示词与行为档案（只有用户平台有）
 // 页头下面那句结论由注册表下发（`entry.promise.text`）：前端不拼「能发 / 不能发」，
 // 也不在这层维护第二张中文表 —— 否则接口与界面会对同一件事给出两个答案。
 //
 // 数据来自统一注册表的那一份快照（page.js 传进来的条目），只有需要正文的面板
-// （平台提示词、行为档案、能力档）才各自去请求自己的接口。
+// （平台提示词、行为档案、工具目录）才各自去请求自己的接口。
 //
 // 两侧的「运行期」语义不同，界面上分开说：
 //   · 用户平台每一条条目就是一个实例（平台 + 账号），各有自己的入站管线：`enabled`
@@ -26,12 +26,11 @@ import { detailHeadHtml } from '../../components/detail-head/detail-head.js';
 import { detailCardsHtml, detailPanelHtml, detailSectionHtml } from '../../components/detail-panel/detail-panel.js';
 import { keyValueHtml } from '../../components/key-value/key-value.js';
 import { dataTableHtml, initDataTables } from '../../components/table/table.js';
-import { bindSwitches, getSwitch, inlineActions, renderFields } from '../../components/form/form.js';
+import { bindSwitches, formCallout, getSwitch, inlineActions, renderFields } from '../../components/form/form.js';
 import { hasSchemaFields, readSchemaPatch, schemaFields } from '../../components/form/schema.js';
 import { mountPromptCard } from '../../components/prompt-card/prompt-card.js';
-import { createCapabilityPanel } from '../../components/capability-panel/capability-panel.js';
 import { mountAgentModel } from '../../components/agent-model/agent-model.js';
-import { capabilityLabel, conversationTypeLabel, conversationTypeTone, inboundStateLabel, inboundStateTone, outboundViaLabel, registryLabel } from '../../js/registry.js';
+import { capabilityLabel, conversationTypeLabel, conversationTypeTone, inboundStateLabel, inboundStateTone, outboundViaLabel } from '../../js/registry.js';
 import { mountBehaviorsPanel } from './behaviors-panel.js';
 
 const SIDE_LABEL = { user: '用户平台', agent: 'Agent 平台' };
@@ -61,7 +60,6 @@ let onTab = null; // 切标签：由 page.js 把 sub/tab 写进地址栏
 let onBack = null; // 返回清单：由 page.js 切回 #platforms
 let promptCard = null; // 平台提示词卡，只属于「话术与行为」
 let behaviorsPanel = null; // 行为档案面板，只属于「话术与行为」
-let capabilityPanel = null; // 能力档面板，只属于「能力」
 
 /** 标签：两侧共前三页，用户平台多一页话术与行为。 */
 const TABS_COMMON = Object.freeze([
@@ -83,20 +81,11 @@ function tagsOf(list, render) {
 // ── 连接 ────────────────────────────────────────────────────────────────────
 
 /**
- * 原始声明矩阵：能力位与三个「这个 Agent 平台支不支持」的声明（应用方式、
- * 提示注入通道、对端权限档）。它只在「能力 › 原始声明」里出现：主标签给小结论，
- * 逐条声明留给要对照 yml 的人。
+ * 原始声明矩阵：这个 Agent 平台声明了哪些能力位。
+ * 它只在「能力 › 原始声明」里出现：主标签给小结论，逐条声明留给要对照 yml 的人。
  */
 function capabilityMatrix(item) {
-  const rows = [['能力位', tagsOf(item.capabilities ?? [], (name) => `<span class="tag">${esc(capabilityLabel(name))}</span>`)]];
-  if (item.side !== 'agent') return rows;
-  // 没有中文名的取值原样显示：对端权限档是平台自己的预设名，控制台不另维护一份表。
-  const declared = (list, table) => tagsOf(list ?? [], (name) => `<span class="tag">${esc(registryLabel(table, name))}</span>`);
-  rows.push(['应用方式', declared(item.applies, 'apply')]);
-  rows.push(['提示注入通道', declared(item.promptChannels, 'prompt')]);
-  // 对端权限档：取值域由平台声明；空表示「由对端决定」，建立会话后现读现校。
-  rows.push(['对端权限档', item.peerPermissions?.length ? tagsOf(item.peerPermissions, (id) => `<span class="tag">${esc(id)}</span>`) : '<span class="muted">由对端决定</span>']);
-  return rows;
+  return [['能力位', tagsOf(item.capabilities ?? [], (name) => `<span class="tag">${esc(capabilityLabel(name))}</span>`)]];
 }
 
 /** 运行期状态：「装配的是哪个」（active）与「配置面选的是哪个」（configured）是两件事。 */
@@ -162,7 +151,7 @@ function stateActions(item) {
 /**
  * 概览 ›「运行状态」分区：事实用键值网格横着铺（两对一行），操作跟在下面。
  *
- * 字段按侧给：Agent 平台没有「条目开关」与「出站」这两个概念，多一个默认能力档与探活结论。
+ * 字段按侧给：Agent 平台没有「条目开关」与「出站」这两个概念，多一条探活结论。
  */
 function stateSectionHtml(item) {
   const rows = [
@@ -179,7 +168,6 @@ function stateSectionHtml(item) {
     rows.push(['出站', outboundCell(item)]);
   }
   if (item.side === 'agent') {
-    if (item.defaultCapability) rows.push(['默认能力档', `<code>${esc(item.defaultCapability)}</code>`]);
     rows.push(['上次探活', probeCell(item)]);
   }
   return detailSectionHtml({
@@ -200,7 +188,6 @@ function assetCardsHtml(item) {
     { title: '平台提示词', value: prompt, text: true, hint: 'prompt.md' },
     { title: '平台工具', value: String((assets.tools ?? []).length), hint: 'tools.yml' },
     { title: '行为档案', value: String((assets.behaviors ?? []).length), hint: 'behaviors/' },
-    { title: '能力档', value: String((assets.capabilityProfiles ?? []).length), hint: 'capabilities/' },
   ]);
 }
 
@@ -249,7 +236,7 @@ function overviewHtml(item) {
  *
  * 清单与那句结论都由注册表算好（`entry.promise`）：这里只摆版式，不做「支持不支持」的
  * 判断，也不给勾选框 —— 能不能做是平台声明的**事实**，不是控制台能改的开关；
- * 真要改，改的是平台的声明文件或能力档。
+ * 真要改，改的是平台的声明文件。
  */
 function promiseCardsHtml(item) {
   const groups = item.promise?.groups ?? [];
@@ -270,12 +257,12 @@ function promiseCardsHtml(item) {
   }), { wide: true });
 }
 
-/** 用户平台的工具分区：适配器提供的那一层工具（能力档能用哪些在 Agent 平台那边勾）。 */
+/** 用户平台的工具分区：适配器提供的那一层工具（Agent 平台的工具面在「能力」页）。 */
 function toolsSectionHtml(item) {
   const tools = item.assets?.tools ?? [];
   return detailSectionHtml({
     title: '平台工具',
-    note: '工具由平台适配器提供；某套能力档能用哪些，在对应 Agent 平台详情的「能力」里勾。',
+    note: '工具由平台适配器提供；工具面由 <code>tools.yml</code> 决定，权限条目由执行体解释。',
     body: tools.length
       ? dataTableHtml({
         columns: [{ label: '工具' }, { label: '工具名', width: '180px' }, { label: '说明' }, { label: '风险', width: '90px' }, { label: '默认', width: '90px' }],
@@ -324,13 +311,13 @@ function rawDeclarationHtml(item) {
 }
 
 /**
- * 能力：注册表给的分组 + 工具表（用户平台）或能力档（Agent 平台），最后是折叠的原始声明。
+ * 能力：注册表给的分组 + 工具面（Agent 平台是执行体的目录，用户平台是适配器的工具清单），
+ * 最后是折叠的原始声明。
  */
 function capabilityHtml(item) {
-  const profiles = (item.assets?.capabilityProfiles ?? []).length;
   return [
     detailSectionHtml({ title: '能力清单', body: promiseCardsHtml(item) }),
-    item.side === 'user' ? toolsSectionHtml(item) : (profiles ? capabilitySectionHtml(item) : ''),
+    item.side === 'user' ? toolsSectionHtml(item) : toolSurfaceSectionHtml(),
     rawDeclarationHtml(item),
   ].join('');
 }
@@ -480,23 +467,60 @@ function mountBehaviors(item) {
   });
 }
 
-// ── 能力档（Agent 平台，有声明的能力档才有） ─────────────────────
-function capabilitySectionHtml(item) {
-  const count = (item.assets?.capabilityProfiles ?? []).length;
-  // 编辑器里的每一段自己是一张 card（组件按 cardHtml 出），在大卡里统一降成小卡。
+// ── 工具面（Agent 平台，只读） ────────────────────────────────────
+/** 工具表的分区骨架：数据是异步取的，先占个挂载点。 */
+function toolSurfaceSectionHtml() {
   return detailSectionHtml({
-    title: '能力档',
-    note: `这套 Agent 平台声明了 ${count} 套能力档：会话详情里的「能力档」就是从这里选。能力档的正文（效果、MCP 与技能范围）在 <code>profiles/agent-platforms/${esc(item.id)}/capabilities/</code>。`,
-    body: '<div id="platformCapabilityList"></div><div id="platformCapabilityEditor"></div>',
+    title: '工具面',
+    note: '清单来自 <code>/api/runtime/tool-catalog</code>：工具面由 <code>tools.yml</code> 决定，权限条目由执行体解释。',
+    body: `${formCallout({
+      tone: 'info',
+      title: '这块只读',
+      body: '工具面由平台的 tools.yml 决定，权限条目由执行体解释（沙箱与审批）；控制台只负责把名字下发，不在这里勾选。',
+    })}<div id="platformToolSurface"></div>`,
   });
 }
 
-function mountCapabilities() {
-  const listHost = root?.querySelector('#platformCapabilityList');
-  const editorHost = root?.querySelector('#platformCapabilityEditor');
-  if (!listHost) return;
-  capabilityPanel = createCapabilityPanel({ listHost, editorHost, platformId: entry?.id ?? '' });
-  void capabilityPanel.load();
+/**
+ * 拉一次工具目录并铺成表：列是工具、风险、分组。
+ * 目录是执行体运行期的快照，所以每次进「能力」页现取，不在注册表里缓存。
+ */
+async function mountToolSurface() {
+  const host = root?.querySelector('#platformToolSurface');
+  if (!host) return;
+  host.innerHTML = '<p class="meta">读取工具目录…</p>';
+  let catalog = null;
+  try {
+    const r = await api('/api/runtime/tool-catalog');
+    if (!r?.ok) throw new Error(r?.error || '未知错误');
+    catalog = r.catalog ?? {};
+  } catch (error) {
+    if (host.isConnected) host.innerHTML = `<p class="meta err">读取工具目录失败：${esc(error?.message ?? error)}</p>`;
+    return;
+  }
+  // 请求回来时可能已经切到别的标签页：节点不在文档里就不再写。
+  if (!host.isConnected) return;
+  const tools = Array.isArray(catalog?.platform) ? catalog.platform : [];
+  if (!tools.length) {
+    host.innerHTML = '<p class="meta">这个执行体没有提供平台工具。</p>';
+    return;
+  }
+  const groupLabel = new Map((catalog?.groups ?? []).map((group) => [group.id, group.label]));
+  host.innerHTML = dataTableHtml({
+    columns: [{ label: '工具' }, { label: '风险', width: '110px' }, { label: '分组', width: '160px' }],
+    rows: tools.map((tool) => ({
+      cells: [
+        `${esc(tool.label || tool.flag)}<div class="meta"><code>${esc(tool.flag)}</code></div>`,
+        `<span class="tag">${esc(tool.risk || '—')}</span>`,
+        esc(groupLabel.get(tool.group) || tool.group || '—'),
+      ],
+    })),
+    pageSize: 10,
+    search: { placeholder: '搜索工具…' },
+    meta: `${tools.length} 个工具`,
+    empty: '这个执行体没有提供平台工具。',
+  });
+  initDataTables(host);
 }
 
 // ── 写口（两侧共用） ───────────────────────────────────────────────────────
@@ -624,7 +648,7 @@ function shell(item) {
     ? '<span class="tag tag--warning">已停用</span>'
     : '';
   const sourceTag = `<span class="tag">${esc(SOURCE_LABEL[item.source] ?? item.source)}</span>`;
-  // 一句话结论由注册表下发：能发什么 / 能不能收 / 效果与权限档，前端不拼字符串。
+  // 一句话结论由注册表下发：能发什么 / 能不能收 / 效果，前端不拼字符串。
   const promiseText = String(item.promise?.text ?? '').trim();
   const headMeta = [
     esc(SIDE_LABEL[item.side] ?? item.side),
@@ -651,11 +675,10 @@ function shell(item) {
     </div>`;
 }
 
-/** 面板切换时先拆掉上一个面板的组件实例：提示词卡与能力面板都持有模块级状态。 */
+/** 面板切换时先拆掉上一个面板的组件实例：提示词卡与行为档案都持有模块级状态。 */
 function resetPanels() {
   promptCard = null;
   behaviorsPanel = null;
-  capabilityPanel = null;
 }
 
 function paintPanel() {
@@ -671,7 +694,7 @@ function paintPanel() {
     if (hasModels(entry)) void mountModel(entry);
   } else if (tab === 'capabilities') {
     host.innerHTML = capabilityHtml(entry);
-    if (entry.side === 'agent' && (entry.assets?.capabilityProfiles ?? []).length) mountCapabilities();
+    if (entry.side === 'agent') void mountToolSurface();
   } else if (tab === 'voice') {
     host.innerHTML = voiceHtml(entry);
     void mountVoice(entry).catch((error) => {

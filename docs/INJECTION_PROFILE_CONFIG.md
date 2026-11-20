@@ -345,7 +345,7 @@ DSH 预设 preset（用户可建，DSH 侧）
 
 ### 5.4 资源型文件
 
-`profiles/platforms/qq/behaviors/*.yml`、`profiles/agent-platforms/dsh/capabilities/*.yml`（意图段：`effects` / `runtime` / `behavior` / `audience` / `mcp` / `skills`；插件行在同平台的 `render.yml`）、`extensions/mcp/<id>/server.json`、`state/extensions/secrets.json`。
+`profiles/platforms/qq/behaviors/*.yml`、`profiles/agent-platforms/dsh/render.yml`（单份预设行表：`preset` / `rows` / `compaction` / `persona.header`）与同目录 `tools.yml`（工具面与插件行）、`extensions/mcp/<id>/server.json`、`state/extensions/secrets.json`。
 
 ### 5.5 待清理
 

@@ -12,7 +12,7 @@ import { accessState, normalizeAccessConfig } from '../src/session/access.mjs';
 // 不读盘），所以直接注入真模块即可，夹具配置照样能算出扁平视图。
 import { configViews } from '../src/config/platforms.mjs';
 // 工具面由目录推导：8 组 + 组内 op。vm 里剥掉了 import，这几个纯函数要注入。
-import { PLATFORM_TOOLS, TOOL_GROUPS, catalogEntry, describeToolGroups, toolGroup } from '../src/tools/catalog.mjs';
+import { PLATFORM_TOOLS, TOOL_GROUPS, catalogEntry, declaredToolFlags, describeToolGroups, toolGroup } from '../src/tools/catalog.mjs';
 
 function loadWebTools({ safeFetch, webSearch }) {
   const tools = new Map();
@@ -124,8 +124,8 @@ function loadSnowlumaTools(fetchImpl, fixtureConfig = null, httpImpl = null) {
     fs: fixtureFs,
     SENSITIVE_RE: { test: () => false },
     serializeModelData: (value) => JSON.stringify(value),
-    // 真实模块从平台声明推导注册面；vm 里剥掉了 import，用夹具的工具表代替。
-    platformFlags: () => (fixtureConfig?.tools ?? {}),
+    // 真实模块从平台声明推导注册面；vm 里剥掉了 import，用夹具声明的开关表代替。
+    declaredToolFlags: () => declaredToolFlags(PLATFORM_TOOLS.map((tool) => ({ flag: tool.flag, names: tool.names }))),
     // 工具面住在平台声明（profiles/platforms/<id>/tools.yml）：vm 里用目录里的 QQ 声明代替读盘。
     readPlatformTools: () => PLATFORM_TOOLS.map((tool) => ({ flag: tool.flag, names: tool.names })),
     PLATFORMS_ROOT: '/fixture/profiles/platforms',

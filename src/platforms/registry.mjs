@@ -4,7 +4,7 @@
 // 运维只想知道「我接了哪些平台、能不能用、哪里坏了」：
 //
 //   A  配置面 · 用户侧    profiles/platforms/<id>/          话术、工具表、行为档案
-//   B  配置面 · Agent 侧  profiles/agent-platforms/<id>/    能力档、preset 源、产物适配器
+//   B  配置面 · Agent 侧  profiles/agent-platforms/<id>/    行表源、产物适配器
 //   C  运行期 · 用户侧    src/user-side/runtime-registry    内置 + 插件 transport（谁能发）
 //   D  运行期 · Agent 侧  src/agent-side/runtime-registry   内置 Agent 平台（谁能跑）
 //
@@ -22,10 +22,8 @@ import { agentPlatformMetadata } from '../agent-side/metadata.mjs';
 import { userPlatformMetadata } from '../user-side/metadata.mjs';
 import { SEGMENT_TYPES, segmentCapability } from '../user-side/segments.mjs';
 import {
-  APPLY_LABELS,
   CONVERSATION_LABELS,
   EFFECT_LABELS,
-  PROMPT_LABELS,
   SEGMENT_LABELS,
   labelOf,
   labelsPayload,
@@ -127,35 +125,24 @@ function userPromise(entry) {
 }
 
 /**
- * Agent 平台的「一句话结论」+ 四组只读清单（生效方式 / 提示注入 / 效果 / 对端权限档）。
+ * Agent 平台的「一句话结论」+ 两组只读清单（效果 / 工具模块）。
  *
- * 效果取自该平台 `tools.yml` 里各模块的 `effects` —— 与能力档效果表、构建期 degraded
- * 判定同源，不在前端再列一份「哪个执行体有什么」。
+ * 效果取自该平台 `tools.yml` 里各模块的 `effects` —— 与构建期产物同源，
+ * 不在前端再列一份「哪个执行体有什么」。
  */
 function agentPromise(entry) {
   const effects = [...new Set((entry.assets?.tools ?? []).flatMap((module) => module.effects ?? []))];
-  const applies = entry.applies ?? [];
-  const channels = entry.promptChannels ?? [];
-  const peers = entry.peerPermissions ?? [];
-  const applyText = applies.includes('preset') && applies.includes('passthrough')
-    ? '能装预设或直通'
-    : applies.includes('preset') ? '只能装预设' : applies.includes('passthrough') ? '只能直通' : '不声明生效方式';
-  const channelText = channels.length ? `话术走${conclude(PROMPT_LABELS, channels).map((item) => item.label).join('或')}` : '不注入话术';
-  const peerText = peers.length ? `对端权限档可钉 ${peers.length} 档` : '对端权限档由对端决定';
+  const modules = (entry.assets?.tools ?? []).map((module) => module.id);
   const effectText = effects.length ? `提供 ${conclude(EFFECT_LABELS, effects).map((item) => item.label).join('、')} 效果` : '没有声明任何效果';
   return {
-    text: `${applyText}；${channelText}；${peerText}；${effectText}。`,
+    text: `装一份桥接预设；权限条目由执行体自带的目录提供；${effectText}。`,
     groups: [
-      { id: 'apply', label: '生效方式', source: '平台声明', items: conclude(APPLY_LABELS, applies) },
-      { id: 'prompt', label: '提示注入', source: '平台声明', items: conclude(PROMPT_LABELS, channels) },
       { id: 'effects', label: '效果', source: '工具表 tools.yml', items: conclude(EFFECT_LABELS, effects) },
       {
-        id: 'peer',
-        label: '对端权限档',
-        source: '平台声明',
-        // 取值域是平台自己的预设名，控制台不另维护中文表。
-        items: peers.map((id) => ({ id, label: id })),
-        note: peers.length ? '' : '由对端决定：能力档不钉档，建会话时现读现校',
+        id: 'modules',
+        label: '工具模块',
+        source: '工具表 tools.yml',
+        items: modules.map((id) => ({ id, label: id })),
       },
     ],
   };
@@ -285,7 +272,7 @@ function buildUserEntries({ profilePlatforms, runtime, config, inbound = {} }) {
         },
         tools: clone(profile?.tools ?? []),
         behaviors: [...(profile?.behaviors ?? [])],
-        capabilityProfiles: [],
+        
       },
     });
   }
@@ -321,7 +308,7 @@ function buildUserEntries({ profilePlatforms, runtime, config, inbound = {} }) {
       outbound: outboundOf(impl),
       configSchema: null,
       config: {},
-      assets: { prompt: { active: false, hasDefault: false }, tools: [], behaviors: [], capabilityProfiles: [] },
+      assets: { prompt: { active: false, hasDefault: false }, tools: [], behaviors: [] },
     });
   }
 
@@ -354,14 +341,14 @@ function buildUserEntries({ profilePlatforms, runtime, config, inbound = {} }) {
       outbound: outboundOf(null),
       configSchema: null,
       config: configOf(id),
-      assets: { prompt: { active: false, hasDefault: false }, tools: [], behaviors: [], capabilityProfiles: [] },
+      assets: { prompt: { active: false, hasDefault: false }, tools: [], behaviors: [] },
     });
   }
 
   return { entries: entries.map((item) => ({ ...item, promise: userPromise(item) })), diagnostics };
 }
 
-/** 合成 Agent 侧平台。结构与用户侧同形，差异在 `assets`（能力档而不是行为档案）与 `probe`。 */
+/** 合成 Agent 侧平台。结构与用户侧同形，差异在 `assets`（工具表与产物适配器而不是行为档案）与 `probe`。 */
 function buildAgentEntries({ profilePlatforms, runtime, config, probes }) {
   const probeOf = (id) => probes?.[id] ?? null;
   const entries = [];
@@ -410,13 +397,6 @@ function buildAgentEntries({ profilePlatforms, runtime, config, probes }) {
       active: String(runtime.active ?? '') === id,
       configured: String(config?.active?.agent ?? '') === id,
       capabilities: [...(impl?.capabilities ?? [])],
-      // 没单独指定能力档的会话用哪一档：平台声明面给出，桥接据此解析会话。
-      defaultCapability: String(profile.defaultCapability ?? ''),
-      // 能力档的生效方式与提示注入通道：能力位矩阵直接读这两项，
-      // 不在前端再维护一份「哪个执行体支持什么」的清单。
-      applies: [...(impl?.applies ?? [])],
-      promptChannels: [...(impl?.promptChannels ?? [])],
-      peerPermissions: [...(impl?.peerPermissions ?? [])],
       conversationTypes: [],
       limits: {},
       inbound: false,
@@ -433,8 +413,6 @@ function buildAgentEntries({ profilePlatforms, runtime, config, probes }) {
         // 插件式条目没有 tools.yml，`assets.tools` 留空：效果清单本来就只来自声明目录。
         tools: clone(profile?.tools ?? []),
         behaviors: [],
-        // 能力档列表就是这张表：一档一个文件，没有平行的预设清单字段。
-        capabilityProfiles: [...(profile?.capabilities ?? [])],
       },
     });
   }
@@ -457,10 +435,6 @@ function buildAgentEntries({ profilePlatforms, runtime, config, probes }) {
       active: String(runtime.active ?? '') === id,
       configured: String(config?.active?.agent ?? '') === id,
       capabilities: [...(impl.capabilities ?? [])],
-      defaultCapability: String(impl.defaultCapability ?? ''),
-      applies: [...(impl.applies ?? [])],
-      promptChannels: [...(impl.promptChannels ?? [])],
-      peerPermissions: [...(impl.peerPermissions ?? [])],
       conversationTypes: [],
       limits: {},
       inbound: false,
@@ -468,7 +442,7 @@ function buildAgentEntries({ profilePlatforms, runtime, config, probes }) {
       modelCatalog: impl.modelCatalog ?? null,
       config: clone(config?.agents?.[id] ?? {}),
       probe: probeOf(id),
-      assets: { prompt: { active: false, hasDefault: false }, tools: [], behaviors: [], capabilityProfiles: [] },
+      assets: { prompt: { active: false, hasDefault: false }, tools: [], behaviors: [] },
     });
   }
 
@@ -591,7 +565,7 @@ export function platformRegistrySnapshot({
     ...item,
     tools: readPlatformTools({ root: profilesRoot, id: item.id }),
   }));
-  // Agent 侧的 `tools.yml` 同样只在这里读：注册表的「效果」清单与能力档效果表同源。
+  // Agent 侧的 `tools.yml` 同样只在这里读：注册表的「效果」清单与模块声明同源。
   const profileAgentPlatforms = listAgentPlatformDirs({ root: agentPlatformsRoot }).map((item) => ({
     ...item,
     tools: readAgentPlatformTools({ root: agentPlatformsRoot, id: item.id }),

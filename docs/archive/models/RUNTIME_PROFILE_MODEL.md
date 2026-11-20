@@ -135,7 +135,7 @@ export function render(ctx) {}       // 提示词片段：参与度 / 唤醒 / �
 
 ### 3.7 工具目录（tool catalog）
 
-工具注册不再有全局开关表：`config.json` 的 `tools` 已删除，控制台「全局配置 → 拓展功能」里的 37 个 QQ 工具开关也随之移除（该分区只剩「语音」卡）。注册面由所有能力预设的 `tools.platform` 求并集推导——`src/capabilities/store.mjs` 的 `platformFlags()`，`src/bridge.js` 与 `src/mcp-snowluma-safe.js` 启动时调用——决定 `src/mcp-snowluma-safe.js` **注册哪些工具**（模块加载时 `if (cfg.tools?.X !== false) register(...)`，所以改完能力预设要重启 DSH 才刷新工具清单）。`voice.enabled`、`socialV2.sticker.enabled`、`crossGroup.enabled` 仍是各自子系统的依赖开关，与注册面分开。
+工具注册不再有全局开关表：`config.json` 的 `tools` 已删除，控制台「全局配置 → 拓展功能」里的 37 个 QQ 工具开关也随之移除（该分区只剩「语音」卡）。注册面由所有能力预设的 `tools.platform` 求并集推导——早期能力目录模块的 `platformFlags()`，`src/bridge.js` 与 `src/mcp-snowluma-safe.js` 启动时调用——决定 `src/mcp-snowluma-safe.js` **注册哪些工具**（模块加载时 `if (cfg.tools?.X !== false) register(...)`，所以改完能力预设要重启 DSH 才刷新工具清单）。`voice.enabled`、`socialV2.sticker.enabled`、`crossGroup.enabled` 仍是各自子系统的依赖开关，与注册面分开。
 
 它和"方案能用哪些工具"是**两个层**，现在显式拆开、一处解析：
 

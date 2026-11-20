@@ -201,7 +201,7 @@ try {
     const ids = await page.locator('[id]').evaluateAll(nodes => nodes.map(x => x.id));
     // G3 删除了 social-v1 / social-v2 / access 三页；这些页的旧 id 记在 retired 基线里，
     // 其余历史 id 仍必须存在，避免后续改版悄悄删掉仍在用的字段。
-    assert.equal(legacyIds.length, 196);
+    assert.equal(legacyIds.length, 195);
     const missing = legacyIds.filter(x => !ids.includes(x) && !retiredIds.has(x));
     assert.deepEqual(missing, []);
     const dupIds = [...new Set(ids.filter((x, i) => ids.indexOf(x) !== i))];
@@ -471,7 +471,7 @@ try {
     assert.equal(await page.locator('[data-platform-view="detail"] .detail-panel > .page-tabs').count(), 1, '标签条也在卡里');
     assert.deepEqual((await page.$$eval('[data-platform-panel-body] .detail-section-head h2', (nodes) => nodes.map((node) => node.textContent.trim()))).slice(0, 2),
       ['运行状态', '资产'], '概览按两段排，不再一段一张卡');
-    assert.equal(await page.locator('[data-platform-panel-body] .detail-panel-card--metric').count(), 4, '资产的四项是四张小卡');
+    assert.equal(await page.locator('[data-platform-panel-body] .detail-panel-card--metric').count(), 3, '资产的三项是三张小卡');
     // 同一行的小卡高度由网格拉伸决定：内容长短不再造成参差（逐行比对，不假设一行能摆下四张）。
     const cardRows = await page.$$eval('[data-platform-panel-body] .detail-panel-card--metric', (nodes) => {
       const byRow = new Map();
@@ -501,17 +501,17 @@ try {
 
   await test('Agent platform keeps the declaration matrix folded inside capabilities', async () => {
     await openPlatform('agent:dsh');
-    assert.match(await page.textContent('[data-platform-view="detail"] .platform-promise'), /^能装预设或直通；话术走/,
+    assert.match(await page.textContent('[data-platform-view="detail"] .platform-promise'), /^装一份桥接预设；权限条目由执行体自带的目录提供；/,
       'Agent 结论行由它自己的声明拼出');
     assert.deepEqual(await page.$$eval('[data-platform-tab]', (nodes) => nodes.map((node) => node.dataset.platformTab)),
       ['overview', 'config', 'capabilities'], 'Agent 平台没有话术页');
     await page.click('[data-platform-tab="capabilities"]');
     await page.waitForSelector('[data-platform-panel-body] [data-table]', { timeout: 5000 });
-    assert.deepEqual((await page.$$eval('[data-platform-panel-body] .detail-panel-card h4', (nodes) => nodes.map((node) => node.textContent.trim()))).slice(0, 4),
-      ['生效方式', '提示注入', '效果', '对端权限档'], '能力标签给四组结论');
+    assert.deepEqual((await page.$$eval('[data-platform-panel-body] .detail-panel-card h4', (nodes) => nodes.map((node) => node.textContent.trim()))).slice(0, 2),
+      ['效果', '工具模块'], '能力标签给两组结论');
     assert.equal(await page.locator('[data-platform-panel-body] .cap-pill-row input, [data-platform-panel-body] .cap-pill-row select').count(), 0, 'Agent 侧结论同样只读');
 
-    // 五列能力位矩阵降级到「能力 › 原始声明」，且默认折叠：主标签不拿它占地方。
+    // 逐条能力位降级到「能力 › 原始声明」，且默认折叠：主标签不拿它占地方。
     const raw = page.locator('details[data-collapse-id="platform-raw-agent-dsh"]');
     await raw.waitFor({ state: 'attached', timeout: 5000 });
     assert.equal(await raw.getAttribute('open'), null, '原始声明默认折叠');
@@ -520,8 +520,7 @@ try {
     assert.equal(await raw.getAttribute('open'), '', '点开后展开');
     const rawText = await raw.textContent();
     assert.match(rawText, /能力位/, '展开后是逐条能力位');
-    assert.match(rawText, /应用方式/);
-    assert.match(rawText, /对端权限档/);
+    assert.doesNotMatch(rawText, /应用方式|对端权限档|提示注入通道/, '声明面只剩能力位，不再有应用方式与对端权限档');
   });
 
   await test('Navigation highlights the page a deep link lands on', async () => {
@@ -588,23 +587,21 @@ try {
     await page.waitForFunction(() => document.querySelector('[data-platform-panel-body]')?.textContent.includes('上次探活通过'), null, { timeout: 5000 });
   });
 
-  await test('Session detail run card saves capability / behavior / permission', async () => {
+  await test('Session detail run card saves preset / behavior / permission', async () => {
     await navigate('sessions');
     await page.waitForSelector('#sessionList [data-manage-key="group:100003"]');
     await page.click('#sessionList [data-manage-key="group:100003"]');
-    await page.waitForSelector('#detailCapability');
-    // 三项都默认跟随：能力档空 = 平台默认，行为 inherit = 平台默认，权限 inherit = 全局默认。
-    assert.equal(await page.locator('#detailCapability').inputValue(), '');
+    await page.waitForSelector('#detailAgentPreset');
+    // 三项都默认跟随：预设轴走桥接预设，行为 inherit = 平台默认，权限 inherit = 全局默认。
+    assert.equal(await page.locator('#detailAgentPreset').getAttribute('aria-checked'), 'false', '预设轴默认不勾「使用 Agent 默认预设」');
     assert.equal(await page.locator('#detailBehavior').inputValue(), 'inherit');
     assert.equal(await page.locator('#detailPermission').inputValue(), 'inherit');
-    assert.deepEqual(await page.$$eval('#detailCapability option', (nodes) => nodes.map((node) => node.value)),
-      ['', 'chat', 'chat-v2', 'readonly', 'direct'], '能力档选项来自平台声明的能力档');
-    assert.ok((await page.locator('#detailCapability option').first().textContent()).includes('跟随平台默认'), '空值写明是平台默认');
-    await page.selectOption('#detailCapability', 'chat');
+    await page.locator('#detailAgentPreset').click();
+    assert.equal(await page.locator('#detailAgentPreset').getAttribute('aria-checked'), 'true', '点一下切到执行体默认预设（直通）');
     await page.selectOption('#detailBehavior', 'social-v1');
     await page.selectOption('#detailPermission', 'read-only');
     assert.deepEqual(await clickWrite('#sessionDetailSave', '/api/sessions/group%3A100003/profile', 'PATCH'), {
-      capability: 'chat', behavior: 'social-v1', permission: 'read-only',
+      agentPreset: 'agent-default', behavior: 'social-v1', permission: 'read-only',
     }, '只提交改过的三项，不混入其它字段');
     await page.locator('#sessionDetailOverlay [data-modal-close]').first().click();
   });
@@ -619,12 +616,12 @@ try {
     assert.match(await card.locator(':scope > summary').textContent(), /这个会话能用的工具（\d+）/, '卡头写出可用数量');
     await card.locator(':scope > summary').click();
     const text = await card.textContent();
-    // 结论行写出来源：平台声明 ∩ 权限级别（求交在后端算，前端只摆版式）。
-    assert.match(text, /平台声明（QQ）[\s\S]*权限「/, `结论行写出求交来源：${text.slice(0, 80)}`);
+    // 结论行写出来源：平台声明 + 权限条目只影响执行体的解释，不参与求交。
+    assert.match(text, /平台声明（QQ）[\s\S]*由执行体解释/, `结论行写出工具面来源：${text.slice(0, 80)}`);
     assert.ok(await card.locator('[data-table]').count() >= 1, '工具卡用表格组件摆三列');
     const reasons = await card.locator('.tag--warning[title]').evaluateAll((nodes) => nodes.map((node) => node.title));
     assert.ok(reasons.length > 0, '用不了的工具挂上原因');
-    assert.ok(reasons.every((reason) => /平台没有声明|默认关闭|权限/.test(reason)), `原因口径统一：${[...new Set(reasons)].join(' / ')}`);
+    assert.ok(reasons.every((reason) => /平台没有声明|默认关闭/.test(reason)), `原因口径统一：${[...new Set(reasons)].join(' / ')}`);
     await page.locator('#sessionDetailOverlay [data-modal-close]').first().click();
   });
 
@@ -632,7 +629,7 @@ try {
     await navigate('sessions');
     await page.waitForSelector('#sessionList [data-manage-key="group:123456789"]');
     await page.click('#sessionList [data-manage-key="group:123456789"]');
-    await page.waitForSelector('#detailCapability');
+    await page.waitForSelector('#detailAgentPreset');
     // 三张常驻卡按「影响它说话的程度」排；关联与危险操作是折叠卡，不算常驻卡。
     assert.deepEqual(await page.$$eval('#sessionDetailBody .session-detail-grid > .detail-card > h4', (nodes) => nodes.map((node) => node.textContent.trim())),
       ['运行', '人格与提示', '唤醒与准入'], '详情只剩三张常驻卡 + 两张折叠卡');
@@ -643,11 +640,11 @@ try {
     assert.equal(await danger.count(), 1, '危险操作是一张折叠卡');
     assert.equal(await links.getAttribute('open'), null, '关联默认收起');
     assert.equal(await danger.getAttribute('open'), null, '危险操作默认收起');
-    // 执行体与对端权限档不在会话里复述：正文只在「平台 › 该 Agent 平台 › 能力」。
+    // 执行体与工具面的正文不在会话里复述：正文只在「平台 › 该 Agent 平台 › 能力」。
     assert.equal(await page.locator('#sessionDetailBody [data-detail-form="agent"]').count(), 0, '详情不再挂执行体只读卡');
     const conclusion = await page.locator('#sessionDetailBody .detail-conclusion').textContent();
-    assert.match(conclusion, /^生效：能力档 Agent · 只读（.+仅主人私聊）/, `结论行从当前生效档取：${conclusion}`);
-    assert.match(conclusion, /· 行为 social-v2 · 权限 工作区读写 · 模型 deepseek-official\/deepseek-flash \/ max$/, `四项都写出来：${conclusion}`);
+    assert.match(conclusion, /^生效：预设 桥接预设/, `结论行从当前生效的预设轴取：${conclusion}`);
+    assert.match(conclusion, /· 行为 social-v2 · 权限 工作区写入 · 模型 deepseek-official\/deepseek-flash \/ max$/, `四项都写出来：${conclusion}`);
     await page.locator('#sessionDetailOverlay [data-modal-close]').first().click();
   });
 
@@ -663,48 +660,20 @@ try {
     await page.waitForFunction(() => document.querySelector('#sessionList [data-manage-key="group:100003"]')?.closest('tr')?.textContent.includes('开发群'));
   });
 
-  await test('Capability file contracts', async () => {
-    // 能力档是 Agent 平台的资产：编辑器在「能力」里，和结论分组同页但不混排。
+  await test('Agent platform tool surface is read-only and comes from the tool catalog', async () => {
+    // 工具面归执行体的声明，控制台只把名字摆成只读表：数据现取 /api/runtime/tool-catalog。
     await openPlatform('agent:dsh');
     await page.click('[data-platform-tab="capabilities"]');
-    await page.waitForSelector('#platformCapabilityList [data-cap-edit]', { timeout: 5000 });
-    await page.click('#platformCapabilityList [data-cap-edit]');
-    await page.waitForSelector('#platformCapabilityEditor #capabilityLabel', { timeout: 5000 });
-    // 效果表：能力档只声明「要什么」，每一行写出当前执行体里承担它的模块与可装结论。
-    await page.waitForFunction(
-      () => document.querySelectorAll('#capEditorEffects tbody tr').length === 3,
-      null, { timeout: 5000 },
-    );
-    const effectTexts = await page.$$eval('#capEditorEffects tbody tr', (rows) => rows.map((row) => row.textContent));
-    assert.ok(effectTexts.some((text) => text.includes('web.access') && text.includes('tool-web') && text.includes('可装')),
-      'web.access 由 tool-web 承担，标为可装');
-    assert.equal(await page.locator('#capEditorEffects tbody input').count(), 0, '效果表只读：没有勾选框');
-    // 执行体工具面：模块清单来自 dsh/tools.yml（8 个模块），同样只读 —— 会话能用到哪一档由权限级别收紧。
-    await page.waitForFunction(
-      () => document.querySelectorAll('#capEditorAgent tbody tr').length === 8,
-      null, { timeout: 5000 },
-    );
-    assert.equal(await page.locator('#capEditorAgent tbody input').count(), 0, '工具面归执行体声明，能力档里不再勾选');
-    const search = page.locator('#capEditorAgent [data-table-search]');
-    await search.waitFor({ state: 'visible', timeout: 5000 });
-    await search.fill('pwsh');
-    await page.waitForFunction(() => {
-      const rows = [...document.querySelectorAll('#capEditorAgent tbody tr')].filter((row) => !row.hidden);
-      return rows.length === 1 && rows[0].textContent.includes('tool-pwsh');
-    }, null, { timeout: 5000 });
-    assert.equal(await page.locator('#capabilityLabel').getAttribute('readonly'), '', '内置能力的名称只读');
-    const [response] = await Promise.all([
-      page.waitForResponse((r) => new URL(r.url()).pathname === '/api/runtime/capabilities/chat' && r.request().method() === 'PATCH'),
-      page.click('#capabilitySave'),
-    ]);
-    assert.equal(response.status(), 200, 'PATCH /api/runtime/capabilities/chat should succeed');
-    const body = fixture.requests.at(-1)?.body ?? {};
-    assert.equal(body.label, '聊天 Agent', '内置名称保持原值');
-    assert.deepEqual(body.mcp, { allow: ['*'], tools: { allow: ['*'], deny: [] } }, 'MCP 授权原样写回，通配不收窄');
-    assert.deepEqual(body.skills, { allow: ['*'] }, '技能授权原样写回');
-    assert.equal(body.tools, undefined, '工具面归执行体声明，能力档不再提交');
-    assert.equal(body.effects, undefined, '效果是意图，不在这个面板改');
-    assert.equal(body.runtime, undefined, '生效方式只在基本信息卡里明示，不随保存提交');
+    await page.waitForSelector('#platformToolSurface [data-table]', { timeout: 5000 });
+    assert.ok(await page.locator('#platformToolSurface tbody tr').count() > 0, '表里至少一行工具');
+    assert.match(await page.locator('[data-platform-panel-body]').textContent(), /\/api\/runtime\/tool-catalog/,
+      '工具面写明清单来自工具目录接口');
+    assert.equal(await page.locator('#platformToolSurface input[type="checkbox"], #platformToolSurface select:not([data-table-size]), #platformToolSurface [role="switch"]').count(), 0,
+      '工具面只读：没有勾选框与开关');
+    assert.equal(await page.locator('[data-platform-panel-body] [data-cap-edit], #capabilitySave, #platformCapabilityList').count(), 0,
+      '能力档编辑器已随能力档层删除');
+    assert.equal(fixture.requests.filter((r) => r.path.startsWith('/api/runtime/capabilities')).length, 0,
+      '控制台不再读写 /api/runtime/capabilities');
   });
 
   await test('Agent platform becomes the default executor only after a successful probe', async () => {
@@ -829,33 +798,33 @@ try {
     await page.waitForFunction(() => /已保存/.test(document.getElementById('globalAccessSaveMsg')?.textContent || ''));
   });
 
-  // 会话弹窗的权限档位必须与全局配置页同一套措辞：四档都来自后端，不再有总开关与限时授权。
-  await test('Session permission levels mirror global wording', async () => {
+  // 会话弹窗的权限条目必须与全局配置页同一套措辞：条目名来自执行体目录，不再有总开关与限时授权。
+  await test('Session permission entries mirror global wording', async () => {
     await navigate('sessions');
-    await page.waitForSelector('#sessionList [data-manage-key]');
-    await page.locator('#sessionList [data-manage-key]').first().click();
+    await page.waitForSelector('#sessionList [data-manage-key="group:123456789"]');
+    await page.click('#sessionList [data-manage-key="group:123456789"]');
     await page.waitForSelector('#detailPermission');
     const readOptions = () => page.locator('#detailPermission option').evaluateAll((nodes) => nodes.map((node) => ({
       value: node.value,
       label: node.textContent.trim(),
     })));
     const sessionOptions = await readOptions();
-    assert.deepEqual(sessionOptions.map((o) => o.value), ['inherit', 'read-only', 'workspace-write', 'full-ask', 'full'], '四档全部可选，inherit 排在最前');
-    assert.match(sessionOptions[0].label, /^跟随全局（当前：工作区读写）$/, 'inherit 项的文案带生效档');
-    assert.deepEqual(sessionOptions.slice(1).map((o) => o.label), ['只读', '工作区读写', '完全访问 · 每次确认', '完全访问'], '档位措辞与后端 PERMISSION_LABEL 一致');
+    assert.deepEqual(sessionOptions.map((o) => o.value), ['inherit', 'read-only', 'workspace-write', 'danger-full-access'], '目录三项全部可选，inherit 排在最前');
+    assert.match(sessionOptions[0].label, /^跟随全局默认（只读）$/, 'inherit 项的文案带全局默认条目');
+    assert.deepEqual(sessionOptions.slice(1).map((o) => o.label), ['只读', '工作区写入', '完全访问'], '条目措辞与目录标签一致');
     await page.locator('#sessionDetailOverlay [data-modal-close]').first().click();
 
     await navigate('config');
     await page.locator('[data-config-section="security"]').click();
-    // 全局默认级别用后端下发的 levels / labels 铺选项：页面不自带第二份档位表。
-    await page.waitForFunction(() => document.getElementById('permissionDefault')?.options.length === 4);
+    // 全局默认条目用后端下发的 options / labels 铺选项：页面不自带第二份档位表。
+    await page.waitForFunction(() => document.getElementById('permissionDefault')?.options.length === 3);
     const defaultOptions = await page.locator('#permissionDefault option').evaluateAll((nodes) => nodes.map((node) => node.textContent.trim()));
-    assert.deepEqual(defaultOptions, ['只读', '工作区读写', '完全访问 · 每次确认', '完全访问'], '全局默认级别用同一套标签');
-    assert.equal(await page.locator('#permissionDefault').inputValue(), 'read-only', '回填当前默认级别');
+    assert.deepEqual(defaultOptions, ['只读', '工作区写入', '完全访问'], '全局默认条目用同一套标签');
+    assert.equal(await page.locator('#permissionDefault').inputValue(), 'read-only', '回填当前默认条目');
     assert.equal(await page.locator('#permissionAllowFull, #permissionTtl').count(), 0, '总开关与限时授权已随权限模型删除');
-    // 改一级再存：保存条只在确有未保存修改时才可点。
-    await page.locator('#permissionDefault').selectOption('workspace-write');
-    assert.deepEqual(await saveBarWrite('/api/config/permission'), { default: 'workspace-write' }, '写口径只有 default 一项');
+    // 改一档再存：保存条只在确有未保存修改时才可点。
+    await page.locator('#permissionDefault').selectOption('danger-full-access');
+    assert.deepEqual(await saveBarWrite('/api/config/permission'), { default: 'danger-full-access' }, '写口径只有 default 一项');
   });
 
   // state/ 的 ACL 收紧需要管理员权限，未提权时桥接会明确报告 hardened:false。
@@ -1884,21 +1853,21 @@ try {
     await page.waitForSelector('#metricSessions');
   });
 
-  // P5：执行体与对端权限档的正文只在「平台 › 该 Agent 平台 › 能力」；
+  // P5：能力位只在「平台 › 该 Agent 平台 › 能力」读；
   // 会话详情只保留「换过平台才给重开」这一条依赖 /agent 的行为。
-  if (!original) await test('会话详情不再复述执行体与对端权限档', async () => {
+  if (!original) await test('会话详情不再复述执行体与能力位', async () => {
     await navigate('sessions');
     await page.waitForSelector('#sessionList [data-manage-key="private:100001"]');
     await page.click('#sessionList [data-manage-key="private:100001"]');
-    await page.waitForSelector('#detailCapability');
+    await page.waitForSelector('#detailAgentPreset');
     assert.equal(await page.locator('#sessionDetailBody [data-detail-form="agent"]').count(), 0, '详情不再挂执行体只读卡');
-    // 会话里只留一句指路：正文（工具面、对端权限档、注入方式）在平台的能力页。
-    assert.match(await page.locator('#sessionDetailBody').textContent(),
-      /对端权限档、注入方式）在「平台 › 该 Agent 平台 › 能力」/, '会话把对端权限档指回平台 › 能力');
+    // 会话只摆自己的三项：预设轴是开关，不铺执行体与对端权限的正文。
+    assert.equal(await page.locator('#sessionDetailBody [data-detail-form="capability"], #sessionDetailBody .capability-panel').count(), 0,
+      '会话详情不再有对端权限/注入通道的正文');
     assert.equal(await page.locator('.detail-danger [data-detail-agent-reopen]').count(), 0, '实例没换过就不给重开按钮');
     await page.locator('#sessionDetailOverlay [data-modal-close]').first().click();
 
-    // 正文那座只读面（注入通道 / 对端权限档）在平台的「能力 › 原始声明」里。
+    // 逐条能力位在平台的「能力 › 原始声明」里，且只剩能力位。
     await openPlatform('agent:dsh');
     await page.click('[data-platform-tab="capabilities"]');
     const raw = page.locator('[data-platform-panel-body] details[data-collapse-id="platform-raw-agent-dsh"]');
@@ -1906,8 +1875,8 @@ try {
     assert.equal(await raw.getAttribute('open'), null, '原始声明默认折叠');
     await raw.locator(':scope > summary').click();
     const matrix = await raw.textContent();
-    assert.match(matrix, /提示注入通道/, '注入通道在平台的「能力」里读');
-    assert.match(matrix, /对端权限档/, '对端权限档在平台的「能力」里读');
+    assert.match(matrix, /能力位/, '能力位在平台的「能力」里读');
+    assert.doesNotMatch(matrix, /提示注入通道|对端权限档/, '注入通道与对端权限档已随能力档层删除');
   });
 
   if (!original) await test('全局配置：Agent 平台一张卡管默认平台与模型，动作是刷新 / 探活 / 保存', async () => {

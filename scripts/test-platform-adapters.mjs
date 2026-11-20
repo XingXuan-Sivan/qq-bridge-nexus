@@ -114,8 +114,9 @@ test('内置 Agent 平台已注册，且装配点提供连接层', () => {
   assert.equal(activeAgentPlatformId(), 'dsh');
   const impl = requireAgentPlatform();
   assert.equal(typeof impl.createRuntime, 'function', 'builtin.mjs 必须把连接层接上 createRuntime');
-  // 声明面仍然只由 profiles/ 提供：preset 清单在声明里，连接方式在连接层里。
-  assert.deepEqual(impl.AGENT_PRESET_IDS, ['chat', 'chat-v2', 'readonly', 'workspace', 'full']);
+  // 声明面仍然只由 profiles/ 提供：桥接注入的 preset 名在声明里，连接方式在连接层里。
+  assert.equal(impl.AGENT_PRESET_ID, 'bridge');
+  assert.equal(impl.AGENT_PRESET_IDS, undefined, '预设只剩桥接这一份，没有清单可枚举');
 });
 
 test('连接层契约：成员齐备，且不齐就 fail-closed', async () => {
@@ -143,11 +144,11 @@ test('控制台可见的平台列表不泄漏连接层对象', () => {
   // 描述里只允许静态元数据：出现函数就说明实现漏进了控制台可见的部分。
   // owner / source 是「谁注册的、来自内置还是插件」，configSchema / issues 是
   // 插件平台要的配置模型与装配结论 —— 与用户侧描述对象同一口径（B7、P1）。
-  // applies / promptChannels / peerPermissions 是能力档 runtime 段的三条声明面（P5）：
-  // 控制台直接读它们，不在运行期从 port 上现问；modelCatalog 同理（B3）。
+  // capabilities 是平台实现的能力面（session / permission / …），modelCatalog 是模型目录（B3）：
+  // 控制台直接读它们，不在运行期从 port 上现问；权限条目与预设轴都不再是平台声明。
   for (const item of listAgentPlatforms()) {
     assert.deepEqual(Object.keys(item).sort(),
-      ['applies', 'capabilities', 'configSchema', 'id', 'issues', 'label', 'modelCatalog', 'owner', 'peerPermissions', 'promptChannels', 'source']);
+      ['capabilities', 'configSchema', 'id', 'issues', 'label', 'modelCatalog', 'owner', 'source']);
   }
 });
 

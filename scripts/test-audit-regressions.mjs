@@ -26,7 +26,6 @@ import { mdToPlain } from '../src/md-to-plain.js';
 import { extractJsonArray } from '../src/slang-learner.js';
 import { sanitizeStickerText } from '../src/sticker-lib.js';
 import { createTokenLedger } from '../src/token-ledger.js';
-import { capabilityFile, createCapabilityStore } from '../src/capabilities/store.mjs';
 import { DSH_PRICE_TABLE } from './dsh-price-fixture.mjs';
 
 const CONSOLE = { 'x-console-token': 'fixture-console-token' };
@@ -173,24 +172,6 @@ await test('R5 未跟踪的 turn-end 不留下 collector（否则会话永久繁
     assert.equal(done.ended?.text, '回复内容', '正常回合的文本必须被收集');
     assert.equal(h.collectors.has(sid), false, '正常回合结束后 collector 必须清理');
   } finally { await h.close(); }
-});
-
-// ── R7. 能力档 id 先校验再拼路径 ───────────────────────────────────────────────
-// 能力档的 id 会落成文件名（capabilities/<id>.yml）：非法 id 必须当场拒绝，
-// 不能带着 `../../etc` 进 path.join —— 那等于把写口交给 URL。
-await test('R7 能力档 id 先校验再拼路径（含路径穿越形态）', async () => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'qq-capability-'));
-  const root = path.join(dir, 'capabilities');
-  const store = createCapabilityStore({ root });
-  try {
-    for (const bad of ['../../etc', '..\\..\\..\\x', 'chat/../../x', 'AstrBot', '']) {
-      assert.throws(() => store.save(bad, {}), /不合法/, `id=${JSON.stringify(bad)} 必须被拒`);
-    }
-    assert.throws(() => capabilityFile(root, '../etc'), /不合法/, '拼文件名之前就要拦下穿越形态');
-    // 合法 id 照常可用：校验不能误伤正常档位
-    const created = store.save('demo-cap', { label: '测试档' });
-    assert.equal(created.id, 'demo-cap');
-  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
 
 // ── R8. wake-config 只接受已知 triggers 字段 ────────────────────────────────
@@ -343,8 +324,9 @@ await test('R15 /api/send/* 失败路径不抛作用域错误，并回滚发送�
     }
   });
   try {
-    // 会话要有能力档，/api/send/* 才对它开放（发送工具的准入按能力档算）。
-    h.state.profiles['qq:private:123'] = { capability: 'chat' };
+    // 发送工具只对 Agent 会话开放（行为 none）；夹具默认档案挂 social-v2，先换掉。
+    delete h.state.profiles['qq:private:123'];
+    h.ensureSessionProfile('qq:private:123', { behavior: 'none' });
     const st = h.getSocialV2State('qq:private:123');
     const before = st.sendTimes.length;
     await withServer(h, async (port) => {

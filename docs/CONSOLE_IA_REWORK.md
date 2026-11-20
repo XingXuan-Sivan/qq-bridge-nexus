@@ -1,7 +1,7 @@
 # 控制台 IA 重构与平台配置归一
 
 > 状态：**B1–B4 已落地**，本文的结论即当前实现。
-> **运行方案层已退役**：§1.1 与 §5 记录的「默认运行方案三级链 + config v3」已被「能力档 + 行为档案 + 平台条目 `defaultBehavior`（config v4）」取代；`/api/plans`、`profiles/plans/`、`pages/plans/` 均已删除。§5 保留为批次记录，现状以 [PROFILES_MODEL.md](PROFILES_MODEL.md) §1.3、[CONSOLE.md](CONSOLE.md) §9 为准。
+> **批次记录**：本文记的是控制台 IA 重构各批次的落地过程；其中「运行方案层」等运行选项随后被三条轴（`behavior` / `agentPreset` / `permission`）与单预设取代。现状以 [PROFILES_MODEL.md](PROFILES_MODEL.md) §1.3、[CONSOLE.md](CONSOLE.md) §9、[PRESET_PERMISSION_MODEL.md](PRESET_PERMISSION_MODEL.md) 为准。
 > 范围：`public/console/**`、`src/bridge.js` 的平台注册表与配置端点、`src/config/platforms.mjs`、`src/agent-side/**`、`profiles/agent-platforms/**`、`config.json` 结构版本、`docs/**`。
 > 前置阅读：`CONSOLE.md`（组件与门禁）、`CONSOLE_FORMS.md`（页面骨架与控件工厂）、`CONSOLE_FORM_LESSONS.md`（踩坑记录）、`PLATFORM_UNIFICATION.md`（平台模型）、`PROFILES_MODEL.md`（配置分层）。
 > 本文只写**结论与边界**，不复述既有规格；与既有文档冲突时以本文为准，并在同一批里改掉旧文档的对应段落。
@@ -225,9 +225,9 @@ modelCatalog:
 | 全局配置页的模型 / 思考强度卡 | `POST /api/dsh/model` | 移到平台详情页；写 `platforms.agents.<id>.options`，走 `models` 能力位的 `selectModel(ref, params)` |
 | 价目表（全局配置 › 模型与行为） | 一张写死的 DeepSeek 表，住在运行总览 | `modelCatalog.models[].pricing` + `pricingPolicy` 折算成表，三层：内置官方价（`src/pricing/builtins.mjs`）→ 平台申报 → 本机覆盖 `state/pricing/<agent>.yml`（只存单价差异，最优先）；只为**全局默认模型**匹配，不接受 `?agent=`；模型级 `pricingPolicy` 可另定峰谷，显式空窗口 = 全天同价 |
 | 上下文压缩 | `config.socialV2.compact`（与顶层 `config.compact` 双存储），模式值 `early` / `dsh`，文案写死「交给 DSH 自己压缩」 | `config.compact` 单存储，模式值 `early` / `agent`，阈值留空即取 `modelCatalog.compact.approxTokens`（也是阈值上限） |
-| 能力档 / 工具面展示 | `CAPABILITIES_ROOT` 硬编码 `dsh` | 按当前活动的 Agent 平台 id 取目录 |
+| 工具面展示 | 工具清单原先硬编码在预设目录 | 按当前活动的 Agent 平台 id 取目录（现为只读 `GET /api/runtime/tool-catalog`） |
 
-能力档目录不再自带默认值：`agentCapabilitiesDir(platforms.active.agent)` 决定 root，`createCapabilityStore()` / `platformFlags()` 缺 root 直接抛错；预设出厂副本（`.defaults/`）与 MCP 子进程（`activeAgentPlatformId(cfg)`）同步按活动平台解析。
+目录不再自带默认值：预设源固定读活动 Agent 平台目录下的 `render.yml`；预设出厂副本（`.defaults/`）与 MCP 子进程（`activeAgentPlatformId(cfg)`）同步按活动平台解析。
 
 价目是**三层**：`src/pricing/builtins.mjs` 的官方价垫在最底下（`withBuiltin()` 把申报叠上去：申报写了单价就用申报，只写了模型就补内置价并标 `origin: 'builtin'`；口径以内置为底、申报写了的字段盖上去），中间是平台 `modelCatalog` 申报，最上面是本机覆盖 `state/pricing/<agent>.yml`（`mergeCatalog()` 在申报形状上按 id 逐字段合并，只存单价差异）。`priceTableFromCatalog()` 把合并结果折算成价目表，`src/model-prices.js` 只管纯算术（峰谷判定、桶计价），一个可用报价都没有时才返回 `null`。`GET` / `PUT` / `DELETE /api/pricing`，保存后热刷新；平台与模型都取自全局配置（活动 Agent 平台 + 默认模型），不接受 `?agent=`，也不猜「现在哪个模型在跑」。峰谷口径只在声明面（内置 + 申报），本机层改不了。三层都没有的模型不估算：账本用 `unpriced` / `unpricedTokens` 表达「只计 token、不计钱」，`coverage[]` 逐模型点名，金额显示「—」，**不做兜底猜测**；补上单价后历史金额按新表重算。
 
@@ -263,7 +263,7 @@ modelCatalog:
 
 ### 4.6 去硬编码清单（当批核销）
 
-- `CAPABILITIES_ROOT` 里的 `dsh` 常量（已核销：能力档 root 改由 `agentCapabilitiesDir()` 解析，store 层缺 root 抛错）。
+- 预设目录里的 `dsh` 常量（已核销：目录由活动 Agent 平台解析，store 层缺 root 抛错）。
 - `src/dsh-model.js` 中供界面使用的专有分支（已核销：只给控制台用的 `selectionNotices()` 与 `FALLBACK_EFFORTS` 删除，报错文案里的平台名去掉；`buildCatalogView()` 保留 —— 它是 `/api/platforms/registry/agent/<id>/models` 的 `view` 字段）。
 - 界面文案里的「DSH 自己压缩」「DSH 模型」「运行期恒为 dsh」（已核销：压缩模式与文案改为 `early` / `agent`，模型卡标题跟平台 `label`）。
 - 界面文案里把「执行体」当平台名的地方（已在 B2 统一为「Agent 平台」；工程文档与代码注释里的「执行体」指运行期实现，保留）。
@@ -272,7 +272,7 @@ modelCatalog:
 
 ## 5. 默认运行方案：三级链（已退役，保留为批次记录）
 
-> 现状：平台条目只有 `defaultBehavior`（`CONFIG_VERSION = 4`，见 `docs/guides/CONFIGURATION.md`），会话档案只有 `capability` / `behavior` / `permission`。本节的小节标题与代码块不再对应当前实现。
+> 现状：平台条目只有 `defaultBehavior`（`CONFIG_VERSION = 4`，见 `docs/guides/CONFIGURATION.md`），会话档案只有 `behavior` / `agentPreset` / `permission`。本节的小节标题与代码块不再对应当前实现。
 
 ### 5.1 解析链
 
@@ -317,7 +317,9 @@ modelCatalog:
 
 ## 6. 细节三项
 
-### 6.1 `full` 档
+### 6.1 `full` 档（已退役，保留为批次记录）
+
+> 权限不再有档位开关与「完全访问」选项：条目名由执行体目录给出，控制台只显示条目名、显示名与「已回落」。
 
 - 选项生成按「总开关 + 当前值」算：`permissionLevelOptions({ allowFull, current })` 在 `allowFull` 打开时给四档，当前值本来就是 `full` 时即使开关关着也保留（否则下拉显示空白）。
 - 落点不是给 `renderFields` 加函数型 `options`：值在异步读回之后才知道，重新渲染会冲掉同组其它字段。改成组件层新增 `setSelectOptions(select, options, value)` 就地换 `<option>`，选项算法留在 `js/permission-levels.js`；`pages/config/page.js` 在读到配置后重算一次，开关翻转后用 `requestAnimationFrame` 再算一次；`pages/sessions/page.js` 直接传对象参数。
@@ -341,7 +343,7 @@ modelCatalog:
 
 四批，**批内任务连续做完再停**；每批必须带着全绿门禁收尾，不留半成品跨批。每批都含「当批删除」，旧方案不推到下一批再删。
 
-**进度**：B1 ✅ 已收尾；B2 ✅ 已收尾（1–7 全部完成：平台清单与二级页、插件二级页、MCP 两栏收口、名词统一到 Agent 平台 / 用户平台、`full` 档跟随开关、直通去特例）；B3 ✅ 已收尾（1–9 全部完成：平台自描述模型目录与读口、模型卡搬到平台详情页、价目三层（内置官方价 → 申报 → 本机覆盖）、压缩 `early` / `agent`、能力档 root 去硬编码、人格注入块可关、全局配置逐项核对）；B4 未开始。
+**进度**：B1 ✅ 已收尾；B2 ✅ 已收尾（1–7 全部完成：平台清单与二级页、插件二级页、MCP 两栏收口、名词统一到 Agent 平台 / 用户平台、`full` 档跟随开关、直通去特例）；B3 ✅ 已收尾（1–9 全部完成：平台自描述模型目录与读口、模型卡搬到平台详情页、价目三层（内置官方价 → 申报 → 本机覆盖）、压缩 `early` / `agent`、工具面目录去硬编码、人格注入块可关、全局配置逐项核对）；B4 未开始。
 
 ### B1 底座：组件能力 + 子路由 + 令牌债
 
@@ -365,7 +367,7 @@ modelCatalog:
 | 3 | 插件详情由弹窗改为二级页 `#plugins/<id>`：「概览 / 配置 / 审计」三标签，概览 = 调用统计小卡 + 键值网格，保存走该页 save-dock | `pages/plugins/{page.html,page.js,page.css}` |
 | 4 | MCP 两栏细节：工具栏下沉左栏（槽里放 `tableToolbarHtml`）、右栏分节卡、列表项信息重排（标题 + 状态徽标 + 一行摘要） | `pages/mcp/{page.html,page.js,page.css}` |
 | 5 | 名词统一：界面文案与 `consolePages` 说明里「执行体 / Agent 侧 / 用户侧」→「Agent 平台 / 用户平台」（协议字段名 `agent` / `user` 不动，它们本来就中性） | `js/router.js`、各页文案 |
-| 6 | `full` 档（§6.1） | `js/permission-levels.js`、`components/form/form.js`、`pages/{overview/fields.js,config/page.js,sessions/page.js}` |
+| 6 | `full` 档（§6.1；档位开关与 `js/permission-levels.js` 均已删除） | `components/form/form.js`、`pages/{overview/fields.js,config/page.js,sessions/page.js}` |
 | 7 | 直通去特例（§6.3） | `pages/sessions/{page.js,fields.js}` |
 
 **当批删除**：`platforms` 页的 `splitViewHtml` 用法、`.split-group`、右栏 `shell()` 内部布局；`plugins` 的详情弹窗 HTML 与打开路径；`pages/mcp/page.css` 的 `.mcp-tool-list/.mcp-tool`（与 `dataTableHtml` 重复的第二套表格样式）；`overview/fields.js` 里 `permissionLevelOptions(false)` 的静态选项。

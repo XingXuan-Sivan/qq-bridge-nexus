@@ -20,10 +20,12 @@ import YAML from 'yaml';
 import { dshHome, candidateProfiles, directoryModulesDir } from './dsh-package-source.mjs';
 import { discoverDshSessionCookie, NodeApiClient, unwrap } from '../src/agent-side/adapters/dsh/client.mjs';
 import { configViews } from '../src/config/platforms.mjs';
+import {
+  GUARD_SPECIFIER, PRESET_ID, patchFileFor, planArtifacts, readRenderConfig, renderPatch, renderPreset,
+} from '../profiles/agent-platforms/dsh/adapters/build.mjs';
 
 const ROOT = process.cwd();
 const DSH_HOME = dshHome();
-const PRESET_IDS = ['chat', 'chat-v2'];
 
 // ── 层选择 ──────────────────────────────────────────────────────────────────
 function parseLayer() {
@@ -211,17 +213,15 @@ function candidateBaseUrls() {
   return [...new Set(list)];
 }
 
-/** 能力档的意图经 DSH 渲染层编译出的行（渲染是编译，源不再是文件里的 rows）。 */
-const { createCapabilityStore } = await import(pathToFileURL(path.join(ROOT, 'src/capabilities/store.mjs')).href);
-const dshRenderLayer = await import(pathToFileURL(path.join(ROOT, 'profiles/agent-platforms/dsh/adapters/render.mjs')).href);
-const DSH_RENDER_CONFIG = YAML.parse(fs.readFileSync(path.join(ROOT, 'profiles/agent-platforms/dsh/render.yml'), 'utf8'));
-const dshCapabilities = createCapabilityStore({ root: path.join(ROOT, 'profiles/agent-platforms/dsh/capabilities') });
+// 桥接托管的唯一 preset：行列表由 render.yml 编译出来（渲染是编译，源不再是文件里的 rows）。
+const RENDER_CONFIG = readRenderConfig(ROOT);
+const PRESET = renderPreset(ROOT);
 
-function readPresetRow(id) {
-  const capability = dshCapabilities.get(id);
-  if (!capability) throw new Error(`缺少能力档 profiles/agent-platforms/dsh/capabilities/${id}.yml`);
-  const { rows } = dshRenderLayer.renderPresetRows(capability, DSH_RENDER_CONFIG);
-  return rows.find((row) => row.id === 'persona');
+/** 渲染结果里的某一行（render.yml 的 rows 是唯一权威，缺行直接抛）。 */
+function presetRow(id) {
+  const row = PRESET.rows.find((item) => item.id === id);
+  if (!row) throw new Error(`渲染结果缺少 ${id} 行（profiles/agent-platforms/dsh/render.yml 的 rows 是唯一权威）`);
+  return row;
 }
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -229,61 +229,98 @@ function readPresetRow(id) {
 // ═══════════════════════════════════════════════════════════════════════════
 if (want('repo')) {
   // ── 1a. preset persona 的结构 ───────────────────────────────────────────
-  // 2026-11-13 修正：0.2.1 起提示词变量只剩 provider / model，
-  // `{{cwd}}` 属于 **unknown prompt variable**，会让每一轮直接报错。所以这里的
-  // 方向是「**不得**出现 {{cwd}}」，与上一版（断言必须有）正好相反。
-  // 旧断言之所以一直红着没被发现，是因为运行时错误被桥接的重试吞掉了。
-  for (const p of PRESET_IDS) {
-    const row = readPresetRow(p);
-    check('repo', `preset ${p}: 有 persona 行且带 prefix`, typeof row?.config?.prefix === 'string' && row.config.prefix.length > 0);
-    check('repo', `preset ${p}: prefix 保留 {{model}} 变量`, /\{\{model\}\}/.test(row?.config?.prefix ?? ''));
-    check('repo', `preset ${p}: 不写入 {{cwd}} 变量（0.2.1 起非法）`,
-      !/\{\{cwd\}\}/.test(String(row?.config?.suffix ?? '')),
-      'cwd 已不是合法提示词变量，出现会让每一轮报 unknown prompt variable');
-    check('repo', `preset ${p}: 不再使用已废弃的 text 字段`, !Object.hasOwn(row?.config ?? {}, 'text'));
-  }
+  // 提示词变量只剩 provider / model，`{{cwd}}` 属于 **unknown prompt variable**，
+  // 会让每一轮直接报错。所以这里的方向是「**不得**出现 {{cwd}}」。
+  const personaRow = presetRow('persona');
+  check('repo', `preset ${PRESET_ID}: 有 persona 行且带 prefix`, typeof personaRow?.config?.prefix === 'string' && personaRow.config.prefix.length > 0);
+  check('repo', `preset ${PRESET_ID}: prefix 与 render.yml 的 persona.header 逐字一致`,
+    personaRow?.config?.prefix === RENDER_CONFIG.persona?.header);
+  check('repo', `preset ${PRESET_ID}: 不写入 {{cwd}} 变量`,
+    !/\{\{cwd\}\}/.test(String(personaRow?.config?.suffix ?? '')),
+    'cwd 已不是合法提示词变量，出现会让每一轮报 unknown prompt variable');
+  check('repo', `preset ${PRESET_ID}: 不再使用已废弃的 text 字段`, !Object.hasOwn(personaRow?.config ?? {}, 'text'));
 
   // ── 1b. bundle patch 与仓库源一致 ───────────────────────────────────────
-  const presetPatches = await import(pathToFileURL(path.join(ROOT, 'scripts/build-agent-preset-patches.mjs')).href);
-  for (const { file, changed } of presetPatches.buildPatches({ check: true, log: () => {} })) {
-    check('repo', `${path.relative(ROOT, file)} 与仓库源一致（未漂移）`, !changed);
-  }
-  const norm = (s) => String(s ?? '').replace(/\r\n/g, '\n');
-  for (const p of PRESET_IDS) {
-    const doc = YAML.parse(fs.readFileSync(presetPatches.patchFileFor(p), 'utf8'));
-    const row = doc?.[0]?.insert?.[0];
-    check('repo', `patch ${p}: 是 @deepseek-ai/dsh-agent-preset 行`, row?.name === '@deepseek-ai/dsh-agent-preset');
-    check('repo', `patch ${p}: config.id = ${p}`, row?.config?.id === p);
-    const srcPersona = readPresetRow(p);
-    const patchPersona = (row?.config?.plugins ?? []).find((r) => r.id === 'persona');
-    check('repo', `patch ${p}: persona.prefix 与源逐字一致`, norm(srcPersona?.config?.prefix) === norm(patchPersona?.config?.prefix));
-    const guardRow = (row?.config?.plugins ?? []).find((r) => r.id === 'qq-tool-restrict');
-    check('repo', `patch ${p}: 守卫行用 Profile 目录可解析的裸说明符`, guardRow?.name === presetPatches.GUARD_SPECIFIER);
-  }
+  const plan = planArtifacts({ repoRoot: ROOT });
+  check('repo', `产物只有一个文件（${PRESET_ID}.patch.yml）`, plan.files.length === 1 && path.basename(plan.files[0].path) === `${PRESET_ID}.patch.yml`,
+    plan.files.map((file) => path.relative(ROOT, file.path)).join(', '));
+  check('repo', `${path.relative(ROOT, patchFileFor(ROOT))} 与仓库源一致（未漂移）`,
+    fs.readFileSync(patchFileFor(ROOT), 'utf8') === renderPatch(ROOT));
+  check('repo', 'planArtifacts 不写盘（纯函数）', !plan.notes.length || Array.isArray(plan.notes));
 
-  // ── 1c. 守卫行为（不再用正则读源码）────────────────────────────────────
-  // 旧实现是读守卫源码做正则匹配（`!/'(?:web_search|web_fetch)'/`）。那种断言测的是
-  // **代码的样子**，一重构就红：0.2.x 把只读白名单提成导出的 READONLY_AGENT_TOOLS 后，
-  // 它立刻误报"守卫放行了 web_search"。现在改成**喂假 tools 服务跑真实 apply()**，
-  // 断言的是行为。
+  const doc = YAML.parse(fs.readFileSync(patchFileFor(ROOT), 'utf8'));
+  const patchRow = doc?.[0]?.insert?.[0];
+  check('repo', 'patch: 是 @deepseek-ai/dsh-agent-preset 行', patchRow?.name === '@deepseek-ai/dsh-agent-preset');
+  check('repo', `patch: config.id = ${PRESET_ID}`, patchRow?.config?.id === PRESET_ID);
+  const plugins = patchRow?.config?.plugins ?? [];
+  check('repo', 'patch: 行列表非空且有 persona / qq-tool-restrict 行',
+    plugins.length > 0 && plugins.some((row) => row.id === 'persona') && plugins.some((row) => row.id === 'qq-tool-restrict'));
+  const patchPersona = plugins.find((row) => row.id === 'persona');
+  check('repo', 'patch: persona.prefix 与源逐字一致', patchPersona?.config?.prefix === personaRow?.config?.prefix);
+  const guardRow = plugins.find((row) => row.id === 'qq-tool-restrict');
+  check('repo', 'patch: 守卫行用 Profile 目录可解析的裸说明符', guardRow?.name === GUARD_SPECIFIER);
+
+  // ── 1c. 守卫行为（喂假 tools / sandboxPolicy 跑真实 apply()）──────────
+  // 执行期判定读的是「会话沙箱模式 + 工作目录」，所以这里按那两样造上下文，
+  // 断言的是行为而不是源码里出现过哪些字符串。
   const canonicalGuardPath = path.join(ROOT, 'artifacts/dsh', 'qq-agent-presets', 'qq-tool-restrict.mjs');
   const guardMod = await import(pathToFileURL(canonicalGuardPath).href);
-  const runGuard = (config) => {
-    const fakeTools = { restrict() {}, guard(fn) { this._guard = fn; } };
-    guardMod.apply({ tools: fakeTools }, config);
-    return (name) => fakeTools._guard({ name });
-  };
-  const defaultGuard = runGuard(undefined);
-  const readonlyGuard = runGuard({ profile: 'readonly-agent' });
+  check('repo', '守卫声明的注入面是 tools + sandboxPolicy',
+    Array.isArray(guardMod.inject) && guardMod.inject.join(',') === 'tools,sandboxPolicy', (guardMod.inject ?? []).join(','));
 
-  check('repo', '守卫：默认 profile 拒绝 web_search / web_fetch',
-    typeof defaultGuard('web_search') === 'string' && typeof defaultGuard('web_fetch') === 'string');
-  check('repo', '守卫：readonly profile 放行 web_search / web_fetch（L1 只读联网）',
-    readonlyGuard('web_search') === undefined && readonlyGuard('web_fetch') === undefined);
-  check('repo', '守卫：默认 profile 放行无害模型侧工具',
-    ['ask_user_question', 'todo_write', 'compress'].every((n) => defaultGuard(n) === undefined));
+  /**
+   * 跑真实 apply()，返回 (工具名, 参数) => 拒绝理由 | undefined。
+   * `policy === null` 表示插件的 sandboxPolicy 服务缺席（宿主没提供这个能力）。
+   * `agent === false` 表示调用方拿不到 agent（exec 上没有会话）。
+   */
+  const runGuard = ({ policy = null, agent = true, config = undefined } = {}) => {
+    const fakeTools = { restrict() {}, guard(fn) { this._guard = fn; } };
+    const ctx = { tools: fakeTools };
+    if (policy !== null) ctx.sandboxPolicy = { resolve: () => policy };
+    guardMod.apply(ctx, config);
+    return (name, args = {}) => fakeTools._guard({
+      name,
+      arguments: args,
+      ...(agent ? { agent: { session: { id: 'verify-probe' } } } : {}),
+    });
+  };
+
+  const workspace = fs.mkdtempSync(path.join(os.tmpdir(), 'qq-verify-ws-'));
+  const chatWorkspace = fs.mkdtempSync(path.join(os.tmpdir(), 'qq-verify-chat-'));
+  fs.writeFileSync(path.join(chatWorkspace, guardMod.CHAT_WORKSPACE_MARKER), '');
+  const denied = (reason) => typeof reason === 'string' && reason.length > 0;
+
+  const blind = runGuard({ policy: null });
+  check('repo', '守卫：读不到会话沙箱时按只读 + 群聊口径 fail-closed',
+    denied(blind('bash')) && denied(blind('write')) && blind('read') === undefined
+    && blind('mcp__snowluma__qq_send_message') === undefined);
+
+  const noAgent = runGuard({ policy: { mode: 'workspace-write', workspaceRoot: workspace }, agent: false });
+  check('repo', '守卫：拿不到 agent 会话时只放行安全工具（其余全拒）',
+    noAgent('ask_user_question') === undefined && denied(noAgent('bash'))
+    && denied(noAgent('read')) && denied(noAgent('mcp__snowluma__qq_send_message')));
+
+  const readonly = runGuard({ policy: { mode: 'read-only', workspaceRoot: workspace } });
+  const write = runGuard({ policy: { mode: 'workspace-write', workspaceRoot: workspace } });
+  const full = runGuard({ policy: { mode: 'danger-full-access', workspaceRoot: workspace } });
+  const chat = runGuard({ policy: { mode: 'workspace-write', workspaceRoot: chatWorkspace } });
+
+  check('repo', '守卫：只读权限放行读文件与检索，拒绝写入与 shell',
+    readonly('read') === undefined && denied(readonly('write')) && denied(readonly('bash')));
+  check('repo', '守卫：workspace-write 放行写文件，shell 与派生工具仍拒',
+    write('write') === undefined && denied(write('bash')) && denied(write('create_worktree')));
+  check('repo', '守卫：danger-full-access 才放行 shell 与派生工具',
+    full('bash') === undefined && full('create_worktree') === undefined);
+  check('repo', '守卫：群聊工作目录里本地执行面一律拒，平台工具与只读检索仍放行',
+    denied(chat('bash')) && denied(chat('write')) && chat('read') === undefined
+    && chat('mcp__snowluma__qq_send_message') === undefined && chat('mcp__web-search-safe__web_fetch') === undefined);
+  check('repo', '守卫：群聊会话读越界路径被拒',
+    denied(chat('read', { file_path: path.join(workspace, 'secret.txt') }))
+    && chat('read', { file_path: 'notes.txt' }) === undefined);
+  check('repo', '守卫：宿主注入器族与派生类工具在任何权限下都拒',
+    denied(full('dev_install_package')) && denied(full('workflow')) && denied(readonly('dev_future_tool')));
   check('repo', '守卫：非法工具名 fail-closed',
-    ['', null, undefined, 'totally_new_tool'].every((n) => typeof defaultGuard(n) === 'string'));
+    ['', null, undefined].every((name) => denied(blind(name))));
   check('repo', '守卫：未导出 0.1.7 已删除的 cordis 工具名', guardMod.RESTRICTED_TOOL_NAMES.every((n) => !/cordis_(?:define|undefine|run|stop)/.test(n)));
 
   // 守卫名单与真实工具对账（0.2.2 起包在 app.asar 里也能扫）。
@@ -349,15 +386,13 @@ if (want('repo')) {
   const harnessSrc = fs.readFileSync(path.join(ROOT, 'scripts/audit-bridge-harness.mjs'), 'utf8');
   check('repo', '桥接夹具不把 api 注入成 vm 全局（否则会掩盖上面的漏网引用）', !/^\s+api,\s*$/m.test(harnessSrc), 'context 里应当用 fixtureAgentClient 之类的显式别名');
 
-  // 安全不变量：群聊/仿真会话在 preset 缺失时必须 fail-closed。
-  // 旧实现会在 preset 不在 DSH 清单里时静默回退到 DSH 默认 preset（standard，含 bash/
-  // 文件读写），把本地工具暴露给 QQ 群 —— 与 RULES.md「无本地工具」的承诺直接矛盾。
+  // 安全不变量：注入模式下 preset 缺失时必须 fail-closed。
+  // 回退到执行体默认 preset 会把 shell / 文件读写暴露给 QQ 群 —— 与 RULES.md「无本地工具」的承诺直接矛盾。
   check('repo', 'preset 解析带 strict 开关', /resolvePresetName\(name, \{ strict = false \} = \{\}\)/.test(bridgeCode));
-  check('repo', '非直通档会话以 strict 解析 preset', /resolvePresetName\(wanted, \{ strict: true \}\)/.test(bridgeCode));
-  check('repo', '缺少 preset 时拒绝建会话（fail-closed）', /strictPreset && !preset/.test(bridgeCode));
-  // 直通档不挂 preset、其余能力档必挂：两者都从能力档的 runtime 声明读，不得各自维护一份名单。
-  check('repo', 'preset 策略由能力档 runtime 声明驱动',
-    /const passthrough = passthroughOf\(key\)/.test(bridgeCode) && /const strictPreset = !passthrough/.test(bridgeCode));
+  check('repo', '注入模式以 strict 解析桥接预设', /resolvePresetName\(BRIDGE_PRESET_NAME, \{ strict: true \}\)/.test(bridgeCode));
+  check('repo', '缺少 preset 时拒绝建会话（fail-closed）', /if \(!passthrough && !preset\) \{\s*\n\s*throw new Error\(`拒绝为/.test(bridgeCode));
+  check('repo', 'preset 只在注入模式下挂（直通不传 agentPreset）',
+    /const passthrough = passthroughOf\(key\);/.test(bridgeCode) && /if \(preset\) params\.agentPreset = preset;/.test(bridgeCode));
 
   // ── 1d-2. 平台解耦不变式（B4）───────────────────────────────────────────
   // 内核只通过 src/agent-side/runtime-registry.mjs 问平台能力；具体平台装配点只在
@@ -373,8 +408,8 @@ if (want('repo')) {
   walkSrc(path.join(ROOT, 'src'));
   const srcCode = new Map(srcFiles.map((f) => [path.relative(ROOT, f).replace(/\\/g, '/'), stripComments(fs.readFileSync(f, 'utf8'))]));
   const adapterRuntime = path.join(ROOT, 'profiles/agent-platforms/dsh/adapters/runtime.mjs');
-  check('repo', 'DSH 适配器 runtime.mjs 存在且导出 preset 权威清单',
-    fs.existsSync(adapterRuntime) && /export const AGENT_PRESET_IDS/.test(fs.readFileSync(adapterRuntime, 'utf8')));
+  check('repo', 'DSH 适配器 runtime.mjs 存在且导出唯一的 preset id',
+    fs.existsSync(adapterRuntime) && /export const AGENT_PRESET_ID = 'bridge'/.test(fs.readFileSync(adapterRuntime, 'utf8')));
   const stalePresetFiles = [...srcCode]
     .filter(([, code]) => /qq-chat|qq-agent-(?:readonly|workspace|full)/.test(code))
     .map(([f]) => f);
@@ -389,8 +424,8 @@ if (want('repo')) {
     !fs.existsSync(path.join(ROOT, 'src/admin/dsh-permission.js')));
   check('repo', 'src/session/permission.mjs 不再导出平台权限预设名',
     !/DSH_PERMISSION_PRESET|qq-full-ask/.test(srcCode.get('src/session/permission.mjs') ?? ''));
-  check('repo', 'preset 名去用户平台前缀（bridge 的 PRESET_NAMES 已是 chat / chat-v2）',
-    /PRESET_NAMES\s*=\s*\{[^}]*v1:\s*'chat'/.test(bridgeCode) && !/'qq-chat/.test(bridgeCode));
+  check('repo', '桥接只认一条 preset（BRIDGE_PRESET_NAME = bridge）',
+    /const BRIDGE_PRESET_NAME = 'bridge';/.test(bridgeCode) && !/PRESET_NAMES/.test(bridgeCode));
 
   // ── 1d-3. 运行期适配器（B5）──────────────────────────────────────────────
   // 内核只经两道门面问平台；具体协议与传输实现住在 src/*-side/adapters/<id>/。
@@ -537,7 +572,6 @@ if (want('repo')) {
     ...srcFiles.map((file) => path.relative(ROOT, file).replace(/\\/g, '/'))
       .filter((rel) => rel.startsWith('src/agent-side/')),
     'scripts/test-agent-port.mjs', 'scripts/test-agent-port-tck.mjs', 'scripts/test-acp-port.mjs',
-    'scripts/test-acp-capability-intent.mjs',
     'scripts/test-agent-provider.mjs', 'scripts/test-passthrough-plan.mjs',
     'scripts/setup-dsh.mjs', 'scripts/install-agent-platform.mjs', 'scripts/build-artifacts.mjs',
     'scripts/agent-platform-adapters.mjs',
@@ -579,12 +613,9 @@ if (want('deploy')) {
       check('deploy', 'dsh-persona 仍拒绝旧字段 text（故障前提成立）', (() => {
         try { persona.Config({ text: 'x' }); return false; } catch { return true; }
       })());
-      for (const p of PRESET_IDS) {
-        const row = readPresetRow(p);
-        let ok = false;
-        try { persona.Config(row.config); ok = true; } catch { /* 下面记失败 */ }
-        check('deploy', `preset ${p}: persona.config 通过 DSH schema`, ok);
-      }
+      let personaOk = false;
+      try { persona.Config(presetRow('persona').config); personaOk = true; } catch { /* 下面记失败 */ }
+      check('deploy', `preset ${PRESET_ID}: persona.config 通过 DSH schema`, personaOk);
     }
 
     const patchPath = path.join(profileDir, 'cordis.patch.yml');
@@ -690,7 +721,9 @@ if (want('live')) {
     check('live', 'DSH 全局默认模型 = deepseek-flash', dm?.value?.model === 'deepseek-flash', `当前 ${dm?.value?.model}`);
     const ap = await rpc('agentPresets/list', {});
     const presetIds = ap.value?.presets?.map((p) => p.id) ?? [];
-    check('live', 'agentPresets/list 含 chat 与 chat-v2', presetIds.includes('chat') && presetIds.includes('chat-v2'), presetIds.join(', '));
+    check('live', `agentPresets/list 含桥接预设 ${PRESET_ID}`, presetIds.includes(PRESET_ID), presetIds.join(', '));
+    check('live', 'agentPresets/list 只留桥接那一份（旧多档 preset 已不存在）',
+      presetIds.every((id) => id === PRESET_ID || !/^(?:chat|readonly|workspace|full)$/.test(id)), presetIds.join(', '));
     // 0.1.7 把设置命名空间从 `agent-presets` 改名为 `agent-preset-registry`，而且「用户默认」
     // 是易失字段 selectedDefault，不会出现在 describe 的 value 里。部署默认由 registry 行的
     // config.default 决定（dsh-web-app 的 patch 写的是 standard），这里只断言「注册表已装载」。
@@ -705,9 +738,9 @@ if (want('live')) {
     let probeSessionId = null;
     try {
       await api.ensureAuth();
-      const created = unwrap(await api.sessions.create({ cwd: probeDir, agentPreset: 'chat-v2' }), 'session.create');
+      const created = unwrap(await api.sessions.create({ cwd: probeDir, agentPreset: PRESET_ID }), 'session.create');
       probeSessionId = created.sessionId;
-      check('live', 'session/create 挂 chat-v2 preset 成功', typeof probeSessionId === 'string' && probeSessionId.length > 0, probeSessionId);
+      check('live', `session/create 挂 ${PRESET_ID} preset 成功`, typeof probeSessionId === 'string' && probeSessionId.length > 0, probeSessionId);
       unwrap(await api.sessions.selectModel({
         sessionId: probeSessionId, provider: 'deepseek-official', model: 'deepseek-flash', reasoningEffort: 'max',
       }), 'session.selectModel');

@@ -115,30 +115,11 @@ Agent 侧可以同时存多条平台的配置：`agents` 里每条都有自己�
 
 | 字段 | 默认 | 说明 |
 | --- | --- | --- |
-| `enabled` | `true` | 关闭后 owner 私聊不再处理管理命令；模式/权限类斜杠命令仍被拦截，不会透传 |
-| `naturalLanguage` | `true` | 是否识别「切换到 agent 模式」等固定句式（正则，不经过模型） |
-| `safeMode` | `"reserved2"` | 降级、紧急关闭、自动回落的目标（`chat` / `reserved` / `reserved2`） |
-| `defaultAgentLevel` | `"L1"` | `/mode agent` 不带级别时的默认级别。控制台未指定时用 L2 |
-| `confirmCodeDigits` | `4` | 确认码位数（4~8） |
-| `requestTtlMs` | `120000` | 确认码有效期 |
-| `maxConfirmAttempts` | `3` | 每个申请最多尝试次数 |
-| `maxPendingRequests` | `3` | 同时待确认的申请上限 |
-| `idleTimeoutMs` | `1800000` | 高权限闲置自动回落；`0` = 关闭（不建议） |
-| `maxElevatedMs` | `{ "L1": 14400000, "L2": 7200000, "L3": 3600000 }` | 各级别最长持续时间 |
-| `hibernateChatSessions` | `true` | 进 agent 时聊天会话休眠、回落后原样复用；`false` = 切换即归档（旧行为） |
-| `dormantMaxMs` | `86400000` | 休眠会话最长保留多久，超过归档 |
-| `handover` | `true` | 记录 owner 私聊往来，并在 owner 会话因切换换新 / 恢复时注入交接（只含 owner 私聊、已脱敏）；`false` = 不记录不注入 |
-| `totpMaxFailures` | `5` | TOTP 连续失败多少次锁定 |
-| `totpLockMs` | `900000` | 锁定时长 |
-| `allowL3` | `true` | `false` = 任何入口都不能开 L3。未配置 TOTP 时 L3 本来就不可用 |
-| `externalEscalation` | `"revert"` | 发现外部把模式改成 closed-agent 时：`revert` 回退并告警；`alert` 只告警 |
+| `enabled` | `true` | 关闭后 owner 私聊不再处理管理命令；特权斜杠命令仍被拦截，不会透传 |
 | `showPrivateNotes` | `false` | 管理通道 `/whois` 是否显示私聊来源记忆的原文（默认只显示条数） |
-| `pinChatReadOnly` | `true` | 群友会话建好后顺手钉 `read-only` 权限预设（纵深防御，失败不影响聊天） |
 | `approvalArgsMaxChars` | `600` | 审批消息里参数展示的字数上限 |
-| `consoleEscalationCooldownMs` | `600000` | 高权限回落后多久内控制台不能提权（高权限期间控制台一律不能提权）；QQ 管理通道的申请+确认不受影响 |
-| `allowCustomAgentPreset` | `false` | `true` 时 L2/L3 改用控制台「封闭 Agent 使用的 DSH 预设」里选的 preset —— **那样没有桥接的审批闸门**，不建议 |
 
-TOTP 秘密**不在** `config.json` 里：用 `npm run admin:totp-setup` 写入 `state/admin/totp.json`，或设置环境变量 `QQ_BRIDGE_TOTP_SECRET`。
+owner 与管理员名单（`owner` / `admins`）的字段与命令可用范围见 [ADMIN_CHANNEL.md](ADMIN_CHANNEL.md)。
 
 ## `crossGroup` —— 跨群受控查询
 
@@ -152,11 +133,9 @@ TOTP 秘密**不在** `config.json` 里：用 `npm run admin:totp-setup` 写入 
 | 开关 | 工具 | 说明 |
 | --- | --- | --- |
 | `personProfile` | `qq_get_person` / `qq_note_person` | 按 QQ 号查看/记录人物（按可见范围过滤；只能写当前会话作用域） |
-| `requestMode` | `qq_request_mode_change` | 只在 owner 私聊会话里登记申请；不能执行、不能确认 |
 | `crossGroup` | `qq_cross_group_query` | 还需要 `crossGroup.enabled` 与链接授权 |
 | `schedule` | `qq_schedule_create / list / update / delete` | AI 在管理员私聊里登记定时任务（定时任务的总开关在控制台「定时任务」页面，和这个工具开关是两回事）。见 [SCHEDULER.md](SCHEDULER.md) |
 | `webImage`（**默认 `false`**） | `qq_search_images` / `qq_preview_image` / `qq_send_web_image` | 管理员私聊里搜图并发送：只能发搜到且看过的候选，图片由桥接安全下载；搜索词会发给 Bing。必须显式设为 `true`，改后重启 DSH |
-| `handoverMemory` | —（不是工具） | 切到 agent 时，把二代仿真里 AI 在管理员私聊记下的长期记忆（最多 1500 字，只取管理员私聊）一起交接；`false` = 只交接最近的私聊往来 |
 
 ## `compact` —— 会话太长时自动压缩
 
@@ -290,7 +269,7 @@ AI **收藏**群友的表情、**发送**收藏表情时，桥接会先自己下
 
 - 只在二代仿真里补收（其它模式会把旧消息逐条交给模型回复），其它模式只在活动记录里提醒「可能错过了」。
 - 补收的消息带 `backfill: true` 和原始发送时间；有 @ / 私聊等直接找 AI 的，照常排唤醒，唤醒提示最前面会说明这是补收的。
-- **补收的消息不执行任何命令、审批、确认码、角色切换**；管理员私聊里补收到的命令只私聊提醒你「没有执行，需要的话重发」。
+- **补收的消息不执行任何命令、审批、角色切换**；管理员私聊里补收到的命令只私聊提醒你「没有执行，需要的话重发」。
 - 补不回来的：拍一拍、入群等通知事件；断线期间被撤回的消息。
 
 ## 状态文件（`state/`，不入库）
@@ -298,11 +277,8 @@ AI **收藏**群友的表情、**发送**收藏表情时，桥接会先自己下
 | 文件 | 内容 |
 | --- | --- |
 | `state/social/people.json`（+ `backups/`） | 人物库 |
-| `state/admin/control.json`（+ `backups/`） | 当前模式/级别、申请记录、TOTP 防重放计数、审批编号 |
 | `state/admin/audit.jsonl`（滚动 `.1`~`.5`） | 管理审计（哈希链） |
-| `state/admin/totp.json` | TOTP 秘密（如果用文件方式） |
-| `state/mode.json` | 原版的模式兜底文件，v0.3.0 额外写入 `level` |
-| `state/admin/owner-transcript.json` |owner 私聊往来记录，切换模式时交接用；脱敏、限长，0600 |
+| `state/admin/approval-seq.json` | 审批编号游标（编号跨重启不复用） |
 | `state/scheduler.json` |定时任务：总开关、默认时区、安全限制、任务列表、执行记录；0600 |
 | `state/silence-schedule.json` |定时静默：时间段、时区、静默期间的行为选项；0600 |
 | `state/sticker-describe-session.json` |一键补表情说明用的专用看图会话 ID 与 preset；删掉会在下次使用时重建 |

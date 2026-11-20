@@ -24,8 +24,7 @@ import { z } from 'zod';
 // 在 MCP 里拦会连「安全拒绝理由」都拿不到，反而让模型无法把话说清楚。
 import { SENSITIVE_RE } from './sensitive.js';
 import { serializeModelData } from './qq-model-view.js';
-import { platformFlags } from './capabilities/store.mjs';
-import { TOOL_GROUPS, catalogEntry, describeToolGroups, toolGroup } from './tools/catalog.mjs';
+import { TOOL_GROUPS, declaredToolFlags, catalogEntry, describeToolGroups, toolGroup } from './tools/catalog.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, '..');
@@ -45,9 +44,9 @@ const cfg = loadConfig();
 // 平台要自己从 config.json 读一次，否则这里会静默退回内置的 qq。
 configureKeys({ platform: platformOfConfig(cfg) });
 // 平台工具的注册开关由平台声明决定（profiles/platforms/<id>/tools.yml）：声明了就是「这个平台有」。
-// 工具面不再抄进能力档；注册发生在模块加载期，改完声明后要重启 Agent 平台才会刷新清单。
+// 注册发生在模块加载期，改完声明后要重启 Agent 平台才会刷新清单。
 const declaredTools = readPlatformTools({ root: PLATFORMS_ROOT, id: platformOfConfig(cfg) });
-cfg.tools = platformFlags(declaredTools);
+cfg.tools = declaredToolFlags(declaredTools);
 
 function getConfig() {
   return loadConfig();
@@ -271,7 +270,7 @@ function agentApiLongPoll(path, init = {}) {
   });
 }
 
-const server = new McpServer({ name: 'snowluma-safe', version: '0.3.1' });
+const server = new McpServer({ name: 'snowluma-safe', version: '0.4.0' });
 // ── 工具面：目录的 8 组，一组一个 MCP 工具 ─────────────────────────────────
 //
 // 模型只看到 src/tools/catalog.mjs 的 8 个中立工具。组内的具体动作走 `op` 参数，

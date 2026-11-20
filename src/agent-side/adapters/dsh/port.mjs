@@ -274,7 +274,7 @@ export function createDshPort({ client, instance = 'dsh', approvals = new Map() 
       return { raw };
     },
 
-    /** 权限预设目录（`qq-full-ask` 之类是否存在，决定 L3 能不能开）。 */
+    /** 执行体的权限条目目录：会话档案存的是条目名，控制台据此铺选项。 */
     async listPermissionPresets() {
       const response = await client.permissionPresets.catalog();
       const value = unwrap(response, 'permissionPresets.catalog');

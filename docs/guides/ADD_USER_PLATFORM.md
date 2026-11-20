@@ -37,7 +37,7 @@ export async function probeBackend() {}                    // 问后端身份 �
 ```
 
 - `capabilities` 是**能力声明**而不是能力检查：内核按它决定降级（缺 `sticker` 发文字占位）还是报错（缺 `poke`）。
-- `actions` 是**动作声明**：词表在 `src/user-side/actions.mjs`（13 项，`CAPABILITY_CONTRACT.md` §3.2），
+- `actions` 是**动作声明**：词表在 `src/user-side/actions.mjs`，
   平台只列自己敢接的。没列的动作内核不会调到这里 —— 能降级的按词表降级（`message.reply` → `message.send`），
   降不了的抛 `capability_unsupported`。新增平台**不必**实现全部 13 项，正向同步、缺项降级才是常态。
 - `limits` 参与分条与格式转换，缺省时内核用默认值。

@@ -7,19 +7,14 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
-  CAPABILITY_GATED_RISKS,
   CATALOG_ENTRIES,
-  LEVEL_ALLOWS,
   PLATFORM_TOOLS,
   TOOL_GROUPS,
   TOOL_RISKS,
-  capabilityCovers,
   catalogEntry,
   catalogFromAdapters,
+  declaredToolFlags,
   describeToolGroups,
-  platformToolAllowedAt,
-  platformToolFlags,
-  platformToolMap,
   platformToolRisk,
   toolCatalogSnapshot,
   toolGroup,
@@ -47,7 +42,7 @@ test('模型可见 8 组，组内 flag 与目录一一对应，Agent 侧 8 个�
   assert.equal(ENTRIES.length, 16);
   const ids = ENTRIES.map((entry) => entry.id);
   assert.equal(new Set(ids).size, ids.length);
-  assert.deepEqual(platformToolFlags(), PLATFORM_TOOLS.map((tool) => tool.flag));
+  assert.deepEqual(Object.keys(declaredToolFlags(PLATFORM_TOOLS)), PLATFORM_TOOLS.map((tool) => tool.flag));
 });
 
 test('每个 flag 只属于一组，组内 ops / 宿主名与单项定义同源', () => {
@@ -78,8 +73,7 @@ test('每个条目都有 side/source/risk，风险取值在分级表内', () => 
     assert.ok(entry.provider, entry.id);
     assert.ok(entry.source, entry.id);
     assert.ok(TOOL_RISKS.includes(entry.risk), `${entry.id} risk=${entry.risk}`);
-    assert.equal(typeof entry.gated, 'boolean', entry.id);
-    assert.equal(entry.alwaysAllowed, !entry.gated, entry.id);
+    assert.equal('gated' in entry, false, `${entry.id} 不再分「受能力收紧」`);
   }
   // 旧名仍可解析：宿主工具名与组内 flag 都落到它所属的那一组。
   assert.equal(catalogEntry('qq_send_message').id, 'send');
@@ -90,28 +84,21 @@ test('每个条目都有 side/source/risk，风险取值在分级表内', () => 
   assert.equal(catalogEntry('nope'), null);
 });
 
-test('读类不受能力收紧，副作用类受收紧', () => {
+test('工具开关只看平台声明：声明了就是开，defaultOff 默认关', () => {
   for (const tool of PLATFORM_TOOLS) {
-    const gated = CAPABILITY_GATED_RISKS.includes(tool.risk);
-    assert.equal(capabilityCovers(tool.flag), gated, tool.flag);
     assert.equal(platformToolRisk(tool.flag), tool.risk);
   }
   assert.equal(platformToolRisk('unknown_flag'), 'admin');
-  assert.equal(platformToolAllowedAt('read-only', 'sendMessage'), true);
-  assert.equal(platformToolAllowedAt('read-only', 'memory'), true);
-  assert.equal(platformToolAllowedAt('read-only', 'schedule'), false);
-  assert.equal(platformToolAllowedAt('workspace-write', 'ownerRelay'), false);
-  assert.equal(platformToolAllowedAt('full-ask', 'ownerRelay'), true);
-  assert.equal(platformToolAllowedAt('bogus-level', 'sendMessage'), false);
-});
-
-test('平台工具白名单：键齐、值统一，新建能力档无需猜默认', () => {
-  const off = platformToolMap();
-  assert.deepEqual(Object.keys(off), PLATFORM_TOOLS.map((tool) => tool.flag));
-  assert.ok(Object.values(off).every((value) => value === false));
-  const on = platformToolMap(true);
-  assert.deepEqual(Object.keys(on), Object.keys(off));
-  assert.ok(Object.values(on).every((value) => value === true));
+  // 声明里的 defaultOff 决定默认注册状态；没声明的 flag 一律不注册。
+  const declared = [
+    { flag: 'sendMessage' },
+    { flag: 'sendVoice', defaultOff: true },
+    { name: '没有 flag 的条目' },
+  ];
+  const flags = declaredToolFlags(declared);
+  assert.deepEqual(flags, { sendMessage: true, sendVoice: false });
+  assert.deepEqual(declaredToolFlags([]), {});
+  assert.equal(declaredToolFlags().sendMessage, undefined);
 });
 
 test('适配器声明的工具能并入目录，未知风险按 admin 兜底', () => {
@@ -123,11 +110,8 @@ test('适配器声明的工具能并入目录，未知风险按 admin 兜底', (
   assert.equal(merged.length, 8 + 2 + 1);
   const custom = merged.find((entry) => entry.id === 'customQuery');
   assert.equal(custom.side, 'platform');
-  assert.equal(custom.gated, false);
-  assert.equal(custom.alwaysAllowed, true);
   const danger = merged.find((entry) => entry.id === 'customDanger');
   assert.equal(danger.risk, 'admin');
-  assert.equal(danger.gated, true);
   const pwsh = merged.find((entry) => entry.id === 'tool-pwsh');
   assert.equal(pwsh.label, '执行命令（覆盖）');
   assert.equal(pwsh.side, 'agent');
@@ -155,10 +139,9 @@ test('工具描述由平台声明生成：声明里没有的 flag 写进「不�
   assert.ok(full.every((item) => !item.description.includes('不支持')));
 });
 
-test('目录快照字段齐全，权限矩阵覆盖四档，Agent 侧跟着执行体走', () => {
+test('目录快照字段齐全，Agent 侧跟着执行体走，不分权限档', () => {
   const snapshot = toolCatalogSnapshot({ agentPlatform: 'dsh', agentTools: DSH_TOOLS });
   assert.deepEqual(snapshot.risks, TOOL_RISKS);
-  assert.deepEqual(Object.keys(LEVEL_ALLOWS), ['read-only', 'workspace-write', 'full-ask', 'full']);
   assert.equal(snapshot.entries.length, 16);
   assert.equal(snapshot.groups.length, 8);
   assert.equal(snapshot.platform.length, 37);
@@ -173,9 +156,10 @@ test('目录快照字段齐全，权限矩阵覆盖四档，Agent 侧跟着执�
   // 不传执行体就不猜：只有平台侧八组，免得回落到某个写死的模块表。
   assert.equal(toolCatalogSnapshot().entries.length, 8);
   assert.deepEqual(toolCatalogSnapshot().agent, []);
-  assert.ok(snapshot.levelAllows['read-only'].includes('send'));
-  assert.ok(!snapshot.levelAllows['read-only'].includes('exec'));
-  assert.deepEqual([...snapshot.levelAsks['full-ask']], ['exec', 'admin']);
+  // 权限条目由执行体解释，快照里不再有等级表或权限矩阵。
+  for (const absent of ['levelAllows', 'levelAsks']) {
+    assert.equal(absent in snapshot, false, `快照不该再有 ${absent}`);
+  }
 });
 
 test('提示面点到的 op 都真的注册在对应的组里', () => {
@@ -205,33 +189,32 @@ test('提示面点到的 op 都真的注册在对应的组里', () => {
   assert.deepEqual(bad, [], `提示面点到了不存在的 op：\n${bad.join('\n')}`);
 });
 
-test('会话工具卡：平台声明 ∩ 权限级别，原因写在每一项上', () => {
+test('会话工具卡：只按平台声明分可用/不可用，权限条目只作展示', () => {
   // qq 声明了 37 项里的大部分，但 sendVoice / webImage 这类默认关闭。
-  const card = sessionToolsCard({ declared: QQ_TOOLS, level: 'read-only', platform: 'QQ' });
-  assert.equal(card.level, 'read-only');
+  const card = sessionToolsCard({ declared: QQ_TOOLS, permission: 'workspace-write', platform: 'QQ' });
+  assert.equal(card.permission, 'workspace-write');
   assert.equal(card.groups.length, TOOL_GROUPS.length);
   const flat = card.groups.flatMap((group) => [...group.available, ...group.unavailable]);
   // 每个 flag 恰好出现一次，总数 = 可用 + 不可用。
   assert.equal(flat.length, PLATFORM_TOOLS.length);
   assert.equal(new Set(flat.map((item) => item.id)).size, PLATFORM_TOOLS.length);
   assert.equal(card.total, flat.filter((item) => !item.reason).length);
-  // 只读级别：发送与读类都能用，admin 类被收紧，且原因写明是哪一级收的。
+  // 声明过且默认开启的都能用：不因为权限条目被过滤。
   assert.equal(flat.find((item) => item.id === 'sendMessage').reason, '');
-  const schedule = flat.find((item) => item.id === 'schedule');
-  assert.match(schedule.reason, /权限「只读」不含管理类工具/);
-  // 平台声明里默认关闭的，原因归声明，不归权限。
+  // 平台声明里默认关闭的，原因归声明。
   if (QQ_TOOLS.some((tool) => tool.flag === 'sendVoice' && tool.defaultOff)) {
     assert.equal(flat.find((item) => item.id === 'sendVoice').reason, '平台声明里默认关闭');
   }
-  // 全权限时，声明过的都能用；声明里没有的直接省略。
-  const full = sessionToolsCard({ declared: QQ_TOOLS, level: 'full', platform: 'QQ' });
-  assert.ok(full.total >= card.total, '放宽权限不会减少可用工具');
-  assert.equal(full.groups.flatMap((group) => group.unavailable).filter((item) => item.id === 'schedule').length, 0);
-  const empty = sessionToolsCard({ declared: [], level: 'full', platform: 'QQ' });
+  // 换权限条目不会改变可用集合，只在 note 里体现。
+  const other = sessionToolsCard({ declared: QQ_TOOLS, permission: 'read-only', platform: 'QQ' });
+  assert.equal(other.total, card.total);
+  assert.notEqual(other.note, card.note);
+  assert.match(card.note, /平台声明（QQ）/);
+  assert.match(card.note, /由执行体解释/);
+  const empty = sessionToolsCard({ declared: [], permission: '', platform: 'QQ' });
   assert.equal(empty.total, 0);
+  assert.equal(empty.permission, '');
   assert.ok(empty.groups.every((group) => group.available.length === 0));
   assert.ok(empty.groups.flatMap((group) => group.unavailable).every((item) => item.reason === '平台没有声明这项'));
-  // 没有能力档的会话：note 必须写出「权限恒只读」，不假装还能按档案调。
-  assert.match(empty.note, /纯聊天/);
-  assert.match(card.note, /平台声明（QQ）\s*∩\s*权限「只读」/);
+  assert.match(empty.note, /没有单独的权限条目/);
 });

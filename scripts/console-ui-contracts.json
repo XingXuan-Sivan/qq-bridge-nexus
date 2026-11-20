@@ -129,7 +129,7 @@
     "method": "PATCH",
     "path": "/api/sessions/group%3A100003/profile",
     "body": {
-      "capability": "chat",
+      "agentPreset": "agent-default",
       "behavior": "social-v1",
       "permission": "read-only"
     }
@@ -140,30 +140,6 @@
     "body": {
       "key": "group:100003",
       "title": "开发群"
-    }
-  },
-  {
-    "method": "PATCH",
-    "path": "/api/runtime/capabilities/chat",
-    "body": {
-      "label": "聊天 Agent",
-      "note": "",
-      "mcp": {
-        "allow": [
-          "*"
-        ],
-        "tools": {
-          "allow": [
-            "*"
-          ],
-          "deny": []
-        }
-      },
-      "skills": {
-        "allow": [
-          "*"
-        ]
-      }
     }
   },
   {
@@ -268,7 +244,7 @@
     "method": "POST",
     "path": "/api/config/permission",
     "body": {
-      "default": "workspace-write"
+      "default": "danger-full-access"
     }
   },
   {
@@ -322,7 +298,6 @@
         12
       ],
       "injectMax": 8,
-      "learnerPreset": "chat",
       "workspaceTitle": "QQ 黑话学习",
       "autoResearch": true
     }

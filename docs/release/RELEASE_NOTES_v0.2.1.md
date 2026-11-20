@@ -1,5 +1,7 @@
 # qq-bridge-nexus v0.2.1
 
+> 本文记录 v0.2.1 时期的模型；现行模型见 [PRESET_PERMISSION_MODEL.md](../PRESET_PERMISSION_MODEL.md)。
+
 消息调度内核上线，同时把「带出厂副本的配置」统一成一套契约：字段与默认值只有一处、内置由出厂副本判定、行为档案存全量快照。
 
 ## 本版内容
@@ -19,7 +21,7 @@
 - **行为档案存全量快照**：`config` 每个字段都有值；顺带修掉三段键（`sticker_collect_…`）写回只落两段的 bug。
 - **出厂副本统一判定**：`<dir>/<id>.yml` 与 `<dir>/.defaults/<id>.yml` 成对就是内置（可重置、只能克隆），`builtin` 由副本派生、不写进文件；方案重置走 `POST /api/plans/<id>/reset`。
 - **方案排序数据化**：内置方案写显式 `order`（10…70），自定义缺省 900，控制台按它排列。
-- **工具面显式**：能力档 `tools.platform` 写全每个平台工具 flag，缺键即不可见，不再回落到某条内置档的模板。
+- **工具面显式**：预设 `tools.platform` 写全每个平台工具 flag，缺键即不可见，不再回落到某条内置档的模板。
 - **调度默认值注入**：默认值只在引擎定义里，`bridge.js` 用 `groupDefaults('v2', 'wake')` 喂 `resolveSchedulingPolicy(wake, defaults)`。
 - **行为类型按平台聚合**：`GET /api/behaviors/kinds` 每个平台各出一份类型清单，控制台按 `(platform, kind)` 索引。
 
@@ -38,7 +40,7 @@ node scripts/check-profiles.mjs      # 确认配置目录符合新契约
 
 - 重启桥接（以及在用的控制中心）后生效；本版不改产物，`npm run verify:artifacts` 应与发布包一致。
 - 本地改过的行为档案：`kind` 必须写类型的 id（`social-v1` / `social-v2`），旧值 `v1` / `v2` 不再被接受；`config` 缺的键会在下次保存时按引擎默认值补齐。
-- 内置资产：1 个平台 / 2 个行为引擎 / 6 个能力档 / 7 个方案（7 条都有出厂副本）。
+- 内置资产：1 个平台 / 2 个行为引擎 / 6 份预设 / 7 个方案（7 条都有出厂副本）。
 
 ## 已知限制
 

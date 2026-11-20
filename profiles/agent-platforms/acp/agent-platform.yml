@@ -2,13 +2,11 @@ version: 1
 id: acp
 label: ACP（Agent Client Protocol）
 tools: tools.yml
-# 能力档目录：有意为空（见 capabilities/README.md）。ACP 的 agent / 模型名单是**对端**
-# 在 session/new 的回执里给的，桥接只读不写，没有「装进对方的预设」这回事。
-capabilities: capabilities
-# 运行期适配器：能力声明与权限档映射（内核只经 src/agent-side/registry 读）。
+# 运行期适配器：能力声明与权限条目映射（内核只经 src/agent-side/registry 读）。
 runtime: adapters/runtime.mjs
 #
-# 与 dsh 目录的两处结构差异，都是协议决定的：
+# 与 dsh 目录的结构差异是协议决定的：
+#   · 没有 render.yml —— 桥接不向对端注入预设，会话总是跑对端自己的默认预设；
 #   · 没有 adapters/build.mjs 与 adapters/install.mjs —— 没有产物要渲染、也没有对方的
 #     profile 要改（对端进程由适配器 spawn 并托管，见 PLATFORM_UNIFICATION §十一 Q5）。
 #     两个脚本按「约定优于声明」发现适配器，缺文件即不调度，不是漏写。

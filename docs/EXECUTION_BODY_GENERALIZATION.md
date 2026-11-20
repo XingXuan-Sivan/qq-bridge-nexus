@@ -1,6 +1,6 @@
 # Agent 平台通用化与运行方案重构（EXECUTION_BODY_GENERALIZATION）
 
-> 状态：**实施中**——P0 全部落地（连接层下沉 §4.1、事件面/审批引用/用量账本归一 §4.4、ACP 事件流出口与 TCK §4.2）、P1 已落地（Agent 侧插件化 §4.3）、P2 已落地（配置多实例与默认 Agent 平台 §5.2 / §8.2）；P4/P5/P6 已落地（能力档 `runtime` 段、直通运行期、文档收口），P3 部分落地。**运行方案层已退役**：`profiles/plans/**`、`src/runtime/plans.mjs`、`/api/plans*`、`pages/plans/` 与会话档案 `planId` 已删除，文中「方案」部分只作批次记录；现状以 [PROFILES_MODEL.md](PROFILES_MODEL.md) 为准。
+> 状态：**实施中**——P0 全部落地（连接层下沉 §4.1、事件面/审批引用/用量账本归一 §4.4、ACP 事件流出口与 TCK §4.2）、P1 已落地（Agent 侧插件化 §4.3）、P2 已落地（配置多实例与默认 Agent 平台 §5.2 / §8.2）；P4/P5/P6 已落地（预设 `runtime` 段、直通运行期、文档收口），P3 部分落地。**运行方案层与按档拆分的预设层均已退役**：`profiles/plans/**`、`src/runtime/plans.mjs`、`/api/plans*`、`pages/plans/`、会话档案 `planId`，以及 `src/capabilities/`、`profiles/capabilities/`、`/api/runtime/capabilities*` 都已删除；预设收敛为单份 `render.yml` → `bridge.patch.yml`，会话只有 `behavior` / `agentPreset` / `permission` 三条轴，权限取执行体权限条目名。文中 §三 的四轴、§(提示注入三通道)、方案与实际档位等段落都是当时的批次记录；现状以 [PRESET_PERMISSION_MODEL.md](PRESET_PERMISSION_MODEL.md)、[PROFILES_MODEL.md](PROFILES_MODEL.md)、[SESSION_SUBSYSTEM.md](SESSION_SUBSYSTEM.md) 为准。
 > 本文是 [PLATFORM_UNIFICATION.md](PLATFORM_UNIFICATION.md) C6.5 缺口的落地设计，
 > 也是「可换 Agent 平台」在运行时第一次成立的地方。
 > 版本口径：0.2.0；分支 `feat/execution-body`（自 `feat/platform-unification` 的 C10 起）。
@@ -12,7 +12,7 @@
 | --- | --- |
 | 同一时刻只用一个 Agent 实例，切换机制放哪、怎么切 | §5 |
 | 已有几套预设要不要重新设计，怎么和直通形成一套 | §6 |
-| 直通下桥接的四级权限还有没有意义；能否在界面里读改对端权限 | §7 |
+| 直通下桥接的权限分级还有没有意义；能否在界面里读改执行体权限 | §7 |
 | 界面哪些地方要同步改 | §8 |
 
 ---
@@ -24,11 +24,11 @@
    不是「把运行中的会话搬过去」。已绑定会话保留原实例（`agentRef.instance`），并提供显式的「在新 Agent 平台上重开」。
 2. **现有预设不是三套体系，而是同一张表的三个轴被写死了**。把「应用方式 / 权限权威 / 行为 / 工具面」
    拆成正交四轴之后，直通只是 `apply: passthrough` 的一个取值，不再是第二套方案。
-3. **直通下权限归对端，桥接从「拥有并强制」退化为「观察、转发、可写但不回钉」**。
-   界面里读写对端权限不需要新能力位——`listPermissionPresets` / `readPermission` / `applyPermission` 已经实现了。
-4. **直通给不了工具级硬边界**。桥接只能决定「发进去什么」「审批转不转」；真正的边界是对端的权限档。
+3. **直通下权限归执行体，桥接从「拥有并强制」退化为「观察、转发、可写但不回钉」**。
+   界面里读写执行体权限不需要新能力位——`listPermissionPresets` / `readPermission` / `applyPermission` 已经实现了。
+4. **直通给不了工具级硬边界**。桥接只能决定「发进去什么」「审批转不转」；真正的边界是执行体的权限条目。
    这条必须写进界面和文档，不能靠提示词假装。
-5. 界面改动集中在四处：全局配置（Agent 平台卡）、平台配置（Agent 侧实例）、会话详情（对端权限块）、方案编辑（四轴字段）。
+5. 界面改动集中在四处：全局配置（Agent 平台卡）、平台配置（Agent 侧实例）、会话详情（权限条目块）、全局配置（权限条目）。
 
 ---
 
@@ -52,14 +52,14 @@
 
 | 并存点 | 证据 | 后果 |
 | --- | --- | --- |
-| 方言写在两处 | `profiles/agent-platforms/dsh/capabilities/chat.yml` 的 `persona.prefix` 自带一大段 QQ 规则；`profiles/platforms/qq/prompt.md` 又有一份 94 行的 QQ 规则 | `build.mjs` 的 `composeRows()` 把平台提示词**追加**到同一条 `persona.prefix`；两份口径有代差（前者「回复会自动转发」，后者「文本不会自动发送」），一旦给该能力档配了平台提示词，前缀里就同时存在两套发送口径 |
+| 方言写在两处 | `profiles/agent-platforms/dsh/capabilities/chat.yml` 的 `persona.prefix` 自带一大段 QQ 规则；`profiles/platforms/qq/prompt.md` 又有一份 94 行的 QQ 规则 | `build.mjs` 的 `composeRows()` 把平台提示词**追加**到同一条 `persona.prefix`；两份口径有代差（前者「回复会自动转发」，后者「文本不会自动发送」），一旦给该预设配了平台提示词，前缀里就同时存在两套发送口径 |
 | 方案钉死平台与 Agent 平台 | `profiles/plans/*.yml` 全部写 `platform: qq` / `agentPlatform: dsh`；`src/runtime/plans.mjs` 里 `agentPlatform || 'dsh'` | 换平台/换 Agent 平台要逐个改方案；`validatePlanReferences` 也把两者当必填 |
-| 能力档根目录属于 dsh（已收口） | ~~`src/capabilities/store.mjs` 的 `CAPABILITIES_ROOT = AGENT_PLATFORMS_ROOT/dsh/capabilities`~~ → 改为 `agentCapabilitiesDir(活动 Agent 平台 id)`，store 层不再带默认 root | 已解决：第二家 Agent 平台的能力档有自己的目录 |
+| 预设根目录属于 dsh（已收口） | ~~`CAPABILITIES_ROOT = AGENT_PLATFORMS_ROOT/dsh/capabilities`~~ → 改为 `agentCapabilitiesDir(活动 Agent 平台 id)`，store 层不再带默认 root | 已解决：第二家 Agent 平台的预设有自己的目录 |
 | 方案是日常编辑对象 | 仓库里已有用户克隆出来的 `profiles/plans/agent-full-copy.yml` | 重构必须让克隆方案自动继承新字段，不能要求用户重建 |
 
 前三条（方言两处并存、方案钉平台与 Agent 平台、克隆方案继承）已按 §6.1–§6.3 收口：平台话术只剩 `prompt.md` 一份，
-方案不再写 `platform`、`agentPlatform` 缺省 `auto`，能力档多了 `runtime` 段。能力档根目录已按活动 Agent 平台解析
-（`agentCapabilitiesDir(platforms.active.agent)`），`src/capabilities/store.mjs` 与预设出厂副本都不再内置 `dsh`：缺 root 直接报错，
+方案不再写 `platform`、`agentPlatform` 缺省 `auto`，预设多了 `runtime` 段。预设根目录已按活动 Agent 平台解析
+（`agentCapabilitiesDir(platforms.active.agent)`），早期能力目录模块与预设出厂副本都不再内置 `dsh`：缺 root 直接报错，
 不静默回退到别家目录。
 
 ### 2.3 权限链路（现状，直通要复用）
@@ -75,8 +75,9 @@
 - DSH 侧：`commands/execute(sessionId, "/permission <preset>")` 写，`/permission` 无参读，`permissionPresets/catalog` 列目录。
 - ACP 侧：`session/set_config_option`（`category: 'mode'`）或 `session/set_mode` 写；读只有事件与快照
   （重启后未产生事件的会话读不到 → 返回空串，按「读不出来」fail-closed，与「读到别的值」区分）。
-- 桥接「拥有」的只是 `BRIDGE_OWNED_PRESETS`（`read-only` / `workspace-write` / `qq-full-ask`）：
-  安装时把它们改宽了会被强制收紧。**这个「拥有」关系是 preset 模式的前提，直通模式里不成立。**
+- 桥接不再声明任何权限条目、也不「拥有」某个条目的定义：目录由执行体的 `permissionPresets.catalog()` 给出，
+  桥接只用条目名下发（`/permission <名字>`），名字不在目录里就回落并标「已回落」。
+  **条目里到底是什么（沙箱模式、审批策略）由执行体解释，直通模式里也一样。**
 
 ---
 
@@ -86,12 +87,12 @@
 
 | 轴 | 取值 | 决定什么 | 住哪 |
 | --- | --- | --- | --- |
-| **应用方式** `apply` | `preset` / `passthrough` | 要不要给 Agent 平台装环境（能力档 rows → bundle patch） | 能力档 `runtime` 段 |
-| **工具面** `tools` | 能力档的 `tools` 段（platform / agent / mcp / skills） | 发什么工具给模型 | 能力档 `tools` 段（已有） |
-| **权限权威** `permission` | `bridge` / `agent` | 档位由谁定、谁回钉 | 能力档 `runtime` 段 |
+| **应用方式** `apply` | `preset` / `passthrough` | 要不要给 Agent 平台装环境（预设 rows → bundle patch） | 预设 `runtime` 段 |
+| **工具面** `tools` | 预设的 `tools` 段（platform / agent / mcp / skills） | 发什么工具给模型 | 预设 `tools` 段（已有） |
+| **权限权威** `permission` | `bridge` / `agent` | 档位由谁定、谁回钉 | 预设 `runtime` 段 |
 | **行为** `behavior` | `none` / `social-v1` / `social-v2` | 回合怎么被驱动（自主发言、等待、潜水） | 用户侧平台 `behaviors/`（已有） |
 
-方案（plan）不再是「平台 + 能力档 + 行为」的三元组硬绑定，而是**这四轴的一组取值 + 三条可选覆盖**：
+方案（plan）不再是「平台 + 预设 + 行为」的三元组硬绑定，而是**这四轴的一组取值 + 三条可选覆盖**：
 
 ```yaml
 # profiles/plans/direct.yml（新增内置，示意）
@@ -102,7 +103,7 @@ note: 用 Agent 侧现成环境干活，桥接只追加提示与工具。
 builtin: true
 audience: owner
 behavior: none
-capability: direct          # 能力档 id；其 runtime.apply 决定 preset / passthrough
+capability: direct          # 预设 id；其 runtime.apply 决定 preset / passthrough
 # platform / agentPlatform 不再必填：缺省跟随全局默认（见 §5）
 ```
 
@@ -202,7 +203,7 @@ ACL：TCK 通过是「可注册」的前置条件；插件注册的 Agent 平台
 | --- | --- |
 | 新权限 | `agent-provider:provide`（与 `transport:provide` / `adapters:provide` 并列） |
 | host-api | `ctx.agentPlatforms = { register(def), list() }`；内核在 `disposeEntry` 里调 `unregisterAgentPlatformsByOwner(owner)` |
-| 注册形状 | `{ id, label, capabilities, configSchema?, resolveLevelPlan(level, ctx), createRuntime(opts) }`，连接层成员同 §4.1。`resolveLevelPlan` 与 `createRuntime` 缺任一即拒：能被选为当前 Agent 平台是个承诺，注册时就验 |
+| 注册形状 | `{ id, label, capabilities, configSchema?, createRuntime(opts) }`，连接层成员同 §4.1；`createRuntime` 缺失即拒（早期还要求 `resolveLevelPlan`，该成员已随方案层删除）：能被选为当前 Agent 平台是个承诺，注册时就验 |
 | 懒建与缓存 | 沿用 `agentRuntime()` 的进程内单例；换 active 要重启桥接 —— 正在当 Agent 平台的实例不允许随插件注销（会话落盘里的 `agentRef.instance` 指着它） |
 | 安全边界 | 插件**不能自证能力**：`capabilities` 只是描述，闸门在 `createAgentPort` 的装配校验（未知能力位 / 声明了却漏实现 / 缺核心方法）；权限决策权只在内核 |
 | 诊断 | `issue.code` 由注册表记，由统一注册表翻成诊断码：`capability_overclaimed`（自证失败，error）/ `agent_provider_invalid`（实现不合契约，error）/ `agent_instance_offline`（此刻没连上，warn） |
@@ -304,7 +305,7 @@ P0 的两项遗留（ACP 当主平台、TCK）都卡在同一处：`events()` �
 
 ### 6.1 目标形状
 
-能力档从「三段」变「四段」，唯一新增的是 `runtime`：
+预设从「三段」变「四段」，唯一新增的是 `runtime`：
 
 ```yaml
 # profiles/agent-platforms/dsh/capabilities/direct.yml（新增，示意）
@@ -326,9 +327,9 @@ preset: …                      # passthrough 下不参与构建，但保留作
 rows: []                       # 允许为空——这是与 preset 模式唯一的结构差异
 ```
 
-- `apply: preset` 的能力档保持现状（`rows` 非空、参与 build、`verify:artifacts` 管住漂移）。
-- `apply: passthrough` 的能力档 `rows: []` 合法，`build.mjs` 跳过它，`verify:artifacts` 也不为它产文件。
-- `runtime` 段缺省等价于 `{ apply: preset, prompt: none, permission: bridge, narrow: [] }`——老能力档不用改。
+- `apply: preset` 的预设保持现状（`rows` 非空、参与 build、`verify:artifacts` 管住漂移）。
+- `apply: passthrough` 的预设 `rows: []` 合法，`build.mjs` 跳过它，`verify:artifacts` 也不为它产文件。
+- `runtime` 段缺省等价于 `{ apply: preset, prompt: none, permission: bridge, narrow: [] }`——老预设不用改。
 - 取值非法直接报错，不猜默认值：把「不装预设」悄悄装成预设会同时错掉安全边界与档位权威。
 - Agent 平台用 `RUNTIME_APPLY` 声明自己认领哪些 `apply`；DSH 与 ACP 都认 `preset` 与 `passthrough`。只认 `preset` 的 Agent 平台
   一旦被引用直通档，静态校验出 `capability_invalid` / `plan_invalid` 拒绝，而不是在运行期被静默投影成别的档位。
@@ -338,7 +339,7 @@ rows: []                       # 允许为空——这是与 preset 模式唯一
 现状 7 个内置方案（`chat` / `social-v1` / `social-v2` / `agent-readonly` / `agent-workspace` / `agent-full`
 + 1 个用户克隆 `agent-full-copy`），重构后**仍只增一个**，不新增第二套概念：
 
-| 方案 | apply | 能力档 | 权限权威 | 行为 | audience |
+| 方案 | apply | 预设 | 权限权威 | 行为 | audience |
 | --- | --- | --- | --- | --- | --- |
 | `chat` | preset | `chat` | bridge | none | access |
 | `social-v2` | preset | `chat-v2` | bridge | `social-v2` | access |
@@ -349,26 +350,26 @@ rows: []                       # 允许为空——这是与 preset 模式唯一
 
 - **群聊直通不内置**：需要的人从 `direct` 克隆，把 `audience` 改 access、`behavior` 改 social-v2。
   这是「一套体系」的检验点——直通复用同一批轴，不是另一条代码路径。
-- `social-v1` 保留为一代行为的内置方案（行为档案本身没变，只是不再和能力档的 `preset.behavior` 纠缠）。
-- P4 落地的是 `direct` **能力档**与 Agent 平台 `RUNTIME_APPLY` 声明；`direct` **方案**与直通运行期在 P5 一并落地，
+- `social-v1` 保留为一代行为的内置方案（行为档案本身没变，只是不再和预设的 `preset.behavior` 纠缠）。
+- P4 落地的是 `direct` **预设**与 Agent 平台 `RUNTIME_APPLY` 声明；`direct` **方案**与直通运行期在 P5 一并落地，
   从没让一个「选中就报错」的内置方案出去过。
 
 ### 6.3 方言上移
 
 | 迁移前 | 现在（已落地） | 迁移方式 |
 | --- | --- | --- |
-| `capabilities/chat.yml` 的 `persona.prefix` 里近百行 QQ 规则 | 能力档 `rows` 只剩**平台无关**的两段：`【安全边界（最高优先级，不可违反）】` 与 `【送达方式：自动转发】` / `【送达方式：工具发送】` | 平台规则唯一住在 `profiles/platforms/qq/prompt.md`，由 `platform.yml` 的 `prompt.active` 指定 |
+| `capabilities/chat.yml` 的 `persona.prefix` 里近百行 QQ 规则 | 预设 `rows` 只剩**平台无关**的两段：`【安全边界（最高优先级，不可违反）】` 与 `【送达方式：自动转发】` / `【送达方式：工具发送】` | 平台规则唯一住在 `profiles/platforms/qq/prompt.md`，由 `platform.yml` 的 `prompt.active` 指定 |
 | `capabilities/chat-v2.yml` rows 里的 QQ 工具协议、认人、发送禁令 | 同上（`prompt.md` 的 `【QQ 工具协议】` / `【认人：只认 QQ 号】` / `【发送与汇报禁令】` 等段） | 同上；`{platform}` / `{displayName}` / `{owner}` 三个变量继续由 `vars` 渲染 |
 | `prompt-compose.mjs` 的 `composeRows()` 把平台提示词追加进 `persona.prefix` | **已删除** | 构建期不再拼任何平台话术；平台提示词只在运行期由 `core-platform-prompt` 注入一份 |
 
 收益是代差从「两份拼在一起才看得出」变成「同一份 `prompt.md` 里的一句话」：一代由系统转发文本，
-二代必须自己调发送工具——这个差别现在写在能力档的【送达方式】段，两代共用同一份平台话术。
+二代必须自己调发送工具——这个差别现在写在预设的【送达方式】段，两代共用同一份平台话术。
 
 ### 6.4 校验（`validatePlanReferences` 扩展，已落地）
 
 | 新校验 | 失败诊断 |
 | --- | --- |
-| 能力档的 `runtime.apply` 必须是 `preset` / `passthrough` | `plan_invalid` |
+| 预设的 `runtime.apply` 必须是 `preset` / `passthrough` | `plan_invalid` |
 | `apply: preset` 但 `rows` 为空 | `capability_invalid`（构建期也会挡） |
 | `apply: passthrough` 但方案的 `agentPlatform` 被写死成某个只支持 `preset` 的平台 | `plan_invalid`（提示改用 `auto`） |
 | `permission: bridge` 但适配器没有 `PERMISSION_PRESET_FOR_LEVEL` | `plan_invalid`（禁止静默退化成不设权限） |
@@ -381,7 +382,7 @@ rows: []                       # 允许为空——这是与 preset 模式唯一
 ### 6.5 `tools.agent.host` 的诚实含义
 
 `host: true` 表示「不指定工具清单」。它**不是**「拿到全部工具」的保证，因为工具面由对端决定。
-这也意味着直通下桥接**给不出工具级硬边界**（详见 §7.5），能力档里必须显式写这一句，避免下一次改动时被误读成「白名单已开启」。
+这也意味着直通下桥接**给不出工具级硬边界**（详见 §7.5），预设里必须显式写这一句，避免下一次改动时被误读成「白名单已开启」。
 
 ---
 
@@ -413,7 +414,7 @@ server 声明两次。等有 Agent 平台只能在 `session/new` 里声明 MCP�
 
 ### 7.3 提示注入通道（直通的命门）
 
-现有链条是**构建期**的：能力档 rows + 平台提示词 → `persona.prefix` → patch → preset。
+现有链条是**构建期**的：预设 rows + 平台提示词 → `persona.prefix` → patch → preset。
 直通没有 preset，所以必须有一条**运行期**通道：
 
 | 通道 | 适用 | 机制 | 局限 |
@@ -438,8 +439,7 @@ server 声明两次。等有 Agent 平台只能在 `session/new` 里声明 MCP�
 
 | 现状 | 直通下 |
 | --- | --- |
-| `/level L1/L2/L3` 切 preset + 权限档 | **不适用**：直通不改环境。收到命令时明确回「当前方案为直通，档位由 Agent 平台自身管理」，并附当前档位 |
-| L3 的 TOTP 与确认码 | 保留，但用途收窄为「允许写对端权限档」 |
+| `/level`、`/mode` 这类档位命令 | **不存在**：档位与 TOTP、确认码都已删除；会话权限只用 `/perm` 按执行体目录选条目名 |
 | 群友请求提权 | 不变：一律拒绝，指向 owner 在控制台操作 |
 | 审批闸门（`qq-approval-gate`） | 直通下不装闸门。审批由对端的 `permission` 事件驱动，桥接**照常转发到 QQ**，owner 回复即回执 |
 
@@ -458,9 +458,9 @@ server 声明两次。等有 Agent 平台只能在 `session/new` 里声明 MCP�
 
 因此直通方案的 `audience` 默认 `owner`，界面在两处写明这件事：方案列表的直通行是「直通」徽标 +
 「不做工具级限制」；方案编辑器的「生效方式」只读块写「直通：不装预设、使用宿主环境（不做工具级限制），
-权限档由 Agent 平台自身管理」。两处都在读同一套能力档事实，不各存一份文案。
+权限档由 Agent 平台自身管理」。两处都在读同一套预设事实，不各存一份文案。
 
-### 7.6 界面内读写对端权限（可直接复用现有能力位）
+### 7.6 界面内读写执行体权限（可直接复用现有能力位）
 
 数据流（不需要新协议）：
 
@@ -479,7 +479,7 @@ POST /api/sessions/:key/permission  { preset }
 | 情况 | 界面行为 |
 | --- | --- |
 | `readable: false`（ACP 重启后未产生事件的会话） | 下拉仍可写（目录来自探测会话），当前值显示「读不出来」，附「读不出来 ≠ 没改」 |
-| 目标档位在 `FORBIDDEN_PERMISSION_PRESETS` 内（如 DSH `danger-full-access`） | **不列出**：它不弹审批，列出来只会诱人去点；写口对同一批值直接 403。需要更高权限走 `full-ask`（逐次审批） |
+| 目录里的条目本身不弹审批（如 DSH `danger-full-access`） | **照常列出**：条目名与说明由执行体给出，桥接不替它分级、也不过滤；选它意味着接受该条目的沙箱与审批策略 |
 | 写入失败 / 核对不一致 | 保留旧值 + `permission_write_failed` 诊断；不回滚成「假装成功」 |
 | 漂移（`agent` 模式） | 只标黄「已被外部改为 X（时间）」，提供「改回」按钮；**不自动改回** |
 | 漂移（`bridge` 模式） | 现有行为不变：自动钉回并记日志 |
@@ -518,7 +518,7 @@ POST /api/sessions/:key/permission  { preset }
 | 行 | 内容 |
 | --- | --- |
 | Agent 平台 | 实例 + 平台 label；与全局默认不一致时标「跟随建会话时的实例」 |
-| 方案 | 方案名 + 能力档 + 权限权威徽标（桥接 / Agent 平台自身） |
+| 方案 | 方案名 + 预设 + 权限权威徽标（桥接 / Agent 平台自身） |
 | 提示注入 | 生效通道（`none` / `prefix` / `system` / `tool`）与「只做一次 / 每次带」的语义，降级如实标出 |
 | 权限档 | `bridge`：只读展示生效级别 + 「桥接权威：这一档由桥接钉住并自动改回」，改档走「运行 › 权限级别」；`agent`：下拉可写 + 「最近核对 时间」+ 漂移标记 + 「改回」 |
 | 重开 | 「在新 Agent 平台上重开」按钮（Agent 平台权威或会话建在旧实例上时出现，需二次确认并写明历史不迁移） |
@@ -527,9 +527,9 @@ POST /api/sessions/:key/permission  { preset }
 
 | 字段 | 控件 | 说明 |
 | --- | --- | --- |
-| 生效方式 | 只读块：应用方式 + 权限权威两枚徽标 + 「改能力档」按钮 | 两者都来自能力档 `runtime` 段（`apply` / `permission`）；点「改能力档」跳到声明这套档的 Agent 平台的「能力」标签。只读是有意的——方案与能力档各说各话就会分叉 |
+| 生效方式 | 只读块：应用方式 + 权限权威两枚徽标 + 「改预设」按钮 | 两者都来自预设 `runtime` 段（`apply` / `permission`）；点「改预设」跳到声明这套档的 Agent 平台的「能力」标签。只读是有意的——方案与预设各说各话就会分叉 |
 | Agent 平台 | 下拉 `auto` + 已注册平台 | 默认 `auto`（显示为「跟随全局（当前：…）」）；钉具体 id 时提示「钉住后换全局 Agent 平台不会带走它」 |
-| 能力档 | 现有下拉 | 换档时上面的只读块跟着重画：它展示的是所选能力档的事实，不是方案里存的字段 |
+| 预设 | 现有下拉 | 换档时上面的只读块跟着重画：它展示的是所选预设的事实，不是方案里存的字段 |
 | 平台 | **已移除** | 方案不再绑平台；遗留值读取时忽略并给 `plan_warn`，保存时自然丢弃 |
 
 方案列表补两列：应用方式、权限权威；直通方案行显示「不做工具级限制」标记。
@@ -580,7 +580,7 @@ POST /api/sessions/:key/permission  { preset }
 | **P1** ✅ | Agent 侧插件化：`agent-provider:provide` + `ctx.agentPlatforms` + owner 清理 + 三条装配诊断（§4.3） | `src/agent-side/runtime-registry.mjs`、`src/agent-side/runtime.mjs`、`src/plugins/{manifest,host-api,kernel}.mjs`、`src/platforms/registry.mjs`、`PLUGIN_KERNEL.md` | `test-agent-provider` 新增、`test:audit` / `verify:repo` 全绿 |
 | **P2** ✅ | 配置：`platforms.agents.<id>` 多实例可写、默认 Agent 平台（`platforms.active.agent`）、agent 侧 probe/config 端点与注册表的 `configured`/`probe` 读视图 | `src/config/platforms.mjs`、`src/platforms/registry.mjs`、`src/bridge.js`（注册表写口与 `/api/config/runtime`）、`public/console/pages/platforms/`、`public/console/components/form/schema.js`、`guides/CONFIGURATION.md` | `verify:repo`、`test:audit`（含新增 `test-platform-config`）、`test-console-{static,ui}` |
 | **P3** ✅ | 多入站：每实例一条管线、`enabled` 条目开关、出站解析、用户侧实例 UI（§8.5） | `src/bridge.js`（逐实例装配 `startUserPlatformInbound` + 平台写口）、`src/user-side/{inbound,metadata,user-platform,runtime-registry}.mjs`、`src/config/platforms.mjs`（`userInstances`）、`src/platforms/registry.mjs`、`public/console/pages/platforms/`、`guides/CONFIGURATION.md` | `test:audit`（含新增 `test-user-instances`）、`test-console-{static,ui}`、`test-unified-inbound`、`verify:repo` |
-| **P4** ✅ | 能力档 `runtime` 段 + 方案解绑（去 `platform`、`agentPlatform` 默认 `auto`）+ 方言上移（能力档只留安全边界与送达方式）+ `direct` 能力档 | `src/runtime/plans.mjs`、`src/capabilities/store.mjs`、`profiles/**`、`adapters/dsh/adapters/build.mjs` | `check-profiles`、`verify:artifacts`、`test:artifact-pipeline`、`test:preset-prompt`、`test:runtime-plans`、`test:audit` 132/132、`test-console-{static,ui}` |
+| **P4** ✅ | 预设 `runtime` 段 + 方案解绑（去 `platform`、`agentPlatform` 默认 `auto`）+ 方言上移（预设只留安全边界与送达方式）+ `direct` 预设 | `src/runtime/plans.mjs`、`早期能力目录模块`、`profiles/**`、`adapters/dsh/adapters/build.mjs` | `check-profiles`、`verify:artifacts`、`test:artifact-pipeline`、`test:preset-prompt`、`test:runtime-plans`、`test:audit` 132/132、`test-console-{static,ui}` |
 | **P5** ✅ | 直通运行期：提示注入三通道、权限读写与漂移、会话详情块、全局 Agent 平台卡、方案页生效方式、能力位矩阵 | `src/runtime/prompt-compose.mjs`（新增运行期入口）、`src/agent-side/port.mjs`（`RUNTIME_PROMPT` 声明面）、`public/console/pages/{config,sessions,plans,platforms}/` | `test-passthrough-plan` 6/6、`test-console-static`、`test-console-ui` 45/45、`check-profiles`、`test:audit`、`verify:persona` |
 | **P6** ✅ | 收口：文档同步（PROFILES_MODEL / SESSION_SUBSYSTEM / CONSOLE）、`PLATFORM_UNIFICATION.md` C6.5 核销、口径统一到「四轴 + 存储分层」、清掉「方案带 `tools`」的残留分支 | `docs/**`、`README.md`、`src/bridge.js` | `verify:repo` 103/0、`test:audit` 133/133、`test-console-ui` 45/45、`test-console-static` |
 
@@ -611,7 +611,7 @@ P1（Agent 侧插件化）是纯增量，单独回滚不影响运行。
 | 1 | 用户侧多实例的实例键 | `platforms.users.<id>` 的 `id` 就是实例键（= 平台 id），账号是同一条目上的 `account` 字段；两者拼起来才是会话 key 里的 `<platform>[@<account>]`。同一平台的两个账号要占两个 `id`，本批不做 |
 | 2 | `runtime.defaultAgent` 与方案 `agentPlatform` 的优先级 | 方案显式 > 全局默认；内置方案全部 `auto` |
 | 3 | 群聊直通 | 不内置，从 `direct` 克隆；克隆时 `plan_warn` 提示风险 |
-| 4 | 免审批档能不能写 | 不能：`FORBIDDEN_PERMISSION_PRESETS` 只做单一来源，列表过滤与写口 403 各用一次；要更高权限走 `full-ask`，不另给开关 |
+| 4 | 免审批档能不能写 | 能，但不由桥接判定：写口只校验「名字在目录里」，条目是否弹审批、放行到什么程度由执行体解释；桥接最多把目录的默认值标出来 |
 | 5 | 旧方案里的 `platform` 字段 | 读取时忽略 + `plan_warn`，保存时不再写出（P4 已落地） |
 | 6 | `social-v1` 是否并入平台层 | 不并：行为档案按平台走，方案只引用行为 id |
 

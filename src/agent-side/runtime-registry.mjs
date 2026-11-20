@@ -3,7 +3,7 @@
 // 内核只通过这里问「当前 Agent 平台能做什么、认领哪些生效方式」。具体平台由
 // src/agent-side/builtin.mjs（内置）或插件在运行期（`agent-provider:provide`）注册。
 //
-// 为什么是同步注册表而不是 await import()：能力档解析在消息处理的热路径上，
+// 为什么是同步注册表而不是 await import()：平台解析在消息处理的热路径上，
 // 异步解析会让每次调用都变成 Promise，调用方要穿透 await，收益为零。平台模块本身
 // 只是常量与纯函数，同步加载没有副作用。
 //
@@ -38,7 +38,6 @@ function normalizeId(value) {
  * @param {string} impl.label            控制台显示名
  * @param {string[]} [impl.capabilities]  描述性能力清单（同一份会出现在控制台与诊断里）
  * @param {Function} impl.createRuntime  连接层工厂（成员表见 runtime.mjs 的 RUNTIME_MEMBERS）
- * @param {string[]} [impl.PEER_PERMISSIONS]  对端权限档的静态取值域（空 = 由对端决定）
  * @param {{owner?: string}} [options]   `owner` 缺省为内置；插件注册时传 pluginId
  */
 export function registerAgentPlatform(impl, { owner = BUILTIN_OWNER } = {}) {
@@ -166,11 +165,6 @@ export function listAgentPlatforms() {
     id: impl.id,
     label: impl.label ?? impl.id,
     capabilities: [...(impl.capabilities ?? [])],
-    // 能力档的生效方式、提示注入通道与对端权限档取值域：都是「这个执行体认领什么」
-    // 的声明面，控制台的平台详情与能力位矩阵直接读这里，不再从 port 上现问。
-    applies: agentPlatformApplies(impl.id),
-    promptChannels: agentPlatformPromptChannels(impl.id),
-    peerPermissions: agentPlatformPeerPermissions(impl.id),
     // 插件平台的配置模型：控制台要靠它画表单，统一注册表要靠它校 `platforms.agents.<id>`。
     // 内置平台的这一项来自 profiles 目录（agent-platform.yml），不从实现上取。
     configSchema: impl.configSchema ?? null,
@@ -204,51 +198,3 @@ export function permissionCommandSucceeded(result, wanted, ctx = {}) {
     : false;
 }
 
-/** 旧 preset 名归一（未注册平台时原样返回，不阻断读取）。 */
-export function normalizeAgentPreset(name, ctx = {}) {
-  const impl = agentPlatform(ctx.agentPlatform);
-  return typeof impl?.normalizeAgentPreset === 'function' ? impl.normalizeAgentPreset(name) : String(name ?? '').trim();
-}
-
-/** 全部受管 preset id（构建期与静态校验用）。 */
-export function agentPresetIds(ctx = {}) {
-  const impl = requireAgentPlatform(ctx.agentPlatform);
-  return [...(impl.AGENT_PRESET_IDS ?? [])];
-}
-
-/**
- * 该平台认领哪些生效方式（能力档 `runtime.apply` 的取值）。
- *
- * 认领 `passthrough` 的平台能把会话直接交给自己的原生 agent：不装预设、不建沙箱。
- * 未声明时按 `preset` 处理——只会装预设的平台不需要额外声明。
- */
-export function agentPlatformApplies(id = '', ctx = {}) {
-  const impl = agentPlatform(id || ctx.agentPlatform);
-  const declared = impl?.RUNTIME_APPLY;
-  const values = Array.isArray(declared) ? declared.filter((value) => typeof value === 'string' && value.trim()) : [];
-  return values.length ? values : ['preset'];
-}
-
-/**
- * 该平台声明的对端权限档取值域（能力档 `runtime.peerPermission` 的可选值）。
- *
- * 返回空数组 = 「由对端自己决定」：ACP 这类平台没有静态模式表，可选值只能建立会话后
- * 现读。桥接不会因此放宽校验 —— 写入前仍要按实时清单核对一次。
- */
-export function agentPlatformPeerPermissions(id = '', ctx = {}) {
-  const declared = agentPlatform(id || ctx.agentPlatform)?.PEER_PERMISSIONS;
-  return Array.isArray(declared) ? declared.map(String).filter(Boolean) : [];
-}
-
-/**
- * 该平台认领哪些提示注入通道（能力档 `runtime.prompt` 的取值）。
- *
- * 未声明时只给 `tool`：没有注入通道的执行体只能靠 `admin（op=get_prompt）` 拉取提示词，
- * 这是直通模式下唯一不会说谎的兜底。
- */
-export function agentPlatformPromptChannels(id = '', ctx = {}) {
-  const impl = agentPlatform(id || ctx.agentPlatform);
-  const declared = impl?.RUNTIME_PROMPT;
-  const values = Array.isArray(declared) ? declared.filter((value) => typeof value === 'string' && value.trim()) : [];
-  return values.length ? values : ['tool'];
-}

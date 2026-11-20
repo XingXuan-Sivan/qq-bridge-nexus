@@ -3,8 +3,8 @@
 // 与 build 适配器分工（这是 P1 的核心拆分）：
 //   build.mjs   ：源 → 产物（纯函数，离线，可 --check，CI 用）
 //   install.mjs ：产物 → DSH 运行时（碰 ~/.dsh、碰 dsh CLI、幂等）
-// 原来这两件事挤在 scripts/setup-dsh.mjs 一个文件里，导致「离线校验产物」必须模拟一整台
-// 装好 DSH 的机器。现在 scripts/build-artifacts.mjs 可以完全不碰运行时。
+// 分开的原因：两件事挤在一个文件里时，「离线校验产物」就必须模拟一整台装好 DSH 的机器；
+// 拆开后 scripts/build-artifacts.mjs 完全不碰运行时。
 //
 // ── 适配器契约（scripts/install-agent-platform.mjs 消费，新增 agent 平台照此实现）────
 //   export const agentPlatform = '<id>'  必须与 profiles/agent-platforms/<id>/ 目录名一致
@@ -16,8 +16,7 @@ import path from 'node:path';
 import os from 'node:os';
 import { spawnSync } from 'node:child_process';
 import { parse as parseYaml, stringify as stringifyYaml } from 'yaml';
-import { PRESETS, bundleDir, planArtifacts } from './build.mjs';
-import { AGENT_PRESET_ALIASES, PEER_PERMISSIONS, PERMISSION_PRESETS } from './runtime.mjs';
+import { PRESET_ID, bundleDir, patchFileFor, planArtifacts } from './build.mjs';
 
 export const agentPlatform = 'dsh';
 
@@ -28,24 +27,8 @@ const BUNDLE_NAMES = ['qq-agent-presets'];
 const MANAGED_MCP_IDS = ['mcp-snowluma', 'mcp-snowluma-host', 'mcp-web-search-safe', 'mcp-bridge-ext'];
 
 /**
- * 权限预设（DSH 0.2.0-rc.2：预设表只能在 profile patch 里覆盖 `id: permission` 行的 config）。
- *
- * 具体取值与「桥接拥有哪几项」都在 adapters/runtime.mjs（PERMISSION_PRESETS /
- * PEER_PERMISSIONS）：安装适配器不再自带一份副本，避免两处真相分叉。
- *
- * 加入 qq-full-ask = danger-full-access + **ask**（完全访问但每次越权都要 owner 审批）。
- * DSH 内置的 danger-full-access 是 approval: never（不弹审批直接执行），桥接**绝不**使用它；
- * 这里保留内置三项只是为了不改变 DSH Web UI 里用户原有的选择。
- * 已有用户自定义的 permission 覆盖时：只补缺失的预设，不改用户已有的条目（幂等）。
- */
-
-// 桥接会用到的三个预设：名字与取值都由桥接「拥有」——用户把它们改宽（例如 approval: never）会让
-// 能力档 runtime.peerPermission 的承诺失效，所以这里强制改回（只会收紧，不会放宽）。
-// （清单在 adapters/runtime.mjs 的 PEER_PERMISSIONS，已在上方 import。）
-
-/**
  * 没有指定 profile 时自动识别。
- * DSH 桌面版（0.2.0-rc.2）固定运行 `desktop` profile（安装包里写死；部署实测装到 web 上不生效），
+ * DSH 桌面版（0.2.2-rc.2）固定运行 `desktop` profile（安装包里写死；部署实测装到 web 上不生效），
  * 命令行版 `dsh web` 用 `web`。
  */
 export function detectProfile(runtimeHome) {
@@ -80,8 +63,8 @@ function yamlSingleQuote(s) {
 /**
  * 安装 qq-bridge 的 DSH 端配置（幂等，可重复运行）：
  *   1. 从仓库权威源重新生成 qq-agent-presets 的 preset patch（人格正文/工具面改了就必须重跑）
- *   2. 在 profile 的 cordis.patch.yml 中挂载四个 MCP server + 桥接拥有的权限预设
- *   3. 在 profile package.json 中注册两个 bundle（link: 依赖 + dsh.profile.bundles + junction）
+ *   2. 在 profile 的 cordis.patch.yml 中挂载四个 MCP server（权限表不写：用户目录里有什么就用什么）
+ *   3. 在 profile package.json 中注册 qq-agent-presets bundle（link: 依赖 + dsh.profile.bundles + junction）
  *   4. 尝试执行 dsh plugin install
  *
  * @param {{repoRoot: string, runtimeHome?: string, profile?: string, env?: NodeJS.ProcessEnv, log?: (msg: string) => void}} ctx
@@ -129,17 +112,15 @@ export async function install(ctx = {}) {
     return dest;
   }
 
-  // ── agent preset：DSH 0.1.7 机制 ─────────────────────────────────────────────
+  // ── agent preset：profile 里的一条 loader 行 ─────────────────────────────────
   //
-  // 0.1.5：preset 是 ~/.dsh/.agent-presets/<preset>/ 下的目录，DSH 启动时扫目录装载。
-  // 0.1.7：注册表既不扫目录也不接受 preset 路径；preset 是一条普通 loader 行
-  //        （@deepseek-ai/dsh-agent-preset，config.plugins 内联子行列表），
-  //        由 bundle 的 patch 文件插入。因此这里做两件事：
-  //          ① 把 qq-agent-presets bundle 注册进 profile（link: 依赖 + bundles + junction）；
-  //          ② 从仓库权威源（profiles/agent-platforms/dsh/agents/<preset>/）重新生成 patch 文件。
-  //        旧目录不再写入、也不删除（见 reportLegacyPresetDir）。
+  // 注册表既不扫目录也不接受 preset 路径；preset 是一条普通 loader 行
+  // （@deepseek-ai/dsh-agent-preset，config.plugins 内联子行列表），只能由 bundle 的 patch 插入。
+  // 因此这里做两件事：
+  //   ① 把 qq-agent-presets bundle 注册进 profile（link: 依赖 + bundles + junction）；
+  //   ② 从仓库权威源（profiles/agent-platforms/dsh/render.yml）重新生成那唯一一份 patch 文件。
 
-  /** 从仓库源重新生成 bundle 里的 patch 文件（人格正文/工具面改了就必须重跑）。 */
+  /** 从仓库源重新生成 bundle 里唯一的 preset patch（人格正文/工具面改了就必须重跑）。 */
   function regeneratePresetPatches() {
     const { files } = planArtifacts({ repoRoot: REPO_ROOT });
     for (const { path: file, content } of files) {
@@ -150,59 +131,8 @@ export async function install(ctx = {}) {
       }
       log(`preset patch ${changed ? '已生成' : '已是最新'}: ${path.relative(REPO_ROOT, file)}`);
     }
-    for (const name of PRESETS) {
-      const file = path.join(bundleDir(REPO_ROOT), 'presets', `${name}.patch.yml`);
-      if (!fs.existsSync(file)) throw new Error(`preset patch 未生成：${file}`);
-    }
-  }
-
-  /**
-   * 旧机制的安装目录：0.1.7 起 DSH 完全不再读它。
-   *
-   * 这里**只报告、不删除**——里面可能是用户手改过的人设（仓库源文件救不回来）。
-   * 顺带对比仓库源：一致说明没丢东西，不一致说明用户改的那份已不再生效，需要人工合并。
-   */
-  function reportLegacyPresetDir() {
-    const legacy = path.join(DSH_HOME, '.agent-presets');
-    if (!fs.existsSync(legacy)) return;
-    log(`注意：${legacy} 是 DSH 0.1.5 的 preset 安装目录，0.1.7 起不再被读取（保留未删，可自行备份后清理）`);
-    for (const name of PRESETS) {
-      const installed = path.join(legacy, name, 'agent.cordis.yml');
-      if (!fs.existsSync(installed)) continue;
-      const source = path.join(REPO_ROOT, 'profiles', 'agent-platforms', 'dsh', 'agents', name, 'agent.cordis.yml');
-      const same = fs.existsSync(source) && fs.readFileSync(installed, 'utf8') === fs.readFileSync(source, 'utf8');
-      log(same
-        ? `  · ${name}：旧目录副本与仓库源一致（无内容丢失）`
-        : `  ⚠️ ${name}：旧目录副本与仓库源**不一致**——那份手改内容不会再生效，请人工合并到 profiles/agent-platforms/dsh/agents/${name}/agent.cordis.yml`);
-    }
-  }
-
-  /**
-   * 0.2.0 把 preset 名从 `qq-*` 改成能力档名（chat / chat-v2 / readonly / workspace / full）。
-   *
-   * 旧 patch 文件与旧会话绑定会指向已经不存在的 preset。这里只报告、不删用户的文件：
-   * bundle 的 package.json 已换成新列表，旧 patch 不会再被加载；但用户可能还想要里面的
-   * 手改内容，删不删由人决定。
-   */
-  function reportRenamedPresets() {
-    const aliases = Object.entries(AGENT_PRESET_ALIASES);
-    const stalePatch = (() => {
-      try {
-        return fs.readdirSync(path.join(bundleDir(REPO_ROOT), 'presets'))
-          .filter((file) => aliases.some(([old]) => file === `${old}.patch.yml`));
-      } catch { return []; }
-    })();
-    if (stalePatch.length) {
-      log(`注意：presets/ 下有旧名 patch（${stalePatch.join(', ')}），已不被 package.json 引用，可自行清理`);
-    }
-    const staleDir = (() => {
-      try {
-        return fs.readdirSync(path.join(DSH_HOME, '.agent-presets'))
-          .filter((dir) => AGENT_PRESET_ALIASES[dir]);
-      } catch { return []; }
-    })();
-    if (staleDir.length) log(`注意：${path.join(DSH_HOME, '.agent-presets')} 下有旧名预设目录（${staleDir.join(', ')}），0.1.7 起不再被读取`);
-    log(`preset 名已去用户平台前缀：${aliases.map(([old, next]) => `${old}→${next}`).join('，')}；绑定旧名的 DSH 会话需要重建`);
+    const file = patchFileFor(REPO_ROOT);
+    if (!fs.existsSync(file)) throw new Error(`preset ${PRESET_ID} 的 patch 未生成：${file}`);
   }
 
   function mcpEntries() {
@@ -230,35 +160,6 @@ export async function install(ctx = {}) {
     }
     out += '# === qq-bridge MCP END ===\n';
     return out;
-  }
-
-  function ensurePermissionPresets(ops) {
-    let op = ops.find((o) => o && !Object.hasOwn(o, 'insert') && o.id === 'permission');
-    const created = !op;
-    if (!op) {
-      op = { id: 'permission', name: '@deepseek-ai/dsh-permission-presets', config: { presets: {} } };
-      ops.push(op);
-    }
-    if (!op.config || typeof op.config !== 'object' || Array.isArray(op.config)) op.config = {};
-    if (!op.config.presets || typeof op.config.presets !== 'object' || Array.isArray(op.config.presets)) op.config.presets = {};
-    const presets = op.config.presets;
-    const changes = [];
-    // 新建覆盖行时：补齐 DSH 内置的三项（覆盖 config 会替换整张表，不补的话用户在 DSH Web UI 里原有的选项会消失）。
-    // 用户已有自己的覆盖行时：**不**替用户加回 danger-full-access（用户可能有意删掉了它）。
-    const wanted = created ? Object.keys(PERMISSION_PRESETS) : PEER_PERMISSIONS;
-    for (const name of wanted) {
-      if (!presets[name] || typeof presets[name] !== 'object' || Array.isArray(presets[name])) {
-        presets[name] = { ...PERMISSION_PRESETS[name] };
-        changes.push(`+${name}`);
-      }
-    }
-    for (const name of PEER_PERMISSIONS) {
-      const want = PERMISSION_PRESETS[name];
-      const have = presets[name];
-      if (have.sandbox !== want.sandbox) { have.sandbox = want.sandbox; changes.push(`${name}.sandbox→${want.sandbox}`); }
-      if (have.approval !== 'ask') { have.approval = 'ask'; changes.push(`${name}.approval→ask`); }
-    }
-    log(changes.length ? `cordis.patch.yml: 权限预设已更新 ${changes.join(', ')}` : 'cordis.patch.yml: 权限预设已是最新（含 qq-full-ask）');
   }
 
   function prepareCordisPatch() {
@@ -293,7 +194,6 @@ export async function install(ctx = {}) {
       // Retain shared insert parents and their selectors/other operation fields.
       if (entries.length || Object.keys(operation).length > 1) kept.push({ ...operation, insert: entries });
     }
-    ensurePermissionPresets(kept);
     const text = (kept.length ? `${stringifyYaml(kept, { lineWidth: 0, aliasDuplicateObjects: false, singleQuote: true })}\n` : '') + mcpEntries();
     return { patchFile, original, text, removed };
   }
@@ -422,10 +322,10 @@ export async function install(ctx = {}) {
       return;
     }
     const windows = process.platform === 'win32';
-    // v0.4.1：PATH 里没有 dsh 时（DSH 桌面版的常见情况），改用桌面版自带的 CLI（版本与桌面版一致）。
+    // PATH 里没有 dsh 时（DSH 桌面版的常见情况），改用桌面版自带的 CLI（版本与桌面版一致）。
     const desktopCli = path.join(env.LOCALAPPDATA || path.join(os.homedir(), 'AppData', 'Local'), 'Programs', 'DeepSeek Harness', 'resources', 'runtime', 'cli', 'bin', 'dsh.cmd');
     const onPath = (name) => String(env.PATH ?? '').split(path.delimiter).some((d) => d && fs.existsSync(path.join(d, name)));
-    // macOS 桌面版的 CLI 在 App 包里（实测 0.2.0-rc.2：Contents/Resources/runtime/cli/bin/dsh），默认不在 PATH 里。
+    // macOS 桌面版的 CLI 在 App 包里（0.2.2-rc.2：Contents/Resources/runtime/cli/bin/dsh），默认不在 PATH 里。
     const macDesktopCli = path.join(env.DSH_DESKTOP_APP || '/Applications/DeepSeek Harness.app', 'Contents', 'Resources', 'runtime', 'cli', 'bin', 'dsh');
     const cliPath = windows
       ? (onPath('dsh.cmd') ? 'dsh.cmd' : (fs.existsSync(desktopCli) ? desktopCli : 'dsh.cmd'))
@@ -457,16 +357,14 @@ export async function install(ctx = {}) {
     }
   }
 
-  // Validate the existing YAML before changing any presets or configuration.
+  // Validate the existing YAML before changing any preset or configuration.
   const cordisPatch = prepareCordisPatch();
   regeneratePresetPatches();
   patchCordis(cordisPatch);
   const links = {};
   for (const name of BUNDLE_NAMES) links[name] = ensureBundle(name);
   patchProfilePackage(links);
-  reportLegacyPresetDir();
-  reportRenamedPresets();
   autoInstallProfileBundles();
-  log('Done. Restart DSH (or reload the profile) so the new presets/MCP take effect.');
+  log('Done. Restart DSH (or reload the profile) so the new preset/MCP take effect.');
   return { profile: PROFILE, runtimeHome: DSH_HOME, bundles: [...BUNDLE_NAMES] };
 }

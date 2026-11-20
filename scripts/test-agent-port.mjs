@@ -571,14 +571,12 @@ test('ACP：连接层成员齐备，成员不齐则 agentRuntime() fail-closed',
   await resetAgentRuntime();
 });
 
-test('ACP：能力档生效方式与提示通道按协议声明，对端权限档不预设取值', () => {
-  // 声明面是「这个平台认领哪些生效方式」的唯一出处：能力档写了平台没认领的通道，
-  // 校验期就该拒绝，而不是等到建会话时才静默降级。
-  assert.deepEqual([...acpDeclaration.RUNTIME_APPLY], ['preset', 'passthrough']);
-  // ACP 在 `session/new` 带 systemPrompt，但没有「首轮前缀」概念：prefix 不得声明。
-  assert.deepEqual([...acpDeclaration.RUNTIME_PROMPT], ['system', 'tool']);
-  // 没有可安装的 profile：取值域交给对端实时清单，空名单 = 不预设，不是「全放开」。
-  assert.deepEqual([...acpDeclaration.PEER_PERMISSIONS], []);
+test('ACP：执行能力位按协议声明，不自画预设或提示通道', () => {
+  // 声明面是「这个平台认领哪些执行能力」的唯一出处；没有的能力位不许画。
+  assert.deepEqual([...acpDeclaration.capabilities], ['session', 'permission', 'models', 'events']);
+  for (const absent of ['preset', 'apply', 'prompt', 'peer', 'peerPermissions']) {
+    assert.equal(absent in acpDeclaration, false, `声明面不该再有 ${absent}`);
+  }
 });
 
 test('ACP：applyPermission 的回执判据是「ok 且名字一致」', () => {

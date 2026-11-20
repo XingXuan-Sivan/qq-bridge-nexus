@@ -1,4 +1,4 @@
-// 集成测试：在真实 src/bridge.js（VM 夹具，见 audit-bridge-harness.mjs）上跑接线。
+﻿// 集成测试：在真实 src/bridge.js（VM 夹具，见 audit-bridge-harness.mjs）上跑接线。
 // 假 DSH、假 OneBot、临时 state/ 目录；不连 QQ、不连 DSH、不读真实凭据。
 // 夹具里 ownerQQ=123，白名单私聊 123、群 456（均为假号）。
 import assert from 'node:assert/strict';
@@ -69,21 +69,21 @@ async function withServer(h, fn) {
 await test('owner 私聊 /perm：改本会话权限级别、只看不写、非法级别不落库', async (h) => {
   h.setMode('reserved2');
   const key = `qq:private:${OWNER}`;
-  await h.handleIncoming('private', OWNER, ownerPm('/perm full-ask'), h.cfg);
+  await h.handleIncoming('private', OWNER, ownerPm('/perm danger-full-access'), h.cfg);
   await settle();
-  assert.equal(h.state.profiles[key]?.permission, 'full-ask');
+  assert.equal(h.state.profiles[key]?.permission, 'danger-full-access');
   assert.match(lastOwnerText(h), /已切到完全访问/);
   assert.ok(h.ext.audit.tail(20).some((e) => e.event === 'permission.change'), '改级别要进审计');
 
   await h.handleIncoming('private', OWNER, ownerPm('/perm show'), h.cfg);
   await settle();
   assert.match(lastOwnerText(h), /本会话权限：完全访问/);
-  assert.equal(h.state.profiles[key].permission, 'full-ask', '看图不改');
+  assert.equal(h.state.profiles[key].permission, 'danger-full-access', '看图不改');
 
-  await h.handleIncoming('private', OWNER, ownerPm('/perm L2'), h.cfg);
+  await h.handleIncoming('private', OWNER, ownerPm('/perm full-ask'), h.cfg);
   await settle();
-  assert.match(lastOwnerText(h), /切换失败：级别无效/);
-  assert.equal(h.state.profiles[key].permission, 'full-ask', '旧级别名不能落库');
+  assert.match(lastOwnerText(h), /切换失败：条目无效/);
+  assert.equal(h.state.profiles[key].permission, 'danger-full-access', '目录里没有的名字不能落库');
   assert.equal(h.ext.audit.verify().ok, true, '审计链完整');
 });
 
@@ -93,7 +93,7 @@ await test('管理员私聊 /perm 同样生效；群友发 /perm 被拒', { conf
   await h.handleIncoming('private', ADMIN, privateMsg(ADMIN, '/perm workspace-write'), h.cfg);
   await settle();
   assert.equal(h.state.profiles[adminKey]?.permission, 'workspace-write');
-  assert.match(sentTo(h, 'private', ADMIN).join('\n'), /已切到工作区读写/);
+  assert.match(sentTo(h, 'private', ADMIN).join('\n'), /已切到工作区写入/);
 
   await h.handleIncoming('group', GROUP, groupMsg(MALLORY, '路人', '/perm full'), h.cfg);
   await settle();
@@ -105,7 +105,7 @@ await test('/panic：全部会话（含显式设过高档的）降为只读并�
   h.setMode('reserved2');
   const ownerKey = `qq:private:${OWNER}`;
   await h.ensureSession(ownerKey);
-  h.state.profiles[ownerKey].permission = 'full';
+  h.state.profiles[ownerKey].permission = 'danger-full-access';
   h.state.profiles[`qq:group:${GROUP}`] = { permission: 'workspace-write' };
 
   await h.handleIncoming('private', OWNER, ownerPm('/panic'), h.cfg);

@@ -19,13 +19,13 @@ import { createAccessConfig, normalizeAccessConfig } from './access.mjs';
 import { readSessionRef } from './ref.mjs';
 import { normalizeSessionPermission } from './permission.mjs';
 
-export const SESSION_DIR_VERSION = 3;
+export const SESSION_DIR_VERSION = 4;
 /** 旧三态模型的默认值；只用于“有档案但没有 defaults.json”的迁移读取。 */
 export const DEFAULT_ACCESS = { passive: 'deny', proactive: 'deny' };
 
 const AXES = ['passive', 'proactive'];
 
-/** 会话引用的 id（行为档案 / 能力档）：与会话 key 同一套短横线小写文法。 */
+/** 会话引用的 id（行为档案）：与会话 key 同一套短横线小写文法。 */
 function normalizeRef(value, max = 40) {
   const id = normalizeString(value, max);
   return /^[a-z][a-z0-9-]{1,39}$/.test(id) ? id : '';
@@ -38,21 +38,27 @@ function normalizeBehavior(value) {
   return normalizeRef(id) || 'inherit';
 }
 
+/** 注入预设三态：`injected` = 用桥接注入的预设，`agent-default` = 让执行体用它自己的默认预设。 */
+function normalizeAgentPreset(value) {
+  const id = normalizeString(value, 20);
+  return id === 'injected' || id === 'agent-default' || id === 'inherit' ? id : '';
+}
+
 /**
- * v2 档案的两个旧字段 → v3 的两个新字段。
+ * 旧档案的字段 → 行为档案。
  *
- * v2 只记「用哪个运行方案」，方案同时绑了能力档与行为档案；方案层已删，所以改写只能
- * 落在这里：能对上就改写（保留用户当初的选择），对不上才落回默认。
- * `planId` 是 v2 的写法，没有它时才看更早的 `mode`。
+ * 旧档案只记「用哪个运行方案」，而方案同时绑了行为档案与工具面；这里只改写行为这一半，
+ * 工具面那一半没有对应字段，读旧档案时直接丢掉。
+ * `planId` 是旧写法，没有它时才看更早的 `mode`。
  */
-const LEGACY_PLAN_RUNTIME = Object.freeze({
-  chat: { capability: 'chat', behavior: 'none' },
-  'social-v1': { capability: 'chat', behavior: 'social-v1' },
-  'social-v2': { capability: 'chat-v2', behavior: 'social-v2' },
-  'agent-readonly': { capability: 'readonly', behavior: 'none' },
-  'agent-workspace': { capability: 'workspace', behavior: 'none' },
-  'agent-full': { capability: 'full', behavior: 'none' },
-  direct: { capability: 'direct', behavior: 'none' },
+const LEGACY_PLAN_BEHAVIOR = Object.freeze({
+  chat: 'none',
+  'social-v1': 'social-v1',
+  'social-v2': 'social-v2',
+  'agent-readonly': 'none',
+  'agent-workspace': 'none',
+  'agent-full': 'none',
+  direct: 'none',
 });
 const LEGACY_MODE_BEHAVIOR = Object.freeze({ chat: 'none', reserved: 'social-v1', reserved2: 'social-v2' });
 
@@ -123,7 +129,7 @@ export function normalizeProfile(raw, { key, now = Date.now } = {}) {
   const wakeRaw = raw.wake && typeof raw.wake === 'object' ? raw.wake : {};
   const bindingRaw = raw.binding && typeof raw.binding === 'object' ? raw.binding : {};
   const modelRaw = raw.model && typeof raw.model === 'object' ? raw.model : null;
-  const legacyPlan = LEGACY_PLAN_RUNTIME[normalizeString(raw.planId, 40)] ?? null;
+  const legacyPlan = normalizeString(raw.planId, 40);
   const legacyMode = normalizeString(raw.mode, 40);
   const ownBehavior = normalizeString(raw.behavior, 40);
   return {
@@ -131,11 +137,18 @@ export function normalizeProfile(raw, { key, now = Date.now } = {}) {
     key: canonical,
     displayName: normalizeString(raw.displayName, 120),
     ...(legacyAccess ? { legacyAccess } : {}),
-    // 运行时选择：能力档决定工具面 / 生效方式 / 权限权威，行为档案决定仿真内核。
-    // null = 跟随 Agent 平台申报的默认能力档；inherit = 跟随用户平台的默认行为。
-    capability: normalizeRef(raw.capability) || legacyPlan?.capability || null,
-    behavior: ownBehavior ? normalizeBehavior(ownBehavior) : (legacyPlan?.behavior ?? LEGACY_MODE_BEHAVIOR[legacyMode] ?? 'inherit'),
+    // 运行时选择：行为档案决定仿真内核，注入预设决定工具面与提示词来自谁，
+    // 权限决定执行体按哪个条目放行。
+    // behavior：`inherit` = 跟随用户平台的默认行为；agentPreset：`inherit` = 跟随全局默认。
+    behavior: ownBehavior ? normalizeBehavior(ownBehavior) : (LEGACY_PLAN_BEHAVIOR[legacyPlan] ?? LEGACY_MODE_BEHAVIOR[legacyMode] ?? 'inherit'),
+    // 档案里的预设轴：`injected` = 用桥接注入的预设，`agent-default` = 直通，
+    // `inherit` = 跟随全局默认。老档案用 `capability: 'direct'` 表示直通，读出来翻译成 `agent-default`。
+    agentPreset: normalizeAgentPreset(raw.agentPreset)
+      || (normalizeString(raw.capability, 40) === 'direct' ? 'agent-default' : 'injected'),
     persona: { mode: personaMode, name: personaMode === 'card' ? personaName || null : null },
+    // 群聊会话的工作目录是否已经落到群聊专用的空目录里（见 `state/chat-workspace`）。
+    // 老档案没有这个字段：默认 false，建会话时会重建到群聊目录再置 true。
+    chatWorkspace: raw.chatWorkspace === true,
     prompt: { initialText, updatedAt: Number(promptRaw.updatedAt) > 0 ? Number(promptRaw.updatedAt) : 0 },
     wake: { config: wakeRaw.config && typeof wakeRaw.config === 'object' ? wakeRaw.config : null },
     model: modelRaw
@@ -145,11 +158,11 @@ export function normalizeProfile(raw, { key, now = Date.now } = {}) {
         reasoning: normalizeString(modelRaw.reasoning, 40) || null,
       }
       : null,
-    // 会话级权限覆盖（`inherit` = 跟随全局）。只记「选了哪一档」，级别 → 平台预设名的映射
-    // 由 Agent 侧适配器给；权限档归执行体时它只是档案里的一条记录，不是生效值。
+    // 会话级权限覆盖（`inherit` = 跟随全局）。值就是执行体权限目录里的条目名，
+    // 桥接不解释它（沙箱模式与审批策略由执行体按名字自己解释）。
     permission: normalizeSessionPermission(raw.permission),
-    // 桥接最后一次代改过的对端档位（直通专用）：只用来标「对端已被外部改成 X」，
-    // 不参与生效值计算。没写过就是 null（没基线就不该报漂移）。
+    // 桥接最后一次把权限条目钉到执行体时记下的名字：只用来判断「对端是否已被外部改掉」，
+    // 不参与生效值计算。没写过就是 null（没基线就不报漂移）。
     permissionMirror: raw.permissionMirror && typeof raw.permissionMirror === 'object' && raw.permissionMirror.preset
       ? {
         preset: normalizeString(raw.permissionMirror.preset, 80),
@@ -157,7 +170,7 @@ export function normalizeProfile(raw, { key, now = Date.now } = {}) {
       }
       : null,
     binding: {
-      // C5 第三批：绑定的是 `{ instance, sessionId }` 而不是裸 id —— 换平台后旧引用必须判废，
+      // 绑定的是 `{ instance, sessionId }` 而不是裸 id —— 换平台后旧引用必须判废，
       // 不能把上一个平台的会话 id 当成当前平台的（原因见 src/session/ref.mjs）。老档案把
       // `sessionId` 平铺在 binding 上，这里整体传给归一函数，读法只有一条。
       agentRef: readSessionRef(bindingRaw.agentRef ?? bindingRaw, normalizeString(bindingRaw.instance, 40) || ''),
@@ -180,9 +193,10 @@ export function createProfile(key, patch = {}, now = Date.now) {
     version: SESSION_DIR_VERSION,
     key: canonical,
     displayName: '',
-    capability: null,
     behavior: 'inherit',
+    agentPreset: 'inherit',
     persona: { mode: 'inherit', name: null },
+    chatWorkspace: false,
     prompt: { initialText: '', updatedAt: 0 },
     wake: { config: null },
     model: null,
@@ -214,7 +228,7 @@ export function createProfile(key, patch = {}, now = Date.now) {
 export function applyPatch(profile, patch, now = Date.now) {
   const next = structuredClone(profile);
   const p = patch && typeof patch === 'object' ? patch : {};
-  for (const field of ['displayName', 'capability', 'behavior']) {
+  for (const field of ['displayName', 'agentPreset', 'behavior']) {
     if (Object.hasOwn(p, field)) next[field] = p[field];
   }
   if (Object.hasOwn(p, 'permission')) next.permission = normalizeSessionPermission(p.permission);

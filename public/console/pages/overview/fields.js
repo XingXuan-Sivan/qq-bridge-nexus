@@ -1,6 +1,5 @@
 // 运行总览的字段规格：静态块全部搬进来，页面只留卡片与宿主 div。
 // 动态条状（活动日志等）不进这里：那是页面自己画的。
-import { permissionLevelOptions } from '../../js/permission-levels.js';
 
 // 五格指标：「Agent 平台 / 用户平台 / 会话模式 / 会话 / 待处理」。
 // 前两格读的是「位置」而不是某个平台名：Agent 平台读状态投影的身份，用户平台读注册表里
@@ -73,10 +72,10 @@ export const OVERVIEW_FIELDS = {
       {
         name: 'permissionDefault',
         type: 'select',
-        label: '默认级别',
-        // 首屏兜底文案；加载后由 /api/config/permission 的 levels / labels 重新填。
-        options: permissionLevelOptions(),
-        hint: '没单独设置权限的会话用这个级别；会话详情里可逐条覆盖。',
+        label: '默认条目',
+        // 选项来自执行体的权限目录，首屏空着，由 /api/config/permission 的 options / labels 填。
+        options: [],
+        hint: '新建会话默认用这条权限条目；条目由执行体解释，会话详情里可逐条覆盖。',
       },
       { name: 'permissionMsg', type: 'custom', span: 2, html: '<div class="meta" id="permissionMsg" role="status"></div>' },
     ],

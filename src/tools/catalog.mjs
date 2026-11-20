@@ -56,9 +56,6 @@ export const PLATFORM_TOOLS = Object.freeze([
   { flag: 'schedule', label: '定时任务', names: ['qq_schedule_create', 'qq_schedule_list', 'qq_schedule_update', 'qq_schedule_delete'], risk: 'admin' },
 ]);
 
-/** 可被会话权限与能力预设收紧的平台工具（副作用类；读类只受平台声明的注册结果控制）。 */
-export const CAPABILITY_GATED_RISKS = Object.freeze(['send', 'state', 'admin']);
-
 /**
  * 模型可见的 8 个中立工具：`id` 是模型看到的工具名，`covers` 是它背后的平台 flag。
  * 平台声明里没写的 flag 就是「这个平台做不到」，由 `describeToolGroups()` 写进描述。
@@ -138,38 +135,14 @@ export const TOOL_GROUPS = Object.freeze(TOOL_GROUP_DEFS.map((group) => {
     ops: Object.freeze(ops.map((tool) => Object.freeze({ flag: tool.flag, label: tool.label, risk: tool.risk, names: tool.names }))),
     names: Object.freeze(ops.flatMap((tool) => tool.names)),
     risk,
-    gated: CAPABILITY_GATED_RISKS.includes(risk),
-    alwaysAllowed: !CAPABILITY_GATED_RISKS.includes(risk),
   });
 }));
-
-/**
- * 权限级别 → 允许的风险类别。
- * 平台侧（read/send/state）在只读级别就全放行：禁掉发送会让机器人哑掉，
- * 禁掉 state 会让记忆/已读失效；真正需要收紧的是 admin。
- * Agent 侧（write/exec）才按级别递增。
- */
-export const LEVEL_ALLOWS = Object.freeze({
-  'read-only': Object.freeze(['read', 'send', 'state']),
-  'workspace-write': Object.freeze(['read', 'send', 'state', 'write']),
-  'full-ask': Object.freeze(['read', 'send', 'state', 'write', 'exec', 'admin']),
-  full: Object.freeze(['read', 'send', 'state', 'write', 'exec', 'admin']),
-});
-
-/** 每级额外需要确认的风险类别：由执行体自己的权限档/审批策略执行，桥接这一侧只做 allow/deny。 */
-export const LEVEL_ASKS = Object.freeze({
-  'read-only': Object.freeze([]),
-  'workspace-write': Object.freeze([]),
-  'full-ask': Object.freeze(['exec', 'admin']),
-  full: Object.freeze([]),
-});
 
 /** 工具来源两侧（平台 = 用户侧平台；Agent = 执行体运行时）。 */
 export const TOOL_SIDES = Object.freeze(['platform', 'agent']);
 
 /**
  * 统一目录条目（内置部分）：平台侧以 8 个组的 id 为 id（组内的 flag 列在 `flags`）。
- * `gated` = 会话权限与能力预设可以收紧；读类组恒 false。
  * `flag` 只有经旧名或 flag 反查时才填，直接按组 id 取到的是 null。
  * Agent 侧的条目由 `toolCatalogSnapshot()` 从活动执行体的 tools.yml 并入。
  */
@@ -185,8 +158,6 @@ export const CATALOG_ENTRIES = Object.freeze([
     provider: 'platform',
     source: 'builtin',
     risk: group.risk,
-    gated: group.gated,
-    alwaysAllowed: group.alwaysAllowed,
     desc: group.note,
   })),
 ]);
@@ -267,8 +238,6 @@ export function catalogFromAdapters({ platform = [], agent = [], platformProvide
         provider,
         source: existing?.source ?? 'builtin',
         risk,
-        gated: existing ? existing.gated : CAPABILITY_GATED_RISKS.includes(risk),
-        alwaysAllowed: existing ? existing.alwaysAllowed : !CAPABILITY_GATED_RISKS.includes(risk),
       }));
     }
   };
@@ -277,19 +246,9 @@ export function catalogFromAdapters({ platform = [], agent = [], platformProvide
   return [...merged.values()];
 }
 
-/** 平台工具 flag 列表（按目录顺序）。 */
-export function platformToolFlags() {
-  return PLATFORM_TOOLS.map((tool) => tool.flag);
-}
-
-/** 全量平台工具白名单：新建能力档时的显式起点（键齐、值统一）。 */
-export function platformToolMap(value = false) {
-  return Object.fromEntries(PLATFORM_TOOLS.map((tool) => [tool.flag, value]));
-}
-
 /**
  * 平台声明的注册开关：声明了就是「这个平台有」，`defaultOff` 的不默认注册。
- * 这是工具面唯一的开关来源（能力档不再保存 tools.platform）。
+ * 这是工具面唯一的开关来源。
  */
 export function declaredToolFlags(declared = []) {
   const flags = {};
@@ -311,27 +270,6 @@ export function platformToolRisk(flag) {
   return platformTool(flag)?.risk ?? 'admin';
 }
 
-/** 某个权限级别是否允许这个平台工具。 */
-export function platformToolAllowedAt(level, flag) {
-  const allowed = LEVEL_ALLOWS[level];
-  if (!allowed) return false;
-  return allowed.includes(platformToolRisk(flag));
-}
-
-/**
- * 会话权限闸门：返回 `allow` / `deny`。
- * 权限级别是**过滤器**——不改变会话已注入的能力，只决定这一级还能不能调用这类工具。
- * 未知级别一律 deny（失败关闭）。
- */
-export function platformToolGateAt(level, flag) {
-  return platformToolAllowedAt(level, flag) ? 'allow' : 'deny';
-}
-
-/** 能力预设是否覆盖这个工具（读类不在能力覆盖范围内）。 */
-export function capabilityCovers(flag) {
-  return CAPABILITY_GATED_RISKS.includes(platformToolRisk(flag));
-}
-
 /**
  * 供控制台展示的目录快照：组是模型看到的，platform 是组内的单项（带所属组），
  * agent 是**当前执行体**声明的模块（来自它的 tools.yml，由调用方读好传进来）。
@@ -343,15 +281,10 @@ export function toolCatalogSnapshot({ agentPlatform = '', agentTools = [] } = {}
   const agent = Array.isArray(agentTools) ? agentTools : [];
   return {
     risks: TOOL_RISKS,
-    levels: Object.keys(LEVEL_ALLOWS),
-    levelAllows: LEVEL_ALLOWS,
-    levelAsks: LEVEL_ASKS,
-    gatedRisks: CAPABILITY_GATED_RISKS,
     groups: TOOL_GROUPS.map((group) => ({ ...group })),
     platform: PLATFORM_TOOLS.map((tool) => ({
       ...tool,
       group: toolGroup(tool.flag)?.id ?? '',
-      gated: capabilityCovers(tool.flag),
     })),
     agent,
     entries: catalogFromAdapters({ agent, agentProvider: agentPlatform || 'agent' }),

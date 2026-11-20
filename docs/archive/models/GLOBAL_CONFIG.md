@@ -436,7 +436,7 @@ behaviorKind  = behavior.kind
 ### 7.1 交互
 
 - 三个分组：MCP Server、MCP 工具、技能。
-- 每个分组：搜索、全选/清空、已选计数；tree/checkbox list；工具按 server 分组，值用 `server__tool`（与 `preset-policy.mjs` 的 `mcpToolAllowed` 一致）。
+- 每个分组：搜索、全选/清空、已选计数；tree/checkbox list；工具按 server 分组，值用 `server__tool`（与扩展 Hub 的 `mcpToolAllowed` 一致）。
 - `*` 作为“全部”特殊项；选中 `*` 时其他项禁用并显示“全部允许”。
 - 已配置但当前 catalog 不存在的条目：保留在“失效条目”区，标红/警告，可移除；不自动删除，避免临时不可用造成授权丢失。
 - 工具列表按 server 过滤：未选 server 时，其工具仍可被选？为避免歧义，工具分组跟随 server 勾选；若只选工具不选 server，保存前提示。
@@ -447,7 +447,7 @@ behaviorKind  = behavior.kind
 
 - 继续用 `normalizePresetPolicy` 校验，不新增第二套策略解析。
 - 动态 picker 只读 catalog，不落盘 catalog；保存只写 `extensions.yml`。
-- 现有 `preset-policy.mjs` 的 `matches` 支持 `*` 后缀；picker 对 `foo__*` 这类前缀通配不做 UI，留给高级编辑。
+- 现有扩展 Hub 的 `matches` 支持 `*` 后缀；picker 对 `foo__*` 这类前缀通配不做 UI，留给高级编辑。
 
 ## 8. 代码编辑器与 YAML 保注释
 

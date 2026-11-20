@@ -101,7 +101,7 @@
 | `ownerQQ` DOM id（B3） | —— | 控制台字段与 `/api/whitelist` 的键改为 `owner`；`ownerQQ` 移入 `console-ui-retired-ids.json` | 接口仍接受 `ownerQQ` 作为回退（旧脚本、旧前端不炸），但新前端只发 `owner` |
 | 映射落点（B4） | 内核 `src/admin/` 里的常量表 | 拆成三层：`src/agent-side/runtime-registry.mjs`（中立注册表，零平台名）+ `src/agent-side/builtin.mjs`（唯一装配点）+ `profiles/agent-platforms/dsh/adapters/runtime.mjs`（映射与能力声明的权威源） | 让 `src/admin/*` 直接 import `profiles/agent-platforms/dsh/` 会让内核反向依赖具体平台，违反 §7.2；注册表同时把 B5 的 AgentPlatform 接口提前落地 |
 | preset 名（B4） | `chat / readonly / workspace / full` | 按上述改名（旧 `qq-chat` / `qq-chat-v2` / `qq-agent-*`），另留 `AGENT_PRESET_ALIASES` 读入归一 | 改名是硬约束（§3.5），但旧 `config.json`、旧 profile 不该因一次升级就报错；归一放在 `loadConfig`、`resolveLevelPlan` 的 `presetIds`、`agentPresetLevel` 反查三处 |
-| bundle 包名（B4） | 一并去前缀 | **不改**：`artifacts/dsh/qq-agent-presets/` 与权限预设名 `qq-full-ask` 保持原样 | 前者是 profile `package.json` 的 `link:` 依赖名与守卫行的裸说明符（`qq-agent-presets/qq-tool-restrict.mjs`），改名要连带 node_modules junction 与环境自愈；后者是 DSH profile `cordis.patch.yml` 里的 preset id，属平台侧命名。二者都在「Agent 平台内部」，不构成内核耦合 |
+| bundle 包名（B4） | 一并去前缀 | **不改**：`artifacts/dsh/qq-agent-presets/` 保持原样；权限条目名由执行体的权限目录给出 | 前者是 profile `package.json` 的 `link:` 依赖名与守卫行的裸说明符（`qq-agent-presets/qq-tool-restrict.mjs`），改名要连带 node_modules junction 与环境自愈；权限条目名属执行体侧命名，桥接只透传。二者都在「Agent 平台内部」，不构成内核耦合 |
 | 旧 DSH 会话（B4） | 自动迁移 | 不迁移，`install` 适配器只在安装时**报告**残留的旧 preset 目录/patch，由用户重建会话 | dsh 侧会话绑定的是 preset id，桥接无法安全改写；`state/sessions/*.json` 只存 `planId` 不存 raw preset 名，故桥接自身无需迁移 |
 | 适配器边界（B5） | §3.1 约定下的全部平台相关模块 | 只下沉**传输层**：`dsh-client` / `dsh-endpoint` / `dsh-health` / `onebot` / `qq-backend-label` / `prompt`；`dsh-model`、`qq-model-view`、`mcp-snowluma-safe`、`snowluma-conn` 留在 `src/` | `adapters/` 回答的是「怎么连上平台」；「连上之后拿它做什么」（模型目录视图、MCP 桥、控制台文案）属内核业务，随 B7/B8 元数据化再收敛。一次搬完会让 B5 的回归面从「路径等价」扩大到「行为等价」 |
 | `snowluma-conn.js`（B5） | 一并下沉进 `adapters/qq/` | **不动**，仍在 `src/` 根，登记为唯一豁免 | 它是仓库外独立工具（`voice-tool/`）按固定路径引用的**外部契约**，`scripts/test-snowluma-conn.mjs` 钉死了这个路径；移动会打断仓库外调用方 |
@@ -129,7 +129,8 @@ profiles/platforms/<id>/
 
 profiles/agent-platforms/<id>/
 ├── agent-platform.yml
-├── agents/ capabilities/ templates/
+├── render.yml            # 单份预设的行模板
+├── tools.yml
 └── adapters/
     ├── runtime.mjs         # 运行期：create({ config }) → AgentPlatform
     ├── build.mjs           # 已有
@@ -262,9 +263,9 @@ export function describe() { return { label, modelLabel, permissionLevels }; }
 
 | 现状 | 目标 |
 | --- | --- |
-| `src/admin/dsh-permission.js` 直接写 `read-only/workspace-write/qq-full-ask` | ✅ 映射表移入 `adapters/dsh/runtime.mjs`（B4；该文件已删除，`src/admin/agent-permission.js` 只做转发） |
-| `src/session/permission.mjs` 的 `DSH_PERMISSION_PRESET` | ✅ 同上；内核只保留 `read-only/workspace-write/full-ask/full` 四级，`presetForLevel` 接受 `opts.presets` 注入（B4） |
-| `preset` 名 `qq-agent-*` | ✅ 改为能力档名 `chat / chat-v2 / readonly / workspace / full`（B4）；用户平台差异走 prompt 层 |
+| `src/admin/dsh-permission.js` 直接写 `read-only/workspace-write/qq-full-ask` | ✅ 该文件已删除：权限条目名由执行体权限目录给出，桥接只透传条目名 |
+| `src/session/permission.mjs` 的 `DSH_PERMISSION_PRESET` | ✅ 等级常量与 `presetForLevel` 已删除；`src/session/permission.mjs` 只做「目录里没有该名字就回落目录默认」 |
+| `preset` 名 `qq-agent-*` | ✅ 收敛为单预设 `bridge`（B4 当时按用途拆成 `chat / chat-v2 / readonly / workspace / full` 五份，现合并为一份）；用户平台差异走 prompt 层 |
 | `dsh-client.js` 被 bridge 直接 import | ✅ 已移入 `src/agent-side/adapters/dsh/client.mjs`（B5）；bridge / self-test 只见 `src/agent-side/agent-client.mjs` 门面，`src/agent-side/adapters/` 由 `builtin.mjs` 装配进 `protocol` |
 
 ---
@@ -373,7 +374,7 @@ ctx.adapters.register(kind, adapter)      // kind: 'platform' | 'agent'
 | **B1** ✅ | 发送收口：4 处 `send_*_msg` 三元式 → `sendAction(address, segments)`；v1 管线退化为 v2 薄封装；段类型与降级策略接线 | bridge.js + md-to-plain + 3 个媒体函数 | 低（收益最高） |
 | **B2** ✅ | 地址模型：`key.mjs` 支持 `@account` 与开放 type、id 字符串化；`withAddress()` 上下文 + 15 个 import 点改造；`sessions.json` 迁移脚本（见 §2.5：实际未做，旧文法已是新文法子集） | key.mjs + 15 模块 + bridge | 中高（主键） |
 | **B3** ✅ | owner 结构化（`owner: {platform, account, id}`）、准入白名单按地址；`admins` 项新增 `platform`/`account`/`id`（`qq` 保留为别名）；`QQ_RE` 移除、`cfg.ownerQQ` 降为派生视图 | bridge + 控制台 + 6 个测试 | 中 |
-| **B4** ✅ | 权限映射下沉：`DSH_PERMISSION_PRESET` / `LEVEL_PERMISSION_PRESET` / `qq-agent-*` → `adapters/dsh/runtime.mjs` + 能力档名（`chat / chat-v2 / readonly / workspace / full`，旧名经 `AGENT_PRESET_ALIASES` 归一；见 §2.5） | 2 个文件 + preset 名迁移 | 中 |
+| **B4** ✅ | 权限映射下沉：`DSH_PERMISSION_PRESET` / `LEVEL_PERMISSION_PRESET` / `qq-agent-*` → `adapters/dsh/runtime.mjs` + 单预设 `bridge`（权限值改由执行体权限条目提供） | 2 个文件 + preset 名迁移 | 中 |
 | **B5** ✅ | 运行期适配器：新建 `src/user-side/`（`runtime-registry` / `builtin` / `user-platform` + `adapters/qq/`）与 `src/agent-side/`（已有 registry/builtin + `adapters/dsh/` + `agent-client` 门面）；`dsh-client.js` → `agent-side/adapters/dsh/client.mjs`，`lib/dsh-endpoint` 与 `lib/dsh-health` → 同目录，`platform/onebot` + `lib/qq-backend-label` → `user-side/adapters/qq/`，`platform/prompt` → `user-side/prompt.mjs`；bridge / self-test / control-center 只依赖门面；边界与例外见 §2.5 | 大（bridge 18 处 + 18 个 importer + 夹具） | 高 |
 | **B6** ✅ | 插件：`onOutbound` + `transport:provide` + `ctx.userPlatforms` + `validateUnifiedEvent` + 安全边界回归（实装见 §5.4） | kernel/host-api/manifest + `src/user-side/` 四个新模块 | 中高 |
 | **B7** ✅ | 控制台元数据化：`/api/runtime/platforms` + `/api/runtime/agent-platforms` 驱动列名/筛选/表单，文案去 QQ，`/api/send/*` 收敛到 `resolveSendTarget` + `sendAction`（端点命名见 §6.1） | bridge + `src/*-side/metadata.mjs` + console 全站 | 中 |

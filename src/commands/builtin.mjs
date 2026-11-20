@@ -128,7 +128,7 @@ export function createBuiltinCommands(deps) {
     },
     {
       id: 'perm', name: '/perm', scope: 'all', permission: 'admin',
-      group: '会话', help: '查看/切换本会话的权限级别（read-only|workspace-write|full-ask|full）', handler: commandPermission,
+      group: '会话', help: '查看/切换本会话的权限条目（无参时列出执行体当前可用的条目）', handler: commandPermission,
     },
   ];
 }

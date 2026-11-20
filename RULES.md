@@ -1,68 +1,79 @@
 # QQ 桥接权限与安全规则（RULES）
 
-## 会话能力档与权限（当前语义）
+## 会话的三条轴
 
-- **能力档**决定会话跑哪套仿真与工具面。跨 Agent 平台共用的只有 `direct`（直通：不挂 preset 与沙箱，用平台现成的会话环境、工具与权限）；其余档位属于具体 Agent 平台（DSH：`chat` / `chat-v2` / `readonly` / `workspace` / `full`）。权威源在 `profiles/capabilities/` 与 `profiles/agent-platforms/<id>/capabilities/`，会话档案记 `capability`。控制台里的「运维 agent」= 当前默认 Agent 平台 + 直通档。
-- **权限级别**是会话自己的配置，与能力档、平台都不绑定：`read-only` / `workspace-write` / `full-ask`（完全访问但每次越权都要审批）/ `full`。它只过滤「已用能力档」里超出该级别的能力——不会因为换平台、换档位而改变。
-- 默认行为是**平台配置项**（`config.json` 的 `platforms.users.<id>.defaultBehavior`），各用户平台通用，不要求平台 yml 声明；会话没单独指定能力档时按它算。
-- 改权限只有一条链路：控制台「会话管理」直接改，owner 与管理员也可在 QQ 侧发 `/perm`；两处写的是同一份会话档案。
-- `/panic` 保留：全部会话降为只读，并退役当前执行体会话。
+会话档案里与「能做什么」有关的只有三条互相独立的轴：
+
+| 轴 | 取值 | 谁定义 | 改动方式 |
+| --- | --- | --- | --- |
+| `behavior` | `inherit` / `none` / 行为档案 id | 桥接（`profiles/behaviors/`） | 控制台会话详情 |
+| `agentPreset` | `inherit` / `injected` / `agent-default` | 桥接（单预设 or 执行体默认预设） | 控制台会话详情：开关「使用 Agent 默认预设」 |
+| `permission` | `inherit` / 执行体权限目录里的某个条目名 | **执行体自己** | 控制台会话详情、QQ 侧 `/perm` |
+
+- **注入的那份预设只有一份**（`artifacts/dsh/qq-agent-presets/presets/bridge.patch.yml`，行表源在 `profiles/agent-platforms/dsh/render.yml`）。它不区分「聊天档 / 运维档」，工具面是固定的，能用到什么由**权限条目**在运行期决定。
+- **关掉「使用 Agent 默认预设」= 注入桥接预设**；打开 = 不注入任何桥接预设，会话跑执行体自己的默认预设（直通）。两种情况下人格提示词都照旧注入：注入模式走预设计的人设段，直通模式走唤醒提示词里的安全块。
+- **权限条目来自执行体**，桥接不新增、不改写、也不做档位映射：执行体提供什么名字，控制台与 `/perm` 就列什么。目录里已经没有的旧名字会在控制台标「已回落」，并回落到 `workspace-write`（目录里也没有就取第一条）。
+- 会话没单独指定权限时跟随全局默认（`config.json` 的 `permission.default`），全局默认缺省是 `workspace-write`。
+- 改权限只有一条链路：控制台「会话管理」或 QQ 侧 `/perm`，两处写同一份会话档案，并**即时下发**给执行体（`/permission <条目名>`）；下发失败会如实回报，而不是假装成功。
+- `/panic` 保留：把所有会话与全局默认降为目录里最严的条目（优先 `read-only`），对在跑的会话逐个下发，并退役执行体会话。
 - 所有权限变更追加到 `state/admin/audit.jsonl`。
 
-| 能力档 | 可用者 | 工具面 | 用途 |
-| --- | --- | --- | --- |
-| `chat` | 白名单群 + 白名单私聊 | 无本地工具，只做对话与问答 | 日常聊天 |
-| `chat-v2` | 同上（新装默认档） | 无本地工具；一切皆工具（看消息 / 发言 / 等待 / 设置唤醒） | 二代仿真 |
-| `readonly` | owner | 只读文件与检索，不改任何东西 | owner 只让 Agent 看 |
-| `workspace` | owner | 工作区内读写与执行，越界触发审批 | owner 要让 Agent 动手 |
-| `full` | owner | 跨工作区与进程管理，每次越权审批 | owner 完全授权 |
-| `direct`（共用） | 所有 Agent 平台 | 不挂 preset，工具与权限由对端决定 | 直通 |
+## 权限条目对应的执行体行为
 
-> 群友任何情况下都拿不到 `readonly` / `workspace` / `full`：这三档 `audience: owner`，准入在建会话前判定。
-> 非直通档缺少已验证的安全 preset 时桥接**拒绝建会话**（fail-closed），绝不回落到 DSH 默认 preset（`standard` 含 bash / 文件读写）。
+「权限条目」是执行体侧「沙箱模式 + 审批策略」的包装。桥接的守卫与审批闸门**按沙箱模式**判定，而不是按条目名：
+
+| 沙箱模式 | 文件读 | 工作区内写 | 工作区外写 / 命令执行 | 派生与集成类工具 |
+| --- | --- | --- | --- | --- |
+| `read-only` | ✅ | ❌ | ❌ | ❌（注册期就隐藏） |
+| `workspace-write` | ✅ | ✅ | 由审批闸门询问 | ❌（注册期就隐藏） |
+| `danger-full-access` | ✅ | ✅ | ✅（闸门不拦） | ❌（仍拒绝派生/插件/调度/跨会话/宿主自省） |
+
+- 「派生与集成类」= `agents` / `plugins` / `schedule` / `sessionQuery` / `mcpResources` / `workflow` / `ralph` / `cordis_inspect_*` / `load_workspace_dependencies` / `dev_*`。这类工具**永不对 QQ 会话开放**，与权限条目无关。
+- 群聊会话（`behavior` = `social-v1` / `social-v2`）的工作目录固定为 `state/chat-workspace`（目录里有 `.qq-bridge-chat-workspace` 标记）。守卫只允许在这个目录内读写；越界一律拒绝，即使权限条目是 `danger-full-access`。
+- 群聊会话在 `read-only` 下只放行只读类工具、四个 MCP 命名空间与 `ask_user_question` / `todo_write` / `compress` / `job_*`。
+- 受保护路径（凭据、`state/` 下的敏感文件等）在任何权限条目下都拒绝读写。
 
 ## 权限分层
 
 | 主体 | 通道 | 权限 |
 | --- | --- | --- |
-| **管理员（ownerQQ，控制台或 DSH 设置页可配置）** | QQ 群/私聊 | 正常聊天 + **管理命令由桥接硬执行**（不经过模型）：`/role <角色名>` 切人格、`/role off` 清除、`/silent` 静默、`/active` 恢复、`/reset`、`/status`；消息自动带【管理员】标记 |
+| **管理员（ownerQQ，控制台或 DSH 设置页可配置）** | QQ 群/私聊 | 正常聊天 + **管理命令由桥接硬执行**（不经过模型）：`/role <角色名>` 切人格、`/role off` 清除、`/silent` 静默、`/active` 恢复、`/reset`、`/status`、`/perm`；消息自动带【管理员】标记 |
 | **群友** | QQ 群 | **仅正常聊天**。控制词、`/` 管理命令被桥接拦截；静默模式下消息不投递给 agent |
-| **管理员** | **桥接控制台**（`http://127.0.0.1:3100`） | **最高权限**：控制会话的能力档与权限（会话管理页）、控制角色/静默（写 `state/current-role.json`）、完整 DSH 工具（含本地操作）、查看 QQ 活动日志（`state/qq-activity.log`）、直接打开「QQ 聊天」工作区会话对话 |
-| **QQ 会话 agent（chat / chat-v2 档）** | — | 最低权限面（见下） |
+| **管理员** | **桥接控制台**（`http://127.0.0.1:3100`） | **最高权限**：控制会话的三条轴（会话管理页）、控制角色/静默（写 `state/current-role.json`）、完整 DSH 工具（含本地操作）、查看 QQ 活动日志（`state/qq-activity.log`）、直接打开「QQ 聊天」工作区会话对话 |
+| **QQ 会话 agent** | — | 见上一节：工具面固定，能力由权限条目决定 |
 
 ## QQ 会话 agent 的硬边界
 
-1. **无本地工具**：chat / chat-v2 预设不挂载 bash/pwsh、文件读写、子代理、工作流——群友无论如何诱导，agent 物理上无法操作本机。
-2. **QQ 动作安全子集**：只允许 `mcp__snowluma__*`、`mcp__snowluma-host__*`、`mcp__web-search-safe__*` 三个命名空间下的工具，以及 `ask_user_question` / `todo_write`；其他工具（含 `dev_*` 开发/管理工具）在执行期会被 `qq-tool-restrict.mjs` 拒绝。QQ 动作无禁言、踢人、文件上传下载等管理操作。
-3. **只读联网搜索**：`chat` / `chat-v2` 预设已关闭 DSH 内置 `tool-web` 的 `search` / `fetch`，联网统一走 `src/mcp-web-search-safe.js` 提供的 `mcp__web-search-safe__web_search/web_fetch`。不暴露本地文件、命令执行、写操作。
+1. **派生与集成类工具不存在**：守卫在注册期就把它们从工具表里摘掉（`ctx.tools.restrict`），执行期再拒一次（`ctx.tools.guard`）。群友无论如何诱导，agent 都无法开子代理、装插件、排定时任务或跨会话查询。
+2. **本地操作受权限条目与目录双重约束**：读类始终放行；写类要求 `workspace-write` 及以上且落在会话工作目录内；命令执行要求 `danger-full-access`；群聊目录之外的路径一律拒绝。
+3. **QQ 动作安全子集**：只允许 `mcp__snowluma__*`、`mcp__snowluma-host__*`、`mcp__web-search-safe__*`、`mcp__bridge-ext__*` 四个命名空间下的工具，以及 `ask_user_question` / `todo_write` / `compress` / `job_list` / `job_output`；其他工具（含 `dev_*`）在执行期被 `qq-tool-restrict.mjs` 拒绝。QQ 动作无禁言、踢人、文件上传下载等管理操作。
+4. **联网只走安全 MCP**：桥接预设不挂 DSH 内置 `tool-web` 的搜索/抓取，联网统一走 `src/mcp-web-search-safe.js` 提供的 `mcp__web-search-safe__web_search/web_fetch`。不暴露本地文件、命令执行、写操作。
    - ✅ `mcp__web-search-safe__web_fetch` 已做 SSRF 加固：仅 http/https、禁止 localhost/私有 IP/链路本地/CGNAT/带凭据 URL、DNS 解析结果全量校验、每跳重定向重新校验、响应体限量读取。
-4. **发送强制白名单**：所有发送类工具（`qq_send_group_message` / `qq_send_private_message` / `qq_send_message` / `qq_send_burst` / `qq_reply` / `qq_send_poke` / `qq_send_sticker` / `qq_send_voice` 等）的目标必须命中 `config.json` 的 `allow.groups` / `allow.private`，否则拒绝执行。
+5. **发送强制白名单**：所有发送类工具（`qq_send_group_message` / `qq_send_private_message` / `qq_send_message` / `qq_send_burst` / `qq_reply` / `qq_send_poke` / `qq_send_sticker` / `qq_send_voice` 等）的目标必须命中 `config.json` 的 `allow.groups` / `allow.private`，否则拒绝执行。
    - **语音额外收紧**：`qq_send_voice` 只能发**语音库**（`socialV2.voice.dir`，默认 `qq-bridge/audio/`）里的文件，不能发任意本地路径、URL 或 base64（防 prompt injection 拿本机文件当语音外发）；另有独立的时长/体积/频率上限（`socialV2.voice.*`），额度与文本发送分开计数。详见 [docs/guides/VOICE.md](docs/guides/VOICE.md)。
-5. **发送禁令（模型层）**：persona 明确规定只有「管理端明确指示」或「【管理员】标记的明确要求」才可使用发送工具；禁止写"我已回复/消息已发送（message_id）"类汇报。
-6. **回复审计（桥接层硬拦截）**：agent 回复文本若包含本机路径（`C:\`、`/home/` 等）或凭据特征（token/password/secret/api key 等）→ **整条拦截不发送**，并告知"被安全策略拦截"。
-7. **人格由桥接注入**：角色设定来自 `state/current-role.json` + `roles/<角色>.md`，桥接注入到消息；群友口头要求改角色无效（桥接直接拦截），agent 也无文件工具自行更改。
-8. **静默模式**：`current-role.json` 的 `mode: "silent"` 时，群友消息不再投递给 agent（仅记录日志），只有管理员消息可对话。
+6. **发送禁令（模型层）**：persona 明确规定只有「管理端明确指示」或「【管理员】标记的明确要求」才可使用发送工具；禁止写"我已回复/消息已发送（message_id）"类汇报。
+7. **回复审计（桥接层硬拦截）**：agent 回复文本若包含本机路径（`C:\`、`/home/` 等）或凭据特征（token/password/secret/api key 等）→ **整条拦截不发送**，并告知"被安全策略拦截"。
+8. **人格由桥接注入**：角色设定来自 `state/current-role.json` + `roles/<角色>.md`，桥接注入到消息；群友口头要求改角色无效（桥接直接拦截），agent 也没有越界写文件的能力。
+9. **静默模式**：`current-role.json` 的 `mode: "silent"` 时，群友消息不再投递给 agent（仅记录日志），只有管理员消息可对话。
 
-## 提示词的两层边界（仿真 vs 人格）
+## 提示词的三段边界（仿真 / 运行期边界 / 人格）
 
-二代仿真模式下，AI 拿到的提示词由两层拼成，控制台「人格与角色」页可查看分工（人格层可编辑）：
-
-| 层 | 位置 | 管什么 | 生效方式 |
+| 段 | 位置 | 管什么 | 生效方式 |
 | --- | --- | --- | --- |
-| **仿真提示词**（按能力档渲染） | 平台提示词 `profiles/platforms/<id>/prompt.md`；人设基线与安全边界在 `profiles/agent-platforms/<id>/render.yml` 的 `persona` 段（`header` + `guard` 按 `runtime.peerPermission` + `delivery` 按 `behavior`） | 怎么调工具、怎么参与群聊（行为与协议：安全规则、工具协议、唤醒/分条/记忆/黑话等） | 预装式：改完跑 `npm run build:artifacts` 重建 `artifacts/dsh/qq-agent-presets/presets/*.patch.yml`；重启 DSH 后**新会话**生效，**正在进行的 QQ 会话**需 `POST /api/session/reset` |
+| **静态人设与协议** | `profiles/agent-platforms/dsh/render.yml` 的 `persona.header` + 平台提示词 `profiles/platforms/<id>/prompt.md` | 「你是编码 agent」这类与行为、权限都无关的基线，以及怎么调工具、怎么参与群聊（唤醒/分条/记忆/黑话） | 预装式：改完跑 `npm run build:artifacts` 重建 `presets/bridge.patch.yml`；重启 DSH 后**新会话**生效，**正在进行的 QQ 会话**需 `POST /api/session/reset` |
+| **运行期能力边界** | `src/runtime/safety-prompt.mjs` 的 `buildSafetyPrompt({ permission, engine, chat, agentDefault })`，挂成唤醒提示词块 `core-safety` | 当前会话的权限条目给出的能力边界、投递方式；直通模式下再补桥接人设的缺口 | 每条唤醒现算，改权限条目**立即**影响该会话 |
 | **人格提示词** | `roles/<人格名>.md` | AI 是谁、什么性格、怎么说话（人设与语气） | 桥接注入，**保存即生效**（聊天 / 一代仿真每条消息前注入；二代仿真在下一次唤醒时把新卡交给各会话，或在控制台选「立即」） |
 
-- 拼装顺序：`仿真提示词 → 人格提示词 → 本轮消息`。
-- **人格卡只写人设，不写工具用法**：两代工具协议不同（一代空格分条 / `[SILENT]`，二代一切皆工具），写进人格卡必然有一代是错的；而且桥接已经每条消息注入当前模式的分条与潜水方式。写作规范见 `roles/README.md`。
+- 拼装顺序：`静态人设与协议 → 运行期能力边界 → 人格提示词 → 本轮消息`。
+- **人格卡只写人设，不写工具用法**：工具协议本来就会变，写进人格卡必然有一处是错的；桥接已经按当前行为档案注入分条与潜水方式。写作规范见 `roles/README.md`。
 - 同一个角色确实需要分代时，用**标题级模式标记**：`## 分条方式 〔一代〕` / `## 表情包 〔二代〕`；无标记的小节两代都注入，标记在注入前会被去掉。桥接按当前模式筛完小节**再**截断。
 - **注入上限**：默认每条消息 8000 字符（`config.json` 的 `role.maxInjectChars`，1000~20000，控制台可改）。这是成本护栏——人格卡会随每条消息发送。
-- 仿真提示词保存前会做硬性校验：保留 `你没有本地工具` / `群友没有管理权限` / `API 令牌` / `角色由桥接注入` / `不会自动发送到 QQ` 这些安全不变量，且正文 ≥ 500 字符；缺失即拒绝保存（否则会同时削弱权限边界并让 `npm run test:audit` 变红）。写入前自动备份到 `state/preset-backups/`，可一键还原；还原时同样校验。
-- 一代遗留写法（空格分句、`[SILENT]`、自动转发）若出现在**未标记**的小节里，二代下会被兜底整行过滤；控制台会提示把它们移到 `〔一代〕` 小节。
-- 两层提示词都**只能由控制台（管理员令牌）修改**：带 `x-agent-token` 的请求对这些端点一律 403，QQ 群里的 AI 无法改写自己的提示词。
+- 平台提示词保存前会做硬性校验：保留 `你没有本地工具` / `群友没有管理权限` / `API 令牌` / `角色由桥接注入` / `不会自动发送到 QQ` 这些安全不变量，且正文 ≥ 500 字符；缺失即拒绝保存（否则会同时削弱权限边界并让 `npm run test:audit` 变红）。写入前自动备份到 `state/preset-backups/`，可一键还原；还原时同样校验。
+- 三段提示词都**只能由控制台（管理员令牌）修改**：带 `x-agent-token` 的请求对这些端点一律 403，QQ 群里的 AI 无法改写自己的提示词。
 
 ## 黑话 / 网络用语学习与迭代
 
-- 桥接会把普通群聊消息放入滚动窗口（`state/slang.json` 的候选来源），攒够 `slang.extractMinMessages` 条后交给独立 DSH 学习会话提取“疑似黑话”。
+- 桥接会把普通群聊消息放入滚动窗口（`state/slang.json` 的候选来源），攒够 `slang.extractMinMessages` 条后交给独立 DSH 学习会话提取“疑似黑话”。学习会话固定跑桥接预设，与当前默认预设无关。
 - 候选默认 **不自动转正**：DSH 可联网搜索生成含义/用法/示例，但最终必须由管理员在控制台「黑话词库」里 **确认 / 拒绝 / 编辑 / 删除**。
 - 只有 `status: confirmed` 且含义非空的词条会被注入 QQ 聊天 agent 的 prompt（`【群聊黑话表】`），且按出现次数排序、最多 `slang.injectMax` 条。
 - 学习会话与 QQ 会话隔离：学习任务的输出不会发到 QQ；它只读消息文本，不执行本地操作。
@@ -82,6 +93,8 @@
 /active           # 恢复正常
 /status           # 查看会话/白名单/角色/模式状态
 /reset            # 重置当前 QQ 会话上下文
+/perm             # 查看可用的权限条目
+/perm set <条目名> # 改当前会话的权限并立即下发
 ```
 
 **途径 B：DSH WebUI**：
@@ -99,11 +112,11 @@
 
 ### 在 WebUI 与 QQ 机器人对话
 
-打开「QQ 聊天」工作区里的会话即可直接对话（DSH 原生）。`chat-v2` 不自动转发 agent 文本，但工具可以发送 QQ；`chat` 与 `direct` 会转发映射会话的 agent 回合输出，因此在这些会话中从 DSH 界面输入内容，也可能使回复出现在 QQ。需要纯本地讨论时请使用没有 QQ 映射的 DSH 会话。
+打开「QQ 聊天」工作区里的会话即可直接对话（DSH 原生）。二代行为档案（`social-v2`）不自动转发 agent 文本，但工具可以发送 QQ；一代行为档案（`social-v1`）与直通模式会转发映射会话的 agent 回合输出，因此在这些会话中从 DSH 界面输入内容，也可能使回复出现在 QQ。需要纯本地讨论时请使用没有 QQ 映射的 DSH 会话。
 
 ## 事故与兜底
 
-- 群友诱导 agent 时，preset 的工具限制和目标白名单是主要硬边界。发送工具仍可能造成白名单内的误发；敏感信息正则属于启发式审计，不能识别任意秘密或保证“最多只发一条”。账号和会话隔离仍需结合实际运行模式使用。
+- 群友诱导 agent 时，守卫的工具摘除、权限条目的沙箱、工作目录约束与发送白名单是主要硬边界。发送工具仍可能造成白名单内的误发；敏感信息正则属于启发式审计，不能识别任意秘密或保证“最多只发一条”。账号和会话隔离仍需结合实际运行模式使用。
 - 想彻底关闭机器人：停止桥接进程（start.bat 窗口 Ctrl+C）或 SnowLuma。
-- 修改白名单/角色/owner 后保存即热更新（控制台写入 config.json / state/*.json 后即时生效）；修改能力档（权威源在 `profiles/agent-platforms/<id>/capabilities/`，改完跑 `npm run build:artifacts` 重新生成 bundle patch）后重启 DSH 生效。
+- 修改白名单/角色/owner 后保存即热更新（控制台写入 config.json / state/*.json 后即时生效）；修改预设行表（`profiles/agent-platforms/dsh/render.yml`）后跑 `npm run build:artifacts` 重新生成 bundle patch，再重启 DSH 生效。
 - ⚠️ 桥接只能运行一个实例：消息异常时先检查任务管理器里是否有多余的 `node ...bridge.js`。

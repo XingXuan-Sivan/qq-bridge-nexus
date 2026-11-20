@@ -38,13 +38,13 @@
 | 命令 | 作用 |
 | --- | --- |
 | `help` | 列出命令 |
-| `status` | 当前模式、权限级别、TOTP、人物库等 |
-| `mode reserved2` / `mode closed-agent L2` / `mode closed-agent L3 <6位动态码>` | 切换模式（与桥接控制台规则相同：高权限期间与回落后 10 分钟内不能提权，L3 要 TOTP） |
-| `panic` | 紧急关闭，回到安全模式 |
+| `status` | 桥接运行概览、DSH / SnowLuma 连通情况 |
+| `panic` | 紧急关闭：把全局默认与各会话写成执行体目录里最严格的权限条目（优先 `read-only`）并即时下发 |
 | `approvals` | 查看待审批（审批只能由 owner 在 QQ 里回复） |
-| `audit [条数]` | 最近的管理审计记录 |
+| `audit [条数]` | 最近的管理审计记录（默认 20 条，上限 100），附哈希链是否完整 |
 | `reconcile` | 立刻重新对账群成员名单 |
-| `bridge start\|stop\|restart`、`snowluma start\|stop` | 启停 |
+| `bridge start\|stop\|restart`、`platform start\|stop\|restart` | 启停桥接 / 接口平台 |
+| `snowluma start\|stop`、`napcat start\|stop` | 启停 SnowLuma / NapCat |
 | `clear` | 清空页面显示（不删除日志文件） |
 
 ## 右侧：SnowLuma
@@ -76,15 +76,14 @@
 ## 底部状态栏
 
 桥接（运行时长）· SnowLuma（是否运行、桥接是否连上）· QQ（账号是否在线、接收链路是否正常、**当前登录的机器人账号**）·
-DSH（端口是否可达、桥接是否就绪）· 模式 / 权限级别 · 各组件版本。页面顶部还有当前模式徽章、待审批 / 待确认数量和「紧急关闭」按钮；
-处于 L1～L3 高权限时会显示红色提示。
+DSH（端口是否可达、桥接是否就绪）· 各组件版本。页面顶部还有当前模式徽章、待审批数量和「紧急关闭」按钮。
 
 ## 安全
 
 - 默认只监听 `127.0.0.1`；只接受本机 Host；写操作只接受 JSON 与同源请求；接口必须带 `x-control-token`。
 - 令牌文件在 `state\` 下，运维 Agent 的文件工具读不到（`protected-paths.mjs`）。
 - 控制中心能做的事与桥接控制台相同（它就是用控制台令牌调用桥接的管理接口），不会因此多出任何能力；
-  QQ 群友会话的 AI 与 MCP 工具没有调用控制中心的途径；L2/L3 运维 Agent 的每条命令都要你审批（不要批准访问 127.0.0.1:3099 或读取 state 的命令）。
+  QQ 群友会话的 AI 与 MCP 工具没有调用控制中心的途径；运维 Agent 越过沙箱的每条命令都要你在 QQ 里审批（不要批准访问 127.0.0.1:3099 或读取 `state` 的命令）。
 - 退出控制中心会先停止它启动的桥接和 SnowLuma（它们的输出管道依附于控制中心）。
 
 ## 远程 / 公网访问

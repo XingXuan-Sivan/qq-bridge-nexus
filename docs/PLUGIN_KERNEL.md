@@ -224,7 +224,7 @@ ctx.prompt.registerBlock({
 
 ### 5.5 统一注入块来源（计划，未实现）
 
-> 本节描述**目标形态**，当前代码只有「插件注册 + 三个写死的内置块」。落地顺序与判据见 ](./_internal/PLUGIN_ROADMAP.md) §8.10。写在这里是为了先把契约定死，避免上线时又分成两套。
+> 本节描述**目标形态**，当前代码只有「插件注册 + 三个写死的内置块」。落地顺序与判据见 [PLUGIN_ROADMAP](./_internal/PLUGIN_ROADMAP.md) §8.10。写在这里是为了先把契约定死，避免上线时又分成两套。
 
 **要解决的问题**：现在加一个新的注入块（例如长期记忆、群规、天气）必须改 `src/bridge.js`——加一行 `registerCoreBlock(...)`、加一份配置白名单、再改控制台目录。希望做到「声明一个块」或「插件注册一个块」即可，源码不动。
 
@@ -402,7 +402,7 @@ undefined                      // 不干预
 | `ctx.qq.send(key, payload, opts)` | `send:message` | 同上的旧名（0.1.x 的 `send:qq` 申请的就是这段能力），两者是**同一个对象** |
 | `ctx.userPlatforms.register(def)` | `transport:provide` | 注册一个 UserPlatform（`{ id, capabilities, create(config) }`）。id 不得与内置或其它插件平台冲突；卸载/停用时按 pluginId 注销并调用实例的 `close()`（上限 2s） |
 | `ctx.userPlatforms.list()` | `transport:provide` | 当前已注册的平台（内置 + 插件） |
-| `ctx.agentPlatforms.register(def)` | `agent-provider:provide` | 注册一个 Agent 平台（`{ id, label, capabilities, configSchema?, resolveLevelPlan(level, ctx), createRuntime(opts) }`）。`resolveLevelPlan`（级别 → 权限档）与 `createRuntime`（连接层，成员表见 [EXECUTION_BODY_GENERALIZATION.md](EXECUTION_BODY_GENERALIZATION.md) §4.1）缺任一即拒；id 不得顶替内置或其它插件的平台；卸载/停用时按 pluginId 注销 |
+| `ctx.agentPlatforms.register(def)` | `agent-provider:provide` | 注册一个 Agent 平台（`{ id, label, capabilities, configSchema?, createRuntime(opts), createRuntime(opts) }`）。`createRuntime`（连接层，成员表见 [EXECUTION_BODY_GENERALIZATION.md](EXECUTION_BODY_GENERALIZATION.md) §4.1）缺失即拒；id 不得顶替内置或其它插件的平台；卸载/停用时按 pluginId 注销 |
 | `ctx.agentPlatforms.list()` | `agent-provider:provide` | 当前已注册的 Agent 平台（内置 + 插件，含 `owner` / `source` / `issues`） |
 | `ctx.http.requestJson(url, opts)` | `net:http` | 同上，但返回 `{ status, etag, json }`；`304` 时 `json: null`（条件请求用） |
 | `ctx.http.fetchJson(url, opts)` | `net:http` | 仅 `http/https`、超时、响应体上限 256KB；只返回 JSON |
@@ -599,7 +599,7 @@ ctx.persona.register({
 - 多 provider 竞争（同一时刻只有一个 `persona:provide` 生效，后注册者覆盖并告警）。
 - 事件总线式的任意钩子（只认 §6 五个名字）。
 
-> P2 及以后的规划（启停/重载、安装卸载、命令注册、注入块、MCP/Skills 门槛）见 ](./_internal/PLUGIN_ROADMAP.md)。本文件只描述**已经实现**的能力；路线图里的条目在落地前不会写进这里。
+> P2 及以后的规划（启停/重载、安装卸载、命令注册、注入块、MCP/Skills 门槛）见 [PLUGIN_ROADMAP](./_internal/PLUGIN_ROADMAP.md)。本文件只描述**已经实现**的能力；路线图里的条目在落地前不会写进这里。
 
 ---
 

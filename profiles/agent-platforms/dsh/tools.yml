@@ -1,8 +1,8 @@
 version: 1
 # Agent 侧工具目录：这台执行体提供哪些插件模块，每个模块承担哪个效果。
-# `effects` 是能力档能声明的效果名（词表在 docs/CAPABILITY_CONTRACT.md §3.4.2）；
+# `effects` 是模块能声明的效果名（词表在 `src/platforms/labels.mjs` 的 `EFFECT_LABELS`）；
 # 一个模块可以承担多个效果（tool-fs 同时提供 fs.read 与 fs.write）。
-# 模块 id 是插件目录里的稳定名字，效果名是中立词 —— 能力档只写效果，不写模块。
+# 模块 id 是插件目录里的稳定名字，效果名是中立词 —— 声明面只写效果，不写模块。
 modules:
   - id: tool-fs
     label: 文件读写

@@ -18,8 +18,6 @@ import {
   platformDiagnostics,
   platformRegistrySnapshot,
 } from '../src/platforms/registry.mjs';
-import { createCapabilityStore } from '../src/capabilities/store.mjs';
-import { SHARED_CAPABILITIES_DIR, agentCapabilitiesDir } from '../src/profiles/paths.mjs';
 
 /** 这个对象会原样进 HTTP 响应：函数会变成 undefined 并静默丢字段。 */
 function assertPlainJson(value, label) {
@@ -70,7 +68,6 @@ test('标签表随快照下发：中文名只住后端，控制台不再维护�
   assert.equal(labels.capabilities['member-info'], '成员详情');
   assert.equal(labels.segments.video, '视频');
   assert.equal(labels.effects['fs.read'], '读文件');
-  assert.equal(labels.apply.passthrough, '直通（不装预设）');
   assert.equal(labels.conversations.private, '私聊');
   assertPlainJson(labels, 'snapshot.labels');
 });
@@ -106,20 +103,20 @@ test('不能收的平台：结论第一句就说清楚，且能收那组挂备�
   assert.ok(sender.promise.groups[1].note.includes('connect()'), '不能收必须写明原因');
 });
 
-test('Agent 侧一句话结论：生效方式 / 提示注入 / 效果 / 对端权限档，效果与 tools.yml 同源', () => {
+test('Agent 侧一句话结论：装一份桥接预设 + 效果清单，效果与 tools.yml 同源', () => {
   const snapshot = platformRegistrySnapshot();
   const dsh = findRegistryPlatform(snapshot, 'agent', 'dsh');
-  assert.deepEqual(dsh.promise.groups.map((group) => group.id), ['apply', 'prompt', 'effects', 'peer']);
-  const [apply, prompt, effects, peer] = dsh.promise.groups;
-  assert.deepEqual(apply.items.map((item) => item.id), ['preset', 'passthrough']);
-  assert.ok(prompt.items.length > 0);
+  assert.deepEqual(dsh.promise.groups.map((group) => group.id), ['effects', 'modules']);
+  const [effects, modules] = dsh.promise.groups;
   // 效果清单必须等于该平台 tools.yml 里各模块 effects 的并集（去重后）：
-  // 能力档的效果表、构建期 degraded 判定读的是同一份声明。
+  // 构建期与守卫读的是同一份声明，控制台不再自己列一遍。
   const declared = [...new Set(dsh.assets.tools.flatMap((module) => module.effects ?? []))];
   assert.deepEqual(effects.items.map((item) => item.id), declared);
   assert.equal(effects.items[0].label, '读文件');
-  assert.deepEqual(peer.items.map((item) => item.id), ['read-only', 'workspace-write', 'qq-full-ask']);
-  assert.ok(dsh.promise.text.includes('效果。'), dsh.promise.text);
+  assert.deepEqual(modules.items.map((item) => item.id), dsh.assets.tools.map((module) => module.id));
+  assert.ok(dsh.promise.text.startsWith('装一份桥接预设'), dsh.promise.text);
+  assert.ok(dsh.promise.text.includes('权限条目由执行体自带的目录提供'), dsh.promise.text);
+  assert.ok(!/对端权限档|qq-full-ask/.test(dsh.promise.text), '不再有桥接自维护的权限档');
   assertPlainJson(dsh.promise, 'dsh.promise');
 });
 
@@ -134,25 +131,18 @@ test('只实现发送的平台仍然报 inbound_unsupported（warn，不是 erro
   assert.equal(diag.level, 'warn', '能发不能发是缺能力，不是错误');
 });
 
-test('Agent 侧条目带能力档（C4 起能力档 id 就是预设 id，一张表列清）', () => {
+test('Agent 侧条目：执行能力位来自实现，判定面是 tools 声明表', () => {
   const snapshot = platformRegistrySnapshot();
   const dsh = findRegistryPlatform(snapshot, 'agent', 'dsh');
   assert.ok(dsh);
   assert.equal(dsh.source, 'builtin');
-  // 条目里的能力档只来自本平台目录；跨平台共用的档（直通档）不进任一平台条目。
-  assert.deepEqual(dsh.assets.capabilityProfiles, ['chat', 'chat-v2', 'full', 'readonly', 'workspace']);
+  // 预设只有桥接那一份，注册表不再按平台列举能力档或预设清单。
+  assert.equal('capabilityProfiles' in dsh.assets, false, '不再列举能力档');
   assert.equal('agentPresets' in dsh.assets, false, '不再保留平行的预设清单字段');
+  assert.deepEqual(dsh.assets.prompt, { active: false, hasDefault: false });
+  assert.ok(Array.isArray(dsh.assets.tools) && dsh.assets.tools.length > 0, '工具面来自 agent-platform.yml 的 tools 声明');
+  assert.ok(dsh.capabilities.includes('session'), '执行能力位来自 port 实现本身');
   assert.equal(dsh.inbound, false, 'Agent 侧没有「收消息」这个概念');
-});
-
-test('直通档由共用目录提供，不挂到具体 Agent 平台上', () => {
-  const shared = createCapabilityStore({
-    root: agentCapabilitiesDir('dsh'),
-    sharedRoot: SHARED_CAPABILITIES_DIR,
-  }).list().find((item) => item.id === 'direct');
-  assert.ok(shared, '直通档必须出现在合并后的能力档列表里');
-  assert.equal(shared.shared, true);
-  assert.equal(shared.runtime.apply, 'passthrough');
 });
 
 test('Agent 侧条目带模型目录：声明随注册表一次带回，价目 / 档位 / 压缩点都在里面', () => {

@@ -169,14 +169,12 @@ test('MCP validates/forwards read watermarks and wait purposes against an isolat
     await fs.copyFile(path.join(ROOT, 'src', 'config', 'platforms.mjs'), path.join(fixture, 'src', 'config', 'platforms.mjs'));
     // 工具注册面从平台声明推导（platforms/index.mjs + tools/catalog），子进程只有 fixture/src，
     // 依赖模块也要一起带上（prompt-compose 是平台声明读取的依赖）。
-    await fs.mkdir(path.join(fixture, 'src', 'capabilities'));
     await fs.mkdir(path.join(fixture, 'src', 'tools'));
     await fs.mkdir(path.join(fixture, 'src', 'platforms'));
     await fs.mkdir(path.join(fixture, 'src', 'runtime'));
     // 模型目录会把模型级峰谷归一（价目三层里的申报面）；平台声明表直接 import 它。
     await fs.mkdir(path.join(fixture, 'src', 'pricing'));
     await fs.copyFile(path.join(ROOT, 'src', 'pricing', 'policy.mjs'), path.join(fixture, 'src', 'pricing', 'policy.mjs'));
-    await fs.copyFile(path.join(ROOT, 'src', 'capabilities', 'store.mjs'), path.join(fixture, 'src', 'capabilities', 'store.mjs'));
     await fs.copyFile(path.join(ROOT, 'src', 'tools', 'catalog.mjs'), path.join(fixture, 'src', 'tools', 'catalog.mjs'));
     await fs.copyFile(path.join(ROOT, 'src', 'platforms', 'index.mjs'), path.join(fixture, 'src', 'platforms', 'index.mjs'));
     await fs.copyFile(path.join(ROOT, 'src', 'runtime', 'prompt-compose.mjs'), path.join(fixture, 'src', 'runtime', 'prompt-compose.mjs'));

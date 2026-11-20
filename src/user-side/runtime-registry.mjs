@@ -76,7 +76,7 @@ export function listUserPlatforms() {
     label: impl.label ?? impl.id,
     conversationTypes: [...(impl.conversationTypes ?? [])],
     capabilities: [...(impl.capabilities ?? [])],
-    // 敢接的动作（docs/CAPABILITY_CONTRACT.md §3.2）。控制台据此置灰，内核据此降级。
+    // 敢接的动作。控制台据此置灰，内核据此降级。
     actions: [...(impl.actions ?? [])],
     limits: { ...(impl.limits ?? {}) },
     // 能不能收消息 = 有没有 connect()（C3 的入站契约）。函数本身不进返回值：

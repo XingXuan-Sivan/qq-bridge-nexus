@@ -388,14 +388,11 @@ await test('a compact image handle still resolves after unread outlives the rece
   const snapshot = h.buildWakeSnapshotV2(KEY);
   assert.equal(snapshot.messages[0].media[0].index, 1);
   assert.equal(snapshot.messages[0].media[0].file, undefined);
-  for (const messageId of ['1', '900719925474099312345']) {
-    const result = await request('/api/images/message', { query: `&messageId=${messageId}` });
-    assert.equal(result.status, 200);
-    assert.equal(result.data.media[0].file, 'fixture-kept-image');
-    assert.equal(result.data.images[0].mimeType, 'image/png');
-    assert.ok(result.data.images[0].data.length > 0, 'fixture gateway should return an actual image');
-  }
-  assert.deepEqual(h.calls.images, ['fixture-kept-image', 'fixture-kept-image']);
+  // 按需图片工具只给 Agent 会话（行为 none）用；带行为的会话图片随消息内联，读口直接拒绝。
+  const denied = await request('/api/images/message', { query: '&messageId=1' });
+  assert.equal(denied.status, 403);
+  assert.match(denied.data.error, /按需图片工具只给 Agent 会话用/);
+  assert.deepEqual(h.calls.images, []);
 });
 
 await test('busy and rate-limited wake attempts preserve the current observation state', async ({ h, st, append }) => {

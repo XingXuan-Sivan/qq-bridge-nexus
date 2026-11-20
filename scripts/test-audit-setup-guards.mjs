@@ -1,5 +1,7 @@
 // Execute both real preset plugins against a captured tools service, without DSH/QQ.
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
@@ -7,31 +9,78 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 let failures = 0;
 // 守卫的权威实现只有一份（artifacts/dsh/qq-agent-presets/qq-tool-restrict.mjs，由 render.yml 的 guard 行引用）。
 const guardPath = path.join(root, 'artifacts/dsh/qq-agent-presets/qq-tool-restrict.mjs');
-for (const preset of ['chat', 'chat-v2']) {
-  const { apply } = await import(pathToFileURL(guardPath).href);
+// 守卫按「沙箱模式 + 工作区」判定：群聊会话跑在带标记文件的临时工作目录里，
+// 权限条目由执行体解释，守卫只读 sandboxPolicy.resolve() 的结果。
+const CHAT_ROOT = fs.mkdtempSync(path.join(os.tmpdir(), 'qq-chat-ws-'));
+fs.writeFileSync(path.join(CHAT_ROOT, '.qq-bridge-chat-workspace'), '', 'utf8');
+
+const guardMod = await import(pathToFileURL(guardPath).href);
+assert.equal(typeof guardMod.apply, 'function');
+assert.deepEqual(guardMod.inject, ['tools', 'sandboxPolicy'], '守卫声明自己要用工具面与沙箱策略');
+
+function guardOf(policy) {
   let guard;
   const restricted = [];
-  apply({ tools: {
+  guardMod.apply({
+    tools: {
+      restrict: ({ deny }) => restricted.push(...deny),
+      guard: (callback) => { guard = callback; },
+    },
+    sandboxPolicy: { resolve: () => policy },
+  });
+  // 执行期守卫拿到的 exec 一定带 session（agent.session 是沙箱策略的入参）。
+  return { restricted, call: (name, args = {}) => guard({ name, arguments: args, agent: { session: { id: 's1' } } }) };
+}
+
+// ① 读不到沙箱策略 = 不知道该不该放行：只有无害模型侧工具放行，其余一律拒（fail-closed）。
+{
+  let guard;
+  const restricted = [];
+  guardMod.apply({ tools: {
     restrict: ({ deny }) => restricted.push(...deny),
     guard: (callback) => { guard = callback; },
   } });
   assert.equal(typeof guard, 'function');
-  assert.ok(restricted.includes('dev_install_package'));
-  for (const name of ['ask_user_question', 'todo_write', 'mcp__snowluma__qq_send_message',
-    'mcp__snowluma-host__snowluma_status', 'mcp__web-search-safe__web_fetch']) {
-    assert.equal(guard({ name }), undefined, `${preset}: expected allowed ${name}`);
+  assert.ok(restricted.includes('dev_install_package'), 'restrict 里要屏蔽宿主注入器族');
+  for (const name of ['ask_user_question', 'todo_write']) {
+    assert.equal(guard({ name }), undefined, `无策略时仍放行 ${name}`);
   }
-  for (const name of ['web_fetch', 'web_search', 'bash', 'read_file', 'dev_future_tool',
-    'mcp__untrusted__web_fetch', '', null, undefined]) {
-    try { assert.equal(typeof guard({ name }), 'string', `${preset}: must reject ${String(name)}`); }
-    catch (error) { failures++; console.error(`FAIL ${error.message}`); }
+  for (const name of ['mcp__snowluma__qq_send_message', 'read', 'bash', '', null]) {
+    assert.equal(typeof guard({ name }), 'string', `无策略时必须拒绝 ${String(name)}`);
   }
-  console.log(`${preset}: checked allowed tools and denied inherited/local/invalid tools`);
+  console.log('guard: no sandbox policy -> fail-closed except harmless model tools');
+}
+
+// ② 群聊工作目录 + workspace-write：QQ 平台工具与只读检索放行，本地执行面拒绝。
+{
+  const { call } = guardOf({ mode: 'workspace-write', workspaceRoot: CHAT_ROOT });
+  for (const name of ['ask_user_question', 'todo_write', 'read', 'glob', 'grep',
+    'mcp__snowluma__qq_send_message', 'mcp__snowluma-host__snowluma_status', 'mcp__web-search-safe__web_fetch']) {
+    assert.equal(call(name), undefined, `群聊会话应放行 ${name}`);
+  }
+  for (const name of ['bash', 'pwsh', 'write', 'edit', 'create_worktree', 'dev_future_tool']) {
+    assert.equal(typeof call(name), 'string', `群聊会话必须拒绝 ${name}`);
+  }
+  // 群聊会话的路径不得越出临时工作目录。
+  const outside = path.join(root, 'config.json');
+  assert.equal(typeof call('read', { file_path: outside }), 'string', '群聊会话不得读工作目录外的文件');
+  console.log('guard: chat workspace allows QQ MCP + read-only tools, denies local execution');
+}
+
+// ③ 私聊会话按执行体权限条目：read-only 拒绝写盘，danger-full-access 才放行 shell。
+{
+  const readOnly = guardOf({ mode: 'read-only', workspaceRoot: path.join(root, 'state') });
+  assert.equal(typeof readOnly.call('write'), 'string', 'read-only 必须拒绝写盘');
+  assert.equal(readOnly.call('read', { file_path: path.join(root, 'package.json') }), undefined, 'read-only 允许读文件');
+
+  const full = guardOf({ mode: 'danger-full-access', workspaceRoot: path.join(root, 'state') });
+  assert.equal(full.call('bash'), undefined, 'danger-full-access 放行 shell');
+  assert.equal(full.call('create_worktree'), undefined, 'danger-full-access 放行完整工具面');
+  console.log('guard: session permission entries drive local execution');
 }
 // ── state/ 权限收紧（Windows 上 mode 0o600 是空操作，必须动 ACL）的离线守卫 ──────────
 // 这里只做"结构 + 编码"级断言：真正的 icacls/UAC 行为在这个环境里跑不了（沙箱禁止改 ACL），
 // 而**假装测过**比不测更危险，所以明确只钉住下面这些不会骗人的事实。
-import fs from 'node:fs';
 {
   const helperPath = path.join(root, 'scripts/harden-state-acl.mjs');
   assert.ok(fs.existsSync(helperPath), 'ACL 收紧助手必须存在（start.bat 依赖它）');

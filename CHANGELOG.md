@@ -4,6 +4,52 @@
 `0.1.0` 是本仓库**首个自有版本基线**；在此之前的上游时期版本号（v0.3.0 – v1.1.2）与本仓库版本线无关，
 原始记录存档于 [docs/release/legacy/CHANGELOG-v0.3.0-v1.1.2.md](docs/release/legacy/CHANGELOG-v0.3.0-v1.1.2.md)。
 
+## 0.4.0 —— 2026-11-20
+
+把「项目预设 + 权限档」收成三件事：只注入一份预设、权限归执行体、工具面归页面。
+能力档那一层整层删除——它同时携带的东西（行为、权限、工具白名单）现在各有归属，
+会话档案因此升到 v4。规格见 [docs/PRESET_PERMISSION_MODEL.md](docs/PRESET_PERMISSION_MODEL.md)、
+[docs/PROFILES_MODEL.md](docs/PROFILES_MODEL.md)。
+
+### 一份预设
+
+- **注入的预设只有一份**：`profiles/agent-platforms/dsh/render.yml` 不再按能力档描述五份预设，只描述一份 `bridge`（10 条顶层行：`persona` / `tool-pwsh` / `tool-fs` / `tool-fs-search` / `tool-jobs` / `tool-ask-user` / `tool-todo` / `qq-tool-restrict` / `qq-approval-gate` / `compaction`），产物固定为 `artifacts/dsh/qq-agent-presets/presets/bridge.patch.yml`。
+- **直通不是档位，是一个开关**：「使用 Agent 默认预设」＝不传 `agentPreset`，会话直接跑执行体自带的标准模式；关掉就是注入 `bridge`。人格提示词两种模式下都在（注入模式走预置的 `persona` 行，直通模式走唤醒提示词里的能力边界块），不再有第二套链路。
+- **静态人设与运行期边界分离**：预设里的 `persona` 行只写「与行为、权限都无关」的桥接人设；按当前权限变化的能力边界与投递方式由 `src/runtime/safety-prompt.mjs` 的 `buildSafetyPrompt` 生成，挂成唤醒块 `core-safety`（`slot: identity`，priority 95），每条唤醒现算。`agent-instructions` 行删除（AGENTS.md 由 DSH 部署级配置加载）。
+- **不再挂内置 `tool-web`**：联网统一走 `mcp__web-search-safe__*`（已做 SSRF 加固），少一行就少一处要给群聊解释的例外。
+
+### 权限交给执行体
+
+- **权限条目来自执行体自带的目录**：会话档案的 `permission` 存的就是条目名（读 `permissionPresets.catalog()`），桥接不再声明 `read-only / workspace-write / full-ask / full` 四档，也不再在安装期写 `id: permission` 覆盖。
+- **目录里没有就回落**：想要的条目名不在目录里时回落到目录默认（缺省 `workspace-write`），控制台标「已回落」，审计记 `permission.fell_back`——不静默换成别的档，也不假装成功。
+- **改权限立即生效**：`/perm`、控制台会话 PATCH、`/panic` 三处都会即时下发（`/permission <条目名>`），失败如实回报；`/panic` 取目录里最严的条目并逐个会话下发，不再只改档案。
+- **桥接自有工具不再按权限门控**：`src/tools/catalog.mjs` 的 `LEVEL_ALLOWS` / `LEVEL_ASKS` / `platformToolAllowedAt` 全部删除，平台工具按 `tools.yml` 声明注册，准入仍只看既有的命令权限分级（`all` / `admin` / `owner`）。
+
+### 守卫与闸门：执行期判定
+
+- **单预设下只能执行期判定**：`qq-tool-restrict` 与 `qq-approval-gate` 不再读挂载期 `config.profile` / `config.policy`，改为每次调用读 `sandboxPolicy.resolve({ session }).mode` 与工作目录：只读＝只放行读类与白名单，工作区读写＝再加工作目录内的写类，完全访问＝放行读写与命令，但派生与集成类仍拒。
+- **群聊有独立工作目录**：`<state>/chat-workspace`（标记文件 `.qq-bridge-chat-workspace`），守卫据此拒绝读写宿主机真实路径；档案新增 `chatWorkspace` 布尔，旧群聊会话复用时退役重建一次。
+- **派生与集成类恒拒**：`agents` / `plugins` / `schedule` / `sessionQuery` / `mcpResources` / `workflow` / `ralph` / `cordis_inspect_*` / `load_workspace_dependencies` / `dev_*` 在守卫里两层拦截（注册期隐藏 + 执行期拒绝）。
+
+### 工具面回到页面
+
+- **MCP 与技能不再有档级开关**：`src/extensions/preset-policy.mjs` 与整个 `src/capabilities/` 删除，扩展授权改为「页面上启停就是全局默认」；会话创建时按全局默认进入工具面。
+- **工具卡只读**：`sessionToolsCard` 只展示平台声明与权限条目说明（`{ total, permission, note, groups }`），不再按等级求交。
+
+### 控制台
+
+- **会话详情**：新增「使用 Agent 默认预设」开关（对应档案 `agentPreset` 的 `injected` / `agent-default`，`inherit` 跟随全局），权限下拉改由 `GET /api/config/permission` 的 `options` / `labels` / `catalogDefault` 下发，运行卡结论改成「生效：预设 … · 行为 … · 权限 … · 模型 …」。
+- **平台详情**：能力档面板整块删除（`components/capability-panel/` 552 行、`js/permission-levels.js`），Agent 侧的「能力」页改为只读工具面卡，数据来自新的 `GET /api/runtime/tool-catalog`。
+- **全局配置**：权限分区改叫「权限条目」，选项来自执行体目录，保存后按回执重铺。
+
+### 删除清单
+
+`profiles/capabilities/`（含 `direct.yml`）、`profiles/agent-platforms/*/capabilities/`、`src/capabilities/`、`src/extensions/preset-policy.mjs`、`profiles/schemas/capability.schema.json`、`docs/CAPABILITY_CONTRACT.md`、五份旧 `presets/*.patch.yml`、`scripts/build-agent-preset-patches.mjs`、控制台能力档面板与权限级别枚举。
+
+### 门禁
+
+- `test:audit` 127/127；`test:console-ui` 56/56；`verify:repo` 103 通过 / 0 失败；`verify:artifacts` 一致；`verify:persona` 通过（4 项环境降级跳过）；`privacy-scan` 通过。
+
 ## 0.3.1 —— 2026-11-18
 
 每轮唤醒的固定成本从「每轮全量」改成「同一会话只给一次全文」：平台话术与行为约束接入

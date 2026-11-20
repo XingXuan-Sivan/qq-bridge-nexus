@@ -73,7 +73,8 @@ export function alertHtml({
   const desc = description ? `<p class="alert-desc">${esc(description)}</p>` : '';
   const raw = html ? `<div class="alert-body-html">${html}</div>` : '';
   const foot = actions ? `<div class="alert-actions">${actions}</div>` : '';
-  return `<div ${attrs}>${closeBtn}<div class="alert-body">${head}${desc}${raw}${foot}</div></div>`;
+  // 关闭按钮排在正文之后：`.alert-body` 是 flex:1 的整块，按钮跟在它后面才落在右侧。
+  return `<div ${attrs}><div class="alert-body">${head}${desc}${raw}${foot}</div>${closeBtn}</div>`;
 }
 
 export function dismissAlert(id, persist = 'local') {

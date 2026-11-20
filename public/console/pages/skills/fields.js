@@ -1,5 +1,5 @@
-// 技能页字段规格：主列表 + 编辑弹窗 + ZIP 导入弹窗。
-// 所有控件走统一表单；技能正文保留完整 SKILL.md（含 frontmatter），前端不重排 YAML。
+// 技能页字段规格：主列表 + 添加技能弹窗（从仓库安装）。
+// 所有控件走统一表单；技能内容只读：列表动作是查看 / 启停 / 更新 / 删除，没有编辑。
 export const SKILLS_FIELDS = {
   main: {
     fields: [
@@ -11,53 +11,21 @@ export const SKILLS_FIELDS = {
       },
     ],
   },
-  edit: {
+  install: {
     fields: [
       {
         type: 'section',
-        label: '技能',
-        hint: '正文是完整 SKILL.md；frontmatter 必须是 name / description，导入与保存都会校验。',
+        label: '从仓库安装',
+        hint: '支持 owner/repo、https://github.com/owner/repo、…/tree/<分支>/<子目录>，以及 Gitee 仓库；按生态约定找根目录、skills/、dist/skills/ 下的 SKILL.md。',
         card: true,
       },
       {
-        name: 'skillEditId',
+        name: 'skillInstallSource',
         type: 'text',
-        label: 'ID',
-        placeholder: '小写字母开头，例如 group-helper',
-        hint: '保存后不可修改；只用于外部技能目录名。',
-      },
-      {
-        name: 'skillEditContent',
-        type: 'textarea',
-        label: 'SKILL.md',
-        rows: 18,
-        mono: true,
         span: 2,
-        placeholder: '---\nname: 技能名\ndescription: 一句话说明\n---\n\n这里写技能正文。',
-        hint: '保存时会按 frontmatter 校验；只读来源的正文不能改。',
-      },
-    ],
-  },
-  import: {
-    fields: [
-      {
-        type: 'section',
-        label: '导入 ZIP',
-        hint: '压缩包内放一个 SKILL.md（根目录或一级目录均可），其它文件会一并解压到该技能目录。',
-        card: true,
-      },
-      {
-        name: 'skillImportId',
-        type: 'text',
-        label: 'ID',
-        placeholder: '留空则用压缩包一级目录名',
-        hint: '可选；同名技能已存在时会拒绝覆盖。',
-      },
-      {
-        name: 'skillImportFileHost',
-        type: 'custom',
-        span: 2,
-        html: '<div class="field-row"><span class="field-label">ZIP 文件</span><div class="field-control"><input type="file" id="skillImportFile" accept=".zip,application/zip"></div></div>',
+        label: '仓库地址',
+        placeholder: '例如 vercel-labs/skills 或 https://github.com/owner/repo/tree/main/skills/foo',
+        hint: '只读公开仓库；安装后会在列表里显示 owner/repo@短 sha，方便检查更新。',
       },
     ],
   },

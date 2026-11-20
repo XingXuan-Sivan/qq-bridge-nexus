@@ -41,10 +41,12 @@ function ensureStack() {
 /**
  * @param {{
  *   type?: 'info'|'success'|'warning'|'danger',
- *   title?: string, message?: string, duration?: number
+ *   title?: string, message?: string, duration?: number, closable?: boolean
  * }} spec
+ *   `closable`：默认不显示关闭按钮（自动消失的反馈不需要多一个点）；需要常驻或
+ *   手动收起的场景显式传 true。
  */
-export function toast({ type = 'info', title = '', message = '', duration = 3200 } = {}) {
+export function toast({ type = 'info', title = '', message = '', duration = 3200, closable = false } = {}) {
   if (!message && !title) return null;
   const tone = ['success', 'warning', 'danger'].includes(type) ? type : 'info';
   const host = ensureStack();
@@ -56,7 +58,7 @@ export function toast({ type = 'info', title = '', message = '', duration = 3200
     title ? `<strong class="message-title">${esc(title)}</strong>` : '',
     message ? `<p class="message-text">${esc(message)}</p>` : '',
     '</div>',
-    '<button class="message-close" type="button" aria-label="关闭提示">×</button>',
+    closable ? '<button class="message-close" type="button" aria-label="关闭提示">×</button>' : '',
   ].join('');
   host.appendChild(node);
   requestAnimationFrame(() => node.classList.add('is-in'));

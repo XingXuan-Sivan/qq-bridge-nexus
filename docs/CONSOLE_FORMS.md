@@ -207,6 +207,7 @@ span.time-field
 - 多选集合用 `checkboxGroup`；单选集合用 `radioGroup`（卡片样式给互斥的模式选择）。
 - 日期用上面的 `components/date` 组合控件（文本框 + 日历按钮 + 隐藏原生 date）；时间用 `components/time`（同结构）；`datetime-local` 暂未封装，需要时按同一模式补。**不要**用纯文本框 + `YYYY-MM-DD` / `HH:mm` 占位符让用户手打。
 - 下拉框直接写 `<select>`：`components/select/select.js` 会自动包一层 `.select-wrap` 并画自绘箭头（展开时翻转）。页面不要手写箭头、不要给 select 加倍率性的 `appearance` 覆盖。
+- 下拉展开后的列表由**浏览器/系统绘制**，页面 CSS 管不到：`option` 的 `background`/`color` 计算值即使是我们写的，画出来仍是系统高亮（Chromium 的 `appearance:base-select` 在这版 Edge 上只解析、不生效）。所以收起状态的控件统一由 `components.css` 上色，展开层不要写样式，也不要假装能覆盖——真要自定义，只能换成自绘 listbox 组件（另立项）。
 - 同排字段靠 `.cols` + `.col-*` 排布，控件区最小高度 40px、垂直居中，保证基线一致；长文本/提示词用 `span: 2` 占整行。
 ### 控件标尺与五类非字段控件（2026-11-06 落地）
 
@@ -241,7 +242,7 @@ span.time-field
 表格分两层，按需要选：
 
 - **只有表体**：`tableHtml(columns, rows)`，适合卡片里嵌一张小表、或日志这类只读短表。样式仍来自 `components/table/table.css`，页面不要自己写 `<table>` 的边框/表头样式。
-- **分组可折叠**：`groupedTableHtml({ columns, groups, openIndex })` + `initGroupedTables(root)`。`groups` 是 `[{ label, key, rows }]`，每个组产出一行 `<tr class="group-row">`（整行 colspan、可点、可回车/空格）加若干 `<tr class="group-child" hidden>`；`initGroupedTables` 用事件委托绑一次即可（重新渲染 innerHTML 不用重绑），调用方不要再自己写 `tr.group-row` 的点击/样式。
+- **分组可折叠**：`groupedTableHtml({ columns, groups })` + `initGroupedTables(root)`。`groups` 是 `[{ label, key, rows }]`，每个组产出一行 `<tr class="group-row open">`（整行 colspan、可点、可回车/空格）：行内是 `.group-head`（标题 + 条数在左、箭头贴最右），箭头是两根 6×1.6 的短杆在 16×16 盒子中心下方 1.3px 处相接（连同描边墨迹正好以盒心为中心），展开时整块翻 180°，所以两个方向都不上下漂移；下面跟若干 `<tr class="group-child">`。**分组默认全部展开**，折叠是用户临时动作，不记忆。`initGroupedTables` 用事件委托绑一次即可（重新渲染 innerHTML 不用重绑），调用方不要再自己写 `tr.group-row` 的点击/样式。
 - **完整表格**：`dataTableHtml({ columns, rows, search, refresh, filters, pageSize, meta, empty, fit })`，出一个自上而下的固定骨架，页面只提供数据：
 
 ```
@@ -257,6 +258,7 @@ span.time-field
 3. 交互统一由 `initDataTables(root, { onRefresh })` 绑定（幂等，重复调用不会重复绑）。`onRefresh` 是页面提供的「重读数据」动作，默认什么都不做。
 4. `search` / `refresh` / `filters` 都是可选项：短表只给表体、或只给分页，不必凑齐。
 5. 分页默认每页 20 条、可选 10/20/50；页码 ≤ 7 页全列，更多时首尾 + 当前页 ±1 + 省略号。
+6. 行内操作按钮一律包一层 `<div class="row-actions">`（`table.css`，`display:flex; gap:6px`），不要靠标签之间的空白当间距——按钮是 `inline-flex`，裸拼出来的间距随源码换行漂移，和别的表格对不齐。
 6. 表格在折叠的 `<details>` 里时，行有布局但被祖先裁掉——浏览器回归里点击前必须先展开分组（`reveal('#id')`），这不是组件问题。
 7. **分栏页（tab）的标签条要和它的内容在同一张卡里**，且标签条紧贴内容顶部（`slang` 页的 `.card > .slang-tabs { margin: 10px 0 0 }`）。标签留在页头卡、表格在下一张卡时，视觉上会被卡片边界切断，用户会当成「标签和内容断开」。
 8. 分栏切换、批量操作条这类**页面结构**也算「控件」：它们写在 `fields.js` 的 `html` 规格里、由 `renderFields` 注入（`SLANG_FIELDS.tabs` / `barCandidate` …），`page.html` 只留 `<div data-slang-fields="...">` 宿主，手写控件棘轮才会归零。
@@ -385,7 +387,7 @@ span.time-field
 
 约定：
 
-1. 工具栏进 `toolbar` 槽，内容仍由 `tableToolbarHtml({ refresh, filters, search, meta, actions })` 生成；不要再单独拼一行「刷新 + 筛选 + 搜索」，槽内搜索框由组件按整栏撑开。
+1. 工具栏进 `toolbar` 槽，内容仍由 `tableToolbarHtml({ refresh, filters, search, meta, actions, sideLeading })` 生成；不要再单独拼一行「刷新 + 筛选 + 搜索」，槽内搜索框由组件按整栏撑开。`sideLeading` 让右侧那一组（统计 + actions）独占一行，并铺满整行：`sideLeading` 贴行首，统计与 actions 推右端。
 2. 右栏每一节都是 `cardHtml()` 的一张卡（MCP 是「属性」+「工具」两张），`split-detail` 已是 flex column 并给 16px 间距，页面 css 不再写详情样式。
 3. **卡头只放标题**：1024 屏右栏内容区约 285px，标题与三四个按钮抢同一行会折行；写操作放进正文的 `inlineActions({ items })`，按钮用 item 的 `attrs` 带上 `data-xxx` 与条目 id。
 4. 键值类小表传 `fit: true`（见上节约定 9），否则 1000px 最小宽度会把卡撑破。
@@ -449,7 +451,8 @@ span.time-field
 | 组件 | 入口 | 说明 |
 | --- | --- | --- |
 | 标签 | `tag/tag.js` | `tag(text, { type, size, title })`；`type` = default/primary/success/warning/danger/info。旧 `.pill*` 已删除，页面不再手写标签样式。 |
-| 提示条 | `alert/alert.js` | `alertHtml({ id, type, title, description, closable, boxed, persist })`；`persist` = local（刷新后仍关闭）/ session（本次会话）/ none。`boxed: true` 是整圈边框的说明卡形态（`.alert--boxed`），默认只有左侧竖色条。`hydrateAlerts(root)` 负责恢复关闭状态，`resetAlert(id)` 可重新显示。 |
+| 提示条 | `alert/alert.js` | `alertHtml({ id, type, title, description, closable, boxed, persist })`；`persist` = local（刷新后仍关闭）/ session（本次会话）/ none。`boxed: true` 是整圈边框的说明卡形态（`.alert--boxed`），默认只有左侧竖色条。`hydrateAlerts(root)` 负责恢复关闭状态，`resetAlert(id)` 可重新显示。关闭按钮排在正文之后（右侧）。 |
+| 信息卡 | `css/components.css` 的 `.tip-card` | hover / 悬停提示的浮层外观（圆角、边框、`--shadow-pop`、等宽数字）；页面只负责算 `left/top`，不要再各写一套 `.xxx-tip` 样式。图表的 `#usageChartTip` 已改用它。 |
 | 浮层提示 | `message/message.js` | `toast({ type, title, message, duration })`；旧 `showConsoleToast` 保留为薄包装。`setMsg/clearMsg` 仍用于表单行内状态。 |
 | 折叠面板 | `collapse/collapse.js` | `collapseHtml({ id, title, body, open })`；页面级展开记忆由 `initGroups()` 统一负责（不要再用 `persist` 叠一套存储）。 |
 | 卡片 | `card/card.js` | `cardHtml({ id, title, note, description, actions, body, footer })`、`mountCard(host, spec)`。页面卡片一律由 JS 生成，`page.html` 只留容器与宿主。 |

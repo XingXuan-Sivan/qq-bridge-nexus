@@ -111,11 +111,11 @@ export function createBuiltinCommands(deps) {
 
   return [
     {
-      id: 'reset', name: '/reset', aliases: ['/new'], scope: 'all', permission: 'owner',
+      id: 'reset', name: '/reset', aliases: ['/new'], scope: 'all', permission: 'admin',
       group: '会话', help: '重置本会话上下文，下次消息开新会话', handler: commandReset,
     },
     {
-      id: 'role', name: '/role', scope: 'all', permission: 'owner',
+      id: 'role', name: '/role', scope: 'all', permission: 'admin',
       group: '人格', help: '查看/切换本会话的人格卡（off 不挂卡，default 回全局）', handler: commandRole,
     },
     {

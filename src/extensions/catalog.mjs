@@ -21,7 +21,7 @@ export function createExtensionCatalog({ skillIndex, mcpInventory, extraMcp = nu
       name: String(entry?.name ?? entry?.id ?? ''),
       description: String(entry?.description ?? ''),
       path: String(entry?.dir ?? entry?.path ?? ''),
-      source: String(entry?.source ?? 'builtin'),
+      source: String(entry?.source ?? 'external'),
       editable: entry?.editable === true,
       active: entry?.active !== false,
     })).filter((entry) => entry.id);

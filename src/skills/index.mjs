@@ -36,6 +36,7 @@ export function formatSkillLine(entry, { maxDescriptionChars = 40 } = {}) {
  * @param {string[]} opts.roots 技能根目录，按优先级排列（同名技能取第一个）
  * @param {Array<{dir:string,source?:string,editable?:boolean}>} [opts.rootMeta] 每个根目录的来源/可编辑元数据
  * @param {() => Array<object>} [opts.extraSkills] 额外技能（用户目录；active=false 的不注入）
+ * @param {(entry:{id:string,source:string}) => boolean} [opts.isActive] 只读来源的启停状态（用户目录自带宽 active）
  * @param {number} [opts.maxEntries] 最多列几条（默认 12）
  * @param {number} [opts.maxDescriptionChars] 每条描述最多几个字（默认 40）
  * @param {number} [opts.ttlMs] 扫描结果缓存时长（默认 60s；技能目录变化不频繁，避免每轮唤醒都读盘）
@@ -46,6 +47,7 @@ export function createSkillIndex({
   roots = [],
   rootMeta = [],
   extraSkills = null,
+  isActive = null,
   maxEntries = 12,
   maxDescriptionChars = 40,
   ttlMs = 60000,
@@ -77,7 +79,7 @@ export function createSkillIndex({
           name: String(item?.name ?? id),
           description: String(item?.description ?? ''),
           dir: String(item?.path ?? item?.dir ?? ''),
-          source: String(item?.source ?? 'user'),
+          source: String(item?.source ?? 'internal'),
           editable: item?.editable !== false,
           active: item?.active !== false,
         });
@@ -108,21 +110,27 @@ export function createSkillIndex({
         const id = name;
         if (seen.has(id)) continue; // 同名只认优先级更高的那个根
         seen.add(id);
+        const source = String(meta.source ?? 'external');
         entries.push({
           id,
           name: parsed.name || id,
           description: parsed.description,
           dir: skillDir,
-          source: String(meta.source ?? 'builtin'),
+          source,
           editable: meta.editable === true,
-          active: true,
+          active: typeof isActive === 'function' ? isActive({ id, source }) !== false : true,
         });
       }
     }
     return entries;
   }
 
-  function list({ includeInactive = false } = {}) {
+  /**
+   * @param {object} [options]
+   * @param {boolean} [options.includeInactive] 连已停用的技能一起返回（控制台列表用）
+   * @param {string[]|null} [options.sources] 只要这些来源的技能；null 表示不按来源过滤
+   */
+  function list({ includeInactive = false, sources = null } = {}) {
     const at = now();
     if (!cache || at - cache.at >= ttlMs) {
       try {
@@ -132,16 +140,24 @@ export function createSkillIndex({
         cache = { at, entries: [] };
       }
     }
-    return includeInactive ? cache.entries : cache.entries.filter((entry) => entry.active !== false);
+    const only = Array.isArray(sources) ? new Set(sources.map(String)) : null;
+    let entries = includeInactive ? cache.entries : cache.entries.filter((entry) => entry.active !== false);
+    if (only) entries = entries.filter((entry) => only.has(String(entry.source ?? '')));
+    return entries;
   }
 
   /**
    * 生成注入块文本。行数有上限（标题 1 行 + maxEntries 行 + 溢出提示 1 行），字数再兜一层。
    * 返回空串表示「没有可用技能」，调用方据此整块跳过。
+   * @param {object} [options]
+   * @param {number} [options.maxChars]
+   * @param {number} [options.limit]
+   * @param {string[]|null} [options.ids]
+   * @param {string[]|null} [options.sources] 只要这些来源的技能（关掉外部技能注入时传项目内来源）
    */
-  function render({ maxChars = 1200, limit = maxEntries, ids = null } = {}) {
+  function render({ maxChars = 1200, limit = maxEntries, ids = null, sources = null } = {}) {
     const only = Array.isArray(ids) ? new Set(ids) : null;
-    const entries = list().filter((entry) => !only || only.has(entry.id));
+    const entries = list({ sources }).filter((entry) => !only || only.has(entry.id));
     if (!entries.length) return '';
     const budget = Number(maxChars) > 0 ? Number(maxChars) : 1200;
     const cap = Number.isInteger(limit) && limit > 0 ? limit : maxEntries;

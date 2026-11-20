@@ -29,7 +29,6 @@ function behaviorTable(rows) {
     groups.get(name).push(entry);
   }
   return groupedTableHtml({
-    openIndex: 0,
     columns: [
       { label: '指令', width: 200 },
       { label: '所属', width: 118 },

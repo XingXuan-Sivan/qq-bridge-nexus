@@ -23,3 +23,56 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+
+/* 查看弹窗里的 SKILL.md：保留原始换行，长行折行，超出高度内部滚动。 */
+.skill-body-head {
+  margin: 14px 0 6px;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+/* 从仓库安装：地址读出来的技能清单，标题行点出仓库与提交。 */
+.skill-install-result {
+  margin-top: 14px;
+}
+
+.skill-install-head {
+  margin-bottom: 8px;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.skill-install-empty {
+  padding: 12px 0;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.skill-pick {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  cursor: pointer;
+}
+
+.skill-origin {
+  margin-top: 2px;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.skill-body {
+  margin: 0;
+  padding: 12px 14px;
+  max-height: 360px;
+  overflow: auto;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface-sunken);
+  color: var(--text);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  line-height: 1.6;
+  white-space: pre-wrap;
+  word-break: break-word;
+}

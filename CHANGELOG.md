@@ -34,6 +34,12 @@
 ### 工具面回到页面
 
 - **MCP 与技能不再有档级开关**：`src/extensions/preset-policy.mjs` 与整个 `src/capabilities/` 删除，扩展授权改为「页面上启停就是全局默认」；会话创建时按全局默认进入工具面。
+- **MCP 页直接启停**：外部 server 的每一行都有常驻启用开关（`PATCH /api/extensions/mcp/:id { enabled }`），停用后 `status` 显示「已停用」、hub 拒绝调用；内置 server 由安装期写进执行体配置，页面上明确标注不可停用。
+- **技能页两条开关**：表格工具栏（搜索框右侧）的「注入外部技能」是全局开关，关掉后桥接根本不读外部目录（唤醒提示与清单里都不出现外部技能，来源筛选也随之隐藏）；每个技能（含外部来源）都能单独启停。
+- **技能只读与单一内部目录**：内部技能只有 `extensions/skills/<id>/SKILL.md` 一处（仓库 `skills/` 那一路删除），其余来源一律算外部；页面移除编辑入口，查看弹窗给属性表（名称 / ID / 来源 / 状态 / 说明 / 路径 / 大小 / 更新时间）+ 完整 `SKILL.md`，内容通过文件修改。
+- **技能从仓库安装**：ZIP 导入与手写 `SKILL.md` 的表单整条移除，「添加技能」这一个按钮就直接开仓库安装（对齐 `npx skills add`）——`POST /api/extensions/skills/discover` 列技能（根目录 / `skills/` / `dist/skills/`），`POST /…/install` 拉选中的几个；来源与 sha 记在 `state/extensions/skill-sources.json`，`check-updates` 与 `:id/update` 负责检查与覆盖安装（旧版本备份到 `state/extensions/skill-backups/`）。抓取只走 GitHub/Gitee 的 https 域名，有单文件 / 总量 / 文件数上限与路径边界。
+- **消息提示统一走组件**：toast 改视口顶部居中堆叠、底色/文字/圆角/阴影全用令牌、整圈边框并按语气给标题上色，默认不带关闭按钮；技能页的「只读内部技能」说明条改用 Alert 自带的关闭按钮（本次会话内记住关闭）；人格页原先手写的 `.layer-note` 说明卡换成 Alert 的 `boxed` 变体，关闭按钮收成 22×22 的图标按钮并排到右侧。
+- **浮层回到全局样式**：消耗走势的悬停信息卡抽成公共 `.tip-card`（整圈边框 + 阴影 + 等宽数字，页面只管定位），页面不再自带一套浮层配色。
 - **工具卡只读**：`sessionToolsCard` 只展示平台声明与权限条目说明（`{ total, permission, note, groups }`），不再按等级求交。
 
 ### 控制台
@@ -41,6 +47,10 @@
 - **会话详情**：新增「使用 Agent 默认预设」开关（对应档案 `agentPreset` 的 `injected` / `agent-default`，`inherit` 跟随全局），权限下拉改由 `GET /api/config/permission` 的 `options` / `labels` / `catalogDefault` 下发，运行卡结论改成「生效：预设 … · 行为 … · 权限 … · 模型 …」。
 - **平台详情**：能力档面板整块删除（`components/capability-panel/` 552 行、`js/permission-levels.js`），Agent 侧的「能力」页改为只读工具面卡，数据来自新的 `GET /api/runtime/tool-catalog`。
 - **全局配置**：权限分区改叫「权限条目」，选项来自执行体目录，保存后按回执重铺。
+- **会话列表**：行内操作按钮统一包进 `.row-actions`（6px 间距），与定时任务等表格对齐。
+- **命令页**：分组默认全部展开；组头箭头由两根短杆拼成、墨迹以盒心为中心，展开时整块翻 180°（两个方向都不上下漂移），贴行尾并与标题垂直居中对齐。`/reset`（别名 `/new`）与 `/role` 的默认权限由「所有者」调为「管理员」。
+- **MCP 页**：外部 server 卡片的删除按钮改成两根短杆画的居中 ×，圆底只在按钮自身悬停/聚焦时出现（行悬停只负责显形）；「新增 MCP」挪到统计那一行的行首（与「N 个 server · M 个工具」同一行、两端对齐），表格工具栏为此新增 `sideLeading` 插槽。
+- **配置样例**：`config.example.json` 按现行 `config.json` 重写（清掉 `agentPreset` 字符串、`runtime.defaultPlan`、`admin` 的 L1–L3、`permission.allowFull` 等旧键，补齐 `access`/`admins`/`plugins`/`scheduler`/`silence`/`skills.injectExternal`），顶层键与实盘配置一一对应。
 
 ### 删除清单
 
@@ -48,7 +58,7 @@
 
 ### 门禁
 
-- `test:audit` 127/127；`test:console-ui` 56/56；`verify:repo` 103 通过 / 0 失败；`verify:artifacts` 一致；`verify:persona` 通过（4 项环境降级跳过）；`privacy-scan` 通过。
+- `test:audit` 128/128；`test:console-ui` 58/58；`verify:repo` 103 通过 / 0 失败；`verify:artifacts` 一致；`verify:persona` 通过（4 项环境降级跳过）；`privacy-scan` 通过。
 
 ## 0.3.1 —— 2026-11-18
 

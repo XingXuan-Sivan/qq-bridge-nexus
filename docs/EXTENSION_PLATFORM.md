@@ -26,6 +26,8 @@
 
 ### 1.1 控制台现状
 
+> 本节记录 2026-11-08 评审时的现状；技能页的现行行为（单一内部目录、内容只读、查看弹窗、工具栏注入开关）见 §6。
+
 | 页面 | 现在能做什么 | 缺口 |
 | --- | --- | --- |
 | 插件 | 列表、启停、重载、详情、zip/目录安装、卸载、注入块、运行设置 | 插件配置不可改；无测试/日志/市场；`plugins.<id>.config` 只读 |
@@ -79,7 +81,7 @@
 | 类型 | 说明 | 权威源 | 运行态 |
 | --- | --- | --- | --- |
 | `mcp` | 一个 MCP server（stdio / SSE / Streamable HTTP）及其工具 | `extensions/mcp/<id>/server.json`，内置 server 仍由 `src/mcp-*.js` 提供 | 连接、工具清单、健康、错误 |
-| `skill` | 一份 `SKILL.md`，只注入 name/description，正文按需读 | `extensions/skills/<id>/SKILL.md`，内置来源 `DSH_HOME/skills`、仓库 `skills/`、插件自带 skills | 扫描结果、启用状态 |
+| `skill` | 一份 `SKILL.md`，只注入 name/description，正文按需读 | 内部 `extensions/skills/<id>/SKILL.md`；外部 `DSH_HOME/skills`、`skills.dirs` 额外目录 | 扫描结果、启用状态 |
 | `plugin` | 桥接进程内插件（钩子 / 人格 provider / 命令 / 注入块） | `plugins/<id>/plugin.json` + `plugins.json` | 加载状态、钩子、调用计数 |
 | `preset` | DSH agent preset（提示词、工具面、compaction） | `profiles/agent-platforms/dsh/render.yml` | 安装后的 patch / 当前会话的 `agentPreset` 开关 |
 
@@ -110,16 +112,19 @@ preset:builtin/chat-v2
 ```text
 extensions/                     # 数据型扩展（可备份、可导出）
   mcp/<id>/server.json          # 外部 MCP 描述（含 transport、args、env 引用）
-  skills/<id>/SKILL.md          # 技能正文 + frontmatter
+  skills/<id>/SKILL.md          # 技能正文 + frontmatter（内部技能的唯一目录）
   sources.json                  # 市场源配置（registry / github / local）
 src/extensions/                 # 实现代码
   catalog.mjs                   # 合并内置/外部，产出统一 catalog
-  hub/                          # MCP Hub（对 DSH 暴露）
-  mcp/                          # 外部 MCP client、生命周期、探测
-  skills/                       # 技能扫描/安装/启用（复用 src/skills）
-  market/                       # source adapter、安装、回滚
+  hub.mjs                       # MCP Hub（对 DSH 暴露）
+  mcp-store.mjs                 # 外部 MCP 描述读写
+  skill-store.mjs               # 技能落盘（写入 / 安装 / 启停 / 删除）
+  skill-source.mjs              # 仓库来源（地址解析 / 发现 / 抓取 / 来源记录）
+src/skills/                     # 技能索引（扫描 / 渲染 / 缓存）
 state/extensions/               # 运行态（不提交）
-  runtime.json                  # 每个 server 的连接/工具/健康状态
+  skills-state.json             # 每个技能的启停（只读来源也记在这里）
+  skill-sources.json            # 从仓库安装的来源与 sha
+  skill-backups/                # 覆盖安装前的旧版本备份
   logs/<server-id>.log          # stderr 环形日志
   staging/                      # 安装临时目录
 ```
@@ -355,23 +360,28 @@ MCP 页面合并「工具参考」：
 
 ### 6.1 数据与发现
 
-- 外部技能：`extensions/skills/<id>/SKILL.md`；frontmatter 至少 `name`、`description`，可选 `version`、`tags`。
-- 内置来源：`DSH_HOME/skills`、仓库 `skills/`、插件自带 `<plugin>/skills/**`；catalog 合并，不复制。
-- 同名优先级：`extensions/skills`（用户管理）→ `DSH_HOME/skills` → 仓库 `skills/` → 插件（只读）；同名时标注来源，不静默覆盖。
-- 只读来源（插件、仓库内置）在 UI 显示「内置/只读」，不可编辑/删除。
+- **内部技能**：`extensions/skills/<id>/SKILL.md`，这是唯一由桥接管理的技能目录；frontmatter 至少 `name`、`description`，可选 `version`、`tags`。
+- **外部技能**：`DSH_HOME/skills/**` 与配置 `skills.dirs` 里的额外目录。除此之外的来源一律算外部，桥接不改这些目录里的任何文件。
+- 同名优先级：内部（`extensions/skills`）→ `DSH_HOME/skills` → 额外目录；同名时标注来源，不静默覆盖。
+- 内容只读：页面不提供编辑入口（用户拍板），正文一律通过文件修改；`PATCH` 带 `content` 时只对内部技能生效，其余返回 403。
 
 ### 6.2 启用与注入
 
-- 全局开关：`skills.enabled` 与单技能 `active`。
-- 预设授权：preset 的 `extensions.skills.allow`；只注入被授权技能的 `name + description + 路径`，正文由模型按需读（渐进披露）。
-- 注入块继续用 `core-skills`，但数据源改为 catalog 的可见技能；行数/字数上限沿用现有配置。
+- 全局开关：`skills.injectExternal`（技能页表格工具栏）。关掉后桥接不读外部目录，`core-skills` 与技能清单里都不出现外部来源的技能。
+- 单技能开关：任何来源都能单独启停（`PATCH /api/extensions/skills/:id { active }`），状态记在 `state/extensions/skills-state.json` 的 `active` 表，只读来源也不例外；内部技能可删除，外部技能不可删除。
+- 注入内容：只注入启用中技能的 `name + description + 路径`，正文由模型按需读（渐进披露）。
+- 注入块 `core-skills`，数据源是技能索引的可见条目；行数/字数上限沿用现有配置。
 - 技能内声明的脚本/工具在当前阶段**不执行**；那是插件或 MCP 的职责。以后 `skill` 工具单独讨论。
 
 ### 6.3 管理操作
 
-- 导入：zip（含一个 `SKILL.md`）或从 GitHub 目录；staging 校验 frontmatter、大小、路径穿越后落盘。
-- 编辑：文本编辑器改 `SKILL.md`；保存前校验 YAML、名称唯一；写前备份。
-- 启停/删除：只允许用户管理来源；内置只读。
+- 从仓库安装：`POST /api/extensions/skills/discover` 先列出仓库里的技能，`POST /api/extensions/skills/install` 再拉选中的那几个。地址支持 `owner/repo`、`https://github.com|gitee.com/owner/repo`、`…/tree/<ref>/<子目录>` 与 `git@` 形式；发现顺序对齐 `npx skills add`（仓库根 `SKILL.md` → `skills/<name>/SKILL.md` → `dist/skills/<name>/SKILL.md`）。
+- 抓取边界：只读 `api.github.com`、`raw.githubusercontent.com`、`gitee.com`，只走 https、不跟随重定向、15 秒超时；单文件 ≤1MB、单个技能 ≤25MB / ≤1000 文件、拒绝 `..` 路径；内容必须过 `validateSkillText` 才落盘，先写临时目录再整体 rename。
+- 来源记录：`state/extensions/skill-sources.json` 记 `{ host, owner, repo, ref, dir, blob, sha, installedAt }`；列表里显示 `owner/repo@短 sha`。
+- 检查更新：`POST /api/extensions/skills/check-updates` 按记录重新读仓库树、比对 `SKILL.md` 的 blob；有更新时行内出现「更新」，`POST /api/extensions/skills/:id/update` 覆盖安装（旧版本先备份到 `state/extensions/skill-backups/`）。
+- 添加技能：控制台里「添加技能」就是安装入口（打开仓库地址弹窗），不再有手写 `SKILL.md` 的表单；内部技能直接改磁盘上的 `extensions/skills/<id>/SKILL.md`。
+- 查看：弹窗里给属性表（名称 / ID / 来源 / 状态 / 说明 / 路径 / 大小 / 更新时间）+ 完整 `SKILL.md` 正文。
+- 启停：任何来源都可以；删除：只允许内部来源。
 - 控制台不提供「运行技能」按钮；技能是提示词资产，不是进程。
 
 ---
@@ -525,9 +535,13 @@ P0 验收：`compress` 可被调用；`test-preset-local-tools.mjs` 把 `compres
 | POST | `/api/extensions/mcp/:id/test` | 临时连接测试 |
 | POST | `/api/extensions/mcp/:id/refresh` | 重新发现工具 |
 | GET | `/api/extensions/mcp/:id/logs` | stderr 环形日志 |
-| POST | `/api/extensions/skills/import` | zip / GitHub 导入 |
-| PATCH | `/api/extensions/skills/:id` | 编辑/启停 |
-| DELETE | `/api/extensions/skills/:id` | 删除用户技能 |
+| POST | `/api/extensions/skills/discover` | 按仓库地址发现技能（不落盘） |
+| POST | `/api/extensions/skills/install` | 从仓库安装选中的技能 |
+| POST | `/api/extensions/skills/check-updates` | 比对已装技能的来源 sha |
+| POST | `/api/extensions/skills/:id/update` | 更新单个从仓库安装的技能 |
+| GET | `/api/extensions/skills/:id` | 技能详情（正文 + 文件信息） |
+| PATCH | `/api/extensions/skills/:id` | 启停（任何来源）；改内容只对内部技能 |
+| DELETE | `/api/extensions/skills/:id` | 删除内部技能（外部技能 403） |
 | GET | `/api/extensions/presets` | 预设列表/结构 |
 | PATCH | `/api/extensions/presets/:id` | 结构化保存 |
 | PUT | `/api/extensions/presets/:id/yaml` | YAML 高级保存（校验 + diff） |
@@ -589,7 +603,7 @@ P0 验收：`compress` 可被调用；`test-preset-local-tools.mjs` 把 `compres
 - 预设只读展示 + 工具面只读卡；扩展启停是全局的（MCP `enabled` / 技能 `active`）；`compress` 归入 compaction 区块。
 - 验收：改预设不手工 build；保存失败可回滚；危险工具必须显式声明并给出警告；未知工具被拒绝。
 
-**2026-11-09 状态：P3 技能管理与插件 configSchema 子批已实现并验收。** 技能：外部技能存 `extensions/skills/<id>/SKILL.md`，状态 `state/extensions/skills-state.json`，备份 `state/extensions/skill-backups/`；支持新增、ZIP 导入（根目录或单层目录、无路径穿越、≤4MB/200 文件）、编辑、启停、删除，只读来源（DSH_HOME、仓库、额外目录）只能查看。`GET/POST /api/extensions/skills`、`POST /api/extensions/skills/import`、`GET/PATCH/DELETE /api/extensions/skills/<id>`；Hub `ext_describe` 支持 `skill` 读正文；`core-skills` 注入按技能页的 `active` 过滤（全局默认，不再按预设）。插件：`plugin.json` 可选 `configSchema`（受支持的 JSON Schema 子集），`PATCH /api/plugins/<id>/config` 写 `plugins.json` 并重载，`POST /api/plugins/<id>/test` 只校验；插件详情用 schema 动态表单 + 测试/日志，无 schema 显示原始 config。验收：`test-skill-store` 3/3、`test-plugin-config-schema` 4/4、技能/catalog/hub 相关 14/14、插件内核/清单 21/21、static 全过、UI 31/31、audit 101/101；真机 API 往返、ZIP 导入、启停/删除、Hub 技能正文、插件 config PATCH/test 与详情表单均通过。偏差见 E13/E14。预设编辑器随后完成：`src/presets/store.mjs` 以 `profiles/agent-platforms/dsh/agents/<id>/` 为源，提供元数据/扩展授权/YAML 读取写入、备份与 apply/rollback；`/api/extensions/presets` 系列 API；控制台新增预设页（列表 + 内联三段编辑器），保存前校验 YAML，应用执行 build + setup-dsh，失败回滚。`test-preset-store` 5/5、static 全过、UI 32/32、audit 102/102，真机 GET/PUT/validate/apply/rollback 均通过；共用 guard 无法按 preset 放行原生工具，见 E15。
+**2026-11-09 状态：P3 技能管理与插件 configSchema 子批已实现并验收。**（现行口径见 §6：技能内容只读，来源只有内部 / DSH_HOME / 额外目录三类。）技能：内部技能存 `extensions/skills/<id>/SKILL.md`，状态 `state/extensions/skills-state.json`，备份 `state/extensions/skill-backups/`；支持新增、从仓库安装、启停、删除，只读来源（DSH_HOME、额外目录）只能查看正文。当时另有 ZIP 导入（已由仓库安装取代）。`GET/POST /api/extensions/skills`、`POST /api/extensions/skills/import`、`GET/PATCH/DELETE /api/extensions/skills/<id>`；Hub `ext_describe` 支持 `skill` 读正文；`core-skills` 注入按技能页的 `active` 过滤（全局默认，不再按预设）。插件：`plugin.json` 可选 `configSchema`（受支持的 JSON Schema 子集），`PATCH /api/plugins/<id>/config` 写 `plugins.json` 并重载，`POST /api/plugins/<id>/test` 只校验；插件详情用 schema 动态表单 + 测试/日志，无 schema 显示原始 config。验收：`test-skill-store` 3/3、`test-plugin-config-schema` 4/4、技能/catalog/hub 相关 14/14、插件内核/清单 21/21、static 全过、UI 31/31、audit 101/101；真机 API 往返、ZIP 导入、启停/删除、Hub 技能正文、插件 config PATCH/test 与详情表单均通过。偏差见 E13/E14。预设编辑器随后完成：`src/presets/store.mjs` 以 `profiles/agent-platforms/dsh/agents/<id>/` 为源，提供元数据/扩展授权/YAML 读取写入、备份与 apply/rollback；`/api/extensions/presets` 系列 API；控制台新增预设页（列表 + 内联三段编辑器），保存前校验 YAML，应用执行 build + setup-dsh，失败回滚。`test-preset-store` 5/5、static 全过、UI 32/32、audit 102/102，真机 GET/PUT/validate/apply/rollback 均通过；共用 guard 无法按 preset 放行原生工具，见 E15。
 
 ### P4 市场与 GitHub source
 

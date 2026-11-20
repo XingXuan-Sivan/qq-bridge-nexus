@@ -67,17 +67,18 @@ export function tableHtml(columns, rows) {
 /**
  * 分组可折叠表格：一个组 = 一行组头（整行 colspan）+ 若干子行。
  * 组头点击/回车折叠，子行用 hidden 属性显隐（不重建 DOM，筛选后重新渲染仍然可用）。
- * @param {{columns: Array<{label:string, width?:number|string}>, groups: Array<{label:string, key?:string, rows: Array<Array<string>>}>, openIndex?: number}} options
+ * 分组默认全部展开：分类是「一眼看全」的信息，折叠只是临时收起某一段。
+ * @param {{columns: Array<{label:string, width?:number|string}>, groups: Array<{label:string, key?:string, rows: Array<Array<string>>}>}} options
  */
-export function groupedTableHtml({ columns = [], groups = [], openIndex = 0 } = {}) {
+export function groupedTableHtml({ columns = [], groups = [] } = {}) {
   const head = `<thead><tr>${columns.map((column) => `<th>${esc(column.label)}</th>`).join('')}</tr></thead>`;
   const body = groups.map((group, index) => {
     const key = group.key ?? group.label ?? String(index);
-    const open = index === openIndex;
-    const groupRow = `<tr class="group-row${open ? ' open' : ''}" data-group="${esc(key)}" tabindex="0" role="button" aria-expanded="${open ? 'true' : 'false'}">`
-      + `<td colspan="${columns.length}"><span class="caret" aria-hidden="true">▸</span> ${esc(group.label || '')}`
-      + `${group.rows.length ? ` <span class="meta">${group.rows.length} 条</span>` : ''}</td></tr>`;
-    const childRows = group.rows.map((cells) => `<tr class="group-child" data-group="${esc(key)}"${open ? '' : ' hidden'}>`
+    const groupRow = `<tr class="group-row open" data-group="${esc(key)}" tabindex="0" role="button" aria-expanded="true">`
+      + `<td colspan="${columns.length}"><div class="group-head"><span>${esc(group.label || '')}</span>`
+      + `${group.rows.length ? `<span class="meta">${group.rows.length} 条</span>` : ''}`
+      + '<span class="caret" aria-hidden="true"></span></div></td></tr>';
+    const childRows = group.rows.map((cells) => `<tr class="group-child" data-group="${esc(key)}">`
       + cells.map((cell) => `<td>${cell}</td>`).join('') + '</tr>').join('');
     return groupRow + childRows;
   }).join('');
@@ -153,9 +154,11 @@ function pagerHtml(page, pages) {
  * @param {string} [options.meta] 右侧统计文案
  * @param {string} [options.metaId] 统计文案的 id（需要动态改文案时用）
  * @param {string} [options.actions] 右侧动作按钮 HTML
+ * @param {string} [options.extra] 搜索框之后的行内附注（例如页内开关）
+ * @param {string} [options.sideLeading] 统计文案之前的按钮 HTML（主操作想和统计同行时用）
  */
-export function tableToolbarHtml({ refresh = false, filters = [], search = null, meta = '', metaId = '', actions = '' } = {}) {
-  const hasToolbar = Boolean(search || refresh || filters.length || meta || actions);
+export function tableToolbarHtml({ refresh = false, filters = [], search = null, meta = '', metaId = '', actions = '', extra = '', sideLeading = '' } = {}) {
+  const hasToolbar = Boolean(search || refresh || filters.length || meta || actions || extra || sideLeading);
   if (!hasToolbar) return '';
   const filterHtml = filters.map((filter) => `<select class="table-filter"${filter.domId ? ` id="${esc(filter.domId)}"` : ''} data-filter="${esc(filter.id || filter.label)}" aria-label="${esc(filter.label)}">`
     + filter.options.map((option) => `<option value="${esc(option.value)}"${String(option.value) === String(filter.value ?? '') ? ' selected' : ''}>${esc(option.label)}</option>`).join('')
@@ -177,8 +180,10 @@ export function tableToolbarHtml({ refresh = false, filters = [], search = null,
       ${refreshHtml}
       ${filterHtml}
       ${searchHtml}
+      ${extra}
     </div>
-    <div class="table-toolbar-side">
+    <div class="table-toolbar-side${sideLeading ? ' table-toolbar-side--leading' : ''}">
+      ${sideLeading}
       ${meta ? `<span class="table-toolbar-meta"${metaId ? ` id="${esc(metaId)}"` : ''} data-table-meta data-table-meta-fixed>${esc(meta)}</span>` : ''}
       ${actions}
     </div>
@@ -220,8 +225,9 @@ export function dataTableHtml({
   pager = true,
   fit = false,
   select = null,
+  toolbarExtra = '',
 }) {
-  const toolbar = tableToolbarHtml({ refresh, filters, search, meta, actions });
+  const toolbar = tableToolbarHtml({ refresh, filters, search, meta, actions, extra: toolbarExtra });
   const footer = pager
     ? `<div class="table-footer" data-table-footer>
     <span class="table-footer-summary" data-table-summary></span>

@@ -29,6 +29,13 @@ MCP 与技能的启停变成**全局**工具面。自维护的权限四档与承
 ### 工具面回到页面
 
 - **MCP 与技能不再有档级开关**：`src/extensions/preset-policy.mjs` 与整个 `src/capabilities/` 删除，扩展授权改为「页面上启停就是全局默认」，会话创建时按全局默认进入工具面。
+- **MCP 页直接启停**：外部 server 每行常驻启用开关（`PATCH /api/extensions/mcp/:id { enabled }`），停用后状态显示「已停用」、hub 拒绝调用；内置 server 由安装期写进执行体配置，页面上标注不可停用。
+- **技能页两条开关**：表格工具栏（搜索框右侧）的「注入外部技能」是全局开关，关掉后桥接不读外部目录（清单与唤醒提示都不出现外部技能，来源筛选随之隐藏）；每个技能（含外部来源）可单独启停，内容一律只读——页面没有编辑入口，查看弹窗给属性表 + 完整 `SKILL.md`，删除只允许内部技能。
+
+### 技能的目录与来源
+- **唯一内部目录**：`extensions/skills/<id>/SKILL.md`；`DSH_HOME/skills` 与 `skills.dirs` 额外目录算外部，仓库 `skills/` 那一路删除。同名优先级：内部 → `DSH_HOME` → 额外目录。
+- **从仓库安装**：ZIP 导入整条移除，改为对齐 `npx skills add` 的仓库安装（`discover` / `install` / `check-updates` / `:id/update`）。地址支持 `owner/repo`、GitHub/Gitee 仓库与 `…/tree/<ref>/<子目录>`；发现顺序是根 `SKILL.md` → `skills/<name>/` → `dist/skills/<name>/`。来源与 sha 记在 `state/extensions/skill-sources.json`，覆盖安装前把旧版本备份到 `state/extensions/skill-backups/`。
+- **抓取边界**：只读 GitHub/Gitee 的 https 域名、不跟随重定向、15 秒超时；单文件 ≤1MB、单个技能 ≤25MB / ≤1000 文件、拒绝 `..` 路径，内容必须过 `validateSkillText` 才落盘（先写临时目录再整体 rename）。
 - **工具卡只读**：`sessionToolsCard` 只展示平台声明与权限条目说明（`{ total, permission, note, groups }`），不再按等级求交。
 
 ### 控制台
@@ -61,9 +68,9 @@ npm run verify:artifacts             # 产物应与仓库一致
 
 ## 校验
 
-- `npm run test:audit`：127/127 脚本通过。
+- `npm run test:audit`：128/128 脚本通过。
 - `npm run verify:repo`：103 通过 / 0 失败 / 0 跳过。
-- `npm run test:console-ui`：56/56。
+- `npm run test:console-ui`：58/58。
 - `node scripts/check-profiles.mjs`、`npm run verify:artifacts`、`npm run privacy-scan` 通过。
 
 完整变更见 [CHANGELOG.md](../../CHANGELOG.md)。

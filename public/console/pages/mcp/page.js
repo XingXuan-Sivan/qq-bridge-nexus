@@ -122,7 +122,8 @@ function toolbarMarkup(servers, summary) {
     search: { id: 'mcpServerSearch', placeholder: '搜索服务器、工具、说明…', value: MCP_STATE.query },
     meta: `${servers.length} 个 server · ${toolCount} 个工具 · ${MCP_STATE.skills} 个技能`,
     metaId: 'mcpSummary',
-    actions: `${warning}<button class="btn primary" type="button" data-mcp-new>新增 MCP</button>`,
+    sideLeading: '<button class="btn primary" type="button" data-mcp-new>新增 MCP</button>',
+    actions: warning,
   });
 }
 
@@ -152,6 +153,9 @@ function detailMarkup(server) {
   const description = server.status === 'error'
     ? `读取失败：${server.error || '未知错误'}`
     : (server.description || server.note || '');
+  // 内置 server 没有启用开关：它由安装期写进执行体配置，这里只能看。
+  const builtinNote = external ? '' : '内置 server 由安装期写进执行体配置，不能在这里停用。';
+  const descriptionText = [description, builtinNote].filter(Boolean).join(' · ');
   // 外部 server 的写操作放在属性卡里（与平台二级页的实例 / 默认卡同一位置）：
   // 卡头只留标题，窄栏（1024 屏右栏约 330px）里标题与四个按钮不必抢同一行。
   const actions = external
@@ -168,7 +172,7 @@ function detailMarkup(server) {
   return [
     cardHtml({
       title: server.name || server.id,
-      description: description ? esc(description) : '',
+      description: descriptionText ? esc(descriptionText) : '',
       body: `${actions}${dataTableHtml({
         columns: [{ label: '项目', width: '120px' }, { label: '值' }],
         rows: propertyRows(server).map(([label, value]) => ({ cells: [esc(label), value] })),
@@ -218,9 +222,12 @@ function paintList() {
       active: server.id === MCP_STATE.selected,
       attrs: !online ? 'data-offline="1"' : '',
     });
-    // 内置 server 改不了，也不该给删除入口；外部 server 悬停时在行尾露出一个删除按钮。
+    // 内置 server 改不了，也不该给删除入口；外部 server 悬停时在行尾露出一个删除按钮，
+    // 右下角常驻一个启用开关（它就是全局默认：新会话建好后默认带上这些工具）。
     if (server.source !== 'external') return item;
-    return `<div class="mcp-split-row">${item}<button class="mcp-split-del" type="button" data-mcp-del="${esc(server.id)}" title="删除这个 server" aria-label="删除 ${esc(server.name || server.id)}">×</button></div>`;
+    const on = server.enabled !== false;
+    const toggle = `<button class="mcp-split-switch" type="button" role="switch" aria-checked="${on ? 'true' : 'false'}" data-mcp-toggle="${esc(server.id)}" title="${on ? '点击停用' : '点击启用'}" aria-label="${on ? '停用' : '启用'} ${esc(server.name || server.id)}"><span class="mcp-split-switch-track" aria-hidden="true"></span></button>`;
+    return `<div class="mcp-split-row">${item}${toggle}<button class="mcp-split-del" type="button" data-mcp-del="${esc(server.id)}" title="删除这个 server" aria-label="删除 ${esc(server.name || server.id)}"></button></div>`;
   }).join('');
 }
 
@@ -488,6 +495,24 @@ async function handleAction(action, id) {
   }
 }
 
+/**
+ * 启用/停用一台外部 MCP：只 PATCH `enabled`，其余字段由存储层按 previous 合并保留。
+ * 先乐观翻转开关，成功后重画清单（工具数与在线状态会跟着变），失败则由刷新回滚。
+ */
+async function toggleServer(id, button) {
+  const server = MCP_STATE.servers.find((item) => item.id === id);
+  const next = !(server?.enabled !== false);
+  if (button) button.setAttribute('aria-checked', next ? 'true' : 'false');
+  try {
+    const data = await api(`/api/extensions/mcp/${encodeURIComponent(id)}`, 'PATCH', { enabled: next });
+    if (data.ok === false) throw new Error(data.error || '保存失败');
+    showConsoleToast(next ? '已启用' : '已停用');
+  } catch (error) {
+    showConsoleToast(`操作失败：${error.message}`);
+  }
+  refreshMcp(false).catch(() => {});
+}
+
 function bindEditor() {
   const layer = overlay();
   const host = layer.querySelector('[data-mcp-fields="edit"]');
@@ -568,6 +593,11 @@ export function init() {
     }
     if (target.closest('[data-mcp-refresh]') || target.closest('[data-table-refresh]')) {
       refreshMcp(true).catch(() => {});
+      return;
+    }
+    const toggle = target.closest('[data-mcp-toggle]');
+    if (toggle) {
+      toggleServer(toggle.dataset.mcpToggle, toggle).catch(() => {});
       return;
     }
     const hit = target.closest('[data-mcp-act]');

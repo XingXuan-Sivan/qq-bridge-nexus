@@ -268,6 +268,20 @@ try {
     assert.equal(await page.locator('#mcpSplit .split-item').count(), 1, '按来源筛选只留外部 server');
     await page.selectOption('#mcpFilterSource', 'all');
 
+    // 外部 server 行尾有启用开关（它就是全局默认工具面）；内置 server 不给开关。
+    assert.equal(await page.locator('[data-mcp-toggle="snowluma-host"]').count(), 0, '内置 server 不给启用开关');
+    assert.equal(await page.locator('[data-mcp-toggle="test-ext"]').getAttribute('aria-checked'), 'true', '外部 server 默认启用');
+    await page.locator('[data-mcp-toggle="test-ext"]').click();
+    await page.waitForFunction(() => document.querySelector('[data-mcp-toggle="test-ext"]')?.getAttribute('aria-checked') === 'false');
+    await page.waitForFunction(() => document.querySelector('#mcpSplit .split-item[data-split-key="test-ext"]')?.textContent.includes('已停用'));
+    const toggledRequests = await (await fetch(`${fixture.url}/__fixture/requests`)).json();
+    assert.ok(
+      toggledRequests.requests.some((entry) => entry.method === 'PATCH' && entry.path === '/api/extensions/mcp/test-ext' && entry.body?.enabled === false),
+      '开关应 PATCH enabled=false',
+    );
+    await page.locator('[data-mcp-toggle="test-ext"]').click();
+    await page.waitForFunction(() => document.querySelector('[data-mcp-toggle="test-ext"]')?.getAttribute('aria-checked') === 'true');
+
     await detail.locator('[data-mcp-act="delete"]').click();
     await page.waitForTimeout(350);
     const recorded = await (await fetch(`${fixture.url}/__fixture/requests`)).json();
@@ -290,6 +304,94 @@ try {
     assert.equal(await page.locator('#mcpEditAllowPrivate').isVisible(), true);
     assert.equal(await page.locator('#mcpEditAllowArbitrary').isVisible(), false);
     await page.click('#mcpEditor [data-modal-close]');
+  });
+
+  await test('Skills page toggles external skill injection and per-skill switches', async () => {
+    await navigate('skills');
+    await page.waitForFunction(() => document.getElementById('skillsInjectExternal'));
+    // 开关先读全局配置：默认「注入」。
+    await page.waitForFunction(() => document.getElementById('skillsInjectExternal')?.getAttribute('aria-checked') === 'true');
+    await page.waitForFunction(() => document.querySelectorAll('#skillsList tbody tr').length >= 2);
+    // 开关在工具栏搜索框右侧，不是独立的表单字段。
+    assert.equal(await page.locator('#skillsList .table-toolbar #skillsInjectExternal').count(), 1, '注入开关在表格工具栏里');
+    assert.equal(await page.locator('#skillsList [data-filter="source"]').count(), 1, '注入时显示来源筛选');
+    assert.equal(await page.locator('#skillsList [data-filter="status"]').count(), 1, '状态筛选始终显示');
+    // 内容只读：任何来源都没有编辑入口；内部技能才给删除。
+    assert.equal(await page.locator('#skillsList [data-skill-act="edit"]').count(), 0, '没有编辑按钮');
+    assert.equal(await page.locator('#skillsList tbody tr[data-filter-source="internal"] [data-skill-act="delete"]').count(), 1, '内部技能可删除');
+    assert.equal(await page.locator('#skillsList tbody tr[data-filter-source="external"] [data-skill-act="delete"]').count(), 0, '外部技能不可删除');
+    // 查看弹窗：属性表 + 完整正文。
+    await page.locator('#skillsList tbody tr[data-filter-source="internal"] [data-skill-act="view"]').click();
+    await page.waitForSelector('#skillViewer');
+    assert.ok(await page.locator('#skillViewer').innerText().then((text) => text.includes('SKILL.md') && text.includes('extensions/skills/demo-skill')), '查看弹窗展示路径与正文');
+    await page.locator('#skillViewer [data-modal-close]').last().click();
+    await page.waitForFunction(() => !document.getElementById('skillViewer'));
+    // 只读来源的技能也能单独启停（内容仍只读）。
+    const readonlyRow = page.locator('#skillsList tbody tr[data-filter-source="external"]');
+    await readonlyRow.locator('[data-skill-act="disable"]').click();
+    await page.waitForFunction(() => document.querySelector('#skillsList tbody tr[data-filter-source="external"]')?.textContent.includes('停用'));
+    const toggleRequests = await (await fetch(`${fixture.url}/__fixture/requests`)).json();
+    assert.ok(
+      toggleRequests.requests.some((entry) => entry.method === 'PATCH' && entry.path === '/api/extensions/skills/demo-external' && entry.body?.active === false),
+      '技能启停应 PATCH /api/extensions/skills/demo-external { active: false }',
+    );
+    // 状态筛选能筛出停用项，筛完要还原，否则后面点不到被隐藏的行。
+    await page.selectOption('#skillsList [data-filter="status"]', 'inactive');
+    await page.waitForFunction(() => document.querySelectorAll('#skillsList tbody tr:not([hidden])').length === 1);
+    await page.selectOption('#skillsList [data-filter="status"]', 'all');
+    await page.waitForFunction(() => document.querySelectorAll('#skillsList tbody tr:not([hidden])').length >= 2);
+    await page.locator('#skillsList tbody tr[data-filter-source="external"] [data-skill-act="enable"]').click();
+    await page.waitForFunction(() => document.querySelector('#skillsList tbody tr[data-filter-source="external"]')?.textContent.includes('启用'));
+    // 关掉注入：外部技能不再被读取，清单里直接消失，来源筛选也隐藏。
+    await page.locator('#skillsInjectExternal').click();
+    await page.waitForFunction(() => document.getElementById('skillsInjectExternal')?.getAttribute('aria-checked') === 'false');
+    await page.waitForFunction(() => document.querySelector('#skillsList')?.textContent.includes('外部技能没有注入'));
+    assert.equal(await page.locator('#skillsList tbody tr[data-filter-source="external"]').count(), 0, '关掉注入后外部技能不显示');
+    assert.equal(await page.locator('#skillsList [data-filter="source"]').count(), 0, '关掉注入后来源筛选隐藏');
+    assert.equal(await page.locator('#skillsList [data-filter="status"]').count(), 1, '关掉注入后状态筛选仍在');
+    const recorded = await (await fetch(`${fixture.url}/__fixture/requests`)).json();
+    assert.ok(
+      recorded.requests.some((entry) => entry.method === 'POST' && entry.path === '/api/config/skills' && entry.body?.injectExternal === false),
+      '关掉开关应 POST /api/config/skills { injectExternal: false }',
+    );
+    await page.locator('#skillsInjectExternal').click();
+    await page.waitForFunction(() => document.getElementById('skillsInjectExternal')?.getAttribute('aria-checked') === 'true');
+    await page.waitForFunction(() => document.querySelectorAll('#skillsList tbody tr').length >= 2);
+  });
+
+  await test('Skills page installs from a repo and checks updates', async () => {
+    await navigate('skills');
+    await page.waitForFunction(() => document.querySelectorAll('#skillsList tbody tr').length >= 2);
+    // ZIP 导入已经整条移除；「添加技能」就是唯一的安装入口，不再有独立的手写弹窗。
+    assert.equal(await page.locator('#skillsList [data-skill-import]').count(), 0, '不再有导入 ZIP');
+    assert.equal(await page.locator('#skillsList [data-skill-install]').count(), 0, '不再有独立的「从仓库安装」');
+    await page.locator('#skillsList [data-skill-new]').click();
+    await page.waitForSelector('#skillInstaller');
+    await page.fill('#skillInstallSource', 'vercel-labs/skills');
+    await page.locator('#skillDiscoverBtn').click();
+    await page.waitForFunction(() => document.querySelectorAll('#skillInstallResult [data-install-id]').length === 2);
+    assert.equal(await page.locator('#skillInstallResult [data-install-id]:checked').count(), 2, '发现的技能默认全选');
+    await page.locator('#skillInstallResult [data-install-id="demo-beta"]').uncheck();
+    await page.locator('#skillInstallBtn').click();
+    await page.waitForFunction(() => !document.getElementById('skillInstaller'));
+    const installRequests = await (await fetch(`${fixture.url}/__fixture/requests`)).json();
+    assert.ok(
+      installRequests.requests.some((entry) => entry.method === 'POST'
+        && entry.path === '/api/extensions/skills/install'
+        && entry.body?.source === 'vercel-labs/skills'
+        && JSON.stringify(entry.body?.skills) === '["demo-alpha"]'),
+      '安装只提交勾选的技能',
+    );
+    // 检查更新：有来源且有新版本的行出现「更新」按钮，点它 POST /:id/update。
+    await page.locator('#skillsList [data-skill-check]').click();
+    await page.waitForFunction(() => document.querySelector('#skillsList tbody tr[data-filter-source="external"]')?.textContent.includes('更新'));
+    await page.locator('#skillsList tbody tr[data-filter-source="external"] [data-skill-act="update"]').click();
+    await page.waitForFunction(() => !document.querySelector('#skillsList tbody tr[data-filter-source="external"]')?.textContent.includes('更新'));
+    const updateRequests = await (await fetch(`${fixture.url}/__fixture/requests`)).json();
+    assert.ok(
+      updateRequests.requests.some((entry) => entry.method === 'POST' && entry.path === '/api/extensions/skills/demo-external/update'),
+      '更新按钮打 /api/extensions/skills/:id/update',
+    );
   });
 
   await test('Plugin detail renders its configSchema form and posts a draft test', async () => {
@@ -665,6 +767,7 @@ try {
     await openPlatform('agent:dsh');
     await page.click('[data-platform-tab="capabilities"]');
     await page.waitForSelector('#platformToolSurface [data-table]', { timeout: 5000 });
+    await page.waitForFunction(() => (document.querySelectorAll('#platformToolSurface tbody tr')?.length ?? 0) > 0);
     assert.ok(await page.locator('#platformToolSurface tbody tr').count() > 0, '表里至少一行工具');
     assert.match(await page.locator('[data-platform-panel-body]').textContent(), /\/api\/runtime\/tool-catalog/,
       '工具面写明清单来自工具目录接口');

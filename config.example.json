@@ -1,67 +1,58 @@
 {
-  "configVersion": 2,
-  "platforms": {
-    "active": {
-      "user": "qq",
-      "agent": "dsh"
-    },
-    "users": {
-      "qq": {
-        "account": "",
-        "transport": {
-          "wsUrl": "ws://127.0.0.1:3001",
-          "httpUrl": "http://127.0.0.1:3000",
-          "accessToken": "",
-          "followDiscoveredEndpoint": true,
-          "viaPlatform": false,
-          "silenceWarnMs": 600000,
-          "launcherPath": "",
-          "homeDir": ""
-        },
-        "options": {}
-      }
-    },
-    "agents": {
-      "dsh": {
-        "endpoint": {
-          "baseUrl": "",
-          "authToken": "",
-          "authHeader": "authorization",
-          "authPrefix": "Bearer",
-          "allowRemote": false
-        },
-        "options": {
-          "provider": "deepseek-official",
-          "model": "deepseek-flash",
-          "reasoningEffort": "max"
-        }
-      }
-    }
-  },
   "role": {
-    "saveApply": "nextWake"
+    "default": ""
+  },
+  "sessionCwd": "",
+  "agentPreset": {
+    "default": "injected"
+  },
+  "workspaceTitle": "QQ 聊天",
+  "ackMessage": "",
+  "sendDelayMs": 300,
+  "questionTimeoutMs": 300000,
+  "consolePort": 3100,
+  "consoleToken": "",
+  "access": {
+    "publicHosts": [],
+    "publicScheme": "http"
+  },
+  "security": {
+    "interceptNotify": true
+  },
+  "continuity": {
+    "enabled": false
+  },
+  "admin": {
+    "enabled": false
+  },
+  "crossGroup": {
+    "enabled": false,
+    "links": []
+  },
+  "slang": {
+    "enabled": false
+  },
+  "webSearch": {
+    "provider": "auto",
+    "apiKey": "",
+    "apiKeyEnv": "DEEPSEEK_API_KEY",
+    "baseURL": "",
+    "model": "deepseek-v4-flash",
+    "maxUses": 5,
+    "maxTokens": 4096,
+    "maxResults": 8,
+    "timeoutMs": 35000
   },
   "promptBlocks": {
-    "core-persona": {
-      "maxChars": 8000
-    },
     "core-stickers": {
-      "enabled": true
-    },
-    "core-memory": {
       "enabled": true
     },
     "core-skills": {
       "enabled": true
+    },
+    "core-persona": {
+      "maxChars": 6000
     }
-  },
-  "promptDelivery": {
-    "platform": "auto",
-    "refreshWakes": 30,
-    "refreshHours": 12
-  },
-  "behaviorPrompt": {
-    "injection": "auto"
   },
   "memory": {
     "inject": {
@@ -72,13 +63,14 @@
     },
     "providers": {
       "local-digest": {
-        "enabled": true
+        "enabled": true,
+        "timeoutMs": 900
       },
       "soulkit": {
         "enabled": false,
         "baseUrl": "http://127.0.0.1:3110",
-        "timeoutMs": 900,
-        "maxChars": 1200
+        "maxChars": 1200,
+        "timeoutMs": 900
       }
     },
     "tools": {
@@ -97,132 +89,9 @@
       "timeoutMs": 5000
     }
   },
-  "skills": {
-    "enabled": true,
-    "maxEntries": 12,
-    "maxChars": 1200,
-    "maxDescriptionChars": 40,
-    "dirs": []
-  },
-  "runtime": {
-    "defaultPlan": "social-v2"
-  },
-  "owner": null,
-  "sessionCwd": "",
-  "agentPreset": "qq-chat",
-  "workspaceTitle": "QQ 聊天",
-  "allow": {
-    "private": [],
-    "groups": []
-  },
-  "deny": {
-    "private": [],
-    "groups": []
-  },
-  "allowAllWhenEmpty": false,
-  "ackMessage": "",
-  "sendDelayMs": 300,
-  "questionTimeoutMs": 300000,
-  "consolePort": 3100,
-  "consoleToken": "",
-  "security": {
-    "interceptNotify": true
-  },
-  "continuity": {
-    "enabled": true,
-    "sharePolicy": "identity",
-    "injectPeople": true,
-    "injectMaxPeople": 8,
-    "injectMaxChars": 1500,
-    "reconcileOnConnect": true,
-    "joinEvents": {
-      "wake": true,
-      "wakeOn": [
-        "stranger",
-        "knownElsewhere",
-        "returning"
-      ]
-    },
-    "leaveEvents": {
-      "wake": false
-    },
-    "groups": {
-      "10001": {
-        "label": "示例游戏群",
-        "sharePolicy": "identity",
-        "recordable": true
-      },
-      "20002": {
-        "label": "",
-        "sharePolicy": "none",
-        "recordable": true
-      }
-    }
-  },
-  "admin": {
-    "enabled": true,
-    "naturalLanguage": true,
-    "safeMode": "reserved2",
-    "defaultAgentLevel": "L1",
-    "confirmCodeDigits": 4,
-    "requestTtlMs": 120000,
-    "maxConfirmAttempts": 3,
-    "maxPendingRequests": 3,
-    "idleTimeoutMs": 1800000,
-    "maxElevatedMs": {
-      "L1": 14400000,
-      "L2": 7200000,
-      "L3": 3600000
-    },
-    "totpMaxFailures": 5,
-    "totpLockMs": 900000,
-    "allowL3": true,
-    "externalEscalation": "revert",
-    "showPrivateNotes": false,
-    "pinChatReadOnly": true,
-    "approvalArgsMaxChars": 600,
-    "consoleEscalationCooldownMs": 600000,
-    "allowCustomAgentPreset": false
-  },
-  "crossGroup": {
-    "enabled": false,
-    "links": [
-      {
-        "from": "10001",
-        "to": "20002",
-        "allow": [
-          "activity"
-        ]
-      }
-    ]
-  },
-  "slang": {
-    "enabled": true,
-    "extractMinMessages": 10,
-    "extractCooldownMs": 300000,
-    "inferenceThresholds": [
-      2,
-      4,
-      8
-    ],
-    "injectMax": 8,
-    "learnerPreset": "qq-chat",
-    "workspaceTitle": "QQ 黑话学习",
-    "autoResearch": true
-  },
-  "webSearch": {
-    "provider": "auto",
-    "apiKey": "",
-    "apiKeyEnv": "DEEPSEEK_API_KEY",
-    "baseURL": "",
-    "model": "deepseek-v4-flash",
-    "maxUses": 5,
-    "maxTokens": 4096,
-    "maxResults": 8,
-    "timeoutMs": 35000
-  },
+  "admins": [],
   "compact": {
-    "mode": "early",
+    "mode": "agent",
     "thresholdTokens": null,
     "cooldownMinutes": 120,
     "idleDelayMs": 20000
@@ -250,15 +119,128 @@
       "maxSendPerMinute": 10,
       "maxSendPerHour": 120
     },
-    "initialPromptMaxChars": 2000,
-    "promptBlocks": {
-      "total": 20000,
-      "perBlockDefault": 0
+    "initialPromptMaxChars": 2000
+  },
+  "plugins": {
+    "enabled": true,
+    "dir": "plugins",
+    "watch": true,
+    "limits": {
+      "hookTimeoutMs": 2000,
+      "maxPlugins": 32,
+      "maxPromptAppendChars": 4000
+    },
+    "audit": {
+      "enabled": true,
+      "maxBytes": 5242880,
+      "keep": 3
+    },
+    "install": {
+      "enabled": true,
+      "maxBytes": 5242880
+    },
+    "filters": {
+      "inbound": false
+    },
+    "persona": {
+      "provider": null,
+      "cache": {
+        "ttlMs": 300000,
+        "minRefreshGapMs": 30000,
+        "staleMaxMs": 86400000
+      }
+    },
+    "plugins": {}
+  },
+  "scheduler": {
+    "enabled": true,
+    "timezone": "Asia/Shanghai",
+    "allowAiPrivate": true,
+    "allowAiGroup": false,
+    "limits": {
+      "maxTasks": 20,
+      "perTaskPerDay": 12,
+      "totalPerDay": 50,
+      "perGroupPerDay": 10,
+      "maxTargets": 10,
+      "minIntervalMin": 10,
+      "missedGraceMin": 10,
+      "jitterMin": 2,
+      "maxTextChars": 500,
+      "maxInstructionChars": 300,
+      "quietEnabled": true,
+      "quietStart": "00:00",
+      "quietEnd": "07:00"
     }
   },
   "permission": {
-    "default": "read-only",
-    "allowFull": false,
-    "fullTtlMin": 30
+    "default": "workspace-write"
+  },
+  "silence": {
+    "schedule": {
+      "enabled": false,
+      "timezone": "Asia/Shanghai",
+      "ranges": [],
+      "options": {
+        "stopWakes": true,
+        "directWakes": false,
+        "recordMessages": true,
+        "pauseAiTasks": true,
+        "includeOwnerPrivate": false,
+        "catchUpOnEnd": true
+      }
+    },
+    "manual": null
+  },
+  "configVersion": 4,
+  "platforms": {
+    "active": {
+      "user": "qq",
+      "agent": "dsh"
+    },
+    "users": {
+      "qq": {
+        "account": "",
+        "enabled": true,
+        "defaultBehavior": "social-v2",
+        "transport": {
+          "wsUrl": "ws://127.0.0.1:3001",
+          "httpUrl": "http://127.0.0.1:3000",
+          "accessToken": "",
+          "followDiscoveredEndpoint": true,
+          "viaPlatform": false,
+          "silenceWarnMs": 600000,
+          "launcherPath": "",
+          "homeDir": ""
+        },
+        "options": {}
+      }
+    },
+    "agents": {
+      "dsh": {
+        "endpoint": {
+          "baseUrl": "",
+          "authToken": "",
+          "authHeader": "authorization",
+          "authPrefix": "Bearer",
+          "allowRemote": false
+        },
+        "options": {
+          "provider": "deepseek-official",
+          "model": "deepseek-flash",
+          "reasoningEffort": "max",
+          "vision": "auto"
+        }
+      }
+    }
+  },
+  "owner": null,
+  "skills": {
+    "enabled": true,
+    "injectExternal": true,
+    "maxEntries": 12,
+    "maxChars": 1200,
+    "maxDescriptionChars": 40,
+    "dirs": []
   }
 }

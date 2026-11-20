@@ -39,14 +39,51 @@
   outline: 2px solid var(--accent);
   outline-offset: -2px;
 }
+/* 组头一行：标题 + 条数在左，箭头贴最右。折线由两根 6×1.6 的短杆在盒心下方 1.3px
+   处相接：连同 1.6px 描边算进去，墨迹正好以 16×16 盒心为中心，所以整块翻 180° 时
+   两个方向都不会上下漂移。 */
+.table-wrap .group-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
 .table-wrap .caret {
-  display: inline-block;
-  width: 14px;
-  color: var(--muted);
-  transition: transform 0.15s ease;
+  position: relative;
+  flex: none;
+  width: 16px;
+  height: 16px;
+  margin-left: auto;
+  transition: transform 0.18s ease;
+}
+.table-wrap .caret::before,
+.table-wrap .caret::after {
+  content: '';
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 6px;
+  height: 1.6px;
+  margin-top: 1.3px;
+  border-radius: 1px;
+  background: var(--muted);
+  transform-origin: 0 50%;
+  transition: background-color 0.18s ease;
+}
+.table-wrap .caret::before {
+  transform: rotate(-135deg);
+}
+.table-wrap .caret::after {
+  transform: rotate(-45deg);
 }
 .table-wrap tr.group-row.open .caret {
-  transform: rotate(90deg);
+  transform: rotate(180deg);
+}
+@media (prefers-reduced-motion: reduce) {
+  .table-wrap .caret,
+  .table-wrap .caret::before,
+  .table-wrap .caret::after {
+    transition: none;
+  }
 }
 .table-wrap tr.group-child td:first-child {
   padding-left: 28px;
@@ -114,6 +151,14 @@
   font-size: 12px;
   color: var(--muted);
   white-space: nowrap;
+}
+/* 带 sideLeading 时，右侧这一组自己占一行：主操作贴行首，统计与 actions 推右端。 */
+.table-toolbar-side--leading {
+  flex: 1 1 100%;
+  margin-left: 0;
+}
+.table-toolbar-side--leading .table-toolbar-meta {
+  margin-left: auto;
 }
 
 .table-footer {

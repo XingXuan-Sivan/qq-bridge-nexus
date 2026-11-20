@@ -26,12 +26,6 @@
 #section-usage .usage-chart-head strong { font-size:20px; font-weight:600; font-variant-numeric:tabular-nums }
 #section-usage .usage-chart-wrap { position:relative }
 #section-usage .usage-chart svg { display:block; width:100%; height:auto }
-#section-usage .usage-chart-tip {
-  position:absolute; z-index:5; max-width:260px; padding:8px 10px; border:1px solid var(--border-subtle);
-  border-radius:8px; background:var(--surface); box-shadow:var(--shadow-pop);
-  color:var(--text); font-size:11px; line-height:1.6; white-space:pre-line; pointer-events:none;
-  font-variant-numeric:tabular-nums
-}
 #section-usage .usage-chart .usage-bar { fill:var(--accent) }
 #section-usage .usage-chart .usage-seg-miss { fill:var(--accent) }
 #section-usage .usage-chart .usage-seg-hit { fill:var(--ok) }

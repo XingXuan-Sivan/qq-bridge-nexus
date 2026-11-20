@@ -568,6 +568,23 @@
   border-radius: 6px;
 }
 
+/* 行内开关：表格工具栏 / 筛选条里的紧凑版，只有标签 + 开关本体。 */
+.field-inline-switch {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.field-inline-label {
+  color: var(--muted);
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.field-inline-switch .field-switch {
+  height: var(--control-h-sm, 32px);
+}
+
 /* 密码显示切换 */
 .field-reveal {
   flex: 0 0 auto;

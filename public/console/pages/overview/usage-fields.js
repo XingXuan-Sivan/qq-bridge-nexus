@@ -29,7 +29,7 @@ const CHART_HTML = `<div class="row usage-chart-controls" id="usageChartControls
 </div>
 <div class="usage-chart-wrap">
   <div class="usage-chart" id="usageChart">加载中…</div>
-  <div class="usage-chart-tip" id="usageChartTip" hidden></div>
+  <div class="tip-card" id="usageChartTip" hidden></div>
 </div>
 <div class="usage-legend" id="usageChartLegend"></div>
 <div class="meta u-mt-6" id="usageChartNote"></div>

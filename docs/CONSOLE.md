@@ -167,21 +167,22 @@ hydrateAlerts(root)      // 隐藏已关闭项 + 绑定关闭按钮（幂等）
 dismissAlert(id, persist) / resetAlert(id)
 ```
 
-- 结构：图标 + 标题 + 描述 +（可选）操作；`closable` 时带关闭按钮。
+- 结构：图标 + 标题 + 描述 +（可选）操作；`closable` 时带关闭按钮，按钮排在正文之后（右侧）。
 - `boxed: true` 换成整圈边框的说明卡（`.alert--boxed`），用于「整段说明要先读」的场合；
-  不传则只有左侧一条竖色条，适合一行结论。
+  不传则只有左侧一条竖色条（`.alert` 的默认形态），适合一行结论。
+- 页面里那种「一段要连着读完的说明」直接用 `boxed` 变体，**不要**再自造 `.xxx-note` 容器或另写一套颜色。
 - 关闭状态记录在 `localStorage['qq-console:alert-dismissed']`（`persist:'session'` 用 sessionStorage）；`resetAlert(id)` 可恢复。
 - 复杂内容走 `html` 参数，`description` 只放纯文本。纯页面说明**不要**收敛成 Alert。
 
 ### 4.5 消息提示 `message`
 
 ```js
-toast({ type: 'info|success|warning|danger', title, message, duration })
+toast({ type: 'info|success|warning|danger', title, message, duration, closable })
 clearToasts()
 setMsg(text, tone) / clearMsg()   // 页面内联状态行，app.js 依赖，勿删
 ```
 
-`toast` 是全局堆叠（`.message-stack`），悬停暂停计时；`js/ui.js` 的 `showConsoleToast` 已转发到这里。
+`toast` 是全局堆叠（`.message-stack`），视口顶部居中、自上而下堆叠，悬停暂停计时；默认不显示关闭按钮，需要常驻或手动收起时传 `closable: true`。底色/边框/圆角/阴影与卡片同一套令牌，语气靠图标与标题色区分。`js/ui.js` 的 `showConsoleToast` 已转发到这里。
 
 ### 4.6 消息弹窗 `message-box`
 

@@ -10,30 +10,104 @@
 .mcp-split-row {
   position: relative;
 }
+/* 行尾有开关时，摘要行让出右侧宽度，避免文字压到开关上。 */
+.mcp-split-row .split-item-meta {
+  padding-right: 46px;
+}
+/* 行尾的删除按钮：平时只有一个灰色 ×，垫一圈留白好点；圆底只在按钮自己被悬停或
+   键盘聚焦时出现，行悬停只负责把它显出来。×用两根 11×1.6 的短杆画在 24×24 正中，
+   不受字体基线影响。 */
 .mcp-split-del {
   position: absolute;
   top: 8px;
   right: 8px;
   width: 24px;
   height: 24px;
-  display: grid;
-  place-items: center;
   padding: 0;
-  border: 1px solid var(--border);
+  border: 0;
   border-radius: 50%;
-  background: var(--surface);
-  color: var(--text-secondary);
-  font-size: 15px;
-  line-height: 1;
+  background: transparent;
+  color: var(--muted);
   cursor: pointer;
   opacity: 0;
-  transition: opacity .12s ease, color .12s ease, border-color .12s ease;
+  transition: opacity .12s ease, background-color .12s ease, color .12s ease;
+}
+.mcp-split-del::before,
+.mcp-split-del::after {
+  content: '';
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 11px;
+  height: 1.6px;
+  margin: -0.8px 0 0 -5.5px;
+  border-radius: 1px;
+  background: currentColor;
+}
+.mcp-split-del::before {
+  transform: rotate(45deg);
+}
+.mcp-split-del::after {
+  transform: rotate(-45deg);
 }
 .mcp-split-row:hover .mcp-split-del,
 .mcp-split-del:focus-visible {
   opacity: 1;
 }
 .mcp-split-del:hover {
+  background: var(--surface-chip);
   color: var(--err);
-  border-color: var(--danger-border);
+}
+.mcp-split-del:focus-visible {
+  background: var(--surface-chip);
+  outline: 2px solid var(--accent-ring);
+  outline-offset: 2px;
+}
+
+/* 左栏行尾的启用开关：常驻右下角，和悬停才出现的删除按钮错开。
+   轨道与圆点沿用表单开关的配色，只把尺寸压到清单行能容纳的高度。 */
+.mcp-split-switch {
+  position: absolute;
+  right: 10px;
+  bottom: 10px;
+  width: 38px;
+  height: 22px;
+  padding: 0;
+  border: 0;
+  background: none;
+  cursor: pointer;
+}
+.mcp-split-switch-track {
+  position: relative;
+  display: block;
+  width: 38px;
+  height: 22px;
+  border-radius: 999px;
+  background: var(--surface-chip-strong);
+  border: 1px solid var(--border);
+  transition: background .15s ease, border-color .15s ease;
+}
+.mcp-split-switch-track::after {
+  content: '';
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: var(--surface);
+  box-shadow: 0 1px 2px rgba(15, 23, 42, .18);
+  transition: transform .15s ease;
+}
+.mcp-split-switch[aria-checked="true"] .mcp-split-switch-track {
+  background: var(--accent);
+  border-color: var(--accent);
+}
+.mcp-split-switch[aria-checked="true"] .mcp-split-switch-track::after {
+  transform: translateX(16px);
+}
+.mcp-split-switch:focus-visible {
+  outline: 2px solid var(--accent-ring);
+  outline-offset: 2px;
+  border-radius: 6px;
 }

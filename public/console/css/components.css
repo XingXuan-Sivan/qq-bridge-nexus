@@ -157,6 +157,7 @@ label {
   padding:0 var(--control-px,11px)
 }
 /* 搜索框外观在 components/search-box/search-box.css（input.search-box）。 */
+/* 展开后的列表样式在 components/select/select.css（base-select 打开后由 ::picker(select) 接管）。 */
 input:focus,textarea:focus,select:focus {
   border-color:var(--accent-border-focus)
 }
@@ -469,9 +470,8 @@ tr:last-child td {
   background:var(--pill-red-bg);
   color:var(--pill-red-fg)
 }
-/* 带框变体（boxed）：整圈边框 + 卡片底，与人格页的 .layer-note 同一种「说明卡」观感。
-   默认形态只有左侧一条竖色条，适合一行结论；一段要连着读完的说明用 boxed，
-   多条叠在表单上方时也有明确的边界。 */
+/* 带框变体（boxed）：整圈边框 + 卡片底，用来放一段要连着读完的说明（人格页的「两层提示词的分工」）。
+   默认形态只有左侧一条竖色条，适合一行结论；多条叠在表单上方时也有明确的边界。 */
 .alert--boxed {
   padding:14px 16px;
   border:1px solid var(--accent-border-soft);
@@ -533,27 +533,42 @@ tr:last-child td {
 }
 .alert-close {
   flex:none;
+  display:grid;
+  place-items:center;
+  width:22px;
+  height:22px;
+  margin:-2px -4px 0 2px;
+  padding:0;
   border:0;
+  border-radius:6px;
   background:transparent;
-  color:inherit;
-  opacity:.7;
-  font-size:16px;
+  color:var(--muted);
+  font-size:15px;
   line-height:1;
   cursor:pointer;
-  padding:0 2px
+  transition:background .12s ease, color .12s ease
 }
 .alert-close:hover {
-  opacity:1
+  background:var(--surface-chip);
+  color:var(--text)
+}
+.alert-close:focus-visible {
+  outline:2px solid var(--accent-ring);
+  outline-offset:1px
 }
 
-/* 消息提示（toast）：public/console/components/message/message.js */
+/* 消息提示（toast）：public/console/components/message/message.js
+   位置对齐 Element 的 Message：视口顶部居中、自上而下堆叠；颜色全部走令牌，
+   底色/边框/圆角/阴影与卡片同一套，靠图标与标题色区分语气。 */
 .message-stack {
   position:fixed;
-  top:16px;
-  right:16px;
-  z-index:90;
+  top:20px;
+  left:50%;
+  transform:translateX(-50%);
+  z-index:2100;
   display:flex;
   flex-direction:column;
+  align-items:center;
   gap:8px;
   pointer-events:none
 }
@@ -561,15 +576,14 @@ tr:last-child td {
   display:flex;
   align-items:flex-start;
   gap:8px;
-  min-width:220px;
-  max-width:360px;
-  padding:10px 12px;
+  min-width:240px;
+  max-width:420px;
+  padding:10px 14px;
   border:1px solid var(--card-border);
-  border-left:3px solid var(--text-secondary);
-  border-radius:8px;
-  background:var(--card-bg);
-  box-shadow:0 8px 24px rgba(0,0,0,.28);
-  color:var(--text-primary);
+  border-radius:var(--radius-md);
+  background:var(--surface);
+  box-shadow:var(--shadow-md);
+  color:var(--text);
   opacity:0;
   transform:translateY(-6px);
   transition:opacity .18s ease, transform .18s ease;
@@ -583,14 +597,14 @@ tr:last-child td {
   opacity:0;
   transform:translateY(-6px)
 }
-.message--success {
-  border-left-color:var(--ok)
+.message--success .message-title {
+  color:var(--ok)
 }
-.message--warning {
-  border-left-color:var(--warn-fg-strong)
+.message--warning .message-title {
+  color:var(--warn-fg-strong)
 }
-.message--danger {
-  border-left-color:var(--danger)
+.message--danger .message-title {
+  color:var(--err)
 }
 .message-icon {
   flex:none;
@@ -601,8 +615,8 @@ tr:last-child td {
   justify-content:center;
   border-radius:50%;
   font-size:11px;
-  background:var(--color-surface-2);
-  color:var(--text-secondary)
+  background:var(--surface-chip);
+  color:var(--muted)
 }
 .message--success .message-icon {
   background:var(--pill-green-bg);
@@ -641,6 +655,25 @@ tr:last-child td {
   line-height:1;
   cursor:pointer;
   padding:0 2px
+}
+
+/* 信息卡（hover / 悬停提示）：覆盖浏览器原生 title 提示的样子。
+   用法：给浮层加 class="tip-card"，定位（left/top）仍由触发它的页面自己算。 */
+.tip-card {
+  position:absolute;
+  z-index:30;
+  max-width:280px;
+  padding:8px 10px;
+  border:1px solid var(--card-border);
+  border-radius:var(--radius-sm);
+  background:var(--surface);
+  box-shadow:var(--shadow-pop);
+  color:var(--text);
+  font-size:11px;
+  line-height:1.6;
+  white-space:pre-line;
+  pointer-events:none;
+  font-variant-numeric:tabular-nums
 }
 
 /* 折叠面板：public/console/components/collapse/collapse.js（复用既有 .settings-group/.settings-content） */
@@ -1379,35 +1412,7 @@ tr:last-child td {
 }
 
 /* ================= 人格与提示词编辑 ================= */
-.layer-note {
-  border:1px solid var(--accent-border-soft);
-  background:var(--accent-soft-bg);
-  border-radius:12px;
-  padding:14px 18px;
-  margin:14px 0 6px;
-  font-size:12px;
-  color:var(--text-secondary);
-  line-height:1.9
-}
-.layer-note strong {
-  display:block;
-  color:var(--text-strong);
-  font-size:13px;
-  margin-bottom:4px
-}
-.layer-note ol {
-  margin:0;
-  padding-left:20px
-}
-.layer-note b {
-  color:var(--accent-soft-fg)
-}
-.layer-note code {
-  background:var(--surface);
-  border:1px solid var(--border-chip);
-  border-radius:5px;
-  padding:1px 6px
-}
+
 /* 通用 tile 列表：人格卡、插件卡共用同一套间距，避免各页自造网格 */
 .tile-list {
   display:grid;

@@ -162,6 +162,20 @@ export function checkboxField({ id, label, checked = false, hint, warn, danger, 
 </div>`;
 }
 
+/**
+ * 行内开关：只有标签 + 开关本体，不带字段壳（表格工具栏、筛选条这类横向排布处用）。
+ * 视觉与 `switchField` 完全同源（`.field-switch`），所以点击委托、`getSwitch` / `setSwitch` 都通用。
+ * @param {{id:string, label?:string, checked?:boolean, onLabel?:string, offLabel?:string}} options
+ */
+export function inlineSwitch({ id, label = '', checked = false, onLabel = '开', offLabel = '关' }) {
+  return `<span class="field-inline-switch">`
+    + (label ? `<span class="field-inline-label">${esc(label)}</span>` : '')
+    + `<button type="button" class="field-switch" role="switch" id="${esc(id)}" data-field="${esc(id)}"`
+    + ` data-on-label="${esc(onLabel)}" data-off-label="${esc(offLabel)}" aria-checked="${checked ? 'true' : 'false'}">`
+    + `<span class="field-switch-track" aria-hidden="true"></span><span>${esc(checked ? onLabel : offLabel)}</span></button>`
+    + '</span>';
+}
+
 export function switchField({ id, label, checked = false, onLabel = '开', offLabel = '关', hint, warn, danger, docs, disabled = false }) {
   const control = `<button type="button" class="field-switch" role="switch" id="${esc(id)}" data-field="${esc(id)}" data-on-label="${esc(onLabel)}" data-off-label="${esc(offLabel)}" aria-checked="${checked ? 'true' : 'false'}"${disabled ? ' disabled' : ''}><span class="field-switch-track" aria-hidden="true"></span><span>${esc(checked ? onLabel : offLabel)}</span></button>`;
   const shell = `<div class="field-block field-block--switch" data-field-wrap="${esc(id)}">
@@ -372,10 +386,13 @@ export function formActions({ primary = '保存', secondary = [], sticky = false
   return `<div class="form-actions${sticky ? ' form-actions-sticky' : ''}">${meta ? `<p class="meta">${esc(meta)}</p>` : ''}${buttons.join('')}</div>`;
 }
 
-export function formCallout({ tone = 'info', title = '', body = '' }) {
-  // 统一走 Alert 组件：颜色、图标与圆角只维护一处。
+/**
+ * 表单里的说明条，统一走 Alert 组件：颜色、图标与圆角只维护一处。
+ * `closable` 时带关闭按钮；关闭状态默认只记当次页面（调用方按需要传 `persist` 与 `id`）。
+ */
+export function formCallout({ tone = 'info', title = '', body = '', id = '', closable = false, persist = 'none' }) {
   const type = tone === 'danger' ? 'danger' : tone === 'warn' ? 'warning' : tone === 'success' ? 'success' : 'info';
-  return alertHtml({ type, title, description: body });
+  return alertHtml({ id, type, title, description: body, closable, persist });
 }
 
 const FIELD_FACTORIES = {

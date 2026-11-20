@@ -1,18 +1,15 @@
-// 外部技能存储（P3）：extensions/skills/<id>/SKILL.md 的导入、编辑、启停、删除。
+// 内部技能存储：extensions/skills/<id>/SKILL.md 的新建、启停、删除，以及从仓库安装后的落盘。
 //
 // 设计边界：
-// - 只管理用户目录 extensions/skills；DSH_HOME/skills、仓库 skills/、插件自带技能仍是只读来源。
-// - 技能是提示词资产，不执行 SKILL.md 里的脚本；导入只接受文本与 zip 内的静态文件。
+// - 只管理内部目录 extensions/skills；DSH_HOME/skills 与配置里的额外目录是只读来源。
+// - 技能是提示词资产，不执行 SKILL.md 里的脚本；落盘的每一个文件都先过路径与大小校验。
 // - 所有写入先校验 frontmatter，再备份旧文件；路径必须落在技能根内，拒绝穿越。
 import fs from 'node:fs';
 import path from 'node:path';
 import { parse as parseYaml } from 'yaml';
-import zlib from 'node:zlib';
 
 const SKILL_ID_RE = /^[a-z0-9][a-z0-9._-]{0,63}$/;
 const MAX_SKILL_BYTES = 256 * 1024;
-const MAX_ARCHIVE_BYTES = 4 * 1024 * 1024;
-const MAX_ARCHIVE_ENTRIES = 200;
 
 export class SkillStoreError extends Error {
   constructor(message, code = 'skill_error') {
@@ -69,61 +66,6 @@ export function validateSkillText(text) {
   if (Buffer.byteLength(source, 'utf8') > MAX_SKILL_BYTES) throw new SkillStoreError('SKILL.md 超过 256KB', 'too_large');
   const parsed = parseSkillDocument(source);
   return { ...parsed, size: Buffer.byteLength(source, 'utf8') };
-}
-
-/** 极简 ZIP 读取：只支持 store/deflate，够导入 SKILL.md 包使用；拒绝加密与可疑路径。 */
-export function readZip(buffer) {
-  const buf = Buffer.isBuffer(buffer) ? buffer : Buffer.from(buffer ?? []);
-  if (!buf.length) throw new SkillStoreError('压缩包为空', 'invalid_zip');
-  if (buf.length > MAX_ARCHIVE_BYTES) throw new SkillStoreError('压缩包超过 4MB', 'too_large');
-  let eocd = -1;
-  for (let i = buf.length - 22; i >= Math.max(0, buf.length - 65557); i -= 1) {
-    if (buf.readUInt32LE(i) === 0x06054b50) { eocd = i; break; }
-  }
-  if (eocd < 0) throw new SkillStoreError('不是有效的 zip 文件', 'invalid_zip');
-  const count = buf.readUInt16LE(eocd + 10);
-  const cdOffset = buf.readUInt32LE(eocd + 16);
-  if (count > MAX_ARCHIVE_ENTRIES) throw new SkillStoreError('压缩包条目过多', 'too_many_entries');
-  const files = [];
-  let offset = cdOffset;
-  for (let index = 0; index < count; index += 1) {
-    if (offset + 46 > buf.length || buf.readUInt32LE(offset) !== 0x02014b50) throw new SkillStoreError('zip 目录损坏', 'invalid_zip');
-    const flags = buf.readUInt16LE(offset + 8);
-    const method = buf.readUInt16LE(offset + 10);
-    const compressed = buf.readUInt32LE(offset + 20);
-    const uncompressed = buf.readUInt32LE(offset + 24);
-    const nameLen = buf.readUInt16LE(offset + 28);
-    const extraLen = buf.readUInt16LE(offset + 30);
-    const commentLen = buf.readUInt16LE(offset + 32);
-    const localOffset = buf.readUInt32LE(offset + 42);
-    const name = buf.subarray(offset + 46, offset + 46 + nameLen).toString('utf8');
-    offset += 46 + nameLen + extraLen + commentLen;
-    if (flags & 1) throw new SkillStoreError('不支持加密 zip', 'invalid_zip');
-    if (!name || name.endsWith('/')) continue;
-    if (uncompressed > MAX_ARCHIVE_BYTES || compressed > MAX_ARCHIVE_BYTES) throw new SkillStoreError('zip 条目过大', 'too_large');
-    const local = localOffset;
-    if (local + 30 > buf.length || buf.readUInt32LE(local) !== 0x04034b50) throw new SkillStoreError('zip 本地头损坏', 'invalid_zip');
-    const localNameLen = buf.readUInt16LE(local + 26);
-    const localExtraLen = buf.readUInt16LE(local + 28);
-    const dataStart = local + 30 + localNameLen + localExtraLen;
-    if (dataStart + compressed > buf.length) throw new SkillStoreError('zip 数据截断', 'invalid_zip');
-    const raw = buf.subarray(dataStart, dataStart + compressed);
-    let data;
-    if (method === 0) data = Buffer.from(raw);
-    else if (method === 8) data = zlib.inflateRawSync(raw);
-    else throw new SkillStoreError(`不支持的 zip 压缩方式 ${method}`, 'invalid_zip');
-    files.push({ name: safeRelPath(name), data });
-  }
-  return files;
-}
-
-function skillIdFromFiles(files) {
-  const skills = files.filter((entry) => /^skill\.md$/i.test(entry.name.split('/').pop() ?? ''));
-  if (!skills.length) throw new SkillStoreError('压缩包内没有 SKILL.md', 'missing_skill');
-  if (skills.length > 1) throw new SkillStoreError('压缩包内有多个 SKILL.md，请只放一个技能', 'multiple_skills');
-  const parts = skills[0].name.split('/');
-  if (parts.length > 2) throw new SkillStoreError('SKILL.md 只能位于压缩包根或一级目录', 'invalid_path');
-  return { id: parts.length === 1 ? '' : parts[0], prefix: parts.length === 1 ? '' : `${parts[0]}/`, files };
 }
 
 /**
@@ -201,7 +143,7 @@ export function createSkillStore({ root, stateFile, fs: fsImpl = fs, log = () =>
           version: meta.version,
           tags: meta.tags,
           path: path.join(rootDir, id).replace(/\\/g, '/'),
-          source: 'user',
+          source: 'internal',
           editable: true,
           active: state.active[id] !== false,
           size: Buffer.byteLength(text, 'utf8'),
@@ -222,7 +164,7 @@ export function createSkillStore({ root, stateFile, fs: fsImpl = fs, log = () =>
     return {
       id: assertSkillId(id),
       ...meta,
-      source: 'user',
+      source: 'internal',
       editable: true,
       active: state.active[id] !== false,
       path: dir.replace(/\\/g, '/'),
@@ -272,9 +214,21 @@ export function createSkillStore({ root, stateFile, fs: fsImpl = fs, log = () =>
     return { id, deleted: true };
   }
 
-  function setActive(id, active) {
+  /**
+   * 任意技能的启停（用户目录与只读来源共用一份状态）：键就是技能 id。
+   * 只读来源没有本地目录，写入时用 allowMissing 跳过存在性校验。
+   */
+  function isActive(id) {
+    const safe = String(id ?? '').trim();
+    if (!safe) return true;
+    return readState().active[safe] !== false;
+  }
+
+  function setActive(id, active, { allowMissing = false } = {}) {
     const safe = assertSkillId(id);
-    if (!fsImpl.existsSync(path.join(dirFor(safe), 'SKILL.md'))) throw new SkillStoreError('技能不存在', 'not_found');
+    if (!allowMissing && !fsImpl.existsSync(path.join(dirFor(safe), 'SKILL.md'))) {
+      throw new SkillStoreError('技能不存在', 'not_found');
+    }
     const state = readState();
     state.active[safe] = active !== false;
     writeState(state);
@@ -282,29 +236,44 @@ export function createSkillStore({ root, stateFile, fs: fsImpl = fs, log = () =>
   }
 
   /**
-   * 导入 zip：只接受一个 SKILL.md（根或一级目录），整体解压到 extensions/skills/<id>。
-   * 已存在同名技能时拒绝，避免静默覆盖；调用方需显式删除后再导入。
+   * 落盘从仓库安装的技能：先写进临时目录，整体改名到 extensions/skills/<id>。
+   * 同名技能已存在时默认拒绝；replace 时把旧目录挪进备份，避免新旧文件混在一起。
    */
-  function importZip(buffer, { id = '' } = {}) {
-    const files = readZip(buffer);
-    const found = skillIdFromFiles(files);
-    const targetId = assertSkillId(id || found.id || '');
-    if (fsImpl.existsSync(dirFor(targetId))) throw new SkillStoreError(`技能 ${targetId} 已存在`, 'exists');
-    for (const entry of files) {
-      if (!entry.name.startsWith(found.prefix)) continue;
-      const rel = entry.name.slice(found.prefix.length);
-      if (!rel) continue;
-      const dest = path.resolve(dirFor(targetId), rel);
-      if (!dest.startsWith(path.resolve(dirFor(targetId)) + path.sep)) throw new SkillStoreError('技能路径越界', 'invalid_path');
-      fsImpl.mkdirSync(path.dirname(dest), { recursive: true });
-      fsImpl.writeFileSync(dest, entry.data);
+  function install(id, files, { replace = false } = {}) {
+    const safe = assertSkillId(id);
+    const dir = dirFor(safe);
+    const list = Array.isArray(files) ? files : [];
+    const skillFile = list.find((entry) => String(entry?.rel ?? '') === 'SKILL.md');
+    if (!skillFile) throw new SkillStoreError('技能缺少 SKILL.md', 'missing_skill');
+    const skillText = Buffer.isBuffer(skillFile.data) ? skillFile.data.toString('utf8') : String(skillFile.data ?? '');
+    const meta = validateSkillText(skillText);
+    if (fsImpl.existsSync(dir)) {
+      if (!replace) throw new SkillStoreError(`技能 ${safe} 已存在`, 'exists');
+      fsImpl.mkdirSync(backupDir, { recursive: true });
+      const stamp = new Date(now()).toISOString().replace(/[:.]/g, '-');
+      fsImpl.renameSync(dir, path.join(backupDir, `${safe}.${stamp}`));
     }
-    const meta = validateSkillText(fsImpl.readFileSync(path.join(dirFor(targetId), 'SKILL.md'), 'utf8'));
+    const staging = path.join(rootDir, `.install-${safe}-${process.pid}-${now()}`);
+    fsImpl.mkdirSync(staging, { recursive: true });
+    try {
+      for (const entry of list) {
+        const rel = safeRelPath(entry?.rel);
+        const dest = path.resolve(staging, rel);
+        if (!dest.startsWith(path.resolve(staging) + path.sep)) throw new SkillStoreError('技能路径越界', 'invalid_path');
+        fsImpl.mkdirSync(path.dirname(dest), { recursive: true });
+        const data = Buffer.isBuffer(entry?.data) ? entry.data : Buffer.from(String(entry?.data ?? ''), 'utf8');
+        fsImpl.writeFileSync(dest, data);
+      }
+      fsImpl.renameSync(staging, dir);
+    } catch (error) {
+      fsImpl.rmSync(staging, { recursive: true, force: true });
+      throw error;
+    }
     const state = readState();
-    state.active[targetId] = true;
+    state.active[safe] = true;
     writeState(state);
-    return { id: targetId, ...meta, active: true, path: dirFor(targetId).replace(/\\/g, '/') };
+    return { id: safe, ...meta, active: true, path: dir.replace(/\\/g, '/') };
   }
 
-  return { root: rootDir, list, read, write, remove, setActive, importZip };
+  return { root: rootDir, list, read, write, remove, isActive, setActive, install };
 }

@@ -303,7 +303,7 @@ function renderSessions() {
         agentHealthTag(entry.health, entry.sessionId),
         unread,
         whenCell(entry.lastWakeAt),
-        `<button type="button" class="btn small" data-manage-key="${esc(entry.key)}">管理</button>${rename}${delProfile}`,
+        `<div class="row-actions"><button type="button" class="btn small" data-manage-key="${esc(entry.key)}">管理</button>${rename}${delProfile}</div>`,
       ],
       attrs: { 'data-filter-platform': platformOf(entry), 'data-filter-kind': entry.kind || '' },
     };

@@ -6,6 +6,8 @@
 // 词汇：容器叫「会话」（conversation）；`ownerGroupAccess` / `qq_owner_group_rule` 是公开面，不改。
 import test from 'node:test';
 import assert from 'node:assert/strict';
+// 纯模块用例直接 import 模块，必须自己登记会话文法（harness 里只对 VM 版生效）。
+import './fixtures/session-grammar.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import http from 'node:http';

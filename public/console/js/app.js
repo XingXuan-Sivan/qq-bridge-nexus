@@ -77,9 +77,8 @@ function connectModeText(agent) {
 async function refresh() {
   try {
     const s = await api('/api/status');
-    // 会话模式是「没有单独绑定行为档案的会话」用的引擎：
-    // 由当前用户平台条目级的默认行为决定，没设就是聊天模式（见 bridge 的 defaultMode）。
-    const modeLabel = s.mode === 'reserved' ? '一代仿真' : s.mode === 'reserved2' ? '二代仿真' : '聊天模式';
+    // 只有一个管道：每条会话按「平台行为 + 会话覆盖」决定怎么说话，不再有全局会话模式。
+    const modeLabel = s.mode === 'session' ? '按会话行为' : '未知模式';
     updateOverview(s, modeLabel);
     const activityEl = document.getElementById('activity');
     if (activityEl) activityEl.textContent = s.activity || '（空）';
@@ -157,7 +156,7 @@ function updateOverview(status, modeLabel) {
   const mode = document.getElementById('metricMode');
   if (mode) mode.textContent = modeLabel;
   const role = document.getElementById('metricRole');
-  if (role) role.textContent = '默认行为 · ' + (status.defaultBehavior || '未设置');
+  if (role) role.textContent = '默认行为 · 随平台声明';
   const access = document.getElementById('accessSummary');
   if (access) access.textContent = '所有者 ' + (status.owner?.id ?? status.ownerQQ ?? '未设置') + ' · ' + (status.allowGroups || []).length + ' 个白名单群 · ' + (status.allowPrivate || []).length + ' 位白名单好友';
   const updated = document.getElementById('lastUpdated');

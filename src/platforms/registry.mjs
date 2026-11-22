@@ -190,15 +190,13 @@ function buildUserEntries({ profilePlatforms, runtime, config, inbound = {} }) {
   const live = new Map();
   const stateOf = (id) => inbound?.[id] ?? null;
   const enabledOf = (id) => config?.users?.[id]?.enabled !== false;
-  const defaultBehaviorOf = (id) => String(config?.users?.[id]?.defaultBehavior ?? '');
-  // 条目开关与条目默认行为已经单独给 `entry.enabled` / `entry.defaultBehavior`，配置面
+  // 条目开关已经单独给 `entry.enabled`，配置面
   // （`entry.config`）只留平台选项面：写口拿它与补丁合并后校 schema，多一个平台不认识的
   // 键会让严格 schema 拒掉整次保存。
   const configOf = (id) => {
     const flat = clone(config?.users?.[id] ?? {}) ?? {};
     delete flat.enabled;
-    delete flat.defaultBehavior;
-    return flat;
+      return flat;
   };
   // 出站解析与 src/user-side/outbound.mjs 同序：插件 transport 优先，其次适配器。
   // 两者不会同 id（注册那一刻就拒绝了冲突），所以来源就等于「谁在发」。
@@ -254,8 +252,7 @@ function buildUserEntries({ profilePlatforms, runtime, config, inbound = {} }) {
       // 条目级开关：停用的实例照样在这里列出（能改回去），但不会装配。
       enabled: enabledOf(id),
       // 条目级默认行为：这个实例上新建、且行为未指定的会话挂哪份行为档案（空串 = 不挂）。
-      defaultBehavior: defaultBehaviorOf(id),
-      capabilities: [...(impl?.capabilities ?? [])],
+        capabilities: [...(impl?.capabilities ?? [])],
       conversationTypes: [...(impl?.conversationTypes ?? [])],
       limits: { ...(impl?.limits ?? {}) },
       inbound: impl ? impl.inbound === true : false,
@@ -299,8 +296,7 @@ function buildUserEntries({ profilePlatforms, runtime, config, inbound = {} }) {
       active: String(runtime.active ?? '') === id,
       configured: String(config?.active?.user ?? '') === id,
       enabled: enabledOf(id),
-      defaultBehavior: defaultBehaviorOf(id),
-      capabilities: [...(impl.capabilities ?? [])],
+        capabilities: [...(impl.capabilities ?? [])],
       conversationTypes: [...(impl.conversationTypes ?? [])],
       limits: { ...(impl.limits ?? {}) },
       inbound: impl.inbound === true,
@@ -332,8 +328,7 @@ function buildUserEntries({ profilePlatforms, runtime, config, inbound = {} }) {
       active: String(runtime.active ?? '') === id,
       configured: String(config?.active?.user ?? '') === id,
       enabled: enabledOf(id),
-      defaultBehavior: defaultBehaviorOf(id),
-      capabilities: [],
+        capabilities: [],
       conversationTypes: [],
       limits: {},
       inbound: false,

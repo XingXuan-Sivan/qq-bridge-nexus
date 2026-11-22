@@ -6,13 +6,15 @@ import vm from 'node:vm';
 import { test } from 'node:test';
 import { z } from 'zod';
 // mcp-snowluma-safe.js 会剥掉 import：它现在自己 configureKeys，这两个符号得注入 VM。
-import { configureKeys, key as skillKey, platformOfConfig } from '../src/session/key.mjs';
+// platformOfConfig 已随统一会话文法删除：平台改为 activeUserPlatformId(cfg) + configureKeys({ platform, types })。
+import { configureKeys, key as skillKey } from '../src/session/key.mjs';
 import { accessState, normalizeAccessConfig } from '../src/session/access.mjs';
 // 配置 v2 的派生视图同样是剥掉 import 后的外部依赖；它是纯函数（入参是解析后的配置对象，
 // 不读盘），所以直接注入真模块即可，夹具配置照样能算出扁平视图。
-import { configViews } from '../src/config/platforms.mjs';
+import { activeUserPlatformId, configViews } from '../src/config/platforms.mjs';
 // 工具面由目录推导：8 组 + 组内 op。vm 里剥掉了 import，这几个纯函数要注入。
 import { PLATFORM_TOOLS, TOOL_GROUPS, catalogEntry, declaredToolFlags, describeToolGroups, toolGroup } from '../src/tools/catalog.mjs';
+import './fixtures/session-grammar.mjs';
 
 function loadWebTools({ safeFetch, webSearch }) {
   const tools = new Map();
@@ -129,6 +131,8 @@ function loadSnowlumaTools(fetchImpl, fixtureConfig = null, httpImpl = null) {
     // 工具面住在平台声明（profiles/platforms/<id>/tools.yml）：vm 里用目录里的 QQ 声明代替读盘。
     readPlatformTools: () => PLATFORM_TOOLS.map((tool) => ({ flag: tool.flag, names: tool.names })),
     PLATFORMS_ROOT: '/fixture/profiles/platforms',
+    // 平台会话类型表同理住在平台声明（profiles/platforms/<id>/platform.yml）：夹具声明 group/private。
+    readPlatformConversationTypes: () => ({ group: 'group', private: 'direct' }),
     // 注册面由目录推导（8 组）；这些是纯函数，直接把真实现注入。
     TOOL_GROUPS,
     toolGroup,
@@ -136,7 +140,7 @@ function loadSnowlumaTools(fetchImpl, fixtureConfig = null, httpImpl = null) {
     describeToolGroups,
     // 会话 key 与准入：模块加载期就会跑 configureKeys，白名单判定用同一个 key 构造出口。
     configureKeys,
-    platformOfConfig,
+    activeUserPlatformId,
     skillKey,
     accessState,
     normalizeAccessConfig,

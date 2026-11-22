@@ -8,7 +8,8 @@
 //   node scripts/send-voice.mjs check <音频>               # 只探测音频（不发送）
 //   node scripts/send-voice.mjs status                     # 网关/桥接状态
 //
-// 目标写法：`群号` | `group:群号` | `private:QQ号` | `@昵称/群名`（唯一匹配时）
+// 目标写法：`<平台>:<类型>:<id>`，例如 qq:group:123456789 / qq:private:123456 | `@昵称/群名`（唯一匹配时）
+//           也接受裸群号/QQ号（按白名单唯一匹配）
 //
 // 设计：默认走 qq-bridge 的 /api/send/voice —— 白名单、限流、审计、发送链路都在桥接里，
 // 与 AI 用的工具完全同一条路径（避免 CLI 成为绕过闸门的后门）。
@@ -177,11 +178,12 @@ async function fetchTargets() {
 
 /**
  * 把用户输入解析成目标 key。
- * 支持：123456 / group:123456 / private:123456 / @名字（在群名和好友昵称/备注里唯一匹配）
+  * 支持：123456 / qq:group:123456 / qq:private:123456 / @名字（在群名和好友昵称/备注里唯一匹配）
+ * 完整写法是 `<平台>:<类型>:<id>`：平台不可省略，裸的 `group:123` / `private:123` 一律无效。
  */
 async function resolveTarget(input) {
   const raw = String(input ?? '').trim();
-  if (!raw) fail('缺少目标（群号 / group:群号 / private:QQ号 / @名字）');
+  if (!raw) fail('缺少目标（<平台>:<类型>:<id>，例如 qq:group:123456789 / qq:private:123456，或 @名字）');
 
   const direct = parseTargetKey(raw);
   if (direct) return direct;
@@ -240,7 +242,7 @@ async function cmdList() {
   }
   console.log(`\n白名单（config.json allow）：群 ${[...a.groups].join(', ') || '(空)'}；私聊 ${[...a.private].join(', ') || '(空)'}`);
   if (a.allowAllWhenEmpty) console.log('⚠️ allowAllWhenEmpty=true：白名单为空时全部放行');
-  console.log(`\n发送示例：node scripts/send-voice.mjs send "<音频文件>" ${t.groups[0] ? `group:${t.groups[0].id}` : 'private:<QQ号>'}`);
+  console.log(`\n发送示例：node scripts/send-voice.mjs send "<音频文件>" ${t.groups[0] ? `qq:group:${t.groups[0].id}` : 'qq:private:<QQ号>'}`);
 }
 
 async function cmdListVoice() {
@@ -329,7 +331,7 @@ async function cmdSend() {
   const src = positional[1];
   const targetInput = positional[2] ?? val('to', '');
   if (!src) fail('用法：node scripts/send-voice.mjs send <音频文件> <目标> [--dry-run]');
-  if (!targetInput) fail('缺少目标：群号 / group:群号 / private:QQ号 / @名字');
+  if (!targetInput) fail('缺少目标：<平台>:<类型>:<id>，例如 qq:group:123456789 / qq:private:123456，或 @名字');
 
   const r = resolveAudioSource(src, { voiceDir });
   if (!r.path) {
@@ -445,7 +447,7 @@ function usage() {
   node scripts/send-voice.mjs status                     网关 + 桥接 + 配置状态
 
 目标写法：
-  100005 / group:100005 / private:100010 / @群名或昵称（唯一匹配）
+  100005 / qq:group:100005 / qq:private:100010 / @群名或昵称（唯一匹配）
 
 send 选项：
   --dry-run        只解析不发送（走桥接的真实校验路径）

@@ -74,11 +74,17 @@
 }
 
 /* ---- 带边框小卡 ---- */
-/* 同一行的小卡撑满行高：卡与卡之间高度一致，内容长短不再造成参差。 */
+/* 内容卡本身就是卡片组件的 surface 变体（见 components/card），这里只管把它们排成网格；
+   数字卡仍用自己的 .detail-panel-card--metric 版式。 */
 .detail-panel-cards {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
   gap: var(--space-4);
+}
+
+/* 卡各占一列：.span-all 是页面级网格的约定（整行），这里的网格要按列排。 */
+.detail-panel-cards > .card {
+  grid-column: auto;
 }
 
 /* 内容多的一组（药丸清单、带表单的卡）：单卡放宽，窄屏自动落到一列。 */
@@ -86,50 +92,17 @@
   grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
 }
 
-.detail-panel-card {
+/* 数字卡：标签 / 数值 / 脚注竖排，与总览页 .metric 同一套读法。
+   边框与底色只在数字卡上定义——内容卡走 .card--surface，不在这里描边。 */
+.detail-panel-card--metric {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
   padding: var(--space-6);
   background: var(--surface);
   min-width: 0;
-}
-
-.detail-panel-card h4 {
-  margin: 0 0 6px;
-  font-size: 14px;
-  font-weight: 600;
-}
-
-.detail-panel-card-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  flex-wrap: wrap;
-  margin-bottom: 6px;
-}
-
-.detail-panel-card-head h4 {
-  margin: 0;
-}
-
-.detail-panel-card .meta {
-  margin-bottom: 12px;
-}
-
-.detail-panel-card > :last-child {
-  margin-bottom: 0;
-}
-
-.detail-panel-card textarea {
-  min-height: 120px;
-}
-
-/* 数字卡：标签 / 数值 / 脚注竖排，与总览页 .metric 同一套读法。 */
-.detail-panel-card--metric {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
 }
 
 .detail-panel-card--metric > span {
@@ -154,8 +127,9 @@
 }
 
 /* ---- 大卡里再挂组件自己出的卡（平台提示词 / 行为档案）----
-   它们走的是 cardHtml，这里统一降成同一套小卡：不叠阴影，底色降一档。 */
-.detail-panel .card {
+   它们走的是默认 .card，这里统一降成同一套小卡：不叠阴影，底色降一档。
+   surface 变体自己已经定义了这套外观，所以排除它，避免两处规则互相覆盖。 */
+.detail-panel .card:not(.card--surface) {
   background: var(--surface);
   border-color: var(--border);
   border-radius: var(--radius-sm);
@@ -163,20 +137,13 @@
   padding: var(--space-6);
 }
 
-.detail-panel .card .card-head {
+.detail-panel .card:not(.card--surface) .card-head {
   margin-bottom: var(--space-3);
 }
 
-.detail-panel .card .card-head > h2 {
+.detail-panel .card:not(.card--surface) .card-head > h2 {
   margin: 0;
   font-size: 14px;
-}
-
-/* 大卡里的表单分组（行为档案的引擎分组）同样降一档：底色降到 surface，不叠卡的圆角与阴影。 */
-.detail-panel .form-section--card {
-  background: var(--surface);
-  border-color: var(--border);
-  border-radius: var(--radius-sm);
 }
 
 /* 提示词卡自带 h2，就当分区标题用：与 .detail-section-head 同一字号。 */

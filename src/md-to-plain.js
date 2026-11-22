@@ -36,11 +36,32 @@ export function mdToPlain(md) {
   return s.trim();
 }
 
-/** 按单条消息长度上限切分。上限本该由平台适配器给出，默认 4000 是群消息的保守余量。 */
+/**
+ * 按单条消息长度上限切分。上限本该由平台适配器给出，默认 4000 是群消息的保守余量。
+ *
+ * URL 先换成短占位符再切，切完在原位还原：否则「长正文 + 长链接」会在链接中间断开，
+ * 链接就废了。占位符用 \u0000 包住序号，只在本函数内部存在。
+ */
 export function splitForPlatform(text, max = 4000) {
   const safeMax = Number.isFinite(max) && max >= 1 ? Math.floor(max) : 4000;
+  const urls = [];
+  const URL_RE = /(?:https?|ftp|file):\/\/[^\s<>"'）)，。；！？]{1,2000}/gi;
+  const protectedText = String(text).replace(URL_RE, (url) => {
+    urls.push(url);
+    return `\u0000${urls.length - 1}\u0000`;
+  });
+  const tokenAt = (index) => {
+    // 返回命中该下标的 URL 占位区间 [start, end)，没有则 null。
+    const before = protectedText.slice(0, index);
+    const open = before.lastIndexOf('\u0000');
+    if (open < 0) return null;
+    const close = protectedText.indexOf('\u0000', open + 1);
+    if (close < 0 || close < index) return null;
+    return { start: open, end: close + 1 };
+  };
+
   const parts = [];
-  let rest = text;
+  let rest = protectedText;
   while (rest.length > safeMax) {
     let cut = rest.lastIndexOf('\n', safeMax - 1);
     let eat = 0;
@@ -48,6 +69,13 @@ export function splitForPlatform(text, max = 4000) {
       cut = safeMax; // 硬切
     } else {
       eat = 1; // 换行符保留给前一段，避免拼接后丢换行
+    }
+    // 切点落在 URL 占位符中间时前移到占位符开头，宁可这一段短一点也不能把 URL 切开。
+    const token = tokenAt(cut);
+    if (token) {
+      cut = token.start;
+      eat = 0;
+      if (cut <= 0) cut = token.end; // 占位符本身超过一段长度时只能整段放过去
     }
     // 若切点正好落在代理对中间（emoji 等会被切成乱码），把切点前移一个码元
     const code = rest.charCodeAt(cut - 1);
@@ -63,7 +91,10 @@ export function splitForPlatform(text, max = 4000) {
     rest = rest.slice(cut + eat);
   }
   if (rest.length > 0) parts.push(rest);
-  return parts;
+
+  return parts
+    .map((part) => part.replace(/\u0000(\d+)\u0000/g, (_, index) => urls[Number(index)] ?? ''))
+    .filter((part) => part.trim().length > 0);
 }
 
 /** 兼容旧名：调用方逐步改用 splitForPlatform（行为完全一致）。 */

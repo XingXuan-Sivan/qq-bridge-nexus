@@ -13,7 +13,7 @@ async function test(name, run) {
   catch (error) { failures++; console.error('FAIL', name, '—', error?.stack ?? error); }
 }
 
-const KEY = 'group:1001';
+const KEY = 'qq:group:1001';
 const SID = 'session-1';
 
 await test('#11/#19 回合判忙：无起始时间的残留 collector 不再永久 busy', async () => {

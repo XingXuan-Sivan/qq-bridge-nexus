@@ -58,7 +58,7 @@ test('按 MD5 找刚收藏的表情（大小写不敏感）', () => {
 
 // ── 集成：真实 bridge.js 夹具，模拟两种网关 ──────────────────────────────────
 
-const KEY = 'group:456';
+const KEY = 'qq:group:456';
 async function withHarness(botRequest, run, { tempDir } = {}) {
   const h = await bridgeHarness({
     botRequest,

@@ -168,7 +168,7 @@ test('② 端到端：启动 → 专用会话看图 → 写进本地表情库；
 
 test('③ 闸门：agent token 拒绝；DSH 未就绪 / 不能看图时不启动', async () => {
   await withHarness([sticker('a')], async (h, port) => {
-    const token = h.getSocialV2State('group:456').agentToken;
+    const token = h.getSocialV2State('qq:group:456').agentToken;
     const agent = await call(port, '/api/stickers/describe', { method: 'POST', body: {}, headers: { 'x-agent-token': token, 'x-agent-call': '1' } });
     assert.equal(agent.status, 403, 'AI 不能自己触发');
 

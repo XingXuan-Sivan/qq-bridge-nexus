@@ -95,10 +95,9 @@ export function resolveSendTarget({ platform, account = '', type, id } = {}) {
   const kind = String(type ?? '').trim().toLowerCase();
   if (!kind) throw new Error('缺少会话类型（group / direct / …）');
   const declared = descriptor.conversationTypes;
-  if (declared.length && !declared.some((item) => sameConversationType(item, kind))) {
-    // `private` / `direct` / `chat` / `dm` 是同一个内核语义（见 key.mjs 的 TYPE_ALIAS），所以平台
-    // 只声明其中一个名字时也放行。这里**不能用 shape** 做兜底：平台自有类型（`channel`、
-    // `thread`）的 shape 都是 `group`，拿 shape 比等于「声明了 group 就什么类型都放行」。
+  // 只认平台声明的原名：`channel`、`thread` 的 shape 也是 `group`，
+  // 拿 shape 兜底等于「声明了 group 就什么类型都放行」。
+  if (declared.length && !declared.some((item) => String(item).toLowerCase() === kind)) {
     throw new Error(`平台 ${wanted} 不支持会话类型 ${kind}（支持：${declared.join(' / ')}）`);
   }
   const text = id === null || id === undefined ? '' : String(id).trim();

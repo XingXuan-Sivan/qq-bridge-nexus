@@ -1,9 +1,19 @@
 // P3 多管理员：纯函数契约（名单归一化、actor、capability、角色与私聊被动豁免）。
 import assert from 'node:assert/strict';
+// 纯模块测试：admins 里的地址归一化依赖会话文法（directTypeOf/keyFormat），必须先登记 qq 的类型。
+import './fixtures/session-grammar.mjs';
+import { configureKeys } from '../src/session/key.mjs';
 import {
   ADMIN_CAPS, normalizeCaps, normalizeAdmins, findAdmin, actorForQQ, actorForAddress,
   normalizeOwner, isAdminQQ, isPrivilegedPrivate,
 } from '../src/admin/admins.mjs';
+
+// 跨平台地址要求该平台的类型表已登记，所以这里连 telegram 一起声明（qq 仍是当前平台）。
+configureKeys({
+  platform: 'qq',
+  types: { group: 'group', private: 'direct' },
+  platforms: { telegram: { private: 'direct' } },
+});
 
 // ① 名单归一化：默认值、owner 不入表、非法 cap 丢弃、缺名兜底。
 {
@@ -105,13 +115,15 @@ assert.deepEqual(normalizeCaps('approve'), []);
 // ⑧ owner 归一化：裸 id / 完整 key / 对象三种写法等价。
 {
   const ctx = { platform: 'qq', account: '' };
-  const shapes = ['100001', 'qq:private:100001', 'qq:direct:100001', { id: '100001' }, { qq: 100001 }, { platform: 'qq', account: '', id: '100001' }];
+  const shapes = ['100001', 'qq:private:100001', { id: '100001' }, { qq: 100001 }, { platform: 'qq', account: '', id: '100001' }];
   for (const raw of shapes) {
     assert.deepEqual(normalizeOwner(raw, ctx), { platform: 'qq', account: '', id: '100001' }, JSON.stringify(raw));
   }
   assert.equal(normalizeOwner('', ctx), null);
   assert.equal(normalizeOwner(null, ctx), null);
   assert.throws(() => normalizeOwner('qq:group:100001', ctx), /直达地址/);
+  // 统一文法后 `direct` 只是形状、不是 qq 的类型（qq 的类型是 group / private），旧写法必须被判非法。
+  assert.throws(() => normalizeOwner('qq:direct:100001', ctx), /直达地址/);
   assert.throws(() => normalizeOwner({ id: '' }, ctx), /直达地址/);
 }
 

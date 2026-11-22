@@ -14,13 +14,14 @@ test('P0：新建会话写入确定性标题，重建后标题一致', async () 
   assert.equal(h.calls.created.length, 1);
   assert.equal(h.calls.renames.length, 1, '创建后应调用 session.rename');
   assert.equal(h.calls.renames[0].sessionId, sessionId);
-  assert.equal(h.calls.renames[0].title, 'QQ·群 456');
+  // 去平台化之后标题直接用平台 id（不再是 QQ 这类展示名），见 src/bridge.js:12484 sessionTitleForKey。
+  assert.equal(h.calls.renames[0].title, 'qq·群 456');
   assert.equal(h.getDshHealth(GROUP, sessionId).status, 'online');
 
   const rebuilt = await h.rebuildSession(GROUP);
   assert.equal(rebuilt.oldSessionId, 'fixture-1');
   assert.equal(rebuilt.sessionId, 'fixture-2');
-  assert.equal(h.calls.renames.at(-1).title, 'QQ·群 456');
+  assert.equal(h.calls.renames.at(-1).title, 'qq·群 456');
   assert.equal(h.getDshHealth(GROUP, 'fixture-2').status, 'online');
 });
 

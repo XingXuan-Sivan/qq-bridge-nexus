@@ -15,7 +15,7 @@
 
 /**
  * @param {object} deps
- * @param {() => string} deps.getMode                    会话的引擎（由行为档案决定：chat / reserved / reserved2）
+ * @param {() => string} deps.getMode                    会话的运行方式（统一为 session）
  * @param {(key: string, mode: string) => string|null|undefined} deps.modePreset  该模式下要挂的执行体 preset
  * @param {(key: string) => string|null|undefined} [deps.getModel] 会话级模型签名（未指定返回空）
  */

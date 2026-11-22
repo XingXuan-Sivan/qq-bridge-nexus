@@ -2,7 +2,7 @@
 //   ① 模块：不同位数、近似令牌只认唯一命中、提示不含正确令牌、连错计数与换新、提醒标记；
 //   ② 端到端：抄错一位 → 明确提示且照样拒绝；下一次唤醒最前面有【令牌提醒】，送达后清掉；
 //      连错 3 次自动换新令牌（旧的立即失效、DSH 会话与记忆不动）；用对了计数清零；
-//   ③ 控制台换令牌只给控制台用；二代仿真里被审计拦下的内部输出不再往群里发拦截通知。
+//   ③ 控制台换令牌只给控制台用；被拦的回复只在本来会转发时才往会话里发拦截通知。
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
@@ -110,9 +110,23 @@ test('③ 控制台换令牌只给控制台；二代里不往群里发拦截通�
     const ok = await call(port, '/api/socialV2/rotate-token', { method: 'POST', body: { key: GROUP } });
     assert.equal(ok.status, 200, ok.body);
     assert.notEqual(st.agentToken, before);
-    const missing = await call(port, '/api/socialV2/rotate-token', { method: 'POST', body: { key: 'group:999' } });
+    const missing = await call(port, '/api/socialV2/rotate-token', { method: 'POST', body: { key: 'qq:group:999' } });
     assert.equal(missing.status, 404);
   });
   const src = fs.readFileSync(new URL('../src/bridge.js', import.meta.url), 'utf8');
-  assert.match(src, /if \(cfg\.security\?\.interceptNotify !== false && effectiveMode\(key\) !== 'reserved2'\) \{\s*\n\s*await sendToQQ\(key, '⚠️ 本条回复因疑似包含敏感信息/, '二代仿真里被拦的内部输出不发拦截通知');
+  // 旧「二代仿真（reserved2）一律不发拦截通知」随模式概念删除：单管道之后没有
+  // reserved2 / chat 分支。新口径是「只有本来会转发出去的文本才在会话里提示，
+  // 内部输出只记日志」，转发与否由 behavior.delivery.forwardFinal 决定
+  // （见 src/bridge.js 回合结束的自动转发分支）。
+  assert.match(
+    src,
+    /if \(cfg\.security\?\.interceptNotify !== false && behaviorOf\(key\)\.delivery\.forwardFinal\) \{\s*\n\s*await sendToQQ\(key, '⚠️ 本条回复因疑似包含敏感信息/,
+    '被拦的最终回复只在本来会转发时才提示',
+  );
+  assert.match(
+    src,
+    /if \(cfg\.security\?\.interceptNotify !== false\) \{\s*\n\s*await sendToQQ\(key, '⚠️ 本条回复因疑似包含敏感信息/,
+    '显式发送（工具 / 统一出站）被拦时仍然提示',
+  );
+  assert.ok(!/effectiveMode\(/.test(src), '模式概念已删除，不得再按模式分支');
 });

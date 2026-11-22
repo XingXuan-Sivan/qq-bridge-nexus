@@ -9,7 +9,7 @@
 //   R7  能力档 id 必须先校验再拼路径（id 会落成文件名，不能带 `../` 进 path.join）
 //   R8  wake-config 的 triggers 只允许已知字段（防状态文件/提示词被垃圾键撑大）
 //   R9  memory-update 不得凭空建条目、不得写穿原型链
-//   R10 wait 的租约按归一化 key 记账（group:0456 与 group:456 是同一个会话）
+//   R10 wait 的租约按归一化 key 记账（qq:group:0456 与 qq:group:456 是同一个会话）
 //   R11 mdToPlain：`*` 列表/乘法不被当成斜体；超长畸形输入不再 O(n²)
 //   R12 黑话提取的候选扫描次数有上限（大量 `[` 不得卡住事件循环）
 //   R13 表情备注截断不切开代理对
@@ -73,6 +73,12 @@ await test('R2 send-burst 失败路径不再抛 ReferenceError，并回滚发送
   });
   try {
     h.setMode('reserved2');
+    // 发送工具只对 Agent 会话开放；统一会话模型下判据是 agentPresetOf(key)==='agent-default'
+    // （旧模型里靠 behavior:'none' 的等价物，见 src/bridge.js:4245 isAgentSession → :4240 passthroughOf）。
+    h.state.profiles['qq:group:456'].agentPreset = 'agent-default';
+    // 写接口仍由 sendAllowed 把关（src/session/admission.mjs checkSend）：先签一张本轮许可，
+    // 旧模型里靠「二代仿真模式」自动放行的那一层已经随模式概念删除。
+    assert.equal(h.openTurn('qq:group:456', { operator: true }).ok, true, '先签一张本轮许可');
     const st = h.getSocialV2State('qq:group:456');
     const before = st.sendTimes.length;
     await withServer(h, async (port) => {
@@ -190,12 +196,19 @@ await test('R8 wake-config 丢弃未知 triggers 键（不落盘、不回传模�
         }
       });
       assert.equal(res.status, 200, res.body);
-      assert.equal('junkKey' in res.json.wakeConfig.triggers, false, '响应里不得回传垃圾键');
-      assert.equal('another' in res.json.wakeConfig.triggers, false);
-      assert.equal(st.wakeConfig.triggers.junkKey, undefined, '内存态不得被污染');
-      assert.equal(st.wakeConfig.triggers.atMention, true, '已知字段仍需生效');
+      // 唤醒条件已迁到行为侧（wake），睡眠租约里不再有 triggers：
+      // 未知键在 wakeOverrideFromTriggersV2（src/bridge.js:12727 WAKE_TRIGGER_FIELD_MAP）被丢弃。
+      assert.equal(res.json.wakeConfig.triggers, undefined, '睡眠租约里不得再有 triggers');
+      assert.equal('junkKey' in res.json.wake, false, '行为侧不得回传垃圾键');
+      assert.equal('another' in res.json.wake, false);
+      assert.equal(res.json.wake.at, true, '已知字段（atMention→at）仍需生效');
+      assert.equal(st.wakeConfig.triggers, undefined, '内存态不得被污染');
+      assert.equal(st.wakeConfig.mode, 'diving');
+      assert.equal(h.behaviorOf('qq:group:456').wake.at, true, '已知字段翻译进行为覆盖');
+      assert.equal(h.behaviorOf('qq:group:456').wake.junkKey, undefined);
       const file = JSON.parse(fs.readFileSync(path.join(h.temp, 'state', 'sessions', 'qq', 'group', '456.json'), 'utf8'));
-      assert.equal(file.wake.config.triggers.junkKey, undefined, '落盘档案不得含垃圾键');
+      assert.equal(file.behavior.wake.at, true, '落盘档案的行为覆盖要含已知字段');
+      assert.equal(file.behavior.wake.junkKey, undefined, '落盘档案不得含垃圾键');
     });
   } finally { await h.close(); }
 });
@@ -235,7 +248,7 @@ await test('R9 memory entries 只编辑已有条目，不写穿对象原型', as
 });
 
 // ── R10. wait 租约按归一化 key 记账 ─────────────────────────────────────────
-await test('R10 group:0456 与 group:456 共用同一份 wait 租约', async () => {
+await test('R10 qq:group:0456 与 qq:group:456 共用同一份 wait 租约', async () => {
   const h = await bridgeHarness({ config: { socialV2: { wait: { minMs: 300, maxMs: 800, defaultQuietMs: 0, minQuietAfterNewMs: 0 } } } });
   try {
     h.setMode('reserved2');
@@ -324,14 +337,20 @@ await test('R15 /api/send/* 失败路径不抛作用域错误，并回滚发送�
     }
   });
   try {
-    // 发送工具只对 Agent 会话开放（行为 none）；夹具默认档案挂 social-v2，先换掉。
-    delete h.state.profiles['qq:private:123'];
-    h.ensureSessionProfile('qq:private:123', { behavior: 'none' });
+    // 发送工具只对 Agent 会话开放；统一会话模型下判据是 agentPresetOf(key)==='agent-default'
+    // （旧模型里靠 behavior:'none' 的等价物，见 src/bridge.js:4245 isAgentSession → :4240 passthroughOf）。
+    h.ensureSessionProfile('qq:private:123');
+    h.state.profiles['qq:private:123'].agentPreset = 'agent-default';
+    // /api/send/* 仍要求 agent token + sendAllowed（准入），不再有「模式」自动放行：
+    // 先签一张操作者许可，发送失败才会走到 500 的 catch 分支。
+    assert.equal(h.openTurn('qq:private:123', { operator: true }).ok, true, '先签一张本轮许可');
     const st = h.getSocialV2State('qq:private:123');
     const before = st.sendTimes.length;
     await withServer(h, async (port) => {
       const res = await call(port, '/api/send/private', {
-        method: 'POST', headers: { 'x-agent-call': '1' }, body: { userId: '123', message: '你好' }
+        method: 'POST', headers: { 'x-agent-call': '1' }, token: st.agentToken,
+        // /api/send/* 的 token 从 body 读（src/bridge.js:11398），不是 header。
+        body: { userId: '123', message: '你好', token: st.agentToken }
       });
       assert.equal(res.status, 500, `发送失败应回 500，实际 ${res.status} ${res.body}`);
       const err = String(res.json?.error ?? '');

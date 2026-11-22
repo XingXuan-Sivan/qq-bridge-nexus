@@ -38,18 +38,18 @@ test('① 模块：清洗、安全搜索、解析、列表、候选与限额', (
 
   let t = 1000;
   const store = createImageCandidateStore({ ttlMs: 60_000, now: () => t });
-  const cands = store.set('private:123', '柯基', list);
+  const cands = store.set('qq:private:123', '柯基', list);
   assert.deepEqual(cands.map((c) => c.n), [1, 2]);
   const text = candidatesText('柯基', cands);
   assert.match(text, /1\. 可爱的柯基 笑（来源：pics\.example\.com）/);
   assert.ok(!/https?:\/\//.test(text), '给 AI 的列表里没有任何网址');
-  assert.equal(store.get('private:123', 1).previewed, false);
-  store.markPreviewed('private:123', 1);
-  assert.equal(store.get('private:123', 1).previewed, true);
-  assert.equal(store.get('private:123', 9), null);
-  assert.equal(store.get('group:456', 1), null, '候选按会话隔离');
+  assert.equal(store.get('qq:private:123', 1).previewed, false);
+  store.markPreviewed('qq:private:123', 1);
+  assert.equal(store.get('qq:private:123', 1).previewed, true);
+  assert.equal(store.get('qq:private:123', 9), null);
+  assert.equal(store.get('qq:group:456', 1), null, '候选按会话隔离');
   t += 61_000;
-  assert.equal(store.get('private:123', 1), null, '过期');
+  assert.equal(store.get('qq:private:123', 1), null, '过期');
   assert.match(candidatesText('x', []), /没有搜到/);
 
   const lim = createHourlyLimiter(2, { now: () => t });
@@ -94,7 +94,7 @@ async function withHarness(run, { webImage = true, vision = 'yes', fetch: fakeGa
     await h.close();
   }
 }
-const OWNER = 'private:123';
+const OWNER = 'qq:private:123';
 const tok = (h, key) => ({ 'x-agent-token': h.getSocialV2State(key).agentToken });
 const q = (o) => new URLSearchParams(o).toString();
 
@@ -116,6 +116,8 @@ test('② 端到端：搜图 → 没看过不能发 → 预览 → 发送', asyn
     assert.equal(p.json.image.data, PNG.toString('base64'));
     assert.equal(fetched.images.at(-1), 'https://ts1.mm.bing.net/th?id=1', '预览先取缩略图');
 
+    // 统一会话模型：出站必须先有一轮许可（真实链路由唤醒 → openTurn 签发，这里手工签一张）。
+    assert.equal(h.openTurn(OWNER, { operator: true }).ok, true, '先签一张本轮许可');
     const sent = await call(port, '/api/socialV2/image-send', { method: 'POST', headers: tok(h, OWNER), body: { key: OWNER, n: 1 } });
     assert.equal(sent.status, 200, sent.body);
     assert.equal(sent.json.sent, 1);
@@ -140,17 +142,21 @@ test('③ 闸门：默认关闭；只认管理员私聊 + 二代仿真 + 有效�
   }, { webImage: false });
 
   await withHarness(async (h, port, fetched) => {
-    const group = await call(port, `/api/socialV2/image-search?${q({ key: 'group:456', query: '柯基' })}`, { headers: tok(h, 'group:456') });
+    const group = await call(port, `/api/socialV2/image-search?${q({ key: 'qq:group:456', query: '柯基' })}`, { headers: tok(h, 'qq:group:456') });
     assert.equal(group.status, 403);
     assert.match(group.json.error, /只能在管理员私聊里用/);
     const noTok = await call(port, `/api/socialV2/image-search?${q({ key: OWNER, query: '柯基' })}`);
     assert.equal(noTok.status, 403, '没有令牌');
-    const badTok = await call(port, `/api/socialV2/image-search?${q({ key: OWNER, query: '柯基' })}`, { headers: tok(h, 'group:456') });
+    const badTok = await call(port, `/api/socialV2/image-search?${q({ key: OWNER, query: '柯基' })}`, { headers: tok(h, 'qq:group:456') });
     assert.equal(badTok.status, 403, '别的会话的令牌不行');
-    h.setMode('chat');
-    const chat = await call(port, `/api/socialV2/image-search?${q({ key: OWNER, query: '柯基' })}`, { headers: tok(h, OWNER) });
-    assert.equal(chat.status, 403);
-    h.setMode('reserved2');
+    // 「二代仿真」这个模式闸门已随统一会话模型删除：webImageGate（src/bridge.js:3189-3196）现在
+    // 只剩工具开关 / 令牌 / 准入 / 管理员私聊四条。覆盖点转移到 test-admission.mjs（准入判定）与
+    // test-behavior.mjs（行为四组字段）。管理员私聊在准入里恒放行（D-009），所以准入这条改成钉原文。
+    const bridgeSrc = fs.readFileSync(new URL('../src/bridge.js', import.meta.url), 'utf8');
+    assert.match(bridgeSrc, /if \(cfg\.socialV2\?\.tools\?\.webImage !== true\) return \{ status: 403/, '工具开关在闸门里');
+    assert.match(bridgeSrc, /if \(!token \|\| !tokenOk\(key, token\)\) return \{ status: 403, error: 'agent token 无效' \}/, '令牌校验在闸门里');
+    assert.match(bridgeSrc, /if \(!sessionAllowed\(key\)\) return \{ status: 403, error: '目标不在当前模式允许范围内' \}/, '准入判定在闸门里');
+    assert.match(bridgeSrc, /if \(!ext\.isOwnerPrivateKey\(key\)\) return \{ status: 403, error: '搜图发图只能在管理员私聊里用/, '只认管理员私聊');
     const empty = await call(port, `/api/socialV2/image-search?${q({ key: OWNER, query: '  ' })}`, { headers: tok(h, OWNER) });
     assert.equal(empty.status, 400);
     assert.equal(fetched.pages.length, 0, '被拒的请求都没去搜');
@@ -174,6 +180,7 @@ test('④ 网关回执超时：结果未知，提示 AI 先问再重发', async 
   await withHarness(async (h, port) => {
     await call(port, `/api/socialV2/image-search?${q({ key: OWNER, query: '柯基' })}`, { headers: tok(h, OWNER) });
     await call(port, `/api/socialV2/image-preview?${q({ key: OWNER, n: 1 })}`, { headers: tok(h, OWNER) });
+    assert.equal(h.openTurn(OWNER, { operator: true }).ok, true, '先签一张本轮许可');
     const s = await call(port, '/api/socialV2/image-send', { method: 'POST', headers: tok(h, OWNER), body: { key: OWNER, n: 1 } });
     assert.equal(s.status, 504);
     assert.equal(s.json.unknown, true);

@@ -2,12 +2,13 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { addRule, normalizeRules, removeRule, rulesPromptBlock, CONVERSATION_RULE_LIMITS } from '../social/conversation-rules.js';
+import { isSessionKey } from '../session/key.mjs';
 
 // 本机轻量记忆：local-digest provider 自己的存储与「管理」实现。
 //
 // 这不是一份“页面专用”的存储：它是 memory-provider/1 的一个具体实现，
 // 注入（digest）、写回（note）、管理（manage.list/add/update/remove/clear）
-// 都在这里，桥接和 MCP 端点只做鉴权与转发。数据与 social-v2.json 完全分开，
+// 都在这里，桥接和 MCP 端点只做鉴权与转发。数据与会话运行状态完全分开，
 // 旧字段（activeTopics / pendingThoughts / memberImpressions / ownerRules）按约定直接丢弃。
 
 export const LOCAL_MEMORY_FILE = 'local-memory.json';
@@ -231,7 +232,7 @@ export function createLocalMemory({ file, limits = () => ({}), sanitize = (t) =>
   function ensure({ key }) {
     const k = String(key ?? '').trim();
     if (!k) return { ok: false, status: 400, error: 'key 不能为空' };
-    if (!/^(qq:)?(group|private):[^:\s]+$/.test(k)) return { ok: false, status: 400, error: 'key 形如 qq:group:123 或 private:456' };
+    if (!isSessionKey(k)) return { ok: false, status: 400, error: 'key 形如 <platform>:<type>:<id>' };
     bucket(k);
     save();
     return { ok: true, key: k };

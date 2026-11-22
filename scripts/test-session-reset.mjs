@@ -8,7 +8,7 @@ import test from 'node:test';
 
 import { createSessionResetter } from '../src/session/reset.mjs';
 
-const KEY = 'group:100012';
+const KEY = 'qq:group:100012';
 const OLD = 'sid-old';
 
 function makeHarness(overrides = {}) {
@@ -23,13 +23,11 @@ function makeHarness(overrides = {}) {
     turnLeaseNoted: new Map([[OLD, 7]]),
     toolCallNames: new Map([[OLD, 8]]),
   };
+  // 单管道之后 social 只剩这两份内存态（recentMessages/pendingSummaries/states/silentContext
+  // 随 v1 状态机删除，覆盖点转移到 src/session/reset.mjs 的 deps 清单本身）。
   const social = {
     silentTurns: new Map([[KEY, 1]]),
     exitingSessions: new Set([KEY]),
-    recentMessages: new Map([[KEY, []]]),
-    pendingSummaries: new Map([[KEY, 'x']]),
-    states: new Map([[KEY, 'idle']]),
-    silentContext: new Map([[KEY, {}]]),
   };
   const slang = {
     windows: new Map([[KEY, []]]),
@@ -43,7 +41,8 @@ function makeHarness(overrides = {}) {
     missCount: new Map([[KEY, 3]]),
   };
   const state = {
-    sessions: { [KEY]: OLD },
+    // C5 之后挂账是 `{ instance, sessionId }`，reset 用 sessionIdOf 取 id。
+    sessions: { [KEY]: { instance: '', sessionId: OLD } },
     sessionPolicies: { [KEY]: { mode: 'x' } },
   };
 
@@ -53,8 +52,6 @@ function makeHarness(overrides = {}) {
     bySessionId: buckets,
     pending: new Map([[KEY, { timer: null }]]),
     cancelPendingEntry: async () => { calls.push('cancelPendingEntry'); },
-    queued: new Map([[KEY, 1]]),
-    queuedHintAt: new Map([[KEY, 1]]),
     sessionPromises: new Map([[KEY, Promise.resolve()]]),
     drainPromptQueue: (key, reason) => calls.push(`drain:${key}:${reason}`),
     approvals: {
@@ -67,7 +64,6 @@ function makeHarness(overrides = {}) {
     wake,
     mediaStore: new Map([[KEY, []]]),
     seenForwardIds: new Set([KEY]),
-    cancelSocialTimers: (key) => calls.push(`cancelSocialTimers:${key}`),
     clearSocialV2Timers: (key) => calls.push(`clearSocialV2Timers:${key}`),
     forgetAgentToken: (key) => calls.push(`forgetAgentToken:${key}`),
     forgetConversationCaches: (key) => calls.push(`forgetConversationCaches:${key}`),
@@ -121,8 +117,8 @@ test('全量清理：所有按键/按旧 sessionId 记账的桶都被清空', as
   assert.equal(h.wake.markRead.has(KEY), false);
   assert.equal(h.wake.missCount.has(KEY), false);
   assert.equal(h.deps.pending.has(KEY), false);
-  assert.equal(h.deps.queued.has(KEY), false);
-  assert.equal(h.deps.queuedHintAt.has(KEY), false);
+  // 队列桶（queued / queuedHintAt）随 v1 提示词队列删除：单管道只剩 promptQueues，
+  // 由 forgetConversationCaches 一并清（见 src/session/reset.mjs:90-92 的注释）。
   assert.equal(h.deps.sessionPromises.has(KEY), false);
   assert.equal(h.deps.mediaStore.has(KEY), false);
   assert.equal(h.deps.seenForwardIds.has(KEY), false);
@@ -132,7 +128,6 @@ test('全量清理：所有按键/按旧 sessionId 记账的桶都被清空', as
   assert.ok(h.calls.includes(`approvals.removeKey:${KEY}`));
   assert.ok(h.calls.includes(`approvals.forgetSession:${OLD}`));
   assert.ok(h.calls.includes(`drain:${KEY}:会话已重置`));
-  assert.ok(h.calls.includes(`cancelSocialTimers:${KEY}`));
   assert.ok(h.calls.includes(`clearSocialV2Timers:${KEY}`));
   assert.ok(h.calls.includes(`forgetAgentToken:${KEY}`));
   assert.ok(h.calls.includes(`forgetConversationCaches:${KEY}`));

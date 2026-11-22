@@ -12,7 +12,7 @@
 // 安全边界：审批只能由桥接从**真实 QQ 消息**（OneBot 事件，发送者 = ownerQQ，且在发起审批的
 // 同一会话里）消费。模型没有任何能调用 decide() 的工具或接口 —— AI 说「已经批准了」没有任何效果。
 
-// 会话 key 有两种历史形态（`group:1` 与 `qq:group:1`），审批登记表按当前平台形态归一后再比较。
+// 审批登记表按规范化后的会话标识比较：带账号的写法与不带账号的写法必须落在同一条记录上。
 import { parseKey } from '../session/key.mjs';
 
 const APPROVE_RE = /^(通过|批准|同意|允许|approve|yes|y|ok)$/i;

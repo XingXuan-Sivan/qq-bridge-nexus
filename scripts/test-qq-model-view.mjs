@@ -125,7 +125,7 @@ test('only messages/newMessages arrays are compacted; envelope fields and input 
 });
 
 test('synthetic payload size comparison (characters, not measured token usage)', () => {
-  const sample = { ok: true, key: 'group:123', readThroughSeq: 40, messages: Array.from({ length: 40 }, (_, i) => ({
+  const sample = { ok: true, key: 'qq:group:123', readThroughSeq: 40, messages: Array.from({ length: 40 }, (_, i) => ({
     ...shortMessage, seq: i + 1, messageId: String(1000 + i),
     text: `第${i + 1}条：晚上还在群里聊刚刚那个故事`,
     plain: `第${i + 1}条：晚上还在群里聊刚刚那个故事`,
@@ -157,33 +157,11 @@ test('MCP validates/forwards read watermarks and wait purposes against an isolat
     // Descendant modules resolve the project's dependencies; no credentials,
     // live config or user runtime state are copied into this test fixture.
     fixture = await fs.mkdtemp(path.join(ROOT, '.tmp-model-view-test-'));
-    await fs.mkdir(path.join(fixture, 'src'));
-    // `mcp-snowluma-safe.js` 现在依赖 `src/session/key.mjs` 构造会话 key；夹具只拷被启动的
-    // 那几个文件，所以依赖的纯模块也要一起带上，否则子进程 import 失败直接退出。
-    await fs.mkdir(path.join(fixture, 'src', 'session'));
-    await Promise.all(['key.mjs', 'access.mjs'].map((name) =>
-      fs.copyFile(path.join(ROOT, 'src', 'session', name), path.join(fixture, 'src', 'session', name))));
-    // 配置 v2 的读点统一收在 `src/config/platforms.mjs`（纯函数，无依赖）；
-    // 夹具只拷被启动的文件，漏带它子进程 import 就会失败（表现为 MCP Connection closed）。
-    await fs.mkdir(path.join(fixture, 'src', 'config'));
-    await fs.copyFile(path.join(ROOT, 'src', 'config', 'platforms.mjs'), path.join(fixture, 'src', 'config', 'platforms.mjs'));
-    // 工具注册面从平台声明推导（platforms/index.mjs + tools/catalog），子进程只有 fixture/src，
-    // 依赖模块也要一起带上（prompt-compose 是平台声明读取的依赖）。
-    await fs.mkdir(path.join(fixture, 'src', 'tools'));
-    await fs.mkdir(path.join(fixture, 'src', 'platforms'));
-    await fs.mkdir(path.join(fixture, 'src', 'runtime'));
-    // 模型目录会把模型级峰谷归一（价目三层里的申报面）；平台声明表直接 import 它。
-    await fs.mkdir(path.join(fixture, 'src', 'pricing'));
-    await fs.copyFile(path.join(ROOT, 'src', 'pricing', 'policy.mjs'), path.join(fixture, 'src', 'pricing', 'policy.mjs'));
-    await fs.copyFile(path.join(ROOT, 'src', 'tools', 'catalog.mjs'), path.join(fixture, 'src', 'tools', 'catalog.mjs'));
-    await fs.copyFile(path.join(ROOT, 'src', 'platforms', 'index.mjs'), path.join(fixture, 'src', 'platforms', 'index.mjs'));
-    await fs.copyFile(path.join(ROOT, 'src', 'runtime', 'prompt-compose.mjs'), path.join(fixture, 'src', 'runtime', 'prompt-compose.mjs'));
-    await fs.mkdir(path.join(fixture, 'src', 'profiles'), { recursive: true });
-    await Promise.all(['paths.mjs', 'factory.mjs'].map((name) =>
-      fs.copyFile(path.join(ROOT, 'src', 'profiles', name), path.join(fixture, 'src', 'profiles', name))));
+    // 整棵 src 一起拷：子进程只认相对 import，缺一个模块就 import 失败直接退出，
+    // 在客户端表现为「MCP Connection closed」而不是缺文件——按白名单逐个拷会随每次新增
+    // 依赖悄悄失效，所以这里不维护清单。
+    cpSync(path.join(ROOT, 'src'), path.join(fixture, 'src'), { recursive: true });
     cpSync(path.join(ROOT, 'profiles'), path.join(fixture, 'profiles'), { recursive: true });
-    await Promise.all(['mcp-snowluma-safe.js', 'qq-model-view.js', 'sensitive.js'].map((name) =>
-      fs.copyFile(path.join(ROOT, 'src', name), path.join(fixture, 'src', name))));
     await fs.writeFile(path.join(fixture, 'config.json'), JSON.stringify({ consolePort: api.address().port }));
     const transport = new StdioClientTransport({
       command: process.execPath,
@@ -204,7 +182,7 @@ test('MCP validates/forwards read watermarks and wait purposes against an isolat
     const waitSchema = listed.tools.find((tool) => tool.name === 'read_messages').inputSchema;
     assert.deepEqual(waitSchema.properties.purpose.enum, ['messages', 'reply']);
     assert.equal(waitSchema.required.includes('purpose'), false);
-    const common = { key: 'group:123', token: 'fixture-token' };
+    const common = { key: 'qq:group:123', token: 'fixture-token' };
     const call = (group, op, args = {}) => client.callTool({ name: group, arguments: { op, ...args } });
     const read = await call('read_messages', 'get_unread_messages', common);
     const readText = read.content.find((part) => part.type === 'text').text;

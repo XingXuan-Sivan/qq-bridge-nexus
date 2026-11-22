@@ -4,6 +4,8 @@
 // `group_id` / `group_increase` 是 OneBot 的协议字段，两者都不改。
 import test from 'node:test';
 import assert from 'node:assert/strict';
+// 纯模块测试：people/cross-conversation 里的会话 key 归一化依赖会话文法，必须先登记 qq 的类型。
+import './fixtures/session-grammar.mjs';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';

@@ -20,6 +20,9 @@ import { parseRemindCommand, formatTaskList } from '../src/scheduler/commands.js
 import { createScheduledNoteStore, scheduledPromptBlock } from '../src/scheduler/notes.js';
 import { bridgeHarness } from './audit-bridge-harness.mjs';
 import { readConsoleSource } from './console-source.mjs';
+// 引擎的「每群上限 / 免打扰只对群生效」用 isGroupKey(target) 判定；不先登记文法
+// 它就一律返回 false，群目标会被当成私聊处理。
+import './fixtures/session-grammar.mjs';
 
 const BJ = 'Asia/Shanghai';
 const at = (iso) => Date.parse(iso);

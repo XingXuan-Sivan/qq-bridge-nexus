@@ -168,11 +168,16 @@ ok(registryCallers.length === 0, '页面源码里没有第二处平台注册表�
     '平台详情固定三页，用户平台多一页话术与行为');
   ok(!/advancedHtml|id: 'advanced'/.test(detailJs), '不再有「高级」标签：资产各自落在能力与话术里');
   ok(/assets\.tools \?\? \[\]\)\.length/.test(detailJs)
-    && /assets\?\.behaviors \?\? \[\]\)\.length/.test(detailJs), '工具面与行为档案按有无决定要不要挂面板');
+    && /mountBehaviorPanel\(host, \{ platformId: item\.id \}\)/.test(detailJs), '工具面按有无决定要不要挂面板；话术与行为面板按平台挂载');
   ok(!/id === 'qq'|id === 'dsh'/.test(detailJs), '详情不按平台 id 分支');
-  const behaviorsPath = path.join(ROOT, 'public', 'console', 'pages', 'platforms', 'behaviors-panel.js');
-  const behaviorsJs = fs.existsSync(behaviorsPath) ? fs.readFileSync(behaviorsPath, 'utf8') : '';
-  ok(/platformOfBehavior\(item\) === platformId/.test(behaviorsJs), '行为档案按所属平台过滤（档案是平台的子资源）');
+  // 行为档案（预设）层已随统一会话模型删除：行为回到平台自己的 behavior 段 + behavior.md。
+  // 覆盖点转移到本文件下面「/api/platforms/:id/behavior」那几条，以及 test-behavior.mjs / test-platform.mjs。
+  const behaviorPanelPath = path.join(ROOT, 'public', 'console', 'pages', 'platforms', 'behavior-panel.js');
+  const behaviorPanelJs = fs.existsSync(behaviorPanelPath) ? fs.readFileSync(behaviorPanelPath, 'utf8') : '';
+  ok(/\/api\/platforms\/\$\{encodeURIComponent\(platformId\)\}\/behavior/.test(behaviorPanelJs),
+    '行为面板读写 /api/platforms/:id/behavior（平台子资源，不再有行为档案 CRUD）');
+  ok(/spec/.test(behaviorPanelJs) && /renderFields\(/.test(behaviorPanelJs),
+    '行为字段规格由后端下发（spec），页面不另存一份字段定义');
 
 }
 console.log('## P5：能力位只列声明，权限条目由执行体解释');
@@ -633,17 +638,20 @@ for (const page of consolePageDirs(ROOT)) {
 }
 ok(unboundSwitchPages.length === 0, `用开关的页面都绑了点击委托（${unboundSwitchPages.join('、') || '全部已绑'}）`);
 
-// 行为档案的字段来自引擎定义（profiles/behavior-engines/*.yml），本地 fields.js 里看不到
-// switch，上面那条按 fields 判定的循环会把它跳过 —— 这里单独钉一次。
-const behaviorsPanelJs = fs.readFileSync(path.join(ROOT, 'public', 'console', 'pages', 'platforms', 'behaviors-panel.js'), 'utf8');
-const engineYml = fs.readdirSync(path.join(ROOT, 'profiles', 'behavior-engines'))
-  .filter((name) => /\.ya?ml$/i.test(name))
-  .map((name) => fs.readFileSync(path.join(ROOT, 'profiles', 'behavior-engines', name), 'utf8'))
-  .join('\n');
-ok(/type:\s*switch/.test(engineYml) && /bindSwitches\(/.test(behaviorsPanelJs), '行为档案面板绑定开关点击（字段来自引擎定义）');
-const behaviorFormJs = fs.readFileSync(path.join(ROOT, 'public', 'console', 'pages', 'platforms', 'behavior-form.js'), 'utf8');
-ok(/setSwitch\(/.test(behaviorFormJs), '行为档案回填用 setSwitch（状态与文案一起改）');
-ok(/item\.default/.test(behaviorFormJs), '行为档案回填认字段声明的默认值（缺省不显示成关/空）');
+// 话术与行为面板的字段来自后端下发的 spec（GET /api/platforms/:id/behavior → spec.fields），
+// 本地没有 fields.js，上面那条按 fields 判定的循环会把它跳过 —— 这里单独钉一次。
+// 旧的「字段来自 profiles/behavior-engines/*.yml + 本地 fields.js」已随行为档案层删除。
+const behaviorPanelModule = fs.readFileSync(path.join(ROOT, 'public', 'console', 'pages', 'platforms', 'behavior-panel.js'), 'utf8');
+// createForm 自带开关点击处理；面板自己再绑 bindSwitches 会双触发（点两次等于没点），
+// 所以这里要求表单走 createForm 且不再单独绑开关。
+ok(/spec:\s*\{ fields: \[\] \}/.test(behaviorPanelModule)
+  && /createForm\(/.test(behaviorPanelModule)
+  && !/bindSwitches\(/.test(behaviorPanelModule),
+  '话术与行为面板绑定开关点击（createForm 接管，字段规格由 /api/platforms/:id/behavior 的 spec 下发）');
+ok(/r\.spec \?\? state\.spec/.test(behaviorPanelModule), '保存后用响应里的 spec 刷新字段规格（不在前端硬编码默认值）');
+ok(/function controlValue\(/.test(behaviorPanelModule) && /function flatValue\(/.test(behaviorPanelModule)
+  && !/behaviorFromValues\(/.test(behaviorPanelModule) && !/\.path\b/.test(behaviorPanelModule),
+  '行为表单只搬扁平值（controlValue/flatValue），不在前端解析字段路径');
 
 // 弹窗必须挂在 body 上（片段被注入 .card，.card 的动画/滤镜会给 position:fixed 造包含块），
 // 且页面脚本要用组件 API（openModal/closeModal），不能自己切 hidden。

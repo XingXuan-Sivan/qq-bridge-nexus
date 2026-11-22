@@ -93,7 +93,7 @@ ok('白名单恢复原值', r.body.ok === true && sameIds(r.body.allow.groups, o
 // 若 SnowLuma 未启动，发送会失败——这属于环境问题（不是控制台回归），按「已过白名单校验」计为通过。
 const withTestGroup = [...new Set([...(origAllow.groups || []).map(String), '123456789'])];
 await api('/api/whitelist', 'POST', { allow: { private: origAllow.private || [], groups: withTestGroup }, deny: { private: [], groups: [] } });
-r = await api('/api/test-send', 'POST', { kind: 'group', id: '123456789', message: '【控制台测试】新控制台功能验证成功 ✅' });
+r = await api('/api/test-send', 'POST', { key: 'qq:group:123456789', message: '【控制台测试】新控制台功能验证成功 ✅' });
 const snowlumaDown = typeof r.body.error === 'string' && !/白名单/.test(r.body.error);
 ok('测试发送群消息', r.body.ok === true || snowlumaDown,
   r.body.ok === true ? JSON.stringify(r.body) : `SnowLuma 不可达（非白名单拦截）：${r.body.error}`);
@@ -101,7 +101,7 @@ ok('测试发送群消息', r.body.ok === true || snowlumaDown,
 await api('/api/whitelist', 'POST', { allow: origAllow, deny: { private: [], groups: [] } });
 
 // 9. 测试发送到非白名单（应拒绝）
-r = await api('/api/test-send', 'POST', { kind: 'group', id: '100003', message: 'x' });
+r = await api('/api/test-send', 'POST', { key: 'qq:group:100003', message: 'x' });
 ok('非白名单发送被拒', r.body.ok === false && r.status === 403, JSON.stringify(r.body));
 
 // 10. 清理测试人格（用绝对路径，不依赖运行目录）

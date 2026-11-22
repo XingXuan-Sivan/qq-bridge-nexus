@@ -52,8 +52,7 @@ export function init() {
   renderOperationsFieldGroups();
   document.getElementById('tsSend').addEventListener('click', async () => {
     const r = await api('/api/test-send', 'POST', {
-      kind: document.getElementById('tsKind').value,
-      id: document.getElementById('tsId').value.trim(),
+      key: document.getElementById('tsKey').value.trim(),
       message: document.getElementById('tsMsg').value,
     });
     const msg = document.getElementById('tsMsg2');
@@ -81,11 +80,10 @@ export function init() {
   });
 
   document.getElementById('aiNotifySend').addEventListener('click', async () => {
-    const kind = document.getElementById('aiNotifyKind').value;
-    const id = document.getElementById('aiNotifyId').value.trim();
+    const key = document.getElementById('aiNotifyKey').value.trim();
     const message = document.getElementById('aiNotifyMessage').value.trim();
-    if (!id || !message) { await alertBox({ title: '无法投递', message: '请填写群号/QQ 号和提醒内容', type: 'warning' }); return; }
-    const r = await api('/api/console/notify-ai', 'POST', { key: kind + ':' + id, message });
+    if (!key || !message) { await alertBox({ title: '无法投递', message: '请填写完整会话标识和提醒内容', type: 'warning' }); return; }
+    const r = await api('/api/console/notify-ai', 'POST', { key, message });
     const msg = document.getElementById('aiNotifyMsg');
     msg.textContent = r.ok ? ('✅ 已投递到 DSH：' + r.sessionId) : ('❌ ' + (r.error || '失败'));
     msg.className = r.ok ? 'form-actions-status ok' : 'form-actions-status err';

@@ -9,6 +9,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
+import './fixtures/session-grammar.mjs';
+import { configureKeys, shapeOfKey } from '../src/session/key.mjs';
 import { userPlatformMetadata, userPlatformDescriptor, resolveSendTarget } from '../src/user-side/metadata.mjs';
 import { registerTransport, resetTransports } from '../src/user-side/transport.mjs';
 import { activeUserPlatformId, userPlatform } from '../src/user-side/runtime-registry.mjs';
@@ -98,12 +100,17 @@ test('resolveSendTarget：平台没声明的会话类型被拒绝，且错误里
   );
 });
 
-test('resolveSendTarget：private 与 direct 是同一语义，按 shape 放行', () => {
-  // key 里保留调用方给的写法（`private` 不改写成 `direct`）：改写的后果是同一会话
-  // 在状态表里出现两个 key，历史消息对不上。
-  const target = resolveSendTarget({ type: 'direct', id: '7' });
-  assert.equal(target.key, 'qq:direct:7');
-  assert.equal(target.type, 'direct');
+test('resolveSendTarget：private 是 shape direct，直接传 direct 不是合法类型', () => {
+  // 统一会话文法后 `direct` 只是 shape，不再是一种会话类型（qq 声明的是 group / private）。
+  // 同一会话在状态表里只应有一个 key，所以 `private` 原样保留、不改写成 `direct`。
+  const target = resolveSendTarget({ type: 'private', id: '7' });
+  assert.equal(target.key, 'qq:private:7');
+  assert.equal(target.type, 'private');
+  assert.equal(shapeOfKey(target.key), 'direct');
+  assert.throws(
+    () => resolveSendTarget({ type: 'direct', id: '7' }),
+    /平台 qq 不支持会话类型 direct（支持：group \/ private）/,
+  );
 });
 
 test('resolveSendTarget：空 id 与空类型都给出可读错误', () => {
@@ -114,9 +121,20 @@ test('resolveSendTarget：空 id 与空类型都给出可读错误', () => {
 test('resolveSendTarget：插件没声明会话类型时不校验类型（只实现发送也算合法平台）', () => {
   resetTransports();
   registerTransport({ id: 'send-only', send: async () => ({ messageId: 'z' }) }, 'plugin-c');
-  const target = resolveSendTarget({ platform: 'send-only', type: 'whatever', id: 'abc' });
-  assert.equal(target.key, 'send-only:whatever:abc');
-  resetTransports();
+  // 文法层仍要求该平台登记过一次类型表（key 要能拼、要能回读），但不再因为
+  // descriptor 的 conversationTypes 为空而拒绝——插件只实现发送是合法的。
+  configureKeys({
+    platform: 'qq',
+    types: { group: 'group', private: 'direct' },
+    platforms: { 'send-only': { notice: 'direct' } },
+  });
+  try {
+    const target = resolveSendTarget({ platform: 'send-only', type: 'notice', id: 'abc' });
+    assert.equal(target.key, 'send-only:notice:abc');
+  } finally {
+    configureKeys({ platform: 'qq', types: { group: 'group', private: 'direct' } });
+    resetTransports();
+  }
 });
 
 test('插件平台与内置平台同名时以内置为准（注册表已拒绝冲突，描述侧也只出一份）', () => {

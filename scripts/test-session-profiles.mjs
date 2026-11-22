@@ -52,9 +52,12 @@ test('profile：无档案 404；建绑后返回默认档案与并集列表', asy
       assert.equal(got.status, 200);
       assert.equal(got.json.key, KEY);
       assert.equal(got.json.sessionId, sessionId);
-      assert.equal(got.json.behavior, 'inherit', '档案没选行为就是 inherit');
-      assert.equal(got.json.defaultBehavior, 'social-v2', 'inherit 落到平台条目的 defaultBehavior');
-      assert.equal(got.json.effectiveMode, 'reserved2', '行为档案的 engine 决定有效模式');
+      // 行为档案层已随统一会话模型删除：`behavior` 只剩「生效名 + 会话覆盖对象」。
+      // 没选覆盖时名字落到平台默认（`<平台> 平台默认`），覆盖为 null。
+      assert.equal(got.json.behavior.name, 'qq 平台默认', '档案没选行为就是跟随平台默认');
+      assert.equal(got.json.behavior.override, null);
+      assert.equal(got.json.defaultBehavior, undefined, 'defaultBehavior 已随行为档案层删除');
+      assert.equal(got.json.effectiveMode, undefined, 'effectiveMode 已随模式概念删除');
       assert.equal(got.json.access.passive, 'allow');
       assert.equal(got.json.access.passiveMode, 'allow');
       assert.equal(got.json.access.proactive, 'allow');

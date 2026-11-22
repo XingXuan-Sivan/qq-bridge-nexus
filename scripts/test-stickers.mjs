@@ -16,6 +16,7 @@ import {
   markStickerUsed
 } from '../src/sticker-lib.js';
 import { configViews } from '../src/config/platforms.mjs';
+import { readPlatformBehavior } from '../src/platforms/index.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, '..');
@@ -72,7 +73,7 @@ console.log('## sticker-lib 纯函数');
   ok(q2.matched === 1 && q2.stickers[0].id === 'c', 'formatStickerList 按本地笔记搜索');
   const ctx = buildStickerContext(list, 8);
   ok(ctx.includes('笑死') && ctx.includes('生气'), 'buildStickerContext 包含备注');
-  ok(buildStickerStrategyHint().includes('qq_send_sticker'), '策略提示包含发送工具');
+  ok(buildStickerStrategyHint().includes('send（op=send_sticker）'), '策略提示包含发送表情的调用方式');
 }
 
 {
@@ -85,17 +86,18 @@ console.log('## sticker-lib 纯函数');
   ok(used.entry.useCount === 1 && used.entry.lastContext === '接梗', 'markStickerUsed 记录使用');
 }
 
-console.log('## 配置文件');
+console.log('## 配置面');
 {
-  const cfg = JSON.parse(fs.readFileSync(path.join(ROOT, 'config.json'), 'utf8'));
-  const tools = cfg.socialV2?.tools ?? {};
-  ok(tools.listStickers === true, 'config listStickers=true');
-  ok(tools.getStickerImage === true, 'config getStickerImage=true');
-  ok(tools.sendSticker === true, 'config sendSticker=true');
-  ok(tools.stickerNote === true, 'config stickerNote=true');
-  ok(tools.setStickerRemark === false, 'config setStickerRemark=false（默认禁用）');
-  ok(cfg.socialV2?.sticker?.enabled === true, 'config sticker.enabled=true');
-  ok(!('sendCaptionMaxChars' in (cfg.socialV2?.sticker ?? {})), 'config sticker 不再包含 sendCaptionMaxChars');
+  // 工具开关与表情行为各归其位：工具开关在 bridge 的默认表（config.json 只写覆盖项），
+  // 表情能力在平台行为（behavior.sticker），不再读 socialV2.sticker。
+  const bridge = fs.readFileSync(path.join(ROOT, 'src', 'bridge.js'), 'utf8');
+  const toolsBlock = bridge.slice(bridge.indexOf('cfg.socialV2.tools = {'), bridge.indexOf('...(cfg.socialV2.tools ?? {})'));
+  for (const [name, expect] of [['listStickers', true], ['getStickerImage', true], ['sendSticker', true], ['stickerNote', true], ['setStickerRemark', false]]) {
+    ok(new RegExp(`\\b${name}: ${expect}\\b`).test(toolsBlock), `默认工具开关 ${name}=${expect}`);
+  }
+  const read = readPlatformBehavior({ root: path.join(ROOT, 'profiles', 'platforms'), id: 'qq' });
+  ok(read.behavior.sticker.enabled === true, '平台行为 sticker.enabled=true（默认开启）');
+  ok(!('sendCaptionMaxChars' in read.behavior.sticker), '平台行为 sticker 不再包含 sendCaptionMaxChars');
 }
 
 console.log('## 表情单气泡约束');

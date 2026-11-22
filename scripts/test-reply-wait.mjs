@@ -5,13 +5,14 @@ import { test } from 'node:test';
 import { bridgeHarness } from './audit-bridge-harness.mjs';
 
 async function fixture(run, cfg = {}) {
-  const h = await bridgeHarness({ behavior: { v2: {
-    wake: { preSleepWaitEnabled: true, preSleepWaitMs: 300000 },
-    wait: { minMs: 100, maxMs: 600000, minQuietAfterNewMs: 100 },
-    proactive: { enabled: false }, sticker: { enabled: false },
-    ...cfg,
-  } } });
-  h.setMode('reserved2');
+  // 等待窗口在平台行为段（behavior.wait），睡前观察仍属于 cfg.socialV2.wake。
+  const h = await bridgeHarness({
+    behavior: { wait: { minMs: 100, maxMs: 600000, minQuietAfterNewMs: 100 } },
+    config: { socialV2: {
+      wake: { preSleepWaitEnabled: true, preSleepWaitMs: 300000 },
+      ...cfg,
+    } },
+  });
   const key = 'qq:group:456';
   const st = h.getSocialV2State(key);
   const server = h.startConsoleServer();
@@ -133,15 +134,18 @@ test('ordinary and omitted purpose keep waiting for future messages', () => fixt
   }
 }));
 
-test('reply mode rejects a session permission change during its remaining quiet window', () => fixture(async ({ h, st, request, append }) => {
+// 会话级「模式」已随统一会话模型删除；等消息期间真正会变的是准入范围（state.defaults.passive），
+// 长轮询每轮都要重算 v2SessionAllowed（src/bridge.js:10398），所以这里改成中途收紧准入。
+test('reply wait rejects a narrowed access scope during its remaining quiet window', () => fixture(async ({ h, st, request, append }) => {
   append('still fresh');
-  const timer = setTimeout(() => h.setMode('chat'), 100);
+  const saved = JSON.parse(JSON.stringify(h.state.defaults.passive));
+  const timer = setTimeout(() => { h.state.defaults.passive = { mode: 'allow', entries: [] }; }, 100);
   try {
     const result = await request('wait', { purpose: 'reply', timeoutMs: 1000, quietMs: 300 });
     assert.equal(result.status, 403);
     assert.equal(st.modelSeenSeqs.size, 0);
     assert.equal(st.preSleepWaitObservedAt, 0);
-  } finally { clearTimeout(timer); }
+  } finally { clearTimeout(timer); h.state.defaults.passive = saved; }
 }));
 
 test('reply mode cannot expose historical messages when both history tools are disabled', () => fixture(async ({ h, st, request, append }) => {

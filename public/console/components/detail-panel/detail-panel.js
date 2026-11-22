@@ -5,10 +5,12 @@
 //     + '<div class="detail-body" data-xxx-panel-body></div>' })
 //   面板按标签填 detailSectionHtml(...)；分区里需要单独描边的小内容用
 //   detailCardHtml / detailCardsHtml（数字卡给 value，内容卡给 body）。
+//   内容卡就是卡片组件的 surface 变体（与弹窗里的分组卡同一套外观），这里只负责排成网格。
 //
 // 文本与标记的分工：title / hint / 数值由组件转义；note / actions / body 是已渲染的
 // HTML 片段（说明里常带 <code>），由调用方负责转义其中来自接口的部分。
 import { esc } from '../../js/ui.js';
+import { cardHtml } from '../card/card.js';
 
 /**
  * 整页的大卡：页头、标签条与面板都放进去，页面只剩这一张卡。
@@ -52,19 +54,24 @@ export function detailCardHtml({
 } = {}) {
   const idAttr = id ? ` id="${esc(id)}"` : '';
   if (value !== undefined) {
-    const classes = ['detail-panel-card', 'detail-panel-card--metric', className].filter(Boolean).join(' ');
+    const classes = ['detail-panel-card--metric', className].filter(Boolean).join(' ');
     return `<div class="${classes}"${idAttr}>`
       + `<span>${esc(title)}</span>`
       + `<strong${text ? ' class="is-text"' : ''}>${esc(value)}</strong>`
       + (hint ? `<small>${esc(hint)}</small>` : '')
       + '</div>';
   }
-  const classes = ['detail-panel-card', className].filter(Boolean).join(' ');
-  const head = title || actions
-    ? `<div class="detail-panel-card-head"><h4>${esc(title)}</h4>${actions ? `<div class="row">${actions}</div>` : ''}</div>`
-    : '';
-  const noteHtml = note ? `<p class="meta">${note}</p>` : '';
-  return `<div class="${classes}"${idAttr}>${head}${noteHtml}${body}</div>`;
+  // 内容卡不再自己描边：交给卡片组件的 surface 变体，边框与弹窗里的分组卡同源。
+  return cardHtml({
+    id,
+    variant: 'surface',
+    headLevel: 4,
+    title,
+    description: note,
+    actions,
+    body,
+    className,
+  });
 }
 
 /**

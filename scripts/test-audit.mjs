@@ -88,8 +88,6 @@ const tests = [
   // 插件内核与配置 schema：清单校验、默认值/边界、无 schema 兼容。
   'test-plugin-kernel.mjs',
   'test-plugin-config-schema.mjs',
-  // 行为档案（全局配置）：YAML 校验、预设绑定、坏文件 fail closed。
-  'test-behavior-profiles.mjs',
   // 人格三层解析：会话覆盖 → provider → 全局本地卡，off 硬覆盖，缺卡时继续往下落。
   'test-persona-resolve.mjs',
   // soulkit 人格适配器：协议三态、标题行剥离、ETag、坏响应抛错。
@@ -102,6 +100,12 @@ const tests = [
   'test-session-model.mjs',
   // 主动检查点（P2b）：调度器跳过通知去重/落盘、方案 A 的 v1 主动轴门禁。
   'test-session-proactive.mjs',
+  // 行为链路：四组字段的 schema 与扁平值契约（get→flat→patch→apply 往返、区间半边合并、未知键报错）。
+  'test-behavior.mjs',
+  // 发言许可：回合签发、出站校验、拒绝码、owner 私聊豁免、静默窗口与代次失效。
+  'test-admission.mjs',
+  // 节奏：在场窗口、冷场、积压、随机冒泡与拟人等待（等待只在区间内取一次）。
+  'test-pace.mjs',
   // 多管理员（P3）：名单归一化、capability、角色与私聊被动豁免。
   'test-admins.mjs',
   // 手动静默：策略归一化、owner/管理员/普通矩阵、阶段开关、sendOnly、旧状态兼容。
@@ -145,7 +149,6 @@ const tests = [
   'test-passthrough-plan.mjs',
   'test-tool-catalog.mjs',
   'test-permission.mjs',
-  'test-prompt-layers.mjs',
   'test-prompt-compose.mjs',
   'test-platform-prompt.mjs',
   // C2b 插件适配器注册表 + 平台声明面：vars / configSchema 住在 profiles/*，内核不再有内置清单。
@@ -173,8 +176,7 @@ const tests = [
   // 接口平台（仓库内 interface-platform/，M1；缺失即失败）：假 SnowLuma + 真实 SDK 客户端走 OneBot 兼容入口；控制中心托管平台进程、
   // 接入桥接的备份/还原；viaPlatform 时自愈不得绕过平台；顶部大标签切换不发请求。
   'test-platform.mjs',
-  // 表情单张大小上限 socialV2.sticker.maxBytes（默认 10MB）：收藏/发送用它；图片识别用 r4 的 socialV2.media（默认 8MB）。
-  'test-sticker-limits.mjs',
+  // 表情单张大小上限 behavior.sticker.maxBytes（默认 10MB）：收藏/发送用它；图片识别用 media.maxBytes（默认 8MB）。
   // 管理员私聊跨会话只读 + 会话长期规则（默认关闭）：只有 owner 私聊能用、只读不改已读、规则由桥接写入并注入目标会话唤醒。
   'test-conversation-rules.mjs',
   'test-slang-tabs.mjs',

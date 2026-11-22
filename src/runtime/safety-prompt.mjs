@@ -19,22 +19,18 @@ const PERMISSION_HINTS = Object.freeze({
 /** 未知条目名的通用说法：只陈述「谁来判定」，不虚构能力。 */
 const UNKNOWN_PERMISSION_HINT = '这一档的能力由执行体按它的沙箱与审批策略判定：越权操作可能被拒绝或变成待审批请求。';
 
-/** 送达方式：由行为引擎决定，与权限无关。 */
+/** 送达方式：由会话行为的 delivery.forwardFinal 决定，与权限无关。 */
 const DELIVERY_TEXT = Object.freeze({
-  reserved2: [
+  tool: [
     '【送达方式：工具发送】',
     '- 你的文本输出只是思考，不会自动发送给群友：说话必须调用平台提示词里列出的发送工具，一条一个意群，多条用数组一次发出。',
     '- 不要用「把多句用空格串在一条」的方式省调用；分条与节奏见行为提示词。',
     '- 不要用 [SILENT] 表示「不说话」：不想发言就本轮不调发送工具，按工具协议收尾即可。',
   ].join('\n'),
-  reserved: [
+  forward: [
     '【送达方式：自动转发】',
     '- 你的文本回复由系统直接转发给群友：以对话口吻说话，不要输出「我已在群里回复了」「消息已发送成功」这类汇报。',
     '- 只有管理员在管理端明确要求「往某处发送某段内容」时，才调用发送工具；其余情况不要自己发。',
-  ].join('\n'),
-  chat: [
-    '【送达方式：自动转发】',
-    '- 你的文本回复由系统直接转发给群友：以对话口吻说话，不要输出「我已在群里回复了」「消息已发送成功」这类汇报。',
   ].join('\n'),
   '': [
     '【送达方式：会话内】',
@@ -47,12 +43,12 @@ const DELIVERY_TEXT = Object.freeze({
  *
  * @param {object} input
  * @param {string} [input.permission]  执行体权限条目名（空 = 不知道，用通用说法）
- * @param {string} [input.engine]      行为引擎（`reserved` / `reserved2` / `chat` / 空）
+ * @param {string} [input.delivery]    送达方式（`tool` 工具发送 / `forward` 自动转发 / 空 = 管理员通道）
  * @param {boolean} [input.chat]       这个会话是不是群聊会话（工作目录被限制在聊天工作区）
  * @param {boolean} [input.agentDefault] 是否跑执行体默认预设（直通）
  * @returns {string} 段落正文；没有任何内容时返回空串（注册表会跳过空块）
  */
-export function buildSafetyPrompt({ permission = '', engine = '', chat = false, agentDefault = false } = {}) {
+export function buildSafetyPrompt({ permission = '', delivery = '', chat = false, agentDefault = false } = {}) {
   const name = String(permission ?? '').trim();
   const rows = ['【能力边界】'];
   if (name) rows.push(`- 当前权限条目是「${name}」：${PERMISSION_HINTS[name] ?? UNKNOWN_PERMISSION_HINT}`);
@@ -67,6 +63,6 @@ export function buildSafetyPrompt({ permission = '', engine = '', chat = false, 
   if (agentDefault) {
     rows.push('- 这次跑的是执行体自己的默认预设：工具协议与说话方式以执行体原本的约定为准，本条只补充桥接这边的边界。');
   }
-  const delivery = DELIVERY_TEXT[String(engine ?? '')] ?? '';
-  return [rows.join('\n'), delivery].filter(Boolean).join('\n\n');
+  const deliveryText = DELIVERY_TEXT[String(delivery ?? '')] ?? '';
+  return [rows.join('\n'), deliveryText].filter(Boolean).join('\n\n');
 }

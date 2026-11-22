@@ -73,8 +73,9 @@ for (const text of finishedCases) {
 
 // 3. 配置允许长等待
 try {
-  const cfg = JSON.parse(fs.readFileSync(path.join(ROOT, 'config.json'), 'utf8'));
-  const maxMs = Number(cfg.socialV2?.wait?.maxMs) || 0;
+  const { readPlatformBehavior } = await import('../src/platforms/index.mjs');
+  const read = readPlatformBehavior({ root: path.join(ROOT, 'profiles', 'platforms'), id: 'qq' });
+  const maxMs = Number(read.behavior?.wait?.maxMs) || 0;
   assert(maxMs >= END_ROUND_WAIT_MAX_MS, `wait.maxMs=${maxMs} >= 600000`);
 } catch (error) {
   console.error('❌ 读取 config.json 失败:', error.message);

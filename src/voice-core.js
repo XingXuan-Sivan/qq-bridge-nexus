@@ -246,18 +246,18 @@ export function describeAudio(info) {
 }
 
 /**
- * 目标 key 解析：新旧形态都认（`qq:group:123` / `group:123`）。
+ * 目标 key 解析：只认完整标识（`qq:group:123`）。
  *
  * 号码必须是**正整数**（不以 0 开头）：QQ 号与群号都不可能是 0，
  * 放 `group:0` 过去只会让一个必然失败的请求走到网关。
- * 非零开头同时也挡住了 `group:007` 这种写法。
+ * 非零开头同时也挡住了带前导零的写法。
  */
 export function parseTargetKey(raw) {
   const parsed = parseKey(String(raw ?? '').trim());
   if (!parsed) return null;
   // parseKey 允许前导零（它只校验数字），这里再收一道
   if (!/^[1-9]\d*$/.test(String(parsed.id))) return null;
-  return { kind: parsed.kind, id: parsed.id, key: parsed.key };
+  return { kind: parsed.type, id: parsed.id, key: parsed.key };
 }
 
 /** 上传文件名净化：去掉路径、控制字符、Windows 保留字符，保留中文。 */

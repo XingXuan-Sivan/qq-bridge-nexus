@@ -1,10 +1,9 @@
-// 调度策略解析：默认值 + 覆盖层 → 内核用的普通对象。
+// 调度策略解析：内核默认值 + `config.wake` 覆盖 → 内核用的普通对象。
 //
-// 参数只有一条解析链：行为引擎定义的默认值 → `config.wake.<name>`（行为档案里的覆盖）
-// → 策略对象。会话态不承载任何节奏参数：会话态是「这个群现在的状态」，不是「这个平台的手感」。
+// 参数只有一条解析链：这里的 `DEFAULT_POLICY` → `config.wake.<name>` → 策略对象。
+// 会话态不承载任何节奏参数：会话态是「这个群现在的状态」，不是「这个平台的手感」。
 //
 // 核心中立：这里不出现「礼貌」「拟人」「该不该回」，只出现「投递一次的成本与顺序」。
-// 默认值不在代码里：调用方从引擎定义取（`groupDefaults(engine, 'wake')`）传进来。
 
 /** 明确冲 bot 来的原因：被别的唤醒挤掉就是事故，单独走 direct 档与 direct 桶。 */
 const DIRECT_WAKE_REASONS = new Set(['private', 'atMention', 'ownerRelay', 'speaker']);
@@ -14,7 +13,7 @@ const DIRECT_WAKE_REASONS = new Set(['private', 'atMention', 'ownerRelay', 'spea
  * 不消耗预算 —— timeout 被预算拦住会让会话停在「潜水已到期 + 没有任何定时器」的静默态，
  * 比省一次唤醒严重得多。
  */
-const CLOCK_WAKE_REASONS = new Set(['timeout', 'replyCheck', 'proactiveCheck', 'scheduled', 'admin', 'silenceEnded', 'roleRefresh', 'bootstrap']);
+const CLOCK_WAKE_REASONS = new Set(['timeout', 'replyCheck', 'idle', 'scheduled', 'admin', 'silenceEnded', 'roleRefresh', 'bootstrap']);
 
 /**
  * 唤醒原因 → 档位。原因可能带子类型（`keyword:小鲸鱼`、`speaker:昵称`），只取冒号前的基名。
@@ -29,6 +28,25 @@ export function tierOf(reason) {
   return 'ambient';
 }
 
+/**
+ * 内核默认策略：没有平台声明、也没有 `config.wake` 时就是这一份。
+ * 数值按「一次投递值多少钱」定：direct 快而少，ambient 慢而多，ebacklog 攒够三条再问。
+ */
+const DEFAULT_POLICY = Object.freeze({
+  adaptiveDebounce: true,
+  directBaseMs: 1200,
+  directMaxWaitMs: 3000,
+  ambientBaseMs: 4000,
+  ambientMaxWaitMs: 8000,
+  directBudgetCapacity: 3,
+  directRefillMs: 20000,
+  ambientBudgetCapacity: 6,
+  ambientRefillMs: 300000,
+  backlogEnabled: true,
+  backlogWakeAfter: 3,
+  backlogQuietMs: 60000,
+});
+
 const toBool = (value, fallback) => (typeof value === 'boolean' ? value : fallback);
 const toInt = (value, fallback, min, max) => {
   const n = Number(value);
@@ -40,7 +58,7 @@ const toInt = (value, fallback, min, max) => {
 
 /**
  * 解析策略。`wake` 是 `config.wake` 段（引擎默认值之上叠了档案覆盖），
- * `defaults` 是引擎定义里 `wake_*` 字段的默认值：缺了就取不到值，所以由引擎定义充当唯一真源。
+ * `defaults` 默认就是本文件的 `DEFAULT_POLICY`，平台想改手感写在 `config.wake` 里，不改这里。
  *
  * @param {object} [wake]
  * @param {object} [defaults]
@@ -51,7 +69,7 @@ const toInt = (value, fallback, min, max) => {
  *   backlog: { enabled: boolean, wakeAfter: number, quietMs: number }
  * }}
  */
-export function resolveSchedulingPolicy(wake = {}, defaults = {}) {
+export function resolveSchedulingPolicy(wake = {}, defaults = DEFAULT_POLICY) {
   const w = wake && typeof wake === 'object' ? wake : {};
   const d = defaults && typeof defaults === 'object' ? defaults : {};
   return {

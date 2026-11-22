@@ -644,9 +644,7 @@ function toolsCardHtml(tools) {
 function runConclusion(data) {
   const preset = data.agentPreset || {};
   const presetText = `${preset.mode === 'agent-default' ? '执行体默认预设（直通）' : '桥接预设'}${preset.value === 'inherit' ? '（跟随全局）' : ''}`;
-  const behaviorText = data.behavior === 'inherit'
-    ? (data.defaultBehavior || '未绑定')
-    : data.behavior === 'none' ? '不绑定' : (data.behavior || '未绑定');
+  const behaviorText = data.behavior?.name || '平台默认';
   const model = data.effectiveModel || null;
   const modelText = model?.model
     ? `${model.provider || '—'}/${model.model}${model.reasoning ? ` / ${model.reasoning}` : ''}`
@@ -664,7 +662,9 @@ function renderDetail(data) {
   detailRendering = true;
   detailDirty = false;
   const wake = data.wake && typeof data.wake === 'object' ? data.wake : {};
-  const triggers = wake.triggers && typeof wake.triggers === 'object' ? wake.triggers : {};
+  // 唤醒条件只有一份真相：后端算好的合并行为（会话覆盖 → platform.yml → 内核默认）。
+  // 睡眠租约 data.wake 只剩 mode/infinite/sleepUntil，不再有 triggers。
+  const wakeBehavior = data.wakeBehavior && typeof data.wakeBehavior === 'object' ? data.wakeBehavior : {};
   const access = data.access || {};
   const persona = data.persona || {};
   const prompt = data.prompt || {};
@@ -673,17 +673,19 @@ function renderDetail(data) {
   const personaMode = persona.mode || 'inherit';
   const accessValue = ACCESS_AXES.filter(([axis]) => access[axis] === 'allow').map(([axis]) => axis);
   const wakeValue = [
-    ['atMention', triggers.atMention], ['nameMention', triggers.nameMention],
-    ['question', triggers.question], ['poke', triggers.poke],
+    ['atMention', wakeBehavior.at], ['nameMention', wakeBehavior.name],
+    ['question', wakeBehavior.question], ['poke', wakeBehavior.poke],
   ].filter(([, on]) => on === true).map(([id]) => id);
   // 卡片单列排布；卡内的字段宿主交给 renderFields（两列），只读块与按钮行直接写 HTML。
   // 第三参是宿主数组：一张卡可以挂多个表单区（人格 + 提示、唤醒 + 准入）。
-  const card = (title, meta, hosts = [], extra = '') => `<div class="detail-card">`
-    + `<h4>${esc(title)}</h4>`
-    + (meta ? `<div class="meta">${esc(meta)}</div>` : '')
-    + hosts.map((host) => `<div data-detail-form="${esc(host)}"></div>`).join('')
-    + extra
-    + '</div>';
+  // 外壳走卡片组件的 surface 变体：弹窗里标题在 h3 之下，卡内只能用 h4。
+  const card = (title, meta, hosts = [], extra = '') => cardHtml({
+    variant: 'surface',
+    headLevel: 4,
+    title,
+    description: meta ? esc(meta) : '',
+    body: hosts.map((host) => `<div data-detail-form="${esc(host)}"></div>`).join('') + extra,
+  });
 
   body.innerHTML = `
     <div class="session-detail-head">
@@ -692,7 +694,7 @@ function renderDetail(data) {
       <span class="meta">${data.sessionId ? esc(data.sessionId) : '还没有 DSH 会话，下一条消息到达时会自动创建'}</span>
     </div>
     <div class="session-detail-grid">
-      ${card('运行', '预设决定装哪份 Agent 预设；行为档案决定会话引擎；权限条目由执行体解释（沙箱与审批），桥接只负责把名字下发。三项都默认跟随全局。', ['run'],
+      ${card('运行', '预设决定装哪份 Agent 预设；行为决定它怎么说话（平台默认 + 会话覆盖）；权限条目由执行体解释（沙箱与审批），桥接只负责把名字下发。预设与权限默认跟随全局。', ['run'],
         `<p class="detail-conclusion">${esc(runConclusion(data))}</p>${toolsCardHtml(data.tools)}`)}
       ${card('人格与提示', '人格决定它用谁的语气；初始提示词只在 AI 第一次进入这个会话时读一次。', ['persona', 'prompt'])}
       ${card('唤醒与准入', '上面是本会话的唤醒条件；下面是准入——勾选改的是全局名单，管理命令和审批不受这里影响。', ['wakeAccess'])}
@@ -724,10 +726,9 @@ function renderDetail(data) {
   const personaHint = persona.resolved?.name && personaMode === 'inherit'
     ? `当前实际使用：${persona.resolved.name}` : '';
 
-  // 预设轴与行为档案的选项：`inherit` 表示「跟随全局默认」，提示里把当前默认写清。
+  // 预设轴的选项：`inherit` 表示「跟随全局默认」，提示里把当前默认写清。
   const preset = data.agentPreset || {};
   const presetName = (mode) => (mode === 'agent-default' ? '执行体默认预设（直通）' : '桥接预设');
-  const behaviors = Array.isArray(data.behaviors) ? data.behaviors : [];
   // 权限条目：选项、显示名与落位结论都以后端下发为准，页面不自带一份条目表。
   const permission = data.permission || {};
   const permissionOptions = [
@@ -749,13 +750,12 @@ function renderDetail(data) {
         : `显式指定：${presetName(preset.mode)}；全局默认是${presetName(preset.catalogDefault)}。`,
     },
     {
-      name: 'detailBehavior', type: 'select', label: '行为档案', value: data.behavior || 'inherit',
-      options: [
-        { value: 'inherit', label: `跟随平台默认（当前：${data.defaultBehavior || '未设置'}）` },
-        { value: 'none', label: '不绑定行为' },
-        ...behaviors.map((id) => ({ value: id, label: id })),
-      ],
-      hint: '行为档案决定会话引擎与调度参数；平台默认行为在「平台 › 用户平台 › 配置」里改。',
+      // 行为只有一条链：平台默认 + 会话覆盖。覆盖在平台页编辑，这里只读。
+      name: 'detailBehaviorReadonly', type: 'text', label: '行为', value: data.behavior?.name || '平台默认',
+      readonly: true,
+      hint: data.behavior?.override
+        ? '本会话有覆盖：只覆盖写了的字段，其余跟随平台默认；改平台默认去「平台 › 用户平台 › 行为」。'
+        : '跟随平台默认；平台默认在「平台 › 用户平台 › 行为」里改。',
     },
     {
       name: 'detailPermission', type: 'select', label: '权限条目',
@@ -814,7 +814,7 @@ function renderDetail(data) {
     },
     {
       name: 'detailWakeKeywords', type: 'text', label: '关键词',
-      value: Array.isArray(triggers.keywords) ? triggers.keywords.join(', ') : '', placeholder: '逗号分隔',
+      value: Array.isArray(wakeBehavior.keyword) ? wakeBehavior.keyword.join(', ') : '', placeholder: '逗号分隔',
     },
     {
       name: 'detailWakeTriggers', type: 'checkboxGroup', label: '触发', span: 2, inline: true,
@@ -971,8 +971,7 @@ function buildDetailPatch() {
     if (preset !== (data.agentPreset?.mode || 'injected')) patch.agentPreset = preset;
   }
 
-  const behavior = document.getElementById('detailBehavior')?.value || 'inherit';
-  if (behavior !== (data.behavior || 'inherit')) patch.behavior = behavior;
+  // 行为只读：会话覆盖在数据里是对象，但编辑入口在平台页，这里不改写。
 
   const permission = document.getElementById('detailPermission')?.value || 'inherit';
   if (permission !== (data.permission?.value || 'inherit')) patch.permission = permission;
@@ -1020,7 +1019,9 @@ function buildDetailPatch() {
   if (Object.keys(accessPatch).length) patch.access = accessPatch;
 
   const wake = data.wake && typeof data.wake === 'object' ? data.wake : {};
-  const baseTriggers = wake.triggers && typeof wake.triggers === 'object' ? wake.triggers : {};
+  // 缓存值来自行为侧（后端合并后的 wake）；写回仍用 config.triggers 这套输入契约，
+  // 由服务端翻译成 state.profiles[key].behavior.wake。
+  const wakeBehavior = data.wakeBehavior && typeof data.wakeBehavior === 'object' ? data.wakeBehavior : {};
   const nextMode = document.getElementById('detailWakeMode')?.value === 'active' ? 'active' : 'diving';
   const wakeTriggers = new Set(
     [...document.querySelectorAll('input[name="detailWakeTriggers"]:checked')].map((el) => el.value),
@@ -1034,16 +1035,17 @@ function buildDetailPatch() {
       .split(/[,，]/).map((s) => s.trim()).filter(Boolean).slice(0, 50),
   };
   const cachedTriggers = {
-    atMention: baseTriggers.atMention === true,
-    nameMention: baseTriggers.nameMention === true,
-    question: baseTriggers.question === true,
-    poke: baseTriggers.poke === true,
-    keywords: Array.isArray(baseTriggers.keywords) ? baseTriggers.keywords : [],
+    atMention: wakeBehavior.at === true,
+    nameMention: wakeBehavior.name === true,
+    question: wakeBehavior.question === true,
+    poke: wakeBehavior.poke === true,
+    keywords: Array.isArray(wakeBehavior.keyword) ? wakeBehavior.keyword : [],
   };
   const wakeChanged = nextMode !== (wake.mode === 'active' ? 'active' : 'diving')
     || JSON.stringify(triggerState) !== JSON.stringify(cachedTriggers);
   const wakeConfig = wakeChanged
-    ? { ...wake, mode: nextMode, triggers: { ...baseTriggers, ...triggerState } }
+    // 只发这次表单里的唤醒条件；服务端只写显式字段，档案里的概率/指定成员等覆盖保持原样。
+    ? { ...wake, mode: nextMode, triggers: triggerState }
     : null;
   return { patch, wakeChanged, wakeConfig };
 }

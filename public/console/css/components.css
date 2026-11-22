@@ -9,6 +9,7 @@
   background:var(--card);
   border:1px solid var(--card-border);
   border-radius:var(--radius);
+  box-shadow:var(--shadow-card);
   padding:26px;
   min-width:0;
   overflow-wrap:anywhere
@@ -42,6 +43,26 @@
 }
 .card h3 {
   font-size:14px
+}
+/* 卡片变体 surface：弹窗与表单里的独立小卡——不叠阴影、内边距收紧、标题降一档。
+   边框与底色沿用 .card 的变量，不在这里重复定义；会话弹窗的分组卡、表单的分组卡都用它。 */
+.card--surface {
+  box-shadow:none;
+  padding:16px
+}
+.card--surface .card-head {
+  margin-bottom:6px
+}
+.card--surface .card-head > h4 {
+  margin:0;
+  font-size:14px;
+  font-weight:600
+}
+.card--surface .meta {
+  margin-bottom:12px
+}
+.card--surface textarea {
+  min-height:120px
 }
 .mode-row {
   display:grid;
@@ -1549,9 +1570,6 @@ tr:last-child td {
 }
 
 /* ================= 对比度与层次 ================= */
-.card {
-  box-shadow:var(--shadow-card)
-}
 .sidebar {
   border-right-color:var(--card-border)
 }

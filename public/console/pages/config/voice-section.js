@@ -6,7 +6,7 @@ import { esc } from '../../js/ui.js';
 const VOICE_HTML = `<div class="control-row">
   <button id="voiceRefreshBtn" type="button" class="btn">刷新语音库</button>
   <span class="control-label">发送目标</span>
-  <input class="control-grow" type="text" id="voiceSendTarget" placeholder="group:100005" aria-label="语音发送目标">
+  <input class="control-grow" type="text" id="voiceSendTarget" placeholder="qq:group:100005" aria-label="语音发送目标">
   <button type="button" class="field-switch" role="switch" id="voiceSendDryRun" aria-checked="false" data-on-label="开" data-off-label="关"><span class="field-switch-track" aria-hidden="true"></span><span>关</span></button>
   <span class="control-note">只校验不发送</span>
   <button id="voiceSendBtn" type="button" class="btn">试发选中语音</button>

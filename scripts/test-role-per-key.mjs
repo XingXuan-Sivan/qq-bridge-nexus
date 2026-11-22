@@ -8,6 +8,8 @@
 //   ⑤ 控制台页面有「按会话设置人格」。
 import test from 'node:test';
 import assert from 'node:assert/strict';
+// 纯模块用例直接 import 模块，必须自己登记会话文法（key 归一化依赖 configureKeys）。
+import './fixtures/session-grammar.mjs';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -56,11 +58,12 @@ test('① 模块：回落规则、非法 key、路径穿越、改名删除', () 
   assert.equal(roleSourceFor(s, OWNER), 'off');
   assert.equal(roleNameFor(s, undefined), '甲鱼', '不传 key 用全局');
 
-  // 非法 key 忽略、别名归一。id 不再要求是数字（别的平台的 id 不是数字），但结构必须合法。
+  // 非法 key 忽略、前导零归一。id 不再要求是数字（别的平台的 id 不是数字），但结构必须合法。
+  // 无平台的老别名（`group:abc`）不再归一：统一文法后平台段不可省略，parseKey 直接判非法。
   const bad = normalizeRoleState({ role: null, byKey: { 'group:abc': '乙鱼', 'qq:group:0': '乙鱼', 'channel:1': '乙鱼', 'group:': '乙鱼', 'qq:group:0789': '乙鱼', [GROUP]: 42 } });
-  assert.deepEqual(Object.keys(bad.byKey).join(','), 'qq:group:abc,qq:group:789', '只留结构合法的 key，前导零去掉；值不是字符串的丢掉');
+  assert.deepEqual(Object.keys(bad.byKey).join(','), 'qq:group:789', '只留结构合法的 key，前导零去掉；值不是字符串的丢掉');
   assert.equal(roleNameFor(bad, 'qq:group:0789'), '乙鱼', '查询时别名也归一');
-  assert.equal(canonicalConversationKey(' private:00123 '), OWNER);
+  assert.equal(canonicalConversationKey(' qq:private:00123 '), OWNER);
   assert.equal(canonicalConversationKey('group:'), null);
   assert.equal(canonicalConversationKey('__proto__'), null);
   assert.equal(Object.keys(normalizeRoleState({ byKey: JSON.parse('{"__proto__": "乙鱼", "constructor": "乙鱼"}') }).byKey).length, 0, '原型污染键不进来');

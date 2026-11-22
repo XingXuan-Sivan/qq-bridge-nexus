@@ -9,27 +9,31 @@ async function test(name, run) {
   catch (error) { failures++; console.error('FAIL', name, error.message); }
   finally { await h.close(); }
 }
-await test('switching the platform default behavior retires the old session', async (h) => {
-  // 平台默认行为是配置项（config.json 的 platforms.users.<id>.defaultBehavior），换掉它会改变
-  // 会话指纹（行为 + preset）：旧会话必须退役重建，否则模型会带着旧行为继续跑。
-  h.setMode('reserved2');
-  const before = await h.ensureSession('private:123');
+await test('behavior is hot-read (changing it keeps the session); the session model is what retires it', async (h) => {
+  // 旧的「换平台默认行为（defaultBehavior 档案）旧会话必须退役」随行为档案层删除：
+  // 行为四组现在是桥接侧热读策略，不进执行体会话指纹（src/session/policy.mjs 的
+  // 指纹只有 mode / preset / model）。仍然要退役的是指纹里那些量 —— 会话级模型。
+  const before = await h.ensureSession('qq:private:123');
   assert.equal(h.calls.created.at(-1).agentPreset, 'bridge');
-  h.setMode('');
-  const after = await h.ensureSession('private:123');
-  assert.notEqual(after, before);
+  h.setMode('reserved');
+  assert.equal(h.behaviorOf('qq:private:123').wake.idle, true, '平台行为段改完立刻生效（热读）');
+  assert.equal(await h.ensureSession('qq:private:123'), before, '改行为不退役会话');
+
+  h.state.profiles['qq:private:123'] = { ...(h.state.profiles['qq:private:123'] ?? {}), model: { provider: 'fixture', model: 'model-a' } };
+  const after = await h.ensureSession('qq:private:123');
+  assert.notEqual(after, before, '换会话级模型要退役重建');
   assert.equal(h.calls.created.at(-1).agentPreset, 'bridge');
   assert.ok(h.calls.cancelled.includes(before));
 });
 await test('unavailable preset catalogue fails closed for QQ and learner sessions', async (h) => {
   h.setPresets([]);
   assert.equal(h.resolvePresetName('missing', { strict: true }), '');
-  await assert.rejects(h.ensureSession('group:456'));
+  await assert.rejects(h.ensureSession('qq:group:456'));
   await assert.rejects(h.ensureSlangLearnerSession());
   assert.equal(h.calls.created.length, 0);
 });
-await test('session creation crossing a behavior change never accepts the stale session', async (h) => {
-  h.setMode('reserved2');
+await test('session creation crossing a model change never accepts the stale session', async (h) => {
+  const key = 'qq:private:123';
   let release;
   const original = h.api.sessions.create;
   h.api.sessions.create = async (params) => {
@@ -37,13 +41,14 @@ await test('session creation crossing a behavior change never accepts the stale 
     await new Promise((resolve) => { release = resolve; });
     return result;
   };
-  const pending = h.ensureSession('private:123');
+  const pending = h.ensureSession(key);
   while (!release) await new Promise((resolve) => setImmediate(resolve));
-  // 创建途中换掉默认行为：指纹对不上，新会话不得登记成当前映射。
-  h.setMode('');
+  // 创建途中换掉指纹里的量（会话级模型）：对不上，新会话不得登记成当前映射。
+  // （旧用例换的是平台默认行为；行为已退出指纹，见 src/session/policy.mjs。）
+  h.state.profiles[key] = { ...(h.state.profiles[key] ?? {}), model: { provider: 'fixture', model: 'model-b' } };
   release();
   await assert.rejects(pending);
-  assert.equal(h.state.sessions['qq:private:123'], undefined);
+  assert.equal(h.state.sessions[key], undefined);
 });
 await test('queued send rechecks allowlist at actual transport time', async (h) => {
   const sending = h.sendToQQ('qq:group:456', 'fixture');
@@ -69,17 +74,17 @@ await test('old prompt completion cannot delete replacement queue after reset', 
   release[1](); await second;
 });
 await test('same-policy sessions are reused but legacy unlabelled sessions are replaced', async (h) => {
-  const first = await h.ensureSession('private:123');
-  assert.equal(await h.ensureSession('private:123'), first);
+  const first = await h.ensureSession('qq:private:123');
+  assert.equal(await h.ensureSession('qq:private:123'), first);
   delete h.state.sessionPolicies['qq:private:123'];
-  assert.notEqual(await h.ensureSession('private:123'), first);
+  assert.notEqual(await h.ensureSession('qq:private:123'), first);
 });
 await test('reset during model selection cannot return a detached session', async (h) => {
   h.api.sessions.selectModel = async () => {
     h.resetEpoch();
     return { result: { ok: true, value: { selected: {} } } };
   };
-  await assert.rejects(h.ensureSession('private:123'));
+  await assert.rejects(h.ensureSession('qq:private:123'));
   assert.equal(h.state.sessions['qq:private:123'], undefined);
 });
 await test('malformed HTTP request targets return 400 without hanging', async (h) => {
@@ -102,7 +107,7 @@ await test('malformed HTTP request targets return 400 without hanging', async (h
   const server = h.startConsoleServer();
   try {
     if (!server.listening) await new Promise((resolve) => server.once('listening', resolve));
-    const sessionId = await h.ensureSession('private:123');
+    const sessionId = await h.ensureSession('qq:private:123');
     assert.ok(h.calls.follows.includes(sessionId), '新建会话必须订阅事件流，否则收不到 turn 事件');
     assert.ok(h.state.sessionPolicies['qq:private:123'], 'policy should exist before reset');
     h.calls.cancelled.length = 0;
@@ -115,7 +120,7 @@ await test('malformed HTTP request targets return 400 without hanging', async (h
       });
       request.on('error', reject);
       request.setTimeout(3000, () => request.destroy(new Error('reset request hung')));
-      request.end(JSON.stringify({ key: 'private:123' }));
+      request.end(JSON.stringify({ key: 'qq:private:123' }));
     });
     assert.equal(status, 200);
     assert.equal(h.state.sessions['qq:private:123'], undefined);
@@ -132,7 +137,7 @@ await test('malformed HTTP request targets return 400 without hanging', async (h
   const server = h.startConsoleServer();
   try {
     if (!server.listening) await new Promise((resolve) => server.once('listening', resolve));
-    const sessionId = await h.ensureSession('private:123');
+    const sessionId = await h.ensureSession('qq:private:123');
     const postRename = (payload) => new Promise((resolve, reject) => {
       const request = http.request({ host: '127.0.0.1', port: server.address().port, path: '/api/session/rename', method: 'POST',
         headers: { 'content-type': 'application/json', 'x-console-token': 'fixture-console-token' } }, (response) => {
@@ -145,12 +150,12 @@ await test('malformed HTTP request targets return 400 without hanging', async (h
       request.setTimeout(3000, () => request.destroy(new Error('rename request hung')));
       request.end(JSON.stringify(payload));
     });
-    assert.equal((await postRename({ key: 'private:123', title: '   ' })).status, 400, '空标题必须 400');
-    assert.equal((await postRename({ key: 'private:123', title: 'x'.repeat(61) })).status, 400, '超过 60 字必须 400');
-    assert.equal((await postRename({ key: 'private:404', title: 'ok' })).status, 404, '不存在的会话必须 404');
+    assert.equal((await postRename({ key: 'qq:private:123', title: '   ' })).status, 400, '空标题必须 400');
+    assert.equal((await postRename({ key: 'qq:private:123', title: 'x'.repeat(61) })).status, 400, '超过 60 字必须 400');
+    assert.equal((await postRename({ key: 'qq:private:404', title: 'ok' })).status, 404, '不存在的会话必须 404');
 
     h.calls.cancelled.length = 0;
-    const ok = await postRename({ key: 'private:123', title: '  群聊·喵喵屋\n｜星苒  ' });
+    const ok = await postRename({ key: 'qq:private:123', title: '  群聊·喵喵屋\n｜星苒  ' });
     assert.equal(ok.status, 200);
     const call = h.calls.renames.at(-1);
     assert.ok(call, 'rename must call DSH session.rename');
@@ -173,9 +178,9 @@ await test('malformed HTTP request targets return 400 without hanging', async (h
     },
   } });
   try {
-    await h.sendStickerV2('group:456', 'fixture-sticker');
+    await h.sendStickerV2('qq:group:456', 'fixture-sticker');
     assert.equal(body.message.find((part) => part.type === 'image').data.file, 'base64://' + image.toString('base64'));
-    assert.equal(fetchLimit, 10 * 1024 * 1024, '发送表情按 socialV2.sticker.maxBytes（默认 10MB）限制下载大小');
+    assert.equal(fetchLimit, 10 * 1024 * 1024, '发送表情按平台行为 behavior.sticker.maxBytes（默认 10MB）限制下载大小');
     console.log('PASS sticker sending gives OneBot validated bytes, never a URL to refetch');
   } catch (error) { failures++; console.error('FAIL safe sticker sending:', error.message); }
   finally { await h.close(); }
@@ -217,7 +222,7 @@ await test('malformed HTTP request targets return 400 without hanging', async (h
     }
 
     // 4) 真发一条（虚拟网关）：必须是 record 段、且 file 指向库内文件
-    const sent = await h.sendVoiceForV2('group:456', 'hello.mp3', { readback: false });
+    const sent = await h.sendVoiceForV2('qq:group:456', 'hello.mp3', { readback: false });
     const call = h.calls.http.find((c) => c.url.endsWith('/send_group_msg'));
     assert.ok(call, '语音走 send_group_msg');
     assert.equal(call.body.group_id, 456, '语音发给正确群');
@@ -233,7 +238,7 @@ await test('malformed HTTP request targets return 400 without hanging', async (h
       const dir2 = path.join(h2.temp, 'audio');
       fs.mkdirSync(dir2, { recursive: true });
       fs.writeFileSync(path.join(dir2, 'hi.mp3'), Buffer.alloc(512, 1));
-      const sent2 = await h2.sendVoiceForV2('group:456', 'hi.mp3');
+      const sent2 = await h2.sendVoiceForV2('qq:group:456', 'hi.mp3');
       // 注意：这些对象来自 vm realm，deepEqual 会因原型不同而失败 → 逐字段断言
       assert.equal(sent2.verification?.confirmed, true, '默认回读 get_msg 确认 record 段');
       assert.equal(sent2.verification?.duration, 3, '回读到语音时长');
@@ -247,7 +252,7 @@ await test('malformed HTTP request targets return 400 without hanging', async (h
         const dir2b = path.join(h2b.temp, 'audio');
         fs.mkdirSync(dir2b, { recursive: true });
         fs.writeFileSync(path.join(dir2b, 'hi.mp3'), Buffer.alloc(512, 1));
-        const sent2b = await h2b.sendVoiceForV2('group:456', 'hi.mp3', { verify: false });
+        const sent2b = await h2b.sendVoiceForV2('qq:group:456', 'hi.mp3', { verify: false });
         assert.equal(sent2b.verification, null, 'verify=false 时不做回读校验');
         assert.ok(!h2b.calls.http.some((c) => c.url.endsWith('/get_msg')), 'verify=false 时不发 get_msg');
       } finally { await h2b.close(); }
@@ -257,7 +262,7 @@ await test('malformed HTTP request targets return 400 without hanging', async (h
     //    resolveVoicePathForV2 允许绝对路径的"文件名形态"由 allowAbsolutePath 管；
     //    这里直接喂一个**看起来就像本机路径**的名字，验证审计层会拦下来。
     await assert.rejects(
-      () => h.sendVoiceForV2('group:456', 'C:\\Users\\somebody\\secret-voice.mp3', { readback: false }),
+      () => h.sendVoiceForV2('qq:group:456', 'C:\\Users\\somebody\\secret-voice.mp3', { readback: false }),
       /敏感信息|语音库|绝对路径/,
       '文件名含本机路径特征被审计/来源校验拦截'
     );
@@ -268,9 +273,9 @@ await test('malformed HTTP request targets return 400 without hanging', async (h
       const dir3 = path.join(h3.temp, 'audio');
       fs.mkdirSync(dir3, { recursive: true });
       fs.writeFileSync(path.join(dir3, 'a.mp3'), Buffer.alloc(512, 1));
-      await h3.sendVoiceForV2('group:456', 'a.mp3', { readback: false });
+      await h3.sendVoiceForV2('qq:group:456', 'a.mp3', { readback: false });
       await assert.rejects(
-        () => h3.sendVoiceForV2('group:456', 'a.mp3', { readback: false }),
+        () => h3.sendVoiceForV2('qq:group:456', 'a.mp3', { readback: false }),
         /频率超限|每分钟/,
         '同一分钟内第二条语音被限流（每分钟 1 条）'
       );
@@ -280,9 +285,9 @@ await test('malformed HTTP request targets return 400 without hanging', async (h
         const dir4 = path.join(h4.temp, 'audio');
         fs.mkdirSync(dir4, { recursive: true });
         fs.writeFileSync(path.join(dir4, 'a.mp3'), Buffer.alloc(512, 1));
-        await assert.rejects(() => h4.sendVoiceForV2('group:456', 'nope.mp3'), /找不到/, '不存在的音频被拒');
+        await assert.rejects(() => h4.sendVoiceForV2('qq:group:456', 'nope.mp3'), /找不到/, '不存在的音频被拒');
         // 失败没有消耗额度 → 紧接着真发一条应当成功
-        const ok2 = await h4.sendVoiceForV2('group:456', 'a.mp3', { readback: false });
+        const ok2 = await h4.sendVoiceForV2('qq:group:456', 'a.mp3', { readback: false });
         assert.equal(ok2.messageId, 9001, '失败不吃额度：随后发送成功');
       } finally { await h4.close(); }
     } finally { await h3.close(); }
@@ -290,7 +295,7 @@ await test('malformed HTTP request targets return 400 without hanging', async (h
     // 8) 语音功能总开关关闭时，**AI 通道**彻底拒绝
     const h5 = await bridgeHarness({ config: { socialV2: { voice: { enabled: false } } } });
     try {
-      await assert.rejects(() => h5.sendVoiceForV2('group:456', 'a.mp3'), /已关闭/, 'voice.enabled=false 时 AI 通道拒绝发送');
+      await assert.rejects(() => h5.sendVoiceForV2('qq:group:456', 'a.mp3'), /已关闭/, 'voice.enabled=false 时 AI 通道拒绝发送');
     } finally { await h5.close(); }
 
     // 9) 但**操作者通道**不受这个开关影响：否则"默认不启用"会变成"连手动试发都做不了"
@@ -299,7 +304,7 @@ await test('malformed HTTP request targets return 400 without hanging', async (h
       const dir6 = path.join(h6.temp, 'audio');
       fs.mkdirSync(dir6, { recursive: true });
       fs.writeFileSync(path.join(dir6, 'a.mp3'), Buffer.alloc(512, 1));
-      const sent6 = await h6.sendVoiceV2('group:456', path.join(dir6, 'a.mp3'), { guard: false, audit: true });
+      const sent6 = await h6.sendVoiceV2('qq:group:456', path.join(dir6, 'a.mp3'), { guard: false, audit: true });
       assert.equal(sent6.messageId, 9001, 'voice.enabled=false 时操作者仍能发（AI 开关不该封死手动路径）');
     } finally { await h6.close(); }
 
@@ -309,24 +314,24 @@ await test('malformed HTTP request targets return 400 without hanging', async (h
       const dir7 = path.join(h7.temp, 'audio');
       fs.mkdirSync(dir7, { recursive: true });
       fs.writeFileSync(path.join(dir7, 'a.mp3'), Buffer.alloc(512, 1));
-      const loud = await h7.sendVoiceV2('group:456', path.join(dir7, 'a.mp3'), { guard: false, audit: true, audio: { volume: 2.5 } });
+      const loud = await h7.sendVoiceV2('qq:group:456', path.join(dir7, 'a.mp3'), { guard: false, audit: true, audio: { volume: 2.5 } });
       assert.equal(loud.volume, 2.5, '音量倍数透传到音频处理');
       assert.equal(loud.audioMode, 'volume', 'mode 标为 volume');
       assert.match(loud.audioProcessing, /250%/, '处理说明含百分比');
-      const normal = await h7.sendVoiceV2('group:456', path.join(dir7, 'a.mp3'), { guard: false, audit: true });
+      const normal = await h7.sendVoiceV2('qq:group:456', path.join(dir7, 'a.mp3'), { guard: false, audit: true });
       assert.equal(normal.audioMode, 'original', '不传音量时保持原样（不转码）');
       assert.equal(normal.audioProcessing, '原始音量', '原样时说明为"原始音量"');
-      const smart = await h7.sendVoiceV2('group:456', path.join(dir7, 'a.mp3'), { guard: false, audit: true, audio: { normalize: true, loudness: 'loud' } });
+      const smart = await h7.sendVoiceV2('qq:group:456', path.join(dir7, 'a.mp3'), { guard: false, audit: true, audio: { normalize: true, loudness: 'loud' } });
       assert.equal(smart.audioMode, 'loudnorm', '智能音量 mode=loudnorm');
       assert.match(smart.audioProcessing, /-13/, '智能音量按档位给出目标 LUFS');
       // 非法音量必须被拦下（而不是把奇怪的值丢给 ffmpeg）
       await assert.rejects(
-        () => h7.sendVoiceForV2('group:456', 'a.mp3', { verify: false, audio: { volume: 99 } }),
+        () => h7.sendVoiceForV2('qq:group:456', 'a.mp3', { verify: false, audio: { volume: 99 } }),
         /0\.1~4/,
         '越界音量被拒'
       );
       await assert.rejects(
-        () => h7.sendVoiceForV2('group:456', 'a.mp3', { verify: false, audio: { normalize: true, loudness: 'nope' } }),
+        () => h7.sendVoiceForV2('qq:group:456', 'a.mp3', { verify: false, audio: { normalize: true, loudness: 'nope' } }),
         /未知的响度档位/,
         '未知响度档位被拒'
       );
@@ -357,18 +362,18 @@ await test('malformed HTTP request targets return 400 without hanging', async (h
 
     // 库外的绝对路径必须被拒绝（即使 allowAbsolutePath=true）
     await assert.rejects(
-      () => h.sendVoiceForV2('group:456', outsideFile, { readback: false }),
+      () => h.sendVoiceForV2('qq:group:456', outsideFile, { readback: false }),
       /语音库/,
       'allowAbsolutePath=true 时库外绝对路径仍必须被拒绝'
     );
     // 相对穿越同样必须被拒绝
     await assert.rejects(
-      () => h.sendVoiceForV2('group:456', path.join('..', 'outside', 'secret.mp3'), { readback: false }),
+      () => h.sendVoiceForV2('qq:group:456', path.join('..', 'outside', 'secret.mp3'), { readback: false }),
       /语音库|\.\./,
       '相对路径穿越必须被拒绝'
     );
     // 库内的绝对路径应当仍然可用（开关的合理用途）
-    const inside = await h.sendVoiceForV2('group:456', path.join(libraryDir, 'inside.mp3'), { readback: false });
+    const inside = await h.sendVoiceForV2('qq:group:456', path.join(libraryDir, 'inside.mp3'), { readback: false });
     assert.equal(inside.messageId, 9001, '库内绝对路径仍可发送');
     console.log('PASS voice absolute paths stay confined to the library even when allowAbsolutePath is on');
   } catch (error) { failures++; console.error('FAIL voice library confinement:', error.message); }
@@ -475,7 +480,7 @@ await test('malformed HTTP request targets return 400 without hanging', async (h
     assert.equal(noHeader.status, 401, '不带令牌必须被拒绝');
 
     // ③ /api/authorize/read 不再接受空令牌（它曾对 agent 流量开放 ⇒ 成为免鉴权入口）。
-    const noToken = await call('/api/authorize/read', 'POST', { ...admin, 'x-agent-token': 'x' }, { key: 'group:456' });
+    const noToken = await call('/api/authorize/read', 'POST', { ...admin, 'x-agent-token': 'x' }, { key: 'qq:group:456' });
     assert.equal(noToken.status, 403, '空会话令牌必须被拒绝');
     console.log('PASS console rejects foreign Host headers, non-exact tokens and token-less authorize/read');
   } catch (error) { failures++; console.error('FAIL console transport guards:', error.message); }

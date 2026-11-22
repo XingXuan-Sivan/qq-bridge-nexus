@@ -7,6 +7,8 @@
 //   ⑥ 开关：注入块页关掉人格卡后不注入、不排读卡唤醒，重新打开后卡回到提示词。
 import test from 'node:test';
 import assert from 'node:assert/strict';
+// 纯模块用例直接 import 模块，必须自己登记会话文法（key 归一化依赖 configureKeys）。
+import './fixtures/session-grammar.mjs';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -126,7 +128,7 @@ test('② 换卡后下一次唤醒带新卡，投递后记下、不再重复；�
   });
 });
 
-test('③「立即」：只唤醒还没读到新卡的会话；非二代模式不唤醒', async () => {
+test('③「立即」：只唤醒还没读到新卡的会话；主动层暂停时跳过', async () => {
   await withHarness(async (h) => {
     const gsid = await h.ensureSession(GROUP_KEY);
     const osid = await h.ensureSession(OWNER_KEY);
@@ -144,8 +146,11 @@ test('③「立即」：只唤醒还没读到新卡的会话；非二代模式�
     assert.match(h.buildWakePromptV2(GROUP_KEY, 'roleRefresh'), /原因：管理员更新了你的角色卡[\s\S]*不要为了换卡专门发言/);
     clearTimeout(st.pendingWakeTimer); st.pendingWakeTimer = null; st.pendingWakeReason = null;
 
-    h.setMode('chat');
-    assert.equal(h.refreshRoleNowV2().skipped, 'notV2', '聊天模式每条消息都带卡，不需要唤醒');
+    // 「聊天模式每条消息都带卡所以不需要唤醒」随会话模式（chat/reserved/reserved2）一起删除，
+    // 覆盖点转移到准入/行为：`refreshRoleNowV2` 只看 socialV2 是否关闭/暂停（src/bridge.js:14856）。
+    h.socialV2.paused = true;
+    assert.equal(h.refreshRoleNowV2().skipped, 'notV2', '主动层暂停时立即刷新直接跳过');
+    h.socialV2.paused = false;
   });
 });
 

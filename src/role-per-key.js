@@ -1,7 +1,7 @@
 // 按会话（群 / 私聊）分别设置人格卡。
 //
 // state/current-role.json 原来只有 { role, mode }，所有会话共用一张卡。现在加一个可选的 byKey：
-//   { "role": "小鲸鱼", "mode": "active", "byKey": { "group:123": "傲娇助手", "group:456": null } }
+//   { "role": "小鲸鱼", "mode": "active", "byKey": { "qq:group:123": "傲娇助手", "qq:group:456": null } }
 // - 会话不在 byKey 里（或者老文件根本没有 byKey）→ 用全局 role，老状态文件原样可用，不用迁移；
 // - byKey[key] 是人格名 → 这个会话用这张卡；
 // - byKey[key] === null → 这个会话不挂任何角色卡（不是回落到全局）。
@@ -12,7 +12,7 @@
 //   解析后的文件必须在 roles/ 目录里（防 {"role":"../.."} 这类路径穿越）；全局 role 和 byKey 的值走同一条校验；
 // - 外部 provider 的卡用同名写法 `provider:id`（与控制台会话下拉、config.json 的 role.default 一致）：
 //   这种值不过角色卡清洗（冒号会被吃掉），而是按引用格式单独校验，且不允许 `..`；
-// - 键只接受规范化的 group:<正整数> / private:<正整数>，去掉前导零，别名（group:0123）和非法键一律忽略；
+// - 键只接受完整标识 `<platform>:<type>:<id>`；解析不出平台的写法一律忽略；
 // - 只有桥接代码（控制台、管理员的 /role 命令）写这个文件，AI 没有任何能改人格的工具。
 
 import path from 'node:path';
@@ -127,7 +127,7 @@ export function roleNameFor(state, key) {
  */
 export function withRoleForKey(state, key, use, name = null) {
   const k = canonicalConversationKey(key);
-  if (!k) throw new Error('会话格式应为 group:群号 或 private:QQ号');
+  if (!k) throw new Error('会话格式应为 <平台>:<类型>:<id>，例如 qq:group:123456789');
   const s = normalizeRoleState(state);
   const byKey = { ...s.byKey };
   if (use === 'default') delete byKey[k];

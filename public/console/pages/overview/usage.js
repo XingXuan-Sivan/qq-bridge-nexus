@@ -518,8 +518,8 @@ function usageTierTag(tier) {
 
 // ── 会话 key 的展示 ─────────────────────────────────────────────────────
 // 平台 / 类型 / id 一律用服务端派生好的字段，前端不自己 split(':')：
-// `platform@account:` 前缀拆不对，旧写法（`private:123`）也没有平台，
-// 拆错就会把私聊画成群聊。
+// `platform@account:` 前缀里还带账号，手动拆容易把「账号为空的默认地址」和
+// 「账号叫 xxx」混在一起；拆错就会把私聊画成群聊。
 function usagePlatformText(platform) {
   return platform ? platformLabel(platform) : '—';
 }

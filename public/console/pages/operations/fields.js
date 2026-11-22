@@ -1,13 +1,10 @@
 // 调试与运维：测试发送 / 桥接控制 / 后台控制端引导。
 // 控件全部由规格生成，页面只留卡片与宿主；id 与迁移前保持一致（脚本与文档仍按这些 id 引用）。
 
-const TARGET_ROW = (kindId, idId, idPlaceholder) => `<div class="control-row">
-  <span class="control-fixed u-flex-basis-max-110"><select id="${kindId}">
-    <option value="group">群</option>
-    <option value="private">私聊</option>
-  </select></span>
-  <input class="control-grow" type="text" id="${idId}" placeholder="${idPlaceholder}">
-</div>`;
+// 目标只填完整会话标识：平台、类型、账号的写法由后端一套文法解释，
+// 控制台不再自己拼 kind + ':' + id（拼出来的裸 key 会被判非法，新平台也得跟着改前端）。
+const TARGET_INPUT = (id) => `<input class="control-grow" type="text" id="${id}"
+  placeholder="qq:group:123456789" spellcheck="false" autocomplete="off">`;
 
 export const OPERATIONS_FIELDS = {
   activity: {
@@ -15,7 +12,14 @@ export const OPERATIONS_FIELDS = {
   },
   testSend: {
     fields: [
-      { name: 'testSendTarget', type: 'custom', label: '目标', span: 2, html: TARGET_ROW('tsKind', 'tsId', '群号 / QQ 号') },
+      {
+        name: 'testSendTarget',
+        type: 'custom',
+        label: '目标',
+        span: 2,
+        html: TARGET_INPUT('tsKey'),
+        hint: '写成 <平台>:<类型>:<id>，例如 qq:group:123456789',
+      },
       { name: 'tsMsg', type: 'textarea', label: '消息内容', rows: 4, placeholder: '这是一条测试消息', span: 2 },
       {
         type: 'action',
@@ -58,7 +62,8 @@ export const OPERATIONS_FIELDS = {
         type: 'custom',
         label: '目标',
         span: 2,
-        html: TARGET_ROW('aiNotifyKind', 'aiNotifyId', '群号 / QQ 号'),
+        html: TARGET_INPUT('aiNotifyKey'),
+        hint: '写成 <平台>:<类型>:<id>，例如 qq:group:123456789',
       },
       {
         name: 'aiNotifyMessage',

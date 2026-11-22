@@ -15,16 +15,14 @@ import { formatKey, parseKey } from './key.mjs';
 import { applyPatch, createProfile, normalizeDefaults } from './directory.mjs';
 import { readSessionRef } from './ref.mjs';
 
-/** 旧 key 规范化；兼容只有数字 ID 的旧白名单，不合法返回 null。 */
-function canonicalKey(raw, kindHint, platform = 'qq') {
+/** 旧名单项规范化：完整 key 原样保留，纯 id 按 kindHint 补全，其余判非法。 */
+function canonicalKey(raw, kindHint, platform) {
   const text = String(raw ?? '').trim();
   if (!text) return null;
   const full = parseKey(text);
-  if (full) return formatKey(full.platform, full.kind, full.id);
-  if (/^(group|private):[^:\s]+$/i.test(text)) {
-    const [kind, id] = text.split(':');
-    return formatKey(platform, kind.toLowerCase(), id);
-  }
+  if (full) return full.key;
+  // 带冒号但不是完整 key：缺平台段的写法没有归属，不替它猜一个平台。
+  if (text.includes(':')) return null;
   if (kindHint && /^[A-Za-z0-9_-]{1,64}$/.test(text)) return formatKey(platform, kindHint, text);
   return null;
 }
@@ -54,7 +52,8 @@ function listKeys(list, kindHint, platform) {
  */
 export function migrateSessionProfiles(input = {}) {
   const now = typeof input.now === 'function' ? input.now : () => Date.now();
-  const platform = input.platform || 'qq';
+  const platform = String(input.platform ?? '').trim();
+  if (!platform) throw new Error('会话档案迁移缺少平台：migrateSessionProfiles({ platform })');
   const allow = [...listKeys(input.allowGroups, 'group', platform), ...listKeys(input.allowPrivate, 'private', platform)];
   const deny = [...listKeys(input.denyGroups, 'group', platform), ...listKeys(input.denyPrivate, 'private', platform)];
   const allAllow = input.allowAllWhenEmpty === true && allow.length === 0;

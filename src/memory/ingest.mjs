@@ -1,4 +1,4 @@
-// 记忆写回（ingest）队列：把 QQ 会话里的 user / assistant 文本攒成事件，批量写给记忆服务。
+// 记忆写回（ingest）队列：把会话里的 user / assistant 文本攒成事件，批量写给记忆服务。
 //
 // 设计取舍（docs/MEMORY_SUBSYSTEM.md S5）：
 // - 默认关闭：写回会把对话文本发给外部服务，必须由用户显式打开；
@@ -7,6 +7,7 @@
 // - 单批失败只保留队列并记 lastError，不抛给调用方——消息处理不能被记忆服务拖死。
 import fs from 'node:fs';
 import path from 'node:path';
+import { parseKey } from '../session/key.mjs';
 
 export const INGEST_DEFAULTS = {
   enabled: false,
@@ -42,22 +43,27 @@ export function normalizeIngestConfig(raw = {}, fallback = INGEST_DEFAULTS) {
   };
 }
 
-/** QQ 会话键 → soulkit 的 chat 标识（`qq:group:123` → `group:123`）。 */
+/** 会话标识 → soulkit 的 chat 标识（`<platform>:<type>:<id>` → `<type>:<id>`）。 */
 export function ingestChat(key) {
   const text = String(key ?? '');
-  const match = /^[a-z][a-z0-9-]{0,15}:((?:group|private):\d+)$/i.exec(text);
-  return match ? match[1] : text;
+  let parsed = null;
+  try { parsed = parseKey(text); } catch { return text; }
+  return parsed ? `${parsed.type}:${parsed.id}` : text;
+}
+
+function platformOfInput(key) {
+  try { return parseKey(String(key ?? ''))?.platform ?? ''; } catch { return ''; }
 }
 
 function eventOf({ key, role, text, ts, sender, name, id, origin }) {
   return {
-    platform: 'qq',
+    platform: platformOfInput(key),
     chat: ingestChat(key),
     ts: Number(ts) || Date.now(),
     role: role === 'assistant' ? 'assistant' : 'user',
     text: String(text ?? '').slice(0, 4000),
     sender: { account: String(sender ?? 'unknown'), displayName: String(name ?? '') },
-    origin: String(origin ?? 'qq'),
+    origin: String(origin ?? platformOfInput(key)),
     sourceId: String(id ?? ''),
   };
 }

@@ -3,7 +3,7 @@
 //      处理过的、命令单独拿出来、太旧、条数上限、按时间排序）、提示文字；
 //   ② 端到端：补收的消息进未读（原始时间 + backfill 标记）、有 @ 就排上唤醒、唤醒提示最前面说明是补收的且送达后清掉；
 //      不执行补收到的命令（群里 /reset、管理员私聊里的确认码），只私聊提醒管理员；重复补收不重复记；实时收过的不再补；
-//      太旧的只记下不唤醒；非二代模式不补；
+//      太旧的只记下不唤醒；社交层关闭时不补；
 //   ③ 断档触发：上次事件包时间落盘，桥接启动后第一个事件包发现断档，自动补收；
 //   ④ 拉历史失败：记下没补上的时间、一分钟后重试、下次断档从更早的时间一起补。
 import test from 'node:test';
@@ -49,7 +49,7 @@ test('① 模块', () => {
   const seen = createSeenMessageIds({ max: 3 });
   seen.add(GROUP, 1); seen.add(GROUP, 2);
   assert.equal(seen.has(GROUP, '1'), true, '数字和字符串一样');
-  assert.equal(seen.has('group:789', 1), false, '按会话分开');
+  assert.equal(seen.has('qq:group:789', 1), false, '按会话分开');
   for (const i of [3, 4, 5]) seen.add(GROUP, i);
   assert.equal(seen.has(GROUP, 1), false, '有上限，旧的淘汰');
 
@@ -101,7 +101,7 @@ function historyBot(hist) {
   };
 }
 
-test('② 端到端：补收进未读、排唤醒、提示说明、不执行命令、去重、太旧不唤醒、非二代不补', async () => {
+test('② 端到端：补收进未读、排唤醒、提示说明、不执行命令、去重、太旧不唤醒、社交层关闭不补', async () => {
   const hist = {
     group: { 456: [
       groupMsg(5001, 20, [atSelf, text(' 鲸鱼在吗')]),
@@ -156,12 +156,16 @@ test('② 端到端：补收进未读、排唤醒、提示说明、不执行命�
     assert.ok(st.unread.some((m) => m.messageId === '5010' && m.backfill), '太旧的也记下');
     assert.ok(!st.pendingWakeReason, '太旧的不唤醒');
 
-    // 没有会话处于对话环境（平台默认行为不是聊天引擎）：不补
+    // 旧「非二代模式不补」随模式概念删除（单管道之后没有 chat / reserved 分支）；
+    // 补收只对对话环境有意义，现在的开关是社交层整体关闭 ——
+    // cfg.socialV2.enabled === false，见 src/bridge.js:5515。
     hist.group[456].push(groupMsg(5020, 3, [atSelf, text(' 现在呢')]));
-    h.setMode('chat');
+    const socialEnabled = h.cfg.socialV2?.enabled;
+    h.cfg.socialV2 = { ...h.cfg.socialV2, enabled: false };
     const skipped = await h.runBackfill({ since: Date.now() - 10 * 60_000, gapMs: 10 * 60_000 });
+    h.cfg.socialV2 = { ...h.cfg.socialV2, enabled: socialEnabled };
     assert.equal(skipped.skipped, 'no-conversation');
-    assert.ok(!st.unread.some((m) => m.messageId === '5020'), '没有会话处于对话环境时不补');
+    assert.ok(!st.unread.some((m) => m.messageId === '5020'), '社交层关闭时不补');
   } finally { await h.close(); }
 });
 

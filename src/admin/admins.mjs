@@ -9,13 +9,12 @@
  *   · 所有判定都在这里收敛，bridge 只负责把事件解析成地址再询问。
  */
 
-import { formatKey, keyFormat, parseKey } from '../session/key.mjs';
+import { directTypeOf, formatKey, keyFormat, parseKey, shapeOfType } from '../session/key.mjs';
 
 export const ADMIN_CAPS = ['approve', 'sessions', 'scheduler', 'memory'];
 
-/** 直达语义的类型：`private` / `direct` / `dm` / `chat`。群地址不能当"某一个人"。 */
-const DIRECT_TYPES = Object.freeze(['private', 'direct', 'dm', 'chat']);
-const isDirectType = (type) => DIRECT_TYPES.includes(String(type ?? '').trim().toLowerCase());
+/** 直达形状：一人对一人的会话。群地址不能当"某一个人"。 */
+const isDirectType = (type) => shapeOfType(type) === 'direct';
 
 const asText = (value, max) => {
   const s = String(value ?? '').trim();
@@ -43,9 +42,8 @@ function isAddressShape(value) {
  * 一处地址 → `{ platform, account, id }`。
  *
  * 接受三种写法：
- *   · 对象 `{ platform, account, id }`（或旧的 `{ qq }`）
- *   · 完整 key：`qq:private:123` / `qq@napcat:private:123`（`private` 段也接受
- *     `direct` / `dm` / `chat`）
+ *   · 对象 `{ platform, account, id }`
+ *   · 完整 key：`qq:private:123` / `qq@napcat:private:123`
  *   · 裸 id：`123`，平台与账号取 `context`（缺省取本进程 `configureKeys` 的地址）
  *
  * 群地址（`qq:group:123`）一律判非法 —— 管理员与 owner 都是人，不是群。
@@ -62,7 +60,9 @@ export function normalizeActorAddress(raw, context = {}) {
     // 账号只在同一个平台下继承：写 `telegram:...` 时不能把本进程的 QQ 账号名贴上去。
     const a = account ?? (p === fallbackPlatform ? fallbackAccount : '');
     try {
-      const parsed = parseKey(formatKey(p, 'private', id, a));
+      const type = directTypeOf(p);
+      if (!type) return null;
+      const parsed = parseKey(formatKey(p, type, id, a));
       return parsed ? { platform: parsed.platform, account: parsed.account, id: parsed.id } : null;
     } catch {
       return null;
@@ -85,9 +85,8 @@ export function normalizeActorAddress(raw, context = {}) {
   if (!text) return null;
   // 没有冒号 = 裸 id，平台与账号都靠上下文补齐。
   if (!text.includes(':')) return build(fallbackPlatform, fallbackAccount, text);
-  // 有冒号但不带平台前缀（`private:123`）：补上上下文平台再解析。
-  const withPlatform = isDirectType(text.split(':')[0]) ? `${fallbackPlatform}:${text}` : text;
-  const parsed = parseKey(withPlatform);
+  // 带冒号就必须是完整 key：缺平台段的写法没有归属，直接判非法。
+  const parsed = parseKey(text);
   if (!parsed || !isDirectType(parsed.type)) return null;
   // key 里没写账号时沿用上下文账号，但仅限同一个平台（配置里的 owner 属于"当前这个号"）。
   const samePlatform = parsed.platform === fallbackPlatform;
@@ -104,7 +103,9 @@ export function sameAddress(a, b) {
 export function addressKey(address) {
   if (!address) return '';
   try {
-    return formatKey(address.platform, 'private', address.id, address.account ?? '');
+    const type = directTypeOf(address.platform);
+    if (!type) return '';
+    return formatKey(address.platform, type, address.id, address.account ?? '');
   } catch {
     return '';
   }
@@ -119,7 +120,7 @@ export function normalizeOwner(raw, context = {}) {
   if (typeof raw === 'string' && !raw.trim()) return null;
   const address = normalizeActorAddress(raw, context);
   if (!address) {
-    throw new Error('owner 必须是直达地址（123456 / qq:private:123456 / { platform, account, id }）');
+    throw new Error('owner 必须是直达地址（qq:private:123456 或 { platform, account, id }）');
   }
   return address;
 }

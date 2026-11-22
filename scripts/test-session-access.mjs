@@ -9,6 +9,7 @@ import {
   createAccessConfig, normalizeAccessEntries, normalizeAccessConfig, parseAccessEntry, resolveAccess, resolveAccessSummary,
 } from '../src/session/access.mjs';
 import { migrateAccessModel, summarizeAccessConfig } from '../src/session/access-migrate.mjs';
+import './fixtures/session-grammar.mjs';
 
 let failed = 0;
 async function test(name, fn) {
@@ -21,18 +22,23 @@ async function test(name, fn) {
   }
 }
 
-await test('名单条目：补平台前缀、拒绝裸 ID、去重保序', () => {
-  assert.equal(parseAccessEntry('group:123'), 'qq:group:123');
-  assert.equal(parseAccessEntry('private:456'), 'qq:private:456');
+await test('名单条目：只认完整标识，简写与裸 ID 一律非法', () => {
   assert.equal(parseAccessEntry('qq:group:9'), 'qq:group:9');
+  assert.equal(parseAccessEntry('qq:private:456'), 'qq:private:456');
+  // 平台不能省略：解析层不再替谁猜一个平台。
+  assert.equal(parseAccessEntry('group:123'), null);
+  assert.equal(parseAccessEntry('private:456'), null);
   assert.equal(parseAccessEntry('123'), null);
-  // id 不再要求是数字（Telegram username / B 站直播间号都不是数字），但结构必须合法。
-  assert.equal(parseAccessEntry('group:abc'), 'qq:group:abc');
-  assert.equal(parseAccessEntry('group:'), null);
-  assert.equal(parseAccessEntry('group:a b'), null);
-  const got = normalizeAccessEntries(['group:1', 'qq:group:1', 'private:2', 'bad', '  ']);
+  assert.equal(parseAccessEntry('qq:group:'), null);
+  assert.equal(parseAccessEntry('qq:group:a b'), null);
+  // 类型必须由平台声明：qq 没有 channel。
+  assert.equal(parseAccessEntry('qq:channel:1'), null);
+  const got = normalizeAccessEntries(['qq:group:1', 'qq:group:1', ' qq:private:2 ', '  ']);
   assert.deepEqual(got.entries, ['qq:group:1', 'qq:private:2']);
-  assert.deepEqual(got.invalid, ['bad']);
+  assert.throws(
+    () => normalizeAccessEntries(['qq:group:1', 'group:1']),
+    /名单里有不合法的会话标识：「group:1」/,
+  );
 });
 
 await test('白名单空=全拒，黑名单空=全允；名单成员翻转生效值', () => {
@@ -95,11 +101,15 @@ await test('汇总：模式、条数、成员关系与生效值', () => {
   assert.equal(s.proactive.mode, 'deny');
 });
 
-await test('配置规范化：只认 v2，旧形状不冒充新配置', () => {
+await test('配置规范化：只认 v2，条目必须是完整会话标识', () => {
   assert.equal(normalizeAccessConfig({ passive: 'deny', proactive: 'deny' }), null);
-  const v2 = normalizeAccessConfig({ version: 2, passive: { mode: 'deny', entries: ['group:1'] }, proactive: { mode: 'allow', entries: [] } });
+  const v2 = normalizeAccessConfig({ version: 2, passive: { mode: 'deny', entries: ['qq:group:1'] }, proactive: { mode: 'allow', entries: [] } });
   assert.equal(v2.passive.mode, 'deny');
   assert.deepEqual(v2.passive.entries, ['qq:group:1']);
+  assert.throws(
+    () => normalizeAccessConfig({ version: 2, passive: { mode: 'deny', entries: ['group:1'] }, proactive: { mode: 'allow', entries: [] } }),
+    /名单里有不合法的会话标识：「group:1」/,
+  );
 });
 
 if (failed) process.exitCode = 1;

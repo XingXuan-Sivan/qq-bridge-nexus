@@ -52,7 +52,7 @@ export function conversationPolicy(continuityCfg = {}, conversationId) {
 export function effectivePolicyBetween(continuityCfg, convKey, otherConversationId) {
   const base = normalizePolicy(continuityCfg?.sharePolicy, 'identity');
   const m = parseKey(String(convKey));
-  const here = m && m.kind === 'group' ? conversationPolicy(continuityCfg, m.id).sharePolicy : base;
+  const here = m && m.shape === 'group' ? conversationPolicy(continuityCfg, m.id).sharePolicy : base;
   const there = conversationPolicy(continuityCfg, otherConversationId);
   if (!there.recordable) return 'none';
   return stricter(here, there.sharePolicy);
@@ -90,15 +90,15 @@ export function buildPersonView(person, convKey, continuityCfg = {}, { maxNotes 
   if (!person) return null;
   const m = parseKey(String(convKey));
   if (!m) return null;
-  const kind = m.kind;
+  const groupHere = m.shape === 'group';
   const hereId = String(m.id);
-  const basePolicy = kind === 'group' ? conversationPolicy(continuityCfg, hereId).sharePolicy : normalizePolicy(continuityCfg.sharePolicy, 'identity');
-  const hereEntry = kind === 'group' ? person.conversations?.[hereId] ?? null : null;
+  const basePolicy = groupHere ? conversationPolicy(continuityCfg, hereId).sharePolicy : normalizePolicy(continuityCfg.sharePolicy, 'identity');
+  const hereEntry = groupHere ? person.conversations?.[hereId] ?? null : null;
 
   // 其他会话：按两两生效策略过滤；none 档完全不提，recordable=false 的会话不出现。
   const others = [];
   for (const [cid, entry] of Object.entries(person.conversations ?? {})) {
-    if (kind === 'group' && cid === hereId) continue;
+    if (groupHere && cid === hereId) continue;
     const pol = effectivePolicyBetween(continuityCfg, convKey, cid);
     if (pol === 'none') continue;
     const label = conversationPolicy(continuityCfg, cid).label;
@@ -108,7 +108,7 @@ export function buildPersonView(person, convKey, continuityCfg = {}, { maxNotes 
   const view = {
     userId: person.qq,
     sharePolicy: basePolicy,
-    acquaintance: basePolicy === 'none' && kind === 'group' && !hereEntry ? 'listed' : person.acquaintance,
+    acquaintance: basePolicy === 'none' && groupHere && !hereEntry ? 'listed' : person.acquaintance,
     names: {
       currentCard: hereEntry?.card || null,
       nickname: person.nickname || null,
@@ -123,12 +123,12 @@ export function buildPersonView(person, convKey, continuityCfg = {}, { maxNotes 
     } : null,
     seenInOtherConversations: basePolicy === 'none' ? 0 : others.length,
     otherConversationLabels: basePolicy === 'none' ? [] : others.filter((o) => o.label).map((o) => o.label),
-    knownPrivately: kind === 'private' ? !!person.private : false,
+    knownPrivately: m.shape === 'direct' ? !!person.private : false,
     preferences: basePolicy !== 'none' ? { ...(person.preferences ?? {}) } : {},
     notes: [],
   };
   // 本人私聊时允许看到本人的会话内信息吗？不：私聊里只看私聊记录 + 共享策略允许的 public 记录。
-  const policyForNotes = kind === 'group' ? (anyShared || basePolicy === 'shared' ? 'shared' : basePolicy) : basePolicy;
+  const policyForNotes = groupHere ? (anyShared || basePolicy === 'shared' ? 'shared' : basePolicy) : basePolicy;
   const seen = new Set();
   const visible = (person.notes ?? [])
     .filter((n) => noteVisibleIn(n, convKey, person.qq, policyForNotes))
@@ -143,7 +143,7 @@ export function buildPersonView(person, convKey, continuityCfg = {}, { maxNotes 
   view.notes = visible.map((n) => ({
     id: n.id,
     text: n.text,
-    where: sameSession(n.scope, convKey) ? (kind === 'group' ? '本会话' : '私聊') : '跨会话共享',
+    where: sameSession(n.scope, convKey) ? (groupHere ? '本会话' : '私聊') : '跨会话共享',
     source: n.source,
     certainty: n.certainty,
     pinned: !!n.pinned,

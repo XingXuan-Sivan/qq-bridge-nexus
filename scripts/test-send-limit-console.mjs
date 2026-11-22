@@ -24,9 +24,11 @@ function call(port, pathname, { method = 'GET', headers = {}, body } = {}) {
 }
 
 test('① 被发言上限拦下：AI 知道原因、控制台看得见、改了马上生效', async () => {
+  // 出站统一由准入层的本轮许可把关（src/session/admission.mjs checkSend），所以这里先
+  // 开一轮操作者回合：单测不能靠旧「模式放行」白名单，那层已随统一会话模型删除。
   const h = await bridgeHarness({
     config: { limits: { send: { maxSendPerMinute: 2, maxSendPerHour: 60 } } },
-    behavior: { v2: { send: { burstIntervalMinMs: 0, burstIntervalMaxMs: 0, longGapProbability: 0, gapBaseMs: 0, gapPerCharMs: 0 } } },
+    behavior: { pacing: { replyDelayMs: { min: 0, max: 0 } } },
   });
   h.setMode('reserved2');
   const server = h.startConsoleServer();
@@ -35,6 +37,7 @@ test('① 被发言上限拦下：AI 知道原因、控制台看得见、改了�
   try {
     await h.ensureSession(GROUP);
     const token = h.getSocialV2State(GROUP).agentToken;
+    assert.equal(h.openTurn(GROUP, { operator: true }).ok, true, '先签一张本轮许可');
     const send = (text) => call(port, '/api/socialV2/send-message', { method: 'POST', headers: { 'x-agent-call': '1', 'x-agent-token': token }, body: { key: GROUP, token, messages: [text] } });
 
     assert.equal((await call(port, '/api/status')).json.sendLimit, null, '没被拦过');

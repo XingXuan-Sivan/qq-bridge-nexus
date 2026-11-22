@@ -1,12 +1,13 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "平台声明（profiles/platforms/<id>/platform.yml）",
   "type": "object",
   "required": [
     "id",
     "label",
     "tools",
-    "prompt",
-    "behaviors"
+    "conversationTypes",
+    "behavior"
   ],
   "properties": {
     "version": {
@@ -14,7 +15,8 @@
     },
     "id": {
       "type": "string",
-      "minLength": 1
+      "minLength": 1,
+      "description": "平台 id，必须与目录名一致；会话标识的第一段。"
     },
     "label": {
       "type": "string",
@@ -22,44 +24,56 @@
     },
     "tools": {
       "type": "string",
-      "minLength": 1
+      "minLength": 1,
+      "description": "工具面声明文件名，通常是 tools.yml。"
+    },
+    "segments": {
+      "type": "object",
+      "description": "消息段声明：内核按这里的类型名与字段名拼段，不写死平台细节。",
+      "additionalProperties": {
+        "type": "object",
+        "required": ["type"],
+        "properties": {
+          "type": { "type": "string", "minLength": 1 },
+          "idKey": { "type": "string", "minLength": 1 }
+        }
+      }
+    },
+    "conversationTypes": {
+      "type": "object",
+      "description": "会话类型 → 内核形状（group / direct / temp）。会话标识的第二段只认这里列出的名字。",
+      "minProperties": 1,
+      "additionalProperties": {
+        "type": "string",
+        "enum": ["group", "direct", "temp"]
+      }
     },
     "prompt": {
       "type": "object",
-      "required": [
-        "active",
-        "default"
-      ],
+      "required": ["active", "default"],
       "properties": {
-        "active": {
-          "type": "string",
-          "minLength": 1
-        },
-        "default": {
-          "type": "string",
-          "minLength": 1
-        }
+        "active": { "type": "string", "minLength": 1 },
+        "default": { "type": "string", "minLength": 1 }
       }
     },
-    "behaviors": {
+    "behavior": {
       "type": "object",
-      "required": [
-        "dir",
-        "kinds"
-      ],
+      "description": "平台默认行为：四组字段 + 语感提示词文件。会话档案可逐字段覆盖，缺省往下取内核兜底。",
+      "required": ["prompt"],
       "properties": {
-        "dir": {
-          "type": "string",
-          "minLength": 1
-        },
-        "kinds": {
-          "type": "array",
-          "items": {
-            "type": "string",
-            "minLength": 1
-          }
-        }
+        "prompt": { "type": "string", "minLength": 1 },
+        "wake": { "type": "object" },
+        "pacing": { "type": "object" },
+        "suppress": { "type": "object" },
+        "delivery": { "type": "object" }
       }
+    },
+    "vars": {
+      "type": "object",
+      "additionalProperties": { "type": "string" }
+    },
+    "configSchema": {
+      "type": "object"
     }
   }
 }

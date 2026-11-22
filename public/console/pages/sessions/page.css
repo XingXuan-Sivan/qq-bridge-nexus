@@ -52,24 +52,8 @@
   align-items: start;
   gap: 16px;
 }
-.detail-card {
-  border: 1px solid var(--border);
-  border-radius: var(--radius, 12px);
-  padding: 16px;
-  background: var(--surface);
-  min-width: 0;
-}
-.detail-card h4 {
-  margin: 0 0 6px;
-  font-size: 14px;
-  font-weight: 600;
-}
-.detail-card .meta {
-  margin-bottom: 12px;
-}
-.detail-card textarea {
-  min-height: 120px;
-}
+/* 详情卡的外观不在这里定义：外壳由 components/card 的 surface 变体生成，
+   本文件只管页面自己的网格与只读块版式。 */
 .detail-actions {
   display: flex;
   gap: 8px;

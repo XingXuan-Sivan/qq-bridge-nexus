@@ -31,7 +31,7 @@ import { hasSchemaFields, readSchemaPatch, schemaFields } from '../../components
 import { mountPromptCard } from '../../components/prompt-card/prompt-card.js';
 import { mountAgentModel } from '../../components/agent-model/agent-model.js';
 import { capabilityLabel, conversationTypeLabel, conversationTypeTone, inboundStateLabel, inboundStateTone, outboundViaLabel } from '../../js/registry.js';
-import { mountBehaviorsPanel } from './behaviors-panel.js';
+import { mountBehaviorPanel } from './behavior-panel.js';
 
 const SIDE_LABEL = { user: '用户平台', agent: 'Agent 平台' };
 const SOURCE_LABEL = { builtin: '内置', plugin: '插件', 'profile-only': '只有配置目录', 'config-only': '只有配置条目' };
@@ -45,8 +45,6 @@ const LEVEL_LABEL = { error: '错误', warn: '警告' };
 const LEVEL_TONE = { error: 'tag--danger', warn: 'tag--warning' };
 /** 条目开关在表单里的字段名：它不是 configSchema 的字段，由页面自己读。 */
 const ENABLED_FIELD = 'platformEnabled';
-/** 条目级默认行为：同样不是 configSchema 的字段（只用户平台有）。 */
-const DEFAULT_BEHAVIOR_FIELD = 'platformDefaultBehavior';
 /** 配置表单的挂载点：两侧共用同一个 id（同一时刻只挂一个平台），字面量只写一处。 */
 const CONFIG_MOUNT = '<div id="platformConfigMount"></div>';
 /** 模型卡的挂载点：只有声明了 models 能力位的 Agent 平台才有这张卡。 */
@@ -59,7 +57,7 @@ let onChanged = null; // 写成功后的刷新回调（由 page.js 提供：重�
 let onTab = null; // 切标签：由 page.js 把 sub/tab 写进地址栏
 let onBack = null; // 返回清单：由 page.js 切回 #platforms
 let promptCard = null; // 平台提示词卡，只属于「话术与行为」
-let behaviorsPanel = null; // 行为档案面板，只属于「话术与行为」
+let behaviorPanel = null; // 行为面板，只属于「话术与行为」
 
 /** 标签：两侧共前三页，用户平台多一页话术与行为。 */
 const TABS_COMMON = Object.freeze([
@@ -187,7 +185,7 @@ function assetCardsHtml(item) {
   return detailCardsHtml([
     { title: '平台提示词', value: prompt, text: true, hint: 'prompt.md' },
     { title: '平台工具', value: String((assets.tools ?? []).length), hint: 'tools.yml' },
-    { title: '行为档案', value: String((assets.behaviors ?? []).length), hint: 'behaviors/' },
+    { title: '话术与行为', value: '按平台配置', hint: 'behavior.md' },
   ]);
 }
 
@@ -373,18 +371,6 @@ function mountConfig(item) {
       onLabel: '开',
       offLabel: '关',
     });
-    // 条目级默认行为：会话的行为档案选「跟随平台默认」时用它，空 = 不挂行为（聊天模式）。
-    fields.push({
-      type: 'select',
-      name: DEFAULT_BEHAVIOR_FIELD,
-      label: '默认行为',
-      value: item.defaultBehavior || '',
-      options: [
-        { value: '', label: '不设置（聊天模式）' },
-        ...(item.assets?.behaviors ?? []).map((id) => ({ value: id, label: id })),
-      ],
-      hint: '会话的行为档案选「跟随平台默认」时读它；行为档案正文在「话术与行为」里改。',
-    });
   }
   fields.push(...schemaFields(item.configSchema, item.config ?? {}));
   renderFields(host, fields, { columns: 1 });
@@ -401,11 +387,10 @@ function mountConfig(item) {
  * 话术与行为：两段自带标题的内容（平台提示词 / 行为档案），与能力页同一种「大卡里分节」的版式。
  * 行为档案面板自己出两块分区，这里只给它一个分节容器，不再套一层卡。
  */
-function voiceHtml(item) {
-  const hasBehaviors = (item.assets?.behaviors ?? []).length > 0;
+function voiceHtml() {
   return `<div class="prompt-card" id="platformPromptCard"></div>
     <p class="meta" id="platformPromptSections" role="status"></p>
-    ${hasBehaviors ? '<div class="detail-sections" id="platformBehaviorsHost"></div>' : ''}`;
+    <div class="detail-sections" id="platformBehaviorsHost"></div>`;
 }
 
 /**
@@ -457,13 +442,13 @@ async function mountVoice(item) {
   });
 }
 
-// ── 行为（用户平台，有档案目录才有） ──────────────────────────────
+// ── 行为（用户平台） ──────────────────────────────────────────────
 function mountBehaviors(item) {
   const host = root?.querySelector('#platformBehaviorsHost');
   if (!host) return;
-  behaviorsPanel = mountBehaviorsPanel(host, { platformId: item.id });
-  void behaviorsPanel.load().catch((error) => {
-    host.innerHTML = `<p class="meta err">读取行为档案失败：${esc(error?.message ?? error)}</p>`;
+  behaviorPanel = mountBehaviorPanel(host, { platformId: item.id });
+  void behaviorPanel.load().catch((error) => {
+    host.innerHTML = `<p class="meta err">读取平台行为失败：${esc(error?.message ?? error)}</p>`;
   });
 }
 
@@ -597,8 +582,6 @@ async function saveCurrentConfig() {
   if (entry.side === 'user') {
     const el = host?.querySelector(`[data-field="${ENABLED_FIELD}"]`);
     if (el) patch.enabled = getSwitch(el);
-    const behaviorSelect = host?.querySelector(`#${DEFAULT_BEHAVIOR_FIELD}`);
-    if (behaviorSelect) patch.defaultBehavior = behaviorSelect.value;
   }
   setStatus('platformConfigMsg', '保存中…');
   try {
@@ -675,10 +658,10 @@ function shell(item) {
     </div>`;
 }
 
-/** 面板切换时先拆掉上一个面板的组件实例：提示词卡与行为档案都持有模块级状态。 */
+/** 面板切换时先拆掉上一个面板的组件实例：提示词卡与行为面板都持有模块级状态。 */
 function resetPanels() {
   promptCard = null;
-  behaviorsPanel = null;
+  behaviorPanel = null;
 }
 
 function paintPanel() {
@@ -696,12 +679,12 @@ function paintPanel() {
     host.innerHTML = capabilityHtml(entry);
     if (entry.side === 'agent') void mountToolSurface();
   } else if (tab === 'voice') {
-    host.innerHTML = voiceHtml(entry);
+    host.innerHTML = voiceHtml();
     void mountVoice(entry).catch((error) => {
       const card = root?.querySelector('#platformPromptCard');
       if (card) card.innerHTML = `<p class="meta err">读取平台提示词失败：${esc(error?.message ?? error)}</p>`;
     });
-    if ((entry.assets?.behaviors ?? []).length) mountBehaviors(entry);
+    mountBehaviors(entry);
   }
   // 面板里的表格一律交给表格组件（工具栏 / 分页 / 筛选都在组件里）。
   initDataTables(host);

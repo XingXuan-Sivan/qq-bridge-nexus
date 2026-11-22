@@ -5,6 +5,10 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { createMemoryIngest, ingestChat, normalizeIngestConfig } from '../src/memory/ingest.mjs';
+// 写回事件里的 chat 字段由 parseKey 从会话 key 推导，必须先登记文法（qq 见夹具，
+// tg 在这条用例里随用随登）。
+import './fixtures/session-grammar.mjs';
+import { configureKeys } from '../src/session/key.mjs';
 
 function tempState() {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'memory-ingest-'));
@@ -90,7 +94,13 @@ test('关闭时清空队列并删除落盘文件', async () => {
 
 test('chat 键映射与会话键解析', () => {
   assert.equal(ingestChat('qq:group:123'), 'group:123');
-  assert.equal(ingestChat('tg:private:456'), 'private:456');
+  // 非 qq 平台要显式登记：文法不再有「qq 是默认平台」的隐式别名。
+  configureKeys({ platform: 'qq', types: { group: 'group', private: 'direct' }, platforms: { tg: { private: 'direct' } } });
+  try {
+    assert.equal(ingestChat('tg:private:456'), 'private:456');
+  } finally {
+    configureKeys({ platform: 'qq', types: { group: 'group', private: 'direct' } });
+  }
   assert.equal(ingestChat('weird-key'), 'weird-key');
   const config = normalizeIngestConfig({ enabled: true, maxQueue: 0, batchSize: 9999, baseUrl: 'ftp://x', timeoutMs: 10 });
   assert.equal(config.maxQueue, 10);

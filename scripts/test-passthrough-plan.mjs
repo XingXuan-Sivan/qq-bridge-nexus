@@ -117,7 +117,7 @@ test('prefix 通道：仿真会话首轮带一次平台话术，重建会话后�
 test('权限条目：建会话时钉一次并记基线，回执不符就丢弃这条会话', async () => {
   const h = await bridgeHarness();
   try {
-    h.state.profiles[PRIVATE] = { behavior: 'none', permission: 'workspace-write' };
+    h.state.profiles[PRIVATE] = { permission: 'workspace-write' };
     await h.ensureSession(PRIVATE);
     const mirror = h.state.profiles[PRIVATE].permissionMirror;
     assert.equal(mirror?.preset, 'workspace-write', '钉成功要把实际条目记成基线');
@@ -131,7 +131,7 @@ test('权限条目：建会话时钉一次并记基线，回执不符就丢弃�
     h.api.commands.execute = async () => ({
       result: { ok: true, value: { commandId: 'c', result: { kind: 'success', text: 'preset read-only' } } }
     });
-    h.state.profiles[PRIVATE] = { behavior: 'none', permission: 'workspace-write' };
+    h.state.profiles[PRIVATE] = { permission: 'workspace-write' };
     await assert.rejects(() => h.ensureSession(PRIVATE), /权限条目设置失败/);
     assert.equal(h.state.profiles[PRIVATE].permissionMirror, undefined, '失败不能记基线');
     assert.ok(!h.sessions.get(PRIVATE), '钉不上的会话必须丢掉');
@@ -144,7 +144,8 @@ test('权限条目：建会话时钉一次并记基线，回执不符就丢弃�
 test('GET /api/sessions/:key/agent：给预设轴与权限条目，通道恒为前缀', async () => {
   const h = await bridgeHarness();
   try {
-    h.state.profiles[PRIVATE] = { behavior: 'none', ...DIRECT };
+    // 会话行为覆盖：统一会话模型里 override 是四组字段对象，不再是预设名（行为档案层已删除）。
+    h.state.profiles[PRIVATE] = { ...DIRECT, behavior: { suppress: { cooldownMs: 60000 } } };
     await h.ensureSession(PRIVATE);
 
     await withServer(h, async (port) => {
@@ -161,7 +162,8 @@ test('GET /api/sessions/:key/agent：给预设轴与权限条目，通道恒为�
       assert.equal(payload.agentPreset.value, 'agent-default');
       assert.deepEqual(payload.agentPreset.options.map((item) => item.value), ['injected', 'agent-default']);
       assert.equal(payload.agentPreset.catalogDefault, 'injected');
-      assert.equal(payload.behavior, 'none');
+      // 行为来源：档案里有覆盖对象就叫「会话覆盖」，否则报平台默认。
+      assert.equal(payload.behavior, '会话覆盖');
       assert.deepEqual(payload.promptChannel, { channel: 'prefix', requested: 'prefix', degraded: false });
 
       // 权限段：条目名原样存盘，生效值来自执行体目录，pin 是钉下的基线。
@@ -176,12 +178,13 @@ test('GET /api/sessions/:key/agent：给预设轴与权限条目，通道恒为�
       assert.equal(typeof permission.peer, 'object', '对端此刻的权限条目单独一栏');
 
       // 没选预设轴的会话不猜取值：档案是 inherit，取值域与目录默认值照给。
-      h.state.profiles[GROUP] = { behavior: 'none' };
+      h.state.profiles[GROUP] = {};
       const chat = await call(port, `/api/sessions/${encodeURIComponent(GROUP)}/agent`);
       assert.equal(chat.status, 200, chat.body);
       assert.equal(chat.json.agentPreset.value, 'inherit');
       assert.equal(chat.json.agentPreset.catalogDefault, 'injected');
       assert.equal(chat.json.permission.value, 'inherit');
+      assert.equal(chat.json.behavior, 'qq 平台默认', '没有会话覆盖时行为来源就是平台默认');
 
       // 会话不存在 ⇒ 404；带会话令牌 ⇒ 只允许控制台。
       const missing = await call(port, `/api/sessions/${encodeURIComponent('qq:group:999')}/agent`);

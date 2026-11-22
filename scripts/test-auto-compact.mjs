@@ -90,10 +90,14 @@ test('② 端到端：超过阈值 → 空闲后压缩 → 重新完整给关键
     assert.equal(compactCalls(h).length, 0, '会话正忙不压');
     h.v2TurnStartAt.delete(sid);
 
-    h.setMode('chat');
+    // 旧「非二代模式不压」随模式概念删除（单管道之后没有 chat/reserved 分支）；
+    // 现在等价的开关是 compact.mode = 'agent'（交给平台自己压），判定见
+    // src/auto-compact.js:71 decideCompact。这里同时验证控制台改完立刻生效。
+    h.cfg.compact = { ...h.cfg.compact, mode: 'agent' };
     h.maybeAutoCompact(GROUP, sid);
     await settle();
-    assert.equal(compactCalls(h).length, 0, '非二代模式不压');
+    assert.equal(compactCalls(h).length, 0, '交给平台自己压缩时不压');
+    h.cfg.compact = { ...h.cfg.compact, mode: 'early' };
   });
 
   await withHarness(async (h) => {
@@ -131,7 +135,7 @@ test('③ 手动压缩接口只给控制台', async () => {
       const ok = await call(port, '/api/session/compact', { method: 'POST', body: { key: GROUP } });
       assert.equal(ok.status, 200, ok.body);
       assert.equal(compactCalls(h).length, 1);
-      const missing = await call(port, '/api/session/compact', { method: 'POST', body: { key: 'group:999' } });
+      const missing = await call(port, '/api/session/compact', { method: 'POST', body: { key: 'qq:group:999' } });
       assert.equal(missing.status, 404);
     } finally { await new Promise((r) => server.close(r)); }
   });

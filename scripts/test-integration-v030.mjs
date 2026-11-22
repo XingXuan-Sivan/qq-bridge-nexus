@@ -1,4 +1,4 @@
-﻿// 集成测试：在真实 src/bridge.js（VM 夹具，见 audit-bridge-harness.mjs）上跑接线。
+// 集成测试：在真实 src/bridge.js（VM 夹具，见 audit-bridge-harness.mjs）上跑接线。
 // 假 DSH、假 OneBot、临时 state/ 目录；不连 QQ、不连 DSH、不读真实凭据。
 // 夹具里 ownerQQ=123，白名单私聊 123、群 456（均为假号）。
 import assert from 'node:assert/strict';
@@ -8,6 +8,7 @@ import { bridgeHarness } from './audit-bridge-harness.mjs';
 import { key as sessionKey } from '../src/session/key.mjs';
 import { validateUnifiedEvent } from '../src/user-side/event.mjs';
 import { noticeToUnified } from '../src/user-side/adapters/qq/inbound.mjs';
+import './fixtures/session-grammar.mjs';
 
 const OWNER = 123;
 const ADMIN = 222;
@@ -222,23 +223,29 @@ await test('熟人加入新会话：入群事件 → 二代消息流 + 唤醒；
   assert.equal(dup.wake, false);
 });
 
-await test('拍一拍：notice.poke 走业务体，非 reserved2 只记录，reserved2 写消息流并计划唤醒', async (h) => {
+// 拍一拍不再分「非 reserved2 只记账 / reserved2 才写流」：模式概念已随统一会话模型删除，
+// 事件一律写消息流，要不要开回合交给准入与行为段（src/bridge.js:16508 handlePokeNotice）。
+await test('拍一拍：notice.poke 一律写消息流，poke 触发面开着才排唤醒，开回合仍由准入决定', async (h) => {
   const event = noticeEvent({ post_type: 'notice', notice_type: 'notify', sub_type: 'poke', self_id: 999999, group_id: GROUP, user_id: ALICE, sender_id: ALICE, target_id: 999999, action: '拍了拍' });
   const key = `qq:group:${GROUP}`;
   h.setMode('reserved');
   const before = h.getSocialV2State(key).recentMessages.length;
   await h.handleNoticeEvent(event);
-  assert.equal(h.getSocialV2State(key).recentMessages.length, before, '非 reserved2 只记账，不写消息流');
-
-  h.setMode('reserved2');
   const st = h.getSocialV2State(key);
+  assert.equal(st.recentMessages.length, before + 1, '拍一拍事件进了消息流');
+  assert.equal(h.behaviorOf(key).wake.poke, true, '平台行为段默认开着拍一拍触发面');
+
+  // 关掉触发面这件事由行为段决定（wake.poke），这里只钉「开着时确实排了唤醒」。
+  h.setMode('reserved2');
   st.bootstrapSent = true;
   await h.handleNoticeEvent(event);
   const poke = st.recentMessages.find((m) => m.kind === 'poke');
   assert.ok(poke, '写进了二代消息流');
   assert.equal(poke.quoteTargetIsSelf, true, '被拍的是本账号');
   assert.match(poke.text, /\[拍一拍\]/);
-  assert.ok(st.pendingWakeTimer || st.pendingWakeReason, '计划了唤醒');
+  assert.ok(st.pendingWakeTimer || st.pendingWakeReason || st.pendingWakeReasons?.length, '计划了唤醒');
+  // 能不能真的开一轮由准入说了算：群会话只有在行为+准入都放行时才行。
+  assert.equal(typeof h.openTurn(key, {}).ok, 'boolean');
   clearTimeout(st.pendingWakeTimer);
 });
 

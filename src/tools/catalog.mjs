@@ -27,7 +27,7 @@ export const PLATFORM_TOOLS = Object.freeze([
   { flag: 'getForwardMsg', label: '查看合并转发', names: ['qq_get_forward_msg'], risk: 'read' },
   { flag: 'getActiveMembers', label: '查看活跃成员', names: ['qq_get_active_members'], risk: 'read' },
   { flag: 'waitMessages', label: '等待新消息', names: ['qq_wait_for_messages'], risk: 'read' },
-  { flag: 'socialState', label: '查看会话状态', names: ['qq_social_state'], risk: 'read' },
+  { flag: 'conversationState', label: '查看会话状态', names: ['qq_social_state'], risk: 'read' },
   { flag: 'listStickers', label: '查看收藏表情', names: ['qq_list_stickers'], risk: 'read' },
   { flag: 'getStickerImage', label: '查看表情图片', names: ['qq_get_sticker_image'], risk: 'read' },
   { flag: 'getSelfImage', label: '查看自己的形象', names: ['qq_get_self_image'], risk: 'read' },
@@ -89,7 +89,7 @@ const TOOL_GROUP_DEFS = Object.freeze([
     id: 'conversation_state',
     label: '会话状态',
     note: '查看机器人登录状态与会话状态、标记已读、调整唤醒配置。',
-    covers: ['status', 'socialState', 'markRead', 'setWakeConfig'],
+    covers: ['status', 'conversationState', 'markRead', 'setWakeConfig'],
   },
   {
     id: 'memory',

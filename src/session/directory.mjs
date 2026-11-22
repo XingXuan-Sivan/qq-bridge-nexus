@@ -25,17 +25,15 @@ export const DEFAULT_ACCESS = { passive: 'deny', proactive: 'deny' };
 
 const AXES = ['passive', 'proactive'];
 
-/** 会话引用的 id（行为档案）：与会话 key 同一套短横线小写文法。 */
-function normalizeRef(value, max = 40) {
-  const id = normalizeString(value, max);
-  return /^[a-z][a-z0-9-]{1,39}$/.test(id) ? id : '';
-}
-
-/** 行为字段：`inherit` = 用用户平台默认行为，`none` = 不挂行为，其余是行为档案 id。 */
-function normalizeBehavior(value) {
-  const id = normalizeString(value, 40);
-  if (id === 'inherit' || id === 'none') return id;
-  return normalizeRef(id) || 'inherit';
+/**
+ * 行为覆盖：写了的字段才算覆盖，`null` 表示完全跟随平台默认。
+ *
+ * 形状与取值在 `src/session/behavior.mjs` 校验；这里只保证落盘的是可序列化对象，
+ * 读档时不因为一份写坏的覆盖而丢掉整份会话档案（坏的字段由 `behaviorOf` 合并时报出来）。
+ */
+function normalizeBehaviorOverride(value) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
+  return structuredClone(value);
 }
 
 /** 注入预设三态：`injected` = 用桥接注入的预设，`agent-default` = 让执行体用它自己的默认预设。 */
@@ -43,24 +41,6 @@ function normalizeAgentPreset(value) {
   const id = normalizeString(value, 20);
   return id === 'injected' || id === 'agent-default' || id === 'inherit' ? id : '';
 }
-
-/**
- * 旧档案的字段 → 行为档案。
- *
- * 旧档案只记「用哪个运行方案」，而方案同时绑了行为档案与工具面；这里只改写行为这一半，
- * 工具面那一半没有对应字段，读旧档案时直接丢掉。
- * `planId` 是旧写法，没有它时才看更早的 `mode`。
- */
-const LEGACY_PLAN_BEHAVIOR = Object.freeze({
-  chat: 'none',
-  'social-v1': 'social-v1',
-  'social-v2': 'social-v2',
-  'agent-readonly': 'none',
-  'agent-workspace': 'none',
-  'agent-full': 'none',
-  direct: 'none',
-});
-const LEGACY_MODE_BEHAVIOR = Object.freeze({ chat: 'none', reserved: 'social-v1', reserved2: 'social-v2' });
 
 /**
  * 会话 key → 相对路径（`qq/group/123.json`、`qq@napcat/group/123.json`）；不合法返回 null。
@@ -129,18 +109,16 @@ export function normalizeProfile(raw, { key, now = Date.now } = {}) {
   const wakeRaw = raw.wake && typeof raw.wake === 'object' ? raw.wake : {};
   const bindingRaw = raw.binding && typeof raw.binding === 'object' ? raw.binding : {};
   const modelRaw = raw.model && typeof raw.model === 'object' ? raw.model : null;
-  const legacyPlan = normalizeString(raw.planId, 40);
-  const legacyMode = normalizeString(raw.mode, 40);
-  const ownBehavior = normalizeString(raw.behavior, 40);
+  const behavior = normalizeBehaviorOverride(raw.behavior);
   return {
     version: SESSION_DIR_VERSION,
     key: canonical,
     displayName: normalizeString(raw.displayName, 120),
     ...(legacyAccess ? { legacyAccess } : {}),
-    // 运行时选择：行为档案决定仿真内核，注入预设决定工具面与提示词来自谁，
-    // 权限决定执行体按哪个条目放行。
-    // behavior：`inherit` = 跟随用户平台的默认行为；agentPreset：`inherit` = 跟随全局默认。
-    behavior: ownBehavior ? normalizeBehavior(ownBehavior) : (LEGACY_PLAN_BEHAVIOR[legacyPlan] ?? LEGACY_MODE_BEHAVIOR[legacyMode] ?? 'inherit'),
+    // 运行时选择：行为决定说话方式（触发条件、节奏、抑制、送达），注入预设决定工具面与
+    // 提示词来自谁，权限决定执行体按哪个条目放行。
+    // behavior：null = 跟随平台默认；对象 = 会话覆盖（只覆盖写了的字段）。
+    behavior,
     // 档案里的预设轴：`injected` = 用桥接注入的预设，`agent-default` = 直通，
     // `inherit` = 跟随全局默认。老档案用 `capability: 'direct'` 表示直通，读出来翻译成 `agent-default`。
     agentPreset: normalizeAgentPreset(raw.agentPreset)
@@ -193,7 +171,7 @@ export function createProfile(key, patch = {}, now = Date.now) {
     version: SESSION_DIR_VERSION,
     key: canonical,
     displayName: '',
-    behavior: 'inherit',
+    behavior: null,
     agentPreset: 'inherit',
     persona: { mode: 'inherit', name: null },
     chatWorkspace: false,
@@ -228,9 +206,10 @@ export function createProfile(key, patch = {}, now = Date.now) {
 export function applyPatch(profile, patch, now = Date.now) {
   const next = structuredClone(profile);
   const p = patch && typeof patch === 'object' ? patch : {};
-  for (const field of ['displayName', 'agentPreset', 'behavior']) {
+  for (const field of ['displayName', 'agentPreset']) {
     if (Object.hasOwn(p, field)) next[field] = p[field];
   }
+  if (Object.hasOwn(p, 'behavior')) next.behavior = normalizeBehaviorOverride(p.behavior);
   if (Object.hasOwn(p, 'permission')) next.permission = normalizeSessionPermission(p.permission);
   if (Object.hasOwn(p, 'permissionMirror')) next.permissionMirror = p.permissionMirror ?? null;
   if (p.persona && typeof p.persona === 'object') {

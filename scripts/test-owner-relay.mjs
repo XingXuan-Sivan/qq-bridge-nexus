@@ -4,6 +4,8 @@
 // 词汇：容器叫「会话」（conversation）；`qq:group:` 是会话 key 的文法，不改。
 import test from 'node:test';
 import assert from 'node:assert/strict';
+// 纯模块测试：owner-relay 里会话 key 归一化依赖会话文法，先登记 qq 的类型。
+import './fixtures/session-grammar.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -102,7 +104,8 @@ test('接线：开关默认关闭、MCP 仅显式 true 才注册、端点不复�
   // 端点的令牌校验针对发起方 key（管理员私聊），并且唤醒的是目标群自己的会话，而不是直接发送。
   const seg = bridge.slice(bridge.indexOf("url.pathname === '/api/socialV2/owner-relay'"), bridge.indexOf('// ── v0.3.0 控制台（管理端专用'));
   assert.ok(seg.includes('agentTokenOk(key, agentToken)'), '令牌只和发起方会话比对');
-  assert.ok(seg.includes("scheduleWakeV2(check.targetKey, 'ownerRelay')"), '交给目标群会话自己处理');
+  // 统一单管道后唤醒入口多带了 operator 标记（托付属于 operator 发起），语义仍是「交给目标会话自己跑一轮」。
+  assert.match(seg, /scheduleWakeV2\(check\.targetKey, 'ownerRelay'/, '交给目标群会话自己处理');
   assert.ok(!/sendGroupMessage|sendToQQ\(/.test(seg), '端点本身不直接往群里发消息');
   assert.ok(seg.includes('ext.audit.append'), '记审计');
 });

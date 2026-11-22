@@ -19,7 +19,7 @@
 // 本模块只做数据与规则，不碰网络、不碰 DSH；时间来源可注入，便于离线测试。
 
 import { createJsonStore } from '../lib/json-store.js';
-import { idOfKey, isPrivateKey, key, parseKey } from '../session/key.mjs';
+import { idOfKey, isPrivateKey, key, parseKey, shapeOfType } from '../session/key.mjs';
 
 export const ACQUAINTANCE_LEVELS = ['listed', 'observed', 'talked', 'familiar'];
 const NOTE_MAX_CHARS = 120;
@@ -113,8 +113,8 @@ export function normalizeScope(scope) {
   if (s === 'global') return 'global';
   const parsed = parseKey(s);
   if (!parsed) return null;
-  const id = parsed.kind === 'group' ? normalizeConversationId(parsed.id) : normalizeQQ(parsed.id);
-  return id ? key(parsed.kind, id) : null;
+  const id = parsed.shape === 'group' ? normalizeConversationId(parsed.id) : normalizeQQ(parsed.id);
+  return id ? key(parsed.type, id, { platform: parsed.platform, account: parsed.account }) : null;
 }
 
 /**
@@ -246,7 +246,7 @@ export function createPeopleRegistry({ file, now = Date.now, log = () => {}, ded
       p.nickname = nick;
       p.nicknameHistory = pushHistory(p.nicknameHistory, nick, at);
     }
-    if (kind === 'group') {
+    if (shapeOfType(kind) === 'group') {
       const cid = normalizeConversationId(conversationId);
       if (cid) {
         if (!p.firstSeenIn) p.firstSeenIn = key('group', cid);
@@ -262,15 +262,15 @@ export function createPeopleRegistry({ file, now = Date.now, log = () => {}, ded
         g.lastSeenAt = at;
         g.messageCount = (Number(g.messageCount) || 0) + 1;
       }
-    } else if (kind === 'private') {
+    } else if (shapeOfType(kind) === 'direct') {
       if (!p.firstSeenIn) p.firstSeenIn = key('private', qq);
       p.private = p.private ?? { firstSeenAt: at, lastSeenAt: at, messageCount: 0 };
       p.private.lastSeenAt = at;
       p.private.messageCount = (Number(p.private.messageCount) || 0) + 1;
     }
     p.lastSeenAt = at;
-    raiseAcquaintance(p, kind === 'private' || directedAtSelf ? 'talked' : 'observed');
-    if (kind === 'private' || directedAtSelf) p.talkCount = (Number(p.talkCount) || 0) + 1;
+    raiseAcquaintance(p, shapeOfType(kind) === 'direct' || directedAtSelf ? 'talked' : 'observed');
+    if (shapeOfType(kind) === 'direct' || directedAtSelf) p.talkCount = (Number(p.talkCount) || 0) + 1;
     markDirty();
     return result;
   }

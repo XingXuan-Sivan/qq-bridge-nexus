@@ -2,7 +2,7 @@
 // 只在该会话**首次唤醒**（bootstrap）时注入给 AI。
 //
 // 钉住的边界（每一条都对应一个具体的失败形态）：
-//   1. 读写与持久化：进程重启后仍在；key 归一化（group:0456 → group:456）；
+//   1. 读写与持久化：进程重启后仍在；key 归一化（qq:group:0456 → qq:group:456）；
 //   2. 注入时机：只有 bootstrap 唤醒带它，后续 question/timeout/admin 唤醒都不带；
 //      别的会话更不会串台（跨群体泄露是这里最不能犯的错）；
 //   3. 管理面隔离：带 agent token 的 AI 完全读不到也改不了（含 GET 列表）；
@@ -75,7 +75,7 @@ await test('保存后可读回、key 归一化，并在重启后从文件恢复'
       // 内存态立即可见（AI 的下一次 bootstrap 就能拿到）
       assert.equal(h.getInitialPrompt('qq:group:456')?.text, ENV_TEXT);
 
-      const read = await call(port, '/api/socialV2/initial-prompt?key=group%3A456', { headers: ADMIN });
+      const read = await call(port, '/api/socialV2/initial-prompt?key=qq%3Agroup%3A456', { headers: ADMIN });
       assert.equal(read.status, 200);
       assert.equal(read.json.exists, true);
       assert.equal(read.json.text, ENV_TEXT, '读回内容必须逐字一致（含段落换行）');
@@ -121,7 +121,7 @@ await test('初始提示词只出现在 bootstrap 唤醒，且只给配置的那
     assert.ok(bootstrap.includes('仅本次首次唤醒参考'), '注入段要说明只在首次唤醒参考');
     assert.ok(bootstrap.includes('不是群友发的消息'), '要告诉 AI 这不是群友发言（防提示注入误读）');
 
-    for (const reason of ['question', 'atMention', 'timeout', 'replyCheck', 'proactiveCheck', 'poke', 'admin', 'keyword:小鲸鱼']) {
+    for (const reason of ['question', 'atMention', 'timeout', 'replyCheck', 'idle', 'poke', 'admin', 'keyword:小鲸鱼']) {
       assert.ok(!h.buildWakePromptV2('qq:group:456', reason).includes(ENV_TEXT), `${reason} 唤醒不得重复注入初始提示词`);
     }
     assert.ok(!h.buildWakePromptV2('qq:group:999', 'bootstrap').includes(ENV_TEXT), '不得串到别的会话');
@@ -145,7 +145,7 @@ await test('agent token 既读不到初始提示词，也改不了它', async ()
     h.setInitialPrompt('qq:group:456', ENV_TEXT);
     await withServer(h, async (port) => {
       const asAgent = { ...ADMIN, 'x-agent-token': 'fixture-agent-token', 'x-agent-call': '1' };
-      const readOne = await call(port, '/api/socialV2/initial-prompt?key=group%3A456', { headers: asAgent });
+      const readOne = await call(port, '/api/socialV2/initial-prompt?key=qq%3Agroup%3A456', { headers: asAgent });
       assert.equal(readOne.status, 403, 'agent token 读单条必须 403');
       const readList = await call(port, '/api/socialV2/initial-prompt', { headers: asAgent });
       assert.equal(readList.status, 403, 'agent token 列全部必须 403');
@@ -156,7 +156,7 @@ await test('agent token 既读不到初始提示词，也改不了它', async ()
       assert.equal(h.getInitialPrompt('qq:group:456')?.text, ENV_TEXT, '被拒后内容不得改变');
 
       // 仅控制台令牌（管理端）可以
-      const admin = await call(port, '/api/socialV2/initial-prompt?key=group%3A456', { headers: ADMIN });
+      const admin = await call(port, '/api/socialV2/initial-prompt?key=qq%3Agroup%3A456', { headers: ADMIN });
       assert.equal(admin.status, 200);
       assert.equal(admin.json.text, ENV_TEXT);
     });
@@ -268,7 +268,8 @@ await test('手动唤醒在会话未 bootstrap 时必须走 bootstrap（否则�
 
 // ── 8. 端到端：真实进线消息 → bootstrap 唤醒 → 投递的 prompt 带环境说明 ────────
 await test('端到端：群消息进线触发的首次唤醒，投递给 DSH 的 prompt 带初始提示词', async () => {
-  const h = await bridgeHarness({ behavior: { v2: { wake: { adaptiveDebounce: false, ambientMaxWaitMs: 1000 } } } });
+  // 调度参数不在行为段里：adaptiveDebounce/ambientMaxWaitMs 来自 cfg.socialV2.wake。
+  const h = await bridgeHarness({ config: { socialV2: { wake: { adaptiveDebounce: false, ambientMaxWaitMs: 1000 } } } });
   try {
     h.setMode('reserved2');
     h.setInitialPrompt('qq:group:456', ENV_TEXT);

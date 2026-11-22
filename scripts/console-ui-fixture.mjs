@@ -11,11 +11,21 @@ import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join as joinPath } from 'node:path';
 import { createScheduler } from '../src/scheduler/engine.js';
-import { isSessionKey, parseKey } from '../src/session/key.mjs';
+import { configureKeys, isSessionKey, parseKey } from '../src/session/key.mjs';
+import { applyBehaviorPatch, behaviorFieldSpecs, behaviorPatchFromFlat, behaviorToFlat } from '../src/session/behavior.mjs';
 import { addBuckets, CN_HOLIDAYS, costOfBuckets, isPeakAt, priceTableFromCatalog, ratesAt, tierAt, totalTokensOf, ZERO_BUCKETS } from '../src/model-prices.js';
 import { withBuiltin } from '../src/pricing/builtins.mjs';
 import { mergeCatalog, normalizeLocalPricing } from '../src/pricing/store.mjs';
 import { DSH_MODEL_CATALOG, DSH_PRICE_TABLE } from './dsh-price-fixture.mjs';
+// 控制台夹具同样走统一会话文法：真实 bridge 在 loadConfig 里登记，这里在模块加载时登记一次。
+// 少了这一步，isSessionKey/parseKey 一律判非法，会话纪律与记账都会静默归到「未归属」。
+// 账本里还留着另一个平台的会话（多平台并存是按平台拆分的验证前提），同样要登记，
+// 否则那一行会被判成非法键，按平台拆分会静默塌成一行。
+configureKeys({
+  platform: 'qq',
+  types: { group: 'group', private: 'direct' },
+  platforms: { lark: { group: 'group', private: 'direct' } },
+});
 // 三层样本用真实的分层标记切开，各层字符数交由同一个解析器算：预览里的体量与实际投递一致。
 const PLATFORM_PROMPT_SAMPLE = [
   '<!-- section: resident -->',
@@ -30,7 +40,6 @@ const PLATFORM_PROMPT_SAMPLE = [
   '<!-- /section -->',
 ].join('\n');
 
-import { listBehaviorTypes } from '../src/behaviors/types.mjs';
 import { toolCatalogSnapshot } from '../src/tools/catalog.mjs';
 import { readAgentPlatformTools, readPlatformTools } from '../src/platforms/index.mjs';
 import { labelsPayload } from '../src/platforms/labels.mjs';
@@ -643,7 +652,7 @@ const AGENT_PRESET_OPTIONS = Object.freeze([
   { value: 'agent-default', name: '执行体默认预设（直通）' },
 ]);
 // 夹具里显式走直通的会话：主人私聊。
-const FIXTURE_SESSION_PRESET = Object.freeze({ 'private:100001': 'agent-default' });
+const FIXTURE_SESSION_PRESET = Object.freeze({ 'qq:private:100001': 'agent-default' });
 
 /** 预设轴取值：state 优先，其次夹具里显式挂的，缺省 injected。 */
 function fixturePresetMode(state, key) {
@@ -669,7 +678,11 @@ function fixtureSessionAgent(state, key) {
       options: AGENT_PRESET_OPTIONS.map((item) => ({ ...item })),
       catalogDefault: 'injected',
     },
-    behavior: state.sessionBehaviors?.[key] ?? 'inherit',
+    // 与真实实现同形（src/bridge.js 的 /api/sessions/:key/agent）：name 是显示名，override 是这一条的覆盖。
+    behavior: {
+      name: state.sessionBehaviors?.[key] ? '会话覆盖' : 'qq 平台默认',
+      override: state.sessionBehaviors?.[key] ?? null,
+    },
     promptChannel: { channel: 'prefix', requested: 'prefix', degraded: false },
     permission: { ...fixturePermissionState(state, key), peer },
   };
@@ -689,8 +702,8 @@ export function makeFixtureState() {
     },
     roles: ['小鲸鱼', '温柔助手', '技术伙伴'],
     // 按会话设置人格（假群号）：null = 不挂卡
-    roleByKey: { 'group:123456789': '技术伙伴', 'group:987654321': null },
-    roleKnownKeys: ['group:123456789', 'group:987654321', 'group:555666777', 'private:10001'],
+    roleByKey: { 'qq:group:123456789': '技术伙伴', 'qq:group:987654321': null },
+    roleKnownKeys: ['qq:group:123456789', 'qq:group:987654321', 'qq:group:555666777', 'qq:private:10001'],
     roleContents: {
       小鲸鱼: '# 小鲸鱼\n\n- 性格：好奇、爱接梗，遇到不懂的会直接问\n- 说话风格：简短，偶尔用 emoji',
       温柔助手: '# 温柔助手\n\n- 性格：温和、有耐心\n- 说话风格：先共情再回答',
@@ -728,11 +741,12 @@ export function makeFixtureState() {
     agentProbes: {},
     defaultAgent: 'dsh',
     // 建会话时钉住的权限基线（permission.pin）；改条目不重钉，所以与档案值未必一致。
-    permissionMirror: { 'group:123456789': { preset: 'workspace-write', at: timestamp } },
+    permissionMirror: { 'qq:group:123456789': { preset: 'workspace-write', at: timestamp } },
     // 会话级选择：预设轴缺省 injected（挂桥接预设），显式的另见 FIXTURE_SESSION_PRESET。
     sessionPresetModes: {},
-    sessionBehaviors: { 'group:123456789': 'social-v2' },
-    sessionPermissions: { 'group:123456789': 'workspace-write' },
+    // 会话级行为覆盖：空 = 跟随平台默认；有对象就是这一条的覆盖（与档案里 behavior 同形）。
+    sessionBehaviors: { 'qq:group:123456789': { wake: { at: false } } },
+    sessionPermissions: { 'qq:group:123456789': 'workspace-write' },
     sessionForeign: {},
     // 用户实例（一条 `platforms.users` 条目 = 一个实例）。qq 是默认且在用；wx 是插件注册的
     // 第二条平台、条目被停用 —— 用来验条目开关、入站状态与「设为默认实例」。
@@ -740,8 +754,7 @@ export function makeFixtureState() {
       qq: { account: '', httpUrl: 'http://127.0.0.1:3000', wsUrl: 'ws://127.0.0.1:3001', accessToken: '', followDiscoveredEndpoint: true, viaPlatform: false, silenceWarnMs: 600000 },
     },
     userEnabled: { qq: true, wx: false },
-    // 条目级默认行为（`platforms.users.<id>.defaultBehavior`）：空串 = 不设置，新建会话回落到聊天模式。
-    userDefaultBehaviors: { qq: 'social-v2', wx: '' },
+    // 条目级默认行为已随行为档案层删除：行为由平台 behavior 段 + 会话覆盖决定，条目上不再有默认档案。
     userInbound: {
       qq: { state: 'open', detail: '', at: timestamp },
       wx: { state: 'disabled', detail: '配置里停用了这条实例', at: timestamp },
@@ -760,9 +773,9 @@ export function makeFixtureState() {
     // 技能注入开关（config.skills.injectExternal）：关掉后只注入项目内技能的提示。
     skills: { enabled: true, injectExternal: true, maxEntries: 12, maxChars: 1200, maxDescriptionChars: 40, dirs: [] },
     sessions: [
-      { key: 'group:123456789', sessionId: 'demo-community-20260920', owner: false },
-      { key: 'group:100003', sessionId: 'demo-development-20260920', owner: false },
-      { key: 'private:100001', sessionId: 'demo-owner-20260920', owner: true },
+      { key: 'qq:group:123456789', sessionId: 'demo-community-20260920', owner: false },
+      { key: 'qq:group:100003', sessionId: 'demo-development-20260920', owner: false },
+      { key: 'qq:private:100001', sessionId: 'demo-owner-20260920', owner: true },
     ],
     social: {
       triggerProbability: 0.2, activeCheckMinMs: 10000, activeCheckMaxMs: 30000,
@@ -772,21 +785,28 @@ export function makeFixtureState() {
       surrenderProbability: 0.08, contextWindow: 20, maxReplyChars: 500,
       burstEnabled: true, burstIntervalMinMs: 1000, burstIntervalMaxMs: 3000,
       longGapProbability: 0.1, longGapMinMs: 2500, longGapMaxMs: 5000,
-      mustReplyKeywords: ['小鲸鱼', 'DeepSeek'], proactiveEnabled: true,
-      proactiveIdleThresholdMs: 1800000, proactiveCheckMinMs: 300000,
-      proactiveCheckMaxMs: 900000, proactiveProbability: 0.2,
+      mustReplyKeywords: ['小鲸鱼', 'DeepSeek'],
     },
-    socialStates: { 'group:123456789': { phase: 'active' }, 'group:100003': { phase: 'idle' } },
+    socialStates: { 'qq:group:123456789': { phase: 'active' }, 'qq:group:100003': { phase: 'idle' } },
     v2: { enabled: true, provideRecommendations: true, tools: {} },
-    behaviors: {
-      'social-v1': 'version: 1\nplatform: qq\nkind: social-v1\nlabel: 默认 v1\ndescription: 离线示例\nconfig:\n  triggerProbability: 0.2\n  contextWindow: 20\n',
-      'social-v2': 'version: 1\nplatform: qq\nkind: social-v2\nlabel: 默认 v2\ndescription: 离线示例\nconfig:\n  wake:\n    defaultMode: diving\n  send:\n    burstEnabled: true\n',
+    // 行为档案层已随统一会话模型删除：平台行为就是 `profiles/platforms/<id>/platform.yml` 的 behavior 段
+    // 加同级 behavior.md。控制台只通过 /api/platforms/:id/behavior 读、写、还原这一份。
+    platformBehaviors: {
+      qq: {
+        behavior: {
+          // 与 profiles/platforms/qq/platform.yml 的出厂值一致：界面看到的就是真平台默认。
+          wake: { private: true, at: true, quote: true, name: true, question: true, keyword: ['机器人', '小助手', 'ai', 'bot'], speakerIds: [], poke: true, anyMessage: false, backlog: true, silenceEnded: true, idle: false, probability: 0.05 },
+          pacing: { replyDelayMs: { min: 1200, max: 3000 }, presenceWindowMs: { min: 0, max: 0 }, probeAfterMs: 360000, idleAfterMs: 0, idleEveryMs: { min: 0, max: 0 } },
+          suppress: { skipProbability: 0, idleSkipProbability: 1, cooldownMs: 0 },
+          delivery: { ack: '', commands: true, slang: 'group', merge: true, forwardFinal: false },
+          sticker: { enabled: true, maxListCount: 100, includeInPrompt: true, promptMaxStickers: 8, maxBytes: 10485760, collectEnabled: true, collectMaxPerMinute: 2, collectMaxPerHour: 10, collectMaxRemarkChars: 20 },
+          send: { burstEnabled: true, burstMaxMessages: 8, burstIntervalMs: { min: 1000, max: 3000 }, longGapProbability: 0.2, longGapMs: { min: 5000, max: 10000 }, maxMessageChars: 500, maxGapMs: 10000, gapBaseMs: 800, gapPerCharMs: 20 },
+          wait: { defaultMs: 30000, minMs: 5000, maxMs: 600000, quietMs: 8000, minQuietAfterNewMs: 10000 },
+          prompt: '【平台】你在 QQ 里说话。\n（离线示例：演示用的语感提示词，不会写进任何真实配置。）',
+        },
+        factoryPrompt: '（出厂提示词：离线示例。）',
+      },
     },
-    behaviorDocs: {
-      'social-v1': { id: 'social-v1', platform: 'qq', kind: 'social-v1', label: '一代仿真默认行为', description: '离线示例', config: { triggerProbability: 0.2, contextWindow: 20 } },
-      'social-v2': { id: 'social-v2', platform: 'qq', kind: 'social-v2', label: '二代仿真默认行为', description: '离线示例', config: { wake: { defaultMode: 'diving' }, send: { burstEnabled: true } } },
-    },
-    behaviorDefault: 'social-v2',
     limits: { send: { maxSendPerMinute: 8, maxSendPerHour: 60 } },
     tools: { getPrompt: true, getUnread: true, getRecent: true, socialState: true, sendMessage: true, sendVoice: true },
     // 上下文压缩（config.compact）：和真 bridge 一样，阈值留空 = 跟随平台申报点。
@@ -808,8 +828,8 @@ export function makeFixtureState() {
     // （真实场景：Windows 上未以管理员身份运行桥接时就是这个状态）。
     hardenStateDir: false,
     toolLog: [
-      { time: timestamp, key: 'group:123456789', tool: 'read_messages', type: 'call', args: JSON.stringify({ op: 'get_recent_messages', key: 'group:123456789', limit: 20 }) },
-      { time: timestamp, key: 'group:123456789', tool: 'read_messages', type: 'result', ok: true },
+      { time: timestamp, key: 'qq:group:123456789', tool: 'read_messages', type: 'call', args: JSON.stringify({ op: 'get_recent_messages', key: 'qq:group:123456789', limit: 20 }) },
+      { time: timestamp, key: 'qq:group:123456789', tool: 'read_messages', type: 'result', ok: true },
     ],
     feedback: [{ time: timestamp, level: 'info', message: '这是离线演示反馈。' }],
   };
@@ -858,12 +878,12 @@ function getFixtureScheduler() {
     file: joinPath(dir, 'scheduler.json'),
     deliver: async () => ({ status: 'sent', reason: '离线演示，没有真的发送' }),
     validateTarget: (k) => (parseKey(k) ? null : `发送对象「${k}」格式不对`),
-    ownerKey: () => 'private:100001',
+    ownerKey: () => 'qq:private:100001',
     holidays: CN_HOLIDAYS,
   });
-  fixtureScheduler.createTask({ name: '早安', kind: 'text', text: '早上好', schedule: { type: 'daily', times: ['06:00'] }, targets: ['private:100001'] }, { source: 'console' });
-  fixtureScheduler.createTask({ name: '随机陪聊', kind: 'ai', instruction: '随便跟我聊一句，或者发个可爱的表情包', schedule: { type: 'dailyRandom', count: 3, window: ['09:00', '22:00'], minGapMin: 60 }, targets: ['private:100001'] }, { source: 'owner-chat-ai' });
-  const t3 = fixtureScheduler.createTask({ name: '周报提醒', kind: 'ai', instruction: '提醒大家交周报，语气轻松一点', schedule: { type: 'workdays', times: ['18:00'] }, targets: ['group:123456789', 'group:100003'], maxRuns: 8 }, { source: 'console' });
+  fixtureScheduler.createTask({ name: '早安', kind: 'text', text: '早上好', schedule: { type: 'daily', times: ['06:00'] }, targets: ['qq:private:100001'] }, { source: 'console' });
+  fixtureScheduler.createTask({ name: '随机陪聊', kind: 'ai', instruction: '随便跟我聊一句，或者发个可爱的表情包', schedule: { type: 'dailyRandom', count: 3, window: ['09:00', '22:00'], minGapMin: 60 }, targets: ['qq:private:100001'] }, { source: 'owner-chat-ai' });
+  const t3 = fixtureScheduler.createTask({ name: '周报提醒', kind: 'ai', instruction: '提醒大家交周报，语气轻松一点', schedule: { type: 'workdays', times: ['18:00'] }, targets: ['qq:group:123456789', 'qq:group:100003'], maxRuns: 8 }, { source: 'console' });
   fixtureScheduler.setEnabled(t3.id, false, { source: 'console' });
   return fixtureScheduler;
 }
@@ -908,9 +928,9 @@ async function handleFixtureScheduler(req, method, path, json, requests) {
   try {
     if (method === 'GET' && (sub === '' || sub === '/')) {
       return json({ ok: true, ...sch.snapshot(), writable: true, mode: 'reserved2', targets: [
-        { key: 'private:100001', label: '管理员私聊', kind: 'owner' },
-        { key: 'group:123456789', label: '群 123456789', kind: 'group' },
-        { key: 'group:100003', label: '群 100003', kind: 'group' },
+        { key: 'qq:private:100001', label: '管理员私聊', kind: 'owner' },
+        { key: 'qq:group:123456789', label: '群 123456789', kind: 'group' },
+        { key: 'qq:group:100003', label: '群 100003', kind: 'group' },
       ] });
     }
     if (method === 'POST' && sub === '/settings') return json({ ok: true, settings: sch.updateSettings(body, { source: 'console' }) });
@@ -1106,35 +1126,47 @@ export async function startConsoleFixture({ port = 0, original = false, htmlPath
       if (method === 'DELETE' && path.startsWith('/api/extensions/mcp/')) {
         return json({ ok: true, id: decodeURIComponent(path.split('/').pop()) });
       }
-      const behaviorMatch = path.match(/^\/api\/config\/behaviors(?:\/([^/]+))?(?:\/(validate|reset))?$/);
-      if (behaviorMatch) {
-        const [, behaviorId, action] = behaviorMatch;
-        const docs = state.behaviorDocs;
-        if (method === 'GET' && !behaviorId) {
-          return json({ ok: true, behaviors: Object.values(docs).map((doc) => ({ id: doc.id, file: doc.id + '.yml', label: doc.label, kind: doc.kind, valid: true, builtin: true })) });
+      // 平台行为：`platform.yml` 的 behavior 段 + 同级 behavior.md，行为面板只认这一组接口。
+      // 值一律扁平（`replyDelayMs_min` 这种名字），嵌套形状只在 src/session/behavior.mjs 里出现。
+      const platformBehaviorMatch = path.match(/^\/api\/platforms\/([^/]+)\/behavior(?:\/(restore))?$/);
+      if (platformBehaviorMatch) {
+        const platformId = decodeURIComponent(platformBehaviorMatch[1]);
+        const restore = platformBehaviorMatch[2] === 'restore';
+        const entry = state.platformBehaviors?.[platformId];
+        if (!entry) return json({ ok: false, error: `没有这个平台：${platformId}` }, 404);
+        const behaviorView = (problems = []) => json({
+          ok: true,
+          values: behaviorToFlat(entry.behavior),
+          prompt: String(entry.behavior.prompt ?? ''),
+          factory: String(entry.factoryPrompt ?? entry.behavior.prompt ?? ''),
+          spec: behaviorFieldSpecs(),
+          problems,
+        });
+        if (restore && method === 'POST') {
+          entry.behavior = { ...entry.behavior, prompt: entry.factoryPrompt };
+          requests.push({ method, path, body });
+          return behaviorView();
         }
-        if (method === 'GET' && behaviorId) {
-          const doc = docs[behaviorId];
-          if (!doc) return json({ ok: false, error: '行为档案不存在' }, 404);
-          return json({ ok: true, id: doc.id, text: '', header: '', kind: doc.kind, label: doc.label, description: doc.description, builtin: true, factoryPrompt: doc.factoryPrompt ?? '', data: { version: 1, kind: doc.kind, label: doc.label, description: doc.description, config: doc.config } });
+        if (method === 'GET' && !restore) return behaviorView();
+        if (method === 'PUT' && !restore) {
+          let patch;
+          try {
+            patch = behaviorPatchFromFlat(body?.values ?? {});
+          } catch (error) {
+            return json({ ok: false, error: error?.message ?? '行为值无效' }, 400);
+          }
+          const { prompt } = entry.behavior;
+          try {
+            entry.behavior = { ...applyBehaviorPatch(entry.behavior, patch), prompt };
+          } catch (error) {
+            // 与后端一致：合并后的整体校验失败也算 400，不是夹具故障。
+            return json({ ok: false, error: error?.message ?? '行为值无效' }, 400);
+          }
+          if (typeof body?.prompt === 'string') entry.behavior.prompt = body.prompt;
+          requests.push({ method, path, body });
+          return behaviorView();
         }
-        if (method === 'POST' && action === 'validate') return json({ ok: true, validation: { ok: true } });
-        if (method === 'POST' && action === 'reset') {
-          const doc = docs[behaviorId];
-          if (!doc) return json({ ok: false, error: '行为档案不存在' }, 404);
-          return json({ ok: true, requiresRestart: true, doc: { id: doc.id, kind: doc.kind, label: doc.label, description: doc.description, config: doc.config } });
-        }
-        if (method === 'PUT' && behaviorId) {
-          const data = body?.data;
-          docs[behaviorId] = { id: behaviorId, kind: data?.kind || docs[behaviorId]?.kind || 'v2', label: data?.label || behaviorId, description: data?.description ?? '', config: data?.config ?? {} };
-          return json({ ok: true, id: behaviorId, requiresRestart: true });
-        }
-      }
-      if (path === '/api/config/behavior-default') {
-        if (method === 'GET') return json({ ok: true, value: state.behaviorDefault ?? null, options: (state.behaviorDocs ? Object.values(state.behaviorDocs) : []).map((doc) => ({ id: doc.id, label: doc.label, kind: doc.kind })) });
-        const value = typeof body?.value === 'string' ? body.value.trim() : '';
-        state.behaviorDefault = value || null;
-        return json({ ok: true, value: state.behaviorDefault, message: value ? '已设为「' + value + '」，下一条消息生效' : '已清空默认行为档案' });
+        return json({ ok: false, error: '不支持的方法' }, 405);
       }
       if (path === '/api/config/runtime') {
         if (method === 'GET') {
@@ -1191,10 +1223,9 @@ export async function startConsoleFixture({ port = 0, original = false, htmlPath
         // 用户实例没有主动探活：入站通不通由装配过程记录，只有连接本身知道。
         if (action === 'probe') return json({ ok: false, error: '用户实例没有主动探活：入站结论见注册表的 inboundState' }, 400);
         if (method !== 'PATCH') return json({ ok: false, error: '不支持的方法' }, 405);
-        const { enabled, defaultBehavior, ...fields } = patch;
+        const { enabled, ...fields } = patch;
         state.userConfigs[platformId] = { ...(state.userConfigs[platformId] ?? {}), ...fields };
-        // 条目级默认行为：空串 = 清掉（新建会话回落到聊天模式），与写口的取值一样不做“补默认值”。
-        if (defaultBehavior !== undefined) state.userDefaultBehaviors[platformId] = String(defaultBehavior ?? '');
+        // 条目级默认行为已随行为档案层删除：行为在平台 behavior 段里改，不再挂在条目上。
         if (enabled !== undefined) {
           const next = enabled !== false;
           const changed = state.userEnabled[platformId] !== next;
@@ -1257,10 +1288,10 @@ export async function startConsoleFixture({ port = 0, original = false, htmlPath
               options: AGENT_PRESET_OPTIONS.map((item) => ({ ...item })),
               catalogDefault: 'injected',
             },
-            behavior: state.sessionBehaviors?.[key] ?? 'inherit',
-            defaultBehavior: state.userDefaultBehaviors.qq || null,
-            behaviors: ['social-v1', 'social-v2'],
-            effectiveMode: state.mode,
+            behavior: {
+              name: state.sessionBehaviors?.[key] ? '会话覆盖' : 'qq 平台默认',
+              override: state.sessionBehaviors?.[key] ?? null,
+            },
             persona: { mode: 'inherit' },
             prompt: { maxChars: 2000, text: '', updatedAt: 0 },
             wake: { triggers: { atMention: true } },
@@ -1318,22 +1349,15 @@ export async function startConsoleFixture({ port = 0, original = false, htmlPath
           case '/api/status': {
             const allowed = state.access.passive.entries;
             const ids = (kind) => allowed.filter((key) => key.includes(`:${kind}:`)).map((key) => key.split(':').pop());
-            return json({ ok: true, agent: { id: 'dsh', label: 'DeepSeek Harness', mode: 'http', ready: true }, platform: 'qq', snowluma: { connected: true, good: true, lastPacketAgoMs: 12000 }, mode: state.mode, role: state.role, roleMode: state.roleMode, ownerQQ: state.whitelist.ownerQQ, allowGroups: ids('group'), allowPrivate: ids('private'), activity: '[08:30:00] 演示桥接已连接\n[08:30:12] group:123456789 · 已处理一条消息\n[08:30:20] 二代社交助手正在运行\n以上均为离线模拟数据。' });
+            return json({ ok: true, agent: { id: 'dsh', label: 'DeepSeek Harness', mode: 'http', ready: true }, platform: 'qq', snowluma: { connected: true, good: true, lastPacketAgoMs: 12000 }, mode: state.mode, role: state.role, roleMode: state.roleMode, ownerQQ: state.whitelist.ownerQQ, allowGroups: ids('group'), allowPrivate: ids('private'), activity: '[08:30:00] 演示桥接已连接\n[08:30:12] qq:group:123456789 · 已处理一条消息\n[08:30:20] 二代社交助手正在运行\n以上均为离线模拟数据。' });
           }
-          case '/api/behaviors/kinds': return json({ ok: true, kinds: listBehaviorTypes() });
           // 工具面只读接口：清单与风险来自声明面，权限条目由执行体解释。
           case '/api/runtime/tool-catalog': return json({
             ok: true,
             catalog: toolCatalogSnapshot({ agentPlatform: 'dsh', agentTools: FIXTURE_AGENT_TOOLS }),
           });
-          // 行为档案：`usedBy` 与真实桥接同形（显式挂它的会话 + 把它设为默认行为的用户平台）。
-          case '/api/config/behaviors': return json({
-            ok: true,
-            behaviors: [
-              { id: 'social-v1', file: 'social-v1.yml', label: '一代仿真', platform: 'qq', kind: 'social-v1', engine: 'v1', valid: true, builtin: true, usedBy: { sessions: [], platforms: [] } },
-              { id: 'social-v2', file: 'social-v2.yml', label: '二代仿真', platform: 'qq', kind: 'social-v2', engine: 'v2', valid: true, builtin: true, usedBy: { sessions: ['group:123456789'], platforms: ['qq'] } },
-            ],
-          });
+          // 行为档案层已随统一会话模型删除：没有 /api/config/behaviors 这一组接口了，
+          // 平台行为改由 /api/platforms/:id/behavior（见上面的行为面板路由）。
           // C1：平台统一注册表。控制台只读这一个端点回答「接了哪些平台、能不能用」。
           // 两侧都列（user / agent），诊断与汇总与真实桥接同形。C3 起 qq 有 connect()
           // （inbound: true），所以不再有 inbound_unsupported 这条诊断——预览也要照实反映。
@@ -1357,8 +1381,7 @@ export async function startConsoleFixture({ port = 0, original = false, htmlPath
                 limits: { chunkChars: 4000, markdown: false },
                 inbound: true,
                 enabled: state.userEnabled.qq,
-                // 条目级默认行为：会话详情里「行为档案 › 跟随平台默认」读它。
-                defaultBehavior: state.userDefaultBehaviors.qq,
+                // 条目级默认行为已随行为档案层删除：行为只看平台 behavior 段 + 会话覆盖。
                 // 这条实例此刻的入站结论（open / closed / error / disabled / send-only / unregistered）。
                 inboundState: state.userInbound.qq ?? null,
                 // 插件 transport 优先、其次适配器：qq 只有内置适配器。
@@ -1384,7 +1407,8 @@ export async function startConsoleFixture({ port = 0, original = false, htmlPath
                 assets: {
                   prompt: { active: true, hasDefault: true },
                   tools: [{ flag: 'sendGroup', label: '发群消息', desc: '往群里发一条消息', risk: 'send', defaultOff: false }],
-                  behaviors: ['social-v1', 'social-v2'],
+                  // 行为不再是「可挂的档案」：面板按平台挂，assets 里不再列 behavior 名单。
+                  behaviors: [],
                 },
               },
               {
@@ -1399,7 +1423,7 @@ export async function startConsoleFixture({ port = 0, original = false, htmlPath
                 active: false,
                 configured: state.defaultUser === 'wx',
                 enabled: state.userEnabled.wx,
-                defaultBehavior: state.userDefaultBehaviors.wx,
+                // 条目级默认行为已随行为档案层删除。
                 capabilities: ['group', 'direct', 'reply'],
                 conversationTypes: ['group', 'private'],
                 limits: { chunkChars: 2000, markdown: false },
@@ -1760,8 +1784,8 @@ export async function startConsoleFixture({ port = 0, original = false, htmlPath
             displayName: state.displayNames?.[item.key] ?? '',
             health: { key: item.key, status: 'online', checkedAt: timestamp, error: '' },
           })) });
-          case '/api/pending': return json({ pending: [{ key: 'group:123456789', kind: 'approval', toolName: '演示工具', reason: '等待管理员确认（离线示例）' }] });
-          case '/api/social': return json({ config: state.social, states: state.socialStates, pendingSummaries: { 'group:123456789': 2 } });
+          case '/api/pending': return json({ pending: [{ key: 'qq:group:123456789', kind: 'approval', toolName: '演示工具', reason: '等待管理员确认（离线示例）' }] });
+          case '/api/social': return json({ config: state.social, states: state.socialStates, pendingSummaries: { 'qq:group:123456789': 2 } });
           case '/api/socialV2/config': return json({ ok: true, config: state.v2 });
           case '/api/socialV2/activity': return json({ ok: true, paused: state.paused });
           case '/api/socialV2/tool-log': return json({ ok: true, entries: state.toolLog });
@@ -1777,7 +1801,7 @@ export async function startConsoleFixture({ port = 0, original = false, htmlPath
                 maxChars: 2000,
                 writable: true,
                 entries: state.initPrompt
-                  ? [{ key: 'group:123456789', chars: String(state.initPrompt).length, updatedAt: Date.now(), preview: String(state.initPrompt).slice(0, 80) }]
+                  ? [{ key: 'qq:group:123456789', chars: String(state.initPrompt).length, updatedAt: Date.now(), preview: String(state.initPrompt).slice(0, 80) }]
                   : []
               });
             }
@@ -1790,7 +1814,7 @@ export async function startConsoleFixture({ port = 0, original = false, htmlPath
           case '/api/voice/list':
           case '/api/socialV2/voices': return json({
             ok: true,
-            key: url.searchParams.get('key') || 'group:123456789',
+            key: url.searchParams.get('key') || 'qq:group:123456789',
             count: 2,
             voices: [
               { name: '演示-问候.mp3', ok: true, bytes: 20480, detail: '2秒 · 20.0 KB · mp3 · 24.0kHz · 单声道', seconds: 2 },
@@ -1800,7 +1824,7 @@ export async function startConsoleFixture({ port = 0, original = false, htmlPath
             hint: '用 qq_send_voice 传 name 即可把其中一个当语音发出去',
           });
           case '/api/slang': return json({ ok: true, entries: state.slang, config: state.slangConfig });
-          case '/api/compact/config': return json({ ok: true, ...state.compact, cooldownMinutes: 120, idleDelayMs: 20000, approxTokens: FIXTURE_DSH_DECLARED.compact.approxTokens, min: 50000, sessions: [{ key: 'group:10001', inputTokens: 680000, lastAttemptAt: null }, { key: 'group:10002', inputTokens: 120000, lastAttemptAt: null }] });
+          case '/api/compact/config': return json({ ok: true, ...state.compact, cooldownMinutes: 120, idleDelayMs: 20000, approxTokens: FIXTURE_DSH_DECLARED.compact.approxTokens, min: 50000, sessions: [{ key: 'qq:group:10001', inputTokens: 680000, lastAttemptAt: null }, { key: 'qq:group:10002', inputTokens: 120000, lastAttemptAt: null }] });
           case '/api/roles/defaults': return json({ ok: true, current: '小鲸鱼', defaults: [{ name: '傲娇助手', exists: !!state.restoredTsundere, modified: false }, { name: '小鲸鱼', exists: true, modified: !state.restoredWhale }] });
           case '/api/stickers/describe': return json({ ok: true, total: 21, undescribed: state.stickerDescribed ? 0 : 10, running: false, progress: { done: 0, total: 0 }, last: state.stickerDescribed ? { ok: true, text: '补好 10 张，其中 2 张偏凶或带粗口，已标「慎用」，所有表情都有说明了' } : null, blocker: '', model: 'deepseek-flash', max: 20 });
           // state/ 的 ACL 收紧结果：用离线示例值演示「未收紧」的告警条（Windows 上未提权时的真实情况）
@@ -1864,7 +1888,14 @@ export async function startConsoleFixture({ port = 0, original = false, htmlPath
             const raw = String(body.agentPreset ?? '');
             state.sessionPresetModes = { ...(state.sessionPresetModes ?? {}), [key]: raw === 'agent-default' ? 'agent-default' : raw === 'injected' ? 'injected' : '' };
           }
-          if (body.behavior !== undefined) state.sessionBehaviors = { ...(state.sessionBehaviors ?? {}), [key]: String(body.behavior ?? '') || 'inherit' };
+          // 会话档案的行为覆盖：空值 = 清掉（回到平台默认），对象 = 这一条的覆盖。
+          if (body.behavior !== undefined) {
+            const next = body.behavior;
+            const map = { ...(state.sessionBehaviors ?? {}) };
+            if (!next || typeof next !== 'object') delete map[key];
+            else map[key] = next;
+            state.sessionBehaviors = map;
+          }
           if (body.permission !== undefined) state.sessionPermissions = { ...(state.sessionPermissions ?? {}), [key]: String(body.permission ?? '') || 'inherit' };
           return json({ ok: true, key, permission: fixturePermissionState(state, key), accessPersisted: true });
         }
@@ -1952,7 +1983,8 @@ export async function startConsoleFixture({ port = 0, original = false, htmlPath
             return json({ ok: true, ...state.compact, approxTokens: FIXTURE_DSH_DECLARED.compact.approxTokens });
           }
           case '/api/roles/assign': {
-            if (!/^(?:[a-z][a-z0-9-]{0,15}:)?(group|private):[1-9]\d*$/.test(String(body.key ?? ''))) return json({ ok: false, error: '会话格式应为 qq:group:群号 或 qq:private:QQ号' }, 400);
+            // 统一会话文法：平台不可省略（真实 bridge 的 resolveSendTarget 同口径）。
+            if (!/^[a-z][a-z0-9-]{0,15}:(group|private):[1-9]\d*$/.test(String(body.key ?? ''))) return json({ ok: false, error: '会话格式应为 qq:group:群号 或 qq:private:QQ号' }, 400);
             if (body.use === 'default') delete state.roleByKey[body.key];
             else if (body.use === 'off') state.roleByKey[body.key] = null;
             else if (body.use === 'role' && state.roles.includes(body.role)) state.roleByKey[body.key] = body.role;
@@ -2211,6 +2243,8 @@ export async function startConsoleFixture({ port = 0, original = false, htmlPath
       unknownRequests.push({ method, path });
       return json({ ok: false, error: `Unimplemented fixture route: ${method} ${path}` }, 404);
     } catch (error) {
+      // 500 说明夹具自己炸了：把路由和栈打到 stderr，免得只能看到浏览器里一句 Bad Request。
+      console.error(`夹具处理失败：${method} ${path}\n${error?.stack ?? error}`);
       json({ ok: false, error: error.message }, 500);
     }
   });

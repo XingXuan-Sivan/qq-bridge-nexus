@@ -9,7 +9,7 @@
  * v2 把「哪个平台 + 它怎么连」收进一张按 id 索引的表：
  *
  *   platforms: {
- *     active: { user: 'qq', agent: 'dsh' },
+ *     active: { user: '<平台 id>', agent: 'dsh' },
  *     users:  { qq:  { account: '', transport: {…}, options: {…} } },
  *     agents: { dsh: { endpoint: {…}, options: {…} } },
  *   }
@@ -27,17 +27,21 @@
  *   3. `active` 指向不存在的 id 时**不静默回退**：保留原值，由统一注册表的
  *      `active_unregistered` 诊断和启动期的明确报错把它暴露出来。
  *
- * v4 的用户平台条目带 `defaultBehavior`：该平台新建、或行为未指定的会话挂哪份行为档案。
- * 它是**条目级键**，与 `enabled` 同级，不进 `options` —— 适配器收到一个与它无关的键
- * 只会在自己那里报未知字段。空串表示不挂行为。预设与权限条目不在这里：前者由桥接
- * 注入一份，后者来自执行体自带的目录。
+ * 用户平台条目的行为不在这里：话术与四组行为取值由平台目录下的 `platform.yml`（`behavior` 段）
+ * 与 `behavior.md` 承担，会话档案只在需要时做覆盖。条目级只有「连哪、开不开」。
  */
 
 /** 当前配置结构版本。缺失或小于它即视为旧结构，需要迁移。 */
 export const CONFIG_VERSION = 4;
 
-/** v1 没有「Agent 平台选择」这一项：`dsh.*` 段就是 DSH 自己的。 */
+/**
+ * 配置缺省初值：只在旧配置里根本没有 `platforms.active.user` 时用来指一个平台。
+ * 它**不参与会话标识解析** —— 会话标识里的平台必须写出来（见 `src/session/key.mjs`），
+ * 解析层不会替调用方猜平台。
+ */
 export const DEFAULT_USER_PLATFORM = 'qq';
+
+/** v1 没有「Agent 平台选择」这一项：`dsh.*` 段就是 DSH 自己的。 */
 export const DEFAULT_AGENT_PLATFORM = 'dsh';
 
 /**
@@ -58,10 +62,8 @@ export const AGENT_ENDPOINT_KEYS = Object.freeze([
 /** 平台 id 与会话 key 同一套文法（见 src/session/key.mjs），避免「配置能用、key 写不出」。 */
 const PLATFORM_ID_RE = /^[a-z][a-z0-9-]{0,15}$/;
 const ACCOUNT_RE = /^[a-z0-9][a-z0-9._-]{0,31}$/;
-/** 行为档案 id 与会话 key 同一套文法（`profiles/platforms/<id>/behaviors/*.yml` 文件名）。 */
-const BEHAVIOR_ID_RE = /^[a-z][a-z0-9-]{1,39}$/;
 /** 平台目录里每个平台自己的几个键；其余键视为「想写 transport/options 但写散了」。 */
-const ENTRY_KEYS = Object.freeze(['account', 'enabled', 'defaultBehavior', 'transport', 'options', 'endpoint']);
+const ENTRY_KEYS = Object.freeze(['account', 'enabled', 'transport', 'options', 'endpoint']);
 
 const isPlainObject = (value) => Boolean(value) && typeof value === 'object' && !Array.isArray(value);
 
@@ -69,13 +71,6 @@ const isPlainObject = (value) => Boolean(value) && typeof value === 'object' && 
 function platformId(raw, fallback) {
   const id = typeof raw === 'string' ? raw.trim().toLowerCase() : '';
   return PLATFORM_ID_RE.test(id) ? id : fallback;
-}
-
-/** 行为档案 id：不合法一律归成空串（= 该平台不挂默认行为）。`none` 显式表示不挂。 */
-function behaviorRef(raw) {
-  const id = typeof raw === 'string' ? raw.trim() : '';
-  if (id === 'none') return 'none';
-  return BEHAVIOR_ID_RE.test(id) ? id : '';
 }
 
 /** 账号名：不合法或空都归成空串（= 该平台的默认账号）。 */
@@ -125,13 +120,10 @@ function normalizeUserEntry(entry) {
   // 写进 options 里会让适配器收到一个与它无关的键。缺省即启用。
   const wanted = src.enabled !== undefined ? src.enabled : merged.enabled;
   delete merged.enabled;
-  // `defaultBehavior` 同理：「这个平台新建的会话默认挂哪份行为」是桥接自己的语义。
-  const behavior = behaviorRef(src.defaultBehavior) || behaviorRef(merged.defaultBehavior);
-  delete merged.defaultBehavior;
   // 已退役的方案指针不能再落在 options 里：那是内核私有语义，不是平台选项。
   delete merged.defaultPlan;
   const { connection, options } = splitByKeys(merged, USER_TRANSPORT_KEYS);
-  return { account: accountName(src.account), enabled: wanted !== false, defaultBehavior: behavior, transport: connection, options };
+  return { account: accountName(src.account), enabled: wanted !== false, transport: connection, options };
 }
 
 function normalizeAgentEntry(entry) {
@@ -211,8 +203,7 @@ export function migrateConfig(raw) {
         || (id === base.active.user ? String(next.runtime?.defaultPlan ?? '').trim() : '');
       if (!legacy) continue;
       const mapped = /^social-v[12]$/.test(legacy) ? legacy : '';
-      base.users[id] = { ...entry, defaultBehavior: mapped };
-      notes.push(`默认方案 ${legacy}（${id}）→ 默认行为 ${mapped || '不挂行为'}`);
+      notes.push(`默认方案 ${legacy}（${id}）→ 已退役（行为改由平台 behavior 段决定）`);
     }
     if (next.runtime && 'defaultPlan' in next.runtime) {
       const runtime = { ...next.runtime };
@@ -304,6 +295,14 @@ export function activeAgentPlatformId(raw) {
 }
 
 /**
+ * 当前活动的用户侧平台 id：自己读 config.json 的独立进程（MCP 脚本等）用它定位
+ * `profiles/platforms/<id>/`，不必自己重做一遍迁移与归一。
+ */
+export function activeUserPlatformId(raw) {
+  return readPlatforms(migrateConfig(raw).config).active.user;
+}
+
+/**
  * 某个平台条目的**扁平**形状：连接参数在前、选项在后。
  *
  * 为什么需要：`configSchema` / 控制台表单 / 迁移前的 `snowluma.*` 都是扁平字段，
@@ -318,11 +317,11 @@ export function flatPlatformEntry(platforms, side, id) {
   }
   const raw = platforms?.users?.[wanted];
   const entry = normalizeUserEntry(raw);
-  // `account` / `enabled` / `defaultBehavior` 都是条目级字段，但它们只对**存在的条目**有意义：
+  // `account` / `enabled` 都是条目级字段，但它们只对**存在的条目**有意义：
   // 缺条目时给空段，不编一个「已启用」让调用方以为这条实例在用。
   const own = raw === undefined
     ? { account: entry.account }
-    : { account: entry.account, enabled: entry.enabled, defaultBehavior: entry.defaultBehavior };
+    : { account: entry.account, enabled: entry.enabled };
   return { ...own, ...entry.transport, ...entry.options };
 }
 

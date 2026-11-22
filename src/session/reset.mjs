@@ -22,7 +22,7 @@ import { sessionIdOf } from './ref.mjs';
  *   bySessionId: Record<string, Map<any, any> | Set<any>>,
  *   pending: Map<string, { timer?: any }>,
  *   cancelPendingEntry: (entry: any) => Promise<any>,
- *   queued: Map<string, any>, queuedHintAt: Map<string, any>, sessionPromises: Map<string, any>,
+ *   sessionPromises: Map<string, any>,
  *   drainPromptQueue: (key: string, reason: string) => void,
  *   approvals: { removeKey: (key: string) => any[], forgetSession: (sid: string) => void },
  *   social: Record<string, Map<any, any> | Set<any>>,
@@ -30,7 +30,6 @@ import { sessionIdOf } from './ref.mjs';
  *   slang: { windows: Map<string, any>, extractionCooldowns: Map<string, any>, submitTimes: Map<string, any> },
  *   wake: { pending: Set<string>, updated: Set<string>, markRead: Set<string>, missCount: Map<string, any> },
  *   mediaStore: Map<string, any>, seenForwardIds: Set<string>,
- *   cancelSocialTimers: (key: string) => void,
  *   clearSocialV2Timers: (key: string) => void,
  *   forgetAgentToken: (key: string) => void,
  *   forgetConversationCaches: (key: string) => void,
@@ -47,9 +46,9 @@ import { sessionIdOf } from './ref.mjs';
  */
 export function createSessionResetter(deps) {
   const {
-    state, bumpEpoch, pending, cancelPendingEntry, queued, queuedHintAt, sessionPromises,
+    state, bumpEpoch, pending, cancelPendingEntry, sessionPromises,
     drainPromptQueue, approvals, social, socialV2, slang, wake, mediaStore, seenForwardIds,
-    cancelSocialTimers, clearSocialV2Timers, forgetAgentToken, forgetConversationCaches,
+    clearSocialV2Timers, forgetAgentToken, forgetConversationCaches,
     forgetRoleSeen, saveSocialV2State, saveState, send, api, withTimeout,
     dshControlTimeoutMs, log,
   } = deps;
@@ -75,14 +74,11 @@ export function createSessionResetter(deps) {
     pending.delete(key);
     for (const e of approvals.removeKey(key)) void cancelPendingEntry({ ...e, kind: 'approval' }).catch(() => {});
     approvals.forgetSession(old);
-    queued.delete(key);
-    queuedHintAt.delete(key);
     sessionPromises.delete(key);
     drainPromptQueue(key, '会话已重置');
     mediaStore.delete(key);
     for (const map of Object.values(social)) map.delete(key);
     for (const map of Object.values(slang)) map.delete(key);
-    cancelSocialTimers(key);
     clearSocialV2Timers(key);
     wake.pending.delete(key);
     wake.updated.delete(key);

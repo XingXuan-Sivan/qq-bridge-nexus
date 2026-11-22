@@ -127,7 +127,7 @@ test('② 桥接：静默时不唤醒、消息照记、私聊不受影响、定�
     // 群里 @ AI：消息记下，不唤醒；标记结束时补唤醒
     const prompts0 = h.calls.prompts.length;
     await h.handleIncoming('group', 456, groupAt('鲸鱼在吗'), h.cfg);
-    await h.sendWakePromptV2('qq:group:456', 'proactiveCheck');
+    await h.sendWakePromptV2('qq:group:456', 'idle');
     await h.sendWakePromptV2('qq:group:456', 'timeout');
     await new Promise((r) => setTimeout(r, 300));
     assert.equal(h.calls.prompts.length, prompts0, '静默期间一次都没唤醒（不花 token）');
@@ -225,7 +225,7 @@ test('④ 「只在被 @ 或私聊时唤醒」档位', async () => {
 
     // 没人找：主动冒泡、睡醒照样不唤醒，发送照样拦
     const prompts0 = h.calls.prompts.length;
-    await h.sendWakePromptV2('qq:group:456', 'proactiveCheck');
+    await h.sendWakePromptV2('qq:group:456', 'idle');
     await h.sendWakePromptV2('qq:group:456', 'timeout');
     await new Promise((r) => setTimeout(r, 200));
     assert.equal(h.calls.prompts.length, prompts0, '没人找时不唤醒');

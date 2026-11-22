@@ -480,7 +480,9 @@ export function renderFields(host, spec, options = {}) {
         out.push(`<section class="card is-group span-all"><details class="settings-group" data-default-open="closed"><summary>${esc(item.label ?? '')}</summary><div class="settings-content">${item.hint ? `<p class="form-section-hint">${esc(item.hint)}</p>` : ''}`);
         sectionClose = '</div></details></section>';
       } else if (item.card === true) {
-        out.push(`<section class="form-section form-section--card"><div class="form-section-head"><h3>${esc(item.label ?? '')}</h3></div>${item.hint ? `<p class="form-section-hint">${esc(item.hint)}</p>` : ''}`);
+        // 卡片式分组直接沿用卡片组件的 surface 变体：边框、圆角、内边距与弹窗里的分组卡同源，
+        // 这里不另写 .form-section 的样式；span-all 让它在两列字段里占满整行。
+        out.push(`<section class="card card--surface span-all"><div class="card-head card-head--plain"><h3>${esc(item.label ?? '')}</h3></div>${item.hint ? `<p class="meta">${esc(item.hint)}</p>` : ''}`);
         sectionClose = '</section>';
       } else {
         out.push(`<fieldset class="form-section"><legend>${esc(item.label ?? '')}</legend>${item.hint ? `<p class="form-section-hint">${esc(item.hint)}</p>` : ''}`);
@@ -941,4 +943,10 @@ export function createForm(root, options = {}) {
 function cssEscape(value) {
   if (globalThis.CSS?.escape) return globalThis.CSS.escape(String(value));
   return String(value).replace(/["\\]/g, '\\$&');
+}
+
+/** 一次性取值：给「画一表单、读一次」的场景用，等价于 createForm(root, { rules }).getValues()。 */
+export function readFields(root, rules = {}) {
+  if (!root) throw new Error('readFields: 缺少根节点');
+  return createForm(root, { rules }).getValues();
 }

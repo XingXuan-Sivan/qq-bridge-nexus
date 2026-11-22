@@ -64,8 +64,12 @@ async function preflight() {
   if (spawnBlocked === null) {
     const probe = harness();
     try {
-      await probe.port.probe();
-      spawnBlocked = false;
+      // probe() 在受限沙箱里不一定抛错：adapter 会把 spawn 失败吞成 { ok: false, error }。
+      // 只认 catch 会让 skip 守卫失效，把三条用例误报成红——两边都要看。
+      const probed = await probe.port.probe();
+      // 失败原因在 detail（{ ok:false, version:'', detail:'spawn EPERM' }），不在 error 上。
+      const detail = String(probed?.error ?? probed?.detail ?? '');
+      spawnBlocked = Boolean(probed && probed.ok === false && /EPERM|not permitted/i.test(detail));
     } catch (error) {
       spawnBlocked = error?.code === 'EPERM' || /EPERM|not permitted/i.test(String(error?.message ?? ''));
     } finally {

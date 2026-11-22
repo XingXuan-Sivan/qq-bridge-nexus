@@ -12,6 +12,7 @@ import {
   stageSuppressed, audienceRole, silenceAllowsStage, silenceAllowsSend,
   manualSilenceStageForReason, manualSilenceSummary,
 } from '../src/manual-silence.mjs';
+import './fixtures/session-grammar.mjs';
 import { normalizeRoleState, serializeRoleState } from '../src/role-per-key.js';
 
 let failed = 0;
@@ -87,7 +88,7 @@ await test('唤醒原因归阶段：被动、主动、定时 AI', () => {
   assert.equal(manualSilenceStageForReason('private'), 'passive');
   assert.equal(manualSilenceStageForReason('atMention:123'), 'passive');
   assert.equal(manualSilenceStageForReason('timeout'), 'proactive');
-  assert.equal(manualSilenceStageForReason('proactiveCheck'), 'proactive');
+  assert.equal(manualSilenceStageForReason('idle'), 'proactive');
   assert.equal(manualSilenceStageForReason('scheduled'), 'scheduledAi');
   assert.equal(manualSilenceStageForReason(undefined), 'passive');
 });

@@ -14,6 +14,8 @@ import {
   createProfile, createSessionDirectoryWriter, loadSessionDirectory, normalizeProfile, keyPath, SESSION_DIR_VERSION,
 } from '../src/session/directory.mjs';
 import { migrateSessionProfiles } from '../src/session/migrate.mjs';
+// 会话文法必须先登记：directory 的 keyPath/normalizeProfile 都走 parseKey，未登记时一律返回 null。
+import './fixtures/session-grammar.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(here, '..');
@@ -116,7 +118,7 @@ test('迁移：allow/deny、allowAllWhenEmpty、人格/提示词/唤醒/绑定�
     wakeConfigs: { 'qq:group:2': { mode: 'active' } },
     now: () => 1000,
   };
-  const out = migrateSessionProfiles(input);
+  const out = migrateSessionProfiles({ ...input, platform: 'qq' });
   assert.deepEqual(out.defaults, { passive: 'deny', proactive: 'deny' });
   assert.equal(out.profiles['qq:group:1'].legacyAccess.access.passive, 'allow');
   assert.equal(out.profiles['qq:group:1'].legacyAccess.access.proactive, 'allow');
@@ -126,38 +128,47 @@ test('迁移：allow/deny、allowAllWhenEmpty、人格/提示词/唤醒/绑定�
   assert.equal(out.profiles['qq:group:1'].prompt.initialText, '技术群');
   assert.deepEqual(out.profiles['qq:group:2'].wake.config, { mode: 'active' });
   assert.deepEqual(out.sessions['qq:group:1'], { instance: '', sessionId: 'session-1' });
-  const emptyAll = migrateSessionProfiles({ allowGroups: [], allowPrivate: [], allowAllWhenEmpty: true, now: () => 1 });
+  const emptyAll = migrateSessionProfiles({
+    allowGroups: [], allowPrivate: [], allowAllWhenEmpty: true, platform: 'qq', now: () => 1,
+  });
   assert.deepEqual(emptyAll.defaults, { passive: 'allow', proactive: 'allow' });
 });
 
 test('keyPath 与 normalizeProfile 的边界', () => {
-  assert.equal(keyPath('group:123'), 'qq/group/123.json');
+  assert.equal(keyPath('qq:group:123'), 'qq/group/123.json');
   assert.equal(keyPath('qq:private:9'), 'qq/private/9.json');
   assert.equal(keyPath('bad'), null);
   const fresh = normalizeProfile({ version: 2, key: 'qq:group:1' }, { key: 'qq:group:1' });
-  assert.equal(fresh.behavior, 'inherit');
+  // 行为档案层已随统一会话模型删除：会话级 `behavior` 只剩「覆盖对象 or null（跟随平台默认）」。
+  assert.equal(fresh.behavior, null);
   assert.equal(fresh.agentPreset, 'injected');
   assert.equal(normalizeProfile({ version: 2, key: 'qq:group:2' }, { key: 'qq:group:1' }), null);
 });
 
-test('旧档案的 planId / mode 只改写行为，直通档迁移成 agent-default', () => {
+test('旧档案的 planId / mode 不再改写行为，direct 能力档迁移成 agent-default', () => {
+  // 「行为档案」能力（planId / mode → 预置行为名）已随统一会话模型删除：
+  // 行为改由平台 behavior.yml + 会话覆盖对象决定，覆盖点转移到 scripts/test-behavior.mjs
+  // 与 src/session/behavior.mjs 的合并/校验用例。这里只保留字段迁移可观测的部分。
   const byPlan = normalizeProfile({ version: 2, key: 'qq:group:1', planId: 'social-v2' }, { key: 'qq:group:1' });
   assert.equal(byPlan.agentPreset, 'injected');
-  assert.equal(byPlan.behavior, 'social-v2');
-  // 没有 planId 的老档案只有 mode：行为能改写，注入预设继续跟随全局默认。
+  assert.equal(byPlan.behavior, null);
+  // 老档案的 mode 同样只剩历史字段，读档后 behavior 仍是 null（跟随平台默认）。
   const byMode = normalizeProfile({ version: 2, key: 'qq:group:1', mode: 'reserved' }, { key: 'qq:group:1' });
-  assert.equal(byMode.behavior, 'social-v1');
+  assert.equal(byMode.behavior, null);
   // 老档案的 direct 能力档 = 直通，升级后必须仍然是直通。
   const direct = normalizeProfile({ version: 3, key: 'qq:group:1', capability: 'direct', behavior: 'none' }, { key: 'qq:group:1' });
   assert.equal(direct.agentPreset, 'agent-default');
-  assert.equal(direct.behavior, 'none');
-  // 新字段写了就用新字段，旧字段不再参与。
+  // 旧的预设名（字符串）不是合法覆盖对象，读档时归一成 null，而不是把坏值带进运行时。
+  assert.equal(direct.behavior, null);
+  // 新字段写了就用新字段；覆盖对象原样保留（只覆盖写了的字段）。
   const explicit = normalizeProfile(
-    { version: 4, key: 'qq:group:1', capability: 'direct', agentPreset: 'injected', behavior: 'none' },
+    {
+      version: 4, key: 'qq:group:1', capability: 'direct', agentPreset: 'injected', behavior: { wake: { at: false } },
+    },
     { key: 'qq:group:1' },
   );
   assert.equal(explicit.agentPreset, 'injected');
-  assert.equal(explicit.behavior, 'none');
+  assert.deepEqual(explicit.behavior, { wake: { at: false } });
 });
 
 let failed = 0;

@@ -115,12 +115,12 @@ const at = mon('20:00');
 const ingest = (target, seq, turn, step, u, extra = {}) =>
   target.ingestSample({ sessionId: 's1', seq, turn, step, at, model: 'deepseek-flash', usage: u, ...extra });
 
-let ledger = freshLedger({ resolveKey: (sid) => (sid === 's1' ? 'group:100' : undefined) });
+let ledger = freshLedger({ resolveKey: (sid) => (sid === 's1' ? 'qq:group:100' : undefined) });
 
 // 同一 (turn, step, retry) 后到的采样应覆盖，而不是累加
 ingest(ledger, 10, 1, 1, usage(1000, 50, 0));
 ingest(ledger, 11, 1, 1, usage(1200, 80, 4000));
-let conv = ledger.conversation('group:100');
+let conv = ledger.conversation('qq:group:100');
 assert(conv.turns.length === 1, '同一 (turn, step) 只有一行逐轮明细（流式被结算覆盖）');
 assert(conv.turns[0].buckets.cacheMiss === 1200 && conv.turns[0].buckets.output === 80,
   '覆盖语义：保留后到样本的 1200/80');
@@ -128,7 +128,7 @@ assert(conv.turns[0].steps === 1, 'steps 计为该回合的采样条数（1）')
 
 // 同回合第二个 step 累加
 ingest(ledger, 12, 1, 2, usage(300, 20, 100));
-conv = ledger.conversation('group:100');
+conv = ledger.conversation('qq:group:100');
 assert(conv.turns[0].steps === 2, '同回合第 2 个 step 计入同一行');
 assert(conv.turns[0].buckets.cacheMiss === 1500 && conv.turns[0].buckets.output === 100, '同回合跨 step 累加');
 assert(conv.turns.length === 1, '两个 step 仍是同一轮对话');
@@ -138,34 +138,34 @@ const before = ledger.recent(50).length;
 ingest(ledger, 11, 1, 1, usage(1200, 80, 4000));
 ingest(ledger, 12, 1, 2, usage(300, 20, 100));
 assert(ledger.recent(50).length === before, '重连重放同样的事件不新增采样（幂等）');
-conv = ledger.conversation('group:100');
+conv = ledger.conversation('qq:group:100');
 assert(conv.turns[0].buckets.cacheMiss === 1500, '重放后用量不翻倍');
 
 // 旧快照不得覆盖新数据：seq 更旧、以及 seq 相等但内容不同，都必须被拒绝
 ingest(ledger, 5, 1, 1, usage(1, 1, 0));
-conv = ledger.conversation('group:100');
+conv = ledger.conversation('qq:group:100');
 assert(conv.turns[0].buckets.cacheMiss === 1500, 'seq 更旧的采样被拒绝（不回退）');
 ingest(ledger, 11, 1, 1, usage(1, 1, 0));
-conv = ledger.conversation('group:100');
+conv = ledger.conversation('qq:group:100');
 assert(conv.turns[0].buckets.cacheMiss === 1500, 'seq 相等但内容不同的采样被拒绝（只信严格更新的 seq）');
 
 // 重试轴已下沉到适配器：样本自带 retry 序号，账本只认结果字段
 ingest(ledger, 20, 2, 1, usage(500, 10, 0));
 ingest(ledger, 22, 2, 1, usage(600, 12, 0), { retry: 1 });
-conv = ledger.conversation('group:100');
+conv = ledger.conversation('qq:group:100');
 const t2 = conv.turns.find((r) => r.turn === 2);
 assert(t2.buckets.cacheMiss === 1100 && t2.buckets.output === 22, '同一 step 的第二次请求（retry=1）另算一次');
 assert(t2.attempts === 1, '重试次数被记录');
 
 // 基线：权威总量 = 基线 + 基线之后的增量
-ledger = freshLedger({ resolveKey: () => 'group:100' });
+ledger = freshLedger({ resolveKey: () => 'qq:group:100' });
 ledger.ingestBaseline({ sessionId: 's1', tokenUsage: { uncachedInputTokens: 5000, outputTokens: 500, cacheReadTokens: 50000, cacheWriteTokens: 0 }, asOfSeq: 100, at: mon('20:00'), model: 'deepseek-flash' });
 // seq <= 100 的采样属于基线范围，只进逐轮明细、不再计入总量
 ingest(ledger, 80, 1, 1, usage(5000, 500, 50000));
 // seq > 100 的采样是增量
 ingest(ledger, 120, 2, 1, usage(1000, 100, 0));
 let sum = ledger.summary();
-let c = sum.conversations.find((x) => x.key === 'group:100');
+let c = sum.conversations.find((x) => x.key === 'qq:group:100');
 assert(c.buckets.cacheMiss === 6000, '权威总量 = 基线 5000 + 增量 1000');
 assert(c.buckets.cacheHit === 50000, '基线命中量计入总量');
 assert(c.buckets.output === 600, '基线输出计入总量');
@@ -177,7 +177,7 @@ assert(near(sum.totals.cost, c.cost, 1e-9), '全局合计 = 各会话之和');
 assert(sum.totals.cacheHitRate > 0.85, `缓存命中率按输入桶计算（${(sum.totals.cacheHitRate * 100).toFixed(1)}%）`);
 
 // 峰谷混算：同一会话内高峰与空闲的采样各按各的档位
-ledger = freshLedger({ resolveKey: () => 'group:100' });
+ledger = freshLedger({ resolveKey: () => 'qq:group:100' });
 ingest(ledger, 10, 1, 1, usage(1e6, 1e6, 0), { at: mon('10:00') }); // 高峰：1 + 4 → ×2
 ingest(ledger, 20, 2, 1, usage(1e6, 1e6, 0), { at: mon('20:00') }); // 空闲：1 + 4
 c = ledger.summary().conversations[0];
@@ -186,14 +186,14 @@ assert(near(c.byTier.peak, 10) && near(c.byTier.off, 5), '高峰期/空闲期花
 
 // ── 9. 半行容错 ─────────────────────────────────────────────────────────
 fs.appendFileSync(ledgerFile, '{"k":"turn","sid":"s1","turn":9,"ste', 'utf8');
-ledger = createTokenLedger({ file: ledgerFile, getPriceTable: () => PRICE, resolveKey: () => 'group:100' });
+ledger = createTokenLedger({ file: ledgerFile, getPriceTable: () => PRICE, resolveKey: () => 'qq:group:100' });
 assert(ledger.stats().droppedLines === 1, '进程中断留下的半行被跳过而不是让账本读不出来');
 assert(ledger.summary().conversations.length === 1, '半行之后仍能读出既有数据');
 
 // ── 10. 压缩与淘汰 ──────────────────────────────────────────────────────
 // 逐轮明细超过上限时必须真的淘汰（否则每次采样都会整文件重写），
 // 但**累计总量必须精确**——即使这个会话没有投影基线。
-ledger = freshLedger({ resolveKey: () => 'group:100', maxLines: 20 });
+ledger = freshLedger({ resolveKey: () => 'qq:group:100', maxLines: 20 });
 for (let i = 0; i < 30; i += 1) {
   ingest(ledger, 1000 + i, i + 1, 1, usage(10, 1, 0), { at: mon('20:00') });
 }
@@ -206,12 +206,12 @@ assert(afterEvict.buckets.cacheMiss === 300, `淘汰后累计未命中输入仍�
 assert(afterEvict.buckets.output === 30, `淘汰后累计输出仍为 30（实得 ${afterEvict.buckets.output}）`);
 assert(near(afterEvict.cost, expectEvictCost, 1e-9), `淘汰后累计花费不变（实得 ${afterEvict.cost.toFixed(8)} 期望 ${expectEvictCost.toFixed(8)}）`);
 assert(afterEvict.unattributedCost > 0, '被淘汰的回合归入「未逐轮归属」而不是凭空消失');
-const reloaded = createTokenLedger({ file: ledgerFile, getPriceTable: () => PRICE, resolveKey: () => 'group:100' });
+const reloaded = createTokenLedger({ file: ledgerFile, getPriceTable: () => PRICE, resolveKey: () => 'qq:group:100' });
 assert(reloaded.stats().samples === stats.samples, '淘汰后重新载入不丢采样');
 assert(near(reloaded.summary().totals.cost, afterEvict.cost, 1e-9), '淘汰结果的累计花费可跨重启复现');
 
 // ── 10b. 读取路径是单遍索引：总量不随采样数二次膨胀 ─────────────────────
-ledger = freshLedger({ resolveKey: () => 'group:100', maxLines: 5000 });
+ledger = freshLedger({ resolveKey: () => 'qq:group:100', maxLines: 5000 });
 for (let turn = 1; turn <= 40; turn += 1) {
   for (let step = 1; step <= 5; step += 1) {
     ingest(ledger, turn * 100 + step, turn, step, usage(100, 10, 0), { at: mon('20:00') });
@@ -222,12 +222,12 @@ assert(multi.conversations.length === 1 && multi.conversations[0].turns === 40,
   `40 轮 × 5 步聚合成 40 行逐轮明细（实得 ${multi.conversations[0]?.turns}）`);
 assert(multi.totals.steps === 200, `步数统计正确（实得 ${multi.totals.steps}）`);
 assert(multi.totals.buckets.cacheMiss === 40 * 5 * 100, '多轮多步累计正确');
-const detail = ledger.conversation('group:100');
+const detail = ledger.conversation('qq:group:100');
 assert(detail.turns.length === 40 && detail.turns[0].turn === 40, '逐轮明细按回合倒序返回');
 
 // ── 11. 走势分桶（series） ───────────────────────────────────────────────
 // 三条不能错的性质：空桶补零（否则图会撒谎）、桶的峰谷档位、图与数字自洽。
-ledger = freshLedger({ resolveKey: () => 'group:100' });
+ledger = freshLedger({ resolveKey: () => 'qq:group:100' });
 const sBase = Date.parse('2026-03-02T09:00:00+08:00'); // 周一 09:00 = 高峰窗口起点
 const sAt = sBase + 6 * 3600_000;                      // 观察时刻
 const emitAt = (ms, turn, step, u) => ledger.ingestSample({
@@ -304,7 +304,7 @@ try { fs.unlinkSync(ledgerFile); } catch { /* 第一次跑没有文件 */ }
 ledger = createTokenLedger({
   file: ledgerFile,
   getPriceTable: () => currentTable.value,
-  resolveKey: () => 'group:100',
+  resolveKey: () => 'qq:group:100',
   maxLines: 20,
 });
 for (let turn = 1; turn <= 25; turn += 1) {
@@ -332,8 +332,8 @@ partial = ledger.summary();
 assert(near(partial.totals.cost, flashOnly + sidePriced, 1e-9),
   `补价后历史金额立即重算（实得 ${partial.totals.cost} 期望 ${flashOnly + sidePriced}）`);
 assert(partial.totals.unpriced === false && partial.totals.unpricedTokens === 0, '补完价目后不再有未计价 token');
-assert(near(ledger.conversation('group:100').cost, partial.totals.cost, 1e-9), '会话视图与合计同一口径');
-const reread = createTokenLedger({ file: ledgerFile, getPriceTable: () => currentTable.value, resolveKey: () => 'group:100' });
+assert(near(ledger.conversation('qq:group:100').cost, partial.totals.cost, 1e-9), '会话视图与合计同一口径');
+const reread = createTokenLedger({ file: ledgerFile, getPriceTable: () => currentTable.value, resolveKey: () => 'qq:group:100' });
 assert(near(reread.summary().totals.cost, partial.totals.cost, 1e-9), '补价后的金额跨重启仍可复现');
 
 // ── reset ───────────────────────────────────────────────────────────────
@@ -342,7 +342,7 @@ assert(ledger.summary().conversations.length === 0, 'reset 清空内存态');
 assert(fs.readFileSync(ledgerFile, 'utf8') === '', 'reset 清空磁盘日志');
 
 // ── 样本的形状守卫 ─────────────────────────────────────────────────────
-ledger = freshLedger({ resolveKey: () => 'group:100' });
+ledger = freshLedger({ resolveKey: () => 'qq:group:100' });
 assert(ledger.ingestSample({ sessionId: 's1', turn: 1, step: 1, at, usage: usage(100, 10) }) === true,
   '有 turn / step / usage 的样本被接受');
 assert(ledger.ingestSample({ sessionId: 's1', step: 1, at, usage: usage(100, 10) }) === false,
@@ -352,7 +352,7 @@ assert(ledger.ingestSample({ sessionId: 's1', turn: 1, step: 1, at, usage: usage
 
 // ── 没带模型名的采样：只计 token、不计钱 ────────────────────────────────
 // 宁可留缺口也不猜价：模型名缺失时无法确定申报的单价，不能拿别的模型顶上。
-ledger = freshLedger({ resolveKey: () => 'group:100' });
+ledger = freshLedger({ resolveKey: () => 'qq:group:100' });
 ledger.ingestSample({ sessionId: 's1', seq: 1, turn: 1, step: 1, at, usage: usage(1000, 100) });
 const unpricedTotals = ledger.summary().totals;
 assert(near(unpricedTotals.cost, 0) && unpricedTotals.unpriced === true, '没带模型名的采样计入 token 但不计价');

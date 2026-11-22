@@ -1,118 +1,137 @@
-// 会话标识的基础形态：`<platform>[@<account>]:<type>:<id>`，同时兼容旧的 `group:<id>`。
-// 地址维度（账号、非数字 id、跨平台隔离）的回归在 test-session-key-address.mjs。
-// 跑 `node scripts/test-session-key.mjs`。
+// 会话标识文法：<platform>[@<account>]:<type>:<id>，平台与类型都必须由平台声明。
 import test from 'node:test';
 import assert from 'node:assert/strict';
-
 import {
-  DEFAULT_PLATFORM,
+  canonicalKey,
   configureKeys,
+  directTypeOf,
   formatKey,
+  groupTypeOf,
+  idNumOfKey,
   idOfKey,
+  isGroupKey,
+  isPrivateKey,
   isSessionKey,
-  key,
-  keyFormat,
+  key as buildKey,
+  keyFor,
   kindOfKey,
-  legacyToKey,
+  normalizeKey,
   parseKey,
-  platformOfConfig,
   platformOfKey,
+  requireKey,
+  sameConversationType,
   sameSession,
+  shapeOfKey,
+  shapeOfType,
 } from '../src/session/key.mjs';
 
-test('formatKey：正常组装，id 支持数字与数字字符串', () => {
-  assert.equal(formatKey('qq', 'group', 100000003), 'qq:group:100000003');
-  assert.equal(formatKey('tg', 'private', '1000000002'), 'tg:private:1000000002');
+const QQ = { group: 'group', private: 'direct' };
+const configure = () => configureKeys({ platform: 'qq', types: QQ });
+
+test('① formatKey：平台 + 类型 + id（数字 id 去前导零）', () => {
+  configure();
+  assert.equal(formatKey('qq', 'group', '123'), 'qq:group:123');
+  assert.equal(formatKey('qq', 'private', '0456'), 'qq:private:456');
+  assert.equal(formatKey({ platform: 'qq', type: 'private', id: 42 }), 'qq:private:42');
+  assert.equal(formatKey('qq', 'group', '123', 'bot'), 'qq@bot:group:123');
+  // 非数字 id 原样保留（@username、直播间号都不是数字）。
+  assert.equal(formatKey('qq', 'group', 'live-42'), 'qq:group:live-42');
 });
 
-test('formatKey：类型是开放的，平台名/id 不合法时抛错，不产出半成品 key', () => {
-  // 类型不再枚举：平台自有类型（channel / thread / live）原样写进 key。
-  assert.equal(formatKey('tg', 'channel', '@some_channel'), 'tg:channel:@some_channel');
-  assert.equal(formatKey('qq', 'group', '100000003', 'napcat'), 'qq@napcat:group:100000003');
-  assert.throws(() => formatKey('', 'group', 1), /平台名不合法/);
-  assert.throws(() => formatKey('QQ!', 'group', 1), /平台名不合法/);
-  assert.throws(() => formatKey('qq', '1group', 1), /类型不合法/);
-  assert.throws(() => formatKey('qq', 'group', 'a/b'), /id 不合法/);
-  assert.throws(() => formatKey('qq', 'group', ''), /id 不合法/);
+test('② 类型必须由平台声明，平台必须已登记', () => {
+  configure();
+  assert.throws(() => formatKey('qq', 'channel', '1'), /会话 key 的类型未在该平台声明："channel"（qq 已声明：group \/ private）/);
+  assert.throws(() => formatKey('tg', 'group', '1'), /会话 key 的平台未登记：「tg」（先 configureKeys）/);
 });
 
-test('parseKey：新旧形态都能解析，旧形态按默认平台算', () => {
-  const modern = parseKey('qq:group:100000003');
-  assert.equal(modern.platform, 'qq');
-  assert.equal(modern.account, '');
-  assert.equal(modern.kind, 'group');
-  assert.equal(modern.id, '100000003');
-  assert.equal(modern.idNum, 100000003);
-  assert.equal(modern.key, 'qq:group:100000003');
-
-  const legacy = parseKey('group:100000003');
-  assert.equal(legacy.platform, DEFAULT_PLATFORM);
-  assert.equal(legacy.kind, 'group');
-  assert.equal(legacy.id, '100000003');
-
-  const legacyPrivate = parseKey('private:1000000002');
-  assert.equal(legacyPrivate.platform, DEFAULT_PLATFORM);
-  assert.equal(legacyPrivate.kind, 'private');
-  assert.equal(legacyPrivate.id, '1000000002');
+test('③ parseKey 只认完整形态；解析不出来就是 null', () => {
+  configure();
+  assert.deepEqual(parseKey('qq:group:123'), {
+    platform: 'qq', account: '', type: 'group', shape: 'group', id: '123', idNum: 123, key: 'qq:group:123',
+  });
+  assert.equal(parseKey('group:123'), null, '平台不能省略');
+  assert.equal(parseKey('private:456'), null);
+  assert.equal(parseKey('123'), null);
+  assert.equal(parseKey('qq:channel:1'), null, '未声明的类型不认');
+  assert.equal(parseKey('QQ:group:1'), null, '平台名只认小写');
+  assert.equal(parseKey('qq:group:'), null);
+  assert.equal(parseKey('qq:group:a b'), null);
+  assert.equal(parseKey(null), null);
+  assert.equal(parseKey('qq@:group:1'), null, '空的账号段不合法');
 });
 
-test('parseKey：乱七八糟的输入返回 null（不抛错）', () => {
-  for (const bad of ['', 'qq', 'qq:group', 'group:', ':group:1', 'qq:group:a b', 'qq:group:a/b', null, 42, {}]) {
-    assert.equal(parseKey(bad), null, `应拒绝 ${JSON.stringify(bad)}`);
-  }
+test('④ requireKey：给人看的报错带上下文', () => {
+  configure();
+  assert.throws(
+    () => requireKey('group:123', '名单'),
+    /会话标识不合法：「group:123」，期望 <platform>\[@<account>\]:<type>:<id>（名单）/,
+  );
+  assert.throws(() => requireKey('group:123'), /会话标识不合法：「group:123」，期望 <platform>\[@<account>\]:<type>:<id>$/);
+  assert.deepEqual(requireKey('qq:group:1'), {
+    platform: 'qq', account: '', type: 'group', shape: 'group', id: '1', idNum: 1, key: 'qq:group:1',
+  });
 });
 
-test('isSessionKey：只认新形态', () => {
+test('⑤ 归一化与判定', () => {
+  configure();
+  assert.equal(normalizeKey(' qq:group:0456 '), 'qq:group:456');
+  assert.equal(normalizeKey('group:456'), null);
   assert.equal(isSessionKey('qq:group:1'), true);
   assert.equal(isSessionKey('group:1'), false);
+  const parsed = parseKey('qq@bot:group:7');
+  assert.equal(canonicalKey(parsed), 'qq@bot:group:7');
+  assert.equal(platformOfKey('qq:group:1'), 'qq');
+  assert.equal(kindOfKey('qq:private:1'), 'private');
+  assert.equal(idOfKey('qq:group:01'), '1');
+  assert.equal(idNumOfKey('qq:group:01'), 1);
+  assert.equal(shapeOfKey('qq:private:1'), 'direct');
+  assert.equal(isGroupKey('qq:group:1'), true);
+  assert.equal(isPrivateKey('qq:private:1'), true);
+  assert.equal(isPrivateKey('qq:group:1'), false);
 });
 
-test('legacyToKey：旧的加平台前缀，新的原样，坏的返回 null', () => {
-  assert.equal(legacyToKey('group:100000003'), 'qq:group:100000003');
-  assert.equal(legacyToKey('private:1', 'tg'), 'tg:private:1');
-  assert.equal(legacyToKey('qq:group:1'), 'qq:group:1');
-  assert.equal(legacyToKey('nonsense'), null);
+test('⑥ 同一会话按平台 + 账号 + 形状 + id 判定；类型别名也算同形状', () => {
+  configureKeys({ platform: 'qq', types: { group: 'group', private: 'direct', direct: 'direct' } });
+  assert.equal(sameSession('qq:group:1', 'qq:group:1'), true);
+  assert.equal(sameSession('qq:group:1', 'qq@x:group:1'), false, '账号不同就是不同会话');
+  assert.equal(sameSession('qq@a:group:1', 'qq@b:group:1'), false, '不同账号是不同会话');
+  assert.equal(sameSession('qq:group:1', 'qq:group:2'), false);
+  assert.equal(sameConversationType('private', 'direct'), true, 'private 与 direct 同属一对一');
+  assert.equal(sameConversationType('group', 'private'), false);
 });
 
-test('platformOfKey / kindOfKey / idOfKey：新旧一致，id 是字符串', () => {
-  assert.equal(platformOfKey('qq:private:12'), 'qq');
-  assert.equal(platformOfKey('private:12'), 'qq');
-  assert.equal(kindOfKey('group:12'), 'group');
-  assert.equal(idOfKey('qq:group:12'), '12');
+test('⑦ configureKeys 的校验：缺类型表、平台名非法、空表、形状非法', () => {
+  assert.throws(() => configureKeys({ platform: 'qq' }), /会话文法未配置：需要 platform 与 types/);
+  assert.throws(() => configureKeys({ platform: 'BAD NAME', types: QQ }), /会话文法配置的平台名不合法：「BAD NAME」/);
+  assert.throws(() => configureKeys({ platform: 'qq', types: {} }), /平台「qq」的 conversationTypes 为空/);
+  assert.throws(() => configureKeys({ platform: 'qq', types: { group: 'chatroom' } }), /形状不合法：「chatroom」（可选 group \/ direct \/ temp）/);
+  assert.throws(() => configureKeys({}), /会话文法未配置：需要 platform 与 types/);
 });
 
-test('platformOfConfig：缺省 / 非法回落 qq，合法值小写化', () => {
-  assert.equal(platformOfConfig(undefined), 'qq');
-  assert.equal(platformOfConfig({}), 'qq');
-  assert.equal(platformOfConfig({ platform: { id: 'TG' } }), 'tg');
-  assert.equal(platformOfConfig({ platform: { id: 'QQ!' } }), 'qq');
-  assert.equal(platformOfConfig({ platform: { id: '' } }, 'tg'), 'tg');
+test('⑧ 多平台互不借用：tg 的 channel 不是 qq 的类型', () => {
+  configureKeys({ platform: 'qq', types: QQ, platforms: { qq: QQ, tg: { channel: 'group', private: 'direct' } } });
+  assert.equal(typeof shapeOfType('channel'), 'string');
+  assert.equal(formatKey('tg', 'channel', '@some'), 'tg:channel:@some');
+  assert.equal(parseKey('qq:channel:1'), null);
+  assert.equal(shapeOfKey('tg:channel:1'), 'group');
+  assert.equal(shapeOfKey('qq:channel:1'), null);
 });
 
-test('sameSession：同一会话的新旧写法视为相同，不同平台视为不同', () => {
-  assert.equal(sameSession('qq:group:1', 'group:1'), true);
-  assert.equal(sameSession('qq:group:1', 'tg:group:1'), false);
-  assert.equal(sameSession('qq:group:1', null), false);
+test('⑨ 形状助手：按已登记平台推导，歧义时给出 null', () => {
+  configureKeys({ platform: 'qq', types: QQ, platforms: { qq: QQ, tg: { channel: 'group', private: 'direct' } } });
+  assert.equal(directTypeOf('qq'), 'private');
+  assert.equal(groupTypeOf('qq'), 'group');
+  assert.deepEqual(shapeOfType('group'), 'group');
+  assert.deepEqual(shapeOfType('unknown-type'), null);
 });
 
-test('key()：一律带平台前缀，平台非法回落 qq，参数非法抛错', () => {
-  try {
-    assert.equal(key('group', 7), 'qq:group:7');
-    assert.equal(key('private', '42'), 'qq:private:42');
-    configureKeys({ platform: 'tg' });
-    assert.equal(key('group', 7), 'tg:group:7');
-    assert.deepEqual(keyFormat(), { platform: 'tg', account: '', strict: false });
-    configureKeys({ platform: 'BAD NAME' });
-    assert.equal(key('group', 7), 'qq:group:7', '非法平台名回落 qq');
-    assert.throws(() => key('1group', 1), /类型不合法/);
-    assert.throws(() => key('group', 'a b'), /id 不合法/);
-  } finally {
-    configureKeys({});
-  }
-});
-
-test('读取侧兼容：旧形态的缓存键仍能被 parseKey / sameSession 认出', () => {
-  // 磁盘上还有迁移前写下的 `group:<id>`（prompt-blocks / role-seen 等），读取时不能当垃圾丢掉。
-  assert.equal(parseKey('group:100000003')?.platform, 'qq');
-  assert.equal(sameSession('qq:group:100000003', 'group:100000003'), true);
+test('⑩ keyFor 与 key：没有上下文就不要猜平台', () => {
+  configure();
+  assert.equal(keyFor('qq', 'group', '1'), 'qq:group:1');
+  assert.equal(buildKey('group', '1', { platform: 'qq', account: '' }), 'qq:group:1');
+  // 单平台配置下允许用进程默认地址；多平台时必须显式给上下文。
+  configure();
+  assert.equal(buildKey('group', '1'), 'qq:group:1', '单平台直接取进程默认地址');
+  configureKeys({ platform: 'qq', types: QQ, platforms: { qq: QQ, tg: { private: 'direct' } } });
+  assert.throws(() => buildKey('group', '1'), /会话文法未配置：多个平台在跑，请用 withAddress\(\)/);
 });

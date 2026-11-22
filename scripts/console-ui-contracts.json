@@ -153,83 +153,148 @@
     }
   },
   {
-    "method": "PATCH",
-    "path": "/api/platforms/registry/user/qq/config",
+    "method": "PUT",
+    "path": "/api/platforms/qq/behavior",
     "body": {
-      "account": "",
-      "httpUrl": "http://127.0.0.1:3000",
-      "wsUrl": "ws://127.0.0.1:3001",
-      "accessToken": "",
-      "followDiscoveredEndpoint": true,
-      "viaPlatform": false,
-      "silenceWarnMs": 600000,
-      "enabled": true,
-      "defaultBehavior": "social-v1"
-    }
-  },
-  {
-    "method": "PATCH",
-    "path": "/api/platforms/registry/user/qq/config",
-    "body": {
-      "account": "",
-      "httpUrl": "http://127.0.0.1:3000",
-      "wsUrl": "ws://127.0.0.1:3001",
-      "accessToken": "",
-      "followDiscoveredEndpoint": true,
-      "viaPlatform": false,
-      "silenceWarnMs": 600000,
-      "enabled": true,
-      "defaultBehavior": "social-v2"
+      "values": {
+        "private": true,
+        "at": true,
+        "quote": true,
+        "name": true,
+        "question": true,
+        "keyword": [
+          "机器人",
+          "小助手",
+          "ai",
+          "bot"
+        ],
+        "speakerIds": [],
+        "poke": true,
+        "anyMessage": false,
+        "backlog": true,
+        "silenceEnded": true,
+        "idle": false,
+        "probability": 0.05,
+        "replyDelayMs_min": 1200,
+        "replyDelayMs_max": 3000,
+        "presenceWindowMs_min": 0,
+        "presenceWindowMs_max": 0,
+        "probeAfterMs": 360000,
+        "idleAfterMs": 0,
+        "idleEveryMs_min": 0,
+        "idleEveryMs_max": 0,
+        "skipProbability": 0,
+        "idleSkipProbability": 1,
+        "cooldownMs": 0,
+        "ack": "",
+        "commands": true,
+        "slang": "group",
+        "merge": true,
+        "forwardFinal": false,
+        "enabled": true,
+        "maxListCount": 100,
+        "includeInPrompt": true,
+        "promptMaxStickers": 8,
+        "maxBytes": 10485760,
+        "collectEnabled": true,
+        "collectMaxPerMinute": 2,
+        "collectMaxPerHour": 10,
+        "collectMaxRemarkChars": 20,
+        "burstEnabled": true,
+        "burstMaxMessages": 8,
+        "burstIntervalMs_min": 1000,
+        "burstIntervalMs_max": 3000,
+        "longGapProbability": 0.2,
+        "longGapMs_min": 5000,
+        "longGapMs_max": 10000,
+        "maxMessageChars": 500,
+        "maxGapMs": 10000,
+        "gapBaseMs": 800,
+        "gapPerCharMs": 20,
+        "defaultMs": 30000,
+        "minMs": 5000,
+        "maxMs": 600000,
+        "quietMs": 8000,
+        "minQuietAfterNewMs": 10000
+      }
     }
   },
   {
     "method": "PUT",
-    "path": "/api/config/behaviors/social-v1",
+    "path": "/api/platforms/qq/behavior",
     "body": {
-      "data": {
-        "version": 1,
-        "kind": "social-v1",
-        "label": "一代仿真默认行为",
-        "description": "离线示例",
-        "config": {
-          "triggerProbability": 0.2,
-          "contextWindow": 25,
-          "maxReplyChars": 500,
-          "mustReplyKeywords": [
-            "deepseek",
-            "小鲸鱼",
-            "大肥鱼",
-            "鲸鱼",
-            "d指导",
-            "在吗"
-          ],
-          "activeCheckMinMs": 10000,
-          "activeCheckMaxMs": 30000,
-          "activeReplyDelayMinMs": 2000,
-          "activeReplyDelayMaxMs": 8000,
-          "activeDurationEnabled": true,
-          "activeDurationMinMs": 900000,
-          "activeDurationMaxMs": 1800000,
-          "proactiveEnabled": true,
-          "proactiveIdleThresholdMs": 1800000,
-          "proactiveCheckMinMs": 2700000,
-          "proactiveCheckMaxMs": 5400000,
-          "proactiveProbability": 0.2,
-          "idleWindowMs": 360000,
-          "idleRetryProbability": 0.25,
-          "idleRetryWaitMs": 120000,
-          "burstEnabled": true,
-          "burstIntervalMinMs": 1000,
-          "burstIntervalMaxMs": 3000,
-          "longGapProbability": 0.1,
-          "longGapMinMs": 2500,
-          "longGapMaxMs": 5000,
-          "skipProbability": 0.15,
-          "surrenderProbability": 0
-        },
-        "prompt": ""
+      "values": {
+        "private": true,
+        "at": true,
+        "quote": true,
+        "name": true,
+        "question": true,
+        "keyword": [
+          "机器人",
+          "小助手",
+          "ai",
+          "bot"
+        ],
+        "speakerIds": [],
+        "poke": true,
+        "anyMessage": false,
+        "backlog": true,
+        "silenceEnded": true,
+        "idle": false,
+        "probability": 0.05,
+        "replyDelayMs_min": 1200,
+        "replyDelayMs_max": 3000,
+        "presenceWindowMs_min": 0,
+        "presenceWindowMs_max": 0,
+        "probeAfterMs": 360000,
+        "idleAfterMs": 0,
+        "idleEveryMs_min": 0,
+        "idleEveryMs_max": 0,
+        "skipProbability": 0,
+        "idleSkipProbability": 1,
+        "cooldownMs": 0,
+        "ack": "",
+        "commands": true,
+        "slang": "group",
+        "merge": true,
+        "forwardFinal": false,
+        "enabled": true,
+        "maxListCount": 100,
+        "includeInPrompt": true,
+        "promptMaxStickers": 8,
+        "maxBytes": 10485760,
+        "collectEnabled": true,
+        "collectMaxPerMinute": 2,
+        "collectMaxPerHour": 10,
+        "collectMaxRemarkChars": 20,
+        "burstEnabled": true,
+        "burstMaxMessages": 8,
+        "burstIntervalMs_min": 1000,
+        "burstIntervalMs_max": 3000,
+        "longGapProbability": 0.2,
+        "longGapMs_min": 5000,
+        "longGapMs_max": 10000,
+        "maxMessageChars": 500,
+        "maxGapMs": 10000,
+        "gapBaseMs": 800,
+        "gapPerCharMs": 20,
+        "defaultMs": 30000,
+        "minMs": 5000,
+        "maxMs": 600000,
+        "quietMs": 8000,
+        "minQuietAfterNewMs": 10000
       }
     }
+  },
+  {
+    "method": "POST",
+    "path": "/api/platforms/qq/behavior/restore",
+    "body": {}
+  },
+  {
+    "method": "POST",
+    "path": "/api/platforms/qq/behavior/restore",
+    "body": {}
   },
   {
     "method": "PATCH",
@@ -242,8 +307,7 @@
       "followDiscoveredEndpoint": true,
       "viaPlatform": false,
       "silenceWarnMs": 600000,
-      "enabled": true,
-      "defaultBehavior": "social-v2"
+      "enabled": true
     }
   },
   {
@@ -265,10 +329,9 @@
   },
   {
     "method": "PATCH",
-    "path": "/api/sessions/group%3A100003/profile",
+    "path": "/api/sessions/qq%3Agroup%3A100003/profile",
     "body": {
       "agentPreset": "agent-default",
-      "behavior": "social-v1",
       "permission": "read-only"
     }
   },
@@ -276,7 +339,7 @@
     "method": "POST",
     "path": "/api/session/rename",
     "body": {
-      "key": "group:100003",
+      "key": "qq:group:100003",
       "title": "开发群"
     }
   },
@@ -444,8 +507,7 @@
     "method": "POST",
     "path": "/api/test-send",
     "body": {
-      "kind": "group",
-      "id": "123456789",
+      "key": "qq:group:123456789",
       "message": "离线测试，不会发往 QQ。"
     }
   },
@@ -453,7 +515,7 @@
     "method": "POST",
     "path": "/api/console/notify-ai",
     "body": {
-      "key": "private:100001",
+      "key": "qq:private:100001",
       "message": "离线提醒，不会发往 DSH。"
     }
   }

@@ -46,7 +46,10 @@ test('用户侧条目带配置面与运行期两份事实（档案名、工具�
   assert.ok(qq, 'qq 必须能被单独查到');
   assert.equal(qq.source, 'builtin');
   assert.equal(qq.active, true);
-  assert.deepEqual(qq.assets.behaviors, ['social-v1', 'social-v2']);
+  // 行为档案层已随统一会话模型删除：`profiles/platforms/<id>/behaviors/*.yml` 不再存在，
+  // 快照里这一项恒为空；行为改由 platform.yml 的 behavior 段 + 会话覆盖决定
+  // （校验点转移到 test-behavior.mjs 与 test-platform.mjs 的 /api/platforms/:id/behavior）。
+  assert.deepEqual(qq.assets.behaviors, []);
   assert.ok(qq.assets.prompt.active, 'qq 的 prompt.md 存在，应该标为自定义');
   assert.ok(qq.assets.tools.some((tool) => tool.flag === 'sendGroup'), '工具表应随条目带出');
   assert.equal(typeof qq.inbound, 'boolean');

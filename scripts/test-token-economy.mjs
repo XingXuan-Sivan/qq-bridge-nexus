@@ -14,13 +14,18 @@ let tests = 0;
 
 async function test(name, run, { observe = false } = {}) {
   tests++;
-  const h = await bridgeHarness({ behavior: { v2: {
-    wake: { preSleepWaitEnabled: observe, preSleepWaitMs: 1000 },
-    wait: { minMs: 100, maxMs: 2000, minQuietAfterNewMs: 0 },
-    proactive: { enabled: false },
-    sticker: { enabled: false },
-  } } });
-  h.setMode('reserved2');
+  // 这些是社交层运行参数（cfg.socialV2.*），不是会话行为（behavior 四组）：
+  // 行为档案层的 v2 预设已随统一会话模型删除，旧的 behavior.v2 在这里只会被拒收。
+  // 「模式」概念同样删除，原先的 setMode('reserved2') 现在是空操作，不再调用。
+  const h = await bridgeHarness({
+    behavior: {
+      // 等待窗口压到最短：这些用例要在同一次 HTTP 调用里观察到「先静默、再收到新消息」。
+      wait: { minMs: 100, maxMs: 2000, minQuietAfterNewMs: 0, quietMs: 0 },
+      // 表情块不进提示词：这里断言的是记忆/水位的 token 账，不掺表情清单。
+      sticker: { enabled: false },
+    },
+  });
+  h.cfg.socialV2.wake = { ...h.cfg.socialV2.wake, preSleepWaitEnabled: observe, preSleepWaitMs: 1000 };
   const st = h.getSocialV2State(KEY);
   const server = h.startConsoleServer();
   if (!server.listening) await new Promise((resolve) => server.once('listening', resolve));
@@ -179,7 +184,7 @@ await test('wait exposes new messages and grants only their actually observed cu
   assert.deepEqual(seqs(st.unread), []);
 }, { observe: true });
 
-await test('another conversation token, pause, mode and allowlist guards still reject combined close', async ({ h, st, request, append }) => {
+await test('another conversation token, pause and allowlist guards still reject combined close', async ({ h, st, request, append }) => {
   append('protected conversation');
   await request('unread');
   const otherToken = h.getSocialV2State('qq:private:123').agentToken;
@@ -188,9 +193,10 @@ await test('another conversation token, pause, mode and allowlist guards still r
   h.socialV2.paused = true;
   assert.equal((await request('wake-config', { body })).status, 403);
   h.socialV2.paused = false;
+  // 「模式」闸门已随统一会话模型删除：切平台行为不再改变准入，读接口照样按会话闭包放行。
+  // 覆盖点转移到 test-admission.mjs（准入决定谁能跑）与 test-behavior.mjs（行为只有四组字段）。
   h.setMode('chat');
-  assert.equal((await request('wake-config', { body })).status, 403);
-  h.setMode('reserved2');
+  assert.equal((await request('unread')).status, 200, '切行为不再拒绝读接口');
   // 两态单源：把被动白名单清空即等价于「被移出白名单」（空白名单=全部拒绝）。
   h.state.defaults.passive = { mode: 'allow', entries: [] };
   assert.equal((await request('wake-config', { body })).status, 403);
@@ -282,12 +288,15 @@ await test('an in-flight wait cannot write observation into a replaced conversat
   assert.equal((await request('mark-read', { body: { throughSeq: 1 }, token: replacement.agentToken })).status, 400);
 }, { observe: true });
 
-await test('an in-flight wait rechecks mode permission before exposing a new arrival', async ({ h, request, append }) => {
-  append('before mode change');
+await test('an in-flight wait rechecks access before exposing a new arrival', async ({ h, request, append }) => {
+  // 「模式许可」已随统一会话模型删除，等待期间能变的只剩准入：把被动白名单清空等价于被移出准入。
+  // 覆盖点转移到 test-admission.mjs（准入 / canEverRun）与 test-session-proactive.mjs（唤醒面）。
+  const saved = JSON.parse(JSON.stringify(h.state.defaults.passive));
+  append('before access change');
   const waiting = request('wait', { body: { timeoutMs: 1000, quietMs: 0 } });
-  const timer = setTimeout(() => { h.setMode('chat'); append('after mode change'); }, 60);
+  const timer = setTimeout(() => { h.state.defaults.passive = { mode: 'allow', entries: [] }; append('after access revocation'); }, 60);
   let result;
-  try { result = await waiting; } finally { clearTimeout(timer); }
+  try { result = await waiting; } finally { clearTimeout(timer); h.state.defaults.passive = saved; }
   assert.equal(result.status, 403);
   assert.equal(result.data.newMessages, undefined);
 });
@@ -474,14 +483,26 @@ await test('offline wake replay builds a fresh snapshot with the current session
   assert.equal((await request('mark-read', { body: { throughSeq: 2 }, token: st.agentToken })).status, 200);
 });
 
-await test('offline reserved2 wake replay cannot leak into an ordinary chat session', async ({ h, append }) => {
-  append('reserved2 queue message');
+// 原用例是「reserved2 的离线队列不能串进聊天会话」。reserved2 / 聊天模式这层模式闸门已随
+// 统一会话模型删除（见 docs/SESSION_UNIFICATION.md），覆盖点转移到「排队中的唤醒在真正投递时
+// 仍要过一遍准入」：准入不放行就不投，自然也不会串到任何会话。
+await test('a queued wake is re-checked against access when it is finally delivered', async ({ h, append }) => {
+  append('queued while offline');
   h.setReady(false);
   await h.sendWakePromptV2(KEY, 'question');
-  h.setMode('chat');
-  h.setReady(true);
-  await h.flushQueue();
-  assert.equal(h.calls.prompts.length, 0);
+  const saved = JSON.parse(JSON.stringify(h.state.defaults.passive));
+  h.state.defaults.passive = { mode: 'allow', entries: [] };
+  let error = null;
+  try {
+    h.setReady(true);
+    await h.flushQueue();
+  } catch (err) {
+    error = err;
+  } finally {
+    h.state.defaults.passive = saved;
+  }
+  assert.match(String(error?.message ?? ''), /不在准入范围内/, '投递时准入拒绝，排队的唤醒直接失败');
+  assert.equal(h.calls.prompts.length, 0, '投递时准入不放行，排队的唤醒也不发');
 });
 
 await test('real wake delivery inlines compact messages with exact quote and media handles', async ({ h, st, request, append }) => {

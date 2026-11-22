@@ -1,7 +1,7 @@
 // 测试安全版 QQ MCP server：工具清单 + 二代工具令牌闸门 + 发送前的参数/引用校验
 //
 // 需要桥接与 OneBot 在线（conversation_state 的 op=status 会真的去问 OneBot），所以不进 test:audit。
-// 默认模式没有落盘文件：与 bridge.js 的 defaultMode() 同口径 —— 当前用户平台条目的
+// 默认模式没有落盘文件：与 bridge.js 的 defaultBehavior() 同口径 —— 当前用户平台条目的
 // `defaultBehavior` 解析出的行为档案引擎，engine=v2 即二代（reserved2）。
 //
 // 这里所有发送调用都刻意只传「注定被拒」的参数（不存在/非法的引用 id、白名单外目标），
@@ -11,29 +11,21 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
-import { loadBehaviorProfiles, resolveBehavior } from '../src/behaviors/index.mjs';
 import { migrateConfig, readPlatforms } from '../src/config/platforms.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, '..');
 
-/** 无会话上下文的默认模式：平台条目 defaultBehavior → 行为档案引擎（空 = 纯聊天）。 */
-function defaultMode() {
+/** 无会话上下文的默认行为：平台声明的 behavior 段（缺失即内核默认）。 */
+function defaultBehavior() {
   const raw = JSON.parse(fs.readFileSync(path.join(ROOT, 'config.json'), 'utf8'));
   const platforms = readPlatforms(migrateConfig(raw).config);
-  const platformId = platforms.active.user;
-  const behaviorId = String(platforms.users?.[platformId]?.defaultBehavior ?? '');
-  if (!behaviorId) return 'chat';
-  const behaviors = loadBehaviorProfiles({ root: path.join(ROOT, 'profiles', 'platforms', platformId, 'behaviors') });
-  const engine = resolveBehavior(behaviors, behaviorId).engine;
-  if (engine === 'v2') return 'reserved2';
-  if (engine === 'v1') return 'reserved';
-  return 'chat';
+  return { platform: platforms.active.user };
 }
 
 const MODE = (() => {
   try {
-    return defaultMode();
+    return defaultBehavior();
   } catch (error) {
     console.log('⚠️ 默认行为解析失败，按聊天模式处理：', error?.message ?? error);
     return 'chat';
@@ -88,7 +80,7 @@ try {
   });
   console.log('✅ 会话工具声明 key + token:', uncovered.length ? `缺失 ✗ ${uncovered.join('、')}` : '全部 ✓');
 
-  const noToken = await call('read_messages', { op: 'get_prompt', key: 'group:123456789' });
+  const noToken = await call('read_messages', { op: 'get_prompt', key: 'qq:group:123456789' });
   console.log('🚫 无 token 的 admin（op=get_prompt）:', verdict(noToken), textOf(noToken).slice(0, 120));
 
   const sendSchema = JSON.stringify(byName.get('send')?.inputSchema ?? {});

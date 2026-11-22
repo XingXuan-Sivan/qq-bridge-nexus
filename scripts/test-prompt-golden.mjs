@@ -16,14 +16,14 @@ import { bridgeHarness } from './audit-bridge-harness.mjs';
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const FIXTURE = path.join(HERE, 'fixtures', 'wake-prompt-golden.json');
 const CAPTURE = process.argv.includes('--capture');
-const KEY = 'group:1047096216';
+const KEY = 'qq:group:1047096216';
 
 // 覆盖 buildWakePromptV2Core 的每一个 reason 分支，外加默认尾巴。
 const REASONS = [
   'bootstrap',
   'timeout',
   'replyCheck',
-  'proactiveCheck',
+  'idle',
   'memberJoin:member_start',
   'roleRefresh',
   'silenceEnded',

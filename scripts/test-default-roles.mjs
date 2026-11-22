@@ -12,7 +12,7 @@ import { DEFAULT_ROLES_DIR, listDefaultRoles, readDefaultRole, defaultRoleStatus
 import { bridgeHarness } from './audit-bridge-harness.mjs';
 import { readConsoleSource } from './console-source.mjs';
 
-const GROUP = 'group:456';
+const GROUP = 'qq:group:456';
 
 test('① 模块', () => {
   const names = listDefaultRoles();

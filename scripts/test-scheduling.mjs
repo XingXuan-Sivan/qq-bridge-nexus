@@ -7,11 +7,24 @@ import { batchDelayMs, tighterTier } from '../src/scheduling/batching.mjs';
 import { PACING_TIERS, createPacingState, normalizePacingState, pacingSnapshot, refundToken, takeToken } from '../src/scheduling/pacing.mjs';
 import { classifyPendingWake, clearAcknowledgedOverflow, noteOverflow } from '../src/scheduling/cursor.mjs';
 import { batchLimits, resolveSchedulingPolicy, tierOf } from '../src/scheduling/policy.mjs';
-import { groupDefaults } from '../src/behaviors/engines.mjs';
 import { bridgeHarness } from './audit-bridge-harness.mjs';
 
-// 调度默认值的唯一真源：行为引擎定义里的 wake_* 字段（与 bridge 注入的同一份）。
-const WAKE_DEFAULTS = groupDefaults('v2', 'wake');
+// 调度默认值的唯一真源在 src/scheduling/policy.mjs 的 DEFAULT_POLICY（内核内置，未导出）；
+// 这里抄一份同值字面量做断言基准 —— 行为档案层已删除，groupDefaults() 不再存在。
+const WAKE_DEFAULTS = {
+  adaptiveDebounce: true,
+  directBaseMs: 1200,
+  directMaxWaitMs: 3000,
+  ambientBaseMs: 4000,
+  ambientMaxWaitMs: 8000,
+  directBudgetCapacity: 3,
+  directRefillMs: 20000,
+  ambientBudgetCapacity: 6,
+  ambientRefillMs: 300000,
+  backlogEnabled: true,
+  backlogWakeAfter: 3,
+  backlogQuietMs: 60000,
+};
 
 let failures = 0;
 async function test(name, run) {
@@ -178,20 +191,28 @@ await test('策略：clock 与 ambient 共用同一套合批窗口', () => {
 });
 
 // ── 5. 桥接侧接线 ──────────────────────────────────────────────────────────
-// 行为档案的 `wake:` 段会整段替掉 cfg.socialV2.wake，所以节奏与触发条件必须写在
-// behavior 里才能到运行期（写在 config 里会被档案覆盖，测试会变成随机的）。
+// 触发面现在只由平台行为段的 wake 组决定（四组字段 + prompt），会话级 wakeConfig 与行为档案层
+// 都已删除；合批/预算/积压这些「调度策略」参数仍来自 cfg.socialV2.wake（不进行为 schema）。
 const QUIET = {
-  v2: {
-    proactive: { enabled: false },
+  wake: {
+    at: true,
+    name: false,
+    question: false,
+    poke: false,
+    probability: 0,
+    keyword: [],
+    speakerIds: [],
+    anyMessage: false,
+    backlog: true,
+    idle: false,
+    silenceEnded: false,
+  },
+};
+const QUIET_CONFIG = {
+  socialV2: {
     wake: {
       adaptiveDebounce: false,
       ambientMaxWaitMs: 1000,
-      recommendedAtMention: false,
-      recommendedNameMention: false,
-      recommendedQuestion: false,
-      recommendedPoke: false,
-      recommendedProbability: 0,
-      recommendedKeywords: [],
       backlogEnabled: true,
       backlogWakeAfter: 3,
       backlogQuietMs: 0,
@@ -205,7 +226,7 @@ const groupEvent = (messageId, text) => ({
 });
 
 await test('接线：无人点名的消息不进唤醒，积压到阈值才补一次', async () => {
-  const h = await bridgeHarness({ behavior: QUIET });
+  const h = await bridgeHarness({ behavior: QUIET, config: QUIET_CONFIG });
   try {
     h.setMode('reserved2');
     const st = h.getSocialV2State('qq:group:456');
@@ -224,7 +245,7 @@ await test('接线：无人点名的消息不进唤醒，积压到阈值才补�
 });
 
 await test('接线：积压唤醒计数在投递后归零', async () => {
-  const h = await bridgeHarness({ behavior: QUIET });
+  const h = await bridgeHarness({ behavior: QUIET, config: QUIET_CONFIG });
   try {
     h.setMode('reserved2');
     const st = h.getSocialV2State('qq:group:456');
@@ -245,7 +266,7 @@ await test('接线：积压唤醒计数在投递后归零', async () => {
 });
 
 await test('接线：被挤出缓冲的消息在提示词里交代条数与 seq', async () => {
-  const h = await bridgeHarness({ behavior: QUIET });
+  const h = await bridgeHarness({ behavior: QUIET, config: QUIET_CONFIG });
   try {
     h.setMode('reserved2');
     const st = h.getSocialV2State('qq:group:456');
@@ -261,7 +282,7 @@ await test('接线：被挤出缓冲的消息在提示词里交代条数与 seq'
 });
 
 await test('接线：积压唤醒来由写进提示词，并允许不接话', async () => {
-  const h = await bridgeHarness({ behavior: QUIET });
+  const h = await bridgeHarness({ behavior: QUIET, config: QUIET_CONFIG });
   try {
     h.setMode('reserved2');
     const st = h.getSocialV2State('qq:group:456');
@@ -275,7 +296,7 @@ await test('接线：积压唤醒来由写进提示词，并允许不接话', as
 });
 
 await test('接线：合批窗口里升级唤醒原因时按 direct 重算等待', async () => {
-  const h = await bridgeHarness({ behavior: QUIET });
+  const h = await bridgeHarness({ behavior: QUIET, config: QUIET_CONFIG });
   try {
     h.setMode('reserved2');
     const st = h.getSocialV2State('qq:group:456');
@@ -285,9 +306,8 @@ await test('接线：合批窗口里升级唤醒原因时按 direct 重算等待
     }
     assert.equal(st.pendingWakeReason, 'backlog');
     assert.equal(st.pendingWakeBatch?.tier, 'ambient');
-    // 窗口内有人点名：原因升级、档位变 direct
-    st.wakeConfig.mode = 'active';
-    st.wakeConfig.triggers.atMention = true;
+    // 窗口内有人点名：原因升级、档位变 direct。
+    // 点名触发面现在由平台行为段 wake.at 决定（QUIET 里为 true），会话级 wakeConfig 已删除。
     const atEvent = {
       ...groupEvent(7204, '你好'),
       message: [{ type: 'at', data: { qq: '999' } }, { type: 'text', data: { text: '你好' } }],
@@ -301,7 +321,7 @@ await test('接线：合批窗口里升级唤醒原因时按 direct 重算等待
 });
 
 await test('接线：唤醒先等在途入站记账，不从一个还在解析引用的消息身上跨过去', async () => {
-  const h = await bridgeHarness({ behavior: QUIET, fetchDelay: { get_msg: 400 } });
+  const h = await bridgeHarness({ behavior: QUIET, config: QUIET_CONFIG, fetchDelay: { get_msg: 400 } });
   try {
     h.setMode('reserved2');
     const st = h.getSocialV2State('qq:group:456');

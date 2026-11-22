@@ -9,7 +9,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { bridgeHarness } from './audit-bridge-harness.mjs';
 
-const KEY = 'group:1047096216';
+const KEY = 'qq:group:1047096216';
 
 function seedSocial(bridge) {
   bridge.localMemory.add({ key: KEY, category: 'topic', content: '周末去哪玩' });

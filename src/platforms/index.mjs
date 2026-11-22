@@ -5,6 +5,10 @@ import path from 'node:path';
 import YAML from 'yaml';
 import { normalizePromptVars } from '../runtime/prompt-compose.mjs';
 import { normalizePricingPolicy } from '../pricing/policy.mjs';
+import { KERNEL_SHAPES } from '../session/key.mjs';
+import { DEFAULT_BEHAVIOR, normalizeBehavior, behaviorFieldSpecs, applyBehaviorPatch } from '../session/behavior.mjs';
+
+export { behaviorFieldSpecs };
 
 export const PLATFORM_TOOL_RISKS = ['read', 'write', 'send', 'state', 'exec', 'admin'];
 
@@ -48,14 +52,15 @@ export function listPlatforms({ root } = {}) {
     .map((id) => {
       const meta = readYaml(path.join(root, id, 'platform.yml')) ?? {};
       const dir = path.join(root, id);
-      const behaviors = listYamlIds(path.join(dir, 'behaviors'));
       return {
         id,
         label: String(meta.label ?? meta.name ?? id),
         kind: String(meta.kind ?? 'user-platform'),
         source: path.join('profiles', 'platforms', id),
-        behaviors,
-        behaviorCount: behaviors.length,
+        // 平台行为：由 platform.yml 的 behavior 段与同级 behavior.md 承担。
+        behavior: Boolean(meta.behavior),
+        // 会话类型（`{ type: shape }`）：内核只认形状，类型名由平台声明。
+        conversationTypes: meta.conversationTypes ?? null,
         // 话术与配置面：控制台的平台页据此决定画不画「话术」标签与配置表单。
         // 只给布尔，不把文件内容带进列表（内容走各自的读接口）。
         prompt: {
@@ -86,8 +91,243 @@ export function readPlatformTools({ root, id } = {}) {
     .filter((tool) => tool.flag && PLATFORM_TOOL_RISKS.includes(tool.risk));
 }
 
-export function loadPlatform({ root, id } = {}) {
-  const list = listPlatforms({ root });
+/**
+ * 平台声明的会话类型：`{ type: shape }`。
+ *
+ * 内核不认识平台类型名（`group` / `private` / `channel` 都是平台自己的说法），
+ * 只认右边声明的形状；缺省或写错一律抛错——类型表是解析会话标识的前提，不能猜。
+ */
+export function readPlatformConversationTypes({ root, id } = {}) {
+  const platformId = String(id ?? '').trim();
+  const file = path.join(root ?? '', platformId, 'platform.yml');
+  if (!platformId || !fs.existsSync(file)) throw new Error(`平台声明缺失或无法解析：${file}`);
+  const meta = readYaml(file);
+  if (!meta || typeof meta !== 'object' || Array.isArray(meta)) {
+    throw new Error(`平台声明缺失或无法解析：${file}`);
+  }
+  const raw = meta.conversationTypes;
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    throw new Error(`平台「${platformId}」没有声明 conversationTypes：${file}`);
+  }
+  const shapes = new Set(KERNEL_SHAPES);
+  const out = {};
+  for (const [type, shape] of Object.entries(raw)) {
+    const t = String(type ?? '').trim().toLowerCase();
+    if (!/^[a-z][a-z0-9_-]{0,23}$/.test(t)) throw new Error(`平台「${platformId}」的会话类型名不合法：「${type}」`);
+    const s = String(shape ?? '').trim().toLowerCase();
+    if (!shapes.has(s)) {
+      throw new Error(`平台「${platformId}」的会话类型「${t}」形状不合法：「${shape}」（可选 group / direct / temp）`);
+    }
+    out[t] = s;
+  }
+  if (Object.keys(out).length === 0) throw new Error(`平台「${platformId}」的 conversationTypes 为空`);
+  return out;
+}
+
+/**
+ * 平台声明的消息段形状：`segments.at = { type, idKey }`。
+ *
+ * 内核只负责把「@某人」这件事说出来，段的名字与装 id 的字段是平台的事；
+ * 没声明就按内核约定的 `{ type: 'at', idKey: 'id' }` 走。
+ */
+export function readPlatformSegments({ root, id } = {}) {
+  const platformId = String(id ?? '').trim();
+  const file = path.join(root ?? '', platformId, 'platform.yml');
+  if (!platformId || !fs.existsSync(file)) return { at: { type: 'at', idKey: 'id' } };
+  const meta = readYaml(file) ?? {};
+  const raw = meta.segments?.at;
+  const type = String(raw?.type ?? 'at').trim() || 'at';
+  const idKey = String(raw?.idKey ?? 'id').trim() || 'id';
+  return { at: { type, idKey } };
+}
+
+// 平台行为的上一份有效值（按平台 id）：热读失败时沿用，避免「改坏一个字把群聊静音」。
+const BEHAVIOR_LAST_GOOD = new Map();
+
+// 读盘结果的缓存（按「根目录 + 平台 id」）：键是三个文件的 `mtime:size`，任何一个变了就重读。
+// 行为配置会被每个出站、每次表情调用读到，没有这层缓存就是每条消息解析两遍 YAML 与 markdown。
+const BEHAVIOR_READ_CACHE = new Map();
+
+function fileStamp(file) {
+  try {
+    const stat = fs.statSync(file);
+    return `${stat.mtimeMs}:${stat.size}`;
+  } catch {
+    return '-';
+  }
+}
+
+/** 提示词文件里的 `<!-- section: … -->` 分隔行只是编辑器的分段标记，不进正文。 */
+function stripSectionMarkers(text) {
+  return String(text ?? '')
+    .split(/\r?\n/)
+    .filter((line) => !/^<!--\s*\/?\s*section:.*-->\s*$/.test(line.trim()))
+    .join('\n')
+    .trim();
+}
+
+function promptFileOf(raw) {
+  if (typeof raw === 'string' && raw.trim()) return raw.trim();
+  if (raw && typeof raw === 'object' && !Array.isArray(raw) && typeof raw.active === 'string' && raw.active.trim()) {
+    return raw.active.trim();
+  }
+  return 'behavior.md';
+}
+
+/**
+ * 平台默认行为：`platform.yml` 的 `behavior:` 段 + 同级语感提示词文件。
+ *
+ * 每次调用读盘（改完下一轮生效）；校验失败沿用上一份有效值并回报 problems，
+ * 只有从未成功加载过才退回内核 `DEFAULT_BEHAVIOR`。没有 `behavior` 段不算故障：
+ * 新装平台就是「只用内核兜底」。
+ */
+export function readPlatformBehavior({ root, id } = {}) {
+  const platformId = String(id ?? '').trim();
+  if (!platformId) return { behavior: DEFAULT_BEHAVIOR, prompt: '', factory: '', problems: ['平台 id 为空'] };
+  const warn = (message) => console.warn(`⚠️ 平台行为读取失败 ${platformId}：${message}（沿用上一份有效值）`);
+  const fallback = () => {
+    const last = BEHAVIOR_LAST_GOOD.get(platformId);
+    if (last) return { ...last, problems: last.problems.slice() };
+    return { behavior: DEFAULT_BEHAVIOR, prompt: '', factory: '', problems: [] };
+  };
+  const file = path.join(root ?? '', platformId, 'platform.yml');
+  const cacheKey = `${root ?? ''}|${platformId}`;
+  const cached = BEHAVIOR_READ_CACHE.get(cacheKey);
+  if (
+    cached
+    && cached.stamp === fileStamp(file)
+    && cached.promptStamp === fileStamp(cached.promptPath)
+    && cached.factoryStamp === fileStamp(cached.factoryPath)
+  ) {
+    return { ...cached.result, problems: cached.result.problems.slice() };
+  }
+  try {
+    if (!fs.existsSync(file)) throw new Error(`平台声明缺失或无法解析：${file}`);
+    const meta = readYaml(file);
+    if (!meta || typeof meta !== 'object' || Array.isArray(meta)) {
+      throw new Error(`平台声明缺失或无法解析：${file}`);
+    }
+    const raw = meta.behavior;
+    if (raw === undefined || raw === null) {
+      return { behavior: DEFAULT_BEHAVIOR, prompt: '', factory: '', problems: [] };
+    }
+    if (typeof raw !== 'object' || Array.isArray(raw)) {
+      throw new Error(`平台「${platformId}」的 behavior 必须是对象：${file}`);
+    }
+    const { prompt: promptRef, ...groups } = raw;
+    const behavior = normalizeBehavior(groups, { source: `平台「${platformId}」的 behavior` });
+    const promptName = promptFileOf(promptRef);
+    const promptPath = path.join(root ?? '', platformId, promptName);
+    const factoryPath = path.join(root ?? '', platformId, promptName.replace(/\.md$/, '.default.md'));
+    let text = '';
+    let factory = '';
+    const problems = [];
+    if (fs.existsSync(promptPath)) {
+      text = stripSectionMarkers(fs.readFileSync(promptPath, 'utf8'));
+    } else {
+      problems.push(`语感提示词文件缺失：${promptPath}`);
+    }
+    if (fs.existsSync(factoryPath)) factory = stripSectionMarkers(fs.readFileSync(factoryPath, 'utf8'));
+    const result = { behavior, prompt: text, factory, problems };
+    BEHAVIOR_LAST_GOOD.set(platformId, result);
+    BEHAVIOR_READ_CACHE.set(cacheKey, {
+      stamp: fileStamp(file),
+      promptPath,
+      promptStamp: fileStamp(promptPath),
+      factoryPath,
+      factoryStamp: fileStamp(factoryPath),
+      result,
+    });
+    return result;
+  } catch (error) {
+    warn(error?.message ?? String(error));
+    const last = fallback();
+    last.problems.push(error?.message ?? String(error));
+    return last;
+  }
+}
+
+/** 平台行为写盘：behavior 段写 platform.yml，语感提示词写同级 .md 文件。 */
+function yamlScalar(value) {
+  if (typeof value === 'boolean' || typeof value === 'number') return String(value);
+  const text = String(value ?? '');
+  if (text === '') return "''";
+  if (/^[A-Za-z0-9_.-]+$/.test(text) && !/^(true|false|null|yes|no|on|off)$/i.test(text)) return text;
+  return JSON.stringify(text);
+}
+
+function yamlBlock(value, indent) {
+  const pad = ' '.repeat(indent);
+  const lines = [];
+  for (const [key, item] of Object.entries(value ?? {})) {
+    if (Array.isArray(item)) {
+      lines.push(`${pad}${key}: [${item.map((entry) => yamlScalar(entry)).join(', ')}]`);
+    } else if (item && typeof item === 'object') {
+      lines.push(`${pad}${key}:`);
+      lines.push(...yamlBlock(item, indent + 2));
+    } else {
+      lines.push(`${pad}${key}: ${yamlScalar(item)}`);
+    }
+  }
+  return lines;
+}
+
+/** 先写临时文件再改名：中途失败不会留下半个文件。 */
+function writeFileAtomic(file, text) {
+  const temp = `${file}.${process.pid}.tmp`;
+  fs.writeFileSync(temp, text);
+  fs.renameSync(temp, file);
+}
+
+export function writePlatformBehavior({ root = PLATFORMS_ROOT, id, patch, prompt } = {}) {
+  const platformId = String(id ?? '').trim();
+  if (!platformId) throw new Error('平台 id 为空');
+  const dir = path.join(root, platformId);
+  const file = path.join(dir, 'platform.yml');
+  if (!fs.existsSync(file)) throw new Error(`平台声明缺失：${file}`);
+  const meta = readYaml(file) ?? {};
+  // 增量合并：调用方只提交改动过的字段，没提交的保持盘上的值。
+  const current = readPlatformBehavior({ root, id: platformId });
+  const normalized = applyBehaviorPatch(current.behavior, patch ?? {});
+  const lines = fs.readFileSync(file, 'utf8').split(/\r?\n/);
+  const start = lines.findIndex((line) => /^behavior:\s*$/.test(line));
+  if (start < 0) throw new Error(`平台「${platformId}」的 platform.yml 没有 behavior 段：${file}`);
+  let end = start + 1;
+  while (end < lines.length && !/^[A-Za-z_][\w-]*:/.test(lines[end])) end += 1;
+  const promptName = promptFileOf(meta.behavior?.prompt);
+  // prompt 是文件引用，不是行为字段：四组字段单独落，避免与 prompt 键重复。
+  const { prompt: _prompt, ...groups } = normalized;
+  const block = [
+    'behavior:',
+    `  prompt: ${yamlScalar(promptName)}`,
+    ...yamlBlock(groups, 2),
+  ];
+  const next = [...lines.slice(0, start), ...block, ...lines.slice(end)];
+  writeFileAtomic(file, next.join('\n'));
+  // 没提交 prompt 就不碰提示词文件：保存行为不该顺带改写语感层。
+  if (prompt !== undefined) {
+    const promptFile = path.join(dir, promptName);
+    fs.mkdirSync(dir, { recursive: true });
+    writeFileAtomic(promptFile, `${String(prompt).replace(/\r\n/g, '\n').trim()}\n`);
+  }
+  const read = readPlatformBehavior({ root, id: platformId });
+  return read;
+}
+
+/** 语感提示词还原成出厂文件（behavior.default.md）；行为字段不动。 */
+export function restorePlatformBehavior({ root = PLATFORMS_ROOT, id } = {}) {
+  const platformId = String(id ?? '').trim();
+  const dir = path.join(root, platformId);
+  const file = path.join(dir, 'platform.yml');
+  const meta = readYaml(file) ?? {};
+  const promptName = promptFileOf(meta.behavior?.prompt);
+  const factory = path.join(dir, promptName.replace(/\.md$/, '.default.md'));
+  if (!fs.existsSync(factory)) throw new Error(`没有出厂提示词文件：${factory}`);
+  writeFileAtomic(path.join(dir, promptName), fs.readFileSync(factory, 'utf8'));
+  return readPlatformBehavior({ root, id: platformId });
+}
+
+export function loadPlatform({ root, id } = {}) {  const list = listPlatforms({ root });
   const meta = list.find((item) => item.id === id);
   if (!meta) return null;
   return { ...meta, tools: readPlatformTools({ root, id }) };

@@ -1,4 +1,4 @@
-﻿// 不常变的大块只在变化时完整注入（黑话表、表情包策略、平台话术、行为提示词）。全部离线、假数据。
+// 不常变的大块只在变化时完整注入（黑话表、表情包策略、平台话术、行为提示词）。全部离线、假数据。
 //   ① 模块：指纹、第一次完整、没变只给一行、内容变 / 会话换 / 满 N 次 / 满 M 小时 / forget 后重新完整、持久化 0600 不存内容；
 //   ② 端到端：第一次唤醒完整给 → 第二次只给一行 → 改了表情说明重新完整给；引导唤醒总是完整；
 //      群规则照样每次都在；没有计划的旧调用方（测试里直接 buildWakePromptV2）照旧完整给。
@@ -12,6 +12,7 @@ import os from 'node:os';
 import path from 'node:path';
 import http from 'node:http';
 import { blockFingerprint, createBlockTracker, BLOCK_REFS } from '../src/prompt-blocks.js';
+import './fixtures/session-grammar.mjs'; // delivered() 用 parseKey 校验会话 key，纯模块测试要自己登记文法
 import { bridgeHarness } from './audit-bridge-harness.mjs';
 
 const GROUP = 'qq:group:456';

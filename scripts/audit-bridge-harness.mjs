@@ -15,7 +15,6 @@ import * as safeFetch from '../src/safe-fetch.js';
 import * as forward from '../src/forward.js';
 import * as slang from '../src/slang-learner.js';
 import * as sticker from '../src/sticker-lib.js';
-import * as stickerLimits from '../src/lib/sticker-limits.mjs';
 import * as modelPrices from '../src/model-prices.js';
 import * as dshModel from '../src/dsh-model.js';
 import * as quoteForward from '../src/quote-forward.js';
@@ -53,13 +52,15 @@ import { createMcpRuntime } from '../src/extensions/mcp-runtime.mjs';
 import { createExtensionHub } from '../src/extensions/hub.mjs';
 import { ensureHubToken, hubTokenMatches } from '../src/extensions/hub-token.mjs';
 import { AsyncLocalStorage } from 'node:async_hooks';
-import * as behaviorProfileLib from '../src/behaviors/index.mjs';
-import * as behaviorTypeLib from '../src/behaviors/types.mjs';
-import * as behaviorEngineLib from '../src/behaviors/engines.mjs';
 import * as factoryLib from '../src/profiles/factory.mjs';
 import YAML, { parse as parseYaml, stringify as stringifyYaml } from 'yaml';
-import { formatKey, parseKey, platformOfConfig } from '../src/session/key.mjs';
-import { accountOfConfig, configureKeys, key as buildKey, defaultAddress, isGroupKey, isPrivateKey, idOfKey, withAddress } from '../src/session/key.mjs';
+import { directTypeOf, formatKey, groupTypeOf, parseKey, platformOfKey, shapeOfKey, shapeOfType } from '../src/session/key.mjs';
+import { accountOfConfig, configureKeys, key as buildKey, defaultAddress, isGroupKey, isPrivateKey, idOfKey, kindOfKey, withAddress } from '../src/session/key.mjs';
+// 行为四组字段（S-行为）：bridge 直接 import，夹具剥 import 后按同名补回。
+// 会话覆盖 → 平台 behavior 段 → 内核兜底 的合并全在这份纯模块里。
+import { BEHAVIOR_PROMPT_KEY, DEFAULT_BEHAVIOR, mergeBehavior, normalizeBehavior, normalizeBehaviorOverride } from '../src/session/behavior.mjs';
+// 节奏闸门（S-节奏）：七条判定与记账，随机源可注入，纯函数。
+import { isDirectReason, noteSpoken, paceVerdict, resetPace } from '../src/session/pace.mjs';
 import { createCommandRegistry } from '../src/commands/registry.mjs';
 // 内置命令的壳与 /api/commands 组装：夹具剥掉 import，所以要在 sandbox 里补这两项（P7 抽层后新增）。
 import { createBuiltinCommands } from '../src/commands/builtin.mjs';
@@ -68,8 +69,9 @@ import { createSessionResetter } from '../src/session/reset.mjs';
 import { loadSessionState, saveSessionState } from '../src/session/store.mjs';
 // 会话档案目录（P1）：bridge 直接 import，夹具剥 import 后按同名补回。
 import { applyPatch, createProfile, createSessionDirectoryWriter, loadSessionDirectory, normalizeProfile } from '../src/session/directory.mjs';
-import { createAccessConfig, normalizeAccessConfig, normalizeAccessEntries, resolveAccess, resolveAccessSummary, wakeAccessAxis } from '../src/session/access.mjs';
-import { listAgentPlatformDirs, listPlatforms, loadPlatform, readPlatformTools, readAgentPlatformTools, PLATFORM_TOOL_RISKS } from '../src/platforms/index.mjs';
+import { createAccessConfig, normalizeAccessConfig, normalizeAccessEntries, resolveAccess, resolveAccessSummary } from '../src/session/access.mjs';
+import { bumpGeneration, canEverRun, canStartUnprompted, checkSend, classifyDirect, currentGrant, describeGrant, isOwnerKey, markTurnOpen, matchKeywordTrigger, openTurn, releaseTurn, resetAdmission, setOwnerKey } from '../src/session/admission.mjs';
+import { behaviorFieldSpecs, listAgentPlatformDirs, listPlatforms, loadPlatform, readPlatformBehavior, readPlatformConversationTypes, readPlatformSegments, readPlatformTools, readAgentPlatformTools, restorePlatformBehavior, writePlatformBehavior, PLATFORM_TOOL_RISKS } from '../src/platforms/index.mjs';
 // 会话工具卡（S6）：/profile 的 tools 字段由它算，夹具剥 import 后要按同名补回。
 import { sessionToolsCard } from '../src/session/tools.mjs';
 // 配置 v2（C2）：bridge.js 在 loadConfig 里做迁移与派生视图，夹具剥 import 后要按同名补回。
@@ -194,23 +196,18 @@ export async function bridgeHarness({ config = {}, savedState, files = {}, globa
     dsh: { authToken: 'fixture-only' }, ownerQQ: 123,
     allow: { private: ['123'], groups: ['456'] }, consolePort: 0,
     consoleToken: 'fixture-console-token', slang: { enabled: false },
-    // 平台条目的 defaultBehavior 决定「没选行为的会话」挂哪份档案。迁移从旧 `snowluma`
-    // 段搬它；留空等于没有行为，群聊会被当成 Agent 会话挡在准入门外。
-    snowluma: { defaultBehavior: 'social-v2' },
     ...config,
   }));
   if (savedState) fs.writeFileSync(path.join(temp, 'state/sessions.json'), JSON.stringify(savedState));
   // 四层模型（profiles/）整份复制：平台、Agent 平台、运行方案、行为档案都在这里，
   // 只复制单个文件会让平台话术、工具表或方案列表缺项，测试就会读到空目录。
   fs.cpSync(path.join(root, 'profiles'), path.join(temp, 'profiles'), { recursive: true });
-  // 行为档案：测试传入的 behavior 合并进 config 段（兼容旧的 {v1:{...}} / {v2:{...}} 形状）。
-  for (const id of ['social-v1', 'social-v2']) {
-    const file = path.join(temp, 'profiles/platforms/qq/behaviors', `${id}.yml`);
-    const source = parseYaml(fs.readFileSync(file, 'utf8'));
-    // kind 已改为 social-v1/social-v2，旧的 {v1:{...}} / {v2:{...}} 入参按引擎名兜底。
-    const patch = behavior.config ?? behavior[source.kind] ?? behavior[String(source.kind).replace(/^social-/, '')] ?? {};
-    source.config = merge(source.config ?? {}, patch);
-    fs.writeFileSync(file, stringifyYaml(source));
+  // 行为：测试传入的 patch 合并进平台声明的 behavior 段（四组字段 + prompt 文件名）。
+  if (behavior && typeof behavior === 'object' && Object.keys(behavior).length) {
+    const file = path.join(temp, 'profiles/platforms/qq/platform.yml');
+    const doc = parseYaml(fs.readFileSync(file, 'utf8'));
+    doc.behavior = merge(doc.behavior ?? {}, behavior);
+    fs.writeFileSync(file, stringifyYaml(doc));
   }
   // 注册面由平台声明推导，测试要开某个工具就改声明里的 defaultOff，而不是往 config.tools 塞键。
   if (Object.keys(platformTools).length) {
@@ -373,6 +370,13 @@ export async function bridgeHarness({ config = {}, savedState, files = {}, globa
   // 这里补上同一步。必须复用 main() 已读到的这一份，不能重新 loadConfig()：
   // 否则「夹具改 cfg 后引擎热生效」的语义会落到另一个对象上，测试改了等于没改。
   bridgeCfg = cfg;
+  // 夹具直接落到 main() 尾部，不会经过 loadConfig；会话文法要在这里按平台声明登记一次，
+  // 否则 parseKey 一律返回 null（scope / 许可 / 发送都会被判非法）。
+  configureKeys({
+    platform: cfg?.platform?.id ?? 'qq',
+    account: cfg?.platform?.account ?? '',
+    types: readPlatformConversationTypes({ root: PLATFORMS_ROOT, id: cfg?.platform?.id ?? 'qq' }),
+  });
   return {
     ensureSession, ensureSlangLearnerSession, resolvePresetName, deliverPrompt, drainPromptQueue,
     sendToQQ, sendStickerV2, collectStickerV2, handleIncoming, startConsoleServer, cfg: bridgeCfg, state, api: fixtureAgentClient, promptQueues,
@@ -402,9 +406,19 @@ export async function bridgeHarness({ config = {}, savedState, files = {}, globa
       selfUserId = String(id ?? '');
       selfNickname = selfDisplayName.toLowerCase() || 'deepseek';
     },
-    flushQueue, retireSession, sessions, getDshHealth, reconcileDshSessions, rebuildSession,
+    flushQueue: () => flushPromptQueues(), retireSession, sessions, getDshHealth, reconcileDshSessions, rebuildSession,
     profileModelOf, profileModelSignature, modelLabelForKey, sessionCanSeeImages, ensureChatModel,
-    effectiveMode, passiveAllowed, proactiveAllowed,
+    behaviorOf, behaviorNameOf,
+    canEverRun: (k) => canEverRun(k, state),
+    canStartUnprompted: (k) => canStartUnprompted(k, state),
+    sendAllowed,
+    openTurn: (k, extra = {}) => openTurn({ key: k, snapshot: state, ...extra }),
+    checkSend,
+    currentGrant,
+    releaseTurn,
+    bumpGeneration,
+    isOwnerKey,
+    setOwnerKey,
     agentPresetOf, agentPresetPayload, modePreset, passthroughOf,
     permissionPayload, permissionResolvedOf, pinSessionPermission, permissionDrifted, refreshPermissionCatalog,
     promptChannelOf, readAgentPermission, sessionAgentPayload,
@@ -415,13 +429,22 @@ export async function bridgeHarness({ config = {}, savedState, files = {}, globa
     ext, handleNoticeEvent, handleMemberNotice, reconcileConversationMembers, sendOwnerDirect, tryHandleApprovalReply, looksLikeAdminChannelText,
     voiceCfg, voiceLibrary, resolveVoicePathForV2, resolveVoicePathForOperator,
     voiceBudgetCheck, sendVoiceV2, sendVoiceForV2, assertOutboundAuditOk,
-    // 引擎由「会话行为 → 平台条目 defaultBehavior」决定：旧用例用 setMode 切引擎，
-    // 这里统一映射成「改平台默认行为」，不再有第二个全局模式变量。
+    // 单管道之后没有「模式」：reserved2 就是平台默认行为；chat / reserved 是两个历史档位，
+    // 用平台行为的字段表达它们的差别（任何消息都开回合、自动转发最终文字、回复不等延迟）。
     setMode(value) {
-      const behavior = value === 'reserved2' ? 'social-v2' : value === 'reserved' ? 'social-v1' : '';
-      bridgeCfg.platforms = bridgeCfg.platforms ?? {};
-      bridgeCfg.platforms.users = bridgeCfg.platforms.users ?? {};
-      bridgeCfg.platforms.users.qq = { ...(bridgeCfg.platforms.users.qq ?? {}), defaultBehavior: behavior };
+      const patch = value === 'reserved'
+        ? { wake: { probability: 0.1, idle: true } }
+        : value === 'chat'
+          ? { wake: { anyMessage: true, probability: 0 }, pacing: { replyDelayMs: { min: 0, max: 0 } }, delivery: { forwardFinal: true } }
+          : null;
+      if (!patch) return;
+      // 路径要经 harnessTemp 注入：temp 只在 Node 侧的闭包里，VM 里没有这个名字。
+      const file = path.join(harnessTemp, 'profiles/platforms/qq/platform.yml');
+      const doc = parseYaml(fs.readFileSync(file, 'utf8'));
+      const merged = { ...(doc.behavior ?? {}) };
+      for (const [group, fields] of Object.entries(patch)) merged[group] = { ...(merged[group] ?? {}), ...fields };
+      doc.behavior = merged;
+      fs.writeFileSync(file, stringifyYaml(doc));
     },
     setReady(value) { agentReady = value; },
     // 启动侧的一次性初始化（定时器补齐、静默监听）：夹具不跑连接层，由用例显式拉起。
@@ -436,28 +459,24 @@ export async function bridgeHarness({ config = {}, savedState, files = {}, globa
     // bridge.js 的 `import YAML from 'yaml'` 在 VM 里被剥掉，必须按同名补回：
     // 行为档案、平台声明面的读写全走这个默认导出。
     YAML,
-    // 行为档案、行为类型、引擎定义与出厂副本：bridge 直接 import，夹具剥 import 后按同名补回。
-    listBehaviorFiles: behaviorProfileLib.listBehaviorFiles,
-    readBehaviorDocument: behaviorProfileLib.readBehaviorDocument,
-    writeBehaviorData: behaviorProfileLib.writeBehaviorData,
-    duplicateBehavior: behaviorProfileLib.duplicateBehavior,
-    removeBehaviorFile: behaviorProfileLib.removeBehaviorFile,
-    loadBehaviorProfiles: behaviorProfileLib.loadBehaviorProfiles,
-    readBehaviorFile: behaviorProfileLib.readBehaviorFile,
-    resetBehavior: behaviorProfileLib.resetBehavior,
-    resolveBehavior: behaviorProfileLib.resolveBehavior,
-    validateBehaviorText: behaviorProfileLib.validateBehaviorText,
-    writeBehaviorFile: behaviorProfileLib.writeBehaviorFile,
-    listBehaviorTypes: behaviorTypeLib.listBehaviorTypes,
-    loadBehaviorTypes: behaviorTypeLib.loadBehaviorTypes,
-    groupDefaults: behaviorEngineLib.groupDefaults,
+    // setMode 直接改平台声明面、断言也要读回来：两个命名导出同样按名补回。
+    parseYaml,
+    stringifyYaml,
+    // 出厂文案读取：bridge 直接 import，夹具剥 import 后按同名补回。
     hasFactory: factoryLib.hasFactory,
     readFactoryText: factoryLib.readFactoryText,
-    console: { log() {}, error() {} },
+    console: { log(...a) { if (process.env.QQ_HARNESS_DEBUG) console.log(...a); }, error(...a) { if (process.env.QQ_HARNESS_DEBUG) console.error(...a); } },
     fetch: fakeFetch,
     // 四层模型的根目录在 src/profiles/paths.mjs 里按仓库根算；夹具把 bridge 搬到 temp 执行，
     // 这里注入 temp 版本，避免测试写到真实 profiles/ 或读到不存在的目录。
     PLATFORMS_ROOT: path.join(temp, 'profiles', 'platforms'),
+    // 注入给 VM 内联代码用的临时目录：闭包里的 `temp` 不在 VM 作用域里。
+    harnessTemp: temp,
+    // 行为层（S-行为）：四组字段、缺省、合并与控制台声明；平台 behavior 段的读写走真实现。
+    BEHAVIOR_PROMPT_KEY, DEFAULT_BEHAVIOR, mergeBehavior, normalizeBehavior, normalizeBehaviorOverride,
+    behaviorFieldSpecs, readPlatformBehavior, writePlatformBehavior, restorePlatformBehavior, readPlatformSegments,
+    // 节奏闸门（S-节奏）：七条判定与记账，纯函数。
+    noteSpoken, paceVerdict, resetPace, isDirectReason,
     AGENT_PLATFORMS_ROOT: path.join(temp, 'profiles', 'agent-platforms'),
     SCHEMAS_ROOT: path.join(temp, 'profiles', 'schemas'),
     activeAgentPlatformId,
@@ -504,7 +523,7 @@ export async function bridgeHarness({ config = {}, savedState, files = {}, globa
     SnowLumaWebSocketClient: FakeBot,
     // bridge.js 从 src/http/security.mjs 导入（夹具会剥掉 import），这里给同名常量。
     SECURITY_HEADERS,
-    ...markdown, ...sensitive, ...wait, ...safeFetch, ...forward, ...slang, ...sticker, ...stickerLimits,
+    ...markdown, ...sensitive, ...wait, ...safeFetch, ...forward, ...slang, ...sticker,
     ...httpAccessLib, ...httpStaticLib,
     ...modelPrices, ...dshModel, ...quoteForward, ...roleCard, ...tokenLedger,
     createScheduler, parseRemindCommand, REMIND_HELP, formatTaskList, createScheduledNoteStore, scheduledPromptBlock, scheduledDirectPrompt, buildSkipNotice, describeInstant, createSilenceSchedule, peakPresetRanges, describeRange, DIRECT_PASS_MS, ...roleRefreshLib, ...stickerDescribeLib, ...webImageLib, ...tokenGuardLib, ...promptBlocksLib, ...autoCompactLib, ...defaultRolesLib, ...backfillLib, ...rolePerKeyLib, ...manualSilenceLib, ...voiceLib, ...stateAcl, ...bridgeExt, ...memoryRegistry, ...memoryDefaults, ...memoryIngest, ...memoryLocalStore,
@@ -528,7 +547,20 @@ export async function bridgeHarness({ config = {}, savedState, files = {}, globa
     normalizeAccessEntries,
     resolveAccess,
     resolveAccessSummary,
-    wakeAccessAxis,
+    classifyDirect,
+    matchKeywordTrigger,
+    canEverRun,
+    canStartUnprompted,
+    setOwnerKey,
+    isOwnerKey,
+    markTurnOpen,
+    describeGrant,
+    resetAdmission,
+    checkSend,
+    currentGrant,
+    releaseTurn,
+    bumpGeneration,
+    openTurn,
     normalizePermissionConfig,
     normalizeSessionPermission,
     resolvePermission,
@@ -576,7 +608,12 @@ createExtensionCatalog,
     hubTokenMatches,
     formatKey,
     parseKey,
-    platformOfConfig,
+    directTypeOf,
+    groupTypeOf,
+    shapeOfType,
+    shapeOfKey,
+    platformOfKey,
+    readPlatformConversationTypes,
     configureKeys,
     accountOfConfig,
     defaultAddress,
@@ -585,6 +622,7 @@ createExtensionCatalog,
     isGroupKey,
     isPrivateKey,
     idOfKey,
+    kindOfKey,
     createPluginKernel: async () => ({
       init: async () => {},
       notify: () => {},

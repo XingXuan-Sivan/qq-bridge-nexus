@@ -2,17 +2,88 @@ version: 1
 id: qq
 label: QQ
 tools: tools.yml
+# 消息段：内核拼 at 段时按这里声明的类型与字段名走，不写死平台细节。
+segments:
+  at:
+    type: at
+    idKey: qq
+# 会话类型：会话标识的第二段只认这里列出的名字，右边是内核形状（group / direct / temp）。
+conversationTypes:
+  group: group
+  private: direct
 prompt:
   active: prompt.md
   default: prompt.default.md
-behaviors:
-  dir: behaviors
-  kinds:
-    - v1
-    - v2
-# 提示词变量（C2b）：prompt.md 与能力预设里的 {platform}/{displayName}/{owner} 用这几个值渲染。
-# 白名单在 src/runtime/prompt-compose.mjs 的 PROMPT_VAR_KEYS；这里多写的键会被丢掉，
-# 不会悄悄生效。插件想覆盖，按 id 注册同 id 适配器即可（后注册的优先）。
+# 平台默认行为：七组字段 + 语感提示词文件。会话档案可逐字段覆盖，缺省往下取内核兜底。
+# 字段含义见 docs/SESSION_UNIFICATION.md §5；取值按 social-v2 的效果对齐，冷场主动默认关闭。
+behavior:
+  prompt: behavior.md
+  wake:
+    private: true
+    at: true
+    quote: true
+    name: true
+    question: true
+    keyword: [机器人, 小助手, ai, bot]
+    speakerIds: []
+    poke: true
+    anyMessage: false
+    backlog: true
+    silenceEnded: true
+    idle: false
+    probability: 0.05
+  pacing:
+    replyDelayMs:
+      min: 1200
+      max: 3000
+    presenceWindowMs:
+      min: 0
+      max: 0
+    probeAfterMs: 360000
+    idleAfterMs: 0
+    idleEveryMs:
+      min: 0
+      max: 0
+  suppress:
+    skipProbability: 0
+    idleSkipProbability: 1
+    cooldownMs: 0
+  delivery:
+    ack: ''
+    commands: true
+    slang: group
+    merge: true
+    forwardFinal: false
+  sticker:
+    enabled: true
+    maxListCount: 100
+    includeInPrompt: true
+    promptMaxStickers: 8
+    maxBytes: 10485760
+    collectEnabled: true
+    collectMaxPerMinute: 2
+    collectMaxPerHour: 10
+    collectMaxRemarkChars: 20
+  send:
+    burstEnabled: true
+    burstMaxMessages: 8
+    burstIntervalMs:
+      min: 1000
+      max: 3000
+    longGapProbability: 0.2
+    longGapMs:
+      min: 5000
+      max: 10000
+    maxMessageChars: 500
+    maxGapMs: 10000
+    gapBaseMs: 800
+    gapPerCharMs: 20
+  wait:
+    defaultMs: 30000
+    minMs: 5000
+    maxMs: 600000
+    quietMs: 8000
+    minQuietAfterNewMs: 10000
 vars:
   platform: QQ
   displayName: QQ

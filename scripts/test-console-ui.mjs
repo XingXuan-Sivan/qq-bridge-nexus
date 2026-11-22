@@ -468,43 +468,38 @@ try {
     assert.ok(rows.length > 0, 'expected at least one action row on config');
   });
 
-  await test('默认行为挂在用户平台条目上，行为档案在平台详情', async () => {
+  await test('行为按平台读写，条目上不再有默认行为', async () => {
     await hydrate('config');
     assert.equal(await page.locator('[data-config-section="behavior"]').count(), 0);
-    // 默认行为不是全局配置项：它按用户平台（实例）各一份，字段在平台详情 › 配置里。
+    // 行为不是全局配置项，也不挂在用户平台条目上：只有「平台 behavior 段 + 会话覆盖」两处。
     assert.equal(await page.locator('#runtimeDefaultSelect').count(), 0, '全局配置不再有默认行为下拉');
 
     await openPlatform('user:qq');
     await page.click('[data-platform-tab="config"]');
-    await page.waitForSelector('#platformDefaultBehavior', { timeout: 5000 });
-    await page.waitForFunction(() => document.getElementById('platformDefaultBehavior')?.options.length >= 2);
-    assert.equal(await page.locator('#platformDefaultBehavior').inputValue(), 'social-v2', '下拉回填条目上的默认行为');
-    await page.selectOption('#platformDefaultBehavior', 'social-v1');
-    const patch = await clickWrite('#platformConfigSave', '/api/platforms/registry/user/qq/config', 'PATCH');
-    assert.equal(patch.defaultBehavior, 'social-v1', '默认行为随条目保存一起提交');
-    await page.selectOption('#platformDefaultBehavior', 'social-v2');
-    const restored = await clickWrite('#platformConfigSave', '/api/platforms/registry/user/qq/config', 'PATCH');
-    assert.equal(restored.defaultBehavior, 'social-v2', '改回去再存一次，不影响后面的用例');
+    await page.waitForSelector('#platformConfigSave', { timeout: 5000 });
+    assert.equal(await page.locator('#platformDefaultBehavior').count(), 0, '条目上不再有默认行为下拉');
 
-    // 行为档案是用户平台的子资源：在「平台 › 话术与行为」里改，不再有独立整页。
+    // 行为档案层已随统一会话模型删除：字段来自 /api/platforms/:id/behavior 的 spec，不再是 yml 档案。
     await page.click('[data-platform-tab="voice"]');
-    await page.waitForSelector('#behaviorTable [data-behavior-edit="social-v1"]', { timeout: 5000 });
-    await page.click('#behaviorTable [data-behavior-edit="social-v1"]');
-    await page.waitForFunction(() => document.getElementById('behaviorFormLabel')?.value === '一代仿真默认行为');
-    await page.locator('#behaviorFormPanel [data-field="contextWindow"]').fill('25');
-    await page.locator('#behaviorFormSave').click({ force: true });
-    await page.waitForTimeout(600);
-    const body = fixture.requests.filter((r) => r.method === 'PUT' && r.path.includes('/api/config/behaviors/')).at(-1)?.body;
-    assert.equal(body?.data?.kind, 'social-v1');
-    assert.equal(body?.data?.config?.contextWindow, 25);
+    await page.waitForSelector('#platformBehaviorsHost #behaviorForm', { timeout: 5000 });
+    await page.locator('#behaviorForm [data-field="replyDelayMs_min"]').fill('1200');
+    await page.locator('#behaviorForm [data-action="submit"]').click({ force: true });
+    await page.waitForTimeout(500);
+    const saved = fixture.requests.filter((r) => r.method === 'PUT' && r.path === '/api/platforms/qq/behavior').at(-1)?.body;
+    assert.equal(saved?.values?.replyDelayMs_min, 1200, '保存提交扁平值');
+    assert.equal('prompt' in (saved ?? {}), false, '保存行为不携带提示词');
+    // 还原出厂只动提示词：POST …/behavior/restore。
+    await page.locator('#behaviorPromptCard [data-prompt-restore]').click({ force: true });
+    await page.waitForTimeout(500);
+    assert.ok(fixture.requests.some((r) => r.method === 'POST' && r.path === '/api/platforms/qq/behavior/restore'), '还原出厂提示词走 restore');
   });
 
   await test('Platform detail keeps the behavior panel and the prompt card apart', async () => {
     await openPlatform('user:qq');
     await page.click('[data-platform-tab="voice"]');
-    await reveal('#behaviorFormSave');
+    await reveal('#behaviorForm');
     assert.equal(await page.locator('#behaviorPromptSave').count(), 0, '提示词卡不再有独立保存按钮');
-    // 平台话术与行为档案同在「话术与行为」，但各自有自己的宿主与保存路径。
+    // 平台话术卡与平台行为面板同在「话术与行为」，但各自有自己的宿主与保存路径。
     assert.equal(await page.locator('#platformPromptCard').count(), 1, '平台话术卡在「话术与行为」里');
     await page.waitForSelector('#platformPromptCard .prompt-card-body', { timeout: 5000 });
     // 分段体量行跟着正文一起出来：说清哪两层进唤醒提示、ondemand 有多少留在磁盘上。
@@ -512,13 +507,16 @@ try {
     assert.match(sectionNote, /resident \+ boot = [\d,]+ \+ [\d,]+ 字/, '分段体量行给出每轮投递的层与字数');
     assert.match(sectionNote, /ondemand [\d,]+ 字/, '分段体量行给出留在磁盘上的体量');
     assert.doesNotMatch(sectionNote, /⚠️/, '分段结构合法时不报警');
-    await page.waitForSelector('#behaviorPromptCard .prompt-card-body', { timeout: 5000 });
-    assert.ok(await page.locator('#behaviorPromptCard [data-prompt-edit], #behaviorPromptCard [data-prompt-save]').count() > 0, '提示词卡有编辑/保存按钮');
-    // 版式跟能力页同一套：面板自己出两段分区（清单 / 内容），分区里不再套一层卡。
-    assert.deepEqual(await page.$$eval('#platformBehaviorsHost .detail-section-head h2', (nodes) => nodes.map((node) => node.textContent.trim())),
-      ['档案清单', '档案内容'], '行为档案按两段分区排，与能力页同构');
-    assert.equal(await page.locator('#platformBehaviorsHost .card').count(), 0, '分区里不再套一层卡');
-    const groupGap = await page.$eval('#behaviorFormPanel', (el) => parseFloat(getComputedStyle(el).rowGap) || 0);
+    // 行为面板自带七组字段；语感提示词是另一张 prompt 卡（编辑/保存/还原 + 与出厂比对都在卡里）。
+    assert.equal(await page.locator('#behaviorPromptCard').count(), 1, '语感提示词是一张独立 prompt 卡');
+    assert.equal(await page.locator('#behaviorPromptCard [data-prompt-body] .cm-content').count(), 1, '语感提示词正文在 prompt 卡里');
+    assert.ok((await page.textContent('#behaviorPromptCard [data-prompt-body] .cm-content')).trim().length > 0, '提示词正文回填平台当前那一份');
+    assert.match(await page.locator('#behaviorPromptCard [data-prompt-status]').textContent(), /字 · 与出厂一致/, '提示词卡显示与出厂的比对');
+    assert.equal(await page.locator('#behaviorForm [data-field="at"]').count(), 1, '触发面字段来自行为 spec');
+    // 七组字段各自是一张 surface 卡：边框、圆角、内边距来自卡片组件的变体，页面不再自绘。
+    assert.equal(await page.locator('#platformBehaviorsHost .card--surface').count(), 7, '七组字段是七张 surface 卡');
+    assert.equal(await page.locator('#platformBehaviorsHost .card').count(), 7, '除这七张分组卡外不再另套卡');
+    const groupGap = await page.$eval('#behaviorForm', (el) => parseFloat(getComputedStyle(el).rowGap) || 0);
     assert.ok(groupGap > 0, `字段分组之间留出间距（${groupGap}px）`);
   });
 
@@ -592,12 +590,12 @@ try {
     // 能力页只摆结论：一组一张带边框小卡，工具表另起一段。
     assert.deepEqual((await page.$$eval('[data-platform-panel-body] .detail-section-head h2', (nodes) => nodes.map((node) => node.textContent.trim()))).slice(0, 2),
       ['能力清单', '平台工具'], '能力页按「能力清单 / 平台工具」两段排');
-    assert.deepEqual((await page.$$eval('[data-platform-panel-body] .detail-panel-card h4', (nodes) => nodes.map((node) => node.textContent.trim()))).slice(0, 3),
+    assert.deepEqual((await page.$$eval('[data-platform-panel-body] .card--surface .card-head > h4', (nodes) => nodes.map((node) => node.textContent.trim()))).slice(0, 3),
       ['发送能力', '接收能力', '不支持的消息段'], '能力清单按组摆结论');
     assert.ok(await page.locator('[data-platform-panel-body] .cap-pill').count() > 0, '每项是一条药丸（名字 + id）');
     // 能不能做是平台声明的事实，不是控制台能改的开关：结论里没有勾选框。
     assert.equal(await page.locator('[data-platform-panel-body] .cap-pill-row input, [data-platform-panel-body] .cap-pill-row select, [data-platform-panel-body] .cap-pill-row [role="switch"]').count(), 0, '能力清单只读');
-    const sources = await page.$$eval('[data-platform-panel-body] .detail-panel-card-head .tag', (nodes) => nodes.map((node) => node.textContent.trim()));
+    const sources = await page.$$eval('[data-platform-panel-body] .card--surface .card-head .tag', (nodes) => nodes.map((node) => node.textContent.trim()));
     assert.ok(sources.includes('内核段表 ∩ 平台声明') && sources.includes('平台声明'), `来源标签也由注册表给：${[...new Set(sources)].join('/')}`);
   });
 
@@ -609,7 +607,7 @@ try {
       ['overview', 'config', 'capabilities'], 'Agent 平台没有话术页');
     await page.click('[data-platform-tab="capabilities"]');
     await page.waitForSelector('[data-platform-panel-body] [data-table]', { timeout: 5000 });
-    assert.deepEqual((await page.$$eval('[data-platform-panel-body] .detail-panel-card h4', (nodes) => nodes.map((node) => node.textContent.trim()))).slice(0, 2),
+    assert.deepEqual((await page.$$eval('[data-platform-panel-body] .card--surface .card-head > h4', (nodes) => nodes.map((node) => node.textContent.trim()))).slice(0, 2),
       ['效果', '工具模块'], '能力标签给两组结论');
     assert.equal(await page.locator('[data-platform-panel-body] .cap-pill-row input, [data-platform-panel-body] .cap-pill-row select').count(), 0, 'Agent 侧结论同样只读');
 
@@ -689,29 +687,30 @@ try {
     await page.waitForFunction(() => document.querySelector('[data-platform-panel-body]')?.textContent.includes('上次探活通过'), null, { timeout: 5000 });
   });
 
-  await test('Session detail run card saves preset / behavior / permission', async () => {
+  await test('Session detail run card saves preset / permission and shows the effective behavior read-only', async () => {
     await navigate('sessions');
-    await page.waitForSelector('#sessionList [data-manage-key="group:100003"]');
-    await page.click('#sessionList [data-manage-key="group:100003"]');
+    await page.waitForSelector('#sessionList [data-manage-key="qq:group:100003"]');
+    await page.click('#sessionList [data-manage-key="qq:group:100003"]');
     await page.waitForSelector('#detailAgentPreset');
-    // 三项都默认跟随：预设轴走桥接预设，行为 inherit = 平台默认，权限 inherit = 全局默认。
+    // 预设轴默认跟随（桥接预设），权限 inherit = 全局默认；行为不再是会话上的可选项：
+    // 它由平台 behavior 段 + 会话覆盖决定，这里只读展示生效名。
     assert.equal(await page.locator('#detailAgentPreset').getAttribute('aria-checked'), 'false', '预设轴默认不勾「使用 Agent 默认预设」');
-    assert.equal(await page.locator('#detailBehavior').inputValue(), 'inherit');
+    assert.equal(await page.locator('#detailBehaviorReadonly').inputValue(), 'qq 平台默认', '行为只读展示生效的那一层');
+    assert.equal(await page.locator('#detailBehavior').count(), 0, '会话上不再有行为下拉');
     assert.equal(await page.locator('#detailPermission').inputValue(), 'inherit');
     await page.locator('#detailAgentPreset').click();
     assert.equal(await page.locator('#detailAgentPreset').getAttribute('aria-checked'), 'true', '点一下切到执行体默认预设（直通）');
-    await page.selectOption('#detailBehavior', 'social-v1');
     await page.selectOption('#detailPermission', 'read-only');
-    assert.deepEqual(await clickWrite('#sessionDetailSave', '/api/sessions/group%3A100003/profile', 'PATCH'), {
-      agentPreset: 'agent-default', behavior: 'social-v1', permission: 'read-only',
-    }, '只提交改过的三项，不混入其它字段');
+    assert.deepEqual(await clickWrite('#sessionDetailSave', '/api/sessions/qq%3Agroup%3A100003/profile', 'PATCH'), {
+      agentPreset: 'agent-default', permission: 'read-only',
+    }, '只提交改过的两项，不混入其它字段');
     await page.locator('#sessionDetailOverlay [data-modal-close]').first().click();
   });
 
   await test('Session detail folds the tool intersection and says why each tool is missing', async () => {
     await navigate('sessions');
-    await page.waitForSelector('#sessionList [data-manage-key="group:100003"]');
-    await page.click('#sessionList [data-manage-key="group:100003"]');
+    await page.waitForSelector('#sessionList [data-manage-key="qq:group:100003"]');
+    await page.click('#sessionList [data-manage-key="qq:group:100003"]');
     const card = page.locator('#sessionDetailBody details[data-collapse-id="session-tools"]');
     await card.waitFor({ state: 'attached', timeout: 5000 });
     assert.equal(await card.getAttribute('open'), null, '工具卡默认折叠');
@@ -729,11 +728,11 @@ try {
 
   await test('Session detail is three cards with a run conclusion and folded danger', async () => {
     await navigate('sessions');
-    await page.waitForSelector('#sessionList [data-manage-key="group:123456789"]');
-    await page.click('#sessionList [data-manage-key="group:123456789"]');
+    await page.waitForSelector('#sessionList [data-manage-key="qq:group:123456789"]');
+    await page.click('#sessionList [data-manage-key="qq:group:123456789"]');
     await page.waitForSelector('#detailAgentPreset');
-    // 三张常驻卡按「影响它说话的程度」排；关联与危险操作是折叠卡，不算常驻卡。
-    assert.deepEqual(await page.$$eval('#sessionDetailBody .session-detail-grid > .detail-card > h4', (nodes) => nodes.map((node) => node.textContent.trim())),
+    // 常驻卡是卡片组件的 surface 变体，标题在 .card-head 里（h4，弹窗标题已占 h3）。
+    assert.deepEqual(await page.$$eval('#sessionDetailBody .session-detail-grid > .card--surface > .card-head > h4', (nodes) => nodes.map((node) => node.textContent.trim())),
       ['运行', '人格与提示', '唤醒与准入'], '详情只剩三张常驻卡 + 两张折叠卡');
     assert.equal(await page.locator('#detailDisplayName').count(), 0, '显示名不再有表单字段');
     const links = page.locator('#sessionDetailBody details[data-collapse-id="session-links"]');
@@ -746,20 +745,21 @@ try {
     assert.equal(await page.locator('#sessionDetailBody [data-detail-form="agent"]').count(), 0, '详情不再挂执行体只读卡');
     const conclusion = await page.locator('#sessionDetailBody .detail-conclusion').textContent();
     assert.match(conclusion, /^生效：预设 桥接预设/, `结论行从当前生效的预设轴取：${conclusion}`);
-    assert.match(conclusion, /· 行为 social-v2 · 权限 工作区写入 · 模型 deepseek-official\/deepseek-flash \/ max$/, `四项都写出来：${conclusion}`);
+    // 行为不再是一个预设名，而是「会话覆盖 / <平台> 平台默认」这个生效层。
+    assert.match(conclusion, /· 行为 (会话覆盖|qq 平台默认) · 权限 工作区写入 · 模型 deepseek-official\/deepseek-flash \/ max$/, `四项都写出来：${conclusion}`);
     await page.locator('#sessionDetailOverlay [data-modal-close]').first().click();
   });
 
   await test('Session list rename writes the display name through the rename modal', async () => {
     await navigate('sessions');
-    await page.waitForSelector('#sessionList [data-rename-key="group:100003"]');
-    await page.click('#sessionList [data-rename-key="group:100003"]');
+    await page.waitForSelector('#sessionList [data-rename-key="qq:group:100003"]');
+    await page.click('#sessionList [data-rename-key="qq:group:100003"]');
     await page.waitForSelector('#sessionRenameInput');
     assert.equal(await page.locator('#sessionRenameInput').inputValue(), '', '每次都从当前显示名开始改');
     await page.fill('#sessionRenameInput', '开发群');
     assert.deepEqual(await clickWrite('#sessionRenameSave', '/api/session/rename', 'POST'),
-      { key: 'group:100003', title: '开发群' }, '改名只交 key 与 title');
-    await page.waitForFunction(() => document.querySelector('#sessionList [data-manage-key="group:100003"]')?.closest('tr')?.textContent.includes('开发群'));
+      { key: 'qq:group:100003', title: '开发群' }, '改名只交 key 与 title');
+    await page.waitForFunction(() => document.querySelector('#sessionList [data-manage-key="qq:group:100003"]')?.closest('tr')?.textContent.includes('开发群'));
   });
 
   await test('Agent platform tool surface is read-only and comes from the tool catalog', async () => {
@@ -904,8 +904,8 @@ try {
   // 会话弹窗的权限条目必须与全局配置页同一套措辞：条目名来自执行体目录，不再有总开关与限时授权。
   await test('Session permission entries mirror global wording', async () => {
     await navigate('sessions');
-    await page.waitForSelector('#sessionList [data-manage-key="group:123456789"]');
-    await page.click('#sessionList [data-manage-key="group:123456789"]');
+    await page.waitForSelector('#sessionList [data-manage-key="qq:group:123456789"]');
+    await page.click('#sessionList [data-manage-key="qq:group:123456789"]');
     await page.waitForSelector('#detailPermission');
     const readOptions = () => page.locator('#detailPermission option').evaluateAll((nodes) => nodes.map((node) => ({
       value: node.value,
@@ -1009,14 +1009,12 @@ try {
   });
 
   await test('Test message and AI notification reach only the mock endpoints', async () => {
-    await (await reveal('#tsKind')).selectOption('group');
-    await fill('tsId', '123456789');
+    await fill('tsKey', 'qq:group:123456789');
     await fill('tsMsg', '离线测试，不会发往 QQ。');
-    assert.deepEqual(await clickWrite('#tsSend', '/api/test-send'), { kind: 'group', id: '123456789', message: '离线测试，不会发往 QQ。' });
-    await (await reveal('#aiNotifyKind')).selectOption('private');
-    await fill('aiNotifyId', '100001');
+    assert.deepEqual(await clickWrite('#tsSend', '/api/test-send'), { key: 'qq:group:123456789', message: '离线测试，不会发往 QQ。' });
+    await fill('aiNotifyKey', 'qq:private:100001');
     await fill('aiNotifyMessage', '离线提醒，不会发往 DSH。');
-    assert.deepEqual(await clickWrite('#aiNotifySend', '/api/console/notify-ai'), { key: 'private:100001', message: '离线提醒，不会发往 DSH。' });
+    assert.deepEqual(await clickWrite('#aiNotifySend', '/api/console/notify-ai'), { key: 'qq:private:100001', message: '离线提醒，不会发往 DSH。' });
   });
 
   if (record) {
@@ -1059,22 +1057,22 @@ try {
     assert.equal(await page.locator('[data-plugin-state="uninstall"]').count(), 1, '状态变了按钮不丢');
   });
 
-  // 会话详情的「运行」卡要写出平台默认行为（不能只显示一个破折号）；
+  // 会话详情的「运行」卡要写出这一条生效的行为层（平台默认 / 会话覆盖），不能只显示一个破折号；
   // “人格”下拉每次打开都重读目录——人格页新建卡后回来立刻能看到，不需要刷新页面。
   // 这段带写请求，所以必须放在契约基线比对之后。
-  await test('Session detail shows the platform default behavior and re-reads the persona catalog', async () => {
+  await test('Session detail shows the effective behavior name and re-reads the persona catalog', async () => {
     const openDetail = async () => {
       await navigate('sessions');
       await page.waitForSelector('#sessionList [data-manage-key]');
       await page.locator('#sessionList [data-manage-key]').first().click();
-      await page.waitForSelector('#detailBehavior');
+      await page.waitForSelector('#detailBehaviorReadonly');
     };
     const closeDetail = () => page.locator('#sessionDetailOverlay [data-modal-close]').first().click();
     const personaNames = () => page.locator('#detailPersonaName option').allTextContents();
 
     await openDetail();
-    const behaviorLabel = await page.locator('#detailBehavior option').first().textContent();
-    assert.match(behaviorLabel, /跟随平台默认（当前：social-v2）/, '跟随项要写出平台默认行为，不能只显示一个破折号');
+    // 行为只读展示生效名：没有覆盖就是「<平台> 平台默认」，有覆盖就是「会话覆盖」。
+    assert.match(await page.locator('#detailBehaviorReadonly').inputValue(), /^(qq 平台默认|会话覆盖)$/, '行为只读行写出生效的那一层');
     const before = await personaNames();
     await closeDetail();
 
@@ -1114,7 +1112,7 @@ try {
     await page.waitForSelector('#memorySessionTable [data-mem-session-add]');
     await page.click('#memorySessionTable [data-mem-session-add]');
     await page.waitForFunction(() => document.getElementById('memSessionAddModal')?.classList.contains('open'));
-    await fill('memSessionKey', 'group:123456789');
+    await fill('memSessionKey', 'qq:group:123456789');
     await page.click('#memSessionAddSave');
     await page.waitForSelector('#memorySessionTable [data-mem-open]');
     await page.click('#memorySessionTable [data-mem-open]');
@@ -1960,8 +1958,8 @@ try {
   // 会话详情只保留「换过平台才给重开」这一条依赖 /agent 的行为。
   if (!original) await test('会话详情不再复述执行体与能力位', async () => {
     await navigate('sessions');
-    await page.waitForSelector('#sessionList [data-manage-key="private:100001"]');
-    await page.click('#sessionList [data-manage-key="private:100001"]');
+    await page.waitForSelector('#sessionList [data-manage-key="qq:private:100001"]');
+    await page.click('#sessionList [data-manage-key="qq:private:100001"]');
     await page.waitForSelector('#detailAgentPreset');
     assert.equal(await page.locator('#sessionDetailBody [data-detail-form="agent"]').count(), 0, '详情不再挂执行体只读卡');
     // 会话只摆自己的三项：预设轴是开关，不铺执行体与对端权限的正文。

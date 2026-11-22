@@ -15,6 +15,9 @@ import {
   inspectAudio, isAudioFile, listAudioFiles, parseTargetKey, resolveAudioSource
 } from '../src/send-voice-lib.js';
 import { catalogEntry } from '../src/tools/catalog.mjs';
+import { splitForPlatform } from '../src/md-to-plain.js';
+// 纯模块测试：会话 key 文法要先登记（真实 bridge 在 loadConfig 里做）。
+import './fixtures/session-grammar.mjs';
 // 独立发语音工具在仓库上一级（不在本仓库里）：位置解析与"不在时怎么跳过"走共享口径。
 import { hasVoiceTool, skipVoiceTool, voiceToolPath } from './voice-tool-locator.mjs';
 import { readConsoleSource } from './console-source.mjs';
@@ -49,8 +52,8 @@ console.log('## send-voice-lib 纯函数');
   ok(AUDIO_EXTS.includes('.amr') && AUDIO_EXTS.includes('.m4a'), 'AUDIO_EXTS 覆盖 QQ 常见格式');
   ok(formatBytes(512) === '512 B' && formatBytes(2048).includes('KB') && formatBytes(3 * 1024 * 1024).includes('MB'), 'formatBytes 分级');
   ok(formatDuration(45) === '45秒' && formatDuration(95) === '1分35秒', 'formatDuration 中文格式');
-  ok(parseTargetKey('group:123')?.kind === 'group', 'parseTargetKey 群');
-  ok(parseTargetKey('private:456')?.kind === 'private', 'parseTargetKey 私聊');
+  ok(parseTargetKey('qq:group:123')?.kind === 'group', 'parseTargetKey 群');
+  ok(parseTargetKey('qq:private:456')?.kind === 'private', 'parseTargetKey 私聊');
   ok(parseTargetKey('123') === null && parseTargetKey('group:abc') === null, 'parseTargetKey 拒绝非法 key');
 }
 
@@ -273,32 +276,29 @@ console.log('## 回归：AI 语音通道不许穿出语音库（P1，曾可复�
 
 console.log('## 回归：长消息里的 URL 不许被切碎（P1，曾静默丢 URL）');
 {
-  // 由来：splitLongSegment 用 \u0000URL<n>\u0000 占位符保护 URL，但对超长片段直接按
-  // max 硬切，会拦腰切断占位符 → 还原正则失配 → URL 整条消失 + 裸 NUL + 字面量 "URL0"
-  // 被发进 QQ 消息。这里把函数从 bridge.js 抽出来，对 1..max+20 所有长度做校验。
-  const src = fs.readFileSync(path.join(ROOT, 'src', 'bridge.js'), 'utf8');
-  const at = src.indexOf('function splitLongSegment');
-  ok(at > 0, '在 bridge.js 里找到 splitLongSegment');
-  if (at > 0) {
-    const endMarker = src.indexOf('\n  }', src.indexOf('return out', at));
-    const fnSrc = src.slice(at, endMarker + 4);
-    const splitLongSegment = eval(`(${fnSrc})`);   // eslint-disable-line no-eval
-    const url = 'https://example.com/very/long/path?q=1&x=2';
-    const max = 500;
-    let broken = 0;
-    const samples = [];
-    for (let n = 1; n <= max + 20; n++) {
-      const parts = splitLongSegment('啊'.repeat(n) + url, max);
-      const joined = parts.join('');
-      const bad = !joined.includes(url) || joined.includes('\u0000') || joined.includes('URL0') || joined.includes('URL1');
-      if (bad) { broken += 1; if (samples.length < 3) samples.push(`${n}:${JSON.stringify(parts.slice(-2))}`); }
-    }
-    ok(broken === 0, `1~${max + 20} 所有长度下 URL 都完整、无 NUL 泄漏`, broken ? `${broken} 个损坏，例：${samples.join(' ')}` : `共检查 ${max + 20} 个长度`);
-    const worst = Math.max(...splitLongSegment('啊'.repeat(2000) + url, max).map((s) => s.length));
-    ok(worst <= max + 40, '分段长度仍在合理范围（占位符不可切的让步）', `最长 ${worst}`);
-    const two = splitLongSegment('啊'.repeat(600) + url + '中间' + url, max).join('');
-    ok(two.includes(url) && two.split(url).length - 1 === 2, '两个 URL 都保留');
+  // 由来：出站切片按上限硬切时，若切点落在受保护的 URL 占位符里，还原正则失配 →
+  // URL 整条消失 + 裸 NUL + 字面量占位符被发进 QQ 消息。这个保护现在在
+  // src/md-to-plain.js 的 splitForPlatform 里（URL 换 \u0000<n>\u0000 占位符，
+  // 切点落在占位符内时前移到占位符开头，切完原位还原），所以直接对行为做断言。
+  const url = 'https://example.com/very/long/path?q=1&x=2';
+  const max = 500;
+  let broken = 0;
+  const samples = [];
+  for (let n = 1; n <= max + 20; n++) {
+    const parts = splitForPlatform('啊'.repeat(n) + url, max);
+    const joined = parts.join('');
+    const bad = !joined.includes(url) || joined.includes('\u0000') || /URL\d/.test(joined)
+      || parts.some((s) => s.includes('\u0000'));
+    if (bad) { broken += 1; if (samples.length < 3) samples.push(`${n}:${JSON.stringify(parts.slice(-2))}`); }
   }
+  ok(broken === 0, `1~${max + 20} 所有长度下 URL 都完整、无 NUL 泄漏`, broken ? `${broken} 个损坏，例：${samples.join(' ')}` : `共检查 ${max + 20} 个长度`);
+  const chunks = splitForPlatform('啊'.repeat(900) + url + '啊'.repeat(900), max);
+  ok(chunks.every((s) => !s.includes('http') || s.includes(url)), '含链接的分片里一定出现完整原 URL（不是被切碎的片段）');
+  ok(chunks.join('').split(url).length - 1 === 1, '整条链接只出现一次，没有被切开后重复');
+  const worst = Math.max(...splitForPlatform('啊'.repeat(2000) + url, max).map((s) => s.length));
+  ok(worst <= max + 40, '分段长度仍在合理范围（占位符不可切的让步）', `最长 ${worst}`);
+  const two = splitForPlatform('啊'.repeat(600) + url + '中间' + url, max).join('');
+  ok(two.includes(url) && two.split(url).length - 1 === 2, '两个 URL 都保留');
 }
 
 console.log('## 回归：AI 通道的语音库响应不许带出绝对路径（P1）');
@@ -358,7 +358,7 @@ if (process.env.QQ_BRIDGE_TEST_LIVE === '1') {
       const denied = await fetch(`http://127.0.0.1:${port}/api/voice/send`, {
         method: 'POST',
         headers: { 'content-type': 'application/json', ...(token ? { 'x-console-token': token } : {}) },
-        body: JSON.stringify({ target: 'group:100004', file: first, dryRun: true }),
+        body: JSON.stringify({ target: 'qq:group:100004', file: first, dryRun: true }),
         signal: AbortSignal.timeout(30000)
       });
       ok(denied.status === 403, `白名单外目标被拒（HTTP ${denied.status}）`);

@@ -152,7 +152,7 @@ export function silenceAllowsSend(silent, audience = 'other', hasPass = false) {
 export function manualSilenceStageForReason(reason) {
   const base = String(reason ?? '').split(':')[0];
   if (base === 'scheduled') return 'scheduledAi';
-  if (['timeout', 'replyCheck', 'proactiveCheck', 'roleRefresh'].includes(base)) return 'proactive';
+  if (['timeout', 'replyCheck', 'idle', 'roleRefresh'].includes(base)) return 'proactive';
   return 'passive';
 }
 

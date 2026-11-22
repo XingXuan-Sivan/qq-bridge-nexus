@@ -202,7 +202,6 @@
       "qq": {
         "account": "",
         "enabled": true,
-        "defaultBehavior": "social-v2",
         "transport": {
           "wsUrl": "ws://127.0.0.1:3001",
           "httpUrl": "http://127.0.0.1:3000",

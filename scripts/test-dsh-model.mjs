@@ -164,7 +164,7 @@ test('④ 接口：目录读口给出声明与实时目录；平台配置写口�
     assert.equal(ghost.status, 404, '不存在的平台不造空壳');
 
     // 先建一个会话，记下它用的模型
-    await h.ensureSession('group:456');
+    await h.ensureSession('qq:group:456');
     assert.deepEqual(selected.at(-1), { sessionId: 'fixture-1', provider: 'deepseek-official', model: 'deepseek-flash', reasoningEffort: 'max' });
 
     // 模型不在目录里 / 档位不被该模型支持：写口拒绝
@@ -186,7 +186,7 @@ test('④ 接口：目录读口给出声明与实时目录；平台配置写口�
     assert.equal(saved.dsh, undefined, '不再有 dsh 顶层键（一次性迁移）');
 
     // 热生效：已有会话下一次 ensureSession 重新 selectModel，且不带 reasoningEffort
-    await h.ensureSession('group:456');
+    await h.ensureSession('qq:group:456');
     assert.deepEqual(selected.at(-1), { sessionId: 'fixture-1', provider: 'example-cloud', model: 'example-chat' });
 
     // 目录不可用：读口说明原因，写口不拦（配置面不依赖对端在线）

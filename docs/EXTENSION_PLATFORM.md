@@ -460,7 +460,7 @@ profiles/agent-platforms/dsh/render.yml   # 权威源：preset + 行表 + compac
 
 结构化字段（评审时设想）：
 
-- 基本信息：id、名称、说明、适用模式（chat / reserved / reserved2 / agent）、是否默认。
+- 基本信息：id、名称、说明、是否默认。
 - 提示词：正文、变量、长度预算。
 - 能力：允许的工具清单、禁用的工具清单、MCP 激活项、提升工具名单。
 - compaction：是否启用、阈值、是否允许 `compress`（默认允许）。

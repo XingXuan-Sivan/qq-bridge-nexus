@@ -90,7 +90,7 @@
 | **应用方式** `apply` | `preset` / `passthrough` | 要不要给 Agent 平台装环境（预设 rows → bundle patch） | 预设 `runtime` 段 |
 | **工具面** `tools` | 预设的 `tools` 段（platform / agent / mcp / skills） | 发什么工具给模型 | 预设 `tools` 段（已有） |
 | **权限权威** `permission` | `bridge` / `agent` | 档位由谁定、谁回钉 | 预设 `runtime` 段 |
-| **行为** `behavior` | `none` / `social-v1` / `social-v2` | 回合怎么被驱动（自主发言、等待、潜水） | 用户侧平台 `behaviors/`（已有） |
+| **行为** `behavior` | 会话覆盖对象（`wake` / `pacing` / `suppress` / `delivery` / `prompt` 的字段子集） | 回合怎么被驱动（自主发言、等待、潜水）与怎么说话 | 会话档案 `behavior` + 平台 `profiles/platforms/<id>/platform.yml` 的 `behavior` 段；缺项回落内核 `DEFAULT_BEHAVIOR` |
 
 方案（plan）不再是「平台 + 预设 + 行为」的三元组硬绑定，而是**这四轴的一组取值 + 三条可选覆盖**：
 
@@ -102,7 +102,7 @@ label: 直通 · 主人
 note: 用 Agent 侧现成环境干活，桥接只追加提示与工具。
 builtin: true
 audience: owner
-behavior: none
+behavior: {}               # 会话覆盖对象；空对象 = 全跟随平台 behavior 段
 capability: direct          # 预设 id；其 runtime.apply 决定 preset / passthrough
 # platform / agentPlatform 不再必填：缺省跟随全局默认（见 §5）
 ```
@@ -118,6 +118,8 @@ capability: direct          # 预设 id；其 runtime.apply 决定 preset / pass
 会话 key 的首段就是用户平台 id，所以「按平台」不需要额外索引：`planOf(key)` 先看会话固定，
 再取 `defaultPlanFor(platformIdOf(key))`；条目上申报的方案文件被删时依次回退内置方案、目录首项。
 没有全局「切换方案」接口，也没有全局默认方案配置项。
+
+以上三层默认随方案层在 0.4.2 一并删除。现在的行为只有一条链：会话覆盖（会话档案的 `behavior` 对象）→ 平台 `platform.yml` 的 `behavior` 段 → 内核 `DEFAULT_BEHAVIOR`；语感提示词在平台目录的 `behavior.md`。
 
 ### 3.3 为什么不做「组合自由」
 
@@ -499,7 +501,7 @@ POST /api/sessions/:key/permission  { preset }
 | 变更 | 内容 |
 | --- | --- |
 | 新增卡片「Agent 平台」 | 当前默认 Agent 平台下拉（来源 `/api/platforms/registry` 的 agent 侧）+ 连接方式徽标（http / stdio / remote）+ 探活结果 + 模型与思考强度控件；动作只有「刷新」「保存」，保存前预检、失败提示保留原值 |
-| 既有「人格与行为」卡 | 默认运行方案控件已退役（`#runtimeDefaultSelect`、全局默认方案卡、条目级 `defaultPlan` 均删）；它现在是用户平台条目的 `defaultBehavior`，在「平台 › 详情 › 配置」里改 |
+| 既有「人格与行为」卡 | 默认运行方案控件已退役（`#runtimeDefaultSelect`、全局默认方案卡、条目级 `defaultPlan` 均删）；行为预设层（含条目级 `defaultBehavior`）也在 0.4.2 删除，现在平台行为只由 `platform.yml` 的 `behavior` 段与 `behavior.md` 决定，在「平台 › 详情 › 行为与提示词」里改 |
 | 既有「DSH 模型与思考强度」卡 | 已落地（B3）：模型与思考强度搬到 Agent 平台详情页，标题用该平台的 `label`，选项来自平台声明的 `modelCatalog`；全局配置页不再有独立的这张卡，模型控件并入「Agent 平台」卡 |
 
 ### 8.2 平台配置 › Agent 侧详情

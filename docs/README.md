@@ -16,8 +16,8 @@
 | --- | --- | --- |
 | [PLATFORM_UNIFICATION.md](PLATFORM_UNIFICATION.md) | **平台统一与 Agent 通用化（总纲）**：统一平台注册表、`AgentPort` 窄契约 + DSH/ACP 双实现、用户侧入站、界面 IA 重构（平台配置页 + 运行方案页）、配置 v2 / v3、C0–C8 批次与验收；§9.5 记 C9「控制台文案与人格生效口径」 | ✅ C0–C8 已完成，C9 补充与 C6.5 ACP 接线均已收口；动平台/Agent/平台页之前先读这份 |
 | [EXECUTION_BODY_GENERALIZATION.md](EXECUTION_BODY_GENERALIZATION.md) | **Agent 平台通用化**：Agent 平台切换（`platforms.active.agent`，单活动 + 多实例）、三条会话轴（行为 / 注入预设 / 权限条目标）、直通模式的提示注入与权限权威、界面改造清单；接 PLATFORM_UNIFICATION 的 C6.5 | ✅ P0–P6 已落地：连接层下沉与三处归一、Agent 侧插件化、平台配置写口与探活、多入站实例、预设与权限条目下沉到执行体、直通运行期注入与权限漂移回钉、三份文档同步；动预设 / 权限 / Agent 平台之前先读 |
-| [PRESET_PERMISSION_MODEL.md](PRESET_PERMISSION_MODEL.md) | **预设与权限模型**：只注入一份 `bridge` 预设（固定 10 条行）、权限条目由执行体提供并透传、直通改为「使用 Agent 默认预设」开关、MCP / 技能改为全局工具面；三条会话轴、守卫与闸门的判定表、会话档案 v4、控制台与接口口径 | ✅ 已实施（2026-11-20）；动预设、权限、MCP/技能授权之前先读这份 |
-| [PROFILES_MODEL.md](PROFILES_MODEL.md) | **配置模型**：三条轴（行为 / 注入预设 / 权限条目标）+ 存储分层（用户平台条目 / 行为档案 / Agent 平台声明 / 会话档案）+ 默认解析链；`profiles/` 目录与 schema、代码接口与自检 | ✅ 现行权威（改配置存储前先读） |
+| [PRESET_PERMISSION_MODEL.md](PRESET_PERMISSION_MODEL.md) | **预设与权限模型**：只注入一份 `bridge` 预设（固定 10 条行）、权限条目由执行体提供并透传、直通改为「使用 Agent 默认预设」开关、MCP / 技能改为全局工具面；行为覆盖 / 注入预设 / 权限三条会话轴、守卫与闸门的判定表、会话档案 v4、控制台与接口口径 | ✅ 已按 0.4.2 重写；动预设、权限、MCP/技能授权之前先读这份 |
+| [PROFILES_MODEL.md](PROFILES_MODEL.md) | **配置模型**：三条轴（行为覆盖 / 注入预设 / 权限条目标）+ 存储分层（平台 `platform.yml`、`behavior.md`、Agent 平台声明、会话档案、范围名单、运行态）+ 默认解析链；`profiles/` 目录与 schema、代码接口与自检 | ✅ 已按 0.4.2 重写（改配置存储前先读） |
 | [AGENT_PLATFORM_EVOLUTION.md](AGENT_PLATFORM_EVOLUTION.md) | **Agent 平台适配层**：P0 目录迁移 / P1 build-install 分离 / P3 平台话术渲染的现状与不变式；P2 中立 Agent IR 与单预设渲染（`render.yml` + `adapters/render.mjs`）的落地形态与反模式 | ✅ P0/P1/P3 已落地；P2 已落地：单预设 `render.yml` + `adapters/render.mjs`，产物与基线逐字节一致（见 §3.5「落地形态」） |
 | [PLATFORM_DECOUPLING.md](PLATFORM_DECOUPLING.md) | **两侧解耦规格**：地址模型（`platform[@account]:type:id`、多平台并存防串号）、`UserPlatform` / `AgentPlatform` 运行期契约、中立消息段与降级规则、`interface-platform` 合并取舍、插件接管连接的安全边界、B0–B8 迁移批次与验收 | ✅ B0–B8 已落地；B8 之后的缺口由 PLATFORM_UNIFICATION 接管 |
 | [INJECTION_PROFILE_CONFIG.md](INJECTION_PROFILE_CONFIG.md) | **注入块模型**：块定义（id / owner / slot / timing / profiles / maxChars / settings）、三条渲染路径与各自的上限、内置块清单、注入块页的卡片与列 | ✅ §2 按实现维护；其余为设计期记录（§3–§5 已由 PROFILES_MODEL 取代，运行档案页已退役）；投递与体量口径见 PROMPT_BUDGET |
@@ -29,9 +29,10 @@
 
 | 文档 | 内容 | 状态 |
 | --- | --- | --- |
-| [SESSION_SUBSYSTEM.md](SESSION_SUBSYSTEM.md) | **会话子系统**：`state/sessions/` 档案目录、准入、行为档案（`behavior`）与注入预设开关（`agentPreset`）、权限条目标（`permission`）、人格、提示词、唤醒、模型、Agent 平台绑定（权限现值只读回读 + 漂移重钉）；被动/主动每轴一条全局名单；DSH 自愈/对账/命名 | ✅ 现行（准入口径以 [ADMISSION_MODEL.md](ADMISSION_MODEL.md) 为准） |
-| [ADMISSION_MODEL.md](ADMISSION_MODEL.md) | **唤醒准入模型**：为什么「关掉主动仍会自己开口」会反复复发（分类键选错：按触发源而非「谁决定开口」）、五张表与 46 个检查点的结构、目标模型（**发言许可**：`issueGrant()` 回合前签发 + `captureSendGuard` 出站校验，判据只看会话状态、不看唤醒原因）、现有路径映射、G0–G5 批次与验收、明确不做的事 | 📝 方案待批准（2026-11-20），未改代码 |
-| [MESSAGE_PACING.md](MESSAGE_PACING.md) | **消息调度（合批 / 预算 / 档位 / 收尾）**：L0 平台 / L1 调度内核 / L2 行为档案三层归属、两档分级与双桶预算、动态合批硬上限、游标 `explicitAck` 三态收尾与溢出交代、堆积触达、参数唯一真源与 N0–N5 批次；改唤醒节奏或收尾判据前先读这份 | 🧪 0.2.1 已落地 N0–N5（含 N4b 入站在途对齐） |
+| [SESSION_UNIFICATION.md](SESSION_UNIFICATION.md) | **会话统一模型**：唯一会话标识文法（`<平台>[@<账号>]:<类型>:<id>`，`parseKey()` 唯一入口）、九步入站管道（入站标注 → 缓冲 → 触发 → 签发 → 节奏 → 渲染 → 回合 → 出站）、行为解析链、`paceVerdict()` 七条判定、许可生命周期 L1–L7 | ✅ 已实现 |
+| [SESSION_SUBSYSTEM.md](SESSION_SUBSYSTEM.md) | **会话子系统**：`state/sessions/` 档案目录、准入（范围 / 许可 / 节奏）、行为覆盖（`behavior`）与注入预设开关（`agentPreset`）、权限条目标（`permission`）、人格、提示词、唤醒、模型、Agent 平台绑定（权限现值只读回读 + 漂移重钉）；被动/主动每轴一条全局名单；DSH 自愈/对账/命名 | ✅ 现行（准入口径以 [ADMISSION_MODEL.md](ADMISSION_MODEL.md) 为准） |
+| [ADMISSION_MODEL.md](ADMISSION_MODEL.md) | **发言许可模型**：范围（被动/主动两份名单）→ 许可（`openTurn()` 回合前签发 + `checkSend()` 出站校验）→ 节奏（`paceVerdict()` 只降不升）；九个拒绝码、直接依据四类、owner 私聊范围层豁免；来历与实施记录 | ✅ 已实现 |
+| [MESSAGE_PACING.md](MESSAGE_PACING.md) | **消息调度（合批 / 预算 / 档位 / 收尾）**：L0 平台 / L1 调度内核 / L2 行为（平台 `behavior` 段 + 会话覆盖）三层归属、两档分级与双桶预算、动态合批硬上限、游标 `explicitAck` 三态收尾与溢出交代、堆积触达、参数唯一真源与 N0–N5 批次；改唤醒节奏或收尾判据前先读这份 | ✅ 已落地 N0–N5（含 N4b 入站在途对齐） |
 | [MEMORY_SUBSYSTEM.md](MEMORY_SUBSYSTEM.md) | **记忆子系统**：采集、写入、召回与注入的边界，与 soulkit 的联动 | ✅ 现行 |
 
 ### 控制台
@@ -139,8 +140,8 @@
 | 改控制台界面 / 加组件 / 跑 UI 回归 | [CONSOLE.md](CONSOLE.md)、[CONSOLE_FORMS.md](CONSOLE_FORMS.md)、[guides/CONSOLE-UI-TESTING.md](guides/CONSOLE-UI-TESTING.md) |
 | 把卡片页改成二级详情页 / 加页面子路由 / 左栏宽度 | [CONSOLE_IA_REWORK.md](CONSOLE_IA_REWORK.md) §3 |
 | 让核心与全局配置不再认识具体 Agent 平台 | [CONSOLE_IA_REWORK.md](CONSOLE_IA_REWORK.md) §4 |
-| 默认行为（平台条目 / 会话行为档案）现在从哪来 | [CONSOLE_IA_REWORK.md](CONSOLE_IA_REWORK.md) §5、[PROFILES_MODEL.md](PROFILES_MODEL.md) §1.3 |
-| 改会话准入、注入预设开关、行为档案、人格 | [SESSION_SUBSYSTEM.md](SESSION_SUBSYSTEM.md)、[PERSONA_PROVIDER.md](PERSONA_PROVIDER.md) |
+| 默认行为（平台 `platform.yml` 的 `behavior` 段 / 会话覆盖）现在从哪来 | [SESSION_SUBSYSTEM.md](SESSION_SUBSYSTEM.md) §5、[MESSAGE_PACING.md](MESSAGE_PACING.md) §2.3 |
+| 改会话准入、注入预设开关、行为覆盖、人格 | [SESSION_SUBSYSTEM.md](SESSION_SUBSYSTEM.md)、[PERSONA_PROVIDER.md](PERSONA_PROVIDER.md) |
 | 消息回得慢 / 被略过 / 调合批与唤醒预算 | [MESSAGE_PACING.md](MESSAGE_PACING.md)（准入部分见 [ADMISSION_MODEL.md](ADMISSION_MODEL.md)） |
 | 写 / 改插件 | [PLUGIN_KERNEL.md](PLUGIN_KERNEL.md) |
 | 接 MCP、技能、外部扩展 | [EXTENSION_PLATFORM.md](EXTENSION_PLATFORM.md) |

@@ -78,7 +78,7 @@
 
    必须重启 DSH（或让 DSH 重新加载 profile），新 preset 和 MCP 工具才会生效。
 
-   > 会话模式由**行为档案**及其引擎推出（`engine: v1` → `reserved`、`engine: v2` → `reserved2`，其余 → `chat`），不需要单独切换；要换模式就换会话的行为档案或用户平台的 `defaultBehavior`。
+   > 会话没有单独的「模式」开关：怎么说话由会话档案里的 `behavior` 覆盖 → 平台 `platform.yml` 的 `behavior` 段 → 内核 `DEFAULT_BEHAVIOR` 决定。要换手感就改平台的行为段（或平台目录里的 `behavior.md`），需要单个会话例外时在会话档案里写覆盖；没有 `engine`、也没有 `reserved` / `reserved2` 这类模式名。
 
 ## 验证是否装好
 
@@ -106,7 +106,7 @@
 - **preset 没有出现**：DSH 0.1.7 起 preset **不再**是 `~/.dsh/.agent-presets/<名>/` 目录（该目录完全不被读取）。preset 现在是 profile 里的一条 `@deepseek-ai/dsh-agent-preset` 行，由 `artifacts/dsh/qq-agent-presets` 这个 bundle 提供。检查 profile 的 `package.json` 的 `dsh.profile.bundles` 是否含 `qq-agent-presets`、`dependencies` 是否有对应的 `link:`，以及 `~/.dsh/profiles/web/node_modules/qq-agent-presets` 链接是否存在；缺了就重跑 `node scripts/setup-dsh.mjs` 再重启 DSH。桥接里可用 `npm run probe:protocol` / `npm run verify:adaptation` 确认 `agentPresets/list` 里能看到 `bridge`。
 - **启动 DSH 报 `failed to parse overlay cordis.patch.yml: YAMLException`**：多为历史版脚本残留的空数组 `[]` 引发。重新运行最新版脚本（会自动剥离）即可，或手动删除该文件里独立成行的 `[]` 后重启 DSH。
 - **启动 DSH 报 `failed to apply loader entry persona (@deepseek-ai/dsh-persona): invalid config: $.prefix missing required value`**：preset 的 persona 段缺少 `prefix`。DSH 0.1.5 起 `dsh-persona` 只接受 `prefix` / `suffix` / `complete` / `includeRuntimeContext`，而旧写法用的是 `text` —— schemastery 的 `z.object` 非 strict，未知键会被**静默忽略**，于是真正报出来的是「缺 `prefix`」（**不是**「`text` 这个键被拒绝」）。重新运行 `node scripts/setup-dsh.mjs`（本仓库 preset 已改为 `prefix`），或手动把 preset 里的 `text:` 改成 `prefix:`。可用 `node scripts/verify-persona-config.mjs` 提前自检。
-- **QQ preset 挂载失败，群里 AI 完全没反应**：`chat` / `reserved` / `reserved2` 的群聊与会话**必须**挂上 `bridge` 预设，否则桥接**直接拒绝建会话**并打日志 `⛔ 群聊/仿真会话缺少 preset …`——QQ 上表现为「发了消息没人回」，而桥接日志里能查到原因。这是有意的 fail-closed 设计：**「无 preset 会话」= DSH 默认 preset（通常 `standard`，含 bash/文件读写）**，降级过去等于把本地工具暴露给群里的任何人。只有会话显式选择「使用 Agent 默认预设」（`agentPreset: agent-default`）时才直通执行体默认预设。修复：确认 `artifacts/dsh/qq-agent-presets` bundle 已注册进 profile（`bundles` + `link:` 依赖 + `node_modules` junction 三者齐备，跑 `node scripts/setup-dsh.mjs` 可自动补齐）并重启 DSH；若手改过 `config.json` 的 `agentPreset`，确认该名字确实在 DSH 的 preset 清单里。
+- **QQ preset 挂载失败，群里 AI 完全没反应**：群聊与会话默认**必须**挂上 `bridge` 预设，否则桥接**直接拒绝建会话**并打日志 `⛔ 群聊/仿真会话缺少 preset …`——QQ 上表现为「发了消息没人回」，而桥接日志里能查到原因。这是有意的 fail-closed 设计：**「无 preset 会话」= DSH 默认 preset（通常 `standard`，含 bash/文件读写）**，降级过去等于把本地工具暴露给群里的任何人。只有会话显式选择「使用 Agent 默认预设」（`agentPreset: agent-default`）时才直通执行体默认预设。修复：确认 `artifacts/dsh/qq-agent-presets` bundle 已注册进 profile（`bundles` + `link:` 依赖 + `node_modules` junction 三者齐备，跑 `node scripts/setup-dsh.mjs` 可自动补齐）并重启 DSH；若手改过 `config.json` 的 `agentPreset`，确认该名字确实在 DSH 的 preset 清单里。
 - **发送消息报 `unauthorized` / HTTP 401**：`platforms.users.<平台 id>.transport.accessToken` 与 SnowLuma 的 OneBot 实例 token 不一致。将 SnowLuma WebUI 中 HTTP 与 WebSocket 两端的 accessToken 设为相同，再填入 `config.json`，然后重启桥。
 - **DSH 一直 401（事件流「本次收到 0 帧」、读模型目录 / 写设置都报 HTTP 401，QQ 消息全部入队）**：几乎都是**桥接读错了 DSH 的数据目录**，不是 DSH 版本或协议变了。
   - 原理：桥接用 DSH 数据目录里 `.credentials.yaml` 的 `client-connection/browser-session` 签名密钥在本机铸造会话 Cookie（DSH 0.1.7 起进程启动 token 只在内存里，不能再从日志读）。数据目录默认是 `~/.dsh`（官方桌面版在 Windows / macOS / Linux 上都用它，已对照 0.2.1-rc.3 安装包核实）。DSH 实际用的若是别的目录——自己设过 `DSH_HOME`、用了第三方桌面壳（反馈里见过 `%APPDATA%\dsh-desktop\harness`）——桥接读到的就是另一份或陈旧的密钥，所有请求都 401，事件流连上就被关掉，所以一帧都没有。

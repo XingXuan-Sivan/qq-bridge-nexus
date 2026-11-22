@@ -1,6 +1,7 @@
 # 控制台表单迁移踩坑与检查清单
 
 > 来源：`social-v2` 从手写表单迁到「字段规格 + `renderFields`」的整个过程（2026-11-06，返工 4 次、回退 1 次），以及随后「控件标尺 / 五类非字段控件 / 表格结构统一」两轮收口。
+> 历史批次，相关页面与档案模型已在 0.4.2 移除：本文提到的 `social-v1` / `social-v2` / `behaviors` / `access` 页，以及「行为档案」表单，均已随 0.4.2 的平台「行为与提示词」面板删除；坑与检查清单本身仍适用。
 > 用途：迁 `scheduler` / `persona` / `social-v1` / `overview` / `slang` / `behaviors` 之前先读这一页，按第 2 节的流水线走、用第 3 节自检。
 > 关联：`CONSOLE_FORMS.md`（组件与规格 API）、`CONSOLE_UI.md`（目录与加载顺序）、`CONSOLE_UI_REWORK.md`（基础层）。
 
@@ -317,7 +318,7 @@ MCP 页来源/状态最初用 `.status-badge is-pill`，其他表格用另一套
 
 把 MCP 弹窗的三段改成卡片时，`renderFields` 仍输出 `<fieldset>`，标题 `legend` 落在卡片框外；同时 `sectionClose` 固定写 `</fieldset>`，`section` 版本会留下未闭合标签，后续 DOM 全被吞。
 
-**规则**：`type:'section', card:true` 时输出 `<section class="form-section form-section--card"><div class="form-section-head"><h3>…</h3></div>`，并用 `sectionClose` 变量记录 `</section>`/`</fieldset>`；改渲染器后至少检查三项：标题在框内、`.cols` 子元素数等于字段数、控制台无 `pageerror`。
+**规则**：`type:'section', card:true` 时输出 `<section class="card card--surface span-all"><div class="card-head card-head--plain"><h3>…</h3></div>`，卡片外观全部来自卡片组件的 surface 变体（表单渲染器不再自带卡片样式）；用 `sectionClose` 变量记录 `</section>`/`</fieldset>`。改渲染器后至少检查三项：标题在卡内、`.cols` 子元素数等于字段数、控制台无 `pageerror`。
 
 ### 1.55 模板按钮会破坏表单对齐，能推导的配置不要多造一行控件
 
@@ -471,7 +472,7 @@ MCP 编辑弹窗出现过三个问题：底栏「取消 / 测试连接」顺序�
 
 ### 1.81 详情弹窗里的行标签要给固定宽度，否则控件左边缘参差
 
-会话详情的行用 `.control-row{display:flex}`，`.control-label` 是 `flex:0 0 auto`——「模式」（2 字）、「人格卡」（3 字）、「DSH 预设」（5 字）宽度各不相同，后面的控件就一段一段错开，看起来像「标签和控件没对齐」。给 `.detail-card .control-row > .control-label{flex:0 0 84px;text-align:right}` 之后就落在同一条竖线上了。
+会话详情的行用 `.control-row{display:flex}`，`.control-label` 是 `flex:0 0 auto`——「模式」（2 字）、「人格卡」（3 字）、「DSH 预设」（5 字）宽度各不相同，后面的控件就一段一段错开，看起来像「标签和控件没对齐」。给 `.card--surface .control-row > .control-label{flex:0 0 84px;text-align:right}`（作用域用卡片的变体类 `card--surface`，页面不再自建卡片类）之后就落在同一条竖线上了。
 
 **规则**：同一张卡里成列的「标签 + 控件」行，标签列固定宽度并右对齐；宽度取该卡最长标签（含 padding）向上取整，不要用 `auto` 让它跟着字数变。
 

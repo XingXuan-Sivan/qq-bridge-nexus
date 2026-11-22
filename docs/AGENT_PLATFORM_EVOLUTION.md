@@ -157,7 +157,6 @@ version: 1
 id: chat
 label: QQ 聊天角色
 order: 10
-behavior: social-v1
 
 prompt:
   persona: |            # 人格正文（平台无关）

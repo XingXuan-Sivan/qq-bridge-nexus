@@ -1,17 +1,18 @@
 # 配置模型：三条轴与存储分层（PROFILES_MODEL）
 
-> **状态**：✅ 现行权威（2026-11-20）。改 `profiles/`、`config.json` 或会话档案结构前先读本文；
+> **状态**：✅ 现行（0.4.2 口径）。改 `profiles/`、`config.json` 或会话档案结构前先读本文；
 > 文中的字段名与文件路径都可在仓库里核对，语义争议以代码为准。
 >
 > 一条会话最终怎么跑由**三条轴**决定：行为（`behavior`）/ 注入预设（`agentPreset`）/ 权限条目标（`permission`）。
-> 轴是语义分类，§一 的表说明**取值存在哪**：桥接的“配置”只剩一条主链
-> **用户侧平台 → 行为档案 / Agent 平台 → 单预设产物 → 会话档案三条轴**，
-> 没有「运行方案」这一层，也没有桥接自维护的权限档位层——会话档案直接持有三条轴。
-> 旧的 `config/behaviors/`、`config/platform/`、`dsh/agent-presets/` 三处存储已删除，没有兼容层。
+> **行为只有一条解析链**：会话覆盖 → 平台 `platform.yml` 的 `behavior` 段 → 内核 `DEFAULT_BEHAVIOR`，
+> 语感提示词由平台目录的 `behavior.md` 提供。没有行为档案层（档案列表 / 克隆 / `usedBy` / 备份目录），
+> 没有平台级 `defaultBehavior`，也没有「运行方案」层；会话档案直接持有三条轴。
+> 旧的 `config/behaviors/`、`config/platform/`、`profiles/behavior-engines/`、`dsh/agent-presets/` 都已删除，没有兼容层。
 >
 > **源码 vs 产物**：`profiles/` 是**权威源**（人写的 yml / md / mjs），`artifacts/<agent平台>/` 是**生成或打包产物**（DSH 加载用）。
 > 产物一律由该平台的适配器生成，不手改；二者的关系见 [AGENT_PLATFORM_EVOLUTION.md](AGENT_PLATFORM_EVOLUTION.md)。
-> 权限条目、守卫与审批闸门的运行期语义见 [PRESET_PERMISSION_MODEL.md](PRESET_PERMISSION_MODEL.md)。
+> 权限条目、守卫与审批闸门的运行期语义见 [PRESET_PERMISSION_MODEL.md](PRESET_PERMISSION_MODEL.md)；
+> 许可（一次一签）与节奏闸门的定性见 [SESSION_SUBSYSTEM.md](SESSION_SUBSYSTEM.md) §4。
 
 ---
 
@@ -21,7 +22,7 @@
 
 | 轴 | 取值 | 决定什么 | 住哪 |
 | --- | --- | --- | --- |
-| **行为** `behavior` | `inherit` / `none` / `social-v1` / `social-v2` / … | 回合怎么被驱动、话术风格 | 会话档案 `behavior` → `profiles/platforms/<id>/behaviors/`；`inherit` 取用户平台条目的 `defaultBehavior` |
+| **行为** `behavior` | `null`（跟随平台）或**覆盖对象**（`wake` / `pacing` / `suppress` / `delivery` / `prompt` 的子集） | 什么消息能叫醒它、说得多快、什么情况下忍住不说、回合结束怎么送达、语感提示词怎么拼 | 会话档案 `behavior` → 平台 `platform.yml` 的 `behavior` 段 + 同级 `behavior.md` → 内核 `DEFAULT_BEHAVIOR`（`src/session/behavior.mjs`） |
 | **注入预设** `agentPreset` | `inherit` / `injected` / `agent-default` | 用桥接注入的那份 `bridge` 预设，还是跑执行体自带默认预设 | 会话档案 `agentPreset`；`inherit` 取全局 `config.json` 的 `agentPreset.default`（缺省 `injected`） |
 | **权限条目标** `permission` | 执行体权限目录里的条目名（`inherit` = 跟随全局） | 这个会话里工具能走到哪一档 | 会话档案 `permission`；`inherit` 取 `config.json` 的 `permission.default`（缺省 `workspace-write`）；**目录由执行体提供** |
 
@@ -30,32 +31,44 @@
 `permission` 只是**条目名**：桥接不定义等级、不维护条目表，只把名字透传给执行体
 （`/permission <名字>`），条目自带的 `value` / `name` / `description` 由执行体给出。
 
+行为覆盖**只存写了的字段**：缺项与 `null` 都表示「取上一层」，空对象等同不覆盖。
+覆盖对象不是全量快照，平台段改了值，没写覆盖的会话下一轮就跟着变。
+
 ### 1.2 存储分层
 
 | 层 | 回答的问题 | 存储 | 谁提供 |
 | --- | --- | --- | --- |
-| **用户侧平台**（user platform） | AI 在哪个聊天平台上做事（QQ、微信、B 站……）：怎么连、有哪些平台工具、怎么说话 | `profiles/platforms/<id>/`（`platform.yml` + `tools.yml` + `prompt.md` + `behavior-types/` + `behaviors/`） | 系统给接口与公共配置（`configSchema` / `vars`），具体工具、话术、档案类型由该平台目录提供 |
-| **行为引擎 / 行为档案**（behavior） | 在这个平台上“怎么表现”（一代仿真 / 二代仿真 / 别的风格） | 引擎 `profiles/behavior-engines/<engine>.yml`（字段清单 + 默认值）；档案 `profiles/platforms/<id>/behaviors/*.yml`（`config` 是保存时的全量快照） | 引擎定义由系统提供，档案作者只改取值与文案（内置两份，可增删）；在「平台 › 详情 › 行为」里改，没有整页 |
+| **用户侧平台**（user platform） | AI 在哪个聊天平台上做事（QQ、微信、B 站……）：怎么连、有哪些平台工具、怎么说话 | `profiles/platforms/<id>/`：`platform.yml` + `tools.yml` + `prompt.md` + `behavior.md`（各带 `.default.md` 出厂副本） | 系统给接口与公共配置（`configSchema` / `vars`），具体工具、话术、语感由该平台目录提供 |
 | **Agent 平台**（agent platform） | AI 跑在哪个 Agent 运行时（当前 DSH 与 ACP），以及往它注入什么 | `profiles/agent-platforms/<id>/`：`agent-platform.yml` + `tools.yml` + `adapters/`；DSH 另有 `render.yml` 与 `artifacts/dsh/qq-agent-presets/` | 系统给 `AgentPort` 契约与权限目录读取；单预设行表、产物与适配器由该平台目录提供 |
-| **会话档案**（session） | 单个会话的三条轴，以及人格 / 提示词 / 唤醒 / 模型 / 绑定 | `state/sessions/<platform>/<kind>/<id>.json` | 会话级；缺省值按 §1.3 解析 |
+| **会话档案**（session） | 单个会话的三条轴，以及人格 / 提示词 / 模型 / 绑定 | `state/sessions/<平台>[@<账号>]/<类型>/<id>.json` | 会话级；缺省值按 §1.3 解析 |
+| **范围名单**（access） | 这个会话能被动回话吗、能主动开口吗 | `state/sessions/defaults.json`（`passive` / `proactive` 两轴，各 `allow` / `deny`） | 控制台「访问与安全」；与行为无关，行为段里没有开关 |
+| **运行态**（runtime） | 节奏闸门与游标这类「说到哪了」的易失状态 | `state/session-runtime.json`（每会话的 `pace` 段） | 运行期写入，可丢；丢了只影响节奏判断，不影响配置 |
 
-「内置」= 目录里同时存在 `<id>.yml` 与 `.defaults/<id>.yml`：有副本的就是内置（只能克隆、可以重置），
-没有副本的就是自定义（只能删）。行为档案、平台话术同一套判定；控制台的重置按钮只对内置项出现，
-点击即把副本复制回正式文件。Agent 平台只有一份预设，没有「克隆 / 新建预设」这回事。
+会话标识只有一种写法 `<平台>[@<账号>]:<类型>:<id>`，`src/session/key.mjs` 的 `parseKey()` 是唯一解析入口，
+启动期必须 `configureKeys({ platform, account, types })`；未登记的平台或类型返回 `null`，
+旧写法 `group:123` / `private:456` 一律非法。平台目录里的 `<类型>` 由平台自己声明（§3.1 `conversationTypes`）。
 
-### 1.3 默认解析链（两层）
+### 1.3 默认解析链
 
-会话档案不写某一项时，按下面的顺序取值，第一处有值即停：
+行为是**三层**，其余两轴是**两层**；都是「第一处有值即停」。
 
-| 项 | 会话档案 | 全局 / 条目 | 兜底 |
+| 项 | 第一层：会话档案 | 第二层：平台 / 全局 | 兜底 |
 | --- | --- | --- | --- |
-| 行为 `behavior` | `state/sessions/<platform>/<kind>/<id>.json` 的 `behavior`（`inherit` / `none` / 档案 id） | 用户平台条目 `config.json` 的 `platforms.users.<id>.defaultBehavior`（空 = 不挂行为） | `none`（聊天模式，不挂行为） |
+| 行为 `behavior` | 档案里的覆盖对象（只含写了的字段） | 平台 `platform.yml` 的 `behavior` 段 | 内核 `DEFAULT_BEHAVIOR`（`src/session/behavior.mjs`，冻结对象） |
+| 语感提示词 | 覆盖对象的 `prompt` 字段（会话级改写） | 平台目录的 `behavior.md` | 空串（不注入） |
 | 注入预设 `agentPreset` | 同档案的 `agentPreset`（`inherit` / `injected` / `agent-default`） | 全局 `config.json` 的 `agentPreset.default` | `injected` |
 | 权限 `permission` | 同档案的 `permission`（`inherit` / 条目名） | 全局 `config.json` 的 `permission.default` | `workspace-write`；执行体目录里没有该名字时落到目录第一项（§四 `pickPermission`） |
 
-`defaultBehavior` 是**条目级键**，与 `enabled` 同级、不进 `options`：它描述「这个平台新建的会话挂哪份行为档案」，
-不是全局唯一值。会话 key 的首段就是用户平台 id，所以「按平台」不需要额外索引。
-没有 `state/runtime.json` 运行时指针，也没有全局「切换方案」接口。
+平台声明里没有 `behavior` 段不算故障：新装平台就是「只用内核兜底」。
+`behavior` 段校验失败时沿用它上一份有效值并回报 `problems`，只有从未成功加载过才退回 `DEFAULT_BEHAVIOR`——
+所以改坏了平台行为不会让某个平台突然全部沉默，会在日志里持续可见。
+
+### 1.4 「内置」与出厂副本
+
+只有**提示词**有出厂副本：`prompt.md` / `prompt.default.md`、`behavior.md` / `behavior.default.md`。
+控制台的「还原」只对提示词出现，且**只还原语感提示词**（`POST /api/platforms/:id/behavior/restore`
+把 `behavior.default.md` 复制回 `behavior.md`），行为字段不动。
+行为没有「档案」这个概念，因此没有可克隆 / 可重命名的对象，也没有「被哪些会话引用」这种反查。
 
 ---
 
@@ -63,22 +76,14 @@
 
 ```
 profiles/
-├── behavior-engines/             # 行为引擎：字段清单与默认值的唯一真源
-│   ├── v1.yml
-│   └── v2.yml
 ├── platforms/                    # 用户侧：一层一个目录，新增平台不改内核
 │   └── qq/
-│       ├── platform.yml          # id / label / note / vars / configSchema（字段字典见 §三）
+│       ├── platform.yml          # id / label / tools / segments / conversationTypes / prompt / behavior / vars / configSchema
 │       ├── tools.yml             # 平台工具目录（flag、宿主工具名、风险、defaultOff）
 │       ├── prompt.md             # 平台话术（可编辑）
 │       ├── prompt.default.md     # 出厂话术（「还原」从这里取）
-│       ├── behavior-types/
-│       │   ├── social-v1.yml     # 类型：label / platform / engine / fields（按名覆盖）
-│       │   └── social-v2.yml
-│       └── behaviors/
-│           ├── .defaults/        # 出厂副本：只有文案，字段默认值来自引擎
-│           ├── social-v1.yml     # 一代仿真（kind: social-v1，config 全量）
-│           └── social-v2.yml     # 二代仿真（kind: social-v2，config 全量）
+│       ├── behavior.md           # 语感提示词，与 prompt.md 同级、热读
+│       └── behavior.default.md   # 出厂语感（「还原」只还原这个）
 ├── agent-platforms/              # Agent 侧：一层一个目录（dsh 为默认 active）
 │   ├── dsh/
 │   │   ├── agent-platform.yml    # id / label / tools / runtime / configSchema / modelCatalog
@@ -94,6 +99,12 @@ profiles/
 │       ├── tools.yml             # 空（工具由 ACP 对端决定）
 │       └── adapters/runtime.mjs  # 声明面：能力位（上限由对端回执收缩）
 └── schemas/                      # platform / agent-platform / behavior 三份 JSON Schema
+
+state/
+├── sessions/
+│   ├── defaults.json             # 范围名单（passive / proactive）
+│   └── <平台>[@<账号>]/<类型>/<id>.json   # 会话档案（§3.6）
+└── session-runtime.json          # 运行态：每会话的 pace 段等
 
 artifacts/                        # 各 Agent 平台的产物根（目录名 = agent 平台 id）
 └── dsh/
@@ -117,42 +128,49 @@ artifacts/                        # 各 Agent 平台的产物根（目录名 = a
 
 ## 三、各文件字段
 
-### 行为引擎 `behavior-engines/<engine>.yml`
+### 3.1 平台声明 `platform.yml`
 
-```yaml
-engine: v2
-label: 二代仿真
-fields:
-  - name: wake_backlogEnabled        # 下划线段数 = 嵌套深度：config.wake.backlogEnabled
-    type: switch                     # switch / number / select / list / text
-    label: 堆积触达
-    default: true
-    section: 投递节奏
-```
+| 键 | 含义 |
+| --- | --- |
+| `version` / `id` / `label` | 文件版本、平台 id（`^[a-z][a-z0-9-]{0,39}$`）、显示名 |
+| `tools` | 平台工具目录文件名（相对本目录，通常 `tools.yml`） |
+| `segments` | 消息段声明（如 `at: { type: at, idKey: qq }`）：内核拼 `at` 段时按这里声明的类型与字段名走 |
+| `conversationTypes` | **会话类型的名字由平台声明**：左键是标识里的第二段，右键是内核形状（只认 `group` / `direct` / `temp`）。QQ 是 `{ group: group, private: direct }` |
+| `prompt` | 平台话术文件：`{ active: prompt.md, default: prompt.default.md }` |
+| `behavior` | 平台默认行为：`prompt`（语感提示词文件名）+ `wake` / `pacing` / `suppress` / `delivery` 四组字段（§3.2）；缺省或整段缺失都回落内核默认 |
+| `vars` | 提示词变量（`platform` / `displayName` / `owner`）；构建期渲染产物、运行期渲染唤醒提示词都读它，白名单外键丢弃 |
+| `configSchema` | 这个平台有哪些配置项（扁平字段，`additionalProperties: true`，不设 `required`）；注册表用它判 `config_invalid`，控制台用它画表单 |
 
-- 字段清单、控件类型、取值域、默认值只写在这里：平台行为类型按名字覆盖文案，实例档案存「默认值 + 覆盖」的全量快照。
-- 新增引擎 = 加一份 yml；新增平台行为类型 = 加一份只写 `label` / `platform` / `engine` / `fields` 的 yml，不抄字段表。
-- 调度策略的默认值也从这里取（`groupDefaults(engine, 'wake')` 注入 `resolveSchedulingPolicy`），代码里没有第二份数字。
+`conversationTypes` 是平台与内核的唯一接缝：新增平台只改这里，内核不认 `private` 这种叫法，只认
+`direct`。`parseKey()` 用这张表把第二段翻译成形状，然后 `configureKeys({ types })` 把它钉进内核。
 
-### 行为档案 `behaviors/<id>.yml`
+### 3.2 平台行为 `behavior` 段与 `behavior.md`
 
-```yaml
-version: 1
-platform: qq
-kind: social-v1       # 必须是 behavior-types/ 里注册的类型；engine 决定用哪套字段与解析
-label: 一代仿真
-description: 单人设、短回复，适合小群
-prompt: |             # 行为提示词（和档案同一次保存）
-  …
-config: {}            # 全量快照：每个字段都有值，保存时按引擎默认值补齐
-```
+`behavior` 段只写四组字段，**字段名与默认值以内核 `DEFAULT_BEHAVIOR` 为准**：
 
-- `kind` 由平台提供：类型定义在 `behavior-types/<id>.yml`（`label` / `platform` / `engine` / `fields` 覆盖），档案只引用类型 id。
-- 顶层只允许 `version/platform/kind/label/description/prompt/config`；不在类型注册表里的 `kind` 一律报错，没有别名兜底。
-- 出厂副本 `.defaults/<id>.yml` 只放 `version/platform/kind/label/description/prompt`，不存 `config`——字段默认值归引擎；「重置」= 复制副本 + 按引擎材料化。
-- 新建档案时选的是「平台 + 类型」，同一类型下可以有多份档案（如 `social-v1`、`social-v2` 都是内置类型各一份）。
+| 组 | 管什么 | 典型字段 |
+| --- | --- | --- |
+| `wake` | 什么消息能叫醒它 | `private` / `at` / `quote` / `name` / `question` / `keyword` / `speakerIds` / `poke` / `anyMessage` / `backlog` / `silenceEnded` / `idle` / `probability` |
+| `pacing` | 说得多快、在场窗口、试探间隔 | `replyDelayMs` / `presenceWindowMs` / `probeAfterMs` / `idleAfterMs` / `idleEveryMs` |
+| `suppress` | 什么情况下忍住不说 | `skipProbability` / `idleSkipProbability` / `cooldownMs` |
+| `delivery` | 回合结束怎么送达 | `forwardFinal`（`true` 自动转发最终文字，`false` 只认发送工具）、`ack`、`commands`、`slang`、`merge` |
 
-### Agent 平台 `agent-platform.yml`
+`behavior.prompt` 指向语感提示词文件（默认 `behavior.md`），它与 `prompt.md` 同级、**每轮热读**：
+改完下一轮生效，不需要重启。文件里的 `<!-- section: … -->` 标记在读取时剥掉。
+语感提示词不是平台话术——平台话术（`prompt.md`）讲「这是什么平台」，语感提示词讲「用这个平台时怎么说话」，
+注入时是两块分开的提示词。
+
+`behavior` 段与 `behavior.md` 在控制台「平台详情 › 行为与提示词」一处编辑
+（`GET/PUT /api/platforms/:id/behavior`），`writePlatformBehavior` 会同时写 `platform.yml` 的 `behavior`
+段与提示词文件；还原按钮只从 `behavior.default.md` 复制提示词。
+
+### 3.3 平台工具 `tools.yml`
+
+工具面只住平台声明：每个工具写 flag 名、宿主工具名（`read_messages` 之类）、风险档（`read` / `write` /
+`send` / `state` / `exec` / `admin`）与 `defaultOff`。内核用 `readPlatformTools()` 读它来注册平台工具，
+控制台的能力面板按同一份清单分组；`config.json` 里不再有 38 键的工具开关。
+
+### 3.4 Agent 平台 `agent-platform.yml`
 
 ```yaml
 version: 1
@@ -166,32 +184,10 @@ configSchema: {}              # 扁平字段表，控制台画表单、注册表
 
 `agent-platform.yml` 只放身份、目录元信息与 `configSchema` / `modelCatalog`；权限条目、工具放行都不在这里声明。
 
-### 单预设 `render.yml`（仅 DSH）
+### 3.5 单预设 `render.yml`（仅 DSH）
 
-```yaml
-version: 1
-preset:                       # DSH 预设列表要的元信息
-  name: "QQ 桥接 Agent"
-  description: "QQ 桥接注入的通用 Agent：工具面固定，按会话当前权限由守卫与审批闸门放行。"
-  order: 10
-rows:                         # 顺序即 cordis 装配顺序；id 唯一，module 必须是裸说明符
-  - id: persona
-    module: '@deepseek-ai/dsh-persona'
-    config: { prefix: '${persona}' }
-  - id: tool-pwsh
-    module: '@deepseek-ai/dsh-tool-pwsh'
-  …                           # 共 10 条，见下表
-compaction:                   # 上下文压缩阈值：单档
-  thresholdChars: 50000
-  headChars: 45000
-  tailChars: 2000
-persona:
-  header: |-                  # 只写对所有会话都成立的文本
-    You are an assistant deployed behind the QQ bridge.
-    …
-```
-
-固定行表（`rows` 共 10 条，顺序即装配顺序；`compaction` 是 group，展开后 13 条装配项）：
+`preset`（`name` / `description` / `order`）+ `rows` + `compaction` + `persona.header`。
+`rows` 共 10 条，顺序即 cordis 装配顺序（`compaction` 是 group，展开后 13 条装配项）：
 
 | # | 行 id | 模块 | 备注 |
 | --- | --- | --- | --- |
@@ -217,40 +213,31 @@ persona:
   （`qq-agent-presets/qq-tool-restrict.mjs`；`./x.mjs` 会被按 profile 目录解析而装不上）。
 - ACP 侧没有这份文件：它不注入预设，`listPresets()` 动态读对端清单。
 
-### 平台 / Agent 平台的声明面字段
+### 3.6 会话档案 `state/sessions/<平台>[@<账号>]/<类型>/<id>.json`
 
-`platform.yml`、`agent-platform.yml` 放身份与目录元信息（`id` / `label` / 目录项）与下面两个声明面字段；平台工具目录在 `tools.yml`，Agent 模块目录在 `agent-platforms/<id>/tools.yml`。
-
-| 键 | 位置 | 含义 |
-| --- | --- | --- |
-| `vars` | 仅 `platform.yml` | 提示词变量（`platform` / `displayName` / `owner`）。构建期渲染产物、运行期渲染唤醒提示词都读它；白名单外键丢弃 |
-| `configSchema` | 两侧 yml | 这个平台有哪些配置项。统一注册表用它判 `config_invalid`，控制台用它画表单。字段是**扁平**的（不写 `transport.` / `endpoint.` 前缀），`additionalProperties: true`，不设 `required` |
-
-`listAgentPlatforms()` 每项只有 `{ id, label, capabilities, configSchema, modelCatalog, owner, source, issues }`：
-权限条目与提示词通道都不在声明面上。
-
-### 会话档案 `state/sessions/<platform>/<kind>/<id>.json`
-
-`SESSION_DIR_VERSION = 4`（`src/session/directory.mjs`）。字段：
+`SESSION_DIR_VERSION = 4`（`src/session/directory.mjs`）。路径由 `keyPath()` 从规范 key 推出
+（`qq/group/123.json`、`qq@napcat/group/123.json`）——账号进路径，同一平台两个账号的同号群不会写进同一份档案。
 
 | 字段 | 取值 | 说明 |
 | --- | --- | --- |
 | `version` | `4` | 目录版本；旧档案由 `normalizeProfile` 归一 |
-| `key` | `<platform>:<kind>:<id>` | 目录与路由的主键 |
+| `key` | `<平台>[@<账号>]:<类型>:<id>` | 规范写法，必须与路径一致，否则整份档案作废 |
 | `displayName` | 字符串 | 控制台展示名 |
-| `behavior` | `inherit` / `none` / 档案 id | 行为轴 |
-| `agentPreset` | `inherit` / `injected` / `agent-default` | 注入预设轴；缺省按旧 `capability === 'direct'` 归一到 `agent-default`、否则 `injected` |
+| `behavior` | `null` 或覆盖对象 | 行为轴：`null` = 跟随平台；对象只含写了的字段（§1.1） |
+| `agentPreset` | `inherit` / `injected` / `agent-default` | 注入预设轴；老档案 `capability: 'direct'` 读出来翻译成 `agent-default` |
 | `permission` | `inherit` / 执行体条目名 | 权限轴 |
 | `permissionMirror` | `{ preset, at }` 或 `null` | 只用于漂移判断，不参与生效值 |
 | `persona` | `{ mode, name }` | 人格选择 |
+| `chatWorkspace` | 布尔 | 群聊工作目录是否已落到群聊专用空目录 |
 | `prompt` | `{ initialText, updatedAt }` | 会话级初始提示词 |
-| `wake` | `{ config }` | 唤醒配置 |
+| `wake` | `{ config }` | 旧调度覆盖，保留字段；现行触发条件在 `behavior.wake` |
 | `model` | `{ provider, model, reasoning }` 或 `null` | 模型与思考强度 |
 | `binding` | `{ agentRef, workspaceId, fingerprint, status, checkedAt, createdAt }` | Agent 绑定与指纹 |
 | `updatedAt` | ISO 时间 | 最后写入时间 |
 
 `applyPatch` 只覆盖 `displayName` / `agentPreset` / `behavior` / `permission` / `permissionMirror` /
-`persona` / `prompt` / `wake` / `model` / `binding`，`version` 与 `key` 不可改。
+`persona` / `chatWorkspace` / `prompt` / `wake` / `model` / `binding`，`version` 与 `key` 不可改。
+写坏的覆盖对象只丢覆盖本身，不会让整份会话档案读不出来。
 
 ---
 
@@ -258,26 +245,32 @@ persona:
 
 | 能力 | 模块 |
 | --- | --- |
-| 读平台与工具目录 | `src/platforms/index.mjs`：`listPlatforms`（带 `label` / `vars` / `configSchema`）/ `loadPlatform` / `readPlatformTools` / `listAgentPlatformDirs` / `PLATFORM_TOOL_RISKS` |
-| 行为档案读写 | `src/behaviors/index.mjs`：`loadBehaviorProfiles` / `normalizeBehavior` / `resolveBehavior` / `readBehaviorDocument` / `writeBehaviorData` / `duplicateBehavior` / `removeBehaviorFile` |
-| 平台话术 | `src/user-side/prompt.mjs`：`readPlatformPrompt` / `writePlatformPrompt` / `restorePlatformPrompt` / `renderPlatformText` |
-| 会话档案 | `src/session/directory.mjs`：`SESSION_DIR_VERSION` / `createProfile` / `normalizeProfile` / `applyPatch` / 读写与枚举 |
+| 会话标识 | `src/session/key.mjs`：`configureKeys` / `parseKey` / `canonicalKey` / `normalizeKey` / `keyFor` / `shapeOfKey` / `KERNEL_SHAPES` |
+| 平台与工具目录 | `src/platforms/index.mjs`：`listPlatforms` / `loadPlatform` / `readPlatformTools` / `readPlatformConversationTypes` / `readPlatformSegments` / `listAgentPlatformDirs` / `readAgentPlatformTools` / `PLATFORM_TOOL_RISKS` |
+| 平台行为与语感 | `src/platforms/index.mjs`：`readPlatformBehavior` / `writePlatformBehavior` / `restorePlatformBehavior`（读盘、剥 section 标记、失败沿用上一份有效值） |
+| 行为合并 | `src/session/behavior.mjs`：`DEFAULT_BEHAVIOR` / `BEHAVIOR_GROUPS` / `normalizeBehavior` / `normalizeBehaviorOverride` / `mergeBehavior` / `behaviorFieldSpecs` / `behaviorFromFlat` |
+| 范围名单 | `src/session/access.mjs`：`ACCESS_AXES` / `ACCESS_MODES` / `parseAccessEntry` / `resolveAccess` / `resolveAccessSummary` |
+| 会话档案 | `src/session/directory.mjs`：`SESSION_DIR_VERSION` / `keyPath` / `createProfile` / `normalizeProfile` / `applyPatch` / `loadSessionDirectory` |
+| 运行态 | `src/session/store.mjs`：`loadSessionState` / `saveSessionState`（`state/session-runtime.json`，含每会话 `pace`） |
+| 节奏闸门 | `src/session/pace.mjs`：`paceVerdict` / `noteSpoken` / `noteSkipped` / `paceStateOf` |
+| 许可 | `src/session/admission.mjs`：`openTurn` / `checkSend` / `currentGrant` / `releaseTurn` / `bumpGeneration` |
+| 执行指纹 | `src/session/policy.mjs`：`createSessionPolicy` / `policyOf` |
 | 权限条目 | `src/session/permission.mjs`：`INHERIT_PERMISSION` / `DEFAULT_PERMISSION` / `normalizePermissionConfig` / `normalizeSessionPermission` / `resolvePermission` / `pickPermission` / `permissionText` |
-| 安全提示词 | `src/runtime/safety-prompt.mjs`：`buildSafetyPrompt({ permission, engine, chat, agentDefault })` |
-| 工具目录 | `src/tools/catalog.mjs`：`TOOL_GROUPS`（8 个中立工具组，由平台 flag 推出） |
-| 出厂副本 | `src/profiles/factory.mjs`：`hasFactory`（是否内置）/ `listFactoryIds` / `readFactoryText` / `copyFactory`（目录名 `.defaults`） |
-| 行为引擎 | `src/behaviors/engines.mjs`：`listEngines` / `getEngine` / `engineFields` / `groupDefaults` / `materialize` / `flattenConfig` / `buildConfig` / `validateConfig` |
-| 目录常量 | `src/profiles/paths.mjs`：`PROFILES_ROOT` / `PLATFORMS_ROOT` / `AGENT_PLATFORMS_ROOT` / `BEHAVIOR_ENGINES_ROOT` / `SCHEMAS_ROOT` / `agentPlatformDir(id)` |
+| 平台话术 | `src/user-side/prompt.mjs`：`readPlatformPrompt` / `writePlatformPrompt` / `restorePlatformPrompt` / `parsePlatformPrompt` / `PROMPT_SECTIONS` |
+| 出厂副本 | `src/profiles/factory.mjs`：`hasFactory` / `listFactoryIds` / `readFactoryText` / `copyFactory`（目录名 `.defaults`） |
+| 目录常量 | `src/profiles/paths.mjs`：`PROFILES_ROOT` / `PLATFORMS_ROOT` / `AGENT_PLATFORMS_ROOT` / `SCHEMAS_ROOT` / `platformDir(id)` / `agentPlatformDir(id)` |
 | 平台话术渲染 | `src/runtime/prompt-compose.mjs`：`DEFAULT_PROMPT_VARS` / `PROMPT_VAR_KEYS` / `normalizePromptVars` / `renderPlatformPrompt` |
 | 平台适配器发现 | `scripts/agent-platform-adapters.mjs`：`ADAPTER_KINDS` / `adapterFile` / `listAgentPlatforms` / `loadAdapter` / `normalizeArtifactFiles`。**约定优于声明**：只看 `profiles/agent-platforms/<id>/adapters/<kind>.mjs` 存不存在，不读 `agent-platform.yml` |
 | 产物构建调度 | `scripts/build-artifacts.mjs`：`buildArtifacts({targets, check})`。遍历平台 → 调 `planArtifacts()` → 校验路径/去重 → 写盘；`--check` 只比对不写（漂移即非零退出） |
 | 产物安装调度 | `scripts/install-agent-platform.mjs`：`installAgentPlatform({agentPlatform, profile})`。**先 build 再 install**，避免装到旧产物 |
 | 运行期适配器 `runtime.mjs` | `profiles/agent-platforms/<id>/adapters/runtime.mjs` 是**声明面**：能力位、注入的 preset id、`permissionCommandSucceeded` 等纯常量与纯函数，**不得 import `src/`**。协议面（RPC 客户端、鉴权、事件解包）在 `src/agent-side/adapters/<id>/`，由 `src/agent-side/builtin.mjs` 拼装后注册；内核只经 `src/agent-side/runtime.mjs` 的 `agentRuntime()` 调用 |
 
-自检：`node scripts/check-profiles.mjs`（十条资源契约：出厂副本成对、副本只放内容、字段表只有引擎一份、
-行为档案写全量快照、工具面只住平台声明、`render.yml` 只有一份预设、行 id 唯一且 `persona` / `qq-tool-restrict` 不缺、
-渲染层能编译这套声明、话术与工具面双向对账、话术三层分段结构完好）。
 产物链路自检：`npm run verify:artifacts`（产物未漂移）、`npm run test:artifact-pipeline`（发现/校验/幂等/mock 平台隔离）。
+行为字段的契约以 `DEFAULT_BEHAVIOR`（冻结对象，字段名 / 类型 / 默认值唯一真源）与
+`profiles/schemas/behavior.schema.json` 为准；平台声明与 Agent 平台声明各有一份 schema 在 `profiles/schemas/`。
+
+> `scripts/check-profiles.mjs` 的断言清单仍按「行为引擎 / 行为类型 / 行为档案」三件套写的，
+> 0.4.2 删掉 `src/behaviors/` 后它已无法运行（`ERR_MODULE_NOT_FOUND`），属于代码侧待补项，不是本文的配置模型。
 
 ### 适配器契约（P1）
 
@@ -330,28 +323,37 @@ ACP 的声明面同形，`capabilities` 是 `['session', 'permission', 'models',
 
 | 旧位置 | 现在 |
 | --- | --- |
-| `config/behaviors/*.yml` | `profiles/platforms/qq/behaviors/*.yml` |
+| `config/behaviors/*.yml` | 已删除：行为由平台 `platform.yml` 的 `behavior` 段 + `behavior.md` + 会话覆盖承担 |
 | `config/platform/<id>.yml`（含 `prompt`） | `profiles/platforms/qq/prompt.md` + `prompt.default.md` |
+| `profiles/behavior-engines/<engine>.yml`（字段表 + 默认值） | 已删除：默认值只在 `src/session/behavior.mjs` 的 `DEFAULT_BEHAVIOR` 一处 |
+| `profiles/platforms/<id>/behavior-types/`（行为类型注册表） | 已删除：类型名不再存在，只有一条行为链 |
+| `profiles/platforms/<id>/behaviors/`（行为档案 + `.defaults/` + 克隆 / `usedBy` / 备份目录） | 已删除：会话只写覆盖对象，没有可被引用的档案对象 |
+| 平台条目级 `defaultBehavior` | 已删除：平台默认就是 `platform.yml` 的 `behavior` 段，没有「新建会话挂哪份档案」这层选择 |
+| `mode` / `engine` / `reserved` / `reserved2` / `effectiveMode` | 已删除：只有一条管道，执行指纹恒为 `["session", preset, model?]` |
 | `dsh/agent-presets/agent-*`（能力产物） | `artifacts/dsh/qq-agent-presets/presets/bridge.patch.yml`（单预设） |
 | `dsh/agent-presets/qq-*`（DSH preset 源） | `profiles/agent-platforms/dsh/render.yml` 的 `rows` 行模板 |
 | `profiles/agent-platforms/dsh/agents/<id>/`（多预设目录） | 同上：桥接只有一份预设，预设 id 固定为 `bridge` |
 | 五份 `presets/*.patch.yml`（chat / chat-v2 / readonly / workspace / full） | 合并为 `presets/bridge.patch.yml` 一份 |
 | `profiles/capabilities/`、`profiles/agent-platforms/<id>/capabilities/`、`src/capabilities/` | 已删除：权限条目由执行体提供，桥接只存条目名与 `permission.default` |
 | `config.json` 的 `capabilities` / `defaultCapability` | 已删除：会话档案直接记三条轴 |
-| `config.json` 的 `behavior.default` | 用户平台条目的 `defaultBehavior`（空 = 不挂行为） |
+| `config.json` 的 `behavior.default` | 已删除：没有全局默认行为，回落链的终点是内核 `DEFAULT_BEHAVIOR` |
 | `config.json` 的 `runtime.plans[]` | 已删除：三条轴直接记在会话档案里，不再有方案层 |
 | `config.json` 的 `tools`（38 键） | 平台声明 `profiles/platforms/<id>/tools.yml`（`defaultOff` 决定默认不注册） |
 | `config.json` 的 `role.maxInjectChars` / `limits.personaInjectChars` | `config.promptBlocks['core-persona'].maxChars`（注入块页） |
-| `profiles/plans/*.yml`（运行方案整层） | 已删除：行为档案进会话档案的 `behavior`，预设进 `agentPreset`，权限进 `permission` |
+| `state/social-v2.json` | `state/session-runtime.json`（会话运行态，含 `pace` 段） |
+| `profiles/plans/*.yml`（运行方案整层） | 已删除：行为进会话档案的 `behavior`，预设进 `agentPreset`，权限进 `permission` |
 
 启动时桥接会把 `behavior.default`、`runtime.plans`、`role.maxInjectChars`、`limits.personaInjectChars`
-从 `config.json` 里清掉并写回（日志会说明）。
+从 `config.json` 里清掉并写回（日志会说明）；旧档案的三态准入（`access` / `blocked`）由
+`src/session/access-migrate.mjs` 翻译成两轴名单后删除 `legacyAccess`。
 
 ---
 
 ## 六、相关文档
 
+- [SESSION_SUBSYSTEM.md](SESSION_SUBSYSTEM.md)：会话标识、准入（范围 / 许可 / 节奏）、行为解析与执行指纹
 - [PRESET_PERMISSION_MODEL.md](PRESET_PERMISSION_MODEL.md)：单预设产物、三条轴、权限条目透传、守卫与闸门
+- [MESSAGE_PACING.md](MESSAGE_PACING.md)：节奏参数、沉默出口、以及它们与准入的分工
 - [AGENT_PLATFORM_EVOLUTION.md](AGENT_PLATFORM_EVOLUTION.md)：Agent 平台适配层的目录分工与渲染层不变式
 - [FOLDER_MAP.md](FOLDER_MAP.md)：目录地图
 - [INJECTION_PROFILE_CONFIG.md](INJECTION_PROFILE_CONFIG.md)：注入块与提示词拼接

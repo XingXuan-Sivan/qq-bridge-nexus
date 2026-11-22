@@ -1,18 +1,18 @@
 # 配置说明（v0.3.0 起新增的字段）
 
-> **2026-11-09 规划**：配置结构将按 ](../archive/models/GLOBAL_CONFIG.md) 的三层模型重构；`social` / `socialV2` 的行为字段会迁入 `config/behaviors/*.yml`，`social-v1` / `social-v2` / `access` 页面会删除。本文只描述**当前版本**的字段，实施后同步改写。
+> **0.4.2 口径**：行为预设层已整层删除（档案列表、克隆、`usedBy`、备份目录、条目级 `defaultBehavior` 都不存在了）。平台行为由 `profiles/platforms/<平台>/platform.yml` 的 `behavior` 段与同目录的 `behavior.md` 决定，没有全局默认方案；旧 `social-v1` / `social-v2` / `access` 页面已下线。本文只描述**当前版本**的字段。
 
 原版字段（`allow/deny`、`social*`、`slang` 等）的说明见 [../../README.md](../../README.md)「安装与配置」，含义未变。
 
 **平台配置（当前 v4）**：所有「用哪个平台、它怎么连」都收在 `config.json` 的 `platforms` 段里，
 旧版顶层键 `platform.*` / `snowluma.*` / `dsh.*` 在首次启动时**一次性迁移并删除**（迁移前备份
 `config.json.bak-<YYYYMMDD-HHmm>`，之后不再读旧键）。v2/v3 → v4 只做一件事：把旧的默认运行方案
-（`runtime.defaultPlan` / `platforms.users.<id>.defaultPlan`）换成条目级默认行为 `platforms.users.<id>.defaultBehavior`，并删掉旧键。
+（`runtime.defaultPlan` / `platforms.users.<id>.defaultPlan`）删掉；默认行为方案这一层已不存在，不再有替代字段。
 
 ```jsonc
 "platforms": {
   "active": { "user": "qq", "agent": "dsh" },      // 用哪个平台；不可用时启动直接报错并列出已注册 id
-  "users":  { "qq":  { "account": "", "enabled": true, "defaultBehavior": "social-v2", "transport": { /* 连接参数 */ }, "options": { /* 行为选项 */ } } },
+  "users":  { "qq":  { "account": "", "enabled": true, "transport": { /* 连接参数 */ }, "options": { /* 行为选项 */ } } },
   "agents": { "dsh": { "endpoint":  { /* 地址与鉴权 */ }, "options": { /* 模型与行为选项 */ } } }
 }
 ```
@@ -46,10 +46,9 @@ Agent 侧可以同时存多条平台的配置：`agents` 里每条都有自己�
 | 字段 | 默认 | 说明 |
 | --- | --- | --- |
 | `enabled` | `true` | 条目级开关。`false` 的实例启动时直接跳过装配（不连接、不收消息），控制台标「已停用」 |
-| `defaultBehavior` | `""` | 条目级默认行为（`profiles/platforms/<id>/behaviors/<id>.yml` 的 id）。这个平台新建、且档案里行为为 `inherit` 的会话挂它；空串 = 不挂行为（纯聊天） |
 | `account` | `""` | 账号名；空串 = 该平台的默认账号，会话 key 里也就不带 `@` 段 |
 
-- **`defaultBehavior` 也不是平台的选项**：与 `enabled` 同级，不进 `transport` / `options`，也不在 `configSchema` 里。它由写口单独校验（只认行为档案目录里真有的 id，`none` = 不挂），页面把它排在配置表单的条目开关旁边；Agent 侧没有这个字段，写口直接 400。
+- **没有 `defaultBehavior`**：平台行为由 `profiles/platforms/<id>/platform.yml` 的 `behavior` 段与 `behavior.md` 决定，会话只在档案里写覆盖（`behavior` 对象），没有全局默认方案。旧键写到 `config.json` 里不会被读，写口也会拒绝。
 - **`enabled` 不是平台的选项**：它不进 `transport` / `options`，也不在 `configSchema` 里 —— 控制台把它排在
   配置表单首位，保存时与平台字段一起提交；校验只针对平台字段，所以配置本身不合规时也能先把实例停掉。
 - **翻开关要重启**：装配只发生在启动期，改 `enabled` 不会断开已经连上的实例，写口固定回 `requiresRestart: true`。
@@ -189,7 +188,7 @@ owner 与管理员名单（`owner` / `admins`）的字段与命令可用范围�
 | `socialV2.ownerRelay.ttlMs` | `1800000` | 托付等待群会话处理的最长时间（30 分钟），过期丢弃 |
 | `socialV2.ownerRelay.notifyOwner` | `true` | 每次托付后桥接私聊告诉你转交了什么 |
 
-限制：只在二代仿真（reserved2）下可用；只有你本人私聊（`private:<ownerQQ>`）的会话能托付；目标只能是白名单里的群；
+限制：单管道下所有会话都可用；只有你本人私聊（`<平台>:private:<ownerQQ>`，QQ 即 `qq:private:<号>`）的会话能托付；目标只能是白名单里的群；
 目标群开着静默模式时拒绝；托付内容会过敏感信息过滤，只保存在内存里（不落盘）；每次托付或被拒都记入管理审计（`/audit`）。
 群会话按群里的情况决定怎么说；明显不合适的托付（比如会泄露私聊内容）它可以不做。
 
@@ -208,15 +207,15 @@ owner 与管理员名单（`owner` / `admins`）的字段与命令可用范围�
 
 不变的边界：在群里说话仍然只能走托付（`qq_ask_group_session`），私聊的令牌依旧不能直接往群里发；规则只用于说话习惯，不能改模式、权限或安全设置（那些只能用管理通道命令）；查看与增删规则都记入管理审计，增删规则会私聊通知你。
 
-## `socialV2.sticker.maxBytes` —— 表情单张大小上限（默认 `10485760`，即 10MB）
+## 平台行为 `behavior.sticker.maxBytes` —— 表情单张大小上限（默认 `10485760`，即 10MB）
 
 AI **收藏**群友的表情、**发送**收藏表情时，桥接会先自己下载并校验图片（DNS 固定、逐跳校验、限制大小），再以 base64 交给网关；超过这个上限就拒绝。
 
-- 取值范围 256KB ～ 40MB，超出按边界处理，非法值回到 10MB。上界是给传输留的余量：base64 会膨胀约 1/3，40MB 编码后约 54MB，仍在接口平台单条消息 64MB 的上限内。
-- **不影响图片识别**：把聊天图片 / 表情图交给模型看（含 `qq_get_sticker_image`）用的是另一个配置 `socialV2.media.maxBytes`（上游 r4 引入，默认 8MB，范围 256KB～20MB；同组还有 `maxPixels` 默认 64MP、`maxCount` 默认 5 张）。
+- 写在 `profiles/platforms/<平台>/platform.yml` 的 `behavior.sticker.maxBytes`，也可以由单个会话覆盖；取值范围 256KB ～ 40MB，超出按边界钳制。上界是给传输留的余量：base64 会膨胀约 1/3，40MB 编码后约 54MB，仍在接口平台单条消息 64MB 的上限内。
+- **不影响图片识别**：把聊天图片 / 表情图交给模型看（含 `qq_get_sticker_image`）用的是另一个配置 `media.maxBytes`（上游 r4 引入，默认 8MB，范围 256KB～20MB；同组还有 `maxPixels` 默认 64MP、`maxCount` 默认 5 张）。
 - 直连 SnowLuma（不经接口平台）时，SnowLuma 自身对单条消息的大小限制没有实测过；遇到发送失败可以先调小这个值。
 
-## `socialV2.sticker.collect.tempDir` —— NapCat 收藏表情用的临时目录（默认留空）
+## `media.stickerTempDir` —— NapCat 收藏表情用的临时目录（默认留空）
 
 只在网关是 NapCat 时用到：NapCat 的 `add_custom_face` 只接受本地文件路径，桥接会把已校验的表情字节写成一个随机名、权限 0600 的临时文件交给它，调用结束立即删除。
 留空时：macOS 用 QQ 沙盒容器里的 `~/Library/Containers/com.tencent.qq/Data/tmp`（App Store 版 QQ 读不到系统临时目录），其它系统用系统临时目录。SnowLuma 不用这个目录。
@@ -267,7 +266,7 @@ AI **收藏**群友的表情、**发送**收藏表情时，桥接会先自己下
 | `maxPerConversation` | `50` | 每个会话最多补几条 |
 | `lookbackMs` | `60000` | 从断线前最后一个事件包再往前多看一点，防止边界上的消息漏掉（重复的按消息 ID 去掉） |
 
-- 只在二代仿真里补收（其它模式会把旧消息逐条交给模型回复），其它模式只在活动记录里提醒「可能错过了」。
+- 补收对所有会话生效（单管道，没有模式开关）。
 - 补收的消息带 `backfill: true` 和原始发送时间；有 @ / 私聊等直接找 AI 的，照常排唤醒，唤醒提示最前面会说明这是补收的。
 - **补收的消息不执行任何命令、审批、角色切换**；管理员私聊里补收到的命令只私聊提醒你「没有执行，需要的话重发」。
 - 补不回来的：拍一拍、入群等通知事件；断线期间被撤回的消息。

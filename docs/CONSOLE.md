@@ -2,6 +2,8 @@
 
 改 `public/console/` 前先读本文。本文是控制台前端的**单一入口**：结构、目录规则、设计令牌、组件 API、契约与门禁都在这里。
 
+> 历史批次，相关页面与档案模型已在 0.4.2 移除：文中提到的「话术与行为」页行为档案清单、`defaultBehavior`、`assets.behaviors`、`behaviors[]` 属于旧平台页；现行平台详情只有「行为与提示词」面板（`GET/PUT /api/platforms/:id/behavior`、`POST /api/platforms/:id/behavior/restore`），会话详情的行为是只读展示。
+
 配套文档：
 
 | 文档 | 内容 |
@@ -66,7 +68,7 @@ public/console/
 ### 2.2 数据新鲜度
 
 - **下拉 / 候选列表不做模块级永久缓存**：人格、平台、权限条目这类可在别处增删的目录，**每次打开弹窗都重拉**（如 `pages/sessions/page.js` 的 `ensurePersonaCatalog()`）；拉取失败沿用上一次结果，别让下拉突然空掉。拿到一次就永不失效，会表现为「在人格页新建了卡，回会话详情看不到，必须刷页面」。
-- **「跟随平台默认（当前：…）」必须写出可读名字**：后端把整份定义一起给（`/api/sessions/<key>` 的 `defaultBehavior` 与 `behaviors[]`、`agentPreset`（含 `catalogDefault` 与 `options`）），页面侧再兜一层（取不到就用 id）——不允许出现只有一个破折号的选项。
+- **「跟随全局（当前：…）」必须写出可读名字**：后端把整份定义一起给（`/api/sessions/<key>/profile` 的 `behavior`（`name` + `override`）、`permission`（`options` + `effective`）、`agentPreset`（含 `catalogDefault` 与 `options`）），页面侧再兜一层（取不到就用 id）——不允许出现只有一个破折号的选项。
 - 缓存只给「不常变且自己维护生命周期」的东西（参考组件里的单飞与 TTL 写法）；目录类数据一律现取。
 
 ### 2.3 页面子路由
@@ -298,22 +300,21 @@ tileHtml({ id, title, icon, badges, description, tags, error, actions, body, int
 
 | 界面 | 数据源 | 写口 | 口径 |
 | --- | --- | --- | --- |
-| 平台页（清单 + 二级页） | `GET /api/platforms/registry`（用户平台与 Agent 平台同一份响应，清单与详情共用这一份快照） | `PATCH /api/platforms/registry/<side>/<id>/config`、`POST /api/platforms/registry/agent/<id>/probe` | 清单是**一张非折叠卡**：顶部工具栏（刷新 / 搜索 / 计数）+ 两个分类的普通下拉栏（`collapseHtml({ plain: true })`）+ 卡片网格，与「人格与角色」的卡片墙同形；诊断块（仅 error）在同一张卡里、工具栏之上。路由 `#platforms/<side>:<id>[/<tab>]` 进二级页；二级页固定「概览 / 配置 / 能力」，用户平台多一页「话术与行为」（不按平台 id 分支）：概览 = 运行状态键值网格 + 资产计数条 + 诊断表，配置 = `configSchema` 表单与模型卡，能力 = 一句话结论 + 注册表下发的分组清单（每项一枚「名字 + id」药丸）+ 只读工具面，话术与行为 = 平台提示词卡 + 行为档案（档案清单 / 档案内容两段 `detailSectionHtml` 分区，与能力页同一套分区写法，不再卡里套卡）。平台名、能力位、上限、`configSchema` 全从注册表取，页面不写死；探活结论写回注册表条目，不另存一份 |
+| 平台页（清单 + 二级页） | `GET /api/platforms/registry`（用户平台与 Agent 平台同一份响应，清单与详情共用这一份快照） | `PATCH /api/platforms/registry/<side>/<id>/config`、`POST /api/platforms/registry/agent/<id>/probe` | 清单是**一张非折叠卡**：顶部工具栏（刷新 / 搜索 / 计数）+ 两个分类的普通下拉栏（`collapseHtml({ plain: true })`）+ 卡片网格，与「人格与角色」的卡片墙同形；诊断块（仅 error）在同一张卡里、工具栏之上。路由 `#platforms/<side>:<id>[/<tab>]` 进二级页；二级页固定「概览 / 配置 / 能力」，用户平台多一页「行为与提示词」（不按平台 id 分支）：概览 = 运行状态键值网格 + 资产计数条 + 诊断表，配置 = `configSchema` 表单与模型卡，能力 = 一句话结论 + 注册表下发的分组清单（每项一枚「名字 + id」药丸）+ 只读工具面，行为与提示词 = 四组行为字段（`wake` / `pacing` / `suppress` / `delivery`）的表单 + 语感提示词卡（`behavior.md`，代码编辑器）+ 「还原出厂」，还原只覆盖提示词正文、不动行为字段。平台名、能力位、上限、`configSchema` 全从注册表取，页面不写死；探活结论写回注册表条目，不另存一份 |
 | 平台›原始声明（能力位矩阵） | 注册表条目（同上） | 无（只读） | 降级到「能力 › 原始声明」的普通下拉（`collapseHtml({ plain: true })`）且默认折叠：两侧都只列「能力位」，空项给「—」。Agent 平台不再声明提示注入通道或权限条目——条目名由执行体运行时目录给出，不在静态声明面上 |
 | 平台›工具面（只读） | `GET /api/runtime/tool-catalog` | 无（只读） | 表列是工具、风险、分组；工具面由 `profiles/platforms/<id>/tools.yml` 与 `profiles/agent-platforms/<id>/tools.yml` 决定，权限条目由执行体解释。本页不出现插件行或预设正文。MCP 与技能不在这里勾选：它们的启停是全局默认，去「扩展」页改 |
 | 会话详情›执行体（已删卡） | `GET /api/sessions/<key>/agent` 只取 `instanceForeign` | 无（只读） | 执行体与权限条目不在会话里复述：Agent 平台名与能力位在「平台›该 Agent 平台›能力」，权限条目在「全局配置›权限条目」与运行卡。会话只用 `/agent` 的 `instanceForeign` 决定危险操作卡里要不要给「在新 Agent 平台上重开」 |
 | 全局配置›Agent 平台（默认平台 + 模型与思考强度） | `GET /api/config/runtime` + `GET /api/status` + 注册表条目（`config` + `modelCatalog`）+ `GET /api/platforms/registry/agent/<id>/models` | `POST /api/config/runtime`；`PATCH /api/platforms/registry/agent/<id>/config`（与平台详情的模型卡同一个写口） | **一张卡、两个按钮**（`#agentRefresh` / `#agentSave`）。默认平台只落盘：`#agentDefaultSelect` 写配置面，`#agentRunningReadout` 同时写「配置面已改为 X，重启后生效」与「本进程仍在跑 Y」；模型控件（`components/agent-model`，控件 id `agentModel*`）跟着选中的平台走，不写死平台，没声明 `models` 能力位时只少这段控件、卡片与两个按钮仍在。保存先写默认平台（变了才写，服务端先预检探活），再写模型设置；两个写口分开报结果。选项来源、目录不可用的兜底、第三方提供方确认、看图能力提示与平台详情那份完全一致 —— 两处只是同一个组件的两次挂载（`prefix` 传 `platform` / `agent`） |
-| 平台›配置（条目级默认行为） | 注册表条目的 `defaultBehavior` + `assets.behaviors` | `PATCH /api/platforms/registry/user/<id>/config` | 字段 `#platformDefaultBehavior`，首项「不设置（聊天模式）」，与条目开关一起保存；只对用户平台出现。它描述「这个平台新建、且行为档案选『跟随平台默认』的会话挂哪份档案」，不提供全局开关 |
-| 会话详情›运行卡（预设 / 行为 / 权限 / 模型） | `GET /api/sessions/<key>/profile` 的 `agentPreset`（`mode` / `value` / `options` / `catalogDefault`）/ `behavior` / `defaultBehavior` / `behaviors` / `permission`（`value` / `effective` / `peer` / `options`）/ `model` / `effectiveModel` | `PATCH /api/sessions/<key>/profile` | 预设是一个开关「使用 Agent 默认预设」（`injected` ↔ `agent-default`，`inherit` 跟随全局），行为与权限是两个下拉；首项都写「跟随平台默认（当前：…）」/「跟随全局（当前：…）」，不许只剩一个破折号。只提交改过的项，不混入其它字段。权限回读读不到时如实标「读不出来」，不写成「没改过」。模型按「会话值 → 平台配置 → 未设置」显示生效值；保存时模型目录不可用按原值存并回 `warnings`，不当成失败；页面把 `warnings` 拼进保存结果（`已保存（模型未校验：目录不可用）`，`⚠` 前缀让 toast 走 warning 配色） |
+| 平台›行为与提示词 | `GET /api/platforms/<id>/behavior`（`values` 扁平值 + 提示词正文 + 出厂副本 + `spec`） | `PUT /api/platforms/<id>/behavior`（只收 `{ values, prompt? }`）；`POST /api/platforms/<id>/behavior/restore` | 字段按 `behavior` 段分组渲染（`wake` / `pacing` / `suppress` / `delivery` / `sticker` / `send` / `wait`，七组各一张卡），保存只提交改过的扁平键（键即字段名，如 `wake.at`、`replyDelayMs_min`），后端按段合并后原子写 `platform.yml` 的 `behavior:` 块；提示词单独保存，`prompt` 不出现时不动 `behavior.md`。还原**只**把 `*.default.md` 复制回生效文件，行为字段不动。保存即热生效，下一次唤醒按新值合并；页面不出现「模式」「档案」这类选项 |
+| 会话详情›运行卡（预设 / 行为 / 权限 / 模型） | `GET /api/sessions/<key>/profile` 的 `agentPreset`（`mode` / `value` / `options` / `catalogDefault`）/ `behavior`（`name` + `override`）/ `permission`（`value` / `effective` / `peer` / `options`）/ `model` / `effectiveModel` | `PATCH /api/sessions/<key>/profile`（行为不在此列） | 预设是一个开关「使用 Agent 默认预设」（`injected` ↔ `agent-default`，`inherit` 跟随全局），权限是下拉，**行为只读**：显示生效名与「跟随平台 / 本会话有覆盖」，没有下拉；权限首项写「跟随全局（当前：…）」，不许只剩一个破折号。只提交改过的项，不混入其它字段。权限回读读不到时如实标「读不出来」，不写成「没改过」。模型按「会话值 → 平台配置 → 未设置」显示生效值；保存时模型目录不可用按原值存并回 `warnings`，不当成失败；页面把 `warnings` 拼进保存结果（`已保存（模型未校验：目录不可用）`，`⚠` 前缀让 toast 走 warning 配色） |
 | 会话详情›显示名 | `GET /api/sessions` 的 `displayName` / `health` | `POST /api/session/rename`（唯一写口） | 列表行「重命名」按钮打开弹窗（没有 `sessionId` 时置灰）；它同时改对端标题与档案 `displayName`，详情头部只读。`PATCH /profile` 收到 `displayName` 一律 400 |
-| 运行总览›指标格「会话模式」 | `GET /api/status` 的 `defaultBehavior` / `platform` | 无（只读） | 格子里是**当前运行用户平台**的默认行为，不是全局值；全局默认行为卡不存在 |
 | 运行总览›指标格「用户平台」 | 注册表快照（`listPlatforms('user')` 的 `inboundState`） | 无（只读） | 格子里是**已连接的用户侧平台条数**，不是某个平台名：判据是每条实例的入站结论 `inboundState.state === 'open'`（真的在收），不是「默认出站实例是哪个」。`title` 写「x / y 条用户实例已接管：名称」，不让一个数字没有分母；注册表未就绪时写 `—`。副行仍是上游健康摘要（`#metricUpstream`） |
 | 全局配置›权限条目 | `GET /api/config/permission`（`options` 条目清单 + `default`） | `POST /api/config/permission` | 选项就是执行体权限目录（`permissionPresets.catalog()`）给的条目名，桥接不自建等级表；写口径只有 `default` 一项，没有总开关、没有限时授权。目录不可用时保留原值并标「目录不可用」，不静默清空 |
 
 三条落地细节：
 
 - **一次取全**：会话详情不复述平台声明面，`/agent` 只为「在新平台上重开」取 `instanceForeign`；平台清单与二级页共用一份注册表快照，切标签不重拉。
-- **写口只有一个**：会话的三项运行参数（预设开关 / 行为档案 / 权限条目）只走 `PATCH /api/sessions/<key>/profile`，默认 Agent 平台只走 `POST /api/config/runtime`（不混进平台配置），全局权限条目只走 `POST /api/config/permission`，条目级默认行为只走平台条目配置。同一个值出现第二个写口就是缺陷。
+- **写口只有一个**：会话的两项运行参数（预设开关 / 权限条目）只走 `PATCH /api/sessions/<key>/profile`，默认 Agent 平台只走 `POST /api/config/runtime`（不混进平台配置），全局权限条目只走 `POST /api/config/permission`，行为只走 `PUT /api/platforms/<id>/behavior`（会话页只读）。同一个值出现第二个写口就是缺陷。
 - **失败写在块内**：写后回读不一致、写口拒绝（409）都在块内联报错，不弹全局 toast、不静默改回。
 
 ---

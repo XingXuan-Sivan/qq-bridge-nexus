@@ -6,7 +6,8 @@
 > [AGENT_PLATFORM_EVOLUTION.md](AGENT_PLATFORM_EVOLUTION.md) 的 P2「中立 Agent IR」**触发条件已满足**（要接第二个 Agent 平台），纳入本方案 C4。
 >
 > 最后更新：2026-11-17（标注运行方案层退役）。
-> **运行方案层已退役**：`profiles/plans/**`、`src/runtime/plans.mjs`、`/api/plans*`、`pages/plans/`、会话档案的 `planId` 已全部删除；会话档案只留 `behavior` / `agentPreset` / `permission` 三条轴，用户平台条目只有条目级 `defaultBehavior`（配置 `CONFIG_VERSION = 4`）。文中涉及方案的部分保留为批次记录，现状以 [PROFILES_MODEL.md](PROFILES_MODEL.md) 为准。
+> **运行方案层已退役**：`profiles/plans/**`、`src/runtime/plans.mjs`、`/api/plans*`、`pages/plans/`、会话档案的 `planId` 已全部删除；会话档案只留 `behavior` / `agentPreset` / `permission` 三条轴，用户平台条目只剩 `enabled` / `transport` / `options`（配置 `CONFIG_VERSION = 4`）。文中涉及方案的部分保留为批次记录，现状以 [PROFILES_MODEL.md](PROFILES_MODEL.md) 为准。
+> **行为档案层也已删除（0.4.2）**：`profiles/platforms/<id>/behaviors/` 与档案列表 / 克隆 / `usedBy` / 备份目录、平台条目级 `defaultBehavior` 均不再存在；平台行为由 `platform.yml` 的 `behavior` 段与同目录 `behavior.md` 决定，会话只在档案里写覆盖对象。历史批次，相关页面与档案模型已在 0.4.2 移除。
 > **现行状态（2026-11-20）**：预设已收敛为单份（`profiles/agent-platforms/dsh/render.yml` → `artifacts/dsh/qq-agent-presets/presets/bridge.patch.yml`），会话只有 `behavior` / `agentPreset` / `permission` 三条轴，权限由执行体权限条目名透传。本文 §三、§四、§八 记录的是 C 阶段的目标概念与配置模型（含按档拆分的预设层），按历史读；现状以 [PRESET_PERMISSION_MODEL.md](PRESET_PERMISSION_MODEL.md)、[PROFILES_MODEL.md](PROFILES_MODEL.md)、[SESSION_SUBSYSTEM.md](SESSION_SUBSYSTEM.md) 为准。
 >
 > 实施时按 §九 的批次走，不要凭记忆重构。

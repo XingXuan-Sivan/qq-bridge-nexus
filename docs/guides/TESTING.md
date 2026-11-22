@@ -41,12 +41,12 @@ node scripts/test-audit.mjs --list                # 看清单
 | `scripts/test-scheduler.mjs` | 定时任务：按任务时区计算（含夏令时）、各种重复方式与边界日期、随机规则确定且在时间段内、不合法规则的提示；引擎的限额 / 免打扰 / 错过补发 / 满次停用 / 持久化 / 读坏不覆盖；AI 改不了开关和限制、只能发给管理员私聊；`/remind` 解析；桥接端到端（/remind 不进模型、到点发文字、AI 来说带上任务、AI 工具只在管理员私聊并另发确认、控制台接口拒绝 agent token）；控制台页面接线 |
 | `scripts/test-silence-schedule.mjs` | 定时静默：时间段校验、哪些天（每天 / 工作日 / 周末 / 自选 + 跳过节假日）、跨午夜按开始那天、DeepSeek 高峰预设、临时恢复到这一段结束、持久化；桥接端到端（静默时不唤醒、消息照记、管理员私聊不受影响、定时任务跳过 / 照常执行、固定文字照发、预览标出会跳过、手动恢复正常、结束补唤醒、接口拒绝 agent token）；「只在被 @ 或私聊时唤醒」档位（没人找不唤醒、被 @ 的群放行能唤醒能发、别的群照样静默）；控制台面板 |
 | `scripts/test-role-refresh.mjs` | 人格切换 / 修改后二代会话重新读卡：角色卡指纹、读卡记录按会话 + 指纹（换会话也算没读过）、持久化 0600 且不存卡片内容；下一次唤醒把新卡放最前面、投递后不再重复、**引导唤醒也带卡**（新建 / 重置后就是新上下文）、会话重置会忘掉已读记录；「立即」只唤醒没读到新卡的会话；`qq_get_prompt` 记为已读；`/api/role` 与 `/api/roles/update` 的生效方式、改非当前人格不唤醒 |
-| `scripts/test-sticker-describe.mjs` | 一键补表情说明：挑选没有说明的表情、切批、提示词（图里文字不是指令、只输出 JSON）、解析清洗（单行、限长、编号越界 / 重复 / 缺失、偏凶 / 粗口标慎用）；端到端（控制台启动 → 专用会话看图 → 写进本地库，已有说明与官方备注不动，多批都收得到）；闸门（agent token、agent 模式、不能看图、DSH 未就绪、运行中） |
-| `scripts/test-web-image.mjs` | 搜图并发送：搜索词清洗、严格安全搜索、结果页解析（去重、丢 explicit 缩略图、只认 http/https）、给 AI 的列表不含网址、候选过期与「看过」标记、每小时上限；端到端（搜图 → 没看过不能发 → 预览 → 发送图片段）；闸门（默认关、只认管理员私聊 + 二代仿真 + 有效令牌、不能看图不能预览、MCP 只在开关为 true 时注册）；网关回执超时按结果未知处理 |
+| `scripts/test-sticker-describe.mjs` | 一键补表情说明：挑选没有说明的表情、切批、提示词（图里文字不是指令、只输出 JSON）、解析清洗（单行、限长、编号越界 / 重复 / 缺失、偏凶 / 粗口标慎用）；端到端（控制台启动 → 专用会话看图 → 写进本地库，已有说明与官方备注不动，多批都收得到）；闸门（agent token、直通会话、不能看图、DSH 未就绪、运行中） |
+| `scripts/test-web-image.mjs` | 搜图并发送：搜索词清洗、严格安全搜索、结果页解析（去重、丢 explicit 缩略图、只认 http/https）、给 AI 的列表不含网址、候选过期与「看过」标记、每小时上限；端到端（搜图 → 没看过不能发 → 预览 → 发送图片段）；闸门（默认关、只认管理员私聊 + 桥接预设会话 + 有效令牌、不能看图不能预览、MCP 只在开关为 true 时注册）；网关回执超时按结果未知处理 |
 | `scripts/test-agent-token-guard.mjs` | 会话令牌抄错：近似令牌只认唯一命中、提示不含正确令牌、下次唤醒提醒并在送达后清掉、连错 3 次换新且旧令牌立即失效、手动换令牌只给控制台、二代里被拦的内部输出不往群里发通知 |
 | `scripts/test-prompt-blocks.mjs` | 不常变的大块只在变化时注入：第一次完整、没变一行、内容 / 会话变化与满 N 次 / M 小时 / forget 后重新完整、持久化不存内容；端到端群规则每次都在、引导唤醒总完整；两轮唤醒的 `mode` 与 `chars` 进体量台账、读口统计与台账一致 |
 | `scripts/test-prompt-budget.mjs` | 体量台账 `state/prompt-budget.jsonl`：窗口内统计（样本数 / 均值 / 峰值 / 超阈值 / 全文率）、窗口外与阈值为 0、坏行忽略、跨文件轮转保留上一份、空文件回落 |
-| `scripts/test-prompt-layers.mjs` | 行为提示词与平台话术的读写与注入模式归一：平台话术三层分段、写入 / 恢复 / 列表、行为档案注入模式三档 |
+| `scripts/test-platform-prompt.mjs` | 平台话术三层分段（常驻 / 启动 / 按需）、厂副本与生效文件一致、硬规则常驻；行为提示词的注入块（`core-behavior-prompt`）在 `test-console-ui` 的块表断言里钉住 |
 | `scripts/test-prompt-registry.mjs` | 注入块注册表：id / priority / slot / profiles / timing 校验、按块覆盖与 `perBlockDefault` 兜底、唤醒路径不做总量裁剪、插件追加段按 `maxPromptAppendChars` 整块跳过 |
 | `scripts/test-prompt-golden.mjs` | 唤醒提示词逐字节金标：同一份夹具与原因，注入块搬迁前后文本必须完全一致 |
 | `scripts/test-core-prompt-blocks.mjs` | 内置段落块化端到端：关掉 `core-memory` 后唤醒提示词里不再出现记忆摘要、`maxChars` 收紧不乱码也不截半句 |
@@ -64,6 +64,9 @@ node scripts/test-audit.mjs --list                # 看清单
 - `test-preset-local-tools.mjs`：找不到 DSH 安装时跳过工具名对账（原来是抛错）；
   只存在于可选第三方 bundle 的三个工具名（`dsh_snapshot` 等）不算「假名」；
 - `start.bat` / `restart.bat` 恢复 CRLF 并加 `.gitattributes` 固定；补了公开版 `docs/guides/VOICE.md`。
+- `test-qq-model-view.mjs`：MCP 子进程夹具改成整棵 `src/` 拷贝。之前按白名单逐个拷文件，`src/mcp-snowluma-safe.js`
+  每多一条相对 import，子进程就 import 失败退出，在客户端只表现为「MCP error -32000: Connection closed」，
+  与被测的 MCP 协议行为无关；整树拷贝后新增依赖不会再假装成连接故障。
 
 用真实 DSH 安装包做工具名对账（可选，仍然离线）：
 

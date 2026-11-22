@@ -1,6 +1,7 @@
 # 用户侧 / Agent 侧平台解耦规格
 
 - 状态：设计规格（v1），**B0–B8 已全部落地**（0.2.0，提交 `489ab72`）。基于 `docs/_internal/DECOUPLING_AUDIT.md` 的现状清单与四条前置决策。
+  - 历史批次，相关页面与档案模型已在 0.4.2 移除：下文目录树与界面里提到的 `behaviors/` 行为档案、档案页平台下拉均已删除；平台行为改由同目录 `behavior.md` + `platform.yml` 的 `behavior` 段决定。
   - B8 之后的三个残留缺口（用户侧只能出站、`cfg.platform.id` 不切平台、内置平台无 `configSchema`）以及 Agent 侧 / 界面侧的通用化，**不在本文范围内**，见 [PLATFORM_UNIFICATION.md](PLATFORM_UNIFICATION.md)。
 - 前置决策（已定）：
   1. 用户侧**支持多平台同时在线**。
@@ -118,9 +119,9 @@
 
 ```
 profiles/platforms/<id>/
-├── platform.yml            # 元数据：label、capabilities、configSchema、limits
+├── platform.yml            # 元数据：label、conversationTypes、behavior 段、configSchema、limits
 ├── prompt.md               # 平台话术（已有）
-├── behaviors/              # 行为档案（已有）
+├── behavior.md             # 语感提示词，与 prompt.md 同级、热读（原 behaviors/ 档案目录已删）
 ├── tools.yml               # 平台工具声明（已有）
 └── adapters/
     ├── runtime.mjs         # 运行期：create({ config }) → UserPlatform
@@ -406,7 +407,7 @@ ctx.adapters.register(kind, adapter)      // kind: 'platform' | 'agent'
 "两张注册表合成一张表"的拼装在 `src/user-side/metadata.mjs`，Agent 侧在 `src/agent-side/metadata.mjs`；
 bridge 只调这两个模块，控制台只有 `public/console/js/registry.js`（C7 前名 `js/platforms.js`）读这条响应
 （列名、筛选、标签、上限全查表）。
-例外的只有**行为档案页的平台下拉**：档案本身就存在 `profiles/platforms/<id>/behaviors/` 下，
+例外的只有**旧行为档案页的平台下拉**（历史批次，该页已在 0.4.2 移除）：档案曾存在 `profiles/platforms/<id>/behaviors/` 下，
 所以它读配置面的 `/api/platforms` —— 运行期注册表里有平台不等于有档案目录，混用会让新建档案写到不存在的目录里。
 
 `resolveSendTarget()` 的校验顺序不可调换：平台已注册 → 会话类型被该平台声明（声明为空则不校验）→ 才拼 key。

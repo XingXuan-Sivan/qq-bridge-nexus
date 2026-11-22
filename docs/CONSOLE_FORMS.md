@@ -2,6 +2,8 @@
 
 > 状态：**阶段 2 已完成**（2026-11-06）：`components/form/{form.js,form.css}` 落地 16 个工厂 + `createForm` 内核 + 字段注解，演示页 `components/form/demo.html` 兼作回归夹具（`test-console-ui` 新增一组断言）。下一步是第 3–5 步：`social-v2` 试点迁移。
 >
+> 历史批次，相关页面与档案模型已在 0.4.2 移除：本文以 `social-v2` 试点为例讲表单系统本身，该页与 `mode` 条件字段（`reserved2` 等取值）已随旧页面删除；规格与流水线仍有效。
+>
 > 目标：支撑「较复杂的配置表单」——分块、条件显示、校验、脏值守卫、类型化取值、可重写现有 130 控件的 `social-v2` 表单。零构建、无框架：HTML 片段 + 一个轻状态/校验内核。
 >
 > 落地时踩到两个坑，已写进实现：① 栅格容器只能用 `.cols`，**不要**再叠 `.row`（`.row` 是工具栏的 flex 行，会把 12 列栅格顶掉）；② CSP 是 `style-src 'self'`，组件里**不能**用内联 `style`（多选列数改 `data-columns` + CSS，等宽字体改类名）。
@@ -364,7 +366,7 @@ span.time-field
 1. 清单与详情**同时常驻**：路由（`#platforms/<side>:<id>[/<tab>]`、`#plugins/<id>`）只切 `hidden`。刷新时只重画卡片与诊断卡，**不重建 `details`** —— 重建会把用户展开的组分回去；诊断汇总卡只在有 `level === 'error'` 的诊断时创建。
 2. 卡片整块可点：`tileHtml({ interactive: true })` 给 `role="button"` 与 `tabindex="0"`，点击 / 回车 / 空格都进二级页；卡片里的 `button` / `a` 不触发跳转（点击委托里排除）。
 3. 二级页的标签属于路由：`onTab` 写 `setConsolePage(page, { sub, tab })`，返回写 `sub: ''`；不要面板里本地切 tab，否则深链、前进/后退与刷新会各说一套。（返回不用 `history.back()`，见 [CONSOLE.md](CONSOLE.md) §2.3。）
-4. 详情页**整页就是一张大卡**（`detailPanelHtml()`）：页头、结论句、标签条与面板都放进这张卡，卡外不留裸露的页面底色；卡里按分区排（`detailSectionHtml()` 的标题行 + 说明 + 正文，分区之间靠分隔线分层，不再各套一张卡）；分区里的短内容用带边框小卡（`detailCardHtml` / `detailCardsHtml`，类名是组件自己的 `detail-panel-card`，与会话弹窗的 `.detail-card` 无关）。页头用 `detailHeadHtml()`；自带外壳的组件直接挂进大卡——提示词卡的 `h2` 就当分区标题，`cardHtml` 出的卡（预设、行为档案）在大卡里统一降成小卡。
+4. 详情页**整页就是一张大卡**（`detailPanelHtml()`）：页头、结论句、标签条与面板都放进这张卡，卡外不留裸露的页面底色；卡里按分区排（`detailSectionHtml()` 的标题行 + 说明 + 正文，分区之间靠分隔线分层，不再各套一张卡）；分区里的短内容用带边框小卡（`detailCardHtml` / `detailCardsHtml`，内部就是 `cardHtml({variant:'surface', headLevel:4})`；数字卡仍是 `detail-panel-card--metric`）。页头用 `detailHeadHtml()`；自带外壳的组件直接挂进大卡——提示词卡的 `h2` 就当分区标题，`cardHtml` 出的卡（预设、行为档案）在大卡里统一降成小卡。
 5. 外壳用 `display: contents` 时，**需要跨满两列的块自己写 `grid-column: 1 / -1`**（`.detail-panel`；`.page-tabs` 的已在 `components.css` 里）。漏写会掉进 `main` 网格的第一列。
 6. 详情自己拉数据（`/api/platforms/registry` 的快照、`/api/plugins/<id>`）时用加载令牌：换了 id 或已卸载就把在途响应丢掉，不要在已清空的宿主上画。写成功后**不重挂详情**（会冲掉状态位与刚敲的值），只刷新清单。
 7. 深链不等清单接口：`paint(sub)` 在有 `sub` 时直接挂详情，清单接口回来再画清单；指向不存在的 id 时平台页把地址栏归一回清单，插件页在详情里给出“读取失败”与返回。
@@ -455,7 +457,7 @@ span.time-field
 | 信息卡 | `css/components.css` 的 `.tip-card` | hover / 悬停提示的浮层外观（圆角、边框、`--shadow-pop`、等宽数字）；页面只负责算 `left/top`，不要再各写一套 `.xxx-tip` 样式。图表的 `#usageChartTip` 已改用它。 |
 | 浮层提示 | `message/message.js` | `toast({ type, title, message, duration })`；旧 `showConsoleToast` 保留为薄包装。`setMsg/clearMsg` 仍用于表单行内状态。 |
 | 折叠面板 | `collapse/collapse.js` | `collapseHtml({ id, title, body, open })`；页面级展开记忆由 `initGroups()` 统一负责（不要再用 `persist` 叠一套存储）。 |
-| 卡片 | `card/card.js` | `cardHtml({ id, title, note, description, actions, body, footer })`、`mountCard(host, spec)`。页面卡片一律由 JS 生成，`page.html` 只留容器与宿主。 |
+| 卡片 | `card/card.js` | `cardHtml({ id, title, note, description, actions, body, footer, variant, headLevel })`、`mountCard(host, spec)`。`variant: 'surface'` 是页面级卡片之外的那一档：不叠阴影、16px 内边距、标题降一档，边框与底色仍用卡片自己的变量（`--card-border` / `--card`），变体里不重定义；用于弹窗分组、表单分组、会话详情卡这类「卡里的小卡」，默认不传就是页面级卡片。`headLevel` 决定标题层级（默认 2，弹窗里卡内用 4）。页面卡片一律由 JS 生成，`page.html` 只留容器与宿主。 |
 | 卡片列表 | `tile/tile.js` | `tileHtml({ id, title, badges, description, tags, error, actions, interactive })`；插件页、人格页共用。 |
 | 消息弹窗 | `message-box/message-box.js` | `confirmBox({...}) → Promise<boolean>`、`alertBox({...}) → Promise<void>`；替代控制台页面内的原生 `confirm/alert`（401 门页除外）。表单弹窗仍用 `modal/modal.js`。 |
 

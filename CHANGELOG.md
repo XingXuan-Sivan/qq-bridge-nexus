@@ -4,6 +4,72 @@
 `0.1.0` 是本仓库**首个自有版本基线**；在此之前的上游时期版本号（v0.3.0 – v1.1.2）与本仓库版本线无关，
 原始记录存档于 [docs/release/legacy/CHANGELOG-v0.3.0-v1.1.2.md](docs/release/legacy/CHANGELOG-v0.3.0-v1.1.2.md)。
 
+## 0.4.2 —— 2026-11-21
+
+三件事一起落地：会话标识只认一种写法、一个管道、一次发言要许可。规格见
+[docs/SESSION_UNIFICATION.md](docs/SESSION_UNIFICATION.md) 与 [docs/ADMISSION_MODEL.md](docs/ADMISSION_MODEL.md)。
+
+### 会话标识
+
+- 文法唯一：`<平台>[@<账号>]:<类型>:<id>`，平台不可省略，不再有「猜平台」的旧写法；
+  `parseKey()` 是唯一解析入口，未登记的平台或类型直接返回空，解析失败不再回落到某个默认平台。
+- 会话类型的名字由平台自己声明（`platform.yml` 的 `conversationTypes`），内核只认三种形状
+  （`group` / `direct` / `temp`），不再把 `group` / `private` 写进核心代码。
+- 名单、控制台、管理通道、MCP 工具参数统一到同一份文法；`docs`、测试夹具与 `state/` 里的旧写法一并改写。
+
+### 会话模型
+
+- 三个引擎（chat / social-v1 / social-v2）合成一条管道：入站标注 → 缓冲 → 触发 → 签发 → 节奏 →
+  渲染 → 回合 → 出站。v1 的四阶段状态机与 chat 的独立管线删除，`config.social` 整段移除。
+- 行为只有一条链：会话覆盖 → `platform.yml` 的 `behavior` 段 → 内核 `DEFAULT_BEHAVIOR`。
+  行为预设层（列表、克隆、`usedBy`、备份目录、平台级 `defaultBehavior`）整层删除。
+- 语感提示词回到平台目录：`behavior.md` / `behavior.default.md`，与 `prompt.md` 同级、同样热读。
+- 节奏闸门 `src/session/pace.mjs`：在场窗口、冷场开话题、积压等待、随机冒泡都在这里判，
+  hold 时按 `retryAt` 重排下一次唤醒。
+
+### 许可
+
+- `src/session/admission.mjs`：回合开始 `openTurn()` 签发，出站 `checkSend()` 校验，
+  拒绝码 `denied_invalid_key` / `denied_behavior` / `denied_silent` / `denied_both` /
+  `denied_directed` / `denied_target` / `no_grant` / `expired` / `superseded`。
+- 只开被动的会话只认私聊、@、引用自己、关键词；启发式（提问判定、昵称子串、随机概率、积压）
+  一律归主动侧。名单变化立刻作废在途许可。
+- owner 私聊在范围层永久豁免（运维通道），发什么仍要许可；操作者通道复用未过期的许可，不顶替回合。
+
+### 控制台
+
+- 平台详情新增「行为与提示词」面板：四组字段 + 语感提示词一次保存，支持「还原出厂提示词」。
+- 会话详情的行为改成只读展示（编辑入口在平台页），不再有「行为档案」下拉。
+- 「通知 AI」表单改为一个完整的会话标识输入框，不再拼 `kind:id`。
+
+### 联调修复
+
+- 群聊被当成管理员私聊：判定改用会话形状，安全提示词不再对群聊说「这是管理员私聊会话」。
+- 离线唤醒被丢弃：离线期间的唤醒单独排队，agent 就绪后逐条补投（会话重置也补）。
+- 长消息切分丢失 URL 保护：切分前先把链接换成占位符，切完还原，链接不再被截断。
+- 收藏表情、`/say`、内置命令回执不再走「本轮发言许可」，改走范围判定或操作者通道。
+- 面向用户的旧写法文案全部换成 `<平台>:<类型>:<id>，例如 qq:group:123456789`（含 MCP 工具参数描述）。
+- 控制台「话术与行为」回到既有组件：分区用 `detailSectionHtml`、动作行用 `formActions`、提交用 `createForm`、语感提示词用 `mountPromptCard`，不再手写按钮与状态行。
+- 卡片收口到一处：会话弹窗、表单分组、详情页小卡统一用卡片组件的 `surface` 变体（不叠阴影、16px 内边距、标题降一档，边框与底色沿用卡片变量），删掉各页面自建的卡片类与重复样式。
+- 行为读写改成扁平值契约：`GET /api/platforms/:id/behavior` 回 `values`（键即字段名，如 `wake.at`、`replyDelayMs_min`），`PUT` 只收 `{ values, prompt? }`；前端不再解析字段路径，`specOf()` 不再输出 `path`；后端按段合并后原子写盘，`prompt` 缺省时不动 `behavior.md`。此前路径形状不匹配会让一次保存把平台默认值静默改回保守档。
+- 平台默认值对齐 social-v2 的实际效果：叫名字/像提问重新打开、关键词换成中性词（机器人/小助手/ai/bot）、随手冒泡 0.05、回复前拟人等待 1200–3000ms 并接到发送链路。`pacing.presenceWindowMs` 先归零——它没有 v2 对应键，给一个大值会让积压唤醒全部判成「不在场」而静默丢弃。
+- 冷场只剩一条链：删掉旧的「主动机会检查」定时器及其 `cfg.socialV2.proactive` 配置，冷场唤醒统一走 `behavior.wake.idle` + `pacing.idleAfterMs/idleEveryMs`，唤醒原因 `proactiveCheck` 收敛为 `idle`。两套定时器并存时，关掉的行为开关仍可能被另一条叫醒。
+- 行为面补齐表情包、分条、等待窗口三组（29 → 54 个字段）：`sticker` / `send` / `wait` 原本散在 `cfg.socialV2` 里，改配置要先找代码；现在与唤醒、节奏同处 `platform.yml` 的 `behavior` 段，会话覆盖照样生效。表情库容量与开关是账号级（按平台默认读），会话覆盖只决定这个会话用不用。
+- 限速留在系统配置：`maxSendPerMinute` / `maxSendPerHour` 不进行为层——那是账号级保护，会话覆盖若能放宽就是刷屏后门。
+- 顺带修掉 `send` 默认值被整体覆盖的老 bug：`defaultSocialV2` 装配时把 `send` 换成只剩两个限速键，分条相关字段长期读成 `undefined`、全靠 `||` 兜底。
+
+### 数据
+
+- `state/social-v2.json` 改名 `state/session-runtime.json`，键规范化、重复条目合并、空壳条目清掉。
+- 删除 `state/behavior-backups/`、`state/mode.json`、`state/runtime.json` 等失去读方的旧文件。
+
+### 测试
+
+- `test-qq-model-view.mjs` 的 MCP 子进程夹具改整棵 `src/` 拷贝：白名单漏带一个模块时，子进程 import 失败退出，
+  在客户端只表现为「MCP error -32000: Connection closed」，看起来像协议回归。
+- `test-audit.mjs` 的清单跟着重组走：去掉已删除的 `test-behavior-profiles` / `test-prompt-layers`，
+  补上 `test-behavior` / `test-admission` / `test-pace`（129/129）。
+
 ## 0.4.0 —— 2026-11-20
 
 把「项目预设 + 权限档」收成三件事：只注入一份预设、权限归执行体、工具面归页面。

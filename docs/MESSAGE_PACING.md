@@ -23,9 +23,9 @@
 | 不属于本文 | 归属 |
 | --- | --- |
 | 模型、Agent 平台、权限档位 | `EXECUTION_BODY_GENERALIZATION.md` / `SESSION_SUBSYSTEM.md` |
-| 准入（被动/主动两轴名单） | `SESSION_SUBSYSTEM.md` §4 |
-| 手动静默、定时静默 | 准入层与投递闸门，见 `SESSION_SUBSYSTEM.md` |
-| 提示词话术、人格、记忆注入 | 行为档案 `prompt.md` 与 `MEMORY_SUBSYSTEM.md` |
+| 准入（范围 / 许可） | `SESSION_SUBSYSTEM.md` §4 |
+| 手动静默 | 许可层的 `silent` 判定，见 `SESSION_SUBSYSTEM.md` §4.3 |
+| 提示词话术、人格、记忆注入 | 平台 `behavior.md` 与 `MEMORY_SUBSYSTEM.md` |
 | 分条、连发间隔、长停顿 | 发送侧 `send` 段，与调度无关 |
 
 ### 1.3 四条不可破断言
@@ -49,7 +49,7 @@
 | 显式回执 | 模型带水位调用 `conversation_state`（`op=mark_read` 或 `op=set_wake_config`），表示「我看过这些了」 |
 | 搭车（piggyback） | 预算不足时不单独叫醒，把内容并入下一次唤醒的 prompt |
 | 溢出（overflow） | 消息因未读缓冲上限被挤出、模型从未被展示过 |
-| 直通（pass-through） | 不合批、不限预算的调度策略，供默认 chat 模式使用；与档位 `direct` 同名不同义 |
+| 直通（pass-through） | 不挂桥接预设、由执行体自带预设的会话（`agentPreset: agent-default`）；调度上仍走同一条管道，与档位 `direct` 同名不同义 |
 
 ---
 
@@ -60,40 +60,43 @@
 | 层 | 内容 | 判据 |
 | --- | --- | --- |
 | **L0 平台侧** | 连接、消息段解析（@群名片、引用、媒体）、发送 | 换一个用户侧平台就要换 |
-| **L1 调度内核** `src/scheduling/` | 合批、预算、档位、游标、收尾、溢出记账 | 换平台**不该**改动；换行为档案**不该**改动 |
-| **L2 行为档案** | 用哪些原语、参数取值、沉默语义、话术 | 换行为档案或换平台才改 |
+| **L1 调度内核** `src/scheduling/` | 合批、预算、档位、游标、收尾、溢出记账 | 换平台**不该**改动；换平台行为**不该**改动 |
+| **L2 行为** | 平台 `behavior` 段与会话覆盖：唤醒触发、闸门参数、送达语义、语感提示词 | 换平台或换会话覆盖才改 |
 
 **核心中立原则**：L1 里不出现「礼貌」「拟人」「该不该回」这类判断，只出现「投递一次的成本与顺序」。
-判断某个改动该放哪一层，只问一句：**换一个平台或换一份行为档案，这段逻辑要不要跟着改？**
+判断某个改动该放哪一层，只问一句：**换一个平台或换一份行为取值，这段逻辑要不要跟着改？**
 
-### 2.2 三种运行模式在分层里的位置
+### 2.2 单管道里的位置
 
-| 模式 | 调度方式 | L1 参与方式 |
-| --- | --- | --- |
-| 默认 chat | 无调度，入站直接投递 | 直通策略：窗口 0、预算不设限、不参与收尾判据 |
-| social-v1 | 四阶段状态机（观望/活跃/试探/退场）+ 随机拟人停顿 | 接入但零参与：不合批、单桶不启用、游标不启用 |
-| social-v2 | 触发条件 → 唤醒调度 | 完整策略 |
+一条管道：入站标注 → 缓冲 → 触发 → 签发 → 节奏 → 渲染 → 回合 → 出站。L1 在每一环都参与，不按模式分叉：
 
-三种模式共用同一套 L1 原语，差别只在**策略取值**，不靠分支实现。
+| 环节 | L1 做什么 |
+| --- | --- |
+| 触发之后 | 档位、合批窗口、预算桶决定「什么时候投递」 |
+| 签发之后 | `paceVerdict()` 决定「现在说合不合适」，只把 speak 降成 hold |
+| 回合结束 | 游标、收尾判据、溢出记账 |
+
+平台与会话只改参数取值，不改流程分支。
 
 ### 2.3 参数归属
 
-参数只有一条解析链：**引擎默认值 → 行为档案覆盖 → 策略对象**。
+参数分两条链，互不覆盖：
 
-- 默认值住在 `profiles/behavior-engines/v2.yml` 的 `wake_*` 字段（`default` 一栏），由 `groupDefaults('v2', 'wake')` 取出后注入
-  `src/scheduling/policy.mjs` 的 `resolveSchedulingPolicy(wake, defaults)`；内核自己不认识任何默认数字
-- 行为档案的 `config.wake` 是覆盖层：保存时已按引擎默认值铺满（全量快照），策略解析只读这一层
-- 会话态**不再承载**任何节奏参数；会话只存「桶里还剩多少」（`wake.pacing`）这类运行期状态
+| 参数组 | 解析链 | 作用域 |
+| --- | --- | --- |
+| 调度（合批窗口、预算桶、backlog 阈值） | `DEFAULT_POLICY`（`src/scheduling/policy.mjs`）→ `config.wake` 段 | 全局 |
+| 唤醒触发（@、名字、关键词、概率、被动/主动开关） | 会话覆盖 → 平台 `platform.yml` 的 `behavior.wake` → 内核 `DEFAULT_BEHAVIOR` | 每会话 |
+| 节奏闸门（冷却、在场窗口、跳过概率、试探间隔） | 同上链的 `behavior.pacing` / `behavior.suppress` | 每会话 |
 
-注意解析链的边界：`config.wake` 是**整段替换**而不是深合并，所以缺省子键由引擎定义的 `default` 兜底 —— 不是由内核的常量兜底，也不是由 `defaultSocialV2` 兜底。节奏参数的默认值只允许住在引擎定义这一处。
-
-引擎定义改了默认值，新建 / 重置出来的档案才跟着变；已有档案是保存时的全量快照，要跟新默认值就在页面上改掉那个字段或点「重置」。
+- 会话态只存运行期状态（预算桶剩余、`pace` 段的 `lastSpokeAt` / `presenceUntilAt` / `probedAt`），不存参数
+- 调度参数没有平台层或会话层覆盖：要按平台改手感就得改全局 `config.wake`
+- 行为取值改完下一轮生效（平台 `behavior` 段与 `behavior.md` 都是热读）；不需要重置档案，也没有「保存时铺满全量」这层快照
 
 ---
 
 ## 3. 缺陷与目标
 
-### 3.1 缺陷清单（social-v2 专属）
+### 3.1 缺陷清单
 
 | 编号 | 缺陷 | 表现 |
 | --- | --- | --- |
@@ -118,7 +121,7 @@ D1~D2 造成「响应慢」，D3~D4 造成「消息被略过 / 回复中被吞�
 
 ## 4. L1 内核
 
-三个纯函数模块 + 一个策略解析器。全部不认平台、不认运行模式，输入输出都是普通对象，便于单测与等价性回归。
+三个纯函数模块 + 一个策略解析器。全部不认平台、不认会话，输入输出都是普通对象，便于单测与等价性回归。
 
 ### 4.1 `batching.mjs` — 动态合批（含硬上限）
 
@@ -166,11 +169,10 @@ overflowed   seq 已被挤出且从未展示                         → 记溢�
 
 ### 4.4 策略解析
 
-| 模式 | 策略 |
+| 项 | 策略 |
 | --- | --- |
-| social-v2 | 完整：两档 + 双桶 + 游标 + 溢出记账 + 堆积触达 |
-| social-v1 | 接入但零参与：`adaptiveDebounce=false`、单桶不启用、游标不启用。手感不变，由等价性门禁逐项保证 |
-| 默认 chat | 直通：窗口 0、预算不设限、不参与收尾判据 |
+| 全部会话 | 同一条：两档 + 双桶 + 游标 + 溢出记账 + 堆积触达 |
+| 平台 / 会话差异 | 只体现在行为取值（唤醒触发与闸门参数），不切换调度方式 |
 
 策略解析结果是一个普通对象，`bridge.js` 只负责把事件喂给内核、把内核结论执行掉，不再内嵌节奏常量。
 
@@ -193,25 +195,27 @@ overflowed   seq 已被挤出且从未展示                         → 记溢�
 
 ### 5.3 定时器类例外
 
-`timeout`、`replyCheck`、`proactiveCheck`、`scheduled`、`admin`、`silenceEnded`、`roleRefresh`、`bootstrap` 属于**时钟**而非**机会**：
+`timeout`、`replyCheck`、`idle`、`scheduled`、`admin`、`silenceEnded`、`roleRefresh`、`bootstrap` 属于**时钟**而非**机会**：
 
 - 不消耗预算、不受桶限制
 - 仍经合批与防重入
 - 理由：`timeout` 被预算拦住会让会话停在「潜水已到期 + 没有任何定时器」的静默态，是比省一次唤醒严重得多的事故
 
-### 5.4 与准入轴正交
+### 5.4 与范围、许可、节奏闸门正交
 
-档位回答「多快、占多少预算」，准入回答「允不允许叫醒」，两条轴互不推导：
+四个概念各答一句，互不推导：范围答「这个会话允不允许被叫醒」，许可答「这一轮有没有出站凭证」，档位答「多快、占多少预算」，节奏闸门答「现在说合不合适」。
 
-| 轴 | 真源 | 取值 | 不满足时 |
+| 概念 | 真源 | 取值 | 不满足时 |
 | --- | --- | --- | --- |
-| 准入轴 | `WAKE_REASON_AXES`（`src/session/access.mjs`） | `passive` / `proactive` / `operator` | 丢弃，不投递 |
-| 档位轴 | 本文 §5.1 | `direct` / `ambient`；时钟类走 §5.3 | 降级或搭车，不丢弃（A3） |
+| 范围 | `state/sessions/defaults.json` 两轴两态，见 `SESSION_SUBSYSTEM.md` §4.1 | `allow` / `deny` | 丢弃，不投递 |
+| 许可 | `src/session/admission.mjs` 的 `openTurn()` / `checkSend()`，见 `SESSION_SUBSYSTEM.md` §4.3 | grant 或拒绝码 | 丢弃或拒发 |
+| 档位 | 本文 §5.1 | `direct` / `ambient`；时钟类走 §5.3 | 降级或搭车，不丢弃（A3） |
+| 节奏闸门 | `src/session/pace.mjs` 的 `paceVerdict()` | `speak` 或五种 hold（`cooldown` / `presence` / `skip` / `idle` / `probe`） | 推迟到 `retryAt`，不丢弃 |
 
-- 新增一个唤醒原因必须**两侧同时登记**：漏登记准入会被主动轴拦掉（失败关闭），漏登记档位会落到 `ambient`
-- `scripts/test-session-proactive.mjs` 扫描 `src/bridge.js` 与 `src/social/conversation-events.js` 的原因字面量，漏登记直接失败；本文 §5.1 与它必须同批改
-- `backlog` 归 `passive`：触发源是别人发来的消息，被动轴关闭的会话不会被堆积触达叫醒
-- 两轴唯一的耦合是顺序：先过准入，再算档位与预算；预算宽裕不能补偿准入拒绝
+- 闸门只降不升：`paceVerdict()` 只会把 speak 降成 hold，不读名单、不签发许可；档位只影响「什么时候叫醒」，两者都不能让该拒的放行
+- 顺序固定：范围 → 许可 → 节奏 → 投递；预算宽裕不能补偿范围拒绝，许可拒绝也不能靠改闸门参数绕过
+- 唤醒原因在本文只用于判档位与闸门条件（`backlog` / `idle` / `silenceEnded` 等），不再有第二处原因登记表
+- 任何 hold 都要给出 `retryAt` 或下一次唤醒源，否则会话可能停在「闸门按住 + 没有定时器」的静默态
 
 ---
 
@@ -221,30 +225,32 @@ overflowed   seq 已被挤出且从未展示                         → 记溢�
 
 | 形式 | 形态 | 示例 |
 | --- | --- | --- |
-| 落盘键 | `config.wake.<name>`，**两段** | `config.wake.directMaxWaitMs` |
-| 表单字段 | `wake_<name>` | `wake_directMaxWaitMs` |
-| 允许的层级 | 最多两段 |
+| 落盘键 | `config.wake.<name>`（`config.json` 里现存的 `socialV2.wake` 段），**两段** | `config.wake.directMaxWaitMs` |
+| 代码入口 | `resolveSchedulingPolicy(config.wake)`（`src/scheduling/policy.mjs`） | — |
+| 允许的层级 | 最多两段；深层结构只在 `src/scheduling/` 内部规整，不落盘 |
 
-`readBehaviorForm` 对字段名只做一次 `split('_')`，三段及以上会在写回时静默丢数据；深层结构只能在 `src/scheduling/` 内部规整，不落盘。
+调度参数没有表单：控制台不提供这些键的编辑，改 `config.json` 后重启桥接。平台行为段里的 `wake` / `pacing` / `suppress` / `delivery` 是另一条链（§2.3），不要混写。
 
 ### 6.2 参数表
 
-| 键 | 核心默认 | QQ 档案 | 语义 |
+| 键 | 核心默认 | QQ 现状 | 语义 |
 | --- | --- | --- | --- |
-| `wake.adaptiveDebounce` | `true` | 不写（继承） | 动态合批开关；`false` = 固定 `maxWait` |
-| `wake.directBaseMs` | `1200` | 不写 | `direct` 单条消息的最短等待 |
-| `wake.directMaxWaitMs` | `3000` | 不写 | `direct` 的合批硬上限 |
-| `wake.ambientBaseMs` | `4000` | 不写 | `ambient` 单条消息的最短等待 |
-| `wake.ambientMaxWaitMs` | `8000` | 不写 | `ambient` 的合批硬上限（取现状窗口，不允许更长） |
-| `wake.directBudgetCapacity` | `3` | 不写 | `direct` 桶容量（突发） |
-| `wake.directRefillMs` | `20000` | 不写 | 每回填 1 个 `direct` token 的间隔（= 3/分） |
-| `wake.ambientBudgetCapacity` | `6` | 不写 | `ambient` 桶容量（突发） |
-| `wake.ambientRefillMs` | `300000` | 不写 | 每回填 1 个 `ambient` token 的间隔（= 12/时） |
-| `wake.backlogEnabled` | `true` | 不写 | 堆积触达开关 |
-| `wake.backlogWakeAfter` | `3` | 不写 | 连续多少条未触发过唤醒才触达 |
-| `wake.backlogQuietMs` | `60000` | 不写 | 最后一条入站后静默多久才触达 |
+| `wake.adaptiveDebounce` | `true` | 默认 | 动态合批开关；`false` = 固定 `maxWait` |
+| `wake.directBaseMs` | `1200` | 默认 | `direct` 单条消息的最短等待 |
+| `wake.directMaxWaitMs` | `3000` | 默认 | `direct` 的合批硬上限 |
+| `wake.ambientBaseMs` | `4000` | 默认 | `ambient` 单条消息的最短等待 |
+| `wake.ambientMaxWaitMs` | `8000` | 默认 | `ambient` 的合批硬上限（取现状窗口，不允许更长） |
+| `wake.directBudgetCapacity` | `3` | 默认 | `direct` 桶容量（突发） |
+| `wake.directRefillMs` | `20000` | 默认 | 每回填 1 个 `direct` token 的间隔（= 3/分） |
+| `wake.ambientBudgetCapacity` | `6` | 默认 | `ambient` 桶容量（突发） |
+| `wake.ambientRefillMs` | `300000` | 默认 | 每回填 1 个 `ambient` token 的间隔（= 12/时） |
+| `wake.backlogEnabled` | `true` | 默认 | 堆积触达开关 |
+| `wake.backlogWakeAfter` | `3` | 默认 | 连续多少条未触发过唤醒才触达 |
+| `wake.backlogQuietMs` | `60000` | 默认 | 最后一条入站后静默多久才触达 |
 
 `ambient` 的 `refillMs=300000` 刻意与基线长期速率对齐：买到的只是**突发容忍度**，长期唤醒量不变，token 不涨。
+
+「QQ 现状」一列全部取核心默认：平台 `behavior` 段里没有这些键，QQ 平台也不覆写调度参数。
 
 ### 6.3 删除的键与路径（不保留双读）
 
@@ -252,7 +258,7 @@ overflowed   seq 已被挤出且从未展示                         → 记溢�
 | --- | --- | --- | --- |
 | `batchWindowMs`（会话态） | `defaultWakeConfigV2`、`scheduleWakeV2`、`/api/socialV2/wake-config` 的入参白名单 | 字段删除；旧档案里的残留键读到即丢弃 | N2 已完成 |
 | `config.batchWindowMs` | MCP 工具 `conversation_state`（`op=set_wake_config`）的 schema | 从工具 schema 删除，模型不再能改自己的调度窗口 | N2 已完成 |
-| `wake_batchWindowMs` | 行为档案字段表 `profiles/behavior-engines/v2.yml`、QQ 档案 | 删除 | N2 已完成 |
+| `wake_batchWindowMs` | 旧行为档案字段表（已随 0.4.2 删除） | 删除 | N2 已完成 |
 | `maxWakePerMinute` / `maxWakePerHour` | `defaultSocialV2.wake`、限频分支、字段表、QQ 档案 | 删除，由双桶替代 | N1 已完成 |
 | `wakeTimes`（会话态数组） | 会话状态、落盘、`/api/socialV2/states` 间接暴露 | 删除，由 `wake.pacing` 桶状态承载 | N1 已完成 |
 | 兼容双读 | — | **不实现**：旧键读到即丢弃，不做新旧并行 | — |
@@ -263,21 +269,21 @@ overflowed   seq 已被挤出且从未展示                         → 记溢�
 
 ### 7.1 沉默出口清单（必须原样保留）
 
-| 出口 | 生效范围 |
+| 出口 | 生效条件 |
 | --- | --- |
-| 本轮不调发送工具 | 所有模式 |
-| `conversation_state`（`op=mark_read`，带水位） | social-v2 |
-| `conversation_state`（`op=set_wake_config`，可带水位） | social-v2 |
-| `[SILENT]` 标记 | 仅 social-v1 |
-| 手动静默（full / sendOnly，按环节） | 全部 |
-| 定时静默（`stopWakes` / `directWakes` / `recordMessages`） | 全部 |
-| 概率门槛与无行动门槛 | social-v2 |
+| 本轮不调发送工具 | 所有会话 |
+| `conversation_state`（`op=mark_read`，带水位） | 所有会话；`delivery.forwardFinal=false` 时是主要出口 |
+| `conversation_state`（`op=set_wake_config`，可带水位） | 所有会话 |
+| `[SILENT]` 标记 | 不识别（0.4.2 起当普通文本） |
+| 手动静默（full / sendOnly，按环节） | 所有会话 |
+| 定时静默（`stopWakes` / `directWakes` / `recordMessages`） | 所有会话 |
+| 概率门槛与无行动门槛 | 所有会话；取值在 `behavior.suppress` |
 
 任何新增唤醒路径都必须先通过这七条的检查：**唤醒 ≠ 要求回复**。
 
 ### 7.2 显式回执是唯一强信号
 
-`[SILENT]` 在 social-v2 被禁用，「不调发送工具」是**没有动作**而不是一个状态。调度层因此分不清「看过决定不回」与「根本没看到」。
+`[SILENT]` 不再被识别，输出它就是一段普通文本；「不调发送工具」是**没有动作**而不是一个状态。调度层因此分不清「看过决定不回」与「根本没看到」。
 
 本文确立：**带水位的显式回执 = 看过并决定不回，是终态（A2）；没有回执 = 尚未处理，必须补。**
 这一步让"可以不回"从「副作用」变成「被尊重、被记录的终态」，而不会把沉默扭成条条都回。
@@ -325,8 +331,8 @@ L1 只提供能力：当「距上次成功唤醒后新增入站 ≥ `backlogWake
 
 - 该唤醒受 `ambient` 桶约束，不占用 `direct` 额度
 - prompt 里写明来由：`wakeTaskTextFor` 的 `backlog` 分支给出【补看积压】段（「无人点名，只是消息积压到阈值」「看一眼即可，不必接话」），不让它看起来像一次被点名
-- 默认值：social-v2 开（3 条 / 60s），social-v1 关，chat 不适用
-- 准入轴上归 `passive`（触发源是别人的消息），被动轴关闭的会话不会被它叫醒，见 §5.4
+- 默认值：QQ 平台 `behavior.wake.backlog: true`，阈值取核心默认 3 条 / 60s；平台或会话把 `wake.backlog` 关掉即不触达
+- 范围层走被动轴（`defaults.passive`），被动轴关掉的会话不会被它叫醒（§5.4）；闸门上按 `reason='backlog'` 参与在场窗口与跳过概率
 - 它只解决 D4 的「没有唤醒源」，不强制任何回复动作（A1/A4）
 - 它与 `probability` 共用同一个 `ambient` 桶：热闹群里额度本来就被概率唤醒吃满，它基本加不进来；安静群里它填的是闲置额度（上限仍是回填速率 12 次/小时）
 
@@ -336,25 +342,22 @@ L1 只提供能力：当「距上次成功唤醒后新增入站 ≥ `backlogWake
 
 ### 9.1 界面
 
-| 改动 | 文件 | 状态 |
+| 改动 | 现状落点 | 状态 |
 | --- | --- | --- |
-| 字段表：删 3 个旧键、新增 12 个两段扁平键（新开「投递节奏」分组） | `profiles/behavior-engines/v2.yml` | 已完成 |
-| 档案：删 3 个旧键；实例档案存全量快照（缺省键按引擎默认值补齐），出厂副本只放文案 | `profiles/platforms/qq/behavior-types/social-v2.yml`、`behaviors/social-v2.yml`、`.defaults/social-v2.yml` | 已完成 |
-| 表单：字段值按引擎默认值回填，保存时整份写回（不再依赖「键缺失 = 用默认」）；数字框清空即回到默认值 | `public/console/pages/platforms/behavior-form.js` | 已完成 |
-| MCP：`conversation_state`（`op=set_wake_config`）的 schema 删 `batchWindowMs`，模型不再能改自己的调度窗口 | `src/mcp-snowluma-safe.js` | 已完成 |
-| 唤醒卡片：文案改指平台行为档案；只读行（两档 token、暂存、未读溢出）从 `/api/socialV2/states` 读 | `public/console/pages/sessions/page.js` | 已完成 |
-| 不动字段表：v1 的调度策略由 `kind` 固定为零参与，不开开关，避免出现设了也无效果的配置项 | `profiles/behavior-engines/v1.yml` | 已完成（未加任何节奏键） |
-| `/api/socialV2/states` 的 `wakeConfig` 不再含 `batchWindowMs` | `src/bridge.js` | 已完成 |
+| 参数声明 | `profiles/platforms/qq/platform.yml` 的 `behavior` 段（`wake` / `pacing` / `suppress` / `delivery`） | 现行 |
+| 编辑入口 | 平台详情「行为与提示词」：`GET/PUT /api/platforms/:id/behavior`、`POST /api/platforms/:id/behavior/restore`（还原只还原语感提示词） | 现行 |
+| MCP | `conversation_state`（`op=set_wake_config`）的 schema 不含调度窗口，模型改不了自己的合批窗口 | 已完成 |
+| 会话页 | 行为只读展示生效值与「本会话有覆盖」；额度只读行从 `/api/socialV2/states` 读 | 现行 |
 
-`renderFields` 通用渲染，页面 HTML/CSS 零改动。
+字段表与表单由 `src/session/behavior.mjs` 的 `behaviorFieldSpecs` / `behaviorFromFlat` 提供，页面 HTML/CSS 零改动；0.4.2 起不再有 `profiles/behavior-engines/*` 与行为档案目录。
 
 ### 9.2 文档
 
 | 文档 | 同步内容 |
 | --- | --- |
 | 本文 | 参数、档位、批次状态的唯一真源 |
-| `SESSION_SUBSYSTEM.md` | 唤醒章节改为指针（准入、投递闸门仍留在原处）；§4.3 的 `WAKE_REASON_AXES` 增补 `backlog`，归 `passive`；§6 会话详情清单里「更细的批次窗口等参数仍在『二代仿真』页」改为指向平台行为档案 |
-| `PROFILES_MODEL.md` | 参数归属：节奏参数不再落会话态 |
+| `SESSION_SUBSYSTEM.md` | §4 已改为范围 / 许可 / 节奏三层；会话详情页的参数说明指向平台「行为与提示词」，不再指向「二代仿真」页 |
+| `PROFILES_MODEL.md` | 参数归属：节奏参数不落会话态 |
 | `docs/README.md` | 索引状态随批次推进更新 |
 | `CHANGELOG.md` | 按批次记录，不逐条复制本文 |
 
@@ -414,7 +417,7 @@ L1 只提供能力：当「距上次成功唤醒后新增入站 ≥ `backlogWake
 | `scripts/test-token-economy.mjs` | 直接设置 `wakeTimes` 与 `maxWakePerMinute` | 已重写：用 `ambientBudgetCapacity`/`ambientRefillMs` |
 | `scripts/test-quote-forward.mjs` | 用 `batchWindowMs: 60000` 制造窗口 | 已改为 `adaptiveDebounce: false` + `ambientMaxWaitMs: 60000` |
 | `scripts/test-v2-initial-prompt.mjs` | 用 `behavior.v2.wake.batchWindowMs` | 已同步 |
-| `scripts/test-session-proactive.mjs` | 扫描唤醒原因字面量，未登记 `backlog` 即失败 | `WAKE_REASON_AXES` 已登记 `backlog: passive` |
+| `scripts/test-session-proactive.mjs` | 曾扫描唤醒原因与 `WAKE_REASON_AXES` 的登记 | 已随准入轴删除退役；原因到档位的登记只剩本文 §5.1 |
 | `scripts/audit-bridge-harness.mjs` | 需要注入新内核符号；引用解析需要一个能拖慢的 `get_msg` 桩 | 已按命名空间整包注入 `src/scheduling/`；`FakeBot.getMessage` 支持 `fetchDelay.get_msg` |
 | `scripts/test-scheduling.mjs` | 内核与接线缺单测 | 已新增并登记进 `test-audit` |
 
@@ -436,12 +439,12 @@ L1 只提供能力：当「距上次成功唤醒后新增入站 ≥ `backlogWake
 
 | 你改了什么 | 必须同步本文哪一节 |
 | --- | --- |
-| 新增/删除/改名参数键 | §6.2 参数表 + 对应行为档案 + 字段表 |
-| 新增唤醒原因 | §5.1 档位 + §5.4 准入轴登记（`WAKE_REASON_AXES` 与 `test-session-proactive`） |
+| 新增/删除/改名参数键 | §6.2 参数表 + `platform.yml` 的 `behavior` 段（`src/session/behavior.mjs` 的 `DEFAULT_BEHAVIOR` 同批改） |
+| 新增唤醒原因 | §5.1 档位（不再有准入轴登记） |
 | 调整档位归属（某原因换档） | §5.1 |
 | 新增沉默出口 | §7.1，并复核 A1–A4 |
 | 新增调度原语 | §4，并补等价性回归用例 |
-| 新增用户侧平台 | 无需改本文；只需写平台档案（覆盖层只写差异键） |
+| 新增用户侧平台 | 无需改本文；只需写平台档案（`platform.yml` 的 `behavior` 段只写差异，`conversationTypes` 声明类型名） |
 | 推进批次 | §10 状态 + `CHANGELOG.md` |
 
 本文不写行号、不写函数签名细节：那些由实现与单测承载。

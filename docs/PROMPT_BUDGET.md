@@ -15,7 +15,7 @@
 一次唤醒里「内容几乎不变、却被每轮重发」的那些块：
 
 - 平台话术（`profiles/platforms/<id>/prompt.md`）
-- 行为提示词（`profiles/platforms/<id>/behaviors/<id>.yml` 的 `prompt` 段）
+- 行为提示词（`profiles/platforms/<id>/behavior.md`，与 `prompt.md` 同级、热读）
 - 这些块的会话内复用判据、失效条件、字符预算、省略记账与控制台可见性
 
 ### 1.2 不覆盖
@@ -65,9 +65,9 @@ deliverPromptNow
 
 | 来源 | 字符 | 行数 | 每轮都发？ | 去重机制 |
 | --- | --- | --- | --- | --- |
-| `profiles/platforms/qq/prompt.md` | **6,370** | 67 | 是 | **无** |
-| `behaviors/social-v2.yml` 的 `prompt` | **3,371** | 61 | 是 | **无** |
-| 合计 | **9,741** | | | |
+| `profiles/platforms/qq/prompt.md` | **6,606** | 77 | 是 | **无** |
+| `profiles/platforms/qq/behavior.md` | **3,372** | 57 | 是 | **无** |
+| 合计 | **9,978** | | | |
 
 同一份 `prompt.md` 与 `prompt.default.md` 逐字一致，没有本地漂移。
 
@@ -135,7 +135,7 @@ deliverPromptNow
 
 | 编号 | 缺陷 | 证据 | 影响 |
 | --- | --- | --- | --- |
-| **F1** | `profiles/platforms/qq/behaviors/.defaults/social-v2.yml` 残留旧工具名 `qq_wait_for_messages`（2 处），同文件另 2 处已改成 `read_messages（op=wait_for_messages）` | `grep qq_wait_for_messages` 命中 2 行；`.defaults` 是重置来源 | 「重置行为档案」会把旧工具名写回 live；`check-profiles` 只核「出厂副本与生效文件成对 + 字段白名单」，不核正文，门禁抓不到 |
+| **F1** | 原 `profiles/platforms/qq/behaviors/.defaults/social-v2.yml` 残留旧工具名 `qq_wait_for_messages` | **已随 0.4.2 目录重写作废**：行为提示词改到 `profiles/platforms/qq/behavior.md`，全文不再出现 `qq_wait_for_messages`，出厂副本与生效文件逐字一致 | `check-profiles` 不核正文，这类问题只能靠逐字比对出厂副本 |
 | **F2** | 同一个事实存了两份：`state.profiles[].promptInjected`（`{sessionId, at}`）与 `state/prompt-block-state.json`（`{sessionId, blocks[].{fp, at, wakes}}`）。`compactSession()` 与 `reset.mjs` 只清后者（`promptBlocks.forget`），前者从不被清 | 两处调用点符号搜索 + 两份状态文件的形状 | 一旦启用 `prefix`，压缩/重置后平台话术永久丢失（`promptInjected` 仍记「已投递」）。**这不是「漏了一处清理」，而是两套并行的状态机；删掉 `promptInjected` 后此缺陷在结构上不存在** |
 
 F1 与本文主题同源（都是「规则文本正确性」），随 P0 一并修；F2 的处置是**删除重复的那套状态**（T0.4），而不是补第三处清理。
@@ -182,14 +182,14 @@ B1–B5 是验收前提：任何一条被破坏，方案即为错误，不接受
 | --- | --- | --- | --- |
 | `sticker` | `stickerBlockTextV2()` | 已有 | 不动 |
 | `slang` | `slangBlockText()` | 已有 | 不动 |
-| `platform` | 平台话术全文（QQ 6,370） | 每轮全量 | 按 §4.2 |
-| `behavior` | 行为提示词全文（social-v2 3,371） | 每轮全量 | 按 §4.2 |
+| `platform` | 平台话术全文（QQ `prompt.md` 6,606） | 每轮全量 | 按 §4.2 |
+| `behavior` | 行为提示词全文（QQ `behavior.md` 3,372） | 每轮全量 | 按 §4.2 |
 
 **不扩展任何新状态字段，而是删掉 `promptInjected`。** 它的 `{sessionId, at}` 与 tracker 的 `{sessionId, blocks[].{fp, at, wakes}}`
 是同一件事的两份拷贝：F2（压缩后漏清）正是「两套拷贝只有一套被清」的必然结果 —— 删掉一套，缺陷不再存在，
 也不需要补第三处清标记。
 
-为什么不能只靠「保存时清标记」：`prompt.md` 与行为档案都在磁盘上可直接编辑，写口只是其中一条路径；
+为什么不能只靠「保存时清标记」：`prompt.md` 与 `behavior.md` 都在磁盘上可直接编辑，写口只是其中一条路径；
 指纹比较对两条路径统一生效，清标记只对写口生效。
 
 ### 4.2 三值投递 = tracker 状态 + 调用侧一行
@@ -351,7 +351,7 @@ behavior: '【行为规则】和上次一样，没有变化（完整内容用 ad
 | --- | --- | --- |
 | 新增第三个用户平台（微信/B 站） | `profiles/platforms/<id>/` 的 `prompt.md` + 该平台工具面 + `tools.yml` | 内核全部；tracker 按 `key` 分区，文件形状不变 |
 | 新增第二个 Agent 平台（ACP） | `adapters/runtime.mjs` 的能力位与 `agent-platform.yml` | 内核：通道恒 `prefix`，不随平台声明变化 |
-| 换一份行为档案（social-v3） | 档案的 `prompt` 正文 | 内核：`behavior` 资产名不变，指纹变了自动重投 |
+| 换一份语感提示词（改 `behavior.md` 正文） | 平台目录里的 `behavior.md`（或某会话的 `behavior.prompt` 覆盖） | 内核：`behavior` 资产名不变，指纹变了自动重投 |
 | 新增第五个长文本资产（角色卡/群规则） | 注册一个资产名 + 一条 `BLOCK_REFS` | 判定逻辑一行不改；`delivered()` 已批量写 |
 
 ---
@@ -375,8 +375,8 @@ behavior: '【行为规则】和上次一样，没有变化（完整内容用 ad
 
 - **存量会话**：档案白名单里没有「已带过话术」标记，台账里没有 `platform` / `behavior` 记录 → 第一次唤醒各 `full` 一次，之后按新判据走。**不需要迁移脚本。**
 - **存量配置**：`behaviorPrompt.injection: 'summary'` 迁移为 `auto` 并记一条日志；`promptDelivery` 缺省不写进 `config.json`（缺省即 `auto`）。
-- **存量行为档案**：不受影响（优化不改档案内容）。F1 修完后，已重置过的档案仍带着旧工具名，需人工核对一次正文。
-- **出厂副本**：`.defaults/<id>.yml` 只放文案，本次不改结构。
+- **存量行为提示词**：不受影响（优化不改正文）。F1 的旧工具名已随 0.4.2 目录重写作废，`behavior.md` 与 `behavior.default.md` 逐字一致。
+- **出厂副本**：`*.default.md`（`prompt.default.md` / `behavior.default.md`）只放文案，本次不改结构。
 - **回滚**：`promptDelivery.platform = 'full'` 与 `behaviorPrompt.injection = 'full'` 两行即回到「每轮全量」（写进 `config.json`，下一次唤醒生效），单一代码路径。
   分层标记是常态，没有「关掉分层」的开关：没有标记的文件整份当 resident 投递。
 - **门禁夹具**：`scripts/fixtures/wake-prompt-golden.json` 是「重构不得改文本」的逐字节基线。
@@ -407,21 +407,23 @@ behavior: '【行为规则】和上次一样，没有变化（完整内容用 ad
 
 ## 8 批次计划
 
+> 以下是 0.4.2 之前的批次记录：其中按「行为档案」组织的步骤与 `social-v2.yml`、`test-prompt-layers.mjs` 等文件名已随目录重写消失；现行资产是 `behavior.md` 与平台 `behavior` 段（§2.2 已按现状更新）。
+
 ### 8.0 分层归属
 
-判据沿用 `MESSAGE_PACING.md` §2.1：**换一个用户平台、换一个 Agent 平台、或换一份行为档案，这段逻辑要不要跟着改？**
+判据沿用 `MESSAGE_PACING.md` §2.1：**换一个用户平台、换一个 Agent 平台、或换一段语感提示词（`behavior.md`），这段逻辑要不要跟着改？**
 
 | 层 | 判据 | 本次落点 |
 | --- | --- | --- |
 | **L1 内核** `src/` | 三种替换都不用改 | `createBlockTracker` 的 `platform`/`behavior` 两个资产名与批量 `delivered()`、`platformPromptTextFor()` 三行判定、`BLOCK_REFS`、`promptDelivery` 解析、`state/prompt-budget.jsonl`、`/api/prompt-blocks`、平台话术的**分层解析**（`readPlatformPrompt` / `renderPlatformText` 与段注释约定） |
-| **L0 用户侧平台** `profiles/platforms/<id>/` + 该平台工具面 | 换用户平台必改 | `prompt.md` 的段划分与段内文字、`admin（op=get_prompt）` 的 `section` 透传（住在 QQ 的 MCP server 里）、`.defaults/<档案>.yml` 的出厂文案 |
+| **L0 用户侧平台** `profiles/platforms/<id>/` + 该平台工具面 | 换用户平台必改 | `prompt.md` 的段划分与段内文字、`admin（op=get_prompt）` 的 `section` 透传（住在 QQ 的 MCP server 里）、`prompt.default.md` / `behavior.default.md` 的出厂文案 |
 | **A Agent 平台** `profiles/agent-platforms/<id>/` | 换 Agent 平台必改 | 单预设 `render.yml` 的行表与 `adapters/runtime.mjs` 的能力位；提示通道恒 `prefix`，没有平台侧可调项 |
-| **L2 行为档案** `profiles/platforms/<id>/behaviors/<id>.yml` | 换档案必改 | `social-v2` 的 `prompt` 文案；P1 只改投递方式，不动一个字 |
+| **L2 平台行为** `profiles/platforms/<id>/platform.yml` 的 `behavior` 段 + `behavior.md` | 换平台行为必改 | 四组行为字段（`wake` / `pacing` / `suppress` / `delivery`）与语感提示词正文；P1 只改投递方式，不动一个字 |
 
 三条容易混层的点：
 
-1. **`promptDelivery.*` 与 `behaviorPrompt.injection` 是全局 `config.json` 键**，不按平台也不按档案区分：默认值一变，所有用户平台、所有档案同时变。
-   若日后要「QQ 用 `auto`、别的平台用 `full`」，得把策略下沉到行为档案字段（列入 §10，暂不做）。
+1. **`promptDelivery.*` 与 `behaviorPrompt.injection` 是全局 `config.json` 键**，不按平台也不按会话区分：默认值一变，所有用户平台、所有会话同时变。
+   若日后要「QQ 用 `auto`、别的平台用 `full`」，得把策略下沉到平台 `behavior` 段（列入 §10，暂不做）。
 2. **B1 的「拿得到」由每个平台自己的工具面兑现**，内核只保证 `/api/prompt/platform/:id?section=` 存在。
    接第二个用户平台时，若它的工具面没等价入口，该平台的 `ref`/`omit` 就不满足 B1，要先在那边补入口。
 3. **门禁断言不能硬编码平台前缀**：旧工具名检查要拿该平台 `tools.yml` 声明的名字求差（QQ 当前表现为 `qq_*`），
@@ -442,7 +444,7 @@ P2 必须一个提交（工具 `section` 参数与控制台分段可见性，不
 | T0.3 | `platformPromptTextFor()` 按 §4.2 改三行；`blockPlan` 增 `platform`；`promptDelivery.*` 解析与透传 | `src/bridge.js` |
 | T0.4 | 档案与台账里不留「已带过话术」这类状态：白名单不收、写口不写，判定只靠指纹与计数 | `src/bridge.js`、`src/session/directory.mjs` |
 | T0.5 | 通道恒 `prefix`：预设行表与平台声明都不声明提示通道 | 内核 |
-| T0.6 | 修 F1：`.defaults/social-v2.yml` 两处 `qq_wait_for_messages` → `read_messages（op=wait_for_messages）`，保持 `>-` 折叠语义 | 出厂副本 |
+| T0.6 | ~~修 F1：`.defaults/social-v2.yml` 两处 `qq_wait_for_messages`~~ **已作废**：该目录已在 0.4.2 删除，`behavior.md` 里没有旧工具名 | — |
 | T0.7 | `check-profiles` 增两条断言：① 出厂副本正文不得出现该平台 `tools.yml` 未声明的旧工具名；② `tools.yml` 声明的每个工具名必须在平台话术里至少出现一次（防「工具加了、手册没写」） | `scripts/check-profiles.mjs` |
 | T0.8 | 测试：同会话第二次唤醒 `platform` 为空；换会话 / 改文件 / `compact` / `reset` → 回 `full`；`promptDelivery.platform='full'` → 每轮全量；4 个资产只写一次盘 | `scripts/test-prompt-layers.mjs`、`test-prompt-golden.mjs`（重捕） |
 

@@ -371,7 +371,7 @@ DSH 地址自动识别；DSH 跑在别的机器/固定端口时，先设置环�
    - `DSH 地址自动识别：http://127.0.0.1:<端口>`
    - `QQ 后端（经接口平台 · NapCat <版本>） 已连接：ws://127.0.0.1:3120/onebot/v11/ws`（SnowLuma 时显示 SnowLuma）
    - `机器人昵称: <昵称>`
-   - `DSH 已就绪（模式: reserved2）`
+   - `DSH 已就绪`（前面是当前 Agent 平台的显示名）
    - `群 <群号> 成员对账：首次建档，共 N 人（全部标为 listed，不当新人）`
    - `控制台未配置 consoleToken，已自动生成：xxxxxx…`
 3. 底部状态栏：桥接「运行」、接口平台「1 账号就绪 · 桥接已接入」、接入后端「NapCat 已连接」（或 SnowLuma）、
@@ -404,7 +404,7 @@ curl -s -H "x-console-token: $T" http://127.0.0.1:3100/api/status | python3 -c "
 curl -s -H "x-console-token: $T" http://127.0.0.1:3100/api/admin/status | python3 -c "import json,sys;print(json.load(sys.stdin)['text'])"
 ```
 
-预期：`mode` 是当前模式（群聊会话为 `reserved2`），`pendingApprovals` 是待审批数，`agent.ready = True`（`agent.label` 是当前 Agent 平台的显示名）；
+预期：`mode` 恒为 `session`（单管道，没有模式切换），`pendingApprovals` 是待审批数，`agent.ready = True`（`agent.label` 是当前 Agent 平台的显示名）；
 admin status 文本里有「人物库：N 人 / N 条记忆…」「审计哈希链：完整」「会话权限逐会话设置：/perm show …」。
 桥接控制台：控制中心「桥接」卡片里点「打开桥接控制台 ↗」（自动带令牌）。
 
@@ -412,12 +412,12 @@ admin status 文本里有「人物库：N 人 / N 条记忆…」「审计哈希
 
 下面每一项都写了「用户做什么 → 预期看到什么」。部署 agent 负责指导与核对日志，**不代替用户在 QQ 里操作**。
 
-1. **基础聊天**：用户在白名单群 @机器人 → 机器人以群友身份回复（reserved2 模式下由 AI 自主决定，可能有几秒到几十秒延迟）。
+1. **基础聊天**：用户在白名单群 @机器人 → 机器人以群友身份回复（怎么说话由会话行为决定：`delivery.forwardFinal=false` 时只认发送工具，由 AI 自主决定，可能有几秒到几十秒延迟）。
 2. **跨群认人**：同一个朋友在两个白名单群用**不同群名片**各说一句话 → 控制台 `GET /api/people?qq=<朋友QQ>` 显示
    一条人物记录，`groups` 下有两个群各自的 `card`。用户私聊机器人发 `/whois <朋友QQ>` → 回复列出两个群的名片。
 3. **改名保持身份**：朋友改群名片后再说一句话 → `/whois` 显示「曾用 …」。
 4. **新成员入群**：一个机器人从没见过的号加入白名单群 → 群内事件流出现 `[入群] … 第一次见到的人`，
-   AI 可能打招呼也可能不打（不强制欢迎）。桥接日志有 `[reserved2] 计划唤醒 group:<群号>（memberJoin:stranger）`。
+   AI 可能打招呼也可能不打（不强制欢迎）。桥接日志有 `[wake] 计划唤醒 qq:group:<群号>（memberJoin:stranger·ambient），N 秒后发送`。
 5. **熟人加入另一个群**：第 2 步里的朋友加入另一个白名单群 → 日志 `memberJoin:knownElsewhere`；
    AI 可以认出 TA，但**不会**说出第一个群里的聊天内容（默认 `sharePolicy=identity`）。
 6. **管理通道 · 查询**：用户私聊机器人发 `/status` → 回复待审批列表、人物库统计与审计哈希链状态；发 `/admin` → 命令列表。

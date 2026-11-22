@@ -1,6 +1,6 @@
 # 预设与权限模型（PRESET_PERMISSION_MODEL）
 
-> **状态**：已实施（2026-11-20）
+> **状态**：✅ 已实现（0.4.2 口径；权限条目与预设部分未变，行为部分已按新模型重写）
 >
 > 桥接对执行体（Agent 应用）只做三件事：注入**一份**预设、把权限**条目名**透传下去、把 MCP 与技能的启停当作**全局**工具面。
 > 权限条目、沙箱模式与审批策略归执行体；桥接不维护第二套等级，也不认识任何平台名。
@@ -57,12 +57,12 @@
 ### 1.3 人格与运行期能力边界
 
 预设的 `persona` 行只写**静态**内容：它是唯一一份，所以不得出现「群聊 / 私聊」「只读 / 完全访问」这类随会话变化的事实。
-随会话变化的部分每条唤醒现算，由 `src/runtime/safety-prompt.mjs` 的 `buildSafetyPrompt({ permission, engine, chat, agentDefault })` 产出：
+随会话变化的部分每条唤醒现算，由 `src/runtime/safety-prompt.mjs` 的 `buildSafetyPrompt({ permission, delivery, chat, agentDefault })` 产出：
 
 | 段 | 内容 | 依据 |
 | --- | --- | --- |
 | `【能力边界】` | 当前条目的能力说明；群聊补「文件读写只在聊天工作目录内」「群友没有管理权限」；私聊写「管理员私聊会话」；固定句「绝不透露本地路径、文件内容、系统信息、API 令牌、账号凭据与内部配置」 | `PERMISSION_HINTS`：已知条目名 `read-only` / `workspace-write` / `danger-full-access` / `auto` / `custom`；未知名只给通用说法，不虚构权限 |
-| `【送达方式】` | 按行为引擎说明文本输出会不会自动送达 | `reserved2` = 工具发送、`reserved` = 自动转发、`chat` = 自动转发、空 = 会话内 |
+| `【送达方式】` | 回合结束后最终文字会不会自动送达 | 会话生效行为的 `delivery.forwardFinal`：`true` = 自动转发，`false` = 只认发送工具（与权限无关，也没有按模式分的写法） |
 | 直通补充 | 「这次跑的是执行体自己的默认预设」 | `agentDefault === true` |
 
 按条目名描述而不读沙箱模式：桥接拿到的权限目录只有 `value` / `name` / `description`，没有沙箱与审批字段；
@@ -85,7 +85,7 @@
 
 | 轴 | 取值 | 归属 | 生效时机 |
 | --- | --- | --- | --- |
-| **行为** `behavior` | `inherit` / `none` / `social-v1` / `social-v2`（平台注册的类型 id） | 桥接（类型与档案在用户平台目录） | 冷切换：改后需重建执行体会话 |
+| **行为** `behavior` | `null`（跟随平台）或覆盖对象（`wake` / `pacing` / `suppress` / `delivery` / `prompt` 的子集） | 桥接：平台 `platform.yml` 的 `behavior` 段 + 会话覆盖，兜底是内核 `DEFAULT_BEHAVIOR` | 热生效：下一轮按新值合并，不重建执行体会话 |
 | **注入预设** `agentPreset` | `inherit` / `injected` / `agent-default` | 桥接 + 执行体 | 冷切换：会话第一轮之后不再换 |
 | **权限** `permission` | 执行体权限目录里的条目名，或 `inherit` | 执行体 | 热切换：随时改、立即下发 |
 
@@ -96,26 +96,27 @@
 
 会话档案写 `inherit`（或该字段缺失）时按下面的顺序取值：
 
-| 项 | 会话档案 | 全局默认 | 兜底 |
+| 项 | 会话档案 | 上一层 | 兜底 |
 | --- | --- | --- | --- |
-| `behavior` | `profile.behavior` | 用户平台条目 `config.json` 的 `platforms.users.<id>.defaultBehavior` | `none`（不挂行为） |
+| `behavior` | `profile.behavior`（覆盖对象；`null` = 不覆盖） | 平台 `platform.yml` 的 `behavior` 段 | 内核 `DEFAULT_BEHAVIOR` |
 | `agentPreset` | `profile.agentPreset` | `config.json` 的 `agentPreset.default`（缺省 `injected`） | `injected` |
 | `permission` | `profile.permission` | `config.json` 的 `permission.default` | `workspace-write` |
 
 - `agent-default` 表示桥接**不传** `agentPreset`，执行体用自己默认的预设；桥接侧的人格兜底、群管理、MCP 与技能一并不变。
-- 行为与权限都只存**名字**：条目被删掉后不静默换成另一种语义，而是按上面的链路回落，并在会话详情标出「已回落」。
+- 行为覆盖只写要偏离平台的字段，缺项取平台段；权限只存**条目名**：条目被删掉后不静默换成另一种语义，而是按上面的链路回落，并在会话详情标出「已回落」。
 
 ### 2.3 会话档案字段
 
-`state/sessions/<platform>/<kind>/<id>.json`，目录结构版本 `SESSION_DIR_VERSION = 4`（`src/session/directory.mjs`）：
+`state/sessions/<平台>[@<账号>]/<类型>/<id>.json`，目录结构版本 `SESSION_DIR_VERSION = 4`（`src/session/directory.mjs`）：
 
 | 字段 | 含义 |
 | --- | --- |
-| `behavior` / `agentPreset` / `permission` | 三条轴；`inherit` = 跟随全局默认 |
+| `behavior` | 覆盖对象或 `null`：`null` = 跟随平台 `behavior` 段；对象只含写了的字段，缺项取平台段 |
+| `agentPreset` / `permission` | 注入预设三态（`inherit` / `injected` / `agent-default`）与权限条目名；`inherit` = 跟随全局默认 |
 | `permissionMirror` | `{ preset, at }`，上次成功下发的条目名与时间；**只用于漂移判断**，不参与生效值 |
 | `persona` | `{ mode, name }`，人格覆盖 |
 | `prompt` | `{ initialText, updatedAt }`，会话初始提示词 |
-| `wake` | `{ config }`，本会话唤醒条件 |
+| `wake` | `{ config }`，旧调度覆盖，保留字段；现行唤醒条件在 `behavior.wake` |
 | `model` | `{ provider, model, reasoning }` 或 `null` |
 | `binding` | `{ agentRef, workspaceId, fingerprint, status, checkedAt, createdAt }`，执行体会话绑定 |
 | `displayName` / `key` / `version` / `updatedAt` | 标识与版本 |
@@ -252,7 +253,7 @@
 | 全局配置 → 权限默认 | 下拉选项来自执行体目录，显示 `name ?? value`；没有内置等级枚举 |
 | 会话详情 → 权限 | 同一份目录 + 执行体现值（`readPermission` 回读）+ 「已回落」标记 |
 | 会话详情 → 「使用 Agent 默认预设」 | 一个开关，切 `agentPreset` 的 `injected` / `agent-default`；改动要进 `detailDirty`（`setSwitch` 不派发事件，需在回调里 `markDirty()`） |
-| 会话详情 → 行为 | 行为档案下拉（`inherit` = 跟随用户平台条目的默认行为） |
+| 会话详情 → 行为 | 只读展示生效行为（「跟随平台」或「本会话有覆盖」+ 生效值概要）；编辑入口只在平台详情「行为与提示词」 |
 | Agent 平台详情 | 连接配置 + `modelCatalog`；没有能力编辑区、没有工具表 |
 | MCP 页 / 技能页 | 各自一张列表 + 启停，即全局默认（§五） |
 
@@ -281,8 +282,9 @@
 
 - 目录结构版本 `SESSION_DIR_VERSION = 4`；带旧版本号的档案在加载时归一到当前形状，不改写用户手写的取值。
 - 缺 `agentPreset` 时：`raw.capability === 'direct'` → `agent-default`，否则 `injected`（`injected` 是缺省）。
-- 带旧 planId 的档案按 `LEGACY_PLAN_BEHAVIOR` 换算：`chat → none`、`social-v1 → social-v1`、`social-v2 → social-v2`、
-  `agent-readonly` / `agent-workspace` / `agent-full` / `direct → none`；档案里已有 `behavior` 时以已有值为准。
+- 旧 `planId` / `mode` 不再读取：行为只认覆盖对象，旧字符串取值（`social-v1` / `social-v2` / `none` / `chat`）
+  在 `normalizeBehaviorOverride` 里按「不是对象」处理成 `null`，即跟随平台；不会报错，也不会猜成某一组字段。
+  准入名单的旧形状由 `src/session/migrate.mjs` 单独迁一次（§7.1 首条），与行为无关。
 - `permission` 认不出的名字（含已不存在的等级名）归一为 `inherit`，不猜新名字。
 - `permissionMirror` 只参与漂移判断，不参与生效值。
 
@@ -300,7 +302,9 @@
 
 | 命令 | 钉住什么 |
 | --- | --- |
-| `node scripts/check-profiles.mjs` | Agent 平台目录不得再出现 `capabilities/`（预设只注入一份，权限条目由执行体自带）；资源契约与出厂副本 |
 | `npm run scan:tool-names` | 守卫的恒拒 / 放行名单与执行体实际工具名双向求差 |
 | `npm run verify:artifacts` | 产物与源未漂移 |
 | `npm run test:artifact-pipeline` | 适配器发现 / 校验 / 幂等 / 平台隔离 |
+
+> `scripts/check-profiles.mjs` 的断言清单仍是「行为引擎 / 行为类型 / 行为档案」三件套，0.4.2 删掉 `src/behaviors/`
+> 后该脚本无法运行（`ERR_MODULE_NOT_FOUND`），属代码侧待补项；预设与权限的契约以本文 §1 / §三 为准。

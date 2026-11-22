@@ -35,7 +35,7 @@ ctx.memory.registerProvider({
 - 注册走插件内核的 staging → commit（与 persona 同构）：activate 成功才生效，停用/重载按 `pluginId` 注销。
 - 同一时刻**一个注入源**：`memory.inject.provider`（单选）。
 - 查询工具**联邦**：所有 `enabled` 的 provider 都能被 `memory` 的 `op=recall` 问到，结果合并并标注来源。
-- 内置 `local-digest` 由 core 注册（owner=core），数据仍在 `state/social-v2.json` 的会话状态里。
+- 内置 `local-digest` 由 core 注册（owner=core），数据仍在 `state/session-runtime.json` 的会话状态里。
 
 ### 2.2 块（所有注入块的通用约定）
 
@@ -106,7 +106,7 @@ ctx.memory.registerProvider({
 
 - **注入**：单选 provider（local-digest / soulkit）、记忆上限、超时、缓存 TTL；右侧实时预览「本轮会注入什么」（只读）。
 - **provider 卡片**：local-digest（开关 + 条数上限 + 话题过期小时数 + 工具开关）；soulkit（开关 + 地址 + 超时 + 「测试连通」+ 最近命中/最近错误）。
-- **本机轻量记忆**：从二代仿真页迁来的按 key 查询/删除/清空，加条数统计。
+- **本机轻量记忆**：按会话 key 查询 / 删除 / 清空，加条数统计。
 - **长期规则**：`ownerRules` 只读列出（仍由管理员私聊 `admin`（`op=owner_group_rule`）修改），附来源说明。
 - **工具**：`memory` 组的 `op=recall` / `op=note` 开关；`op=append/query/remove/clear` 在 local-digest 卡片里。
 - **跨模式**：`handover` 开关（原 `socialV2.tools.handoverMemory`）。
@@ -118,12 +118,12 @@ ctx.memory.registerProvider({
 | --- | --- | --- | --- |
 | `config.json.promptBlocks['core-digest']` | `enabled` / `maxChars` | `memory.providers['local-digest'].enabled` / `memory.inject.maxChars` | 兼容读一版（S2）；S3 已从运行配置删除旧键，保留兼容读以防回滚 |
 | 注册表默认值 | digest `maxChars = maxTotalChars = 200000` | `memory.inject.maxChars = 2400` | **改**：默认值显式、可改、截断可见 |
-| `state/social-v2.json` | `activeTopics` / `pendingThoughts` / `memberImpressions` | local-digest 数据源（不变） | 保留数据，不动结构 |
+| `state/session-runtime.json` | `activeTopics` / `pendingThoughts` / `memberImpressions` | local-digest 数据源（不变） | 保留数据，不动结构 |
 | `formatMemoryV2` 硬编码 | 各取 `slice(-10)`、印象 50 条、话题 24h 清理、文本 200 字 | `local-digest.limits` | **改**：全部变成配置项 |
 | `ownerRules` | 注入在最前、管理员私聊命令修改 | local-digest「长期规则」区 | 保留机制；记忆页只读展示 + 说明入口 |
 | `socialV2.tools.handoverMemory` | 切 agent 时带私聊记忆 | `memory.handover.enabled` | **迁**：默认仍 true |
 | `socialV2.tools.memory` | `memory` 的 `op=append/query/remove/clear` | `local-digest.tools.*` | **迁** |
-| 二代仿真页「轻量记忆」组 | 查看/清空调试面板 | 记忆页「本机轻量记忆」 | **迁**：原处直接移除，不留提示或链接 |
+| 旧会话配置页「轻量记忆」组（0.4.2 前） | 查看/清空调试面板 | 记忆页「本机轻量记忆」 | **迁**：原处直接移除，不留提示或链接 |
 | 插件页「内置注入块」 | digest 开关/上限 | 记忆页「注入」卡 + 记忆块行 | **迁**：块表保留 `core-memory` 一行（上限随记忆页），不再列 `core-digest` |
 | `admin`（`op=get_prompt`）/ `peekView` | 返回 `formatMemoryV2` | 不变 | 保留，改读 provider 输出 |
 

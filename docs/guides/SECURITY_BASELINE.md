@@ -52,7 +52,7 @@
 | 会话令牌防外发 | `redactKnownTokensOnly()` + `onebotSend()` | 所有已知 agent token 在发送前脱敏；文本里若仍出现已知令牌则**直接抛错不发** |
 | CQ 注入 | `onebotSend()` | 出站文本一律包成 `{type:'text'}` 段并做 `[CQ:` → `[CQ：` 转义，杜绝 CQ 码注入 |
 | @ 限制 | `onebotSend()` | `atUserId` 只接受正整数，禁止 `@all` |
-| 发送限流 | `socialV2.send.*` / `voice.*` / `sticker.collect.*` | 每分钟/每小时硬上限，超限拒绝并退避 |
+| 发送限流 | `config.limits.send` / `voice.*` / 平台行为 `sticker.collect*` | 每分钟/每小时硬上限，超限拒绝并退避；限速是账号级保护，不进行为层 |
 
 ### 4. 控制台（本机最高权限入口）
 

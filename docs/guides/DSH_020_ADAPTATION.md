@@ -186,6 +186,8 @@ DSH 0.2.0 删除了 `ctx.settings.register(ns, schema, opts)`——`SettingsForm
 - `settings/describe` 列出 **20 个**命名空间，其中**有** `qq-mode`，`value = {"mode":"reserved2"}`，带 `revision`；
 - `settings/update` 写回成功并返回 `SettingsNamespaceView`。
 
+> `qq-mode` 里那个 `mode` 是当时桥接写进去的模式名；桥接侧已无模式字段，命名空间本身的机制结论不受影响。
+
 即三点前提在 0.2.0 依然成立且是唯一路径：**① entry id 恰好等于命名空间名**（`cordis.patch.yml` 的
 `id: qq-mode`）、**② 插件模块导出 `Config`**、**③ `Config` 至少一个 `volatile` 字段**。
 
@@ -546,7 +548,9 @@ Bing **RSS** 仅作兜底；5 分钟查询缓存；空结果显式 `note`。安�
 **https + 公网**端点、禁止跟随重定向、响应体 2MB、总超时 35s、key 不落日志；
 `web_fetch` 仍走 SSRF 防护传输。
 
-### J.3 reserved2 状态机与长轮询
+### J.3 状态机与长轮询
+
+> 以下是 0.2.0 适配期的记录：`refreshMode` 与模式刷新已随模式层删除，其余结论保留供排查同类问题时对照。
 
 - `refreshMode` 读 DSH settings 时 **user 层优先**（0.2.0-rc.2 写完 `value` 不热更新，
   否则控制台切的模式会被 5 秒轮询改回去）。

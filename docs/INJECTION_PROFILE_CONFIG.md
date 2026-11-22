@@ -1,6 +1,6 @@
 # 注入块、运行档案与配置归一
 
-> **已被取代的部分**：§3（运行相关对象）、§4（保存栏）、§5.2（迁移表）已由配置模型的存储分层取代（见 [`PROFILES_MODEL.md`](PROFILES_MODEL.md) §1.2），当前模型以 `PROFILES_MODEL.md` 为准；「运行档案」页与 §7 的页面清单随四轴模型（应用方式 / 工具面 / 权限权威 / 行为）退役，§0 / §1 / §6 / §8–§10 是设计期的决策记录，只用于追溯。
+> **已被取代的部分**：§3（运行相关对象）、§4（保存栏）、§5.2（迁移表）已由配置模型的存储分层取代（见 [`PROFILES_MODEL.md`](PROFILES_MODEL.md) §一），当前模型以 `PROFILES_MODEL.md` 为准；「运行档案」页与 §7 的页面清单随四轴模型（应用方式 / 工具面 / 权限权威 / 行为）退役，§0 / §1 / §6 / §8–§10 是设计期的决策记录，只用于追溯。0.4.2 起行为档案层也已删除：平台行为由 `profiles/platforms/<平台>/platform.yml` 的 `behavior` 段与同目录 `behavior.md` 决定，没有「行为档案」资源。
 
 - 状态：§2（注入块模型与内置块清单）按实现维护，代码在 `src/plugins/prompt-blocks.mjs`；投递口径与体量指标见 [`PROMPT_BUDGET.md`](PROMPT_BUDGET.md)。
 - 适用版本：`qq-bridge-nexus`（按“无历史包袱、不做兼容层”维护）。
@@ -341,11 +341,11 @@ DSH 预设 preset（用户可建，DSH 侧）
 
 ### 5.3 保留在 `state/`（运行数据）
 
-`sessions.json`（映射 + `sessionOverrides`）、`social-v2.json`、`prompt-blocks.json`（改名 `prompt-block-state.json`）、`role-seen.json`、`persona-cache.json`、`persona-external.json`、`slang.json`、`local-memory.json`、`stickers.json`、`scheduler.json`（tasks/history/counters）、`control-center.json`（独立进程，不并）、日志与统计文件。
+`sessions.json`（映射 + `sessionOverrides`）、`session-runtime.json`（原 `social-v2.json`，含每会话 `pace`）、`prompt-blocks.json`（改名 `prompt-block-state.json`）、`role-seen.json`、`persona-cache.json`、`persona-external.json`、`slang.json`、`local-memory.json`、`stickers.json`、`scheduler.json`（tasks/history/counters）、`control-center.json`（独立进程，不并）、日志与统计文件。
 
 ### 5.4 资源型文件
 
-`profiles/platforms/qq/behaviors/*.yml`、`profiles/agent-platforms/dsh/render.yml`（单份预设行表：`preset` / `rows` / `compaction` / `persona.header`）与同目录 `tools.yml`（工具面与插件行）、`extensions/mcp/<id>/server.json`、`state/extensions/secrets.json`。
+`profiles/platforms/qq/platform.yml`（`behavior` 段与 `prompt` 指针）、`profiles/platforms/qq/{behavior.md,prompt.md}`（语感提示词与平台话术，热读）、`profiles/agent-platforms/dsh/render.yml`（单份预设行表：`preset` / `rows` / `compaction` / `persona.header`）与同目录 `tools.yml`（工具面与插件行）、`extensions/mcp/<id>/server.json`、`state/extensions/secrets.json`。
 
 ### 5.5 待清理
 

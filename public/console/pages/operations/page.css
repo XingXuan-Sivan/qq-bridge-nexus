@@ -1,1 +1,17 @@
-/* 调试与运维页：测试发送 / 桥接控制 / 后台控制端引导三张卡片目前完全复用公共样式；本页独有样式写在这里，不要回流 css/app.css。 */
+/* 调试与运维页：测试发送 / 桥接控制 / 后台控制端引导三张卡片复用公共样式；
+   本页独有样式写在这里，不要回流到 css/ 层。
+
+   页面 CSS 是按需注入的（js/router.js 进入页面时插 <link data-page-css>），
+   只写本页选择器：活动日志（#activity）只在这一页出现，样式也归这里。 */
+
+/* 活动日志是等宽文本：限高滚动，别把一个页面撑到几屏。 */
+.activity-log {
+  margin: 0;
+  max-height: 320px;
+  overflow: auto;
+  font-size: 12px;
+  line-height: 1.6;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  color: var(--muted);
+}

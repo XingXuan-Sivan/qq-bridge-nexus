@@ -1,32 +1,9 @@
-/* 运行总览：六个块都按页面骨架排（page-stack + 每块 span-all），私有样式只补网格占位和两处内容形态。 */
+/* 全局配置页：静默时段表格与发言上限的小控件，以及水平分区标签 + 单列面板。
 
-/* 摘要指标自带卡片外观（.overview-summary 本身就是一张卡），宿主是 main 网格的直接子项
-   （#section-overview 是 display:contents），所以要给宿主也铺满整行。 */
-[data-overview-fields="metrics"] {
-  grid-column: 1 / -1;
-}
-.overview-summary {
-  margin-bottom: 0;
-  grid-template-columns: repeat(5, minmax(0, 1fr));
-}
-
-@media (max-width: 1180px) {
-  .overview-summary {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-  }
-}
-
-/* 活动日志是等宽文本：限高滚动，别把一个页面撑到几屏。 */
-.activity-log {
-  margin: 0;
-  max-height: 320px;
-  overflow: auto;
-  font-size: 12px;
-  line-height: 1.6;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-  color: var(--muted);
-}
+   本文件只写**属于这一页**的样式。页面 CSS 是按需注入的（`js/router.js` 在进入页面时插
+   `<link data-page-css>`），所以任何一个 page.css 里写出别的页面的选择器，都会在「先访问
+   那一页、再回到这一页」时互相污染；公共外观（`.overview-summary` / `.metric` /
+   `.activity-log` 这类）一律留在 css/ 层或它自己的页面里，见 scripts/test-console-static.mjs 的护栏。 */
 
 /* 静默时段：统一走 .data-table（表头/分页/工具栏与其它表格一致），
    列宽交给 colgroup；这里只补行内控件的排版。 */
@@ -92,13 +69,6 @@
   width: 88px;
 }
 
-@media (max-width:760px) {
-  /* 窄屏只把指标改成两列；静默时段是表格，靠横向滚动保持列对齐。 */
-  .overview-summary {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-}
-
 /* ── 全局配置：水平分区标签 + 单列面板 ───────────────────────────────────
    标签复用站点通用的 .page-tabs / .page-tab（与记忆页同一套），不再维护竖排导航。 */
 .config-layout {
@@ -130,7 +100,6 @@
   flex: 0 1 420px;
   max-width: 420px;
 }
-/* 全局准入：被动 / 主动两张名单自动双列（窄屏上下），说明与控件同一套纵向节奏。 */
 /* 管理员表的两个开关：复选框按单元格垂直居中，不跟随输入框基线往下坠。 */
 #adminTableHost .admin-check {
   display: flex;
@@ -138,42 +107,6 @@
   justify-content: center;
   min-height: 34px;
 }
-.config-panel #globalAccessSummary { margin: 0 0 14px; }
-.config-panel .access-columns {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
-  gap: 18px;
-}
-.config-panel .access-field { min-width: 0; }
-.config-panel .access-head {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  margin-bottom: 8px;
-}
-.config-panel .access-title { font-weight: 600; }
-.config-panel .access-textarea {
-  width: 100%;
-  min-height: 128px;
-  resize: vertical;
-  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
-  font-size: 13px;
-  line-height: 1.7;
-}
-.config-panel .access-field .field-hint { margin-top: 6px; }
-.config-panel #accessWarning { margin-top: 10px; }
-.config-placeholder {
-  margin-top: 12px;
-  padding: 18px;
-  border: 1px dashed var(--border);
-  border-radius: 8px;
-  color: var(--text-secondary);
-  font-size: 13px;
-  text-align: center;
-}
-/* 行为档案编辑器（共享 code-editor 组件）：整行铺满，操作行紧跟其后。 */
-#behaviorText { display: none; }
-#behaviorActions { margin-top: 10px; }
 
 /* 语音库：可选文件的列表，不占满整行。 */
 .voice-list {

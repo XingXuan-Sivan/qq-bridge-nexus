@@ -2348,7 +2348,7 @@ async function main() {
     });
 
     // —— 身份与说话方式（core）——
-    // 能力边界与送达方式每条唤醒现算：权限条目与行为档案都可能在会话运行中改掉。
+    // 能力边界与送达方式每条唤醒现算：权限条目与平台行为都可能在会话运行中改掉。
     registerCoreBlock({
       id: 'core-safety', label: '能力边界', slot: 'identity', priority: 95, profiles: ['wake', 'reminder'],
       render: (ctx) => ctx.safetyText || ''
@@ -4014,13 +4014,6 @@ async function main() {
     return platformBehaviorById(platformIdOf(key));
   }
 
-  /** 日志与控制台用的行为来源说明。 */
-  function behaviorNameOf(rawKey) {
-    const key = apiKey(rawKey);
-    const override = state.profiles?.[key]?.behavior;
-    if (override && typeof override === 'object' && !Array.isArray(override)) return '会话覆盖';
-    return `${platformIdOf(key)} 平台默认`;
-  }
   // DSH 侧真实的 preset 清单与默认 preset：旧版本这里是硬编码的 'router-standard'，
   // 但 DSH 0.1.5 已不存在该 preset，硬编码会让会话永远挂不上 preset。
   let dshPresetIds = [];        // 当前 DSH 可用的 preset id 列表（agentPresets/list）
@@ -4123,7 +4116,7 @@ async function main() {
     for (const [key, st] of socialV2.conversations) {
       if (!st) continue;
       if (st.manualSilenceMissedDirect) {
-        // 无论行为档案是否开启「潜水结束补唤醒」都清掉标志：它代表一次待补偿的直呼意图，
+        // 无论平台行为是否开启「潜水结束补唤醒」都清掉标志：它代表一次待补偿的直呼意图，
         // 若条件关闭还长期保留，等以后某天打开开关时会补一个很旧的唤醒（跨天误补）；
         // 清掉只是消耗掉这次不补偿的意图，不留下跨会话的脏状态。
         st.manualSilenceMissedDirect = false;
@@ -4320,7 +4313,7 @@ async function main() {
   function behaviorPromptSizesFor(key) {
     const text = behaviorPromptFull(key);
     if (!text) return null;
-    return { id: behaviorNameOf(key), chars: { full: text.length } };
+    return { id: 'behavior', chars: { full: text.length } };
   }
 
   /**
@@ -4520,7 +4513,6 @@ async function main() {
       agentPlatform: { id: agentPort.id, label: impl?.label ?? agentPort.id },
       // 注入预设：用桥接预设还是执行体默认预设；三个轴互相独立，界面按轴渲染。
       agentPreset: agentPresetPayload(key),
-      behavior: behaviorNameOf(key),
       // 话术怎么进：统一首轮前缀，没有降级分支。
       promptChannel: promptChannelOf(),
       permission,
@@ -5203,11 +5195,37 @@ async function main() {
    * 当前注册表快照（含探活结果）。写口与快照端点共用一个拼装函数：
    * 校验用的配置面、响应里的条目、控制台看到的表不可能是三份事实。
    */
+  /**
+   * 每个用户平台此刻承载多少会话、最近一次入站消息是什么时候。
+   *
+   * 只数运行时会话状态（`state.conversations`）：控制台要回答的是「这台桥接现在管着哪些会话」，
+   * 不是「磁盘上留了几个文件」。会话按用户平台组织，所以这里不产出 Agent 侧的数字。
+   */
+  function platformActivity({ now = Date.now() } = {}) {
+    const WEEK_MS = 7 * 24 * 60 * 60 * 1000;
+    const conversations = state.conversations && typeof state.conversations === 'object' ? state.conversations : {};
+    const out = {};
+    for (const [rawKey, conv] of Object.entries(conversations)) {
+      const parsed = parseKey(rawKey);
+      if (!parsed) continue;
+      const bucket = out[parsed.platform] ?? { sessions: 0, activeSessions: 0, lastActivityAt: null };
+      bucket.sessions += 1;
+      const lastAt = Number(conv?.lastIncomingAt) || 0;
+      if (lastAt > 0) {
+        if (now - lastAt <= WEEK_MS) bucket.activeSessions += 1;
+        if (!bucket.lastActivityAt || lastAt > bucket.lastActivityAt) bucket.lastActivityAt = lastAt;
+      }
+      out[parsed.platform] = bucket;
+    }
+    return out;
+  }
+
   const currentPlatformRegistry = () => platformRegistrySnapshot({
     config: bridgeCfg?.platforms ?? {},
     agentConnected: agentProbeSettled ? agentReady : null,
     agentProbes: agentProbeResults(),
     userInbound: userInboundResults(),
+    activity: platformActivity(),
   });
 
   /**
@@ -6069,8 +6087,7 @@ async function main() {
           // 只认 token 会让这类请求落到下面的完整对象上，等于把 A 群的 AI 变成管理端。
           if (req.headers['x-agent-token'] || req.headers['x-agent-call'] !== undefined) {
             sendJson({
-              mode: 'session',
-              role: rs.role ?? null,
+                role: rs.role ?? null,
               roleMode: rs.mode ?? 'active',
               agent: agentStatusSummary(),
               socialV2Paused: socialV2.paused,
@@ -6078,7 +6095,6 @@ async function main() {
             return;
           }
           sendJson({
-            mode: 'session',
             botAccount,
             version: BRIDGE_VERSION,
             pendingApprovals: ext.approvals.list().length,
@@ -8002,8 +8018,8 @@ async function main() {
                 maxChars: Number(cfg.socialV2?.initialPromptMaxChars) || 2000,
               },
               wake,
-              // 会话级选择：`behavior` 是会话覆盖（null = 跟随平台默认）；`agentPreset` 的 inherit = 用全局默认。
-              behavior: { name: behaviorNameOf(key), override: state.profiles?.[key]?.behavior ?? null },
+              // 会话级选择：`agentPreset` 的 inherit = 用全局默认。行为只有一条链
+              // （平台 behavior 段 + 会话覆盖），入口在平台页，会话详情不再单独展示。
               // 合并后的唤醒条件（会话覆盖 → platform.yml → 内核默认）：控制台详情读这里，
               // 不再从 `wake.triggers` 读（那是上一版并行链的残留）。
               wakeBehavior: behaviorOf(key).wake,
@@ -8359,7 +8375,7 @@ async function main() {
               const targets = [{ key: schedulerOwnerKey(), label: '管理员私聊', kind: 'owner' }];
               for (const id of listOf('private')) if (keyOfShape('direct', id) !== schedulerOwnerKey()) targets.push({ key: keyOfShape('direct', id), label: `好友 ${id}`, kind: 'direct' });
               for (const id of listOf('group')) targets.push({ key: keyOfShape('group', id), label: `群 ${id}`, kind: 'group' });
-              sendJson({ ok: true, ...snap, targets, taskTypes: plugins?.taskTypes() ?? [], writable: scheduler.isWritable(), mode: 'session' });
+              sendJson({ ok: true, ...snap, targets, taskTypes: plugins?.taskTypes() ?? [], writable: scheduler.isWritable() });
               return;
             }
             const body = req.method === 'GET' ? {} : await readBody();
@@ -8918,7 +8934,7 @@ async function main() {
             mode: input.mode === 'active' ? 'active' : input.mode === 'diving' ? 'diving' : current.mode,
             infinite: typeof input.infinite === 'boolean' ? input.infinite : current.infinite,
             sleepUntil: current.sleepUntil
-            // 注意：这里不再有 triggers。唤醒条件属于行为档案（见下方 wakePatch）。
+            // 注意：这里不再有 triggers。唤醒条件属于平台行为（见下方 wakePatch）。
           };
           // 旧状态可能带着 triggers（升级前未落盘清理）：绝不让它跟着响应/保存再流出去。
           delete next.triggers;
@@ -8934,7 +8950,7 @@ async function main() {
             if (isPrivateKey(key)) wakePatch.speakerIds = [];
           }
           // active/diving 的 anyMessage 语义也落在行为覆盖上：
-          // 只有调用方显式切 mode 时才改它，避免「只改睡眠时长」顺手覆盖行为档案。
+          // 只有调用方显式切 mode 时才改它，避免「只改睡眠时长」顺手覆盖平台行为。
           if (next.mode === 'active') {
             next.infinite = true;
             next.sleepUntil = null;
@@ -10928,7 +10944,6 @@ async function main() {
         if (req.method === 'GET' && url.pathname === '/api/admin/status') {
           sendJson({
             ok: true,
-            mode: 'session',
             approvals: ext.approvals.list().map((e) => ({ id: e.id, key: e.key, toolName: e.toolName, argsKnown: e.argsKnown, expiresAt: e.expiresAt })),
             permissionCatalog,
             people: ext.people.stats(),
@@ -12830,7 +12845,7 @@ async function main() {
    * 计数在每次真正投递时归零，所以它不是「定时器」，而是「积压计数器到点了」。
    */
   function noteBacklogArrivalV2(key, st) {
-    // 积压唤醒是否开启只看行为档案（behaviorOf 已包含会话覆盖与平台默认）。
+    // 积压唤醒是否开启只看平台行为（behaviorOf 已包含会话覆盖与平台默认）。
     // 关掉时连计数都不做：否则以后打开开关会被一堆旧计数立刻触发一次补唤醒。
     if (behaviorOf(key)?.wake?.backlog !== true) return;
     const policy = schedulingPolicyV2();
@@ -12879,7 +12894,7 @@ async function main() {
       mode: defaultMode,
       infinite: defaultInfinite,
       sleepUntil: defaultInfinite ? null : new Date(Date.now() + Math.round(finiteMs)).toISOString(),
-      // 唤醒条件不在这里生成：它只属于行为档案（state.profiles[key].behavior.wake →
+      // 唤醒条件不在这里生成：它只属于平台行为（state.profiles[key].behavior.wake →
       // platform.yml 的 behavior 段 → 内核 DEFAULT_BEHAVIOR）。wakeConfig 只记睡眠租约。
       lastWakeAt: 0,
       wakeCount: 0,
@@ -12972,7 +12987,7 @@ async function main() {
     return { hard, timed, soft, guaranteed, stale };
   }
 
-  // 防“永眠”：检查当前行为档案是否至少有一个可触发唤醒的途径；没有则重置睡眠租约为默认配置。
+  // 防“永眠”：检查当前平台行为是否至少有一个可触发唤醒的途径；没有则重置睡眠租约为默认配置。
   // opts.skipSave=true 用于加载状态阶段，避免中途落盘覆盖尚未加载的会话。
   function ensureWakeableV2(st, opts = {}) {
     if (!st || !st.wakeConfig) return;
@@ -12986,7 +13001,7 @@ async function main() {
       st.wakeConfig = defaultWakeConfigV2();
       if (!opts.skipSave) saveSocialV2State();
       setupSleepTimerV2(key);
-      log(`[wake] 行为档案里没有任何可触发唤醒的条件，已重置睡眠租约，避免永眠`);
+      log(`[wake] 平台行为里没有任何可触发唤醒的条件，已重置睡眠租约，避免永眠`);
     }
   }
 
@@ -13075,7 +13090,7 @@ async function main() {
           if (profile && !profile.wake) profile.wake = { config: null };
           const savedWc = profile?.wake?.config ?? val.wakeConfig ?? null;
           const wakeConfig = { ...defaultWc, ...(savedWc && typeof savedWc === 'object' ? savedWc : {}) };
-          // 唤醒条件已统一到行为档案（state.profiles[key].behavior.wake）。旧状态文件里的
+          // 唤醒条件已统一到平台行为（state.profiles[key].behavior.wake）。旧状态文件里的
           // wakeConfig.triggers 是上一版并行链的残留：加载时直接丢弃，不迁移、不报错，
           // 避免留下「睡眠租约里还藏着一份触发条件」的第二条真相。
           delete wakeConfig.triggers;
@@ -13181,7 +13196,7 @@ async function main() {
       for (const [key, st] of socialV2.conversations) {
         const profile = ensureSessionProfile(key);
         if (profile) {
-          // 睡眠租约只留 mode/infinite/sleepUntil 等字段；唤醒条件属于行为档案。
+          // 睡眠租约只留 mode/infinite/sleepUntil 等字段；唤醒条件属于平台行为。
           // 这里再清一次旧字段，保证任何写入路径都不会把 triggers 重新带回状态文件。
           if (st.wakeConfig && typeof st.wakeConfig === 'object') delete st.wakeConfig.triggers;
           // 并列键必须保留：整段覆写会把预算桶（wake.pacing）连带清掉，
@@ -14899,14 +14914,14 @@ async function main() {
   function applyRoleChange(apply, onlyKeys = null) {
     const mode = normalizeApplyMode(apply);
     // 人格卡关着：换卡没有注入可言，不排读卡唤醒，也不把待读计数报给控制台。
-    if (!roleInjectEnabled) return { apply: mode, mode: 'session', woke: 0, pending: 0 };
+    if (!roleInjectEnabled) return { apply: mode, woke: 0, pending: 0 };
     if (mode !== 'immediate') {
       const pending = roleRefresh.stale(sessions.raw(), (k) => currentRoleFingerprintV2(k)).filter((k) => canEverRun(k, state) && (!onlyKeys || onlyKeys.includes(k))).length;
-      return { apply: mode, mode: 'session', woke: 0, pending };
+      return { apply: mode, woke: 0, pending };
     }
     const r = refreshRoleNowV2(onlyKeys);
     log(`人格变更立即生效：唤醒 ${r.woke.length} 个会话重新读卡${r.pending ? `（${r.pending} 个在定时静默里，下次唤醒再读）` : ''}`);
-    return { apply: mode, mode: 'session', woke: r.woke.length, pending: r.pending ?? 0 };
+    return { apply: mode, woke: r.woke.length, pending: r.pending ?? 0 };
   }
 
   // 唤醒提示词的唯一入口。文本由注入块注册表按 slot + priority 拼出来，

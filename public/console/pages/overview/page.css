@@ -6,44 +6,13 @@
   grid-column: 1 / -1;
 }
 .overview-summary {
+  /* 列定义在 layout.css 的 .overview-summary（auto-fit 均分），这里只取消卡片自带的下外边距。 */
   margin-bottom: 0;
-  grid-template-columns: repeat(5, minmax(0, 1fr));
 }
 
-@media (max-width: 1180px) {
-  .overview-summary {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-  }
-}
-
-/* 活动日志是等宽文本：限高滚动，别把一个页面撑到几屏。 */
-.activity-log {
-  margin: 0;
-  max-height: 320px;
-  overflow: auto;
-  font-size: 12px;
-  line-height: 1.6;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-  color: var(--muted);
-}
-
-/* 静默时段已整体搬到「全局配置 → 准入」，表格样式也随卡片搬走（pages/config/page.css）。 */
-
-/* 发言上限：两个数字框是固定宽度的小格子，不要被 .field-inline 的 flex:1 拉满整行。 */
-#section-sendlimit .field-inline { gap: 10px; }
-#section-sendlimit .field-inline > label { white-space: nowrap; }
-#section-sendlimit .field-inline > input[type="number"] {
-  flex: 0 0 auto;
-  width: 88px;
-}
-
-@media (max-width:760px) {
-  /* 窄屏只把指标改成两列；静默时段是表格，靠横向滚动保持列对齐。 */
-  .overview-summary {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-}
+/* 指标带的列定义在 css/layout.css 的 .overview-summary（auto-fit 均分），这里只取消下外边距；
+   这里不再出现「这一页没有的东西」——活动日志归 operations、发言上限归 config，
+   页面 CSS 是按需注入的，写别人的选择器会在跨页访问时互相污染。 */
 
 /* 令牌与花费：并入总览后不再单独成页。外层用 contents 让各张卡直接落到主栅格，
    否则这个 div 自己占一列，卡片会被挤成窄条。 */

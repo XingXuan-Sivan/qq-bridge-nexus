@@ -18,7 +18,7 @@ const original = args.includes('--original');
 const acceptContracts = args.includes('--accept-contracts');
 const record = args.includes('--record-baseline') || acceptContracts;
 const artifacts = args.find(x => x.startsWith('--artifacts='))?.slice('--artifacts='.length);
-const views = ['overview', 'config', 'sessions', 'persona', 'plugins', 'skills', 'mcp', 'behaviors', 'slang', 'memory', 'scheduler', 'operations', 'platforms'];
+const views = ['overview', 'config', 'sessions', 'persona', 'plugins', 'skills', 'mcp', 'commands', 'slang', 'memory', 'scheduler', 'operations', 'platforms'];
 const retiredIds = new Set(existsSync(join(here, 'console-ui-retired-ids.json'))
   ? JSON.parse((await readFile(join(here, 'console-ui-retired-ids.json'), 'utf8')).replace(/^\uFEFF/, ''))
   : []);
@@ -565,13 +565,25 @@ try {
     assert.equal(await page.locator('[data-platform-tab="overview"].active').count(), 1, '默认落在概览');
     assert.equal(await page.locator('[data-platform-tab="advanced"]').count(), 0, '不再有「高级」标签');
 
-    // 概览：整页一张大卡（页头与标签条也在卡里），卡内按「运行状态 / 资产」两段排；资产是四张小卡。
+    // 概览：整页一张大卡（页头与标签条也在卡里），卡内按「运行状态 / 运行事实」两段排。
     assert.equal(await page.locator('[data-platform-view="detail"] .detail-panel').count(), 1, '整页是一张大卡');
     assert.equal(await page.locator('[data-platform-view="detail"] .detail-panel > .detail-head').count(), 1, '页头就在这张卡里，卡外不留裸露底色');
     assert.equal(await page.locator('[data-platform-view="detail"] .detail-panel > .page-tabs').count(), 1, '标签条也在卡里');
     assert.deepEqual((await page.$$eval('[data-platform-panel-body] .detail-section-head h2', (nodes) => nodes.map((node) => node.textContent.trim()))).slice(0, 2),
-      ['运行状态', '资产'], '概览按两段排，不再一段一张卡');
-    assert.equal(await page.locator('[data-platform-panel-body] .detail-panel-card--metric').count(), 3, '资产的三项是三张小卡');
+      ['运行状态', '运行事实'], '概览按两段排，不再一段一张卡');
+    // 运行事实是这一侧此刻在扛什么：承载会话 / 最近活动 / 平台工具。磁盘上「有没有 prompt.md」
+    // 与「行为按不按平台配置」都不再单独占卡 —— 前者只有用户平台成立，后者是标签页名字的复述。
+    const factCards = await page.$$eval('[data-platform-panel-body] .detail-panel-card--metric', (nodes) => nodes.map((node) => ({
+      title: node.querySelector('span')?.textContent?.trim(),
+      value: node.querySelector('strong')?.textContent?.trim(),
+      hint: node.querySelector('small')?.textContent?.trim(),
+    })));
+    assert.deepEqual(factCards.map((card) => card.title), ['承载会话', '最近活动', '平台工具'], '用户平台三张卡：会话、最近活动、工具数');
+    assert.equal(factCards[0].value, '3', '承载会话取运行期计数');
+    assert.match(factCards[0].hint ?? '', /近 7 天活跃 2 个/, '脚注给活跃数');
+    assert.match(factCards[1].value ?? '', /前$/, '最近活动是相对时间');
+    assert.ok(!/话术与行为/.test(JSON.stringify(factCards)), '概览不再复述「话术与行为」');
+    assert.equal(await page.locator('[data-platform-panel-body] .detail-panel-card--metric').count(), 3, '用户平台运行事实是三张小卡');
     // 同一行的小卡高度由网格拉伸决定：内容长短不再造成参差（逐行比对，不假设一行能摆下四张）。
     const cardRows = await page.$$eval('[data-platform-panel-body] .detail-panel-card--metric', (nodes) => {
       const byRow = new Map();
@@ -687,15 +699,15 @@ try {
     await page.waitForFunction(() => document.querySelector('[data-platform-panel-body]')?.textContent.includes('上次探活通过'), null, { timeout: 5000 });
   });
 
-  await test('Session detail run card saves preset / permission and shows the effective behavior read-only', async () => {
+  await test('Session detail run card saves preset / permission and no longer shows a behavior row', async () => {
     await navigate('sessions');
     await page.waitForSelector('#sessionList [data-manage-key="qq:group:100003"]');
     await page.click('#sessionList [data-manage-key="qq:group:100003"]');
     await page.waitForSelector('#detailAgentPreset');
-    // 预设轴默认跟随（桥接预设），权限 inherit = 全局默认；行为不再是会话上的可选项：
-    // 它由平台 behavior 段 + 会话覆盖决定，这里只读展示生效名。
+    // 预设轴默认跟随（桥接预设），权限 inherit = 全局默认；行为只有一个入口（平台页），
+    // 会话详情里既没有下拉也没有只读行。
     assert.equal(await page.locator('#detailAgentPreset').getAttribute('aria-checked'), 'false', '预设轴默认不勾「使用 Agent 默认预设」');
-    assert.equal(await page.locator('#detailBehaviorReadonly').inputValue(), 'qq 平台默认', '行为只读展示生效的那一层');
+    assert.equal(await page.locator('#detailBehaviorReadonly').count(), 0, '会话详情不再展示行为行');
     assert.equal(await page.locator('#detailBehavior').count(), 0, '会话上不再有行为下拉');
     assert.equal(await page.locator('#detailPermission').inputValue(), 'inherit');
     await page.locator('#detailAgentPreset').click();
@@ -743,10 +755,9 @@ try {
     assert.equal(await danger.getAttribute('open'), null, '危险操作默认收起');
     // 执行体与工具面的正文不在会话里复述：正文只在「平台 › 该 Agent 平台 › 能力」。
     assert.equal(await page.locator('#sessionDetailBody [data-detail-form="agent"]').count(), 0, '详情不再挂执行体只读卡');
-    const conclusion = await page.locator('#sessionDetailBody .detail-conclusion').textContent();
-    assert.match(conclusion, /^生效：预设 桥接预设/, `结论行从当前生效的预设轴取：${conclusion}`);
-    // 行为不再是一个预设名，而是「会话覆盖 / <平台> 平台默认」这个生效层。
-    assert.match(conclusion, /· 行为 (会话覆盖|qq 平台默认) · 权限 工作区写入 · 模型 deepseek-official\/deepseek-flash \/ max$/, `四项都写出来：${conclusion}`);
+    // 「生效：预设 … · 行为 … · 权限 … · 模型 …」那行结论已删除：四条值各自在卡里，
+    // 拼成一行的说法既重复又难读。
+    assert.equal(await page.locator('#sessionDetailBody .detail-conclusion').count(), 0, '不再拼结论行');
     await page.locator('#sessionDetailOverlay [data-modal-close]').first().click();
   });
 
@@ -1060,19 +1071,17 @@ try {
   // 会话详情的「运行」卡要写出这一条生效的行为层（平台默认 / 会话覆盖），不能只显示一个破折号；
   // “人格”下拉每次打开都重读目录——人格页新建卡后回来立刻能看到，不需要刷新页面。
   // 这段带写请求，所以必须放在契约基线比对之后。
-  await test('Session detail shows the effective behavior name and re-reads the persona catalog', async () => {
+  await test('Session detail re-reads the persona catalog after creating one on the persona page', async () => {
     const openDetail = async () => {
       await navigate('sessions');
       await page.waitForSelector('#sessionList [data-manage-key]');
       await page.locator('#sessionList [data-manage-key]').first().click();
-      await page.waitForSelector('#detailBehaviorReadonly');
+      await page.waitForSelector('#detailPersonaName');
     };
     const closeDetail = () => page.locator('#sessionDetailOverlay [data-modal-close]').first().click();
     const personaNames = () => page.locator('#detailPersonaName option').allTextContents();
 
     await openDetail();
-    // 行为只读展示生效名：没有覆盖就是「<平台> 平台默认」，有覆盖就是「会话覆盖」。
-    assert.match(await page.locator('#detailBehaviorReadonly').inputValue(), /^(qq 平台默认|会话覆盖)$/, '行为只读行写出生效的那一层');
     const before = await personaNames();
     await closeDetail();
 
@@ -2064,6 +2073,26 @@ try {
       await page.locator('#themeToggle').click();
     }
   }
+  await test('Overview metric band fills the card and survives a cross-page visit', async () => {
+    // 页面样式是按需注入的：先访问「全局配置」（它的 page.css 曾经整段复制过总览的指标带领格），
+    // 再回总览，列的归属必须仍然由 layout.css 决定 —— 四格均分铺满、右侧不留空列。
+    await page.goto(`${fixture.url}#config`, { waitUntil: 'domcontentloaded' });
+    await page.waitForSelector('#section-config', { timeout: 5000 });
+    await page.goto(`${fixture.url}#overview`, { waitUntil: 'domcontentloaded' });
+    await page.waitForSelector('#metricUpstream', { timeout: 5000 });
+    const band = await page.evaluate(() => {
+      const el = document.querySelector('.overview-summary');
+      const style = getComputedStyle(el);
+      const content = el.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+      const cells = [...el.querySelectorAll('.metric')].map((node) => Math.round(node.getBoundingClientRect().width));
+      return { content: Math.round(content), cells, sum: cells.reduce((a, b) => a + b, 0) };
+    });
+    assert.equal(band.cells.length, 4, '指标带是四格');
+    // 均分铺满：四格宽度之和等于卡片内容宽度。旧 bug（五列布局落在四格上）会只剩约 80%。
+    assert.ok(Math.abs(band.sum - band.content) <= 2, `四格铺满卡片内容宽：${JSON.stringify(band)}`);
+    assert.equal(new Set(band.cells).size, 1, `四格等宽：${JSON.stringify(band.cells)}`);
+  });
+
   await test('No JavaScript errors, unknown API routes or external requests', async () => {
     assert.deepEqual(errors, []);
     assert.deepEqual(fixture.unknownRequests, []);

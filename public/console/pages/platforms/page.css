@@ -16,22 +16,12 @@
   color: var(--text);
 }
 
-/* 行为档案的字段分组：每组一张小卡（引擎下发 card 分组），竖排并留出统一间距。 */
-.platform-detail .behavior-groups {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-5);
-  margin-top: var(--space-5);
-}
-
-/* 能力面板里成排的 id / 工具名：排成可换行的代码片，别挤成一串。 */
-.platform-detail .cap-tool-names,
+/* 能力面板里成排的 id：排成可换行的代码片，别挤成一串。 */
 .platform-detail .cap-pill-row {
   display: inline-flex;
   flex-wrap: wrap;
   gap: 6px;
 }
-.platform-detail .cap-tool-names code { font-size: 11px; }
 
 /* 能力分组的药丸：名字给人看，id 给排错用，两者同一行但不同分量。 */
 .platform-detail .cap-pill {

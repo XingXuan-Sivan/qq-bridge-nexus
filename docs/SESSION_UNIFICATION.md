@@ -29,7 +29,7 @@
 | 节奏闸门 | `src/session/pace.mjs`（新） | 冷却、选择性沉默、在场窗口、试探冷却；只让 bot 更少说，不让它更多说 |
 | 管道 | `src/bridge.js` | 入站 → 标注 → 缓冲 → 触发 → 签发 → 节奏 → 渲染 → 回合 → 出站，各一步 |
 | 出站 | `bridge.js` 的 `sendAllowed` / `captureSendGuard` | 唯一守卫，覆盖 9 个下层出口 + 工具发送入口 |
-| 行为 schema | `src/session/behavior.mjs` | `wake` / `pacing` / `suppress` / `delivery` 四组字段，加载时校验 |
+| 行为 schema | `src/session/behavior.mjs` | `wake` / `pacing` / `suppress` / `delivery` / `sticker` / `send` / `wait` 七组字段，加载时校验 |
 | 状态 | `state/sessions/**`、`state/session-runtime.json` | 主键一律规范 key；写入前 `parseKey(...).key` |
 
 核心层**不得**出现：平台名（`qq`）、平台专属类型名（`private` 作为判定条件）、平台报文字段（`data.qq`）、平台类型判断（`kind === 'private'` → 改 `shapeOfKey(key) === 'direct'`）。
@@ -187,7 +187,7 @@ platform.yml 的 behavior 段（平台默认）
 
 **两件容易混的事**：`pacing.replyDelayMs` 是「发出前的拟人等待」，在唯一管道里只应用一次（基线里 `cfg.social.activeReplyDelayMinMs/MaxMs` 散在 5 处调用）；`src/scheduling/pacing.mjs` 的档位令牌桶（`direct` / `ambient`）是「一段时间能发几条」的频率预算，仍由调度器 policy 提供，不进行为 schema。一个管延迟、一个管配额，不互相替代，也不重复判定。
 
-**配置只有两处**：`profiles/platforms/<id>/platform.yml` 的 `behavior:` 段（含 `prompt` 指向的提示词文件），以及会话档案里的覆盖段。覆盖范围 = 四组 + 提示词，逐字段合并、数组整体替换、`null` 表示「取平台默认」。
+**配置只有两处**：`profiles/platforms/<id>/platform.yml` 的 `behavior:` 段（含 `prompt` 指向的提示词文件），以及会话档案里的覆盖段。覆盖范围 = 七组 + 提示词，逐字段合并、数组整体替换、`null` 表示「取平台默认」。
 
 **控制台按问句排列**，不暴露字段名：什么样的消息会回 / 会不会自己开口 / 回复快慢 / 最终文字要不要自动发。旁边一个「填入示例值」按钮把上表某一列填进表单——纯前端，不落库、无 id。
 
@@ -285,7 +285,7 @@ deliverPromptNow:
 | `src/session/key.mjs` | 删 `LEGACY_RE`、`TYPE_ALIAS`、`SHAPE_OF_TYPE`、`DEFAULT_PLATFORM` 回落、`legacyToKey`；新增 `requireKey()`；`configureKeys()` 必须给 platform（无上下文且未配置 → 抛错）；shape 从平台声明读取；文件头注释重写（不写历史） |
 | `src/session/access.mjs` | `parseAccessEntry` 只走 `parseKey`；裸写法返回 `null` |
 | `src/session/admission.mjs` | `canonical()` 走 `requireKey`/`parseKey`，不再补平台 |
-| `src/session/behavior.mjs` | 新增：四组字段 schema、`normalizeBehavior()`、`mergeBehavior()`、`DEFAULT_BEHAVIOR` 常量（新装与还原默认时的取值） |
+| `src/session/behavior.mjs` | 新增：七组字段 schema、`normalizeBehavior()`、`mergeBehavior()`、`DEFAULT_BEHAVIOR` 常量（新装与还原默认时的取值） |
 | `src/session/pace.mjs` | 新增，见 §6 |
 | `src/session/directory.mjs` | 目录名继续由 key 派生（`:`→`/`），补 account 维度 |
 | `src/session/migrate.mjs` | 删 `platform = 'qq'` 默认参数 |
@@ -301,7 +301,7 @@ deliverPromptNow:
 
 | 位置 | 改动 |
 | --- | --- |
-| `profiles/platforms/qq/platform.yml` | 加 `conversationTypes: { group: group, private: direct }`；新增 `behavior:` 段（四组 + `prompt: behavior.md`）；删 `behaviors` 整段（`dir` / `default` / `kinds`）；该段改为热读（每次唤醒读盘，不重启） |
+| `profiles/platforms/qq/platform.yml` | 加 `conversationTypes: { group: group, private: direct }`；新增 `behavior:` 段（七组 + `prompt: behavior.md`）；删 `behaviors` 整段（`dir` / `default` / `kinds`）；该段改为热读（每次唤醒读盘，不重启） |
 | `profiles/platforms/qq/behavior.md`、`behavior.default.md` | 新增：把现 `social-v2.yml` 的 `prompt` 段原样搬入（active/default 一对，沿用现有的编辑与还原机制） |
 | `profiles/platforms/qq/behavior-types/` | 整目录删除 |
 | `profiles/behavior-engines/` | `v1.yml`、`v2.yml` 删除（引擎概念消失） |

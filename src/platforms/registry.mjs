@@ -3,7 +3,7 @@
 // 为什么要有这一层：同一个平台在系统里有四份描述，各自回答不同问题，但控制台和
 // 运维只想知道「我接了哪些平台、能不能用、哪里坏了」：
 //
-//   A  配置面 · 用户侧    profiles/platforms/<id>/          话术、工具表、行为档案
+//   A  配置面 · 用户侧    profiles/platforms/<id>/          话术、工具表、平台行为
 //   B  配置面 · Agent 侧  profiles/agent-platforms/<id>/    行表源、产物适配器
 //   C  运行期 · 用户侧    src/user-side/runtime-registry    内置 + 插件 transport（谁能发）
 //   D  运行期 · Agent 侧  src/agent-side/runtime-registry   内置 Agent 平台（谁能跑）
@@ -184,7 +184,7 @@ export function vetPlatformConfig(rawSchema, value) {
  * 用户侧每一条 = 一个**实例**（平台 + 账号）：`enabled` / `inboundState` / `outbound`
  * 都按条目算，于是「这条连上没有」「这条发消息会走谁」在同一个位置就能回答。
  */
-function buildUserEntries({ profilePlatforms, runtime, config, inbound = {} }) {
+function buildUserEntries({ profilePlatforms, runtime, config, inbound = {}, activity = {} }) {
   const entries = [];
   const diagnostics = [];
   const live = new Map();
@@ -251,8 +251,7 @@ function buildUserEntries({ profilePlatforms, runtime, config, inbound = {} }) {
       configured: String(config?.active?.user ?? '') === id,
       // 条目级开关：停用的实例照样在这里列出（能改回去），但不会装配。
       enabled: enabledOf(id),
-      // 条目级默认行为：这个实例上新建、且行为未指定的会话挂哪份行为档案（空串 = 不挂）。
-        capabilities: [...(impl?.capabilities ?? [])],
+      capabilities: [...(impl?.capabilities ?? [])],
       conversationTypes: [...(impl?.conversationTypes ?? [])],
       limits: { ...(impl?.limits ?? {}) },
       inbound: impl ? impl.inbound === true : false,
@@ -268,9 +267,10 @@ function buildUserEntries({ profilePlatforms, runtime, config, inbound = {} }) {
           hasDefault: Boolean(profile?.prompt?.hasDefault),
         },
         tools: clone(profile?.tools ?? []),
-        behaviors: [...(profile?.behaviors ?? [])],
-        
       },
+      // 运行事实：这一侧此刻承载着多少会话、最近一次入站消息是什么时候。
+      // 只有用户平台有「会话」这个概念（会话按用户平台组织），Agent 侧恒为 null。
+      facts: factsOf(activity[id]),
     });
   }
 
@@ -304,7 +304,8 @@ function buildUserEntries({ profilePlatforms, runtime, config, inbound = {} }) {
       outbound: outboundOf(impl),
       configSchema: null,
       config: {},
-      assets: { prompt: { active: false, hasDefault: false }, tools: [], behaviors: [] },
+      assets: { prompt: { active: false, hasDefault: false }, tools: [] },
+      facts: factsOf(activity[id]),
     });
   }
 
@@ -328,7 +329,7 @@ function buildUserEntries({ profilePlatforms, runtime, config, inbound = {} }) {
       active: String(runtime.active ?? '') === id,
       configured: String(config?.active?.user ?? '') === id,
       enabled: enabledOf(id),
-        capabilities: [],
+      capabilities: [],
       conversationTypes: [],
       limits: {},
       inbound: false,
@@ -336,14 +337,14 @@ function buildUserEntries({ profilePlatforms, runtime, config, inbound = {} }) {
       outbound: outboundOf(null),
       configSchema: null,
       config: configOf(id),
-      assets: { prompt: { active: false, hasDefault: false }, tools: [], behaviors: [] },
+      assets: { prompt: { active: false, hasDefault: false }, tools: [] },
     });
   }
 
   return { entries: entries.map((item) => ({ ...item, promise: userPromise(item) })), diagnostics };
 }
 
-/** 合成 Agent 侧平台。结构与用户侧同形，差异在 `assets`（工具表与产物适配器而不是行为档案）与 `probe`。 */
+/** 合成 Agent 侧平台。结构与用户侧同形，差异在 `assets`（工具表与产物适配器而不是平台行为）与 `probe`。 */
 function buildAgentEntries({ profilePlatforms, runtime, config, probes }) {
   const probeOf = (id) => probes?.[id] ?? null;
   const entries = [];
@@ -407,8 +408,9 @@ function buildAgentEntries({ profilePlatforms, runtime, config, probes }) {
         prompt: { active: false, hasDefault: false },
         // 插件式条目没有 tools.yml，`assets.tools` 留空：效果清单本来就只来自声明目录。
         tools: clone(profile?.tools ?? []),
-        behaviors: [],
       },
+      // 会话按用户平台组织：Agent 侧没有「承载会话」这个事实，界面也不该显示它。
+      facts: null,
     });
   }
 
@@ -437,11 +439,30 @@ function buildAgentEntries({ profilePlatforms, runtime, config, probes }) {
       modelCatalog: impl.modelCatalog ?? null,
       config: clone(config?.agents?.[id] ?? {}),
       probe: probeOf(id),
-      assets: { prompt: { active: false, hasDefault: false }, tools: [], behaviors: [] },
+      assets: { prompt: { active: false, hasDefault: false }, tools: [] },
+      facts: null,
     });
   }
 
   return { entries: entries.map((item) => ({ ...item, promise: agentPromise(item) })), diagnostics };
+}
+
+/**
+ * 运行事实的形状：只认数字，缺数据一律 null。
+ *
+ * 由调用方（bridge）数好传进来——注册表保持「输入全是普通对象」，
+ * 不自己去读运行时会话状态，这样离线夹具照旧能测。
+ */
+function factsOf(raw) {
+  if (!raw) return null;
+  const sessions = Math.max(0, Number(raw.sessions) || 0);
+  const activeSessions = Math.min(sessions, Math.max(0, Number(raw.activeSessions) || 0));
+  const lastAt = Number(raw.lastActivityAt);
+  return {
+    sessions,
+    activeSessions,
+    lastActivityAt: Number.isFinite(lastAt) && lastAt > 0 ? lastAt : null,
+  };
 }
 
 function summarize(entries, diagnostics) {
@@ -478,8 +499,9 @@ export function buildPlatformRegistry({
   userInbound = {},
   agentConnected = null,
   agentProbes = {},
+  activity = {},
 } = {}) {
-  const user = buildUserEntries({ profilePlatforms, runtime: userRuntime, config, inbound: userInbound });
+  const user = buildUserEntries({ profilePlatforms, runtime: userRuntime, config, inbound: userInbound, activity });
   const agent = buildAgentEntries({ profilePlatforms: profileAgentPlatforms, runtime: agentRuntime, config, probes: agentProbes });
   const entries = [...user.entries, ...agent.entries];
   const diagnostics = [...user.diagnostics, ...agent.diagnostics];
@@ -555,6 +577,7 @@ export function platformRegistrySnapshot({
   userInbound = {},
   agentConnected = null,
   agentProbes = {},
+  activity = {},
 } = {}) {
   const profilePlatforms = listPlatforms({ root: profilesRoot }).map((item) => ({
     ...item,
@@ -574,6 +597,7 @@ export function platformRegistrySnapshot({
     userInbound,
     agentConnected,
     agentProbes,
+    activity,
   });
 }
 

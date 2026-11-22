@@ -162,8 +162,8 @@ test('GET /api/sessions/:key/agent：给预设轴与权限条目，通道恒为�
       assert.equal(payload.agentPreset.value, 'agent-default');
       assert.deepEqual(payload.agentPreset.options.map((item) => item.value), ['injected', 'agent-default']);
       assert.equal(payload.agentPreset.catalogDefault, 'injected');
-      // 行为来源：档案里有覆盖对象就叫「会话覆盖」，否则报平台默认。
-      assert.equal(payload.behavior, '会话覆盖');
+      // 行为不再下发来源名：会话里没有行为入口，覆盖只在平台页改。
+      assert.equal(payload.behavior, undefined);
       assert.deepEqual(payload.promptChannel, { channel: 'prefix', requested: 'prefix', degraded: false });
 
       // 权限段：条目名原样存盘，生效值来自执行体目录，pin 是钉下的基线。
@@ -184,7 +184,7 @@ test('GET /api/sessions/:key/agent：给预设轴与权限条目，通道恒为�
       assert.equal(chat.json.agentPreset.value, 'inherit');
       assert.equal(chat.json.agentPreset.catalogDefault, 'injected');
       assert.equal(chat.json.permission.value, 'inherit');
-      assert.equal(chat.json.behavior, 'qq 平台默认', '没有会话覆盖时行为来源就是平台默认');
+      assert.equal(chat.json.behavior, undefined, '行为来源名不再下发');
 
       // 会话不存在 ⇒ 404；带会话令牌 ⇒ 只允许控制台。
       const missing = await call(port, `/api/sessions/${encodeURIComponent('qq:group:999')}/agent`);

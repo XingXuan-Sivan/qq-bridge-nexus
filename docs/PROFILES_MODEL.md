@@ -137,7 +137,7 @@ artifacts/                        # 各 Agent 平台的产物根（目录名 = a
 | `segments` | 消息段声明（如 `at: { type: at, idKey: qq }`）：内核拼 `at` 段时按这里声明的类型与字段名走 |
 | `conversationTypes` | **会话类型的名字由平台声明**：左键是标识里的第二段，右键是内核形状（只认 `group` / `direct` / `temp`）。QQ 是 `{ group: group, private: direct }` |
 | `prompt` | 平台话术文件：`{ active: prompt.md, default: prompt.default.md }` |
-| `behavior` | 平台默认行为：`prompt`（语感提示词文件名）+ `wake` / `pacing` / `suppress` / `delivery` 四组字段（§3.2）；缺省或整段缺失都回落内核默认 |
+| `behavior` | 平台默认行为：`prompt`（语感提示词文件名）+ `wake` / `pacing` / `suppress` / `delivery` / `sticker` / `send` / `wait` 七组字段（§3.2）；缺省或整段缺失都回落内核默认 |
 | `vars` | 提示词变量（`platform` / `displayName` / `owner`）；构建期渲染产物、运行期渲染唤醒提示词都读它，白名单外键丢弃 |
 | `configSchema` | 这个平台有哪些配置项（扁平字段，`additionalProperties: true`，不设 `required`）；注册表用它判 `config_invalid`，控制台用它画表单 |
 
@@ -146,7 +146,7 @@ artifacts/                        # 各 Agent 平台的产物根（目录名 = a
 
 ### 3.2 平台行为 `behavior` 段与 `behavior.md`
 
-`behavior` 段只写四组字段，**字段名与默认值以内核 `DEFAULT_BEHAVIOR` 为准**：
+`behavior` 段只写七组字段，**字段名与默认值以内核 `DEFAULT_BEHAVIOR` 为准**：
 
 | 组 | 管什么 | 典型字段 |
 | --- | --- | --- |

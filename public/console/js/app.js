@@ -1,7 +1,7 @@
 // 页面入口：装配各个模块，再启动首屏。所有「能力」都在 ./api.js、./ui.js、./router.js 里，
 // 这个文件只负责把数据、页面、事件接起来。
 import { api, bootstrapConsoleToken } from './api.js';
-import { showConsoleToast, applyPageA11y } from './ui.js';
+import { showConsoleToast, applyPageA11y, fmtAgoMs } from './ui.js';
 import { consolePages, getCurrentPage, initRouter, refreshCurrentPage, setConsolePage, setSearchCloser } from './router.js';
 import { setMsg } from '../components/message/message.js';
 import { loadPlatforms, listPlatforms, platformsLoaded } from './registry.js';
@@ -11,17 +11,7 @@ bootstrapConsoleToken();
 // 失败时静默（后半启动阶段端点可能还不在），页面本身有「只显示会话里出现过的平台」的降级。
 void loadPlatforms().then(() => renderUserPlatformMetric());
 
-// 上游静默时长的人话渲染：只用于 SnowLuma 健康提示（秒 / 分钟 / 小时）。
-function fmtAgoMs(ms) {
-  if (ms === null || ms === undefined || ms === '') return '未知';
-  const n = Number(ms);
-  if (!Number.isFinite(n) || n < 0) return '未知';
-  if (n < 1000) return '刚刚';
-  if (n < 60_000) return Math.round(n / 1000) + ' 秒';
-  if (n < 3_600_000) return Math.round(n / 60_000) + ' 分钟';
-  if (n < 86_400_000) return Math.round(n / 3_600_000) + ' 小时';
-  return Math.round(n / 86_400_000) + ' 天';
-}
+// 上游静默时长的人话渲染走 ui.js 的 fmtAgoMs（与平台详情「最近活动」同一份）。
 // 上游健康：控制台是唯一的可视化出口（桥接侧只有日志）。
 // 指标卡里它只占「用户平台」格的副行：格子标题不依赖具体平台，
 // 换成没有上游健康的用户平台时这一行自然变成「未上报」。
@@ -52,7 +42,8 @@ function renderUpstreamHealth(sl) {
       tone = 'ok';
     }
   }
-  if (note) { note.textContent = noteText; note.className = tone; }
+  // 正常态不上色：这一行与旁边两格的次要文字同一层，出问题（err）才用颜色引起注意。
+  if (note) { note.textContent = noteText; note.className = tone === 'ok' ? '' : tone; }
   if (!el) return;
   if (!sl || typeof sl !== 'object' || sl.degraded !== true) { el.hidden = true; return; }
   el.hidden = false;
@@ -77,9 +68,7 @@ function connectModeText(agent) {
 async function refresh() {
   try {
     const s = await api('/api/status');
-    // 只有一个管道：每条会话按「平台行为 + 会话覆盖」决定怎么说话，不再有全局会话模式。
-    const modeLabel = s.mode === 'session' ? '按会话行为' : '未知模式';
-    updateOverview(s, modeLabel);
+    updateOverview(s);
     const activityEl = document.getElementById('activity');
     if (activityEl) activityEl.textContent = s.activity || '（空）';
     renderSendLimitHits(s.sendLimit);
@@ -134,7 +123,7 @@ function renderUserPlatformMetric() {
     : '注册表里没有用户平台';
 }
 
-function updateOverview(status, modeLabel) {
+function updateOverview(status) {
   // 这里写的节点有的常驻 index.html，有的只在 overview 片段里；逐个判空。
   // Agent 平台读状态投影的身份；用户平台读注册表里各条实例的入站结论（见 renderUserPlatformMetric）。
   const agent = status.agent ?? {};
@@ -153,10 +142,6 @@ function updateOverview(status, modeLabel) {
   if (agentHint) agentHint.textContent = connectModeText(agent) + ' · ' + (agent.ready ? '已连接' : '未连接');
   renderUserPlatformMetric();
   renderUpstreamHealth(status.snowluma);
-  const mode = document.getElementById('metricMode');
-  if (mode) mode.textContent = modeLabel;
-  const role = document.getElementById('metricRole');
-  if (role) role.textContent = '默认行为 · 随平台声明';
   const access = document.getElementById('accessSummary');
   if (access) access.textContent = '所有者 ' + (status.owner?.id ?? status.ownerQQ ?? '未设置') + ' · ' + (status.allowGroups || []).length + ' 个白名单群 · ' + (status.allowPrivate || []).length + ' 位白名单好友';
   const updated = document.getElementById('lastUpdated');

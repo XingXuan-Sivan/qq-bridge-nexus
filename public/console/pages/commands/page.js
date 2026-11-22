@@ -5,12 +5,12 @@ import { api } from '../../js/api.js';
 import { esc, showConsoleToast } from '../../js/ui.js';
 import { groupedTableHtml, initGroupedTables } from '../../components/table/table.js';
 import { getCurrentPage, onPageRefresh } from '../../js/router.js';
-import { BEHAVIORS_FIELDS } from './fields.js';
+import { COMMAND_FIELDS } from './fields.js';
 
-const BEHAVIOR_SCOPE_LABEL = { all: '全部会话', group: '仅群聊', private: '仅私聊' };
+const COMMAND_SCOPE_LABEL = { all: '全部会话', group: '仅群聊', private: '仅私聊' };
 const PERMISSION_LABEL = { all: '所有人', admin: '管理员', owner: '所有者' };
 
-function behaviorGroupName(entry) {
+function commandGroupName(entry) {
   if (entry.group) return entry.group;
   return entry.source === 'plugin' ? `插件 ${entry.pluginId || '未命名'}` : '其他';
 }
@@ -24,7 +24,7 @@ function permissionSelect(entry) {
 function behaviorTable(rows) {
   const groups = new Map();
   for (const entry of rows) {
-    const name = behaviorGroupName(entry);
+    const name = commandGroupName(entry);
     if (!groups.has(name)) groups.set(name, []);
     groups.get(name).push(entry);
   }
@@ -48,7 +48,7 @@ function behaviorTable(rows) {
         return [
           `<code>${esc(entry.name)}</code>${aliases}`,
           source,
-          `${esc(entry.help || '（没有说明）')} <span class="meta">· ${esc(BEHAVIOR_SCOPE_LABEL[entry.scope] || entry.scope || '')}</span>`,
+          `${esc(entry.help || '（没有说明）')} <span class="meta">· ${esc(COMMAND_SCOPE_LABEL[entry.scope] || entry.scope || '')}</span>`,
           permissionSelect(entry),
           enabled,
         ];
@@ -64,14 +64,14 @@ async function saveCommand(id, patch) {
     const result = await api(`/api/commands/${encodeURIComponent(id)}`, 'POST', patch);
     if (!result?.ok) throw new Error(result?.error || '保存失败');
     showConsoleToast('已保存命令设置');
-    await refreshBehaviors();
+    await refreshCommands();
   } catch (error) {
     showConsoleToast(`❌ ${String(error?.message ?? error)}`);
-    await refreshBehaviors();
+    await refreshCommands();
   }
 }
 
-async function refreshBehaviors() {
+async function refreshCommands() {
   const meta = document.getElementById('behaviorsMeta');
   const bridgeBox = document.getElementById('behaviorsBridge');
   const empty = document.getElementById('behaviorsEmpty');
@@ -106,16 +106,16 @@ async function refreshBehaviors() {
 export function init() {
   // 先渲染工具条与表格宿主，下面才取得到节点；select 的装饰由路由器在 init() 之后统一做。
   document.querySelectorAll('[data-behaviors-fields]').forEach((host) => {
-    const spec = BEHAVIORS_FIELDS[host.dataset.behaviorsFields];
+    const spec = COMMAND_FIELDS[host.dataset.commandFields];
     if (spec?.html) host.innerHTML = spec.html;
   });
-  document.getElementById('behaviorsRefresh')?.addEventListener('click', () => { refreshBehaviors().catch(() => {}); });
-  document.getElementById('behaviorsFilter')?.addEventListener('change', () => { refreshBehaviors().catch(() => {}); });
-  document.getElementById('behaviorsPermission')?.addEventListener('change', () => { refreshBehaviors().catch(() => {}); });
+  document.getElementById('commandsRefresh')?.addEventListener('click', () => { refreshCommands().catch(() => {}); });
+  document.getElementById('commandsFilter')?.addEventListener('change', () => { refreshCommands().catch(() => {}); });
+  document.getElementById('commandsPermission')?.addEventListener('change', () => { refreshCommands().catch(() => {}); });
   let searchTimer = null;
   document.getElementById('behaviorsSearch')?.addEventListener('input', () => {
     clearTimeout(searchTimer);
-    searchTimer = setTimeout(() => { refreshBehaviors().catch(() => {}); }, 180);
+    searchTimer = setTimeout(() => { refreshCommands().catch(() => {}); }, 180);
   });
   const bridge = document.getElementById('behaviorsBridge');
   // 权限与启用：改完立刻保存，不另设「保存」按钮（表格会被重绘，事件委托绑在容器上）。
@@ -134,7 +134,7 @@ export function init() {
   });
   // 组行折叠由表格组件的 initGroupedTables 负责（事件委托绑在容器上，重新渲染 innerHTML 不用重绑）。
   initGroupedTables(bridge);
-  onPageRefresh('behaviors', () => { refreshBehaviors().catch(() => {}); });
-  setInterval(() => { if (getCurrentPage() === 'behaviors' && !document.hidden) refreshBehaviors().catch(() => {}); }, 30_000);
-  refreshBehaviors().catch(() => {});
+  onPageRefresh('commands', () => { refreshCommands().catch(() => {}); });
+  setInterval(() => { if (getCurrentPage() === 'commands' && !document.hidden) refreshCommands().catch(() => {}); }, 30_000);
+  refreshCommands().catch(() => {});
 }

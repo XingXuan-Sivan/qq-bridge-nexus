@@ -408,7 +408,7 @@ export async function bridgeHarness({ config = {}, savedState, files = {}, globa
     },
     flushQueue: () => flushPromptQueues(), retireSession, sessions, getDshHealth, reconcileDshSessions, rebuildSession,
     profileModelOf, profileModelSignature, modelLabelForKey, sessionCanSeeImages, ensureChatModel,
-    behaviorOf, behaviorNameOf,
+    behaviorOf,
     canEverRun: (k) => canEverRun(k, state),
     canStartUnprompted: (k) => canStartUnprompted(k, state),
     sendAllowed,

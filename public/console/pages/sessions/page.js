@@ -637,24 +637,6 @@ function toolsCardHtml(tools) {
   });
 }
 
-/**
- * 运行卡底部的一行结论：把三条轴里会互相解释的配置拼成一句，缺省写「未设置」。
- * 只拼字符串：预设读后端落位后的 `mode`，权限读落位后的 `effective`，前端不重算。
- */
-function runConclusion(data) {
-  const preset = data.agentPreset || {};
-  const presetText = `${preset.mode === 'agent-default' ? '执行体默认预设（直通）' : '桥接预设'}${preset.value === 'inherit' ? '（跟随全局）' : ''}`;
-  const behaviorText = data.behavior?.name || '平台默认';
-  const model = data.effectiveModel || null;
-  const modelText = model?.model
-    ? `${model.provider || '—'}/${model.model}${model.reasoning ? ` / ${model.reasoning}` : ''}`
-    : '未设置';
-  const permissionText = data.permission?.fellBack
-    ? `${permissionLabel(data, data.permission.effective)}（档案里的条目已不提供）`
-    : permissionLabel(data, data.permission?.effective);
-  return `生效：预设 ${presetText} · 行为 ${behaviorText} · 权限 ${permissionText} · 模型 ${modelText}`;
-}
-
 function renderDetail(data) {
   const body = document.getElementById('sessionDetailBody');
   if (!body) return;
@@ -695,7 +677,7 @@ function renderDetail(data) {
     </div>
     <div class="session-detail-grid">
       ${card('运行', '预设决定装哪份 Agent 预设；行为决定它怎么说话（平台默认 + 会话覆盖）；权限条目由执行体解释（沙箱与审批），桥接只负责把名字下发。预设与权限默认跟随全局。', ['run'],
-        `<p class="detail-conclusion">${esc(runConclusion(data))}</p>${toolsCardHtml(data.tools)}`)}
+        `${toolsCardHtml(data.tools)}`)}
       ${card('人格与提示', '人格决定它用谁的语气；初始提示词只在 AI 第一次进入这个会话时读一次。', ['persona', 'prompt'])}
       ${card('唤醒与准入', '上面是本会话的唤醒条件；下面是准入——勾选改的是全局名单，管理命令和审批不受这里影响。', ['wakeAccess'])}
       ${collapseHtml({
@@ -748,14 +730,6 @@ function renderDetail(data) {
       hint: preset.value === 'inherit'
         ? `当前跟随全局默认（${presetName(preset.catalogDefault)}）；拨动开关就为这个会话写显式值。`
         : `显式指定：${presetName(preset.mode)}；全局默认是${presetName(preset.catalogDefault)}。`,
-    },
-    {
-      // 行为只有一条链：平台默认 + 会话覆盖。覆盖在平台页编辑，这里只读。
-      name: 'detailBehaviorReadonly', type: 'text', label: '行为', value: data.behavior?.name || '平台默认',
-      readonly: true,
-      hint: data.behavior?.override
-        ? '本会话有覆盖：只覆盖写了的字段，其余跟随平台默认；改平台默认去「平台 › 用户平台 › 行为」。'
-        : '跟随平台默认；平台默认在「平台 › 用户平台 › 行为」里改。',
     },
     {
       name: 'detailPermission', type: 'select', label: '权限条目',
@@ -970,8 +944,6 @@ function buildDetailPatch() {
     const preset = getSwitch(presetSwitch) ? 'agent-default' : 'injected';
     if (preset !== (data.agentPreset?.mode || 'injected')) patch.agentPreset = preset;
   }
-
-  // 行为只读：会话覆盖在数据里是对象，但编辑入口在平台页，这里不改写。
 
   const permission = document.getElementById('detailPermission')?.value || 'inherit';
   if (permission !== (data.permission?.value || 'inherit')) patch.permission = permission;

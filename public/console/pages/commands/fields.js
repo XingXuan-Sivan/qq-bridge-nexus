@@ -20,7 +20,7 @@ const TOOLBAR_HTML = `<div class="table-toolbar">
   <span class="table-toolbar-meta" id="behaviorsMeta">加载中…</span>
 </div>`;
 
-export const BEHAVIORS_FIELDS = {
+export const COMMAND_FIELDS = {
   toolbar: { html: TOOLBAR_HTML },
   bridge: {
     html: `<div id="behaviorsBridge" hidden></div>

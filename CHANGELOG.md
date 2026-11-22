@@ -57,6 +57,12 @@
 - 行为面补齐表情包、分条、等待窗口三组（29 → 54 个字段）：`sticker` / `send` / `wait` 原本散在 `cfg.socialV2` 里，改配置要先找代码；现在与唤醒、节奏同处 `platform.yml` 的 `behavior` 段，会话覆盖照样生效。表情库容量与开关是账号级（按平台默认读），会话覆盖只决定这个会话用不用。
 - 限速留在系统配置：`maxSendPerMinute` / `maxSendPerHour` 不进行为层——那是账号级保护，会话覆盖若能放宽就是刷屏后门。
 - 顺带修掉 `send` 默认值被整体覆盖的老 bug：`defaultSocialV2` 装配时把 `send` 换成只剩两个限速键，分条相关字段长期读成 `undefined`、全靠 `||` 兜底。
+- 控制台不再复述「行为模式」：删掉会话详情的行为只读行与底部「生效：预设 … · 行为 … · 权限 … · 模型 …」结论行（四条值各自在卡里），删掉总览的「会话模式」指标格（值恒为常量、副行硬编码）；「用户平台」格改成可点击，进平台配置页。后端随之删掉 `behaviorNameOf()` 与两个 payload 里的 `behavior` 字段、三处恒为常量的 `mode` 字段。
+- 清掉旧行为模型的最后一批残留：注册表快照里的 `assets.behaviors`（恒空）、定时任务与角色刷新响应里的 `mode: 'session'`、`#/behavior → #/platforms` 路由别名，以及页面 id `#/behaviors`（目录与 id 一起改成 `commands`，模块常量 `BEHAVIORS_FIELDS` → `COMMAND_FIELDS`、控件 id `behaviors*` → `commands*`）；源码注释里描述现状的「行为档案」统一改成「平台行为」。
+- 指标格链接的箭头只由箭头自己浮动（`.metric-link small > span[aria-hidden="true"]`），正文留在左侧走次要文字色；正常态不再给上游状态行上色，出问题（`err`）才染红。
+- 总览指标带的列数跟着实际指标数走（`repeat(auto-fit, minmax(160px, 1fr))`）：原先写死五列，删掉「会话模式」那格后多出一个空列，四格挤在左边、右侧留出空白；窄屏现在自动减列换行，不再靠两条断点硬编码列数。
+- 页面样式串页连根拔掉：`.overview-summary` 的列定义只留在 `css/layout.css` 一处，各页 `page.css` 只写本页选择器。根因是「全局配置」的 `page.css` 整段复制过总览的指标带规则——页面 CSS 按需注入、注入后对整份文档生效，先访问配置页再进总览就会带上五列布局，刷新（重新建文档）又正常，看起来像缓存 bug。清掉同类死规则：配置页的准入卡/占位符/行为编辑器、平台页的 `behavior-groups` 与 `cap-tool-names`、黑话页的 `slang-check` 与 `cell-clamp--3`、总览页的活动日志与发言上限（分别归运维页、配置页）。新增 `test-console-page-css.mjs` 守住这条边界：`page.css` 只允许出现本页或共享组件层的类名。
+- 平台详情「资产」段换成「运行事实」：用户平台显示承载会话数（脚注给近 7 天活跃数）与最近活动时间，Agent 平台显示平台工具数与能力条目数；「平台提示词」「话术与行为」两张卡删除——前者在 Agent 平台恒为「无」（注册表对 Agent 侧写死 `assets.prompt = { active: false }`），后者只是把标签页名字复述一遍。会话计数由 `src/bridge.js` 的 `platformActivity()` 数运行期 `lastIncomingAt`，经注册表快照下发（`facts` 字段；Agent 侧恒为 `null`）。
 
 ### 数据
 

@@ -36,7 +36,7 @@ const navOrder = [...navHtml.matchAll(/data-view="([a-z0-9-]+)"/g)].map((m) => m
 ok(JSON.stringify(navOrder) === JSON.stringify([
   'overview', 'sessions', 'config', 'platforms', 'operations',
   'prompt-blocks', 'persona', 'memory', 'slang', 'scheduler',
-  'plugins', 'skills', 'mcp', 'behaviors'
+  'plugins', 'skills', 'mcp', 'commands'
 ]), '导航顺序固定', navOrder.join(', '));
 ok(!/nav-group/.test(navHtml), '导航不再用折叠分组');
 
@@ -108,7 +108,7 @@ ok(/PAGE_STORAGE_KEY/.test(html) && /sessionStorage\.getItem\(PAGE_STORAGE_KEY\)
 ok(/parsePageHash\(location\.hash\)/.test(html) && /readStoredPage\(\)/.test(html) && /normalizePageHash\(rawPage\)/.test(html), '首屏三层恢复：hash → sessionStorage → overview（旧 hash 先归一）');
 ok(/export function parsePageHash\(hash\)/.test(html) && /export function onPageRoute\(page, fn\)/.test(html), '页面子路由：parsePageHash 与 onPageRoute 由路由器导出');
 // 删页只允许「一次性重定向」：别名表就是全部兼容面，不允许长成第二套页面表。
-ok(/const PAGE_ALIASES = Object\.freeze\(\{[\s\S]{0,300}?behavior: 'platforms'[\s\S]{0,300}?\}\)/.test(html), '旧页面 id 走一次性别名表（#behavior → #platforms）');
+ok(/const PAGE_ALIASES = Object\.freeze\(\{[\s\S]{0,300}?\}\)/.test(html) && !/behavior: 'platforms'/.test(html), '旧页面 id 的别名表里不再有 behavior → platforms');
 const aliasBlock = html.match(/const PAGE_ALIASES = Object\.freeze\(\{([\s\S]*?)\}\);/)?.[1] ?? '';
 const aliasTargets = [...aliasBlock.matchAll(/:\s*'([a-z0-9-]+)'/g)].map((m) => m[1]);
 ok(aliasTargets.length > 0 && aliasTargets.every((id) => views.includes(id)), '别名表只登记已删页，目标都是现行页面', aliasTargets.join(' / ') || '没有别名');
@@ -121,7 +121,7 @@ ok(/\.search-results \{[\s\S]{0,240}?position:fixed/.test(html), '搜索候选�
 
 console.log('## 页面片段（运行总览 / 技能 / MCP / 管理行为 / 访问 / 二代仿真 / 一代仿真 / 黑话词库 / 定时任务 / 用量与花费 / 人格与角色 / 调试与运维 / 会话与审批）');
 const pageDirs = consolePageDirs(ROOT);
-const pilotIds = ['plugins', 'skills', 'mcp', 'behaviors', 'config', 'slang', 'scheduler', 'persona', 'operations', 'sessions', 'overview', 'prompt-blocks', 'platforms'];
+const pilotIds = ['plugins', 'skills', 'mcp', 'commands', 'config', 'slang', 'scheduler', 'persona', 'operations', 'sessions', 'overview', 'prompt-blocks', 'platforms'];
 for (const id of pilotIds) {
   const page = pageDirs.find((entry) => entry.id === id);
   ok(!!page && !!page.html && !!page.css && !!page.js, `pages/${id}/ 有 page.html + page.css + page.js`);
@@ -167,8 +167,16 @@ ok(registryCallers.length === 0, '页面源码里没有第二处平台注册表�
     && /side === 'user' \? \[\.\.\.TABS_COMMON, TAB_VOICE\] : TABS_COMMON/.test(detailJs),
     '平台详情固定三页，用户平台多一页话术与行为');
   ok(!/advancedHtml|id: 'advanced'/.test(detailJs), '不再有「高级」标签：资产各自落在能力与话术里');
-  ok(/assets\.tools \?\? \[\]\)\.length/.test(detailJs)
+  ok(/\(item\.assets\?\.tools \?\? \[\]\)\.length/.test(detailJs)
     && /mountBehaviorPanel\(host, \{ platformId: item\.id \}\)/.test(detailJs), '工具面按有无决定要不要挂面板；话术与行为面板按平台挂载');
+  // 概览第二段是「运行事实」：会话按用户平台组织，Agent 侧没有这个事实，所以两侧卡片不同。
+  // 也不能出现常量卡（「按平台配置」只是把标签页名字复述一遍）。
+  ok(/title: '运行事实'/.test(detailJs) && /function factsCardsHtml\(item\)/.test(detailJs),
+    '概览第二段是运行事实（factsCardsHtml）');
+  ok(/item\.side === 'user'/.test(detailJs) && /title: '承载会话'/.test(detailJs) && /title: '最近活动'/.test(detailJs)
+    && /item\.side === 'agent'/.test(detailJs) && /title: '能力条目'/.test(detailJs),
+    '承载会话与最近活动只在用户平台出现，能力条目只在 Agent 平台出现');
+  ok(!/按平台配置/.test(detailJs), '不再有「按平台配置」这类常量卡');
   ok(!/id === 'qq'|id === 'dsh'/.test(detailJs), '详情不按平台 id 分支');
   // 行为档案（预设）层已随统一会话模型删除：行为回到平台自己的 behavior 段 + behavior.md。
   // 覆盖点转移到本文件下面「/api/platforms/:id/behavior」那几条，以及 test-behavior.mjs / test-platform.mjs。
@@ -250,8 +258,9 @@ console.log('## S6：平台详情按三问三标签（结论由接口下发）')
 console.log('## S7：会话详情三张常驻卡与 /profile 读口收口');
 {
   const sessionsJs = fs.readFileSync(path.join(ROOT, 'public', 'console', 'pages', 'sessions', 'page.js'), 'utf8');
-  ok(/function runConclusion\(data\)/.test(sessionsJs) && /生效：预设/.test(sessionsJs)
-    && /行为 \$\{behaviorText\} · 权限/.test(sessionsJs), '运行卡底部一行结论：预设 / 行为 / 权限 / 模型');
+  // 结论行与「行为」只读行都已删除：四条值各自在卡里，行为入口只在平台页。
+  ok(!/runConclusion\(/.test(sessionsJs) && !/detail-conclusion/.test(sessionsJs)
+    && !/detailBehaviorReadonly/.test(sessionsJs), '运行卡不再拼结论行，也不再展示行为行');
   ok(/hosts\.map\(\(host\) =>/.test(sessionsJs), 'card() 的第三参是宿主数组（一张卡可挂多个表单区）');
   ok(/\['persona', 'prompt'\]/.test(sessionsJs) && /\['wakeAccess'\]/.test(sessionsJs),
     '人格 + 提示合成一张卡，唤醒 + 准入共用一张表单栅格');
@@ -407,7 +416,11 @@ const inlineWidthInHtml = (() => {
 })();
 ok(inlineWidthInHtml === 0, `HTML 里不再用内联 style 写固定宽度（剩 ${inlineWidthInHtml} 处）`);
 const overviewPageCss = fs.readFileSync(path.join(ROOT, 'public', 'console', 'pages', 'overview', 'page.css'), 'utf8');
-ok(/\.overview-summary/.test(overviewPageCss) && /@media \(max-width:760px\) \{/.test(overviewPageCss), '概览页私有规则（含窄屏覆盖）在 pages/overview/page.css');
+ok(
+  /\.overview-summary\s*\{[^}]*margin-bottom:\s*0/.test(overviewPageCss)
+    && !/\.overview-summary\s*\{[^}]*grid-template-columns/.test(overviewPageCss)
+    && /grid-template-columns:repeat\(auto-fit,minmax\(160px,1fr\)\)/.test(layerText['layout.css']),
+  '概览页私有规则只补外边距；指标带列数由 layout.css 的 auto-fit 统一决定（页面不再写死列数与断点）');
 const usagePageCss = fs.readFileSync(path.join(ROOT, 'public', 'console', 'pages', 'overview', 'usage.css'), 'utf8');
 ok(/#section-usage \.usage-chart/.test(usagePageCss) && !/#section-usage/.test(layerText['components.css']),
   '令牌与花费的私有规则在 pages/overview/usage.css，组件层不再含页面选择器');
@@ -522,7 +535,7 @@ for (const id of fs.readdirSync(path.join(ROOT, 'public', 'console', 'pages'))) 
 ok(searchInputs.length === 0, `页面级搜索框已全部进组件/字段规格，page.html 里不再手写搜索框（实际 ${searchInputs.length}）`);
 ok(searchInputs.every(({ tag }) => /type="search"/.test(tag)), `页面内搜索框都写明 type="search"（${searchInputs.filter(({ tag }) => !/type="search"/.test(tag)).map(({ id }) => id).join(', ') || '全部正确'}）`);
 ok(/class="[^"]*search-box/.test(html.match(/<input id="consoleSearch"[^>]*>/)?.[0] ?? ''), '全局搜索框也走 search-box 组件类');
-for (const id of ['skills', 'behaviors']) {
+for (const id of ['skills', 'commands']) {
   const module = fs.readFileSync(path.join(ROOT, 'public', 'console', 'pages', id, 'page.js'), 'utf8');
   ok(/from '\.\.\/\.\.\/components\/table\/table\.js'/.test(module) && /tableHtml\(|dataTableHtml\(|groupedTableHtml\(/.test(module), `${id} 页改用 components/table/table.js 的表格组件`);
 }

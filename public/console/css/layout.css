@@ -271,7 +271,10 @@ h1 {
 }
 .overview-summary {
   display:grid;
-  grid-template-columns:repeat(4,minmax(0,1fr));
+  /* 列数跟着实际指标数走、格子均分铺满整张卡。指标数会增减：写死列数时
+     少一格就会多出一个空列，剩下的格子挤在左边、右边留白。
+     auto-fit 让空列塌陷，minmax(160px,1fr) 在窄屏自动减列、多出的格子换行。 */
+  grid-template-columns:repeat(auto-fit,minmax(160px,1fr));
   gap:0;
   background:var(--surface);
   border:1px solid var(--card-border);
@@ -310,15 +313,20 @@ button.metric {
   letter-spacing:-.5px
 }
 .metric small {
-  display:block;
+  display:flex;
+  align-items:baseline;
+  gap:8px;
   font-size:11px;
   color:var(--muted-soft)
 }
 .metric-link:hover {
   background:var(--surface-hover)
 }
-.metric-link small span {
-  float:right;
+/* 箭头排在说明文字右侧：正文（例如「上游正常 · 16 秒前 · good=true」）留在左边走次要文字色，
+   只有箭头用强调色。用 margin-left:auto 而不是浮动——浮动脱离常规流，格子按内容定宽时不会被算进去，
+   箭头会压在文字上。 */
+.metric-link small > span[aria-hidden="true"] {
+  margin-left:auto;
   color:var(--accent)
 }
 /* 文本格（平台名 / 模型名）：比数值格小一号，长名字才放得下。

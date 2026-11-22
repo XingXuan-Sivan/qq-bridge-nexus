@@ -1,14 +1,14 @@
 // 运行总览的字段规格：静态块全部搬进来，页面只留卡片与宿主 div。
 // 动态条状（活动日志等）不进这里：那是页面自己画的。
 
-// 五格指标：「Agent 平台 / 用户平台 / 会话模式 / 会话 / 待处理」。
+// 四格指标：「Agent 平台 / 用户平台 / 会话 / 待处理」。
 // 前两格读的是「位置」而不是某个平台名：Agent 平台读状态投影的身份，用户平台读注册表里
 // 各条实例的入站结论（已连接几条）。标题写死的是位置，换平台时格子仍成立。
 // `.is-text` 是文本格的字号修饰；用户平台格放的是条数，保持数值格的大字号。
+// 用户平台格可点：跳到平台配置页；入站条数的明细写在悬停里（见 renderUserPlatformMetric）。
 const METRICS_HTML = `<div class="overview-summary" id="overviewSummaryMetrics">
   <div class="metric"><span>Agent 平台</span><strong id="metricAgent" class="is-text">读取中</strong><small id="metricAgentHint">等待连接层响应</small></div>
-  <div class="metric"><span>用户平台</span><strong id="metricPlatform">读取中</strong><small id="metricUpstream">等待上游健康上报</small></div>
-  <div class="metric"><span>会话模式</span><strong id="metricMode" class="is-text">—</strong><small id="metricRole">正在读取默认行为</small></div>
+  <button class="metric metric-link" data-view="platforms"><span>用户平台</span><strong id="metricPlatform">读取中</strong><small><span id="metricUpstream">等待上游健康上报</span> <span aria-hidden="true">↗</span></small></button>
   <button class="metric metric-link" data-view="sessions"><span>已建立会话</span><strong id="metricSessions">—</strong><small>查看会话映射 <span aria-hidden="true">↗</span></small></button>
   <button class="metric metric-link" data-view="sessions" data-target="section-pending"><span>待处理请求</span><strong id="metricPending">—</strong><small>提问与工具审批 <span aria-hidden="true">↗</span></small></button>
 </div>`;

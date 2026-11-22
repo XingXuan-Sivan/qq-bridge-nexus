@@ -4,12 +4,12 @@
 //   概览          这条实例此刻是什么状态（运行期、入站出站、探活、设为默认）+ 资产计数 + 诊断
 //   配置          可写项（条目开关、configSchema 生成的表单、Agent 平台的模型与思考强度）
 //   能力          能做什么（一句话结论 + 只读分组）+ 工具面 + 原始声明（折叠）
-//   话术与行为    平台提示词与行为档案（只有用户平台有）
+//   话术与行为    平台提示词与平台行为（只有用户平台有）
 // 页头下面那句结论由注册表下发（`entry.promise.text`）：前端不拼「能发 / 不能发」，
 // 也不在这层维护第二张中文表 —— 否则接口与界面会对同一件事给出两个答案。
 //
 // 数据来自统一注册表的那一份快照（page.js 传进来的条目），只有需要正文的面板
-// （平台提示词、行为档案、工具目录）才各自去请求自己的接口。
+// （平台提示词、平台行为、工具目录）才各自去请求自己的接口。
 //
 // 两侧的「运行期」语义不同，界面上分开说：
 //   · 用户平台每一条条目就是一个实例（平台 + 账号），各有自己的入站管线：`enabled`
@@ -19,7 +19,7 @@
 //
 // 版面：页头（返回 + 平台名 + 徽标，components/detail-head）/ 结论行 / 标签条 / 面板；
 // 面板是整页一张大卡（components/detail-panel），卡内按分区排，需要描边的小内容用小卡。
-import { esc, showConsoleToast } from '../../js/ui.js';
+import { esc, fmtAgoMs, fmtDateTime, showConsoleToast } from '../../js/ui.js';
 import { api } from '../../js/api.js';
 import { collapseHtml } from '../../components/collapse/collapse.js';
 import { detailHeadHtml } from '../../components/detail-head/detail-head.js';
@@ -178,15 +178,35 @@ function stateSectionHtml(item) {
   });
 }
 
-/** 资产计数：磁盘上有什么，一项一张小卡。路径写在脚注里，不在这里铺开。 */
-function assetCardsHtml(item) {
-  const assets = item.assets ?? {};
-  const prompt = assets.prompt?.active ? '自定义' : assets.prompt?.hasDefault ? '出厂' : '无';
-  return detailCardsHtml([
-    { title: '平台提示词', value: prompt, text: true, hint: 'prompt.md' },
-    { title: '平台工具', value: String((assets.tools ?? []).length), hint: 'tools.yml' },
-    { title: '话术与行为', value: '按平台配置', hint: 'behavior.md' },
-  ]);
+/**
+ * 概览 ›「运行事实」分区：这条平台此刻在扛什么。
+ *
+ * 两侧的卡片不同 —— 会话按用户平台组织，Agent 侧没有「承载会话」这件事，硬给一格只会是 0；
+ * 工具数是两边都有的真实盘面（`tools.yml`），能力条目是执行体自证的能力面。
+ * 这里不放「配置改动时间」这类只能证明文件被碰过的信息。
+ */
+function factsCardsHtml(item) {
+  const tools = (item.assets?.tools ?? []).length;
+  const facts = item.facts ?? null;
+  const cards = [];
+  if (item.side === 'user') {
+    cards.push({
+      title: '承载会话',
+      value: facts ? String(facts.sessions) : '—',
+      hint: facts && facts.activeSessions > 0 ? `近 7 天活跃 ${facts.activeSessions} 个` : '这台桥接当前管着的会话',
+    });
+    cards.push({
+      title: '最近活动',
+      value: facts?.lastActivityAt ? `${fmtAgoMs(Date.now() - facts.lastActivityAt)}前` : '还没有',
+      text: true,
+      hint: facts?.lastActivityAt ? fmtDateTime(facts.lastActivityAt) : '还没有收到过消息',
+    });
+  }
+  cards.push({ title: '平台工具', value: String(tools), hint: 'tools.yml' });
+  if (item.side === 'agent') {
+    cards.push({ title: '能力条目', value: String((item.capabilities ?? []).length), hint: '执行体自证的能力面' });
+  }
+  return detailCardsHtml(cards);
 }
 
 /** 诊断列表：结论是注册表判好的，页面只按级别上色。 */
@@ -222,7 +242,13 @@ function diagnosticsSectionHtml(item) {
 function overviewHtml(item) {
   return [
     stateSectionHtml(item),
-    detailSectionHtml({ title: '资产', body: assetCardsHtml(item) }),
+    detailSectionHtml({
+      title: '运行事实',
+      note: item.side === 'user'
+        ? '会话数与最近活动来自运行中的会话状态；工具数来自 <code>tools.yml</code>。'
+        : '工具数来自 <code>tools.yml</code>；能力条目由执行体自证。',
+      body: factsCardsHtml(item),
+    }),
     diagnosticsSectionHtml(item),
   ].join('');
 }
@@ -384,8 +410,8 @@ function mountConfig(item) {
 
 // ── 话术与行为（用户平台） ──────────────────────────────────────────────────
 /**
- * 话术与行为：两段自带标题的内容（平台提示词 / 行为档案），与能力页同一种「大卡里分节」的版式。
- * 行为档案面板自己出两块分区，这里只给它一个分节容器，不再套一层卡。
+ * 话术与行为：两段自带标题的内容（平台提示词 / 平台行为），与能力页同一种「大卡里分节」的版式。
+ * 行为面板自己出两块分区，这里只给它一个分节容器，不再套一层卡。
  */
 function voiceHtml() {
   return `<div class="prompt-card" id="platformPromptCard"></div>

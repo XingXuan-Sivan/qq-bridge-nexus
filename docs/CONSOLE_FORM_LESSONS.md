@@ -374,11 +374,11 @@ G3 删除 `access`/`social-v1`/`social-v2` 后，`test-console-ui` 连续报旧 
 
 **规则**：删页要同时改 `router.js` 的 `consolePages`/`PAGE_FRAGMENTS`、`index.html` 的 nav/section、`BARE_CONTROL_BASELINE`、`pilotIds`、`console-ui-retired-ids.json` 与所有旧契约；删除跨页共享块时先找它的所有宿主，再用真实全页 `[id]` 统计确认唯一，不要只看单页。
 
-### 1.64 `cfg.socialV2` 是行为视图，不是系统配置袋
+### 1.64 `cfg.socialV2` 只剩系统键，行为不在里面
 
-行为档案迁移后，`cfg.socialV2` 只代表当前会话的 v2 行为视图；`tools`/`voice`/`media`/`limits` 等系统键在 `cfg.*`。旧测试 fixture 仍传 `config.socialV2.tools`/`.sticker`，会在 `cfg.socialV2` 视图中读不到并报 `Cannot read properties of undefined`。
+行为迁到 `behaviorOf(key)` 之后，`cfg.socialV2` 只保留睡眠租约、`context`、`media`、`tools` 这类系统键；`sticker`/`send`/`wait` 三组已删（读点全在行为层）。旧测试 fixture 仍传 `config.socialV2.sticker` 会读不到值并报 `Cannot read properties of undefined`——要用 `bridgeHarness({ behavior })` 覆盖平台行为。
 
-**规则**：系统级开关走 `config.voice`/`config.media`/`config.limits`（工具注册面已不在 `config` 里，由平台声明 `profiles/platforms/<id>/tools.yml` 推导）；行为参数走 `behavior.v2`。测试夹层要显式分两处传，不能再用一个 `socialV2` 对象兜所有。
+**规则**：系统级开关走 `config.voice`/`config.media`/`config.limits`（工具注册面已不在 `config` 里，由平台声明 `profiles/platforms/<id>/tools.yml` 推导）；行为参数走 `platform.yml` 的 `behavior` 段（测试里用 `bridgeHarness({ behavior })`）。一个 `socialV2` 对象兜所有配置的写法已经不存在。
 
 ### 1.65 行为视图的返回形状必须同时带 `.config` 与 `.v1/.v2`
 

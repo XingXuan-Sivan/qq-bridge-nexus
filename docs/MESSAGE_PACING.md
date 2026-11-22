@@ -347,9 +347,9 @@ L1 只提供能力：当「距上次成功唤醒后新增入站 ≥ `backlogWake
 | 参数声明 | `profiles/platforms/qq/platform.yml` 的 `behavior` 段（`wake` / `pacing` / `suppress` / `delivery`） | 现行 |
 | 编辑入口 | 平台详情「行为与提示词」：`GET/PUT /api/platforms/:id/behavior`、`POST /api/platforms/:id/behavior/restore`（还原只还原语感提示词） | 现行 |
 | MCP | `conversation_state`（`op=set_wake_config`）的 schema 不含调度窗口，模型改不了自己的合批窗口 | 已完成 |
-| 会话页 | 行为只读展示生效值与「本会话有覆盖」；额度只读行从 `/api/socialV2/states` 读 | 现行 |
+| 会话页 | 不再展示行为（入口在平台页）；额度只读行从 `/api/socialV2/states` 读 | 现行 |
 
-字段表与表单由 `src/session/behavior.mjs` 的 `behaviorFieldSpecs` / `behaviorFromFlat` 提供，页面 HTML/CSS 零改动；0.4.2 起不再有 `profiles/behavior-engines/*` 与行为档案目录。
+字段表与表单由 `src/session/behavior.mjs` 的 `behaviorFieldSpecs`（扁平值）与 `behaviorToFlat` / `behaviorPatchFromFlat` 提供，页面只搬扁平值、不解析字段路径；0.4.2 起不再有 `profiles/behavior-engines/*` 与行为档案目录。
 
 ### 9.2 文档
 

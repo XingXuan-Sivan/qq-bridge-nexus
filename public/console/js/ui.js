@@ -16,6 +16,30 @@ export function esc(s) {
   return String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 }
 
+/**
+ * 相对时长的人话：「刚刚 / 12 秒 / 5 分钟 / 3 小时 / 2 天」。
+ * 调用方自己拼「前」——有的地方是「x 前」、有的地方是「已静默 x」。
+ */
+export function fmtAgoMs(ms) {
+  if (ms === null || ms === undefined || ms === '') return '未知';
+  const n = Number(ms);
+  if (!Number.isFinite(n) || n < 0) return '未知';
+  if (n < 1000) return '刚刚';
+  if (n < 60_000) return Math.round(n / 1000) + ' 秒';
+  if (n < 3_600_000) return Math.round(n / 60_000) + ' 分钟';
+  if (n < 86_400_000) return Math.round(n / 3_600_000) + ' 小时';
+  return Math.round(n / 86_400_000) + ' 天';
+}
+
+/** 绝对时刻（本地时区）：`2026-11-22 15:04`。给相对时长当副行用。 */
+export function fmtDateTime(ms) {
+  const n = Number(ms);
+  if (!Number.isFinite(n) || n <= 0) return '';
+  const d = new Date(n);
+  const pad = (v) => String(v).padStart(2, '0');
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
 /** 卡片列表（与人格页/插件页共用 .tile-list + .tile 的间距与内距）。 */export function renderTileList(items) {
   const list = document.createElement('div');
   list.className = 'tile-list';

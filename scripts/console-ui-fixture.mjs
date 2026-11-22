@@ -678,11 +678,6 @@ function fixtureSessionAgent(state, key) {
       options: AGENT_PRESET_OPTIONS.map((item) => ({ ...item })),
       catalogDefault: 'injected',
     },
-    // 与真实实现同形（src/bridge.js 的 /api/sessions/:key/agent）：name 是显示名，override 是这一条的覆盖。
-    behavior: {
-      name: state.sessionBehaviors?.[key] ? '会话覆盖' : 'qq 平台默认',
-      override: state.sessionBehaviors?.[key] ?? null,
-    },
     promptChannel: { channel: 'prefix', requested: 'prefix', degraded: false },
     permission: { ...fixturePermissionState(state, key), peer },
   };
@@ -1288,10 +1283,6 @@ export async function startConsoleFixture({ port = 0, original = false, htmlPath
               options: AGENT_PRESET_OPTIONS.map((item) => ({ ...item })),
               catalogDefault: 'injected',
             },
-            behavior: {
-              name: state.sessionBehaviors?.[key] ? '会话覆盖' : 'qq 平台默认',
-              override: state.sessionBehaviors?.[key] ?? null,
-            },
             persona: { mode: 'inherit' },
             prompt: { maxChars: 2000, text: '', updatedAt: 0 },
             wake: { triggers: { atMention: true } },
@@ -1407,9 +1398,9 @@ export async function startConsoleFixture({ port = 0, original = false, htmlPath
                 assets: {
                   prompt: { active: true, hasDefault: true },
                   tools: [{ flag: 'sendGroup', label: '发群消息', desc: '往群里发一条消息', risk: 'send', defaultOff: false }],
-                  // 行为不再是「可挂的档案」：面板按平台挂，assets 里不再列 behavior 名单。
-                  behaviors: [],
                 },
+                // 运行事实：真实快照里由 bridge 数完传进来（见 src/bridge.js 的 platformActivity）。
+                facts: { sessions: 3, activeSessions: 2, lastActivityAt: Date.now() - 12 * 60 * 1000 },
               },
               {
                 // 第二条用户实例：插件注册的平台，没有配置目录也没有 configSchema。
@@ -1433,7 +1424,8 @@ export async function startConsoleFixture({ port = 0, original = false, htmlPath
                 outbound: { via: 'transport', owner: 'wx-adapter' },
                 configSchema: null,
                 config: {},
-                assets: { prompt: { active: false, hasDefault: false }, tools: [], behaviors: [] },
+                assets: { prompt: { active: false, hasDefault: false }, tools: [] },
+                facts: { sessions: 0, activeSessions: 0, lastActivityAt: null },
               },
               {
                 side: 'agent',
@@ -1472,8 +1464,8 @@ export async function startConsoleFixture({ port = 0, original = false, htmlPath
                   prompt: { active: false, hasDefault: false },
                   // 效果清单与真实注册表同源：dsh 的 tools.yml 里各模块声明的 effects。
                   tools: FIXTURE_AGENT_TOOLS,
-                  behaviors: [],
                 },
+                facts: null,
               },
               {
                 // 第二个 Agent 平台：没被选中、也没设为默认。用来验「设为默认执行体」与多实例配置。
@@ -1505,7 +1497,6 @@ export async function startConsoleFixture({ port = 0, original = false, htmlPath
                 assets: {
                   prompt: { active: false, hasDefault: false },
                   tools: [],
-                  behaviors: [],
                 },
               },
             ],

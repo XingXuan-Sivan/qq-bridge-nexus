@@ -418,7 +418,7 @@ behavior: '【行为规则】和上次一样，没有变化（完整内容用 ad
 | **L1 内核** `src/` | 三种替换都不用改 | `createBlockTracker` 的 `platform`/`behavior` 两个资产名与批量 `delivered()`、`platformPromptTextFor()` 三行判定、`BLOCK_REFS`、`promptDelivery` 解析、`state/prompt-budget.jsonl`、`/api/prompt-blocks`、平台话术的**分层解析**（`readPlatformPrompt` / `renderPlatformText` 与段注释约定） |
 | **L0 用户侧平台** `profiles/platforms/<id>/` + 该平台工具面 | 换用户平台必改 | `prompt.md` 的段划分与段内文字、`admin（op=get_prompt）` 的 `section` 透传（住在 QQ 的 MCP server 里）、`prompt.default.md` / `behavior.default.md` 的出厂文案 |
 | **A Agent 平台** `profiles/agent-platforms/<id>/` | 换 Agent 平台必改 | 单预设 `render.yml` 的行表与 `adapters/runtime.mjs` 的能力位；提示通道恒 `prefix`，没有平台侧可调项 |
-| **L2 平台行为** `profiles/platforms/<id>/platform.yml` 的 `behavior` 段 + `behavior.md` | 换平台行为必改 | 四组行为字段（`wake` / `pacing` / `suppress` / `delivery`）与语感提示词正文；P1 只改投递方式，不动一个字 |
+| **L2 平台行为** `profiles/platforms/<id>/platform.yml` 的 `behavior` 段 + `behavior.md` | 换平台行为必改 | 七组行为字段（`wake` / `pacing` / `suppress` / `delivery` / `sticker` / `send` / `wait`）与语感提示词正文；P1 只改投递方式，不动一个字 |
 
 三条容易混层的点：
 

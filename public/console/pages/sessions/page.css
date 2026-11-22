@@ -79,14 +79,6 @@
 .detail-danger > summary {
   color: var(--err);
 }
-/* 运行卡的结论行：一段话读完「档/行为/权限/模型」，放在字段之后、工具卡之前。 */
-.detail-conclusion {
-  margin: var(--space-6) 0 var(--space-5);
-  color: var(--text-secondary);
-  font-size: 13px;
-  line-height: 1.7;
-}
-
 /* 会话列：会话名一行，平台/类型等标签另起一行。 */
 .session-name { font-weight: 600; line-height: 1.4; }
 .persona-name { line-height: 1.4; }

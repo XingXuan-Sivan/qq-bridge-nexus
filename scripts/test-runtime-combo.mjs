@@ -6,7 +6,7 @@
 //
 // 已删除的能力（别在这里补断言）：`effectiveMode()` / `passiveAllowed()` / `modeOfBehavior()` /
 // 平台条目 `defaultBehavior` / 行为档案预设名（`social-v1`、`social-v2`、`none`）。
-// 覆盖点：`behaviorOf()` / `behaviorNameOf()`（本文件）、准入判定 `canEverRun()`（本文件 + test-admission）、
+// 覆盖点：`behaviorOf()`（本文件）、准入判定 `canEverRun()`（本文件 + test-admission）、
 // 行为合并与校验（test-behavior）。
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -23,7 +23,6 @@ test('行为与预设解耦：装了桥接预设 + 会话覆盖行为，两者�
     h.state.profiles[GROUP] = { agentPreset: 'injected', behavior: { wake: { anyMessage: true } } };
     assert.equal(h.behaviorOf(GROUP).wake.anyMessage, true);
     assert.equal(h.behaviorOf(GROUP).wake.at, true, '没写的字段跟随平台 behavior 段');
-    assert.equal(h.behaviorNameOf(GROUP), '会话覆盖');
     assert.equal(h.agentPresetOf(GROUP), 'injected');
     // 预设换成执行体默认（直通）也不会动行为：两条轴独立。
     h.state.profiles[PRIVATE] = { agentPreset: 'agent-default', behavior: { wake: { anyMessage: true } } };
@@ -50,7 +49,6 @@ test('未单独覆盖行为的会话用平台 behavior 段的默认值', async (
   try {
     // 平台级 defaultBehavior 已随行为档案层删除：默认值直接读 profiles/platforms/qq/platform.yml 的 behavior 段。
     h.state.profiles[GROUP] = { behavior: null };
-    assert.equal(h.behaviorNameOf(GROUP), 'qq 平台默认');
     assert.equal(h.behaviorOf(GROUP).wake.at, true);
     assert.equal(h.behaviorOf(GROUP).wake.idle, false);
   } finally {
@@ -66,8 +64,6 @@ test('未单独指定预设的会话走 Agent 平台申报的默认注入方式'
     // 缺省注入：装桥接预设，权限条目交给执行体自带目录。
     assert.equal(h.agentPresetOf(GROUP), 'injected');
     assert.equal(h.modePreset(GROUP), 'bridge');
-    // 行为名只反映「平台默认 / 会话覆盖」，不再有 chat/reserved/reserved2 这类模式投影。
-    assert.equal(h.behaviorNameOf(GROUP), 'qq 平台默认');
     // 直通档只由档案里的 agent-default 触发，且此时不装预设。
     h.state.profiles[GROUP] = { behavior: null, agentPreset: 'agent-default' };
     assert.equal(h.agentPresetOf(GROUP), 'agent-default');

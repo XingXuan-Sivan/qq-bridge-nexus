@@ -1,6 +1,6 @@
 # 工作区模型 —— 一套与平台无关的工作区体系
 
-> 状态：📝 方案待评审（未实施）
+> 状态：✅ 已实现（W1、W3、W4；W2 的工作区能力位随 W1 落地，W5 收口）。
 > 实施规格 / 任务清单 / 偏差记录：`docs/_internal/WORKSPACE_SPEC.md`、`WORKSPACE_TASKS.md`、`WORKSPACE_DEVIATIONS.md`。
 > 取代 `PERMISSION_BOUNDARY.md` §5 的三个方向（P/A/B）——那些方向都以「一会话一目录」为前提，已按本文件整体推翻。
 > 本文同时收口「权限不得叠层」的改动：群聊降档删除、受保护路径收缩到三个凭据文件。
@@ -283,6 +283,8 @@ Workspace（工作区）
 | W4 | 控制台工作区页 + 会话改绑 | 接口与页面；Playwright 缺失则记 Blocked |
 | W5 | 门禁与文档：全量测试、`docs/` 口径、`RULES.md` | `test:audit` 仅剩 SnowLuma 两条 |
 
+实施状态：W1 ✅、W3 ✅、W4 ✅；W2 的「工作区能力位 + 适配层 `ensureWorkspace`」在 W1 一并落地（ACP 不声明该能力，只传 `cwd`），不再单列；W5 在本次收口完成。
+
 ---
 
 ## 8. 验收
@@ -310,7 +312,20 @@ Workspace（工作区）
 | W-e | 工作区列表放哪 | 不进 `config.json`；单独放 `state/workspaces.json`（0600、原子写），与 `state/scheduler.json` 同一套写法 |
 | W-f | 初始内容 | 预置 `main`（shared）与一条指向本仓库的 `repo`（project，不自动绑定） |
 | W-g | 权限条目名 | 一律来自执行体 `catalog()`：删 `DEFAULT_PERMISSION`、`pickPermission` 不再优先 `workspace-write`、`PERMISSION_HINTS` 改为目录描述优先（§4.4） |
-| W-h | 部署条目改名 | `full-ask` → `full-ask`，代码/测试/部署配置/活文档一次改完 |
+| W-h | 权限条目名不带平台前缀 | 完全访问的默认条目统一叫 `full-ask`；代码、测试、部署配置与活文档一次改完，旧前缀不再被接受 |
+
+### 9.1 实施对照（W5 核对）
+
+| 决策 | 代码证据 |
+| --- | --- |
+| W-a | `src/workspace/model.mjs` 的 `sharedRootOf()` / `defaultWorkspaces()`；`src/bridge.js` 启动时给每个 `shared` 建根 |
+| W-b | `src/bridge.js` 的 `workspaceFor(key)`：显式绑定 → 默认 → 首项，群聊与私聊同一条路径 |
+| W-c | 插件数据仍留在 `state/plugin-data/`，不登记为工作区（本轮未改动该目录） |
+| W-d | `grep -r "state/agents\|state/chat-workspace"` 在 `src/`、`artifacts/` 零命中；两个旧目录已删除（DW-08） |
+| W-e | `src/workspace/store.mjs` 的 `createWorkspaceStore({ file: state/workspaces.json })`，原子写复用 `src/lib/json-store.js` |
+| W-f | `defaultWorkspaces(repoRoot)` 返回 `main` + `repo`；测试 `test-workspace-model.mjs` |
+| W-g | `src/session/permission.mjs` 已无 `DEFAULT_PERMISSION`；`test-permission.mjs` 七例覆盖回落与空目录 |
+| W-h | `grep -r "qq-full-ask"` 只剩 `docs/archive/**` 与 `docs/release/legacy/**`（历史存档） |
 
 ---
 

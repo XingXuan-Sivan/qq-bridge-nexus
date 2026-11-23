@@ -34,7 +34,7 @@
 | MCP | 内置 server 真实工具清单；外部 MCP 新增/编辑/测试/刷新/日志/删除；Hub 元工具 | 技能尚未接入 Hub；「哪个预设能用」不再是配置项 —— 启停即全局默认 |
 | 技能 | 只读扫描 `SKILL.md` | 不能安装、编辑、启停、删除；启停即全局默认，没有按预设分配 |
 | 工具参考 | 已并入 MCP 页（server 概览 + 工具参考） | 独立页面与导航已移除，旧 `#reference` 重定向到 `#mcp` |
-| 预设 | 只读查看单份预设的行表与工具面 | 只有 `profiles/agent-platforms/dsh/render.yml` 一份；能不能落地由执行体沙箱裁决，桥接只在注册期摘掉专属工具、执行期收容群聊目录，界面只给只读结论 |
+| 预设 | 只读查看单份预设的行表与工具面 | 只有 `profiles/agent-platforms/dsh/render.yml` 一份；能不能落地由执行体沙箱裁决，桥接只在注册期摘掉专属工具，界面只给只读结论 |
 
 关键代码位置：
 
@@ -42,13 +42,13 @@
 - `public/console/pages/reference/fields.js:5-15`：9 条硬编码工具说明，页面不发请求。
 - `src/bridge.js:5321-5329`：`GET /api/presets` 只回 `{id, trust}`。
 - `profiles/agent-platforms/dsh/render.yml` 是预设权威源（`preset` + 行表 + `compaction` + `persona.header`）；`adapters/render.mjs` 编译，`artifacts/dsh/qq-agent-presets/presets/bridge.patch.yml` 是生成物；`adapters/install.mjs` 安装进 DSH profile。预设只有这一份，id `bridge`。
-- `artifacts/dsh/qq-agent-presets/qq-tool-restrict.mjs`：注册期摘除派生/集成类工具；执行期按 `sandboxPolicy.resolve({session}).mode` 与工作目录判定，群聊会话（工作目录带 `.qq-bridge-chat-workspace` 标记）只放行 QQ 平台工具与只读检索；`compress` 属于模型侧无害工具，放行。
+- `artifacts/dsh/qq-agent-presets/qq-tool-restrict.mjs`：注册期摘除派生/集成类工具；执行期只拦恒拒清单与受保护凭据，不再读会话、`cwd` 或沙箱模式（`compress` 属于模型侧无害工具，放行）。
 
 ### 1.2 三个结构性问题
 
 1. **没有统一模型**：插件、技能、MCP、预设各自一套目录、状态、接口、页面；前端只能「有就显示、没有就留空」。
 2. **扩展改动与 DSH 生命周期绑死**：加 MCP server 要改 DSH profile、重启/重连；预设改 YAML 要手工 build/install；MCP 工具清单是连接时快照。
-3. **授权不再分层**：MCP 与技能的启停是全局默认，没有「哪个预设能用」这一层；工具面的收窄仍由 `qq-tool-restrict.mjs` 执行（摘专属工具 + 群聊目录收容），界面只展示只读结论。
+3. **授权不再分层**：MCP 与技能的启停是全局默认，没有「哪个预设能用」这一层；工具面的收窄仍由 `qq-tool-restrict.mjs` 执行（摘专属工具 + 凭据保护），界面只展示只读结论。
 
 ### 1.3 `compress` 事故
 

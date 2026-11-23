@@ -228,15 +228,15 @@ configSchema: {}              # 扁平字段表，控制台画表单、注册表
 | `permission` | `inherit` / 执行体条目名 | 权限轴 |
 | `permissionMirror` | `{ preset, at }` 或 `null` | 只用于漂移判断，不参与生效值 |
 | `persona` | `{ mode, name }` | 人格选择 |
-| `chatWorkspace` | 布尔 | 群聊工作目录是否已落到群聊专用空目录 |
+| `workspace` | `{ id }` 或 null | 会话绑定的工作区；`null` 表示跟随默认 |
 | `prompt` | `{ initialText, updatedAt }` | 会话级初始提示词 |
 | `wake` | `{ config }` | 旧调度覆盖，保留字段；现行触发条件在 `behavior.wake` |
 | `model` | `{ provider, model, reasoning }` 或 `null` | 模型与思考强度 |
-| `binding` | `{ agentRef, workspaceId, fingerprint, status, checkedAt, createdAt }` | Agent 绑定与指纹 |
+| `binding` | `{ agentRef, fingerprint, status, checkedAt, createdAt }` | Agent 绑定与指纹（执行体的工作区 id 只在进程内缓存） |
 | `updatedAt` | ISO 时间 | 最后写入时间 |
 
 `applyPatch` 只覆盖 `displayName` / `agentPreset` / `behavior` / `permission` / `permissionMirror` /
-`persona` / `chatWorkspace` / `prompt` / `wake` / `model` / `binding`，`version` 与 `key` 不可改。
+`persona` / `workspace` / `prompt` / `wake` / `model` / `binding`，`version` 与 `key` 不可改。
 写坏的覆盖对象只丢覆盖本身，不会让整份会话档案读不出来。
 
 ---
@@ -255,7 +255,7 @@ configSchema: {}              # 扁平字段表，控制台画表单、注册表
 | 节奏闸门 | `src/session/pace.mjs`：`paceVerdict` / `noteSpoken` / `noteSkipped` / `paceStateOf` |
 | 许可 | `src/session/admission.mjs`：`openTurn` / `checkSend` / `currentGrant` / `releaseTurn` / `bumpGeneration` |
 | 执行指纹 | `src/session/policy.mjs`：`createSessionPolicy` / `policyOf` |
-| 权限条目 | `src/session/permission.mjs`：`INHERIT_PERMISSION` / `DEFAULT_PERMISSION` / `normalizePermissionConfig` / `normalizeSessionPermission` / `resolvePermission` / `pickPermission` / `permissionText` |
+| 权限条目 | `src/session/permission.mjs`：`INHERIT_PERMISSION` / `normalizePermissionConfig` / `normalizeSessionPermission` / `resolvePermission` / `pickPermission` / `pickPanicPermission` / `permissionText` |
 | 平台话术 | `src/user-side/prompt.mjs`：`readPlatformPrompt` / `writePlatformPrompt` / `restorePlatformPrompt` / `parsePlatformPrompt` / `PROMPT_SECTIONS` |
 | 出厂副本 | `src/profiles/factory.mjs`：`hasFactory` / `listFactoryIds` / `readFactoryText` / `copyFactory`（目录名 `.defaults`） |
 | 目录常量 | `src/profiles/paths.mjs`：`PROFILES_ROOT` / `PLATFORMS_ROOT` / `AGENT_PLATFORMS_ROOT` / `SCHEMAS_ROOT` / `platformDir(id)` / `agentPlatformDir(id)` |

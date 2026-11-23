@@ -612,7 +612,7 @@ function ingestStatusOf(state) {
 
 const PERMISSION_LABELS = { 'read-only': '只读', 'workspace-write': '工作区写入', 'danger-full-access': '完全访问' };
 const PERMISSION_ORDER = ['read-only', 'workspace-write', 'danger-full-access'];
-const DEFAULT_PERMISSION = 'workspace-write';
+const CATALOG_DEFAULT_PERMISSION = 'workspace-write';
 
 /** 会话准入：白名单在 = 允许、黑名单在 = 拒绝（与 resolveAccessSummary 同一套语义）。 */
 function fixtureAccessSummary(state, key) {
@@ -657,10 +657,10 @@ function fixtureWorkspaceOf(state, key) {
 /** 权限条目：value 是档案值（inherit = 跟随全局），effective 是解析后的生效条目。 */
 function fixturePermissionState(state, key) {
   const value = state.sessionPermissions?.[key] ?? 'inherit';
-  const catalogDefault = state.permission?.default || DEFAULT_PERMISSION;
+  const catalogDefault = state.permission?.default || CATALOG_DEFAULT_PERMISSION;
   const wanted = value === 'inherit' ? catalogDefault : value;
   // 目录里没有的条目按缺省回落：界面据此显示「档案里的条目已不提供」。
-  const effective = PERMISSION_ORDER.includes(wanted) ? wanted : DEFAULT_PERMISSION;
+  const effective = PERMISSION_ORDER.includes(wanted) ? wanted : CATALOG_DEFAULT_PERMISSION;
   return {
     value,
     effective,
@@ -1331,14 +1331,14 @@ export async function startConsoleFixture({ port = 0, original = false, htmlPath
         // 条目目录由执行体给，桥接只透传条目名与显示名。
         const options = PERMISSION_ORDER.map((id) => ({ value: id, name: PERMISSION_LABELS[id] }));
         if (method === 'GET') {
-          return json({ ok: true, permission: state.permission, options, labels: PERMISSION_LABELS, catalogDefault: DEFAULT_PERMISSION });
+          return json({ ok: true, permission: state.permission, options, labels: PERMISSION_LABELS, catalogDefault: CATALOG_DEFAULT_PERMISSION });
         }
         // 全局权限档案：默认条目与紧急关闭条目，空串表示未配置（跟随执行体默认 / 按默认条目）。
         state.permission = {
           default: PERMISSION_ORDER.includes(body?.default) ? body.default : '',
           panic: PERMISSION_ORDER.includes(body?.panic) ? body.panic : '',
         };
-        return json({ ok: true, permission: state.permission, options, labels: PERMISSION_LABELS, catalogDefault: DEFAULT_PERMISSION });
+        return json({ ok: true, permission: state.permission, options, labels: PERMISSION_LABELS, catalogDefault: CATALOG_DEFAULT_PERMISSION });
       }
       if (method === 'POST' && /\/reset$/.test(path)) return json({ ok: true, requiresRestart: true });
       if (method === 'GET') {

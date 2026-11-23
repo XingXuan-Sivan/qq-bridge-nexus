@@ -325,7 +325,7 @@ DSH 预设 preset（用户可建，DSH 侧）
 
 ### 5.1 已在 `config.json`（保留）
 
-`dsh.*`、`role.default`、`snowluma.*`、`owner`、`sessionCwd`、`workspaceTitle`、`ackMessage`、`sendDelayMs`、`questionTimeoutMs`、`consolePort`、`consoleToken`、`security.*`、`continuity.*`、`admin.*`、`crossGroup.*`、`slang.*`、`webSearch.*`、`promptBlocks.*`、`platform.*`、`memory.*`、`admins[]`、`tools.*`、`compact.*`、`voice.*`、`media.*`、`limits.*`、`behavior.default`（将删）。
+`dsh.*`、`role.default`、`snowluma.*`、`owner`、`ackMessage`、`sendDelayMs`、`questionTimeoutMs`、`consolePort`、`consoleToken`、`security.*`、`continuity.*`、`admin.*`、`crossGroup.*`、`slang.*`、`webSearch.*`、`promptBlocks.*`、`platform.*`、`memory.*`、`admins[]`、`tools.*`、`compact.*`、`voice.*`、`media.*`、`limits.*`、`permission.{default,panic}`。工作区登记表不在 `config.json` 里，存在 `state/workspaces.json`。
 
 ### 5.2 迁出
 

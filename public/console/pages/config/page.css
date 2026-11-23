@@ -70,15 +70,13 @@
 }
 
 /* ── 全局配置：水平分区标签 + 单列面板 ───────────────────────────────────
-   标签复用站点通用的 .page-tabs / .page-tab（与记忆页同一套），不再维护竖排导航。 */
+   标签条由 components/tabs 生成，本页只负责分区容器的间距。 */
 .config-layout {
   grid-column: 1 / -1;
   display: flex;
   flex-direction: column;
   gap: 18px;
 }
-.config-tabs { margin: 0; }
-.config-tabs .page-tab { padding: 9px 16px; }
 .config-body { min-width: 0; display: flex; flex-direction: column; gap: 22px; }
 .config-panel { display: flex; flex-direction: column; gap: 22px; }
 .config-panel[hidden] { display: none; }
@@ -122,9 +120,9 @@
 .voice-item { display: flex; gap: 8px; align-items: center; padding: 3px 0; font-size: 13px; }
 @media (max-width: 900px) {
   /* 窄屏标签横向滚动，不折行挤成两排。 */
-  .config-tabs { overflow-x: auto; scrollbar-width: none; }
-  .config-tabs::-webkit-scrollbar { display: none; }
-  .config-tabs .page-tab { white-space: nowrap; }
+  #configTabs { overflow-x: auto; scrollbar-width: none; }
+  #configTabs::-webkit-scrollbar { display: none; }
+  #configTabs .tabs-tab { white-space: nowrap; }
 }
 
 /* 上下文压缩：字段由字段规格渲染，这里只约束说明段落的宽度。 */

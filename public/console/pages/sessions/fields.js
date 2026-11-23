@@ -1,11 +1,17 @@
 // 会话与审批：会话映射 / 审批提问 / 工作区三块用页内标签切换；表格统一走 dataTableHtml。
 // 页面只留卡片与宿主，标签条、面板宿主、改名与工作区编辑的字段都在这里生成。
 
-const TABS_HTML = `<div class="page-tabs">
-  <button type="button" class="page-tab active" data-sessions-tab="sessions">会话映射 <span class="meta" id="sessionsTabCount"></span></button>
-  <button type="button" class="page-tab" data-sessions-tab="pending">审批 / 提问 <span class="meta" id="pendingTabCount"></span></button>
-  <button type="button" class="page-tab" data-sessions-tab="workspaces">工作区 <span class="meta" id="workspacesTabCount"></span></button>
-</div>`;
+import { tabsHtml } from '../../components/tabs/tabs.js';
+
+const TABS_HTML = tabsHtml({
+  attr: 'data-sessions-tab',
+  label: '会话与审批分段',
+  items: [
+    { id: 'sessions', label: '会话映射', count: 0 },
+    { id: 'pending', label: '审批 / 提问', count: 0 },
+    { id: 'workspaces', label: '工作区', count: 0 },
+  ],
+});
 
 export const SESSIONS_FIELDS = {
   tabs: { html: TABS_HTML },

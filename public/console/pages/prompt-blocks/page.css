@@ -30,3 +30,29 @@
   width: 92px;
   min-width: 92px;
 }
+
+/* 预览区沿用代码块的等宽排版（与编辑器同款外观），只读展示。 */
+.code-area {
+  width:100%;
+  min-height:280px;
+  max-height:520px;
+  overflow:auto;
+  white-space:pre-wrap;
+  overflow-wrap:anywhere;
+  font-family:var(--font-mono);
+  font-size:12px;
+  line-height:1.75;
+  background:var(--surface-sunken);
+  color:var(--pre-fg);
+  border:1px solid var(--border-subtle);
+  border-radius:10px;
+  padding:14px 16px;
+  margin-top:10px;
+  resize:vertical
+}
+
+.code-area.editing {
+  background:var(--surface);
+  color:var(--text-input);
+  border-color:var(--accent-border-focus)
+}

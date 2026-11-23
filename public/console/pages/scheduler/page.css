@@ -19,3 +19,82 @@
 .sched-target-summary[data-empty="1"] {
   color: var(--muted);
 }
+
+.sched-limits {
+  display:grid;
+  grid-template-columns:repeat(4,minmax(0,1fr));
+  gap:12px 10px
+}
+
+/* 每格是「标签 + 输入」的竖排；标签吃掉多余高度并底对齐，
+   这样同一行里折成两行和三行的标签不会把输入框推得高低不齐。 */
+.sched-limits>div {
+  display:flex;
+  flex-direction:column;
+  gap:4px
+}
+
+.sched-limits label {
+  display:flex;
+  align-items:flex-end;
+  flex:1 1 auto;
+  min-height:32px;
+  margin:0;
+  line-height:1.35
+}
+
+.sched-limits input {
+  width:100%
+}
+
+.sched-chip {
+  display:inline-flex;
+  align-items:center;
+  gap:4px;
+  margin:2px 4px 2px 0;
+  padding:3px 9px;
+  border:1px solid var(--border-input);
+  border-radius:8px;
+  font-size:12px;
+  cursor:pointer;
+  user-select:none
+}
+
+.sched-chip input {
+  margin:0
+}
+
+.sched-chip.on {
+  border-color:var(--accent);
+  color:var(--accent)
+}
+
+.sched-fields .row {
+  margin-top:6px
+}
+
+/* 这些行是手写的（没有 .form-grid 的 row-gap），在这里补行距。 */
+.sched-form {
+  display:flex;
+  flex-direction:column;
+  gap:14px
+}
+
+@media (max-width:900px) {
+  .sched-limits {
+    grid-template-columns:repeat(2,minmax(0,1fr))
+  }
+}
+
+/* 管理行为：分组可折叠表格的样式已收进 components/table/table.css（.table-wrap tr.group-row），
+   页面只负责数据；这里不再保留页面级 group 样式。 */
+
+/* 警告块：状态类提示统一样式（原来写在 HTML 的内联 style 里，CSP 会拦）。
+   显隐一律用 hidden 属性，由 base.css 的 [hidden]{display:none!important} 兜住。 */
+/* 旧 .warn-box 已并入 components/alert（安全提示卡改由 alertHtml 生成）。 */
+
+/* 窄屏下的折叠分组：内边距收紧，标题不换行到箭头底下（箭头固定右 20px）。 */
+@media (max-width: 900px) {
+  .settings-group summary { padding:10px 40px 10px 14px; min-height:40px }
+  .settings-content { padding:4px 14px 16px }
+}

@@ -20,7 +20,7 @@
   right: 4px;
   top: 0;
   bottom: 0;
-  /* 居中用 auto 外边距，不用 transform —— components.css 的
+  /* 居中用 auto 外边距，不用 transform —— base.css 的
      `button:hover{transform:translateY(-1px)}` 会顶掉 translateY(-50%)。 */
   margin: auto 0;
   display: inline-flex;

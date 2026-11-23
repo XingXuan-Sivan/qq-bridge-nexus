@@ -333,7 +333,7 @@ ok(fs.existsSync(tokensPath), 'tokens.css 存在（设计令牌单独成层）')
 const tokens = fs.existsSync(tokensPath) ? fs.readFileSync(tokensPath, 'utf8') : '';
 ok(/^\/\* 设计令牌/.test(tokens.trim()) && /:root \{/.test(tokens), 'tokens.css 声明 :root 令牌');
 ok(/\[data-theme="dark"\] \{/.test(tokens), 'tokens.css 收口深色主题覆盖');
-const layers = ['base.css', 'layout.css', 'components.css'];
+const layers = ['base.css', 'layout.css'];
 const layerText = {};
 for (const name of layers) {
   const file = path.join(cssDir, name);
@@ -343,15 +343,30 @@ for (const name of layers) {
   // 带 `\n` 的锚点正则（如 `/^\* \{\n/`）。断言看的是**内容**，不是行尾。
   layerText[name] = fs.existsSync(file) ? fs.readFileSync(file, 'utf8').replace(/\r\n/g, '\n') : '';
 }
-ok(!fs.existsSync(path.join(cssDir, 'app.css')), 'app.css 已删除（拆成 base/layout/components 三件）');
-// 组件样式与 js 同住在 components/<name>/，从 components.css 拆出（docs/CONSOLE_UI.md）。
-const modalCssPath = path.join(ROOT, 'public', 'console', 'components', 'modal', 'modal.css');
-const modalCss = fs.existsSync(modalCssPath) ? fs.readFileSync(modalCssPath, 'utf8') : '';
-ok(/\.modal-overlay \{/.test(modalCss) && !/\.modal-overlay \{/.test(layerText['components.css']),
-  'modal 样式只在 components/modal/modal.css，components.css 不再重复');
-ok(!/\[data-theme="dark"\] \{/.test(layerText['base.css'] + layerText['layout.css'] + layerText['components.css'])
-  && !/^:root \{/m.test(layerText['base.css'] + layerText['layout.css'] + layerText['components.css']),
-'三个分层文件都不持有设计令牌（令牌只在 tokens.css）');
+ok(!fs.existsSync(path.join(cssDir, 'app.css')), 'app.css 已删除（拆成 base/layout 两层）');
+ok(!fs.existsSync(path.join(cssDir, 'components.css')), '旧的 css/components.css 已彻底删除（跨组件规则并入 base/layout，组件规则住进组件目录）');
+const componentDir = path.join(ROOT, 'public', 'console', 'components');
+const pagesDir = path.join(ROOT, 'public', 'console', 'pages');
+const cssTextOf = (rel) => {
+  const file = path.join(ROOT, rel);
+  return fs.existsSync(file) ? fs.readFileSync(file, 'utf8').replace(/\r\n/g, '\n') : '';
+};
+const componentCss = (name) => cssTextOf(`public/console/components/${name}/${name}.css`);
+const pageCss = (name) => cssTextOf(`public/console/pages/${name}/page.css`);
+const componentCssAll = fs.readdirSync(componentDir)
+  .filter((name) => fs.existsSync(path.join(componentDir, name, `${name}.css`)))
+  .map((name) => componentCss(name)).join('\n');
+const pageCssAll = fs.readdirSync(pagesDir)
+  .filter((name) => fs.existsSync(path.join(pagesDir, name, 'page.css')))
+  .map((name) => pageCss(name)).join('\n');
+const sharedCssAll = [layerText['base.css'], layerText['layout.css'], componentCssAll, pageCssAll].join('\n');
+// 组件样式与 js 同住在 components/<name>/；同一外观只允许出现在一个文件里。
+const modalCss = componentCss('modal');
+ok(/\.modal-overlay \{/.test(modalCss) && (sharedCssAll.match(/\.modal-overlay \{/g) ?? []).length === 1,
+  'modal 样式只在 components/modal/modal.css，其他层不再重复');
+ok(!/\[data-theme="dark"\] \{/.test(layerText['base.css'] + layerText['layout.css'])
+  && !/^:root \{/m.test(layerText['base.css'] + layerText['layout.css'] + componentCssAll + pageCssAll),
+'分层与组件/页面样式都不持有设计令牌（令牌只在 tokens.css）');
 // 控制中心与控制台共用同一套令牌：它不再自带 :root，也不按系统媒体查询切主题。
 const ccDir = path.join(ROOT, 'public', 'control-center');
 const ccCss = fs.readFileSync(path.join(ccDir, 'app.css'), 'utf8');
@@ -376,11 +391,12 @@ ok(ccMissing.length === 0, `控制中心引用的 ${ccUsed.length} 个令牌都�
 ok(/^\* \{\n\s+box-sizing:border-box/m.test(layerText['base.css']) && /^html \{/m.test(layerText['base.css']),
   'base.css 承载盒模型重置与 html/body 基线');
 ok(/\.sidebar \{/.test(layerText['layout.css']) && /\.workspace \{/.test(layerText['layout.css']), 'layout.css 承载三容器外壳');
-ok(/\.card \{/.test(layerText['components.css']) && /\.modal-overlay \{/.test(modalCss), 'components.css 承载卡片，弹窗样式同住在 components/modal/');
-const linkOrder = ['tokens.css', 'base.css', 'layout.css', 'components.css', 'utilities.css']
-  .map((name) => html.indexOf(`<link rel="stylesheet" href="/console/css/${name}">`));
+ok(/\.card \{/.test(componentCss('card')) && /\.modal-overlay \{/.test(modalCss), 'card.css 承载卡片，弹窗样式同住在 components/modal/');
+const linkOrder = ['tokens.css', 'base.css', 'layout.css', 'grid.css',
+  'components/card/card.css', 'components/tabs/tabs.css', 'utilities.css']
+  .map((name) => html.indexOf(`<link rel="stylesheet" href="/console/${name.includes('/') ? name : `css/${name}`}">`));
 ok(linkOrder.every((at) => at >= 0) && linkOrder.every((at, i) => i === 0 || at > linkOrder[i - 1]),
-  'index.html 按 tokens → base → layout → components → utilities 的顺序加载样式');
+  'index.html 按 tokens → base → layout → grid → 组件 → utilities 的顺序加载样式');
 const utilitiesPath = path.join(cssDir, 'utilities.css');
 ok(fs.existsSync(utilitiesPath), 'utilities.css 存在（内联样式的收口层）');
 const utilities = fs.existsSync(utilitiesPath) ? fs.readFileSync(utilitiesPath, 'utf8') : '';
@@ -422,8 +438,8 @@ ok(
     && /grid-template-columns:repeat\(auto-fit,minmax\(160px,1fr\)\)/.test(layerText['layout.css']),
   '概览页私有规则只补外边距；指标带列数由 layout.css 的 auto-fit 统一决定（页面不再写死列数与断点）');
 const usagePageCss = fs.readFileSync(path.join(ROOT, 'public', 'console', 'pages', 'overview', 'usage.css'), 'utf8');
-ok(/#section-usage \.usage-chart/.test(usagePageCss) && !/#section-usage/.test(layerText['components.css']),
-  '令牌与花费的私有规则在 pages/overview/usage.css，组件层不再含页面选择器');
+ok(/#section-usage \.usage-chart/.test(usagePageCss) && !/#section-usage/.test(componentCssAll + layerText['base.css'] + layerText['layout.css']),
+  '令牌与花费的私有规则在 pages/overview/usage.css，组件层与全局层不再含页面选择器');
 
 console.log('## 浏览器标签图标');
 const faviconPath = path.join(ROOT, 'public', 'console', 'img', 'favicon.svg');
@@ -475,7 +491,6 @@ ok(/detail-head-aside--solo/.test(detailHeadModule) && /\.detail-head-aside--sol
   '只有动作、没有徽标时动作行留在标题那一行，不跟着页头行上移');
 
 console.log('## 组件层（3.2）');
-const componentDir = path.join(ROOT, 'public', 'console', 'components');
 for (const name of ['message', 'table', 'modal', 'search-box', 'form']) {
   ok(fs.existsSync(path.join(componentDir, name, `${name}.js`)), `组件 ${name}.js 在 components/${name}/`);
   ok(fs.existsSync(path.join(componentDir, name, `${name}.css`)), `组件 ${name}.css 与 js 同住 components/${name}/`);
@@ -501,11 +516,15 @@ for (const [file, exportsList] of Object.entries(componentApis)) {
     ok(new RegExp(`export function ${name}\\(`).test(source), `${file} 导出 ${name}`);
   }
 }
-const sharedCss = fs.readFileSync(path.join(ROOT, 'public', 'console', 'css', 'components.css'), 'utf8');
-for (const selector of ['.tag {', '.tag--danger', '.alert {', '.alert--boxed', '.message-stack {', '.card-foot {', '.modal--sm']) {
-  ok(sharedCss.includes(selector), `components.css 定义 ${selector}`);
+const ownedCss = [
+  ['tag', '.tag {'], ['tag', '.tag--danger'], ['alert', '.alert {'], ['alert', '.alert--boxed'],
+  ['message', '.message-stack {'], ['card', '.card-foot {'], ['modal', '.modal--sm'],
+];
+for (const [component, selector] of ownedCss) {
+  ok(componentCss(component).includes(selector), `components/${component}/${component}.css 定义 ${selector}`);
 }
-ok(!/^\.pill\b/m.test(sharedCss), 'components.css 不再定义 .pill（已彻底改名 .tag）');
+ok(!/^\.pill\b/m.test(layerText['base.css'] + layerText['layout.css'] + componentCssAll + pageCssAll),
+  '样式里不再定义 .pill（已彻底改名 .tag）');
 ok(!/class="pill\b/.test([...fs.readdirSync(path.join(ROOT, 'public', 'console', 'pages'))]
   .map((id) => path.join(ROOT, 'public', 'console', 'pages', id, 'page.html'))
   .filter((file) => fs.existsSync(file))
@@ -524,8 +543,8 @@ ok(!/function (simpleTable|renderTable)\(/.test(uiModule), 'ui.js 不再自带�
 // 搜索框：外观只有一处（components/search-box），页面里每个搜索输入都必须写明 type="search"。
 const searchBoxCss = fs.readFileSync(path.join(componentDir, 'search-box', 'search-box.css'), 'utf8');
 ok(/input\.search-box \{/.test(searchBoxCss), 'search-box.css 用 input.search-box 定义外观（不依赖 type 属性选择器）');
-ok(!/\.search-wrap input\s*,?/.test(layerText['components.css']) && !/input\.search-box \{/.test(layerText['components.css']),
-  'components.css 不再重复定义搜索框外观');
+ok(!/\.search-wrap input\s*,?/.test(layerText['base.css'] + layerText['layout.css']) && !/input\.search-box \{/.test(layerText['base.css'] + layerText['layout.css']),
+  '全局层不再重复定义搜索框外观');
 const searchInputs = [];
 for (const id of fs.readdirSync(path.join(ROOT, 'public', 'console', 'pages'))) {
   const file = path.join(ROOT, 'public', 'console', 'pages', id, 'page.html');
@@ -575,7 +594,7 @@ ok(rawMsg.length === 0, `没有页面再手写 className='meta ok|err'（${rawMs
 // 基础层（CONSOLE_UI_REWORK.md §3）：栅格顺序、输入外观不按 type 属性、语义令牌齐全。
 const gridIndex = html.indexOf('/console/css/grid.css');
 ok(gridIndex > 0, 'index.html 引入 css/grid.css');
-ok(gridIndex < html.indexOf('/console/css/components.css'), 'grid.css 在 components.css 之前加载（栅格先于组件）');
+ok(gridIndex < html.indexOf('/console/components/card/card.css'), 'grid.css 在组件样式之前加载（栅格先于组件）');
 const tokensCss = fs.readFileSync(path.join(ROOT, 'public', 'console', 'css', 'tokens.css'), 'utf8');
 for (const token of ['--space-4', '--radius-md', '--color-surface', '--bp-sm']) {
   ok(new RegExp(`${token}\\s*:`).test(tokensCss), `tokens.css 定义 ${token}`);
@@ -583,9 +602,9 @@ for (const token of ['--space-4', '--radius-md', '--color-surface', '--bp-sm']) 
 const gridCss = fs.readFileSync(path.join(ROOT, 'public', 'console', 'css', 'grid.css'), 'utf8');
 ok(/\.cols \{/.test(gridCss) && /\.col-6 \{/.test(gridCss), 'grid.css 提供 12 列栅格（.cols/.col-*）');
 ok(/@media \(min-width:760px\)/.test(gridCss) && /@media \(min-width:1180px\)/.test(gridCss), 'grid.css 带 sm/lg 两个响应式断点');
-const strictInputRules = [...layerText['components.css'].replace(/\/\*[\s\S]*?\*\//g, '').matchAll(/input\[type=(text|search|password|number)\][^{]*\{[^}]*background:/g)].map((m) => m[0]);
+const strictInputRules = [...layerText['base.css'].replace(/\/\*[\s\S]*?\*\//g, '').matchAll(/input\[type=(text|search|password|number)\][^{]*\{[^}]*background:/g)].map((m) => m[0]);
 ok(strictInputRules.length === 0, `基础输入外观不再按 type 属性匹配（残留 ${strictInputRules.length} 处）`);
-ok(/:where\(input:not\(\[type=checkbox\]\)/.test(layerText['components.css']), '基础输入外观改为元素级 :where() 选择器');
+ok(/:where\(input:not\(\[type=checkbox\]\)/.test(layerText['base.css']), '基础输入外观改为元素级 :where() 选择器');
 const barePageInputs = [];
 for (const id of fs.readdirSync(path.join(ROOT, 'public', 'console', 'pages'))) {
   const file = path.join(ROOT, 'public', 'console', 'pages', id, 'page.html');
@@ -603,7 +622,7 @@ for (const token of ['--control-h', '--control-h-sm', '--badge-h', '--field-labe
 }
 const baseCssText = fs.readFileSync(path.join(ROOT, 'public', 'console', 'css', 'base.css'), 'utf8');
 ok(/^\.btn \{[\s\S]*?height:\s*var\(--control-h/m.test(baseCssText), '控件按钮 .btn 高度取自 --control-h（裸 button 保持通用外观，不挂标尺）');
-ok(/height:\s*var\(--control-h/.test(layerText['components.css']), '输入框/下拉框高度取自 --control-h');
+ok(/height:\s*var\(--control-h/.test(layerText['base.css']), '输入框/下拉框高度取自 --control-h');
 ok(/\.field-switch \{[\s\S]*?height: var\(--control-h/m.test(formCss), '开关高度与控件同标尺');
 ok(/\.control-row \{/.test(formCss) && /\.control-grow \{/.test(formCss), 'form.css 提供控件行原语 .control-row / .control-grow');
 ok(/\.field-checklist \{/.test(formCss) && /\.field-check-item \{/.test(formCss), 'form.css 提供复核清单 .field-checklist / .field-check-item');
@@ -615,8 +634,8 @@ const tableComponentJs = fs.readFileSync(path.join(ROOT, 'public', 'console', 'c
 ok(/export function dataTableHtml\(/.test(tableComponentJs) && /export function initDataTables\(/.test(tableComponentJs), '表格组件导出 dataTableHtml / initDataTables');
 ok(/\.table-toolbar \{/.test(tableComponentCss) && /\.table-toolbar-main \{/.test(tableComponentCss), '表格工具栏 .table-toolbar 由表格组件提供');
 ok(/\.table-footer \{/.test(tableComponentCss) && /\.pager \{/.test(tableComponentCss) && /\.pager-btn \{/.test(tableComponentCss), '分页 .table-footer / .pager /.pager-btn 由表格组件提供');
-ok(/\.status-badge[\s\S]*?\.is-pill \{/.test(layerText['components.css']), '状态徽标 .status-badge / .is-pill 只在 components.css 定义一次');
-ok(!/^\.status-badge \{/m.test(layerText['layout.css']), 'layout.css 不再定义状态徽标外观');
+ok(/\.status-badge[\s\S]*?\.is-pill \{/.test(componentCss('form')), '状态徽标 .status-badge / .is-pill 只在 components/form/form.css 定义一次');
+ok(!/^\.status-badge \{/m.test(layerText['layout.css'] + layerText['base.css']), '全局层不再定义状态徽标外观');
 
 // 棘轮：social-v2 已清零，其余页面的手写控件数量只许下降；迁移一页就把基线改成该页的新值（最终全 0）。
 const BARE_CONTROL_BASELINE = {
@@ -716,7 +735,7 @@ ok(rowHacks.length === 0, `页面样式不覆盖 .field-row/.field-control 布�
 
 // 页面里用到的类名必须有样式定义；3 个历史遗留（未见任何 CSS/JS 使用）先进白名单，迁移该页时删掉。
 const LEGACY_UNDEFINED_CLASSES = new Set(['dsh-model-row', 'u-overflow-auto', 'role-defaults']);
-const cssFilesAll = [...['tokens', 'base', 'layout', 'grid', 'components', 'utilities'].map((name) => path.join(cssDir, `${name}.css`))];
+const cssFilesAll = [...['tokens', 'base', 'layout', 'grid', 'utilities'].map((name) => path.join(cssDir, `${name}.css`))];
 for (const name of fs.readdirSync(componentDir)) {
   const file = path.join(componentDir, name, `${name}.css`);
   if (fs.existsSync(file)) cssFilesAll.push(file);

@@ -14,6 +14,7 @@ import { detailHeadHtml } from '../../components/detail-head/detail-head.js';
 import { detailCardsHtml, detailPanelHtml, detailSectionHtml } from '../../components/detail-panel/detail-panel.js';
 import { keyValueHtml } from '../../components/key-value/key-value.js';
 import { tag } from '../../components/tag/tag.js';
+import { tabsHtml } from '../../components/tabs/tabs.js';
 import { bindSwitches, inlineActions, renderFields } from '../../components/form/form.js';
 import { readSchemaPatch, schemaFields } from '../../components/form/schema.js';
 import { confirmBox } from '../../components/message-box/message-box.js';
@@ -150,9 +151,7 @@ function shellHtml(item) {
       actions: stateActionsHtml(item),
       backLabel: BACK_LABEL,
     })}
-      <div class="page-tabs" role="tablist">
-        ${TABS.map((t) => `<button class="page-tab${t.id === tab ? ' active' : ''}" type="button" role="tab" aria-selected="${t.id === tab}" data-plugin-tab="${t.id}">${esc(t.label)}</button>`).join('')}
-      </div>
+      ${tabsHtml({ compact: true, active: tab, attr: 'data-plugin-tab', label: '插件详情分段', items: TABS })}
       <div class="detail-body" data-plugin-panel-body></div>`,
   })}
     </div>`;

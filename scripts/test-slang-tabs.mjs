@@ -48,8 +48,12 @@ test('两个候选分栏互不重叠且合起来等于全部候选；已确认/�
 });
 
 test('页面标签：待研究在前、已研究紧随其后，已确认 / 已拒绝保留', () => {
-  const tabs = [...html.matchAll(/data-slang-tab="(\w+)"/g)].map((m) => m[1]);
-  assert.deepEqual(tabs.slice(0, 4), ['candidate', 'researched', 'confirmed', 'rejected']);
-  assert.ok(html.includes('候选词-待研究') && html.includes('候选词-已研究'));
+  const label = html.indexOf("label: '黑话词库分栏'");
+  assert.ok(label >= 0, '黑话页用 tabs 组件声明分栏');
+  const start = html.lastIndexOf('const TABS_HTML = tabsHtml({', label);
+  const block = html.slice(start, html.indexOf('});', label));
+  const ids = [...block.matchAll(/id: '(\w+)'/g)].map((m) => m[1]);
+  assert.deepEqual(ids, ['candidate', 'researched', 'confirmed', 'rejected']);
+  assert.ok(block.includes('候选词-待研究') && block.includes('候选词-已研究'));
   assert.ok(html.includes('slangInTab(e, slangActiveTab)'), '批量勾选只作用于当前分栏');
 });

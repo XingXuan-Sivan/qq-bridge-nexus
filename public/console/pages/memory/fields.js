@@ -2,15 +2,22 @@
 // 依赖接口返回，由 page.js 渲染（见 docs/MEMORY_SUBSYSTEM.md §4）。
 // 注意：renderFields 的每一项都要有 name（即控件 id）；custom 的 name 只用于 data-custom，不能和 html 里的 id 重名。
 import { modalHtml } from '../../components/modal/modal.js';
+import { tabsHtml } from '../../components/tabs/tabs.js';
 
 const PROVIDER_RADIOS = '<div id="memoryProviderRadios" class="memory-radios">（加载中…）</div>';
 const PROVIDER_CARDS = '<div id="memoryProviders" class="memory-providers">（加载中…）</div>';
-const LOCAL_TABS = `<div class="page-tabs" role="tablist" id="memoryLocalTabs">
-  <button type="button" class="page-tab active" role="tab" aria-selected="true" data-mem-cat="topic">话题 <span class="meta" data-mem-count="topic">0</span></button>
-  <button type="button" class="page-tab" role="tab" aria-selected="false" data-mem-cat="thought">想法 <span class="meta" data-mem-count="thought">0</span></button>
-  <button type="button" class="page-tab" role="tab" aria-selected="false" data-mem-cat="impression">印象 <span class="meta" data-mem-count="impression">0</span></button>
-  <button type="button" class="page-tab" role="tab" aria-selected="false" data-mem-cat="rule">规则 <span class="meta" data-mem-count="rule">0</span></button>
-</div>`;
+const LOCAL_TABS = tabsHtml({
+  id: 'memoryLocalTabs',
+  attr: 'data-mem-cat',
+  label: '本机记忆分类',
+  className: 'memory-local-tabs',
+  items: [
+    { id: 'topic', label: '话题', count: 0 },
+    { id: 'thought', label: '想法', count: 0 },
+    { id: 'impression', label: '印象', count: 0 },
+    { id: 'rule', label: '规则', count: 0 },
+  ],
+});
 const SESSION_HOST = '<div id="memorySessionTable">（正在读取会话…）</div>';
 const MEM_MODAL = modalHtml({
   id: 'memMemoryModal',

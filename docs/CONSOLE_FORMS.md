@@ -200,7 +200,7 @@ span.time-field
 - `initTimeFields()` 启动时装、切页 `initTimeFields(host)`、动态行渲染后 `initTimeFields(容器)`。
 - 接受 `9:5`、`09：00`、`0900`，失焦/回车归一化成 `HH:mm`；面板选完回填并派发事件。
 - 同一区间的两端合成一行：`<span class="time-field">…</span><span class="field-unit">～</span><span class="time-field">…</span>`，标签写「时间段」/「免打扰时间段」，不要拆成「开始」「结束」两行。
-- 图标按钮必须带 `.btn-icon`：`components.css` 的 `button:hover{transform:translateY(-1px)}` 会顶掉 `translateY(-50%)` 的居中（1.33）。
+- 图标按钮必须带 `.btn-icon`：`base.css` 的 `button:hover{transform:translateY(-1px)}` 会顶掉 `translateY(-50%)` 的居中（1.33）。
 
 ### 组件选择规则（2026-11-06 定）
 
@@ -209,7 +209,7 @@ span.time-field
 - 多选集合用 `checkboxGroup`；单选集合用 `radioGroup`（卡片样式给互斥的模式选择）。
 - 日期用上面的 `components/date` 组合控件（文本框 + 日历按钮 + 隐藏原生 date）；时间用 `components/time`（同结构）；`datetime-local` 暂未封装，需要时按同一模式补。**不要**用纯文本框 + `YYYY-MM-DD` / `HH:mm` 占位符让用户手打。
 - 下拉框直接写 `<select>`：`components/select/select.js` 会自动包一层 `.select-wrap` 并画自绘箭头（展开时翻转）。页面不要手写箭头、不要给 select 加倍率性的 `appearance` 覆盖。
-- 下拉展开后的列表由**浏览器/系统绘制**，页面 CSS 管不到：`option` 的 `background`/`color` 计算值即使是我们写的，画出来仍是系统高亮（Chromium 的 `appearance:base-select` 在这版 Edge 上只解析、不生效）。所以收起状态的控件统一由 `components.css` 上色，展开层不要写样式，也不要假装能覆盖——真要自定义，只能换成自绘 listbox 组件（另立项）。
+- 下拉展开后的列表由**浏览器/系统绘制**，页面 CSS 管不到：`option` 的 `background`/`color` 计算值即使是我们写的，画出来仍是系统高亮（Chromium 的 `appearance:base-select` 在这版 Edge 上只解析、不生效）。所以收起状态的控件统一由 `base.css` 上色，展开层不要写样式，也不要假装能覆盖——真要自定义，只能换成自绘 listbox 组件（另立项）。
 - 同排字段靠 `.cols` + `.col-*` 排布，控件区最小高度 40px、垂直居中，保证基线一致；长文本/提示词用 `span: 2` 占整行。
 ### 控件标尺与五类非字段控件（2026-11-06 落地）
 
@@ -354,7 +354,7 @@ span.time-field
 <div class="platform-detail detail-view">        <!-- display: contents -->
   <section class="detail-panel">                <!-- detailPanelHtml()：整页就这一张卡 -->
     <header class="detail-head">…</header>     <!-- detailHeadHtml() -->
-    <div class="page-tabs">…</div>              <!-- 标签条的下边框就是分区起始的那条线 -->
+    <div class="tabs" role="tablist">…</div>              <!-- 标签条的下边框就是分区起始的那条线 -->
     <div class="detail-body" data-platform-panel-body>…</div>
     <!-- 面板里是若干 detailSectionHtml() 分区 -->
   </section>
@@ -367,7 +367,7 @@ span.time-field
 2. 卡片整块可点：`tileHtml({ interactive: true })` 给 `role="button"` 与 `tabindex="0"`，点击 / 回车 / 空格都进二级页；卡片里的 `button` / `a` 不触发跳转（点击委托里排除）。
 3. 二级页的标签属于路由：`onTab` 写 `setConsolePage(page, { sub, tab })`，返回写 `sub: ''`；不要面板里本地切 tab，否则深链、前进/后退与刷新会各说一套。（返回不用 `history.back()`，见 [CONSOLE.md](CONSOLE.md) §2.3。）
 4. 详情页**整页就是一张大卡**（`detailPanelHtml()`）：页头、结论句、标签条与面板都放进这张卡，卡外不留裸露的页面底色；卡里按分区排（`detailSectionHtml()` 的标题行 + 说明 + 正文，分区之间靠分隔线分层，不再各套一张卡）；分区里的短内容用带边框小卡（`detailCardHtml` / `detailCardsHtml`，内部就是 `cardHtml({variant:'surface', headLevel:4})`；数字卡仍是 `detail-panel-card--metric`）。页头用 `detailHeadHtml()`；自带外壳的组件直接挂进大卡——提示词卡的 `h2` 就当分区标题，`cardHtml` 出的卡（预设、行为档案）在大卡里统一降成小卡。
-5. 外壳用 `display: contents` 时，**需要跨满两列的块自己写 `grid-column: 1 / -1`**（`.detail-panel`；`.page-tabs` 的已在 `components.css` 里）。漏写会掉进 `main` 网格的第一列。
+5. 外壳用 `display: contents` 时，**需要跨满两列的块自己写 `grid-column: 1 / -1`**（`.detail-panel`；`.tabs` 的已在 `components/tabs/tabs.css` 里）。漏写会掉进 `main` 网格的第一列。
 6. 详情自己拉数据（`/api/platforms/registry` 的快照、`/api/plugins/<id>`）时用加载令牌：换了 id 或已卸载就把在途响应丢掉，不要在已清空的宿主上画。写成功后**不重挂详情**（会冲掉状态位与刚敲的值），只刷新清单。
 7. 深链不等清单接口：`paint(sub)` 在有 `sub` 时直接挂详情，清单接口回来再画清单；指向不存在的 id 时平台页把地址栏归一回清单，插件页在详情里给出“读取失败”与返回。
 
@@ -454,7 +454,7 @@ span.time-field
 | --- | --- | --- |
 | 标签 | `tag/tag.js` | `tag(text, { type, size, title })`；`type` = default/primary/success/warning/danger/info。旧 `.pill*` 已删除，页面不再手写标签样式。 |
 | 提示条 | `alert/alert.js` | `alertHtml({ id, type, title, description, closable, boxed, persist })`；`persist` = local（刷新后仍关闭）/ session（本次会话）/ none。`boxed: true` 是整圈边框的说明卡形态（`.alert--boxed`），默认只有左侧竖色条。`hydrateAlerts(root)` 负责恢复关闭状态，`resetAlert(id)` 可重新显示。关闭按钮排在正文之后（右侧）。 |
-| 信息卡 | `css/components.css` 的 `.tip-card` | hover / 悬停提示的浮层外观（圆角、边框、`--shadow-pop`、等宽数字）；页面只负责算 `left/top`，不要再各写一套 `.xxx-tip` 样式。图表的 `#usageChartTip` 已改用它。 |
+| 信息卡 | `pages/overview/usage.css` 的 `.tip-card` | hover / 悬停提示的浮层外观（圆角、边框、`--shadow-pop`、等宽数字）；页面只负责算 `left/top`，不要再各写一套 `.xxx-tip` 样式。图表的 `#usageChartTip` 已改用它。 |
 | 浮层提示 | `message/message.js` | `toast({ type, title, message, duration })`；旧 `showConsoleToast` 保留为薄包装。`setMsg/clearMsg` 仍用于表单行内状态。 |
 | 折叠面板 | `collapse/collapse.js` | `collapseHtml({ id, title, body, open })`；页面级展开记忆由 `initGroups()` 统一负责（不要再用 `persist` 叠一套存储）。 |
 | 卡片 | `card/card.js` | `cardHtml({ id, title, note, description, actions, body, footer, variant, headLevel })`、`mountCard(host, spec)`。`variant: 'surface'` 是页面级卡片之外的那一档：不叠阴影、16px 内边距、标题降一档，边框与底色仍用卡片自己的变量（`--card-border` / `--card`），变体里不重定义；用于弹窗分组、表单分组、会话详情卡这类「卡里的小卡」，默认不传就是页面级卡片。`headLevel` 决定标题层级（默认 2，弹窗里卡内用 4）。页面卡片一律由 JS 生成，`page.html` 只留容器与宿主。 |
@@ -462,6 +462,6 @@ span.time-field
 | 消息弹窗 | `message-box/message-box.js` | `confirmBox({...}) → Promise<boolean>`、`alertBox({...}) → Promise<void>`；替代控制台页面内的原生 `confirm/alert`（401 门页除外）。表单弹窗仍用 `modal/modal.js`。 |
 
 约定：
-- 颜色只走 `css/components.css` 的 token（`--pill-*` / `--warn-*` / `--ok` / `--danger`），页面不新增配色。
+- 颜色只走 `css/tokens.css` 的 token（`--pill-*` / `--warn-*` / `--ok` / `--danger`），页面不新增配色。
 - 新页面不得再手写 `.card` 外壳、`.tag`、`<details class="settings-group">` 或原生 `confirm/alert`；静态门禁会拦。
 - 组件返回的是 HTML 字符串时，调用方负责转义动态文本（组件内部只转义自身接收的 title/text）。

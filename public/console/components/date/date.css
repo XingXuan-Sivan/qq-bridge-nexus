@@ -20,7 +20,7 @@
   right: 4px;
   top: 0;
   bottom: 0;
-  /* 垂直居中用 auto 外边距，不用 transform：components.css 里有一条
+  /* 垂直居中用 auto 外边距，不用 transform：base.css 里有一条
      `button:hover{transform:translateY(-1px)}`（带 :not 的复合选择器，权重比这里高），
      会把 translateY(-50%) 顶掉，按钮在 hover 时往下掉半格、背景看起来溢出输入框。 */
   margin: auto 0;

@@ -10,6 +10,7 @@ import { setMsg } from '../../components/message/message.js';
 import { getSwitch, renderFields, setSelectOptions, setSwitch } from '../../components/form/form.js';
 import { initTimeFields, timeFieldHtml } from '../../components/time/time.js';
 import { dataTableHtml, initDataTables } from '../../components/table/table.js';
+import { initTabs, tabsHtml } from '../../components/tabs/tabs.js';
 import { askLeaveWithUnsaved, createSaveDock } from '../../components/action-dock/save-dock.js';
 import { DOCK_ICONS } from '../../components/action-dock/action-dock.js';
 import { CONFIG_FIELDS } from './fields.js';
@@ -530,31 +531,23 @@ async function saveAgent() {
   }
 }
 
-const CONFIG_TABS = ['runtime', 'access', 'security', 'voice'];
+// 五个水平分区：标签条由 components/tabs 生成，面板在 page.html 里用 [data-config-panel] 声明。
+const CONFIG_TABS = [
+  { id: 'runtime', label: '行为与模型' },
+  { id: 'access', label: '准入' },
+  { id: 'security', label: '安全' },
+  { id: 'voice', label: '扩展功能' },
+];
 const CONFIG_TAB_KEY = 'qq-console:tab:config';
+let configTabs = null;
 
-function readConfigTab() {
-  try {
-    const saved = localStorage.getItem(CONFIG_TAB_KEY);
-    return CONFIG_TABS.includes(saved) ? saved : 'runtime';
-  } catch { return 'runtime'; }
-}
-
-function showConfigSection(name, { persist = true } = {}) {
-  if (!CONFIG_TABS.includes(name)) name = 'runtime';
-  document.querySelectorAll('[data-config-section]').forEach((button) => {
-    const active = button.dataset.configSection === name;
-    button.classList.toggle('active', active);
-    button.setAttribute('aria-selected', String(active));
-  });
-  document.querySelectorAll('[data-config-panel]').forEach((panel) => {
-    const active = panel.dataset.configPanel === name;
-    panel.classList.toggle('active', active);
-    panel.hidden = !active;
-  });
-  if (persist) { try { localStorage.setItem(CONFIG_TAB_KEY, name); } catch { /* 隐私模式下不可用 */ } }
+function onConfigTab(name) {
   // 权限卡的数据原本没人读：切到「安全」时补一次，避免卡片一会儿空一会儿有值。
   if (name === 'security') void loadPermission();
+}
+
+function selectConfigTab(name) {
+  configTabs?.select(name);
 }
 
 // ── 卡片外壳 ────────────────────────────────────────────────────────────────
@@ -668,10 +661,18 @@ export function init() {
   renderCards();
   // 再把字段规格渲染成 DOM，后面所有 $(id) 才取得到节点。
   renderOverviewFieldGroups();
-  // 五个水平分区标签（.page-tabs，与记忆页同一套组件）
-  document.querySelectorAll('[data-config-section]').forEach((button) => {
-    button.addEventListener('click', () => showConfigSection(button.dataset.configSection));
-  });
+  // 五个水平分区：标签条由 components/tabs 生成，切到哪一段记在 localStorage 里。
+  const tabsHost = document.getElementById('configTabs');
+  if (tabsHost) {
+    tabsHost.innerHTML = tabsHtml({ attr: 'data-config-section', label: '全局配置分区', items: CONFIG_TABS });
+    configTabs = initTabs(tabsHost, {
+      attr: 'data-config-section',
+      panelAttr: 'data-config-panel',
+      persist: CONFIG_TAB_KEY,
+      onChange: onConfigTab,
+    });
+    configTabs.restore();
+  }
   // 安全与静默：白名单 / 令牌 / 安全拦截由 access-section 统一渲染并绑定开关
   initAccessPage();
   // 准入：复用会话页的全局名单组件；必须先挂载，保存条才能读到它的控件。
@@ -689,8 +690,7 @@ export function init() {
       button.disabled = false;
     }
   });
-  // 刷新后回到上次停留的标签页（默认「行为与模型」）；写入只在用户点击时发生。
-  showConfigSection(readConfigTab(), { persist: false });
+  // 刷新后回到上次停留的标签页（默认「行为与模型」），上面 restore() 已经处理。
   // 页面级保存：安全、全局准入、默认人格、发言上限、令牌。令牌放最后——它换的是后续请求的凭据。
   saveBar = createSaveDock({
     page: 'config',
@@ -730,7 +730,7 @@ export function init() {
     onSaved: () => requestStatusRefresh(),
   });
   // 页内分段也是路由的一部分：总览的「价目表」按钮带 tab=runtime 跳过来，这里负责切到对应标签。
-  onPageRoute('config', ({ tab }) => { if (tab) showConfigSection(tab); });
+  onPageRoute('config', ({ tab }) => { if (tab) selectConfigTab(tab); });
   // 时区下拉必须在 refreshSilence / tzSet 之前填好，否则 select.value 设不进去。
   $('silenceTz').innerHTML = tzOptionsHtml(false);
 

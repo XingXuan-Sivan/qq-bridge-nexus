@@ -10,10 +10,12 @@ import { SLANG_FIELDS } from './fields.js';
 import { alertBox, confirmBox } from '../../components/message-box/message-box.js';
 import { cardHtml } from '../../components/card/card.js';
 import { collapseHtml } from '../../components/collapse/collapse.js';
+import { initTabs } from '../../components/tabs/tabs.js';
 
 let slangEntriesCache = [];
 let slangSelected = new Set();
 let slangActiveTab = 'candidate';
+let slangTabs = null;
 let slangModalId = null;
 let slangModalMode = 'confirm'; // confirm | edit
 
@@ -60,10 +62,6 @@ function slangGuessHtml(e) {
 function slangHostId(status) {
   return status === 'candidate' ? 'slangCandidateList' : status === 'confirmed' ? 'slangConfirmedList' : 'slangRejectedList';
 }
-function slangPanelOf(tab) {
-  const key = slangTabStatus(tab);
-  return 'slangPanel' + key[0].toUpperCase() + key.slice(1);
-}
 function selectedIdsForStatus(status) {
   return [...slangSelected].filter((id) => slangEntriesCache.some((e) => e.id === id && e.status === status && (status !== 'candidate' || slangInTab(e, slangActiveTab))));
 }
@@ -80,8 +78,7 @@ function setSlangTab(tab) {
     const e = slangEntriesCache.find((x) => x.id === id);
     if (e && e.status === 'candidate' && !slangInTab(e, tab)) slangSelected.delete(id);
   }
-  document.querySelectorAll('.slang-tab').forEach((btn) => btn.classList.toggle('active', btn.dataset.slangTab === tab));
-  document.querySelectorAll('.slang-panel').forEach((panel) => panel.classList.toggle('active', panel.id === slangPanelOf(tab)));
+  slangTabs?.select(tab, { emit: false });
   renderSlangPanel();
 }
 
@@ -147,8 +144,8 @@ function renderSlangPanel() {
   const status = slangTabStatus(tab);
   const pendingN = slangEntriesCache.filter((e) => slangInTab(e, 'candidate')).length;
   const researchedN = slangEntriesCache.filter((e) => slangInTab(e, 'researched')).length;
-  const cp = document.getElementById('slangCountPending'); if (cp) cp.textContent = pendingN ? `(${pendingN})` : '';
-  const cr = document.getElementById('slangCountResearched'); if (cr) cr.textContent = researchedN ? `(${researchedN})` : '';
+  slangTabs?.setCount('candidate', pendingN ? `(${pendingN})` : '');
+  slangTabs?.setCount('researched', researchedN ? `(${researchedN})` : '');
   const host = document.getElementById(slangHostId(status));
   if (!host) return;
   const list = slangEntriesCache.filter((e) => slangInTab(e, tab));
@@ -298,15 +295,15 @@ const SLANG_INTRO_CARD = {
 const SLANG_LIBRARY_CARD = {
   title: '词库',
   body: '<div data-slang-fields="tabs"></div>'
-    + '<div class="slang-panel active" id="slangPanelCandidate">'
+    + '<div data-slang-panel="candidate" hidden>'
     + '<div data-slang-fields="barCandidate"></div>'
     + '<div id="slangCandidateList" class="slang-list"></div>'
     + '</div>'
-    + '<div class="slang-panel" id="slangPanelConfirmed">'
+    + '<div data-slang-panel="confirmed" hidden>'
     + '<div data-slang-fields="barConfirmed"></div>'
     + '<div id="slangConfirmedList" class="slang-list"></div>'
     + '</div>'
-    + '<div class="slang-panel" id="slangPanelRejected">'
+    + '<div data-slang-panel="rejected" hidden>'
     + '<div data-slang-fields="barRejected"></div>'
     + '<div id="slangRejectedList" class="slang-list"></div>'
     + '</div>',
@@ -346,7 +343,17 @@ export function init() {
   bindSwitches(root);
   bindSwitches(document.getElementById('slangAddOverlay'));
 
-  document.querySelectorAll('.slang-tab').forEach((btn) => btn.addEventListener('click', () => setSlangTab(btn.dataset.slangTab)));
+  const tabsHost = root.querySelector('[data-slang-tab]')?.closest('.tabs');
+  if (tabsHost) {
+    slangTabs = initTabs(tabsHost, {
+      attr: 'data-slang-tab',
+      panelAttr: 'data-slang-panel',
+      // 两个候选分栏共用一块列表：面板标识只有 candidate / confirmed / rejected 三种。
+      panelOf: (tab) => (tab === 'researched' ? 'candidate' : tab),
+      onChange: (tab) => setSlangTab(tab),
+    });
+    slangTabs.select(slangActiveTab, { emit: false });
+  }
 
   document.getElementById('slangBatchResearch').addEventListener('click', async () => {
     const ids = selectedIdsForStatus('candidate');

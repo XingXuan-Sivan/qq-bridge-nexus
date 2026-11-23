@@ -1,5 +1,5 @@
 /* 会话与审批页：两张表都复用 .tool-log-table + 全局表格样式，这里只留本页独有的窄屏处理。
-   标签页（.page-tabs/.page-tab）在 css/components.css 里，和别的页面共用，不要在这里重写。 */
+   标签条由 components/tabs 提供，不要在这里重写。 */
 @media (max-width: 760px) {
   /* 会话行里「状态 + 未读 + 最近唤醒」三列都很窄，窄屏优先让操作列可点，别把按钮挤出屏幕。 */
   #sessionList table { table-layout:auto }
@@ -91,3 +91,19 @@
 }
 
 /* 详情里的准入：两个并排复选框，不写额外说明。 */
+
+#sessionList,#pendingList {
+  overflow:auto
+}
+
+@media(max-width:760px) {
+  #sessionList table {
+    min-width:540px
+  }
+}
+
+@media(max-width:760px) {
+  #pendingList table {
+    min-width:420px
+  }
+}

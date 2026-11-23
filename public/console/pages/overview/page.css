@@ -79,3 +79,29 @@
   font-variant-numeric: tabular-nums;
 }
 
+/* 卡片网格底部的脚注行：说明来源与时间，窄屏改成竖排。 */
+.overview-footnote {
+  grid-column:1/-1;
+  margin:0;
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  font-size:12px;
+  color:var(--muted);
+  gap:12px
+}
+
+@media(max-width:760px) {
+  .overview-footnote {
+    align-items:flex-start;
+    flex-direction:column;
+    gap:4px
+  }
+}
+
+/* 静默时段区块：概览页在摘要下面放一段可编辑的时段表，与卡片之间用细分隔线断开。 */
+.silence-block {
+  border-top:1px solid var(--card-border);
+  margin-top:16px;
+  padding-top:14px
+}

@@ -1,0 +1,66 @@
+/* 标签：状态/分类/来源等短标记，语义色走 --pill-* token。 */
+
+.tag {
+  display:inline-block;
+  background:var(--surface-chip);
+  border:1px solid var(--border-chip);
+  border-radius:30px;
+  padding:8px 18px;
+  margin:4px;
+  cursor:pointer;
+  font-size:13px
+}
+
+.tag.active {
+  background:var(--accent-soft-bg);
+  border-color:var(--accent-border-soft);
+  color:var(--accent-soft-fg)
+}
+
+/* 标签：组件入口 public/console/components/tag/tag.js（tag() 生成 .tag .tag--xxx）。 */
+.tag {
+  display:inline-flex;
+  align-items:center;
+  gap:4px;
+  white-space:nowrap;
+  padding:3px 8px;
+  border-radius:6px;
+  font-size:10px;
+  line-height:1.4;
+  background:var(--color-surface-2);
+  color:var(--text-secondary)
+}
+
+.tag--primary {
+  background:var(--pill-blue-bg);
+  color:var(--pill-blue-fg)
+}
+
+.tag--success {
+  background:var(--pill-green-bg);
+  color:var(--pill-green-fg)
+}
+
+.tag--danger {
+  background:var(--pill-red-bg);
+  color:var(--pill-red-fg)
+}
+
+.tag--warning {
+  background:var(--warn-bg);
+  color:var(--warn-fg)
+}
+
+.tag--info {
+  background:var(--color-surface-2);
+  color:var(--text-secondary)
+}
+
+.tag--sm {
+  padding:2px 6px;
+  font-size:9px
+}
+
+.tag:hover {
+  transform:translateY(-1px)
+}

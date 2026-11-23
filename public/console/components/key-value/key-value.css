@@ -1,0 +1,43 @@
+/* 键值网格：两列/多列字段摘要，右侧值可带 meta。 */
+
+
+/* 键值网格：public/console/components/key-value/key-value.js */
+.kv-grid {
+  display:grid;
+  grid-template-columns:repeat(2,minmax(0,1fr));
+  gap:12px 30px;
+  margin:0
+}
+
+.kv-grid__row {
+  display:grid;
+  grid-template-columns:auto minmax(0,1fr);
+  gap:2px 10px;
+  align-items:baseline;
+  min-width:0;
+  padding-bottom:9px;
+  border-bottom:1px solid var(--border-subtle)
+}
+
+.kv-grid__row--wide {
+  grid-column:1/-1
+}
+
+.kv-grid dt {
+  margin:0;
+  font-size:12px;
+  color:var(--muted);
+  white-space:nowrap
+}
+
+.kv-grid dd {
+  margin:0;
+  min-width:0;
+  font-size:13px;
+  line-height:1.5;
+  overflow-wrap:anywhere
+}
+
+.kv-grid dd .meta {
+  margin-top:2px
+}

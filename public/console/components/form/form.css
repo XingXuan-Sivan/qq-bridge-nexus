@@ -804,4 +804,83 @@
   color: var(--pre-fg);
 }
 
+@media(max-width:760px) {
+  .status-badge {
+    font-size:10px
+  }
+}
 
+/* 状态徽标：圆点 + 文字（默认）/ 药丸（.is-pill）。顶栏与页面共用这一份，
+   页面状态文案统一用它，不要再用裸 <span class="meta ok"> 或自造小徽标。 */
+.status-badge {
+  display:inline-flex;
+  align-items:center;
+  gap:7px;
+  font-size:12px;
+  line-height:1.2;
+  color:var(--muted);
+  white-space:nowrap;
+  vertical-align:middle
+}
+
+.status-badge::before {
+  content:"";
+  width:6px;
+  height:6px;
+  flex:0 0 auto;
+  border-radius:50%;
+  background:var(--dot-offline);
+  transition:background .25s ease,box-shadow .25s ease
+}
+
+.status-badge.no-dot::before {
+  display:none
+}
+
+.status-badge.online::before,
+.status-badge.ok::before {
+  background:var(--ok);
+  box-shadow:0 0 0 3px var(--pill-green-bg)
+}
+
+.status-badge.offline::before,
+.status-badge.err::before {
+  background:var(--err);
+  box-shadow:0 0 0 3px var(--pill-red-bg)
+}
+
+.status-badge.warn::before {
+  background:var(--warn-fg-strong)
+}
+
+/* 药丸：固定高度、横向内边距，用在工具条/表格单元格里，避免文字忽高忽低 */
+.status-badge.is-pill {
+  height:var(--badge-h,22px);
+  padding:0 9px;
+  border:1px solid var(--border-chip);
+  border-radius:999px;
+  background:var(--surface-chip);
+  color:var(--text)
+}
+
+.status-badge.is-pill::before {
+  box-shadow:none
+}
+
+.status-badge.is-pill.ok {
+  border-color:transparent;
+  background:var(--pill-green-bg);
+  color:var(--pill-green-fg)
+}
+
+.status-badge.is-pill.warn {
+  border-color:var(--warn-border);
+  background:var(--warn-bg);
+  color:var(--warn-fg)
+}
+
+.status-badge.is-pill.err {
+  border-color:transparent;
+  background:var(--pill-red-bg);
+  color:var(--pill-red-fg)
+}

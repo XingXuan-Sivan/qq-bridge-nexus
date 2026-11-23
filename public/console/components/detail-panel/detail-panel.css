@@ -19,7 +19,7 @@
 }
 
 /* 标签条自带下边框：它就是页头与面板之间那条分隔线。 */
-.detail-panel > .page-tabs {
+.detail-panel > .tabs {
   margin: var(--space-6) 0 var(--space-7);
 }
 
@@ -155,4 +155,18 @@
 
 .detail-panel .prompt-card > .meta {
   margin: 0 0 var(--space-4);
+}
+
+/* 二级详情页的公共骨架：页头 / 标签条 / 面板三块都是 main .grid 的直接网格项。
+   页面自己的根节点仍可带自己的类名（.platform-detail 等），这里只管铺满与间距。 */
+.detail-view {
+  display:contents
+}
+
+.detail-stack {
+  grid-column:1 / -1;
+  display:flex;
+  flex-direction:column;
+  gap:var(--space-6);
+  min-width:0
 }

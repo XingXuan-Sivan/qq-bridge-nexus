@@ -1,0 +1,46 @@
+/* 页内分段标签：横向一条，选中项用强调色下边框；计数跟在标题后面。
+   同一个组件服务页面主分段（配置、会话与审批、记忆分类）与详情页的二级分段（平台、插件），
+   后者用 .is-compact 收紧间距。 */
+.tabs {
+  display: flex;
+  gap: 5px;
+  width: 100%;
+  grid-column: 1 / -1;
+  border-bottom: 1px solid var(--card-border);
+  margin: 22px 0 18px;
+}
+.tabs-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  padding: 10px 18px;
+  color: var(--muted);
+  font-size: 13px;
+}
+.tabs-tab:hover {
+  color: var(--text);
+}
+.tabs-tab.is-active {
+  color: var(--accent);
+  border-bottom: 2px solid var(--accent);
+  background: transparent;
+}
+.tabs-tab:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+.tabs-count {
+  color: var(--muted);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.tabs.is-compact {
+  margin: 14px 0 16px;
+  flex-wrap: wrap;
+}
+.tabs.is-compact .tabs-tab {
+  padding: 8px 14px;
+}

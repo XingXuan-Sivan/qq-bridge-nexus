@@ -81,10 +81,10 @@ export const SECURITY_HEADERS = {
 };
 ```
 
-控制台已彻底外置：`public/console/index.html` 只留骨架与 `<link>`，样式在 `css/{tokens,base,layout,components,utilities}.css`，脚本在 `js/*.js` 与 `pages/<id>/page.js`；401 门页 `public/console/gate/` 同样只走外链（`gate.css`、`gate.js`），响应体是它的 HTML 原文。收敛路径（`docs/PLUGIN_ROADMAP.md` §8.7 的 3.3）：
+控制台已彻底外置：`public/console/index.html` 只留骨架与 `<link>`，全局样式在 `css/{tokens,base,layout,grid,utilities}.css`、组件样式在 `components/<name>/<name>.css`，脚本在 `js/*.js` 与 `pages/<id>/page.js`；401 门页 `public/console/gate/` 同样只走外链（`gate.css`、`gate.js`），响应体是它的 HTML 原文。收敛路径（`docs/PLUGIN_ROADMAP.md` §8.7 的 3.3）：
 
 1. 407 处内联 `style` → 57 个工具类（`utilities.css`），HTML 与页面模块里现在 **0 处内联 style**；
-2. 表格列宽由 `style="width:Npx"` 改成 `data-w="N"`，`components.css` 按 `th[data-w]` 给宽度；
+2. 表格列宽由 `style="width:Npx"` 改成 `colgroup` 的 `width` 属性（`tableHtml` 的 `columns[].width` 直接生成）；
 3. `el.style.display` 全部改成 `hidden` 属性（`base.css` 有 `[hidden]{display:none!important}` 兜底）；
 4. 内联主题脚本抽成 `js/theme-boot.js`（仍是同步 `<script src>`，放样式表之前防闪白）；
 5. 动态尺寸（搜索候选定位、用量进度条宽度）走 **CSSOM**（`el.style.width = …`），CSP 的 `style-src` 不拦 CSSOM 写入——这是「不用 `unsafe-inline` 也能动态排版」的正规路径。

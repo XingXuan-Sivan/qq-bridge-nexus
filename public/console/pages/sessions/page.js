@@ -7,6 +7,8 @@ import { api } from '../../js/api.js';
 import { esc, showConsoleToast } from '../../js/ui.js';
 import { closeModal, openModal, wireModal } from '../../components/modal/modal.js';
 import { dataTableHtml, initDataTables } from '../../components/table/table.js';
+import { initTabs } from '../../components/tabs/tabs.js';
+import { tag } from '../../components/tag/tag.js';
 import { collapseHtml } from '../../components/collapse/collapse.js';
 import { bindCounters, bindSwitches, getSwitch, renderFields, setSwitch, statusBadge } from '../../components/form/form.js';
 import { getCurrentPage, onPageRefresh } from '../../js/router.js';
@@ -31,6 +33,7 @@ const MODE_LABEL = {
 };
 
 let activeTab = 'sessions';
+let tabs = null;
 let sessionsCache = [];
 let renameTarget = null;
 let workspacesCache = [];
@@ -432,10 +435,10 @@ function renderWorkspaces() {
         ? `<button type="button" class="btn small danger" data-workspace-delete="${esc(item.id)}">删除</button>`
         : `<button type="button" class="btn small danger" disabled title="${item.hidden ? '桥接内置工作区不能删除' : `还有 ${bound} 个会话绑定`}">删除</button>`,
     ].filter(Boolean).join(' ');
-    const title = `${esc(item.title)}${item.id === workspaceDefaultId ? ' <span class="tag">默认</span>' : ''}`;
+    const title = `${esc(item.title)}${item.id === workspaceDefaultId ? ' ' + tag('默认') : ''}`;
     const status = item.exists
-      ? statusBadge({ text: '目录存在', tone: 'success' })
-      : statusBadge({ text: '目录缺失', tone: 'danger' });
+      ? statusBadge({ text: '目录存在', tone: 'ok' })
+      : statusBadge({ text: '目录缺失', tone: 'err' });
     return [
       title,
       `<code>${esc(item.id)}</code>`,
@@ -476,8 +479,7 @@ async function refreshWorkspaces() {
     if (result.ok === false) throw new Error(failureText(result, '读取失败'));
     workspacesCache = Array.isArray(result.workspaces) ? result.workspaces : [];
     workspaceDefaultId = result.default ?? '';
-    const count = document.getElementById('workspacesTabCount');
-    if (count) count.textContent = String(workspacesCache.length);
+    tabs?.setCount('workspaces', workspacesCache.length);
     renderWorkspaces();
   } catch (error) {
     const box = document.getElementById('workspaceList');
@@ -571,8 +573,7 @@ async function refreshSessions() {
     sessionsCache = Array.isArray(s.sessions) ? s.sessions : [];
     const metric = document.getElementById('metricSessions');
     if (metric) metric.textContent = sessionsCache.length;
-    const tabCount = document.getElementById('sessionsTabCount');
-    if (tabCount) tabCount.textContent = String(sessionsCache.length);
+    tabs?.setCount('sessions', sessionsCache.length);
     renderSessions();
   } catch (error) {
     const box = document.getElementById('sessionList');
@@ -583,10 +584,10 @@ async function refreshSessions() {
 function renderPending(rows) {
   const box = document.getElementById('pendingList');
   if (!box) return;
-  const stateTone = { allowed: 'success', denied: 'danger', expired: '', cancelled: '', outdated: 'danger' };
+  const stateTone = { allowed: 'ok', denied: 'err', expired: '', cancelled: '', outdated: 'err' };
   const stateText = { allowed: '已通过', denied: '已拒绝', expired: '已超时', cancelled: '已作废', outdated: '会话已失效' };
   const body = rows.map((x) => {
-    const kind = x.kind === 'approval' ? '<span class="tag tag--danger">审批</span>' : '<span class="tag tag--primary">提问</span>';
+    const kind = x.kind === 'approval' ? tag('审批', { type: 'danger' }) : tag('提问', { type: 'primary' });
     let detail = '';
     if (x.kind === 'approval') detail = `${esc(x.toolName || '')}${x.reason ? '：' + esc(x.reason) : ''}`;
     else if (Array.isArray(x.questions)) detail = x.questions.map((q) => esc(q.question)).join(' / ');
@@ -595,7 +596,7 @@ function renderPending(rows) {
       return [id, `<strong>${esc(x.key)}</strong>`, kind, detail || '<span class="meta">—</span>', '<span class="meta">—</span>', '<span class="meta">去会话回复</span>'];
     }
     const settled = x.state && x.state !== 'pending';
-    const status = statusBadge({ text: stateText[x.state] ?? '待处理', tone: stateTone[x.state] ?? 'warning' });
+    const status = statusBadge({ text: stateText[x.state] ?? '待处理', tone: stateTone[x.state] ?? 'warn' });
     const actions = settled
       ? '<span class="meta">已结束</span>'
       : `<button type="button" class="btn primary small" data-approve="${esc(String(x.approvalId))}">通过</button>
@@ -650,8 +651,7 @@ async function refreshPending() {
       navCount.hidden = !rows.length;
       navCount.dataset.empty = rows.length ? '0' : '1';
     }
-    const tabCount = document.getElementById('pendingTabCount');
-    if (tabCount) tabCount.textContent = rows.length ? String(rows.length) : '';
+    tabs?.setCount('pending', rows.length ? rows.length : '');
     renderPending(rows);
   } catch (error) {
     const box = document.getElementById('pendingList');
@@ -659,14 +659,8 @@ async function refreshPending() {
   }
 }
 
-function switchTab(tab) {
+function showTab(tab) {
   activeTab = tab;
-  document.querySelectorAll('[data-sessions-tab]').forEach((btn) => {
-    btn.classList.toggle('active', btn.dataset.sessionsTab === tab);
-  });
-  document.querySelectorAll('[data-sessions-panel]').forEach((panel) => {
-    panel.hidden = panel.dataset.sessionsPanel !== tab;
-  });
   if (tab === 'workspaces') void refreshWorkspaces();
 }
 
@@ -1401,13 +1395,13 @@ const SESSIONS_CARDS = [
     title: '会话与审批',
     description: '「会话映射」是桥接当前握着的全部会话：只显示平台侧身份与状态，改名会写回 DSH 侧栏标题；单独指定人格、仿真模式等配置不在这一页改。「审批 / 提问」里审批可以直接通过或拒绝，提问要去对应会话里回复。「工作区」登记会话可用的目录，换根只影响之后新建的会话。',
     body: '<div data-sessions-fields="tabs"></div>'
-      + '<div class="page-panel" data-sessions-panel="sessions">'
+      + '<div data-sessions-panel="sessions">'
       + '<div data-sessions-fields="sessionsPanel"></div>'
       + '</div>'
-      + '<div class="page-panel" data-sessions-panel="pending" hidden>'
+      + '<div data-sessions-panel="pending" hidden>'
       + '<div data-sessions-fields="pendingPanel"></div>'
       + '</div>'
-      + '<div class="page-panel" data-sessions-panel="workspaces" hidden>'
+      + '<div data-sessions-panel="workspaces" hidden>'
       + '<div data-sessions-fields="workspacesPanel"></div>'
       + '</div>',
   },
@@ -1469,10 +1463,13 @@ export function init() {
     }
   });
 
-  document.querySelectorAll('[data-sessions-tab]').forEach((btn) => {
-    btn.addEventListener('click', () => switchTab(btn.dataset.sessionsTab));
+  tabs = initTabs(document.querySelector('[data-sessions-fields="tabs"]'), {
+    attr: 'data-sessions-tab',
+    panelAttr: 'data-sessions-panel',
+    onChange: showTab,
   });
-  switchTab(activeTab);
+  tabs.select(activeTab, { emit: false });
+  if (activeTab === 'workspaces') void refreshWorkspaces();
 
   // 只在本页可见时轮询：离开页面就停，避免在别的页白白打接口。
   setInterval(() => {

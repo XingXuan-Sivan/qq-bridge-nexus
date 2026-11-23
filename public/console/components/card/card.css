@@ -1,0 +1,129 @@
+/* 卡片：容器、标题、head/body/foot 与悬停反馈。 */
+
+.card {
+  background:var(--card);
+  border:1px solid var(--card-border);
+  border-radius:var(--radius);
+  box-shadow:var(--shadow-card);
+  padding:26px;
+  min-width:0;
+  overflow-wrap:anywhere
+}
+
+.card h2 {
+  font-size:16px;
+  font-weight:600;
+  margin:0 0 20px;
+  display:flex;
+  align-items:center;
+  gap:8px;
+  letter-spacing:-.2px
+}
+
+.card h2:after {
+  content:attr(data-note);
+  font-size:11px;
+  font-weight:400;
+  margin-left:auto;
+  color:var(--muted)
+}
+
+.card h3 {
+  font-size:14px
+}
+
+/* 卡片变体 surface：弹窗与表单里的独立小卡——不叠阴影、内边距收紧、标题降一档。
+   边框与底色沿用 .card 的变量，不在这里重复定义；会话弹窗的分组卡、表单的分组卡都用它。 */
+.card--surface {
+  box-shadow:none;
+  padding:16px
+}
+
+.card--surface .card-head {
+  margin-bottom:6px
+}
+
+.card--surface .card-head > h4 {
+  margin:0;
+  font-size:14px;
+  font-weight:600
+}
+
+.card--surface .meta {
+  margin-bottom:12px
+}
+
+.card--surface textarea {
+  min-height:120px
+}
+
+/* 卡片头：左边标题、右边操作（新建/刷新这类不占一整行的按钮）。
+   与 .row 的区别：不收集字段、不参与表单栅格，只负责一行两端对齐。 */
+.card-head {
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  gap:12px;
+  flex-wrap:wrap;
+  margin-bottom:10px
+}
+
+.card-head > h3 { margin:0 }
+/* 卡片头的 h2 撑满剩余宽度：h2[data-note] 的 ::after 才会被 margin-left:auto 推到右侧。 */
+.card-head > h2 { flex:1 1 auto; margin:0 }
+.settings-content>.row {
+  padding:10px 0;
+  border-bottom:1px solid var(--border-subtle)
+}
+
+
+/* 折叠面板：public/console/components/collapse/collapse.js（复用既有 .settings-group/.settings-content） */
+
+/* 卡片补充：public/console/components/card/card.js */
+.card-head--plain {
+  align-items:center
+}
+
+.card-body {
+  display:block
+}
+
+.card-foot {
+  display:flex;
+  align-items:center;
+  justify-content:flex-end;
+  gap:8px;
+  margin-top:16px;
+  padding-top:12px;
+  border-top:1px solid var(--card-border)
+}
+
+@media(min-width:1500px) {
+  .card {
+    padding:30px
+  }
+}
+
+@media(max-width:1180px) {
+  .card {
+    padding:22px
+  }
+}
+
+@media(max-width:760px) {
+  .card {
+    padding:20px;
+    border-radius:14px
+  }
+}
+
+@media(max-width:760px) {
+  .card h2 {
+    font-size:15px;
+    margin-bottom:16px
+  }
+}
+
+.card:hover {
+  border-color:var(--border)
+}

@@ -1,5 +1,5 @@
 /* 人格与角色页：只补卡片墙需要的行为（整卡可点、标题与徽标换行）。
-   卡片内的按钮条直接用 components.css 的 .tile-actions，不在这里重复定义。 */
+   卡片内的按钮条直接用 components/tile/tile.css 的 .tile-actions，不在这里重复定义。 */
 
 #roleList .tile {
   display: flex;
@@ -34,3 +34,9 @@
 #roleList > .empty-state {
   grid-column: 1 / -1;
 }
+
+
+
+/* ================= 令牌与花费 ================= */
+
+/* 人格快捷选择（v0.4.1）：输入框获得焦点时列出已有人格，按开头匹配过滤 */

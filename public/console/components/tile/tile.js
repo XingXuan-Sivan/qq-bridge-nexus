@@ -1,5 +1,5 @@
 // 插件 / 人格 / 平台列表共用的小卡片（tile）：图标 + 标题 + 状态标签 + 描述 + 标签行 + 错误 + 操作行。
-// 样式沿用 .tile / .tile-head / .tile-icon / .tile-actions（都在 css/components.css）。
+// 样式沿用 .tile / .tile-head / .tile-icon / .tile-actions（都在 components/tile/tile.css）。
 
 const TEXT_ESCAPES = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
 const esc = (value) => String(value ?? '').replace(/[&<>"']/g, (c) => TEXT_ESCAPES[c]);

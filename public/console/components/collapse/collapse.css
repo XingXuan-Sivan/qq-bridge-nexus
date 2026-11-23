@@ -1,0 +1,209 @@
+/* 折叠组：<details class="settings-group"> 的标题、箭头、展开记忆与内部行距。 */
+
+.settings-group {
+  border:1px solid var(--card-border);
+  border-radius:11px;
+  margin-top:12px;
+  background:var(--surface);
+  /* 折叠组一多，整页就成了几千个节点：DevTools 设备模式拖拽时每次鼠标移动都会改视口宽度，
+     浏览器要为每一帧重排整棵树（实测 social-v2 全展开 30.7ms/帧，肉眼就是卡+抖）。
+     对屏幕外的分组跳过排版，滚到附近再渲染；contain-intrinsic-size 用 auto，
+     记住上次渲染的高度，滚动条不会来回跳。实测同一场景降到 7.3ms/帧。 */
+  content-visibility:auto;
+  contain-intrinsic-size:auto 600px
+}
+
+.settings-group summary {
+  display:flex;
+  align-items:center;
+  min-height:44px;
+  padding:12px 42px 12px 18px;
+  color:var(--text-secondary);
+  font-size:13px;
+  font-weight:500;
+  cursor:pointer
+}
+
+.settings-group[open] summary {
+  border-bottom:1px solid var(--card-border);
+  background:var(--surface-open);
+  border-radius:11px 11px 0 0
+}
+
+.settings-content {
+  padding:6px 20px 20px
+}
+
+/* 折叠组独立成卡（social-v2 / plugins）：<summary> 当卡头，details 不再自带边框与圆角，
+   否则会出现「卡中卡」的双层描边（2026-11-07 拆分）。
+   标题的字号/颜色/内边距**不覆写**——直接沿用其它页面 .settings-group summary 的那套，
+   只把「组自己的框」去掉，让外面那张 .card 成为唯一的框。 */
+.card.is-group {
+  padding:0;
+  overflow:hidden
+}
+
+.card.is-group .settings-group {
+  margin:0;
+  border:0;
+  border-radius:0;
+  background:none
+}
+
+.card.is-group .settings-group[open] summary {
+  border-radius:0;
+  background:none
+}
+
+.settings-content>.row:last-child {
+  border-bottom:0
+}
+
+.settings-content>.row label:not(.field-label) {
+  flex-basis:100px!important
+}
+
+/* 一行里多个复选框：不按字段宽度撑开，也不让文字折行 */
+.settings-content>.row.check-row label {
+  flex:0 1 auto!important;
+  white-space:nowrap
+}
+
+.settings-content>.row>.meta {
+  flex-basis:180px!important
+}
+
+.settings-content>.row input[type=number] {
+  min-width:80px
+}
+
+@media(max-width:760px) {
+  .settings-content {
+    padding:8px 12px 16px
+  }
+}
+
+@media(max-width:760px) {
+  .settings-group summary {
+    padding:14px;
+    font-size:12px
+  }
+}
+
+@media(max-width:760px) {
+  .settings-content>.row {
+    gap:10px
+  }
+}
+
+@media(max-width:760px) {
+  .settings-content>.row label {
+    flex-basis:130px!important
+  }
+}
+
+.settings-group {
+  overflow:hidden
+}
+
+.settings-group summary {
+  position:relative;
+  transition:background .18s ease,color .18s ease;
+  padding-right:42px
+}
+
+.settings-group summary::after {
+  content:"";
+  position:absolute;
+  right:20px;
+  top:50%;
+  width:7px;
+  height:7px;
+  margin-top:-5px;
+  border-right:1.6px solid var(--muted-soft);
+  border-bottom:1.6px solid var(--muted-soft);
+  transform:rotate(45deg);
+  transition:transform .22s ease
+}
+
+.settings-group[open] summary::after {
+  transform:rotate(-135deg)
+}
+
+.settings-group[open] summary {
+  background:var(--surface-open)
+}
+
+/* 非卡片折叠（collapseHtml 的 plain）：去掉外框与底色，只留一行可点的小标题。
+   用在卡片内部的分类分组，以及详情页的附注段（原始声明这类）。 */
+.settings-group.is-plain {
+  border:0;
+  border-radius:0;
+  background:none;
+  margin-top:0;
+  overflow:visible;
+  content-visibility:visible
+}
+
+.settings-group.is-plain summary {
+  min-height:34px;
+  padding:6px 26px 6px 0;
+  font-size:12px;
+  font-weight:600;
+  letter-spacing:.02em;
+  color:var(--muted)
+}
+
+.settings-group.is-plain[open] summary {
+  background:none;
+  border-bottom:1px solid var(--border-subtle);
+  border-radius:0
+}
+
+.settings-group.is-plain summary::after {
+  right:4px;
+  margin-top:-4px;
+  width:6px;
+  height:6px
+}
+
+.settings-group.is-plain .settings-content {
+  padding:12px 0 0
+}
+
+/* 相邻的 plain 分组（卡内分类）之间留出层次，不靠每页自己加间距。 */
+.settings-group.is-plain + .settings-group.is-plain {
+  margin-top:18px
+}
+
+/* 折叠面板里再套一层的小折叠：分隔线 + 收起自带箭头，内容与外层左对齐 */
+.settings-sub {
+  border-top:1px dashed var(--border-subtle);
+  margin-top:10px;
+  padding-top:8px
+}
+
+.settings-sub>summary {
+  padding:0;
+  color:var(--muted);
+  font-size:12px;
+  list-style:none;
+  cursor:pointer
+}
+
+.settings-sub>summary::after {
+  display:none
+}
+
+.settings-sub[open]>summary {
+  background:transparent;
+  border-bottom:0
+}
+
+.settings-sub>summary::-webkit-details-marker {
+  display:none
+}
+
+.settings-sub>.settings-content {
+  padding:0
+}

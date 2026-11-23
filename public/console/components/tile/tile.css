@@ -1,0 +1,109 @@
+/* 磁贴：列表、选中态、图标与操作区的紧凑展示。 */
+
+
+/* 插件卡补充：public/console/components/tile/tile.js */
+.tile-tags {
+  gap:6px;
+  margin-top:8px
+}
+
+.tile--interactive {
+  cursor:pointer
+}
+
+.tile--interactive:focus-visible {
+  outline:2px solid var(--accent);
+  outline-offset:2px
+}
+
+
+/* ================= 人格与提示词编辑 ================= */
+
+/* 通用 tile 列表：人格卡、插件卡共用同一套间距，避免各页自造网格 */
+.tile-list {
+  display:grid;
+  grid-template-columns:repeat(auto-fill,minmax(min(260px,100%),1fr));
+  gap:10px;
+  margin:10px 0 4px
+}
+
+.tile {
+  display:flex;
+  flex-direction:column;
+  gap:5px;
+  align-items:flex-start;
+  text-align:left;
+  padding:13px 15px;
+  border-radius:11px;
+  border:1px solid var(--border-chip);
+  background:var(--surface-subtle)
+}
+
+.tile:hover {
+  border-color:var(--accent-border-hover);
+  background:var(--surface-hover)
+}
+
+.tile.active {
+  border-color:var(--accent-border-active);
+  background:var(--accent-soft-bg)
+}
+
+.tile-head {
+  display:flex;
+  align-items:center;
+  gap:8px;
+  flex-wrap:wrap
+}
+
+/* 图标位：没传自定义图标时显示标题首字（.is-default），结构不因有无图标而分叉。 */
+.tile-icon {
+  flex:none;
+  display:inline-flex;
+  align-items:center;
+  justify-content:center;
+  width:36px;
+  height:36px;
+  overflow:hidden;
+  border:1px solid var(--border-chip);
+  border-radius:var(--radius-sm);
+  background:var(--surface);
+  color:var(--text-strong);
+  font-size:14px;
+  font-weight:600;
+  line-height:1
+}
+
+.tile-icon.is-default {
+  color:var(--muted);
+  background:var(--surface-chip)
+}
+
+.tile-icon img {
+  display:block;
+  width:100%;
+  height:100%;
+  object-fit:cover
+}
+
+.tile-head strong {
+  font-size:13px;
+  color:var(--text-strong);
+  font-weight:600
+}
+
+.tile small {
+  font-size:11px;
+  color:var(--muted-soft);
+  overflow-wrap:anywhere
+}
+
+/* 卡片底部操作区：同一行卡片高度不一时，按钮也压在同一条基线上。 */
+.tile-actions {
+  display:flex;
+  flex-wrap:wrap;
+  gap:6px;
+  width:100%;
+  margin-top:auto;
+  padding-top:10px
+}

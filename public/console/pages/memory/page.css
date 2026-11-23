@@ -43,7 +43,7 @@
 .memory-provider-head code { font-size: 12px; color: var(--muted); }
 .memory-provider-head .meta { margin-left: auto; }
 
-/* 本机记忆：会话表与条目表都复用通用表格组件，标签复用 .page-tabs，不再另定义样式。 */
+/* 本机记忆：会话表与条目表都复用通用表格组件，标签用 components/tabs，不再另定义样式。 */
 
 @media (max-width: 1100px) {
   .memory-provider-head .meta { margin-left: 0; }

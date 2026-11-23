@@ -151,7 +151,7 @@
 
 ### 1.33 图标按钮 hover 时「跳出输入框」：全局 `transform` 顶掉了居中
 
-日期框右侧的日历按钮用 `top:50%; transform:translateY(-50%)` 居中，看上去正常；一 hover 就往下掉半格、背景方块溢出输入框。原因不在组件，而是 `components.css` 里那条老规则：
+日期框右侧的日历按钮用 `top:50%; transform:translateY(-50%)` 居中，看上去正常；一 hover 就往下掉半格、背景方块溢出输入框。原因不在组件，而是 `base.css` 里那条按钮规则：
 
 ```css
 button:not(.nav-item):hover:not(:disabled) { transform: translateY(-1px) }
@@ -198,7 +198,7 @@ return fieldShell({ id, label, required, control: `<div class="field-inline" rol
 
 ### 1.38 分栏页的标签条必须和内容同一张卡；工具条也要进规格文件
 
-`slang` 页第一次重写时，把 4 个 `.slang-tab` 留在页头卡、三个分栏面板放进下一张「词库」卡。功能没问题，但视觉上标签被卡片边界切断，用户第一眼就是「标签页和内容断开了」。分栏页的正确结构是：**标题卡只放 h2/说明，标签条和它的面板同卡**，并用页内样式把标签条贴到内容顶部（`.card > .slang-tabs { margin: 10px 0 0 }`）。
+`slang` 页第一次重写时，把 4 个 `.tabs-tab` 留在页头卡、三个分栏面板放进下一张「词库」卡。功能没问题，但视觉上标签被卡片边界切断，用户第一眼就是「标签页和内容断开了」。分栏页的正确结构是：**标题卡只放 h2/说明，标签条和它的面板同卡**，并用页内样式把标签条贴到内容顶部（`.card > .tabs { margin: 10px 0 0 }`）。
 
 另一个坑：分栏标签、批量操作条、「手动添加」这类工具条也是手写控件，留在 `page.html` 会被棘轮拦住（slang 第一次重写后仍是 17 个）。做法是把它写进 `fields.js` 的 `html` 规格，由 `renderFields` 注入：
 
@@ -277,7 +277,7 @@ await page.locator('#slangConfirmedList tbody tr:not([hidden])').count()
 
 ### 1.48 表格迁移时，页面级的表结构 class 与折叠样式会一起丢
 
-「管理行为」页的可折叠分组表（`tr.group-row` + `tr.group-child`）在迁移后不能折叠、样式也没了。原因是折叠的交互与样式都挂在 `.tool-log-table` 这个页面级作用域上（`css/components.css` 里 `.tool-log-table tr.group-row {…}`、`.tool-log-table tr.group-child.hidden { display:none }`），而迁移后的 `#behaviorsBridge` 是组件产出的裸 `<table>`，既没有 `.table-wrap` 也没有 `.tool-log-table`：类名不匹配 → 组行没有底色/三角旋转，`.hidden` 也没有 `display:none`，点了等于没反应。原来自写的 click 处理器还在，但切的是 `hidden` 类，而类被样式忽略。
+「管理行为」页的可折叠分组表（`tr.group-row` + `tr.group-child`）在迁移后不能折叠、样式也没了。原因是折叠的交互与样式都挂在 `.tool-log-table` 这个页面级作用域上（现归 `components/table/table.css`：`.table-wrap tr.group-row {…}`、`.table-wrap tr.group-child.hidden { display:none }`），而迁移后的 `#behaviorsBridge` 是组件产出的裸 `<table>`，既没有 `.table-wrap` 也没有 `.tool-log-table`：类名不匹配 → 组行没有底色/三角旋转，`.hidden` 也没有 `display:none`，点了等于没反应。原来自写的 click 处理器还在，但切的是 `hidden` 类，而类被样式忽略。
 
 **规则**：凡是「表格结构 + 交互」的能力，都归 `components/table`，页面只提供数据。
 - 分组折叠用 `groupedTableHtml({ columns, groups, openIndex })` + `initGroupedTables(root)`，组行带 `role="button"` / `aria-expanded`，键盘回车与空格也能切换；页面不要再手拼 `tr.group-row`、不要再写 `.hidden` 切换。
@@ -448,9 +448,9 @@ MCP 编辑弹窗出现过三个问题：底栏「取消 / 测试连接」顺序�
 
 ### 1.76 `th[data-w]` 是白名单：写未登记的列宽看起来「没生效」
 
-黑话表格一开始把列宽写成 `56 / 52 / 96 / 190 / 145 / 270`，实际渲染出来每列都是 140：`table-layout:fixed` 下，`th[data-w="…"]` 只有 `components.css` 里登记过的值才有 `width` 规则（44/60/70/80/84/90/92/100/110/118/120/140/150/160/170/180/200/220/260/300/320），未登记的值拿不到宽度，剩余空间被平均分摊。
+黑话表格一开始把列宽写成 `56 / 52 / 96 / 190 / 145 / 270`，实际渲染出来每列都是 140：`table-layout:fixed` 下，没写进 `colgroup` 的列拿不到宽度，剩余空间被平均分摊。
 
-**规则**：先查 `components.css` 的 `th[data-w]` 白名单，只从这里取值；确实需要新宽度就先把规则加进白名单，再在页面里用。列宽总和要等于内容区宽度（当前 1070），否则会出现横向滚动或平均分摊。
+**规则**：列宽由 `tableHtml` 的 `columns[].width` 交给 `colgroup` 表达；总和要等于内容区宽度（当前 1070），否则会出现横向滚动或平均分摊。
 
 ### 1.77 表格的主操作走 `dataTableHtml({actions})`，不要再放在卡片头
 
@@ -462,7 +462,7 @@ MCP 编辑弹窗出现过三个问题：底栏「取消 / 测试连接」顺序�
 
 ### 1.79 图标按钮没有通用类，按页定义一块方形样式
 
-项目里没有 `.btn-icon` 的基础样式（`components.css` 只有 `:not(.btn-icon)` 的排除选择器），时段表格、概览页都是按页写 `width:36px;height:var(--control-h,40px);border:1px solid transparent;border-radius:8px`，hover 变 `--err` + `--danger` 底。黑话表沿用同一套（`.slang-list .row-actions .btn-icon`），**不要**给全局加一个 `.btn-icon` 然后指望各页自动对齐。
+项目里没有 `.btn-icon` 的基础样式（`base.css` 只有 `:not(.btn-icon)` 的排除选择器），时段表格、概览页都是按页写 `width:36px;height:var(--control-h,40px);border:1px solid transparent;border-radius:8px`，hover 变 `--err` + `--danger` 底。黑话表沿用同一套（`.slang-list .row-actions .btn-icon`），**不要**给全局加一个 `.btn-icon` 然后指望各页自动对齐。
 
 ### 1.80 会持续增加的「多选集合」不要逐项铺在单元格里，用摘要 + 弹窗
 
@@ -490,7 +490,7 @@ MCP 编辑弹窗出现过三个问题：底栏「取消 / 测试连接」顺序�
 
 ### 1.84 别用元素选择器（`button`）承载控件几何
 
-上一轮为了让裸按钮和 `.btn` 同高，把 `height:40px`、`inline-flex`、`justify-content:center` 直接写在 `button` 上。结果侧栏 `.nav-item`、标签页 `.page-tab` 也是 `button`：导航文字从左侧对齐变成居中（看着像「缩进乱了」），标签页的计数与下划线也被 40px 盒子的基线带偏。
+上一轮为了让裸按钮和 `.btn` 同高，把 `height:40px`、`inline-flex`、`justify-content:center` 直接写在 `button` 上。结果侧栏 `.nav-item`、标签页 `.tabs-tab` 也是 `button`：导航文字从左侧对齐变成居中（看着像「缩进乱了」），标签页的计数与下划线也被 40px 盒子的基线带偏。
 
 **规则**：元素选择器只给中性外观（背景、边框、圆角、基础 padding）；控件几何（高度、flex 居中、左右 padding）只挂在语义类上（`.btn`、`.btn.small`、`button.small`、`button.primary`、`button.danger`）。导航、标签页、卡片这类「长相像按钮但不是控件」的组件，永远不要被控件标尺接管。
 
@@ -563,7 +563,7 @@ MCP 编辑弹窗出现过三个问题：底栏「取消 / 测试连接」顺序�
 
 ### 1.94 `display:contents` 容器里的块要自己写 `grid-column: 1 / -1`
 
-二级页外壳 `.platform-detail` 用 `display:contents` 把页头、标签条、分节栈直接交给 `main` 的两列网格；页头与分节栈没写 `grid-column` 时会掉进第一列，被挤成半宽（`.page-tabs` 的已在 `components.css` 里）。
+二级页外壳 `.platform-detail` 用 `display:contents` 把页头、标签条、分节栈直接交给 `main` 的两列网格；页头与分节栈没写 `grid-column` 时会掉进第一列，被挤成半宽（`.tabs` 的已在 `components/tabs/tabs.css` 里）。
 
 **规则**：凡是用 `display:contents` 的页面外壳，里层每个「应整行」的块都显式写 `grid-column: 1 / -1`；不要靠父容器 `flex` 堆叠——那会让整块掉进网格的一列。页头（`components/detail-head`）的这条已写进组件自己的 CSS：多个二级页共用一份，不再各页复写。
 

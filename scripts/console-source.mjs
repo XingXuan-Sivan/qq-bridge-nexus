@@ -13,8 +13,9 @@ export function consoleSourcePaths(root = ROOT) {
     dir,
     index: path.join(dir, 'index.html'),
     cssDir,
-    // 样式按加载顺序列出：tokens → base → layout → components → utilities。
-    css: ['tokens.css', 'base.css', 'layout.css', 'grid.css', 'components.css', 'utilities.css'].map((name) => path.join(cssDir, name)),
+    // 全局层按加载顺序列出：tokens → base → layout → grid → utilities；
+    // 组件与页面样式由 consoleComponentFiles / consolePageDirs 追加在后。
+    css: ['tokens.css', 'base.css', 'layout.css', 'grid.css', 'utilities.css'].map((name) => path.join(cssDir, name)),
     jsDir: path.join(dir, 'js'),
     js: path.join(dir, 'js', 'app.js'),
     pagesDir: path.join(dir, 'pages'),

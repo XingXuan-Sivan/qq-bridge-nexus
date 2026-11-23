@@ -26,6 +26,7 @@ import { detailHeadHtml } from '../../components/detail-head/detail-head.js';
 import { detailCardsHtml, detailPanelHtml, detailSectionHtml } from '../../components/detail-panel/detail-panel.js';
 import { keyValueHtml } from '../../components/key-value/key-value.js';
 import { dataTableHtml, initDataTables } from '../../components/table/table.js';
+import { tabsHtml } from '../../components/tabs/tabs.js';
 import { bindSwitches, formCallout, getSwitch, inlineActions, renderFields } from '../../components/form/form.js';
 import { hasSchemaFields, readSchemaPatch, schemaFields } from '../../components/form/schema.js';
 import { mountPromptCard } from '../../components/prompt-card/prompt-card.js';
@@ -676,9 +677,7 @@ function shell(item) {
         backLabel: '返回平台清单',
       })}
       ${promiseText ? `<p class="platform-promise">${esc(promiseText)}</p>` : ''}
-      <div class="page-tabs" role="tablist">
-        ${tabs.map((t) => `<button class="page-tab${t.id === tab ? ' active' : ''}" type="button" role="tab" aria-selected="${t.id === tab}" data-platform-tab="${t.id}">${esc(t.label)}</button>`).join('')}
-      </div>
+      ${tabsHtml({ compact: true, active: tab, attr: 'data-platform-tab', label: '平台详情分段', items: tabs })}
       <div class="detail-body" data-platform-panel-body></div>`,
     })}
     </div>`;

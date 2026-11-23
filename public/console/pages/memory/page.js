@@ -6,6 +6,7 @@ import { tableHtml, dataTableHtml, initDataTables } from '../../components/table
 import { getCurrentPage, onPageRefresh } from '../../js/router.js';
 import { bindSwitches, getSwitch, renderFields, setSwitch } from '../../components/form/form.js';
 import { closeModal, openModal, wireModal } from '../../components/modal/modal.js';
+import { initTabs } from '../../components/tabs/tabs.js';
 import { alertBox, confirmBox } from '../../components/message-box/message-box.js';
 import { MEMORY_FIELDS } from './fields.js';
 import { cardHtml } from '../../components/card/card.js';
@@ -167,6 +168,7 @@ let sessionCache = [];
 
 const CATEGORY_LABEL = { topic: '话题', thought: '想法', impression: '印象', rule: '规则' };
 const CATEGORY_COUNT_KEY = { topic: 'topics', thought: 'thoughts', impression: 'impressions', rule: 'rules' };
+let localTabs = null;
 
 function localKey() {
   return localSessionKey;
@@ -320,14 +322,10 @@ function localRows() {
 
 function renderLocalTabs() {
   const counts = (localView && localView.counts) || {};
-  document.querySelectorAll('#memoryLocalTabs [data-mem-cat]').forEach((btn) => {
-    const cat = btn.dataset.memCat;
-    const active = cat === localCategory;
-    btn.classList.toggle('active', active);
-    btn.setAttribute('aria-selected', active ? 'true' : 'false');
-    const slot = btn.querySelector(`[data-mem-count="${cat}"]`);
-    if (slot) slot.textContent = String(Number(counts[CATEGORY_COUNT_KEY[cat]]) || 0);
-  });
+  for (const [cat, key] of Object.entries(CATEGORY_COUNT_KEY)) {
+    localTabs?.setCount(cat, Number(counts[key]) || 0);
+  }
+  localTabs?.select(localCategory, { emit: false });
 }
 
 function renderLocal() {
@@ -712,11 +710,12 @@ export function init() {
   document.getElementById('memToolsSave')?.addEventListener('click', saveTools);
   document.getElementById('memIngestSave')?.addEventListener('click', saveIngest);
 
-  document.getElementById('memoryLocalTabs')?.addEventListener('click', (event) => {
-    const button = event.target.closest('[data-mem-cat]');
-    if (!button) return;
-    localCategory = button.dataset.memCat;
-    renderLocal();
+  localTabs = initTabs(document.getElementById('memoryLocalTabs'), {
+    attr: 'data-mem-cat',
+    onChange: (cat) => {
+      localCategory = cat;
+      renderLocal();
+    },
   });
 
   document.getElementById('memoryLocalTable')?.addEventListener('click', (event) => {

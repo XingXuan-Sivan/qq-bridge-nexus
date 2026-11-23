@@ -1,14 +1,20 @@
-// 黑话词库页的字段规格（2026-11-07 迁移）。
+// 黑话词库页的字段规格。
 // - config：黑话系统参数，折叠在 settings-group 里；
 // - add：手动添加词条的表单，宿主在 index.html 的 #slangAddOverlay 弹窗里；
 // - tabs / bar*：分栏切换与三个分栏的批量操作条，用 html 原样注入（它们不是字段，是工具栏）。
 // 约定：字段用 name（renderFields 拿它当控件 id），动作项用 id/label/variant。
-const TABS_HTML = `<div class="slang-tabs">
-  <button class="slang-tab active" type="button" data-slang-tab="candidate" title="还没有含义 / 用法 / 示例的候选">候选词-待研究 <span class="meta" id="slangCountPending"></span></button>
-  <button class="slang-tab" type="button" data-slang-tab="researched" title="已有含义 / 用法 / 示例（研究结果或手填），等你确认或拒绝">候选词-已研究 <span class="meta" id="slangCountResearched"></span></button>
-  <button class="slang-tab" type="button" data-slang-tab="confirmed">已确认</button>
-  <button class="slang-tab" type="button" data-slang-tab="rejected">已拒绝</button>
-</div>`;
+import { tabsHtml } from '../../components/tabs/tabs.js';
+
+const TABS_HTML = tabsHtml({
+  attr: 'data-slang-tab',
+  label: '黑话词库分栏',
+  items: [
+    { id: 'candidate', label: '候选词-待研究', title: '还没有含义 / 用法 / 示例的候选', count: 0 },
+    { id: 'researched', label: '候选词-已研究', title: '已有含义 / 用法 / 示例（研究结果或手填），等你确认或拒绝', count: 0 },
+    { id: 'confirmed', label: '已确认' },
+    { id: 'rejected', label: '已拒绝' },
+  ],
+});
 
 const bar = (status, buttons) => `<div class="slang-bar">
   ${buttons}

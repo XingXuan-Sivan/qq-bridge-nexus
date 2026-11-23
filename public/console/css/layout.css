@@ -1,4 +1,4 @@
-/* 布局层：三容器外壳、侧栏、顶栏、主区、页面标题与指标条（3.3 第二步：从 app.css 按连续区间拆出，加载顺序 base → layout → components） */
+/* 布局层：三容器外壳、侧栏、顶栏、主区、页面标题、指标条与网格。加载顺序 base → layout → 各组件样式 → 页面样式。 */
 .sidebar {
   grid-column:1;
   grid-row:1 / span 2;
@@ -184,7 +184,7 @@
   align-items:center;
   gap:14px
 }
-/* .status-badge 的完整定义在 css/components.css（顶栏与页面共用同一份）。 */
+/* .status-badge 的完整定义在 components/form/form.css（顶栏与页面共用同一份）。 */
 .icon-button {
   font-size:23px;
   border:1px solid var(--card-border);
@@ -233,7 +233,7 @@ h1 {
   position:relative;
   flex:0 0 238px
 }
-/* 输入框外观与页面内搜索框共用同一条规则：components.css 的 `.search-wrap input,input.search-box`。 */
+/* 输入框外观由搜索框组件负责（components/search-box/search-box.css 的 input.search-box），这里只放容器定位。 */
 .search-results {
   /* 候选框会由 JS 挂到 body 上并改 fixed：`.page-heading` 有 transform，
      留在原地会被困在它的层叠上下文里，永远盖不过后面的卡片。 */
@@ -333,4 +333,476 @@ button.metric {
    只按内容形态给修饰，不按格子 id 写特例 —— 新增指标格不需要再加样式分支。 */
 .metric strong.is-text {
   font-size:19px
+}
+
+/* 页面骨架：网格与页面级容器。卡片、折叠组、标签、提示条、表格与弹窗各自在 components/ 下。 */
+.grid {
+  display:grid;
+  grid-template-columns:repeat(2,minmax(0,1fr));
+  gap:22px;
+  align-items:start
+}
+
+.span-all {
+  grid-column:1/-1
+}
+
+/* 多卡片页面：宿主用 display:contents，让注入的 section 直接成为 main 的网格项——
+   注入前后布局完全一致，不需要给宿主再套一层卡片。 */
+.page-stack {
+  display:contents
+}
+
+.page-stack[hidden] {
+  display:none
+}
+
+.page-footer {
+  display:flex;
+  justify-content:space-between;
+  gap:12px;
+  font-size:10px;
+  color:var(--muted-soft);
+  margin-top:38px;
+  border-top:1px solid var(--card-border);
+  padding-top:18px
+}
+
+.search-highlight {
+  outline:3px solid var(--focus-ring-modal)!important;
+  outline-offset:5px
+}
+
+@media(min-width:1500px) {
+  main {
+    padding-top:46px
+  }
+}
+
+@media(max-width:1180px) {
+  body {
+    grid-template-columns:210px minmax(0,1fr)
+  }
+}
+
+@media(max-width:1180px) {
+  .sidebar {
+    padding-left:12px;
+    padding-right:12px
+  }
+}
+
+@media(max-width:1180px) {
+  .topbar {
+    padding:0 26px
+  }
+}
+
+@media(max-width:1180px) {
+  main {
+    padding:28px 26px 20px
+  }
+}
+
+@media(max-width:1180px) {
+  .page-heading {
+    align-items:flex-start;
+    flex-direction:column;
+    gap:18px
+  }
+}
+
+@media(max-width:1180px) {
+  .search-wrap {
+    flex:none;
+    width:100%;
+    max-width:420px
+  }
+}
+
+@media(max-width:1180px) {
+  .search-results {
+    left:0;
+    width:100%
+  }
+}
+
+@media(max-width:1180px) {
+  .metric {
+    padding:0 17px
+  }
+}
+
+@media(max-width:1180px) {
+  .metric strong {
+    font-size:23px
+  }
+}
+
+@media(max-width:1180px) {
+  .metric strong.is-text {
+    font-size:17px
+  }
+}
+
+@media(max-width:760px) {
+  :root {
+    --topbar-h:54px
+  }
+}
+
+@media(max-width:760px) {
+  body {
+    grid-template-columns:minmax(0,1fr);
+    grid-template-rows:auto minmax(0,1fr)
+  }
+}
+
+@media(max-width:760px) {
+  .sidebar {
+    position:static;
+    grid-column:1;
+    grid-row:1;
+    height:auto;
+    padding:18px 16px 8px;
+    border-right:0;
+    border-bottom:1px solid var(--card-border);
+    overflow:visible;
+    display:block
+  }
+}
+
+@media(max-width:760px) {
+  .brand {
+    padding:0 4px 14px;
+    font-size:20px
+  }
+}
+
+@media(max-width:760px) {
+  .brand small {
+    font-size:10px
+  }
+}
+
+@media(max-width:760px) {
+  .brand-mark {
+    font-size:30px
+  }
+}
+
+@media(max-width:760px) {
+  .nav-label,.sidebar-bottom,.nav-icon,.nav-note,.nav-count {
+    display:none
+  }
+}
+
+@media(max-width:760px) {
+  .nav-item {
+    width:auto;
+    flex:none;
+    padding:9px 12px;
+    font-size:12px;
+    margin:0
+  }
+}
+
+@media(max-width:760px) {
+  .workspace {
+    grid-column:1;
+    grid-row:2
+  }
+}
+
+@media(max-width:760px) {
+  .topbar {
+    padding:0 20px
+  }
+}
+
+@media(max-width:760px) {
+  .breadcrumb {
+    font-size:11px
+  }
+}
+
+@media(max-width:760px) {
+  .topbar-actions {
+    gap:8px
+  }
+}
+
+@media(max-width:760px) {
+  .icon-button {
+    width:28px;
+    height:28px;
+    font-size:20px
+  }
+}
+
+@media(max-width:760px) {
+  main {
+    padding:26px 18px 18px
+  }
+}
+
+@media(max-width:760px) {
+  .page-heading {
+    margin-bottom:24px
+  }
+}
+
+@media(max-width:760px) {
+  h1 {
+    font-size:25px
+  }
+}
+
+@media(max-width:760px) {
+  .page-heading p {
+    font-size:12px
+  }
+}
+
+@media(max-width:760px) {
+  .eyebrow {
+    font-size:9px
+  }
+}
+
+@media(max-width:760px) {
+  .search-wrap {
+    max-width:none
+  }
+}
+
+@media(max-width:760px) {
+  .overview-summary {
+    grid-template-columns:repeat(2,minmax(0,1fr));
+    padding:0;
+    margin-bottom:18px
+  }
+}
+
+@media(max-width:760px) {
+  .metric {
+    padding:18px;
+    border-bottom:1px solid var(--card-border);
+    min-height:122px
+  }
+}
+
+@media(max-width:760px) {
+  .metric:nth-child(2) {
+    border-right:0
+  }
+}
+
+@media(max-width:760px) {
+  .metric:nth-child(4) {
+    border-right:0
+  }
+}
+
+@media(max-width:760px) {
+  .metric:nth-child(3) {
+    border-bottom:0
+  }
+}
+
+@media(max-width:760px) {
+  .metric:nth-child(5) {
+    border-bottom:0
+  }
+}
+
+@media(max-width:760px) {
+  .metric strong {
+    font-size:24px;
+    margin:5px 0 2px
+  }
+}
+
+@media(max-width:760px) {
+  .metric strong.is-text {
+    font-size:18px
+  }
+}
+
+@media(max-width:760px) {
+  .metric small {
+    font-size:10px
+  }
+}
+
+@media(max-width:760px) {
+  .grid {
+    grid-template-columns:1fr;
+    gap:18px
+  }
+}
+
+@media(max-width:760px) {
+  .page-footer {
+    margin-top:26px;
+    font-size:9px;
+    flex-wrap:wrap
+  }
+}
+
+@media(max-width:760px) {
+  .search-results {
+    max-width:100%
+  }
+}
+
+@media(prefers-reduced-motion:reduce) {
+  html {
+    scroll-behavior:auto
+  }
+}
+
+@media(prefers-reduced-motion:reduce) {
+  * {
+    transition:none!important
+  }
+}
+
+
+/* ================= 背景动效（纯装饰，不参与布局） ================= */
+.bg-decor {
+  position:fixed;
+  inset:0;
+  z-index:0;
+  overflow:hidden;
+  pointer-events:none
+}
+
+.bg-decor::before,
+.bg-decor::after {
+  content:"";
+  position:absolute;
+  border-radius:50%
+}
+
+.bg-decor::before {
+  width:58vmax;
+  height:58vmax;
+  left:-16vmax;
+  top:-20vmax;
+  background:radial-gradient(circle at 50% 50%,var(--decor-a),transparent 68%);
+  animation:decorDriftA 46s ease-in-out infinite alternate
+}
+
+.bg-decor::after {
+  width:50vmax;
+  height:50vmax;
+  right:-18vmax;
+  top:-10vmax;
+  background:radial-gradient(circle at 50% 50%,var(--decor-b),transparent 70%);
+  animation:decorDriftB 62s ease-in-out infinite alternate
+}
+
+/* 内容层必须浮在装饰层之上 */
+.workspace {
+  position:relative;
+  z-index:1
+}
+
+
+/* ================= 主题切换控件 ================= */
+#themeToggle {
+  font-size:16px
+}
+
+#themeToggle[aria-pressed="true"] {
+  background:var(--accent-soft-bg);
+  border-color:var(--accent-border-soft);
+  color:var(--accent-soft-fg)
+}
+
+
+/* ================= 对比度与层次 ================= */
+.sidebar {
+  border-right-color:var(--card-border)
+}
+
+.metric {
+  transition:background .18s ease,box-shadow .18s ease
+}
+
+.metric-link:hover {
+  background:var(--surface-hover)
+}
+
+.metric strong {
+  letter-spacing:-.6px
+}
+
+.nav-item.active {
+  box-shadow:inset 3px 0 0 var(--accent)
+}
+
+[data-page]:not([hidden]) {
+  animation:pageIn .26s ease both
+}
+
+.overview-summary,
+.page-heading {
+  animation:pageIn .3s ease both
+}
+
+/* .modal 的入场动画在 components/modal/modal.css。 */
+.search-results:not([hidden]) {
+  animation:pageIn .18s ease both
+}
+
+@media(prefers-reduced-motion:reduce) {
+  .bg-decor::before,
+  .bg-decor::after,
+  [data-page]:not([hidden]),
+  .overview-summary,
+  .page-heading,
+  .modal,
+  .search-results:not([hidden]) {
+    animation:none
+  }
+}
+
+/* ================= 侧栏与导航的响应式 ================= */
+@media(max-width:1180px) {
+  .sidebar-bottom {
+    padding-top:15px
+  }
+}
+
+@media(max-width:760px) {
+  #mainNav {
+    padding:0 4px 6px
+  }
+}
+
+@media(max-width:760px) {
+  #mainNav {
+    display:flex;
+    gap:5px;
+    overflow-x:auto;
+    overflow-y:visible;
+    padding-bottom:6px;
+    /* 横向滚动的导航不能把 14 项的 min-content 作为整页宽度往上顶 */
+    min-width:0
+  }
+}
+
+/* ================= 背景装饰的漂移 ================= */
+@keyframes decorDriftA {
+  from { transform:translate3d(0,0,0) scale(1) }
+  50% { transform:translate3d(3%,4%,0) scale(1.08) }
+  to { transform:translate3d(-2%,7%,0) scale(1.03) }
+}
+
+@keyframes decorDriftB {
+  from { transform:translate3d(0,0,0) scale(1.04) }
+  50% { transform:translate3d(-4%,3%,0) scale(1) }
+  to { transform:translate3d(2%,-3%,0) scale(1.09) }
 }

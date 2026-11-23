@@ -60,7 +60,7 @@ options: permissionLevelOptions(false),   // 永远只有前三档
 | --- | --- |
 | 颜色 / 间距 / 字号 / 圆角 / 控件高度 | `css/tokens.css`（只在令牌层加，不在页面里写数值） |
 | 一个组件自己的外观 | 该组件目录的 `xxx.css`（`split-view`、`table`、`modal`、`form`…） |
-| 全局共用的展示件（card / tile / tag / collapse / badge） | `css/components.css`（`tile` 与 `tag` 没有独立 css，就在这里） |
+| 全局共用的展示件（card / tile / tag / collapse / badge） | 各自的组件目录：`components/card`、`components/tile`、`components/tag`、`components/collapse`、`components/form`（badge） |
 | 这一页独有的装饰 | `pages/<id>/page.css` |
 
 页面 CSS 里**不许**覆盖 `.field-row` / `.field-control` / `.field-block` / `.table-toolbar` 等原语的 `display` / `grid-template-columns` / `height`，静态检查会拦。
@@ -145,7 +145,7 @@ tileHtml({
 - `icon` 省略时**照样渲染**图标块：`.tile-icon.is-default`，内容取标题首字（中文取首字符，英文取首字母大写），底色走 `--surface-subtle` + `--border-chip`。这样「预留图标位」在尚无自定义图标时就成立，DOM 结构不会因有无图标而分叉。
 - `icon.src` 有值时渲染 `<img>`；`icon.glyph` 有值时渲染文本。两者都给时以 `src` 为准。
 - 标题与徽标包进 `.tile-head-body`，`.tile-icon` 与它同处 `.tile-head` 的 flex 行（gap `--space-3`）。
-- 样式加在 `css/components.css` 紧邻 `.tile` 段（`tile` 无独立 css，遵循既有归属）。图标块 36×36、radius 10px，不改变卡片现有 padding 与栅格间距。
+- 样式加在 `components/tile/tile.css` 紧邻 `.tile` 段。图标块 36×36、radius 10px，不改变卡片现有 padding 与栅格间距。
 
 `tile` 现有使用者只有 `pages/persona/page.js:74` 与 `pages/plugins/page.js:275`，平台页将成为第三个；三处都不传 `icon` 即得到默认图标，无需各自改动。
 
@@ -350,7 +350,7 @@ modelCatalog:
 | # | 任务 | 落点 |
 | --- | --- | --- |
 | 1 | `--split-list-w` 变量化（默认 `minmax(272px, 348px)`）、`gap` 与圆角改走令牌、新增 `toolbar` 槽、删 `height` 参数与 `--split-height`/`data-fixed-height` | `components/split-view/{split-view.js,split-view.css}` |
-| 2 | `tileHtml` 增加 `icon` 与默认首字图标块、`.tile-head-body` | `components/tile/tile.js`、`css/components.css` |
+| 2 | `tileHtml` 增加 `icon` 与默认首字图标块、`.tile-head-body` | `components/tile/tile.js`、`components/tile/tile.css` |
 | 3 | `parsePageHash` / `sub`+`tab` 贯通 / `onPageRoute` / 事件 detail 扩展 | `js/router.js` |
 | 4 | 令牌债：`var(--line)`（mcp 1 处、plugins 2 处）改用 `--border-chip`；`var(--text-2)`（mcp 1 处）改用 `--muted`；`var(--danger)` 当文字色的 2 处（mcp）改用 `--danger-fg` | `pages/mcp/page.css`、`pages/plugins/page.css` |
 

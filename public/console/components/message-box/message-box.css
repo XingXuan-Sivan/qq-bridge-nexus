@@ -1,0 +1,43 @@
+/* 消息框：图标 + 标题 + 正文的居中提示块。 */
+
+.message-box-body {
+  display:flex;
+  align-items:flex-start;
+  gap:12px
+}
+
+.message-box-icon {
+  flex:none;
+  width:24px;
+  height:24px;
+  display:inline-flex;
+  align-items:center;
+  justify-content:center;
+  border-radius:50%;
+  font-size:13px;
+  background:var(--color-surface-2);
+  color:var(--text-secondary)
+}
+
+.message-box-icon--success {
+  background:var(--pill-green-bg);
+  color:var(--pill-green-fg)
+}
+
+.message-box-icon--warning {
+  background:var(--warn-bg);
+  color:var(--warn-fg)
+}
+
+.message-box-icon--danger {
+  background:var(--pill-red-bg);
+  color:var(--pill-red-fg)
+}
+
+.message-box-text {
+  margin:0;
+  font-size:13px;
+  line-height:1.7;
+  color:var(--text-secondary);
+  white-space:pre-wrap
+}

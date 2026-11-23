@@ -34,10 +34,13 @@ export function toOneBotSegments(segments) {
       case 'voice':
         // OneBot 的语音段叫 record；file 与 url 二选一，url 时按 QQ 的 http(s) 地址直传。
         return { type: 'record', data: data.file ? { file: String(data.file) } : { file: String(data.url ?? '') } };
-      case 'sticker':
-        // QQ 没有独立的贴纸段：贴纸就是图片。只有 id 没有图片地址时发不出去。
-        if (!data.url) throw segmentError('unsupported_segment', 'QQ 发贴纸需要图片地址（url），只有 id 无法发送');
-        return { type: 'image', data: { file: String(data.url) } };
+      case 'sticker': {
+        // QQ 没有独立的贴纸段：贴纸就是图片。图片引用可以是 http(s) 地址或 base64，
+        // 只有 id 时无从取图，只能拒绝。
+        const source = data.url || data.file;
+        if (!source) throw segmentError('unsupported_segment', 'QQ 发贴纸需要图片地址（url）或图片数据，只有 id 无法发送');
+        return { type: 'image', data: { file: String(source) } };
+      }
       case 'forward':
         if (!data.id) throw segmentError('unsupported_segment', 'QQ 只能按 id 转发既有合并转发（messages 形态需 send_forward_msg）');
         return { type: 'forward', data: { id: String(data.id) } };

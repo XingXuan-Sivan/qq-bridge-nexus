@@ -12309,9 +12309,36 @@ async function main() {
   function localFileOfSegment(segment) {
     const file = segment?.data?.file;
     if (typeof file !== 'string') return '';
-    const trimmed = file.trim();
+    let trimmed = file.trim();
     if (!trimmed || trimmed.startsWith('base64://') || trimmed.startsWith('data:') || /^https?:\/\//i.test(trimmed)) return '';
-    return trimmed.startsWith('file://') ? trimmed.slice('file://'.length) : trimmed;
+    if (trimmed.startsWith('file://')) {
+      try {
+        trimmed = decodeURIComponent(new URL(trimmed).pathname);
+      } catch {
+        trimmed = trimmed.slice('file://'.length);
+      }
+      // file:///C:/x 在 Windows 上 pathname 是 /C:/x，去掉多余的前导斜杠。
+      if (process.platform === 'win32') trimmed = trimmed.replace(/^\/([A-Za-z]:[\\/])/, '$1');
+    }
+    return trimmed;
+  }
+
+  /** 相对路径按当前会话工作区根解析：模型手里通常只有 outbox/ 相对位置。 */
+  function resolveOutboundPath(key, type, file) {
+    const root = workspaceFor(key).root;
+    const candidate = path.isAbsolute(file) ? file : path.resolve(root, file);
+    if (!fs.existsSync(candidate)) {
+      const error = new Error(`文件不存在：${candidate}。请传 media_save 返回的绝对路径，或当前会话工作区内的相对路径`);
+      error.code = 'file_not_found';
+      throw error;
+    }
+    const resolved = allowedRootsForSegment(key, type).map((base) => withinRoot(base, candidate)).find(Boolean);
+    if (!resolved) {
+      const error = new Error(`只能发当前会话工作区里的文件：${candidate}（用 media_save 先落到 outbox/）`);
+      error.code = 'workspace_escape';
+      throw error;
+    }
+    return resolved;
   }
 
   function withinRoot(basePath, filePath) {
@@ -12334,6 +12361,10 @@ async function main() {
     return roots;
   }
 
+  // 图片类在出站前内联成 base64：不依赖网关能否访问本机文件系统，换平台也成立。
+  // 视频/文件通常很大，保留绝对路径；语音库/临时文件同理。
+  const INLINE_OUTBOUND_TYPES = new Set(['image', 'sticker']);
+
   function normalizeOutboundSegments(key, segments) {
     if (!Array.isArray(segments) || segments.length === 0) throw new Error('要发的消息段不能为空');
     const limits = outboundLimits();
@@ -12347,18 +12378,21 @@ async function main() {
       const file = localFileOfSegment({ type, data });
       if (file) {
         // 语音会先经过音量处理产生临时文件；处理链自己保证过存在与时长，这里只做目录约束。
-        if (!fs.existsSync(file)) {
-          if (type !== 'voice' && type !== 'record') throw new Error(`文件不存在：${file}`);
+        if (!fs.existsSync(path.isAbsolute(file) ? file : path.resolve(workspaceFor(key).root, file))
+          && (type === 'voice' || type === 'record')) {
           return { type, data };
         }
-        const resolved = allowedRootsForSegment(key, type).map((root) => withinRoot(root, file)).find(Boolean);
-        if (!resolved) {
-          const error = new Error(`只能发当前会话工作区里的文件：${file}`);
-          error.code = 'workspace_escape';
-          throw error;
+        const resolved = resolveOutboundPath(key, type, file);
+        const size = fs.statSync(resolved).size;
+        totalBytes += size;
+        if (INLINE_OUTBOUND_TYPES.has(type)) {
+          data.file = `base64://${fs.readFileSync(resolved).toString('base64')}`;
+          // 内联之后不再保留外部地址，避免网关优先取 url 而绕开内联。
+          delete data.url;
+        } else {
+          data.file = resolved;
+          if (!String(data.name ?? '').trim() && (type === 'file' || type === 'video')) data.name = path.basename(resolved);
         }
-        totalBytes += fs.statSync(resolved).size;
-        data.file = resolved;
       }
       return { type, data };
     });

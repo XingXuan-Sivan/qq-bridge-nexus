@@ -11,7 +11,7 @@ import path from 'node:path';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 
-/** 桥接仓库自带的三个 stdio MCP server；工具清单由 tools/list 实测。 */
+/** 桥接仓库自带的 stdio MCP server；工具清单由 tools/list 实测。 */
 export const BUILTIN_MCP_SERVERS = [
   {
     id: 'snowluma-host',
@@ -30,6 +30,18 @@ export const BUILTIN_MCP_SERVERS = [
     name: 'snowluma-safe',
     file: 'src/mcp-snowluma-safe.js',
     note: '安全版 SnowLuma 工具集；工具名以 server 实际注册为准',
+  },
+  {
+    id: 'bridge-ext',
+    name: 'bridge-ext',
+    file: 'src/mcp-bridge-ext.js',
+    note: '扩展 Hub：外部 MCP 与技能的列举、说明与调用',
+  },
+  {
+    id: 'bridge-media',
+    name: 'bridge-media',
+    file: 'src/mcp-media.js',
+    note: '媒体工件：查看、读取、落盘到 outbox、按中立段发送',
   },
 ];
 

@@ -24,7 +24,7 @@ export const agentPlatform = 'dsh';
 const BUNDLE_NAMES = ['qq-agent-presets'];
 
 /** 由桥接托管的 MCP 条目 id：脚本对这些 id 拥有所有权，可安全地按 id 增删。 */
-const MANAGED_MCP_IDS = ['mcp-snowluma', 'mcp-snowluma-host', 'mcp-web-search-safe', 'mcp-bridge-ext'];
+const MANAGED_MCP_IDS = ['mcp-snowluma', 'mcp-snowluma-host', 'mcp-web-search-safe', 'mcp-bridge-ext', 'mcp-media'];
 
 /**
  * 没有指定 profile 时自动识别。
@@ -142,6 +142,7 @@ export async function install(ctx = {}) {
       'mcp-snowluma-host': { serverName: 'snowluma-host', script: path.join(REPO_ROOT, 'src', 'mcp-host-server.js') },
       'mcp-web-search-safe': { serverName: 'web-search-safe', script: path.join(REPO_ROOT, 'src', 'mcp-web-search-safe.js') },
       'mcp-bridge-ext': { serverName: 'bridge-ext', script: path.join(REPO_ROOT, 'src', 'mcp-bridge-ext.js') },
+      'mcp-media': { serverName: 'bridge-media', script: path.join(REPO_ROOT, 'src', 'mcp-media.js') },
     };
     let out = '# === qq-bridge MCP BEGIN ===\n';
     out += '# 由 scripts/install-agent-platform.mjs（dsh 适配器）维护；这段区块会被整体替换，请勿手工编辑内部条目。\n';

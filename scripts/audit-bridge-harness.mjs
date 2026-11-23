@@ -440,7 +440,7 @@ export async function bridgeHarness({ config = {}, savedState, files = {}, globa
       selfNickname = selfDisplayName.toLowerCase() || 'deepseek';
     },
     flushQueue: () => flushPromptQueues(), retireSession, sessions, getDshHealth, reconcileDshSessions, rebuildSession,
-    workspaceFor,
+    workspaceFor, normalizeOutboundSegments,
     profileModelOf, profileModelSignature, modelLabelForKey, ensureChatModel,
     behaviorOf,
     canEverRun: (k) => canEverRun(k, state),

@@ -45,7 +45,7 @@ QQ 客户端（机器人号）
    ⇅  DSH Web API（离线铸造 Cookie 鉴权）
 DSH（桌面版 desktop profile / 命令行版 web profile）
   ├─ agent preset：`bridge` 单份（群友与 owner 共用；已内置 qq-tool-restrict 守卫与 qq-approval-gate 闸门）
-  ├─ MCP：mcp-snowluma（src/mcp-snowluma-safe.js）、mcp-snowluma-host、mcp-web-search-safe
+  ├─ MCP：mcp-snowluma（src/mcp-snowluma-safe.js）、mcp-snowluma-host、mcp-web-search-safe、mcp-bridge-ext、mcp-media
   └─ 权限预设：条目名由 DSH 的权限目录给出（如 `read-only` / `workspace-write`），桥接不维护等级
 
 控制中心 127.0.0.1:3099（本仓库）管理上面的桥接、接口平台和本机的 QQ 后端程序：

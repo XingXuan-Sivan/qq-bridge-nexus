@@ -21,7 +21,7 @@
 | 缓存元数据缺 kind | `state/media-cache` 条目的 `kind` 是空串，控制台无法按类型统计 |
 | 派生件无处安放 | 抽出的帧、转写的文本只能临时拼在提示里，无法复用、无法清理、无法在后续轮次再取 |
 
-实施进度：M6 已修「缓存元数据缺 kind」与「存储目录」（工件存储 + `refs.json`）；M7 已修「直入能力没有按模态声明」（renderer `modalities` + 五档阶梯）；M8 已修「视频没有默认链路」（抽帧落 `derived/`，转写落 `transcript.txt`）；M9 已给出工件工具面（HTTP 四个端点 + `src/mcp-media.js`，部署侧注册 MCP 后生效）；M10 已收敛出站（`deliverSegments()` 统一出口、`/api/send/*` 接受 `segments`、QQ 补齐 `video` 能力）。
+实施进度：M6 已修「缓存元数据缺 kind」与「存储目录」（工件存储 + `refs.json`）；M7 已修「直入能力没有按模态声明」（renderer `modalities` + 五档阶梯）；M8 已修「视频没有默认链路」（抽帧落 `derived/`，转写落 `transcript.txt`）；M9 已给出工件工具面（HTTP 四个端点 + `src/mcp-media.js`，由安装器注册 `mcp-media`，重启 DSH 后生效）；M10 已收敛出站（`deliverSegments()` 统一出口、`/api/send/*` 接受 `segments`、QQ 补齐 `video` 能力）；M11-1/M11-3 已修「工具找不到」与「发不出文件」（安装器注册 + 出站相对路径与图片内联）。
 
 ### 1.1 视频复盘（2026-11-23 19:04，`qq:private:2897715886`）
 
@@ -158,21 +158,21 @@ state/media/
 
 ## 6. 出站链路（主动发文件）
 
-现状：发贴纸（`sendStickerV2`）、搜图（`sendImageBufferV2`）、语音库（`sendVoiceV2`）三个特例；`POST /api/send/*` 只收文本；`sendAction()` 只有内部调用者。
-
-目标：**一个出口，段数组入参**，所有主动发送走同一条路。
+已实现：贴纸、搜图、语音库三个特例都收敛到 `deliverSegments()`；`media_send` 与 `POST /api/send/*` 接受中立段数组，与文本走同一个 `sendAction()`。
 
 ```
-media_send({ segments: [ { kind: 'image'|'video'|'file'|'voice', source: { path } | { url } | { base64 }, name } ], replyTo?, to? })
-  → 路径校验（必须落在当前会话工作区根内）→ 大小/数量校验 → sendAction(address, segments)
-  → 平台能力降级（degradeSegments）→ 记录审计
+media_send({ segments: [ { type: 'image'|'video'|'file'|'voice', data: { file | url, name? } } ], replyToMessageId?, atUserId? })
+  → 路径归一（相对路径按会话工作区根解析）→ 允许根校验 → 大小/数量校验
+  → 图片/贴纸内联成 base64、file/video 缺 name 时补文件名
+  → sendAction(address, segments) → 平台能力降级 → 审计 media.send
 ```
 
 - **取件范围**：只允许当前会话绑定的工作区根（`workspaces/<id>` 或 `project`/`custom` 根）。跨会话、仓库源码、`state/`、家目录一律不可发。用户已定。
 - **大小与数量**：`media.outbound.maxBytes`（默认 25MB）、`maxItems`（默认 4）；超限拒绝并说明原因，不静默截断。
-- **平台能力**：段 → 平台能力由适配器声明；QQ 侧要补 `video`（OneBot `video` 段）与 `file`（群文件/私聊文件）两条，发不出去时降级为「文件」或文本链接，而不是假装成功。
+- **路径形态**：绝对路径与「相对当前会话工作区根」的路径都接受；相对路径让模型可以照抄 `media_save` 的返回值（`outbox/图.png`），不必自己拼绝对路径。
+- **内联规则**：`image`/`sticker` 在投递前读成本地字节并写成 `base64://…`，同时删掉 `url`——不依赖网关能否访问本机文件系统，换平台也成立。`video`/`file`/`voice` 体积可能很大，保留绝对路径；`file`/`video` 没给 `name` 时用文件名补，避免网关显示成一串哈希。
+- **平台能力**：段 → 平台能力由适配器声明；QQ 侧 `video` 按 OneBot 标准段声明，`file` 走同一段；发不出去时抛错而不是假装成功。
 - **群聊权限**：与普通文本**同一套判定**——谁能让它在这个会话说话，谁就能让它发文件；不额外加 `media.outbound.groups` 之类的开关。安全边界靠「取件只限当前会话工作区根」这一条，而不是靠文件类型。
-- 旧接口：`sendStickerV2`/`sendImageBufferV2`/`sendVoiceV2` 统一收敛到内部 `sendSegments(key, segments, opts)`，对外只留 `media_send` 与 `POST /api/send`（扩展为接受段数组）。
 
 ## 7. 平台与执行体映射
 

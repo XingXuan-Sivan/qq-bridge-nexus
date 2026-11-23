@@ -100,10 +100,13 @@ server.tool(
 
 server.tool(
   'media_send',
-  '用中立段发消息：text / image / voice / video / file / sticker。本地文件必须在当前会话工作区内（media_save 保存的 outbox 文件即可），也可直接传 http(s) 地址。需要会话令牌。',
+  '用中立段发消息：text / image / voice / video / file / sticker。'
+    + '本地路径可以是绝对路径，也可以是相对当前会话工作区根的路径（如 outbox/图.png）；'
+    + '图片与贴纸会自动内联，不依赖网关能否读本机文件；file / video 建议带 name。'
+    + '需要会话令牌。',
   {
     token: z.string().describe('当前会话令牌'),
-    segments: z.array(z.record(z.string(), z.unknown())).describe('消息段数组，例如 [{type:"image",data:{file:"outbox/图.png"}}]'),
+    segments: z.array(z.record(z.string(), z.unknown())).describe('消息段数组，例如 [{type:"image",data:{file:"outbox/图.png"}}] 或 [{type:"file",data:{file:"D:\\\\tmp\\\\报告.pdf",name:"报告.pdf"}}]'),
     replyToMessageId: z.union([z.string(), z.number()]).optional().describe('要引用的消息 id'),
     atUserId: z.string().optional().describe('要 @ 的群成员 QQ 号（仅群聊）'),
   },

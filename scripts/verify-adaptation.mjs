@@ -562,7 +562,7 @@ if (want('repo')) {
     const sub = JSON.parse(fs.readFileSync(path.join(ROOT, f), 'utf8'));
     check('repo', `${f} 的 version 与主包一致`, sub.version === pkgJson.version, `声明=${sub.version} 主包=${pkgJson.version}`);
   }
-  for (const f of ['src/mcp-snowluma-safe.js', 'src/mcp-host-server.js', 'src/mcp-web-search-safe.js', 'src/mcp-bridge-ext.js']) {
+  for (const f of ['src/mcp-snowluma-safe.js', 'src/mcp-host-server.js', 'src/mcp-web-search-safe.js', 'src/mcp-bridge-ext.js', 'src/mcp-media.js']) {
     const src = fs.readFileSync(path.join(ROOT, f), 'utf8');
     const derives = /import \{ productVersion \} from '\.\/lib\/pkg-version\.mjs';/.test(src)
       && /new McpServer\(\{[^}]*version:\s*productVersion\(\)/.test(src);
@@ -574,7 +574,8 @@ if (want('repo')) {
   // 不允许起子进程，不是文件有语法错。显式记为跳过，否则会输出一串假失败。
   const SYNTAX_FILES = [
     'src/bridge.js', 'src/mcp-snowluma-safe.js', 'src/mcp-host-server.js',
-    'src/mcp-web-search-safe.js', 'src/slang-learner.js', 'src/self-test.js',
+    'src/mcp-web-search-safe.js', 'src/mcp-bridge-ext.js', 'src/mcp-media.js',
+    'src/slang-learner.js', 'src/self-test.js',
     // 执行体适配层整目录纳入：新增平台 / 事件面 / 收集器时不必再回来改这份清单。
     ...srcFiles.map((file) => path.relative(ROOT, file).replace(/\\/g, '/'))
       .filter((rel) => rel.startsWith('src/agent-side/')),
@@ -632,9 +633,9 @@ if (want('deploy')) {
       const patchDoc = YAML.parse(fs.readFileSync(patchPath, 'utf8')) ?? [];
       const inserts = patchDoc.filter((e) => e?.insert).flatMap((e) => e.insert);
       const mcpEntries = inserts.filter((x) => String(x?.id ?? '').startsWith('mcp-'));
-      // 不断言"恰好 3 个"：那是旧实现的快照，每加一个 MCP 就会红一次（本机现在有 5 个，
-      // 包括 qq-ext 与 bridge-ext）。钉住的是**契约**：必需的三个在、且 id 不重复。
-      const REQUIRED_MCPS = ['mcp-snowluma', 'mcp-snowluma-host', 'mcp-web-search-safe'];
+      // 不断言"恰好几个"：那是旧实现的快照，每加一个 MCP 就会红一次。钉住的是**契约**：
+      // 桥接自己托管的几条都在（与 install.mjs 的 MANAGED_MCP_IDS 同源），且 id 不重复。
+      const REQUIRED_MCPS = ['mcp-snowluma', 'mcp-snowluma-host', 'mcp-web-search-safe', 'mcp-bridge-ext', 'mcp-media'];
       const mcpIds = mcpEntries.map((x) => x.id);
       check('deploy', 'profile patch 含桥接必需的 MCP 且 id 无重复',
         REQUIRED_MCPS.every((id) => mcpIds.includes(id)) && new Set(mcpIds).size === mcpIds.length,

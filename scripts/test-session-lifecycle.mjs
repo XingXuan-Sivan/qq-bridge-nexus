@@ -52,8 +52,11 @@ test('P0：启动对账发现会话目录与工作区不符时退役重建', asy
   const h = await bridgeHarness();
   h.setReady(true);
   const sessionId = await h.ensureSession(GROUP);
-  const root = h.calls.created[0].cwd;
-  assert.ok(root, '建会话时应带上工作区目录');
+  const created = h.calls.created[0];
+  assert.equal(created.workspaceId, 'fixture-workspace', '建会话时挂到工作区');
+  assert.equal(created.cwd, undefined, '有工作区时不再另传 cwd（执行体只接受其一）');
+  const root = h.workspaceFor(GROUP).root;
+  assert.ok(root, '工作区应当有目录');
   h.api.sessions.list = async () => ({ result: { ok: true, value: { items: [{ sessionId, cwd: root }] } } });
   let r = await h.reconcileDshSessions();
   assert.equal(r.online, 1);

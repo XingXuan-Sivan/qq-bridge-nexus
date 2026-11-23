@@ -1739,13 +1739,14 @@ function internalWorkspace(id, title) {
 }
 
 /**
- * 建会话时传给执行体的工作区参数：执行体声明了 `workspace` 能力就顺带归组，
- * 否则只给 `cwd`（ACP 没有工作区概念）。
+ * 建会话时传给执行体的工作区参数：执行体声明了 `workspace` 能力就给 `workspaceId`，
+ * 目录由执行体按工作区记录决定；否则只给 `cwd`（ACP 没有工作区概念）。
+ * 两者不能同时给——DSH 的 `sessions.create` 只接受其中一个。
  */
 async function workspaceBinding(port, target) {
   if (!port.supports('workspace')) return { cwd: target.root };
   const workspace = await port.ensureWorkspace(target);
-  return workspace.workspaceId ? { workspaceId: workspace.workspaceId, cwd: target.root } : { cwd: target.root };
+  return workspace.workspaceId ? { workspaceId: workspace.workspaceId } : { cwd: target.root };
 }
 
 /** 绑在这个工作区上的会话：档案里写了 id 才算，未写 = 跟随默认。 */

@@ -275,7 +275,15 @@ export async function bridgeHarness({ config = {}, savedState, files = {}, globa
       archiveSession: async ({ sessionId }) => { calls.archived.push(sessionId); return success({}); },
     },
     sessions: {
-      create: async (params) => { calls.created.push(params); return success({ sessionId: `fixture-${calls.created.length}` }); },
+      // 执行体的 session/create 只接受 workspaceId 或 cwd 之一，两者同给会被网关直接拒绝；
+      // 夹具照真实行为回错，免得建会话路径的回归在这里被静默放过。
+      create: async (params) => {
+        if (params?.workspaceId && params?.cwd) {
+          return { result: { ok: false, error: { code: 'gateway/bad-request', message: 'session.create accepts workspaceId or cwd, not both' } } };
+        }
+        calls.created.push(params);
+        return success({ sessionId: `fixture-${calls.created.length}` });
+      },
       // P0 对账：默认把本进程创建过的会话都算在线；测试可覆盖成空列表模拟 DSH 侧丢失。
       list: async () => success({ items: calls.created.map((_, index) => ({ sessionId: `fixture-${index + 1}` })) }),
       selectModel: async (params) => { calls.selectModels.push(params); return success({ selected: { provider: params?.provider ?? 'fixture', model: params?.model ?? 'fixture' } }); },
@@ -430,6 +438,7 @@ export async function bridgeHarness({ config = {}, savedState, files = {}, globa
       selfNickname = selfDisplayName.toLowerCase() || 'deepseek';
     },
     flushQueue: () => flushPromptQueues(), retireSession, sessions, getDshHealth, reconcileDshSessions, rebuildSession,
+    workspaceFor,
     profileModelOf, profileModelSignature, modelLabelForKey, ensureChatModel,
     behaviorOf,
     canEverRun: (k) => canEverRun(k, state),

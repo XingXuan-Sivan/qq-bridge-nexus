@@ -102,7 +102,7 @@ import { parseApprovalReply } from './admin/approval-reply.mjs';
 import { productVersion } from './lib/pkg-version.mjs';
 // 媒体管线（M2）：配置形状、缓存与注册表都是核心能力，平台只提供取数实现。
 import { budgetOf, normalizeMediaConfig, validateMediaConfig } from './media/config.mjs';
-import { createMediaCache } from './media/cache.mjs';
+import { createArtifactStore, ensureMediaRoots } from './media/artifact.mjs';
 import { createMediaRegistry } from './media/registry.mjs';
 import { qqResolver } from './media/resolvers/qq.mjs';
 import { httpResolver } from './media/resolvers/http.mjs';
@@ -8820,13 +8820,13 @@ async function main() {
           sendJson({ ok: true, inject });
           return;
         }
-        // ── 全局配置：媒体管线（config.media；策略、预算、组件与缓存） ───────────
+        // ── 全局配置：媒体管线（config.media；策略、预算、组件与存储） ───────────
         if (req.method === 'GET' && url.pathname === '/api/config/media') {
-          const { registry, cache } = mediaRuntime();
+          const { registry, store } = mediaRuntime();
           const components = registry.describeAll();
           const strategies = {};
           for (const kind of registry.kinds()) strategies[kind] = registry.registeredStrategies(kind);
-          sendJson({ ok: true, media: cfg.media, components, strategies, cache: await cache.stats() });
+          sendJson({ ok: true, media: cfg.media, components, strategies, storage: await store.stats() });
           return;
         }
         if (req.method === 'POST' && url.pathname === '/api/config/media') {
@@ -8842,19 +8842,26 @@ async function main() {
           file.media = result.config;
           atomicWriteJson(configFile, file);
           cfg.media = result.config;
-          const { cache } = mediaRuntime();
-          await cache.sweep({ days: cfg.media.cache.days }).catch(() => {});
-          log(`控制台：媒体配置已更新（默认策略 ${cfg.media.defaults.strategy}，预算 ${cfg.media.defaults.budget.maxItems} 项 / ${Math.round(cfg.media.defaults.budget.maxBytes / 1024)}KB / ${cfg.media.defaults.budget.maxPixels} 像素，缓存 ${cfg.media.cache.days} 天）`);
+          const { store } = mediaRuntime();
+          await store.sweep({
+            days: cfg.media.storage.days,
+            maxBytes: cfg.media.storage.maxBytes,
+          }).catch(() => {});
+          log(`控制台：媒体配置已更新（默认策略 ${cfg.media.defaults.strategy}，预算 ${cfg.media.defaults.budget.maxItems} 项 / ${Math.round(cfg.media.defaults.budget.maxBytes / 1024)}KB / ${cfg.media.defaults.budget.maxPixels} 像素，存储 ${cfg.media.storage.days} 天 / ${Math.round(cfg.media.storage.maxBytes / 1024 / 1024)}MB）`);
           sendJson({ ok: true, media: cfg.media });
           return;
         }
-        if (req.method === 'POST' && url.pathname === '/api/media/cache/clear') {
+        if (req.method === 'POST' && url.pathname === '/api/media/clear') {
           const body = await readBody();
           const kind = typeof body.kind === 'string' && body.kind ? body.kind : undefined;
-          const { cache } = mediaRuntime();
-          const result = await cache.clear({ kind });
-          log(`控制台：媒体缓存已清除 ${result.removed} 条${kind ? `（仅 ${kind}）` : ''}`);
-          sendJson({ ok: true, removed: result.removed });
+          const { store } = mediaRuntime();
+          const targets = await store.list({ kind, limit: 0 });
+          let removed = 0;
+          for (const meta of targets) {
+            if (await store.remove(meta.id)) removed += 1;
+          }
+          log(`控制台：媒体工件已清除 ${removed} 条${kind ? `（仅 ${kind}）` : ''}`);
+          sendJson({ ok: true, removed });
           return;
         }
         // ── 全局配置：默认权限条目与紧急关闭条目（config.permission） ───────────
@@ -12461,7 +12468,7 @@ async function main() {
    */
   async function mediaPartsFor(key, refs, { directed = true } = {}) {
     if (!Array.isArray(refs) || refs.length === 0) return { parts: [], hintText: '', inline: [] };
-    const { registry, cache } = mediaRuntime();
+    const { registry, store } = mediaRuntime();
     const base = capabilityOf(registry, 'dsh');
     const recorded = mediaCapabilityState()[mediaCapabilityKey()];
     const capability = recorded?.images === false ? { ...base, kinds: new Set() } : base;
@@ -12476,7 +12483,8 @@ async function main() {
       maxBytes: Number(cfg.media?.defaults?.budget?.maxBytes) || 0,
       maxPixels: Number(cfg.media?.defaults?.budget?.maxPixels) || 0,
     };
-    const fetchMedia = (ref) => materialize(ref, { registry, cache, config: limits })
+    const origin = { platform: platformOfKey(key), account: '', conversation: key, messageId: '' };
+    const fetchMedia = (ref) => materialize(ref, { registry, store, config: limits, origin })
       .catch((error) => ({ reason: String(error?.message ?? error) }));
     const parts = [];
     for (const item of plan.inline) {
@@ -17397,10 +17405,10 @@ async function main() {
   });
 
   /**
-   * 媒体管线的运行时：注册表（取数/处理/投递组件）+ 落盘缓存。
+   * 媒体管线的运行时：注册表（取数/处理/投递组件）+ 工件存储。
    *
-   * 注册表里只放「桥接自己知道怎么取」的组件；处理与投递组件由后续批次补齐。
-   * 缓存目录固定 `state/media-cache`，过期由唤醒路径与这里顺手清理。
+   * 注册表里只放「桥接自己知道怎么取」的组件；处理与投递组件按能力注册。
+   * 字节只落 `state/media`，过期与总量上限由 `sweep()` 在保存配置时顺带清理。
    */
   function mediaRuntime() {
     if (mediaRuntimeState) return mediaRuntimeState;
@@ -17426,9 +17434,17 @@ async function main() {
       ],
       renderers: [dshImageRenderer()],
     });
-    const cache = createMediaCache({ dir: path.join(STATE_DIR, 'media-cache') });
-    mediaRuntimeState = { registry, cache };
-    void cache.sweep({ days: cfg.media.cache.days }).catch(() => {});
+    const dir = path.join(STATE_DIR, 'media');
+    ensureMediaRoots(dir);
+    const store = createArtifactStore({
+      dir,
+      maxBytes: Number(cfg.media?.storage?.maxBytes) || undefined,
+    });
+    mediaRuntimeState = { registry, store };
+    void store.sweep({
+      days: cfg.media?.storage?.days,
+      maxBytes: cfg.media?.storage?.maxBytes,
+    }).catch(() => {});
     return mediaRuntimeState;
   }
 

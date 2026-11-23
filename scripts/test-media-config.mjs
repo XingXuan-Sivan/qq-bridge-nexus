@@ -20,11 +20,14 @@ function registry() {
   return reg;
 }
 
-test('默认配置：预算、缓存天数与空组件表', () => {
+test('默认配置：预算、存储天数与空组件表', () => {
   const config = defaultMediaConfig();
   assert.deepEqual(config.defaults.budget, { maxItems: 3, maxBytes: 8_000_000, maxPixels: 4_000_000 });
   assert.equal(config.defaults.strategy, 'auto');
-  assert.equal(config.cache.days, 3);
+  assert.equal(config.storage.days, 3);
+  assert.equal(config.storage.maxBytes, 512 * 1024 * 1024);
+  assert.deepEqual(config.derive.frames, { count: 6, width: 1280 });
+  assert.deepEqual(config.outbound, { maxBytes: 25 * 1024 * 1024, maxItems: 4 });
   assert.deepEqual(config.kinds, {});
   assert.deepEqual(config.transformers, {});
   assert.deepEqual(config.resolvers, {});
@@ -35,14 +38,15 @@ test('归一化：未知 kind 原样保留，数值收敛到区间', () => {
   const config = normalizeMediaConfig({
     defaults: { budget: { maxItems: 999, maxBytes: 1, maxPixels: 'x' } },
     kinds: { holo: { strategy: 'hint' }, image: { strategy: 'nope' } },
-    cache: { days: 99 },
+    storage: { days: 99, maxBytes: 1 },
   });
   assert.equal(config.defaults.budget.maxItems, 20);
   assert.equal(config.defaults.budget.maxBytes, 64 * 1024);
   assert.equal(config.defaults.budget.maxPixels, 4_000_000);
   assert.deepEqual(config.kinds.holo, { strategy: 'hint' }, '未知模态的配置必须保留');
   assert.equal(config.kinds.image, undefined, '未知策略被丢掉，不留下死配置');
-  assert.equal(config.cache.days, 30);
+  assert.equal(config.storage.days, 30);
+  assert.equal(config.storage.maxBytes, 64 * 1024 * 1024);
 });
 
 test('校验：未知 kind 通过，未知 transformer / resolver 拒绝', () => {
@@ -89,9 +93,9 @@ test('校验：策略必须是该模态支持的那几个', () => {
 
 test('校验：预算与缓存天数越界拒绝，并指出具体字段', () => {
   const cases = [
-    [{ cache: { days: 0 } }, 'media.cache.days'],
-    [{ cache: { days: 31 } }, 'media.cache.days'],
-    [{ cache: { days: 1.5 } }, 'media.cache.days'],
+    [{ storage: { days: 0 } }, 'media.storage.days'],
+    [{ storage: { days: 31 } }, 'media.storage.days'],
+    [{ storage: { days: 1.5 } }, 'media.storage.days'],
     [{ defaults: { budget: { maxItems: 21 } } }, 'media.defaults.budget.maxItems'],
     [{ defaults: { budget: { maxBytes: 1 } } }, 'media.defaults.budget.maxBytes'],
     [{ defaults: { budget: { maxPixels: -1 } } }, 'media.defaults.budget.maxPixels'],

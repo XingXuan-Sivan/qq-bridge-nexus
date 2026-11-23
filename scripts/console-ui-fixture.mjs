@@ -853,7 +853,7 @@ export function makeFixtureState() {
     transformers: [],
     renderers: [{ agent: 'dsh', kinds: ['image'], available: true, limits: {} }],
   },
-  mediaCache: { entries: 0, bytes: 0, oldestAt: null },
+  mediaStorage: { count: 0, bytes: 0, byKind: {} },
     tools: { getPrompt: true, getUnread: true, getRecent: true, socialState: true, sendMessage: true, sendVoice: true },
     // 上下文压缩（config.compact）：和真 bridge 一样，阈值留空 = 跟随平台申报点。
     compact: { mode: 'early', thresholdTokens: 300000 },
@@ -1307,16 +1307,16 @@ export async function startConsoleFixture({ port = 0, original = false, htmlPath
             media: state.media,
             components: state.mediaComponents,
             strategies: { image: ['auto', 'direct', 'path', 'hint'], video: ['auto', 'path', 'hint'], file: ['auto', 'path', 'hint'] },
-            cache: state.mediaCache,
+            storage: state.mediaStorage,
           });
         }
         state.media = body?.media ?? state.media;
         requests.push({ method, path, body });
         return json({ ok: true, media: state.media });
       }
-      if (path === '/api/media/cache/clear') {
-        const removed = state.mediaCache.entries;
-        state.mediaCache = { entries: 0, bytes: 0, oldestAt: null };
+      if (path === '/api/media/clear') {
+        const removed = state.mediaStorage.count;
+        state.mediaStorage = { count: 0, bytes: 0, byKind: {} };
         requests.push({ method, path, body });
         return json({ ok: true, removed });
       }

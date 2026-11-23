@@ -1,8 +1,11 @@
 /**
- * 物化：把一条 MediaRef 变成可以投递的字节。
+ * 物化：把一条 MediaRef 变成可以投递的工件。
  *
- * 顺序固定 `probe → cache → resolve → normalize → encode`，任一步失败都返回带原因的
+ * 顺序固定 `probe → refs → resolve → normalize → store → encode`，任一步失败都返回带原因的
  * `reason`。**不允许静默丢弃**：失败也要能让上游生成占位文案。
+ *
+ * 字节只落一次：`store.put()` 之后，同一份内容（sha256 相同）永远复用同一个工件 id；
+ * 同一个远程引用（`refKeyOf`）也记在 `refs.json` 里，第二次直接命中，不再重新下载。
  */
 
 const IMAGE_MAGIC = [
@@ -20,8 +23,8 @@ function sniffImageMime(buffer) {
   return '';
 }
 
-/** 引用里能定位这条媒体的最小信息，用于缓存键。 */
-export function cacheKeyOf(mediaRef) {
+/** 引用里能定位这条媒体的最小信息，用于「同一引用只下载一次」。 */
+export function refKeyOf(mediaRef) {
   const ref = mediaRef?.ref ?? {};
   const parts = ['kind', mediaRef?.kind ?? ''];
   for (const key of ['id', 'fileId', 'path', 'file', 'url', 'stickerId', 'faceId', 'emojiId']) {
@@ -47,14 +50,15 @@ function readDims(buffer) {
 /**
  * @param {object} mediaRef
  * @param {object} deps
- * @param {object} deps.registry   `createMediaRegistry()` 的实例
- * @param {object} [deps.cache]    `{ get(key), set(key, value) }`
- * @param {object} [deps.config]   `{ maxBytes, maxPixels }`，来自 `config.media`
+ * @param {object} deps.registry  `createMediaRegistry()` 的实例
+ * @param {object} [deps.store]   `createArtifactStore()` 的实例
+ * @param {object} [deps.config]  `{ maxBytes, maxPixels }`，来自 `config.media`
+ * @param {object} [deps.origin]  `{ platform, account, conversation, messageId }`
  * @param {AbortSignal} [deps.signal]
- * @returns {Promise<{ bytes: Buffer|null, mime: string, base64: string, meta: object, reason: string }>}
+ * @returns {Promise<{ artifact: object|null, bytes: Buffer|null, mime: string, base64: string, reason: string }>}
  */
-export async function materialize(mediaRef, { registry, cache, config = {}, signal } = {}) {
-  const empty = (reason, meta = {}) => ({ bytes: null, mime: '', base64: '', meta, reason });
+export async function materialize(mediaRef, { registry, store, config = {}, origin = {}, signal } = {}) {
+  const empty = (reason) => ({ artifact: null, bytes: null, mime: '', base64: '', reason });
   if (!mediaRef || typeof mediaRef !== 'object') return empty('没有可物化的媒体');
 
   // ① probe：连引用都没有就没得取。
@@ -63,17 +67,26 @@ export async function materialize(mediaRef, { registry, cache, config = {}, sign
 
   const maxBytes = Number(config.maxBytes) > 0 ? Number(config.maxBytes) : 0;
   const maxPixels = Number(config.maxPixels) > 0 ? Number(config.maxPixels) : 0;
-  const key = cacheKeyOf(mediaRef);
+  const refKey = refKeyOf(mediaRef);
 
-  // ② cache：命中就直接用，但过期/坏数据要当作没命中。
-  if (cache && typeof cache.get === 'function') {
+  // ② refs：同一个引用命中已有工件就不再下载。
+  if (store?.refGet) {
     try {
-      const hit = await cache.get(key);
-      if (hit && Buffer.isBuffer(hit.bytes) && hit.bytes.length) {
-        return { bytes: hit.bytes, mime: hit.mime || '', base64: hit.bytes.toString('base64'), meta: { ...(hit.meta || {}), cached: true }, reason: '' };
+      const id = await store.refGet(refKey);
+      if (id) {
+        const hit = await store.get(id);
+        if (hit) {
+          return {
+            artifact: { id, meta: hit.meta },
+            bytes: hit.bytes,
+            mime: hit.meta.mime ?? '',
+            base64: hit.bytes.toString('base64'),
+            reason: '',
+          };
+        }
       }
     } catch {
-      // 缓存读失败不影响取数。
+      // 引用索引坏了不影响取数。
     }
   }
 
@@ -91,8 +104,9 @@ export async function materialize(mediaRef, { registry, cache, config = {}, sign
     return empty(fetched?.reason ? `取 ${mediaRef.kind} 失败：${fetched.reason}` : `取 ${mediaRef.kind} 失败：解析器没有给出字节`);
   }
 
-  let bytes = fetched.bytes;
-  let mime = String(fetched.mime ?? '');
+  const bytes = fetched.bytes;
+  let mime = String(fetched.mime ?? mediaRef.mime ?? '');
+  let dims = null;
 
   // ④ normalize：大小、像素、以及图片必须是图片。
   if (maxBytes && bytes.length > maxBytes) {
@@ -102,25 +116,40 @@ export async function materialize(mediaRef, { registry, cache, config = {}, sign
     const sniffed = sniffImageMime(bytes);
     if (!sniffed) return empty('取到的字节不是可识别的图片格式');
     mime = mime || sniffed;
-    const dims = readDims(bytes);
+    dims = readDims(bytes);
     if (dims && maxPixels && dims.width * dims.height > maxPixels) {
       return empty(`像素超限（${dims.width}x${dims.height}）`);
     }
-    if (dims) {
-      mediaRef.width = dims.width;
-      mediaRef.height = dims.height;
+  }
+
+  // ⑤ store：字节只落一次，内容相同就是同一个工件。存储不可用不该挡住本次投递。
+  const width = dims?.width ?? mediaRef.width;
+  const height = dims?.height ?? mediaRef.height;
+  let saved = null;
+  if (store?.put) {
+    try {
+      saved = await store.put({
+        kind: mediaRef.kind,
+        mime,
+        bytes,
+        name: mediaRef.name ?? '',
+        origin,
+        width,
+        height,
+        durationMs: mediaRef.durationMs,
+      });
+      await store.refSet?.(refKey, saved.id);
+    } catch {
+      saved = null;
     }
   }
 
-  // ⑤ encode：图片统一带 base64，投递层不必再转一次。
-  const base64 = bytes.toString('base64');
-  const meta = { bytes: bytes.length, mime };
-  if (cache && typeof cache.set === 'function') {
-    try {
-      await cache.set(key, { bytes, mime, meta });
-    } catch {
-      // 缓存写失败不影响本次投递。
-    }
-  }
-  return { bytes, mime, base64, meta, reason: '' };
+  // ⑥ encode：图片统一带 base64，投递层不必再转一次。
+  return {
+    artifact: saved ? { id: saved.id, meta: saved.meta } : null,
+    bytes,
+    mime,
+    base64: bytes.toString('base64'),
+    reason: '',
+  };
 }

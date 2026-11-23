@@ -38,7 +38,7 @@ import * as rolePerKeyLib from '../src/role-per-key.js';
 import * as manualSilenceLib from '../src/manual-silence.mjs';
 import { parseApprovalReply } from '../src/admin/approval-reply.mjs';
 import { productVersion } from '../src/lib/pkg-version.mjs';
-import { createMediaCache } from '../src/media/cache.mjs';
+import { createArtifactStore, ensureMediaRoots } from '../src/media/artifact.mjs';
 import { budgetOf, normalizeMediaConfig, validateMediaConfig } from '../src/media/config.mjs';
 import { createMediaRegistry } from '../src/media/registry.mjs';
 import { httpResolver } from '../src/media/resolvers/http.mjs';
@@ -617,7 +617,8 @@ export async function bridgeHarness({ config = {}, savedState, files = {}, globa
     whoOf,
     productVersion,
     createMediaRegistry,
-    createMediaCache,
+    createArtifactStore,
+  ensureMediaRoots,
     qqResolver,
     httpResolver,
   dshImageRenderer,

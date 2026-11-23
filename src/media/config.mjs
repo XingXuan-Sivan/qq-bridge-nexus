@@ -4,7 +4,7 @@
 // 这里只负责把 config.json 的 `media` 段变成可信对象，并保证「配了却不会生效」的
 // 写法在保存阶段就被拒绝（未知的 transformer / resolver id、越界的预算）。
 
-export const MEDIA_STRATEGIES = ['auto', 'direct', 'transcribe', 'hint', 'path'];
+export const MEDIA_STRATEGIES = ['auto', 'direct', 'transcribe', 'extract', 'hint', 'path'];
 
 export const MEDIA_BUDGET_BOUNDS = {
   maxItems: [0, 20],
@@ -12,9 +12,18 @@ export const MEDIA_BUDGET_BOUNDS = {
   maxPixels: [10_000, 200_000_000],
 };
 
-export const MEDIA_CACHE_DAYS_BOUNDS = [1, 30];
+export const MEDIA_STORAGE_DAYS_BOUNDS = [1, 30];
+export const MEDIA_STORAGE_BYTES_BOUNDS = [64 * 1024 * 1024, 8 * 1024 * 1024 * 1024];
+export const MEDIA_OUTBOUND_BOUNDS = {
+  maxBytes: [1024 * 1024, 64 * 1024 * 1024],
+  maxItems: [1, 10],
+};
+export const MEDIA_DERIVE_FRAME_BOUNDS = { count: [1, 12], width: [480, 2560] };
 
 const DEFAULT_BUDGET = { maxItems: 3, maxBytes: 8_000_000, maxPixels: 4_000_000 };
+const DEFAULT_STORAGE = { days: 3, maxBytes: 512 * 1024 * 1024 };
+const DEFAULT_DERIVE = { frames: { count: 6, width: 1280 }, ffmpegPath: '' };
+const DEFAULT_OUTBOUND = { maxBytes: 25 * 1024 * 1024, maxItems: 4 };
 
 export function defaultMediaConfig() {
   return {
@@ -22,7 +31,9 @@ export function defaultMediaConfig() {
     kinds: {},
     transformers: {},
     resolvers: {},
-    cache: { days: 3 },
+    storage: { ...DEFAULT_STORAGE },
+    derive: { frames: { ...DEFAULT_DERIVE.frames }, ffmpegPath: '' },
+    outbound: { ...DEFAULT_OUTBOUND },
   };
 }
 
@@ -68,7 +79,21 @@ export function normalizeMediaConfig(raw) {
     kinds: {},
     transformers: stringMap(source.transformers),
     resolvers: stringMap(source.resolvers),
-    cache: { days: clampInt(source.cache?.days, MEDIA_CACHE_DAYS_BOUNDS, base.cache.days) },
+    storage: {
+      days: clampInt(source.storage?.days, MEDIA_STORAGE_DAYS_BOUNDS, DEFAULT_STORAGE.days),
+      maxBytes: clampInt(source.storage?.maxBytes, MEDIA_STORAGE_BYTES_BOUNDS, DEFAULT_STORAGE.maxBytes),
+    },
+    derive: {
+      frames: {
+        count: clampInt(source.derive?.frames?.count, MEDIA_DERIVE_FRAME_BOUNDS.count, DEFAULT_DERIVE.frames.count),
+        width: clampInt(source.derive?.frames?.width, MEDIA_DERIVE_FRAME_BOUNDS.width, DEFAULT_DERIVE.frames.width),
+      },
+      ffmpegPath: typeof source.derive?.ffmpegPath === 'string' ? source.derive.ffmpegPath.trim() : '',
+    },
+    outbound: {
+      maxBytes: clampInt(source.outbound?.maxBytes, MEDIA_OUTBOUND_BOUNDS.maxBytes, DEFAULT_OUTBOUND.maxBytes),
+      maxItems: clampInt(source.outbound?.maxItems, MEDIA_OUTBOUND_BOUNDS.maxItems, DEFAULT_OUTBOUND.maxItems),
+    },
   };
 
   if (isPlainObject(source.kinds)) {
@@ -79,7 +104,6 @@ export function normalizeMediaConfig(raw) {
       if (Array.isArray(entry.transformers)) {
         item.transformers = entry.transformers.filter((id) => typeof id === 'string' && id !== '');
       }
-      if (kind === 'video' && entry.maxFrames !== undefined) item.maxFrames = clampInt(entry.maxFrames, [1, 12], 6);
       if (Object.keys(item).length > 0) config.kinds[kind] = item;
     }
   }
@@ -111,14 +135,19 @@ export function validateMediaConfig(raw, { registry = null } = {}) {
     }
   }
 
-  const rawCache = isPlainObject(source.cache) ? source.cache : {};
-  if (rawCache.days !== undefined) {
-    const [min, max] = MEDIA_CACHE_DAYS_BOUNDS;
-    const n = Number(rawCache.days);
+  const checkInt = (value, [min, max], path, unit) => {
+    if (value === undefined) return;
+    const n = Number(value);
     if (!Number.isInteger(n) || n < min || n > max) {
-      errors.push({ path: 'media.cache.days', message: `必须是 ${min}–${max} 之间的整数（天）` });
+      errors.push({ path, message: `必须是 ${min}–${max} 之间的整数${unit}` });
     }
-  }
+  };
+  checkInt(source.storage?.days, MEDIA_STORAGE_DAYS_BOUNDS, 'media.storage.days', '（天）');
+  checkInt(source.storage?.maxBytes, MEDIA_STORAGE_BYTES_BOUNDS, 'media.storage.maxBytes', '');
+  checkInt(source.derive?.frames?.count, MEDIA_DERIVE_FRAME_BOUNDS.count, 'media.derive.frames.count', '');
+  checkInt(source.derive?.frames?.width, MEDIA_DERIVE_FRAME_BOUNDS.width, 'media.derive.frames.width', '');
+  checkInt(source.outbound?.maxBytes, MEDIA_OUTBOUND_BOUNDS.maxBytes, 'media.outbound.maxBytes', '');
+  checkInt(source.outbound?.maxItems, MEDIA_OUTBOUND_BOUNDS.maxItems, 'media.outbound.maxItems', '');
 
   if (registry) {
     for (const [kind, entry] of Object.entries(isPlainObject(source.kinds) ? source.kinds : {})) {

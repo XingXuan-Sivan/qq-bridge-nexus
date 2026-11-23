@@ -78,13 +78,43 @@ function defaultsFields(media) {
     },
     {
       type: 'number',
-      name: 'cacheDays',
-      label: '缓存保留天数',
-      value: media?.cache?.days ?? 3,
+      name: 'storageDays',
+      label: '工件保留天数',
+      value: media?.storage?.days ?? 3,
       min: 1,
       max: 30,
       integer: true,
       unit: '天',
+    },
+    {
+      type: 'number',
+      name: 'storageMB',
+      label: '工件总量上限',
+      value: Math.round((media?.storage?.maxBytes ?? 536870912) / 1024 / 1024),
+      min: 64,
+      max: 8192,
+      integer: true,
+      unit: 'MB',
+    },
+    {
+      type: 'number',
+      name: 'outboundMB',
+      label: '单次发出体积上限',
+      value: Math.round((media?.outbound?.maxBytes ?? 26214400) / 1024 / 1024),
+      min: 1,
+      max: 64,
+      integer: true,
+      unit: 'MB',
+    },
+    {
+      type: 'number',
+      name: 'outboundItems',
+      label: '单次最多发几段',
+      value: media?.outbound?.maxItems ?? 4,
+      min: 1,
+      max: 10,
+      integer: true,
+      unit: '段',
     },
   ];
 }
@@ -127,8 +157,8 @@ function renderAll() {
   const list = document.getElementById('mediaComponents');
   if (list) list.innerHTML = componentLines();
 
-  const stats = document.getElementById('mediaCacheStats');
-  if (stats) stats.textContent = '正在读取缓存统计…';
+  const stats = document.getElementById('mediaStorageStats');
+  if (stats) stats.textContent = '正在读取工件统计…';
 }
 
 async function loadMedia() {
@@ -139,11 +169,18 @@ async function loadMedia() {
     strategies = result.strategies ?? {};
     components = result.components ?? null;
     renderAll();
-    const stats = document.getElementById('mediaCacheStats');
+    const stats = document.getElementById('mediaStorageStats');
     if (stats) {
-      const entries = result.cache?.entries ?? 0;
-      const bytes = result.cache?.bytes ?? 0;
-      stats.textContent = entries ? `缓存里现有 ${entries} 项，共 ${(bytes / 1024 / 1024).toFixed(1)} MB。` : '缓存目前是空的。';
+      const count = result.storage?.count ?? 0;
+      const bytes = result.storage?.bytes ?? 0;
+      const byKind = result.storage?.byKind ?? {};
+      const detail = Object.entries(byKind)
+        .filter(([, item]) => item?.count)
+        .map(([kind, item]) => `${KIND_LABELS[kind] ?? kind} ${item.count}`)
+        .join(' / ');
+      stats.textContent = count
+        ? `存储里现有 ${count} 项${detail ? `（${detail}）` : ''}，共 ${(bytes / 1024 / 1024).toFixed(1)} MB。`
+        : '存储目前是空的。';
     }
   } catch (error) {
     const host = document.getElementById('mediaFields');
@@ -177,7 +214,14 @@ export const mediaSection = {
     kinds: readKinds(),
     transformers: current?.transformers ?? {},
     resolvers: current?.resolvers ?? {},
-    cache: { days: numberValue('cacheDays') },
+    storage: {
+      days: numberValue('storageDays'),
+      maxBytes: numberValue('storageMB') * 1024 * 1024,
+    },
+    outbound: {
+      maxBytes: numberValue('outboundMB') * 1024 * 1024,
+      maxItems: numberValue('outboundItems'),
+    },
   }),
   save: async (value) => {
     const result = await api('/api/config/media', 'POST', { media: value });
@@ -201,18 +245,18 @@ export function initMediaSection() {
     <div id="mediaKinds"></div>
     <h3>已注册组件</h3>
     <div id="mediaComponents"></div>
-    <h3>缓存</h3>
-    <p class="meta" id="mediaCacheStats">正在读取缓存统计…</p>
+    <h3>存储与出站</h3>
+    <p class="meta" id="mediaStorageStats">正在读取工件统计…</p>
     <p><button type="button" class="btn small" id="mediaRefetch">重新探测组件</button>
-      <button type="button" class="btn small danger" id="mediaClearCache">清除缓存</button></p>
+      <button type="button" class="btn small danger" id="mediaClearCache">清空工件</button></p>
   </section>`;
 
   host.querySelector('#mediaRefetch')?.addEventListener('click', () => void loadMedia());
   host.querySelector('#mediaClearCache')?.addEventListener('click', async () => {
     try {
-      const result = await api('/api/media/cache/clear', 'POST', {});
+      const result = await api('/api/media/clear', 'POST', {});
       if (result.ok === false) throw new Error(result.error || '清除失败');
-      showConsoleToast(`✅ 已清除 ${result.removed ?? 0} 项缓存`);
+      showConsoleToast(`✅ 已清空 ${result.removed ?? 0} 项工件`);
       await loadMedia();
     } catch (error) {
       showConsoleToast(`❌ 清除失败：${error?.message ?? error}`);

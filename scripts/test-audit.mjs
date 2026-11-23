@@ -40,7 +40,7 @@ const tests = [
   'test-media-registry.mjs',
   'test-media-materialize.mjs',
   'test-media-config.mjs',
-  'test-media-cache.mjs',
+  'test-media-artifact.mjs',
   'test-media-config-api.mjs',
   'test-media-policy.mjs',
   'test-media-delivery.mjs',

@@ -36,10 +36,12 @@ async function withConsole(config, fn) {
 
 const VALID = {
   defaults: { strategy: 'auto', budget: { maxItems: 4, maxBytes: 4000000, maxPixels: 2000000 } },
-  kinds: { image: { strategy: 'auto' }, video: { strategy: 'hint', maxFrames: 4 } },
+  kinds: { image: { strategy: 'auto' }, video: { strategy: 'hint' } },
   transformers: {},
   resolvers: { qq: { timeoutMs: 12000, maxBytes: 4000000 } },
-  cache: { days: 7 },
+  storage: { days: 7, maxBytes: 536870912 },
+  derive: { frames: { count: 6, width: 1280 }, ffmpegPath: '' },
+  outbound: { maxBytes: 26214400, maxItems: 4 },
 };
 
 test('① 读端点：默认配置、可注册策略、组件与缓存统计', async () => {
@@ -49,8 +51,8 @@ test('① 读端点：默认配置、可注册策略、组件与缓存统计', a
     assert.equal(r.json.ok, true);
     assert.equal(r.json.media.defaults.strategy, 'auto');
     assert.deepEqual(r.json.media.defaults.budget, { maxItems: 3, maxBytes: 8000000, maxPixels: 4000000 });
-    assert.equal(r.json.media.cache.days, 3);
-    assert.equal(typeof r.json.cache.entries, 'number');
+    assert.equal(r.json.media.storage.days, 3);
+    assert.equal(typeof r.json.storage.count, 'number');
     assert.ok(Array.isArray(r.json.components.kinds), '组件清单要能列出模态');
     // 有投递组件的模态才多出 `direct`：DSH 只注册了图片 / 表情 / 表情图的 renderer。
     assert.ok(r.json.strategies.image.includes('auto'));
@@ -76,7 +78,7 @@ test('② 写端点：合法配置落盘并生效，未注册组件与越界值�
       [{ ...VALID, resolvers: { nope: {} } }, /没有注册名为「nope」/],
       [{ ...VALID, kinds: { image: { strategy: 'auto' }, video: { strategy: 'direct' } } }, /不支持策略「direct」/],
       [{ ...VALID, kinds: { image: { strategy: 'transcribe' } } }, /不支持策略「transcribe」/],
-      [{ ...VALID, cache: { days: 31 } }, /1–30/],
+      [{ ...VALID, storage: { days: 31 } }, /1–30/],
       [{ ...VALID, defaults: { strategy: 'auto', budget: { maxItems: 21, maxBytes: 4000000, maxPixels: 2000000 } } }, /0–20/],
       [{ ...VALID, defaults: { strategy: 'auto', budget: { maxItems: 4, maxBytes: 1024, maxPixels: 2000000 } } }, /65536–67108864/],
     ];
@@ -93,18 +95,18 @@ test('② 写端点：合法配置落盘并生效，未注册组件与越界值�
 
 test('③ 缓存端点：按模态清与全清都返回删除条数', async () => {
   await withConsole({}, async (h, port) => {
-    const { cache } = h.mediaRuntime();
-    await cache.set('image:https://public.invalid/a.png', { bytes: Buffer.from('x'), mime: 'image/png', meta: { kind: 'image' } });
-    await cache.set('video:https://public.invalid/b.mp4', { bytes: Buffer.from('y'), mime: 'video/mp4', meta: { kind: 'video' } });
-    assert.equal((await cache.stats()).entries, 2);
+    const { store } = h.mediaRuntime();
+    await store.put({ kind: 'image', mime: 'image/png', bytes: Buffer.from('x') });
+    await store.put({ kind: 'video', mime: 'video/mp4', bytes: Buffer.from('y') });
+    assert.equal((await store.stats()).count, 2);
 
-    const one = await call(port, '/api/media/cache/clear', { method: 'POST', body: { kind: 'image' } });
+    const one = await call(port, '/api/media/clear', { method: 'POST', body: { kind: 'image' } });
     assert.equal(one.status, 200, one.body);
     assert.equal(one.json.removed, 1);
-    assert.equal((await cache.stats()).entries, 1, '只清掉了指定模态');
+    assert.equal((await store.stats()).count, 1, '只清掉了指定模态');
 
-    const all = await call(port, '/api/media/cache/clear', { method: 'POST', body: {} });
+    const all = await call(port, '/api/media/clear', { method: 'POST', body: {} });
     assert.equal(all.json.removed, 1);
-    assert.equal((await cache.stats()).entries, 0);
+    assert.equal((await store.stats()).count, 0);
   });
 });

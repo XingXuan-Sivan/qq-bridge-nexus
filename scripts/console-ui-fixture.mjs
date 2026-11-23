@@ -822,7 +822,7 @@ export function makeFixtureState() {
     compact: { mode: 'early', thresholdTokens: 300000 },
     // 会话初始提示词（离线示例）：整段内容都是虚构的演示文本。
     initPrompt: '离线示例：这是一个演示用的群聊环境说明，不会写进任何真实配置。',
-    slangConfig: { enabled: true, extractMinMessages: 10, extractCooldownMs: 300000, inferenceThresholds: [2, 4, 8], injectMax: 8, learnerPreset: 'chat', workspaceTitle: 'QQ 黑话学习', autoResearch: true },
+    slangConfig: { enabled: true, extractMinMessages: 10, extractCooldownMs: 300000, inferenceThresholds: [2, 4, 8], injectMax: 8, learnerPreset: 'chat', autoResearch: true },
     slang: [
       { id: 'demo-candidate', content: '有被治愈到', meaning: '感到温暖和安慰', status: 'candidate', count: 4, source: 'auto', evidence: [{ sender: '演示群友', text: '今天这张图，有被治愈到。' }], createdAt: timestamp, updatedAt: timestamp },
       { id: 'demo-guess', content: '示例新词', meaning: '', status: 'candidate', count: 2, source: 'auto', evidence: [{ sender: '演示群友', text: '这也太示例新词了吧。' }], lastGuess: { meaning: '（演示推测）形容事情很离谱', usage: '吐槽时用', example: '', at: timestamp }, createdAt: timestamp, updatedAt: timestamp },

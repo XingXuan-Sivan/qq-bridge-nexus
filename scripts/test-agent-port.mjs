@@ -484,16 +484,21 @@ test('DSH：readSettings 不传 ns 给原始表，传 ns 只给那一个命名�
   assert.deepEqual(of('settings.update')[0].args[0], { ns: 'bridge-mode', patch: { mode: 'social' } });
 });
 
-test('DSH：工作区创建与改名', async () => {
+test('DSH：工作区按根复用，新建时顺手改名', async () => {
   const { client, of } = fakeClient();
   const impl = createDshPort({ client });
-  const ws = await impl.createWorkspace({ path: 'state/qq-workspace' });
-  assert.equal(ws.workspaceId, 'w1');
-  assert.equal(ws.created, true);
+  const first = await impl.ensureWorkspace({ id: 'main', root: 'state/qq-workspace', title: 'QQ 桥接' });
+  assert.equal(first.workspaceId, 'w1');
+  assert.equal(first.created, true);
   assert.deepEqual(of('workspace.create')[0].args[0], { path: 'state/qq-workspace' });
-
-  await impl.renameWorkspace({ workspaceId: 'w1', title: 'QQ 桥接' });
   assert.deepEqual(of('workspace.rename')[0].args[0], { workspaceId: 'w1', title: 'QQ 桥接' });
+
+  // 同一个根第二次不再打 create，也不重复改名。
+  const again = await impl.ensureWorkspace({ id: 'main', root: 'state/qq-workspace', title: 'QQ 桥接' });
+  assert.equal(again.workspaceId, 'w1');
+  assert.equal(again.created, false);
+  assert.equal(of('workspace.create').length, 1);
+  assert.equal(of('workspace.rename').length, 1);
 });
 
 test('DSH：maintenance 能力缺失时调用即 fail-closed', () => {

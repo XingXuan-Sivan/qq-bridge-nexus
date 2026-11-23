@@ -19,7 +19,7 @@ import { createAccessConfig, normalizeAccessConfig } from './access.mjs';
 import { readSessionRef } from './ref.mjs';
 import { normalizeSessionPermission } from './permission.mjs';
 
-export const SESSION_DIR_VERSION = 4;
+export const SESSION_DIR_VERSION = 5;
 /** 旧三态模型的默认值；只用于“有档案但没有 defaults.json”的迁移读取。 */
 export const DEFAULT_ACCESS = { passive: 'deny', proactive: 'deny' };
 
@@ -124,9 +124,10 @@ export function normalizeProfile(raw, { key, now = Date.now } = {}) {
     agentPreset: normalizeAgentPreset(raw.agentPreset)
       || (normalizeString(raw.capability, 40) === 'direct' ? 'agent-default' : 'injected'),
     persona: { mode: personaMode, name: personaMode === 'card' ? personaName || null : null },
-    // 群聊会话的工作目录是否已经落到群聊专用的空目录里（见 `state/chat-workspace`）。
-    // 老档案没有这个字段：默认 false，建会话时会重建到群聊目录再置 true。
-    chatWorkspace: raw.chatWorkspace === true,
+    // 工作区：`id` 是 `state/workspaces.json` 里的条目；null = 跟随清单默认。
+    workspace: {
+      id: normalizeString(raw.workspace?.id, 32) || null,
+    },
     prompt: { initialText, updatedAt: Number(promptRaw.updatedAt) > 0 ? Number(promptRaw.updatedAt) : 0 },
     wake: { config: wakeRaw.config && typeof wakeRaw.config === 'object' ? wakeRaw.config : null },
     model: modelRaw
@@ -152,7 +153,6 @@ export function normalizeProfile(raw, { key, now = Date.now } = {}) {
       // 不能把上一个平台的会话 id 当成当前平台的（原因见 src/session/ref.mjs）。老档案把
       // `sessionId` 平铺在 binding 上，这里整体传给归一函数，读法只有一条。
       agentRef: readSessionRef(bindingRaw.agentRef ?? bindingRaw, normalizeString(bindingRaw.instance, 40) || ''),
-      workspaceId: normalizeString(bindingRaw.workspaceId, 120) || null,
       fingerprint: normalizeString(bindingRaw.fingerprint, 200) || null,
       status: ['online', 'missing', 'unknown'].includes(bindingRaw.status) ? bindingRaw.status : 'unknown',
       checkedAt: Number(bindingRaw.checkedAt) > 0 ? Number(bindingRaw.checkedAt) : 0,
@@ -174,13 +174,13 @@ export function createProfile(key, patch = {}, now = Date.now) {
     behavior: null,
     agentPreset: 'inherit',
     persona: { mode: 'inherit', name: null },
-    chatWorkspace: false,
+    workspace: { id: null },
     prompt: { initialText: '', updatedAt: 0 },
     wake: { config: null },
     model: null,
     permission: 'inherit',
     permissionMirror: null,
-    binding: { agentRef: null, workspaceId: null, fingerprint: null, status: 'unknown', checkedAt: 0, createdAt: now() },
+    binding: { agentRef: null, fingerprint: null, status: 'unknown', checkedAt: 0, createdAt: now() },
     updatedAt: now(),
   };
   const profile = applyPatch(base, patch, now);
@@ -211,6 +211,9 @@ export function applyPatch(profile, patch, now = Date.now) {
   }
   if (Object.hasOwn(p, 'behavior')) next.behavior = normalizeBehaviorOverride(p.behavior);
   if (Object.hasOwn(p, 'permission')) next.permission = normalizeSessionPermission(p.permission);
+  if (Object.hasOwn(p, 'workspace')) {
+    next.workspace = { id: normalizeString(p.workspace?.id, 32) || null };
+  }
   if (Object.hasOwn(p, 'permissionMirror')) next.permissionMirror = p.permissionMirror ?? null;
   if (p.persona && typeof p.persona === 'object') {
     if (Object.hasOwn(p.persona, 'mode')) next.persona.mode = p.persona.mode;

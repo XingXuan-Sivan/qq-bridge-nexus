@@ -226,6 +226,11 @@ import { bumpGeneration, canEverRun, canStartUnprompted, checkSend, classifyDire
 import { AGENT_ENDPOINT_KEYS, CONFIG_VERSION, USER_TRANSPORT_KEYS, flatPlatformEntry, flatPlatforms, migrateConfig, patchPlatformConfig, platformViews, platformsForWrite, readPlatforms, setActivePlatform, userInstances } from './config/platforms.mjs';
 // `platforms.active` 的落地（启动期切换运行期平台，两侧 fail-closed）。
 import { activatePlatforms } from './platforms/activate.mjs';
+// 原子写：唯一实现在 lib/json-store.js，桥接只做别名（原来这里自己抄了一份 rename 重试）。
+import { atomicWriteFile as atomicWriteText, atomicWriteJsonFile as atomicWriteJson } from './lib/json-store.js';
+// 工作区：清单模型是纯函数，读写归 store（state/workspaces.json）。
+import { resolveWorkspace } from './workspace/model.mjs';
+import { createWorkspaceStore } from './workspace/store.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, '..');
@@ -348,52 +353,9 @@ function readConfigObject(file) {
 }
 
 /**
- * 原子替换：`fs.renameSync` 覆盖一个「正被别人打开」的目标，在 Windows 上会抛 EPERM
- * （Defender / 编辑器 / 资源管理器预览 / 云同步都可能在这个窗口里碰它）。
- * 实测本机可复现。这里退避重试几次；实在不行才抛，让调用方决定怎么提示。
+ * 原子写与退避重命名的唯一实现住在 `src/lib/json-store.js`：桥接只做别名，
+ * 免得桥接、调度器、回填脚本各留一份 `fs.renameSync` 的 Windows 补偿逻辑。
  */
-function renameWithRetry(from, to, attempts = 4) {
-  let lastError;
-  for (let i = 0; i < attempts; i += 1) {
-    try {
-      fs.renameSync(from, to);
-      return;
-    } catch (error) {
-      lastError = error;
-      if (error?.code !== 'EPERM' && error?.code !== 'EBUSY' && error?.code !== 'EACCES') throw error;
-      // 同步忙等一小会儿：调用点大多在启动/收尾路径，不值得为它改成异步。
-      try { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 40 * (i + 1)); } catch {}
-    }
-  }
-  throw lastError;
-}
-
-// 原子写 JSON 文件：先写唯一临时文件再 rename，避免进程中断写坏配置，也避免固定临时名被并发/符号链接攻击利用。
-function atomicWriteJson(file, obj) {
-  fs.mkdirSync(path.dirname(file), { recursive: true });
-  const tmp = `${file}.${process.pid}.${crypto.randomBytes(6).toString('hex')}.tmp`;
-  try {
-    fs.writeFileSync(tmp, JSON.stringify(obj, null, 2) + '\n', { encoding: 'utf8', mode: 0o600 });
-    renameWithRetry(tmp, file);
-  } catch (error) {
-    // 失败时别把随机名临时文件留在 state/ 里当垃圾。
-    try { fs.unlinkSync(tmp); } catch {}
-    throw error;
-  }
-}
-
-// 原子写文本文件。
-function atomicWriteText(file, text) {
-  fs.mkdirSync(path.dirname(file), { recursive: true });
-  const tmp = `${file}.${process.pid}.${crypto.randomBytes(6).toString('hex')}.tmp`;
-  try {
-    fs.writeFileSync(tmp, text, { encoding: 'utf8', mode: 0o600 });
-    renameWithRetry(tmp, file);
-  } catch (error) {
-    try { fs.unlinkSync(tmp); } catch {}
-    throw error;
-  }
-}
 
 // 控制台鉴权 token：未配置时自动生成并持久化到 state/console-token，避免默认无鉴权。
 function loadOrCreateConsoleToken() {
@@ -1320,10 +1282,7 @@ function loadConfig() {
     },
     // 用户侧平台视图：同上（transport 与 options 拍平）。
     userPlatform: { wsUrl: 'ws://127.0.0.1:3001', accessToken: '', ...views.userPlatform },
-    // 空 => 每个会话在 state/agents/<key> 下建独立工作目录
-    sessionCwd: file.sessionCwd ?? '',
     agentPreset: file.agentPreset ?? { default: 'injected' },
-    workspaceTitle: file.workspaceTitle ?? 'QQ 聊天',
     // 结构化 owner：`{ platform, account, id }`，权限判定与所有展示都只认它。
     owner,
     admins: normalizeAdmins(file.admins, { owner, platform: platform.id, account: platform.account }),
@@ -1354,7 +1313,6 @@ function loadConfig() {
       extractCooldownMs: 5 * 60 * 1000,
       inferenceThresholds: [2, 4, 8],
       injectMax: 8,
-        workspaceTitle: 'QQ 黑话学习',
       autoResearch: true,
       ...(file.slang ?? {})
     },
@@ -1751,24 +1709,43 @@ function ensureSessionProfile(rawKey, patch = {}) {
   return state.profiles[canonical];
 }
 
-/** 群聊会话工作目录里的标记文件：执行体侧的守卫只读得到工作目录，靠它认出群聊会话。 */
-const CHAT_WORKSPACE_MARKER = '.qq-bridge-chat-workspace';
+// ── 工作区（WORKSPACE_MODEL.md §3）─────────────────────────────────────────────
+// 清单存在 state/workspaces.json；会话绑定的工作区决定 cwd，也是执行体 GUI 里的分组。
+const WORKSPACES_FILE = path.join(STATE_DIR, 'workspaces.json');
+const workspaceStore = createWorkspaceStore({ file: WORKSPACES_FILE, repoRoot: ROOT, log });
 
-/** 群聊会话的工作目录：固定在一个空目录里，不碰仓库里的任何文件。 */
-function chatWorkspaceDir() {
-  const dir = path.join(STATE_DIR, 'chat-workspace');
-  fs.mkdirSync(dir, { recursive: true });
-  const marker = path.join(dir, CHAT_WORKSPACE_MARKER);
-  if (!fs.existsSync(marker)) fs.writeFileSync(marker, '');
-  return dir;
+/** 工作区根必须存在：执行体建会话时要 cd 进去，少一层就会失败。 */
+function ensureWorkspaceRoot(root) {
+  fs.mkdirSync(root, { recursive: true });
+  return root;
 }
 
-/** 会话该用哪个工作目录：群聊一律空目录，其余跟随配置（默认 `state/agents`）。 */
-function sessionWorkspaceDir(key) {
-  if (isGroupKey(key)) return chatWorkspaceDir();
-  const dir = bridgeCfg?.sessionCwd ? String(bridgeCfg.sessionCwd) : path.join(STATE_DIR, 'agents');
-  fs.mkdirSync(dir, { recursive: true });
-  return dir;
+/** 会话实际绑定的工作区：显式绑定 → 平台默认 → 清单首项（解析规则全在 model.mjs 里）。 */
+function workspaceFor(key) {
+  const target = resolveWorkspace({
+    profile: state.profiles?.[key],
+    platformDefault: workspaceStore.snapshot().default,
+    store: workspaceStore,
+  });
+  return { ...target, root: ensureWorkspaceRoot(target.root) };
+}
+
+/** 桥接自己用的工作区（黑话学习、表情整理）：不进控制台列表，也不允许被删。 */
+function internalWorkspace(id, title) {
+  const existing = workspaceStore.get(id);
+  if (!existing) workspaceStore.upsert({ id, kind: 'shared', title, hidden: true });
+  const root = ensureWorkspaceRoot(workspaceStore.rootOf(id));
+  return { id, root, title };
+}
+
+/**
+ * 建会话时传给执行体的工作区参数：执行体声明了 `workspace` 能力就顺带归组，
+ * 否则只给 `cwd`（ACP 没有工作区概念）。
+ */
+async function workspaceBinding(port, target) {
+  if (!port.supports('workspace')) return { cwd: target.root };
+  const workspace = await port.ensureWorkspace(target);
+  return workspace.workspaceId ? { workspaceId: workspace.workspaceId, cwd: target.root } : { cwd: target.root };
 }
 
 // ── 单实例锁 ─────────────────────────────────────────────────────────────────
@@ -2158,6 +2135,11 @@ async function main() {
   hardenStateDirAcl();
   acquireLock();
   loadState();
+  // 工作区清单：读不到就按默认清单重建；共享工作区的根必须存在，执行体建会话时要 cd 进去。
+  workspaceStore.load();
+  for (const item of workspaceStore.list()) {
+    if (item.kind === 'shared') ensureWorkspaceRoot(workspaceStore.rootOf(item.id));
+  }
 
   // 插件内核（docs/PLUGIN_KERNEL.md §5/§12）：插件出问题只影响它自己，绝不挡住桥接启动。
   // 命令注册表先于插件内核创建：插件在 activate 里就可能注册命令，内核需要拿到同一个实例。
@@ -3291,15 +3273,8 @@ async function main() {
       await ensureChatModel(slangLearnerSessionId);
       return slangLearnerSessionId;
     }
-    const dir = path.join(STATE_DIR, 'slang-agent');
-    fs.mkdirSync(dir, { recursive: true });
-    const workspace = await agentPort.createWorkspace({ path: dir });
-    const workspaceTitle = cfg.slang?.workspaceTitle || 'QQ 黑话学习';
-    if (workspace.created && workspaceTitle) {
-      try { await agentPort.renameWorkspace({ workspaceId: workspace.workspaceId, title: workspaceTitle }); } catch {}
-    }
-    const params = { workspaceId: workspace.workspaceId };
-    params.agentPreset = preset;
+    const target = internalWorkspace('slang', '黑话学习');
+    const params = { ...(await workspaceBinding(agentPort, target)), agentPreset: preset };
     const created = await agentPort.ensureSession(params);
     slangLearnerSessionId = created.sessionId;
     learnerSessions.add(slangLearnerSessionId);
@@ -3327,13 +3302,8 @@ async function main() {
     if (saved?.sessionId && saved.preset === preset) {
       stickerDescriberSessionId = String(saved.sessionId);
     } else {
-      const dir = path.join(STATE_DIR, 'sticker-agent');
-      fs.mkdirSync(dir, { recursive: true });
-      const workspace = await agentPort.createWorkspace({ path: dir });
-      if (workspace.created) {
-        try { await agentPort.renameWorkspace({ workspaceId: workspace.workspaceId, title: 'QQ 表情整理' }); } catch {}
-      }
-      const created = await agentPort.ensureSession({ workspaceId: workspace.workspaceId, agentPreset: preset });
+      const target = internalWorkspace('sticker', '表情整理');
+      const created = await agentPort.ensureSession({ ...(await workspaceBinding(agentPort, target)), agentPreset: preset });
       stickerDescriberSessionId = created.sessionId;
       atomicWriteJson(STICKER_DESCRIBE_SESSION_FILE, { sessionId: stickerDescriberSessionId, preset });
       log(`表情整理会话已创建：${stickerDescriberSessionId}`);
@@ -7869,7 +7839,6 @@ async function main() {
         }
         if (req.method === 'POST' && url.pathname === '/api/slang/config') {
           const body = await readBody();
-          const oldWorkspaceTitle = cfg.slang?.workspaceTitle;
           const configFile = path.join(ROOT, 'config.json');
           const file = readConfigObject(configFile);
           const merged = { ...(file.slang ?? {}), ...body };
@@ -7879,7 +7848,6 @@ async function main() {
           if (merged.extractCooldownMs !== undefined) merged.extractCooldownMs = Math.max(0, Math.round(Number(merged.extractCooldownMs) || 0));
           if (merged.injectMax !== undefined) merged.injectMax = Math.min(30, Math.max(1, Math.round(Number(merged.injectMax) || 1)));
           if (merged.autoResearch !== undefined) merged.autoResearch = merged.autoResearch === true;
-          if (merged.workspaceTitle !== undefined) merged.workspaceTitle = String(merged.workspaceTitle ?? '').trim() || 'QQ 黑话学习';
           if (body.inferenceThresholds !== undefined) {
             const raw = Array.isArray(body.inferenceThresholds)
               ? body.inferenceThresholds
@@ -7890,10 +7858,6 @@ async function main() {
           file.slang = merged;
           atomicWriteJson(configFile, file);
           cfg.slang = { ...cfg.slang, ...merged };
-          if (body.workspaceTitle !== undefined && String(body.workspaceTitle ?? '').trim() !== String(oldWorkspaceTitle ?? '')) {
-            invalidateSlangLearnerSession();
-            log('黑话学习工作区名已变更，已重置学习会话');
-          }
           log('控制台：黑话系统配置已更新');
           sendJson({ ok: true, config: cfg.slang });
           return;
@@ -12660,11 +12624,6 @@ async function main() {
       if (owner && owner !== agentPort.id) {
         log(`会话 ${key} 的映射属于平台 ${owner}，当前是 ${agentPort.id}：撤销旧映射并按当前平台重建`);
         retireSession(key, { foreign: true });
-      } else if (isGroupKey(key) && state.profiles?.[key]?.chatWorkspace !== true) {
-        // 群聊会话必须落在群聊专用的空目录里：守卫只读得到执行体侧的工作目录，
-        // 靠标记文件认出群聊。旧档案记的是共享目录，重建一次才能换过去。
-        log(`会话 ${key} 是群聊但工作目录还不是群聊目录：退役并重建`);
-        retireSession(key);
       } else if (!isCurrentSession(key, existing)) {
         retireSession(key);
       } else if (getDshHealth(key, existing).status === 'missing') {
@@ -12699,7 +12658,8 @@ async function main() {
     }
     if (sessionPromises.has(key)) return sessionPromises.get(key);
     const promise = (async () => {
-      const dir = sessionWorkspaceDir(key);
+      const target = workspaceFor(key);
+      const dir = target.root;
       let sessionId;
       let lastError = null;
       // 直通：不传 agentPreset，执行体用它自己的默认预设；注入模式下用桥接那一份。
@@ -12711,24 +12671,14 @@ async function main() {
       if (!passthrough && !preset) {
         throw new Error(`拒绝为 ${key} 创建会话：桥接预设 "${BRIDGE_PRESET_NAME}" 不在执行体可用清单中（${dshPresetIds.join(', ') || '未知'}）。回退到执行体默认预设会把本地工具暴露给 QQ 群；请先运行 node scripts/setup-dsh.mjs 并重启执行体。`);
       }
-      // 归组：会话按「群聊 / 运维」各挂一个 workspace（幂等创建），GUI 里不再散落「未分组」。
+      // 归组：会话挂在它绑定的工作区上（WORKSPACE_MODEL.md §3）；执行体没有工作区概念时只给 cwd。
       try {
-        const workspace = await agentPort.createWorkspace({ path: dir });
-        const title = isGroupKey(key) ? 'QQ 群聊' : cfg.workspaceTitle;
-        if (workspace.created && title) {
-          await agentPort.renameWorkspace({ workspaceId: workspace.workspaceId, title });
-        }
-        const params = { workspaceId: workspace.workspaceId };
+        const params = { ...(await workspaceBinding(agentPort, target)) };
         if (preset) params.agentPreset = preset;
         const value = await agentPort.ensureSession(params);
         sessionId = value.sessionId;
         markDshHealth(key, sessionId, 'online');
-        // 记下工作目录已归位，下次复用不必重建。
-        const profile = ensureSessionProfile(key);
-        if (profile && profile.chatWorkspace !== isGroupKey(key)) {
-          profile.chatWorkspace = isGroupKey(key);
-          saveState();
-        }
+        if (target.fellBack) log(`会话 ${key} 记录的工作区已失效，已回落到「${target.title}」`);
         // DSH 默认用首条消息/时间命名，侧栏里分不清是哪个群；创建后立刻钉一个确定性标题。
         await nameCreatedSession(key, sessionId);
         if (preset) log(`会话 ${key} 已挂载 preset ${preset}`);

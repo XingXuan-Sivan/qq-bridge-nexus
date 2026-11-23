@@ -16,6 +16,7 @@ import crypto from 'node:crypto';
 import { normalizeSchedule, nextOccurrence, previewOccurrences, describeSchedule, seededRandom } from './schedule.js';
 import { isValidTimeZone, zonedParts, dateKey, parseTime, describeInstant } from './time.js';
 import { isGroupKey } from '../session/key.mjs';
+import { atomicWriteJsonFile } from '../lib/json-store.js';
 
 export const DEFAULT_TIMEZONE = 'Asia/Shanghai';
 export const DEFAULT_LIMITS = Object.freeze({
@@ -140,10 +141,7 @@ export function createScheduler({ file, settings: externalSettings = null, onSet
     const payload = useExternal
       ? { version: data.version, tasks: data.tasks, history: data.history, counters: data.counters, nextId: data.nextId }
       : data;
-    fs.mkdirSync(path.dirname(file), { recursive: true });
-    const tmp = `${file}.${process.pid}.${crypto.randomBytes(4).toString('hex')}.tmp`;
-    fs.writeFileSync(tmp, JSON.stringify(payload, null, 2), { encoding: 'utf8', mode: 0o600 });
-    fs.renameSync(tmp, file);
+    atomicWriteJsonFile(file, payload);
   }
 
   const settings = () => data.settings;

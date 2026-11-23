@@ -19,6 +19,9 @@ import {
 } from '../../port.mjs';
 import { unwrap } from './client.mjs';
 
+// 工作区缓存：同一根目录复用同一个执行体工作区（键是根目录，核心不认识 workspaceId）。
+const workspaceCache = new Map();
+
 /**
  * 把 `{code, message}` 或裸字符串归一成中立错误形状。
  * 内核侧（agentErrorCode / isSessionNotFoundError / describeAgentError）只读这两个字段，
@@ -342,21 +345,24 @@ export function createDshPort({ client, instance = 'dsh', approvals = new Map() 
 
     // ── workspace ─────────────────────────────────────────────────────────
 
-    /** 建（或取回）工作区；`created` 决定要不要顺手改名。 */
-    async createWorkspace({ path: dir } = {}) {
+    /**
+     * 确保某根目录对应一个执行体工作区；新建时顺手改成期望标题。
+     * 返回的 workspaceId 由调用方原样带进 ensureSession，核心不解释它。
+     */
+    async ensureWorkspace({ id, root, title } = {}) {
+      const dir = String(root ?? '').trim();
+      if (!dir) throw new Error('ensureWorkspace: 缺少 root');
+      const cached = workspaceCache.get(dir);
+      if (cached) return { workspaceId: cached, created: false };
       const response = await client.workspace.create({ path: dir });
       const value = unwrap(response, 'workspace.create');
-      return {
-        workspaceId: String(value?.workspace?.workspaceId ?? ''),
-        created: value?.created === true,
-        raw: response,
-      };
-    },
-
-    /** 改工作区标题。 */
-    async renameWorkspace({ workspaceId, title } = {}) {
-      const raw = await client.workspace.rename({ workspaceId, title: String(title ?? '') });
-      return { raw };
+      const workspaceId = String(value?.workspace?.workspaceId ?? '');
+      if (!workspaceId) throw new Error(`workspace.create 没有返回 workspaceId（${id ?? dir}）`);
+      if (value?.created === true && title) {
+        try { await client.workspace.rename({ workspaceId, title: String(title) }); } catch {}
+      }
+      workspaceCache.set(dir, workspaceId);
+      return { workspaceId, created: value?.created === true };
     },
 
     // ── compact ───────────────────────────────────────────────────────────

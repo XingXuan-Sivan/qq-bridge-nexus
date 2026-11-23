@@ -12,7 +12,7 @@
 // 太旧的（默认 6 小时以前）只记下不唤醒；只在二代仿真里补收（其它模式会逐条回复旧消息）。
 
 import fs from 'node:fs';
-import path from 'node:path';
+import { atomicWriteJsonFile } from './lib/json-store.js';
 
 export const BACKFILL_DEFAULTS = Object.freeze({
   enabled: true,
@@ -48,10 +48,7 @@ export function createUpstreamGapTracker({ file, gapMs = BACKFILL_DEFAULTS.gapMs
   try { last = Number(JSON.parse(fs.readFileSync(file, 'utf8'))?.lastPacketAt) || 0; } catch (error) { if (error?.code !== 'ENOENT') onError(error); }
   function save(t) {
     try {
-      fs.mkdirSync(path.dirname(file), { recursive: true });
-      const tmp = `${file}.${process.pid}.tmp`;
-      fs.writeFileSync(tmp, JSON.stringify({ lastPacketAt: t }), { encoding: 'utf8', mode: 0o600 });
-      fs.renameSync(tmp, file);
+      atomicWriteJsonFile(file, { lastPacketAt: t });
       savedAt = t;
     } catch (error) { onError(error); }
   }

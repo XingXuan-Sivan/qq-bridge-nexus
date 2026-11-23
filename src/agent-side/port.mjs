@@ -27,7 +27,7 @@ export const AGENT_PORT_GROUPS = Object.freeze({
   permission: Object.freeze(['applyPermission', 'readPermission', 'respondPermission', 'listPermissionPresets']),
   models: Object.freeze(['listModels', 'selectModel']),
   settings: Object.freeze(['readSettings', 'writeSettings']),
-  workspace: Object.freeze(['createWorkspace', 'renameWorkspace']),
+  workspace: Object.freeze(['ensureWorkspace']),
   compact: Object.freeze(['compactSession']),
   maintenance: Object.freeze(['rebuildSession', 'healSession']),
 });

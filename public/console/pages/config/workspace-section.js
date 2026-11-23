@@ -15,8 +15,15 @@ let editingId = '';
 
 const textValue = (id) => String(document.getElementById(id)?.value ?? '').trim();
 
+function failureText(result, fallback) {
+  const errors = Array.isArray(result?.errors) ? result.errors.filter(Boolean) : [];
+  if (errors.length) return errors.join('；');
+  return result?.error || fallback;
+}
+
 function editorFields(item) {
   const shared = (item?.kind ?? 'shared') === 'shared';
+  const editing = Boolean(item);
   return [
     {
       type: 'text', name: 'workspaceName', label: '标题', span: 2,
@@ -25,14 +32,14 @@ function editorFields(item) {
     },
     {
       type: 'select', name: 'workspaceKind', label: '类型',
-      value: item?.kind ?? 'shared', options: KIND_OPTIONS,
-      hint: '共享目录建在桥接的数据目录下；项目目录与自定义目录都指向本机已有路径。',
+      value: item?.kind ?? 'shared', options: KIND_OPTIONS, disabled: editing,
+      hint: editing ? '类型建好后不能改；要换类型请新建一个工作区。' : '共享目录建在桥接的数据目录下；项目目录与自定义目录都指向本机已有路径。',
     },
     {
       type: 'text', name: 'workspaceRoot', label: '根目录', span: 2,
-      value: item?.root ?? '',
+      value: item?.root ?? '', disabled: shared,
       placeholder: shared ? '共享目录不需要填' : '例如：C:\\Users\\me\\code\\项目',
-      hint: shared ? '共享目录由桥接分配根路径，这里不用填。' : '绝对路径，必须已经存在。',
+      hint: shared ? '共享目录由桥接分配根路径，这里不用填。' : '绝对路径，必须已经存在；改根只影响之后新建的会话。',
     },
   ];
 }
@@ -81,6 +88,8 @@ function renderEditor() {
   if (!host) return;
   const item = editingId ? rows.find((row) => row.id === editingId) ?? null : null;
   renderFields(host, editorFields(item), { columns: 2 });
+  const heading = document.getElementById('workspaceEditorTitle');
+  if (heading) heading.textContent = item ? `编辑工作区「${item.title}」` : '新建工作区';
   const save = document.getElementById('workspaceSave');
   const cancel = document.getElementById('workspaceCancel');
   if (save) save.textContent = editingId ? '保存修改' : '新建';
@@ -90,7 +99,7 @@ function renderEditor() {
 async function loadWorkspaces() {
   try {
     const result = await api('/api/workspaces');
-    if (result.ok === false) throw new Error(result.error || '读取失败');
+    if (result.ok === false) throw new Error(failureText(result, '读取失败'));
     rows = Array.isArray(result.workspaces) ? result.workspaces : [];
     defaultId = result.default ?? '';
     renderTable();
@@ -110,11 +119,11 @@ async function submitEditor() {
   try {
     if (editingId) {
       const result = await api(`/api/workspaces/${encodeURIComponent(editingId)}`, 'PATCH', { title, root: kind === 'shared' ? undefined : root });
-      if (result.ok === false) throw new Error(result.error || '保存失败');
+      if (result.ok === false) throw new Error(failureText(result, '保存失败'));
       showConsoleToast(`✅ 工作区「${title}」已更新`);
     } else {
       const result = await api('/api/workspaces', 'POST', { title, kind, root: kind === 'shared' ? undefined : root });
-      if (result.ok === false) throw new Error(result.error || '新建失败');
+      if (result.ok === false) throw new Error(failureText(result, '新建失败'));
       showConsoleToast(`✅ 工作区「${title}」已登记`);
       editingId = result.workspace?.id ?? '';
     }
@@ -127,7 +136,7 @@ async function submitEditor() {
 async function makeDefault(id) {
   try {
     const result = await api(`/api/workspaces/${encodeURIComponent(id)}`, 'PATCH', { default: true });
-    if (result.ok === false) throw new Error(result.error || '设置默认失败');
+    if (result.ok === false) throw new Error(failureText(result, '设置默认失败'));
     showConsoleToast('✅ 默认工作区已更新');
     await loadWorkspaces();
   } catch (error) {
@@ -143,7 +152,7 @@ async function removeWorkspace(id) {
     const result = await api(`/api/workspaces/${encodeURIComponent(id)}`, 'DELETE');
     if (result.ok === false) {
       const sessions = Array.isArray(result.sessions) ? result.sessions : [];
-      throw new Error(sessions.length ? `还有会话绑定：${sessions.join('、')}` : (result.error || '删除失败'));
+      throw new Error(sessions.length ? `还有会话绑定：${sessions.join('、')}` : failureText(result, '删除失败'));
     }
     if (editingId === id) editingId = '';
     showConsoleToast(`✅ 已删除工作区「${item.title}」`);

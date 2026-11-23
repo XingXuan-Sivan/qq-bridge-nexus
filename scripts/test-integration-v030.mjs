@@ -363,24 +363,21 @@ await test('审计 F9：入群事件里的名片换行与伪造行被清理', as
   assert.ok(!r.streamText.includes(String.fromCharCode(10)), '事件文本是单行');
 });
 
-await test('媒体工件接口：令牌绑定会话、未知工件 404、空段与工作区外文件被拒', async (h) => {
+await test('媒体工件接口：按 conversation 绑会话、未知工件 404、空段与工作区外文件被拒', async (h) => {
   h.setMode('reserved2');
-  const key = `qq:group:${GROUP}`;
-  const st = h.getSocialV2State(key);
-  const hdr = { 'x-agent-token': st.agentToken, 'x-agent-call': '1' };
+  const conversation = `qq:group:${GROUP}`;
   await withServer(h, async (server) => {
-    const noToken = await request(server, 'GET', '/api/media/info?id=m_0000000000000000');
-    assert.equal(noToken.status, 403);
-    const bad = await request(server, 'GET', '/api/media/info?id=m_0000000000000000', { headers: { 'x-agent-token': 'not-a-token' } });
-    assert.equal(bad.status, 403);
-    const missing = await request(server, 'GET', '/api/media/info?id=m_0000000000000000', { headers: hdr });
+    const missing = await request(server, 'GET', '/api/media/info?id=m_0000000000000000');
     assert.equal(missing.status, 404, JSON.stringify(missing.body));
-    const empty = await request(server, 'POST', '/api/media/send', { body: { segments: [] }, headers: hdr });
+    const badKey = await request(server, 'POST', '/api/media/send', { body: { conversation: '不是会话', segments: [{ type: 'text', data: { text: 'x' } }] } });
+    assert.equal(badKey.status, 400, JSON.stringify(badKey.body));
+    const noConversation = await request(server, 'POST', '/api/media/send', { body: { segments: [{ type: 'text', data: { text: 'x' } }] } });
+    assert.equal(noConversation.status, 400, JSON.stringify(noConversation.body));
+    const empty = await request(server, 'POST', '/api/media/send', { body: { conversation, segments: [] } });
     assert.equal(empty.status, 400);
     // 工作区外的本地文件不能借发送工具外泄；校验发生在真正投递之前，不会碰网关。
     const escape = await request(server, 'POST', '/api/media/send', {
-      body: { segments: [{ type: 'file', data: { file: 'C:/Windows/win.ini' } }] },
-      headers: hdr,
+      body: { conversation, segments: [{ type: 'file', data: { file: 'C:/Windows/win.ini' } }] },
     });
     assert.equal(escape.status, 403, JSON.stringify(escape.body));
   });

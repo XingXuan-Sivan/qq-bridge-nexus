@@ -6116,7 +6116,6 @@ async function main() {
             || url.pathname === '/api/memory/note'
             || url.pathname.startsWith('/api/send/')
             || url.pathname.startsWith('/api/images/')
-            || url.pathname.startsWith('/api/media/')
             || url.pathname === '/api/authorize/read';
           if (!agentAllowed) {
             sendJson({ ok: false, error: '该接口仅控制台可用' }, 403);
@@ -11621,10 +11620,14 @@ async function main() {
         // 入站工件（state/media/inbound）是内容寻址的只读副本；派生件（derived）可随时重建。
         // 保存只落到当前会话工作区的 outbox/，发送与文本共用 deliverSegments 的同一条出口。
         if (url.pathname.startsWith('/api/media/')) {
-          const agentToken = String(req.headers['x-agent-token'] ?? '').trim();
-          const sessionKey = agentToken ? agentTokenOwnerKey(agentToken) : null;
-          if (!agentToken || !sessionKey) {
-            sendJson({ ok: false, error: '需要会话令牌' }, 403);
+          // 控制台令牌由上面的集中校验负责；这里只解析「操作哪个会话」。
+          // 媒体工具由 MCP 进程自己持有控制台令牌，模型不再接触任何凭据。
+          const mediaBody = req.method === 'POST' ? await readBody() : null;
+          const rawConversation = String(mediaBody?.conversation ?? url.searchParams.get('conversation') ?? '').trim();
+          const parsedConversation = rawConversation ? parseKey(rawConversation) : null;
+          const sessionKey = parsedConversation ? parsedConversation.key : '';
+          if (rawConversation && !sessionKey) {
+            sendJson({ ok: false, error: `会话 key 格式无效：${rawConversation}` }, 400);
             return;
           }
           const { store } = mediaRuntime();
@@ -11663,9 +11666,9 @@ async function main() {
             return;
           }
           if (req.method === 'POST' && url.pathname === '/api/media/save') {
-            const body = await readBody();
-            const id = String(body.id ?? '').trim();
-            const wanted = String(body.name ?? '').trim();
+            if (!sessionKey) { sendJson({ ok: false, error: '缺少 conversation：请传会话 key（如 qq:group:123456）' }, 400); return; }
+            const id = String(mediaBody.id ?? '').trim();
+            const wanted = String(mediaBody.name ?? '').trim();
             const artifact = id ? await store.get(id) : null;
             if (!artifact) { sendJson({ ok: false, error: '工件不存在' }, 404); return; }
             const name = path.basename(wanted || artifact.meta?.name || `${id}.bin`);
@@ -11680,13 +11683,13 @@ async function main() {
             return;
           }
           if (req.method === 'POST' && url.pathname === '/api/media/send') {
-            const body = await readBody();
-            const segments = Array.isArray(body.segments) ? body.segments : [];
+            if (!sessionKey) { sendJson({ ok: false, error: '缺少 conversation：请传会话 key（如 qq:group:123456）' }, 400); return; }
+            const segments = Array.isArray(mediaBody.segments) ? mediaBody.segments : [];
             if (!segments.length) { sendJson({ ok: false, error: 'segments 不能为空' }, 400); return; }
             try {
               const sent = await sendSegments(sessionKey, segments, {
-                replyToMessageId: body.replyToMessageId,
-                atUserId: body.atUserId,
+                replyToMessageId: mediaBody.replyToMessageId,
+                atUserId: mediaBody.atUserId,
               });
               sendJson({ ok: true, key: sessionKey, messageId: sent.raw?.message_id ?? sent.messageId ?? null });
             } catch (error) {

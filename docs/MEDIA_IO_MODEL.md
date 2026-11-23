@@ -156,12 +156,14 @@ state/media/
 
   工具名用 `media_*` 前缀（与 `read_messages` 这类平台工具区分），参数与返回都在工具描述里写清，不靠提示词猜。
 
+- **授权**：`media_*` 由 MCP 进程 `src/mcp-media.js` 暴露；控制台令牌由该进程自己从 `config.json` / `state/console-token` 读取，模型不接触任何凭据。需要定位会话的两个工具（`media_save` / `media_send`）收 `conversation` 参数（会话 key，形如 `qq:group:123456`，可从 `read_messages` 返回里读到），其余两个只碰工件、不绑会话。
+
 ## 6. 出站链路（主动发文件）
 
 已实现：贴纸、搜图、语音库三个特例都收敛到 `deliverSegments()`；`media_send` 与 `POST /api/send/*` 接受中立段数组，与文本走同一个 `sendAction()`。
 
 ```
-media_send({ segments: [ { type: 'image'|'video'|'file'|'voice', data: { file | url, name? } } ], replyToMessageId?, atUserId? })
+media_send({ conversation, segments: [ { type: 'image'|'video'|'file'|'voice', data: { file | url, name? } } ], replyToMessageId?, atUserId? })
   → 路径归一（相对路径按会话工作区根解析）→ 允许根校验 → 大小/数量校验
   → 图片/贴纸内联成 base64、file/video 缺 name 时补文件名
   → sendAction(address, segments) → 平台能力降级 → 审计 media.send

@@ -72,15 +72,18 @@ async function saveCommand(id, patch) {
 }
 
 async function refreshCommands() {
-  const meta = document.getElementById('behaviorsMeta');
-  const bridgeBox = document.getElementById('behaviorsBridge');
-  const empty = document.getElementById('behaviorsEmpty');
-  if (!meta || !bridgeBox) return;
+  const meta = document.getElementById('commandsMeta');
+  const bridgeBox = document.getElementById('commandsBridge');
+  const empty = document.getElementById('commandsEmpty');
+  if (!meta || !bridgeBox || !empty) {
+    console.error('命令页宿主缺失：检查 fields.js 的 id 与 page.html 的 data 属性');
+    return;
+  }
   try {
     const data = await api('/api/commands');
-    const filter = document.getElementById('behaviorsFilter').value;
-    const permission = document.getElementById('behaviorsPermission').value;
-    const keyword = (document.getElementById('behaviorsSearch').value || '').trim().toLowerCase();
+    const filter = document.getElementById('commandsFilter').value;
+    const permission = document.getElementById('commandsPermission').value;
+    const keyword = (document.getElementById('commandsSearch').value || '').trim().toLowerCase();
     const all = [...(data.bridge?.builtin ?? []), ...(data.bridge?.plugin ?? [])];
     const rows = all.filter((entry) => {
       if (filter !== 'all' && entry.source !== filter) return false;
@@ -105,7 +108,7 @@ async function refreshCommands() {
 
 export function init() {
   // 先渲染工具条与表格宿主，下面才取得到节点；select 的装饰由路由器在 init() 之后统一做。
-  document.querySelectorAll('[data-behaviors-fields]').forEach((host) => {
+  document.querySelectorAll('[data-command-fields]').forEach((host) => {
     const spec = COMMAND_FIELDS[host.dataset.commandFields];
     if (spec?.html) host.innerHTML = spec.html;
   });
@@ -113,11 +116,11 @@ export function init() {
   document.getElementById('commandsFilter')?.addEventListener('change', () => { refreshCommands().catch(() => {}); });
   document.getElementById('commandsPermission')?.addEventListener('change', () => { refreshCommands().catch(() => {}); });
   let searchTimer = null;
-  document.getElementById('behaviorsSearch')?.addEventListener('input', () => {
+  document.getElementById('commandsSearch')?.addEventListener('input', () => {
     clearTimeout(searchTimer);
     searchTimer = setTimeout(() => { refreshCommands().catch(() => {}); }, 180);
   });
-  const bridge = document.getElementById('behaviorsBridge');
+  const bridge = document.getElementById('commandsBridge');
   // 权限与启用：改完立刻保存，不另设「保存」按钮（表格会被重绘，事件委托绑在容器上）。
   bridge?.addEventListener('change', (event) => {
     const permission = event.target.closest('[data-command-permission]');

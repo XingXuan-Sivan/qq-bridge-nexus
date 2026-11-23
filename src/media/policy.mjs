@@ -222,6 +222,14 @@ export function renderMediaText(item, text) {
   return `[${name} ${item?.index ?? ''}：${String(text ?? '').trim()}]`.replace('  ', ' ');
 }
 
+/** 图片派生（抽帧/封面）：说明多出了几张图，避免模型以为凭空多了几张图。 */
+export function renderMediaArtifact(item, count = 0) {
+  const name = kindName(item?.kind);
+  const head = `[${name} ${item?.index ?? ''}：`.replace('  ', ' ');
+  if (Number(count) > 0) return `${head}已抽 ${Number(count)} 张图，见下方图片]`;
+  return `${head}已派生，见下方内容]`;
+}
+
 /** `path` 策略：取不到字节时给本地路径；连路径都没有就按失败说明。 */
 export function renderMediaPath(item, path) {
   const name = kindName(item?.kind);

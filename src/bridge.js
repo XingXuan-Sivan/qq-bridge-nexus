@@ -107,8 +107,10 @@ import { createMediaRegistry } from './media/registry.mjs';
 import { qqResolver } from './media/resolvers/qq.mjs';
 import { httpResolver } from './media/resolvers/http.mjs';
 import { materialize } from './media/materialize.mjs';
-import { capabilityOf, mediaInjectionPolicy, renderMediaHints, renderMediaFailure, renderMediaPath, renderMediaText, renderMediaUnsupported, withoutModality } from './media/policy.mjs';
+import { deriveMedia } from './media/derive.mjs';
+import { capabilityOf, mediaInjectionPolicy, renderMediaArtifact, renderMediaHints, renderMediaFailure, renderMediaPath, renderMediaText, renderMediaUnsupported, withoutModality } from './media/policy.mjs';
 import { dshImageRenderer } from './media/renderers/dsh.mjs';
+import { framesTransformer } from './media/transformers/frames.mjs';
 import { transcribeTransformer } from './media/transformers/transcribe.mjs';
 import { findRegistryPlatform, platformRegistrySnapshot, vetPlatformConfig } from './platforms/registry.mjs';
 // 平台清单与提示词变量都来自平台目录（C2b）：profiles/platforms/<id>/platform.yml 是唯一源，
@@ -12497,25 +12499,45 @@ async function main() {
       if (part) parts.push(part);
       else parts.push({ type: 'text', text: renderMediaFailure(item, materialized?.reason || '当前平台不能直接收这类内容') });
     }
-    // 转写 / 抽帧：组件把这一段变成文字（或新字节），失败也要说清原因，不能静默吞掉。
+    // 转写 / 抽帧：组件把这一段变成文字或图片，失败也要说清原因，不能静默吞掉。
     for (const item of plan.transforms) {
       const preferred = cfg.media?.kinds?.[item.kind]?.transformers ?? [];
-      const transformer = registry.transformerFor(item.kind, item.strategy, preferred);
-      if (!transformer) {
-        parts.push({ type: 'text', text: renderMediaFailure(item, '没有可用的处理器') });
+      const materialized = await fetchMedia(item.ref);
+      if (!materialized?.artifact) {
+        parts.push({ type: 'text', text: renderMediaFailure(item, materialized?.reason || '取不到媒体字节') });
         continue;
       }
-      const materialized = await fetchMedia(item.ref);
-      const result = await Promise.resolve()
-        .then(() => transformer.run({
-          ref: item.ref,
-          materialized,
-          maxFrames: cfg.media?.kinds?.[item.kind]?.maxFrames,
-          config: cfg.media?.transformers?.[transformer.id] ?? {},
-        }))
-        .catch((error) => ({ error: String(error?.message ?? error) }));
-      if (result?.text) parts.push({ type: 'text', text: renderMediaText(item, result.text) });
-      else parts.push({ type: 'text', text: renderMediaFailure(item, result?.error || materialized?.reason || '处理失败') });
+      const derived = await deriveMedia(materialized.artifact, {
+        strategy: item.strategy,
+        registry,
+        store,
+        config: {
+          ffmpeg: {
+            count: cfg.media?.derive?.frames?.count,
+            width: cfg.media?.derive?.frames?.width,
+          },
+          whisper: cfg.media?.transformers?.whisper ?? {},
+        },
+        preferred,
+        materialized,
+      });
+      if (derived.text) {
+        parts.push({ type: 'text', text: renderMediaText(item, derived.text) });
+        continue;
+      }
+      if (derived.images.length === 0) {
+        parts.push({ type: 'text', text: renderMediaFailure(item, derived.reason || '处理失败') });
+        continue;
+      }
+      // 抽帧的结果就是几张图：先说明来源，再把图片按普通图片段交给执行体。
+      parts.push({ type: 'text', text: renderMediaArtifact(item, derived.images.length) });
+      const imageRenderer = registry.rendererFor('image', 'dsh');
+      for (const image of derived.images) {
+        const part = imageRenderer
+          ? imageRenderer.render({ kind: 'image', index: item.index, ref: item.ref }, { mime: image.mime, base64: image.bytes.toString('base64'), name: image.name })
+          : null;
+        if (part) parts.push(part);
+      }
     }
     // 取不到字节但手上有本地路径：给路径，模型可以自己决定要不要读。
     for (const item of plan.paths) {
@@ -17419,6 +17441,7 @@ async function main() {
       transformers: [
         // 端点留空时不注册：配置里写 transcribe 会在保存阶段被拒，而不是「配了但没人干活」。
         transcribeTransformer({ settings: () => cfg.media?.transformers?.whisper ?? {} }),
+        framesTransformer({ ffmpegPath: () => cfg.media?.derive?.ffmpegPath ?? '' }),
       ],
       resolvers: [
         qqResolver({

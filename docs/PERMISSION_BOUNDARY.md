@@ -1,6 +1,6 @@
 # 权限边界方案（工作区、受保护路径、群聊）
 
-> 状态：📝 方案待评审（未实施）
+> 状态：✅ 已实施（W1–W3），现口径以 `WORKSPACE_MODEL.md` §4 为准
 > 相关：`IDENTITY_PERMISSION_APPROVAL.md`（身份/权限/审批）、`PRESET_PERMISSION_MODEL.md`（权限条目模型）
 > **§5 的三个方向（P/A/B）已被 `WORKSPACE_MODEL.md` 整体取代**——它们都以「一会话一目录」为前提，而该前提被否决。本文件保留 §1–§4 的取证与结论（三条根因、AstrBot 与社区参考、已定的重启/删群聊降档/凭据三文件不可读）。
 
@@ -25,7 +25,7 @@
 
 `审批闸门（完全访问）` 是**旧文案**，现行代码已改为 `qq-bridge 审批（条目 <preset>）`；当日全部会话中旧文案命中 5 次、新文案 0 次。`~/.dsh/plugins/qq-agent-presets` 是 junction 指向仓库 `artifacts/…`，磁盘上已是新代码 —— **只差重新加载**。
 
-处置（已定）：重启 DSH。重启后 `danger-full-access`（`approval: never`）不再发问，写盘直接按沙箱放行；要「每次越权都问」用 `qq-full-ask` 条目。
+处置（已定）：重启 DSH。重启后 `danger-full-access`（`approval: never`）不再发问，写盘直接按沙箱放行；要「每次越权都问」用 `full-ask` 条目。
 
 ### 1.2 `路径「…\state\agents\_rw_probe.txt」属于桥接/DSH 的凭据或管理状态`
 
@@ -39,17 +39,18 @@
 
 ### 1.3 `工具「pwsh」需要本地执行能力，群聊会话只允许 QQ 平台工具与只读检索`
 
-群聊降档，设计如此。判定只看工作目录里有没有 `.qq-bridge-chat-workspace` 标记（`qq-approval-gate.mjs:74-76`、`qq-tool-restrict.mjs:229-238`），**与权限条目无关**。
+这是评审时存在的「群聊降档」：判定只看工作目录里有没有 `.qq-bridge-chat-workspace` 标记，**与权限条目无关**。
+该机制已整体删除（W3）：群聊与私聊走同一条判定，没有任何形态降档。
 
 ## 2. 现有机制清单（改动面）
 
 | 位置 | 职责 | 与本文的关系 |
 | --- | --- | --- |
 | `qq-tool-restrict.mjs` 注册期 | `tools.restrict` 摘掉恒拒项工具 | 保留 |
-| `qq-tool-restrict.mjs` 执行期 | 恒拒项兜底 + 受保护路径 + 群聊降档 | 受保护路径与群聊降档待改 |
-| `qq-approval-gate.mjs` | 条目为 `ask` 且沙箱已无边界时代执行体发问 + 群聊降档 | 群聊降档待删 |
-| `protected-paths.mjs` | 受保护前缀 + `..` 全拒 | 待改 |
-| `src/bridge.js` 会话 cwd 分配 | 私聊 `state/agents`、群聊 `state/chat-workspace` | 待改（方案 P） |
+| `qq-tool-restrict.mjs` 执行期 | 恒拒项兜底 + 受保护凭据 | 已收口：会话形态与沙箱策略都不参与 |
+| `qq-approval-gate.mjs` | 条目为 `ask` 且沙箱已无边界时代执行体发问 | 已收口：群聊分支删除 |
+| `protected-paths.mjs` | 受保护文件 + `..` 全拒 | 已收口：收缩为三个凭据文件与控制台令牌 |
+| 会话 cwd | 每个会话一个工作区（shared/project/custom） | 已收口：见 `WORKSPACE_MODEL.md` §5 |
 | 权限条目 | 执行体侧 `sandbox` + `approval` 两个旋钮 | 唯一权限来源，保留 |
 
 ## 3. 外部参考
@@ -110,18 +111,18 @@ AstrBot **没有**「保护某目录」的概念，用的是**允许根 + 工作
 | 老会话迁移成本 | 需重置 | 需重置 | 无 |
 | 与 AstrBot / 社区一致度 | 高 | 中 | 低 |
 
-## 6. 若选 P 的实施批次
+## 6. 实施批次（P，已由 W1–W5 执行）
 
 1. **B1 删群聊降档**（③，独立可验证）：删两个插件里的 `chat` 与 `sandboxPolicy`/marker 判定；群聊与私聊同判定；更新 `test-audit-setup-guards.mjs`、`verify-adaptation.mjs`、`RULES.md`、`EXTENSION_PLATFORM.md`、`PRESET_PERMISSION_MODEL.md`。
 2. **B2 凭据底线**：`protected-paths.mjs` 收缩为三个精确文件；守卫只对文件工具应用；补测试（工作区可读写、三个凭据文件被拒）。
 3. **B3 工作区搬迁**：`src/bridge.js` cwd 分配改到 `<repo>/workspaces/...`；`state/` 保留运行时数据；补「新会话 cwd 在 workspaces 下」的断言。
 4. **B4 收尾**：文档同步（`PRESET_PERMISSION_MODEL.md` §4、`EXTENSION_PLATFORM.md` §4.6、`RULES.md`、`docs/guides/CONFIGURATION.md`）、全量门禁、重置旧会话。
 
-## 7. 旧口径作废（选定 P 时）
+## 7. 旧口径作废
 
 1. 「`<repo>/state` 是受保护目录」——作废，改为三个精确凭据文件。
 2. 「群聊会话只允许 QQ 平台工具与只读检索」——作废，群聊与私聊同判定。
-3. 「`.qq-bridge-chat-workspace` 标记决定权限」——作废；标记只作为工作区归属标识（若不再需要则一并删除）。
+3. 「`.qq-bridge-chat-workspace` 标记决定权限」——作废，标记文件已删除。
 4. 「任何 `..` 路径一律拒绝」——作废，交由执行体沙箱处理。
 5. 工作区默认位置 `state/agents` / `state/chat-workspace` —— 作废，改为 `workspaces/…`。
 
@@ -133,7 +134,7 @@ AstrBot **没有**「保护某目录」的概念，用的是**允许根 + 工作
 - 三个凭据文件在任何条目下都读不到。
 - `node scripts/test-audit.mjs`、`verify:adaptation`、`test:issues`、`test:regressions` 全绿（已知 Blocked 项除外）。
 
-## 9. 待你决定
+## 9. 决策记录
 
-- ② 选 P / A / B（本文推荐 P）。
-- 选定后是否按 B1→B4 分批执行（每批一次门禁）。
+- ② 选 **P**（工作区与运行时数据分离）。
+- 按 B1→B4 分批执行，落地为 `WORKSPACE_MODEL.md` 的 W1–W5；权限去叠层在 W3 收口。

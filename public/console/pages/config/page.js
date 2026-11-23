@@ -45,25 +45,30 @@ async function reloadConfigSections() {
 // 只有「改完该整页一起保存」的表单才注册到这里；表格型数据（管理员、定时静默、
 // 工具开关、平台行为）单独保存，不跟页面级保存绑在一起——否则一项失败就得全部重来。
 /**
- * 默认权限条目下拉：条目名与显示名都来自 `/api/config/permission`（执行体提供的目录），
- * 与「会话详情 › 权限条目」读的是同一份目录。
+ * 权限条目下拉：条目名与显示名都来自 `/api/config/permission`（执行体提供的目录），
+ * 与「会话详情 › 权限条目」读的是同一份目录。`blankLabel` 给「不指定」留一个空值选项。
  */
-function fillPermissionOptions(options, labels, current) {
-  const select = document.getElementById('permissionDefault');
+function fillPermissionOptions(id, options, labels, current, blankLabel) {
+  const select = document.getElementById(id);
   if (!select) return;
   const mapped = (Array.isArray(options) ? options : []).map((item) => ({
     value: item.value,
     label: labels?.[item.value] || item.name || item.value,
   }));
+  if (blankLabel) mapped.unshift({ value: '', label: blankLabel });
   setSelectOptions(select, mapped, current ?? select.value);
 }
+
+const PERMISSION_BLANK_DEFAULT = '不指定（跟随执行体默认）';
+const PERMISSION_BLANK_PANIC = '不指定（按默认条目）';
 
 async function loadPermission() {
   try {
     const r = await api('/api/config/permission');
     if (r.ok === false) throw new Error(r.error || '读取失败');
     const p = r.permission ?? {};
-    fillPermissionOptions(r.options, r.labels, p.default || r.catalogDefault || '');
+    fillPermissionOptions('permissionDefault', r.options, r.labels, p.default ?? '', PERMISSION_BLANK_DEFAULT);
+    fillPermissionOptions('permissionPanic', r.options, r.labels, p.panic ?? '', PERMISSION_BLANK_PANIC);
     setMsg('permissionMsg', '');
     if (saveBar) saveBar.adoptIfPristine();
   } catch (error) {
@@ -89,13 +94,16 @@ const sendLimitSection = {
 const permissionSection = {
   id: 'permission',
   label: '权限条目',
-  read: () => ({ default: document.getElementById('permissionDefault')?.value || '' }),
+  read: () => ({
+    default: document.getElementById('permissionDefault')?.value || '',
+    panic: document.getElementById('permissionPanic')?.value || '',
+  }),
   save: async (value) => {
-    if (!value?.default) return { ok: false, message: '先选一个权限条目' };
     const r = await api('/api/config/permission', 'POST', value);
     if (r.ok === false) return { ok: false, message: r.error || '保存失败' };
     // 执行体可能刚换过目录：按响应把选项与选中项重铺一次，避免界面停在旧目录上。
-    fillPermissionOptions(r.options, r.labels, r.permission?.default ?? value.default);
+    fillPermissionOptions('permissionDefault', r.options, r.labels, r.permission?.default ?? value.default, PERMISSION_BLANK_DEFAULT);
+    fillPermissionOptions('permissionPanic', r.options, r.labels, r.permission?.panic ?? value.panic, PERMISSION_BLANK_PANIC);
     requestStatusRefresh();
     return { ok: true, message: '已保存，立即生效' };
   },

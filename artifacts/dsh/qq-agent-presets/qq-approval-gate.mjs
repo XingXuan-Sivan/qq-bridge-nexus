@@ -8,18 +8,16 @@
 // 判定顺序（先拒后问）：
 //   · 桥接恒拒项：派生 agent / 编排 / 插件 / 调度 / 跨会话读取 / 受保护文件；
 //   · 只读检索与 QQ MCP：放行；
-//   · 群聊会话（工作目录带标记文件）：一律拒绝需要本地执行能力的工具；
 //   · 条目声明的 approval 是 never，或沙箱还有边界：放行，交给执行体；
 //   · 参数里带 sandbox_permissions（升权重试）：放行，升权本身由执行体走审批；
 //   · 其余：本闸门发起审批。
 //
+// 会话形态（群聊 / 私聊）不参与判定：同一条权限条目给出的沙箱与审批对两种会话完全相同。
 // 条目从 `permissionPresets.current(session)` 取，`custom` 或取不到会话时 fail-closed（拒绝）。
-import path from 'node:path'
-import { existsSync } from 'node:fs'
 import { protectedFileReason } from './protected-paths.mjs'
 
 export const name = 'qq-approval-gate'
-export const inject = ['tools', 'sessions', 'permissionPresets', 'sandboxPolicy']
+export const inject = ['tools', 'sessions', 'permissionPresets']
 
 export const READ_TOOLS = Object.freeze([
   'read', 'read_image', 'glob', 'grep',
@@ -36,7 +34,6 @@ export const DENY_TOOLS = Object.freeze([
   'schedule_create', 'schedule_update', 'schedule_delete', 'schedule_list',
   'cordis_inspect_list', 'cordis_inspect_query', 'read_mcp_resource', 'list_mcp_resources', 'list_mcp_resource_templates',
 ])
-export const CHAT_WORKSPACE_MARKER = '.qq-bridge-chat-workspace'
 
 function summarize(exec) {
   const a = exec?.arguments ?? exec?.input
@@ -55,7 +52,7 @@ function hasSandboxOverride(exec) {
  * 纯函数决策（便于离线测试）：返回 'allow' | 'ask' | { deny: string }。
  *
  * @param {{name?:string, arguments?:unknown, input?:unknown}} exec
- * @param {{ preset: string, sandbox: string, approval: string, chat: boolean } | null} plan
+ * @param {{ preset: string, sandbox: string, approval: string } | null} plan
  *        null 表示无法确定该会话的权限条目 → fail-closed
  */
 export function decide(exec, plan) {
@@ -71,9 +68,6 @@ export function decide(exec, plan) {
   if (READ_SET.has(tool)) return 'allow'
   if (SAFE_PREFIXES.some((p) => tool.startsWith(p))) return 'allow'
   if (plan === null) return { deny: `无法确定该会话的权限条目，已拒绝工具「${tool}」` }
-  if (plan.chat === true) {
-    return { deny: `工具「${tool}」需要本地执行能力，群聊会话只允许 QQ 平台工具与只读检索` }
-  }
   if (plan.approval !== 'ask') return 'allow'
   if (plan.sandbox !== 'danger-full-access') return 'allow'
   if (hasSandboxOverride(exec)) return 'allow'
@@ -83,7 +77,7 @@ export function decide(exec, plan) {
 /**
  * 解析这次调用所属会话的权限条目。
  *
- * @returns {{ preset: string, sandbox: string, approval: string, chat: boolean } | null}
+ * @returns {{ preset: string, sandbox: string, approval: string } | null}
  */
 function readPlan(ctx, exec) {
   const id = exec?.agent?.id
@@ -99,14 +93,7 @@ function readPlan(ctx, exec) {
     return null
   }
   if (typeof spec?.sandbox !== 'string' || typeof spec?.approval !== 'string') return null
-  let chat = false
-  try {
-    const root = ctx.sandboxPolicy.resolve({ session }).workspaceRoot
-    chat = typeof root === 'string' && root !== '' && existsSync(path.join(root, CHAT_WORKSPACE_MARKER))
-  } catch {
-    return null
-  }
-  return { preset, sandbox: spec.sandbox, approval: spec.approval, chat }
+  return { preset, sandbox: spec.sandbox, approval: spec.approval }
 }
 
 export function apply(ctx) {

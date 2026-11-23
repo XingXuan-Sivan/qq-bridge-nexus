@@ -1,11 +1,13 @@
-// 运维 Agent 不得通过文件工具读取的桥接/DSH 机密文件（群聊与只读会话另有目录与工具限制）。
+// 运维 Agent 不得通过文件工具读取的桥接/DSH 凭据文件。
 //
-// 为什么需要：Windows 上 DSH 沙箱不限制读，而这些文件里有能绕过管理通道的凭据 ——
-//   · 桥接控制台令牌（state/console-token、config.json 的 consoleToken）：拿到它就能调控制台 API；
-//   · DSH 的会话签名密钥（~/.dsh/.credentials.yaml）：拿到它就能直连 DSH API 改权限。
+// 为什么需要：Windows 上 DSH 沙箱不限制读，这些文件里有能绕过管理通道的凭据 ——
+//   · 桥接控制台的配置文件（<仓库>/config.json）：里面有控制台令牌，拿到它就能调控制台 API；
+//   · DSH 的会话签名密钥（~/.dsh/.credentials.yaml）：拿到它就能直连 DSH API 改权限；
+//   · DSH 的守卫状态（~/.dsh/guard）：记录管理端的安全开关。
+// 名单之外的文件一律按会话权限条目判定——沙箱允许读哪里就能读哪里，不再额外收容目录。
 // 这里只拦**文件类工具**（read / read_image / glob / grep 等）的路径参数；pwsh 命令无法可靠解析，
-// 由审批闸门（qq-approval-gate.mjs）要求 owner 逐条审批，owner 能在审批消息里看到完整命令。
-// 这是纵深防御，不是边界：运维 Agent 本质上运行在 owner 的本机账户下。
+// 由审批闸门（qq-approval-gate.mjs）要求逐条审批，审批消息里带着完整命令。
+// 这是纵深防御，不是边界：运维 Agent 本质上运行在管理员的本机账户下。
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -38,16 +40,19 @@ const dshHome = process.env.DSH_HOME || path.join(os.homedir(), '.dsh')
 
 const norm = (p) => (process.platform === 'win32' ? String(p).replace(/\//g, '\\').toLowerCase() : String(p))
 
-/** 受保护的绝对路径前缀（目录或文件）。 */
+/** 受保护的绝对路径（文件或目录）。 */
 export const PROTECTED_PATHS = Object.freeze([
-  path.join(repoRoot, 'state'),
   path.join(repoRoot, 'config.json'),
   path.join(dshHome, '.credentials.yaml'),
   path.join(dshHome, 'guard'),
+  // 控制台未配置令牌时生成的持久令牌：读到一个就能调控制台 API，按凭据对待。
+  path.join(repoRoot, 'state', 'console-token'),
+  path.join(repoRoot, 'state', 'control-center-token'),
+  path.join(repoRoot, 'state', 'platform-admin-token'),
 ])
 
-/** 无论在哪个目录，出现这些文件名就拒绝（覆盖相对路径/通配的情况）。 */
-const PROTECTED_BASENAMES = ['console-token', 'control.json', 'audit.jsonl', '.credentials.yaml', 'sessions.json', 'people.json']
+/** 相对路径与通配无法还原绝对路径，出现这些文件名就拒绝。 */
+const PROTECTED_BASENAMES = ['config.json', '.credentials.yaml', 'console-token', 'control-center-token', 'platform-admin-token']
 
 /** 判断一个路径/模式字符串是否指向受保护内容。 */
 export function touchesProtected(value) {
@@ -58,12 +63,7 @@ export function touchesProtected(value) {
     if (v === pn || v.startsWith(pn + (process.platform === 'win32' ? '\\' : '/'))) return true
   }
   const base = v.split(/[\\/]/).pop() ?? ''
-  if (PROTECTED_BASENAMES.some((b) => base === b || base.includes(b))) return true
-  // 会话工作目录默认在 state/agents 下：任何向上跳出的相对路径都可能走到 state/ 的机密文件。
-  if (/(^|[\\/])\.\.([\\/]|$)/.test(v)) return true
-  // 通配模式里直接写 state/config 的
-  if (/(^|[\\/*])state([\\/]|$)/.test(v) && /console|admin|token/.test(v)) return true
-  return false
+  return PROTECTED_BASENAMES.some((b) => base === b || base.endsWith(`.${b}`))
 }
 
 /** 从工具参数里收集所有路径类字符串（file_path / path / paths / pattern / glob / cwd / workdir …）。 */

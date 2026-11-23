@@ -78,7 +78,8 @@ await test('owner 私聊 /perm：改本会话权限级别、只看不写、非�
 
   await h.handleIncoming('private', OWNER, ownerPm('/perm show'), h.cfg);
   await settle();
-  assert.match(lastOwnerText(h), /本会话权限：完全访问/);
+  assert.match(lastOwnerText(h), /本会话权限：danger-full-access（完全访问）/);
+  assert.match(lastOwnerText(h), /可选：read-only（只读） \/ workspace-write（工作区写入） \/ danger-full-access（完全访问）/);
   assert.equal(h.state.profiles[key].permission, 'danger-full-access', '看图不改');
 
   await h.handleIncoming('private', OWNER, ownerPm('/perm full-ask'), h.cfg);
@@ -102,7 +103,7 @@ await test('管理员私聊 /perm 同样生效；群友发 /perm 被拒', { conf
   assert.notEqual(h.state.profiles[`qq:group:${GROUP}`]?.permission, 'full', '群会话级别没被改');
 });
 
-await test('/panic：全部会话（含显式设过高档的）降为只读并记审计', async (h) => {
+await test('/panic：全部会话（含显式设过高档的）降为只读并记审计', { config: { permission: { panic: 'read-only' } } }, async (h) => {
   h.setMode('reserved2');
   const ownerKey = `qq:private:${OWNER}`;
   await h.ensureSession(ownerKey);

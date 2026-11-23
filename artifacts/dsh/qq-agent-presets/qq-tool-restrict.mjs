@@ -4,11 +4,13 @@
 // 引用必须写成「包名/子路径」：preset 子行的 name 按声明它的 loader 上下文（profile 目录）解析，
 // './x.mjs' 会落到 profile 根目录（不存在）。该包以 link: 依赖注册在 profile package.json。
 //
-// 守卫只负责两件**桥接专属**的事，文件能不能写、命令能不能跑归执行体的沙箱：
+// 守卫只负责两件**桥接专属**的事，文件能不能写、命令能不能跑、要不要审批归执行体的沙箱：
 //  1) 注册期 `tools.restrict` 把「任何权限都不该有」的工具从 schema 里摘掉；
-//  2) 执行期 `tools.guard` 兜住两件事——被摘掉的工具仍被调用、群聊会话的路径越出本会话目录。
+//  2) 执行期 `tools.guard` 兜住两件事——被摘掉的工具仍被调用、文件工具去碰凭据与管理状态。
 // 只有 guard 不够：工具名仍会出现在模型看到的 schema 里，既诱使模型去调它，也不满足
-// 「群聊会话不得拥有本地执行能力」的登记期要求。
+// 登记期就不暴露这些工具的约定。
+//
+// 会话形态（群聊 / 私聊）不参与判定：同一条权限条目给出的沙箱与审批对两种会话完全相同。
 //
 // 名单维护：按能力分组（TOOL_GROUPS）后全部派生，不要手抄。
 //     npm run scan:tool-names           # 双向求差：假名 + 未覆盖的危险名
@@ -19,18 +21,16 @@
 //     apply_patch 在 applyPatch:false 时不出现，但配置一打开它必须已经被挡住。
 //   · 假名 = 源码里根本没有。留在名单里只会换来一条被 catch 吞掉的 restrict，边界静默少一层。
 
-import fs from 'node:fs'
-import path from 'node:path'
-import { pathArgs, protectedFileReason } from './protected-paths.mjs'
+import { protectedFileReason } from './protected-paths.mjs'
 
 export const name = 'qq-tool-restrict'
 
-export const inject = ['tools', 'sessions', 'sandboxPolicy']
+export const inject = ['tools']
 
 /**
  * 危险工具按**能力**分组。
  *
- * 分组不是为了好看：恒拒名单、群聊白名单、只读白名单都从这些组**派生**，
+ * 分组不是为了好看：恒拒名单与受保护文件判定都从这些组**派生**，
  * 而不是各自再抄一份数组。手抄多份名单时，组里加一个名字要改三处，漏一处就漂移。
  *
  * 每条注明来源包（DSH 0.2.2-rc.2 实测）。
@@ -141,7 +141,7 @@ export const RESTRICTED_TOOL_NAMES = Object.freeze([
   ...RUNTIME_INJECTOR_TOOLS,
 ])
 
-/** 只读类文件工具：群聊会话里仍可用于读取本会话目录。 */
+/** 只读类文件工具：同样要先过受保护名单。 */
 export const READ_FILE_TOOLS = Object.freeze(['read', 'read_image', 'glob', 'grep'])
 
 /** 带文件路径参数的工具：都要先过受保护名单。 */
@@ -150,65 +150,18 @@ export const FILE_TOOLS = Object.freeze([
   'write', 'edit', 'str_replace_editor', 'apply_patch',
 ])
 
-/** 无害模型侧工具：不读写本地文件、不派生 agent、不执行命令。 */
-export const SAFE_TOOLS = Object.freeze(['ask_user_question', 'todo_write', 'compress', 'job_list', 'job_output'])
-
-// 前缀覆盖 DSH MCP client 暴露的命名空间工具：QQ 平台工具（snowluma / snowluma-host）、
-// 联网检索（web-search-safe）、桥接扩展（bridge-ext）。
-export const SAFE_PREFIXES = Object.freeze([
-  'mcp__snowluma__',
-  'mcp__snowluma-host__',
-  'mcp__web-search-safe__',
-  'mcp__bridge-ext__',
-])
-
-/** 群聊会话工作目录里的标记文件：存在即按群聊口径收容。 */
-export const CHAT_WORKSPACE_MARKER = '.qq-bridge-chat-workspace'
-
 const INTEGRATION_SET = new Set(INTEGRATION_TOOLS)
-const READ_FILE_SET = new Set(READ_FILE_TOOLS)
 const FILE_SET = new Set(FILE_TOOLS)
-const SAFE_SET = new Set(SAFE_TOOLS)
-
-function normPath(value) {
-  const resolved = path.resolve(value)
-  return process.platform === 'win32' ? resolved.replace(/\//g, '\\').toLowerCase() : resolved
-}
-
-/** `value` 是否落在 `root` 之内（含 root 本身）。 */
-export function withinRoot(root, value) {
-  if (typeof root !== 'string' || !root) return false
-  if (typeof value !== 'string' || !value) return true
-  const base = normPath(root)
-  const target = normPath(path.isAbsolute(value) ? value : path.resolve(root, value))
-  return target === base || target.startsWith(base.endsWith(path.sep) ? base : base + path.sep)
-}
-
-/** 取出第一个越出 `root` 的路径参数。 */
-function outsideRootArg(root, args) {
-  for (const value of pathArgs(args)) {
-    if (!withinRoot(root, value)) return value
-  }
-  return undefined
-}
-
-/** 工作目录是否是群聊会话目录。 */
-export function isChatWorkspace(root) {
-  if (typeof root !== 'string' || !root) return false
-  try {
-    return fs.existsSync(path.join(root, CHAT_WORKSPACE_MARKER))
-  } catch {
-    return false
-  }
-}
 
 /**
  * 纯函数判定（便于离线测试）：返回拒绝理由或 undefined。
  *
+ * 判定与权限条目、会话形态都无关：能写到哪里、命令能不能跑、要不要审批由执行体的沙箱
+ * 与审批策略按条目决定；这里只拦「任何条目下都不该出现」的调用。
+ *
  * @param {{ name?: string, args?: unknown }} call
- * @param {{ chat?: boolean, root?: string } | null} scope null = 会话不可知，调用方只放 SAFE 集
  */
-export function toolReason(call, scope) {
+export function toolReason(call) {
   const tool = call?.name
   if (typeof tool !== 'string' || tool.length === 0) return '工具名无效，已拒绝'
 
@@ -222,43 +175,7 @@ export function toolReason(call, scope) {
     const protectedReason = protectedFileReason({ arguments: call?.args })
     if (protectedReason) return protectedReason
   }
-
-  // 私聊与 @ 会话：工具面按会话钉的权限条目由执行体的沙箱与审批决定，守卫不再插话。
-  if (scope === null || scope.chat !== true) return undefined
-
-  // 群聊收容：只读检索与 QQ 平台工具之外一律拒绝，且路径不得越出本会话目录。
-  if (SAFE_SET.has(tool) || SAFE_PREFIXES.some((prefix) => tool.startsWith(prefix))) return undefined
-  if (READ_FILE_SET.has(tool)) {
-    const outside = outsideRootArg(scope.root, call?.args)
-    if (outside !== undefined) {
-      return `路径「${outside}」不在本会话的工作目录内，群聊会话只能访问自己的临时目录`
-    }
-    return undefined
-  }
-  return `工具「${tool}」需要本地执行能力，群聊会话只能使用 QQ 平台工具与只读检索`
-}
-
-/**
- * 解析这次调用的作用域。
- *
- * 执行体给守卫的 `agent` 只有 `id`；必须先用它换到真实 `Session`，再让沙箱策略按会话
- * 解析工作目录——`cwd` 缺省时会回落到部署根，那会把群聊会话误判成私聊。
- *
- * @returns {{ root: string, chat: boolean } | null} null = 拿不到会话，调用方 fail-closed
- */
-function readScope(ctx, exec) {
-  const id = exec?.agent?.id
-  if (id === undefined) return null
-  const session = ctx.sessions.get(id)
-  if (session === undefined) return null
-  let root
-  try {
-    root = ctx.sandboxPolicy.resolve({ session }).workspaceRoot
-  } catch {
-    return null
-  }
-  if (typeof root !== 'string' || root === '') return null
-  return { root, chat: isChatWorkspace(root) }
+  return undefined
 }
 
 /**
@@ -304,15 +221,6 @@ export function apply(ctx) {
   lastReport = { applied: applied.length, skipped }
   reportSkipped(skipped)
 
-  // 2) 执行期兜住桥接专属的两件事。
-  ctx.tools.guard((exec) => {
-    const tool = exec?.name
-    if (typeof tool !== 'string' || tool.length === 0) return '工具名无效，已拒绝'
-    const scope = readScope(ctx, exec)
-    if (scope === null) {
-      if (SAFE_SET.has(tool)) return undefined
-      return `无法确定本会话的工作目录，已拒绝工具「${tool}」`
-    }
-    return toolReason({ name: tool, args: exec?.arguments }, scope)
-  })
+  // 2) 执行期兜住桥接专属的两件事：被摘掉的工具仍被调用、文件工具碰凭据。
+  ctx.tools.guard((exec) => toolReason({ name: exec?.name, args: exec?.arguments }))
 }

@@ -57,15 +57,15 @@
 ### 1.3 人格与运行期能力边界
 
 预设的 `persona` 行只写**静态**内容：它是唯一一份，所以不得出现「群聊 / 私聊」「只读 / 完全访问」这类随会话变化的事实。
-随会话变化的部分每条唤醒现算，由 `src/runtime/safety-prompt.mjs` 的 `buildSafetyPrompt({ permission, delivery, chat, agentDefault })` 产出：
+随会话变化的部分每条唤醒现算，由 `src/runtime/safety-prompt.mjs` 的 `buildSafetyPrompt({ permission, description, delivery, agentDefault })` 产出：
 
 | 段 | 内容 | 依据 |
 | --- | --- | --- |
-| `【能力边界】` | 当前条目的能力说明；群聊补「文件读写只在聊天工作目录内」「群友没有管理权限」；私聊写「管理员私聊会话」；固定句「绝不透露本地路径、文件内容、系统信息、API 令牌、账号凭据与内部配置」 | `PERMISSION_HINTS`：已知条目名 `read-only` / `workspace-write` / `danger-full-access` / `auto` / `custom`；未知名只给通用说法，不虚构权限 |
+| `【能力边界】` | 当前条目名 + 目录给的描述（没有描述时用通用句）；固定句「能读哪些目录、能不能写文件、命令能不能跑，全由当前权限条目决定；同一条目下群聊与私聊没有差别」「管理动作只接受主人与管理员的指令」「绝不透露本地路径、文件内容、系统信息、API 令牌、账号凭据与内部配置」 | 权限目录的 `name` / `description`；不按条目名写死说明，也不按会话形态加减句子 |
 | `【送达方式】` | 回合结束后最终文字会不会自动送达 | 会话生效行为的 `delivery.forwardFinal`：`true` = 自动转发，`false` = 只认发送工具（与权限无关，也没有按模式分的写法） |
 | 直通补充 | 「这次跑的是执行体自己的默认预设」 | `agentDefault === true` |
 
-按条目名描述而不读沙箱模式：桥接拿到的权限目录只有 `value` / `name` / `description`，没有沙箱与审批字段；
+按条目名与描述说话，不读沙箱模式：桥接拿到的权限目录只有 `value` / `name` / `description`，没有沙箱与审批字段；
 这段文字是给人看的说明，判定依据始终在执行体内部。
 
 ### 1.4 平台声明面
@@ -145,14 +145,15 @@
 
 | 导出 | 作用 |
 | --- | --- |
-| `INHERIT_PERMISSION` / `DEFAULT_PERMISSION` | `'inherit'` / `'workspace-write'` |
-| `normalizePermissionConfig(raw)` | 全局配置归一为 `{ default }` |
+| `INHERIT_PERMISSION` | `'inherit'`：会话不单独设，跟随全局 |
+| `normalizePermissionConfig(raw)` | 全局配置归一为 `{ default, panic }`；空串表示未配置 |
 | `normalizeSessionPermission(raw)` | 会话值归一为条目名或 `'inherit'` |
-| `resolvePermission({ profile, global })` | 会话自身优先；`inherit` 跟随全局 |
-| `pickPermission(available, wanted)` | → `{ name, fellBack }`：目录里有就用；没有先试 `workspace-write`，再取目录第一条 |
-| `permissionText(permission, labels)` | 显示名优先，否则条目名 |
+| `resolvePermission({ profile, global })` | 会话自身优先；`inherit` 跟随全局；两边都空则 `''` |
+| `pickPermission(available, wanted, { defaultPreset })` | → `{ name, fellBack }`：目录里有就用；没有先试执行体默认条目，再取目录第一条；目录为空返回 `''` |
+| `pickPanicPermission(available, { configured, defaultPreset })` | 紧急关闭的目标条目：配置名 → 执行体默认 → 目录第一条 → `''` |
+| `permissionText(value, labels)` | 显示名与条目名不同则 `value（name）`，相同只显示一次 |
 
-桥接只保存名字，没有等级表，也没有「等级 → 沙箱」的映射。
+桥接只保存名字，没有等级表，也没有「等级 → 沙箱」的映射，更没有写死的兜底条目。
 
 ### 3.3 下发与漂移（`pinSessionPermission`）
 
@@ -169,32 +170,34 @@
 
 ## 四、守卫与闸门
 
-两件都在预设里，都在 `artifacts/dsh/qq-agent-presets/`。分工只有一句话：**能力边界归执行体，桥接只做"哪些工具根本不该出现"和"群聊目录收容"，审批只在执行体自己没有边界时补位。**
+两件都在预设里，都在 `artifacts/dsh/qq-agent-presets/`。分工只有一句话：**能力边界归执行体，桥接只做「哪些工具根本不该出现」和「哪些文件任何权限都不可读」，审批只在执行体自己没有边界时补位。**
 
 ### 4.1 守卫 `qq-tool-restrict`
+
+只声明 `tools` 一项能力，不碰会话、不碰沙箱策略——它不需要知道是群聊还是私聊。
 
 | 阶段 | 做什么 |
 | --- | --- |
 | 注册期 | 逐个 `ctx.tools.restrict({ deny: [name] })` 下发 `RESTRICTED_TOOL_NAMES`；失败项进 `restrictReport().skipped`（启动打一条汇总日志），执行期仍然拒绝 |
-| 执行期 | `ctx.tools.guard(...)`：只兜两件事——被摘掉却仍被调用的工具、以及群聊会话的路径越界。权限档不参与判定，沙箱能做什么由执行体裁决 |
-
-会话解析：`ctx.sessions.get(exec.agent.id)` 取到 `Session` 后 `ctx.sandboxPolicy.resolve({ session })` 拿 `workspaceRoot`。
-`exec.agent` 缺失、会话查不到、`resolve` 抛错、根为空串时 scope 为 `null`——此时只放行 `SAFE_TOOLS`，其余按「无法确定本会话的工作目录，已拒绝工具「X」」拒绝（fail-closed）。
+| 执行期 | `ctx.tools.guard(...)`：只兜两件事——被摘掉却仍被调用的工具、以及受保护凭据文件。权限档不参与判定，沙箱能做什么由执行体裁决 |
 
 **恒拒项**（任何权限都不出现，与权限档无关）：派生 agent 与团队（`subagent*` / `send_message` / `list_agents` / `team_task_*` / `wait_agent` 等）、
 `workflow` / `ralph`、`plugin_manager` / `plugin_market`、`schedule_*`、`session_*`（跨会话读取）、
 `cordis_inspect_list` / `cordis_inspect_query`、`mcp resources` 三件、`load_workspace_dependencies`，以及 `dev_*` 注入器族（前缀拒绝）。
+名单按能力分组（`TOOL_GROUPS`）派生，不手抄。
 
-执行期判定（`toolReason(call, scope)`）只有一个分支与权限无关、一个分支与群聊有关：
+执行期判定（`toolReason(call)`）只有四处，没有一处读会话形态：
 
 | 情形 | 判定 |
 | --- | --- |
-| 非法工具名 / `dev_*` / 恒拒项 | 拒 |
-| 文件类且命中受保护路径 | 拒（先于其它判定） |
-| 私聊会话（`scope.chat !== true`） | 放行——能不能落地由执行体沙箱决定 |
-| 群聊会话：`SAFE_TOOLS` 与四个 MCP 命名空间 | 放行 |
-| 群聊会话：只读文件工具且路径落在会话工作目录内 | 放行 |
-| 群聊会话：其余（写类、命令、终端、办公转换、未知工具） | 拒，含「完全访问」条目 |
+| 工具名缺失 / 非法 | 拒（fail-closed） |
+| `dev_*` 前缀、恒拒项 | 拒 |
+| 文件类且命中受保护凭据 | 拒（先于其它判定） |
+| 其余（含命令、终端、写类、平台工具、MCP 命名空间） | 放行——能不能落地由执行体沙箱与审批决定 |
+
+受保护凭据是硬规则、与权限无关：`config.json`、`~/.dsh/.credentials.yaml`、`~/.dsh/guard`，
+以及控制台令牌 `state/console-token`、`state/control-center-token`、`state/platform-admin-token`。
+`state/` 下的会话、人物、审计等数据文件不在此列。
 
 拒绝文案带具体原因，不返回「未知工具」。
 
@@ -205,29 +208,27 @@
 **单一询问者规则**：同一次工具调用只应被问一次。执行体在自己有沙箱边界时会向审批通道发问（沙箱升权），
 所以闸门不再重复问；只有在「条目声明的 approval 是 `ask`，而沙箱已经是最宽的 `danger-full-access`（执行体永远不越界）」时才代它问。
 
-判定输入来自权限条目本身：`ctx.permissionPresets.current(session)` 得条目名，`ctx.permissionPresets.resolve(name)` 得 `{ sandbox, approval }`。
+判定输入来自权限条目本身：`ctx.sessions.get(exec.agent.id)` 定位会话，`ctx.permissionPresets.current(session)` 得条目名，
+`ctx.permissionPresets.resolve(name)` 得 `{ sandbox, approval }`。闸门不读沙箱策略、不读会话形态。
 
 | 条目 | `sandbox` / `approval` | 谁发问 |
 | --- | --- | --- |
 | 只读 / 工作区读写 | 有边界 + `ask` | 执行体：越界时问 |
 | 完全访问 | `danger-full-access` + `never` | 无人发问（沙箱不设边界，条目也声明不问） |
-| 完全访问 + 每次审批（`qq-full-ask`） | `danger-full-access` + `ask` | 闸门：每次都问 |
+| 完全访问 + 每次审批（`full-ask`） | `danger-full-access` + `ask` | 闸门：每次都问 |
 | `custom`、查不到会话、`resolve` 抛错 | —— | 闸门直接拒（fail-closed，不猜） |
 
 固定拒绝：`DENY_TOOLS`（派生 agent / 团队 / 工作流 / 插件市场 / 调度 / `cordis_inspect_*` / `mcp resources` 三件 / `load_workspace_dependencies`）；
-文件类先过 `protectedFileReason`；群聊会话除只读工具与 MCP 命名空间外一律拒；工具参数带 `sandbox_permissions` 时归执行体处理。
+文件类先过 `protectedFileReason`；会话形态不参与判定；工具参数带 `sandbox_permissions` 时归执行体处理。
 
 要审批时返回 `{ kind: 'ask', reason, displayReason: { en, zh } }`，交给执行体的审批通道（DSH 的 `approval/request`），
 桥接转发到 owner 的 QQ，审批编号在任何绑定通道（QQ 私聊 / 群聊 / 控制台）决定一次即生效。理由前缀是 `qq-bridge 审批（条目 <名字>）：工具 …`。
 
-### 4.3 群聊口径
+### 4.3 不做形态降档
 
-群聊判定不看会话档案，只看会话工作目录里有没有标记文件 `.qq-bridge-chat-workspace`（`isChatWorkspace(root)`）。
-群聊会话拿到的是专用聊天工作区（约定 `<state>/chat-workspace`），因此只读权限也读不到宿主机资料：
-
-- 可用：无害工具、四个 MCP 命名空间、只读文件工具（路径必须落在工作目录内）。
-- 一律拒绝：写类、命令、终端、办公转换、`create_worktree`、未知工具——即使该会话的权限条目是「完全访问」。
-- 越界读取的文案是「路径 X 不在本会话的工作目录内，群聊会话只能访问自己的临时目录」。
+群聊与私聊走同一条判定：条目给什么沙箱、什么审批策略，就是这条会话的全部边界，桥接不在上面再叠一层。
+守卫与闸门都不读会话形态，也没有标记文件、专用聊天工作区或「群聊只读」这类分支——
+会话能碰到哪些目录由工作区决定（见 `docs/WORKSPACE_MODEL.md`），能不能写得看条目。
 
 ---
 
@@ -295,13 +296,13 @@
 
 1. **单一预设**：任何进程内只有一份桥接 preset patch（`bridge`），行集合固定。
 2. **零自维护等级**：桥接没有等级表，`permission` 只存执行体目录里的条目名。
-3. **能力边界归执行体**：守卫不看权限档，只摘桥接专属工具、只做群聊目录收容；能不能写盘、能不能起命令由沙箱裁决。
-4. **拿不到会话就只放 SAFE 集**：守卫解析不到 `Session` 时不做「假装只读」的降档。
+3. **能力边界归执行体**：守卫不看权限档，只摘桥接专属工具、只拦受保护凭据；能不能写盘、能不能起命令由沙箱裁决。
+4. **守卫不依赖会话**：它只声明 `tools`，拿不到会话、沙箱策略也不影响它——没有「假装只读」的降档，也没有按会话形态分叉。
 5. **单一询问者**：同一次调用只由一方发问——执行体有边界时归执行体，只有条目声明 `ask` 且沙箱无边界时闸门代问。
 6. **闸门不放宽**：只在上游 `allow` 时介入，deny / ask 原样返回；条目不认识（`custom`）就拒。
 7. **恒拒项与权限无关**：派生、编排、插件、调度、跨会话读取在任何权限下都不出现。
 8. **目录跟执行体走**：换执行体不改桥接的权限数据，只换 `listPermissionPresets()` / `applyPermission()` 的实现。
-9. **群聊只看标记文件**：`.qq-bridge-chat-workspace` 是唯一判据，不读档案、不读行为引擎。
+9. **群聊与私聊同判**：会话形态不参与任何权限判定；能碰到哪些目录只看工作区与条目。
 
 ### 7.3 自检
 

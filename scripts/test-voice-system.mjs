@@ -178,8 +178,10 @@ console.log('## qq-bridge 语音系统：控制台与 preset');
   ok(preset.includes('op=send_voice') && preset.includes('op=list_voices'), '平台提示词描述语音能力');
   ok(/语音\*\*默认是关闭的\*\*/.test(preset), '平台提示词说明默认关闭');
   // 守卫的权威实现只有一份，在 qq-agent-presets bundle 里（能力档的 rows 以裸说明符引用它）。
-  ok(read(path.join('artifacts/dsh', 'qq-agent-presets', 'qq-tool-restrict.mjs')).includes("'mcp__snowluma__'"),
-    'preset 白名单前缀放行语音工具');
+  // 它只拦恒拒工具与受保护凭据，平台工具一视同仁 —— 语音能力不该被守卫挡掉。
+  const guardMod = await import(pathToFileURL(path.join(ROOT, 'artifacts', 'dsh', 'qq-agent-presets', 'qq-tool-restrict.mjs')).href);
+  ok(guardMod.toolReason({ name: 'mcp__snowluma__send', args: { op: 'send_voice' } }) === undefined, '守卫不拦平台语音工具');
+  ok(guardMod.toolReason({ name: 'dev_install_package', args: {} }) !== undefined, '守卫仍拦运行时注入器');
 }
 
 console.log('## 文档');

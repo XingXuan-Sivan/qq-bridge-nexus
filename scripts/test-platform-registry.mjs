@@ -119,7 +119,7 @@ test('Agent 侧一句话结论：装一份桥接预设 + 效果清单，效果�
   assert.deepEqual(modules.items.map((item) => item.id), dsh.assets.tools.map((module) => module.id));
   assert.ok(dsh.promise.text.startsWith('装一份桥接预设'), dsh.promise.text);
   assert.ok(dsh.promise.text.includes('权限条目由执行体自带的目录提供'), dsh.promise.text);
-  assert.ok(!/对端权限档|qq-full-ask/.test(dsh.promise.text), '不再有桥接自维护的权限档');
+  assert.ok(!/对端权限档|full-ask/.test(dsh.promise.text), '不再有桥接自维护的权限档');
   assertPlainJson(dsh.promise, 'dsh.promise');
 });
 

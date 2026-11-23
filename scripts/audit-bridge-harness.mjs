@@ -129,7 +129,7 @@ import { buildSafetyPrompt } from '../src/runtime/safety-prompt.mjs';
 import * as platformPromptLib from '../src/user-side/prompt.mjs';
 import { DSH_AGENT_CAPABILITIES, createDshPort } from '../src/agent-side/adapters/dsh/port.mjs';
 import { createDshHealth } from '../src/agent-side/adapters/dsh/health.mjs';
-import { DEFAULT_PERMISSION, INHERIT_PERMISSION, normalizePermissionConfig, normalizeSessionPermission, permissionText, pickPermission, resolvePermission } from '../src/session/permission.mjs';
+import { INHERIT_PERMISSION, normalizePermissionConfig, normalizeSessionPermission, permissionText, pickPanicPermission, pickPermission, resolvePermission } from '../src/session/permission.mjs';
 import { declaredToolFlags, toolCatalogSnapshot, TOOL_GROUPS, opNamesOf } from '../src/tools/catalog.mjs';
 import { createAdapterRegistry } from '../src/platforms/adapter-registry.mjs';
 
@@ -588,11 +588,11 @@ export async function bridgeHarness({ config = {}, savedState, files = {}, globa
     normalizePermissionConfig,
     normalizeSessionPermission,
     resolvePermission,
-    // 权限 = 执行体权限目录里的条目名，桥接只透传：目录、兜底、文案都由这些纯函数处理。
-    DEFAULT_PERMISSION,
+    // 权限 = 执行体权限目录里的条目名，桥接只透传：落位、紧急关闭、文案都由这些纯函数处理。
     INHERIT_PERMISSION,
     permissionText,
     pickPermission,
+    pickPanicPermission,
     createPricingStore,
     withBuiltin,
     declaredToolFlags,

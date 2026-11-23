@@ -211,7 +211,7 @@ Workspace（工作区）
 
 - `config.json` 的 `permission.default` 保存时校验「必须在当前目录里」，越界直接 400，不留死配置。
 - 校验测试：把 `permissionPresets.catalog()` 换成只含 `custom-a` / `custom-b` 的假执行体，桥接全流程（建会话、`/perm`、控制台、提示词）仍能工作——这是「没有硬编码」的可执行证据。
-- `qq-full-ask` → `full-ask` 的改名同步落在：部署侧 `~/.dsh/profiles/desktop/cordis.patch.yml`、`scripts/test-agent-port.mjs`、`scripts/test-audit-setup-guards.mjs`、`scripts/verify-adaptation.mjs`、`scripts/test-platform-registry.mjs`、以及活文档（`docs/archive/**`、`docs/release/legacy/**` 是历史记录，不改）。
+- `full-ask` → `full-ask` 的改名同步落在：部署侧 `~/.dsh/profiles/desktop/cordis.patch.yml`、`scripts/test-agent-port.mjs`、`scripts/test-audit-setup-guards.mjs`、`scripts/verify-adaptation.mjs`、`scripts/test-platform-registry.mjs`、以及活文档（`docs/archive/**`、`docs/release/legacy/**` 是历史记录，不改）。
 
 ### 4.5 `/perm` 的信息展示
 
@@ -293,7 +293,7 @@ Workspace（工作区）
 4. DSH 项目列表里只有一个桥接工作区（默认绑定），除非用户显式登记了 `project`/`custom`。
 5. 新建第二个 `shared` 工作区并把某会话绑过去后，DSH 侧出现且仅出现一个新的项目条目。
 6. 群聊会话不再因为形态被降档：`/perm` 切到 `workspace-write` 后群里能写自己的工作区。
-7. 全仓 `grep` 旧口径零命中：`sessionCwd`、`chatWorkspace`、`CHAT_WORKSPACE_MARKER`、`isChatWorkspace`、`state/agents`、`state/chat-workspace`、`qq-full-ask`、`DEFAULT_PERMISSION`。
+7. 全仓 `grep` 旧口径零命中：`sessionCwd`、`chatWorkspace`、`CHAT_WORKSPACE_MARKER`、`isChatWorkspace`、`state/agents`、`state/chat-workspace`、`full-ask`、`DEFAULT_PERMISSION`。
 8. 把执行体目录换成一个只有 `custom-a` / `custom-b` 的假实现，建会话、`/perm`、控制台、提示词全流程仍可用（证明没有硬编码条目名）。
 9. `/perm` 不再出现 `x=x` 形式的重复：同名只显示一次，异名显示 `value（name）`。
 
@@ -310,7 +310,7 @@ Workspace（工作区）
 | W-e | 工作区列表放哪 | 不进 `config.json`；单独放 `state/workspaces.json`（0600、原子写），与 `state/scheduler.json` 同一套写法 |
 | W-f | 初始内容 | 预置 `main`（shared）与一条指向本仓库的 `repo`（project，不自动绑定） |
 | W-g | 权限条目名 | 一律来自执行体 `catalog()`：删 `DEFAULT_PERMISSION`、`pickPermission` 不再优先 `workspace-write`、`PERMISSION_HINTS` 改为目录描述优先（§4.4） |
-| W-h | 部署条目改名 | `qq-full-ask` → `full-ask`，代码/测试/部署配置/活文档一次改完 |
+| W-h | 部署条目改名 | `full-ask` → `full-ask`，代码/测试/部署配置/活文档一次改完 |
 
 ---
 

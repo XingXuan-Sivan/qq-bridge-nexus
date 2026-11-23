@@ -38,7 +38,9 @@ who = 'self' | 'owner' | 'admin' | 'member' | 'system'
 - 执行体给出的边界是"沙箱模式 + 审批策略"两个旋钮的打包，桥接只认**条目名**。
 - 桥接额外只做两件执行体做不到的事：
   1. **工具面裁剪**：桥接驱动的会话根本不该出现的工具（子代理、工作流、插件管理、定时任务、会话查询……），在注册期摘除、执行期拦截。
-  2. **会话级收容**：群聊会话只能访问自己的临时目录，与沙箱模式无关。
+  2. **凭据保护**：`config.json`、`~/.dsh/.credentials.yaml`、`~/.dsh/guard` 与控制台令牌这些文件，任何权限条目下都不可读。
+
+群聊与私聊走同一条判定：会话形态不参与权限判定，桥接不在执行体给的边界之上再叠一层。
 
 ### 1.3 审批（Approval）
 
@@ -110,8 +112,7 @@ DSH 的 `Agent` 类型只有 `{ readonly id: SessionId }`，**没有 `session`**
 后果：
 
 - 无论会话钉了哪个条目，守卫看到的都是部署默认模式，条目切换对它完全无效；
-- `workspaceRoot` 也不是会话目录，任何落在会话目录内的路径都可能被判"越界"；
-- 群聊判定 `isChatWorkspace(root)` 落在错根上，群聊降档不生效。
+- `workspaceRoot` 也不是会话目录，任何落在会话目录内的路径都可能被判"越界"。
 
 > 部署默认模式的具体取值取决于 `sandbox-policy` 的 `config.mode`（schema 默认 `read-only`）。不管它是什么，都与会话钉的条目无关 —— 这就是"工作区读写时也无法正常读写"。
 
@@ -123,12 +124,12 @@ DSH 的权限条目是 `{sandbox, approval}` 两个旋钮的打包（`@deepseek-
 read-only:          { sandbox: read-only,          approval: ask  }
 workspace-write:    { sandbox: workspace-write,    approval: ask  }
 danger-full-access: { sandbox: danger-full-access, approval: never }
-qq-full-ask:        { sandbox: danger-full-access, approval: ask, name: QQ 桥接 L3（完全访问 + 每次审批） }
+full-ask:        { sandbox: danger-full-access, approval: ask, name: QQ 桥接 L3（完全访问 + 每次审批） }
 ```
 
 `approval: never` 在**派发 waterfall 之前**由服务强制返回 `rejected`（`docs/subsystems/approval.md`）。而 `qq-approval-gate.mjs` 的 `policyOf('danger-full-access')` 是"除只读与 MCP 外全都要审批"——于是每一次 `ask` 都在到达桥接之前被拒绝，工具调用收到 `the user rejected tool X` 而 QQ 侧从未收到审批请求。
 
-结论：**"完全权限"配合闸门在当前条目表下必然什么都干不了**；真正与之配套的是 `qq-full-ask`，但桥接侧没有任何地方引用它。
+结论：**"完全权限"配合闸门在当前条目表下必然什么都干不了**；真正与之配套的是 `full-ask`，但桥接侧没有任何地方引用它。
 
 补充：本机 `config.json:6` 的 `agentPreset` 是字符串 `"qq-chat"`，不符合三态口径（`inherit | injected | agent-default`），被静默归一成 `injected` —— 这类"不合法的配置值被静默纠正"应当改为启动期报错。
 
@@ -222,16 +223,16 @@ QQ 适配器：OneBot 事件 → who + groupRank
 | 文件/命令能不能执行 | 执行体 | 沙箱模式 |
 | 需不需要人工批准 | 执行体 | 条目的 `approval` + 沙箱越界 |
 | 桥接专属工具该不该出现 | 桥接（核心规则，平台无关） | 工具能力分组 |
-| 群聊会话能不能碰这个路径 | 桥接（核心规则） | 会话目录标记文件 |
+| 受保护凭据能不能读 | 桥接（核心规则，平台无关） | 凭据文件清单 |
 
 守卫只保留"桥接专属"的两件事，**不再从沙箱模式反推工具表**：
 
 - 注册期 `ctx.tools.restrict()` 摘除桥接专属工具；
-- 执行期 `ctx.tools.guard()` 只拦：桥接专属工具残留调用、群聊会话越出本会话目录。
+- 执行期 `ctx.tools.guard()` 只拦：桥接专属工具残留调用、受保护凭据文件。
 
-拿不到会话时 fail-closed（拒绝，不放行）。
+守卫不依赖会话，也不需要沙箱策略：没有「拿不到会话就 fail-closed」这一档，因为它的判定里没有会话这一项。
 
-DSH 适配器侧的唯一实现要求：**必须先取到真实 `Session` 再解析策略**。
+DSH 适配器侧的唯一实现要求：**必须先取到真实 `Session` 再解析策略**（这条约束属于闸门与桥接内核，不属于守卫）。
 
 ```js
 const session = exec.agent === undefined ? undefined : ctx.sessions.get(exec.agent.id);
@@ -278,7 +279,7 @@ const policy = ctx.sandboxPolicy.resolve({ session });
 | 条目 | 沙箱 | 审批 | 桥接行为 |
 | --- | --- | --- | --- |
 | `workspace-write` | 工作区 | ask | 越界才问 |
-| `qq-full-ask` | 完全访问 | ask | 每次都要问 |
+| `full-ask` | 完全访问 | ask | 每次都要问 |
 | `danger-full-access` | 完全访问 | never | 不问，直接执行 |
 
 **单一询问者规则（一次操作至多一次审批）**：执行体在沙箱边界上本来就会发起审批，因此闸门只在"执行体没有边界"的情况下代问：
@@ -384,7 +385,7 @@ const policy = ctx.sandboxPolicy.resolve({ session });
 
 背景：DSH 条目自带审批策略；`danger-full-access` 是 `never`，桥接的 `ask` 到不了，工具被直接拒绝。桥接远程接口读不到条目的 `approval` 值。
 
-- **D1-a 禁用无审批通道的条目**：桥接在 DSH 平台声明里列出"可用条目"（`read-only`、`workspace-write`、`qq-full-ask`），控制台与 `/perm` 只提供这些；`danger-full-access` 显示为"桥接不可用：该条目关闭了审批"。用户要"完全访问 + 每次审批"就选 `qq-full-ask`。
+- **D1-a 禁用无审批通道的条目**：桥接在 DSH 平台声明里列出"可用条目"（`read-only`、`workspace-write`、`full-ask`），控制台与 `/perm` 只提供这些；`danger-full-access` 显示为"桥接不可用：该条目关闭了审批"。用户要"完全访问 + 每次审批"就选 `full-ask`。
   - 代价：多一份声明；DSH 新增条目时需同步声明。
   - 好处：不变量直白可测，"桥接驱动的会话永远有审批通道"成立。
 - **D1-b 允许并明确语义**：`danger-full-access` 可选，但桥接闸门在该条目下**不 ask**（直接放行），界面明确写"完全访问 = 不再有任何审批"。
@@ -392,7 +393,7 @@ const policy = ctx.sandboxPolicy.resolve({ session });
 - **D1-c 桥接自持审批**：闸门在 `tools/pre-execute` 内部完成 QQ 往返并直接返回 allow/deny，不再依赖执行体的审批策略。
   - 代价：审批不再出现在 agent 应用里（与问题四的诉求相反）；与 DSH 原生审批双轨并存，语义重复。
 
-推荐 **D1-a**，并把 `qq-full-ask` 在控制台标注为"完全访问 + 每次审批"。
+推荐 **D1-a**，并把 `full-ask` 在控制台标注为"完全访问 + 每次审批"。
 
 > **已定：D1-b**。但落地方式比原先设想的更彻底——不需要名单：闸门在 DSH 宿主内可以读到条目声明的审批策略（`permissionPresets.current()` + `resolve()`），于是"要不要发起审批"直接由条目自己声明，见 §3.4。选择 `danger-full-access` 即等于显式放弃审批，控制台与 `/perm` 必须在选项文案里写明这一点。
 
@@ -445,7 +446,7 @@ const policy = ctx.sandboxPolicy.resolve({ session });
 ## 7. 验收
 
 1. **身份**：群主说话、bot 自己说话、陌生人私聊三种场景下，模型快照里 `who` 分别正确；`grep -r "isOwner\|botRole\|groupRole" src/` 只应命中注释或零。
-2. **权限**：会话钉 `workspace-write` 后，写会话目录内文件成功、写目录外文件触发审批；钉 `danger-full-access` 后同样一次写入**直接执行且 QQ 侧收不到任何审批请求**；钉 `qq-full-ask` 后每次执行都收到审批请求；三种情况下 `readPermission()` 回读一致。
+2. **权限**：会话钉 `workspace-write` 后，写会话目录内文件成功、写目录外文件触发审批；钉 `danger-full-access` 后同样一次写入**直接执行且 QQ 侧收不到任何审批请求**；钉 `full-ask` 后每次执行都收到审批请求；三种情况下 `readPermission()` 回读一致。
 3. **控制台**：发起一次审批 → 控制台直接批准 → QQ 侧收到"已由控制台批准" → 工具执行；未超时的挂起项在批准后立即消失。
 4. **同步**：在 agent 应用里同意 → 桥接挂起项在数秒内变为 `withdrawn`/已决定，不再回 `rejected`，QQ 不发"已自动拒绝"。
 5. **fail-closed**：`ctx.sessions.get()` 返回 `undefined` 时，守卫拒绝而不是放行。

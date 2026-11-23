@@ -26,7 +26,7 @@
 | --- | --- | --- | --- | --- |
 | `read-only` | ✅ | ❌ | ❌ | 执行体拦，不弹审批 |
 | `workspace-write` | ✅ | ✅ | 执行体越界时问一次 | 执行体 |
-| `danger-full-access` | ✅ | ✅ | ✅（无边界可越） | 条目声明 `never` 就无人问；声明 `ask`（如 `qq-full-ask`）由闸门每次问 |
+| `danger-full-access` | ✅ | ✅ | ✅（无边界可越） | 条目声明 `never` 就无人问；声明 `ask`（如 `full-ask`）由闸门每次问 |
 
 - 「派生与集成类」= `agents` / `plugins` / `schedule` / `sessionQuery` / `mcpResources` / `workflow` / `ralph` / `cordis_inspect_*` / `load_workspace_dependencies` / `dev_*`。这类工具**永不对 QQ 会话开放**，与权限条目无关。
 - 群聊会话的工作目录固定为 `state/chat-workspace`（目录里有 `.qq-bridge-chat-workspace` 标记）。守卫只允许在这个目录内读；越界一律拒绝，即使权限条目是 `danger-full-access`。

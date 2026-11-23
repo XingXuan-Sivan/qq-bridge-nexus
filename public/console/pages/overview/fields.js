@@ -77,6 +77,13 @@ export const OVERVIEW_FIELDS = {
         options: [],
         hint: '新建会话默认用这条权限条目；条目由执行体解释，会话详情里可逐条覆盖。',
       },
+      {
+        name: 'permissionPanic',
+        type: 'select',
+        label: '紧急关闭条目',
+        options: [],
+        hint: '一次性降权全部会话时钉到这条条目；留空表示用默认条目。',
+      },
       { name: 'permissionMsg', type: 'custom', span: 2, html: '<div class="meta" id="permissionMsg" role="status"></div>' },
     ],
   },

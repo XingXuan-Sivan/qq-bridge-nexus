@@ -264,7 +264,7 @@ export function describe() { return { label, modelLabel, permissionLevels }; }
 
 | 现状 | 目标 |
 | --- | --- |
-| `src/admin/dsh-permission.js` 直接写 `read-only/workspace-write/qq-full-ask` | ✅ 该文件已删除：权限条目名由执行体权限目录给出，桥接只透传条目名 |
+| `src/admin/dsh-permission.js` 直接写 `read-only/workspace-write/full-ask` | ✅ 该文件已删除：权限条目名由执行体权限目录给出，桥接只透传条目名 |
 | `src/session/permission.mjs` 的 `DSH_PERMISSION_PRESET` | ✅ 等级常量与 `presetForLevel` 已删除；`src/session/permission.mjs` 只做「目录里没有该名字就回落目录默认」 |
 | `preset` 名 `qq-agent-*` | ✅ 收敛为单预设 `bridge`（B4 当时按用途拆成 `chat / chat-v2 / readonly / workspace / full` 五份，现合并为一份）；用户平台差异走 prompt 层 |
 | `dsh-client.js` 被 bridge 直接 import | ✅ 已移入 `src/agent-side/adapters/dsh/client.mjs`（B5）；bridge / self-test 只见 `src/agent-side/agent-client.mjs` 门面，`src/agent-side/adapters/` 由 `builtin.mjs` 装配进 `protocol` |

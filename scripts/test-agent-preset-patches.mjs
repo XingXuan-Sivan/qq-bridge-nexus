@@ -5,10 +5,9 @@
 //      config 里带 id/name/description/order/plugins；
 //   3. 守卫行只能用「从 profile 目录可解析」的引用方式（裸说明符），
 //      不允许任何相对/绝对路径子行名 —— 那正是 0.1.7 下静默装不上的坑；
-//   4. 安全边界（qq-tool-restrict 的 fail-closed 白名单）就一份实现在 bundle 里。
+//   4. 执行期守卫（qq-tool-restrict 的恒拒清单与凭据拦截）就一份实现在 bundle 里。
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { parse as parseYaml } from 'yaml';
@@ -94,37 +93,33 @@ console.log('## 4. bundle 声明与安全边界');
 
   const canonical = path.join(BUNDLE_DIR, 'qq-tool-restrict.mjs');
   const canonicalText = read(canonical);
-  for (const needle of ["const SAFE_PREFIXES", "const SAFE_SET", "'mcp__snowluma__'", "'mcp__web-search-safe__'", 'return `工具']) {
+  for (const needle of ['const INTEGRATION_TOOLS', 'const DENIED_PREFIXES', 'protectedFileReason', 'export function toolReason']) {
     ok(canonicalText.includes(needle), `权威守卫包含 ${needle}`);
   }
   const canonicalMod = await import(pathToFileURL(canonical).href);
   assert.equal(canonicalMod.name, 'qq-tool-restrict');
-  assert.deepEqual(canonicalMod.inject, ['tools', 'sessions', 'sandboxPolicy']);
-  ok(true, '权威守卫导出 name/inject/apply');
+  assert.deepEqual(canonicalMod.inject, ['tools']);
+  ok(true, '权威守卫导出 name/inject/apply，只依赖工具面');
 
-  // fail-closed 复检（详见 test-audit-setup-guards.mjs 的完整矩阵）。
+  // 执行期兜底：不按会话形态或工具类别收窄，只拦恒拒项与凭据文件。
   let guardFn;
   const restricted = [];
-  const chatRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'qq-chat-ws-'));
-  fs.writeFileSync(path.join(chatRoot, '.qq-bridge-chat-workspace'), '', 'utf8');
-  const session = { id: 's1', header: { version: 1, id: 's1', createdAt: 0, cwd: chatRoot, isSeeded: false } };
   canonicalMod.apply({
     tools: { restrict: ({ deny }) => restricted.push(...deny), guard: (fn) => { guardFn = fn; } },
-    sessions: { get: (id) => (id === 's1' ? session : undefined) },
-    sandboxPolicy: { resolve: () => ({ mode: 'workspace-write', workspaceRoot: chatRoot }) },
   });
-  const call = (name) => guardFn({ name, agent: { id: 's1' } });
+  const call = (name, args) => guardFn({ name, arguments: args });
   ok(restricted.includes('dev_install_package') && restricted.includes('workflow'),
     'restrict 名单含开发注入器与跨会话/编排工具');
-  for (const name of ['ask_user_question', 'todo_write', 'mcp__snowluma__qq_send_message', 'mcp__web-search-safe__web_fetch']) {
-    assert.equal(call(name), undefined, `白名单应放行 ${name}`);
+  for (const name of ['ask_user_question', 'todo_write', 'mcp__snowluma__qq_send_message', 'mcp__web-search-safe__web_fetch', 'read', 'write', 'bash']) {
+    assert.equal(call(name), undefined, `恒拒清单之外一律交执行体判定，守卫放行 ${name}`);
   }
-  ok(true, '白名单放行 QQ MCP 与无害模型侧工具');
+  ok(true, '守卫对普通工具不再插话（能不能写、要不要审批由执行体按条目决定）');
+  ok(typeof call('read', { file_path: 'config.json' }) === 'string', '文件工具碰 config.json 仍被拒');
   let deniedAll = true;
-  for (const name of ['bash', 'write', 'dev_future_unknown_tool', '', null, undefined, 123]) {
+  for (const name of ['dev_future_unknown_tool', '', null, undefined, 123]) {
     if (typeof call(name) !== 'string') deniedAll = false;
   }
-  ok(deniedAll, '群聊临时目录里的本地执行面与非法/空工具名一律拒绝（fail-closed）');
+  ok(deniedAll, '恒拒项与非法/空工具名一律拒绝（fail-closed）');
 }
 
 console.log(failures === 0 ? '\n✅ agent preset patch 契约通过' : `\n❌ ${failures} 项失败`);

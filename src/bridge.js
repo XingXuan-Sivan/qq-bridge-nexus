@@ -116,11 +116,11 @@ import { findRegistryPlatform, platformRegistrySnapshot, vetPlatformConfig } fro
 import { behaviorFieldSpecs, listAgentPlatformDirs, listPlatforms, readPlatformBehavior, readPlatformConversationTypes, readPlatformSegments, readPlatformTools, readAgentPlatformTools, restorePlatformBehavior, writePlatformBehavior } from './platforms/index.mjs';
 import { createAdapterRegistry } from './platforms/adapter-registry.mjs';
 import {
-  DEFAULT_PERMISSION,
   INHERIT_PERMISSION,
   normalizePermissionConfig,
   normalizeSessionPermission,
   permissionText,
+  pickPanicPermission,
   pickPermission,
   resolvePermission,
 } from './session/permission.mjs';
@@ -4371,24 +4371,42 @@ async function main() {
     return Object.fromEntries(permissionOptions.map((item) => [item.value, item.name || item.value]));
   }
 
+  /**
+   * 写入前校验全局权限配置：空串表示「未配置」，非空必须在执行体目录里。
+   * 目录为空时任何非空条目都无法核实，直接拒绝，避免存下一个永远落不了地的名字。
+   */
+  function configPermissionError(next) {
+    const names = permissionNames();
+    for (const [field, label] of [['default', '默认权限条目'], ['panic', '紧急关闭条目']]) {
+      const value = next?.[field];
+      if (!value) continue;
+      if (names.length === 0) return `执行体没有提供权限目录，无法校验${label}「${value}」`;
+      if (!names.includes(value)) return `执行体没有${label}「${value}」`;
+    }
+    return '';
+  }
+
   /** 会话想要的权限条目名：档案值 → 全局默认。不保证目录里存在（落位见 permissionResolvedOf）。 */
   function permissionWantedOf(rawKey) {
     const key = apiKey(rawKey);
     return resolvePermission({ profile: state.profiles?.[key], global: cfg.permission });
   }
 
-  /** 落到目录里：存在就用，不存在回落 `workspace-write`；目录未知时不做回落判断。 */
+  /**
+   * 落到目录里：存在就用，不存在依次回落到执行体默认条目与目录第一项。
+   *
+   * 目录还没读到（空数组）时给出空名：调用方据此跳过下发并记原因，不假装钉上了。
+   */
   function permissionResolvedOf(rawKey) {
     const wanted = permissionWantedOf(rawKey);
-    if (permissionOptions.length === 0) return { name: wanted, fellBack: false };
-    return pickPermission(permissionNames(), wanted);
+    return pickPermission(permissionNames(), wanted, { defaultPreset: permissionDefault });
   }
 
   /**
    * 把会话的权限条目钉到执行体（建会话、改权限、发现漂移时各调一次）。
    *
-   * 目录拿不到或名字不在目录里就落到 `workspace-write`，并在返回值里标 `fellBack` — 权限下不去
-   * 不该丢弃会话（工具面的实际边界由预设里的守卫按会话当前沙箱模式判定）。
+   * 名字落不到目录里就回落并在返回值里标 `fellBack`；目录为空时不下发、记 `pin_failed`
+   * 审计后照常返回——权限下不去不该丢弃会话（工具面的实际边界由执行体按条目判定）。
    */
   async function pinSessionPermission(rawKey, { sessionId = null, reason = 'create' } = {}) {
     const key = apiKey(rawKey);
@@ -4397,6 +4415,10 @@ async function main() {
     const wanted = resolved.name;
     if (resolved.fellBack) {
       ext.audit.append('permission.fell_back', { key, requested: permissionWantedOf(key), applied: wanted, reason });
+    }
+    if (!wanted) {
+      ext.audit.append('permission.pin_failed', { key, reason, error: '执行体没有提供权限目录' });
+      return { ok: false, skipped: true, permission: '', fellBack: false, reason: 'catalog_unavailable' };
     }
     const target = sessionId || sessions.get(key);
     if (!target) return { ok: true, skipped: true, permission: wanted, fellBack: resolved.fellBack };
@@ -4422,10 +4444,13 @@ async function main() {
 
   /**
    * 权限条目是否需要重新钉：档案里记下的名字不是当前应生效的名字（含从没钉过的旧档案）。
+   * 目录为空时没有可比对的目标，视为不漂移（下一次读完目录再判断）。
    */
   function permissionDrifted(rawKey) {
     const key = apiKey(rawKey);
-    return state.profiles?.[key]?.permissionMirror?.preset !== permissionResolvedOf(key).name;
+    const target = permissionResolvedOf(key).name;
+    if (!target) return false;
+    return state.profiles?.[key]?.permissionMirror?.preset !== target;
   }
 
   /**
@@ -4457,6 +4482,23 @@ async function main() {
       catalogDefault: permissionDefault,
       pin: state.profiles?.[key]?.permissionMirror ?? null,
     };
+  }
+
+  /**
+   * 能力边界段：生效条目的显示写法 + 执行体给的描述 + 送达方式。
+   *
+   * 条目名与描述都来自执行体目录；目录为空时只给通用说法，不编造这一档能做什么。
+   */
+  function safetyPromptFor(rawKey) {
+    const key = apiKey(rawKey);
+    const resolved = permissionResolvedOf(key);
+    const entry = permissionOptions.find((item) => item.value === resolved.name) ?? null;
+    return buildSafetyPrompt({
+      permission: resolved.name ? permissionText(resolved.name, permissionLabels()) : '',
+      description: entry?.description ?? '',
+      delivery: behaviorOf(key).delivery.forwardFinal ? 'forward' : 'tool',
+      agentDefault: agentPresetOf(key) === 'agent-default',
+    });
   }
 
   /**
@@ -4535,39 +4577,46 @@ async function main() {
       .filter((parsed) => parsed && parsed.shape === want)
       .map((parsed) => parsed.id);
   }
-  /** 目录里最严的条目：优先 `read-only`，其次 `workspace-write`，再不行取第一条。 */
-  function mostRestrictivePermission() {
-    const names = permissionNames();
-    if (names.includes('read-only')) return 'read-only';
-    if (names.includes(DEFAULT_PERMISSION)) return DEFAULT_PERMISSION;
-    return names[0] ?? DEFAULT_PERMISSION;
+  /**
+   * 紧急关闭要落的条目：`cfg.permission.panic` 配了且存在 → 执行体默认条目 → 目录第一项。
+   * 目录为空时返回空串，由调用方报错——不能把权限留在原处却报「已降级」。
+   */
+  function panicPermission() {
+    return pickPanicPermission(permissionNames(), {
+      configured: cfg.permission?.panic,
+      defaultPreset: permissionDefault,
+    });
   }
 
   /**
-   * 紧急关闭：把所有会话降到目录里最严的条目。
+   * 紧急关闭：把所有会话降到紧急关闭条目。
    *
-   * 三件事一起做：全局默认改成最严条目（新会话与 `inherit` 的会话直接受限）、每份档案的
+   * 三件事一起做：全局默认改成它（新会话与 `inherit` 的会话直接受限）、每份档案的
    * `permission` 显式写成它（先前选过更高档的会话也按住）、正在跑的会话立刻下发一次。
    */
   async function panicAllSessions(reason = 'manual') {
     try {
       if (permissionOptions.length === 0) await refreshPermissionCatalog();
-      const strictest = mostRestrictivePermission();
-      const permission = { ...(cfg.permission ?? {}), default: strictest };
+      const target = panicPermission();
+      if (!target) {
+        ext.audit.append('panic', { reason, error: '执行体没有提供权限目录' });
+        return { ok: false, error: '执行体没有提供权限目录，无法确定紧急关闭条目' };
+      }
+      const permission = { ...(cfg.permission ?? {}), default: target };
       saveConfigSection('permission', permission);
       cfg.permission = permission;
       const keys = Object.keys(state.profiles ?? {});
       for (const key of keys) {
         const profile = state.profiles[key];
-        if (profile && typeof profile === 'object') profile.permission = strictest;
+        if (profile && typeof profile === 'object') profile.permission = target;
       }
       saveState();
       for (const key of keys) {
         if (sessions.get(key)) await pinSessionPermission(key, { reason: 'panic' });
       }
-      ext.audit.append('panic', { reason, permission: strictest, sessions: keys.length });
-      log(`已把所有会话降为「${strictest}」（来源 ${reason}，会话 ${keys.length} 个）`);
-      return { ok: true, permission: strictest };
+      ext.audit.append('panic', { reason, permission: target, sessions: keys.length });
+      log(`已把所有会话降为「${permissionText(target, permissionLabels())}」（来源 ${reason}，会话 ${keys.length} 个）`);
+      return { ok: true, permission: target };
     } catch (error) {
       log(`⚠️ 紧急关闭失败：${error?.message ?? error}`);
       return { ok: false, error: String(error?.message ?? error) };
@@ -8667,7 +8716,7 @@ async function main() {
           sendJson({ ok: true, removed: result.removed });
           return;
         }
-        // ── 全局配置：默认权限条目（config.permission；只存默认值） ─────────────
+        // ── 全局配置：默认权限条目与紧急关闭条目（config.permission） ───────────
         if (req.method === 'GET' && url.pathname === '/api/config/permission') {
           if (permissionOptions.length === 0) await refreshPermissionCatalog();
           sendJson({
@@ -8682,15 +8731,10 @@ async function main() {
         if (req.method === 'POST' && url.pathname === '/api/config/permission') {
           const body = await readBody();
           if (permissionOptions.length === 0) await refreshPermissionCatalog();
-          let next;
-          try {
-            next = normalizePermissionConfig(body);
-          } catch (error) {
-            sendJson({ ok: false, error: error?.message ?? '权限配置无效' }, 400);
-            return;
-          }
-          if (permissionOptions.length && !permissionNames().includes(next.default)) {
-            sendJson({ ok: false, error: `执行体没有这个权限条目：${next.default}` }, 400);
+          const next = normalizePermissionConfig(body);
+          const invalid = configPermissionError(next);
+          if (invalid) {
+            sendJson({ ok: false, error: invalid }, 400);
             return;
           }
           saveConfigSection('permission', next);
@@ -15249,19 +15293,14 @@ async function main() {
 
     const tokenNotice = tokenMiss.notice(key);
     const bfNotice = backfillNotices.get(key);
-    const chat = shapeOfKey(key) === 'group';
+    const safetyText = safetyPromptFor(key);
 
     return {
       key,
       reason,
       blockPlan,
       preSleepMs,
-      safetyText: buildSafetyPrompt({
-        permission: permissionResolvedOf(key).name,
-        delivery: behavior.delivery.forwardFinal ? 'forward' : 'tool',
-        chat,
-        agentDefault: agentPresetOf(key) === 'agent-default',
-      }),
+      safetyText,
       platformPrompt: platformPromptTextFor(key, blockPlan?.platform),
       behaviorPrompt: behaviorPromptTextFor(key, blockPlan?.behavior),
       roleName,
@@ -15298,12 +15337,7 @@ async function main() {
       identityText: selfIdentityTextV2(),
       agentToken: st.agentToken,
       preSleepMs: Math.max(0, Number(cfg.socialV2?.wake?.preSleepWaitMs) || 300000),
-      safetyText: buildSafetyPrompt({
-        permission: permissionResolvedOf(key).name,
-        delivery: behaviorOf(key).delivery.forwardFinal ? 'forward' : 'tool',
-        chat: shapeOfKey(key) === 'group',
-        agentDefault: agentPresetOf(key) === 'agent-default',
-      }),
+      safetyText: safetyPromptFor(key),
     }).text;
   }
 
@@ -16205,9 +16239,10 @@ async function main() {
       describe: (key) => {
         const payload = permissionPayload(key);
         const labels = payload?.labels ?? {};
+        const effective = payload?.effective ? permissionText(payload.effective, labels) : '执行体未提供权限目录';
         const lines = [
-          `本会话权限：${labels[payload?.effective] || payload?.effective || '—'}（${payload?.value === 'inherit' ? '跟随全局' : '单独设置'}）`,
-          `可选：${(payload?.options ?? []).map((level) => `${level.value}=${level.name || level.value}`).join(' / ')}`,
+          `本会话权限：${effective}（${payload?.value === 'inherit' ? '跟随全局' : '单独设置'}）`,
+          `可选：${(payload?.options ?? []).map((level) => permissionText(level.value, { [level.value]: level.name })).join(' / ')}`,
           '用法：/perm <条目名>；/perm show 只看状态。',
         ].filter(Boolean);
         return lines.join('\n');

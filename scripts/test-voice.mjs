@@ -9,7 +9,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import {
   AUDIO_EXTS, describeAudio, formatBytes, formatDuration,
   inspectAudio, isAudioFile, listAudioFiles, parseTargetKey, resolveAudioSource
@@ -211,8 +211,10 @@ console.log('## 平台提示词已描述语音能力（否则 AI 不知道自己
   ok(preset.includes('verified=true'), '平台提示词说明 verified=true 的语义');
   ok(/不要假装发了语音/.test(preset), '平台提示词禁止假装发语音');
   // 守卫的权威实现只有一份，在 qq-agent-presets bundle 里（预设的 rows 以裸说明符引用它）。
-  const restrict = fs.readFileSync(path.join(ROOT, 'artifacts/dsh', 'qq-agent-presets', 'qq-tool-restrict.mjs'), 'utf8');
-  ok(restrict.includes("'mcp__snowluma__'"), 'preset 白名单以前缀放行 mcp__snowluma__*（覆盖语音工具）');
+  // 它只拦恒拒工具与受保护凭据，平台工具一视同仁 —— 语音能力不该被守卫挡掉。
+  const guardMod = await import(pathToFileURL(path.join(ROOT, 'artifacts/dsh', 'qq-agent-presets', 'qq-tool-restrict.mjs')).href);
+  ok(guardMod.toolReason({ name: 'mcp__snowluma__send', args: { op: 'send_voice' } }) === undefined, '守卫不拦平台语音工具');
+  ok(guardMod.toolReason({ name: 'dev_install_package', args: {} }) !== undefined, '守卫仍拦运行时注入器');
 }
 
 console.log('## 控制台契约');

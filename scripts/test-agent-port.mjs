@@ -74,7 +74,7 @@ function fakeClient(overrides = {}) {
       archiveSession: record('workspace.archiveSession', {}),
     },
     agentPresets: { list: record('agentPresets.list', ok({ presets: ['chat', 'readonly'] })) },
-    permissionPresets: { catalog: record('permissionPresets.catalog', ok({ options: ['read-only', 'qq-full-ask'], defaultPreset: 'workspace-write' })) },
+    permissionPresets: { catalog: record('permissionPresets.catalog', ok({ options: ['read-only', 'full-ask'], defaultPreset: 'workspace-write' })) },
     commands: {
       execute: record('commands.execute', (_sessionId, line) => {
         // 斜杠命令回执：查询 / 压缩 / 设置三种形状不同，按 line 分流。
@@ -348,7 +348,7 @@ test('DSH：会话 / 命名 / 归档 / preset 清单', async () => {
   assert.deepEqual(presets.presets, ['chat', 'readonly']);
 
   const catalog = await impl.listPermissionPresets();
-  assert.deepEqual(catalog.options, ['read-only', 'qq-full-ask']);
+  assert.deepEqual(catalog.options, ['read-only', 'full-ask']);
   assert.equal(catalog.defaultPreset, 'workspace-write');
 });
 

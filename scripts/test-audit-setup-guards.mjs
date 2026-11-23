@@ -13,35 +13,24 @@ const guardMod = await import(pathToFileURL(path.join(BUNDLE, 'qq-tool-restrict.
 const gateMod = await import(pathToFileURL(path.join(BUNDLE, 'qq-approval-gate.mjs')).href);
 assert.equal(typeof guardMod.apply, 'function');
 assert.equal(typeof gateMod.apply, 'function');
-assert.deepEqual(guardMod.inject, ['tools', 'sessions', 'sandboxPolicy'], '守卫要会话与沙箱策略，不要 agent.session');
-assert.deepEqual(gateMod.inject, ['tools', 'sessions', 'permissionPresets', 'sandboxPolicy']);
+assert.deepEqual(guardMod.inject, ['tools'], '守卫只关心工具面：会话形态与沙箱边界都不归它判');
+assert.deepEqual(gateMod.inject, ['tools', 'sessions', 'permissionPresets']);
 
-const CHAT_ROOT = fs.mkdtempSync(path.join(os.tmpdir(), 'qq-chat-ws-'));
-fs.writeFileSync(path.join(CHAT_ROOT, '.qq-bridge-chat-workspace'), '', 'utf8');
 const PRIVATE_ROOT = fs.mkdtempSync(path.join(os.tmpdir(), 'qq-private-ws-'));
 
 /**
  * 假 ctx：`Agent` 只有 `id`，`Session` 按 SessionHeader 形状（cwd 可缺省）。
- * 执行体的 `sandboxPolicy.resolve({ session })` 用会话 cwd 作为 workspace-write 边界。
+ * 闸门只读「会话 → 权限条目」，条目内容由执行体的 permissionPresets 提供。
  */
 function fakeCtx({
-  workspaceRoot = PRIVATE_ROOT,
-  cwd = workspaceRoot,
   preset = 'workspace-write',
   spec = { sandbox: 'workspace-write', approval: 'ask' },
   knownSession = true,
 } = {}) {
   const header = { version: 1, id: 'sid-1', createdAt: 0, isSeeded: false };
-  if (cwd !== null) header.cwd = cwd;
   const session = { header, id: 'sid-1' };
   return {
     sessions: { get: (id) => (knownSession && id === 'sid-1' ? session : undefined) },
-    sandboxPolicy: {
-      resolve: (request) => ({
-        mode: spec.sandbox,
-        workspaceRoot: request?.session?.header?.cwd ?? workspaceRoot,
-      }),
-    },
     permissionPresets: {
       current: () => preset,
       resolve: (name) => {
@@ -52,11 +41,10 @@ function fakeCtx({
   };
 }
 
-function guardOf(ctx) {
+function guardOf() {
   let guard;
   const restricted = [];
   guardMod.apply({
-    ...ctx,
     tools: {
       restrict: ({ deny }) => restricted.push(...deny),
       guard: (callback) => { guard = callback; },
@@ -64,70 +52,51 @@ function guardOf(ctx) {
   });
   return {
     restricted,
-    call: (name, args = {}) => guard({ name, arguments: args, agent: { id: 'sid-1' } }),
-    callAgentless: (name, args = {}) => guard({ name, arguments: args }),
+    call: (name, args = {}) => guard({ name, arguments: args }),
   };
 }
 
-// ① 拿不到会话 = 不知道该放行什么：只有无害模型侧工具放行，其余一律拒（fail-closed）。
+// ① 守卫不按会话形态或工具类别收窄：本地执行面与平台工具同等放行，能力边界归执行体。
 {
-  const { restricted, call, callAgentless } = guardOf(fakeCtx({ knownSession: false }));
+  const { restricted, call } = guardOf();
   assert.ok(restricted.includes('dev_install_package'), 'restrict 里要屏蔽宿主注入器族');
-  for (const name of ['ask_user_question', 'todo_write']) {
-    assert.equal(call(name), undefined, `无会话时仍放行 ${name}`);
-    assert.equal(callAgentless(name), undefined, `无 agent 字段时仍放行 ${name}`);
+  assert.ok(restricted.includes('subagent'), 'restrict 里要屏蔽跨会话/编排工具');
+  for (const name of ['ask_user_question', 'todo_write', 'read', 'write', 'edit', 'bash', 'pwsh',
+    'create_worktree', 'mcp__snowluma__qq_send_message', 'mcp__web-search-safe__web_fetch']) {
+    assert.equal(call(name), undefined, `守卫不得替执行体判定 ${name}`);
   }
-  for (const name of ['mcp__snowluma__qq_send_message', 'read', 'bash', '', null, 'dev_future_tool']) {
-    assert.equal(typeof call(name), 'string', `无会话时必须拒绝 ${String(name)}`);
-    assert.equal(typeof callAgentless(name), 'string', `无 agent 字段时必须拒绝 ${String(name)}`);
-  }
-  console.log('guard: no session -> fail-closed except harmless model tools');
+  console.log('guard: the executor owns the capability boundary; the bridge keeps only its own rules');
 }
 
-// ② 群聊工作目录：QQ 平台工具与只读检索放行，本地执行面拒绝，路径不得越界。
+// ② 受保护凭据与权限条目无关，永远拒绝；其余状态与工作区文件放行——否则工作区读写读不了自己的文件。
 {
-  const { call } = guardOf(fakeCtx({ workspaceRoot: CHAT_ROOT }));
-  for (const name of ['ask_user_question', 'todo_write', 'read', 'glob', 'grep',
-    'mcp__snowluma__qq_send_message', 'mcp__snowluma-host__snowluma_status', 'mcp__web-search-safe__web_fetch']) {
-    assert.equal(call(name), undefined, `群聊会话应放行 ${name}`);
+  const { call } = guardOf();
+  for (const [name, args] of [
+    ['read', { file_path: path.join(root, 'config.json') }],
+    ['write', { file_path: path.join(root, 'config.json') }],
+    ['read', { file_path: 'state/console-token' }],
+    ['read', { file_path: 'state/control-center-token' }],
+    ['read', { file_path: '~/.dsh/.credentials.yaml' }],
+    ['edit', { path: 'state/platform-admin-token' }],
+  ]) {
+    assert.match(String(call(name, args)), /属于桥接\/DSH 的凭据或管理状态/, `${name} ${JSON.stringify(args)} 必须拒绝`);
   }
-  for (const name of ['bash', 'pwsh', 'write', 'edit', 'create_worktree', 'dev_future_tool']) {
-    assert.equal(typeof call(name), 'string', `群聊会话必须拒绝 ${name}`);
+  for (const file of ['state/sessions.json', 'state/audit.jsonl', 'workspaces/main/notes.md', path.join(root, 'src/bridge.js')]) {
+    assert.equal(call('read', { file_path: file }), undefined, `普通文件必须放行：${file}`);
   }
-  const outside = path.join(root, 'config.json');
-  assert.equal(typeof call('read', { file_path: outside }), 'string', '群聊会话不得读工作目录外的文件');
-  assert.equal(call('read', { file_path: path.join(CHAT_ROOT, 'inside.txt') }), undefined,
-    '群聊会话可读本会话目录内的文件');
-  console.log('guard: chat workspace allows QQ MCP + read-only tools, denies local execution');
+  console.log('guard: credentials are protected; ordinary state and workspace files are not');
 }
 
-// ③ 私聊会话：能力边界归执行体，守卫不再按沙箱模式反推工具表。
+// ③ 恒拒族与非法工具名 fail-closed。
 {
-  const { call } = guardOf(fakeCtx({ workspaceRoot: PRIVATE_ROOT, spec: { sandbox: 'read-only', approval: 'ask' } }));
-  assert.equal(call('bash'), undefined, '沙箱边界由执行体管，守卫不按模式拒绝 shell');
-  assert.match(String(call('write', { file_path: path.join(root, 'config.json') })), /属于桥接\/DSH 的凭据或管理状态/,
-    '受保护文件与权限无关，永远拒绝');
-  assert.equal(typeof call('dev_inject_plugin'), 'string', '注入器族永远拒绝');
-  assert.equal(typeof call('subagent'), 'string', '桥接恒拒项与权限无关');
-  console.log('guard: capability boundary belongs to the executor, bridge keeps only its own rules');
-}
-
-// ④ 会话 cwd 缺省时，根目录回落到部署根——群聊判据不会误命中。
-{
-  const { call } = guardOf(fakeCtx({ workspaceRoot: PRIVATE_ROOT, cwd: null }));
-  assert.equal(call('bash'), undefined, 'cwd 缺省不影响私聊放行判定');
-  assert.equal(typeof call('read', { file_path: path.join(root, 'config.json') }), 'string',
-    '部署根下没有群聊标记文件，仍按私聊口径（受保护文件另判）');
-  console.log('guard: missing session cwd falls back to the deployment root');
-}
-
-// ⑤ 会话 cwd 与部署根不同时必须用会话 cwd——这正是权限条目切了却不生效的根因。
-{
-  const { call } = guardOf(fakeCtx({ workspaceRoot: PRIVATE_ROOT, cwd: CHAT_ROOT }));
-  assert.equal(typeof call('bash'), 'string', '群聊判据来自会话 cwd，不是部署根');
-  const gate = gateOf(fakeCtx({ workspaceRoot: PRIVATE_ROOT, cwd: CHAT_ROOT }));
-  assert.equal((await gate.decide('bash')).kind, 'deny', '闸门同样按会话 cwd 判群聊');
-  console.log('guard/gate: session cwd wins over the deployment root');
+  const { call } = guardOf();
+  for (const name of ['dev_inject_plugin', 'dev_future_tool', 'subagent', 'workflow']) {
+    assert.equal(typeof call(name), 'string', `${name} 必须拒绝`);
+  }
+  for (const name of ['', null, undefined, 123]) {
+    assert.equal(typeof call(name), 'string', `非法工具名必须拒绝：${String(name)}`);
+  }
+  console.log('guard: reserved families and invalid names fail closed');
 }
 
 // ⑥ 闸门：单一询问者。只有「条目声明 ask + 无沙箱边界」才由桥接发起审批。
@@ -144,9 +113,9 @@ function gateOf(ctx) {
 }
 
 {
-  const fullAsk = gateOf(fakeCtx({ spec: { sandbox: 'danger-full-access', approval: 'ask' }, preset: 'qq-full-ask' }));
+  const fullAsk = gateOf(fakeCtx({ spec: { sandbox: 'danger-full-access', approval: 'ask' }, preset: 'full-ask' }));
   assert.equal((await fullAsk.decide('bash')).kind, 'ask', '完全访问 + ask：闸门代问');
-  assert.match((await fullAsk.decide('bash')).reason, /条目 qq-full-ask/, '审批理由带条目名');
+  assert.match((await fullAsk.decide('bash')).reason, /条目 full-ask/, '审批理由带条目名');
   assert.equal((await fullAsk.decide('bash', { sandbox_permissions: 'danger-full-access' })).kind, 'allow',
     '升权重试归执行体的审批通道');
   assert.equal((await fullAsk.decide('read', { file_path: path.join(PRIVATE_ROOT, 'a.txt') })).kind, 'allow',
@@ -163,9 +132,8 @@ function gateOf(ctx) {
   const readonly = gateOf(fakeCtx({ spec: { sandbox: 'read-only', approval: 'ask' } }));
   assert.equal((await readonly.decide('write')).kind, 'allow', '只读沙箱同样由执行体兜住');
 
-  const chat = gateOf(fakeCtx({ workspaceRoot: CHAT_ROOT }));
-  assert.equal((await chat.decide('bash')).kind, 'deny', '群聊会话一律拒需要本地执行能力的工具');
-  assert.equal((await chat.decide('read', { file_path: path.join(CHAT_ROOT, 'a.txt') })).kind, 'allow', '群聊只读检索放行');
+  const chatShaped = gateOf(fakeCtx({ spec: { sandbox: 'danger-full-access', approval: 'ask', chat: true }, preset: 'full-ask' }));
+  assert.equal((await chatShaped.decide('bash')).kind, 'ask', '条目里没有会话形态这一维，群聊与私聊同判');
 
   const unknown = gateOf(fakeCtx({ knownSession: false }));
   assert.equal((await unknown.decide('bash')).kind, 'deny', '取不到会话 fail-closed');

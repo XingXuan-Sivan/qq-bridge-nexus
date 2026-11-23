@@ -260,107 +260,70 @@ if (want('repo')) {
   const guardRow = plugins.find((row) => row.id === 'qq-tool-restrict');
   check('repo', 'patch: 守卫行用 Profile 目录可解析的裸说明符', guardRow?.name === GUARD_SPECIFIER);
 
-  // ── 1c. 守卫行为（喂假 tools / sessions / sandboxPolicy 跑真实 apply()）──────────
-  // 判定读的是「真实会话 → 沙箱策略解析出的工作目录」，所以这里按 SessionHeader 形状造会话，
-  // 断言的是行为而不是源码里出现过哪些字符串。
+  // ── 1c. 守卫行为（喂假 tools 跑真实 apply()）─────────────────────────────
+  // 守卫只做一件事：拦恒拒清单与受保护凭据。能不能读、要不要审批都由执行体按权限条目判定，
+  // 所以这里不再造会话、不再看沙箱模式 —— 断言的是「不插话」而不是「按会话形态收窄」。
   const canonicalGuardPath = path.join(ROOT, 'artifacts/dsh', 'qq-agent-presets', 'qq-tool-restrict.mjs');
   const guardMod = await import(pathToFileURL(canonicalGuardPath).href);
-  check('repo', '守卫声明的注入面是 tools + sessions + sandboxPolicy',
-    Array.isArray(guardMod.inject) && guardMod.inject.join(',') === 'tools,sessions,sandboxPolicy', (guardMod.inject ?? []).join(','));
+  check('repo', '守卫声明的注入面只有 tools（不需要会话或沙箱）',
+    Array.isArray(guardMod.inject) && guardMod.inject.join(',') === 'tools', (guardMod.inject ?? []).join(','));
 
-  const workspace = fs.mkdtempSync(path.join(os.tmpdir(), 'qq-verify-ws-'));
-  const chatWorkspace = fs.mkdtempSync(path.join(os.tmpdir(), 'qq-verify-chat-'));
-  fs.writeFileSync(path.join(chatWorkspace, guardMod.CHAT_WORKSPACE_MARKER), '');
-
-  /**
-   * 跑真实 apply()，返回 (工具名, 参数) => 拒绝理由 | undefined。
-   * `session === false` 表示宿主查不到这个会话；`agent === false` 表示 exec 上没有 agent 字段。
-   */
-  const runGuard = ({ workspaceRoot = workspace, session = true, agent = true } = {}) => {
+  const runGuard = () => {
     const fakeTools = { restrict() {}, guard(fn) { this._guard = fn; } };
-    const header = { version: 1, id: 'verify-probe', createdAt: 0, cwd: workspaceRoot, isSeeded: false };
-    const live = { id: 'verify-probe', header };
-    guardMod.apply({
-      tools: fakeTools,
-      sessions: { get: (id) => (session && id === 'verify-probe' ? live : undefined) },
-      sandboxPolicy: { resolve: () => ({ mode: 'workspace-write', workspaceRoot }) },
-    });
-    return (name, args = {}) => fakeTools._guard({
-      name,
-      arguments: args,
-      ...(agent ? { agent: { id: 'verify-probe' } } : {}),
-    });
+    guardMod.apply({ tools: fakeTools });
+    return (name, args = {}) => fakeTools._guard({ name, arguments: args });
   };
   const denied = (reason) => typeof reason === 'string' && reason.length > 0;
+  const call = runGuard();
 
-  const blind = runGuard({ session: false });
-  check('repo', '守卫：查不到会话时只放行安全工具（其余全拒）',
-    blind('ask_user_question') === undefined && denied(blind('bash')) && denied(blind('read'))
-    && denied(blind('mcp__snowluma__qq_send_message')));
-
-  const noAgent = runGuard({ agent: false });
-  check('repo', '守卫：exec 上没有 agent 时同样只放行安全工具',
-    noAgent('ask_user_question') === undefined && denied(noAgent('bash')) && denied(noAgent('read')));
-
-  const privateCall = runGuard();
-  const chat = runGuard({ workspaceRoot: chatWorkspace });
-
-  check('repo', '守卫：私聊不按沙箱模式反推工具表（能力边界归执行体）',
-    privateCall('bash') === undefined && privateCall('write') === undefined
-    && privateCall('create_worktree') === undefined);
-  check('repo', '守卫：群聊工作目录里本地执行面一律拒，平台工具与只读检索仍放行',
-    denied(chat('bash')) && denied(chat('write')) && chat('read') === undefined
-    && chat('mcp__snowluma__qq_send_message') === undefined && chat('mcp__web-search-safe__web_fetch') === undefined);
-  check('repo', '守卫：群聊会话读越界路径被拒',
-    denied(chat('read', { file_path: path.join(workspace, 'secret.txt') }))
-    && chat('read', { file_path: 'notes.txt' }) === undefined);
+  check('repo', '守卫：本地执行面、文件工具与平台工具一视同仁，不按会话形态收窄',
+    call('bash') === undefined && call('write', { file_path: 'notes.txt' }) === undefined
+    && call('create_worktree') === undefined && call('mcp__snowluma__qq_send_message') === undefined);
+  check('repo', '守卫：受保护凭据文件一律拒，工作区里的普通文件放行',
+    denied(call('read', { file_path: path.join(ROOT, 'config.json') }))
+    && denied(call('read', { file_path: 'state/console-token' }))
+    && call('read', { file_path: 'workspaces/main/notes.md' }) === undefined);
   check('repo', '守卫：宿主注入器族与派生类工具在任何权限下都拒',
-    denied(privateCall('dev_install_package')) && denied(privateCall('workflow'))
-    && denied(chat('dev_future_tool')));
-  check('repo', '守卫：受保护凭据文件在任何会话里都拒',
-    denied(privateCall('read', { file_path: path.join(ROOT, 'config.json') })));
+    denied(call('dev_install_package')) && denied(call('workflow')) && denied(call('dev_future_tool')));
   check('repo', '守卫：非法工具名 fail-closed',
-    ['', null, undefined].every((name) => denied(blind(name))));
+    ['', null, undefined].every((name) => denied(call(name))));
   check('repo', '守卫：未导出 0.1.7 已删除的 cordis 工具名', guardMod.RESTRICTED_TOOL_NAMES.every((n) => !/cordis_(?:define|undefine|run|stop)/.test(n)));
 
   // ── 1d. 闸门：单一询问者 ──────────────────────────────────────────────
   const gateMod = await import(pathToFileURL(path.join(ROOT, 'artifacts/dsh', 'qq-agent-presets', 'qq-approval-gate.mjs')).href);
-  check('repo', '闸门声明的注入面是 tools + sessions + permissionPresets + sandboxPolicy',
+  check('repo', '闸门声明的注入面是 tools + sessions + permissionPresets',
     Array.isArray(gateMod.inject)
-    && gateMod.inject.join(',') === 'tools,sessions,permissionPresets,sandboxPolicy', (gateMod.inject ?? []).join(','));
+    && gateMod.inject.join(',') === 'tools,sessions,permissionPresets', (gateMod.inject ?? []).join(','));
 
-  const runGate = ({ preset = 'workspace-write', spec = { sandbox: 'workspace-write', approval: 'ask' },
-    workspaceRoot = workspace, session = true } = {}) => {
+  const runGate = ({ preset = 'workspace-write', spec = { sandbox: 'workspace-write', approval: 'ask' }, session = true } = {}) => {
     let handler;
-    const header = { version: 1, id: 'verify-probe', createdAt: 0, cwd: workspaceRoot, isSeeded: false };
+    const header = { version: 1, id: 'verify-probe', createdAt: 0, cwd: ROOT, isSeeded: false };
     const live = { id: 'verify-probe', header };
     gateMod.apply({
       on: (name, fn) => { handler = fn; },
       sessions: { get: (id) => (session && id === 'verify-probe' ? live : undefined) },
-      sandboxPolicy: { resolve: () => ({ mode: spec.sandbox, workspaceRoot }) },
       permissionPresets: { current: () => preset, resolve: () => spec },
     });
     return (name, args = {}) => handler({ name, arguments: args, agent: { id: 'verify-probe' } }, async () => ({ kind: 'allow' }));
   };
 
-  const gateFullAsk = runGate({ preset: 'qq-full-ask', spec: { sandbox: 'danger-full-access', approval: 'ask' } });
+  const gateFullAsk = runGate({ preset: 'full-ask', spec: { sandbox: 'danger-full-access', approval: 'ask' } });
   const gateFullNever = runGate({ spec: { sandbox: 'danger-full-access', approval: 'never' } });
   const gateBounded = runGate();
-  const gateChat = runGate({ workspaceRoot: chatWorkspace });
+  const gateFullAskWithChat = runGate({ preset: 'full-ask', spec: { sandbox: 'danger-full-access', approval: 'ask', chat: true } });
   const gateUnknown = runGate({ session: false });
   const gateCustom = runGate({ preset: 'custom' });
   const verdict = async (fn) => (await fn()).kind;
 
   check('repo', '闸门：完全访问 + ask 才由桥接代问，理由带条目名',
     (await verdict(() => gateFullAsk('bash'))) === 'ask'
-    && (await gateFullAsk('bash')).reason.includes('qq-full-ask'));
+    && (await gateFullAsk('bash')).reason.includes('full-ask'));
   check('repo', '闸门：never 与有边界的条目都不问（单一询问者）',
     (await verdict(() => gateFullNever('bash'))) === 'allow' && (await verdict(() => gateBounded('bash'))) === 'allow');
+  check('repo', '闸门：条目里没有会话形态这一维，群聊与私聊同判',
+    (await verdict(() => gateFullAskWithChat('bash'))) === 'ask');
   check('repo', '闸门：参数带 sandbox_permissions 时归执行体',
     (await verdict(() => gateFullAsk('bash', { sandbox_permissions: 'danger-full-access' }))) === 'allow');
-  check('repo', '闸门：群聊会话拒需要本地执行能力的工具，只读检索放行',
-    (await verdict(() => gateChat('bash'))) === 'deny'
-    && (await verdict(() => gateChat('read', { file_path: path.join(chatWorkspace, 'a.txt') }))) === 'allow');
   check('repo', '闸门：查不到会话或条目是 custom 时 fail-closed',
     (await verdict(() => gateUnknown('bash'))) === 'deny' && (await verdict(() => gateCustom('bash'))) === 'deny');
 
@@ -464,7 +427,7 @@ if (want('repo')) {
   check('repo', 'src/admin/dsh-permission.js 已下沉到适配器（不再存在）',
     !fs.existsSync(path.join(ROOT, 'src/admin/dsh-permission.js')));
   check('repo', 'src/session/permission.mjs 不再导出平台权限预设名',
-    !/DSH_PERMISSION_PRESET|qq-full-ask/.test(srcCode.get('src/session/permission.mjs') ?? ''));
+    !/DSH_PERMISSION_PRESET|full-ask/.test(srcCode.get('src/session/permission.mjs') ?? ''));
   check('repo', '桥接只认一条 preset（BRIDGE_PRESET_NAME = bridge）',
     /const BRIDGE_PRESET_NAME = 'bridge';/.test(bridgeCode) && !/PRESET_NAMES/.test(bridgeCode));
 

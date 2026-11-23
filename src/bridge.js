@@ -2946,7 +2946,6 @@ async function main() {
     const sendPath = processed.path;
 
     const assertSendAllowed = guard ? captureSendGuard(key) : null;
-    const recordSegment = { type: 'record', data: { file: sendPath } };
     let resolveSend;
     let rejectSend;
     const sendPromise = new Promise((resolve, reject) => { resolveSend = resolve; rejectSend = reject; });
@@ -2955,7 +2954,7 @@ async function main() {
         if (assertSendAllowed) assertSendAllowed();
         // 语音条比图片大、要过一次 SILK 转码，给 60s 预算（文本/图片共用同一 sendChain，
         // 所以这条语音发完之前后面的文本会自然排队，不会插队到语音前面）。
-        const sent = await sendAction(key, [recordSegment], { timeoutMs: 60000 });
+        const sent = await deliverSegments(key, [{ type: 'voice', data: { file: sendPath } }], { timeoutMs: 60000, audit: false });
         resolveSend(sent.raw);
       } catch (error) {
         rejectSend(error);
@@ -3133,7 +3132,7 @@ async function main() {
         // 真人发表情前通常会有短暂停顿，避免“文字刚发完表情立刻跟上”的机械感。
         await sleep(randInt(800, 2000));
         assertSendAllowed();
-        const sent = await sendAction(key, segments, { timeoutMs: 15000 });
+        const sent = await deliverSegments(key, segments, { timeoutMs: 15000, audit: false });
         sendResolve(sent.raw);
       } catch (error) {
         sendReject(error);
@@ -3172,7 +3171,7 @@ async function main() {
     sendChain = sendChain.then(async () => {
       try {
         assertSendAllowed();
-        const sent = await sendAction(key, segments, { timeoutMs: 20000 });
+        const sent = await deliverSegments(key, segments, { timeoutMs: 20000, audit: false });
         // 回执原样传下去：调用方按平台字段（OneBot 的 message_id）读消息 id。
         done(sent.raw);
       } catch (error) {
@@ -6083,12 +6082,12 @@ async function main() {
           return;
         }
         // 暂停二代 AI 时，所有带 agent token 的 v2 工具调用一律拒绝
-        if (socialV2.paused && req.headers['x-agent-token'] && (url.pathname.startsWith('/api/socialV2/') || url.pathname.startsWith('/api/memory/') || url.pathname.startsWith('/api/send/') || url.pathname.startsWith('/api/images/'))) {
+        if (socialV2.paused && req.headers['x-agent-token'] && (url.pathname.startsWith('/api/socialV2/') || url.pathname.startsWith('/api/memory/') || url.pathname.startsWith('/api/send/') || url.pathname.startsWith('/api/images/') || url.pathname.startsWith('/api/media/'))) {
           sendJson({ ok: false, error: 'AI 已暂停，当前不允许执行 v2 工具' }, 403);
           return;
         }
         // 二代模式总开关：关闭后 agent token 调用的 v2 工具全部拒绝（控制台仍可管理）
-        if (cfg.socialV2?.enabled === false && req.headers['x-agent-token'] && (url.pathname.startsWith('/api/socialV2/') || url.pathname.startsWith('/api/send/') || url.pathname.startsWith('/api/images/'))) {
+        if (cfg.socialV2?.enabled === false && req.headers['x-agent-token'] && (url.pathname.startsWith('/api/socialV2/') || url.pathname.startsWith('/api/send/') || url.pathname.startsWith('/api/images/') || url.pathname.startsWith('/api/media/'))) {
           sendJson({ ok: false, error: '二代模式已关闭，当前不允许执行 v2 工具' }, 403);
           return;
         }
@@ -6117,6 +6116,7 @@ async function main() {
             || url.pathname === '/api/memory/note'
             || url.pathname.startsWith('/api/send/')
             || url.pathname.startsWith('/api/images/')
+            || url.pathname.startsWith('/api/media/')
             || url.pathname === '/api/authorize/read';
           if (!agentAllowed) {
             sendJson({ ok: false, error: '该接口仅控制台可用' }, 403);
@@ -11617,6 +11617,87 @@ async function main() {
           return;
         }
 
+        // ── 媒体工件：看、读、存、发 ─────────────────────────────────────────
+        // 入站工件（state/media/inbound）是内容寻址的只读副本；派生件（derived）可随时重建。
+        // 保存只落到当前会话工作区的 outbox/，发送与文本共用 deliverSegments 的同一条出口。
+        if (url.pathname.startsWith('/api/media/')) {
+          const agentToken = String(req.headers['x-agent-token'] ?? '').trim();
+          const sessionKey = agentToken ? agentTokenOwnerKey(agentToken) : null;
+          if (!agentToken || !sessionKey) {
+            sendJson({ ok: false, error: '需要会话令牌' }, 403);
+            return;
+          }
+          const { store } = mediaRuntime();
+          if (req.method === 'GET' && url.pathname === '/api/media/info') {
+            const id = String(url.searchParams.get('id') ?? '').trim();
+            const artifact = id ? await store.get(id) : null;
+            if (!artifact) { sendJson({ ok: false, error: '工件不存在' }, 404); return; }
+            sendJson({ ok: true, artifact: { id: artifact.id, ...artifact.meta, path: artifact.path, derived: await store.listDerived(artifact.id) } });
+            return;
+          }
+          if (req.method === 'GET' && url.pathname === '/api/media/read') {
+            const id = String(url.searchParams.get('id') ?? '').trim();
+            const name = String(url.searchParams.get('name') ?? '').trim();
+            const artifact = id ? await store.get(id) : null;
+            if (!artifact) { sendJson({ ok: false, error: '工件不存在' }, 404); return; }
+            let bytes = artifact.bytes;
+            let mime = artifact.meta?.mime ?? '';
+            let filePath = artifact.path;
+            if (name) {
+              const derivedDir = store.derivedDir(id);
+              filePath = path.join(derivedDir, name);
+              if (!fs.existsSync(filePath)) { sendJson({ ok: false, error: `派生件不存在：${name}` }, 404); return; }
+              bytes = fs.readFileSync(filePath);
+              mime = path.extname(name).toLowerCase() === '.txt' ? 'text/plain; charset=utf-8' : mime;
+            }
+            const textual = String(mime).startsWith('text/') || /json|xml|javascript|x-sh|yaml/i.test(mime);
+            sendJson({
+              ok: true,
+              id,
+              name: name || artifact.meta?.name || '',
+              path: filePath,
+              mime,
+              bytes: bytes.length,
+              ...(textual ? { text: bytes.toString('utf8') } : { base64: bytes.toString('base64') }),
+            });
+            return;
+          }
+          if (req.method === 'POST' && url.pathname === '/api/media/save') {
+            const body = await readBody();
+            const id = String(body.id ?? '').trim();
+            const wanted = String(body.name ?? '').trim();
+            const artifact = id ? await store.get(id) : null;
+            if (!artifact) { sendJson({ ok: false, error: '工件不存在' }, 404); return; }
+            const name = path.basename(wanted || artifact.meta?.name || `${id}.bin`);
+            if (!name || name === '.' || name === '..') { sendJson({ ok: false, error: '文件名不合法' }, 400); return; }
+            const outbox = path.join(workspaceFor(sessionKey).root, 'outbox');
+            fs.mkdirSync(outbox, { recursive: true });
+            const target = path.join(outbox, name);
+            fs.writeFileSync(target, artifact.bytes);
+            const stated = `工件 ${id} 已保存到 ${path.relative(workspaceFor(sessionKey).root, target)}`;
+            ext.audit.append('media.save', { key: sessionKey, id, name });
+            sendJson({ ok: true, id, name, path: target, message: stated });
+            return;
+          }
+          if (req.method === 'POST' && url.pathname === '/api/media/send') {
+            const body = await readBody();
+            const segments = Array.isArray(body.segments) ? body.segments : [];
+            if (!segments.length) { sendJson({ ok: false, error: 'segments 不能为空' }, 400); return; }
+            try {
+              const sent = await sendSegments(sessionKey, segments, {
+                replyToMessageId: body.replyToMessageId,
+                atUserId: body.atUserId,
+              });
+              sendJson({ ok: true, key: sessionKey, messageId: sent.raw?.message_id ?? sent.messageId ?? null });
+            } catch (error) {
+              sendJson({ ok: false, error: error?.message ?? String(error) }, error?.code === 'workspace_escape' ? 403 : 400);
+            }
+            return;
+          }
+          sendJson({ ok: false, error: '不支持的媒体操作' }, 404);
+          return;
+        }
+
         // ── 统一发送端点（MCP 旧发送工具也走这里） ───────────────────────────
         if (req.method === 'POST' && (url.pathname === '/api/send/group' || url.pathname === '/api/send/private' || url.pathname === '/api/send/reply')) {
           const body = await readBody();
@@ -11650,6 +11731,8 @@ async function main() {
           }
           const targetId = target.id;
           const message = unquoteJsonString(String(body.message ?? '').trim());
+          // 媒体与文件走 segments（中立段数组），纯文本仍走 message；两者可以同时给（文案 + 附件）。
+          const segments = Array.isArray(body.segments) && body.segments.length > 0 ? body.segments : null;
           // 引用 id 与端点无关：/api/send/reply 与另两个端点都允许带（是否真的引用由下游按 id 判断）。
           // 旧写法 `isReply ? body.replyToMessageId : body.replyToMessageId` 两个分支一模一样，
           // 保留 isReply 变量只是为了下面的端点语义判断，别再让人以为这里有过分支逻辑。
@@ -11666,7 +11749,7 @@ async function main() {
             sendJson({ ok: false, error: 'AI 已暂停，当前不允许执行发送工具' }, 403);
             return;
           }
-          if (!message) { sendJson({ ok: false, error: 'message 不能为空' }, 400); return; }
+          if (!message && !segments) { sendJson({ ok: false, error: 'message 不能为空' }, 400); return; }
           if (isPrivate && atUserId) { sendJson({ ok: false, error: '私聊不需要 @' }, 400); return; }
           if (isReply && (replyToMessageId === undefined || replyToMessageId === null || String(replyToMessageId).trim() === '')) {
             sendJson({ ok: false, error: 'replyToMessageId 不能为空' }, 400);
@@ -11715,8 +11798,7 @@ async function main() {
           }
           const sendPolicy = behaviorOf(key).send;
           const maxChars = Math.max(0, Number(sendPolicy.maxMessageChars) || 0);
-          if (maxChars > 0 && message.length > maxChars) { sendJson({ ok: false, error: `单条消息不能超过 ${maxChars} 字` }, 400); return; }
-          if (SENSITIVE_RE.test(message)) { sendJson({ ok: false, error: '消息含敏感信息，已阻止发送' }, 403); return; }
+          if (maxChars > 0 && message.length > maxChars) { sendJson({ ok: false, error: `单条消息不能超过 ${maxChars} 字` }, 400); return; }          if (SENSITIVE_RE.test(message)) { sendJson({ ok: false, error: '消息含敏感信息，已阻止发送' }, 403); return; }
           // st/now 必须声明在 try **之外**：下面的 catch 要用它们回滚预占的发送额度。
           // 写在 try 里时 catch 拿到的是块作用域外的名字 ⇒ ReferenceError（send-burst
           // 曾整段踩过同型问题，见体检报告 #1 / R2）。后果不是"少一行日志"，而是
@@ -11735,7 +11817,18 @@ async function main() {
             }
             st.sendTimes.push(now);
             if (st.sendTimes.length > 500) st.sendTimes = st.sendTimes.slice(-500);
-            const sentMessages = await sendMessagesV2(key, [message], [], actualReplyToMessageId, atUserId);
+            let sentMessages;
+            if (segments) {
+              const delivered = await deliverSegments(key, segments, {
+                replyToMessageId: actualReplyToMessageId,
+                atUserId,
+                timeoutMs: 60000,
+                audit: true,
+              });
+              sentMessages = [{ messageId: String(delivered?.raw?.message_id ?? delivered?.messageId ?? ''), at: now, text: message }];
+            } else {
+              sentMessages = await sendMessagesV2(key, [message], [], actualReplyToMessageId, atUserId);
+            }
             recordSentMessagesV2(key, sentMessages);
             st.lastAiReplyAt = now;
             st.lastActionAt = now;
@@ -12199,6 +12292,117 @@ async function main() {
     } catch {
       return false;
     }
+  }
+
+  // 出站消息段：模型与接口统一走这一个出口。本地文件只允许当前会话工作区里的真实路径，
+  // 体积与条数按 media.outbound 限制；`base64://` 与 http(s) 视为外部引用，不读本地磁盘。
+  const OUTBOUND_SEGMENT_TYPES = new Set(['text', 'mention', 'reply', 'at', 'image', 'voice', 'record', 'video', 'file', 'sticker', 'forward', 'card', 'poke', 'ext']);
+
+  function outboundLimits() {
+    const raw = cfg.media?.outbound ?? {};
+    return {
+      maxBytes: Number(raw.maxBytes) || 25 * 1024 * 1024,
+      maxItems: Math.max(1, Number(raw.maxItems) || 4),
+    };
+  }
+
+  function localFileOfSegment(segment) {
+    const file = segment?.data?.file;
+    if (typeof file !== 'string') return '';
+    const trimmed = file.trim();
+    if (!trimmed || trimmed.startsWith('base64://') || trimmed.startsWith('data:') || /^https?:\/\//i.test(trimmed)) return '';
+    return trimmed.startsWith('file://') ? trimmed.slice('file://'.length) : trimmed;
+  }
+
+  function withinRoot(basePath, filePath) {
+    const root = fs.realpathSync(basePath);
+    const real = fs.realpathSync(filePath);
+    const fold = (value) => (process.platform === 'win32' ? value.toLowerCase() : value);
+    const target = fold(real);
+    const base = fold(root);
+    if (target === base || target.startsWith(base + path.sep)) return real;
+    return '';
+  }
+
+  function allowedRootsForSegment(key, type) {
+    const roots = [workspaceFor(key).root];
+    // 语音库是桥接自己的目录（cfg.voice.dir），不属于任何会话工作区。
+    if (type === 'voice' || type === 'record') {
+      const voiceDir = voiceCfg?.().dir;
+      if (voiceDir) roots.push(voiceDir);
+    }
+    return roots;
+  }
+
+  function normalizeOutboundSegments(key, segments) {
+    if (!Array.isArray(segments) || segments.length === 0) throw new Error('要发的消息段不能为空');
+    const limits = outboundLimits();
+    if (segments.length > limits.maxItems) throw new Error(`一条消息最多 ${limits.maxItems} 段，当前有 ${segments.length} 段`);
+    let totalBytes = 0;
+    const prepared = segments.map((segment) => {
+      if (!segment || typeof segment !== 'object') throw new Error('消息段必须是对象');
+      const type = String(segment.type ?? '');
+      if (!OUTBOUND_SEGMENT_TYPES.has(type)) throw new Error(`不支持的消息段：${type || '(空)'}`);
+      const data = { ...(segment.data ?? {}) };
+      const file = localFileOfSegment({ type, data });
+      if (file) {
+        // 语音会先经过音量处理产生临时文件；处理链自己保证过存在与时长，这里只做目录约束。
+        if (!fs.existsSync(file)) {
+          if (type !== 'voice' && type !== 'record') throw new Error(`文件不存在：${file}`);
+          return { type, data };
+        }
+        const resolved = allowedRootsForSegment(key, type).map((root) => withinRoot(root, file)).find(Boolean);
+        if (!resolved) {
+          const error = new Error(`只能发当前会话工作区里的文件：${file}`);
+          error.code = 'workspace_escape';
+          throw error;
+        }
+        totalBytes += fs.statSync(resolved).size;
+        data.file = resolved;
+      }
+      return { type, data };
+    });
+    if (totalBytes > limits.maxBytes) {
+      throw new Error(`附件总大小超过上限（${Math.round(limits.maxBytes / 1048576)}MB）`);
+    }
+    return { prepared, totalBytes };
+  }
+
+  /**
+   * 所有出站消息的唯一投递口：校验段形状、把本地文件收进允许的根、按字节与条数限流。
+   * 调用方可以自己在外层串行（贴纸/语音/搜图），也可以走 sendSegments 的队列。
+   */
+  async function deliverSegments(key, segments, { replyToMessageId, atUserId, timeoutMs = 60000, audit = true } = {}) {
+    const { prepared, totalBytes } = normalizeOutboundSegments(key, segments);
+    if (replyToMessageId !== undefined && replyToMessageId !== null && String(replyToMessageId).trim() !== '') {
+      const rid = String(replyToMessageId).trim();
+      if (!/^-?[1-9]\d*$/.test(rid)) throw new Error('replyToMessageId 必须是非零整数（消息 id 可能为负数）');
+      prepared.push({ type: 'reply', data: { id: rid } });
+    }
+    if (atUserId !== undefined && atUserId !== null && String(atUserId).trim() !== '') {
+      const at = String(atUserId).trim();
+      if (!/^\d+$/.test(at)) throw new Error('atUserId 必须是正整数账号 id，且不能为 all');
+      prepared.push({ type: 'mention', data: { target: at } });
+    }
+    if (audit) {
+      const stated = prepared.map((item) => (item.type === 'text' ? String(item.data.text ?? '') : `[${item.type}]`)).join(' ');
+      assertOutboundAuditOk(key, stated.slice(0, 200));
+    }
+    const sent = await sendAction(key, prepared, { timeoutMs });
+    ext.audit.append('media.send', { key, types: prepared.map((item) => item.type), bytes: totalBytes });
+    return sent;
+  }
+
+  async function sendSegments(key, segments, options = {}) {
+    return new Promise((resolve, reject) => {
+      sendChain = sendChain.then(async () => {
+        try {
+          resolve(await deliverSegments(key, segments, options));
+        } catch (error) {
+          reject(error);
+        }
+      });
+    });
   }
 
   // OneBot 图片 file 字段只应接受简单缓存文件名；拒绝路径、URL、盘符、协议前缀等，

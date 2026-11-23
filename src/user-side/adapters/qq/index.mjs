@@ -47,10 +47,12 @@ export const conversationTypes = Object.freeze(Object.keys(ONEBOT_CONVERSATIONS)
  *
  * 这份声明是**契约**而不是开关：B1 的降级策略按能力判定，不按平台名判定。
  * 声明了却发不出去，比不声明更糟——所以只列 OneBot v11 确实能做的。
+ * `video` 是 OneBot v11 的标准段，网关（SnowLuma/NapCat 一类）对它的支持各不相同：
+ * 真发不出去时执行体侧会收到网关错误，不会静默变成文字。
  */
 export const capabilities = Object.freeze([
   'group', 'direct', 'mention', 'reply', 'recall', 'poke',
-  'image', 'voice', 'sticker', 'file', 'forward', 'member-list', 'member-info',
+  'image', 'voice', 'sticker', 'video', 'file', 'forward', 'member-list', 'member-info',
 ]);
 
 /**

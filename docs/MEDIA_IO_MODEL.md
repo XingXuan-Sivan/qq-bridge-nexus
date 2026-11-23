@@ -21,7 +21,7 @@
 | 缓存元数据缺 kind | `state/media-cache` 条目的 `kind` 是空串，控制台无法按类型统计 |
 | 派生件无处安放 | 抽出的帧、转写的文本只能临时拼在提示里，无法复用、无法清理、无法在后续轮次再取 |
 
-实施进度：M6 已修「缓存元数据缺 kind」与「存储目录」（工件存储 + `refs.json`）；M7 已修「直入能力没有按模态声明」（renderer `modalities` + 五档阶梯）；M8 已修「视频没有默认链路」（抽帧落 `derived/`，转写落 `transcript.txt`）；「出站是三个特例」由 M10 收敛。
+实施进度：M6 已修「缓存元数据缺 kind」与「存储目录」（工件存储 + `refs.json`）；M7 已修「直入能力没有按模态声明」（renderer `modalities` + 五档阶梯）；M8 已修「视频没有默认链路」（抽帧落 `derived/`，转写落 `transcript.txt`）；M9 已给出工件工具面（HTTP 四个端点 + `src/mcp-media.js`，部署侧注册 MCP 后生效）；M10 已收敛出站（`deliverSegments()` 统一出口、`/api/send/*` 接受 `segments`、QQ 补齐 `video` 能力）。
 
 ### 1.1 视频复盘（2026-11-23 19:04，`qq:private:2897715886`）
 

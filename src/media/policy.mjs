@@ -185,7 +185,7 @@ export function mediaInjectionPolicy({ chatKind = 'direct', directed = true, ref
   return { inline, transforms, paths, hints, dropped };
 }
 
-/** 图片类可以按消息 id 回查原图；语音/视频/文件只能给同类提示，不能承诺取图入口。 */
+/** 媒体提示统一指向工件工具：图片按消息 id 回查原图，其余类型要拿字节就走同一套工具。 */
 const IMAGE_LIKE = new Set(['image', 'sticker', 'face']);
 
 /** 把策略产出的提示拼成一段文字（空则不返回空行）。 */
@@ -195,8 +195,8 @@ export function renderMediaHints(hints) {
     const name = kindName(hint.kind);
     const why = REASON_TEXT[hint.reason] ?? '未直投';
     const tail = IMAGE_LIKE.has(hint.kind)
-      ? '，需要时可用 read_messages（op=get_message_images）按消息 id 查看'
-      : '，需要时可用 read_messages（op=get_recent_messages）回看这条消息';
+      ? '，需要时可用 read_messages（op=get_message_images）按消息 id 查看原图'
+      : '，需要时可用 read_messages（op=get_recent_messages）找到这条消息，再用 media_inspect / media_read 取回内容';
     lines.push(`[${name} ${hint.index}：${why}${tail}]`);
   }
   return lines.join('\n');

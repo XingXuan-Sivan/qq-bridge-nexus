@@ -363,6 +363,29 @@ await test('审计 F9：入群事件里的名片换行与伪造行被清理', as
   assert.ok(!r.streamText.includes(String.fromCharCode(10)), '事件文本是单行');
 });
 
+await test('媒体工件接口：令牌绑定会话、未知工件 404、空段与工作区外文件被拒', async (h) => {
+  h.setMode('reserved2');
+  const key = `qq:group:${GROUP}`;
+  const st = h.getSocialV2State(key);
+  const hdr = { 'x-agent-token': st.agentToken, 'x-agent-call': '1' };
+  await withServer(h, async (server) => {
+    const noToken = await request(server, 'GET', '/api/media/info?id=m_0000000000000000');
+    assert.equal(noToken.status, 403);
+    const bad = await request(server, 'GET', '/api/media/info?id=m_0000000000000000', { headers: { 'x-agent-token': 'not-a-token' } });
+    assert.equal(bad.status, 403);
+    const missing = await request(server, 'GET', '/api/media/info?id=m_0000000000000000', { headers: hdr });
+    assert.equal(missing.status, 404, JSON.stringify(missing.body));
+    const empty = await request(server, 'POST', '/api/media/send', { body: { segments: [] }, headers: hdr });
+    assert.equal(empty.status, 400);
+    // 工作区外的本地文件不能借发送工具外泄；校验发生在真正投递之前，不会碰网关。
+    const escape = await request(server, 'POST', '/api/media/send', {
+      body: { segments: [{ type: 'file', data: { file: 'C:/Windows/win.ini' } }] },
+      headers: hdr,
+    });
+    assert.equal(escape.status, 403, JSON.stringify(escape.body));
+  });
+});
+
 await test('审计 F1：控制台 API 不再接受 ?token=（只有打开页面可以）', async (h) => {
   await withServer(h, async (server) => {
     const viaQuery = await new Promise((resolve, reject) => {

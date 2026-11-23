@@ -161,7 +161,7 @@ console.log('## MCP 工具与 bridge 路由');
   for (const s of [
     '/api/voice/send', '/api/socialV2/send-voice', '/api/socialV2/voices',
     'sendVoiceV2', 'sendVoiceForV2', 'resolveVoicePathForV2', 'resolveVoicePathForOperator',
-    'voiceBudgetCheck', 'assertOutboundAuditOk', 'type: \'record\''
+    'voiceBudgetCheck', 'assertOutboundAuditOk', "type: 'voice'"
   ]) {
     ok(bridge.includes(s), `bridge 包含 ${s}`);
   }

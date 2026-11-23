@@ -32,7 +32,7 @@ Agent 侧可以同时存多条平台的配置：`agents` 里每条都有自己�
 
 - **端点与选项的生效时机不同**：`endpoint.*`（`baseUrl` / `authToken` / `authTokenExplicit` / `authHeader` /
   `authPrefix` / `allowRemote`）决定「下一次连接去哪」，改了要重启桥接；`options.*`（`provider` / `model` /
-  `reasoningEffort` / `vision`）由调用面每次现读，改完即生效。
+  `reasoningEffort`）由调用面每次现读，改完即生效。
 - **切换默认 Agent 平台只改 `active.agent`**，条目原样保留。运行期的连接层句柄是启动时装配的单例，所以切换后要重启桥接；
   在那之前注册表会给一条 `active_pending_restart`（warn），控制台同时显示「已设为默认，重启后生效」与列表里的「待重启」。
 - **默认 Agent 平台没有第二份配置**：控制台「默认 Agent 平台」与 `/api/config/runtime` 的 `runtime.defaultAgent` 读的都是
@@ -188,7 +188,7 @@ owner 与管理员名单（`owner` / `admins`）的字段与命令可用范围�
 | `socialV2.ownerRelay.ttlMs` | `1800000` | 托付等待群会话处理的最长时间（30 分钟），过期丢弃 |
 | `socialV2.ownerRelay.notifyOwner` | `true` | 每次托付后桥接私聊告诉你转交了什么 |
 
-限制：单管道下所有会话都可用；只有你本人私聊（`<平台>:private:<ownerQQ>`，QQ 即 `qq:private:<号>`）的会话能托付；目标只能是白名单里的群；
+限制：单管道下所有会话都可用；只有你本人私聊（`<平台>:private:<你的 id>`，QQ 即 `qq:private:<号>`）的会话能托付；目标只能是白名单里的群；
 目标群开着静默模式时拒绝；托付内容会过敏感信息过滤，只保存在内存里（不落盘）；每次托付或被拒都记入管理审计（`/audit`）。
 群会话按群里的情况决定怎么说；明显不合适的托付（比如会泄露私聊内容）它可以不做。
 
@@ -212,25 +212,70 @@ owner 与管理员名单（`owner` / `admins`）的字段与命令可用范围�
 AI **收藏**群友的表情、**发送**收藏表情时，桥接会先自己下载并校验图片（DNS 固定、逐跳校验、限制大小），再以 base64 交给网关；超过这个上限就拒绝。
 
 - 写在 `profiles/platforms/<平台>/platform.yml` 的 `behavior.sticker.maxBytes`，也可以由单个会话覆盖；取值范围 256KB ～ 40MB，超出按边界钳制。上界是给传输留的余量：base64 会膨胀约 1/3，40MB 编码后约 54MB，仍在接口平台单条消息 64MB 的上限内。
-- **不影响图片识别**：把聊天图片 / 表情图交给模型看（含 `qq_get_sticker_image`）用的是另一个配置 `media.maxBytes`（上游 r4 引入，默认 8MB，范围 256KB～20MB；同组还有 `maxPixels` 默认 64MP、`maxCount` 默认 5 张）。
+- **不影响媒体管线**：把聊天图片 / 表情图交给模型看（含 `qq_get_sticker_image`）用的是另一组配置 `media.defaults.budget`（单条字节上限默认 8MB、像素上限默认 4MP、单条消息最多 3 项），可在「全局配置 → 扩展功能 → 媒体处理」里改。
 - 直连 SnowLuma（不经接口平台）时，SnowLuma 自身对单条消息的大小限制没有实测过；遇到发送失败可以先调小这个值。
 
-## `media.stickerTempDir` —— NapCat 收藏表情用的临时目录（默认留空）
+## `platforms.users.<平台>.transport.stickerTempDir` —— NapCat 收藏表情用的临时目录（默认留空）
 
 只在网关是 NapCat 时用到：NapCat 的 `add_custom_face` 只接受本地文件路径，桥接会把已校验的表情字节写成一个随机名、权限 0600 的临时文件交给它，调用结束立即删除。
 留空时：macOS 用 QQ 沙盒容器里的 `~/Library/Containers/com.tencent.qq/Data/tmp`（App Store 版 QQ 读不到系统临时目录），其它系统用系统临时目录。SnowLuma 不用这个目录。
 
-## `platforms.agents.<id>.options`：`provider` / `model` / `reasoningEffort` / `vision` —— 模型选择
+## `media` —— 图片 / 语音 / 视频怎么送进模型
 
-推荐在桥接控制台的 Agent 平台 › DSH 详情的「模型与思考强度」里选：提供方、模型、思考强度、看图能力四个控件联动，选项来自该平台声明的模型目录
+媒体管线的策略、预算、缓存与组件参数。控制台「全局配置 › 扩展功能 › 媒体处理」改的就是这一段。
+
+```jsonc
+{
+  "media": {
+    "defaults": { "strategy": "auto", "budget": { "maxItems": 3, "maxBytes": 8000000, "maxPixels": 4000000 } },
+    "kinds": { "image": { "strategy": "auto" }, "video": { "strategy": "hint", "maxFrames": 6 }, "file": { "strategy": "path" } },
+    "transformers": {},
+    "resolvers": { "qq": { "timeoutMs": 15000, "maxBytes": 8000000 } },
+    "cache": { "days": 3 }
+  }
+}
+```
+
+- `defaults.strategy`：没有单独指定的模态走这一条。可选 `auto` / `direct` / `transcribe` / `hint` / `path`，其中 `direct` 要先有平台注册的投递组件，`transcribe` 要先有可用的处理器；不支持的策略在保存时就被拒绝，不会留成永远不生效的死配置。
+- `defaults.budget`：`maxItems` 0～20 项、`maxBytes` 64KB～64MB、`maxPixels` 1 万～2 亿像素。超出的媒体不进模型，改成带原因的占位文字。
+- `kinds.<模态>`：按模态覆盖策略。模态是开放词表，插件新增的模态不认识也照收，落回 `defaults`。
+- `transformers` / `resolvers`：按 id 放组件参数。id 必须是真的注册过，否则保存时拒绝。
+- **语音转写**：内置 `whisper` 组件在 `transformers.whisper.endpoint` 非空时立即可用（OpenAI 兼容的 `/audio/transcriptions`，`multipart/form-data`，回 `{ "text": "..." }`）；端点留空时 `transcribe` 策略不可选，语音落回提示。转写结果是 `[语音 1：<文本>]`，失败是 `[语音 1：<原因>]`。
+- `cache.days`：落地缓存的保留天数，1～30 天，默认 3 天。缓存在 `state/media-cache/`，超过天数或超过总预算时按最久未用淘汰；控制台的「清除缓存」只清不删配置。
+
+## `forward` —— 合并转发一次读多少
+
+模型用 `read_messages（op=get_forward_msg）` 打开一条合并转发时，桥接按这四个数展开，**整棵树共享一份字符预算**：
+
+```jsonc
+{
+  "forward": { "maxDepth": 2, "maxMessages": 10, "maxCharsPerMessage": 500, "totalChars": 6000 }
+}
+```
+
+| 键 | 默认 | 范围 | 含义 |
+| --- | --- | --- | --- |
+| `maxDepth` | 2 | 1–3 | 含主层最多展开几层；到顶只留转发 id，模型可以再查一次 |
+| `maxMessages` | 10 | 1–20 | 每层最多返回几条 |
+| `maxCharsPerMessage` | 500 | 20～2000 | 每条正文最多多少字 |
+| `totalChars` | 6000 | 500～40000 | 整棵树共享的正文字符预算，用完就不再往下展开 |
+
+取不到的层（还在加载、超时、预算用尽、同一个转发被引用两次）会在该节点写明原因，不会让整条转发打不开。
+
+## `limits.messageDetailChars` —— 消息详情能看多长
+
+`read_messages（op=get_message_detail）` 返回的正文上限，默认 `1200` 字（200～8000）。引用预览另有一套更小的上限（200 字），两者互不影响；正文被截断时响应里带 `textTruncated: true`。
+
+## `platforms.agents.<id>.options`：`provider` / `model` / `reasoningEffort` —— 模型选择
+
+推荐在桥接控制台的 Agent 平台 › DSH 详情的「模型与思考强度」里选：提供方、模型、思考强度三个控件联动，选项来自该平台声明的模型目录
 （`modelCatalog` 声明 + 实时目录，见 `GET /api/platforms/registry/agent/<id>/models`），保存后对已有会话的下一条消息生效，不用重启桥接。手改 `config.json` 也可以，重启桥接后生效。
 
 | 字段 | 默认 | 说明 |
 | --- | --- | --- |
 | `options.provider` | `deepseek-official` | 提供方。DSH 桌面版 0.2.1 起 DeepSeek 自家的提供方叫 `deepseek-account`。其它提供方是第三方：QQ 里的聊天内容会发给它们，控制台会提示隐私并在保存前再确认一次 |
-| `options.model` | `deepseek-flash` | 模型 id（DeepSeek-V4.1-Flash，能看图） |
+| `options.model` | `deepseek-flash` | 模型 id（DeepSeek-V4.1-Flash） |
 | `options.reasoningEffort` | `max` | 思考档位：`off` / `minimal` / `low` / `medium` / `high` / `xhigh` / `max`，具体模型支持哪些以 DSH 目录为准；留空 = 用模型默认。`off` 是关闭思考，回复更快但工具调用和人格一致性可能变差。模型没有思考档位时自动不带这个参数 |
-| `options.vision` | `auto` | 看图能力：`auto` = 只有核实过能看图的模型（目前是 DeepSeek 的 `deepseek-flash`）才把 QQ 图片交给它，其余模型把图片、表情改成文字占位（避免整条消息被拒）；`yes` / `no` = 手动指定 |
 
 - 控制台保存时由服务端按目录硬校验：提供方 / 模型不在目录里、档位不在该模型的列表里都会拒绝；目录读不到时**不保存**（返回 503），聊天照常按原配置进行。
 - 价目是三层的（内置官方价 → 平台声明的 `modelCatalog.models[].pricing` → 本机覆盖 `state/pricing/<agent>.yml`），且只为**全局默认模型**匹配；改单价在「全局配置 › 行为与模型 › 价目表」的最后一张卡，高峰时段 / 星期 / 倍数按行走「操作 › 编辑高峰」的弹窗改，写进本机覆盖层（只盖写了的组，没写的组回落声明面）。三层都没价的模型不报价：账本只计 token、金额显示 `—`，不做兜底估算；补上单价后历史金额立即重算（不迁移账本）。
@@ -280,7 +325,7 @@ AI **收藏**群友的表情、**发送**收藏表情时，桥接会先自己下
 | `state/admin/approval-seq.json` | 审批编号游标（编号跨重启不复用） |
 | `state/scheduler.json` |定时任务：总开关、默认时区、安全限制、任务列表、执行记录；0600 |
 | `state/silence-schedule.json` |定时静默：时间段、时区、静默期间的行为选项；0600 |
-| `state/sticker-describe-session.json` |一键补表情说明用的专用看图会话 ID 与 preset；删掉会在下次使用时重建 |
+| `state/sticker-describe-session.json` | 一键补表情说明用的专用会话 ID 与 preset；删掉会在下次使用时重建 |
 | `state/prompt-block-state.json` |各会话上次完整拿到的黑话表 / 表情块 / 平台话术 / 行为提示词指纹（只存指纹，不存正文）；删掉只会让下一次唤醒重新完整给 |
 | `state/prompt-budget.jsonl` | 唤醒提示词体量台账：一行一唤醒，记各段字符数与投递方式（`full` / `ref` / `omit`），4MB 轮转；控制台「注入块」页的统计行从这里读，可以随时删 |
 | `state/role-backups/` |「恢复默认人格」时，改过的那份角色卡先备份到这里（每个人格最多 10 份，0600）；可以随时删 |

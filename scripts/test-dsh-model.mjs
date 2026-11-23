@@ -11,8 +11,7 @@ import http from 'node:http';
 import path from 'node:path';
 import {
   normalizeEffortId, validateModelSelection, resolveSelectModelParams, createModelCatalogCache,
-  buildCatalogView, canSeeImages, knownVision, isFirstPartyProvider, isPriced,
-  mediaTextParts, mediaTextEntries, KNOWN_EFFORTS,
+  buildCatalogView, isFirstPartyProvider, isPriced, KNOWN_EFFORTS,
 } from '../src/dsh-model.js';
 import { DSH_PRICE_TABLE } from './dsh-price-fixture.mjs';
 import { bridgeHarness } from './audit-bridge-harness.mjs';
@@ -40,15 +39,14 @@ test('① 档位与目录校验：不在目录 / 档位不支持都拒绝，无�
   assert.throws(() => normalizeEffortId('', { allowNone: false }), /请选择/);
   assert.throws(() => normalizeEffortId('turbo'), /只能是/);
 
-  assert.deepEqual(validateModelSelection(CATALOG, { provider: 'example-cloud', model: 'example-reasoner', reasoningEffort: 'low', vision: 'yes' }),
-    { provider: 'example-cloud', model: 'example-reasoner', reasoningEffort: 'low', vision: 'yes' });
+  assert.deepEqual(validateModelSelection(CATALOG, { provider: 'example-cloud', model: 'example-reasoner', reasoningEffort: 'low' }),
+    { provider: 'example-cloud', model: 'example-reasoner', reasoningEffort: 'low' });
   assert.throws(() => validateModelSelection(CATALOG, { provider: 'example-cloud', model: 'no-such-model' }), /模型目录里没有 example-cloud\/no-such-model/);
   assert.throws(() => validateModelSelection(CATALOG, { provider: 'nobody', model: 'x' }), /没有提供方 nobody/);
   assert.throws(() => validateModelSelection(CATALOG, { provider: 'example-cloud', model: 'example-reasoner', reasoningEffort: 'minimal' }), /只支持思考强度 low \/ high \/ max/);
   assert.throws(() => validateModelSelection(CATALOG, { provider: '', model: '' }), /请选择/);
   assert.equal(validateModelSelection(CATALOG, { provider: 'example-cloud', model: 'example-chat', reasoningEffort: 'low' }).reasoningEffort, '', '无档位模型：档位归一为空');
   assert.equal(validateModelSelection(CATALOG, { provider: 'deepseek-official', model: 'deepseek-flash', reasoningEffort: 'off' }).reasoningEffort, 'off', 'off 档放开');
-  assert.equal(validateModelSelection(CATALOG, { provider: 'deepseek-official', model: 'deepseek-flash', vision: 'weird' }).vision, 'auto');
 });
 
 test('② selectModel 参数：无档位不带字段、不支持的档位交给默认、目录不可用按配置原样', () => {
@@ -63,7 +61,7 @@ test('② selectModel 参数：无档位不带字段、不支持的档位交给�
   assert.deepEqual(resolveSelectModelParams({ reasoningEffort: '' }, CATALOG).params, { provider: 'deepseek-official', model: 'deepseek-flash' }, '空档位 = 模型默认');
 });
 
-test('③ 目录缓存、看图能力、提示与图片降级', async () => {
+test('③ 目录缓存、模型选择归位与错误透传', async () => {
   let now = 0;
   let calls = 0;
   let mode = 'ok';
@@ -88,14 +86,6 @@ test('③ 目录缓存、看图能力、提示与图片降级', async () => {
   mode = 'hang'; const hung = await cache.get(); assert.match(hung.error, /超时/);
   mode = 'bad'; assert.match((await cache.get()).error, /缺少 groups/);
 
-  assert.equal(knownVision('deepseek-official', 'deepseek-flash'), 'yes');
-  assert.equal(knownVision('deepseek-account', 'deepseek-flash'), 'yes', '桌面版 0.2.1 的提供方名');
-  assert.equal(knownVision('example-cloud', 'deepseek-flash'), 'unknown', '第三方同名模型不算已知');
-  assert.equal(canSeeImages({}), false, '没有提供方 / 模型时不猜');
-  assert.equal(canSeeImages({ provider: 'deepseek-official', model: 'deepseek-flash' }), true, '默认模型能看图（QQ 收图不受影响）');
-  assert.equal(canSeeImages({ provider: 'example-cloud', model: 'example-chat' }), false, '未知按不能看图');
-  assert.equal(canSeeImages({ provider: 'example-cloud', model: 'example-chat', vision: 'yes' }), true, '管理员可手动指定');
-  assert.equal(canSeeImages({ provider: 'deepseek-official', model: 'deepseek-flash', vision: 'no' }), false);
 
   assert.equal(isFirstPartyProvider('deepseek-official') && isFirstPartyProvider('deepseek-account'), true);
   assert.equal(isFirstPartyProvider('example-cloud'), false);
@@ -107,17 +97,8 @@ test('③ 目录缓存、看图能力、提示与图片降级', async () => {
   assert.equal(view.providers[1].thirdParty, true);
   assert.deepEqual(view.providers[1].models[0].efforts, []);
   assert.equal(view.providers[0].models[0].defaultEffort, 'high');
-  assert.equal(view.providers[0].models[0].vision, 'yes');
   assert.equal(view.failures[0].id, 'example-broken');
 
-  const media = [{ kind: 'image', file: 'a.jpg' }, { kind: 'sticker', summary: '开心' }, { kind: 'face', faceId: '14' }, null];
-  const parts = mediaTextParts(media, 'example-cloud/example-chat');
-  assert.deepEqual(parts.map((p) => p.type), ['text', 'text', 'text']);
-  assert.match(parts[0].text, /\[图片1：当前模型 example-cloud\/example-chat不能看图，已省略\]/);
-  assert.match(parts[1].text, /表情:开心/);
-  assert.equal(parts[2].text, '[表情#14]');
-  const entries = mediaTextEntries(media);
-  assert.ok(entries.every((e) => !('data' in e) && /不能看图/.test(e.text)), '工具条目不带图片数据');
 });
 
 function request(port, pathName, method = 'GET', headers = {}, body) {
@@ -174,14 +155,14 @@ test('④ 接口：目录读口给出声明与实时目录；平台配置写口�
     assert.equal(badEffort.status, 400); assert.match(badEffort.json.error, /只支持思考强度 low \/ high \/ max/);
 
     // 合法：归一后落盘（无档位模型不带 reasoningEffort）+ 热生效
-    const ok = await request(port, configPath, 'PATCH', admin, { provider: 'example-cloud', model: 'example-chat', reasoningEffort: 'low', vision: 'auto' });
+    const ok = await request(port, configPath, 'PATCH', admin, { provider: 'example-cloud', model: 'example-chat', reasoningEffort: 'low' });
     assert.equal(ok.status, 200, JSON.stringify(ok.json));
     assert.equal(ok.json.requiresRestart, false, '模型选项改完即生效，不用重启');
     const saved = JSON.parse(fs.readFileSync(path.join(h.temp, 'config.json'), 'utf8'));
     // 配置 v2：模型类选项在 platforms.agents.<active>.options，连接参数在 .endpoint。
     const agent = saved.platforms.agents.dsh;
-    assert.deepEqual({ p: agent.options.provider, m: agent.options.model, e: agent.options.reasoningEffort, v: agent.options.vision },
-      { p: 'example-cloud', m: 'example-chat', e: '', v: 'auto' }, 'config.json 落盘，档位归一为空');
+    assert.deepEqual({ p: agent.options.provider, m: agent.options.model, e: agent.options.reasoningEffort },
+      { p: 'example-cloud', m: 'example-chat', e: '' }, 'config.json 落盘，档位归一为空');
     assert.equal(agent.endpoint.authToken, 'fixture-only', '其它连接字段原样保留');
     assert.equal(saved.dsh, undefined, '不再有 dsh 顶层键（一次性迁移）');
 
@@ -196,9 +177,8 @@ test('④ 接口：目录读口给出声明与实时目录；平台配置写口�
     assert.equal(down.json.live, null);
     assert.ok(down.json.error, '读口要能说明「目录不可用」');
     assert.ok(down.json.declared, '声明部分不受影响');
-    const offline = await request(port, configPath, 'PATCH', admin, { provider: 'deepseek-official', model: 'deepseek-flash', vision: 'yes' });
+    const offline = await request(port, configPath, 'PATCH', admin, { provider: 'deepseek-official', model: 'deepseek-flash' });
     assert.equal(offline.status, 200, '不能校验就不拦，配置照常可写');
-    assert.equal(JSON.parse(fs.readFileSync(path.join(h.temp, 'config.json'), 'utf8')).platforms.agents.dsh.options.vision, 'yes');
 
     // AI 的令牌（MCP 同时带控制台令牌和 agent 令牌）读不到也改不了
     const asAgent = { ...admin, 'x-agent-token': 'fixture-agent-token' };
@@ -209,32 +189,5 @@ test('④ 接口：目录读口给出声明与实时目录；平台配置写口�
   } finally {
     await new Promise((resolve) => server.close(resolve));
     await h.close();
-  }
-});
-
-test('⑤ 不能看图时：聊天图片、工具图片都降级成文字，不去下载；表情图 / 形象图拒绝返回给 AI', async () => {
-  const h = await bridgeHarness({ config: { dsh: { authToken: 'fixture-only', provider: 'example-cloud', model: 'example-chat' } } });
-  try {
-    const media = [{ kind: 'image', file: 'fixture.jpg', url: 'https://example.invalid/a.jpg' }, { kind: 'face', faceId: '14' }];
-    const parts = await h.resolveMediaList(media);
-    assert.ok(parts.every((p) => p.type === 'text'), '不带 image 段');
-    assert.match(parts[0].text, /不能看图，已省略/);
-    const entries = await h.fetchMediaData(media);
-    assert.ok(entries.every((e) => !e.data), '工具条目不带 data');
-    assert.equal(h.calls.images.length + h.calls.faces.length, 0, '不去下载图片');
-
-    // 手动指定能看图后恢复正常链路（这里只看是否还走降级）
-    h.cfg.agentPlatform.vision = 'yes';
-    const parts2 = await h.resolveMediaList([{ kind: 'face', faceId: '14' }]);
-    assert.ok(!parts2.some((p) => /不能看图/.test(p.text ?? '')), '能看图时不降级');
-  } finally {
-    await h.close();
-  }
-  // 源码层：表情图 / 形象图接口在不能看图时对 AI 拒绝
-  const src = fs.readFileSync(new URL('../src/bridge.js', import.meta.url), 'utf8');
-  for (const marker of ["url.pathname === '/api/socialV2/sticker-image'", "url.pathname === '/api/socialV2/self-image'"]) {
-    const i = src.indexOf(marker);
-    const block = src.slice(i, src.indexOf('try {', i));
-    assert.match(block, /if \(req\.headers\['x-agent-token'\] && !sessionCanSeeImages\(key\)\)/, marker);
   }
 });

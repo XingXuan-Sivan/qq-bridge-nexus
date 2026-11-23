@@ -58,7 +58,7 @@ test('② 控制中心管理接口平台子进程：启动、概览出现账号�
   const d = tmp();
   fs.writeFileSync(path.join(d, 'package.json'), JSON.stringify({ version: '9.9.9-test' }));
   fs.mkdirSync(path.join(d, 'node_modules'));
-  const original = { ownerQQ: 12345678, snowluma: { wsUrl: 'ws://127.0.0.1:3001', httpUrl: 'http://127.0.0.1:3000', accessToken: 'old-http-token', homeDir: 'D:\\SnowLuma' } };
+  const original = { owner: 12345678, snowluma: { wsUrl: 'ws://127.0.0.1:3001', httpUrl: 'http://127.0.0.1:3000', accessToken: 'old-http-token', homeDir: 'D:\\SnowLuma' } };
   fs.writeFileSync(path.join(d, 'config.json'), JSON.stringify(original));
   // 平台的数据目录放在临时目录（经环境变量交给平台子进程），绝不碰真实的 interface-platform/state
   const pdir = path.join(d, 'platform-data');
@@ -113,7 +113,7 @@ test('② 控制中心管理接口平台子进程：启动、概览出现账号�
     assert.equal(linkedTransport.accessToken, pdata);
     assert.equal(linkedTransport.viaPlatform, true);
     assert.equal(linkedTransport.followDiscoveredEndpoint, false);
-    assert.equal(linked.ownerQQ, 12345678, '其他字段不动');
+    assert.equal(linked.owner, 12345678, '其他字段不动（owner 的裸号写法原样保留）');
     assert.ok(fs.existsSync(path.join(d, 'state', 'platform-link-backup.json')));
     // 桥接按这份配置真的能经平台调用 OneBot HTTP
     const r = await fetch(`${linkedTransport.httpUrl}/get_login_info`, { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${linkedTransport.accessToken}` }, body: '{}' });
@@ -128,7 +128,7 @@ test('② 控制中心管理接口平台子进程：启动、概览出现账号�
     // 还原是「值」的还原：控制中心按 v2 落盘，旧顶层键不会回来。
     const restoredTransport = restored.platforms.users[restored.platforms.active.user].transport;
     assert.equal(restored.configVersion, CONFIG_VERSION, '保存后落在当前配置版本');
-    assert.equal(restored.ownerQQ, 12345678);
+    assert.equal(restored.owner, 12345678);
     assert.deepEqual(
       {
         wsUrl: restoredTransport.wsUrl,
@@ -267,7 +267,7 @@ test('⑥ 开启卡：NapCat 与 SnowLuma 各自开启/关闭、可同时开启�
   const d = tmp();
   fs.writeFileSync(path.join(d, 'package.json'), JSON.stringify({ version: '9.9.9-test' }));
   fs.mkdirSync(path.join(d, 'node_modules'));
-  fs.writeFileSync(path.join(d, 'config.json'), JSON.stringify({ ownerQQ: 12345678 }));
+  fs.writeFileSync(path.join(d, 'config.json'), JSON.stringify({ owner: 12345678 }));
   // 假 NapCat 配置目录（按 NapCat 的文件名与字段）与假 SnowLuma 配置目录
   const napHome = path.join(d, 'napcat-home');
   fs.mkdirSync(path.join(napHome, 'config'), { recursive: true });
@@ -323,7 +323,7 @@ test('⑧ 平台里默认生成的 SnowLuma 实例（没有目录也没有令牌
   const d = tmp();
   fs.writeFileSync(path.join(d, 'package.json'), JSON.stringify({ version: '9.9.9-test' }));
   fs.mkdirSync(path.join(d, 'node_modules'));
-  fs.writeFileSync(path.join(d, 'config.json'), JSON.stringify({ ownerQQ: 12345678 }));
+  fs.writeFileSync(path.join(d, 'config.json'), JSON.stringify({ owner: 12345678 }));
   // 假 SnowLuma 目录：账号配置里是假后端的端口与令牌（与真实 SnowLuma 的 config/onebot_<QQ>.json 同格式）
   const snowDir = path.join(d, 'SnowLuma-test');
   fs.mkdirSync(path.join(snowDir, 'config'), { recursive: true });

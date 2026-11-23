@@ -46,7 +46,7 @@ await test('非法策略字段回落默认值，不抛错', () => {
 });
 
 await test('目标角色：owner / 管理员 / 普通私聊 / 群聊', () => {
-  const cfg = { ownerQQ: '10001', admins: [{ qq: '20002' }] };
+  const cfg = { owner: '10001', admins: [{ qq: '20002' }] };
   assert.equal(audienceRole('qq:private:10001', cfg), 'owner');
   assert.equal(audienceRole('qq:private:20002', cfg), 'admin');
   assert.equal(audienceRole('qq:private:30003', cfg), 'other');

@@ -65,7 +65,7 @@ NapCat 要在它的 WebUI 里开启 WebSocket 服务端 `127.0.0.1:3001`）。�
 | --- | --- | --- |
 | 装依赖 | `npm ci` | `npm ci` |
 | 写配置 | `Copy-Item config.example.json config.json` | `cp config.example.json config.json` |
-| 改配置 | 填 `ownerQQ`、`allow.groups` / `allow.private`、`dsh.provider`（[字段说明](docs/guides/CONFIGURATION.md)） | 同左 |
+| 改配置 | 填 `owner`（`{platform, account, id}` 或裸号）、`allow.groups` / `allow.private`、`dsh.provider`（[字段说明](docs/guides/CONFIGURATION.md)） | 同左 |
 | 装到 DSH | `node scripts\setup-dsh.mjs`，然后**重启 DSH** | `node scripts/setup-dsh.mjs`，然后**重启 DSH** |
 | 无窗口入口 | 已自带 `control-center-hidden.vbs` | **macOS**：双击一次 `control-center.command`，第一次运行会自动生成「QQ Bridge 控制中心.app」并在访达里选中它（也可以手动 `npm run mac-app`）<br>**Linux**：`npm run linux-service -- --enable`，生成并启动 systemd 用户服务（后台常驻、登录自动启动） |
 
@@ -143,7 +143,7 @@ QQ 消息 ──► SnowLuma / NapCat（OneBot v11 WS，可经接口平台）─
   - **DSH 模型与思考强度**：提供方 / 模型 / 思考强度三个下拉联动，选项来自 DSH 的模型目录（能用上 DSH 里配好的其它提供方），保存后下一条消息生效；默认仍是 `deepseek-flash` + `max`。换到第三方提供方会提示隐私，不能看图的模型自动把图片改成文字，价格未覆盖的模型在「全局配置 › 行为与模型 › 价目表」里标「待补价目」、金额显示「—」（不估算）；控制台会明示该设置同时写入 DSH 全局默认（`~/.dsh/settings.yaml`）
 - **运行模式**：
   - `chat`：白名单群 + 白名单私聊 → chat 安全聊天
-  - `closed-agent`：仅私聊 owner（config.json 的 ownerQQ，可在控制台设置）→ 完整工具（默认用 DSH 自己声明的默认 preset，即 `standard`；可在控制台「closed-agent preset」下拉改为任意 DSH preset），可在 QQ 上操控 DSH
+  - `closed-agent`：仅私聊 owner（config.json 的 `owner` 地址，可在控制台设置）→ 完整工具（默认用 DSH 自己声明的默认 preset，即 `standard`；可在控制台「closed-agent preset」下拉改为任意 DSH preset），可在 QQ 上操控 DSH
   - `reserved`（一代仿真）：仿真群友，观望/活跃/试探/退场状态机，选择性参与、按空格分句发送、主动收尾
   - `reserved2`（二代仿真，运行 `setup-dsh.mjs` 后 DSH 默认）：文本不自动转发，AI 通过 `qq_get_unread_messages` / `qq_send_message` 等工具自主看消息、发言、等待、设置唤醒/潜水；DSH 端使用 `chat-v2` preset
 - **交互增强**：

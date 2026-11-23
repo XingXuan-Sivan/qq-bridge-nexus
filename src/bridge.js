@@ -29,6 +29,7 @@ import YAML from 'yaml';
 import { BEHAVIOR_PROMPT_KEY, DEFAULT_BEHAVIOR, behaviorPatchFromFlat, behaviorToFlat, mergeBehavior, normalizeBehavior, normalizeBehaviorOverride } from './session/behavior.mjs';
 // 节奏闸门：只会把「说」降级成「先别说」，不参与能不能说（那是 openTurn 的事）。
 import { isDirectReason, noteSpoken, paceVerdict, replyDelayOf, resetPace } from './session/pace.mjs';
+import { identityOf, whoOf } from './session/identity.mjs';
 import { hasFactory, readFactoryText } from './profiles/factory.mjs';
 import { compactModelMessage } from './qq-model-view.js';
 import { safeFetch, safeFetchBuffer, looksLikeImageBuffer } from './safe-fetch.js';
@@ -97,6 +98,18 @@ import { sendAction as dispatchSend, configureUserPlatformBackend, configureUser
 // 入站管线（C3）：收消息只有这一条路 —— 校验 → 准入 → 会话映射 → 唤醒。
 // 顺序写死在管线里（见 docs/PLATFORM_UNIFICATION.md §六），桥接只提供四步的策略。
 import { INBOUND_DROP, createInboundPipeline } from './user-side/inbound.mjs';
+import { parseApprovalReply } from './admin/approval-reply.mjs';
+import { productVersion } from './lib/pkg-version.mjs';
+// 媒体管线（M2）：配置形状、缓存与注册表都是核心能力，平台只提供取数实现。
+import { budgetOf, normalizeMediaConfig, validateMediaConfig } from './media/config.mjs';
+import { createMediaCache } from './media/cache.mjs';
+import { createMediaRegistry } from './media/registry.mjs';
+import { qqResolver } from './media/resolvers/qq.mjs';
+import { httpResolver } from './media/resolvers/http.mjs';
+import { materialize } from './media/materialize.mjs';
+import { capabilityOf, mediaInjectionPolicy, renderMediaHints, renderMediaFailure, renderMediaPath, renderMediaText, renderMediaUnsupported } from './media/policy.mjs';
+import { dshImageRenderer } from './media/renderers/dsh.mjs';
+import { transcribeTransformer } from './media/transformers/transcribe.mjs';
 import { findRegistryPlatform, platformRegistrySnapshot, vetPlatformConfig } from './platforms/registry.mjs';
 // 平台清单与提示词变量都来自平台目录（C2b）：profiles/platforms/<id>/platform.yml 是唯一源，
 // src/ 里不再有内置平台清单，插件只能经 adapters:provide 注册一份「描述」。
@@ -118,14 +131,10 @@ import { decideCompact, effectiveCompactThreshold, inputTokensOf, normalizeCompa
 import { pickUndescribed, isUndescribed, chunk, buildDescribePrompt, parseDescribeOutput, describeSummary, DESCRIBE_BATCH, DESCRIBE_MAX } from './sticker-describe.js';
 import {
   normalizeEffortId,
-  normalizeVisionSetting,
   createModelCatalogCache,
   validateModelSelection,
   resolveSelectModelParams,
   buildCatalogView,
-  canSeeImages,
-  mediaTextParts,
-  mediaTextEntries,
 } from './dsh-model.js';
 import { createTokenLedger } from './token-ledger.js';
 import {
@@ -255,10 +264,8 @@ function verifyAccessPersisted(expected) {
 }
 
 
-// 版本号（控制中心与 /api/status 显示）。
-const BRIDGE_VERSION = (() => {
-  try { return String(JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8')).version ?? 'unknown'); } catch { return 'unknown'; }
-})();
+// 版本号（控制中心与 /api/status 显示）：只有一个来源，见 src/lib/pkg-version.mjs。
+const BRIDGE_VERSION = productVersion();
 // 插件内核实例：main() 里创建；初始化失败保持 null，主链按「没有插件」继续跑。
 // 放在模块级是为了让 SIGINT/SIGTERM 的退出钩子也能拿到它做 dispose。
 let plugins = null;
@@ -777,7 +784,7 @@ function forgetAgentToken(key) {
 // 放在模块级是为了不依赖 main() 内部声明的执行顺序（避免 TDZ）。
 let modelSelectionEpoch = 0;
 // 属于「模型选择」的配置键：改它们要递代号，平台声明了 models 能力位时还要按目录校验。
-const AGENT_MODEL_KEYS = Object.freeze(['provider', 'model', 'reasoningEffort', 'vision']);
+const AGENT_MODEL_KEYS = Object.freeze(['provider', 'model', 'reasoningEffort']);
 // 思考档位：具体模型支持哪些以平台目录为准（见 src/dsh-model.js）；
 // 这里只按已知的全部档位做初步校验，空值表示「用模型默认」。
 // 'off'（关闭思考）也放开，控制台选它时会提示可能影响工具调用和回复质量。
@@ -1155,7 +1162,6 @@ function sanitizeRoleName(name) {
 
 // 所有者地址（owner）规范化：空值 = 未设置。
 // 接受裸 id（`123456`）、完整 key（`<平台>:<类型>:<id>`）或 `{ platform, account, id }`。
-// 旧配置里的 `ownerQQ` 直接走这里 —— 裸数字按当前平台/账号解释，行为不变。
 function normalizeOwnerAddress(value, platform) {
   return normalizeOwner(value, { platform: platform?.id, account: platform?.account ?? '' });
 }
@@ -1287,11 +1293,7 @@ function loadConfig() {
     account: platform.account,
     types: readPlatformConversationTypes({ root: PLATFORMS_ROOT, id: platform.id }),
   });
-  // owner 优先读结构化 `owner`，回落旧的 `ownerQQ`（裸数字按当前平台解释）。
-  const owner = normalizeOwnerAddress(file.owner ?? file.ownerQQ, platform);
-  // 旧字段派生：控制台与既有接口仍读 ownerQQ。非当前平台 / 带账号的 owner 不压成数字。
-  const ownerQQ = owner && owner.platform === platform.id && !owner.account && /^\d+$/.test(owner.id)
-    ? Number(owner.id) : null;
+  const owner = normalizeOwnerAddress(file.owner, platform);
   const cfg = {
     // 平台配置的**唯一真源**（磁盘上就是这一段）；下面两个视图是它的扁平投影，
     // 内核只认 `userPlatform` / `agentPlatform` 这两个平台中立的视图。
@@ -1322,8 +1324,7 @@ function loadConfig() {
     sessionCwd: file.sessionCwd ?? '',
     agentPreset: file.agentPreset ?? { default: 'injected' },
     workspaceTitle: file.workspaceTitle ?? 'QQ 聊天',
-    ownerQQ,
-    // 结构化 owner：`{ platform, account, id }`。权限判定只认它；ownerQQ 只是旧字段视图。
+    // 结构化 owner：`{ platform, account, id }`，权限判定与所有展示都只认它。
     owner,
     admins: normalizeAdmins(file.admins, { owner, platform: platform.id, account: platform.account }),
     allow: {
@@ -1432,13 +1433,6 @@ function loadConfig() {
       // 操作者在控制台为单个会话预写的「初始提示词」的字数上限（只在首次唤醒时注入一次）。
       // 它不是安全边界，只是防止误粘贴一篇长文把首次唤醒的 prompt 撑爆。
       initialPromptMaxChars: 2000,
-      // 图片/表情（含动图）的数量与体积上限。QQ 的动图表情常见 1~4MB，
-      // 旧的 4MB 单条总上限会误伤；这里默认 8MB，仍受 DSH 的 20MB/64MP 限制约束。
-      media: {
-        maxBytes: 8 * 1024 * 1024,
-        maxPixels: 64_000_000,
-        maxCount: 5
-      },
       ...(file.socialV2 ?? {})
     }
   };
@@ -1514,15 +1508,6 @@ function loadConfig() {
     ...(cfg.socialV2?.voice ?? {})
   };
 
-  // socialV2.media：图片/表情的数量与体积上限。旧配置没有这一段，必须深度合并出默认值，
-  // 否则 `{...defaults, ...file.socialV2}` 里缺失的 media 会取到 undefined（等于无上限判断）。
-  cfg.socialV2.media = {
-    maxBytes: 8 * 1024 * 1024,
-    maxPixels: 64_000_000,
-    maxCount: 5,
-    ...((cfg.socialV2?.media && typeof cfg.socialV2.media === 'object' && !Array.isArray(cfg.socialV2.media)) ? cfg.socialV2.media : {})
-  };
-
   // socialV2.initialPromptMaxChars：会话「初始提示词」的字数上限。config.json 是用户可编辑的，
   // 手工写进字符串/负数/超大值时要收敛到安全区间，否则要么保存接口永远报"过长"，要么等于没上限。
   {
@@ -1549,9 +1534,6 @@ function loadConfig() {
     log(`⚠️ config.json 的 dsh.reasoningEffort「${cfg.agentPlatform.reasoningEffort}」非法，已回退 ${REASONING_EFFORT_DEFAULT}（${error?.message ?? error}）`);
     cfg.agentPlatform.reasoningEffort = REASONING_EFFORT_DEFAULT;
   }
-  // 看图能力：auto = 按已知表（未知的模型按不能看图，图片降级成文字）；yes / no = 管理员手动指定。
-  cfg.agentPlatform.vision = normalizeVisionSetting(cfg.agentPlatform.vision);
-
   // 权限配置归一化；随后统一写回 config.json（见下个块）。
   cfg.permission = normalizePermissionConfig(file.permission);
   // 归一化结果写回 config.json：旧版本只在内存里补默认值，文件里没有 permission 段，
@@ -1657,7 +1639,7 @@ function loadConfig() {
     log(`⚠️ continuity.sharePolicy「${cfg.continuity.sharePolicy}」非法，已按 identity 处理`);
     cfg.continuity.sharePolicy = 'identity';
   }
-  // owner 管理通道：默认开启（只有 ownerQQ 私聊可用）；审批参数的裁剪长度与私聊备注展示。
+  // owner 管理通道：默认开启（只有 owner 私聊可用）；审批参数的裁剪长度与私聊备注展示。
   cfg.admin = {
     enabled: true,
     approvalArgsMaxChars: 600,
@@ -1667,6 +1649,10 @@ function loadConfig() {
   // 跨会话协作：默认关闭；链接是有向的、按能力授权（见 src/social/cross-conversation.js）。
   cfg.crossGroup = { enabled: false, links: [], ...(file.crossGroup ?? {}) };
 
+  const boundedInt = (value, min, max, fallback) => {
+    const n = Number(value);
+    return Number.isFinite(n) ? Math.max(min, Math.min(max, Math.trunc(n))) : fallback;
+  };
   // 系统级 v2 配置：从旧 socialV2 拆出，迁移后只保留 config.* 这些新键。
   // 平台工具的注册开关由平台声明决定（profiles/platforms/<id>/tools.yml）：
   // 声明了就是「这个平台有」，defaultOff 的不默认注册。工具面只由这一份声明决定。
@@ -1677,7 +1663,15 @@ function loadConfig() {
   cfg.socialV2.tools = { ...cfg.socialV2.tools, ...cfg.tools };
   cfg.compact = normalizeCompactConfig(file.compact);
   cfg.voice = { ...cfg.socialV2.voice, ...(file.voice ?? {}) };
-  cfg.media = { ...cfg.socialV2.media, ...(file.media ?? {}) };
+  cfg.media = normalizeMediaConfig(file.media);
+  // 合并转发的一次读取预算：深度、每层条数、每条字数、全树总字数。
+  // 与 media 一样只在这里定义一次，端点只消费；不再有“固定预览几个”的隐藏常数。
+  cfg.forward = {
+    maxDepth: boundedInt(file.forward?.maxDepth, 1, 3, 2),
+    maxMessages: boundedInt(file.forward?.maxMessages, 1, 20, 10),
+    maxCharsPerMessage: boundedInt(file.forward?.maxCharsPerMessage, 20, 2000, 500),
+    totalChars: boundedInt(file.forward?.totalChars, 500, 40000, 6000),
+  };
   cfg.limits = {
     send: {
       // 发言上限只有这一处来源：config.json 的 limits.send（缺省按出厂 10/120）。
@@ -1685,6 +1679,8 @@ function loadConfig() {
       maxSendPerHour: Number(file.limits?.send?.maxSendPerHour ?? 120),
     },
     initialPromptMaxChars: Number(file.limits?.initialPromptMaxChars ?? cfg.socialV2.initialPromptMaxChars) || 2000,
+    // 消息详情与引用解析回给模型的正文上限。够长才读得懂公告/长消息，又不至于把唤醒 prompt 撑爆。
+    messageDetailChars: boundedInt(file.limits?.messageDetailChars, 200, 8000, 1200),
     promptBlocks: normalizePromptBlockLimits(file.limits?.promptBlocks),
   };
 
@@ -1694,14 +1690,14 @@ function loadConfig() {
     resetOnRestart: file.runtime?.resetOnRestart !== false,
   };
 
-  // 系统级配置（工具开关、压缩、语音、媒体、发送限额）拼进运行时视图；行为本身由平台声明。
+  // 系统级配置（工具开关、压缩、语音、发送限额）拼进运行时视图；行为本身由平台声明。
+  // 媒体有自己的一份配置（cfg.media），不再塞进 socialV2 的第二份副本。
   const runtimeV2 = cfg.socialV2;
   const defaultSocialV2 = {
     ...runtimeV2,
     tools: cfg.tools,
     compact: cfg.compact,
     voice: cfg.voice,
-    media: cfg.media,
     initialPromptMaxChars: cfg.limits.initialPromptMaxChars,
   };
   cfg.socialV2 = defaultSocialV2;
@@ -2031,8 +2027,18 @@ function canonicalV2Key(key) {
   return canonicalConversationKey(key);
 }
 
-const APPROVE_WORDS = new Set(['通过', '同意', '允许', '批准', 'yes', 'y', 'approve', 'ok']);
-const REJECT_WORDS = new Set(['拒绝', '不同意', '不允许', '驳回', 'no', 'n', 'reject', 'deny']);
+// 审批状态的中文说法：出现在 owner 回复、控制台与审计文案里，措辞必须一致。
+const APPROVAL_STATE_LABELS = {
+  allowed: '已通过',
+  denied: '已拒绝',
+  expired: '已超时',
+  cancelled: '已作废',
+  outdated: '所属会话已失效',
+};
+
+function approvalStateLabel(state) {
+  return APPROVAL_STATE_LABELS[String(state ?? '')] ?? String(state ?? '未知状态');
+}
 
 // state/ 的 ACL 是否已收紧（hardenStateDirAcl 的结果；控制台「访问与安全」页会显示，
 // 未收紧时给出可复制的提权命令）。null = 还没跑/平台不适用。
@@ -2089,6 +2095,15 @@ function activeUserPlatform() {
 // 已加载的配置（`main()` 里赋值；sessionKey 等早期函数在调用期读取）
 let bridgeCfg = null;
 
+/**
+ * 唤醒提示词「消息注入」规模的可配范围：控制台校验与快照裁剪共用这一份。
+ * `wakeMessageLimit` 允许 0（不内联正文，只报未读条数与水位）。
+ */
+const WAKE_INJECT_BOUNDS = {
+  wakeMessageLimit: [0, 100],
+  wakeRecentLimit: [0, 20],
+  wakeMaxChars: [500, 20000],
+};
 // 入站连接的停止函数（C3：`main()` 里赋值）。放在模块级是因为 `finishExit()` /
 // `shutdownThenExit()` 在 `main()` 外面：退出时要把订阅先摘掉，否则插件收尾期间
 // 再来一条消息，唤醒会撞上已经 dispose 的插件。
@@ -2109,15 +2124,19 @@ function ownerPrivateKey() {
 /**
  * 裸 id 是否就是 owner。
  *
- * 当前进程收到的每条消息都属于 `platform.*` 这个地址，所以“是不是 owner”
- * 只需比 id，并额外确认 owner 与本进程是同一个平台/账号。
+ * 当前进程收到的每条消息都属于 `platform.*` 这个地址，所以判定要落在同一套地址归一化上：
+ * 空账号表示「本进程当前账号」，由 `actorForAddress` 统一补齐，这里不再自己拼比较式。
  */
 function isOwnerAuthor(id) {
   const owner = bridgeCfg?.owner;
   if (!owner || id === null || id === undefined) return false;
-  if (String(id) !== owner.id) return false;
-  const platform = activeUserPlatform();
-  return owner.platform === platform && (owner.account ?? '') === (accountOfConfig(bridgeCfg ?? {}) ?? '');
+  return actorForAddress({
+    owner,
+    admins: [],
+    address: String(id),
+    platform: activeUserPlatform(),
+    account: accountOfConfig(bridgeCfg ?? {}),
+  }).role === 'owner';
 }
 
 async function main() {
@@ -2126,6 +2145,8 @@ async function main() {
   // 先激活平台再固化会话地址：configureKeys 拿的是「配置说哪个平台」，
   // 两者必须指向同一个平台，否则 key 里的前缀和实际收发的平台会不是一回事。
   activatePlatforms(cfg);
+  // 媒体管线的运行时（注册表 + 落盘缓存）在第一次用到时装配：那时 OneBot 客户端已建好。
+  let mediaRuntimeState = null;
   // 冷场计时跟着进程走：重启后按当前行为重新挂一遍。
   setTimeout(() => { try { rescheduleIdleTimers(); } catch (error) { log(`⚠️ 冷场计时挂载失败：${error?.message ?? error}`); } }, 0).unref?.();
   // owner 私聊是范围层的永久豁免对象（运维通道）：配置写坏时它仍要能收到告警。
@@ -2510,7 +2531,8 @@ async function main() {
     httpUrl: cfg.userPlatform?.httpUrl,
     accessToken: cfg.userPlatform?.accessToken,
     // 收藏表情走本地路径时临时文件放哪（macOS 的 QQ 沙盒读不到系统临时目录）。
-    stickerTempDir: cfg.media?.stickerTempDir,
+    // 这是平台实现的细节，跟着实例配置走，不混进媒体管线配置。
+    stickerTempDir: cfg.userPlatform?.stickerTempDir,
     fetch: globalThis.fetch,
   }));
   // 两端适配器（C2b）：内置平台的描述已搬进平台目录，这里只剩**插件注册通道**。
@@ -3334,7 +3356,6 @@ async function main() {
     if (!stickerEnabled()) return '表情包体系已关闭';
     if (!stickerStoreWritable) return '表情库处于只读降级状态，写不进去';
     if (!agentReady) return `${agentRuntime().label} 还没就绪`;
-    if (!modelCanSeeImages()) return `当前模型 ${currentModelLabel()} 不能看图，请先在「DSH 模型与思考强度」里换一个能看图的模型`;
     return '';
   }
 
@@ -3686,8 +3707,6 @@ async function main() {
   const modelCatalogCache = createModelCatalogCache({
     fetchCatalog: async () => (await agentPort.listModels()).catalog,
   });
-  // 当前模型能不能看图（决定 QQ 图片是交给模型还是降级成文字占位）。
-  const modelCanSeeImages = () => canSeeImages(cfg.agentPlatform ?? {});
   const currentModelLabel = () => `${cfg.agentPlatform?.provider || 'deepseek-official'}/${cfg.agentPlatform?.model || 'deepseek-flash'}`;
   // 会话级模型：档案 model 非空时按它判断看图能力与标签；未指定则沿用全局。
   const profileModelOf = (key) => {
@@ -3709,13 +3728,6 @@ async function main() {
   const modelLabelForKey = (key) => {
     const m = profileModelOf(key);
     return m ? `${m.provider}/${m.model}` : currentModelLabel();
-  };
-  const sessionCanSeeImages = (key) => {
-    const m = profileModelOf(key);
-    if (!m) return modelCanSeeImages();
-    // 全局显式「不能看图」仍然优先；否则按该模型公布的能力判断。
-    if (normalizeVisionSetting(cfg.agentPlatform?.vision) === 'no') return false;
-    return canSeeImages({ provider: m.provider, model: m.model, vision: normalizeVisionSetting(cfg.agentPlatform?.vision) === 'yes' ? 'yes' : 'auto' });
   };
   const collectors = new Map(); // sessionId -> turn collector
   const sendToolSucceededSessions = new Set(); // sessionId：当前 turn 内 MCP 发送类工具至少成功一次
@@ -4038,6 +4050,15 @@ async function main() {
     const address = directAddressOf(key);
     if (!address) return false;
     return actorForAddress({ owner: cfg.owner, admins: cfg.admins, address }).role === 'admin';
+  }
+  /**
+   * QQ 号 → 身份投影的 who（owner/admin/member）。
+   * 与消息渲染共用 `actorForAddress` 这一条判据，避免「人物块认作主人、消息里却不是」。
+   */
+  function whoOfAddress(id) {
+    if (id === null || id === undefined) return 'member';
+    const address = { platform: activeUserPlatform(), account: accountOfConfig(cfg), id: String(id) };
+    return whoOf({ botRole: actorForAddress({ owner: cfg.owner, admins: cfg.admins, address }) });
   }
   // ── 手动静默（src/manual-silence.mjs）：所有自动活动/出站发送的唯一门禁 ───────────────────
   // 发送通行证：full 模式下，某个被允许的唤醒/消息回合在短时间内可发送；
@@ -4599,6 +4620,7 @@ async function main() {
     log,
     onPanic: (reason) => panicAllSessions(reason),
     onApprovalTimeout,
+    whoFor: whoOfAddress,
   });
   // ── 定时任务（逻辑在 src/scheduler/，这里只接线：校验目标、怎么发） ──────────────────
   const scheduledNotes = createScheduledNoteStore();
@@ -5103,8 +5125,11 @@ async function main() {
     const entry = pending.get(key);
     if (entry) { clearTimeout(entry.timer); void cancelPendingEntry(entry).catch(() => {}); }
     pending.delete(key);
-    // v0.3.0：该会话的编号审批全部作废（给 DSH 回 rejected），旧编号回复不会再生效。
-    for (const e of ext.approvals.removeKey(key)) void cancelPendingEntry({ ...e, kind: 'approval' }).catch(() => {});
+    // 该会话的挂起审批随会话一起作废：状态置为 outdated，再给执行体回 rejected。
+    for (const e of ext.approvals.pendingOf(key)) {
+      ext.approvals.markOutdated(e.id);
+      void cancelPendingEntry({ ...e, kind: 'approval' }).catch(() => {});
+    }
     ext.approvals.forgetSession(sessionId);
     clearSocialV2Timers(key);
     disarmPendingWakeLease(key);
@@ -6079,11 +6104,11 @@ async function main() {
         if (req.method === 'GET' && url.pathname === '/api/status') {
           const rs = readRoleState();
           // 带 agent token 的调用来自 QQ 群里的 AI：只能拿到它自己该知道的运行状态。
-          // activity 是**全局**收发摘要（含其它群的发言片段与告警），ownerQQ/白名单属于管理信息，
+          // activity 是**全局**收发摘要（含其它群的发言片段与告警），owner 地址/白名单属于管理信息，
           // 都不能给到会话级主体，否则 A 群的 AI 能读到 B 群的内容。
           // 判定「是不是智能体调用」必须同时看 x-agent-call：无令牌的智能体调用
           // （旧只读工具的模式探测）不带 x-agent-token，但它同样**绝不能**拿到管理端字段
-          // —— ownerQQ / 白名单 / activity（含其它群的发言片段）是跨群管理信息。
+          // —— owner 地址 / 白名单 / activity（含其它群的发言片段）是跨群管理信息。
           // 只认 token 会让这类请求落到下面的完整对象上，等于把 A 群的 AI 变成管理端。
           if (req.headers['x-agent-token'] || req.headers['x-agent-call'] !== undefined) {
             sendJson({
@@ -6097,7 +6122,7 @@ async function main() {
           sendJson({
             botAccount,
             version: BRIDGE_VERSION,
-            pendingApprovals: ext.approvals.list().length,
+            pendingApprovals: ext.approvals.list({ state: 'pending' }).length,
             role: rs.role ?? null,
             roleMode: rs.mode ?? 'active',
             sendLimit: sendLimitSummaryV2(),
@@ -6107,7 +6132,6 @@ async function main() {
               return w ? { source: 'schedule', name: w.range.name, untilText: describeInstant(w.endMs, silence.config().timezone) } : null;
             })(),
             agent: agentStatusSummary(),
-            ownerQQ: cfg.ownerQQ ?? null,
             owner: cfg.owner ?? null,
             allowGroups: accessIds('passive', 'group'),
             allowPrivate: accessIds('passive', 'private'),
@@ -7018,7 +7042,7 @@ async function main() {
               if (modelSelection) {
                 // 已在运行的会话靠这个代号失效，在下一条消息重新 selectModel（不用重启）。
                 modelSelectionEpoch += 1;
-                log(`控制台：${platformId} 的模型已设为 ${modelSelection.provider}/${modelSelection.model}（思考强度 ${modelSelection.reasoningEffort || '模型默认'}，看图 ${modelSelection.vision}），对已有会话于下一条消息生效`);
+                log(`控制台：${platformId} 的模型已设为 ${modelSelection.provider}/${modelSelection.model}（思考强度 ${modelSelection.reasoningEffort || '模型默认'}），对已有会话于下一条消息生效`);
               } else if (warnings.length) {
                 // 值真的换了，只是没法校验：同样让已有会话在下一条消息重新选。
                 modelSelectionEpoch += 1;
@@ -7889,7 +7913,7 @@ async function main() {
             const sessionId = sessions.get(key) ?? null;
             const profile = state.profiles?.[key] ?? null;
             const policy = typeof sessions.policyOf === 'function' ? sessions.policyOf(key) : null;
-            // policyOf() 返回的是指纹 JSON 数组字符串（[mode, preset, ownerQQ, level?, preset?]），
+            // policyOf() 返回的是指纹 JSON 数组字符串（[mode, preset, owner, level?, preset?]），
             // 不是对象；早期版本这里当成对象取字段，结果三个字段永远是 null。
             let policyMode = null, policyPreset = null, policyLevel = null;
             if (typeof policy === 'string') {
@@ -8066,7 +8090,7 @@ async function main() {
                   let selection;
                   try {
                     selection = validateModelSelection(got.catalog, {
-                      provider: raw.provider, model: raw.model, reasoningEffort: raw.reasoning ?? '', vision: cfg.agentPlatform?.vision,
+                      provider: raw.provider, model: raw.model, reasoningEffort: raw.reasoning ?? '',
                     });
                   } catch (error) { sendJson({ ok: false, error: error?.message ?? '模型选择无效' }, 400); return; }
                   patch.model = { provider: selection.provider, model: selection.model, reasoning: selection.reasoningEffort || null };
@@ -8212,19 +8236,40 @@ async function main() {
         if (req.method === 'GET' && url.pathname === '/api/pending') {
           const list = [];
           for (const [key, p] of pending.entries()) {
+            list.push({ key, kind: p.kind, sessionId: p.sessionId, questions: p.questions });
+          }
+          for (const e of ext.approvals.list()) {
             list.push({
-              key,
-              kind: p.kind,
-              sessionId: p.sessionId,
-              ...(p.kind === 'approval' ? { toolName: p.toolName, reason: p.reason, approvalId: p.approvalId } : {}),
-              ...(p.kind === 'question' ? { questions: p.questions } : {})
+              key: e.key, kind: 'approval', sessionId: e.sessionId, toolName: e.toolName,
+              reason: e.reason, displayReason: e.displayReason, approvalId: e.id, state: e.state,
+              argsKnown: e.argsKnown, expiresAt: e.expiresAt, createdAt: e.createdAt,
             });
           }
-          // v0.3.0 编号审批（控制台只读展示；决定只能由 owner 在 QQ 里回复）。
-          for (const e of ext.approvals.list()) {
-            list.push({ key: e.key, kind: 'approval', sessionId: e.sessionId, toolName: e.toolName, reason: e.reason, approvalId: e.id, argsKnown: e.argsKnown, expiresAt: e.expiresAt });
-          }
           sendJson({ pending: list });
+          return;
+        }
+        // 审批决定：控制台按钮与 QQ 回复走同一个 decideApproval，重复决定返回 409。
+        const approvalDecide = url.pathname.match(/^\/api\/approvals\/(\d{1,9})\/decide$/);
+        if (approvalDecide) {
+          if (req.method !== 'POST') { sendJson({ ok: false, error: '不支持的请求' }, 405); return; }
+          const id = Number(approvalDecide[1]);
+          let body;
+          try { body = await readBody(); } catch { sendJson({ ok: false, error: '请求体必须是 JSON' }, 400); return; }
+          const decision = body?.decision;
+          if (decision !== 'allow' && decision !== 'deny') {
+            sendJson({ ok: false, error: 'decision 只能是 allow 或 deny' }, 400);
+            return;
+          }
+          const r = await decideApproval(id, { decision, actor: 'console', source: 'console' });
+          if (r.ok) { sendJson({ ok: true, state: r.state, id }); return; }
+          if (r.state === 'missing') { sendJson({ ok: false, error: `审批 #${id} 不存在` }, 404); return; }
+          if (r.state === 'already-settled') {
+            sendJson({ ok: false, error: 'already-settled', state: r.entry?.state, id }, 409);
+            return;
+          }
+          if (r.state === 'outdated') { sendJson({ ok: false, error: 'outdated', state: 'outdated', message: '会话已失效，审批作废', id }, 409); return; }
+          if (r.state === 'transport') { sendJson({ ok: false, error: '回执提交失败，请重试', id }, 502); return; }
+          sendJson({ ok: false, error: r.state }, 400);
           return;
         }
         // ── 全局准入名单（两态单源：白名单/黑名单，控制台专用） ───────────────
@@ -8293,8 +8338,8 @@ async function main() {
         }
         // ── 白名单可视化编辑（写 config.json + 热更新内存） ───────────────────
         if (req.method === 'GET' && url.pathname === '/api/whitelist') {
-          // `owner` 是唯一真相（结构化地址）；`ownerQQ` 是旧页面仍在读的派生字段。
-          sendJson({ owner: cfg.owner ?? null, ownerQQ: cfg.ownerQQ ?? null, admins: cfg.admins ?? [] });
+          // owner 地址是唯一真相（结构化 `{ platform, account, id }`）。
+          sendJson({ owner: cfg.owner ?? null, admins: cfg.admins ?? [] });
           return;
         }
         if (req.method === 'POST' && url.pathname === '/api/whitelist') {
@@ -8303,17 +8348,14 @@ async function main() {
           // fail-fast：配置文件损坏时直接 500，绝不回写，避免把整个配置清成只剩 owner/admins
           const file = readConfigObject(configFile);
           // owner 地址可在控制台输入；空值=清除（fail-closed），非法值拒绝写入。
-          // `owner` 优先：UI 新版本传完整地址；`ownerQQ` 是旧页面的裸号写法。
-          const rawOwner = body.owner !== undefined ? body.owner : body.ownerQQ;
+          const rawOwner = body.owner;
           const owner = rawOwner === undefined
             ? (cfg.owner ?? null)
             : normalizeOwnerAddress(rawOwner, cfg.platform);
           if (owner) {
             file.owner = owner;
-            delete file.ownerQQ; // 只留一份真相，否则两份写法会慢慢分歧
           } else {
             delete file.owner;
-            delete file.ownerQQ;
           }
           let admins;
           try {
@@ -8332,14 +8374,12 @@ async function main() {
           atomicWriteJson(configFile, file);
           cfg.admins = admins;
           cfg.owner = owner;
-          cfg.ownerQQ = owner && owner.platform === cfg.platform?.id && !owner.account && /^\d+$/.test(owner.id)
-            ? Number(owner.id) : null;
           delete cfg.allow;
           delete cfg.deny;
           delete cfg.allowAllWhenEmpty;
           reconcileSessionPolicies();
           log(`控制台：管理员已更新（所有者: ${owner ? addressKey(owner) : '未设置'}，子管理员: ${admins.length}）`);
-          sendJson({ ok: true, owner, ownerQQ: cfg.ownerQQ, admins });
+          sendJson({ ok: true, owner, admins });
           return;
         }
 
@@ -8590,6 +8630,77 @@ async function main() {
           cfg.limits = { ...(cfg.limits ?? {}), send: { ...(cfg.limits?.send ?? {}), ...send } };
           log(`控制台：发言上限已更新（每分钟 ${send.maxSendPerMinute} / 每小时 ${send.maxSendPerHour}）`);
           sendJson({ ok: true, send });
+          return;
+        }
+        // ── 全局配置：消息注入规模（socialV2.context；只影响唤醒提示词） ─────────
+        if (req.method === 'GET' && url.pathname === '/api/config/message-inject') {
+          sendJson({ ok: true, inject: wakeInjectSettings() });
+          return;
+        }
+        if (req.method === 'POST' && url.pathname === '/api/config/message-inject') {
+          const body = await readBody();
+          const readInt = (name) => {
+            const [min, max] = WAKE_INJECT_BOUNDS[name];
+            const n = Math.round(Number(body[name]));
+            if (!Number.isFinite(n) || n < min || n > max) throw new Error(`${name} 必须是 ${min}–${max} 之间的整数`);
+            return n;
+          };
+          let inject;
+          try {
+            inject = {
+              wakeMessageLimit: readInt('wakeMessageLimit'),
+              wakeRecentLimit: readInt('wakeRecentLimit'),
+              wakeMaxChars: readInt('wakeMaxChars'),
+              inlineWakeMessages: body.inlineWakeMessages !== false,
+            };
+          } catch (error) {
+            sendJson({ ok: false, error: error.message }, 400);
+            return;
+          }
+          const configFile = path.join(ROOT, 'config.json');
+          const file = readConfigObject(configFile);
+          file.socialV2 = { ...(file.socialV2 ?? {}), context: { ...(file.socialV2?.context ?? {}), ...inject } };
+          atomicWriteJson(configFile, file);
+          cfg.socialV2 = { ...(cfg.socialV2 ?? {}), context: { ...(cfg.socialV2?.context ?? {}), ...inject } };
+          log(`控制台：消息注入已更新（${inject.wakeMessageLimit} 条 / 近期 ${inject.wakeRecentLimit} / ${inject.wakeMaxChars} 字 / 内联${inject.inlineWakeMessages ? '开' : '关'}）`);
+          sendJson({ ok: true, inject });
+          return;
+        }
+        // ── 全局配置：媒体管线（config.media；策略、预算、组件与缓存） ───────────
+        if (req.method === 'GET' && url.pathname === '/api/config/media') {
+          const { registry, cache } = mediaRuntime();
+          const components = registry.describeAll();
+          const strategies = {};
+          for (const kind of registry.kinds()) strategies[kind] = registry.registeredStrategies(kind);
+          sendJson({ ok: true, media: cfg.media, components, strategies, cache: await cache.stats() });
+          return;
+        }
+        if (req.method === 'POST' && url.pathname === '/api/config/media') {
+          const body = await readBody();
+          const { registry } = mediaRuntime();
+          const result = validateMediaConfig(body.media, { registry });
+          if (!result.ok) {
+            sendJson({ ok: false, errors: result.errors }, 400);
+            return;
+          }
+          const configFile = path.join(ROOT, 'config.json');
+          const file = readConfigObject(configFile);
+          file.media = result.config;
+          atomicWriteJson(configFile, file);
+          cfg.media = result.config;
+          const { cache } = mediaRuntime();
+          await cache.sweep({ days: cfg.media.cache.days }).catch(() => {});
+          log(`控制台：媒体配置已更新（默认策略 ${cfg.media.defaults.strategy}，预算 ${cfg.media.defaults.budget.maxItems} 项 / ${Math.round(cfg.media.defaults.budget.maxBytes / 1024)}KB / ${cfg.media.defaults.budget.maxPixels} 像素，缓存 ${cfg.media.cache.days} 天）`);
+          sendJson({ ok: true, media: cfg.media });
+          return;
+        }
+        if (req.method === 'POST' && url.pathname === '/api/media/cache/clear') {
+          const body = await readBody();
+          const kind = typeof body.kind === 'string' && body.kind ? body.kind : undefined;
+          const { cache } = mediaRuntime();
+          const result = await cache.clear({ kind });
+          log(`控制台：媒体缓存已清除 ${result.removed} 条${kind ? `（仅 ${kind}）` : ''}`);
+          sendJson({ ok: true, removed: result.removed });
           return;
         }
         // ── 全局配置：默认权限条目（config.permission；只存默认值） ─────────────
@@ -9559,7 +9670,6 @@ async function main() {
           const c = webImageCandidates.get(key, n);
           if (!c) { sendJson({ ok: false, error: '没有这个编号的候选（候选只保留 15 分钟），请先用 send（op=search_images） 重新搜' }, 404); return; }
           if (url.pathname === '/api/socialV2/image-preview') {
-            if (!sessionCanSeeImages(key)) { sendJson({ ok: false, error: `当前模型 ${modelLabelForKey(key)} 不能看图，没法先确认内容，所以不能发网上的图` }, 409); return; }
             try {
               const img = await fetchCandidateImage(c, { preferThumb: true, maxBytes: IMAGE_PREVIEW_MAX_BYTES });
               webImageCandidates.markPreviewed(key, n);
@@ -9611,7 +9721,6 @@ async function main() {
           if (req.headers['x-agent-token'] && !agentTokenOk(key, req.headers['x-agent-token'])) { sendJson({ ok: false, error: 'agent token 无效' }, 403); return; }
           if (req.headers['x-agent-token'] && !v2SessionAllowed(key)) { sendJson({ ok: false, error: '目标不在当前模式允许范围内' }, 403); return; }
           if (req.headers['x-agent-token'] && !v2ToolEnabled('getStickerImage')) { sendJson({ ok: false, error: '工具未启用：act（op=get_sticker_image）' }, 403); return; }
-          if (req.headers['x-agent-token'] && !sessionCanSeeImages(key)) { sendJson({ ok: false, error: `当前模型 ${modelLabelForKey(key)} 不能看图，表情图片不返回；请按表情的备注和标签使用` }, 409); return; }
           try {
             const entry = await getStickerImageData(stickerId);
             const fetched = await safeFetchBuffer(entry.url, MAX_MEDIA_BYTES);
@@ -9645,7 +9754,6 @@ async function main() {
           if (req.headers['x-agent-token'] && !agentTokenOk(key, req.headers['x-agent-token'])) { sendJson({ ok: false, error: 'agent token 无效' }, 403); return; }
           if (req.headers['x-agent-token'] && !v2SessionAllowed(key)) { sendJson({ ok: false, error: '目标不在当前模式允许范围内' }, 403); return; }
           if (req.headers['x-agent-token'] && !v2ToolEnabled('getSelfImage')) { sendJson({ ok: false, error: '工具未启用：admin（op=get_self_image）' }, 403); return; }
-          if (req.headers['x-agent-token'] && !sessionCanSeeImages(key)) { sendJson({ ok: false, error: `当前模型 ${modelLabelForKey(key)} 不能看图，形象图片不返回` }, 409); return; }
           const selfPath = path.join(ROOT, 'assets', 'deepseek娘.png');
           try {
             if (!fs.existsSync(selfPath)) { sendJson({ ok: false, error: '未找到 AI 形象图片 assets/deepseek娘.png' }, 404); return; }
@@ -10600,13 +10708,13 @@ async function main() {
             if (found && found.messageId && String(found.messageId) !== messageId) {
               info = {
                 sender: String(found.sender || ''),
-                text: String(found.text || found.plain || '').slice(0, 200),
+                text: String(found.text || found.plain || '').slice(0, cfg.limits.messageDetailChars),
                 userId: found.userId ? String(found.userId) : null,
                 messageId: String(found.messageId),
                 seq: found.seq
               };
             } else {
-              info = await resolveReplyInfo(kind, id, messageId, null, { waitMs: REPLY_TOOL_WAIT_MS });
+              info = await resolveReplyInfo(kind, id, messageId, null, { waitMs: REPLY_TOOL_WAIT_MS, maxChars: cfg.limits.messageDetailChars });
               if (info?.pending && !found) {
                 sendJson({ ok: true, key, messageId, info: { pending: true, messageId, note: '原消息还在从 QQ 后端加载（较早的合并转发可能要一两分钟），稍后再查一次这个 id' } });
                 return;
@@ -10615,7 +10723,7 @@ async function main() {
               if (!info && found) {
                 info = {
                   sender: String(found.sender || ''),
-                  text: String(found.text || found.plain || '').slice(0, 200),
+                  text: String(found.text || found.plain || '').slice(0, cfg.limits.messageDetailChars),
                   userId: found.userId ? String(found.userId) : null,
                   messageId: found.messageId ? String(found.messageId) : null,
                   seq: found.seq
@@ -10624,8 +10732,8 @@ async function main() {
             }
             // 无论 info 来自本地还是 OneBot，只要本地有 found 就补充转发字段，避免提示词与实现不一致。
             if (info && found) Object.assign(info, forwardFields);
-            // 正文本就是 200 字符预览；显式告知截断，避免模型把预览当成全文。
-            if (info) info.textTruncated = String(info.text ?? '').length >= 200;
+            // 正文上限见 limits.messageDetailChars；到底就显式告知截断，避免模型把预览当成全文。
+            if (info) info.textTruncated = String(info.text ?? '').length >= cfg.limits.messageDetailChars;
             sendJson({ ok: true, key, messageId, info });
           } catch (error) {
             sendJson({ ok: false, error: `获取消息详情失败：${error?.message ?? error}` }, 500);
@@ -10723,25 +10831,8 @@ async function main() {
           }
           try {
             // 读合并转发：带缓存与并发去重，后台用长超时（NapCat 读较早的转发实测七十多秒）
-            const data = await forwardRawCache.get(id, { waitMs: FORWARD_MAIN_WAIT_MS });
-            const formatted = formatForwardResponse(data);
-            // 把本层出现的嵌套 forward id 登记为“本会话已见过”，AI 后续可直接再次读取。
-            for (const m of formatted.messages || []) rememberForwardIds(key, m.nestedForwardIds);
-            // 抓取嵌套转发的前几条作为预览，让 AI 不需要二次调用也能先看到内容（最多 5 个，并行，各自最多等一会儿）。
-            const nestedIds = mergeForwardIds(...(formatted.messages || []).map((m) => m.nestedForwardIds)).slice(0, 5);
-            const nestedPreviews = await Promise.all(nestedIds.map(async (fid) => {
-              try {
-                const ndata = await forwardRawCache.get(fid, { waitMs: FORWARD_NESTED_WAIT_MS });
-                const nfmt = formatForwardResponse(ndata, { maxMessages: 3, maxCharsPerMessage: 120 });
-                for (const nm of nfmt.messages || []) rememberForwardIds(key, nm.nestedForwardIds);
-                return { id: fid, ...nfmt };
-              } catch (error) {
-                if (error?.code === 'still-loading') return { id: fid, loading: true, error: '嵌套转发还在加载，稍后用 read_messages（op=get_forward_msg） 直接查看这个 id' };
-                log(`嵌套转发预览失败 ${key} ${fid}:`, error?.message ?? error);
-                return { id: fid, error: error?.message ?? '嵌套转发读取失败' };
-              }
-            }));
-            sendJson({ ok: true, key, id, ...formatted, nestedPreviews });
+            const tree = await readForwardTree(key, id, { budget: { remaining: cfg.forward.totalChars }, seen: new Set([id]) });
+            sendJson({ ok: true, key, id, ...tree });
           } catch (error) {
             if (error?.code === 'still-loading') {
               sendJson({ ok: false, loading: true, error: '读取合并转发超过 2 分钟还没回来（QQ 后端还在取，较早的转发会比较慢）；稍后再调用一次即可，结果会缓存' }, 504);
@@ -10944,7 +11035,7 @@ async function main() {
         if (req.method === 'GET' && url.pathname === '/api/admin/status') {
           sendJson({
             ok: true,
-            approvals: ext.approvals.list().map((e) => ({ id: e.id, key: e.key, toolName: e.toolName, argsKnown: e.argsKnown, expiresAt: e.expiresAt })),
+            approvals: ext.approvals.list().map((e) => ({ id: e.id, key: e.key, toolName: e.toolName, state: e.state, argsKnown: e.argsKnown, expiresAt: e.expiresAt })),
             permissionCatalog,
             people: ext.people.stats(),
             auditChain: ext.audit.verify(),
@@ -11338,11 +11429,6 @@ async function main() {
             sendJson({ ok: false, error: '读取图片必须携带 agent token' }, 403);
             return;
           }
-          // 纯聊天会话的图片已随消息内联，按需图片工具只给 Agent 会话用。
-          if (!isAgentSession(key)) {
-            sendJson({ ok: false, error: '纯聊天会话的图片已自动内联，按需图片工具只给 Agent 会话用' }, 403);
-            return;
-          }
           if (agentToken && !agentTokenOk(key, agentToken)) {
             sendJson({ ok: false, error: 'agent token 无效' }, 403);
             return;
@@ -11626,7 +11712,10 @@ async function main() {
             cancelPendingEntry(entry).catch(() => {});
           }
           pending.clear();
-          for (const e of ext.approvals.clearAll()) cancelPendingEntry({ ...e, kind: 'approval' }).catch(() => {});
+          for (const e of ext.approvals.list({ state: 'pending' })) {
+            ext.approvals.resolveExternal(e.id, 'cancelled');
+            void cancelPendingEntry({ ...e, kind: 'approval' }).catch(() => {});
+          }
           sessionPromises.clear();
           drainAllPromptQueues('工作区已清空');
           messageMediaStore.clear();
@@ -11932,24 +12021,15 @@ async function main() {
     return null;
   }
 
-  // 媒体上限（config.json 可调，但必须收敛到安全区间）：
-  //   maxBytes  —— 单条消息里图片/表情的总字节上限。8MB 能覆盖绝大多数动图表情；
-  //                太大会让 base64 常驻内存（×1.33）并拖慢 DSH 上传。
-  //   maxPixels —— 单张图解码像素上限（防图片炸弹），与 DSH 的 64MP 默认一致。
-  //   maxCount  —— 单条消息最多处理几张（防止一次 @ 带 20 张图把模型上下文撑爆）。
-  const maxMediaBytesLimit = (() => {
-    const n = Number(cfg.media?.maxBytes);
-    return Number.isFinite(n) && n > 0 ? Math.min(20 * 1024 * 1024, Math.max(256 * 1024, Math.round(n))) : 8 * 1024 * 1024;
-  })();
-  const MAX_MEDIA_COUNT = (() => {
-    const n = Number(cfg.media?.maxCount);
-    return Number.isFinite(n) && n > 0 ? Math.min(8, Math.max(1, Math.round(n))) : 5;
-  })();
-  const MAX_MEDIA_BYTES = maxMediaBytesLimit; // 单条消息图片总字节上限
-  const MAX_MEDIA_PIXELS = (() => {
-    const n = Number(cfg.media?.maxPixels);
-    return Number.isFinite(n) && n > 0 ? Math.min(64_000_000, Math.max(1_000_000, Math.round(n))) : 64_000_000;
-  })(); // 单张图片像素上限，防止“图片炸弹”解码拖垮 DSH
+  // 媒体上限：预算只有一份来源（config.json 的 media.defaults.budget，见 media/config.mjs），
+  // 这里把它抬成运行期常量供取图链路使用。
+  //   maxBytes  —— 单条消息里图片/表情的总字节上限；太大让 base64 常驻内存（×1.33）。
+  //   maxPixels —— 单张图解码像素上限（防图片炸弹）。
+  //   maxItems  —— 单条消息最多处理几张/几个媒体。
+  const mediaBudget = budgetOf(cfg.media);
+  const MAX_MEDIA_BYTES = mediaBudget.maxBytes; // 单条消息图片总字节上限
+  const MAX_MEDIA_COUNT = mediaBudget.maxItems;
+  const MAX_MEDIA_PIXELS = mediaBudget.maxPixels; // 单张图片像素上限，防止“图片炸弹”解码拖垮 DSH
   const MAX_MEDIA_STORE_PER_KEY = 500; // 每个会话最多缓存多少条消息的媒体元数据，防止无限增长
 
   function isSafeLocalMediaPath(filePath) {
@@ -12011,13 +12091,14 @@ async function main() {
     return { buffer: buf, mimeType: mimeFromBuffer(buf) };
   }
 
-  // maxBytes：默认是图片识别的上限（socialV2.media.maxBytes）；收藏表情时传入 behavior.sticker.maxBytes。
+  // maxBytes：默认取媒体预算的单条上限（cfg.media.defaults.budget.maxBytes）；收藏表情时传 behavior.sticker.maxBytes。
   async function fetchOneBotImage(media, { maxBytes = MAX_MEDIA_BYTES } = {}) {
     // 表情包（市场/收藏表情）优先走 CDN：get_image 对市场表情必然失败
     // （SnowLuma 缓存里没有该文件），先试 URL 能省一次失败往返，也更可靠。
     // 只有真的是表情才按表情处理：kind=sticker（mface 市场表情）、带 emoji_id（字段或「前缀-id」文件名）、sub_type=1。
     // 文件名是 32 位哈希的普通图片不算（见 emojiIdFromFileName）。
-    const emojiId = String(media.stickerId || emojiIdFromFileName(media.file) || '');
+    const ref = media.ref && typeof media.ref === 'object' ? media.ref : {};
+    const emojiId = String(ref.stickerId || emojiIdFromFileName(ref.file) || '');
     const isSticker = media.kind === 'sticker' || !!emojiId || String(media.subType || '') === '1';
     const label = isSticker ? '表情' : '图片';
     const failures = [];
@@ -12027,7 +12108,7 @@ async function main() {
       if (!/^https?:\/\//i.test(s) || urls.includes(s)) return;
       urls.push(s);
     };
-    pushUrl(media.url);
+    pushUrl(ref.url);
     for (const candidate of emojiCdnCandidates(emojiId)) pushUrl(candidate);
 
     const tryUrls = async () => {
@@ -12046,9 +12127,9 @@ async function main() {
     // 只有 file 是安全缓存文件名时才允许交给网关（防任意路径/内网 URL 注入）。
     const tryGetImage = async () => {
       if (!(media.kind === 'image' || media.kind === 'sticker')) return null;
-      if (!media.file || !isProbablySafeImageFileRef(media.file)) return null;
+      if (!ref.file || !isProbablySafeImageFileRef(ref.file)) return null;
       try {
-        const info = await bot.getImage({ file: String(media.file) });
+        const info = await bot.getImage({ file: String(ref.file) });
         const obj = info && typeof info === 'object' ? info : {};
         const base64 = base64FromMaybe(obj.data) || base64FromMaybe(obj.base64) || base64FromMaybe(obj.file);
         if (base64) {
@@ -12095,9 +12176,10 @@ async function main() {
   }
 
   async function fetchFaceMedia(media, { maxBytes = MAX_MEDIA_BYTES } = {}) {
-    const faceId = Number(media.faceId);
+    const faceIdText = String(media.ref?.faceId ?? '');
+    const faceId = Number(faceIdText);
     // 系统小表情（face 段）：只有数字 id 才有对应实体；拿不到时至少保留 summary 文案。
-    const fallbackText = media.summary ? `[表情:${media.summary}]` : `[表情#${media.faceId}]`;
+    const fallbackText = media.summary ? `[表情:${media.summary}]` : `[表情#${faceIdText}]`;
     if (!Number.isInteger(faceId)) return { text: fallbackText };
     try {
       const face = await bot.fetchFaceEntity(faceId);
@@ -12120,56 +12202,7 @@ async function main() {
     return { text: fallbackText };
   }
 
-  async function resolveMediaList(mediaList, key = null) {
-    // 当前模型不能看图（或未知）：不下载图片，直接换成文字占位，避免整条消息被 DSH 拒绝
-    if (!sessionCanSeeImages(key)) return mediaTextParts(Array.isArray(mediaList) ? mediaList.slice(0, MAX_MEDIA_COUNT) : [], modelLabelForKey(key));
-    const parts = [];
-    let index = 0;
-    let totalBytes = 0;
-    for (const media of Array.isArray(mediaList) ? mediaList : []) {
-      index += 1;
-      if (index > MAX_MEDIA_COUNT) {
-        parts.push({ type: 'text', text: `[图片/表情 ${index}（超过单条上限 ${MAX_MEDIA_COUNT}，已跳过）]` });
-        continue;
-      }
-      if (!media || typeof media !== 'object') continue;
-      if (media.kind === 'face') {
-        const face = await fetchFaceMedia(media);
-        if (face.buffer) {
-          if (totalBytes + face.buffer.length > MAX_MEDIA_BYTES) {
-            parts.push({ type: 'text', text: `[表情${index}（图片总大小超限，已跳过）]` });
-            continue;
-          }
-          totalBytes += face.buffer.length;
-          if (face.text) parts.push({ type: 'text', text: face.text });
-          parts.push({ type: 'image', mediaType: face.mimeType || 'image/png', data: face.buffer.toString('base64'), name: `face-${media.faceId}.${(face.mimeType || 'png').split('/')[1]}` });
-        } else {
-          parts.push({ type: 'text', text: face.text || `[表情#${media.faceId}]` });
-        }
-      } else {
-        const img = await fetchOneBotImage(media);
-        const sticker = media.kind === 'sticker';
-        const summary = sticker && media.summary ? `:${String(media.summary).slice(0, 20)}` : '';
-        const label = sticker ? (summary ? `[表情${summary}]` : `[表情${index}]`) : `[图片${index}]`;
-        if (img?.buffer) {
-          if (totalBytes + img.buffer.length > MAX_MEDIA_BYTES) {
-            parts.push({ type: 'text', text: `${label}（图片总大小超限，已跳过）` });
-            continue;
-          }
-          totalBytes += img.buffer.length;
-          parts.push({ type: 'text', text: label });
-          parts.push({ type: 'image', mediaType: img.mimeType || 'image/jpeg', data: img.buffer.toString('base64'), name: `qq-${sticker ? 'sticker' : 'image'}-${index}.${(img.mimeType || 'image/jpeg').split('/')[1]}` });
-        } else {
-          parts.push({ type: 'text', text: `${label}（获取失败）` });
-        }
-      }
-    }
-    return parts;
-  }
-
   async function fetchMediaData(mediaList, key = null) {
-    // 工具查询图片同理：不能看图时只返回文字条目（不带 data），MCP 端会显示成文字
-    if (!sessionCanSeeImages(key)) return mediaTextEntries(Array.isArray(mediaList) ? mediaList.slice(0, MAX_MEDIA_COUNT) : [], modelLabelForKey(key));
     const out = [];
     let index = 0;
     let totalBytes = 0;
@@ -12182,33 +12215,35 @@ async function main() {
       if (!media || typeof media !== 'object') continue;
       if (media.kind === 'face') {
         const face = await fetchFaceMedia(media);
+        const faceIdText = media.ref?.faceId ? String(media.ref.faceId) : undefined;
         if (face.buffer) {
           if (totalBytes + face.buffer.length > MAX_MEDIA_BYTES) {
-            out.push({ index, kind: 'face', faceId: media.faceId ? String(media.faceId) : undefined, text: '（图片总大小超限，已跳过）' });
+            out.push({ index, kind: 'face', faceId: faceIdText, text: '（图片总大小超限，已跳过）' });
             continue;
           }
           totalBytes += face.buffer.length;
           out.push({
             index,
             kind: 'face',
-            faceId: media.faceId ? String(media.faceId) : undefined,
+            faceId: faceIdText,
             mimeType: face.mimeType || 'image/png',
             data: face.buffer.toString('base64'),
             text: face.text || ''
           });
         } else {
-          out.push({ index, kind: 'face', faceId: media.faceId ? String(media.faceId) : undefined, text: face.text || `[表情#${media.faceId}]` });
+          out.push({ index, kind: 'face', faceId: faceIdText, text: face.text || `[表情#${faceIdText ?? ''}]` });
         }
       } else {
         const img = await fetchOneBotImage(media);
         const kind = media.kind === 'sticker' ? 'sticker' : 'image';
         const noun = kind === 'sticker' ? '表情' : '图片';
+        const mref = media.ref && typeof media.ref === 'object' ? media.ref : {};
         const base = {
           index,
           kind,
-          ...(media.file ? { file: String(media.file) } : {}),
-          ...(media.url ? { url: String(media.url) } : {}),
-          ...(media.stickerId ? { stickerId: String(media.stickerId) } : {}),
+          ...(mref.file ? { file: String(mref.file) } : {}),
+          ...(mref.url ? { url: String(mref.url) } : {}),
+          ...(mref.stickerId ? { stickerId: String(mref.stickerId) } : {}),
           ...(media.summary ? { summary: String(media.summary) } : {}),
           ...(media.subType ? { subType: String(media.subType) } : {})
         };
@@ -12232,9 +12267,103 @@ async function main() {
     return out;
   }
 
-  function mediaHintFor(key, messageRef, mediaList) {
-    if (!Array.isArray(mediaList) || mediaList.length === 0 || !messageRef) return '';
-    return `\n【图片/表情】本条消息包含 ${mediaList.length} 个图片/表情（消息ID=${messageRef}）。如需要查看/识别，请调用 read_messages（op=get_message_images），参数 key="${key}", messageId="${messageRef}"。`;
+  // ── 媒体投递：策略 → 物化 → 执行体原生 part ────────────────────────────
+  // 能力与预算都在策略里定；这里只做「策略说直投的那些」的 I/O，失败一律变成占位文字。
+
+  function mediaCapabilityState() {
+    try {
+      const raw = JSON.parse(fs.readFileSync(path.join(STATE_DIR, 'media-capability.json'), 'utf8'));
+      return raw && typeof raw === 'object' ? raw : {};
+    } catch {
+      return {};
+    }
+  }
+
+  function mediaCapabilityKey() {
+    const options = cfg.agentPlatform ?? {};
+    return `${options.provider ?? ''}/${options.model ?? ''}`;
+  }
+
+  /** 执行体明确说了不支持图片：记下来，下次直接改投占位。 */
+  function noteImagesUnsupported(reason = '') {
+    const key = mediaCapabilityKey();
+    try {
+      const state = mediaCapabilityState();
+      state[key] = { images: false, at: new Date().toISOString(), reason: String(reason).slice(0, 200) };
+      atomicWriteJson(path.join(STATE_DIR, 'media-capability.json'), state);
+      log(`媒体：${key} 拒绝图片输入，已记为不可收图`);
+    } catch (error) {
+      log(`⚠️ 记录看图能力失败：${error?.message ?? error}`);
+    }
+  }
+
+  /** 这一轮唤醒里带媒体的消息 → MediaRef 列表（按出现顺序）。 */
+  function wakeMediaRefs(key, snapshot) {
+    if (!snapshot) return [];
+    const refs = [];
+    for (const msg of [...(snapshot.messages ?? []), ...(snapshot.recent ?? [])]) {
+      if (!msg?.hasMedia) continue;
+      for (const media of findMessageMedia(key, msg.messageId ?? msg.seq)) refs.push(media);
+    }
+    return refs;
+  }
+
+  /**
+   * @returns {{ parts: object[], hintText: string }}
+   */
+  async function mediaPartsFor(key, refs, { directed = true } = {}) {
+    if (!Array.isArray(refs) || refs.length === 0) return { parts: [], hintText: '', inline: [] };
+    const { registry, cache } = mediaRuntime();
+    const base = capabilityOf(registry, 'dsh');
+    const recorded = mediaCapabilityState()[mediaCapabilityKey()];
+    const capability = recorded?.images === false ? { ...base, kinds: new Set() } : base;
+    const plan = mediaInjectionPolicy({
+      chatKind: isGroupKey(key) ? 'group' : 'direct',
+      directed,
+      refs,
+      config: cfg.media,
+      capability,
+    });
+    const limits = {
+      maxBytes: Number(cfg.media?.defaults?.budget?.maxBytes) || 0,
+      maxPixels: Number(cfg.media?.defaults?.budget?.maxPixels) || 0,
+    };
+    const fetchMedia = (ref) => materialize(ref, { registry, cache, config: limits })
+      .catch((error) => ({ reason: String(error?.message ?? error) }));
+    const parts = [];
+    for (const item of plan.inline) {
+      const materialized = await fetchMedia(item.ref);
+      const renderer = registry.rendererFor(item.kind, 'dsh');
+      const part = materialized?.bytes && renderer ? renderer.render(item, materialized) : null;
+      if (part) parts.push(part);
+      else parts.push({ type: 'text', text: renderMediaFailure(item, materialized?.reason || '当前平台不能直接收这类内容') });
+    }
+    // 转写 / 抽帧：组件把这一段变成文字（或新字节），失败也要说清原因，不能静默吞掉。
+    for (const item of plan.transforms) {
+      const preferred = cfg.media?.kinds?.[item.kind]?.transformers ?? [];
+      const transformer = registry.transformerFor(item.kind, item.strategy, preferred);
+      if (!transformer) {
+        parts.push({ type: 'text', text: renderMediaFailure(item, '没有可用的处理器') });
+        continue;
+      }
+      const materialized = await fetchMedia(item.ref);
+      const result = await Promise.resolve()
+        .then(() => transformer.run({
+          ref: item.ref,
+          materialized,
+          maxFrames: cfg.media?.kinds?.[item.kind]?.maxFrames,
+          config: cfg.media?.transformers?.[transformer.id] ?? {},
+        }))
+        .catch((error) => ({ error: String(error?.message ?? error) }));
+      if (result?.text) parts.push({ type: 'text', text: renderMediaText(item, result.text) });
+      else parts.push({ type: 'text', text: renderMediaFailure(item, result?.error || materialized?.reason || '处理失败') });
+    }
+    // 取不到字节但手上有本地路径：给路径，模型可以自己决定要不要读。
+    for (const item of plan.paths) {
+      const inner = item.ref?.ref ?? {};
+      parts.push({ type: 'text', text: renderMediaPath(item, inner.path || inner.file) });
+    }
+    return { parts, hintText: renderMediaHints([...plan.hints, ...plan.dropped]), inline: plan.inline };
   }
 
   function findMessageMedia(key, ref) {
@@ -12683,6 +12812,42 @@ async function main() {
     fetch: async (fid) => (await callAction('forward.get', { id: fid, timeoutMs: SLOW_FETCH_TIMEOUT_MS }))?.raw,
     max: 200,
   });
+  /**
+   * 按 cfg.forward 的预算递归展开合并转发。
+   *
+   * 只在这一层决定「要不要继续往下取」与「还剩多少字」；取不到（还在加载 / 超时）就在该节点
+   * 标注原因而不是让整棵树失败——转发内容本来就可能缺层。
+   */
+  async function readForwardTree(key, id, { level = 1, budget, seen = new Set() } = {}) {
+    const waitMs = level === 1 ? FORWARD_MAIN_WAIT_MS : FORWARD_NESTED_WAIT_MS;
+    const data = await forwardRawCache.get(id, { waitMs });
+    const formatted = formatForwardResponse(data, {
+      maxMessages: cfg.forward.maxMessages,
+      maxCharsPerMessage: cfg.forward.maxCharsPerMessage,
+      remainingChars: budget.remaining,
+    });
+    budget.remaining = formatted.remainingChars;
+    for (const m of formatted.messages || []) rememberForwardIds(key, m.nestedForwardIds);
+    if (level >= cfg.forward.maxDepth) return { ...formatted, level };
+    for (const m of formatted.messages || []) {
+      const ids = (Array.isArray(m.nestedForwardIds) ? m.nestedForwardIds : []).slice(0, cfg.forward.maxMessages);
+      if (!ids.length) continue;
+      m.nested = await Promise.all(ids.map(async (fid) => {
+        if (seen.has(fid)) return { id: fid, error: '同一个转发被引用了两次，已跳过' };
+        if (budget.remaining <= 0) return { id: fid, error: '本次读取的字符预算已用完，可单独查这个 id' };
+        seen.add(fid);
+        try {
+          return { id: fid, ...(await readForwardTree(key, fid, { level: level + 1, budget, seen })) };
+        } catch (error) {
+          if (error?.code === 'still-loading') return { id: fid, loading: true, error: '嵌套转发还在加载，稍后用 read_messages（op=get_forward_msg） 直接查看这个 id' };
+          log(`嵌套转发展开失败 ${key} ${fid}:`, error?.message ?? error);
+          return { id: fid, error: error?.message ?? '嵌套转发读取失败' };
+        }
+      }));
+    }
+    return { ...formatted, level };
+  }
+
   // 登记「本会话见过」的 forward id（有界，超过 1000 个丢最旧的）。
   // 来源：收到的消息、读合并转发时的嵌套 id、**本会话里被引用的消息**（已在 resolveReplyInfo 里校验过归属）。
   function rememberForwardIds(key, ids) {
@@ -13906,16 +14071,16 @@ async function main() {
         log(`⚠️ 插件注入块渲染失败，本轮跳过：${error?.message ?? error}`);
       }
     }
-    let content = [{ type: 'text', text: modelText }];
-    if (Array.isArray(opts.media) && opts.media.length > 0) {
-      const imageParts = await resolveMediaList(opts.media, key);
-      content = [{ type: 'text', text: modelText }, ...imageParts];
-    }
+    const mediaRefs = Array.isArray(opts.media) && opts.media.length > 0 ? opts.media : wakeMediaRefs(key, wakeSnapshot);
+    const media = await mediaPartsFor(key, mediaRefs, { directed: !isGroupKey(key) || isDirectReason(opts.wakeReason) });
+    if (media.hintText) modelText = `${modelText}\n\n${media.hintText}`;
+    let content = [{ type: 'text', text: modelText }, ...media.parts];
     // 媒体解析成功后再标记退场，避免解析异常时残留退场标记。
     if (!isCurrentSession(key, sessionId)) throw new Error('投递前会话已重置或权限已变化');
     if (opts.farewell) social.exitingSessions.add(sessionId);
     let accepted;
     let healAttempted = false;
+    let mediaLearned = false;
     for (;;) {
       if (opts.farewell) social.exitingSessions.add(sessionId);
       try {
@@ -13934,6 +14099,15 @@ async function main() {
       if (isSessionNotFoundError(accepted.error) && !healAttempted && allowSessionHeal(key)) {
         healAttempted = true;
         sessionId = await healDshSession(key, sessionId, accepted.error);
+        continue;
+      }
+      // 执行体说不收图：记下来（下次直接投占位），并把这一轮改成纯文本重投一次。
+      // 只重投一次，避免在不收图的模型上反复触发。
+      if (accepted.error?.code === 'MODEL_DOES_NOT_SUPPORT_IMAGES' && !mediaLearned && media.inline.length > 0) {
+        mediaLearned = true;
+        noteImagesUnsupported(accepted.error.code);
+        const notice = renderMediaUnsupported(media.inline);
+        content = [{ type: 'text', text: notice ? `${modelText}\n\n${notice}` : modelText }];
         continue;
       }
       const d = await reportAgentError(key, accepted.error, '消息未被接受', { silent: !!opts.silent });
@@ -14345,7 +14519,7 @@ async function main() {
 
   // waitMs > 0：最多等这么久，等不到返回 { pending: true, messageId }（后台继续取，结果进缓存；不负缓存）。
   // 注意 pending **不是**校验通过：需要确认归属的地方（发送引用）必须把它当成 null。
-  async function resolveReplyInfo(kind, convId, messageId, selfId = null, { waitMs = 0 } = {}) {
+  async function resolveReplyInfo(kind, convId, messageId, selfId = null, { waitMs = 0, maxChars = 200 } = {}) {
     pruneReplyInfoCache();
     const cacheKey = `${kind}:${String(convId)}:${String(messageId)}`;
     const hit = replyInfoCache.get(cacheKey);
@@ -14394,7 +14568,7 @@ async function main() {
       if (forwardIds.length) rememberForwardIds(convKey(kind, convId), forwardIds);
       const info = {
         sender: String(sender ?? ''),
-        text: String(text ?? '').slice(0, 200),
+        text: String(text ?? '').slice(0, maxChars),
         userId: message.sender?.id != null ? String(message.sender.id) : null,
         forwardIds
       };
@@ -14472,29 +14646,15 @@ async function main() {
     return String(event?.sender?.card || event?.sender?.nickname || event?.sender?.id || '未知');
   }
 
-  function appendSocialV2Message(key, sender, textContent, plainContent, quoteTargetIsSelf, isOwner, messageId, media = [], userId = null, forwardIds = [], extra = {}) {
+  function appendSocialV2Message(key, sender, textContent, plainContent, quoteTargetIsSelf, messageId, media = [], userId = null, forwardIds = [], extra = {}) {
     const st = getSocialV2State(key);
     const recentLimit = Number(cfg.socialV2?.context?.recentLimit) || 100;
     const unreadLimit = Number(cfg.socialV2?.context?.unreadLimit) || 30;
-    // 存储层的归一化**不能只留 kind/file/url/faceId**：图片/表情工具
-    // （findMessageMedia → fetchOneBotImage / fetchMediaData）只从这里的产物取字段。
-    // 丢了 emojiId/subType，fetchOneBotImage 的 isSticker 判定为假 ⇒ 市场/收藏表情会先走
-    // 必然失败的 get_image、且 emoji_id 推出的 CDN 兜底整条失效（见 extractMediaFromSegments
-    // 与「部分表情 20 秒超时」的根因）；丢了 summary，模型只看到「[图片1]」而不是「[表情:给你糖吃]」；
-    // kind 被拍平还会让 mface（市场表情）被当成普通图片。
-    const safeMedia = Array.isArray(media) ? media.map((m) => {
-      const kind = m?.kind === 'face' ? 'face' : (m?.kind === 'sticker' ? 'sticker' : 'image');
-      const item = { kind };
-      if (m?.file) item.file = String(m.file);
-      if (m?.url) item.url = String(m.url);
-      if (m?.faceId) item.faceId = String(m.faceId);
-      if (m?.stickerId) item.stickerId = String(m.stickerId);
-      if (m?.packageId) item.packageId = String(m.packageId);
-      if (m?.stickerKey) item.stickerKey = String(m.stickerKey);
-      if (m?.summary) item.summary = String(m.summary);
-      if (m?.subType) item.subType = String(m.subType);
-      return item;
-    }).filter((m) => (m.kind === 'face' ? !!m.faceId : !!(m.file || m.url || m.stickerId))) : [];
+    // 媒体清单的归一化只发生在入站边界（`src/user-side/event.mjs` 的 `mediaOf`）：
+    // 这里存什么就是什么 MediaRef，不再重排字段。图片/表情工具按 `ref` 取数
+    // （`emojiId` 决定要不要先走 CDN、`summary` 决定模型看到的占位文案），
+    // 存储层拍平一次就会让两者同时失效。
+    const mediaRefs = Array.isArray(media) ? media : [];
     const safeForwardIds = (Array.isArray(forwardIds) ? forwardIds : []).map(sanitizeForwardId).filter(Boolean);
     if (safeForwardIds.length) {
       let set = seenForwardIds.get(key);
@@ -14520,7 +14680,9 @@ async function main() {
       botRole: actorForAddress({ owner: cfg.owner, admins: cfg.admins, address: userId != null ? String(userId) : null }),
       // 群身份只对群消息有意义；私聊不写这个字段（模型视图会把空值剥掉）。
       groupRole: extra.groupRole ?? null,
-      text: truncateText(String(textContent), 200),
+      // 入库正文的上限就是详情能读到的上限（limits.messageDetailChars）：
+      // 存得更短，详情端点再怎么放宽也只能看到预览；存得更长，唤醒快照反而被撑大。
+      text: truncateText(String(textContent), cfg.limits.messageDetailChars),
       plain: truncateText(String(plainContent ?? textContent), 200),
       tail: truncateTextTail(String(plainContent ?? textContent), 200),
       quoteTargetIsSelf: !!quoteTargetIsSelf,
@@ -14528,8 +14690,8 @@ async function main() {
       direct: extra.direct ?? null,
 
       isSelf: false,
-      media: safeMedia,
-      hasMedia: safeMedia.length > 0,
+      media: mediaRefs,
+      hasMedia: mediaRefs.length > 0,
       forwardIds: safeForwardIds,
       hasForward: safeForwardIds.length > 0,
       // 补收的消息记原始发送时间，并标上 backfill（AI 读未读时能看到这是断线期间错过、刚补收的）
@@ -14551,7 +14713,7 @@ async function main() {
   }
 
   // 二代拍一拍事件写入最近/未读消息流，让 AI 能看到“谁拍了拍谁/拍了拍我”。
-  function appendSocialV2Poke(key, { sender, userId, targetId, targetIsSelf, isOwner = false, groupId = null, action = '', suffix = '' }) {
+  function appendSocialV2Poke(key, { sender, userId, targetId, targetIsSelf, groupId = null, action = '', suffix = '' }) {
     const st = getSocialV2State(key);
     const recentLimit = Number(cfg.socialV2?.context?.recentLimit) || 100;
     const unreadLimit = Number(cfg.socialV2?.context?.unreadLimit) || 30;
@@ -14570,6 +14732,7 @@ async function main() {
       tail: text,
       kind: 'poke',
       quoteTargetIsSelf: !!targetIsSelf,
+      botRole: actorForAddress({ owner: cfg.owner, admins: cfg.admins, address: userId != null ? String(userId) : null }),
 
       isSelf: false,
       media: [],
@@ -14604,8 +14767,6 @@ async function main() {
         text,
         plain: text,
         quoteTargetIsSelf: false,
-        isOwner: true,
-        ownerLabel: '我',
         isSelf: true,
         time: now + i * 1000
       });
@@ -14807,17 +14968,45 @@ async function main() {
     return before - st.unread.length;
   }
 
+  /**
+   * 唤醒提示词注入多少消息：GET 接口、快照裁剪与默认值共用这一份。
+   * 数值越界由调用方按 `WAKE_INJECT_BOUNDS` 收口，这里只负责取到配置值。
+   */
+  function wakeInjectSettings() {
+    const context = cfg.socialV2?.context ?? {};
+    const pick = (name, fallback) => {
+      const n = Number(context[name] ?? fallback);
+      return Number.isFinite(n) ? n : fallback;
+    };
+    return {
+      wakeMessageLimit: pick('wakeMessageLimit', 12),
+      wakeRecentLimit: pick('wakeRecentLimit', 4),
+      wakeMaxChars: pick('wakeMaxChars', 6000),
+      inlineWakeMessages: context.inlineWakeMessages !== false,
+    };
+  }
+
   function buildWakeSnapshotV2(key) {
     const context = cfg.socialV2?.context ?? {};
     if (context.inlineWakeMessages === false || (!v2ToolEnabled('getUnread') && !v2ToolEnabled('getRecent'))) return null;
     const st = getSocialV2State(key);
-    const bounded = (name, fallback, min, max) => {
+    const settings = wakeInjectSettings();
+    const bounded = (name, fallback) => {
+      const [min, max] = WAKE_INJECT_BOUNDS[name];
       const value = Number(context[name] ?? fallback);
       return Number.isFinite(value) ? Math.min(max, Math.max(min, Math.round(value))) : fallback;
     };
-    const maxChars = bounded('wakeMaxChars', 6000, 500, 20000);
-    const maxUnread = bounded('wakeMessageLimit', 12, 1, 100);
-    const maxRecent = bounded('wakeRecentLimit', 4, 0, 20);
+    const maxChars = bounded('wakeMaxChars', settings.wakeMaxChars);
+    const maxUnread = bounded('wakeMessageLimit', settings.wakeMessageLimit);
+    const maxRecent = bounded('wakeRecentLimit', settings.wakeRecentLimit);
+    if (maxUnread === 0) return {
+      messages: [],
+      recent: [],
+      unreadCount: st.unread.length,
+      includedUnreadCount: 0,
+      readThroughSeq: readThroughSeqV2(st),
+      partial: st.unread.length > 0,
+    };
     const packet = { messages: [], recent: [], unreadCount: st.unread.length, includedUnreadCount: 0, readThroughSeq: readThroughSeqV2(st), partial: st.unread.length > 0 };
     const tryAdd = (field, msg) => {
       const previousThrough = packet.readThroughSeq;
@@ -14945,7 +15134,8 @@ async function main() {
     const callBits = name
       ? `消息里出现「@${name}」、有人叫「${name}」、或引用你的消息，指的都是你 —— 不要当成别人`
       : '被 @、被叫到你的昵称、或引用你的消息，指的都是你 —— 不要当成别人';
-    return `【你的身份】你在 ${platformLabel} 上的昵称是${label}${idText}。${callBits}；群名片可能与昵称不同，at/引用段里带${id ? ` ${id} ` : `你的 ${platformLabel} 号`}就是在叫你。\n\n`;
+    // 身份判据全项目只写这一句：投影后的 who 是唯一判据，群内角色是另一维度。
+    return `【你的身份】你在 ${platformLabel} 上的昵称是${label}${idText}。${callBits}；群名片可能与昵称不同，at/引用段里带${id ? ` ${id} ` : `你的 ${platformLabel} 号`}就是在叫你。消息里的 who 标身份，owner 才是主人；groupRank 是群内角色，两者独立。\n\n`;
   }
 
   // 记忆检索的 query：本轮最后一条「不是自己发的」消息文本（最多 300 字）。
@@ -14966,7 +15156,12 @@ async function main() {
    * 正文归 core-snapshot 块，这里只负责把快照对象序列化成那段话。
    */
   function wakeSnapshotBlock(snapshot) {
-    return `【本次消息快照】\n${JSON.stringify(snapshot)}\n以上消息已提供，无需重复查询；消息里的 botRole 是桥接身份、groupRole 是群身份，两者独立；partial=true 时用 read_messages（op=get_unread_messages）(afterSeq=readThroughSeq) 继续读取。先处理当前消息；回复前如需确认后续补充，用 read_messages（op=wait_for_messages）(purpose="reply") 补足短静默，已安静够久会立即返回，不要先长等。收尾只确认你已处理的 readThroughSeq（本地 seq，非 QQ messageId），传给 conversation_state（op=mark_read） 或 conversation_state（op=set_wake_config） 的 throughSeq；新到消息留待处理。`;
+    const readTail = '收尾只确认你已处理的 readThroughSeq（本地 seq，非 QQ messageId），传给 conversation_state（op=mark_read） 或 conversation_state（op=set_wake_config） 的 throughSeq；新到消息留待处理。';
+    // 只报条数与水位：正文内联被关掉时，模型按需自己取。
+    if (snapshot.messages.length === 0 && (snapshot.recent?.length ?? 0) === 0) {
+      return `【本次消息快照】未读 ${snapshot.unreadCount} 条本次未内联；partial=true 时用 read_messages（op=get_unread_messages）(afterSeq=${snapshot.readThroughSeq}) 读取。${readTail}`;
+    }
+    return `【本次消息快照】\n${JSON.stringify(snapshot)}\n以上消息已提供，无需重复查询；partial=true 时用 read_messages（op=get_unread_messages）(afterSeq=readThroughSeq) 继续读取。先处理当前消息；回复前如需确认后续补充，用 read_messages（op=wait_for_messages）(purpose="reply") 补足短静默，已安静够久会立即返回，不要先长等。${readTail}`;
   }
 
   /**
@@ -15806,7 +16001,7 @@ async function main() {
   // QQ 消息 → DSH prompt
   /**
    * owner 对审批的回复（「通过 #3」/「拒绝 #3」，单个挂起时也接受裸「通过」）。
-   * 只认真实 QQ 消息里 ownerQQ 的回复，且必须在发起审批的同一会话里 —— 模型无法调用这里。
+   * 只认真实 QQ 消息里 owner 的回复，且必须在发起审批的同一会话里 —— 模型无法调用这里。
    * @returns {Promise<boolean>} 是否已作为审批回复处理（处理了就不再交给模型）
    */
   // v0.4.1：DSH 错误统一处理 —— 写日志、QQ 里带错误码；缺凭据/余额不足/模型不可用时私聊提醒 owner（同一错误码 30 分钟一次）。
@@ -15826,33 +16021,117 @@ async function main() {
     return d;
   }
 
+  // 审批决定的唯一收口：校验会话 → 落定状态 → 回执执行体；回执失败时回滚，让 owner 可以重试。
+  async function decideApproval(id, { decision, actor = null, source }) {
+    const entry = ext.approvals.get(id);
+    if (entry === null) return { ok: false, state: 'missing', entry: null };
+    if (entry.state !== 'pending') return { ok: false, state: 'already-settled', entry };
+    if (!isCurrentSession(entry.key, entry.sessionId)) {
+      ext.approvals.markOutdated(entry.id);
+      // 会话已经不在，执行体侧那条请求多半也随之没了：尽力回一次拒绝，失败不再追究。
+      await sendApprovalReceipt(entry, 'rejected').catch(() => {});
+      ext.audit.append('approval.stale_rejected', { id: entry.id, key: entry.key, tool: entry.toolName });
+      return { ok: false, state: 'outdated', entry };
+    }
+    const settled = ext.approvals.decide(entry.id, { decision, actor, source });
+    if (!settled.ok) return settled;
+    try {
+      await sendApprovalReceipt(entry, decision === 'allow' ? 'allowed-once' : 'rejected');
+    } catch (error) {
+      ext.approvals.revert(entry.id);
+      log(`审批 #${entry.id} 回执失败（保留挂起以便重试）:`, error?.message ?? error);
+      return { ok: false, state: 'transport', entry, error };
+    }
+    ext.audit.append('approval.decided', {
+      id: entry.id, key: entry.key, tool: entry.toolName, decision, source, actor, argsKnown: entry.argsKnown,
+    });
+    return { ok: true, state: settled.state, entry };
+  }
+
+  /** 给执行体发一次回执；审批与提问共用，超时后放弃以免卡住调用方。 */
+  async function sendApprovalReceipt(entry, outcome) {
+    await withTimeout(agentPort.respondPermission(permissionRefOf(entry), outcome), 5000, '审批回执');
+  }
+
+  /** 审批被别处结算（agent 应用里点了同意 / 连接断开）：通知同一批接收者，别让人继续等。 */
+  async function notifyApprovalSettled(entry, { why = 'execution-body' } = {}) {
+    const text = why === 'disconnect'
+      ? `⚠️ 审批 #${entry.id}（${entry.toolName}）因与执行体的连接断开而作废，不会执行。`
+      : `✅ 审批 #${entry.id}（${entry.toolName}）已在 agent 侧处理，桥接同步作废，不必再回复。`;
+    for (const target of approvalNotifyTargets(entry.key)) {
+      if (target === ownerPrivateKeyOf()) await sendOwnerDirect(text);
+      else await sendToQQ(target, text);
+    }
+  }
+
+  /**
+   * 执行体自己结算了这次审批（网关的取消帧）。
+   * 状态先落定再通知：重复帧会因为 already-settled 被忽略，不会重复刷消息。
+   */
+  async function handleApprovalCancelled(requestId) {
+    const entry = ext.approvals.list({ state: 'pending' }).find((e) => e.requestId === requestId);
+    if (entry === undefined) return;
+    const r = ext.approvals.resolveExternal(entry.id, 'cancelled');
+    if (!r.ok) return;
+    ext.audit.append('approval.externally_settled', { id: entry.id, key: entry.key, tool: entry.toolName });
+    await notifyApprovalSettled(entry).catch(() => {});
+  }
+
+  /** 事件流断开：执行体侧的等待已经不可达，挂起审批统一作废并通知。 */
+  function cancelApprovalsOnDisconnect() {
+    for (const entry of ext.approvals.list({ state: 'pending' })) {
+      if (ext.approvals.resolveExternal(entry.id, 'cancelled').ok) {
+        void notifyApprovalSettled(entry, { why: 'disconnect' }).catch(() => {});
+      }
+    }
+  }
+
+  /**
+   * QQ 侧的审批回复：适配层把「通过 #3」翻成结构化决定，桥接只负责找到那一条并交给总线。
+   * 返回 false 表示这条消息根本不是审批回复，应继续走普通聊天。
+   */
   async function tryHandleApprovalReply(key, text, actor) {
     const role = typeof actor === 'object' && actor ? actor.role : (actor === true ? 'owner' : 'user');
     if (role !== 'owner' && !(role === 'admin' && actor.can?.('approve'))) return false;
-    const r = ext.approvals.resolveReply(key, text);
-    if (!r) return false;
+    const parsed = parseApprovalReply(text);
+    if (parsed === null) return false;
     const reply = (msg) => (ext.isOwnerPrivateKey(key) ? sendOwnerDirect(msg) : sendToQQ(key, msg));
-    if (!r.ok) {
-      await reply(`⚠️ ${r.error}`);
-      return true;
+
+    const waiting = ext.approvals.pendingOf(key);
+    let entry;
+    if (parsed.id !== null) {
+      entry = ext.approvals.get(parsed.id);
+      if (entry === null) {
+        await reply(`⚠️ 审批 #${parsed.id} 不存在或已处理，不会对任何操作生效。`);
+        return true;
+      }
+      if (entry.key !== key) {
+        await reply(`⚠️ 审批 #${parsed.id} 不属于这个会话。`);
+        return true;
+      }
+      if (entry.state !== 'pending') {
+        await reply(`⚠️ 审批 #${parsed.id} 已处理（${approvalStateLabel(entry.state)}），这条回复不再生效。`);
+        return true;
+      }
+    } else {
+      // 无编号的「通过」只在恰好一条挂起时才有意义；多条时要求带编号，避免猜错。
+      if (waiting.length === 0) return false;
+      if (waiting.length > 1) {
+        await reply(`当前有 ${waiting.length} 个待审批（${waiting.map((e) => `#${e.id}`).join('、')}），请回复「通过 #编号」或「拒绝 #编号」。`);
+        return true;
+      }
+      entry = waiting[0];
     }
-    const entry = r.entry;
-    // 审批必须仍属于「当前有效」的会话：会话已退役/准入或指纹已变化时，旧审批一律作废并回 rejected。
-    if (!isCurrentSession(entry.key, entry.sessionId)) {
-      ext.approvals.complete(entry.id);
-      void cancelPendingEntry({ ...entry, kind: 'approval' }).catch(() => {});
-      ext.audit.append('approval.stale_rejected', { id: entry.id, key, tool: entry.toolName });
+
+    const r = await decideApproval(entry.id, { decision: parsed.decision, actor: role, source: 'qq' });
+    if (r.ok) {
+      await reply(r.state === 'allowed' ? `✅ 已通过审批 #${entry.id}（仅这一次）` : `❌ 已拒绝审批 #${entry.id}`);
+    } else if (r.state === 'outdated') {
       await reply(`⚠️ 审批 #${entry.id} 所属的会话已失效（会话、能力或准入已变化），已作废并拒绝，不会执行。`);
-      return true;
-    }
-    try {
-      await agentPort.respondPermission(permissionRefOf(entry), r.decision);
-      ext.approvals.complete(entry.id);
-      ext.audit.append('approval.decided', { id: entry.id, key, tool: entry.toolName, decision: r.decision, argsKnown: entry.argsKnown, actor: role });
-      await reply(r.decision === 'allowed-once' ? `✅ 已通过审批 #${entry.id}（仅这一次）` : `❌ 已拒绝审批 #${entry.id}`);
-    } catch (error) {
-      log(`处理审批 #${entry.id} 失败（保留挂起以便重试）:`, error?.message ?? error);
-      await reply(`⚠️ 审批 #${entry.id} 回执提交失败，请再回复一次「${r.decision === 'allowed-once' ? '通过' : '拒绝'} #${entry.id}」。`);
+    } else if (r.state === 'already-settled') {
+      await reply(`⚠️ 审批 #${entry.id} 已处理（${approvalStateLabel(r.entry?.state)}），这条回复不再生效。`);
+    } else if (r.state === 'transport') {
+      await reply(`⚠️ 审批 #${entry.id} 回执提交失败，请再回复一次「${parsed.decision === 'allow' ? '通过' : '拒绝'} #${entry.id}」。`);
     }
     return true;
   }
@@ -16233,11 +16512,10 @@ async function main() {
     // v0.3.0 审批：带编号的回复（多个挂起时必须带编号）。
     if (!backfill && await tryHandleApprovalReply(key, plainContent, isOwner)) return;
 
-    // 若该会话有挂起的提问/审批，先当作回答处理（用当前消息自己的文字，不含引用原文）。
-    // 审批只有管理员消息会被消费；群友消息不能因为“审批挂起”而被吞掉，应继续走正常处理。
+    // 挂起表里只剩提问：审批走编号总线，由上面的 tryHandleApprovalReply 消费。
     const p = pending.get(key);
-    if (!backfill && p && (p.kind === 'question' || isOwner)) {
-      await handlePendingAnswer(p, plainContent, key, isOwner);
+    if (!backfill && p && p.kind === 'question') {
+      await handlePendingAnswer(p, plainContent, key);
       return;
     }
 
@@ -16253,7 +16531,7 @@ async function main() {
         } else {
           if (silence.config().options.recordMessages) {
             const sender = displaySenderName(event);
-            appendSocialV2Message(key, sender, textContent, plainContent, quoteTargetIsSelf, isOwner, event.message?.id ?? null, mediaList, senderId || null, mergeForwardIds(extractForwardIds(segments), quotedForwardIds), kind === 'group' && event.sender?.role ? { groupRole: event.sender.role } : {});
+            appendSocialV2Message(key, sender, textContent, plainContent, quoteTargetIsSelf, event.message?.id ?? null, mediaList, senderId || null, mergeForwardIds(extractForwardIds(segments), quotedForwardIds), kind === 'group' && event.sender?.role ? { groupRole: event.sender.role } : {});
             if (directed) getSocialV2State(key).silenceMissedDirect = true;
           }
           appendActivity(`${key}（${silenceReason(sw)}）${isOwner ? '管理员' : '群友 ' + senderId}：${textContent.slice(0, 80)}`);
@@ -16269,7 +16547,7 @@ async function main() {
         const directed = kind === 'private' || quoteTargetIsSelf || atSelf;
         if (roleState.silent.recordMessages !== false) {
           const sender = displaySenderName(event);
-          appendSocialV2Message(key, sender, textContent, plainContent, quoteTargetIsSelf, isOwner, event.message?.id ?? null, mediaList, senderId || null, mergeForwardIds(extractForwardIds(segments), quotedForwardIds), kind === 'group' && event.sender?.role ? { groupRole: event.sender.role } : {});
+          appendSocialV2Message(key, sender, textContent, plainContent, quoteTargetIsSelf, event.message?.id ?? null, mediaList, senderId || null, mergeForwardIds(extractForwardIds(segments), quotedForwardIds), kind === 'group' && event.sender?.role ? { groupRole: event.sender.role } : {});
         }
         if (directed) getSocialV2State(key).manualSilenceMissedDirect = true;
         appendActivity(`${key}（手动静默）${isOwner ? '管理员' : '群友 ' + senderId}：${textContent.slice(0, 80)}`);
@@ -16280,7 +16558,7 @@ async function main() {
       markManualSilencePass(key);
     }
 
-    // 控制类话语：仅管理员（ownerQQ）可下达；群友触发直接拦截
+    // 控制类话语：仅 owner 可下达；群友触发直接拦截
     if (!isOwner && /进入角色扮演|退出角色扮演|切换角色|设置角色|改角色|换角色|关闭角色扮演|开启角色扮演/.test(plainContent)) {
       await sendToQQ(key, '角色切换仅管理员可在管理端操作，群内不支持。');
       return;
@@ -16332,7 +16610,7 @@ async function main() {
         plainContent,
         triggers: { keywords: behavior.wake.keyword },
       });
-      appendSocialV2Message(key, sender, textContent, plainContent, quoteTargetIsSelf, isOwner, event.message?.id ?? null, mediaList, senderId || null, mergeForwardIds(extractForwardIds(segments), quotedForwardIds), { ...(backfill ? { time: backfill.timeMs, backfill: true } : {}), ...(kind === 'group' && event.sender?.role ? { groupRole: event.sender.role } : {}), ...(direct ? { direct } : {}) });
+      appendSocialV2Message(key, sender, textContent, plainContent, quoteTargetIsSelf, event.message?.id ?? null, mediaList, senderId || null, mergeForwardIds(extractForwardIds(segments), quotedForwardIds), { ...(backfill ? { time: backfill.timeMs, backfill: true } : {}), ...(kind === 'group' && event.sender?.role ? { groupRole: event.sender.role } : {}), ...(direct ? { direct } : {}) });
       if (backfill?.tooOld) {
         appendActivity(`${key} 补收（太旧，只记下不唤醒）：${textContent.slice(0, 80)}`);
         return;
@@ -16382,8 +16660,8 @@ async function main() {
     }
   }
 
-  // 回答挂起的提问/审批
-  async function handlePendingAnswer(p, answerText, key, isOwner = false) {
+  // 回答挂起的提问
+  async function handlePendingAnswer(p, answerText, key) {
     if (p.kind === 'question') {
       const answers = [];
       for (const q of p.questions) {
@@ -16403,34 +16681,6 @@ async function main() {
       } catch (error) {
         log('回答问题失败（保留挂起以便重试）:', error.message);
         await sendToQQ(key, '⚠️ 回答提交失败，请再回复一次。');
-      }
-      return;
-    }
-    if (p.kind === 'approval') {
-      if (!isOwner) {
-        await sendToQQ(key, '审批仅管理员可操作');
-        return;
-      }
-      const t = answerText.trim().toLowerCase();
-      let outcome = null;
-      for (const w of APPROVE_WORDS) if (t === w) outcome = 'allowed-once';
-      for (const w of REJECT_WORDS) if (t === w) outcome = 'rejected';
-      if (!outcome) {
-        await sendToQQ(key, '请回复「通过」或「拒绝」来决定这个审批');
-        return;
-      }
-      try {
-        const { raw: receipt } = await agentPort.respondPermission(
-          permissionRefOf(p),
-          outcome,
-        );
-        log(`已处理审批 (${key}): ${outcome}`, receipt);
-        await sendToQQ(key, outcome === 'allowed-once' ? '✅ 已通过审批' : '❌ 已拒绝审批');
-        // 只有回执成功才移除挂起，且必须仍是同一个挂起（防止期间被新请求覆盖）
-        if (pending.get(key) === p) pending.delete(key);
-      } catch (error) {
-        log('处理审批失败（保留挂起以便重试）:', error.message);
-        await sendToQQ(key, '⚠️ 审批回执提交失败，请再回复一次「通过」或「拒绝」。');
       }
       return;
     }
@@ -16465,7 +16715,6 @@ async function main() {
       userId: senderId,
       targetId: targetId || null,
       targetIsSelf: event.notice?.detail?.selfInvolved === true,
-      isOwner: isOwnerAuthor(senderId),
       groupId: kind === 'group' ? id : null,
       action: event.notice?.detail?.action,
       suffix: event.notice?.detail?.suffix
@@ -16939,9 +17188,11 @@ async function main() {
           } else if (event.kind === 'permission') {
             if (!key) continue;
             if (!isCurrentSession(key, event.sessionId)) { await cancelPendingEntry({ ...event, kind: 'approval' }); continue; }
-            // 审批进入编号登记表（多个并发互不覆盖），并绑定 callId 对应的实际参数。
-            const { entry, duplicate } = ext.approvals.register({
-              key, sessionId: event.sessionId, requestId: event.requestId,
+            // 审批进总线（多个并发互不覆盖），并绑定 callId 对应的实际参数。
+            const { entry, duplicate } = ext.approvals.open({
+              sessionKey: key, sessionId: event.sessionId,
+              ref: { instance: agentPort.id, requestId: event.requestId },
+              requestId: event.requestId,
               toolName: event.name, callId: event.callId, reason: event.reason,
             });
             if (duplicate) continue;
@@ -16952,6 +17203,8 @@ async function main() {
               if (target === ownerPrivateKeyOf()) await sendOwnerDirect(msgText);
               else await sendToQQ(target, msgText);
             }
+          } else if (event.kind === 'approval-cancelled') {
+            await handleApprovalCancelled(event.requestId);
           }
         }
         // 流正常关闭（服务端主动断开）不会抛错。以前这里什么都不打，日志看起来
@@ -16962,6 +17215,7 @@ async function main() {
       } finally {
         // WebSocket 正常关闭和异常中断都会走到这里；必须清掉旧 turn 相关状态，
         // 否则重连后旧 collector/标记残留会导致回复重复累加或误判。
+        cancelApprovalsOnDisconnect();
         collectors.clear(); // 清除旧 turn collector，避免重连后残留导致重复累加
         social.silentTurns.clear(); // 清除未消费的摘要静默名额，避免重连后吞掉正常回复
         sendToolSucceededSessions.clear();
@@ -17002,6 +17256,42 @@ async function main() {
     accessToken: cfg.userPlatform.accessToken || undefined,
     reconnect: true
   });
+
+  /**
+   * 媒体管线的运行时：注册表（取数/处理/投递组件）+ 落盘缓存。
+   *
+   * 注册表里只放「桥接自己知道怎么取」的组件；处理与投递组件由后续批次补齐。
+   * 缓存目录固定 `state/media-cache`，过期由唤醒路径与这里顺手清理。
+   */
+  function mediaRuntime() {
+    if (mediaRuntimeState) return mediaRuntimeState;
+    const registry = createMediaRegistry({
+      transformers: [
+        // 端点留空时不注册：配置里写 transcribe 会在保存阶段被拒，而不是「配了但没人干活」。
+        transcribeTransformer({ settings: () => cfg.media?.transformers?.whisper ?? {} }),
+      ],
+      resolvers: [
+        qqResolver({
+          getImage: (args) => bot.getImage(args),
+          fetchBuffer: (url, maxBytes) => safeFetchBuffer(url, maxBytes),
+          readLocalFile: (file) => {
+            try {
+              if (!isSafeLocalMediaPath(file) || !fs.existsSync(file)) return null;
+              return { bytes: fs.readFileSync(file) };
+            } catch {
+              return null;
+            }
+          },
+        }),
+        httpResolver({ fetchBuffer: (url, maxBytes) => safeFetchBuffer(url, maxBytes) }),
+      ],
+      renderers: [dshImageRenderer()],
+    });
+    const cache = createMediaCache({ dir: path.join(STATE_DIR, 'media-cache') });
+    mediaRuntimeState = { registry, cache };
+    void cache.sweep({ days: cfg.media.cache.days }).catch(() => {});
+    return mediaRuntimeState;
+  }
 
   // ── 入站（C3 / P3）：一条实例一条管线 ──────────────────────────────
   // 一个实例 = 「平台 + 账号」，即 `platforms.users.<id>` 里的每一条。以前这里只有

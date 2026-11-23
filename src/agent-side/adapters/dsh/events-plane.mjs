@@ -247,6 +247,21 @@ export function createDshEventPlane({ getClient, approvals }) {
   }
 
   /**
+   * 取消帧 → 归一事件。
+   *
+   * 网关在请求被任何一方结算后补发取消帧，帧里只有 `eventId`，没有类别与会话。
+   * 类别与会话从挂起表反查，查不到就丢掉——那说明本次连接从没见过这条请求。
+   */
+  function cancelEvent(frame) {
+    const requestId = clean(frame.requestId ?? frame.eventId);
+    if (!requestId) return null;
+    const waiting = approvals.get(requestId);
+    if (waiting === undefined) return null;
+    approvals.delete(requestId);
+    return { kind: 'approval-cancelled', sessionId: waiting.sessionId ?? '', requestId };
+  }
+
+  /**
    * 事件流：`client.events.mux()` 的 wire 帧在这里翻成归一事件。
    *
    * `onOpen` 原样透传（调用方据此知道「可以开始投递了」）；生成器收尾时清空挂起表——
@@ -264,6 +279,9 @@ export function createDshEventPlane({ getClient, approvals }) {
           for (const event of sessionEvents(frame.sessionId, frame.event)) yield event;
         } else if (frame.type === 'approval/requested' || frame.type === 'question/requested') {
           const translated = requestEvent(frame);
+          if (translated) yield translated;
+        } else if (frame.type === 'approval/cancelled') {
+          const translated = cancelEvent(frame);
           if (translated) yield translated;
         } else if (frame.type === 'stream/error') {
           yield { kind: 'notice', sessionId: '', notice: 'stream-error', error: frame.error };

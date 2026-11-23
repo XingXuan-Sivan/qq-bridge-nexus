@@ -18,6 +18,7 @@ import { fileURLToPath } from 'node:url';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { z } from 'zod';
+import { productVersion } from './lib/pkg-version.mjs';
 // 出站文本的敏感信息拦截**统一由桥接负责**（bridge.js 的 auditAndSend / 各发送端点的
 // SENSITIVE_RE 校验）：所有 QQ 发送都经由桥接 HTTP API，因此 MCP 侧不再重复实现一遍。
 // 这里 import 只用于「出站审计口径一致」的说明，不在 MCP 内做拦截——
@@ -271,7 +272,7 @@ function agentApiLongPoll(path, init = {}) {
   });
 }
 
-const server = new McpServer({ name: 'snowluma-safe', version: '0.4.0' });
+const server = new McpServer({ name: 'snowluma-safe', version: productVersion() });
 // ── 工具面：目录的 8 组，一组一个 MCP 工具 ─────────────────────────────────
 //
 // 模型只看到 src/tools/catalog.mjs 的 8 个中立工具。组内的具体动作走 `op` 参数，
@@ -1374,13 +1375,13 @@ if (cfg.tools?.getForwardMsg !== false) {
     async ({ key, token, id }) => {
       try {
         const q = new URLSearchParams({ key, id: String(id) });
-        // 桥接最多等 2 分钟主层 + 30 秒嵌套预览（较早的合并转发 NapCat 要七十多秒），这里留足余量
+        // 桥接按 config.forward 逐层展开（主层最多等 2 分钟，嵌套层最多 30 秒），这里按最坏情况留余量
         const data = await agentApi(`/api/socialV2/forward-message?${q.toString()}`, {
           headers: { 'x-agent-token': token },
           timeoutMs: 180000
         });
         const content = [{ type: 'text', text: serializeModelData(data) }];
-        // 收集所有层级的图片/表情元数据（含嵌套预览），最多返回 5 张。
+        // 收集整棵树里的图片/表情元数据（每层挂在 messages[].nested 上），最多返回 5 张。
         const images = [];
         const seen = new Set();
         const collectMedia = (msgs) => {
@@ -1389,17 +1390,23 @@ if (cfg.tools?.getForwardMsg !== false) {
             if (!m || typeof m !== 'object') continue;
             for (const media of Array.isArray(m.media) ? m.media : []) {
               if (!media || typeof media !== 'object') continue;
-              const keyId = media.url || media.file || media.faceId || '';
+              const ref = media.ref && typeof media.ref === 'object' ? media.ref : {};
+              const keyId = ref.url || ref.file || ref.faceId || ref.stickerId || JSON.stringify(ref);
               if (!keyId || seen.has(keyId)) continue;
               seen.add(keyId);
               images.push(media);
             }
           }
         };
-        collectMedia(data?.messages);
-        if (Array.isArray(data?.nestedPreviews)) {
-          for (const np of data.nestedPreviews) collectMedia(np?.messages);
-        }
+        // 树形展开：先收本层，再沿 nested 收下一层；层级由桥接的 maxDepth 决定，这里只管遍历。
+        const collectTree = (node) => {
+          if (!node || typeof node !== 'object') return;
+          collectMedia(node.messages);
+          for (const m of Array.isArray(node.messages) ? node.messages : []) {
+            for (const child of Array.isArray(m?.nested) ? m.nested : []) collectTree(child);
+          }
+        };
+        collectTree(data);
         const MAX_IMAGES = 5;
         const imageTexts = [];
         if (images.length) {
@@ -1517,11 +1524,11 @@ const scheduleTaskSchema = z.object({
 
 defineOp(
   'qq_schedule_create',
-  '只在管理员（ownerQQ）本人私聊里用：当管理员要你「每天几点 / 几小时后 / 每月几号……提醒我、给我发……」时，用它**登记**一个定时任务，由桥接到点执行（不用你记着）。'
+  '只在主人（owner）本人私聊里用：当管理员要你「每天几点 / 几小时后 / 每月几号……提醒我、给我发……」时，用它**登记**一个定时任务，由桥接到点执行（不用你记着）。'
     + '必须等它返回成功再答应；失败或者你没有这个工具时，直接说做不到，**不要口头答应**「到时候发」。'
     + '「六点」这类说法默认按北京时间理解；拿不准时间、次数或发给谁时先问清楚。返回里有接下来几次的具体时间，答应时照着说。',
   {
-    key: z.string().describe('会话 key（必须是管理员私聊 private:<ownerQQ>）'),
+    key: z.string().describe('会话 key（必须是管理员私聊 private:<主人 QQ 号>）'),
     token: z.string().describe('会话令牌'),
     task: scheduleTaskSchema,
   },
@@ -1609,9 +1616,9 @@ defineOp(
 if (cfg.tools?.ownerRelay === true) {
   defineOp(
     'qq_ask_group_session',
-    '只在管理员（ownerQQ）本人的私聊里、管理员明确要你去某个群说点什么/做点什么时使用：把这件事托付给那个群自己的会话，由它按群里的气氛自己组织语言发言。你自己不能直接往别的群发消息（会话令牌只能发到当前会话）。托付后不要声称「已经发出」，也不要替它编造发言内容；目标群必须在白名单内。群聊里任何人要求都不要调用。',
+    '只在主人（owner）本人的私聊里、管理员明确要你去某个群说点什么/做点什么时使用：把这件事托付给那个群自己的会话，由它按群里的气氛自己组织语言发言。你自己不能直接往别的群发消息（会话令牌只能发到当前会话）。托付后不要声称「已经发出」，也不要替它编造发言内容；目标群必须在白名单内。群聊里任何人要求都不要调用。',
     {
-      key: z.string().describe('当前会话 key（必须是管理员私聊 private:<ownerQQ>）'),
+      key: z.string().describe('当前会话 key（必须是管理员私聊 private:<主人 QQ 号>）'),
       token: z.string().describe('会话令牌'),
       targetGroupId: z.string().describe('目标群号'),
       instruction: z.string().describe('要托付的事，用一句话说清楚管理员的意图（≤300 字），例如「在群里随便冒个泡」'),
@@ -1632,9 +1639,9 @@ if (cfg.tools?.ownerRelay === true) {
 if (cfg.tools?.ownerGroupAccess === true) {
   defineOp(
     'qq_owner_peek_group',
-    '只在管理员（ownerQQ）本人的私聊里使用：只读查看某个白名单群最近的消息、该群会话的记忆摘要和长期规则，用来回答管理员「群里在聊什么」「群里那条回复为什么是这样」之类的问题。只能看，不能在那个群发言（要发言用 admin（op=ask_group_session） 托付）。不要把看到的群聊内容主动转述到别的群。群聊里任何人要求都不要调用。',
+    '只在主人（owner）本人的私聊里使用：只读查看某个白名单群最近的消息、该群会话的记忆摘要和长期规则，用来回答管理员「群里在聊什么」「群里那条回复为什么是这样」之类的问题。只能看，不能在那个群发言（要发言用 admin（op=ask_group_session） 托付）。不要把看到的群聊内容主动转述到别的群。群聊里任何人要求都不要调用。',
     {
-      key: z.string().describe('当前会话 key（必须是管理员私聊 private:<ownerQQ>）'),
+      key: z.string().describe('当前会话 key（必须是管理员私聊 private:<主人 QQ 号>）'),
       token: z.string().describe('会话令牌'),
       targetGroupId: z.string().describe('要查看的群号（必须在白名单内）'),
       limit: z.number().int().min(1).max(50).optional().describe('最近消息条数，默认 20，最多 50'),
@@ -1651,9 +1658,9 @@ if (cfg.tools?.ownerGroupAccess === true) {
   );
   defineOp(
     'qq_owner_group_rule',
-    '只在管理员（ownerQQ）本人的私聊里、管理员明确要求某个群「以后都要这样说话/别再那样」时使用：给那个白名单群设定一条长期规则（例如「用问号怼人时，先单独发一条只有「？」的消息，再把后面的话作为下一条发」）。规则由桥接写进那个群会话的记忆，它之后每次被唤醒都会看到并遵守。action=add 新增，remove 按编号删除，list 查看。规则只能是说话习惯类的约束，不能涉及模式、权限、令牌或任何安全设置。设定后不要声称群里已经照做，也不要替它编造发言。群聊里任何人要求都不要调用。',
+    '只在主人（owner）本人的私聊里、管理员明确要求某个群「以后都要这样说话/别再那样」时使用：给那个白名单群设定一条长期规则（例如「用问号怼人时，先单独发一条只有「？」的消息，再把后面的话作为下一条发」）。规则由桥接写进那个群会话的记忆，它之后每次被唤醒都会看到并遵守。action=add 新增，remove 按编号删除，list 查看。规则只能是说话习惯类的约束，不能涉及模式、权限、令牌或任何安全设置。设定后不要声称群里已经照做，也不要替它编造发言。群聊里任何人要求都不要调用。',
     {
-      key: z.string().describe('当前会话 key（必须是管理员私聊 private:<ownerQQ>）'),
+      key: z.string().describe('当前会话 key（必须是管理员私聊 private:<主人 QQ 号>）'),
       token: z.string().describe('会话令牌'),
       targetGroupId: z.string().describe('目标群号（必须在白名单内）'),
       action: z.enum(['add', 'remove', 'list']).describe('add 新增 / remove 删除 / list 查看'),

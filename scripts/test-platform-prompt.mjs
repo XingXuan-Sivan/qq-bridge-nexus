@@ -43,7 +43,7 @@ test('platform prompt is layered: hard rules stay resident, low-frequency ops st
   assert.equal(parsed.segmented, true);
 
   // 每轮都在的硬规则与安全边界：不能掉进按需层，否则「省 token」会变成「安全约束消失」。
-  for (const heading of ['【QQ 场景规则】', '【认人：只认 QQ 号】', '【模式切换只能由管理员确认】', '【发送与汇报禁令']) {
+  for (const heading of ['【QQ 场景规则】', '【认人：只认 QQ 号】', '【发送与汇报禁令']) {
     assert.ok(parsed.sections.resident.includes(heading), `resident 层缺 ${heading}`);
   }
   // 高频原语进 boot：每轮都可能用到，靠首轮整段给一次 + 台账重投。

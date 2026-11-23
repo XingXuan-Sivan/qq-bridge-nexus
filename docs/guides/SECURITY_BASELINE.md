@@ -32,7 +32,7 @@
 | 全局准入 | `src/session/access.mjs` + `state/sessions/defaults.json` | 被动/主动各一条名单 `{mode:'allow'|'deny',entries}`；白名单默认拒绝、黑名单默认允许；空名单白=全拒、黑=全允；唯一真相源，不在档案或 `config.json` 里另存 |
 | 准入接入 | `resolveAccess(axis, key)` | 会话 key 统一 `qq:group:<id>`/`qq:private:<id>`；入站/调度/唤醒/跨会话发送/语音/MCP 群工具都读同一份；管理命令与审批走独立通道，不受名单影响 |
 | 配置失败 | `loadConfig()` | `config.json` 缺失/解析失败 → **fail-fast 退出**（不是"用默认值继续跑"） |
-| 管理员识别 | `handleIncoming()` | `String(event.user_id) === String(cfg.ownerQQ ?? '')`；未配置 `ownerQQ` 时启动日志明确告警（审批/管理命令/封闭 agent 全部不可用） |
+| 管理员识别 | `isOwnerAuthor()` / `actorForAddress()` | 按结构化地址（平台 + 账号 + id）比对；未配置 `owner` 时启动日志明确告警（审批/管理命令/封闭 agent 全部不可用） |
 
 ### 2. 工具面（agent 能做什么）
 
@@ -72,7 +72,7 @@
 
 ### 4.1 公网暴露（内网穿透 / 反代）的前置条件
 
-控制台令牌是**管理端全权**：能改配置、重置账本、重启桥接、审批敏感操作。把 3111 或 3099 暴露到公网前，必须同时满足：
+控制台令牌是**管理端全权**：能改配置、重置账本、重启桥接，也能通过 `POST /api/approvals/:id/decide` 决定挂起审批（与 owner 在 QQ 里回复等价，第一个决定生效）。把 3111 或 3099 暴露到公网前，必须同时满足：
 
 1. **TLS 终结**：穿透侧或反代必须提供 HTTPS。桥接自身不终结 TLS，明文下令牌就是明文。配置 `access.publicScheme: "https"` 后 cookie 会带 `Secure` 并要求 `__Host-` 前缀，浏览器也不会再把令牌回传到 http。
 2. **域名白名单** + 不要通配：`access.publicHosts` 逐条登记，避免被接管的子域带来全站入口。
@@ -172,7 +172,7 @@ node --check src/bridge.js  # 语法门禁（大文件改动后必跑）
 安全专项必须覆盖（缺一不可）：
 
 - [x] 白名单/黑名单/空白名单 fail-closed（含单复数与字符串/数字两种写法）
-- [x] 管理命令与审批回复只对 `private:<ownerQQ>` 生效；群里的管理类命令被拒并回固定提示
+- [x] 管理命令与审批回复只对 owner 的私聊会话生效；群里的管理类命令被拒并回固定提示
 - [x] 预设清单不可用时**拒绝**建群聊会话（不回退到默认预设）
 - [x] agent token 无法访问任何管理端点；空 agent token 被拒
 - [x] 控制台伪造 `Host` 被拒；错令牌（含错长度、大小写、尾空格）被拒

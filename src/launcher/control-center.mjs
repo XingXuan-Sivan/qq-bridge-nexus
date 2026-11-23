@@ -697,7 +697,7 @@ export async function startControlCenter({ open = true, port: portOverride = nul
       }
       case 'approvals': {
         const r = await bridgeApi('/api/admin/status').catch((e) => ({ approvals: [], error: e.message }));
-        say(r.error ? r.error : (r.approvals?.length ? r.approvals.map((x) => `#${x.id} ${x.key} ${x.toolName}`).join('\n') : '没有待审批（审批只能由 owner 在 QQ 里回复「通过 #编号」）'));
+        say(r.error ? r.error : (r.approvals?.length ? r.approvals.map((x) => `#${x.id} ${x.key} ${x.toolName}`).join('\n') : '没有待审批（可用控制台「会话与审批」页或 QQ 回复「通过 #编号」）'));
         return { ok: true };
       }
       case 'audit': {

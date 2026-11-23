@@ -86,7 +86,7 @@ export function noteVisibleIn(note, convKey, personId, policy) {
  * 生成「当前会话可见的人物视图」。返回结构化对象（给工具）和一段文本（给唤醒提示词）。
  * person 为 people.js 的记录；返回 null 表示不应注入任何内容。
  */
-export function buildPersonView(person, convKey, continuityCfg = {}, { maxNotes = 6, now = Date.now() } = {}) {
+export function buildPersonView(person, convKey, continuityCfg = {}, { maxNotes = 6, now = Date.now(), who = null } = {}) {
   if (!person) return null;
   const m = parseKey(String(convKey));
   if (!m) return null;
@@ -149,6 +149,7 @@ export function buildPersonView(person, convKey, continuityCfg = {}, { maxNotes 
     pinned: !!n.pinned,
     reportedBy: n.reportedBy ?? null,
   }));
+  view.who = who;
   view.text = renderPersonLine(view, now);
   return view;
 }
@@ -160,6 +161,8 @@ function renderPersonLine(view, now) {
   const bits = [];
   const name = view.names.currentCard || view.names.preferredName || view.names.nickname || '（无名）';
   bits.push(`${name}（id ${view.userId}）`);
+  if (view.who === 'owner') bits.push('主人');
+  else if (view.who === 'admin') bits.push('管理员');
   if (view.names.preferredName && view.names.preferredName !== name) bits.push(`称呼「${view.names.preferredName}」`);
   bits.push(ACQ_TEXT[view.acquaintance] ?? view.acquaintance);
   if (view.here?.cardHistory?.length > 1) bits.push(`本会话曾用名 ${view.here.cardHistory.slice(0, -1).join('/')}`);
@@ -177,11 +180,11 @@ function renderPersonLine(view, now) {
  * 给唤醒提示词拼「在场人物」小节：只含本轮消息里出现的发言者（按需注入），有字数上限。
  * @param {Array<object>} persons people 记录
  */
-export function renderPeopleBlock(persons, convKey, continuityCfg = {}, { maxPeople = 8, maxChars = 1500, now = Date.now() } = {}) {
+export function renderPeopleBlock(persons, convKey, continuityCfg = {}, { maxPeople = 8, maxChars = 1500, now = Date.now(), whoOf = null } = {}) {
   const lines = [];
   let total = 0;
   for (const p of persons.slice(0, maxPeople)) {
-    const v = buildPersonView(p, convKey, continuityCfg, { now });
+    const v = buildPersonView(p, convKey, continuityCfg, { now, who: typeof whoOf === 'function' ? whoOf(p.qq) : null });
     if (!v) continue;
     if (total + v.text.length > maxChars) break;
     lines.push(v.text);

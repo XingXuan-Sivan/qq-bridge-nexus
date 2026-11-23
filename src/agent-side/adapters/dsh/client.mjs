@@ -859,8 +859,17 @@ export class NodeApiClient extends AbstractApiClient {
               });
             }
             // 其他 emit/waterfall 事件当前桥接不需要，保持忽略。
+          } else if (value.type === 'cancel' && typeof value.eventId === 'string') {
+            // 网关在同一次请求被任何一方结算后，会向其余收到过它的 client 补发取消帧。
+            // 这正是「用户在 agent 应用里同意了，桥接还挂着等超时」的解法：把它当终态处理。
+            enqueue({
+              kind: 'frame',
+              envelope: {
+                rpcId: value.eventId,
+                payload: { type: 'approval/cancelled', requestId: value.eventId }
+              }
+            });
           }
-          // emit/cancel 帧忽略
         } else if (sessionId && msg.value?.type === 'event') {
           enqueue({
             kind: 'frame',

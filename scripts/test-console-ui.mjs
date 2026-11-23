@@ -1843,7 +1843,7 @@ try {
     await page.click('#platformModelSave');
     const saved = await savedPromise;
     assert.equal(saved.status(), 200);
-    assert.deepEqual(saved.request().postDataJSON(), { provider: 'example-cloud', model: 'example-reasoner', reasoningEffort: 'medium', vision: 'auto' });
+    assert.deepEqual(saved.request().postDataJSON(), { provider: 'example-cloud', model: 'example-reasoner', reasoningEffort: 'medium' });
     const boxes = await page.evaluate(() => window.__boxTexts);
     assert.ok(boxes.some((text) => text.includes('切换第三方提供方')), `切第三方应先弹确认，实际 ${JSON.stringify(boxes)}`);
     // 写成功后重拉注册表：卡片重画成刚写进去的那一份配置。
@@ -1892,7 +1892,7 @@ try {
       await page.click('#platformModelSave');
       const saved = await savedPromise;
       assert.equal(saved.status(), 200, '目录不可用不阻塞保存');
-      assert.deepEqual(saved.request().postDataJSON(), { provider: 'deepseek-official', model: 'deepseek-v4-pro', reasoningEffort: 'high', vision: 'auto' });
+      assert.deepEqual(saved.request().postDataJSON(), { provider: 'deepseek-official', model: 'deepseek-v4-pro', reasoningEffort: 'high' });
       assert.deepEqual((await saved.json()).warnings, ['模型未校验：目录不可用']);
       await page.waitForFunction(() => (window.__modelMsg || []).some((text) => /模型未校验/.test(text)), null, { timeout: 5000 });
       // 改回原值，别把演示目录的状态留给后面的用例。

@@ -254,6 +254,11 @@ test('DSH：核心动词落到正确的 RPC 上', async () => {
   await port.prompt({ sessionId: 's1' }, { content: [], requestId: 'r1' });
   assert.equal(of('sessions.prompt')[1].args[0].requestId, 'r1');
 
+  // 图片 part 原样下发：宿主把 `{ type: 'image' }` 升格成附件，桥接不改写形状。
+  const imagePart = { type: 'image', mediaType: 'image/png', data: 'iVBORw0KGgo=', name: 'a.png' };
+  await port.prompt('s1', { content: [{ type: 'text', text: '看这张' }, imagePart] });
+  assert.deepEqual(of('sessions.prompt')[2].args[0].content, [{ type: 'text', text: '看这张' }, imagePart]);
+
   await port.cancel({ instance: 'dsh', sessionId: 's9' });
   assert.equal(of('stopSessionWork')[0].args[0], 's9');
 
@@ -292,6 +297,18 @@ test('DSH：prompt 返回中立受理形状（平台信封不外泄）', async (
   assert.equal(refused.isCommand, false);
   assert.equal(refused.commandText, '');
   assert.deepEqual(refused.error, { code: 'session/not-found', message: 'gone' });
+
+  // 3b. 模型不支持图片：错误码原样保留 —— 桥接据此学习「这个模型看不了图」。
+  const { client: noVision } = fakeClient({
+    sessions: {
+      prompt: async () => ({
+        result: { ok: false, error: { code: 'MODEL_DOES_NOT_SUPPORT_IMAGES', message: 'Model "m" does not support image input.' } },
+      }),
+    },
+  });
+  const blind = await createDshPort({ client: noVision }).prompt('s1', { content });
+  assert.equal(blind.ok, false);
+  assert.equal(blind.error.code, 'MODEL_DOES_NOT_SUPPORT_IMAGES');
 
   // 4. 形状不认识：显式失败，不静默当成功。
   const { client: weird } = fakeClient({ sessions: { prompt: async () => ({}) } });

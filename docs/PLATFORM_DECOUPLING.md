@@ -97,9 +97,9 @@
 | 数据迁移脚本 | `sessions.json` 迁移脚本 | **不做** | 新文法是旧文法的超集，`qq:group:123` 原样可读、`group:123` 由 `legacyToKey` 读出，没有数据需要改写 |
 | id 数值归一 | 不做数字校验 | 纯数字 id 去前导零（`0456` → `456`），仍不做 `Number()` 转换 | 旧实现用 `Number()` 归一，去掉会破坏"限频/定时按 key 相等判同一会话"；但保留 `Number()` 又会截断超 2^53 的群号 |
 | owner 形态校验（B3） | 沿用 `QQ_RE = /^[1-9]\d{4,11}$/` | **移除**，只校验地址结构（非空、分离出 platform/account/id、必须 direct） | 该正则隐式绑定 QQ 号段；微信 / Telegram 的 id 形态各不相同。平台 id 的形态规则应由 B5 的平台能力声明提供 |
-| `cfg.ownerQQ` 去留（B3） | 直接删除 | 保留为**派生视图**（仅当 owner 落在本进程平台、无 account、纯数字时回落为 number） | 旧控制台、插件、日志仍有读 `ownerQQ` 的调用；唯一的真相是 `cfg.owner`，派生值在 `loadConfig` / `noteOwnerChange` / `/api/whitelist` 三处统一计算 |
+| `cfg.ownerQQ` 去留（B3） | 直接删除 | **已删除**：配置只读 `owner`，内存里不再派生 `ownerQQ`，读取点一律走 `cfg.owner` | 派生视图是一条会慢慢分叉的第二真相；身份判定与展示现在只有结构化 `owner` 一个来源 |
 | 裸 id 的归属（B3） | 全局唯一裸 id | 裸 id 只在**本进程平台且同账号**下解释；换平台或换账号的同号是不同人 | 多账号下 `qq@napcat:10001` 与 `qq@snowluma:10001` 是两个账号，不按 id 混同 |
-| `ownerQQ` DOM id（B3） | —— | 控制台字段与 `/api/whitelist` 的键改为 `owner`；`ownerQQ` 移入 `console-ui-retired-ids.json` | 接口仍接受 `ownerQQ` 作为回退（旧脚本、旧前端不炸），但新前端只发 `owner` |
+| `ownerQQ` DOM id（B3） | —— | 控制台字段与 `/api/whitelist` 的键改为 `owner`；接口不再接受 `ownerQQ` | 不留兼容层：旧键在任何入口都不再合法，写错会在启动或请求时报错而不是被悄悄忽略 |
 | 映射落点（B4） | 内核 `src/admin/` 里的常量表 | 拆成三层：`src/agent-side/runtime-registry.mjs`（中立注册表，零平台名）+ `src/agent-side/builtin.mjs`（唯一装配点）+ `profiles/agent-platforms/dsh/adapters/runtime.mjs`（映射与能力声明的权威源） | 让 `src/admin/*` 直接 import `profiles/agent-platforms/dsh/` 会让内核反向依赖具体平台，违反 §7.2；注册表同时把 B5 的 AgentPlatform 接口提前落地 |
 | preset 名（B4） | `chat / readonly / workspace / full` | 按上述改名（旧 `qq-chat` / `qq-chat-v2` / `qq-agent-*`），另留 `AGENT_PRESET_ALIASES` 读入归一 | 改名是硬约束（§3.5），但旧 `config.json`、旧 profile 不该因一次升级就报错；归一放在 `loadConfig`、`resolveLevelPlan` 的 `presetIds`、`agentPresetLevel` 反查三处 |
 | bundle 包名（B4） | 一并去前缀 | **不改**：`artifacts/dsh/qq-agent-presets/` 保持原样；权限条目名由执行体的权限目录给出 | 前者是 profile `package.json` 的 `link:` 依赖名与守卫行的裸说明符（`qq-agent-presets/qq-tool-restrict.mjs`），改名要连带 node_modules junction 与环境自愈；权限条目名属执行体侧命名，桥接只透传。二者都在「Agent 平台内部」，不构成内核耦合 |
@@ -374,7 +374,7 @@ ctx.adapters.register(kind, adapter)      // kind: 'platform' | 'agent'
 | **B0** ✅ | 常量去 QQ：`RUNTIME_PLATFORM`（plans.mjs:8）、`DEFAULT_PROMPT_VARS`（prompt-compose.mjs:6）、`runtime.json` 键名、`catalog.mjs` 的 `provider` 参数化；`selfIdentityTextV2` 改 prompt 变量；`splitForQQ`/`mdToPlain` 中性命名 | 5 个文件 | 极低 |
 | **B1** ✅ | 发送收口：4 处 `send_*_msg` 三元式 → `sendAction(address, segments)`；v1 管线退化为 v2 薄封装；段类型与降级策略接线 | bridge.js + md-to-plain + 3 个媒体函数 | 低（收益最高） |
 | **B2** ✅ | 地址模型：`key.mjs` 支持 `@account` 与开放 type、id 字符串化；`withAddress()` 上下文 + 15 个 import 点改造；`sessions.json` 迁移脚本（见 §2.5：实际未做，旧文法已是新文法子集） | key.mjs + 15 模块 + bridge | 中高（主键） |
-| **B3** ✅ | owner 结构化（`owner: {platform, account, id}`）、准入白名单按地址；`admins` 项新增 `platform`/`account`/`id`（`qq` 保留为别名）；`QQ_RE` 移除、`cfg.ownerQQ` 降为派生视图 | bridge + 控制台 + 6 个测试 | 中 |
+| **B3** ✅ | owner 结构化（`owner: {platform, account, id}`）、准入白名单按地址；`admins` 项新增 `platform`/`account`/`id`（`qq` 保留为别名）；`QQ_RE` 移除、`cfg.ownerQQ` 与接口里的 `ownerQQ` 键一并删除 | bridge + 控制台 + 6 个测试 | 中 |
 | **B4** ✅ | 权限映射下沉：`DSH_PERMISSION_PRESET` / `LEVEL_PERMISSION_PRESET` / `qq-agent-*` → `adapters/dsh/runtime.mjs` + 单预设 `bridge`（权限值改由执行体权限条目提供） | 2 个文件 + preset 名迁移 | 中 |
 | **B5** ✅ | 运行期适配器：新建 `src/user-side/`（`runtime-registry` / `builtin` / `user-platform` + `adapters/qq/`）与 `src/agent-side/`（已有 registry/builtin + `adapters/dsh/` + `agent-client` 门面）；`dsh-client.js` → `agent-side/adapters/dsh/client.mjs`，`lib/dsh-endpoint` 与 `lib/dsh-health` → 同目录，`platform/onebot` + `lib/qq-backend-label` → `user-side/adapters/qq/`，`platform/prompt` → `user-side/prompt.mjs`；bridge / self-test / control-center 只依赖门面；边界与例外见 §2.5 | 大（bridge 18 处 + 18 个 importer + 夹具） | 高 |
 | **B6** ✅ | 插件：`onOutbound` + `transport:provide` + `ctx.userPlatforms` + `validateUnifiedEvent` + 安全边界回归（实装见 §5.4） | kernel/host-api/manifest + `src/user-side/` 四个新模块 | 中高 |

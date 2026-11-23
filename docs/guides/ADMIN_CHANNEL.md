@@ -1,7 +1,7 @@
 # owner 私聊管理通道
 
 > 状态：✅ 已按 0.4.0 模型修订（2026-11-20）
-> 代码：`src/admin/owner-commands.js`（命令解析与 `/admin` 帮助文本）· `src/admin/admins.mjs`（owner / 管理员名单与能力位）· `src/admin/approvals.js`（审批槽位与回复解析）· `src/admin/audit-log.js`（审计哈希链）· `src/bridge-extensions.js`（执行、回执与通知文案）· `src/bridge.js`（拦截、`/perm`、`/panic`、权限下发）。
+> 代码：`src/admin/owner-commands.js`（命令解析与 `/admin` 帮助文本）· `src/admin/admins.mjs`（owner / 管理员名单与能力位）· `src/admin/approvals.mjs`（审批总线：状态机、编号、决定与作废）· `src/admin/approval-reply.mjs`（人话解析）· `src/admin/audit-log.js`（审计哈希链）· `src/bridge-extensions.js`（执行、回执与通知文案）· `src/bridge.js`（拦截、`/perm`、`/panic`、权限下发、`POST /api/approvals/:id/decide`）。
 
 管理通道是 owner 与管理员在 QQ 私聊里**绕过模型**操作桥接的入口：命令由桥接直接执行并回执，消息不进入任何执行体会话。
 
@@ -71,13 +71,14 @@
 
 ### 3.2 回复与边界
 
-owner（或具 `approve` 能力位的管理员）在**同一私聊**里回复 `通过 #7` / `拒绝 #7` 即可；单个挂起时裸回「通过」「拒绝」也认。同义词与英文都接受（通过 / 批准 / 同意 / 允许 / approve / yes / y / ok；拒绝 / 否决 / 不同意 / 不允许 / deny / reject / no / n），见 `src/admin/approvals.js`。
+owner（或具 `approve` 能力位的管理员）在**同一私聊**里回复 `通过 #7` / `拒绝 #7` 即可；单个挂起时裸回「通过」「拒绝」也认。同义词与英文都接受（通过 / 批准 / 同意 / 允许 / approve / yes / y / ok；拒绝 / 否决 / 不同意 / 不允许 / deny / reject / no / n），解析在 `src/admin/approval-reply.mjs`。
 
 - 成功：`✅ 已通过审批 #7（仅这一次）` / `❌ 已拒绝审批 #7`。
 - 超时：回执为拒绝，并向会话发「⏰ 审批 #7（工具名）超时未回复，已自动拒绝。」
 - 会话已失效：「审批 #7 所属的会话已失效（会话、能力或准入已变化），已作废并拒绝，不会执行。」
+- 已在别处决定：执行体侧自行结算（用户在 agent 应用里点了同意、连接断开）时桥接收 `cancel` 帧，立即作废并通知「审批 #7 已在 agent 侧处理，桥接同步作废，不必再回复」。
 
-审批只能由**真实 QQ 消息**消费：发送者必须是 owner / 具权管理员且与挂起会话一致；编号全局单调递增、不复用；模型侧没有任何工具能代答。放行只是「这一次」，不改变会话的权限条目。
+审批有多个应答者：QQ 回复、控制台「会话与审批」页的按钮、执行体自己的客户端。**第一个决定生效**，其余应答者拿到 409 / 「已处理」提示，决定不再改变；编号全局单调递增、不复用；模型侧没有任何工具能代答。放行只是「这一次」，不改变会话的权限条目。
 
 ## 四、会话权限条目
 

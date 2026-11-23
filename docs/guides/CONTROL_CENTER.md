@@ -40,7 +40,7 @@
 | `help` | 列出命令 |
 | `status` | 桥接运行概览、DSH / SnowLuma 连通情况 |
 | `panic` | 紧急关闭：把全局默认与各会话写成执行体目录里最严格的权限条目（优先 `read-only`）并即时下发 |
-| `approvals` | 查看待审批（审批只能由 owner 在 QQ 里回复） |
+| `approvals` | 查看待审批（也可在「会话与审批」页直接通过或拒绝） |
 | `audit [条数]` | 最近的管理审计记录（默认 20 条，上限 100），附哈希链是否完整 |
 | `reconcile` | 立刻重新对账群成员名单 |
 | `bridge start\|stop\|restart`、`platform start\|stop\|restart` | 启停桥接 / 接口平台 |

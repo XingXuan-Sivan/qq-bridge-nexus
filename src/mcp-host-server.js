@@ -25,6 +25,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
+import { productVersion } from './lib/pkg-version.mjs';
 // 配置 v2：网关端点经扁平视图读，本进程不认识 `snowluma` 段名。
 import { configViews } from './config/platforms.mjs';
 
@@ -73,7 +74,7 @@ async function gatewayInfo() {
   }
 }
 
-const server = new McpServer({ name: 'snowluma-host', version: '0.4.0' });
+const server = new McpServer({ name: 'snowluma-host', version: productVersion() });
 
 server.tool(
   'snowluma_status',

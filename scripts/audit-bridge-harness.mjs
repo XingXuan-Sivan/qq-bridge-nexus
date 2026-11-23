@@ -36,6 +36,17 @@ import * as backfillLib from '../src/backfill.js';
 import * as rolePerKeyLib from '../src/role-per-key.js';
 // 手动静默是 bridge.js 的新 import；夹具剥掉 import 后要补回同名函数。
 import * as manualSilenceLib from '../src/manual-silence.mjs';
+import { parseApprovalReply } from '../src/admin/approval-reply.mjs';
+import { productVersion } from '../src/lib/pkg-version.mjs';
+import { createMediaCache } from '../src/media/cache.mjs';
+import { budgetOf, normalizeMediaConfig, validateMediaConfig } from '../src/media/config.mjs';
+import { createMediaRegistry } from '../src/media/registry.mjs';
+import { httpResolver } from '../src/media/resolvers/http.mjs';
+import { qqResolver } from '../src/media/resolvers/qq.mjs';
+import { dshImageRenderer } from '../src/media/renderers/dsh.mjs';
+import { transcribeTransformer } from '../src/media/transformers/transcribe.mjs';
+import { capabilityOf, mediaInjectionPolicy, renderMediaHints, renderMediaFailure, renderMediaPath, renderMediaText, renderMediaUnsupported } from '../src/media/policy.mjs';
+import { materialize } from '../src/media/materialize.mjs';
 // 人格三层解析是纯函数模块（不读盘、不联网），直接用真实现：夹具要验证它读到的本地卡是否正确。
 import { createPersonaResolver } from '../src/persona-resolve.mjs';
 import { createSkillIndex } from '../src/skills/index.mjs';
@@ -122,7 +133,8 @@ import { createAdapterRegistry } from '../src/platforms/adapter-registry.mjs';
 import { migrateAccessModel, summarizeAccessConfig } from '../src/session/access-migrate.mjs';
 import { migrateSessionProfiles } from '../src/session/migrate.mjs';
 // 多管理员（P3）：bridge 直接 import，夹具按同名补回。
-import { actorForQQ, actorForAddress, addressKey, normalizeOwner, normalizeAdmins } from '../src/admin/admins.mjs';
+import { actorForAddress, addressKey, normalizeOwner, normalizeAdmins } from '../src/admin/admins.mjs';
+import { identityOf, whoOf } from '../src/session/identity.mjs';
 import { createSessionRegistry } from '../src/session/registry.mjs';
 import { createSessionPolicy } from '../src/session/policy.mjs';
 // 上游适配（P7 第四步）：SnowLuma 健康探测同样是真实现，夹具要补回。
@@ -193,7 +205,7 @@ export async function bridgeHarness({ config = {}, savedState, files = {}, globa
     return out;
   };
   fs.writeFileSync(path.join(temp, 'config.json'), JSON.stringify({
-    dsh: { authToken: 'fixture-only' }, ownerQQ: 123,
+    dsh: { authToken: 'fixture-only' }, owner: 123,
     allow: { private: ['123'], groups: ['456'] }, consolePort: 0,
     consoleToken: 'fixture-console-token', slang: { enabled: false },
     ...config,
@@ -323,6 +335,12 @@ export async function bridgeHarness({ config = {}, savedState, files = {}, globa
       return { base64: 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+k3ioAAAAASUVORK5CYII=' };
     }
     async fetchFaceEntity(id) { calls.faces.push(id); return null; }
+    // 平台客户端把「原始动作」统一成 raw(action, params)：返回网关回执的 data 段，
+    // 与真实适配层的收窄方式一致（合并转发等动作靠它拿 messages）。
+    async raw(action, params) {
+      const res = await this.request(action, params);
+      return res?.data ?? null;
+    }
     async request(action, params) {
       // botRequest：按动作名模拟网关回执（例如 NapCat 与 SnowLuma 对 add_custom_face 的不同行为）
       calls.requests = calls.requests ?? [];
@@ -386,7 +404,8 @@ export async function bridgeHarness({ config = {}, savedState, files = {}, globa
     collectors, setupSleepTimerV2,
     getInitialPrompt, setInitialPrompt, loadInitialPrompts, formatInitialPromptV2,
     initialPrompts, initialPromptMaxChars,
-    segmentsToText, fetchOneBotImage, fetchMediaData, resolveMediaList,
+    segmentsToText, fetchOneBotImage, fetchMediaData,
+    mediaPartsFor, mediaCapabilityState, mediaCapabilityKey, noteImagesUnsupported, deliverPromptNow,
     resolveReplyInfo, seenForwardIds, forwardRawCache,
     reconcileSessionPolicies, recordSentMessagesV2,
     scheduler, scheduledNotes, handleRemindCommand, silence, scheduledSilenceFor, silenceTick, shouldBlockSilentReply,
@@ -398,6 +417,7 @@ export async function bridgeHarness({ config = {}, savedState, files = {}, globa
     getStickerDescriberSessionId() { return stickerDescriberSessionId; },
     getStickerEntries() { return stickerEntries; },
     emojiCdnCandidates, getImageDimensions, acceptImageBuffer, MAX_MEDIA_BYTES, bot,
+    mediaRuntime,
     isConversationBusyV2, v2TurnStartAt, turnLeaseNoted, TURN_BUSY_LEASE_MS,
     selfIdentityTextV2, buildWakeReminderPromptV2,
     getMode() { return defaultMode(); },
@@ -407,7 +427,7 @@ export async function bridgeHarness({ config = {}, savedState, files = {}, globa
       selfNickname = selfDisplayName.toLowerCase() || 'deepseek';
     },
     flushQueue: () => flushPromptQueues(), retireSession, sessions, getDshHealth, reconcileDshSessions, rebuildSession,
-    profileModelOf, profileModelSignature, modelLabelForKey, sessionCanSeeImages, ensureChatModel,
+    profileModelOf, profileModelSignature, modelLabelForKey, ensureChatModel,
     behaviorOf,
     canEverRun: (k) => canEverRun(k, state),
     canStartUnprompted: (k) => canStartUnprompted(k, state),
@@ -482,6 +502,7 @@ export async function bridgeHarness({ config = {}, savedState, files = {}, globa
     activeAgentPlatformId,
     agentPlatform,
     agentProviderRegistry,
+    parseApprovalReply,
     buildSafetyPrompt,
     ...schedulingBatching,
     ...schedulingPacing,
@@ -579,8 +600,27 @@ export async function bridgeHarness({ config = {}, savedState, files = {}, globa
     migrateAccessModel,
     summarizeAccessConfig,
     migrateSessionProfiles,
-    actorForQQ,
     actorForAddress,
+    identityOf,
+    whoOf,
+    productVersion,
+    createMediaRegistry,
+    createMediaCache,
+    qqResolver,
+    httpResolver,
+  dshImageRenderer,
+  transcribeTransformer,
+  capabilityOf,
+  mediaInjectionPolicy,
+  renderMediaHints,
+  renderMediaFailure,
+  renderMediaPath,
+  renderMediaText,
+  renderMediaUnsupported,
+  materialize,
+    budgetOf,
+    normalizeMediaConfig,
+    validateMediaConfig,
     addressKey,
     normalizeOwner,
     normalizeAdmins,
@@ -665,7 +705,10 @@ createExtensionCatalog,
   });
   // Execute the pure model view in the bridge realm. Its plain-object checks
   // should see the same prototypes as real bridge messages, just as in Node.
-  const modelViewSource = fs.readFileSync(path.join(root, 'src/qq-model-view.js'), 'utf8').replace(/^export /gm, '');
+  const modelViewSource = fs.readFileSync(path.join(root, 'src/qq-model-view.js'), 'utf8')
+    // 顶层 import 同样换成 context 注入的绑定（identityOf 已在上面）。
+    .split(/\r?\n/).filter((line) => !/^import[\s{'"]/.test(line)).join('\n')
+    .replace(/^export /gm, '');
   vm.runInContext(`Object.assign(globalThis, (() => { ${modelViewSource}\nreturn { compactModelMessage, compactModelData, serializeModelData }; })());`, context);
   vm.runInContext(source + '\nglobalThis.auditReady = main();', context);
   const bridge = await context.auditReady;

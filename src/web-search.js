@@ -27,6 +27,7 @@ import path from 'node:path';
 import https from 'node:https';
 import { URL } from 'node:url';
 import { parse as parseYaml } from 'yaml';
+import { productVersion } from './lib/pkg-version.mjs';
 import { resolveSafeAddresses, safeFetch } from './safe-fetch.js';
 
 const DEFAULT_BASE_URL = 'https://api.deepseek.com/anthropic/v1';
@@ -40,14 +41,8 @@ const CACHE_MAX_ENTRIES = 64;
 // Anthropic 兼容响应里文本块/结果块都可能有；这里只要结构化结果。
 const SEARCH_TOOL_TYPE = 'web_search_20250305';
 
-// UA 里的版本号从 package.json 读：发版只改一处，不在这里留第二个版本字面量。
-const USER_AGENT = `qq-bridge-web-search/${(() => {
-  try {
-    return String(JSON.parse(fs.readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version ?? '0');
-  } catch {
-    return '0';
-  }
-})()}`;
+// UA 里的版本号同样来自 package.json：发版只改一处，不在这里留第二个版本字面量。
+const USER_AGENT = `qq-bridge-web-search/${productVersion()}`;
 
 const defaultConfig = Object.freeze({
   provider: 'auto',

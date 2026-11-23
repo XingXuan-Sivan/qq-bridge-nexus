@@ -1,6 +1,6 @@
 // 中立消息段（docs/PLATFORM_DECOUPLING.md §3.4）。
 //
-// 内核只构造这 11 种段，「怎么变成某个平台的报文」由该平台的传输实现负责。
+// 内核只构造这 12 种段，「怎么变成某个平台的报文」由该平台的传输实现负责。
 // 降级只看 capabilities，不看平台名 —— 这是发送收口的验收点：换平台时行为自动
 // 正确，内核里不会长出 `if (platform === 'qq')`。
 //
@@ -13,7 +13,7 @@
 
 /** 内核认识的全部段类型（顺序即文档表格顺序）。 */
 export const SEGMENT_TYPES = Object.freeze([
-  'text', 'mention', 'reply', 'image', 'voice', 'video', 'file', 'sticker', 'forward', 'poke', 'ext',
+  'text', 'mention', 'reply', 'image', 'voice', 'video', 'file', 'sticker', 'forward', 'card', 'poke', 'ext',
 ]);
 
 /** 平台侧历史名 → 中立名。 */
@@ -30,6 +30,7 @@ const CAPABILITY_OF = Object.freeze({
   file: 'file',
   sticker: 'sticker',
   forward: 'forward',
+  card: 'card',
   poke: 'poke',
   ext: 'ext',
 });
@@ -57,6 +58,7 @@ const DEGRADE_TEXT = Object.freeze({
   file: '[文件]',
   sticker: '[表情]',
   forward: '[合并转发]',
+  card: '[卡片]',
 });
 
 /** 带错误码的段错误：调用方按 code 分流（能力缺失 vs 结构非法）。 */
@@ -95,6 +97,18 @@ export function neutralType(type) {
  * 只做形状规范化，不做能力判断 —— 能力判断在 degradeSegments 里，两件事分开
  * 才能在「结构非法」与「能力缺失」之间给出不同的错误码。
  */
+/** 卡片字段上限：入库与渲染共用这一份。 */
+export const CARD_LIMITS = Object.freeze({ title: 200, desc: 300, url: 2048, source: 64, app: 64 });
+
+/** 卡片的人话渲染：`[卡片 · 标题 · 来源]` + 链接；缺标题时退成 `[卡片]`。 */
+export function cardText(data = {}) {
+  const title = String(data.title ?? '').trim();
+  const source = String(data.source ?? '').trim();
+  const url = String(data.url ?? '').trim();
+  const head = title || source ? `[${['卡片', title, source].filter(Boolean).join(' · ')}]` : '[卡片]';
+  return url && url !== title ? `${head} ${url}` : head;
+}
+
 export function normalizeSegment(segment) {
   if (!segment || typeof segment !== 'object' || Array.isArray(segment)) {
     throw segmentError('invalid_segment', '消息段必须是对象');
@@ -137,6 +151,27 @@ export function normalizeSegment(segment) {
       const messages = Array.isArray(data.messages) ? data.messages : null;
       if (!id && !messages) throw segmentError('invalid_segment', 'forward 段必须有 id 或 messages');
       return { type, data: { ...(id ? { id } : {}), ...(messages ? { messages } : {}) } };
+    }
+    case 'card': {
+      const pick = (key) => optionalField(data[key]).slice(0, CARD_LIMITS[key]);
+      const title = pick('title');
+      const desc = pick('desc');
+      const url = pick('url');
+      if (!title && !desc && !url) throw segmentError('invalid_segment', 'card 段至少要有 title / desc / url 之一');
+      const source = pick('source');
+      const app = pick('app');
+      const cardKind = optionalField(data.cardKind) || 'other';
+      return {
+        type,
+        data: {
+          ...(title ? { title } : {}),
+          ...(desc ? { desc } : {}),
+          ...(url ? { url } : {}),
+          ...(source ? { source } : {}),
+          ...(app ? { app } : {}),
+          cardKind,
+        },
+      };
     }
     case 'poke':
       return { type, data: { target: requireField(data.target, 'target', type) } };
@@ -219,6 +254,7 @@ export function segmentsToText(segments = []) {
       case 'file': parts.push(`[文件${segment.data.name ? `:${segment.data.name}` : ''}]`); break;
       case 'sticker': parts.push('[表情]'); break;
       case 'forward': parts.push('[合并转发]'); break;
+      case 'card': parts.push(cardText(segment.data)); break;
       case 'poke': parts.push('[拍一拍]'); break;
       case 'ext': parts.push(`[${segment.data.kind}]`); break;
       default: break;

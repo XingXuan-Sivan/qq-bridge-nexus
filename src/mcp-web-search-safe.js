@@ -20,6 +20,7 @@ import { webSearch } from './web-search.js';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { z } from 'zod';
+import { productVersion } from './lib/pkg-version.mjs';
 
 /**
  * 项目根目录（用于读 config.json 的 webSearch 段）。
@@ -49,7 +50,7 @@ function sanitizeQuery(query) {
     .slice(0, 120);
 }
 
-const server = new McpServer({ name: 'web-search-safe', version: '0.4.0' });
+const server = new McpServer({ name: 'web-search-safe', version: productVersion() });
 
 server.tool(
   'web_search',

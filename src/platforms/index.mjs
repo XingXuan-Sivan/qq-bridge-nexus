@@ -363,7 +363,6 @@ function normalizeModelCatalog(raw) {
         id,
         label: String(item?.label ?? id).trim() || id,
         contextWindow: num(item?.contextWindow),
-        vision: item?.vision === true,
         // 四个桶一个都没写 = 不报单价，界面显示「未声明」而不是拿兜底价猜。
         pricing: Object.values(pricing).some((rate) => rate !== null) ? pricing : null,
         pricingPolicy: Object.keys(policy).length ? policy : null,

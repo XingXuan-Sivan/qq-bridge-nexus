@@ -1,4 +1,4 @@
-// 模型与思考强度：提供方 / 模型 / 思考强度 / 看图能力。
+// 模型与思考强度：提供方 / 模型 / 思考强度。
 //
 // 平台详情与全局配置两处共用同一套逻辑，控件 id 是 `${prefix}Model*`（平台详情传 `platform`，
 // 全局配置传 `agent`）：两处页面片段可能同时驻留在 DOM 里，都叫 platformModel* 会撞 id。
@@ -23,7 +23,7 @@ import { confirmBox } from '../../components/message-box/message-box.js';
  * @param {HTMLElement} host 挂载点（组件自己铺控件）
  * @param {{agentId: string, config?: object, prefix?: string, actions?: boolean, toast?: boolean,
  *   noticesHost?: HTMLElement, onStatus?: (text: string) => void, onSaved?: () => void}} options
- *   config 是注册表条目里的那一份（provider / model / reasoningEffort / vision）；
+ *   config 是注册表条目里的那一份（provider / model / reasoningEffort）；
  *   prefix 是控件 id 的命名空间（平台详情用 `platform`，全局配置用 `agent`，最终 id 为 `${prefix}Model*`）；
  *   actions 为 false 时不画「刷新 / 保存」动作条，由调用方在卡片级动作条里调 save() / refresh()；
  *   noticesHost 是提示条的空位：不传就铺在控件最前面，传了就提到调用方指定的位置
@@ -65,18 +65,6 @@ export function mountAgentModel(host, {
     },
     { name: `${prefix}Model`, type: 'select', label: '模型', options: [] },
     { name: `${prefix}ModelEffort`, type: 'select', label: '思考强度', options: [] },
-    {
-      name: `${prefix}ModelVision`,
-      type: 'select',
-      label: '看图能力',
-      value: 'auto',
-      options: [
-        { value: 'auto', label: '自动（按目录判断）' },
-        { value: 'yes', label: '能看图' },
-        { value: 'no', label: '不能看图' },
-      ],
-      hint: '自动 = 只有目录里标明能看图的模型才把图片交给它，其余改成文字占位，不去下载。',
-    },
   ];
   // 动作条由调用方决定画不画：全局配置把「刷新 / 保存」放到卡片级动作条里，
   // 与默认 Agent 平台的保存合成一个按钮，不再一卡两套按钮。
@@ -126,11 +114,11 @@ export function mountAgentModel(host, {
     const items = live
       ? (provider?.models ?? []).map((m) => ({
         value: m.id,
-        label: `${m.name}${m.name !== m.id ? `（${m.id}）` : ''}${m.vision === 'yes' ? ' · 能看图' : ''}`,
+        label: `${m.name}${m.name !== m.id ? `（${m.id}）` : ''}`,
       }))
       : declaredModels().map((m) => ({
         value: m.id,
-        label: `${m.label || m.id}${m.label && m.label !== m.id ? `（${m.id}）` : ''}${m.vision === true ? ' · 能看图' : ''}`,
+        label: `${m.label || m.id}${m.label && m.label !== m.id ? `（${m.id}）` : ''}`,
       }));
     if (!items.length) {
       // 既没有实时目录、平台也没声明模型清单：只能保留原值（保存照旧可用，写口不拦）。
@@ -177,14 +165,13 @@ export function mountAgentModel(host, {
     setSelectOptions(select, items, want);
   }
 
-  /** 提示条：目录状态、第三方提供方、关思考、看图降级——都是「改之前该知道」的事实。 */
+  /** 提示条：目录状态、第三方提供方、关思考——都是「改之前该知道」的事实。 */
   function renderNotices() {
     // 没传 noticesHost 时，空位是字段表画出来的，画完才拿得到。
     noticesEl ??= control('Notices');
     if (!noticesEl) return;
     noticesEl.replaceChildren();
     const { provider, model } = selected();
-    const vision = control('Vision')?.value ?? 'auto';
     const effort = control('Effort')?.value ?? '';
     if (catalog?.error) {
       mountAlert(noticesEl, {
@@ -215,28 +202,13 @@ export function mountAgentModel(host, {
     if (effort === 'off') {
       mountAlert(noticesEl, { boxed: true, type: 'warning', title: '思考已关闭', description: '回复更快，但工具调用、读群判断和人格一致性可能变差。' });
     }
-    // 看图能力：实时目录优先，读不到时用声明面的 `vision: true/false`。
-    const selectedId = model?.id ?? String(saved.model ?? '');
-    const declaredVision = declaredModels().find((item) => item.id === selectedId)?.vision === true;
-    const sees = vision === 'yes' || (vision === 'auto' && (model?.vision === 'yes' || (!model && declaredVision)));
-    if (!sees) {
-      mountAlert(noticesEl, {
-        boxed: true,
-        type: 'info',
-        title: '图片会变成文字占位',
-        description: vision === 'no'
-          ? '已设为不能看图：会话里的图片、表情会改成文字占位。'
-          : '这个模型能不能看图未知，按不能看图处理：图片、表情会改成文字占位；确认它能看图就选「能看图」。',
-      });
-    }
   }
 
-  /** 用目录重新铺一遍四个控件；目录读不到时模型与档位按声明清单铺，提供方保持原值。 */
+  /** 用目录重新铺一遍三个控件；目录读不到时模型与档位按声明清单铺，提供方保持原值。 */
   function fillFields(next, config) {
     const providerSelect = control('Provider');
     const model = modelSelect();
-    const visionSelect = control('Vision');
-    if (!providerSelect || !model || !visionSelect) return;
+    if (!providerSelect || !model) return;
     const providers = next?.view?.providers ?? [];
     const wantProvider = String(config.provider ?? '');
     providerSelect.disabled = !providers.length;
@@ -250,8 +222,6 @@ export function mountAgentModel(host, {
     }
     fillModelOptions(String(config.model ?? ''));
     fillEffortOptions(String(config.reasoningEffort ?? ''));
-    const vision = String(config.vision ?? 'auto');
-    visionSelect.value = ['yes', 'no', 'auto'].includes(vision) ? vision : 'auto';
     renderNotices();
   }
 
@@ -277,13 +247,11 @@ export function mountAgentModel(host, {
     const provider = control('Provider');
     const model = modelSelect();
     const effort = control('Effort');
-    const vision = control('Vision');
     const patch = {
       provider: provider?.value ?? '',
       model: model?.value ?? '',
       // 无档位的模型不带 reasoningEffort：空值就是「用模型默认」。
       reasoningEffort: effort?.disabled ? '' : (effort?.value ?? ''),
-      vision: vision?.value ?? 'auto',
     };
     // 换到第三方提供方：保存前再确认一次（会话内容会发给它处理）。
     const thirdParty = (catalog?.view?.providers ?? []).find((p) => p.id === patch.provider)?.thirdParty === true;

@@ -96,23 +96,26 @@ test('媒体清单：图片 / 市场表情 / 内置表情各就各位，平台�
   const ev = accepted(raw);
   assert.deepEqual(ev.message.media, [
     {
-      kind: 'image',
-      file: 'abc.image',
-      url: 'https://public.invalid/a.png',
-      stickerId: '100',
-      packageId: '200',
-      stickerKey: 'k1',
+      kind: 'sticker',
+      origin: 'qq',
+      ref: {
+        file: 'abc.image',
+        url: 'https://public.invalid/a.png',
+        stickerId: '100',
+        emojiId: '100',
+        packageId: '200',
+        key: 'k1',
+      },
       subType: '1',
       summary: '[图片]',
     },
     {
       kind: 'sticker',
-      url: 'https://public.invalid/e.gif',
-      stickerId: '300',
-      subType: '1',
+      origin: 'qq',
+      ref: { url: 'https://public.invalid/e.gif', stickerId: '300', emojiId: '300' },
       summary: '[动画表情]',
     },
-    { kind: 'face', faceId: '14' },
+    { kind: 'face', origin: 'qq', ref: { faceId: '14' } },
   ]);
   // 段里只有 file/url，emoji 字段只在清单里 —— 这就是清单存在的理由。
   assert.equal(JSON.stringify(ev.message.segments).includes('emoji'), false);
@@ -150,8 +153,9 @@ test('媒体清单的容错：单项不认识只跳过，整体形状写错才�
     ...base,
     message: { ...base.message, media: [{ kind: 'video', url: 'x' }, { url: 'y' }, null] },
   }, ORIGIN);
-  assert.equal(skipped.ok, true, '一张图的名字看不懂，不该让这句话消失');
-  assert.deepEqual(skipped.event.message.media, []);
+  assert.equal(skipped.ok, true, '一张图的引用字段看不懂，不该让这句话消失');
+  // `kind` 是开放词表：不认识的模态照收，取不到数时由物化层给出原因占位。
+  assert.deepEqual(skipped.event.message.media, [{ kind: 'video', ref: {} }]);
 
   const broken = validateUnifiedEvent({ ...base, message: { ...base.message, media: {} } }, ORIGIN);
   assert.equal(broken.ok, false, 'media 不是数组是适配器写错了形状');

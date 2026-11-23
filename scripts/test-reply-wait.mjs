@@ -46,7 +46,7 @@ async function fixture(run, cfg = {}) {
     req.setTimeout(5000, () => req.destroy(new Error('Fixture request timed out')));
     req.end();
   });
-  const append = text => h.appendSocialV2Message(key, 'fixture-person', text, text, false, false, `fixture-${st.lastUnreadSeq + 1}`, [], '789', []);
+  const append = text => h.appendSocialV2Message(key, 'fixture-person', text, text, false, `fixture-${st.lastUnreadSeq + 1}`, [], '789', []);
   try { await run({ h, key, st, request, get, append }); }
   finally { await new Promise(resolve => server.close(resolve)); await h.close(); }
 }

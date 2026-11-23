@@ -36,7 +36,7 @@
    - 当前用户侧平台的连接参数：`platforms.users.<平台 id>.transport.wsUrl` / `httpUrl`（例如 `ws://127.0.0.1:3001` / `http://127.0.0.1:3000`，分别对应 OneBot WebSocket 与 HTTP API 端口）
    - `platforms.users.<平台 id>.transport.accessToken`
    - `platforms.agents.<平台 id>.endpoint.authToken`（新版 DSH 的 launch token，用于换取 Cookie；默认留空，桥接会自动从 DSH guard 日志发现，DSH 重启后也会自动重新发现）
-   - `ownerQQ`
+   - `owner`
    - `allow.private` / `allow.groups`
 
 4. **运行 DSH 端安装脚本**：

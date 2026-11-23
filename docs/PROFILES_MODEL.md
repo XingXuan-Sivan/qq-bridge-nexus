@@ -192,7 +192,7 @@ configSchema: {}              # 扁平字段表，控制台画表单、注册表
 | # | 行 id | 模块 | 备注 |
 | --- | --- | --- | --- |
 | 1 | `persona` | `@deepseek-ai/dsh-persona` | `prefix: '${persona}'`，正文来自 `persona.header` |
-| 2 | `tool-pwsh` | `@deepseek-ai/dsh-tool-pwsh` | 本地命令；实际放行由守卫按沙箱模式判定 |
+| 2 | `tool-pwsh` | `@deepseek-ai/dsh-tool-pwsh` | 本地命令；能不能执行由执行体沙箱裁决 |
 | 3 | `tool-fs` | `@deepseek-ai/dsh-tool-fs` | 文件读写 |
 | 4 | `tool-fs-search` | `@deepseek-ai/dsh-tool-fs-search` | `sampleOverCapGlobResults: false` |
 | 5 | `tool-jobs` | `@deepseek-ai/dsh-tool-jobs` | 后台作业 |

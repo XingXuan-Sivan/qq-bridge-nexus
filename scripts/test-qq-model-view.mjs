@@ -20,7 +20,7 @@ const shortMessage = {
 test('short messages retain identity and text once, including zero-valued timestamps', () => {
   assert.deepEqual(compactModelMessage({ ...shortMessage, time: 0 }), {
     seq: 21, messageId: '-2026', sender: '小明', userId: '10001',
-    text: shortMessage.text, time: 0
+    text: shortMessage.text, time: 0, who: 'member'
   });
 });
 
@@ -38,44 +38,44 @@ test('long messages, resolved quotes and whitespace differences are not truncate
   assert.deepEqual(compactModelMessage({ plain: '只有 plain', tail: '只有 plain' }), { plain: '只有 plain' });
 });
 
-test('local media preserve message handles, ordering, face IDs, captions and forward IDs', () => {
+test('local media keep only the message handle, kind and caption', () => {
   const message = {
     ...shortMessage, text: '[图片][表情#66][转发消息 id=abc]', plain: '', tail: '',
     media: [
-      { kind: 'image', file: 'private-image-id', url: 'https://example.invalid/image?signature=long', caption: '比赛结果' },
-      { kind: 'face', faceId: '66', url: 'https://example.invalid/face', file: '' }
+      { kind: 'image', ref: { file: 'private-image-id', url: 'https://example.invalid/image?signature=long' }, summary: '比赛结果' },
+      { kind: 'face', ref: { faceId: '66', url: 'https://example.invalid/face' } }
     ],
     hasMedia: true, forwardIds: ['abc'], hasForward: true
   };
   const compact = compactModelMessage(message);
   assert.equal(compact.seq, 21);
   assert.equal(compact.messageId, '-2026');
+  // 本地消息用 index 当句柄：传输引用（url/file/faceId）一律不进模型上下文。
   assert.deepEqual(compact.media, [
-    { kind: 'image', caption: '比赛结果', index: 1 },
-    { kind: 'face', faceId: '66', index: 2 }
+    { kind: 'image', index: 1, summary: '比赛结果' },
+    { kind: 'face', index: 2 }
   ]);
   assert.equal(compact.hasMedia, true);
   assert.deepEqual(compact.forwardIds, ['abc']);
   assert.equal(compact.hasForward, true);
 });
 
-test('forwarded and legacy messages retain otherwise unresolvable media references', () => {
+test('forwarded nodes keep their otherwise unresolvable references', () => {
   const message = {
     index: 1, messageId: 'forward-node-id', messageSeq: 21,
     text: '转发图片', nestedForwardIds: ['nested-id'],
     media: [
-      { kind: 'image', url: 'https://example.invalid/1', file: 'https://example.invalid/1' },
-      { kind: 'image', url: 'https://example.invalid/2', file: 'different-file-id' }
+      { kind: 'image', ref: { url: 'https://example.invalid/1', file: 'https://example.invalid/1' } },
+      { kind: 'image', ref: { url: 'https://example.invalid/2', file: 'different-file-id' } }
     ]
   };
   const compact = compactModelMessage(message);
   assert.deepEqual(compact.nestedForwardIds, ['nested-id']);
-  assert.equal(compact.media[0].url, message.media[0].url);
-  assert.equal('file' in compact.media[0], false);
+  assert.equal(compact.media[0].ref.url, message.media[0].ref.url);
   assert.deepEqual(compact.media[1], message.media[1]);
 });
 
-test('self/owner flags, poke context and unknown extensions survive; only known empty values disappear', () => {
+test('identity projects to who/groupRank; raw flags never reach the model', () => {
   const message = {
     messageId: null, userId: null, text: '我来啦', plain: '我来啦',
     isSelf: true, isOwner: true, ownerLabel: '我', kind: 'poke',
@@ -85,25 +85,35 @@ test('self/owner flags, poke context and unknown extensions survive; only known 
   };
   const compact = compactModelMessage(message);
   assert.deepEqual(compact, {
-    text: '我来啦', isSelf: true, botRole: 'owner', kind: 'poke',
+    text: '我来啦', who: 'self', kind: 'poke',
     poke: message.poke, extension: message.extension, futureFlag: false
   });
-  // 私聊/无群身份：groupRole 为空时整个字段消失（沿用空值剥离机制）
-  assert.equal('groupRole' in compactModelMessage({ text: 'hi', groupRole: null }), false);
-  assert.equal('groupRole' in compactModelMessage({ text: 'hi', groupRole: '' }), false);
-  assert.deepEqual(compactModelMessage({ text: 'hi', botRole: 'member', groupRole: 'admin' }), { text: 'hi', botRole: 'member', groupRole: 'admin' });
+  // 群内角色：不认识的值不投影，已知值转成 groupRank。
+  assert.equal('groupRank' in compactModelMessage({ text: 'hi', groupRole: null }), false);
+  assert.equal('groupRank' in compactModelMessage({ text: 'hi', groupRole: '' }), false);
+  assert.equal(compactModelMessage({ text: 'hi', groupRole: 'admin' }).groupRank, 'group-admin');
+  assert.deepEqual(compactModelMessage({ text: 'hi', botRole: { role: 'owner' }, groupRole: 'owner' }), {
+    text: 'hi', who: 'owner', groupRank: 'group-owner'
+  });
+  // 原始身份字段一律不透传（模型只看产出的两个字段）。
+  const raw = compactModelMessage({ text: 'hi', botRole: 'member', groupRole: 'admin', isOwner: true, ownerLabel: '主人', isAdmin: true });
+  assert.deepEqual(raw, { text: 'hi', who: 'member', groupRank: 'group-admin' });
   for (const item of [null, undefined, 'string', 1, false, []]) {
     assert.equal(compactModelMessage(item), item);
   }
 });
 
 test('only messages/newMessages arrays are compacted; envelope fields and input remain intact', () => {
+  const outer = {
+    ...shortMessage,
+    // 合并转发的树形返回：每一层都挂在上一层的 messages[].nested 上，逐层都要压。
+    nested: [{ id: 'fw-nested', level: 2, messages: [{ ...shortMessage, seq: 22, text: '嵌套里的话', plain: '嵌套里的话' }] }]
+  };
   const original = {
     ok: true, readThroughSeq: 21, timeout: false, note: '',
     config: { disabled: false, names: [] },
-    messages: [shortMessage], newMessages: [shortMessage],
-    info: shortMessage, recentMessages: [shortMessage],
-    nestedPreviews: [{ id: 'nested', messages: [shortMessage], truncated: false }]
+    messages: [outer], newMessages: [shortMessage],
+    info: shortMessage, recentMessages: [shortMessage]
   };
   const snapshot = structuredClone(original);
   Object.freeze(shortMessage);
@@ -113,7 +123,8 @@ test('only messages/newMessages arrays are compacted; envelope fields and input 
   assert.deepEqual(original, snapshot);
   assert.equal('plain' in compact.messages[0], false);
   assert.equal('plain' in compact.newMessages[0], false);
-  assert.equal('plain' in compact.nestedPreviews[0].messages[0], false);
+  assert.equal('plain' in compact.messages[0].nested[0].messages[0], false, '嵌套层同样只留正文一次');
+  assert.equal(compact.messages[0].nested[0].id, 'fw-nested');
   assert.deepEqual(compact.info, shortMessage);
   assert.deepEqual(compact.recentMessages, [shortMessage]);
   assert.deepEqual(compact.config, original.config);

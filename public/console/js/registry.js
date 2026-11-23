@@ -99,7 +99,7 @@ export function declaredModelCatalog(agentId) {
 
 /**
  * 某个 Agent 平台的模型目录（声明 + 实时）。
- * `view` 是服务端整理过的取用形状（提供方 → 模型 → 档位 / 看图 / 定价覆盖），控制台不再重算。
+ * `view` 是服务端整理过的取用形状（提供方 → 模型 → 档位 / 定价覆盖），控制台不再重算。
  * `live` 取不到时 `error` 说明原因，`declared` 照常可用。
  * @returns {Promise<{declared: object|null, live: object|null, view: object|null, error: string, unsupported: boolean}>}
  */

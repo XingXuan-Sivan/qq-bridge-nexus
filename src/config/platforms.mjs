@@ -53,7 +53,7 @@ export const DEFAULT_AGENT_PLATFORM = 'dsh';
  */
 export const USER_TRANSPORT_KEYS = Object.freeze([
   'wsUrl', 'httpUrl', 'accessToken', 'followDiscoveredEndpoint',
-  'viaPlatform', 'silenceWarnMs', 'launcherPath', 'homeDir',
+  'viaPlatform', 'silenceWarnMs', 'launcherPath', 'homeDir', 'stickerTempDir',
 ]);
 export const AGENT_ENDPOINT_KEYS = Object.freeze([
   'baseUrl', 'authToken', 'authTokenExplicit', 'authHeader', 'authPrefix', 'allowRemote',

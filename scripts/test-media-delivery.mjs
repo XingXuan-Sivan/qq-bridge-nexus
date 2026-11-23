@@ -1,0 +1,79 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import test from 'node:test';
+
+import { bridgeHarness } from './audit-bridge-harness.mjs';
+
+const KEY = 'qq:private:123';
+
+const imageRef = () => ({ kind: 'image', ref: { file: 'a.jpg' }, origin: 'qq' });
+
+test('① 图片按策略投递成 image part；群聊未点名只给提示', async () => {
+  const h = await bridgeHarness();
+  try {
+    const direct = await h.mediaPartsFor(KEY, [imageRef()], { directed: true });
+    assert.equal(direct.parts.length, 1);
+    assert.equal(direct.parts[0].type, 'image');
+    assert.equal(direct.parts[0].mediaType, 'image/png');
+    assert.equal(direct.inline.length, 1);
+    assert.equal(direct.hintText, '');
+
+    const group = await h.mediaPartsFor('qq:group:456', [imageRef()], { directed: false });
+    assert.equal(group.parts.length, 0);
+    assert.match(group.hintText, /本条是群聊消息/);
+  } finally {
+    await h.close();
+  }
+});
+
+test('③ 语音走转写：优先清单生效，结果变成一行文字；没有可用处理器也不静默丢', async () => {
+  const h = await bridgeHarness();
+  try {
+    const { registry } = h.mediaRuntime();
+    const audio = () => ({ kind: 'audio', ref: { file: 'v.silk' }, origin: 'qq' });
+
+    h.cfg.media.kinds.audio = { strategy: 'transcribe', transformers: ['local'] };
+    const off = registry.registerTransformer({ id: 'local', kinds: ['audio'], strategy: 'transcribe', run: () => ({ text: '今晚八点见' }) });
+
+    const plan = await h.mediaPartsFor(KEY, [audio()], { directed: true });
+    assert.equal(plan.parts.length, 1);
+    assert.equal(plan.parts[0].type, 'text');
+    assert.equal(plan.parts[0].text, '[语音 1：今晚八点见]');
+
+    off();
+    const empty = await h.mediaPartsFor(KEY, [audio()], { directed: true });
+    assert.equal(empty.parts.length, 0, '没有可用组件时不许硬投');
+    assert.match(empty.hintText, /配置的处理组件当前不可用/);
+  } finally {
+    await h.close();
+  }
+});
+
+test('② 执行体说不收图：记进 state、同一轮改投纯文本占位并重投一次', async () => {
+  const h = await bridgeHarness();
+  try {
+    await h.ensureSession(KEY);
+    let attempts = 0;
+    h.api.sessions.prompt = async (params) => {
+      attempts += 1;
+      if (attempts === 1) return { result: { ok: false, error: { code: 'MODEL_DOES_NOT_SUPPORT_IMAGES', message: 'Model "x" does not support image input.' } } };
+      h.calls.prompts.push(params);
+      return { result: { ok: true, value: {} } };
+    };
+    const out = await h.deliverPromptNow(KEY, '看图', { media: [imageRef()], wakeReason: 'reply' });
+    assert.equal(out.ok, true, JSON.stringify(out));
+    assert.equal(attempts, 2, '必须只重投一次');
+
+    const state = h.mediaCapabilityState();
+    const key = h.mediaCapabilityKey();
+    assert.equal(state[key].images, false);
+    const file = path.join(h.temp, 'state', 'media-capability.json');
+    assert.equal(JSON.parse(fs.readFileSync(file, 'utf8'))[key].images, false);
+
+    const next = await h.mediaPartsFor(KEY, [imageRef()], { directed: true });
+    assert.equal(next.parts.length, 0, '已记为不可收图：下一次直接投占位');
+  } finally {
+    await h.close();
+  }
+});

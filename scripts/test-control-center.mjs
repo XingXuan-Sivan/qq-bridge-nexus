@@ -277,8 +277,9 @@ test('控制中心：选择目录时同步 config.json 的用户侧平台 homeDi
     assert.deepEqual(cfg.platforms.active, { user: 'qq', agent: 'dsh' });
     assert.equal(cfg.platforms.users.qq.transport.homeDir, sl);
     assert.equal(cfg.platforms.users.qq.transport.wsUrl, 'ws://127.0.0.1:3001');
-    assert.equal(cfg.ownerQQ, 12345678);
-  }, { config: { ownerQQ: 12345678, snowluma: { wsUrl: 'ws://127.0.0.1:3001' } } });
+    // owner 的写法是输入自由：迁移只补结构、不改写用户写的裸号，归一化发生在读取时。
+    assert.equal(cfg.owner, 12345678);
+  }, { config: { owner: 12345678, snowluma: { wsUrl: 'ws://127.0.0.1:3001' } } });
 });
 
 // ── 合规不变量（SnowLuma EULA v1.1 §5.4）─────────────────────────────────────

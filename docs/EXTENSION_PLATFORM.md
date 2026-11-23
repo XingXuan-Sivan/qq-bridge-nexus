@@ -34,7 +34,7 @@
 | MCP | 内置 server 真实工具清单；外部 MCP 新增/编辑/测试/刷新/日志/删除；Hub 元工具 | 技能尚未接入 Hub；「哪个预设能用」不再是配置项 —— 启停即全局默认 |
 | 技能 | 只读扫描 `SKILL.md` | 不能安装、编辑、启停、删除；启停即全局默认，没有按预设分配 |
 | 工具参考 | 已并入 MCP 页（server 概览 + 工具参考） | 独立页面与导航已移除，旧 `#reference` 重定向到 `#mcp` |
-| 预设 | 只读查看单份预设的行表与工具面 | 只有 `profiles/agent-platforms/dsh/render.yml` 一份；工具白名单由 `qq-tool-restrict.mjs` 在执行期按沙箱模式判定，界面只给只读结论 |
+| 预设 | 只读查看单份预设的行表与工具面 | 只有 `profiles/agent-platforms/dsh/render.yml` 一份；能不能落地由执行体沙箱裁决，桥接只在注册期摘掉专属工具、执行期收容群聊目录，界面只给只读结论 |
 
 关键代码位置：
 
@@ -48,7 +48,7 @@
 
 1. **没有统一模型**：插件、技能、MCP、预设各自一套目录、状态、接口、页面；前端只能「有就显示、没有就留空」。
 2. **扩展改动与 DSH 生命周期绑死**：加 MCP server 要改 DSH profile、重启/重连；预设改 YAML 要手工 build/install；MCP 工具清单是连接时快照。
-3. **授权不再分层**：MCP 与技能的启停是全局默认，没有「哪个预设能用」这一层；工具面的收窄仍由 `qq-tool-restrict.mjs` 在执行期按沙箱模式判定，界面只展示只读结论。
+3. **授权不再分层**：MCP 与技能的启停是全局默认，没有「哪个预设能用」这一层；工具面的收窄仍由 `qq-tool-restrict.mjs` 执行（摘专属工具 + 群聊目录收容），界面只展示只读结论。
 
 ### 1.3 `compress` 事故
 
@@ -271,20 +271,20 @@ MCP 与技能没有「按会话 / 按预设」这一层授权：MCP 页的 `enab
 
 ### 4.6 能力边界：权限条目 → 沙箱模式 → 守卫与闸门
 
-桥接不自建等级表：权限轴的值就是执行体权限目录里的条目名，桥接只保存名字、只透传 `/permission <条目名>`。执行期两个插件从 `ctx.sandboxPolicy.resolve({session})` 取 `mode` 与工作目录，按下表判定：
+桥接不自建等级表：权限轴的值就是执行体权限目录里的条目名，桥接只保存名字、只透传 `/permission <条目名>`。执行期两个插件从 `ctx.sessions.get(exec.agent.id)` 取到真实会话，再 `ctx.sandboxPolicy.resolve({session})` 取工作目录；闸门另外读 `ctx.permissionPresets.current/resolve` 判断条目声明的审批策略：
 
-| 沙箱模式 | 守卫 `qq-tool-restrict` | 闸门 `qq-approval-gate` |
+| 层 | 依据 | 决定什么 |
 | --- | --- | --- |
-| `read-only` | 放行 SAFE、只读文件、web 与 MCP 前缀；写类、shell、终端、office 一律拒 | 其余 deny |
-| `workspace-write` | 追加写类（`write` / `edit` / `str_replace_editor` / `apply_patch`）与未知工具 | 白名单写 allow，其余 ask |
-| `danger-full-access` | 追加 shell、终端、`create_worktree`、office | allow |
-| 群聊（工作目录带 `.qq-bridge-chat-workspace`） | 只放行 QQ 平台工具与只读检索 | 其余 deny |
+| 沙箱（执行体） | 权限条目里的 `sandbox` | 能不能写盘、能不能起命令——**这是唯一的能力边界** |
+| 守卫 `qq-tool-restrict` | 注册期名单 + 会话工作目录 | 桥接专属工具一律不出现；群聊会话路径越界拒绝（不看权限档） |
+| 闸门 `qq-approval-gate` | 条目里的 `approval` 与 `sandbox` | 只在「声明 `ask` 且沙箱无边界」时代执行体发问；其余交给执行体自己的升权审批 |
 
 规则：
 
-- **fail-closed**：拿不到 `exec.agent` 或执行体解析失败，只放行 SAFE 集，其余按拒绝处理。
-- **不放宽上游**：闸门只在上游返回 `ask` 时介入，不把上游的 deny/ask 改成 allow。
-- **审计不阻断**：拒因文案带工具名与当前权限，写入审计；`ask` 给中英两份 `displayReason`。
+- **单一询问者**：同一次调用只有一方发问。执行体有边界（`read-only` / `workspace-write`）时由它在越界前问；`danger-full-access` + `ask` 时由闸门问；`never` 谁都不问。
+- **fail-closed**：拿不到 `exec.agent`、会话查不到、条目解析失败（`custom`），守卫只放行 SAFE 集、闸门直接拒。
+- **不放宽上游**：闸门只在上游返回 `allow` 时介入，不把上游的 deny/ask 改成 allow。
+- **审计不阻断**：拒因文案带工具名与原因，写入审计；`ask` 给中英两份 `displayReason`。
 
 ### 4.7 预设与权限变更何时生效
 

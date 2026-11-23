@@ -1,0 +1,231 @@
+/**
+ * 媒体组件注册表：四个注册点，一处决定「这个 kind 能用哪些策略」。
+ *
+ * 注册点是**扩展面**——新增 Agent 平台只注册 renderer，新增用户平台只注册 resolver，
+ * 新增模态只需 `registerKind` 加一个 resolver。核心不认识任何具体组件。
+ */
+
+const ANY_KIND = '*';
+
+function asKinds(value) {
+  if (value === ANY_KIND) return [ANY_KIND];
+  if (!Array.isArray(value) || value.length === 0) {
+    throw new Error('register: kinds 必须是非空数组或 "*"');
+  }
+  return value.map((kind) => {
+    if (typeof kind !== 'string' || !kind.trim()) throw new Error('register: kinds 里只能放非空字符串');
+    return kind.trim();
+  });
+}
+
+function asId(value, label) {
+  const id = typeof value === 'string' ? value.trim() : '';
+  if (!id) throw new Error(`register${label}: id 不能为空`);
+  return id;
+}
+
+function matches(entry, kind) {
+  return entry.kinds.includes(ANY_KIND) || entry.kinds.includes(kind);
+}
+
+/**
+ * @param {object} [seed]
+ * @param {Array<object>} [seed.kinds]         [{ id, describe, schema }]
+ * @param {Array<object>} [seed.resolvers]     [{ id, kinds, available, resolve }]
+ * @param {Array<object>} [seed.transformers]  [{ id, kinds, strategy, available, run }]
+ * @param {Array<object>} [seed.renderers]     [{ agent, kinds, available, render, limits }]
+ */
+export function createMediaRegistry(seed = {}) {
+  const kinds = new Map();
+  const resolvers = [];
+  const transformers = [];
+  const renderers = [];
+
+  function registerKind({ id, describe, schema } = {}) {
+    const key = asId(id, 'Kind');
+    if (kinds.has(key)) throw new Error(`registerKind: "${key}" 已经注册过`);
+    kinds.set(key, { id: key, describe: typeof describe === 'function' ? describe : () => '', schema: schema ?? null });
+    return () => kinds.delete(key);
+  }
+
+  function registerResolver({ id, kinds: declared, available, resolve } = {}) {
+    const entry = {
+      id: asId(id, 'Resolver'),
+      kinds: asKinds(declared),
+      available: typeof available === 'function' ? available : () => true,
+      resolve,
+    };
+    if (typeof resolve !== 'function') throw new Error('registerResolver: resolve 必须是函数');
+    if (resolvers.some((r) => r.id === entry.id)) throw new Error(`registerResolver: "${entry.id}" 已经注册过`);
+    resolvers.push(entry);
+    return () => {
+      const at = resolvers.indexOf(entry);
+      if (at >= 0) resolvers.splice(at, 1);
+    };
+  }
+
+  function registerTransformer({ id, kinds: declared, strategy, available, run } = {}) {
+    const entry = {
+      id: asId(id, 'Transformer'),
+      kinds: asKinds(declared),
+      strategy: asId(strategy, 'Transformer 的 strategy'),
+      available: typeof available === 'function' ? available : () => true,
+      run,
+    };
+    if (typeof run !== 'function') throw new Error('registerTransformer: run 必须是函数');
+    if (transformers.some((t) => t.id === entry.id)) throw new Error(`registerTransformer: "${entry.id}" 已经注册过`);
+    transformers.push(entry);
+    return () => {
+      const at = transformers.indexOf(entry);
+      if (at >= 0) transformers.splice(at, 1);
+    };
+  }
+
+  function registerRenderer({ agent, kinds: declared, available, render, limits } = {}) {
+    const entry = {
+      agent: asId(agent, 'Renderer.agent'),
+      kinds: asKinds(declared),
+      available: typeof available === 'function' ? available : () => true,
+      render,
+      limits: limits ?? null,
+    };
+    if (typeof render !== 'function') throw new Error('registerRenderer: render 必须是函数');
+    if (renderers.some((r) => r.agent === entry.agent && r.kinds.join() === entry.kinds.join())) {
+      throw new Error(`registerRenderer: "${entry.agent}" 的这组 kinds 已经注册过`);
+    }
+    renderers.push(entry);
+    return () => {
+      const at = renderers.indexOf(entry);
+      if (at >= 0) renderers.splice(at, 1);
+    };
+  }
+
+  registerKind({ id: 'image', describe: () => '图片' });
+  registerKind({ id: 'sticker', describe: () => '表情' });
+  registerKind({ id: 'face', describe: () => '系统表情' });
+  registerKind({ id: 'video', describe: () => '视频' });
+  registerKind({ id: 'audio', describe: () => '语音' });
+  registerKind({ id: 'file', describe: () => '文件' });
+
+  for (const entry of seed.kinds ?? []) registerKind(entry);
+  for (const entry of seed.resolvers ?? []) registerResolver(entry);
+  for (const entry of seed.transformers ?? []) registerTransformer(entry);
+  for (const entry of seed.renderers ?? []) registerRenderer(entry);
+
+  /** kind 是否登记过（未登记的 kind 仍合法，只是没有专属组件）。 */
+  function knows(kind) {
+    return kinds.has(kind);
+  }
+
+  /** 唯一能取这个 kind 的 resolver；没有返回 null。 */
+  function resolverFor(kind) {
+    return resolvers.find((entry) => matches(entry, kind) && entry.available()) ?? null;
+  }
+
+  /** 这个 kind 可用的 transformer（按注册顺序，已过滤不可用项）。 */
+  function transformersFor(kind) {
+    return transformers.filter((entry) => matches(entry, kind) && entry.available());
+  }
+
+  /** 某个 Agent 平台能把这个 kind 直接变成原生 part 的 renderer；没有返回 null。 */
+  function rendererFor(kind, agent) {
+    const exact = renderers.find((entry) => entry.agent === agent && matches(entry, kind) && entry.available());
+    if (exact) return exact;
+    return renderers.find((entry) => entry.agent === ANY_KIND && matches(entry, kind) && entry.available()) ?? null;
+  }
+
+  /**
+   * 某个策略对应的 transformer；没有返回 null。
+   *
+   * `preferred` 是配置里 `kinds.<kind>.transformers` 的优先清单：同一策略可能有多个实现，
+   * 用户点名的那几个按顺序优先；点了名但一个都不可用时返回 null（调用方据此说明原因），
+   * 不会悄悄换成用户没选的组件。
+   */
+  function transformerFor(kind, strategy, preferred = []) {
+    const pool = transformers.filter((entry) => matches(entry, kind) && entry.strategy === strategy && entry.available());
+    const wanted = Array.isArray(preferred) ? preferred.filter((id) => typeof id === 'string' && id !== '') : [];
+    if (wanted.length === 0) return pool[0] ?? null;
+    for (const id of wanted) {
+      const hit = pool.find((entry) => entry.id === id);
+      if (hit) return hit;
+    }
+    return null;
+  }
+
+  /**
+   * 某个 kind 当前可用的策略，按「越直接越优先」排序。
+   *
+   * `direct`  有 renderer 能直接下发；`transform` 有 transformer 能转成文本或新字节；
+   * `path`    取不到字节时至少还能给本地路径（引用里有 path/file）；
+   * `hint`    永远可用，是最后一层。
+   */
+  function strategiesFor(kind, agent = ANY_KIND) {
+    const out = [];
+    if (rendererFor(kind, agent)) out.push('direct');
+    for (const entry of transformersFor(kind)) if (!out.includes(entry.strategy)) out.push(entry.strategy);
+    out.push('path');
+    out.push('hint');
+    return out;
+  }
+
+  /**
+   * 与 `strategiesFor` 的区别：只看「有没有注册」，不看 `available()`。
+   *
+   * 配置校验用的是这一份——用户可以先把策略写进配置，等组件装好再生效；
+   * 但如果压根没有对应组件，写进配置就是永久的死配置，必须在保存阶段拒绝。
+   */
+  function registeredStrategies(kind) {
+    // `auto` 永远可选：它表示「交给核心按能力与预算挑」，不绑定任何组件。
+    const out = ['auto'];
+    if (renderers.some((entry) => matches(entry, kind))) out.push('direct');
+    for (const entry of transformers) if (matches(entry, kind) && !out.includes(entry.strategy)) out.push(entry.strategy);
+    out.push('path');
+    out.push('hint');
+    return out;
+  }
+
+  /** 某个 transformer id 是否注册过（不看可用性）。 */
+  function hasTransformer(id) {
+    return transformers.some((entry) => entry.id === id);
+  }
+
+  /** 某个 transformer 是否声明处理这个 kind（不看可用性）。 */
+  function transformerSupports(id, kind) {
+    const entry = transformers.find((t) => t.id === id);
+    return entry ? matches(entry, kind) : false;
+  }
+
+  /** 某个 resolver id 是否注册过（不看可用性）。 */
+  function hasResolver(id) {
+    return resolvers.some((entry) => entry.id === id);
+  }
+
+  /** 控制台「已注册组件」清单。 */
+  function describeAll() {
+    return {
+      kinds: [...kinds.values()].map((entry) => ({ id: entry.id, describe: entry.describe(), known: true })),
+      resolvers: resolvers.map((entry) => ({ id: entry.id, kinds: entry.kinds, available: !!entry.available() })),
+      transformers: transformers.map((entry) => ({ id: entry.id, kinds: entry.kinds, strategy: entry.strategy, available: !!entry.available() })),
+      renderers: renderers.map((entry) => ({ agent: entry.agent, kinds: entry.kinds, available: !!entry.available(), limits: entry.limits })),
+    };
+  }
+
+  return {
+    registerKind,
+    registerResolver,
+    registerTransformer,
+    registerRenderer,
+    knows,
+    kinds: () => [...kinds.keys()],
+    resolverFor,
+    transformersFor,
+    transformerFor,
+    rendererFor,
+    strategiesFor,
+    registeredStrategies,
+    hasTransformer,
+    transformerSupports,
+    hasResolver,
+    describeAll,
+  };
+}

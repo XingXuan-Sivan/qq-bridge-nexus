@@ -44,8 +44,8 @@
 | permission | 谁能用 | P3a 行为 |
 | --- | --- | --- |
 | `all` | 所有人 | 白名单内即可用 |
-| `admin` | ownerQQ | 与 `owner` 同义，等有了多管理员再拆 |
-| `owner` | ownerQQ | 现有判定 |
+| `admin` | owner | 与 `owner` 同义，等有了多管理员再拆 |
+| `owner` | owner | 现有判定（结构化 owner 地址） |
 
 插件命令默认 `owner`，要 `all` 必须在 manifest 里显式声明，避免插件悄悄对群开放。
 

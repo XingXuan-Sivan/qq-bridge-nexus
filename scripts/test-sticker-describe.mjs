@@ -77,10 +77,10 @@ function call(port, pathname, { method = 'GET', headers = {}, body } = {}) {
   });
 }
 
-async function withHarness(stickers, run, { vision = 'yes' } = {}) {
+async function withHarness(stickers, run = async () => {}) {
   const fetched = [];
   const h = await bridgeHarness({
-    config: { dsh: { authToken: 'fixture-only', vision }, socialV2: { sticker: { enabled: true, syncTtlMs: 3600000 } } },
+    config: { dsh: { authToken: 'fixture-only' }, socialV2: { sticker: { enabled: true, syncTtlMs: 3600000 } } },
     files: { 'state/stickers.json': stickers },
     globals: { safeFetchBuffer: async (url) => { fetched.push(url); return { buffer: PNG }; } },
     botRequest: (action) => (action === 'fetch_custom_face_detail'
@@ -166,7 +166,7 @@ test('② 端到端：启动 → 专用会话看图 → 写进本地表情库；
   });
 });
 
-test('③ 闸门：agent token 拒绝；DSH 未就绪 / 不能看图时不启动', async () => {
+test('③ 闸门：agent token 拒绝；DSH 未就绪时不启动', async () => {
   await withHarness([sticker('a')], async (h, port) => {
     const token = h.getSocialV2State('qq:group:456').agentToken;
     const agent = await call(port, '/api/stickers/describe', { method: 'POST', body: {}, headers: { 'x-agent-token': token, 'x-agent-call': '1' } });
@@ -178,11 +178,6 @@ test('③ 闸门：agent token 拒绝；DSH 未就绪 / 不能看图时不启动
     h.setReady(true);
     assert.equal(h.calls.prompts.length, 0, '一次都没发给模型');
   });
-  await withHarness([sticker('a')], async (h, port) => {
-    const blind = await call(port, '/api/stickers/describe', { method: 'POST', body: {} });
-    assert.equal(blind.status, 409);
-    assert.match(blind.json.error, /不能看图/);
-  }, { vision: 'no' });
 });
 
 test('④ 看图会话在每一批结束后仍留在学习会话集合里（否则第二批的回答收不到）', async () => {

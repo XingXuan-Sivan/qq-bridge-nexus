@@ -82,14 +82,15 @@ test('用户侧一句话结论：能发 / 能收 / 做不到三组由「段表 �
   const send = qq.promise.groups[0];
   const receive = qq.promise.groups[1];
   const cannot = qq.promise.groups[2];
-  // 能发 = 内核认识的段减去平台没声明能力的那些（视频 / 平台私有段）。
+  // 能发 = 内核认识的段减去平台没声明能力的那些（视频 / 卡片 / 平台私有段）。
+  // 卡片是入站专属：QQ 能收卡片，但桥接不出站发卡片，所以它在「做不到」这一组。
   assert.deepEqual(send.items.map((item) => item.id), ['text', 'mention', 'reply', 'image', 'voice', 'file', 'sticker', 'forward', 'poke']);
-  assert.deepEqual(cannot.items.map((item) => item.id), ['video', 'ext']);
+  assert.deepEqual(cannot.items.map((item) => item.id), ['video', 'card', 'ext']);
   assert.equal(cannot.items[0].label, '视频', '中文名必须由后端给，前端不拼');
   assert.deepEqual(receive.items.map((item) => item.id), ['group', 'private']);
   assert.equal(receive.note, '', '能收的平台不该挂「收不到」的备注');
   assert.ok(qq.promise.text.startsWith('能收能发'), qq.promise.text);
-  assert.ok(qq.promise.text.includes('不支持 视频、平台私有段'), qq.promise.text);
+  assert.ok(qq.promise.text.includes('不支持 视频、卡片、平台私有段'), qq.promise.text);
   assertPlainJson(qq.promise, 'qq.promise');
 });
 
@@ -154,7 +155,6 @@ test('Agent 侧条目带模型目录：声明随注册表一次带回，价目 /
   assert.ok(catalog, 'dsh 的 agent-platform.yml 声明了 modelCatalog');
   const flash = catalog.models.find((item) => item.id === 'deepseek-flash');
   assert.deepEqual(flash.pricing, { cacheHit: 0.02, cacheMiss: 1, cacheWrite: 1, output: 4 });
-  assert.equal(flash.vision, true);
   assert.equal(catalog.pricingPolicy.peakMultiplier, 2);
   assert.deepEqual(catalog.pricingPolicy.peakWindows, [[9, 12], [14, 18]]);
   assert.deepEqual(catalog.efforts.map((item) => item.id), ['off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max']);

@@ -111,10 +111,9 @@ export function stageSuppressed(silent, stage) {
  * 目标会话是否属于 owner / 管理员 / 普通会话。
  *
  * 按**地址**比对（平台 + 账号 + id），群会话一律 'other'：群里的 owner 发言不产生豁免。
- * 旧写法 `{ ownerQQ, admins }` 仍然可用（裸 id 按当前平台解释）。
  */
-export function audienceRole(key, { owner = null, ownerQQ = null, admins = [] } = {}) {
-  const actor = actorForAddress({ owner, ownerQQ, admins, address: String(key ?? '') });
+export function audienceRole(key, { owner = null, admins = [] } = {}) {
+  const actor = actorForAddress({ owner, admins, address: String(key ?? '') });
   if (actor.role === 'owner') return 'owner';
   if (actor.role === 'admin') return 'admin';
   return 'other';

@@ -22,7 +22,6 @@ modelCatalog:
     - id: deepseek-flash
       label: DeepSeek-V4.1-Flash
       contextWindow: 1000000
-      vision: true
       pricing: { cacheHit: 0.02, cacheMiss: 1, cacheWrite: 1, output: 4 }
     - id: deepseek-v4-flash
       label: DeepSeek-V4.1-Flash（旧模型名）
@@ -63,7 +62,7 @@ modelCatalog:
 # 配置面（C2b）：Agent 平台的连接选项。字段是**扁平**的 —— 配置 v2 把
 # baseUrl/authToken/authHeader/authPrefix/allowRemote 存进 platforms.agents.<id>.endpoint，
 # 其余进 .options，校验前由 flatPlatformEntry() 拍平。
-# 模型选择（provider / model / reasoningEffort / vision）不在这里：它由控制台的
+# 模型选择（provider / model / reasoningEffort）不在这里：它由控制台的
 # 模型卡按上面的 modelCatalog 写同一份配置，不进 schema 就不会被当成「手写选项」校验。
 # 与用户侧同一套校验规则（src/plugins/config-schema.mjs），没有 schema 的平台不校验。
 # additionalProperties: true —— DSH 的选项还在长，不在 schema 里穷举就不会误报。

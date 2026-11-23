@@ -20,24 +20,24 @@
 
 ## 权限条目对应的执行体行为
 
-「权限条目」是执行体侧「沙箱模式 + 审批策略」的包装。桥接的守卫与审批闸门**按沙箱模式**判定，而不是按条目名：
+「权限条目」是执行体侧「沙箱模式 + 审批策略」的包装。桥接**不自建等级表**：能不能写盘、能不能起命令由执行体的沙箱裁决，桥接只在两个地方补位——把桥接专属工具摘掉、把群聊会话收容在自己目录里。
 
-| 沙箱模式 | 文件读 | 工作区内写 | 工作区外写 / 命令执行 | 派生与集成类工具 |
+| 沙箱模式 | 文件读 | 工作区内写 | 工作区外写 / 命令执行 | 谁来审批 |
 | --- | --- | --- | --- | --- |
-| `read-only` | ✅ | ❌ | ❌ | ❌（注册期就隐藏） |
-| `workspace-write` | ✅ | ✅ | 由审批闸门询问 | ❌（注册期就隐藏） |
-| `danger-full-access` | ✅ | ✅ | ✅（闸门不拦） | ❌（仍拒绝派生/插件/调度/跨会话/宿主自省） |
+| `read-only` | ✅ | ❌ | ❌ | 执行体拦，不弹审批 |
+| `workspace-write` | ✅ | ✅ | 执行体越界时问一次 | 执行体 |
+| `danger-full-access` | ✅ | ✅ | ✅（无边界可越） | 条目声明 `never` 就无人问；声明 `ask`（如 `qq-full-ask`）由闸门每次问 |
 
 - 「派生与集成类」= `agents` / `plugins` / `schedule` / `sessionQuery` / `mcpResources` / `workflow` / `ralph` / `cordis_inspect_*` / `load_workspace_dependencies` / `dev_*`。这类工具**永不对 QQ 会话开放**，与权限条目无关。
-- 群聊会话（`behavior` = `social-v1` / `social-v2`）的工作目录固定为 `state/chat-workspace`（目录里有 `.qq-bridge-chat-workspace` 标记）。守卫只允许在这个目录内读写；越界一律拒绝，即使权限条目是 `danger-full-access`。
-- 群聊会话在 `read-only` 下只放行只读类工具、四个 MCP 命名空间与 `ask_user_question` / `todo_write` / `compress` / `job_*`。
+- 群聊会话的工作目录固定为 `state/chat-workspace`（目录里有 `.qq-bridge-chat-workspace` 标记）。守卫只允许在这个目录内读；越界一律拒绝，即使权限条目是 `danger-full-access`。
+- 群聊会话只放行只读类工具、四个 MCP 命名空间与 `ask_user_question` / `todo_write` / `compress` / `job_*`；写类、命令、终端一律拒绝。
 - 受保护路径（凭据、`state/` 下的敏感文件等）在任何权限条目下都拒绝读写。
 
 ## 权限分层
 
 | 主体 | 通道 | 权限 |
 | --- | --- | --- |
-| **管理员（ownerQQ，控制台或 DSH 设置页可配置）** | QQ 群/私聊 | 正常聊天 + **管理命令由桥接硬执行**（不经过模型）：`/role <角色名>` 切人格、`/role off` 清除、`/silent` 静默、`/active` 恢复、`/reset`、`/status`、`/perm`；消息自动带【管理员】标记 |
+| **所有者（`owner` 地址，控制台可配置）** | QQ 群/私聊 | 正常聊天 + **管理命令由桥接硬执行**（不经过模型）：`/role <角色名>` 切人格、`/role off` 清除、`/silent` 静默、`/active` 恢复、`/reset`、`/status`、`/perm`；消息自动带【主人】标记 |
 | **群友** | QQ 群 | **仅正常聊天**。控制词、`/` 管理命令被桥接拦截；静默模式下消息不投递给 agent |
 | **管理员** | **桥接控制台**（`http://127.0.0.1:3100`） | **最高权限**：控制会话的三条轴（会话管理页）、控制角色/静默（写 `state/current-role.json`）、完整 DSH 工具（含本地操作）、查看 QQ 活动日志（`state/qq-activity.log`）、直接打开「QQ 聊天」工作区会话对话 |
 | **QQ 会话 agent** | — | 见上一节：工具面固定，能力由权限条目决定 |
@@ -45,7 +45,7 @@
 ## QQ 会话 agent 的硬边界
 
 1. **派生与集成类工具不存在**：守卫在注册期就把它们从工具表里摘掉（`ctx.tools.restrict`），执行期再拒一次（`ctx.tools.guard`）。群友无论如何诱导，agent 都无法开子代理、装插件、排定时任务或跨会话查询。
-2. **本地操作受权限条目与目录双重约束**：读类始终放行；写类要求 `workspace-write` 及以上且落在会话工作目录内；命令执行要求 `danger-full-access`；群聊目录之外的路径一律拒绝。
+2. **本地操作由执行体沙箱与工作目录双重约束**：读类放行；写类要看条目给的沙箱模式，且只能落在会话工作目录内；命令执行同样由沙箱模式决定；群聊目录之外的路径一律拒绝。
 3. **QQ 动作安全子集**：只允许 `mcp__snowluma__*`、`mcp__snowluma-host__*`、`mcp__web-search-safe__*`、`mcp__bridge-ext__*` 四个命名空间下的工具，以及 `ask_user_question` / `todo_write` / `compress` / `job_list` / `job_output`；其他工具（含 `dev_*`）在执行期被 `qq-tool-restrict.mjs` 拒绝。QQ 动作无禁言、踢人、文件上传下载等管理操作。
 4. **联网只走安全 MCP**：桥接预设不挂 DSH 内置 `tool-web` 的搜索/抓取，联网统一走 `src/mcp-web-search-safe.js` 提供的 `mcp__web-search-safe__web_search/web_fetch`。不暴露本地文件、命令执行、写操作。
    - ✅ `mcp__web-search-safe__web_fetch` 已做 SSRF 加固：仅 http/https、禁止 localhost/私有 IP/链路本地/CGNAT/带凭据 URL、DNS 解析结果全量校验、每跳重定向重新校验、响应体限量读取。

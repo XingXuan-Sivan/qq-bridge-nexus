@@ -77,29 +77,29 @@ function senderOf(value, errors) {
   };
 }
 
-/**
- * 入站媒体清单的 kind 闭集：业务体只认这三种（收藏表情与市场表情都算 sticker）。
- */
-export const MEDIA_KINDS = Object.freeze(['image', 'sticker', 'face']);
-
 /** 媒体摘要：去控制字符后截断。业务侧不再各自清洗一遍。 */
 function summaryText(value) {
   const s = String(value ?? '').replace(/[\u0000-\u001f\u007f\u2028\u2029]+/g, ' ').trim();
   return s ? s.slice(0, 60) : '';
 }
 
-const MEDIA_TEXT_FIELDS = Object.freeze([
-  ['file', 1024], ['url', 2048], ['stickerId', 64], ['packageId', 64], ['stickerKey', 64], ['subType', 32],
-]);
+/** 引用字段的长度上限：`url`/`file` 会被原样交给取数器，长的一律截断。 */
+const MEDIA_REF_CAPS = Object.freeze({
+  url: 2048, file: 1024, path: 1024, fileId: 256, faceId: 64,
+  stickerId: 64, emojiId: 64, packageId: 64, key: 256, id: 128,
+});
+
+const MEDIA_SCALAR_CAPS = Object.freeze([['origin', 32], ['mime', 64], ['name', 200], ['subType', 32]]);
+
+const MEDIA_NUMBERS = Object.freeze(['bytes', 'width', 'height', 'durationMs', 'expiresAt']);
 
 /**
- * 校验入站媒体清单。
+ * 校验一条 MediaRef（形状见 `src/media/types.mjs`）。
  *
- * 为什么单列一份而不是从段里推：平台段的私有字段（市场表情的 `emoji_id`、图片的
- * `sub_type`、内置表情的 `id`）在中立段里没有位置 —— 段回答的是「怎么发出去」，
- * 而媒体清单回答的是「收到的是什么」。少了它，业务体只能回头去读平台报文。
+ * 只校验形状与上限，不校验 `kind` 的取值：`kind` 是开放词表，适配器报上来的新模态
+ * 必须能原样进存储，否则「新增一种媒体」就得改核心。
  *
- * 单项不认识只跳过这一项，不把整条消息判成畸形：入站是事实记录，一条消息里有
+ * 单项形状不对只跳过这一项，不把整条消息判成畸形：入站是事实记录，一条消息里有
  * 一张图的名字看不懂，不该让这句话消失（与「陌生段降成占位文本」同一条理由）。
  * 只有 `media` 整体不是数组时才记错 —— 那是适配器写错了形状，不是不认识的值。
  */
@@ -112,19 +112,24 @@ function mediaOf(value, errors) {
   const out = [];
   for (const item of value) {
     if (!item || typeof item !== 'object' || Array.isArray(item)) continue;
-    const kind = text(item.kind, 16).toLowerCase();
-    if (!MEDIA_KINDS.includes(kind)) continue;
-    const entry = { kind };
-    for (const [key, max] of MEDIA_TEXT_FIELDS) {
+    const kind = text(item.kind, 32).toLowerCase();
+    if (!kind) continue;
+    const entry = { kind, ref: {} };
+    const rawRef = item.ref && typeof item.ref === 'object' && !Array.isArray(item.ref) ? item.ref : {};
+    for (const [key, max] of Object.entries(MEDIA_REF_CAPS)) {
+      const v = text(rawRef[key], max);
+      if (v) entry.ref[key] = v;
+    }
+    for (const [key, max] of MEDIA_SCALAR_CAPS) {
       const v = text(item[key], max);
       if (v) entry[key] = v;
     }
-    if (kind === 'face') {
-      const faceId = text(item.faceId, 64);
-      if (faceId) entry.faceId = faceId;
-    }
     const summary = summaryText(item.summary);
     if (summary) entry.summary = summary;
+    for (const key of MEDIA_NUMBERS) {
+      const n = Number(item[key]);
+      if (Number.isFinite(n) && n > 0) entry[key] = Math.round(n);
+    }
     out.push(entry);
   }
   return out;

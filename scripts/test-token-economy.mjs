@@ -50,7 +50,7 @@ async function test(name, run, { observe = false } = {}) {
     req.end(body === undefined ? undefined : JSON.stringify({ key, ...body }));
   });
   const append = (text, { key = KEY, id = `fixture-${h.getSocialV2State(key).lastUnreadSeq + 1}`, media = [], forwards = [] } = {}) => {
-    h.appendSocialV2Message(key, 'fixture-person', text, text, false, false, id, media, '789', forwards);
+    h.appendSocialV2Message(key, 'fixture-person', text, text, false, id, media, '789', forwards);
     return h.getSocialV2State(key).lastUnreadSeq;
   };
   try { await run({ h, st, request, append }); console.log('PASS', name); }
@@ -390,18 +390,17 @@ await test('snapshot feature and tool flags cannot be bypassed through inline re
 
 await test('a compact image handle still resolves after unread outlives the recent buffer', async ({ h, st, request, append }) => {
   h.cfg.socialV2.context.recentLimit = 1;
-  append('old unread image', { id: '900719925474099312345', media: [{ kind: 'image', file: 'fixture-kept-image' }] });
+  append('old unread image', { id: '900719925474099312345', media: [{ kind: 'image', ref: { file: 'fixture-kept-image' } }] });
   append('newer text');
   assert.deepEqual(seqs(st.recentMessages), [2]);
   assert.deepEqual(seqs(st.unread), [1, 2]);
   const snapshot = h.buildWakeSnapshotV2(KEY);
   assert.equal(snapshot.messages[0].media[0].index, 1);
-  assert.equal(snapshot.messages[0].media[0].file, undefined);
-  // 按需图片工具只给 Agent 会话（行为 none）用；带行为的会话图片随消息内联，读口直接拒绝。
-  const denied = await request('/api/images/message', { query: '&messageId=1' });
-  assert.equal(denied.status, 403);
-  assert.match(denied.data.error, /按需图片工具只给 Agent 会话用/);
-  assert.deepEqual(h.calls.images, []);
+  assert.equal(snapshot.messages[0].media[0].ref, undefined);
+  // 按需图片工具对所有会话开放（凭 agent token 鉴权），不再要求「Agent 会话」这一层。
+  const fetched = await request('/api/images/message', { query: '&messageId=1' });
+  assert.equal(fetched.status, 200, JSON.stringify(fetched.data));
+  assert.deepEqual(h.calls.images, ['fixture-kept-image']);
 });
 
 await test('busy and rate-limited wake attempts preserve the current observation state', async ({ h, st, append }) => {
@@ -507,7 +506,7 @@ await test('a queued wake is re-checked against access when it is finally delive
 
 await test('real wake delivery inlines compact messages with exact quote and media handles', async ({ h, st, request, append }) => {
   append('fixture-inline-content', { id: '900719925474099312345',
-    media: [{ kind: 'image', file: 'fixture-local-image', url: 'https://images.invalid/fixture-secret' }],
+    media: [{ kind: 'image', ref: { file: 'fixture-local-image', url: 'https://images.invalid/fixture-secret' } }],
     forwards: ['fixture-forward-123'],
   });
   await h.sendWakePromptV2(KEY, 'question');
@@ -636,12 +635,12 @@ await test('message detail reports truncation instead of passing a preview off a
   const short = await request('message-detail', { query: '&messageId=1' });
   assert.equal(short.status, 200);
   assert.equal(short.data.info.textTruncated, false, 'a short message is not truncated');
-  // Bridge storage keeps a 200-character head/tail preview; the detail view shows the
-  // same preview and must say so rather than implying it holds the whole message.
-  append('长'.repeat(400));
+  // 详情正文的上限是独立的配置（limits.messageDetailChars，默认 1200）：
+  // 比引用预览长得多，但仍会在到顶时明确标注截断，而不是把预览当全文。
+  append('长'.repeat(1600));
   const long = await request('message-detail', { query: '&messageId=2' });
   assert.equal(long.status, 200);
-  assert.equal(long.data.info.text.length, 200);
+  assert.equal(long.data.info.text.length, 1200);
   assert.equal(long.data.info.textTruncated, true, 'a capped preview must be reported as truncated');
 });
 

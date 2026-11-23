@@ -357,7 +357,7 @@ function hasModels(item) {
  *
  * 用户平台多一个「启用」开关：`enabled` 是**条目级**字段（这条实例装配不装配），不在
  * `configSchema` 里，由页面自己渲染与读取；即使平台没声明 schema，这个开关照样能改。
- * Agent 平台的模型选择（提供方 / 模型 / 档位 / 看图）单独一张卡：它的选项来自模型目录，
+ * Agent 平台的模型选择（提供方 / 模型 / 档位）单独一张卡：它的选项来自模型目录，
  * 不是静态 schema 能表达的。
  */
 function configHtml(item) {

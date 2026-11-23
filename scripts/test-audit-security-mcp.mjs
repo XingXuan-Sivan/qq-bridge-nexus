@@ -30,6 +30,7 @@ function loadWebTools({ safeFetch, webSearch }) {
     webSearch,
     McpServer,
     StdioServerTransport: class {},
+    productVersion: () => '0.0.0-test',
     z,
     URL,
     path,
@@ -111,6 +112,7 @@ function loadSnowlumaTools(fetchImpl, fixtureConfig = null, httpImpl = null) {
   vm.runInNewContext(source, {
     McpServer,
     StdioServerTransport: class {},
+    productVersion: () => '0.0.0-test',
     z,
     URL,
     URLSearchParams,

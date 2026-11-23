@@ -22,10 +22,10 @@ const tests = [
   // scripts/test-dsh-session-retire.mjs）。
   'test-dsh-inbox-projection.mjs',
   'test-md-to-plain.mjs', 'test-onebot-send-call.mjs', 'test-slang-learn.mjs', 'test-mux-reconnect.mjs',
-  'test-token-economy.mjs', 'test-qq-model-view.mjs',
+  'test-token-economy.mjs', 'test-qq-model-view.mjs', 'test-identity.mjs',
   'test-reply-wait.mjs', 'test-role-card.mjs',
   // 体检修复回归：无令牌智能体调用面、send-burst 失败回滚、唤醒限频重试、
-  // 定时器类暂存唤醒补发、collector 生命周期、ownerQQ 覆盖语义、预设名校验、
+  // 定时器类暂存唤醒补发、collector 生命周期、owner 覆盖语义、预设名校验、
   // wake triggers 白名单、memory-update 边界、wait 租约归一化、md/黑话/表情/账本；
   // 本轮新增：/api/send/* 失败路径的作用域错误（R15）、reserved2 落库丢表情识别字段（R16）。
   'test-audit-regressions.mjs',
@@ -36,6 +36,17 @@ const tests = [
   // （DSH 同一路 DeepSeek 搜索、Bing RSS 兜底、凭据优先级与端点安全；
   //  本轮新增：空结果 note 必须在写缓存之前生成，否则缓存命中丢掉提示）。
   'test-media-search.mjs',
+  // 媒体载体与物化（MediaRef 归一、注册表策略、缓存与限额）+ 配置端点与缓存清理
+  'test-media-registry.mjs',
+  'test-media-materialize.mjs',
+  'test-media-config.mjs',
+  'test-media-cache.mjs',
+  'test-media-config-api.mjs',
+  'test-media-policy.mjs',
+  'test-media-delivery.mjs',
+  'test-media-cards.mjs',
+  'test-media-transformers.mjs',
+  'test-forward-tree.mjs',
   // GitHub issue 回归：#22 模式 user 层优先 / #11/#19 回合判忙租约 / #29 机器人身份注入。
   'test-issue-regressions.mjs',
   // 二代「会话初始提示词」：只在首次唤醒注入、管理面隔离、损坏文件只读降级、
@@ -84,6 +95,8 @@ const tests = [
   // 接线：真实 bridge.js + 假 DSH/OneBot —— /perm 与 /panic、非 owner 无法提权、
   // 对端权限档钉住与 fail-closed、审批编号绑定参数、入群唤醒、AI 工具的会话边界。
   'test-integration-v030.mjs',
+  // 审批总线状态机与「看得见也管得动」的控制台决定通道（问题 3、4）。
+  'test-approval-bus.mjs', 'test-console-approvals.mjs',
   // 运维 Agent 的审批闸门 / 工具白名单 / 凭据路径保护（不依赖 Windows 沙箱）。
   // 插件内核（v1.2.0）：清单/配置坏输入只降级、钩子超时隔离、人格 provider 注册表、关闭流程。
   // 插件内核与配置 schema：清单校验、默认值/边界、无 schema 兼容。
@@ -177,7 +190,7 @@ const tests = [
   // 接口平台（仓库内 interface-platform/，M1；缺失即失败）：假 SnowLuma + 真实 SDK 客户端走 OneBot 兼容入口；控制中心托管平台进程、
   // 接入桥接的备份/还原；viaPlatform 时自愈不得绕过平台；顶部大标签切换不发请求。
   'test-platform.mjs',
-  // 表情单张大小上限 behavior.sticker.maxBytes（默认 10MB）：收藏/发送用它；图片识别用 media.maxBytes（默认 8MB）。
+  // 表情单张大小上限 behavior.sticker.maxBytes（默认 10MB）：收藏/发送用它；媒体管线用 media.defaults.budget.maxBytes（默认 8MB）。
   // 管理员私聊跨会话只读 + 会话长期规则（默认关闭）：只有 owner 私聊能用、只读不改已读、规则由桥接写入并注入目标会话唤醒。
   'test-conversation-rules.mjs',
   'test-slang-tabs.mjs',
@@ -204,6 +217,7 @@ const tests = [
   'test-auto-compact.mjs',
   'test-default-roles.mjs',
   'test-send-limit-console.mjs',
+  'test-message-inject.mjs',
   'test-backfill.mjs',
   'test-role-per-key.mjs',
   'test-dsh-auth-hint.mjs',

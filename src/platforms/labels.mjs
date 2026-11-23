@@ -47,6 +47,7 @@ export const SEGMENT_LABELS = Object.freeze({
   file: '文件',
   sticker: '表情',
   forward: '合并转发',
+  card: '卡片',
   poke: '拍一拍',
   ext: '平台私有段',
 });

@@ -43,24 +43,6 @@ test('档案模型优先于全局，签名与标签跟着档案走', async () =>
   }
 });
 
-test('看图能力按会话模型：全局 vision=no 时一律不能看图，yes 时放行', async () => {
-  const h = await bridgeHarness();
-  try {
-    h.cfg.agentPlatform = { ...(h.cfg.agentPlatform || {}), vision: 'no' };
-    assert.equal(h.sessionCanSeeImages(GROUP), false);
-    h.cfg.agentPlatform.vision = 'yes';
-    assert.equal(h.sessionCanSeeImages(GROUP), true);
-    h.cfg.agentPlatform.vision = 'auto';
-    h.state.profiles[GROUP] = {
-      key: GROUP,
-      model: { provider: 'fixture', model: 'unknown-fixture-model', reasoning: null },
-    };
-    assert.equal(h.sessionCanSeeImages(GROUP), false);
-  } finally {
-    await h.close();
-  }
-});
-
 test('未指定会话模型时 ensureChatModel 提交全局参数', async () => {
   const h = await bridgeHarness();
   try {

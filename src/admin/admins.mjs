@@ -53,12 +53,13 @@ export function normalizeActorAddress(raw, context = {}) {
   const fallbackPlatform = context.platform || keyFormat().platform;
   const fallbackAccount = context.account ?? keyFormat().account ?? '';
   if (isAddressShape(raw)) {
-    return { platform: raw.platform, account: raw.account ?? fallbackAccount, id: raw.id };
+    // 空账号表示「本进程当前账号」，所以用 `||` 而不是 `??` 继承上下文。
+    return { platform: raw.platform, account: raw.account || fallbackAccount, id: raw.id };
   }
   const build = (platform, account, id) => {
     const p = platform || fallbackPlatform;
     // 账号只在同一个平台下继承：写 `telegram:...` 时不能把本进程的 QQ 账号名贴上去。
-    const a = account ?? (p === fallbackPlatform ? fallbackAccount : '');
+    const a = account || (p === fallbackPlatform ? fallbackAccount : '');
     try {
       const type = directTypeOf(p);
       if (!type) return null;
@@ -71,13 +72,13 @@ export function normalizeActorAddress(raw, context = {}) {
   if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
     // `{ address: 'telegram:private:42' }` 这种写法：address 本身是完整 key。
     if (typeof raw.address === 'string' && raw.address.trim() && raw.id === undefined && raw.qq === undefined) {
-      return normalizeActorAddress(raw.address, { platform: raw.platform ?? fallbackPlatform, account: raw.account ?? fallbackAccount });
+      return normalizeActorAddress(raw.address, { platform: raw.platform ?? fallbackPlatform, account: raw.account || fallbackAccount });
     }
     const id = String(raw.id ?? raw.qq ?? '').trim();
     if (!id) return null;
     // 控制台那一列既能填裸 id，也能直接贴完整 key。
     if (id.includes(':')) {
-      return normalizeActorAddress(id, { platform: raw.platform ?? fallbackPlatform, account: raw.account ?? fallbackAccount });
+      return normalizeActorAddress(id, { platform: raw.platform ?? fallbackPlatform, account: raw.account || fallbackAccount });
     }
     return build(raw.platform, raw.account, id);
   }
@@ -134,12 +135,11 @@ export function normalizeOwner(raw, context = {}) {
  * owner 本人若也出现在名单里，会被移除 —— owner 的权限不来自名单。
  */
 export function normalizeAdmins(raw, options = {}) {
-  const { ownerQQ = null, owner: ownerRaw = null, platform, account = '' } = options;
+  const { owner: ownerRaw = null, platform, account = '' } = options;
   if (raw === undefined || raw === null) return [];
   if (!Array.isArray(raw)) throw new Error('admins 必须是数组');
   const context = { platform, account };
-  // 旧写法（ownerQQ 单值）与新写法（owner 对象）都要能剔除 owner 自己。
-  const owner = normalizeOwner(ownerRaw ?? ownerQQ, context);
+  const owner = normalizeOwner(ownerRaw, context);
   const out = [];
   const seen = new Set();
   raw.forEach((entry, index) => {
@@ -147,7 +147,7 @@ export function normalizeAdmins(raw, options = {}) {
     const address = normalizeActorAddress({
       address: entry.address,
       platform: entry.platform ?? platform,
-      account: entry.account ?? account,
+      account: entry.account || account,
       id: entry.id ?? entry.qq,
     }, context);
     if (!address) throw new Error(`admins[${index}] 的地址不合法（要 id，或 platform:private:id）`);
@@ -182,12 +182,9 @@ export function findAdmin(admins, address, context = {}) {
 
 /**
  * 把一处地址解析成统一 actor；非 owner / 非管理员返回 role='user'。
- *
- * 参数同时接受新写法 `{ owner, admins, address }` 与旧写法
- * `{ ownerQQ, admins, qq }`（旧写法按上下文平台解释，等价于单人单平台）。
  */
 export function actorForAddress(options = {}) {
-  const { owner = null, ownerQQ = null, admins = [], address = null, platform, account = '' } = options;
+  const { owner = null, admins = [], address = null, platform, account = '' } = options;
   const context = { platform, account };
   const target = normalizeActorAddress(address, context);
   const blank = {
@@ -201,7 +198,7 @@ export function actorForAddress(options = {}) {
   if (!target) return blank;
   let ownerAddress = null;
   try {
-    ownerAddress = normalizeOwner(owner ?? ownerQQ, context);
+    ownerAddress = normalizeOwner(owner, context);
   } catch {
     ownerAddress = null; // 运行时查询不因配置写错而抛；启动路径已由 normalizeOwner 暴露
   }
@@ -229,36 +226,3 @@ export function actorForAddress(options = {}) {
   }
   return blank;
 }
-
-/** 旧入口：按裸 id 判定（平台与账号取上下文）。保留给既有调用方与测试。 */
-export function actorForQQ({ ownerQQ = null, owner = null, admins = [], qq = '', platform, account = '' } = {}) {
-  return actorForAddress({ owner, ownerQQ, admins, address: String(qq ?? '').trim(), platform, account });
-}
-
-export function isAdminAddress({ owner = null, ownerQQ = null, admins = [], address = null, platform, account = '' } = {}) {
-  return actorForAddress({ owner, ownerQQ, admins, address, platform, account }).role !== 'user';
-}
-
-/** 旧名保留。 */
-export function isAdminQQ(options = {}) {
-  const { qq = '', ...rest } = options;
-  return isAdminAddress({ ...rest, address: String(qq ?? '').trim() });
-}
-
-/**
- * 管理员私聊的被动豁免；owner 永远豁免，管理员按 exemptPassive。
- * 只对直达会话生效：群聊里 owner 发言不产生豁免。
- *
- * 接受新写法 `{ owner, admins, address }`，也接受旧写法
- * `{ ownerQQ, admins, qq, kind, id }`。
- */
-export function isPrivilegedPrivate(options = {}) {
-  const { kind = '', qq = '', id = '', address = null, ...rest } = options;
-  if (address === null && kind && !isDirectType(kind)) return false;
-  const target = address ?? (String(id ?? '').trim() || String(qq ?? '').trim());
-  if (!target) return false;
-  const actor = actorForAddress({ ...rest, address: target });
-  if (actor.role === 'owner') return true;
-  return actor.role === 'admin' && actor.exemptPassive;
-}
-

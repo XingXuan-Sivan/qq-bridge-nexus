@@ -186,8 +186,10 @@ test('③④ 收消息不被慢引用卡住；之后 AI 能查详情并打开引
     const opened = await fwd('fw-3002');
     assert.equal(opened.status, 200, '引用里的转发能打开');
     assert.equal(opened.json.messages[0].text, '第一条');
-    assert.equal(opened.json.nestedPreviews[0].id, 'fw-nested');
-    assert.equal(opened.json.nestedPreviews[0].messages[0].text, '嵌套里的话', '嵌套转发带预览');
+    const nestedTree = opened.json.messages[1].nested[0];
+    assert.equal(nestedTree.id, 'fw-nested');
+    assert.equal(nestedTree.messages[0].text, '嵌套里的话', '嵌套转发按预算继续展开');
+    assert.equal(nestedTree.level, 2);
     assert.equal(rawCalls, 2);
     const nested = await fwd('fw-nested');
     assert.equal(nested.status, 200, '嵌套 id 登记过，能继续打开');

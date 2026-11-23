@@ -4,11 +4,9 @@
 // 引用必须写成「包名/子路径」：preset 子行的 name 按声明它的 loader 上下文（profile 目录）解析，
 // './x.mjs' 会落到 profile 根目录（不存在）。该包以 link: 依赖注册在 profile package.json。
 //
-// 单预设下没有「按档位配置」的余地，所以判定全部挪到执行期：每次工具调用读该会话当前的
-// 沙箱模式（`sandboxPolicy.resolve({ session }).mode`）与工作目录（`workspaceRoot`），
-// 群聊会话再靠工作目录里的标记文件降一档。两条通道：
-//  1) tools.restrict 在注册期把「任何权限都不该有」的工具从 schema 里隐藏；
-//  2) tools.guard 在每次调用前按当前权限判定，越界即拒。
+// 守卫只负责两件**桥接专属**的事，文件能不能写、命令能不能跑归执行体的沙箱：
+//  1) 注册期 `tools.restrict` 把「任何权限都不该有」的工具从 schema 里摘掉；
+//  2) 执行期 `tools.guard` 兜住两件事——被摘掉的工具仍被调用、群聊会话的路径越出本会话目录。
 // 只有 guard 不够：工具名仍会出现在模型看到的 schema 里，既诱使模型去调它，也不满足
 // 「群聊会话不得拥有本地执行能力」的登记期要求。
 //
@@ -27,7 +25,7 @@ import { pathArgs, protectedFileReason } from './protected-paths.mjs'
 
 export const name = 'qq-tool-restrict'
 
-export const inject = ['tools', 'sandboxPolicy']
+export const inject = ['tools', 'sessions', 'sandboxPolicy']
 
 /**
  * 危险工具按**能力**分组。
@@ -143,21 +141,14 @@ export const RESTRICTED_TOOL_NAMES = Object.freeze([
   ...RUNTIME_INJECTOR_TOOLS,
 ])
 
-/** 只读类文件工具：只读权限下也放行，但路径要过受保护名单。 */
+/** 只读类文件工具：群聊会话里仍可用于读取本会话目录。 */
 export const READ_FILE_TOOLS = Object.freeze(['read', 'read_image', 'glob', 'grep'])
 
-/** 写类文件工具：由沙箱把可写范围限制在工作目录内。 */
-export const WRITE_FILE_TOOLS = Object.freeze(['write', 'edit', 'str_replace_editor', 'apply_patch'])
-
-/** 命令与终端类：只有「完全访问」权限才放行。 */
-export const SHELL_TOOLS = Object.freeze([
-  ...TOOL_GROUPS.shell,
-  ...TOOL_GROUPS.terminal,
-  'job_kill',
+/** 带文件路径参数的工具：都要先过受保护名单。 */
+export const FILE_TOOLS = Object.freeze([
+  ...READ_FILE_TOOLS,
+  'write', 'edit', 'str_replace_editor', 'apply_patch',
 ])
-
-/** 会越出工作目录的本地操作：只有「完全访问」权限才放行。 */
-export const FULL_ONLY_TOOLS = Object.freeze(['create_worktree'])
 
 /** 无害模型侧工具：不读写本地文件、不派生 agent、不执行命令。 */
 export const SAFE_TOOLS = Object.freeze(['ask_user_question', 'todo_write', 'compress', 'job_list', 'job_output'])
@@ -171,23 +162,13 @@ export const SAFE_PREFIXES = Object.freeze([
   'mcp__bridge-ext__',
 ])
 
-/** 群聊会话工作目录里的标记文件：存在即按群聊口径降档。 */
+/** 群聊会话工作目录里的标记文件：存在即按群聊口径收容。 */
 export const CHAT_WORKSPACE_MARKER = '.qq-bridge-chat-workspace'
 
 const INTEGRATION_SET = new Set(INTEGRATION_TOOLS)
 const READ_FILE_SET = new Set(READ_FILE_TOOLS)
-const WRITE_FILE_SET = new Set(WRITE_FILE_TOOLS)
-const SHELL_SET = new Set(SHELL_TOOLS)
-const FULL_ONLY_SET = new Set(FULL_ONLY_TOOLS)
+const FILE_SET = new Set(FILE_TOOLS)
 const SAFE_SET = new Set(SAFE_TOOLS)
-const OFFICE_SET = new Set(TOOL_GROUPS.office)
-
-/** 权限档位的中文说明，用于拒绝文案。 */
-const MODE_LABEL = Object.freeze({
-  'read-only': '只读',
-  'workspace-write': '工作区读写',
-  'danger-full-access': '完全访问',
-})
 
 function normPath(value) {
   const resolved = path.resolve(value)
@@ -225,7 +206,7 @@ export function isChatWorkspace(root) {
  * 纯函数判定（便于离线测试）：返回拒绝理由或 undefined。
  *
  * @param {{ name?: string, args?: unknown }} call
- * @param {{ mode?: 'read-only'|'workspace-write'|'danger-full-access', chat?: boolean, root?: string }} scope
+ * @param {{ chat?: boolean, root?: string } | null} scope null = 会话不可知，调用方只放 SAFE 集
  */
 export function toolReason(call, scope) {
   const tool = call?.name
@@ -237,61 +218,47 @@ export function toolReason(call, scope) {
   if (INTEGRATION_SET.has(tool)) {
     return `工具「${tool}」会派生 agent / 编排工作流 / 改插件或调度 / 跨会话读取，QQ 会话不允许使用`
   }
-
-  const mode = scope?.mode ?? 'read-only'
-  const chat = scope?.chat === true
-
-  if (READ_FILE_SET.has(tool) || WRITE_FILE_SET.has(tool)) {
+  if (FILE_SET.has(tool)) {
     const protectedReason = protectedFileReason({ arguments: call?.args })
     if (protectedReason) return protectedReason
-    if (chat) {
-      const outside = outsideRootArg(scope?.root, call?.args)
-      if (outside !== undefined) {
-        return `路径「${outside}」不在本会话的工作目录内，群聊会话只能访问自己的临时目录`
-      }
+  }
+
+  // 私聊与 @ 会话：工具面按会话钉的权限条目由执行体的沙箱与审批决定，守卫不再插话。
+  if (scope === null || scope.chat !== true) return undefined
+
+  // 群聊收容：只读检索与 QQ 平台工具之外一律拒绝，且路径不得越出本会话目录。
+  if (SAFE_SET.has(tool) || SAFE_PREFIXES.some((prefix) => tool.startsWith(prefix))) return undefined
+  if (READ_FILE_SET.has(tool)) {
+    const outside = outsideRootArg(scope.root, call?.args)
+    if (outside !== undefined) {
+      return `路径「${outside}」不在本会话的工作目录内，群聊会话只能访问自己的临时目录`
     }
+    return undefined
   }
-
-  if (SAFE_SET.has(tool) || READ_FILE_SET.has(tool)) return undefined
-  if (SAFE_PREFIXES.some((prefix) => tool.startsWith(prefix))) return undefined
-
-  // 以下都是「会改本地状态或执行代码」的工具。
-  if (chat) {
-    return `工具「${tool}」需要本地执行能力，群聊会话只能使用 QQ 平台工具与只读检索`
-  }
-  if (mode === 'read-only') {
-    return `当前权限是「只读」，工具「${tool}」不会被放行（只读权限可读文件与检索）`
-  }
-  if (WRITE_FILE_SET.has(tool)) return undefined
-  if (FULL_ONLY_SET.has(tool) || SHELL_SET.has(tool)) {
-    if (mode === 'danger-full-access') return undefined
-    return `工具「${tool}」需要「完全访问」权限，当前权限是「${MODE_LABEL[mode] ?? mode}」`
-  }
-  if (OFFICE_SET.has(tool)) {
-    if (mode === 'danger-full-access') return undefined
-    return `工具「${tool}」会起本地进程，需要「完全访问」权限，当前权限是「${MODE_LABEL[mode] ?? mode}」`
-  }
-  if (mode === 'read-only') {
-    return `当前权限是「只读」，工具「${tool}」不会被放行（可读文件与检索）`
-  }
-  // 未知工具：workspace-write 与 danger-full-access 交给审批闸门决定要不要问。
-  return undefined
+  return `工具「${tool}」需要本地执行能力，群聊会话只能使用 QQ 平台工具与只读检索`
 }
 
+/**
+ * 解析这次调用的作用域。
+ *
+ * 执行体给守卫的 `agent` 只有 `id`；必须先用它换到真实 `Session`，再让沙箱策略按会话
+ * 解析工作目录——`cwd` 缺省时会回落到部署根，那会把群聊会话误判成私聊。
+ *
+ * @returns {{ root: string, chat: boolean } | null} null = 拿不到会话，调用方 fail-closed
+ */
 function readScope(ctx, exec) {
-  const agent = exec?.agent
-  if (agent === undefined) return null
-  let mode = 'read-only'
-  let root = ''
+  const id = exec?.agent?.id
+  if (id === undefined) return null
+  const session = ctx.sessions.get(id)
+  if (session === undefined) return null
+  let root
   try {
-    const policy = ctx.sandboxPolicy.resolve({ session: agent.session })
-    if (typeof policy?.mode === 'string') mode = policy.mode
-    if (typeof policy?.workspaceRoot === 'string') root = policy.workspaceRoot
+    root = ctx.sandboxPolicy.resolve({ session }).workspaceRoot
   } catch {
-    // 读不到就地降档：只读 + 按群聊口径限制路径。
-    return { mode: 'read-only', chat: true, root }
+    return null
   }
-  return { mode, chat: isChatWorkspace(root), root }
+  if (typeof root !== 'string' || root === '') return null
+  return { root, chat: isChatWorkspace(root) }
 }
 
 /**
@@ -337,14 +304,14 @@ export function apply(ctx) {
   lastReport = { applied: applied.length, skipped }
   reportSkipped(skipped)
 
-  // 2) 执行期按当前会话权限判定。
+  // 2) 执行期兜住桥接专属的两件事。
   ctx.tools.guard((exec) => {
     const tool = exec?.name
     if (typeof tool !== 'string' || tool.length === 0) return '工具名无效，已拒绝'
     const scope = readScope(ctx, exec)
     if (scope === null) {
       if (SAFE_SET.has(tool)) return undefined
-      return `无法确定当前会话的权限，已拒绝工具「${tool}」`
+      return `无法确定本会话的工作目录，已拒绝工具「${tool}」`
     }
     return toolReason({ name: tool, args: exec?.arguments }, scope)
   })

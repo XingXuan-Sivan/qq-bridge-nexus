@@ -16,6 +16,7 @@
 // 入站是事实记录，宁可少一笔，也不能丢一条。
 
 import { normalizeSegment } from '../../segments.mjs';
+import { mediaRefFromSegment } from '../../../media/types.mjs';
 import { oneBotClient } from './connection.mjs';
 
 /** OneBot 段类型 → 中立段的草稿。没收录的类型走占位文本。 */
@@ -35,7 +36,12 @@ const SEGMENT_DRAFTS = {
     type: 'sticker',
     data: { ...(data.url ? { url: String(data.url) } : {}), ...(data.emoji_id ? { id: String(data.emoji_id) } : {}) },
   }),
-  forward: (data) => ({ type: 'forward', data: { id: String(data.id ?? '').trim() } }),
+  forward: (data) => ({ type: 'forward', data: { id: forwardIdOf(data) } }),
+  // OneBot 里合并转发的嵌套形态叫 node，与 forward 是同一个东西（都只带 id）。
+  node: (data) => ({ type: 'forward', data: { id: forwardIdOf(data) } }),
+  json: (data) => cardDraft(data, 'json'),
+  xml: (data) => cardDraft(data, 'xml'),
+  light_app: (data) => cardDraft(data, 'light_app'),
 };
 
 /** 认不出的段类型 → 占位文本。常见的几种给可读名字，其余用原文类型名。 */
@@ -53,6 +59,93 @@ const PLACEHOLDER_TEXT = Object.freeze({
   node: '[合并转发]',
   light_app: '[小程序]',
 });
+
+/** 卡片字段取值的统一收口：只留字符串，去掉首尾空白，超长截断由中立段裁定。 */
+function cardField(value) {
+  if (value === null || value === undefined) return '';
+  if (typeof value === 'string' || typeof value === 'number') return String(value).trim();
+  return '';
+}
+
+/** 从 `[分享]标题` 这类 prompt 里剥出标题（QQ 会在方括号里写动作名）。 */
+function titleFromPrompt(prompt) {
+  return cardField(prompt).replace(/^\s*\[[^\]]*\]\s*/, '').trim();
+}
+
+/** json 卡片的 meta 是「按模板名分组」的对象：取第一个对象分组，按新闻/详情/音乐/联系人顺序优先。 */
+const CARD_META_ORDER = ['news', 'detail_1', 'music', 'contact', 'invite', 'recommend', 'video', 'mini_app'];
+
+function cardFromJson(raw) {
+  let payload = raw;
+  if (typeof payload === 'string') {
+    try { payload = JSON.parse(payload); } catch { return null; }
+  }
+  if (!payload || typeof payload !== 'object') return null;
+  const app = cardField(payload.app);
+  const metaRoot = payload.meta && typeof payload.meta === 'object' && !Array.isArray(payload.meta) ? payload.meta : {};
+  const keys = Object.keys(metaRoot);
+  const ordered = [...CARD_META_ORDER.filter((k) => keys.includes(k)), ...keys.filter((k) => !CARD_META_ORDER.includes(k))];
+  const meta = ordered.map((k) => metaRoot[k]).find((v) => v && typeof v === 'object' && !Array.isArray(v)) ?? null;
+  const title = cardField(meta?.title) || titleFromPrompt(payload.prompt);
+  const desc = cardField(meta?.desc) || cardField(meta?.summary);
+  const url = cardField(meta?.jumpUrl) || cardField(meta?.qqdocurl) || cardField(payload.url);
+  const source = cardField(meta?.tag) || cardField(meta?.source) || cardField(payload.appname);
+  if (!title && !desc && !url) return null;
+  return { title, desc, url, source, app, cardKind: ordered[0] ?? 'other' };
+}
+
+function xmlTag(xml, tag) {
+  const pattern = new RegExp(`<${tag}[^>]*>([\\s\\S]*?)</${tag}>`, 'i');
+  const m = pattern.exec(xml);
+  if (!m) return '';
+  return cardField(String(m[1]).replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, '$1'));
+}
+
+function cardFromXml(raw) {
+  const xml = typeof raw === 'string' ? raw : cardField(raw?.data ?? raw);
+  if (!xml || !xml.includes('<')) return null;
+  const brief = cardField(/\bbrief="([^"]*)"/i.exec(xml)?.[1]).replace(/^\s*\[[^\]]*\]\s*/, '').trim();
+  const title = xmlTag(xml, 'title') || brief;
+  const desc = xmlTag(xml, 'summary');
+  const url = cardField(/\burl="([^"]*)"/i.exec(xml)?.[1]);
+  const source = cardField(/<source[^>]*\bname="([^"]*)"/i.exec(xml)?.[1]);
+  const app = cardField(/\bserviceID="([^"]*)"/i.exec(xml)?.[1]);
+  if (!title && !desc && !url) return null;
+  return { title, desc, url, source, app, cardKind: 'xml' };
+}
+
+function cardFromLightApp(raw) {
+  let payload = raw;
+  const appRaw = cardField(raw?.app);
+  if (appRaw) {
+    try { payload = { ...raw, ...JSON.parse(appRaw) }; } catch { /* 不是 JSON 就按原字段读 */ }
+  }
+  if (!payload || typeof payload !== 'object') return null;
+  const title = cardField(payload.prompt) || cardField(payload.appname) || cardField(payload.title);
+  if (!title && !cardField(payload.desc)) return null;
+  return {
+    title,
+    desc: cardField(payload.desc),
+    url: cardField(payload.url),
+    source: cardField(payload.appname),
+    app: cardField(payload.appid) || cardField(payload.appname),
+    cardKind: 'light_app',
+  };
+}
+
+/** 卡片段的草稿；解析不出任何可用字段时退回占位文本（仍然不丢「这里有一张卡片」这个事实）。 */
+function cardDraft(data, format) {
+  const parse = format === 'json' ? cardFromJson : format === 'xml' ? cardFromXml : cardFromLightApp;
+  let card = null;
+  try { card = parse(format === 'json' ? data?.data ?? data : data); } catch { card = null; }
+  if (!card) return { type: 'text', data: { text: '[卡片消息]' } };
+  return { type: 'card', data: card };
+}
+
+function forwardIdOf(data) {
+  const id = data?.id ?? data?.res_id ?? data?.forward_id ?? data?.file_id;
+  return id === null || id === undefined ? '' : String(id).trim();
+}
 
 /** 当前这条入站订阅（同一进程只该有一条）。 */
 let attached = null;
@@ -123,33 +216,19 @@ function mediaText(value, max = 1024) {
  * 要按它们选兜底地址、判断是否表情包，所以单列一份清单。
  * `subType` 统一成字符串：‘1’/‘0’ 在旧代码里已经当字符串比。
  */
+/**
+ * 一条报文里的媒体事实，按段序收集成 MediaRef。
+ *
+ * 不复用 `SEGMENT_DRAFTS`：段回答的是「怎么发出去」，媒体清单回答的是「收到的是什么」。
+ * 市场表情（`mface`）、商城表情（`image` 带 `emoji_id`/`sub_type=1`）、内置小表情（`face`）
+ * 在中立段里都只是 `image`/`face`，靠这里才能分出 `sticker`/`face`。
+ */
 export function oneBotMediaOf(message) {
   if (!Array.isArray(message)) return [];
   const media = [];
   for (const segment of message) {
-    const type = String(segment?.type ?? '').trim().toLowerCase();
-    const data = segment?.data && typeof segment.data === 'object' && !Array.isArray(segment.data) ? segment.data : {};
-    if (type === 'image' || type === 'mface') {
-      media.push({
-        kind: type === 'image' ? 'image' : 'sticker',
-        file: mediaText(data.file),
-        url: mediaText(data.url, 2048),
-        // image 段靠 sub_type 区分普通图与表情包；mface 本身就是表情（历史值与 image 的表情包一致）。
-        subType: type === 'image' ? mediaText(data.sub_type ?? data.subType, 32) : '1',
-        summary: data.summary,
-        stickerId: mediaText(data.emoji_id ?? data.emojiId, 64),
-        packageId: mediaText(data.emoji_package_id ?? data.emojiPackageId, 64),
-        stickerKey: mediaText(data.key, 64),
-      });
-    } else if (type === 'face') {
-      // QQ 内置小表情：没有文件也没有地址，只有表情编号。
-      media.push({
-        kind: 'face',
-        faceId: mediaText(data.id, 64),
-        url: mediaText(data.url, 2048),
-        summary: data.summary,
-      });
-    }
+    const ref = mediaRefFromSegment(segment, { origin: 'qq' });
+    if (ref) media.push(ref);
   }
   return media;
 }

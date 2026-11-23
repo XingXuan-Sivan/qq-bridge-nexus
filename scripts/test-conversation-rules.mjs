@@ -16,7 +16,7 @@ import { validateOwnerConversationAccess, normalizeRules, addRule, removeRule, r
 import { bridgeHarness } from './audit-bridge-harness.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const OWNER = 123;      // 夹具里的 ownerQQ
+const OWNER = 123;      // 夹具里的 owner
 const GROUP = 456;      // 夹具白名单会话
 const GROUP2 = 789;     // 白名单外
 const QUESTION_RULE = '用问号怼人时，先单独发一条只有「？」的消息，再把后面的话作为下一条发';
@@ -120,7 +120,7 @@ test('集成（真实 bridge.js 夹具）：权限边界、只读、规则落盘
     h.cfg.allow.private = [String(OWNER)];
     const ownerSt = h.getSocialV2State(`qq:private:${OWNER}`);
     const groupSt = h.getSocialV2State(`qq:group:${GROUP}`);
-    h.appendSocialV2Message(`qq:group:${GROUP}`, '甲', '大家好', '大家好', false, false, '11', [], '20001');
+    h.appendSocialV2Message(`qq:group:${GROUP}`, '甲', '大家好', '大家好', false, '11', [], '20001');
     const server = h.startConsoleServer();
     await new Promise((r) => (server.listening ? r() : server.once('listening', r)));
     try {

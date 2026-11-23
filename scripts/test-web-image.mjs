@@ -73,10 +73,10 @@ function call(port, pathname, { method = 'GET', headers = {}, body } = {}) {
   });
 }
 
-async function withHarness(run, { webImage = true, vision = 'yes', fetch: fakeGatewayFetch } = {}) {
+async function withHarness(run = async () => {}, { webImage = true, fetch: fakeGatewayFetch } = {}) {
   const fetched = { pages: [], images: [] };
   const h = await bridgeHarness({
-    config: { dsh: { authToken: 'fixture-only', vision } },
+    config: { dsh: { authToken: 'fixture-only' } },
     platformTools: { webImage },
     globals: {
       safeFetch: async (url) => { fetched.pages.push(url); return { url, statusCode: 200, truncated: false, body: PAGE }; },
@@ -134,7 +134,7 @@ test('② 端到端：搜图 → 没看过不能发 → 预览 → 发送', asyn
   });
 });
 
-test('③ 闸门：默认关闭；只认管理员私聊 + 二代仿真 + 有效令牌；不能看图不能预览', async () => {
+test('③ 闸门：默认关闭；只认管理员私聊 + 二代仿真 + 有效令牌', async () => {
   await withHarness(async (h, port) => {
     const r = await call(port, `/api/socialV2/image-search?${q({ key: OWNER, query: '柯基' })}`, { headers: tok(h, OWNER) });
     assert.equal(r.status, 403);
@@ -161,15 +161,6 @@ test('③ 闸门：默认关闭；只认管理员私聊 + 二代仿真 + 有效�
     assert.equal(empty.status, 400);
     assert.equal(fetched.pages.length, 0, '被拒的请求都没去搜');
   });
-
-  await withHarness(async (h, port) => {
-    await call(port, `/api/socialV2/image-search?${q({ key: OWNER, query: '柯基' })}`, { headers: tok(h, OWNER) });
-    const p = await call(port, `/api/socialV2/image-preview?${q({ key: OWNER, n: 1 })}`, { headers: tok(h, OWNER) });
-    assert.equal(p.status, 409);
-    assert.match(p.json.error, /不能看图/);
-    const s = await call(port, '/api/socialV2/image-send', { method: 'POST', headers: tok(h, OWNER), body: { key: OWNER, n: 1 } });
-    assert.equal(s.status, 409, '没法预览也就没法发');
-  }, { vision: 'no' });
 
   const mcp = fs.readFileSync(new URL('../src/mcp-snowluma-safe.js', import.meta.url), 'utf8');
   assert.match(mcp, /if \(cfg\.tools\?\.webImage === true\) \{\s*\n\s*defineOp\(\s*\n\s*'qq_search_images'/, 'MCP 只在开关为 true 时注册');

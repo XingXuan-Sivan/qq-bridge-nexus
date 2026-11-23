@@ -62,13 +62,13 @@ const KEY = 'qq:group:456';
 async function withHarness(botRequest, run, { tempDir } = {}) {
   const h = await bridgeHarness({
     botRequest,
-    config: { media: { stickerTempDir: tempDir ?? '' } },
+    config: { platforms: { users: { qq: { transport: { stickerTempDir: tempDir ?? '' } } } } },
     globals: { safeFetchBuffer: async () => ({ buffer: GIF }) },
   });
   try {
     h.startOnce();
     h.setMode('reserved2');
-    h.appendSocialV2Message(KEY, '甲', '[表情]', '[表情]', false, false, '777', [{ kind: 'image', url: 'https://public.invalid/a.gif' }], '20001');
+    h.appendSocialV2Message(KEY, '甲', '[表情]', '[表情]', false, '777', [{ kind: 'image', ref: { url: 'https://public.invalid/a.gif' } }], '20001');
     await run(h);
   } finally {
     await h.close();

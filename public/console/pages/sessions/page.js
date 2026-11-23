@@ -1,4 +1,4 @@
-// 会话与审批页：会话映射（平台侧身份 → DSH 会话）与只读的挂起审批 / 提问，两块在同一页用标签页切换。
+// 会话与审批页：会话映射（平台侧身份 → DSH 会话）与审批 / 提问两块在同一页用标签页切换。审批可直接在本页决定。
 //
 // 页面目录约定（docs/PLUGIN_ROADMAP.md §8.7）：page.js 导出 init()，路由器在片段注入后调用。
 // 数据来源只有两个接口：/api/sessions（会话清单，已含平台/模式/人格/未读/最近唤醒）与 /api/pending。
@@ -397,21 +397,58 @@ async function refreshSessions() {
 function renderPending(rows) {
   const box = document.getElementById('pendingList');
   if (!box) return;
+  const stateTone = { allowed: 'success', denied: 'danger', expired: '', cancelled: '', outdated: 'danger' };
+  const stateText = { allowed: '已通过', denied: '已拒绝', expired: '已超时', cancelled: '已作废', outdated: '会话已失效' };
   const body = rows.map((x) => {
     const kind = x.kind === 'approval' ? '<span class="tag tag--danger">审批</span>' : '<span class="tag tag--primary">提问</span>';
     let detail = '';
     if (x.kind === 'approval') detail = `${esc(x.toolName || '')}${x.reason ? '：' + esc(x.reason) : ''}`;
     else if (Array.isArray(x.questions)) detail = x.questions.map((q) => esc(q.question)).join(' / ');
-    return [`<strong>${esc(x.key)}</strong>`, kind, detail || '<span class="meta">—</span>'];
+    const id = x.kind === 'approval' ? `#${esc(String(x.approvalId ?? ''))}` : '<span class="meta">—</span>';
+    if (x.kind !== 'approval') {
+      return [id, `<strong>${esc(x.key)}</strong>`, kind, detail || '<span class="meta">—</span>', '<span class="meta">—</span>', '<span class="meta">去会话回复</span>'];
+    }
+    const settled = x.state && x.state !== 'pending';
+    const status = statusBadge({ text: stateText[x.state] ?? '待处理', tone: stateTone[x.state] ?? 'warning' });
+    const actions = settled
+      ? '<span class="meta">已结束</span>'
+      : `<button type="button" class="btn primary small" data-approve="${esc(String(x.approvalId))}">通过</button>
+         <button type="button" class="btn danger small" data-deny="${esc(String(x.approvalId))}">拒绝</button>`;
+    return [id, `<strong>${esc(x.key)}</strong>`, kind, detail || '<span class="meta">—</span>', status, actions];
   });
   box.innerHTML = dataTableHtml({
-    columns: [{ label: '会话', width: '250px' }, { label: '类型', width: '90px' }, { label: '详情' }],
+    columns: [
+      { label: '编号', width: '72px' }, { label: '会话', width: '220px' }, { label: '类型', width: '80px' },
+      { label: '详情' }, { label: '状态', width: '108px' }, { label: '操作', width: '132px' },
+    ],
     rows: body,
     pageSize: 20,
     refresh: true,
-    empty: '暂时没有待处理请求：AI 的提问或工具审批会出现在这里，请前往对应会话回复。',
+    empty: '当前没有待处理的审批或提问。',
   });
   initDataTables(box, { onRefresh: refreshPending });
+  box.onclick = (event) => {
+    const approve = event.target.closest('[data-approve]');
+    const deny = event.target.closest('[data-deny]');
+    const btn = approve ?? deny;
+    if (!btn) return;
+    const id = Number(btn.dataset.approve ?? btn.dataset.deny);
+    void decideApproval(id, approve ? 'allow' : 'deny', btn);
+  };
+}
+
+async function decideApproval(id, decision, button) {
+  if (button) button.disabled = true;
+  try {
+    const r = await api(`/api/approvals/${id}/decide`, 'POST', { decision });
+    if (r.ok) showConsoleToast(decision === 'allow' ? `已通过审批 #${id}` : `已拒绝审批 #${id}`, 'success');
+    else showConsoleToast(r.error === 'already-settled' ? `审批 #${id} 已处理` : `审批 #${id} 未生效：${r.error ?? '未知原因'}`, 'error');
+  } catch (error) {
+    showConsoleToast(`审批 #${id} 提交失败：${String(error?.message ?? error)}`, 'error');
+  } finally {
+    if (button) button.disabled = false;
+    void refreshPending();
+  }
 }
 
 async function refreshPending() {
@@ -753,7 +790,7 @@ function renderDetail(data) {
     {
       name: 'detailModelReasoning', type: 'select', label: '思考强度', value: data.model?.reasoning || '',
       options: [{ value: '', label: '跟随平台默认' }],
-      hint: '只作用于这个会话：平台默认模型在「平台 › 该 Agent 平台 › 配置」里改；本会话按自己的模型能力决定能否看图。',
+      hint: '只作用于这个会话：平台默认模型在「平台 › 该 Agent 平台 › 配置」里改。',
     },
   ], { columns: 2 });
 
@@ -1150,7 +1187,7 @@ export function mountGlobalAccess(host) {
 const SESSIONS_CARDS = [
   {
     title: '会话与审批',
-    description: '「会话映射」是桥接当前握着的全部会话：只显示平台侧身份与状态，改名会写回 DSH 侧栏标题；单独指定人格、仿真模式等配置不在这一页改。「审批 / 提问」只读，批准或回答都要去对应会话里回复。',
+    description: '「会话映射」是桥接当前握着的全部会话：只显示平台侧身份与状态，改名会写回 DSH 侧栏标题；单独指定人格、仿真模式等配置不在这一页改。「审批 / 提问」里审批可以直接通过或拒绝，提问要去对应会话里回复。',
     body: '<div data-sessions-fields="tabs"></div>'
       + '<div class="page-panel" data-sessions-panel="sessions">'
       + '<div data-sessions-fields="sessionsPanel"></div>'

@@ -55,7 +55,8 @@ function makeHarness(overrides = {}) {
     sessionPromises: new Map([[KEY, Promise.resolve()]]),
     drainPromptQueue: (key, reason) => calls.push(`drain:${key}:${reason}`),
     approvals: {
-      removeKey: (key) => { calls.push(`approvals.removeKey:${key}`); return []; },
+      pendingOf: (key) => { calls.push(`approvals.pendingOf:${key}`); return [{ id: 7, key, toolName: 'pwsh' }]; },
+      markOutdated: (id) => calls.push(`approvals.markOutdated:${id}`),
       forgetSession: (sid) => calls.push(`approvals.forgetSession:${sid}`),
     },
     social,
@@ -125,7 +126,8 @@ test('全量清理：所有按键/按旧 sessionId 记账的桶都被清空', as
   assert.equal(h.deps.socialV2.conversations.has(KEY), false);
 
   assert.equal(h.calls.filter((c) => c === 'bumpEpoch').length, 1, 'epoch 只自增一次');
-  assert.ok(h.calls.includes(`approvals.removeKey:${KEY}`));
+  assert.ok(h.calls.includes(`approvals.pendingOf:${KEY}`), '重置要清掉该会话的挂起审批');
+  assert.ok(h.calls.includes('approvals.markOutdated:7'), '挂起审批在会话作废时标为 outdated');
   assert.ok(h.calls.includes(`approvals.forgetSession:${OLD}`));
   assert.ok(h.calls.includes(`drain:${KEY}:会话已重置`));
   assert.ok(h.calls.includes(`clearSocialV2Timers:${KEY}`));

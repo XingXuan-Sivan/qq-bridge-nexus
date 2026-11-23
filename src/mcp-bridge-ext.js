@@ -13,6 +13,7 @@ import { fileURLToPath } from 'node:url';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { z } from 'zod';
+import { productVersion } from './lib/pkg-version.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, '..');
@@ -69,7 +70,7 @@ function textResult(value) {
   return { content: [{ type: 'text', text: JSON.stringify(value, null, 2) }] };
 }
 
-const server = new McpServer({ name: 'bridge-ext', version: '0.4.0' });
+const server = new McpServer({ name: 'bridge-ext', version: productVersion() });
 
 server.tool(
   'ext_list',

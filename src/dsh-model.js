@@ -24,19 +24,6 @@ export const DEFAULT_EFFORT = 'max';
  */
 export const FIRST_PARTY_PROVIDERS = Object.freeze(['deepseek-official', 'deepseek-account']);
 
-/**
- * 已知能看图的模型（`提供方/模型`）。目录不公布 inputModalities，这里只收录核实过的；
- * 不在表里的一律算「未知」，按不能看图处理（图片降级成文字，避免整条消息报
- * UNSUPPORTED_CONTENT / MODEL_DOES_NOT_SUPPORT_IMAGES）。管理员可以在控制台手动指定。
- */
-export const KNOWN_VISION = Object.freeze({
-  'deepseek-official/deepseek-flash': true,
-  'deepseek-account/deepseek-flash': true,
-});
-
-/** 看图能力设置：auto = 按已知表（未知按不能看图）；yes / no = 管理员手动指定。 */
-export const VISION_SETTINGS = Object.freeze(['auto', 'yes', 'no']);
-
 const clean = (v) => String(v ?? '').trim();
 
 /**
@@ -53,26 +40,8 @@ export function normalizeEffortId(value, { allowNone = true } = {}) {
   return v;
 }
 
-export function normalizeVisionSetting(value) {
-  const v = clean(value).toLowerCase();
-  return VISION_SETTINGS.includes(v) ? v : 'auto';
-}
-
 export function isFirstPartyProvider(provider) {
   return FIRST_PARTY_PROVIDERS.includes(clean(provider));
-}
-
-/** 已知表里的看图能力：'yes' | 'unknown'（目录没有否定信息，所以不会给出 'no'）。 */
-export function knownVision(provider, model) {
-  return KNOWN_VISION[`${clean(provider)}/${clean(model)}`] ? 'yes' : 'unknown';
-}
-
-/** 实际是否把图片交给模型：手动指定优先，auto 时只有已知能看图才给。 */
-export function canSeeImages({ provider, model, vision } = {}) {
-  const setting = normalizeVisionSetting(vision);
-  if (setting === 'yes') return true;
-  if (setting === 'no') return false;
-  return knownVision(provider, model) === 'yes';
 }
 
 /** 价格表是否覆盖：价目由平台自己申报，只对它自己的提供方有效；第三方同名模型不按这个价。 */
@@ -128,10 +97,10 @@ export function createModelCatalogCache({ fetchCatalog, ttlMs = 60_000, timeoutM
 
 /**
  * 校验控制台提交的选择。目录是唯一依据：不在目录里的提供方 / 模型、不在该模型列表里的档位一律拒绝。
- * @returns {{ provider, model, reasoningEffort, vision }} reasoningEffort 为 '' 表示用模型默认
+ * @returns {{ provider, model, reasoningEffort }} reasoningEffort 为 '' 表示用模型默认
  * @throws Error（message 给管理员看）
  */
-export function validateModelSelection(catalog, { provider, model, reasoningEffort, vision } = {}) {
+export function validateModelSelection(catalog, { provider, model, reasoningEffort } = {}) {
   const p = clean(provider);
   const m = clean(model);
   if (!p || !m) throw new Error('请选择提供方和模型');
@@ -145,7 +114,7 @@ export function validateModelSelection(catalog, { provider, model, reasoningEffo
   } else if (effort && !supported.includes(effort)) {
     throw new Error(`${p}/${m} 只支持思考强度 ${supported.join(' / ')}`);
   }
-  return { provider: p, model: m, reasoningEffort: effort, vision: normalizeVisionSetting(vision) };
+  return { provider: p, model: m, reasoningEffort: effort };
 }
 
 /**
@@ -186,35 +155,9 @@ export function buildCatalogView(catalog, { priceTable } = {}) {
         id: String(e.id), name: String(e.name ?? e.id), description: String(e.description ?? ''),
       })),
       defaultEffort: m.reasoning?.defaultEffort ? String(m.reasoning.defaultEffort) : null,
-      vision: knownVision(g.id, m.id),
       priced: isPriced(g.id, m.id, priceTable),
     })),
   }));
   const failures = (catalog?.failures ?? []).map((f) => ({ id: String(f?.id ?? ''), name: String(f?.name ?? f?.id ?? ''), message: String(f?.message ?? '') }));
   return { providers, failures };
-}
-
-/** 不能看图时，聊天消息里的图片 / 表情改成文字占位（不去下载图片）。 */
-export function mediaTextParts(mediaList, modelLabel = '') {
-  const list = Array.isArray(mediaList) ? mediaList : [];
-  const who = modelLabel ? `当前模型 ${modelLabel}` : '当前模型';
-  return list.filter((m) => m && typeof m === 'object').map((media, i) => {
-    const index = i + 1;
-    if (media.kind === 'face') return { type: 'text', text: `[表情#${clean(media.faceId) || index}]` };
-    const sticker = media.kind === 'sticker';
-    const summary = sticker && media.summary ? `:${String(media.summary).slice(0, 20)}` : '';
-    const label = sticker ? (summary ? `表情${summary}` : `表情${index}`) : `图片${index}`;
-    return { type: 'text', text: `[${label}：${who}不能看图，已省略]` };
-  });
-}
-
-/** 不能看图时，工具查询图片（read_messages（op=get_message_images） / 转发内图片）返回的条目：只有文字，不带 data。 */
-export function mediaTextEntries(mediaList, modelLabel = '') {
-  const list = Array.isArray(mediaList) ? mediaList : [];
-  const who = modelLabel ? `当前模型 ${modelLabel}` : '当前模型';
-  return list.filter((m) => m && typeof m === 'object').map((media, i) => ({
-    index: i + 1,
-    kind: media.kind === 'face' ? 'face' : (media.kind === 'sticker' ? 'sticker' : 'image'),
-    text: `（${who}不能看图，已省略）`,
-  }));
 }

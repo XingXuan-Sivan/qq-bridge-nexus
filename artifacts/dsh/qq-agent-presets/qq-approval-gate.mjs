@@ -1,31 +1,31 @@
 // QQ 桥接的审批闸门。
 //
-// 为什么需要（对照 DSH 0.2.x 安装包核实）：DSH 的审批只在工具**请求越过当前沙箱**时才触发；
-// 沙箱本身是 workspace-write 时，工作区内的命令直接执行；沙箱是 danger-full-access 时
-// **没有可越过的边界**，也就永远不会弹审批 —— 「完全访问 + ask」在宿主侧实际等于完全访问。
-// 所以桥接用 `tools/pre-execute` 瀑布（PreToolDecision 支持 `{ kind: 'ask' }`）自己要求审批：
-// 返回 ask 后，DSH 走它自己的审批通道（approval/request 事件）→ 桥接转发到 owner 的 QQ →
-// 「通过 #n」才执行一次。
+// 执行体的审批只在工具**请求越过当前沙箱**时才触发：沙箱是 workspace-write 时，工作区外的
+// 写操作会走它自己的审批通道；沙箱是 danger-full-access 时没有可越过的边界，也就永远不会
+// 弹审批。于是同一个「请人批准」的需求被拆成两半：边界内的越界由执行体问，完全没有边界时
+// 由本闸门代问——**同一次调用只问一次**（单一询问者）。
 //
-// 策略由该会话当前生效的沙箱模式派生（`sandboxPolicy.resolve({ session }).mode`），
-// 不再由预设配置写死：
-//   · read-only：守卫已拒绝一切改本地状态的工具，闸门不再请求审批；
-//   · workspace-write：只读工具与 QQ MCP 放行，写工作目录内放行，其余（含未知工具）要审批；
-//   · danger-full-access：除只读工具外**全部**要审批，包括 write / edit / 命令。
-// 群聊会话（工作目录带标记文件）一律拒绝需要本地执行能力的工具，这是守卫之外的回归网。
-// 派生 agent / 工作流 / 插件管理 / 自我调度类工具直接拒绝：宿主把子代理的审批策略固定为
-// never，一旦放行就绕过了本闸门。
+// 判定顺序（先拒后问）：
+//   · 桥接恒拒项：派生 agent / 编排 / 插件 / 调度 / 跨会话读取 / 受保护文件；
+//   · 只读检索与 QQ MCP：放行；
+//   · 群聊会话（工作目录带标记文件）：一律拒绝需要本地执行能力的工具；
+//   · 条目声明的 approval 是 never，或沙箱还有边界：放行，交给执行体；
+//   · 参数里带 sandbox_permissions（升权重试）：放行，升权本身由执行体走审批；
+//   · 其余：本闸门发起审批。
+//
+// 条目从 `permissionPresets.current(session)` 取，`custom` 或取不到会话时 fail-closed（拒绝）。
 import path from 'node:path'
 import { existsSync } from 'node:fs'
 import { protectedFileReason } from './protected-paths.mjs'
 
 export const name = 'qq-approval-gate'
-export const inject = ['tools', 'sandboxPolicy']
+export const inject = ['tools', 'sessions', 'permissionPresets', 'sandboxPolicy']
 
 export const READ_TOOLS = Object.freeze([
   'read', 'read_image', 'glob', 'grep',
   'todo_write', 'ask_user_question', 'compress', 'job_list', 'job_output',
 ])
+const READ_SET = new Set(READ_TOOLS)
 const FILE_TOOLS = new Set(['read', 'read_image', 'glob', 'grep', 'write', 'edit', 'str_replace_editor'])
 const SAFE_PREFIXES = ['mcp__snowluma__', 'mcp__snowluma-host__', 'mcp__web-search-safe__', 'mcp__bridge-ext__']
 export const DENY_TOOLS = Object.freeze([
@@ -36,15 +36,7 @@ export const DENY_TOOLS = Object.freeze([
   'schedule_create', 'schedule_update', 'schedule_delete', 'schedule_list',
   'cordis_inspect_list', 'cordis_inspect_query', 'read_mcp_resource', 'list_mcp_resources', 'list_mcp_resource_templates',
 ])
-const WORKSPACE_ALLOWED_MUTATIONS = new Set(['write', 'edit', 'str_replace_editor'])
-const CHAT_WORKSPACE_MARKER = '.qq-bridge-chat-workspace'
-
-/** 沙箱模式 → 闸门策略。 */
-export function policyOf(mode) {
-  if (mode === 'danger-full-access') return 'full'
-  if (mode === 'workspace-write') return 'workspace'
-  return 'none'
-}
+export const CHAT_WORKSPACE_MARKER = '.qq-bridge-chat-workspace'
 
 function summarize(exec) {
   const a = exec?.arguments ?? exec?.input
@@ -53,13 +45,20 @@ function summarize(exec) {
   return s.length > 160 ? `${s.slice(0, 160)}…` : s
 }
 
+/** 参数里是否带显式沙箱模式（升权重试），这类调用归执行体的审批通道处理。 */
+function hasSandboxOverride(exec) {
+  const a = exec?.arguments ?? exec?.input
+  return a !== null && typeof a === 'object' && Object.hasOwn(a, 'sandbox_permissions')
+}
+
 /**
  * 纯函数决策（便于离线测试）：返回 'allow' | 'ask' | { deny: string }。
+ *
  * @param {{name?:string, arguments?:unknown, input?:unknown}} exec
- * @param {'none'|'workspace'|'full'} policy
- * @param {{chat?: boolean}} [options]
+ * @param {{ preset: string, sandbox: string, approval: string, chat: boolean } | null} plan
+ *        null 表示无法确定该会话的权限条目 → fail-closed
  */
-export function decide(exec, policy, options = {}) {
+export function decide(exec, plan) {
   const tool = exec?.name
   if (typeof tool !== 'string' || !tool) return { deny: '工具名无效，已拒绝' }
   if (DENY_TOOLS.includes(tool)) {
@@ -69,30 +68,45 @@ export function decide(exec, policy, options = {}) {
     const reason = protectedFileReason(exec)
     if (reason) return { deny: reason }
   }
-  if (READ_TOOLS.includes(tool)) return 'allow'
+  if (READ_SET.has(tool)) return 'allow'
   if (SAFE_PREFIXES.some((p) => tool.startsWith(p))) return 'allow'
-  if (options.chat === true) {
+  if (plan === null) return { deny: `无法确定该会话的权限条目，已拒绝工具「${tool}」` }
+  if (plan.chat === true) {
     return { deny: `工具「${tool}」需要本地执行能力，群聊会话只允许 QQ 平台工具与只读检索` }
   }
-  if (policy === 'none') return { deny: `当前权限是「只读」，工具「${tool}」不会被放行` }
-  if (policy === 'workspace' && WORKSPACE_ALLOWED_MUTATIONS.has(tool)) return 'allow'
+  if (plan.approval !== 'ask') return 'allow'
+  if (plan.sandbox !== 'danger-full-access') return 'allow'
+  if (hasSandboxOverride(exec)) return 'allow'
   return 'ask'
 }
 
-const POLICY_LABELS = Object.freeze({ none: '只读', workspace: '工作区读写', full: '完全访问' })
-
-function readScope(ctx, exec) {
-  const agent = exec?.agent
-  if (agent === undefined) return null
+/**
+ * 解析这次调用所属会话的权限条目。
+ *
+ * @returns {{ preset: string, sandbox: string, approval: string, chat: boolean } | null}
+ */
+function readPlan(ctx, exec) {
+  const id = exec?.agent?.id
+  if (id === undefined) return null
+  const session = ctx.sessions.get(id)
+  if (session === undefined) return null
+  const preset = ctx.permissionPresets.current(session)
+  if (typeof preset !== 'string' || preset === '' || preset === 'custom') return null
+  let spec
   try {
-    const policy = ctx.sandboxPolicy.resolve({ session: agent.session })
-    const mode = typeof policy?.mode === 'string' ? policy.mode : 'read-only'
-    const root = typeof policy?.workspaceRoot === 'string' ? policy.workspaceRoot : ''
-    const chat = root !== '' && existsSync(path.join(root, CHAT_WORKSPACE_MARKER))
-    return { mode, chat }
+    spec = ctx.permissionPresets.resolve(preset)
   } catch {
-    return { mode: 'read-only', chat: false }
+    return null
   }
+  if (typeof spec?.sandbox !== 'string' || typeof spec?.approval !== 'string') return null
+  let chat = false
+  try {
+    const root = ctx.sandboxPolicy.resolve({ session }).workspaceRoot
+    chat = typeof root === 'string' && root !== '' && existsSync(path.join(root, CHAT_WORKSPACE_MARKER))
+  } catch {
+    return null
+  }
+  return { preset, sandbox: spec.sandbox, approval: spec.approval, chat }
 }
 
 export function apply(ctx) {
@@ -100,19 +114,16 @@ export function apply(ctx) {
     const upstream = await next()
     // 上游已经拒绝/取消/要求审批：不放宽，原样返回。
     if (!upstream || upstream.kind !== 'allow') return upstream
-    const scope = readScope(ctx, exec)
-    if (scope === null) return upstream
-    const policy = policyOf(scope.mode)
-    const decision = decide(exec, policy, { chat: scope.chat })
+    const plan = readPlan(ctx, exec)
+    const decision = decide(exec, plan)
     if (decision === 'allow') return upstream
     if (decision === 'ask') {
-      const label = POLICY_LABELS[policy]
       return {
         kind: 'ask',
-        reason: `qq-bridge 审批闸门（${label}）：工具 ${exec.name} ${summarize(exec)}`,
+        reason: `qq-bridge 审批（条目 ${plan.preset}）：工具 ${exec.name} ${summarize(exec)}`,
         displayReason: {
-          en: `qq-bridge gate (${policy}): ${exec.name}`,
-          zh: `qq-bridge 审批（${label}）：${exec.name}`,
+          en: `qq-bridge approval (preset ${plan.preset}): ${exec.name}`,
+          zh: `qq-bridge 审批（条目 ${plan.preset}）：${exec.name}`,
         },
       }
     }

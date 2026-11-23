@@ -17,6 +17,8 @@ import { loadPlatforms, registryMeta } from '../../js/registry.js';
 import { init as initAccessPage, loadSecurity, securitySection, tokenSection } from './access-section.js';
 import { globalAccessSection, mountGlobalAccess, refreshGlobalAccess, saveGlobalAccess } from '../sessions/page.js';
 import { initVoiceSection } from './voice-section.js';
+import { initMessageInjectSection, loadMessageInject, messageInjectSection } from './inject-section.js';
+import { initMediaSection, loadMedia, mediaSection } from './media-section.js';
 import { mountCompact, compactSection } from './compact.js';
 import { cardHtml } from '../../components/card/card.js';
 import { mountAgentModel } from '../../components/agent-model/agent-model.js';
@@ -32,7 +34,7 @@ let pricingPanel = null;
 // 丢弃未保存的修改后，必须把控件恢复成服务端的值——只重置基线的话，用户切回来仍会看到刚才丢弃的编辑。
 // 重读完成后 saveBar.adoptIfPristine() 会用服务端值重拍基线（reset() 已清掉 touched 标记）。
 async function reloadConfigSections() {
-  await Promise.allSettled([loadSecurity(), loadSendLimit(), loadRoleDefault(), loadPersonaSettings(), loadAgentSection(), loadPermission(), refreshGlobalAccess()]);
+  await Promise.allSettled([loadSecurity(), loadSendLimit(), loadRoleDefault(), loadPersonaSettings(), loadAgentSection(), loadPermission(), loadMessageInject(), loadMedia(), refreshGlobalAccess()]);
   compactPanel?.load();
   void pricingPanel?.load();
   requestStatusRefresh();
@@ -684,7 +686,7 @@ export function init() {
   // 页面级保存：安全、全局准入、默认人格、发言上限、令牌。令牌放最后——它换的是后续请求的凭据。
   saveBar = createSaveDock({
     page: 'config',
-    sections: [securitySection, globalAccessSection, roleDefaultSection, personaSettingsSection, compactSection, sendLimitSection, permissionSection, tokenSection],
+    sections: [securitySection, globalAccessSection, roleDefaultSection, personaSettingsSection, compactSection, sendLimitSection, permissionSection, messageInjectSection, mediaSection, tokenSection],
     actions: [{
       id: 'discard',
       label: '撤销未保存的修改',
@@ -709,8 +711,10 @@ export function init() {
     });
     return false;
   });
-  // 准入：复用会话页的全局名单组件（上面已挂载）；拓展功能：语音库调试
+  // 准入：复用会话页的全局名单组件（上面已挂载）；拓展功能：语音库调试 + 消息注入
   initVoiceSection();
+  initMessageInjectSection();
+  initMediaSection();
   // 上下文压缩：从运行总览搬来，跟运行与模型放同一分区。
   compactPanel = mountCompact(document.querySelector('[data-config-compact]'));
   // 价目表：跟随默认模型，没有平台 / 模型切换控件；改完单价账本按新表重算，所以顺手请页面重读用量。

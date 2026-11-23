@@ -72,7 +72,10 @@ export function createSessionResetter(deps) {
       cancelPendingEntry(pe).catch(() => {});
     }
     pending.delete(key);
-    for (const e of approvals.removeKey(key)) void cancelPendingEntry({ ...e, kind: 'approval' }).catch(() => {});
+    for (const e of approvals.pendingOf(key)) {
+      approvals.markOutdated(e.id);
+      void cancelPendingEntry({ ...e, kind: 'approval' }).catch(() => {});
+    }
     approvals.forgetSession(old);
     sessionPromises.delete(key);
     drainPromptQueue(key, '会话已重置');

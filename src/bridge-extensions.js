@@ -19,7 +19,7 @@ import { createPeopleRegistry, normalizeQQ, normalizeConversationId } from './so
 import { buildPersonView, renderPeopleBlock } from './social/memory-policy.js';
 import { conversationRecordable as conversationRecordableIn } from './social/conversation-config.js';
 import { createAuditLog } from './admin/audit-log.js';
-import { createApprovalRegistry, describeToolArgs } from './admin/approvals.js';
+import { createApprovalBus, describeToolArgs } from './admin/approvals.mjs';
 import { parseOwnerCommand, ADMIN_HELP } from './admin/owner-commands.js';
 // 副作用：确保内置 Agent 平台已注册（权限条目校验要用平台的实现）。
 import './agent-side/builtin.mjs';
@@ -55,7 +55,7 @@ function fmt(t) {
  * @param {(entry:object)=>Promise<void>} deps.onApprovalTimeout
  * @param {() => number} [deps.now]
  */
-export function createBridgeExtensions({ cfg, stateDir, log, onPanic, onApprovalTimeout, now = Date.now }) {
+export function createBridgeExtensions({ cfg, stateDir, log, onPanic, onApprovalTimeout, whoFor = null, now = Date.now }) {
   const logLine = (m) => log(m);
   const people = createPeopleRegistry({
     file: path.join(stateDir, 'social', 'people.json'),
@@ -84,9 +84,9 @@ export function createBridgeExtensions({ cfg, stateDir, log, onPanic, onApproval
       log(`⚠️ 审批编号落盘失败：${error?.message ?? error}`);
     }
   }
-  const approvals = createApprovalRegistry({
+  const approvals = createApprovalBus({
     timeoutMs: Math.max(10_000, Number(cfg.questionTimeoutMs) || 300_000),
-    onTimeout: async (entry) => {
+    onExpire: async (entry) => {
       audit.append('approval.timeout', { id: entry.id, key: entry.key, tool: entry.toolName });
       await onApprovalTimeout?.(entry);
     },
@@ -140,7 +140,7 @@ export function createBridgeExtensions({ cfg, stateDir, log, onPanic, onApproval
     const persons = [];
     for (const uid of userIds) {
       const qq = normalizeQQ(uid);
-      if (!qq || seen.has(qq) || qq === normalizeQQ(cfg.ownerQQ) && isPrivateKey(key)) continue;
+      if (!qq || seen.has(qq)) continue;
       seen.add(qq);
       const p = people.getPerson(qq);
       if (p) persons.push(p);
@@ -149,6 +149,7 @@ export function createBridgeExtensions({ cfg, stateDir, log, onPanic, onApproval
       maxPeople: Number(cfg.continuity?.injectMaxPeople) || 8,
       maxChars: Number(cfg.continuity?.injectMaxChars) || 1500,
       now: now(),
+      whoOf: whoFor,
     });
   }
 
@@ -180,7 +181,7 @@ export function createBridgeExtensions({ cfg, stateDir, log, onPanic, onApproval
   }
 
   function statusText() {
-    const appr = approvals.list();
+    const appr = approvals.list({ state: 'pending' });
     const lines = [];
     lines.push(appr.length ? `待审批：${appr.map((a) => `#${a.id} ${a.toolName}`).join('、')}` : '待审批：无');
     lines.push(`审批编号已用到 #${approvals.lastId}`);
@@ -264,7 +265,7 @@ export function createBridgeExtensions({ cfg, stateDir, log, onPanic, onApproval
           audit.append('slash.blocked', { name: cmd.name });
           return reply(`「/${cmd.name}」会影响权限、工具或运行状态，已由桥接拦截，不会转交执行体。会话权限请用 /perm（发 /admin 查看命令）。`);
         case 'approvals': {
-          const list = approvals.list();
+          const list = approvals.list({ state: 'pending' });
           return reply(list.length ? list.map((e) => `#${e.id} ${e.key} 工具 ${e.toolName}（${Math.max(0, Math.round((e.expiresAt - now()) / 1000))} 秒后超时）`).join('\n') : '没有待审批。');
         }
         case 'audit': {

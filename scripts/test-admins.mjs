@@ -1,11 +1,11 @@
-// P3 多管理员：纯函数契约（名单归一化、actor、capability、角色与私聊被动豁免）。
+// P3 多管理员：纯函数契约（名单归一化、actor、capability、地址维度、owner 归一化）。
 import assert from 'node:assert/strict';
 // 纯模块测试：admins 里的地址归一化依赖会话文法（directTypeOf/keyFormat），必须先登记 qq 的类型。
 import './fixtures/session-grammar.mjs';
 import { configureKeys } from '../src/session/key.mjs';
 import {
-  ADMIN_CAPS, normalizeCaps, normalizeAdmins, findAdmin, actorForQQ, actorForAddress,
-  normalizeOwner, isAdminQQ, isPrivilegedPrivate,
+  ADMIN_CAPS, normalizeCaps, normalizeAdmins, findAdmin, actorForAddress,
+  normalizeOwner,
 } from '../src/admin/admins.mjs';
 
 // 跨平台地址要求该平台的类型表已登记，所以这里连 telegram 一起声明（qq 仍是当前平台）。
@@ -20,7 +20,7 @@ configureKeys({
   const admins = normalizeAdmins([
     { qq: '100001', caps: ['approve', 'approve', 'nope'] },
     { qq: '1000000002', name: '  ', caps: [], notify: false, exemptPassive: false },
-  ], { ownerQQ: '100001' });
+  ], { owner: '100001' });
   assert.equal(admins.length, 1, 'owner 不应出现在管理员名单里');
   assert.equal(admins[0].qq, '1000000002');
   assert.equal(admins[0].name, '管理员 0002');
@@ -43,44 +43,30 @@ assert.deepEqual(normalizeCaps('approve'), []);
 
 // ④ actor：owner 全能力、admin 只认 caps、user 全拒绝。
 {
-  const admins = normalizeAdmins([{ qq: '1000000002', caps: ['approve', 'memory'] }], { ownerQQ: '100001' });
-  const owner = actorForQQ({ ownerQQ: '100001', admins, qq: '100001' });
+  const admins = normalizeAdmins([{ qq: '1000000002', caps: ['approve', 'memory'] }], { owner: '100001' });
+  const owner = actorForAddress({ owner: '100001', admins, address: '100001' });
   assert.equal(owner.role, 'owner');
   for (const cap of ADMIN_CAPS) assert.equal(owner.can(cap), true);
-  const admin = actorForQQ({ ownerQQ: '100001', admins, qq: '1000000002' });
+  const admin = actorForAddress({ owner: '100001', admins, address: '1000000002' });
   assert.equal(admin.role, 'admin');
   assert.equal(admin.can('approve'), true);
   assert.equal(admin.can('sessions'), false);
-  const user = actorForQQ({ ownerQQ: '100001', admins, qq: '55555' });
+  const user = actorForAddress({ owner: '100001', admins, address: '55555' });
   assert.equal(user.role, 'user');
   assert.equal(user.can('approve'), false);
-  assert.equal(isAdminQQ({ ownerQQ: '100001', admins, qq: '55555' }), false);
   assert.equal(findAdmin(admins, '1000000002')?.name, '管理员 0002');
 }
 
 // ⑤ 旧配置里的级别字段（maxLevel）不再有任何语义：归一化时丢弃，不产出生效值。
 {
-  const admins = normalizeAdmins([{ qq: '1000000002', maxLevel: 'L3', caps: ['approve'] }], { ownerQQ: '100001' });
+  const admins = normalizeAdmins([{ qq: '1000000002', maxLevel: 'L3', caps: ['approve'] }], { owner: '100001' });
   assert.equal(Object.hasOwn(admins[0], 'maxLevel'), false, '级别已从管理员条目移除（会话权限在会话档案里）');
-  const actor = actorForQQ({ ownerQQ: '100001', admins, qq: '1000000002' });
+  const actor = actorForAddress({ owner: '100001', admins, address: '1000000002' });
   assert.equal(actor.can('approve'), true);
   assert.equal(actor.can('sessions'), false);
 }
 
-// ⑥ 管理员私聊被动豁免：只对 private，exemptPassive 可关；owner 永远开。
-{
-  const ownerQQ = '100001';
-  const admins = [
-    { qq: '1000000002', name: 'A', caps: [], notify: true, exemptPassive: true },
-    { qq: '2897715887', name: 'B', caps: [], notify: true, exemptPassive: false },
-  ];
-  assert.equal(isPrivilegedPrivate({ ownerQQ, admins, qq: ownerQQ, kind: 'private', id: ownerQQ }), true);
-  assert.equal(isPrivilegedPrivate({ ownerQQ, admins, qq: '1000000002', kind: 'private', id: '1000000002' }), true);
-  assert.equal(isPrivilegedPrivate({ ownerQQ, admins, qq: '2897715887', kind: 'private', id: '2897715887' }), false);
-  assert.equal(isPrivilegedPrivate({ ownerQQ, admins, qq: '1000000002', kind: 'group', id: '1000000002' }), false);
-}
-
-// ⑦ 地址维度：同名 id 在不同账号/平台下是两个人（B3）。
+// ⑥ 地址维度：同名 id 在不同账号/平台下是两个人（B3）。
 {
   const ctx = { platform: 'qq', account: 'napcat' };
   // 裸 id 默认挂在当前平台 + 当前账号下。
@@ -107,12 +93,11 @@ assert.deepEqual(normalizeCaps('approve'), []);
   assert.equal(actorForAddress({ owner, admins: [], address: 'qq@snowluma:private:1000000002', ...ctx }).role, 'user', '换账号就不该继承 owner');
   assert.equal(actorForAddress({ owner, admins: list, address: '1000000002', ...ctx }).role, 'owner', 'owner 同时出现在名单里时仍算 owner');
 
-  // 群地址不能当人：既不能当管理员，也不会产生私聊豁免。
+  // 群地址不能当人：既不能当管理员，也不会被判成 owner / admin。
   assert.equal(actorForAddress({ owner, admins: [], address: 'qq:group:1000000002', ...ctx }).role, 'user');
-  assert.equal(isPrivilegedPrivate({ owner, admins: [], address: 'qq:group:1000000002', ...ctx }), false);
 }
 
-// ⑧ owner 归一化：裸 id / 完整 key / 对象三种写法等价。
+// ⑦ owner 归一化：裸 id / 完整 key / 对象三种写法等价。
 {
   const ctx = { platform: 'qq', account: '' };
   const shapes = ['100001', 'qq:private:100001', { id: '100001' }, { qq: 100001 }, { platform: 'qq', account: '', id: '100001' }];
@@ -127,4 +112,4 @@ assert.deepEqual(normalizeCaps('approve'), []);
   assert.throws(() => normalizeOwner({ id: '' }, ctx), /直达地址/);
 }
 
-console.log('test-admins: 8/8 通过');
+console.log('test-admins: 7/7 通过');

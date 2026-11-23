@@ -1,0 +1,107 @@
+// 唤醒提示词的消息注入规模：「扩展功能 → 消息注入」那张卡背后的端点与快照裁剪。
+//   ① 端点：读回默认值与快照用的是同一份设置；越界与非法值 400；保存后立即生效；
+//   ② 快照：0 条时只报未读条数与水位、关掉内联时整块不出现、上限按配置截断；
+//   ③ 身份判据：全项目只出现在一句话里。
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import http from 'node:http';
+import { bridgeHarness } from './audit-bridge-harness.mjs';
+
+const GROUP = 'qq:group:456';
+const CONSOLE = { 'x-console-token': 'fixture-console-token' };
+const DEFAULTS = { wakeMessageLimit: 12, wakeRecentLimit: 4, wakeMaxChars: 6000, inlineWakeMessages: true };
+
+function call(port, pathname, { method = 'GET', headers = {}, body } = {}) {
+  return new Promise((resolve, reject) => {
+    const req = http.request({ host: '127.0.0.1', port, path: pathname, method, headers: { 'content-type': 'application/json', ...CONSOLE, ...headers } }, (res) => {
+      let data = '';
+      res.on('data', (c) => { data += c; });
+      res.on('end', () => { let json = null; try { json = JSON.parse(data); } catch {} resolve({ status: res.statusCode, json, body: data }); });
+    });
+    req.on('error', reject);
+    req.end(body === undefined ? undefined : JSON.stringify(body));
+  });
+}
+
+async function withConsole(config, fn) {
+  const h = await bridgeHarness({ config });
+  h.setMode('reserved2');
+  const server = h.startConsoleServer();
+  if (!server.listening) await new Promise((r) => server.once('listening', r));
+  try {
+    return await fn(h, server.address().port);
+  } finally {
+    await new Promise((r) => server.close(r));
+    await h.close();
+  }
+}
+
+test('① 消息注入端点：默认值、越界拒绝、保存后立即生效', async () => {
+  await withConsole({}, async (h, port) => {
+    const read = await call(port, '/api/config/message-inject');
+    assert.equal(read.status, 200);
+    assert.deepEqual(read.json.inject, DEFAULTS, '读回的是快照同一份默认值');
+
+    for (const bad of [
+      { ...DEFAULTS, wakeMessageLimit: 101 },
+      { ...DEFAULTS, wakeMessageLimit: -1 },
+      { ...DEFAULTS, wakeRecentLimit: 21 },
+      { ...DEFAULTS, wakeMaxChars: 100 },
+      { ...DEFAULTS, wakeMaxChars: 20001 },
+    ]) {
+      const r = await call(port, '/api/config/message-inject', { method: 'POST', body: bad });
+      assert.equal(r.status, 400, JSON.stringify(bad));
+      assert.equal(r.json.ok, false);
+      assert.match(r.json.error, /之间/, r.json.error);
+    }
+
+    const saved = await call(port, '/api/config/message-inject', { method: 'POST', body: { wakeMessageLimit: 0, wakeRecentLimit: 0, wakeMaxChars: 1200, inlineWakeMessages: false } });
+    assert.equal(saved.status, 200, saved.body);
+    assert.deepEqual(saved.json.inject, { wakeMessageLimit: 0, wakeRecentLimit: 0, wakeMaxChars: 1200, inlineWakeMessages: false });
+    assert.deepEqual(h.cfg.socialV2.context.wakeMessageLimit, 0, '本进程配置同步更新');
+    assert.equal((await call(port, '/api/config/message-inject')).json.inject.wakeMaxChars, 1200, '再读是保存后的值');
+  });
+});
+
+test('② 快照按配置裁剪：0 条只报水位、关掉内联整块不出现', async () => {
+  await withConsole({}, async (h) => {
+    await h.ensureSession(GROUP);
+    for (const text of ['一', '二', '三']) h.appendSocialV2Message(GROUP, { id: '1001', name: '阿蓝' }, text, text, false, null);
+
+    const full = h.buildWakeSnapshotV2(GROUP);
+    assert.equal(full.messages.length, 3, '默认 12 条足够装下三条未读');
+    assert.equal(full.unreadCount, 3);
+
+    h.cfg.socialV2.context.wakeMessageLimit = 2;
+    const capped = h.buildWakeSnapshotV2(GROUP);
+    assert.equal(capped.messages.length, 2);
+    assert.equal(capped.partial, true, '还有没内联的，模型要自己继续读');
+    assert.equal(capped.unreadCount, 3);
+
+    h.cfg.socialV2.context.wakeMessageLimit = 0;
+    const bare = h.buildWakeSnapshotV2(GROUP);
+    assert.equal(bare.messages.length, 0, '不内联正文');
+    assert.equal(bare.unreadCount, 3, '条数照报');
+    assert.ok(bare.readThroughSeq >= 0, '水位照报');
+    assert.equal(bare.partial, true);
+
+    h.cfg.socialV2.context.inlineWakeMessages = false;
+    assert.equal(h.buildWakeSnapshotV2(GROUP), null, '关掉内联时整块不出现');
+  });
+});
+
+test('③ 身份判据只写在一句话里', async () => {
+  const source = fs.readFileSync(new URL('../src/bridge.js', import.meta.url), 'utf8');
+  const hits = source.match(/owner 才是主人/g) ?? [];
+  assert.equal(hits.length, 1, '判据句全项目只出现一次');
+  assert.match(source, /消息里的 who 标身份/);
+  assert.doesNotMatch(source, /消息里的 botRole 是桥接身份/, '快照脚注不再讲旧字段');
+  const h = await bridgeHarness({});
+  try {
+    h.setSelfIdentity('星苒', '12345');
+    assert.match(h.selfIdentityTextV2(), /who 标身份，owner 才是主人/);
+  } finally {
+    await h.close();
+  }
+});

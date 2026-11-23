@@ -125,7 +125,7 @@ test('⑥ 真实投递：关掉主动后无人点名的唤醒不开回合，直�
     await h.sendWakePromptV2(KEY, 'backlog');
     assert.equal(h.calls.prompts.length, 0, '积压只说明有人在说话，不算指向');
 
-    h.appendSocialV2Message(KEY, '甲鱼', '@鲸鱼 在吗', '@鲸鱼 在吗', false, false, 1, [], '123', [], { direct: 'at', time: Date.now() });
+    h.appendSocialV2Message(KEY, '甲鱼', '@鲸鱼 在吗', '@鲸鱼 在吗', false, 1, [], '123', [], { direct: 'at', time: Date.now() });
     await h.sendWakePromptV2(KEY, 'atMention');
     assert.equal(h.calls.prompts.length, 1, '被 @ 的消息给一次指向许可');
 

@@ -2,7 +2,7 @@
 // B6 中立消息段（docs/PLATFORM_DECOUPLING.md §3.4）。
 //
 // 这条回归钉住三件事：
-//   1. 段类型恰好 11 种，且 OneBot 的历史写法（at / record）在边界处被归一；
+//   1. 段类型恰好 12 种，且 OneBot 的历史写法（at / record）在边界处被归一；
 //   2. 降级只看 capabilities —— 同一个段在一份能力声明下降级、在另一份下原样通过，
 //      断言里不出现平台名；
 //   3. 不许降级的段（poke / ext）必须抛错，不能静默变成一句「拍了拍」发进群里。
@@ -20,15 +20,15 @@ import {
 
 const ALL = [...SEGMENT_TYPES];
 
-test('段类型恰好 11 种，顺序与文档一致', () => {
-  assert.deepEqual(ALL, ['text', 'mention', 'reply', 'image', 'voice', 'video', 'file', 'sticker', 'forward', 'poke', 'ext']);
+test('段类型恰好 12 种，顺序与文档一致', () => {
+  assert.deepEqual(ALL, ['text', 'mention', 'reply', 'image', 'voice', 'video', 'file', 'sticker', 'forward', 'card', 'poke', 'ext']);
 });
 
 test('历史写法在边界处归一：at → mention，record → voice', () => {
   assert.equal(neutralType('at'), 'mention');
   assert.equal(neutralType('record'), 'voice');
   assert.equal(neutralType('TEXT'), 'text');
-  assert.throws(() => neutralType('json'), (error) => error.code === 'unsupported_segment');
+  assert.throws(() => neutralType('json'), (error) => error.code === 'unsupported_segment', 'json 是 QQ 的报文形态，不是中立段类型' );
   assert.deepEqual(normalizeSegment({ type: 'at', data: { qq: '123' } }), { type: 'mention', data: { target: '123' } });
   assert.deepEqual(normalizeSegment({ type: 'record', data: { file: 'a.silk' } }), { type: 'voice', data: { file: 'a.silk' } });
   assert.deepEqual(normalizeSegment({ type: 'reply', data: { id: '99' } }), { type: 'reply', data: { messageId: '99' } });

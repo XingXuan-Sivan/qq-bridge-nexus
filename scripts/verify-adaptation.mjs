@@ -260,57 +260,54 @@ if (want('repo')) {
   const guardRow = plugins.find((row) => row.id === 'qq-tool-restrict');
   check('repo', 'patch: 守卫行用 Profile 目录可解析的裸说明符', guardRow?.name === GUARD_SPECIFIER);
 
-  // ── 1c. 守卫行为（喂假 tools / sandboxPolicy 跑真实 apply()）──────────
-  // 执行期判定读的是「会话沙箱模式 + 工作目录」，所以这里按那两样造上下文，
+  // ── 1c. 守卫行为（喂假 tools / sessions / sandboxPolicy 跑真实 apply()）──────────
+  // 判定读的是「真实会话 → 沙箱策略解析出的工作目录」，所以这里按 SessionHeader 形状造会话，
   // 断言的是行为而不是源码里出现过哪些字符串。
   const canonicalGuardPath = path.join(ROOT, 'artifacts/dsh', 'qq-agent-presets', 'qq-tool-restrict.mjs');
   const guardMod = await import(pathToFileURL(canonicalGuardPath).href);
-  check('repo', '守卫声明的注入面是 tools + sandboxPolicy',
-    Array.isArray(guardMod.inject) && guardMod.inject.join(',') === 'tools,sandboxPolicy', (guardMod.inject ?? []).join(','));
-
-  /**
-   * 跑真实 apply()，返回 (工具名, 参数) => 拒绝理由 | undefined。
-   * `policy === null` 表示插件的 sandboxPolicy 服务缺席（宿主没提供这个能力）。
-   * `agent === false` 表示调用方拿不到 agent（exec 上没有会话）。
-   */
-  const runGuard = ({ policy = null, agent = true, config = undefined } = {}) => {
-    const fakeTools = { restrict() {}, guard(fn) { this._guard = fn; } };
-    const ctx = { tools: fakeTools };
-    if (policy !== null) ctx.sandboxPolicy = { resolve: () => policy };
-    guardMod.apply(ctx, config);
-    return (name, args = {}) => fakeTools._guard({
-      name,
-      arguments: args,
-      ...(agent ? { agent: { session: { id: 'verify-probe' } } } : {}),
-    });
-  };
+  check('repo', '守卫声明的注入面是 tools + sessions + sandboxPolicy',
+    Array.isArray(guardMod.inject) && guardMod.inject.join(',') === 'tools,sessions,sandboxPolicy', (guardMod.inject ?? []).join(','));
 
   const workspace = fs.mkdtempSync(path.join(os.tmpdir(), 'qq-verify-ws-'));
   const chatWorkspace = fs.mkdtempSync(path.join(os.tmpdir(), 'qq-verify-chat-'));
   fs.writeFileSync(path.join(chatWorkspace, guardMod.CHAT_WORKSPACE_MARKER), '');
+
+  /**
+   * 跑真实 apply()，返回 (工具名, 参数) => 拒绝理由 | undefined。
+   * `session === false` 表示宿主查不到这个会话；`agent === false` 表示 exec 上没有 agent 字段。
+   */
+  const runGuard = ({ workspaceRoot = workspace, session = true, agent = true } = {}) => {
+    const fakeTools = { restrict() {}, guard(fn) { this._guard = fn; } };
+    const header = { version: 1, id: 'verify-probe', createdAt: 0, cwd: workspaceRoot, isSeeded: false };
+    const live = { id: 'verify-probe', header };
+    guardMod.apply({
+      tools: fakeTools,
+      sessions: { get: (id) => (session && id === 'verify-probe' ? live : undefined) },
+      sandboxPolicy: { resolve: () => ({ mode: 'workspace-write', workspaceRoot }) },
+    });
+    return (name, args = {}) => fakeTools._guard({
+      name,
+      arguments: args,
+      ...(agent ? { agent: { id: 'verify-probe' } } : {}),
+    });
+  };
   const denied = (reason) => typeof reason === 'string' && reason.length > 0;
 
-  const blind = runGuard({ policy: null });
-  check('repo', '守卫：读不到会话沙箱时按只读 + 群聊口径 fail-closed',
-    denied(blind('bash')) && denied(blind('write')) && blind('read') === undefined
-    && blind('mcp__snowluma__qq_send_message') === undefined);
+  const blind = runGuard({ session: false });
+  check('repo', '守卫：查不到会话时只放行安全工具（其余全拒）',
+    blind('ask_user_question') === undefined && denied(blind('bash')) && denied(blind('read'))
+    && denied(blind('mcp__snowluma__qq_send_message')));
 
-  const noAgent = runGuard({ policy: { mode: 'workspace-write', workspaceRoot: workspace }, agent: false });
-  check('repo', '守卫：拿不到 agent 会话时只放行安全工具（其余全拒）',
-    noAgent('ask_user_question') === undefined && denied(noAgent('bash'))
-    && denied(noAgent('read')) && denied(noAgent('mcp__snowluma__qq_send_message')));
+  const noAgent = runGuard({ agent: false });
+  check('repo', '守卫：exec 上没有 agent 时同样只放行安全工具',
+    noAgent('ask_user_question') === undefined && denied(noAgent('bash')) && denied(noAgent('read')));
 
-  const readonly = runGuard({ policy: { mode: 'read-only', workspaceRoot: workspace } });
-  const write = runGuard({ policy: { mode: 'workspace-write', workspaceRoot: workspace } });
-  const full = runGuard({ policy: { mode: 'danger-full-access', workspaceRoot: workspace } });
-  const chat = runGuard({ policy: { mode: 'workspace-write', workspaceRoot: chatWorkspace } });
+  const privateCall = runGuard();
+  const chat = runGuard({ workspaceRoot: chatWorkspace });
 
-  check('repo', '守卫：只读权限放行读文件与检索，拒绝写入与 shell',
-    readonly('read') === undefined && denied(readonly('write')) && denied(readonly('bash')));
-  check('repo', '守卫：workspace-write 放行写文件，shell 与派生工具仍拒',
-    write('write') === undefined && denied(write('bash')) && denied(write('create_worktree')));
-  check('repo', '守卫：danger-full-access 才放行 shell 与派生工具',
-    full('bash') === undefined && full('create_worktree') === undefined);
+  check('repo', '守卫：私聊不按沙箱模式反推工具表（能力边界归执行体）',
+    privateCall('bash') === undefined && privateCall('write') === undefined
+    && privateCall('create_worktree') === undefined);
   check('repo', '守卫：群聊工作目录里本地执行面一律拒，平台工具与只读检索仍放行',
     denied(chat('bash')) && denied(chat('write')) && chat('read') === undefined
     && chat('mcp__snowluma__qq_send_message') === undefined && chat('mcp__web-search-safe__web_fetch') === undefined);
@@ -318,10 +315,54 @@ if (want('repo')) {
     denied(chat('read', { file_path: path.join(workspace, 'secret.txt') }))
     && chat('read', { file_path: 'notes.txt' }) === undefined);
   check('repo', '守卫：宿主注入器族与派生类工具在任何权限下都拒',
-    denied(full('dev_install_package')) && denied(full('workflow')) && denied(readonly('dev_future_tool')));
+    denied(privateCall('dev_install_package')) && denied(privateCall('workflow'))
+    && denied(chat('dev_future_tool')));
+  check('repo', '守卫：受保护凭据文件在任何会话里都拒',
+    denied(privateCall('read', { file_path: path.join(ROOT, 'config.json') })));
   check('repo', '守卫：非法工具名 fail-closed',
     ['', null, undefined].every((name) => denied(blind(name))));
   check('repo', '守卫：未导出 0.1.7 已删除的 cordis 工具名', guardMod.RESTRICTED_TOOL_NAMES.every((n) => !/cordis_(?:define|undefine|run|stop)/.test(n)));
+
+  // ── 1d. 闸门：单一询问者 ──────────────────────────────────────────────
+  const gateMod = await import(pathToFileURL(path.join(ROOT, 'artifacts/dsh', 'qq-agent-presets', 'qq-approval-gate.mjs')).href);
+  check('repo', '闸门声明的注入面是 tools + sessions + permissionPresets + sandboxPolicy',
+    Array.isArray(gateMod.inject)
+    && gateMod.inject.join(',') === 'tools,sessions,permissionPresets,sandboxPolicy', (gateMod.inject ?? []).join(','));
+
+  const runGate = ({ preset = 'workspace-write', spec = { sandbox: 'workspace-write', approval: 'ask' },
+    workspaceRoot = workspace, session = true } = {}) => {
+    let handler;
+    const header = { version: 1, id: 'verify-probe', createdAt: 0, cwd: workspaceRoot, isSeeded: false };
+    const live = { id: 'verify-probe', header };
+    gateMod.apply({
+      on: (name, fn) => { handler = fn; },
+      sessions: { get: (id) => (session && id === 'verify-probe' ? live : undefined) },
+      sandboxPolicy: { resolve: () => ({ mode: spec.sandbox, workspaceRoot }) },
+      permissionPresets: { current: () => preset, resolve: () => spec },
+    });
+    return (name, args = {}) => handler({ name, arguments: args, agent: { id: 'verify-probe' } }, async () => ({ kind: 'allow' }));
+  };
+
+  const gateFullAsk = runGate({ preset: 'qq-full-ask', spec: { sandbox: 'danger-full-access', approval: 'ask' } });
+  const gateFullNever = runGate({ spec: { sandbox: 'danger-full-access', approval: 'never' } });
+  const gateBounded = runGate();
+  const gateChat = runGate({ workspaceRoot: chatWorkspace });
+  const gateUnknown = runGate({ session: false });
+  const gateCustom = runGate({ preset: 'custom' });
+  const verdict = async (fn) => (await fn()).kind;
+
+  check('repo', '闸门：完全访问 + ask 才由桥接代问，理由带条目名',
+    (await verdict(() => gateFullAsk('bash'))) === 'ask'
+    && (await gateFullAsk('bash')).reason.includes('qq-full-ask'));
+  check('repo', '闸门：never 与有边界的条目都不问（单一询问者）',
+    (await verdict(() => gateFullNever('bash'))) === 'allow' && (await verdict(() => gateBounded('bash'))) === 'allow');
+  check('repo', '闸门：参数带 sandbox_permissions 时归执行体',
+    (await verdict(() => gateFullAsk('bash', { sandbox_permissions: 'danger-full-access' }))) === 'allow');
+  check('repo', '闸门：群聊会话拒需要本地执行能力的工具，只读检索放行',
+    (await verdict(() => gateChat('bash'))) === 'deny'
+    && (await verdict(() => gateChat('read', { file_path: path.join(chatWorkspace, 'a.txt') }))) === 'allow');
+  check('repo', '闸门：查不到会话或条目是 custom 时 fail-closed',
+    (await verdict(() => gateUnknown('bash'))) === 'deny' && (await verdict(() => gateCustom('bash'))) === 'deny');
 
   // 守卫名单与真实工具对账（0.2.2 起包在 app.asar 里也能扫）。
   let scanned = null;
@@ -547,8 +588,9 @@ if (want('repo')) {
   check('repo', '控制台不消费旧平台端点（只读 /api/platforms/registry）', legacyConsumers.length === 0, legacyConsumers.join(', '));
 
   // ── 1e. 版本身份一致性 ──────────────────────────────────────────────────
-  // 仓库里所有对外自称的版本号（lock、bundle、子包、各 MCP server 的
-  // serverInfo.version）必须等于 package.json。漂移没有防线就会复发。
+  // 仓库里所有对外自称的版本号（lock、bundle、子包）必须等于 package.json；
+  // MCP server 的 serverInfo.version 不许自带字面量，必须从 productVersion() 派生。
+  // 漂移没有防线就会复发，所以「派生」本身也要被断言。
   const pkgJson = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
   const lockJson = JSON.parse(fs.readFileSync(path.join(ROOT, 'package-lock.json'), 'utf8'));
   check('repo', 'package-lock.json 顶层 version 与 package.json 一致', lockJson.version === pkgJson.version, `lock=${lockJson.version} pkg=${pkgJson.version}`);
@@ -558,8 +600,10 @@ if (want('repo')) {
     check('repo', `${f} 的 version 与主包一致`, sub.version === pkgJson.version, `声明=${sub.version} 主包=${pkgJson.version}`);
   }
   for (const f of ['src/mcp-snowluma-safe.js', 'src/mcp-host-server.js', 'src/mcp-web-search-safe.js', 'src/mcp-bridge-ext.js']) {
-    const m = /new McpServer\(\{[^}]*version:\s*'([^']+)'/.exec(fs.readFileSync(path.join(ROOT, f), 'utf8'));
-    check('repo', `${f} 的 MCP serverInfo.version 与主包一致`, m?.[1] === pkgJson.version, `声明=${m?.[1]} 主包=${pkgJson.version}`);
+    const src = fs.readFileSync(path.join(ROOT, f), 'utf8');
+    const derives = /import \{ productVersion \} from '\.\/lib\/pkg-version\.mjs';/.test(src)
+      && /new McpServer\(\{[^}]*version:\s*productVersion\(\)/.test(src);
+    check('repo', `${f} 的 MCP serverInfo.version 由 package.json 派生`, derives);
   }
 
   // ── 1f. 语法检查 ────────────────────────────────────────────────────────

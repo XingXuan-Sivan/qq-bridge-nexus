@@ -109,7 +109,7 @@ test('模型目录：作者写错的部分按缺省降级，不炸也不原样�
   const catalog = demo.modelCatalog;
   assert.ok(catalog, '有模型或档位就算声明了目录');
   assert.deepEqual(catalog.models, [
-    { id: 'free-model', label: 'free-model', contextWindow: null, vision: false, pricing: null, pricingPolicy: null },
+    { id: 'free-model', label: 'free-model', contextWindow: null, pricing: null, pricingPolicy: null },
   ], '没写 id 的条目丢掉；没写价目的模型 pricing=null，不拿兜底价猜；没写模型级峰谷就是 null');
   assert.deepEqual(catalog.efforts, [{ id: 'low', label: 'low' }]);
   assert.deepEqual(catalog.effortFallback, ['low', '42']);

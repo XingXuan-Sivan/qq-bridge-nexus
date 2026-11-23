@@ -367,33 +367,33 @@ await test('R15 /api/send/* 失败路径不抛作用域错误，并回滚发送�
 // isSticker 判定为假 ⇒ 市场/收藏表情先走必然失败的 get_image，stickerId→CDN 的兜底
 // 整条失效；丢了 summary，模型只看到「[图片1]」；kind 被拍平还会让 mface 被当成普通图片。
 // （摘要的换行/控制字符清洗在统一事件层 `src/user-side/event.mjs`，见 test-inbound-body-fields。）
-await test('R16 appendSocialV2Message 保留 kind/stickerId/summary/subType', async () => {
+await test('R16 appendSocialV2Message 原样保留 MediaRef（不再二次拼装字段）', async () => {
   const h = await bridgeHarness();
   try {
     h.setMode('reserved2');
     const stickerId = 'f96bf2d2d93c3530d5eb148f55206fb1';
-    // 形态与统一事件里 message.media 的产物一致（image 段 + sticker 字段 / mface 段）。
-    h.appendSocialV2Message('qq:group:456', '群友A', '看这个', '看这个', false, false, 'msg-1001', [
-      { kind: 'image', file: `f9-${stickerId}.gif`, url: '', subType: '0', summary: '[给你糖吃]', stickerId, packageId: '242139', stickerKey: 'k' },
-      { kind: 'sticker', file: '', url: 'https://multimedia.nt.qq.com.cn/x.gif', subType: '1', summary: '[市场表情]', stickerId: 'abcabcabcabcabcabcabcabcabcabcab' },
-      { kind: 'face', faceId: '178', url: '', summary: '' },
-      { kind: 'sticker', file: '', url: '', stickerId: 'abcabcabcabcabcabcabcabcabcabcab', summary: '好图' }
+    // 形态与统一事件里 message.media 的产物一致：归一化只发生在入站边界。
+    h.appendSocialV2Message('qq:group:456', '群友A', '看这个', '看这个', false, 'msg-1001', [
+      { kind: 'sticker', ref: { file: `f9-${stickerId}.gif`, stickerId, emojiId: stickerId, packageId: '242139', key: 'k' }, origin: 'qq', subType: '0', summary: '[给你糖吃]' },
+      { kind: 'sticker', ref: { url: 'https://multimedia.nt.qq.com.cn/x.gif', stickerId: 'abcabcabcabcabcabcabcabcabcabcab' }, origin: 'qq', subType: '1', summary: '[市场表情]' },
+      { kind: 'face', ref: { faceId: '178', url: '' }, origin: 'qq' },
+      { kind: 'sticker', ref: { stickerId: 'abcabcabcabcabcabcabcabcabcabcab' }, origin: 'qq', summary: '好图' },
     ], '999', []);
     const stored = h.getSocialV2State('qq:group:456').unread.at(-1);
     assert.equal(stored.media.length, 4, '四条媒体都要落库（没有 url 但有 stickerId 的也算）');
-    assert.equal(stored.media[0].kind, 'image');
-    assert.equal(stored.media[0].stickerId, stickerId, 'stickerId 丢失后 emoji_id→CDN 兜底就没了');
-    assert.equal(stored.media[0].packageId, '242139');
-    assert.equal(stored.media[0].stickerKey, 'k');
+    assert.equal(stored.media[0].kind, 'sticker');
+    assert.equal(stored.media[0].ref.stickerId, stickerId, 'stickerId 丢失后 emoji_id→CDN 兜底就没了');
+    assert.equal(stored.media[0].ref.packageId, '242139');
+    assert.equal(stored.media[0].ref.key, 'k');
     assert.equal(stored.media[0].summary, '[给你糖吃]', 'summary 丢失后模型只能看到「图片」');
     assert.equal(stored.media[0].subType, '0');
     assert.equal(stored.media[1].kind, 'sticker', 'mface（市场表情）不得被拍平成 image');
     assert.equal(stored.media[1].subType, '1');
     assert.equal(stored.media[2].kind, 'face');
-    assert.equal(stored.media[2].faceId, '178');
-    assert.equal(stored.media[3].stickerId, 'abcabcabcabcabcabcabcabcabcabcab', '没有 url/file 的收藏表情也要留');
-    // 兜底地址仍然能从落库后的字段推出来（这是 fetchOneBotImage 的实际输入）。
-    assert.match(String(h.emojiCdnCandidates(stored.media[0].stickerId)[0] ?? ''), /gxh\.vip\.qq\.com/, '落库字段应足以推出 CDN 兜底地址');
+    assert.equal(stored.media[2].ref.faceId, '178');
+    assert.equal(stored.media[3].ref.stickerId, 'abcabcabcabcabcabcabcabcabcabcab', '没有 url/file 的收藏表情也要留');
+    // 兜底地址仍然能从落库后的 ref 推出来（这是 fetchOneBotImage 的实际输入）。
+    assert.match(String(h.emojiCdnCandidates(stored.media[0].ref.stickerId)[0] ?? ''), /gxh\.vip\.qq\.com/, '落库字段应足以推出 CDN 兜底地址');
   } finally { await h.close(); }
 });
 

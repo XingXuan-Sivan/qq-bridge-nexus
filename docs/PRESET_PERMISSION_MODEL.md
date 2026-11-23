@@ -28,7 +28,7 @@
 | 行 | 职责 | 关键参数 |
 | --- | --- | --- |
 | `persona` | 静态人设 + 通用能力边界（`prefix` 通道） | 文本必须与行为、权限无关；同一份对所有会话 |
-| `tool-pwsh` | 命令执行 | 能不能用由守卫按权限判定，行本身始终存在 |
+| `tool-pwsh` | 命令执行 | 能不能用由执行体沙箱裁决，行本身始终存在 |
 | `tool-fs` | 文件读写 | 同上 |
 | `tool-fs-search` | 文件检索 | `sampleOverCapGlobResults: false` |
 | `tool-jobs` | 后台作业 | — |
@@ -169,53 +169,56 @@
 
 ## 四、守卫与闸门
 
-两件都在预设里，都在 `artifacts/dsh/qq-agent-presets/`，都不读预设配置里的策略参数。
+两件都在预设里，都在 `artifacts/dsh/qq-agent-presets/`。分工只有一句话：**能力边界归执行体，桥接只做"哪些工具根本不该出现"和"群聊目录收容"，审批只在执行体自己没有边界时补位。**
 
 ### 4.1 守卫 `qq-tool-restrict`
 
 | 阶段 | 做什么 |
 | --- | --- |
 | 注册期 | 逐个 `ctx.tools.restrict({ deny: [name] })` 下发 `RESTRICTED_TOOL_NAMES`；失败项进 `restrictReport().skipped`（启动打一条汇总日志），执行期仍然拒绝 |
-| 执行期 | `ctx.tools.guard(...)`：读 `ctx.sandboxPolicy.resolve({ session: agent.session })` 的 `mode` 与 `workspaceRoot`；`exec.agent` 缺失只放行 `SAFE_TOOLS`；读异常降档为 `{ mode: 'read-only', chat: true }`（fail-closed） |
+| 执行期 | `ctx.tools.guard(...)`：只兜两件事——被摘掉却仍被调用的工具、以及群聊会话的路径越界。权限档不参与判定，沙箱能做什么由执行体裁决 |
+
+会话解析：`ctx.sessions.get(exec.agent.id)` 取到 `Session` 后 `ctx.sandboxPolicy.resolve({ session })` 拿 `workspaceRoot`。
+`exec.agent` 缺失、会话查不到、`resolve` 抛错、根为空串时 scope 为 `null`——此时只放行 `SAFE_TOOLS`，其余按「无法确定本会话的工作目录，已拒绝工具「X」」拒绝（fail-closed）。
 
 **恒拒项**（任何权限都不出现，与权限档无关）：派生 agent 与团队（`subagent*` / `send_message` / `list_agents` / `team_task_*` / `wait_agent` 等）、
 `workflow` / `ralph`、`plugin_manager` / `plugin_market`、`schedule_*`、`session_*`（跨会话读取）、
 `cordis_inspect_list` / `cordis_inspect_query`、`mcp resources` 三件、`load_workspace_dependencies`，以及 `dev_*` 注入器族（前缀拒绝）。
 
-执行期判定（`toolReason(call, scope)`）：
+执行期判定（`toolReason(call, scope)`）只有一个分支与权限无关、一个分支与群聊有关：
 
-| 工具类 | 只读 | 工作区读写 | 完全访问 |
-| --- | --- | --- | --- |
-| `ask_user_question` / `todo_write` / `compress` / `job_list` / `job_output` | 放行 | 放行 | 放行 |
-| 四个 MCP 命名空间（`mcp__snowluma__` / `mcp__snowluma-host__` / `mcp__web-search-safe__` / `mcp__bridge-ext__`） | 放行 | 放行 | 放行 |
-| 只读文件 `read` / `read_image` / `glob` / `grep`（先过受保护路径） | 放行 | 放行 | 放行 |
-| 写类 `write` / `edit` / `str_replace_editor` / `apply_patch` | 拒 | 放行 | 放行 |
-| 命令与终端 `pwsh` / `bash` / `terminal_*` / `job_kill` | 拒 | 拒 | 放行 |
-| `create_worktree`、办公转换三件 | 拒 | 拒 | 放行 |
-| 其它未知工具 | 拒 | 放行（交闸门） | 放行（交闸门） |
+| 情形 | 判定 |
+| --- | --- |
+| 非法工具名 / `dev_*` / 恒拒项 | 拒 |
+| 文件类且命中受保护路径 | 拒（先于其它判定） |
+| 私聊会话（`scope.chat !== true`） | 放行——能不能落地由执行体沙箱决定 |
+| 群聊会话：`SAFE_TOOLS` 与四个 MCP 命名空间 | 放行 |
+| 群聊会话：只读文件工具且路径落在会话工作目录内 | 放行 |
+| 群聊会话：其余（写类、命令、终端、办公转换、未知工具） | 拒，含「完全访问」条目 |
 
-拒绝文案带权限中文名（只读 / 工作区读写 / 完全访问）与具体原因，不返回「未知工具」。
+拒绝文案带具体原因，不返回「未知工具」。
 
 ### 4.2 闸门 `qq-approval-gate`
 
 挂在 `tools/pre-execute` 瀑布上，只在上游返回 `allow` 时介入——上游的 deny / ask 原样返回，绝不放宽。
 
-策略从沙箱模式派生（`policyOf`）：
+**单一询问者规则**：同一次工具调用只应被问一次。执行体在自己有沙箱边界时会向审批通道发问（沙箱升权），
+所以闸门不再重复问；只有在「条目声明的 approval 是 `ask`，而沙箱已经是最宽的 `danger-full-access`（执行体永远不越界）」时才代它问。
 
-| 沙箱模式 | `policy` | 判定 |
+判定输入来自权限条目本身：`ctx.permissionPresets.current(session)` 得条目名，`ctx.permissionPresets.resolve(name)` 得 `{ sandbox, approval }`。
+
+| 条目 | `sandbox` / `approval` | 谁发问 |
 | --- | --- | --- |
-| `read-only` | `none` | 除只读工具与 MCP 命名空间外一律拒（守卫已经拦过，闸门不再问） |
-| `workspace-write` | `workspace` | 只读与 MCP 放行；`write` / `edit` / `str_replace_editor` 放行；其余（含未知工具、`apply_patch`）要审批 |
-| `danger-full-access` | `full` | 除只读工具与 MCP 外全部要审批，含写类、命令与终端 |
+| 只读 / 工作区读写 | 有边界 + `ask` | 执行体：越界时问 |
+| 完全访问 | `danger-full-access` + `never` | 无人发问（沙箱不设边界，条目也声明不问） |
+| 完全访问 + 每次审批（`qq-full-ask`） | `danger-full-access` + `ask` | 闸门：每次都问 |
+| `custom`、查不到会话、`resolve` 抛错 | —— | 闸门直接拒（fail-closed，不猜） |
 
 固定拒绝：`DENY_TOOLS`（派生 agent / 团队 / 工作流 / 插件市场 / 调度 / `cordis_inspect_*` / `mcp resources` 三件 / `load_workspace_dependencies`）；
-文件类先过 `protectedFileReason`；群聊会话除只读与 MCP 外一律拒。
+文件类先过 `protectedFileReason`；群聊会话除只读工具与 MCP 命名空间外一律拒；工具参数带 `sandbox_permissions` 时归执行体处理。
 
 要审批时返回 `{ kind: 'ask', reason, displayReason: { en, zh } }`，交给执行体的审批通道（DSH 的 `approval/request`），
-桥接转发到 owner 的 QQ，管理员回复「通过 #n」才执行一次。理由前缀是 `qq-bridge 审批闸门（只读 / 工作区读写 / 完全访问）`。
-
-为什么需要闸门：执行体只在工具**越过当前沙箱**时才弹审批；`danger-full-access` 下没有可越过的边界，
-「完全访问 + ask」在宿主侧等于完全访问。闸门自己要求审批，才让这件事真的发生。
+桥接转发到 owner 的 QQ，审批编号在任何绑定通道（QQ 私聊 / 群聊 / 控制台）决定一次即生效。理由前缀是 `qq-bridge 审批（条目 <名字>）：工具 …`。
 
 ### 4.3 群聊口径
 
@@ -292,11 +295,13 @@
 
 1. **单一预设**：任何进程内只有一份桥接 preset patch（`bridge`），行集合固定。
 2. **零自维护等级**：桥接没有等级表，`permission` 只存执行体目录里的条目名。
-3. **守卫 fail-closed**：读不到沙箱模式时按「只读 + 群聊口径」处理。
-4. **闸门不放宽**：只在上游 `allow` 时介入，deny / ask 原样返回。
-5. **恒拒项与权限无关**：派生、编排、插件、调度、跨会话读取在任何权限下都不出现。
-6. **目录跟执行体走**：换执行体不改桥接的权限数据，只换 `listPermissionPresets()` / `applyPermission()` 的实现。
-7. **群聊只看标记文件**：`.qq-bridge-chat-workspace` 是唯一判据，不读档案、不读行为引擎。
+3. **能力边界归执行体**：守卫不看权限档，只摘桥接专属工具、只做群聊目录收容；能不能写盘、能不能起命令由沙箱裁决。
+4. **拿不到会话就只放 SAFE 集**：守卫解析不到 `Session` 时不做「假装只读」的降档。
+5. **单一询问者**：同一次调用只由一方发问——执行体有边界时归执行体，只有条目声明 `ask` 且沙箱无边界时闸门代问。
+6. **闸门不放宽**：只在上游 `allow` 时介入，deny / ask 原样返回；条目不认识（`custom`）就拒。
+7. **恒拒项与权限无关**：派生、编排、插件、调度、跨会话读取在任何权限下都不出现。
+8. **目录跟执行体走**：换执行体不改桥接的权限数据，只换 `listPermissionPresets()` / `applyPermission()` 的实现。
+9. **群聊只看标记文件**：`.qq-bridge-chat-workspace` 是唯一判据，不读档案、不读行为引擎。
 
 ### 7.3 自检
 

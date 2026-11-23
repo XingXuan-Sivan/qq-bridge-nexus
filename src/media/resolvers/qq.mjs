@@ -1,0 +1,130 @@
+/**
+ * QQ 取数：OneBot 的三个入口（`url` 直取、`file` 走 `get_image`、`face` 走表情实体）
+ * 与「市场表情只能靠 emoji_id 推 CDN」这条兜底，都收在这里。
+ *
+ * 依赖由调用方注入，模块本身不持有连接：`getImage`、`fetchBuffer`、`readLocalFile`。
+ * `fetchBuffer` 必须已经做过 SSRF 防护与字节上限（桥接侧是 `safeFetchBuffer`）。
+ */
+
+const EMOJI_CDN = (id) => `https://gxh.vip.qq.com/club/item/parcel/item/${id.slice(0, 2)}/${id}/raw300.gif`;
+
+/** 只要简单缓存文件名：拒绝路径、URL、盘符、协议前缀。 */
+export function isSafeImageFileRef(file) {
+  const s = String(file ?? '').trim();
+  if (!s || s.length > 512) return false;
+  if (/[\u0000-\u001f\u007f]/.test(s)) return false;
+  if (/[\\/]/.test(s)) return false;
+  if (/^[a-zA-Z]:/.test(s)) return false;
+  if (/^(file|https?|base64|data):/i.test(s)) return false;
+  if (s.includes('..')) return false;
+  return /^[\w.+=@-]+$/.test(s);
+}
+
+/** 市场表情的 emoji_id 是纯十六进制，才允许拼进 CDN 地址。 */
+export function emojiCdnCandidates(emojiId) {
+  const id = String(emojiId ?? '').trim();
+  return /^[0-9a-f]{16,64}$/i.test(id) ? [EMOJI_CDN(id)] : [];
+}
+
+/** 有些网关不给 emoji_id，但文件名是「两位前缀-32 位 hex」，前缀就是 id 前两位。 */
+export function emojiIdFromFileName(file) {
+  const match = /(?:^|[\\/])([0-9a-f]{2})-([0-9a-f]{32})\.(?:gif|png|jpe?g|webp)$/i.exec(String(file ?? '').trim());
+  if (!match || match[1].toLowerCase() !== match[2].slice(0, 2).toLowerCase()) return '';
+  return match[2];
+}
+
+function base64Of(value) {
+  const raw = typeof value === 'string' ? value.trim() : '';
+  if (!raw) return '';
+  if (raw.startsWith('base64://')) return raw.slice('base64://'.length).replace(/\s/g, '');
+  if (raw.startsWith('data:')) {
+    const at = raw.indexOf(',');
+    return at >= 0 ? raw.slice(at + 1).replace(/\s/g, '') : '';
+  }
+  return /^[A-Za-z0-9+/=\s]+$/.test(raw) ? raw.replace(/\s/g, '') : '';
+}
+
+/**
+ * @param {object} deps
+ * @param {(args: {file: string}) => Promise<object>} deps.getImage  OneBot `get_image`
+ * @param {(url: string, maxBytes?: number) => Promise<{buffer: Buffer}>} deps.fetchBuffer  SSRF 受控抓取
+ * @param {(file: string) => {bytes: Buffer}|null} [deps.readLocalFile]
+ * @returns {object} 注册表用的 resolver 定义
+ */
+export function qqResolver({ getImage, fetchBuffer, readLocalFile } = {}) {
+  if (typeof getImage !== 'function' || typeof fetchBuffer !== 'function') {
+    throw new Error('qqResolver: 需要 getImage 与 fetchBuffer');
+  }
+
+  async function fromUrl(urls, maxBytes) {
+    const failures = [];
+    for (const url of urls) {
+      try {
+        const fetched = await fetchBuffer(url, maxBytes);
+        if (fetched?.buffer?.length) return { bytes: fetched.buffer, mime: fetched.mime };
+        failures.push(`${url}：没有字节`);
+      } catch (error) {
+        failures.push(`${url}：${error?.message ?? error}`);
+      }
+    }
+    return { reason: failures.slice(0, 2).join(' | ') };
+  }
+
+  async function fromGetImage(file, maxBytes) {
+    if (!isSafeImageFileRef(file)) return { reason: '缓存文件名不安全，未交给 get_image' };
+    let info;
+    try {
+      info = await getImage({ file: String(file) });
+    } catch (error) {
+      return { reason: `get_image：${error?.message ?? error}` };
+    }
+    const obj = info && typeof info === 'object' ? info : {};
+    const base64 = base64Of(obj.data) || base64Of(obj.base64) || base64Of(obj.file);
+    if (base64) {
+      if (base64.length * 3 / 4 > maxBytes) return { reason: 'get_image 返回的图片超过大小上限' };
+      return { bytes: Buffer.from(base64, 'base64') };
+    }
+    if (obj.url) {
+      try {
+        const fetched = await fetchBuffer(String(obj.url), maxBytes);
+        if (fetched?.buffer?.length) return { bytes: fetched.buffer, mime: fetched.mime };
+      } catch (error) {
+        return { reason: `get_image 的 url：${error?.message ?? error}` };
+      }
+    }
+    const local = typeof readLocalFile === 'function' && typeof obj.file === 'string' ? readLocalFile(obj.file) : null;
+    if (local?.bytes?.length) return { bytes: local.bytes };
+    return { reason: 'get_image 没有给出可用内容' };
+  }
+
+  return {
+    id: 'qq',
+    kinds: ['image', 'sticker', 'face', 'video', 'audio', 'file'],
+    available: () => true,
+    async resolve(mediaRef, { config = {} } = {}) {
+      const maxBytes = Number(config.maxBytes) > 0 ? Number(config.maxBytes) : 8 * 1024 * 1024;
+      const ref = mediaRef?.ref ?? {};
+      const emojiId = String(ref.stickerId || ref.emojiId || emojiIdFromFileName(ref.file) || '');
+      const isSticker = mediaRef.kind === 'sticker' || !!emojiId || String(mediaRef.subType ?? '') === '1';
+      const urls = [];
+      const push = (raw) => {
+        const s = String(raw ?? '').trim();
+        if (/^https?:\/\//i.test(s) && !urls.includes(s)) urls.push(s);
+      };
+      push(ref.url);
+      if (isSticker) for (const candidate of emojiCdnCandidates(emojiId)) push(candidate);
+
+      // 表情优先走 URL：市场表情在网关缓存里必然没有，先试直取能省一次失败往返。
+      if (isSticker) {
+        const viaUrl = urls.length ? await fromUrl(urls, maxBytes) : { reason: '' };
+        if (viaUrl.bytes) return viaUrl;
+        const viaImage = ref.file ? await fromGetImage(ref.file, maxBytes) : { reason: '没有 file 可交给 get_image' };
+        return viaImage.bytes ? viaImage : { reason: [viaUrl.reason, viaImage.reason].filter(Boolean).join(' | ') };
+      }
+      const viaImage = ref.file ? await fromGetImage(ref.file, maxBytes) : { reason: '' };
+      if (viaImage.bytes) return viaImage;
+      const viaUrl = urls.length ? await fromUrl(urls, maxBytes) : { reason: '没有可用的 url' };
+      return viaUrl.bytes ? viaUrl : { reason: [viaImage.reason, viaUrl.reason].filter(Boolean).join(' | ') };
+    },
+  };
+}

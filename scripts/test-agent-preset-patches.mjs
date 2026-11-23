@@ -99,7 +99,7 @@ console.log('## 4. bundle 声明与安全边界');
   }
   const canonicalMod = await import(pathToFileURL(canonical).href);
   assert.equal(canonicalMod.name, 'qq-tool-restrict');
-  assert.deepEqual(canonicalMod.inject, ['tools', 'sandboxPolicy']);
+  assert.deepEqual(canonicalMod.inject, ['tools', 'sessions', 'sandboxPolicy']);
   ok(true, '权威守卫导出 name/inject/apply');
 
   // fail-closed 复检（详见 test-audit-setup-guards.mjs 的完整矩阵）。
@@ -107,19 +107,22 @@ console.log('## 4. bundle 声明与安全边界');
   const restricted = [];
   const chatRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'qq-chat-ws-'));
   fs.writeFileSync(path.join(chatRoot, '.qq-bridge-chat-workspace'), '', 'utf8');
+  const session = { id: 's1', header: { version: 1, id: 's1', createdAt: 0, cwd: chatRoot, isSeeded: false } };
   canonicalMod.apply({
     tools: { restrict: ({ deny }) => restricted.push(...deny), guard: (fn) => { guardFn = fn; } },
+    sessions: { get: (id) => (id === 's1' ? session : undefined) },
     sandboxPolicy: { resolve: () => ({ mode: 'workspace-write', workspaceRoot: chatRoot }) },
   });
+  const call = (name) => guardFn({ name, agent: { id: 's1' } });
   ok(restricted.includes('dev_install_package') && restricted.includes('workflow'),
     'restrict 名单含开发注入器与跨会话/编排工具');
   for (const name of ['ask_user_question', 'todo_write', 'mcp__snowluma__qq_send_message', 'mcp__web-search-safe__web_fetch']) {
-    assert.equal(guardFn({ name, agent: { session: { id: 's1' } } }), undefined, `白名单应放行 ${name}`);
+    assert.equal(call(name), undefined, `白名单应放行 ${name}`);
   }
   ok(true, '白名单放行 QQ MCP 与无害模型侧工具');
   let deniedAll = true;
   for (const name of ['bash', 'write', 'dev_future_unknown_tool', '', null, undefined, 123]) {
-    if (typeof guardFn({ name, agent: { session: { id: 's1' } } }) !== 'string') deniedAll = false;
+    if (typeof call(name) !== 'string') deniedAll = false;
   }
   ok(deniedAll, '群聊临时目录里的本地执行面与非法/空工具名一律拒绝（fail-closed）');
 }

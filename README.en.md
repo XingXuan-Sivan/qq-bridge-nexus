@@ -53,7 +53,7 @@ NapCat needs a WebSocket server enabled in its WebUI at `127.0.0.1:3001`. This p
 | --- | --- | --- |
 | Dependencies | `npm ci` | `npm ci` |
 | Config file | `Copy-Item config.example.json config.json` | `cp config.example.json config.json` |
-| Edit config | Fill in `ownerQQ`, `allow.groups` / `allow.private`, `dsh.provider` ([fields](docs/guides/CONFIGURATION.md)) | same |
+| Edit config | Fill in `owner` (`{platform, account, id}` or a bare id), `allow.groups` / `allow.private`, `dsh.provider` ([fields](docs/guides/CONFIGURATION.md)) | same |
 | Install into DSH | `node scripts\setup-dsh.mjs`, then **restart DSH** | `node scripts/setup-dsh.mjs`, then **restart DSH** |
 | No-window launcher | `control-center-hidden.vbs` is included | **macOS**: double-click `control-center.command` once - the first run creates "QQ Bridge 控制中心.app" and selects it in Finder (or run `npm run mac-app`)<br>**Linux**: `npm run linux-service -- --enable` creates and starts a systemd user service (runs in the background, starts at login) |
 

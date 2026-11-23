@@ -1,6 +1,6 @@
 // 集成测试：在真实 src/bridge.js（VM 夹具，见 audit-bridge-harness.mjs）上跑接线。
 // 假 DSH、假 OneBot、临时 state/ 目录；不连 QQ、不连 DSH、不读真实凭据。
-// 夹具里 ownerQQ=123，白名单私聊 123、群 456（均为假号）。
+// 夹具里 owner=123，白名单私聊 123、群 456（均为假号）。
 import assert from 'node:assert/strict';
 import http from 'node:http';
 import path from 'node:path';
@@ -143,9 +143,9 @@ await test('审批：并发编号、展示实际命令、带编号回复、旧�
     type: 'approval/requested', clientId: 'k', sessionId: sid, eventId, toolName, callId,
   });
   requestEvent('e1', 'pwsh', 'call-1');
-  const a = h.ext.approvals.register({ key, sessionId: sid, requestId: 'e1', toolName: 'pwsh', callId: 'call-1' }).entry;
+  const a = h.ext.approvals.open({ sessionKey: key, sessionId: sid, ref: { instance: 'dsh', requestId: 'e1' }, requestId: 'e1', toolName: 'pwsh', callId: 'call-1' }).entry;
   requestEvent('e2', 'write', 'call-2');
-  const b = h.ext.approvals.register({ key, sessionId: sid, requestId: 'e2', toolName: 'write', callId: 'call-2' }).entry;
+  const b = h.ext.approvals.open({ sessionKey: key, sessionId: sid, ref: { instance: 'dsh', requestId: 'e2' }, requestId: 'e2', toolName: 'write', callId: 'call-2' }).entry;
   const shown = h.ext.renderApprovalRequest(a, { key, auditKey: false, redactAll: (s) => s });
   assert.match(shown, /winget install Some\.App/);
   assert.ok(!shown.includes('hunter2'), '凭据被抹掉');
@@ -160,24 +160,24 @@ await test('审批：并发编号、展示实际命令、带编号回复、旧�
   assert.equal(h.calls.responds.length, 1);
   assert.equal(h.calls.responds[0].eventId, 'e2');
   assert.equal(h.calls.responds[0].outcome.value, 'rejected');
-  assert.match(lastOwnerText(h), /不存在或已失效/);
+  assert.match(lastOwnerText(h), /已处理/);
   await h.handleIncoming('private', OWNER, ownerPm(`通过 #${a.id}`), h.cfg);
   await settle();
   assert.equal(h.calls.responds.at(-1).eventId, 'e1');
   assert.equal(h.calls.responds.at(-1).outcome.value, 'allowed-once');
   // 群友回复「通过」不会被当作审批
   h.agentEvents.requestEvent({ type: 'approval/requested', clientId: 'k', sessionId: 'sx', eventId: 'e3', toolName: 'x' });
-  const c = h.ext.approvals.register({ key: `qq:group:${GROUP}`, sessionId: 'sx', requestId: 'e3', toolName: 'x' }).entry;
+  const c = h.ext.approvals.open({ sessionKey: `qq:group:${GROUP}`, sessionId: 'sx', ref: { instance: 'dsh', requestId: 'e3' }, requestId: 'e3', toolName: 'x' }).entry;
   await h.handleIncoming('group', GROUP, groupMsg(MALLORY, '路人', `通过 #${c.id}`), h.cfg);
   await settle();
   assert.ok(!h.calls.responds.some((r) => r.eventId === 'e3'));
 });
 
 await test('审批编号跨重启连续，不会复用', async (h) => {
-  const a = h.ext.approvals.register({ key: `qq:private:${OWNER}`, sessionId: 's', requestId: 'r1', toolName: 'pwsh' }).entry;
+  const a = h.ext.approvals.open({ sessionKey: `qq:private:${OWNER}`, sessionId: 's', ref: { instance: 'dsh', requestId: 'r1' }, requestId: 'r1', toolName: 'pwsh' }).entry;
   const { createBridgeExtensions } = await import('../src/bridge-extensions.js');
   const again = createBridgeExtensions({ cfg: h.cfg, stateDir: path.join(h.temp, 'state'), log: () => {}, notifyOwner: async () => {}, onPanic: async () => ({ ok: true }), onApprovalTimeout: async () => {} });
-  const b = again.approvals.register({ key: `qq:private:${OWNER}`, sessionId: 's2', requestId: 'r2', toolName: 'pwsh' }).entry;
+  const b = again.approvals.open({ sessionKey: `qq:private:${OWNER}`, sessionId: 's2', ref: { instance: 'dsh', requestId: 'r2' }, requestId: 'r2', toolName: 'pwsh' }).entry;
   assert.ok(b.id > a.id, `重启后编号 ${b.id} 应大于 ${a.id}`);
   clearTimeout(a.timer); clearTimeout(b.timer);
 });
@@ -295,7 +295,7 @@ await test('跨会话查询默认关闭；授权后只返回统计；人物库�
     const off = await request(server, 'POST', '/api/socialV2/cross-group', { body: { key: `qq:group:${GROUP}`, targetConversationId: String(GROUP2), capability: 'activity' }, headers: hdr });
     assert.equal(off.status, 403);
     h.cfg.crossGroup = { enabled: true, links: [{ from: String(GROUP), to: String(GROUP2), allow: ['activity'] }] };
-    h.appendSocialV2Message(`qq:group:${GROUP2}`, 'x', '会话2的秘密', '会话2的秘密', false, false, 1, [], String(ALICE), []);
+    h.appendSocialV2Message(`qq:group:${GROUP2}`, 'x', '会话2的秘密', '会话2的秘密', false, 1, [], String(ALICE), []);
     const on = await request(server, 'POST', '/api/socialV2/cross-group', { body: { key: `qq:group:${GROUP}`, targetConversationId: String(GROUP2), capability: 'activity' }, headers: hdr });
     assert.equal(on.status, 200, JSON.stringify(on.body));
     assert.equal(on.body.messagesLastHour, 1);
@@ -336,7 +336,7 @@ await test('owner 管理通道人物命令：/whois /person name /person forget�
 
 await test('审计 F2：会话失效后的审批回复被作废并拒绝', async (h) => {
   const key = `qq:private:${OWNER}`;
-  const e = h.ext.approvals.register({ key, sessionId: 'not-current', requestId: 'e-x', toolName: 'pwsh' }).entry;
+  const e = h.ext.approvals.open({ sessionKey: key, sessionId: 'not-current', ref: { instance: 'dsh', requestId: 'e-x' }, requestId: 'e-x', toolName: 'pwsh' }).entry;
   await h.handleIncoming('private', OWNER, ownerPm(`通过 #${e.id}`), h.cfg);
   await settle();
   assert.match(lastOwnerText(h), /已失效/);

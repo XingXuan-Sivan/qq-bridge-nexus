@@ -729,7 +729,6 @@ export function makeFixtureState() {
         provider: 'deepseek-official',
         model: 'deepseek-flash',
         reasoningEffort: 'max',
-        vision: 'auto',
       },
       acp: { command: 'npx @zed-industries/agent', args: ['--stdio'], timeoutMs: 120000 },
     },
@@ -755,7 +754,7 @@ export function makeFixtureState() {
       wx: { state: 'disabled', detail: '配置里停用了这条实例', at: timestamp },
     },
     defaultUser: 'qq',
-    whitelist: { ownerQQ: '100001', admins: [] },
+    whitelist: { owner: { platform: 'qq', account: '', id: '100001' }, admins: [] },
     access: {
       passive: { mode: 'allow', entries: ['qq:group:123456789', 'qq:group:100003', 'qq:private:100001'] },
       proactive: { mode: 'allow', entries: ['qq:group:123456789', 'qq:group:100003'] },
@@ -803,6 +802,21 @@ export function makeFixtureState() {
       },
     },
     limits: { send: { maxSendPerMinute: 8, maxSendPerHour: 60 } },
+    inject: { wakeMessageLimit: 12, wakeRecentLimit: 4, wakeMaxChars: 6000, inlineWakeMessages: true },
+  media: {
+    defaults: { strategy: 'auto', budget: { maxItems: 3, maxBytes: 8000000, maxPixels: 4000000 } },
+    kinds: { image: { strategy: 'auto' }, video: { strategy: 'hint', maxFrames: 6 }, file: { strategy: 'path' } },
+    transformers: {},
+    resolvers: { qq: { timeoutMs: 15000, maxBytes: 8000000 } },
+    cache: { days: 3 },
+  },
+  mediaComponents: {
+    kinds: [{ id: 'image', describe: '图片', known: true }, { id: 'video', describe: '视频', known: true }, { id: 'file', describe: '文件', known: true }],
+    resolvers: [{ id: 'qq', kinds: ['image', 'video', 'file'], available: true }],
+    transformers: [],
+    renderers: [{ agent: 'dsh', kinds: ['image'], available: true, limits: {} }],
+  },
+  mediaCache: { entries: 0, bytes: 0, oldestAt: null },
     tools: { getPrompt: true, getUnread: true, getRecent: true, socialState: true, sendMessage: true, sendVoice: true },
     // 上下文压缩（config.compact）：和真 bridge 一样，阈值留空 = 跟随平台申报点。
     compact: { mode: 'early', thresholdTokens: 300000 },
@@ -840,19 +854,19 @@ const FIXTURE_EFFORTS = [
 ];
 const FIXTURE_DSH_PROVIDERS = [
   { id: 'deepseek-official', name: 'DeepSeek', thirdParty: false, models: [
-    { id: 'deepseek-flash', name: 'DeepSeek-V4.1-Flash', description: '', efforts: FIXTURE_EFFORTS, defaultEffort: 'high', vision: 'yes', priced: true },
-    { id: 'deepseek-v4-pro', name: 'DeepSeek-V4-Pro', description: '', efforts: FIXTURE_EFFORTS, defaultEffort: 'high', vision: 'unknown', priced: true },
+    { id: 'deepseek-flash', name: 'DeepSeek-V4.1-Flash', description: '', efforts: FIXTURE_EFFORTS, defaultEffort: 'high', priced: true },
+    { id: 'deepseek-v4-pro', name: 'DeepSeek-V4-Pro', description: '', efforts: FIXTURE_EFFORTS, defaultEffort: 'high', priced: true },
   ] },
   { id: 'example-cloud', name: 'Example Cloud（演示）', thirdParty: true, models: [
-    { id: 'example-chat', name: 'Example Chat', description: '没有思考档位的演示模型', efforts: [], defaultEffort: null, vision: 'unknown', priced: false },
-    { id: 'example-reasoner', name: 'Example Reasoner', description: '', efforts: [{ id: 'minimal', name: 'Minimal' }, { id: 'medium', name: 'Medium' }, { id: 'xhigh', name: 'XHigh' }], defaultEffort: 'medium', vision: 'unknown', priced: false },
+    { id: 'example-chat', name: 'Example Chat', description: '没有思考档位的演示模型', efforts: [], defaultEffort: null, priced: false },
+    { id: 'example-reasoner', name: 'Example Reasoner', description: '', efforts: [{ id: 'minimal', name: 'Minimal' }, { id: 'medium', name: 'Medium' }, { id: 'xhigh', name: 'XHigh' }], defaultEffort: 'medium', priced: false },
   ] },
 ];
 // 平台声明面（profiles/agent-platforms/dsh/agent-platform.yml 的 modelCatalog）：
-// 档位中文名、看图声明与价目覆盖都从这里来，与实时目录分开。
+// 档位中文名与价目覆盖都从这里来，与实时目录分开。
 const FIXTURE_DSH_DECLARED = {
   models: [
-    { id: 'deepseek-flash', label: 'DeepSeek-V4.1-Flash', contextWindow: 1000000, vision: true, pricing: { cacheHit: 0.02, cacheMiss: 1, cacheWrite: 1, output: 4 } },
+    { id: 'deepseek-flash', label: 'DeepSeek-V4.1-Flash', contextWindow: 1000000, pricing: { cacheHit: 0.02, cacheMiss: 1, cacheWrite: 1, output: 4 } },
     { id: 'deepseek-v4-pro', label: 'DeepSeek-V4-Pro-0813', pricing: { cacheHit: 0.15, cacheMiss: 4.5, cacheWrite: 4.5, output: 13.5 } },
   ],
   pricingPolicy: { version: '2026-11-04', currency: 'CNY', symbol: '¥', unit: 1000000, peakMultiplier: 2, peakWindows: [[9, 12], [14, 18]], peakWeekdays: [1, 2, 3, 4, 5] },
@@ -1241,6 +1255,34 @@ export async function startConsoleFixture({ port = 0, original = false, htmlPath
         state.limits.send = { maxSendPerMinute: Number(body?.maxSendPerMinute) || 0, maxSendPerHour: Number(body?.maxSendPerHour) || 0 };
         return json({ ok: true, send: state.limits.send });
       }
+      if (path === '/api/config/message-inject') {
+        // 注入条数由「扩展功能 → 消息注入」卡片维护；离线预览只回显内存里的那份。
+        if (method === 'GET') return json({ ok: true, inject: state.inject });
+        state.inject = { ...state.inject, ...body };
+        requests.push({ method, path, body });
+        return json({ ok: true, inject: state.inject });
+      }
+      if (path === '/api/config/media') {
+        // 媒体处理的策略与预算由「扩展功能 → 媒体处理」卡片维护；离线预览只回显内存里的那份。
+        if (method === 'GET') {
+          return json({
+            ok: true,
+            media: state.media,
+            components: state.mediaComponents,
+            strategies: { image: ['auto', 'direct', 'path', 'hint'], video: ['auto', 'path', 'hint'], file: ['auto', 'path', 'hint'] },
+            cache: state.mediaCache,
+          });
+        }
+        state.media = body?.media ?? state.media;
+        requests.push({ method, path, body });
+        return json({ ok: true, media: state.media });
+      }
+      if (path === '/api/media/cache/clear') {
+        const removed = state.mediaCache.entries;
+        state.mediaCache = { entries: 0, bytes: 0, oldestAt: null };
+        requests.push({ method, path, body });
+        return json({ ok: true, removed });
+      }
       if (path === '/api/config/skills') {
         // 注入开关只有一项：关掉后外部目录、DSH_HOME 与用户技能都不进唤醒提示。
         if (method === 'GET') return json({ ok: true, skills: state.skills });
@@ -1340,7 +1382,7 @@ export async function startConsoleFixture({ port = 0, original = false, htmlPath
           case '/api/status': {
             const allowed = state.access.passive.entries;
             const ids = (kind) => allowed.filter((key) => key.includes(`:${kind}:`)).map((key) => key.split(':').pop());
-            return json({ ok: true, agent: { id: 'dsh', label: 'DeepSeek Harness', mode: 'http', ready: true }, platform: 'qq', snowluma: { connected: true, good: true, lastPacketAgoMs: 12000 }, mode: state.mode, role: state.role, roleMode: state.roleMode, ownerQQ: state.whitelist.ownerQQ, allowGroups: ids('group'), allowPrivate: ids('private'), activity: '[08:30:00] 演示桥接已连接\n[08:30:12] qq:group:123456789 · 已处理一条消息\n[08:30:20] 二代社交助手正在运行\n以上均为离线模拟数据。' });
+            return json({ ok: true, agent: { id: 'dsh', label: 'DeepSeek Harness', mode: 'http', ready: true }, platform: 'qq', snowluma: { connected: true, good: true, lastPacketAgoMs: 12000 }, mode: state.mode, role: state.role, roleMode: state.roleMode, owner: state.whitelist.owner, allowGroups: ids('group'), allowPrivate: ids('private'), activity: '[08:30:00] 演示桥接已连接\n[08:30:12] qq:group:123456789 · 已处理一条消息\n[08:30:20] 二代社交助手正在运行\n以上均为离线模拟数据。' });
           }
           // 工具面只读接口：清单与风险来自声明面，权限条目由执行体解释。
           case '/api/runtime/tool-catalog': return json({

@@ -46,7 +46,7 @@
 | 节奏（pace） | 这一轮现在合不合适开口（冷却、在场窗口、选择性沉默、冷场）；只能把 `speak` 降成 `hold` |
 | 被动 | 入站消息触发的回复（被 @、私聊、群内按策略参与） |
 | 主动 | bot 自己发起：主动发言、定时任务、AI 向其它会话发送、主动唤醒 |
-| owner | `config.json.ownerQQ`，唯一最高权限 |
+| owner | `config.json.owner`（`{platform, account, id}`），唯一最高权限 |
 | 管理员 | `config.json.admins[]`，按 capability 授权，不能改全局权限/管理员名单 |
 
 ## 3. 数据模型
@@ -447,7 +447,7 @@ key 不符合目录字符集时：迁移**中止并列出全部非法 key**，�
 配置：
 
 ```json
-"ownerQQ": "1000000002",
+"owner": { "platform": "qq", "account": "", "id": "1000000002" },
 "admins": [
   { "qq": "123456789", "name": "副管理员", "caps": ["approve", "sessions", "scheduler", "memory"], "notify": true, "exemptPassive": true }
 ]
@@ -455,7 +455,7 @@ key 不符合目录字符集时：迁移**中止并列出全部非法 key**，�
 
 - 能力位只有 `ADMIN_CAPS`（`approve` / `sessions` / `scheduler` / `memory`）这四项；不要携带级别——命令自己能跑由命令自己申报的权限档（all / admin / owner）决定。
 - owner 永远拥有全部 caps；管理员不能改全局权限、管理员名单、控制台令牌。
-- 审批：同一会话内任一有 `approve` 的管理员可答复；通知 owner + `notify=true` 的管理员（去重）；审计写 actor 地址。
+- 审批：同一会话内任一有 `approve` 的管理员可答复；控制台「会话与审批」页也能直接通过或拒绝（同一 token 视作 owner）。多应答者并存，第一个决定生效，其余应答者收到「已处理」；通知 owner + `notify=true` 的管理员（去重）；审计写 actor 与来源。
 - 管理员私聊被动默认豁免；可关。
 - 审计与活动日志：涉及管理动作的行加 `actor`；控制台展示操作者。
 
@@ -589,7 +589,7 @@ key 不符合目录字符集时：迁移**中止并列出全部非法 key**，�
 - **准入写盘校验**：控制台保存会话准入（会话档案 PATCH）或全局准入（`/api/access` PATCH）后，`saveState()` 之后调 `verifyAccessPersisted(expected)` 回读 `state/sessions/defaults.json` 并逐轴比对；不一致直接 500「准入名单写入未生效（defaults.json 回读不一致），请看桥接日志」，并在日志里打出期望/实际两份 JSON。过去「关了却不生效」会静默失败，现在会当场报错。
 - **`probability` 归主动轴**：按概率随机唤醒没有人在找它，是 bot 自己冒泡；此前登记为 `passive`，导致「关掉主动」后仍可能自己开口。现为 `proactive`，`WAKE_REASON_AXES` 与 `test-session-proactive` 用例 ④ 同步。
 - **发送者归因**：私聊不再写死 `sender:'私聊'`，统一走 `displaySenderName(kind, event)`（群名片 → 昵称 → QQ 号）；落库消息新增 `senderId`、`role`（owner/admin/member）与 `isAdmin`，模型能分清「谁说的」。AI 自己的消息仍是 `sender:'我'` + `isSelf:true`。
-- **身份字段（D23b）**：落库消息的身份拆成两个正交字段——`botRole`（桥接侧身份：owner/admin/member）与 `groupRole`（QQ 群身份：owner/admin/member）。`groupRole` 只对群消息有意义，私聊不写；两者为空时由 `compactModelMessage` 按既有空值剥离机制删掉，模型只在字段存在时看到。`role`/`isAdmin`/`ownerLabel`/`isOwner` 不再写入新消息（存量 `isOwner:true` 在模型视图里映射一次 `botRole:'owner'`）。`roleTagOf()` 按 `botRole` 给上下文行加【主人】/【管理员】前缀。
+- **身份字段（D23b）**：落库消息的身份拆成两个正交字段——`botRole`（桥接侧身份：owner/admin/member）与 `groupRole`（QQ 群身份：owner/admin/member）。`groupRole` 只对群消息有意义，私聊不写；两者为空时由 `compactModelMessage` 按既有空值剥离机制删掉，模型只在字段存在时看到。`role`/`isAdmin`/`ownerLabel`/`isOwner` 不再写入新消息。
 
 ### 2026-11-15（P4/P5）会话运行轴、Agent 平台与权限条目
 
@@ -597,4 +597,13 @@ key 不符合目录字符集时：迁移**中止并列出全部非法 key**，�
 - **权限三字段**：`permission`（`inherit` 或执行体条目名）、`permissionMirror`（上一次成功下发的条目，只判漂移）、`binding`，三者都由 `src/session/directory.mjs` 的 `normalizeProfile` 白名单收口。
 - **两个新端点**：`GET /api/sessions/<key>/agent` 与会话详情 `PATCH /api/sessions/<key>/profile`（§5.5）；两权威、写后回读、漂移只标记；权限轴上没有「完全访问」这类桥接自建值，值域由执行体目录给。
 - **详情弹窗**：「Agent 平台与执行体」块（第 7 卡），运行卡放注入预设开关、行为档案与权限条目；旧「七卡」口径作废（§8.2）。
+
+### 2026-11-22（身份投影）单一身份判据
+
+- **存储保留事实、渲染只给两个字段**：落库消息仍写 `botRole`（整个 actor 对象）与 `groupRole`（OneBot `sender.role`）；`src/session/identity.mjs` 的 `identityOf()` 把它们投影成 `who`（`self|owner|admin|member|system`）与 `groupRank`（`group-owner|group-admin|group-member`），`src/qq-model-view.js` 在压缩时删掉 `isSelf`/`isOwner`/`isAdmin`/`ownerLabel`/`botRole`/`groupRole`，模型只看得到投影后的两个字段。
+- **判据只有一句话**：`selfIdentityTextV2()` 的身份块写明「消息里的 who 标身份，owner 才是主人；groupRank 是群内角色，两者独立。」，快照脚注里的旧字段说明已删除；身份判断不再依赖字段名里出现 "owner"。
+- **owner 判定按地址**：`isOwnerAuthor()` 改为走 `actorForAddress()`；`src/admin/admins.mjs` 里空账号统一按「本进程当前账号」解析（`||` 而非 `??`），`owner.account` 留空不再让主人掉成普通用户。
+- **人物块带标注**：`renderPeopleBlock()` 接收 `whoOf`，群聊里给 owner/admin 的人物行标「主人」「管理员」，私聊不标；`core-people` 不再依赖已废弃的 `ownerQQ`。
+- **消息注入可配**：`GET|POST /api/config/message-inject` 管 `socialV2.context` 的 `wakeMessageLimit`（0–100，0 表示不内联正文只报水位）/`wakeRecentLimit`（0–20）/`wakeMaxChars`（500–20000）/`inlineWakeMessages`，控制台「全局配置 → 扩展功能 → 消息注入」。
+
 

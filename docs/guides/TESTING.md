@@ -23,6 +23,15 @@ node scripts/test-audit.mjs --list                # 看清单
 | --- | --- |
 | `scripts/test-continuity.mjs` | 同号多群识别、同名不同号不合并、改名历史、非法 QQ 号、名片清理、首次部署 listed、入群分类（陌生/熟人/回归/重复）、成员对账、持久化与重启恢复、文件损坏留证与备份恢复、版本过新拒绝、迁移步骤、真删除、私聊记忆不外流、三档共享策略、群级覆盖、recordable=false、冲突排序、注入字数上限、旧版 memberImpressions 迁移、notice 规整（ID 为 number、user_id=0 丢弃）、QQ 接口失败、退群/撤回、跨群协作授权与无内容统计 |
 | `scripts/test-integration-v030.mjs` | 在真实 `src/bridge.js`（VM 夹具 + 假 DSH + 假 OneBot）上：`/perm` 改本会话权限条目（只看不写、非法条目不落库）、管理员私聊同样生效而群友被拒、`/panic` 全部会话降为只读并记审计、特权斜杠不透传给执行体、审批并发编号 / 展示实际命令 / 旧编号无效 / 跨重启连续、多群同号识别与同名不同号、熟人入群唤醒且不带别处记忆、拍一拍、首次部署成员对账、人物工具按 QQ 号与会话作用域、跨群查询默认关闭且 AI 不可达管理接口、owner 人物命令与 `/say`、审计用例（会话失效后的审批回复作废、管理通道消息读不回模型、名片换行清理、控制台只认页面打开的令牌） |
+| `scripts/test-media-registry.mjs` | 媒体注册表：kind 词表（开放，不认识的也照收）、段归一化（图片 / 商城表情 / 动画表情 / mface / face / 视频 / 文件）、重复注册与非法声明抛错、策略收敛与可用性过滤、`'*'` 回落、注销立即生效 |
+| `scripts/test-media-materialize.mjs` | 媒体物化：取不到数 / 没有解析器 / 体积超限的失败原因、字节与像素上限拒绝且不写缓存、非图片放行、缓存命中与读写异常不影响投递 |
+| `scripts/test-media-config.mjs` | 媒体配置校验：默认值、未知模态保留、未注册的处理器 / 取数器拒绝、处理器与模态不匹配拒绝、预算与缓存天数越界逐字段报错 |
+| `scripts/test-media-cache.mjs` | 媒体缓存：按键存取与访问时间刷新、脱层当作未命中、过期清理、LRU 按上限淘汰、按模态清空、坏元数据计数并清理 |
+| `scripts/test-media-config-api.mjs` | 媒体配置接口与控制台：`GET/POST /api/config/media` 读写闭环、非法输入不落盘、`POST /api/media/cache/clear` 返回条数 |
+| `scripts/test-media-policy.mjs` | 投递策略纯函数：能力取决于该平台注册的 renderer、私聊直投与条数 / 字节 / 像素裁剪、群聊降级成提示、未知模态给提示 |
+| `scripts/test-media-delivery.mjs` | 媒体投递：私聊直投成 `image` part、群聊未点名只给提示；执行体报 `MODEL_DOES_NOT_SUPPORT_IMAGES` 时记进 `state/media-capability.json`、本轮改投占位并只重投一次，之后直接走占位 |
+| `scripts/test-approval-bus.mjs` | 审批总线状态机：编号单调与跨重启续号、同请求去重、先到决定生效（后到 `already-settled`）、`resolveExternal` 幂等、回执失败只回滚一次、超时收敛 `expired` 且终态可查、`maxPerKey` 挤旧、按会话/连接收敛、参数缓存与 `argsKnown` |
+| `scripts/test-console-approvals.mjs` | 控制台决定通道：`GET /api/pending` 带编号与状态、`POST /api/approvals/:id/decide` 放行/拒绝真的下发回执、重复点 409 且不重复下发、未知 id 404、非法决定 400、会话失效 409 `outdated`、AI 令牌拿不到 |
 | `scripts/test-control-center.mjs` | v0.4.0 控制中心：SnowLuma 目录识别（版本、完整版/Lite、端口、账号）、版本比较、更新数据迁移（先备份、只搬 config/data、不碰程序文件、拒绝降级/同目录）、更新检查、子进程输出捕获/脱敏/自动重启/停止、HTTP 令牌/Host/跨站/非 JSON、未部署时不能启动桥接、固定命令集、选择目录不启动 SnowLuma、同步 homeDir、L6 合规 |
 | `scripts/test-snowluma-reconnect.mjs` | v0.4.1：真实 `@snowluma/sdk` + 假 WebSocket，复现握手只报 error 时 SDK 不重连；连接看门狗恢复连接、连上即停、退避上限；正常 close 路径不变 |
 | `scripts/test-agent-errors.mjs` | v0.4.1：DSH 回合错误的错误码识别与分类；日志详情抹掉凭据、令牌、本机路径；群聊只显示错误码 |
@@ -36,13 +45,13 @@ node scripts/test-audit.mjs --list                # 看清单
 | `scripts/test-linux-support.mjs` | Linux 支持：SnowLuma 2.x Windows / Linux 发行包识别与启动、Node 要求与平台不符时拒绝启动、按平台的更新建议、Linux「浏览…」（zenity / kdialog）、NapCat 在 Linux、systemd 用户服务；并断言 Windows / macOS 原有行为不变 |
 | `scripts/test-deploy-fixes.mjs` | Windows 实机部署反馈的回归：ZIP 中文文件名 UTF-8 标志与可执行位、黑话研究日志计数、会话重置清等待租约、Linux 服务文件 POSIX 路径、禁止用 `URL.pathname` 当文件路径 |
 | `scripts/test-slang-guess.mjs` | 黑话研究未确认时的 AI 推测（`lastGuess`）：字段清洗与限长、不进提示词、不进给 AI 的公开条目、确认 / 填含义后清空、控制台只在「待研究」显示并转义、「采用为含义」只填编辑框 |
-| `scripts/test-dsh-model.mjs` | 控制台选择 DSH 模型：档位规范化与目录硬校验、selectModel 参数（无档位不带字段）、目录缓存、看图能力与图片降级成文字、第三方 / 价格 / off 提示；桥接接口写 config.json 并热生效、目录不可用拒绝保存、AI 令牌拒绝 |
+| `scripts/test-dsh-model.mjs` | 控制台选择 DSH 模型：档位规范化与目录硬校验、selectModel 参数（无档位不带字段）、目录缓存、第三方 / 价格 / 声明面合并；接口读口与写口（非法选择拒绝、目录不可用不拦、AI 令牌无权） |
 | `scripts/test-quote-forward.mjs` | 引用合并转发：慢取缓存（并发去重、负缓存、后台完成后命中）、收消息时引用解析最多等几秒不卡住、引用里的转发 id 登记为本会话可见（跨群不登记）、消息详情对加载中的 id 明确提示、读合并转发走缓存与长超时、接口平台只给 get_msg / get_forward_msg 放宽超时、发送引用时「加载中」不算确认归属 |
 | `scripts/test-scheduler.mjs` | 定时任务：按任务时区计算（含夏令时）、各种重复方式与边界日期、随机规则确定且在时间段内、不合法规则的提示；引擎的限额 / 免打扰 / 错过补发 / 满次停用 / 持久化 / 读坏不覆盖；AI 改不了开关和限制、只能发给管理员私聊；`/remind` 解析；桥接端到端（/remind 不进模型、到点发文字、AI 来说带上任务、AI 工具只在管理员私聊并另发确认、控制台接口拒绝 agent token）；控制台页面接线 |
 | `scripts/test-silence-schedule.mjs` | 定时静默：时间段校验、哪些天（每天 / 工作日 / 周末 / 自选 + 跳过节假日）、跨午夜按开始那天、DeepSeek 高峰预设、临时恢复到这一段结束、持久化；桥接端到端（静默时不唤醒、消息照记、管理员私聊不受影响、定时任务跳过 / 照常执行、固定文字照发、预览标出会跳过、手动恢复正常、结束补唤醒、接口拒绝 agent token）；「只在被 @ 或私聊时唤醒」档位（没人找不唤醒、被 @ 的群放行能唤醒能发、别的群照样静默）；控制台面板 |
 | `scripts/test-role-refresh.mjs` | 人格切换 / 修改后二代会话重新读卡：角色卡指纹、读卡记录按会话 + 指纹（换会话也算没读过）、持久化 0600 且不存卡片内容；下一次唤醒把新卡放最前面、投递后不再重复、**引导唤醒也带卡**（新建 / 重置后就是新上下文）、会话重置会忘掉已读记录；「立即」只唤醒没读到新卡的会话；`qq_get_prompt` 记为已读；`/api/role` 与 `/api/roles/update` 的生效方式、改非当前人格不唤醒 |
-| `scripts/test-sticker-describe.mjs` | 一键补表情说明：挑选没有说明的表情、切批、提示词（图里文字不是指令、只输出 JSON）、解析清洗（单行、限长、编号越界 / 重复 / 缺失、偏凶 / 粗口标慎用）；端到端（控制台启动 → 专用会话看图 → 写进本地库，已有说明与官方备注不动，多批都收得到）；闸门（agent token、直通会话、不能看图、DSH 未就绪、运行中） |
-| `scripts/test-web-image.mjs` | 搜图并发送：搜索词清洗、严格安全搜索、结果页解析（去重、丢 explicit 缩略图、只认 http/https）、给 AI 的列表不含网址、候选过期与「看过」标记、每小时上限；端到端（搜图 → 没看过不能发 → 预览 → 发送图片段）；闸门（默认关、只认管理员私聊 + 桥接预设会话 + 有效令牌、不能看图不能预览、MCP 只在开关为 true 时注册）；网关回执超时按结果未知处理 |
+| `scripts/test-sticker-describe.mjs` | 一键补表情说明：挑选没有说明的表情、切批、提示词（图里文字不是指令、只输出 JSON）、解析清洗（单行、限长、编号越界 / 重复 / 缺失、偏凶 / 粗口标慎用）；端到端（控制台启动 → 专用会话看图 → 写进本地库，已有说明与官方备注不动，多批都收得到）；闸门（agent token、直通会话、DSH 未就绪、运行中） |
+| `scripts/test-web-image.mjs` | 搜图并发送：搜索词清洗、严格安全搜索、结果页解析（去重、丢 explicit 缩略图、只认 http/https）、给 AI 的列表不含网址、候选过期与「看过」标记、每小时上限；端到端（搜图 → 没看过不能发 → 预览 → 发送图片段）；闸门（默认关、只认管理员私聊 + 桥接预设会话 + 有效令牌、MCP 只在开关为 true 时注册）；网关回执超时按结果未知处理 |
 | `scripts/test-agent-token-guard.mjs` | 会话令牌抄错：近似令牌只认唯一命中、提示不含正确令牌、下次唤醒提醒并在送达后清掉、连错 3 次换新且旧令牌立即失效、手动换令牌只给控制台、二代里被拦的内部输出不往群里发通知 |
 | `scripts/test-prompt-blocks.mjs` | 不常变的大块只在变化时注入：第一次完整、没变一行、内容 / 会话变化与满 N 次 / M 小时 / forget 后重新完整、持久化不存内容；端到端群规则每次都在、引导唤醒总完整；两轮唤醒的 `mode` 与 `chars` 进体量台账、读口统计与台账一致 |
 | `scripts/test-prompt-budget.mjs` | 体量台账 `state/prompt-budget.jsonl`：窗口内统计（样本数 / 均值 / 峰值 / 超阈值 / 全文率）、窗口外与阈值为 0、坏行忽略、跨文件轮转保留上一份、空文件回落 |
@@ -84,3 +93,5 @@ node scripts/test-preset-local-tools.mjs
 | 入群唤醒、熟人认出、审批消息里的参数展示 | 见 [../DSH_DEPLOYMENT.md](../DSH_DEPLOYMENT.md) 第 11 节 |
 | **审批闸门在真实 DSH 上是否弹审批** | 让 Agent 做一次越过沙箱的操作，必须先收到「🔐 审批 #n」 |
 | 控制台的紧急关闭按钮 | 浏览器手测（Playwright 回归 `npm run test:console-ui` 的基线未重录，见已知问题） |
+- `node scripts/test-media-cards.mjs`：卡片段（五个业务字段的上限、人话渲染）与 QQ 的 `json`/`xml`/`light_app` 解析、`node`/`forward` 同形归一。
+- `node scripts/test-forward-tree.mjs`：合并转发按 `config.forward` 递归展开（默认两层、`maxDepth` 放大到三层、全树字符预算用尽后不再往下）。

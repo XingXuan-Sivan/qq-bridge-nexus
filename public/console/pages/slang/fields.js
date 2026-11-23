@@ -76,12 +76,6 @@ export const SLANG_FIELDS = {
         hint: '每次注入提示词最多带几条已确认黑话；太多会挤占上下文。',
       },
       {
-        name: 'slangWorkspaceTitle',
-        type: 'text',
-        label: '学习工作区名',
-        placeholder: 'QQ 黑话学习',
-      },
-      {
         name: 'slangAutoResearch',
         type: 'switch',
         label: '自动联网研究',

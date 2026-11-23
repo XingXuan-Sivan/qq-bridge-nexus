@@ -19,7 +19,7 @@ function editorFields(item) {
   const shared = (item?.kind ?? 'shared') === 'shared';
   return [
     {
-      type: 'text', name: 'workspaceTitle', label: '标题', span: 2,
+      type: 'text', name: 'workspaceName', label: '标题', span: 2,
       value: item?.title ?? '', placeholder: '例如：项目仓库',
       hint: '控制台里展示的名字；会话详情的工作区下拉也用这个标题。',
     },
@@ -102,7 +102,7 @@ async function loadWorkspaces() {
 }
 
 async function submitEditor() {
-  const title = textValue('workspaceTitle');
+  const title = textValue('workspaceName');
   const kind = textValue('workspaceKind') || 'shared';
   const root = textValue('workspaceRoot');
   if (!title) { showConsoleToast('❌ 工作区要有标题'); return; }

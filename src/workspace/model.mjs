@@ -44,7 +44,7 @@ export function normalizeWorkspace(raw, { index = 0 } = {}) {
   if (!raw || typeof raw !== 'object') return null;
   const kind = WORKSPACE_KINDS.includes(raw.kind) ? raw.kind : '';
   const idText = String(raw.id ?? '').trim();
-  const id = idText || (kind === 'shared' ? slugIdOf(raw.title, index) : '');
+  const id = idText || slugIdOf(raw.title, index);
   const item = { id, title: workspaceTitleOf({ id, title: raw.title }), kind };
   item.root = String(raw.root ?? '').trim();
   if (raw.hidden === true) item.hidden = true;

@@ -264,11 +264,11 @@ Workspace（工作区）
 
 ## 6. 控制台
 
-「会话与审批」同级的配置页新增「工作区」卡（`public/console/pages/config/` 的既有分区内，复用 `components/form` 与 `save-dock`）：
+「会话与审批」同级的配置页新增「工作区」卡（`public/console/pages/config/` 的既有分区内，复用 `components/form` 与 `components/table`；增删改即时生效，所以卡片自带按钮，不进页面底部统一保存）：
 
 - 列表：id、标题、类型、根路径、被多少会话绑定；`shared` 显示「由桥接创建」，`project`/`custom` 显示路径是否存在。
-- 操作：新建（选类型）、改名、设为默认、删除（删 `shared` 只删登记，不删目录；`project`/`custom` 只删登记并说明目录保留）。
-- 会话详情页：工作区下拉（列出所有工作区 + 「跟随默认」）。
+- 操作：新建（选类型）、改名、设为默认、删除（只删登记，不删目录；有会话显式绑定时拒绝并列出会话）。
+- 会话详情页：工作区下拉（列出所有未隐藏工作区 + 「跟随默认」）；改绑后旧执行体会话退役，下一条消息在新目录重建。
 - 接口：`GET /api/workspaces`、`POST /api/workspaces`、`PATCH /api/workspaces/:id`、`DELETE /api/workspaces/:id`；会话改绑走既有 `PATCH /api/sessions/:key/profile`。
 
 ---

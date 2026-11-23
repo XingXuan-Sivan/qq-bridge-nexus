@@ -758,6 +758,19 @@ function renderDetail(data) {
   const permissionWarn = permission.fellBack
     ? `档案里的条目「${permissionLabel(data, permission.value)}」执行体已不提供，当前回落到「${permissionLabel(data, permission.effective)}」；重选一项就写回显式条目。`
     : '';
+  // 工作区：三类型共用一张下拉；内置工作区由后端过滤掉，这里只照 options 铺。
+  const workspace = data.workspace || {};
+  const workspaceLabel = (id) => {
+    const hit = (workspace.options || []).find((item) => item.id === id);
+    return hit ? hit.title : id;
+  };
+  const workspaceOptions = [
+    { value: 'inherit', label: `跟随默认（${workspace.effective ? workspaceLabel(workspace.effective.id) : '—'}）` },
+    ...(workspace.options || []).map((item) => ({ value: item.id, label: item.title })),
+  ];
+  const workspaceWarn = workspace.effective?.fellBack
+    ? `档案里的工作区「${workspace.id}」已不在清单里，当前回落到「${workspaceLabel(workspace.effective.id)}」。`
+    : '';
 
   renderFields(formHost('run'), [
     {
@@ -774,6 +787,13 @@ function renderDetail(data) {
       options: permissionOptions,
       hint: permissionHint,
       warn: permissionWarn,
+    },
+    {
+      name: 'detailWorkspace', type: 'select', label: '工作区',
+      value: workspace.id || 'inherit',
+      options: workspaceOptions,
+      hint: workspace.effective ? `当前目录：${workspace.effective.root}` : '执行体没有可用工作区。',
+      warn: workspaceWarn,
     },
     {
       name: 'detailModelProvider', type: 'select', label: '模型', value: data.model?.provider || '',
@@ -985,6 +1005,9 @@ function buildDetailPatch() {
   const permission = document.getElementById('detailPermission')?.value || 'inherit';
   if (permission !== (data.permission?.value || 'inherit')) patch.permission = permission;
 
+  const workspace = document.getElementById('detailWorkspace')?.value || 'inherit';
+  if (workspace !== (data.workspace?.id || 'inherit')) patch.workspace = workspace === 'inherit' ? null : workspace;
+
   const provider = document.getElementById('detailModelProvider')?.value || '';
   const model = provider
     ? {
@@ -1078,6 +1101,7 @@ async function saveDetailAll() {
       if (!r?.ok) throw new Error(r?.error || '保存失败');
       // 目录不可用这类「存下来了但没校验」的提示不由服务端报错，得原样转给用户。
       if (Array.isArray(r.warnings)) warnings = r.warnings;
+      if (r.sessionRetired) warnings = [...warnings, '工作区已切换：旧会话已退役，下一条消息在新目录重建'];
     }
     if (wakeChanged) {
       const r = await api('/api/socialV2/wake-config', 'POST', { key: detailKey, config: wakeConfig });

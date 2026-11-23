@@ -627,6 +627,33 @@ function fixtureAccessSummary(state, key) {
   return out;
 }
 
+/** 工作区一行：与 GET /api/workspaces 的 `workspaces[]` 同形（root 只有非 shared 才有）。 */
+function fixtureWorkspaceRow(state, item) {
+  return {
+    id: item.id,
+    title: item.title,
+    kind: item.kind,
+    root: item.root ?? `${projectRoot}/workspaces/${item.id}`,
+    exists: true,
+    boundSessions: (item.boundSessions ?? []).length,
+    ...(item.hidden ? { hidden: true } : {}),
+  };
+}
+
+/** 会话详情里的工作区：`id` 是钉住的那一条（null = 跟随默认），`effective` 是真正生效的那条。 */
+function fixtureWorkspaceOf(state, key) {
+  const pinned = state.sessionWorkspace?.[key] ?? null;
+  const items = state.workspaces.items;
+  const effective = items.find((item) => item.id === (pinned ?? state.workspaces.default)) ?? items[0];
+  return {
+    id: pinned,
+    effective: effective
+      ? { id: effective.id, title: effective.title, kind: effective.kind, root: fixtureWorkspaceRow(state, effective).root, fellBack: false }
+      : null,
+    options: items.filter((item) => !item.hidden).map((item) => ({ id: item.id, title: item.title, kind: item.kind })),
+  };
+}
+
 /** 权限条目：value 是档案值（inherit = 跟随全局），effective 是解析后的生效条目。 */
 function fixturePermissionState(state, key) {
   const value = state.sessionPermissions?.[key] ?? 'inherit';
@@ -686,6 +713,16 @@ function fixtureSessionAgent(state, key) {
 export function makeFixtureState() {
   return {
     mode: 'reserved2', role: '小鲸鱼', roleMode: 'active', paused: false,
+    // 工作区清单（state/workspaces.json 的离线投影）：控制台「全局配置 › 工作区」卡与会话详情共用。
+    workspaces: {
+      default: 'main',
+      items: [
+        { id: 'main', title: 'QQ 聊天', kind: 'shared', boundSessions: ['qq:group:123456789', 'qq:private:10001'] },
+        { id: 'repo', title: '项目仓库', kind: 'project', root: projectRoot, boundSessions: [] },
+      ],
+    },
+    // 会话钉住的工作区：没有条目 = 跟随默认。
+    sessionWorkspace: {},
     // 价目表的本机覆盖层（按 Agent 平台分），/api/pricing 的 PUT / DELETE 会改它，初始为空。
     pricingLocal: {}, pricingDefaultModel: PRICING_DEFAULT_MODEL,
     memoryConfig: {
@@ -1332,6 +1369,8 @@ export async function startConsoleFixture({ port = 0, original = false, htmlPath
             prompt: { maxChars: 2000, text: '', updatedAt: 0 },
             wake: { triggers: { atMention: true } },
             permission: fixturePermissionState(state, key),
+            // 会话跑在哪个目录：钉住的工作区 + 真正生效的那一条。
+            workspace: fixtureWorkspaceOf(state, key),
             // 会话工具卡：夹具不手写清单，直接调后端的同一个函数。
             tools: sessionToolsCard({
               declared: FIXTURE_PLATFORM_TOOLS,
@@ -1815,7 +1854,12 @@ export async function startConsoleFixture({ port = 0, original = false, htmlPath
           case '/api/memory': return json({ ok: true, config: state.memoryConfig, status: memoryStatusOf(state), ingest: ingestStatusOf(state), promptBlocks: { blocks: [] } });
           case '/api/whitelist': return json(state.whitelist);
           case '/api/access': return json({ ok: true, access: state.access });
-          case '/api/sessions': return json({ sessions: state.sessions.map((item) => ({
+          case '/api/workspaces': return json({
+        ok: true,
+        default: state.workspaces.default,
+        workspaces: state.workspaces.items.map((item) => fixtureWorkspaceRow(state, item)),
+      });
+      case '/api/sessions': return json({ sessions: state.sessions.map((item) => ({
             ...item,
             displayName: state.displayNames?.[item.key] ?? '',
             health: { key: item.key, status: 'online', checkedAt: timestamp, error: '' },
@@ -1933,7 +1977,39 @@ export async function startConsoleFixture({ port = 0, original = false, htmlPath
             state.sessionBehaviors = map;
           }
           if (body.permission !== undefined) state.sessionPermissions = { ...(state.sessionPermissions ?? {}), [key]: String(body.permission ?? '') || 'inherit' };
-          return json({ ok: true, key, permission: fixturePermissionState(state, key), accessPersisted: true });
+          if (body.workspace !== undefined) {
+            const raw = body.workspace;
+            const wanted = typeof raw === 'string' ? raw.trim() : String(raw?.id ?? '').trim();
+            const map = { ...(state.sessionWorkspace ?? {}) };
+            if (!wanted || wanted === 'inherit') delete map[key];
+            else map[key] = wanted;
+            state.sessionWorkspace = map;
+          }
+          return json({ ok: true, key, permission: fixturePermissionState(state, key), workspace: fixtureWorkspaceOf(state, key), accessPersisted: true });
+        }
+        // 工作区写口：只改登记，不搬目录；有会话绑定就拒绝删除（与桥接同一条语义）。
+        const workspaceItem = path.match(/^\/api\/workspaces\/([^/]+)$/);
+        if (workspaceItem) {
+          const id = decodeURIComponent(workspaceItem[1]);
+          const index = state.workspaces.items.findIndex((item) => item.id === id);
+          if (index < 0) return json({ ok: false, error: `没有这个工作区：${id}` }, 404);
+          const current = state.workspaces.items[index];
+          if (method === 'PATCH') {
+            const next = { ...current };
+            if (body?.title !== undefined) next.title = String(body.title);
+            if (body?.root !== undefined && current.kind !== 'shared') next.root = String(body.root);
+            state.workspaces.items[index] = next;
+            if (body?.default === true) state.workspaces.default = id;
+            return json({ ok: true, workspace: fixtureWorkspaceRow(state, next), default: state.workspaces.default });
+          }
+          if (method === 'DELETE') {
+            if (current.hidden) return json({ ok: false, error: '桥接内置工作区不能删除' }, 409);
+            const bound = current.boundSessions ?? [];
+            if (bound.length) return json({ ok: false, error: 'bound', sessions: bound }, 409);
+            state.workspaces.items.splice(index, 1);
+            if (state.workspaces.default === id) state.workspaces.default = state.workspaces.items[0]?.id ?? '';
+            return json({ ok: true, id, default: state.workspaces.default });
+          }
         }
         if (path === '/api/memory/sessions' && method === 'DELETE') {
           const key = String(body.key || '');
@@ -1984,6 +2060,20 @@ export async function startConsoleFixture({ port = 0, original = false, htmlPath
       }
       if (method === 'POST') {
         switch (path) {
+          case '/api/workspaces': {
+            const title = String(body?.title ?? '').trim();
+            const kind = String(body?.kind ?? '').trim();
+            if (!title) return json({ ok: false, error: '工作区要有标题' }, 400);
+            if (!['shared', 'project', 'custom'].includes(kind)) return json({ ok: false, error: `工作区类型无效：${kind}` }, 400);
+            if (kind !== 'shared' && !String(body?.root ?? '').trim()) return json({ ok: false, error: 'project/custom 工作区需要根目录' }, 400);
+            const id = String(body?.id ?? '').trim()
+              || title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 32)
+              || `ws-${state.workspaces.items.length + 1}`;
+            if (state.workspaces.items.some((item) => item.id === id)) return json({ ok: false, error: `工作区 id 已存在：${id}` }, 409);
+            const item = { id, title, kind, ...(kind === 'shared' ? {} : { root: String(body.root) }), boundSessions: [] };
+            state.workspaces.items.push(item);
+            return json({ ok: true, workspace: fixtureWorkspaceRow(state, item) });
+          }
           case '/api/extensions/skills/discover': {
             requests.push({ method, path, body });
             return json({

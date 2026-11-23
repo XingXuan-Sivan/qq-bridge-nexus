@@ -163,6 +163,8 @@ const tests = [
   'test-passthrough-plan.mjs',
   'test-tool-catalog.mjs',
   'test-permission.mjs',
+  // 工作区清单的 HTTP 面：增删改、默认项、会话绑定与 409/403。
+  'test-workspace-api.mjs',
   'test-prompt-compose.mjs',
   'test-platform-prompt.mjs',
   // C2b 插件适配器注册表 + 平台声明面：vars / configSchema 住在 profiles/*，内核不再有内置清单。

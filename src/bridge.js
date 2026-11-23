@@ -229,7 +229,7 @@ import { activatePlatforms } from './platforms/activate.mjs';
 // 原子写：唯一实现在 lib/json-store.js，桥接只做别名（原来这里自己抄了一份 rename 重试）。
 import { atomicWriteFile as atomicWriteText, atomicWriteJsonFile as atomicWriteJson } from './lib/json-store.js';
 // 工作区：清单模型是纯函数，读写归 store（state/workspaces.json）。
-import { resolveWorkspace } from './workspace/model.mjs';
+import { normalizeWorkspace, resolveWorkspace, workspaceKindLabel } from './workspace/model.mjs';
 import { createWorkspaceStore } from './workspace/store.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -1746,6 +1746,41 @@ async function workspaceBinding(port, target) {
   if (!port.supports('workspace')) return { cwd: target.root };
   const workspace = await port.ensureWorkspace(target);
   return workspace.workspaceId ? { workspaceId: workspace.workspaceId, cwd: target.root } : { cwd: target.root };
+}
+
+/** 绑在这个工作区上的会话：档案里写了 id 才算，未写 = 跟随默认。 */
+function boundSessionsOf(workspaceId) {
+  return Object.keys(state.profiles ?? {}).filter((key) => state.profiles[key]?.workspace?.id === workspaceId);
+}
+
+/** 控制台看到的工作区一行：根路径、目录是否存在、绑定了几个会话。 */
+function workspaceView(item) {
+  const root = workspaceStore.rootOf(item.id);
+  let exists = false;
+  try { exists = fs.statSync(root).isDirectory(); } catch { exists = false; }
+  return {
+    id: item.id,
+    title: item.title,
+    kind: item.kind,
+    root,
+    exists,
+    boundSessions: boundSessionsOf(item.id).length,
+    ...(item.hidden ? { hidden: true } : {}),
+  };
+}
+
+/** 会话详情里的工作区：`id` 是档案钉的那一条（null = 跟随默认），`effective` 是下一条消息真正用的目录。 */
+function workspacePayload(key) {
+  const profile = state.profiles?.[key] ?? null;
+  const target = resolveWorkspace({ profile, platformDefault: workspaceStore.snapshot().default, store: workspaceStore });
+  return {
+    id: profile?.workspace?.id ?? null,
+    effective: target
+      ? { id: target.id, title: target.title, kind: target.kind, root: target.root, fellBack: Boolean(target.fellBack) }
+      : null,
+    // 下拉选项跟着详情一起下发：内置工作区不给选（它们只服务桥接自己的会话）。
+    options: workspaceStore.list().filter((item) => !item.hidden).map((item) => ({ id: item.id, title: item.title, kind: item.kind })),
+  };
 }
 
 // ── 单实例锁 ─────────────────────────────────────────────────────────────────
@@ -8019,6 +8054,86 @@ async function main() {
           sendJson({ ok: false, error: '不支持的请求' }, 405);
           return;
         }
+        // 工作区清单：「全局配置 › 工作区」卡与「会话详情 › 工作区」下拉共用这一个读口。
+        // 写口只改登记，不搬目录；删除时若有会话绑定直接拒绝，免得把会话挪到不存在的地方。
+        const workspaceMatch = url.pathname.match(/^\/api\/workspaces(?:\/([^/]+))?$/);
+        if (workspaceMatch) {
+          if (req.headers['x-agent-token']) { sendJson({ ok: false, error: '仅控制台可用' }, 403); return; }
+          const workspaceId = workspaceMatch[1] ? decodeURIComponent(workspaceMatch[1]) : '';
+          if (!workspaceId) {
+            if (req.method === 'GET') {
+              const snapshot = workspaceStore.snapshot();
+              sendJson({ ok: true, default: snapshot.default, workspaces: snapshot.items.map(workspaceView) });
+              return;
+            }
+            if (req.method === 'POST') {
+              const body = await readBody();
+              const title = String(body?.title ?? '').trim();
+              if (!title) { sendJson({ ok: false, error: '工作区需要名称' }, 400); return; }
+              const wantedId = String(body?.id ?? '').trim();
+              const item = normalizeWorkspace(
+                { id: wantedId, title, kind: body?.kind, root: body?.root },
+                { index: workspaceStore.list().length },
+              );
+              if (!item) { sendJson({ ok: false, error: '工作区需要是对象' }, 400); return; }
+              if (wantedId) {
+                if (workspaceStore.get(item.id)) { sendJson({ ok: false, error: `工作区 id 已存在：${item.id}` }, 409); return; }
+              } else {
+                // 没点名 id 时按标题生成；中文标题退化成 ws-N，撞号就往后加序号，别让用户手改。
+                const base = item.id;
+                let suffix = 1;
+                while (workspaceStore.get(item.id)) item.id = `${base}-${suffix++}`;
+              }
+              const saved = workspaceStore.upsert(item);
+              if (!saved.ok) { sendJson({ ok: false, errors: saved.errors }, 400); return; }
+              if (item.kind === 'shared') ensureWorkspaceRoot(workspaceStore.rootOf(item.id));
+              log(`控制台：新增工作区「${item.title}」（${workspaceKindLabel(item.kind)}）`);
+              sendJson({ ok: true, workspace: workspaceView(workspaceStore.get(item.id)) });
+              return;
+            }
+          }
+          const current = workspaceStore.get(workspaceId);
+          if (!current) { sendJson({ ok: false, error: `没有这个工作区：${workspaceId}` }, 404); return; }
+          if (req.method === 'PATCH') {
+            const body = await readBody();
+            const next = { ...current };
+            if (Object.hasOwn(body ?? {}, 'title')) {
+              const title = String(body.title ?? '').trim();
+              if (!title) { sendJson({ ok: false, error: '工作区需要名称' }, 400); return; }
+              next.title = title;
+            }
+            if (Object.hasOwn(body ?? {}, 'root')) {
+              if (current.kind === 'shared') { sendJson({ ok: false, error: 'shared 工作区的根由桥接分配，不能修改' }, 400); return; }
+              next.root = body.root;
+            }
+            const saved = workspaceStore.upsert(next);
+            if (!saved.ok) { sendJson({ ok: false, errors: saved.errors }, 400); return; }
+            if (body?.default === true) {
+              const applied = workspaceStore.setDefault(workspaceId);
+              if (!applied.ok) { sendJson({ ok: false, errors: applied.errors }, 400); return; }
+            }
+            log(`控制台：工作区「${current.title}」已更新`);
+            sendJson({
+              ok: true,
+              workspace: workspaceView(workspaceStore.get(workspaceId)),
+              default: workspaceStore.snapshot().default,
+            });
+            return;
+          }
+          if (req.method === 'DELETE') {
+            if (current.hidden) { sendJson({ ok: false, error: '桥接内置工作区不能删除' }, 409); return; }
+            const bound = boundSessionsOf(workspaceId);
+            if (bound.length) { sendJson({ ok: false, error: 'bound', sessions: bound }, 409); return; }
+            const removed = workspaceStore.remove(workspaceId);
+            if (!removed.ok) { sendJson({ ok: false, errors: removed.errors }, 400); return; }
+            // 只删登记、不删目录：别的会话可能还留着产物，清目录属于用户自己的动作。
+            log(`控制台：工作区「${current.title}」已删除`);
+            sendJson({ ok: true, id: workspaceId, default: workspaceStore.snapshot().default });
+            return;
+          }
+          sendJson({ ok: false, error: '不支持的请求' }, 405);
+          return;
+        }
         // P1 会话档案：详情页读取/保存「运行、执行体、人格、提示、唤醒、准入」。
         // 唤醒卡继续走 socialV2 的既有唤醒接口（它已经写档案）；记忆卡走记忆子系统。
         const profileSessionMatch = url.pathname.match(/^\/api\/sessions\/(.+)\/profile$/);
@@ -8062,6 +8177,8 @@ async function main() {
               wakeBehavior: behaviorOf(key).wake,
               agentPreset: agentPresetPayload(key),
               permission: permissionPayload(key),
+              // 会话跑在哪个目录：档案钉的工作区 + 真正生效的那一条（未钉 = 跟随默认）。
+              workspace: workspacePayload(key),
               // 这个会话能调用的工具：全局启用的 MCP 集合 + 当前权限能做什么。
               tools: sessionToolsCard({
                 declared: readPlatformTools({ root: PLATFORMS_ROOT, id: userPlatformId }),
@@ -8189,6 +8306,18 @@ async function main() {
               if (!valid) { sendJson({ ok: false, error: `权限条目无效：${raw}` }, 400); return; }
               patch.permission = raw;
             }
+            if (Object.hasOwn(body, 'workspace')) {
+              const raw = body.workspace;
+              const wanted = typeof raw === 'string' ? raw.trim() : String(raw?.id ?? '').trim();
+              if (!wanted || wanted === 'inherit') {
+                patch.workspace = { id: null };
+              } else {
+                const hit = workspaceStore.get(wanted);
+                if (!hit) { sendJson({ ok: false, error: `工作区不存在：${wanted}` }, 400); return; }
+                if (hit.hidden) { sendJson({ ok: false, error: '桥接内置工作区不能绑定会话' }, 400); return; }
+                patch.workspace = { id: wanted };
+              }
+            }
             if (body.prompt && typeof body.prompt === 'object' && Object.hasOwn(body.prompt, 'text')) {
               const max = Number(cfg.socialV2?.initialPromptMaxChars) || 2000;
               const text = String(body.prompt.text ?? '');
@@ -8203,6 +8332,15 @@ async function main() {
             if (!next) { sendJson({ ok: false, error: '会话档案归一失败，未保存' }, 500); return; }
             state.profiles[key] = next;
             saveState();
+            // 换了工作区就得换 cwd，而执行体会话的 cwd 建好之后改不了：只能把旧映射退役，
+            // 让下一条消息在新根上重建（上下文重新引导，与 /reset 同一口径）。
+            const workspaceMoved = Object.hasOwn(patch, 'workspace')
+              && (profile?.workspace?.id ?? null) !== (next.workspace?.id ?? null)
+              && Boolean(sessions.get(key));
+            if (workspaceMoved) {
+              retireSession(key);
+              log(`控制台：会话 ${key} 的工作区已变更，新目录在下一条消息生效`);
+            }
             // 写盘校验只记日志、不拦请求：测试与外部进程可能共用目录，误报不该让保存失败。
             const persisted = accessChanged ? verifyAccessPersisted(state.defaults) : true;
             // 名单变了要立刻生效：撤掉已排队的主动定时器 / 补排，别等定时器到点才被闸门拦。
@@ -8215,6 +8353,8 @@ async function main() {
               : null;
             sendJson({
               ok: true, key, profile: next, permission: permissionPayload(key), accessPersisted: persisted,
+              workspace: workspacePayload(key),
+              ...(workspaceMoved ? { sessionRetired: true } : {}),
               ...(warnings.length ? { warnings } : {}),
               ...(refresh ? { refresh } : {}),
             });

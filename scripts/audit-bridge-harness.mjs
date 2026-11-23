@@ -47,7 +47,7 @@ import { dshImageRenderer } from '../src/media/renderers/dsh.mjs';
 import { transcribeTransformer } from '../src/media/transformers/transcribe.mjs';
 import { capabilityOf, mediaInjectionPolicy, renderMediaHints, renderMediaFailure, renderMediaPath, renderMediaText, renderMediaUnsupported } from '../src/media/policy.mjs';
 import { materialize } from '../src/media/materialize.mjs';
-import { resolveWorkspace } from '../src/workspace/model.mjs';
+import { normalizeWorkspace, resolveWorkspace, workspaceKindLabel } from '../src/workspace/model.mjs';
 import { createWorkspaceStore } from '../src/workspace/store.mjs';
 import { atomicWriteFile, atomicWriteJsonFile } from '../src/lib/json-store.js';
 // 人格三层解析是纯函数模块（不读盘、不联网），直接用真实现：夹具要验证它读到的本地卡是否正确。
@@ -622,6 +622,8 @@ export async function bridgeHarness({ config = {}, savedState, files = {}, globa
   renderMediaUnsupported,
   materialize,
     resolveWorkspace,
+    normalizeWorkspace,
+    workspaceKindLabel,
     createWorkspaceStore,
     atomicWriteJson: atomicWriteJsonFile,
     atomicWriteText: atomicWriteFile,

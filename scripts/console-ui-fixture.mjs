@@ -2327,7 +2327,7 @@ export async function startConsoleFixture({ port = 0, original = false, htmlPath
             : { ok: true, target: body.target, file: body.file, detail: '2秒 · 20.0 KB · mp3', messageId: 9001, verified: true, limits: { maxSeconds: 300, maxBytes: 20971520, maxPerMinute: 2, maxPerHour: 10 } });
           case '/api/console/notify-ai': return json({ ok: true, sessionId: 'mock-dsh-session' });
           case '/api/restart': return json({ ok: true, message: '离线预览：已模拟重启，实际服务未改变。' });
-          case '/api/workspace/reset': state.sessions = []; return json({ ok: true, archivedCount: 3 });
+          case '/api/sessions/reset-all': state.sessions = []; return json({ ok: true, archivedCount: 3 });
           case '/api/session/reset': state.sessions = state.sessions.filter(x => x.key !== body.key); return json({ ok: true });
           // 改名是对端标题与档案显示名的同一个写口。
           case '/api/session/rename': {

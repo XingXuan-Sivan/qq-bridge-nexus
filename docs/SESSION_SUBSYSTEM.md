@@ -369,6 +369,7 @@ platform.yml 缺项 → 内核 DEFAULT_BEHAVIOR
 ### 7.3 启动对账
 
 - 启动时调用 `sessions.list` 与所有档案的 `binding` 比对：DSH 不存在的绑定标记 `missing` 并解绑；存在的标记 `online`。
+- 目录对账：在线的会话如果执行体 `cwd` 与该会话当前工作区目录不一致（换绑、换默认、旧目录被清理），先 `cancel` + `archiveSession` 再解绑，下一条消息在新目录重建；执行体的 cwd 建好就改不了，只能换代。
 - 桥接 workspace 下存在、但没有任何档案的 DSH 会话：不自动删除（可能是手工建的），记 `orphan` 日志并在维护视图列出，由用户一次性清理。
 - `sessions.list` 不可用/超时：全部标记 `unknown`，不删除绑定；下一次实际 RPC 再判定。
 - 对账失败不阻断启动。

@@ -733,7 +733,7 @@ function rememberAgentToken(key, token) {
   }
 }
 
-/** 会话被彻底移除（重置/清空工作区/退订）时，连同它的 token 一起从脱敏集合摘掉。 */
+/** 会话被彻底移除（重置/清空所有会话/退订）时，连同它的 token 一起从脱敏集合摘掉。 */
 function forgetAgentToken(key) {
   const prev = CONVERSATION_TOKENS.get(key);
   if (!prev) return;
@@ -6051,7 +6051,7 @@ async function main() {
       }
       // CSRF 防护：所有写操作必须是 application/json，且（若带 Origin）必须来自本机页面。
       // 默认未配 consoleToken 时，这可阻止任意网页用表单/跨站请求触发
-      // /api/restart、/api/workspace/reset、/api/role 等破坏性接口。
+      // /api/restart、/api/sessions/reset-all、/api/role 等破坏性接口。
       if (req.method !== 'GET') {
         const ctype = String(req.headers['content-type'] ?? '');
         // 两个例外：插件 zip 上传走 application/zip，插件卸载是不带请求体的 DELETE。
@@ -11753,7 +11753,7 @@ async function main() {
           }
           return;
         }
-        // ── 清除上下文 / 清空工作区 ──────────────────────────────────────────
+        // ── 清除上下文 / 清空所有会话 ────────────────────────────────────────
         // 控制台：手动压缩某个 QQ 会话的上下文（Agent 平台的 /compact）。仅控制台可用（带 agent token 的调用在前面已被拒绝）。
         // 上下文压缩设置（逻辑在 src/auto-compact.js）：桥接提前压的阈值，或者交给 Agent 平台自己压。
         if (req.method === 'GET' && url.pathname === '/api/compact/config') {
@@ -11830,24 +11830,23 @@ async function main() {
           sendJson({ ok: true, key, archived: oldSessionId });
           return;
         }
-        if (req.method === 'POST' && url.pathname === '/api/workspace/reset') {
+        if (req.method === 'POST' && url.pathname === '/api/sessions/reset-all') {
           sessionEpoch++;
           let archivedCount = 0;
           let stoppedCount = 0;
           try {
-            // 新版 DSH 不再提供 workspace.list；改为扫描本桥接创建的会话目录并归档。
-            // 只处理 cwd 位于 qq-bridge state/ 下的根会话；子代理会话由父会话管理，不能误归档。
+            // 归档 cwd 落在本桥接工作区根（含 state/）下的根会话；子代理会话由父会话管理，不能误归档。
             const { sessions: list } = await withTimeout(agentPort.listSessions(), DSH_CONTROL_TIMEOUT_MS, 'listSessions');
-            const stateDir = path.resolve(STATE_DIR);
-            const statePrefix = path.normalize(stateDir + path.sep);
+            const roots = [STATE_DIR, ...workspaceStore.list().map((item) => workspaceStore.rootOf(item))];
+            const prefixes = roots.map((root) => path.normalize(path.resolve(root) + path.sep));
             const normPath = (p) => path.normalize(String(p ?? '').replace(/\//g, path.sep));
-            const isUnderState = (cwd) => process.platform === 'win32'
-              ? cwd.toLowerCase().startsWith(statePrefix.toLowerCase())
-              : cwd.startsWith(statePrefix);
+            const isUnderKnownRoot = (cwd) => prefixes.some((prefix) => (process.platform === 'win32'
+              ? cwd.toLowerCase().startsWith(prefix.toLowerCase())
+              : cwd.startsWith(prefix)));
             for (const item of list) {
               if (item.origin === 'subagent' || item.parentSessionId) continue;
               const cwd = normPath(item.cwd);
-              if (isUnderState(cwd)) {
+              if (isUnderKnownRoot(cwd)) {
                 // 归档只隐藏会话；必须先把 DSH 侧排队的工作清掉并取消当前回合。
                 try { await withTimeout(agentPort.cancel(item.sessionId), DSH_CONTROL_TIMEOUT_MS, 'cancel'); stoppedCount += 1; }
                 catch (error) { log(`⚠️ 停止旧会话失败 ${item.sessionId}：${error?.message ?? error}；请在 DSH 检查旧任务`); }
@@ -11874,7 +11873,7 @@ async function main() {
           slangExtractionCooldowns.clear();
           slangSubmitTimes.clear();
           clearAllSocialV2Timers();
-          // 清空工作区 = 所有会话连同 token 一起作废，两张表整体清掉（比逐会话摘除更不容易漏）。
+          // 清空所有会话 = 每个会话连同 token 一起作废，两张表整体清掉（比逐会话摘除更不容易漏）。
           socialV2.conversations.clear();
           CONVERSATION_TOKENS.clear();
           KNOWN_AGENT_TOKENS.clear();
@@ -11933,7 +11932,7 @@ async function main() {
     return server;
   }
 
-  // 会话代际：reset/清空工作区时递增，防止在途 ensureSession 把旧会话"复活"
+  // 会话代际：reset/清空所有会话时递增，防止在途 ensureSession 把旧会话"复活"
   let sessionEpoch = 0;
 
   // 待应答的提问/审批：convKey -> pending
@@ -12881,7 +12880,7 @@ async function main() {
         try { await agentPort.archiveSession(sessionId); } catch {}
         throw new Error(`权限条目设置失败（${pinned.error}），已拒绝建会话`);
       }
-      // reset/清空工作区期间创建完成：丢弃，防止旧会话复活
+      // reset/清空所有会话期间创建完成：丢弃，防止旧会话复活
       if (epoch !== sessionEpoch || policy !== sessionPolicy(key) || !canEverRun(key, state)) {
         log(`会话创建期间发生 reset，丢弃 ${key} 的新会话（${sessionId}）`);
         try { await withTimeout(agentPort.archiveSession(sessionId), DSH_CONTROL_TIMEOUT_MS, 'archiveSession'); } catch {}
@@ -14002,19 +14001,33 @@ async function main() {
     const byId = new Map(list.map((item) => [item.sessionId, item]));
     let online = 0;
     let missing = 0;
-    for (const [key, sessionId] of sessions.entries()) {
+    let moved = 0;
+    for (const [key, sessionId] of [...sessions.entries()]) {
       const item = byId.get(sessionId);
       if (!item || item.archivedAt) {
         missing += 1;
         markDshHealth(key, sessionId, 'missing', item ? '会话已归档' : 'DSH 侧找不到该会话');
         log(`⚠️ DSH 对账：${key} → ${sessionId} 不存在${item ? '（已归档）' : ''}`);
-      } else {
-        online += 1;
-        markDshHealth(key, sessionId, 'online');
+        continue;
       }
+      // 执行体的 cwd 建好就改不了：会话目录与当前工作区不符（换绑、换默认、旧目录被清理）时退役重建。
+      const want = path.normalize(workspaceFor(key).root);
+      const ranCwd = String(item.cwd ?? '').trim();
+      const got = ranCwd ? path.normalize(ranCwd) : '';
+      const same = process.platform === 'win32' ? got.toLowerCase() === want.toLowerCase() : got === want;
+      if (got && !same) {
+        moved += 1;
+        log(`⚠️ DSH 对账：${key} 的会话目录是 ${item.cwd}，与工作区目录不一致，已退役待重建`);
+        try { await withTimeout(agentPort.cancel(sessionId), DSH_CONTROL_TIMEOUT_MS, 'cancel'); } catch {}
+        try { await withTimeout(agentPort.archiveSession(sessionId), DSH_CONTROL_TIMEOUT_MS, 'archiveSession'); } catch {}
+        retireSession(key);
+        continue;
+      }
+      online += 1;
+      markDshHealth(key, sessionId, 'online');
     }
-    log(`DSH 会话对账完成：在线 ${online}，缺失 ${missing}`);
-    return { ok: true, online, missing };
+    log(`DSH 会话对账完成：在线 ${online}，缺失 ${missing}${moved ? `，目录变更退役 ${moved}` : ''}`);
+    return { ok: true, online, missing, moved };
   }
 
   // 台账告警与「投递方式变了」的状态只活在进程内：重启后第一次唤醒不补一条假的切换。

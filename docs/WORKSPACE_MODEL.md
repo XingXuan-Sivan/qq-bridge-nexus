@@ -269,6 +269,7 @@ Workspace（工作区）
 - 列表：id、标题、类型、根路径、被多少会话绑定；`shared` 显示「由桥接创建」，`project`/`custom` 显示路径是否存在。
 - 操作：新建（选类型）、改名、设为默认、删除（只删登记，不删目录；有会话显式绑定时拒绝并列出会话）。
 - 会话详情页：工作区下拉（列出所有未隐藏工作区 + 「跟随默认」）；改绑后旧执行体会话退役，下一条消息在新目录重建。
+- 启动对账顺带修目录漂移：在线会话的 `cwd` 与当前工作区不一致时按「退役 → 重建」处理，避免执行体继续跑在已删除的旧目录里（见 `SESSION_SUBSYSTEM.md` §7.3）。
 - 接口：`GET /api/workspaces`、`POST /api/workspaces`、`PATCH /api/workspaces/:id`、`DELETE /api/workspaces/:id`；会话改绑走既有 `PATCH /api/sessions/:key/profile`。
 
 ---

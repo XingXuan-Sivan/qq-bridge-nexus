@@ -48,6 +48,24 @@ test('P0：启动对账把 DSH 侧缺失的绑定标成 missing，且不主动�
   assert.equal(h.sessions.get(GROUP), sessionId);
 });
 
+test('P0：启动对账发现会话目录与工作区不符时退役重建', async () => {
+  const h = await bridgeHarness();
+  h.setReady(true);
+  const sessionId = await h.ensureSession(GROUP);
+  const root = h.calls.created[0].cwd;
+  assert.ok(root, '建会话时应带上工作区目录');
+  h.api.sessions.list = async () => ({ result: { ok: true, value: { items: [{ sessionId, cwd: root }] } } });
+  let r = await h.reconcileDshSessions();
+  assert.equal(r.online, 1);
+  assert.equal(r.moved, 0);
+
+  h.api.sessions.list = async () => ({ result: { ok: true, value: { items: [{ sessionId, cwd: `${root}-old` }] } } });
+  r = await h.reconcileDshSessions();
+  assert.equal(r.moved, 1);
+  assert.equal(h.calls.archived.includes(sessionId), true, '旧会话应归档');
+  assert.ok(!h.sessions.get(GROUP), '绑定应解开，等下一条消息重建');
+});
+
 test('P0：prompt 返回 session/not-found 时退役重建并重试一次', async () => {
   const h = await bridgeHarness();
   h.setReady(true);

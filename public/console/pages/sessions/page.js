@@ -8,7 +8,7 @@ import { esc, showConsoleToast } from '../../js/ui.js';
 import { closeModal, openModal, wireModal } from '../../components/modal/modal.js';
 import { dataTableHtml, initDataTables } from '../../components/table/table.js';
 import { collapseHtml } from '../../components/collapse/collapse.js';
-import { bindCounters, bindSwitches, getSwitch, renderFields, setSwitch } from '../../components/form/form.js';
+import { bindCounters, bindSwitches, getSwitch, renderFields, setSwitch, statusBadge } from '../../components/form/form.js';
 import { getCurrentPage, onPageRefresh } from '../../js/router.js';
 import { SESSIONS_FIELDS } from './fields.js';
 import { cardHtml } from '../../components/card/card.js';
@@ -33,6 +33,9 @@ const MODE_LABEL = {
 let activeTab = 'sessions';
 let sessionsCache = [];
 let renameTarget = null;
+let workspacesCache = [];
+let workspaceDefaultId = '';
+let workspaceEditId = '';
 
 function platformOf(entry) {
   return String(entry.key || '').split(':')[0] || 'unknown';
@@ -379,6 +382,189 @@ async function dropProfile(key) {
   }
 }
 
+// ── 工作区 ──────────────────────────────────────────────────────────────────
+// 登记表只改「会话的默认目录」：删登记不删目录，换根只影响之后新建的会话。
+// 内置工作区（黑话学习、表情整理）与仍被会话绑定的条目不能删，按钮直接不可用。
+const WORKSPACE_KIND_LABELS = { shared: '共享目录', project: '项目目录', custom: '自定义目录' };
+const WORKSPACE_KIND_OPTIONS = Object.entries(WORKSPACE_KIND_LABELS).map(([value, label]) => ({ value, label }));
+
+function failureText(result, fallback) {
+  const errors = Array.isArray(result?.errors) ? result.errors.filter(Boolean) : [];
+  if (errors.length) return errors.join('；');
+  return result?.error || fallback;
+}
+
+function workspaceEditorFields(item) {
+  const editing = Boolean(item);
+  const shared = (item?.kind ?? 'shared') === 'shared';
+  return [
+    {
+      type: 'text', name: 'workspaceName', label: '标题', span: 2,
+      value: item?.title ?? '', placeholder: '例如：项目仓库',
+      hint: '控制台里展示的名字；会话详情的工作区下拉也用这个标题。',
+    },
+    {
+      type: 'select', name: 'workspaceKind', label: '类型', span: 2,
+      value: item?.kind ?? 'shared', options: WORKSPACE_KIND_OPTIONS, disabled: editing,
+      hint: editing
+        ? '类型建好后不能改；要换类型请新建一个工作区。'
+        : '共享目录建在桥接的数据目录下；项目目录与自定义目录都指向本机已有路径。',
+    },
+    {
+      type: 'text', name: 'workspaceRoot', label: '根目录', span: 2,
+      value: item?.root ?? '', disabled: shared,
+      placeholder: shared ? '共享目录不需要填' : '例如：C:\\Users\\me\\code\\项目',
+      hint: shared ? '共享目录由桥接分配根路径，这里不用填。' : '绝对路径，必须已经存在；改根只影响之后新建的会话。',
+    },
+  ];
+}
+
+function renderWorkspaces() {
+  const box = document.getElementById('workspaceList');
+  if (!box) return;
+  const rows = workspacesCache.map((item) => {
+    const bound = Number(item.boundSessions) || 0;
+    const canDelete = !item.hidden && bound === 0;
+    const actions = [
+      `<button type="button" class="btn small" data-workspace-edit="${esc(item.id)}">编辑</button>`,
+      item.id === workspaceDefaultId ? '' : `<button type="button" class="btn small" data-workspace-default="${esc(item.id)}">设为默认</button>`,
+      canDelete
+        ? `<button type="button" class="btn small danger" data-workspace-delete="${esc(item.id)}">删除</button>`
+        : `<button type="button" class="btn small danger" disabled title="${item.hidden ? '桥接内置工作区不能删除' : `还有 ${bound} 个会话绑定`}">删除</button>`,
+    ].filter(Boolean).join(' ');
+    const title = `${esc(item.title)}${item.id === workspaceDefaultId ? ' <span class="tag">默认</span>' : ''}`;
+    const status = item.exists
+      ? statusBadge({ text: '目录存在', tone: 'success' })
+      : statusBadge({ text: '目录缺失', tone: 'danger' });
+    return [
+      title,
+      `<code>${esc(item.id)}</code>`,
+      esc(WORKSPACE_KIND_LABELS[item.kind] ?? item.kind),
+      `<code class="table-path" title="${esc(item.root)}">${esc(item.root)}</code>`,
+      String(bound),
+      status,
+      actions,
+    ];
+  });
+  box.innerHTML = dataTableHtml({
+    columns: [
+      { label: '标题', width: '200px' }, { label: 'id', width: '130px' }, { label: '类型', width: '96px' },
+      { label: '根目录' }, { label: '会话', width: '64px' }, { label: '状态', width: '104px' },
+      { label: '操作', width: '240px' },
+    ],
+    rows,
+    pageSize: 20,
+    refresh: true,
+    actions: '<button class="btn primary small" type="button" id="workspaceNew">新建工作区</button>',
+    empty: '还没有登记工作区。',
+  });
+  initDataTables(box, { onRefresh: refreshWorkspaces });
+  // 表格会整体重绘，监听挂在容器上才不会被换掉。
+  box.onclick = (event) => {
+    const target = event.target.closest?.('button');
+    if (!target) return;
+    if (target.id === 'workspaceNew') { openWorkspaceEditor(''); return; }
+    if (target.dataset.workspaceEdit) { openWorkspaceEditor(target.dataset.workspaceEdit); return; }
+    if (target.dataset.workspaceDefault) { void makeWorkspaceDefault(target.dataset.workspaceDefault); return; }
+    if (target.dataset.workspaceDelete) { void removeWorkspace(target.dataset.workspaceDelete); }
+  };
+}
+
+async function refreshWorkspaces() {
+  try {
+    const result = await api('/api/workspaces');
+    if (result.ok === false) throw new Error(failureText(result, '读取失败'));
+    workspacesCache = Array.isArray(result.workspaces) ? result.workspaces : [];
+    workspaceDefaultId = result.default ?? '';
+    const count = document.getElementById('workspacesTabCount');
+    if (count) count.textContent = String(workspacesCache.length);
+    renderWorkspaces();
+  } catch (error) {
+    const box = document.getElementById('workspaceList');
+    if (box) box.innerHTML = `<div class="empty-state"><strong>读取工作区失败</strong><p>${esc(String(error?.message ?? error))}</p></div>`;
+  }
+}
+
+function openWorkspaceEditor(id) {
+  workspaceEditId = id || '';
+  const item = workspaceEditId ? workspacesCache.find((row) => row.id === workspaceEditId) ?? null : null;
+  const overlay = document.getElementById('workspaceEditOverlay');
+  const host = overlay?.querySelector('[data-sessions-fields="workspaceEdit"]');
+  if (!overlay || !host) return;
+  renderFields(host, workspaceEditorFields(item), { columns: 2 });
+  bindCounters(host);
+  // 根目录只在项目/自定义类型下可填：换类型时跟着解锁，否则用户改完类型仍写不进路径。
+  const kindSelect = document.getElementById('workspaceKind');
+  const rootInput = document.getElementById('workspaceRoot');
+  const syncRoot = () => {
+    if (rootInput) rootInput.disabled = String(kindSelect?.value ?? 'shared') === 'shared';
+  };
+  kindSelect?.addEventListener('change', syncRoot);
+  syncRoot();
+  document.getElementById('workspaceName')?.addEventListener('keydown', (event) => {
+    if (event.key === 'Enter') { event.preventDefault(); void saveWorkspace(); }
+  });
+  const title = document.getElementById('workspaceEditTitle');
+  if (title) title.textContent = item ? `编辑工作区「${item.title}」` : '新建工作区';
+  const who = document.getElementById('workspaceEditWho');
+  if (who) who.textContent = item ? `${item.id} · ${item.root}` : '登记一个会话可用的目录。';
+  const msg = document.getElementById('workspaceEditMsg');
+  if (msg) msg.textContent = '';
+  openModal(overlay);
+  document.getElementById('workspaceName')?.focus();
+}
+
+async function saveWorkspace() {
+  const title = String(document.getElementById('workspaceName')?.value ?? '').trim();
+  const kind = String(document.getElementById('workspaceKind')?.value ?? '').trim() || 'shared';
+  const root = String(document.getElementById('workspaceRoot')?.value ?? '').trim();
+  const msg = document.getElementById('workspaceEditMsg');
+  const save = document.getElementById('workspaceEditSave');
+  if (!title) { if (msg) msg.textContent = '标题不能为空'; return; }
+  if (kind !== 'shared' && !root) { if (msg) msg.textContent = '项目目录与自定义目录要填根目录'; return; }
+  if (save) save.disabled = true;
+  try {
+    const body = { title, kind, root: kind === 'shared' ? undefined : root };
+    const result = workspaceEditId
+      ? await api(`/api/workspaces/${encodeURIComponent(workspaceEditId)}`, 'PATCH', body)
+      : await api('/api/workspaces', 'POST', body);
+    if (result.ok === false) throw new Error(failureText(result, '保存失败'));
+    closeModal(document.getElementById('workspaceEditOverlay'));
+    showConsoleToast(workspaceEditId ? `工作区「${title}」已更新` : `工作区「${title}」已登记`, 'success');
+    await refreshWorkspaces();
+  } catch (error) {
+    if (msg) msg.textContent = String(error?.message ?? error);
+  } finally {
+    if (save) save.disabled = false;
+  }
+}
+
+async function makeWorkspaceDefault(id) {
+  try {
+    const result = await api(`/api/workspaces/${encodeURIComponent(id)}`, 'PATCH', { default: true });
+    if (result.ok === false) throw new Error(failureText(result, '设置默认失败'));
+    showConsoleToast('默认工作区已更新', 'success');
+    await refreshWorkspaces();
+  } catch (error) {
+    showConsoleToast(`设置默认失败：${String(error?.message ?? error)}`);
+  }
+}
+
+async function removeWorkspace(id) {
+  const item = workspacesCache.find((row) => row.id === id);
+  if (!item) return;
+  if (!window.confirm(`删除工作区「${item.title}」的登记？\n目录本身不会被删除。`)) return;
+  try {
+    const result = await api(`/api/workspaces/${encodeURIComponent(id)}`, 'DELETE');
+    if (result.ok === false) throw new Error(failureText(result, '删除失败'));
+    if (workspaceEditId === id) workspaceEditId = '';
+    showConsoleToast(`已删除工作区「${item.title}」`, 'success');
+    await refreshWorkspaces();
+  } catch (error) {
+    showConsoleToast(`删除失败：${String(error?.message ?? error)}`);
+  }
+}
+
 async function refreshSessions() {
   try {
     const s = await api('/api/sessions');
@@ -481,6 +667,7 @@ function switchTab(tab) {
   document.querySelectorAll('[data-sessions-panel]').forEach((panel) => {
     panel.hidden = panel.dataset.sessionsPanel !== tab;
   });
+  if (tab === 'workspaces') void refreshWorkspaces();
 }
 
 function openRename(key) {
@@ -1179,6 +1366,7 @@ async function detailClearMemory() {
 function refreshActive() {
   refreshSessions();
   refreshPending();
+  refreshWorkspaces();
 }
 
 /** 渲染全局准入到任意宿主；config 页复用，sessions 页仍挂自己的宿主。 */
@@ -1211,13 +1399,16 @@ export function mountGlobalAccess(host) {
 const SESSIONS_CARDS = [
   {
     title: '会话与审批',
-    description: '「会话映射」是桥接当前握着的全部会话：只显示平台侧身份与状态，改名会写回 DSH 侧栏标题；单独指定人格、仿真模式等配置不在这一页改。「审批 / 提问」里审批可以直接通过或拒绝，提问要去对应会话里回复。',
+    description: '「会话映射」是桥接当前握着的全部会话：只显示平台侧身份与状态，改名会写回 DSH 侧栏标题；单独指定人格、仿真模式等配置不在这一页改。「审批 / 提问」里审批可以直接通过或拒绝，提问要去对应会话里回复。「工作区」登记会话可用的目录，换根只影响之后新建的会话。',
     body: '<div data-sessions-fields="tabs"></div>'
       + '<div class="page-panel" data-sessions-panel="sessions">'
       + '<div data-sessions-fields="sessionsPanel"></div>'
       + '</div>'
       + '<div class="page-panel" data-sessions-panel="pending" hidden>'
       + '<div data-sessions-fields="pendingPanel"></div>'
+      + '</div>'
+      + '<div class="page-panel" data-sessions-panel="workspaces" hidden>'
+      + '<div data-sessions-fields="workspacesPanel"></div>'
       + '</div>',
   },
 ];
@@ -1247,6 +1438,11 @@ export function init() {
   document.getElementById('sessionRenameInput')?.addEventListener('keydown', (event) => {
     if (event.key === 'Enter') { event.preventDefault(); void saveRename(); }
   });
+
+  const workspaceOverlay = document.getElementById('workspaceEditOverlay');
+  if (workspaceOverlay && workspaceOverlay.parentElement !== document.body) document.body.appendChild(workspaceOverlay);
+  wireModal(workspaceOverlay, { onClose: () => { workspaceEditId = ''; } });
+  document.getElementById('workspaceEditSave')?.addEventListener('click', () => { void saveWorkspace(); });
 
   const detailOverlay = document.getElementById('sessionDetailOverlay');
   if (detailOverlay && detailOverlay.parentElement !== document.body) document.body.appendChild(detailOverlay);
@@ -1282,7 +1478,7 @@ export function init() {
   setInterval(() => {
     if (getCurrentPage() !== 'sessions') return;
     if (activeTab === 'pending') refreshPending();
-    else refreshSessions();
+    else if (activeTab === 'sessions') refreshSessions();
   }, 5000);
 
   onPageRefresh('sessions', () => setTimeout(refreshActive, 0));

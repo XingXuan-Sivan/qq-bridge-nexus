@@ -1,9 +1,10 @@
-// 会话与审批：会话映射 / 审批提问两块用页内标签切换；表格统一走 dataTableHtml。
-// 页面只留卡片与宿主，标签条、面板宿主与改名弹窗里的字段都在这里生成。
+// 会话与审批：会话映射 / 审批提问 / 工作区三块用页内标签切换；表格统一走 dataTableHtml。
+// 页面只留卡片与宿主，标签条、面板宿主、改名与工作区编辑的字段都在这里生成。
 
 const TABS_HTML = `<div class="page-tabs">
   <button type="button" class="page-tab active" data-sessions-tab="sessions">会话映射 <span class="meta" id="sessionsTabCount"></span></button>
   <button type="button" class="page-tab" data-sessions-tab="pending">审批 / 提问 <span class="meta" id="pendingTabCount"></span></button>
+  <button type="button" class="page-tab" data-sessions-tab="workspaces">工作区 <span class="meta" id="workspacesTabCount"></span></button>
 </div>`;
 
 export const SESSIONS_FIELDS = {
@@ -43,6 +44,10 @@ export const SESSIONS_FIELDS = {
   },
   sessionsPanel: { html: '<div id="sessionList"></div>' },
   pendingPanel: { html: '<div id="pendingList"></div>' },
+  workspacesPanel: {
+    html: `<p class="meta">会话跑在哪个目录由这里登记的工作区决定：共享目录放在桥接的数据目录下，项目目录与自定义目录指向本机已有路径。改登记不搬目录，换根只影响之后新建的会话。</p>
+<div id="workspaceList"></div>`,
+  },
   rename: {
     fields: [
       {

@@ -23,6 +23,16 @@
   background: var(--surface-hover);
   z-index: 1;
 }
+/* 单元格里的长路径：一行显示、超出省略号，完整值放 title。
+   表格是 table-layout:fixed，不截断会把行高撑起来，把右侧的操作列挤出视图。 */
+.table-path {
+  display: inline-block;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  vertical-align: bottom;
+}
 
 /* 分组可折叠表格（groupedTableHtml + initGroupedTables）：
    组头是整行 colspan 的一行，可点/可回车；子行用 hidden 属性显隐（base.css 兜底 display:none）。 */

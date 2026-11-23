@@ -19,7 +19,6 @@ import { globalAccessSection, mountGlobalAccess, refreshGlobalAccess, saveGlobal
 import { initVoiceSection } from './voice-section.js';
 import { initMessageInjectSection, loadMessageInject, messageInjectSection } from './inject-section.js';
 import { initMediaSection, loadMedia, mediaSection } from './media-section.js';
-import { initWorkspaceSection, loadWorkspaces } from './workspace-section.js';
 import { mountCompact, compactSection } from './compact.js';
 import { cardHtml } from '../../components/card/card.js';
 import { mountAgentModel } from '../../components/agent-model/agent-model.js';
@@ -35,7 +34,7 @@ let pricingPanel = null;
 // 丢弃未保存的修改后，必须把控件恢复成服务端的值——只重置基线的话，用户切回来仍会看到刚才丢弃的编辑。
 // 重读完成后 saveBar.adoptIfPristine() 会用服务端值重拍基线（reset() 已清掉 touched 标记）。
 async function reloadConfigSections() {
-  await Promise.allSettled([loadSecurity(), loadSendLimit(), loadRoleDefault(), loadPersonaSettings(), loadAgentSection(), loadPermission(), loadMessageInject(), loadMedia(), loadWorkspaces(), refreshGlobalAccess()]);
+  await Promise.allSettled([loadSecurity(), loadSendLimit(), loadRoleDefault(), loadPersonaSettings(), loadAgentSection(), loadPermission(), loadMessageInject(), loadMedia(), refreshGlobalAccess()]);
   compactPanel?.load();
   void pricingPanel?.load();
   requestStatusRefresh();
@@ -724,8 +723,6 @@ export function init() {
   initVoiceSection();
   initMessageInjectSection();
   initMediaSection();
-  // 工作区清单单独保存（表格型数据），不注册进页面级保存条。
-  initWorkspaceSection();
   // 上下文压缩：从运行总览搬来，跟运行与模型放同一分区。
   compactPanel = mountCompact(document.querySelector('[data-config-compact]'));
   // 价目表：跟随默认模型，没有平台 / 模型切换控件；改完单价账本按新表重算，所以顺手请页面重读用量。

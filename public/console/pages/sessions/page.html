@@ -20,6 +20,24 @@
   </div>
 </div>
 
+<div class="modal-overlay" id="workspaceEditOverlay">
+  <div class="modal u-maxw-720" data-modal-panel role="dialog" aria-modal="true" aria-labelledby="workspaceEditTitle" tabindex="-1">
+    <header class="modal-head">
+      <h3 id="workspaceEditTitle">新建工作区</h3>
+      <button class="modal-close" type="button" data-modal-close aria-label="关闭">×</button>
+    </header>
+    <div class="modal-body">
+      <div class="meta" id="workspaceEditWho"></div>
+      <div data-sessions-fields="workspaceEdit"></div>
+    </div>
+    <footer class="modal-foot">
+      <span class="modal-status" id="workspaceEditMsg"></span>
+      <button class="btn" type="button" data-modal-close>取消</button>
+      <button class="btn primary" id="workspaceEditSave" type="button">保存</button>
+    </footer>
+  </div>
+</div>
+
 <div class="modal-overlay" id="sessionDetailOverlay">
   <div class="modal modal--wide" data-modal-panel role="dialog" aria-modal="true" aria-labelledby="sessionDetailTitle" tabindex="-1">
     <header class="modal-head">

@@ -45,7 +45,7 @@ import { httpResolver } from '../src/media/resolvers/http.mjs';
 import { qqResolver } from '../src/media/resolvers/qq.mjs';
 import { dshImageRenderer } from '../src/media/renderers/dsh.mjs';
 import { transcribeTransformer } from '../src/media/transformers/transcribe.mjs';
-import { capabilityOf, mediaInjectionPolicy, renderMediaHints, renderMediaFailure, renderMediaPath, renderMediaText, renderMediaUnsupported } from '../src/media/policy.mjs';
+import { capabilityOf, mediaInjectionPolicy, renderMediaHints, renderMediaFailure, renderMediaPath, renderMediaText, renderMediaUnsupported, withoutModality } from '../src/media/policy.mjs';
 import { materialize } from '../src/media/materialize.mjs';
 import { normalizeWorkspace, resolveWorkspace, workspaceKindLabel } from '../src/workspace/model.mjs';
 import { createWorkspaceStore } from '../src/workspace/store.mjs';
@@ -630,6 +630,7 @@ export async function bridgeHarness({ config = {}, savedState, files = {}, globa
   renderMediaPath,
   renderMediaText,
   renderMediaUnsupported,
+  withoutModality,
   materialize,
     resolveWorkspace,
     normalizeWorkspace,

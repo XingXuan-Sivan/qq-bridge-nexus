@@ -7,6 +7,30 @@
 
 const ANY_KIND = '*';
 
+/** kind → 模态。渲染器按模态声明能力，避免「能收图」被误读成「能收视频」。 */
+const KIND_MODALITY = {
+  image: 'image',
+  sticker: 'image',
+  face: 'image',
+  video: 'video',
+  audio: 'audio',
+  file: 'file',
+};
+
+export function modalityOf(kind) {
+  return KIND_MODALITY[kind] ?? String(kind ?? '');
+}
+
+function asModalities(value, kinds) {
+  const declared = Array.isArray(value) && value.length > 0 ? value : kinds.map((kind) => KIND_MODALITY[kind] ?? kind);
+  return [...new Set(declared.map((item) => String(item).trim()).filter(Boolean))];
+}
+
+/** 通配 renderer 的同时通配所有模态。 */
+function coversModality(entry, modality) {
+  return entry.modalities.includes(ANY_KIND) || entry.modalities.includes(modality);
+}
+
 function asKinds(value) {
   if (value === ANY_KIND) return [ANY_KIND];
   if (!Array.isArray(value) || value.length === 0) {
@@ -64,11 +88,15 @@ export function createMediaRegistry(seed = {}) {
     };
   }
 
-  function registerTransformer({ id, kinds: declared, strategy, available, run } = {}) {
+  function registerTransformer({ id, kinds: declared, strategy, produces = 'text', available, run } = {}) {
+    if (produces !== 'text' && produces !== 'image') {
+      throw new Error('registerTransformer: produces 只能是 text 或 image');
+    }
     const entry = {
       id: asId(id, 'Transformer'),
       kinds: asKinds(declared),
       strategy: asId(strategy, 'Transformer 的 strategy'),
+      produces,
       available: typeof available === 'function' ? available : () => true,
       run,
     };
@@ -81,10 +109,12 @@ export function createMediaRegistry(seed = {}) {
     };
   }
 
-  function registerRenderer({ agent, kinds: declared, available, render, limits } = {}) {
+  function registerRenderer({ agent, kinds: declared, modalities, available, render, limits } = {}) {
+    const entryKinds = asKinds(declared);
     const entry = {
       agent: asId(agent, 'Renderer.agent'),
-      kinds: asKinds(declared),
+      kinds: entryKinds,
+      modalities: asModalities(modalities, entryKinds),
       available: typeof available === 'function' ? available : () => true,
       render,
       limits: limits ?? null,
@@ -129,9 +159,11 @@ export function createMediaRegistry(seed = {}) {
 
   /** 某个 Agent 平台能把这个 kind 直接变成原生 part 的 renderer；没有返回 null。 */
   function rendererFor(kind, agent) {
-    const exact = renderers.find((entry) => entry.agent === agent && matches(entry, kind) && entry.available());
+    const modality = modalityOf(kind);
+    const fits = (entry) => matches(entry, kind) && coversModality(entry, modality) && entry.available();
+    const exact = renderers.find((entry) => entry.agent === agent && fits(entry));
     if (exact) return exact;
-    return renderers.find((entry) => entry.agent === ANY_KIND && matches(entry, kind) && entry.available()) ?? null;
+    return renderers.find((entry) => entry.agent === ANY_KIND && fits(entry)) ?? null;
   }
 
   /**
@@ -162,7 +194,12 @@ export function createMediaRegistry(seed = {}) {
   function strategiesFor(kind, agent = ANY_KIND) {
     const out = [];
     if (rendererFor(kind, agent)) out.push('direct');
-    for (const entry of transformersFor(kind)) if (!out.includes(entry.strategy)) out.push(entry.strategy);
+    const pool = transformersFor(kind);
+    for (const produces of ['text', 'image']) {
+      for (const entry of pool) {
+        if (entry.produces === produces && !out.includes(entry.strategy)) out.push(entry.strategy);
+      }
+    }
     out.push('path');
     out.push('hint');
     return out;
@@ -203,10 +240,10 @@ export function createMediaRegistry(seed = {}) {
   /** 控制台「已注册组件」清单。 */
   function describeAll() {
     return {
-      kinds: [...kinds.values()].map((entry) => ({ id: entry.id, describe: entry.describe(), known: true })),
+      kinds: [...kinds.values()].map((entry) => ({ id: entry.id, describe: entry.describe(), known: true, modality: modalityOf(entry.id) })),
       resolvers: resolvers.map((entry) => ({ id: entry.id, kinds: entry.kinds, available: !!entry.available() })),
-      transformers: transformers.map((entry) => ({ id: entry.id, kinds: entry.kinds, strategy: entry.strategy, available: !!entry.available() })),
-      renderers: renderers.map((entry) => ({ agent: entry.agent, kinds: entry.kinds, available: !!entry.available(), limits: entry.limits })),
+      transformers: transformers.map((entry) => ({ id: entry.id, kinds: entry.kinds, strategy: entry.strategy, produces: entry.produces, available: !!entry.available() })),
+      renderers: renderers.map((entry) => ({ agent: entry.agent, kinds: entry.kinds, modalities: entry.modalities, available: !!entry.available(), limits: entry.limits })),
     };
   }
 
@@ -217,6 +254,7 @@ export function createMediaRegistry(seed = {}) {
     registerRenderer,
     knows,
     kinds: () => [...kinds.keys()],
+    modalityOf,
     resolverFor,
     transformersFor,
     transformerFor,

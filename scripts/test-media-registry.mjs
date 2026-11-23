@@ -136,7 +136,34 @@ test('注册表：describeAll 给控制台用的清单不外泄函数', () => {
   const all = registry.describeAll();
   assert.equal(all.kinds.length, KNOWN_MEDIA_KINDS.length);
   assert.deepEqual(all.resolvers, [{ id: 'qq', kinds: ['image'], available: true }]);
-  assert.deepEqual(all.transformers, [{ id: 'whisper', kinds: ['record'], strategy: 'transcribe', available: false }]);
-  assert.deepEqual(all.renderers, [{ agent: 'dsh', kinds: ['image'], available: true, limits: null }]);
+  assert.deepEqual(all.transformers, [{ id: 'whisper', kinds: ['record'], strategy: 'transcribe', produces: 'text', available: false }]);
+  assert.deepEqual(all.renderers, [{ agent: 'dsh', kinds: ['image'], modalities: ['image'], available: true, limits: null }]);
   assert.equal(JSON.stringify(all).includes('function'), false);
+});
+
+test('注册表：renderer 没声明 modalities 时按 kinds 推断，声明了就以声明为准', () => {
+  const inferred = plainRegistry();
+  inferred.registerRenderer({ agent: 'dsh', kinds: ['image', 'sticker'], render: () => ({}) });
+  assert.deepEqual(inferred.describeAll().renderers[0].modalities, ['image']);
+  assert.equal(inferred.rendererFor('image', 'dsh').agent, 'dsh');
+
+  // 声明了 modalities 就按声明走：只收图片的执行体不能算「收视频」。
+  const narrow = plainRegistry();
+  narrow.registerRenderer({ agent: 'acp', kinds: ['video'], modalities: ['image'], render: () => ({}) });
+  assert.equal(narrow.rendererFor('video', 'acp'), null);
+
+  // 通配 modality 表示「所有模态都能直入」。
+  const omni = plainRegistry();
+  omni.registerRenderer({ agent: 'omni', kinds: ['video'], modalities: ['*'], render: () => ({}) });
+  assert.equal(omni.rendererFor('video', 'omni').agent, 'omni');
+});
+
+test('注册表：transformer 的 produces 只认 text/image，非法值直接报错', () => {
+  const registry = plainRegistry();
+  assert.throws(
+    () => registry.registerTransformer({ id: 'bad', kinds: ['video'], strategy: 'extract', produces: 'frames', run: () => ({}) }),
+    /produces/,
+  );
+  registry.registerTransformer({ id: 'ok', kinds: ['video'], strategy: 'extract', produces: 'image', run: () => ({}) });
+  assert.equal(registry.describeAll().transformers[0].produces, 'image');
 });

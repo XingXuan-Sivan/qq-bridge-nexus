@@ -72,7 +72,9 @@ test('② 执行体说不收图：记进 state、同一轮改投纯文本占位�
     assert.equal(JSON.parse(fs.readFileSync(file, 'utf8'))[key].images, false);
 
     const next = await h.mediaPartsFor(KEY, [imageRef()], { directed: true });
-    assert.equal(next.parts.length, 0, '已记为不可收图：下一次直接投占位');
+    assert.equal(next.inline.length, 0, '已记为不可收图：不再直投图片');
+    assert.equal(next.parts.length, 1, '改给本地路径，让模型自己决定要不要读');
+    assert.match(next.parts[0].text, /本地路径/);
   } finally {
     await h.close();
   }

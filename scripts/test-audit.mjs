@@ -43,6 +43,7 @@ const tests = [
   'test-media-artifact.mjs',
   'test-media-config-api.mjs',
   'test-media-policy.mjs',
+  'test-media-ladder.mjs',
   'test-media-delivery.mjs',
   'test-media-cards.mjs',
   'test-media-transformers.mjs',

@@ -48,24 +48,52 @@ const REASON_TEXT = {
 export function capabilityOf(registry, agent = 'dsh') {
   const kinds = new Set();
   const strategies = new Map();
+  const modalities = new Set();
   const limits = { maxItems: Infinity, maxBytes: Infinity, maxPixels: Infinity };
   for (const kind of registry.kinds()) {
     kinds.add(kind);
     strategies.set(kind, registry.strategiesFor(kind, agent));
     const renderer = registry.rendererFor(kind, agent);
+    if (renderer) {
+      const modality = registry.modalityOf ? registry.modalityOf(kind) : kind;
+      modalities.add(modality);
+    }
     if (!renderer?.limits) continue;
     for (const key of ['maxItems', 'maxBytes', 'maxPixels']) {
       const value = Number(renderer.limits[key]);
       if (value > 0) limits[key] = Math.min(limits[key], value);
     }
   }
-  return { kinds, strategies, limits };
+  return { kinds, strategies, modalities, limits };
 }
 
-/** `auto` 的挑选规则：能直投就直投，否则第一个能改写成别的形态的策略，都没有就提示。 */
-function autoStrategy(available) {
-  if (available.includes(DIRECT)) return DIRECT;
-  return available.find((name) => !PASSIVE.has(name)) ?? 'hint';
+/** 学到的「执行体不收这个模态」：把该模态的 `direct` 从能力里摘掉，其余档位保留。 */
+export function withoutModality(capability, modality, modalityOf = (kind) => kind) {
+  if (!capability || !modality) return capability;
+  const strategies = new Map();
+  for (const [kind, list] of capability.strategies ?? []) {
+    strategies.set(kind, modalityOf(kind) === modality ? list.filter((name) => name !== 'direct') : list);
+  }
+  const modalities = new Set([...(capability.modalities ?? [])].filter((name) => name !== modality));
+  return { ...capability, strategies, modalities };
+}
+
+/** 阶梯顺序：越靠前越不损失信息。 */
+export const DELIVERY_LADDER = ['direct', 'transcribe', 'extract', 'path', 'hint'];
+
+/**
+ * 挑一档：配置点名且可用就直接用；点名的组件不在可用列表时，沿阶梯继续往下找。
+ * 返回 `{ strategy, fellBack }`。
+ */
+export function chooseStrategy(configured, available) {
+  const list = Array.isArray(available) && available.length ? available : ['hint'];
+  if (!configured || configured === AUTO) {
+    return { strategy: list.find((name) => DELIVERY_LADDER.includes(name)) ?? 'hint', fellBack: false };
+  }
+  if (list.includes(configured)) return { strategy: configured, fellBack: false };
+  const from = Math.max(0, DELIVERY_LADDER.indexOf(configured)) + 1;
+  const next = DELIVERY_LADDER.slice(from).find((name) => list.includes(name));
+  return { strategy: next ?? 'hint', fellBack: true };
 }
 
 /**
@@ -113,7 +141,17 @@ export function mediaInjectionPolicy({ chatKind = 'direct', directed = true, ref
       continue;
     }
     const available = capability?.strategies?.get(kind) ?? [DIRECT];
-    const strategy = configured === AUTO ? autoStrategy(available) : configured;
+    // `path` 只有在引用本身带本地路径时才成立；只有 URL 的媒体给不出可读文件。
+    const inner = ref?.ref ?? {};
+    const hasLocalPath = Boolean(inner.path || inner.file);
+    const usable = hasLocalPath ? available : available.filter((name) => name !== 'path');
+    if (configured !== AUTO && configured !== 'hint' && !PASSIVE.has(configured) && !usable.includes(configured)) {
+      // 用户点名了处理器，但它没装/不可用：说清原因，不悄悄换一条路径糊过去。
+      hint('unavailable');
+      continue;
+    }
+    const picked = chooseStrategy(configured, usable);
+    const strategy = picked.strategy;
     if (strategy === 'hint') {
       // 配置显式要提示，或此刻没有任何能处理它的组件
       hint(configured === 'hint' ? 'strategy' : 'unsupported');

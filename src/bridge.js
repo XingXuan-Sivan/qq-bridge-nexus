@@ -107,7 +107,7 @@ import { createMediaRegistry } from './media/registry.mjs';
 import { qqResolver } from './media/resolvers/qq.mjs';
 import { httpResolver } from './media/resolvers/http.mjs';
 import { materialize } from './media/materialize.mjs';
-import { capabilityOf, mediaInjectionPolicy, renderMediaHints, renderMediaFailure, renderMediaPath, renderMediaText, renderMediaUnsupported } from './media/policy.mjs';
+import { capabilityOf, mediaInjectionPolicy, renderMediaHints, renderMediaFailure, renderMediaPath, renderMediaText, renderMediaUnsupported, withoutModality } from './media/policy.mjs';
 import { dshImageRenderer } from './media/renderers/dsh.mjs';
 import { transcribeTransformer } from './media/transformers/transcribe.mjs';
 import { findRegistryPlatform, platformRegistrySnapshot, vetPlatformConfig } from './platforms/registry.mjs';
@@ -12471,7 +12471,10 @@ async function main() {
     const { registry, store } = mediaRuntime();
     const base = capabilityOf(registry, 'dsh');
     const recorded = mediaCapabilityState()[mediaCapabilityKey()];
-    const capability = recorded?.images === false ? { ...base, kinds: new Set() } : base;
+    // 学到「这个模型不收图」时只摘掉 image 模态的直投，转写与路径仍然可用。
+    const capability = recorded?.images === false
+      ? withoutModality(base, 'image', (kind) => registry.modalityOf(kind))
+      : base;
     const plan = mediaInjectionPolicy({
       chatKind: isGroupKey(key) ? 'group' : 'direct',
       directed,

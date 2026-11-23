@@ -12,6 +12,7 @@ export function dshImageRenderer() {
   return {
     agent: 'dsh',
     kinds: ['image', 'sticker', 'face'],
+    modalities: ['image'],
     available: () => true,
     limits: {
       maxItems: 20,

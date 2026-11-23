@@ -18,6 +18,7 @@ export function transcribeTransformer({ settings, fetchImpl = fetch } = {}) {
     id: 'whisper',
     kinds: ['audio'],
     strategy: 'transcribe',
+    produces: 'text',
     available: () => Boolean(String(current().endpoint ?? '').trim()),
     async run({ materialized, name } = {}) {
       const conf = current();

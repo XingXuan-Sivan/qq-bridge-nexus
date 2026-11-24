@@ -1,7 +1,7 @@
 // Windows 实机部署（v1.0.1）反馈的问题的回归测试。全部离线、假数据。
 //   ① Release ZIP 的中文文件名必须带 UTF-8 标志（否则 Windows 解压乱码 / 失败），可执行脚本保留 0755；
 //   ② 黑话研究日志：「写入 / 解析 / 未确认」分开计数，未确认时把 AI 推测打进日志（仍然不写库）；
-//   ③ 会话重置要清掉 qq_wait_for_messages 的等待租约（归一后的 key 也要清）；
+//   ③ 会话重置要清掉回合留下的延后唤醒（归一后的 key 也要清）；
 //      序列只有一份（src/session/reset.mjs），/reset 命令与控制台按钮都委托它；
 //   ④ 生成 Linux 服务文件时路径一律用 POSIX 写法（Windows 上跑也不能变成反斜杠）；
 //   ⑤ 测试与脚本里不能用 URL.pathname 当文件路径（Windows 上是 /C:/…），要用 fileURLToPath。
@@ -56,13 +56,13 @@ test('② 黑话研究日志：写入数与未确认数分开统计；未确认�
   assert.ok(!/entry\.(meaning|usage|example)\s*=/.test(skip), '未确认分支里不改词条');
 });
 
-test('③ 会话重置清掉等待租约：forgetConversationCaches 连归一后的 key 一起清；重置入口共用一份序列', () => {
+test('③ 会话重置清掉回合留下的延后唤醒：forgetConversationCaches 连归一后的 key 一起清；重置入口共用一份序列', () => {
   const src = read('src/bridge.js');
   const fc = src.slice(src.indexOf('function forgetConversationCaches(key) {'), src.indexOf('function retireSession(key) {'));
-  assert.match(fc, /activeWaits\.delete\(key\);/);
-  assert.match(fc, /activeWaits\.delete\(canonicalV2Key\(key\) \?\? key\);/);
+  assert.match(fc, /for \(const target of new Set\(\[key, canonicalV2Key\(key\) \?\? key\]\)\)/);
+  assert.match(fc, /st\.deferredWake = null;/);
   // 序列已收敛到 src/session/reset.mjs（逐桶断言在 scripts/test-session-reset.mjs），
-  // 但真实桥接必须把等待租约登记进 deps，否则序列里那一行拿到的是 undefined。
+  // 但真实桥接必须把会话级缓存清理登记进 deps，否则序列里那一行拿到的是 undefined。
   const deps = src.slice(src.indexOf('createSessionResetter({'), src.indexOf('return resetSessionImpl('));
   assert.match(deps, /^\s+forgetConversationCaches,/m, '桥接要把等待租约清理登记进重置依赖');
   assert.match(deps, /forgetRoleSeen:/, '重置要忘掉「已读人格卡」，下次唤醒重新注入');

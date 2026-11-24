@@ -17,7 +17,7 @@ export const TURN_LOG_MAX_BYTES = 8 * 1024 * 1024;
 /** 未收尾的回合最多记这么久；超过按超时结账，防止进程长期运行后无穷堆积。 */
 export const TURN_OPEN_TIMEOUT_MS = 15 * 60 * 1000;
 
-const VIA_VALUES = new Set(['turn/end', 'lease', 'superseded']);
+const VIA_VALUES = new Set(['turn/end', 'explicit', 'lease', 'superseded']);
 
 /**
  * @param {{

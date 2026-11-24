@@ -178,6 +178,8 @@ await test('malformed HTTP request targets return 400 without hanging', async (h
     },
   } });
   try {
+    // 回合契约：没有进行中的回合就没有发送许可，这里先开一轮再发。
+    h.openTurn('qq:group:456');
     await h.sendStickerV2('qq:group:456', 'fixture-sticker');
     assert.equal(body.message.find((part) => part.type === 'image').data.file, 'base64://' + image.toString('base64'));
     assert.equal(fetchLimit, 10 * 1024 * 1024, '发送表情按平台行为 behavior.sticker.maxBytes（默认 10MB）限制下载大小');
@@ -222,6 +224,8 @@ await test('malformed HTTP request targets return 400 without hanging', async (h
     }
 
     // 4) 真发一条（虚拟网关）：必须是 record 段、且 file 指向库内文件
+    // 回合契约：没有进行中的回合就没有发送许可，这里先开一轮再发。
+    h.openTurn('qq:group:456');
     const sent = await h.sendVoiceForV2('qq:group:456', 'hello.mp3', { readback: false });
     const call = h.calls.http.find((c) => c.url.endsWith('/send_group_msg'));
     assert.ok(call, '语音走 send_group_msg');
@@ -238,6 +242,7 @@ await test('malformed HTTP request targets return 400 without hanging', async (h
       const dir2 = path.join(h2.temp, 'audio');
       fs.mkdirSync(dir2, { recursive: true });
       fs.writeFileSync(path.join(dir2, 'hi.mp3'), Buffer.alloc(512, 1));
+      h2.openTurn('qq:group:456');
       const sent2 = await h2.sendVoiceForV2('qq:group:456', 'hi.mp3');
       // 注意：这些对象来自 vm realm，deepEqual 会因原型不同而失败 → 逐字段断言
       assert.equal(sent2.verification?.confirmed, true, '默认回读 get_msg 确认 record 段');
@@ -252,6 +257,7 @@ await test('malformed HTTP request targets return 400 without hanging', async (h
         const dir2b = path.join(h2b.temp, 'audio');
         fs.mkdirSync(dir2b, { recursive: true });
         fs.writeFileSync(path.join(dir2b, 'hi.mp3'), Buffer.alloc(512, 1));
+        h2b.openTurn('qq:group:456');
         const sent2b = await h2b.sendVoiceForV2('qq:group:456', 'hi.mp3', { verify: false });
         assert.equal(sent2b.verification, null, 'verify=false 时不做回读校验');
         assert.ok(!h2b.calls.http.some((c) => c.url.endsWith('/get_msg')), 'verify=false 时不发 get_msg');
@@ -273,6 +279,7 @@ await test('malformed HTTP request targets return 400 without hanging', async (h
       const dir3 = path.join(h3.temp, 'audio');
       fs.mkdirSync(dir3, { recursive: true });
       fs.writeFileSync(path.join(dir3, 'a.mp3'), Buffer.alloc(512, 1));
+      h3.openTurn('qq:group:456');
       await h3.sendVoiceForV2('qq:group:456', 'a.mp3', { readback: false });
       await assert.rejects(
         () => h3.sendVoiceForV2('qq:group:456', 'a.mp3', { readback: false }),
@@ -285,6 +292,7 @@ await test('malformed HTTP request targets return 400 without hanging', async (h
         const dir4 = path.join(h4.temp, 'audio');
         fs.mkdirSync(dir4, { recursive: true });
         fs.writeFileSync(path.join(dir4, 'a.mp3'), Buffer.alloc(512, 1));
+        h4.openTurn('qq:group:456');
         await assert.rejects(() => h4.sendVoiceForV2('qq:group:456', 'nope.mp3'), /找不到/, '不存在的音频被拒');
         // 失败没有消耗额度 → 紧接着真发一条应当成功
         const ok2 = await h4.sendVoiceForV2('qq:group:456', 'a.mp3', { readback: false });
@@ -314,6 +322,7 @@ await test('malformed HTTP request targets return 400 without hanging', async (h
       const dir7 = path.join(h7.temp, 'audio');
       fs.mkdirSync(dir7, { recursive: true });
       fs.writeFileSync(path.join(dir7, 'a.mp3'), Buffer.alloc(512, 1));
+      h7.openTurn('qq:group:456');
       const loud = await h7.sendVoiceV2('qq:group:456', path.join(dir7, 'a.mp3'), { guard: false, audit: true, audio: { volume: 2.5 } });
       assert.equal(loud.volume, 2.5, '音量倍数透传到音频处理');
       assert.equal(loud.audioMode, 'volume', 'mode 标为 volume');
@@ -373,6 +382,7 @@ await test('malformed HTTP request targets return 400 without hanging', async (h
       '相对路径穿越必须被拒绝'
     );
     // 库内的绝对路径应当仍然可用（开关的合理用途）
+    h.openTurn('qq:group:456');
     const inside = await h.sendVoiceForV2('qq:group:456', path.join(libraryDir, 'inside.mp3'), { readback: false });
     assert.equal(inside.messageId, 9001, '库内绝对路径仍可发送');
     console.log('PASS voice absolute paths stay confined to the library even when allowAbsolutePath is on');

@@ -12,7 +12,7 @@ const seqs = (messages) => Array.from(messages, (message) => message.seq);
 let failures = 0;
 let tests = 0;
 
-async function test(name, run, { observe = false } = {}) {
+async function test(name, run) {
   tests++;
   // 这些是社交层运行参数（cfg.socialV2.*），不是会话行为（behavior 四组）：
   // 行为档案层的 v2 预设已随统一会话模型删除，旧的 behavior.v2 在这里只会被拒收。
@@ -25,7 +25,7 @@ async function test(name, run, { observe = false } = {}) {
       sticker: { enabled: false },
     },
   });
-  h.cfg.socialV2.wake = { ...h.cfg.socialV2.wake, preSleepWaitEnabled: observe, preSleepWaitMs: 1000 };
+  h.cfg.socialV2.wake = { ...h.cfg.socialV2.wake };
   const st = h.getSocialV2State(KEY);
   const server = h.startConsoleServer();
   if (!server.listening) await new Promise((resolve) => server.once('listening', resolve));
@@ -78,17 +78,16 @@ await test('wake-config atomically acknowledges its displayed watermark while pr
   const result = await request('wake-config', { body: { config: ACTIVE, throughSeq: read.data.readThroughSeq } });
   assert.equal(result.status, 200);
   assert.equal(result.data.markedCount, 1);
-  assert.equal(st.wakeConfig.confirmedBy, 'set_wake_config');
+  assert.equal(st.wakeConfig.confirmedBy, 'setWakeConfig');
   assert.equal(st.wakeConfig.mode, 'active');
   assert.deepEqual(seqs(st.unread), [2]);
 });
 
-await test('invalid watermarks cannot change unread, wake config, action or observation state', async ({ st, request, append }) => {
+await test('invalid watermarks cannot change unread, wake config or action state', async ({ st, request, append }) => {
   append('protected unread');
   await request('unread');
-  st.preSleepWaitObservedAt = Date.now();
   const snapshot = () => plain({ unread: st.unread, wakeConfig: st.wakeConfig, lastActionAt: st.lastActionAt,
-    observedAt: st.preSleepWaitObservedAt, satisfiedAt: st.preSleepWaitSatisfiedAt, lastReadThroughSeq: st.lastReadThroughSeq });
+    lastReadThroughSeq: st.lastReadThroughSeq });
   for (const route of ['mark-read', 'wake-config']) {
     for (const throughSeq of [null, '1', true, -1, 1.5, Number.MAX_SAFE_INTEGER + 1, {}, []]) {
       const before = snapshot();
@@ -138,51 +137,6 @@ await test('my-recent returns an existing safe cursor without authorizing unrela
   assert.equal((await request('my-recent')).data.readThroughSeq, 1);
   assert.deepEqual(seqs(st.unread), [1]);
 });
-
-await test('combined close cannot bypass the pre-sleep observation guard', async ({ st, request, append }) => {
-  append('still discussing a normal topic');
-  const read = await request('unread');
-  const before = plain(st.wakeConfig);
-  for (const route of ['mark-read', 'wake-config']) {
-    const result = await request(route, { body: { throughSeq: read.data.readThroughSeq, config: DIVING } });
-    assert.equal(result.status, 400);
-    assert.ok(result.data.preSleepWaitRemainingMs > 0);
-    assert.deepEqual(seqs(st.unread), [1]);
-    assert.deepEqual(plain(st.wakeConfig), before);
-  }
-}, { observe: true });
-
-await test('a full quiet observation allows a single combined close', async ({ h, st, request, append }) => {
-  h.cfg.socialV2.wake.preSleepWaitMs = 100;
-  append('ordinary topic');
-  const read = await request('unread');
-  const waited = await request('wait', { body: { timeoutMs: 100, quietMs: 0 } });
-  assert.equal(waited.status, 200);
-  assert.equal(waited.data.preSleepWaitSatisfied, true);
-  assert.equal(waited.data.readThroughSeq, read.data.readThroughSeq);
-  const close = await request('wake-config', { body: { config: DIVING, throughSeq: waited.data.readThroughSeq } });
-  assert.equal(close.status, 200);
-  assert.equal(close.data.markedCount, 1);
-  assert.deepEqual(seqs(st.unread), []);
-}, { observe: true });
-
-await test('wait exposes new messages and grants only their actually observed cursor', async ({ st, request, append }) => {
-  append('message before wait');
-  await request('unread');
-  const waiting = request('wait', { body: { timeoutMs: 1000, quietMs: 0 } });
-  const timer = setTimeout(() => append('message during observation'), 60);
-  let waited;
-  try { waited = await waiting; } finally { clearTimeout(timer); }
-  assert.equal(waited.status, 200);
-  assert.equal(waited.data.arrived, true);
-  assert.equal(waited.data.preSleepWaitObserved, true);
-  assert.deepEqual(seqs(waited.data.newMessages), [2]);
-  assert.equal(waited.data.readThroughSeq, 2);
-  const close = await request('wake-config', { body: { config: DIVING, throughSeq: waited.data.readThroughSeq } });
-  assert.equal(close.status, 200);
-  assert.equal(close.data.markedCount, 2);
-  assert.deepEqual(seqs(st.unread), []);
-}, { observe: true });
 
 await test('another conversation token, pause and allowlist guards still reject combined close', async ({ h, st, request, append }) => {
   append('protected conversation');
@@ -258,49 +212,6 @@ await test('combined close respects the separate mark-read and wake-config tool 
   assert.deepEqual(seqs(st.unread), [1]);
 });
 
-await test('an in-flight wait cannot authorize new messages after its session token is retired', async ({ h, st, request, append }) => {
-  await h.ensureSession(KEY);
-  append('before wait');
-  const oldToken = st.agentToken;
-  const waiting = request('wait', { body: { timeoutMs: 1000, quietMs: 0 }, token: oldToken });
-  const timer = setTimeout(() => { h.retireSession(KEY); append('arrived after token retirement'); }, 60);
-  let result;
-  try { result = await waiting; } finally { clearTimeout(timer); }
-  assert.equal(result.status, 403);
-  assert.notEqual(st.agentToken, oldToken);
-  assert.equal(st.preSleepWaitObservedAt, 0);
-  assert.equal((await request('mark-read', { body: { throughSeq: 2 }, token: st.agentToken })).status, 400);
-}, { observe: true });
-
-await test('an in-flight wait cannot write observation into a replaced conversation state', async ({ h, st, request, append }) => {
-  append('old state');
-  const waiting = request('wait', { body: { timeoutMs: 100, quietMs: 0 } });
-  const timer = setTimeout(() => {
-    h.socialV2.conversations.delete(KEY);
-    append('new conversation state');
-  }, 60);
-  let result;
-  try { result = await waiting; } finally { clearTimeout(timer); }
-  assert.equal(result.status, 403);
-  assert.equal(st.preSleepWaitSatisfiedAt, 0);
-  const replacement = h.getSocialV2State(KEY);
-  assert.equal(replacement.preSleepWaitSatisfiedAt, 0);
-  assert.equal((await request('mark-read', { body: { throughSeq: 1 }, token: replacement.agentToken })).status, 400);
-}, { observe: true });
-
-await test('an in-flight wait rechecks access before exposing a new arrival', async ({ h, request, append }) => {
-  // 「模式许可」已随统一会话模型删除，等待期间能变的只剩准入：把被动白名单清空等价于被移出准入。
-  // 覆盖点转移到 test-admission.mjs（准入 / canEverRun）与 test-session-proactive.mjs（唤醒面）。
-  const saved = JSON.parse(JSON.stringify(h.state.defaults.passive));
-  append('before access change');
-  const waiting = request('wait', { body: { timeoutMs: 1000, quietMs: 0 } });
-  const timer = setTimeout(() => { h.state.defaults.passive = { mode: 'allow', entries: [] }; append('after access revocation'); }, 60);
-  let result;
-  try { result = await waiting; } finally { clearTimeout(timer); h.state.defaults.passive = saved; }
-  assert.equal(result.status, 403);
-  assert.equal(result.data.newMessages, undefined);
-});
-
 await test('building a budgeted snapshot preserves whole oldest messages without granting a receipt', async ({ h, st, request, append }) => {
   h.cfg.socialV2.context.wakeMessageLimit = 2;
   h.cfg.socialV2.context.wakeRecentLimit = 0;
@@ -315,29 +226,6 @@ await test('building a budgeted snapshot preserves whole oldest messages without
   assert.equal((await request('mark-read', { body: { throughSeq: 2 } })).status, 400);
   assert.deepEqual(seqs(st.unread), [1, 2, 3]);
 });
-
-await test('an in-flight wait rechecks paused, feature, tool and allowlist permissions without granting observation', async ({ h, st, request, append }) => {
-  append('unread before policy changes');
-  const savedPassive = JSON.parse(JSON.stringify(h.state.defaults.passive));
-  const cases = [
-    ['pause', () => { h.socialV2.paused = true; }, () => { h.socialV2.paused = false; }],
-    ['feature disable', () => { h.cfg.socialV2.enabled = false; }, () => { h.cfg.socialV2.enabled = true; }],
-    ['tool disable', () => { h.cfg.socialV2.tools.waitMessages = false; }, () => { h.cfg.socialV2.tools.waitMessages = true; }],
-    ['allowlist removal', () => { h.state.defaults.passive = { mode: 'allow', entries: [] }; }, () => { h.state.defaults.passive = savedPassive; }],
-  ];
-  const before = () => plain({ unread: st.unread, wakeConfig: st.wakeConfig, lastReadThroughSeq: st.lastReadThroughSeq,
-    observedAt: st.preSleepWaitObservedAt, satisfiedAt: st.preSleepWaitSatisfiedAt });
-  for (const [label, revoke, restore] of cases) {
-    const snapshot = before();
-    const waiting = request('wait', { body: { timeoutMs: 100, quietMs: 0 } });
-    const timer = setTimeout(revoke, 60);
-    let result;
-    try { result = await waiting; } finally { clearTimeout(timer); restore(); }
-    assert.equal(result.status, 403, label);
-    assert.equal(result.data.newMessages, undefined, label);
-    assert.deepEqual(before(), snapshot, `${label} cannot modify observation, unread or wake config`);
-  }
-}, { observe: true });
 
 await test('oversized first stored unread remains intact and cannot be skipped by the snapshot', async ({ h, st, request, append }) => {
   h.cfg.socialV2.context.wakeMaxChars = 500;
@@ -403,20 +291,20 @@ await test('a compact image handle still resolves after unread outlives the rece
   assert.deepEqual(h.calls.images, ['fixture-kept-image']);
 });
 
-await test('busy and rate-limited wake attempts preserve the current observation state', async ({ h, st, append }) => {
+await test('busy and rate-limited wake attempts leave unread state untouched', async ({ h, st, append }) => {
   append('already observed');
-  const setObservation = () => { st.preSleepWaitObservedAt = 123; st.preSleepWaitSatisfiedAt = 456; st.preSleepWaitAccumMs = 789; };
-  const checkObservation = () => assert.deepEqual([st.preSleepWaitObservedAt, st.preSleepWaitSatisfiedAt, st.preSleepWaitAccumMs], [123, 456, 789]);
-  setObservation();
+  st.lastActionAt = 123;
+  const snapshot = () => plain({ unread: st.unread, lastActionAt: st.lastActionAt, lastReadThroughSeq: st.lastReadThroughSeq });
+  const before = snapshot();
   h.promptQueues.set(KEY, { running: true, queue: [] });
   await h.sendWakePromptV2(KEY, 'question');
-  checkObservation();
+  assert.deepEqual(snapshot(), before, '繁忙时被拦下的唤醒不能改动未读水位');
   h.promptQueues.delete(KEY);
   h.cfg.socialV2.wake.ambientBudgetCapacity = 1;
   h.cfg.socialV2.wake.ambientRefillMs = 600000;
   st.wakePacing = { direct: { tokens: 1, at: Date.now() }, ambient: { tokens: 0, at: Date.now() } };
   await h.sendWakePromptV2(KEY, 'question');
-  checkObservation();
+  assert.deepEqual(snapshot(), before, '被限流的唤醒不能改动未读水位');
   assert.equal(h.calls.prompts.length, 0);
   if (st.ambientRetryTimer) {
     clearTimeout(st.ambientRetryTimer);
@@ -587,7 +475,6 @@ await test('an evicted unread window cannot drag the acknowledged watermark back
 await test('a plain query cannot lower the persisted watermark below what was already acknowledged', async ({ h, st, request, append }) => {
   h.cfg.socialV2.context.unreadLimit = 3;
   h.cfg.socialV2.context.inlineWakeMessages = false;
-  h.cfg.socialV2.wake.preSleepWaitEnabled = false; // isolate the cursor from the sleep gate
   for (let i = 1; i <= 3; i++) append(`seen ${i}`);
   const first = await request('unread', { query: '&limit=3&afterSeq=0' });
   assert.equal(first.data.readThroughSeq, 3);
@@ -610,7 +497,6 @@ await test('a displayed page extends the watermark across an eviction gap it can
   h.cfg.socialV2.context.unreadLimit = 4;
   h.cfg.socialV2.context.recentLimit = 100;
   h.cfg.socialV2.context.inlineWakeMessages = false;
-  h.cfg.socialV2.wake.preSleepWaitEnabled = false;
   for (let i = 1; i <= 2; i++) append(`early ${i}`);
   const early = await request('unread', { query: '&limit=2&afterSeq=0' });
   assert.equal(early.data.readThroughSeq, 2);

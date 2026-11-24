@@ -141,6 +141,7 @@ import {
 import { createTokenLedger } from './token-ledger.js';
 import { createTurnLog } from './observability/turn-log.mjs';
 import { createInbox } from './inbox/index.mjs';
+import { createTurns } from './turn/index.mjs';
 import { planDispatch } from './scheduling/dispatcher.mjs';
 import {
   loadSlang,
@@ -1372,8 +1373,6 @@ function loadConfig() {
       },
       wake: {
         defaultMode: 'diving',
-        preSleepWaitEnabled: true,      // 沉睡前强制观察窗口开关：防止 AI 聊两句就潜水
-        preSleepWaitMs: 300000,          // 默认沉睡前至少等待/观察 5 分钟（后台可调）
         recommendedDefaultInfinite: true, // 默认下一次唤醒是否无限期（true=永久潜水等条件；false=有限时长）
         sleepMinMs: 60000,
         sleepMaxMs: 0,
@@ -2486,10 +2485,6 @@ async function main() {
       }
     });
     registerCoreBlock({
-      id: 'core-reply-rhythm', label: '首回复节奏', slot: 'situation', priority: 180,
-      render: (ctx) => ctx.replyText || ''
-    });
-    registerCoreBlock({
       id: 'core-state', label: '此刻状态', slot: 'situation', priority: 190,
       render: (ctx) => ctx.statusText || ''
     });
@@ -2513,10 +2508,6 @@ async function main() {
     registerCoreBlock({
       id: 'core-participation', label: '参与度', slot: 'situation', priority: 230, maxChars: CORE_PARTICIPATION_MAX_CHARS,
       render: (ctx) => ctx.participationText || ''
-    });
-    registerCoreBlock({
-      id: 'core-pre-sleep', label: '沉睡前强制等待', slot: 'situation', priority: 240,
-      render: (ctx) => ctx.preSleepText || ''
     });
 
     // —— 这次为什么被叫醒、接下来做什么（action）——
@@ -2556,7 +2547,7 @@ async function main() {
     // —— 回合收尾提醒（reminder）：另一套短提示词，不参与唤醒拼装 ——
     registerCoreBlock({
       id: 'core-reminder', label: '收尾提醒', slot: 'action', priority: 100, profiles: ['reminder'],
-      render: (ctx) => `【提醒】你还没有完成回合收尾。请调用 conversation_state（op=set_wake_config） 设置下一次唤醒条件（例如继续潜水多久、@/名字/关键词/提问/概率/指定成员等），或者调用 conversation_state（op=mark_read） 表示你看过且决定不接。这是为了防止你忘记收尾后进入“永眠”。注意：设置潜水前先用 read_messages（op=wait_for_messages）(timeoutMs=${ctx.preSleepMs}) 完成沉睡前观察；等待期间有人说话时查看 newMessages，判断不需要你参与即可收尾。`
+      render: () => `【提醒】你还没有完成回合收尾。请调用 conversation_state（op=turn_finish） 交回本回合的去向：说了话写 terminal="replied"；看过了决定不说写 terminal="silent"；现在不说、稍后要回来说 terminal="deferred" 并写 until:"quiet:300s"。没有去向的回合会被按超时结账，别让它悬着。`
     });
 
     corePromptBlocks.setOverrides(cfg.promptBlocks, { perBlockDefault: cfg.limits?.promptBlocks?.perBlockDefault ?? 0 });
@@ -3775,15 +3766,6 @@ async function main() {
   const pendingSendToolCalls = new Map(); // sessionId -> Set<callId>：等待 tool/result 的发送类调用
   // 防“忘记设置唤醒条件”：key -> 当前是否等待 AI 处理唤醒回合 / 本回合已更新唤醒配置 / 连续未设置次数
   const pendingWakeKeys = new Set();
-  // key -> 开始等待的时间戳（带租约）：正在执行 read_messages（op=wait_for_messages） 长轮询的会话，防止同一会话并发挂起。
-  // 存时间戳而不是单纯放进 Set，是因为 handler 中间任何异常都会跳过 finishWait ——
-  // 那样这个 key 会被永远 429 掉（DSH 的 fetch 不会主动断开连接，req 'close' 也不会触发）。
-  const activeWaits = new Map();
-  /**
-   * 单次等待的租约上限：正常等待最长 = timeout 预算 + 静默窗口 + 5s 余量，
-   * 这里给足余量；超过就认为上一次是异常退出留下的残留，允许新的等待接管。
-   */
-  const ACTIVE_WAIT_LEASE_MS = 15 * 60 * 1000;
   /**
    * 回合判忙租约：只要 `turn/start` 的结束信号（turn/end）丢了，会话就会**永久**判忙，
    * 之后所有唤醒只进 pendingWakeReasons、QQ 上表现为「它不理我了」，只能重启（issue #11/#23/#26/#19）。
@@ -4891,6 +4873,81 @@ async function main() {
     if (!event.actor.id) event.actor.id = 'unknown';
     return event;
   }
+  /**
+   * 回合契约（逻辑在 src/turn/index.mjs）：一个会话同一时刻只有一个回合，
+   * 结账时必须给出一个去向。超时兜底也走同一条 onSettle，别处不再单独释放回合。
+   */
+  const turns = createTurns({
+    onSettle: (turn) => settleTurnV2(turn),
+    onError: (e) => log(`⚠️ 回合收敛回调失败：${e?.message ?? e}`),
+  });
+
+  /** sessionId → 会话 key：工具活动只带 sessionId，回合按 key 记账。 */
+  function keyOfSessionV2(sessionId) {
+    if (!sessionId) return null;
+    for (const [key, sid] of sessions) if (sid === sessionId) return key;
+    return null;
+  }
+
+  /**
+   * 回合结账：写台账、推进已读到水位、按 deferred 排一次延后唤醒，最后交出这一轮的占用。
+   * 所有收尾来源（模型显式收尾、平台 turn-end、超时兜底）都从这里出去。
+   */
+  function settleTurnV2(turn) {
+    if (!turn) return;
+    const { key, sessionId } = turn;
+    // 台账的 via 只收 turn/end / explicit / lease / superseded；收尾来源要先归一，
+    // 事后才能分清「谁收的尾」（模型显式收尾、平台回合结束、超时兜底、被下一轮顶掉）。
+    const via = turn.via === 'turn/end' ? 'turn/end'
+      : turn.via === 'superseded' ? 'superseded'
+        : turn.via === 'explicit' ? 'explicit' : 'lease';
+    turnLog.finish(sessionId, { terminal: turn.terminal, via });
+    if (Number.isSafeInteger(turn.readThroughSeq) && turn.readThroughSeq > 0) {
+      try {
+        inboxLog.advanceTo(key, turn.readThroughSeq);
+      } catch (error) {
+        log(`⚠️ 入站事件流推进水位失败（不影响收尾）：${error?.message ?? error}`);
+      }
+    }
+    if (turn.deferred) armDeferredWakeV2(key, turn.deferred);
+    pendingWakeKeys.delete(key);
+    disarmPendingWakeLease(key);
+    // 台账超时只说明这一轮没动静，不代表平台那一轮已经结束：这时撤掉出站许可，
+    // 模型下一次发言就会被拒。许可留给平台 turn-end、显式收尾或准入自己的 TTL。
+    if (turn.via !== 'inactivity' && turn.via !== 'deadline') releaseTurn(key);
+    // 交代清楚去向就把「没交代」的计数清零；超时兜底的回合留着计数，连续失约才提醒。
+    if (turn.terminal !== 'timeout' && turn.terminal !== 'unknown') wakeConfigMissCount.delete(key);
+  }
+
+  /**
+   * 延后唤醒：回合记成 deferred 时排一个内核定时器，到点按 resume 叫醒。
+   * 只活在内存里——重启后回合本身已经不存在，不该再凭一份旧承诺把模型叫起来。
+   */
+  function armDeferredWakeV2(key, deferred) {
+    const st = socialV2.conversations.get(key);
+    if (!st) return;
+    clearDeferredWakeV2(key);
+    st.deferredWake = { untilAt: deferred.untilAt, onEvent: deferred.onEvent };
+    const delay = Math.max(0, deferred.untilAt - Date.now());
+    st.deferredWakeTimer = setTimeout(() => {
+      st.deferredWakeTimer = null;
+      st.deferredWake = null;
+      scheduleWakeV2(key, 'resume');
+    }, delay);
+    st.deferredWakeTimer.unref?.();
+  }
+
+  /** 有人直接找过来（@/引用/点名）时，延后唤醒就作废：人已经到眼前了，不必再等定时器。 */
+  function clearDeferredWakeV2(key) {
+    const st = socialV2.conversations.get(key);
+    if (!st) return;
+    if (st.deferredWakeTimer) {
+      clearTimeout(st.deferredWakeTimer);
+      st.deferredWakeTimer = null;
+    }
+    st.deferredWake = null;
+  }
+
   /** 完整的表情块（与唤醒提示里原来那段一致；关掉表情体系或不附带时为空）。 */
   function stickerBlockTextV2(key) {
     const sticker = behaviorOf(key).sticker;
@@ -5220,14 +5277,21 @@ async function main() {
    */
   function forgetConversationCaches(key) {
     lastSendFailed.delete(key);
-    activeWaits.delete(key);
-    // 等待租约按归一后的 key 记账（前导零写法归一到同一个会话），两种写法都要清
-    activeWaits.delete(canonicalV2Key(key) ?? key);
     slangSubmitTimes.delete(key);
     feedbackTimes.delete(key);
     wakeConfigMissCount.delete(key);
     wakeConfigUpdatedKeys.delete(key);
     markReadCalledKeys.delete(key);
+    // 延后唤醒是回合自己许下的约定，会话重置/退役后必须先撤掉，否则旧定时器到点还会叫醒新会话。
+    for (const target of new Set([key, canonicalV2Key(key) ?? key])) {
+      const st = socialV2.conversations.get(target);
+      if (!st) continue;
+      if (st.deferredWakeTimer) {
+        clearTimeout(st.deferredWakeTimer);
+        st.deferredWakeTimer = null;
+      }
+      st.deferredWake = null;
+    }
     // 节奏记账跟着会话一起清：退役 / 重置后的新会话不该继承旧的 cooldown 与在场窗口。
     const paceHost = socialV2.conversations.get(canonicalV2Key(key) ?? key) ?? socialV2.conversations.get(key);
     if (paceHost) resetPace(paceHost);
@@ -8815,7 +8879,7 @@ async function main() {
           const roleLine = roleName ? `【当前角色】${roleName}（完整角色卡请调用 admin（op=get_prompt） 查看）\n\n` : '';
           // 必须带会话令牌，否则 AI 调用任何 MCP 状态/发送工具都会被拒。
           const tokenLine = `【会话令牌】${getSocialV2State(key).agentToken}（调用状态/发送工具时请在参数中带上此令牌）\n\n`;
-          const promptText = `${roleLine}${tokenLine}【后台控制端提醒】（来自控制台/管理端，不是群友消息）\n${message}\n\n这是后台给你的引导或提醒，请据此调整你的行为。绝对不要复述、转发或原样发送这条后台提醒，也不要发送其中的会话令牌；它只用于你内部调整行为。如果需要在群里发言，请使用发送工具（send（op=send_message） / send（op=reply））；不需要发言就用 conversation_state（op=mark_read） 或 conversation_state（op=set_wake_config） 收尾。`;
+          const promptText = `${roleLine}${tokenLine}【后台控制端提醒】（来自控制台/管理端，不是群友消息）\n${message}\n\n这是后台给你的引导或提醒，请据此调整你的行为。绝对不要复述、转发或原样发送这条后台提醒，也不要发送其中的会话令牌；它只用于你内部调整行为。如果需要在群里发言，请使用发送工具（send（op=send_message） / send（op=reply））；不需要发言就用 conversation_state（op=turn_finish） 交代去向（terminal="silent"）。`;
           let sessionId = null;
           let popSilent = null;
           try {
@@ -9056,7 +9120,7 @@ async function main() {
             forgetAgentToken(key);
             socialV2.conversations.delete(key);
             seenForwardIds.delete(key);
-            forgetConversationCaches(key); // 含 read_messages（op=wait_for_messages） 的等待租约
+            forgetConversationCaches(key);
           }
           saveState();
           pendingWakeKeys.clear();
@@ -9162,7 +9226,6 @@ async function main() {
               wait: behaviorOf(key).wait,
             },
             enabledTools,
-            replyTiming: replyTimingV2(st, key),
             unreadCount: st.unread.length,
             recentCount: st.recentMessages.length,
             currentWakeConfig: st.wakeConfig,
@@ -9236,40 +9299,66 @@ async function main() {
           if (!key) { sendJson({ ok: false, error: 'key 不能为空' }, 400); return; }
           if (req.headers['x-agent-token'] && !agentTokenOk(key, req.headers['x-agent-token'])) { sendJson({ ok: false, error: 'agent token 无效' }, 403); return; }
           if (req.headers['x-agent-token'] && !v2SessionAllowed(key)) { sendJson({ ok: false, error: '目标不在当前模式允许范围内' }, 403); return; }
-          if (req.headers['x-agent-token'] && !v2ToolEnabled('markRead')) { sendJson({ ok: false, error: '工具未启用：conversation_state（op=mark_read）' }, 403); return; }
+          if (req.headers['x-agent-token'] && !v2ToolEnabled('markRead')) { sendJson({ ok: false, error: '工具未启用：标记已读' }, 403); return; }
           const st = getSocialV2State(key);
           // 注意：不带 throughSeq 的调用会清空全部未读，这是**有意保留的兼容语义**
           // （旧 preset 与「没有水位」的收尾调用；见 acknowledgeMessagesV2 的注释与
           // test-token-economy 的 legacy 用例）。当前 preset 会明确要求带上 readThroughSeq 水位。
           const throughSeq = requestedReadThroughSeqV2(st, body, !!req.headers['x-agent-token']);
-          // 如果当前已经是“潜水”唤醒配置，且最近还有对话/刚被唤醒，不允许用 mark_read 直接回到潜水；
-          // 必须先等够沉睡前观察窗口，避免“聊两句又去潜水”。
-          if (isSleepingConfigV2(st.wakeConfig, behaviorOf(key).wake) && preSleepWaitBlockedV2(st)) {
-            const preSleepMs = Math.max(0, Number(cfg.socialV2?.wake?.preSleepWaitMs) || 300000);
-            const remaining = Math.max(0, preSleepMs - ((st.lastIncomingAt || 0) ? Date.now() - st.lastIncomingAt : 0));
-            const remainMin = Math.ceil(remaining / 60000);
-            sendJson({
-              ok: false,
-              error: `还不能通过 conversation_state（op=mark_read） 直接回到潜水：还需等待约 ${remainMin} 分钟无新消息，或调用 read_messages（op=wait_for_messages）(timeoutMs=${preSleepMs}) 完成一次沉睡前观察。如果等待期间有人发新消息，请先查看返回的 newMessages；判断不需要你参与就可以直接收尾沉睡，若你参与了则需下次再等观察窗口。`,
-              preSleepWaitMs: preSleepMs,
-              preSleepWaitRemainingMs: remaining
-            }, 400);
-            return;
-          }
           const markedCount = acknowledgeMessagesV2(st, throughSeq);
           st.lastActionAt = Date.now();
           st.wakeConfig.noActionCount = 0;
-          // 防止“有限潜水被 timeout 唤醒后 sleepUntil 被清空、又 mark_read 收尾”导致无定时器无触发条件的静默态。
+          // 防止“有限潜水被 timeout 唤醒后 sleepUntil 被清空、又确认已读收尾”导致无定时器无触发条件的静默态。
           if (!st.wakeConfig.infinite && !st.wakeConfig.sleepUntil) {
             st.wakeConfig.infinite = true;
           }
           ensureWakeableV2(st, { key });
           st.wakeConfig.confirmedAt = Date.now();
-          st.wakeConfig.confirmedBy = 'mark_read';
+          st.wakeConfig.confirmedBy = 'markRead';
           markReadCalledKeys.add(key);
           saveSocialV2State();
           log(`[wake] 控制台/工具标记 ${key} 未读已读：${markedCount} 条，已确认下一次唤醒配置`);
           sendJson({ ok: true, key, markedCount, unreadCount: st.unread.length, readThroughSeq: readThroughSeqV2(st), wakeGuaranteed: wakeSafetyFor(key, st).guaranteed, wakeSafety: wakeSafetyFor(key, st), wake: behaviorOf(key).wake, wakeConfig: st.wakeConfig });
+          return;
+        }
+        if (req.method === 'POST' && url.pathname === '/api/socialV2/turn-finish') {
+          const body = await readBody();
+          const key = apiKey(body.key);
+          if (!key) { sendJson({ ok: false, error: 'key 不能为空' }, 400); return; }
+          if (req.headers['x-agent-token'] && !agentTokenOk(key, req.headers['x-agent-token'])) { sendJson({ ok: false, error: 'agent token 无效' }, 403); return; }
+          if (req.headers['x-agent-token'] && !v2SessionAllowed(key)) { sendJson({ ok: false, error: '目标不在当前模式允许范围内' }, 403); return; }
+          if (req.headers['x-agent-token'] && !v2ToolEnabled('turnFinish')) { sendJson({ ok: false, error: '工具未启用：收尾' }, 403); return; }
+          const terminal = String(body.terminal ?? '').trim();
+          if (!['replied', 'silent', 'deferred'].includes(terminal)) {
+            sendJson({ ok: false, error: 'terminal 必须是 replied（说了话）、silent（看过不说）或 deferred（稍后再说）' }, 400);
+            return;
+          }
+          const st = getSocialV2State(key);
+          // readThroughSeq 只认已经展示给模型的连续水位；不传就不推进，不替模型猜。
+          let readThroughSeq = null;
+          if (body.readThroughSeq !== undefined && body.readThroughSeq !== null) {
+            try {
+              readThroughSeq = requestedReadThroughSeqV2(st, { throughSeq: body.readThroughSeq }, !!req.headers['x-agent-token']);
+            } catch (error) {
+              sendJson({ ok: false, error: error?.message ?? String(error) }, error?.statusCode ?? 400);
+              return;
+            }
+          }
+          const record = turns.finish(key, { terminal, readThroughSeq, until: body.until ?? null, onEvent: body.onEvent ?? null });
+          if (!record) { sendJson({ ok: false, error: '当前没有进行中的回合' }, 409); return; }
+          if (readThroughSeq !== null) acknowledgeMessagesV2(st, readThroughSeq);
+          st.lastActionAt = Date.now();
+          st.wakeConfig.noActionCount = 0;
+          ensureWakeableV2(st, { key });
+          saveSocialV2State();
+          log(`[turn] ${key} 回合收尾：${record.terminal}${record.deferred ? `（延后 ${Math.max(0, Math.round((record.deferred.untilAt - Date.now()) / 1000))} 秒）` : ''}`);
+          sendJson({
+            ok: true,
+            key,
+            terminal: record.terminal,
+            readThroughSeq: readThroughSeqV2(st),
+            deferred: record.deferred ? { untilAt: record.deferred.untilAt, onEvent: record.deferred.onEvent } : null
+          });
           return;
         }
         if (req.method === 'POST' && url.pathname === '/api/socialV2/wake-config') {
@@ -9278,7 +9367,7 @@ async function main() {
           if (!key) { sendJson({ ok: false, error: 'key 不能为空' }, 400); return; }
           if (req.headers['x-agent-token'] && !agentTokenOk(key, req.headers['x-agent-token'])) { sendJson({ ok: false, error: 'agent token 无效' }, 403); return; }
           if (req.headers['x-agent-token'] && !v2SessionAllowed(key)) { sendJson({ ok: false, error: '目标不在当前模式允许范围内' }, 403); return; }
-          if (req.headers['x-agent-token'] && !v2ToolEnabled('setWakeConfig')) { sendJson({ ok: false, error: '工具未启用：conversation_state（op=set_wake_config）' }, 403); return; }
+          if (req.headers['x-agent-token'] && !v2ToolEnabled('setWakeConfig')) { sendJson({ ok: false, error: '工具未启用：调整唤醒配置' }, 403); return; }
           const st = getSocialV2State(key);
           const throughSeq = requestedReadThroughSeqV2(st, body, !!req.headers['x-agent-token']);
           // Preserve the deployed behavior: with markRead disabled, update wake configuration only.
@@ -9376,34 +9465,16 @@ async function main() {
               return;
             }
           }
-          // 沉睡前强制观察窗口：除非对方明确结束、或已经安静/等待足够时间，否则不允许 AI 聊两句就设置潜水。
-          // 控制台是人在操作，不受这条「AI 自律」约束（否则详情页改唤醒永远被拦）。
-          if (isSleepingConfigV2(next, effectiveWake) && preSleepWaitBlockedV2(st) && req.headers['x-agent-token']) {
-            const preSleepMs = Math.max(0, Number(cfg.socialV2?.wake?.preSleepWaitMs) || 300000);
-            const remaining = Math.max(0, preSleepMs - ((st.lastIncomingAt || 0) ? Date.now() - st.lastIncomingAt : 0));
-            const remainMin = Math.ceil(remaining / 60000);
-            sendJson({
-              ok: false,
-              error: `还不能立刻设置潜水/下一次唤醒：还需等待约 ${remainMin} 分钟无新消息，或调用 read_messages（op=wait_for_messages）(timeoutMs=${preSleepMs}) 完成一次沉睡前观察。如果等待期间有人发新消息，请先查看返回的 newMessages；判断不需要你参与就可以直接设置并沉睡，若你参与了则需下次再等观察窗口。`,
-              preSleepWaitMs: preSleepMs,
-              preSleepWaitRemainingMs: remaining
-            }, 400);
-            return;
-          }
           const markedCount = acknowledgeOnClose ? acknowledgeMessagesV2(st, throughSeq) : 0;
           st.wakeConfig = next;
           st.wakeConfig.lastWakeAt = st.wakeConfig.lastWakeAt || 0;
           st.wakeConfig.wakeCount = st.wakeConfig.wakeCount || 0;
           st.wakeConfig.noActionCount = 0;
           st.wakeConfig.confirmedAt = Date.now();
-          st.wakeConfig.confirmedBy = 'set_wake_config';
+          st.wakeConfig.confirmedBy = 'setWakeConfig';
           // 行为覆盖写回会话档案（state.profiles[key].behavior.wake），随 saveState 持久化。
           if (nextBehavior !== previousBehavior) stored.behavior = nextBehavior;
           st.lastActionAt = Date.now();
-          // 已成功设置下一次唤醒：本轮沉睡前观察标记作废，下次想再睡需重新走 5 分钟观察。
-          st.preSleepWaitSatisfiedAt = 0;
-          st.preSleepWaitObservedAt = 0;
-          st.preSleepWaitAccumMs = 0;
           saveSocialV2State();
           wakeConfigUpdatedKeys.add(key);
           wakeConfigMissCount.delete(key);
@@ -9872,9 +9943,6 @@ async function main() {
             });
             const recentLimit = Number(cfg.socialV2?.context?.recentLimit) || 100;
             if (st.recentMessages.length > recentLimit) st.recentMessages.splice(0, st.recentMessages.length - recentLimit);
-            st.preSleepWaitSatisfiedAt = 0;
-            st.preSleepWaitObservedAt = 0;
-            st.preSleepWaitAccumMs = 0;
             saveSocialV2State();
             log(`[wake] 工具拍一拍 ${key}${kind === 'group' ? ' -> ' + targetUserId : ''}`);
             appendActivity(`${key} [wake] 工具拍一拍${kind === 'group' ? ' -> ' + targetUserId : ''}`);
@@ -10312,9 +10380,6 @@ async function main() {
             st.lastAiReplyAt = now;
             st.lastActionAt = now;
             st.wakeConfig.noActionCount = 0;
-            st.preSleepWaitSatisfiedAt = 0;
-            st.preSleepWaitObservedAt = 0;
-            st.preSleepWaitAccumMs = 0;
             saveSocialV2State();
             scheduleReplyCheckV2(key);
             log(`[sticker] 工具发送表情 ${key}: ${sent.entry?.id || stickerId}`);
@@ -10539,186 +10604,6 @@ async function main() {
           } catch (error) {
             sendJson({ ok: false, error: `修改备注失败：${error?.message ?? error}` }, 500);
           }
-          return;
-        }
-        if (req.method === 'POST' && url.pathname === '/api/socialV2/wait') {
-          const body = await readBody();
-          const key = apiKey(body.key);
-          if (!key) { sendJson({ ok: false, error: 'key 不能为空' }, 400); return; }
-          if (body.purpose !== undefined && !['messages', 'reply'].includes(body.purpose)) {
-            sendJson({ ok: false, error: 'purpose 必须是 messages（等后续消息）或 reply（回复前短静默）' }, 400);
-            return;
-          }
-          const replyWait = body.purpose === 'reply';
-          if (req.headers['x-agent-token'] && !agentTokenOk(key, req.headers['x-agent-token'])) { sendJson({ ok: false, error: 'agent token 无效' }, 403); return; }
-          if (req.headers['x-agent-token'] && !v2SessionAllowed(key)) { sendJson({ ok: false, error: '目标不在当前模式允许范围内' }, 403); return; }
-          if (req.headers['x-agent-token'] && !v2ToolEnabled('waitMessages')) { sendJson({ ok: false, error: '工具未启用：read_messages（op=wait_for_messages）' }, 403); return; }
-          if (socialV2.paused) {
-            const st = getSocialV2State(key);
-            sendJson({ ok: true, key, paused: true, arrived: false, timeout: false, waitedMs: 0, newMessages: [], readThroughSeq: readThroughSeqV2(st), unreadCount: st.unread.length });
-            return;
-          }
-          const waitPolicy = behaviorOf(key).wait;
-          const minNew = Math.max(1, Math.round(Number(body.minNewMessages) || 1));
-          const defaultMs = Number(waitPolicy.defaultMs) || 30000;
-          const minMs = Math.max(100, Number(waitPolicy.minMs) || 5000);
-          const maxMs = Math.max(minMs, Number(waitPolicy.maxMs) || 600000);
-          const timeoutMs = Math.min(maxMs, Math.max(minMs, Math.round(Number(body.timeoutMs) || defaultMs)));
-          const st = getSocialV2State(key);
-          // 同一会话只允许一个长轮询等待，避免并发挂起耗尽 HTTP handler。
-          // 租约按**归一后的** key 记账：前导零写法与规范写法是同一个会话，
-          // 用原始 key 会给出两个租约槽（同一会话并发多个 5~10 分钟等待、互相踩水位）。
-          // 租约过期则视为残留（handler 异常退出没清干净），允许接管而不是永久 429。
-          const leaseKey = canonicalV2Key(key) ?? key;
-          if (activeWaits.has(leaseKey) && Date.now() - activeWaits.get(leaseKey) < ACTIVE_WAIT_LEASE_MS) {
-            sendJson({ ok: false, error: '该会话已有一个等待中的 read_messages（op=wait_for_messages），请等待它结束' }, 429);
-            return;
-          }
-          const leaseStamp = Date.now();
-          activeWaits.set(leaseKey, leaseStamp);
-          // 只由「自己那一份租约」负责删除：超时接管后，旧等待结束时不能把新租约删掉。
-          const finishWait = () => { if (activeWaits.get(leaseKey) === leaseStamp) activeWaits.delete(leaseKey); };
-          req.on('close', finishWait);
-          // 响应关闭也兜底清租约：handler 中途抛错时由外层 catch 回一个 JSON，
-          // 那条路径不会经过下面的 finishWait()，会留下 15 分钟的假 429。
-          res.on('close', finishWait);
-          const minQuietAfterNewMs = Number.isFinite(Number(waitPolicy.minQuietAfterNewMs)) ? Math.max(0, Number(waitPolicy.minQuietAfterNewMs)) : 10000;
-          const suggestedQuietMs = Math.max(suggestQuietMsV2(st, key), minQuietAfterNewMs);
-          const rawQuietMs = body.quietMs != null ? Number(body.quietMs) : suggestedQuietMs;
-          // 收到新消息后至少再等 minQuietAfterNewMs（默认 10 秒），防止抢话；
-          // 即使 AI 传了 quietMs=0，也会被抬升到最小静默窗口。
-          // 同时给 quietMs 加上限，避免被模型/群友诱导导致 HTTP handler 长时间挂起。
-          const maxQuietMs = Math.max(minQuietAfterNewMs, Math.min(120000, Number(waitPolicy.maxMs) || 600000));
-          const quietMs = Math.min(maxQuietMs, Math.max(minQuietAfterNewMs, Math.round(rawQuietMs) || 0));
-          clearPendingBatchV2(st);
-          cancelReplyCheckV2(key); // AI 正在主动等待，取消回复检查定时器避免重复唤醒
-          // A reply wait must also include messages received while the model
-          // was reading/thinking after its snapshot, before this HTTP request.
-          const requestSeq = st.lastUnreadSeq || 0;
-          const baseline = replyWait && (v2ToolEnabled('getUnread') || v2ToolEnabled('getRecent')) ? readThroughSeqV2(st) : requestSeq;
-          const start = Date.now();
-          let arrived = false;
-          let lastNewAt = 0;
-          let aborted = false;
-          req.on('close', () => { aborted = true; });
-          if (replyWait) {
-            const incomingAt = () => {
-              const value = Number(st.lastIncomingAt);
-              return Number.isFinite(value) && value > 0 ? Math.min(value, Date.now()) : start;
-            };
-            lastNewAt = incomingAt();
-            let observedSeq = st.lastUnreadSeq || 0;
-            // Batch delay and model reading time already count towards quiet.
-            // New arrivals restart quiet, but timeoutMs remains a hard budget.
-            while (!aborted && Date.now() - start < timeoutMs) {
-              if ((st.lastUnreadSeq || 0) !== observedSeq) {
-                observedSeq = st.lastUnreadSeq || 0;
-                lastNewAt = incomingAt();
-              }
-              const remaining = quietMs - (Date.now() - lastNewAt);
-              if (remaining <= 0) break;
-              await sleep(Math.max(1, Math.min(100, remaining, timeoutMs - (Date.now() - start))));
-            }
-            // A message may arrive during the final sleep, exactly at timeout.
-            // Its timestamp must still invalidate the previous quiet window.
-            lastNewAt = incomingAt();
-            arrived = (st.lastUnreadSeq || 0) > baseline;
-          } else while (Date.now() - start < timeoutMs && !aborted) {
-            let nowSeq = st.lastUnreadSeq || 0;
-            if (nowSeq - baseline >= minNew) {
-              arrived = true;
-              lastNewAt = Date.now();
-              // 已等到新消息：继续等到“最后一条新消息之后 quietMs 内不再有新消息”再返回。
-              // 这里不再受原始 timeoutMs 限制，确保对方可能连续发消息时不会抢话。
-              while (Date.now() - lastNewAt < quietMs && Date.now() - start < timeoutMs + maxQuietMs + 5000 && !aborted) {
-                if ((st.lastUnreadSeq || 0) > nowSeq) {
-                  nowSeq = st.lastUnreadSeq || 0;
-                  lastNewAt = Date.now();
-                }
-                await sleep(200);
-              }
-              break;
-            }
-            await sleep(300);
-          }
-          const waitedMs = Date.now() - start;
-          if (socialV2.conversations.get(canonicalV2Key(key)) !== st ||
-              (req.headers['x-agent-token'] && (socialV2.paused || cfg.socialV2?.enabled === false
-                || !agentTokenOk(key, req.headers['x-agent-token']) || !v2SessionAllowed(key) || !v2ToolEnabled('waitMessages')))) {
-            finishWait();
-            sendJson({ ok: false, error: '等待期间会话已重置或权限已变化，请重新读取会话' }, 403);
-            return;
-          }
-          const preSleepWaitMs = Math.max(0, Number(cfg.socialV2?.wake?.preSleepWaitMs) || 300000);
-          const preSleepRemainingMs = preSleepWaitBlockedV2(st)
-            ? Math.max(0, preSleepWaitMs - ((st.lastIncomingAt || 0) ? Date.now() - st.lastIncomingAt : 0))
-            : 0;
-          const quiet = (replyWait || (arrived && quietMs > 0)) && (Date.now() - lastNewAt >= quietMs);
-          // 判断这次等待是否是“沉睡前观察尝试”：AI 明确请求等满观察窗口（默认 5 分钟）。
-          // 只有这种尝试里等到新消息，才会把“已观察并看到新消息”标记下来，允许 AI 看过新消息后直接决定不参与并沉睡。
-          const preSleepAttempt = !replyWait && timeoutMs >= preSleepWaitMs;
-          // 只有“没等到新消息且总时长达到观察窗口”或“最后一条新消息之后安静满了观察窗口”才算满足沉睡前等待；
-          // 不能因为总时长到了但最后一条消息才刚过 10 秒就误判满足。
-          const preSleepSatisfiedNow = !replyWait && (!arrived
-            ? waitedMs >= preSleepWaitMs
-            : (quiet && (Date.now() - lastNewAt) >= preSleepWaitMs));
-          if (preSleepSatisfiedNow) {
-            st.preSleepWaitSatisfiedAt = Date.now();
-            st.preSleepWaitObservedAt = 0;
-            st.preSleepWaitAccumMs = 0;
-          } else if (!replyWait && !arrived) {
-            // 短等待不累计：必须单次等满观察窗口（或实际安静时间已足够时由 preSleepWaitBlockedV2 放行）
-            st.preSleepWaitAccumMs = 0;
-          } else if (!replyWait) {
-            // 等待期间有新消息：
-            // - 如果这是一次 5 分钟沉睡前观察尝试，则标记“已观察”，AI 看过 newMessages 后可自行决定是否参与；
-            // - 否则只清空累计，不算完成沉睡前观察。
-            if (preSleepAttempt) {
-              st.preSleepWaitObservedAt = Date.now();
-            }
-            st.preSleepWaitAccumMs = 0;
-          }
-          if (!replyWait) saveSocialV2State();
-          // Each buffer is governed by its own tool switch: the unread buffer by
-          // getUnread, the recent buffer by getRecent. A disabled switch must not leak
-          // through either newMessages or the watermark, so the buffer is dropped
-          // before arrival is judged -- not filtered afterwards.
-          const history = replyWait
-            ? [...(v2ToolEnabled('getUnread') ? st.unread : []),
-              ...(v2ToolEnabled('getRecent') ? st.recentMessages : [])]
-            : (Array.isArray(st.recentMessages) ? st.recentMessages : []);
-          const pending = [...new Map(history
-            .filter((m) => m && !m.isSelf && (m.seq || 0) > baseline)
-            .map((m) => [m.seq, m])).values()].sort((a, b) => a.seq - b.seq);
-          // `arrived` is recomputed against what this request may actually hand over,
-          // so a suppressed buffer cannot report an arrival it is not allowed to show.
-          const newMessages = replyWait ? pending : (arrived ? pending : []);
-          const readThroughSeq = req.headers['x-agent-token'] ? noteModelMessagesV2(st, newMessages) : readThroughSeqV2(st);
-          const lastNew = newMessages.length ? newMessages[newMessages.length - 1]
-            : replyWait ? [...st.recentMessages].reverse().find((m) => m && !m.isSelf) : null;
-          const lastMessageUnfinished = lastNew ? looksLikeUnfinished(String(lastNew.tail || lastNew.plain || lastNew.text || '')) : false;
-          finishWait();
-          sendJson({
-            ok: true,
-            key,
-            purpose: replyWait ? 'reply' : 'messages',
-            arrived,
-            quiet,
-            quietMs,
-            suggestedQuietMs,
-            speakerLikelyDone: quiet,
-            lastMessageUnfinished,
-            timeout: replyWait ? !quiet : !arrived || (quietMs > 0 && !quiet && Date.now() - start >= timeoutMs),
-            waitedMs,
-            preSleepWaitSatisfied: preSleepSatisfiedNow,
-            preSleepWaitObserved: !replyWait && !!st.preSleepWaitObservedAt,
-            // A reply check has no sleep countdown; showing one here suggests
-            // the model should complete sleep observation before its first reply.
-            ...(!replyWait ? { preSleepWaitMs, preSleepWaitRemainingMs: preSleepRemainingMs } : {}),
-            newMessages,
-            readThroughSeq,
-            unreadCount: st.unread.length
-          });
           return;
         }
         if (req.method === 'POST' && url.pathname === '/api/socialV2/check-send') {
@@ -12984,28 +12869,6 @@ async function main() {
     return !ext.isOwnerPrivateKey(key);
   }
 
-  // 许可与回合同寿：投递开始签发，回合结束后静默 5 秒作废，期间每次成功出站都把计时器推后，
-  // 免得模型在回合里连发几条时被半路掐断。
-  const grantQuietTimers = new Map();
-  const GRANT_QUIET_MS = 5000;
-
-  function releaseTurnWhenIdle(key, ms = GRANT_QUIET_MS) {
-    if (!key) return;
-    const prev = grantQuietTimers.get(key);
-    if (prev) clearTimeout(prev);
-    const timer = setTimeout(() => {
-      grantQuietTimers.delete(key);
-      releaseTurn(key);
-    }, ms);
-    timer.unref?.();
-    grantQuietTimers.set(key, timer);
-  }
-
-  function noteSendActivity(key) {
-    if (!key || !grantQuietTimers.has(key)) return;
-    releaseTurnWhenIdle(key);
-  }
-
   function sendAllowed(key, target = key) {
     const session = apiKey(key);
     const destination = apiKey(target);
@@ -13016,8 +12879,6 @@ async function main() {
     const result = checkSend(currentGrant(session), destination);
     if (!result.ok) {
       log(`[admission] 拒绝发送 ${key} code=${result.code}${destination !== session ? ` target=${destination}` : ''}`);
-    } else {
-      noteSendActivity(session);
     }
     return result.ok;
   }
@@ -13567,7 +13428,7 @@ async function main() {
   }
 
   // 把“仍使用默认唤醒配置”的会话刷新为当前推荐/默认参数。
-  // 只有 confirmedBy === 'default' 的会话才会被刷新；AI 或管理员显式设置过的（set_wake_config / mark_read）不会被覆盖。
+  // 只有 confirmedBy === 'default' 的会话才会被刷新；模型或管理员显式改过唤醒配置的不会被覆盖。
   function refreshDefaultWakeConfigV2(st) {
     if (!st || !st.wakeConfig) return false;
     if (st.wakeConfig.confirmedBy !== 'default') return false;
@@ -13594,42 +13455,12 @@ async function main() {
     return changed;
   }
 
-  // 沉睡前强制观察窗口：防止 AI 聊两句就立刻潜水。
-  // 新规则：每次设置潜水/下一次唤醒前，AI 必须先进入一次“沉睡前观察”（read_messages（op=wait_for_messages）(timeoutMs=preSleepWaitMs)）。
-  // - 观察期间没人说话 → 可以设置唤醒并沉睡（preSleepWaitSatisfiedAt）。
-  // - 观察期间有人发了新消息 → 等待工具会把新消息带回给 AI（preSleepWaitObservedAt）；
-  //   AI 看过新消息后若判断没必要参与，可以直接沉睡；若参与了（发送/拍一拍），则下次想睡需重新观察。
-  const EXPLICIT_END_RE = /(?:不聊了|不说了|晚安|睡了|先睡了|下了|先下了|拜拜|再见|走了|先走|撤了|去忙|忙了|下次再聊|下次聊|散了吧|结束|就到这|先这样|就这样吧|886|88|睡觉了|下班了|去洗澡|去吃饭了)/i;
-
-  function hasExplicitEndV2(st) {
-    const recent = Array.isArray(st?.recentMessages) ? st.recentMessages : [];
-    const last = [...recent].reverse().find((m) => m && !m.isSelf);
-    if (!last) return false;
-    return EXPLICIT_END_RE.test(String(last.tail || last.plain || last.text || ''));
-  }
-
   // 是否处于「沉睡/潜水」只由睡眠租约的 mode 与行为链的 anyMessage 决定；
   // 唤醒条件已经统一进 behavior.wake，wakeConfig 里不再有 triggers。
   function isSleepingConfigV2(wc, wake) {
     if (!wc) return false;
     if (wc.mode === 'active' || wake?.anyMessage === true) return false;
-    return true; // diving 且不是 anyMessage 都视为“沉睡/潜水”，需要先观察
-  }
-
-  function preSleepWaitBlockedV2(st) {
-    if (!st) return false;
-    const w = cfg.socialV2?.wake ?? {};
-    if (w.preSleepWaitEnabled === false) return false;
-    if (hasExplicitEndV2(st)) return false;
-    const waitMs = Math.max(0, Number(w.preSleepWaitMs) || 300000);
-    const now = Date.now();
-    // 已经连续安静满观察窗口：可以直接设置潜水。
-    if ((st.lastIncomingAt || 0) && now - st.lastIncomingAt >= waitMs) return false;
-    // 已经完整等过观察窗口且之后没有新消息：放行。
-    if (st.preSleepWaitSatisfiedAt && (!st.lastIncomingAt || st.lastIncomingAt <= st.preSleepWaitSatisfiedAt)) return false;
-    // 已经做过一次沉睡前观察（可能等到了新消息并已把新消息返回给 AI），只要 AI 之后没有参与、也没有更新的消息，就允许直接沉睡。
-    if (st.preSleepWaitObservedAt && (!st.lastIncomingAt || st.lastIncomingAt <= st.preSleepWaitObservedAt)) return false;
-    return true;
+    return true; // diving 且不是 anyMessage 都视为“沉睡/潜水”
   }
 
   // 可唤醒性只看「行为链」（会话覆盖 → platform.yml 的 behavior 段 → 内核默认）：
@@ -13705,9 +13536,6 @@ async function main() {
         sleepTimer: null,
         replyCheckTimer: null,
         lastIncomingAt: 0,
-        preSleepWaitSatisfiedAt: 0,
-        preSleepWaitObservedAt: 0,
-        preSleepWaitAccumMs: 0,
         lastUnreadSeq: 0,
         lastReadThroughSeq: 0,
         modelSeenSeqs: new Set()
@@ -13796,9 +13624,6 @@ async function main() {
             sleepTimer: null,
             replyCheckTimer: null,
             lastIncomingAt: Number(val.lastIncomingAt) || 0,
-            preSleepWaitSatisfiedAt: Number(val.preSleepWaitSatisfiedAt) || 0,
-            preSleepWaitObservedAt: Number(val.preSleepWaitObservedAt) || 0,
-            preSleepWaitAccumMs: Number(val.preSleepWaitAccumMs) || 0,
             lastUnreadSeq: Number(val.lastUnreadSeq) || 0,
             lastReadThroughSeq: Number.isSafeInteger(val.lastReadThroughSeq) && val.lastReadThroughSeq >= 0
               ? Math.min(val.lastReadThroughSeq, Number(val.lastUnreadSeq) || 0) : 0,
@@ -13878,9 +13703,6 @@ async function main() {
           sendTimes: st.sendTimes.slice(-500),
           stickerCollectTimes: Array.isArray(st.stickerCollectTimes) ? st.stickerCollectTimes.slice(-500) : [],
           lastIncomingAt: st.lastIncomingAt || 0,
-          preSleepWaitSatisfiedAt: st.preSleepWaitSatisfiedAt || 0,
-          preSleepWaitObservedAt: st.preSleepWaitObservedAt || 0,
-          preSleepWaitAccumMs: st.preSleepWaitAccumMs || 0,
           lastUnreadSeq: st.lastUnreadSeq || 0,
           lastReadThroughSeq: st.lastReadThroughSeq || 0,
           pace: st.pace && typeof st.pace === 'object' ? st.pace : null,
@@ -14206,20 +14028,6 @@ async function main() {
     }
     const burstText = fiveMinOthers.length ? `；近5分钟群聊 ${fiveMinOthers.length} 条${activeSenders ? `/${activeSenders}人` : ''}` : '';
     return `【参与度参考】你最近 1 小时发言 ${aiCount} 次，群友发言 ${otherCount} 条${burstText}。${hint}`;
-  }
-
-  function suggestQuietMsV2(st, key) {
-    const configured = Number(behaviorOf(key).wait.quietMs);
-    const defaultMs = Number.isFinite(configured) ? Math.max(0, configured) : 8000;
-    if (!st) return defaultMs;
-    const recent = Array.isArray(st.recentMessages) ? st.recentMessages : [];
-    const last = [...recent].reverse().find((m) => m && !m.isSelf);
-    if (!last) return defaultMs;
-    const text = String(last.tail || last.plain || last.text || '').trim();
-    if (looksLikeUnfinished(text)) return 12000;
-    const burst = recent.filter((m) => m && !m.isSelf && Date.now() - Number(m.time || 0) < 15000).length;
-    if (burst >= 3) return 12000;
-    return defaultMs;
   }
 
   loadSocialV2State();
@@ -14732,6 +14540,9 @@ async function main() {
       tier: opts.wakeReason ? tierOf(opts.wakeReason) : '',
       promptChars: modelText.length,
     });
+    // 回合开账（契约层）：被受理的投递才开回合；同会话若还有上一轮没结账，
+    // createTurns 会先把它按「去向不明」结掉，不会两个回合同时改同一份状态。
+    turns.open(key, { sessionId, reason: opts.wakeReason ?? '', tier: opts.wakeReason ? tierOf(opts.wakeReason) : '' });
     if (behavior.delivery.ack && opts.wakeReason && !opts.silent) {
       try { await sendToQQ(key, String(behavior.delivery.ack)); }
       catch (error) { log(`⚠️ 回执发送失败 ${key}：${error?.message ?? error}`); }
@@ -15322,9 +15133,6 @@ async function main() {
     };
     st.lastUnreadSeq = msg.seq;
     st.lastIncomingAt = Date.now();
-    st.preSleepWaitSatisfiedAt = 0; // 有新消息进来，之前的“沉睡前已等待/已观察”作废
-    st.preSleepWaitObservedAt = 0;
-    st.preSleepWaitAccumMs = 0;
     st.recentMessages.push(msg);
     if (st.recentMessages.length > recentLimit) st.recentMessages.splice(0, st.recentMessages.length - recentLimit);
     st.unread.push(msg);
@@ -15336,6 +15144,8 @@ async function main() {
     }
     const lowerPlain = String(plainContent ?? textContent ?? '');
     localMemory.touch({ key, text: lowerPlain });
+    // 有人直接找过来（点名 / @ / 引用自己）时，延后唤醒作废：人已经在眼前，不必再等定时器。
+    if (st.deferredWake && (extra.direct === true || msg.quoteTargetIsSelf)) clearDeferredWakeV2(key);
     saveSocialV2State();
   }
 
@@ -15371,9 +15181,6 @@ async function main() {
     };
     st.lastUnreadSeq = msg.seq;
     st.lastIncomingAt = Date.now();
-    st.preSleepWaitSatisfiedAt = 0;
-    st.preSleepWaitObservedAt = 0;
-    st.preSleepWaitAccumMs = 0;
     st.recentMessages.push(msg);
     if (st.recentMessages.length > recentLimit) st.recentMessages.splice(0, st.recentMessages.length - recentLimit);
     st.unread.push(msg);
@@ -15404,10 +15211,6 @@ async function main() {
       });
     }
     if (st.recentMessages.length > recentLimit) st.recentMessages.splice(0, st.recentMessages.length - recentLimit);
-    // AI 实际发言/参与了，说明这轮选择“继续回复”，沉睡前观察状态作废；下次想睡需重新走 5 分钟等待。
-    st.preSleepWaitSatisfiedAt = 0;
-    st.preSleepWaitObservedAt = 0;
-    st.preSleepWaitAccumMs = 0;
     saveSocialV2State();
   }
 
@@ -15444,6 +15247,8 @@ async function main() {
   const appendToolLogFile = createCappedLogger(TOOL_LOG_FILE, 2000);
 
   function appendToolLog(entry) {
+    // 有工具在动说明回合还活着：把「静默太久」的计时往后推（没有回合时是空操作）。
+    if (entry?.key) turns.touch(entry.key);
     try {
       const safeEntry = { ...entry };
       if (typeof safeEntry.error === 'string') safeEntry.error = redactSensitiveText(safeEntry.error);
@@ -15666,17 +15471,6 @@ async function main() {
     return packet;
   }
 
-  function replyTimingV2(st, key) {
-    const waitPolicy = behaviorOf(key).wait;
-    const minimum = Number(waitPolicy.minQuietAfterNewMs);
-    const minQuietMs = Number.isFinite(minimum) ? Math.max(0, minimum) : 10000;
-    const maxQuietMs = Math.max(minQuietMs, Math.min(120000, Number(waitPolicy.maxMs) || 600000));
-    const quietMs = Math.min(maxQuietMs, Math.max(minQuietMs, Math.round(suggestQuietMsV2(st, key)) || 0));
-    const value = Number(st.lastIncomingAt);
-    const elapsedMs = Number.isFinite(value) && value > 0 ? Math.max(0, Date.now() - value) : 0;
-    return { purpose: 'reply', quietMs, remainingQuietMs: Math.max(0, quietMs - elapsedMs) };
-  }
-
   // 管理员托付（方案 C）：只要目标群会话有待处理的托付，任何原因的唤醒都会带上它；
   // 托付在最终投递时才取走（见 deliverPrompt 里的 ownerRelayStore.take）。
   /** 这个会话当前角色卡（二代注入的那份文字）的指纹。各会话可以用不同的卡，按会话各算各的。 */
@@ -15821,20 +15615,26 @@ async function main() {
    * 正文归 core-snapshot 块，这里只负责把快照对象序列化成那段话。
    */
   function wakeSnapshotBlock(snapshot) {
-    const readTail = '收尾只确认你已处理的 readThroughSeq（本地 seq，非 QQ messageId），传给 conversation_state（op=mark_read） 或 conversation_state（op=set_wake_config） 的 throughSeq；新到消息留待处理。';
+    const readTail = '收尾时把已处理到的 readThroughSeq（本地 seq，非 QQ messageId）交给 conversation_state（op=turn_finish）；没处理完的消息留到下一轮。';
     // 只报条数与水位：正文内联被关掉时，模型按需自己取。
     if (snapshot.messages.length === 0 && (snapshot.recent?.length ?? 0) === 0) {
       return `【本次消息快照】未读 ${snapshot.unreadCount} 条本次未内联；partial=true 时用 read_messages（op=get_unread_messages）(afterSeq=${snapshot.readThroughSeq}) 读取。${readTail}`;
     }
-    return `【本次消息快照】\n${JSON.stringify(snapshot)}\n以上消息已提供，无需重复查询；partial=true 时用 read_messages（op=get_unread_messages）(afterSeq=readThroughSeq) 继续读取。先处理当前消息；回复前如需确认后续补充，用 read_messages（op=wait_for_messages）(purpose="reply") 补足短静默，已安静够久会立即返回，不要先长等。${readTail}`;
+    return `【本次消息快照】\n${JSON.stringify(snapshot)}\n以上消息已提供，无需重复查询；partial=true 时用 read_messages（op=get_unread_messages）(afterSeq=readThroughSeq) 继续读取。先处理当前消息。${readTail}`;
   }
+
+  /**
+   * 回合收尾的统一话术：每轮都必须交回一个去向，直接挂在各唤醒分支末尾。
+   * 三个去向与 conversation_state（op=turn_finish） 的参数一一对应。
+   */
+  const TURN_FINISH_HINT = '收尾时调用 conversation_state（op=turn_finish） 交回本回合的去向：说了话写 terminal="replied"；看过了决定不说写 terminal="silent"；现在不说、稍后要回来说 terminal="deferred" 并写 until:"quiet:300s"（安静满 5 分钟再叫醒你；再加 onEvent:"directed" 就只在被点名时叫醒）。';
 
   /**
    * 本次唤醒的「这次要做什么」：按原因给一段，没匹配到就给默认那段。
    * 两段分开返回，是为了让它们各自成为可开关的块（core-wake-task / core-action），
    * 又不会在拼装时同时出现。
    */
-  function wakeTaskTextFor(key, reason, preSleepMs) {
+  function wakeTaskTextFor(key, reason) {
     if (reason === 'bootstrap') {
       // 人格卡已经由唤醒提示的 core-persona-refresh 块整段给出时，就不必再让 AI 去读一遍；
       // 没挂卡时换成「去看角色」，不要凭空说「已给出」（两种写法都保留 admin（op=get_prompt） 这个入口）。
@@ -15842,74 +15642,80 @@ async function main() {
         ? '角色卡已经在上文完整给出，不用再读；请调用 admin（op=get_prompt） 看推荐值、可用工具和当前状态；'
         : '请先调用 admin（op=get_prompt） 查看角色、推荐值、可用工具和状态；';
       return {
-        branch: `【引导唤醒】你已接入 QQ 会话 ${key}。\n当前是二代仿真模式：你的文本输出不会自动发送到 QQ，所有发言必须通过工具完成。\n${cardLine}有待回应的消息先按首回复节奏处理，最后才用 conversation_state（op=set_wake_config） 设置你希望如何被唤醒。`,
+        branch: `【引导唤醒】你已接入 QQ 会话 ${key}。\n当前是二代仿真模式：你的文本输出不会自动发送到 QQ，所有发言必须通过工具完成。\n${cardLine}有待回应的消息先按正常节奏处理。\n${TURN_FINISH_HINT}`,
+        fallback: ''
+      };
+    }
+    if (reason === 'resume') {
+      return {
+        branch: `【唤醒】${key}\n原因：上一轮你把这回合记成延后，约好的时间到了。\n先看这段时间有没有新消息，再决定这一轮回不回、要不要再延后。\n${TURN_FINISH_HINT}`,
         fallback: ''
       };
     }
     if (reason === 'timeout') {
       return {
-        branch: `【唤醒】${key}\n原因：你设置的有限潜水时间已到；在你规定的时间内没有任何一项条件被触发，只是因为时间到了所以你被唤醒。\n你可以查看消息，或继续设置新的唤醒条件。`,
+        branch: `【唤醒】${key}\n原因：有限潜水时间已到，这期间没有任何触发条件被命中。\n你可以查看消息，再决定这一轮回不回。\n${TURN_FINISH_HINT}`,
         fallback: ''
       };
     }
     if (reason === 'replyCheck') {
       return {
-        branch: `【回复检查】${key}\n原因：你刚刚发送过消息，现在回来检查是否有人回复。\n已有回复时先看消息，需要短静默就用 read_messages（op=wait_for_messages）(purpose="reply") 判断对方是否说完；如果没人回你，不用硬补一句，但也不要立刻潜水——先调用 read_messages（op=wait_for_messages）(timeoutMs=${preSleepMs}) 完成沉睡前观察：没人说话可收尾；有人说话则查看 newMessages，不需要你参与也可直接收尾（conversation_state（op=mark_read） 或 conversation_state（op=set_wake_config））。`,
+        branch: `【回复检查】${key}\n原因：你刚刚发送过消息，现在回来检查是否有人回复。\n有人回你就正常接；没人回你，也不用硬补一句。\n${TURN_FINISH_HINT}`,
         fallback: ''
       };
     }
     if (reason === 'idle') {
       return {
-        branch: `【冷场主动】${key}\n原因：群里已经安静了一段时间，这是一次你可以主动冒泡的机会。\n优先主动开个话题、追问上次没聊完的事、分享一个刚想到的想法；如果一时想不到，可以用 mcp__web-search-safe__web_search 搜一下当前热点/时事/网络热梗，再结合记忆里的群友兴趣挑一个自然角度。只要内容自然，就大胆开口；如果实在没话想说，再安静收尾（conversation_state（op=mark_read） 或 conversation_state（op=set_wake_config））。`,
+        branch: `【冷场主动】${key}\n原因：群里已经安静了一段时间，这是一次你可以主动冒泡的机会。\n优先主动开个话题、追问上次没聊完的事、分享一个刚想到的想法；如果一时想不到，可以用 mcp__web-search-safe__web_search 搜一下当前热点/时事/网络热梗，再结合记忆里的群友兴趣挑一个自然角度。只要内容自然，就大胆开口；实在没话想说，安静收尾也行。\n${TURN_FINISH_HINT}`,
         fallback: ''
       };
     }
     if (String(reason).startsWith('memberJoin')) {
       const category = String(reason).split(':')[1] || '';
       return {
-        branch: `【唤醒】${key}\n原因：有人加入了本会话（见未读里的 [加入] 事件）。\n${joinWakeInstruction(category)}\n看完再决定：想打招呼就自然说一句；不想就安静收尾（conversation_state（op=mark_read） 或 conversation_state（op=set_wake_config））。`,
+        branch: `【唤醒】${key}\n原因：有人加入了本会话（见未读里的 [加入] 事件）。\n${joinWakeInstruction(category)}\n看完再决定：想打招呼就自然说一句；不想说就安静收尾。\n${TURN_FINISH_HINT}`,
         fallback: ''
       };
     }
     if (reason === 'roleRefresh') {
       return {
-        branch: `【唤醒】${key}\n原因：管理员更新了你的角色卡（见最上面的【角色卡已更新】）。这次唤醒主要是让你读到新卡。\n看一眼未读：有该回的就按新卡的语气自然地回；没有就直接安静收尾（conversation_state（op=mark_read） 或 conversation_state（op=set_wake_config））。不要为了换卡专门发言，也不要提起换卡这件事。`,
+        branch: `【唤醒】${key}\n原因：管理员更新了你的角色卡（见最上面的【角色卡已更新】）。这次唤醒主要是让你读到新卡。\n看一眼未读：有该回的就按新卡的语气自然地回；没有就直接安静收尾。不要为了换卡专门发言，也不要提起换卡这件事。\n${TURN_FINISH_HINT}`,
         fallback: ''
       };
     }
     if (reason === 'silenceEnded') {
       return {
-        branch: `【唤醒】${key}\n原因：定时静默刚结束；静默期间有人直接找过你（@、叫名字、提问、拍一拍或私聊），消息都在未读里。\n先看未读，挑仍然值得回应的自然地回；已经过去很久、话题早就变了的不用硬接。`,
+        branch: `【唤醒】${key}\n原因：定时静默刚结束；静默期间有人直接找过你（@、叫名字、提问、拍一拍或私聊），消息都在未读里。\n先看未读，挑仍然值得回应的自然地回；已经过去很久、话题早就变了的不用硬接。\n${TURN_FINISH_HINT}`,
         fallback: ''
       };
     }
     if (reason === 'scheduled') {
       return {
-        branch: `【唤醒】${key}\n原因：管理员事先登记的定时任务到点了（见文末【定时任务】）。\n先看看会话里此刻的情况，再用发送工具自然地完成它；完成后照常收尾（conversation_state（op=mark_read） / conversation_state（op=set_wake_config））。`,
+        branch: `【唤醒】${key}\n原因：管理员事先登记的定时任务到点了（见文末【定时任务】）。\n先看看会话里此刻的情况，再用发送工具自然地完成它。\n${TURN_FINISH_HINT}`,
         fallback: ''
       };
     }
     if (reason === 'ownerRelay') {
       return {
-        branch: `【唤醒】${key}\n原因：管理员在私聊里托付你在本会话做一件事（见文末【管理员托付】）。\n先看看会话里此刻在聊什么，再决定怎么开口最自然。`,
+        branch: `【唤醒】${key}\n原因：管理员在私聊里托付你在本会话做一件事（见文末【管理员托付】）。\n先看看会话里此刻在聊什么，再决定怎么开口最自然。\n${TURN_FINISH_HINT}`,
         fallback: ''
       };
     }
     if (reason === 'backlog') {
       return {
-        branch: `【补看积压】${key}\n原因：无人点名，只是消息积压到阈值，补一次看。\n看一眼即可，不必接话；不接就照常收尾（conversation_state（op=mark_read） 或 conversation_state（op=set_wake_config））。`,
+        branch: `【补看积压】${key}\n原因：无人点名，只是消息积压到阈值，补一次看。\n看一眼即可，不必接话。\n${TURN_FINISH_HINT}`,
         fallback: ''
       };
     }
     if (reason === 'poke') {
       return {
-        branch: `【唤醒】${key}\n原因：有人拍了一拍（可能拍了你，也可能拍了别人）。\n先看未读/最近消息里的 [拍一拍] 事件：如果是拍你，可以自然回应一句，也可以用 act（op=send_poke） 回一个拍一拍；如果是拍别人，觉得有趣也可以接梗。除了回应，偶尔也可以主动戳一下正在聊的人/熟人，像真人手贱/提醒/逗一下，但别频繁。不想接就安静收尾（conversation_state（op=mark_read） 或 conversation_state（op=set_wake_config））。`,
+        branch: `【唤醒】${key}\n原因：有人拍了一拍（可能拍了你，也可能拍了别人）。\n先看未读/最近消息里的 [拍一拍] 事件：如果是拍你，可以自然回应一句，也可以用 act（op=send_poke） 回一个拍一拍；如果是拍别人，觉得有趣也可以接梗。除了回应，偶尔也可以主动戳一下正在聊的人/熟人，像真人手贱/提醒/逗一下，但别频繁。不想接就安静收尾。\n${TURN_FINISH_HINT}`,
         fallback: ''
       };
     }
     return {
       branch: '',
-      fallback: `【唤醒】${key}\n原因：${reason}\n【行动前】先判断：群里在聊什么？热闹还是冷清？有没有人直接找你？对方说完了吗？你有没有真正想说的？\n如果群聊正热但没人叫你，可以插一句有趣的/相关的，插不上再看情况潜水；不要一上来就划走。\n【引用：只在必要时用】只有你这条消息指向的人或消息并非最新一条别人的消息，或者你连续的几句话中不同消息指代的是不同的消息或人时，才用 send（op=reply） 或 send（op=send_message） 的 replyToMessageId 指向具体那条；其他情况不要引用，别让对方猜。\n你可以调用工具查看未读消息、人设、状态，自行决定是否发言；决定潜水前必须按上面的【沉睡前强制等待】先等够观察窗口。`
+      fallback: `【唤醒】${key}\n原因：${reason}\n【行动前】先判断：群里在聊什么？热闹还是冷清？有没有人直接找你？对方说完了吗？你有没有真正想说的？\n如果群聊正热但没人叫你，可以插一句有趣的/相关的，插不上再看情况潜水；不要一上来就划走。\n【引用：只在必要时用】只有你这条消息指向的人或消息并非最新一条别人的消息，或者你连续的几句话中不同消息指代的是不同的消息或人时，才用 send（op=reply） 或 send（op=send_message） 的 replyToMessageId 指向具体那条；其他情况不要引用，别让对方猜。\n你可以调用工具查看未读消息、人设、状态，自行决定这一轮是否发言。\n${TURN_FINISH_HINT}`
     };
   }
 
@@ -15927,8 +15733,6 @@ async function main() {
 
     const roleName = roleInjectEnabled ? currentRoleName(key) : null;
     const st = getSocialV2State(key);
-    const preSleepMs = Math.max(0, Number(cfg.socialV2?.wake?.preSleepWaitMs) || 300000);
-    const replyTiming = replyTimingV2(st, key);
 
     // v0.3.0 在场人物：只注入本轮未读/最近消息里出现的人，并在注入时按共享策略过滤可见范围。
     const presentIds = [...(st.unread || []), ...(st.recentMessages || []).slice(-6)]
@@ -15970,7 +15774,6 @@ async function main() {
       key,
       reason,
       blockPlan,
-      preSleepMs,
       safetyText,
       platformPrompt: platformPromptTextFor(key, blockPlan?.platform),
       behaviorPrompt: behaviorPromptTextFor(key, blockPlan?.behavior),
@@ -15983,11 +15786,9 @@ async function main() {
       memoryQuery: memoryQueryV2(st),
       peopleText: ext.peopleBlockFor(key, presentIds),
       participationText: formatParticipationV2(st),
-      replyText: `【首回复节奏】先处理已有消息，完整的问题及时回答。需要确认对方是否继续补充时，用 read_messages（op=wait_for_messages）(purpose="reply", quietMs=${replyTiming.quietMs})；从最后来信计时，合批和读提示词的耗时也算，目前还差约 ${Math.ceil(replyTiming.remainingQuietMs / 1000)} 秒静默。已安静够久可直接回，工具也会立即返回并补上思考期间的新消息。只有明确没说完、你确实要等下文时，才用普通 messages 长等待。`,
       statusText: `【此刻状态】${statusBits.join('；')}`,
       wakeText: `【当前唤醒】${wcMode}，${wcTime}${wcTriggers.length ? `；触发：${wcTriggers.join('/')}` : ''}`,
-      preSleepText: `【沉睡前强制等待】这是决定潜水收尾时的步骤，不是首回复的前置条件。除非对方明确说“不聊了/晚安/下了/拜拜”等结束语，否则每次设置潜水/下一次唤醒前，必须先调用 read_messages（op=wait_for_messages）(timeoutMs=${preSleepMs}) 完成一次沉睡前观察；回复前 purpose="reply" 的短静默不能代替这次完整观察。若 ${Math.round(preSleepMs / 60000)} 分钟内没人说话，返回 preSleepWaitSatisfied=true，可以设置下一次唤醒并沉睡；若期间有人发新消息，先查看返回的 newMessages——判断不需要你参与就可以直接沉睡，若你选择参与回复，则下次想睡时需要重新等待观察窗口。如果返回里带 preSleepWaitRemainingMs，就按剩余时间继续等待。`,
-      wakeTask: wakeTaskTextFor(key, reason, preSleepMs),
+      wakeTask: wakeTaskTextFor(key, reason),
       // 前情提要：角色卡换了 / 令牌抄错过 / 断线期间补收了消息。
       roleRefreshText: roleRefreshBlockV2(key),
       tokenNoticeText: tokenNotice ? tokenNoticeBlock(tokenNotice) : '',
@@ -16007,7 +15808,6 @@ async function main() {
       roleName: roleInjectEnabled ? currentRoleName(key) : null,
       identityText: selfIdentityTextV2(),
       agentToken: st.agentToken,
-      preSleepMs: Math.max(0, Number(cfg.socialV2?.wake?.preSleepWaitMs) || 300000),
       safetyText: safetyPromptFor(key),
     }).text;
   }
@@ -16035,7 +15835,7 @@ async function main() {
     const wakeCtx = wakePromptCtx(key, reason, previewBlockPlan(key));
     let ctx;
     if (profile === 'reminder') {
-      ctx = { roleName: wakeCtx.roleName, identityText: wakeCtx.identityText, agentToken: wakeCtx.agentToken, preSleepMs: wakeCtx.preSleepMs };
+      ctx = { roleName: wakeCtx.roleName, identityText: wakeCtx.identityText, agentToken: wakeCtx.agentToken };
     } else if (profile === 'context') {
       ctx = { nowText: `【当前时间】${new Date().toLocaleString('zh-CN', { hour12: false })}（${Intl.DateTimeFormat().resolvedOptions().timeZone}）`, slangText: cfg.slang?.enabled === false ? '' : buildSlangContext(slangEntries, cfg.slang?.injectMax ?? 8) };
     } else {
@@ -16150,9 +15950,6 @@ async function main() {
     }
     // Only a real new wake resets observation; skipped/busy candidates must
     // preserve the current turn's progress through its required wait window.
-    st.preSleepWaitSatisfiedAt = 0;
-    st.preSleepWaitObservedAt = 0;
-    st.preSleepWaitAccumMs = 0;
     cancelReplyCheckV2(key); // 本次唤醒已接管，清理仍在排队的回复检查
     // 无论提前唤醒还是超时唤醒，都清理有限潜水定时器与 sleepUntil，避免状态残留/重复唤醒
     const prevSleepUntil = st.wakeConfig.sleepUntil;
@@ -16303,6 +16100,8 @@ async function main() {
     anyMessage: 50,
     scheduled: 92,
     replyCheck: 40,
+    // 延后唤醒是模型自己许下的「稍后回来」，比超时/冷场更该被听见。
+    resume: 35,
     timeout: 30,
     idle: 20,
     roleRefresh: 25,
@@ -16319,7 +16118,7 @@ async function main() {
   // 与「未读消息」无关的唤醒原因（定时器/引导）。这些原因在会话繁忙时被暂存后，
   // 不能用「unread 里还有没有对应 seq」来判断是否还要补发 —— 那一轮很可能已经把
   // 未读全部标读了，结果就是 timeout 定时器被静默丢掉、会话停在无定时器的静默态。
-  const TIMER_WAKE_REASONS = new Set(['timeout', 'replyCheck', 'idle', 'bootstrap', 'admin', 'scheduled', 'silenceEnded', 'roleRefresh']);
+  const TIMER_WAKE_REASONS = new Set(['timeout', 'resume', 'replyCheck', 'idle', 'bootstrap', 'admin', 'scheduled', 'silenceEnded', 'roleRefresh']);
   function isTimerWakeReason(reason) {
     return TIMER_WAKE_REASONS.has(String(reason ?? '').split(':')[0]);
   }
@@ -16658,6 +16457,11 @@ async function main() {
       clearTimeout(st.idleTimer);
       st.idleTimer = null;
     }
+    if (st.deferredWakeTimer) {
+      clearTimeout(st.deferredWakeTimer);
+      st.deferredWakeTimer = null;
+    }
+    st.deferredWake = null;
     st.pendingAmbient = null;
     if (Array.isArray(st.pendingWakeReasons)) st.pendingWakeReasons.length = 0;
   }
@@ -17697,14 +17501,24 @@ async function main() {
             // collector 生命周期见 trackTurnEvent()：只为 turn-start 建、空壳 turn-end 即清。
             const { ended } = trackTurnEvent(event.sessionId, event);
             if (ended) {
-              // 回合台账收尾：结束信号来自平台 turn-end，`via` 据此标成 turn/end。
-              turnLog.finish(event.sessionId, {
-                terminal: ended.reason.kind === 'completed' ? 'completed'
-                  : (ended.reason.kind === 'error' ? 'failed' : 'aborted'),
-                via: 'turn/end',
-              });
-              // 无行动兜底：普通唤醒回合若既没发消息、也没 mark_read / set_wake_config，
-              // 则累计 noActionCount；达到阈值后自动重置 WakeConfig，避免 AI 卡死。
+              // 平台 turn-end：这一轮已经结束。还挂着的回合在这里按「说了话 / 出错」结掉，
+              // 台账与占用都交给 settleTurnV2 收口。
+              const unsettledTurn = key ? turns.get(key) : null;
+              if (key) {
+                if (unsettledTurn) {
+                  // 这一轮发过言就是 replied，从头到尾没出声就是 silent——模型没有显式收尾时按事实结账；
+                  // 台账、水位与出站许可都由 settleTurnV2 一并收口，这里不再重复释放。
+                  turns.settleByEvent(key, {
+                    terminal: ended.reason.kind === 'error' ? 'failed'
+                      : (sendToolSucceededSessions.has(event.sessionId) ? 'replied' : 'silent')
+                  });
+                } else {
+                  // 模型自己收过尾了，平台 turn-end 只需要撤回剩下的出站许可。
+                  releaseTurn(key);
+                }
+              }
+              // 无行动兜底：普通唤醒回合若既没发消息、也没有任何工具动作，
+              // 则累计 noActionCount；达到阈值后自动重置唤醒配置，避免 AI 卡死。
               const silentQueueNow = social.silentTurns.get(event.sessionId) ?? [];
               const isSilentTurn = silentQueueNow.length > 0;
               if (key && !isSilentTurn) {
@@ -17734,8 +17548,6 @@ async function main() {
               }
               v2TurnStartAt.delete(event.sessionId);
               collectors.delete(event.sessionId);
-              // 回合真正结束：许可进入静默窗口，收尾的自动转发/分条发送还会把窗口往后推。
-              if (key) releaseTurnWhenIdle(key);
               turnLeaseNoted.delete(event.sessionId);
               const sendToolSucceeded = sendToolSucceededSessions.has(event.sessionId);
               sendToolSucceededSessions.delete(event.sessionId);
@@ -17753,40 +17565,29 @@ async function main() {
                 log(`摘要投喂 turn 结束，静默 (${key})`);
                 continue;
               }
-              // 防遗忘：每次唤醒回合结束时，若 AI 没有调用 conversation_state（op=set_wake_config） 设置下一次唤醒条件，
-              // 则发送提醒；连续未设置达到上限后重置为默认唤醒配置。静默/后台提醒回合已在上方 continue，不触发。
-              if (pendingWakeKeys.has(key)) {
-                pendingWakeKeys.delete(key);
-                disarmPendingWakeLease(key);
-                if (wakeConfigUpdatedKeys.has(key) || markReadCalledKeys.has(key)) {
-                  ensureWakeableV2(getSocialV2State(key), { key });
-                  wakeConfigUpdatedKeys.delete(key);
-                  markReadCalledKeys.delete(key);
-                  wakeConfigMissCount.delete(key);
-                } else {
-                  const currentMiss = (wakeConfigMissCount.get(key) ?? 0) + 1;
-                  const maxReminders = Number(cfg.socialV2?.wake?.maxWakeConfigReminders) || 2;
-                  if (currentMiss < maxReminders) {
-                    wakeConfigMissCount.set(key, currentMiss);
-                    pendingWakeKeys.add(key);
-                    armPendingWakeLease(key);
-                    deliverPrompt(key, buildWakeReminderPromptV2(key), { operator: true }).then((result) => {
-                      if (result && result.ok === false) {
-                        pendingWakeKeys.delete(key);
-                        disarmPendingWakeLease(key);
-                      }
-                    }).catch((error) => {
+              // 回合没有交代去向：模型既没发消息、也没调 conversation_state（op=turn_finish），
+              // 就结束了一轮。先提醒它把去向补上；连续失约达到上限就停手，交给回合契约按超时结账。
+              if (key && unsettledTurn) {
+                const currentMiss = (wakeConfigMissCount.get(key) ?? 0) + 1;
+                const maxReminders = Number(cfg.socialV2?.wake?.maxWakeConfigReminders) || 2;
+                if (currentMiss < maxReminders) {
+                  wakeConfigMissCount.set(key, currentMiss);
+                  pendingWakeKeys.add(key);
+                  armPendingWakeLease(key);
+                  deliverPrompt(key, buildWakeReminderPromptV2(key), { operator: true }).then((result) => {
+                    if (result && result.ok === false) {
                       pendingWakeKeys.delete(key);
                       disarmPendingWakeLease(key);
-                      log(`[wake] ${key} 唤醒提醒投递失败: ${error?.message ?? error}`);
-                    });
-                    log(`[wake] ${key} 未设置唤醒条件，发送提醒 (${currentMiss}/${maxReminders})`);
-                  } else {
-                    const st = getSocialV2State(key);
-                    st.wakeConfig = defaultWakeConfigV2();
-                    saveSocialV2State();
-                    log(`[wake] ${key} 连续未设置唤醒条件，已重置为默认唤醒配置`);
-                  }
+                    }
+                  }).catch((error) => {
+                    pendingWakeKeys.delete(key);
+                    disarmPendingWakeLease(key);
+                    log(`[turn] ${key} 收尾提醒投递失败: ${error?.message ?? error}`);
+                  });
+                  log(`[turn] ${key} 回合未交代去向，发送提醒 (${currentMiss}/${maxReminders})`);
+                } else {
+                  wakeConfigMissCount.delete(key);
+                  log(`[turn] ${key} 连续 ${currentMiss} 次回合未交代去向，停止提醒`);
                 }
               }
               // 繁忙期间被暂存的唤醒原因：当前 turn 结束后补一次（定时器类与消息类语义不同，
@@ -17925,9 +17726,6 @@ async function main() {
         wakeConfigUpdatedKeys.clear();
         markReadCalledKeys.clear();
         wakeConfigMissCount.clear();
-        // 长轮询（read_messages（op=wait_for_messages））的租约也要清：它的 req.on('close') 在事件流
-        // 断开时不一定触发，残留租约会用 429 卡住该会话最长 15 分钟的等待工具。
-        activeWaits.clear();
       }
       if (framesThisStream > 0) {
         failureStreak = 0;

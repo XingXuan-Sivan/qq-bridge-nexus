@@ -15,7 +15,7 @@ const CARD = [
   '- 想分条就用空格分隔；想沉默就输出 [SILENT]。',
   '',
   '## 三、发言方式 〔二代〕',
-  '- 用 qq_send_message 的数组分条，潜水走 qq_mark_read。',
+  '- 用 qq_send_message 的数组分条，收尾用 conversation_state（op=turn_finish）。',
   '',
   '## 四、说话风格',
   '- 简短、口语化。',

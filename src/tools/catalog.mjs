@@ -26,7 +26,6 @@ export const PLATFORM_TOOLS = Object.freeze([
   { flag: 'getImages', label: '查看消息图片', names: ['qq_get_message_images'], risk: 'read' },
   { flag: 'getForwardMsg', label: '查看合并转发', names: ['qq_get_forward_msg'], risk: 'read' },
   { flag: 'getActiveMembers', label: '查看活跃成员', names: ['qq_get_active_members'], risk: 'read' },
-  { flag: 'waitMessages', label: '等待新消息', names: ['qq_wait_for_messages'], risk: 'read' },
   { flag: 'conversationState', label: '查看会话状态', names: ['qq_social_state'], risk: 'read' },
   { flag: 'listStickers', label: '查看收藏表情', names: ['qq_list_stickers'], risk: 'read' },
   { flag: 'getStickerImage', label: '查看表情图片', names: ['qq_get_sticker_image'], risk: 'read' },
@@ -35,8 +34,7 @@ export const PLATFORM_TOOLS = Object.freeze([
   { flag: 'memory', label: '本机轻量记忆', names: ['qq_memory_append', 'qq_memory_query', 'qq_memory_remove', 'qq_memory_clear', 'qq_memory_recall', 'qq_memory_note'], risk: 'state' },
   { flag: 'slangQuery', label: '查询黑话', names: ['qq_slang_query'], risk: 'read' },
   { flag: 'slangSubmit', label: '提交黑话候选', names: ['qq_slang_submit'], risk: 'state' },
-  { flag: 'markRead', label: '标记已读', names: ['qq_mark_read'], risk: 'state' },
-  { flag: 'setWakeConfig', label: '调整唤醒配置', names: ['qq_set_wake_config'], risk: 'state' },
+  { flag: 'turnFinish', label: '收尾', names: ['qq_turn_finish'], risk: 'state' },
   { flag: 'stickerNote', label: '记录表情含义', names: ['qq_sticker_note'], risk: 'state' },
   { flag: 'setStickerRemark', label: '设置表情备注', names: ['qq_set_sticker_remark'], risk: 'state', defaultOff: true },
   { flag: 'collectSticker', label: '收藏表情', names: ['qq_collect_sticker'], risk: 'state' },
@@ -64,8 +62,8 @@ const TOOL_GROUP_DEFS = Object.freeze([
   {
     id: 'read_messages',
     label: '读消息',
-    note: '读取会话里的消息：未读、最近、我发过的、单条详情、图片、合并转发，以及等新消息。',
-    covers: ['getUnread', 'getRecent', 'getMyRecent', 'getMessageDetail', 'getImages', 'getForwardMsg', 'waitMessages'],
+    note: '读取会话里的消息：未读、最近、我发过的、单条详情、图片、合并转发。',
+    covers: ['getUnread', 'getRecent', 'getMyRecent', 'getMessageDetail', 'getImages', 'getForwardMsg'],
   },
   {
     id: 'get_member',
@@ -88,8 +86,8 @@ const TOOL_GROUP_DEFS = Object.freeze([
   {
     id: 'conversation_state',
     label: '会话状态',
-    note: '查看机器人登录状态与会话状态、标记已读、调整唤醒配置。',
-    covers: ['status', 'conversationState', 'markRead', 'setWakeConfig'],
+    note: '查看机器人登录状态与会话状态，以及给本回合交代去向。',
+    covers: ['status', 'conversationState', 'turnFinish'],
   },
   {
     id: 'memory',

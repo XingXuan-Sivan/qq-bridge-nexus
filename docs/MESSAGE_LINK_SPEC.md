@@ -258,6 +258,12 @@ stats(): {chains: number, queued: number, failed: number}
 - 平台物理链：每平台一条，限速参数来自 `behavior.send` 与 `limits.send`。
 - 同一 `handle` 的重试幂等：以 `handle` 为键去重。
 
+### 5.7 回合占用与出站许可
+
+回合收敛只负责把这一轮记成结论（`replied`/`silent`/`deferred`），不负责撤掉平台侧已发出的出站许可。
+显式收尾与 `turn/end` 会同时撤许可；`inactivity`/`deadline` 这两种兜底超时**不撤**：超时说明这一轮没有活动，
+不等于平台那一轮已经结束，此时撤许可会让模型下一次发言被拒绝。残留许可由平台 `turn-end` 或准入自己的 TTL 收走。
+
 ## 6. 提示词规格（块表）
 
 | 块 id | slot | 来源 | 是否每轮 | 上限 |

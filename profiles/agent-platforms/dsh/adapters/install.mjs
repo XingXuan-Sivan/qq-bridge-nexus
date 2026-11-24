@@ -156,7 +156,7 @@ export async function install(ctx = {}) {
       out += `        command: ${yamlSingleQuote(node)}\n`;
       out += `        args:\n`;
       out += `          - ${yamlSingleQuote(s.script)}\n`;
-      // read_messages（op=wait_for_messages） 最长可等 10 分钟；DSH 默认 60s 会提前掐断工具调用。
+      // 单个工具调用可能耗时（读合并转发、查收藏表情等）；DSH 默认 60s 会提前掐断。
       if (s.toolCallTimeoutMs) out += `        toolCallTimeoutMs: ${s.toolCallTimeoutMs}\n`;
     }
     out += '# === qq-bridge MCP END ===\n';

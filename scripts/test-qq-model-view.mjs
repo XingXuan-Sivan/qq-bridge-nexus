@@ -149,7 +149,7 @@ test('synthetic payload size comparison (characters, not measured token usage)',
   console.log(`Synthetic 40-message payload: ${before} -> ${after} characters (${(after / before * 100).toFixed(1)}% remaining); minified-only=${minifiedOnly}. This is not a billing/token benchmark.`);
 });
 
-test('MCP validates/forwards read watermarks and wait purposes against an isolated local API', async () => {
+test('MCP validates/forwards read watermarks and turn finishing against an isolated local API', async () => {
   const requests = [];
   const api = http.createServer(async (req, res) => {
     let raw = '';
@@ -185,14 +185,13 @@ test('MCP validates/forwards read watermarks and wait purposes against an isolat
     assert.deepEqual(listed.tools.map((tool) => tool.name).sort(),
       ['act', 'admin', 'conversation_state', 'get_member', 'memory', 'read_messages', 'send', 'slang']);
     const stateSchema = listed.tools.find((tool) => tool.name === 'conversation_state').inputSchema;
-    assert.deepEqual(stateSchema.properties.op.enum, ['status', 'social_state', 'mark_read', 'set_wake_config']);
-    assert.equal(stateSchema.properties.throughSeq.type, 'integer');
-    assert.equal(stateSchema.properties.throughSeq.minimum, 0);
-    assert.equal(stateSchema.properties.throughSeq.maximum, Number.MAX_SAFE_INTEGER);
-    assert.equal(stateSchema.required.includes('throughSeq'), false);
-    const waitSchema = listed.tools.find((tool) => tool.name === 'read_messages').inputSchema;
-    assert.deepEqual(waitSchema.properties.purpose.enum, ['messages', 'reply']);
-    assert.equal(waitSchema.required.includes('purpose'), false);
+    // 收尾是这一组的动作之一：status / social_state 看状态，turn_finish 交去向。
+    assert.deepEqual(stateSchema.properties.op.enum, ['status', 'social_state', 'turn_finish']);
+    assert.equal(stateSchema.properties.readThroughSeq.type, 'integer');
+    assert.equal(stateSchema.properties.readThroughSeq.minimum, 0);
+    assert.equal(stateSchema.properties.readThroughSeq.maximum, Number.MAX_SAFE_INTEGER);
+    assert.equal(stateSchema.required.includes('readThroughSeq'), false);
+    assert.equal(stateSchema.required.includes('terminal'), false);
     const common = { key: 'qq:group:123', token: 'fixture-token' };
     const call = (group, op, args = {}) => client.callTool({ name: group, arguments: { op, ...args } });
     const read = await call('read_messages', 'get_unread_messages', common);
@@ -213,52 +212,34 @@ test('MCP validates/forwards read watermarks and wait purposes against an isolat
       assert.equal(requests.length, before);
     }
 
-    // Omission preserves the old wait contract, while reply explicitly selects
-    // the short pre-reply quiet window. Both travel through the real MCP schema.
-    await call('read_messages', 'wait_for_messages', common);
-    assert.equal(requests.at(-1).url, '/api/socialV2/wait');
-    assert.deepEqual(requests.at(-1).body, { key: common.key });
+    // 收尾：交代去向，延后时带上 until 与 onEvent；水位只认已经展示给模型的那个数。
+    await call('conversation_state', 'turn_finish', { ...common, terminal: 'silent', readThroughSeq: 21 });
+    assert.equal(requests.at(-1).url, '/api/socialV2/turn-finish');
+    assert.deepEqual(requests.at(-1).body, { key: common.key, terminal: 'silent', readThroughSeq: 21 });
     assert.equal(requests.at(-1).token, common.token);
-    for (const purpose of ['messages', 'reply']) {
-      await call('read_messages', 'wait_for_messages', {
-        ...common, purpose, timeoutMs: 30000, quietMs: 10000, minNewMessages: 1
-      });
-      assert.deepEqual(requests.at(-1).body, {
-        key: common.key, purpose, timeoutMs: 30000, minNewMessages: 1, quietMs: 10000
-      });
-    }
-    for (const purpose of ['sleep', '', 1, null]) {
-      const before = requests.length;
-      const invalid = await call('read_messages', 'wait_for_messages', { ...common, purpose });
-      assert.equal(invalid.isError, true);
-      assert.equal(requests.length, before, `invalid wait purpose ${purpose} must not reach the API`);
-    }
-
-    await call('conversation_state', 'mark_read', { ...common, throughSeq: 21 });
-    assert.equal(requests.at(-1).url, '/api/socialV2/mark-read');
-    assert.deepEqual(requests.at(-1).body, { key: common.key, throughSeq: 21 });
-    assert.equal(requests.at(-1).token, common.token);
-
-    await call('conversation_state', 'set_wake_config', { ...common, config: { mode: 'diving' }, throughSeq: 0 });
-    assert.equal(requests.at(-1).url, '/api/socialV2/wake-config');
-    assert.deepEqual(requests.at(-1).body, { key: common.key, config: { mode: 'diving' }, throughSeq: 0 });
-    await call('conversation_state', 'set_wake_config', { ...common, config: { mode: 'active' } });
-    assert.deepEqual(requests.at(-1).body, { key: common.key, config: { mode: 'active' } });
+    await call('conversation_state', 'turn_finish', { ...common, terminal: 'deferred', until: 'quiet:300s', onEvent: 'directed' });
+    assert.equal(requests.at(-1).url, '/api/socialV2/turn-finish');
+    assert.deepEqual(requests.at(-1).body, { key: common.key, terminal: 'deferred', until: 'quiet:300s', onEvent: 'directed' });
 
     for (const value of [-1, 1.5, Number.MAX_SAFE_INTEGER + 1, '21']) {
       const before = requests.length;
-      for (const [op, extra] of [['mark_read', {}], ['set_wake_config', { config: {} }]]) {
-        const invalid = await call('conversation_state', op, { ...common, throughSeq: value, ...extra });
-        assert.equal(invalid.isError, true);
-      }
-      assert.equal(requests.length, before, `invalid throughSeq ${value} must not reach the API`);
+      const invalid = await call('conversation_state', 'turn_finish', { ...common, terminal: 'silent', readThroughSeq: value });
+      assert.equal(invalid.isError, true);
+      assert.equal(requests.length, before, `invalid readThroughSeq ${value} must not reach the API`);
+    }
+    // 不在三个去向里的 terminal 由 schema 拦住，不进 HTTP。
+    for (const terminal of ['sleep', '', 1, null]) {
+      const before = requests.length;
+      const invalid = await call('conversation_state', 'turn_finish', { ...common, terminal });
+      assert.equal(invalid.isError, true);
+      assert.equal(requests.length, before, `invalid terminal ${terminal} must not reach the API`);
     }
 
     // 组内缺参由 required 表在调用期拦住，不进 HTTP。
     const beforeMissing = requests.length;
-    const missing = await call('conversation_state', 'set_wake_config', common);
+    const missing = await call('conversation_state', 'turn_finish', { ...common, readThroughSeq: 21 });
     assert.equal(missing.isError, true);
-    assert.match(missing.content[0].text, /缺少必需参数：config/);
+    assert.match(missing.content[0].text, /缺少必需参数：terminal/);
     assert.equal(requests.length, beforeMissing);
   } finally {
     if (client) await client.close();

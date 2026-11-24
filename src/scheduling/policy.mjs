@@ -13,7 +13,7 @@ const DIRECT_WAKE_REASONS = new Set(['private', 'atMention', 'ownerRelay', 'spea
  * 不消耗预算 —— timeout 被预算拦住会让会话停在「潜水已到期 + 没有任何定时器」的静默态，
  * 比省一次唤醒严重得多。
  */
-const CLOCK_WAKE_REASONS = new Set(['timeout', 'replyCheck', 'idle', 'scheduled', 'admin', 'silenceEnded', 'roleRefresh', 'bootstrap']);
+const CLOCK_WAKE_REASONS = new Set(['timeout', 'resume', 'replyCheck', 'idle', 'scheduled', 'admin', 'silenceEnded', 'roleRefresh', 'bootstrap']);
 
 /**
  * 唤醒原因 → 档位。原因可能带子类型（`keyword:小鲸鱼`、`speaker:昵称`），只取冒号前的基名。

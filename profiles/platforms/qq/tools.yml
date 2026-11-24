@@ -45,16 +45,16 @@ tools:
     names:
       - qq_get_active_members
     risk: read
-  - flag: waitMessages
-    label: 等待新消息
-    names:
-      - qq_wait_for_messages
-    risk: read
   - flag: socialState
     label: 查看会话状态
     names:
       - qq_social_state
     risk: read
+  - flag: turnFinish
+    label: 收尾
+    names:
+      - qq_turn_finish
+    risk: state
   - flag: listStickers
     label: 查看收藏表情
     names:
@@ -95,16 +95,6 @@ tools:
     label: 提交黑话候选
     names:
       - qq_slang_submit
-    risk: state
-  - flag: markRead
-    label: 标记已读
-    names:
-      - qq_mark_read
-    risk: state
-  - flag: setWakeConfig
-    label: 调整唤醒配置
-    names:
-      - qq_set_wake_config
     risk: state
   - flag: stickerNote
     label: 记录表情含义

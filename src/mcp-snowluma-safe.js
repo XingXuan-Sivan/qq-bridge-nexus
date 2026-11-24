@@ -12,7 +12,6 @@ import { configureKeys, key as skillKey } from './session/key.mjs';
 import { activeUserPlatformId, configViews } from './config/platforms.mjs';
 import { PLATFORMS_ROOT } from './profiles/paths.mjs';
 import { readPlatformConversationTypes, readPlatformTools } from './platforms/index.mjs';
-import http from 'node:http';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
@@ -132,7 +131,7 @@ function readConsoleToken() {
  *
  * 为什么必须有：桥接个别分支会回一个**对象**（例如 `{code, message}`），直接
  * `new Error(obj)` 会把它 String 成 "[object Object]" —— 模型和运维都读不到任何信息。
- * r3 的已知未修项里就记着 `read_messages（op=wait_for_messages）` 出现过 `error: "\"Error: [object Object]\""`。
+ * 桥接个别分支回的就是对象，整条错误曾经因此只剩 "[object Object]"。
  */
 function errorText(value, fallback) {
   if (typeof value === 'string' && value.trim()) return value.trim();
@@ -169,7 +168,7 @@ async function agentApi(path, init = {}) {
 
 /**
  * 桥接 API 请求头（含控制台令牌、x-agent-call 与调用方附加头）。
- * 拆出来是为了长轮询通道复用同一套鉴权，避免两条通路口径漂移。
+ * 所有 op 共用同一套鉴权头，避免逐处拼头导致口径漂移。
  */
 function agentHeaders(extra = {}) {
   const consoleToken = readConsoleToken();
@@ -179,97 +178,12 @@ function agentHeaders(extra = {}) {
     ...(extra ?? {})
   };
   // 声明「这是一次智能体调用」。桥接据此把「没带会话令牌」判定为**拒绝**，而不是
-  // 退化成「管理端全权」——所以这个头绝不能随 token 一起被省略。历史上 331/355/379/877
-  // 行用 `...(token ? {headers:{...}} : {})` 把整个头省掉了，于是「模型漏传 token」
+  // 退化成「管理端全权」——所以这个头绝不能随 token 一起被省略。用
+  // `...(token ? {headers:{...}} : {})` 连头一起省掉，会让「模型漏传 token」
   // 不是被拒绝，反而提权成控制台权限（confused deputy）。
   // 令牌本身仍然只在真有时才发：不带令牌的调用由桥接按路径白名单单独处理。
   headers['x-agent-call'] = '1';
   return headers;
-}
-
-/**
- * 长轮询专用 POST（`node:http`，不经过 undici）。
- *
- * 为什么必须单独一条：Node 的全局 `fetch` 是 undici，自带 300 秒 `headersTimeout`。
- * 而 `read_messages（op=wait_for_messages）` 的常规用法就是 `timeoutMs=300000` 的沉睡前观察 ——
- * 客户端会在第 301 秒以 `fetch failed / Headers Timeout Error` 断掉，桥接侧的
- * 长轮询却还在跑满自己的预算：AI 拿不到结果只能重试，而 `activeWaits` 仍占着会话
- * （重新等待被 429），于是空转烧 token（见 issue #24）。`node:http` 没有默认响应超时，
- * 超时完全由这里的计时器按调用方预算控制。
- */
-function agentApiLongPoll(path, init = {}) {
-  const timeoutMs = Math.max(1000, Number(init.timeoutMs) || 15000);
-  const url = new URL(`${agentApiBase()}${path}`);
-  const body = init.body == null ? '' : String(init.body);
-  const headers = agentHeaders(init.headers);
-  headers['content-length'] = Buffer.byteLength(body);
-  return new Promise((resolve, reject) => {
-    let settled = false;
-    let req;
-    let res;
-    const finish = (error, value) => {
-      if (settled) return;
-      settled = true;
-      clearTimeout(timer);
-      if (error) reject(error);
-      else resolve(value);
-    };
-    const timer = setTimeout(() => {
-      const error = new Error(`等待超时（${Math.round(timeoutMs / 1000)}s）`);
-      finish(error);
-      req?.destroy(error);
-      res?.destroy();
-    }, timeoutMs);
-    timer.unref?.();
-    try {
-      req = http.request({
-        hostname: url.hostname,
-        port: url.port || 80,
-        path: url.pathname + url.search,
-        method: init.method || 'GET',
-        headers,
-        timeout: 0
-      }, (response) => {
-        res = response;
-        const chunks = [];
-        let size = 0;
-        response.on('data', (chunk) => {
-          if (settled) return;
-          size += chunk.length;
-          // 桥接的 wait 响应本来就是小 JSON；超过 4MB 说明对端异常，别把内存吃光。
-          if (size > 4 * 1024 * 1024) {
-            finish(new Error('等待响应体过大，已中止'));
-            response.destroy();
-            return;
-          }
-          chunks.push(chunk);
-        });
-        response.on('error', (error) => finish(error));
-        response.on('aborted', () => finish(new Error('等待响应中断')));
-        response.on('close', () => { if (!response.complete) finish(new Error('等待响应中断')); });
-        response.on('end', () => {
-          if (settled) return;
-          let parsed = null;
-          try { parsed = JSON.parse(Buffer.concat(chunks).toString('utf8')); } catch { parsed = null; }
-          const status = response.statusCode || 0;
-          if (status < 200 || status >= 300) {
-            finish(new Error(errorText(parsed?.error, `桥接 API HTTP ${status}`)));
-            return;
-          }
-          if (parsed && typeof parsed === 'object' && parsed.ok === false) {
-            finish(new Error(errorText(parsed.error, '桥接 API 返回 ok:false（未说明原因）')));
-            return;
-          }
-          finish(null, parsed);
-        });
-      });
-      req.on('error', (error) => finish(error));
-      req.end(body);
-    } catch (error) {
-      finish(error);
-      req?.destroy();
-    }
-  });
 }
 
 const server = new McpServer({ name: 'snowluma-safe', version: productVersion() });
@@ -522,53 +436,26 @@ defineOp(
 );
 
 defineOp(
-  'qq_mark_read',
-  '将指定会话已查看的未读消息标记为已读。throughSeq 使用最近读取结果的 readThroughSeq，避免清除读取后才到达的新消息；省略 throughSeq 会按旧行为清空当前全部未读，因此推荐始终带上水位。注意：每次设置潜水/下一次唤醒前，桥接要求先用 read_messages（op=wait_for_messages）(timeoutMs=300000) 完成一次沉睡前观察：5 分钟内没人说话可 mark_read 收尾沉睡；期间有人发新消息则先查看 newMessages，判断不需要你参与也可直接 mark_read 收尾；若你参与了回复，则下次想睡需重新等待观察窗口。',
+  'qq_turn_finish',
+  '给本回合交代去向：说了话写 terminal="replied"；看过了决定不说写 terminal="silent"；现在不说、稍后要回来说 terminal="deferred" 并写 until（例如 "quiet:300s"）。不交代去向的回合会被按超时结账。',
   {
     key: z.string().describe('会话 key，格式 <平台>[@<账号>]:<类型>:<id>，例如 qq:group:123456789'),
     token: z.string().describe('会话令牌（见唤醒提示中的【会话令牌】）'),
-    throughSeq: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER).optional().describe('本次确认已读的消息水位，使用已查看结果中的 readThroughSeq；不会清除更晚到达的消息')
+    terminal: z.enum(['replied', 'silent', 'deferred']).describe('本回合的去向：replied=说了话，silent=看过不说，deferred=稍后再说'),
+    readThroughSeq: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER).optional().describe('已经处理到的消息水位，用最近读取结果里的 readThroughSeq；不传就不推进'),
+    until: z.string().optional().describe('仅 deferred：多久之后再叫你，写法如 "quiet:300s"、"after:10m"，最长 10 分钟'),
+    onEvent: z.enum(['directed', 'any']).optional().describe('仅 deferred：directed=只有被点名/@ 时提前叫你；any=任何新消息都叫（默认）')
   },
-  async ({ key, token, throughSeq }) => {
+  async ({ key, token, terminal, readThroughSeq, until, onEvent }) => {
     try {
-      const data = await agentApi('/api/socialV2/mark-read', { method: 'POST', body: JSON.stringify({ key, throughSeq }), headers: { 'x-agent-token': token } });
+      const data = await agentApi('/api/socialV2/turn-finish', {
+        method: 'POST',
+        body: JSON.stringify({ key, terminal, readThroughSeq, until, onEvent }),
+        headers: { 'x-agent-token': token }
+      });
       return { content: [{ type: 'text', text: serializeModelData(data) }] };
     } catch (error) {
-      return { content: [{ type: 'text', text: `标记已读失败：${error?.message ?? error}` }], isError: true };
-    }
-  }
-);
-
-defineOp(
-  'qq_set_wake_config',
-  '设置指定会话的唤醒配置：mode/无限期或有限时间/提前唤醒条件（@、名字、关键词、提问、拍一拍、概率、anyMessage、指定成员）。triggers.speakerIds 是可选的“指定群友发言唤醒”：填一个或多个群友 QQ 号后，只要其中任意一位在群里发言就会唤醒你；不设置则不启用。适合在等某个人回复、或某人反应慢怕错过时使用。triggers.poke 开启后，群里有人拍一拍（包括拍你或拍别人）会唤醒你。注意：每次设置潜水/下一次唤醒前需先用 read_messages（op=wait_for_messages）(timeoutMs=300000) 完成一次沉睡前观察：5 分钟内没人说话可设置并沉睡；期间有人发新消息则先查看 newMessages，判断不需要你参与可直接设置并沉睡；若你参与了回复，则下次想睡需重新等待观察窗口。',
-  {
-    key: z.string().describe('会话 key，格式 <平台>[@<账号>]:<类型>:<id>，例如 qq:group:123456789'),
-    token: z.string().describe('会话令牌（见唤醒提示中的【会话令牌】）'),
-    throughSeq: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER).optional().describe('可同时确认已读：使用已查看结果中的 readThroughSeq，省去额外 conversation_state（op=mark_read）；不传则只设置唤醒配置。若 markRead 工具被关闭，该水位会被忽略，本工具只设置唤醒配置'),
-    config: z.object({
-      mode: z.enum(['diving', 'active']).optional().describe('diving=潜水，active=活跃（anyMessage 开启）'),
-      infinite: z.boolean().optional().describe('true=无限期，只有条件命中才唤醒；false=有限时间'),
-      sleepMs: z.number().optional().describe('有限潜水毫秒数（从当前时间起算）'),
-      sleepUntil: z.string().optional().describe('有限潜水截止时间 ISO 字符串，优先级高于 sleepMs'),
-      triggers: z.object({
-        atMention: z.boolean().optional().describe('被 @ 或引用自己时唤醒'),
-        nameMention: z.boolean().optional().describe('被叫名字/昵称时唤醒'),
-        speakerIds: z.array(z.union([z.number(), z.string()])).max(20).optional().describe('指定群友 QQ 号数组：这些群友中任意一位发言时唤醒（可选，最多 20 个，不设置则不启用；私聊不适用，设置会被桥接清除；可从 get_member（op=get_active_members） / read_messages（op=get_message_detail） 的 userId/user_id 获取）'),
-        keywords: z.array(z.string()).optional().describe('出现任意关键词时唤醒'),
-        question: z.boolean().optional().describe('被直接提问/点名挑战时唤醒'),
-        poke: z.boolean().optional().describe('有人拍一拍时唤醒（群聊包括拍你和拍别人，私聊为对方拍你）'),
-        anyMessage: z.boolean().optional().describe('任意新消息都唤醒（活跃模式）'),
-        probability: z.number().optional().describe('普通消息按该概率随机唤醒（0~1）')
-      }).optional()
-    }).describe('要设置的唤醒配置，缺省字段保留原值')
-  },
-  async ({ key, token, config, throughSeq }) => {
-    try {
-      const data = await agentApi('/api/socialV2/wake-config', { method: 'POST', body: JSON.stringify({ key, config, throughSeq }), headers: { 'x-agent-token': token } });
-      return { content: [{ type: 'text', text: serializeModelData(data) }] };
-    } catch (error) {
-      return { content: [{ type: 'text', text: `设置唤醒配置失败：${error?.message ?? error}` }], isError: true };
+      return { content: [{ type: 'text', text: `收尾失败：${error?.message ?? error}` }], isError: true };
     }
   }
 );
@@ -685,34 +572,6 @@ if (cfg.tools?.sendPoke !== false) {
     }
   );
 }
-
-defineOp(
-  'qq_wait_for_messages',
-  '等待分两种用途。首答前已读消息、只想确认有没有补充：用 purpose="reply"，按最后来信时间补足 quietMs 静默，已安静足够就立即返回；读取/思考时新到的消息也会返回，新消息重算静默。timeoutMs 是最长预算，不要求等满；预算到但 quiet=false 不代表对方已说完。此用途绝不代替沉睡前观察。等对方继续说、等回复或睡前观察：用默认 purpose="messages"；先等新消息，收到后才按 quietMs 等静默，没有新消息会等到 timeoutMs，单传 quietMs 不会缩短总等待。静默下限由后台配置，默认 10000ms。直接看 newMessages、unreadCount 和 readThroughSeq，返回消息无需重复查询；仍有未展示未读才补读。决定潜水/收尾时才用默认用途加 timeoutMs=300000 完成沉睡前观察，不能把 5 分钟观察放在首答之前；短等待不能代替。全程无人说话返回 preSleepWaitSatisfied=true；观察期间来了新消息返回 preSleepWaitObserved=true，读后不需参与可收尾，参与回复则下次收尾重新观察。preSleepWaitRemainingMs 仅供准备收尾时参考。',
-  {
-    key: z.string().describe('会话 key，格式 <平台>[@<账号>]:<类型>:<id>，例如 qq:group:123456789'),
-    token: z.string().describe('会话令牌（见唤醒提示中的【会话令牌】）'),
-    purpose: z.enum(['messages', 'reply']).optional().describe('默认 messages：等新消息/回复/睡前观察；reply：回复前短静默，计入最后来信后已过去的时间，绝不授予睡前观察资格'),
-    timeoutMs: z.number().optional().describe('等待预算毫秒数，默认 30000、最大 600000；reply 达到静默即返回，不必等满；沉睡前观察用 messages 并传 300000'),
-    minNewMessages: z.number().optional().describe('仅 messages 用途：至少等到多少条新消息才进入静默窗口，默认 1；reply 用途会忽略它'),
-    quietMs: z.number().optional().describe('静默窗口毫秒数，建议 10000~12000；reply 从最后来信开始计时，messages 只在等到新消息后计时；后台默认至少 10000')
-  },
-  async ({ key, token, purpose, timeoutMs, minNewMessages, quietMs }) => {
-    try {
-      // 必须走长轮询通道：全局 fetch（undici）有 300s headersTimeout，
-      // 而沉睡前观察的预算就是 300s（见 agentApiLongPoll 的说明）。
-      const data = await agentApiLongPoll('/api/socialV2/wait', {
-        method: 'POST',
-        body: JSON.stringify({ key, purpose, timeoutMs, minNewMessages, quietMs }),
-        headers: { 'x-agent-token': token },
-        timeoutMs: Math.min(725000, (Number(timeoutMs) || 30000) + Math.max(Number(quietMs) || 0, 10000) + 20000)
-      });
-      return { content: [{ type: 'text', text: serializeModelData(data) }] };
-    } catch (error) {
-      return { content: [{ type: 'text', text: `等待失败：${error?.message ?? error}` }], isError: true };
-    }
-  }
-);
 
 defineOp(
   'qq_report_feedback',

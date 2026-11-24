@@ -155,45 +155,26 @@ function loadSnowlumaTools(fetchImpl, fixtureConfig = null, httpImpl = null) {
   };
 }
 
-// 回归（issue #24）：`qq_wait_for_messages` 以前走全局 fetch（undici 自带 300s headersTimeout），
-// 而沉睡前观察的预算就是 300s —— 第 301 秒必然 `fetch failed`，桥接侧却还在跑满预算占着
-// activeWaits，AI 只能重试烧 token。现在必须走 node:http 长轮询（没有默认响应超时）。
-test('wait uses the node:http long-poll channel, not fetch', async () => {
-  const { EventEmitter } = await import('node:events');
-  const { PassThrough } = await import('node:stream');
-  let requested = null;
-  const fakeHttp = {
-    request(options, callback) {
-      requested = options;
-      const req = new EventEmitter();
-      req.destroy = () => {};
-      req.end = (body) => {
-        requested.body = body;
-        queueMicrotask(() => {
-          const res = new PassThrough();
-          res.statusCode = 200;
-          res.complete = false;
-          callback(res);
-          res.end(JSON.stringify({ ok: true, newMessages: [], readThroughSeq: 7 }));
-        });
-      };
-      return req;
-    }
-  };
-  const callTool = loadSnowlumaTools(
-    async () => { assert.fail('wait 不得再走 fetch（会被 undici 的 300s headersTimeout 掐断）'); },
-    null,
-    fakeHttp
+// 读消息不再提供「挂着等」这个 op：回合的去向只能由 qq_turn_finish 交代。
+// 这里钉住两件事：等待 op 已从 schema 消失；收尾 op 打 /api/socialV2/turn-finish。
+test('read_messages no longer offers a wait op; 收尾 posts /api/socialV2/turn-finish', async () => {
+  const seen = [];
+  const callTool = loadSnowlumaTools(async (url, init) => {
+    seen.push({ url: String(url), init });
+    return Response.json({ ok: true, key: 'qq:group:1', terminal: 'silent', readThroughSeq: 3, deferred: null });
+  });
+  await assert.rejects(
+    () => callTool('read_messages', { op: 'wait_for_messages', key: 'qq:group:1', token: 'fixture-token' }),
+    (error) => /wait_for_messages|Invalid option|Invalid enum/i.test(String(error?.message ?? error)),
+    '等待 op 必须已经从工具面消失'
   );
-  const result = await callTool('read_messages', { op: 'wait_for_messages', key: 'group:1', token: 'fixture-token', timeoutMs: 300000, quietMs: 10000 });
+  const result = await callTool('conversation_state', { op: 'turn_finish', key: 'qq:group:1', token: 'fixture-token', terminal: 'silent', readThroughSeq: 3 });
   assert.notEqual(result.isError, true, result.content?.[0]?.text);
-  assert.ok(requested, '必须真的发起 http.request');
-  assert.equal(requested.path, '/api/socialV2/wait');
-  assert.equal(requested.method, 'POST');
-  assert.equal(requested.hostname, '127.0.0.1');
-  assert.ok(Number(requested.port) > 0, '必须打到控制台端口');
-  assert.match(String(requested.body), /"timeoutMs":300000/);
-  assert.equal(JSON.parse(result.content[0].text).readThroughSeq, 7, '长轮询响应必须原样返回给模型');
+  assert.equal(seen.length, 1);
+  assert.match(seen[0].url, /\/api\/socialV2\/turn-finish$/);
+  assert.equal(seen[0].init.method, 'POST');
+  assert.match(String(seen[0].init.body), /"terminal":"silent"/);
+  assert.equal(JSON.parse(result.content[0].text).terminal, 'silent');
 });
 
 // 回归：桥接个别分支会把 error 回成**对象**。直接 `new Error(obj)` 会变成

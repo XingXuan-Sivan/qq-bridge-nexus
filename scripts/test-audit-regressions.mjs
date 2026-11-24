@@ -9,7 +9,7 @@
 //   R7  能力档 id 必须先校验再拼路径（id 会落成文件名，不能带 `../` 进 path.join）
 //   R8  wake-config 的 triggers 只允许已知字段（防状态文件/提示词被垃圾键撑大）
 //   R9  memory-update 不得凭空建条目、不得写穿原型链
-//   R10 wait 的租约按归一化 key 记账（qq:group:0456 与 qq:group:456 是同一个会话）
+//   R10 回合收尾按归一化 key 记账（qq:group:0456 与 qq:group:456 是同一个回合）
 //   R11 mdToPlain：`*` 列表/乘法不被当成斜体；超长畸形输入不再 O(n²)
 //   R12 黑话提取的候选扫描次数有上限（大量 `[` 不得卡住事件循环）
 //   R13 表情备注截断不切开代理对
@@ -247,28 +247,25 @@ await test('R9 memory entries 只编辑已有条目，不写穿对象原型', as
   } finally { await h.close(); }
 });
 
-// ── R10. wait 租约按归一化 key 记账 ─────────────────────────────────────────
-await test('R10 qq:group:0456 与 qq:group:456 共用同一份 wait 租约', async () => {
-  const h = await bridgeHarness({ config: { socialV2: { wait: { minMs: 300, maxMs: 800, defaultQuietMs: 0, minQuietAfterNewMs: 0 } } } });
+// ── R10. 回合收尾按归一化 key 记账 ───────────────────────────────────────────
+await test('R10 回合收尾按归一化 key 记账，收过的回合再收必须 409', async () => {
+  const h = await bridgeHarness();
   try {
     h.setMode('reserved2');
     const token = h.getSocialV2State('qq:group:456').agentToken;
+    await h.deliverPromptNow('qq:group:456', '在吗', { wakeReason: 'poke' });
     await withServer(h, async (port) => {
-      const firstPending = call(port, '/api/socialV2/wait', {
-        method: 'POST', token, body: { key: 'qq:group:0456', purpose: 'messages', timeoutMs: 300 }
+      const first = await call(port, '/api/socialV2/turn-finish', {
+        method: 'POST', token, body: { key: 'qq:group:0456', terminal: 'silent' }
       });
-      await sleep(60);
-      const second = await call(port, '/api/socialV2/wait', {
-        method: 'POST', token, body: { key: 'qq:group:456', purpose: 'messages', timeoutMs: 300 }
+      assert.equal(first.status, 200, JSON.stringify(first.json));
+      assert.equal(first.json.ok, true);
+      assert.equal(first.json.terminal, 'silent');
+      const second = await call(port, '/api/socialV2/turn-finish', {
+        method: 'POST', token, body: { key: 'qq:group:456', terminal: 'silent' }
       });
-      assert.equal(second.status, 429, '同一会话的第二个并发等待必须被租约挡住');
-      const first = await firstPending;
-      assert.equal(first.status, 200, first.body);
-      // 第一个结束后租约释放，可再次等待
-      const third = await call(port, '/api/socialV2/wait', {
-        method: 'POST', token, body: { key: 'qq:group:456', purpose: 'messages', timeoutMs: 300 }
-      });
-      assert.equal(third.status, 200, '前一个等待结束后必须能重新占用租约');
+      assert.equal(second.status, 409, '同一个回合第二次收尾必须 409');
+      assert.equal(second.json.error, '当前没有进行中的回合');
     });
   } finally { await h.close(); }
 });

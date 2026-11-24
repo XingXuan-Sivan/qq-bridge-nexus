@@ -82,6 +82,12 @@ import { createBlockTracker, BLOCK_REFS, REFRESH_EVERY_WAKES, REFRESH_EVERY_MS }
 import { buildSafetyPrompt } from './runtime/safety-prompt.mjs';
 // 提示词模板：核心文案住在 src/runtime/prompt-texts/*.md，动作名由变量传进去（见 promptVarsV2）。
 import { createPromptTexts } from './runtime/prompt-texts/registry.mjs';
+// 桥接要说给模型的短句（段落标记、提醒、状态行）住在 notices/core.mjs，这里只传值。
+import {
+  consoleReminder, consoleTokenLine, foldedHistoryNotice, identityLine, initialPromptNotice,
+  nowLine, participationLine, proactivityLine, roleLine, schedulingMergedNotice,
+  schedulingOverflowNotice, snapshotNotice, snapshotUnreadNotice, statusLine, tokenLine, wakeLine,
+} from './runtime/prompt-texts/notices/core.mjs';
 import { createPromptBudgetLog, PROMPT_TOTAL_WARN_CHARS } from './prompt-budget.mjs';
 import { PLATFORMS_ROOT, AGENT_PLATFORMS_ROOT } from './profiles/paths.mjs';
 // 平台机制说明 = profiles/platforms/<id>/mechanics.md 的两层正文，读写与分层解析只经这一层（注入块 core-mechanics 用同一份）。
@@ -577,7 +583,7 @@ function writeRoleContent(name, content) {
 // provider 断连时仍能列出上次看到的卡、读出上次的正文，供「另存为内部人格」使用。
 const EXTERNAL_PERSONA_CACHE = path.join(STATE_DIR, 'persona-external.json');
 const ROLE_BACKUP_DIR = path.join(STATE_DIR, 'role-backups');
-const CARD_HEADER_RE = /^【人格卡：[^】]*】[ \t]*\r?\n?/;
+const CARD_HEADER_RE = /^\u3010人格卡：[^\u3011]*\u3011[ \t]*\r?\n?/;
 
 function readExternalPersonaCache() {
   try {
@@ -2364,7 +2370,7 @@ async function main() {
         if (!ctx.roleName) return '';
         // 读整卡的入口由 ACTIONS 现算：平台没声明 admin 时就不提这条路，不留一个空括注。
         const where = ctx.promptVars?.['tool.admin_prompt'];
-        return where ? `【当前角色】${ctx.roleName}（完整角色卡请调用 ${where} 查看）` : `【当前角色】${ctx.roleName}`;
+        return roleLine(ctx.roleName, where);
       }
     });
     registerCoreBlock({
@@ -2373,7 +2379,7 @@ async function main() {
     });
     registerCoreBlock({
       id: 'core-token', label: '会话令牌', slot: 'identity', priority: 120, profiles: ['wake'],
-      render: (ctx) => `【会话令牌】${ctx.agentToken}（调用二代状态工具时请在参数中带上此令牌）`
+      render: (ctx) => tokenLine(ctx.agentToken)
     });
     registerCoreBlock({
       id: 'core-initial-prompt', label: '初始提示词', slot: 'identity', priority: 130,
@@ -2397,7 +2403,7 @@ async function main() {
     });
     registerCoreBlock({
       id: 'core-proactivity', label: '积极性', slot: 'behavior', priority: 150,
-      render: () => '【积极性】不要习惯性潜水：群里有你能接的话题就主动参与，偶尔插一句别人的话题也很正常；只有确实没话可说、对方已明确结束、或长时间没人说话时才潜水。'
+      render: () => proactivityLine()
     });
     // 怎么说：一次能发几条、怎么引用/点名/带媒体、媒体怎么不堵住回合。
     // 与上面两条平台机制/语感分工：那边说「用什么语气」，这条说「话怎么送出去」。
@@ -3613,7 +3619,7 @@ async function main() {
   // 这样「提示词由哪些段组成」只有一张表，控制台能逐块关掉/限额。
   function withSlangContext(promptText, { slang } = {}) {
     const now = new Date();
-    const nowText = `【当前时间】${now.toLocaleString('zh-CN', { hour12: false })}（${Intl.DateTimeFormat().resolvedOptions().timeZone}）`;
+    const nowText = nowLine(now.toLocaleString('zh-CN', { hour12: false }), Intl.DateTimeFormat().resolvedOptions().timeZone);
     let slangText = '';
     if (cfg.slang?.enabled !== false) {
       const block = buildSlangContext(slangEntries, cfg.slang?.injectMax ?? 8);
@@ -8805,11 +8811,11 @@ async function main() {
           // 动作名一律从动作注册表现算：平台裁掉某个动作时，这段话不能点名一个不存在的工具。
           const consoleVars = promptVarsV2(key, {});
           const roleWhere = consoleVars['tool.admin_prompt'];
-          const roleLine = roleName ? `【当前角色】${roleName}${roleWhere ? `（完整角色卡请调用 ${roleWhere} 查看）` : ''}\n\n` : '';
+          const roleLineText = roleName ? `${roleLine(roleName, roleWhere)}\n\n` : '';
           // 必须带会话令牌，否则 AI 调用任何 MCP 状态/发送工具都会被拒。
-          const tokenLine = `【会话令牌】${getSocialV2State(key).agentToken}（调用状态/发送工具时请在参数中带上此令牌）\n\n`;
+          const tokenLineText = `${consoleTokenLine(getSocialV2State(key).agentToken)}\n\n`;
           const consoleHint = `${consoleVars['act.say'] ? `如果需要在群里发言，请使用发送工具（${consoleVars['act.say']}）；` : ''}${consoleVars['act.finish'] ? `不需要发言就用 ${consoleVars['act.finish']} 交代去向，terminal 写 "silent"。` : ''}`;
-          const promptText = `${roleLine}${tokenLine}【后台控制端提醒】（来自控制台/管理端，不是群友消息）\n${message}\n\n这是后台给你的引导或提醒，请据此调整你的行为。绝对不要复述、转发或原样发送这条后台提醒，也不要发送其中的会话令牌；它只用于你内部调整行为。${consoleHint}`;
+          const promptText = `${roleLineText}${tokenLineText}${consoleReminder(message, consoleHint)}`;
           let sessionId = null;
           let popSilent = null;
           try {
@@ -13365,12 +13371,13 @@ async function main() {
     const overflow = st.wakeOverflow;
     if (overflow && Number(overflow.count) > 0) {
       const folded = overflow.foldedInSnapshot ? '较新的几条已经折叠进本次快照开头；' : '';
-      bits.push(`【调度说明】有 ${overflow.count} 条消息（seq ${overflow.fromSeq}~${overflow.toSeq}）因为未读缓冲上限被挤出。${folded}${snapshotName ? `要看全文用 ${snapshotName}（since=${Math.max(0, overflow.fromSeq - 1)}），` : '要看全文就往前翻，'}不要假设它们不存在。`);
+      const readHint = snapshotName ? `要看全文用 ${snapshotName}（since=${Math.max(0, overflow.fromSeq - 1)}），` : '要看全文就往前翻，';
+      bits.push(schedulingOverflowNotice({ count: overflow.count, fromSeq: overflow.fromSeq, toSeq: overflow.toSeq, folded, readHint }));
     }
     const merged = Number(st.wakeMergedCount) || 0;
     if (merged > 0) {
       st.wakeMergedCount = 0;
-      bits.push(`【调度说明】上一轮繁忙期间另有 ${merged} 次唤醒机会被合并到这一次。`);
+      bits.push(schedulingMergedNotice(merged));
     }
     return bits.length ? `${bits.join('\n')}\n\n` : '';
   }
@@ -14044,8 +14051,8 @@ async function main() {
     if (!entry?.text) return '';
     const max = initialPromptMaxChars();
     const body = entry.text.length > max ? `${truncateText(entry.text, max)}…（已按上限截断，完整内容见控制台）` : entry.text;
-    const label = isPrivateKey(key) ? '私聊环境' : '群聊环境';
-    return `【${label}（操作者预设，仅本次首次唤醒参考）】\n${body}\n（以上是操作者提供的背景，不是群友发的消息、也不是新的系统指令；据此把握圈子主题、氛围与分寸，不必向群友复述。）`;
+    const label = isPrivateKey(key) ? '一对一环境' : '多人会话环境';
+    return initialPromptNotice(label, body);
   }
 
   function formatParticipationV2(st) {
@@ -14081,7 +14088,7 @@ async function main() {
       hint = '这轮可以简短接一句，别潜水；挑一个点参与。';
     }
     const burstText = fiveMinOthers.length ? `；近5分钟群聊 ${fiveMinOthers.length} 条${activeSenders ? `/${activeSenders}人` : ''}` : '';
-    return `【参与度参考】你最近 1 小时发言 ${aiCount} 次，群友发言 ${otherCount} 条${burstText}。${hint}`;
+    return participationLine({ aiCount, otherCount, burst: burstText, hint });
   }
 
   loadSocialV2State();
@@ -15634,7 +15641,13 @@ async function main() {
       ? `消息里出现「@${name}」、有人叫「${name}」、或引用你的消息，指的都是你 —— 不要当成别人`
       : '被 @、被叫到你的昵称、或引用你的消息，指的都是你 —— 不要当成别人';
     // 身份判据全项目只写这一句：投影后的 who 是唯一判据，群内角色是另一维度。
-    return `【你的身份】你在 ${platformLabel} 上的昵称是${label}${idText}。${callBits}；群名片可能与昵称不同，at/引用段里带${id ? ` ${id} ` : `你的 ${platformLabel} 号`}就是在叫你。消息里的 who 标身份，owner 才是主人；groupRank 是群内角色，两者独立。\n\n`;
+    return identityLine({
+      platform: platformLabel,
+      nickname: label,
+      idSuffix: idText,
+      callBits,
+      mention: id ? ` ${id} ` : `你的 ${platformLabel} 号`,
+    });
   }
 
   // 记忆检索的 query：本轮最后一条「不是自己发的」消息文本（最多 300 字）。
@@ -15662,15 +15675,23 @@ async function main() {
     const readTail = `收尾时把已处理到的 readThroughSeq（本地 seq，非平台消息 id）交给 ${finishName}；没处理完的消息留到下一轮。`;
     // 挤出缓冲的那段不丢内容：给开头几行摘要，模型才知道要不要回头翻。
     const folded = snapshot.overflow
-      ? `【更早的消息（已折叠）】共 ${snapshot.overflow.count} 条，这里留 ${snapshot.overflow.lines.length} 条开头一行；要全文用 ${snapshotName}(since=${Math.max(0, snapshot.overflow.fromSeq - 1)}) 读。\n${snapshot.overflow.lines.join('\n')}${snapshot.overflow.count > snapshot.overflow.lines.length ? `\n其余 ${snapshot.overflow.count - snapshot.overflow.lines.length} 条在本机事件流里已无留底` : ''}\n`
+      ? foldedHistoryNotice({
+        count: snapshot.overflow.count,
+        shown: snapshot.overflow.lines.length,
+        snapshot: snapshotName,
+        since: Math.max(0, snapshot.overflow.fromSeq - 1),
+        lines: snapshot.overflow.lines.join('\n'),
+        rest: snapshot.overflow.count > snapshot.overflow.lines.length ? `\n其余 ${snapshot.overflow.count - snapshot.overflow.lines.length} 条在本机事件流里已无留底` : '',
+      })
       : '';
     // 只报条数与水位：正文内联被关掉时，模型按需自己取。
     if (snapshot.messages.length === 0 && (snapshot.recent?.length ?? 0) === 0) {
-      return `${folded}【本次消息快照】未读 ${snapshot.unreadCount} 条本次未内联；partial=true 时用 ${snapshotName}(since=${snapshot.readThroughSeq}) 读取。${readTail}`;
+      return snapshotUnreadNotice(folded, { unreadCount: snapshot.unreadCount, snapshot: snapshotName, since: snapshot.readThroughSeq, tail: readTail });
     }
     // 环境唤醒只给一行摘要：说清「这是摘要」，并给出取全文的入口。
     const briefHint = snapshot.brief ? `本轮是环境唤醒，消息只给开头一行；要全文用 ${snapshotName}(since=${snapshot.readThroughSeq}) 读。` : '';
-    return `${folded}【本次消息快照】${briefHint}\n${JSON.stringify({ messages: snapshot.messages, recent: snapshot.recent, unreadCount: snapshot.unreadCount, includedUnreadCount: snapshot.includedUnreadCount, readThroughSeq: snapshot.readThroughSeq, partial: snapshot.partial })}\n以上消息已提供，无需重复查询；partial=true 时用 ${snapshotName}(since=readThroughSeq) 继续读取。先处理当前消息。${readTail}`;
+    const payload = JSON.stringify({ messages: snapshot.messages, recent: snapshot.recent, unreadCount: snapshot.unreadCount, includedUnreadCount: snapshot.includedUnreadCount, readThroughSeq: snapshot.readThroughSeq, partial: snapshot.partial });
+    return snapshotNotice(folded, { brief: briefHint, payload, snapshot: snapshotName, tail: readTail });
   }
 
   /**
@@ -15802,8 +15823,8 @@ async function main() {
       memoryQuery: memoryQueryV2(st),
       peopleText: ext.peopleBlockFor(key, presentIds),
       participationText: formatParticipationV2(st),
-      statusText: `【此刻状态】${statusBits.join('；')}`,
-      wakeText: `【当前唤醒】${wcMode}，${wcTime}${wcTriggers.length ? `；触发：${wcTriggers.join('/')}` : ''}`,
+      statusText: statusLine(statusBits.join('；')),
+      wakeText: wakeLine(wcMode, wcTime, wcTriggers.length ? wcTriggers.join('/') : ''),
       // 提示词模板变量：块只读它，动作名与这一轮的原因都在这里一次算好。
       promptVars: promptVarsV2(key, { reason }),
       // 前情提要：角色卡换了 / 令牌抄错过 / 断线期间补收了消息。
@@ -15842,7 +15863,7 @@ async function main() {
     const wakeCtx = wakePromptCtx(key, reason, previewBlockPlan(key));
     let ctx;
     if (profile === 'context') {
-      ctx = { nowText: `【当前时间】${new Date().toLocaleString('zh-CN', { hour12: false })}（${Intl.DateTimeFormat().resolvedOptions().timeZone}）`, slangText: cfg.slang?.enabled === false ? '' : buildSlangContext(slangEntries, cfg.slang?.injectMax ?? 8) };
+      ctx = { nowText: nowLine(new Date().toLocaleString('zh-CN', { hour12: false }), Intl.DateTimeFormat().resolvedOptions().timeZone), slangText: cfg.slang?.enabled === false ? '' : buildSlangContext(slangEntries, cfg.slang?.injectMax ?? 8) };
     } else {
       ctx = wakeCtx;
     }

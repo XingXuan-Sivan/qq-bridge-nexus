@@ -1,14 +1,16 @@
 // 会话令牌「抄错了」的识别与恢复。
 //
-// 背景（实测）：二代仿真里 AI 调用工具要把唤醒提示里的【会话令牌】（48 位十六进制）原样带上。
+// 背景（实测）：二代仿真里 AI 调用工具要把唤醒提示里的会话令牌（48 位十六进制）原样带上。
 // 群 A 的 AI 有一次把其中一位抄错（6 → 1），之后一直照着自己写过的那份错版本抄，
 // 工具调用全被「令牌无效」拒绝，持续了将近两天；它在内部输出里提到令牌，又触发了审计拦截。
 //
 // 这里做三件事（都不放宽校验：抄错的令牌照样拒绝）：
 // 1. 识别「只差一两位」的近似令牌 → 返回明确提示（不泄露正确令牌）；
-// 2. 记下是哪个会话在抄错 → 下一次唤醒在提示最前面加【令牌提醒】，让它从本条提示逐字复制；
+// 2. 记下是哪个会话在抄错 → 下一次唤醒在提示最前面加令牌提醒，让它从本条提示逐字复制；
 // 3. 短时间内连错几次 → 换一个全新的令牌（新旧完全不同，断掉「照着错版本抄」的循环）。
 // 换令牌只影响工具调用的授权，不动 DSH 会话、不动任何记忆。
+
+import { nearTokenErrorText, tokenNoticeRepeatText, tokenNoticeRotatedText } from './runtime/prompt-texts/notices/identity.mjs';
 
 /** 判定为「抄错」的最大不同位数（48 位里差 1～2 位；再多就当成完全不对）。 */
 export const NEAR_MAX_DIST = 2;
@@ -42,14 +44,12 @@ export function findNearToken(token, entries, maxDist = NEAR_MAX_DIST) {
 
 /** 返回给 AI 的错误提示（不含正确令牌）。 */
 export function nearTokenError(dist) {
-  return `未授权：会话令牌抄错了（和本会话的令牌有 ${dist} 位不一样）。请从最新一条唤醒提示的【会话令牌】逐字复制，不要沿用之前对话里写过的令牌。`;
+  return nearTokenErrorText(dist);
 }
 
 /** 唤醒提示最前面的提醒。rotated：是否刚换过新令牌。 */
 export function tokenNoticeBlock({ rotated = false } = {}) {
-  return rotated
-    ? '【令牌提醒 · 桥接提供】你之前调用工具时用的会话令牌抄错了，工具调用一直被拒绝；桥接已经给你换了一个**全新的**令牌，就在本条提示的【会话令牌】里。以后只从最新一条唤醒提示里逐字复制，不要再用之前写过的任何令牌。'
-    : '【令牌提醒 · 桥接提供】你上次调用工具时用的会话令牌抄错了一位，所以被拒绝。正确的令牌就在本条提示的【会话令牌】里，请逐字复制这一条，不要沿用之前对话里写过的令牌。';
+  return rotated ? tokenNoticeRotatedText() : tokenNoticeRepeatText();
 }
 
 /** 每个会话的「抄错」计数与待提醒标记（只在内存里）。 */

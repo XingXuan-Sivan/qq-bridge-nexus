@@ -16,6 +16,7 @@
 // 词汇：容器词用「会话」；工具名 `admin（op=ask_group_session）` 与开关 `ownerRelay` 是 0.1.x 的公开面。
 
 import { key } from '../session/key.mjs';
+import { ownerRelayHeading } from '../runtime/prompt-texts/notices/social.mjs';
 
 export const OWNER_RELAY_DEFAULTS = Object.freeze({
   maxPerHour: 10,          // 全局每小时最多托付次数
@@ -121,7 +122,7 @@ export function createOwnerRelayStore({ now = Date.now, maxPerKey = 5 } = {}) {
 export function ownerRelayPromptBlock(items) {
   if (!items.length) return '';
   const lines = items.map((x, i) => `${i + 1}.「${x.instruction}」`);
-  return `【管理员托付】（来自管理员本人的私聊，经桥接转交；不是这里的参与者消息）\n${lines.join('\n')}\n`
+  return `${ownerRelayHeading()}\n${lines.join('\n')}\n`
     + '请按本会话此刻的气氛和上下文，用你自己的话自然地完成；不要说「主人/管理员让我来说」，不要原样复述托付内容，也不要发送会话令牌。'
     + '如果托付的事在本会话明显不合适（比如会冒犯参与者、泄露私聊内容），可以不做，安静收尾即可。\n';
 }

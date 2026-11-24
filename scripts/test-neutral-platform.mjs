@@ -28,11 +28,10 @@ const FILES = {
   'profiles/platforms/qq/tools.yml': null,
 };
 
-// DEV-016 基线：核心侧平台词在空平台渲染里的出现次数（P2 清到 0 后删掉）。
-// 来源：src/runtime/safety-prompt.mjs:19 / :50（群友、群聊与私聊），
-//       src/bridge.js:2474（群里有你能接的话题）；工具声明缺失时 act 的说明不会出现，
-//       所以只保留渲染里真的看得见的这几处。
-const CORE_PLATFORM_WORDS = Object.freeze({ 群: 5, 私聊: 1 });
+// 核心侧平台词：零基线。核心的机制文本不该假设会话是群聊还是私聊。
+// 只查「真的在讲平台形态」的几个词；单独的「群」不算 —— 「意群」是分条术语，
+// 按字面统计会把它误判成平台假设。
+const CORE_PLATFORM_PATTERNS = Object.freeze(['群聊', '群里', '群友', '群名片', '私聊']);
 
 // 平台专有词：一个与平台无关的最小目录不该带出这些。
 const PLATFORM_ONLY_WORDS = ['QQ', '戳', '表情包'];
@@ -86,18 +85,19 @@ test('a platform that only declares conversationTypes still renders a clean wake
       '行为应整体等于 DEFAULT_BEHAVIOR',
     );
 
-    // 4. 核心侧平台词：只许持平或减少（P2 的债，见文件头）。
-    const counts = {};
-    for (const word of Object.keys(CORE_PLATFORM_WORDS)) {
-      counts[word] = text.split(word).length - 1;
-      assert.ok(
-        counts[word] <= CORE_PLATFORM_WORDS[word],
-        `核心侧平台词「${word}」从 ${CORE_PLATFORM_WORDS[word]} 处增到 ${counts[word]} 处：\n`
-          + text.split('\n').filter((line) => line.includes(word)).join('\n'),
-      );
+    // 4. 核心侧平台词：一处都不许有。核心代码只写机制，形态判断是平台的事。
+    const remaining = [];
+    for (const word of CORE_PLATFORM_PATTERNS) {
+      const count = text.split(word).length - 1;
+      if (count > 0) remaining.push(`${word}×${count}`);
     }
-    const remaining = Object.values(counts).reduce((sum, n) => sum + n, 0);
-    console.log(`核心侧平台词剩余 ${remaining} 处（P2 债，目标 0）`);
+    assert.deepEqual(
+      remaining,
+      [],
+      `空平台渲染里出现了核心侧平台词：${remaining.join('、')}\n`
+        + text.split('\n').filter((line) => CORE_PLATFORM_PATTERNS.some((w) => line.includes(w))).join('\n'),
+    );
+    console.log('核心侧平台词：0 处');
   } finally {
     await h.close();
   }

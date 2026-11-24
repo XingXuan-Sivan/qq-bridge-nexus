@@ -16,25 +16,7 @@ import { fileURLToPath } from 'node:url';
 export const ROOT = fileURLToPath(new URL('..', import.meta.url));
 
 /** 核心侧中文【的冻结基线（文件 → 处数）。清到 0 后删掉这张表，改成零基线。 */
-export const BRACKET_BASELINE = Object.freeze({
-  'src/admin/owner-commands.js': 1,
-  'src/agent-token-guard.js': 7,
-  'src/backfill.js': 1,
-  'src/bridge.js': 20,
-  'src/mcp-bridge-ext.js': 2,
-  'src/mcp-snowluma-safe.js': 25,
-  'src/memory/local-store.mjs': 3,
-  'src/prompt-blocks.js': 4,
-  'src/role-refresh.js': 3,
-  'src/runtime/safety-prompt.mjs': 4,
-  'src/scheduler/notes.js': 2,
-  'src/slang-learner.js': 1,
-  'src/social/conversation-rules.js': 1,
-  'src/social/memory-policy.js': 1,
-  'src/social/owner-relay.js': 1,
-  'src/sticker-describe.js': 1,
-  'src/sticker-lib.js': 4,
-});
+export const BRACKET_BASELINE = Object.freeze({});
 
 const PROMPT_TEXTS = 'src/runtime/prompt-texts/';
 const TOOL_SYNTAX = [/\bop\s*=/, /\btimeoutMs\s*=/, /\bthroughSeq\s*=/];

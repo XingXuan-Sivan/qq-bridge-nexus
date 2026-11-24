@@ -117,19 +117,19 @@ await test('初始提示词只出现在 bootstrap 唤醒，且只给配置的那
 
     const bootstrap = h.buildWakePromptV2('qq:group:456', 'bootstrap');
     assert.ok(bootstrap.includes(ENV_TEXT), 'bootstrap 唤醒必须带操作者预写的环境说明');
-    assert.ok(bootstrap.includes('群聊环境'), '注入段要有可识别的标题');
+    assert.ok(bootstrap.includes('多人会话环境'), '注入段要有可识别的标题');
     assert.ok(bootstrap.includes('仅本次首次唤醒参考'), '注入段要说明只在首次唤醒参考');
-    assert.ok(bootstrap.includes('不是群友发的消息'), '要告诉 AI 这不是群友发言（防提示注入误读）');
+    assert.ok(bootstrap.includes('不是这个会话里的人发的消息'), '要告诉 AI 这不是会话成员发言（防提示注入误读）');
 
     for (const reason of ['question', 'atMention', 'timeout', 'followup', 'idle', 'poke', 'admin', 'keyword:小鲸鱼']) {
       assert.ok(!h.buildWakePromptV2('qq:group:456', reason).includes(ENV_TEXT), `${reason} 唤醒不得重复注入初始提示词`);
     }
     assert.ok(!h.buildWakePromptV2('qq:group:999', 'bootstrap').includes(ENV_TEXT), '不得串到别的会话');
 
-    // 私聊用「私聊环境」标签，方便 AI 分清群里还是私聊
+    // 私聊用「一对一环境」标签，方便 AI 分清多人会话还是私聊
     h.setInitialPrompt('qq:private:123', '这是管理员私聊，直接说结论即可。');
     const priv = h.buildWakePromptV2('qq:private:123', 'bootstrap');
-    assert.ok(priv.includes('私聊环境') && priv.includes('这是管理员私聊'));
+    assert.ok(priv.includes('一对一环境') && priv.includes('这是管理员私聊'));
 
     // 删除后不再注入
     assert.equal(h.setInitialPrompt('qq:group:456', '').deleted, true);

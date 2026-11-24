@@ -92,11 +92,24 @@ test('② 快照按配置裁剪：0 条只报水位、关掉内联整块不出�
 });
 
 test('③ 身份判据只写在一句话里', async () => {
-  const source = fs.readFileSync(new URL('../src/bridge.js', import.meta.url), 'utf8');
-  const hits = source.match(/owner 才是主人/g) ?? [];
+  // 判据句现在住在机制文案目录里，所以「全项目只出现一次」要扫整个 src/，不能只看 bridge.js。
+  const srcDir = new URL('../src/', import.meta.url);
+  const files = [];
+  const walk = (dir) => {
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      const full = new URL(entry.name + (entry.isDirectory() ? '/' : ''), dir);
+      if (entry.isDirectory()) walk(full);
+      else if (/\.(?:mjs|js)$/.test(entry.name)) files.push(full);
+    }
+  };
+  walk(srcDir);
+  const hits = files.flatMap((file) => fs.readFileSync(file, 'utf8').match(/owner 才是主人/g) ?? []);
   assert.equal(hits.length, 1, '判据句全项目只出现一次');
-  assert.match(source, /消息里的 who 标身份/);
-  assert.doesNotMatch(source, /消息里的 botRole 是桥接身份/, '快照脚注不再讲旧字段');
+  const noticeDir = new URL('../src/runtime/prompt-texts/notices/core.mjs', import.meta.url);
+  const noticeSource = fs.readFileSync(noticeDir, 'utf8');
+  assert.match(noticeSource, /消息里的 who 标身份/);
+  const bridgeSource = fs.readFileSync(new URL('../src/bridge.js', import.meta.url), 'utf8');
+  assert.doesNotMatch(bridgeSource, /消息里的 botRole 是桥接身份/, '快照脚注不再讲旧字段');
   const h = await bridgeHarness({});
   try {
     h.setSelfIdentity('星苒', '12345');

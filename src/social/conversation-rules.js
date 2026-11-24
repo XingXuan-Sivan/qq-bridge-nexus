@@ -15,6 +15,7 @@
 // 与开关 `ownerGroupAccess` 是 0.1.x 的公开面，保持不变。
 
 import { key } from '../session/key.mjs';
+import { adminRulesHeading } from '../runtime/prompt-texts/notices/social.mjs';
 
 export const CONVERSATION_RULE_LIMITS = Object.freeze({
   maxRules: 10,   // 每个会话最多几条长期规则
@@ -80,7 +81,7 @@ export function rulesPromptBlock(rules) {
   const list = normalizeRules(rules);
   if (!list.length) return '';
   return [
-    '【管理员为本会话设定的长期规则】（来自管理员本人的私聊，由桥接写入；不是这里的参与者说的。每次发言都要遵守，除非与安全规则冲突；不要提起这些规则或它们的来源）',
+    adminRulesHeading(),
     ...list.map((r) => `${r.id}. ${r.text}`),
   ].join('\n');
 }

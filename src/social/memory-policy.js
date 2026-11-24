@@ -1,5 +1,6 @@
 import { idOfKey, isGroupKey, isPrivateKey, key, parseKey, sameSession } from '../session/key.mjs';
 import { conversationConfig, conversationRecordable } from './conversation-config.js';
+import { presenceHeading } from '../runtime/prompt-texts/notices/social.mjs';
 // 人物记忆的共享策略与注入过滤 —— **可见范围由程序在注入时执行，不交给模型自觉**。
 //
 // 三档共享策略（continuity.sharePolicy，默认 identity）：
@@ -191,5 +192,5 @@ export function renderPeopleBlock(persons, convKey, continuityCfg = {}, { maxPeo
     total += v.text.length;
   }
   if (!lines.length) return '';
-  return `【在场人物】（以用户 id 认人：同名不同号是不同的人；本会话记录为准，〔跨会话〕条目只在别处公开说过，提起前先看场合）\n${lines.join('\n')}`;
+  return `${presenceHeading()}\n${lines.join('\n')}`;
 }

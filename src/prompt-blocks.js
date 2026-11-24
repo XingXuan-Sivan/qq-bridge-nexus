@@ -12,6 +12,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { parseKey } from './session/key.mjs';
+import { blockRefMechanics, blockRefSlang, blockRefSticker, blockRefStyle } from './runtime/prompt-texts/notices/identity.mjs';
 
 /** 满多少次唤醒强制完整给一次（防止早先那次完整内容被对端压缩掉后只剩一句「和上次一样」）。 */
 export const REFRESH_EVERY_WAKES = 30;
@@ -24,10 +25,10 @@ export function blockFingerprint(text) {
 
 /** 没变时代替完整内容的一行。 */
 export const BLOCK_REFS = {
-  slang: '【群聊黑话表】和上次一样，没有变化（需要时用 slang（op=slang_query） 查）。',
-  sticker: '【表情包】策略和常用表情都和上次一样（完整列表用 act（op=list_stickers） 查，没备注的先 act（op=get_sticker_image） 看图）。',
-  mechanics: '【平台机制】和上次一样，没有变化（完整内容用 admin（op=get_prompt）(section=full) 查，低频形态在 section=ondemand）。',
-  style: '【说话风格】和上次一样，没有变化（完整内容用 admin（op=get_prompt）(section=style) 查）。',
+  slang: blockRefSlang('slang（op=slang_query）'),
+  sticker: blockRefSticker('act（op=list_stickers）', 'act（op=get_sticker_image）'),
+  mechanics: blockRefMechanics('admin（op=get_prompt）'),
+  style: blockRefStyle('admin（op=get_prompt）'),
 };
 
 function normalize(raw) {

@@ -4,6 +4,8 @@
 // 会话权限（/perm）不在这里：它是命令注册表里的一条普通命令（src/commands/builtin.mjs），
 // 谁能用由命令自己申报的权限档决定；这里只保留与人物档案、审批、审计、紧急关闭相关的通道命令。
 
+import { adminHelpTitle } from '../runtime/prompt-texts/notices/identity.mjs';
+
 /** 能改变权限/沙箱/preset/运行状态的斜杠命令：一律由桥接接管或拒绝，**绝不**透传给执行体。 */
 export const PRIVILEGED_SLASH = new Set([
   'permission', 'permissions', 'sandbox', 'approval', 'preset', 'presets',
@@ -64,7 +66,7 @@ export function parseOwnerCommand(text) {
 }
 
 export const ADMIN_HELP = [
-  '【管理通道命令】（由桥接直接执行，不经过 AI）',
+  adminHelpTitle(),
   '/status —— 运行概览（会话权限分布、待审批、人物库、审计链）',
   '/perm show —— 查看本会话权限；/perm set <条目名> —— 改成执行体目录里的某个权限条目',
   '/panic —— 紧急关闭：全局默认与所有会话降为目录里最严的权限条目，并对运行中的会话即时下发',

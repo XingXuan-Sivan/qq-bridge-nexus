@@ -13,6 +13,7 @@
 
 import fs from 'node:fs';
 import { atomicWriteJsonFile } from './lib/json-store.js';
+import { backfillNoticeText } from './runtime/prompt-texts/notices/identity.mjs';
 
 export const BACKFILL_DEFAULTS = Object.freeze({
   enabled: true,
@@ -140,6 +141,9 @@ export function describeDuration(ms) {
 
 /** 给 AI 的唤醒提示：未读里有补收的消息。 */
 export function backfillNoticeBlock({ gapMs, count, earliestAgeMs }) {
-  return `【补收 · 桥接提供】桥接和 QQ 断开过${describeDuration(gapMs)}，未读里带 backfill 标记的 ${count} 条是那段时间错过、刚补收回来的`
-    + `（最早的${describeDuration(earliestAgeMs)}前）。看 time 判断它们过去多久了；回复时可以自然地说一句刚看到，不要假装是刚发的。`;
+  return backfillNoticeText({
+    gap: describeDuration(gapMs),
+    count,
+    earliest: describeDuration(earliestAgeMs),
+  });
 }

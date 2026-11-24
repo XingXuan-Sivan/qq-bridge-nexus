@@ -1,7 +1,7 @@
 // 角色卡变更后让二代仿真会话重新读卡。
 //
 // 背景（用户反馈）：二代仿真的会话只在新建后的引导唤醒里调用一次 admin（op=get_prompt） 读完整角色卡，
-// 之后每次唤醒只有一行「【当前角色】名字」。控制台切换人格、或改了当前人格的内容以后，
+// 之后每次唤醒只有一行「当前角色」名字。控制台切换人格、或改了当前人格的内容以后，
 // 正在跑的会话一直按旧卡说话，直到会话重建 —— 看起来就像「切换失败」。
 //
 // 做法：按「会话 + 角色卡指纹」记下每个 QQ 会话最后读到的是哪一版卡。
@@ -14,6 +14,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { parseKey } from './session/key.mjs';
+import { roleRefreshClearedText, roleRefreshUpdatedText } from './runtime/prompt-texts/notices/identity.mjs';
 
 /** 切换人格时的生效方式。 */
 export const ROLE_APPLY_MODES = ['nextWake', 'immediate'];
@@ -34,11 +35,11 @@ export function roleFingerprint(name, hint) {
 export function buildRoleRefreshBlock({ name = null, hint = '' } = {}) {
   const card = String(hint ?? '').trim();
   if (!card) {
-    return '【角色卡已更新 · 桥接提供】管理员清除了当前角色：从现在起不再扮演之前读到的角色卡，只按仿真提示词行动；群规则和你的记忆不变。不要在聊天里提起这件事。';
+    return roleRefreshClearedText();
   }
   const label = name ? `（当前角色：${name}）` : '';
   return [
-    `【角色卡已更新 · 桥接提供】管理员更新了你的角色卡${label}。下面是新的完整角色卡：从现在起说话以它为准，之前读到的旧版角色卡作废；群规则和你的记忆不变，本次不用再调用 admin（op=get_prompt） 读卡。不要在聊天里提起换卡这件事。`,
+    roleRefreshUpdatedText(label, 'admin（op=get_prompt）'),
     '〔角色卡开始〕',
     card,
     '〔角色卡结束〕',

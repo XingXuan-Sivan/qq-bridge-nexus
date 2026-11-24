@@ -14,6 +14,7 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { z } from 'zod';
 import { productVersion } from './lib/pkg-version.mjs';
+import { missingTokenError, tokenParamDescription } from './runtime/prompt-texts/notices/social.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, '..');
@@ -42,7 +43,7 @@ function bridgeBase() {
 }
 
 async function hubRequest(action, token, payload) {
-  if (!token) throw new Error('缺少会话令牌：请把唤醒提示里的【会话令牌】作为 token 参数传入');
+  if (!token) throw new Error(missingTokenError());
   const headers = {
     'content-type': 'application/json',
     'x-hub-token': hubToken(),
@@ -76,7 +77,7 @@ server.tool(
   'ext_list',
   '列出当前会话可见的扩展（外部 MCP server 与技能）。需要把唤醒提示中的会话令牌作为 token 传入。',
   {
-    token: z.string().describe('当前会话令牌（唤醒提示中的【会话令牌】）'),
+    token: z.string().describe(tokenParamDescription()),
     kind: z.enum(['all', 'mcp', 'skills']).optional().describe('只看某一类；默认全部'),
     query: z.string().optional().describe('按 id/名称/说明过滤'),
   },

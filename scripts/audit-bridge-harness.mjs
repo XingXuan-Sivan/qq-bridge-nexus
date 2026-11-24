@@ -127,6 +127,10 @@ import { activeAgentPlatformId, agentPlatform, agentProviderRegistry } from '../
 import { buildSafetyPrompt } from '../src/runtime/safety-prompt.mjs';
 // 提示词模板：真实现（读真文件、真渲染），夹具因此能验证模板与变量确实是同一套。
 import { createPromptTexts } from '../src/runtime/prompt-texts/registry.mjs';
+// 桥接对模型说的短句（段落标记、提醒、状态行）：整块命名空间注入，后续新增导出不必再补。
+import * as noticeTexts from '../src/runtime/prompt-texts/notices/core.mjs';
+// 身份/状态短句：桥接间接用到，整体命名空间注入，后续新增导出不必再补。
+import * as noticeIdentity from '../src/runtime/prompt-texts/notices/identity.mjs';
 // 平台话术的读写（唤醒前缀、控制台提示词编辑器、还原出厂）：真实现，纯 fs。
 // 整体注入命名空间：以后那边新增导出不必再回来补一行，也不会出现「函数在 VM 里未定义、
 // 读话术静默变空串」这种看不出问题的夹具失真。
@@ -538,6 +542,8 @@ export async function bridgeHarness({ config = {}, savedState, files = {}, globa
     parseApprovalReply,
     buildSafetyPrompt,
     createPromptTexts,
+    ...noticeTexts,
+    ...noticeIdentity,
     ...schedulingBatching,
     ...schedulingPacing,
     ...schedulingCursor,

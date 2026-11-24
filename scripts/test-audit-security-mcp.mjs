@@ -14,6 +14,7 @@ import { accessState, normalizeAccessConfig } from '../src/session/access.mjs';
 import { activeUserPlatformId, configViews } from '../src/config/platforms.mjs';
 // 工具面由目录推导：8 组 + 组内 op。vm 里剥掉了 import，这几个纯函数要注入。
 import { PLATFORM_TOOLS, TOOL_GROUPS, catalogEntry, declaredToolFlags, describeToolGroups, toolGroup } from '../src/tools/catalog.mjs';
+import { TOKEN_FIELD_HINT as IDENTITY_TOKEN_FIELD_HINT } from '../src/runtime/prompt-texts/notices/identity.mjs';
 import './fixtures/session-grammar.mjs';
 
 function loadWebTools({ safeFetch, webSearch }) {
@@ -140,6 +141,8 @@ function loadSnowlumaTools(fetchImpl, fixtureConfig = null, httpImpl = null) {
     toolGroup,
     catalogEntry,
     describeToolGroups,
+    // 令牌参数的说明文案住在机制文案目录里：vm 剥掉 import 后要单独注入。
+    IDENTITY_TOKEN_FIELD_HINT,
     // 会话 key 与准入：模块加载期就会跑 configureKeys，白名单判定用同一个 key 构造出口。
     configureKeys,
     activeUserPlatformId,

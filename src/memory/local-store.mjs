@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { addRule, normalizeRules, removeRule, rulesPromptBlock, CONVERSATION_RULE_LIMITS } from '../social/conversation-rules.js';
 import { isSessionKey } from '../session/key.mjs';
+import { memoryImpressionsHeading, memoryThoughtsHeading, memoryTopicsHeading } from '../runtime/prompt-texts/notices/social.mjs';
 
 // 本机轻量记忆：local-digest provider 自己的存储与「管理」实现。
 //
@@ -169,7 +170,7 @@ export function createLocalMemory({ file, limits = () => ({}), sanitize = (t) =>
     if (rulesBlock) lines.push(rulesBlock);
     const topics = b.topics.filter((t) => t && t.text);
     if (topics.length) {
-      lines.push('【进行中的话题】');
+      lines.push(memoryTopicsHeading());
       for (const t of topics.slice(-n(L.injectTopics, LOCAL_MEMORY_LIMITS.injectTopics))) {
         const ago = t.lastMentionAt ? Math.round((now() - t.lastMentionAt) / 60000) : 0;
         const stale = t.lastMentionAt && now() - Number(t.lastMentionAt) > 2 * 60 * 60 * 1000 ? '（已搁置）' : '';
@@ -178,14 +179,14 @@ export function createLocalMemory({ file, limits = () => ({}), sanitize = (t) =>
     }
     const thoughts = b.thoughts.filter((t) => t && t.text && (!t.expiresAt || now() < t.expiresAt));
     if (thoughts.length) {
-      lines.push('【你想说但还没说的】');
+      lines.push(memoryThoughtsHeading());
       for (const t of thoughts.slice(-n(L.injectThoughts, LOCAL_MEMORY_LIMITS.injectThoughts))) {
         lines.push(`- ${t.text}${t.motivation ? `（${t.motivation}）` : ''}`);
       }
     }
     const names = Object.keys(b.impressions);
     if (names.length) {
-      lines.push('【对群友的印象】');
+      lines.push(memoryImpressionsHeading());
       for (const name of names.slice(-n(L.injectImpressions, LOCAL_MEMORY_LIMITS.injectImpressions))) {
         const im = b.impressions[name] || {};
         const traits = Array.isArray(im.traits) ? im.traits : [];

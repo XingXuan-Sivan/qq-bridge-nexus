@@ -23,6 +23,8 @@ const tests = [
   'test-dsh-inbox-projection.mjs',
   'test-md-to-plain.mjs', 'test-onebot-send-call.mjs', 'test-slang-learn.mjs', 'test-mux-reconnect.mjs',
   'test-inbox-snapshot.mjs', 'test-outbox-say.mjs', 'test-token-economy.mjs', 'test-qq-model-view.mjs', 'test-identity.mjs',
+  // 出站分链（会话链保序 + 平台链限速 + 失败回灌）与回合契约（deferred 钳制）。
+  'test-outbox.mjs', 'test-turn-contract.mjs',
   'test-role-card.mjs',
   // 体检修复回归：无令牌智能体调用面、send-burst 失败回滚、唤醒限频重试、
   // 定时器类暂存唤醒补发、collector 生命周期、owner 覆盖语义、预设名校验、

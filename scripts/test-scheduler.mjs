@@ -273,6 +273,7 @@ test('⑤ 桥接：/remind 不进模型、到点发文字、AI 来说带上任�
     assert.equal(ok.status, 200, JSON.stringify(ok.json));
     assert.ok(ok.json.upcoming, '返回接下来几次的时间');
     await settle();
+    await h.flushOutbox();
     assert.ok(h.calls.sent.slice(sentBefore2).some((x) => /AI 帮你登记了定时任务/.test(String(x.text))), '桥接另发确认给管理员');
     const toGroup = await call('qq:private:123', ownerSt.agentToken, { action: 'create', task: { kind: 'text', text: 'x', schedule: { type: 'daily', times: ['07:00'] }, targets: ['qq:group:456'] } });
     assert.equal(toGroup.status, 400); assert.match(toGroup.json.error, /只能登记发给管理员私聊[\s\S]*不要口头答应/);

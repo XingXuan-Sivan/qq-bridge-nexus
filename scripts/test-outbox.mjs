@@ -1,0 +1,100 @@
+// 出站分链单测：用可控 deliver 验证「会话内保序 / 跨会话不互相阻塞 / 平台级限速 / 失败回灌」。
+//
+// 这里不打桩时间：分链的正确性恰恰体现在真实调度下，注入一个假时钟会把
+// 「一个会话挂住时另一个会话还能不能动」测没。
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { createOutbox, planOutboundMessages } from '../src/outbox/index.mjs';
+
+const tick = (ms) => new Promise((resolve) => { setTimeout(resolve, ms); });
+
+function recordingDeliver({ hangKeys = new Set(), failKeys = new Set(), onStart } = {}) {
+  const starts = [];
+  const deliver = async (job) => {
+    starts.push({ key: job.key, at: Date.now(), text: job.step?.segments?.[0]?.data?.text ?? null });
+    onStart?.(job);
+    if (hangKeys.has(job.key)) await new Promise(() => {});
+    if (failKeys.has(job.key)) throw new Error(`模拟失败：${job.key}`);
+    return { messageId: starts.length };
+  };
+  return { deliver, starts };
+}
+
+test('句柄同步返回，会话内按顺序投递', async () => {
+  const { deliver, starts } = recordingDeliver();
+  const outbox = createOutbox({ deliver, minGapMsOf: () => 0 });
+  const result = outbox.say('qq:group:1', { messages: ['第一句', '第二句\n第三句'] });
+  assert.equal(result.ok, true);
+  assert.equal(result.queued, true);
+  assert.match(result.handle, /^out_/);
+  assert.equal(result.steps, 3);
+  // 句柄回来时还没有任何一次平台调用。
+  assert.equal(starts.length, 0);
+  await outbox.flush();
+  assert.deepEqual(starts.map((row) => row.text), ['第一句', '第二句', '第三句']);
+  assert.deepEqual(outbox.stats(), {
+    queued: 1, inflight: 0, done: 1, failed: 0,
+    perKey: { 'qq:group:1': { queued: 1, inflight: 0, done: 1, failed: 0 } },
+  });
+});
+
+test('一个会话挂住时，另一个会话照常发完', async () => {
+  const { deliver, starts } = recordingDeliver({ hangKeys: new Set(['qq:group:A']) });
+  const outbox = createOutbox({ deliver, minGapMsOf: () => 0 });
+  outbox.say('qq:group:A', { messages: ['A1', 'A2'] });
+  // A 的第一条永远不返回；B 必须能在它后面插队完成。
+  await tick(20);
+  const b = outbox.enqueue('qq:group:B', [{ kind: 'text', segments: [{ type: 'text', data: { text: 'B1' } }] }]);
+  const done = await Promise.race([b.then(() => 'done'), tick(1000).then(() => 'timeout')]);
+  assert.equal(done, 'done');
+  assert.deepEqual(starts.map((row) => row.key), ['qq:group:A', 'qq:group:B']);
+  const stats = outbox.stats();
+  assert.equal(stats.perKey['qq:group:B'].done, 1);
+  assert.equal(stats.perKey['qq:group:A'].inflight, 1);
+  assert.equal(stats.inflight, 1);
+});
+
+test('同一平台两条消息之间保持最小间隔（不同会话也受平台链约束）', async () => {
+  const { deliver, starts } = recordingDeliver();
+  const outbox = createOutbox({ deliver, minGapMsOf: () => 80 });
+  outbox.say('qq:group:A', { messages: ['a'] });
+  outbox.say('qq:group:B', { messages: ['b'] });
+  await outbox.flush();
+  assert.equal(starts.length, 2);
+  const gap = starts[1].at - starts[0].at;
+  assert.ok(gap >= 70, `平台链间隔应 ≥80ms，实际 ${gap}ms`);
+});
+
+test('失败走 onFailure 回灌，且不影响其它会话', async () => {
+  const failures = [];
+  const { deliver } = recordingDeliver({ failKeys: new Set(['qq:group:bad']) });
+  const outbox = createOutbox({ deliver, minGapMsOf: () => 0, onFailure: (row) => failures.push(row) });
+  outbox.say('qq:group:bad', { messages: ['发不出去'] }, { handle: 'out_fixed', plan: { messages: ['发不出去'] } });
+  outbox.say('qq:group:good', { messages: ['正常'] });
+  await outbox.flush();
+  assert.equal(failures.length, 1);
+  assert.equal(failures[0].key, 'qq:group:bad');
+  assert.equal(failures[0].handle, 'out_fixed');
+  assert.equal(failures[0].error.message, '模拟失败：qq:group:bad');
+  assert.deepEqual(failures[0].plan, { messages: ['发不出去'] });
+  const stats = outbox.stats();
+  assert.equal(stats.failed, 1);
+  assert.equal(stats.perKey['qq:group:good'].done, 1);
+});
+
+test('分条规划：换行分条、超长按句读切、半句合并、条间按字数计时', () => {
+  const policy = { maxMessageChars: 10, gapBaseMs: 100, gapPerCharMs: 10, burstIntervalMs: { min: 1 }, maxGapMs: 5000 };
+  const plan = planOutboundMessages(['第一行\n第二行'], policy, { random: () => 0 });
+  assert.deepEqual(plan.items.map((row) => row.text), ['第一行', '第二行']);
+  assert.equal(plan.items[0].delayMs, 0);
+  // 上一条 3 个字：100 + 3×10，抖动按 random()=0 不加（抖动只加不减）
+  assert.equal(plan.items[1].delayMs, 130);
+
+  const long = planOutboundMessages(['一'.repeat(25)], policy, { random: () => 0 });
+  assert.deepEqual(long.items.map((row) => row.text.length), [10, 10, 5]);
+
+  const split = planOutboundMessages(['这是哪个番的', '表情包？'], { ...policy, maxMessageChars: 500 }, { random: () => 0 });
+  assert.equal(split.items.length, 1);
+  assert.equal(split.items[0].text, '这是哪个番的表情包？');
+  assert.deepEqual(split.merges, [{ prev: '这是哪个番的', next: '表情包？' }]);
+});

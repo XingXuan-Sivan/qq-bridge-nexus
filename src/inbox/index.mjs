@@ -18,8 +18,8 @@ export const INBOX_MAX_BYTES = 1024 * 1024;
 export const INBOX_DAY_BYTES = 256 * 1024;
 /** `listSince` 单次默认条数。 */
 export const INBOX_DEFAULT_LIMIT = 50;
-/** 事件种类。`edit` / `recall` 是状态变更，不单独唤醒。 */
-export const INBOX_KINDS = ['message', 'edit', 'recall', 'reaction', 'presence', 'member', 'digest'];
+/** 事件种类。`edit` / `recall` 是状态变更，不单独唤醒；`notice` 是桥接写给模型看的出站失败回执。 */
+export const INBOX_KINDS = ['message', 'edit', 'recall', 'reaction', 'presence', 'member', 'digest', 'notice'];
 /** body 段种类（语义段，不是平台消息链）。 */
 export const INBOX_SEGMENT_TYPES = ['text', 'image', 'voice', 'video', 'file', 'sticker', 'forward', 'json', 'notice'];
 

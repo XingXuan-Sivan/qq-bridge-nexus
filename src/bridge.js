@@ -96,7 +96,7 @@ import {
 // 目标解析（resolveSendTarget）。两者都是纯查询，不触网。
 // C3 进来的是入站：把 WS 客户端交给适配器（configureUserPlatformInbound）、
 // 启动平台的 connect（startUserPlatformInbound），以及下面的统一入站管线。
-import { sendAction as dispatchSend, configureUserPlatformBackend, configureUserPlatformInbound, startUserPlatformInbound, transportRegistry, describeBackend, probeBackend, callAction, supportsAction, userPlatformMetadata, resolveSendTarget, activeUserPlatformId } from './user-side/user-platform.mjs';
+import { sendAction as dispatchSend, configureUserPlatformBackend, configureUserPlatformInbound, startUserPlatformInbound, transportRegistry, describeBackend, probeBackend, callAction, supportsAction, userPlatformMetadata, resolveSendTarget, activeUserPlatformId, supportsUserCapability } from './user-side/user-platform.mjs';
 // 入站管线（C3）：收消息只有这一条路 —— 校验 → 准入 → 会话映射 → 唤醒。
 // 顺序写死在管线里（见 docs/PLATFORM_UNIFICATION.md §六），桥接只提供四步的策略。
 import { INBOUND_DROP, createInboundPipeline } from './user-side/inbound.mjs';
@@ -145,7 +145,8 @@ import {
 import { createTokenLedger } from './token-ledger.js';
 import { createTurnLog } from './observability/turn-log.mjs';
 import { createInbox } from './inbox/index.mjs';
-import { createTurns } from './turn/index.mjs';
+import { createTurns, parseUntil, DEFERRED_MAX_MS } from './turn/index.mjs';
+import { createOutbox, planOutboundMessages } from './outbox/index.mjs';
 import { planDispatch } from './scheduling/dispatcher.mjs';
 import {
   loadSlang,
@@ -2999,22 +3000,14 @@ async function main() {
     const sendPath = processed.path;
 
     const assertSendAllowed = guard ? captureSendGuard(key) : null;
-    let resolveSend;
-    let rejectSend;
-    const sendPromise = new Promise((resolve, reject) => { resolveSend = resolve; rejectSend = reject; });
-    sendChain = sendChain.then(async () => {
-      try {
-        if (assertSendAllowed) assertSendAllowed();
-        // 语音条比图片大、要过一次 SILK 转码，给 60s 预算（文本/图片共用同一 sendChain，
-        // 所以这条语音发完之前后面的文本会自然排队，不会插队到语音前面）。
-        const sent = await deliverSegments(key, [{ type: 'voice', data: { file: sendPath } }], { timeoutMs: 60000, audit: false });
-        resolveSend(sent.raw);
-      } catch (error) {
-        rejectSend(error);
-      }
-    });
     try {
-      const data = await sendPromise;
+      // 语音条比图片大、要过一次 SILK 转码，给 60s 预算；顺序由会话链保证。
+      const sent = await outbox.sendSegments(key, [{ type: 'voice', data: { file: sendPath } }], {
+        timeoutMs: 60000,
+        audit: false,
+        guard: assertSendAllowed,
+      });
+      const data = sent?.raw;
       return {
         messageId: data?.message_id ?? null,
         bytes: info.size,
@@ -3138,9 +3131,8 @@ async function main() {
     return { ...sent, key, file: resolved.path, via: resolved.via, verification, readback: readbackText };
   }
 
-  // 发送一个收藏表情（按 emoji_id/url/md5 解析，发图片段）。
-  async function sendStickerV2(key, stickerRef, options = {}) {
-    const assertSendAllowed = captureSendGuard(key);
+  // 表情的解析/下载/段组装：动作步骤直接调它，避免在会话链里再排一次队（会等自己）。
+  async function prepareStickerV2(key, stickerRef, options = {}) {
     // 发送前强制同步一次，确保“刚新增的表情能立即用、刚删除的表情不会继续发”。
     const synced = await syncStickerLibrary(true);
     const entry = findSticker(synced?.entries ?? stickerEntries, stickerRef);
@@ -3173,30 +3165,25 @@ async function main() {
       throw new Error(`表情 ${entry.id} 的图片下载失败（QQ CDN 网络异常或地址已失效）：${error?.message ?? error}`);
     }
     segments.push({ type: 'image', data: { file: 'base64://' + image.buffer.toString('base64') } });
-    // 与文本发送共用 sendChain，保证“先文字后表情”的真人顺序不被并发工具调用打乱。
-    let sendResolve;
-    let sendReject;
-    const sendResult = new Promise((resolve, reject) => {
-      sendResolve = resolve;
-      sendReject = reject;
+    return { segments, entry };
+  }
+
+  // 发送一个收藏表情（按 emoji_id/url/md5 解析，发图片段）。
+  async function sendStickerV2(key, stickerRef, options = {}) {
+    const assertSendAllowed = captureSendGuard(key);
+    const { segments, entry } = await prepareStickerV2(key, stickerRef, options);
+    // 真人发表情前通常会有短暂停顿；延迟留在会话链里，避免和别的会话抢平台窗口。
+    const sent = await outbox.sendSegments(key, segments, {
+      timeoutMs: 15000,
+      audit: false,
+      guard: assertSendAllowed,
+      delayMs: randInt(800, 2000),
     });
-    sendChain = sendChain.then(async () => {
-      try {
-        // 真人发表情前通常会有短暂停顿，避免“文字刚发完表情立刻跟上”的机械感。
-        await sleep(randInt(800, 2000));
-        assertSendAllowed();
-        const sent = await deliverSegments(key, segments, { timeoutMs: 15000, audit: false });
-        sendResolve(sent.raw);
-      } catch (error) {
-        sendReject(error);
-      }
-    });
-    const data = await sendResult;
     // 更新本地使用统计
     const updated = markStickerUsed(stickerEntries, entry.id, 'sticker');
     stickerEntries = updated.entries;
     saveStickerStoreSafe();
-    return { entry: updated.entry, messageId: data?.message_id ?? null };
+    return { entry: updated.entry, messageId: sent?.raw?.message_id ?? sent?.messageId ?? null };
   }
 
   // ── 搜图并发送（逻辑在 src/web-image.js；管理员私聊专用，socialV2.tools.webImage 默认关闭）──────────
@@ -3214,24 +3201,13 @@ async function main() {
     return null;
   }
 
-  /** 把一张已经校验过的图片按图片消息发出（与文字、表情共用 sendChain，保证顺序）。 */
+  /** 把一张已经校验过的图片按图片消息发出（顺序由会话链保证）。 */
   async function sendImageBufferV2(key, buffer) {
     const assertSendAllowed = captureSendGuard(key);
     const segments = [{ type: 'image', data: { file: 'base64://' + buffer.toString('base64') } }];
-    let done;
-    let fail;
-    const result = new Promise((resolve, reject) => { done = resolve; fail = reject; });
-    sendChain = sendChain.then(async () => {
-      try {
-        assertSendAllowed();
-        const sent = await deliverSegments(key, segments, { timeoutMs: 20000, audit: false });
-        // 回执原样传下去：调用方按平台字段（OneBot 的 message_id）读消息 id。
-        done(sent.raw);
-      } catch (error) {
-        fail(error);
-      }
-    });
-    return result;
+    const sent = await outbox.sendSegments(key, segments, { timeoutMs: 20000, audit: false, guard: assertSendAllowed });
+    // 回执原样传下去：调用方按平台字段（OneBot 的 message_id）读消息 id。
+    return sent.raw;
   }
 
   /** 下载候选图并校验像素；原图失败时退回缩略图。返回 { buffer, mimeType, fromThumb }。 */
@@ -9413,7 +9389,7 @@ async function main() {
           if (!agentTokenOk(key, req.headers['x-agent-token'])) { sendJson({ ok: false, error: agentTokenMismatchMessage(key, req.headers['x-agent-token']) }, 403); return; }
           if (!v2SessionAllowed(key)) { sendJson({ ok: false, error: '目标不在当前模式允许范围内' }, 403); return; }
           if (!v2ToolEnabled('turnFinish')) { sendJson({ ok: false, error: '工具未启用：turn_finish（op=finish）' }, 403); return; }
-          const terminal = String(body.terminal ?? '').trim();
+          let terminal = String(body.terminal ?? '').trim();
           if (!['replied', 'silent', 'deferred'].includes(terminal)) {
             sendJson({ ok: false, error: 'terminal 必须是 replied（说了话）、silent（看过不说）或 deferred（稍后再说）' }, 400);
             return;
@@ -9429,7 +9405,24 @@ async function main() {
               return;
             }
           }
-          const record = turns.finish(key, { terminal, readThroughSeq, until: body.until ?? null, onEvent: body.onEvent ?? null });
+          // 推迟时长受当前会话的平台行为约束：平台没开 deferred 就不许开，
+          // 开了也要落进 [minQuietMs, maxQuietMs]，否则模型能凭一句 until 绕过节奏配置。
+          const deferredPolicy = behaviorOf(key).deferred ?? {};
+          let until = body.until ?? null;
+          if (terminal === 'deferred') {
+            if (deferredPolicy.enabled === false) {
+              terminal = 'silent';
+              until = null;
+            } else {
+              const ms = parseUntil(until);
+              if (ms !== null) {
+                const minMs = Math.max(0, Number(deferredPolicy.minQuietMs) || 0);
+                const maxMs = Math.max(minMs, Number(deferredPolicy.maxQuietMs) || DEFERRED_MAX_MS);
+                until = Math.min(Math.max(ms, minMs), maxMs);
+              }
+            }
+          }
+          const record = turns.finish(key, { terminal, readThroughSeq, until, onEvent: body.onEvent ?? null });
           if (!record) { sendJson({ ok: false, error: '当前没有进行中的回合' }, 409); return; }
           if (readThroughSeq !== null) acknowledgeMessagesV2(st, readThroughSeq);
           st.lastActionAt = Date.now();
@@ -9763,27 +9756,24 @@ async function main() {
             return;
           }
           const maxMsgs = Math.max(1, Number(sendPolicy.burstMaxMessages) || 8);
-          const maxChars = Math.max(0, Number(sendPolicy.maxMessageChars) || 0);
           if (messages.length > maxMsgs) {
             sendJson({ ok: false, error: `最多发送 ${maxMsgs} 条` }, 400);
             return;
           }
-          for (const msg of messages) {
-            if (maxChars > 0 && msg.length > maxChars) {
-              sendJson({ ok: false, error: `单条消息不能超过 ${maxChars} 字` }, 400);
-              return;
-            }
-            if (SENSITIVE_RE.test(msg)) {
+          // 分条/合并先于限频：合并会改变真正发出的条数，额度必须按最终条数占。
+          const planned = planOutboundMessages(messages, sendPolicy);
+          for (const item of planned.items) {
+            if (SENSITIVE_RE.test(item.text)) {
               sendJson({ ok: false, error: '消息含敏感信息，已阻止发送' }, 403);
               return;
             }
           }
-          const delays = computeGapsV2(messages, 'auto', undefined, [], sendPolicy);
+          if (planned.merges.length) noteSplitMergesV2(key, planned.merges);
           const st = getSocialV2State(key);
           const now = Date.now();
           // 文本、媒体、顺手动作各自要占一次发送额度：先按总槽位预占，再解析引用，
           // 避免未限流的引用查询打爆 OneBot，也避免并发请求绕过限频。
-          const slots = messages.length + (media ? 1 : 0) + reactions.length;
+          const slots = planned.items.length + (media ? 1 : 0) + reactions.length;
           const maxPerMinute = Number(cfg.limits.send.maxSendPerMinute) || 0;
           const maxPerHour = Number(cfg.limits.send.maxSendPerHour) || 0;
           const recentMinute = (st.sendTimes || []).filter((t) => now - t < 60000).length;
@@ -9815,30 +9805,39 @@ async function main() {
             actualReplyToMessageId = resolved.messageId;
           }
           const handle = `out_${now.toString(36)}_${crypto.randomBytes(4).toString('hex')}`;
-          // 先回句柄：投递（尤其媒体内联/上传）在后台进行，回合不必等它。
-          sendJson({ ok: true, key, handle, queued: true, messages, mediaPending: Boolean(media), ...(quotedInfo ? { quoted: quotedInfo } : {}) });
-          void (async () => {
-            let used = 0;
-            try {
-              if (messages.length) {
-                const sentMessages = await sendMessagesV2(key, messages, delays, actualReplyToMessageId, atUserId);
-                used += sentMessages.length;
-                recordSentMessagesV2(key, sentMessages);
-                st.lastAiReplyAt = Date.now();
-              }
-              if (media) {
-                const data = mediaSource.startsWith('http://') || mediaSource.startsWith('https://')
-                  ? { url: mediaSource }
-                  : { file: mediaSource };
-                const name = String(media.name ?? '').trim();
-                if (name) data.name = name;
-                await sendSegments(key, [{ type: mediaType, data }], { replyToMessageId: actualReplyToMessageId, atUserId });
-                used += 1;
-              }
-              for (const reaction of reactions) {
-                const at = reaction.indexOf(':');
-                const reactionName = reaction.slice(0, at);
-                const reactionArg = reaction.slice(at + 1);
+          // 先把方案拆成「一步一次平台调用」：会话链按顺序执行，平台链只管速率。
+          const steps = planned.items.map((item, index) => ({
+            kind: 'text',
+            text: item.text,
+            delayMs: item.delayMs,
+            segments: [{ type: 'text', data: { text: item.text } }],
+            // 只有第一条挂引用/@：每条都引用会变成刷屏。
+            ...(index === 0 ? { replyToMessageId: actualReplyToMessageId, atUserId } : {}),
+            audit: false,
+          }));
+          if (media) {
+            const data = mediaSource.startsWith('http://') || mediaSource.startsWith('https://')
+              ? { url: mediaSource }
+              : { file: mediaSource };
+            const name = String(media.name ?? '').trim();
+            if (name) data.name = name;
+            steps.push({
+              kind: 'media',
+              // 归一/内联（读文件、base64）只拖这个会话，不占平台的发送窗口。
+              prepare: () => prepareOutboundSegments(key, [{ type: mediaType, data }], {
+                replyToMessageId: actualReplyToMessageId,
+                atUserId,
+              }),
+              run: ({ prepared }) => sendPreparedSegments(key, prepared, { timeoutMs: 60000 }),
+            });
+          }
+          for (const reaction of reactions) {
+            const at = reaction.indexOf(':');
+            const reactionName = reaction.slice(0, at);
+            const reactionArg = reaction.slice(at + 1);
+            steps.push({
+              kind: 'action',
+              run: async () => {
                 if (reactionName === 'poke') {
                   if (kind === 'group') {
                     const memberError = await assertGroupMember(id, reactionArg);
@@ -9869,29 +9868,48 @@ async function main() {
                   });
                   const recentLimit = Number(cfg.socialV2?.context?.recentLimit) || 100;
                   if (st.recentMessages.length > recentLimit) st.recentMessages.splice(0, st.recentMessages.length - recentLimit);
-                } else {
-                  await sendStickerV2(key, reactionArg, { replyToMessageId: actualReplyToMessageId, atUserId });
+                  return;
                 }
-                used += 1;
+                // 直接投递准备好的段：再走 sendStickerV2 会二次排队，等自己排在后面的链。
+                const sticker = await prepareStickerV2(key, reactionArg, { replyToMessageId: actualReplyToMessageId, atUserId });
+                await deliverSegments(key, sticker.segments, { timeoutMs: 15000, audit: false });
+              },
+            });
+          }
+          // 先回句柄：投递（尤其媒体内联/上传）在后台进行，回合不必等它。
+          outbox.say(key, { steps }, {
+            handle,
+            guard: captureSendGuard(key),
+            plan: {
+              messages: planned.items.map((item) => item.text),
+              media: media ? { type: mediaType, source: mediaSource } : null,
+              reactions,
+            },
+            onSettled: (outcome) => {
+              const used = outcome.sent.length;
+              const textRows = outcome.sent
+                .map((entry, index) => (steps[index]?.kind === 'text'
+                  ? { messageId: entry.messageId ?? null, at: Date.now(), text: steps[index].text }
+                  : null))
+                .filter(Boolean);
+              if (textRows.length) {
+                recordSentMessagesV2(key, textRows);
+                st.lastAiReplyAt = Date.now();
+              }
+              if (!outcome.ok) {
+                // 已发出去的部分不退额度，剩下的退回，避免把「失败」记成「已占用」导致假 429。
+                releaseSlots(Math.max(0, slots - used));
+                return;
               }
               st.lastActionAt = Date.now();
               st.wakeConfig.noActionCount = 0;
               saveSocialV2State();
-              log(`[outbox] ${key} 句柄 ${handle} 投递完成：文本 ${messages.length} 条、媒体 ${media ? 1 : 0} 个、动作 ${reactions.length} 个`);
+              log(`[outbox] ${key} 句柄 ${handle} 投递完成：文本 ${planned.items.length} 条、媒体 ${media ? 1 : 0} 个、动作 ${reactions.length} 个`);
               appendActivity(`${key} [outbox] 句柄 ${handle} 投递完成`);
-              if (messages.length || media) scheduleReplyCheckV2(key);
-            } catch (error) {
-              // 已发出去的部分不退额度，剩下的退回，避免把「失败」记成「已占用」导致假 429。
-              releaseSlots(Math.max(0, slots - used));
-              noteOutboxFailure(key, handle, error, {
-                status: 'failed',
-                messages,
-                media: media ? { type: mediaType, source: mediaSource } : null,
-                reactions,
-                attempt: 1,
-              });
-            }
-          })();
+              if (planned.items.length || media) scheduleReplyCheckV2(key);
+            },
+          });
+          sendJson({ ok: true, key, handle, queued: true, messages: planned.items.map((item) => item.text), mediaPending: Boolean(media), ...(quotedInfo ? { quoted: quotedInfo } : {}) });
           return;
         }
 
@@ -11683,9 +11701,9 @@ async function main() {
             if (!artifact) { sendJson({ ok: false, error: '工件不存在' }, 404); return; }
             const name = path.basename(wanted || artifact.meta?.name || `${id}.bin`);
             if (!name || name === '.' || name === '..') { sendJson({ ok: false, error: '文件名不合法' }, 400); return; }
-            const outbox = path.join(workspaceFor(sessionKey).root, 'outbox');
-            fs.mkdirSync(outbox, { recursive: true });
-            const target = path.join(outbox, name);
+            const outboxDir = path.join(workspaceFor(sessionKey).root, 'outbox');
+            fs.mkdirSync(outboxDir, { recursive: true });
+            const target = path.join(outboxDir, name);
             fs.writeFileSync(target, artifact.bytes);
             const stated = `工件 ${id} 已保存到 ${path.relative(workspaceFor(sessionKey).root, target)}`;
             ext.audit.append('media.save', { key: sessionKey, id, name });
@@ -11693,18 +11711,8 @@ async function main() {
             return;
           }
           if (req.method === 'POST' && url.pathname === '/api/media/send') {
-            if (!sessionKey) { sendJson({ ok: false, error: '缺少 conversation：请传会话 key（如 qq:group:123456）' }, 400); return; }
-            const segments = Array.isArray(mediaBody.segments) ? mediaBody.segments : [];
-            if (!segments.length) { sendJson({ ok: false, error: 'segments 不能为空' }, 400); return; }
-            try {
-              const sent = await sendSegments(sessionKey, segments, {
-                replyToMessageId: mediaBody.replyToMessageId,
-                atUserId: mediaBody.atUserId,
-              });
-              sendJson({ ok: true, key: sessionKey, messageId: sent.raw?.message_id ?? sent.messageId ?? null });
-            } catch (error) {
-              sendJson({ ok: false, error: error?.message ?? String(error) }, error?.code === 'workspace_escape' ? 403 : 400);
-            }
+            // 媒体同步上传已删除：一律走 say 的 media 参数（句柄先回、投递在后台）。
+            sendJson({ ok: false, error: '该端点已移除：请用 say 的 media 参数' }, 404);
             return;
           }
           sendJson({ ok: false, error: '不支持的媒体操作' }, 404);
@@ -12054,8 +12062,57 @@ async function main() {
   // 待应答的提问/审批：convKey -> pending
   const pending = new Map(); // key -> { kind, rpcId, sessionId, ... }
 
-  // QQ 发送队列（顺序发送 + 间隔，避免触发频率限制）
-  let sendChain = Promise.resolve();
+  // 出站分两层：会话链决定「这个会话里消息的先后」，平台链决定「这个平台的发送速率」。
+  // 两层共用一条链时，一个会话的慢发送（5MB 图、慢语音）会堵住所有会话。
+  // 平台链的最小间隔只防并发压网关，不承担打字节奏（节奏在会话链的 behavior.send 里）。
+  const PLATFORM_SEND_GAP_MS = 50;
+  const outbox = createOutbox({
+    deliver: (job) => deliverSegments(job.key, job.step.segments, {
+      replyToMessageId: job.replyToMessageId,
+      atUserId: job.atUserId,
+      timeoutMs: job.timeoutMs,
+      audit: job.audit,
+      prepared: job.prepared,
+    }),
+    onFailure: notifyOutboxFailure,
+    log,
+    platformOf: platformOfKey,
+    // 平台链的最小间隔只防「多个会话同时压网关」，不承担打字节奏：后者属于会话链（behavior.send）。
+    // 用 cfg.sendDelayMs 会把某一个会话的节奏变成全平台的下限，等于把全局单链换成平台单链。
+    minGapMsOf: () => PLATFORM_SEND_GAP_MS,
+    // 能力位不写死：适配器声明了 typing 才值得先发「正在输入」，否则只保留节奏延迟。
+    typingOf: () => supportsUserCapability('typing'),
+    sendTyping: (job) => callAction('typing.send', {
+      conversation: { type: kindOfKey(job.key), id: idOfKey(job.key) },
+    }),
+  });
+
+  /**
+   * 出站失败回灌（DEV-011）：模型看不见后台投递的异常，所以一条失败必须同时进台账
+   * （管理员可查）和入站流（下一回合 inbox_snapshot 可见），否则「说了但没发出去」是静默的。
+   */
+  function notifyOutboxFailure(failure) {
+    const { key, handle, error } = failure;
+    const plan = failure.plan ?? {};
+    noteOutboxFailure(key, handle, error, {
+      status: 'failed',
+      attempt: 1,
+      messages: plan.messages ?? [],
+      media: plan.media ? { type: plan.media.type, source: plan.media.source } : null,
+      reactions: plan.reactions ?? [],
+    });
+    try {
+      inboxLog.append(key, {
+        kind: 'notice',
+        // 入站事件的时间戳统一是毫秒数（normalizeInboxEvent 用 Number 收）。
+        at: Date.now(),
+        actor: { id: 'bridge', name: '桥接' },
+        body: [{ type: 'notice', text: `刚才有一条消息没发出去（${error?.message ?? error}），如果要重发请说一遍` }],
+      });
+    } catch (inboxError) {
+      log(`[outbox] 失败事件回灌失败：${inboxError?.message ?? inboxError}`);
+    }
+  }
   function redactKnownTokensOnly(text) {
     let s = String(text ?? '');
     for (const token of KNOWN_AGENT_TOKENS) {
@@ -12093,11 +12150,12 @@ async function main() {
     const parts = splitForPlatform(safeMsg);
     // 只有模型回复（decorate）算「回合的第一句」：确认语、提醒、系统通知不等待。
     const waitMs = opts.decorate ? replyDelayOnce(key) : 0;
-    if (waitMs > 0) sendChain = sendChain.then(() => sleep(waitMs));
     lastSendFailed.delete(key);
-    parts.forEach((part, index) => {
-      sendChain = sendChain
-        .then(async () => {
+    const steps = parts.map((part, index) => ({
+      kind: 'text',
+      delayMs: index === 0 ? Math.max(0, Number(waitMs) || 0) : 0,
+      run: async () => {
+        try {
           assertSendAllowed();
           let outgoing = part;
           // 出站装饰只作用于模型回复（auditAndSend 显式传 decorate），确认语/系统通知不受影响。
@@ -12130,15 +12188,15 @@ async function main() {
               id: `${key}:${Date.now()}:${index}`,
             });
           }
-        })
-        .catch((error) => {
+        } catch (error) {
           lastSendFailed.set(key, true);
           log(`QQ 发送失败 (${key}):`, error?.message ?? error);
           plugins?.notify('onAfterSend', { key, text: part, ok: false, error: String(error?.message ?? error) });
-        })
-        .then(() => sleep(cfg.sendDelayMs));
-    });
-    return sendChain;
+        }
+      },
+    }));
+    // 逐段失败只影响那一段：旧行为是整条链继续往下发，这里用 run 内部 catch 保留。
+    return outbox.enqueue(key, steps).catch(() => {});
   }
 
   /**
@@ -12152,13 +12210,17 @@ async function main() {
     const owner = cfg.owner;
     if (!owner || !msg) return Promise.resolve();
     const parts = splitForPlatform(redactKnownTokensOnly(String(msg)));
-    for (const part of parts) {
-      sendChain = sendChain
-        .then(() => withTimeout(callAction('message.send', { conversation: { type: 'private', id: String(owner.id) }, text: part }), SEND_TIMEOUT_MS, `发送 owner:${owner.id}`))
-        .catch((error) => log(`管理通道发送失败 (owner):`, error?.message ?? error))
-        .then(() => sleep(cfg.sendDelayMs));
-    }
-    return sendChain;
+    const steps = parts.map((part) => ({
+      kind: 'text',
+      run: async () => {
+        try {
+          await withTimeout(callAction('message.send', { conversation: { type: 'private', id: String(owner.id) }, text: part }), SEND_TIMEOUT_MS, `发送 owner:${owner.id}`);
+        } catch (error) {
+          log(`管理通道发送失败 (owner):`, error?.message ?? error);
+        }
+      },
+    }));
+    return outbox.enqueue(`qq:private:${owner.id}`, steps).catch(() => {});
   }
 
   /** 上一批发往该会话的消息是否全部成功。 */
@@ -12419,7 +12481,8 @@ async function main() {
    * 所有出站消息的唯一投递口：校验段形状、把本地文件收进允许的根、按字节与条数限流。
    * 调用方可以自己在外层串行（贴纸/语音/搜图），也可以走 sendSegments 的队列。
    */
-  async function deliverSegments(key, segments, { replyToMessageId, atUserId, timeoutMs = 60000, audit = true } = {}) {
+  /** 段归一 + 引用/@ 挂载 + 审计：纯准备、不触网，可以放在平台链之外做。 */
+  function prepareOutboundSegments(key, segments, { replyToMessageId, atUserId, audit = true } = {}) {
     const { prepared, totalBytes } = normalizeOutboundSegments(key, segments);
     if (replyToMessageId !== undefined && replyToMessageId !== null && String(replyToMessageId).trim() !== '') {
       const rid = String(replyToMessageId).trim();
@@ -12435,9 +12498,20 @@ async function main() {
       const stated = prepared.map((item) => (item.type === 'text' ? String(item.data.text ?? '') : `[${item.type}]`)).join(' ');
       assertOutboundAuditOk(key, stated.slice(0, 200));
     }
-    const sent = await sendAction(key, prepared, { timeoutMs });
-    ext.audit.append('media.send', { key, types: prepared.map((item) => item.type), bytes: totalBytes });
+    return { prepared, totalBytes };
+  }
+
+  /** 真正把准备好的段交给平台 —— 平台链只包这一段。 */
+  async function sendPreparedSegments(key, bundle, { timeoutMs = 60000 } = {}) {
+    const segments = bundle?.prepared ?? bundle;
+    const sent = await sendAction(key, segments, { timeoutMs });
+    ext.audit.append('media.send', { key, types: segments.map((item) => item.type), bytes: bundle?.totalBytes ?? 0 });
     return sent;
+  }
+
+  async function deliverSegments(key, segments, { replyToMessageId, atUserId, timeoutMs = 60000, audit = true, prepared = null } = {}) {
+    const bundle = prepared ?? prepareOutboundSegments(key, segments, { replyToMessageId, atUserId, audit });
+    return sendPreparedSegments(key, bundle, { timeoutMs });
   }
 
   /**
@@ -12454,16 +12528,20 @@ async function main() {
     log(`[outbox] ${key} 句柄 ${handle} 投递失败：${record.error}`);
   }
 
-  async function sendSegments(key, segments, options = {}) {
-    return new Promise((resolve, reject) => {
-      sendChain = sendChain.then(async () => {
-        try {
-          resolve(await deliverSegments(key, segments, options));
-        } catch (error) {
-          reject(error);
-        }
-      });
-    });
+  /**
+   * 拆句合并台账：把「模型把一句话拆成两条」的现场记下来，用频率判断这条规则是否过严。
+   * 合并本身已经自动做了（见 src/outbox/index.mjs 的 planOutboundMessages），这里只留证据。
+   */
+  function noteSplitMergesV2(key, merges) {
+    const at = new Date().toISOString();
+    try {
+      for (const merge of merges) {
+        fs.appendFileSync(path.join(STATE_DIR, 'split-merges.jsonl'), `${JSON.stringify({ at, key, ...merge })}\n`);
+      }
+    } catch (error) {
+      log(`[outbox] 拆句台账写入失败：${error?.message ?? error}`);
+    }
+    log(`[outbox] ${key} 合并被拆开的半句 ${merges.length} 处：${merges.map((m) => `${m.prev}＋${m.next}`).join(' / ')}`);
   }
 
   // OneBot 图片 file 字段只应接受简单缓存文件名；拒绝路径、URL、盘符、协议前缀等，
@@ -12842,69 +12920,29 @@ async function main() {
     return [];
   }
 
-  function clampGapV2(ms, sendPolicy) {
-    const min = Math.max(100, Number(sendPolicy.burstIntervalMs?.min) || 300);
-    const max = Math.max(min, Number(sendPolicy.maxGapMs) || 10000);
-    return Math.max(min, Math.min(max, Math.round(Number(ms) || min)));
-  }
-
-  function computeGapsV2(messages, gapMode, gapMs, gaps, sendPolicy) {
-    const delays = [];
-    if (!messages || messages.length <= 1) return delays;
-    const mode = gapMode === 'fixed' || gapMode === 'byLength' ? gapMode : 'auto';
-    if (mode === 'fixed') {
-      if (Array.isArray(gaps) && gaps.length >= messages.length - 1) {
-        for (let i = 0; i < messages.length - 1; i++) delays.push(clampGapV2(gaps[i], sendPolicy));
-      } else {
-        const g = clampGapV2(Number(gapMs) || Number(sendPolicy.burstIntervalMs?.min) || 1000, sendPolicy);
-        for (let i = 0; i < messages.length - 1; i++) delays.push(g);
-      }
-    } else if (mode === 'byLength') {
-      const base = Number(sendPolicy.gapBaseMs) || 800;
-      const perChar = Number(sendPolicy.gapPerCharMs) || 20;
-      for (let i = 0; i < messages.length - 1; i++) {
-        const chars = Math.max(1, String(messages[i] || '').length);
-        delays.push(clampGapV2(base + chars * perChar, sendPolicy));
-      }
-    } else {
-      const longProb = Math.min(1, Math.max(0, Number(sendPolicy.longGapProbability) || 0));
-      for (let i = 0; i < messages.length - 1; i++) {
-        const useLong = longProb > 0 && Math.random() < longProb;
-        const shortMs = sendPolicy.burstIntervalMs ?? { min: 1000, max: 3000 };
-        const longMs = sendPolicy.longGapMs ?? { min: 5000, max: 10000 };
-        const from = Math.max(100, Number(useLong ? longMs.min : shortMs.min) || 1000);
-        const to = Math.max(from, Number(useLong ? longMs.max : shortMs.max) || 3000);
-        delays.push(clampGapV2(randInt(from, to), sendPolicy));
-      }
-    }
-    return delays;
-  }
+  // 条间节奏已经移到 outbox（内容驱动：字数 × 速率 + 抖动），这里只保留逐条投递。
 
   function sendMessagesV2(key, messages, delays, replyToMessageId, atUserId = null) {
     const assertSendAllowed = captureSendGuard(key);
     if (!parseKey(key)) throw new Error(`无法解析会话 key：${key}`);
     const sent = [];
     const failed = [];
-    for (let i = 0; i < messages.length; i++) {
-      const msg = messages[i];
-      const useReply = i === 0 ? replyToMessageId : null;
-      const useAt = i === 0 ? atUserId : null;
-      sendChain = sendChain
-        .then(async () => {
-          assertSendAllowed();
-          await sendTextByKey(key, msg, useReply, useAt);
+    const steps = messages.map((msg, i) => ({
+      kind: 'text',
+      delayMs: i === 0 ? 0 : Math.max(0, Number(delays[i - 1]) || 0),
+      run: async () => {
+        assertSendAllowed();
+        try {
+          // 引用/@ 只挂第一条；后面的条数即使前一条失败也照发（旧行为）。
+          await sendTextByKey(key, msg, i === 0 ? replyToMessageId : null, i === 0 ? atUserId : null);
           sent.push(msg);
-        })
-        .catch((error) => {
+        } catch (error) {
           log(`发送失败 (${key}):`, error?.message ?? error);
           failed.push(error);
-        });
-      if (i < delays.length) {
-        const d = delays[i];
-        sendChain = sendChain.then(() => sleep(d));
-      }
-    }
-    return sendChain.then(() => {
+        }
+      },
+    }));
+    return outbox.enqueue(key, steps).then(() => {
       if (failed.length > 0) {
         const err = new Error(`发送失败 ${failed.length}/${messages.length} 条：${failed[0]?.message ?? '未知错误'}`);
         err.sent = sent.slice();
@@ -14798,53 +14836,6 @@ async function main() {
       out += ch;
     }
     return out;
-  }
-
-  // 检测二代发送内容里“中文之间用空格”的不自然写法，用于给 AI 返回软提醒。
-  // 只检测空格两侧都是中文/中文标点的情况，避免误伤英文单词间隔（如 DeepSeek V3）。
-  function findCjkSpaceWarning(messages) {
-    const bad = [];
-    for (let i = 0; i < (messages || []).length; i++) {
-      const chars = Array.from(String(messages[i] ?? ''));
-      for (let j = 0; j < chars.length; j++) {
-        const ch = chars[j];
-        if (ch !== ' ' && ch !== '\t') continue;
-        const prev = chars[j - 1];
-        const next = chars[j + 1];
-        if (prev && next && isCjkLikeChar(prev) && isCjkLikeChar(next)) {
-          bad.push(i + 1);
-          break;
-        }
-      }
-    }
-    if (!bad.length) return null;
-    const list = [...new Set(bad)];
-    const label = list.length === 1 ? `第 ${list[0]} 条` : `第 ${list.join('、')} 条`;
-    return `${label}消息内部有中文空格，真人一般不这么打；可删掉空格用标点，或拆成数组多条。`;
-  }
-
-  // 检测二代发送内容里“分条断点不自然”的情况：某条消息以逗号/顿号等非终止标点结尾，
-  // 或以“的/了/吗/呢/吧/是/在/把/被/让/给”等通常需要接后续成分的词结尾，下一条又紧跟中文内容，
-  // 说明 AI 很可能把同一句话拆到了两条消息里。这里只做软提醒，不拦截、不改写。
-  function findSplitBoundaryWarning(messages) {
-    if (!Array.isArray(messages) || messages.length <= 1) return null;
-    const INCOMPLETE_TAIL_RE = /(?:的|了|吗|呢|吧|啊|呀|嘛|是|在|把|被|让|给|从|对|向|和|与|或|而|但|然|就|都|还|又|也|很|太|最|更|不|没|有|这|那|哪|啥|什么|怎么|为什么|因为|所以|但是|然后|我|你|他|她|它)$/;
-    // 这些是常见“短句但完整”的结尾，不应因为以“的/了”等结尾就被当成半句话。
-    const COMPLETE_SHORT = new Set(['好的', '行了', '算了', '知道了', '可以了', '没事了', '走了', '睡了', '来了', '懂了', '明白了', '抱歉', '没事', '好吧', '行吧', '算了吧', '好', '行', '嗯', '哦']);
-    const bad = [];
-    for (let i = 0; i < messages.length - 1; i++) {
-      const prev = String(messages[i] ?? '').trim();
-      const next = String(messages[i + 1] ?? '').trim();
-      if (!prev || !next || COMPLETE_SHORT.has(prev)) continue;
-      const nextStartsCjk = isCjkLikeChar(Array.from(next)[0]);
-      const nonTerminalPunct = /[,，、；;:：]$/.test(prev);
-      const incompleteTail = nextStartsCjk && prev.length >= 3 && INCOMPLETE_TAIL_RE.test(prev);
-      if (nonTerminalPunct || incompleteTail) {
-        bad.push(`${i + 1}、${i + 2}`);
-      }
-    }
-    if (!bad.length) return null;
-    return `第 ${bad.join('，')} 条之间像是把同一句话拆开了；如果两条拼起来才完整，请合并成一条，或把断点移到完整句子的边界。`;
   }
 
   // 二代角色卡的统一清洗：一代专用指令整行过滤 + 「回复示例」节里的空格改逗号。

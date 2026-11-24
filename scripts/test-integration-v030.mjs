@@ -363,23 +363,19 @@ await test('审计 F9：入群事件里的名片换行与伪造行被清理', as
   assert.ok(!r.streamText.includes(String.fromCharCode(10)), '事件文本是单行');
 });
 
-await test('媒体工件接口：按 conversation 绑会话、未知工件 404、空段与工作区外文件被拒', async (h) => {
+await test('媒体工件接口：未知工件 404、同步发送端点已移除', async (h) => {
   h.setMode('reserved2');
   const conversation = `qq:group:${GROUP}`;
   await withServer(h, async (server) => {
     const missing = await request(server, 'GET', '/api/media/info?id=m_0000000000000000');
     assert.equal(missing.status, 404, JSON.stringify(missing.body));
-    const badKey = await request(server, 'POST', '/api/media/send', { body: { conversation: '不是会话', segments: [{ type: 'text', data: { text: 'x' } }] } });
-    assert.equal(badKey.status, 400, JSON.stringify(badKey.body));
-    const noConversation = await request(server, 'POST', '/api/media/send', { body: { segments: [{ type: 'text', data: { text: 'x' } }] } });
-    assert.equal(noConversation.status, 400, JSON.stringify(noConversation.body));
-    const empty = await request(server, 'POST', '/api/media/send', { body: { conversation, segments: [] } });
-    assert.equal(empty.status, 400);
-    // 工作区外的本地文件不能借发送工具外泄；校验发生在真正投递之前，不会碰网关。
-    const escape = await request(server, 'POST', '/api/media/send', {
-      body: { conversation, segments: [{ type: 'file', data: { file: 'C:/Windows/win.ini' } }] },
+    // 媒体一律走 say 的 media 参数（句柄 + 后台投递），同步等待的旧端点必须保持删除，
+    // 否则「上传慢就堵住回合」会以兼容层的名义复活。
+    const removed = await request(server, 'POST', '/api/media/send', {
+      body: { conversation, segments: [{ type: 'text', data: { text: 'x' } }] },
     });
-    assert.equal(escape.status, 403, JSON.stringify(escape.body));
+    assert.equal(removed.status, 404, JSON.stringify(removed.body));
+    assert.match(String(removed.body?.error ?? ''), /已移除/);
   });
 });
 

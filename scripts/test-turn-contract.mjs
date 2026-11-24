@@ -1,8 +1,14 @@
 // 回合契约：一个会话一次只有一个回合，且回合必须有明确去向。
-// 这里的定时器是假的：测试自己推时钟，不依赖真实等待。
+// 定时器部分是假的：测试自己推时钟，不依赖真实等待；
+// 收尾钳制那几条必须走真实桥接（behavior 是热读平台声明，只有真读取才谈得上「改了就生效」）。
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import http from 'node:http';
+import path from 'node:path';
+import YAML from 'yaml';
 import { createTurns, parseUntil } from '../src/turn/index.mjs';
+import { bridgeHarness } from './audit-bridge-harness.mjs';
 
 function fakeClock(start = 0) {
   let now = start;
@@ -152,4 +158,94 @@ test('parseUntil：只认「等多久」，超上限钳断，写不清楚返回 
   assert.equal(parseUntil('quiet:0s'), null);
   assert.equal(parseUntil(''), null);
   assert.equal(parseUntil('until they answer'), null);
+});
+
+// ── 桥接侧：until 必须服从平台 behavior.deferred（DEV-017） ────────────────────
+const KEY = 'qq:group:456';
+
+/** 直接改夹具平台声明，模拟用户改 yml 后下一回合立即生效。 */
+function patchDeferred(h, patch) {
+  const file = path.join(h.temp, 'profiles', 'platforms', 'qq', 'platform.yml');
+  const doc = YAML.parse(fs.readFileSync(file, 'utf8'));
+  doc.behavior = { ...(doc.behavior ?? {}) };
+  doc.behavior.deferred = { ...(doc.behavior.deferred ?? {}), ...patch };
+  fs.writeFileSync(file, YAML.stringify(doc));
+}
+
+async function withBridge(run) {
+  const h = await bridgeHarness();
+  h.state.profiles[KEY].agentPreset = 'agent-default';
+  assert.equal(h.openTurn(KEY, { operator: true }).ok, true, '先签一张本轮许可');
+  const st = h.getSocialV2State(KEY);
+  const server = h.startConsoleServer();
+  if (!server.listening) await new Promise((resolve) => server.once('listening', resolve));
+  const port = server.address().port;
+  const post = (route, body) => new Promise((resolve, reject) => {
+    const req = http.request({
+      hostname: '127.0.0.1',
+      port,
+      path: route,
+      method: 'POST',
+      headers: {
+        'x-console-token': 'fixture-console-token',
+        'content-type': 'application/json',
+        'x-agent-token': st.agentToken,
+      },
+    }, (res) => {
+      let data = '';
+      res.setEncoding('utf8');
+      res.on('data', (chunk) => { data += chunk; });
+      res.on('end', () => {
+        try { resolve({ status: res.statusCode, json: JSON.parse(data) }); }
+        catch (error) { reject(error); }
+      });
+    });
+    req.on('error', reject);
+    req.end(JSON.stringify(body));
+  });
+  const finishDeferred = async (until) => {
+    assert.equal(h.openBridgeTurn(KEY).terminal ?? 'open', 'open', '回合应处于进行中');
+    const res = await post('/api/turn/finish', { key: KEY, terminal: 'deferred', until });
+    assert.equal(res.status, 200, JSON.stringify(res.json));
+    return res.json;
+  };
+  try { await run({ h, finishDeferred }); }
+  finally { await new Promise((resolve) => server.close(resolve)); await h.close(); }
+}
+
+test('deferred 钳制：until 低于平台 minQuietMs 时抬到下限', async () => {
+  await withBridge(async ({ finishDeferred }) => {
+    const res = await finishDeferred('quiet:5s');
+    assert.equal(res.terminal, 'deferred');
+    const delay = res.deferred.untilAt - Date.now();
+    assert.ok(delay > 50_000 && delay <= 62_000, `应被抬到 60s 下限，实际 ${delay}ms`);
+  });
+});
+
+test('deferred 钳制：改 yml 的 minQuietMs 后，下一回合 untilAt 立刻跟着变', async () => {
+  await withBridge(async ({ h, finishDeferred }) => {
+    const before = (await finishDeferred('quiet:5s')).deferred.untilAt - Date.now();
+    patchDeferred(h, { minQuietMs: 120_000 });
+    const after = (await finishDeferred('quiet:5s')).deferred.untilAt - Date.now();
+    assert.ok(before > 50_000 && before <= 62_000, `改前应 60s，实际 ${before}ms`);
+    assert.ok(after > 110_000 && after <= 122_000, `改后应 120s，实际 ${after}ms`);
+    assert.ok(after - before > 50_000, `差值应约 60s，实际 ${after - before}ms`);
+  });
+});
+
+test('deferred 钳制：超过 maxQuietMs 的承诺被截断', async () => {
+  await withBridge(async ({ h, finishDeferred }) => {
+    patchDeferred(h, { minQuietMs: 10_000, maxQuietMs: 90_000 });
+    const delay = (await finishDeferred('quiet:99999s')).deferred.untilAt - Date.now();
+    assert.ok(delay > 80_000 && delay <= 92_000, `应截到 90s，实际 ${delay}ms`);
+  });
+});
+
+test('平台关掉 deferred 后，until 一律降级成 silent', async () => {
+  await withBridge(async ({ h, finishDeferred }) => {
+    patchDeferred(h, { enabled: false });
+    const res = await finishDeferred('quiet:5s');
+    assert.equal(res.terminal, 'silent', '关掉 deferred 就不许再开');
+    assert.equal(res.deferred, null);
+  });
 });

@@ -18,7 +18,7 @@ const isSend = (call) => SEND_ACTION.test(call.url);
 async function waitFor(check, { timeoutMs = 8000, label = '条件' } = {}) {
   const started = Date.now();
   while (Date.now() - started < timeoutMs) {
-    if (check()) return;
+    if (await check()) return;
     await sleep(20);
   }
   throw new Error(`等待超时：${label}`);
@@ -132,6 +132,19 @@ await test('投递失败进台账，句柄仍然算已受理', { failFetch: true
   assert.equal(rows[0].key, KEY);
   assert.equal(rows[0].status, 'failed');
   assert.match(String(rows[0].error), /gateway down|OneBot/i);
+});
+
+await test('投递失败会把一条回执写进入站流，下一回合的 snapshot 能读到', { failFetch: true }, async ({ post }) => {
+  const res = await post('/api/outbox/say', { key: KEY, messages: ['失败也要让模型知道'] });
+  assert.equal(res.status, 200, '失败必须发生在句柄之后');
+  let notice = null;
+  await waitFor(async () => {
+    const snap = await post('/api/inbox/snapshot', { key: KEY, since: 0 });
+    assert.equal(snap.status, 200, JSON.stringify(snap.json));
+    notice = snap.json.messages.find((event) => event.kind === 'notice') ?? null;
+    return notice;
+  }, { label: '失败回执进入入站流' });
+  assert.match(String(notice.body?.[0]?.text), /没发出去（.+），如果要重发请说一遍/);
 });
 
 await test('空内容与缺 token 在同步阶段就被拒，不产生句柄', async ({ post }) => {

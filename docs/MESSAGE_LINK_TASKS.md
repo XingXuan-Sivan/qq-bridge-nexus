@@ -129,13 +129,15 @@
 
 **目标**：一条慢发送不再拖住所有人。
 
-- [ ] `src/outbox/index.mjs`：每会话逻辑链 + 每平台物理链；替换全局 `sendChain`。
-- [ ] `say({media})` 立即返回 `handle`，后台上传/发送；结果事件回注（成功/失败/重试），失败时模型可决定是否解释。
-- [ ] 内容驱动分条：换行=一条；超长按句读切；条间「字数×速率 + 抖动」（QQ 30ms/字）；`typing` 能力位。
-- [ ] 拆句检测升级为自动合并（现有 `splitWarn` 保留为台账）。
-- [ ] 删除 `/api/media/send` 的同步等待路径与 MCP 的 30s 超时假设。
+- [x] `src/outbox/index.mjs`：**每会话逻辑链**（`sessions: Map<key, promise>`，打字与分条延迟在这层等）+ **每平台物理链**（`platforms: Map<platform, promise>` + `nextSendAt`，只保证「本次开始 ≥ 上次开始 + `PLATFORM_SEND_GAP_MS=50`」）；全局 `sendChain` 及其 12 处挂载点、2 处 `sleep()` 插入点已删。
+- [x] `say({media})` 立即返回 `handle`（实测 4ms），后台上传/发送；失败经 `noteOutboxFailure` 写 `state/outbox-failures.jsonl` **并**向入站流追加 `kind:'notice'`，下一回合 `inbox_snapshot` 可见（DEV-011 闭环）。
+- [x] 内容驱动分条：换行=一条 → 超长按句末标点切（`splitLongText`）→ 条间 `gapBaseMs + 字数×gapPerCharMs + jitter`（QQ 30ms/字）夹在 `burstIntervalMs.min` 与 `maxGapMs` 之间；`typing` 分支接线但 QQ 适配器无该能力位（DEV-019）。
+- [x] 拆句检测升级为自动合并：`planOutboundMessages` 三条可解释规则（前条以非终止标点结尾 / 后条以句末标点开头 / 前条停在连接词且后条短句收尾），`COMPLETE_SHORT` 白名单不合并；合并写 `state/split-merges.jsonl`，旧的两个软告警函数（`findSplitBoundaryWarning`/`findCjkSpaceWarning`）已删除。
+- [x] `/api/media/send` 改 404，`src/mcp-media.js` 的 `media_send` 与 `AbortSignal.timeout(30000)` 删除；媒体一律经 `say({media})` 的句柄 + 后台链。
 
 **退出**：媒体发送回合墙钟 < 5s；单会话慢发送对他会话延迟影响 < 200ms；出站失败率不升。
+
+**实测**（harness 真路径，A 会话发 5MB 图）：`say→handle` 4ms；另一会话纯文本端到端 58ms → 93ms（增量 **35ms**）；`say→turn_finish` 返回 12ms、全部排空 176ms；事件循环最大卡顿 18ms。平台间隔从 300ms 改 50ms 前同测量增量是 552ms —— 所以 `sendDelayMs`（打字节奏）绝不能兼作平台限速。
 
 ### B7 · 收尾：迁移、删除、文档、回放
 
@@ -162,8 +164,8 @@
 | DEV-008 | B3 | SPEC §5.3 三级收敛 | 回合结账时一并撤掉出站许可 | 只有显式收尾与 `turn/end` 撤许可；`inactivity`/`deadline` 超时只结算台账，不撤许可 | 台账超时说明「没动静」，不等于平台那一轮已经结束；此时撤许可会让模型下一次发言被拒（`发送已取消：本轮许可已失效`） | 超时后出站许可可能残留，直到平台 `turn-end` 或准入 TTL 到期 | 若出现「回合已收敛但会话仍显示占线」，先把 `releaseTurn` 前移到超时分支再评估误杀 | 已处理 |
 | DEV-009 | B3 | SPEC §4.7 约束归属 | 收尾语义只在模型工具面暴露，HTTP 端点随之下线 | 保留 `POST /api/socialV2/mark-read` 与 `/api/socialV2/wake-config` 供控制台使用，模型已无法调用 | 控制台会话详情与 `test-token-economy`/`test-audit-regressions` 仍依赖这两个端点；它们已不是模型入口，不构成新旧并存 | 控制台接口面比模型面多两次调用 | 控制台「标记已读」改走 `turn-finish` 时一并删除 | 已处理 |
 | DEV-010 | B3 | SPEC §4.8 提示词变量化 | 提示词模板不写死工具名与参数 | `TURN_FINISH_HINT` 与 `wakeTaskTextFor` 的 `idle` 分支仍直接写 `conversation_state（op=turn_finish）`、`mcp__web-search-safe__web_search` | 本批只做机制下线，模板系统（`src/runtime/prompt-texts/` + 注册表变量）在 B4 落地；此处先保证行为可用 | 换工具名要同时改这两处字符串 | B4 统一换 `{{act.*}}`/`{{tool.*}}`，并加 lint 断言 | 跟踪中 |
-| DEV-011 | B4a | SPEC §5.4 出站结果事件 | `say` 的后台投递失败立刻作为事件回到入站流 | B4a 只写 `state/outbox-failures.jsonl`；回合在工具成功时就记 `replied`，失败不回灌，模型下一回合看不见 | 后台投递与回合结账解耦（回合不该等上传），但「说出去的话没发成」必须让模型知道；回灌要等 B6 的 outbox 结果事件通道 | 不影响 B4a 验收；B6 必须落地回灌，否则失败静默 | B6 落地前不得宣称「出站闭环」 | 待 B6 |
-| DEV-012 | B4a | §0 门槛必须跑命令 | `test-audit` 一次全绿 | 4 并发时 `test-audit-regressions`（及 `test-outbox-say` 的 `waitFor`）偶发超时，单独跑必过；已在基线 d6fd97a 的 worktree 复现同样抖动 | 两个套件都用真实定时器等上限，并发下 CPU 争抢会踩线 | 并发跑门槛存在假失败，不能拿它当「回归」判据 | 门槛一律 `AUDIT_JOBS=1` 串行跑；抖动本身留 B7 收尾前定位 | 跟踪中 |
+| DEV-011 | B4a | SPEC §5.4 出站结果事件 | `say` 的后台投递失败立刻作为事件回到入站流 | B4a 只写 `state/outbox-failures.jsonl`；回合在工具成功时就记 `replied`，失败不回灌，模型下一回合看不见 | 后台投递与回合结账解耦（回合不该等上传），但「说出去的话没发成」必须让模型知道；回灌要等 B6 的 outbox 结果事件通道 | 不影响 B4a 验收；B6 必须落地回灌，否则失败静默 | B6 落地前不得宣称「出站闭环」 | 已闭环（B6） |
+| DEV-012 | B4a | §0 门槛必须跑命令 | `test-audit` 一次全绿 | 4 并发时 `test-audit-regressions`（及 `test-outbox-say` 的 `waitFor`）偶发超时，单独跑必过；已在基线 d6fd97a 的 worktree 复现同样抖动 | 两个套件都用真实定时器等上限，并发下 CPU 争抢会踩线 | 并发跑门槛存在假失败，不能拿它当「回归」判据 | 门槛一律 `AUDIT_JOBS=1` 串行跑；抖动本身留 B7 收尾前定位；另外同时跑两个 `test-audit` 会抢控制中心 3099 端口（实测 `test-control-center` 因此假失败，单独跑 23/23 通过） | 跟踪中 |
 | DEV-013 | B4b | SPEC §6 提示词块表 | 入群唤醒保留行为口径 | `joinWakeInstruction` 与其再导出删除；`memberJoin:*` 唤醒只带事件事实与动作清单 | 12 分支话术下线后它没有调用方；〔跨会话〕纪律由在场人物小节承担，「不必每次欢迎」由「被叫醒不等于必须说话」覆盖 | 入群问候的具体口径暂时没有文字承载 | B5 由平台 `style.md` 承接「新面孔怎么开口」，核心不再现写 | 跟踪中 |
 | DEV-014 | B5 | §7 三道闸「核心侧 `【` 为 0」 | 零基线硬门槛 | 核心侧中文 `【` 改用**冻结基线棘轮**：文件→块数写进 `scripts/check-text-ownership.mjs`，新文件或块数上涨即红，清掉后必须下调基线；平台侧与 `src/runtime/prompt-texts/**` 两组仍是零基线硬失败 | 核心侧 91 处属 REWORK §12.7 的 P2，不在 B5（P1）范围；若本批强行清零，风险与工作量远超平台侧重划 | 验收项「核心侧 `【` 为 0」改为「核心侧不新增，剩余数每次门禁可见」 | P2 清到 0 后删除基线表并改成零基线 | 跟踪中 |
 | DEV-015 | B5 | REWORK §12 L2「结束语进 `lexicon.yml`」 | 建 `lexicon.yml` 存 `endPhrases` | 本次不建 `lexicon.yml`（`endPhrases` 唯一消费方 `hasExplicitEndV2` 已随 pre-sleep 在 B3 删除）；等第一个真实消费方出现再建 | 「结束语」概念已随回合契约消失：收尾由 `turn_finish` 表态，不需要正则猜语言 | 平台目录仍只有 `platform.yml` + 两份提示词 | 第一个需要词表的平台能力落地时建文件并补 lint | 已决定 |
@@ -172,8 +174,11 @@
 
 
 
-| DEV-017 | B5 | §7 平台参数参与行为 | `behavior.deferred` 改了立刻影响延迟上限 | 本批只做到「存 + 读 + 控制台可改」；`turn` 侧仍是全局 `DEFERRED_MAX_MS = 600_000`，`minQuietMs`/`maxQuietMs` 尚未按会话钳制 `turn_finish` 的 `until` | 钳制属于回合内核接线，B5 范围是平台侧重划，越界改会让批次的验证面混在一起 | 平台 yml 里改这两个数字暂时不生效，容易误以为生效 | B6 接线时把 `behaviorOf(key).deferred` 接到 `until` 钳制上，并补一条断言「改 yml 立即生效」 | 待 B6 |
+| DEV-017 | B5 | §7 平台参数参与行为 | `behavior.deferred` 改了立刻影响延迟上限 | 本批只做到「存 + 读 + 控制台可改」；`turn` 侧仍是全局 `DEFERRED_MAX_MS = 600_000`，`minQuietMs`/`maxQuietMs` 尚未按会话钳制 `turn_finish` 的 `until` | 钳制属于回合内核接线，B5 范围是平台侧重划，越界改会让批次的验证面混在一起 | 平台 yml 里改这两个数字暂时不生效，容易误以为生效 | B6 接线时把 `behaviorOf(key).deferred` 接到 `until` 钳制上，并补一条断言「改 yml 立即生效」 | 已闭环（B6） |
 | DEV-018 | B5 | §7 唤醒总量 ≤ 4000 字 | 平台侧压完即达标 | 实测 5203 字：平台侧 2756（mechanics 715 + style 2041），剩余 2447 全是核心块（表情包 800、安全 374、动作 212、回合 227 等） | §7 的 4000 是总量目标，本批只负责平台侧；继续压核心属于 P2/P3（例如把表情包资源块移出 wake 预算） | 总量目标未达成，缺口 1203 字 | P3 收尾前决定是压核心块还是把 4000 改成「平台侧 ≤ 2800 + 核心按块管」 | 跟踪中 |
+| DEV-019 | B6 | §4.4 分条「字数×速率 + 打字状态」 | `typing` 能力位生效 | `typing` 分支已接线（`typingOf`/`sendTyping`），但 QQ 适配器没有该能力位（`src/user-side/adapters/qq/index.mjs:53-56` 只声明 message 收发），所以 QQ 上永不走 typing，只有 `gapBaseMs + 字数×gapPerCharMs` 的节奏 | 平台能力位该由平台声明，核心不能假设某个 IM 有「正在输入」；QQ 私有协议里也没有可靠的 typing 通道 | 观感上少了一层「先敲字再发」的拟真 | 某个平台声明 `typing` 后由适配器实现；`test-outbox` 已用假 `sendTyping` 覆盖该分支 | 跟踪中 |
+| DEV-020 | B6 | §4.4 媒体发送不占回合 | 上传/读取全异步 | `normalizeOutboundSegments` 在 prepare 阶段 `readFileSync` 同步读整文件（5MB 卡顿 18–33ms，25MB 上限时百毫秒级）；base64 编码也在同一处同步完成 | 异步化要改 prepare 契约（segments → 先占位再填充），波及 `sendSegments`/`say` 的返回语义；本批只保证「不挡别人」 | 单次大媒体仍会让事件循环卡一下，但不再阻塞同平台其它会话（实测增量 35ms） | P3 评估改成异步读 + 流式编码；上限也一并从 25MB 收到平台可承受值 | 跟踪中 |
+| DEV-021 | B6 | §4.4 每平台物理链 | 同平台串行 | 平台链只保证「开始时刻间隔 ≥ `PLATFORM_SEND_GAP_MS`」，**不等上一次调用返回**；因此同平台跨会话可能同时有两个真实调用在飞 | 串行「等返回」会让 5MB 上传把同平台所有会话一起堵住，等于把全局单链缩成平台单链；跨会话本来没有顺序承诺 | 若某平台 API 本身不支持并发，会出现限频/串号风险 | 平台声明「不支持并发发送」时该平台链改为等返回；当前没有平台这样声明 | 已决定 |
 
 规则：
 
@@ -193,7 +198,7 @@
 | B4a | 工具面已收敛为三件套 | 2026-11-24 | 2026-11-24 | `test-audit` 151/151、`verify:repo` 107/107、`node --check` 通过 | DEV-011/012 |
 | B4b | 提示词模板化完成 | 2026-11-24 | 2026-11-24 | `test-audit` 152/152（串行）、`verify:repo` 107/107、`check-prompt-texts` 通过；实测 wake `chars=9272` | DEV-013 |
 | B5 | 平台侧已重划：`mechanics.md` 715 字 / `style.md` 2041 字，平台侧 9775 → 2756 | 2026-11-24 | 2026-11-24 | `test-audit` 153/153、`verify:repo` 113/113、`check-text-ownership` 与 `test-neutral-platform` 通过；旧文件名与旧块 id 在 `src/**`、`public/console/**` 归零 | DEV-014/015/016/017/018 |
-| B6 | 未开始 | | | | |
+| B6 | 出站已分链：全局单链删除，媒体走句柄 + 后台链，失败回灌可见 | 2026-11-24 | 2026-11-24 | `test-audit` 待本次复跑确认（上一轮 155/155）、`verify:repo` 113/113；退出判据：媒体回合 176ms、跨会话增量 35ms | DEV-011/017 闭环；新增 DEV-019/020/021 |
 | B7 | 未开始 | | | | |
 
 ## 5. 风险跟踪（跨批次）

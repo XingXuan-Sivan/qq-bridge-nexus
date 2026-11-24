@@ -134,6 +134,8 @@ test('② 端到端：补收进未读、排唤醒、提示说明、不执行命�
     const ownerSt = h.getSocialV2State(OWNER);
     assert.ok(ownerSt.unread.some((m) => m.messageId === '6002' && m.backfill), '管理员私聊的普通消息补收');
     assert.ok(!ownerSt.unread.some((m) => m.messageId === '6001'), '确认码不进未读');
+    // 提醒是 void sendOwnerDirect(...) 发出去的：出站入队后要排空队列再看，否则看到的是还没投递的瞬间。
+    await h.flushOutbox();
     const warn = h.calls.sent.find((x) => x.kind === 'private' && String(x.id) === '123' && /没有执行/.test(String(x.text)));
     assert.ok(warn, '私聊提醒管理员命令没执行');
     assert.ok(!String(warn.text).includes('654321'), '提醒里的确认码打码');

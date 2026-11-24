@@ -156,7 +156,8 @@ import { createPromptBlockRegistry, PROMPT_BLOCK_ID_RE, PROMPT_BLOCK_PROFILES, P
 import { createPromptBudgetLog, PROMPT_TOTAL_WARN_CHARS } from '../src/prompt-budget.mjs';
 import { createTurnLog } from '../src/observability/turn-log.mjs';
 import { createInbox } from '../src/inbox/index.mjs';
-import { createTurns } from '../src/turn/index.mjs';
+import { createTurns, parseUntil, DEFERRED_MAX_MS } from '../src/turn/index.mjs';
+import { createOutbox, planOutboundMessages } from '../src/outbox/index.mjs';
 import * as tokenLedger from '../src/token-ledger.js';
 // 价目表的本机覆盖层与内置官方价（S8）：bridge.js 直接 import，夹具剥掉 import 后按同名补回。
 // 目录由 bridge 自己拼（ROOT 在 VM 里已指向 temp），所以这里用真实现即可。
@@ -460,6 +461,8 @@ export async function bridgeHarness({ config = {}, savedState, files = {}, globa
     canStartUnprompted: (k) => canStartUnprompted(k, state),
     sendAllowed,
     openTurn: (k, extra = {}) => openTurn({ key: k, snapshot: state, ...extra }),
+    // 许可（admission）与回合（turns）是两本账：收尾语义的用例要先把回合那本开起来。
+    openBridgeTurn: (k, extra = {}) => turns.open(k, extra),
     checkSend,
     currentGrant,
     releaseTurn,
@@ -476,6 +479,9 @@ export async function bridgeHarness({ config = {}, savedState, files = {}, globa
     ext, handleNoticeEvent, handleMemberNotice, reconcileConversationMembers, sendOwnerDirect, tryHandleApprovalReply, looksLikeAdminChannelText,
     voiceCfg, voiceLibrary, resolveVoicePathForV2, resolveVoicePathForOperator,
     voiceBudgetCheck, sendVoiceV2, sendVoiceForV2, assertOutboundAuditOk,
+    // 出站现在是队列入账：句柄先回、投递在后台。测试要断言「已经发出去」必须先排空队列，
+    // 否则只是抢在微任务前面看一个空数组。
+    flushOutbox: () => outbox.flush(),
     // 单管道之后没有「模式」：reserved2 就是平台默认行为；chat / reserved 是两个历史档位，
     // 用平台行为的字段表达它们的差别（任何消息都开回合、自动转发最终文字、回复不等延迟）。
     setMode(value) {
@@ -678,6 +684,10 @@ PROMPT_TOTAL_WARN_CHARS,
 createTurnLog,
 createInbox,
 createTurns,
+parseUntil,
+DEFERRED_MAX_MS,
+createOutbox,
+planOutboundMessages,
 createSkillIndex,
 createSkillStore,
 validateSkillText,

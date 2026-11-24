@@ -1,0 +1,87 @@
+// 唤醒调度内核：决策顺序、合批窗口、档位映射、合批计数。
+// 纯单元测试，不启动桥接、不读时钟。
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { planDispatch, windowOf } from '../src/scheduling/dispatcher.mjs';
+
+const NOW = Date.parse('2026-11-24T05:00:00Z');
+
+const POLICY = {
+  adaptiveDebounce: true,
+  directBaseMs: 1200,
+  directMaxWaitMs: 3000,
+  ambientBaseMs: 4000,
+  ambientMaxWaitMs: 8000,
+};
+
+const baseInput = (over = {}) => ({
+  key: 'qq:group:1',
+  now: NOW,
+  state: { busy: false, deferred: null, lastIncomingAt: NOW },
+  policy: POLICY,
+  inbox: { directed: false, pending: 1, lastAt: NOW, batchFrom: 1, batchTo: 1 },
+  ...over,
+});
+
+test('暂停与静默先于一切：defer 且立刻可重试', () => {
+  const paused = planDispatch(baseInput({ state: { paused: true, busy: true } }));
+  assert.equal(paused.action, 'defer');
+  assert.equal(paused.queuedBecause, 'paused');
+  assert.equal(paused.dueAt, NOW);
+  const silenced = planDispatch(baseInput({ state: { silenced: true } }));
+  assert.equal(silenced.queuedBecause, 'silenced');
+});
+
+test('回合在跑：defer 记 busy，不消耗合批窗口', () => {
+  const plan = planDispatch(baseInput({ state: { busy: true } }));
+  assert.equal(plan.action, 'defer');
+  assert.equal(plan.queuedBecause, 'busy');
+  assert.equal(plan.waitMs, 0, '回合结束后调用方会重新 plan，所以不需要给未来时刻');
+});
+
+test('deferred 未到期就等，被点名则穿透', () => {
+  const until = NOW + 300_000;
+  const idle = planDispatch(baseInput({ state: { deferred: { until } } }));
+  assert.equal(idle.action, 'defer');
+  assert.equal(idle.dueAt, until);
+  assert.equal(idle.reason, 'resume');
+  assert.equal(idle.queuedBecause, undefined, 'deferred 不是预算或繁忙性排队');
+  const pinged = planDispatch(baseInput({ state: { deferred: { until } }, inbox: { directed: true, pending: 1 } }));
+  assert.equal(pinged.action, 'wake');
+  assert.equal(pinged.tier, 'direct');
+});
+
+test('合批窗口：窗口没到就等到窗口末，到了就唤醒', () => {
+  const fresh = planDispatch(baseInput({ batch: { firstAt: NOW, prevAt: NOW } }));
+  assert.equal(fresh.action, 'defer');
+  assert.equal(fresh.queuedBecause, 'batch');
+  assert.equal(fresh.dueAt, NOW + windowOf({ policy: POLICY, tier: 'ambient', now: NOW, batch: { firstAt: NOW, prevAt: NOW } }));
+
+  // 窗口已过：直接唤醒
+  const aged = planDispatch(baseInput({ batch: { firstAt: NOW - 60_000, prevAt: NOW - 60_000 } }));
+  assert.equal(aged.action, 'wake');
+
+  // 群聊追加重置窗口，但不超过 maxWait
+  const appended = windowOf({ policy: POLICY, tier: 'ambient', now: NOW, batch: { firstAt: NOW - 30_000, prevAt: NOW } });
+  assert.ok(appended <= POLICY.ambientMaxWaitMs, '追加重置不能突破上限');
+});
+
+test('被点名走 direct 档，窗口按 direct 参数算', () => {
+  const plan = planDispatch(baseInput({ inbox: { directed: true, pending: 1 }, batch: { firstAt: NOW, prevAt: NOW } }));
+  assert.equal(plan.tier, 'direct');
+  assert.equal(plan.reason, 'direct');
+  assert.equal(plan.queuedBecause, 'batch');
+  assert.ok(plan.waitMs <= POLICY.directMaxWaitMs);
+});
+
+test('回复检查归入 followup，其余被动唤醒归 ambient', () => {
+  const followup = planDispatch(baseInput({ batch: { reason: 'replyCheck', firstAt: NOW - 60_000, prevAt: NOW - 60_000 } }));
+  assert.equal(followup.reason, 'followup');
+  const ambient = planDispatch(baseInput({ batch: { reason: 'backlog', firstAt: NOW - 60_000, prevAt: NOW - 60_000 } }));
+  assert.equal(ambient.reason, 'ambient');
+});
+
+test('合批计数：from/to/count 一并带回，便于台账记账', () => {
+  const plan = planDispatch(baseInput({ inbox: { directed: false, pending: 3, batchFrom: 10, batchTo: 12 } }));
+  assert.deepEqual(plan.batch, { from: 10, to: 12, count: 3 });
+});

@@ -1,11 +1,16 @@
-// 唤醒提示词台账：一行一唤醒，只记体量与投递方式，不记正文。
+// 唤醒提示词台账：一行一唤醒，按注入块记账，只记体量与投递方式，正文一个字都不存。
 //
-// 三个问题都从这里回答：
-//   · 常规轮规则层还剩多少字（platform + behavior）
-//   · 规则层多久完整投递一次（mode=full 占比）
-//   · 唤醒提示词总量有没有越过告警阈值（越线只告警，不裁块）
+// 记录形状（每一行都是一个唤醒的快照）：
+//   { at, k:'wake', key, reason, sessionId, total,
+//     blocks: [{ id, owner, slot, status, mode, chars }, …] }
+//   · total  模型真正收到的总字符数（含快照与调度交代等不进块的部分）
+//   · mode   这一块本次是给了全文（full）、一行引用（ref），还是压根没渲染（omit）
+//   · status 注册表报告的状态：injected / truncated / empty / skipped
 //
-// 文件按大小轮转，只保留一份旧文件；统计窗口内按 `at` 过滤，轮转不影响 24h 口径。
+// 为什么不按「平台/行为」两个汇总字段记：块会改名、会新增、会按平台不同，汇总字段一旦
+// 写死就把台账绑在了某一版块表上；按块记之后，加块不用改台账，「这轮谁占了字」也能直接答。
+//
+// 文件按大小轮转到 `<file>.1`（只留一份旧文件）；统计窗口按 `at` 过滤，轮转不影响 24h 口径。
 
 import fs from 'node:fs';
 import path from 'node:path';
@@ -16,35 +21,41 @@ export const PROMPT_TOTAL_WARN_CHARS = 20000;
 export const PROMPT_BUDGET_MAX_BYTES = 4 * 1024 * 1024;
 
 const MODES = new Set(['full', 'ref', 'omit']);
+const STATUSES = new Set(['injected', 'truncated', 'empty', 'skipped']);
 
-function toChars(raw) {
-  const out = {};
-  for (const name of ['platform', 'behavior', 'snapshot', 'memory', 'total']) {
-    out[name] = Math.max(0, Math.round(Number(raw?.[name]) || 0));
-  }
-  return out;
-}
-
-function toMode(raw) {
+function toBlock(raw) {
+  const id = typeof raw?.id === 'string' ? raw.id : '';
+  if (!id) return null;
   return {
-    platform: MODES.has(raw?.platform) ? raw.platform : 'omit',
-    behavior: MODES.has(raw?.behavior) ? raw.behavior : 'omit',
+    id,
+    owner: typeof raw.owner === 'string' ? raw.owner : '',
+    slot: typeof raw.slot === 'string' ? raw.slot : '',
+    status: STATUSES.has(raw.status) ? raw.status : 'skipped',
+    mode: MODES.has(raw.mode) ? raw.mode : 'omit',
+    chars: Math.max(0, Math.round(Number(raw.chars) || 0)),
   };
 }
 
-/** 一行必须是「唤醒记录」才算数：损坏行直接丢弃，不让半行污染统计。 */
+/** 一行必须同时带 `at`、`key` 与块表才算数：损坏行直接丢弃，不让半行污染统计。 */
 function normalizeRow(raw) {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
   const at = Number(raw.at);
   const key = typeof raw.key === 'string' ? raw.key : '';
   if (!Number.isFinite(at) || at <= 0 || !key) return null;
+  const blocks = [];
+  for (const item of Array.isArray(raw.blocks) ? raw.blocks : []) {
+    const block = toBlock(item);
+    if (block) blocks.push(block);
+  }
+  if (blocks.length === 0) return null;
   return {
     at,
+    k: 'wake',
     key,
     reason: typeof raw.reason === 'string' ? raw.reason : '',
     sessionId: typeof raw.sessionId === 'string' ? raw.sessionId : '',
-    chars: toChars(raw.chars),
-    mode: toMode(raw.mode),
+    total: Math.max(0, Math.round(Number(raw.total) || 0)),
+    blocks,
   };
 }
 
@@ -127,39 +138,61 @@ export function createPromptBudgetLog({
     }).join('|');
   }
 
-  function tally(rows, mode) {
-    const counts = { full: 0, ref: 0, omit: 0 };
-    for (const row of rows) counts[row.mode[mode]] += 1;
-    return {
-      ...counts,
-      fullRate: rows.length ? counts.full / rows.length : 0,
-    };
+  /** 按块聚合：每块出现几次、平均多少字、峰值多少字、全文/引用/未渲染各几次。 */
+  function tallyBlocks(rows) {
+    const table = new Map();
+    for (const row of rows) {
+      for (const block of row.blocks) {
+        let entry = table.get(block.id);
+        if (!entry) {
+          entry = { id: block.id, owner: block.owner, slot: block.slot, samples: 0, chars: 0, maxChars: 0, full: 0, ref: 0, omit: 0 };
+          table.set(block.id, entry);
+        }
+        entry.samples += 1;
+        entry.chars += block.chars;
+        if (block.chars > entry.maxChars) entry.maxChars = block.chars;
+        entry[block.mode] += 1;
+        if (block.owner) entry.owner = block.owner;
+        if (block.slot) entry.slot = block.slot;
+      }
+    }
+    return [...table.values()]
+      .map((entry) => ({
+        id: entry.id,
+        owner: entry.owner,
+        slot: entry.slot,
+        samples: entry.samples,
+        avgChars: Math.round(entry.chars / Math.max(1, entry.samples)),
+        maxChars: entry.maxChars,
+        full: entry.full,
+        ref: entry.ref,
+        omit: entry.omit,
+        fullRate: entry.samples ? entry.full / entry.samples : 0,
+      }))
+      .sort((a, b) => b.avgChars - a.avgChars);
   }
 
-  /**
-   * 窗口内的统计。`threshold` 只影响 `overThreshold` 的计数，不改写任何一行历史。
-   */
+  /** 窗口内的统计。`threshold` 只影响 `overThreshold` 的计数，不改写任何一行历史。 */
   function stats({ threshold = PROMPT_TOTAL_WARN_CHARS } = {}) {
     const key = stamp();
     if (cache && cache.key === key) return cache.value;
     const cutoff = now() - windowMs;
     const rows = readRows().filter((row) => row.at >= cutoff);
-    const totalChars = rows.reduce((sum, row) => sum + row.chars.total, 0);
+    const totals = rows.map((row) => row.total);
     const limit = Number(threshold) > 0 ? Number(threshold) : 0;
     const value = {
       windowHours: Math.round(windowMs / 3600_000),
       samples: rows.length,
-      avgChars: rows.length ? Math.round(totalChars / rows.length) : 0,
-      maxChars: rows.reduce((max, row) => Math.max(max, row.chars.total), 0),
-      overThreshold: limit > 0 ? rows.filter((row) => row.chars.total > limit).length : 0,
-      platform: tally(rows, 'platform'),
-      behavior: tally(rows, 'behavior'),
+      avgChars: rows.length ? Math.round(totals.reduce((sum, n) => sum + n, 0) / rows.length) : 0,
+      maxChars: totals.reduce((max, n) => Math.max(max, n), 0),
+      overThreshold: limit > 0 ? totals.filter((n) => n > limit).length : 0,
+      blocks: tallyBlocks(rows),
     };
     cache = { key, value };
     return value;
   }
 
-  /** 最后一次唤醒（控制台「本轮实际」列用）；当前文件为空时回落到旧文件。 */
+  /** 最近一次唤醒（控制台「本轮实际」列）；当前文件为空时回落到旧文件。 */
   function last() {
     for (const target of [file, previous]) {
       let text = '';

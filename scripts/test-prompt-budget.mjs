@@ -1,4 +1,4 @@
-// 唤醒提示词台账：窗口统计、超阈值计数、full 率、最后一条、轮转与坏行隔离。
+// 唤醒提示词台账：窗口统计、超阈值计数、按块聚合、最后一条、轮转与坏行隔离。
 // 纯单元测试，只碰临时目录，不启动桥接。
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -17,30 +17,50 @@ function tmpLog(opts = {}) {
   return { file, log, cleanup: () => fs.rmSync(dir, { recursive: true, force: true }) };
 }
 
-function entry(at, { platform = 'full', behavior = 'full', total = 1000, mode } = {}) {
+function block(id, chars, mode = 'full', status = 'injected', owner = 'core', slot = 'behavior') {
+  return { id, owner, slot, status, mode, chars };
+}
+
+function entry(at, { total = 1000, blocks } = {}) {
   return {
     at,
     key: 'qq:group:1',
     reason: 'atMention',
     sessionId: 's1',
-    chars: { platform: 200, behavior: 300, snapshot: 400, memory: 100, total },
-    mode: mode ?? { platform, behavior },
+    total,
+    blocks: blocks ?? [block('core-platform-prompt', 200), block('core-behavior-prompt', 300)],
   };
 }
 
-test('窗口内样本：均值、峰值、超阈值次数与两种模式的 full 率', (t) => {
+test('窗口内样本：均值、峰值、超阈值次数与按块统计', (t) => {
   const { log, cleanup } = tmpLog({ now: () => BASE + 2 * HOUR });
   t.after(cleanup);
-  log.record(entry(BASE, { platform: 'full', behavior: 'full', total: 1000 }));
-  log.record(entry(BASE + HOUR, { platform: 'ref', behavior: 'full', total: 3000 }));
+  log.record(entry(BASE, { total: 1000 }));
+  log.record(entry(BASE + HOUR, {
+    total: 3000,
+    blocks: [
+      block('core-platform-prompt', 200, 'ref'),
+      block('core-behavior-prompt', 300, 'full'),
+      block('core-snapshot', 900, 'full', 'injected', 'core', 'tail'),
+    ],
+  }));
   const stats = log.stats({ threshold: 2000 });
   assert.equal(stats.samples, 2);
   assert.equal(stats.avgChars, 2000);
   assert.equal(stats.maxChars, 3000);
   assert.equal(stats.overThreshold, 1, '只有超过阈值的那一轮计数');
-  assert.deepEqual(stats.platform, { full: 1, ref: 1, omit: 0, fullRate: 0.5 });
-  assert.deepEqual(stats.behavior, { full: 2, ref: 0, omit: 0, fullRate: 1 });
   assert.equal(stats.windowHours, 24);
+  const byId = Object.fromEntries(stats.blocks.map((item) => [item.id, item]));
+  assert.deepEqual(
+    { samples: byId['core-platform-prompt'].samples, full: byId['core-platform-prompt'].full, ref: byId['core-platform-prompt'].ref, fullRate: byId['core-platform-prompt'].fullRate },
+    { samples: 2, full: 1, ref: 1, fullRate: 0.5 },
+  );
+  assert.deepEqual(
+    { samples: byId['core-behavior-prompt'].samples, avgChars: byId['core-behavior-prompt'].avgChars },
+    { samples: 2, avgChars: 300 },
+  );
+  assert.equal(byId['core-snapshot'].samples, 1, '只在出现过它的那一轮里计一次');
+  assert.equal(stats.blocks[0].id, 'core-snapshot', '按平均字数降序');
 });
 
 test('窗口外的行不计入，但用 threshold=0 关闭超阈值计数', (t) => {
@@ -57,23 +77,24 @@ test('last() 取最后一条有效行，坏行被丢弃', (t) => {
   const { file, log, cleanup } = tmpLog({ now: () => BASE + HOUR });
   t.after(cleanup);
   log.record(entry(BASE, { total: 700 }));
-  fs.appendFileSync(file, '{"at": 1, "key": ""}\nnot json\n');
-  log.record(entry(BASE + 600_000, { total: 900, platform: 'omit' }));
+  // 坏行三种：缺 key、不是 JSON、没有块表（块表为空的行说明写入方漏了，按坏行处理）。
+  fs.appendFileSync(file, '{"at": 1, "key": ""}\nnot json\n{"at": 5, "key": "qq:group:1", "total": 9}\n');
+  log.record(entry(BASE + 600_000, { total: 900, blocks: [block('core-platform-prompt', 200, 'omit', 'empty')] }));
   const last = log.last();
-  assert.equal(last.chars.total, 900);
-  assert.equal(last.mode.platform, 'omit');
+  assert.equal(last.total, 900);
+  assert.equal(last.blocks[0].mode, 'omit');
   assert.equal(log.stats().samples, 2, '坏行不进统计');
 });
 
 test('当前文件被轮转后，统计与 last() 仍跨两份文件工作', (t) => {
-  // 一行约 207 字节：上限取 700 只能轮转一次，第三行后换到 .1，后三行留在当前文件。
-  const { file, log, cleanup } = tmpLog({ now: () => BASE + HOUR, maxBytes: 700 });
+  // 上限取 1KB：几行之后必定轮转，后几行留在当前文件。
+  const { file, log, cleanup } = tmpLog({ now: () => BASE + HOUR, maxBytes: 1024 });
   t.after(cleanup);
-  for (let i = 0; i < 6; i += 1) log.record(entry(BASE + i * 60_000, { total: 1000 + i }));
+  for (let i = 0; i < 8; i += 1) log.record(entry(BASE + i * 60_000, { total: 1000 + i }));
   assert.ok(fs.existsSync(`${file}.1`), '超过上限要轮转到 .1');
   const stats = log.stats();
-  assert.equal(stats.samples, 6, '轮转后统计口径不变');
-  assert.equal(log.last().chars.total, 1005);
+  assert.equal(stats.samples, 8, '轮转后统计口径不变');
+  assert.equal(log.last().total, 1007);
 });
 
 test('没写过文件时 stats 全零、last 为空', (t) => {
@@ -85,4 +106,5 @@ test('没写过文件时 stats 全零、last 为空', (t) => {
   assert.equal(stats.avgChars, 0);
   assert.equal(stats.maxChars, 0);
   assert.equal(stats.overThreshold, 0);
+  assert.deepEqual(stats.blocks, []);
 });

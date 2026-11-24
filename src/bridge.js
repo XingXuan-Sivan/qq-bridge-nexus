@@ -139,6 +139,9 @@ import {
   buildCatalogView,
 } from './dsh-model.js';
 import { createTokenLedger } from './token-ledger.js';
+import { createTurnLog } from './observability/turn-log.mjs';
+import { createInbox } from './inbox/index.mjs';
+import { planDispatch } from './scheduling/dispatcher.mjs';
 import {
   loadSlang,
   saveSlang,
@@ -189,10 +192,10 @@ import { createSessionResetter } from './session/reset.mjs';
 import { createAccessConfig, normalizeAccessConfig, normalizeAccessEntries, resolveAccess, resolveAccessSummary } from './session/access.mjs';
 import { migrateAccessModel, summarizeAccessConfig } from './session/access-migrate.mjs';
 // 调度内核（L1）：合批、预算、档位、游标全部是纯函数，桥接只负责喂事件与执行结论。
-import { batchDelayMs, tighterTier } from './scheduling/batching.mjs';
+import { tighterTier } from './scheduling/batching.mjs';
 import { createPacingState, normalizePacingState, takeToken, refundToken, pacingSnapshot } from './scheduling/pacing.mjs';
 import { classifyPendingWake, clearAcknowledgedOverflow, noteOverflow } from './scheduling/cursor.mjs';
-import { batchLimits, resolveSchedulingPolicy, tierOf } from './scheduling/policy.mjs';
+import { resolveSchedulingPolicy, tierOf } from './scheduling/policy.mjs';
 // 多管理员名单与能力判定（纯函数；owner 独占项不放进 ADMIN_CAPS）。
 import { actorForAddress, addressKey, normalizeAdmins, normalizeOwner } from './admin/admins.mjs';
 // 会话档案目录与「损坏后不覆盖」不变量（SESSION_SUBSYSTEM.md §3），见模块头。
@@ -1943,10 +1946,39 @@ const appendBridgeLog = createCappedLogger(BRIDGE_LOG, 2000);
 // 调度指标：延迟、预算拒绝、溢出、搭车。单独一份 JSONL，不和工具调用混在一起
 // （回归要按 kind 过滤，控制台要算分布，混着写就只能正则猜）。
 const appendSchedulingLog = createCappedLogger(path.join(STATE_DIR, 'scheduling.jsonl'), 5000);
+// 影子调度对账：内核算一遍计划、线上照旧走老路径，两边都记下来。
+// B2 只写这张表，不读它做决定；差异清零后才在 B3 让内核接管。
+
 function noteSchedulingEvent(kind, fields = {}) {
   try {
     appendSchedulingLog(`${JSON.stringify({ at: new Date().toISOString(), kind, ...fields })}\n`);
   } catch {}
+}
+
+// 唤醒排队痕迹：只服务调度台账的归因（为什么没立刻叫、等了多久、这一批几条）。
+// 不参与任何投递判断 —— 台账缺字段只影响观测量，绝不影响「回不回」。
+const wakeQueueTrace = new Map();
+function noteWakeQueued(key, because) {
+  const at = Date.now();
+  const prev = wakeQueueTrace.get(key);
+  wakeQueueTrace.set(key, {
+    because: prev?.because || because,
+    at: prev?.at || at,
+    batch: prev?.batch || 0,
+  });
+}
+function noteWakeBatched(key, batch) {
+  const prev = wakeQueueTrace.get(key);
+  wakeQueueTrace.set(key, {
+    because: prev?.because || '',
+    at: prev?.at || Date.now(),
+    batch: Math.max(prev?.batch || 0, Number(batch) || 0),
+  });
+}
+function takeWakeTrace(key) {
+  const prev = wakeQueueTrace.get(key) || null;
+  wakeQueueTrace.delete(key);
+  return prev;
 }
 
 function log(...args) {
@@ -3869,6 +3901,8 @@ async function main() {
       const known = sessionModels.get(event.sessionId);
       // 自动压缩要用：记下这个会话最近一步读了多少 token
       sessionLastInput.set(event.sessionId, inputTokensOf(normalizeUsage(event.usage)));
+      // 一步一次模型请求：回合台账的步数就按这个数，和用量行天然对齐。
+      turnLog.noteStep(event.sessionId);
       tokenLedger.ingestSample({
         sessionId: event.sessionId,
         turn: event.turn,
@@ -3876,6 +3910,7 @@ async function main() {
         retry: event.retry,
         seq: event.seq,
         at: event.at,
+        turnId: turnLog.turnIdOf(event.sessionId),
         model: event.model ?? event.usage?.model ?? known?.model,
         provider: event.provider ?? known?.provider,
         usage: event.usage
@@ -4814,6 +4849,48 @@ async function main() {
     file: path.join(STATE_DIR, 'prompt-budget.jsonl'),
     onError: (e) => log(`⚠️ 唤醒提示词台账读写失败：${e?.message ?? e}`),
   });
+  // ── 回合台账（逻辑在 src/observability/turn-log.mjs）：一行一回合，记结束信号、
+  // 步数与工具次数。token 台账与调度台账的行都靠 turnId 指回这里。
+  const turnLog = createTurnLog({
+    file: path.join(STATE_DIR, 'turn-log.jsonl'),
+    onError: (e) => log(`⚠️ 回合台账读写失败：${e?.message ?? e}`),
+  });
+  // 入站事件真源（SPEC §3.1）。B1 阶段只做影子双写：与未读缓冲同源 seq，
+  // 投递仍然读 `st.unread`，所以这里写失败不能影响收消息。
+  const inboxLog = createInbox({
+    dir: path.join(STATE_DIR, 'inbox'),
+    onError: (e) => log(`⚠️ 入站事件流写入失败：${e?.message ?? e}`),
+  });
+  /** 把未读缓冲里的一条消息映射成 Inbox 事件（语义段，不是平台消息链）。 */
+  function inboxEventOfMessage(msg) {
+    const body = [];
+    const text = String(msg.text ?? '').trim();
+    if (text) body.push({ type: 'text', text });
+    for (const ref of Array.isArray(msg.media) ? msg.media : []) {
+      const kind = String(ref?.kind ?? 'image');
+      const type = ['image', 'voice', 'video', 'file', 'sticker'].includes(kind) ? kind : 'file';
+      body.push({
+        type,
+        ...(ref?.url ? { url: ref.url } : {}),
+        ...(ref?.summary ? { summary: ref.summary } : {}),
+        ...(ref?.name ? { name: ref.name } : {}),
+      });
+    }
+    if (Array.isArray(msg.forwardIds) && msg.forwardIds.length) {
+      body.push({ type: 'forward', count: msg.forwardIds.length });
+    }
+    const event = {
+      kind: msg.kind === 'poke' ? 'reaction' : 'message',
+      at: Number(msg.time) || Date.now(),
+      actor: { id: String(msg.userId ?? msg.sender ?? ''), ...(msg.sender ? { name: String(msg.sender) } : {}) },
+      body,
+      ...(msg.seq ? { seq: msg.seq } : {}),
+      ...(msg.quoteTargetIsSelf ? { mentions: ['self'] } : {}),
+      ...(msg.direct === true ? { directed: true } : {}),
+    };
+    if (!event.actor.id) event.actor.id = 'unknown';
+    return event;
+  }
   /** 完整的表情块（与唤醒提示里原来那段一致；关掉表情体系或不附带时为空）。 */
   function stickerBlockTextV2(key) {
     const sticker = behaviorOf(key).sticker;
@@ -14403,28 +14480,45 @@ async function main() {
    * 越过总量阈值只写一条限频日志；规则层 full ↔ ref/omit 的切换写一次审计。
    */
   function noteWakeBudget({ key, sessionId, reason, render, snapshotChars, totalChars, blockPlan }) {
-    const charsOf = (id) => Number(render.blocks.find((block) => block.id === id)?.chars) || 0;
-    const modeOf = (id, plan) => {
-      if (!charsOf(id)) return 'omit';
-      return plan?.delivery === 'ref' ? 'ref' : 'full';
+    // 受台账约束的块（给全文还是一行引用）由 blockPlan 决定；其余块只要有正文就是全文。
+    const plannedAsset = { 'core-platform-prompt': 'platform', 'core-behavior-prompt': 'behavior' };
+    const modeOf = (block) => {
+      if (!block.chars || block.status === 'empty') return 'omit';
+      const asset = plannedAsset[block.id];
+      if (!asset) return 'full';
+      return blockPlan?.[asset]?.delivery === 'ref' ? 'ref' : 'full';
     };
+    const blocks = render.blocks.map((block) => ({
+      id: block.id,
+      owner: block.owner,
+      slot: block.slot,
+      status: block.status,
+      mode: modeOf(block),
+      chars: Number(block.chars) || 0,
+    }));
+    // 快照在注册表渲染之后才拼上（它要现拼），因此单独补一行，别让它的体量凭空消失。
+    if (!blocks.some((block) => block.id === 'core-snapshot')) {
+      blocks.push({
+        id: 'core-snapshot',
+        owner: 'core',
+        slot: 'tail',
+        status: snapshotChars ? 'injected' : 'empty',
+        mode: snapshotChars ? 'full' : 'omit',
+        chars: Number(snapshotChars) || 0,
+      });
+    }
     const entry = {
       key,
       reason,
       sessionId,
-      chars: {
-        platform: charsOf('core-platform-prompt'),
-        behavior: charsOf('core-behavior-prompt'),
-        snapshot: snapshotChars,
-        memory: charsOf('core-memory'),
-        total: totalChars,
-      },
-      mode: {
-        platform: modeOf('core-platform-prompt', blockPlan?.platform),
-        behavior: modeOf('core-behavior-prompt', blockPlan?.behavior),
-      },
+      total: totalChars,
+      blocks,
     };
     promptBudget.record(entry);
+    const modeOfAsset = (asset) => {
+      const id = Object.keys(plannedAsset).find((blockId) => plannedAsset[blockId] === asset);
+      return entry.blocks.find((block) => block.id === id)?.mode ?? 'omit';
+    };
     const threshold = promptBlockWarnThreshold();
     if (threshold > 0 && totalChars > threshold) {
       const at = Date.now();
@@ -14435,7 +14529,7 @@ async function main() {
     }
     for (const asset of ['platform', 'behavior']) {
       const id = `${key}|${asset}`;
-      const mode = entry.mode[asset];
+      const mode = modeOfAsset(asset);
       const prev = lastDeliveryMode.get(id);
       lastDeliveryMode.set(id, mode);
       if (!prev || prev === mode || (prev !== 'full' && mode !== 'full')) continue;
@@ -14629,6 +14723,15 @@ async function main() {
     }
     markDshHealth(key, sessionId, 'online');
     markTurnOpen(key, turn.grant.id);
+    // 回合开账：只有真正被受理的投递才有回合。tier 只在唤醒类投递上有意义，
+    // 提醒/回复这类内部投递留空，统计时不会混进唤醒档位。
+    turnLog.start({
+      key,
+      sessionId,
+      reason: opts.wakeReason ?? '',
+      tier: opts.wakeReason ? tierOf(opts.wakeReason) : '',
+      promptChars: modelText.length,
+    });
     if (behavior.delivery.ack && opts.wakeReason && !opts.silent) {
       try { await sendToQQ(key, String(behavior.delivery.ack)); }
       catch (error) { log(`⚠️ 回执发送失败 ${key}：${error?.message ?? error}`); }
@@ -15226,6 +15329,11 @@ async function main() {
     if (st.recentMessages.length > recentLimit) st.recentMessages.splice(0, st.recentMessages.length - recentLimit);
     st.unread.push(msg);
     trimUnreadV2(key, st, unreadLimit);
+    try {
+      inboxLog.append(key, inboxEventOfMessage(msg));
+    } catch (error) {
+      log(`⚠️ 入站事件流写入失败（不影响收消息）：${String(error?.message ?? error)}`);
+    }
     const lowerPlain = String(plainContent ?? textContent ?? '');
     localMemory.touch({ key, text: lowerPlain });
     saveSocialV2State();
@@ -15270,6 +15378,11 @@ async function main() {
     if (st.recentMessages.length > recentLimit) st.recentMessages.splice(0, st.recentMessages.length - recentLimit);
     st.unread.push(msg);
     trimUnreadV2(key, st, unreadLimit);
+    try {
+      inboxLog.append(key, inboxEventOfMessage(msg));
+    } catch (error) {
+      log(`⚠️ 入站事件流写入失败（不影响收消息）：${String(error?.message ?? error)}`);
+    }
     saveSocialV2State();
     return msg;
   }
@@ -15991,6 +16104,7 @@ async function main() {
         if (st.pendingWakeReasons.length > 20) st.pendingWakeReasons.splice(0, st.pendingWakeReasons.length - 20);
       }
       log(`[wake] 会话繁忙，暂存唤醒原因 ${key}（${reason}@seq${seq}，原因=${busyReasonV2(key, st)}）`);
+      noteWakeQueued(key, 'busy');
       return;
     }
     // 投递预算：两档令牌桶。档位只决定「多快、占多少额度」，不改变「回不回」。
@@ -16015,12 +16129,24 @@ async function main() {
         log(`[wake] direct 预算打空仍投递 ${key}（${reason}），剩余 ${took.tokens.toFixed(2)}；一分钟内被叫醒 3 次以上，检查是否有多条唤醒源叠加`);
       } else {
         notePendingAmbientV2(key, st, reason, took.waitMs);
+        noteWakeQueued(key, 'ambient-budget');
         saveSocialV2State();
         return;
       }
     }
     if (st.lastIncomingAt > 0) {
-      noteSchedulingEvent('deliver', { key, reason, tier, latencyMs: Math.max(0, now - st.lastIncomingAt) });
+      const trace = takeWakeTrace(key);
+      noteSchedulingEvent('deliver', {
+        key,
+        reason,
+        tier,
+        latencyMs: Math.max(0, now - st.lastIncomingAt),
+        // 归因：为什么没立刻叫（busy / ambient-budget）、从第一次被挡下到真正投递等了多久、
+        // 这一批合进了几条暂存原因。缺字段就是 0 / null，不猜。
+        queuedBecause: trace?.because || null,
+        queueMs: trace?.at ? Math.max(0, now - trace.at) : null,
+        batchSize: trace?.batch || 1,
+      });
     }
     // Only a real new wake resets observation; skipped/busy candidates must
     // preserve the current turn's progress through its required wait window.
@@ -16301,6 +16427,7 @@ async function main() {
         if (st.pendingWakeReasons.length > 20) st.pendingWakeReasons.splice(0, st.pendingWakeReasons.length - 20);
       }
       log(`[wake] 会话繁忙，暂存唤醒原因 ${key}（${reason}@seq${seq}，原因=${busyReasonV2(key, st)}）`);
+      noteWakeQueued(key, 'busy');
       return;
     }
     cancelReplyCheckV2(key); // 真实唤醒已接管，取消普通回复检查，避免 30s 后再补一刀
@@ -16318,21 +16445,32 @@ async function main() {
     if (merged !== cur) log(`[wake] 合并窗口内升级唤醒原因 ${key}: ${cur} -> ${merged}`);
     const tier = tighterTier(prev?.tier, tierOf(merged));
     const firstAt = Number(prev?.firstAt) || now;
-    const limits = batchLimits(policy, tier);
-    const delay = batchDelayMs({
+    const prevAt = Number(prev?.lastAt) || 0;
+    // 什么时候叫、为什么等，只由内核决定（SPEC §4.2）。这里不再自己算窗口：
+    // 预算仍在投递口扣（时序上只有真要开口时才知道花哪个桶），调度只决定「现在叫还是等」。
+    const plan = planDispatch({
+      key,
       now,
-      firstAt,
-      prevAt: Number(prev?.lastAt) || 0,
-      baseMs: limits.baseMs,
-      maxWaitMs: limits.maxWaitMs,
-      adaptive: policy.adaptiveDebounce,
+      state: { busy: false, paused: socialV2.paused === true, silenced: false, deferred: null, lastIncomingAt: Number(st.lastIncomingAt) || 0 },
+      policy,
+      inbox: {
+        directed: tierOf(merged) === 'direct',
+        pending: Array.isArray(st.unread) ? st.unread.length : 0,
+        lastAt: Number(st.lastIncomingAt) || now,
+        batchFrom: Number(prev?.from) || 0,
+        batchTo: Number(st.lastUnreadSeq) || 0,
+      },
+      batch: { firstAt, prevAt, tier, reason: merged },
     });
+    const delay = plan.action === 'defer' ? Math.max(0, plan.waitMs) : 0;
     if (st.pendingWakeTimer) {
       clearTimeout(st.pendingWakeTimer);
       st.pendingWakeTimer = null;
     }
     st.pendingWakeReason = merged;
     st.pendingWakeBatch = { firstAt, lastAt: now, tier };
+    // 这一批合进了几条：暂存里的原因总数 + 当前这条。台账用它判断「合批到底有没有发生」。
+    noteWakeBatched(key, 1 + (Array.isArray(st.pendingWakeReasons) ? st.pendingWakeReasons.length : 0));
     // 调用方指定了不得早于某个时刻（节奏判定的 retryAt）：取两者的晚者，别抢在 hold 之前再试。
     const forcedDelay = Number(promptOpts.delayMs);
     const finalDelay = Number.isFinite(forcedDelay) && forcedDelay >= 0 ? Math.max(1000, forcedDelay) : delay;
@@ -17508,6 +17646,8 @@ async function main() {
                 const callId = event.callId;
                 const args = sanitizeToolArgs(event.args);
                 appendToolLog({ type: 'call', time: new Date().toISOString(), key, sessionId: event.sessionId, tool: toolName, args });
+                // 一次工具调用记一次：只看开始事件，结束事件不会重复计数。
+                turnLog.noteToolCall(event.sessionId);
                 // 审批请求只带 callId 不带参数，这里先记下原始参数，
                 // 收到同 callId 的审批时展示给 owner —— 否则就是盲批。
                 if (callId != null) ext.approvals.noteToolCall(event.sessionId, callId, toolName, event.args);
@@ -17557,6 +17697,12 @@ async function main() {
             // collector 生命周期见 trackTurnEvent()：只为 turn-start 建、空壳 turn-end 即清。
             const { ended } = trackTurnEvent(event.sessionId, event);
             if (ended) {
+              // 回合台账收尾：结束信号来自平台 turn-end，`via` 据此标成 turn/end。
+              turnLog.finish(event.sessionId, {
+                terminal: ended.reason.kind === 'completed' ? 'completed'
+                  : (ended.reason.kind === 'error' ? 'failed' : 'aborted'),
+                via: 'turn/end',
+              });
               // 无行动兜底：普通唤醒回合若既没发消息、也没 mark_read / set_wake_config，
               // 则累计 noActionCount；达到阈值后自动重置 WakeConfig，避免 AI 卡死。
               const silentQueueNow = social.silentTurns.get(event.sessionId) ?? [];

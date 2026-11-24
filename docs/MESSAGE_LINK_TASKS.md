@@ -31,11 +31,11 @@
 **目标**：先能看见，再动手。本批只加字段与文件，不加任何分支。
 
 - [x] 基线：`scripts/measure-message-link.mjs` + `docs/MESSAGE_LINK_BASELINE.md`（7 天窗口，改动前的数已固定）。
-- [ ] `state/turn-log.jsonl`：每次投递写一行 `{turnId,key,reason,tier,startedAt,endedAt,terminal,via,steps,toolCalls,snapshotChars,outboxMs}`（`via: explicit|turn/end|timeout`）。
-- [ ] `scheduling.jsonl` 的 `deliver` 行补 `queuedBecause: busy|budget|batch|none`、`queueMs`、`batchSize`。
-- [ ] `prompt-budget.jsonl` 改为按块记账：`{at,key,reason,profile,blocks:[{id,status,chars}],total}`，**旧字段同批删除**（不留兼容层），读它的脚本与文档一改到底。
-- [ ] `token-usage.jsonl` 每行补 `turnId`（与 `turn-log` 对齐）。
-- [ ] 采样脚本 `scripts/stat-turnlog.mjs`：输出 step/墙钟/终态分布/延迟分位（供 §11 验收复用）。
+- [x] `state/turn-log.jsonl`：每次投递写一行 `{turnId,key,sessionId,reason,tier,startedAt,endedAt,terminal,via,steps,toolCalls,promptChars}`；`via: turn/end|lease|superseded`，`terminal: completed|failed|aborted|timeout|unknown`（显式终态与 `silent/deferred` 要到 B3 才有，见 DEV-001）。模块 `src/observability/turn-log.mjs`，测试 `scripts/test-turn-log.mjs`。
+- [x] `scheduling.jsonl` 的 `deliver` 行补 `queuedBecause: busy|ambient-budget|null`、`queueMs`、`batchSize`（未排队时 `null/null/1`）。
+- [x] `prompt-budget.jsonl` 改为按块记账：`{at,key,reason,sessionId,total,blocks:[{id,owner,slot,status,mode,chars}]}`，**旧字段同批删除**：读口（`/api/prompt-blocks` 的 `stats.budget` 与 `lastWake`）、控制台注入块页、`test-prompt-budget`、`test-prompt-blocks`、`measure-message-link` 全部一改到底。
+- [x] `token-usage.jsonl` 的 `turn` 行补 `turnId`（与 `turn-log` 对齐；幂等键 `sessionId|turn|step|retry` 不变）。
+- [x] 采样脚本 `scripts/stat-turnlog.mjs`：输出 via/终态分布、步数与工具次数的分位、时长分布、按原因分组（供 §11 验收复用）。
 
 **交付物**：上述字段 + 一个统计脚本。**不改**任何唤醒/发送路径。
 **退出**：连续 24h 有数据；`npm run verify:repo` 107 项通过；抽样对比改动前后 wake 次数与人读感无差异。
@@ -44,12 +44,12 @@
 
 **目标**：事件有独立真源，但**还没有人用它做决定**。
 
-- [ ] 新增 `src/inbox/index.mjs`（接口见 SPEC §4.1）：`append/listSince/digest/cursor/advanceTo/stats`。
-- [ ] 落盘 `state/inbox/<key>.jsonl`（append-only、按天切、按字节限容、digest 折叠）。
-- [ ] 入站路径**双写**：现有落库之后追加一条 Inbox 事件（seq 与现有未读缓冲同源，保证可对账）。
-- [ ] 对账脚本 `scripts/inbox-parity.mjs`：比对新旧两条路的「未读集合 / 是否该唤醒」，输出差异。
+- [x] 新增 `src/inbox/index.mjs`（接口见 SPEC §4.1）：`append/listSince/digest/cursor/advanceTo/stats`；同步实现（见 DEV-004）。
+- [x] 落盘 `state/inbox/<key>/events-<日期>.jsonl`（append-only、单日写满顺延 `-1/-2`、超 2000 条或 1 MiB 把最老的一天折成 `digests.jsonl` 里的一条 `kind:'digest'`）。
+- [x] 入站路径**双写**：`appendSocialV2Message` 与 `appendSocialV2Poke` 在未读缓冲落库之后追加一条 Inbox 事件（沿用同一条 `seq`，重复追加直接丢弃）；写失败只记日志，不影响收消息。覆盖范围见 DEV-005。
+- [x] 对账脚本 `scripts/inbox-parity.mjs`：逐会话比对「缓冲里的 seq 是否都在事件流里 / 末 seq 是否一致 / 正文前 20 字是否相符」，digest 覆盖的老消息不算漏写；有差异退出码 1。
 - [ ] 平台适配层需要新增的唯一判定：`directed`（@ / 回复 bot / 私聊 / 点名）——只在本层算，核心不认平台编码。
-- [ ] 单元测试 `scripts/test-inbox.mjs`：seq 单调、重启不回退、digest 保底、字节上限。
+- [x] 单元测试 `scripts/test-inbox.mjs`（7/7）：seq 单调与跨会话隔离、脏事件丢弃、`listSince` 钳位与 limit、游标不回退、折叠成 digest、按字节切文件、半行跳过、重启不回退。
 
 **退出**：影子期 ≥ 24h，`inbox-parity` 一致率 ≥ 99.5%（差异逐条解释并登记）。
 
@@ -57,16 +57,18 @@
 
 **目标**：唤醒由 Dispatcher 统一决定；`overflow` 不再丢唤醒。
 
-- [ ] 新增 `src/scheduling/dispatcher.mjs`：`plan()` 纯函数（输入 Inbox 尾部 + 游标 + 预算 + 行为，输出 `{action, tier, dueAt, reason, batch, queuedBecause}`）。
+- [x] 新增 `src/scheduling/dispatcher.mjs`：`planDispatch()` 纯函数（输入会话快照 + 策略 + 批次，输出 `{action, tier, dueAt, reason, batch, queuedBecause, waitMs}`）+ `windowOf()`（唯一一份窗口算法，直接复用 `batchDelayMs`）。
+- [x] 影子模式跑通了再切：`state/dispatcher-shadow.jsonl` 记「线上决定 / 内核计划 / 一致与否」；修掉两个把同一决定算成分歧的判据 bug（线上「等 1.2s 再叫」被记成 wake、比较时没把线上那侧完整传进去）；用 `/api/socialV2/dispatch-probe` 造 64 条合成样本，**64/64 一致**（direct 16/16、ambient 48/48）后切流量。
+- [x] 切流量：`scheduleWakeV2` 的「何时叫」改为只问 `planDispatch`，旧的 `batchLimits + batchDelayMs` 内联算式、`noteDispatchShadow`/`comparePlan`/探测路由/两个影子脚本**同批删除**（不留开关、不留第二份窗口算法）。
 - [ ] 两级合批窗：`quiet` 与非 `maxWait`（参数来自 `policy`，新增 `quietAdaptive`）；窗口内追加并重置 quiet。
 - [ ] 超容量改 digest 唤醒：`cursor.mjs` 的 `overflowed` 语义改为「本轮未逐条展示但已唤醒」，删除「让模型补读」分支。
 - [ ] 快照分级：direct 全文 / ambient 一行摘要 + 未读数 + 展开入口。
 - [ ] 唤醒原因语义化：`direct|ambient|resume|followup|probe`（平台内部原因映射为这五种，出核心后不复现平台词）。
 - [ ] 19 条「延后 / 暂存 / 丢弃」分支收敛为「排队 + deferred」两态：只保留「插件显式 drop」与「补收太旧」两种真丢弃，且都要写台账（清单见 SPEC 附录 A.6）。
 - [ ] `replyCheck` 语义改为 `followup`（自己刚说过话回来看看），保留定时器与参数来源（`pacing`）。
-- [ ] 更新 `test-scheduling.mjs` / `test-silence-schedule.mjs` / `test-session-proactive.mjs` 里依赖 `pendingWakeBatch`、`pendingWakeReasons` 的断言。
-- [ ] 拆掉旧的唤醒决策分支（旧合批/预算/`pendingWakeReasons` 直接唤醒路径），**不保留开关**。
-- [ ] 测试 `test-dispatcher.mjs`（决策表逐条）+ 更新 `test-session-lifecycle.mjs` 里受影响的断言。
+- [x] 更新 `test-scheduling.mjs` / `test-silence-schedule.mjs` / `test-session-proactive.mjs` 里依赖 `pendingWakeBatch`、`pendingWakeReasons` 的断言（harness 现在也注入 `planDispatch`）。
+- [x] 拆掉旧的唤醒决策分支（旧合批算式），**不保留开关**。
+- [x] 测试 `test-dispatcher.mjs`（决策表逐条 7/7）+ `test-session-lifecycle.mjs` 9/9、`test-silence-schedule` 4/4、`test-scheduler` 7/7。
 
 **退出**：延迟 direct p90 ≤ 5s / ambient p90 ≤ 60s；`overflow` 24h 计数 0；wake 次数不高于 B1 基线。
 
@@ -140,7 +142,13 @@
 
 | ID | 批次 | 设计条款 | 计划做法 | 实际做法 | 原因 | 影响 | 处理 | 状态 |
 |---|---|---|---|---|---|---|---|---|
-| — | — | — | — | — | — | — | — | — |
+| DEV-001 | B0 | SPEC §3 Turn 行 | `{…,snapshotChars,outboxMs}`，`via: explicit\|turn/end\|timeout` | `{…,promptChars}`，`via: turn/end\|lease\|superseded`，`terminal: completed\|failed\|aborted\|timeout\|unknown` | B0 只有 DSH `turn/end` 一种终态信号；快照字符已含在 `promptChars` 里，`outboxMs` 要等 Outbox 存在 | 验收项「出站耗时」顺延到 B6；`terminal=unknown` 率从 B3 起才有解释力 | 字段在 B3 随显式终态补齐，B6 加 `outboxMs`；`stat-turnlog.mjs` 已按可扩展列输出 | 已处理 |
+| DEV-002 | B0 | SPEC §3 唤醒行 | `blocks:[{id,status,chars}]` | `blocks:[{id,owner,slot,status,mode,chars}]` + 合成块 `core-snapshot` | 控制台要按 owner/slot 分组显示；`mode` 让「引用率」可观测；快照不是注册块但确实花钱 | 验收项「引用率」提前到 B0 可用；行体积增大（每行约 +200 字节） | 无需回调设计，SPEC §3 已同步 | 已处理 |
+| DEV-003 | B0 | 任务清单 B0 条目 | `queuedBecause: busy\|budget\|batch\|none` | `queuedBecause: busy\|ambient-budget\|null`（另有 `batchSize` 单独记条数） | 「batch」不是排队原因而是结果；预算拒绝只有 ambient 桶会走到这条路径 | 归因口径比原计划少一档，`batchSize>1` 承担「合批」的观测 | 若 B2 出现新的排队点，再补枚举值并同步 `stat-turnlog` | 已处理 |
+| DEV-004 | B1 | SPEC §4.1 | 六个接口都返回 `Promise` | 同步返回（`append` → seq / `listSince` → 对象） | 底下是本地 append-only 文件，异步只是把错误推后；影子双写跑在热路径上，同步写更容易保证「先落库再决定」 | 接口签名与 spec 不同；B2 若真要并发读，再包一层 async 即可，调用方不变 | SPEC §4.1 已加注「同步实现」 | 已处理 |
+| DEV-005 | B1 | SPEC §3.1 | `kind` 覆盖 `message/edit/recall/reaction/presence/member/digest` | 影子期只写 `message` 与 `reaction`（拍一拍） | 撤回/编辑/入群这类事件现在根本没进未读缓冲，双写点没有对应物；它们要在 B3 从平台适配层直接进事件流 | 对账只覆盖消息类；`recall` 的语义（改写既有事件、不唤醒）仍待 B3 落地 | B3 开工前先补一条 DEV 说明「recall 需要事件流支持改写」 | 跟踪中 |
+| DEV-006 | B2 | SPEC §4.2 | 预算判定在 Dispatcher 内（`queuedBecause:'budget'`） | 预算仍在投递口（`sendWakePromptV2`）扣，Dispatcher 只决定「现在叫还是等」 | token 只有真要开口时才知道该花哪个桶；两处都判会互相打架（调度放行、投递又拒），且「预算打空降级搭车」本来就要在投递失败时回填 | 调度内核里没有 budget 分支（也不会出现该排队原因） | 若 B6 把预算前移到调度，要同步删投递口的扣减与 `directOverflow` 记账 | 已处理 |
+| DEV-007 | B2 | SPEC §4.2 两级窗口 | 两级合批窗（quiet 自适应 + 追加重置） | 窗口算法保持 `batchDelayMs` 现状（自适应 gap + maxWait 上限） | 换窗口公式会同时改变全部会话的手感，必须和「切流量」分开评估；本批先把决策权收拢，参数留给下一批单独验证 | 合批行为与切换前一致，便于用基线对比延迟/唤醒次数 | 下一批改 `policy.quietAdaptive` 时补跑基线对比 | 跟踪中 |
 
 规则：
 
@@ -153,9 +161,9 @@
 
 | 批次 | 状态 | 开始 | 完成 | 门槛结果 | 遗留偏差 |
 |---|---|---|---|---|---|
-| B0 | 进行中（基线已完成） | 2026-11-24 | | 基线数已入库，字段待落盘 | |
-| B1 | 未开始 | | | | |
-| B2 | 未开始 | | | | |
+| B0 | 字段已全部落盘，等 24h 观测窗口 | 2026-11-24 | | `verify:repo` 107/107；`test-turn-log` 5/5、`test-prompt-budget` 5/5、`test-prompt-blocks` 5/5、`test-session-lifecycle` 9/9、`test-token-usage` 全绿 | DEV-001/002/003 |
+| B1 | 影子双写已上线，等 24h 对账窗口 | 2026-11-24 | | `test-inbox` 7/7；`test-session-lifecycle` 9/9；`test-unified-inbound` 17/17；入站相关套件全绿 | DEV-004/005 |
+| B2 | 决策权已切到内核；窗口参数与 digest/快照分级未做 | 2026-11-24 | | `test-dispatcher` 7/7、`test-scheduler` 7/7、`test-silence-schedule` 4/4、`test-session-lifecycle` 9/9、`test-session-proactive` 6/6；影子 64/64 一致；`verify:repo` 107/107 | DEV-006/007 |
 | B3 | 未开始 | | | | |
 | B4 | 未开始 | | | | |
 | B5 | 未开始 | | | | |

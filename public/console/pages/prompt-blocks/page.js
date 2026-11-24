@@ -46,13 +46,8 @@ const DELIVERY_LABEL = {
   omit: ['不带', 'tag'],
 };
 
-// 台账里按资产记字数；只有这几块能从「最近一次唤醒」直接对到自己的实投字数。
-const WAKE_ASSET = {
-  'core-platform-prompt': 'platform',
-  'core-behavior-prompt': 'behavior',
-  'core-snapshot': 'snapshot',
-  'core-memory': 'memory',
-};
+// 台账里按块记：最近一次唤醒的每一块都能直接对到自己的实投字数与投递方式，
+// 不再需要在页面上维护一份「块 id → 汇总资产」的映射（那份映射一改块名就失效）。
 
 let payload = null;
 let sessions = [];
@@ -79,15 +74,18 @@ function summaryHtml() {
   const threshold = Number(limits.total) > 0 ? `${Number(limits.total)} 字` : '不告警';
   const blockLimit = Number(limits.perBlockDefault) > 0 ? `${Number(limits.perBlockDefault)} 字` : '不限';
   const persona = blocks.find((block) => block.id === 'core-persona');
-  const rate = (part) => `${Math.round((Number(part?.fullRate) || 0) * 100)}%`;
   const samples = Number(budget.samples) || 0;
+  const blockStats = Array.isArray(budget.blocks) ? budget.blocks : [];
+  const busiest = blockStats.slice(0, 3).map((item) => {
+    const refRate = item.samples ? Math.round((item.ref / item.samples) * 100) : 0;
+    return `<span class="tag">${esc(item.id)} 均 ${Number(item.avgChars) || 0} 字${refRate ? ` · 引用 ${refRate}%` : ''}</span>`;
+  }).join('');
   const wakeRow = samples
     ? `<span class="tag">近 ${Number(budget.windowHours) || 24} 小时：${samples} 次 · 平均 ${Number(budget.avgChars) || 0} 字 · 峰值 ${Number(budget.maxChars) || 0} 字 · 超阈值 ${Number(budget.overThreshold) || 0} 次</span>
-      <span class="tag">平台全文 ${rate(budget.platform)}（${Number(budget.platform?.full) || 0}/${samples}）</span>
-      <span class="tag">行为全文 ${rate(budget.behavior)}（${Number(budget.behavior?.full) || 0}/${samples}）</span>`
+      ${busiest}`
     : '<span class="tag">近 24 小时还没有唤醒记录</span>';
   const lastWakeTag = lastWake
-    ? `<span class="tag">最近一轮 ${Number(lastWake.chars?.total) || 0} 字 · ${esc(lastWake.key)} · ${esc(lastWake.reason || '未记原因')}</span>`
+    ? `<span class="tag">最近一轮 ${Number(lastWake.total) || 0} 字 · ${esc(lastWake.key)} · ${esc(lastWake.reason || '未记原因')}</span>`
     : '';
   return `${perProfile}
     <span class="tag">启用 ${enabled}/${blocks.length}</span>
@@ -100,14 +98,13 @@ function summaryHtml() {
     <span class="tag">渲染 ${Number(stats.renders) || 0} 次 · 注入 ${Number(stats.injected) || 0} 次 · 跳过 ${Number(stats.skipped) || 0} 块</span>`;
 }
 
-// 「本轮实际」：受台账约束的块显示最近一次唤醒自己的实投字数与方式，其余块回落到注册表计数。
+// 「本轮实际」：最近一次唤醒里这一块自己的实投字数与方式；没出现在那一轮就回落到注册表计数。
 function actualCellHtml(block) {
-  const asset = WAKE_ASSET[block.id];
   const lastWake = payload?.lastWake ?? null;
-  if (asset && lastWake) {
-    const chars = Number(lastWake.chars?.[asset]) || 0;
-    const [modeLabel, modeCls] = DELIVERY_LABEL[lastWake.mode?.[asset]] || ['', 'tag'];
-    return `<span class="meta">${chars}${block.maxChars ? ` / ${Number(block.maxChars)}` : ''}</span> ${modeLabel ? `<span class="${modeCls}">${esc(modeLabel)}</span>` : ''}`;
+  const hit = Array.isArray(lastWake?.blocks) ? lastWake.blocks.find((item) => item.id === block.id) : null;
+  if (hit) {
+    const [modeLabel, modeCls] = DELIVERY_LABEL[hit.mode] || ['', 'tag'];
+    return `<span class="meta">${Number(hit.chars) || 0}${block.maxChars ? ` / ${Number(block.maxChars)}` : ''}</span> ${modeLabel ? `<span class="${modeCls}">${esc(modeLabel)}</span>` : ''}`;
   }
   if (!block.lastRunAt) return '<span class="meta">—</span>';
   const chars = Number(block.lastChars) || 0;

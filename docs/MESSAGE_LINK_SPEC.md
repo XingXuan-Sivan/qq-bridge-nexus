@@ -73,12 +73,15 @@
 ### 3.3 回合
 
 ```jsonc
-{ "turnId": "t-7f3a", "key": "qq:group:903621673", "reason": "direct",
+{ "turnId": "m3x-1a2b", "key": "qq:group:903621673", "sessionId": "session-…",
+  "reason": "direct", "tier": "direct",
   "startedAt": 1795488853924, "endedAt": 1795488860321,
   "terminal": "replied",       // replied | silent | deferred | failed | unknown
-  "via": "turn/end",           // explicit | turn/end | timeout
-  "steps": 2, "toolCalls": 3, "snapshotSeq": [1839, 1841], "outboxMs": 412 }
+  "via": "turn/end",           // explicit | turn/end | lease | superseded
+  "steps": 2, "toolCalls": 3, "promptChars": 5340, "outboxMs": 412 }
 ```
+
+B0 落地的字段到 `promptChars` 为止；`outboxMs` 在 B6 加（Outbox 存在之前没有可测的出站耗时），`terminal` 的 `replied` / `silent` / `deferred` 在 B3 随显式终态补齐（B0 只有 `completed` / `failed` / `aborted` / `timeout` / `unknown`）。见 DEV-001。
 
 ### 3.4 Deferred
 
@@ -110,8 +113,8 @@
 | 文件 | 行 | 新增字段 |
 |---|---|---|
 | `state/turn-log.jsonl` | 每回合一行 | 见 §3.3 |
-| `state/scheduling.jsonl` | 每次投递/延后 | `queuedBecause`、`queueMs`、`batchSize` |
-| `state/prompt-budget.jsonl` | 每次唤醒 | `profile`、`blocks:[{id,status,chars}]`、`total` |
+| `state/scheduling.jsonl` | 每次投递/延后 | `queuedBecause: busy\|ambient-budget\|null`、`queueMs`、`batchSize` |
+| `state/prompt-budget.jsonl` | 每次唤醒 | `sessionId`、`total`、`blocks:[{id,owner,slot,status,mode,chars}]`（含合成块 `core-snapshot`） |
 | `state/token-usage.jsonl` | 每 step 一行 | `turnId` |
 | `state/deferred-log.jsonl` | 每次 deferred | `key`、`until`、`onEvent`、`createdAt`、`firedAt`、`canceledBy` |
 

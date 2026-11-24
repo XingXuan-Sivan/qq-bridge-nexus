@@ -155,8 +155,14 @@ const tests = [
   'test-prompt-golden.mjs',
   // 注册表 v2 语义（P2）：槽位顺序、reason 前缀匹配、profiles 筛选、单块上限、两条渲染路径的总量语义、插件块豁免默认上限。
   'test-prompt-registry.mjs',
-  // 唤醒台账：窗口统计、超阈值计数、full 率、最后一条、轮转与坏行隔离。
+  // 唤醒台账：窗口统计、超阈值计数、按块聚合、最后一条、轮转与坏行隔离。
   'test-prompt-budget.mjs',
+  // 回合台账：开账/收尾、步数与工具计数、turn-end 丢失时的兜底结账、轮转。
+  'test-turn-log.mjs',
+  // 入站事件流：seq 单调、游标、按天切文件、超限折叠成 digest、重启不回退。
+  'test-inbox.mjs',
+  // 唤醒调度内核：决策顺序、合批窗口、预算降级、影子对账判据。
+  'test-dispatcher.mjs',
   // 配置归一（P3）：定时任务/定时静默/插件配置的设置存 config，状态文件只留运行态，旧文件首读迁移。
   'test-config-unify.mjs',
   // 运行期组合语义：引擎由行为决定、预设只有一条桥接预设、权限条目由执行体解释。

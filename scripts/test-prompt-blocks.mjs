@@ -158,20 +158,21 @@ test('④ 台账：一次唤醒落一行（字数 + 投递方式），读口回 
       .trim().split('\n').map((line) => JSON.parse(line));
 
     await h.deliverPrompt(GROUP, '', { wakeReason: 'atMention' });
+    const blockOf = (row, id) => row.blocks.find((block) => block.id === id);
     const first = rows();
     assert.equal(first.length, 1, '一次唤醒只落一行');
     assert.equal(first[0].key, GROUP);
     assert.equal(first[0].sessionId, sid);
     assert.equal(first[0].reason, 'atMention');
-    assert.equal(first[0].mode.behavior, 'full');
-    assert.ok(first[0].chars.total > 1, '整段总量记在台账里');
+    assert.equal(blockOf(first[0], 'core-behavior-prompt').mode, 'full');
+    assert.ok(first[0].total > 1, '整段总量记在台账里');
     assert.ok(last().includes(behaviorFull), '越线只告警，文本一个字不少');
 
     await h.deliverPrompt(GROUP, '', { wakeReason: 'atMention' });
     const second = rows();
     assert.equal(second.length, 2);
-    assert.equal(second[1].mode.behavior, 'ref', '行为提示词第二轮只给引用行');
-    assert.equal(second[1].chars.behavior, BLOCK_REFS.behavior.length, '引用行的字数就是台账里的实投字数');
+    assert.equal(blockOf(second[1], 'core-behavior-prompt').mode, 'ref', '行为提示词第二轮只给引用行');
+    assert.equal(blockOf(second[1], 'core-behavior-prompt').chars, BLOCK_REFS.behavior.length, '引用行的字数就是台账里的实投字数');
 
     // 读口：投递策略、最近一轮与 24h 统计（含超阈值计数）。
     const server = h.startConsoleServer();
@@ -187,7 +188,8 @@ test('④ 台账：一次唤醒落一行（字数 + 投递方式），读口回 
       assert.equal(data.lastWake.sessionId, sid);
       assert.equal(data.stats.budget.samples, 2);
       assert.equal(data.stats.budget.overThreshold, 2, '两轮都超阈值');
-      assert.equal(data.stats.budget.behavior.fullRate, 0.5);
+      const behaviorStat = data.stats.budget.blocks.find((block) => block.id === 'core-behavior-prompt');
+      assert.equal(behaviorStat.fullRate, 0.5);
     } finally { await new Promise((r) => server.close(r)); }
   } finally { await h.close(); }
 });

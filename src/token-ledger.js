@@ -230,6 +230,7 @@ export function createTokenLedger({
         turn,
         step,
         retry,
+        turnId: typeof record.turnId === 'string' && record.turnId ? record.turnId : null,
         model: record.model,
         provider: record.provider,
         buckets
@@ -301,6 +302,7 @@ export function createTokenLedger({
       out.push({
         k: 'turn', t: s.t, sid: s.sessionId, key: s.key, seq: s.seq,
         turn: s.turn, step: s.step, retry: s.retry,
+        ...(s.turnId ? { turnId: s.turnId } : {}),
         model: s.model, provider: s.provider, b: s.buckets
       });
     }
@@ -450,7 +452,7 @@ export function createTokenLedger({
    * @param {object} args.usage         provider 返回的原始用量桶
    * @returns {boolean} 是否产生了新的账本记录
    */
-  function ingestSample({ sessionId, turn, step, retry = 0, seq, at, model, provider, usage } = {}) {
+  function ingestSample({ sessionId, turn, step, retry = 0, seq, at, turnId = null, model, provider, usage } = {}) {
     if (typeof sessionId !== 'string' || !sessionId || !usage || typeof usage !== 'object') return false;
     // 时间优先取采样自带的时间（由平台写入），它决定峰谷档位；
     // 取不到才回落到「收到时间」，避免机器时钟/重放顺序影响计价。
@@ -468,15 +470,19 @@ export function createTokenLedger({
     const prev = samples.get(sk);
     if (prev && seqOf >= 0 && prev.seq >= seqOf) return false;
 
+    // turnId 指回回合台账：跨会话维度看「这一轮花了多少」靠它把两本账串起来。
+    const turnTag = typeof turnId === 'string' && turnId ? turnId : null;
     const record = {
       k: 'turn', t, sid: sessionId, key, seq: seqOf,
       turn: turnOf, step: stepOf, retry: retryOf,
+      ...(turnTag ? { turnId: turnTag } : {}),
       model: model ?? prev?.model,
       provider: provider ?? prev?.provider,
       b: buckets
     };
     samples.set(sk, {
       sessionId, key, seq: seqOf, t, turn: turnOf, step: stepOf, retry: retryOf,
+      turnId: turnTag,
       model: record.model, provider: record.provider, buckets
     });
     if (t > (sessionSeen.get(sessionId) ?? 0)) sessionSeen.set(sessionId, t);

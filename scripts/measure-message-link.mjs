@@ -157,20 +157,20 @@ function measureScheduling() {
   };
 }
 
-// ── 3. 提示词台账：每轮注入的字符量 ──────────────────────────────────────
+// ── 3. 提示词台账：每轮注入的字符量（按块） ──────────────────────────────
 function measurePromptBudget() {
   const rows = readJsonl(path.join(STATE, 'prompt-budget.jsonl')).filter((row) => atOf(row.at) >= SINCE);
-  const totals = rows.map((row) => Number(row.chars?.total ?? 0)).filter((n) => n > 0);
-  const modeOf = (value) => {
-    const parts = [];
-    if (value?.platform) parts.push(`platform:${value.platform}`);
-    if (value?.behavior) parts.push(`behavior:${value.behavior}`);
-    return parts.join(' ');
-  };
+  const totals = rows.map((row) => Number(row.total ?? 0)).filter((n) => n > 0);
   const modes = {};
+  const blockChars = new Map();
   for (const row of rows) {
-    const key = modeOf(row.mode) || 'none';
-    modes[key] = (modes[key] ?? 0) + 1;
+    for (const block of Array.isArray(row.blocks) ? row.blocks : []) {
+      const label = `${block.id}:${block.mode}`;
+      modes[label] = (modes[label] ?? 0) + 1;
+      const bucket = blockChars.get(block.id) ?? [];
+      bucket.push(Number(block.chars) || 0);
+      blockChars.set(block.id, bucket);
+    }
   }
   return {
     wakes: rows.length,
@@ -181,13 +181,40 @@ function measurePromptBudget() {
       for (const row of rows) {
         const reason = String(row.reason ?? 'unknown');
         const bucket = map.get(reason) ?? [];
-        bucket.push(Number(row.chars?.total ?? 0));
+        bucket.push(Number(row.total ?? 0));
         map.set(reason, bucket);
       }
       return Object.fromEntries([...map.entries()].map(([reason, list]) => [reason, stat(list)]));
     })(),
-    // 按块记账在 B0 上线后才有；现在恒为 absent。
-    perBlock: rows.some((row) => row.chars && Object.hasOwn(row.chars, 'blocks')) ? 'present' : 'absent',
+    blocks: Object.fromEntries([...blockChars.entries()].map(([id, list]) => [id, stat(list)])),
+    // 按块记账的判据：行里有非空 blocks 数组。
+    perBlock: rows.some((row) => Array.isArray(row.blocks) && row.blocks.length > 0) ? 'present' : 'absent',
+  };
+}
+
+// ── 3b. 回合台账：结束信号、步数、工具次数 ──────────────────────────────
+function measureTurnLog() {
+  const rows = readJsonl(path.join(STATE, 'turn-log.jsonl')).filter((row) => atOf(row.startedAt) >= SINCE);
+  const terminal = {};
+  const via = {};
+  const byReason = new Map();
+  for (const row of rows) {
+    terminal[row.terminal ?? 'unknown'] = (terminal[row.terminal ?? 'unknown'] ?? 0) + 1;
+    via[row.via ?? 'none'] = (via[row.via ?? 'none'] ?? 0) + 1;
+    const reason = String(row.reason || 'unspecified');
+    const bucket = byReason.get(reason) ?? [];
+    bucket.push(Number(row.steps) || 0);
+    byReason.set(reason, bucket);
+  }
+  return {
+    turns: rows.length,
+    terminal,
+    via,
+    steps: stat(rows.map((row) => Number(row.steps) || 0)),
+    toolCalls: stat(rows.map((row) => Number(row.toolCalls) || 0)),
+    promptChars: stat(rows.map((row) => Number(row.promptChars) || 0)),
+    byReason: Object.fromEntries([...byReason.entries()].map(([reason, list]) => [reason, stat(list)])),
+    present: rows.length > 0 ? 'present' : 'absent',
   };
 }
 
@@ -352,6 +379,7 @@ const result = {
   token: measureTokens(),
   scheduling: measureScheduling(),
   prompt: measurePromptBudget(),
+  turnLog: measureTurnLog(),
   turns: measureTurns((() => {
     const explicit = argOf('sessions', null);
     if (typeof explicit === 'string') return [explicit];

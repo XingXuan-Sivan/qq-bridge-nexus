@@ -150,6 +150,8 @@ import { buildCommandsPayload } from '../src/commands/payload.mjs';
 import { createPromptBlockRegistry, PROMPT_BLOCK_ID_RE, PROMPT_BLOCK_PROFILES, PROMPT_BLOCK_SLOTS } from '../src/plugins/prompt-blocks.mjs';
 // 唤醒提示词台账：bridge 直接 import，夹具按同名补回。
 import { createPromptBudgetLog, PROMPT_TOTAL_WARN_CHARS } from '../src/prompt-budget.mjs';
+import { createTurnLog } from '../src/observability/turn-log.mjs';
+import { createInbox } from '../src/inbox/index.mjs';
 import * as tokenLedger from '../src/token-ledger.js';
 // 价目表的本机覆盖层与内置官方价（S8）：bridge.js 直接 import，夹具剥掉 import 后按同名补回。
 // 目录由 bridge 自己拼（ROOT 在 VM 里已指向 temp），所以这里用真实现即可。
@@ -175,6 +177,7 @@ import * as schedulingBatching from '../src/scheduling/batching.mjs';
 import * as schedulingPacing from '../src/scheduling/pacing.mjs';
 import * as schedulingCursor from '../src/scheduling/cursor.mjs';
 import * as schedulingPolicy from '../src/scheduling/policy.mjs';
+import * as schedulingDispatcher from '../src/scheduling/dispatcher.mjs';
 // 入站报文 → 统一事件：夹具按 OneBot 报文写用例，翻译与校验走的就是适配器与管线的同一套实现。
 import { oneBotToUnified } from '../src/user-side/adapters/qq/inbound.mjs';
 import { validateUnifiedEvent } from '../src/user-side/event.mjs';
@@ -525,6 +528,7 @@ export async function bridgeHarness({ config = {}, savedState, files = {}, globa
     ...schedulingPacing,
     ...schedulingCursor,
     ...schedulingPolicy,
+    ...schedulingDispatcher,
     ...platformPromptLib,
     listAgentPlatformDirs, listPlatforms, loadPlatform, readPlatformTools, readAgentPlatformTools, PLATFORM_TOOL_RISKS,
     sessionToolsCard,
@@ -662,6 +666,8 @@ PROMPT_BLOCK_PROFILES,
 PROMPT_BLOCK_SLOTS,
 createPromptBudgetLog,
 PROMPT_TOTAL_WARN_CHARS,
+createTurnLog,
+createInbox,
 createSkillIndex,
 createSkillStore,
 validateSkillText,

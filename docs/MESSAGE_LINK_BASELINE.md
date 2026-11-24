@@ -92,3 +92,16 @@
 2. `proactiveCheck` 的延迟是计划间隔，无意义。
 3. 会话归档只覆盖 `qq-bridge-nexus-*` 三个工作区；测得的 914 个回合与 token 台账的 898 个回合基本对齐，可认为覆盖完整。
 4. `overflow` 计数按事件条数；每条事件的 `count` 是当时未读数，不可相加。
+
+## B0 之后的口径变化（基线数不受影响）
+
+本节的数都取自 B0 之前的代码，**不要**用 B0 之后的文件名去重算这张表；那一份改用新增字段重跑。
+
+| 台账 | B0 之前 | B0 之后 |
+|---|---|---|
+| `prompt-budget.jsonl` | `chars:{platform,behavior,snapshot,memory,total}` + `mode:{platform,behavior}` | `total` + `blocks:[{id,owner,slot,status,mode,chars}]`（含合成块 `core-snapshot`），旧字段已删除 |
+| `scheduling.jsonl` | `deliver` 只有 `latencyMs` | 追加 `queuedBecause` / `queueMs` / `batchSize` |
+| `token-usage.jsonl` | `turn` 行无回合内标识 | 追加 `turnId`（与 `state/turn-log.jsonl` 同一 id） |
+| `state/turn-log.jsonl` | 不存在 | 每回合一行，见 SPEC §3.3 |
+
+复跑同一张表用 `node scripts/measure-message-link.mjs --since <ISO>`；脚本对缺失字段会标 `absent`，所以「B0 之后仍然 absent」等于埋点没生效。

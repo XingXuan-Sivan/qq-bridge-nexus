@@ -38,6 +38,10 @@
 | [SESSION_SUBSYSTEM.md](SESSION_SUBSYSTEM.md) | **会话子系统**：`state/sessions/` 档案目录、准入（范围 / 许可 / 节奏）、行为覆盖（`behavior`）与注入预设开关（`agentPreset`）、权限条目标（`permission`）、人格、提示词、唤醒、模型、Agent 平台绑定（权限现值只读回读 + 漂移重钉）；被动/主动每轴一条全局名单；DSH 自愈/对账/命名 | ✅ 现行（准入口径以 [ADMISSION_MODEL.md](ADMISSION_MODEL.md) 为准） |
 | [ADMISSION_MODEL.md](ADMISSION_MODEL.md) | **发言许可模型**：范围（被动/主动两份名单）→ 许可（`openTurn()` 回合前签发 + `checkSend()` 出站校验）→ 节奏（`paceVerdict()` 只降不升）；九个拒绝码、直接依据四类、owner 私聊范围层豁免；来历与实施记录 | ✅ 已实现 |
 | [MESSAGE_PACING.md](MESSAGE_PACING.md) | **消息调度（合批 / 预算 / 档位 / 收尾）**：L0 平台 / L1 调度内核 / L2 行为（平台 `behavior` 段 + 会话覆盖）三层归属、两档分级与双桶预算、动态合批硬上限、游标 `explicitAck` 三态收尾与溢出交代、堆积触达、参数唯一真源与 N0–N5 批次；改唤醒节奏或收尾判据前先读这份 | ✅ 已落地 N0–N5（含 N4b 入站在途对齐） |
+| [MESSAGE_LINK_REWORK.md](MESSAGE_LINK_REWORK.md) | **消息链路重构（设计 v0.3）**：取证与六缺陷、五层架构（Inbox / Dispatcher / Turn / Outbox / Context）、核心与模型边界、约束归属、提示词变量化、核心中性（文本五层归属 + 平台侧 `mechanics.md` / `style.md` 重组）、与 AstrBot 对照、17 条删除清单、指标与 P0–P4 | 📝 提案，未开工（实施前先读本文与 SPEC） |
+| [MESSAGE_LINK_PROMPT_DIFF.md](MESSAGE_LINK_PROMPT_DIFF.md) | **提示词变更对照**：现状 25 块 10099 字符的来源与字符量、逐块「删 / 改 / 加 / 留」清单、删除项合计约 5307 字符、改写与新增文本全文、变量化表、预算算术、验证方法 | 📝 对照表，随 SPEC 同步 |
+| [MESSAGE_LINK_SPEC.md](MESSAGE_LINK_SPEC.md) | **重构实现基线**：硬约束 C1–C6、10 条不变量、Inbox / Dispatcher / Turn / Outbox 数据形状与接口、时序与收敛规则、提示词块表、平台侧规格、迁移、符号级删除清单、测试与验收口径、现状坐标附录 | 📝 实施基线（写代码前先读） |
+| [MESSAGE_LINK_TASKS.md](MESSAGE_LINK_TASKS.md) | **分批任务与偏差记录**：B0–B7 批次的交付物、退出门槛与验收命令、偏差记录规则与表格、进度表、跨批次风险跟踪 | 📝 执行台账（每批收尾更新） |
 | [MEMORY_SUBSYSTEM.md](MEMORY_SUBSYSTEM.md) | **记忆子系统**：采集、写入、召回与注入的边界，与 soulkit 的联动 | ✅ 现行 |
 
 ### 控制台

@@ -290,8 +290,9 @@ await test('接线：积压唤醒来由写进提示词，并允许不接话', as
     await h.sendWakePromptV2('qq:group:456', 'backlog');
     assert.equal(h.calls.prompts.length, 1);
     const text = h.calls.prompts[0].content.map((c) => String(c?.text ?? '')).join('\n');
-    assert.match(text, /【补看积压】/);
-    assert.match(text, /不必接话/);
+    assert.match(text, /唤醒原因：backlog/, '积压唤醒的原因要进提示词');
+    // 积压是环境事实、不是有人点名：不能出现「有人直接找你」那种逼着接话的提示。
+    assert.ok(!text.includes('有人直接找你'), '积压唤醒不逼着接话');
   } finally { await h.close(); }
 });
 

@@ -25,7 +25,7 @@ import { parseOwnerCommand, ADMIN_HELP } from './admin/owner-commands.js';
 import './agent-side/builtin.mjs';
 
 // bridge.js 只 import 这一个模块（测试夹具按名字注入绑定，入口越少越不容易漂移）。
-export { memberEventFromNotice, processMemberEvent, joinWakeInstruction } from './social/conversation-events.js';
+export { memberEventFromNotice, processMemberEvent } from './social/conversation-events.js';
 export { checkCrossConversation, queryPresence, queryActivity } from './social/cross-conversation.js';
 export { permissionCommandSucceeded } from './agent-side/runtime-registry.mjs';
 export { createReconnectWatchdog } from './lib/ws-watchdog.mjs';

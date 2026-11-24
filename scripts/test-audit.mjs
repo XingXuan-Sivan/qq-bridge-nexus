@@ -150,6 +150,8 @@ const tests = [
   'test-upstream-dsh-probe.mjs',
   'test-upstream-conn-update.mjs',
   'test-core-prompt-blocks.mjs',
+  // 提示词模板自检：三个模板不写参数名/平台词、变量都在白名单里、缺值或缺文件时该炸的地方都炸。
+  'check-prompt-texts.mjs',
   // 注入块重构（P1）：唤醒提示词按 slot/priority 拼装后，逐字节等于重构前的 golden 夹具
   // （4 种配置 × 14 个唤醒原因 + 收尾提醒），防止「谁来拼」的改动顺手改了「拼出什么」。
   'test-prompt-golden.mjs',

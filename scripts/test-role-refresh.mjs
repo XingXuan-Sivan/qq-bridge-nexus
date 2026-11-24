@@ -94,7 +94,8 @@ test('② 换卡后下一次唤醒带新卡，投递后记下、不再重复；�
     // 导致新建 / 重置后整场都没有卡，只能赌 AI 会调 qq_get_prompt）。
     const boot = h.buildWakePromptV2(GROUP_KEY, 'bootstrap');
     assert.ok(boot.startsWith('【角色卡已更新 · 桥接提供】'), '引导唤醒也带卡');
-    assert.match(boot, /角色卡已经在上文完整给出/, '引导文案要说卡已给出');
+    // 不把读卡工具名写进断言：卡块说什么由它自己决定，这条只验「卡已给出」这件事被说清。
+    assert.match(boot, /本次不用再调用[\s\S]{0,40}读卡/, '卡已给出这件事由卡块自己说清，不靠唤醒话术补一句');
     // 模拟 AI 在引导时读过卡
     h.roleRefresh.markSeen(GROUP_KEY, sid, h.currentRoleFingerprintV2());
     assert.ok(!h.buildWakePromptV2(GROUP_KEY, 'atMention').includes('【角色卡已更新'), '读过的卡不重复给');
@@ -143,7 +144,12 @@ test('③「立即」：只唤醒还没读到新卡的会话；主动层暂停�
     assert.deepEqual([...r.woke], [GROUP_KEY], '只唤醒没读到新卡的群');
     const st = h.getSocialV2State(GROUP_KEY);
     assert.equal(st.pendingWakeReason, 'roleRefresh', '计划了一次读卡唤醒');
-    assert.match(h.buildWakePromptV2(GROUP_KEY, 'roleRefresh'), /原因：管理员更新了你的角色卡[\s\S]*不要为了换卡专门发言/);
+    // 换卡唤醒来由写进提示词；「别为换卡专门发言」由通用的收尾段兜住（被叫醒不等于必须说话），
+    // 「别提换卡」由卡块自己说 —— 不再为某一种原因单独写一段话术。
+    const refreshWake = h.buildWakePromptV2(GROUP_KEY, 'roleRefresh');
+    assert.match(refreshWake, /唤醒原因：roleRefresh/, '换卡唤醒的原因要进提示词');
+    assert.match(refreshWake, /不要在聊天里提起换卡这件事/, '卡块交代了别提换卡');
+    assert.match(refreshWake, /被叫醒不等于必须说话/, '通用收尾段允许这次不说话');
     clearTimeout(st.pendingWakeTimer); st.pendingWakeTimer = null; st.pendingWakeReason = null;
 
     // 「聊天模式每条消息都带卡所以不需要唤醒」随会话模式（chat/reserved/reserved2）一起删除，

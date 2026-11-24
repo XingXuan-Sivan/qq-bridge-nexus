@@ -116,12 +116,3 @@ export async function processMemberEvent(ev, { people, continuity = {}, conversa
   }
   return { handled: false, wake: false };
 }
-
-/** 给唤醒提示词用的入群说明（只描述行为规则，具体人物资料由在场人物小节提供）。 */
-export function joinWakeInstruction(category) {
-  const common = '不需要每次都欢迎；看此刻在聊什么、你的人设和与对方的熟悉程度，自然决定要不要开口。不要复述别的会话里的聊天内容，〔跨会话〕记录也只在合适时轻轻带过。';
-  if (category === 'knownElsewhere') return `一位你在别处认识的人加入了本会话。你可以认出 TA、用已知的称呼打个招呼，也可以先不点破；${common}`;
-  if (category === 'returning') return `一位以前在本会话的人回来了。可以说句「回来啦」之类的，但不要追问 TA 为什么离开；${common}`;
-  if (category === 'stranger') return `一位新朋友加入了本会话，你之前不认识 TA。可以像普通群友那样简单打个招呼或先观察；${common}`;
-  return common;
-}

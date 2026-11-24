@@ -288,7 +288,8 @@ await test('端到端：群消息进线触发的首次唤醒，投递给 DSH 的
     for (let i = 0; i < 400 && !h.calls.prompts.length; i += 1) await new Promise((resolve) => setTimeout(resolve, 50));
     assert.equal(h.calls.prompts.length, 1, '首条消息应触发恰好一次 bootstrap 唤醒');
     const delivered = h.calls.prompts[0].content.map((c) => String(c?.text ?? '')).join('\n');
-    assert.ok(delivered.includes('【引导唤醒】'), '首次唤醒走的是 bootstrap 文案');
+    // 首次唤醒走的是 bootstrap：原因作为数据进提示词，不再有按原因写的整段话术。
+    assert.ok(delivered.includes('唤醒原因：bootstrap'), '首次唤醒走的是 bootstrap 文案');
     assert.ok(delivered.includes(ENV_TEXT), 'bootstrap prompt 必须带操作者预写的环境说明');
 
     // 第二条消息（非首次唤醒）不得再注入

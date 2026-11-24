@@ -125,6 +125,8 @@ import { findRegistryPlatform, platformRegistrySnapshot, vetPlatformConfig } fro
 // 提示注入通道与平台实现查询都是注册表的纯查询（声明面来自 profiles/…/adapters/runtime.mjs），直接用真实现。
 import { activeAgentPlatformId, agentPlatform, agentProviderRegistry } from '../src/agent-side/runtime-registry.mjs';
 import { buildSafetyPrompt } from '../src/runtime/safety-prompt.mjs';
+// 提示词模板：真实现（读真文件、真渲染），夹具因此能验证模板与变量确实是同一套。
+import { createPromptTexts } from '../src/runtime/prompt-texts/registry.mjs';
 // 平台话术的读写（唤醒前缀、控制台提示词编辑器、还原出厂）：真实现，纯 fs。
 // 整体注入命名空间：以后那边新增导出不必再回来补一行，也不会出现「函数在 VM 里未定义、
 // 读话术静默变空串」这种看不出问题的夹具失真。
@@ -133,6 +135,8 @@ import { DSH_AGENT_CAPABILITIES, createDshPort } from '../src/agent-side/adapter
 import { createDshHealth } from '../src/agent-side/adapters/dsh/health.mjs';
 import { INHERIT_PERMISSION, normalizePermissionConfig, normalizeSessionPermission, permissionText, pickPanicPermission, pickPermission, resolvePermission } from '../src/session/permission.mjs';
 import { declaredToolFlags, toolCatalogSnapshot, TOOL_GROUPS, opNamesOf } from '../src/tools/catalog.mjs';
+// 动作表：提示词里的动作名与清单都由它现算，夹具给出真表，别让文案在 VM 里拿不到动作名。
+import * as actionsLib from '../src/tools/actions.mjs';
 import { createAdapterRegistry } from '../src/platforms/adapter-registry.mjs';
 
 import { migrateAccessModel, summarizeAccessConfig } from '../src/session/access-migrate.mjs';
@@ -525,6 +529,7 @@ export async function bridgeHarness({ config = {}, savedState, files = {}, globa
     agentProviderRegistry,
     parseApprovalReply,
     buildSafetyPrompt,
+    createPromptTexts,
     ...schedulingBatching,
     ...schedulingPacing,
     ...schedulingCursor,
@@ -619,6 +624,7 @@ export async function bridgeHarness({ config = {}, savedState, files = {}, globa
     opNamesOf,
     createAdapterRegistry,
     toolCatalogSnapshot,
+    ...actionsLib,
     migrateAccessModel,
     summarizeAccessConfig,
     migrateSessionProfiles,

@@ -80,6 +80,8 @@ import { cleanImageQuery, searchBingImages, imageCandidatesText, createImageCand
 import { findNearToken, nearTokenError, tokenNoticeBlock, createTokenMissTracker } from './agent-token-guard.js';
 import { createBlockTracker, BLOCK_REFS, REFRESH_EVERY_WAKES, REFRESH_EVERY_MS } from './prompt-blocks.js';
 import { buildSafetyPrompt } from './runtime/safety-prompt.mjs';
+// 提示词模板：核心文案住在 src/runtime/prompt-texts/*.md，动作名由变量传进去（见 promptVarsV2）。
+import { createPromptTexts } from './runtime/prompt-texts/registry.mjs';
 import { createPromptBudgetLog, PROMPT_TOTAL_WARN_CHARS } from './prompt-budget.mjs';
 import { PLATFORMS_ROOT, AGENT_PLATFORMS_ROOT } from './profiles/paths.mjs';
 // 平台话术 = profiles/platforms/<id>/prompt.md 的三层正文，读写与分层解析只经这一层（注入块 core-platform-prompt 用同一份）。
@@ -127,6 +129,8 @@ import {
   resolvePermission,
 } from './session/permission.mjs';
 import { toolCatalogSnapshot, TOOL_GROUPS, opNamesOf, declaredToolFlags } from './tools/catalog.mjs';
+// 动作名只在这张表里定义一次：提示词模板按平台能力位现算动作名与清单，不在文案里再写一遍。
+import { actionsForPlatform } from './tools/actions.mjs';
 // 会话能用的工具：全局启用的 MCP 集合 + 权限说明，控制台读它算好的结果。
 import { sessionToolsCard } from './session/tools.mjs';
 import { decideCompact, effectiveCompactThreshold, inputTokensOf, normalizeCompactConfig, compactConfigFromConsole, declaredCompactPoint, COMPACT_THRESHOLD_MIN } from './auto-compact.js';
@@ -173,7 +177,7 @@ import {
 // 业务规则全部在 src/social/* 与 src/admin/*，这里只接线。
 // 0.2.0：社交模型的容器词汇统一叫「会话」（conversation）；入站协议字段 `group_id`、会话 key 的
 // `<平台>:<类型>:<id>` 段、关系状态值 member/left 属协议/文法面，保持不变。
-import { createBridgeExtensions, redactCredentials, memberEventFromNotice, processMemberEvent, joinWakeInstruction, checkCrossConversation, queryPresence, queryActivity, permissionCommandSucceeded, parseOwnerCommandForGuard, createReconnectWatchdog, describeAgentError, agentErrorUserText, isConfigError, ownerRelayConfig, validateOwnerRelay, createOwnerRelayLimiter, createOwnerRelayStore, ownerRelayPromptBlock, ownerRelayResultText, ownerRelayNoticeText, validateOwnerConversationAccess, peekView, conversationRuleResultText, conversationRuleNoticeText } from './bridge-extensions.js';
+import { createBridgeExtensions, redactCredentials, memberEventFromNotice, processMemberEvent, checkCrossConversation, queryPresence, queryActivity, permissionCommandSucceeded, parseOwnerCommandForGuard, createReconnectWatchdog, describeAgentError, agentErrorUserText, isConfigError, ownerRelayConfig, validateOwnerRelay, createOwnerRelayLimiter, createOwnerRelayStore, ownerRelayPromptBlock, ownerRelayResultText, ownerRelayNoticeText, validateOwnerConversationAccess, peekView, conversationRuleResultText, conversationRuleNoticeText } from './bridge-extensions.js';
 // 插件内核：只提供四个稳定钩子与人格 provider 注册表，具体能力全部在 plugins/<id>/（docs/PLUGIN_KERNEL.md）。
 import { createPluginKernel } from './plugins/kernel.mjs';
 // 内置段落的块化（P4 第一批）：与插件块共用同一套注册表语义，但用自己的预算，避免改变现有 prompt 长度。
@@ -2219,6 +2223,9 @@ async function main() {
   // 与插件块共用 createPromptBlockRegistry 的排序/限额/错误隔离语义，但用自己的注册表：
   // 内置段落的总量只观测不裁（见 src/prompt-budget.mjs），插件追加段另有自己的总预算。
   const corePromptBlocks = createPromptBlockRegistry({ log });
+  // 核心文案的模板：启动时读一次、之后只渲染。模板写错变量名会在这一步抛出来，
+  // 而不是等到某次唤醒变成一段空白（见 src/runtime/prompt-texts/registry.mjs）。
+  const promptTexts = createPromptTexts({ log });
   // 记忆 provider（docs/MEMORY_SUBSYSTEM.md §2.1）：内置 local-digest 由自己的 store 实现
   // 注入（digest）、写回（note）与管理（manage），数据在 state/local-memory.json；
   // 插件 provider（如 soulkit）走异步预热 + 缓存，注入时只读缓存。
@@ -2427,7 +2434,12 @@ async function main() {
     });
     registerCoreBlock({
       id: 'core-role', label: '当前角色', slot: 'identity', priority: 100, profiles: ['wake', 'reminder'],
-      render: (ctx) => (ctx.roleName ? `【当前角色】${ctx.roleName}（完整角色卡请调用 admin（op=get_prompt） 查看）` : '')
+      render: (ctx) => {
+        if (!ctx.roleName) return '';
+        // 读整卡的入口由 ACTIONS 现算：平台没声明 admin 时就不提这条路，不留一个空括注。
+        const where = ctx.promptVars?.['tool.admin_prompt'];
+        return where ? `【当前角色】${ctx.roleName}（完整角色卡请调用 ${where} 查看）` : `【当前角色】${ctx.roleName}`;
+      }
     });
     registerCoreBlock({
       id: 'core-identity', label: '你的身份', slot: 'identity', priority: 110, profiles: ['wake', 'reminder'],
@@ -2460,6 +2472,16 @@ async function main() {
     registerCoreBlock({
       id: 'core-proactivity', label: '积极性', slot: 'behavior', priority: 150,
       render: () => '【积极性】不要习惯性潜水：群里有你能接的话题就主动参与，偶尔插一句别人的话题也很正常；只有确实没话可说、对方已明确结束、或长时间没人说话时才潜水。'
+    });
+    // 怎么说：一次能发几条、怎么引用/点名/带媒体、媒体怎么不堵住回合。
+    // 与上面两条平台话术分工：那边说「用什么语气」，这条说「话怎么送出去」。
+    registerCoreBlock({
+      id: 'core-outbox', label: '怎么说话', slot: 'behavior', priority: 150,
+      profiles: ['wake'], timing: 'every-wake',
+      render: (ctx) => {
+        const vars = ctx.promptVars ?? {};
+        return vars['act.say'] ? promptTexts.render('outbox', vars) : '';
+      }
     });
     // 技能清单：只给「名字 + 一句说明」，全文让 AI 自己读 SKILL.md。
     // 行数由 skills.maxEntries 固定，关掉后整段消失——不会因为技能变多把提示词撑长。
@@ -2510,14 +2532,24 @@ async function main() {
       render: (ctx) => ctx.participationText || ''
     });
 
-    // —— 这次为什么被叫醒、接下来做什么（action）——
+    // —— 这一轮怎么收尾、手上有哪些动作（action）——
+    // 两段都从模板来：原因只作为数据出现，不再按原因各写一段话术。
+    // 平台把某个动作裁掉时整段不渲染（空串 = 注册表的 empty），否则会剩下「收尾用 交去向」这种半句话。
     registerCoreBlock({
-      id: 'core-wake-task', label: '本次唤醒任务', slot: 'action', priority: 100,
-      render: (ctx) => ctx.wakeTask?.branch || ''
+      id: 'core-turn', label: '本回合怎么收尾', slot: 'action', priority: 90,
+      profiles: ['wake', 'reminder'], timing: 'every-wake',
+      render: (ctx) => {
+        const vars = ctx.promptVars ?? {};
+        return vars['act.finish'] ? promptTexts.render('turn', vars) : '';
+      }
     });
     registerCoreBlock({
-      id: 'core-action', label: '行动前与引用规则', slot: 'action', priority: 110,
-      render: (ctx) => ctx.wakeTask?.fallback || ''
+      id: 'core-actions', label: '可用动作', slot: 'action', priority: 95,
+      profiles: ['wake'], timing: 'every-wake',
+      render: (ctx) => {
+        const vars = ctx.promptVars ?? {};
+        return vars['act.list'] ? promptTexts.render('actions', vars) : '';
+      }
     });
 
     // —— 操作者临时材料（tail）——
@@ -2531,7 +2563,7 @@ async function main() {
     });
     registerCoreBlock({
       id: 'core-snapshot', label: '本次消息快照', slot: 'tail', timing: 'on-event', priority: 900,
-      render: (ctx) => (ctx.snapshot ? wakeSnapshotBlock(ctx.snapshot) : '')
+      render: (ctx) => (ctx.snapshot ? wakeSnapshotBlock(ctx.snapshot, ctx.promptVars) : '')
     });
 
     // —— 前导段（context）：当前时间 + 黑话表，接在唤醒提示词最前面 ——
@@ -2544,11 +2576,9 @@ async function main() {
       render: (ctx) => ctx.slangText || ''
     });
 
-    // —— 回合收尾提醒（reminder）：另一套短提示词，不参与唤醒拼装 ——
-    registerCoreBlock({
-      id: 'core-reminder', label: '收尾提醒', slot: 'action', priority: 100, profiles: ['reminder'],
-      render: () => `【提醒】你还没有完成回合收尾。请调用 turn_finish（op=finish） 交回本回合的去向：说了话写 terminal="replied"；看过了决定不说写 terminal="silent"；现在不说、稍后要回来说 terminal="deferred" 并写 until:"quiet:300s"。没有去向的回合会被按超时结账，别让它悬着。`
-    });
+    // —— 回合收尾提醒（reminder）：只提醒缺的那一步，不重讲规则 ——
+    // 提醒拼的是 core-safety / core-role / core-identity / core-token / core-turn 这几块，
+    // 与唤醒共用同一份身份与收尾文案，所以这里不再单独注册一段话术。
 
     corePromptBlocks.setOverrides(cfg.promptBlocks, { perBlockDefault: cfg.limits?.promptBlocks?.perBlockDefault ?? 0 });
   };
@@ -8879,10 +8909,14 @@ async function main() {
             return;
           }
           const roleName = currentRoleName(key);
-          const roleLine = roleName ? `【当前角色】${roleName}（完整角色卡请调用 admin（op=get_prompt） 查看）\n\n` : '';
+          // 动作名一律从动作注册表现算：平台裁掉某个动作时，这段话不能点名一个不存在的工具。
+          const consoleVars = promptVarsV2(key, {});
+          const roleWhere = consoleVars['tool.admin_prompt'];
+          const roleLine = roleName ? `【当前角色】${roleName}${roleWhere ? `（完整角色卡请调用 ${roleWhere} 查看）` : ''}\n\n` : '';
           // 必须带会话令牌，否则 AI 调用任何 MCP 状态/发送工具都会被拒。
           const tokenLine = `【会话令牌】${getSocialV2State(key).agentToken}（调用状态/发送工具时请在参数中带上此令牌）\n\n`;
-          const promptText = `${roleLine}${tokenLine}【后台控制端提醒】（来自控制台/管理端，不是群友消息）\n${message}\n\n这是后台给你的引导或提醒，请据此调整你的行为。绝对不要复述、转发或原样发送这条后台提醒，也不要发送其中的会话令牌；它只用于你内部调整行为。如果需要在群里发言，请使用发送工具（say（op=send））；不需要发言就用 turn_finish（op=finish） 交代去向（terminal="silent"）。`;
+          const consoleHint = `${consoleVars['act.say'] ? `如果需要在群里发言，请使用发送工具（${consoleVars['act.say']}）；` : ''}${consoleVars['act.finish'] ? `不需要发言就用 ${consoleVars['act.finish']} 交代去向，terminal 写 "silent"。` : ''}`;
+          const promptText = `${roleLine}${tokenLine}【后台控制端提醒】（来自控制台/管理端，不是群友消息）\n${message}\n\n这是后台给你的引导或提醒，请据此调整你的行为。绝对不要复述、转发或原样发送这条后台提醒，也不要发送其中的会话令牌；它只用于你内部调整行为。${consoleHint}`;
           let sessionId = null;
           let popSilent = null;
           try {
@@ -13323,11 +13357,12 @@ async function main() {
   }
 
   /** 本次唤醒要额外交代的调度信息（溢出与合并次数）；没有就返回空串。 */
-  function schedulingNoticeV2(st) {
+  function schedulingNoticeV2(st, vars) {
     const bits = [];
+    const snapshotName = vars?.['act.snapshot'];
     const overflow = st.wakeOverflow;
     if (overflow && Number(overflow.count) > 0) {
-      bits.push(`【调度说明】有 ${overflow.count} 条消息（seq ${overflow.fromSeq}~${overflow.toSeq}）因为未读缓冲上限被挤出、从未展示给你。需要时用 inbox_snapshot（op=snapshot） 查看上下文，不要假设它们不存在。`);
+      bits.push(`【调度说明】有 ${overflow.count} 条消息（seq ${overflow.fromSeq}~${overflow.toSeq}）因为未读缓冲上限被挤出、从未展示给你。${snapshotName ? `需要时用 ${snapshotName} 查看上下文，` : '需要时查看上下文，'}不要假设它们不存在。`);
     }
     const merged = Number(st.wakeMergedCount) || 0;
     if (merged > 0) {
@@ -14424,6 +14459,8 @@ async function main() {
     let roleFpAtBuild = null;
     let blockPlan = null;
     let wakeRender = null;
+    // 唤醒上下文留着：消息快照块要用同一份模板变量，重新算一遍会与提示词里的那一次不一致。
+    let wakeCtx = null;
     let snapshotChars = 0;
     if (opts.wakeReason) {
       if (wakeBlocked()) return skipWake();
@@ -14459,7 +14496,8 @@ async function main() {
         platform: platformPromptDecide(key, sessionId, { forceFull: bootstrap }),
         behavior: behaviorPromptDecide(key, sessionId, { forceFull: bootstrap }),
       };
-      wakeRender = corePromptBlocks.renderProfileSync('wake', wakePromptCtx(key, opts.wakeReason, blockPlan));
+      wakeCtx = wakePromptCtx(key, opts.wakeReason, blockPlan);
+      wakeRender = corePromptBlocks.renderProfileSync('wake', wakeCtx);
       promptText = wakeRender.text;
       // 管理员托付在这次最终构建里已经写进提示词，取走，避免下次唤醒重复交代。
       ownerRelayStore.take(key);
@@ -14467,7 +14505,7 @@ async function main() {
       wakeSnapshot = buildWakeSnapshotV2(key);
       if (wakeSnapshot) {
         // 快照也是注入块（core-snapshot）：正文在块里，拼接仍走注册表。
-        const snapshotBlock = corePromptBlocks.renderBlockSync('core-snapshot', { snapshot: wakeSnapshot });
+        const snapshotBlock = corePromptBlocks.renderBlockSync('core-snapshot', { snapshot: wakeSnapshot, promptVars: wakeCtx?.promptVars });
         if (snapshotBlock.text) {
           promptText += `\n\n${snapshotBlock.text}`;
           snapshotChars = snapshotBlock.text.length;
@@ -14475,7 +14513,7 @@ async function main() {
       }
       // 调度交代：溢出条数与「本轮合并了几次机会」。
       // 不参与注入块注册表：它只描述调度本身的账，不属于人格/规则/记忆任何一块。
-      const schedulingNotice = schedulingNoticeV2(wakeState);
+      const schedulingNotice = schedulingNoticeV2(wakeState, wakeCtx?.promptVars);
       if (schedulingNotice) promptText += `\n\n${schedulingNotice.trimEnd()}`;
     }
     let modelText = withSlangContext(promptText, { slang: blockPlan?.slang });
@@ -15627,110 +15665,80 @@ async function main() {
 
   /**
    * 本次消息快照：让 AI 知道「这些消息已经给过了」，别重复查询。
-   * 正文归 core-snapshot 块，这里只负责把快照对象序列化成那段话。
+   * 正文归 core-snapshot 块，这里只负责把快照对象序列化成那段话；动作名来自模板变量，
+   * 不在这里写第二份（能力位裁掉某个动作时，快照这段话也要跟着改口）。
    */
-  function wakeSnapshotBlock(snapshot) {
-    const readTail = '收尾时把已处理到的 readThroughSeq（本地 seq，非 QQ messageId）交给 turn_finish（op=finish）；没处理完的消息留到下一轮。';
+  function wakeSnapshotBlock(snapshot, vars) {
+    const finishName = vars?.['act.finish'];
+    const snapshotName = vars?.['act.snapshot'];
+    if (!finishName || !snapshotName) throw new Error('消息快照缺少动作名变量');
+    const readTail = `收尾时把已处理到的 readThroughSeq（本地 seq，非平台消息 id）交给 ${finishName}；没处理完的消息留到下一轮。`;
     // 只报条数与水位：正文内联被关掉时，模型按需自己取。
     if (snapshot.messages.length === 0 && (snapshot.recent?.length ?? 0) === 0) {
-      return `【本次消息快照】未读 ${snapshot.unreadCount} 条本次未内联；partial=true 时用 inbox_snapshot（op=snapshot）(since=${snapshot.readThroughSeq}) 读取。${readTail}`;
+      return `【本次消息快照】未读 ${snapshot.unreadCount} 条本次未内联；partial=true 时用 ${snapshotName}(since=${snapshot.readThroughSeq}) 读取。${readTail}`;
     }
-    return `【本次消息快照】\n${JSON.stringify(snapshot)}\n以上消息已提供，无需重复查询；partial=true 时用 inbox_snapshot（op=snapshot）(since=readThroughSeq) 继续读取。先处理当前消息。${readTail}`;
+    return `【本次消息快照】\n${JSON.stringify(snapshot)}\n以上消息已提供，无需重复查询；partial=true 时用 ${snapshotName}(since=readThroughSeq) 继续读取。先处理当前消息。${readTail}`;
   }
 
   /**
-   * 回合收尾的统一话术：每轮都必须交回一个去向，直接挂在各唤醒分支末尾。
-   * 三个去向与 turn_finish（op=finish） 的参数一一对应。
+   * 「有人直接找你」的原因集合：手动静默、定时静默与唤醒文案共用这一份判断，
+   * 免得三处各写一遍、漏掉一种原因。memberJoin 之类不算 —— 那是环境变化，不是有人点名。
    */
-  const TURN_FINISH_HINT = '收尾时调用 turn_finish（op=finish） 交回本回合的去向：说了话写 terminal="replied"；看过了决定不说写 terminal="silent"；现在不说、稍后要回来说 terminal="deferred" 并写 until:"quiet:300s"（安静满 5 分钟再叫醒你；再加 onEvent:"directed" 就只在被点名时叫醒）。';
+  const DIRECT_WAKE_REASONS = new Set(['atMention', 'nameMention', 'question', 'poke', 'private', 'speaker', 'ownerRelay']);
 
   /**
-   * 本次唤醒的「这次要做什么」：按原因给一段，没匹配到就给默认那段。
-   * 两段分开返回，是为了让它们各自成为可开关的块（core-wake-task / core-action），
-   * 又不会在拼装时同时出现。
+   * 唤醒原因 → 数据。
+   *
+   * 提示词里只说「为什么醒了」这一件事，不再为每种原因写一段话术：话术一多，
+   * 模型会开始复述原因，而不是去做这一轮该做的事。原因本身、以及它是不是有人点名，
+   * 才是决定要不要开口的两个事实。
    */
-  function wakeTaskTextFor(key, reason) {
-    if (reason === 'bootstrap') {
-      // 人格卡已经由唤醒提示的 core-persona-refresh 块整段给出时，就不必再让 AI 去读一遍；
-      // 没挂卡时换成「去看角色」，不要凭空说「已给出」（两种写法都保留 admin（op=get_prompt） 这个入口）。
-      const cardLine = currentRoleHintV2(key)
-        ? '角色卡已经在上文完整给出，不用再读；请调用 admin（op=get_prompt） 看推荐值、可用工具和当前状态；'
-        : '请先调用 admin（op=get_prompt） 查看角色、推荐值、可用工具和状态；';
-      return {
-        branch: `【引导唤醒】你已接入 QQ 会话 ${key}。\n当前是二代仿真模式：你的文本输出不会自动发送到 QQ，所有发言必须通过工具完成。\n${cardLine}有待回应的消息先按正常节奏处理。\n${TURN_FINISH_HINT}`,
-        fallback: ''
-      };
-    }
-    if (reason === 'resume') {
-      return {
-        branch: `【唤醒】${key}\n原因：上一轮你把这回合记成延后，约好的时间到了。\n先看这段时间有没有新消息，再决定这一轮回不回、要不要再延后。\n${TURN_FINISH_HINT}`,
-        fallback: ''
-      };
-    }
-    if (reason === 'timeout') {
-      return {
-        branch: `【唤醒】${key}\n原因：有限潜水时间已到，这期间没有任何触发条件被命中。\n你可以查看消息，再决定这一轮回不回。\n${TURN_FINISH_HINT}`,
-        fallback: ''
-      };
-    }
-    if (reason === 'replyCheck') {
-      return {
-        branch: `【回复检查】${key}\n原因：你刚刚发送过消息，现在回来检查是否有人回复。\n有人回你就正常接；没人回你，也不用硬补一句。\n${TURN_FINISH_HINT}`,
-        fallback: ''
-      };
-    }
-    if (reason === 'idle') {
-      return {
-        branch: `【冷场主动】${key}\n原因：群里已经安静了一段时间，这是一次你可以主动冒泡的机会。\n优先主动开个话题、追问上次没聊完的事、分享一个刚想到的想法；如果一时想不到，可以用 mcp__web-search-safe__web_search 搜一下当前热点/时事/网络热梗，再结合记忆里的群友兴趣挑一个自然角度。只要内容自然，就大胆开口；实在没话想说，安静收尾也行。\n${TURN_FINISH_HINT}`,
-        fallback: ''
-      };
-    }
-    if (String(reason).startsWith('memberJoin')) {
-      const category = String(reason).split(':')[1] || '';
-      return {
-        branch: `【唤醒】${key}\n原因：有人加入了本会话（见未读里的 [加入] 事件）。\n${joinWakeInstruction(category)}\n看完再决定：想打招呼就自然说一句；不想说就安静收尾。\n${TURN_FINISH_HINT}`,
-        fallback: ''
-      };
-    }
-    if (reason === 'roleRefresh') {
-      return {
-        branch: `【唤醒】${key}\n原因：管理员更新了你的角色卡（见最上面的【角色卡已更新】）。这次唤醒主要是让你读到新卡。\n看一眼未读：有该回的就按新卡的语气自然地回；没有就直接安静收尾。不要为了换卡专门发言，也不要提起换卡这件事。\n${TURN_FINISH_HINT}`,
-        fallback: ''
-      };
-    }
-    if (reason === 'silenceEnded') {
-      return {
-        branch: `【唤醒】${key}\n原因：定时静默刚结束；静默期间有人直接找过你（@、叫名字、提问、拍一拍或私聊），消息都在未读里。\n先看未读，挑仍然值得回应的自然地回；已经过去很久、话题早就变了的不用硬接。\n${TURN_FINISH_HINT}`,
-        fallback: ''
-      };
-    }
-    if (reason === 'scheduled') {
-      return {
-        branch: `【唤醒】${key}\n原因：管理员事先登记的定时任务到点了（见文末【定时任务】）。\n先看看会话里此刻的情况，再用发送工具自然地完成它。\n${TURN_FINISH_HINT}`,
-        fallback: ''
-      };
-    }
-    if (reason === 'ownerRelay') {
-      return {
-        branch: `【唤醒】${key}\n原因：管理员在私聊里托付你在本会话做一件事（见文末【管理员托付】）。\n先看看会话里此刻在聊什么，再决定怎么开口最自然。\n${TURN_FINISH_HINT}`,
-        fallback: ''
-      };
-    }
-    if (reason === 'backlog') {
-      return {
-        branch: `【补看积压】${key}\n原因：无人点名，只是消息积压到阈值，补一次看。\n看一眼即可，不必接话。\n${TURN_FINISH_HINT}`,
-        fallback: ''
-      };
-    }
-    if (reason === 'poke') {
-      return {
-        branch: `【唤醒】${key}\n原因：有人拍了一拍（可能拍了你，也可能拍了别人）。\n先看未读/最近消息里的 [拍一拍] 事件：如果是拍你，可以自然回应一句，也可以用 act（op=send_poke） 回一个拍一拍；如果是拍别人，觉得有趣也可以接梗。除了回应，偶尔也可以主动戳一下正在聊的人/熟人，像真人手贱/提醒/逗一下，但别频繁。不想接就安静收尾。\n${TURN_FINISH_HINT}`,
-        fallback: ''
-      };
-    }
+  function wakePromptData(key, reason) {
+    const base = String(reason ?? '').split(':')[0];
     return {
-      branch: '',
-      fallback: `【唤醒】${key}\n原因：${reason}\n【行动前】先判断：群里在聊什么？热闹还是冷清？有没有人直接找你？对方说完了吗？你有没有真正想说的？\n如果群聊正热但没人叫你，可以插一句有趣的/相关的，插不上再看情况潜水；不要一上来就划走。\n【引用：只在必要时用】只有你这条消息指向的人或消息并非最新一条别人的消息，或者你连续的几句话中不同消息指代的是不同的消息或人时，才用 say（op=send） 的 replyTo 指向具体那条；其他情况不要引用，别让对方猜。\n你可以调用工具查看未读消息、人设、状态，自行决定这一轮是否发言。\n${TURN_FINISH_HINT}`
+      reason: String(reason ?? ''),
+      batch: getSocialV2State(key)?.unread?.length ?? 0,
+      directed: DIRECT_WAKE_REASONS.has(base),
+    };
+  }
+
+  /**
+   * 提示词模板变量：动作名一律按当前平台能力位现算（ACTIONS → actionsForPlatform），
+   * 文案里不写死工具名 —— 能力位裁掉某个动作时，提示词跟着不再提它。
+   *
+   * 必填参数写进动作名：形如 turn_finish（terminal=…）。参数名只从 ACTIONS 的 required 取，
+   * 模板因此不用再抄一遍 schema。
+   */
+  function promptVarsV2(key, opts = {}) {
+    const available = actionsForPlatform({ flags: cfg.tools ?? {} });
+    const byKey = new Map(available.map((action) => [action.key, action]));
+    const nameOf = (name) => byKey.get(name)?.key ?? '';
+    const callShape = (name) => {
+      const action = byKey.get(name);
+      if (!action) return '';
+      const required = Object.entries(action.params ?? {})
+        .filter(([, spec]) => spec?.required)
+        .map(([param]) => `${param}=…`);
+      return required.length ? `${action.key}（${required.join('，')}）` : action.key;
+    };
+    // 指名某个 op 时写成「组名（op=…）」：同组里 op 不同，光给组名会让人猜该调哪个。
+    const opName = (name, op) => {
+      const action = byKey.get(name);
+      return action?.ops?.some((item) => item.op === op) ? `${action.key}（op=${op}）` : '';
+    };
+    const data = wakePromptData(key, opts.reason);
+    return {
+      'act.say': nameOf('say'),
+      'act.finish': callShape('turn_finish'),
+      'act.snapshot': nameOf('inbox_snapshot'),
+      // 清单一行一个动作：名字在前、摘要在后，模型扫一眼就知道这一轮能做什么。
+      'act.list': available.map((action) => `${action.key}：${action.summary}`).join('\n'),
+      // 只表达反应要靠 act 组里的动作；这组被裁掉时，提示词就别提反应。
+      'cap.reactions': byKey.has('act'),
+      'tool.admin_prompt': opName('admin', 'get_prompt'),
+      'wake.reason': data.reason,
+      'wake.batch': data.batch,
+      'wake.directed': data.directed,
     };
   }
 
@@ -15803,7 +15811,8 @@ async function main() {
       participationText: formatParticipationV2(st),
       statusText: `【此刻状态】${statusBits.join('；')}`,
       wakeText: `【当前唤醒】${wcMode}，${wcTime}${wcTriggers.length ? `；触发：${wcTriggers.join('/')}` : ''}`,
-      wakeTask: wakeTaskTextFor(key, reason),
+      // 提示词模板变量：块只读它，动作名与这一轮的原因都在这里一次算好。
+      promptVars: promptVarsV2(key, { reason }),
       // 前情提要：角色卡换了 / 令牌抄错过 / 断线期间补收了消息。
       roleRefreshText: roleRefreshBlockV2(key),
       tokenNoticeText: tokenNotice ? tokenNoticeBlock(tokenNotice) : '',
@@ -15824,6 +15833,8 @@ async function main() {
       identityText: selfIdentityTextV2(),
       agentToken: st.agentToken,
       safetyText: safetyPromptFor(key),
+      // 提醒不带原因：core-turn 里的原因行按空值整段不出现，只留下收尾那几句。
+      promptVars: promptVarsV2(key, {}),
     }).text;
   }
 
@@ -15850,7 +15861,14 @@ async function main() {
     const wakeCtx = wakePromptCtx(key, reason, previewBlockPlan(key));
     let ctx;
     if (profile === 'reminder') {
-      ctx = { roleName: wakeCtx.roleName, identityText: wakeCtx.identityText, agentToken: wakeCtx.agentToken };
+      // 与 buildWakeReminderPromptV2 同一份输入：预览要能复现真实提醒，少一个字段就不是同一段话。
+      ctx = {
+        roleName: wakeCtx.roleName,
+        identityText: wakeCtx.identityText,
+        agentToken: wakeCtx.agentToken,
+        safetyText: wakeCtx.safetyText,
+        promptVars: promptVarsV2(key, {}),
+      };
     } else if (profile === 'context') {
       ctx = { nowText: `【当前时间】${new Date().toLocaleString('zh-CN', { hour12: false })}（${Intl.DateTimeFormat().resolvedOptions().timeZone}）`, slangText: cfg.slang?.enabled === false ? '' : buildSlangContext(slangEntries, cfg.slang?.injectMax ?? 8) };
     } else {
@@ -15871,7 +15889,7 @@ async function main() {
         const audience = manualSilenceAudience(key);
         if (!silenceAllowsStage(manualSilent, stage, audience)) {
           const base = String(reason ?? '').split(':')[0];
-          if (['atMention', 'nameMention', 'question', 'poke', 'private', 'speaker', 'ownerRelay'].includes(base)) {
+          if (DIRECT_WAKE_REASONS.has(base)) {
             getSocialV2State(key).manualSilenceMissedDirect = true;
           }
           log(`[wake] 手动静默（${stage}），不唤醒 ${key}（${reason}）`);
@@ -15886,7 +15904,7 @@ async function main() {
       const sw = scheduledSilenceFor(key);
       if (sw) {
         const base = String(reason ?? '').split(':')[0];
-        if (['atMention', 'nameMention', 'question', 'poke', 'private', 'speaker', 'ownerRelay'].includes(base)) getSocialV2State(key).silenceMissedDirect = true;
+        if (DIRECT_WAKE_REASONS.has(base)) getSocialV2State(key).silenceMissedDirect = true;
         log(`[wake] ${silenceReason(sw)}，不唤醒 ${key}（${reason}）`);
         return;
       }
@@ -16221,7 +16239,7 @@ async function main() {
         const stage = manualSilenceStageForReason(reason);
         if (!silenceAllowsStage(manualSilent, stage, manualSilenceAudience(key))) {
           const base = String(reason ?? '').split(':')[0];
-          if (['atMention', 'nameMention', 'question', 'poke', 'private', 'speaker', 'ownerRelay'].includes(base)) {
+          if (DIRECT_WAKE_REASONS.has(base)) {
             getSocialV2State(key).manualSilenceMissedDirect = true;
           }
           log(`[wake] 手动静默（${stage}），不安排唤醒 ${key}（${reason}）`);

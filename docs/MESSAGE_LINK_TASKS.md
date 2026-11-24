@@ -97,12 +97,16 @@
 
 **退出结果（2026-11-24）**：模型可见工具组 8 组；`test-audit` 151/151、`verify:repo` 107/107。
 
-### B4b · 提示词模板化（未开始）
+### B4b · 提示词模板化（已完成）
 
-- [ ] `src/runtime/prompt-texts/{turn,actions,outbox}.md` + `registry.mjs`；渲染 fail-fast（未定义变量直接启动失败）。
-- [ ] 动作清单由注册表生成（按平台能力位裁剪），删掉手写的 `wakeTaskTextFor` 12 分支话术，改为「原因数据 + 平台话术（缺省中性句）」。
-- [ ] 提示词块表重构（新增 `core-turn`/`core-actions`/`core-outbox`，删 `core-pre-sleep`/`core-reply-rhythm`，快照块换新头）。
-- [ ] 更新 `test-prompt-registry.mjs` / `test-core-prompt-blocks.mjs` / `test-prompt-blocks.mjs` 的断言，重采 `scripts/fixtures/wake-prompt-golden.json`。
+- [x] `src/runtime/prompt-texts/{turn,actions,outbox}.md` + `registry.mjs`（`KNOWN_VARIABLES` 9 个、`<!-- if:var -->` 条件段、缺变量与嵌套条件段直接抛；文件缺失进 `missing` 不崩，桥接要能带着坏模板启动）。
+- [x] 动作清单由注册表生成（`actionsForPlatform({flags})`，按平台能力位裁剪），删掉 `wakeTaskTextFor` 的 12 分支话术与 `TURN_FINISH_HINT`，改为「原因数据（`reason/batch/directed`）+ 中性模板」；带点名的事实用独立一行，不写话术。
+- [x] 提示词块表重构：新增 `core-turn`(action/90) / `core-actions`(action/95) / `core-outbox`(behavior/150)，删除 `core-wake-task` / `core-action` / `core-reminder`；提醒档案改为 `core-safety+core-role+core-identity+core-token+core-turn`。
+- [x] 新增 `scripts/check-prompt-texts.mjs`（9 组断言，进 `test-audit`）；重采 `scripts/fixtures/wake-prompt-golden.json`；按新块表更新 `test-scheduling` / `test-audit-regressions` / `test-v2-initial-prompt` / `test-role-refresh` / `console-ui-fixture`。
+- [x] 顺手清掉两处同类硬编码：后台控制端提醒、溢出调度说明（都改用变量）。
+- [x] 删除 `joinWakeInstruction` 及其再导出（B4b 之后没有调用方，留着就是新旧并存）；〔跨会话〕纪律已由在场人物小节承担。
+
+**实测（2026-11-24）**：私聊 atMention 唤醒 `chars=9272`（B4b 前 10099，另含 B3 删掉的两块）；新三块 `core-turn 227` / `core-actions 212` / `core-outbox 170`；reminder 档案 835 字（旧 `core-reminder` 277 字已消失）。
 
 **退出**：模型可见工具组为 8 组（`inbox_snapshot` / `say` / `turn_finish` / `get_member` / `act` / `memory` / `slang` / `admin`），旧 `send` / `read_messages` / `conversation_state` 组消失；`grep -r "op=" src/runtime/prompt-texts` 为 0；稳态 prompt ≤ 4k；action 清单渲染无 `undefined`。
 
@@ -159,7 +163,9 @@
 | DEV-009 | B3 | SPEC §4.7 约束归属 | 收尾语义只在模型工具面暴露，HTTP 端点随之下线 | 保留 `POST /api/socialV2/mark-read` 与 `/api/socialV2/wake-config` 供控制台使用，模型已无法调用 | 控制台会话详情与 `test-token-economy`/`test-audit-regressions` 仍依赖这两个端点；它们已不是模型入口，不构成新旧并存 | 控制台接口面比模型面多两次调用 | 控制台「标记已读」改走 `turn-finish` 时一并删除 | 已处理 |
 | DEV-010 | B3 | SPEC §4.8 提示词变量化 | 提示词模板不写死工具名与参数 | `TURN_FINISH_HINT` 与 `wakeTaskTextFor` 的 `idle` 分支仍直接写 `conversation_state（op=turn_finish）`、`mcp__web-search-safe__web_search` | 本批只做机制下线，模板系统（`src/runtime/prompt-texts/` + 注册表变量）在 B4 落地；此处先保证行为可用 | 换工具名要同时改这两处字符串 | B4 统一换 `{{act.*}}`/`{{tool.*}}`，并加 lint 断言 | 跟踪中 |
 | DEV-011 | B4a | SPEC §5.4 出站结果事件 | `say` 的后台投递失败立刻作为事件回到入站流 | B4a 只写 `state/outbox-failures.jsonl`；回合在工具成功时就记 `replied`，失败不回灌，模型下一回合看不见 | 后台投递与回合结账解耦（回合不该等上传），但「说出去的话没发成」必须让模型知道；回灌要等 B6 的 outbox 结果事件通道 | 不影响 B4a 验收；B6 必须落地回灌，否则失败静默 | B6 落地前不得宣称「出站闭环」 | 待 B6 |
-| DEV-012 | B4a | §0 门槛必须跑命令 | `test-audit` 串行一次全绿 | 4 并发时 `test-audit-regressions` 偶发超时（单独跑必过） | 该套件用真实定时器等上限，并发下 CPU 争抢会踩线；未定位到具体用例 | 不视为回归，但并发跑门槛存在假失败 | 改为串行跑或给该套件留超时余量，B7 收尾前必须消除 | 待查 |
+| DEV-012 | B4a | §0 门槛必须跑命令 | `test-audit` 一次全绿 | 4 并发时 `test-audit-regressions`（及 `test-outbox-say` 的 `waitFor`）偶发超时，单独跑必过；已在基线 d6fd97a 的 worktree 复现同样抖动 | 两个套件都用真实定时器等上限，并发下 CPU 争抢会踩线 | 并发跑门槛存在假失败，不能拿它当「回归」判据 | 门槛一律 `AUDIT_JOBS=1` 串行跑；抖动本身留 B7 收尾前定位 | 跟踪中 |
+| DEV-013 | B4b | SPEC §6 提示词块表 | 入群唤醒保留行为口径 | `joinWakeInstruction` 与其再导出删除；`memberJoin:*` 唤醒只带事件事实与动作清单 | 12 分支话术下线后它没有调用方；〔跨会话〕纪律由在场人物小节承担，「不必每次欢迎」由「被叫醒不等于必须说话」覆盖 | 入群问候的具体口径暂时没有文字承载 | B5 由平台 `style.md` 承接「新面孔怎么开口」，核心不再现写 | 跟踪中 |
+
 
 规则：
 
@@ -177,8 +183,7 @@
 | B2 | 决策权已切到内核；窗口参数与 digest/快照分级未做 | 2026-11-24 | | `test-dispatcher` 7/7、`test-scheduler` 7/7、`test-silence-schedule` 4/4、`test-session-lifecycle` 9/9、`test-session-proactive` 6/6；影子 64/64 一致；`verify:repo` 107/107 | DEV-006/007 |
 | B3 | 回合契约上线，等待面已删除 | 2026-11-24 | | `test-audit` 149/149、`verify:repo` 107/107；`wait_for_messages`/`preSleep`/`activeWaits`/`mark_read`/`set_wake_config` 在 `src/` 命中 0 | DEV-008/009/010 |
 | B4a | 工具面已收敛为三件套 | 2026-11-24 | 2026-11-24 | `test-audit` 151/151、`verify:repo` 107/107、`node --check` 通过 | DEV-011/012 |
-| B4b | 未开始 | | | | |
-
+| B4b | 提示词模板化完成 | 2026-11-24 | 2026-11-24 | `test-audit` 152/152（串行）、`verify:repo` 107/107、`check-prompt-texts` 通过；实测 wake `chars=9272` | DEV-013 |
 | B5 | 未开始 | | | | |
 | B6 | 未开始 | | | | |
 | B7 | 未开始 | | | | |

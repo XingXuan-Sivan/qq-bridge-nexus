@@ -48,6 +48,41 @@ test('P0：启动对账把 DSH 侧缺失的绑定标成 missing，且不主动�
   assert.equal(h.sessions.get(GROUP), sessionId);
 });
 
+test('P0：DSH 归档的会话在清单里还在，但对账要判成 missing', async () => {
+  // 归档不体现在 session/list（存储层索引照样列它、也没有 archivedAt 字段）：
+  // 只有工作区注册表的 archivedSessionIds 认得出来。这条用例守住「判据来自注册表」。
+  const h = await bridgeHarness();
+  h.setReady(true);
+  const sessionId = await h.ensureSession(GROUP);
+  h.api.workspaceRegistry = async () => ({ workspaces: [], archivedSessionIds: [sessionId], pinnedSessionIds: [] });
+  const r = await h.reconcileDshSessions();
+  assert.equal(r.ok, true);
+  assert.equal(r.online, 0);
+  assert.equal(r.missing, 1);
+  const health = h.getDshHealth(GROUP, sessionId);
+  assert.equal(health.status, 'missing');
+  assert.match(health.error, /已归档/);
+  // 归档的会话仍接受投递（事件流不回传），所以判据必须在桥接这边成立：
+  // 一旦标成 missing，下一次投递前 ensureSession 就会退役重建。
+  assert.equal(h.sessions.get(GROUP), sessionId);
+});
+
+test('P0：投递前发现绑定已归档，就换新会话再投（归档不会让 prompt 报错）', async () => {
+  const h = await bridgeHarness();
+  h.setReady(true);
+  const sessionId = await h.ensureSession(GROUP);
+  // 关键前提：归档的会话在 session/list 里照常出现、prompt 也照常受理，
+  // 只有注册表知道它归档了 —— 不主动查就会把消息投进一个没人读的会话。
+  h.api.workspaceRegistry = async () => ({ workspaces: [], archivedSessionIds: [sessionId], pinnedSessionIds: [] });
+  const out = await h.deliverPromptNow(GROUP, '在吗', { wakeReason: 'poke' });
+  assert.equal(out.ok, true, JSON.stringify(out));
+  const fresh = h.sessions.get(GROUP);
+  assert.notEqual(fresh, undefined);
+  assert.notEqual(fresh, sessionId, '归档的绑定必须重建，不能复用');
+  assert.equal(h.calls.prompts.at(-1).sessionId, fresh, '重投必须落在新会话上');
+  assert.equal(h.getDshHealth(GROUP, fresh).status, 'online');
+});
+
 test('P0：启动对账发现会话目录与工作区不符时退役重建', async () => {
   const h = await bridgeHarness();
   h.setReady(true);

@@ -298,6 +298,9 @@ export async function bridgeHarness({ config = {}, savedState, files = {}, globa
     // 桥接只认自己那一份预设：清单里有 `bridge` 才能为注入模式建会话。
     agentPresets: { list: async () => success({ presets: [{ id: 'bridge', name: '桥接预设', isDefault: false }, { id: 'standard', name: '标准', isDefault: true }] }) },
     stopSessionWork: async (sessionId) => { calls.cancelled.push(sessionId); return { removed: 0 }; },
+    // 工作区注册表（`workspace/follow` 的开场快照）：归档状态只在这里，`session/list`
+    // 的清单里没有它。默认「没有归档」，测试可覆盖成把某个会话算进归档集。
+    workspaceRegistry: async () => ({ workspaces: [], archivedSessionIds: [], pinnedSessionIds: [] }),
     callUnary: async (method, params) => {
       if (method === 'session.rename') calls.renames.push(params);
       else calls.cancelled.push({ method, params });

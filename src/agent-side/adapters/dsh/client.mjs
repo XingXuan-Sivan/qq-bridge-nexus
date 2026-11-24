@@ -703,6 +703,60 @@ export class NodeApiClient extends AbstractApiClient {
     },
   };
 
+  /**
+   * 读工作区注册表的开场快照：`{ workspaces, archivedSessionIds, pinnedSessionIds }`。
+   *
+   * 为什么不用 `session/list`：那是**存储层索引** —— 归档的会话照样在清单里，而且逐项
+   * 都**没有** `archivedAt` 字段（实测 2195 项、359 条已归档，没有任何一项带该字段）。
+   * 归档状态只存在于工作区注册表，注册表唯一的读法就是开一条 `workspace/follow` 取
+   * baseline。这里只取开场快照就断开，不做订阅（桥接不需要监听工作区变化）。
+   */
+  async workspaceRegistry({ timeoutMs = 5_000, signal } = {}) {
+    const sig = signal ?? new AbortController().signal;
+    await this.ensureAuth(sig);
+    sig.throwIfAborted();
+    const url = new URL('/api/remote.mux', this.baseUrl);
+    url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:';
+    const socket = new WebSocket(url, { headers: { cookie: this.cookie } });
+    const streamId = randomUUID();
+    try {
+      const baseline = await new Promise((resolve, reject) => {
+        const timer = setTimeout(() => reject(new Error(`workspace/follow 超时（${timeoutMs}ms）`)), timeoutMs);
+        const done = (fn, arg) => {
+          clearTimeout(timer);
+          try { socket.close(); } catch {}
+          fn(arg);
+        };
+        socket.onerror = () => done(reject, new Error('workspace/follow 连接失败'));
+        socket.onopen = () => {
+          try {
+            socket.send(JSON.stringify({ type: 'open', streamId, endpoint: 'workspace/follow', payload: { args: {} } }));
+          } catch (error) {
+            done(reject, error);
+          }
+        };
+        socket.onmessage = (raw) => {
+          let frame;
+          try { frame = JSON.parse(String(raw?.data ?? '')); } catch { return; }
+          if (frame?.streamId !== streamId) return;
+          if (frame.type === 'error') {
+            done(reject, new Error(`workspace/follow 失败：${frame.error?.message ?? frame.error?.code ?? '未知错误'}`));
+            return;
+          }
+          if (frame.type !== 'item' || frame.value?.type !== 'baseline') return;
+          done(resolve, frame.value.value ?? {});
+        };
+      });
+      return {
+        workspaces: Array.isArray(baseline.items) ? baseline.items : [],
+        archivedSessionIds: Array.isArray(baseline.archivedSessionIds) ? baseline.archivedSessionIds.map(String) : [],
+        pinnedSessionIds: Array.isArray(baseline.pinnedSessionIds) ? baseline.pinnedSessionIds.map(String) : [],
+      };
+    } finally {
+      try { socket.close(); } catch {}
+    }
+  }
+
   openRemoteEventStream(signal, onOpen) {
     const gen = this._remoteMuxGenerator(signal, onOpen);
     return {

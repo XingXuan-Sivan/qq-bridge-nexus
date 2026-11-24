@@ -8350,7 +8350,11 @@ async function main() {
             log(`控制台：会话档案已更新 ${key}${accessChanged ? '（含准入名单）' : ''}`);
             // 人格卡是注入内容，不是普通字段：改完要和「默认人格下拉」一样走同一套生效时机，
             // 否则二代会话会一直按旧卡说话（直到下一次有人说话才顺带换卡）。
-            const refresh = Object.hasOwn(patch, 'persona')
+            // 顺序要紧：先把选择同步给 provider（换绑 + 取新卡），再判生效时机，
+            // 否则等生效时算出的指纹还是旧卡的，会被判成「已经读过新卡」。
+            const personaChanged = Object.hasOwn(patch, 'persona');
+            const personaSync = personaChanged ? await syncPersonaBinding(key, next.persona) : null;
+            const refresh = personaChanged
               ? applyRoleChange(body.apply ?? roleSaveApplyDefault, [key])
               : null;
             sendJson({
@@ -8358,6 +8362,7 @@ async function main() {
               workspace: workspacePayload(key),
               ...(workspaceMoved ? { sessionRetired: true } : {}),
               ...(warnings.length ? { warnings } : {}),
+              ...(personaSync ? { personaSync } : {}),
               ...(refresh ? { refresh } : {}),
             });
             return;
@@ -8366,8 +8371,15 @@ async function main() {
             if (!profile) { sendJson({ ok: false, error: '会话档案不存在' }, 404); return; }
             delete state.profiles[key];
             saveState();
-            log(`控制台：会话档案已删除 ${key}`);
-            sendJson({ ok: true, key });
+            // 只删档案不够：绑定还挂在 sessions 里，列表照样有这一行，而页面按 hasProfile
+            // 决定要不要画「删档案」按钮 —— 于是它既删不掉、也改不了，只能去重置整个列表。
+            // 删档案的语义按「这条会话从头开始」理解：DSH 映射一起退役（DSH 里的会话不动），
+            // 下一条消息按默认档案重建。
+            const hadSession = Boolean(sessions.get(key));
+            if (hadSession) retireSession(key);
+            roleRefresh.forget(key);
+            log(`控制台：会话档案已删除 ${key}${hadSession ? '（DSH 绑定已退役，下条消息按默认档案重建）' : ''}`);
+            sendJson({ ok: true, key, sessionRetired: hadSession });
             return;
           }
           sendJson({ ok: false, error: '不支持的请求' }, 405);
@@ -14209,6 +14221,8 @@ async function main() {
     return code === 'session/not-found'
       || code === 'session/archived'
       || code === 'session/gone'
+      // 排队投递时 DSH 会把前一个错误转成队列错误码：会话没了也可能从这里出来。
+      || code === 'session/queue-item-not-found'
       || /session[\/\s_-]*not[-\s]?found/i.test(message)
       || /session[\/\s_-]*(archived|gone)/i.test(message)
       || /会话[^。]{0,12}(不存在|已归档|已删除)/.test(message);
@@ -14264,10 +14278,83 @@ async function main() {
       if (sessionRebuilds.get(key) === promise) sessionRebuilds.delete(key);
     });
   }
+  // DSH 没有「查单个会话」的接口，只能列全量再筛；每次投递都列一遍太重，
+  // 所以做 10 秒共享缓存（同一时刻的多条投递共用一次 RPC）。
+  const DSH_PROBE_WINDOW_MS = 10_000;
+  let dshProbeAt = 0;
+  let dshProbeById = null;
+  let dshProbeArchived = null; // Set<sessionId> | null（null = 这一轮没取到，别据此判断）
+  let dshProbeInflight = null;
+  const dshProbeMisses = new Map(); // key -> 第一次「列表里没有」的时间戳
+
+  function dshSessionIndexV2() {
+    if (dshProbeById && Date.now() - dshProbeAt < DSH_PROBE_WINDOW_MS) return Promise.resolve(dshProbeById);
+    if (dshProbeInflight) return dshProbeInflight;
+    dshProbeInflight = (async () => {
+      try {
+        // 清单与归档集一起取：归档状态不在 session/list 里（那栏根本没有 archivedAt），
+        // 要让适配层顺带读一次工作区注册表。取不到时 archivedSessionIds 为 null，
+        // 保留上一次快照，绝不据此退役任何映射。
+        const listed = await withTimeout(agentPort.listSessions({ withArchive: true }), 30_000, 'listSessions');
+        const list = listed?.sessions ?? [];
+        dshProbeById = new Map(list.map((item) => [item.sessionId, item]));
+        dshProbeArchived = Array.isArray(listed?.archivedSessionIds) ? new Set(listed.archivedSessionIds.map(String)) : null;
+        dshProbeAt = Date.now();
+        return dshProbeById;
+      } catch {
+        // 查不到 ≠ 不存在：保留上一次快照并到期重试，绝不据此退役任何映射。
+        dshProbeAt = Date.now();
+        return null;
+      } finally {
+        dshProbeInflight = null;
+      }
+    })();
+    return dshProbeInflight;
+  }
+
+  /**
+   * 投递前确认目标会话在 DSH 侧还活着。
+   * DSH 的「归档」不会让 prompt 报错：投递照样被受理（健康度因此一直是 online，
+   * 自愈永远不会触发），但事件流不再回传，回复只落进那个已归档的会话 ——
+   * QQ 这边表现为「后台说已回复、一句没到，也没进潜水」，把归档还原后才看到回复。
+   * 所以投递前顺手核对（10 秒一次）：归档立刻重建；「列表里没有」要隔几秒再看到一次
+   * 才动手（执行体重启时列表可能短暂不全，凭一次就把所有会话重建一遍代价太大）。
+   *
+   * 返回 `{ sessionId, healed }`：`healed` 让调用方知道映射刚被换过（暂存的唤醒可以立刻重放）。
+   */
+  async function healArchivedSessionV2(key, sessionId) {
+    if (!sessionId) return { sessionId, healed: false };
+    const byId = await dshSessionIndexV2();
+    if (!byId || !byId.size) return { sessionId, healed: false };
+    const item = byId.get(sessionId);
+    const archived = dshProbeArchived?.has(String(sessionId)) ?? false;
+    if (item && !archived) {
+      dshProbeMisses.delete(key);
+      return { sessionId, healed: false };
+    }
+    if (item && archived) {
+      // 归档是确定的：清单还在、注册表把它算进归档集，立刻重建，不必等第二次。
+    } else if (!item) {
+      const first = dshProbeMisses.get(key);
+      if (first === undefined) { dshProbeMisses.set(key, Date.now()); return { sessionId, healed: false }; }
+      if (Date.now() - first < 5_000) return { sessionId, healed: false };
+    }
+    dshProbeMisses.delete(key);
+    log(`会话 ${key} → ${sessionId} ${item ? '在 DSH 侧已归档' : '在 DSH 侧找不到'}，退役本地映射并按默认档案重建`);
+    try { ext.audit.append('session.self_heal', { key, sessionId, reason: item ? 'archived' : 'missing', source: 'probe' }); } catch {}
+    retireSession(key);
+    const fresh = await ensureSession(key);
+    markDshHealth(key, fresh, 'online');
+    return { sessionId: fresh, healed: true };
+  }
+
   async function reconcileDshSessions() {
     let list;
+    let archivedIds = null;
     try {
-      ({ sessions: list } = await withTimeout(agentPort.listSessions(), 30_000, 'listSessions'));
+      const listed = await withTimeout(agentPort.listSessions({ withArchive: true }), 30_000, 'listSessions');
+      list = listed?.sessions ?? [];
+      archivedIds = Array.isArray(listed?.archivedSessionIds) ? new Set(listed.archivedSessionIds.map(String)) : null;
     } catch (error) {
       for (const [key, sessionId] of sessions.entries()) markDshHealth(key, sessionId, 'unknown', error?.message);
       log(`⚠️ DSH 会话对账失败：${error?.message ?? error}`);
@@ -14279,10 +14366,12 @@ async function main() {
     let moved = 0;
     for (const [key, sessionId] of [...sessions.entries()]) {
       const item = byId.get(sessionId);
-      if (!item || item.archivedAt) {
+      // 归档只能从工作区注册表读：session/list 里归档会话仍在、也没有 archivedAt。
+      const archived = archivedIds?.has(String(sessionId)) ?? false;
+      if (!item || archived) {
         missing += 1;
-        markDshHealth(key, sessionId, 'missing', item ? '会话已归档' : 'DSH 侧找不到该会话');
-        log(`⚠️ DSH 对账：${key} → ${sessionId} 不存在${item ? '（已归档）' : ''}`);
+        markDshHealth(key, sessionId, 'missing', archived ? '会话已归档' : 'DSH 侧找不到该会话');
+        log(`⚠️ DSH 对账：${key} → ${sessionId} 不存在${archived ? '（已归档）' : ''}`);
         continue;
       }
       // 执行体的 cwd 建好就改不了：会话目录与当前工作区不符（换绑、换默认、旧目录被清理）时退役重建。
@@ -14408,6 +14497,9 @@ async function main() {
       }
       throw error;
     }
+    // DSH 的「归档/删除」不会让 prompt 报错，只会让回复落进一个没人看的会话；
+    // 投递前先核对一遍，必要时换新会话再投（列表有 10 秒共享缓存，代价可忽略）。
+    sessionId = (await healArchivedSessionV2(key, sessionId)).sessionId;
     let wakeState;
     let wakeToken;
     let wakeSnapshot;
@@ -14549,8 +14641,13 @@ async function main() {
     });
     // 节奏状态跟着这次投递一起落盘：进程重启后 cooldown / 在场窗口不能凭空清空。
     saveSocialV2State();
-    // 这次唤醒提示已经带着（或本来就是）当前这一版角色卡，记下来，下次不再重复给
-    if (roleFpAtBuild) roleRefresh.markSeen(key, sessionId, roleFpAtBuild);
+    // 这次唤醒提示确实带着当前这一版角色卡，才记「已读」，下次不再重复给。
+    // 以前是无条件记账：只要指纹算得出来就记，于是「块被关掉 / 渲染失败 / 会话刚重建
+    // 取不到 sid」这些情况会变成「没投卡却记成已读」，之后永远不再补投 —— 这正是
+    // 「重建会话/切人格之后不重新投卡」的另一半原因。
+    const roleBlock = wakeRender?.blocks?.find((block) => block.id === 'core-persona-refresh') ?? null;
+    const roleDelivered = roleBlock?.status === 'injected' || roleBlock?.status === 'truncated';
+    if (roleFpAtBuild && roleDelivered) roleRefresh.markSeen(key, sessionId, roleFpAtBuild);
     if (opts.wakeReason) { tokenMiss.clearNotice(key); backfillNotices.delete(key); }
     if (blockPlan) promptBlocks.delivered(key, sessionId, blockPlan);
     if (wakeRender) {
@@ -15535,6 +15632,39 @@ async function main() {
     return { apply: mode, woke: r.woke.length, pending: r.pending ?? 0 };
   }
 
+  // 会话改人格后，光改档案不够：解析顺序是 provider 卡 > 会话级选择（src/persona-resolve.mjs
+  // 的 provider 优先），provider 那边记着旧绑定就会把控制台的选择当场压回去，
+  // 表现就是「切了完全不生效」。所以档案写盘后要把选择同步给 provider：
+  // 选的是 provider 卡就换绑过去，换成本地卡或不再挂卡就解绑。
+  // 失败只告警不拦截保存（控制台该保存的还是要保存），结果回给页面提示。
+  async function syncPersonaBinding(key, persona) {
+    if (!plugins) return null;
+    const mode = String(persona?.mode ?? '');
+    const ref = mode === 'card' ? personaRef(persona?.name) : null;
+    try {
+      if (ref) {
+        if (typeof plugins.personaBind !== 'function') return null;
+        await plugins.personaBind(key, { id: ref.id });
+        // 换完立刻取一次新卡：否则 resolve() 在缓存被清掉后短暂返回空，
+        // 紧接着算出的指纹与「已读」记录不同，会被误判成「还没读新卡」。
+        await plugins.personaWarm?.(key, { force: true }).catch(() => {});
+        log(`控制台：会话 ${key} 的人格已同步到 ${ref.providerId}（${ref.id}）`);
+        return { synced: 'bind', provider: ref.providerId, id: ref.id };
+      }
+      // 本地卡 / 不挂卡：provider 的旧卡会继续压住控制台的选择，必须解掉。
+      if ((mode === 'card' || mode === 'off') && typeof plugins.personaUnbind === 'function') {
+        await plugins.personaUnbind(key);
+        log(`控制台：会话 ${key} 不再使用外部人格，已解除绑定`);
+        return { synced: 'unbind' };
+      }
+    } catch (error) {
+      const reason = String(error?.message ?? error);
+      log(`⚠️ 会话 ${key} 的人格同步失败（档案已保存）：${reason}`);
+      return { synced: 'failed', error: reason };
+    }
+    return null;
+  }
+
   // 唤醒提示词的唯一入口。文本由注入块注册表按 slot + priority 拼出来，
   // 这里只负责把「此刻的状态」整理成上下文（见 wakePromptCtx）。
   function buildWakePromptV2(key, reason, blockPlan = null) {
@@ -15845,6 +15975,14 @@ async function main() {
     // 防重入：如果该会话已经有一个 DSH turn 在进行中（AI 正在思考/调用工具），
     // 或已有排队/在途 prompt，则不再投递新的候选唤醒，避免“思维链进行中又塞入一个 question 唤醒”。
     if (isConversationBusyV2(key, st)) {
+      // 已归档的会话照样受理投递，但事件流不回传 —— 那一轮永远不会结束，会话就一直"忙"。
+      // 所以判忙时也要查一次归档：查到就当场退役重建（重建会顺手清掉回合标记，忙碌随之解除），
+      // 暂存的唤醒立刻重放。不查的话这一轮要等满 15 分钟租约才解除，期间 QQ 上完全没回复。
+      void healArchivedSessionV2(key, sessions.get(key))
+        .then((result) => {
+          if (result?.healed) replayPendingWakeReasonsV2(key, { joined: true });
+        })
+        .catch(() => {});
       if (!Array.isArray(st.pendingWakeReasons)) st.pendingWakeReasons = [];
       const seq = st.lastUnreadSeq || 0;
       if (!st.pendingWakeReasons.some((r) => r && r.reason === reason && r.seq === seq)) {

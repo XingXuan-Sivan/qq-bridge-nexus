@@ -144,11 +144,26 @@ export function createDshPort({ client, instance = 'dsh', approvals = new Map() 
       }
     },
 
-    /** 列出会话。只暴露内核要用到的字段，DSH 的 `items` 名字不外泄。 */
-    async listSessions() {
+    /**
+     * 列出会话。只暴露内核要用到的字段，DSH 的 `items` 名字不外泄。
+     *
+     * `withArchive`：顺带读工作区注册表的归档集。归档状态**不在** `session/list` 里
+     * （那是存储层索引，归档的会话照样在清单里，而且逐项都没有 `archivedAt`），
+     * 只能开一条 `workspace/follow` 取 baseline。不是每次都要，所以按需再取；
+     * 取不到就退回 null —— 清单本身照常返回，调用方不得用 null 判断「没归档」以外的含义。
+     */
+    async listSessions({ withArchive = false } = {}) {
       const response = await client.sessions.list({});
       const value = unwrap(response, 'sessions.list');
       const items = Array.isArray(value?.items) ? value.items : [];
+      let archivedSessionIds = null;
+      if (withArchive) {
+        try {
+          archivedSessionIds = (await client.workspaceRegistry({})).archivedSessionIds;
+        } catch {
+          archivedSessionIds = null;
+        }
+      }
       return {
         sessions: items.map((item) => ({
           sessionId: String(item?.sessionId ?? ''),
@@ -156,10 +171,10 @@ export function createDshPort({ client, instance = 'dsh', approvals = new Map() 
           cwd: String(item?.cwd ?? ''),
           origin: String(item?.origin ?? ''),
           parentSessionId: item?.parentSessionId ? String(item.parentSessionId) : '',
-          // 归档判断要用：DSH 用「还在清单里但有 archivedAt」表示已归档，
-          // 与「清单里根本没有」是两种不同的失效原因（日志要能分清）。
+          // 保留字段只为形状稳定：DSH 不返回它，归档判断看 archivedSessionIds。
           archivedAt: item?.archivedAt ?? null,
         })),
+        archivedSessionIds,
         raw: response,
       };
     },

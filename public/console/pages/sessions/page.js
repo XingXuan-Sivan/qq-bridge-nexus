@@ -11,6 +11,8 @@ import { initTabs } from '../../components/tabs/tabs.js';
 import { tag } from '../../components/tag/tag.js';
 import { collapseHtml } from '../../components/collapse/collapse.js';
 import { bindCounters, bindSwitches, getSwitch, renderFields, setSwitch, statusBadge } from '../../components/form/form.js';
+// 确认框统一用控制台自己的 message-box：原生 confirm 无法换文案样式，也会被浏览器拦。
+import { confirmBox } from '../../components/message-box/message-box.js';
 import { getCurrentPage, onPageRefresh } from '../../js/router.js';
 import { SESSIONS_FIELDS } from './fields.js';
 import { cardHtml } from '../../components/card/card.js';
@@ -255,7 +257,10 @@ async function pushGlobalAccess(body) {
   try {
     let r = await api('/api/access', 'PATCH', body);
     if (!r?.ok && r?.requiresConfirm) {
-      const ok = window.confirm(r.error || `切换名单模式会翻转所有会话的生效结果（影响 ${r.affected} 个会话），确定保存？`);
+      const ok = await confirmBox({
+        message: r.error || `切换名单模式会翻转所有会话的生效结果（影响 ${r.affected} 个会话），确定保存？`,
+        confirmText: '仍然保存',
+      });
       if (!ok) return { ok: true, skipped: true, message: '已取消保存' };
       r = await api('/api/access', 'PATCH', { ...body, confirmFlip: true });
     }
@@ -348,7 +353,13 @@ function renderSessions() {
 
   const clearButton = box.querySelector('#sessionsClearAll');
   clearButton?.addEventListener('click', async () => {
-    if (!window.confirm('确定清空所有会话？\n将归档全部会话、清除所有上下文映射、清空活动日志。\n此操作不可撤销。')) return;
+    const confirmed = await confirmBox({
+      title: '清空所有会话',
+      message: '将归档全部会话、清除所有上下文映射、清空活动日志。此操作不可撤销。',
+      confirmText: '清空',
+      danger: true,
+    });
+    if (!confirmed) return;
     clearButton.disabled = true;
     try {
       const r = await api('/api/sessions/reset-all', 'POST', {});
@@ -374,7 +385,13 @@ function renderSessions() {
 }
 
 async function dropProfile(key) {
-  if (!window.confirm(`删除 ${key} 的会话档案？DSH 绑定、人格文件与记忆都保留，准入恢复默认。`)) return;
+  const confirmed = await confirmBox({
+    title: '删除会话档案',
+    message: `删除 ${key} 的会话档案？DSH 绑定会一起退役（DSH 里的会话本身保留），下一条消息按默认档案重建；人格文件与记忆不动。`,
+    confirmText: '删除',
+    danger: true,
+  });
+  if (!confirmed) return;
   try {
     const r = await api(`/api/sessions/${encodeURIComponent(key)}/profile`, 'DELETE');
     if (!r?.ok) throw new Error(r?.error || '删除失败');
@@ -555,7 +572,13 @@ async function makeWorkspaceDefault(id) {
 async function removeWorkspace(id) {
   const item = workspacesCache.find((row) => row.id === id);
   if (!item) return;
-  if (!window.confirm(`删除工作区「${item.title}」的登记？\n目录本身不会被删除。`)) return;
+  const confirmed = await confirmBox({
+    title: '删除工作区登记',
+    message: `删除工作区「${item.title}」的登记？目录本身不会被删除。`,
+    confirmText: '删除',
+    danger: true,
+  });
+  if (!confirmed) return;
   try {
     const result = await api(`/api/workspaces/${encodeURIComponent(id)}`, 'DELETE');
     if (result.ok === false) throw new Error(failureText(result, '删除失败'));
@@ -1283,6 +1306,10 @@ async function saveDetailAll() {
       // 目录不可用这类「存下来了但没校验」的提示不由服务端报错，得原样转给用户。
       if (Array.isArray(r.warnings)) warnings = r.warnings;
       if (r.sessionRetired) warnings = [...warnings, '工作区已切换：旧会话已退役，下一条消息在新目录重建'];
+      // 换绑失败不算保存失败（档案已经落盘），但用户得知道模型这次拿到的还是旧卡。
+      if (r.personaSync?.synced === 'failed') {
+        warnings = [...warnings, `人格没有同步到人格服务（${r.personaSync.error}），这条会话仍会用旧卡`];
+      }
     }
     if (wakeChanged) {
       const r = await api('/api/socialV2/wake-config', 'POST', { key: detailKey, config: wakeConfig });
@@ -1303,7 +1330,12 @@ async function saveDetailAll() {
 
 async function detailRebuild() {
   if (!detailKey) return;
-  if (!window.confirm(`重建会归档当前 DSH 会话并新建一个（${detailKey}），继续？`)) return;
+  const confirmed = await confirmBox({
+    title: '重建 DSH 会话',
+    message: `重建会归档当前 DSH 会话并新建一个（${detailKey}），继续？`,
+    confirmText: '重建',
+  });
+  if (!confirmed) return;
   try {
     const r = await api(`/api/sessions/${encodeURIComponent(detailKey)}/rebuild`, 'POST');
     if (!r?.ok) throw new Error(r?.error || '重建失败');
@@ -1317,7 +1349,12 @@ async function detailRebuild() {
 
 async function detailReset() {
   if (!detailKey) return;
-  if (!window.confirm(`重置会清掉这个会话的唤醒、未读、队列和待审批，下一条消息重新建 DSH 会话（人格/提示词/准入保留）。继续？`)) return;
+  const confirmed = await confirmBox({
+    title: '重置会话状态',
+    message: '重置会清掉这个会话的唤醒、未读、队列和待审批，下一条消息重新建 DSH 会话（人格/提示词/准入保留）。继续？',
+    confirmText: '重置',
+  });
+  if (!confirmed) return;
   try {
     const r = await api('/api/session/reset', 'POST', { key: detailKey });
     if (!r?.ok) throw new Error(r?.error || '重置失败');
@@ -1332,7 +1369,12 @@ async function detailReset() {
 /** 换过 Agent 平台后把会话在新实例上重开：归档旧会话并新建一个，历史不迁移。 */
 async function detailAgentReopen() {
   if (!detailKey) return;
-  if (!window.confirm(`在新 Agent 平台上重开会归档当前会话并新建一个（${detailKey}）：历史消息不会迁移到新会话，人格/提示词/准入保留。继续？`)) return;
+  const confirmed = await confirmBox({
+    title: '在新平台上重开',
+    message: `在新 Agent 平台上重开会归档当前会话并新建一个（${detailKey}）：历史消息不会迁移到新会话，人格/提示词/准入保留。继续？`,
+    confirmText: '重开',
+  });
+  if (!confirmed) return;
   try {
     const r = await api(`/api/sessions/${encodeURIComponent(detailKey)}/rebuild`, 'POST');
     if (!r?.ok) throw new Error(r?.error || '重开失败');
@@ -1346,7 +1388,13 @@ async function detailAgentReopen() {
 
 async function detailClearMemory() {
   if (!detailKey) return;
-  if (!window.confirm(`清空 ${detailKey} 的本机轻量记忆（话题/想法/印象/规则）？`)) return;
+  const confirmed = await confirmBox({
+    title: '清空本会话记忆',
+    message: `清空 ${detailKey} 的本机轻量记忆（话题/想法/印象/规则）？`,
+    confirmText: '清空',
+    danger: true,
+  });
+  if (!confirmed) return;
   try {
     const r = await api('/api/memory/entries/clear', 'POST', { key: detailKey });
     if (!r?.ok) throw new Error(r?.error || '清空失败');
@@ -1441,7 +1489,12 @@ export function init() {
   const detailOverlay = document.getElementById('sessionDetailOverlay');
   if (detailOverlay && detailOverlay.parentElement !== document.body) document.body.appendChild(detailOverlay);
   wireModal(detailOverlay, {
-    onBeforeClose: () => !detailDirty || window.confirm('详情里有未保存的改动，确定关闭？'),
+    onBeforeClose: async () => !detailDirty || await confirmBox({
+      title: '关闭会话详情',
+      message: '详情里有未保存的改动，确定关闭？',
+      confirmText: '放弃修改',
+      danger: true,
+    }),
     onClose: () => { detailKey = null; detailCache = null; detailAgent = null; detailDirty = false; },
   });
 

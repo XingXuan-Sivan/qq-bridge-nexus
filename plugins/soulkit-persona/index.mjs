@@ -103,6 +103,8 @@ export async function activate(ctx) {
       update: true,
       rename: false,
       remove: false,
+      // 会话级换绑：控制台选了哪张卡，就把 soulkit 侧的绑定改成它。
+      bind: true,
     },
     async get(key, options = {}) {
       if (!key) return { status: 'none', reason: 'no-key' };
@@ -129,6 +131,55 @@ export async function activate(ctx) {
       // 指纹由内核注册表按最终正文计算：soulkit 的 sha 覆盖的是它的拼装输入，
       // 不是桥接这里剥掉标题行之后的正文，直接透传会出现「内容变了指纹没变」。
       return { status: 'card', card: { name, text }, etag: response.etag ?? null };
+    },
+
+    // ── 换绑：控制台给本会话选了哪张卡，就让 soulkit 的绑定跟着改 ──
+    // 控制台人选的是「人格卡」（soul id），而 soulkit 的绑定按 character 引用存
+    // （`/api/bindings` 的 characterId 认 id 或 slug）。两边的标识不同，这里按
+    // `soul` 反查角色；`/api/characters` 的 soul 字段由 soulkit 的 characterView 提供。
+    async bind(key, { id } = {}) {
+      const soulId = String(id ?? '').trim();
+      if (!soulId) throw new Error('bind 缺少人格卡 id');
+      const chat = soulkitKey(key);
+      if (!chat) throw new Error('bind 缺少会话 key');
+      const data = await call('/api/characters');
+      const characters = Array.isArray(data.characters) ? data.characters : [];
+      let hit = characters.find((item) => item.soul === soulId)
+        ?? characters.find((item) => item.id === soulId)
+        ?? characters.find((item) => item.slug === soulId);
+      if (!hit) {
+        // 卡（soul）和角色（character）是两层：世界里的角色只是某张卡的一个实例。
+        // 控制台能选的永远是卡，所以选了还没有角色的卡就现建一个 —— 否则
+        // 「换成魅魔」这类选择会因为「没有角色」而永远绑不上，表现还是切了没反应。
+        const souls = await call('/api/souls');
+        const soul = (Array.isArray(souls.souls) ? souls.souls : []).find((item) => item.id === soulId);
+        if (!soul) throw new Error(`soulkit 里没有人格卡「${soulId}」`);
+        const created = await call('/api/characters/create', {
+          method: 'POST',
+          body: { name: String(soul.name ?? soulId), soul: soulId },
+        });
+        hit = created.character;
+        if (!hit?.id) throw new Error(`为「${soulId}」创建角色失败`);
+      }
+      // switch = 原子换绑（旧主角色解绑 + 新主角色绑定），没绑过时等价于新建。
+      return call('/api/bindings', {
+        method: 'POST',
+        body: { action: 'switch', platform: 'qq', chat, characterId: hit.id },
+      });
+    },
+
+    // 会话改成本地卡 / 不挂卡时用：soulkit 那边还绑着旧角色的话，
+    // 解析器会先拿到 provider 的卡，把控制台的选择压回去。
+    async unbind(key) {
+      const chat = soulkitKey(key);
+      if (!chat) return null;
+      try {
+        return await call('/api/bindings', { method: 'POST', body: { action: 'unbind', platform: 'qq', chat } });
+      } catch (error) {
+        // 本来就没绑：这不是错误，调用方只是要求「这个会话别再用 provider 的卡」。
+        if (String(error?.message ?? error).includes('没有 active 绑定')) return null;
+        throw error;
+      }
     },
 
     // ── 目录扩展：人格卡列表与正文读写（不参与会话注入的缓存） ──

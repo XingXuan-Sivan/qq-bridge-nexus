@@ -65,12 +65,25 @@ export function modalHtml({ id, title, body = '', footer = '', wide = false, tit
  */
 export function wireModal(overlay, { onClose = null, onBeforeClose = null, closeOnBackdrop = true, closeOnEscape = true } = {}) {
   if (!overlay) return () => {};
-  const close = () => {
-    if (!isModalOpen(overlay)) return;
-    // onBeforeClose 返回 false 时保持打开（例如详情里还有未保存的改动）。
-    if (typeof onBeforeClose === 'function' && onBeforeClose() === false) return;
+  let closing = false;
+  const finish = () => {
+    closing = false;
     closeModal(overlay);
     onClose?.();
+  };
+  const close = () => {
+    if (closing || !isModalOpen(overlay)) return;
+    // onBeforeClose 返回 false 时保持打开（例如详情里还有未保存的改动）。
+    // 也接受 Promise<boolean>：钩子里要弹控制台的确认框（await）再决定时用得上，
+    // 等答案期间只认第一次关闭请求，避免连点 Esc 叠出两个确认框。
+    const verdict = typeof onBeforeClose === 'function' ? onBeforeClose() : true;
+    if (verdict === false) return;
+    if (verdict && typeof verdict.then === 'function') {
+      closing = true;
+      verdict.then((ok) => (ok === false ? (closing = false) : finish())).catch(() => { closing = false; });
+      return;
+    }
+    finish();
   };
   if (closeOnBackdrop) {
     overlay.addEventListener('click', (event) => { if (event.target === overlay) close(); });

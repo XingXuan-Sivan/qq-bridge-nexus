@@ -188,24 +188,24 @@ test('profile：模型目录不可用时按原值保存并回 warning', async ()
   } finally { await h.close(); }
 });
 
-test('profile：DELETE 只删档案，绑定与列表行保留', async () => {
+test('profile：DELETE 连 DSH 绑定一起退役，列表里不再留删不掉的行', async () => {
   const h = await bridgeHarness();
   try {
-    const sessionId = await h.ensureSession(KEY);
+    await h.ensureSession(KEY);
     await withServer(h, async (port) => {
       const dropped = await call(port, `/api/sessions/${ENCODED}/profile`, { method: 'DELETE', headers: ADMIN });
       assert.equal(dropped.status, 200);
       assert.equal(dropped.json.key, KEY);
+      // 只删档案会留下「绑定在、档案没了」的行：列表里还在，但页面按 hasProfile
+      // 不画「删档案」按钮，于是既删不掉也改不了。删档案的语义是整条会话重来。
+      assert.equal(dropped.json.sessionRetired, true);
+      assert.ok(!h.sessions.get(KEY), '绑定要一起退役');
       const after = await call(port, `/api/sessions/${ENCODED}/profile`, { headers: ADMIN });
-      assert.equal(after.status, 200, '只有绑定、无档案时返回默认档案');
-      assert.equal(after.json.sessionId, sessionId);
-      assert.equal(after.json.displayName, null);
-      assert.equal(h.sessions.get(KEY), sessionId, '绑定不得被删');
+      assert.equal(after.status, 404, '档案与绑定都没了，就该 404');
 
       const list = await call(port, '/api/sessions', { headers: ADMIN });
       const row = list.json.sessions.find((item) => item.key === KEY);
-      assert.ok(row, '绑定仍在，列表仍须出现该会话');
-      assert.equal(row.hasProfile, false);
+      assert.equal(row, undefined, '退役后列表里不该再有这一行');
 
       const patchGone = await call(port, `/api/sessions/${ENCODED}/profile`, { method: 'PATCH', headers: ADMIN, body: { displayName: 'x' } });
       assert.equal(patchGone.status, 404, '无档案时 PATCH 必须 404');

@@ -41,10 +41,12 @@ test('注册：契约、能力与无钩子', async () => {
     update: true,
     rename: false,
     remove: false,
+    // 会话级换绑：控制台选了哪张卡就同步到 soulkit 的绑定。
+    bind: true,
   });
   assert.equal(typeof provider.get, 'function');
   // 目录能力：soul 列表 / 读一张卡 / 改提示词 / 新建；不实现删除与重命名。
-  for (const method of ['list', 'read', 'update', 'create', 'card']) {
+  for (const method of ['list', 'read', 'update', 'create', 'card', 'bind', 'unbind']) {
     assert.equal(typeof provider[method], 'function', `提供 ${method}`);
   }
   assert.equal(provider.rename, undefined, '不实现重命名');
@@ -128,6 +130,52 @@ test('坏响应：未知 mode / 缺 name / 缺正文都抛错（由注册表降�
   const emptyText = makeCtx({ requestJson: async () => ({ status: 200, etag: null, json: { mode: 'card', name: '星苒', text: '【人格卡：星苒｜abc】' } }) });
   await activate(emptyText.ctx);
   await assert.rejects(() => emptyText.registered[0].get('group:1'), /正文/);
+});
+
+test('换绑：按 soul 反查角色再 switch，没有角色就现建，没有这张卡就报错', async () => {
+  const seen = [];
+  const characters = [{ id: 'ce7f390a1c49b', slug: '星苒', soul: 'saren' }];
+  const souls = [{ id: 'saren', name: '星苒' }, { id: 'succubus', name: '魅魔' }];
+  const { ctx, registered } = makeCtx({
+    requestJson: async (url, options = {}) => {
+      const path = String(url).replace(/^https?:\/\/[^/]+/, '');
+      const body = typeof options.body === 'string' ? JSON.parse(options.body) : options.body;
+      seen.push({ path, body });
+      if (path.startsWith('/api/characters/create')) {
+        const created = { id: 'new7c1', slug: body.name, soul: body.soul, name: body.name };
+        characters.push(created);
+        return { status: 200, etag: null, json: { ok: true, character: created } };
+      }
+      if (path.startsWith('/api/characters')) return { status: 200, etag: null, json: { characters } };
+      if (path.startsWith('/api/souls')) return { status: 200, etag: null, json: { souls } };
+      if (path.startsWith('/api/bindings')) {
+        if (body?.action === 'unbind') throw new Error('会话 private:1 没有 active 绑定');
+        return { status: 200, etag: null, json: { ok: true } };
+      }
+      throw new Error(`unexpected ${url}`);
+    },
+  });
+  await activate(ctx);
+  const provider = registered[0];
+
+  await provider.bind('private:1', { id: 'saren' });
+  const first = seen.at(-1);
+  assert.match(first.path, /\/api\/bindings$/);
+  assert.equal(first.body.action, 'switch');
+  assert.equal(first.body.platform, 'qq');
+  assert.equal(first.body.chat, 'private:1');
+  // 控制台存的是 soul id，绑定要 character 引用：必须按 soul 命中角色的 id。
+  assert.equal(first.body.characterId, 'ce7f390a1c49b');
+
+  // 选了还没有角色的卡：现建一个角色再绑，而不是直接失败。
+  await provider.bind('private:1', { id: 'succubus' });
+  const created = seen.find((item) => item.path === '/api/characters/create');
+  assert.equal(created.body.soul, 'succubus');
+  assert.equal(created.body.name, '魅魔', '角色名用人格卡的名字');
+  assert.equal(seen.at(-1).body.characterId, 'new7c1');
+
+  await assert.rejects(() => provider.bind('private:1', { id: 'nope' }), /没有人格卡/);
+  assert.equal(await provider.unbind('private:1'), null, '本来没绑：返回 null，不算错误');
 });
 
 test('配置：baseUrl 末尾斜杠与协议、timeoutMs 边界', async () => {

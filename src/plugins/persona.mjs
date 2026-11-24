@@ -69,7 +69,7 @@ function validateProvider(provider) {
   }
   // 目录能力（catalog/create/update/rename/remove）是可选的：
   // 老 provider 不声明就按「只读、不提供 CRUD」处理，不能被判为非法。
-  for (const field of ['catalog', 'create', 'update', 'rename', 'remove']) {
+  for (const field of ['catalog', 'create', 'update', 'rename', 'remove', 'bind']) {
     if (caps[field] !== undefined && typeof caps[field] !== 'boolean') return `provider.capabilities.${field} 必须是布尔值`;
   }
   if (typeof provider.get !== 'function') return 'provider.get 必须是函数';
@@ -300,6 +300,33 @@ export function createPersonaRegistry({
     return catalog.get(String(id))?.provider ?? null;
   }
 
+  /**
+   * 换绑：把 provider 侧「这个会话用哪张卡」改成 id。
+   * provider 不声明 bind 能力时返回 null（老 provider 没有这个概念，不算错误）。
+   */
+  async function bind(conversation, options = {}) {
+    load();
+    const target = active?.provider ?? null;
+    if (typeof target?.bind !== 'function') return null;
+    const result = await target.bind(conversation, options);
+    // 绑定变了，缓存里那张旧卡就不再是「当前卡」：删掉，让下一次 warm 重新取。
+    // 不删的话 fingerprint 没变，人格卡刷新块不会重投，控制台看起来还是「切了没反应」。
+    entries.delete(conversation);
+    persist();
+    return result;
+  }
+
+  /** 解绑：会话改成本地卡或不再挂卡时用，避免 provider 的旧卡继续压住控制台的选择。 */
+  async function unbind(conversation) {
+    load();
+    const target = active?.provider ?? null;
+    if (typeof target?.unbind !== 'function') return null;
+    const result = await target.unbind(conversation);
+    entries.delete(conversation);
+    persist();
+    return result;
+  }
+
   function status() {
     load();
     const nowMs = now();
@@ -325,5 +352,5 @@ export function createPersonaRegistry({
     };
   }
 
-  return { register, unregister, resolve, warm, describe, status, provider, providers, providerById };
+  return { register, unregister, resolve, warm, bind, unbind, describe, status, provider, providers, providerById };
 }

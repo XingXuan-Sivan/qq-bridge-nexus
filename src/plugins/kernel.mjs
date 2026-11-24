@@ -888,6 +888,19 @@ export async function createPluginKernel({ rootDir, stateDir, log, config: initi
     return persona.warm(key, options);
   }
 
+  /**
+   * 换绑：把 provider 侧的「本会话用哪张卡」改成 id（控制台保存会话人格时同步用）。
+   * 解析顺序是 provider 优先于会话级选择，所以只改档案不改绑定的话，控制台看起来「切了没反应」。
+   */
+  function personaBind(key, options) {
+    return persona.bind(key, options);
+  }
+
+  /** 解绑：会话改成本地卡或不再挂卡时用，避免 provider 的旧卡继续压回控制台的选择。 */
+  function personaUnbind(key) {
+    return persona.unbind(key);
+  }
+
   /** 已注册的插件任务类型（控制台建任务时用）。 */
   function taskTypes() {
     return [...taskTypeIndex.values()].map(({ id, label, description, pluginId }) => ({ id, label, description, pluginId }));
@@ -1116,6 +1129,8 @@ export async function createPluginKernel({ rootDir, stateDir, log, config: initi
     personaProviders,
     personaProviderById,
     personaWarm,
+    personaBind,
+    personaUnbind,
     taskTypes,
     hasTaskType,
     validateTaskType,

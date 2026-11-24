@@ -86,17 +86,23 @@
 
 **退出**：工具台账里 `wait_for_messages` 调用 0；回合墙钟 p50 ≤ 25s；`terminal` 缺失率 < 0.5%；无「会话繁忙」排队超过 2 次/天。
 
-### B4 · 工具面三件套 + 提示词模板化
+### B4a · 工具面三件套（已完成）
 
 **目标**：模型侧只剩 `inbox_snapshot` / `say` / `turn_finish` 三个新入口 + 既有能力组。
 
-- [ ] `src/tools/` 引入 `ACTIONS` 注册表：`{key, aliases, params, summary, requires: [capability], maxBlockMs}`。
-- [ ] 新增三个组：`inbox_snapshot({since?,limit?})`、`say({messages[],replyTo?,mention?,media?,reactions?})`、`turn_finish({terminal,readThroughSeq,until?,onEvent?})`；删除旧组内的对应 op。
-- [ ] 新 HTTP 端点：`/api/inbox/snapshot`、`/api/outbox/say`、`/api/turn/finish`（沿用 `x-agent-token` 鉴权与 403/429 语义，但不再有「同会话已有一个等待中」这类租约）。
+- [x] `src/tools/actions.mjs` 引入 `ACTIONS` 注册表：`{key, aliases, group, op, params, summary, requires, returns, maxBlockMs, ops}`；`requires` 消费平台 `tools.yml` 的 23 个 flag，不新造能力位。
+- [x] 新增三个组：`inbox_snapshot({since?,limit?})`、`say({messages[],replyTo?,mention?,media?,reactions?})`、`turn_finish({terminal,readThroughSeq,until?,onEvent?})`；旧组 `read_messages` / `send` / `conversation_state` 与 15 个 MCP op 一并删除（无别名桥）。
+- [x] 新 HTTP 端点：`/api/inbox/snapshot`、`/api/outbox/say`（先回句柄、后台串行投递、失败进 `state/outbox-failures.jsonl`）、`/api/turn/finish`；旧的 `/api/socialV2/{send-burst,send-message,turn-finish}` 同批删除。
+- [x] 宿主工具名改为 `qq_snapshot` / `qq_send` / `qq_finish`；flag 35 → 23。
+
+**退出结果（2026-11-24）**：模型可见工具组 8 组；`test-audit` 151/151、`verify:repo` 107/107。
+
+### B4b · 提示词模板化（未开始）
+
 - [ ] `src/runtime/prompt-texts/{turn,actions,outbox}.md` + `registry.mjs`；渲染 fail-fast（未定义变量直接启动失败）。
 - [ ] 动作清单由注册表生成（按平台能力位裁剪），删掉手写的 `wakeTaskTextFor` 12 分支话术，改为「原因数据 + 平台话术（缺省中性句）」。
 - [ ] 提示词块表重构（新增 `core-turn`/`core-actions`/`core-outbox`，删 `core-pre-sleep`/`core-reply-rhythm`，快照块换新头）。
-- [ ] 更新 `test-prompt-registry.mjs` / `test-core-prompt-blocks.mjs` / `test-prompt-blocks.mjs` 的断言。
+- [ ] 更新 `test-prompt-registry.mjs` / `test-core-prompt-blocks.mjs` / `test-prompt-blocks.mjs` 的断言，重采 `scripts/fixtures/wake-prompt-golden.json`。
 
 **退出**：模型可见工具组为 8 组（`inbox_snapshot` / `say` / `turn_finish` / `get_member` / `act` / `memory` / `slang` / `admin`），旧 `send` / `read_messages` / `conversation_state` 组消失；`grep -r "op=" src/runtime/prompt-texts` 为 0；稳态 prompt ≤ 4k；action 清单渲染无 `undefined`。
 
@@ -152,6 +158,8 @@
 | DEV-008 | B3 | SPEC §5.3 三级收敛 | 回合结账时一并撤掉出站许可 | 只有显式收尾与 `turn/end` 撤许可；`inactivity`/`deadline` 超时只结算台账，不撤许可 | 台账超时说明「没动静」，不等于平台那一轮已经结束；此时撤许可会让模型下一次发言被拒（`发送已取消：本轮许可已失效`） | 超时后出站许可可能残留，直到平台 `turn-end` 或准入 TTL 到期 | 若出现「回合已收敛但会话仍显示占线」，先把 `releaseTurn` 前移到超时分支再评估误杀 | 已处理 |
 | DEV-009 | B3 | SPEC §4.7 约束归属 | 收尾语义只在模型工具面暴露，HTTP 端点随之下线 | 保留 `POST /api/socialV2/mark-read` 与 `/api/socialV2/wake-config` 供控制台使用，模型已无法调用 | 控制台会话详情与 `test-token-economy`/`test-audit-regressions` 仍依赖这两个端点；它们已不是模型入口，不构成新旧并存 | 控制台接口面比模型面多两次调用 | 控制台「标记已读」改走 `turn-finish` 时一并删除 | 已处理 |
 | DEV-010 | B3 | SPEC §4.8 提示词变量化 | 提示词模板不写死工具名与参数 | `TURN_FINISH_HINT` 与 `wakeTaskTextFor` 的 `idle` 分支仍直接写 `conversation_state（op=turn_finish）`、`mcp__web-search-safe__web_search` | 本批只做机制下线，模板系统（`src/runtime/prompt-texts/` + 注册表变量）在 B4 落地；此处先保证行为可用 | 换工具名要同时改这两处字符串 | B4 统一换 `{{act.*}}`/`{{tool.*}}`，并加 lint 断言 | 跟踪中 |
+| DEV-011 | B4a | SPEC §5.4 出站结果事件 | `say` 的后台投递失败立刻作为事件回到入站流 | B4a 只写 `state/outbox-failures.jsonl`；回合在工具成功时就记 `replied`，失败不回灌，模型下一回合看不见 | 后台投递与回合结账解耦（回合不该等上传），但「说出去的话没发成」必须让模型知道；回灌要等 B6 的 outbox 结果事件通道 | 不影响 B4a 验收；B6 必须落地回灌，否则失败静默 | B6 落地前不得宣称「出站闭环」 | 待 B6 |
+| DEV-012 | B4a | §0 门槛必须跑命令 | `test-audit` 串行一次全绿 | 4 并发时 `test-audit-regressions` 偶发超时（单独跑必过） | 该套件用真实定时器等上限，并发下 CPU 争抢会踩线；未定位到具体用例 | 不视为回归，但并发跑门槛存在假失败 | 改为串行跑或给该套件留超时余量，B7 收尾前必须消除 | 待查 |
 
 规则：
 
@@ -168,7 +176,9 @@
 | B1 | 影子双写已上线，等 24h 对账窗口 | 2026-11-24 | | `test-inbox` 7/7；`test-session-lifecycle` 9/9；`test-unified-inbound` 17/17；入站相关套件全绿 | DEV-004/005 |
 | B2 | 决策权已切到内核；窗口参数与 digest/快照分级未做 | 2026-11-24 | | `test-dispatcher` 7/7、`test-scheduler` 7/7、`test-silence-schedule` 4/4、`test-session-lifecycle` 9/9、`test-session-proactive` 6/6；影子 64/64 一致；`verify:repo` 107/107 | DEV-006/007 |
 | B3 | 回合契约上线，等待面已删除 | 2026-11-24 | | `test-audit` 149/149、`verify:repo` 107/107；`wait_for_messages`/`preSleep`/`activeWaits`/`mark_read`/`set_wake_config` 在 `src/` 命中 0 | DEV-008/009/010 |
-| B4 | 未开始 | | | | |
+| B4a | 工具面已收敛为三件套 | 2026-11-24 | 2026-11-24 | `test-audit` 151/151、`verify:repo` 107/107、`node --check` 通过 | DEV-011/012 |
+| B4b | 未开始 | | | | |
+
 | B5 | 未开始 | | | | |
 | B6 | 未开始 | | | | |
 | B7 | 未开始 | | | | |

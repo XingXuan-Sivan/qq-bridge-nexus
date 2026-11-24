@@ -15,9 +15,9 @@ import { bridgeHarness } from './audit-bridge-harness.mjs';
 // 这里抄一份同值字面量做断言基准 —— 行为档案层已删除，groupDefaults() 不再存在。
 const WAKE_DEFAULTS = {
   adaptiveDebounce: true,
-  directBaseMs: 1200,
+  directQuietMs: 1200,
   directMaxWaitMs: 3000,
-  ambientBaseMs: 4000,
+  ambientQuietMs: 4000,
   ambientMaxWaitMs: 8000,
   directBudgetCapacity: 3,
   directRefillMs: 20000,
@@ -37,24 +37,26 @@ async function test(name, run) {
 // ── 1. 合批：等多久 ─────────────────────────────────────────────────────────
 await test('合批：关闭动态合批时等价于「等满窗口剩余时间」', () => {
   // 首条：等满 maxWait
-  assert.equal(batchDelayMs({ now: 1000, firstAt: 1000, prevAt: 0, baseMs: 1200, maxWaitMs: 3000, adaptive: false }), 3000);
+  assert.equal(batchDelayMs({ now: 1000, firstAt: 1000, prevAt: 0, quietMs: 1200, maxWaitMs: 3000, adaptive: false }), 3000);
   // 窗口已过 2 秒：只剩 1 秒
-  assert.equal(batchDelayMs({ now: 3000, firstAt: 1000, prevAt: 0, baseMs: 1200, maxWaitMs: 3000, adaptive: false }), 1000);
+  assert.equal(batchDelayMs({ now: 3000, firstAt: 1000, prevAt: 0, quietMs: 1200, maxWaitMs: 3000, adaptive: false }), 1000);
   // 窗口已过完：立刻发
-  assert.equal(batchDelayMs({ now: 5000, firstAt: 1000, prevAt: 0, baseMs: 1200, maxWaitMs: 3000, adaptive: false }), 0);
+  assert.equal(batchDelayMs({ now: 5000, firstAt: 1000, prevAt: 0, quietMs: 1200, maxWaitMs: 3000, adaptive: false }), 0);
 });
 
-await test('合批：动态合批按「距上一条入站」的间隔收缩等待，但受 base 与 maxWait 夹住', () => {
-  // 连发（间隔 100ms）→ 至少等 base
-  assert.equal(batchDelayMs({ now: 1100, firstAt: 1000, prevAt: 1000, baseMs: 1200, maxWaitMs: 3000, adaptive: true }), 1200);
-  // 间隔 1.5 秒：0.8 * 1500 = 1200，且窗口还剩 1500 → 取 1200
-  assert.equal(batchDelayMs({ now: 2500, firstAt: 1000, prevAt: 1000, baseMs: 1200, maxWaitMs: 3000, adaptive: true }), 1200);
-  // 间隔 3 秒：0.8 * 3000 = 2400，但窗口只剩 500 → 取 500
-  assert.equal(batchDelayMs({ now: 3500, firstAt: 1000, prevAt: 500, baseMs: 1200, maxWaitMs: 3000, adaptive: true }), 500);
-  // 没有上一条（首条）→ 不缩
-  assert.equal(batchDelayMs({ now: 1000, firstAt: 1000, prevAt: 0, baseMs: 1200, maxWaitMs: 3000, adaptive: true }), 1200);
+await test('合批：quiet 从最后一条入站算起，maxWait 从批首算起，谁先到听谁的', () => {
+  // 刚收到 100ms：安静剩下的时间才等
+  assert.equal(batchDelayMs({ now: 1100, firstAt: 1000, prevAt: 1000, quietMs: 1200, maxWaitMs: 3000, adaptive: true }), 1100);
+  // 已经安静 1.5 秒（超过 quiet）：不必再等
+  assert.equal(batchDelayMs({ now: 2500, firstAt: 1000, prevAt: 1000, quietMs: 1200, maxWaitMs: 3000, adaptive: true }), 0);
+  // 追加重置：新消息把 quiet 重新计时（安静剩 1900ms 才动）
+  assert.equal(batchDelayMs({ now: 1900, firstAt: 1000, prevAt: 1800, quietMs: 2000, maxWaitMs: 3000, adaptive: true }), 1900);
+  // 但绝不能突破批首的 maxWait：批首已经过去 1.9 秒，只剩 1.1 秒可用
+  assert.equal(batchDelayMs({ now: 2900, firstAt: 1000, prevAt: 2800, quietMs: 2000, maxWaitMs: 3000, adaptive: true }), 1100);
+  // 没有上一条（首条）→ 从批首算，等满 quiet
+  assert.equal(batchDelayMs({ now: 1000, firstAt: 1000, prevAt: 0, quietMs: 1200, maxWaitMs: 3000, adaptive: true }), 1200);
   // maxWait 为 0 表示不等待
-  assert.equal(batchDelayMs({ now: 1000, firstAt: 1000, prevAt: 0, baseMs: 1200, maxWaitMs: 0, adaptive: true }), 0);
+  assert.equal(batchDelayMs({ now: 1000, firstAt: 1000, prevAt: 0, quietMs: 1200, maxWaitMs: 0, adaptive: true }), 0);
 });
 
 await test('合批：合并窗口里出现更急的一档时整体升为 direct', () => {
@@ -160,13 +162,13 @@ await test('策略：空配置落到引擎默认值，覆盖值只改自己', ()
   const fallback = resolveSchedulingPolicy({}, WAKE_DEFAULTS);
   assert.equal(fallback.adaptiveDebounce, WAKE_DEFAULTS.adaptiveDebounce);
   assert.deepEqual(fallback.batching.direct, {
-    baseMs: WAKE_DEFAULTS.directBaseMs,
+    quietMs: WAKE_DEFAULTS.directQuietMs,
     maxWaitMs: WAKE_DEFAULTS.directMaxWaitMs,
   });
   assert.equal(fallback.pacing.ambient.capacity, WAKE_DEFAULTS.ambientBudgetCapacity);
-  const tuned = resolveSchedulingPolicy({ directMaxWaitMs: 500, ambientBaseMs: 'bad', ambientBudgetCapacity: -1 }, WAKE_DEFAULTS);
+  const tuned = resolveSchedulingPolicy({ directMaxWaitMs: 500, ambientQuietMs: 'bad', ambientBudgetCapacity: -1 }, WAKE_DEFAULTS);
   assert.equal(tuned.batching.direct.maxWaitMs, 500);
-  assert.equal(tuned.batching.ambient.baseMs, WAKE_DEFAULTS.ambientBaseMs, '非法值回落默认');
+  assert.equal(tuned.batching.ambient.quietMs, WAKE_DEFAULTS.ambientQuietMs, '非法值回落默认');
   assert.equal(tuned.pacing.ambient.capacity, WAKE_DEFAULTS.ambientBudgetCapacity, '越界值回落默认');
 });
 
@@ -187,9 +189,9 @@ await test('策略：档位归属 —— 点名走 direct，时钟不耗预算�
 });
 
 await test('策略：clock 与 ambient 共用同一套合批窗口', () => {
-  const policy = resolveSchedulingPolicy({ ambientBaseMs: 1000, ambientMaxWaitMs: 2000, directBaseMs: 10, directMaxWaitMs: 20 });
+  const policy = resolveSchedulingPolicy({ ambientQuietMs: 1000, ambientMaxWaitMs: 2000, directQuietMs: 10, directMaxWaitMs: 20 });
   assert.deepEqual(batchLimits(policy, 'clock'), batchLimits(policy, 'ambient'));
-  assert.deepEqual(batchLimits(policy, 'direct'), { baseMs: 10, maxWaitMs: 20 });
+  assert.deepEqual(batchLimits(policy, 'direct'), { quietMs: 10, maxWaitMs: 20 });
 });
 
 // ── 5. 桥接侧接线 ──────────────────────────────────────────────────────────

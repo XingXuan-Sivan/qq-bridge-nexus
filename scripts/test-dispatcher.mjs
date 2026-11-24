@@ -12,8 +12,8 @@ const POLICY = {
   // 与 `resolveSchedulingPolicy()` 的返回同形状：窗口参数在 `batching[tier]` 下。
   // 早先这里用扁平字段，正好掩盖了 windowOf 读错层级的问题。
   batching: {
-    direct: { baseMs: 1200, maxWaitMs: 3000 },
-    ambient: { baseMs: 4000, maxWaitMs: 8000 },
+    direct: { quietMs: 1200, maxWaitMs: 3000 },
+    ambient: { quietMs: 4000, maxWaitMs: 8000 },
   },
 };
 
@@ -90,11 +90,11 @@ test('合批计数：from/to/count 一并带回，便于台账记账', () => {
 });
 
 test('策略来自 resolveSchedulingPolicy：配置里改窗口，windowOf 必须跟着变', () => {
-  const policy = resolveSchedulingPolicy({ directBaseMs: 5000, directMaxWaitMs: 5000 });
+  const policy = resolveSchedulingPolicy({ directQuietMs: 5000, directMaxWaitMs: 5000 });
   const window = windowOf({ policy, tier: 'direct', now: NOW, batch: { firstAt: NOW, prevAt: NOW } });
   assert.equal(window, 5000, '配置 5000 毫秒要立刻生效，不能悄悄退回默认值');
   // 没配的那一档仍走引擎默认
-  assert.equal(windowOf({ policy, tier: 'ambient', now: NOW, batch: { firstAt: NOW, prevAt: NOW } }), DEFAULT_POLICY.ambientBaseMs);
+  assert.equal(windowOf({ policy, tier: 'ambient', now: NOW, batch: { firstAt: NOW, prevAt: NOW } }), DEFAULT_POLICY.ambientQuietMs);
   // 窗口为 0 表示「不等」：maxWaitMs 配 0 时不得再算出一个正数
   const noWait = resolveSchedulingPolicy({ directMaxWaitMs: 0 });
   assert.equal(windowOf({ policy: noWait, tier: 'direct', now: NOW, batch: { firstAt: NOW, prevAt: NOW } }), 0);

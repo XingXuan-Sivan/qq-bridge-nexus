@@ -4,7 +4,7 @@
 // 上一条是什么时候来的」记在批次状态里，等待时长全部由这里算。
 //
 // 两条硬约束来自实测手感：
-//   · 单条消息只等 base，不能陪跑满 maxWait —— 否则私聊、@ 都要白等一个完整窗口；
+//   · 安静够了就走：距最后一条已经超过 quiet 时不该再等 —— 否则私聊、@ 都要白等一个完整窗口；
 //   · 有新消息就续期，但永远不超过 maxWait —— 否则热闹群会被无限期续期，一条都发不出去。
 
 const nonNegative = (value, fallback) => {
@@ -15,19 +15,19 @@ const nonNegative = (value, fallback) => {
 /**
  * 本次投递还需等待多少毫秒。
  *
- * gap 取「距同批上一条入站」的间隔：批内首条时 prevAt 为空（或 0），gap 记 0，
- * 于是首条只等 base；之后每来一条按间隔伸缩，并受 maxWait 绝对上限约束。
+ * quiet 从「批内最后一条入站」算起（追加重置），maxWait 从「批首」算起（绝对上限）：
+ * 两个计时器同时跑，谁先到听谁的。非自适应模式下直接等满 maxWait（排障与等价性对照用）。
  *
  * @param {object} input
  * @param {number} input.now        现在（毫秒时间戳）
  * @param {number} input.firstAt    本批第一条入站的时刻
  * @param {number} [input.prevAt]   同批上一条入站的时刻（首条留空）
- * @param {number} input.baseMs     单条消息的最短等待
+ * @param {number} input.quietMs    安静多久就可以动
  * @param {number} input.maxWaitMs  合批硬上限
- * @param {boolean} [input.adaptive] false = 固定等满 maxWaitMs（等价性对照与排障用）
+ * @param {boolean} [input.adaptive] false = 固定等满 maxWaitMs
  * @returns {number} 毫秒；<=0 表示立即投递
  */
-export function batchDelayMs({ now, firstAt, prevAt, baseMs, maxWaitMs, adaptive = true }) {
+export function batchDelayMs({ now, firstAt, prevAt, quietMs, maxWaitMs, adaptive = true }) {
   const at = nonNegative(now, Date.now());
   const maxWait = nonNegative(maxWaitMs, 0);
   if (maxWait <= 0) return 0;
@@ -35,9 +35,10 @@ export function batchDelayMs({ now, firstAt, prevAt, baseMs, maxWaitMs, adaptive
   const remaining = maxWait - Math.max(0, at - first);
   if (remaining <= 0) return 0;
   if (!adaptive) return Math.round(remaining);
-  const gap = prevAt > 0 ? Math.max(0, at - nonNegative(prevAt, at)) : 0;
-  const base = Math.min(nonNegative(baseMs, 0), maxWait);
-  return Math.round(Math.min(remaining, Math.max(base, 0.8 * gap)));
+  const last = prevAt > 0 ? nonNegative(prevAt, at) : first;
+  const quiet = Math.min(nonNegative(quietMs, 0), maxWait);
+  const quietLeft = quiet - Math.max(0, at - last);
+  return Math.round(Math.min(remaining, Math.max(0, quietLeft)));
 }
 
 /**

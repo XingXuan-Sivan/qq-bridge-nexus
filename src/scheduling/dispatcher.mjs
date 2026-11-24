@@ -94,7 +94,7 @@ export function windowOf({ policy, tier, now, batch } = {}) {
   // 结果配置里改窗口永远不生效、线上一直是默认值 —— 别再退回扁平字段。
   const limit = policy?.batching?.[tier];
   if (!limit) return 0;
-  const baseMs = clampMs(limit.baseMs);
+  const quietMs = clampMs(limit.quietMs);
   const maxWaitMs = clampMs(limit.maxWaitMs);
   if (maxWaitMs <= 0) return 0;
   const firstAt = clampMs(batch?.firstAt, null) ?? now;
@@ -103,7 +103,7 @@ export function windowOf({ policy, tier, now, batch } = {}) {
     now,
     firstAt,
     prevAt,
-    baseMs,
+    quietMs,
     maxWaitMs,
     adaptive: policy.adaptiveDebounce !== false,
   });

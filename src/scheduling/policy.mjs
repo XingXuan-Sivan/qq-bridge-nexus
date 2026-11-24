@@ -34,9 +34,9 @@ export function tierOf(reason) {
  */
 export const DEFAULT_POLICY = Object.freeze({
   adaptiveDebounce: true,
-  directBaseMs: 1200,
+  directQuietMs: 1200,
   directMaxWaitMs: 3000,
-  ambientBaseMs: 4000,
+  ambientQuietMs: 4000,
   ambientMaxWaitMs: 8000,
   directBudgetCapacity: 3,
   directRefillMs: 20000,
@@ -64,7 +64,7 @@ const toInt = (value, fallback, min, max) => {
  * @param {object} [defaults]
  * @returns {{
  *   adaptiveDebounce: boolean,
- *   batching: { direct: {baseMs:number,maxWaitMs:number}, ambient: {baseMs:number,maxWaitMs:number} },
+ *   batching: { direct: {quietMs:number,maxWaitMs:number}, ambient: {quietMs:number,maxWaitMs:number} },
  *   pacing: { direct: {capacity:number,refillMs:number}, ambient: {capacity:number,refillMs:number} },
  *   backlog: { enabled: boolean, wakeAfter: number, quietMs: number }
  * }}
@@ -76,11 +76,11 @@ export function resolveSchedulingPolicy(wake = {}, defaults = DEFAULT_POLICY) {
     adaptiveDebounce: toBool(w.adaptiveDebounce, d.adaptiveDebounce),
     batching: {
       direct: {
-        baseMs: toInt(w.directBaseMs, d.directBaseMs, 0, 600000),
+        quietMs: toInt(w.directQuietMs, d.directQuietMs, 0, 600000),
         maxWaitMs: toInt(w.directMaxWaitMs, d.directMaxWaitMs, 0, 600000),
       },
       ambient: {
-        baseMs: toInt(w.ambientBaseMs, d.ambientBaseMs, 0, 600000),
+        quietMs: toInt(w.ambientQuietMs, d.ambientQuietMs, 0, 600000),
         maxWaitMs: toInt(w.ambientMaxWaitMs, d.ambientMaxWaitMs, 0, 600000),
       },
     },

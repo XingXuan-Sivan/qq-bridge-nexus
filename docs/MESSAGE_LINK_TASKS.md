@@ -60,7 +60,7 @@
 - [x] 新增 `src/scheduling/dispatcher.mjs`：`planDispatch()` 纯函数（输入会话快照 + 策略 + 批次，输出 `{action, tier, dueAt, reason, batch, queuedBecause, waitMs}`）+ `windowOf()`（唯一一份窗口算法，直接复用 `batchDelayMs`）。
 - [x] 影子模式跑通了再切：`state/dispatcher-shadow.jsonl` 记「线上决定 / 内核计划 / 一致与否」；修掉两个把同一决定算成分歧的判据 bug（线上「等 1.2s 再叫」被记成 wake、比较时没把线上那侧完整传进去）；用 `/api/socialV2/dispatch-probe` 造 64 条合成样本，**64/64 一致**（direct 16/16、ambient 48/48）后切流量。
 - [x] 切流量：`scheduleWakeV2` 的「何时叫」改为只问 `planDispatch`，旧的 `batchLimits + batchDelayMs` 内联算式、`noteDispatchShadow`/`comparePlan`/探测路由/两个影子脚本**同批删除**（不留开关、不留第二份窗口算法）。
-- [ ] 两级合批窗：`quiet` 与非 `maxWait`（参数来自 `policy`，新增 `quietAdaptive`）；窗口内追加并重置 quiet。
+- [x] 两级合批窗：`quiet` 与 `maxWait` 各自计时 —— `quietMs` 从批内最后一条入站算起（追加重置），`maxWaitMs` 从批首算起（绝对上限），谁先到听谁的；参数从 `policy.batching[tier].{quietMs,maxWaitMs}` 取（配置键 `directQuietMs` / `ambientQuietMs`），`adaptiveDebounce:false` 仍等价于等满上限。
 - [x] 超容量改 digest 唤醒：挤出缓冲的那段不再只有「N 条没看到」——`overflowDigestV2()` 从事件流里取开头一行折成摘要塞进快照（预算先扣正文，摘要最多 800 字），并把「事件流里还剩几条、其余已无留底」如实写进快照；`pendingWakePlanV2` 的 `overflowed` 分支改为按摘要补一次唤醒（`action:'digest'`），不再默默跳过。
 - [x] 快照分级：`buildWakeSnapshotV2(key, { tier })` 按档位给详略 —— `direct`（私聊 / @ / 引用 / 指名 / 托付）给全文，其余环境唤醒 `brief`：每条只留前 60 字 + 一行提示「本轮是环境唤醒，要全文用 `inbox_snapshot(since=…)` 读」；`wakeSnapshotBlock` 对 `brief` 快照显式标注，不去猜模型能不能看懂。
 - [ ] 唤醒原因语义化：`direct|ambient|resume|followup|probe`（平台内部原因映射为这五种，出核心后不复现平台词）。

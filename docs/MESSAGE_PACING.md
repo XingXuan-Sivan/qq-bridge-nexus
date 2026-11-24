@@ -98,31 +98,29 @@
 窗口由 `windowOf({ policy, tier, now, batch })` 算出，`batchDelayMs` 落公式：
 
 ```
-remaining = maxWaitMs - (now - firstAt)
-remaining <= 0            → 0            （窗口到点，立刻叫）
-adaptiveDebounce === false → round(remaining)   （不抖动：一律等到上限）
-gap  = prevAt > 0 ? now - prevAt : 0
-base = min(baseMs, maxWaitMs)
-window = round(min(remaining, max(base, 0.8 * gap)))
+remaining = maxWaitMs - (now - firstAt)        // 从批首算起的绝对上限
+remaining <= 0             → 0                 // 窗口到点，立刻叫
+adaptiveDebounce === false → round(remaining)  // 不抖动：一律等到上限
+last      = prevAt > 0 ? prevAt : firstAt      // 批内最后一条（首条就是批首）
+quietLeft = quietMs - (now - last)             // 从最后一条算起的安静窗口
+window    = round(min(remaining, max(0, quietLeft)))
 ```
 
 四条边界：
 
-- `firstAt` 缺省取 `now`（本轮第一条），`prevAt` 缺省取 `0`（没有上一条，`gap` 记 0）。
-- 窗口单调收窄：`remaining` 只减不增，最长不超过 `maxWaitMs`。
-- `base` 被 `maxWaitMs` 压住，配置写反（`baseMs > maxWaitMs`）不会让窗口超出上限。
+- `firstAt` 缺省取 `now`，`prevAt` 缺省取 `0`（没有上一条时 `last` 取 `firstAt`）。
+- 两个计时器同时跑：`quietMs` 从最后一条入站算起（追加重置），`maxWaitMs` 从批首算起（绝对上限），谁先到听谁的 —— 热闹群不会被无限续期。
+- `quiet` 被 `maxWaitMs` 压住，配置写反（`quietMs > maxWaitMs`）不会让窗口超出上限。
 - `adaptiveDebounce: false` 退化成「一律等到 `maxWaitMs`」，用于把抖动关掉的排查场景。
 
-窗口参数两档各一组，读 `policy` 的扁平键：
+窗口参数两档各一组，读 `policy.batching[tier]`：
 
-| 档 | 基础窗口 | 上限 |
+| 档 | 安静窗口 | 上限 |
 | --- | --- | --- |
-| `direct` | `directBaseMs` = 1200 | `directMaxWaitMs` = 3000 |
-| `ambient` | `ambientBaseMs` = 4000 | `ambientMaxWaitMs` = 8000 |
+| `direct` | `directQuietMs` = 1200 | `directMaxWaitMs` = 3000 |
+| `ambient` | `ambientQuietMs` = 4000 | `ambientMaxWaitMs` = 8000 |
 
 `clock` 没有自己的窗口：`planDispatch` 只产出 `direct` / `ambient` 两个 tier，时钟类原因经 `tighterTier` 归入 ambient，按 ambient 组合批（`batchLimits(policy,'clock')` 也按 ambient 上限返回）。
-
-> ⚠️ 已知偏差（B7 待修）：`windowOf` 读的是 `policy.directBaseMs` 这类**扁平键**，而 `resolveSchedulingPolicy` 返回的是 `policy.batching.direct.baseMs` 嵌套形状，接线直接把这个结果传进去。结果是配置覆盖的窗口**当前不生效**，恒回落 1200 / 3000 / 4000 / 8000。单测 `scripts/test-dispatcher.mjs` 用的是扁平 policy，所以测不出来。
 
 ## 6 两档 tier 与双桶预算
 
@@ -243,10 +241,10 @@ ambient 重试定时器的延迟 = `max(1000, min(600000, round(waitMs) || 5000)
 | 键 | 默认 | 作用 | 边界 |
 | --- | --- | --- | --- |
 | `adaptiveDebounce` | `true` | 窗口是否随消息间隔抖动 | `false` → 一律等满上限 |
-| `directBaseMs` | `1200` | direct 基础窗口 | 被 `directMaxWaitMs` 压住 |
-| `directMaxWaitMs` | `3000` | direct 窗口上限 | > 0 |
-| `ambientBaseMs` | `4000` | ambient 基础窗口 | 被 `ambientMaxWaitMs` 压住 |
-| `ambientMaxWaitMs` | `8000` | ambient 窗口上限 | > 0 |
+| `directQuietMs` | `1200` | direct 安静窗口（距最后一条） | 被 `directMaxWaitMs` 压住 |
+| `directMaxWaitMs` | `3000` | direct 窗口上限（距批首） | > 0 |
+| `ambientQuietMs` | `4000` | ambient 安静窗口（距最后一条） | 被 `ambientMaxWaitMs` 压住 |
+| `ambientMaxWaitMs` | `8000` | ambient 窗口上限（距批首） | > 0 |
 | `directBudgetCapacity` | `3` | direct 桶容量 | ≤ 0 = 不限额 |
 | `directRefillMs` | `20000` | direct 回填间隔 | ≤ 0 = 一次回满 |
 | `ambientBudgetCapacity` | `6` | ambient 桶容量 | ≤ 0 = 不限额 |

@@ -1,6 +1,7 @@
 // Execute the real bridge initialization/functions against temporary files and fake peers.
 // No production config, QQ connection, DSH process, or persistent home is accessed.
 import fs from 'node:fs';
+import fsp from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import http from 'node:http';
@@ -512,7 +513,7 @@ export async function bridgeHarness({ config = {}, savedState, files = {}, globa
 `);
   const timers = new Set();
   const context = vm.createContext({
-    fs, os, path, http, crypto, fileURLToPath, URL, Buffer, AbortSignal, AsyncLocalStorage,
+    fs, fsp, os, path, http, crypto, fileURLToPath, URL, Buffer, AbortSignal, AsyncLocalStorage,
     // bridge.js 的 `import YAML from 'yaml'` 在 VM 里被剥掉，必须按同名补回：
     // 行为档案、平台声明面的读写全走这个默认导出。
     YAML,

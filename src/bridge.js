@@ -6,6 +6,7 @@
 //
 // 用法：node src/bridge.js （先编辑 ../config.json）
 import fs from 'node:fs';
+import fsp from 'node:fs/promises';
 import os from 'node:os';
 import http from 'node:http';
 import path from 'node:path';
@@ -12361,12 +12362,18 @@ async function main() {
   // 视频/文件通常很大，保留绝对路径；语音库/临时文件同理。
   const INLINE_OUTBOUND_TYPES = new Set(['image', 'sticker']);
 
-  function normalizeOutboundSegments(key, segments) {
+  /**
+   * 段归一：把本地文件收进允许的根、算出总字节、图片类内联成 base64。
+   *
+   * 读盘一律走异步：一张 5MB 的图同步读 + 编码会把事件循环占住几十毫秒，正好挡住
+   * 别的会话的入站与投递。大文件的总耗时不会因为异步变短，但这段时间要让得出去。
+   */
+  async function normalizeOutboundSegments(key, segments) {
     if (!Array.isArray(segments) || segments.length === 0) throw new Error('要发的消息段不能为空');
     const limits = outboundLimits();
     if (segments.length > limits.maxItems) throw new Error(`一条消息最多 ${limits.maxItems} 段，当前有 ${segments.length} 段`);
     let totalBytes = 0;
-    const prepared = segments.map((segment) => {
+    const prepared = await Promise.all(segments.map(async (segment) => {
       if (!segment || typeof segment !== 'object') throw new Error('消息段必须是对象');
       const type = String(segment.type ?? '');
       if (!OUTBOUND_SEGMENT_TYPES.has(type)) throw new Error(`不支持的消息段：${type || '(空)'}`);
@@ -12379,10 +12386,10 @@ async function main() {
           return { type, data };
         }
         const resolved = resolveOutboundPath(key, type, file);
-        const size = fs.statSync(resolved).size;
+        const size = (await fsp.stat(resolved)).size;
         totalBytes += size;
         if (INLINE_OUTBOUND_TYPES.has(type)) {
-          data.file = `base64://${fs.readFileSync(resolved).toString('base64')}`;
+          data.file = `base64://${(await fsp.readFile(resolved)).toString('base64')}`;
           // 内联之后不再保留外部地址，避免网关优先取 url 而绕开内联。
           delete data.url;
         } else {
@@ -12391,7 +12398,7 @@ async function main() {
         }
       }
       return { type, data };
-    });
+    }));
     if (totalBytes > limits.maxBytes) {
       throw new Error(`附件总大小超过上限（${Math.round(limits.maxBytes / 1048576)}MB）`);
     }
@@ -12403,8 +12410,8 @@ async function main() {
    * 调用方可以自己在外层串行（贴纸/语音/搜图），也可以走 sendSegments 的队列。
    */
   /** 段归一 + 引用/@ 挂载 + 审计：纯准备、不触网，可以放在平台链之外做。 */
-  function prepareOutboundSegments(key, segments, { replyToMessageId, atUserId, audit = true } = {}) {
-    const { prepared, totalBytes } = normalizeOutboundSegments(key, segments);
+  async function prepareOutboundSegments(key, segments, { replyToMessageId, atUserId, audit = true } = {}) {
+    const { prepared, totalBytes } = await normalizeOutboundSegments(key, segments);
     if (replyToMessageId !== undefined && replyToMessageId !== null && String(replyToMessageId).trim() !== '') {
       const rid = String(replyToMessageId).trim();
       if (!/^-?[1-9]\d*$/.test(rid)) throw new Error('replyToMessageId 必须是非零整数（消息 id 可能为负数）');
@@ -12431,7 +12438,7 @@ async function main() {
   }
 
   async function deliverSegments(key, segments, { replyToMessageId, atUserId, timeoutMs = 60000, audit = true, prepared = null } = {}) {
-    const bundle = prepared ?? prepareOutboundSegments(key, segments, { replyToMessageId, atUserId, audit });
+    const bundle = prepared ?? await prepareOutboundSegments(key, segments, { replyToMessageId, atUserId, audit });
     return sendPreparedSegments(key, bundle, { timeoutMs });
   }
 

@@ -98,3 +98,32 @@ test('分条规划：换行分条、超长按句读切、半句合并、条间�
   assert.equal(split.items[0].text, '这是哪个番的表情包？');
   assert.deepEqual(split.merges, [{ prev: '这是哪个番的', next: '表情包？' }]);
 });
+
+test('打字提示由能力位决定：平台声明了就先发「正在输入」，没声明就只保留节奏延迟', async () => {
+  // QQ 没有「正在输入」这个能力，所以线上它永远不会被调用；这里证明的是
+  // 「钩子本身是通的」——将来接入有 typing 的平台，能力位一开就自动生效。
+  const typing = [];
+  const { deliver, starts } = recordingDeliver();
+  const outbox = createOutbox({
+    deliver,
+    minGapMsOf: () => 0,
+    typingOf: () => true,
+    sendTyping: async (job) => typing.push({ key: job.key, at: Date.now(), started: starts.length }),
+  });
+  outbox.say('qq:group:T', { messages: ['第一段', '第二段'] });
+  await outbox.flush();
+  assert.equal(typing.length, 2, '每条文本各一次「正在输入」');
+  assert.deepEqual(typing.map((row) => row.started), [0, 1], '必须在该条真正发出之前');
+  assert.equal(starts.length, 2);
+
+  const silentTyping = [];
+  const quiet = createOutbox({
+    deliver: recordingDeliver().deliver,
+    minGapMsOf: () => 0,
+    typingOf: () => false,
+    sendTyping: async (job) => silentTyping.push(job),
+  });
+  quiet.say('qq:group:Q', { messages: ['一段'] });
+  await quiet.flush();
+  assert.equal(silentTyping.length, 0, '平台没声明 typing 就不该调用');
+});

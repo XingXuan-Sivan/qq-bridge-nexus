@@ -1,6 +1,6 @@
 // 上下文压缩（config.compact）：原挂在运行总览，现归入「全局配置 → 行为与模型」。
 // 「平台自己什么时候压」由 Agent 平台在 agent-platform.yml 的 modelCatalog.compact 申报，
-// 这里只按申报值渲染阈值的上下界与说明，桥接不内置任何平台的数字。
+// 这里只按申报值渲染阈值的上界与说明；默认阈值是桥接自己的通用档位，不读平台数字、也不为某个平台特调。
 // 本卡不设自己的保存按钮：和同页其他表单一起走页面底部保存栏（compactSection）。
 import { api } from '../../js/api.js';
 import { renderFields } from '../../components/form/form.js';
@@ -10,19 +10,19 @@ const MODE_OPTIONS = [
   { value: 'agent', label: '交给 Agent 平台自己压缩' },
 ];
 
-/** 字段规格：阈值留空 = 跟随平台申报点，所以值可能为空串。 */
+/** 字段规格：阈值留空 = 回到默认值，所以值可能为空串。 */
 function fieldsOf({ mode, thresholdTokens, approxTokens }) {
   const pointWan = approxTokens ? Math.round(approxTokens / 10_000) : null;
+  const thresholdWan = thresholdTokens ? Math.round(thresholdTokens / 10_000) : '';
   return [
     { name: 'compactMode', type: 'radio', label: '压缩方式', options: MODE_OPTIONS, value: mode },
     {
       name: 'compactWan', type: 'number', label: '提前压缩阈值', unit: '万 token',
-      value: thresholdTokens ? Math.round(thresholdTokens / 10_000) : '',
-      placeholder: pointWan ? String(pointWan) : '',
+      value: thresholdWan,
       min: 5, max: pointWan ?? undefined, step: 1,
       hint: pointWan
-        ? `这个平台自己在 ${pointWan} 万 token 左右压；填得比它早才省钱。留空 = 用它的 ${pointWan} 万。`
-        : '这个平台没申报自动压缩点：填 5 万起；留空则不做提前压缩。',
+        ? `超过这个数就压缩一次；这个平台自己约 ${pointWan} 万才压，填得比它早才省钱，最多填 ${pointWan} 万。清空 = 回到默认值。`
+        : '超过这个数就压缩一次；清空 = 回到默认值。',
     },
   ];
 }
@@ -38,7 +38,7 @@ export const compactSection = {
   label: '上下文压缩',
   read: () => ({
     mode: document.querySelector('input[name="compactMode"]:checked')?.value || '',
-    // 空串照原样交给服务端：它表示「跟随平台申报点」。
+    // 空串照原样交给服务端：它表示「回到默认阈值」。
     thresholdWan: document.getElementById('compactWan')?.value ?? '',
   }),
   save: async (value) => {

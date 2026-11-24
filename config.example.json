@@ -91,8 +91,8 @@
   },
   "admins": [],
   "compact": {
-    "mode": "agent",
-    "thresholdTokens": null,
+    "mode": "early",
+    "thresholdTokens": 300000,
     "cooldownMinutes": 120,
     "idleDelayMs": 20000
   },

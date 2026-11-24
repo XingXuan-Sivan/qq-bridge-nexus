@@ -3779,7 +3779,7 @@ async function main() {
     };
   }
   // 「平台自己什么时候压上下文」同样由平台申报（modelCatalog.compact）：
-  // 它既是压缩阈值的缺省值，也是阈值上限 —— 桥接不内置任何平台的数字。
+  // 申报值只作为阈值上限；缺省阈值是桥接自己的通用默认值（30 万），不读平台数字、也不为某个平台特调。
   const declaredCompactApprox = () => agentCatalogDeclared(String(cfg.platforms?.active?.agent ?? ''))?.compact?.approxTokens ?? null;
   const tokenLedger = createTokenLedger({
     file: TOKEN_USAGE_FILE,
@@ -11821,7 +11821,7 @@ async function main() {
           const point = declaredCompactPoint(approxTokens);
           const threshold = effectiveCompactThreshold(next, approxTokens);
           const label = next.mode === 'early'
-            ? `提前压缩（${threshold ? `上一步读到 ${Math.round(threshold / 10_000)} 万 token 时` : '跟随平台申报点'}）`
+            ? `提前压缩（${threshold ? `上一步读到 ${Math.round(threshold / 10_000)} 万 token 时` : '默认阈值'}）`
             : `交给 Agent 平台自己压缩${point ? `（平台申报约 ${Math.round(point / 10_000)} 万 token）` : ''}`;
           log(`控制台：上下文压缩改为${label}`);
           sendJson({ ok: true, ...next, approxTokens });

@@ -19,7 +19,7 @@ const settle = (ms = 40) => new Promise((r) => setTimeout(r, ms));
 
 test('① 模块', () => {
   assert.deepEqual(normalizeCompactConfig({}), { ...COMPACT_DEFAULTS });
-  assert.equal(normalizeCompactConfig({ thresholdTokens: 10 }).thresholdTokens, COMPACT_DEFAULTS.thresholdTokens, '太小的阈值回到「跟随平台」');
+  assert.equal(normalizeCompactConfig({ thresholdTokens: 10 }).thresholdTokens, COMPACT_DEFAULTS.thresholdTokens, '太小的阈值回到默认值');
   assert.equal(normalizeCompactConfig({ thresholdTokens: 200_000 }).thresholdTokens, 200_000);
   assert.equal(normalizeCompactConfig({ mode: 'agent' }).mode, 'agent');
   assert.equal(normalizeCompactConfig({ mode: 'later' }).mode, 'early', '不认识的压缩方式回到默认');
@@ -31,13 +31,15 @@ test('① 模块', () => {
   assert.equal(decideCompact({ inputTokens: 150_000, lastAttemptAt: 1_000, now: 1_000 + 30 * 60_000, config: cfg }).compact, false, '冷却中');
   assert.equal(decideCompact({ inputTokens: 150_000, lastAttemptAt: 1_000, now: 1_000 + 61 * 60_000, config: cfg }).compact, true);
   assert.equal(decideCompact({ inputTokens: 999_999, config: { mode: 'agent' } }).compact, false, '交给平台就不压');
-  // 阈值来自平台申报：没填就用申报点，填得比它还晚按申报点算。
-  assert.equal(effectiveCompactThreshold({}, 800_000), 800_000);
+  // 阈值：缺省是桥接的通用默认值（30 万，与平台无关）；平台申报点更早时按更早的那个算。
+  assert.equal(COMPACT_DEFAULTS.thresholdTokens, 300_000, '默认阈值 30 万');
+  assert.equal(effectiveCompactThreshold({}, 800_000), 300_000);
   assert.equal(effectiveCompactThreshold({ thresholdTokens: 400_000 }, 800_000), 400_000);
   assert.equal(effectiveCompactThreshold({ thresholdTokens: 900_000 }, 800_000), 800_000, '晚于平台自己的动作没有意义');
-  assert.equal(effectiveCompactThreshold({}, null), null, '平台没申报、自己也没填：没有阈值');
-  assert.equal(decideCompact({ inputTokens: 999_999, config: {} }).compact, false);
-  assert.match(decideCompact({ inputTokens: 999_999, config: {} }).reason, /没申报/);
+  assert.equal(effectiveCompactThreshold({}, 200_000), 200_000, '平台申报点更早时听平台的');
+  assert.equal(effectiveCompactThreshold({}, null), 300_000, '平台没申报也照样有默认阈值');
+  assert.equal(decideCompact({ inputTokens: 999_999, config: {} }).compact, true);
+  assert.match(decideCompact({ inputTokens: 999_999, config: {} }).reason, /阈值 300k/);
 });
 
 async function withHarness(run, compact = { thresholdTokens: 100_000, idleDelayMs: 0, cooldownMinutes: 60 }) {
@@ -143,11 +145,11 @@ test('③ 手动压缩接口只给控制台', async () => {
 
 test('④ 控制台改压缩方式：提前压缩（填几万）或交给 Agent 平台', async () => {
   assert.equal(COMPACT_THRESHOLD_MIN, 50_000);
-  // 上限由平台申报点决定（dsh 申报 80 万），桥接自己不内置数字。
+  // 上限由平台申报点决定（dsh 申报 80 万）；默认阈值是桥接自己的档位（30 万），与平台无关。
   assert.deepEqual(compactConfigFromConsole({}, { mode: 'early', thresholdWan: 40 }, { approxTokens: 800_000 }), { ...COMPACT_DEFAULTS, mode: 'early', thresholdTokens: 400_000 });
   assert.equal(compactConfigFromConsole({ thresholdTokens: 400_000 }, { mode: 'agent' }).mode, 'agent');
   assert.equal(compactConfigFromConsole({ thresholdTokens: 400_000 }, { mode: 'agent' }).thresholdTokens, 400_000, '交给平台时记住原来填的数');
-  assert.equal(compactConfigFromConsole({}, { mode: 'early', thresholdWan: '' }, { approxTokens: 800_000 }).thresholdTokens, null, '留空 = 跟随平台申报点');
+  assert.equal(compactConfigFromConsole({}, { mode: 'early', thresholdWan: '' }, { approxTokens: 800_000 }).thresholdTokens, COMPACT_DEFAULTS.thresholdTokens, '留空 = 回到默认阈值');
   for (const bad of [4, 81, 'abc', 0, -1]) assert.throws(() => compactConfigFromConsole({}, { mode: 'early', thresholdWan: bad }, { approxTokens: 800_000 }), /5～80 万/);
   // 平台没申报自动压缩点：只能自己定，下限仍是 5 万。
   assert.throws(() => compactConfigFromConsole({}, { mode: 'early', thresholdWan: 4 }, {}), /不能小于 5 万/);
@@ -184,8 +186,8 @@ test('④ 控制台改压缩方式：提前压缩（填几万）或交给 Agent 
       assert.equal(compactCalls(h).length, 0, '交给平台：桥接不提前压');
 
       const follow = await call(port, '/api/compact/config', { method: 'POST', body: { mode: 'early', thresholdWan: '' } });
-      assert.equal(follow.json.thresholdTokens, null, '留空 = 跟随平台申报点');
-      assert.equal(JSON.parse(fs.readFileSync(path.join(h.temp, 'config.json'), 'utf8')).compact.thresholdTokens, null);
+      assert.equal(follow.json.thresholdTokens, COMPACT_DEFAULTS.thresholdTokens, '留空 = 回到默认阈值');
+      assert.equal(JSON.parse(fs.readFileSync(path.join(h.temp, 'config.json'), 'utf8')).compact.thresholdTokens, COMPACT_DEFAULTS.thresholdTokens);
 
       const bad = await call(port, '/api/compact/config', { method: 'POST', body: { mode: 'early', thresholdWan: 100 } });
       assert.equal(bad.status, 400);

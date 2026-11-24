@@ -10,7 +10,11 @@
 // 压缩后桥接会在下一次唤醒重新完整给出黑话表、表情块和角色卡（见 bridge.js 的 compactConversation）。
 //
 // 「平台自己什么时候压」由平台在 agent-platform.yml 的 `modelCatalog.compact.approxTokens` 申报：
-// 这个值既是阈值的缺省值，也是阈值上限（设得比它还晚没有意义）。桥接不内置任何平台的数字。
+// 申报值只作为阈值上限（设得比它还晚没有意义）。缺省阈值是桥接自己的通用默认值，
+// 不读任何平台的数字、也不为某个平台特调。
+//
+// 默认 30 万 token 的来历：模型窗口 1M 的平台上，平台自己的压缩点通常在 80 万上下，
+// 而「每一步重读整段历史」的代价在半程之后就已经很难看。30 万是通用档位，与具体平台无关。
 
 /** 阈值下限：填得太小会让上下文一直在摘要上打转。 */
 export const COMPACT_THRESHOLD_MIN = 50_000;
@@ -20,8 +24,8 @@ export const COMPACT_MODES = Object.freeze(['early', 'agent']);
 
 export const COMPACT_DEFAULTS = Object.freeze({
   mode: 'early',
-  // null = 跟随平台申报的近似触发点。
-  thresholdTokens: null,
+  // 默认阈值 30 万 token；平台申报点更早时按更早的那个算（见 effectiveCompactThreshold）。
+  thresholdTokens: 300_000,
   cooldownMinutes: 120,
   idleDelayMs: 20_000,
 });
@@ -47,10 +51,10 @@ export function normalizeCompactConfig(raw) {
   };
 }
 
-/** 实际生效的阈值：自己设的，或平台申报点；平台申报点存在时不接受更晚的值。 */
+/** 实际生效的阈值：自己设的（缺省 30 万），平台申报点存在时不接受更晚的值。 */
 export function effectiveCompactThreshold(config, approxTokens) {
   const point = declaredCompactPoint(approxTokens);
-  const threshold = normalizeCompactConfig(config).thresholdTokens ?? point;
+  const threshold = normalizeCompactConfig(config).thresholdTokens;
   if (!threshold) return null;
   return point ? Math.min(threshold, point) : threshold;
 }
@@ -78,16 +82,16 @@ export function decideCompact({ inputTokens, lastAttemptAt = 0, now = Date.now()
 
 /**
  * 控制台改压缩设置。mode = 'early'（桥接提前压缩）或 'agent'（交给平台自己压）；
- * thresholdWan 留空 = 跟随平台申报点。不合法抛 Error（给人看的原因）。
+ * thresholdWan 留空 = 回到默认阈值（30 万）。不合法抛 Error（给人看的原因）。
  * 返回值直接写进 config.json 的 `compact` 段。
  */
 export function compactConfigFromConsole(current, { mode, thresholdWan } = {}, { approxTokens } = {}) {
   const base = normalizeCompactConfig(current);
   if (!COMPACT_MODES.includes(mode)) throw new Error('压缩方式只能是「提前压缩」或「交给 Agent 平台」');
   if (mode === 'agent') return { ...base, mode };
-  // 留空 = 跟随平台申报的近似触发点（此时「提前压缩」实际上不会早于平台自己的动作）。
+  // 留空 = 回到默认阈值（30 万），显式写进配置，不留下「空值」这种第三种含义。
   if (thresholdWan === undefined || thresholdWan === null || thresholdWan === '') {
-    return { ...base, mode, thresholdTokens: null };
+    return { ...base, mode, thresholdTokens: COMPACT_DEFAULTS.thresholdTokens };
   }
   const min = COMPACT_THRESHOLD_MIN / 10_000;
   const point = declaredCompactPoint(approxTokens);

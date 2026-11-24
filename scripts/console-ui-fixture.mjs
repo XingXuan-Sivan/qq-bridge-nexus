@@ -851,7 +851,7 @@ export function makeFixtureState() {
   },
   mediaStorage: { count: 0, bytes: 0, byKind: {} },
     tools: { getPrompt: true, getUnread: true, getRecent: true, socialState: true, sendMessage: true, sendVoice: true },
-    // 上下文压缩（config.compact）：和真 bridge 一样，阈值留空 = 跟随平台申报点。
+    // 上下文压缩（config.compact）：和真 bridge 一样，默认阈值 30 万（留空 = 回到默认）。
     compact: { mode: 'early', thresholdTokens: 300000 },
     // 会话初始提示词（离线示例）：整段内容都是虚构的演示文本。
     initPrompt: '离线示例：这是一个演示用的群聊环境说明，不会写进任何真实配置。',
@@ -2110,7 +2110,7 @@ export async function startConsoleFixture({ port = 0, original = false, htmlPath
             if (!['early', 'agent'].includes(body.mode)) return json({ ok: false, error: '压缩方式只能是「提前压缩」或「交给 Agent 平台」' }, 400);
             const blank = body.thresholdWan === undefined || body.thresholdWan === null || body.thresholdWan === '';
             if (body.mode === 'early' && !blank && !(Number(body.thresholdWan) >= 5 && Number(body.thresholdWan) <= 80)) return json({ ok: false, error: '压缩阈值要在 5～80 万 token 之间（平台自己在 80 万左右压）' }, 400);
-            state.compact = { mode: body.mode, thresholdTokens: body.mode === 'early' && !blank ? Math.round(Number(body.thresholdWan) * 10000) : null };
+            state.compact = { mode: body.mode, thresholdTokens: body.mode === 'early' ? (blank ? 300000 : Math.round(Number(body.thresholdWan) * 10000)) : state.compact.thresholdTokens };
             return json({ ok: true, ...state.compact, approxTokens: FIXTURE_DSH_DECLARED.compact.approxTokens });
           }
           case '/api/roles/assign': {

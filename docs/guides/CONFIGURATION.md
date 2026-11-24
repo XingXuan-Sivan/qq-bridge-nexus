@@ -141,12 +141,12 @@ owner 与管理员名单（`owner` / `admins`）的字段与命令可用范围�
 | 字段 | 默认 | 说明 |
 | --- | --- | --- |
 | `mode` | `early` | `early` = 桥接提前压缩；`agent` = 交给 Agent 平台自己压（它按模型窗口的比例触发，窗口大的模型要到很晚才压） |
-| `thresholdTokens` | `null` | 某个二代会话最近一步读的 token 超过它，就在这一轮结束、会话空闲后执行一次 Agent 平台的 `/compact`。`null` = 跟随平台申报的 `modelCatalog.compact.approxTokens`；自己填也不接受晚于申报点的值（再往上平台自己会先压） |
+| `thresholdTokens` | `300000` | 某个二代会话最近一步读的 token 超过它，就在这一轮结束、会话空闲后执行一次 Agent 平台的 `/compact`。默认 30 万，与具体平台无关；平台申报了更早的 `modelCatalog.compact.approxTokens` 时按更早的那个算（填得比它晚没有意义，平台自己会先压） |
 | `cooldownMinutes` | `120` | 同一个会话两次自动压缩的最小间隔（失败也算） |
 
-控制台「全局配置 → 行为与模型 → 上下文压缩」可以直接改：选「提前压缩」并填几万 token（5 万起，上限取平台申报点），或选「交给 Agent 平台自己压缩」；卡片里还列出每个会话上一步读了多少。
+控制台「全局配置 → 行为与模型 → 上下文压缩」可以直接改：选「提前压缩」并填几万 token（5 万起，上限取平台申报点），或选「交给 Agent 平台自己压缩」；留空 = 回到默认的 30 万。卡片里还列出每个会话上一步读了多少。
 
-“平台自己什么时候压”由平台在 `profiles/agent-platforms/<id>/platform.yml` 的 `modelCatalog.compact.approxTokens` 申报，桥接不内置任何平台的数字。
+“平台自己什么时候压”由平台在 `profiles/agent-platforms/<id>/platform.yml` 的 `modelCatalog.compact.approxTokens` 申报；桥接只用它当阈值上限，默认阈值是桥接自己的通用档位，不读平台数字、也不为某个平台特调。
 
 压缩只把较早的历史换成摘要，桥接自己的记忆（群规则、话题、印象）不受影响；压缩后下一次唤醒会重新完整给黑话表、表情块和角色卡。
 

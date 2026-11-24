@@ -1875,6 +1875,17 @@ function noteSchedulingEvent(kind, fields = {}) {
   } catch {}
 }
 
+/**
+ * 一次唤醒请求只有两种命运：排进队列（`queue`）或被丢掉（`drop`）。
+ *
+ * 丢掉必须留痕：以前「静默 / 暂停 / 太旧 / 插件拦下」都只写一行日志，
+ * 事后没人能回答「用户那条 @ 到底有没有被看见」。台账里没有行 = 请求根本没发生，
+ * 有行而 `kind:'drop'` = 明确放弃了它，原因写在 `because`。
+ */
+function noteWakeDropped(key, because, detail = {}) {
+  noteSchedulingEvent('drop', { key: key ?? null, because, ...detail });
+}
+
 // 唤醒排队痕迹：只服务调度台账的归因（为什么没立刻叫、等了多久、这一批几条）。
 // 不参与任何投递判断 —— 台账缺字段只影响观测量，绝不影响「回不回」。
 const wakeQueueTrace = new Map();
@@ -16190,8 +16201,14 @@ async function main() {
   }
 
   function scheduleWakeV2(key, reason, promptOpts = {}) {
-    if (cfg.socialV2?.enabled === false) return;
-    if (socialV2.paused) return;
+    if (cfg.socialV2?.enabled === false) {
+      noteWakeDropped(key, 'disabled', { reason });
+      return;
+    }
+    if (socialV2.paused) {
+      noteWakeDropped(key, 'paused', { reason });
+      return;
+    }
     if (promptOpts.operator) getSocialV2State(key).pendingWakeOperator = true;
     // 排程不判准入：能不能真的开口由开启回合时的 openTurn 决定，这里只负责排。
     {
@@ -16204,6 +16221,7 @@ async function main() {
             getSocialV2State(key).manualSilenceMissedDirect = true;
           }
           log(`[wake] 手动静默（${stage}），不安排唤醒 ${key}（${reason}）`);
+          noteWakeDropped(key, 'silenced', { reason, stage });
           return;
         }
       }
@@ -16262,6 +16280,7 @@ async function main() {
       }
       log(`[wake] 会话繁忙，暂存唤醒原因 ${key}（${reason}@seq${busySeq}，原因=${busyReasonV2(key, st)}）`);
       noteWakeQueued(key, 'busy');
+      noteSchedulingEvent('queue', { key, because: 'busy', reason, seq: busySeq });
       return;
     }
     // 因合批窗口而等：台账也要能看见，否则「合批到底有没有发生」只能靠猜。
@@ -17118,6 +17137,7 @@ async function main() {
       appendSocialV2Message(key, sender, textContent, plainContent, quoteTargetIsSelf, event.message?.id ?? null, mediaList, senderId || null, mergeForwardIds(extractForwardIds(segments), quotedForwardIds), { ...(backfill ? { time: backfill.timeMs, backfill: true } : {}), ...(kind === 'group' && event.sender?.role ? { groupRole: event.sender.role } : {}), ...(direct ? { direct } : {}) });
       if (backfill?.tooOld) {
         appendActivity(`${key} 补收（太旧，只记下不唤醒）：${textContent.slice(0, 80)}`);
+        noteWakeDropped(key, 'backfill-too-old', { reason: 'backfill' });
         return;
       }
       // 群聊黑话学习素材：AI 自主提交之外，桥接仍自动提取高频陌生词
@@ -17843,9 +17863,14 @@ async function main() {
       },
       onDrop: (drop) => {
         // 未准入已经在 admit 里按原措辞记过（带 key 与来源），这里不重复刷屏。
-        if (drop.reason === INBOUND_DROP.NOT_ADMITTED) return;
+        // 但台账必须记：这四种是入站管线里唯一「真丢弃」的地方。
+        if (drop.reason === INBOUND_DROP.NOT_ADMITTED) {
+          noteWakeDropped(null, `inbound:${drop.reason}`, { platform: id });
+          return;
+        }
         const detail = Array.isArray(drop.errors) && drop.errors.length ? `：${drop.errors.join('；')}` : '';
         log(`⚠️ 入站事件已丢弃（${drop.reason}）${detail}`);
+        noteWakeDropped(drop.key ?? null, `inbound:${drop.reason}`, { platform: id, errors: Array.isArray(drop.errors) ? drop.errors.length : 0 });
       },
     });
     try {

@@ -370,6 +370,36 @@ await test('接线：环境唤醒只给一行摘要，有人直接找你才给�
   } finally { await directH.close(); }
 });
 
+await test('接线：被丢掉的唤醒必须在台账里留一行，不能只写日志', async () => {
+  const h = await bridgeHarness({ behavior: QUIET, config: QUIET_CONFIG });
+  try {
+    h.setMode('reserved2');
+    h.socialV2.paused = true;
+    h.scheduleWakeV2('qq:group:456', 'atMention');
+    h.socialV2.paused = false;
+    const rows = fs.readFileSync(path.join(h.temp, 'state', 'scheduling.jsonl'), 'utf8')
+      .split('\n').filter(Boolean).map((line) => JSON.parse(line));
+    const dropped = rows.filter((row) => row.kind === 'drop');
+    assert.equal(dropped.length, 1, '暂停期间那次唤醒要留下一条 drop 行');
+    assert.equal(dropped[0].because, 'paused');
+    assert.equal(dropped[0].key, 'qq:group:456');
+    assert.equal(dropped[0].reason, 'atMention', '原因要原样记下来，方便回答「那条 @ 去哪了」');
+  } finally { await h.close(); }
+
+  const busyH = await bridgeHarness({ behavior: QUIET, config: QUIET_CONFIG });
+  try {
+    busyH.setMode('reserved2');
+    busyH.getSocialV2State('qq:group:456');
+    busyH.pendingWakeKeys.add('qq:group:456');
+    busyH.scheduleWakeV2('qq:group:456', 'atMention');
+    const rows = fs.readFileSync(path.join(busyH.temp, 'state', 'scheduling.jsonl'), 'utf8')
+      .split('\n').filter(Boolean).map((line) => JSON.parse(line));
+    const queued = rows.filter((row) => row.kind === 'queue');
+    assert.equal(queued.length, 1, '回合在跑时要留下一条 queue 行');
+    assert.equal(queued[0].because, 'busy');
+  } finally { await busyH.close(); }
+});
+
 await test('接线：积压唤醒来由写进提示词，并允许不接话', async () => {  const h = await bridgeHarness({ behavior: QUIET, config: QUIET_CONFIG });
   try {
     h.setMode('reserved2');

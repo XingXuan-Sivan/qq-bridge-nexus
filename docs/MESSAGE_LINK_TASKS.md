@@ -64,7 +64,7 @@
 - [x] 超容量改 digest 唤醒：挤出缓冲的那段不再只有「N 条没看到」——`overflowDigestV2()` 从事件流里取开头一行折成摘要塞进快照（预算先扣正文，摘要最多 800 字），并把「事件流里还剩几条、其余已无留底」如实写进快照；`pendingWakePlanV2` 的 `overflowed` 分支改为按摘要补一次唤醒（`action:'digest'`），不再默默跳过。
 - [x] 快照分级：`buildWakeSnapshotV2(key, { tier })` 按档位给详略 —— `direct`（私聊 / @ / 引用 / 指名 / 托付）给全文，其余环境唤醒 `brief`：每条只留前 60 字 + 一行提示「本轮是环境唤醒，要全文用 `inbox_snapshot(since=…)` 读」；`wakeSnapshotBlock` 对 `brief` 快照显式标注，不去猜模型能不能看懂。
 - [x] 唤醒原因语义化：新增 `semanticWakeReason(reason)`（`src/scheduling/policy.mjs`），提示词只写 `direct|followup|resume|ambient` 四种；平台与调度内部原因名只进台账。`probe` 不在其中——真正的主动试探在 `src/session/pace.mjs` 的 `probeAfterMs → silenceEnded`，走时钟档。
-- [ ] 19 条「延后 / 暂存 / 丢弃」分支收敛为「排队 + deferred」两态：只保留「插件显式 drop」与「补收太旧」两种真丢弃，且都要写台账（清单见 SPEC 附录 A.6）。
+- [x] 19 条「延后 / 暂存 / 丢弃」分支收敛为两态：**排队**（进 `pendingWakeReasons` 有界队列，回合结束重放，台账写 `kind:'queue'` + `because:'busy'`）与**丢弃**（`noteWakeDropped(key, because)` 一律写 `kind:'drop'`，`because` 取 `disabled|paused|silenced|backfill-too-old|inbound:<INBOUND_DROP>`）。入站阶段的重复 / 空正文 / 未准入 / 映射失败统一由 `createInboundPipeline` 的 `onDrop` 一处记账，不再各写各的日志。
 - [x] `followup` 语义到位：唤醒原因、函数名（`scheduleFollowupV2`/`cancelFollowupV2`）、状态字段（`followupTimer`）、配置键（`socialV2.autoFollowupMs`）全部改名，`reasonOf` 里那条恒等映射删掉；定时器与参数来源仍是 `pacing`。
 - [x] 更新 `test-scheduling.mjs` / `test-silence-schedule.mjs` / `test-session-proactive.mjs` 里依赖 `pendingWakeBatch`、`pendingWakeReasons` 的断言（harness 现在也注入 `planDispatch`）。
 - [x] 拆掉旧的唤醒决策分支（旧合批算式），**不保留开关**。
@@ -198,7 +198,7 @@
 |---|---|---|---|---|---|
 | B0 | 字段已全部落盘，等 24h 观测窗口 | 2026-11-24 | | `verify:repo` 107/107；`test-turn-log` 5/5、`test-prompt-budget` 5/5、`test-prompt-blocks` 5/5、`test-session-lifecycle` 9/9、`test-token-usage` 全绿 | DEV-001/002/003 |
 | B1 | 影子双写已上线，等 24h 对账窗口 | 2026-11-24 | | `test-inbox` 7/7；`test-session-lifecycle` 9/9；`test-unified-inbound` 17/17；入站相关套件全绿 | DEV-004/005 |
-| B2 | 决策权已切到内核；窗口参数与 digest/快照分级未做 | 2026-11-24 | | `test-dispatcher` 7/7、`test-scheduler` 7/7、`test-silence-schedule` 4/4、`test-session-lifecycle` 9/9、`test-session-proactive` 6/6；影子 64/64 一致；`verify:repo` 107/107 | DEV-006/007 |
+| B2 | 六项全部落地（digest 唤醒 / 快照分级 / 两级窗口 / 语义原因 / 排队与丢弃两态 / followup 改名） | 2026-11-25 | | `test-audit` 157/157、`verify:repo` 113/113；`test-scheduling` 全绿、`test-dispatcher` 8/8 | DEV-006/007 |
 | B3 | 回合契约上线，等待面已删除 | 2026-11-24 | | `test-audit` 149/149、`verify:repo` 107/107；`wait_for_messages`/`preSleep`/`activeWaits`/`mark_read`/`set_wake_config` 在 `src/` 命中 0 | DEV-008/009/010 |
 | B4a | 工具面已收敛为三件套 | 2026-11-24 | 2026-11-24 | `test-audit` 151/151、`verify:repo` 107/107、`node --check` 通过 | DEV-011/012 |
 | B4b | 提示词模板化完成 | 2026-11-24 | 2026-11-24 | `test-audit` 152/152（串行）、`verify:repo` 107/107、`check-prompt-texts` 通过；实测 wake `chars=9272` | DEV-013 |

@@ -113,7 +113,7 @@ B0 落地的字段到 `promptChars` 为止；`outboxMs` 在 B6 加（Outbox 存�
 | 文件 | 行 | 新增字段 |
 |---|---|---|
 | `state/turn-log.jsonl` | 每回合一行 | 见 §3.3 |
-| `state/scheduling.jsonl` | 每次投递/延后 | `queuedBecause: busy\|ambient-budget\|null`、`queueMs`、`batchSize` |
+| `state/scheduling.jsonl` | 每次投递/延后/排队/丢弃 | 投递：`queuedBecause: busy\|ambient-budget\|null`、`queueMs`、`batchSize`；另两种 `kind`：`queue`（`because:'busy'`，进暂存队列）与 `drop`（`because: disabled\|paused\|silenced\|backfill-too-old\|inbound:<INBOUND_DROP>`，一次请求被明确放弃） |
 | `state/prompt-budget.jsonl` | 每次唤醒 | `sessionId`、`total`、`blocks:[{id,owner,slot,status,mode,chars}]`（含合成块 `core-snapshot`） |
 | `state/token-usage.jsonl` | 每 step 一行 | `turnId` |
 | `state/deferred-log.jsonl` | 每次 deferred | **未落地**：`deferred` 不写独立文件，定时器在内存（`st.deferredWake`），结局记在 `turn-log` 的 `terminal:'deferred'` |

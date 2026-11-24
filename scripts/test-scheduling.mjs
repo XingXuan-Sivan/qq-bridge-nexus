@@ -340,6 +340,34 @@ await test('接线：挤出缓冲的消息折成摘要进快照，模型至少�
   } finally { await h.close(); }
 });
 
+await test('接线：环境唤醒只给一行摘要，有人直接找你才给全文', async () => {
+  // 标记放在 60 字之后：环境唤醒的摘要必须截掉它，直接唤醒必须留着。
+  const long = `开头只有一句。${'细节'.repeat(30)}结尾标记只应出现在全文里。`;
+  // 一次投递就开一个回合，所以两次唤醒各用一个 harness（第二个会因「会话在跑」被暂存）。
+  const ambientH = await bridgeHarness({ behavior: QUIET, config: QUIET_CONFIG });
+  try {
+    ambientH.setMode('reserved2');
+    const st = ambientH.getSocialV2State('qq:group:456');
+    st.bootstrapSent = true;
+    st.unread.push({ seq: 21, time: Date.now(), userId: '9', sender: '群友甲', text: long, kind: 'message' });
+    await ambientH.sendWakePromptV2('qq:group:456', 'backlog');
+    const ambient = ambientH.calls.prompts[0].content.map((c) => String(c?.text ?? '')).join('\n');
+    assert.match(ambient, /本轮是环境唤醒/, '环境唤醒要说明这是摘要');
+    assert.ok(!ambient.includes('结尾标记只应出现在全文里'), '环境唤醒不该把整段正文塞进快照');
+  } finally { await ambientH.close(); }
+  const directH = await bridgeHarness({ behavior: QUIET, config: QUIET_CONFIG });
+  try {
+    directH.setMode('reserved2');
+    const st = directH.getSocialV2State('qq:group:456');
+    st.bootstrapSent = true;
+    st.unread.push({ seq: 22, time: Date.now(), userId: '9', sender: '群友甲', text: long, kind: 'message' });
+    await directH.sendWakePromptV2('qq:group:456', 'atMention');
+    const direct = directH.calls.prompts[0].content.map((c) => String(c?.text ?? '')).join('\n');
+    assert.ok(direct.includes('结尾标记只应出现在全文里'), '有人直接找你时必须给全文');
+    assert.ok(!direct.includes('本轮是环境唤醒'), '直接唤醒不该有摘要提示');
+  } finally { await directH.close(); }
+});
+
 await test('接线：积压唤醒来由写进提示词，并允许不接话', async () => {  const h = await bridgeHarness({ behavior: QUIET, config: QUIET_CONFIG });
   try {
     h.setMode('reserved2');

@@ -231,7 +231,7 @@ stats(): {chains: number, queued: number, failed: number}
 
 ### 5.2 回合内
 
-1. `open` → 组装快照（L0 规则 + L1 状态 + L2 事件 + 可选 L3）→ 推进 `deliveredSeq`。
+1. `open` → 组装快照（L0 规则 + L1 状态 + L2 事件 + 可选 L3）→ 推进 `deliveredSeq`。快照按档位给详略：`direct` 档给全文，其余档每条只留前 60 字并在快照头上写明「要全文用 `inbox_snapshot(since=…)` 读」——环境唤醒（积压、搭车、时钟）本来就不该把整段群聊塞进上下文。
 2. 模型可调 `inbox_snapshot`（≤ 2 次/回合，第 3 次拒绝并提示用当前快照）、`say`、`turn_finish`。
 3. 任何工具调用的 `maxBlockMs`（默认 5000）超限 → 记 `turn/tool-timeout`，工具返回失败但不终止回合。
 

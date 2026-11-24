@@ -62,7 +62,7 @@
 - [x] 切流量：`scheduleWakeV2` 的「何时叫」改为只问 `planDispatch`，旧的 `batchLimits + batchDelayMs` 内联算式、`noteDispatchShadow`/`comparePlan`/探测路由/两个影子脚本**同批删除**（不留开关、不留第二份窗口算法）。
 - [ ] 两级合批窗：`quiet` 与非 `maxWait`（参数来自 `policy`，新增 `quietAdaptive`）；窗口内追加并重置 quiet。
 - [x] 超容量改 digest 唤醒：挤出缓冲的那段不再只有「N 条没看到」——`overflowDigestV2()` 从事件流里取开头一行折成摘要塞进快照（预算先扣正文，摘要最多 800 字），并把「事件流里还剩几条、其余已无留底」如实写进快照；`pendingWakePlanV2` 的 `overflowed` 分支改为按摘要补一次唤醒（`action:'digest'`），不再默默跳过。
-- [ ] 快照分级：direct 全文 / ambient 一行摘要 + 未读数 + 展开入口。
+- [x] 快照分级：`buildWakeSnapshotV2(key, { tier })` 按档位给详略 —— `direct`（私聊 / @ / 引用 / 指名 / 托付）给全文，其余环境唤醒 `brief`：每条只留前 60 字 + 一行提示「本轮是环境唤醒，要全文用 `inbox_snapshot(since=…)` 读」；`wakeSnapshotBlock` 对 `brief` 快照显式标注，不去猜模型能不能看懂。
 - [ ] 唤醒原因语义化：`direct|ambient|resume|followup|probe`（平台内部原因映射为这五种，出核心后不复现平台词）。
 - [ ] 19 条「延后 / 暂存 / 丢弃」分支收敛为「排队 + deferred」两态：只保留「插件显式 drop」与「补收太旧」两种真丢弃，且都要写台账（清单见 SPEC 附录 A.6）。
 - [x] `followup` 语义到位：唤醒原因、函数名（`scheduleFollowupV2`/`cancelFollowupV2`）、状态字段（`followupTimer`）、配置键（`socialV2.autoFollowupMs`）全部改名，`reasonOf` 里那条恒等映射删掉；定时器与参数来源仍是 `pacing`。

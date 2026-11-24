@@ -14498,7 +14498,7 @@ async function main() {
       // 管理员托付在这次最终构建里已经写进提示词，取走，避免下次唤醒重复交代。
       ownerRelayStore.take(key);
       scheduledNotes.take(key);
-      wakeSnapshot = buildWakeSnapshotV2(key);
+      wakeSnapshot = buildWakeSnapshotV2(key, { tier: opts.wakeReason ? tierOf(opts.wakeReason) : 'direct' });
       if (wakeSnapshot) {
         // 快照也是注入块（core-snapshot）：正文在块里，拼接仍走注册表。
         const snapshotBlock = corePromptBlocks.renderBlockSync('core-snapshot', { snapshot: wakeSnapshot, promptVars: wakeCtx?.promptVars });
@@ -15426,10 +15426,26 @@ async function main() {
     };
   }
 
-  function buildWakeSnapshotV2(key) {
+  // 一行摘要：只留「谁、说了什么开头」，其余交给 snapshot(since=…) 现取。
+  const SNAPSHOT_BRIEF_CHARS = 60;
+  function briefModelMessage(msg) {
+    const compact = compactModelMessage(msg);
+    const clip = (text) => {
+      const value = String(text ?? '');
+      return value.length > SNAPSHOT_BRIEF_CHARS ? `${value.slice(0, SNAPSHOT_BRIEF_CHARS)}…` : value;
+    };
+    const body = (compact.body ?? []).map((segment) => (segment.type === 'text' ? { ...segment, text: clip(segment.text) } : segment));
+    // 正文有两个去处：`text` 是模型读的那份，`body` 是结构化分段，两边都要截。
+    return { ...compact, text: clip(compact.text), body };
+  }
+
+  function buildWakeSnapshotV2(key, { tier = 'direct' } = {}) {
     const context = cfg.socialV2?.context ?? {};
     if (context.inlineWakeMessages === false || !v2ToolEnabled('inboxSnapshot')) return null;
     const st = getSocialV2State(key);
+    // 档位决定详略：有人直接找你就给全文；环境唤醒（ambient）只给一行摘要，
+    // 免得「群里有 40 条没读」把每轮都撑成全文快照。
+    const brief = tier !== 'direct';
     const settings = wakeInjectSettings();
     const bounded = (name, fallback) => {
       const [min, max] = WAKE_INJECT_BOUNDS[name];
@@ -15446,11 +15462,12 @@ async function main() {
       includedUnreadCount: 0,
       readThroughSeq: readThroughSeqV2(st),
       partial: st.unread.length > 0,
+      brief,
     };
-    const packet = { messages: [], recent: [], unreadCount: st.unread.length, includedUnreadCount: 0, readThroughSeq: readThroughSeqV2(st), partial: st.unread.length > 0 };
+    const packet = { messages: [], recent: [], unreadCount: st.unread.length, includedUnreadCount: 0, readThroughSeq: readThroughSeqV2(st), partial: st.unread.length > 0, brief };
     const tryAdd = (field, msg) => {
       const previousThrough = packet.readThroughSeq;
-      packet[field].push(compactModelMessage(msg));
+      packet[field].push(brief ? briefModelMessage(msg) : compactModelMessage(msg));
       packet.includedUnreadCount = packet.messages.length;
       packet.readThroughSeq = readThroughSeqV2(st, [...packet.messages, ...packet.recent]);
       packet.partial = packet.messages.length < st.unread.length;
@@ -15640,7 +15657,9 @@ async function main() {
     if (snapshot.messages.length === 0 && (snapshot.recent?.length ?? 0) === 0) {
       return `${folded}【本次消息快照】未读 ${snapshot.unreadCount} 条本次未内联；partial=true 时用 ${snapshotName}(since=${snapshot.readThroughSeq}) 读取。${readTail}`;
     }
-    return `${folded}【本次消息快照】\n${JSON.stringify({ messages: snapshot.messages, recent: snapshot.recent, unreadCount: snapshot.unreadCount, includedUnreadCount: snapshot.includedUnreadCount, readThroughSeq: snapshot.readThroughSeq, partial: snapshot.partial })}\n以上消息已提供，无需重复查询；partial=true 时用 ${snapshotName}(since=readThroughSeq) 继续读取。先处理当前消息。${readTail}`;
+    // 环境唤醒只给一行摘要：说清「这是摘要」，并给出取全文的入口。
+    const briefHint = snapshot.brief ? `本轮是环境唤醒，消息只给开头一行；要全文用 ${snapshotName}(since=${snapshot.readThroughSeq}) 读。` : '';
+    return `${folded}【本次消息快照】${briefHint}\n${JSON.stringify({ messages: snapshot.messages, recent: snapshot.recent, unreadCount: snapshot.unreadCount, includedUnreadCount: snapshot.includedUnreadCount, readThroughSeq: snapshot.readThroughSeq, partial: snapshot.partial })}\n以上消息已提供，无需重复查询；partial=true 时用 ${snapshotName}(since=readThroughSeq) 继续读取。先处理当前消息。${readTail}`;
   }
 
   /**

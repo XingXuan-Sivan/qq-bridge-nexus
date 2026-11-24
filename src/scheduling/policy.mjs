@@ -106,3 +106,21 @@ export function resolveSchedulingPolicy(wake = {}, defaults = DEFAULT_POLICY) {
 export function batchLimits(policy, tier) {
   return tier === 'direct' ? policy.batching.direct : policy.batching.ambient;
 }
+
+/**
+ * 唤醒原因 → 模型看得懂的那一层语义。
+ *
+ * 提示词不该出现 `atMention` / `backlog` 这类平台或调度内部的名字：它们每天都在变，
+ * 模型也读不出「有人在等我」这层意思。对外只有四种：
+ *   · `direct`   有人直接找它（私聊、@、引用、指名、托付）
+ *   · `followup` 上一轮说完话后的收尾回看，没人叫它
+ *   · `resume`   它自己约的「稍后再看」到点了
+ *   · `ambient`  其余环境唤醒（积压、搭车、时钟、成员变化…）
+ */
+export function semanticWakeReason(reason) {
+  const base = String(reason ?? '').split(':')[0];
+  if (DIRECT_WAKE_REASONS.has(base)) return 'direct';
+  if (base === 'followup') return 'followup';
+  if (base === 'resume') return 'resume';
+  return 'ambient';
+}

@@ -63,7 +63,7 @@
 - [x] 两级合批窗：`quiet` 与 `maxWait` 各自计时 —— `quietMs` 从批内最后一条入站算起（追加重置），`maxWaitMs` 从批首算起（绝对上限），谁先到听谁的；参数从 `policy.batching[tier].{quietMs,maxWaitMs}` 取（配置键 `directQuietMs` / `ambientQuietMs`），`adaptiveDebounce:false` 仍等价于等满上限。
 - [x] 超容量改 digest 唤醒：挤出缓冲的那段不再只有「N 条没看到」——`overflowDigestV2()` 从事件流里取开头一行折成摘要塞进快照（预算先扣正文，摘要最多 800 字），并把「事件流里还剩几条、其余已无留底」如实写进快照；`pendingWakePlanV2` 的 `overflowed` 分支改为按摘要补一次唤醒（`action:'digest'`），不再默默跳过。
 - [x] 快照分级：`buildWakeSnapshotV2(key, { tier })` 按档位给详略 —— `direct`（私聊 / @ / 引用 / 指名 / 托付）给全文，其余环境唤醒 `brief`：每条只留前 60 字 + 一行提示「本轮是环境唤醒，要全文用 `inbox_snapshot(since=…)` 读」；`wakeSnapshotBlock` 对 `brief` 快照显式标注，不去猜模型能不能看懂。
-- [ ] 唤醒原因语义化：`direct|ambient|resume|followup|probe`（平台内部原因映射为这五种，出核心后不复现平台词）。
+- [x] 唤醒原因语义化：新增 `semanticWakeReason(reason)`（`src/scheduling/policy.mjs`），提示词只写 `direct|followup|resume|ambient` 四种；平台与调度内部原因名只进台账。`probe` 不在其中——真正的主动试探在 `src/session/pace.mjs` 的 `probeAfterMs → silenceEnded`，走时钟档。
 - [ ] 19 条「延后 / 暂存 / 丢弃」分支收敛为「排队 + deferred」两态：只保留「插件显式 drop」与「补收太旧」两种真丢弃，且都要写台账（清单见 SPEC 附录 A.6）。
 - [x] `followup` 语义到位：唤醒原因、函数名（`scheduleFollowupV2`/`cancelFollowupV2`）、状态字段（`followupTimer`）、配置键（`socialV2.autoFollowupMs`）全部改名，`reasonOf` 里那条恒等映射删掉；定时器与参数来源仍是 `pacing`。
 - [x] 更新 `test-scheduling.mjs` / `test-silence-schedule.mjs` / `test-session-proactive.mjs` 里依赖 `pendingWakeBatch`、`pendingWakeReasons` 的断言（harness 现在也注入 `planDispatch`）。

@@ -93,6 +93,19 @@
 
 合法取值登记在 `DISPATCH_REASONS = ['direct','ambient','resume','followup']`；`DISPATCH_QUEUE_REASONS = ['busy','batch','paused','silenced']`。`followup` 由时钟类唤醒 `followup` 自带（见 §7），不在 `reasonOf` 里推导。
 
+### 4.4 写进提示词的那一层语义
+
+台账记的是内部原因（`atMention` / `backlog` / `poke` …），提示词只写模型用得上的四类，由 `semanticWakeReason(reason)` 映射：
+
+| 语义 | 来自哪些原因 | 模型该做的那件事 |
+| --- | --- | --- |
+| `direct` | `private` / `atMention` / `nameMention` / `question` / `poke` / `speaker` / `ownerRelay` | 有人在等它，认真回 |
+| `followup` | `followup` | 刚说完话，回头看一眼要不要补 |
+| `resume` | `resume` | 它自己约的「稍后再看」到点了 |
+| `ambient` | 其余（积压、搭车、时钟、成员变化…） | 环境热闹，看情况参与 |
+
+名字不再随平台或调度实现漂移：内部原因改名只影响台账与排障，不会改动模型看到的那句话。
+
 ## 5 合批窗口
 
 窗口由 `windowOf({ policy, tier, now, batch })` 算出，`batchDelayMs` 落公式：

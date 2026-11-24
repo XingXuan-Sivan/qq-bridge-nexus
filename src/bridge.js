@@ -201,7 +201,7 @@ import { migrateAccessModel, summarizeAccessConfig } from './session/access-migr
 import { tighterTier } from './scheduling/batching.mjs';
 import { createPacingState, normalizePacingState, takeToken, refundToken, pacingSnapshot } from './scheduling/pacing.mjs';
 import { classifyPendingWake, clearAcknowledgedOverflow, noteOverflow } from './scheduling/cursor.mjs';
-import { resolveSchedulingPolicy, tierOf } from './scheduling/policy.mjs';
+import { resolveSchedulingPolicy, tierOf, semanticWakeReason } from './scheduling/policy.mjs';
 // 多管理员名单与能力判定（纯函数；owner 独占项不放进 ADMIN_CAPS）。
 import { actorForAddress, addressKey, normalizeAdmins, normalizeOwner } from './admin/admins.mjs';
 // 会话档案目录与「损坏后不覆盖」不变量（SESSION_SUBSYSTEM.md §3），见模块头。
@@ -15672,15 +15672,15 @@ async function main() {
    * 唤醒原因 → 数据。
    *
    * 提示词里只说「为什么醒了」这一件事，不再为每种原因写一段话术：话术一多，
-   * 模型会开始复述原因，而不是去做这一轮该做的事。原因本身、以及它是不是有人点名，
-   * 才是决定要不要开口的两个事实。
+   * 模型会开始复述原因，而不是去做这一轮该做的事。模型只需要知道两件事：
+   * 是不是有人直接找它（`direct`），以及这次是「人来了」「环境热闹」「约定到点」
+   * 中的哪一种。平台侧的原因名（atMention / backlog / poke…）只进台账，不进提示词。
    */
   function wakePromptData(key, reason) {
-    const base = String(reason ?? '').split(':')[0];
     return {
-      reason: String(reason ?? ''),
+      reason: semanticWakeReason(reason),
       batch: getSocialV2State(key)?.unread?.length ?? 0,
-      directed: DIRECT_WAKE_REASONS.has(base),
+      directed: DIRECT_WAKE_REASONS.has(String(reason ?? '').split(':')[0]),
     };
   }
 

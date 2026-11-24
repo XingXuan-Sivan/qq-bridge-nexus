@@ -159,7 +159,7 @@ await test('R4 timeout/followup 类暂存唤醒按定时器语义补发', async 
     assert.equal(h.calls.prompts.length, 1, '到期的有限潜水必须补发一次 timeout 唤醒');
     const text = h.calls.prompts[0].content.map((c) => String(c?.text ?? '')).join('\n');
     // 补发的那次唤醒，原因要如实写进提示词（timeout 而不是被合批成别的说法）。
-    assert.match(text, /唤醒原因：timeout/);
+    assert.match(text, /唤醒原因：ambient/);
 
     // 只剩消息类且已标读 → 仍然按消息语义跳过
     st.pendingWakeReasons = [{ reason: 'atMention', seq: 1 }];

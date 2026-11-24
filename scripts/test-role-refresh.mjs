@@ -147,7 +147,7 @@ test('③「立即」：只唤醒还没读到新卡的会话；主动层暂停�
     // 换卡唤醒来由写进提示词；「别为换卡专门发言」由通用的收尾段兜住（被叫醒不等于必须说话），
     // 「别提换卡」由卡块自己说 —— 不再为某一种原因单独写一段话术。
     const refreshWake = h.buildWakePromptV2(GROUP_KEY, 'roleRefresh');
-    assert.match(refreshWake, /唤醒原因：roleRefresh/, '换卡唤醒的原因要进提示词');
+    assert.match(refreshWake, /唤醒原因：ambient/, '换卡唤醒按语义层报环境唤醒');
     assert.match(refreshWake, /不要在聊天里提起换卡这件事/, '卡块交代了别提换卡');
     assert.match(refreshWake, /被叫醒不等于必须说话/, '通用收尾段允许这次不说话');
     clearTimeout(st.pendingWakeTimer); st.pendingWakeTimer = null; st.pendingWakeReason = null;

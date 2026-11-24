@@ -120,9 +120,33 @@ test('工具一直在动就只推静默计时；彻底不动 45 秒按超时结�
   assert.equal(h.settled[0].via, 'inactivity');
 });
 
-test('总上限与活动无关：到点就结账，记成 deadline 超时', () => {
+test('工具还没回来时不按 45 秒判死：窗口放宽到 120 秒，回来了再收回', () => {
   const h = harness();
   h.turns.open('k', {});
+  h.turns.setToolPending('k', true);
+  // 一条 pwsh 跑两分钟是正常的：40 秒、100 秒都不该结账
+  h.clock.advance(40_000);
+  assert.equal(h.settled.length, 0, '工具在飞时不能被 45 秒空闲窗口收掉');
+  h.clock.advance(60_000);
+  assert.equal(h.settled.length, 0, '100 秒仍在工具窗口内');
+  h.clock.advance(25_000);
+  assert.equal(h.settled.length, 1, '超过 120 秒才算真的没动静');
+  assert.equal(h.settled[0].via, 'inactivity');
+
+  // 工具回来后窗口恢复 45 秒
+  const g = harness();
+  g.turns.open('k', {});
+  g.turns.setToolPending('k', true);
+  g.clock.advance(30_000);
+  g.turns.setToolPending('k', false);
+  g.clock.advance(44_000);
+  assert.equal(g.settled.length, 0);
+  g.clock.advance(1_500);
+  assert.equal(g.settled.length, 1, '工具结束后回到普通空闲窗口');
+});
+
+test('总上限与活动无关：到点就结账，记成 deadline 超时', () => {
+  const h = harness();  h.turns.open('k', {});
   for (let i = 0; i < 20; i += 1) {
     h.clock.advance(20_000);
     h.turns.touch('k');

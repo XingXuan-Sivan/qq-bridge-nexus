@@ -15276,7 +15276,13 @@ async function main() {
 
   function appendToolLog(entry) {
     // 有工具在动说明回合还活着：把「静默太久」的计时往后推（没有回合时是空操作）。
-    if (entry?.key) turns.touch(entry.key);
+    // 起止两行都要推，并且要让回合知道「手上还有没有没回来的工具」——
+    // 一条 `pwsh` 跑两分钟是正常的，不能拿 45 秒的空闲窗口把它判死。
+    if (entry?.key) {
+      const running = !Object.hasOwn(entry, 'ok');
+      turns.setToolPending(entry.key, running);
+      turns.touch(entry.key);
+    }
     try {
       const safeEntry = { ...entry };
       if (typeof safeEntry.error === 'string') safeEntry.error = redactSensitiveText(safeEntry.error);

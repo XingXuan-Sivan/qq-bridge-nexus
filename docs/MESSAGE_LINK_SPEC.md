@@ -241,7 +241,9 @@ stats(): {chains: number, queued: number, failed: number}
 |---|---|---|
 | ① 显式 | `turn_finish` | 按声明执行（silent / deferred / failed），推进 `readThroughSeq` |
 | ② 回合结束 | 观测 `turn/end` | 已交付 → `replied`；未交付 → `unknown`（不推进游标，按 direct 再唤醒一次，限一次） |
-| ③ 无活动/超时 | 45s 无工具活动，或总时长 > 300s | 同 ②，并记 `turn/timeout` |
+| ③ 无活动/超时 | 空闲 45s（有工具在飞时 120s），或总时长 > 300s | 同 ②，并记 `turn/timeout` |
+
+③ 的两档窗口是刻意的：一条 `pwsh` 跑一两分钟、一次大文件上传、一次慢查询都属于正常回合，用同一个 45 秒窗口去卡会把「工具还在跑」误判成「回合死了」，模型随后交回的去向就会撞上「没有在途回合」（409），这一轮说的话也白说。工具起止事件（`tool/start` 置位、`tool/end` 清位）负责在 45s / 120s 之间切换，硬上限 300s 不受影响。
 
 ### 5.4 deferred
 

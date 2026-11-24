@@ -18,6 +18,14 @@ export const TURN_SETTLED_TERMINALS = Object.freeze(['replied', 'silent', 'defer
 /** 工具活动停止多久算「模型已经不知道自己在干嘛」。 */
 export const TURN_INACTIVITY_MS = 45_000;
 
+/**
+ * 有工具在飞的时候，静默窗口放宽到多久。
+ *
+ * 一条 `pwsh` 跑一百秒、一次大文件上传、一次慢查询都是正常的；用 45 秒去卡它，
+ * 会把「工具还在跑」误判成「回合死了」，于是模型稍后交回来的去向会撞上「没有在途回合」。
+ */
+export const TURN_TOOL_INACTIVITY_MS = 120_000;
+
 /** 单个回合的硬上限：超过就结账，避免一个回合挂死整条链路。 */
 export const TURN_MAX_MS = 300_000;
 
@@ -67,6 +75,7 @@ export function createTurns({
   setTimeout: setTimer = (fn, ms) => setTimeout(fn, ms),
   clearTimeout: clearTimer = (handle) => clearTimeout(handle),
   inactivityMs = TURN_INACTIVITY_MS,
+  toolInactivityMs = TURN_TOOL_INACTIVITY_MS,
   maxMs = TURN_MAX_MS,
   deferredMaxMs = DEFERRED_MAX_MS,
   onSettle = null,
@@ -125,11 +134,8 @@ export function createTurns({
   }
 
   function arm(turn) {
-    const inactive = Math.max(1000, inactivityMs);
-    turn.inactivityTimer = setTimer(() => {
-      settle(turn.key, { terminal: 'timeout', via: 'inactivity' });
-    }, inactive);
-    turn.inactivityTimer?.unref?.();
+    turn.inactivityTimer = null;
+    rearmInactivity(turn);
     const remaining = Math.max(1000, turn.deadlineAt - now());
     turn.deadlineTimer = setTimer(() => {
       settle(turn.key, { terminal: 'timeout', via: 'deadline' });
@@ -153,6 +159,7 @@ export function createTurns({
       openedAt,
       lastActivityAt: openedAt,
       deadlineAt: openedAt + Math.max(1000, maxMs),
+      toolPending: false,
       inactivityTimer: null,
       deadlineTimer: null,
     };
@@ -162,19 +169,42 @@ export function createTurns({
   }
 
   /** 有工具在动：把「静默太久」的计时往后推，但硬上限不动。 */
-  function touch(key) {
-    const turn = active.get(key);
-    if (!turn) return false;
-    turn.lastActivityAt = now();
+  function rearmInactivity(turn) {
     if (turn.inactivityTimer) {
       clearTimer(turn.inactivityTimer);
       turn.inactivityTimer = null;
     }
-    const inactive = Math.max(1000, inactivityMs);
+    // 工具没回来的时候给更长的窗口：一条 `pwsh` / 大文件上传跑上两分钟是正常的，
+    // 用 45 秒的静默窗口去卡它，等于把「工具还在跑」误判成「回合死了」。
+    const base = turn.toolPending ? toolInactivityMs : inactivityMs;
     turn.inactivityTimer = setTimer(() => {
-      settle(key, { terminal: 'timeout', via: 'inactivity' });
-    }, inactive);
+      settle(turn.key, { terminal: 'timeout', via: 'inactivity' });
+    }, Math.max(1000, base));
     turn.inactivityTimer?.unref?.();
+  }
+
+  function touch(key) {
+    const turn = active.get(key);
+    if (!turn) return false;
+    turn.lastActivityAt = now();
+    rearmInactivity(turn);
+    return true;
+  }
+
+  /**
+   * 标记「这个回合手上有没有还没返回的工具」。
+   *
+   * 工具在飞的时候不换窗口，`touch` 会被随后的工具事件反复推后；
+   * 这里只负责在「工具刚开始」和「工具刚结束」这两个时刻改窗口长度。
+   */
+  function setToolPending(key, pending) {
+    const turn = active.get(key);
+    if (!turn) return false;
+    const next = pending === true;
+    if (turn.toolPending === next) return true;
+    turn.toolPending = next;
+    turn.lastActivityAt = now();
+    rearmInactivity(turn);
     return true;
   }
 
@@ -230,5 +260,5 @@ export function createTurns({
     }
   }
 
-  return { open, touch, finish, settleByEvent, settle, get, sweep, dispose, activeCount: () => active.size };
+  return { open, touch, setToolPending, finish, settleByEvent, settle, get, sweep, dispose, activeCount: () => active.size };
 }

@@ -264,7 +264,7 @@ platform.yml 缺项 → 内核 DEFAULT_BEHAVIOR
 
 - 会话只有两个入口：平台 `platform.yml` 的 `behavior` 段（平台默认）与会话档案里的 `behavior` 覆盖对象。没有全局默认，也没有行为档案列表。
 - 覆盖对象只存写了的字段；缺项或 `null` 表示取上一层，空对象等同没有覆盖。不存整份快照，否则平台后续调整会被会话冻住。
-- 语感提示词与行为分开存放：`profiles/platforms/<平台>/behavior.md`（+ `behavior.default.md`），与 `prompt.md` 同级、热读；会话级覆盖可以写 `behavior.prompt`。
+- 语感提示词与行为分开存放：`profiles/platforms/<平台>/style.md`（+ `style.default.md`）管语感与策略，`mechanics.md` 管平台事实；两份都热读，会话级覆盖可以写 `behavior.prompt`。
 - 行为变了会改变预设、提示词结构、记忆块与模型默认值，必须进入执行指纹（见 5.3）；权限条目变化不重建会话，只即时下发。
 
 ### 5.2 预设与模型

@@ -126,7 +126,7 @@ node scripts/test-unified-segments.mjs   # 段类型或降级表改动后
 node scripts/test-transport-plugin.mjs   # 出站报文/transport 路由改动后
 node scripts/test-qq-inbound.mjs         # 入站报文翻译/connect 改动后（QQ 参考实现）
 node scripts/test-unified-inbound.mjs    # 入站管线四步顺序/丢弃原因改动后
-node scripts/test-platform-prompt.mjs     # 平台话术（prompt.md 分段）改动后
+node scripts/test-platform-prompt.mjs     # 平台档案（`mechanics.md` 分段）改动后
 node scripts/test-behavior.mjs            # platform.yml 的 behavior 段 / 扁平值契约改动后
 node scripts/test-onebot-send-call.mjs   # 发送调用构造改动后
 node scripts/test-user-actions.mjs       # 动作词表 / actionHandler 回调改动后

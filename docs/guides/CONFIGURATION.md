@@ -1,6 +1,6 @@
 # 配置说明（v0.3.0 起新增的字段）
 
-> **0.4.2 口径**：行为预设层已整层删除（档案列表、克隆、`usedBy`、备份目录、条目级 `defaultBehavior` 都不存在了）。平台行为由 `profiles/platforms/<平台>/platform.yml` 的 `behavior` 段与同目录的 `behavior.md` 决定，没有全局默认方案；旧 `social-v1` / `social-v2` / `access` 页面已下线。本文只描述**当前版本**的字段。
+> **0.4.2 口径**：行为预设层已整层删除（档案列表、克隆、`usedBy`、备份目录、条目级 `defaultBehavior` 都不存在了）。平台行为由 `profiles/platforms/<平台>/platform.yml` 的 `behavior` 段与同目录的 `style.md`（语感）决定，机制说明在 `mechanics.md`；没有全局默认方案；旧 `social-v1` / `social-v2` / `access` 页面已下线。本文只描述**当前版本**的字段。
 
 原版字段（`allow/deny`、`social*`、`slang` 等）的说明见 [../../README.md](../../README.md)「安装与配置」，含义未变。
 
@@ -48,7 +48,7 @@ Agent 侧可以同时存多条平台的配置：`agents` 里每条都有自己�
 | `enabled` | `true` | 条目级开关。`false` 的实例启动时直接跳过装配（不连接、不收消息），控制台标「已停用」 |
 | `account` | `""` | 账号名；空串 = 该平台的默认账号，会话 key 里也就不带 `@` 段 |
 
-- **没有 `defaultBehavior`**：平台行为由 `profiles/platforms/<id>/platform.yml` 的 `behavior` 段与 `behavior.md` 决定，会话只在档案里写覆盖（`behavior` 对象），没有全局默认方案。旧键写到 `config.json` 里不会被读，写口也会拒绝。
+- **没有 `defaultBehavior`**：平台行为由 `profiles/platforms/<id>/platform.yml` 的 `behavior` 段与 `style.md` 决定，会话只在档案里写覆盖（`behavior` 对象），没有全局默认方案。旧键写到 `config.json` 里不会被读，写口也会拒绝。
 - **`enabled` 不是平台的选项**：它不进 `transport` / `options`，也不在 `configSchema` 里 —— 控制台把它排在
   配置表单首位，保存时与平台字段一起提交；校验只针对平台字段，所以配置本身不合规时也能先把实例停掉。
 - **翻开关要重启**：装配只发生在启动期，改 `enabled` 不会断开已经连上的实例，写口固定回 `requiresRestart: true`。

@@ -38,7 +38,7 @@ const MANUAL_SILENCE_MODE = `<div class="field-checklist" id="manualSilenceMode"
 
 const MANUAL_SILENCE_STAGES = [
   { value: 'passive', label: '被动行为', desc: '群友发消息、@、私聊触发的唤醒与回复。' },
-  { value: 'proactive', label: '主动行为', desc: '主动冒泡、潜水超时、回复检查等无人触发的唤醒。' },
+  { value: 'proactive', label: '主动行为', desc: '主动冒泡、潜水超时、回合收尾回看等无人触发的唤醒。' },
   { value: 'scheduledAi', label: '定时任务·叫 AI 来说', desc: '到点唤醒 AI 生成内容；固定文字不受这一项影响。' },
   { value: 'scheduledText', label: '定时任务·固定文字', desc: '到点直接发送的预写文字，不经过 AI；与「叫 AI 来说」共用管理员开关和 owner 豁免。' },
   { value: 'pluginTasks', label: '插件任务', desc: '插件自行注册并执行的定时任务。' },

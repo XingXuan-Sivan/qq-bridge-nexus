@@ -516,7 +516,7 @@ stats(): {chains: number, queued: number, failed: number}
 | `src/scheduling/policy.mjs:9`、`:16`、`:24-29`、`:35-48`、`:106-108` | 原因集合、`tierOf`、`DEFAULT_POLICY`、`batchLimits` | 删 wait 相关；增 `quiet` 自适应与 `deferred` 参数 |
 | `src/scheduling/pacing.mjs:68-103` | `takeToken` / `refundToken` 双桶 | 保留 |
 | `src/bridge.js:15935-16083` | `sendWakePromptV2`：静默闸门 → roleRefresh 跳过 → 忙则暂存 → 预算 → 清定时器 → `deliverPrompt` → 失败退 token | 静默/预算/忙判定移入 Dispatcher；`preSleep*` 全删 |
-| `src/bridge.js:16092-16112` | `scheduleReplyCheckV2`（30s、问号 ×1.5、15s 内自发 ≥3 ×1.3） | 保留，语义改为 `followup`（自己刚说过话回来看看），参数走 `pacing` |
+| `src/bridge.js:15990-16008` | `scheduleFollowupV2`（30s、问号 ×1.5、15s 内自发 ≥3 ×1.3） | 保留，`reason` 就是 `followup`（自己刚说过话回来看看），参数走 `pacing` |
 | `src/bridge.js:16145-16166`、`:3761` | `isConversationBusyV2` + `TURN_BUSY_LEASE_MS`（15 分钟） | 改读 Turn 状态 |
 | `src/bridge.js:13432-13465` | backlog 计数与 `fireBacklogWakeV2` | 归 Dispatcher 的 `backlog` 规则 |
 | `src/bridge.js:13467-13490`、`:13577-13591`、`:16437-16477` | 潜水配置、`ensureWakeableV2`、睡眠定时器 | 保留睡眠租约，删 `preSleepWait` 相关判定 |

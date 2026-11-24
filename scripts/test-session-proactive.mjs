@@ -90,7 +90,7 @@ test('④ 投递点签发许可，出站只认许可；排程与投递不再各�
   const scheduleCode = schedule.split('\n').filter((line) => !line.trim().startsWith('//')).join('\n');
   assert.equal(/if \(!canEverRun\(|if \(!canStartUnprompted\(|wakeAccessAxis|openTurn\(/.test(scheduleCode), false, '排程不判准入，避免两套判据');
   // sendWakePromptV2 不再拆 Impl（单管道只剩一层），锚点改到函数本身，范围到下一个函数之前。
-  const impl = sliceBetween('async function sendWakePromptV2(key, reason, promptOpts = {}) {', 'function cancelReplyCheckV2(key)');
+  const impl = sliceBetween('async function sendWakePromptV2(key, reason, promptOpts = {}) {', 'function cancelFollowupV2(key)');
   const implCode = impl.split('\n').filter((line) => !line.trim().startsWith('//')).join('\n');
   assert.equal(/if \(!canEverRun\(|if \(!canStartUnprompted\(|wakeAccessAxis/.test(implCode), false, '投递函数自身不再判准入');
 });
@@ -98,8 +98,8 @@ test('④ 投递点签发许可，出站只认许可；排程与投递不再各�
 test('⑤ 名单变化立刻作废在途许可，并重排主动机会', () => {
   const resched = sliceBetween('function rescheduleWakeTimersAfterAccessChange(', 'function clearSocialV2Timers(');
   assert.match(resched, /bumpGeneration\(\)/, '在途许可必须立刻作废');
-  assert.match(resched, /cancelReplyCheckV2\(key\)/);
-  assert.match(resched, /cancelReplyCheckV2\(key\)/);
+  assert.match(resched, /cancelFollowupV2\(key\)/);
+  assert.match(resched, /cancelFollowupV2\(key\)/);
   assert.match(resched, /setupSleepTimerV2\(key\)/);
   assert.match(BRIDGE, /if \(accessChanged\) rescheduleWakeTimersAfterAccessChange\(\);/, '会话详情改名单后也要重排');
 });

@@ -8,7 +8,7 @@
 //   mode: 'full'（完全静默）| 'sendOnly'（只静默发送，AI 仍可被唤醒思考）
 //   stages: 哪些环节受静默影响。true = 该环节被静默；false = 该环节照常。
 //     passive       被动行为：群/好友消息触发的唤醒与回复
-//     proactive     主动行为：主动冒泡、回复检查、潜水超时等
+//     proactive     主动行为：主动冒泡、回合收尾回看、潜水超时等
 //     scheduledAi   定时任务「叫 AI 来说」
 //     scheduledText 定时任务「固定文字」
 //     pluginTasks   插件注册的任务类型
@@ -151,7 +151,7 @@ export function silenceAllowsSend(silent, audience = 'other', hasPass = false) {
 export function manualSilenceStageForReason(reason) {
   const base = String(reason ?? '').split(':')[0];
   if (base === 'scheduled') return 'scheduledAi';
-  if (['timeout', 'replyCheck', 'idle', 'roleRefresh'].includes(base)) return 'proactive';
+  if (['timeout', 'followup', 'idle', 'roleRefresh'].includes(base)) return 'proactive';
   return 'passive';
 }
 

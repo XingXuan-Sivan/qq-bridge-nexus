@@ -78,7 +78,7 @@
 
    必须重启 DSH（或让 DSH 重新加载 profile），新 preset 和 MCP 工具才会生效。
 
-   > 会话没有单独的「模式」开关：怎么说话由会话档案里的 `behavior` 覆盖 → 平台 `platform.yml` 的 `behavior` 段 → 内核 `DEFAULT_BEHAVIOR` 决定。要换手感就改平台的行为段（或平台目录里的 `behavior.md`），需要单个会话例外时在会话档案里写覆盖；没有 `engine`、也没有 `reserved` / `reserved2` 这类模式名。
+   > 会话没有单独的「模式」开关：怎么说话由会话档案里的 `behavior` 覆盖 → 平台 `platform.yml` 的 `behavior` 段 → 内核 `DEFAULT_BEHAVIOR` 决定。要换手感就改平台的行为段（或平台目录里的 `style.md`），需要单个会话例外时在会话档案里写覆盖；没有 `engine`、也没有 `reserved` / `reserved2` 这类模式名。
 
 ## 验证是否装好
 

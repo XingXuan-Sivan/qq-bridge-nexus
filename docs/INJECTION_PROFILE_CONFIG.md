@@ -82,8 +82,8 @@
 | `core-identity` | identity / 110 | every-wake | wake + reminder | — |
 | `core-token` | identity / 120 | every-wake | wake + reminder | — |
 | `core-initial-prompt` | identity / 130 | every-wake | wake | — |
-| `core-platform-prompt` | behavior / 145 | every-wake | wake | — |
-| `core-behavior-prompt` | behavior / 148 | every-wake | wake | — |
+| `core-mechanics` | behavior / 145 | every-wake | wake | — |
+| `core-style` | behavior / 148 | every-wake | wake | — |
 | `core-proactivity` | behavior / 150 | every-wake | wake | — |
 | `core-skills` | resources / 160 | every-wake | wake | — |
 | `core-stickers` | resources / 170 | every-wake | wake | — |
@@ -345,7 +345,7 @@ DSH 预设 preset（用户可建，DSH 侧）
 
 ### 5.4 资源型文件
 
-`profiles/platforms/qq/platform.yml`（`behavior` 段与 `prompt` 指针）、`profiles/platforms/qq/{behavior.md,prompt.md}`（语感提示词与平台话术，热读）、`profiles/agent-platforms/dsh/render.yml`（单份预设行表：`preset` / `rows` / `compaction` / `persona.header`）与同目录 `tools.yml`（工具面与插件行）、`extensions/mcp/<id>/server.json`、`state/extensions/secrets.json`。
+`profiles/platforms/qq/platform.yml`（`behavior` 段与 `prompt` 指针）、`profiles/platforms/qq/{mechanics.md,style.md}`（平台事实与语感策略，热读）、`profiles/agent-platforms/dsh/render.yml`（单份预设行表：`preset` / `rows` / `compaction` / `persona.header`）与同目录 `tools.yml`（工具面与插件行）、`extensions/mcp/<id>/server.json`、`state/extensions/secrets.json`。
 
 ### 5.5 待清理
 

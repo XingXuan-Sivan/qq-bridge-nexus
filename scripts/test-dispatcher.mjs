@@ -77,9 +77,9 @@ test('被点名走 direct 档，窗口按 direct 参数算', () => {
   assert.ok(plan.waitMs <= POLICY.batching.direct.maxWaitMs);
 });
 
-test('回复检查归入 followup，其余被动唤醒归 ambient', () => {
-  const followup = planDispatch(baseInput({ batch: { reason: 'replyCheck', firstAt: NOW - 60_000, prevAt: NOW - 60_000 } }));
-  assert.equal(followup.reason, 'followup');
+test('基名不再映射：followup 与其余被动唤醒同样归 ambient', () => {
+  const followup = planDispatch(baseInput({ batch: { reason: 'followup', firstAt: NOW - 60_000, prevAt: NOW - 60_000 } }));
+  assert.equal(followup.reason, 'ambient', 'followup 已是唤醒原因基名，reasonOf 不再改写');
   const ambient = planDispatch(baseInput({ batch: { reason: 'backlog', firstAt: NOW - 60_000, prevAt: NOW - 60_000 } }));
   assert.equal(ambient.reason, 'ambient');
 });

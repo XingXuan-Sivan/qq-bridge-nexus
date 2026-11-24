@@ -65,7 +65,7 @@
 - [ ] 快照分级：direct 全文 / ambient 一行摘要 + 未读数 + 展开入口。
 - [ ] 唤醒原因语义化：`direct|ambient|resume|followup|probe`（平台内部原因映射为这五种，出核心后不复现平台词）。
 - [ ] 19 条「延后 / 暂存 / 丢弃」分支收敛为「排队 + deferred」两态：只保留「插件显式 drop」与「补收太旧」两种真丢弃，且都要写台账（清单见 SPEC 附录 A.6）。
-- [ ] `replyCheck` 语义改为 `followup`（自己刚说过话回来看看），保留定时器与参数来源（`pacing`）。
+- [x] `followup` 语义到位：唤醒原因、函数名（`scheduleFollowupV2`/`cancelFollowupV2`）、状态字段（`followupTimer`）、配置键（`socialV2.autoFollowupMs`）全部改名，`reasonOf` 里那条恒等映射删掉；定时器与参数来源仍是 `pacing`。
 - [x] 更新 `test-scheduling.mjs` / `test-silence-schedule.mjs` / `test-session-proactive.mjs` 里依赖 `pendingWakeBatch`、`pendingWakeReasons` 的断言（harness 现在也注入 `planDispatch`）。
 - [x] 拆掉旧的唤醒决策分支（旧合批算式），**不保留开关**。
 - [x] 测试 `test-dispatcher.mjs`（决策表逐条 7/7）+ `test-session-lifecycle.mjs` 9/9、`test-silence-schedule` 4/4、`test-scheduler` 7/7。

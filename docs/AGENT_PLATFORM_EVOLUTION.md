@@ -105,12 +105,12 @@ export async function install({ repoRoot, profile, env, log }) {
 
 ### 2.4 平台话术渲染（P3）
 
-`src/runtime/prompt-compose.mjs` 是 `src/runtime/` 里唯一的东西：把 `profiles/platforms/<id>/prompt.md` 的 `{platform}` / `{displayName}` / `{owner}` 占位符渲成实际取值。
+`src/runtime/prompt-compose.mjs` 是 `src/runtime/` 里唯一的东西：把 `profiles/platforms/<id>/mechanics.md` 的 `{platform}` / `{displayName}` / `{owner}` 占位符渲成实际取值。
 
 - 变量真源是 `profiles/platforms/<id>/platform.yml` 的 `vars`；插件经 `adapters:provide` 注册的同 id 适配器可以覆盖它。
 - 白名单 `PROMPT_VAR_KEYS`（`platform` / `displayName` / `owner`）由声明面与插件共用一份 —— 两边各加键就会出现「某条路径渲了、另一条没渲」的分歧。
 - 未知占位符原样保留，作者能一眼看到拼错。
-- 纯渲染：不读配置、不改行列表、不落盘。平台话术只在运行期注入一次（`core-platform-prompt` 块）。
+- 纯渲染：不读配置、不改行列表、不落盘。平台机制说明只在运行期注入一次（`core-mechanics` 块）。
 
 ### 2.5 验收标准（已通过）
 

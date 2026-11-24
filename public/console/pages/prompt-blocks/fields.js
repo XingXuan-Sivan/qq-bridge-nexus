@@ -89,7 +89,7 @@ export const PROMPT_BLOCK_FIELDS = {
         { value: 'question', label: '被提问（question）' },
         { value: 'private', label: '私聊（private）' },
         { value: 'proactiveCheck', label: '主动检查（proactiveCheck）' },
-        { value: 'replyCheck', label: '回复检查（replyCheck）' },
+        { value: 'followup', label: '回合收尾回看（followup）' },
         { value: 'timeout', label: '潜水到期（timeout）' },
         { value: 'memberJoin:member_start', label: '新人入群（memberJoin）' },
         { value: 'roleRefresh', label: '角色卡刷新（roleRefresh）' },

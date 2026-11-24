@@ -25,7 +25,7 @@ async function capture(config) {
   });
   try {
     seedSocial(bridge);
-    return bridge.buildWakePromptV2(KEY, 'replyCheck');
+    return bridge.buildWakePromptV2(KEY, 'followup');
   } finally {
     await bridge.close();
   }

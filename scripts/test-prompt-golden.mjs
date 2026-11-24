@@ -22,7 +22,7 @@ const KEY = 'qq:group:1047096216';
 const REASONS = [
   'bootstrap',
   'timeout',
-  'replyCheck',
+  'followup',
   'idle',
   'memberJoin:member_start',
   'roleRefresh',

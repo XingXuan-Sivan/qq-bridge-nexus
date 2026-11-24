@@ -76,10 +76,8 @@ export function planDispatch(input) {
   return { ...base, action: 'wake', dueAt: now, waitMs: 0 };
 }
 
-function reasonOf({ directed, batchReason, deferred }) {
+function reasonOf({ directed, deferred }) {
   if (directed) return 'direct';
-  const base = String(batchReason ?? '').split(':')[0];
-  if (base === 'replyCheck') return 'followup';
   if (deferred && clampMs(deferred.until, 0) > 0) return 'resume';
   return 'ambient';
 }

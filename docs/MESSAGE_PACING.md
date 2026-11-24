@@ -46,7 +46,7 @@
 | 1 | `socialV2.enabled === false`，或 `socialV2.paused` | 直接返回，不留痕 | `src/bridge.js:16222` |
 | 2 | 手动静默闸 `silenceAllowsStage(stage)` | 该阶段不允许则返回；`direct` 被拦记 `manualSilenceMissedDirect` | 同上 |
 | 3 | 忙 | 已有 `pendingWakeTimer` 时**跳过**忙判定（那个定时器本身就是忙的来源）；否则把 `{reason, seq}` 压入 `pendingWakeReasons`（上限 20），记 `queuedBecause:'busy'` 后返回 | `src/bridge.js:16244` |
-| 4 | 取消在途的 replyCheck、清 `sleepTimer` | — | 同上 |
+| 4 | 取消在途的 `followup`、清 `sleepTimer` | — | 同上 |
 | 5 | 合并待唤醒原因 `merged`（按 `wakePriorityV2` 取最高），`tier = tighterTier(prev?.tier, tierOf(merged))` | — | 同上 |
 | 6 | 内核决策 `planDispatch(...)` | `wake` 或 `defer(dueAt, waitMs, reason)` | `src/scheduling/dispatcher.mjs:37` |
 | 7 | 定时器 | `delay = plan.waitMs`；`promptOpts.delayMs ≥ 0` 时整段覆盖为 `max(1000, delayMs)`；到点清 `pendingWakeBatch` 后 `sendWakePromptV2` | `src/bridge.js:16274` |
@@ -88,11 +88,10 @@
 | 条件 | `reason` |
 | --- | --- |
 | `inbox.directed` | `'direct'` |
-| `batch.reason` 冒号前的基名为 `replyCheck` | `'followup'` |
 | `state.deferred.until > 0` | `'resume'` |
 | 其余 | `'ambient'` |
 
-合法取值登记在 `DISPATCH_REASONS = ['direct','ambient','resume','followup','probe']`；`DISPATCH_QUEUE_REASONS = ['busy','batch','paused','silenced']`。`probe` 目前没有生产调用方（§7）。
+合法取值登记在 `DISPATCH_REASONS = ['direct','ambient','resume','followup']`；`DISPATCH_QUEUE_REASONS = ['busy','batch','paused','silenced']`。`followup` 由时钟类唤醒 `followup` 自带（见 §7），不在 `reasonOf` 里推导。
 
 ## 5 合批窗口
 
@@ -134,7 +133,7 @@ window = round(min(remaining, max(base, 0.8 * gap)))
 | 档 | 集合 | 成员 | 合批窗口 | 耗预算 |
 | --- | --- | --- | --- | --- |
 | `direct` | `DIRECT_WAKE_REASONS` | `private` `atMention` `ownerRelay` `speaker` | direct 组 | 是（direct 桶） |
-| `clock` | `CLOCK_WAKE_REASONS` | `timeout` `resume` `replyCheck` `idle` `scheduled` `admin` `silenceEnded` `roleRefresh` `bootstrap` | 按 ambient 组 | 否 |
+| `clock` | `CLOCK_WAKE_REASONS` | `timeout` `resume` `followup` `idle` `scheduled` `admin` `silenceEnded` `roleRefresh` `bootstrap` | 按 ambient 组 | 否 |
 | `ambient` | 其余（含 `poke`、未登记原因） | — | ambient 组 | 是（ambient 桶） |
 
 两档之间没有第三档；同名原因带参数（`private:xxx`）按基名归类。
@@ -172,14 +171,13 @@ ambient 重试定时器的延迟 = `max(1000, min(600000, round(waitMs) || 5000)
 
 投递失败要退回 token（`refundToken`），否则一次失败会把自己的重试卡住。桶状态落盘在 `state/session-runtime.json` 的 `wakePacing` 段，读侧视图 `pacingSnapshot` 只给控制台，模型看不到预算。
 
-## 7 `deferred` / `resume` / `followup` / `probe`
+## 7 `deferred` / `resume` / `followup`
 
 | 名字 | 谁产生 | 语义 | 档 | 耗预算 |
 | --- | --- | --- | --- | --- |
 | `deferred` | `turn_finish(terminal=deferred, until=…)` | 回合现在就结束，但到点要回来一趟 | — | — |
 | `resume` | `armDeferredWakeV2` 的定时器 | `until` 到点，以时钟原因唤醒一次 | `clock` | 否 |
-| `followup` | `replyCheck` 合批 | 回合收尾后补一次「还有没有落下的」检查 | `clock`（基名 `replyCheck`） | 否 |
-| `probe` | 无生产调用方 | 保留值；`DISPATCH_REASONS` 里有，`tierOf('probe')` 落 ambient | — | — |
+| `followup` | 回合收尾后的 `followup` 定时器（`scheduleFollowupV2`） | 回来补一次「还有没有落下的」检查 | `clock` | 否 |
 
 延后回话的完整链路：
 
@@ -191,9 +189,9 @@ ambient 重试定时器的延迟 = `max(1000, min(600000, round(waitMs) || 5000)
 
 `onEvent`：`directed`（只让被点名的消息提前打断）/ `any`（任何新消息都提前）。
 
-`followup` 的触发点是回合收尾后的 replyCheck 定时器，它和 `resume` 一样是时钟类，不耗预算，也不参与合批。区别只在于 `reason` 的基名不同：`replyCheck` 在 `reasonOf` 里被翻译成 `followup`。
+`followup` 的触发点是回合收尾后的 `followup` 定时器（`scheduleFollowupV2`，间隔读 `socialV2.autoFollowupMs`，默认 30 秒）。它和 `resume` 一样是时钟类，不耗预算，也不参与合批。
 
-`probe` 不是「试探」：真正的冷场试探在 `src/session/pace.mjs`，由 `behavior.pacing.probeAfterMs` + `reason === 'silenceEnded'` + `pace.probedAt` 判定，命中时 hold 原因为 `pace_probe`，走节奏闸门而不是调度内核。
+冷场试探不在调度内核里：真正的试探在 `src/session/pace.mjs`，由 `behavior.pacing.probeAfterMs` + `reason === 'silenceEnded'` + `pace.probedAt` 判定，命中时 hold 原因为 `pace_probe`，走节奏闸门而不是调度内核。`DISPATCH_REASONS` 里因此没有 `probe`。
 
 ## 8 回合契约与 `turn_finish`
 

@@ -176,7 +176,7 @@ await test('策略：档位归属 —— 点名走 direct，时钟不耗预算�
   assert.equal(tierOf('ownerRelay'), 'direct');
   assert.equal(tierOf('speaker:张三'), 'direct');
   assert.equal(tierOf('timeout'), 'clock');
-  assert.equal(tierOf('replyCheck'), 'clock');
+  assert.equal(tierOf('followup'), 'clock');
   assert.equal(tierOf('bootstrap'), 'clock');
   assert.equal(tierOf('scheduled'), 'clock');
   assert.equal(tierOf('question'), 'ambient');

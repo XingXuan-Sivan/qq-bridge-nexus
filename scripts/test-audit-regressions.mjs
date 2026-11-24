@@ -4,7 +4,7 @@
 // 覆盖（对应体检报告里的编号）：
 //   R2  分条发送失败时 st/now 越界（ReferenceError）→ 额度不回滚 / 报错不可读
 //   R3  唤醒限频命中时不得直接丢弃（timeout 会留下无定时器的静默态）
-//   R4  繁忙期间暂存的 timeout/replyCheck 不得因「未读被标读」被丢弃
+//   R4  繁忙期间暂存的 timeout/followup 不得因「未读被标读」被丢弃
 //   R5  turn/end 没有对应 turn/start 时不得留下永久 collector（会话永久繁忙）
 //   R7  能力档 id 必须先校验再拼路径（id 会落成文件名，不能带 `../` 进 path.join）
 //   R8  wake-config 的 triggers 只允许已知字段（防状态文件/提示词被垃圾键撑大）
@@ -138,7 +138,7 @@ await test('R3b direct 预算打空仍照常投递', async () => {
 });
 
 // ── R4. 繁忙队列里的定时器类唤醒不能被"未读已处理"吞掉 ───────────────────────
-await test('R4 timeout/replyCheck 类暂存唤醒按定时器语义补发', async () => {
+await test('R4 timeout/followup 类暂存唤醒按定时器语义补发', async () => {
   const h = await bridgeHarness({ config: { socialV2: { proactive: { enabled: false } } } });
   try {
     h.setMode('reserved2');

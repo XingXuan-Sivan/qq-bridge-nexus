@@ -1338,7 +1338,7 @@ function loadConfig() {
     platform,
     socialV2: {
       enabled: true,
-      autoReplyCheckMs: 30000,
+      autoFollowupMs: 30000,
       agentPreset: 'chat-v2',
       provideRecommendations: true,
       wake: {
@@ -4059,7 +4059,7 @@ async function main() {
       if (!st) continue;
       clearPendingBatchV2(st);
       if (st.sleepTimer) { clearTimeout(st.sleepTimer); st.sleepTimer = null; }
-      cancelReplyCheckV2(key);
+      cancelFollowupV2(key);
       clearIdleTimer(key);
       if (st.ambientRetryTimer) { clearTimeout(st.ambientRetryTimer); st.ambientRetryTimer = null; }
       st.pendingAmbient = null;
@@ -4067,7 +4067,7 @@ async function main() {
       st.manualSilenceMissedDirect = false;
     }
     saveSocialV2State();
-    log('手动静默已开启：已冻结待唤醒/潜水/回复检查/主动机会计时器');
+    log('手动静默已开启：已冻结待唤醒/潜水/回合收尾回看/主动机会计时器');
   }
   /** 解除手动静默：只对静默期间被直接找过的会话补一次唤醒，再重排潜水/主动机会。 */
   function applyManualSilenceEnd(previousSilent = null) {
@@ -9461,7 +9461,7 @@ async function main() {
           saveSocialV2State();
           wakeConfigUpdatedKeys.add(key);
           clearPendingBatchV2(st);
-          cancelReplyCheckV2(key); // AI 已主动设置新的唤醒配置，取消回复检查
+          cancelFollowupV2(key); // AI 已主动设置新的唤醒配置，取消回合收尾回看
           setupSleepTimerV2(key);
           log(`[wake] 更新唤醒配置 ${key}: mode=${next.mode} infinite=${next.infinite} sleepUntil=${next.sleepUntil ?? 'null'}`);
           sendJson({ ok: true, key, markedCount, unreadCount: st.unread.length, readThroughSeq: readThroughSeqV2(st), wakeConfig: next, wake: effectiveWake, wakeSafety: wakeSafetyFor(key, st) });
@@ -9810,7 +9810,7 @@ async function main() {
               saveSocialV2State();
               log(`[outbox] ${key} 句柄 ${handle} 投递完成：文本 ${planned.items.length} 条、媒体 ${media ? 1 : 0} 个、动作 ${reactions.length} 个`);
               appendActivity(`${key} [outbox] 句柄 ${handle} 投递完成`);
-              if (planned.items.length || media) scheduleReplyCheckV2(key);
+              if (planned.items.length || media) scheduleFollowupV2(key);
             },
           });
           sendJson({ ok: true, key, handle, queued: true, messages: planned.items.map((item) => item.text), mediaPending: Boolean(media), ...(quotedInfo ? { quoted: quotedInfo } : {}) });
@@ -10339,7 +10339,7 @@ async function main() {
             st.lastActionAt = now;
             st.wakeConfig.noActionCount = 0;
             saveSocialV2State();
-            scheduleReplyCheckV2(key);
+            scheduleFollowupV2(key);
             log(`[sticker] 工具发送表情 ${key}: ${sent.entry?.id || stickerId}`);
             appendActivity(`${key} [sticker] 工具发送表情：${label}`);
             sendJson({ ok: true, key, sticker: sent.entry, sent: 1, failed: 0, quoted: quotedInfo });
@@ -11761,7 +11761,7 @@ async function main() {
             saveSocialV2State();
             log(`[send] ${url.pathname} ${key}: 成功 ${sentMessages.length}/1 条`);
             appendActivity(`${key} [send] 成功 ${sentMessages.length}/1 条：${message.slice(0, 80)}`);
-            if (sentMessages.length > 0) scheduleReplyCheckV2(key);
+            if (sentMessages.length > 0) scheduleFollowupV2(key);
             sendJson({ ok: true, key, sent: sentMessages.length, failed: sentMessages.length ? 0 : 1, quoted: quotedInfo });
           } catch (error) {
             if (error?.sent?.length) {
@@ -13577,7 +13577,7 @@ async function main() {
         backlogSinceWake: 0,
         backlogTimer: null,
         sleepTimer: null,
-        replyCheckTimer: null,
+        followupTimer: null,
         lastIncomingAt: 0,
         lastUnreadSeq: 0,
         lastReadThroughSeq: 0,
@@ -13665,7 +13665,7 @@ async function main() {
             backlogSinceWake: Number(val.backlogSinceWake) || 0,
             backlogTimer: null,
             sleepTimer: null,
-            replyCheckTimer: null,
+            followupTimer: null,
             lastIncomingAt: Number(val.lastIncomingAt) || 0,
             lastUnreadSeq: Number(val.lastUnreadSeq) || 0,
             lastReadThroughSeq: Number.isSafeInteger(val.lastReadThroughSeq) && val.lastReadThroughSeq >= 0
@@ -14432,7 +14432,7 @@ async function main() {
     if (pace.action === 'hold') {
       releaseTurn(key);
       log(`[pace] hold code=${pace.code} ${key}（${opts.wakeReason ?? 'deliver'}，next ${new Date(pace.retryAt || Date.now()).toISOString()}）`);
-      scheduleWakeV2(key, 'replyCheck', { delayMs: Math.max(0, Number(pace.retryAt || 0) - Date.now()) });
+      scheduleWakeV2(key, 'followup', { delayMs: Math.max(0, Number(pace.retryAt || 0) - Date.now()) });
       return opts.wakeReason ? skipWake() : { ok: false, error: pace.code };
     }
     let sessionId;
@@ -15840,7 +15840,7 @@ async function main() {
         markManualSilencePass(key);
       }
     }
-    // 定时静默：时段内一律不唤醒（被 @、主动冒泡、睡醒、回复检查），省 token。
+    // 定时静默：时段内一律不唤醒（被 @、主动冒泡、睡醒、回合收尾回看），省 token。
     // 定时任务自己已经按「跳过 / 照常执行」判断过，所以 scheduled 原因放行。
     if (reason !== 'scheduled' && silence.config().options.stopWakes) {
       const sw = scheduledSilenceFor(key);
@@ -15883,7 +15883,7 @@ async function main() {
       return;
     }
     // 投递预算：两档令牌桶。档位只决定「多快、占多少额度」，不改变「回不回」。
-    //   · clock（timeout/replyCheck/…）：不耗预算 —— 被预算拦住的 timeout 会让会话停在
+    //   · clock（timeout/followup/…）：不耗预算 —— 被预算拦住的 timeout 会让会话停在
     //     「潜水已到期 + 没有任何定时器」的静默态，比省一次唤醒严重得多；
     //   · direct 桶打空：照常投递并告警。它是异常熔断，不是限流 —— 真人不会一分钟叫 3 次，
     //     真出现了也不该让一条 @ 去排队；
@@ -15925,7 +15925,7 @@ async function main() {
     }
     // Only a real new wake resets observation; skipped/busy candidates must
     // preserve the current turn's progress through its required wait window.
-    cancelReplyCheckV2(key); // 本次唤醒已接管，清理仍在排队的回复检查
+    cancelFollowupV2(key); // 本次唤醒已接管，清理仍在排队的回合收尾回看
     // 无论提前唤醒还是超时唤醒，都清理有限潜水定时器与 sleepUntil，避免状态残留/重复唤醒
     const prevSleepUntil = st.wakeConfig.sleepUntil;
     const hadFiniteSleep = !st.wakeConfig.infinite && !!prevSleepUntil && Number.isFinite(Date.parse(prevSleepUntil));
@@ -15980,33 +15980,33 @@ async function main() {
     }
   }
 
-  function cancelReplyCheckV2(key) {
+  function cancelFollowupV2(key) {
     const st = socialV2.conversations.get(key);
-    if (!st || !st.replyCheckTimer) return;
-    clearTimeout(st.replyCheckTimer);
-    st.replyCheckTimer = null;
+    if (!st || !st.followupTimer) return;
+    clearTimeout(st.followupTimer);
+    st.followupTimer = null;
   }
 
-  function scheduleReplyCheckV2(key) {
+  function scheduleFollowupV2(key) {
     if (cfg.socialV2?.enabled === false) return;
     if (socialV2.paused) return;
-    // 回复检查是「无人触发的唤醒」，属主动行为：没授权就别排定时器（投递闸门还会再拦一次）。
+    // 回合收尾回看是「无人触发的唤醒」，属主动行为：没授权就别排定时器（投递闸门还会再拦一次）。
     if (!canStartUnprompted(key, state)) return;
     const st = getSocialV2State(key);
-    // 已有真实唤醒/有限睡眠/回复检查在排队时不再重复安排，避免 AI 被连环唤醒。
-    if (st.pendingWakeTimer || st.sleepTimer || st.replyCheckTimer) return;
-    let delay = Math.max(1000, Number(cfg.socialV2?.autoReplyCheckMs) || 30000);
+    // 已有真实唤醒/有限睡眠/回合收尾回看在排队时不再重复安排，避免 AI 被连环唤醒。
+    if (st.pendingWakeTimer || st.sleepTimer || st.followupTimer) return;
+    let delay = Math.max(1000, Number(cfg.socialV2?.autoFollowupMs) || 30000);
     const recent = Array.isArray(st.recentMessages) ? st.recentMessages : [];
     const recentSelf = recent.filter((m) => m && m.isSelf && Date.now() - Number(m.time || 0) < 15000);
     const askedQuestion = recentSelf.some((m) => /[?？吗呢怎么有没有能不能]/.test(String(m.text || m.plain || '')));
     if (askedQuestion) delay = Math.round(delay * 1.5);
     if (recentSelf.length >= 3) delay = Math.round(delay * 1.3);
-    st.replyCheckTimer = setTimeout(() => {
-      st.replyCheckTimer = null;
-      void sendWakePromptV2(key, 'replyCheck').catch((error) => log(`[wake] replyCheck 唤醒异常 ${key}:`, error?.message ?? error));
+    st.followupTimer = setTimeout(() => {
+      st.followupTimer = null;
+      void sendWakePromptV2(key, 'followup').catch((error) => log(`[wake] 回合收尾回看唤醒异常 ${key}:`, error?.message ?? error));
     }, delay);
-    st.replyCheckTimer.unref?.();
-    log(`[wake] 已安排回复检查唤醒 ${key}，${Math.round(delay / 1000)}s 后检查`);
+    st.followupTimer.unref?.();
+    log(`[wake] 已安排回合收尾回看唤醒 ${key}，${Math.round(delay / 1000)}s 后检查`);
   }
 
   function busyBreakdownV2(key, st) {
@@ -16074,7 +16074,7 @@ async function main() {
     keyword: 60,
     anyMessage: 50,
     scheduled: 92,
-    replyCheck: 40,
+    followup: 40,
     // 延后唤醒是模型自己许下的「稍后回来」，比超时/冷场更该被听见。
     resume: 35,
     timeout: 30,
@@ -16093,7 +16093,7 @@ async function main() {
   // 与「未读消息」无关的唤醒原因（定时器/引导）。这些原因在会话繁忙时被暂存后，
   // 不能用「unread 里还有没有对应 seq」来判断是否还要补发 —— 那一轮很可能已经把
   // 未读全部标读了，结果就是 timeout 定时器被静默丢掉、会话停在无定时器的静默态。
-  const TIMER_WAKE_REASONS = new Set(['timeout', 'resume', 'replyCheck', 'idle', 'bootstrap', 'admin', 'scheduled', 'silenceEnded', 'roleRefresh']);
+  const TIMER_WAKE_REASONS = new Set(['timeout', 'resume', 'followup', 'idle', 'bootstrap', 'admin', 'scheduled', 'silenceEnded', 'roleRefresh']);
   function isTimerWakeReason(reason) {
     return TIMER_WAKE_REASONS.has(String(reason ?? '').split(':')[0]);
   }
@@ -16193,7 +16193,7 @@ async function main() {
     // 判忙只认「真的在跑」（回合在飞 / 有排队投递），不认「已排了合批定时器」：
     // 后者本来就是这条唤醒自己造成的，拿它当 busy 会让第二条唤醒立刻兑现，合批等于不存在。
     const busy = isConversationBusyV2(key, st, { ignoreBatch: true });
-    cancelReplyCheckV2(key); // 真实唤醒已接管，取消普通回复检查，避免 30s 后再补一刀
+    cancelFollowupV2(key); // 真实唤醒已接管，取消普通回合收尾回看，避免 30s 后再补一刀
     if (st.sleepTimer) {
       clearTimeout(st.sleepTimer);
       st.sleepTimer = null;
@@ -16309,9 +16309,9 @@ async function main() {
         if (item.reason === 'timeout') {
           log(`[wake] ${key} 补收繁忙期间到期的潜水定时器`);
           setupSleepTimerV2(key);
-        } else if (item.reason === 'replyCheck') {
-          log(`[wake] ${key} 补排繁忙期间的回复检查`);
-          scheduleReplyCheckV2(key);
+        } else if (item.reason === 'followup') {
+          log(`[wake] ${key} 补排繁忙期间的回合收尾回看`);
+          scheduleFollowupV2(key);
         } else if (item.reason === 'idle') {
           // 冷场唤醒用的是自己的计时器，错过一拍由下一拍补，不在回合结束立刻补一刀。
           log(`[wake] ${key} 繁忙期间的冷场唤醒已过期，跳过补发`);
@@ -16372,7 +16372,7 @@ async function main() {
     // 潜水到期唤醒同样是主动行为：没授权就不排定时器（投递闸门还会再拦一次）。
     if (!canStartUnprompted(key, state)) return;
     const st = getSocialV2State(key);
-    cancelReplyCheckV2(key); // 有限睡眠配置已接管，取消回复检查
+    cancelFollowupV2(key); // 有限睡眠配置已接管，取消回合收尾回看
     if (st.sleepTimer) {
       clearTimeout(st.sleepTimer);
       st.sleepTimer = null;
@@ -16408,7 +16408,7 @@ async function main() {
     log(`[wake] 设置有限潜水定时器 ${key}，剩余 ${Math.round(delay / 1000)}s`);
   }
 
-  // 准入名单热更新：被拒绝的会话立刻撤掉所有「无人触发的」定时器（回复检查、冷场），
+  // 准入名单热更新：被拒绝的会话立刻撤掉所有「无人触发的」定时器（回合收尾回看、冷场），
   // 新放开的会话补排回来、并按需补回有限潜水定时器。
   // 定时器回调本身与投递闸门也会复查权限（三重保险：这里是「立刻停」，回调是「到点再确认」，
   // 闸门是「任何路径都过一遍」）。
@@ -16416,7 +16416,7 @@ async function main() {
     bumpGeneration(); // 名单变了：在途许可一律作废，本轮剩下的出站直接拒绝。
     for (const key of [...socialV2.conversations.keys()]) {
       if (socialV2.paused || !canStartUnprompted(key, state)) {
-        cancelReplyCheckV2(key);
+        cancelFollowupV2(key);
         clearIdleTimer(key);
         continue;
       }
@@ -16436,9 +16436,9 @@ async function main() {
       clearTimeout(st.sleepTimer);
       st.sleepTimer = null;
     }
-    if (st.replyCheckTimer) {
-      clearTimeout(st.replyCheckTimer);
-      st.replyCheckTimer = null;
+    if (st.followupTimer) {
+      clearTimeout(st.followupTimer);
+      st.followupTimer = null;
     }
     if (st.ambientRetryTimer) {
       clearTimeout(st.ambientRetryTimer);

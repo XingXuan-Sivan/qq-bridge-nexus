@@ -30,9 +30,10 @@
 
 **目标**：先能看见，再动手。本批只加字段与文件，不加任何分支。
 
+- [x] 基线：`scripts/measure-message-link.mjs` + `docs/MESSAGE_LINK_BASELINE.md`（7 天窗口，改动前的数已固定）。
 - [ ] `state/turn-log.jsonl`：每次投递写一行 `{turnId,key,reason,tier,startedAt,endedAt,terminal,via,steps,toolCalls,snapshotChars,outboxMs}`（`via: explicit|turn/end|timeout`）。
 - [ ] `scheduling.jsonl` 的 `deliver` 行补 `queuedBecause: busy|budget|batch|none`、`queueMs`、`batchSize`。
-- [ ] `prompt-budget.jsonl` 改为按块记账：`{at,key,reason,profile,blocks:[{id,status,chars}],total}`（保留旧字段一版，B7 删）。
+- [ ] `prompt-budget.jsonl` 改为按块记账：`{at,key,reason,profile,blocks:[{id,status,chars}],total}`，**旧字段同批删除**（不留兼容层），读它的脚本与文档一改到底。
 - [ ] `token-usage.jsonl` 每行补 `turnId`（与 `turn-log` 对齐）。
 - [ ] 采样脚本 `scripts/stat-turnlog.mjs`：输出 step/墙钟/终态分布/延迟分位（供 §11 验收复用）。
 
@@ -152,7 +153,7 @@
 
 | 批次 | 状态 | 开始 | 完成 | 门槛结果 | 遗留偏差 |
 |---|---|---|---|---|---|
-| B0 | 未开始 | | | | |
+| B0 | 进行中（基线已完成） | 2026-11-24 | | 基线数已入库，字段待落盘 | |
 | B1 | 未开始 | | | | |
 | B2 | 未开始 | | | | |
 | B3 | 未开始 | | | | |

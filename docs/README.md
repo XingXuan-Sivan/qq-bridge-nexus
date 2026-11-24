@@ -42,6 +42,7 @@
 | [MESSAGE_LINK_PROMPT_DIFF.md](MESSAGE_LINK_PROMPT_DIFF.md) | **提示词变更对照**：现状 25 块 10099 字符的来源与字符量、逐块「删 / 改 / 加 / 留」清单、删除项合计约 5307 字符、改写与新增文本全文、变量化表、预算算术、验证方法 | 📝 对照表，随 SPEC 同步 |
 | [MESSAGE_LINK_SPEC.md](MESSAGE_LINK_SPEC.md) | **重构实现基线**：硬约束 C1–C6、10 条不变量、Inbox / Dispatcher / Turn / Outbox 数据形状与接口、时序与收敛规则、提示词块表、平台侧规格、迁移、符号级删除清单、测试与验收口径、现状坐标附录 | 📝 实施基线（写代码前先读） |
 | [MESSAGE_LINK_TASKS.md](MESSAGE_LINK_TASKS.md) | **分批任务与偏差记录**：B0–B7 批次的交付物、退出门槛与验收命令、偏差记录规则与表格、进度表、跨批次风险跟踪 | 📝 执行台账（每批收尾更新） |
+| [MESSAGE_LINK_BASELINE.md](MESSAGE_LINK_BASELINE.md) | **改造前基线**：7 天窗口的回合数、step/回合、缓存命中率、投递延迟分位、溢出条数、等待时长、提示词字符量，附测量脚本与口径限制；每个批次完成后按同一脚本复测对比 | ✅ 基线已固定（2026-11-24） |
 | [MEMORY_SUBSYSTEM.md](MEMORY_SUBSYSTEM.md) | **记忆子系统**：采集、写入、召回与注入的边界，与 soulkit 的联动 | ✅ 现行 |
 
 ### 控制台

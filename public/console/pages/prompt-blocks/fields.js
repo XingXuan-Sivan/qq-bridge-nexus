@@ -76,7 +76,6 @@ export const PROMPT_BLOCK_FIELDS = {
       label: '提示词档案',
       options: [
         { value: 'wake', label: '唤醒（wake）' },
-        { value: 'reminder', label: '收尾提醒（reminder）' },
         { value: 'context', label: '前置上下文（context）' },
       ],
       value: 'wake',

@@ -256,7 +256,7 @@ export async function bridgeHarness({ config = {}, savedState, files = {}, globa
     fs.writeFileSync(target, typeof content === 'string' ? content : JSON.stringify(content));
   }
   const calls = { created: [], archived: [], sent: [], prompts: [], follows: [], forgets: [], cancelled: [], images: [], faces: [], http: [], commands: [], responds: [], renames: [], selectModels: [] };
-  // 语音发送在桥接里是**直接 fetch 网关**（与文本/表情共用 sendChain，但要自己带 record 段），
+  // 语音发送在桥接里是**直接 fetch 网关**（与文本/表情共用出站链，但要自己带 record 段），
   // 所以这里给 VM 注入一个记录型 fetch：既不让测试真的发 QQ 消息，又能断言发出的段内容。
   const fakeFetch = async (url, init = {}) => {
     const body = (() => { try { return JSON.parse(init.body ?? '{}'); } catch { return init.body; } })();
@@ -446,7 +446,7 @@ export async function bridgeHarness({ config = {}, savedState, files = {}, globa
     emojiCdnCandidates, getImageDimensions, acceptImageBuffer, MAX_MEDIA_BYTES, bot,
     mediaRuntime,
     isConversationBusyV2, v2TurnStartAt, turnLeaseNoted, TURN_BUSY_LEASE_MS,
-    selfIdentityTextV2, buildWakeReminderPromptV2,
+    selfIdentityTextV2,
     getMode() { return defaultMode(); },
     setSelfIdentity(display, id) {
       selfDisplayName = String(display ?? '');

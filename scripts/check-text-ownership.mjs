@@ -44,7 +44,6 @@ const OLD_TOOL_NAMES = [
   'conversation_state',
   'mark_read',
   'set_wake_config',
-  'wait_for_messages',
 ];
 const CODE_FILE = /\.(?:mjs|js)$/;
 const PLATFORM_FILE = /\.(?:md|yml)$/;

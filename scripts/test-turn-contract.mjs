@@ -180,17 +180,16 @@ async function withBridge(run) {
   const server = h.startConsoleServer();
   if (!server.listening) await new Promise((resolve) => server.once('listening', resolve));
   const port = server.address().port;
-  const post = (route, body) => new Promise((resolve, reject) => {
+  const post = (route, body, { agentToken = true } = {}) => new Promise((resolve, reject) => {
+    const headers = { 'x-console-token': 'fixture-console-token', 'content-type': 'application/json' };
+    // 控制台接口看到 agent token 会切成代理身份并被 ACL 挡下；只有代理侧接口才带它。
+    if (agentToken) headers['x-agent-token'] = st.agentToken;
     const req = http.request({
       hostname: '127.0.0.1',
       port,
       path: route,
       method: 'POST',
-      headers: {
-        'x-console-token': 'fixture-console-token',
-        'content-type': 'application/json',
-        'x-agent-token': st.agentToken,
-      },
+      headers,
     }, (res) => {
       let data = '';
       res.setEncoding('utf8');
@@ -209,7 +208,7 @@ async function withBridge(run) {
     assert.equal(res.status, 200, JSON.stringify(res.json));
     return res.json;
   };
-  try { await run({ h, finishDeferred }); }
+  try { await run({ h, finishDeferred, post }); }
   finally { await new Promise((resolve) => server.close(resolve)); await h.close(); }
 }
 
@@ -238,6 +237,30 @@ test('deferred 钳制：超过 maxQuietMs 的承诺被截断', async () => {
     patchDeferred(h, { minQuietMs: 10_000, maxQuietMs: 90_000 });
     const delay = (await finishDeferred('quiet:99999s')).deferred.untilAt - Date.now();
     assert.ok(delay > 80_000 && delay <= 92_000, `应截到 90s，实际 ${delay}ms`);
+  });
+});
+
+test('提醒档位不存在：注册表只认 wake / context，reminder 注册被拒且渲染为空', async () => {
+  const { PROMPT_BLOCK_PROFILES, createPromptBlockRegistry } = await import('../src/plugins/prompt-blocks.mjs');
+  assert.deepEqual(PROMPT_BLOCK_PROFILES, ['wake', 'context']);
+  const logs = [];
+  const registry = createPromptBlockRegistry({ log: (line) => logs.push(line) });
+  const ok = registry.register({ id: 'legacy-reminder', render: () => '不该出现的提醒', profiles: ['reminder'] }, 'core');
+  assert.equal(ok, false, 'reminder 档位必须注册不进来');
+  assert.match(logs.join('\n'), /profiles 只能是 wake \/ context 的子集/);
+  assert.equal(registry.renderProfileSync('reminder', {}).text, '');
+  assert.equal(registry.renderProfileSync('reminder', {}).blocks.length, 0);
+});
+
+test('预览接口不认 reminder 档位：未知档位一律回落成 wake', async () => {
+  await withBridge(async ({ post }) => {
+    const res = await post('/api/prompt-preview', { key: KEY, profile: 'reminder', reason: 'atMention' }, { agentToken: false });
+    assert.equal(res.status, 200, JSON.stringify(res.json));
+    assert.equal(res.json.profile, 'wake', '未知档位必须回落，不能渲染出提醒稿');
+    assert.ok(res.json.blocks.length > 0, '唤醒档位应有块');
+    for (const block of res.json.blocks) {
+      assert.ok(!(block.profiles ?? []).includes('reminder'), `${block.id} 还在声明 reminder 档位`);
+    }
   });
 });
 

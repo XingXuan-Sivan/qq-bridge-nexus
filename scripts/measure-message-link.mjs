@@ -130,16 +130,23 @@ function measureScheduling() {
   const byKindMessages = {};
   const deliverByReason = new Map();
   const latency = [];
+  const queued = {};
+  const queueMs = [];
+  const batchSizes = [];
   for (const row of rows) {
     const kind = String(row.kind ?? 'unknown');
     // 按「事件条数」算，不按 count 求和：backlog 的 count 是当时的未读数，不是事件数。
     byKind[kind] = (byKind[kind] ?? 0) + 1;
     if (Number.isFinite(Number(row.count))) byKindMessages[kind] = (byKindMessages[kind] ?? 0) + Number(row.count);
     if (kind !== 'deliver') continue;
+    const reason = String(row.reason ?? 'unknown');
+    const why = row.queuedBecause == null ? (row.latencyMs != null ? 'none' : 'absent') : String(row.queuedBecause);
+    queued[why] = (queued[why] ?? 0) + 1;
+    if (Number.isFinite(Number(row.queueMs))) queueMs.push(Number(row.queueMs));
+    if (Number.isFinite(Number(row.batchSize))) batchSizes.push(Number(row.batchSize));
     const ms = Number(row.latencyMs);
     if (!Number.isFinite(ms)) continue;
     latency.push(ms);
-    const reason = String(row.reason ?? 'unknown');
     const bucket = deliverByReason.get(reason) ?? [];
     bucket.push(ms);
     deliverByReason.set(reason, bucket);
@@ -152,8 +159,10 @@ function measureScheduling() {
     deliverOver10s: latency.filter((ms) => ms >= 10_000).length,
     deliverOver60s: latency.filter((ms) => ms >= 60_000).length,
     deliverByReason: Object.fromEntries([...deliverByReason.entries()].map(([reason, list]) => [reason, stat(list)])),
-    // 台账现在没有排队归因字段：这三个数在 B0 上线前恒为 null，用于验证补埋点是否生效。
-    queuedBecause: rows.some((row) => Object.hasOwn(row, 'queuedBecause')) ? 'present' : 'absent',
+    // 排队归因：`none` 表示投递前没排过队；`absent` 表示这行还没埋点（B0 之前的旧行）。
+    queuedBecause: queued,
+    queueMs: stat(queueMs),
+    batchSize: stat(batchSizes),
   };
 }
 
@@ -262,8 +271,6 @@ function defaultSessionDirs() {
 function measureTurns(dirList) {
   const toolCalls = {};
   const readOps = {};
-  const waits = [];
-  const waitsByPurpose = { messages: [], reply: [] };
   const otherDurations = [];
   const turns = [];
   let sessions = 0;
@@ -305,7 +312,7 @@ function measureTurns(dirList) {
         const at = atOf(event.time);
         if (at && at < SINCE) continue;
         if (event.type === 'turn/start') {
-          current = { tools: 0, waitMs: 0 };
+          current = { tools: 0 };
           turns.push(current);
         } else if (event.type === 'turn/end') {
           turnEnds += 1;
@@ -355,14 +362,8 @@ function measureTurns(dirList) {
     turnEnds,
     tools: toolCalls,
     readOps,
-    wait: stat(waits),
-    waitTotalMs: waits.reduce((a, b) => a + b, 0),
-    waitOver60s: waits.filter((ms) => ms >= 60_000).length,
-    waitOver240s: waits.filter((ms) => ms >= 240_000).length,
-    waitByPurpose: { messages: stat(waitsByPurpose.messages), reply: stat(waitsByPurpose.reply) },
     otherTool: stat(otherDurations),
     toolsPerTurn: stat(perTurnTools),
-    turnsWithLongWait: turns.filter((item) => item.waitMs >= 120_000).length,
   };
 }
 
@@ -397,8 +398,6 @@ console.log(line('投递延迟 p50 / p90', `${result.scheduling.deliver.p50} / $
 console.log(line('调度事件（按类型）', JSON.stringify(result.scheduling.byKind)));
 console.log(line('唤醒提示词字符 p50', result.prompt.totalChars.p50));
 console.log(line('会话 / 回合', `${result.turns.sessions} / ${result.turns.turns}`));
-console.log(line('wait 次数 / 累计', `${result.turns.wait.n} / ${Math.round(result.turns.waitTotalMs / 60000)} 分钟`));
 console.log(line('wait p50 / p90 / max', `${result.turns.wait.p50} / ${result.turns.wait.p90} / ${result.turns.wait.max} ms`));
-console.log(line('wait 超 60s / 240s', `${result.turns.waitOver60s} / ${result.turns.waitOver240s}`));
 console.log(line('其它工具均值', `${result.turns.otherTool.mean} ms`));
 console.log(line('工具/回合 p50 / max', `${result.turns.toolsPerTurn.p50} / ${result.turns.toolsPerTurn.max}`));

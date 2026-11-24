@@ -244,6 +244,33 @@ await test('接线：无人点名的消息不进唤醒，积压到阈值才补�
   } finally { await h.close(); }
 });
 
+await test('接线：已有合批定时器时再来一条，仍然要等窗口，不能立刻兑现', async () => {
+  const h = await bridgeHarness({ behavior: QUIET, config: QUIET_CONFIG });
+  try {
+    h.setMode('reserved2');
+    const st = h.getSocialV2State('qq:group:456');
+    st.bootstrapSent = true;
+    const atEvent = (messageId, text) => ({
+      self_id: 999, user_id: 123, group_id: 456, message_id: messageId,
+      message: [{ type: 'at', data: { qq: '999' } }, { type: 'text', data: { text } }],
+      raw_message: `[CQ:at,qq=999] ${text}`,
+      sender: { nickname: '测试群友', card: '测试群友' },
+    });
+    await h.handleIncoming('group', '456', atEvent(7201, '在吗'), h.cfg);
+    assert.equal(st.pendingWakeReason, 'atMention');
+    const first = st.pendingWakeTimer;
+    assert.ok(first, '第一条被排进合批窗口');
+    await h.handleIncoming('group', '456', atEvent(7202, '看下这个'), h.cfg);
+    // 关键：第二条不能因为「已经排了定时器」就判成「会话在忙」而立刻兑现。
+    assert.ok(st.pendingWakeTimer, '第二条仍然在等窗口');
+    assert.equal(h.calls.prompts.length, 0, '窗口没到就投递 = 合批失效');
+    clearTimeout(st.pendingWakeTimer);
+    st.pendingWakeTimer = null;
+    st.pendingWakeBatch = null;
+    st.pendingWakeReason = null;
+  } finally { await h.close(); }
+});
+
 await test('接线：积压唤醒计数在投递后归零', async () => {
   const h = await bridgeHarness({ behavior: QUIET, config: QUIET_CONFIG });
   try {

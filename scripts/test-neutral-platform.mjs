@@ -43,7 +43,6 @@ const OLD_TOOL_NAMES = [
   'conversation_state',
   'mark_read',
   'set_wake_config',
-  'wait_for_messages',
 ];
 
 const TOOL_SYNTAX = [/\bop\s*=/, /\btimeoutMs\s*=/, /\bthroughSeq\s*=/];

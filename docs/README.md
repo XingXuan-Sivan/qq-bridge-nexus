@@ -18,7 +18,7 @@
 | [EXECUTION_BODY_GENERALIZATION.md](EXECUTION_BODY_GENERALIZATION.md) | **Agent 平台通用化**：Agent 平台切换（`platforms.active.agent`，单活动 + 多实例）、三条会话轴（行为 / 注入预设 / 权限条目标）、直通模式的提示注入与权限权威、界面改造清单；接 PLATFORM_UNIFICATION 的 C6.5 | ✅ P0–P6 已落地：连接层下沉与三处归一、Agent 侧插件化、平台配置写口与探活、多入站实例、预设与权限条目下沉到执行体、直通运行期注入与权限漂移回钉、三份文档同步；动预设 / 权限 / Agent 平台之前先读 |
 | [PRESET_PERMISSION_MODEL.md](PRESET_PERMISSION_MODEL.md) | **预设与权限模型**：只注入一份 `bridge` 预设（固定 10 条行）、权限条目由执行体提供并透传、直通改为「使用 Agent 默认预设」开关、MCP / 技能改为全局工具面；行为覆盖 / 注入预设 / 权限三条会话轴、守卫与闸门的判定表、会话档案 v4、控制台与接口口径 | ✅ 已按 0.4.2 重写；动预设、权限、MCP/技能授权之前先读这份 |
 | [IDENTITY_PERMISSION_APPROVAL.md](IDENTITY_PERMISSION_APPROVAL.md) | **身份、权限与审批模型**：`who` 单判据身份投影、能力边界归属（执行体裁决 + 桥接只做工具面裁剪与凭据保护）、审批总线的状态机与多应答者语义；四条问题的根因证据与改动清单、旧口径作废表、决策点 D1–D6 与验收 | ✅ 已实现（A1–A4）；动身份字段、守卫/闸门、审批链路之前先读 |
-| [PROFILES_MODEL.md](PROFILES_MODEL.md) | **配置模型**：三条轴（行为覆盖 / 注入预设 / 权限条目标）+ 存储分层（平台 `platform.yml`、`behavior.md`、Agent 平台声明、会话档案、范围名单、运行态）+ 默认解析链；`profiles/` 目录与 schema、代码接口与自检 | ✅ 已按 0.4.2 重写（改配置存储前先读） |
+| [PROFILES_MODEL.md](PROFILES_MODEL.md) | **配置模型**：三条轴（行为覆盖 / 注入预设 / 权限条目标）+ 存储分层（平台 `platform.yml`、`mechanics.md`、`style.md`、Agent 平台声明、会话档案、范围名单、运行态）+ 默认解析链；`profiles/` 目录与 schema、出厂副本与三道闸、代码接口与自检 | ✅ 已按 B0–B6 更新（改配置存储前先读） |
 | [AGENT_PLATFORM_EVOLUTION.md](AGENT_PLATFORM_EVOLUTION.md) | **Agent 平台适配层**：P0 目录迁移 / P1 build-install 分离 / P3 平台话术渲染的现状与不变式；P2 中立 Agent IR 与单预设渲染（`render.yml` + `adapters/render.mjs`）的落地形态与反模式 | ✅ P0/P1/P3 已落地；P2 已落地：单预设 `render.yml` + `adapters/render.mjs`，产物与基线逐字节一致（见 §3.5「落地形态」） |
 | [PLATFORM_DECOUPLING.md](PLATFORM_DECOUPLING.md) | **两侧解耦规格**：地址模型（`platform[@account]:type:id`、多平台并存防串号）、`UserPlatform` / `AgentPlatform` 运行期契约、中立消息段与降级规则、`interface-platform` 合并取舍、插件接管连接的安全边界、B0–B8 迁移批次与验收 | ✅ B0–B8 已落地；B8 之后的缺口由 PLATFORM_UNIFICATION 接管 |
 | [MESSAGE_VISIBILITY.md](MESSAGE_VISIBILITY.md) | **消息可见性（方案）**：中立段的开放词表与原样透传、媒体直投策略与按需取图的接线、卡片解析三层缺口、合并转发的递归预算与 `node`/`mface` 识别；四条问题的证据与改动清单、旧口径作废表、决策点 V1–V4 与验收 | ✅ 已实现（M0–M5）；动段解析、媒体注入、转发取数之前先读 |
@@ -26,7 +26,7 @@
 | [PERMISSION_BOUNDARY.md](PERMISSION_BOUNDARY.md) | **权限边界（方案）**：三条真实报错的根因（旧闸门 + `approval: never` 秒拒、`state/` 前缀与默认工作区自相矛盾、群聊额外降档）、AstrBot 与社区的「允许根 + 凭据短清单」参考、A/P/B 三个方向与实施批次、旧口径作废表 | ✅ 已实施（W1–W3）；现口径见 `WORKSPACE_MODEL.md` §4 |
 | [WORKSPACE_MODEL.md](WORKSPACE_MODEL.md) | **工作区模型（方案）**：统一、跨平台、不绑定 DSH 的工作区体系——shared/project/custom 三类、目录布局、与 DSH/ACP 的映射、插件工作区；权限去叠层（条目为唯一权限来源）、凭据清单收缩到三个文件、配置与一次性迁移、控制台工作区页、W1–W5 批次与验收 | ✅ 已实现（W1/W3/W4，W5 收口）；§9.1 有实施对照；动工作区、守卫/闸门、会话档案之前先读 |
 | [INJECTION_PROFILE_CONFIG.md](INJECTION_PROFILE_CONFIG.md) | **注入块模型**：块定义（id / owner / slot / timing / profiles / maxChars / settings）、三条渲染路径与各自的上限、内置块清单、注入块页的卡片与列 | ✅ §2 按实现维护；其余为设计期记录（§3–§5 已由 PROFILES_MODEL 取代，运行档案页已退役）；投递与体量口径见 PROMPT_BUDGET |
-| [PROMPT_BUDGET.md](PROMPT_BUDGET.md) | **提示词注入分层**：每轮唤醒的固定成本体检（平台话术 6,370 + 行为提示词 3,371 字符每轮全量）、复用既有 `createBlockTracker` 把二者注册为 `platform`/`behavior` 资产（`sessionId` + 指纹 + 30 唤醒/12h）、按通道决定 `full`/`ref`/`omit`、`prompt.md` 三层分段与 `admin（op=get_prompt）` 分段取用、分块上限、总量告警阈值、`state/prompt-budget.jsonl` 与验收指标；P0–P4 批次 | ✅ 0.3.1 已全部落地（台账接管两个资产 / 三层分段 + `section` 取用 / 体量台账 + 控制台可见性）；动手改规则注入前先读 |
+| [PROMPT_BUDGET.md](PROMPT_BUDGET.md) | **提示词注入分层**：平台机制说明（`mechanics.md` resident 层）与语感提示词（`style.md`）的投递强度（`full`/`ref`/`omit`）、会话内复用判据（`sessionId` + 指纹 + 30 唤醒/12h）、`prompt-budget.jsonl` 按块记账（`blocks[]` 与 `total`）、块级上限与总量告警、控制台读口、验收口径 | ✅ 现行（B0–B6 口径；动手改规则注入前先读） |
 | [HTTP_BOUNDARY.md](HTTP_BOUNDARY.md) | **HTTP 边界**：静态资源穿越守卫、未启用=404、先鉴权后存在性、CSP 与安全响应头、刷新/深链恢复、插件 UI 沙箱 | ✅ 改路由/静态资源前必读 |
 | [FOLDER_MAP.md](FOLDER_MAP.md) | 目录地图：每个顶层目录的作用、`scripts/` 命名约定、疑似过期的一次性脚本清单 | ✅ 现状描述 |
 
@@ -34,11 +34,11 @@
 
 | 文档 | 内容 | 状态 |
 | --- | --- | --- |
-| [SESSION_UNIFICATION.md](SESSION_UNIFICATION.md) | **会话统一模型**：唯一会话标识文法（`<平台>[@<账号>]:<类型>:<id>`，`parseKey()` 唯一入口）、九步入站管道（入站标注 → 缓冲 → 触发 → 签发 → 节奏 → 渲染 → 回合 → 出站）、行为解析链、`paceVerdict()` 七条判定、许可生命周期 L1–L7 | ✅ 已实现 |
+| [SESSION_UNIFICATION.md](SESSION_UNIFICATION.md) | **会话统一模型**：唯一会话标识文法（`<平台>[@<账号>]:<类型>:<id>`，`parseKey()` 唯一入口）、九步入站管道、行为解析链（七组字段）、`paceVerdict()` 七条判定、许可生命周期 L1–L7；§13 回合契约（三级收敛、`POST /api/turn/finish`、`turn-log.jsonl`、三游标、`deferred`） | ✅ 已实现 |
 | [SESSION_SUBSYSTEM.md](SESSION_SUBSYSTEM.md) | **会话子系统**：`state/sessions/` 档案目录、准入（范围 / 许可 / 节奏）、行为覆盖（`behavior`）与注入预设开关（`agentPreset`）、权限条目标（`permission`）、人格、提示词、唤醒、模型、Agent 平台绑定（权限现值只读回读 + 漂移重钉）；被动/主动每轴一条全局名单；DSH 自愈/对账/命名 | ✅ 现行（准入口径以 [ADMISSION_MODEL.md](ADMISSION_MODEL.md) 为准） |
 | [ADMISSION_MODEL.md](ADMISSION_MODEL.md) | **发言许可模型**：范围（被动/主动两份名单）→ 许可（`openTurn()` 回合前签发 + `checkSend()` 出站校验）→ 节奏（`paceVerdict()` 只降不升）；九个拒绝码、直接依据四类、owner 私聊范围层豁免；来历与实施记录 | ✅ 已实现 |
-| [MESSAGE_PACING.md](MESSAGE_PACING.md) | **消息调度（合批 / 预算 / 档位 / 收尾）**：L0 平台 / L1 调度内核 / L2 行为（平台 `behavior` 段 + 会话覆盖）三层归属、两档分级与双桶预算、动态合批硬上限、游标 `explicitAck` 三态收尾与溢出交代、堆积触达、参数唯一真源与 N0–N5 批次；改唤醒节奏或收尾判据前先读这份 | ✅ 已落地 N0–N5（含 N4b 入站在途对齐） |
-| [MESSAGE_LINK_REWORK.md](MESSAGE_LINK_REWORK.md) | **消息链路重构（设计 v0.3）**：取证与六缺陷、五层架构（Inbox / Dispatcher / Turn / Outbox / Context）、核心与模型边界、约束归属、提示词变量化、核心中性（文本五层归属 + 平台侧 `mechanics.md` / `style.md` 重组）、与 AstrBot 对照、17 条删除清单、指标与 P0–P4 | 📝 提案，未开工（实施前先读本文与 SPEC） |
+| [MESSAGE_PACING.md](MESSAGE_PACING.md) | **消息调度（唤醒时机 / 合批 / 双桶预算 / 收尾）**：四层归属（平台 / 调度内核 / 行为 / 会话状态）、一次唤醒的完整链路与接线入参、`planDispatch` 六步决策、两档合批窗口公式、`direct`/`ambient` 双桶令牌与打空处置、`deferred`/`resume`/`followup`/`probe` 语义、回合收尾契约、12 项参数、三条运维命令与正反向指标；**调度内核的唯一真源**，改唤醒节奏或收尾判据前先读 | ✅ 现行（B0–B6 口径） |
+| [MESSAGE_LINK_REWORK.md](MESSAGE_LINK_REWORK.md) | **消息链路重构（设计 v0.3）**：取证与六缺陷、五层架构（Inbox / Dispatcher / Turn / Outbox / Context）、核心与模型边界、约束归属、提示词变量化、核心中性（文本五层归属 + 平台侧 `mechanics.md` / `style.md` 重组）、与 AstrBot 对照、17 条删除清单、指标与批次 | 📝 设计基线；B0–B6 已落地，B7 收尾中 |
 | [MESSAGE_LINK_PROMPT_DIFF.md](MESSAGE_LINK_PROMPT_DIFF.md) | **提示词变更对照**：现状 25 块 10099 字符的来源与字符量、逐块「删 / 改 / 加 / 留」清单、删除项合计约 5307 字符、改写与新增文本全文、变量化表、预算算术、验证方法 | 📝 对照表，随 SPEC 同步 |
 | [MESSAGE_LINK_SPEC.md](MESSAGE_LINK_SPEC.md) | **重构实现基线**：硬约束 C1–C6、10 条不变量、Inbox / Dispatcher / Turn / Outbox 数据形状与接口、时序与收敛规则、提示词块表、平台侧规格、迁移、符号级删除清单、测试与验收口径、现状坐标附录 | 📝 实施基线（写代码前先读） |
 | [MESSAGE_LINK_TASKS.md](MESSAGE_LINK_TASKS.md) | **分批任务与偏差记录**：B0–B7 批次的交付物、退出门槛与验收命令、偏差记录规则与表格、进度表、跨批次风险跟踪 | 📝 执行台账（每批收尾更新） |
@@ -153,9 +153,11 @@
 | 改控制台界面 / 加组件 / 跑 UI 回归 | [CONSOLE.md](CONSOLE.md)、[CONSOLE_FORMS.md](CONSOLE_FORMS.md)、[guides/CONSOLE-UI-TESTING.md](guides/CONSOLE-UI-TESTING.md) |
 | 把卡片页改成二级详情页 / 加页面子路由 / 左栏宽度 | [CONSOLE_IA_REWORK.md](CONSOLE_IA_REWORK.md) §3 |
 | 让核心与全局配置不再认识具体 Agent 平台 | [CONSOLE_IA_REWORK.md](CONSOLE_IA_REWORK.md) §4 |
-| 默认行为（平台 `platform.yml` 的 `behavior` 段 / 会话覆盖）现在从哪来 | [SESSION_SUBSYSTEM.md](SESSION_SUBSYSTEM.md) §5、[MESSAGE_PACING.md](MESSAGE_PACING.md) §2.3 |
+| 默认行为（平台 `platform.yml` 的 `behavior` 段 / 会话覆盖）现在从哪来 | [PROFILES_MODEL.md](PROFILES_MODEL.md) §3.2、[SESSION_UNIFICATION.md](SESSION_UNIFICATION.md) §5 |
 | 改会话准入、注入预设开关、行为覆盖、人格 | [SESSION_SUBSYSTEM.md](SESSION_SUBSYSTEM.md)、[PERSONA_PROVIDER.md](PERSONA_PROVIDER.md) |
 | 消息回得慢 / 被略过 / 调合批与唤醒预算 | [MESSAGE_PACING.md](MESSAGE_PACING.md)（准入部分见 [ADMISSION_MODEL.md](ADMISSION_MODEL.md)） |
+| 回合什么时候算结束 / 模型怎么表态收尾 / `deferred` 怎么排下一次 | [SESSION_UNIFICATION.md](SESSION_UNIFICATION.md) §13、[MESSAGE_PACING.md](MESSAGE_PACING.md) §8 |
+| 看唤醒 / 投递 / 回合的台账，或对账入站事件流 | [MESSAGE_PACING.md](MESSAGE_PACING.md) §10、`scripts/stat-turnlog.mjs`、`scripts/measure-message-link.mjs`、`scripts/inbox-parity.mjs` |
 | 写 / 改插件 | [PLUGIN_KERNEL.md](PLUGIN_KERNEL.md) |
 | 接 MCP、技能、外部扩展 | [EXTENSION_PLATFORM.md](EXTENSION_PLATFORM.md) |
 | 动权限、鉴权、发布前安全检查 | [guides/ADMIN_CHANNEL.md](guides/ADMIN_CHANNEL.md)、[guides/SECURITY_BASELINE.md](guides/SECURITY_BASELINE.md) |

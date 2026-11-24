@@ -28,7 +28,7 @@ import { sessionIdOf } from './ref.mjs';
  *   social: Record<string, Map<any, any> | Set<any>>,
  *   socialV2: { conversations: Map<string, any> },
  *   slang: { windows: Map<string, any>, extractionCooldowns: Map<string, any>, submitTimes: Map<string, any> },
- *   wake: { pending: Set<string>, updated: Set<string>, markRead: Set<string>, missCount: Map<string, any> },
+ *   wake: { pending: Set<string>, updated: Set<string>, markRead: Set<string> },
  *   mediaStore: Map<string, any>, seenForwardIds: Set<string>,
  *   clearSocialV2Timers: (key: string) => void,
  *   forgetAgentToken: (key: string) => void,
@@ -86,7 +86,6 @@ export function createSessionResetter(deps) {
     wake.pending.delete(key);
     wake.updated.delete(key);
     wake.markRead.delete(key);
-    wake.missCount.delete(key);
     forgetAgentToken(key);
     socialV2.conversations.delete(key);
     seenForwardIds.delete(key);

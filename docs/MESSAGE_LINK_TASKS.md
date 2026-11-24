@@ -80,7 +80,7 @@
 - [x] `deferred` 内核计时：`until:"quiet:300s"`（`parseUntil` 只认 `quiet:`/`after:` 加时长，超 10 分钟钳断）、`onEvent: any|directed`；到点按 `resume` 唤醒；被点名/@/引用时作废定时器。新增唤醒原因 `resume`（`WAKE_PRIORITY.resume = 35`）。
 - [x] 删除 `POST /api/socialV2/wait`（180 行整段）、`activeWaits` 租约与 429 分支、`ACTIVE_WAIT_LEASE_MS`。
 - [x] 删除 `preSleepWait*` 状态（默认值/解析/导出/清零共 35 行）、`preSleepWaitBlockedV2` 硬闸（mark-read 与 wake-config 两处 400）、`EXPLICIT_END_RE` 与 `hasExplicitEndV2`、`preSleepText` 生成、`replyText` 与 `core-reply-rhythm`/`core-pre-sleep` 两个块、`replyTimingV2`/`suggestQuietMsV2`。
-- [x] 删除模型入口：`read_messages` 组里的 `wait_for_messages`、`conversation_state` 的 `mark_read`/`set_wake_config`；新增 `conversation_state（op=turn_finish）` → `POST /api/socialV2/turn-finish`（无回合 409）。工具目录 37 → 35 项。
+- [x] 删除模型入口：`read_messages` 组里的 `wait_for_messages`、`conversation_state` 的 `mark_read`/`set_wake_config`；新增顶层动作 `turn_finish` → `POST /api/turn/finish`（无回合 409）。工具目录 37 → 35 项。
 - [x] 迁移：`session-runtime.json` 的 `preSleepWait*` 字段停止读写（默认值、解析、导出、各处清零全部删除；旧行残留字段读入后被忽略，B7 统一清盘）。
 - [x] 测试 `test-turn-contract.mjs`（9 例）与既有套件：`test-audit` 149/149、`verify:repo` 107/107；`test-reply-wait`/`test-dsh-v2-wait` 删除；`test-token-economy` 29/29、`test-qq-model-view` 8/8、`test-audit-security-mcp` 8/8。
 
@@ -141,10 +141,10 @@
 
 ### B7 · 收尾：迁移、删除、文档、回放
 
-- [ ] 迁移脚本 `scripts/migrate-*.mjs`：删 `session-runtime.json` 的 `preSleepWait*`/`wakeOverflow`/`pendingAmbient`、删 `behavior.wait`、按需重写 `platform.yml`；幂等。
-- [ ] 删除清单收尾（SPEC §9 全表逐条勾）：旧符号、旧路由、旧工具、旧文件名、旧测试断言。
-- [ ] 文档同步：`MESSAGE_PACING.md`（重写参数手册）、`PROFILES_MODEL.md`（文件名与 `deferred`）、`PROMPT_BUDGET.md`（按块记账）、`SESSION_UNIFICATION.md`、`FOLDER_MAP.md`、`docs/README.md` 索引、本三件套。
-- [ ] 全量回放：同一批真实事件 → 体积/延迟/step/未展示消息四项对比表。
+- [x] 迁移脚本 `scripts/migrate-message-link.mjs`（`--dry-run`/`--root`）：按 `loadSocialV2State()` 实际读取的白名单键删多余字段（本机实跑改动 0 个键）、删 `wakeConfig.triggers`、顶层只留 `paused`/`conversations`；改动前写 `<file>.bak-<ts>`，幂等（4 用例覆盖）。
+- [x] 删除清单收尾（SPEC §9 全表逐条勾）：旧符号、旧路由、旧工具、旧文件名、旧测试断言。非豁免 grep 归零；保留项有据 —— `pendingWakeKeys`（唤醒租约）、`busyReasonV2`（诊断）、`markTurnOpen`（准入层 API，`src/session/admission.mjs:186`）、`replyText`（`src/bridge.js:1957-1972` 局部变量）。
+- [x] 文档同步：`MESSAGE_PACING.md`（整篇重写为参数手册）、`PROFILES_MODEL.md`（文件名与 `deferred`）、`PROMPT_BUDGET.md`（按块记账）、`SESSION_UNIFICATION.md`、`FOLDER_MAP.md`、`docs/README.md` 索引、本三件套。剩余 10 份文档的旧文件名散点见 §4 跟踪项。
+- [x] 全量回放：`scripts/measure-message-link.mjs --since 2026-11-23T12:00:00Z` 与 `scripts/stat-turnlog.mjs` 已跑（结果入 §4 进度行）；三项硬指标里「未展示消息」尚未达标（当日 overflow 936），由 B2 剩余项（digest 唤醒）承接。
 
 **退出**：`npm run verify:repo` 全绿；旧符号 grep 0；回放三项硬指标达标；README 索引已收录本文与 SPEC。
 
@@ -179,6 +179,10 @@
 | DEV-019 | B6 | §4.4 分条「字数×速率 + 打字状态」 | `typing` 能力位生效 | `typing` 分支已接线（`typingOf`/`sendTyping`），但 QQ 适配器没有该能力位（`src/user-side/adapters/qq/index.mjs:53-56` 只声明 message 收发），所以 QQ 上永不走 typing，只有 `gapBaseMs + 字数×gapPerCharMs` 的节奏 | 平台能力位该由平台声明，核心不能假设某个 IM 有「正在输入」；QQ 私有协议里也没有可靠的 typing 通道 | 观感上少了一层「先敲字再发」的拟真 | 某个平台声明 `typing` 后由适配器实现；`test-outbox` 已用假 `sendTyping` 覆盖该分支 | 跟踪中 |
 | DEV-020 | B6 | §4.4 媒体发送不占回合 | 上传/读取全异步 | `normalizeOutboundSegments` 在 prepare 阶段 `readFileSync` 同步读整文件（5MB 卡顿 18–33ms，25MB 上限时百毫秒级）；base64 编码也在同一处同步完成 | 异步化要改 prepare 契约（segments → 先占位再填充），波及 `sendSegments`/`say` 的返回语义；本批只保证「不挡别人」 | 单次大媒体仍会让事件循环卡一下，但不再阻塞同平台其它会话（实测增量 35ms） | P3 评估改成异步读 + 流式编码；上限也一并从 25MB 收到平台可承受值 | 跟踪中 |
 | DEV-021 | B6 | §4.4 每平台物理链 | 同平台串行 | 平台链只保证「开始时刻间隔 ≥ `PLATFORM_SEND_GAP_MS`」，**不等上一次调用返回**；因此同平台跨会话可能同时有两个真实调用在飞 | 串行「等返回」会让 5MB 上传把同平台所有会话一起堵住，等于把全局单链缩成平台单链；跨会话本来没有顺序承诺 | 若某平台 API 本身不支持并发，会出现限频/串号风险 | 平台声明「不支持并发发送」时该平台链改为等返回；当前没有平台这样声明 | 已决定 |
+| DEV-022 | B3→B7 | §5.3 回合终态 | `turn/end` 即为合法结账，不应再追问 | 发现收尾提醒无限循环：`pumpMux` 在结账**前**捕获 `unsettledTurn`，`settleTurnV2` 结账时又清 `wakeConfigMissCount`，于是每轮都判「没交代去向」→ 投不带 wakeReason 的提醒 → 新回合 → 回到 `turn/end`。18:13–18:20 共 **440 个空回合**、300 个模型 step（占当日 21.6%）、cacheMiss 692,628 | 两个各自合理的设计叠在一起：提醒分支用结账前的快照判断，而结账函数顺手重置了提醒计数 | 空转烧 token，且每次都是完整模型调用 | B7 整体删除提醒机制（`buildWakeReminderPromptV2`、分支、`unsettledTurn`、`wakeConfigMissCount`、`maxWakeConfigReminders`、`reminder` profile 与金标变体），新增 `scripts/test-deleted-symbols.mjs` 守门 | 已闭环 |
+| DEV-023 | B2 | §4.2 合批窗口 | 窗口参数来自 `resolveSchedulingPolicy()` | `windowOf` 读的是扁平 `policy.directBaseMs`，而真实返回是 `policy.batching.direct.{baseMs,maxWaitMs}` ⇒ 配置里改窗口**恒不生效**（永远 1200/3000），`test-dispatcher` 用扁平夹具测不出 | 策略对象在 B2 从扁平改成嵌套时漏改了消费方，夹具跟着写错形状，测试与实现一起错 | 平台调窗口的参数形同虚设，且没有任何观测能发现 | B7 修 `windowOf` 读 `policy.batching[tier]`；导出 `DEFAULT_POLICY` 供测试断言「未配置档位走默认」；`test-dispatcher` 夹具改嵌套形状 + 新增「配置 5000 → 窗口 5000」接线断言 | 已闭环 |
+| DEV-024 | B2 | §4.2 决策输入 | Dispatcher 拿真实运行态 | 调用处写死 `state:{busy:false,silenced:false,deferred:null}` ⇒ busy 与 deferred 两个分支在生产路径是死代码；`queuedBecause:'batch'` 也从未落账（只有 `busy`/`ambient-budget` 两处埋点） | 先上影子再切流量时按最小改动接线，真实状态取值留在「下一步」却没人补 | 调度内核看起来接管了，实际只有「先别叫」两支在工作；排队归因缺一整类 | B7 改为现取 `isConversationBusyV2` / `socialV2.paused` / `theManualSilence()` / `st.deferredWake` / `st.lastIncomingAt`，并在 `plan.queuedBecause === 'batch'` 时补 `noteWakeQueued(key,'batch')` | 已闭环 |
+| DEV-025 | B2→B7 | §4.2 判忙口径 | 「会话在跑」才判忙 | `isConversationBusyV2` 把「已排了合批定时器」也算忙；DEV-023 修好窗口后，第二条唤醒看到定时器就判忙 ⇒ 计划成 `defer/busy/waitMs:0` ⇒ 立刻兑现，合批形同不存在（`test-role-refresh` ⑤ 的「同一待发唤醒不排第二个」也因此变成「排了又立刻发」） | 判忙函数历史上有「定时器」这一项，早先窗口恒为 0，两者从未同时出现 | 合批在真实流量下失效，只是没人观测到（`queuedBecause` 也没埋点） | `isConversationBusyV2(key, st, { ignoreBatch })`：调度路径传 `ignoreBatch:true`；删掉函数内的提前判忙返回，改为 `planDispatch` 唯一决策，`queuedBecause==='busy'` 时才写暂存队列并返回；`test-scheduling` 新增接线断言「已有合批定时器时再来一条仍然要等窗口」 | 已闭环 |
 
 规则：
 
@@ -198,8 +202,8 @@
 | B4a | 工具面已收敛为三件套 | 2026-11-24 | 2026-11-24 | `test-audit` 151/151、`verify:repo` 107/107、`node --check` 通过 | DEV-011/012 |
 | B4b | 提示词模板化完成 | 2026-11-24 | 2026-11-24 | `test-audit` 152/152（串行）、`verify:repo` 107/107、`check-prompt-texts` 通过；实测 wake `chars=9272` | DEV-013 |
 | B5 | 平台侧已重划：`mechanics.md` 715 字 / `style.md` 2041 字，平台侧 9775 → 2756 | 2026-11-24 | 2026-11-24 | `test-audit` 153/153、`verify:repo` 113/113、`check-text-ownership` 与 `test-neutral-platform` 通过；旧文件名与旧块 id 在 `src/**`、`public/console/**` 归零 | DEV-014/015/016/017/018 |
-| B6 | 出站已分链：全局单链删除，媒体走句柄 + 后台链，失败回灌可见 | 2026-11-24 | 2026-11-24 | `test-audit` 待本次复跑确认（上一轮 155/155）、`verify:repo` 113/113；退出判据：媒体回合 176ms、跨会话增量 35ms | DEV-011/017 闭环；新增 DEV-019/020/021 |
-| B7 | 未开始 | | | | |
+| B6 | 出站已分链：全局单链删除，媒体走句柄 + 后台链，失败回灌可见 | 2026-11-24 | 2026-11-24 | `test-audit` 157/157（B7 复跑）、`verify:repo` 113/11313；退出判据：媒体回合 176ms、跨会话增量 35ms | DEV-011/017 闭环；新增 DEV-019/020/021 |
+| B7 | 收尾完成：迁移脚本幂等、旧符号清零、五份文档重写、回放已跑 | 2026-11-24 | 2026-11-24 | `test-audit` 157/157、`verify:repo` 113/113；非豁免 grep 0；回放：wait 0 次（改造前 7 天 1557 次）、step/turn p50 1 / p90 7（改造前 p50 5 / p90 15）、墙钟 p50 3.9s / p90 15.4s；未展示消息 936 未达标 → 转 B2 剩余项 | DEV-022/023/024 |
 
 ## 5. 风险跟踪（跨批次）
 

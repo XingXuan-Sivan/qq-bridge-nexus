@@ -6,8 +6,7 @@
 //   · 本账：按回合记「叫醒之后发生了什么」——结束信号从哪来、用了多少步、调了几次工具。
 //
 // 结束信号三级收敛里的「谁收的尾」靠 `via` 区分（见 docs/MESSAGE_LINK_SPEC.md §5.3）：
-// 显式终态 / 平台 turn-end / 租约超时。B0 阶段只有后两种能采集到，`via` 因此只可能是
-// `turn/end`、`lease`、`superseded`；显式终态要等 turn_finish 上线。
+// 显式终态（`/api/turn/finish`）/ 平台 turn-end / 租约超时 / 被下一次投递顶掉。
 
 import fs from 'node:fs';
 import path from 'node:path';

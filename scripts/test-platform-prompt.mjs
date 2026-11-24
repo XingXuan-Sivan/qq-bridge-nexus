@@ -51,7 +51,7 @@ test('style stays on voice and strategy, without mechanism syntax', () => {
   for (const heading of ['【反 AI 味', '【保持主体性】', '【该说/不该说】', '【分条与节奏】', '【记忆卫生】']) {
     assert.ok(text.includes(heading), `missing heading: ${heading}`);
   }
-  for (const foreign of ['op=', 'until:', 'readThroughSeq', 'terminal=', 'read_messages', 'send_message', 'wait_for_messages', '【等、回']) {
+  for (const foreign of ['op=', 'until:', 'readThroughSeq', 'terminal=', 'read_messages', 'send_message', '【等、回']) {
     assert.ok(!text.includes(foreign), `机制语法不属于 style: ${foreign}`);
   }
 });

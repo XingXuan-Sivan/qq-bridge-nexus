@@ -10,7 +10,7 @@
 //
 // 两条渲染路径的边界：
 //   render()           插件追加段，按 limits.maxPromptAppendChars 做总量栅栏（整块跳过）；
-//   renderProfileSync() 唤醒/收尾/前导提示词，只做单块上限，总量只观测不裁。
+//   renderProfileSync() 唤醒/前导提示词，只做单块上限，总量只观测不裁。
 //
 // 覆盖：开关与上限可以按块 id 从配置覆盖（`setOverrides`），对任意 owner 生效；
 // 插件块默认不限（maxChars=null），块内部各段的预算由实现者自己决定。
@@ -23,16 +23,15 @@ export const PROMPT_BLOCK_ID_RE = /^[a-z][a-z0-9-]{1,39}$/;
 //   identity  = 你是谁（角色、身份、令牌、初始提示词）
 //   behavior  = 怎么说话（反AI味、积极性）
 //   resources = 有哪些手段（技能、表情）
-//   situation = 此刻的处境（首回复节奏、状态、唤醒条件、记忆、在场人物、参与度、沉睡前等待）
+//   situation = 此刻的处境（首回复节奏、状态、唤醒条件、记忆、在场人物、参与度）
 //   action    = 这次为什么被叫醒、接下来做什么
 //   tail      = 操作者塞进来的临时材料（托付、定时任务、消息快照）
 export const PROMPT_BLOCK_SLOTS = ['head', 'identity', 'behavior', 'resources', 'situation', 'action', 'tail'];
 
 // 提示词档案：同一批块可以出现在不同用途的提示词里。
 //   wake     = 唤醒提示词（buildWakePromptV2）
-//   reminder = 回合收尾提醒（buildWakeReminderPromptV2）
 //   context  = 唤醒前的前导段（当前时间 + 黑话表，见 withSlangContext）
-export const PROMPT_BLOCK_PROFILES = ['wake', 'reminder', 'context'];
+export const PROMPT_BLOCK_PROFILES = ['wake', 'context'];
 
 // 出现时机：every-wake 每次都试；reason 只在指定原因时试（支持 `memberJoin` 前缀匹配
 // `memberJoin:member_start`）；on-event / on-change 由块自己按上下文决定是否为空
@@ -63,7 +62,7 @@ export function createPromptBlockRegistry({ log = () => {}, maxTotalChars = null
     if (definition.slot !== undefined && !PROMPT_BLOCK_SLOTS.includes(definition.slot)) return `slot 非法：${definition.slot}（只能是 ${PROMPT_BLOCK_SLOTS.join(' / ')}）`;
     if (definition.timing !== undefined && !PROMPT_BLOCK_TIMINGS.includes(definition.timing)) return `timing 非法：${definition.timing}`;
     if (definition.timing === 'reason' && !(Array.isArray(definition.reasons) && definition.reasons.length)) return 'timing=reason 的块必须写明 reasons';
-    if (definition.profiles !== undefined && (!Array.isArray(definition.profiles) || definition.profiles.some((p) => !PROMPT_BLOCK_PROFILES.includes(p)))) return 'profiles 只能是 wake / reminder / context 的子集';
+    if (definition.profiles !== undefined && (!Array.isArray(definition.profiles) || definition.profiles.some((p) => !PROMPT_BLOCK_PROFILES.includes(p)))) return 'profiles 只能是 wake / context 的子集';
     if (definition.settings !== undefined && !Array.isArray(definition.settings)) return 'settings 必须是数组';
     return null;
   }

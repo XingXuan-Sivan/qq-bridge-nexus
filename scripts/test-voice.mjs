@@ -139,9 +139,11 @@ console.log('## 配置项（AI 发语音默认关闭，等语音库准备好再�
   const cfg = exCfg;
   const ex = exCfg;
   ok(ex.voice?.dir === 'audio', 'config.example.json 含 voice 段');
-  // 代码里的默认值也必须一致，否则删掉 config.json 里那两行就会变回"默认开"
+  // 代码里的默认值也必须一致，否则删掉 config.json 里那两行就会变回"默认开"。
+  // 工具开关只有一处来源：平台声明的 defaultOff（上面已查过 sendVoice=defaultOff），
+  // 桥接里不该再自带任何 sendVoice 字面量默认值。
   const bridgeSrc = fs.readFileSync(path.join(ROOT, 'src', 'bridge.js'), 'utf8');
-  ok(/sendVoice: false,/.test(bridgeSrc), 'bridge.js 里 socialV2.tools 默认 sendVoice: false');
+  ok(!/sendVoice:\s*(?:true|false)/.test(bridgeSrc), 'bridge.js 不再自带 sendVoice 开关字面量（默认由平台声明推导）');
   ok(/voice = \{[\s\S]{0,200}?enabled: false,/.test(bridgeSrc), 'bridge.js 里 voice 默认 enabled: false');
 }
 

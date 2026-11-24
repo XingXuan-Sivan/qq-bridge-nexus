@@ -14,8 +14,10 @@ import { batchDelayMs } from './batching.mjs';
 
 export const DISPATCH_ACTIONS = ['wake', 'defer'];
 export const DISPATCH_TIERS = ['direct', 'ambient'];
-export const DISPATCH_REASONS = ['direct', 'ambient', 'resume', 'followup', 'probe'];
+export const DISPATCH_REASONS = ['direct', 'ambient', 'resume', 'followup'];
 export const DISPATCH_QUEUE_REASONS = ['busy', 'batch', 'paused', 'silenced'];
+// 注意：没有 `probe`。真正「主动看一眼」是 `src/session/pace.mjs` 的 `probeAfterMs` → `silenceEnded`，
+// 它走时钟档；在这里留一个没人发的原因，只会让文档写出一条实际不存在的链路。
 
 const clampMs = (value, fallback = 0) => {
   const num = Number(value);
@@ -89,13 +91,13 @@ function reasonOf({ directed, batchReason, deferred }) {
  * 的情况 —— 之前线上和影子各写一遍，调参就把两边调漂了。
  */
 export function windowOf({ policy, tier, now, batch } = {}) {
-  if (!policy) return 0;
-  const baseMs = tier === 'direct'
-    ? clampMs(policy.directBaseMs, 1200)
-    : clampMs(policy.ambientBaseMs, 4000);
-  const maxWaitMs = tier === 'direct'
-    ? clampMs(policy.directMaxWaitMs, 3000)
-    : clampMs(policy.ambientMaxWaitMs, 8000);
+  // 策略来自 `resolveSchedulingPolicy`，窗口参数在 `policy.batching[tier]` 下。
+  // 早先这里读的是扁平的 `policy.directBaseMs`，而真实策略是嵌套的，两者对不上，
+  // 结果配置里改窗口永远不生效、线上一直是默认值 —— 别再退回扁平字段。
+  const limit = policy?.batching?.[tier];
+  if (!limit) return 0;
+  const baseMs = clampMs(limit.baseMs);
+  const maxWaitMs = clampMs(limit.maxWaitMs);
   if (maxWaitMs <= 0) return 0;
   const firstAt = clampMs(batch?.firstAt, null) ?? now;
   const prevAt = clampMs(batch?.prevAt, 0);

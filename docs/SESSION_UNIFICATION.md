@@ -1,6 +1,6 @@
 # 会话模型统一：身份 · 准入 · 节奏
 
-> 状态：✅ 已实现（`src/session/` 下的 `key` / `directory` / `behavior` / `pace` / `admission` / `policy` 均已落地）。行为只有「平台默认 + 会话覆盖」一条链（§5），v1/v2 退役为两套取值；许可生命周期与轮次边界见 §12。
+> 状态：✅ 已实现（`src/session/` 的 `key` / `directory` / `behavior` / `pace` / `admission`，`src/inbox/`、`src/turn/`、`src/outbox/`、`src/scheduling/`）。行为只有「平台默认 + 会话覆盖」一条链（§5）；一轮的终点由回合契约收口（§13）；许可生命周期见 §12。
 
 ## 0. 一句话
 
@@ -29,7 +29,10 @@
 | 节奏闸门 | `src/session/pace.mjs`（新） | 冷却、选择性沉默、在场窗口、试探冷却；只让 bot 更少说，不让它更多说 |
 | 管道 | `src/bridge.js` | 入站 → 标注 → 缓冲 → 触发 → 签发 → 节奏 → 渲染 → 回合 → 出站，各一步 |
 | 出站 | `bridge.js` 的 `sendAllowed` / `captureSendGuard` | 唯一守卫，覆盖 9 个下层出口 + 工具发送入口 |
-| 行为 schema | `src/session/behavior.mjs` | `wake` / `pacing` / `suppress` / `delivery` / `sticker` / `send` / `wait` 七组字段，加载时校验 |
+| 入站 | `src/inbox/index.mjs` | 事件流 `state/inbox/<platform>/<type>/<id>/`：追加、折叠摘要、游标与 `inbox_snapshot` 读口；影子双写，`st.unread` 仍是「回不回」的真相 |
+| 回合 | `src/turn/index.mjs` | 一轮的打开 / 触碰 / 收尾：三级收敛、`deferred` 定时器、`turn_finish` 的准入判断（§13） |
+| 出站 | `src/outbox/index.mjs` | 每会话逻辑链 + 每平台物理链；内容驱动分条、拆句合并、媒体句柄化、失败回灌 `notice` |
+| 行为 schema | `src/session/behavior.mjs` | `wake` / `pacing` / `suppress` / `delivery` / `sticker` / `send` / `deferred` 七组字段，加载时校验 |
 | 状态 | `state/sessions/**`、`state/session-runtime.json` | 主键一律规范 key；写入前 `parseKey(...).key` |
 
 核心层**不得**出现：平台名（`qq`）、平台专属类型名（`private` 作为判定条件）、平台报文字段（`data.qq`）、平台类型判断（`kind === 'private'` → 改 `shapeOfKey(key) === 'direct'`）。
@@ -119,7 +122,7 @@
 
 ```yaml
 # 平台默认行为（platform.yml 的 behavior 段）
-prompt: behavior.md           # 该平台的语感提示词，与 prompt.md 同级
+prompt: style.md              # 该平台的语感提示词（正文在 style.md，机制说明另由 platform.yml 的 prompt 键指向）
 
 wake:                       # 谁能引起一次唤醒（触发源，不决定能不能说）
   private: true
@@ -154,6 +157,29 @@ delivery:
   slang: group              # none | group | all
   merge: true               # 合批
   forwardFinal: false       # 回合结束把模型最终文字自动发出去（工具已发成功则跳过）
+
+sticker:                    # 表情包
+  enabled: true
+  includeInPrompt: true     # 把收藏表情的备注/标签列进提示词
+  collectEnabled: true      # 允许模型把别人的图收进收藏
+  maxListCount: 100
+  promptMaxStickers: 8
+
+send:                       # 分条
+  burstEnabled: true        # 一段话拆成几条发
+  burstMaxMessages: 8
+  burstIntervalMs: { min: 1000, max: 3000 }
+  longGapProbability: 0.2   # 条间偶尔拉长
+  longGapMs: { min: 5000, max: 10000 }
+  maxMessageChars: 500      # 单条上限，超过就切
+  maxGapMs: 10000
+  gapBaseMs: 800
+  gapPerCharMs: 20
+
+deferred:                   # 延后回话
+  enabled: true             # 关掉则 turn_finish 的 deferred 一律降级为 silent
+  minQuietMs: 60000
+  maxQuietMs: 600000
 ```
 
 `bootstrap`（会话首轮开场）与操作者通道（定时任务、控制台手动唤醒、`/say`）不受这组开关控制，它们走 operator 轴；行为配置只决定「用户消息能引起什么」。
@@ -187,30 +213,30 @@ platform.yml 的 behavior 段（平台默认）
 
 **两件容易混的事**：`pacing.replyDelayMs` 是「发出前的拟人等待」，在唯一管道里只应用一次（基线里 `cfg.social.activeReplyDelayMinMs/MaxMs` 散在 5 处调用）；`src/scheduling/pacing.mjs` 的档位令牌桶（`direct` / `ambient`）是「一段时间能发几条」的频率预算，仍由调度器 policy 提供，不进行为 schema。一个管延迟、一个管配额，不互相替代，也不重复判定。
 
-**配置只有两处**：`profiles/platforms/<id>/platform.yml` 的 `behavior:` 段（含 `prompt` 指向的提示词文件），以及会话档案里的覆盖段。覆盖范围 = 七组 + 提示词，逐字段合并、数组整体替换、`null` 表示「取平台默认」。
+**配置只有两处**：`profiles/platforms/<id>/platform.yml` 的 `behavior:` 段（含 `prompt` 指向的语感提示词 `style.md`），以及会话档案里的覆盖段。覆盖范围 = 七组字段 + 语感提示词，逐字段合并、数组整体替换、`null` 表示「取平台默认」。
 
 **控制台按问句排列**，不暴露字段名：什么样的消息会回 / 会不会自己开口 / 回复快慢 / 最终文字要不要自动发。旁边一个「填入示例值」按钮把上表某一列填进表单——纯前端，不落库、无 id。
 
 ### 5.2 提示词怎么投递
 
-`behavior.md` 不是一段硬拼的字符串，它是提示词块（prompt block）的成员，和平台规则块并列：
+语感提示词与平台机制说明都不是硬拼的字符串，它们各占一个提示词块（prompt block）：
 
 | 步骤 | 做什么 | 位置 |
 | --- | --- | --- |
-| 取全文 | 会话覆盖 → 平台 `behavior.md` → 空串 | `behaviorPromptFull()` |
-| 定投递 | `off` 不投 / `full` 每轮全量 / `auto`（默认）按指纹 | `behaviorPromptDecide()` |
-| 指纹 | sha256 前 16 位，按「会话 × 块」记 `{fp, at, wakes}`；没变只发一行引用；`REFRESH_EVERY_WAKES` 或 12 小时到点强刷 | `src/prompt-blocks.js` |
-| 渲染 | 块 `core-behavior-prompt`，`slot: behavior`、`priority: 148`，正文取 `ctx.behaviorPrompt` | `src/bridge.js:2499-2505` |
-| 注入 | 唤醒上下文 `behaviorPrompt`；bootstrap 首轮强制全量 | `src/bridge.js:16010`、`:16065` |
-| 取回 | `GET /api/socialV2/prompt?section=behavior`，就是引用行指的那条路 | `src/bridge.js:9158-9171` |
+| 取全文 | 会话覆盖 → 平台 `style.md`（`platform.yml` 的 `behavior.prompt`）→ 空串 | `stylePromptFull()` |
+| 定投递 | `behaviorPrompt.injection`：`off` 不投 / `full` 每轮全量 / `auto`（默认）按指纹 | `stylePromptDecide()` |
+| 指纹 | sha256 前 16 位，按「会话 × 块」记 `{fp, at, wakes}`；没变只发一行引用；`REFRESH_EVERY_WAKES` 或 12 小时到点强刷 | `src/plugins/prompt-blocks.mjs` |
+| 渲染 | 语感块 `core-style`（`slot: behavior`、`priority: 148`，正文取 `ctx.stylePrompt`）；机制说明块 `core-mechanics`（145，取 `ctx.mechanicsPrompt` 的 resident 层） | 块注册表 |
+| 注入 | 唤醒上下文 `stylePrompt` / `mechanicsPrompt`；bootstrap 首轮强制全量 | `buildTurnPrompt` |
+| 取回 | `GET /api/platform/prompts/<id>?section=resident`（机制说明，`full` 取全文）；`GET /api/platforms/<id>/behavior`（语感正文），就是引用行指的那条路 | 平台路由 |
 
-用起来是这样：改 `behavior.md` 下一轮生效；已经说过的会话只收到「和上次一样」那一行，要全文自己取。内容没变时给引用行而不给空——整段消失会让长会话退回客服腔。
+用起来是这样：改 `style.md` 下一轮生效；已经说过的会话只收到「和上次一样」那一行，要全文自己取。内容没变时给引用行而不给空——整段消失会让长会话退回客服腔。
 
 **与 AstrBot 的对照**：AstrBot 的人格是数据库记录（`Persona` 表的 `system_prompt` 字段），按「会话强制 → 会话自己 → 运行器默认 → 系统默认」选定后，用 `req.system_prompt += "\n# Persona Instructions\n\n{prompt}\n"` 追加进一个越来越长的系统提示词，后面还有 skills、router、安全模式、沙箱、时间、工具等十几处继续追加；没有按块的预算、没有内容未变时的复用、没有 `off`/`full`/`auto` 三档。
 
 保留的差异：块化 + 指纹复用 + 引用行 + 全量取回；人格交给 persona provider，行为提示词只管「这个平台默认怎么说话」，为空就空着，不塞内置人格文案（这点与 AstrBot 的 `enable_default_system_prompt` 相反，是有意为之）。
 
-**生效时机**：平台文件一律热读——`behavior.md` 与 `platform.yml` 的 `behavior` 段都在每次唤醒时读取，改完下一轮生效、不需要重启。为了避免「改坏一个字把群聊静音」，读取或校验失败时沿用上一份加载成功的值并记日志；从未成功加载过才退回 `DEFAULT_BEHAVIOR`。
+**生效时机**：`style.md` 与 `platform.yml` 的 `behavior` 段每次唤醒时读取，改完下一轮生效；`mechanics.md` 只在启动时装载（写正文返回 `requiresRestart: true`）。为了避免「改坏一个字把群聊静音」，读取或校验失败时沿用上一份加载成功的值并记日志；从未成功加载过才退回 `DEFAULT_BEHAVIOR`。
 
 ## 6. 节奏闸门（`src/session/pace.mjs`）
 
@@ -383,3 +409,74 @@ deliverPromptNow:
 - **L5 拒绝码**：签发侧 `denied_behavior` / `denied_silent` / `denied_both` / `denied_directed` / `denied_invalid_key`；出站侧 `no_grant` / `expired` / `superseded` / `denied_target`。每个码的日志都带 `reason` 与 `basis`。
 - **L6 一轮一许可**：不许用上一轮的许可授权下一轮，也不许一个许可覆盖多个回合（同会话串行）。
 - **L7 非法标识**：任何入口收到非规范 key 一律 `denied_invalid_key` 并拒绝，不猜测、不回退。
+
+## 13. 回合契约、台账与游标
+
+### 13.1 三级收敛
+
+一轮的终点只有三种说法：模型自己表态（`POST /api/turn/finish`）、回合结束事件（`turn/end`）、或什么都没发生。收敛顺序是「显式 → 事件 → 兜底」，先到者生效：
+
+| 级别 | 触发 | `via` | `terminal` | 说明 |
+| --- | --- | --- | --- | --- |
+| 1 | `POST /api/turn/finish` | `explicit` | 由模型给 | 唯一强信号；没有在途回合时 409 |
+| 2 | 适配器回执 `turn/end` | `turn/end` | `silent` | 适配器报的结束，不是模型表态 |
+| 3a | `TURN_INACTIVITY_MS`（45000）无活动 | `lease` | `silent` | 只表示「没动静了」，不推进游标 |
+| 3b | `TURN_MAX_MS`（300000）到点 | `lease` | `timeout` | 防长工具链把回合挂死 |
+| — | 同会话开了新回合 | `superseded` | `unknown` | 旧回合作废，不推进游标 |
+| — | 进程退出 | `superseded` | `unknown` | 同上 |
+
+`terminal` 全集是 `replied` / `silent` / `deferred` / `failed` / `timeout` / `unknown`；只有前三个算「有交代」。`via` 全集是 `explicit` / `turn/end` / `lease` / `superseded`。
+
+### 13.2 `POST /api/turn/finish`
+
+| 字段 | 必填 | 约束 |
+| --- | --- | --- |
+| 头 `x-agent-token` | 是 | 无 token 一律 403 |
+| `key` | 是 | 规范 key，须在当前模式允许范围内 |
+| `terminal` | 是 | `replied` / `silent` / `deferred`，其余 400 |
+| `readThroughSeq` | 否 | 只接「已展示连续水位」；不传就不推进 |
+| `until` / `onEvent` | 仅 `deferred` | `quiet:30s` / `after:2m` 或毫秒数；`onEvent` 取 `directed` / `any` |
+
+| 情况 | 结果 |
+| --- | --- |
+| `turnFinish` 工具未启用 | 403 |
+| `deferred` 但 `behavior.deferred.enabled === false` | 降级成 `silent`，`until` 置空 |
+| `until` 解析不出或越界 | 夹到 `[minQuietMs, max(minQuietMs, maxQuietMs \|\| DEFERRED_MAX_MS)]`；彻底解析不出则 `silent` |
+| 没有在途回合 | 409「当前没有进行中的回合」 |
+
+成功后按顺序：`acknowledgeMessagesV2(st, readThroughSeq)` → 清 `pendingWakeKeys`、撤许可 → `noActionCount = 0` → `ensureWakeableV2()` → 落盘；响应 `{ok, key, terminal, readThroughSeq, deferred:{untilAt, onEvent}|null}`。
+
+### 13.3 台账 `state/turn-log.jsonl`
+
+| 字段 | 含义 |
+| --- | --- |
+| `turnId` / `key` / `sessionId` | 一轮的标识与会话 |
+| `reason` / `tier` | 唤醒原因与档位（与 `state/scheduling.jsonl` 对得上） |
+| `startedAt` / `endedAt` | 打开与收尾时刻 |
+| `terminal` / `via` | 结局与收敛方式（§13.1） |
+| `steps` / `toolCalls` / `promptChars` | 本轮步数、工具调用次数、唤醒提示词字符数 |
+
+- 单文件 8 MB，超限轮转到 `turn-log.jsonl.1`；`sweep` 把超过 15 分钟仍未闭合的行按 `timeout` 结掉。
+- 读：`node scripts/stat-turnlog.mjs [--since ISO] [--file <path>]`，输出 `via` / `terminal` 分布、步数与时长分位。
+
+### 13.4 游标
+
+| 字段 | 谁推进 | 含义 |
+| --- | --- | --- |
+| `deliveredSeq` | `inbox_snapshot` 的读取 | 已经投给模型看过的连续水位 |
+| `readThroughSeq` | `turn_finish` 的 `readThroughSeq` | 模型声明「读到哪」；不传就停在上一水位 |
+| `pendingSince` | 第一次推进 `deliveredSeq` | 有未读但还没被处理的时间点，用于堆积判定 |
+
+- 事件流在 `state/inbox/<platform>/<type>/<id>/events-YYYY-MM-DD.jsonl`，与 `st.unread` 同一套 `seq`：`inbox_snapshot` 返回的 `readThroughSeq` 就是 `turn_finish` 要回填的那个值。
+- `advanceTo(key, seq, 'delivered' | 'read')` 只增不减；读取起点取 `max(seq, deliveredSeq)`。
+- 事件流不是门禁真相：`st.unread` 决定回不回，事件流只负责「模型看到过什么」。影子双写期间两者允许短暂不一致，用 `node scripts/inbox-parity.mjs` 对账。
+
+### 13.5 `deferred`
+
+`terminal: 'deferred'` 表示「现在不说、稍后再说」：
+
+1. 校验 `behavior.deferred.enabled`，关掉就降级 `silent`（§13.2）。
+2. `until` 夹到 `[minQuietMs, maxQuietMs]`，默认 60000 ~ 600000 毫秒。
+3. 回合按 `deferred` 结，`turn-log` 记 `terminal: 'deferred'`、`via: 'explicit'`。
+4. 到点由 `armDeferredWakeV2` 以 `resume` 原因重新走一次调度（`state.deferredWake` 是内存态，重启不恢复；重启后按未读重新判定）。
+5. `resume` 属时钟档，不消耗预算；期间若有指向性消息，走正常唤醒，不等定时器。

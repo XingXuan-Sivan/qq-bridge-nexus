@@ -32,7 +32,7 @@ export function tierOf(reason) {
  * 内核默认策略：没有平台声明、也没有 `config.wake` 时就是这一份。
  * 数值按「一次投递值多少钱」定：direct 快而少，ambient 慢而多，ebacklog 攒够三条再问。
  */
-const DEFAULT_POLICY = Object.freeze({
+export const DEFAULT_POLICY = Object.freeze({
   adaptiveDebounce: true,
   directBaseMs: 1200,
   directMaxWaitMs: 3000,

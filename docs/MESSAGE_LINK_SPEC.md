@@ -36,7 +36,7 @@
 | INV-7 | 提示词模板里的变量全部来自注册表；渲染结果不含 `op=` / `timeoutMs=` / `throughSeq=` | 归属 lint + 渲染断言 |
 | INV-8 | 只有 `platform.yml` 的平台能完成一次完整唤醒渲染 | `test-neutral-platform` |
 | INV-9 | 删除即消失：批次完成后旧符号 grep 为 0 | 各批门槛 + B7 总检 |
-| INV-10 | 每次投递、每次终态、每次 deferred 都有台账行 | `turn-log` / `deferred-log` 行数与事件数对账 |
+| INV-10 | 每次投递、每次终态、每次 deferred 都有台账行 | `turn-log` 的 `via` / `terminal` 分布与事件数对账（`terminal:'deferred'` 即 deferred 记录） |
 
 ## 3. 数据模型
 
@@ -116,7 +116,7 @@ B0 落地的字段到 `promptChars` 为止；`outboxMs` 在 B6 加（Outbox 存�
 | `state/scheduling.jsonl` | 每次投递/延后 | `queuedBecause: busy\|ambient-budget\|null`、`queueMs`、`batchSize` |
 | `state/prompt-budget.jsonl` | 每次唤醒 | `sessionId`、`total`、`blocks:[{id,owner,slot,status,mode,chars}]`（含合成块 `core-snapshot`） |
 | `state/token-usage.jsonl` | 每 step 一行 | `turnId` |
-| `state/deferred-log.jsonl` | 每次 deferred | `key`、`until`、`onEvent`、`createdAt`、`firedAt`、`canceledBy` |
+| `state/deferred-log.jsonl` | 每次 deferred | **未落地**：`deferred` 不写独立文件，定时器在内存（`st.deferredWake`），结局记在 `turn-log` 的 `terminal:'deferred'` |
 
 ## 4. 模块与接口
 
@@ -151,21 +151,21 @@ stats(): Array<{key: string, count: number, bytes: number}>
 ```ts
 plan(input: {
   key: string, now: number,
-  state: { busy: boolean, deferred: Deferred | null, lastIncomingAt: number },
-  policy: Policy, behavior: Behavior,            // 只读能力位与参数
+  state: { busy: boolean, paused: boolean, silenced: boolean, deferred: Deferred | null, lastIncomingAt: number },
+  policy: Policy,                                // 只读能力位与参数
   inbox: {pending: number, directed: boolean, lastAt: number, batchFrom: number, batchTo: number},
-  budget: {direct: number, ambient: number}
 }): {
   action: 'wake' | 'defer',
   tier: 'direct' | 'ambient',
   dueAt: number,
   reason: 'direct' | 'ambient' | 'resume' | 'followup' | 'probe',
   batch: {from: number, to: number, count: number},
-  queuedBecause?: 'busy' | 'budget' | 'batch'
+  queuedBecause?: 'paused' | 'silenced' | 'busy' | 'batch',
+  waitMs: number
 }
 ```
 
-决策顺序（固定，纯函数，可单测）：暂停 → 回合在跑（`busy` → `defer` + `queuedBecause:'busy'`）→ 有 deferred 未到期（`directed` 则穿透）→ 预算不足（`queuedBecause:'budget'`）→ 合批窗口未到（`queuedBecause:'batch'`）→ 唤醒。
+决策顺序（固定，纯函数，可单测）：暂停 → 静默 → 回合在跑（`busy` → `defer` + `queuedBecause:'busy'`）→ 有 deferred 未到期（`directed` 则穿透）→ 合批窗口未到（`queuedBecause:'batch'`）→ 唤醒。预算不在这里判：投递口才扣令牌，ambient 打空降级为搭车（`queuedBecause:'ambient-budget'`），direct 打空照投并记 `directOverflow`。
 
 ### 4.3 Turn
 
@@ -250,7 +250,7 @@ stats(): {chains: number, queued: number, failed: number}
 ### 5.5 崩溃与重启
 
 - Inbox 是唯一真源：重启后从 `deliveredSeq` 续投；未完成回合按 `unknown` 收敛（`via:'timeout'`）。
-- `deferred` 持久化在 `state/deferred/<key>.json`，重启后 `sweep` 重新计时。
+- `deferred` 不落独立文件：定时器在内存（`st.deferredWake`），重启后按未读重判；结局记在 `turn-log` 的 `terminal:'deferred'`。
 
 ### 5.6 并发与限流
 

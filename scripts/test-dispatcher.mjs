@@ -3,15 +3,18 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { planDispatch, windowOf } from '../src/scheduling/dispatcher.mjs';
+import { resolveSchedulingPolicy, DEFAULT_POLICY } from '../src/scheduling/policy.mjs';
 
 const NOW = Date.parse('2026-11-24T05:00:00Z');
 
 const POLICY = {
   adaptiveDebounce: true,
-  directBaseMs: 1200,
-  directMaxWaitMs: 3000,
-  ambientBaseMs: 4000,
-  ambientMaxWaitMs: 8000,
+  // 与 `resolveSchedulingPolicy()` 的返回同形状：窗口参数在 `batching[tier]` 下。
+  // 早先这里用扁平字段，正好掩盖了 windowOf 读错层级的问题。
+  batching: {
+    direct: { baseMs: 1200, maxWaitMs: 3000 },
+    ambient: { baseMs: 4000, maxWaitMs: 8000 },
+  },
 };
 
 const baseInput = (over = {}) => ({
@@ -63,7 +66,7 @@ test('合批窗口：窗口没到就等到窗口末，到了就唤醒', () => {
 
   // 群聊追加重置窗口，但不超过 maxWait
   const appended = windowOf({ policy: POLICY, tier: 'ambient', now: NOW, batch: { firstAt: NOW - 30_000, prevAt: NOW } });
-  assert.ok(appended <= POLICY.ambientMaxWaitMs, '追加重置不能突破上限');
+  assert.ok(appended <= POLICY.batching.ambient.maxWaitMs, '追加重置不能突破上限');
 });
 
 test('被点名走 direct 档，窗口按 direct 参数算', () => {
@@ -71,7 +74,7 @@ test('被点名走 direct 档，窗口按 direct 参数算', () => {
   assert.equal(plan.tier, 'direct');
   assert.equal(plan.reason, 'direct');
   assert.equal(plan.queuedBecause, 'batch');
-  assert.ok(plan.waitMs <= POLICY.directMaxWaitMs);
+  assert.ok(plan.waitMs <= POLICY.batching.direct.maxWaitMs);
 });
 
 test('回复检查归入 followup，其余被动唤醒归 ambient', () => {
@@ -84,4 +87,15 @@ test('回复检查归入 followup，其余被动唤醒归 ambient', () => {
 test('合批计数：from/to/count 一并带回，便于台账记账', () => {
   const plan = planDispatch(baseInput({ inbox: { directed: false, pending: 3, batchFrom: 10, batchTo: 12 } }));
   assert.deepEqual(plan.batch, { from: 10, to: 12, count: 3 });
+});
+
+test('策略来自 resolveSchedulingPolicy：配置里改窗口，windowOf 必须跟着变', () => {
+  const policy = resolveSchedulingPolicy({ directBaseMs: 5000, directMaxWaitMs: 5000 });
+  const window = windowOf({ policy, tier: 'direct', now: NOW, batch: { firstAt: NOW, prevAt: NOW } });
+  assert.equal(window, 5000, '配置 5000 毫秒要立刻生效，不能悄悄退回默认值');
+  // 没配的那一档仍走引擎默认
+  assert.equal(windowOf({ policy, tier: 'ambient', now: NOW, batch: { firstAt: NOW, prevAt: NOW } }), DEFAULT_POLICY.ambientBaseMs);
+  // 窗口为 0 表示「不等」：maxWaitMs 配 0 时不得再算出一个正数
+  const noWait = resolveSchedulingPolicy({ directMaxWaitMs: 0 });
+  assert.equal(windowOf({ policy: noWait, tier: 'direct', now: NOW, batch: { firstAt: NOW, prevAt: NOW } }), 0);
 });

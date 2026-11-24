@@ -39,11 +39,10 @@ test('profiles 决定块出现在哪个提示词档案', () => {
   const reg = registry([
     { id: 'core-wake', slot: 'head', priority: 10, profiles: ['wake'], render: () => 'wake-only' },
     { id: 'core-ctx', slot: 'head', priority: 10, profiles: ['context'], render: () => 'ctx-only' },
-    { id: 'core-both', slot: 'head', priority: 20, profiles: ['wake', 'reminder'], render: () => 'both' },
+    { id: 'core-both', slot: 'head', priority: 20, profiles: ['wake', 'context'], render: () => 'both' },
   ]);
   assert.equal(reg.renderProfileSync('wake', {}).text, 'wake-only\n\nboth');
-  assert.equal(reg.renderProfileSync('reminder', {}).text, 'both');
-  assert.equal(reg.renderProfileSync('context', {}).text, 'ctx-only');
+  assert.equal(reg.renderProfileSync('context', {}).text, 'ctx-only\n\nboth');
 });
 
 test('关掉的块不出现，空串块不出现', () => {

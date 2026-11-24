@@ -1620,7 +1620,7 @@ export async function startConsoleFixture({ port = 0, original = false, htmlPath
           });
           case '/api/prompt-blocks': return json({
             ok: true,
-            profiles: ['wake', 'reminder', 'context'],
+            profiles: ['wake', 'context'],
             slots: ['head', 'identity', 'behavior', 'resources', 'situation', 'action', 'tail'],
             limits: { total: 20000, perBlockDefault: 0, roleInjectMaxChars: 6000 },
             delivery: { platform: state.promptDeliveryPlatform, refreshWakes: 30, refreshHours: 12, behaviorInjection: state.behaviorInjection },
@@ -1660,12 +1660,12 @@ export async function startConsoleFixture({ port = 0, original = false, htmlPath
               { id: 'core-style', pluginId: 'core', owner: 'core', label: '行为提示词', priority: 148, slot: 'behavior', timing: 'every-wake', reasons: [], profiles: ['wake'], enabled: true, maxChars: null, calls: 12, failures: 0, lastError: null, lastRunAt: Date.parse(timestamp), lastChars: 2041, lastStatus: 'injected' },
               { id: 'core-memory', pluginId: 'core', owner: 'core', label: '记忆摘要', priority: 155, slot: 'resources', timing: 'every-wake', reasons: [], profiles: ['wake'], enabled: true, maxChars: 2400, calls: 12, failures: 0, lastError: null, lastRunAt: Date.parse(timestamp), lastChars: 240, lastStatus: 'injected' },
               { id: 'core-stickers', pluginId: 'core', owner: 'core', label: '表情包策略', priority: 170, slot: 'resources', timing: 'every-wake', reasons: [], profiles: ['wake'], enabled: false, maxChars: 1200, calls: 8, failures: 0, lastError: null, lastRunAt: Date.parse(timestamp), lastChars: 0, lastStatus: 'off' },
-              { id: 'core-turn', pluginId: 'core', owner: 'core', label: '本回合怎么收尾', priority: 90, slot: 'action', timing: 'every-wake', reasons: [], profiles: ['wake', 'reminder'], enabled: true, maxChars: null, calls: 12, failures: 0, lastError: null, lastRunAt: Date.parse(timestamp), lastChars: 227, lastStatus: 'injected' },
+              { id: 'core-turn', pluginId: 'core', owner: 'core', label: '本回合怎么收尾', priority: 90, slot: 'action', timing: 'every-wake', reasons: [], profiles: ['wake'], enabled: true, maxChars: null, calls: 12, failures: 0, lastError: null, lastRunAt: Date.parse(timestamp), lastChars: 227, lastStatus: 'injected' },
               { id: 'core-actions', pluginId: 'core', owner: 'core', label: '可用动作', priority: 95, slot: 'action', timing: 'every-wake', reasons: [], profiles: ['wake'], enabled: true, maxChars: null, calls: 12, failures: 0, lastError: null, lastRunAt: Date.parse(timestamp), lastChars: 340, lastStatus: 'injected' },
               { id: 'core-outbox', pluginId: 'core', owner: 'core', label: '怎么说话', priority: 150, slot: 'behavior', timing: 'every-wake', reasons: [], profiles: ['wake'], enabled: true, maxChars: null, calls: 12, failures: 0, lastError: null, lastRunAt: Date.parse(timestamp), lastChars: 170, lastStatus: 'injected' },
               { id: 'core-slang', pluginId: 'core', owner: 'core', label: '群聊黑话表', priority: 110, slot: 'tail', timing: 'on-change', reasons: [], profiles: ['context'], enabled: true, maxChars: null, calls: 12, failures: 0, lastError: null, lastRunAt: Date.parse(timestamp), lastChars: 96, lastStatus: 'injected' },
               // 人格卡不经过注册表，由 /api/prompt-blocks 追加成虚拟块：开关与上限都在这里管。
-              { id: 'core-persona', pluginId: 'core', owner: 'core', label: '人格卡（人格提示词正文）', priority: 0, slot: 'head', timing: 'every-wake', reasons: ['persona'], profiles: ['wake', 'reminder'], enabled: state.personaEnabled !== false, maxChars: 6000, calls: 0, lastChars: 0, lastError: null, lastRunAt: null, lastStatus: state.personaEnabled !== false ? 'injected' : 'off', synthetic: true },
+              { id: 'core-persona', pluginId: 'core', owner: 'core', label: '人格卡（人格提示词正文）', priority: 0, slot: 'head', timing: 'every-wake', reasons: ['persona'], profiles: ['wake'], enabled: state.personaEnabled !== false, maxChars: 6000, calls: 0, lastChars: 0, lastError: null, lastRunAt: null, lastStatus: state.personaEnabled !== false ? 'injected' : 'off', synthetic: true },
             ],
           });
           case '/api/prompt-preview': return json({

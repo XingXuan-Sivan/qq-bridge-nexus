@@ -1341,41 +1341,6 @@ function loadConfig() {
       autoReplyCheckMs: 30000,
       agentPreset: 'chat-v2',
       provideRecommendations: true,
-      tools: {
-        getPrompt: true,
-        getUnread: true,
-        getRecent: true,
-        conversationState: true,
-        sendGroup: true,
-        sendPrivate: true,
-        reply: true,
-        sendBurst: true,
-        sendMessage: true,
-        waitMessages: true,
-        feedback: true,
-        getMyRecent: true,
-        getMessageDetail: true,
-        getActiveMembers: true,
-        setWakeConfig: true,
-        markRead: true,
-        memory: true,
-        getImages: true,
-        getForwardMsg: true,
-        sendPoke: true,
-        listStickers: true,
-        getStickerImage: true,
-        sendSticker: true,
-        setStickerRemark: false,
-        stickerNote: true,
-        collectSticker: true,
-        getSelfImage: true,
-        personProfile: true,
-        crossGroup: true,
-        schedule: true,
-        ownerRelay: false,
-        webImage: false,          // 管理员私聊里搜图并发送（默认关闭）
-        ownerGroupAccess: false   // 管理员私聊只读查看白名单群 + 给群设长期规则（默认关闭）
-      },
       wake: {
         defaultMode: 'diving',
         recommendedDefaultInfinite: true, // 默认下一次唤醒是否无限期（true=永久潜水等条件；false=有限时长）
@@ -1383,8 +1348,7 @@ function loadConfig() {
         sleepMaxMs: 0,
         recommendedSleepMinMs: 300000,
         recommendedSleepMaxMs: 7200000,
-        noActionLimit: 3,
-        maxWakeConfigReminders: 2
+        noActionLimit: 3
       },
       feedback: {
         maxLength: 500
@@ -1402,53 +1366,6 @@ function loadConfig() {
       initialPromptMaxChars: 2000,
       ...(file.socialV2 ?? {})
     }
-  };
-
-  // socialV2.tools 需要与默认值深度合并：旧 config.json 若缺少新增工具开关，
-  // 不能因为外层 spread 覆盖而丢失默认开关。
-  cfg.socialV2.tools = {
-    getPrompt: true,
-    getUnread: true,
-    getRecent: true,
-    conversationState: true,
-    sendGroup: true,
-    sendPrivate: true,
-    reply: true,
-    sendBurst: true,
-    sendMessage: true,
-    waitMessages: true,
-    feedback: true,
-    getMyRecent: true,
-    getMessageDetail: true,
-    getActiveMembers: true,
-    setWakeConfig: true,
-    markRead: true,
-    memory: true,
-    slangQuery: true,
-    slangSubmit: true,
-    getImages: true,
-    getForwardMsg: true,
-    sendPoke: true,
-    listStickers: true,
-    getStickerImage: true,
-    sendSticker: true,
-    setStickerRemark: false,
-    stickerNote: true,
-    collectSticker: true,
-    getSelfImage: true,
-    // 人物档案（按 QQ 号）/ 跨群受控查询
-    personProfile: true,
-    crossGroup: true,
-    // 定时任务：只在管理员私聊里可用，只能登记发给管理员私聊的任务（见 src/scheduler/engine.js）
-    schedule: true,
-    sendVoice: false,
-    // v0.4.2：管理员私聊托付群会话（默认关闭）
-    ownerRelay: false,
-    // 管理员私聊只读查看白名单群 + 给群设长期规则（默认关闭）
-    ownerGroupAccess: false,
-    // 管理员私聊里搜图并发送（say（op=search_images） / say（op=preview_image） / say（op=send_web_image），默认关闭）
-    webImage: false,
-    ...(cfg.socialV2.tools ?? {})
   };
 
   // socialV2.voice：语音发送（把准备好的音频文件当 QQ 语音发出去）。
@@ -1620,13 +1537,12 @@ function loadConfig() {
     const n = Number(value);
     return Number.isFinite(n) ? Math.max(min, Math.min(max, Math.trunc(n))) : fallback;
   };
-  // 系统级 v2 配置：从旧 socialV2 拆出，迁移后只保留 config.* 这些新键。
   // 平台工具的注册开关由平台声明决定（profiles/platforms/<id>/tools.yml）：
   // 声明了就是「这个平台有」，defaultOff 的不默认注册。工具面只由这一份声明决定。
   const toolsPlatformId = activeUserPlatformId() || String(cfg.platforms?.active?.user ?? '');
   cfg.tools = declaredToolFlags(toolsPlatformId ? readPlatformTools({ root: PLATFORMS_ROOT, id: toolsPlatformId }) : []);
-  // 旧的读点（webImage / ownerRelay / ownerGroupAccess / sendVoice / setStickerRemark）
-  // 仍看 socialV2.tools；把它对齐到推导后的注册开关，避免两套开关各说各话。
+  // 端点闸门（webImage / ownerRelay / ownerGroupAccess / sendVoice / setStickerRemark）仍读
+  // socialV2.tools；把它对齐到推导后的注册开关，避免两套开关各说各话。
   cfg.socialV2.tools = { ...cfg.socialV2.tools, ...cfg.tools };
   cfg.compact = normalizeCompactConfig(file.compact);
   cfg.voice = { ...cfg.socialV2.voice, ...(file.voice ?? {}) };
@@ -2430,11 +2346,11 @@ async function main() {
     // —— 身份与说话方式（core）——
     // 能力边界与送达方式每条唤醒现算：权限条目与平台行为都可能在会话运行中改掉。
     registerCoreBlock({
-      id: 'core-safety', label: '能力边界', slot: 'identity', priority: 95, profiles: ['wake', 'reminder'],
+      id: 'core-safety', label: '能力边界', slot: 'identity', priority: 95, profiles: ['wake'],
       render: (ctx) => ctx.safetyText || ''
     });
     registerCoreBlock({
-      id: 'core-role', label: '当前角色', slot: 'identity', priority: 100, profiles: ['wake', 'reminder'],
+      id: 'core-role', label: '当前角色', slot: 'identity', priority: 100, profiles: ['wake'],
       render: (ctx) => {
         if (!ctx.roleName) return '';
         // 读整卡的入口由 ACTIONS 现算：平台没声明 admin 时就不提这条路，不留一个空括注。
@@ -2443,11 +2359,11 @@ async function main() {
       }
     });
     registerCoreBlock({
-      id: 'core-identity', label: '你的身份', slot: 'identity', priority: 110, profiles: ['wake', 'reminder'],
+      id: 'core-identity', label: '你的身份', slot: 'identity', priority: 110, profiles: ['wake'],
       render: (ctx) => promptStripSeparator(ctx.identityText)
     });
     registerCoreBlock({
-      id: 'core-token', label: '会话令牌', slot: 'identity', priority: 120, profiles: ['wake', 'reminder'],
+      id: 'core-token', label: '会话令牌', slot: 'identity', priority: 120, profiles: ['wake'],
       render: (ctx) => `【会话令牌】${ctx.agentToken}（调用二代状态工具时请在参数中带上此令牌）`
     });
     registerCoreBlock({
@@ -2538,7 +2454,7 @@ async function main() {
     // 平台把某个动作裁掉时整段不渲染（空串 = 注册表的 empty），否则会剩下「收尾用 交去向」这种半句话。
     registerCoreBlock({
       id: 'core-turn', label: '本回合怎么收尾', slot: 'action', priority: 90,
-      profiles: ['wake', 'reminder'], timing: 'every-wake',
+      profiles: ['wake'], timing: 'every-wake',
       render: (ctx) => {
         const vars = ctx.promptVars ?? {};
         return vars['act.finish'] ? promptTexts.render('turn', vars) : '';
@@ -2576,10 +2492,6 @@ async function main() {
       id: 'core-slang', label: '群聊黑话', slot: 'head', timing: 'on-change', priority: 110, profiles: ['context'],
       render: (ctx) => ctx.slangText || ''
     });
-
-    // —— 回合收尾提醒（reminder）：只提醒缺的那一步，不重讲规则 ——
-    // 提醒拼的是 core-safety / core-role / core-identity / core-token / core-turn 这几块，
-    // 与唤醒共用同一份身份与收尾文案，所以这里不再单独注册一段话术。
 
     corePromptBlocks.setOverrides(cfg.promptBlocks, { perBlockDefault: cfg.limits?.promptBlocks?.perBlockDefault ?? 0 });
   };
@@ -3783,7 +3695,6 @@ async function main() {
   const pendingWakeLeaseTimers = new Map(); // key -> timeout：防止 accepted 但无 turn/end 的唤醒把 key 永久标记为 busy
   const wakeConfigUpdatedKeys = new Set();
   const markReadCalledKeys = new Set();
-  const wakeConfigMissCount = new Map();
   const reverse = new Map(); // sessionId -> conv key
   for (const [key, sessionId] of sessions.entries()) reverse.set(sessionId, key);
   // 事件流需要显式 follow；启动时为已持久化的 QQ 会话补上。
@@ -4921,8 +4832,6 @@ async function main() {
     // 台账超时只说明这一轮没动静，不代表平台那一轮已经结束：这时撤掉出站许可，
     // 模型下一次发言就会被拒。许可留给平台 turn-end、显式收尾或准入自己的 TTL。
     if (turn.via !== 'inactivity' && turn.via !== 'deadline') releaseTurn(key);
-    // 交代清楚去向就把「没交代」的计数清零；超时兜底的回合留着计数，连续失约才提醒。
-    if (turn.terminal !== 'timeout' && turn.terminal !== 'unknown') wakeConfigMissCount.delete(key);
   }
 
   /**
@@ -5285,7 +5194,6 @@ async function main() {
     lastSendFailed.delete(key);
     slangSubmitTimes.delete(key);
     feedbackTimes.delete(key);
-    wakeConfigMissCount.delete(key);
     wakeConfigUpdatedKeys.delete(key);
     markReadCalledKeys.delete(key);
     // 延后唤醒是回合自己许下的约定，会话重置/退役后必须先撤掉，否则旧定时器到点还会叫醒新会话。
@@ -6446,7 +6354,7 @@ async function main() {
                 pluginId: 'core',
                 slot: 'head',
                 timing: 'every-wake',
-                profiles: ['wake', 'reminder'],
+                profiles: ['wake'],
                 enabled: roleInjectEnabled,
                 maxChars: personaLimitValue,
                 lastChars: 0,
@@ -9140,7 +9048,6 @@ async function main() {
           clearAllPendingWakeLeases();
           wakeConfigUpdatedKeys.clear();
           markReadCalledKeys.clear();
-          wakeConfigMissCount.clear();
           socialV2.paused = false;
           try { atomicWriteJson(SESSION_RUNTIME_FILE, { conversations: {} }); } catch (error) { log('重置会话状态：写空状态文件失败:', error?.message ?? error); }
           log('控制台：二代 AI 状态已重置（会话、定时器、唤醒配置已清空，工具日志保留）');
@@ -9555,7 +9462,6 @@ async function main() {
           st.lastActionAt = Date.now();
           saveSocialV2State();
           wakeConfigUpdatedKeys.add(key);
-          wakeConfigMissCount.delete(key);
           clearPendingBatchV2(st);
           cancelReplyCheckV2(key); // AI 已主动设置新的唤醒配置，取消回复检查
           setupSleepTimerV2(key);
@@ -15817,18 +15723,6 @@ async function main() {
     return corePromptBlocks.renderProfileSync('wake', wakePromptCtx(key, reason, blockPlan)).text;
   }
 
-  function buildWakeReminderPromptV2(key) {
-    const st = getSocialV2State(key);
-    return corePromptBlocks.renderProfileSync('reminder', {
-      roleName: roleInjectEnabled ? currentRoleName(key) : null,
-      identityText: selfIdentityTextV2(),
-      agentToken: st.agentToken,
-      safetyText: safetyPromptFor(key),
-      // 提醒不带原因：core-turn 里的原因行按空值整段不出现，只留下收尾那几句。
-      promptVars: promptVarsV2(key, {}),
-    }).text;
-  }
-
   /**
    * 预览用投递计划：走真实判定（只读，不动台账），但正文一律给全量，
    * 好让人在控制台看到完整拼装结果。本来就该不投的块（`tool` 通道、空文本）保持不投。
@@ -15851,16 +15745,7 @@ async function main() {
   function promptPreview(key, profile, reason) {
     const wakeCtx = wakePromptCtx(key, reason, previewBlockPlan(key));
     let ctx;
-    if (profile === 'reminder') {
-      // 与 buildWakeReminderPromptV2 同一份输入：预览要能复现真实提醒，少一个字段就不是同一段话。
-      ctx = {
-        roleName: wakeCtx.roleName,
-        identityText: wakeCtx.identityText,
-        agentToken: wakeCtx.agentToken,
-        safetyText: wakeCtx.safetyText,
-        promptVars: promptVarsV2(key, {}),
-      };
-    } else if (profile === 'context') {
+    if (profile === 'context') {
       ctx = { nowText: `【当前时间】${new Date().toLocaleString('zh-CN', { hour12: false })}（${Intl.DateTimeFormat().resolvedOptions().timeZone}）`, slangText: cfg.slang?.enabled === false ? '' : buildSlangContext(slangEntries, cfg.slang?.injectMax ?? 8) };
     } else {
       ctx = wakeCtx;
@@ -16089,8 +15974,8 @@ async function main() {
     return 'unknown';
   }
 
-  function isConversationBusyV2(key, st) {
-    if (st && st.pendingWakeTimer) return true;
+  function isConversationBusyV2(key, st, { ignoreBatch = false } = {}) {
+    if (!ignoreBatch && st && st.pendingWakeTimer) return true;
     if (pendingWakeKeys.has(key)) return true;
     const q = promptQueues.get(key);
     if (q && (q.running || q.queue.length > 0)) return true;
@@ -16239,20 +16124,9 @@ async function main() {
       }
     }
     const st = getSocialV2State(key);
-    // 已有待发送的合批窗口时不再判忙：那个定时器本身就是 busy 的来源，
-    // 先判忙会把「又来了一条」错当成「会话在思考」，直接送入暂存。
-    if (!st.pendingWakeTimer && isConversationBusyV2(key, st)) {
-      if (!Array.isArray(st.pendingWakeReasons)) st.pendingWakeReasons = [];
-      const seq = st.lastUnreadSeq || 0;
-      if (!st.pendingWakeReasons.some((r) => r && r.reason === reason && r.seq === seq)) {
-        st.pendingWakeReasons.push({ reason, seq });
-        // 有界队列：最多保留 20 条，防止消息洪峰下无限增长。
-        if (st.pendingWakeReasons.length > 20) st.pendingWakeReasons.splice(0, st.pendingWakeReasons.length - 20);
-      }
-      log(`[wake] 会话繁忙，暂存唤醒原因 ${key}（${reason}@seq${seq}，原因=${busyReasonV2(key, st)}）`);
-      noteWakeQueued(key, 'busy');
-      return;
-    }
+    // 判忙只认「真的在跑」（回合在飞 / 有排队投递），不认「已排了合批定时器」：
+    // 后者本来就是这条唤醒自己造成的，拿它当 busy 会让第二条唤醒立刻兑现，合批等于不存在。
+    const busy = isConversationBusyV2(key, st, { ignoreBatch: true });
     cancelReplyCheckV2(key); // 真实唤醒已接管，取消普通回复检查，避免 30s 后再补一刀
     if (st.sleepTimer) {
       clearTimeout(st.sleepTimer);
@@ -16274,7 +16148,13 @@ async function main() {
     const plan = planDispatch({
       key,
       now,
-      state: { busy: false, paused: socialV2.paused === true, silenced: false, deferred: null, lastIncomingAt: Number(st.lastIncomingAt) || 0 },
+      state: {
+        busy,
+        paused: socialV2.paused === true,
+        silenced: Boolean(theManualSilence()),
+        deferred: st.deferredWake ?? null,
+        lastIncomingAt: Number(st.lastIncomingAt) || 0,
+      },
       policy,
       inbox: {
         directed: tierOf(merged) === 'direct',
@@ -16286,6 +16166,21 @@ async function main() {
       batch: { firstAt, prevAt, tier, reason: merged },
     });
     const delay = plan.action === 'defer' ? Math.max(0, plan.waitMs) : 0;
+    if (plan.queuedBecause === 'busy') {
+      // 回合还在跑：把原因排进暂存，等这一轮结束后重放（不新建定时器，避免「忙时也排程」）。
+      if (!Array.isArray(st.pendingWakeReasons)) st.pendingWakeReasons = [];
+      const busySeq = st.lastUnreadSeq || 0;
+      if (!st.pendingWakeReasons.some((r) => r && r.reason === reason && r.seq === busySeq)) {
+        st.pendingWakeReasons.push({ reason, seq: busySeq });
+        // 有界队列：最多保留 20 条，防止消息洪峰下无限增长。
+        if (st.pendingWakeReasons.length > 20) st.pendingWakeReasons.splice(0, st.pendingWakeReasons.length - 20);
+      }
+      log(`[wake] 会话繁忙，暂存唤醒原因 ${key}（${reason}@seq${busySeq}，原因=${busyReasonV2(key, st)}）`);
+      noteWakeQueued(key, 'busy');
+      return;
+    }
+    // 因合批窗口而等：台账也要能看见，否则「合批到底有没有发生」只能靠猜。
+    if (plan.queuedBecause === 'batch') noteWakeQueued(key, 'batch');
     if (st.pendingWakeTimer) {
       clearTimeout(st.pendingWakeTimer);
       st.pendingWakeTimer = null;
@@ -16495,7 +16390,6 @@ async function main() {
     pendingWakeKeys.clear();
     wakeConfigUpdatedKeys.clear();
     markReadCalledKeys.clear();
-    wakeConfigMissCount.clear();
     messageMediaStore.clear();
   }
 
@@ -16714,7 +16608,6 @@ async function main() {
         pending: pendingWakeKeys,
         updated: wakeConfigUpdatedKeys,
         markRead: markReadCalledKeys,
-        missCount: wakeConfigMissCount,
       },
       mediaStore: messageMediaStore,
       seenForwardIds,
@@ -17527,9 +17420,8 @@ async function main() {
             if (ended) {
               // 平台 turn-end：这一轮已经结束。还挂着的回合在这里按「说了话 / 出错」结掉，
               // 台账与占用都交给 settleTurnV2 收口。
-              const unsettledTurn = key ? turns.get(key) : null;
               if (key) {
-                if (unsettledTurn) {
+                if (turns.get(key)) {
                   // 这一轮发过言就是 replied，从头到尾没出声就是 silent——模型没有显式收尾时按事实结账；
                   // 台账、水位与出站许可都由 settleTurnV2 一并收口，这里不再重复释放。
                   turns.settleByEvent(key, {
@@ -17588,31 +17480,6 @@ async function main() {
                 else social.silentTurns.delete(event.sessionId);
                 log(`摘要投喂 turn 结束，静默 (${key})`);
                 continue;
-              }
-              // 回合没有交代去向：模型既没发消息、也没调 turn_finish（op=finish），
-              // 就结束了一轮。先提醒它把去向补上；连续失约达到上限就停手，交给回合契约按超时结账。
-              if (key && unsettledTurn) {
-                const currentMiss = (wakeConfigMissCount.get(key) ?? 0) + 1;
-                const maxReminders = Number(cfg.socialV2?.wake?.maxWakeConfigReminders) || 2;
-                if (currentMiss < maxReminders) {
-                  wakeConfigMissCount.set(key, currentMiss);
-                  pendingWakeKeys.add(key);
-                  armPendingWakeLease(key);
-                  deliverPrompt(key, buildWakeReminderPromptV2(key), { operator: true }).then((result) => {
-                    if (result && result.ok === false) {
-                      pendingWakeKeys.delete(key);
-                      disarmPendingWakeLease(key);
-                    }
-                  }).catch((error) => {
-                    pendingWakeKeys.delete(key);
-                    disarmPendingWakeLease(key);
-                    log(`[turn] ${key} 收尾提醒投递失败: ${error?.message ?? error}`);
-                  });
-                  log(`[turn] ${key} 回合未交代去向，发送提醒 (${currentMiss}/${maxReminders})`);
-                } else {
-                  wakeConfigMissCount.delete(key);
-                  log(`[turn] ${key} 连续 ${currentMiss} 次回合未交代去向，停止提醒`);
-                }
               }
               // 繁忙期间被暂存的唤醒原因：当前 turn 结束后补一次（定时器类与消息类语义不同，
               // 详见 replayPendingWakeReasonsV2 的注释）。
@@ -17749,7 +17616,6 @@ async function main() {
         social.exitingSessions.clear();
         wakeConfigUpdatedKeys.clear();
         markReadCalledKeys.clear();
-        wakeConfigMissCount.clear();
       }
       if (framesThisStream > 0) {
         failureStreak = 0;

@@ -73,7 +73,6 @@ async function captureVariant(config) {
     bridge.localMemory.add({ key: KEY, category: 'impression', content: '', extra: { target: '小明', traits: ['爱迟到'] } });
     const out = {};
     for (const reason of REASONS) out[reason] = normalize(bridge.buildWakePromptV2(KEY, reason));
-    out['reminder'] = normalize(bridge.buildWakeReminderPromptV2(KEY));
     return out;
   } finally {
     await bridge.close();

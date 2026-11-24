@@ -98,7 +98,7 @@ test('接线：开关默认关闭、MCP 仅显式 true 才注册、端点不复�
   const catalog = fs.readFileSync(path.join(ROOT, 'src', 'tools', 'catalog.mjs'), 'utf8');
   assert.equal(example.tools, undefined, '模板不再有 tools 段（注册面由能力预设推导）');
   assert.match(catalog, /flag: 'ownerRelay'[^\n]*defaultOff: true/, '能力预设目录里 ownerRelay=defaultOff');
-  assert.ok(/ownerRelay: false/.test(bridge), '桥接运行时默认关闭');
+  assert.ok(!/ownerRelay:\s*(?:true|false)/.test(bridge), '桥接不再自带工具开关字面量（默认由平台声明推导）');
   assert.ok(bridge.includes('enabled: cfg.tools?.ownerRelay === true'), '端点要求显式 true');
   assert.ok(mcp.includes('if (cfg.tools?.ownerRelay === true) {'), 'MCP 只在显式 true 时注册');
   // 端点的令牌校验针对发起方 key（管理员私聊），并且唤醒的是目标群自己的会话，而不是直接发送。

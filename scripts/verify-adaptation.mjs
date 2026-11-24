@@ -583,14 +583,23 @@ if (want('repo')) {
     check('repo', `qq 的 ${factory} 与 ${live} 逐字一致`,
       fs.existsSync(livePath) && fs.existsSync(factoryPath) && fs.readFileSync(livePath).equals(fs.readFileSync(factoryPath)));
   }
-  const staleFiles = ['prompt.md', 'prompt.default.md', 'behavior.md', 'behavior.default.md']
-    .filter((name) => fs.existsSync(path.join(ROOT, 'profiles/platforms/qq', name)));
-  check('repo', '平台目录不再有旧文件名（prompt.md / behavior.md 及其副本）', staleFiles.length === 0, staleFiles.join(', '));
-  const staleIds = ['core-platform-prompt', 'core-behavior-prompt'];
-  const staleBlockIds = [];
-  for (const [rel, code] of srcCode) if (staleIds.some((id) => code.includes(id))) staleBlockIds.push(rel);
-  for (const file of consoleFiles) if (staleIds.some((id) => file.code.includes(id))) staleBlockIds.push(file.rel);
-  check('repo', '旧注入块 id（core-platform-prompt / core-behavior-prompt）已删除', staleBlockIds.length === 0, staleBlockIds.join(', '));
+  // 平台目录只允许机制文件：加文件必须先想清楚它属于机制、事实还是不该在这里。
+  const platformDir = path.join(ROOT, 'profiles/platforms/qq');
+  const mechanismFiles = new Set(['platform.yml', 'tools.yml', 'mechanics.md', 'mechanics.default.md', 'style.md', 'style.default.md']);
+  const strays = fs.readdirSync(platformDir).filter((name) => !mechanismFiles.has(name));
+  check('repo', '平台目录只含机制文件（mechanics / style / platform / tools）', strays.length === 0, strays.join(', '));
+  // 注入块的 profile 只能取注册表里的档位：多一档等于多一条不该出现的注入路径。
+  const allowedProfiles = new Set(['wake', 'context']);
+  const declaredProfiles = new Set();
+  const collectProfiles = (code) => {
+    for (const block of code.matchAll(/profiles:\s*\[([^\]]*)\]/g)) {
+      for (const name of block[1].matchAll(/'([^']+)'/g)) declaredProfiles.add(name[1]);
+    }
+  };
+  for (const [, code] of srcCode) collectProfiles(code);
+  for (const file of consoleFiles) collectProfiles(file.code);
+  const unknownProfiles = [...declaredProfiles].filter((name) => !allowedProfiles.has(name));
+  check('repo', '注入块的 profile 只取 wake / context', unknownProfiles.length === 0, unknownProfiles.join(', '));
 
   const neutral = spawnSync(process.execPath, [path.join(ROOT, 'scripts/test-neutral-platform.mjs')], { encoding: 'utf8', cwd: ROOT });
   if (neutral.error?.code === 'EPERM') {

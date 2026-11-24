@@ -155,10 +155,14 @@ const tests = [
   // 提示词模板自检：三个模板不写参数名/平台词、变量都在白名单里、缺值或缺文件时该炸的地方都炸。
   'check-prompt-texts.mjs',
   // 注入块重构（P1）：唤醒提示词按 slot/priority 拼装后，逐字节等于重构前的 golden 夹具
-  // （4 种配置 × 14 个唤醒原因 + 收尾提醒），防止「谁来拼」的改动顺手改了「拼出什么」。
+  // （4 种配置 × 13 个唤醒原因），防止「谁来拼」的改动顺手改了「拼出什么」。
   'test-prompt-golden.mjs',
   // 注册表 v2 语义（P2）：槽位顺序、reason 前缀匹配、profiles 筛选、单块上限、两条渲染路径的总量语义、插件块豁免默认上限。
   'test-prompt-registry.mjs',
+  // 删除台账：§9 清单里的旧符号、旧文件名、旧注入块 id 不许再出现在代码树里。
+  'test-deleted-symbols.mjs',
+  // 迁移脚本：旧状态文件清成新结构、幂等、--dry-run 不写盘、平台声明格式稳定。
+  'test-migrate-message-link.mjs',
   // 唤醒台账：窗口统计、超阈值计数、按块聚合、最后一条、轮转与坏行隔离。
   'test-prompt-budget.mjs',
   // 回合台账：开账/收尾、步数与工具计数、turn-end 丢失时的兜底结账、轮转。

@@ -183,7 +183,7 @@ export function toolReason(call) {
  *
  * 为什么留这个出口：`tools.restrict` 对未知名字抛错，逐个 catch ⇒ **坏名单是静默的**。
  * 把 skipped 记下来，至少：启动时打一条汇总日志；测试可断言「假名数量为 0」；
- * 桥接的 conversation_state（op=status）可以读出来给 owner 看。
+ * 桥接的 GET /api/socialV2/state 可以读出来给 owner 看。
  */
 let lastReport = null
 

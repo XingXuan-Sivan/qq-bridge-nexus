@@ -3,7 +3,7 @@
 // 两个层次，职责不重叠：
 //   · TOOL_GROUPS —— 模型可见的 **8 个中立工具**；换平台不改这一层；
 //   · PLATFORM_TOOLS —— 组内的单项（flag）。一个 flag 对应若干宿主工具名（qq_*）。
-//     flag 仍只是登记与权限判定的单位，宿主名只用于解析旧名与报错文案。
+//     flag 是登记与权限判定的单位；宿主名是 MCP 注册与控制台展示用的写法。
 //
 // 目录本身是只读投影，不存配置：发哪些工具由平台声明（profiles/platforms/<id>/tools.yml）
 // 决定，能用到哪一档由会话权限级别（src/session/permission.mjs）收紧。
@@ -17,36 +17,24 @@ export const TOOL_RISKS = Object.freeze(['read', 'send', 'state', 'write', 'exec
 
 /** 平台侧（QQ 桥接提供的工具）。flag 即能力预设 tools.platform 的键，也是推导注册开关时的键。 */
 export const PLATFORM_TOOLS = Object.freeze([
-  { flag: 'status', label: '机器人登录状态', names: ['qq_status'], risk: 'read' },
-  { flag: 'getPrompt', label: '读取提示词', names: ['qq_get_prompt'], risk: 'read' },
-  { flag: 'getUnread', label: '读取未读消息', names: ['qq_get_unread_messages'], risk: 'read' },
-  { flag: 'getRecent', label: '读取最近消息', names: ['qq_get_recent_messages'], risk: 'read' },
-  { flag: 'getMyRecent', label: '读取自己发过的消息', names: ['qq_get_my_recent_messages'], risk: 'read' },
-  { flag: 'getMessageDetail', label: '查看单条消息', names: ['qq_get_message_detail'], risk: 'read' },
-  { flag: 'getImages', label: '查看消息图片', names: ['qq_get_message_images'], risk: 'read' },
-  { flag: 'getForwardMsg', label: '查看合并转发', names: ['qq_get_forward_msg'], risk: 'read' },
+  { flag: 'inboxSnapshot', label: '看消息快照', names: ['qq_snapshot'], risk: 'read' },
   { flag: 'getActiveMembers', label: '查看活跃成员', names: ['qq_get_active_members'], risk: 'read' },
-  { flag: 'conversationState', label: '查看会话状态', names: ['qq_social_state'], risk: 'read' },
+  { flag: 'personProfile', label: '查看/记录群友档案', names: ['qq_get_person', 'qq_note_person'], risk: 'read' },
   { flag: 'listStickers', label: '查看收藏表情', names: ['qq_list_stickers'], risk: 'read' },
   { flag: 'getStickerImage', label: '查看表情图片', names: ['qq_get_sticker_image'], risk: 'read' },
   { flag: 'getSelfImage', label: '查看自己的形象', names: ['qq_get_self_image'], risk: 'read' },
-  { flag: 'personProfile', label: '查看/记录群友档案', names: ['qq_get_person', 'qq_note_person'], risk: 'read' },
+  { flag: 'getPrompt', label: '读取提示词', names: ['qq_get_prompt'], risk: 'read' },
   { flag: 'memory', label: '本机轻量记忆', names: ['qq_memory_append', 'qq_memory_query', 'qq_memory_remove', 'qq_memory_clear', 'qq_memory_recall', 'qq_memory_note'], risk: 'state' },
   { flag: 'slangQuery', label: '查询黑话', names: ['qq_slang_query'], risk: 'read' },
   { flag: 'slangSubmit', label: '提交黑话候选', names: ['qq_slang_submit'], risk: 'state' },
-  { flag: 'turnFinish', label: '收尾', names: ['qq_turn_finish'], risk: 'state' },
-  { flag: 'stickerNote', label: '记录表情含义', names: ['qq_sticker_note'], risk: 'state' },
-  { flag: 'setStickerRemark', label: '设置表情备注', names: ['qq_set_sticker_remark'], risk: 'state', defaultOff: true },
-  { flag: 'collectSticker', label: '收藏表情', names: ['qq_collect_sticker'], risk: 'state' },
-  { flag: 'sendGroup', label: '发送群消息', names: ['qq_send_group_message'], risk: 'send' },
-  { flag: 'sendPrivate', label: '发送私聊消息', names: ['qq_send_private_message'], risk: 'send' },
-  { flag: 'reply', label: '引用回复', names: ['qq_reply'], risk: 'send' },
-  { flag: 'sendBurst', label: '分多条发送', names: ['qq_send_burst'], risk: 'send' },
-  { flag: 'sendMessage', label: '统一发送', names: ['qq_send_message'], risk: 'send' },
+  { flag: 'say', label: '发消息', names: ['qq_send'], risk: 'send' },
   { flag: 'sendPoke', label: '拍一拍', names: ['qq_send_poke'], risk: 'send' },
-  { flag: 'sendSticker', label: '发表情', names: ['qq_send_sticker'], risk: 'send' },
   { flag: 'sendVoice', label: '发语音', names: ['qq_send_voice', 'qq_list_voices'], risk: 'send', defaultOff: true },
   { flag: 'webImage', label: '搜索/发送网图', names: ['qq_search_images', 'qq_preview_image', 'qq_send_web_image'], risk: 'send', defaultOff: true },
+  { flag: 'collectSticker', label: '收藏表情', names: ['qq_collect_sticker'], risk: 'state' },
+  { flag: 'stickerNote', label: '记录表情含义', names: ['qq_sticker_note'], risk: 'state' },
+  { flag: 'setStickerRemark', label: '设置表情备注', names: ['qq_set_sticker_remark'], risk: 'state', defaultOff: true },
+  { flag: 'turnFinish', label: '收尾', names: ['qq_finish'], risk: 'state' },
   { flag: 'feedback', label: '向管理端反馈', names: ['qq_report_feedback'], risk: 'admin' },
   { flag: 'crossGroup', label: '跨群查询', names: ['qq_cross_group_query'], risk: 'admin' },
   { flag: 'ownerGroupAccess', label: 'owner 群权限管理', names: ['qq_owner_peek_group', 'qq_owner_group_rule'], risk: 'admin', defaultOff: true },
@@ -60,10 +48,22 @@ export const PLATFORM_TOOLS = Object.freeze([
  */
 const TOOL_GROUP_DEFS = Object.freeze([
   {
-    id: 'read_messages',
-    label: '读消息',
-    note: '读取会话里的消息：未读、最近、我发过的、单条详情、图片、合并转发。',
-    covers: ['getUnread', 'getRecent', 'getMyRecent', 'getMessageDetail', 'getImages', 'getForwardMsg'],
+    id: 'inbox_snapshot',
+    label: '看消息',
+    note: '读本回合的消息快照：since 之后的事件、连续已读水位、是否被截断。',
+    covers: ['inboxSnapshot'],
+  },
+  {
+    id: 'say',
+    label: '发消息',
+    note: '把要说的话发给会话：分条文本、引用、@、媒体（图片/语音/视频/文件）、表情与拍一拍；媒体先拿句柄，结果稍后落台账。',
+    covers: ['say', 'sendVoice', 'webImage'],
+  },
+  {
+    id: 'turn_finish',
+    label: '收尾',
+    note: '给本回合一个终态（replied/silent/deferred），并声明读到哪一条。',
+    covers: ['turnFinish'],
   },
   {
     id: 'get_member',
@@ -72,22 +72,10 @@ const TOOL_GROUP_DEFS = Object.freeze([
     covers: ['getActiveMembers', 'personProfile'],
   },
   {
-    id: 'send',
-    label: '发消息',
-    note: '向会话发送消息（段数组入参：文本、@、引用、图片、表情、语音、网图）。',
-    covers: ['sendGroup', 'sendPrivate', 'reply', 'sendBurst', 'sendMessage', 'sendSticker', 'sendVoice', 'webImage'],
-  },
-  {
     id: 'act',
     label: '做动作',
     note: '消息之外的动作：拍一拍、收藏表情、写表情备注、查看收藏。',
     covers: ['sendPoke', 'collectSticker', 'setStickerRemark', 'stickerNote', 'listStickers', 'getStickerImage'],
-  },
-  {
-    id: 'conversation_state',
-    label: '会话状态',
-    note: '查看机器人登录状态与会话状态，以及给本回合交代去向。',
-    covers: ['status', 'conversationState', 'turnFinish'],
   },
   {
     id: 'memory',

@@ -1,60 +1,21 @@
 version: 1
 tools:
-  - flag: status
-    label: 机器人登录状态
+  - flag: inboxSnapshot
+    label: 看消息快照
     names:
-      - qq_status
-    risk: read
-  - flag: getPrompt
-    label: 读取提示词
-    names:
-      - qq_get_prompt
-    risk: read
-  - flag: getUnread
-    label: 读取未读消息
-    names:
-      - qq_get_unread_messages
-    risk: read
-  - flag: getRecent
-    label: 读取最近消息
-    names:
-      - qq_get_recent_messages
-    risk: read
-  - flag: getMyRecent
-    label: 读取自己发过的消息
-    names:
-      - qq_get_my_recent_messages
-    risk: read
-  - flag: getMessageDetail
-    label: 查看单条消息
-    names:
-      - qq_get_message_detail
-    risk: read
-  - flag: getImages
-    label: 查看消息图片
-    names:
-      - qq_get_message_images
-    risk: read
-  - flag: getForwardMsg
-    label: 查看合并转发
-    names:
-      - qq_get_forward_msg
+      - qq_snapshot
     risk: read
   - flag: getActiveMembers
     label: 查看活跃成员
     names:
       - qq_get_active_members
     risk: read
-  - flag: socialState
-    label: 查看会话状态
+  - flag: personProfile
+    label: 查看/记录群友档案
     names:
-      - qq_social_state
+      - qq_get_person
+      - qq_note_person
     risk: read
-  - flag: turnFinish
-    label: 收尾
-    names:
-      - qq_turn_finish
-    risk: state
   - flag: listStickers
     label: 查看收藏表情
     names:
@@ -70,11 +31,10 @@ tools:
     names:
       - qq_get_self_image
     risk: read
-  - flag: personProfile
-    label: 查看/记录群友档案
+  - flag: getPrompt
+    label: 读取提示词
     names:
-      - qq_get_person
-      - qq_note_person
+      - qq_get_prompt
     risk: read
   - flag: memory
     label: 本机轻量记忆
@@ -96,56 +56,15 @@ tools:
     names:
       - qq_slang_submit
     risk: state
-  - flag: stickerNote
-    label: 记录表情含义
+  - flag: say
+    label: 发消息
     names:
-      - qq_sticker_note
-    risk: state
-  - flag: setStickerRemark
-    label: 设置表情备注
-    names:
-      - qq_set_sticker_remark
-    risk: state
-    defaultOff: true
-  - flag: collectSticker
-    label: 收藏表情
-    names:
-      - qq_collect_sticker
-    risk: state
-  - flag: sendGroup
-    label: 发送群消息
-    names:
-      - qq_send_group_message
-    risk: send
-  - flag: sendPrivate
-    label: 发送私聊消息
-    names:
-      - qq_send_private_message
-    risk: send
-  - flag: reply
-    label: 引用回复
-    names:
-      - qq_reply
-    risk: send
-  - flag: sendBurst
-    label: 分多条发送
-    names:
-      - qq_send_burst
-    risk: send
-  - flag: sendMessage
-    label: 统一发送
-    names:
-      - qq_send_message
+      - qq_send
     risk: send
   - flag: sendPoke
     label: 拍一拍
     names:
       - qq_send_poke
-    risk: send
-  - flag: sendSticker
-    label: 发表情
-    names:
-      - qq_send_sticker
     risk: send
   - flag: sendVoice
     label: 发语音
@@ -162,6 +81,27 @@ tools:
       - qq_send_web_image
     risk: send
     defaultOff: true
+  - flag: collectSticker
+    label: 收藏表情
+    names:
+      - qq_collect_sticker
+    risk: state
+  - flag: stickerNote
+    label: 记录表情含义
+    names:
+      - qq_sticker_note
+    risk: state
+  - flag: setStickerRemark
+    label: 设置表情备注
+    names:
+      - qq_set_sticker_remark
+    risk: state
+    defaultOff: true
+  - flag: turnFinish
+    label: 收尾
+    names:
+      - qq_finish
+    risk: state
   - flag: feedback
     label: 向管理端反馈
     names:

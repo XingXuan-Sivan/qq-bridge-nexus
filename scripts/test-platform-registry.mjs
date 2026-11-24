@@ -50,7 +50,7 @@ test('用户侧条目带配置面与运行期两份事实（档案名、工具�
   // （校验点在 test-behavior.mjs 与 test-platform.mjs 的 /api/platforms/:id/behavior）。
   assert.equal(qq.assets.behaviors, undefined, 'assets 里不再有 behaviors 字段');
   assert.ok(qq.assets.prompt.active, 'qq 的 prompt.md 存在，应该标为自定义');
-  assert.ok(qq.assets.tools.some((tool) => tool.flag === 'sendGroup'), '工具表应随条目带出');
+  assert.ok(qq.assets.tools.some((tool) => tool.flag === 'say'), '工具表应随条目带出');
   assert.equal(typeof qq.inbound, 'boolean');
 });
 

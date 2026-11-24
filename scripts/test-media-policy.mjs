@@ -44,7 +44,7 @@ test('群聊未点名：只给提示，不直投', () => {
   assert.deepEqual(plan.hints.map((hint) => hint.reason), ['group', 'group']);
   const text = renderMediaHints(plan.hints);
   assert.match(text, /图片 1：本条是群聊消息/);
-  assert.match(text, /read_messages（op=get_message_images）/);
+  assert.match(text, /inbox_snapshot（op=snapshot）找到这条消息/);
 });
 
 test('群聊里 @ 或引用我时按私聊处理', () => {

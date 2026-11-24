@@ -38,7 +38,7 @@ test('① 被发言上限拦下：AI 知道原因、控制台看得见、改了�
     await h.ensureSession(GROUP);
     const token = h.getSocialV2State(GROUP).agentToken;
     assert.equal(h.openTurn(GROUP, { operator: true }).ok, true, '先签一张本轮许可');
-    const send = (text) => call(port, '/api/socialV2/send-message', { method: 'POST', headers: { 'x-agent-call': '1', 'x-agent-token': token }, body: { key: GROUP, token, messages: [text] } });
+    const send = (text) => call(port, '/api/outbox/say', { method: 'POST', headers: { 'x-agent-call': '1', 'x-agent-token': token }, body: { key: GROUP, token, messages: [text] } });
 
     assert.equal((await call(port, '/api/status')).json.sendLimit, null, '没被拦过');
     for (const t of ['一', '二']) assert.notEqual((await send(t)).status, 429, `第 ${t} 条能发`);

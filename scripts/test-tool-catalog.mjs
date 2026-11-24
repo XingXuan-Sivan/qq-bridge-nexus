@@ -35,7 +35,7 @@ const ENTRIES = toolCatalogSnapshot({ agentPlatform: 'dsh', agentTools: DSH_TOOL
 const QQ_TOOLS = readPlatformTools({ root: path.join(ROOT, 'profiles', 'platforms'), id: 'qq' });
 
 test('模型可见 8 组，组内 flag 与目录一一对应，Agent 侧 8 个模块并入后共 16 条', () => {
-  assert.equal(PLATFORM_TOOLS.length, 35);
+  assert.equal(PLATFORM_TOOLS.length, 23);
   assert.equal(TOOL_GROUPS.length, 8);
   assert.equal(CATALOG_ENTRIES.length, 8, '静态目录只有平台侧八组，Agent 侧由执行体声明');
   assert.equal(DSH_TOOLS.length, 8, 'dsh 的 tools.yml 应声明八个模块');
@@ -58,13 +58,13 @@ test('每个 flag 只属于一组，组内 ops / 宿主名与单项定义同源'
     assert.deepEqual(group.names, group.ops.flatMap((op) => op.names), group.id);
   }
   assert.deepEqual([...seen.keys()].sort(), PLATFORM_TOOLS.map((tool) => tool.flag).sort());
-  assert.equal(toolGroup('qq_send_message').id, 'send');
-  assert.equal(toolGroup('sendMessage').id, 'send');
-  assert.equal(toolGroup('read_messages').id, 'read_messages');
+  assert.equal(toolGroup('qq_send').id, 'say');
+  assert.equal(toolGroup('say').id, 'say');
+  assert.equal(toolGroup('inbox_snapshot').id, 'inbox_snapshot');
   assert.equal(toolGroup('nope'), null);
   // 组风险取组内最高一档：admin 组里有读类工具，仍按 admin 显示。
   assert.equal(toolGroup('admin').risk, 'admin');
-  assert.equal(toolGroup('read_messages').risk, 'read');
+  assert.equal(toolGroup('inbox_snapshot').risk, 'read');
 });
 
 test('每个条目都有 side/source/risk，风险取值在分级表内', () => {
@@ -76,10 +76,10 @@ test('每个条目都有 side/source/risk，风险取值在分级表内', () => 
     assert.equal('gated' in entry, false, `${entry.id} 不再分「受能力收紧」`);
   }
   // 旧名仍可解析：宿主工具名与组内 flag 都落到它所属的那一组。
-  assert.equal(catalogEntry('qq_send_message').id, 'send');
-  assert.equal(catalogEntry('qq_send_message').flag, 'sendMessage');
-  assert.equal(catalogEntry('sendMessage').risk, 'send');
-  assert.equal(catalogEntry('read_messages').id, 'read_messages');
+  assert.equal(catalogEntry('qq_send').id, 'say');
+  assert.equal(catalogEntry('qq_send').flag, 'say');
+  assert.equal(catalogEntry('say').risk, 'send');
+  assert.equal(catalogEntry('inbox_snapshot').id, 'inbox_snapshot');
   assert.equal(ENTRIES.find((entry) => entry.id === 'tool-pwsh').side, 'agent');
   assert.equal(catalogEntry('nope'), null);
 });
@@ -91,14 +91,14 @@ test('工具开关只看平台声明：声明了就是开，defaultOff 默认关
   assert.equal(platformToolRisk('unknown_flag'), 'admin');
   // 声明里的 defaultOff 决定默认注册状态；没声明的 flag 一律不注册。
   const declared = [
-    { flag: 'sendMessage' },
+    { flag: 'say' },
     { flag: 'sendVoice', defaultOff: true },
     { name: '没有 flag 的条目' },
   ];
   const flags = declaredToolFlags(declared);
-  assert.deepEqual(flags, { sendMessage: true, sendVoice: false });
+  assert.deepEqual(flags, { say: true, sendVoice: false });
   assert.deepEqual(declaredToolFlags([]), {});
-  assert.equal(declaredToolFlags().sendMessage, undefined);
+  assert.equal(declaredToolFlags().say, undefined);
 });
 
 test('适配器声明的工具能并入目录，未知风险按 admin 兜底', () => {
@@ -119,16 +119,19 @@ test('适配器声明的工具能并入目录，未知风险按 admin 兜底', (
 
 test('工具描述由平台声明生成：声明里没有的 flag 写进「不支持」', () => {
   const docs = describeToolGroups([
-    { flag: 'getUnread' },
-    { flag: 'getRecent' },
-    { flag: 'sendMessage' },
+    { flag: 'inboxSnapshot' },
+    { flag: 'turnFinish' },
+    { flag: 'say' },
   ]);
   assert.equal(docs.length, 8);
-  const read = docs.find((item) => item.id === 'read_messages');
-  assert.deepEqual(read.supported, ['getUnread', 'getRecent']);
-  assert.ok(read.missing.includes('getForwardMsg'));
-  assert.match(read.description, /本平台支持：读取未读消息、读取最近消息/);
-  assert.match(read.description, /不支持：/);
+  const read = docs.find((item) => item.id === 'inbox_snapshot');
+  assert.deepEqual(read.supported, ['inboxSnapshot']);
+  assert.deepEqual(read.missing, []);
+  assert.match(read.description, /本平台支持：看消息快照/);
+  const say = docs.find((item) => item.id === 'say');
+  assert.deepEqual(say.supported, ['say']);
+  assert.ok(say.missing.includes('sendVoice'));
+  assert.match(say.description, /不支持：/);
   // 一个 flag 都没声明 = 这组能力平台做不到，描述直说别去试。
   const memory = docs.find((item) => item.id === 'memory');
   assert.equal(memory.supported.length, 0);
@@ -144,7 +147,7 @@ test('目录快照字段齐全，Agent 侧跟着执行体走，不分权限档',
   assert.deepEqual(snapshot.risks, TOOL_RISKS);
   assert.equal(snapshot.entries.length, 16);
   assert.equal(snapshot.groups.length, 8);
-  assert.equal(snapshot.platform.length, 35);
+  assert.equal(snapshot.platform.length, 23);
   assert.ok(snapshot.platform.every((tool) => snapshot.groups.some((group) => group.id === tool.group)), '每个 flag 都能落到一组');
   assert.equal(snapshot.agent.length, 8);
   // 每个模块都带着它承担的效果：控制台靠它把「效果」对到具体模块上。
@@ -190,7 +193,7 @@ test('提示面点到的 op 都真的注册在对应的组里', () => {
 });
 
 test('会话工具卡：只按平台声明分可用/不可用，权限条目只作展示', () => {
-  // qq 声明了 35 项里的大部分，但 sendVoice / webImage 这类默认关闭。
+  // qq 声明了 23 项里的大部分，但 sendVoice / webImage 这类默认关闭。
   const card = sessionToolsCard({ declared: QQ_TOOLS, permission: 'workspace-write', platform: 'QQ' });
   assert.equal(card.permission, 'workspace-write');
   assert.equal(card.groups.length, TOOL_GROUPS.length);
@@ -200,7 +203,7 @@ test('会话工具卡：只按平台声明分可用/不可用，权限条目只�
   assert.equal(new Set(flat.map((item) => item.id)).size, PLATFORM_TOOLS.length);
   assert.equal(card.total, flat.filter((item) => !item.reason).length);
   // 声明过且默认开启的都能用：不因为权限条目被过滤。
-  assert.equal(flat.find((item) => item.id === 'sendMessage').reason, '');
+  assert.equal(flat.find((item) => item.id === 'say').reason, '');
   // 平台声明里默认关闭的，原因归声明。
   if (QQ_TOOLS.some((tool) => tool.flag === 'sendVoice' && tool.defaultOff)) {
     assert.equal(flat.find((item) => item.id === 'sendVoice').reason, '平台声明里默认关闭');

@@ -256,22 +256,18 @@ await test('snapshot recent history stays chronological and does not duplicate u
   assert.equal(snapshot.readThroughSeq, 4);
 });
 
-await test('snapshot feature and tool flags cannot be bypassed through inline recent history', async ({ h, request, append }) => {
+await test('snapshot feature flag cannot be bypassed through inline recent history', async ({ h, request, append }) => {
   append('authorized old history');
   await request('mark-read', { body: {} });
-  append('unread requiring getUnread');
-  h.cfg.socialV2.tools.getUnread = false;
-  let snapshot = h.buildWakeSnapshotV2(KEY);
-  assert.equal(snapshot.messages.length, 0);
-  assert.deepEqual(seqs(snapshot.recent), [1]);
-  assert.equal(snapshot.partial, true);
-  assert.equal(snapshot.readThroughSeq, 1);
-  h.cfg.socialV2.tools.getRecent = false;
-  assert.equal(h.buildWakeSnapshotV2(KEY), null);
-  h.cfg.socialV2.tools.getUnread = true;
-  snapshot = h.buildWakeSnapshotV2(KEY);
+  append('unread requiring inboxSnapshot');
+  h.cfg.socialV2.tools.inboxSnapshot = false;
+  assert.equal(h.buildWakeSnapshotV2(KEY), null, '关掉快照就不该注入任何消息');
+  h.cfg.socialV2.tools.inboxSnapshot = true;
+  const snapshot = h.buildWakeSnapshotV2(KEY);
   assert.deepEqual(seqs(snapshot.messages), [2]);
-  assert.equal(snapshot.recent.length, 0);
+  assert.deepEqual(seqs(snapshot.recent), [1]);
+  assert.equal(snapshot.partial, false);
+  assert.equal(snapshot.readThroughSeq, 2);
   h.cfg.socialV2.context.inlineWakeMessages = false;
   assert.equal(h.buildWakeSnapshotV2(KEY), null);
 });

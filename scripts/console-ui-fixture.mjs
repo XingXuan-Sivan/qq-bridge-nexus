@@ -874,8 +874,8 @@ export function makeFixtureState() {
     // （真实场景：Windows 上未以管理员身份运行桥接时就是这个状态）。
     hardenStateDir: false,
     toolLog: [
-      { time: timestamp, key: 'qq:group:123456789', tool: 'read_messages', type: 'call', args: JSON.stringify({ op: 'get_recent_messages', key: 'qq:group:123456789', limit: 20 }) },
-      { time: timestamp, key: 'qq:group:123456789', tool: 'read_messages', type: 'result', ok: true },
+      { time: timestamp, key: 'qq:group:123456789', tool: 'inbox_snapshot', type: 'call', args: JSON.stringify({ op: 'snapshot', key: 'qq:group:123456789', limit: 20 }) },
+      { time: timestamp, key: 'qq:group:123456789', tool: 'inbox_snapshot', type: 'result', ok: true },
     ],
     feedback: [{ time: timestamp, level: 'info', message: '这是离线演示反馈。' }],
   };

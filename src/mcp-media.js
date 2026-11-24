@@ -8,7 +8,7 @@
 //
 // 授权与落盘都在 bridge：本进程只转发请求，不读 state/media，也不自己拼路径。
 // 控制台令牌由本进程自己从 config.json / state/console-token 读取，模型不接触凭据；
-// 需要定位会话的操作用 conversation 参数（会话 key），与 read_messages 返回的 key 同名。
+// 需要定位会话的操作用 conversation 参数（会话 key），与 inbox_snapshot 返回的 key 同名。
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -110,7 +110,7 @@ server.tool(
   {
     id: z.string().describe('工件 id'),
     name: z.string().optional().describe('保存成什么文件名；省略时沿用工件原名'),
-    conversation: z.string().describe('会话 key，形如 qq:group:123456；用 read_messages 或状态工具返回里的 key'),
+    conversation: z.string().describe('会话 key，形如 qq:group:123456；与唤醒提示里的会话 key 一致'),
   },
   async ({ id, name, conversation }) => textResult(await call('POST', '/api/media/save', { id, name, conversation }))
 );
@@ -122,7 +122,7 @@ server.tool(
     + '图片与贴纸会自动内联，不依赖网关能否读本机文件；file / video 建议带 name。',
   {
     segments: z.array(z.record(z.string(), z.unknown())).describe('消息段数组，例如 [{type:"image",data:{file:"outbox/图.png"}}] 或 [{type:"file",data:{file:"D:\\\\tmp\\\\报告.pdf",name:"报告.pdf"}}]'),
-    conversation: z.string().describe('会话 key，形如 qq:group:123456；用 read_messages 或状态工具返回里的 key'),
+    conversation: z.string().describe('会话 key，形如 qq:group:123456；与唤醒提示里的会话 key 一致'),
     replyToMessageId: z.union([z.string(), z.number()]).optional().describe('要引用的消息 id'),
     atUserId: z.string().optional().describe('要 @ 的群成员 QQ 号（仅群聊）'),
   },

@@ -4,7 +4,7 @@
 //   ② 引用解析：等不到返回 pending 且不负缓存；后台完成后再查命中，并把被引用消息里的转发 id 登记到本会话；
 //      其它群的消息不登记、不返回；
 //   ③ 收消息：引用一条合并转发 → 这条消息带上被引用的转发 id；原消息慢时先放占位、不卡住整条消息；
-//   ④ AI 工具：消息详情对加载中的 id 明确说「稍后再查」；之后能用 read_messages（op=get_forward_msg） 打开引用里的转发，第二次读走缓存；
+//   ④ AI 工具：消息详情对加载中的 id 明确说「稍后再查」；之后引用里的转发会直接带出内容；
 //   ⑤ 接口平台：get_msg / get_forward_msg 用长超时，发送类动作仍按默认超时；
 //   ⑥ 源码约束：发送引用时「加载中」不算确认归属。
 import test from 'node:test';
@@ -65,7 +65,7 @@ test('① 模块：等待上限、慢取缓存、占位文字、合并 id', asyn
   assert.equal(calls, 3, '负缓存过期后重试');
   gates[2].resolve(null);
 
-  assert.match(pendingReplyText('12345'), /\[引用消息 id=12345（原消息加载较慢，稍后可用 read_messages（op=get_message_detail） 查看这个 id）\]/);
+  assert.match(pendingReplyText('12345'), /\[引用消息 id=12345（原消息加载较慢，稍后会自动带出内容）\]/);
   assert.ok(!pendingReplyText('1<script>').includes('<'), 'id 只保留安全字符');
   assert.deepEqual(mergeForwardIds(['a', 'b'], ['b', '', null, 'c'], undefined), ['a', 'b', 'c']);
   assert.ok(REPLY_INGEST_WAIT_MS <= 5000, '收消息时最多等几秒');

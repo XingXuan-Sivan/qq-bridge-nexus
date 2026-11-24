@@ -183,61 +183,86 @@ test('MCP validates/forwards read watermarks and turn finishing against an isola
     const listed = await client.listTools();
     // 工具面是目录的 8 组：一组一个 MCP 工具，组内动作走 op，宿主名（qq_*）不再出现。
     assert.deepEqual(listed.tools.map((tool) => tool.name).sort(),
-      ['act', 'admin', 'conversation_state', 'get_member', 'memory', 'read_messages', 'send', 'slang']);
-    const stateSchema = listed.tools.find((tool) => tool.name === 'conversation_state').inputSchema;
-    // 收尾是这一组的动作之一：status / social_state 看状态，turn_finish 交去向。
-    assert.deepEqual(stateSchema.properties.op.enum, ['status', 'social_state', 'turn_finish']);
-    assert.equal(stateSchema.properties.readThroughSeq.type, 'integer');
-    assert.equal(stateSchema.properties.readThroughSeq.minimum, 0);
-    assert.equal(stateSchema.properties.readThroughSeq.maximum, Number.MAX_SAFE_INTEGER);
-    assert.equal(stateSchema.required.includes('readThroughSeq'), false);
-    assert.equal(stateSchema.required.includes('terminal'), false);
+      ['act', 'admin', 'get_member', 'inbox_snapshot', 'memory', 'say', 'slang', 'turn_finish']);
+    const readSchema = listed.tools.find((tool) => tool.name === 'inbox_snapshot').inputSchema;
+    assert.deepEqual(readSchema.properties.op.enum, ['snapshot']);
+    assert.equal(readSchema.properties.since.type, 'integer');
+    assert.equal(readSchema.properties.since.minimum, 0);
+    assert.equal(readSchema.properties.limit.maximum, 100);
+    assert.equal(readSchema.required.includes('since'), false);
+    const sendSchema = listed.tools.find((tool) => tool.name === 'say').inputSchema;
+    assert.ok(sendSchema.properties.op.enum.includes('send'));
+    assert.equal(sendSchema.required.includes('messages'), false);
+    const finishSchema = listed.tools.find((tool) => tool.name === 'turn_finish').inputSchema;
+    assert.deepEqual(finishSchema.properties.op.enum, ['finish']);
+    assert.equal(finishSchema.properties.readThroughSeq.type, 'integer');
+    assert.equal(finishSchema.properties.readThroughSeq.minimum, 0);
+    assert.equal(finishSchema.properties.readThroughSeq.maximum, Number.MAX_SAFE_INTEGER);
+    assert.equal(finishSchema.required.includes('readThroughSeq'), false);
+    assert.equal(finishSchema.required.includes('terminal'), false);
     const common = { key: 'qq:group:123', token: 'fixture-token' };
     const call = (group, op, args = {}) => client.callTool({ name: group, arguments: { op, ...args } });
-    const read = await call('read_messages', 'get_unread_messages', common);
+
+    // 快照：since 省略=从会话游标；给了就原样交给桥接，水位与截断由桥接判定。
+    const read = await call('inbox_snapshot', 'snapshot', common);
+    assert.equal(requests.at(-1).url, '/api/inbox/snapshot');
+    assert.deepEqual(requests.at(-1).body, { key: common.key });
+    assert.equal(requests.at(-1).token, common.token);
     const readText = read.content.find((part) => part.type === 'text').text;
     const data = JSON.parse(readText);
     assert.equal(data.readThroughSeq, 21);
     assert.equal('plain' in data.messages[0], false);
     assert.equal(readText, JSON.stringify(data));
 
-    await call('read_messages', 'get_unread_messages', { ...common, afterSeq: 0, limit: 100 });
-    assert.equal(new URL(requests.at(-1).url, 'http://fixture').searchParams.get('afterSeq'), '0');
-    await call('read_messages', 'get_unread_messages', { ...common, afterSeq: 21 });
-    assert.equal(new URL(requests.at(-1).url, 'http://fixture').searchParams.get('afterSeq'), '21');
-    for (const afterSeq of [-1, 1.5, '21', Number.MAX_SAFE_INTEGER + 1]) {
+    await call('inbox_snapshot', 'snapshot', { ...common, since: 0, limit: 100 });
+    assert.deepEqual(requests.at(-1).body, { key: common.key, since: 0, limit: 100 });
+    await call('inbox_snapshot', 'snapshot', { ...common, since: 21 });
+    assert.deepEqual(requests.at(-1).body, { key: common.key, since: 21 });
+    for (const since of [-1, 1.5, '21', Number.MAX_SAFE_INTEGER + 1]) {
       const before = requests.length;
-      const invalid = await call('read_messages', 'get_unread_messages', { ...common, afterSeq });
+      const invalid = await call('inbox_snapshot', 'snapshot', { ...common, since });
       assert.equal(invalid.isError, true);
-      assert.equal(requests.length, before);
+      assert.equal(requests.length, before, `invalid since ${since} must not reach the API`);
     }
 
-    // 收尾：交代去向，延后时带上 until 与 onEvent；水位只认已经展示给模型的那个数。
-    await call('conversation_state', 'turn_finish', { ...common, terminal: 'silent', readThroughSeq: 21 });
-    assert.equal(requests.at(-1).url, '/api/socialV2/turn-finish');
+    // say：一次调用就能分条，桥接立即回句柄。
+    const said = await call('say', 'send', { ...common, messages: ['a', 'b'] });
+    assert.equal(requests.at(-1).url, '/api/outbox/say');
+    assert.deepEqual(requests.at(-1).body,
+      { key: common.key, messages: ['a', 'b'], replyTo: null, mention: null, media: null, reactions: [] });
+    assert.equal(requests.at(-1).token, common.token);
+    assert.equal('plain' in JSON.parse(said.content[0].text).messages[0], false);
+    const beforeEmpty = requests.length;
+    const empty = await call('say', 'send', common);
+    assert.equal(empty.isError, true);
+    assert.equal(requests.length, beforeEmpty, '没有内容时不该发 HTTP 请求');
+
+    // 收尾：交代去向，延后时带上 until 与 onEvent；水位只认快照返回的那个数。
+    await call('turn_finish', 'finish', { ...common, terminal: 'silent', readThroughSeq: 21 });
+    assert.equal(requests.at(-1).url, '/api/turn/finish');
     assert.deepEqual(requests.at(-1).body, { key: common.key, terminal: 'silent', readThroughSeq: 21 });
     assert.equal(requests.at(-1).token, common.token);
-    await call('conversation_state', 'turn_finish', { ...common, terminal: 'deferred', until: 'quiet:300s', onEvent: 'directed' });
-    assert.equal(requests.at(-1).url, '/api/socialV2/turn-finish');
+    await call('turn_finish', 'finish', { ...common, terminal: 'deferred', until: 'quiet:300s', onEvent: 'directed' });
+    assert.equal(requests.at(-1).url, '/api/turn/finish');
     assert.deepEqual(requests.at(-1).body, { key: common.key, terminal: 'deferred', until: 'quiet:300s', onEvent: 'directed' });
 
     for (const value of [-1, 1.5, Number.MAX_SAFE_INTEGER + 1, '21']) {
       const before = requests.length;
-      const invalid = await call('conversation_state', 'turn_finish', { ...common, terminal: 'silent', readThroughSeq: value });
+      const invalid = await call('turn_finish', 'finish', { ...common, terminal: 'silent', readThroughSeq: value });
       assert.equal(invalid.isError, true);
       assert.equal(requests.length, before, `invalid readThroughSeq ${value} must not reach the API`);
     }
     // 不在三个去向里的 terminal 由 schema 拦住，不进 HTTP。
     for (const terminal of ['sleep', '', 1, null]) {
       const before = requests.length;
-      const invalid = await call('conversation_state', 'turn_finish', { ...common, terminal });
+      const invalid = await call('turn_finish', 'finish', { ...common, terminal });
       assert.equal(invalid.isError, true);
       assert.equal(requests.length, before, `invalid terminal ${terminal} must not reach the API`);
     }
 
     // 组内缺参由 required 表在调用期拦住，不进 HTTP。
     const beforeMissing = requests.length;
-    const missing = await call('conversation_state', 'turn_finish', { ...common, readThroughSeq: 21 });
+    const missing = await call('turn_finish', 'finish', { ...common, readThroughSeq: 21 });
     assert.equal(missing.isError, true);
     assert.match(missing.content[0].text, /缺少必需参数：terminal/);
     assert.equal(requests.length, beforeMissing);

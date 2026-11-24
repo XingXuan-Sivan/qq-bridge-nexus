@@ -64,8 +64,8 @@ async function withServer(h, run) {
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
-// ── R2. 分条发送失败：错误必须可读，且预占额度要回滚 ─────────────────────────
-await test('R2 send-burst 失败路径不再抛 ReferenceError，并回滚发送额度', async () => {
+// ── R2. 发送失败：先回句柄，失败落台账，预占额度要回滚 ─────────────────────
+await test('R2 say 失败不阻塞回合：先回句柄，失败进台账并回滚发送额度', async () => {
   const h = await bridgeHarness({
     globals: {
       fetch: async () => ({ ok: false, status: 500, json: async () => ({ status: 'failed', retcode: 100, wording: 'gateway down' }) })
@@ -81,14 +81,27 @@ await test('R2 send-burst 失败路径不再抛 ReferenceError，并回滚发送
     assert.equal(h.openTurn('qq:group:456', { operator: true }).ok, true, '先签一张本轮许可');
     const st = h.getSocialV2State('qq:group:456');
     const before = st.sendTimes.length;
+    let handle = '';
     await withServer(h, async (port) => {
-      const res = await call(port, '/api/socialV2/send-burst', {
+      const res = await call(port, '/api/outbox/say', {
         method: 'POST', token: st.agentToken, body: { key: 'qq:group:456', messages: ['a', 'b'] }
       });
-      assert.equal(res.status, 500, '发送失败应回 500');
-      assert.match(String(res.json?.error ?? ''), /gateway down|OneBot/i, `错误信息应可读，实际：${res.body}`);
-      assert.ok(!/st is not defined/.test(String(res.json?.error ?? '')), '不得泄露作用域错误');
+      assert.equal(res.status, 200, `句柄必须在投递前返回，实际：${res.body}`);
+      assert.equal(res.json?.queued, true);
+      assert.match(String(res.json?.handle ?? ''), /^out_[0-9a-z]+_[0-9a-f]+$/, '必须返回发送句柄');
+      handle = res.json.handle;
     });
+    const ledgerPath = path.join(h.temp, 'state', 'outbox-failures.jsonl');
+    // 后台投递与到期 tick 抢同一个事件循环：CI 并发跑时给足 5 秒，别把调度延迟当成失败。
+    for (let i = 0; i < 250 && !fs.existsSync(ledgerPath); i += 1) await sleep(20);
+    assert.ok(fs.existsSync(ledgerPath), '投递失败必须写状态/outbox-failures.jsonl，否则错误只剩日志');
+    const rows = fs.readFileSync(ledgerPath, 'utf8').trim().split('\n').map((line) => JSON.parse(line));
+    assert.equal(rows.length, 1);
+    assert.equal(rows[0].handle, handle);
+    assert.equal(rows[0].key, 'qq:group:456');
+    assert.equal(rows[0].status, 'failed');
+    assert.match(String(rows[0].error ?? ''), /gateway down|OneBot/i, `台账里的错误要可读，实际：${rows[0].error}`);
+    assert.ok(!/st is not defined/.test(String(rows[0].error ?? '')), '不得泄露作用域错误');
     assert.equal(st.sendTimes.length, before, '失败后预占的发送额度必须回滚（否则接下来一分钟被假 429）');
   } finally { await h.close(); }
 });
@@ -255,13 +268,13 @@ await test('R10 回合收尾按归一化 key 记账，收过的回合再收必�
     const token = h.getSocialV2State('qq:group:456').agentToken;
     await h.deliverPromptNow('qq:group:456', '在吗', { wakeReason: 'poke' });
     await withServer(h, async (port) => {
-      const first = await call(port, '/api/socialV2/turn-finish', {
+      const first = await call(port, '/api/turn/finish', {
         method: 'POST', token, body: { key: 'qq:group:0456', terminal: 'silent' }
       });
       assert.equal(first.status, 200, JSON.stringify(first.json));
       assert.equal(first.json.ok, true);
       assert.equal(first.json.terminal, 'silent');
-      const second = await call(port, '/api/socialV2/turn-finish', {
+      const second = await call(port, '/api/turn/finish', {
         method: 'POST', token, body: { key: 'qq:group:456', terminal: 'silent' }
       });
       assert.equal(second.status, 409, '同一个回合第二次收尾必须 409');

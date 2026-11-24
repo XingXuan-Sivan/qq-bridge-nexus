@@ -1,7 +1,7 @@
 // 游标与收尾判据：判断「这一轮到底处理到哪」。
 //
 // 判据只有三个状态，且顺序固定：
-//   explicitAck  已带水位回执（conversation_state（op=turn_finish） 的 readThroughSeq）  → 终态，永不补发
+//   explicitAck  已带水位回执（turn_finish（op=finish） 的 readThroughSeq）  → 终态，永不补发
 //   unreadStill  那条消息还在未读缓冲里                                          → 必须补发
 //   overflowed   被缓冲上限挤出、模型从未被展示过                                 → 记溢出，不假装处理过
 //

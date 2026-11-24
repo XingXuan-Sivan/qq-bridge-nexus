@@ -155,23 +155,26 @@ function loadSnowlumaTools(fetchImpl, fixtureConfig = null, httpImpl = null) {
   };
 }
 
-// 读消息不再提供「挂着等」这个 op：回合的去向只能由 qq_turn_finish 交代。
-// 这里钉住两件事：等待 op 已从 schema 消失；收尾 op 打 /api/socialV2/turn-finish。
-test('read_messages no longer offers a wait op; 收尾 posts /api/socialV2/turn-finish', async () => {
+// 读消息不再提供「挂着等」这个 op：回合的去向只能由 turn_finish（op=finish）交代。
+// 这里钉住三件事：读取面只剩 snapshot；收尾打 /api/turn/finish；旧组名不再注册。
+test('inbox_snapshot has no wait op; 收尾 posts /api/turn/finish', async () => {
   const seen = [];
   const callTool = loadSnowlumaTools(async (url, init) => {
     seen.push({ url: String(url), init });
     return Response.json({ ok: true, key: 'qq:group:1', terminal: 'silent', readThroughSeq: 3, deferred: null });
   });
   await assert.rejects(
-    () => callTool('read_messages', { op: 'wait_for_messages', key: 'qq:group:1', token: 'fixture-token' }),
-    (error) => /wait_for_messages|Invalid option|Invalid enum/i.test(String(error?.message ?? error)),
+    () => callTool('inbox_snapshot', { op: 'wait_for_messages', key: 'qq:group:1', token: 'fixture-token' }),
+    (error) => /invalid_value|invalid_enum|Invalid option/i.test(String(error?.message ?? error)),
     '等待 op 必须已经从工具面消失'
   );
-  const result = await callTool('conversation_state', { op: 'turn_finish', key: 'qq:group:1', token: 'fixture-token', terminal: 'silent', readThroughSeq: 3 });
+  for (const legacy of ['read_messages', 'conversation_state', 'send']) {
+    await assert.rejects(callTool(legacy, {}), /should be registered/, `${legacy} 不应再注册`);
+  }
+  const result = await callTool('turn_finish', { op: 'finish', key: 'qq:group:1', token: 'fixture-token', terminal: 'silent', readThroughSeq: 3 });
   assert.notEqual(result.isError, true, result.content?.[0]?.text);
   assert.equal(seen.length, 1);
-  assert.match(seen[0].url, /\/api\/socialV2\/turn-finish$/);
+  assert.match(seen[0].url, /\/api\/turn\/finish$/);
   assert.equal(seen[0].init.method, 'POST');
   assert.match(String(seen[0].init.body), /"terminal":"silent"/);
   assert.equal(JSON.parse(result.content[0].text).terminal, 'silent');
@@ -185,7 +188,7 @@ test('object-shaped bridge errors are rendered readably, not as [object Object]'
     { ok: false, error: { code: 'send/rejected', message: '消息含敏感信息，已阻止发送' } },
     { status: 200 },
   ));
-  const result = await callTool('send', { op: 'send_group_message', groupId: '456', message: 'fixture' });
+  const result = await callTool('say', { op: 'send', key: 'qq:group:456', token: 'fixture-token', messages: ['fixture'] });
   assert.equal(result.isError, true);
   const text = String(result.content[0].text);
   assert.ok(!/\[object Object\]/.test(text), `错误文本不得是不可读的对象：${text}`);
@@ -200,7 +203,7 @@ test('a bridge 200 with ok:false is reported to the model as a failure', async (
     { ok: false, error: '消息含敏感信息，已阻止发送' },
     { status: 200 },
   ));
-  const result = await callTool('send', { op: 'send_group_message', groupId: '456', message: 'fixture' });
+  const result = await callTool('say', { op: 'send', key: 'qq:group:456', token: 'fixture-token', messages: ['fixture'] });
   assert.equal(result.isError, true, 'ok:false 必须作为工具错误返回');
   assert.match(result.content[0].text, /阻止发送/);
 });
@@ -219,12 +222,12 @@ test('legacy token-less group read tools are not registered', async () => {
 // 工具面是目录的 8 组：宿主名（qq_*）不再作为工具出现，组内动作走 op。
 test('tools/list exposes the eight catalogue groups only', async () => {
   const callTool = loadSnowlumaTools(async () => Response.json({ status: 'ok', retcode: 0, data: [] }));
-  for (const name of ['read_messages', 'get_member', 'send', 'act', 'conversation_state', 'memory', 'slang', 'admin']) {
+  for (const name of ['inbox_snapshot', 'say', 'turn_finish', 'get_member', 'act', 'memory', 'slang', 'admin']) {
     const error = await callTool(name, { op: 'no_such_op' }).then(() => null, (cause) => cause);
     assert.ok(error, `${name} 应已注册`);
     assert.doesNotMatch(String(error.message ?? error), /should be registered/, `${name} 应已注册`);
   }
-  for (const name of ['qq_status', 'qq_get_unread_messages', 'qq_send_message', 'qq_mark_read']) {
+  for (const name of ['read_messages', 'send', 'conversation_state', 'qq_status', 'qq_get_unread_messages', 'qq_send_message', 'qq_mark_read']) {
     await assert.rejects(callTool(name, {}), /should be registered/, `${name} 不应再作为工具注册`);
   }
 });

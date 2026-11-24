@@ -323,7 +323,7 @@ function measureTurns(dirList) {
           }
           const op = args && typeof args === 'object' ? args.op : undefined;
           toolCalls[name] = (toolCalls[name] ?? 0) + 1;
-          if (name === 'read_messages') readOps[String(op ?? 'unknown')] = (readOps[String(op ?? 'unknown')] ?? 0) + 1;
+          if (name === 'inbox_snapshot') readOps[String(op ?? 'unknown')] = (readOps[String(op ?? 'unknown')] ?? 0) + 1;
           const entry = { name, op, at, purpose: args?.purpose, callId: event.data?.callId };
           if (entry.callId) pendingById.set(String(entry.callId), entry);
           pendingByOrder.push(entry);
@@ -341,14 +341,7 @@ function measureTurns(dirList) {
           if (!done || !done.at || !at) continue;
           const ms = at - done.at;
           if (!Number.isFinite(ms) || ms < 0) continue;
-          if (done.name === 'read_messages' && done.op === 'wait_for_messages') {
-            waits.push(ms);
-            const purpose = done.purpose === 'reply' ? 'reply' : 'messages';
-            waitsByPurpose[purpose].push(ms);
-            if (current) current.waitMs += ms;
-          } else {
-            otherDurations.push(ms);
-          }
+          otherDurations.push(ms);
         }
       }
     }

@@ -195,8 +195,8 @@ export function renderMediaHints(hints) {
     const name = kindName(hint.kind);
     const why = REASON_TEXT[hint.reason] ?? '未直投';
     const tail = IMAGE_LIKE.has(hint.kind)
-      ? '，需要时可用 read_messages（op=get_message_images）按消息 id 查看原图'
-      : '，需要时可用 read_messages（op=get_recent_messages）找到这条消息，再用 media_inspect / media_read 取回内容';
+      ? '，需要时可用 inbox_snapshot（op=snapshot）找到这条消息，再用 media_inspect 按 ref 取回原图'
+      : '，需要时可用 inbox_snapshot（op=snapshot）找到这条消息，再用 media_inspect / media_read 取回内容';
     lines.push(`[${name} ${hint.index}：${why}${tail}]`);
   }
   return lines.join('\n');

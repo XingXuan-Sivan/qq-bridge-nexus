@@ -275,6 +275,36 @@ await test('接线：已有合批定时器时再来一条，仍然要等窗口�
   } finally { await h.close(); }
 });
 
+await test('接线：回合在跑时有人找它，消息直接注进这一轮，不必等回合结束', async () => {
+  const h = await bridgeHarness({ behavior: QUIET, config: QUIET_CONFIG });
+  try {
+    h.setMode('reserved2');
+    const st = h.getSocialV2State('qq:group:456');
+    st.bootstrapSent = true;
+    await h.handleIncoming('group', '456', groupEvent(7201, '在吗，帮我看个东西'), h.cfg);
+    clearTimeout(st.pendingWakeTimer);
+    st.pendingWakeTimer = null;
+    st.pendingWakeBatch = null;
+    st.pendingWakeReason = null;
+    // 先正常投递一次：建会话、开出在途回合（harness 不会回 turn/end，回合就一直开着）
+    await h.sendWakePromptV2('qq:group:456', 'atMention');
+    const before = h.calls.prompts.length;
+    // 回合在跑 = 会话被占住（生产里由 pendingWakeKeys 表示）
+    h.pendingWakeKeys.add('qq:group:456');
+    h.scheduleWakeV2('qq:group:456', 'atMention');
+    await new Promise((resolve) => setTimeout(resolve, 60));
+
+    const fresh = h.calls.prompts.slice(before);
+    const injected = fresh.filter((params) => JSON.stringify(params).includes('回合进行中'));
+    assert.equal(injected.length, 1, '回合在跑时 @ 它，应该把消息注进当前回合');
+    assert.ok(JSON.stringify(injected[0]).includes('在吗，帮我看个东西'), '注入内容要带上那条消息');
+    const rows = fs.readFileSync(path.join(h.temp, 'state', 'scheduling.jsonl'), 'utf8')
+      .split('\n').filter(Boolean).map((line) => JSON.parse(line));
+    assert.equal(rows.filter((row) => row.kind === 'inject' && row.ok === true).length, 1, '注入成功要留一行台账');
+    assert.equal(rows.filter((row) => row.kind === 'queue').length, 1, '排队原因仍要保留兜底，注入只是提前看见');
+  } finally { await h.close(); }
+});
+
 await test('接线：积压唤醒计数在投递后归零', async () => {
   const h = await bridgeHarness({ behavior: QUIET, config: QUIET_CONFIG });
   try {

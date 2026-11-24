@@ -141,3 +141,17 @@ export function wakeLine(mode, time, triggers) {
   const triggerText = triggers ? fill('core.wake.triggers', '；触发：{{triggers}}', { triggers }) : '';
   return withSuffix(base, triggerText, Boolean(triggers));
 }
+
+/**
+ * 回合进行中插进来的一段话。
+ *
+ * 这里的处境与正常唤醒不同：模型手里可能正做到一半（写着文件、发着图）。所以先说清
+ * 「不用重新开始」，再说「要不要回由你决定」，最后才给消息——顺序反了，模型会丢掉手上的活。
+ */
+export function midTurnInjection({ count, lines }) {
+  return fill(
+    'core.midTurn',
+    '【回合进行中 · 新消息】你手上的事还没做完，下面这 {{count}} 条是刚到的，不用为此重新开始，也不用再交代一遍去向：手上这件事做完、该收尾时照常收尾。要不要回由你判断——要回就用发消息动作插一句，不必等这轮结束；不回就继续手上的事。\n{{lines}}',
+    { count, lines }
+  );
+}

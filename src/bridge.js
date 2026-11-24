@@ -86,7 +86,7 @@ import { createPromptTexts } from './runtime/prompt-texts/registry.mjs';
 // 桥接要说给模型的短句（段落标记、提醒、状态行）住在 notices/core.mjs，这里只传值。
 import {
   consoleReminder, consoleTokenLine, foldedHistoryNotice, identityLine, initialPromptNotice,
-  nowLine, participationLine, proactivityLine, roleLine, schedulingMergedNotice,
+  midTurnInjection, nowLine, participationLine, proactivityLine, roleLine, schedulingMergedNotice,
   schedulingOverflowNotice, snapshotNotice, snapshotUnreadNotice, statusLine, tokenLine, wakeLine,
 } from './runtime/prompt-texts/notices/core.mjs';
 import { createPromptBudgetLog, PROMPT_TOTAL_WARN_CHARS } from './prompt-budget.mjs';
@@ -16234,6 +16234,58 @@ async function main() {
     }
   }
 
+  /** 回合内注入最少隔多久一次：连珠炮式追消息时不至于把模型刷屏。 */
+  const MID_TURN_INJECT_GAP_MS = 3000;
+  /** 一次注入最多带几条：再多就该让模型用快照自己读。 */
+  const MID_TURN_MAX_LINES = 5;
+
+  function midTurnLinesV2(st) {
+    const list = Array.isArray(st?.unread) ? st.unread.slice(-MID_TURN_MAX_LINES) : [];
+    return list
+      .map((msg) => {
+        const who = String(msg?.senderName ?? msg?.userId ?? '').trim() || '有人';
+        const text = String(msg?.text ?? '').replace(/\s+/g, ' ').trim().slice(0, 80);
+        return `· ${who}：${text || '（非文字消息）'}`;
+      })
+      .join('\n');
+  }
+
+  /**
+   * 回合还在跑时，把新消息直接注进这一轮。
+   *
+   * 排队等回合结束是最稳的，但用户看到的是一句话要等二十几秒才有人应。回合内注入让模型
+   * 在处理途中就能看见并且顺手回一句（发不发仍由它自己判断）。注入是**尽力而为**：
+   * 成功只是让这一轮提前看见，原来的排队原因照旧保留——万一模型没接住，回合结束后
+   * 三态判定（`explicitAck` / `unreadStill` / `overflowed`）会再兜一次，不会丢消息。
+   */
+  async function injectMidTurnV2(key, reason, st) {
+    if (!turns.get(key)) return false;
+    const sessionId = sessions.get(key);
+    if (!sessionId) return false;
+    const at = Date.now();
+    if (Number(st.lastMidTurnAt) && at - Number(st.lastMidTurnAt) < MID_TURN_INJECT_GAP_MS) return false;
+    const lines = midTurnLinesV2(st);
+    if (!lines) return false;
+    const count = Math.min(Array.isArray(st.unread) ? st.unread.length : 0, MID_TURN_MAX_LINES);
+    const text = midTurnInjection({ count, lines });
+    let accepted;
+    try {
+      accepted = await agentPort.prompt(sessionId, { content: [{ type: 'text', text }] });
+    } catch (error) {
+      noteSchedulingEvent('inject', { key, reason, ok: false, error: String(error?.message ?? error) });
+      return false;
+    }
+    if (!accepted?.ok) {
+      noteSchedulingEvent('inject', { key, reason, ok: false, error: String(accepted?.error?.code ?? '') });
+      return false;
+    }
+    st.lastMidTurnAt = at;
+    turns.touch(key);
+    log(`[wake] 回合进行中，把 ${count} 条新消息直接注进去 ${key}（${reason}）`);
+    noteSchedulingEvent('inject', { key, reason, count, ok: true });
+    return true;
+  }
+
   function scheduleWakeV2(key, reason, promptOpts = {}) {
     if (cfg.socialV2?.enabled === false) {
       noteWakeDropped(key, 'disabled', { reason });
@@ -16315,6 +16367,13 @@ async function main() {
       log(`[wake] 会话繁忙，暂存唤醒原因 ${key}（${reason}@seq${busySeq}，原因=${busyReasonV2(key, st)}）`);
       noteWakeQueued(key, 'busy');
       noteSchedulingEvent('queue', { key, because: 'busy', reason, seq: busySeq });
+      // 有人直接找它：别让这句话干等这一轮跑完，先尽力注进去；排队原因照旧保留兜底。
+      const busyBase = String(reason ?? '').split(':')[0];
+      if (DIRECT_WAKE_REASONS.has(busyBase) || busyBase === 'keyword') {
+        void injectMidTurnV2(key, reason, st).catch((error) => {
+          log(`[wake] 回合内注入异常 ${key}: ${error?.message ?? error}`);
+        });
+      }
       return;
     }
     // 因合批窗口而等：台账也要能看见，否则「合批到底有没有发生」只能靠猜。

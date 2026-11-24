@@ -148,6 +148,16 @@
 
 **退出**：`npm run verify:repo` 全绿；旧符号 grep 0；回放三项硬指标达标；README 索引已收录本文与 SPEC。
 
+### B8 · 回合内注入（B2 之后追加）
+
+- [x] `injectMidTurnV2(key, reason, st)`：回合在跑且是「有人直接找它」（`DIRECT_WAKE_REASONS` 或 `keyword:`）时，把新消息合成一段 `midTurnInjection` 直接注进当前回合（`agentPort.prompt` 的 queue 模式由 DSH 拼进本回合），**不新开回合、不改回合台账**；成功时 `turns.touch` + 台账 `kind:'inject'`。
+- [x] 排队原因照旧保留：注入是尽力而为，模型没接住时回合结束后的三态判定（`explicitAck` / `unreadStill` / `overflowed`）再兜一次，不丢消息。
+- [x] 频次与体量：`MID_TURN_INJECT_GAP_MS = 3000`（连珠炮不刷屏）、`MID_TURN_MAX_LINES = 5`（再多让模型自己看快照）。
+- [x] 文案住在 `src/runtime/prompt-texts/notices/core.mjs` 的 `midTurnInjection`：先说「不用重新开始」，再说「要不要回由你判断」，最后给消息。
+- [x] 接线断言：`scripts/test-scheduling.mjs`「回合在跑时有人找它，消息直接注进这一轮」——注入一次、内容带上那条消息、`inject` 台账行 + 原有 `queue` 行都在。
+
+**退出**：`test-scheduling` 全绿、`test-audit` 全绿；线上 `direct` 排队时长明显下降（观察 24 小时）。
+
 ## 3. 偏差记录
 
 **格式**：一行一条，`ID | 批次 | 设计条款 | 计划做法 | 实际做法 | 原因 | 影响 | 处理 | 状态`。
@@ -205,6 +215,7 @@
 | B6 | 出站已分链：全局单链删除，媒体走句柄 + 后台链，失败回灌可见 | 2026-11-24 | 2026-11-24 | `test-audit` 157/157（B7 复跑）、`verify:repo` 113/11313；退出判据：媒体回合 176ms、跨会话增量 35ms | DEV-011/017 闭环；新增 DEV-019/020/021 |
 | B7 | 收尾完成：迁移脚本幂等、旧符号清零、五份文档重写、回放已跑 | 2026-11-24 | 2026-11-24 | `test-audit` 157/157、`verify:repo` 113/113；非豁免 grep 0；回放：wait 0 次（改造前 7 天 1557 次）、step/turn p50 1 / p90 7（改造前 p50 5 / p90 15）、墙钟 p50 3.9s / p90 15.4s；未展示消息 936 未达标 → 转 B2 剩余项 | DEV-022/023/024 |
 | P2 | 核心侧文案清零：81 处 `【` 与 6 处平台词全部搬进 `src/runtime/prompt-texts/notices/{core,identity,social}.mjs`，两道闸门改零基线 | 2026-11-25 | 2026-11-25 | `check-text-ownership` 核心 `【` 0；`test-neutral-platform` 核心平台词 0；`test-audit` 157/157、`verify:repo` 113/113 | DEV-014/016 闭环 |
+| B8 | 回合内注入上线：有人直接找它时，消息注进正在跑的回合 | 2026-11-25 | 2026-11-25 | `test-scheduling` 全绿（新增注入断言）、`test-audit` 157/157、`verify:repo` 113/113 | 观察 `inject` 台账行与 `direct` 排队时长 |
 
 ## 5. 风险跟踪（跨批次）
 

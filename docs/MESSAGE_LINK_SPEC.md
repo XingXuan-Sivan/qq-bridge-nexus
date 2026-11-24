@@ -260,6 +260,15 @@ stats(): {chains: number, queued: number, failed: number}
 - 平台物理链：每平台一条，限速参数来自 `behavior.send` 与 `limits.send`。
 - 同一 `handle` 的重试幂等：以 `handle` 为键去重。
 
+### 5.6.1 回合内注入
+
+有人直接找它（`direct` 档原因）而这一轮还在跑时，桥接把这批新消息合成一段 `midTurnInjection`，用 queue 模式投给同一会话，由 DSH 拼进**当前**回合，**不新开回合、不写回合台账**：
+
+- 频次 3 秒一次、一次最多 5 条（再多让模型自己看快照）；
+- 注入只是「提前看见」，原有排队原因照旧保留：模型没接住时，回合结束后的三态判定会再兜一次，不丢消息；
+- 注入成功写 `scheduling.jsonl` 的 `kind:'inject'`（`ok`/`count`），失败也写一行（`ok:false` + `error`），不静默；
+- 注入会让本回合的静默窗口重新计时（`turns.touch`），但硬上限不变。
+
 ### 5.7 回合占用与出站许可
 
 回合收敛只负责把这一轮记成结论（`replied`/`silent`/`deferred`），不负责撤掉平台侧已发出的出站许可。

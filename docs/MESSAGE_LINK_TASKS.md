@@ -166,7 +166,9 @@
 | DEV-012 | B4a | §0 门槛必须跑命令 | `test-audit` 一次全绿 | 4 并发时 `test-audit-regressions`（及 `test-outbox-say` 的 `waitFor`）偶发超时，单独跑必过；已在基线 d6fd97a 的 worktree 复现同样抖动 | 两个套件都用真实定时器等上限，并发下 CPU 争抢会踩线 | 并发跑门槛存在假失败，不能拿它当「回归」判据 | 门槛一律 `AUDIT_JOBS=1` 串行跑；抖动本身留 B7 收尾前定位 | 跟踪中 |
 | DEV-013 | B4b | SPEC §6 提示词块表 | 入群唤醒保留行为口径 | `joinWakeInstruction` 与其再导出删除；`memberJoin:*` 唤醒只带事件事实与动作清单 | 12 分支话术下线后它没有调用方；〔跨会话〕纪律由在场人物小节承担，「不必每次欢迎」由「被叫醒不等于必须说话」覆盖 | 入群问候的具体口径暂时没有文字承载 | B5 由平台 `style.md` 承接「新面孔怎么开口」，核心不再现写 | 跟踪中 |
 | DEV-014 | B5 | §7 三道闸「核心侧 `【` 为 0」 | 零基线硬门槛 | 核心侧中文 `【` 改用**冻结基线棘轮**：文件→块数写进 `scripts/check-text-ownership.mjs`，新文件或块数上涨即红，清掉后必须下调基线；平台侧与 `src/runtime/prompt-texts/**` 两组仍是零基线硬失败 | 核心侧 91 处属 REWORK §12.7 的 P2，不在 B5（P1）范围；若本批强行清零，风险与工作量远超平台侧重划 | 验收项「核心侧 `【` 为 0」改为「核心侧不新增，剩余数每次门禁可见」 | P2 清到 0 后删除基线表并改成零基线 | 跟踪中 |
-| DEV-015 | B5 | REWORK §12 L2「结束语进 `lexicon.yml`」 | 建 `lexicon.yml` 存 `endPhrases` | 本次不建 `lexicon.yml`（`endPhrases` 唯一消费方 `hasExplicitEndV2` 已随 pre-sleep 在 B3 删除，写进去就是死配置）；等第一个真实消费方出现再建 | 「结束语」这个概念本身已随回合契约消失：收尾由 `turn_finish` 表态，不再需要正则猜语言 | 平台目录仍只有 `platform.yml` + 两份提示词；`lexicon.yml` 推迟 | 第一个需要词表的平台能力落地时一并建文件并补 lint | 已决定 |
+| DEV-015 | B5 | REWORK §12 L2「结束语进 `lexicon.yml`」 | 建 `lexicon.yml` 存 `endPhrases` | 本次不建 `lexicon.yml`（`endPhrases` 唯一消费方 `hasExplicitEndV2` 已随 pre-sleep 在 B3 删除）；等第一个真实消费方出现再建 | 「结束语」概念已随回合契约消失：收尾由 `turn_finish` 表态，不需要正则猜语言 | 平台目录仍只有 `platform.yml` + 两份提示词 | 第一个需要词表的平台能力落地时建文件并补 lint | 已决定 |
+| DEV-016 | B5 | §7 空平台测试「不含平台词」 | 整篇提示词都不出现群/私聊/QQ/戳/表情包 | 分两层：平台投递段必须为空且零平台词（硬失败）；整篇只硬禁 QQ/戳/表情包/工具名与参数语法/超长，核心侧残留的「群/私聊」用计数基线棘轮钉住、新增即红 | 核心 `safety-prompt.mjs`、`bridge.js` 的积极性提示、工具 schema 里的平台语义属 P2 债；工具清单由注册表生成，「群聊」这类词改不掉 | 验收项「不含平台词」改为「平台段零平台词 + 核心侧平台词不新增」 | P2 清到 0 后把计数基线删掉、整篇改硬禁 | 跟踪中 |
+ | 建 `lexicon.yml` 存 `endPhrases` | 本次不建 `lexicon.yml`（`endPhrases` 唯一消费方 `hasExplicitEndV2` 已随 pre-sleep 在 B3 删除，写进去就是死配置）；等第一个真实消费方出现再建 | 「结束语」这个概念本身已随回合契约消失：收尾由 `turn_finish` 表态，不再需要正则猜语言 | 平台目录仍只有 `platform.yml` + 两份提示词；`lexicon.yml` 推迟 | 第一个需要词表的平台能力落地时一并建文件并补 lint | 已决定 |
 
 
 

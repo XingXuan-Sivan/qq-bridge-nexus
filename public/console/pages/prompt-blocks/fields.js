@@ -28,7 +28,7 @@ export const PROMPT_BLOCK_FIELDS = {
     {
       name: 'pbDeliveryPlatform',
       type: 'select',
-      label: '平台话术投递',
+      label: '平台机制说明投递',
       options: [
         { value: 'auto', label: '按会话复用（auto）' },
         { value: 'full', label: '每轮全量（full）' },
@@ -46,7 +46,7 @@ export const PROMPT_BLOCK_FIELDS = {
         { value: 'off', label: '不注入（off）' },
       ],
       value: 'auto',
-      hint: '与平台话术同一套复用规则；off 后行为约束完全不出现在提示词里。',
+      hint: '与平台机制说明同一套复用规则；off 后行为约束完全不出现在提示词里。',
     },
     {
       name: 'pbDeliveryRefreshWakes',

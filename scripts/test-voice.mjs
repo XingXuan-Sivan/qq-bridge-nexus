@@ -202,14 +202,15 @@ if (!hasVoiceTool()) {
   ok(fs.existsSync(path.join(ROOT, '..', '发语音-图形界面.cmd')), '上级 发语音-图形界面.cmd 启动器存在');
 }
 
-console.log('## 平台提示词已描述语音能力（否则 AI 不知道自己会说话）');
+console.log('## 平台档案不写工具调用语法（工具 schema 才是权威）');
 {
-  // 语音工具属于 QQ 平台话术：写进能力档会与平台提示词重复两份，所以钉在 prompt.md。
-  const preset = fs.readFileSync(path.join(ROOT, 'profiles', 'platforms', 'qq', 'prompt.md'), 'utf8');
-  ok(preset.includes('op=send_voice'), '平台提示词提到 send（op=send_voice）');
-  ok(preset.includes('op=list_voices'), '平台提示词提到 send（op=list_voices）');
-  ok(preset.includes('verified=true'), '平台提示词说明 verified=true 的语义');
-  ok(/不要假装发了语音/.test(preset), '平台提示词禁止假装发语音');
+  // 平台侧只写事实：语音消息存在、默认关闭；怎么调 send（op=send_voice）由工具 schema 负责。
+  const mechanics = fs.readFileSync(path.join(ROOT, 'profiles', 'platforms', 'qq', 'mechanics.md'), 'utf8');
+  const style = fs.readFileSync(path.join(ROOT, 'profiles', 'platforms', 'qq', 'style.md'), 'utf8');
+  ok(!mechanics.includes('op=') && !style.includes('op='), '平台档案不出现 op=');
+  ok(mechanics.includes('语音'), '平台机制说明提到语音消息这种形态');
+  ok(/默认关闭/.test(mechanics), '平台机制说明写清语音当前默认关闭');
+  ok(/不要假装发过语音/.test(mechanics), '平台机制说明禁止假装发语音');
   // 守卫的权威实现只有一份，在 qq-agent-presets bundle 里（预设的 rows 以裸说明符引用它）。
   // 它只拦恒拒工具与受保护凭据，平台工具一视同仁 —— 语音能力不该被守卫挡掉。
   const guardMod = await import(pathToFileURL(path.join(ROOT, 'artifacts/dsh', 'qq-agent-presets', 'qq-tool-restrict.mjs')).href);

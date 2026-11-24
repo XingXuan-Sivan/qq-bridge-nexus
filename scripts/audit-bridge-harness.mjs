@@ -247,8 +247,10 @@ export async function bridgeHarness({ config = {}, savedState, files = {}, globa
     fs.writeFileSync(file, stringifyYaml(doc));
   }
   // r4：额外状态文件（用于测试"启动时读到损坏/旧版文件"这类路径）。
+  // 值为 null 表示删掉复制进来的真实文件，用来搭「只有声明、没有档案」的空平台。
   for (const [rel, content] of Object.entries(files)) {
     const target = path.join(temp, rel);
+    if (content === null) { fs.rmSync(target, { force: true }); continue; }
     fs.mkdirSync(path.dirname(target), { recursive: true });
     fs.writeFileSync(target, typeof content === 'string' ? content : JSON.stringify(content));
   }
@@ -468,9 +470,9 @@ export async function bridgeHarness({ config = {}, savedState, files = {}, globa
     permissionPayload, permissionResolvedOf, pinSessionPermission, permissionDrifted, refreshPermissionCatalog,
     promptChannelOf, readAgentPermission, sessionAgentPayload,
     saveActiveAgentPlatform,
-    // 提示注入四条：通道解析、每轮投递判定（平台话术 / 行为提示词）、档案写入。
+    // 提示注入四条：通道解析、每轮投递判定（平台机制说明 / 语感提示词）、档案写入。
     // 投递路径（deliverPrompt / ensureSession）在切片点之外，测试用它们直接钉语义。
-    platformPromptDecide, platformPromptTextFor, behaviorPromptDecide, behaviorPromptTextFor, previewBlockPlan, ensureSessionProfile,
+    platformPromptDecide, platformPromptTextFor, stylePromptDecide, stylePromptTextFor, previewBlockPlan, ensureSessionProfile,
     ext, handleNoticeEvent, handleMemberNotice, reconcileConversationMembers, sendOwnerDirect, tryHandleApprovalReply, looksLikeAdminChannelText,
     voiceCfg, voiceLibrary, resolveVoicePathForV2, resolveVoicePathForOperator,
     voiceBudgetCheck, sendVoiceV2, sendVoiceForV2, assertOutboundAuditOk,

@@ -57,11 +57,11 @@ export function listPlatforms({ root } = {}) {
         label: String(meta.label ?? meta.name ?? id),
         kind: String(meta.kind ?? 'user-platform'),
         source: path.join('profiles', 'platforms', id),
-        // 平台行为：由 platform.yml 的 behavior 段与同级 behavior.md 承担。
+        // 平台行为：由 platform.yml 的 behavior 段与同级 style.md 承担。
         behavior: Boolean(meta.behavior),
         // 会话类型（`{ type: shape }`）：内核只认形状，类型名由平台声明。
         conversationTypes: meta.conversationTypes ?? null,
-        // 话术与配置面：控制台的平台页据此决定画不画「话术」标签与配置表单。
+        // 机制与风格面：控制台的平台页据此决定画不画「机制与风格」标签与配置表单。
         // 只给布尔，不把文件内容带进列表（内容走各自的读接口）。
         prompt: {
           active: Boolean(meta.prompt?.active),
@@ -166,12 +166,13 @@ function stripSectionMarkers(text) {
     .trim();
 }
 
+/** 平台声明的语感提示词文件名；没写就按平台的默认约定取 style.md。 */
 function promptFileOf(raw) {
   if (typeof raw === 'string' && raw.trim()) return raw.trim();
   if (raw && typeof raw === 'object' && !Array.isArray(raw) && typeof raw.active === 'string' && raw.active.trim()) {
     return raw.active.trim();
   }
-  return 'behavior.md';
+  return 'style.md';
 }
 
 /**
@@ -196,7 +197,7 @@ export function readPlatformBehavior({ root, id } = {}) {
   if (
     cached
     && cached.stamp === fileStamp(file)
-    && cached.promptStamp === fileStamp(cached.promptPath)
+    && cached.styleStamp === fileStamp(cached.stylePath)
     && cached.factoryStamp === fileStamp(cached.factoryPath)
   ) {
     return { ...cached.result, problems: cached.result.problems.slice() };
@@ -216,24 +217,24 @@ export function readPlatformBehavior({ root, id } = {}) {
     }
     const { prompt: promptRef, ...groups } = raw;
     const behavior = normalizeBehavior(groups, { source: `平台「${platformId}」的 behavior` });
-    const promptName = promptFileOf(promptRef);
-    const promptPath = path.join(root ?? '', platformId, promptName);
-    const factoryPath = path.join(root ?? '', platformId, promptName.replace(/\.md$/, '.default.md'));
+    const styleName = promptFileOf(promptRef);
+    const stylePath = path.join(root ?? '', platformId, styleName);
+    const factoryPath = path.join(root ?? '', platformId, styleName.replace(/\.md$/, '.default.md'));
     let text = '';
     let factory = '';
     const problems = [];
-    if (fs.existsSync(promptPath)) {
-      text = stripSectionMarkers(fs.readFileSync(promptPath, 'utf8'));
+    if (fs.existsSync(stylePath)) {
+      text = stripSectionMarkers(fs.readFileSync(stylePath, 'utf8'));
     } else {
-      problems.push(`语感提示词文件缺失：${promptPath}`);
+      problems.push(`语感提示词（style）文件缺失：${stylePath}`);
     }
     if (fs.existsSync(factoryPath)) factory = stripSectionMarkers(fs.readFileSync(factoryPath, 'utf8'));
     const result = { behavior, prompt: text, factory, problems };
     BEHAVIOR_LAST_GOOD.set(platformId, result);
     BEHAVIOR_READ_CACHE.set(cacheKey, {
       stamp: fileStamp(file),
-      promptPath,
-      promptStamp: fileStamp(promptPath),
+      stylePath,
+      styleStamp: fileStamp(stylePath),
       factoryPath,
       factoryStamp: fileStamp(factoryPath),
       result,
@@ -295,7 +296,7 @@ export function writePlatformBehavior({ root = PLATFORMS_ROOT, id, patch, prompt
   let end = start + 1;
   while (end < lines.length && !/^[A-Za-z_][\w-]*:/.test(lines[end])) end += 1;
   const promptName = promptFileOf(meta.behavior?.prompt);
-  // prompt 是文件引用，不是行为字段：四组字段单独落，避免与 prompt 键重复。
+  // prompt 是文件引用，不是行为字段：行为字段单独落，避免与 prompt 键重复。
   const { prompt: _prompt, ...groups } = normalized;
   const block = [
     'behavior:',
@@ -314,7 +315,7 @@ export function writePlatformBehavior({ root = PLATFORMS_ROOT, id, patch, prompt
   return read;
 }
 
-/** 语感提示词还原成出厂文件（behavior.default.md）；行为字段不动。 */
+/** 语感提示词还原成出厂文件（style.default.md）；行为字段不动。 */
 export function restorePlatformBehavior({ root = PLATFORMS_ROOT, id } = {}) {
   const platformId = String(id ?? '').trim();
   const dir = path.join(root, platformId);

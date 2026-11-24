@@ -1,8 +1,8 @@
-// 平台话术：平台侧的提示词源，位于 profiles/platforms/<platform>/prompt.md。
+// 平台机制说明：平台侧的事实来源，位于 profiles/platforms/<platform>/mechanics.md。
 //
-// 为什么单独一层：能力（Agent 侧）只写「我是谁、边界在哪」，平台话术写「在这个平台上
-// 怎么说话、怎么发消息」。前者换成别的 Agent 运行时仍然成立，后者换成别的平台就作废。
-// 同目录的 prompt.default.md 是出厂副本；「还原出厂」只把默认文件抄回去。
+// 这里只放「换个平台就作废」的事实：场景长什么样、怎么认人、内容有哪些形态、平台上
+// 有什么限制。「怎么调工具」归核心，语感与策略归同目录的 style.md。
+// 同目录的 mechanics.default.md 是出厂副本；「还原出厂」只把默认文件抄回去。
 import fs from 'node:fs';
 import path from 'node:path';
 import { PLATFORMS_ROOT, REPO_ROOT } from '../profiles/paths.mjs';
@@ -12,22 +12,24 @@ export const PLATFORM_ID_RE = /^[a-z][a-z0-9-]{0,39}$/;
 export const PLATFORM_PROMPT_MAX = 40000;
 
 /**
- * 平台话术的三层（按「多久用一次」切，注释不会到达模型）：
+ * 平台机制说明的两层（按「多久用一次」切，注释不会到达模型）：
  *
  * ```markdown
- * <!-- section: resident -->   每轮都可能用到：群聊礼仪、认人、发送禁令这类硬规则
- * <!-- section: boot -->       首轮整段给一次：高频工具原语（发送、读消息、水位、收尾）
- * <!-- section: ondemand -->   不主动投：低频 op 的散文，模型用 admin（op=get_prompt）(section=ondemand) 现取
+ * <!-- section: resident -->   每轮都投：场景、认人、内容形态这类每次都成立的事实
+ * <!-- section: ondemand -->   不主动投：低频形态的散文，模型用 admin（op=get_prompt）(section=ondemand) 现取
  * ```
  *
- * 顺序固定为 resident → boot → ondemand：`full` 就是按这个顺序拼回去，读起来与分段一致的全文。
- * 只有 resident 与 boot 进唤醒提示；ondemand 留在磁盘上，靠工具现取。
+ * 顺序固定为 resident → ondemand：`full` 就是按这个顺序拼回去，读起来与分段一致的全文。
+ * 只有 resident 进唤醒提示；ondemand 留在磁盘上，靠工具现取。
  */
-export const PROMPT_SECTIONS = Object.freeze(['resident', 'boot', 'ondemand']);
-/** `section` 参数的合法取值：三层 + `full`。 */
+export const PROMPT_SECTIONS = Object.freeze(['resident', 'ondemand']);
+/** `section` 参数的合法取值：两层 + `full`。 */
 export const PROMPT_SECTION_VALUES = Object.freeze(['full', ...PROMPT_SECTIONS]);
 /** 进唤醒提示的层；其余层只在被点名取用时下发。 */
-export const DELIVERED_PROMPT_SECTIONS = Object.freeze(['resident', 'boot']);
+export const DELIVERED_PROMPT_SECTIONS = Object.freeze(['resident']);
+
+export const MECHANICS_FILE = 'mechanics.md';
+export const MECHANICS_DEFAULT_FILE = 'mechanics.default.md';
 
 const SECTION_OPEN_RE = /^<!--\s*section\s*:\s*([a-z][a-z0-9-]*)\s*-->$/;
 const SECTION_CLOSE_RE = /^<!--\s*\/section\s*-->$/;
@@ -39,7 +41,7 @@ function readPromptSource(raw) {
 
 /** 按行切层；结构问题全部收集起来，交给调用侧决定是降级还是拒绝。 */
 function splitSections(source) {
-  const buckets = { resident: [], boot: [], ondemand: [] };
+  const buckets = { resident: [], ondemand: [] };
   const problems = [];
   const order = [];
   let current = null;
@@ -82,7 +84,7 @@ function splitSections(source) {
 /**
  * 解析分段。
  *
- * 结构完好时按三层返回；结构坏了（未闭合、重名、名字未知、顺序颠倒、标记前有正文）
+ * 结构完好时按两层返回；结构坏了（未闭合、重名、名字未知、顺序颠倒、标记前有正文）
  * 或整份没写标记时**不分层**：去掉注释后的全文当 resident，规则照常全给。
  * 宁可多花 token，也不能让规则「看着在、其实没投」；问题随 `problems` 带出去，
  * 调用侧记日志、`check-profiles` 直接把这类文件判失败。
@@ -92,21 +94,19 @@ export function parsePlatformPrompt(raw) {
   const hasMarker = /<!--\s*section\s*:/.test(source);
   const stripped = source.split('\n').filter((line) => !SECTION_MARKER_RE.test(line)).join('\n').trim();
   if (!hasMarker) {
-    return { sections: { resident: stripped, boot: '', ondemand: '' }, segmented: false, problems: [] };
+    return { sections: { resident: stripped, ondemand: '' }, segmented: false, problems: [] };
   }
   const { buckets, problems } = splitSections(source);
   const sections = {};
   for (const name of PROMPT_SECTIONS) sections[name] = buckets[name].join('\n').trim();
-  if (!problems.length) {
-    for (const name of PROMPT_SECTIONS) if (!sections[name]) problems.push(`${name} 层是空的`);
-  }
+  if (!problems.length && !sections.resident) problems.push('resident 层是空的');
   if (problems.length) {
-    return { sections: { resident: stripped, boot: '', ondemand: '' }, segmented: false, problems };
+    return { sections: { resident: stripped, ondemand: '' }, segmented: false, problems };
   }
   return { sections, segmented: true, problems: [] };
 }
 
-/** 某一层的原文；`full` 按 resident → boot → ondemand 拼回全文。 */
+/** 某一层的原文；`full` 按 resident → ondemand 拼回全文。 */
 export function promptSectionText(prompt, section = 'full') {
   const name = String(section ?? 'full').trim() || 'full';
   if (!PROMPT_SECTION_VALUES.includes(name)) {
@@ -117,8 +117,8 @@ export function promptSectionText(prompt, section = 'full') {
   return list.map((item) => sections[item] ?? '').filter(Boolean).join('\n\n');
 }
 
-/** 进唤醒提示的那一份正文：resident + boot（ondemand 从不进）。 */
-export function deliveredPromptText(prompt) {
+/** 进唤醒提示的那一份正文：只有 resident（ondemand 从不进）。 */
+export function deliveredMechanicsText(prompt) {
   const sections = prompt?.sections ?? {};
   return DELIVERED_PROMPT_SECTIONS.map((name) => sections[name] ?? '').filter(Boolean).join('\n\n');
 }
@@ -131,9 +131,9 @@ function platformDir(root, id) {
 
 export function ensurePlatformFactory({ root = PLATFORMS_ROOT, id } = {}) {
   const dir = platformDir(root, id);
-  const target = path.join(dir, 'prompt.default.md');
+  const target = path.join(dir, MECHANICS_DEFAULT_FILE);
   if (fs.existsSync(target)) return false;
-  const source = path.join(dir, 'prompt.md');
+  const source = path.join(dir, MECHANICS_FILE);
   if (!fs.existsSync(source)) return false;
   fs.mkdirSync(dir, { recursive: true });
   fs.copyFileSync(source, target);
@@ -142,12 +142,12 @@ export function ensurePlatformFactory({ root = PLATFORMS_ROOT, id } = {}) {
 
 export function readPlatformPrompt({ root = PLATFORMS_ROOT, id } = {}) {
   const dir = platformDir(root, id);
-  const file = path.join(dir, 'prompt.md');
-  if (!fs.existsSync(file)) throw new Error(`没有这个平台话术：${id}`);
+  const file = path.join(dir, MECHANICS_FILE);
+  if (!fs.existsSync(file)) throw new Error(`没有这个平台的机制说明：${id}`);
   ensurePlatformFactory({ root, id });
   const text = readPromptSource(fs.readFileSync(file, 'utf8'));
-  if (text.length > PLATFORM_PROMPT_MAX) throw new Error(`prompt 超过 ${PLATFORM_PROMPT_MAX} 字`);
-  const factoryFile = path.join(dir, 'prompt.default.md');
+  if (text.length > PLATFORM_PROMPT_MAX) throw new Error(`mechanisms 超过 ${PLATFORM_PROMPT_MAX} 字`);
+  const factoryFile = path.join(dir, MECHANICS_DEFAULT_FILE);
   const factoryText = fs.existsSync(factoryFile) ? readPromptSource(fs.readFileSync(factoryFile, 'utf8')) : '';
   const parsed = parsePlatformPrompt(text);
   return {
@@ -188,7 +188,7 @@ export function listPlatformPrompts({ root = PLATFORMS_ROOT } = {}) {
 }
 
 function backup(root, id) {
-  const file = path.join(platformDir(root, id), 'prompt.md');
+  const file = path.join(platformDir(root, id), MECHANICS_FILE);
   if (!fs.existsSync(file)) return;
   const dir = path.join(REPO_ROOT, 'state', 'platform-backups', String(id));
   fs.mkdirSync(dir, { recursive: true });
@@ -197,23 +197,23 @@ function backup(root, id) {
 }
 
 /**
- * 写平台话术。保留末尾换行；写前备份到 state/platform-backups/。
+ * 写平台机制说明。保留末尾换行；写前备份到 state/platform-backups/。
  *
  * 分段结构在写口就校验：结构坏了直接拒绝，而不是存进一份「读的时候只能降级」的文件。
  */
 export function writePlatformPrompt({ root = PLATFORMS_ROOT, id, text } = {}) {
   const value = readPromptSource(text);
-  if (value.length > PLATFORM_PROMPT_MAX) throw new Error(`prompt 超过 ${PLATFORM_PROMPT_MAX} 字`);
+  if (value.length > PLATFORM_PROMPT_MAX) throw new Error(`mechanisms 超过 ${PLATFORM_PROMPT_MAX} 字`);
   const parsed = parsePlatformPrompt(value);
   if (parsed.problems.length) throw new Error(`分段结构不合法：${parsed.problems.join('；')}`);
   if (!parsed.segmented) {
-    throw new Error(`缺少分层标记：请用 <!-- section: ${PROMPT_SECTIONS.join(' --> / <!-- section: ')} --> 围出三层`);
+    throw new Error(`缺少分层标记：请用 <!-- section: ${PROMPT_SECTIONS.join(' --> / <!-- section: ')} --> 围出两层`);
   }
   const dir = platformDir(root, id);
   ensurePlatformFactory({ root, id });
   backup(root, id);
   fs.mkdirSync(dir, { recursive: true });
-  const file = path.join(dir, 'prompt.md');
+  const file = path.join(dir, MECHANICS_FILE);
   const temp = `${file}.tmp-${process.pid}-${Date.now()}`;
   fs.writeFileSync(temp, value.endsWith('\n') ? value : `${value}\n`, 'utf8');
   fs.renameSync(temp, file);
@@ -222,7 +222,7 @@ export function writePlatformPrompt({ root = PLATFORMS_ROOT, id, text } = {}) {
 
 export function restorePlatformPrompt({ root = PLATFORMS_ROOT, id } = {}) {
   const dir = platformDir(root, id);
-  const factoryFile = path.join(dir, 'prompt.default.md');
+  const factoryFile = path.join(dir, MECHANICS_DEFAULT_FILE);
   if (!fs.existsSync(factoryFile)) throw new Error('没有出厂副本可还原');
   const factoryText = fs.readFileSync(factoryFile, 'utf8');
   return writePlatformPrompt({ root, id, text: factoryText });

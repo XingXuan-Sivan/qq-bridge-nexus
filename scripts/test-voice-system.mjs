@@ -173,10 +173,11 @@ console.log('## qq-bridge 语音系统：控制台与 preset');
   ok(html.includes('initVoiceSection'), '控制台只剩语音库卡，不再有全局 sendVoice 开关');
   ok(html.includes('id="voiceList"') && html.includes('id="voiceSendBtn"'), '控制台有语音库调试面板');
   ok(/api\/voice\/list/.test(html) && /api\/voice\/send/.test(html), '面板调用操作者端点');
-  // 语音工具属于 QQ 平台话术（与认人、工具协议同层），不在能力档正文里。
-  const preset = read(path.join('profiles', 'platforms', 'qq', 'prompt.md'));
-  ok(preset.includes('op=send_voice') && preset.includes('op=list_voices'), '平台提示词描述语音能力');
-  ok(/语音\*\*默认是关闭的\*\*/.test(preset), '平台提示词说明默认关闭');
+  // 平台档案只写事实与语感：工具怎么调由工具 schema 负责，平台侧不出现调用语法。
+  const mechanics = read(path.join('profiles', 'platforms', 'qq', 'mechanics.md'));
+  const style = read(path.join('profiles', 'platforms', 'qq', 'style.md'));
+  ok(!mechanics.includes('op=') && !style.includes('op='), '平台档案不出现 op=');
+  ok(/语音\*\*默认是关闭的\*\*|语音.*默认关闭/.test(mechanics), '平台机制说明写清语音默认关闭');
   // 守卫的权威实现只有一份，在 qq-agent-presets bundle 里（能力档的 rows 以裸说明符引用它）。
   // 它只拦恒拒工具与受保护凭据，平台工具一视同仁 —— 语音能力不该被守卫挡掉。
   const guardMod = await import(pathToFileURL(path.join(ROOT, 'artifacts', 'dsh', 'qq-agent-presets', 'qq-tool-restrict.mjs')).href);

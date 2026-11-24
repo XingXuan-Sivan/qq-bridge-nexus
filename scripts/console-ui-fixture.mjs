@@ -26,17 +26,13 @@ configureKeys({
   types: { group: 'group', private: 'direct' },
   platforms: { lark: { group: 'group', private: 'direct' } },
 });
-// 三层样本用真实的分层标记切开，各层字符数交由同一个解析器算：预览里的体量与实际投递一致。
-const PLATFORM_PROMPT_SAMPLE = [
+// 机制说明样本用真实的分层标记切开，各层字符数交由同一个解析器算：预览里的体量与实际投递一致。
+const MECHANICS_SAMPLE = [
   '<!-- section: resident -->',
   '【平台】你在 QQ 里说话。',
   '<!-- /section -->',
-  '<!-- section: boot -->',
-  '1. 引用只在必要时用。',
-  '2. 分条发送。',
-  '<!-- /section -->',
   '<!-- section: ondemand -->',
-  '3. 低频操作：拍一拍。',
+  '低频内容形态：拍一拍。',
   '<!-- /section -->',
 ].join('\n');
 
@@ -56,22 +52,22 @@ const FIXTURE_AGENT_TOOLS = readAgentPlatformTools({ root: joinPath(projectRoot,
 const FIXTURE_PLATFORM_TOOLS = readPlatformTools({ root: joinPath(projectRoot, 'profiles', 'platforms'), id: 'qq' });
 
 /**
- * 平台话术的预览载荷，与 GET /api/platform/prompts/<id> 同形：正文 + 各层字符数（已去注释）。
+ * 平台机制说明的预览载荷，与 GET /api/platform/prompts/<id> 同形：正文 + 各层字符数（已去注释）。
  * 分层体量由真实解析器算，不在这里手抄第二套数字。
  */
 function fixturePlatformPrompt({ withText = true } = {}) {
-  const parsed = parsePlatformPrompt(PLATFORM_PROMPT_SAMPLE);
+  const parsed = parsePlatformPrompt(MECHANICS_SAMPLE);
   const payload = {
     id: 'qq',
     platform: 'QQ',
-    chars: PLATFORM_PROMPT_SAMPLE.length,
+    chars: MECHANICS_SAMPLE.length,
     sectionChars: Object.fromEntries(PROMPT_SECTIONS.map((name) => [name, parsed.sections[name].length])),
     segmented: parsed.segmented,
     problems: parsed.problems,
     isFactory: true,
   };
   if (!withText) return payload;
-  return { ...payload, text: PLATFORM_PROMPT_SAMPLE, sections: parsed.sections, factoryText: PLATFORM_PROMPT_SAMPLE };
+  return { ...payload, text: MECHANICS_SAMPLE, sections: parsed.sections, factoryText: MECHANICS_SAMPLE };
 }
 
 /**
@@ -821,7 +817,7 @@ export function makeFixtureState() {
     socialStates: { 'qq:group:123456789': { phase: 'active' }, 'qq:group:100003': { phase: 'idle' } },
     v2: { enabled: true, provideRecommendations: true, tools: {} },
     // 行为档案层已随统一会话模型删除：平台行为就是 `profiles/platforms/<id>/platform.yml` 的 behavior 段
-    // 加同级 behavior.md。控制台只通过 /api/platforms/:id/behavior 读、写、还原这一份。
+    // 加同级 style.md。控制台只通过 /api/platforms/:id/behavior 读、写、还原这一份。
     platformBehaviors: {
       qq: {
         behavior: {
@@ -832,7 +828,7 @@ export function makeFixtureState() {
           delivery: { ack: '', commands: true, slang: 'group', merge: true, forwardFinal: false },
           sticker: { enabled: true, maxListCount: 100, includeInPrompt: true, promptMaxStickers: 8, maxBytes: 10485760, collectEnabled: true, collectMaxPerMinute: 2, collectMaxPerHour: 10, collectMaxRemarkChars: 20 },
           send: { burstEnabled: true, burstMaxMessages: 8, burstIntervalMs: { min: 1000, max: 3000 }, longGapProbability: 0.2, longGapMs: { min: 5000, max: 10000 }, maxMessageChars: 500, maxGapMs: 10000, gapBaseMs: 800, gapPerCharMs: 20 },
-          wait: { defaultMs: 30000, minMs: 5000, maxMs: 600000, quietMs: 8000, minQuietAfterNewMs: 10000 },
+          deferred: { enabled: true, minQuietMs: 60000, maxQuietMs: 600000 },
           prompt: '【平台】你在 QQ 里说话。\n（离线示例：演示用的语感提示词，不会写进任何真实配置。）',
         },
         factoryPrompt: '（出厂提示词：离线示例。）',
@@ -1172,7 +1168,7 @@ export async function startConsoleFixture({ port = 0, original = false, htmlPath
       if (method === 'DELETE' && path.startsWith('/api/extensions/mcp/')) {
         return json({ ok: true, id: decodeURIComponent(path.split('/').pop()) });
       }
-      // 平台行为：`platform.yml` 的 behavior 段 + 同级 behavior.md，行为面板只认这一组接口。
+      // 平台行为：`platform.yml` 的 behavior 段 + 同级 style.md，行为面板只认这一组接口。
       // 值一律扁平（`replyDelayMs_min` 这种名字），嵌套形状只在 src/session/behavior.mjs 里出现。
       const platformBehaviorMatch = path.match(/^\/api\/platforms\/([^/]+)\/behavior(?:\/(restore))?$/);
       if (platformBehaviorMatch) {
@@ -1630,11 +1626,15 @@ export async function startConsoleFixture({ port = 0, original = false, htmlPath
             delivery: { platform: state.promptDeliveryPlatform, refreshWakes: 30, refreshHours: 12, behaviorInjection: state.behaviorInjection },
             lastWake: {
               at: Date.parse(timestamp),
+              k: 'wake',
               key: 'qq:group:123456789',
               reason: 'atMention',
               sessionId: 'sess-demo',
-              chars: { platform: 88, behavior: 3371, snapshot: 640, memory: 240, total: 4380 },
-              mode: { platform: 'ref', behavior: 'full' },
+              total: 4380,
+              blocks: [
+                { id: 'core-mechanics', owner: 'core', slot: 'behavior', status: 'injected', mode: 'ref', chars: 88 },
+                { id: 'core-style', owner: 'core', slot: 'behavior', status: 'injected', mode: 'full', chars: 3371 },
+              ],
             },
             stats: {
               renders: 12,
@@ -1646,15 +1646,18 @@ export async function startConsoleFixture({ port = 0, original = false, htmlPath
                 avgChars: 1380,
                 maxChars: 4380,
                 overThreshold: 0,
-                platform: { full: 2, ref: 7, omit: 0, fullRate: 2 / 9 },
-                behavior: { full: 9, ref: 0, omit: 0, fullRate: 1 },
+                // 台账按块聚合：每块出现几次、平均多少字、全文/引用各几次。
+                blocks: [
+                  { id: 'core-mechanics', owner: 'core', slot: 'behavior', samples: 9, avgChars: 88, maxChars: 120, full: 2, ref: 7, omit: 0, fullRate: 2 / 9 },
+                  { id: 'core-style', owner: 'core', slot: 'behavior', samples: 9, avgChars: 2041, maxChars: 2100, full: 9, ref: 0, omit: 0, fullRate: 1 },
+                ],
               },
             },
             blocks: [
               { id: 'core-role', pluginId: 'core', owner: 'core', label: '当前角色', priority: 100, slot: 'identity', timing: 'every-wake', reasons: [], profiles: ['wake'], enabled: true, maxChars: null, calls: 12, failures: 0, lastError: null, lastRunAt: Date.parse(timestamp), lastChars: 220, lastStatus: 'injected' },
               { id: 'core-identity', pluginId: 'core', owner: 'core', label: '你的身份', priority: 110, slot: 'identity', timing: 'every-wake', reasons: [], profiles: ['wake'], enabled: true, maxChars: null, calls: 12, failures: 0, lastError: null, lastRunAt: Date.parse(timestamp), lastChars: 180, lastStatus: 'injected' },
-              { id: 'core-platform-prompt', pluginId: 'core', owner: 'core', label: '平台提示词', priority: 145, slot: 'behavior', timing: 'every-wake', reasons: [], profiles: ['wake'], enabled: true, maxChars: null, calls: 12, failures: 0, lastError: null, lastRunAt: Date.parse(timestamp), lastChars: 88, lastStatus: 'injected' },
-              { id: 'core-behavior-prompt', pluginId: 'core', owner: 'core', label: '行为提示词', priority: 148, slot: 'behavior', timing: 'every-wake', reasons: [], profiles: ['wake'], enabled: true, maxChars: null, calls: 12, failures: 0, lastError: null, lastRunAt: Date.parse(timestamp), lastChars: 3371, lastStatus: 'injected' },
+              { id: 'core-mechanics', pluginId: 'core', owner: 'core', label: '平台提示词', priority: 145, slot: 'behavior', timing: 'every-wake', reasons: [], profiles: ['wake'], enabled: true, maxChars: null, calls: 12, failures: 0, lastError: null, lastRunAt: Date.parse(timestamp), lastChars: 88, lastStatus: 'injected' },
+              { id: 'core-style', pluginId: 'core', owner: 'core', label: '行为提示词', priority: 148, slot: 'behavior', timing: 'every-wake', reasons: [], profiles: ['wake'], enabled: true, maxChars: null, calls: 12, failures: 0, lastError: null, lastRunAt: Date.parse(timestamp), lastChars: 2041, lastStatus: 'injected' },
               { id: 'core-memory', pluginId: 'core', owner: 'core', label: '记忆摘要', priority: 155, slot: 'resources', timing: 'every-wake', reasons: [], profiles: ['wake'], enabled: true, maxChars: 2400, calls: 12, failures: 0, lastError: null, lastRunAt: Date.parse(timestamp), lastChars: 240, lastStatus: 'injected' },
               { id: 'core-stickers', pluginId: 'core', owner: 'core', label: '表情包策略', priority: 170, slot: 'resources', timing: 'every-wake', reasons: [], profiles: ['wake'], enabled: false, maxChars: 1200, calls: 8, failures: 0, lastError: null, lastRunAt: Date.parse(timestamp), lastChars: 0, lastStatus: 'off' },
               { id: 'core-turn', pluginId: 'core', owner: 'core', label: '本回合怎么收尾', priority: 90, slot: 'action', timing: 'every-wake', reasons: [], profiles: ['wake', 'reminder'], enabled: true, maxChars: null, calls: 12, failures: 0, lastError: null, lastRunAt: Date.parse(timestamp), lastChars: 227, lastStatus: 'injected' },

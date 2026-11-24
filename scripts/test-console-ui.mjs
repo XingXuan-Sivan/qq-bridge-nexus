@@ -524,12 +524,12 @@ try {
     await openPlatform('user:qq');
     await page.click('[data-platform-tab="voice"]');
     await page.waitForSelector('#platformPromptCard .prompt-card-body', { timeout: 5000 });
-    assert.equal(await page.locator('#platformSave').count(), 0, '平台话术卡不再自带独立保存按钮');
+    assert.equal(await page.locator('#platformSave').count(), 0, '平台机制说明卡不再自带独立保存按钮');
     assert.ok(await page.locator('#platformPromptCard [data-prompt-edit]').count() > 0, '平台提示词卡有编辑按钮');
     await page.click('[data-platform-tab="capabilities"]');
     await page.waitForSelector('[data-platform-panel-body] [data-table]', { timeout: 5000 });
     assert.ok(await page.locator('[data-platform-panel-body] [data-table]').count() > 0, '平台工具走表格组件');
-    assert.equal(await page.locator('#platformPromptCard').count(), 0, '话术卡只在「话术与行为」里');
+    assert.equal(await page.locator('#platformPromptCard').count(), 0, '机制说明卡只在「机制与风格」里');
   });
 
   await test('Platforms page lists both sides and hides the clean diagnostics card', async () => {
@@ -571,7 +571,7 @@ try {
     assert.equal(await page.locator('[data-platform-view="detail"] .detail-panel > .page-tabs').count(), 1, '标签条也在卡里');
     assert.deepEqual((await page.$$eval('[data-platform-panel-body] .detail-section-head h2', (nodes) => nodes.map((node) => node.textContent.trim()))).slice(0, 2),
       ['运行状态', '运行事实'], '概览按两段排，不再一段一张卡');
-    // 运行事实是这一侧此刻在扛什么：承载会话 / 最近活动 / 平台工具。磁盘上「有没有 prompt.md」
+    // 运行事实是这一侧此刻在扛什么：承载会话 / 最近活动 / 平台工具。磁盘上「有没有 mechanics.md」
     // 与「行为按不按平台配置」都不再单独占卡 —— 前者只有用户平台成立，后者是标签页名字的复述。
     const factCards = await page.$$eval('[data-platform-panel-body] .detail-panel-card--metric', (nodes) => nodes.map((node) => ({
       title: node.querySelector('span')?.textContent?.trim(),
@@ -1752,11 +1752,11 @@ try {
     const summary = await page.locator('#pbSummaryRow').textContent();
     assert.match(summary, /告警阈值 20000 字/, '总量是告警阈值，不是硬预算');
     assert.match(summary, /近 24 小时：9 次/, '要显示台账窗口统计');
-    assert.match(summary, /平台全文 22%/, '要显示平台话术的全文投递占比');
-    const platformRow = await page.locator('#pbTable tbody tr').filter({ hasText: 'core-platform-prompt' }).textContent();
+    assert.match(summary, /core-mechanics 均 88 字 · 引用 78%/, '要显示平台机制说明的全文/引用比例');
+    const platformRow = await page.locator('#pbTable tbody tr').filter({ hasText: 'core-mechanics' }).textContent();
     assert.match(platformRow, /88/, '本轮实际要取台账里的实投字数');
     assert.match(platformRow, /引用/, '投递方式 ref 要标在行里');
-    assert.match(await page.locator('#pbTable tbody tr').filter({ hasText: 'core-behavior-prompt' }).textContent(), /全文/);
+    assert.match(await page.locator('#pbTable tbody tr').filter({ hasText: 'core-style' }).textContent(), /全文/);
     const input = page.locator('[data-block-max="core-persona"]');
     const previous = await input.inputValue();
     // 保存后 load() 会重绘表格：等这次 GET 回来，否则下一次点击会落在旧的 DOM 上。

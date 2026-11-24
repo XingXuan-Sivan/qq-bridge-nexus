@@ -1,8 +1,8 @@
-// 不常变的大块只在变化时完整注入（黑话表、表情包策略、平台话术、行为提示词）。全部离线、假数据。
+// 不常变的大块只在变化时完整注入（黑话表、表情包策略、平台机制说明、语感提示词）。全部离线、假数据。
 //   ① 模块：指纹、第一次完整、没变只给一行、内容变 / 会话换 / 满 N 次 / 满 M 小时 / forget 后重新完整、持久化 0600 不存内容；
 //   ② 端到端：第一次唤醒完整给 → 第二次只给一行 → 改了表情说明重新完整给；引导唤醒总是完整；
 //      群规则照样每次都在；没有计划的旧调用方（测试里直接 buildWakePromptV2）照旧完整给。
-//   ③ 平台话术按通道投递、行为提示词按台账复用、策略与开关可回滚。
+//   ③ 平台机制说明按通道投递、语感提示词按台账复用、策略与开关可回滚。
 //   ④ 台账：一次唤醒落一行（字数 + 投递方式），读口回 24h 统计，超过阈值只告警不裁。
 //   ⑤ 压缩：桥接请求与平台通知（compaction 事件）共用一个失效出口。
 import test from 'node:test';
@@ -64,7 +64,7 @@ test('① 模块', () => {
     assert.equal(tr.decide(GROUP, 's1', 'slang', A).full, true, 'forget 后完整');
     assert.equal(tr.decide(GROUP, 's1', 'slang', '').empty, true, '没有内容');
     // 不归台账管的条目（track=false）与空条目一并跳过，不报错也不记账。
-    tr.delivered(GROUP, 's1', { platform: { track: false, fp: 'x' }, behavior: null });
+    tr.delivered(GROUP, 's1', { mechanics: { track: false, fp: 'x' }, style: null });
     take('sticker', 'X');
     if (process.platform !== 'win32') assert.equal(fs.statSync(file).mode & 0o777, 0o600);
     assert.ok(!fs.readFileSync(file, 'utf8').includes('黑话'), '不存内容');
@@ -72,8 +72,8 @@ test('① 模块', () => {
     assert.equal(blockFingerprint('a'), blockFingerprint('a'));
     assert.match(BLOCK_REFS.slang, /slang（op=slang_query）/);
     assert.match(BLOCK_REFS.sticker, /act（op=list_stickers）/);
-    assert.match(BLOCK_REFS.platform, /admin（op=get_prompt）/);
-    assert.match(BLOCK_REFS.behavior, /section=behavior/);
+    assert.match(BLOCK_REFS.mechanics, /admin（op=get_prompt）/);
+    assert.match(BLOCK_REFS.style, /section=style/);
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
 
@@ -107,22 +107,22 @@ test('② 端到端：完整 → 一行 → 改了重新完整；引导总完整
   } finally { await h.close(); }
 });
 
-test('③ 行为提示词按台账复用、策略与开关可回滚', async () => {
+test('③ 语感提示词按台账复用、策略与开关可回滚', async () => {
   const h = await bridgeHarness({});
   try {
     h.setMode('reserved2');
     h.state.profiles[GROUP] = { behavior: 'social-v2' };
     const sid = await h.ensureSession(GROUP);
-    const full = h.behaviorPromptTextFor(GROUP);
-    assert.ok(full.length > 0, '行为档案里有提示词正文');
+    const full = h.stylePromptTextFor(GROUP);
+    assert.ok(full.length > 0, '平台目录里有语感提示词正文');
     const last = () => promptText(h.calls.prompts.filter((p) => p.sessionId === sid).at(-1));
 
     await h.deliverPrompt(GROUP, '', { wakeReason: 'atMention' });
-    assert.ok(last().includes(full), '首轮给完整行为提示词');
-    assert.equal(h.promptBlocks.get(GROUP)?.blocks?.behavior?.fp?.length, 16, '行为提示词记了账');
+    assert.ok(last().includes(full), '首轮给完整语感提示词');
+    assert.equal(h.promptBlocks.get(GROUP)?.blocks?.style?.fp?.length, 16, '语感提示词记了账');
 
     await h.deliverPrompt(GROUP, '', { wakeReason: 'atMention' });
-    assert.ok(last().includes(BLOCK_REFS.behavior), '第二轮只给一行引用');
+    assert.ok(last().includes(BLOCK_REFS.style), '第二轮只给一行引用');
     assert.ok(!last().includes(full), '不再重复整段');
 
     // 压缩后：台账清空，下一轮重新完整给。
@@ -135,13 +135,13 @@ test('③ 行为提示词按台账复用、策略与开关可回滚', async () =
     h.promptBlocks.forget(GROUP);
     await h.deliverPrompt(GROUP, '', { wakeReason: 'atMention' });
     assert.ok(last().includes(full));
-    assert.equal(h.promptBlocks.get(GROUP)?.blocks?.behavior, undefined, '全量注入不记账');
+    assert.equal(h.promptBlocks.get(GROUP)?.blocks?.style, undefined, '全量注入不记账');
 
     // 关掉：正文与引用行都不再出现。
     h.cfg.behaviorPrompt = { injection: 'off' };
     await h.deliverPrompt(GROUP, '', { wakeReason: 'atMention' });
     assert.ok(!last().includes(full));
-    assert.ok(!last().includes(BLOCK_REFS.behavior));
+    assert.ok(!last().includes(BLOCK_REFS.style));
   } finally { await h.close(); }
 });
 
@@ -152,7 +152,7 @@ test('④ 台账：一次唤醒落一行（字数 + 投递方式），读口回 
     h.setMode('reserved2');
     h.state.profiles[GROUP] = { behavior: 'social-v2' };
     const sid = await h.ensureSession(GROUP);
-    const behaviorFull = h.behaviorPromptTextFor(GROUP);
+    const styleFull = h.stylePromptTextFor(GROUP);
     const last = () => promptText(h.calls.prompts.filter((p) => p.sessionId === sid).at(-1));
     const rows = () => fs.readFileSync(path.join(h.temp, 'state', 'prompt-budget.jsonl'), 'utf8')
       .trim().split('\n').map((line) => JSON.parse(line));
@@ -164,15 +164,15 @@ test('④ 台账：一次唤醒落一行（字数 + 投递方式），读口回 
     assert.equal(first[0].key, GROUP);
     assert.equal(first[0].sessionId, sid);
     assert.equal(first[0].reason, 'atMention');
-    assert.equal(blockOf(first[0], 'core-behavior-prompt').mode, 'full');
+    assert.equal(blockOf(first[0], 'core-style').mode, 'full');
     assert.ok(first[0].total > 1, '整段总量记在台账里');
-    assert.ok(last().includes(behaviorFull), '越线只告警，文本一个字不少');
+    assert.ok(last().includes(styleFull), '越线只告警，文本一个字不少');
 
     await h.deliverPrompt(GROUP, '', { wakeReason: 'atMention' });
     const second = rows();
     assert.equal(second.length, 2);
-    assert.equal(blockOf(second[1], 'core-behavior-prompt').mode, 'ref', '行为提示词第二轮只给引用行');
-    assert.equal(blockOf(second[1], 'core-behavior-prompt').chars, BLOCK_REFS.behavior.length, '引用行的字数就是台账里的实投字数');
+    assert.equal(blockOf(second[1], 'core-style').mode, 'ref', '语感提示词第二轮只给引用行');
+    assert.equal(blockOf(second[1], 'core-style').chars, BLOCK_REFS.style.length, '引用行的字数就是台账里的实投字数');
 
     // 读口：投递策略、最近一轮与 24h 统计（含超阈值计数）。
     const server = h.startConsoleServer();
@@ -188,8 +188,8 @@ test('④ 台账：一次唤醒落一行（字数 + 投递方式），读口回 
       assert.equal(data.lastWake.sessionId, sid);
       assert.equal(data.stats.budget.samples, 2);
       assert.equal(data.stats.budget.overThreshold, 2, '两轮都超阈值');
-      const behaviorStat = data.stats.budget.blocks.find((block) => block.id === 'core-behavior-prompt');
-      assert.equal(behaviorStat.fullRate, 0.5);
+      const styleStat = data.stats.budget.blocks.find((block) => block.id === 'core-style');
+      assert.equal(styleStat.fullRate, 0.5);
     } finally { await new Promise((r) => server.close(r)); }
   } finally { await h.close(); }
 });
@@ -203,7 +203,7 @@ test('⑤ 压缩：桥接请求与平台通知走同一个出口，都让台账�
     const last = () => promptText(h.calls.prompts.filter((p) => p.sessionId === sid).at(-1));
 
     await h.deliverPrompt(GROUP, '', { wakeReason: 'atMention' });
-    assert.ok(h.promptBlocks.get(GROUP)?.blocks?.behavior, '首轮记了账');
+    assert.ok(h.promptBlocks.get(GROUP)?.blocks?.style, '首轮记了账');
 
     // ① 桥接请求的压缩：compactSession 回执成功 → 台账清空。
     const compacted = await h.compactConversation(GROUP, '测试压缩');
@@ -212,15 +212,15 @@ test('⑤ 压缩：桥接请求与平台通知走同一个出口，都让台账�
 
     // ② 平台自发的压缩：适配器翻成 compaction 事件，先 in_progress 不清、completed 清。
     await h.deliverPrompt(GROUP, '', { wakeReason: 'atMention' });
-    assert.ok(h.promptBlocks.get(GROUP)?.blocks?.behavior, '重新记账');
+    assert.ok(h.promptBlocks.get(GROUP)?.blocks?.style, '重新记账');
     assert.equal(h.noteAgentCompactionEvent({ kind: 'compaction', sessionId: sid, status: 'in_progress' }), true, '事件被消费');
-    assert.ok(h.promptBlocks.get(GROUP)?.blocks?.behavior, 'in_progress 不清台账：历史还没被替换');
+    assert.ok(h.promptBlocks.get(GROUP)?.blocks?.style, 'in_progress 不清台账：历史还没被替换');
     h.noteAgentCompactionEvent({ kind: 'compaction', sessionId: sid, status: 'completed', compactionId: 'cmp_1' });
     assert.equal(h.promptBlocks.get(GROUP), null, 'completed 清台账');
 
     // ③ 清空后下一轮重新完整给，而不是继续拿引用行。
     await h.deliverPrompt(GROUP, '', { wakeReason: 'atMention' });
-    assert.ok(last().includes(h.behaviorPromptTextFor(GROUP)), '压缩后重新完整给');
+    assert.ok(last().includes(h.stylePromptTextFor(GROUP)), '压缩后重新完整给');
 
     // ④ 与本轮无关的事件不消费。
     assert.equal(h.noteAgentCompactionEvent({ kind: 'text', sessionId: sid }), false);

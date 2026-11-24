@@ -1,12 +1,12 @@
 // 行为配置：一条解析链（会话覆盖 → 平台 behavior 段 → 内核兜底），没有「预设」这一层。
 //
 // 七组字段各管一件事：wake 谁能叫起一轮、pacing 什么时候发、suppress 什么时候宁可不说、
-// delivery 怎么发、sticker 用不用表情、send 分条与限速、wait 等待多久算安静。
+// delivery 怎么发、sticker 用不用表情、send 分条与限速、deferred 什么时候说「一会儿再说」。
 // prompt 是平台语感提示词，内核没有默认文本，缺省为空串。
 // 校验只做「形状与取值」；解析永远成功——缺什么往下取，不存在「档案不存在」这种故障态。
 
 export const BEHAVIOR_GROUPS = Object.freeze([
-  'wake', 'pacing', 'suppress', 'delivery', 'sticker', 'send', 'wait',
+  'wake', 'pacing', 'suppress', 'delivery', 'sticker', 'send', 'deferred',
 ]);
 
 const SLANG_VALUES = Object.freeze(['none', 'group', 'all']);
@@ -87,13 +87,11 @@ export const DEFAULT_BEHAVIOR = deepFreeze({
     gapBaseMs: 800,
     gapPerCharMs: 20,
   },
-  // 等待：一次等待的上限下限、默认静默窗口、收到新消息后至少再等多久。
-  wait: {
-    defaultMs: 30000,
-    minMs: 5000,
-    maxMs: 600000,
-    quietMs: 8000,
-    minQuietAfterNewMs: 10000,
+  // 延后回话：能不能说「一会儿再说」，以及「一会儿」的上下限。
+  deferred: {
+    enabled: true,
+    minQuietMs: 0,
+    maxQuietMs: 600000,
   },
   prompt: '',
 });
@@ -144,11 +142,9 @@ const FIELD_TYPES = Object.freeze({
   'send.maxGapMs': 'ms',
   'send.gapBaseMs': 'ms',
   'send.gapPerCharMs': 'ms',
-  'wait.defaultMs': 'ms',
-  'wait.minMs': 'ms',
-  'wait.maxMs': 'ms',
-  'wait.quietMs': 'ms',
-  'wait.minQuietAfterNewMs': 'ms',
+  'deferred.enabled': 'boolean',
+  'deferred.minQuietMs': 'ms',
+  'deferred.maxQuietMs': 'ms',
 });
 
 export const BEHAVIOR_PROMPT_KEY = 'prompt';
@@ -347,7 +343,7 @@ const GROUP_TITLES = Object.freeze({
   delivery: { title: '发出去的方式', hint: '回执、命令、黑话与回合结束的收尾。' },
   sticker: { title: '表情包', hint: '用不用收藏表情、列表给多少、收藏频率与单张体积上限。' },
   send: { title: '分条', hint: '一次回几条、隔多久、单条多长。' },
-  wait: { title: '等待窗口', hint: '一次等待的上限下限、默认静默多久、收到新消息后至少再等多久；毫秒。' },
+  deferred: { title: '延后回话', hint: '想等一会儿再回时，至少要等多久、最多能等多久；毫秒。' },
 });
 
 const FIELD_LABELS = Object.freeze({
@@ -395,11 +391,9 @@ const FIELD_LABELS = Object.freeze({
   'send.maxGapMs': { label: '两条之间最长隔多久', hint: '毫秒。' },
   'send.gapBaseMs': { label: '两条之间的基础间隔', hint: '毫秒。' },
   'send.gapPerCharMs': { label: '每多一个字多等多久', hint: '毫秒。' },
-  'wait.defaultMs': { label: '等对方继续说，默认等多久', hint: '毫秒。' },
-  'wait.minMs': { label: '等待时间的下限', hint: '毫秒。' },
-  'wait.maxMs': { label: '等待时间的上限', hint: '毫秒。' },
-  'wait.quietMs': { label: '默认静默窗口', hint: '最后一条消息之后安静这么久才算说完；毫秒。' },
-  'wait.minQuietAfterNewMs': { label: '收到新消息后至少再等多久', hint: '毫秒。' },
+  'deferred.enabled': { label: '允许把回话延后', hint: '关掉就只能当场回或当场沉默。' },
+  'deferred.minQuietMs': { label: '延后回话至少等多久', hint: '毫秒；太短的「一会儿」不算延后。' },
+  'deferred.maxQuietMs': { label: '延后回话最多等多久', hint: '毫秒；0 表示不能用「安静多久」这种说法。' },
 });
 
 function specTypeOf(path, type) {
@@ -429,6 +423,18 @@ function specOf(path, name, extra = {}) {
   return Object.assign(item, extra);
 }
 
+/**
+ * 扁平字段名默认就是字段名；跨组重名时在这里另登记一个名字。
+ * 控制台表单只有一层 name，必须全局唯一（`sticker.enabled` 已占用 `enabled`）。
+ */
+const FLAT_NAME_ALIASES = Object.freeze({
+  'deferred.enabled': 'deferredEnabled',
+});
+
+function flatNameOf(path, field) {
+  return FLAT_NAME_ALIASES[path] ?? field;
+}
+
 /** 控制台表单用：分组标题 + 扁平字段声明（字段名与扁平值一一对应）。 */
 export function behaviorFieldSpecs() {
   const fields = [];
@@ -440,12 +446,13 @@ export function behaviorFieldSpecs() {
     for (const path of Object.keys(FIELD_TYPES)) {
       const [g, field] = path.split('.');
       if (g !== group) continue;
+      const flat = flatNameOf(path, field);
       if (FIELD_TYPES[path] === 'range') {
-        fields.push(specOf(path, `${field}_min`, { label: `${FIELD_LABELS[path].label}（最短）` }));
-        fields.push(specOf(path, `${field}_max`, { label: `${FIELD_LABELS[path].label}（最长）`, min: 0 }));
+        fields.push(specOf(path, `${flat}_min`, { label: `${FIELD_LABELS[path].label}（最短）` }));
+        fields.push(specOf(path, `${flat}_max`, { label: `${FIELD_LABELS[path].label}（最长）`, min: 0 }));
         continue;
       }
-      fields.push(specOf(path, field));
+      fields.push(specOf(path, flat));
     }
   }
   return { groups, fields };
@@ -461,12 +468,13 @@ const FLAT_FIELDS = (() => {
   const map = new Map();
   for (const path of Object.keys(FIELD_TYPES)) {
     const [group, field] = path.split('.');
+    const flat = flatNameOf(path, field);
     if (FIELD_TYPES[path] === 'range') {
-      map.set(`${field}_min`, { group, field, part: 'min' });
-      map.set(`${field}_max`, { group, field, part: 'max' });
+      map.set(`${flat}_min`, { group, field, part: 'min' });
+      map.set(`${flat}_max`, { group, field, part: 'max' });
       continue;
     }
-    map.set(field, { group, field, part: null });
+    map.set(flat, { group, field, part: null });
   }
   const seen = new Set();
   for (const name of map.keys()) {

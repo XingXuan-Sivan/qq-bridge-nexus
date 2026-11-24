@@ -14,9 +14,9 @@ const GROUP = 'qq:group:456';
 const CONSOLE = { 'x-console-token': 'fixture-console-token' };
 const DIRECT = { agentPreset: 'agent-default' };
 
-// 夹具只抄平台声明，不抄平台话术（那份是给人改的内容）。用到话术的用例自己给一份，
+// 夹具只抄平台声明，不抄平台档案（那份是给人改的内容）。用到机制说明的用例自己给一份，
 // 否则 `platformPromptFor` 读不到文件会退回空串，前缀通道的断言就变成了「断言空串」。
-const PROMPT_FILE = { 'profiles/platforms/qq/prompt.md': '【测试平台话术】在 QQ 里用工具说话。\n' };
+const PROMPT_FILE = { 'profiles/platforms/qq/mechanics.md': '<!-- section: resident -->\n【测试平台机制】这里是一对一私聊。\n<!-- /section -->\n' };
 
 function call(port, pathname, { method = 'GET', headers = {}, body, token } = {}) {
   const h = { 'content-type': 'application/json', ...CONSOLE, ...headers };
@@ -82,27 +82,27 @@ test('注入建会话：向执行体装桥接预设', async () => {
   }
 });
 
-test('prefix 通道：仿真会话首轮带一次平台话术，重建会话后重新带', async () => {
+test('prefix 通道：仿真会话首轮带一次平台机制说明，重建会话后重新带', async () => {
   const h = await bridgeHarness({ files: PROMPT_FILE });
   try {
-    // 平台话术只给仿真会话：Agent 会话（behavior none）自己就是执行体，不需要桥接介绍平台。
+    // 平台机制说明只给仿真会话：Agent 会话（behavior none）自己就是执行体，不需要桥接介绍平台。
     h.setMode('reserved2');
     h.state.profiles[PRIVATE] = { behavior: 'social-v2' };
     const sessionId = await h.ensureSession(PRIVATE);
 
-    // 没有 plan（引导唤醒 / 预览）时给全文，首轮靠它把话术带进历史。
+    // 没有 plan（引导唤醒 / 预览）时给全文，首轮靠它把机制说明带进历史。
     const first = h.platformPromptTextFor(PRIVATE);
-    assert.ok(first.length > 0, '首轮要把平台话术带进去');
+    assert.ok(first.length > 0, '首轮要把平台机制说明带进去');
 
     const plan = h.platformPromptDecide(PRIVATE, sessionId);
     assert.equal(plan.delivery, 'full', '没投递过就给全文');
     assert.equal(plan.track, true, '要记账，不然下次还会重复给');
     assert.equal(h.platformPromptTextFor(PRIVATE, plan), first);
 
-    h.promptBlocks.delivered(PRIVATE, sessionId, { platform: plan });
+    h.promptBlocks.delivered(PRIVATE, sessionId, { mechanics: plan });
     const later = h.platformPromptDecide(PRIVATE, sessionId);
     assert.equal(later.delivery, 'ref', 'prefix 通道：首轮已进历史，之后给一行引用');
-    assert.equal(h.platformPromptTextFor(PRIVATE, later), BLOCK_REFS.platform);
+    assert.equal(h.platformPromptTextFor(PRIVATE, later), BLOCK_REFS.mechanics);
 
     // 对端会话换了（重建/自愈）：台账里的记录不适用于新会话，要再带一次。
     h.sessions.bindSession(PRIVATE, 'fixture-rebuilt');

@@ -280,7 +280,7 @@ defineOp(
   {
     key: z.string().describe('会话 key，格式 <平台>[@<账号>]:<类型>:<id>，例如 qq:group:123456789'),
     token: z.string().describe('会话令牌（见唤醒提示中的【会话令牌】）'),
-    section: z.enum(['resident', 'boot', 'ondemand', 'full', 'behavior']).optional().describe('只取规则正文：resident=每轮都在的硬规则，boot=高频工具原语，ondemand=低频操作手册，full=平台话术三层全文，behavior=行为规则全文；省略则回状态与各层体量')
+    section: z.enum(['resident', 'ondemand', 'full', 'style']).optional().describe('只取规则正文：resident=每轮都在的平台事实，ondemand=低频形态说明，full=机制说明全文，style=语感提示词全文；省略则回状态与各层体量')
   },
   async ({ key, token, section }) => {
     try {

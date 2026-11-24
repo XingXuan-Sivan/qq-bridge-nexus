@@ -12,12 +12,12 @@ conversationTypes:
   group: group
   private: direct
 prompt:
-  active: prompt.md
-  default: prompt.default.md
+  active: mechanics.md
+  default: mechanics.default.md
 # 平台默认行为：七组字段 + 语感提示词文件。会话档案可逐字段覆盖，缺省往下取内核兜底。
 # 字段含义见 docs/SESSION_UNIFICATION.md §5；取值按 social-v2 的效果对齐，冷场主动默认关闭。
 behavior:
-  prompt: behavior.md
+  prompt: style.md
   wake:
     private: true
     at: true
@@ -78,12 +78,10 @@ behavior:
     maxGapMs: 10000
     gapBaseMs: 800
     gapPerCharMs: 20
-  wait:
-    defaultMs: 30000
-    minMs: 5000
-    maxMs: 600000
-    quietMs: 8000
-    minQuietAfterNewMs: 10000
+  deferred:
+    enabled: true
+    minQuietMs: 60000
+    maxQuietMs: 600000
 vars:
   platform: QQ
   displayName: QQ

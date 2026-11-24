@@ -160,15 +160,15 @@ ok(registryCallers.length === 0, '页面源码里没有第二处平台注册表�
   ok(!/splitViewHtml|splitItemHtml/.test(platformsJs), '平台页不再用 split-view 组件');
   const detailPath = path.join(ROOT, 'public', 'console', 'pages', 'platforms', 'platform-detail.js');
   const detailJs = fs.existsSync(detailPath) ? fs.readFileSync(detailPath, 'utf8') : '';
-  // 标签固定（不按资产增减）：概览 / 配置 / 能力，用户平台多一页话术与行为。
-  // 资产只决定「能力」与「话术与行为」里要不要挂面板 —— 没有「高级」这个筐。
+  // 标签固定（不按资产增减）：概览 / 配置 / 能力，用户平台多一页机制与风格。
+  // 资产只决定「能力」与「机制与风格」里要不要挂面板 —— 没有「高级」这个筐。
   ok(/TABS_COMMON = Object\.freeze\(\[[\s\S]{0,160}?id: 'overview'[\s\S]{0,160}?id: 'config'[\s\S]{0,160}?id: 'capabilities'/.test(detailJs)
     && /TAB_VOICE = Object\.freeze\(\{ id: 'voice'/.test(detailJs)
     && /side === 'user' \? \[\.\.\.TABS_COMMON, TAB_VOICE\] : TABS_COMMON/.test(detailJs),
-    '平台详情固定三页，用户平台多一页话术与行为');
-  ok(!/advancedHtml|id: 'advanced'/.test(detailJs), '不再有「高级」标签：资产各自落在能力与话术里');
+    '平台详情固定三页，用户平台多一页机制与风格');
+  ok(!/advancedHtml|id: 'advanced'/.test(detailJs), '不再有「高级」标签：资产各自落在能力与机制里');
   ok(/\(item\.assets\?\.tools \?\? \[\]\)\.length/.test(detailJs)
-    && /mountBehaviorPanel\(host, \{ platformId: item\.id \}\)/.test(detailJs), '工具面按有无决定要不要挂面板；话术与行为面板按平台挂载');
+    && /mountBehaviorPanel\(host, \{ platformId: item\.id \}\)/.test(detailJs), '工具面按有无决定要不要挂面板；机制与风格面板按平台挂载');
   // 概览第二段是「运行事实」：会话按用户平台组织，Agent 侧没有这个事实，所以两侧卡片不同。
   // 也不能出现常量卡（「按平台配置」只是把标签页名字复述一遍）。
   ok(/title: '运行事实'/.test(detailJs) && /function factsCardsHtml\(item\)/.test(detailJs),
@@ -178,7 +178,7 @@ ok(registryCallers.length === 0, '页面源码里没有第二处平台注册表�
     '承载会话与最近活动只在用户平台出现，能力条目只在 Agent 平台出现');
   ok(!/按平台配置/.test(detailJs), '不再有「按平台配置」这类常量卡');
   ok(!/id === 'qq'|id === 'dsh'/.test(detailJs), '详情不按平台 id 分支');
-  // 行为档案（预设）层已随统一会话模型删除：行为回到平台自己的 behavior 段 + behavior.md。
+  // 行为档案（预设）层已随统一会话模型删除：行为回到平台自己的 behavior 段 + style.md。
   // 覆盖点转移到本文件下面「/api/platforms/:id/behavior」那几条，以及 test-behavior.mjs / test-platform.mjs。
   const behaviorPanelPath = path.join(ROOT, 'public', 'console', 'pages', 'platforms', 'behavior-panel.js');
   const behaviorPanelJs = fs.existsSync(behaviorPanelPath) ? fs.readFileSync(behaviorPanelPath, 'utf8') : '';
@@ -237,8 +237,8 @@ console.log('## S6：平台详情按三问三标签（结论由接口下发）')
 {
   const detailJs = fs.readFileSync(path.join(ROOT, 'public', 'console', 'pages', 'platforms', 'platform-detail.js'), 'utf8');
   ok(/const TABS_COMMON = Object\.freeze\(\[[\s\S]{0,160}?\{ id: 'overview', label: '概览' \}[\s\S]{0,160}?\{ id: 'config', label: '配置' \}[\s\S]{0,160}?\{ id: 'capabilities', label: '能力' \},?\s*\]\)/.test(detailJs)
-    && /const TAB_VOICE = Object\.freeze\(\{ id: 'voice', label: '话术与行为' \}\)/.test(detailJs),
-    '平台详情按概览 / 配置 / 能力三页（两侧同构），用户平台多一页话术与行为');
+    && /const TAB_VOICE = Object\.freeze\(\{ id: 'voice', label: '机制与风格' \}\)/.test(detailJs),
+    '平台详情按概览 / 配置 / 能力三页（两侧同构），用户平台多一页机制与风格');
   ok(/item\.promise\?\.text/.test(detailJs) && !/能收能发|只能发不能收/.test(detailJs), '一句话结论由注册表下发（前端不拼「能收能发」）');
   ok(/promise\?\.groups/.test(detailJs), '能力标签的清单用注册表下发的分组（前端不重算支持面）');
   ok(/rawDeclarationHtml\(/.test(detailJs) && /capabilityMatrix\(item\)/.test(detailJs), '原始声明降级到「能力 › 原始声明」');
@@ -670,7 +670,7 @@ for (const page of consolePageDirs(ROOT)) {
 }
 ok(unboundSwitchPages.length === 0, `用开关的页面都绑了点击委托（${unboundSwitchPages.join('、') || '全部已绑'}）`);
 
-// 话术与行为面板的字段来自后端下发的 spec（GET /api/platforms/:id/behavior → spec.fields），
+// 机制与风格面板的字段来自后端下发的 spec（GET /api/platforms/:id/behavior → spec.fields），
 // 本地没有 fields.js，上面那条按 fields 判定的循环会把它跳过 —— 这里单独钉一次。
 // 旧的「字段来自 profiles/behavior-engines/*.yml + 本地 fields.js」已随行为档案层删除。
 const behaviorPanelModule = fs.readFileSync(path.join(ROOT, 'public', 'console', 'pages', 'platforms', 'behavior-panel.js'), 'utf8');
@@ -679,7 +679,7 @@ const behaviorPanelModule = fs.readFileSync(path.join(ROOT, 'public', 'console',
 ok(/spec:\s*\{ fields: \[\] \}/.test(behaviorPanelModule)
   && /createForm\(/.test(behaviorPanelModule)
   && !/bindSwitches\(/.test(behaviorPanelModule),
-  '话术与行为面板绑定开关点击（createForm 接管，字段规格由 /api/platforms/:id/behavior 的 spec 下发）');
+  '机制与风格面板绑定开关点击（createForm 接管，字段规格由 /api/platforms/:id/behavior 的 spec 下发）');
 ok(/r\.spec \?\? state\.spec/.test(behaviorPanelModule), '保存后用响应里的 spec 刷新字段规格（不在前端硬编码默认值）');
 ok(/function controlValue\(/.test(behaviorPanelModule) && /function flatValue\(/.test(behaviorPanelModule)
   && !/behaviorFromValues\(/.test(behaviorPanelModule) && !/\.path\b/.test(behaviorPanelModule),

@@ -23,6 +23,7 @@ import { configViews } from '../src/config/platforms.mjs';
 import {
   GUARD_SPECIFIER, PRESET_ID, patchFileFor, planArtifacts, readRenderConfig, renderPatch, renderPreset,
 } from '../profiles/agent-platforms/dsh/adapters/build.mjs';
+import { scanTextOwnership } from './check-text-ownership.mjs';
 
 const ROOT = process.cwd();
 const DSH_HOME = dshHome();
@@ -569,7 +570,38 @@ if (want('repo')) {
     check('repo', `${f} 的 MCP serverInfo.version 由 package.json 派生`, derives);
   }
 
-  // ── 1f. 语法检查 ────────────────────────────────────────────────────────
+  // ── 1f. 文本归属与平台侧开箱（B5）───────────────────────────────────────
+  // 两条独立的闸：归属管「话写在哪」，空平台管「什么都不写也能跑」。
+  // 核心侧残留的中文【 与平台词是 P2 的债（DEV-014 / DEV-016），用冻结基线棘轮记着。
+  const ownership = scanTextOwnership();
+  check('repo', '文本归属：核心只写机制、平台只写事实', ownership.ok, ownership.problems.join('；'));
+  results.push(`ℹ [repo] 核心侧剩余 ${ownership.actualTotal} 处中文【（P2 债，目标 0）`);
+
+  for (const [live, factory] of [['mechanics.md', 'mechanics.default.md'], ['style.md', 'style.default.md']]) {
+    const livePath = path.join(ROOT, 'profiles/platforms/qq', live);
+    const factoryPath = path.join(ROOT, 'profiles/platforms/qq', factory);
+    check('repo', `qq 的 ${factory} 与 ${live} 逐字一致`,
+      fs.existsSync(livePath) && fs.existsSync(factoryPath) && fs.readFileSync(livePath).equals(fs.readFileSync(factoryPath)));
+  }
+  const staleFiles = ['prompt.md', 'prompt.default.md', 'behavior.md', 'behavior.default.md']
+    .filter((name) => fs.existsSync(path.join(ROOT, 'profiles/platforms/qq', name)));
+  check('repo', '平台目录不再有旧文件名（prompt.md / behavior.md 及其副本）', staleFiles.length === 0, staleFiles.join(', '));
+  const staleIds = ['core-platform-prompt', 'core-behavior-prompt'];
+  const staleBlockIds = [];
+  for (const [rel, code] of srcCode) if (staleIds.some((id) => code.includes(id))) staleBlockIds.push(rel);
+  for (const file of consoleFiles) if (staleIds.some((id) => file.code.includes(id))) staleBlockIds.push(file.rel);
+  check('repo', '旧注入块 id（core-platform-prompt / core-behavior-prompt）已删除', staleBlockIds.length === 0, staleBlockIds.join(', '));
+
+  const neutral = spawnSync(process.execPath, [path.join(ROOT, 'scripts/test-neutral-platform.mjs')], { encoding: 'utf8', cwd: ROOT });
+  if (neutral.error?.code === 'EPERM') {
+    skip('repo', '空平台：只声明 conversationTypes 也能渲染干净提示词', '本环境不允许 spawn 子进程（EPERM）');
+  } else {
+    const detail = (neutral.stdout || '').split('\n')
+      .filter((line) => /核心侧平台词|not ok|AssertionError/.test(line)).slice(0, 3).join(' / ');
+    check('repo', '空平台：只声明 conversationTypes 也能渲染干净提示词', neutral.status === 0, detail);
+  }
+
+  // ── 1g. 语法检查 ────────────────────────────────────────────────────────
   // spawnSync 在受限环境（DSH 沙箱的 workspace-write）会以 EPERM 失败——那是**环境**
   // 不允许起子进程，不是文件有语法错。显式记为跳过，否则会输出一串假失败。
   const SYNTAX_FILES = [

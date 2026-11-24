@@ -73,14 +73,14 @@ function checkPlatform(id) {
 
   const behavior = meta.behavior;
   if (!behavior || typeof behavior !== 'object' || Array.isArray(behavior)) {
-    note(`${rel}/platform.yml 缺 behavior 段（四组字段 + 提示词）`);
+    note(`${rel}/platform.yml 缺 behavior 段（七组字段 + 语感提示词）`);
   } else {
     if (!behavior.prompt) note(`${rel}/platform.yml 的 behavior 段缺 prompt（语感提示词文件名）`);
     else {
       const promptFile = path.join(dir, behavior.prompt);
       if (!fs.existsSync(promptFile)) note(`${rel}/platform.yml 指向的提示词文件不存在：${behavior.prompt}`);
     }
-    const known = new Set(['prompt', 'wake', 'pacing', 'suppress', 'delivery']);
+    const known = new Set(['prompt', 'wake', 'pacing', 'suppress', 'delivery', 'sticker', 'send', 'deferred']);
     for (const name of Object.keys(behavior)) {
       if (!known.has(name)) note(`${rel}/platform.yml 的 behavior 段有未知字段：${name}`);
     }
@@ -101,6 +101,10 @@ function checkPlatform(id) {
     try {
       const parsed = parsePlatformPrompt(fs.readFileSync(full, 'utf8'));
       if (!parsed?.segmented) note(`${rel}/${file} 没有分段标记（\`<!-- section: resident -->\` 之类）`);
+      const layers = Object.keys(parsed?.sections ?? {});
+      if (parsed?.segmented && (layers.length !== 2 || !layers.includes('resident') || !layers.includes('ondemand'))) {
+        note(`${rel}/${file} 的分层是 ${layers.join(' / ') || '空'}，机制说明只认 resident / ondemand 两层`);
+      }
     } catch (error) {
       note(`${rel}/${file} 分段解析失败：${error?.message ?? error}`);
     }

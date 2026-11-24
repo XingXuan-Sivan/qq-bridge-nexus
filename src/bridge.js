@@ -84,10 +84,10 @@ import { buildSafetyPrompt } from './runtime/safety-prompt.mjs';
 import { createPromptTexts } from './runtime/prompt-texts/registry.mjs';
 import { createPromptBudgetLog, PROMPT_TOTAL_WARN_CHARS } from './prompt-budget.mjs';
 import { PLATFORMS_ROOT, AGENT_PLATFORMS_ROOT } from './profiles/paths.mjs';
-// 平台话术 = profiles/platforms/<id>/prompt.md 的三层正文，读写与分层解析只经这一层（注入块 core-platform-prompt 用同一份）。
+// 平台机制说明 = profiles/platforms/<id>/mechanics.md 的两层正文，读写与分层解析只经这一层（注入块 core-mechanics 用同一份）。
 import {
   readPlatformPrompt, listPlatformPrompts, writePlatformPrompt, restorePlatformPrompt,
-  renderPlatformText, deliveredPromptText, promptSectionText, PROMPT_SECTIONS, PROMPT_SECTION_VALUES, DELIVERED_PROMPT_SECTIONS,
+  renderPlatformText, deliveredMechanicsText, promptSectionText, PROMPT_SECTIONS, PROMPT_SECTION_VALUES, DELIVERED_PROMPT_SECTIONS,
 } from './user-side/prompt.mjs';
 // 发送调用的构造与后端称呼：实现是平台专属的（OneBot 动作名、NapCat 程序名），
 // 内核只经 src/user-side/user-platform.mjs 这一道门面问；统一出口是 sendAction
@@ -2453,28 +2453,28 @@ async function main() {
       id: 'core-initial-prompt', label: '初始提示词', slot: 'identity', priority: 130,
       render: (ctx) => ctx.initialPromptText || ''
     });
-    // 行为提示词只来自平台目录的 behavior.md（与 prompt.md 同级），不再额外注册一段硬编码的
+    // 平台机制说明只来自平台目录的 mechanics.md（与 style.md 同级），不再额外注册一段硬编码的
     // 「反AI味」，否则同一段内容会注入两次。
     registerCoreBlock({
-      id: 'core-platform-prompt',
+      id: 'core-mechanics',
       label: '平台提示词',
       slot: 'behavior',
       priority: 145,
-      render: (ctx) => promptStripSeparator(ctx.platformPrompt ?? ''),
+      render: (ctx) => promptStripSeparator(ctx.mechanicsPrompt ?? ''),
     });
     registerCoreBlock({
-      id: 'core-behavior-prompt',
+      id: 'core-style',
       label: '行为提示词',
       slot: 'behavior',
       priority: 148,
-      render: (ctx) => promptStripSeparator(ctx.behaviorPrompt ?? ''),
+      render: (ctx) => promptStripSeparator(ctx.stylePrompt ?? ''),
     });
     registerCoreBlock({
       id: 'core-proactivity', label: '积极性', slot: 'behavior', priority: 150,
       render: () => '【积极性】不要习惯性潜水：群里有你能接的话题就主动参与，偶尔插一句别人的话题也很正常；只有确实没话可说、对方已明确结束、或长时间没人说话时才潜水。'
     });
     // 怎么说：一次能发几条、怎么引用/点名/带媒体、媒体怎么不堵住回合。
-    // 与上面两条平台话术分工：那边说「用什么语气」，这条说「话怎么送出去」。
+    // 与上面两条平台机制/语感分工：那边说「用什么语气」，这条说「话怎么送出去」。
     registerCoreBlock({
       id: 'core-outbox', label: '怎么说话', slot: 'behavior', priority: 150,
       profiles: ['wake'], timing: 'every-wake',
@@ -4272,18 +4272,18 @@ async function main() {
   }
 
   /**
-   * 平台话术这次怎么进：统一走**首轮前缀**（`prefix`）。
+   * 平台机制说明这次怎么进：统一走**首轮前缀**（`prefix`）。
    *
-   * 会话第一轮把平台话术整份放进唤醒消息，之后靠会话历史；台账在同一条会话内做指纹比对，
+   * 会话第一轮把机制说明整份放进唤醒消息，之后靠会话历史；台账在同一条会话内做指纹比对，
    * 内容没变时只给一行引用。执行体的 system prompt 不参与——那条通道只有部分执行体提供，
-   * 用它会让「同一份话术在两种执行体上生效位置不同」，人格与边界的落点也就跟着漂。
+   * 用它会让「同一份说明在两种执行体上生效位置不同」，人格与边界的落点也就跟着漂。
    */
   function promptChannelOf() {
     return { channel: 'prefix', requested: 'prefix', degraded: false };
   }
 
   /**
-   * 平台话术这次怎么投。
+   * 平台机制说明这次怎么投。
    *
    * 通道是对端的事实（`none` / `prefix` / `system` / `tool`），强度是内核的策略：
    * - `tool`：完全不投，模型自己拉；
@@ -4303,20 +4303,20 @@ async function main() {
     if (promptDeliveryPolicy().platform === 'full') {
       return { delivery: 'full', fp: '', empty: false, full: true, track: false, channel };
     }
-    const decided = promptBlocks.decide(key, sessionId, 'platform', text);
+    const decided = promptBlocks.decide(key, sessionId, 'mechanics', text);
     if (forceFull) return { ...decided, full: true, delivery: 'full', channel };
     return { ...decided, delivery: decided.full ? 'full' : 'ref', channel };
   }
 
-  /** 本轮平台话术正文：由 plan 的 `delivery` 决定给全文、一行引用还是空。 */
+  /** 本轮平台机制说明正文：由 plan 的 `delivery` 决定给全文、一行引用还是空。 */
   function platformPromptTextFor(key, plan) {
     if (!plan) return platformPromptFor(key);
     if (plan.delivery === 'full') return platformPromptFor(key);
-    return plan.delivery === 'ref' ? BLOCK_REFS.platform : '';
+    return plan.delivery === 'ref' ? BLOCK_REFS.mechanics : '';
   }
 
   /**
-   * 平台提示词：QQ 里怎么用工具、怎么说话、怎么等。
+   * 平台机制说明：这个地方长什么样、怎么认人、内容有哪些形态、平台上有什么限制。
    * 只给 Agent 会话：纯聊天会话没有本地工具，给了反而是错的行为线索。
    */
   const PLATFORM_PROMPT_ROOT = PLATFORMS_ROOT;
@@ -4334,26 +4334,26 @@ async function main() {
     if ((!prompt.segmented || prompt.problems.length) && !promptStructureReported.has(id)) {
       promptStructureReported.add(id);
       const detail = prompt.problems.length ? prompt.problems.join('；') : '没有分层标记';
-      log(`⚠️ 平台话术没有分层（${id}）：${detail}。本次把全文当 resident 投递，请按 docs/PROMPT_BUDGET.md 的分段约定切开`);
+      log(`⚠️ 平台机制说明没有分层（${id}）：${detail}。本次把全文当 resident 投递，请按 docs/PROMPT_BUDGET.md 的分段约定切开`);
     }
     return prompt;
   }
   /**
-   * 唤醒提示里的平台话术：resident + boot。
+   * 唤醒提示里的平台机制说明：只有 resident。
    * 直通会话不投：它跑执行体自带的预设，人设与场景说明都该由那份预设负责。
-   * ondemand 不进：低频 op 的散文写在磁盘上，模型需要时用 admin（op=get_prompt）(section=ondemand) 现取。
+   * ondemand 不进：低频形态的散文写在磁盘上，模型需要时用 admin（op=get_prompt）(section=ondemand) 现取。
    */
   function platformPromptFor(key) {
     if (passthroughOf(key)) return '';
     try {
       const prompt = readPlatformPromptFor(key);
-      return renderPlatformText(deliveredPromptText(prompt), platformVarsFor(prompt.id)).trim();
+      return renderPlatformText(deliveredMechanicsText(prompt), platformVarsFor(prompt.id)).trim();
     } catch (error) {
-      log(`⚠️ 读取平台话术失败（${platformIdOf(key)}）：${error?.message ?? error}`);
+      log(`⚠️ 读取平台机制说明失败（${platformIdOf(key)}）：${error?.message ?? error}`);
       return '';
     }
   }
-  /** 按层取平台话术正文：只在被点名取用时走到这里，不进唤醒提示。 */
+  /** 按层取平台机制说明正文：只在被点名取用时走到这里，不进唤醒提示。 */
   function platformPromptSectionFor(key, section) {
     const prompt = readPlatformPromptFor(key);
     return renderPlatformText(promptSectionText(prompt, section), platformVarsFor(prompt.id)).trim();
@@ -4367,12 +4367,12 @@ async function main() {
         segmented: prompt.segmented,
         chars: {
           ...prompt.sectionChars,
-          delivered: deliveredPromptText(prompt).length,
+          delivered: deliveredMechanicsText(prompt).length,
           full: promptSectionText(prompt, 'full').length,
         },
       };
     } catch (error) {
-      log(`⚠️ 读取平台话术失败（${platformIdOf(key)}）：${error?.message ?? error}`);
+      log(`⚠️ 读取平台机制说明失败（${platformIdOf(key)}）：${error?.message ?? error}`);
       return null;
     }
   }
@@ -4380,40 +4380,40 @@ async function main() {
   /**
    * 规则层全文的取用入口：`admin（op=get_prompt）(section=)` 的合法取值。
    *
-   * 平台话术三层 + `full`，再加平台行为提示词（`behavior.md`）的原文 —— 它不属于平台话术
+   * 平台机制说明两层 + `full`，再加平台语感提示词（`style.md`）的原文 —— 它不属于机制说明
    * 的分层，但两者的「取全文」只能走同一个入口，否则引用行会指向一个取不到东西的地方。
    */
-  const RULE_SECTIONS = Object.freeze([...PROMPT_SECTION_VALUES, 'behavior']);
-  /** 行为规则体量：让模型知道磁盘上还有一份全文可取。 */
-  function behaviorPromptSizesFor(key) {
-    const text = behaviorPromptFull(key);
+  const RULE_SECTIONS = Object.freeze([...PROMPT_SECTION_VALUES, 'style']);
+  /** 语感提示词体量：让模型知道磁盘上还有一份全文可取。 */
+  function stylePromptSizesFor(key) {
+    const text = stylePromptFull(key);
     if (!text) return null;
-    return { id: 'behavior', chars: { full: text.length } };
+    return { id: 'style', chars: { full: text.length } };
   }
 
   /**
-   * 行为提示词这次怎么投：`off` 不投；`full` 每轮全量；`auto` 交给台账按会话复用。
+   * 语感提示词这次怎么投：`off` 不投；`full` 每轮全量；`auto` 交给台账按会话复用。
    * 软约束整段消失会让长会话退回客服腔，所以内容没变时也给一行引用，不给空。
-   * `forceFull` 只给引导唤醒用，语义与平台话术一致。
+   * `forceFull` 只给引导唤醒用，语义与平台机制说明一致。
    */
-  function behaviorPromptDecide(key, sessionId, { forceFull = false } = {}) {
-    const text = behaviorPromptFull(key);
+  function stylePromptDecide(key, sessionId, { forceFull = false } = {}) {
+    const text = stylePromptFull(key);
     const mode = behaviorPromptInjection();
     if (!text || mode === 'off') return { delivery: 'omit', fp: '', empty: true, full: false, track: false };
     if (mode === 'full') return { delivery: 'full', fp: '', empty: false, full: true, track: false };
-    const decided = promptBlocks.decide(key, sessionId, 'behavior', text);
+    const decided = promptBlocks.decide(key, sessionId, 'style', text);
     return forceFull ? { ...decided, full: true, delivery: 'full' } : decided;
   }
 
-  /** 本轮行为提示词正文：由 plan 的 `delivery` 决定给全文、一行引用还是空。 */
-  function behaviorPromptTextFor(key, plan) {
-    if (!plan) return behaviorPromptFull(key);
-    if (plan.delivery === 'full') return behaviorPromptFull(key);
-    return plan.delivery === 'ref' ? BLOCK_REFS.behavior : '';
+  /** 本轮语感提示词正文：由 plan 的 `delivery` 决定给全文、一行引用还是空。 */
+  function stylePromptTextFor(key, plan) {
+    if (!plan) return stylePromptFull(key);
+    if (plan.delivery === 'full') return stylePromptFull(key);
+    return plan.delivery === 'ref' ? BLOCK_REFS.style : '';
   }
 
-  /** 行为提示词全文：会话覆盖 → 平台 behavior.md → 空串。 */
-  function behaviorPromptFull(key) {
+  /** 语感提示词全文：会话覆盖 → 平台 style.md → 空串。 */
+  function stylePromptFull(key) {
     const prompt = behaviorOf(key)[BEHAVIOR_PROMPT_KEY];
     return prompt ? String(prompt) : '';
   }
@@ -4846,7 +4846,7 @@ async function main() {
   const roleRefresh = createRoleRefreshTracker({ file: path.join(STATE_DIR, 'role-seen.json'), onError: (e) => log(`⚠️ 角色卡版本记录读写失败：${e?.message ?? e}`) });
 
   // ── 不常变的大块只在变化时完整注入（逻辑在 src/prompt-blocks.js）：黑话表、表情包策略、
-  // 平台话术、行为提示词 ────── 台账只记指纹 / 唤醒次数，不存正文。
+  // 平台机制、语感提示词 ────── 台账只记指纹 / 唤醒次数，不存正文。
   const promptBlocks = createBlockTracker({
     file: path.join(STATE_DIR, 'prompt-block-state.json'),
     refresh: () => {
@@ -6529,7 +6529,7 @@ async function main() {
             const limits = body?.limits && typeof body.limits === 'object' && !Array.isArray(body.limits)
               ? normalizePromptBlockLimits({ ...(raw.limits?.promptBlocks ?? {}), ...body.limits })
               : normalizePromptBlockLimits(raw.limits?.promptBlocks);
-            // 投递策略与长文本台账共用一份配置：平台话术的 auto/full、刷新窗口、行为提示词的注入模式。
+            // 投递策略与长文本台账共用一份配置：机制说明的 auto/full、刷新窗口、语感提示词的注入模式。
             const delivery = body?.delivery && typeof body.delivery === 'object' && !Array.isArray(body.delivery)
               ? body.delivery
               : {};
@@ -7332,7 +7332,7 @@ async function main() {
           }
           return;
         }
-        // 平台话术（P10.9）：profiles/platforms/<id>/prompt.md，只读写正文。
+        // 平台机制说明（P10.9）：profiles/platforms/<id>/mechanics.md，只读写正文。
         const platformRoute = url.pathname.match(/^\/api\/platform\/prompts(?:\/([a-z][a-z0-9-]{0,39}))?(?:\/(restore))?$/);
         if (platformRoute) {
           const platformRoot = PLATFORMS_ROOT;
@@ -7372,7 +7372,7 @@ async function main() {
             }
             sendJson({ ok: false, error: '不支持的方法' }, 405);
           } catch (error) {
-            sendJson({ ok: false, error: error?.message ?? '平台话术操作失败' }, 400);
+            sendJson({ ok: false, error: error?.message ?? '平台机制说明操作失败' }, 400);
           }
           return;
         }
@@ -9208,7 +9208,7 @@ async function main() {
             }
             let text = '';
             try {
-              text = section === 'behavior' ? behaviorPromptFull(key) : platformPromptSectionFor(key, section);
+              text = section === 'style' ? stylePromptFull(key) : platformPromptSectionFor(key, section);
             } catch (error) {
               sendJson({ ok: false, error: error?.message ?? '读取规则正文失败' }, 500);
               return;
@@ -9252,14 +9252,14 @@ async function main() {
             role: { name: roleNameForPrompt, hint: roleHintForPrompt },
             // 规则正文不进这里（每轮都带着就不叫省 token 了）：只给各层体量，正文用 `section` 现取。
             rules: {
-              platform: platformPromptSizesFor(key),
-              behavior: behaviorPromptSizesFor(key),
-              hint: `正文不在本返回值里：平台话术用 section=${PROMPT_SECTIONS.join(' / ')} / full 取，行为规则用 section=behavior 取；唤醒提示每轮带 ${DELIVERED_PROMPT_SECTIONS.join(' + ')}。`,
+              mechanics: platformPromptSizesFor(key),
+              style: stylePromptSizesFor(key),
+              hint: `正文不在本返回值里：平台机制说明用 section=${PROMPT_SECTIONS.join(' / ')} / full 取，语感用 section=style 取；唤醒提示每轮带 ${DELIVERED_PROMPT_SECTIONS.join(' + ')}。`,
             },
             recommended: cfg.socialV2?.provideRecommendations === false ? null : {
               wake: behaviorOf(key).wake,
               send: behaviorOf(key).send,
-              wait: behaviorOf(key).wait,
+              deferred: behaviorOf(key).deferred,
             },
             enabledTools,
             unreadCount: st.unread.length,
@@ -14340,7 +14340,7 @@ async function main() {
    */
   function noteWakeBudget({ key, sessionId, reason, render, snapshotChars, totalChars, blockPlan }) {
     // 受台账约束的块（给全文还是一行引用）由 blockPlan 决定；其余块只要有正文就是全文。
-    const plannedAsset = { 'core-platform-prompt': 'platform', 'core-behavior-prompt': 'behavior' };
+    const plannedAsset = { 'core-mechanics': 'mechanics', 'core-style': 'style' };
     const modeOf = (block) => {
       if (!block.chars || block.status === 'empty') return 'omit';
       const asset = plannedAsset[block.id];
@@ -14386,7 +14386,7 @@ async function main() {
         log(`⚠️ 唤醒提示词 ${totalChars} 字，超过告警阈值 ${threshold} 字（会话 ${key}，原因 ${reason}）；只告警，不裁块`);
       }
     }
-    for (const asset of ['platform', 'behavior']) {
+    for (const asset of ['mechanics', 'style']) {
       const id = `${key}|${asset}`;
       const mode = modeOfAsset(asset);
       const prev = lastDeliveryMode.get(id);
@@ -14483,7 +14483,7 @@ async function main() {
       // 不会在下一次唤醒重复给一遍（以前引导唤醒记为 null，导致提前被当成未读）。
       roleFpAtBuild = currentRoleFingerprintV2(key);
       // 长块按台账决定给完整正文还是一行引用；引导唤醒不看台账、一律给全文，
-      // 但仍带回指纹去记账，下一轮立刻能用引用。平台话术与行为提示词另受
+      // 但仍带回指纹去记账，下一轮立刻能用引用。平台机制与语感提示词另受
       // 「通道 + 投递策略」约束，判定在各自的 decide 里。
       const bootstrap = opts.wakeReason === 'bootstrap';
       const planFor = (name, text) => {
@@ -14493,8 +14493,8 @@ async function main() {
       blockPlan = {
         sticker: planFor('sticker', stickerBlockTextV2(key)),
         slang: planFor('slang', slangBlockText(key)),
-        platform: platformPromptDecide(key, sessionId, { forceFull: bootstrap }),
-        behavior: behaviorPromptDecide(key, sessionId, { forceFull: bootstrap }),
+        mechanics: platformPromptDecide(key, sessionId, { forceFull: bootstrap }),
+        style: stylePromptDecide(key, sessionId, { forceFull: bootstrap }),
       };
       wakeCtx = wakePromptCtx(key, opts.wakeReason, blockPlan);
       wakeRender = corePromptBlocks.renderProfileSync('wake', wakeCtx);
@@ -15798,8 +15798,8 @@ async function main() {
       reason,
       blockPlan,
       safetyText,
-      platformPrompt: platformPromptTextFor(key, blockPlan?.platform),
-      behaviorPrompt: behaviorPromptTextFor(key, blockPlan?.behavior),
+      mechanicsPrompt: platformPromptTextFor(key, blockPlan?.mechanics),
+      stylePrompt: stylePromptTextFor(key, blockPlan?.style),
       roleName,
       identityText: selfIdentityTextV2(),
       agentToken: st.agentToken,
@@ -15848,8 +15848,8 @@ async function main() {
     return {
       sticker: { full: true },
       slang: { full: true },
-      platform: full(platformPromptDecide(key, sessionId)),
-      behavior: full(behaviorPromptDecide(key, sessionId)),
+      mechanics: full(platformPromptDecide(key, sessionId)),
+      style: full(stylePromptDecide(key, sessionId)),
     };
   }
 

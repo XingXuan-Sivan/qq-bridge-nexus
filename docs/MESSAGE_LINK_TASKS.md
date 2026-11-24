@@ -172,6 +172,9 @@
 
 
 
+| DEV-017 | B5 | §7 平台参数参与行为 | `behavior.deferred` 改了立刻影响延迟上限 | 本批只做到「存 + 读 + 控制台可改」；`turn` 侧仍是全局 `DEFERRED_MAX_MS = 600_000`，`minQuietMs`/`maxQuietMs` 尚未按会话钳制 `turn_finish` 的 `until` | 钳制属于回合内核接线，B5 范围是平台侧重划，越界改会让批次的验证面混在一起 | 平台 yml 里改这两个数字暂时不生效，容易误以为生效 | B6 接线时把 `behaviorOf(key).deferred` 接到 `until` 钳制上，并补一条断言「改 yml 立即生效」 | 待 B6 |
+| DEV-018 | B5 | §7 唤醒总量 ≤ 4000 字 | 平台侧压完即达标 | 实测 5203 字：平台侧 2756（mechanics 715 + style 2041），剩余 2447 全是核心块（表情包 800、安全 374、动作 212、回合 227 等） | §7 的 4000 是总量目标，本批只负责平台侧；继续压核心属于 P2/P3（例如把表情包资源块移出 wake 预算） | 总量目标未达成，缺口 1203 字 | P3 收尾前决定是压核心块还是把 4000 改成「平台侧 ≤ 2800 + 核心按块管」 | 跟踪中 |
+
 规则：
 
 - 开工前发现 spec 本身不可实现 → 先记 `DEV-xx` 并停下讨论，**不要**边改边写。
@@ -189,7 +192,7 @@
 | B3 | 回合契约上线，等待面已删除 | 2026-11-24 | | `test-audit` 149/149、`verify:repo` 107/107；`wait_for_messages`/`preSleep`/`activeWaits`/`mark_read`/`set_wake_config` 在 `src/` 命中 0 | DEV-008/009/010 |
 | B4a | 工具面已收敛为三件套 | 2026-11-24 | 2026-11-24 | `test-audit` 151/151、`verify:repo` 107/107、`node --check` 通过 | DEV-011/012 |
 | B4b | 提示词模板化完成 | 2026-11-24 | 2026-11-24 | `test-audit` 152/152（串行）、`verify:repo` 107/107、`check-prompt-texts` 通过；实测 wake `chars=9272` | DEV-013 |
-| B5 | 未开始 | | | | |
+| B5 | 平台侧已重划：`mechanics.md` 715 字 / `style.md` 2041 字，平台侧 9775 → 2756 | 2026-11-24 | 2026-11-24 | `test-audit` 153/153、`verify:repo` 113/113、`check-text-ownership` 与 `test-neutral-platform` 通过；旧文件名与旧块 id 在 `src/**`、`public/console/**` 归零 | DEV-014/015/016/017/018 |
 | B6 | 未开始 | | | | |
 | B7 | 未开始 | | | | |
 

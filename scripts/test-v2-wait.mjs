@@ -75,8 +75,8 @@ for (const text of finishedCases) {
 try {
   const { readPlatformBehavior } = await import('../src/platforms/index.mjs');
   const read = readPlatformBehavior({ root: path.join(ROOT, 'profiles', 'platforms'), id: 'qq' });
-  const maxMs = Number(read.behavior?.wait?.maxMs) || 0;
-  assert(maxMs >= END_ROUND_WAIT_MAX_MS, `wait.maxMs=${maxMs} >= 600000`);
+  const maxMs = Number(read.behavior?.deferred?.maxQuietMs) || 0;
+  assert(maxMs >= END_ROUND_WAIT_MAX_MS, `deferred.maxQuietMs=${maxMs} >= 600000`);
 } catch (error) {
   console.error('❌ 读取 config.json 失败:', error.message);
   failed = 1;

@@ -179,6 +179,8 @@ const tests = [
   'test-outbound-segments.mjs',
   'test-prompt-compose.mjs',
   'test-platform-prompt.mjs',
+  // 空平台（DEV-016）：只写 conversationTypes 的最小目录也必须渲染出干净的唤醒提示词。
+  'test-neutral-platform.mjs',
   // C2b 插件适配器注册表 + 平台声明面：vars / configSchema 住在 profiles/*，内核不再有内置清单。
   'test-platform-adapter-registry.mjs',
   // 技能清单（§9.2）：frontmatter 解析、同名去重、固定行数渲染、字数预算、扫描缓存。

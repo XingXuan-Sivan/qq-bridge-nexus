@@ -19,8 +19,8 @@ async function test(name, run) {
   // 「模式」概念同样删除，原先的 setMode('reserved2') 现在是空操作，不再调用。
   const h = await bridgeHarness({
     behavior: {
-      // 等待窗口压到最短：这些用例要在同一次 HTTP 调用里观察到「先静默、再收到新消息」。
-      wait: { minMs: 100, maxMs: 2000, minQuietAfterNewMs: 0, quietMs: 0 },
+      // 延后回话窗口压到最短：这些用例要在同一次 HTTP 调用里观察到「先静默、再收到新消息」。
+      deferred: { enabled: true, minQuietMs: 100, maxQuietMs: 2000 },
       // 表情块不进提示词：这里断言的是记忆/水位的 token 账，不掺表情清单。
       sticker: { enabled: false },
     },

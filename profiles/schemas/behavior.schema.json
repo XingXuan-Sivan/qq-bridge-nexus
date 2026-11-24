@@ -58,6 +58,15 @@
         "merge": { "type": "boolean" },
         "forwardFinal": { "type": "boolean" }
       }
+    },
+    "deferred": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "minQuietMs": { "type": "integer", "minimum": 0 },
+        "maxQuietMs": { "type": "integer", "minimum": 0 }
+      }
     }
   },
   "definitions": {

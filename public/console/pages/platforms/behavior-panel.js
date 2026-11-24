@@ -1,6 +1,6 @@
-// 平台 ›「话术与行为」：四组行为字段 + 语感提示词。
+// 平台 ›「机制与风格」：七组行为字段 + 语感提示词。
 //
-// 权威存储：profiles/platforms/<平台>/platform.yml 的 behavior 段，以及同级 behavior.md。
+// 权威存储：profiles/platforms/<平台>/platform.yml 的 behavior 段，以及同级 style.md。
 // 字段规格由后端下发（GET /api/platforms/<平台>/behavior 的 spec），页面不自带一份。
 // 值与字段一一对应（`replyDelayMs_min`、`skipProbability`），嵌套形状只在后端，
 // 页面只负责「控件值 ↔ 扁平值」这一步；版式与控件全部复用现成组件。
@@ -158,7 +158,7 @@ export function mountBehaviorPanel(host, { platformId: id } = {}) {
     if (!promptCard) {
       promptCard = mountPromptCard(cardHost, {
         title: '语感提示词',
-        hint: '这一层只写「在这个平台怎么说人话」。空 = 这一层不投递；保存写入 <code>behavior.md</code>，下一次唤醒生效。',
+        hint: '这一层只写「在这个平台怎么说人话」。空 = 这一层不投递；保存写入 <code>style.md</code>，下一次唤醒生效。',
         value: state.prompt,
         factory: state.factory,
         onSave: (text) => savePrompt(text),

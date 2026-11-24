@@ -18,7 +18,7 @@ import {
 } from '../src/session/behavior.mjs';
 
 test('内核兜底：七组齐全、只回直接指向、深冻结', () => {
-  assert.deepEqual([...BEHAVIOR_GROUPS], ['wake', 'pacing', 'suppress', 'delivery', 'sticker', 'send', 'wait']);
+  assert.deepEqual([...BEHAVIOR_GROUPS], ['wake', 'pacing', 'suppress', 'delivery', 'sticker', 'send', 'deferred']);
   assert.equal(DEFAULT_BEHAVIOR.wake.private, true);
   assert.equal(DEFAULT_BEHAVIOR.wake.at, true);
   assert.equal(DEFAULT_BEHAVIOR.wake.quote, true);
@@ -156,7 +156,7 @@ test('合并：逐字段覆盖、数组整体替换、null 回落到上一层', 
 
 test('控制台声明：七组标题 + 扁平字段，区间拆成 _min/_max', () => {
   const { groups, fields } = behaviorFieldSpecs();
-  assert.deepEqual(groups.map((item) => item.id), ['wake', 'pacing', 'suppress', 'delivery', 'sticker', 'send', 'wait']);
+  assert.deepEqual(groups.map((item) => item.id), ['wake', 'pacing', 'suppress', 'delivery', 'sticker', 'send', 'deferred']);
   for (const group of groups) {
     assert.equal(typeof group.title, 'string');
     assert.equal(typeof group.hint, 'string');
@@ -170,6 +170,9 @@ test('控制台声明：七组标题 + 扁平字段，区间拆成 _min/_max', (
     assert.equal(byName.has(name), true, `缺少字段 ${name}`);
     assert.equal('path' in byName.get(name), false, `${name} 不该带 path`);
   }
+  // 延后回话的开关与 sticker.enabled 重名，扁平值用带组名的别名，两者都能取到。
+  assert.equal(byName.get('deferredEnabled').type, 'switch');
+  assert.equal(byName.get('enabled').type, 'switch');
   // 类型映射：开关 / 文本 / 多行 / 下拉 / 数字。
   assert.equal(byName.get('at').type, 'switch');
   assert.equal(byName.get('keyword').type, 'textarea');

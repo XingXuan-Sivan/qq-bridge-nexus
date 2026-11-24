@@ -1,15 +1,15 @@
 // 平台详情：二级页（#platforms/<side>:<id>[/<tab>]）的正文，按标签页展开。
 //
-// 标签按「看什么」切，两侧基本盘一致，用户平台多一页话术与行为：
+// 标签按「看什么」切，两侧基本盘一致，用户平台多一页机制与风格：
 //   概览          这条实例此刻是什么状态（运行期、入站出站、探活、设为默认）+ 资产计数 + 诊断
 //   配置          可写项（条目开关、configSchema 生成的表单、Agent 平台的模型与思考强度）
 //   能力          能做什么（一句话结论 + 只读分组）+ 工具面 + 原始声明（折叠）
-//   话术与行为    平台提示词与平台行为（只有用户平台有）
+//   机制与风格    平台事实与语感提示词（只有用户平台有）
 // 页头下面那句结论由注册表下发（`entry.promise.text`）：前端不拼「能发 / 不能发」，
 // 也不在这层维护第二张中文表 —— 否则接口与界面会对同一件事给出两个答案。
 //
 // 数据来自统一注册表的那一份快照（page.js 传进来的条目），只有需要正文的面板
-// （平台提示词、平台行为、工具目录）才各自去请求自己的接口。
+// （平台机制说明、平台行为、工具目录）才各自去请求自己的接口。
 //
 // 两侧的「运行期」语义不同，界面上分开说：
 //   · 用户平台每一条条目就是一个实例（平台 + 账号），各有自己的入站管线：`enabled`
@@ -57,16 +57,16 @@ let tab = 'connect';
 let onChanged = null; // 写成功后的刷新回调（由 page.js 提供：重拉注册表并重画）
 let onTab = null; // 切标签：由 page.js 把 sub/tab 写进地址栏
 let onBack = null; // 返回清单：由 page.js 切回 #platforms
-let promptCard = null; // 平台提示词卡，只属于「话术与行为」
-let behaviorPanel = null; // 行为面板，只属于「话术与行为」
+let promptCard = null; // 平台机制说明卡，只属于「机制与风格」
+let behaviorPanel = null; // 行为面板，只属于「机制与风格」
 
-/** 标签：两侧共前三页，用户平台多一页话术与行为。 */
+/** 标签：两侧共前三页，用户平台多一页机制与风格。 */
 const TABS_COMMON = Object.freeze([
   { id: 'overview', label: '概览' },
   { id: 'config', label: '配置' },
   { id: 'capabilities', label: '能力' },
 ]);
-const TAB_VOICE = Object.freeze({ id: 'voice', label: '话术与行为' });
+const TAB_VOICE = Object.freeze({ id: 'voice', label: '机制与风格' });
 
 function tabsOf(item) {
   return item?.side === 'user' ? [...TABS_COMMON, TAB_VOICE] : TABS_COMMON;
@@ -409,9 +409,9 @@ function mountConfig(item) {
   }));
 }
 
-// ── 话术与行为（用户平台） ──────────────────────────────────────────────────
+// ── 机制与风格（用户平台） ──────────────────────────────────────────────────
 /**
- * 话术与行为：两段自带标题的内容（平台提示词 / 平台行为），与能力页同一种「大卡里分节」的版式。
+ * 机制与风格：两段自带标题的内容（平台机制说明 / 平台行为），与能力页同一种「大卡里分节」的版式。
  * 行为面板自己出两块分区，这里只给它一个分节容器，不再套一层卡。
  */
 function voiceHtml() {
@@ -430,14 +430,14 @@ function promptSectionsNote(prompt) {
     const detail = (prompt?.problems ?? []).join('；');
     return detail
       ? `⚠️ 分段结构不合法（${detail}）：整份会当 resident 每轮投递，改完保存即可恢复。`
-      : '⚠️ 没有分层标记：整份会当 resident 每轮投递。按 resident / boot / ondemand 切开后才省 token。';
+      : '⚠️ 没有分层标记：整份会当 resident 每轮投递。按 resident / ondemand 切开后才省 token。';
   }
   const chars = prompt.sectionChars ?? {};
-  return `每轮唤醒投递 resident + boot = ${n(chars.resident)} + ${n(chars.boot)} 字；`
+  return `每轮唤醒投递 resident = ${n(chars.resident)} 字；`
     + `ondemand ${n(chars.ondemand)} 字留在磁盘上，模型用 admin（op=get_prompt）(section=ondemand) 现取。`;
 }
 
-/** 平台提示词：正文来自 /api/platform/prompts/<id>，保存与还原都由提示词卡自己收口。 */
+/** 平台机制说明：正文来自 /api/platform/prompts/<id>，保存与还原都由提示词卡自己收口。 */
 async function mountVoice(item) {
   const host = root?.querySelector('#platformPromptCard');
   if (!host) return;
@@ -445,17 +445,17 @@ async function mountVoice(item) {
   const renderNote = (prompt) => { if (note) note.textContent = promptSectionsNote(prompt); };
   const resp = await api(`/api/platform/prompts/${encodeURIComponent(item.id)}`);
   const doc = resp?.prompt ?? resp;
-  if (!resp?.ok || !doc) throw new Error(resp?.error || '读取平台提示词失败');
+  if (!resp?.ok || !doc) throw new Error(resp?.error || '读取平台机制说明失败');
   renderNote(doc);
   promptCard = mountPromptCard(host, {
-    title: '平台提示词',
-    hint: '这一层只写「在这个平台怎么当人」：群聊礼仪、引用与分条、该说不该说、发送禁令。三层按 resident → boot → ondemand 顺序用 section 注释围出，只有 resident 与 boot 进唤醒提示；占位符 {platform}、{displayName}、{owner} 由适配器渲染。保存写入 prompt.md，下一轮唤醒生效。',
+    title: '平台机制说明',
+    hint: '只写平台事实：这个地方是什么样、怎么认人、内容有哪些形态、平台上有什么限制。两层按 resident → ondemand 顺序用 section 注释围出，只有 resident 进唤醒提示；占位符 {platform}、{displayName}、{owner} 由适配器渲染。保存写入 mechanics.md，下一轮唤醒生效。',
     value: doc.text ?? '',
     factory: doc.factoryText ?? '',
     onSave: async () => {
       const r = await api(`/api/platform/prompts/${encodeURIComponent(item.id)}`, 'PUT', { text: promptCard.getValue() });
       if (!r?.ok) throw new Error(r?.error || '保存失败');
-      showConsoleToast('平台提示词已保存');
+      showConsoleToast('平台机制说明已保存');
       if (r.prompt) renderNote(r.prompt);
       return { text: r.prompt?.text ?? promptCard.getValue(), factory: r.prompt?.factoryText ?? doc.factoryText ?? '' };
     },
@@ -707,7 +707,7 @@ function paintPanel() {
     host.innerHTML = voiceHtml();
     void mountVoice(entry).catch((error) => {
       const card = root?.querySelector('#platformPromptCard');
-      if (card) card.innerHTML = `<p class="meta err">读取平台提示词失败：${esc(error?.message ?? error)}</p>`;
+      if (card) card.innerHTML = `<p class="meta err">读取平台机制说明失败：${esc(error?.message ?? error)}</p>`;
     });
     mountBehaviors(entry);
   }

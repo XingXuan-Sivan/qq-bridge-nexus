@@ -28,7 +28,7 @@ function entry(at, { total = 1000, blocks } = {}) {
     reason: 'atMention',
     sessionId: 's1',
     total,
-    blocks: blocks ?? [block('core-platform-prompt', 200), block('core-behavior-prompt', 300)],
+    blocks: blocks ?? [block('core-mechanics', 200), block('core-style', 300)],
   };
 }
 
@@ -39,8 +39,8 @@ test('窗口内样本：均值、峰值、超阈值次数与按块统计', (t) =
   log.record(entry(BASE + HOUR, {
     total: 3000,
     blocks: [
-      block('core-platform-prompt', 200, 'ref'),
-      block('core-behavior-prompt', 300, 'full'),
+      block('core-mechanics', 200, 'ref'),
+      block('core-style', 300, 'full'),
       block('core-snapshot', 900, 'full', 'injected', 'core', 'tail'),
     ],
   }));
@@ -52,11 +52,11 @@ test('窗口内样本：均值、峰值、超阈值次数与按块统计', (t) =
   assert.equal(stats.windowHours, 24);
   const byId = Object.fromEntries(stats.blocks.map((item) => [item.id, item]));
   assert.deepEqual(
-    { samples: byId['core-platform-prompt'].samples, full: byId['core-platform-prompt'].full, ref: byId['core-platform-prompt'].ref, fullRate: byId['core-platform-prompt'].fullRate },
+    { samples: byId['core-mechanics'].samples, full: byId['core-mechanics'].full, ref: byId['core-mechanics'].ref, fullRate: byId['core-mechanics'].fullRate },
     { samples: 2, full: 1, ref: 1, fullRate: 0.5 },
   );
   assert.deepEqual(
-    { samples: byId['core-behavior-prompt'].samples, avgChars: byId['core-behavior-prompt'].avgChars },
+    { samples: byId['core-style'].samples, avgChars: byId['core-style'].avgChars },
     { samples: 2, avgChars: 300 },
   );
   assert.equal(byId['core-snapshot'].samples, 1, '只在出现过它的那一轮里计一次');
@@ -79,7 +79,7 @@ test('last() 取最后一条有效行，坏行被丢弃', (t) => {
   log.record(entry(BASE, { total: 700 }));
   // 坏行三种：缺 key、不是 JSON、没有块表（块表为空的行说明写入方漏了，按坏行处理）。
   fs.appendFileSync(file, '{"at": 1, "key": ""}\nnot json\n{"at": 5, "key": "qq:group:1", "total": 9}\n');
-  log.record(entry(BASE + 600_000, { total: 900, blocks: [block('core-platform-prompt', 200, 'omit', 'empty')] }));
+  log.record(entry(BASE + 600_000, { total: 900, blocks: [block('core-mechanics', 200, 'omit', 'empty')] }));
   const last = log.last();
   assert.equal(last.total, 900);
   assert.equal(last.blocks[0].mode, 'omit');

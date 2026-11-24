@@ -1,7 +1,7 @@
-// 平台提示词的渲染：`profiles/platforms/<id>/prompt.md` 里的 {platform} / {displayName} /
+// 平台机制说明的渲染：`profiles/platforms/<id>/mechanics.md` 里的 {platform} / {displayName} /
 // {owner} 占位符→平台实际取值。
 //
-// 平台话术只在运行期注入（bridge.js 的 core-platform-prompt 块）：构建期再拼一次
+// 平台机制说明只在运行期注入（bridge.js 的 core-mechanics 块）：构建期再拼一次
 // 会让同一段规则进两次会话。这里只做纯渲染，不读配置、不改行列表。
 const VAR_RE = /\{([a-zA-Z][a-zA-Z0-9_]*)\}/g;
 

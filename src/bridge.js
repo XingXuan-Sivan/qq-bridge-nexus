@@ -2114,8 +2114,6 @@ async function main() {
   activatePlatforms(cfg);
   // 媒体管线的运行时（注册表 + 落盘缓存）在第一次用到时装配：那时 OneBot 客户端已建好。
   let mediaRuntimeState = null;
-  // 冷场计时跟着进程走：重启后按当前行为重新挂一遍。
-  setTimeout(() => { try { rescheduleIdleTimers(); } catch (error) { log(`⚠️ 冷场计时挂载失败：${error?.message ?? error}`); } }, 0).unref?.();
   // owner 私聊是范围层的永久豁免对象（运维通道）：配置写坏时它仍要能收到告警。
   setOwnerKey(ownerPrivateKey());
   // 管理员托付（方案 C）：托付内容只在内存里，按目标群会话暂存；限频跨所有托付共享。
@@ -14026,6 +14024,10 @@ async function main() {
   }
 
   loadSocialV2State();
+  // 冷场计时跟着进程走：会话状态装载完之后按当前行为重新挂一遍。
+  // 早先这行在函数开头就挂定时器，那时 `socialV2` 还没初始化，中途的 await 会让它先跑起来（TDZ），
+  // 结果每次重启都少挂一轮冷场计时，而且只在日志里留一行告警。
+  setTimeout(() => { try { rescheduleIdleTimers(); } catch (error) { log(`⚠️ 冷场计时挂载失败：${error?.message ?? error}`); } }, 0).unref?.();
   // 操作者预写的会话初始提示词（与控制台入口同样在 main() 里；损坏时只读降级，不阻塞启动）。
   loadInitialPrompts();
   // 旧配置 → state/sessions/ 目录的一次性迁移（提交点后删旧源；失败则拒绝启动）。

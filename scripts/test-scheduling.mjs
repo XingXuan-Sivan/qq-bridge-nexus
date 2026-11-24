@@ -3,6 +3,8 @@
 // 前四组是纯函数（无 IO、无时钟依赖），第五组走夹具验证桥接侧的接线：
 // 「合批窗口真的排上了定时器」「direct 打空真的照常投递」「积压真的会触达」「溢出真的被交代」。
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
 import { batchDelayMs, tighterTier } from '../src/scheduling/batching.mjs';
 import { PACING_TIERS, createPacingState, normalizePacingState, pacingSnapshot, refundToken, takeToken } from '../src/scheduling/pacing.mjs';
 import { classifyPendingWake, clearAcknowledgedOverflow, noteOverflow } from '../src/scheduling/cursor.mjs';
@@ -308,8 +310,37 @@ await test('接线：被挤出缓冲的消息在提示词里交代条数与 seq'
   } finally { await h.close(); }
 });
 
-await test('接线：积压唤醒来由写进提示词，并允许不接话', async () => {
+await test('接线：挤出缓冲的消息折成摘要进快照，模型至少知道说了什么', async () => {
   const h = await bridgeHarness({ behavior: QUIET, config: QUIET_CONFIG });
+  try {
+    h.setMode('reserved2');
+    const key = 'qq:group:456';
+    const st = h.getSocialV2State(key);
+    st.bootstrapSent = true;
+    // 事件流里这几条仍在：摘要就从这里取开头一行，不需要重新读未读缓冲。
+    const day = new Date().toISOString().slice(0, 10);
+    const dir = path.join(h.temp, 'state', 'inbox', 'qq', 'group', '456');
+    fs.mkdirSync(dir, { recursive: true });
+    const events = [11, 12].map((seq) => JSON.stringify({
+      seq,
+      at: Date.now(),
+      kind: 'message',
+      actor: { id: '9', name: '群友甲' },
+      body: [{ type: 'text', text: `第 ${seq} 条：周末聚会定在几点？` }],
+      mentions: [],
+    }));
+    fs.writeFileSync(path.join(dir, `events-${day}.jsonl`), `${events.join('\n')}\n`, 'utf8');
+    st.wakeOverflow = { count: 5, fromSeq: 11, toSeq: 15, at: Date.now() };
+    await h.sendWakePromptV2(key, 'question');
+    assert.equal(h.calls.prompts.length, 1);
+    const text = h.calls.prompts[0].content.map((c) => String(c?.text ?? '')).join('\n');
+    assert.match(text, /已折叠/, '被挤出的消息要有摘要，不能只报条数');
+    assert.match(text, /第 11 条：周末聚会定在几点/, '摘要要带正文开头');
+    assert.match(text, /其余 3 条在本机事件流里已无留底/, '事件流里没有的条数要如实交代');
+  } finally { await h.close(); }
+});
+
+await test('接线：积压唤醒来由写进提示词，并允许不接话', async () => {  const h = await bridgeHarness({ behavior: QUIET, config: QUIET_CONFIG });
   try {
     h.setMode('reserved2');
     const st = h.getSocialV2State('qq:group:456');

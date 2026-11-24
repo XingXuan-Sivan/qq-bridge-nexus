@@ -13298,13 +13298,63 @@ async function main() {
     return dropped.length;
   }
 
+  /**
+   * 被挤出未读缓冲的那些消息，折成几行摘要。
+   *
+   * 不折的话，模型只知道「有 N 条没看到」，不知道说了什么，也就无从判断要不要回头翻。
+   * 条数与字符都取小：摘要只负责给方向，正文仍然按需用快照动作读。
+   */
+  function overflowDigestV2(key, st, budget) {
+    const overflow = st.wakeOverflow;
+    if (!overflow || Number(overflow.count) <= 0) return null;
+    const fromSeq = Number(overflow.fromSeq);
+    const toSeq = Number(overflow.toSeq);
+    if (!Number.isSafeInteger(fromSeq) || !Number.isSafeInteger(toSeq)) return null;
+    let events = [];
+    try {
+      events = inboxLog.listSince(key, fromSeq - 1, {
+        limit: Math.max(1, Math.min(200, Number(overflow.count) || 20)),
+        respectCursor: false,
+      }).events ?? [];
+    } catch (error) {
+      log(`⚠️ 读取折叠摘要失败：${error?.message ?? error}`);
+      return null;
+    }
+    const inRange = events.filter((event) => {
+      const seq = Number(event?.seq);
+      return Number.isSafeInteger(seq) && seq >= fromSeq && seq <= toSeq && event.kind !== 'digest';
+    });
+    if (!inRange.length) return null;
+    const lines = [];
+    let used = 0;
+    for (const event of inRange) {
+      const who = event?.actor?.name || event?.actor?.id || '有人';
+      const body = Array.isArray(event.body) ? event.body : [];
+      const text = body
+        .map((segment) => (segment?.type === 'text' ? String(segment.text ?? '') : `[${segment?.type ?? '内容'}]`))
+        .join(' ')
+        .replace(/\s+/g, ' ')
+        .trim();
+      if (!text) continue;
+      const line = `· ${who}：${text.length > 60 ? `${text.slice(0, 60)}…` : text}`;
+      if (used + line.length > budget) break;
+      lines.push(line);
+      used += line.length + 1;
+    }
+    if (!lines.length) return null;
+    // `count` 是当时裁掉的条数，`shown` 是事件流里还能找到几行：两者不等说明更早的已经没留底，
+    // 这一点要如实说，不能让模型以为「一共就这么多」。
+    return { count: Number(overflow.count), shown: lines.length, fromSeq, toSeq, lines };
+  }
+
   /** 本次唤醒要额外交代的调度信息（溢出与合并次数）；没有就返回空串。 */
   function schedulingNoticeV2(st, vars) {
     const bits = [];
     const snapshotName = vars?.['act.snapshot'];
     const overflow = st.wakeOverflow;
     if (overflow && Number(overflow.count) > 0) {
-      bits.push(`【调度说明】有 ${overflow.count} 条消息（seq ${overflow.fromSeq}~${overflow.toSeq}）因为未读缓冲上限被挤出、从未展示给你。${snapshotName ? `需要时用 ${snapshotName} 查看上下文，` : '需要时查看上下文，'}不要假设它们不存在。`);
+      const folded = overflow.foldedInSnapshot ? '较新的几条已经折叠进本次快照开头；' : '';
+      bits.push(`【调度说明】有 ${overflow.count} 条消息（seq ${overflow.fromSeq}~${overflow.toSeq}）因为未读缓冲上限被挤出。${folded}${snapshotName ? `要看全文用 ${snapshotName}（since=${Math.max(0, overflow.fromSeq - 1)}），` : '要看全文就往前翻，'}不要假设它们不存在。`);
     }
     const merged = Number(st.wakeMergedCount) || 0;
     if (merged > 0) {
@@ -15420,6 +15470,16 @@ async function main() {
       for (const msg of recent.reverse()) if (!tryAdd('recent', msg)) break;
       packet.recent.reverse();
     }
+    // 被挤出缓冲的消息折成摘要：先看正文还剩多少预算，剩下的才给摘要。
+    const remaining = maxChars - JSON.stringify(packet).length;
+    if (remaining > 200) {
+      const overflow = overflowDigestV2(key, st, Math.min(800, remaining - 80));
+      if (overflow) {
+        packet.overflow = overflow;
+        // 记一笔「这一版摘要已经给模型看过」，调度说明据此改口径（不重复说「从未展示」）。
+        st.wakeOverflow.foldedInSnapshot = true;
+      }
+    }
     return packet;
   }
 
@@ -15572,11 +15632,15 @@ async function main() {
     const snapshotName = vars?.['act.snapshot'];
     if (!finishName || !snapshotName) throw new Error('消息快照缺少动作名变量');
     const readTail = `收尾时把已处理到的 readThroughSeq（本地 seq，非平台消息 id）交给 ${finishName}；没处理完的消息留到下一轮。`;
+    // 挤出缓冲的那段不丢内容：给开头几行摘要，模型才知道要不要回头翻。
+    const folded = snapshot.overflow
+      ? `【更早的消息（已折叠）】共 ${snapshot.overflow.count} 条，这里留 ${snapshot.overflow.lines.length} 条开头一行；要全文用 ${snapshotName}(since=${Math.max(0, snapshot.overflow.fromSeq - 1)}) 读。\n${snapshot.overflow.lines.join('\n')}${snapshot.overflow.count > snapshot.overflow.lines.length ? `\n其余 ${snapshot.overflow.count - snapshot.overflow.lines.length} 条在本机事件流里已无留底` : ''}\n`
+      : '';
     // 只报条数与水位：正文内联被关掉时，模型按需自己取。
     if (snapshot.messages.length === 0 && (snapshot.recent?.length ?? 0) === 0) {
-      return `【本次消息快照】未读 ${snapshot.unreadCount} 条本次未内联；partial=true 时用 ${snapshotName}(since=${snapshot.readThroughSeq}) 读取。${readTail}`;
+      return `${folded}【本次消息快照】未读 ${snapshot.unreadCount} 条本次未内联；partial=true 时用 ${snapshotName}(since=${snapshot.readThroughSeq}) 读取。${readTail}`;
     }
-    return `【本次消息快照】\n${JSON.stringify(snapshot)}\n以上消息已提供，无需重复查询；partial=true 时用 ${snapshotName}(since=readThroughSeq) 继续读取。先处理当前消息。${readTail}`;
+    return `${folded}【本次消息快照】\n${JSON.stringify({ messages: snapshot.messages, recent: snapshot.recent, unreadCount: snapshot.unreadCount, includedUnreadCount: snapshot.includedUnreadCount, readThroughSeq: snapshot.readThroughSeq, partial: snapshot.partial })}\n以上消息已提供，无需重复查询；partial=true 时用 ${snapshotName}(since=readThroughSeq) 继续读取。先处理当前消息。${readTail}`;
   }
 
   /**
@@ -16278,9 +16342,19 @@ async function main() {
     } else if (timers) {
       result.action = 'timer';
     } else if (overflowed) {
-      // 消息已经挤出缓冲、模型从未见过：不再叫一次（没内容可看），
-      // 但下一次唤醒会带上【调度说明】把条数与 seq 范围交代清楚。
-      result.action = 'overflowed';
+      // 这些唤醒对应的消息已经挤出未读缓冲，但事件流里还在：折成摘要也让模型看见发生了什么，
+      // 所以不再默默跳过（跳过时模型连「有人找过」都不知道）。
+      const lost = items.find((item) => classifyPendingWake({
+        item,
+        unread: st.unread,
+        lastReadThroughSeq: st.lastReadThroughSeq,
+        overflow: st.wakeOverflow,
+      }) === 'overflowed');
+      const reason = lost?.reason ?? 'backlog';
+      log(`[wake] ${key} 有 ${overflowed} 次唤醒对应的消息已挤出缓冲，按摘要补一次唤醒（${reason}）`);
+      scheduleWakeV2(key, reason);
+      result.reason = reason;
+      result.action = 'digest';
     } else {
       log(`[wake] ${key} 繁忙期间的 ${acked} 次消息唤醒都已显式回执，跳过补发`);
       result.action = 'skipped';

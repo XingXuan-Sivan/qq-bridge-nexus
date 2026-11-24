@@ -68,7 +68,7 @@
 | `readThroughSeq` | 模型明确确认处理到的最后一条 | 模型经 `turn_finish({readThroughSeq})` 声明；`turn/end` 收敛时**不**推进 |
 | `pendingSince` | 最早未处理事件的到达时间 | 内核 |
 
-三态分类沿用 `src/scheduling/cursor.mjs`：`explicitAck`（终态）/ `unreadStill`（仍需投递）/ `overflowed`（改为「已用 digest 唤醒，不要求补读」）。
+三态分类沿用 `src/scheduling/cursor.mjs`：`explicitAck`（终态）/ `unreadStill`（仍需投递）/ `overflowed`（已用 digest 唤醒，不要求补读；`pendingWakePlanV2` 现在会按摘要补一次唤醒，`action:'digest'`）。
 
 ### 3.3 回合
 

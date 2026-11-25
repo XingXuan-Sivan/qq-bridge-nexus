@@ -74,6 +74,15 @@ const inject = scheduling.filter((row) => kindOf(row) === 'inject');
 const overflowEvents = scheduling.filter((row) => kindOf(row) === 'overflow');
 const piggyback = scheduling.filter((row) => kindOf(row) === 'piggyback');
 
+// ── 出站引用台账 ────────────────────────────────────────────────────────────
+// 模型自己决定引不引用，开关只负责拦下。要判断「引用是不是变少了」，
+// 就得看「本来想引用、被开关拦下（dropped）」与「真的引用了（kept）」的比。
+const outbound = readLines('outbound.jsonl').filter((row) => atOf(row) >= since);
+const quotedKept = outbound.filter((row) => row.quote === 'kept').length;
+const quotedDropped = outbound.filter((row) => row.quote === 'dropped').length;
+// 分母是「有内容或撤销引用的发言数」：只有 dropped 时说明开关被关了，此时引用率应为 0。
+const quoteRatio = quotedKept + quotedDropped ? quotedKept / (quotedKept + quotedDropped) : null;
+
 const byTier = {};
 for (const row of deliver) {
   const tier = String(row.tier ?? 'unknown');
@@ -237,6 +246,15 @@ const checks = [
     limit: 165,
     detail: '窗口拉到 20 条 + 后 6 条全文之后，一天挤出应 ≤ 165 条（改造前 825）',
   },
+  {
+    id: 'quote_ratio',
+    label: '群聊引用率',
+    value: quoteRatio,
+    unit: 'ratio',
+    // 只做上限：引用是拐杖，接最新一句时不该挂；被开关关掉时应该直接掉到 0。
+    limit: 0.4,
+    detail: '超过 40% 说明又在「每条都引用」；被开关关掉却还有 kept，说明开关没生效',
+  },
 ];
 
 const breached = checks.filter((check) => {
@@ -270,6 +288,7 @@ const summary = {
   latency: { byTier: tierStats, directFree, directBusy, queueWait },
   heat: heatCounts,
   pace: { passiveWakes, wakesPerHour, overflowPerDay },
+  quote: { kept: quotedKept, dropped: quotedDropped, ratio: quoteRatio },
   turnEnd: { terminal, via, leaseShare, wallMs: turnWall },
   tokens: { steps: stepsStat, missPerTurn: missStat, outputPerTurn: outputStat, inputEqTotal: Math.round(inputEq.reduce((a, b) => a + b, 0)) },
   prompt: { chars: promptStat, topBlocks },
@@ -302,6 +321,7 @@ if (AS_JSON) {
   line('投递（按档位）', Object.entries(tierStats).map(([tier, value]) => `${tier} n=${value.n} p50 ${value.p50 ?? '—'}`).join(' / ') || '无');
   line('投递（按热度）', `idle ${heatCounts.idle} / warm ${heatCounts.warm} / hot ${heatCounts.hot}${heatCounts.none ? ` / 未记 ${heatCounts.none}` : ''}`);
   line('被动唤醒频率', `${wakesPerHour.toFixed(1)} 次/时（${passiveWakes} 次非 direct 投递）`);
+  line('引用率', quoteRatio == null ? '样本不足' : `${(quoteRatio * 100).toFixed(1)}%（引用 ${quotedKept} / 被开关拦下 ${quotedDropped}）`);
   console.log('');
   line('排队 / 注入 / 丢弃', `${queue.length} / ${inject.length} / ${drop.length}`);
   line('消息挤出（overflow）', `${overflowEvents.length} 条`);

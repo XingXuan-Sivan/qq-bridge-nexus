@@ -79,6 +79,7 @@ export const DEFAULT_BEHAVIOR = deepFreeze({
   // 分条：一次回几条、隔多久、单条多长。每分钟/每小时上限是账号级保护，留在系统配置的 limits.send。
   send: {
     burstEnabled: false,
+    allowQuote: true,
     burstMaxMessages: 8,
     burstIntervalMs: { min: 1000, max: 3000 },
     longGapProbability: 0,
@@ -136,6 +137,7 @@ const FIELD_TYPES = Object.freeze({
   'sticker.collectMaxPerHour': 'count',
   'sticker.collectMaxRemarkChars': 'count',
   'send.burstEnabled': 'boolean',
+  'send.allowQuote': 'boolean',
   'send.burstMaxMessages': 'count',
   'send.burstIntervalMs': 'range',
   'send.longGapProbability': 'probability',
@@ -386,6 +388,7 @@ const FIELD_LABELS = Object.freeze({
   'sticker.collectMaxPerHour': { label: '每小时最多收藏几张', hint: '' },
   'sticker.collectMaxRemarkChars': { label: '收藏备注最多几个字', hint: '' },
   'send.burstEnabled': { label: '分条发送', hint: '关掉就合成一条发。' },
+  'send.allowQuote': { label: '允许引用', hint: '关掉就完全不引用（@ 不受影响）；开着由模型自己决定。' },
   'send.burstMaxMessages': { label: '一次最多分成几条', hint: '' },
   'send.burstIntervalMs': { label: '条与条之间隔多久', hint: '随机区间；毫秒。' },
   'send.longGapProbability': { label: '出现一次长停顿的概率', hint: '0~1；0 表示不停顿。' },

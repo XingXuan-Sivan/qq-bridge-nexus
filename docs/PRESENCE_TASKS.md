@@ -22,8 +22,8 @@
 | P0-5 | 观测与验收 | P0-1..P0-4 | 已完成 |
 | P1-1 | 热会话注入 ambient | P0-3 | 已完成 |
 | P1-2 | 表情随机注入 + 意图点单 | — | 已完成 |
-| P1-3 | 引用开关与节奏 | P0-4 | 待做 |
-| P1-4 | 文档收尾与门禁 | P1-1..P1-3 | 待做 |
+| P1-3 | 引用开关与节奏 | P0-4 | 已完成 |
+| P1-4 | 文档收尾与门禁 | P1-1..P1-3 | 已完成 |
 
 ## 2. 任务
 
@@ -90,19 +90,19 @@
 
 ### P1-3 引用开关与节奏
 
-- [ ] `profiles/platforms/qq/platform.yml` + schema：`send.allowQuote: true`
-- [ ] `src/bridge.js` `say`：`allowQuote===false` 时删 `replyTo`（`mention` 不动），落 `state/outbound.jsonl`（§2.9/2.10）
-- [ ] `style.md`：【引用节奏】已在 P0-4 落地，本批只补开关语义到 `mechanics.md`（一行事实）
-- [ ] `scripts/test-outbound-quote.mjs`（新）：关掉时 `dropped` 且消息不带引用；打开时保留
-- [ ] `scripts/watch-message-link.mjs`：`quote_ratio` 判据 ≤40%
+- [x] `profiles/platforms/qq/platform.yml` + 内核默认值：`send.allowQuote: true`
+- [x] `src/bridge.js` `say`：`allowQuote===false` 时删 `replyTo`（`mention` 不动），落 `state/outbound.jsonl`（§2.9/2.10）
+- [x] `style.md`：【引用节奏】已在 P0-4 落地，本批只补开关语义到 `mechanics.md`（一行事实）
+- [x] 引用开关用例进 `scripts/test-outbox-say.mjs`（关掉 → 无 reply 段 + `dropped`；打开 → 带引用 + `kept`；见偏差 D-005）
+- [x] `scripts/watch-message-link.mjs`：`quote_ratio` 判据 ≤40%
 
 **退出**：`quote_ratio` 可算；开关切换后下一轮生效。
 
 ### P1-4 文档收尾
 
-- [ ] `docs/PRESENCE_MODEL.md` §7 成本表补「实测」列；§10 批次状态改为已实施
-- [ ] `docs/README.md` 索引补 `PRESENCE_SPEC.md` / `PRESENCE_TASKS.md`
-- [ ] `docs/MESSAGE_PACING.md`：把「唤醒节拍固定」的旧描述改为热度分档（避免两套口径）
+- [x] `docs/PRESENCE_MODEL.md` §7 成本表补「实测」列；§10 批次状态改为已实施
+- [x] `docs/README.md` 索引补 `PRESENCE_SPEC.md` / `PRESENCE_TASKS.md`（已在前一批随文档落表）
+- [x] `docs/MESSAGE_PACING.md`：窗口表与 ambient 令牌桶表按热度拆档（idle/warm/hot），`effectivePolicy()` 作为唯一口径
 
 **退出**：`npm run verify:repo` 全绿（文档检查含在内）。
 
@@ -112,6 +112,7 @@
 |---|---|---|---|---|---|---|---|---|
 | D-001 | P0-1 | §2.2 `effectivePolicy` 与解析同文件 | 写在 `policy.mjs` | 写在 `heat.mjs` | `policy.mjs` 是「声明 → 策略对象」的纯解析，不该知道热度；反向依赖会让策略层带上业务语义 | 无：调用方只 import 名字，签名一致 | 规格 §2.2 与任务勾选项已按实况改写 | 已记录（P2） |
 | D-002 | P0-5 | §2.5 只有 direct/ambient 两桶 | clock 全部不耗预算 | clock 中 followup/idle/silenceEnded/probe 按 ambient 桶计 | 实测 2 小时 41 次非 direct 投递里 17 次是 clock，不纳入则「≤12 次/时」形同虚设 | 无：仍是同一个桶，只是记账口径扩大 | MESSAGE_PACING §6.3 与 SPEC §2.2 已改 | 已记录（P1） |
+| D-005 | P1-3 | §2.11 新建 `test-outbound-quote.mjs` | 单独脚本 | 并进 `test-outbox-say.mjs` | 该文件已有完整 HTTP + 夹具网关脚手架，另开一份会把同一套 `post`/`waitFor` 再抄一遍 | 无：用例数与断言不变 | TASKS 该行已按实况改写 | 已记录（P2） |
 | D-004 | P1-2 | §3.1 同步 `platform.schema.json` | 在 schema 里加三键 | 只改 `platform.yml` 与内核默认值 | `behavior.schema.json` 没有枚举 sticker/send 段，`platform.schema.json` 的 behavior 也是开放对象，补键无处可补 | 无：`normalizeBehavior` 仍按白名单收敛 | SPEC §3.1 的 schema 半句已删 | 已记录（P2） |
 
 分级：`P0` 影响正确性（必须修）· `P1` 影响体验（当批修）· `P2` 可延后（登记即可，不得口头带过）。
@@ -127,8 +128,8 @@
 | P0-5 | 已完成 | `cfd0a25`、`a34eef8` | 投递按桶限流（clock 抢话也计入），自检增两条判据 |
 | P1-1 | 已完成 | `4902894` | 热会话回合内注入 ambient（`shouldInjectAmbient`） |
 | P1-2 | 已完成 | 见本批提交 | 清单默认不注入、打开时随机抽 8；按意思点名 + 别名 |
-| P1-3 | 待做 | — | — |
-| P1-4 | 待做 | — | — |
+| P1-3 | 已完成 | 见本批提交 | 一个总开关 + 语感层节奏；台账 `outbound.jsonl`；自检算引用率 |
+| P1-4 | 已完成 | 见本批提交 | 成本实测列、批次状态、节奏文档去掉「固定节拍」旧口径 |
 
 ## 5. 跨批风险
 

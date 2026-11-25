@@ -43,7 +43,7 @@ async function test(name, opts, run) {
     }
     return { ok: true, status: 200, json: async () => ({ status: 'ok', retcode: 0, data: { message_id: 9001 } }) };
   };
-  const h = await bridgeHarness({ globals: { fetch: fetchStub } });
+  const h = await bridgeHarness({ globals: { fetch: fetchStub }, ...(opts.behavior ? { behavior: opts.behavior } : {}) });
   // 发送工具只对 Agent 会话开放；写接口还要一张本轮许可（checkSend 的闸门）。
   h.state.profiles[KEY].agentPreset = 'agent-default';
   assert.equal(h.openTurn(KEY, { operator: true }).ok, true, '先签一张本轮许可');
@@ -120,8 +120,39 @@ await test('replyTo 与 mention 只挂在第一条上', async ({ st, post, sent 
   assert.ok(!second.body.message.some((seg) => seg.type === 'reply' || seg.type === 'at'), '第二条不再重复引用/@');
 });
 
-await test('投递失败进台账，句柄仍然算已受理', { failFetch: true }, async ({ h, post }) => {
-  const res = await post('/api/outbox/say', { key: KEY, messages: ['发不出去'] });
+await test('引用开关关掉时完全不带引用，并记一条 dropped', { behavior: { send: { allowQuote: false } } }, async ({ h, st, post, sent }) => {
+  st.recentMessages = [...(st.recentMessages ?? []), { seq: 7, messageId: '9001', sender: '群友', text: '被引用的原话' }];
+  const res = await post('/api/outbox/say', { key: KEY, messages: ['收到'], replyTo: '7' });
+  assert.equal(res.status, 200, JSON.stringify(res.json));
+  assert.ok(!res.json.quoted, '开关关掉时不回 quoted');
+
+  await waitFor(() => sent.filter(isSend).length >= 1, { label: '消息投出去' });
+  const [first] = sent.filter(isSend);
+  assert.ok(!first.body.message.some((seg) => seg.type === 'reply'), '关掉后消息不该带引用段');
+
+  const ledger = path.join(h.temp, 'state', 'outbound.jsonl');
+  await waitFor(() => fs.existsSync(ledger), { label: '引用台账落盘' });
+  const rows = fs.readFileSync(ledger, 'utf8').trim().split('\n').map((line) => JSON.parse(line));
+  assert.ok(rows.some((row) => row.key === KEY && row.quote === 'dropped'), '台账记 dropped');
+});
+
+await test('引用开着时正常带引用，并记一条 kept', async ({ h, st, post, sent }) => {
+  st.recentMessages = [...(st.recentMessages ?? []), { seq: 7, messageId: '9001', sender: '群友', text: '被引用的原话' }];
+  const res = await post('/api/outbox/say', { key: KEY, messages: ['收到'], replyTo: '7' });
+  assert.equal(res.status, 200, JSON.stringify(res.json));
+  assert.ok(res.json.quoted, '开着时引用解析成功');
+
+  await waitFor(() => sent.filter(isSend).length >= 1, { label: '消息投出去' });
+  const [first] = sent.filter(isSend);
+  assert.ok(first.body.message.some((seg) => seg.type === 'reply' && String(seg.data.id) === '9001'), '带引用段');
+
+  const ledger = path.join(h.temp, 'state', 'outbound.jsonl');
+  await waitFor(() => fs.existsSync(ledger), { label: '引用台账落盘' });
+  const rows = fs.readFileSync(ledger, 'utf8').trim().split('\n').map((line) => JSON.parse(line));
+  assert.ok(rows.some((row) => row.key === KEY && row.quote === 'kept'), '台账记 kept');
+});
+
+await test('投递失败进台账，句柄仍然算已受理', { failFetch: true }, async ({ h, post }) => {  const res = await post('/api/outbox/say', { key: KEY, messages: ['发不出去'] });
   assert.equal(res.status, 200, '失败必须发生在句柄之后');
   const handle = res.json.handle;
   const ledgerPath = path.join(h.temp, 'state', 'outbox-failures.jsonl');

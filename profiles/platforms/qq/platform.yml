@@ -67,6 +67,7 @@ behavior:
     collectMaxRemarkChars: 20
   send:
     burstEnabled: true
+    allowQuote: true
     burstMaxMessages: 8
     burstIntervalMs:
       min: 1000

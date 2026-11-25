@@ -131,7 +131,11 @@ window    = round(min(remaining, max(0, quietLeft)))
 | 档 | 安静窗口 | 上限 |
 | --- | --- | --- |
 | `direct` | `directQuietMs` = 1200 | `directMaxWaitMs` = 3000 |
-| `ambient` | `ambientQuietMs` = 4000 | `ambientMaxWaitMs` = 8000 |
+| `ambient`（idle） | `ambientQuietMs` = 8000 | `ambientMaxWaitMs` = 8000 |
+| `ambient`（warm） | `ambientQuietMs` = 4000 | `ambientMaxWaitMs` = 8000 |
+| `ambient`（hot） | `ambientQuietMs` = 2000 | `ambientMaxWaitMs` = 4000 |
+
+表中的数值不是常量：`effectivePolicy()` 会按会话热度覆盖 ambient 那一组（见 §6.3）。热度只影响「多快叫它」与「多久能叫一次」，不改变谁能叫醒它。
 
 `clock` 没有自己的窗口：`planDispatch` 只产出 `direct` / `ambient` 两个 tier，时钟类原因经 `tighterTier` 归入 ambient，按 ambient 组合批（`batchLimits(policy,'clock')` 也按 ambient 上限返回）。
 
@@ -162,12 +166,17 @@ tokens  = min(capacity, max(0, bucket.tokens) + grown)     // 保留小数
 | 档 | 容量 | 回填间隔 |
 | --- | --- | --- |
 | `direct` | `directBudgetCapacity` = 3 | `directRefillMs` = 20000 |
-| `ambient` | `ambientBudgetCapacity` = 6 | `ambientRefillMs` = 300000 |
+| `ambient`（idle） | 3 | `3600000 / 4` = 900000 |
+| `ambient`（warm） | 3 | `3600000 / 8` = 450000 |
+| `ambient`（hot） | 3 | `3600000 / 12` = 300000 |
+
+ambient 这一档按热度换桶：容量固定 3，回填间隔 = `3600000 / maxWakesPerHour[tier]`，即「每小时最多被它自己叫醒几次」直接写成配置，而不是让人从 refillMs 反推。读写两侧都用 `effectivePolicy()` 算出来的同一个桶——预算口和调度口各算一次会得到两个不同的桶。
 
 三条不可省的细节：
 
 - `tokens` 保留三位小数。取整会让「差一点就满」永远差一点，表现为桶打空后再也不恢复。
 - 两档物理隔离：ambient 打空不影响 direct，热闹群不会把一条 @ 拖到几十秒后。
+- 热度只换 ambient 的桶，不换 direct 的：有人找它这件事永远优先。
 - 容量 ≤ 0 视为**不限额**，不是「禁止投递」：配置写坏不能把会话锁死。
 
 ### 6.3 打空后怎么处置

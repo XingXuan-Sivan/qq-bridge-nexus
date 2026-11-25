@@ -1885,6 +1885,15 @@ function noteSchedulingEvent(kind, fields = {}) {
   } catch {}
 }
 
+// 出站引用台账：模型自己决定引不引用，开关只能拦；要判断「引用是不是变少了」，
+// 得有一份「本来想引用、被开关拦下」和「真的引用了」的账。
+const appendOutboundLog = createCappedLogger(path.join(STATE_DIR, 'outbound.jsonl'), 5000);
+function noteOutboundQuote(key, decision) {
+  try {
+    appendOutboundLog(`${JSON.stringify({ at: new Date().toISOString(), key: key ?? null, quote: decision })}\n`);
+  } catch {}
+}
+
 /**
  * 一次唤醒请求只有两种命运：排进队列（`queue`）或被丢掉（`drop`）。
  *
@@ -9704,10 +9713,15 @@ let mediaSweepTimer = null;
           }
           if (kind === 'private' && atUserId) { sendJson({ ok: false, error: '私聊不需要 @' }, 400); return; }
           if (shouldBlockSilentReply(key)) { sendJson({ ok: false, error: '静默模式已开启，当前不允许发送' }, 403); return; }
-          if (replyToMessageId !== undefined && replyToMessageId !== null && String(replyToMessageId).trim() !== '' && !/^-?[1-9]\d*$/.test(String(replyToMessageId).trim())) {
+          const hasReplyTo = replyToMessageId !== undefined && replyToMessageId !== null && String(replyToMessageId).trim() !== '';
+          if (hasReplyTo && !/^-?[1-9]\d*$/.test(String(replyToMessageId).trim())) {
             sendJson({ ok: false, error: 'replyTo 必须是非零整数（消息 id 可能为负数）' }, 400);
             return;
           }
+          // 引用总开关：关掉就完全不带引用（@ 不受影响 —— 那是点名，不是引用）。
+          const allowQuote = behaviorOf(key).send.allowQuote !== false;
+          const droppedQuote = hasReplyTo && !allowQuote;
+          if (droppedQuote) noteOutboundQuote(key, 'dropped');
           let mediaType = null;
           let mediaSource = null;
           if (media) {
@@ -9775,9 +9789,9 @@ let mediaSweepTimer = null;
             saveSocialV2State();
           };
           let quotedInfo = null;
-          let actualReplyToMessageId = replyToMessageId;
-          if (replyToMessageId !== undefined && replyToMessageId !== null && String(replyToMessageId).trim() !== '') {
-            const resolved = await resolveReplyTargetV2(st, kind, id, String(replyToMessageId).trim());
+          let actualReplyToMessageId = droppedQuote ? undefined : replyToMessageId;
+          if (actualReplyToMessageId !== undefined && actualReplyToMessageId !== null && String(actualReplyToMessageId).trim() !== '') {
+            const resolved = await resolveReplyTargetV2(st, kind, id, String(actualReplyToMessageId).trim());
             if (!resolved) {
               releaseSlots(slots);
               sendJson({ ok: false, error: '无法解析被引用消息，请确认 message id 正确且属于当前会话（可用 inbox_snapshot（op=snapshot） 查看）' }, 400);
@@ -9785,6 +9799,7 @@ let mediaSweepTimer = null;
             }
             quotedInfo = resolved.info;
             actualReplyToMessageId = resolved.messageId;
+            noteOutboundQuote(key, 'kept');
           }
           const handle = `out_${now.toString(36)}_${crypto.randomBytes(4).toString('hex')}`;
           // 先把方案拆成「一步一次平台调用」：会话链按顺序执行，平台链只管速率。

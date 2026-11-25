@@ -193,6 +193,7 @@ import * as schedulingPacing from '../src/scheduling/pacing.mjs';
 import * as schedulingCursor from '../src/scheduling/cursor.mjs';
 import * as schedulingPolicy from '../src/scheduling/policy.mjs';
 import * as schedulingDispatcher from '../src/scheduling/dispatcher.mjs';
+import * as schedulingHeat from '../src/scheduling/heat.mjs';
 // 入站报文 → 统一事件：夹具按 OneBot 报文写用例，翻译与校验走的就是适配器与管线的同一套实现。
 import { oneBotToUnified } from '../src/user-side/adapters/qq/inbound.mjs';
 import { validateUnifiedEvent } from '../src/user-side/event.mjs';
@@ -554,6 +555,7 @@ export async function bridgeHarness({ config = {}, savedState, files = {}, globa
     ...schedulingCursor,
     ...schedulingPolicy,
     ...schedulingDispatcher,
+    ...schedulingHeat,
     ...platformPromptLib,
     listAgentPlatformDirs, listPlatforms, loadPlatform, readPlatformTools, readAgentPlatformTools, PLATFORM_TOOL_RISKS,
     sessionToolsCard,

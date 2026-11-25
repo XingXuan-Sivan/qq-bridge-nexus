@@ -38,6 +38,10 @@
 | [SESSION_SUBSYSTEM.md](SESSION_SUBSYSTEM.md) | **会话子系统**：`state/sessions/` 档案目录、准入（范围 / 许可 / 节奏）、行为覆盖（`behavior`）与注入预设开关（`agentPreset`）、权限条目标（`permission`）、人格、提示词、唤醒、模型、Agent 平台绑定（权限现值只读回读 + 漂移重钉）；被动/主动每轴一条全局名单；DSH 自愈/对账/命名 | ✅ 现行（准入口径以 [ADMISSION_MODEL.md](ADMISSION_MODEL.md) 为准） |
 | [ADMISSION_MODEL.md](ADMISSION_MODEL.md) | **发言许可模型**：范围（被动/主动两份名单）→ 许可（`openTurn()` 回合前签发 + `checkSend()` 出站校验）→ 节奏（`paceVerdict()` 只降不升）；九个拒绝码、直接依据四类、owner 私聊范围层豁免；来历与实施记录 | ✅ 已实现 |
 | [MESSAGE_PACING.md](MESSAGE_PACING.md) | **消息调度（唤醒时机 / 合批 / 双桶预算 / 收尾）**：四层归属（平台 / 调度内核 / 行为 / 会话状态）、一次唤醒的完整链路与接线入参、`planDispatch` 六步决策、两档合批窗口公式、`direct`/`ambient` 双桶令牌与打空处置、`deferred`/`resume`/`followup`/`probe` 语义、回合收尾契约、12 项参数、三条运维命令与正反向指标；**调度内核的唯一真源**，改唤醒节奏或收尾判据前先读 | ✅ 现行（B0–B6 口径） |
+| [PRESENCE_MODEL.md](PRESENCE_MODEL.md) | **在场与语感（参与感、拟人感）v4**：social-v2 / AstrBot / 现链路的三种在场模型对比、现状四条硬约束、核心「热度」原语与平台映射表、五个改动（快照全文 / 热度节拍 / 热会话注入 / 表情意图点单 / 引用开关+节奏说明）、**配置修改前后对照总表 + 提示词分层去重表**、成本估算、防 V2 复发清单、P0–P2 批次 | 📝 设计稿 v4（2026-11-25 复核通过），未动代码 |
+| [PRESENCE_SPEC.md](PRESENCE_SPEC.md) | **在场模型实现规格**：热度函数签名与三档覆盖表、`effectivePolicy` 覆盖规则、快照窗口/全文算法、注入条件、表情意图解析四级打分与软权重、引用闸门与 `state/outbound.jsonl`、平台档案与提示词逐段改法、配置默认值、观测口径、测试清单、回滚与决策 D1–D7 | 📝 实施基线（写代码前先读） |
+| [PRESENCE_BASELINE.md](PRESENCE_BASELINE.md) | **在场模型改造前基线**：24 小时实测（回合 508 / 发言回合 63.2% / 每次发言 p50 1 条 / 溢出 826）、与 social-v2 的对照表、P0 的目标值与验收口径 | 📊 2026-11-25 实测，改造前的最后一天 |
+| [PRESENCE_TASKS.md](PRESENCE_TASKS.md) | **在场模型分批任务**：P0-1..P0-5 / P1-1..P1-4 的交付物、退出门槛与验收命令、偏差记录表与分级、进度表、跨批风险与预案 | 📝 执行台账（每批收尾更新） |
 | [MESSAGE_LINK_REWORK.md](MESSAGE_LINK_REWORK.md) | **消息链路重构（设计 v0.3）**：取证与六缺陷、五层架构（Inbox / Dispatcher / Turn / Outbox / Context）、核心与模型边界、约束归属、提示词变量化、核心中性（文本五层归属 + 平台侧 `mechanics.md` / `style.md` 重组）、与 AstrBot 对照、17 条删除清单、指标与批次 | 📝 设计基线；B0–B6 已落地，B7 收尾中 |
 | [MESSAGE_LINK_PROMPT_DIFF.md](MESSAGE_LINK_PROMPT_DIFF.md) | **提示词变更对照**：现状 25 块 10099 字符的来源与字符量、逐块「删 / 改 / 加 / 留」清单、删除项合计约 5307 字符、改写与新增文本全文、变量化表、预算算术、验证方法 | 📝 对照表，随 SPEC 同步 |
 | [MESSAGE_LINK_SPEC.md](MESSAGE_LINK_SPEC.md) | **重构实现基线**：硬约束 C1–C6、10 条不变量、Inbox / Dispatcher / Turn / Outbox 数据形状与接口、时序与收敛规则、提示词块表、平台侧规格、迁移、符号级删除清单、测试与验收口径、现状坐标附录 | 📝 实施基线（写代码前先读） |
@@ -156,6 +160,8 @@
 | 默认行为（平台 `platform.yml` 的 `behavior` 段 / 会话覆盖）现在从哪来 | [PROFILES_MODEL.md](PROFILES_MODEL.md) §3.2、[SESSION_UNIFICATION.md](SESSION_UNIFICATION.md) §5 |
 | 改会话准入、注入预设开关、行为覆盖、人格 | [SESSION_SUBSYSTEM.md](SESSION_SUBSYSTEM.md)、[PERSONA_PROVIDER.md](PERSONA_PROVIDER.md) |
 | 消息回得慢 / 被略过 / 调合批与唤醒预算 | [MESSAGE_PACING.md](MESSAGE_PACING.md)（准入部分见 [ADMISSION_MODEL.md](ADMISSION_MODEL.md)） |
+| 群里像群友而不是客服 / 参与感、拟人感 / 出场形态太单一 | [PRESENCE_MODEL.md](PRESENCE_MODEL.md) |
+| 要动手改在场模型（热度、快照全文、引用开关、表情点单） | [PRESENCE_SPEC.md](PRESENCE_SPEC.md) → [PRESENCE_TASKS.md](PRESENCE_TASKS.md) |
 | 回合什么时候算结束 / 模型怎么表态收尾 / `deferred` 怎么排下一次 | [SESSION_UNIFICATION.md](SESSION_UNIFICATION.md) §13、[MESSAGE_PACING.md](MESSAGE_PACING.md) §8 |
 | 看唤醒 / 投递 / 回合的台账，或对账入站事件流 | [MESSAGE_PACING.md](MESSAGE_PACING.md) §10、`scripts/stat-turnlog.mjs`、`scripts/measure-message-link.mjs`、`scripts/inbox-parity.mjs` |
 | 写 / 改插件 | [PLUGIN_KERNEL.md](PLUGIN_KERNEL.md) |

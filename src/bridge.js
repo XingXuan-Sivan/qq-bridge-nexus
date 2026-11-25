@@ -210,6 +210,7 @@ import { tighterTier } from './scheduling/batching.mjs';
 import { createPacingState, normalizePacingState, takeToken, refundToken, pacingSnapshot } from './scheduling/pacing.mjs';
 import { classifyPendingWake, clearAcknowledgedOverflow, noteOverflow } from './scheduling/cursor.mjs';
 import { resolveSchedulingPolicy, tierOf, semanticWakeReason } from './scheduling/policy.mjs';
+import { heatOf, effectivePolicy } from './scheduling/heat.mjs';
 // 多管理员名单与能力判定（纯函数；owner 独占项不放进 ADMIN_CAPS）。
 import { actorForAddress, addressKey, normalizeAdmins, normalizeOwner } from './admin/admins.mjs';
 // 会话档案目录与「损坏后不覆盖」不变量（SESSION_SUBSYSTEM.md §3），见模块头。
@@ -16055,10 +16056,13 @@ let mediaSweepTimer = null;
     const now = Date.now();
     const policy = schedulingPolicyV2();
     const tier = tierOf(reason);
+    // 热度只影响 ambient 的节拍与额度：热时补桶快、冷时慢；direct 档不受影响。
+    const heat = tier === 'direct' ? null : heatOf(st, { policy, now });
+    const pacingPolicy = heat ? effectivePolicy(policy, heat.tier) : policy;
     let budgetTier = null;
     if (tier !== 'clock') {
-      ensurePacingV2(st, policy);
-      const took = takeToken(st.wakePacing, tier, policy.pacing, now);
+      ensurePacingV2(st, pacingPolicy);
+      const took = takeToken(st.wakePacing, tier, pacingPolicy.pacing, now);
       st.wakePacing = took.state;
       if (took.allowed) {
         budgetTier = tier;
@@ -16105,7 +16109,7 @@ let mediaSweepTimer = null;
     log(`[wake] 唤醒 ${key}（${reason}）`);
     const refundBudget = () => {
       if (!budgetTier) return;
-      st.wakePacing = refundToken(st.wakePacing, budgetTier, policy.pacing, Date.now());
+      st.wakePacing = refundToken(st.wakePacing, budgetTier, pacingPolicy.pacing, Date.now());
       saveSocialV2State();
     };
     try {
@@ -16445,6 +16449,7 @@ let mediaSweepTimer = null;
         lastIncomingAt: Number(st.lastIncomingAt) || 0,
       },
       policy,
+      heat: heatOf(st, { policy, now }),
       inbox: {
         directed: tierOf(merged) === 'direct',
         pending: Array.isArray(st.unread) ? st.unread.length : 0,

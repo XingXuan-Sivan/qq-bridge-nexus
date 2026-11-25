@@ -1,0 +1,131 @@
+// 热度：档位判定、窗口计数、策略覆盖。
+// 纯单元测试，不启动桥接、不读时钟（`now` 显式传入）。
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { heatOf, heatCount, effectivePolicy, DEFAULT_HEAT, HEAT_TIERS } from '../src/scheduling/heat.mjs';
+import { resolveSchedulingPolicy, DEFAULT_POLICY } from '../src/scheduling/policy.mjs';
+import { planDispatch } from '../src/scheduling/dispatcher.mjs';
+
+const NOW = Date.parse('2026-11-25T14:00:00Z');
+const ago = (ms) => NOW - ms;
+
+const msg = (seq, offsetMs) => ({ seq, time: ago(offsetMs) });
+
+test('默认值：3 分钟窗口、5 条算热、每小时上限 4/8/12', () => {
+  assert.deepEqual(HEAT_TIERS, ['idle', 'warm', 'hot']);
+  assert.equal(DEFAULT_HEAT.windowMs, 180000);
+  assert.equal(DEFAULT_HEAT.hotMessages, 5);
+  assert.deepEqual({ ...DEFAULT_HEAT.maxWakesPerHour }, { idle: 4, warm: 8, hot: 12 });
+});
+
+test('窗口计数：只数窗口内、未读与最近消息按 seq 去重', () => {
+  const st = {
+    unread: [msg(1, 10_000), msg(2, 20_000), msg(3, 400_000)],
+    recentMessages: [msg(2, 20_000), msg(4, 30_000)],
+  };
+  assert.equal(heatCount(st, { windowMs: 180000, now: NOW }), 3, 'seq 1/2/4 在窗口内，seq 3 太旧，seq 2 重复只算一次');
+});
+
+test('同样的消息在更长的窗口里算更多条', () => {
+  const st = { unread: [], recentMessages: [msg(1, 10_000), msg(2, 400_000)] };
+  assert.equal(heatCount(st, { windowMs: 60000, now: NOW }), 1);
+  assert.equal(heatCount(st, { windowMs: 600000, now: NOW }), 2);
+});
+
+test('没消息是 idle，有消息没说话是 warm，热闹且刚说过话才是 hot', () => {
+  const quiet = { unread: [], recentMessages: [], pace: {} };
+  assert.equal(heatOf(quiet, { policy: DEFAULT_POLICY, now: NOW }).tier, 'idle');
+
+  const busyNoSpeak = {
+    unread: [1, 2, 3, 4, 5, 6].map((i) => msg(i, i * 1000)),
+    recentMessages: [],
+    pace: {},
+  };
+  const warm = heatOf(busyNoSpeak, { policy: DEFAULT_POLICY, now: NOW });
+  assert.equal(warm.tier, 'warm', '再热闹，没开口过也不该升到 hot');
+  assert.equal(warm.count, 6);
+  assert.equal(warm.spokeRecently, false);
+
+  const busyAndSpeak = { ...busyNoSpeak, pace: { lastSpokeAt: ago(30_000) } };
+  const hot = heatOf(busyAndSpeak, { policy: DEFAULT_POLICY, now: NOW });
+  assert.equal(hot.tier, 'hot');
+  assert.equal(hot.spokeRecently, true);
+});
+
+test('说过话但早已超出窗口，不算刚说过', () => {
+  const st = { unread: [1, 2, 3, 4, 5, 6].map((i) => msg(i, i * 1000)), recentMessages: [], pace: { lastSpokeAt: ago(400_000) } };
+  assert.equal(heatOf(st, { policy: DEFAULT_POLICY, now: NOW }).tier, 'warm');
+});
+
+test('阈值可配：4 条就够热时，5 条当然也算', () => {
+  const policy = resolveSchedulingPolicy({ heat: { hotMessages: 4 } });
+  const st = { unread: [1, 2, 3, 4].map((i) => msg(i, i * 1000)), recentMessages: [], pace: { lastSpokeAt: ago(1000) } };
+  assert.equal(heatOf(st, { policy, now: NOW }).tier, 'hot');
+});
+
+test('策略覆盖：热时 ambient 窗口更短、补桶更快；direct 一概不动', () => {
+  const policy = resolveSchedulingPolicy({});
+  const hot = effectivePolicy(policy, 'hot');
+  assert.equal(hot.batching.ambient.quietMs, 2000);
+  assert.equal(hot.batching.ambient.maxWaitMs, 4000);
+  assert.equal(hot.backlog.quietMs, 20000);
+  assert.equal(hot.pacing.ambient.refillMs, 300000, '12 次/小时 ⇒ 每 5 分钟补 1 个');
+  assert.equal(hot.pacing.ambient.capacity, 3);
+  assert.deepEqual(hot.batching.direct, policy.batching.direct, 'direct 档不随热度变');
+
+  const warm = effectivePolicy(policy, 'warm');
+  assert.equal(warm.batching.ambient.quietMs, policy.batching.ambient.quietMs, 'warm 用默认节拍');
+  assert.equal(warm.pacing.ambient.refillMs, 450000, '8 次/小时');
+
+  const idle = effectivePolicy(policy, 'idle');
+  assert.equal(idle.batching.ambient.quietMs, 8000, '安静群慢一点');
+  assert.equal(idle.pacing.ambient.refillMs, 900000, '4 次/小时');
+});
+
+test('原策略不被就地改写', () => {
+  const policy = resolveSchedulingPolicy({});
+  const before = JSON.stringify(policy);
+  effectivePolicy(policy, 'hot');
+  assert.equal(JSON.stringify(policy), before);
+});
+
+test('每小时上限换算：配 0 表示不限速，退回默认补满速度', () => {
+  const policy = resolveSchedulingPolicy({ heat: { maxWakesPerHour: { hot: 0 } } });
+  const hot = effectivePolicy(policy, 'hot');
+  assert.equal(hot.pacing.ambient.refillMs, policy.pacing.ambient.refillMs);
+});
+
+test('调度吃热度：热档把 ambient 合批窗压到 2 秒，并把档位带回结果', () => {
+  const policy = resolveSchedulingPolicy({});
+  const batch = { firstAt: NOW, prevAt: NOW };
+  const input = {
+    key: 'qq:group:1',
+    now: NOW,
+    state: { busy: false, deferred: null },
+    policy,
+    inbox: { directed: false, pending: 1, batchFrom: 1, batchTo: 1 },
+    batch,
+    heat: { tier: 'hot', count: 6 },
+  };
+  const hot = planDispatch(input);
+  assert.equal(hot.queuedBecause, 'batch');
+  assert.equal(hot.waitMs, 2000, '热档 ambient 安静窗 2 秒');
+  assert.equal(hot.heat.tier, 'hot');
+
+  const warm = planDispatch({ ...input, heat: { tier: 'warm', count: 2 } });
+  assert.equal(warm.waitMs, policy.batching.ambient.quietMs, '温档用默认 4 秒');
+});
+
+test('不传热度时行为与改造前一致', () => {
+  const policy = resolveSchedulingPolicy({});
+  const plan = planDispatch({
+    key: 'qq:group:1',
+    now: NOW,
+    state: { busy: false, deferred: null },
+    policy,
+    inbox: { directed: false, pending: 1, batchFrom: 1, batchTo: 1 },
+    batch: { firstAt: NOW, prevAt: NOW },
+  });
+  assert.equal(plan.waitMs, policy.batching.ambient.quietMs);
+  assert.equal(plan.heat, null);
+});

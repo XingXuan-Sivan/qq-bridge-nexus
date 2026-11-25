@@ -45,6 +45,13 @@ export const DEFAULT_POLICY = Object.freeze({
   backlogEnabled: true,
   backlogWakeAfter: 3,
   backlogQuietMs: 60000,
+  // 热度：同一套规则在安静群与热闹群里换节拍。数值口径见 `src/scheduling/heat.mjs`。
+  heat: {
+    windowMs: 180000,
+    hotMessages: 5,
+    maxWakesPerHour: { idle: 4, warm: 8, hot: 12 },
+    ambientCapacity: 3,
+  },
 });
 
 const toBool = (value, fallback) => (typeof value === 'boolean' ? value : fallback);
@@ -66,7 +73,8 @@ const toInt = (value, fallback, min, max) => {
  *   adaptiveDebounce: boolean,
  *   batching: { direct: {quietMs:number,maxWaitMs:number}, ambient: {quietMs:number,maxWaitMs:number} },
  *   pacing: { direct: {capacity:number,refillMs:number}, ambient: {capacity:number,refillMs:number} },
- *   backlog: { enabled: boolean, wakeAfter: number, quietMs: number }
+ *   backlog: { enabled: boolean, wakeAfter: number, quietMs: number },
+ *   heat: { windowMs:number, hotMessages:number, maxWakesPerHour:{idle:number,warm:number,hot:number}, ambientCapacity:number }
  * }}
  */
 export function resolveSchedulingPolicy(wake = {}, defaults = DEFAULT_POLICY) {
@@ -98,6 +106,16 @@ export function resolveSchedulingPolicy(wake = {}, defaults = DEFAULT_POLICY) {
       enabled: toBool(w.backlogEnabled, d.backlogEnabled),
       wakeAfter: toInt(w.backlogWakeAfter, d.backlogWakeAfter, 1, 1000),
       quietMs: toInt(w.backlogQuietMs, d.backlogQuietMs, 0, 3600000),
+    },
+    heat: {
+      windowMs: toInt(w.heat?.windowMs, d.heat?.windowMs, 1000, 3600000),
+      hotMessages: toInt(w.heat?.hotMessages, d.heat?.hotMessages, 1, 200),
+      maxWakesPerHour: {
+        idle: toInt(w.heat?.maxWakesPerHour?.idle, d.heat?.maxWakesPerHour?.idle, 0, 600),
+        warm: toInt(w.heat?.maxWakesPerHour?.warm, d.heat?.maxWakesPerHour?.warm, 0, 600),
+        hot: toInt(w.heat?.maxWakesPerHour?.hot, d.heat?.maxWakesPerHour?.hot, 0, 600),
+      },
+      ambientCapacity: toInt(w.heat?.ambientCapacity, d.heat?.ambientCapacity, 0, 100),
     },
   };
 }

@@ -11,6 +11,7 @@
 // 调度只回答「现在叫还是等」。两处都判会互相打架，详情见 TASKS 的 DEV-007。
 
 import { batchDelayMs } from './batching.mjs';
+import { effectivePolicy } from './heat.mjs';
 
 export const DISPATCH_ACTIONS = ['wake', 'defer'];
 export const DISPATCH_TIERS = ['direct', 'ambient'];
@@ -34,12 +35,17 @@ const clampMs = (value, fallback = 0) => {
  * @param {object} input.policy 调度策略（`resolveSchedulingPolicy` 的结果）
  * @param {{ directed?: boolean, pending?: number, lastAt?: number, batchFrom?: number, batchTo?: number }} input.inbox
  * @param {{ baseMs?: number, maxWaitMs?: number, firstAt?: number, prevAt?: number, tier?: string, reason?: string }} [input.batch]
- * @returns {{action:'wake'|'defer', tier:'direct'|'ambient', dueAt:number, reason:string, batch:{from:number,to:number,count:number}, queuedBecause?:string, waitMs:number}}
+ * @param {{ tier?: 'idle'|'warm'|'hot', count?: number }|null} [input.heat] 热度（`heatOf` 的结果）；
+ *   给了就按该档位覆盖 ambient 节拍与预算补满速度，没给则用原策略。
+ * @returns {{action:'wake'|'defer', tier:'direct'|'ambient', dueAt:number, reason:string, batch:{from:number,to:number,count:number}, heat:object|null, queuedBecause?:string, waitMs:number}}
  */
 export function planDispatch(input) {
   const now = clampMs(input?.now, Date.now());
   const state = input?.state ?? {};
   const inboxCfg = input?.inbox ?? {};
+  const heat = input?.heat ?? null;
+  // 热度只改节拍不改规则：策略副本在这里生成，调用方拿到的 `policy` 保持原样。
+  const policy = heat?.tier ? effectivePolicy(input?.policy, heat.tier) : input?.policy;
   const directed = inboxCfg.directed === true;
   const tier = directed ? 'direct' : (input?.batch?.tier === 'direct' ? 'direct' : 'ambient');
   const batch = {
@@ -47,7 +53,7 @@ export function planDispatch(input) {
     to: Number(inboxCfg.batchTo ?? 0) || 0,
     count: Math.max(0, Number(inboxCfg.pending ?? Math.max(0, (Number(inboxCfg.batchTo) || 0) - (Number(inboxCfg.batchFrom) || 0))) || 0),
   };
-  const base = { tier, reason: reasonOf({ directed, batchReason: input?.batch?.reason, deferred: state.deferred }), batch };
+  const base = { tier, reason: reasonOf({ directed, batchReason: input?.batch?.reason, deferred: state.deferred }), batch, heat };
 
   if (state.paused === true) {
     return { ...base, action: 'defer', dueAt: now, queuedBecause: 'paused', waitMs: 0 };
@@ -69,7 +75,7 @@ export function planDispatch(input) {
   }
   // 合批窗口：窗口没到就等到窗口末；`firstAt` 是这一批第一条的到达时间，
   // `prevAt` 是上一条，给了就在「上一条之后」重新计时（追加重置窗口）。
-  const windowMs = windowOf({ policy: input?.policy, tier, now, batch: input?.batch });
+  const windowMs = windowOf({ policy, tier, now, batch: input?.batch });
   if (windowMs > 0) {
     return { ...base, action: 'defer', dueAt: now + windowMs, queuedBecause: 'batch', waitMs: windowMs };
   }

@@ -210,7 +210,7 @@ import { tighterTier } from './scheduling/batching.mjs';
 import { createPacingState, normalizePacingState, takeToken, refundToken, pacingSnapshot } from './scheduling/pacing.mjs';
 import { classifyPendingWake, clearAcknowledgedOverflow, noteOverflow } from './scheduling/cursor.mjs';
 import { resolveSchedulingPolicy, tierOf, semanticWakeReason } from './scheduling/policy.mjs';
-import { heatOf, effectivePolicy } from './scheduling/heat.mjs';
+import { heatOf, effectivePolicy, bucketTierOf } from './scheduling/heat.mjs';
 // 多管理员名单与能力判定（纯函数；owner 独占项不放进 ADMIN_CAPS）。
 import { actorForAddress, addressKey, normalizeAdmins, normalizeOwner } from './admin/admins.mjs';
 // 会话档案目录与「损坏后不覆盖」不变量（SESSION_SUBSYSTEM.md §3），见模块头。
@@ -15834,12 +15834,6 @@ let mediaSweepTimer = null;
   const DIRECT_WAKE_REASONS = new Set(['atMention', 'nameMention', 'question', 'poke', 'private', 'speaker', 'ownerRelay']);
 
   /**
-   * clock 档里「自己想开口」的原因：和 backlog 一样由系统发起，按 ambient 桶限额。
-   * 其余 clock（timeout/resume/bootstrap/roleRefresh/admin）是恢复与系统事件，不计入。
-   */
-  const CLOCK_SPEAK_WAKE_REASONS = new Set(['followup', 'idle', 'silenceEnded', 'probe']);
-
-  /**
    * 唤醒原因 → 数据。
    *
    * 提示词里只说「为什么醒了」这一件事，不再为每种原因写一段话术：话术一多，
@@ -16083,7 +16077,7 @@ let mediaSweepTimer = null;
     const now = Date.now();
     const policy = schedulingPolicyV2();
     const tier = tierOf(reason);
-    const bucketTier = tier === 'clock' ? (CLOCK_SPEAK_WAKE_REASONS.has(String(reason)) ? 'ambient' : null) : tier;
+    const bucketTier = bucketTierOf(reason, tier);
     // 热度只影响 ambient 的节拍与额度：热时补桶快、冷时慢；direct 档不受影响。
     const heat = bucketTier === 'direct' ? null : heatOf(st, { policy, now });
     const pacingPolicy = heat ? effectivePolicy(policy, heat.tier) : policy;

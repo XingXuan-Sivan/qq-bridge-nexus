@@ -2,9 +2,10 @@
 // 纯单元测试，不启动桥接、不读时钟（`now` 显式传入）。
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { heatOf, heatCount, effectivePolicy, DEFAULT_HEAT, HEAT_TIERS } from '../src/scheduling/heat.mjs';
+import { heatOf, heatCount, effectivePolicy, bucketTierOf, DEFAULT_HEAT, HEAT_TIERS } from '../src/scheduling/heat.mjs';
 import { resolveSchedulingPolicy, DEFAULT_POLICY } from '../src/scheduling/policy.mjs';
 import { planDispatch } from '../src/scheduling/dispatcher.mjs';
+import { takeToken } from '../src/scheduling/pacing.mjs';
 
 const NOW = Date.parse('2026-11-25T14:00:00Z');
 const ago = (ms) => NOW - ms;
@@ -128,4 +129,36 @@ test('不传热度时行为与改造前一致', () => {
   });
   assert.equal(plan.waitMs, policy.batching.ambient.quietMs);
   assert.equal(plan.heat, null);
+});
+
+test('扣哪个桶：clock 里自己找话说的算 ambient，恢复类不算', () => {
+  // 只按档位记账会把「自己想说」绕过限流：这些必须落 ambient。
+  for (const reason of ['followup', 'idle', 'silenceEnded', 'probe']) {
+    assert.equal(bucketTierOf(reason, 'clock'), 'ambient', `${reason} 应计入 ambient 桶`);
+  }
+  // 恢复与系统事件不能计：拦住 timeout 会让会话停在「到期且没有定时器」的死态。
+  for (const reason of ['timeout', 'resume', 'bootstrap', 'roleRefresh', 'admin', 'scheduled']) {
+    assert.equal(bucketTierOf(reason, 'clock'), null, `${reason} 不该扣桶`);
+  }
+  // 带参数的唤醒按基名判：keyword:ai 属于 keyword，不进 clock 分支。
+  assert.equal(bucketTierOf('keyword:ai', 'ambient'), 'ambient');
+  assert.equal(bucketTierOf('atMention', 'direct'), 'direct');
+  assert.equal(bucketTierOf('atMention', 'clock'), null, 'clock 档里点名不扣桶（它走 direct 档，本就不该出现在这里）');
+  assert.equal(bucketTierOf('backlog', 'ambient'), 'ambient');
+});
+
+test('clock 抢话也会被打空拦截：桶空后不再放行', () => {
+  const policy = resolveSchedulingPolicy({});
+  const pacingPolicy = effectivePolicy(policy, 'hot'); // 12 次/时 ⇒ 5 分钟补一个
+  let bucket = { direct: { tokens: 3, at: NOW }, ambient: { tokens: 1, at: NOW } };
+  const take = (reason, tier, at) => {
+    const target = bucketTierOf(reason, tier);
+    if (!target) return { allowed: true, tokens: Infinity };
+    const took = takeToken(bucket, target, pacingPolicy.pacing, at);
+    bucket = took.state;
+    return took;
+  };
+  assert.equal(take('followup', 'clock', NOW).allowed, true, '还有 1 个额度时放行');
+  assert.equal(take('idle', 'clock', NOW).allowed, false, '额度用完后，clock 抢话同样被挡');
+  assert.equal(take('timeout', 'clock', NOW).allowed, true, 'timeout 不扣桶，永远放行');
 });

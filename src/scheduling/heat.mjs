@@ -12,6 +12,26 @@
 /** 三档，从静到热。 */
 export const HEAT_TIERS = ['idle', 'warm', 'hot'];
 
+/**
+ * clock 档里「自己想开口」的原因：和 backlog 一样由系统发起，按 ambient 桶限额。
+ * 其余 clock（`timeout`/`resume`/`bootstrap`/`roleRefresh`/`admin`）是恢复与系统事件 ——
+ * 被预算拦住的 timeout 会让会话停在「到期且没有定时器」的死态，不能计。
+ */
+export const CLOCK_SPEAK_REASONS = Object.freeze(['followup', 'idle', 'silenceEnded', 'probe']);
+
+/**
+ * 这次唤醒该扣哪个桶：`direct` / `ambient` / `null`（不扣）。
+ *
+ * 单独拎出来是因为它是一处口径而不是一处实现：`clock` 不等于「免费」，
+ * 里面那几种自己找话说的唤醒必须算进 ambient，否则「每小时最多说几次」形同虚设。
+ */
+export function bucketTierOf(reason, tier) {
+  const base = String(reason ?? '').split(':')[0];
+  if (tier === 'clock') return CLOCK_SPEAK_REASONS.includes(base) ? 'ambient' : null;
+  if (tier === 'direct' || tier === 'ambient') return tier;
+  return null;
+}
+
 /** 内核默认：3 分钟窗口里 5 条算热。 */
 export const DEFAULT_HEAT = Object.freeze({
   windowMs: 180000,

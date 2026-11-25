@@ -172,7 +172,7 @@ sticker:
   collectMaxPerHour: 20     # 10 → 20
 ```
 
-`platform.schema.json` 的 `send`/`sticker` 段同步加这三个键（`allowQuote: boolean`、`injectList: boolean`、两个收藏闸门已有）。
+表情字段没有 schema 枚举（`behavior.schema.json` 只列 wake/pacing/suppress/delivery/deferred，`platform.schema.json` 的 `behavior` 是开放对象），所以新增键只落在平台档案与内核默认值上，由 `normalizeBehavior` 的白名单收敛（见偏差 D-004）。
 
 ### 3.2 `profiles/platforms/qq/style.md`
 

@@ -1,4 +1,4 @@
-version: 1
+﻿version: 1
 id: qq
 label: QQ
 tools: tools.yml
@@ -58,11 +58,12 @@ behavior:
     enabled: true
     maxListCount: 100
     includeInPrompt: true
+    injectList: false
     promptMaxStickers: 8
     maxBytes: 10485760
     collectEnabled: true
-    collectMaxPerMinute: 2
-    collectMaxPerHour: 10
+    collectMaxPerMinute: 4
+    collectMaxPerHour: 20
     collectMaxRemarkChars: 20
   send:
     burstEnabled: true

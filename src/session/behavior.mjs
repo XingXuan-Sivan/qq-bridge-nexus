@@ -63,11 +63,12 @@ export const DEFAULT_BEHAVIOR = deepFreeze({
     merge: false,
     forwardFinal: false,
   },
-  // 表情包：开关、列表上限、是否进提示词、收藏频率与单张体积上限。
+  // 表情包：开关、列表上限、是否进提示词（进去时随机抽几张）、收藏频率与单张体积上限。
   sticker: {
     enabled: false,
     maxListCount: 100,
     includeInPrompt: false,
+    injectList: false,
     promptMaxStickers: 8,
     maxBytes: 10 * 1024 * 1024,
     collectEnabled: false,
@@ -127,6 +128,7 @@ const FIELD_TYPES = Object.freeze({
   'sticker.enabled': 'boolean',
   'sticker.maxListCount': 'count',
   'sticker.includeInPrompt': 'boolean',
+  'sticker.injectList': 'boolean',
   'sticker.promptMaxStickers': 'count',
   'sticker.maxBytes': 'bytes',
   'sticker.collectEnabled': 'boolean',
@@ -376,7 +378,8 @@ const FIELD_LABELS = Object.freeze({
   'sticker.enabled': { label: '允许发表情包', hint: '关掉就只发文字。' },
   'sticker.maxListCount': { label: '表情列表最多给多少个', hint: '超过就截断。' },
   'sticker.includeInPrompt': { label: '把表情清单放进提示词', hint: '关掉就等模型自己想用。' },
-  'sticker.promptMaxStickers': { label: '提示词里最多列几张', hint: '' },
+  'sticker.injectList': { label: '随机给几张表情清单', hint: '打开时每次随机抽下面几张（不是固定那几张）。' },
+  'sticker.promptMaxStickers': { label: '打开时随机给几张', hint: '按备注随机抽，不按使用次数排序。' },
   'sticker.maxBytes': { label: '单张表情的体积上限', hint: '字节；超过的不收。' },
   'sticker.collectEnabled': { label: '允许自动收藏别人的表情', hint: '' },
   'sticker.collectMaxPerMinute': { label: '每分钟最多收藏几张', hint: '' },

@@ -19,9 +19,9 @@
 | P0-2 | 快照窗口与后 N 条全文 | — | 待做 |
 | P0-3 | 投递口接入热度 | P0-1 | 已完成 |
 | P0-4 | 提示词三条 | — | 已完成 |
-| P0-5 | 观测与验收 | P0-1..P0-4 | 待做 |
+| P0-5 | 观测与验收 | P0-1..P0-4 | 已完成 |
 | P1-1 | 热会话注入 ambient | P0-3 | 已完成 |
-| P1-2 | 表情随机注入 + 意图点单 | — | 待做 |
+| P1-2 | 表情随机注入 + 意图点单 | — | 已完成 |
 | P1-3 | 引用开关与节奏 | P0-4 | 待做 |
 | P1-4 | 文档收尾与门禁 | P1-1..P1-3 | 待做 |
 
@@ -80,11 +80,11 @@
 
 ### P1-2 表情：随机注入 + 意图点单
 
-- [ ] `src/sticker-lib.js`：`buildStickerContext(entries, {max, rng})` 随机抽（有备注优先、删用量标注）；新增 `resolveStickerIntent`（四级打分 + 软权重抽签）；别名写入上限 5（§2.7）
-- [ ] `src/bridge.js` `prepareStickerV2`：`findSticker ?? resolveStickerIntent`，未命中给明确错误（§2.8）
-- [ ] `profiles/platforms/qq/platform.yml` + `platform.schema.json`：`sticker.injectList:false`、收藏闸门 4/分 20/时
-- [ ] `style.md` 加表情节奏与收藏各一句（§3.2）
-- [ ] `scripts/test-stickers.mjs`（改）：随机注入、四级打分、别名上限、未命中文案
+- [x] `src/sticker-lib.js`：`buildStickerContext(entries, {max, rng})` 随机抽（有备注优先、删用量标注）；新增 `resolveStickerIntent`（四级打分 + 软权重抽签）；别名写入上限 5（§2.7）
+- [x] `src/bridge.js` `prepareStickerV2`：`findSticker ?? resolveStickerIntent`，未命中给明确错误（§2.8）
+- [x] `profiles/platforms/qq/platform.yml` + 内核默认值：`sticker.injectList:false`、收藏闸门 4/分 20/时（表情字段本来就没有 schema 枚举，见偏差 D-004）
+- [x] `style.md` 加表情节奏与收藏各一句（§3.2）
+- [x] `scripts/test-stickers.mjs`（改）：随机注入、四级打分、别名上限、未命中文案
 
 **退出**：表情测试全绿；24 小时内出现 ≥1 次表情且单张占比 ≤50%；收藏 ≥2 张/天。
 
@@ -112,6 +112,7 @@
 |---|---|---|---|---|---|---|---|---|
 | D-001 | P0-1 | §2.2 `effectivePolicy` 与解析同文件 | 写在 `policy.mjs` | 写在 `heat.mjs` | `policy.mjs` 是「声明 → 策略对象」的纯解析，不该知道热度；反向依赖会让策略层带上业务语义 | 无：调用方只 import 名字，签名一致 | 规格 §2.2 与任务勾选项已按实况改写 | 已记录（P2） |
 | D-002 | P0-5 | §2.5 只有 direct/ambient 两桶 | clock 全部不耗预算 | clock 中 followup/idle/silenceEnded/probe 按 ambient 桶计 | 实测 2 小时 41 次非 direct 投递里 17 次是 clock，不纳入则「≤12 次/时」形同虚设 | 无：仍是同一个桶，只是记账口径扩大 | MESSAGE_PACING §6.3 与 SPEC §2.2 已改 | 已记录（P1） |
+| D-004 | P1-2 | §3.1 同步 `platform.schema.json` | 在 schema 里加三键 | 只改 `platform.yml` 与内核默认值 | `behavior.schema.json` 没有枚举 sticker/send 段，`platform.schema.json` 的 behavior 也是开放对象，补键无处可补 | 无：`normalizeBehavior` 仍按白名单收敛 | SPEC §3.1 的 schema 半句已删 | 已记录（P2） |
 
 分级：`P0` 影响正确性（必须修）· `P1` 影响体验（当批修）· `P2` 可延后（登记即可，不得口头带过）。
 
@@ -123,9 +124,9 @@
 | P0-2 | 已完成 | 详见 §2 P0-2 | 窗口 20 + 末尾 6 条全文，控制台与端点同步 |
 | P0-3 | 已完成 | 详见 §2 P0-3 | 投递口按热度算预算与冷却下限；台账记 `heat`；自检脚本打印热度分布 |
 | P0-4 | 已完成 | 详见 §2 P0-4 | 分条固定一句、引用节奏迁到语感层、删 `[SILENT]` 行、金标与出厂副本同步 |
-| P0-5 | 待做 | — | — |
-| P1-1 | 待做 | — | — |
-| P1-2 | 待做 | — | — |
+| P0-5 | 已完成 | `cfd0a25`、`a34eef8` | 投递按桶限流（clock 抢话也计入），自检增两条判据 |
+| P1-1 | 已完成 | `4902894` | 热会话回合内注入 ambient（`shouldInjectAmbient`） |
+| P1-2 | 已完成 | 见本批提交 | 清单默认不注入、打开时随机抽 8；按意思点名 + 别名 |
 | P1-3 | 待做 | — | — |
 | P1-4 | 待做 | — | — |
 

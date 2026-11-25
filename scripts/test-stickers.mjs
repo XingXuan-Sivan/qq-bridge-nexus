@@ -12,6 +12,8 @@ import {
   formatStickerList,
   buildStickerContext,
   buildStickerStrategyHint,
+  resolveStickerIntent,
+  rememberStickerAlias,
   applyStickerNote,
   markStickerUsed
 } from '../src/sticker-lib.js';
@@ -71,10 +73,56 @@ console.log('## sticker-lib 纯函数');
   ok(q.matched === 1 && q.stickers[0].id === 'b', 'formatStickerList 按备注搜索');
   const q2 = formatStickerList(list, '无语', 10);
   ok(q2.matched === 1 && q2.stickers[0].id === 'c', 'formatStickerList 按本地笔记搜索');
-  const ctx = buildStickerContext(list, 8);
+  const ctx = buildStickerContext(list, { max: 8 });
   ok(ctx.includes('笑死') && ctx.includes('生气'), 'buildStickerContext 包含备注');
+  ok(!ctx.includes('用过'), '表情清单不再标使用次数');
   const hint = buildStickerStrategyHint();
   ok(hint.includes('say（op=send）') && hint.includes('reactions:["sticker:'), '策略提示包含发送表情的调用方式');
+}
+
+// 随机抽签：同一份库连续抽两次，不该永远是同一批（也不能把没备注的挤掉有备注的）。
+{
+  const many = Array.from({ length: 12 }, (_, i) => normalizeStickerEntry({
+    emoji_id: `s${i}`, resId: `s${i}`, url: `https://x/s${i}`, desc: `表情${i}`
+  }));
+  const seen = new Set();
+  for (let round = 0; round < 6; round += 1) {
+    const ctx = buildStickerContext(many, { max: 3 });
+    for (const line of ctx.split('\n').filter((l) => l.startsWith('- '))) seen.add(line);
+  }
+  ok(seen.size > 3, '多次抽取会换不同的表情（不是固定前几张）');
+  const unlabeled = [normalizeStickerEntry({ emoji_id: 'u1', resId: 'u1', url: 'https://x/u1' })];
+  const withLabel = [normalizeStickerEntry({ emoji_id: 'l1', resId: 'l1', url: 'https://x/l1', desc: '吃瓜' })];
+  const mixed = buildStickerContext([...unlabeled, ...withLabel], { max: 1, rng: () => 0.99 });
+  ok(mixed.includes('吃瓜'), '有备注的优先（不够时才用没备注的补位）');
+}
+
+// 按「意思」点名：完全相等 / 包含 / 模糊 / 标签 / 一个都对不上。
+{
+  const pool = [
+    normalizeStickerEntry({ emoji_id: 'a', resId: 'a', url: 'https://x/a', desc: '吃瓜', useCount: 9 }),
+    normalizeStickerEntry({ emoji_id: 'b', resId: 'b', url: 'https://x/b', desc: '笑死' }),
+    normalizeStickerEntry({ emoji_id: 'c', resId: 'c', url: 'https://x/c', desc: '无语', tags: ['阴阳怪气'] })
+  ];
+  ok(resolveStickerIntent(pool, '吃瓜')?.entry.id === 'a', '意图：备注完全相等');
+  ok(resolveStickerIntent(pool, '吃瓜看戏')?.entry.id === 'a', '意图：包含匹配');
+  ok(resolveStickerIntent(pool, '笑死了')?.entry.id === 'b', '意图：模糊匹配（二元组）');
+  ok(resolveStickerIntent(pool, '来张阴阳怪气的')?.entry.id === 'c', '意图：命中标签');
+  ok(resolveStickerIntent(pool, '完全没关系的一句话') === null, '意图：对不上时返回 null（不随机）');
+  // 多个候选时，使用次数多的仍可能被选到，但不是必然。
+  const twin = [
+    normalizeStickerEntry({ emoji_id: 'x1', resId: 'x1', url: 'https://x/x1', desc: '吃瓜', useCount: 50 }),
+    normalizeStickerEntry({ emoji_id: 'x2', resId: 'x2', url: 'https://x/x2', desc: '吃瓜', useCount: 0 })
+  ];
+  const picked = new Set();
+  for (let round = 0; round < 20; round += 1) picked.add(resolveStickerIntent(twin, '吃瓜')?.entry.id);
+  ok(picked.size === 2, '同分候选按软权重抽签，不会永远同一张');
+  const entry = normalizeStickerEntry({ emoji_id: 'z', resId: 'z', url: 'https://x/z', desc: '吃瓜' });
+  rememberStickerAlias(entry, '吃瓜看戏');
+  rememberStickerAlias(entry, '吃瓜看戏');
+  ok(entry.aliases.length === 1 && entry.aliases[0] === '吃瓜看戏', '别名去重写入');
+  for (let i = 0; i < 8; i += 1) rememberStickerAlias(entry, `说法${i}`);
+  ok(entry.aliases.length === 5, '别名最多留 5 个');
 }
 
 {
@@ -89,16 +137,14 @@ console.log('## sticker-lib 纯函数');
 
 console.log('## 配置面');
 {
-  // 工具开关与表情行为各归其位：工具开关在 bridge 的默认表（config.json 只写覆盖项），
-  // 表情能力在平台行为（behavior.sticker），不再读 socialV2.sticker。
+  // 表情能力整体在平台行为（behavior.sticker）；工具面早就不按单个表情工具开关切了。
   const bridge = fs.readFileSync(path.join(ROOT, 'src', 'bridge.js'), 'utf8');
-  const toolsBlock = bridge.slice(bridge.indexOf('cfg.socialV2.tools = {'), bridge.indexOf('...(cfg.socialV2.tools ?? {})'));
-  for (const [name, expect] of [['listStickers', true], ['getStickerImage', true], ['sendSticker', true], ['stickerNote', true], ['setStickerRemark', false]]) {
-    ok(new RegExp(`\\b${name}: ${expect}\\b`).test(toolsBlock), `默认工具开关 ${name}=${expect}`);
-  }
+  ok(!/listStickers:\s*(true|false)/.test(bridge), '旧的单工具开关已不在 bridge 默认表里');
   const read = readPlatformBehavior({ root: path.join(ROOT, 'profiles', 'platforms'), id: 'qq' });
   ok(read.behavior.sticker.enabled === true, '平台行为 sticker.enabled=true（默认开启）');
+  ok(read.behavior.sticker.injectList === false, '平台行为 injectList 默认关（打开时随机给几张）');
   ok(!('sendCaptionMaxChars' in read.behavior.sticker), '平台行为 sticker 不再包含 sendCaptionMaxChars');
+  ok(read.behavior.sticker.collectMaxPerMinute === 4 && read.behavior.sticker.collectMaxPerHour === 20, '收藏闸门放宽到 4/分、20/时');
 }
 
 console.log('## 表情单气泡约束');

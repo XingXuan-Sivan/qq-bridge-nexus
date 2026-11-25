@@ -1,4 +1,4 @@
-﻿// QQ ↔ DeepSeek Harness 桥接主程序。
+// QQ ↔ DeepSeek Harness 桥接主程序。
 //
 // 链路：
 //   QQ 消息 → SnowLuma (OneBot v11 WS) → 本进程 → DSH Web API session.prompt
@@ -3071,8 +3071,18 @@ let mediaSweepTimer = null;
   async function prepareStickerV2(key, stickerRef, options = {}) {
     // 发送前强制同步一次，确保“刚新增的表情能立即用、刚删除的表情不会继续发”。
     const synced = await syncStickerLibrary(true);
-    const entry = findSticker(synced?.entries ?? stickerEntries, stickerRef);
-    if (!entry) throw new Error(`找不到表情 ${stickerRef}，请先用 act（op=list_stickers） 获取有效 id`);
+    const pool = synced?.entries ?? stickerEntries;
+    const exact = findSticker(pool, stickerRef);
+    const intentHit = exact ? null : resolveStickerIntent(pool, stickerRef);
+    const entry = exact ?? intentHit?.entry;
+    if (!entry) {
+      throw new Error(`没有「${stickerRef}」这个意思的表情；先用 act（op=list_stickers） 搜一下，或换个说法（也可以直接给表情 id）`);
+    }
+    // 用「意思」点名成功时记下这个说法：下次同一个说法不必再猜。
+    if (intentHit) {
+      rememberStickerAlias(stickerEntries.find((e) => e?.id === entry.id) ?? entry, stickerRef);
+      saveStickerStoreSafe();
+    }
     const url = entry.url;
     if (!url) throw new Error(`表情 ${entry.id} 没有可发送的图片地址`);
     const segments = [];
@@ -4923,12 +4933,13 @@ let mediaSweepTimer = null;
     st.deferredWake = null;
   }
 
-  /** 完整的表情块（与唤醒提示里原来那段一致；关掉表情体系或不附带时为空）。 */
+  /** 完整的表情块（与唤醒提示里原来那段一致；关掉表情体系、关掉清单或不附带时为空）。 */
   function stickerBlockTextV2(key) {
     const sticker = behaviorOf(key).sticker;
-    return sticker.enabled && sticker.includeInPrompt
-      ? `${buildStickerStrategyHint()}\n${buildStickerContext(stickerEntries, sticker.promptMaxStickers)}`
+    const list = sticker.enabled && sticker.includeInPrompt && sticker.injectList !== false
+      ? buildStickerContext(stickerEntries, { max: sticker.promptMaxStickers })
       : '';
+    return list ? `${buildStickerStrategyHint()}\n${list}` : '';
   }
   function slangBlockText(key) {
     const mode = behaviorOf(key).delivery.slang;
@@ -9223,7 +9234,9 @@ let mediaSweepTimer = null;
             stickers: {
               enabled: stickerPolicy.enabled,
               total: stickerEntries.length,
-              context: stickerPolicy.includeInPrompt ? buildStickerContext(stickerEntries, stickerPolicy.promptMaxStickers) : '',
+              context: stickerPolicy.includeInPrompt && stickerPolicy.injectList !== false
+                ? buildStickerContext(stickerEntries, { max: stickerPolicy.promptMaxStickers })
+                : '',
               strategy: stickerPolicy.includeInPrompt ? buildStickerStrategyHint() : ''
             },
             // 语音库摘要：让 AI 一开始就知道有哪些语音可发（真发之前用 say（op=list_voices） 看详情）。

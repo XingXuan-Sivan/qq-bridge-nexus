@@ -18,9 +18,11 @@ function seedSocial(bridge) {
   bridge.localMemory.add({ key: KEY, category: 'rule', content: '不要在群里提工作' });
 }
 
-async function capture(config) {
+async function capture(config, behavior = {}, files = {}) {
   const bridge = await bridgeHarness({
     config: { socialV2: { enabled: true }, ...config },
+    behavior,
+    files,
     savedState: { sessions: {}, socialV2: { conversations: {} } },
   });
   try {
@@ -64,12 +66,18 @@ test('memory：local-digest 可关、注入上限可配', async () => {
 
 });
 
-test('core-stickers：配置可单独关闭该块，关掉后不再出现表情策略段', async () => {
+test('core-stickers：默认不给表情清单；打开后给清单，也能单独关掉该块', async () => {
   const marker = '【表情包策略：像真人一样用，不刷屏】';
-  const enabled = await capture({});
-  assert.ok(enabled.includes(marker), '默认应包含表情策略段');
+  const stickers = [{ id: 'st1', resId: 'st1', url: 'https://public.invalid/a.png', md5: 'st1', desc: '开心小猫', tags: ['开心'] }];
+  const files = { 'state/stickers.json': stickers };
+  const byDefault = await capture({}, {}, files);
+  assert.ok(!byDefault.includes(marker), '默认（injectList=false）不注入表情清单');
 
-  const disabled = await capture({ promptBlocks: { 'core-stickers': { enabled: false } } });
+  const enabled = await capture({}, { sticker: { injectList: true } }, files);
+  assert.ok(enabled.includes(marker), '打开 injectList 后应包含表情策略段');
+  assert.ok(enabled.includes('开心小猫'), '打开后清单里有备注');
+
+  const disabled = await capture({ promptBlocks: { 'core-stickers': { enabled: false } } }, { sticker: { injectList: true } }, files);
   assert.ok(!disabled.includes(marker), '关掉后不应再出现表情策略段');
   assert.match(disabled, /【进行中的话题】/, '关掉表情块不应影响记忆段');
   assert.ok(disabled.length < enabled.length, '关掉一块后 prompt 应变短');

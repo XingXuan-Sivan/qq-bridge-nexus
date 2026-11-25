@@ -79,7 +79,7 @@ test('① 模块', () => {
 
 test('② 端到端：完整 → 一行 → 改了重新完整；引导总完整；群规则每次都在', async () => {
   const stickers = [{ id: 'st1', resId: 'st1', url: 'https://public.invalid/a.png', md5: 'st1', desc: '开心小猫', localNote: '', tags: ['开心'], usage: '' }];
-  const h = await bridgeHarness({ files: { 'state/stickers.json': stickers }, config: { socialV2: { sticker: { enabled: true, syncTtlMs: 3600000 } } } });
+  const h = await bridgeHarness({ files: { 'state/stickers.json': stickers }, config: { socialV2: { sticker: { enabled: true, syncTtlMs: 3600000 } } }, behavior: { sticker: { injectList: true } } });
   try {
     h.setMode('reserved2');
     const sid = await h.ensureSession(GROUP);

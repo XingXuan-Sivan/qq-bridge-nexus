@@ -38,9 +38,9 @@
 
 ### P0-2 快照窗口与后 N 条全文
 
-- [ ] `src/bridge.js`：`wakeInjectSettings()` 的 `wakeMessageLimit` 兜底 12→20；`WAKE_INJECT_BOUNDS` 增 `fullTextMessages:[0,20]`（§2.6）
-- [ ] `buildWakeSnapshotV2`：`tryAdd(field, msg, brief)` 三参；`unread` 的最后 `fullTextMessages` 条走 `compactModelMessage`，更早走 `brief`；`recent` 一律摘要；`packet.brief` 语义改为「含摘要行」
-- [ ] `scripts/test-inbox-snapshot.mjs`（有则改、无则建）：20 条窗口、后 6 条全文、`wakeMaxChars` 截断优先级（未读 > 最近 > 摘要）
+- [x] `src/bridge.js`：`wakeInjectSettings()` 的 `wakeMessageLimit` 兜底 12→20；`WAKE_INJECT_BOUNDS` 增 `fullTextMessages:[0,20]`（§2.6）
+- [x] `buildWakeSnapshotV2`：`tryAdd(field, msg, brief)` 三参；`unread` 的最后 `fullTextMessages` 条走 `compactModelMessage`，更早走 `brief`；`recent` 一律摘要；`packet.brief` 语义改为「含摘要行」
+- [x] `scripts/test-inbox-snapshot.mjs`（有则改、无则建）：20 条窗口、后 6 条全文、`wakeMaxChars` 截断优先级（未读 > 最近 > 摘要）
 
 **退出**：快照测试全绿；真实唤醒里 `prompt-budget.jsonl` 的 `core-wake-snapshot` 字数上升 ≤ 900。
 

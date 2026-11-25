@@ -372,31 +372,36 @@ await test('接线：挤出缓冲的消息折成摘要进快照，模型至少�
   } finally { await h.close(); }
 });
 
-await test('接线：环境唤醒只给一行摘要，有人直接找你才给全文', async () => {
-  // 标记放在 60 字之后：环境唤醒的摘要必须截掉它，直接唤醒必须留着。
-  const long = `开头只有一句。${'细节'.repeat(30)}结尾标记只应出现在全文里。`;
-  // 一次投递就开一个回合，所以两次唤醒各用一个 harness（第二个会因「会话在跑」被暂存）。
+await test('接线：环境唤醒给最近几条全文，更早的只给一行；直接唤醒全给', async () => {
+  // 每条都超过 60 字：摘要会截掉尾巴上的标记，全文会留着。
+  const body = (i) => `第${i}条开头。${'细节'.repeat(30)}标记${i}尾巴。`;
+  const seed = (st) => {
+    for (let i = 1; i <= 8; i += 1) {
+      st.unread.push({ seq: 100 + i, time: Date.now() + i, userId: '9', sender: '群友甲', text: body(i), kind: 'message' });
+    }
+  };
   const ambientH = await bridgeHarness({ behavior: QUIET, config: QUIET_CONFIG });
   try {
     ambientH.setMode('reserved2');
     const st = ambientH.getSocialV2State('qq:group:456');
     st.bootstrapSent = true;
-    st.unread.push({ seq: 21, time: Date.now(), userId: '9', sender: '群友甲', text: long, kind: 'message' });
+    seed(st);
     await ambientH.sendWakePromptV2('qq:group:456', 'backlog');
     const ambient = ambientH.calls.prompts[0].content.map((c) => String(c?.text ?? '')).join('\n');
-    assert.match(ambient, /本轮是环境唤醒/, '环境唤醒要说明这是摘要');
-    assert.ok(!ambient.includes('结尾标记只应出现在全文里'), '环境唤醒不该把整段正文塞进快照');
+    assert.match(ambient, /较早的消息只给开头一行/, '有摘要行时必须说明');
+    assert.ok(!ambient.includes('标记1尾巴'), '最早那条只该给开头一行');
+    assert.ok(ambient.includes('标记8尾巴'), '最后一条必须给全文，否则等于没听见');
   } finally { await ambientH.close(); }
   const directH = await bridgeHarness({ behavior: QUIET, config: QUIET_CONFIG });
   try {
     directH.setMode('reserved2');
     const st = directH.getSocialV2State('qq:group:456');
     st.bootstrapSent = true;
-    st.unread.push({ seq: 22, time: Date.now(), userId: '9', sender: '群友甲', text: long, kind: 'message' });
+    seed(st);
     await directH.sendWakePromptV2('qq:group:456', 'atMention');
     const direct = directH.calls.prompts[0].content.map((c) => String(c?.text ?? '')).join('\n');
-    assert.ok(direct.includes('结尾标记只应出现在全文里'), '有人直接找你时必须给全文');
-    assert.ok(!direct.includes('本轮是环境唤醒'), '直接唤醒不该有摘要提示');
+    assert.ok(direct.includes('标记1尾巴'), '有人直接找你时，窗口内全部给全文');
+    assert.ok(!direct.includes('较早的消息只给开头一行'), '全是全文时不该有摘要提示');
   } finally { await directH.close(); }
 });
 

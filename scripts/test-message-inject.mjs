@@ -10,7 +10,7 @@ import { bridgeHarness } from './audit-bridge-harness.mjs';
 
 const GROUP = 'qq:group:456';
 const CONSOLE = { 'x-console-token': 'fixture-console-token' };
-const DEFAULTS = { wakeMessageLimit: 12, wakeRecentLimit: 4, wakeMaxChars: 6000, inlineWakeMessages: true };
+const DEFAULTS = { wakeMessageLimit: 20, wakeRecentLimit: 4, fullTextMessages: 6, wakeMaxChars: 6000, inlineWakeMessages: true };
 
 function call(port, pathname, { method = 'GET', headers = {}, body } = {}) {
   return new Promise((resolve, reject) => {
@@ -47,6 +47,8 @@ test('① 消息注入端点：默认值、越界拒绝、保存后立即生效'
       { ...DEFAULTS, wakeMessageLimit: 101 },
       { ...DEFAULTS, wakeMessageLimit: -1 },
       { ...DEFAULTS, wakeRecentLimit: 21 },
+      { ...DEFAULTS, fullTextMessages: 21 },
+      { ...DEFAULTS, fullTextMessages: -1 },
       { ...DEFAULTS, wakeMaxChars: 100 },
       { ...DEFAULTS, wakeMaxChars: 20001 },
     ]) {
@@ -58,9 +60,12 @@ test('① 消息注入端点：默认值、越界拒绝、保存后立即生效'
 
     const saved = await call(port, '/api/config/message-inject', { method: 'POST', body: { wakeMessageLimit: 0, wakeRecentLimit: 0, wakeMaxChars: 1200, inlineWakeMessages: false } });
     assert.equal(saved.status, 200, saved.body);
-    assert.deepEqual(saved.json.inject, { wakeMessageLimit: 0, wakeRecentLimit: 0, wakeMaxChars: 1200, inlineWakeMessages: false });
+    assert.deepEqual(saved.json.inject, { wakeMessageLimit: 0, wakeRecentLimit: 0, fullTextMessages: 6, wakeMaxChars: 1200, inlineWakeMessages: false }, '没带 fullTextMessages 的旧表单要保留现值');
     assert.deepEqual(h.cfg.socialV2.context.wakeMessageLimit, 0, '本进程配置同步更新');
     assert.equal((await call(port, '/api/config/message-inject')).json.inject.wakeMaxChars, 1200, '再读是保存后的值');
+
+    const withFull = await call(port, '/api/config/message-inject', { method: 'POST', body: { wakeMessageLimit: 20, wakeRecentLimit: 4, fullTextMessages: 3, wakeMaxChars: 6000, inlineWakeMessages: true } });
+    assert.equal(withFull.json.inject.fullTextMessages, 3, '显式提交时按提交值生效');
   });
 });
 

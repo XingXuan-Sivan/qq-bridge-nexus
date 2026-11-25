@@ -16,6 +16,14 @@ const FIELDS = [
   },
   {
     type: 'number',
+    name: 'fullTextMessages',
+    label: '其中末尾给全文的条数',
+    min: 0,
+    max: 20,
+    hint: '越靠近现在的消息越该看全：这一段给完整正文，更早的只给一行开头。',
+  },
+  {
+    type: 'number',
     name: 'wakeRecentLimit',
     label: '顺带的近期条数',
     min: 0,
@@ -69,6 +77,7 @@ export const messageInjectSection = {
   read: () => ({
     wakeMessageLimit: numberValue('wakeMessageLimit'),
     wakeRecentLimit: numberValue('wakeRecentLimit'),
+    fullTextMessages: numberValue('fullTextMessages'),
     wakeMaxChars: numberValue('wakeMaxChars'),
     inlineWakeMessages: getSwitch(document.getElementById('inlineWakeMessages')) === true,
   }),

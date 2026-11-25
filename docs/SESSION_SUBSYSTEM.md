@@ -604,6 +604,6 @@ key 不符合目录字符集时：迁移**中止并列出全部非法 key**，�
 - **判据只有一句话**：`selfIdentityTextV2()` 的身份块写明「消息里的 who 标身份，owner 才是主人；groupRank 是群内角色，两者独立。」，快照脚注里的旧字段说明已删除；身份判断不再依赖字段名里出现 "owner"。
 - **owner 判定按地址**：`isOwnerAuthor()` 改为走 `actorForAddress()`；`src/admin/admins.mjs` 里空账号统一按「本进程当前账号」解析（`||` 而非 `??`），`owner.account` 留空不再让主人掉成普通用户。
 - **人物块带标注**：`renderPeopleBlock()` 接收 `whoOf`，群聊里给 owner/admin 的人物行标「主人」「管理员」，私聊不标；`core-people` 不再依赖已废弃的 `ownerQQ`。
-- **消息注入可配**：`GET|POST /api/config/message-inject` 管 `socialV2.context` 的 `wakeMessageLimit`（0–100，0 表示不内联正文只报水位）/`wakeRecentLimit`（0–20）/`wakeMaxChars`（500–20000）/`inlineWakeMessages`，控制台「全局配置 → 扩展功能 → 消息注入」。
+- **消息注入可配**：`GET|POST /api/config/message-inject` 管 `socialV2.context` 的 `wakeMessageLimit`（0–100，默认 20，0 表示不内联正文只报水位）/`fullTextMessages`（0–20，默认 6，末尾这几条给全文、更早的只给一行开头）/`wakeRecentLimit`（0–20）/`wakeMaxChars`（500–20000）/`inlineWakeMessages`，控制台「全局配置 → 扩展功能 → 消息注入」。
 
 

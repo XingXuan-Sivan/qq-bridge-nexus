@@ -1366,8 +1366,9 @@ function loadConfig() {
         recentLimit: 100,
         unreadLimit: 30,
         inlineWakeMessages: true,
-        wakeMessageLimit: 12,
+        wakeMessageLimit: 20,
         wakeRecentLimit: 4,
+        fullTextMessages: 6,
         wakeMaxChars: 6000
       },
       // 操作者在控制台为单个会话预写的「初始提示词」的字数上限（只在首次唤醒时注入一次）。
@@ -2090,6 +2091,8 @@ let bridgeCfg = null;
 const WAKE_INJECT_BOUNDS = {
   wakeMessageLimit: [0, 100],
   wakeRecentLimit: [0, 20],
+  // 最后几条给全文：0 表示全部只给摘要（旧行为），上限不超过窗口本身。
+  fullTextMessages: [0, 20],
   wakeMaxChars: [500, 20000],
 };
 // 入站连接的停止函数（C3：`main()` 里赋值）。放在模块级是因为 `finishExit()` /
@@ -8933,10 +8936,13 @@ let mediaSweepTimer = null;
           };
           let inject;
           try {
+            const current = wakeInjectSettings();
             inject = {
               wakeMessageLimit: readInt('wakeMessageLimit'),
               wakeRecentLimit: readInt('wakeRecentLimit'),
               wakeMaxChars: readInt('wakeMaxChars'),
+              // 新字段：老控制台提交时不带这个键，保持现值而不是回退默认。
+              fullTextMessages: body.fullTextMessages === undefined ? current.fullTextMessages : readInt('fullTextMessages'),
               inlineWakeMessages: body.inlineWakeMessages !== false,
             };
           } catch (error) {
@@ -8948,7 +8954,7 @@ let mediaSweepTimer = null;
           file.socialV2 = { ...(file.socialV2 ?? {}), context: { ...(file.socialV2?.context ?? {}), ...inject } };
           atomicWriteJson(configFile, file);
           cfg.socialV2 = { ...(cfg.socialV2 ?? {}), context: { ...(cfg.socialV2?.context ?? {}), ...inject } };
-          log(`控制台：消息注入已更新（${inject.wakeMessageLimit} 条 / 近期 ${inject.wakeRecentLimit} / ${inject.wakeMaxChars} 字 / 内联${inject.inlineWakeMessages ? '开' : '关'}）`);
+          log(`控制台：消息注入已更新（${inject.wakeMessageLimit} 条 / 全文 ${inject.fullTextMessages} 条 / 近期 ${inject.wakeRecentLimit} / ${inject.wakeMaxChars} 字 / 内联${inject.inlineWakeMessages ? '开' : '关'}）`);
           sendJson({ ok: true, inject });
           return;
         }
@@ -15551,8 +15557,11 @@ let mediaSweepTimer = null;
       return Number.isFinite(n) ? n : fallback;
     };
     return {
-      wakeMessageLimit: pick('wakeMessageLimit', 12),
+      // 窗口 20 条：环境唤醒也要看得见「刚才这一串在聊什么」，不是只看见最后一句。
+      wakeMessageLimit: pick('wakeMessageLimit', 20),
       wakeRecentLimit: pick('wakeRecentLimit', 4),
+      // 最后 6 条永远给全文：摘要只用在更早的消息上，否则整场都像只听到半句话。
+      fullTextMessages: pick('fullTextMessages', 6),
       wakeMaxChars: pick('wakeMaxChars', 6000),
       inlineWakeMessages: context.inlineWakeMessages !== false,
     };
@@ -15575,9 +15584,6 @@ let mediaSweepTimer = null;
     const context = cfg.socialV2?.context ?? {};
     if (context.inlineWakeMessages === false || !v2ToolEnabled('inboxSnapshot')) return null;
     const st = getSocialV2State(key);
-    // 档位决定详略：有人直接找你就给全文；环境唤醒（ambient）只给一行摘要，
-    // 免得「群里有 40 条没读」把每轮都撑成全文快照。
-    const brief = tier !== 'direct';
     const settings = wakeInjectSettings();
     const bounded = (name, fallback) => {
       const [min, max] = WAKE_INJECT_BOUNDS[name];
@@ -15587,6 +15593,9 @@ let mediaSweepTimer = null;
     const maxChars = bounded('wakeMaxChars', settings.wakeMaxChars);
     const maxUnread = bounded('wakeMessageLimit', settings.wakeMessageLimit);
     const maxRecent = bounded('wakeRecentLimit', settings.wakeRecentLimit);
+    // 详略不再由档位一刀切：无论环境还是直接唤醒，**最后几条都给全文**，
+    // 更早的才用一行摘要。档位只决定「给几条全文」（直接唤醒全给）。
+    const fullText = bounded('fullTextMessages', settings.fullTextMessages);
     if (maxUnread === 0) return {
       messages: [],
       recent: [],
@@ -15594,12 +15603,13 @@ let mediaSweepTimer = null;
       includedUnreadCount: 0,
       readThroughSeq: readThroughSeqV2(st),
       partial: st.unread.length > 0,
-      brief,
+      brief: false,
     };
-    const packet = { messages: [], recent: [], unreadCount: st.unread.length, includedUnreadCount: 0, readThroughSeq: readThroughSeqV2(st), partial: st.unread.length > 0, brief };
-    const tryAdd = (field, msg) => {
+    const packet = { messages: [], recent: [], unreadCount: st.unread.length, includedUnreadCount: 0, readThroughSeq: readThroughSeqV2(st), partial: st.unread.length > 0, brief: false };
+    const tryAdd = (field, msg, brief) => {
       const previousThrough = packet.readThroughSeq;
       packet[field].push(brief ? briefModelMessage(msg) : compactModelMessage(msg));
+      if (brief) packet.brief = true;
       packet.includedUnreadCount = packet.messages.length;
       packet.readThroughSeq = readThroughSeqV2(st, [...packet.messages, ...packet.recent]);
       packet.partial = packet.messages.length < st.unread.length;
@@ -15612,11 +15622,17 @@ let mediaSweepTimer = null;
     };
     // 快照开关在函数入口已经判过：能走到这里就说明可以注入。
     // 先给最早未读（预算截断必须让位给没看过的消息），再补最近历史。
-    for (const msg of st.unread.slice(0, maxUnread)) if (!tryAdd('messages', msg)) break;
+    const window = st.unread.slice(0, maxUnread);
+    const fullFrom = tier === 'direct' ? 0 : Math.max(0, window.length - fullText);
+    for (let i = 0; i < window.length; i += 1) {
+      // 末尾 `fullText` 条给全文（`fullFrom` 之后的都是），更早的只给一行。
+      if (!tryAdd('messages', window[i], i < fullFrom)) break;
+    }
     if (maxRecent > 0) {
       const unread = new Set(st.unread.map((m) => m.seq));
       const recent = st.recentMessages.filter((m) => !Number.isSafeInteger(m.seq) || !unread.has(m.seq)).slice(-maxRecent);
-      for (const msg of recent.reverse()) if (!tryAdd('recent', msg)) break;
+      // 历史消息一律摘要：它们的作用是「接得上上文」，不值得占全文预算。
+      for (const msg of recent.reverse()) if (!tryAdd('recent', msg, true)) break;
       packet.recent.reverse();
     }
     // 被挤出缓冲的消息折成摘要：先看正文还剩多少预算，剩下的才给摘要。
@@ -15802,8 +15818,8 @@ let mediaSweepTimer = null;
     if (snapshot.messages.length === 0 && (snapshot.recent?.length ?? 0) === 0) {
       return snapshotUnreadNotice(folded, { unreadCount: snapshot.unreadCount, snapshot: snapshotName, since: snapshot.readThroughSeq, tail: readTail });
     }
-    // 环境唤醒只给一行摘要：说清「这是摘要」，并给出取全文的入口。
-    const briefHint = snapshot.brief ? `本轮是环境唤醒，消息只给开头一行；要全文用 ${snapshotName}(since=${snapshot.readThroughSeq}) 读。` : '';
+    // 更早的消息只给一行：说清「这部分是摘要」，并给出取全文的入口。
+    const briefHint = snapshot.brief ? `较早的消息只给开头一行，最近几条是全文；要完整内容用 ${snapshotName}(since=${snapshot.readThroughSeq}) 读。` : '';
     const payload = JSON.stringify({ messages: snapshot.messages, recent: snapshot.recent, unreadCount: snapshot.unreadCount, includedUnreadCount: snapshot.includedUnreadCount, readThroughSeq: snapshot.readThroughSeq, partial: snapshot.partial });
     return snapshotNotice(folded, { brief: briefHint, payload, snapshot: snapshotName, tail: readTail });
   }

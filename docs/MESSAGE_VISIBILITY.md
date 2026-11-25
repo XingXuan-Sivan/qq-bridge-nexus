@@ -268,7 +268,7 @@ mediaInjectionPolicy({ chatKind, session, mediaList, capability, budget })
 - `kinds.<kind>.transformers` 是**优先清单**：同一策略有多个实现时按这个顺序挑；点了名的都不可用就按「配置的处理组件当前不可用」提示，不会换成用户没选的组件；
 - `transformers` / `resolvers` 里出现未注册的 id 时，配置保存阶段就拒绝（不留"配了但不生效"的静默失败）。
 
-**缓存**：物化结果按 `sha256(origin + ref)` 落在 `state/media-cache/<前两位>/<hash>.<ext>`，默认保留 **3 天**（`media.cache.days`，范围 1–30，在「扩展功能」页可设）。过期由唤醒时的惰性清理完成，超过预算时按最近最少使用淘汰。页面提供「清除缓存」按钮（`POST /api/media/cache/clear`，可带 `kind` 限定范围），清完后下一次唤醒重新物化。缓存只存字节与 mime，不存任何会话内容。
+**工件存储**：物化结果按内容落在 `state/media/inbound/<两位前缀>/m_<sha256 前 16 位>.bin`（同内容只存一份），索引与统计另存 `index.json` / `refs.json` / `stats.json`；派生物在 `state/media/derived/<id>/`。默认保留 **3 天**（`media.storage.days`，范围 1–30）且总量不超过 **512MB**（`media.storage.maxBytes`），超期或超量按最旧优先淘汰，**每小时**跑一次 sweep，启动与保存配置时也各跑一次。控制台「扩展功能」页可看用量，清理走同一套 sweep。
 
 **② 能力自学习（模型能力不可查询，只能试）**
 

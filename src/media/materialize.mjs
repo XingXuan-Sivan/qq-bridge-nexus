@@ -55,9 +55,11 @@ function readDims(buffer) {
  * @param {object} [deps.config]  `{ maxBytes, maxPixels }`，来自 `config.media`
  * @param {object} [deps.origin]  `{ platform, account, conversation, messageId }`
  * @param {AbortSignal} [deps.signal]
+ * @param {object} [deps.address] 已解析的地址：命中工件或本地文件时不走网络
+ * @param {(filePath: string) => Promise<Buffer>} [deps.readFile] 读本地文件（地址为 local 时用）
  * @returns {Promise<{ artifact: object|null, bytes: Buffer|null, mime: string, base64: string, reason: string }>}
  */
-export async function materialize(mediaRef, { registry, store, config = {}, origin = {}, signal } = {}) {
+export async function materialize(mediaRef, { registry, store, config = {}, origin = {}, signal, address = null, readFile = null } = {}) {
   const empty = (reason) => ({ artifact: null, bytes: null, mime: '', base64: '', reason });
   if (!mediaRef || typeof mediaRef !== 'object') return empty('没有可物化的媒体');
 
@@ -90,15 +92,40 @@ export async function materialize(mediaRef, { registry, store, config = {}, orig
     }
   }
 
-  // ③ resolve：交给注册表里能处理这个 kind 的 resolver。
-  const resolver = registry?.resolverFor?.(mediaRef.kind) ?? null;
-  if (!resolver) return empty(`没有能取「${mediaRef.kind}」的解析器`);
-
-  let fetched;
-  try {
-    fetched = await resolver.resolve(mediaRef, { config, signal });
-  } catch (error) {
-    return empty(`取 ${mediaRef.kind} 失败：${error?.message ?? error}`);
+  // ③ resolve：先看地址能不能直接给字节（工件零下载、本地文件零网络），再交给解析器。
+  let fetched = null;
+  if (address?.type === 'artifact' && store?.get) {
+    try {
+      const hit = await store.get(address.id);
+      if (hit?.bytes?.length) {
+        return {
+          artifact: { id: address.id, meta: hit.meta },
+          bytes: hit.bytes,
+          mime: hit.meta?.mime ?? '',
+          base64: hit.bytes.toString('base64'),
+          reason: '',
+        };
+      }
+    } catch {
+      // 工件读不出来就退回解析器。
+    }
+  }
+  if (address?.type === 'local' && address.path && typeof readFile === 'function') {
+    try {
+      const local = await readFile(address.path);
+      if (Buffer.isBuffer(local) && local.length) fetched = { bytes: local, mime: mediaRef.mime ?? '' };
+    } catch (error) {
+      return empty(`读取本地文件失败：${error?.message ?? error}`);
+    }
+  }
+  if (!fetched) {
+    const resolver = registry?.resolverFor?.(mediaRef.kind) ?? null;
+    if (!resolver) return empty(`没有能取「${mediaRef.kind}」的解析器`);
+    try {
+      fetched = await resolver.resolve(mediaRef, { config, signal });
+    } catch (error) {
+      return empty(`取 ${mediaRef.kind} 失败：${error?.message ?? error}`);
+    }
   }
   if (!fetched || !Buffer.isBuffer(fetched.bytes) || fetched.bytes.length === 0) {
     return empty(fetched?.reason ? `取 ${mediaRef.kind} 失败：${fetched.reason}` : `取 ${mediaRef.kind} 失败：解析器没有给出字节`);

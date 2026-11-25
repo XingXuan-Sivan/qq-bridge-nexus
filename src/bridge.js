@@ -103,24 +103,25 @@ import {
 // 目标解析（resolveSendTarget）。两者都是纯查询，不触网。
 // C3 进来的是入站：把 WS 客户端交给适配器（configureUserPlatformInbound）、
 // 启动平台的 connect（startUserPlatformInbound），以及下面的统一入站管线。
-import { sendAction as dispatchSend, configureUserPlatformBackend, configureUserPlatformInbound, startUserPlatformInbound, transportRegistry, describeBackend, probeBackend, callAction, supportsAction, userPlatformMetadata, resolveSendTarget, activeUserPlatformId, supportsUserCapability } from './user-side/user-platform.mjs';
+import { sendAction as dispatchSend, configureUserPlatformBackend, configureUserPlatformInbound, startUserPlatformInbound, transportRegistry, describeBackend, probeBackend, callAction, supportsAction, userPlatformMetadata, resolveSendTarget, activeUserPlatformId, supportsUserCapability, userPlatformMediaSeeds } from './user-side/user-platform.mjs';
 // 入站管线（C3）：收消息只有这一条路 —— 校验 → 准入 → 会话映射 → 唤醒。
 // 顺序写死在管线里（见 docs/PLATFORM_UNIFICATION.md §六），桥接只提供四步的策略。
 import { INBOUND_DROP, createInboundPipeline } from './user-side/inbound.mjs';
+import { cardText } from './user-side/segments.mjs';
 import { parseApprovalReply } from './admin/approval-reply.mjs';
 import { productVersion } from './lib/pkg-version.mjs';
 // 媒体管线（M2）：配置形状、缓存与注册表都是核心能力，平台只提供取数实现。
 import { budgetOf, normalizeMediaConfig, validateMediaConfig } from './media/config.mjs';
 import { createArtifactStore, ensureMediaRoots } from './media/artifact.mjs';
 import { createMediaRegistry } from './media/registry.mjs';
-import { qqResolver } from './media/resolvers/qq.mjs';
 import { httpResolver } from './media/resolvers/http.mjs';
-import { materialize } from './media/materialize.mjs';
-import { deriveMedia } from './media/derive.mjs';
-import { capabilityOf, mediaInjectionPolicy, renderMediaArtifact, renderMediaHints, renderMediaFailure, renderMediaPath, renderMediaText, renderMediaUnsupported, withoutModality } from './media/policy.mjs';
+import { deliverMedia } from './media/deliver.mjs';
+import { resolveAddress } from './media/address.mjs';
+import { capabilityOf, renderMediaUnsupported, withoutModality } from './media/policy.mjs';
 import { dshImageRenderer } from './media/renderers/dsh.mjs';
 import { framesTransformer } from './media/transformers/frames.mjs';
 import { transcribeTransformer } from './media/transformers/transcribe.mjs';
+import { textifyTransformer } from './media/transformers/textify.mjs';
 import { findRegistryPlatform, platformRegistrySnapshot, vetPlatformConfig } from './platforms/registry.mjs';
 // 平台清单与提示词变量都来自平台目录（C2b）：profiles/platforms/<id>/platform.yml 是唯一源，
 // src/ 里不再有内置平台清单，插件只能经 adapters:provide 注册一份「描述」。
@@ -1994,6 +1995,7 @@ async function segmentsToText(segments, options = {}) {
       case 'voice': out.push('[语音]'); break;
       case 'video': out.push('[视频]'); break;
       case 'file': out.push(`[文件${d.name ?? ''}]`); break;
+      case 'card': out.push(cardText(d)); break;
       case 'sticker': out.push('[表情]'); break;
       case 'forward': out.push(d.id ? `[转发消息 id=${sanitizeForwardId(d.id)}]` : '[转发消息]'); break;
       case 'poke': out.push('[拍一拍]'); break;
@@ -2132,6 +2134,8 @@ async function main() {
   activatePlatforms(cfg);
   // 媒体管线的运行时（注册表 + 落盘缓存）在第一次用到时装配：那时 OneBot 客户端已建好。
   let mediaRuntimeState = null;
+// 工件库的周期清理：只在启动与保存配置时 sweep 会让「长期不重启」的机器一直涨。
+let mediaSweepTimer = null;
   // owner 私聊是范围层的永久豁免对象（运维通道）：配置写坏时它仍要能收到告警。
   setOwnerKey(ownerPrivateKey());
   // 管理员托付（方案 C）：托付内容只在内存里，按目标群会话暂存；限频跨所有托付共享。
@@ -4787,6 +4791,9 @@ async function main() {
       body.push({
         type,
         ...(ref?.url ? { url: ref.url } : {}),
+        // 平台侧的本地线索也带上：读快照时据此给出「文件在哪」，而不是只剩一句「有图」。
+        ...(ref?.file ? { file: String(ref.file) } : {}),
+        ...(ref?.path ? { path: String(ref.path) } : {}),
         ...(ref?.summary ? { summary: ref.summary } : {}),
         ...(ref?.name ? { name: ref.name } : {}),
       });
@@ -4805,6 +4812,39 @@ async function main() {
     };
     if (!event.actor.id) event.actor.id = 'unknown';
     return event;
+  }
+
+  /** 入站事件里会被当成媒体的 body 类型（与 `src/media/types.mjs` 的 kind 对齐）。 */
+  const MEDIA_BODY_TYPES = new Set(['image', 'sticker', 'face', 'video', 'audio', 'voice', 'file']);
+
+  /**
+   * 读快照时补地址：每条媒体给出「现在能怎么拿到」（工件 id / 本地路径 / 链接）。
+   *
+   * 只在响应里补，不落盘：地址是**此刻**的事实，存下来第二天就是过期谎言。
+   */
+  async function withMediaAddresses(events) {
+    const list = Array.isArray(events) ? events : [];
+    if (!list.length) return list;
+    if (!list.some((event) => (event?.body ?? []).some((item) => MEDIA_BODY_TYPES.has(item?.type)))) return list;
+    const { registry, store } = mediaRuntime();
+    return Promise.all(list.map(async (event) => {
+      const body = Array.isArray(event?.body) ? event.body : [];
+      if (!body.some((item) => MEDIA_BODY_TYPES.has(item?.type))) return event;
+      const next = await Promise.all(body.map(async (item) => {
+        if (!MEDIA_BODY_TYPES.has(item?.type)) return item;
+        try {
+          const kind = item.type === 'voice' ? 'audio' : item.type;
+          const address = await resolveAddress(
+            { kind, ref: { url: item.url, file: item.file, path: item.path, name: item.name } },
+            { registry, store, exists: (file) => fs.existsSync(file) },
+          );
+          return { ...item, address };
+        } catch (error) {
+          return { ...item, address: { type: 'none', reason: `解析地址失败：${error?.message ?? error}` } };
+        }
+      }));
+      return { ...event, body: next };
+    }));
   }
   /**
    * 回合契约（逻辑在 src/turn/index.mjs）：一个会话同一时刻只有一个回合，
@@ -9221,7 +9261,7 @@ async function main() {
           // readThroughSeq 用「已展示连续水位」：它和 turn_finish 的 readThroughSeq 是同一套 seq，
           // 模型原样传回去就能推进已读；inbox 自己的 read 游标由回合收尾（settleTurnV2）推进。
           const readThroughSeq = noteModelMessagesV2(st, events);
-          sendJson({ ok: true, key, messages: events, readThroughSeq, truncated });
+          sendJson({ ok: true, key, messages: await withMediaAddresses(events), readThroughSeq, truncated });
           return;
         }
         if (req.method === 'GET' && url.pathname === '/api/socialV2/unread') {
@@ -11583,6 +11623,25 @@ async function main() {
           const { store } = mediaRuntime();
           if (req.method === 'GET' && url.pathname === '/api/media/info') {
             const id = String(url.searchParams.get('id') ?? '').trim();
+            const wantedPath = String(url.searchParams.get('path') ?? '').trim();
+            // 地址也能查：提示里给出的本地路径 / 工件路径都应当能直接 inspect，不必先换成 id。
+            if (wantedPath) {
+              if (!mediaPathAllowed(wantedPath, sessionKey)) { sendJson({ ok: false, error: '路径不在允许范围' }, 403); return; }
+              let stat;
+              try { stat = await fsp.stat(wantedPath); } catch { sendJson({ ok: false, error: '文件不存在' }, 404); return; }
+              if (!stat.isFile()) { sendJson({ ok: false, error: '不是普通文件' }, 400); return; }
+              sendJson({
+                ok: true,
+                artifact: {
+                  path: path.resolve(wantedPath),
+                  name: path.basename(wantedPath),
+                  mime: mimeFromPath(wantedPath),
+                  bytes: stat.size,
+                  derived: [],
+                },
+              });
+              return;
+            }
             const artifact = id ? await store.get(id) : null;
             if (!artifact) { sendJson({ ok: false, error: '工件不存在' }, 404); return; }
             sendJson({ ok: true, artifact: { id: artifact.id, ...artifact.meta, path: artifact.path, derived: await store.listDerived(artifact.id) } });
@@ -11591,6 +11650,26 @@ async function main() {
           if (req.method === 'GET' && url.pathname === '/api/media/read') {
             const id = String(url.searchParams.get('id') ?? '').trim();
             const name = String(url.searchParams.get('name') ?? '').trim();
+            const wantedPath = String(url.searchParams.get('path') ?? '').trim();
+            if (wantedPath) {
+              if (!mediaPathAllowed(wantedPath, sessionKey)) { sendJson({ ok: false, error: '路径不在允许范围' }, 403); return; }
+              let stat;
+              try { stat = await fsp.stat(wantedPath); } catch { sendJson({ ok: false, error: '文件不存在' }, 404); return; }
+              if (!stat.isFile()) { sendJson({ ok: false, error: '不是普通文件' }, 400); return; }
+              if (stat.size > 32 * 1024 * 1024) { sendJson({ ok: false, error: '文件超过 32MB，请用路径自行处理' }, 413); return; }
+              const bytes = await fsp.readFile(wantedPath);
+              const mime = mimeFromPath(wantedPath);
+              const textual = String(mime).startsWith('text/') || /json|xml|javascript|x-sh|yaml/i.test(mime);
+              sendJson({
+                ok: true,
+                path: path.resolve(wantedPath),
+                name: path.basename(wantedPath),
+                mime,
+                bytes: bytes.length,
+                ...(textual ? { text: bytes.toString('utf8') } : { base64: bytes.toString('base64') }),
+              });
+              return;
+            }
             const artifact = id ? await store.get(id) : null;
             if (!artifact) { sendJson({ ok: false, error: '工件不存在' }, 404); return; }
             let bytes = artifact.bytes;
@@ -12279,6 +12358,49 @@ async function main() {
   const MAX_MEDIA_PIXELS = mediaBudget.maxPixels; // 单张图片像素上限，防止“图片炸弹”解码拖垮 DSH
   const MAX_MEDIA_STORE_PER_KEY = 500; // 每个会话最多缓存多少条消息的媒体元数据，防止无限增长
 
+  /**
+   * 模型侧按**路径**读媒体时的允许根：工件库、平台缓存目录、当前会话工作区。
+   *
+   * 与出站的白名单不是一回事：出站只允许会话工作区（防止把桥接自己的文件发出去），
+   * 而这里要读回「提示里给出的地址」——工件在 `state/media`，本地附件在平台目录，
+   * 用户自己放进工作区的文件在工作区。三者之外的路径一律拒。
+   */
+  function mediaPathAllowed(filePath, sessionKey = '') {
+    try {
+      const real = fs.realpathSync(String(filePath));
+      const roots = [path.join(STATE_DIR, 'media')];
+      if (cfg.userPlatform?.homeDir) roots.push(String(cfg.userPlatform.homeDir));
+      if (sessionKey) {
+        try { roots.push(workspaceFor(sessionKey).root); } catch {}
+      }
+      return roots.some((root) => {
+        try {
+          const realRoot = fs.realpathSync(root);
+          return real === realRoot || real.startsWith(realRoot + path.sep);
+        } catch {
+          return false;
+        }
+      });
+    } catch {
+      return false;
+    }
+  }
+
+  const MIME_BY_EXT = {
+    '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif',
+    '.webp': 'image/webp', '.bmp': 'image/bmp', '.pdf': 'application/pdf',
+    '.mp4': 'video/mp4', '.mov': 'video/quicktime', '.webm': 'video/webm',
+    '.mp3': 'audio/mpeg', '.wav': 'audio/wav', '.ogg': 'audio/ogg', '.amr': 'audio/amr',
+    '.txt': 'text/plain; charset=utf-8', '.md': 'text/markdown; charset=utf-8',
+    '.json': 'application/json', '.csv': 'text/csv; charset=utf-8',
+    '.html': 'text/html; charset=utf-8', '.xml': 'application/xml',
+    '.zip': 'application/zip', '.docx': 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+  };
+
+  function mimeFromPath(filePath) {
+    return MIME_BY_EXT[path.extname(String(filePath)).toLowerCase()] ?? 'application/octet-stream';
+  }
+
   function isSafeLocalMediaPath(filePath) {
     try {
       const real = fs.realpathSync(String(filePath));
@@ -12737,85 +12859,61 @@ async function main() {
   }
 
   /**
-   * @returns {{ parts: object[], hintText: string }}
+   * 这一轮唤醒的媒体：先算地址，再决定直投/处理/只给地址。见 `src/media/deliver.mjs`。
+   *
+   * @returns {{ parts: object[], lines: string[], hintText: string, inline: object[] }}
    */
   async function mediaPartsFor(key, refs, { directed = true } = {}) {
-    if (!Array.isArray(refs) || refs.length === 0) return { parts: [], hintText: '', inline: [] };
+    if (!Array.isArray(refs) || refs.length === 0) return { parts: [], lines: [], hintText: '', inline: [] };
     const { registry, store } = mediaRuntime();
     const base = capabilityOf(registry, 'dsh');
     const recorded = mediaCapabilityState()[mediaCapabilityKey()];
-    // 学到「这个模型不收图」时只摘掉 image 模态的直投，转写与路径仍然可用。
+    // 学到「这个模型不收图」时只摘掉 image 模态的直投，地址与处理仍然可用。
     const capability = recorded?.images === false
       ? withoutModality(base, 'image', (kind) => registry.modalityOf(kind))
       : base;
-    const plan = mediaInjectionPolicy({
+    const result = await deliverMedia({
+      refs,
       chatKind: isGroupKey(key) ? 'group' : 'direct',
       directed,
-      refs,
       config: cfg.media,
       capability,
-    });
-    const limits = {
-      maxBytes: Number(cfg.media?.defaults?.budget?.maxBytes) || 0,
-      maxPixels: Number(cfg.media?.defaults?.budget?.maxPixels) || 0,
-    };
-    const origin = { platform: platformOfKey(key), account: '', conversation: key, messageId: '' };
-    const fetchMedia = (ref) => materialize(ref, { registry, store, config: limits, origin })
-      .catch((error) => ({ reason: String(error?.message ?? error) }));
-    const parts = [];
-    for (const item of plan.inline) {
-      const materialized = await fetchMedia(item.ref);
-      const renderer = registry.rendererFor(item.kind, 'dsh');
-      const part = materialized?.bytes && renderer ? renderer.render(item, materialized) : null;
-      if (part) parts.push(part);
-      else parts.push({ type: 'text', text: renderMediaFailure(item, materialized?.reason || '当前平台不能直接收这类内容') });
-    }
-    // 转写 / 抽帧：组件把这一段变成文字或图片，失败也要说清原因，不能静默吞掉。
-    for (const item of plan.transforms) {
-      const preferred = cfg.media?.kinds?.[item.kind]?.transformers ?? [];
-      const materialized = await fetchMedia(item.ref);
-      if (!materialized?.artifact) {
-        parts.push({ type: 'text', text: renderMediaFailure(item, materialized?.reason || '取不到媒体字节') });
-        continue;
-      }
-      const derived = await deriveMedia(materialized.artifact, {
-        strategy: item.strategy,
-        registry,
-        store,
-        config: {
-          ffmpeg: {
-            count: cfg.media?.derive?.frames?.count,
-            width: cfg.media?.derive?.frames?.width,
-          },
-          whisper: cfg.media?.transformers?.whisper ?? {},
+      registry,
+      store,
+      agent: 'dsh',
+      origin: { platform: platformOfKey(key), account: '', conversation: key, messageId: '' },
+      readFile: (file) => fsp.readFile(file),
+      exists: async (file) => {
+        try {
+          await fsp.access(file);
+          return true;
+        } catch {
+          return false;
+        }
+      },
+      preferredOf: (kind) => cfg.media?.kinds?.[kind]?.transformers ?? [],
+      deriveConfig: {
+        ffmpeg: {
+          count: cfg.media?.derive?.frames?.count,
+          width: cfg.media?.derive?.frames?.width,
         },
-        preferred,
-        materialized,
-      });
-      if (derived.text) {
-        parts.push({ type: 'text', text: renderMediaText(item, derived.text) });
-        continue;
-      }
-      if (derived.images.length === 0) {
-        parts.push({ type: 'text', text: renderMediaFailure(item, derived.reason || '处理失败') });
-        continue;
-      }
-      // 抽帧的结果就是几张图：先说明来源，再把图片按普通图片段交给执行体。
-      parts.push({ type: 'text', text: renderMediaArtifact(item, derived.images.length) });
-      const imageRenderer = registry.rendererFor('image', 'dsh');
-      for (const image of derived.images) {
-        const part = imageRenderer
-          ? imageRenderer.render({ kind: 'image', index: item.index, ref: item.ref }, { mime: image.mime, base64: image.bytes.toString('base64'), name: image.name })
-          : null;
-        if (part) parts.push(part);
-      }
+        whisper: cfg.media?.transformers?.whisper ?? {},
+      },
+    });
+    noteMediaUsage(key, result.stats);
+    return { parts: result.parts, lines: result.lines, hintText: result.hintText, inline: result.inlineItems };
+  }
+
+  /** 媒体去向台账：一条唤醒一行，只记计数，不记内容。 */
+  function noteMediaUsage(key, stats) {
+    if (!stats || !stats.items) return;
+    try {
+      const dir = path.join(STATE_DIR, 'media');
+      fs.mkdirSync(dir, { recursive: true });
+      fs.appendFileSync(path.join(dir, 'usage.jsonl'), `${JSON.stringify({ at: new Date().toISOString(), key, ...stats })}\n`);
+    } catch {
+      // 台账写不进去不影响投递
     }
-    // 取不到字节但手上有本地路径：给路径，模型可以自己决定要不要读。
-    for (const item of plan.paths) {
-      const inner = item.ref?.ref ?? {};
-      parts.push({ type: 'text', text: renderMediaPath(item, inner.path || inner.file) });
-    }
-    return { parts, hintText: renderMediaHints([...plan.hints, ...plan.dropped]), inline: plan.inline };
   }
 
   function findMessageMedia(key, ref) {
@@ -14564,7 +14662,9 @@ async function main() {
     }
     const mediaRefs = Array.isArray(opts.media) && opts.media.length > 0 ? opts.media : wakeMediaRefs(key, wakeSnapshot);
     const media = await mediaPartsFor(key, mediaRefs, { directed: !isGroupKey(key) || isDirectReason(opts.wakeReason) });
-    if (media.hintText) modelText = `${modelText}\n\n${media.hintText}`;
+    // 地址行在前（东西在哪），未投递说明在后（为什么没给）。
+    const mediaLines = [...(media.lines ?? []), media.hintText].filter(Boolean).join('\n');
+    if (mediaLines) modelText = `${modelText}\n\n${mediaLines}`;
     let content = [{ type: 'text', text: modelText }, ...media.parts];
     // 媒体解析成功后再标记退场，避免解析异常时残留退场标记。
     if (!isCurrentSession(key, sessionId)) throw new Error('投递前会话已重置或权限已变化');
@@ -17858,27 +17958,35 @@ async function main() {
    */
   function mediaRuntime() {
     if (mediaRuntimeState) return mediaRuntimeState;
+    // 平台自己申报「这份媒体怎么取、本机有没有现成字节」；核心只收 resolver/locator。
+    const platformMedia = userPlatformMediaSeeds({
+      getImage: (args) => bot.getImage(args),
+      fetchBuffer: (url, maxBytes) => safeFetchBuffer(url, maxBytes),
+      isSafePath: (file) => isSafeLocalMediaPath(file),
+      exists: (file) => fs.existsSync(file),
+      readLocalFile: (file) => {
+        try {
+          if (!isSafeLocalMediaPath(file) || !fs.existsSync(file)) return null;
+          return { bytes: fs.readFileSync(file) };
+        } catch {
+          return null;
+        }
+      },
+    });
     const registry = createMediaRegistry({
       transformers: [
         // 端点留空时不注册：配置里写 transcribe 会在保存阶段被拒，而不是「配了但没人干活」。
         transcribeTransformer({ settings: () => cfg.media?.transformers?.whisper ?? {} }),
         framesTransformer({ ffmpegPath: () => cfg.media?.derive?.ffmpegPath ?? '' }),
+        // 文本类文件不需要外部工具：编码与体积判准就直接读成文字。
+        textifyTransformer({ maxChars: () => cfg.media?.transformers?.textify?.maxChars }),
       ],
       resolvers: [
-        qqResolver({
-          getImage: (args) => bot.getImage(args),
-          fetchBuffer: (url, maxBytes) => safeFetchBuffer(url, maxBytes),
-          readLocalFile: (file) => {
-            try {
-              if (!isSafeLocalMediaPath(file) || !fs.existsSync(file)) return null;
-              return { bytes: fs.readFileSync(file) };
-            } catch {
-              return null;
-            }
-          },
-        }),
+        ...platformMedia.resolvers,
+        // 通用的 http 取数不属于任何平台：引用里给了链接、又不是平台私有域名时才用它。
         httpResolver({ fetchBuffer: (url, maxBytes) => safeFetchBuffer(url, maxBytes) }),
       ],
+      locators: platformMedia.locators,
       renderers: [dshImageRenderer()],
     });
     const dir = path.join(STATE_DIR, 'media');
@@ -17888,10 +17996,18 @@ async function main() {
       maxBytes: Number(cfg.media?.storage?.maxBytes) || undefined,
     });
     mediaRuntimeState = { registry, store };
-    void store.sweep({
-      days: cfg.media?.storage?.days,
-      maxBytes: cfg.media?.storage?.maxBytes,
-    }).catch(() => {});
+    const sweep = () => {
+      void store.sweep({
+        days: cfg.media?.storage?.days,
+        maxBytes: cfg.media?.storage?.maxBytes,
+      }).catch(() => {});
+    };
+    sweep();
+    // 每小时一次：过期（默认 3 天）与总量（默认 512MB）两道闸都要有人在跑，不能等重启。
+    if (!mediaSweepTimer) {
+      mediaSweepTimer = setInterval(sweep, 60 * 60 * 1000);
+      mediaSweepTimer.unref?.();
+    }
     return mediaRuntimeState;
   }
 

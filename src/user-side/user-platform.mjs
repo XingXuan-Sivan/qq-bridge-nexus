@@ -9,7 +9,7 @@
 // 转发函数而不是 const 绑定：当前平台可以在运行期被 useUserPlatform() 切换
 // （B6 的多平台在线），const 绑定会在切换后指向旧平台。一次 Map.get 可忽略。
 
-import { configureBuiltinUserPlatformBackend, configureBuiltinUserPlatformInbound } from './builtin.mjs';
+import { configureBuiltinUserPlatformBackend, configureBuiltinUserPlatformInbound, builtinUserPlatformMediaSeeds } from './builtin.mjs';
 import {
   buildSendCall as registryBuildSendCall,
   probeBackend as registryProbeBackend,
@@ -61,6 +61,15 @@ export function configureUserPlatformBackend(provider) {
  */
 export function configureUserPlatformInbound(provider) {
   configureBuiltinUserPlatformInbound(provider);
+}
+
+/**
+ * 各用户平台的媒体组件（核心 `src/media/` 的 seed）。
+ *
+ * 内核只拿 resolver/locator 契约，不出现平台名与 OneBot 字段；`deps` 是运行期依赖。
+ */
+export function userPlatformMediaSeeds(deps = {}) {
+  return builtinUserPlatformMediaSeeds(deps);
 }
 
 /**

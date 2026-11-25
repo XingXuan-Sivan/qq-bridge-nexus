@@ -8,8 +8,11 @@ const STRATEGY_LABELS = {
   auto: '自动（按能力挑）',
   direct: '直接投递给模型',
   transcribe: '转写为文字',
+  extract: '抽帧 / 提取内容',
+  textify: '按文本读取',
+  list: '只列条目',
+  address: '给出地址（路径 / 链接）',
   hint: '只给提示，由模型自己取',
-  path: '转成本地文件路径',
 };
 
 const KIND_LABELS = {
@@ -19,6 +22,7 @@ const KIND_LABELS = {
   video: '视频',
   audio: '语音',
   file: '文件',
+  card: '卡片',
 };
 
 const BUDGET_BOUNDS = {
@@ -121,7 +125,7 @@ function defaultsFields(media) {
 
 function kindField(kind, media) {
   const label = KIND_LABELS[kind] ?? kind;
-  const available = strategies[kind] ?? ['auto', 'path', 'hint'];
+  const available = strategies[kind] ?? ['auto', 'address', 'hint'];
   const options = available.map((value) => ({ value, label: STRATEGY_LABELS[value] ?? value }));
   const chosen = media?.kinds?.[kind]?.strategy ?? 'auto';
   return { type: 'select', name: `kind-${kind}`, label, options, value: chosen };

@@ -7,7 +7,7 @@
  */
 
 /** 核心直接认识的 kind；其余取值依然合法，只是没有内置解析器。 */
-export const KNOWN_MEDIA_KINDS = ['image', 'sticker', 'face', 'video', 'audio', 'file'];
+export const KNOWN_MEDIA_KINDS = ['image', 'sticker', 'face', 'video', 'audio', 'file', 'card'];
 
 /** 引用字段：平台各自的取数线索，缺哪个都不影响其它字段。 */
 const REF_KEYS = ['url', 'file', 'fileId', 'path', 'faceId', 'stickerId', 'emojiId', 'packageId', 'key', 'id'];

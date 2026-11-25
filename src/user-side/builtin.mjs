@@ -40,4 +40,22 @@ export function configureBuiltinUserPlatformInbound(provider) {
   qq.setOneBotClient(provider);
 }
 
+/**
+ * 内置平台的**媒体取数/定位**组件（核心 `src/media/` 用）。
+ *
+ * 与上面两个注入同构：桥接只给运行期依赖（怎么取、怎么读、路径算不算安全），
+ * 各平台自己决定「哪些 kind 我能取」「本机有没有现成字节」。核心不认识平台名。
+ */
+export function builtinUserPlatformMediaSeeds(deps = {}) {
+  const resolvers = [];
+  const locators = [];
+  for (const impl of BUILTIN_USER_PLATFORMS) {
+    if (typeof impl.mediaSeeds !== 'function') continue;
+    const seed = impl.mediaSeeds(deps) ?? {};
+    if (Array.isArray(seed.resolvers)) resolvers.push(...seed.resolvers);
+    if (Array.isArray(seed.locators)) locators.push(...seed.locators);
+  }
+  return { resolvers, locators };
+}
+
 registerBuiltinUserPlatforms();

@@ -43,13 +43,16 @@ import { createArtifactStore, ensureMediaRoots } from '../src/media/artifact.mjs
 import { budgetOf, normalizeMediaConfig, validateMediaConfig } from '../src/media/config.mjs';
 import { createMediaRegistry } from '../src/media/registry.mjs';
 import { httpResolver } from '../src/media/resolvers/http.mjs';
-import { qqResolver } from '../src/media/resolvers/qq.mjs';
+import { qqResolver } from '../src/user-side/adapters/qq/media.mjs';
 import { dshImageRenderer } from '../src/media/renderers/dsh.mjs';
 import { transcribeTransformer } from '../src/media/transformers/transcribe.mjs';
 import { framesTransformer } from '../src/media/transformers/frames.mjs';
+import { textifyTransformer } from '../src/media/transformers/textify.mjs';
 import { deriveMedia } from '../src/media/derive.mjs';
-import { capabilityOf, mediaInjectionPolicy, renderMediaArtifact, renderMediaHints, renderMediaFailure, renderMediaPath, renderMediaText, renderMediaUnsupported, withoutModality } from '../src/media/policy.mjs';
+import { capabilityOf, mediaInjectionPolicy, renderMediaArtifact, renderMediaHints, renderMediaFailure, renderMediaAddress, renderMediaText, renderMediaUnsupported, withoutModality } from '../src/media/policy.mjs';
 import { materialize } from '../src/media/materialize.mjs';
+import { resolveAddress } from '../src/media/address.mjs';
+import { deliverMedia } from '../src/media/deliver.mjs';
 import { normalizeWorkspace, resolveWorkspace, workspaceKindLabel } from '../src/workspace/model.mjs';
 import { createWorkspaceStore } from '../src/workspace/store.mjs';
 import { atomicWriteFile, atomicWriteJsonFile } from '../src/lib/json-store.js';
@@ -113,6 +116,7 @@ import {
   userPlatformMetadata,
   resolveSendTarget,
   activeUserPlatformId,
+  userPlatformMediaSeeds,
 } from '../src/user-side/user-platform.mjs';
 // Agent 侧的连接层在 VM 里换成离线桩（见下面的 runtimeStub）：真实的地址发现会查本机进程
 // （lsof/netstat），装了 DSH 的机器上会摸到真 DSH。
@@ -566,6 +570,8 @@ export async function bridgeHarness({ config = {}, savedState, files = {}, globa
     // 平台元数据与发送目标解析（B7）：都是纯注册表查询，真实现即可。
     userPlatformMetadata, resolveSendTarget, agentPlatformMetadata,
     activeUserPlatformId,
+    // 媒体组件的平台种子（B1）：解析器与定位器由平台适配器提供，核心只按门面取。
+    userPlatformMediaSeeds,
     // 平台注册表：声明面读模块级 root（真实 profiles），配置面由 VM 传入，与 bridge.js 的调用一致。
     findRegistryPlatform, platformRegistrySnapshot, vetPlatformConfig,
     // 锁文件探测用（bridge.js 顶层的 consolePortInUse）；
@@ -655,17 +661,20 @@ export async function bridgeHarness({ config = {}, savedState, files = {}, globa
   dshImageRenderer,
   transcribeTransformer,
   framesTransformer,
+  textifyTransformer,
   deriveMedia,
   capabilityOf,
   mediaInjectionPolicy,
   renderMediaArtifact,
   renderMediaHints,
   renderMediaFailure,
-  renderMediaPath,
+  renderMediaAddress,
   renderMediaText,
   renderMediaUnsupported,
   withoutModality,
   materialize,
+  resolveAddress,
+  deliverMedia,
     resolveWorkspace,
     normalizeWorkspace,
     workspaceKindLabel,

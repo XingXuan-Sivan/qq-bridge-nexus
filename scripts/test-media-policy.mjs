@@ -3,7 +3,7 @@ import test from 'node:test';
 
 import { defaultMediaConfig } from '../src/media/config.mjs';
 import { createMediaRegistry } from '../src/media/registry.mjs';
-import { capabilityOf, kindName, mediaInjectionPolicy, renderMediaFailure, renderMediaHints, renderMediaPath, renderMediaText } from '../src/media/policy.mjs';
+import { capabilityOf, kindName, mediaInjectionPolicy, renderMediaAddress, renderMediaFailure, renderMediaHints, renderMediaText } from '../src/media/policy.mjs';
 import { dshImageRenderer } from '../src/media/renderers/dsh.mjs';
 
 function registryWithDsh() {
@@ -18,11 +18,11 @@ test('capability 来自注册表：direct 由 renderer 声明，上限取 render
   // 认识的模态都能给提示，所以 kinds 覆盖全部已知模态；「能不能直投」看 strategies。
   assert.equal(capability.kinds.size, registry.kinds().length);
   assert.ok(capability.strategies.get('image').includes('direct'));
-  assert.deepEqual(capability.strategies.get('video'), ['path', 'hint']);
+  assert.deepEqual(capability.strategies.get('video'), ['address', 'hint']);
   assert.equal(capability.limits.maxItems, 20);
   // 别的 agent 没注册 renderer，就没有 direct 策略
   const other = capabilityOf(registry, 'acp');
-  assert.deepEqual(other.strategies.get('image'), ['path', 'hint']);
+  assert.deepEqual(other.strategies.get('image'), ['address', 'hint']);
 });
 
 test('私聊直投：预算内进 inline，条数超了进 dropped 并保留原因', () => {
@@ -35,16 +35,15 @@ test('私聊直投：预算内进 inline，条数超了进 dropped 并保留原�
   assert.equal(plan.hints.length, 0);
 });
 
-test('群聊未点名：只给提示，不直投', () => {
+test('群聊未点名：不直投，但仍把地址给出来', () => {
   const registry = registryWithDsh();
   const config = defaultMediaConfig();
   const refs = [{ kind: 'image', ref: { url: 'https://public.invalid/a.png' } }, { kind: 'sticker', ref: { url: 'https://public.invalid/b.gif' } }];
   const plan = mediaInjectionPolicy({ chatKind: 'group', directed: false, refs, config, capability: capabilityOf(registry, 'dsh') });
   assert.equal(plan.inline.length, 0);
-  assert.deepEqual(plan.hints.map((hint) => hint.reason), ['group', 'group']);
-  const text = renderMediaHints(plan.hints);
-  assert.match(text, /图片 1：本条是群聊消息/);
-  assert.match(text, /inbox_snapshot（op=snapshot）找到这条消息/);
+  assert.deepEqual(plan.addresses.map((item) => item.note), ['group', 'group']);
+  const text = renderMediaAddress(plan.addresses[0], { type: 'remote', url: 'https://public.invalid/a.png' });
+  assert.match(text, /图片 1：群聊未点名，链接 https:\/\/public\.invalid\/a\.png/);
 });
 
 test('群聊里 @ 或引用我时按私聊处理', () => {
@@ -55,7 +54,7 @@ test('群聊里 @ 或引用我时按私聊处理', () => {
   assert.deepEqual(plan.inline.map((item) => item.index), [1]);
 });
 
-test('没能力收的模态给提示；未知 kind 不报错、不静默丢弃', () => {
+test('没装处理器的模态走地址档，未知 kind 也不报错、不静默丢弃', () => {
   const registry = registryWithDsh();
   const config = defaultMediaConfig();
   const plan = mediaInjectionPolicy({
@@ -66,7 +65,8 @@ test('没能力收的模态给提示；未知 kind 不报错、不静默丢弃',
     capability: capabilityOf(registry, 'dsh'),
   });
   assert.equal(plan.inline.length, 0);
-  assert.deepEqual(plan.hints.map((hint) => hint.reason), ['unsupported', 'unsupported']);
+  assert.deepEqual(plan.addresses.map((item) => item.kind), ['video', 'hologram']);
+  assert.equal(plan.hints.length, 0);
   assert.equal(kindName('hologram'), 'hologram');
 });
 
@@ -120,10 +120,11 @@ test('转写与本地路径：有组件就排进 transforms / paths，没组件�
   const auto = mediaInjectionPolicy({ chatKind: 'direct', directed: true, refs: [{ kind: 'audio', ref: {} }], config, capability });
   assert.equal(auto.transforms[0].strategy, 'transcribe');
 
-  // path 策略：不进 inline，也不给 hint，单独一组由投递侧渲染本地路径
-  config.kinds.file = { strategy: 'path' };
-  const withPath = mediaInjectionPolicy({ chatKind: 'direct', directed: true, refs: [{ kind: 'file', ref: { path: '/tmp/a.txt' } }], config, capability });
-  assert.deepEqual(withPath.paths, [{ index: 1, kind: 'file', ref: { kind: 'file', ref: { path: '/tmp/a.txt' } } }]);
-  assert.equal(renderMediaPath(withPath.paths[0], withPath.paths[0].ref.ref.path), '[文件 1：本地路径 /tmp/a.txt]');
+  // address 策略：不进 inline、也不给 hint，单独一组由投递侧解析成实际地址
+  config.kinds.file = { strategy: 'address' };
+  const withAddress = mediaInjectionPolicy({ chatKind: 'direct', directed: true, refs: [{ kind: 'file', ref: { path: '/tmp/a.txt' } }], config, capability });
+  assert.deepEqual(withAddress.addresses, [{ index: 1, kind: 'file', ref: { kind: 'file', ref: { path: '/tmp/a.txt' } } }]);
+  assert.equal(renderMediaAddress(withAddress.addresses[0], { type: 'local', path: '/tmp/a.txt' }), '[文件 1：本地路径 /tmp/a.txt]');
+  assert.equal(renderMediaAddress({ index: 2, kind: 'image' }, { type: 'none', reason: '链接已过期' }), '[图片 2：链接已过期]');
   assert.equal(renderMediaText({ index: 1, kind: 'audio' }, '好的'), '[语音 1：好的]');
 });

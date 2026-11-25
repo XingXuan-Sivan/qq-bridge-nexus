@@ -65,7 +65,7 @@ test('段归一化：图片/表情/系统表情/视频/语音/文件六种，其
   assert.equal(mediaRefFromSegment(null), null);
 });
 
-test('注册表：内置六个 kind，重复注册与非法声明当场报错', () => {
+test('注册表：内置七个 kind，重复注册与非法声明当场报错', () => {
   const registry = plainRegistry();
   for (const kind of KNOWN_MEDIA_KINDS) assert.equal(registry.knows(kind), true, kind);
   assert.throws(() => registry.registerKind({ id: 'image' }), /已经注册过/);
@@ -77,23 +77,23 @@ test('注册表：内置六个 kind，重复注册与非法声明当场报错', 
   assert.throws(() => registry.registerResolver({ id: 'r1', kinds: ['image'], resolve: () => ({}) }), /已经注册过/);
 });
 
-test('注册表：策略按越直接越优先收敛，且未知 kind 仍能落到 hint', () => {
+test('注册表：策略按越直接越优先收敛，且未知 kind 仍能落到地址档', () => {
   const registry = plainRegistry();
-  assert.deepEqual(registry.strategiesFor('image'), ['path', 'hint']);
+  assert.deepEqual(registry.strategiesFor('image'), ['address', 'hint']);
 
   registry.registerRenderer({ agent: 'dsh', kinds: ['image'], render: () => ({}) });
   registry.registerTransformer({ id: 'whisper', kinds: ['audio'], strategy: 'transcribe', run: () => ({}) });
-  assert.deepEqual(registry.strategiesFor('image', 'dsh'), ['direct', 'path', 'hint']);
-  assert.deepEqual(registry.strategiesFor('audio', 'dsh'), ['transcribe', 'path', 'hint']);
+  assert.deepEqual(registry.strategiesFor('image', 'dsh'), ['direct', 'address', 'hint']);
+  assert.deepEqual(registry.strategiesFor('audio', 'dsh'), ['transcribe', 'address', 'hint']);
 
   // 可用性为假的组件不参与策略：装了转写但没配端点，就等于没有。
   registry.registerTransformer({ id: 'frames', kinds: ['video'], strategy: 'frames', available: () => false, run: () => ({}) });
-  assert.deepEqual(registry.strategiesFor('video', 'dsh'), ['path', 'hint']);
+  assert.deepEqual(registry.strategiesFor('video', 'dsh'), ['address', 'hint']);
 
-  // 核心不认识的 kind 不报错，走通配 renderer 或提示。
-  assert.deepEqual(registry.strategiesFor('hologram', 'dsh'), ['path', 'hint']);
+  // 核心不认识的 kind 不报错，走通配 renderer 或给地址。
+  assert.deepEqual(registry.strategiesFor('hologram', 'dsh'), ['address', 'hint']);
   registry.registerRenderer({ agent: 'dsh', kinds: '*', render: () => ({}) });
-  assert.deepEqual(registry.strategiesFor('hologram', 'dsh'), ['direct', 'path', 'hint']);
+  assert.deepEqual(registry.strategiesFor('hologram', 'dsh'), ['direct', 'address', 'hint']);
 });
 
 test('注册表：resolver/renderer 选择遵守 kind 与 agent，注销后立即失效', () => {

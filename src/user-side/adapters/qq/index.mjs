@@ -22,6 +22,7 @@ import { sendOneBotAction, setOneBotBackend, resetOneBotBackend } from './transp
 import { setOneBotClient, resetOneBotClient } from './connection.mjs';
 import { actions, actionHandler, probeBackend } from './actions.mjs';
 import { toOneBotSegments } from './segments.mjs';
+import { qqMediaSeeds, qqResolver, qqLocator, isSafeImageFileRef, emojiCdnCandidates, emojiIdFromFileName } from './media.mjs';
 import {
   connectOneBot,
   isSelfMessage,
@@ -84,6 +85,15 @@ export const connect = connectOneBot;
 
 /** 中立的「后端该怎么称呼」。实现见 qq-backend-label.js。 */
 export const describeBackend = qqBackendLabel;
+
+/**
+ * 中立的媒体取数/定位（核心 `src/media/` 只认这两个契约）。
+ *
+ * 入参是桥接侧的运行期依赖（`getImage`/`fetchBuffer`/`readLocalFile`/路径判定），
+ * 由装配点在启动时传一次；适配器自己不持有连接，也不读配置。
+ */
+export const mediaSeeds = qqMediaSeeds;
+export { qqResolver, qqLocator, isSafeImageFileRef, emojiCdnCandidates, emojiIdFromFileName };
 
 /** 控制台与静态校验用的描述（B7 会把它变成 /api/platforms 的响应）。 */
 export function describe() {

@@ -87,7 +87,7 @@ test('校验：策略必须是该模态支持的那几个', () => {
   const bad = validateMediaConfig({ kinds: { image: { strategy: 'transcribe' } } }, { registry: reg });
   assert.equal(bad.ok, false);
   assert.match(bad.errors[0].message, /不支持策略「transcribe」/);
-  assert.match(bad.errors[0].message, /path \/ hint/, '提示里要列出真正可选的策略');
+  assert.match(bad.errors[0].message, /address \/ hint/, '提示里要列出真正可选的策略');
   assert.deepEqual(MEDIA_STRATEGIES.includes('nope'), false);
 });
 

@@ -44,7 +44,7 @@ const VALID = {
   outbound: { maxBytes: 26214400, maxItems: 4 },
 };
 
-test('① 读端点：默认配置、可注册策略、组件与缓存统计', async () => {
+test('① 读端点：默认配置、可注册策略、组件与存储统计', async () => {
   await withConsole({}, async (_h, port) => {
     const r = await call(port, '/api/config/media');
     assert.equal(r.status, 200, r.body);
@@ -57,7 +57,7 @@ test('① 读端点：默认配置、可注册策略、组件与缓存统计', a
     // 有投递组件的模态才多出 `direct`：DSH 只注册了图片 / 表情 / 表情图的 renderer。
     assert.ok(r.json.strategies.image.includes('auto'));
     assert.ok(r.json.strategies.image.includes('hint'));
-    assert.ok(r.json.strategies.image.includes('path'));
+    assert.ok(r.json.strategies.image.includes('address'), '地址档是默认机制，永远可选');
     assert.ok(r.json.strategies.image.includes('direct'), '图片有 DSH renderer，可以直接投递');
     assert.equal(r.json.strategies.video.includes('direct'), false, '视频没有 renderer，不该出现 direct');
   });

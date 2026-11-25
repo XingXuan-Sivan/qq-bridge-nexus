@@ -84,23 +84,38 @@ const server = new McpServer({ name: 'bridge-media', version: productVersion() }
 
 server.tool(
   'media_inspect',
-  '查看一个媒体工件的元数据：类型、mime、字节数、来源消息、已有派生件。',
+  '查看一份媒体的元数据：类型、mime、字节数、来源消息、已有派生件。传工件 id 或提示里给出的本地路径之一。',
   {
-    id: z.string().describe('工件 id（m_ 开头，来自提示里的工件标记）'),
+    id: z.string().optional().describe('工件 id（m_ 开头，来自提示里的工件标记）'),
+    path: z.string().optional().describe('提示里给出的本地路径（绝对路径，须在工件库/平台目录/会话工作区内）'),
+    conversation: z.string().optional().describe('会话 key；按路径查工作区内的文件时传，用于确定工作区根'),
   },
-  async ({ id }) => textResult(await call('GET', `/api/media/info?id=${encodeURIComponent(id)}`))
+  async ({ id, path: filePath, conversation }) => {
+    if (!id && !filePath) throw new Error('需要 id 或 path');
+    const query = new URLSearchParams();
+    if (id) query.set('id', id);
+    if (filePath) query.set('path', filePath);
+    if (conversation) query.set('conversation', conversation);
+    return textResult(await call('GET', `/api/media/info?${query.toString()}`));
+  }
 );
 
 server.tool(
   'media_read',
-  '读回媒体工件的字节：文本类给 text，图片/音视频给 base64。可以用 name 指定派生件（如 transcript.txt、frame-01.jpg）。',
+  '读回媒体的字节：文本类给 text，图片/音视频给 base64。传工件 id 或本地路径之一；可以用 name 指定派生件（如 transcript.txt、frame-01.jpg）。',
   {
-    id: z.string().describe('工件 id'),
+    id: z.string().optional().describe('工件 id'),
+    path: z.string().optional().describe('本地路径（绝对路径，须在允许范围内）'),
     name: z.string().optional().describe('派生件文件名；省略时读原始工件'),
+    conversation: z.string().optional().describe('会话 key；按路径读工作区内的文件时传'),
   },
-  async ({ id, name }) => {
-    const query = new URLSearchParams({ id });
+  async ({ id, path: filePath, name, conversation }) => {
+    if (!id && !filePath) throw new Error('需要 id 或 path');
+    const query = new URLSearchParams();
+    if (id) query.set('id', id);
+    if (filePath) query.set('path', filePath);
     if (name) query.set('name', name);
+    if (conversation) query.set('conversation', conversation);
     return textResult(await call('GET', `/api/media/read?${query.toString()}`));
   }
 );

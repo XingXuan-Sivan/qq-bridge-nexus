@@ -56,18 +56,19 @@ test('第 3 档 extract：视频抽帧，自动档跳过不可用的直投', () 
   assert.equal(plan.transforms[0].strategy, 'extract');
 });
 
-test('第 4 档 path：只有引用自带本地路径时才给路径', () => {
+test('第 4 档 address：默认机制，先告诉模型东西在哪', () => {
   const registry = baseRegistry();
   const withPath = planFor({ registry, refs: [{ kind: 'file', ref: { file: 'C:/tmp/a.zip' } }] });
-  assert.equal(withPath.paths.length, 1);
+  assert.equal(withPath.addresses.length, 1);
+  assert.equal(withPath.addresses[0].ref.ref.file, 'C:/tmp/a.zip');
 
+  // 只有远端链接也算地址：给的是链接与失效时间，取不取由模型决定。
   const urlOnly = planFor({ registry, refs: [{ kind: 'file', ref: { url: 'https://example.com/a.zip' } }] });
-  assert.equal(urlOnly.paths.length, 0);
-  assert.equal(urlOnly.hints.length, 1);
-  assert.equal(urlOnly.hints[0].reason, 'unsupported');
+  assert.equal(urlOnly.addresses.length, 1);
+  assert.equal(urlOnly.hints.length, 0);
 });
 
-test('第 5 档 hint：群聊未点名强制提示，不直投也不取数', () => {
+test('群聊未点名：不直投也不取数，但仍给地址', () => {
   const registry = baseRegistry({ rendererKinds: ['image'] });
   const plan = mediaInjectionPolicy({
     chatKind: 'group',
@@ -77,7 +78,9 @@ test('第 5 档 hint：群聊未点名强制提示，不直投也不取数', () 
     capability: capabilityOf(registry, 'dsh'),
   });
   assert.equal(plan.inline.length, 0);
-  assert.equal(plan.hints[0].reason, 'group');
+  assert.equal(plan.transforms.length, 0);
+  assert.equal(plan.addresses.length, 1);
+  assert.equal(plan.addresses[0].note, 'group');
 });
 
 test('配置点名了不可用的处理器：说清原因，不悄悄换别的档', () => {
@@ -92,12 +95,12 @@ test('配置点名了不可用的处理器：说清原因，不悄悄换别的�
 });
 
 test('chooseStrategy：auto 沿阶梯取第一档，点名的档不可用时往下一档找', () => {
-  assert.deepEqual(chooseStrategy('auto', ['extract', 'path', 'hint']), { strategy: 'extract', fellBack: false });
-  assert.deepEqual(chooseStrategy('transcribe', ['path', 'hint']), { strategy: 'path', fellBack: true });
-  assert.deepEqual(chooseStrategy('hint', ['path', 'hint']), { strategy: 'hint', fellBack: false });
+  assert.deepEqual(chooseStrategy('auto', ['extract', 'address', 'hint']), { strategy: 'extract', fellBack: false });
+  assert.deepEqual(chooseStrategy('transcribe', ['address', 'hint']), { strategy: 'address', fellBack: true });
+  assert.deepEqual(chooseStrategy('hint', ['address', 'hint']), { strategy: 'hint', fellBack: false });
 });
 
-test('learned 不收图：只摘掉 image 直投，路径与提示仍在', () => {
+test('learned 不收图：只摘掉 image 直投，地址与提示仍在', () => {
   const registry = baseRegistry({ rendererKinds: ['image', 'sticker', 'face'] });
   const base = capabilityOf(registry, 'dsh');
   assert.ok(base.modalities.has('image'));
@@ -105,5 +108,5 @@ test('learned 不收图：只摘掉 image 直投，路径与提示仍在', () =>
   const restricted = withoutModality(base, 'image', (kind) => registry.modalityOf(kind));
   assert.equal(restricted.strategies.get('image').includes('direct'), false);
   assert.deepEqual([...restricted.modalities], []);
-  assert.equal(restricted.strategies.get('image').includes('hint'), true);
+  assert.equal(restricted.strategies.get('image').includes('address'), true);
 });

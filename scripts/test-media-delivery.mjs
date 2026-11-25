@@ -9,7 +9,7 @@ const KEY = 'qq:private:123';
 
 const imageRef = () => ({ kind: 'image', ref: { file: 'a.jpg' }, origin: 'qq' });
 
-test('① 图片按策略投递成 image part；群聊未点名只给提示', async () => {
+test('① 图片直投成 image part；群聊未点名不直投，但给地址', async () => {
   const h = await bridgeHarness();
   try {
     const direct = await h.mediaPartsFor(KEY, [imageRef()], { directed: true });
@@ -21,7 +21,8 @@ test('① 图片按策略投递成 image part；群聊未点名只给提示', as
 
     const group = await h.mediaPartsFor('qq:group:456', [imageRef()], { directed: false });
     assert.equal(group.parts.length, 0);
-    assert.match(group.hintText, /本条是群聊消息/);
+    assert.equal(group.lines.length, 1);
+    assert.match(group.lines[0], /群聊未点名/);
   } finally {
     await h.close();
   }
@@ -73,8 +74,9 @@ test('② 执行体说不收图：记进 state、同一轮改投纯文本占位�
 
     const next = await h.mediaPartsFor(KEY, [imageRef()], { directed: true });
     assert.equal(next.inline.length, 0, '已记为不可收图：不再直投图片');
-    assert.equal(next.parts.length, 1, '改给本地路径，让模型自己决定要不要读');
-    assert.match(next.parts[0].text, /本地路径/);
+    assert.equal(next.parts.length, 0, '不再塞图片块');
+    assert.equal(next.lines.length, 1, '改给地址行，让模型自己决定要不要读');
+    assert.match(next.lines[0], /工件 m_|本地路径|链接/);
   } finally {
     await h.close();
   }

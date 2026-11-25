@@ -25,9 +25,8 @@ node scripts/test-audit.mjs --list                # 看清单
 | `scripts/test-integration-v030.mjs` | 在真实 `src/bridge.js`（VM 夹具 + 假 DSH + 假 OneBot）上：`/perm` 改本会话权限条目（只看不写、非法条目不落库）、管理员私聊同样生效而群友被拒、`/panic` 全部会话降为只读并记审计、特权斜杠不透传给执行体、审批并发编号 / 展示实际命令 / 旧编号无效 / 跨重启连续、多群同号识别与同名不同号、熟人入群唤醒且不带别处记忆、拍一拍、首次部署成员对账、人物工具按 QQ 号与会话作用域、跨群查询默认关闭且 AI 不可达管理接口、owner 人物命令与 `/say`、审计用例（会话失效后的审批回复作废、管理通道消息读不回模型、名片换行清理、控制台只认页面打开的令牌） |
 | `scripts/test-media-registry.mjs` | 媒体注册表：kind 词表（开放，不认识的也照收）、段归一化（图片 / 商城表情 / 动画表情 / mface / face / 视频 / 文件）、重复注册与非法声明抛错、策略收敛与可用性过滤、`'*'` 回落、注销立即生效 |
 | `scripts/test-media-materialize.mjs` | 媒体物化：取不到数 / 没有解析器 / 体积超限的失败原因、字节与像素上限拒绝且不写缓存、非图片放行、缓存命中与读写异常不影响投递 |
-| `scripts/test-media-config.mjs` | 媒体配置校验：默认值、未知模态保留、未注册的处理器 / 取数器拒绝、处理器与模态不匹配拒绝、预算与缓存天数越界逐字段报错 |
-| `scripts/test-media-cache.mjs` | 媒体缓存：按键存取与访问时间刷新、脱层当作未命中、过期清理、LRU 按上限淘汰、按模态清空、坏元数据计数并清理 |
-| `scripts/test-media-config-api.mjs` | 媒体配置接口与控制台：`GET/POST /api/config/media` 读写闭环、非法输入不落盘、`POST /api/media/cache/clear` 返回条数 |
+| `scripts/test-media-config.mjs` | 媒体配置校验：默认值、未知模态保留、未注册的处理器 / 取数器拒绝、处理器与模态不匹配拒绝、预算与存储天数越界逐字段报错 |
+| `scripts/test-media-config-api.mjs` | 媒体配置接口与控制台：`GET/POST /api/config/media` 读写闭环、非法输入不落盘 |
 | `scripts/test-media-policy.mjs` | 投递策略纯函数：能力取决于该平台注册的 renderer、私聊直投与条数 / 字节 / 像素裁剪、群聊降级成提示、未知模态给提示 |
 | `scripts/test-media-delivery.mjs` | 媒体投递：私聊直投成 `image` part、群聊未点名只给提示；执行体报 `MODEL_DOES_NOT_SUPPORT_IMAGES` 时记进 `state/media-capability.json`、本轮改投占位并只重投一次，之后直接走占位 |
 | `scripts/test-approval-bus.mjs` | 审批总线状态机：编号单调与跨重启续号、同请求去重、先到决定生效（后到 `already-settled`）、`resolveExternal` 幂等、回执失败只回滚一次、超时收敛 `expired` 且终态可查、`maxPerKey` 挤旧、按会话/连接收敛、参数缓存与 `argsKnown` |

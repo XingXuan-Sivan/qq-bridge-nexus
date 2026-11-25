@@ -100,13 +100,17 @@ export function neutralType(type) {
 /** 卡片字段上限：入库与渲染共用这一份。 */
 export const CARD_LIMITS = Object.freeze({ title: 200, desc: 300, url: 2048, source: 64, app: 64 });
 
-/** 卡片的人话渲染：`[卡片 · 标题 · 来源]` + 链接；缺标题时退成 `[卡片]`。 */
+/** 卡片的人话渲染：`[卡片 · 标题 · 来源] 摘要 链接`；只留真正有内容的字段。 */
 export function cardText(data = {}) {
   const title = String(data.title ?? '').trim();
+  const desc = String(data.desc ?? '').trim().slice(0, CARD_LIMITS.desc);
   const source = String(data.source ?? '').trim();
   const url = String(data.url ?? '').trim();
   const head = title || source ? `[${['卡片', title, source].filter(Boolean).join(' · ')}]` : '[卡片]';
-  return url && url !== title ? `${head} ${url}` : head;
+  const parts = [head];
+  if (desc) parts.push(desc);
+  if (url && url !== title) parts.push(url);
+  return parts.join(' ');
 }
 
 export function normalizeSegment(segment) {

@@ -127,7 +127,7 @@ Workspace（工作区）
   slang/                      # 另一个 shared 工作区（示例：黑话学习）
 <repo>/state/
   plugin-data/<pluginId>/     # 插件数据（模型不可见）
-  media-cache/                # 媒体缓存（M2 已有）
+  media/                      # 媒体工件库（inbound/ derived/ tmp/，内容寻址）
   tmp/                        # 会话临时目录（等价 AstrBot 的 data/temp）
 <system temp>/.qq-bridge/     # 系统临时目录（等价 AstrBot system_tmp）
 ```

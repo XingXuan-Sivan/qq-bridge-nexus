@@ -15,6 +15,7 @@ const KIND_MODALITY = {
   video: 'video',
   audio: 'audio',
   file: 'file',
+  card: 'text',
 };
 
 export function modalityOf(kind) {
@@ -62,6 +63,7 @@ function matches(entry, kind) {
 export function createMediaRegistry(seed = {}) {
   const kinds = new Map();
   const resolvers = [];
+  const locators = [];
   const transformers = [];
   const renderers = [];
 
@@ -85,6 +87,28 @@ export function createMediaRegistry(seed = {}) {
     return () => {
       const at = resolvers.indexOf(entry);
       if (at >= 0) resolvers.splice(at, 1);
+    };
+  }
+
+  /**
+   * 定位器：不取字节，只回答「这件东西此刻在本地哪个路径」。
+   *
+   * 这是「原处引用」的扩展点：平台能给出的本地缓存路径、工作区里的文件，都由它回答；
+   * 返回 `{ path }` 或 `null`，路径是否可用由调用方再校验一次。
+   */
+  function registerLocator({ id, kinds: declared, available, locate } = {}) {
+    const entry = {
+      id: asId(id, 'Locator'),
+      kinds: asKinds(declared),
+      available: typeof available === 'function' ? available : () => true,
+      locate,
+    };
+    if (typeof locate !== 'function') throw new Error('registerLocator: locate 必须是函数');
+    if (locators.some((r) => r.id === entry.id)) throw new Error(`registerLocator: "${entry.id}" 已经注册过`);
+    locators.push(entry);
+    return () => {
+      const at = locators.indexOf(entry);
+      if (at >= 0) locators.splice(at, 1);
     };
   }
 
@@ -136,9 +160,11 @@ export function createMediaRegistry(seed = {}) {
   registerKind({ id: 'video', describe: () => '视频' });
   registerKind({ id: 'audio', describe: () => '语音' });
   registerKind({ id: 'file', describe: () => '文件' });
+  registerKind({ id: 'card', describe: () => '卡片' });
 
   for (const entry of seed.kinds ?? []) registerKind(entry);
   for (const entry of seed.resolvers ?? []) registerResolver(entry);
+  for (const entry of seed.locators ?? []) registerLocator(entry);
   for (const entry of seed.transformers ?? []) registerTransformer(entry);
   for (const entry of seed.renderers ?? []) registerRenderer(entry);
 
@@ -150,6 +176,11 @@ export function createMediaRegistry(seed = {}) {
   /** 唯一能取这个 kind 的 resolver；没有返回 null。 */
   function resolverFor(kind) {
     return resolvers.find((entry) => matches(entry, kind) && entry.available()) ?? null;
+  }
+
+  /** 能定位这个 kind 本地路径的 locator（按注册顺序取第一个可用项）；没有返回 null。 */
+  function locatorFor(kind) {
+    return locators.find((entry) => matches(entry, kind) && entry.available()) ?? null;
   }
 
   /** 这个 kind 可用的 transformer（按注册顺序，已过滤不可用项）。 */
@@ -200,7 +231,7 @@ export function createMediaRegistry(seed = {}) {
         if (entry.produces === produces && !out.includes(entry.strategy)) out.push(entry.strategy);
       }
     }
-    out.push('path');
+    out.push('address');
     out.push('hint');
     return out;
   }
@@ -216,7 +247,7 @@ export function createMediaRegistry(seed = {}) {
     const out = ['auto'];
     if (renderers.some((entry) => matches(entry, kind))) out.push('direct');
     for (const entry of transformers) if (matches(entry, kind) && !out.includes(entry.strategy)) out.push(entry.strategy);
-    out.push('path');
+    out.push('address');
     out.push('hint');
     return out;
   }
@@ -242,6 +273,7 @@ export function createMediaRegistry(seed = {}) {
     return {
       kinds: [...kinds.values()].map((entry) => ({ id: entry.id, describe: entry.describe(), known: true, modality: modalityOf(entry.id) })),
       resolvers: resolvers.map((entry) => ({ id: entry.id, kinds: entry.kinds, available: !!entry.available() })),
+      locators: locators.map((entry) => ({ id: entry.id, kinds: entry.kinds, available: !!entry.available() })),
       transformers: transformers.map((entry) => ({ id: entry.id, kinds: entry.kinds, strategy: entry.strategy, produces: entry.produces, available: !!entry.available() })),
       renderers: renderers.map((entry) => ({ agent: entry.agent, kinds: entry.kinds, modalities: entry.modalities, available: !!entry.available(), limits: entry.limits })),
     };
@@ -250,12 +282,14 @@ export function createMediaRegistry(seed = {}) {
   return {
     registerKind,
     registerResolver,
+    registerLocator,
     registerTransformer,
     registerRenderer,
     knows,
     kinds: () => [...kinds.keys()],
     modalityOf,
     resolverFor,
+    locatorFor,
     transformersFor,
     transformerFor,
     rendererFor,

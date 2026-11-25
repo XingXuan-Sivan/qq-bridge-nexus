@@ -4,7 +4,7 @@
 // 这里只负责把 config.json 的 `media` 段变成可信对象，并保证「配了却不会生效」的
 // 写法在保存阶段就被拒绝（未知的 transformer / resolver id、越界的预算）。
 
-export const MEDIA_STRATEGIES = ['auto', 'direct', 'transcribe', 'extract', 'hint', 'path'];
+export const MEDIA_STRATEGIES = ['auto', 'direct', 'transcribe', 'extract', 'textify', 'list', 'address', 'hint'];
 
 export const MEDIA_BUDGET_BOUNDS = {
   maxItems: [0, 20],

@@ -50,6 +50,9 @@ const tests = [
   'test-media-delivery.mjs',
   'test-media-cards.mjs',
   'test-media-transformers.mjs',
+  // 地址解析（工件 → 平台定位 → 远端链接 → 拿不到）与文本化（文本直给、二进制拒绝）
+  'test-media-address.mjs',
+  'test-media-textify.mjs',
   'test-forward-tree.mjs',
   // GitHub issue 回归：#22 模式 user 层优先 / #11/#19 回合判忙租约 / #29 机器人身份注入。
   'test-issue-regressions.mjs',

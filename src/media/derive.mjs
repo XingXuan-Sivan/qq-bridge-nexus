@@ -33,6 +33,8 @@ export async function deriveMedia(artifact, {
       artifact,
       materialized,
       store,
+      // 文件类处理器要靠文件名判类型（扩展名比 mime 可信）。
+      name: artifact?.meta?.name ?? '',
       config: config?.[transformer.id] ?? {},
       settings: config,
       signal,

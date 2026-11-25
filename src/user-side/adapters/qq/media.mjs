@@ -1,10 +1,15 @@
 /**
- * QQ 取数：OneBot 的三个入口（`url` 直取、`file` 走 `get_image`、`face` 走表情实体）
- * 与「市场表情只能靠 emoji_id 推 CDN」这条兜底，都收在这里。
+ * QQ 的媒体取数与定位：OneBot 的三个入口（`url` 直取、`file` 走 `get_image`、
+ * `face` 走表情实体）与「市场表情只能靠 emoji_id 推 CDN」这条兜底。
  *
- * 依赖由调用方注入，模块本身不持有连接：`getImage`、`fetchBuffer`、`readLocalFile`。
- * `fetchBuffer` 必须已经做过 SSRF 防护与字节上限（桥接侧是 `safeFetchBuffer`）。
+ * 这里是**平台侧**实现：核心（`src/media/`）只认 `resolver` 与 `locator` 两个契约，
+ * 不出现 OneBot 字段名。依赖由调用方注入，模块本身不持有连接。
+ *
+ * `locate` 回答「这份媒体在这台机器上有没有现成的字节」：QQ 网关把收下的图片
+ * 落在自己的缓存目录里，`file` 段有时就是那个文件名。能定位到就不必再走网络，
+ * 这是「原处引用」在平台侧的落点；定位不到返回 null，交给核心继续按需取。
  */
+import path from 'node:path';
 
 const EMOJI_CDN = (id) => `https://gxh.vip.qq.com/club/item/parcel/item/${id.slice(0, 2)}/${id}/raw300.gif`;
 
@@ -47,9 +52,8 @@ function base64Of(value) {
 /**
  * @param {object} deps
  * @param {(args: {file: string}) => Promise<object>} deps.getImage  OneBot `get_image`
- * @param {(url: string, maxBytes?: number) => Promise<{buffer: Buffer}>} deps.fetchBuffer  SSRF 受控抓取
+ * @param {(url: string, maxBytes?: number) => Promise<{buffer: Buffer}>} deps.fetchBuffer  受控抓取
  * @param {(file: string) => {bytes: Buffer}|null} [deps.readLocalFile]
- * @returns {object} 注册表用的 resolver 定义
  */
 export function qqResolver({ getImage, fetchBuffer, readLocalFile } = {}) {
   if (typeof getImage !== 'function' || typeof fetchBuffer !== 'function') {
@@ -126,5 +130,36 @@ export function qqResolver({ getImage, fetchBuffer, readLocalFile } = {}) {
       const viaUrl = urls.length ? await fromUrl(urls, maxBytes) : { reason: '没有可用的 url' };
       return viaUrl.bytes ? viaUrl : { reason: [viaImage.reason, viaUrl.reason].filter(Boolean).join(' | ') };
     },
+  };
+}
+
+/**
+ * 定位：QQ 侧的缓存文件是**绝对路径**时才认（网关与桥接都在本机时才有意义）。
+ * 相对文件名（`xxx.image`）属于网关私有目录，桥接不猜路径，交给 `get_image` 去取。
+ */
+export function qqLocator({ isSafePath, exists } = {}) {
+  return {
+    id: 'qq-local',
+    kinds: ['image', 'sticker', 'face', 'video', 'audio', 'file'],
+    available: () => true,
+    locate(mediaRef) {
+      const ref = mediaRef?.ref ?? {};
+      for (const candidate of [ref.path, ref.file]) {
+        const value = typeof candidate === 'string' ? candidate.trim() : '';
+        if (!value || !path.isAbsolute(value)) continue;
+        if (typeof isSafePath === 'function' && !isSafePath(value)) continue;
+        if (typeof exists === 'function' && !exists(value)) continue;
+        return { path: value };
+      }
+      return null;
+    },
+  };
+}
+
+/** 平台装配点用：一次给出本平台的取数与定位组件。 */
+export function qqMediaSeeds({ getImage, fetchBuffer, readLocalFile, isSafePath, exists } = {}) {
+  return {
+    resolvers: [qqResolver({ getImage, fetchBuffer, readLocalFile })],
+    locators: [qqLocator({ isSafePath, exists })],
   };
 }

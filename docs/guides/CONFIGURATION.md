@@ -236,12 +236,12 @@ AI **收藏**群友的表情、**发送**收藏表情时，桥接会先自己下
 }
 ```
 
-- `defaults.strategy`：没有单独指定的模态走这一条。可选 `auto` / `direct` / `transcribe` / `hint` / `path`，其中 `direct` 要先有平台注册的投递组件，`transcribe` 要先有可用的处理器；不支持的策略在保存时就被拒绝，不会留成永远不生效的死配置。
+- `defaults.strategy`：没有单独指定的模态走这一条。可选 `auto` / `direct` / `transcribe` / `extract` / `textify` / `list` / `address` / `hint`：`direct` 要有模型真能收的投递组件，`transcribe`（语音转写）、`extract`（视频抽帧）要有可用处理器，`textify`（按文本读）与 `list`（只列条目）不需要外部工具，`address` 只给路径或链接让模型自己取。没注册过的策略在保存时就被拒绝，不会留成永远不生效的死配置。
 - `defaults.budget`：`maxItems` 0～20 项、`maxBytes` 64KB～64MB、`maxPixels` 1 万～2 亿像素。超出的媒体不进模型，改成带原因的占位文字。
-- `kinds.<模态>`：按模态覆盖策略。模态是开放词表，插件新增的模态不认识也照收，落回 `defaults`。
+- `kinds.<模态>`：按模态覆盖策略。模态是开放词表（内置 image/sticker/face/video/audio/file/card），插件新增的模态不认识也照收，落回 `defaults`。
 - `transformers` / `resolvers`：按 id 放组件参数。id 必须是真的注册过，否则保存时拒绝。
 - **语音转写**：内置 `whisper` 组件在 `transformers.whisper.endpoint` 非空时立即可用（OpenAI 兼容的 `/audio/transcriptions`，`multipart/form-data`，回 `{ "text": "..." }`）；端点留空时 `transcribe` 策略不可选，语音落回提示。转写结果是 `[语音 1：<文本>]`，失败是 `[语音 1：<原因>]`。
-- `cache.days`：落地缓存的保留天数，1～30 天，默认 3 天。缓存在 `state/media-cache/`，超过天数或超过总预算时按最久未用淘汰；控制台的「清除缓存」只清不删配置。
+- `storage.days` / `storage.maxBytes`：工件库保留天数（1～30，默认 3）与总量上限（默认 512MB）。工件按内容寻址存在 `state/media/`，同一份内容只占一份空间；超期或超量按最旧优先淘汰，每小时跑一次，启动与保存配置时也各跑一次。
 
 ## `forward` —— 合并转发一次读多少
 

@@ -73,3 +73,15 @@ test('⑦ node 段与 forward 段是同一件事的两种写法', () => {
   assert.deepEqual(send, recv);
   assert.deepEqual(send, { type: 'forward', data: { id: 'abc' } });
 });
+
+test('⑧ 卡片正文带摘要：模型能看到卡片说了什么，而不是一行 [card]', () => {
+  const text = segmentsToText([
+    { type: 'card', data: { title: '标题', desc: '这是摘要正文', source: 'QQ音乐', url: 'https://x.y', cardKind: 'news' } },
+  ]);
+  assert.match(text, /这是摘要正文/);
+  assert.match(text, /https:\/\/x\.y/);
+  assert.ok(!text.includes('[card]'), '不允许退回段名占位');
+
+  const long = segmentsToText([{ type: 'card', data: { title: 't', desc: 'd'.repeat(CARD_LIMITS.desc + 50) } }]);
+  assert.ok(long.length < CARD_LIMITS.desc + 40, '摘要有上限，不能整段灌进提示');
+});

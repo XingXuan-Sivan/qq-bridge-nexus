@@ -32,6 +32,17 @@ export function bucketTierOf(reason, tier) {
   return null;
 }
 
+/**
+ * 回合在跑时，这条新消息要不要直接注进去。
+ *
+ * 直接找上门的永远注；群聊里的普通消息只在 `hot` 且开关打开时注 —— 冷群注进去只是
+ * 打断它写半截的话，热群不注就等于永远晚一轮。
+ */
+export function shouldInjectAmbient(heat, policy) {
+  if (!heat || heat.tier !== 'hot') return false;
+  return policy?.heat?.injectAmbient !== false;
+}
+
 /** 内核默认：3 分钟窗口里 5 条算热。 */
 export const DEFAULT_HEAT = Object.freeze({
   windowMs: 180000,

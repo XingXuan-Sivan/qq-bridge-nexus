@@ -1,4 +1,4 @@
-// QQ ↔ DeepSeek Harness 桥接主程序。
+﻿// QQ ↔ DeepSeek Harness 桥接主程序。
 //
 // 链路：
 //   QQ 消息 → SnowLuma (OneBot v11 WS) → 本进程 → DSH Web API session.prompt
@@ -210,7 +210,7 @@ import { tighterTier } from './scheduling/batching.mjs';
 import { createPacingState, normalizePacingState, takeToken, refundToken, pacingSnapshot } from './scheduling/pacing.mjs';
 import { classifyPendingWake, clearAcknowledgedOverflow, noteOverflow } from './scheduling/cursor.mjs';
 import { resolveSchedulingPolicy, tierOf, semanticWakeReason } from './scheduling/policy.mjs';
-import { heatOf, effectivePolicy, bucketTierOf } from './scheduling/heat.mjs';
+import { heatOf, effectivePolicy, bucketTierOf, shouldInjectAmbient } from './scheduling/heat.mjs';
 // 多管理员名单与能力判定（纯函数；owner 独占项不放进 ADMIN_CAPS）。
 import { actorForAddress, addressKey, normalizeAdmins, normalizeOwner } from './admin/admins.mjs';
 // 会话档案目录与「损坏后不覆盖」不变量（SESSION_SUBSYSTEM.md §3），见模块头。
@@ -16498,8 +16498,10 @@ let mediaSweepTimer = null;
       noteWakeQueued(key, 'busy');
       noteSchedulingEvent('queue', { key, because: 'busy', reason, seq: busySeq });
       // 有人直接找它：别让这句话干等这一轮跑完，先尽力注进去；排队原因照旧保留兜底。
+      // 热会话里普通消息也走这条路：群里正聊着，等这一轮结束再看就已经翻篇了。
       const busyBase = String(reason ?? '').split(':')[0];
-      if (DIRECT_WAKE_REASONS.has(busyBase) || busyBase === 'keyword') {
+      const injectAmbient = shouldInjectAmbient(plan.heat, schedulingPolicyV2());
+      if (DIRECT_WAKE_REASONS.has(busyBase) || busyBase === 'keyword' || injectAmbient) {
         void injectMidTurnV2(key, reason, st).catch((error) => {
           log(`[wake] 回合内注入异常 ${key}: ${error?.message ?? error}`);
         });

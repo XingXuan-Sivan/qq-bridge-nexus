@@ -1,8 +1,8 @@
-// 热度：档位判定、窗口计数、策略覆盖。
+﻿// 热度：档位判定、窗口计数、策略覆盖。
 // 纯单元测试，不启动桥接、不读时钟（`now` 显式传入）。
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { heatOf, heatCount, effectivePolicy, bucketTierOf, DEFAULT_HEAT, HEAT_TIERS } from '../src/scheduling/heat.mjs';
+import { heatOf, heatCount, effectivePolicy, bucketTierOf, shouldInjectAmbient, DEFAULT_HEAT, HEAT_TIERS } from '../src/scheduling/heat.mjs';
 import { resolveSchedulingPolicy, DEFAULT_POLICY } from '../src/scheduling/policy.mjs';
 import { planDispatch } from '../src/scheduling/dispatcher.mjs';
 import { takeToken } from '../src/scheduling/pacing.mjs';
@@ -161,4 +161,15 @@ test('clock 抢话也会被打空拦截：桶空后不再放行', () => {
   assert.equal(take('followup', 'clock', NOW).allowed, true, '还有 1 个额度时放行');
   assert.equal(take('idle', 'clock', NOW).allowed, false, '额度用完后，clock 抢话同样被挡');
   assert.equal(take('timeout', 'clock', NOW).allowed, true, 'timeout 不扣桶，永远放行');
+});
+test('回合内注入只在热档开：冷群不打断，关掉开关也不注', () => {
+  const on = resolveSchedulingPolicy({});
+  assert.equal(shouldInjectAmbient({ tier: 'hot', count: 8 }, on), true, '热档默认注');
+  assert.equal(shouldInjectAmbient({ tier: 'warm', count: 3 }, on), false, '温档不注');
+  assert.equal(shouldInjectAmbient({ tier: 'idle', count: 0 }, on), false, '冷档不注');
+  assert.equal(shouldInjectAmbient(null, on), false, '没有热度信息时不注');
+  const off = resolveSchedulingPolicy({ heat: { injectAmbient: false } });
+  assert.equal(off.heat.injectAmbient, false, '配置能关掉');
+  assert.equal(shouldInjectAmbient({ tier: 'hot', count: 8 }, off), false, '关掉后热档也不注');
+  assert.equal(resolveSchedulingPolicy({}).heat.injectAmbient, true, '默认开');
 });

@@ -1,4 +1,4 @@
-// 调度策略解析：内核默认值 + `config.wake` 覆盖 → 内核用的普通对象。
+﻿// 调度策略解析：内核默认值 + `config.wake` 覆盖 → 内核用的普通对象。
 //
 // 参数只有一条解析链：这里的 `DEFAULT_POLICY` → `config.wake.<name>` → 策略对象。
 // 会话态不承载任何节奏参数：会话态是「这个群现在的状态」，不是「这个平台的手感」。
@@ -51,6 +51,8 @@ export const DEFAULT_POLICY = Object.freeze({
     hotMessages: 5,
     maxWakesPerHour: { idle: 4, warm: 8, hot: 12 },
     ambientCapacity: 3,
+    // 热会话里，回合在跑时把新消息直接注进去（等回合结束再看就晚了）。
+    injectAmbient: true,
   },
 });
 
@@ -116,6 +118,7 @@ export function resolveSchedulingPolicy(wake = {}, defaults = DEFAULT_POLICY) {
         hot: toInt(w.heat?.maxWakesPerHour?.hot, d.heat?.maxWakesPerHour?.hot, 0, 600),
       },
       ambientCapacity: toInt(w.heat?.ambientCapacity, d.heat?.ambientCapacity, 0, 100),
+      injectAmbient: w.heat?.injectAmbient === undefined ? d.heat?.injectAmbient !== false : w.heat.injectAmbient === true,
     },
   };
 }

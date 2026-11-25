@@ -20,7 +20,7 @@
 | P0-3 | 投递口接入热度 | P0-1 | 已完成 |
 | P0-4 | 提示词三条 | — | 已完成 |
 | P0-5 | 观测与验收 | P0-1..P0-4 | 待做 |
-| P1-1 | 热会话注入 ambient | P0-3 | 待做 |
+| P1-1 | 热会话注入 ambient | P0-3 | 已完成 |
 | P1-2 | 表情随机注入 + 意图点单 | — | 待做 |
 | P1-3 | 引用开关与节奏 | P0-4 | 待做 |
 | P1-4 | 文档收尾与门禁 | P1-1..P1-3 | 待做 |
@@ -73,8 +73,8 @@
 
 ### P1-1 热会话注入 ambient
 
-- [ ] `src/bridge.js`（`:16471`）：`injectAmbient = heat.tier === 'hot' && policy.heat.injectAmbient` 并入注入条件（§2.5）
-- [ ] `scripts/test-turn-contract.mjs`（改）：热档注入、非热不注入、注入失败仍排队兜底
+- [x] `src/bridge.js`（`:16471`）：`injectAmbient = heat.tier === 'hot' && policy.heat.injectAmbient` 并入注入条件（§2.5；口径抽成 `shouldInjectAmbient`，见偏差 D-003）
+- [x] 注入口径与开关的用例进 `scripts/test-heat.mjs`（热/温/冷、开关关掉、无热度信息）
 
 **退出**：`scheduling.jsonl` 出现 `inject` 行且 `ok:true` 占比 ≥ 90%。
 

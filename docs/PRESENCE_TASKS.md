@@ -18,7 +18,7 @@
 | P0-1 | 热度原语与策略 | — | 已完成 |
 | P0-2 | 快照窗口与后 N 条全文 | — | 待做 |
 | P0-3 | 投递口接入热度 | P0-1 | 已完成 |
-| P0-4 | 提示词三条 | — | 待做 |
+| P0-4 | 提示词三条 | — | 已完成 |
 | P0-5 | 观测与验收 | P0-1..P0-4 | 待做 |
 | P1-1 | 热会话注入 ambient | P0-3 | 待做 |
 | P1-2 | 表情随机注入 + 意图点单 | — | 待做 |
@@ -55,11 +55,11 @@
 
 ### P0-4 提示词三条
 
-- [ ] `profiles/platforms/qq/style.md`：【分条与节奏】换成固定一句（删条数与字数）；新增【引用节奏】一段
-- [ ] `profiles/platforms/qq/mechanics.md:23`：删劝导句，留平台事实
-- [ ] `src/runtime/prompt-texts/notices/social.mjs:86`：删 `[SILENT]` 整行
-- [ ] 重生成金标 `scripts/fixtures/wake-prompt-golden.json`
-- [ ] `npm run verify:repo`（含副本逐字一致与 section 断言）
+- [x] `profiles/platforms/qq/style.md`：【分条与节奏】换成固定一句（删条数与字数）；新增【引用节奏】一段
+- [x] `profiles/platforms/qq/mechanics.md:23`：删劝导句，留平台事实
+- [x] `src/runtime/prompt-texts/notices/social.mjs:86`：删 `[SILENT]` 整行
+- [x] 重生成金标 `scripts/fixtures/wake-prompt-golden.json`（52 个变体字段同步）
+- [x] `npm run verify:repo`（含副本逐字一致与 section 断言）
 
 **退出**：`test-prompt-golden` 与 `check-profiles` 全绿。
 
@@ -121,7 +121,7 @@
 | P0-1 | 已完成 | 见 git log | 热度原语 + 策略覆盖 + 调度返回 `heat`；投递口已按热度算预算（P0-3 首项顺带落地） |
 | P0-2 | 待做 | — | — |
 | P0-3 | 已完成 | 详见 §2 P0-3 | 投递口按热度算预算与冷却下限；台账记 `heat`；自检脚本打印热度分布 |
-| P0-4 | 待做 | — | — |
+| P0-4 | 已完成 | 详见 §2 P0-4 | 分条固定一句、引用节奏迁到语感层、删 `[SILENT]` 行、金标与出厂副本同步 |
 | P0-5 | 待做 | — | — |
 | P1-1 | 待做 | — | — |
 | P1-2 | 待做 | — | — |

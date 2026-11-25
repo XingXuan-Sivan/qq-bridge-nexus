@@ -15834,6 +15834,12 @@ let mediaSweepTimer = null;
   const DIRECT_WAKE_REASONS = new Set(['atMention', 'nameMention', 'question', 'poke', 'private', 'speaker', 'ownerRelay']);
 
   /**
+   * clock 档里「自己想开口」的原因：和 backlog 一样由系统发起，按 ambient 桶限额。
+   * 其余 clock（timeout/resume/bootstrap/roleRefresh/admin）是恢复与系统事件，不计入。
+   */
+  const CLOCK_SPEAK_WAKE_REASONS = new Set(['followup', 'idle', 'silenceEnded', 'probe']);
+
+  /**
    * 唤醒原因 → 数据。
    *
    * 提示词里只说「为什么醒了」这一件事，不再为每种原因写一段话术：话术一多，
@@ -16067,25 +16073,28 @@ let mediaSweepTimer = null;
       return;
     }
     // 投递预算：两档令牌桶。档位只决定「多快、占多少额度」，不改变「回不回」。
-    //   · clock（timeout/followup/…）：不耗预算 —— 被预算拦住的 timeout 会让会话停在
-    //     「潜水已到期 + 没有任何定时器」的静默态，比省一次唤醒严重得多；
+    //   · clock 里的「自己想说话」那几种（followup/idle/silenceEnded）按 ambient 桶算：
+    //     它们和 backlog 一样是系统自己决定叫，不该借时钟的身份绕过限流；
+    //     其余 clock（timeout/resume/bootstrap/roleRefresh/admin）不耗预算 —— 被预算拦住的
+    //     timeout 会让会话停在「潜水已到期 + 没有任何定时器」的静默态，比省一次唤醒严重得多；
     //   · direct 桶打空：照常投递并告警。它是异常熔断，不是限流 —— 真人不会一分钟叫 3 次，
     //     真出现了也不该让一条 @ 去排队；
     //   · ambient 桶打空：不丢弃，降级为搭车，token 回填后再叫（见 notePendingAmbientV2）。
     const now = Date.now();
     const policy = schedulingPolicyV2();
     const tier = tierOf(reason);
+    const bucketTier = tier === 'clock' ? (CLOCK_SPEAK_WAKE_REASONS.has(String(reason)) ? 'ambient' : null) : tier;
     // 热度只影响 ambient 的节拍与额度：热时补桶快、冷时慢；direct 档不受影响。
-    const heat = tier === 'direct' ? null : heatOf(st, { policy, now });
+    const heat = bucketTier === 'direct' ? null : heatOf(st, { policy, now });
     const pacingPolicy = heat ? effectivePolicy(policy, heat.tier) : policy;
     let budgetTier = null;
-    if (tier !== 'clock') {
+    if (bucketTier) {
       ensurePacingV2(st, pacingPolicy);
-      const took = takeToken(st.wakePacing, tier, pacingPolicy.pacing, now);
+      const took = takeToken(st.wakePacing, bucketTier, pacingPolicy.pacing, now);
       st.wakePacing = took.state;
       if (took.allowed) {
-        budgetTier = tier;
-      } else if (tier === 'direct') {
+        budgetTier = bucketTier;
+      } else if (bucketTier === 'direct') {
         st.wakeDirectOverflow = (Number(st.wakeDirectOverflow) || 0) + 1;
         noteSchedulingEvent('directOverflow', { key, reason, tokens: took.tokens });
         log(`[wake] direct 预算打空仍投递 ${key}（${reason}），剩余 ${took.tokens.toFixed(2)}；一分钟内被叫醒 3 次以上，检查是否有多条唤醒源叠加`);

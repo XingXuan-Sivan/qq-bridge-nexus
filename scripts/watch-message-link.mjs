@@ -98,6 +98,11 @@ for (const row of deliver) {
   const tier = String(row.heat ?? 'none');
   heatCounts[tier in heatCounts ? tier : 'none'] += 1;
 }
+// 唤醒频率：只数「系统自己决定叫」的那些。direct 是有人直接找它，不该算进节流额度。
+const windowHours = Math.max((now - since) / 3600_000, 1 / 60);
+const passiveWakes = deliver.filter((row) => String(row.tier ?? '') !== 'direct').length;
+const wakesPerHour = passiveWakes / windowHours;
+const overflowPerDay = (overflowEvents.length / windowHours) * 24;
 
 // ── 回合台账 ────────────────────────────────────────────────────────────────
 const turns = readLines('turn-log.jsonl').filter((row) => (row.startedAt ?? 0) >= since);
@@ -215,6 +220,23 @@ const checks = [
     limit: 0.5,
     detail: '低于 50% 说明注入没送达（DSH 拒绝拼接），白排了一次队',
   },
+  {
+    id: 'wakes_per_hour',
+    label: '被动唤醒频率',
+    value: wakesPerHour,
+    unit: 'perhour',
+    // 热档上限 12 次/时；direct 档是有人找它，不计入。
+    limit: 12,
+    detail: '非 direct 的投递每小时超过 12 次说明热度限流没生效，群会被它刷',
+  },
+  {
+    id: 'overflow_per_day',
+    label: '消息挤出（折合一天）',
+    value: overflowPerDay,
+    unit: 'count',
+    limit: 165,
+    detail: '窗口拉到 20 条 + 后 6 条全文之后，一天挤出应 ≤ 165 条（改造前 825）',
+  },
 ];
 
 const breached = checks.filter((check) => {
@@ -223,13 +245,14 @@ const breached = checks.filter((check) => {
   return check.value > check.limit;
 });
 
-const fmt = (check) => {
-  if (check.value == null) return '样本不足';
-  if (check.unit === 'ms') return `${Math.round(check.value)}ms（上限 ${check.limit}ms）`;
-  if (check.unit === 'ratio') return `${(check.value * 100).toFixed(1)}%（上限 ${(check.limit * 100).toFixed(0)}%）`;
-  if (check.unit === 'tokens') return `${Math.round(check.value).toLocaleString()}（上限 ${check.limit.toLocaleString()}）`;
-  return `${check.value}（上限 ${check.limit}）`;
-};
+  const fmt = (check) => {
+    if (check.value == null) return '样本不足';
+    if (check.unit === 'ms') return `${Math.round(check.value)}ms（上限 ${check.limit}ms）`;
+    if (check.unit === 'ratio') return `${(check.value * 100).toFixed(1)}%（上限 ${(check.limit * 100).toFixed(0)}%）`;
+    if (check.unit === 'perhour') return `${check.value.toFixed(1)} 次/时（上限 ${check.limit}）`;
+    if (check.unit === 'tokens') return `${Math.round(check.value).toLocaleString()}（上限 ${check.limit.toLocaleString()}）`;
+    return `${Math.round(check.value)}（上限 ${check.limit}）`;
+  };
 
 const summary = {
   windowHours: HOURS,
@@ -246,6 +269,7 @@ const summary = {
   },
   latency: { byTier: tierStats, directFree, directBusy, queueWait },
   heat: heatCounts,
+  pace: { passiveWakes, wakesPerHour, overflowPerDay },
   turnEnd: { terminal, via, leaseShare, wallMs: turnWall },
   tokens: { steps: stepsStat, missPerTurn: missStat, outputPerTurn: outputStat, inputEqTotal: Math.round(inputEq.reduce((a, b) => a + b, 0)) },
   prompt: { chars: promptStat, topBlocks },
@@ -277,6 +301,7 @@ if (AS_JSON) {
   line('排队等待', `n=${queueWait.n} p50 ${queueWait.p50 ?? '—'} p90 ${queueWait.p90 ?? '—'} ms`);
   line('投递（按档位）', Object.entries(tierStats).map(([tier, value]) => `${tier} n=${value.n} p50 ${value.p50 ?? '—'}`).join(' / ') || '无');
   line('投递（按热度）', `idle ${heatCounts.idle} / warm ${heatCounts.warm} / hot ${heatCounts.hot}${heatCounts.none ? ` / 未记 ${heatCounts.none}` : ''}`);
+  line('被动唤醒频率', `${wakesPerHour.toFixed(1)} 次/时（${passiveWakes} 次非 direct 投递）`);
   console.log('');
   line('排队 / 注入 / 丢弃', `${queue.length} / ${inject.length} / ${drop.length}`);
   line('消息挤出（overflow）', `${overflowEvents.length} 条`);

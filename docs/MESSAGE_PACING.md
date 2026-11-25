@@ -174,7 +174,8 @@ tokens  = min(capacity, max(0, bucket.tokens) + grown)     // 保留小数
 
 | 档 | 不允许时 | 台账 |
 | --- | --- | --- |
-| `clock` | 不进预算分支（`tier !== 'clock'` 才取 token） | — |
+| `clock`（`timeout` `resume` `bootstrap` `roleRefresh` `admin`） | 不进预算分支 —— 恢复与系统事件被拦住会让会话停在「到期且没有定时器」的死态 | — |
+| `clock`（`followup` `idle` `silenceEnded` `probe`） | 按 ambient 桶算：这几类同样是系统自己想开口，不借时钟身份绕过限流；打空时与 ambient 同路（搭车重试） | `piggyback {key, reason}` |
 | `direct` | **照常投递** + `wakeDirectOverflow++` | `directOverflow {key, reason, tokens}` |
 | `ambient` | 不投递、不丢弃：`st.pendingAmbient = {reason, seq, at}`，只保留一个重试定时器，到点重排 `scheduleWakeV2(pending.reason)` | `piggyback {key, reason}` |
 

@@ -73,7 +73,7 @@ export function effectivePolicy(policy, heatTier) { ... }
 | `pacing.ambient.capacity` | 3 | 3 | 3 |
 | `pacing.ambient.refillMs` | `3600000/4` | `3600000/8` | `3600000/12` |
 
-即 `maxWakesPerHour = {idle:4, warm:8, hot:12}` **由现有令牌桶实现**：容量 3（允许短时连醒 3 次），补充速度 = 上限/小时。不改投递口的预算逻辑，只是把参数换了一组。
+即 `maxWakesPerHour = {idle:4, warm:8, hot:12}` **由现有令牌桶实现**：容量 3（允许短时连醒 3 次），补充速度 = 上限/小时。桶逻辑不变，只是换了一组参数；另有一条配套（偏差 D-002）：`clock` 档里 `followup`/`idle`/`silenceEnded`/`probe` 这几种「系统自己想开口」的唤醒也按 ambient 桶算，否则它们借时钟身份绕过上限，实测 41 次非 direct 投递里 17 次都是 clock。
 
 ### 2.3 `src/scheduling/dispatcher.mjs`
 

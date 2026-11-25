@@ -14552,12 +14552,15 @@ let mediaSweepTimer = null;
       return opts.wakeReason ? skipWake() : { ok: false, error: turn.code };
     }
     // 节奏：只把「说」降级成「先别说」，不改准入结论。
+    // 热度高时给一个冷却下限：热闹归热闹，刚说完话也别一秒接一句。
+    const heatForPace = heatOf(getSocialV2State(key), { policy: schedulingPolicyV2(), now: Date.now() });
     const pace = paceVerdict({
       key,
       behavior,
       st: getSocialV2State(key),
       reason: opts.wakeReason ?? '',
       operator: opts.operator === true,
+      cooldownFloorMs: heatForPace.tier === 'hot' ? 15000 : 0,
     });
     if (pace.action === 'hold') {
       releaseTurn(key);
@@ -16099,6 +16102,9 @@ let mediaSweepTimer = null;
         key,
         reason,
         tier,
+        // 热度是这一轮的节拍来源：direct 档不算（它本来就不吃热度），
+        // 其余记下档位，事后才能回答「为什么这条隔了这么久才叫」。
+        heat: heat?.tier ?? null,
         latencyMs: Math.max(0, now - st.lastIncomingAt),
         // 归因：为什么没立刻叫（busy / ambient-budget）、从第一次被挡下到真正投递等了多久、
         // 这一批合进了几条暂存原因。缺字段就是 0 / null，不猜。

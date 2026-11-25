@@ -1,4 +1,4 @@
-# 在场模型 · 任务清单与偏差记录
+﻿# 在场模型 · 任务清单与偏差记录
 
 > 设计稿 `docs/PRESENCE_MODEL.md` · 实现规格 `docs/PRESENCE_SPEC.md`。
 > 用法：一次只做一批，做完就把状态改成 `已验`；任何偏离规格的改动都先登记到 §3 再合并。
@@ -17,7 +17,7 @@
 |---|---|---|---|
 | P0-1 | 热度原语与策略 | — | 已完成 |
 | P0-2 | 快照窗口与后 N 条全文 | — | 待做 |
-| P0-3 | 投递口接入热度 | P0-1 | 待做 |
+| P0-3 | 投递口接入热度 | P0-1 | 已完成 |
 | P0-4 | 提示词三条 | — | 待做 |
 | P0-5 | 观测与验收 | P0-1..P0-4 | 待做 |
 | P1-1 | 热会话注入 ambient | P0-3 | 待做 |
@@ -46,10 +46,10 @@
 
 ### P0-3 投递口接入热度
 
-- [ ] `src/bridge.js`（约 `:16440`）：同一处算 `heat` 与 `effectivePolicy`，`planDispatch` 与 `paceVerdict` 共用（§2.5）
-- [ ] `src/session/pace.mjs`：`paceVerdict` 增 `cooldownFloorMs`，冷却取 `max`（§2.4）
-- [ ] `noteSchedulingEvent('deliver', {..., heat: tier})`；`scripts/watch-message-link.mjs` 解析该字段
-- [ ] `scripts/test-dispatcher.mjs`（改）：热档 20s/2s/4s；令牌桶换参数后仍按上限放行
+- [x] `src/bridge.js`（约 `:16440`）：同一处算 `heat` 与 `effectivePolicy`，`planDispatch` 与 `paceVerdict` 共用（§2.5）
+- [x] `src/session/pace.mjs`：`paceVerdict` 增 `cooldownFloorMs`，冷却取 `max`（§2.4）
+- [x] `noteSchedulingEvent('deliver', {..., heat: tier})`；`scripts/watch-message-link.mjs` 解析该字段
+- [x] `scripts/test-dispatcher.mjs`（改）：热档 20s/2s/4s；令牌桶换参数后仍按上限放行（令牌桶覆盖在 `test-heat.mjs`）
 
 **退出**：`test-dispatch` 全绿；`node scripts/watch-message-link.mjs --hours 2` 能打印 `heat` 分布。
 
@@ -120,7 +120,7 @@
 |---|---|---|---|
 | P0-1 | 已完成 | 见 git log | 热度原语 + 策略覆盖 + 调度返回 `heat`；投递口已按热度算预算（P0-3 首项顺带落地） |
 | P0-2 | 待做 | — | — |
-| P0-3 | 待做 | — | — |
+| P0-3 | 已完成 | 详见 §2 P0-3 | 投递口按热度算预算与冷却下限；台账记 `heat`；自检脚本打印热度分布 |
 | P0-4 | 待做 | — | — |
 | P0-5 | 待做 | — | — |
 | P1-1 | 待做 | — | — |

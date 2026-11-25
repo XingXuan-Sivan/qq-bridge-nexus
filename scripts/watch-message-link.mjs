@@ -91,6 +91,13 @@ const isBusyRow = (row) => row.queuedBecause === 'busy';
 const directFree = stat(directRows.filter((row) => !isBusyRow(row)).map((row) => row.latencyMs));
 const directBusy = stat(directRows.filter(isBusyRow).map((row) => row.latencyMs));
 const queueWait = stat(queue.map((row) => row.queuedMs ?? row.queueMs).filter((v) => typeof v === 'number'));
+// 热度是这一轮节拍的来源：只有 direct 档不带（它本来就不吃热度）。
+// 台账里没有 heat 字段的行来自改动前的版本，单独记成 none，不混进三档。
+const heatCounts = { idle: 0, warm: 0, hot: 0, none: 0 };
+for (const row of deliver) {
+  const tier = String(row.heat ?? 'none');
+  heatCounts[tier in heatCounts ? tier : 'none'] += 1;
+}
 
 // ── 回合台账 ────────────────────────────────────────────────────────────────
 const turns = readLines('turn-log.jsonl').filter((row) => (row.startedAt ?? 0) >= since);
@@ -238,6 +245,7 @@ const summary = {
     promptWakes: promptRows.length,
   },
   latency: { byTier: tierStats, directFree, directBusy, queueWait },
+  heat: heatCounts,
   turnEnd: { terminal, via, leaseShare, wallMs: turnWall },
   tokens: { steps: stepsStat, missPerTurn: missStat, outputPerTurn: outputStat, inputEqTotal: Math.round(inputEq.reduce((a, b) => a + b, 0)) },
   prompt: { chars: promptStat, topBlocks },
@@ -268,6 +276,7 @@ if (AS_JSON) {
   line('直呼（在跑排队）', `n=${directBusy.n} p50 ${directBusy.p50 ?? '—'} p90 ${directBusy.p90 ?? '—'} ms`);
   line('排队等待', `n=${queueWait.n} p50 ${queueWait.p50 ?? '—'} p90 ${queueWait.p90 ?? '—'} ms`);
   line('投递（按档位）', Object.entries(tierStats).map(([tier, value]) => `${tier} n=${value.n} p50 ${value.p50 ?? '—'}`).join(' / ') || '无');
+  line('投递（按热度）', `idle ${heatCounts.idle} / warm ${heatCounts.warm} / hot ${heatCounts.hot}${heatCounts.none ? ` / 未记 ${heatCounts.none}` : ''}`);
   console.log('');
   line('排队 / 注入 / 丢弃', `${queue.length} / ${inject.length} / ${drop.length}`);
   line('消息挤出（overflow）', `${overflowEvents.length} 条`);

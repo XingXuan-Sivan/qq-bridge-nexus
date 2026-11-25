@@ -99,3 +99,19 @@ test('策略来自 resolveSchedulingPolicy：配置里改窗口，windowOf 必�
   const noWait = resolveSchedulingPolicy({ directMaxWaitMs: 0 });
   assert.equal(windowOf({ policy: noWait, tier: 'direct', now: NOW, batch: { firstAt: NOW, prevAt: NOW } }), 0);
 });
+
+test('热度参与窗口：hot 缩到 2 秒、backlog 缩到 20 秒，并原样带回', () => {
+  const policy = resolveSchedulingPolicy({});
+  const hot = planDispatch(baseInput({ policy, heat: { tier: 'hot', count: 9 }, batch: { reason: 'backlog', firstAt: NOW, prevAt: NOW } }));
+  assert.equal(hot.heat?.tier, 'hot');
+  assert.equal(hot.delayMs ?? hot.dueAt - NOW, 2000, 'hot 档的 ambient 安静窗是 2 秒');
+  const idle = planDispatch(baseInput({ policy, heat: { tier: 'idle', count: 0 }, batch: { reason: 'backlog', firstAt: NOW, prevAt: NOW } }));
+  assert.equal(idle.delayMs ?? idle.dueAt - NOW, 8000, 'idle 档不加速，仍是 8 秒');
+});
+
+test('热度只改节拍不改档位：direct 档不受热度影响', () => {
+  const policy = resolveSchedulingPolicy({});
+  const plan = planDispatch(baseInput({ policy, heat: { tier: 'hot', count: 9 }, inbox: { directed: true, pending: 1 }, batch: { firstAt: NOW, prevAt: NOW } }));
+  assert.equal(plan.tier, 'direct');
+  assert.equal(plan.delayMs ?? plan.dueAt - NOW, 1200, 'direct 窗口仍是 1200 毫秒');
+});

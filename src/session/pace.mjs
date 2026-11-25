@@ -68,7 +68,7 @@ function ensurePace(st) {
  * 返回 `{ action: 'speak' }` 或 `{ action: 'hold', code, retryAt? }`；`hold` 时调用方负责
  * 释放许可、不启动回合。`presence` 的 retryAt 取在场窗口到期时刻，`cooldown` 取冷却结束时刻。
  */
-export function paceVerdict({ key, behavior, st, reason, operator = false, now = Date.now(), rng = Math.random } = {}) {
+export function paceVerdict({ key, behavior, st, reason, operator = false, now = Date.now(), rng = Math.random, cooldownFloorMs = 0 } = {}) {
   const pace = paceStateOf(st);
   const pacing = behavior?.pacing ?? {};
   const suppress = behavior?.suppress ?? {};
@@ -77,7 +77,12 @@ export function paceVerdict({ key, behavior, st, reason, operator = false, now =
   if (direct || operator) return { action: 'speak' };
 
   // 2 冷却：距上次发言不足 cooldownMs。
-  const cooldownMs = Math.max(0, Math.round(Number(suppress.cooldownMs) || 0));
+  // 平台档案配的是常态冷却；热度高时调用方给一个下限（`cooldownFloorMs`），
+  // 保证「刚说完就有人接话」时不至于一秒插一句 —— 取两者的较大值，档案仍可更严。
+  const cooldownMs = Math.max(
+    Math.max(0, Math.round(Number(suppress.cooldownMs) || 0)),
+    Math.max(0, Math.round(Number(cooldownFloorMs) || 0)),
+  );
   if (cooldownMs > 0 && pace.lastSpokeAt > 0 && now - pace.lastSpokeAt < cooldownMs) {
     return { action: 'hold', code: PACE_CODES.cooldown, retryAt: pace.lastSpokeAt + cooldownMs };
   }

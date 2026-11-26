@@ -1,4 +1,4 @@
-// 调度内核（src/scheduling/）的回归：合批、预算、收尾判据、策略解析、溢出交代。
+﻿// 调度内核（src/scheduling/）的回归：合批、预算、收尾判据、策略解析、溢出交代。
 //
 // 前四组是纯函数（无 IO、无时钟依赖），第五组走夹具验证桥接侧的接线：
 // 「合批窗口真的排上了定时器」「direct 打空真的照常投递」「积压真的会触达」「溢出真的被交代」。
@@ -208,26 +208,26 @@ const groupEvent = (messageId, text) => ({
   sender: { nickname: '测试群友', card: '测试群友' },
 });
 
-await test('接线：无人点名的消息不进唤醒，积压到阈值才补一次', async () => {
+await test('接线：无人点名的消息不立刻唤醒，积压到阈值才排一次', async () => {
   const h = await bridgeHarness({ behavior: QUIET, config: QUIET_CONFIG });
   try {
     h.setMode('reserved2');
-    const st = h.getSocialV2State('qq:group:456');
+    const key = 'qq:group:456';
+    const st = h.getSocialV2State(key);
     st.bootstrapSent = true; // 跳过首次引导，只看积压
     await h.handleIncoming('group', '456', groupEvent(7001, '今天天气不错'), h.cfg);
-    assert.equal(st.pendingWakeTimer, null, '第 1 条不触发');
+    assert.equal(h.wakeScheduler.stateOf(key).state, 'idle', '第 1 条不触发');
     await h.handleIncoming('group', '456', groupEvent(7002, '确实'), h.cfg);
-    assert.equal(st.pendingWakeTimer, null, '第 2 条不触发');
+    assert.equal(h.wakeScheduler.stateOf(key).state, 'idle', '第 2 条不触发');
     assert.equal(st.backlogSinceWake, 2);
     await h.handleIncoming('group', '456', groupEvent(7003, '嗯嗯'), h.cfg);
-    assert.equal(st.pendingWakeReason, 'backlog', '第 3 条到达阈值，补一次积压唤醒');
-    assert.ok(st.pendingWakeTimer, '走合批窗口，不插队');
-    clearTimeout(st.pendingWakeTimer);
-    st.pendingWakeTimer = null;
+    const snap = h.wakeScheduler.stateOf(key);
+    assert.equal(snap.reason, 'backlog', '第 3 条到达阈值，积压唤醒进调度器');
+    assert.equal(snap.state, 'delaying', '走合批窗口，不插队');
   } finally { await h.close(); }
 });
 
-await test('接线：已有合批定时器时再来一条，仍然要等窗口，不能立刻兑现', async () => {
+await test('接线：被人直接找上门不攒批；这一轮在跑就等下一轮', async () => {
   const h = await bridgeHarness({ behavior: QUIET, config: QUIET_CONFIG });
   try {
     h.setMode('reserved2');
@@ -240,17 +240,13 @@ await test('接线：已有合批定时器时再来一条，仍然要等窗口�
       sender: { nickname: '测试群友', card: '测试群友' },
     });
     await h.handleIncoming('group', '456', atEvent(7201, '在吗'), h.cfg);
-    assert.equal(st.pendingWakeReason, 'atMention');
-    const first = st.pendingWakeTimer;
-    assert.ok(first, '第一条被排进合批窗口');
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    assert.equal(h.calls.prompts.length, 1, '被 @ 立刻开回合，不攒批');
+    // 回合还开着时又来一条：不能再开一轮，只能排进这一轮。
     await h.handleIncoming('group', '456', atEvent(7202, '看下这个'), h.cfg);
-    // 关键：第二条不能因为「已经排了定时器」就判成「会话在忙」而立刻兑现。
-    assert.ok(st.pendingWakeTimer, '第二条仍然在等窗口');
-    assert.equal(h.calls.prompts.length, 0, '窗口没到就投递 = 合批失效');
-    clearTimeout(st.pendingWakeTimer);
-    st.pendingWakeTimer = null;
-    st.pendingWakeBatch = null;
-    st.pendingWakeReason = null;
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    assert.equal(h.wakeScheduler.stateOf('qq:group:456').state, 'busy', '同一时刻只有一个回合');
+    assert.ok(h.calls.prompts.length >= 1, '不能因为已经在跑就丢掉这条');
   } finally { await h.close(); }
 });
 
@@ -261,12 +257,9 @@ await test('接线：回合在跑时有人找它，消息直接注进这一轮�
     const st = h.getSocialV2State('qq:group:456');
     st.bootstrapSent = true;
     await h.handleIncoming('group', '456', groupEvent(7201, '在吗，帮我看个东西'), h.cfg);
-    clearTimeout(st.pendingWakeTimer);
-    st.pendingWakeTimer = null;
-    st.pendingWakeBatch = null;
-    st.pendingWakeReason = null;
+
     // 先正常投递一次：建会话、开出在途回合（harness 不会回 turn/end，回合就一直开着）
-    await h.sendWakePromptV2('qq:group:456', 'atMention');
+    await h.deliverWakeV2('qq:group:456', 'atMention');
     const before = h.calls.prompts.length;
     // 回合在跑 = 会话被占住（生产里由 pendingWakeKeys 表示）
     h.pendingWakeKeys.add('qq:group:456');
@@ -295,11 +288,8 @@ await test('接线：积压唤醒计数在投递后归零', async () => {
     }
     assert.equal(st.backlogSinceWake, 3);
     // 合批窗口开着时投递会被暂存（窗口本身就是「忙」的来源），先让它落地。
-    clearTimeout(st.pendingWakeTimer);
-    st.pendingWakeTimer = null;
-    st.pendingWakeBatch = null;
-    st.pendingWakeReason = null;
-    await h.sendWakePromptV2('qq:group:456', 'backlog');
+
+    await h.deliverWakeV2('qq:group:456', 'backlog');
     assert.equal(h.calls.prompts.length, 1, '积压唤醒必须真的投递');
     assert.equal(st.backlogSinceWake, 0, '投递后重新计时');
   } finally { await h.close(); }
@@ -312,7 +302,7 @@ await test('接线：被挤出缓冲的消息在提示词里交代条数与 seq'
     const st = h.getSocialV2State('qq:group:456');
     st.bootstrapSent = true;
     st.wakeOverflow = { count: 5, fromSeq: 11, toSeq: 15, at: Date.now() };
-    await h.sendWakePromptV2('qq:group:456', 'question');
+    await h.deliverWakeV2('qq:group:456', 'question');
     assert.equal(h.calls.prompts.length, 1);
     const text = h.calls.prompts[0].content.map((c) => String(c?.text ?? '')).join('\n');
     assert.match(text, /调度说明/);
@@ -342,7 +332,7 @@ await test('接线：挤出缓冲的消息折成摘要进快照，模型至少�
     }));
     fs.writeFileSync(path.join(dir, `events-${day}.jsonl`), `${events.join('\n')}\n`, 'utf8');
     st.wakeOverflow = { count: 5, fromSeq: 11, toSeq: 15, at: Date.now() };
-    await h.sendWakePromptV2(key, 'question');
+    await h.deliverWakeV2(key, 'question');
     assert.equal(h.calls.prompts.length, 1);
     const text = h.calls.prompts[0].content.map((c) => String(c?.text ?? '')).join('\n');
     assert.match(text, /已折叠/, '被挤出的消息要有摘要，不能只报条数');
@@ -365,7 +355,7 @@ await test('接线：环境唤醒给最近几条全文，更早的只给一行�
     const st = ambientH.getSocialV2State('qq:group:456');
     st.bootstrapSent = true;
     seed(st);
-    await ambientH.sendWakePromptV2('qq:group:456', 'backlog');
+    await ambientH.deliverWakeV2('qq:group:456', 'backlog');
     const ambient = ambientH.calls.prompts[0].content.map((c) => String(c?.text ?? '')).join('\n');
     assert.match(ambient, /较早的消息只给开头一行/, '有摘要行时必须说明');
     assert.ok(!ambient.includes('标记1尾巴'), '最早那条只该给开头一行');
@@ -377,7 +367,7 @@ await test('接线：环境唤醒给最近几条全文，更早的只给一行�
     const st = directH.getSocialV2State('qq:group:456');
     st.bootstrapSent = true;
     seed(st);
-    await directH.sendWakePromptV2('qq:group:456', 'atMention');
+    await directH.deliverWakeV2('qq:group:456', 'atMention');
     const direct = directH.calls.prompts[0].content.map((c) => String(c?.text ?? '')).join('\n');
     assert.ok(direct.includes('标记1尾巴'), '有人直接找你时，窗口内全部给全文');
     assert.ok(!direct.includes('较早的消息只给开头一行'), '全是全文时不该有摘要提示');
@@ -419,7 +409,7 @@ await test('接线：积压唤醒来由写进提示词，并允许不接话', as
     h.setMode('reserved2');
     const st = h.getSocialV2State('qq:group:456');
     st.bootstrapSent = true;
-    await h.sendWakePromptV2('qq:group:456', 'backlog');
+    await h.deliverWakeV2('qq:group:456', 'backlog');
     assert.equal(h.calls.prompts.length, 1);
     const text = h.calls.prompts[0].content.map((c) => String(c?.text ?? '')).join('\n');
     assert.match(text, /唤醒原因：ambient/, '积压唤醒按语义层报「环境」而不是内部原因名');
@@ -437,19 +427,19 @@ await test('接线：合批窗口里升级唤醒原因时按 direct 重算等待
     for (const [id, text] of [[7201, '闲聊一句'], [7202, '又一句'], [7203, '再来一句']]) {
       await h.handleIncoming('group', '456', groupEvent(id, text), h.cfg);
     }
-    assert.equal(st.pendingWakeReason, 'backlog');
-    assert.equal(st.pendingWakeBatch?.tier, 'ambient');
-    // 窗口内有人点名：原因升级、档位变 direct。
+    assert.equal(h.wakeScheduler.stateOf('qq:group:456').reason, 'backlog', '积压先排一次 ambient 唤醒');
+    assert.equal(h.wakeScheduler.stateOf('qq:group:456').state, 'delaying');
+    // 窗口内有人点名：原因升级、档位变 direct，直接开回合（不等窗口）。
     // 点名触发面现在由平台行为段 wake.at 决定（QUIET 里为 true），会话级 wakeConfig 已删除。
     const atEvent = {
       ...groupEvent(7204, '你好'),
       message: [{ type: 'at', data: { qq: '999' } }, { type: 'text', data: { text: '你好' } }],
     };
     await h.handleIncoming('group', '456', atEvent, h.cfg);
-    assert.equal(st.pendingWakeReason, 'atMention', '原因升级到更高优先级');
-    assert.equal(st.pendingWakeBatch?.tier, 'direct', '档位随原因收紧');
-    clearTimeout(st.pendingWakeTimer);
-    st.pendingWakeTimer = null;
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    assert.equal(h.wakeScheduler.stateOf('qq:group:456').reason, 'atMention', '原因升级到更高优先级');
+    assert.equal(h.wakeScheduler.stateOf('qq:group:456').tier, 'direct', '档位随原因收紧');
+
   } finally { await h.close(); }
 });
 
@@ -468,7 +458,7 @@ await test('接线：唤醒先等在途入站记账，不从一个还在解析�
     const ingest = h.handleIncoming('group', '456', quoted, h.cfg);
     await new Promise((resolve) => setTimeout(resolve, 80));
     assert.equal(st.unread.length, 0, '引用还没解析完，这条消息还没入账');
-    const wake = h.sendWakePromptV2('qq:group:456', 'question');
+    const wake = h.deliverWakeV2('qq:group:456', 'question');
     await new Promise((resolve) => setTimeout(resolve, 120));
     assert.equal(h.calls.prompts.length, 0, '有在途入站时唤醒要等它落地，不能先投出去');
     await ingest;

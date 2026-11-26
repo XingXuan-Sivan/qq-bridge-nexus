@@ -129,7 +129,7 @@ test('② 端到端：补收进未读、排唤醒、提示说明、不执行命�
     assert.ok(added.every((m) => m.backfill === true), '标了 backfill');
     assert.ok(Math.abs(added[0].time - ago(20) * 1000) < 2000, '记原始发送时间');
     assert.equal(sessionIdOf(h.state.sessions[GROUP]), sid, '群里补收到的 /reset 没有执行');
-    assert.ok(st.pendingWakeReason, '有 @：排上了唤醒');
+    assert.notEqual(h.wakeScheduler.stateOf(GROUP).state, 'idle', '有 @：排上了唤醒');
 
     const ownerSt = h.getSocialV2State(OWNER);
     assert.ok(ownerSt.unread.some((m) => m.messageId === '6002' && m.backfill), '管理员私聊的普通消息补收');
@@ -141,8 +141,10 @@ test('② 端到端：补收进未读、排唤醒、提示说明、不执行命�
     assert.ok(!String(warn.text).includes('654321'), '提醒里的确认码打码');
     assert.equal(r.ownerCommands, 1);
 
-    const prompt = h.buildWakePromptV2(GROUP, 'atMention');
-    assert.match(prompt, /^【补收 · 桥接提供】.*2 条/, '唤醒提示最前面说明是补收的');
+    // 补收本身会排一次唤醒：如果那一枪已经投递，补收说明就在它的提示词里；否则下一次唤醒给。
+    const delivered = h.calls.prompts.at(-1)?.content.map((c) => String(c?.text ?? '')).join('\n') ?? '';
+    const prompt = delivered.includes('【补收') ? delivered : h.buildWakePromptV2(GROUP, 'atMention');
+    assert.match(prompt, /【补收 · 桥接提供】.*2 条/, '唤醒提示里说明是补收的');
     await h.deliverPrompt(GROUP, '', { wakeReason: 'atMention' });
     assert.ok(!h.buildWakePromptV2(GROUP, 'atMention').includes('【补收'), '送达后清掉');
 
@@ -152,11 +154,10 @@ test('② 端到端：补收进未读、排唤醒、提示说明、不执行命�
 
     // 太旧的：只记下不唤醒
     hist.group[456].push(groupMsg(5010, 420, [atSelf, text(' 昨天的事')]));
-    st.pendingWakeReason = null;
-    if (st.wakeBatchTimer) { clearTimeout(st.wakeBatchTimer); st.wakeBatchTimer = null; }
+    h.wakeScheduler.forget(GROUP);
     await h.runBackfill({ since: Date.now() - 500 * 60_000, gapMs: 500 * 60_000 });
     assert.ok(st.unread.some((m) => m.messageId === '5010' && m.backfill), '太旧的也记下');
-    assert.ok(!st.pendingWakeReason, '太旧的不唤醒');
+    assert.equal(h.wakeScheduler.stateOf(GROUP).state, 'idle', '太旧的不唤醒');
 
     // 旧「非二代模式不补」随模式概念删除（单管道之后没有 chat / reserved 分支）；
     // 补收只对对话环境有意义，现在的开关是社交层整体关闭 ——

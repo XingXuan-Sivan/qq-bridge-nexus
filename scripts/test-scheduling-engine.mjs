@@ -162,7 +162,7 @@ test('held 里的 direct 立刻开新回合，ambient 只记待办', () => {
   assert.equal(opens.length, 2);
 });
 
-test('预算被拒：回 idle 并记 deny，不建回合', () => {
+test('预算被拒：等到回填时刻再试，不建回合', () => {
   const clock = makeClock();
   const events = [];
   const opens = [];
@@ -180,7 +180,8 @@ test('预算被拒：回 idle 并记 deny，不建回合', () => {
     clearTimeout: clock.clearTimeout
   });
   scheduler.inbound('qq:group:8', { tier: 'ambient', reason: 'backlog' });
-  assert.equal(scheduler.stateOf('qq:group:8').state, 'idle');
+  assert.equal(scheduler.stateOf('qq:group:8').state, 'delaying');
+  assert.equal(scheduler.stateOf('qq:group:8').dueAt, clock.now() + 60000);
   assert.equal(opens.length, 0);
   const deny = events.find((e) => e.kind === 'deny');
   assert.ok(deny);
@@ -218,7 +219,9 @@ test('silent 收尾直接退场，deferred 收尾进 held 并带到点', () => {
   scheduler.finished(b, { terminal: 'deferred', until: clock.now() + 60000 });
   assert.equal(scheduler.stateOf(b).state, 'held');
   clock.advance(60000 + 10);
-  assert.equal(scheduler.stateOf(b).state, 'suspended');
+  // 「稍后再说」到点要叫醒一次，而不是静默退场。
+  assert.equal(scheduler.stateOf(b).state, 'busy');
+  assert.ok(events.some((e) => e.kind === 'hold_end' && e.resume === true));
   assert.ok(events.some((e) => e.kind === 'turn_end' && e.terminal === 'silent'));
 });
 

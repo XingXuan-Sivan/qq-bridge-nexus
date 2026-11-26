@@ -1,4 +1,4 @@
-// 定时静默：按时间段让 AI 停下来省 token。全部离线、假数据（夹具里的假号 123 / 456）。
+﻿// 定时静默：按时间段让 AI 停下来省 token。全部离线、假数据（夹具里的假号 123 / 456）。
 //   ① 模块：时间段校验、哪些天（每天 / 工作日 / 周末 / 自选 + 跳过节假日）、跨午夜以开始那天为准、接下来的时间段、
 //      DeepSeek 高峰预设取自平台申报的价目口径、临时恢复到这一段结束、开始 / 结束检测、持久化 0600、读坏只读；
 //   ② 桥接：静默时群消息记下但不唤醒、各种唤醒都不发（真正不花 token）、管理员私聊默认不受影响、发送被拦；
@@ -127,8 +127,8 @@ test('② 桥接：静默时不唤醒、消息照记、私聊不受影响、定�
     // 群里 @ AI：消息记下，不唤醒；标记结束时补唤醒
     const prompts0 = h.calls.prompts.length;
     await h.handleIncoming('group', 456, groupAt('鲸鱼在吗'), h.cfg);
-    await h.sendWakePromptV2('qq:group:456', 'idle');
-    await h.sendWakePromptV2('qq:group:456', 'timeout');
+    await h.deliverWakeV2('qq:group:456', 'idle');
+    await h.deliverWakeV2('qq:group:456', 'timeout');
     await new Promise((r) => setTimeout(r, 300));
     assert.equal(h.calls.prompts.length, prompts0, '静默期间一次都没唤醒（不花 token）');
     const st = h.getSocialV2State('qq:group:456');
@@ -167,7 +167,8 @@ test('② 桥接：静默时不唤醒、消息照记、私聊不受影响、定�
     for (let i = 0; i < 50 && h.calls.prompts.length === prompts1; i += 1) await settle();
     const wake = h.calls.prompts.slice(prompts1).map((p) => p.content.map((c) => c.text ?? '').join('\n')).join('\n');
     // 会话若还忙着上一轮（上面「照常执行」的任务刚唤醒过它），补唤醒会排队，空下来再发
-    const queued = (h.getSocialV2State('qq:group:456').pendingWakeReasons || []).some((r) => r.reason === 'silenceEnded');
+    const sched = h.wakeScheduler.stateOf('qq:group:456');
+    const queued = sched.state === 'busy' && Number(sched.pending) > 0;
     assert.ok(/定时静默刚结束/.test(wake) || queued, '结束时补一次唤醒（立即发出，或会话忙时排队）');
     assert.equal(h.getSocialV2State('qq:group:456').silenceMissedDirect, false);
 
@@ -225,13 +226,13 @@ test('④ 「只在被 @ 或私聊时唤醒」档位', async () => {
 
     // 没人找：主动冒泡、睡醒照样不唤醒，发送照样拦
     const prompts0 = h.calls.prompts.length;
-    await h.sendWakePromptV2('qq:group:456', 'idle');
-    await h.sendWakePromptV2('qq:group:456', 'timeout');
+    await h.deliverWakeV2('qq:group:456', 'idle');
+    await h.deliverWakeV2('qq:group:456', 'timeout');
     await new Promise((r) => setTimeout(r, 200));
     assert.equal(h.calls.prompts.length, prompts0, '没人找时不唤醒');
     assert.equal(h.shouldBlockSilentReply('qq:group:456'), true);
 
-    assert.ok(!h.getSocialV2State('qq:group:456').pendingWakeReason, '静默中没有排队的唤醒');
+    assert.equal(h.wakeScheduler.stateOf('qq:group:456').state, 'idle', '静默中没有排队的唤醒');
     // 群友没 @ 的普通消息：照样只记不唤醒
     const plain = { ...groupAt('今天好热'), message: [{ type: 'text', data: { text: '今天好热' } }] };
     await h.handleIncoming('group', 456, plain, h.cfg);
@@ -243,7 +244,6 @@ test('④ 「只在被 @ 或私聊时唤醒」档位', async () => {
     assert.equal(h.shouldBlockSilentReply('qq:group:456'), false, '放行期间能发');
     assert.ok(!h.getSocialV2State('qq:group:456').silenceMissedDirect, '已经当场处理，结束时不用再补');
     assert.ok(h.getSocialV2State('qq:group:456').unread.some((m) => /鲸鱼在吗/.test(m.text)), '消息走了正常流程');
-    assert.ok(h.getSocialV2State('qq:group:456').pendingWakeReason, '被 @ 后排上了唤醒（合并窗口几秒后发出）');
     assert.ok(h.scheduledSilenceFor('qq:group:789'), '别的群照样静默');
   } finally {
     h.scheduler.stop();

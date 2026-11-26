@@ -194,7 +194,7 @@ test('③ 刷新只针对卡变了的会话；控制台接口；AI 调不了', a
     const server = h.startConsoleServer();
     if (!server.listening) await new Promise((r) => server.once('listening', r));
     const port = server.address().port;
-    const clearWake = (key) => { const st = h.getSocialV2State(key); clearTimeout(st.pendingWakeTimer); st.pendingWakeTimer = null; st.pendingWakeReason = null; };
+    const clearWake = (key) => { const st = h.getSocialV2State(key); h.wakeScheduler.forget(st.key); };
     try {
       // AI 的令牌调不了单独设置
       const token = h.getSocialV2State(GROUP).agentToken;
@@ -212,19 +212,21 @@ test('③ 刷新只针对卡变了的会话；控制台接口；AI 调不了', a
       // 先改全局卡、选「下次唤醒」：私聊也成了「还没读到新卡」
       const pre = await call(port, '/api/roles/update', { method: 'POST', body: { name: '甲鱼', content: CARD_A + '\n先改一句。', apply: 'nextWake' } });
       assert.equal(pre.json.refresh.pending, 2, '两个会话都跟全局，都要重读');
-      assert.ok(!h.getSocialV2State(OWNER).pendingWakeReason, '下次唤醒：不马上叫');
+      assert.equal(h.wakeScheduler.stateOf(OWNER).state, 'idle', '下次唤醒：不马上叫');
 
       // 给群单独换卡，选「立即」：只唤醒保存的这个群，不顺带叫醒同样没读新卡的私聊
       const r = await call(port, '/api/roles/assign', { method: 'POST', body: { key: GROUP, use: 'role', role: '乙鱼', apply: 'immediate' } });
       assert.equal(r.status, 200, r.body);
       assert.equal(r.json.role, '乙鱼');
       assert.equal(r.json.refresh.woke, 1, '只唤醒一个会话');
-      assert.equal(h.getSocialV2State(GROUP).pendingWakeReason, 'roleRefresh');
-      assert.ok(!h.getSocialV2State(OWNER).pendingWakeReason, '私聊没被唤醒（它等自己的下次唤醒）');
+      assert.equal(h.wakeScheduler.stateOf(GROUP).reason, 'roleRefresh');
+      assert.equal(h.wakeScheduler.stateOf(OWNER).state, 'idle', '私聊没被唤醒（它等自己的下次唤醒）');
       assert.ok(h.buildWakePromptV2(OWNER, 'timeout').startsWith('【角色卡已更新'), '私聊下次唤醒照样带新卡');
       h.roleRefresh.markSeen(OWNER, osid, h.currentRoleFingerprintV2(OWNER));
       assert.equal(readRoleFile(h).role, '甲鱼', '全局不动');
-      assert.ok(h.buildWakePromptV2(GROUP, 'timeout').startsWith('【角色卡已更新'), '群下一次唤醒带新卡');
+      // 「立即」这一枪是当场投递的：新卡就在这次唤醒里，所以在投递记录里找，而不是等下一次唤醒。
+      const delivered = h.calls.prompts.map((p) => JSON.stringify(p)).join('\n');
+      assert.ok(delivered.includes('【角色卡已更新'), '群这次唤醒就带上了新卡');
       assert.ok(!h.buildWakePromptV2(OWNER, 'timeout').includes('【角色卡已更新'), '私聊不带');
       clearWake(GROUP);
       h.roleRefresh.markSeen(GROUP, gsid, h.currentRoleFingerprintV2(GROUP));
@@ -242,15 +244,15 @@ test('③ 刷新只针对卡变了的会话；控制台接口；AI 调不了', a
       assert.equal(up.status, 200, up.body);
       assert.ok(!up.json.refresh.notActive, '有会话在用，算在用的人格');
       assert.equal(up.json.refresh.woke, 1);
-      assert.ok(!h.getSocialV2State(OWNER).pendingWakeReason, '改乙鱼不唤醒用甲鱼的私聊');
+      assert.equal(h.wakeScheduler.stateOf(OWNER).state, 'idle', '改乙鱼不唤醒用甲鱼的私聊');
       clearWake(GROUP);
       h.roleRefresh.markSeen(GROUP, gsid, h.currentRoleFingerprintV2(GROUP));
 
       // 改全局「甲鱼」：群单独用乙鱼，不受影响
       const upA = await call(port, '/api/roles/update', { method: 'POST', body: { name: '甲鱼', content: CARD_A + '\n改一下。', apply: 'immediate' } });
       assert.equal(upA.json.refresh.woke, 1);
-      assert.equal(h.getSocialV2State(OWNER).pendingWakeReason, 'roleRefresh', '私聊跟全局，要重读');
-      assert.ok(!h.getSocialV2State(GROUP).pendingWakeReason, '群没被唤醒');
+      assert.equal(h.wakeScheduler.stateOf(OWNER).reason, 'roleRefresh', '私聊跟全局，要重读');
+      assert.equal(h.wakeScheduler.stateOf(GROUP).state, 'idle', '群没被唤醒');
       clearWake(OWNER);
 
       // 改名跟随、删除改成不挂卡

@@ -426,12 +426,14 @@ conversationTypes: { group: group, private: direct }
 3. **部署侧数据同批改**：`config.json`、`profiles/platforms/qq/platform.yml` 里的旧键在 B1 的同一个提交里改掉；启动遇到旧键与遇到拼写错误完全同等（未知键报错），不告警、不翻译。
 4. **回退只有一种**：`git revert` 整批。B1 不改运行时行为，revert 后手感与今天完全一致；B2 之后要回退也是 revert，而不是切开关。
 5. **灰度**：预发布期不做灰度开关。要验证先在测试群跑满 24h 指标（§10 A3/A4），达标再合并。
+6. **直通与清理（B2 实施中定下）**：`scheduleWakeV2(key, reason, { immediate: true })` 用于运营/定时类触发（`scheduled`、`roleRefresh`、`silenceEnded`），它们不进合批窗口——等一轮窗口只会让"现在就生效"变成"四秒后生效"。`forgetConversationCaches` 同时清掉该会话的调度状态（`wakeScheduler.forget`），否则删掉的会话会在状态机里留下永不到期的 `held`。`silence.config().options.directWakes` 打开时，定时静默里放行 direct 原因（被 @ 仍然要能开回合），这两条都写进 §2 的迁移表而不是散落在调用点。
+7. **忙只有一处判**：`deliverWakeV2` 不再自己判忙、也不再暂存唤醒理由；忙不忙由调度器决定（`inbound` → 排队 / 引导），投递侧只剩按会话的串行队列。两条判据并存会让"排了队又没人叫"这种状态重新出现。
 
 ## 10. 验收
 
 | 编号 | 场景 | 判据 | 命令 |
 | --- | --- | --- | --- |
-| A1 | 决策可回放 | 同一事件流回放，每个 wake 的 `at` 与 `scheduling.jsonl` 记录的差异逐条能归因到某个参数 | `node scripts/replay-scheduling.mjs --golden` |
+| A1 | 计划不丢枪 | 每个 `plan` 在 120s 内要么开出回合、要么被 `deny` 收口；未闭合数 0 | `node scripts/replay-scheduling.mjs --strict` |
 | A2 | 引导 | 长任务中 @ 机器人，≤5s 回合内看到新消息并回应；不产生 cancel | 手工 + `scheduling.jsonl` |
 | A3 | 在场 | 24h 在场覆盖率 ≥60%、连续参与率 ≥35% | `node scripts/watch-message-link.mjs --hours 24` |
 | A4 | 成本 | 每回合新输入 token 不高于现状 110% | `state/token-usage.jsonl` |

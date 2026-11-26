@@ -72,26 +72,28 @@ node scripts/test-behavior.mjs
 **目标**：把 5 只定时器 + 5 个待决槽换成一个显式状态机，且**行为等价**（不是「差不多」）。
 
 **范围**
-- 新增 `src/scheduling/scheduler.mjs`：状态定义、迁移表（SPEC §2.2）、单定时器、`inbound()/spoke()/finished()/suspend()/stateOf()`。
-- 改 `src/bridge.js:16446 scheduleWakeV2` → `scheduler.inbound()`；删除 `pendingWakeTimer`/`backlogTimer`/`ambientRetryTimer` 的独立调度逻辑（保留 `sleepTimer` 作为「模型主动睡」）。
-- 合并 `notePendingAmbientV2` / `noteBacklogArrivalV2` 为 `scheduler.inbound(ambient)`。
-- 新增 `scripts/replay-scheduling.mjs`：吃 `inbox` 事件序列 + 配置，输出状态轨迹与 wake 序列。
+- 新增 `src/scheduling/scheduler.mjs`：状态定义、迁移表（SPEC §2.2）、单定时器、`inbound()/retry()/spoke()/finished()/forget()/suspend()/stateOf()`。
+- 改 `src/bridge.js` 的 `scheduleWakeV2` → `scheduler.inbound()/retry()`；删除 `pendingWakeTimer`/`backlogTimer`/`ambientRetryTimer`/`followupTimer` 与 `deferredWakeTimer`（`sleepTimer` 是「模型主动睡」，等 `wakeConfig` 一起删）。
+- 合并 `notePendingAmbientV2` / `noteBacklogArrivalV2` / `scheduleFollowupV2` 为一个入口：`scheduler.inbound(ambient)` 与 `scheduler.spoke()`（说完话进入 observing）。
+- 新增 `scripts/replay-scheduling.mjs`：读 `state/scheduling.jsonl`，按会话重放时间线，核对「计划唤醒 → 开回合/被拒」闭合与延迟分布。
 - 删除旧定时器路径，**不保留** `scheduling.engine` 开关，也不做「异常自动回旧路径」。
 
 **进度（2026-11-26）**
-- [x] `src/scheduling/scheduler.mjs`（七态 + 单定时器 + 状态轨迹）与 `scripts/test-scheduler.mjs`（11 例）落地。
-- [ ] bridge 接线与旧定时器删除（本批剩余）。
-- [ ] `scripts/replay-scheduling.mjs`。
+- [x] `src/scheduling/scheduler.mjs`（七态 + 单定时器 + 状态轨迹）与 `scripts/test-scheduling-engine.mjs`（46 例）落地。
+- [x] bridge 接线与旧定时器删除：`deliverWakeV2` 吃调度器预扣预算，五个外部入口收口到 `scheduleWakeV2`，`settleTurnV2` 走 `finished()`，沉默/定时/角色刷新三条直通语义写进 SPEC §9.6。
+- [x] `scripts/replay-scheduling.mjs`（台账闭合核对，`--strict` 供 CI）。
+- [x] 删除 `pendingWakeReasons` 暂存队列与 `replayPendingWakeReasonsV2`：忙时只由调度器决定排队/引导，投递侧只剩按会话的串行队列（`deliverPrompt`）。
+- [ ] `behavior.wake.*` 并入 `scheduling.trigger.events`，同批删 `wakeConfig` 与 `sleepTimer`（B2 最后一段）。
 
 **退出条件**
-- [ ] 用近 7 天真实 `inbox` + `turn-log` 回放，与 `state/scheduling.jsonl` 记录的历史 wake 时刻逐条对照，差异必须能归因到某个参数或窗口边界。
+- [ ] `replay-scheduling --strict` 在 24h 真实台账上零未闭合。
 - [ ] 同一会话任意时刻只有一个 timer（断言：`engine.timerCount() <= 1`）。
 - [ ] 全部状态迁移都写 `statePath`，`turn_end` 台账可读出完整路径。
 - [ ] 24h 观测 `scheduling.jsonl` 无 `error` / `timer_orphan` 行。
 
 **验收**
 ```bash
-node scripts/replay-scheduling.mjs --days 7 --compare
+node scripts/replay-scheduling.mjs --strict
 node scripts/watch-message-link.mjs --json --hours 24
 ```
 

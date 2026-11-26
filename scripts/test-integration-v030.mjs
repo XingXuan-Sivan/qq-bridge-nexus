@@ -214,8 +214,7 @@ await test('熟人加入新会话：入群事件 → 二代消息流 + 唤醒；
   assert.equal(r.wakeReason, 'memberJoin:knownElsewhere');
   const st = h.getSocialV2State(`qq:group:${GROUP2}`);
   assert.ok(st.unread.some((m) => m.kind === 'notice' && m.text.includes('[加入]')));
-  assert.ok(st.pendingWakeTimer || st.pendingWakeReason, '计划了唤醒');
-  clearTimeout(st.pendingWakeTimer);
+  assert.notEqual(h.wakeScheduler.stateOf(`qq:group:${GROUP2}`).state, 'idle', '计划了唤醒');
   const prompt = h.buildWakePromptV2(`qq:group:${GROUP2}`, r.wakeReason);
   assert.match(prompt, /别处认识的人/);
   assert.ok(!prompt.includes('面试'), '默认 identity 策略不把会话1的事带到会话2');
@@ -244,10 +243,9 @@ await test('拍一拍：notice.poke 一律写消息流，poke 触发面开着才
   assert.ok(poke, '写进了二代消息流');
   assert.equal(poke.quoteTargetIsSelf, true, '被拍的是本账号');
   assert.match(poke.text, /\[拍一拍\]/);
-  assert.ok(st.pendingWakeTimer || st.pendingWakeReason || st.pendingWakeReasons?.length, '计划了唤醒');
+  assert.notEqual(h.wakeScheduler.stateOf(key).state, 'idle', '计划了唤醒');
   // 能不能真的开一轮由准入说了算：群会话只有在行为+准入都放行时才行。
   assert.equal(typeof h.openTurn(key, {}).ok, 'boolean');
-  clearTimeout(st.pendingWakeTimer);
 });
 
 await test('首次部署成员对账：老成员只标 listed，之后说话不算新人；白名单外的会话不处理', async (h) => {

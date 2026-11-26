@@ -1,4 +1,4 @@
-// Windows 实机部署（v1.0.1）反馈的问题的回归测试。全部离线、假数据。
+﻿// Windows 实机部署（v1.0.1）反馈的问题的回归测试。全部离线、假数据。
 //   ① Release ZIP 的中文文件名必须带 UTF-8 标志（否则 Windows 解压乱码 / 失败），可执行脚本保留 0755；
 //   ② 黑话研究日志：「写入 / 解析 / 未确认」分开计数，未确认时把 AI 推测打进日志（仍然不写库）；
 //   ③ 会话重置要清掉回合留下的延后唤醒（归一后的 key 也要清）；
@@ -60,7 +60,8 @@ test('③ 会话重置清掉回合留下的延后唤醒：forgetConversationCach
   const src = read('src/bridge.js');
   const fc = src.slice(src.indexOf('function forgetConversationCaches(key) {'), src.indexOf('function retireSession(key) {'));
   assert.match(fc, /for \(const target of new Set\(\[key, canonicalV2Key\(key\) \?\? key\]\)\)/);
-  assert.match(fc, /st\.deferredWake = null;/);
+  assert.match(fc, /wakeScheduler\.forget\(/, '重置要清掉调度器里待定的唤醒');
+  assert.ok(!/st\.deferredWake/.test(fc), '延后唤醒已并入调度器，不再有会话级字段');
   // 序列已收敛到 src/session/reset.mjs（逐桶断言在 scripts/test-session-reset.mjs），
   // 但真实桥接必须把会话级缓存清理登记进 deps，否则序列里那一行拿到的是 undefined。
   const deps = src.slice(src.indexOf('createSessionResetter({'), src.indexOf('return resetSessionImpl('));

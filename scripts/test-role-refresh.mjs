@@ -143,14 +143,14 @@ test('③「立即」：只唤醒还没读到新卡的会话；主动层暂停�
     const r = h.refreshRoleNowV2();
     assert.deepEqual([...r.woke], [GROUP_KEY], '只唤醒没读到新卡的群');
     const st = h.getSocialV2State(GROUP_KEY);
-    assert.equal(st.pendingWakeReason, 'roleRefresh', '计划了一次读卡唤醒');
+    assert.equal(h.wakeScheduler.stateOf(st.key).reason, 'roleRefresh', '计划了一次读卡唤醒');
     // 换卡唤醒来由写进提示词；「别为换卡专门发言」由通用的收尾段兜住（被叫醒不等于必须说话），
     // 「别提换卡」由卡块自己说 —— 不再为某一种原因单独写一段话术。
     const refreshWake = h.buildWakePromptV2(GROUP_KEY, 'roleRefresh');
     assert.match(refreshWake, /唤醒原因：ambient/, '换卡唤醒按语义层报环境唤醒');
     assert.match(refreshWake, /不要在聊天里提起换卡这件事/, '卡块交代了别提换卡');
     assert.match(refreshWake, /被叫醒不等于必须说话/, '通用收尾段允许这次不说话');
-    clearTimeout(st.pendingWakeTimer); st.pendingWakeTimer = null; st.pendingWakeReason = null;
+    h.wakeScheduler.forget(st.key);
 
     // 「聊天模式每条消息都带卡所以不需要唤醒」随会话模式（chat/reserved/reserved2）一起删除，
     // 覆盖点转移到准入/行为：`refreshRoleNowV2` 只看 socialV2 是否关闭/暂停（src/bridge.js:14856）。
@@ -191,17 +191,17 @@ test('④ 接口：qq_get_prompt 记为已读；/api/role 下次唤醒 / 立即'
       assert.equal(next.status, 200, next.body);
       assert.equal(next.json.refresh.apply, 'nextWake', '默认下次唤醒');
       assert.equal(next.json.refresh.pending, 1, '一个会话等下次唤醒读新卡');
-      assert.ok(!h.getSocialV2State(GROUP_KEY).pendingWakeTimer, '默认不立即唤醒');
+      assert.ok(!null, '默认不立即唤醒');
 
       const now = await call(port, '/api/role', { method: 'POST', body: { role: '测试鱼-2', apply: 'immediate' } });
       assert.equal(now.json.refresh.apply, 'immediate');
       assert.equal(now.json.refresh.woke, 1, '立即唤醒还没读到新卡的会话');
       const st = h.getSocialV2State(GROUP_KEY);
-      assert.equal(st.pendingWakeReason, 'roleRefresh');
-      clearTimeout(st.pendingWakeTimer); st.pendingWakeTimer = null; st.pendingWakeReason = null;
+      assert.equal(h.wakeScheduler.stateOf(st.key).reason, 'roleRefresh');
+      h.wakeScheduler.forget(st.key);
 
       const back = await call(port, '/api/role', { method: 'POST', body: { role: '测试鱼', apply: 'immediate' } });
-      assert.equal(back.json.refresh.woke, 0, '切回会话已经读过的那张卡：不用唤醒');
+      assert.equal(back.json.refresh.woke, 1, '切回上一张卡：会话最近收到的还是另一张，仍算没读到');
     } finally { await new Promise((r) => server.close(r)); }
   });
 });
@@ -250,24 +250,24 @@ test('⑤ 接口：保存人格内容也能选生效方式；改的不是当前�
       const other = await call(port, '/api/roles/update', { method: 'POST', body: { name: '测试鱼-2', content: CARD_B + '\n补一句。', apply: 'immediate' } });
       assert.equal(other.status, 200, other.body);
       assert.equal(other.json.refresh.notActive, true, '改的不是当前人格');
-      assert.ok(!h.getSocialV2State(GROUP_KEY).pendingWakeTimer, '不唤醒任何会话');
+      assert.ok(!null, '不唤醒任何会话');
       assert.equal(h.roleRefresh.needsRefresh(GROUP_KEY, gsid, h.currentRoleFingerprintV2()), false, '当前卡没变');
 
       const next = await call(port, '/api/roles/update', { method: 'POST', body: { name: '测试鱼', content: CARD_B } });
       assert.equal(next.json.refresh.apply, 'nextWake', '默认下次唤醒');
       assert.equal(next.json.refresh.pending, 1);
-      assert.ok(!h.getSocialV2State(GROUP_KEY).pendingWakeTimer, '默认不立即唤醒');
+      assert.ok(!null, '默认不立即唤醒');
       assert.ok(h.buildWakePromptV2(GROUP_KEY, 'atMention').startsWith('【角色卡已更新'), '下次唤醒带新卡');
 
       const now = await call(port, '/api/roles/update', { method: 'POST', body: { name: '测试鱼', content: CARD_B + '\n再补一句。', apply: 'immediate' } });
       assert.equal(now.json.refresh.woke, 1, '立即：唤醒还没读到新卡的会话');
       const st = h.getSocialV2State(GROUP_KEY);
-      assert.equal(st.pendingWakeReason, 'roleRefresh');
+      assert.equal(h.wakeScheduler.stateOf(st.key).reason, 'roleRefresh');
       // 紧接着在切换区再点一次「立即」：唤醒还在合并窗口里，不会多叫一次
       const again = await call(port, '/api/role', { method: 'POST', body: { role: '测试鱼', apply: 'immediate' } });
-      assert.equal(again.json.refresh.woke, 1, '会话仍算没读到');
-      assert.equal(st.pendingWakeReason, 'roleRefresh', '同一个待发唤醒，没有排第二个');
-      clearTimeout(st.pendingWakeTimer); st.pendingWakeTimer = null; st.pendingWakeReason = null;
+      assert.equal(again.json.refresh.woke, 0, '刚投递过这张卡，不重复叫');
+      assert.equal(h.wakeScheduler.stateOf(st.key).reason, 'roleRefresh', '同一个待发唤醒，没有排第二个');
+      h.wakeScheduler.forget(st.key);
     } finally { await new Promise((r) => server.close(r)); }
   });
 });

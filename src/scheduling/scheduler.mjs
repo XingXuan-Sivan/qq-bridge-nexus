@@ -144,8 +144,9 @@ export function createScheduler(deps) {
     return st.reason || 'ambient';
   }
 
-  /** 计算合批窗口：返回该事件应等多久。 */
+  /** 计算合批窗口：返回该事件应等多久。`immediate` 是运营/定时触发，不进窗口。 */
   function windowDelay(policy, tier, event) {
+    if (event.immediate) return 0;
     const batch = tier === DIRECT_TIER ? policy.batching?.direct : policy.batching?.ambient;
     const quietMs = Math.max(0, Number(batch?.quietMs) || 0);
     const maxWaitMs = Math.max(0, Number(batch?.maxWaitMs) || 0);
@@ -268,8 +269,14 @@ export function createScheduler(deps) {
     const budget = takeBudget(key, st.tier, { reason: pendingReason(st) });
     if (!budget?.ok) {
       st.pending = 0;
+      if (budget?.retryAt) {
+        // 预算回填：等到 retryAt 再看一眼，不丢这一枪（drop 比慢更糟）。
+        enter(st, 'delaying', { windowUntil: budget.retryAt });
+        note(key, { kind: 'deny', reason: st.reason, tier: st.tier, code: budget?.bucket ?? 'budget', retryAt: budget.retryAt, statePath: st.statePath });
+        return;
+      }
       enter(st, 'idle', { windowUntil: 0 });
-      note(key, { kind: 'deny', reason: st.reason, tier: st.tier, code: budget?.bucket ?? 'budget', retryAt: budget?.retryAt ?? 0, statePath: st.statePath });
+      note(key, { kind: 'deny', reason: st.reason, tier: st.tier, code: budget?.bucket ?? 'budget', statePath: st.statePath });
       return;
     }
     const opened = openTurn(key, { reason: st.reason, tier: st.tier });
@@ -284,8 +291,11 @@ export function createScheduler(deps) {
     }
     if (opened?.busy) {
       st.pending += 1;
+      // 回合在跑：直接找上门的消息先塞进这一轮，剩下的排队等回合结束。
+      note(key, { kind: 'queue', because: 'busy', reason: st.reason });
+      const injected = st.tier === DIRECT_TIER && inject(key, { reason: st.reason, tier: st.tier }) === true;
       enter(st, 'busy', {});
-      note(key, { kind: 'piggyback', reason: st.reason, statePath: st.statePath });
+      if (!injected) note(key, { kind: 'piggyback', reason: st.reason, statePath: st.statePath });
       return;
     }
     st.pending = 0;
@@ -312,6 +322,17 @@ export function createScheduler(deps) {
       return;
     }
     if (st.state === 'held') {
+      if (st.deferred) {
+        // 带到点的「稍后再说」：到点按 resume 叫一次，不是静默退场。
+        const resume = st.deferred;
+        st.deferred = null;
+        st.reason = 'resume';
+        st.tier = AMBIENT_TIER;
+        note(st.key, { kind: 'hold_end', resume: true, deferred: resume, statePath: st.statePath });
+        enter(st, 'opening', { holdUntil: 0 });
+        fireOpening(st);
+        return;
+      }
       enter(st, 'suspended', { holdUntil: 0 });
       note(st.key, { kind: 'hold_end', statePath: st.statePath });
     }
@@ -381,6 +402,17 @@ export function createScheduler(deps) {
     return st.state;
   }
 
+  /** 指定时刻再试一次（预算回填、节奏判定的 retryAt），窗口不再按合批重算。 */
+  function retry(key, { at, reason, tier = AMBIENT_TIER } = {}) {
+    const st = stateOf(key);
+    const when = Number(at) || now();
+    st.reason = reason ?? st.reason;
+    st.tier = tier === DIRECT_TIER ? DIRECT_TIER : AMBIENT_TIER;
+    enter(st, 'delaying', { windowUntil: when });
+    note(key, { kind: 'plan', reason: st.reason, tier: st.tier, retry: true, dueAt: when, statePath: st.statePath });
+    return st.state;
+  }
+
   function snapshot(key) {
     const st = stateOf(key);
     return {
@@ -395,11 +427,24 @@ export function createScheduler(deps) {
     };
   }
 
+  /** 会话退役 / 重置：连同待定的唤醒一起忘掉，新会话不继承旧节拍。 */
+  function forget(key) {
+    const st = states.get(key);
+    if (!st) return;
+    states.delete(key);
+    note(key, { kind: 'forget', statePath: st.statePath });
+    if (states.size === 0) {
+      if (timer) clearTimer(timer);
+      timer = null;
+      timerAt = 0;
+    }
+  }
+
   function dispose() {
     if (timer) clearTimer(timer);
     timer = null;
     timerAt = 0;
   }
 
-  return { inbound, spoke, finished, suspend, stateOf: snapshot, dispose };
+  return { inbound, retry, spoke, finished, suspend, forget, stateOf: snapshot, dispose };
 }

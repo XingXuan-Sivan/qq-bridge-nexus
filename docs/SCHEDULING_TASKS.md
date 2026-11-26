@@ -150,11 +150,18 @@ node scripts/test-presence-window.mjs
 **目标**：修掉「agent 干活时群聊被卡住」——v2 的唯一硬伤。手段是**引导**（往在途回合插消息），不是强行 cancel。
 
 **范围**
-- 新增 `src/scheduling/steer.mjs`（SPEC §3 M6）：direct 一律 steer，`gapMs` / `maxPerTurn` 限流。
-- 复用现有通道：`agentPort.prompt(sessionId,{content})`（默认 `mode:'queue'` → DSH `next-step` 边界，`client.mjs:212-238`），把 `injectMidTurnV2`（`bridge.js:16418`）的「只对 hot/direct 尽力而为」升级为「direct 必走 + 台账」。
-- 改 `src/bridge.js:16264 isConversationBusyV2`：不再用 15min lease 判忙，改用 `turns.get()` 实际在途 + 短 lease（90s，防幽灵）。
-- 回合结束时若 steer 仍未被接住：跳过合批窗口，立即开新回合。
+- `src/scheduling/steer.mjs`：插话决策（`maxPerTurn` / `gapMs` / `graceMs`），状态机只调用它。
+- 复用现有通道：`agentPort.prompt(sessionId,{content})`（默认 `mode:'queue'` → DSH `next-step` 边界），direct 必走 steer + 台账 `kind='steer'`。
+- 忙的判定改用「实际在途回合」：`turns.get(key)`，其余只用 90s 短租约兜幽灵回合（不再用 15min）。
+- 回合结束时若还有没接住的消息：跳过合批窗口，立即开下一轮（`carried` → opening）。
 - 提示词变量 `wake.steered`（有新消息在等）；`interrupt.mode: preempt` 为可选升级，默认关。
+
+**进度（2026-11-26）**
+- [x] `steer.mjs` + 状态机接线（`steerDecision`），引擎 11 条、`test-steer.mjs` 7 条通过。
+- [x] 忙判定改 `turns.get(key)` + 90s 幽灵租约。
+- [x] 收尾带 `carried` 立即开下一轮。
+- [ ] `wake.steered` 提示词变量。
+- [ ] 实验钉住「60s 工具执行中 steer 送达」（用真实 DSH 会话跑一次，看下一个 step 是否引用该消息）。
 
 **退出条件**
 - [ ] 长任务（>60s）中 @ 机器人：≤5s 内 steer 送达；模型在下一个 step 能看到（**用实验钉住**：60s 工具中 steer，检查后续 `tool-call`/文本是否引用该消息）。

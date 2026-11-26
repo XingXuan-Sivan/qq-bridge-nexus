@@ -4,6 +4,8 @@
 // 状态里的一个时间戳，不再各自挂一只定时器。执行动作（开回合、注入、投递）由
 // 调用方通过 hooks 提供，这里只决定「什么时候该发生什么」。
 
+import { steerDecision } from './steer.mjs';
+
 export const SCHEDULER_STATES = Object.freeze([
   'idle',        // 无待办，等事件
   'delaying',    // 已在合批窗口里等
@@ -211,13 +213,8 @@ export function createScheduler(deps) {
       }
       case 'busy': {
         const steer = policy.steer ?? {};
-        const gapMs = Math.max(0, Number(steer.gapMs) || 0);
-        const maxPerTurn = Math.max(0, Number(steer.maxPerTurn) || 0);
-        const canSteer =
-          tier === DIRECT_TIER &&
-          maxPerTurn > 0 &&
-          st.steerCount < maxPerTurn &&
-          (st.steerCount === 0 || now() - st.steerAt >= gapMs);
+        const decision = steerDecision({ steer, state: st, tier, reason: event.reason, now: now() });
+        const canSteer = decision.ok;
         if (canSteer) {
           const ok = inject(key, { reason: event.reason, tier, pending: st.pending + 1 });
           if (ok) {
@@ -375,23 +372,42 @@ export function createScheduler(deps) {
   function finished(key, { terminal, until } = {}) {
     const st = stateOf(key);
     const policy = policyOf(key) ?? {};
+    // 回合期间有消息没被 steer 进来：收尾后别再等合批窗口，直接开下一轮。
+    const carried = Math.max(0, Math.trunc(Number(st.pending) || 0));
+    const reopenIfCarried = () => {
+      if (carried <= 0) return false;
+      st.pending = 0;
+      st.reason = st.reason || 'backlog';
+      st.tier = AMBIENT_TIER;
+      st.priority = 0;
+      enter(st, 'opening', { windowUntil: 0, observeUntil: 0, holdUntil: 0 });
+      note(key, { kind: 'plan', reason: st.reason, tier: st.tier, carry: carried, statePath: st.statePath });
+      fireOpening(st);
+      return true;
+    };
     if (terminal === 'replied') {
-      if (st.state === 'observing') return st.state;
-      return spoke(key);
+      if (st.state === 'observing') {
+        reopenIfCarried();
+        return st.state;
+      }
+      spoke(key);
+      reopenIfCarried();
+      return st.state;
     }
-    if (terminal === 'deferred' && until) {
+    if (terminal === 'deferred' && until && !carried) {
       enter(st, 'held', { holdUntil: until, deferred: { until } });
       note(key, { kind: 'hold', until, deferred: true, statePath: st.statePath });
       return st.state;
     }
     // silent / failed / timeout：退场
-    if (terminal === 'silent' && policy.presence?.holdOnSilent) {
+    if (terminal === 'silent' && policy.presence?.holdOnSilent && !carried) {
       enter(st, 'held', { holdUntil: now() + sampleHold(policy) });
       note(key, { kind: 'hold', silent: true, statePath: st.statePath });
       return st.state;
     }
     enter(st, 'suspended', { observeUntil: 0, holdUntil: 0 });
     note(key, { kind: 'turn_end', terminal, statePath: st.statePath });
+    reopenIfCarried();
     return st.state;
   }
 

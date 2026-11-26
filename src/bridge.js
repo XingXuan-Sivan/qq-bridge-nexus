@@ -3716,7 +3716,7 @@ let mediaSweepTimer = null;
    * 正常回合 1~3 分钟，最长工具调用（DSH 的 toolCallTimeoutMs）≈12 分钟，15 分钟足以覆盖任何
    * **还活着**的回合。过期只是不再判忙：collector 本身保留，真回复照常 flush，只是允许新唤醒排队。
    */
-  const TURN_BUSY_LEASE_MS = 15 * 60 * 1000;
+  const TURN_BUSY_LEASE_MS = 90 * 1000;
   const turnLeaseNoted = new Set(); // 租约过期的日志去重（每个 session 只记一次）
   const pendingWakeLeaseTimers = new Map(); // key -> timeout：防止 accepted 但无 turn/end 的唤醒把 key 永久标记为 busy
   const wakeConfigUpdatedKeys = new Set();
@@ -16176,6 +16176,7 @@ let mediaSweepTimer = null;
     const q = promptQueues.get(key);
     if (q?.running) return 'promptRunning';
     if (q && q.queue.length > 0) return 'promptQueued';
+    if (turns.get(key)) return 'turn';
     const sid = sessions.get(key);
     if (sid) {
       const startedAt = Number(v2TurnStartAt.get(sid));
@@ -16188,12 +16189,11 @@ let mediaSweepTimer = null;
     if (pendingWakeKeys.has(key)) return true;
     const q = promptQueues.get(key);
     if (q && (q.running || q.queue.length > 0)) return true;
+    // 回合在飞：以 turn 契约里的活动回合为准，不再靠「15 分钟租约」猜。
+    if (turns.get(key)) return true;
     const sid = sessions.get(key);
     if (!sid) return false;
-    // 回合只按「起始时间 + 租约」判忙，**不再**只看 Map 里有没有键：
-    //   · 有 collector 但没起始时间（杂散事件重建出来的）→ 无法证明还活着，不判忙；
-    //   · 起始时间超过租约（turn/end 丢了 / DSH 重启把回合丢了）→ 不判忙；
-    // collector 保留，所以万一回合其实还活着，它的回复仍会被 flush，只是允许新唤醒排队。
+    // 短租约只兜「turn/end 丢了」的幽灵回合：起始时间在 90s 内仍算忙，超过就放行。
     const startedAt = Number(v2TurnStartAt.get(sid));
     const hasTurn = Number.isFinite(startedAt) && startedAt > 0;
     const collector = collectors.has(sid);

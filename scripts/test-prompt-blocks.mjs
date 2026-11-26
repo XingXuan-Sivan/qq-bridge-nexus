@@ -204,6 +204,8 @@ test('⑤ 压缩：桥接请求与平台通知走同一个出口，都让台账�
 
     await h.deliverPrompt(GROUP, '', { wakeReason: 'atMention' });
     assert.ok(h.promptBlocks.get(GROUP)?.blocks?.style, '首轮记了账');
+    // 真机上压缩发生在回合之间：先把这一轮收掉，否则「回合在飞」会（正确地）挡住压缩。
+    h.turns.settle(GROUP, { terminal: 'replied', via: 'explicit' });
 
     // ① 桥接请求的压缩：compactSession 回执成功 → 台账清空。
     const compacted = await h.compactConversation(GROUP, '测试压缩');

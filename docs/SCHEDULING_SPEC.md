@@ -178,15 +178,18 @@ observe.shouldExtend(state, event, behavior) -> boolean
 依据：DSH 的 inbox 有**两个投递边界** `next-turn` 与 `next-step`（`src/agent-side/adapters/dsh/client.mjs:212-238`）；回合运行中调用 `session/prompt`（`agentPort.prompt`，默认 `mode:'queue'`，`port.mjs:200`）会落到 `next-step`，模型在**下一个 step 边界**读到，不需要取消回合。nexus 已有这条通道：`injectMidTurnV2`（`bridge.js:16418`）用同一个调用把新消息塞进在途回合，30h 台账里 `inject 23` 次、`ok:true`。
 
 ```js
-steer.maybe(state, event, behavior, now) -> {steer, because}
+steerDecision({steer, state, turn, tier, reason, now}) -> {ok, because}
 ```
 
-触发条件：
+已实现（`src/scheduling/steer.mjs`，状态机 `busy` 分支调用）。触发条件：
 
 1. 状态 `busy`；
 2. 事件 `tier === 'direct'`（@ / 私聊 / 引用 / 关键词）；
-3. 距上次 steer ≥ `steer.gapMs`（默认 800ms）；
-4. 本回合 steer 次数 < `steer.maxPerTurn`（默认 3）。
+3. 本回合 steer 次数 < `steer.maxPerTurn`（默认 3）；
+4. 距上次 steer ≥ `steer.gapMs`（默认 800ms）；
+5. 距回合结束 > `steer.graceMs`（默认 60s；刚插完就收尾等于把消息丢掉）。
+
+拒绝原因可观测：`disabled` / `tier` / `limit` / `gap` / `grace`。
 
 动作：拼一条引导消息（谁在等、几条、`wake.directed` 提示）→ `agentPort.prompt(sessionId,{content})` → `turns.touch(key)` → 台账 `steer`。**不取消回合、不新建回合、不扣预算**（只让当前回合多走一步）。排队原因照旧保留；回合结束时若仍未被接住，直接开新回合（跳过合批窗口）。
 

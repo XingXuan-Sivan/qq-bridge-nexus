@@ -91,7 +91,9 @@ import { loadSessionState, saveSessionState } from '../src/session/store.mjs';
 import { applyPatch, createProfile, createSessionDirectoryWriter, loadSessionDirectory, normalizeProfile } from '../src/session/directory.mjs';
 import { createAccessConfig, normalizeAccessConfig, normalizeAccessEntries, resolveAccess, resolveAccessSummary } from '../src/session/access.mjs';
 import { bumpGeneration, canEverRun, canStartUnprompted, checkSend, classifyDirect, currentGrant, describeGrant, isOwnerKey, markTurnOpen, matchKeywordTrigger, openTurn, releaseTurn, resetAdmission, setOwnerKey } from '../src/session/admission.mjs';
-import { behaviorFieldSpecs, listAgentPlatformDirs, listPlatforms, loadPlatform, readPlatformBehavior, readPlatformConversationTypes, readPlatformSegments, readPlatformTools, readAgentPlatformTools, restorePlatformBehavior, writePlatformBehavior, PLATFORM_TOOL_RISKS } from '../src/platforms/index.mjs';
+import { behaviorFieldSpecs, listAgentPlatformDirs, listPlatforms, loadPlatform, readPlatformBehavior, readPlatformConversationTypes, readPlatformScheduling, readPlatformSegments, readPlatformTools, readAgentPlatformTools, restorePlatformBehavior, writePlatformBehavior, PLATFORM_TOOL_RISKS } from '../src/platforms/index.mjs';
+// 调度配置的默认预设与翻译函数：夹具里平台档案缺省，直接用内核默认。
+import { toEnginePolicy } from '../src/scheduling/config.mjs';
 // 会话工具卡（S6）：/profile 的 tools 字段由它算，夹具剥 import 后要按同名补回。
 import { sessionToolsCard } from '../src/session/tools.mjs';
 // 配置 v2（C2）：bridge.js 在 loadConfig 里做迁移与派生视图，夹具剥 import 后要按同名补回。
@@ -199,7 +201,7 @@ import { oneBotToUnified } from '../src/user-side/adapters/qq/inbound.mjs';
 import { validateUnifiedEvent } from '../src/user-side/event.mjs';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
-export async function bridgeHarness({ config = {}, savedState, files = {}, globals = {}, botRequest = null, behavior = {}, platformTools = {},
+export async function bridgeHarness({ config = {}, savedState, files = {}, globals = {}, botRequest = null, behavior = {}, platformTools = {}, scheduling = {},
   // fetchDelay：按网关动作人为拖慢一条请求（目前只用于 get_msg），构造「入站还在解析」的窗口。
   fetchDelay = {} } = {}) {
   // 取 realpath：macOS 默认的 /var/folders 是 /private/var/folders 的软链接，而语音库解析会返回 realpath（挡 symlink 逃逸），
@@ -243,6 +245,13 @@ export async function bridgeHarness({ config = {}, savedState, files = {}, globa
     const file = path.join(temp, 'profiles/platforms/qq/platform.yml');
     const doc = parseYaml(fs.readFileSync(file, 'utf8'));
     doc.behavior = merge(doc.behavior ?? {}, behavior);
+    fs.writeFileSync(file, stringifyYaml(doc));
+  }
+  // 调度：测试传入的 patch 合并进平台声明的 scheduling 段；不传就用档案里的 preset。
+  if (scheduling && typeof scheduling === 'object' && Object.keys(scheduling).length) {
+    const file = path.join(temp, 'profiles/platforms/qq/platform.yml');
+    const doc = parseYaml(fs.readFileSync(file, 'utf8'));
+    doc.scheduling = merge(doc.scheduling ?? {}, scheduling);
     fs.writeFileSync(file, stringifyYaml(doc));
   }
   // 注册面由平台声明推导，测试要开某个工具就改声明里的 defaultOff，而不是往 config.tools 塞键。
@@ -538,6 +547,8 @@ export async function bridgeHarness({ config = {}, savedState, files = {}, globa
     // 行为层（S-行为）：四组字段、缺省、合并与控制台声明；平台 behavior 段的读写走真实现。
     BEHAVIOR_PROMPT_KEY, DEFAULT_BEHAVIOR, mergeBehavior, normalizeBehavior, normalizeBehaviorOverride,
     behaviorFieldSpecs, readPlatformBehavior, writePlatformBehavior, restorePlatformBehavior, readPlatformSegments,
+    // 平台调度档案：夹具的临时 profiles 里是真实 platform.yml（含 tools.yml），R1 派生与严格校验都走真实现。
+    toEnginePolicy, readPlatformScheduling,
     // 节奏闸门（S-节奏）：七条判定与记账，纯函数。
     noteSpoken, paceVerdict, resetPace, isDirectReason,
     AGENT_PLATFORMS_ROOT: path.join(temp, 'profiles', 'agent-platforms'),

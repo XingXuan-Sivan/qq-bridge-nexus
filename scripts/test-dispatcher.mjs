@@ -3,7 +3,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { planDispatch, windowOf } from '../src/scheduling/dispatcher.mjs';
-import { resolveSchedulingPolicy, DEFAULT_POLICY } from '../src/scheduling/policy.mjs';
+import { resolveSchedulingPolicy } from '../src/scheduling/policy.mjs';
 
 const NOW = Date.parse('2026-11-24T05:00:00Z');
 
@@ -90,14 +90,14 @@ test('合批计数：from/to/count 一并带回，便于台账记账', () => {
 });
 
 test('策略来自 resolveSchedulingPolicy：配置里改窗口，windowOf 必须跟着变', () => {
-  const policy = resolveSchedulingPolicy({ directQuietMs: 5000, directMaxWaitMs: 5000 });
-  const window = windowOf({ policy, tier: 'direct', now: NOW, batch: { firstAt: NOW, prevAt: NOW } });
-  assert.equal(window, 5000, '配置 5000 毫秒要立刻生效，不能悄悄退回默认值');
-  // 没配的那一档仍走引擎默认
-  assert.equal(windowOf({ policy, tier: 'ambient', now: NOW, batch: { firstAt: NOW, prevAt: NOW } }), DEFAULT_POLICY.ambientQuietMs);
-  // 窗口为 0 表示「不等」：maxWaitMs 配 0 时不得再算出一个正数
-  const noWait = resolveSchedulingPolicy({ directMaxWaitMs: 0 });
-  assert.equal(windowOf({ policy: noWait, tier: 'direct', now: NOW, batch: { firstAt: NOW, prevAt: NOW } }), 0);
+  const policy = resolveSchedulingPolicy({ batch: { quietMs: 1500, maxWaitMs: 2500 } });
+  const window = windowOf({ policy, tier: 'ambient', now: NOW, batch: { firstAt: NOW, prevAt: NOW } });
+  assert.equal(window, 1500, '配置的安静窗要立刻生效，不能悄悄退回默认值');
+  // 直接档不攒批：被人找上门就是现在回答
+  assert.equal(windowOf({ policy, tier: 'direct', now: NOW, batch: { firstAt: NOW, prevAt: NOW } }), 0);
+  // 窗口为 0 表示「不等」
+  const noWait = resolveSchedulingPolicy({ batch: { quietMs: 0, maxWaitMs: 0 } });
+  assert.equal(windowOf({ policy: noWait, tier: 'ambient', now: NOW, batch: { firstAt: NOW, prevAt: NOW } }), 0);
 });
 
 test('热度参与窗口：hot 缩到 2 秒、backlog 缩到 20 秒，并原样带回', () => {
@@ -113,5 +113,5 @@ test('热度只改节拍不改档位：direct 档不受热度影响', () => {
   const policy = resolveSchedulingPolicy({});
   const plan = planDispatch(baseInput({ policy, heat: { tier: 'hot', count: 9 }, inbox: { directed: true, pending: 1 }, batch: { firstAt: NOW, prevAt: NOW } }));
   assert.equal(plan.tier, 'direct');
-  assert.equal(plan.delayMs ?? plan.dueAt - NOW, 1200, 'direct 窗口仍是 1200 毫秒');
+  assert.equal(plan.delayMs ?? plan.dueAt - NOW, 0, 'direct 不攒批，热不热都是现在回');
 });

@@ -125,7 +125,7 @@ import { textifyTransformer } from './media/transformers/textify.mjs';
 import { findRegistryPlatform, platformRegistrySnapshot, vetPlatformConfig } from './platforms/registry.mjs';
 // 平台清单与提示词变量都来自平台目录（C2b）：profiles/platforms/<id>/platform.yml 是唯一源，
 // src/ 里不再有内置平台清单，插件只能经 adapters:provide 注册一份「描述」。
-import { behaviorFieldSpecs, listAgentPlatformDirs, listPlatforms, readPlatformBehavior, readPlatformConversationTypes, readPlatformSegments, readPlatformTools, readAgentPlatformTools, restorePlatformBehavior, writePlatformBehavior } from './platforms/index.mjs';
+import { behaviorFieldSpecs, listAgentPlatformDirs, listPlatforms, readPlatformBehavior, readPlatformConversationTypes, readPlatformScheduling, readPlatformSegments, readPlatformTools, readAgentPlatformTools, restorePlatformBehavior, writePlatformBehavior } from './platforms/index.mjs';
 import { createAdapterRegistry } from './platforms/adapter-registry.mjs';
 import {
   INHERIT_PERMISSION,
@@ -209,7 +209,8 @@ import { migrateAccessModel, summarizeAccessConfig } from './session/access-migr
 import { tighterTier } from './scheduling/batching.mjs';
 import { createPacingState, normalizePacingState, takeToken, refundToken, pacingSnapshot } from './scheduling/pacing.mjs';
 import { classifyPendingWake, clearAcknowledgedOverflow, noteOverflow } from './scheduling/cursor.mjs';
-import { resolveSchedulingPolicy, tierOf, semanticWakeReason } from './scheduling/policy.mjs';
+import { tierOf, semanticWakeReason } from './scheduling/policy.mjs';
+import { toEnginePolicy } from './scheduling/config.mjs';
 import { heatOf, effectivePolicy, bucketTierOf, shouldInjectAmbient } from './scheduling/heat.mjs';
 // 多管理员名单与能力判定（纯函数；owner 独占项不放进 ADMIN_CAPS）。
 import { actorForAddress, addressKey, normalizeAdmins, normalizeOwner } from './admin/admins.mjs';
@@ -1347,7 +1348,6 @@ function loadConfig() {
     platform,
     socialV2: {
       enabled: true,
-      autoFollowupMs: 30000,
       agentPreset: 'chat-v2',
       provideRecommendations: true,
       wake: {
@@ -13424,7 +13424,8 @@ let mediaSweepTimer = null;
   // 合批窗口、预算额度、档位归属、收尾判据全部在 src/scheduling/ 里，改手感改那里，不改这里。
 
   function schedulingPolicyV2() {
-    return resolveSchedulingPolicy(cfg.socialV2?.wake ?? {});
+    const { config } = readPlatformScheduling({ root: PLATFORMS_ROOT, id: activeUserPlatform() });
+    return toEnginePolicy(config);
   }
 
   /** 预算桶惰性初始化：加载期拿不到行为上下文（容量属于策略），所以首次用到时才归一。 */
@@ -16208,6 +16209,9 @@ let mediaSweepTimer = null;
     st.followupTimer = null;
   }
 
+  // 说完话后多久回来看一眼：没人接就安静下来，有人接就顺势继续。
+  const FOLLOWUP_AFTER_SPEAK_MS = 30_000;
+
   function scheduleFollowupV2(key) {
     if (cfg.socialV2?.enabled === false) return;
     if (socialV2.paused) return;
@@ -16216,7 +16220,7 @@ let mediaSweepTimer = null;
     const st = getSocialV2State(key);
     // 已有真实唤醒/有限睡眠/回合收尾回看在排队时不再重复安排，避免 AI 被连环唤醒。
     if (st.pendingWakeTimer || st.sleepTimer || st.followupTimer) return;
-    let delay = Math.max(1000, Number(cfg.socialV2?.autoFollowupMs) || 30000);
+    let delay = FOLLOWUP_AFTER_SPEAK_MS;
     const recent = Array.isArray(st.recentMessages) ? st.recentMessages : [];
     const recentSelf = recent.filter((m) => m && m.isSelf && Date.now() - Number(m.time || 0) < 15000);
     const askedQuestion = recentSelf.some((m) => /[?？吗呢怎么有没有能不能]/.test(String(m.text || m.plain || '')));

@@ -1,11 +1,13 @@
-﻿// 调度策略解析：内核默认值 + `config.wake` 覆盖 → 内核用的普通对象。
+// 调度策略：把「这份配置」翻译成引擎读的那几个字段，外加两张分类表。
 //
-// 参数只有一条解析链：这里的 `DEFAULT_POLICY` → `config.wake.<name>` → 策略对象。
-// 会话态不承载任何节奏参数：会话态是「这个群现在的状态」，不是「这个平台的手感」。
+// 配置从哪来：平台档案的 `scheduling:` 段（见 `config.mjs` 的 schema 与两档预设）。
+// 这里不存默认值、不做校验——校验与默认值只有一份，就在 `config.mjs`。
 //
 // 核心中立：这里不出现「礼貌」「拟人」「该不该回」，只出现「投递一次的成本与顺序」。
 
-/** 明确冲 bot 来的原因：被别的唤醒挤掉就是事故，单独走 direct 档与 direct 桶。 */
+import { resolveSchedulingConfig, toEnginePolicy, DEFAULT_SCHEDULING } from './config.mjs';
+
+/** 明确冲 bot 来的原因：被别的唤醒挤掉就是事故，单独走 direct 档。 */
 const DIRECT_WAKE_REASONS = new Set(['private', 'atMention', 'ownerRelay', 'speaker']);
 
 /**
@@ -28,99 +30,17 @@ export function tierOf(reason) {
   return 'ambient';
 }
 
-/**
- * 内核默认策略：没有平台声明、也没有 `config.wake` 时就是这一份。
- * 数值按「一次投递值多少钱」定：direct 快而少，ambient 慢而多，ebacklog 攒够三条再问。
- */
-export const DEFAULT_POLICY = Object.freeze({
-  adaptiveDebounce: true,
-  directQuietMs: 1200,
-  directMaxWaitMs: 3000,
-  ambientQuietMs: 4000,
-  ambientMaxWaitMs: 8000,
-  directBudgetCapacity: 3,
-  directRefillMs: 20000,
-  ambientBudgetCapacity: 6,
-  ambientRefillMs: 300000,
-  backlogEnabled: true,
-  backlogWakeAfter: 3,
-  backlogQuietMs: 60000,
-  // 热度：同一套规则在安静群与热闹群里换节拍。数值口径见 `src/scheduling/heat.mjs`。
-  heat: {
-    windowMs: 180000,
-    hotMessages: 5,
-    maxWakesPerHour: { idle: 4, warm: 8, hot: 12 },
-    ambientCapacity: 3,
-    // 热会话里，回合在跑时把新消息直接注进去（等回合结束再看就晚了）。
-    injectAmbient: true,
-  },
-});
-
-const toBool = (value, fallback) => (typeof value === 'boolean' ? value : fallback);
-const toInt = (value, fallback, min, max) => {
-  const n = Number(value);
-  if (!Number.isFinite(n)) return fallback;
-  const rounded = Math.round(n);
-  if (rounded < min || rounded > max) return fallback;
-  return rounded;
-};
+/** 内核默认策略（= 默认预设 `social-v2` 翻译出来的那一份）。 */
+export const DEFAULT_POLICY = Object.freeze(toEnginePolicy(DEFAULT_SCHEDULING));
 
 /**
- * 解析策略。`wake` 是 `config.wake` 段（引擎默认值之上叠了档案覆盖），
- * `defaults` 默认就是本文件的 `DEFAULT_POLICY`，平台想改手感写在 `config.wake` 里，不改这里。
+ * 解析策略：配置 → 引擎策略。
  *
- * @param {object} [wake]
- * @param {object} [defaults]
- * @returns {{
- *   adaptiveDebounce: boolean,
- *   batching: { direct: {quietMs:number,maxWaitMs:number}, ambient: {quietMs:number,maxWaitMs:number} },
- *   pacing: { direct: {capacity:number,refillMs:number}, ambient: {capacity:number,refillMs:number} },
- *   backlog: { enabled: boolean, wakeAfter: number, quietMs: number },
- *   heat: { windowMs:number, hotMessages:number, maxWakesPerHour:{idle:number,warm:number,hot:number}, ambientCapacity:number }
- * }}
+ * @param {object} [raw] 平台档案的 `scheduling:` 段（可含 `preset`）
+ * @param {{preset?: string, source?: string}} [opts]
  */
-export function resolveSchedulingPolicy(wake = {}, defaults = DEFAULT_POLICY) {
-  const w = wake && typeof wake === 'object' ? wake : {};
-  const d = defaults && typeof defaults === 'object' ? defaults : {};
-  return {
-    adaptiveDebounce: toBool(w.adaptiveDebounce, d.adaptiveDebounce),
-    batching: {
-      direct: {
-        quietMs: toInt(w.directQuietMs, d.directQuietMs, 0, 600000),
-        maxWaitMs: toInt(w.directMaxWaitMs, d.directMaxWaitMs, 0, 600000),
-      },
-      ambient: {
-        quietMs: toInt(w.ambientQuietMs, d.ambientQuietMs, 0, 600000),
-        maxWaitMs: toInt(w.ambientMaxWaitMs, d.ambientMaxWaitMs, 0, 600000),
-      },
-    },
-    pacing: {
-      direct: {
-        capacity: toInt(w.directBudgetCapacity, d.directBudgetCapacity, 0, 1000),
-        refillMs: toInt(w.directRefillMs, d.directRefillMs, 0, 86400000),
-      },
-      ambient: {
-        capacity: toInt(w.ambientBudgetCapacity, d.ambientBudgetCapacity, 0, 1000),
-        refillMs: toInt(w.ambientRefillMs, d.ambientRefillMs, 0, 86400000),
-      },
-    },
-    backlog: {
-      enabled: toBool(w.backlogEnabled, d.backlogEnabled),
-      wakeAfter: toInt(w.backlogWakeAfter, d.backlogWakeAfter, 1, 1000),
-      quietMs: toInt(w.backlogQuietMs, d.backlogQuietMs, 0, 3600000),
-    },
-    heat: {
-      windowMs: toInt(w.heat?.windowMs, d.heat?.windowMs, 1000, 3600000),
-      hotMessages: toInt(w.heat?.hotMessages, d.heat?.hotMessages, 1, 200),
-      maxWakesPerHour: {
-        idle: toInt(w.heat?.maxWakesPerHour?.idle, d.heat?.maxWakesPerHour?.idle, 0, 600),
-        warm: toInt(w.heat?.maxWakesPerHour?.warm, d.heat?.maxWakesPerHour?.warm, 0, 600),
-        hot: toInt(w.heat?.maxWakesPerHour?.hot, d.heat?.maxWakesPerHour?.hot, 0, 600),
-      },
-      ambientCapacity: toInt(w.heat?.ambientCapacity, d.heat?.ambientCapacity, 0, 100),
-      injectAmbient: w.heat?.injectAmbient === undefined ? d.heat?.injectAmbient !== false : w.heat.injectAmbient === true,
-    },
-  };
+export function resolveSchedulingPolicy(raw = {}, opts = {}) {
+  return toEnginePolicy(resolveSchedulingConfig(raw, opts).config);
 }
 
 /** 某一档的合批窗口（`clock` 按 ambient 合批：它不该因为「是时钟」就少等或插队）。 */

@@ -7,6 +7,7 @@ import { normalizePromptVars } from '../runtime/prompt-compose.mjs';
 import { normalizePricingPolicy } from '../pricing/policy.mjs';
 import { KERNEL_SHAPES } from '../session/key.mjs';
 import { DEFAULT_BEHAVIOR, normalizeBehavior, behaviorFieldSpecs, applyBehaviorPatch } from '../session/behavior.mjs';
+import { resolveSchedulingConfig, DEFAULT_SCHEDULING } from '../scheduling/config.mjs';
 
 export { behaviorFieldSpecs };
 
@@ -242,6 +243,51 @@ export function readPlatformBehavior({ root, id } = {}) {
     return result;
   } catch (error) {
     warn(error?.message ?? String(error));
+    const last = fallback();
+    last.problems.push(error?.message ?? String(error));
+    return last;
+  }
+}
+
+// 调度配置的上一份有效值（按平台 id）：解析失败时沿用，避免「改坏一个字把群聊静音」。
+const SCHEDULING_LAST_GOOD = new Map();
+const SCHEDULING_READ_CACHE = new Map();
+
+/**
+ * 平台调度配置：`platform.yml` 的 `scheduling:` 段 → 两档预设之一。
+ *
+ * 没写 `preset` 时按能力派生（R1）：平台声明了 `risk: send` 的工具才用二代手感
+ * （模型调发送工具开口）；只能直发文本的平台退回一代。显式写了就按显式值。
+ *
+ * 解析失败沿用上一份有效值；从未成功过则退回内核默认（`social-v2`）。
+ */
+export function readPlatformScheduling({ root, id } = {}) {
+  const platformId = String(id ?? '').trim();
+  // 缓存与「上一份有效值」都按 目录+平台 记：同一个 id 在不同 profiles 下是两份档案。
+  const slot = `${path.resolve(root ?? '')}|${platformId}`;
+  const fallback = () => {
+    const last = SCHEDULING_LAST_GOOD.get(slot);
+    if (last) return { ...last, problems: [...last.problems] };
+    return { config: DEFAULT_SCHEDULING, preset: 'social-v2', problems: [] };
+  };
+  if (!platformId) return { ...fallback(), problems: ['平台 id 为空'] };
+  const file = path.join(root ?? '', platformId, 'platform.yml');
+  const toolsFile = path.join(root ?? '', platformId, 'tools.yml');
+  const stamp = `${fileStamp(file)}|${fileStamp(toolsFile)}`;
+  const cached = SCHEDULING_READ_CACHE.get(slot);
+  if (cached && cached.stamp === stamp) return { ...cached.result, problems: [...cached.result.problems] };
+  try {
+    const meta = readYaml(file);
+    if (!meta || typeof meta !== 'object' || Array.isArray(meta)) throw new Error(`平台声明缺失或无法解析：${file}`);
+    const raw = meta.scheduling ?? {};
+    const canSend = readPlatformTools({ root, id: platformId }).some((tool) => tool.risk === 'send');
+    // 档案里显式写的 preset 优先（config 侧保证），这里只给「没写时」的建议值。
+    const result = resolveSchedulingConfig(raw, { preset: canSend ? undefined : 'social-v1', source: `平台「${platformId}」的 scheduling` });
+    SCHEDULING_LAST_GOOD.set(slot, result);
+    SCHEDULING_READ_CACHE.set(slot, { stamp, result });
+    return { ...result, problems: [...result.problems] };
+  } catch (error) {
+    console.warn(`⚠️ 平台调度配置读取失败 ${platformId}：${error?.message ?? error}（沿用上一份有效值）`);
     const last = fallback();
     last.problems.push(error?.message ?? String(error));
     return last;

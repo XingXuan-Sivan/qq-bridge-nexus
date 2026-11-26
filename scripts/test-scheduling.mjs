@@ -11,23 +11,6 @@ import { classifyPendingWake, clearAcknowledgedOverflow, noteOverflow } from '..
 import { batchLimits, resolveSchedulingPolicy, tierOf } from '../src/scheduling/policy.mjs';
 import { bridgeHarness } from './audit-bridge-harness.mjs';
 
-// 调度默认值的唯一真源在 src/scheduling/policy.mjs 的 DEFAULT_POLICY（内核内置，未导出）；
-// 这里抄一份同值字面量做断言基准 —— 行为档案层已删除，groupDefaults() 不再存在。
-const WAKE_DEFAULTS = {
-  adaptiveDebounce: true,
-  directQuietMs: 1200,
-  directMaxWaitMs: 3000,
-  ambientQuietMs: 4000,
-  ambientMaxWaitMs: 8000,
-  directBudgetCapacity: 3,
-  directRefillMs: 20000,
-  ambientBudgetCapacity: 6,
-  ambientRefillMs: 300000,
-  backlogEnabled: true,
-  backlogWakeAfter: 3,
-  backlogQuietMs: 60000,
-};
-
 let failures = 0;
 async function test(name, run) {
   try { await run(); console.log('PASS', name); }
@@ -158,18 +141,14 @@ await test('溢出：多次裁剪合并成一个区间，读水位越过末条�
 });
 
 // ── 4. 策略解析：默认值、覆盖、档位归属 ─────────────────────────────────────
-await test('策略：空配置落到引擎默认值，覆盖值只改自己', () => {
-  const fallback = resolveSchedulingPolicy({}, WAKE_DEFAULTS);
-  assert.equal(fallback.adaptiveDebounce, WAKE_DEFAULTS.adaptiveDebounce);
-  assert.deepEqual(fallback.batching.direct, {
-    quietMs: WAKE_DEFAULTS.directQuietMs,
-    maxWaitMs: WAKE_DEFAULTS.directMaxWaitMs,
-  });
-  assert.equal(fallback.pacing.ambient.capacity, WAKE_DEFAULTS.ambientBudgetCapacity);
-  const tuned = resolveSchedulingPolicy({ directMaxWaitMs: 500, ambientQuietMs: 'bad', ambientBudgetCapacity: -1 }, WAKE_DEFAULTS);
-  assert.equal(tuned.batching.direct.maxWaitMs, 500);
-  assert.equal(tuned.batching.ambient.quietMs, WAKE_DEFAULTS.ambientQuietMs, '非法值回落默认');
-  assert.equal(tuned.pacing.ambient.capacity, WAKE_DEFAULTS.ambientBudgetCapacity, '越界值回落默认');
+await test('策略：空配置落到内核默认预设，覆盖值只改自己', () => {
+  const fallback = resolveSchedulingPolicy({}, { preset: 'social-v2' });
+  assert.deepEqual(fallback.batching.direct, { quietMs: 0, maxWaitMs: 0 }, '点名不攒批');
+  assert.deepEqual(fallback.batching.ambient, { quietMs: 4000, maxWaitMs: 8000 });
+  assert.equal(fallback.pacing.ambient.capacity, 6);
+  const tuned = resolveSchedulingPolicy({ batch: { quietMs: 1000, maxWaitMs: 2000 } });
+  assert.deepEqual(tuned.batching.ambient, { quietMs: 1000, maxWaitMs: 2000 });
+  assert.deepEqual(tuned.batching.direct, { quietMs: 0, maxWaitMs: 0 }, '直接档不随环境档变化');
 });
 
 await test('策略：档位归属 —— 点名走 direct，时钟不耗预算，其余 ambient', () => {
@@ -189,9 +168,9 @@ await test('策略：档位归属 —— 点名走 direct，时钟不耗预算�
 });
 
 await test('策略：clock 与 ambient 共用同一套合批窗口', () => {
-  const policy = resolveSchedulingPolicy({ ambientQuietMs: 1000, ambientMaxWaitMs: 2000, directQuietMs: 10, directMaxWaitMs: 20 });
+  const policy = resolveSchedulingPolicy({ batch: { quietMs: 1000, maxWaitMs: 2000 } });
   assert.deepEqual(batchLimits(policy, 'clock'), batchLimits(policy, 'ambient'));
-  assert.deepEqual(batchLimits(policy, 'direct'), { quietMs: 10, maxWaitMs: 20 });
+  assert.deepEqual(batchLimits(policy, 'direct'), { quietMs: 0, maxWaitMs: 0 });
 });
 
 // ── 5. 桥接侧接线 ──────────────────────────────────────────────────────────

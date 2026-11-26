@@ -1,4 +1,4 @@
-﻿// 热度：档位判定、窗口计数、策略覆盖。
+// 热度：档位判定、窗口计数、策略覆盖。
 // 纯单元测试，不启动桥接、不读时钟（`now` 显式传入）。
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -58,10 +58,12 @@ test('说过话但早已超出窗口，不算刚说过', () => {
   assert.equal(heatOf(st, { policy: DEFAULT_POLICY, now: NOW }).tier, 'warm');
 });
 
-test('阈值可配：4 条就够热时，5 条当然也算', () => {
-  const policy = resolveSchedulingPolicy({ heat: { hotMessages: 4 } });
-  const st = { unread: [1, 2, 3, 4].map((i) => msg(i, i * 1000)), recentMessages: [], pace: { lastSpokeAt: ago(1000) } };
-  assert.equal(heatOf(st, { policy, now: NOW }).tier, 'hot');
+test('热度门槛是内核常量：5 条未读即热，4 条只到温', () => {
+  const policy = resolveSchedulingPolicy({});
+  const hot = { unread: [1, 2, 3, 4, 5].map((i) => msg(i, i * 1000)), recentMessages: [], pace: { lastSpokeAt: ago(1000) } };
+  assert.equal(heatOf(hot, { policy, now: NOW }).tier, 'hot');
+  const warm = { unread: [1, 2, 3, 4].map((i) => msg(i, i * 1000)), recentMessages: [], pace: { lastSpokeAt: ago(1000) } };
+  assert.equal(heatOf(warm, { policy, now: NOW }).tier, 'warm');
 });
 
 test('策略覆盖：热时 ambient 窗口更短、补桶更快；direct 一概不动', () => {
@@ -91,7 +93,7 @@ test('原策略不被就地改写', () => {
 });
 
 test('每小时上限换算：配 0 表示不限速，退回默认补满速度', () => {
-  const policy = resolveSchedulingPolicy({ heat: { maxWakesPerHour: { hot: 0 } } });
+  const policy = resolveSchedulingPolicy({ budget: { wakesPerHour: { hot: 0 } } });
   const hot = effectivePolicy(policy, 'hot');
   assert.equal(hot.pacing.ambient.refillMs, policy.pacing.ambient.refillMs);
 });
@@ -162,14 +164,10 @@ test('clock 抢话也会被打空拦截：桶空后不再放行', () => {
   assert.equal(take('idle', 'clock', NOW).allowed, false, '额度用完后，clock 抢话同样被挡');
   assert.equal(take('timeout', 'clock', NOW).allowed, true, 'timeout 不扣桶，永远放行');
 });
-test('回合内注入只在热档开：冷群不打断，关掉开关也不注', () => {
-  const on = resolveSchedulingPolicy({});
-  assert.equal(shouldInjectAmbient({ tier: 'hot', count: 8 }, on), true, '热档默认注');
-  assert.equal(shouldInjectAmbient({ tier: 'warm', count: 3 }, on), false, '温档不注');
-  assert.equal(shouldInjectAmbient({ tier: 'idle', count: 0 }, on), false, '冷档不注');
-  assert.equal(shouldInjectAmbient(null, on), false, '没有热度信息时不注');
-  const off = resolveSchedulingPolicy({ heat: { injectAmbient: false } });
-  assert.equal(off.heat.injectAmbient, false, '配置能关掉');
-  assert.equal(shouldInjectAmbient({ tier: 'hot', count: 8 }, off), false, '关掉后热档也不注');
-  assert.equal(resolveSchedulingPolicy({}).heat.injectAmbient, true, '默认开');
+test('回合内注入只认热档：冷群不打断', () => {
+  const policy = resolveSchedulingPolicy({});
+  assert.equal(shouldInjectAmbient({ tier: 'hot', count: 8 }, policy), true, '热档注');
+  assert.equal(shouldInjectAmbient({ tier: 'warm', count: 3 }, policy), false, '温档不注');
+  assert.equal(shouldInjectAmbient({ tier: 'idle', count: 0 }, policy), false, '冷档不注');
+  assert.equal(shouldInjectAmbient(null, policy), false, '没有热度信息时不注');
 });

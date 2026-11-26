@@ -226,7 +226,7 @@ settle.apply(turn, {terminal, until, onEvent}, state) -> next
 | 收尾 | `src/turn/index.mjs` `finish` + `settleByEvent` | 不动契约，只加 `statePath` |
 | 定时器 | `pendingWakeTimer`/`sleepTimer`/`followupTimer`/`backlogTimer`/`ambientRetryTimer` | 合并为 `state.timer` 一个 |
 
-## 5. 配置面（22 项）
+## 5. 配置面（23 项）
 
 ### 5.1 形状
 
@@ -311,7 +311,7 @@ B1 之后，运行时**只认识当前 schema**，没有「旧键」这个概念
 | `socialV2.wake.ambientQuietMs/ambientMaxWaitMs` | `batch.quietMs/maxWaitMs` | 同名语义 |
 | `socialV2.wake.directQuietMs/directMaxWaitMs` | `batch.quietMs/maxWaitMs`（direct 档单独可覆盖） | 保留 direct 两档，但默认同值 |
 | `socialV2.wake.directBudgetCapacity/directRefillMs/ambientBudgetCapacity/ambientRefillMs` | `budget.*` | 两套桶合并成一套「按触发类型取容量」 |
-| `socialV2.wake.heat.*` | `heat.windowMs/hotMessages` + `budget.wakesPerHour` | heat 只留预算缩放与是否注入 |
+| `socialV2.wake.heat.*` | `budget.wakesPerHour` | 热度只按每小时唤醒数换算；窗口 3 分钟、5 条即热、热档注入是内核常量，不再单配 |
 | `socialV2.wake.backlogEnabled` | 删除 | 恒开；要关就设 `presence.holdMs: [0,0]` |
 | `socialV2.autoFollowupMs` | `presence.observeMs` | 从「新开回合」改为「窗口内注入」 |
 | `pacing.presenceWindowMs` | `presence.holdMs` | 语义扩大，不再限 backlog |
@@ -321,6 +321,18 @@ B1 之后，运行时**只认识当前 schema**，没有「旧键」这个概念
 | `suppress.skipProbability` / `idleSkipProbability` | `pacing.skipProbability` | 两个键合并 |
 
 **B1 关闭时的门禁**：`rg "socialV2|autoFollowupMs|presenceWindowMs|probeAfterMs|idleAfterMs|idleEveryMs|allowQuote|idleSkipProbability|gapBaseMs" src profiles scripts config.json` 为 0；反向测试用拼写错误构造（如 `scheduling.batch.quiteMs`），**不引用**已退役键名，否则测试本身就变成了旧口径的墓碑。
+
+### 5.5 B1 的生效边界（配置先落、机制后接）
+
+B1 只换配置面，运行时行为保持等值。哪些键已经会被读、哪些只进 schema，写清楚，避免「调了没反应」再次发生：
+
+| 键 | B1 行为 |
+| --- | --- |
+| `trigger.*`、`batch.*`、`budget.wakesPerHour` | 立即生效（触发判定、合批窗口、热档预算换算） |
+| `presence.*`、`spin.*`、`steer.*`、`interrupt.*`、`delivery.mode`、`turn.maxMs` | 只进 schema 与 `/api/scheduling/state`，引擎暂不读；B3/B4 接上机制后生效 |
+| `delivery.quoteProbability` / `gapMs` / `maxMessageChars`、`pacing.skipProbability` | 仍由行为段（`send.*` / `suppress.*`）决定，B5 切过来 |
+
+一处刻意的行为变化：`batching.direct` 固定 `{quietMs: 0, maxWaitMs: 0}` —— 被人直接找上门不再攒批。原来的 1.2s/3s 只会让「在吗」变成「人呢」。
 
 ## 6. 平台能力契约（新平台开箱即用）
 
@@ -347,7 +359,7 @@ conversationTypes: { group: group, private: direct }
 # 没有 capabilities.send → 默认 social-v1（delivery.mode: forward，文本即消息）
 ```
 
-规则：平台档案**不允许**定义新的调度语义（不得出现 `scheduling.*` 之外的调度键）；要改手感只能覆盖 §5 列出的 22 项或换 preset。这样「新增平台」= 写 4 行 + 可能要一个 adapter，不需要重新理解调度。
+规则：平台档案**不允许**定义新的调度语义（不得出现 `scheduling.*` 之外的调度键）；要改手感只能覆盖 §5 列出的 23 项或换 preset。这样「新增平台」= 写 4 行 + 可能要一个 adapter，不需要重新理解调度。
 
 ### 6.1 默认预设怎么定（已确认：R1 能力派生）
 
@@ -397,7 +409,7 @@ conversationTypes: { group: group, private: direct }
 ## 9. 替换方式与回退
 
 1. **同批替换**：B1 落地时同一个提交里改完 schema → `resolveSchedulingPolicy` 调用点 → 控制台表单（`FIELD_TYPES` / `FIELD_LABELS` / `behaviorFieldSpecs()`）→ 平台档案 → 提示词模板 → 本文与 TASKS。中途不留「新旧并存」的中间态。
-2. **不做双写、不做 `engine` 开关**：B2 直接删掉五只旧定时器（`pendingWakeTimer` `bridge.js:16552`、`sleepTimer` `:16694`、`followupTimer` `:16225`、`backlogTimer` `:13590`、`ambientRetryTimer` `:13535`）与对应待决槽，不保留 `legacy` 路径。旧路径与新状态机不共存，也不做「异常自动回 legacy」。
+2. **只留一条调度路径**：B2 直接删掉五只旧定时器（`pendingWakeTimer` `bridge.js:16552`、`sleepTimer` `:16694`、`followupTimer` `:16225`、`backlogTimer` `:13590`、`ambientRetryTimer` `:13535`）与对应待决槽。新状态机接手后，旧路径的代码、配置键、状态字段同批删除，不存在第二套可切。
 3. **部署侧数据同批改**：`config.json`、`profiles/platforms/qq/platform.yml` 里的旧键在 B1 的同一个提交里改掉；启动遇到旧键与遇到拼写错误完全同等（未知键报错），不告警、不翻译。
 4. **回退只有一种**：`git revert` 整批。B1 不改运行时行为，revert 后手感与今天完全一致；B2 之后要回退也是 revert，而不是切开关。
 5. **灰度**：预发布期不做灰度开关。要验证先在测试群跑满 24h 指标（§10 A3/A4），达标再合并。

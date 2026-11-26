@@ -3892,10 +3892,21 @@ let mediaSweepTimer = null;
     const override = state.profiles?.[key]?.behavior;
     if (!override || typeof override !== 'object' || Array.isArray(override)) return behavior;
     try {
-      return mergeBehavior(behavior, override);
+      return mergeBehavior(behavior, override, { fields: platformFieldsOf(key) });
     } catch (error) {
       log(`⚠️ 会话 ${key} 的行为覆盖不可用：${error?.message ?? error}（按平台默认）`);
       return behavior;
+    }
+  }
+
+  /** 平台声明的自定义行为字段：合并与校验都要同一份声明；读盘有缓存，重复读不贵。 */
+  function platformFieldsOf(key) {
+    const platform = platformIdOf(key);
+    try {
+      return readPlatformBehavior({ root: PLATFORMS_ROOT, id: platform }).fields ?? [];
+    } catch (error) {
+      log(`⚠️ 平台自定义字段不可用（${platform}）：${error?.message ?? error}（按没有自定义字段）`);
+      return [];
     }
   }
 
@@ -7272,10 +7283,10 @@ let mediaSweepTimer = null;
             const gates = { capabilities: scheduling.capabilities, events: scheduling.events };
             return {
               ok: true,
-              values: behaviorToFlat(read.behavior),
+              values: behaviorToFlat(read.behavior, { fields: read.fields ?? [] }),
               prompt: read.prompt,
               factory: read.factory,
-              spec: behaviorFieldSpecs(),
+              spec: behaviorFieldSpecs({ fields: read.fields ?? [], gates }),
               trigger: {
                 preset: scheduling.preset,
                 values: behaviorSchedulingValues(scheduling.config, gates),
@@ -7301,7 +7312,9 @@ let mediaSweepTimer = null;
               }
               let patch;
               try {
-                patch = behaviorPatchFromFlat(body.values);
+                // 自定义字段的名字与类型来自平台声明：校验用同一份声明，页面提交什么就只认什么。
+                const currentBehavior = readPlatformBehavior({ root: PLATFORMS_ROOT, id: behaviorPlatform });
+                patch = behaviorPatchFromFlat(body.values, { fields: currentBehavior.fields ?? [] });
               } catch (error) {
                 sendJson({ ok: false, error: error?.message ?? '行为值无效' }, 400);
                 return;

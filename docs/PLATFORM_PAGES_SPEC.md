@@ -181,6 +181,28 @@
 | `sticker.collect.maxPerMinute / maxPerHour` | count×2 | 能力门控 | 同上 | 收藏限速 |
 | `sticker.collect.maxRemarkChars` | count | 能力门控 | 同上 | 备注长度 |
 
+> **落地（2026-11-27，P4b）**：表情组走 `FIELD_REQUIRES`（`sticker.*` 全部要 `sticker` 能力），
+> 能力清单为空的老档案一律放行；保存与渲染读同一张表，所以「看不到的字段也存不进去」。
+
+### 3.4b 平台自定义字段（`behaviorFields`）
+
+平台可以由自己定义本平台才有的行为字段，内核只做类型校验与表单，不给语义：
+
+```yml
+behaviorFields:
+  - name: replyStyle        # 存储键：behavior.platform.replyStyle
+    label: 回复风格          # 表单标签；缺省用字段名
+    type: enum              # boolean / probability / ms / count / bytes / string / stringArray / idArray / enum
+    values: [简洁, 详细]     # 仅 enum
+    default: 简洁            # 缺省按类型取零值
+    requires: { capability: voice }   # 可选：能力 / 事件 / 会话类型门控
+```
+
+- 存储位置固定是 `behavior.platform.<name>`，控制台扁平名是 `platform.<name>`。
+- 声明写错（名字不合规、类型不认识、enum 没给 values、重名）读档案时就报出来，
+  并按「这个平台没有自定义字段」继续跑——一处声明错误不清空整个平台的语感配置。
+- 页面把自定义字段统一收在最后一张卡「这个平台自己的」里；`requires` 不满足就不出现。
+
 ### 3.5 接入与形态（「平台配置」页）
 
 | 键 | 归属 | 说明 |

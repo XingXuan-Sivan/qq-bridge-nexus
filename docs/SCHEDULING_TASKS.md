@@ -139,6 +139,15 @@ node scripts/watch-message-link.mjs --json --hours 24
 - [x] 单测：`test-scheduling-engine.mjs` 21 条（含 7 条段用例）、`test-turn-log.mjs` 5 条、提示词自检 `check-prompt-texts.mjs`。
 - [ ] 真实群 24h 数据（与上面同一项）。
 
+**P4 两页落地（2026-11-27）**
+- [x] 触发面（`trigger.*`）与 `delivery.quoteProbability` 渲染到「行为表现」页第一张卡，存储仍在 `scheduling` 段（`pageOf(path)` 决定归属）。
+- [x] 能力/事件门控：`atMention`→`at`、`quote`+`quoteProbability`→`quote`、`poke`→平台 `events` 声明；能力空清单放行，事件无兜底。
+- [x] 一次保存两包：`PUT /api/platforms/:id/behavior` 接受 `{values, scheduling}`，先整体校验再分别写盘，坏包整单拒绝、文件不动。
+- [x] 平台自定义字段：`platform.yml` 的 `behaviorFields:` 声明 + `behavior.platform.<name>` 存储 + 扁平名 `platform.<name>` + 末卡「这个平台自己的」；声明坏只记问题。
+- [x] 字段级门控 `FIELD_REQUIRES`：`sticker.*` 需 `sticker` 能力，渲染与保存读同一张表。
+- [x] 单测：`test-platform-pages.mjs` 4 条、`test-behavior.mjs` 7 条、`test-scheduling-config.mjs` 九组与门控例。
+- [ ] 真实平台接入一个新平台、声明一个自定义字段走通（留待 P5 一起看）。
+
 **退出条件**
 - [ ] 真实群 24h：在场覆盖率 ≥60%、连续参与率 ≥35%、每次发言条数 p50 ≥2、唤醒 4–6/h、引用 ≤40%。
 - [ ] 回合 wall time p50 上升但 `turn.maxMs` 未触顶（<240s）。
@@ -321,6 +330,7 @@ node scripts/test-commands.mjs
 | D-014 | 实施 | 2026-11-27 | D2 | `budget.send*` 与 `turn.deferred.*` 随 P2 迁进调度段，并删掉 `POST /api/config/send-limit` | 账号级上限改由平台调度 `budget` 读（`sendLimitV2()`），配置页那对输入框删掉、只留最近 24 小时拦截计数；延后回话改由 `turnDeferredV2()` 读，行为段 `deferred` 整组删掉 | 同一组值只能有一处能改；`config.json` 里留 `limits.send` 会让「设置项写了没人读」，两个写口也会互相覆盖 | `config.json` 删 `limits.send`；`profiles/platforms/qq/platform.yml` 的 `behavior.deferred` 改写成 `scheduling.turn.deferred`；`test-config-unify.mjs` / `test-send-limit-console.mjs` 改写；`rg 'send-limit\|limits\.send' src public scripts` = 0（历史文档除外） | 已定（P2 落地） |
 | D-015 | 实施 | 2026-11-27 | D2 | P3 按 `docs/PRESENCE_CONTINUITY.md` 落段式在场 | 四处按设计稿收紧：`checkMs` 是**静默回看**（`runPending>0` 才开回合）；段内续段不吃合批窗口、不扣唤醒预算；增量提示词只带「上一句 + 新消息 + 第几次交接」（`continuity.md`）；`finished()` 在段内直接续段而不是先退场 | 设计稿只说"到点回看"，不静默就会为了看一眼花一次唤醒；段内续段再领预算是把一次发言算两次；完整快照重发会把同一笔 token 花两遍 | 观测：`replay-scheduling.mjs --runs`、`presence.jsonl` 段字段；单测见 `test-scheduling-engine.mjs` 段用例 | 已定（P3 落地） |
 | D-016 | 实施 | 2026-11-27 | D2 | P4 把触发面（`trigger.*`）与引用概率挂到「行为表现」页 | 页面归属改了、**存储没动**：仍是 `platform.yml` 的 `scheduling.trigger` 与 `scheduling.delivery.quoteProbability`；调度页的字段清单按 `pageOf(path)` 过滤掉这一组 | §3.2 说「听什么」归行为页，§2 的十组里本来就没有 trigger；把「设置项属于哪一页」和「值存在哪个段」解耦，才不用为了搬家改存储 | 验收：`schedulingFieldSpecs()` 九组、无 `trigger.*`；`behaviorSchedulingSpecs()` 按 `capabilities`/`events` 收放四个门控项；`test-platform-pages.mjs` 三例（读、两包一起写、坏包整体拒绝） | 已定（P4 落地） |
+| D-017 | 实施 | 2026-11-27 | D2 | P4b 加平台自定义行为字段（C-03）与字段级门控（C-04） | `platform.yml` 新增 `behaviorFields:` 声明（name/label/type/values/default/hint/requires），值存 `behavior.platform.<name>`；内置字段的门控写成 `FIELD_REQUIRES`（`sticker.*` 需 `sticker` 能力），渲染与保存读同一张表 | 平台语法不能只靠改内核：QQ 有、别的平台没有的表达要能就地声明，内核只做类型与表单，语义归平台自己；渲染与保存共用门控才不会「看不到却存得进去」 | 声明坏只记问题并按无自定义字段继续跑（不清空整段语感配置）；`behaviorFieldSpecs()` 末卡「这个平台自己的」；扁平名统一 `platform.<name>`；验收：`test-behavior.mjs` 自定义字段一例 + `test-platform-pages.mjs` 沙盒平台一例（读/写/坏名/坏值） | 已定（P4b 落地） |
 
 
 > 每批启动时追加一行「B{n} 启动」，结束时补「B{n} 收尾：验收命令 + 结果摘要 + 遗留偏差编号」。

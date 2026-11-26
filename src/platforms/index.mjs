@@ -6,7 +6,9 @@ import YAML from 'yaml';
 import { normalizePromptVars } from '../runtime/prompt-compose.mjs';
 import { normalizePricingPolicy } from '../pricing/policy.mjs';
 import { KERNEL_SHAPES } from '../session/key.mjs';
-import { DEFAULT_BEHAVIOR, normalizeBehavior, behaviorFieldSpecs, applyBehaviorPatch } from '../session/behavior.mjs';
+import {
+  DEFAULT_BEHAVIOR, normalizeBehavior, normalizeBehaviorFields, behaviorFieldSpecs, applyBehaviorPatch,
+} from '../session/behavior.mjs';
 import { resolveSchedulingConfig, DEFAULT_SCHEDULING, SCHEDULING_PRESETS, schedulingPatchFromFlat, schedulingPresetDiff } from '../scheduling/config.mjs';
 
 export { behaviorFieldSpecs };
@@ -185,12 +187,12 @@ function promptFileOf(raw) {
  */
 export function readPlatformBehavior({ root, id } = {}) {
   const platformId = String(id ?? '').trim();
-  if (!platformId) return { behavior: DEFAULT_BEHAVIOR, prompt: '', factory: '', problems: ['平台 id 为空'] };
+  if (!platformId) return { behavior: DEFAULT_BEHAVIOR, prompt: '', factory: '', fields: [], problems: ['平台 id 为空'] };
   const warn = (message) => console.warn(`⚠️ 平台行为读取失败 ${platformId}：${message}（沿用上一份有效值）`);
   const fallback = () => {
     const last = BEHAVIOR_LAST_GOOD.get(platformId);
-    if (last) return { ...last, problems: last.problems.slice() };
-    return { behavior: DEFAULT_BEHAVIOR, prompt: '', factory: '', problems: [] };
+    if (last) return { ...last, problems: last.problems.slice(), fields: last.fields ?? [] };
+    return { behavior: DEFAULT_BEHAVIOR, prompt: '', factory: '', fields: [], problems: [] };
   };
   const file = path.join(root ?? '', platformId, 'platform.yml');
   const cacheKey = `${root ?? ''}|${platformId}`;
@@ -209,28 +211,41 @@ export function readPlatformBehavior({ root, id } = {}) {
     if (!meta || typeof meta !== 'object' || Array.isArray(meta)) {
       throw new Error(`平台声明缺失或无法解析：${file}`);
     }
+    // 平台自定义字段：声明坏了只记问题、按「没有自定义字段」继续跑，
+    // 不让一处声明错误把整个平台的语感配置清零。
+    const problems = [];
+    let fields = [];
+    if (meta.behaviorFields !== undefined && meta.behaviorFields !== null) {
+      try {
+        fields = normalizeBehaviorFields(meta.behaviorFields, { source: `平台「${platformId}」的 behaviorFields` });
+      } catch (error) {
+        problems.push(error?.message ?? String(error));
+      }
+    }
     const raw = meta.behavior;
     if (raw === undefined || raw === null) {
-      return { behavior: DEFAULT_BEHAVIOR, prompt: '', factory: '', problems: [] };
+      return { behavior: DEFAULT_BEHAVIOR, prompt: '', factory: '', fields, problems };
     }
     if (typeof raw !== 'object' || Array.isArray(raw)) {
       throw new Error(`平台「${platformId}」的 behavior 必须是对象：${file}`);
     }
     const { prompt: promptRef, ...groups } = raw;
-    const behavior = normalizeBehavior(groups, { source: `平台「${platformId}」的 behavior` });
+    const behavior = normalizeBehavior(groups, {
+      source: `平台「${platformId}」的 behavior`,
+      fields,
+    });
     const styleName = promptFileOf(promptRef);
     const stylePath = path.join(root ?? '', platformId, styleName);
     const factoryPath = path.join(root ?? '', platformId, styleName.replace(/\.md$/, '.default.md'));
     let text = '';
     let factory = '';
-    const problems = [];
     if (fs.existsSync(stylePath)) {
       text = stripSectionMarkers(fs.readFileSync(stylePath, 'utf8'));
     } else {
       problems.push(`语感提示词（style）文件缺失：${stylePath}`);
     }
     if (fs.existsSync(factoryPath)) factory = stripSectionMarkers(fs.readFileSync(factoryPath, 'utf8'));
-    const result = { behavior, prompt: text, factory, problems };
+    const result = { behavior, prompt: text, factory, fields, problems };
     BEHAVIOR_LAST_GOOD.set(platformId, result);
     BEHAVIOR_READ_CACHE.set(cacheKey, {
       stamp: fileStamp(file),
@@ -354,7 +369,7 @@ export function writePlatformBehavior({ root = PLATFORMS_ROOT, id, patch, prompt
   const meta = readYaml(file) ?? {};
   // 增量合并：调用方只提交改动过的字段，没提交的保持盘上的值。
   const current = readPlatformBehavior({ root, id: platformId });
-  const normalized = applyBehaviorPatch(current.behavior, patch ?? {});
+  const normalized = applyBehaviorPatch(current.behavior, patch ?? {}, { fields: current.fields ?? [] });
   const lines = fs.readFileSync(file, 'utf8').split(/\r?\n/);
   const start = lines.findIndex((line) => /^behavior:\s*$/.test(line));
   if (start < 0) throw new Error(`平台「${platformId}」的 platform.yml 没有 behavior 段：${file}`);

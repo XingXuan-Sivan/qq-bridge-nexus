@@ -17,6 +17,8 @@ import {
   behaviorToFlat,
   mergeBehavior,
   normalizeBehavior,
+  normalizeBehaviorFields,
+  normalizeBehaviorOverride,
 } from '../src/session/behavior.mjs';
 
 test('内核兜底：两组齐全、深冻结、不含触发面与时间节拍', () => {
@@ -183,4 +185,63 @@ test('扁平值往返：行为 → 扁平 → 增量 → 合并回原样', () =>
   assert.throws(() => behaviorPatchFromFlat({ maxListCount: -1 }), /「sticker\.maxListCount」必须是非负整数/);
   // 空增量合法（调用方据此判断「没有改动」），不产生任何字段。
   assert.deepEqual(behaviorPatchFromFlat({}), {});
+});
+
+test('平台自定义字段：声明、存储、表单与门控都按声明走', () => {
+  const fields = normalizeBehaviorFields([
+    { name: 'replyStyle', label: '回复风格', type: 'enum', values: ['简洁', '详细'], default: '简洁' },
+    { name: 'voiceTag', type: 'string', default: '' },
+    { name: 'hotwords', type: 'stringArray', default: [] },
+    { name: 'whisper', type: 'probability', default: 0.2, requires: { capability: 'voice' } },
+  ]);
+  assert.equal(fields.length, 4);
+  assert.equal(Object.isFrozen(fields), true);
+  assert.deepEqual(fields[0].values, ['简洁', '详细']);
+  assert.deepEqual({ ...fields[3].requires }, { capability: 'voice' });
+
+  // 声明写错在启动/读档案时就报清楚，不留到模型读到怪值。
+  assert.throws(() => normalizeBehaviorFields([{ name: 'Bad-Name', type: 'string' }]), /name 必须是小写字母开头/);
+  assert.throws(() => normalizeBehaviorFields([{ name: 'ok', type: 'range' }]), /type 只能是/);
+  assert.throws(() => normalizeBehaviorFields([{ name: 'ok', type: 'enum' }]), /type: enum 时必须给 values/);
+  assert.throws(() => normalizeBehaviorFields([{ name: 'dup', type: 'string' }, { name: 'dup', type: 'string' }]), /字段名重复/);
+
+  // 存储：`behavior.platform.<name>`，缺的按声明 default 补。
+  const behavior = normalizeBehavior({ platform: { replyStyle: '详细', hotwords: ['甲', '乙'] }, sticker: { enabled: true } }, { fields });
+  assert.deepEqual({ ...behavior.platform }, { replyStyle: '详细', voiceTag: '', hotwords: ['甲', '乙'], whisper: 0.2 });
+  assert.throws(() => normalizeBehavior({ platform: { nope: 1 } }, { fields }), /不支持字段「platform\.nope」/);
+  assert.throws(() => normalizeBehavior({ platform: { replyStyle: '随便' } }, { fields }), /「platform\.replyStyle」只能是 简洁 \/ 详细/);
+  assert.throws(() => normalizeBehavior({ platform: { hotwords: '不是数组' } }, { fields }), /「platform\.hotwords」必须是数组/);
+  // 没有声明的平台档案仍能读：platform 段只做「标量或字符串列表」的通用校验。
+  assert.deepEqual({ ...normalizeBehavior({ platform: { anything: 1 } }).platform }, { anything: 1 });
+
+  // 覆盖只带写了的键，且要过声明校验。
+  const override = normalizeBehaviorOverride({ platform: { voiceTag: '轻声' } }, { fields });
+  assert.deepEqual({ ...override.platform }, { voiceTag: '轻声' });
+  assert.deepEqual({ ...mergeBehavior(behavior, override, { fields }).platform }.voiceTag, '轻声');
+  assert.throws(() => normalizeBehaviorOverride({ platform: { nope: 1 } }, { fields }), /不支持字段「platform\.nope」/);
+
+  // 表单：自定义字段统一带 `platform.` 前缀，和内置字段同一层。
+  const flat = behaviorToFlat(behavior, { fields });
+  assert.equal(flat['platform.replyStyle'], '详细');
+  assert.deepEqual(flat['platform.hotwords'], ['甲', '乙']);
+  assert.deepEqual(behaviorPatchFromFlat({ 'platform.voiceTag': '轻声' }, { fields }), { platform: { voiceTag: '轻声' } });
+  assert.throws(() => behaviorPatchFromFlat({ 'platform.nope': 1 }, { fields }), /不支持的行为字段「platform\.nope」/);
+
+  const spec = behaviorFieldSpecs({ fields });
+  const names = spec.fields.filter((item) => item.type !== 'section').map((item) => item.name);
+  assert.ok(names.includes('platform.replyStyle'), '自定义字段进表单');
+  assert.equal(spec.fields.find((item) => item.name === 'platform.replyStyle').type, 'select');
+  assert.equal(spec.fields.find((item) => item.name === 'platform.hotwords').type, 'textarea');
+  assert.equal(spec.fields.filter((item) => item.type === 'section').at(-1).label, '这个平台自己的');
+
+  // 门控：能力缺失时内置表情组整组收起；自定义字段按 requires 单独收。
+  const gated = behaviorFieldSpecs({ fields, gates: { capabilities: ['quote'] } });
+  const gatedNames = gated.fields.filter((item) => item.type !== 'section').map((item) => item.name);
+  assert.equal(gatedNames.includes('enabled'), false, '没有 sticker 能力就不显示表情组');
+  assert.equal(gatedNames.includes('platform.whisper'), false, 'requires 不满足的自定义字段不出现');
+  assert.ok(gatedNames.includes('platform.replyStyle'), '没有 requires 的自定义字段照常出现');
+  // 老档案（能力清单为空）一律放行。
+  const legacy = behaviorFieldSpecs({ fields, gates: { capabilities: [] } });
+  assert.ok(legacy.fields.some((item) => item.name === 'enabled'));
+  assert.ok(legacy.fields.some((item) => item.name === 'platform.whisper'));
 });

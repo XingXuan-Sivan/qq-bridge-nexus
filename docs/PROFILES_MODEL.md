@@ -176,6 +176,12 @@ artifacts/                        # 各 Agent 平台的产物根（目录名 = a
 | --- | --- | --- |
 | `delivery` | 说出去的方式 | `ack`（回执）、`commands`（斜杠命令直执）、`slang`（黑话注入范围） |
 | `sticker` | 表情包：能力开关、列表长度、是否进提示词、收藏限额 | `enabled` / `maxListCount` / `includeInPrompt` / `injectList` / `promptMaxStickers` / `maxBytes` / `collectEnabled` / `collectMaxPerMinute` / `collectMaxPerHour` / `collectMaxRemarkChars` |
+| `platform` | **平台自定义字段**（由同级 `behaviorFields:` 声明，内核只校验类型与表单） | 声明什么就是什么，如 `replyStyle` / `voiceTag` |
+
+**平台自定义字段**：平台在 `platform.yml` 里用 `behaviorFields:` 声明本平台才有的字段，值写在
+`behavior.platform.<name>`；控制台把它们收在「行为表现」页最后一张卡「这个平台自己的」里，
+`requires: { capability / event / conversationType }` 不满足时连字段都不出现。声明写错只记问题、
+按「没有自定义字段」继续跑，不清空整个平台的语感配置（细节见 `docs/PLATFORM_PAGES_SPEC.md` §3.4b）。
 
 **时间与节拍不属于行为段**：什么消息能叫起回合（`trigger.*`）、首条延迟与冷却（`pacing.*`）、冷场试探（`spin.*`）、
 在场连续性（`presence.*`）、回合上限与延后回话（`turn.*`）、出站分条与规模（`delivery.*`）、唤醒预算与发言上限（`budget.*`）都在平台调度的

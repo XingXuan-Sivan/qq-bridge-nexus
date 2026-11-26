@@ -115,3 +115,68 @@ test('③ 两包里有一包不合法就整体拒绝，不留半截写入', asyn
     server.close();
   }
 });
+
+test('④ 平台自定义字段：档案声明什么就出什么，值落在 behavior.platform', async () => {
+  const { h, server, port } = await page();
+  try {
+    const dir = path.join(h.temp, 'profiles/platforms/demo');
+    fs.mkdirSync(dir, { recursive: true });
+    const platformFile = path.join(dir, 'platform.yml');
+    fs.writeFileSync(platformFile, [
+      'id: demo',
+      'name: 演示平台',
+      'capabilities: [sticker]',
+      'behaviorFields:',
+      '  - name: replyStyle',
+      '    label: 回复风格',
+      '    type: enum',
+      '    values: [简洁, 详细]',
+      '    default: 简洁',
+      '  - name: voiceTag',
+      '    type: string',
+      '    default: ""',
+      '    requires: { capability: voice }',
+      'scheduling:',
+      '  preset: social-v1',
+      'behavior:',
+      '  prompt: style.md',
+      '  delivery:',
+      '    ack: 收到',
+      '',
+    ].join('\n'), 'utf8');
+
+    const view = (await call(port, '/api/platforms/demo/behavior')).json;
+    assert.equal(view.ok, true, `能读自定义平台：${JSON.stringify(view)}`);
+    assert.deepEqual(view.values['platform.replyStyle'], '简洁', '缺的按声明 default 补');
+    const names = fieldNames(view.spec);
+    assert.ok(names.includes('platform.replyStyle'), '自定义字段进表单');
+    assert.equal(names.includes('platform.voiceTag'), false, 'requires 不满足就先不出现');
+    assert.equal(view.spec.fields.filter((item) => item.type === 'section').at(-1).label, '这个平台自己的');
+
+    const saved = await call(port, '/api/platforms/demo/behavior', {
+      method: 'PUT',
+      body: { values: { 'platform.replyStyle': '详细' } },
+    });
+    assert.equal(saved.status, 200, `保存自定义字段：${saved.text}`);
+    assert.equal(saved.json.values['platform.replyStyle'], '详细');
+    const yml = fs.readFileSync(platformFile, 'utf8');
+    assert.match(yml, /behaviorFields:\n/, '声明原样保留');
+    assert.match(yml, /behavior:\n(?:.*\n)*? +platform:\n +replyStyle: "详细"/, '值写进 behavior.platform');
+
+    // 声明之外的名字与不合法的取值都当场拒绝。
+    const badName = await call(port, '/api/platforms/demo/behavior', {
+      method: 'PUT',
+      body: { values: { 'platform.nope': 1 } },
+    });
+    assert.equal(badName.status, 400);
+    assert.match(badName.json.error, /不支持的行为字段「platform\.nope」/);
+    const badValue = await call(port, '/api/platforms/demo/behavior', {
+      method: 'PUT',
+      body: { values: { 'platform.replyStyle': '随便' } },
+    });
+    assert.equal(badValue.status, 400);
+    assert.match(badValue.json.error, /只能是 简洁 \/ 详细/);
+  } finally {
+    server.close();
+  }
+});

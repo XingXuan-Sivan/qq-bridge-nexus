@@ -1180,12 +1180,14 @@ export async function startConsoleFixture({ port = 0, original = false, htmlPath
           // 触发面存在 scheduling 段：行为面板把它和话术挂在同一张表单上。
           const scheduling = state.platformScheduling?.[platformId];
           const gates = { capabilities: ['quote', 'sticker', 'at', 'forward', 'send'], events: ['poke', 'memberJoin'] };
+          // 夹具没有平台自定义字段（真档案里由 platform.yml 的 behaviorFields 声明）。
+          const fields = [];
           return json({
             ok: true,
-            values: behaviorToFlat(entry.behavior),
+            values: behaviorToFlat(entry.behavior, { fields }),
             prompt: String(entry.behavior.prompt ?? ''),
             factory: String(entry.factoryPrompt ?? entry.behavior.prompt ?? ''),
-            spec: behaviorFieldSpecs(),
+            spec: behaviorFieldSpecs({ fields, gates }),
             trigger: scheduling ? {
               preset: scheduling.preset,
               values: behaviorSchedulingValues(scheduling.config, gates),

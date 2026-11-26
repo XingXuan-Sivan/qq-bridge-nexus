@@ -89,9 +89,9 @@ node scripts/test-behavior.mjs
   3. 删除 `behavior.wake` 组（`DEFAULT_BEHAVIOR`、`FIELD_TYPES`、`FIELD_LABELS`、`BEHAVIOR_GROUPS`）与 `platform.yml` 的 `behavior.wake`，`behavior.mjs` 从 5 组降到 4 组。
   4. `qq_set_wake_config` 降级为「睡眠租约」：只收 `sleepMinMs/sleepMaxMs/infinite`，不再改写触发器；`/api/socialV2/wake-config` 同步；`wakeOverrideFromTriggersV2` 删除；`wakeSafetyFor` 改判 `trigger.events` 是否至少有一项可触发。
   5. `wakeLine()` 的「当前唤醒条件」块改读 `trigger.events` + `wakeConfig.sleepUntil`；提示词不再暴露触发器可调。
-  6. `sleepTimer` 由 `scheduler.suspend()`/`resume()` 接管，`setupSleepTimerV2` 与 `sleepTimer` 字段删除。
+  6. `sleepTimer` 交给 `wakeScheduler.sleep(key, { untilAt })`：睡眠成为状态机里的一枪（`suspended` + `sleepUntil`，分片复查），`setupSleepTimerV2` 只负责读 `wakeConfig.sleepUntil` 并转交，`sleepTimer` 字段删除。
   7. 退出条件：`rg 'behavior\.wake|wakeOverrideFromTriggers|sleepTimer|pendingWake'` 在 `src profiles scripts` 里为 0（测试构造的历史 state 除外）；`test-audit` 全绿；`test-scheduling-config` 覆盖 `trigger.events.*` 与 `wake.*` 的严格校验。
-- [x] `behavior.wake.*` 并入 `scheduling.trigger.events`、`wakeConfig` 收缩为睡眠租约。剩余 `sleepTimer` 字段并入 B3。
+- [x] `behavior.wake.*` 并入 `scheduling.trigger.events`、`wakeConfig` 收缩为睡眠租约、`sleepTimer` 交给调度器（2026-11-26 完成，见第 6 条）。
 
 **退出条件**
 - [ ] `replay-scheduling --strict` 在 24h 真实台账上零未闭合。

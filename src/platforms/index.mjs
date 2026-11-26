@@ -261,6 +261,13 @@ const SCHEDULING_READ_CACHE = new Map();
  *
  * 解析失败沿用上一份有效值；从未成功过则退回内核默认（`social-v2`）。
  */
+/** 平台声明的能力位：没写就不限制，写了就按写的来。 */
+export function capabilityAllows(capabilities, name) {
+  const list = Array.isArray(capabilities) ? capabilities : [];
+  if (!list.length) return true;
+  return list.includes(String(name));
+}
+
 export function readPlatformScheduling({ root, id } = {}) {
   const platformId = String(id ?? '').trim();
   // 缓存与「上一份有效值」都按 目录+平台 记：同一个 id 在不同 profiles 下是两份档案。

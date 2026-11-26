@@ -440,6 +440,7 @@ export function createScheduler(deps) {
       observeUntil: st.observeUntil ?? 0,
       holdUntil: st.holdUntil ?? 0,
       deferred: Boolean(st.deferred),
+      steered: Math.max(0, Math.trunc(Number(st.steerCount) || 0)),
       pending: st.pending,
       steerCount: st.steerCount,
       statePath: st.statePath.slice()

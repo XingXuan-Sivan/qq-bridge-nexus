@@ -390,7 +390,7 @@ B1 只换配置面，运行时行为保持等值。哪些键已经会被读、�
 | `reaction` | 不回应表情/贴纸 |
 | `send` | **影响默认档位**：未声明 → 默认 `social-v1`（`delivery.mode: forward`，文本即消息）；声明 → 默认 `social-v2`（`delivery.mode: tool`）。见 §6.1 |
 
-实现：`platform.yml` 的 `capabilities` 由 `readPlatformScheduling()` 解析（小写、去重、未知项忽略），并随结果返回；`send` 也可以从 `tools.yml` 的 `risk: send` 推出来，两处任一满足即可。QQ 档案已声明 `[quote, sticker, at, forward, send]`——它的引用/表情能力本来就在适配器里，这里只是把同一事实写进档案，行为不变。
+实现：`platform.yml` 的 `capabilities` 由 `readPlatformScheduling()` 解析（小写、去重、未知项忽略），并随结果返回；`send` 也可以从 `tools.yml` 的 `risk: send` 推出来，两处任一满足即可。QQ 档案已声明 `[quote, sticker, at, forward, send]`——它的引用/表情能力本来就在适配器里，这里只是把同一事实写进档案，行为不变。降级的具体表现：档案没写 `quote` → 引用概率再高也不带引用；没写 `sticker` → 提示词里不请求表情（连表情清单都不注入）。「正在输入」不属于调度面，仍由适配器能力位决定。没声明 `capabilities` 一律视为不限制，老档案照旧。
 
 新平台**最小档案**（可运行）：
 
@@ -420,7 +420,7 @@ conversationTypes: { group: group, private: direct }
 
 ## 7. 提示词契约
 
-调度只通过 4 个变量影响提示词（其余走现有 registry）：
+调度只通过这几个变量影响提示词（其余走现有 registry）：
 
 | 变量 | 含义 | 何时出现 |
 | --- | --- | --- |
@@ -428,6 +428,7 @@ conversationTypes: { group: group, private: direct }
 | `wake.interrupted` | 上一回合被引导/抢占的说明 | steer 后下一回合，或 via=interrupted 时 |
 | `presence.observeMs` | 「听完这一轮的观察窗有多长」（毫秒，B3 已接） | 每次回合 |
 | `act.wait` | 回合内等待动作的调用形态（B3 已接，`inbox_snapshot(op="wait")`） | 每次回合 |
+| `wake.steered` | 这一轮已经被塞进来的消息条数（>0 才说「有人在等」） | steer 过的回合 |
 
 必须登记进 `src/runtime/prompt-texts/registry.mjs` 的 `KNOWN_VARIABLES`；未登记的变量在渲染时报错（现状是静默留空）。
 

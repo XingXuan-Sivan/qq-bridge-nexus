@@ -160,7 +160,7 @@ node scripts/test-presence-window.mjs
 - [x] `steer.mjs` + 状态机接线（`steerDecision`），引擎 11 条、`test-steer.mjs` 7 条通过。
 - [x] 忙判定改 `turns.get(key)` + 90s 幽灵租约。
 - [x] 收尾带 `carried` 立即开下一轮。
-- [ ] `wake.steered` 提示词变量。
+- [x] `wake.steered` 提示词变量（插过话时告诉模型「有人在等」，条数取自 `stateOf(key).steered`）。
 - [ ] 实验钉住「60s 工具执行中 steer 送达」（用真实 DSH 会话跑一次，看下一个 step 是否引用该消息）。
 
 **退出条件**
@@ -223,13 +223,13 @@ node scripts/test-outbound-split.mjs
 - [x] `platform.yml` 支持可选 `capabilities:`；`readPlatformScheduling()` 解析并随结果返回，`send` 也可由 `tools.yml` 的 `risk: send` 推出。
 - [x] `scripts/test-platform-minimal.mjs`（7 条）：最小档案 → `social-v1` + `forward`；声明 send 工具/能力 → `social-v2` + `tool`；只有读工具不误判；显式 preset 优先；写错调度键不崩、带 `problems`。
 - [x] QQ 档案声明 `[quote, sticker, at, forward, send]`。
-- [ ] 「缺 quote 时 quoteProbability 被忽略且不报错」「缺 sticker 时不请求表情」——降级路径已有，但还没有专门的断言。
+- [x] 「缺 quote 时不带引用」「缺 sticker 时不请求表情」：`capabilityAllows()` 三态断言 + 档案声明回归（`test-platform-minimal.mjs` 第 8 条）。
 
 
 **退出条件**
 - [ ] mock 平台零调度配置跑通 smoke；默认 preset 符合 SPEC §6.1（R1 下 mock 无 `send` 工具 → `social-v1`，且 `delivery.mode` 为 `forward`，文本能真的发出去）。
 - [ ] 补一个「声明了 `send` 工具」的 mock 变体，默认落到 `social-v2`。
-- [ ] 缺 `quote` 时 `quoteProbability` 被忽略且不报错；缺 `sticker` 时不请求表情。
+- [x] 缺 `quote` 时 `quoteProbability` 被忽略且不报错；缺 `sticker` 时不请求表情。
 - [ ] 平台档案写 `scheduling.trigger.mode` 之外的调度键被拒。
 - [ ] QQ 平台加 `capabilities: [quote, sticker, typing, at, forward]` 后行为不变（回归）。
 

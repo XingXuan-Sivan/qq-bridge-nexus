@@ -106,6 +106,7 @@ test('busy 里的 direct 走引导，不新开回合；间隔内不重复引导'
   assert.equal(injections.length, 1);
   assert.equal(opens.length, 1);
   assert.ok(events.some((e) => e.kind === 'steer'));
+  assert.equal(scheduler.stateOf(key).steered, 1, '插过话要让提示词知道有人在等');
 
   scheduler.inbound(key, { tier: 'direct', reason: 'quote' });
   assert.equal(injections.length, 1, '800ms 内不重复引导');

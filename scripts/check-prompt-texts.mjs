@@ -77,7 +77,8 @@ const SAMPLE_VARS = {
   'tool.admin_prompt': 'admin（op=get_prompt）',
   'wake.reason': 'atMention',
   'wake.batch': 3,
-  'wake.directed': true
+  'wake.directed': true,
+  'wake.steered': 2
 };
 
 // 白名单与实际取值必须一一对应：多出来的变量说明模板没用到却还留着，少了的会在渲染时抛。

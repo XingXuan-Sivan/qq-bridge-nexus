@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
-import { readPlatformScheduling } from '../src/platforms/index.mjs';
+import { capabilityAllows, readPlatformScheduling } from '../src/platforms/index.mjs';
 
 function makeRoot(files = {}) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'qq-platform-minimal-'));
@@ -78,12 +78,29 @@ test('调度键写错：不崩，退回上一份有效值并把原因带出来',
   assert.match(problems[0], /不支持字段/);
 });
 
-test('两档预设都不带半句合并：模型换行分条就是最终分条', () => {
-  for (const preset of ['social-v1', 'social-v2']) {
+test('两档预设都不带半句合并：模型换行分条就是最终分条', () => {  for (const preset of ['social-v1', 'social-v2']) {
     const root = makeRoot({
       platform: ['id: mock', 'account: ""', 'conversationTypes:', '  group: group', 'scheduling:', `  preset: ${preset}`, ''].join('\n'),
     });
     const { config } = readPlatformScheduling({ root, id: 'mock' });
     assert.equal(config.delivery.mergeHalves, false, `${preset} 的 mergeHalves 应为 false`);
   }
+});
+test('能力位声明决定要不要带引用、要不要请求表情', () => {
+  // 没声明能力位：老档案照旧放行，什么都不少。
+  assert.equal(capabilityAllows([], 'quote'), true);
+  assert.equal(capabilityAllows(undefined, 'sticker'), true);
+  // 声明了就按声明走：只说能发文字的平台，不带引用也不请求表情。
+  assert.equal(capabilityAllows(['send'], 'quote'), false);
+  assert.equal(capabilityAllows(['send'], 'sticker'), false);
+  assert.equal(capabilityAllows(['send', 'quote'], 'quote'), true);
+  assert.equal(capabilityAllows(['send', 'quote'], 'sticker'), false);
+
+  const root = makeRoot({
+    platform: ['id: mock', 'account: ""', 'capabilities: [send, quote]', 'conversationTypes:', '  group: group', ''].join('\n'),
+  });
+  const { capabilities } = readPlatformScheduling({ root, id: 'mock' });
+  assert.deepEqual(capabilities, ['send', 'quote']);
+  assert.equal(capabilityAllows(capabilities, 'quote'), true);
+  assert.equal(capabilityAllows(capabilities, 'sticker'), false);
 });

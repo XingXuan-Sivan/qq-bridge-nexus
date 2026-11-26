@@ -38,6 +38,7 @@ export const KNOWN_VARIABLES = Object.freeze([
   'wake.reason',
   'wake.batch',
   'wake.directed',
+  'wake.steered',
 ]);
 
 /** {{ name }}：名字小写字母开头，可带点号分层。允许花括号内外留空格。 */

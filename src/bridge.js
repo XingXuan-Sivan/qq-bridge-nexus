@@ -125,7 +125,7 @@ import { textifyTransformer } from './media/transformers/textify.mjs';
 import { findRegistryPlatform, platformRegistrySnapshot, vetPlatformConfig } from './platforms/registry.mjs';
 // 平台清单与提示词变量都来自平台目录（C2b）：profiles/platforms/<id>/platform.yml 是唯一源，
 // src/ 里不再有内置平台清单，插件只能经 adapters:provide 注册一份「描述」。
-import { behaviorFieldSpecs, listAgentPlatformDirs, listPlatforms, readPlatformBehavior, readPlatformConversationTypes, readPlatformScheduling, readPlatformSegments, readPlatformTools, readAgentPlatformTools, restorePlatformBehavior, writePlatformBehavior } from './platforms/index.mjs';
+import { behaviorFieldSpecs, capabilityAllows, listAgentPlatformDirs, listPlatforms, readPlatformBehavior, readPlatformConversationTypes, readPlatformScheduling, readPlatformSegments, readPlatformTools, readAgentPlatformTools, restorePlatformBehavior, writePlatformBehavior } from './platforms/index.mjs';
 import { createAdapterRegistry } from './platforms/adapter-registry.mjs';
 import {
   INHERIT_PERMISSION,
@@ -4928,6 +4928,7 @@ let mediaSweepTimer = null;
   function stickerBlockTextV2(key) {
     const sticker = behaviorOf(key).sticker;
     const list = sticker.enabled && sticker.includeInPrompt && sticker.injectList !== false
+      && platformCapabilityV2('sticker')
       ? buildStickerContext(stickerEntries, { max: sticker.promptMaxStickers })
       : '';
     return list ? `${buildStickerStrategyHint()}\n${list}` : '';
@@ -9235,6 +9236,7 @@ let mediaSweepTimer = null;
               enabled: stickerPolicy.enabled,
               total: stickerEntries.length,
               context: stickerPolicy.includeInPrompt && stickerPolicy.injectList !== false
+                && platformCapabilityV2('sticker')
                 ? buildStickerContext(stickerEntries, { max: stickerPolicy.promptMaxStickers })
                 : '',
               strategy: stickerPolicy.includeInPrompt ? buildStickerStrategyHint() : ''
@@ -9704,7 +9706,8 @@ let mediaSweepTimer = null;
             return;
           }
           // 引用开关：概率为 0 就完全不带引用（@ 不受影响 —— 那是点名，不是引用）。
-          const allowQuote = Number(schedulingPolicyV2().delivery.quoteProbability) > 0;
+          // 引用是平台能力：概率设了也要平台支持才带。
+    const allowQuote = Number(schedulingPolicyV2().delivery.quoteProbability) > 0 && platformCapabilityV2('quote');
           const droppedQuote = hasReplyTo && !allowQuote;
           if (droppedQuote) noteOutboundQuote(key, 'dropped');
           let mediaType = null;
@@ -13361,6 +13364,12 @@ let mediaSweepTimer = null;
   function triggerEventsV2() { return schedulingPolicyV2().trigger.events; }
   function wakeLeaseV2() { return schedulingPolicyV2().wake; }
 
+  // 平台没声明的能力就当没有：老平台档案没写 capabilities，一律放行。
+  function platformCapabilityV2(name) {
+    const { capabilities } = readPlatformScheduling({ root: PLATFORMS_ROOT, id: activeUserPlatform() });
+    return capabilityAllows(capabilities, name);
+  }
+
   // 会话调度：一个会话一个状态、一个到期时间（SPEC §2）。动作仍然在桥接侧执行，
   // 这里只决定「什么时候该发生什么」，五只旧定时器由此退役。
   const wakeScheduler = createWakeScheduler({
@@ -15886,6 +15895,8 @@ let mediaSweepTimer = null;
       'wake.reason': data.reason,
       'wake.batch': data.batch,
       'wake.directed': data.directed,
+      // 这一轮已经被塞进来的消息条数：告诉模型「有人在等」，别当没人。
+      'wake.steered': String(Math.max(0, Math.trunc(Number(wakeScheduler.stateOf(key).steered) || 0))),
     };
   }
 

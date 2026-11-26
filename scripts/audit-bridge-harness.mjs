@@ -91,7 +91,7 @@ import { loadSessionState, saveSessionState } from '../src/session/store.mjs';
 import { applyPatch, createProfile, createSessionDirectoryWriter, loadSessionDirectory, normalizeProfile } from '../src/session/directory.mjs';
 import { createAccessConfig, normalizeAccessConfig, normalizeAccessEntries, resolveAccess, resolveAccessSummary } from '../src/session/access.mjs';
 import { bumpGeneration, canEverRun, canStartUnprompted, checkSend, classifyDirect, currentGrant, describeGrant, isOwnerKey, markTurnOpen, matchKeywordTrigger, openTurn, releaseTurn, resetAdmission, setOwnerKey } from '../src/session/admission.mjs';
-import { behaviorFieldSpecs, listAgentPlatformDirs, listPlatforms, loadPlatform, readPlatformBehavior, readPlatformConversationTypes, readPlatformScheduling, readPlatformSegments, readPlatformTools, readAgentPlatformTools, restorePlatformBehavior, writePlatformBehavior, PLATFORM_TOOL_RISKS } from '../src/platforms/index.mjs';
+import { behaviorFieldSpecs, capabilityAllows, listAgentPlatformDirs, listPlatforms, loadPlatform, readPlatformBehavior, readPlatformConversationTypes, readPlatformScheduling, readPlatformSegments, readPlatformTools, readAgentPlatformTools, restorePlatformBehavior, writePlatformBehavior, PLATFORM_TOOL_RISKS } from '../src/platforms/index.mjs';
 // 调度配置的默认预设与翻译函数：夹具里平台档案缺省，直接用内核默认。
 import { toEnginePolicy } from '../src/scheduling/config.mjs';
 // 会话工具卡（S6）：/profile 的 tools 字段由它算，夹具剥 import 后要按同名补回。
@@ -565,7 +565,7 @@ export async function bridgeHarness({ config = {}, savedState, files = {}, globa
     BEHAVIOR_PROMPT_KEY, DEFAULT_BEHAVIOR, mergeBehavior, normalizeBehavior, normalizeBehaviorOverride,
     behaviorFieldSpecs, readPlatformBehavior, writePlatformBehavior, restorePlatformBehavior, readPlatformSegments,
     // 平台调度档案：夹具的临时 profiles 里是真实 platform.yml（含 tools.yml），R1 派生与严格校验都走真实现。
-    toEnginePolicy, readPlatformScheduling,
+    toEnginePolicy, readPlatformScheduling, capabilityAllows,
     // 节奏闸门（S-节奏）：七条判定与记账，纯函数。
     noteSpoken, paceVerdict, resetPace, isDirectReason,
     AGENT_PLATFORMS_ROOT: path.join(temp, 'profiles', 'agent-platforms'),

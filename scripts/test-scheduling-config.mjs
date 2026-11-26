@@ -50,7 +50,7 @@ test('两档预设的关键差异落在引擎策略上', () => {
   assert.equal(v1.trigger.mode, 'everyMessage');
   assert.equal(v2.trigger.mode, 'mention+batch');
   assert.deepEqual(v1.presence.holdMs, { min: 0, max: 0 });
-  assert.deepEqual(v2.presence.holdMs, { min: 120000, max: 300000 });
+  assert.deepEqual(v2.presence.holdMs, { min: 0, max: 0 });
   assert.equal(v1.delivery.mode, 'forward');
   assert.equal(v2.delivery.mode, 'tool');
   assert.equal(v1.delivery.quoteProbability, 0);

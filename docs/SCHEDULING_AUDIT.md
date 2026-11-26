@@ -185,7 +185,7 @@ IDLE ──触发──▶ BATCHING ──合批到点──▶ QUEUED ──预
 | `trigger.mode` | `everyMessage` | `mention+batch` |
 | `trigger.ambientProbability` | 0.1 | 1 |
 | `batch.quietMs / maxWaitMs` | 0 / 15000 | 4000 / 8000 |
-| `presence.holdMs` | 0（不保持） | 120–300s |
+| `presence.holdMs` | 0（不保持） | 0（静默保持期默认关） |
 | `observe` | 关 | `waitMs` 45s + `observeMs` 300s |
 | `budget.wakesPerHour` | 0（不限） | `{idle:4,warm:8,hot:12}` |
 | `spin` | 6min 冷场 / 25% / 退场 15–30min | 30min 静默 / 20% / 45–90min |

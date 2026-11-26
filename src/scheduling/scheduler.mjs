@@ -232,18 +232,34 @@ export function createScheduler(deps) {
         return st.state;
       }
       case 'observing': {
-        const ob = policy.observe ?? {};
-        const waitMs = Math.max(0, Number(ob.waitMs) || 0);
-        const hardCapMs = Math.max(0, Number(ob.hardCapMs) || 0);
-        const capFrom = Number(st.observeStart) || now();
+        // 观察窗只为「回合还开着」服务：新消息塞进当前回合，窗口按 waitMs 顺延、封顶 observeMs；
+        // 注入失败说明回合已结束，按普通入站重新排一枪。
+        const pres = policy.presence ?? {};
+        const waitMs = Math.max(0, Number(pres.waitMs) || 0);
+        const hardCapMs = Math.max(0, Number(pres.observeMs) || 0);
+        const capFrom = Number.isFinite(Number(st.observeStart)) ? Number(st.observeStart) : now();
         const next = hardCapMs
           ? Math.min(now() + waitMs, capFrom + hardCapMs)
           : now() + waitMs;
         st.observeUntil = Math.max(st.observeUntil, next);
         const ok = inject(key, { reason: event.reason, tier, observe: true });
-        st.pending += ok ? 0 : 1;
-        note(key, { kind: 'inject', reason: event.reason, ok, until: st.observeUntil, statePath: st.statePath });
-        arm(st);
+        if (ok) {
+          note(key, { kind: 'inject', reason: event.reason, ok, until: st.observeUntil, statePath: st.statePath });
+          arm(st);
+          return st.state;
+        }
+        const delay = windowDelay(policy, tier, event);
+        st.reason = event.reason ?? st.reason;
+        st.tier = tier;
+        st.priority = priority;
+        st.deferred = null;
+        if (delay <= 0) {
+          enter(st, 'opening', { windowUntil: now() });
+          fireOpening(st);
+        } else {
+          enter(st, 'delaying', { windowUntil: now() + delay });
+          note(key, { kind: 'plan', reason: st.reason, tier, dueAt: st.windowUntil, afterObserve: true, statePath: st.statePath });
+        }
         return st.state;
       }
       case 'held': {

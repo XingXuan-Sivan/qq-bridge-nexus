@@ -31,15 +31,14 @@ function makeClock() {
   };
 }
 
-function harness(overrides = {}) {
+function harness(overrides = {}, { injectOk = true } = {}) {
   const clock = makeClock();
   const events = [];
   const opens = [];
   const injections = [];
   const policy = {
     batching: { direct: { quietMs: 0, maxWaitMs: 0 }, ambient: { quietMs: 4000, maxWaitMs: 8000 } },
-    presence: { holdMs: { min: 120000, max: 300000 }, observeMs: 45000 },
-    observe: { waitMs: 30000, hardCapMs: 300000 },
+    presence: { holdMs: { min: 120000, max: 300000 }, waitMs: 30000, observeMs: 45000 },
     steer: { gapMs: 800, maxPerTurn: 3 },
     ...overrides
   };
@@ -54,7 +53,7 @@ function harness(overrides = {}) {
     },
     inject: (key, msg) => {
       injections.push({ key, ...msg });
-      return true;
+      return injectOk;
     },
     takeBudget: () => ({ ok: true }),
     setTimeout: clock.setTimeout,
@@ -144,6 +143,50 @@ test('发言后进 observing，注入会延长观察，到期转 held 再转 sus
   assert.equal(scheduler.stateOf(key).state, 'suspended');
   assert.ok(events.some((e) => e.kind === 'hold'));
   assert.ok(events.some((e) => e.kind === 'hold_end'));
+});
+
+test('观察窗内回合已结束：direct 立刻开新回合，不把消息留在窗里', () => {
+  const { scheduler, clock, opens, injections } = harness({}, { injectOk: false });
+  const key = 'qq:group:8';
+  scheduler.inbound(key, { tier: 'direct', reason: 'private' });
+  scheduler.spoke(key);
+  assert.equal(scheduler.stateOf(key).state, 'observing');
+
+  scheduler.inbound(key, { tier: 'direct', reason: 'atMention' });
+  assert.equal(injections.length, 1, '先尝试注入');
+  assert.equal(scheduler.stateOf(key).state, 'busy');
+  assert.equal(opens.length, 2, '注入失败要重新开一枪');
+  clock.advance(10);
+});
+
+test('观察窗内回合已结束：ambient 按合批窗口排下一次，不吞到退场之后', () => {
+  const { scheduler, clock, opens } = harness({}, { injectOk: false });
+  const key = 'qq:group:9';
+  scheduler.inbound(key, { tier: 'direct', reason: 'private' });
+  scheduler.spoke(key);
+
+  scheduler.inbound(key, { tier: 'ambient', reason: 'backlog', at: clock.now() });
+  assert.equal(scheduler.stateOf(key).state, 'delaying');
+  clock.advance(3999);
+  assert.equal(opens.length, 1);
+  clock.advance(2);
+  assert.equal(opens.length, 2);
+  assert.equal(opens[1].reason, 'backlog');
+});
+
+test('观察窗顺延有上限：延到 observeMs 封顶，不会无限续期', () => {
+  const { scheduler, clock, events } = harness({ presence: { holdMs: { min: 0, max: 0 }, waitMs: 30000, observeMs: 45000 } });
+  const key = 'qq:group:10';
+  scheduler.inbound(key, { tier: 'direct', reason: 'private' });
+  scheduler.spoke(key);
+
+  clock.advance(20000);
+  scheduler.inbound(key, { tier: 'ambient', reason: 'backlog' });
+  assert.ok(events.some((e) => e.kind === 'inject' && e.ok));
+
+  // 期望延到 45000 封顶，而不是 20000+30000=50000。
+  clock.advance(25001);
+  assert.equal(scheduler.stateOf(key).state, 'suspended');
 });
 
 test('held 里的 direct 立刻开新回合，ambient 只记待办', () => {

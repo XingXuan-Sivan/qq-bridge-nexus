@@ -308,7 +308,7 @@ node scripts/test-commands.mjs
 
 ## 4. 已确认决策（原未决问题）
 1. **引导策略**：采用 steer——在任务执行途中插入消息作为引导（`next-step`），不强行 cancel；`interrupt.mode: preempt` 仅作可选升级。
-2. **social-v2 在场时长**：`presence.holdMs` = 120–300s（发言后在场 2–5 分钟）。
+2. **social-v2 在场时长**：`presence.holdMs` 默认 `{0,0}`。v2 的循环是「发言 → 回合内等 → 潜水带触发条件」，没有「静默保持 2–5 分钟」这一段；保持期作为可选机制保留，别的平台想要更黏人可以打开。
 3. **回合上限**：`turn.maxMs` = 600s（对齐 v2：单次 wait 300s、最多两次）。steer 之后的「有无被接住」用 `steer.graceMs` 判断，不额外占回合时间。
 4. **预设只留两档**：`social-v1` / `social-v2`（默认 `social-v2`），对应 bridge 两代；不再保留 nexus-like / astrbot-like 命名。
 5. **默认档位规则（已确认 §6.1 的 R1）**：无 `send` 能力 → `social-v1`（`delivery.mode: forward`）；有 `send` 能力 → `social-v2`（`delivery.mode: tool`）。平台档案显式写 `preset` 时以显式值为准。

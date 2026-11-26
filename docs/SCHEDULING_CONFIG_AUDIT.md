@@ -43,7 +43,7 @@
 | 睡眠租约 | `wake.sleepMs` | 300000–7200000 | 300000–7200000 |
 | 睡眠租约 | `wake.noActionLimit` | 3 | 3 |
 | 合批 | `batch.quietMs` / `batch.maxWaitMs` | 0 / 15000 | 4000 / 8000 |
-| 在场 | `presence.holdMs` | `{0,0}` | `{120000,300000}` |
+| 在场 | `presence.holdMs` | `{0,0}` | `{0,0}`（静默保持期默认关，机制保留） |
 | 在场 | `presence.waitMs` | 0 | 45000 |
 | 在场 | `presence.observeMs` | 0 | 300000 |
 | 预算 | `budget.wakesPerHour.{idle,warm,hot}` | 0/0/0 | 4/8/12 |

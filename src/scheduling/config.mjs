@@ -108,7 +108,8 @@ export const SCHEDULING_PRESET_VALUES = Object.freeze({
     },
     wake: { infinite: true, sleepMs: { min: 300000, max: 7200000 }, noActionLimit: 3 },
     batch: { quietMs: 4000, maxWaitMs: 8000 },
-    presence: { holdMs: { min: 120000, max: 300000 }, waitMs: 45000, observeMs: 300000 },
+    // 说完话只留观察窗：窗内还在场，窗过了就退场，普通消息照常按触发面叫醒。
+    presence: { holdMs: { min: 0, max: 0 }, waitMs: 45000, observeMs: 300000 },
     budget: { wakesPerHour: { idle: 4, warm: 8, hot: 12 } },
     spin: { afterMs: 1800000, probability: 0.2, cooldownMs: 5400000 },
     pacing: { skipProbability: 0, cooldownMs: 0 },

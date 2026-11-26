@@ -153,9 +153,9 @@ budget.take(conversation, now) -> {ok, bucket, remaining, refillAt}
 presence.plan(state, behavior) -> {holdMs, waitMs, observeMs}
 ```
 
-- `holdMs`：发言后保持「在场」的时长（v2 的直觉：说完先别走）。
-- `waitMs`：保持期间单次注入后额外延长的时间。
-- `observeMs`：发言后必须留在回合内的最短观察时间（v2 的 `preSleepWaitMs` 的等价物，但**不阻塞**——它只是「不主动离开」的下限）。
+- `holdMs`：发言后「不出声也还在场」的时长，默认 `{0,0}`（关）。开着时保持期内只有 direct 事件会立刻开新回合，其余消息排到窗口结束。
+- `waitMs`：观察窗内每注入一条新消息，窗口往后顺延的时间（受 `observeMs` 封顶）。
+- `observeMs`：发言后观察窗的总上限（v2 的 `preSleepWaitMs` 的等价物，但**不阻塞**——它只是「不主动离开」的上限）。
 - 三者都由 `pacing.*` 的 ms 值给出，`min/max` 随机取一次（沿用 `presenceWindowMs` 的形状，语义扩展为对所有 reason 生效，不再只对 `backlog`）。
 
 **在场靠两件东西兑现**：注入通道（`injectMidTurnV2`）把新消息塞进在途回合；`inbox_snapshot(op="wait")` 让模型自己决定「再听一会儿」。后者是有上限的阻塞等待（默认上限 `presence.waitMs.max`，夹在 1s–600s），到点返回空、有新事件立刻返回，因此不会把回合永久占住，也不会让模型空转。
@@ -265,7 +265,7 @@ scheduling:
     quietMs: 4000          # 群里安静多久再开口
     maxWaitMs: 8000        # 最长攒多久（距第一条）
   presence:
-    holdMs: {min: 120000, max: 300000}  # 发言后保持在场（区间内随机取一次）
+    holdMs: {min: 0, max: 0}  # 发言后静默在场的时长；social-v2 关，需要更黏人的平台再开
     waitMs: 45000             # 期间每注入一条，观察窗延长多久
     observeMs: 300000         # 发言后必须留在回合内的下限（v2 preSleepWait 的不阻塞版）
   budget:
@@ -306,7 +306,7 @@ scheduling:
 | `trigger.events.nameMention/question/poke` | 关 | 开 |
 | `wake.infinite` / `wake.sleepMs` / `wake.noActionLimit` | true / 300000–7200000 / 3 | 同左 |
 | `batch.quietMs` / `maxWaitMs` | 0 / 15000（活跃期 10–30s 检查间隔取中位） | 4000 / 8000（v2 `batchWindowMs` 8000） |
-| `presence.holdMs` | 0 / 0（不保持回合） | 120000–300000 |
+| `presence.holdMs` | 0 / 0（不保持回合） | 0 / 0（v2 没有静默保持期；机制留给别的平台开） |
 | `presence.waitMs` | 0 | 45000 |
 | `presence.observeMs` | 0 | 300000（v2 `preSleepWaitMs`，改注入不阻塞） |
 | `budget.wakesPerHour` | 0/0/0（不限） | 4 / 8 / 12 |
@@ -487,7 +487,7 @@ conversationTypes: { group: group, private: direct }
 
 ---
 
-**已确认**：M6 采用 steer 引导（不强行打断）；`social-v2` `presence.holdMs` = 120–300s；`turn.maxMs` 对齐 v2 取 600s；预设只要两档 `social-v1` / `social-v2`（默认 `social-v2`），不再保留 nexus-like/astrbot-like 命名；默认档位按 R1 能力派生（无 `send` → `social-v1`，有 `send` → `social-v2`），并在能力表新增 `send` 位。
+**已确认**：M6 采用 steer 引导（不强行打断）；`social-v2` `presence.holdMs` 默认 `{0,0}`（静默保持期是可选机制，v2 行为里没有）；`turn.maxMs` 对齐 v2 取 600s；预设只要两档 `social-v1` / `social-v2`（默认 `social-v2`），不再保留 nexus-like/astrbot-like 命名；默认档位按 R1 能力派生（无 `send` → `social-v1`，有 `send` → `social-v2`），并在能力表新增 `send` 位。
 
 **待确认**：无。下一步只在用户点头后开 B1。
 

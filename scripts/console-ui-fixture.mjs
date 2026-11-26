@@ -772,7 +772,7 @@ export function makeFixtureState() {
     // 会话级选择：预设轴缺省 injected（挂桥接预设），显式的另见 FIXTURE_SESSION_PRESET。
     sessionPresetModes: {},
     // 会话级行为覆盖：空 = 跟随平台默认；有对象就是这一条的覆盖（与档案里 behavior 同形）。
-    sessionBehaviors: { 'qq:group:123456789': { wake: { at: false } } },
+    sessionBehaviors: { 'qq:group:123456789': { delivery: { merge: false } } },
     sessionPermissions: { 'qq:group:123456789': 'workspace-write' },
     sessionForeign: {},
     // 用户实例（一条 `platforms.users` 条目 = 一个实例）。qq 是默认且在用；wx 是插件注册的
@@ -1361,7 +1361,7 @@ export async function startConsoleFixture({ port = 0, original = false, htmlPath
             },
             persona: { mode: 'inherit' },
             prompt: { maxChars: 2000, text: '', updatedAt: 0 },
-            wake: { triggers: { atMention: true } },
+            triggerEvents: { atMention: true, quote: true, nameMention: true, question: true, poke: true, keywords: ['机器人', '小助手'], backlog: true, silenceEnded: true },
             permission: fixturePermissionState(state, key),
             // 会话跑在哪个目录：钉住的工作区 + 真正生效的那一条。
             workspace: fixtureWorkspaceOf(state, key),
@@ -1874,7 +1874,7 @@ export async function startConsoleFixture({ port = 0, original = false, htmlPath
           case '/api/socialV2/tool-log': return json({ ok: true, entries: state.toolLog });
           case '/api/socialV2/feedback': return json({ ok: true, entries: state.feedback });
           case '/api/socialV2/memory': return json({ ok: true, raw: { activeTopics: [{ text: '周末的阅读计划', pendingQuestion: '有没有推荐的书？' }], pendingThoughts: [{ text: '分享一张风景照片', motivation: '轻松交流' }], memberImpressions: { 演示群友: { traits: ['友善', '喜欢技术'], interactionCount: 6 } } } });
-          case '/api/socialV2/state': return json({ ok: true, key: url.searchParams.get('key'), wakeConfig: { mode: 'diving', infinite: false, sleepUntil: '2026-09-20T09:00:00.000Z', triggers: { atMention: true, keywords: ['小鲸鱼'] }, wakeCount: 4 }, wakeSafety: { guaranteed: true }, unreadCount: 2, lastWakeReason: 'atMention' });
+          case '/api/socialV2/state': return json({ ok: true, key: url.searchParams.get('key'), wakeConfig: { mode: 'diving', infinite: false, sleepUntil: '2026-09-20T09:00:00.000Z', wakeCount: 4 }, wakeSafety: { guaranteed: true }, unreadCount: 2, lastWakeReason: 'atMention' });
           case '/api/socialV2/states': return json({ ok: true, conversations: state.sessions.map(x => ({ key: x.key, phase: 'diving', unreadCount: 2 })) });
           case '/api/socialV2/initial-prompt': {
             const key = url.searchParams.get('key') || '';

@@ -74,9 +74,11 @@ test('a platform that only declares conversationTypes still renders a clean wake
 
     // 3. 缺档案时行为退回内核默认，不能读到上一份有效值。
     const behavior = h.behaviorOf(KEY);
-    assert.equal(behavior.wake.poke, false, 'poke 应退回默认 false');
-    assert.equal(behavior.wake.name, false, 'name 应退回默认 false');
-    assert.equal(behavior.wake.probability, 0, 'probability 应退回默认 0');
+    const triggers = h.triggerEventsOf(KEY);
+    // 空平台没声明 send 工具 → 内核按 R1 派生 social-v1：每条消息都算叫到、不掷骰子、拍一拍不叫。
+    assert.equal(triggers.anyMessage, true, '没有 send 能力时退到一代语义：文本直发、每条都算');
+    assert.equal(triggers.poke, false, '一代没有拍一拍触发面');
+    assert.equal(triggers.probability, 0.1, '一代按 10% 的普通消息进活跃');
     assert.equal(behavior.prompt, '', 'prompt 应退回空串');
     // behaviorOf 的值来自 VM，跨 realm 的普通对象不能直接 deepStrictEqual，先 JSON 归一化。
     assert.deepEqual(

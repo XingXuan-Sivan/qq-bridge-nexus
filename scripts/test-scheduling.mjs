@@ -176,32 +176,17 @@ await test('策略：clock 与 ambient 共用同一套合批窗口', () => {
 // ── 5. 桥接侧接线 ──────────────────────────────────────────────────────────
 // 触发面现在只由平台行为段的 wake 组决定（四组字段 + prompt），会话级 wakeConfig 与行为档案层
 // 都已删除；合批/预算/积压这些「调度策略」参数仍来自 cfg.socialV2.wake（不进行为 schema）。
+// 触发面在平台调度的 trigger.events；合批窗口也从调度配置来。问「什么能叫起回合」
+// 只看 trigger，问「多久动一次」只看 batch，两者都不再经过行为档案。
 const QUIET = {
-  wake: {
-    at: true,
-    name: false,
-    question: false,
-    poke: false,
-    probability: 0,
-    keyword: [],
-    speakerIds: [],
-    anyMessage: false,
-    backlog: true,
-    idle: false,
-    silenceEnded: false,
-  },
-};
-const QUIET_CONFIG = {
-  socialV2: {
-    wake: {
-      adaptiveDebounce: false,
-      ambientMaxWaitMs: 1000,
-      backlogEnabled: true,
-      backlogWakeAfter: 3,
-      backlogQuietMs: 0,
+  trigger: {
+    events: {
+      atMention: true, keywords: [], backlog: true,
     },
   },
+  batch: { quietMs: 1000, maxWaitMs: 1000 },
 };
+
 const groupEvent = (messageId, text) => ({
   self_id: 999, user_id: 123, group_id: 456, message_id: messageId,
   message: [{ type: 'text', data: { text } }], raw_message: text,
@@ -209,7 +194,7 @@ const groupEvent = (messageId, text) => ({
 });
 
 await test('接线：无人点名的消息不立刻唤醒，积压到阈值才排一次', async () => {
-  const h = await bridgeHarness({ behavior: QUIET, config: QUIET_CONFIG });
+  const h = await bridgeHarness({ scheduling: QUIET });
   try {
     h.setMode('reserved2');
     const key = 'qq:group:456';
@@ -228,7 +213,7 @@ await test('接线：无人点名的消息不立刻唤醒，积压到阈值才�
 });
 
 await test('接线：被人直接找上门不攒批；这一轮在跑就等下一轮', async () => {
-  const h = await bridgeHarness({ behavior: QUIET, config: QUIET_CONFIG });
+  const h = await bridgeHarness({ scheduling: QUIET });
   try {
     h.setMode('reserved2');
     const st = h.getSocialV2State('qq:group:456');
@@ -251,7 +236,7 @@ await test('接线：被人直接找上门不攒批；这一轮在跑就等下�
 });
 
 await test('接线：回合在跑时有人找它，消息直接注进这一轮，不必等回合结束', async () => {
-  const h = await bridgeHarness({ behavior: QUIET, config: QUIET_CONFIG });
+  const h = await bridgeHarness({ scheduling: QUIET });
   try {
     h.setMode('reserved2');
     const st = h.getSocialV2State('qq:group:456');
@@ -278,7 +263,7 @@ await test('接线：回合在跑时有人找它，消息直接注进这一轮�
 });
 
 await test('接线：积压唤醒计数在投递后归零', async () => {
-  const h = await bridgeHarness({ behavior: QUIET, config: QUIET_CONFIG });
+  const h = await bridgeHarness({ scheduling: QUIET });
   try {
     h.setMode('reserved2');
     const st = h.getSocialV2State('qq:group:456');
@@ -296,7 +281,7 @@ await test('接线：积压唤醒计数在投递后归零', async () => {
 });
 
 await test('接线：被挤出缓冲的消息在提示词里交代条数与 seq', async () => {
-  const h = await bridgeHarness({ behavior: QUIET, config: QUIET_CONFIG });
+  const h = await bridgeHarness({ scheduling: QUIET });
   try {
     h.setMode('reserved2');
     const st = h.getSocialV2State('qq:group:456');
@@ -312,7 +297,7 @@ await test('接线：被挤出缓冲的消息在提示词里交代条数与 seq'
 });
 
 await test('接线：挤出缓冲的消息折成摘要进快照，模型至少知道说了什么', async () => {
-  const h = await bridgeHarness({ behavior: QUIET, config: QUIET_CONFIG });
+  const h = await bridgeHarness({ scheduling: QUIET });
   try {
     h.setMode('reserved2');
     const key = 'qq:group:456';
@@ -349,7 +334,7 @@ await test('接线：环境唤醒给最近几条全文，更早的只给一行�
       st.unread.push({ seq: 100 + i, time: Date.now() + i, userId: '9', sender: '群友甲', text: body(i), kind: 'message' });
     }
   };
-  const ambientH = await bridgeHarness({ behavior: QUIET, config: QUIET_CONFIG });
+  const ambientH = await bridgeHarness({ scheduling: QUIET });
   try {
     ambientH.setMode('reserved2');
     const st = ambientH.getSocialV2State('qq:group:456');
@@ -361,7 +346,7 @@ await test('接线：环境唤醒给最近几条全文，更早的只给一行�
     assert.ok(!ambient.includes('标记1尾巴'), '最早那条只该给开头一行');
     assert.ok(ambient.includes('标记8尾巴'), '最后一条必须给全文，否则等于没听见');
   } finally { await ambientH.close(); }
-  const directH = await bridgeHarness({ behavior: QUIET, config: QUIET_CONFIG });
+  const directH = await bridgeHarness({ scheduling: QUIET });
   try {
     directH.setMode('reserved2');
     const st = directH.getSocialV2State('qq:group:456');
@@ -375,7 +360,7 @@ await test('接线：环境唤醒给最近几条全文，更早的只给一行�
 });
 
 await test('接线：被丢掉的唤醒必须在台账里留一行，不能只写日志', async () => {
-  const h = await bridgeHarness({ behavior: QUIET, config: QUIET_CONFIG });
+  const h = await bridgeHarness({ scheduling: QUIET });
   try {
     h.setMode('reserved2');
     h.socialV2.paused = true;
@@ -390,7 +375,7 @@ await test('接线：被丢掉的唤醒必须在台账里留一行，不能只�
     assert.equal(dropped[0].reason, 'atMention', '原因要原样记下来，方便回答「那条 @ 去哪了」');
   } finally { await h.close(); }
 
-  const busyH = await bridgeHarness({ behavior: QUIET, config: QUIET_CONFIG });
+  const busyH = await bridgeHarness({ scheduling: QUIET });
   try {
     busyH.setMode('reserved2');
     busyH.getSocialV2State('qq:group:456');
@@ -404,7 +389,7 @@ await test('接线：被丢掉的唤醒必须在台账里留一行，不能只�
   } finally { await busyH.close(); }
 });
 
-await test('接线：积压唤醒来由写进提示词，并允许不接话', async () => {  const h = await bridgeHarness({ behavior: QUIET, config: QUIET_CONFIG });
+await test('接线：积压唤醒来由写进提示词，并允许不接话', async () => {  const h = await bridgeHarness({ scheduling: QUIET });
   try {
     h.setMode('reserved2');
     const st = h.getSocialV2State('qq:group:456');
@@ -419,7 +404,7 @@ await test('接线：积压唤醒来由写进提示词，并允许不接话', as
 });
 
 await test('接线：合批窗口里升级唤醒原因时按 direct 重算等待', async () => {
-  const h = await bridgeHarness({ behavior: QUIET, config: QUIET_CONFIG });
+  const h = await bridgeHarness({ scheduling: QUIET });
   try {
     h.setMode('reserved2');
     const st = h.getSocialV2State('qq:group:456');
@@ -444,7 +429,7 @@ await test('接线：合批窗口里升级唤醒原因时按 direct 重算等待
 });
 
 await test('接线：唤醒先等在途入站记账，不从一个还在解析引用的消息身上跨过去', async () => {
-  const h = await bridgeHarness({ behavior: QUIET, config: QUIET_CONFIG, fetchDelay: { get_msg: 400 } });
+  const h = await bridgeHarness({ scheduling: QUIET, fetchDelay: { get_msg: 400 } });
   try {
     h.setMode('reserved2');
     const st = h.getSocialV2State('qq:group:456');

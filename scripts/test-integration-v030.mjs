@@ -224,7 +224,7 @@ await test('熟人加入新会话：入群事件 → 二代消息流 + 唤醒；
 });
 
 // 拍一拍不再分「非 reserved2 只记账 / reserved2 才写流」：模式概念已随统一会话模型删除，
-// 事件一律写消息流，要不要开回合交给准入与行为段（src/bridge.js:16508 handlePokeNotice）。
+// 事件一律写消息流，要不要开回合交给准入与调度触发面（src/bridge.js 的 handlePokeNotice）。
 await test('拍一拍：notice.poke 一律写消息流，poke 触发面开着才排唤醒，开回合仍由准入决定', async (h) => {
   const event = noticeEvent({ post_type: 'notice', notice_type: 'notify', sub_type: 'poke', self_id: 999999, group_id: GROUP, user_id: ALICE, sender_id: ALICE, target_id: 999999, action: '拍了拍' });
   const key = `qq:group:${GROUP}`;
@@ -233,7 +233,7 @@ await test('拍一拍：notice.poke 一律写消息流，poke 触发面开着才
   await h.handleNoticeEvent(event);
   const st = h.getSocialV2State(key);
   assert.equal(st.recentMessages.length, before + 1, '拍一拍事件进了消息流');
-  assert.equal(h.behaviorOf(key).wake.poke, true, '平台行为段默认开着拍一拍触发面');
+  assert.equal(h.triggerEventsOf(key).poke, true, '平台调度默认开着拍一拍触发面');
 
   // 关掉触发面这件事由行为段决定（wake.poke），这里只钉「开着时确实排了唤醒」。
   h.setMode('reserved2');

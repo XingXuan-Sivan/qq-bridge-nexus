@@ -228,7 +228,7 @@ settle.apply(turn, {terminal, until, onEvent}, state) -> next
 | 收尾 | `src/turn/index.mjs` `finish` + `settleByEvent` | 不动契约，只加 `statePath` |
 | 定时器 | `pendingWakeTimer`/`sleepTimer`/`followupTimer`/`backlogTimer`/`ambientRetryTimer` | 合并为 `state.timer` 一个 |
 
-## 5. 配置面（24 项）
+## 5. 配置面（40 项）
 
 ### 5.1 形状
 
@@ -238,7 +238,25 @@ scheduling:
   preset: social-v2        # social-v1 | social-v2
   trigger:
     mode: mention+batch    # everyMessage | mention+batch | batchOnly
-    ambientProbability: 1  # ambient 事件进入合批的采样概率（1=都进）
+    events:                # 什么消息能叫起一轮回合（原来在 behavior.wake，整组搬过来）
+      private: true        # 私聊
+      atMention: true      # 被 @
+      quote: true          # 被引用
+      nameMention: true    # 消息里叫到名字
+      question: true       # 看着像在问问题
+      keyword: true        # 命中关键词（关键词表在 keywords 里）
+      poke: true           # 被拍一拍
+      anyMessage: false    # 每条消息都算
+      backlog: true        # 没人点名但积了一层
+      silenceEnded: true   # 潜水到期
+      idle: false          # 冷场够久主动开口
+      probability: 0       # 普通消息随手冒泡的概率（0=不掷骰子）
+      keywords: [机器人, 小助手, ai, bot]
+      speakerIds: []
+  wake:                    # 睡眠租约：说完话之后怎么歇、歇多久
+    infinite: true         # true=无限期潜水，直到被事件叫醒
+    sleepMs: {min: 300000, max: 7200000}
+    noActionLimit: 3       # 连续几次叫醒都没动作就重置回默认租约
   batch:
     quietMs: 4000          # 群里安静多久再开口
     maxWaitMs: 8000        # 最长攒多久（距第一条）
@@ -277,7 +295,11 @@ scheduling:
 | 键 | `social-v1`（一代：即时反应） | `social-v2`（二代：稀疏唤醒 + 在场，**默认**） |
 | --- | --- | --- |
 | `trigger.mode` | everyMessage | mention+batch |
-| `trigger.ambientProbability` | 0.1（普通消息按 10% 进活跃，`triggerProbability`） | 1 |
+| `trigger.events.anyMessage` | true（每条消息都算叫到） | false |
+| `trigger.events.probability` | 0.1（10% 的普通消息会叫起它，`triggerProbability`） | 0（靠积压与冷场，不掷骰子） |
+| `trigger.events.backlog` / `silenceEnded` / `idle` | 关 / 关 / 关 | 开 / 开 / 关 |
+| `trigger.events.nameMention/question/poke` | 关 | 开 |
+| `wake.infinite` / `wake.sleepMs` / `wake.noActionLimit` | true / 300000–7200000 / 3 | 同左 |
 | `batch.quietMs` / `maxWaitMs` | 0 / 15000（活跃期 10–30s 检查间隔取中位） | 4000 / 8000（v2 `batchWindowMs` 8000） |
 | `presence.holdMs` | 0 / 0（不保持回合） | 120000–300000 |
 | `presence.waitMs` | 0 | 45000 |
@@ -326,6 +348,11 @@ B1 之后，运行时**只认识当前 schema**，没有「旧键」这个概念
 | `send.allowQuote` | `delivery.quoteProbability` | 布尔 → 概率（>0 即允许，默认 0.15 而不是每次都引） |
 | `suppress.skipProbability` / `idleSkipProbability` | `pacing.skipProbability` | 两个键合并 |
 | `suppress.cooldownMs` | `pacing.cooldownMs` | 冷却从行为段搬到调度段 |
+| `behavior.wake.private/at/quote/name/question/keyword/poke` | `trigger.events.{private,atMention,quote,nameMention,question,keyword,poke}` | 触发面整组从行为段搬到调度段；`at`→`atMention`、`name`→`nameMention`、`keyword`→`keywords` |
+| `behavior.wake.anyMessage/probability/backlog/silenceEnded/idle` | `trigger.events.*` | 同名语义；`probability` 是唯一保留的小数键 |
+| `wakeConfig.triggers`（`qq_set_wake_config` 的入参） | 删除 | 工具只写睡眠租约；触发器由平台档案声明，运行期不可改 |
+| `socialV2.wake.sleepMinMs/sleepMaxMs` + `wakeConfig.sleepMs` | `wake.sleepMs` | 睡眠区间只有一个真相 |
+| `socialV2.wake.noActionLimit` | `wake.noActionLimit` | 同上 |
 
 **B1 关闭时的门禁**：`rg "socialV2|autoFollowupMs|presenceWindowMs|probeAfterMs|idleAfterMs|idleEveryMs|allowQuote|idleSkipProbability|gapBaseMs" src profiles scripts config.json` 为 0；反向测试用拼写错误构造（如 `scheduling.batch.quiteMs`），**不引用**已退役键名，否则测试本身就变成了旧口径的墓碑。
 
@@ -369,7 +396,7 @@ conversationTypes: { group: group, private: direct }
 # 没有 capabilities.send → 默认 social-v1（delivery.mode: forward，文本即消息）
 ```
 
-规则：平台档案**不允许**定义新的调度语义（不得出现 `scheduling.*` 之外的调度键）；要改手感只能覆盖 §5 列出的 24 项或换 preset。这样「新增平台」= 写 4 行 + 可能要一个 adapter，不需要重新理解调度。
+规则：平台档案**不允许**定义新的调度语义（不得出现 `scheduling.*` 之外的调度键）；要改手感只能覆盖 §5 列出的 40 项或换 preset。这样「新增平台」= 写 4 行 + 可能要一个 adapter，不需要重新理解调度。
 
 ### 6.1 默认预设怎么定（已确认：R1 能力派生）
 

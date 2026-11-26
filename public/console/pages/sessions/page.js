@@ -885,9 +885,16 @@ function renderDetail(data) {
   detailRendering = true;
   detailDirty = false;
   const wake = data.wake && typeof data.wake === 'object' ? data.wake : {};
-  // 唤醒条件只有一份真相：后端算好的合并行为（会话覆盖 → platform.yml → 内核默认）。
-  // 睡眠租约 data.wake 只剩 mode/infinite/sleepUntil，不再有 triggers。
-  const wakeBehavior = data.wakeBehavior && typeof data.wakeBehavior === 'object' ? data.wakeBehavior : {};
+  // 听什么由平台调度决定（scheduling.trigger.events）；这里只留睡眠租约的 mode。
+  const triggerEvents = data.triggerEvents && typeof data.triggerEvents === 'object' ? data.triggerEvents : {};
+  const triggerSummary = [
+    triggerEvents.atMention ? '@' : '', triggerEvents.nameMention ? '叫名字' : '',
+    triggerEvents.quote ? '引用' : '', triggerEvents.question ? '提问' : '',
+    triggerEvents.poke ? '拍一拍' : '', triggerEvents.anyMessage ? '任意消息' : '',
+    Array.isArray(triggerEvents.keywords) && triggerEvents.keywords.length ? '关键词' : '',
+    triggerEvents.backlog ? '积压' : '', triggerEvents.silenceEnded ? '潜水结束' : '',
+    triggerEvents.idle ? '冷场' : '',
+  ].filter(Boolean).join(' / ') || '只回私聊与直接点名';
   const access = data.access || {};
   const persona = data.persona || {};
   const prompt = data.prompt || {};
@@ -895,10 +902,6 @@ function renderDetail(data) {
   const maxPrompt = Number(prompt.maxChars) || 2000;
   const personaMode = persona.mode || 'inherit';
   const accessValue = ACCESS_AXES.filter(([axis]) => access[axis] === 'allow').map(([axis]) => axis);
-  const wakeValue = [
-    ['atMention', wakeBehavior.at], ['nameMention', wakeBehavior.name],
-    ['question', wakeBehavior.question], ['poke', wakeBehavior.poke],
-  ].filter(([, on]) => on === true).map(([id]) => id);
   // 卡片单列排布；卡内的字段宿主交给 renderFields（两列），只读块与按钮行直接写 HTML。
   // 第三参是宿主数组：一张卡可以挂多个表单区（人格 + 提示、唤醒 + 准入）。
   // 外壳走卡片组件的 surface 变体：弹窗里标题在 h3 之下，卡内只能用 h4。
@@ -1046,18 +1049,7 @@ function renderDetail(data) {
     {
       name: 'detailWakeMode', type: 'select', label: '模式', value: wake.mode === 'active' ? 'active' : 'diving',
       options: [{ value: 'diving', label: '潜水' }, { value: 'active', label: '活跃' }],
-    },
-    {
-      name: 'detailWakeKeywords', type: 'text', label: '关键词',
-      value: Array.isArray(wakeBehavior.keyword) ? wakeBehavior.keyword.join(', ') : '', placeholder: '逗号分隔',
-    },
-    {
-      name: 'detailWakeTriggers', type: 'checkboxGroup', label: '触发', span: 2, inline: true,
-      value: wakeValue,
-      options: [
-        { value: 'atMention', label: '@ 唤醒' }, { value: 'nameMention', label: '名字唤醒' },
-        { value: 'question', label: '提问唤醒' }, { value: 'poke', label: '拍一拍' },
-      ],
+      hint: `听什么由平台调度决定：${triggerSummary}。这里只管说完话之后是继续挂着（活跃）还是先睡一会儿（潜水）。`,
     },
     {
       name: 'detailAccess', type: 'checkboxGroup', label: '允许', span: 2, inline: true,
@@ -1255,34 +1247,10 @@ function buildDetailPatch() {
   if (Object.keys(accessPatch).length) patch.access = accessPatch;
 
   const wake = data.wake && typeof data.wake === 'object' ? data.wake : {};
-  // 缓存值来自行为侧（后端合并后的 wake）；写回仍用 config.triggers 这套输入契约，
-  // 由服务端翻译成 state.profiles[key].behavior.wake。
-  const wakeBehavior = data.wakeBehavior && typeof data.wakeBehavior === 'object' ? data.wakeBehavior : {};
   const nextMode = document.getElementById('detailWakeMode')?.value === 'active' ? 'active' : 'diving';
-  const wakeTriggers = new Set(
-    [...document.querySelectorAll('input[name="detailWakeTriggers"]:checked')].map((el) => el.value),
-  );
-  const triggerState = {
-    atMention: wakeTriggers.has('atMention'),
-    nameMention: wakeTriggers.has('nameMention'),
-    question: wakeTriggers.has('question'),
-    poke: wakeTriggers.has('poke'),
-    keywords: String(document.getElementById('detailWakeKeywords')?.value || '')
-      .split(/[,，]/).map((s) => s.trim()).filter(Boolean).slice(0, 50),
-  };
-  const cachedTriggers = {
-    atMention: wakeBehavior.at === true,
-    nameMention: wakeBehavior.name === true,
-    question: wakeBehavior.question === true,
-    poke: wakeBehavior.poke === true,
-    keywords: Array.isArray(wakeBehavior.keyword) ? wakeBehavior.keyword : [],
-  };
-  const wakeChanged = nextMode !== (wake.mode === 'active' ? 'active' : 'diving')
-    || JSON.stringify(triggerState) !== JSON.stringify(cachedTriggers);
-  const wakeConfig = wakeChanged
-    // 只发这次表单里的唤醒条件；服务端只写显式字段，档案里的概率/指定成员等覆盖保持原样。
-    ? { ...wake, mode: nextMode, triggers: triggerState }
-    : null;
+  const wakeChanged = nextMode !== (wake.mode === 'active' ? 'active' : 'diving');
+  // 触发面由平台调度决定，会话详情只发睡眠租约的 mode。
+  const wakeConfig = wakeChanged ? { mode: nextMode } : null;
   return { patch, wakeChanged, wakeConfig };
 }
 

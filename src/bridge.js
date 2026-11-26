@@ -4103,7 +4103,7 @@ let mediaSweepTimer = null;
         // 若条件关闭还长期保留，等以后某天打开开关时会补一个很旧的唤醒（跨天误补）；
         // 清掉只是消耗掉这次不补偿的意图，不留下跨会话的脏状态。
         st.manualSilenceMissedDirect = false;
-        if (catchUp && behaviorOf(key)?.wake?.silenceEnded === true && !socialV2.paused && !isConversationBusyV2(key, st)) {
+        if (catchUp && triggerEventsV2().silenceEnded === true && !socialV2.paused && !isConversationBusyV2(key, st)) {
           scheduleWakeV2(key, 'silenceEnded', { immediate: true });
         }
       }
@@ -5052,7 +5052,7 @@ let mediaSweepTimer = null;
           if (!st.silenceMissedDirect) continue;
           // 同 applyManualSilenceEnd：条件没开也清标志，避免以后打开开关时补一个过期的唤醒。
           st.silenceMissedDirect = false;
-          if (behaviorOf(key)?.wake?.silenceEnded !== true) continue;
+          if (triggerEventsV2().silenceEnded !== true) continue;
           if (scheduledSilenceFor(key)) continue;
           scheduleWakeV2(key, 'silenceEnded', { immediate: true });
         }
@@ -8270,11 +8270,9 @@ let mediaSweepTimer = null;
                 maxChars: Number(cfg.socialV2?.initialPromptMaxChars) || 2000,
               },
               wake,
-              // 会话级选择：`agentPreset` 的 inherit = 用全局默认。行为只有一条链
-              // （平台 behavior 段 + 会话覆盖），入口在平台页，会话详情不再单独展示。
-              // 合并后的唤醒条件（会话覆盖 → platform.yml → 内核默认）：控制台详情读这里，
-              // 不再从 `wake.triggers` 读（那是上一版并行链的残留）。
-              wakeBehavior: behaviorOf(key).wake,
+              // 会话级选择：`agentPreset` 的 inherit = 用全局默认。
+              // 控制台详情读这里：平台调度配置里当前生效的触发面。
+              triggerEvents: triggerEventsV2(),
               agentPreset: agentPresetPayload(key),
               permission: permissionPayload(key),
               // 会话跑在哪个目录：档案钉的工作区 + 真正生效的那一条（未钉 = 跟随默认）。
@@ -9107,7 +9105,7 @@ let mediaSweepTimer = null;
             ok: true,
             key,
             wakeConfig: st.wakeConfig,
-            wake: behaviorOf(key).wake,
+            wake: triggerEventsV2(),
             wakeSafety: wakeSafetyFor(key, st),
             unreadCount: st.unread.length,
             recentCount: st.recentMessages.length,
@@ -9183,7 +9181,7 @@ let mediaSweepTimer = null;
               hint: `正文不在本返回值里：平台机制说明用 section=${PROMPT_SECTIONS.join(' / ')} / full 取，语感用 section=style 取；唤醒提示每轮带 ${DELIVERED_PROMPT_SECTIONS.join(' + ')}。`,
             },
             recommended: cfg.socialV2?.provideRecommendations === false ? null : {
-              wake: behaviorOf(key).wake,
+              wake: triggerEventsV2(),
               send: behaviorOf(key).send,
               deferred: behaviorOf(key).deferred,
             },
@@ -9191,7 +9189,7 @@ let mediaSweepTimer = null;
             unreadCount: st.unread.length,
             recentCount: st.recentMessages.length,
             currentWakeConfig: st.wakeConfig,
-            currentWake: behaviorOf(key).wake,
+            currentWake: triggerEventsV2(),
             wakeSafety: wakeSafetyFor(key, st),
             memory: localMemory.digest(key),
             participation: formatParticipationV2(st),
@@ -9329,7 +9327,7 @@ let mediaSweepTimer = null;
           markReadCalledKeys.add(key);
           saveSocialV2State();
           log(`[wake] 控制台/工具标记 ${key} 未读已读：${markedCount} 条，已确认下一次唤醒配置`);
-          sendJson({ ok: true, key, markedCount, unreadCount: st.unread.length, readThroughSeq: readThroughSeqV2(st), wakeGuaranteed: wakeSafetyFor(key, st).guaranteed, wakeSafety: wakeSafetyFor(key, st), wake: behaviorOf(key).wake, wakeConfig: st.wakeConfig });
+          sendJson({ ok: true, key, markedCount, unreadCount: st.unread.length, readThroughSeq: readThroughSeqV2(st), wakeGuaranteed: wakeSafetyFor(key, st).guaranteed, wakeSafety: wakeSafetyFor(key, st), wake: triggerEventsV2(), wakeConfig: st.wakeConfig });
           return;
         }
         if (req.method === 'POST' && url.pathname === '/api/turn/finish') {
@@ -9403,37 +9401,34 @@ let mediaSweepTimer = null;
           // Preserve the deployed behavior: with markRead disabled, update wake configuration only.
           const acknowledgeOnClose = throughSeq !== null && v2ToolEnabled('markRead');
           const input = body.config && typeof body.config === 'object' && !Array.isArray(body.config) ? body.config : {};
+          // 只认睡眠租约的四个字段：写错了当场报错，不静默退回旧值 —— 否则调用方以为设上了。
+          if (input.mode !== undefined && input.mode !== 'active' && input.mode !== 'diving') {
+            sendJson({ ok: false, error: `mode 只认 active / diving，收到「${String(input.mode)}」` }, 400);
+            return;
+          }
+          if (input.infinite !== undefined && typeof input.infinite !== 'boolean') {
+            sendJson({ ok: false, error: 'infinite 必须是 true 或 false' }, 400);
+            return;
+          }
+          if (input.sleepUntil !== undefined && input.sleepUntil !== null && Number.isNaN(new Date(String(input.sleepUntil)).getTime())) {
+            sendJson({ ok: false, error: `sleepUntil 不是合法时间：「${String(input.sleepUntil)}」` }, 400);
+            return;
+          }
+          if (input.sleepMs !== undefined && !Number.isFinite(Number(input.sleepMs))) {
+            sendJson({ ok: false, error: `sleepMs 必须是毫秒数，收到「${String(input.sleepMs)}」` }, 400);
+            return;
+          }
           const current = st.wakeConfig;
-          const inputTriggers = input.triggers && typeof input.triggers === 'object' && !Array.isArray(input.triggers) ? input.triggers : {};
           const next = {
             ...current,
             mode: input.mode === 'active' ? 'active' : input.mode === 'diving' ? 'diving' : current.mode,
             infinite: typeof input.infinite === 'boolean' ? input.infinite : current.infinite,
             sleepUntil: current.sleepUntil
-            // 注意：这里不再有 triggers。唤醒条件属于平台行为（见下方 wakePatch）。
+            // 这里只存睡眠租约：听什么由平台档案的 scheduling.trigger 决定，工具不再改它。
           };
-          // 旧状态可能带着 triggers（升级前未落盘清理）：绝不让它跟着响应/保存再流出去。
-          delete next.triggers;
-          // 入参 config.triggers → 行为覆盖的 wake 组（只翻译这次显式给出的字段）。
-          const wakePatch = wakeOverrideFromTriggersV2(inputTriggers);
-          if (Array.isArray(wakePatch.keyword)) {
-            // 关键词沿用旧契约的清洗规则：trim、去空、最多 50 条、每条最多 100 字。
-            wakePatch.keyword = wakePatch.keyword.map((k) => String(k ?? '').trim()).filter(Boolean).slice(0, 50).map((k) => k.slice(0, 100));
-          }
-          if (wakePatch.speakerIds !== undefined) {
-            // 只保留正整数 QQ 号；私聊不适用“指定成员发言醒来”，统一清空。
-            wakePatch.speakerIds = normalizeSpeakerIdsV2(wakePatch.speakerIds);
-            if (isPrivateKey(key)) wakePatch.speakerIds = [];
-          }
-          // active/diving 的 anyMessage 语义也落在行为覆盖上：
-          // 只有调用方显式切 mode 时才改它，避免「只改睡眠时长」顺手覆盖平台行为。
           if (next.mode === 'active') {
             next.infinite = true;
             next.sleepUntil = null;
-            wakePatch.anyMessage = true;
-          } else if (input.mode === 'diving' && !('anyMessage' in inputTriggers)) {
-            // 从 active 切回 diving 时，若没显式保留 anyMessage，则清除，避免“潜水=每条都唤醒”的语义矛盾。
-            wakePatch.anyMessage = false;
           }
           if (typeof input.infinite === 'boolean' && next.mode !== 'active') next.infinite = input.infinite;
           if (next.infinite) {
@@ -9443,22 +9438,22 @@ let mediaSweepTimer = null;
             if (!Number.isNaN(d.getTime())) next.sleepUntil = d.toISOString();
           } else if (Number.isFinite(Number(input.sleepMs))) {
             let ms = Math.max(0, Math.round(Number(input.sleepMs)));
-            const minMs = Math.max(0, Number(cfg.socialV2?.wake?.sleepMinMs) || 0);
-            const maxMs = Number(cfg.socialV2?.wake?.sleepMaxMs) || 0;
+            const minMs = wakeLeaseV2().sleepMs.min;
+            const maxMs = wakeLeaseV2().sleepMs.max;
             if (ms < minMs) ms = minMs;
             if (maxMs > 0 && ms > maxMs) ms = maxMs;
             next.sleepUntil = new Date(Date.now() + ms).toISOString();
           } else if (!next.sleepUntil && !next.infinite) {
             // 既没有无限也没有时间：使用推荐默认有限时长
-            const recMin = Number(cfg.socialV2?.wake?.recommendedSleepMinMs) || 300000;
-            const recMax = Number(cfg.socialV2?.wake?.recommendedSleepMaxMs) || 7200000;
+            const recMin = wakeLeaseV2().sleepMs.min;
+            const recMax = wakeLeaseV2().sleepMs.max;
             const ms = recMin + Math.random() * Math.max(0, recMax - recMin);
             next.sleepUntil = new Date(Date.now() + Math.round(ms)).toISOString();
           }
           // 对有限 sleepUntil 也做 min/max clamp，防止绕过 sleepMaxMs
           if (!next.infinite && next.sleepUntil) {
-            const maxMs = Number(cfg.socialV2?.wake?.sleepMaxMs) || 0;
-            const minMs = Math.max(0, Number(cfg.socialV2?.wake?.sleepMinMs) || 0);
+            const maxMs = wakeLeaseV2().sleepMs.max;
+            const minMs = wakeLeaseV2().sleepMs.min;
             let until = Date.parse(next.sleepUntil);
             if (Number.isFinite(until)) {
               if (minMs > 0 && until < Date.now() + minMs) until = Date.now() + minMs;
@@ -9466,28 +9461,12 @@ let mediaSweepTimer = null;
               next.sleepUntil = new Date(until).toISOString();
             }
           }
-          // 行为覆盖的合法性交给 normalizeBehaviorOverride 校验（非法值 400，错误文案原样透出）。
-          const stored = ensureSessionProfile(key);
-          if (!stored) { sendJson({ ok: false, error: '会话标识不合法' }, 400); return; }
-          const previousBehavior = stored.behavior && typeof stored.behavior === 'object' ? stored.behavior : {};
-          let nextBehavior = previousBehavior;
-          if (Object.keys(wakePatch).length > 0) {
-            try {
-              const previousWake = previousBehavior.wake && typeof previousBehavior.wake === 'object' ? previousBehavior.wake : {};
-              const validated = normalizeBehaviorOverride({ wake: { ...previousWake, ...wakePatch } });
-              if (validated) nextBehavior = { ...previousBehavior, ...validated };
-            } catch (error) {
-              sendJson({ ok: false, error: error?.message || '唤醒条件不合法' }, 400);
-              return;
-            }
-          }
-          // 合并后的行为（当前行为链 + 这次覆盖）就是唯一的「有没有唤醒条件」判据。
-          const effectiveWake = { ...behaviorOf(key).wake, ...wakePatch };
+          const effectiveWake = triggerEventsV2();
           // 防止 AI 永眠：无限期潜水必须至少有一个可触发条件（只看行为链，不再看 wakeConfig）。
           if (next.infinite) {
-            const hasWake = effectiveWake.at === true || effectiveWake.name === true || effectiveWake.poke === true ||
+            const hasWake = effectiveWake.atMention === true || effectiveWake.nameMention === true || effectiveWake.poke === true ||
               effectiveWake.question === true || effectiveWake.anyMessage === true ||
-              (Array.isArray(effectiveWake.keyword) && effectiveWake.keyword.length > 0) ||
+              (Array.isArray(effectiveWake.keywords) && effectiveWake.keywords.length > 0) ||
               Number(effectiveWake.probability) > 0 ||
               (Array.isArray(effectiveWake.speakerIds) && effectiveWake.speakerIds.length > 0);
             if (!hasWake) {
@@ -9502,8 +9481,6 @@ let mediaSweepTimer = null;
           st.wakeConfig.noActionCount = 0;
           st.wakeConfig.confirmedAt = Date.now();
           st.wakeConfig.confirmedBy = 'setWakeConfig';
-          // 行为覆盖写回会话档案（state.profiles[key].behavior.wake），随 saveState 持久化。
-          if (nextBehavior !== previousBehavior) stored.behavior = nextBehavior;
           st.lastActionAt = Date.now();
           saveSocialV2State();
           wakeConfigUpdatedKeys.add(key);
@@ -13323,57 +13300,14 @@ let mediaSweepTimer = null;
   // - 只保留正整数 QQ 号（字符串形式），拒绝 null/对象/“null”/非法字符等脏数据；
   // - 去重并限制最多 20 个，避免唤醒名单无限膨胀/被恶意塞入异常值；
   // - undefined/null 都视为“不启用”（空数组）。
-  function normalizeSpeakerIdsV2(value) {
-    if (value === undefined || value === null) return [];
-    const rawList = Array.isArray(value) ? value : String(value).split(/[,，\s]+/);
-    const seen = new Set();
-    const clean = [];
-    for (const v of rawList) {
-      const s = String(v ?? '').trim();
-      if (!/^[1-9]\d*$/.test(s)) continue;
-      if (seen.has(s)) continue;
-      seen.add(s);
-      clean.push(s);
-      if (clean.length >= 20) break;
-    }
-    return clean;
-  }
-
-  // `config.triggers` 是控制台与 MCP 沿用的**输入契约**；这里只负责把它翻译成行为覆盖的
-  // wake 组，唯一真相仍然是 `state.profiles[key].behavior.wake`（→ platform.yml → DEFAULT_BEHAVIOR）。
-  // 只翻译调用方这次**显式给出**的字段（没给 = 不动档案里已有的覆盖），未知键一律丢弃；
-  // 取值合法性交给 normalizeBehaviorOverride，非法值在端点里转成 400。
-  const WAKE_TRIGGER_FIELD_MAP = Object.freeze({
-    atMention: 'at',
-    nameMention: 'name',
-    question: 'question',
-    poke: 'poke',
-    anyMessage: 'anyMessage',
-    probability: 'probability',
-    keywords: 'keyword',
-    speakerIds: 'speakerIds'
-  });
-  function wakeOverrideFromTriggersV2(triggers) {
-    const src = triggers && typeof triggers === 'object' && !Array.isArray(triggers) ? triggers : {};
-    const wake = {};
-    for (const [from, to] of Object.entries(WAKE_TRIGGER_FIELD_MAP)) {
-      if (!Object.prototype.hasOwnProperty.call(src, from)) continue;
-      const value = src[from];
-      if (value === undefined || value === null) continue;
-      wake[to] = value;
-    }
-    return wake;
-  }
-
-  // ── 调度：L1 内核的桥接侧 ──────────────────────────────────────────────────
-  //
-  // 这里只做三件事：把当前策略解成普通对象、把事件喂给内核、把内核的结论执行掉。
-  // 合批窗口、预算额度、档位归属、收尾判据全部在 src/scheduling/ 里，改手感改那里，不改这里。
-
   function schedulingPolicyV2() {
     const { config } = readPlatformScheduling({ root: PLATFORMS_ROOT, id: activeUserPlatform() });
     return toEnginePolicy(config);
   }
+
+  // 触发面与睡眠租约都只有一个来源：平台档案的 scheduling 段。
+  function triggerEventsV2() { return schedulingPolicyV2().trigger.events; }
+  function wakeLeaseV2() { return schedulingPolicyV2().wake; }
 
   // 会话调度：一个会话一个状态、一个到期时间（SPEC §2）。动作仍然在桥接侧执行，
   // 这里只决定「什么时候该发生什么」，五只旧定时器由此退役。
@@ -13582,7 +13516,7 @@ let mediaSweepTimer = null;
    */
   // 攒批：未读到一定条数才值得叫醒；节拍（窗口 + 冷却）由调度器统一给，这里只报事件。
   function noteBacklogArrivalV2(key, st) {
-    if (behaviorOf(key)?.wake?.backlog !== true) return;
+    if (triggerEventsV2().backlog !== true) return;
     const policy = schedulingPolicyV2();
     if (!policy.backlog.enabled) return;
     st.backlogSinceWake = (Number(st.backlogSinceWake) || 0) + 1;
@@ -13607,8 +13541,7 @@ let mediaSweepTimer = null;
       mode: defaultMode,
       infinite: defaultInfinite,
       sleepUntil: defaultInfinite ? null : new Date(Date.now() + Math.round(finiteMs)).toISOString(),
-      // 唤醒条件不在这里生成：它只属于平台行为（state.profiles[key].behavior.wake →
-      // platform.yml 的 behavior 段 → 内核 DEFAULT_BEHAVIOR）。wakeConfig 只记睡眠租约。
+      // 唤醒条件不在这里生成：它只属于平台档案的 scheduling.trigger。wakeConfig 只记睡眠租约。
       lastWakeAt: 0,
       wakeCount: 0,
       noActionCount: 0,
@@ -13645,21 +13578,19 @@ let mediaSweepTimer = null;
     return changed;
   }
 
-  // 是否处于「沉睡/潜水」只由睡眠租约的 mode 与行为链的 anyMessage 决定；
-  // 唤醒条件已经统一进 behavior.wake，wakeConfig 里不再有 triggers。
+  // 是否处于「沉睡/潜水」只由睡眠租约的 mode 与平台触发面的 anyMessage 决定。
   function isSleepingConfigV2(wc, wake) {
     if (!wc) return false;
     if (wc.mode === 'active' || wake?.anyMessage === true) return false;
     return true; // diving 且不是 anyMessage 都视为“沉睡/潜水”
   }
 
-  // 可唤醒性只看「行为链」（会话覆盖 → platform.yml 的 behavior 段 → 内核默认）：
-  // 唤醒条件已统一进 behavior.wake，wakeConfig 只剩睡眠租约，不再参与判断。
+  // 可唤醒性只看平台档案的触发面；wakeConfig 只剩睡眠租约，不参与判断。
   function wakeSafetyFor(key, st) {
-    const wake = behaviorOf(key)?.wake ?? {};
+    const wake = triggerEventsV2();
     const wc = st?.wakeConfig ?? null;
-    const hard = wake.anyMessage === true || wake.at === true || wake.name === true || wake.question === true || wake.poke === true ||
-      (Array.isArray(wake.keyword) && wake.keyword.length > 0) ||
+    const hard = wake.anyMessage === true || wake.atMention === true || wake.nameMention === true || wake.question === true || wake.poke === true ||
+      (Array.isArray(wake.keywords) && wake.keywords.length > 0) ||
       (Array.isArray(wake.speakerIds) && wake.speakerIds.length > 0);
     const until = wc && !wc.infinite && wc.sleepUntil ? Date.parse(wc.sleepUntil) : NaN;
     const timed = Number.isFinite(until) && until > Date.now();
@@ -13764,22 +13695,8 @@ let mediaSweepTimer = null;
           if (profile && !profile.wake) profile.wake = { config: null };
           const savedWc = profile?.wake?.config ?? val.wakeConfig ?? null;
           const wakeConfig = { ...defaultWc, ...(savedWc && typeof savedWc === 'object' ? savedWc : {}) };
-          // 唤醒条件已统一到平台行为（state.profiles[key].behavior.wake）。旧状态文件里的
-          // wakeConfig.triggers 是上一版并行链的残留：加载时直接丢弃，不迁移、不报错，
-          // 避免留下「睡眠租约里还藏着一份触发条件」的第二条真相。
+          // 睡眠租约只存 mode / infinite / sleepUntil；听什么由平台档案决定。
           delete wakeConfig.triggers;
-          // 旧状态里 mode==='active' 的语义是「每条消息都唤醒」，统一模型下由行为覆盖的
-          // anyMessage 承担；这里只补这一条（不迁移已废弃的 triggers），否则升级后活跃会话
-          // 会保留「活跃」标签却不再每条消息都唤醒。首次保存时随档案落盘。
-          if (profile && wakeConfig.mode === 'active' && profile.behavior?.wake?.anyMessage !== true) {
-            profile.behavior = {
-              ...(profile.behavior && typeof profile.behavior === 'object' ? profile.behavior : {}),
-              wake: {
-                ...(profile.behavior?.wake && typeof profile.behavior.wake === 'object' ? profile.behavior.wake : {}),
-                anyMessage: true
-              }
-            };
-          }
           const st = {
             wakeConfig,
             recentMessages: Array.isArray(val.recentMessages) ? val.recentMessages : [],
@@ -15471,20 +15388,20 @@ let mediaSweepTimer = null;
    * `event` 由入站口标好（形状 / @ 自己 / 引用自己 / 纯文本 / 发送者），
    * 判定不再回头解释消息内容，也不看谁在名单上。
    */
-  function wakeOf(behavior, st, event) {
-    const wake = behavior?.wake ?? {};
+  function wakeOf(st, event) {
+    const wake = triggerEventsV2();
     if (event?.shape === 'direct' && wake.private) return 'private';
     if (wake.anyMessage) return 'anyMessage';
-    if (wake.at && event?.atSelf) return 'atMention';
+    if (wake.atMention && event?.atSelf) return 'atMention';
     if (wake.quote && event?.quoteTargetIsSelf) return 'quote';
-    if (wake.name && selfNickname) {
+    if (wake.nameMention && selfNickname) {
       // 用 plainContent（当前消息自己的文字）：textContent 含 `[引用 某人：原文]`，
       // 引用一条恰好提到机器人昵称的旧消息不该算「叫了名字」。
       const lower = String(event?.plainContent ?? '').toLowerCase();
       if (lower.includes('@' + selfNickname.toLowerCase()) || lower.includes(selfNickname.toLowerCase())) return 'nameMention';
     }
-    if (Array.isArray(wake.keyword) && wake.keyword.length) {
-      const keyword = matchKeywordTrigger({ keywords: wake.keyword }, event?.plainContent);
+    if (Array.isArray(wake.keywords) && wake.keywords.length) {
+      const keyword = matchKeywordTrigger({ keywords: wake.keywords }, event?.plainContent);
       if (keyword) return `keyword:${keyword}`;
     }
     if (wake.question && isDirectedAtAi(event?.plainContent)) return 'question';
@@ -15924,16 +15841,15 @@ let mediaSweepTimer = null;
     const wcTime = wc.infinite ? '无限' : (wc.sleepUntil && Number.isFinite(Date.parse(wc.sleepUntil)) ? `有限至 ${new Date(wc.sleepUntil).toLocaleString()}` : '未设时间');
     // 触发条件只有一份真相：行为链（会话覆盖 → platform.yml 的 behavior 段 → 内核默认）。
     // 这里只列出「实际为真」的项，睡眠租约（wakeConfig）不再参与。
-    const behavior = behaviorOf(key);
-    const wake = behavior.wake;
+    const wake = triggerEventsV2();
     const wcTriggers = [];
-    if (wake.at === true) wcTriggers.push('@');
-    if (wake.name === true) wcTriggers.push('叫名字');
+    if (wake.atMention === true) wcTriggers.push('@');
+    if (wake.nameMention === true) wcTriggers.push('叫名字');
     if (wake.quote === true) wcTriggers.push('引用');
     if (wake.question === true) wcTriggers.push('提问');
     if (wake.poke === true) wcTriggers.push('拍一拍');
     if (wake.anyMessage === true) wcTriggers.push('任意消息');
-    if (Array.isArray(wake.keyword) && wake.keyword.length) wcTriggers.push('关键词');
+    if (Array.isArray(wake.keywords) && wake.keywords.length) wcTriggers.push('关键词');
     if (Array.isArray(wake.speakerIds) && wake.speakerIds.length) wcTriggers.push(`指定成员(${wake.speakerIds.length}:${wake.speakerIds.join(',')})`);
     if (Number(wake.probability) > 0) wcTriggers.push(`概率${wake.probability}`);
     if (wake.backlog === true) wcTriggers.push('积压');
@@ -16116,6 +16032,9 @@ let mediaSweepTimer = null;
     st.wakeConfig.lastWakeAt = now;
     st.wakeConfig.wakeCount = (st.wakeConfig.wakeCount || 0) + 1;
     st.lastWakeReason = reason;
+    // 积压计数跟着这一枪走：一旦决定投递就重新计时，不等到 prompt 真正跑完——
+    // 否则投递期间新来的几条会被算进已经用掉的那一轮。
+    st.backlogSinceWake = 0;
     saveSocialV2State();
     log(`[wake] 唤醒 ${key}（${reason}）`);
     const refundBudget = () => {
@@ -16142,7 +16061,6 @@ let mediaSweepTimer = null;
         restoreFiniteSleep();
         log(`[wake] 唤醒投递被拒 ${key}: ${result.error || '未知错误'}`);
       } else {
-        st.backlogSinceWake = 0;
         saveSocialV2State();
       }
     } catch (error) {
@@ -16242,8 +16160,8 @@ let mediaSweepTimer = null;
   // `idle` 唤醒；之后每隔 `pacing.idleEveryMs`（区间内随机）再试。能不能真的开口仍由
   // `openTurn` 与节奏判定决定，这里只负责「到点提醒一下」。
   function idlePlanOf(key) {
+    if (triggerEventsV2().idle !== true) return null;
     const behavior = behaviorOf(key);
-    if (behavior?.wake?.idle !== true) return null;
     const after = Math.max(0, Math.round(Number(behavior.pacing?.idleAfterMs) || 0));
     if (after <= 0) return null;
     const every = behavior.pacing?.idleEveryMs ?? { min: 0, max: 0 };
@@ -17093,7 +17011,7 @@ let mediaSweepTimer = null;
         atSelf,
         quoteTargetIsSelf,
         plainContent,
-        triggers: { keywords: behavior.wake.keyword },
+        triggers: { keywords: triggerEventsV2().keywords },
       });
       appendSocialV2Message(key, sender, textContent, plainContent, quoteTargetIsSelf, event.message?.id ?? null, mediaList, senderId || null, mergeForwardIds(extractForwardIds(segments), quotedForwardIds), { ...(backfill ? { time: backfill.timeMs, backfill: true } : {}), ...(kind === 'group' && event.sender?.role ? { groupRole: event.sender.role } : {}), ...(direct ? { direct } : {}) });
       if (backfill?.tooOld) {
@@ -17113,7 +17031,7 @@ let mediaSweepTimer = null;
         saveSocialV2State();
         scheduleWakeV2(key, 'bootstrap');
       } else {
-        const reason = wakeOf(behavior, st, { shape, atSelf, quoteTargetIsSelf, plainContent, senderId: String(senderId ?? ''), senderLabel: sender });
+        const reason = wakeOf(st, { shape, atSelf, quoteTargetIsSelf, plainContent, senderId: String(senderId ?? ''), senderLabel: sender });
         if (reason) {
           scheduleWakeV2(key, reason);
         } else if (behavior.delivery.merge) {
@@ -17212,7 +17130,7 @@ let mediaSweepTimer = null;
       st.bootstrapSent = true;
       saveSocialV2State();
       scheduleWakeV2(key, 'bootstrap');
-    } else if (behaviorOf(key)?.wake?.poke === true) {
+    } else if (triggerEventsV2().poke === true) {
       scheduleWakeV2(key, 'poke');
     }
   }
@@ -17525,7 +17443,7 @@ let mediaSweepTimer = null;
                     st.wakeConfig.noActionCount = 0;
                   } else {
                     st.wakeConfig.noActionCount = (st.wakeConfig.noActionCount || 0) + 1;
-                    const limit = Number(cfg.socialV2?.wake?.noActionLimit) || 3;
+                    const limit = Number(wakeLeaseV2().noActionLimit) || 3;
                     if (st.wakeConfig.noActionCount >= limit) {
                       log(`[wake] ${key} 连续 ${st.wakeConfig.noActionCount} 次唤醒无行动，重置唤醒配置`);
                       st.wakeConfig = defaultWakeConfigV2();

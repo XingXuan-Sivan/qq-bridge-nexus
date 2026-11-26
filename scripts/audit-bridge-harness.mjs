@@ -483,6 +483,8 @@ export async function bridgeHarness({ config = {}, savedState, files = {}, globa
     workspaceFor, normalizeOutboundSegments,
     profileModelOf, profileModelSignature, modelLabelForKey, ensureChatModel,
     behaviorOf,
+    // 触发面（什么消息能叫起回合）现在归平台调度，测试要能热读它。
+    triggerEventsOf: () => schedulingPolicyV2().trigger.events,
     canEverRun: (k) => canEverRun(k, state),
     canStartUnprompted: (k) => canStartUnprompted(k, state),
     sendAllowed,
@@ -511,18 +513,24 @@ export async function bridgeHarness({ config = {}, savedState, files = {}, globa
     // 单管道之后没有「模式」：reserved2 就是平台默认行为；chat / reserved 是两个历史档位，
     // 用平台行为的字段表达它们的差别（任何消息都开回合、自动转发最终文字、回复不等延迟）。
     setMode(value) {
+      // 「什么消息能叫起回合」归平台调度的 trigger.events；replyDelay / forwardFinal 仍在行为段。
       const patch = value === 'reserved'
-        ? { wake: { probability: 0.1, idle: true } }
+        ? { scheduling: { trigger: { events: { probability: 0.1, idle: true } } } }
         : value === 'chat'
-          ? { wake: { anyMessage: true, probability: 0 }, pacing: { replyDelayMs: { min: 0, max: 0 } }, delivery: { forwardFinal: true } }
+          ? {
+            scheduling: { trigger: { events: { anyMessage: true, probability: 0 } } },
+            behavior: { pacing: { replyDelayMs: { min: 0, max: 0 } }, delivery: { forwardFinal: true } },
+          }
           : null;
       if (!patch) return;
       // 路径要经 harnessTemp 注入：temp 只在 Node 侧的闭包里，VM 里没有这个名字。
       const file = path.join(harnessTemp, 'profiles/platforms/qq/platform.yml');
       const doc = parseYaml(fs.readFileSync(file, 'utf8'));
-      const merged = { ...(doc.behavior ?? {}) };
-      for (const [group, fields] of Object.entries(patch)) merged[group] = { ...(merged[group] ?? {}), ...fields };
-      doc.behavior = merged;
+      for (const [section, fields] of Object.entries(patch)) {
+        const merged = { ...(doc[section] ?? {}) };
+        for (const [group, values] of Object.entries(fields)) merged[group] = { ...(merged[group] ?? {}), ...values };
+        doc[section] = merged;
+      }
       fs.writeFileSync(file, stringifyYaml(doc));
     },
     setReady(value) { agentReady = value; },

@@ -173,10 +173,8 @@ await test('an invalid wake configuration cannot acknowledge an otherwise valid 
   append('must remain unread');
   await request('unread');
   const before = plain(st.wakeConfig);
-  const result = await request('wake-config', { body: { throughSeq: 1, config: {
-    mode: 'diving', infinite: true, triggers: { atMention: false, nameMention: false, question: false,
-      poke: false, anyMessage: false, probability: 0, keywords: [], speakerIds: [] },
-  } } });
+  // 触发面已经不在这个接口里：用真正非法的值（mode 只认 active / diving）验证「坏配置不认账」。
+  const result = await request('wake-config', { body: { throughSeq: 1, config: { mode: 'always', infinite: true } } });
   assert.equal(result.status, 400);
   assert.deepEqual(seqs(st.unread), [1]);
   assert.deepEqual(plain(st.wakeConfig), before);

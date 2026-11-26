@@ -181,14 +181,12 @@ await test('R5 未跟踪的 turn-end 不留下 collector（否则会话永久繁
   } finally { await h.close(); }
 });
 
-// ── R8. wake-config 只接受已知 triggers 字段 ────────────────────────────────
-await test('R8 wake-config 丢弃未知 triggers 键（不落盘、不回传模型）', async () => {
+// ── R8. wake-config 只写睡眠租约 ─────────────────────────────────────────────
+await test('R8 wake-config 只写睡眠租约，triggers 一律忽略', async () => {
   const h = await bridgeHarness();
   try {
     h.setMode('reserved2');
     const st = h.getSocialV2State('qq:group:456');
-    // 让沉睡前观察放行：10 分钟前来过消息
-    st.lastIncomingAt = Date.now() - 10 * 60 * 1000;
     await withServer(h, async (port) => {
       const res = await call(port, '/api/socialV2/wake-config', {
         method: 'POST', token: st.agentToken, body: {
@@ -197,19 +195,15 @@ await test('R8 wake-config 丢弃未知 triggers 键（不落盘、不回传模�
         }
       });
       assert.equal(res.status, 200, res.body);
-      // 唤醒条件已迁到行为侧（wake），睡眠租约里不再有 triggers：
-      // 未知键在 wakeOverrideFromTriggersV2（src/bridge.js:12727 WAKE_TRIGGER_FIELD_MAP）被丢弃。
-      assert.equal(res.json.wakeConfig.triggers, undefined, '睡眠租约里不得再有 triggers');
-      assert.equal('junkKey' in res.json.wake, false, '行为侧不得回传垃圾键');
-      assert.equal('another' in res.json.wake, false);
-      assert.equal(res.json.wake.at, true, '已知字段（atMention→at）仍需生效');
+      // 听什么由平台档案的 scheduling.trigger 决定：入参里的 triggers 既不落盘也不回传。
+      assert.equal(res.json.wakeConfig.triggers, undefined, '睡眠租约里不得有 triggers');
+      assert.equal(res.json.wake.triggers, undefined, '返回的触发面不得带 triggers');
+      assert.equal(res.json.wake.atMention, true, '返回的是平台档案里生效的触发面');
       assert.equal(st.wakeConfig.triggers, undefined, '内存态不得被污染');
       assert.equal(st.wakeConfig.mode, 'diving');
-      assert.equal(h.behaviorOf('qq:group:456').wake.at, true, '已知字段翻译进行为覆盖');
-      assert.equal(h.behaviorOf('qq:group:456').wake.junkKey, undefined);
+      assert.equal('wake' in h.behaviorOf('qq:group:456'), false, '行为层不再有触发面');
       const file = JSON.parse(fs.readFileSync(path.join(h.temp, 'state', 'sessions', 'qq', 'group', '456.json'), 'utf8'));
-      assert.equal(file.behavior.wake.at, true, '落盘档案的行为覆盖要含已知字段');
-      assert.equal(file.behavior.wake.junkKey, undefined, '落盘档案不得含垃圾键');
+      assert.equal(file.behavior?.wake, undefined, '落盘档案不得再写行为侧覆盖');
     });
   } finally { await h.close(); }
 });

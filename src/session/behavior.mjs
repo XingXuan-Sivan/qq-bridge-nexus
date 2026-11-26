@@ -7,7 +7,7 @@
 // 校验只做「形状与取值」；解析永远成功——缺什么往下取，不存在「档案不存在」这种故障态。
 
 export const BEHAVIOR_GROUPS = Object.freeze([
-  'wake', 'pacing', 'delivery', 'sticker', 'deferred',
+  'pacing', 'delivery', 'sticker', 'deferred',
 ]);
 
 const SLANG_VALUES = Object.freeze(['none', 'group', 'all']);
@@ -28,23 +28,8 @@ function deepFreeze(value) {
   return value;
 }
 
-/** 内核兜底：只回直接指向（私聊 / @ / 引用 / 关键词），其余全关。 */
+/** 内核兜底：只回直接指向（私聊 / @ / 引用 / 关键词），其余全关。触发面在调度配置里，不在这。 */
 export const DEFAULT_BEHAVIOR = deepFreeze({
-  wake: {
-    private: true,
-    at: true,
-    quote: true,
-    name: false,
-    question: false,
-    keyword: [],
-    speakerIds: [],
-    poke: false,
-    anyMessage: false,
-    backlog: false,
-    silenceEnded: false,
-    idle: false,
-    probability: 0,
-  },
   pacing: {
     replyDelayMs: { min: 0, max: 0 },
     presenceWindowMs: { min: 0, max: 0 },
@@ -83,19 +68,6 @@ export const DEFAULT_BEHAVIOR = deepFreeze({
 
 // 字段类型表：校验与表单共用一份，避免「能存进去但读不出来」。
 const FIELD_TYPES = Object.freeze({
-  'wake.private': 'boolean',
-  'wake.at': 'boolean',
-  'wake.quote': 'boolean',
-  'wake.name': 'boolean',
-  'wake.question': 'boolean',
-  'wake.keyword': 'stringArray',
-  'wake.speakerIds': 'idArray',
-  'wake.poke': 'boolean',
-  'wake.anyMessage': 'boolean',
-  'wake.backlog': 'boolean',
-  'wake.silenceEnded': 'boolean',
-  'wake.idle': 'boolean',
-  'wake.probability': 'probability',
   'pacing.replyDelayMs': 'range',
   'pacing.presenceWindowMs': 'range',
   'pacing.probeAfterMs': 'ms',
@@ -284,6 +256,10 @@ export function mergeBehavior(base, override) {
   const left = base && typeof base === 'object' ? base : DEFAULT_BEHAVIOR;
   if (override === undefined || override === null) return normalizeBehavior(left);
   if (typeof override !== 'object' || Array.isArray(override)) throw new Error('行为覆盖必须是对象');
+  for (const key of Object.keys(override)) {
+    if (key === BEHAVIOR_PROMPT_KEY) continue;
+    if (!BEHAVIOR_GROUPS.includes(key)) throw new Error(`行为覆盖 不支持字段「${key}」`);
+  }
   const merged = {};
   for (const group of BEHAVIOR_GROUPS) {
     const from = left[group] && typeof left[group] === 'object' ? left[group] : DEFAULT_BEHAVIOR[group];
@@ -311,29 +287,13 @@ export function mergeBehavior(base, override) {
 // 控制台据此把扁平表单值还原成嵌套对象。标签一律写成问句，不暴露字段名。
 
 const GROUP_TITLES = Object.freeze({
-  wake: { title: '什么样的消息会回', hint: '勾选哪些消息能叫起一轮回合；都不勾就只在私聊里回。' },
   pacing: { title: '回复快慢与在场节奏', hint: '0 表示不做限制；毫秒。' },
-  suppress: { title: '什么时候宁可不说', hint: '只会让回答更少，不会更多。' },
   delivery: { title: '发出去的方式', hint: '回执、命令、黑话与回合结束的收尾。' },
   sticker: { title: '表情包', hint: '用不用收藏表情、列表给多少、收藏频率与单张体积上限。' },
-  send: { title: '分条', hint: '一次回几条、隔多久、单条多长。' },
   deferred: { title: '延后回话', hint: '想等一会儿再回时，至少要等多久、最多能等多久；毫秒。' },
 });
 
 const FIELD_LABELS = Object.freeze({
-  'wake.private': { label: '私聊消息', hint: '一对一里每条都算叫到你。' },
-  'wake.at': { label: '被 @ 或被引用', hint: '群里点名最明确的一种。' },
-  'wake.quote': { label: '被回复引用', hint: '别人引用你某条消息时。' },
-  'wake.name': { label: '消息里叫到名字', hint: '按昵称子串匹配。' },
-  'wake.question': { label: '看着像在问问题', hint: '启发式判断，不是严格语法分析。' },
-  'wake.keyword': { label: '出现这些关键词', hint: '一行一个，命中任意一个就算。', type: 'textarea' },
-  'wake.speakerIds': { label: '这些成员说话', hint: '一行一个 QQ 号。' },
-  'wake.poke': { label: '被拍一拍', hint: '' },
-  'wake.anyMessage': { label: '每条消息', hint: '一对一路线全回的场合才开；群里开会很吵。' },
-  'wake.backlog': { label: '群里有人说话、没点名', hint: '关掉就只在被明确叫到时才开回合。' },
-  'wake.silenceEnded': { label: '潜水到期或手动静默结束', hint: '' },
-  'wake.idle': { label: '没人说话够久时主动开口', hint: '需要配合下面的「冷场判定」与「冷场复查间隔」。' },
-  'wake.probability': { label: '每条消息随手冒泡的概率', hint: '0~1；0 表示不冒泡。' },
   'pacing.replyDelayMs': { label: '回复前先等多久', hint: '拟人等待，只应用一次。' },
   'pacing.presenceWindowMs': { label: '说了话之后保持在场多久', hint: '0 = 不限；在场期内才会跟群里的闲话。' },
   'pacing.probeAfterMs': { label: '在场时冷场多久试探一次', hint: '0 = 关。' },

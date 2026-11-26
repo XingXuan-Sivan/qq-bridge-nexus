@@ -15,7 +15,7 @@
 
 | 批次 | 名称 | 依赖 | 交付 | 预估 |
 | --- | --- | --- | --- | --- |
-| B1 | 配置面统一 + 两档预设 | 无 | 22 项 schema、preset 解析（social-v1/social-v2）、旧键同批删除、严格校验、`/api/scheduling/state` | 3–4 天 |
+| B1 | 配置面统一 + 两档预设 | 无 | 40 项 schema、preset 解析（social-v1/social-v2）、旧键同批删除、严格校验、`/api/scheduling/state` | 3–4 天 |
 | B2 | 会话调度状态机 | B1 | `src/scheduling/engine.mjs` + 单定时器 + 回放工具（对照历史台账） | 5–7 天 |
 | B3 | 在场与观察 | B2 | `observing`/`held`、注入式观察、`presence.jsonl` | 4–5 天 |
 | B4 | 引导（steer）与忙时让路 | B2 | `steer.mjs`、busy 判定收紧、`steer` 台账 | 3–4 天 |
@@ -34,14 +34,14 @@
 **目标**：让「调参」这件事变得可预期——写错了会报错，切换档位能立刻看到生效值。
 
 **范围**
-- 新增 `src/scheduling/config.mjs`：24 项 schema、两档 preset 表（`social-v1` / `social-v2`）、resolve 顺序（内核 → preset → 平台 → 会话）。
+- 新增 `src/scheduling/config.mjs`：40 项 schema、两档 preset 表（`social-v1` / `social-v2`）、resolve 顺序（内核 → preset → 平台 → 会话）。
 - 改 `src/session/behavior.mjs`：`socialV2.wake.*` 并入同一 schema；`FIELD_TYPES`/`FIELD_LABELS` 同步；未知键报错（已是此行为，扩展到 wake 段）。
 - 改 `profiles/platforms/qq/platform.yml`：加 `scheduling.preset: social-v2` 与 §5.1 的覆盖块。
 - 新增 `/api/scheduling/state`（只读）。
 - 旧键处置：按 SPEC §5.4 的表在同一个提交里改完代码、平台档案、控制台表单与文档（该表在 B1 关闭时删除）；不写迁移脚本、不留只读别名、代码与测试不保留旧键名。`src/config/platforms.mjs` 里读旧方案层（`runtime.defaultPlan` / `platforms.users.<id>.defaultPlan` / `snowluma.*` / `dsh.*` / `platform.*` 旧形状）的分支同批删除，遇到旧形状报错。
 
 **进度（2026-11-26）**
-- [x] `src/scheduling/config.mjs`：24 项 schema、两档预设、严格校验（未知键报错 + 最近邻）、越界 clamp 记 `problems`。
+- [x] `src/scheduling/config.mjs`：40 项 schema、两档预设、严格校验（未知键报错 + 最近邻）、越界 clamp 记 `problems`。
 - [x] `src/platforms/index.mjs` `readPlatformScheduling()`：R1 派生（`tools.yml` 有 `risk: send` → social-v2，否则 social-v1）、按「目录+平台」缓存、解析失败沿用上一份有效值。
 - [x] `src/scheduling/policy.mjs` 只做翻译与分类；`bridge.js` 的 `schedulingPolicyV2()` 改为按平台读，`autoFollowupMs` 配置项删除（改成 `FOLLOWUP_AFTER_SPEAK_MS` 常量）。
 - [x] `profiles/platforms/qq/platform.yml` 加 `scheduling.preset: social-v2`。
@@ -83,7 +83,7 @@ node scripts/test-behavior.mjs
 - [x] bridge 接线与旧定时器删除：`deliverWakeV2` 吃调度器预扣预算，五个外部入口收口到 `scheduleWakeV2`，`settleTurnV2` 走 `finished()`，沉默/定时/角色刷新三条直通语义写进 SPEC §9.6。
 - [x] `scripts/replay-scheduling.mjs`（台账闭合核对，`--strict` 供 CI）。
 - [x] 删除 `pendingWakeReasons` 暂存队列与 `replayPendingWakeReasonsV2`：忙时只由调度器决定排队/引导，投递侧只剩按会话的串行队列（`deliverPrompt`）。
-- [ ] **B2b 触发面与睡眠租约并入调度**（`behavior.wake.*` 13 键 + `wakeConfig` 触发器 + `sleepTimer`）。一次改完，不留半残工具：
+- [x] **B2b 触发面与睡眠租约并入调度**（`behavior.wake.*` 13 键 + `wakeConfig` 触发器）。已完成 2026-11-26：
   1. `src/scheduling/config.mjs` 增 `trigger.events.{private,atMention,quote,nameMention,question,keyword,poke,anyMessage,backlog,silenceEnded,idle,probability,speakerIds,keywords}` 与 `wake.{infinite,sleepMs,noActionLimit}`；`checkValue` 补 `boolean / stringArray / idArray`；两档预设写真实值（v1：`anyMessage` + 0.1 概率；v2：mention 类全开、`anyMessage` 关）。
   2. `src/bridge.js` 的触发读取（`behaviorOf(key).wake.*`，约 10 处：`:4106`、`:5055` 的 `silenceEnded`，`:9485-9495` 的 `hasWake`，`:8277`/`:9110`/`:9186`/`:9194`/`:9332` 的状态回执）改读 `schedulingPolicyV2().trigger.events`。
   3. 删除 `behavior.wake` 组（`DEFAULT_BEHAVIOR`、`FIELD_TYPES`、`FIELD_LABELS`、`BEHAVIOR_GROUPS`）与 `platform.yml` 的 `behavior.wake`，`behavior.mjs` 从 5 组降到 4 组。
@@ -91,7 +91,7 @@ node scripts/test-behavior.mjs
   5. `wakeLine()` 的「当前唤醒条件」块改读 `trigger.events` + `wakeConfig.sleepUntil`；提示词不再暴露触发器可调。
   6. `sleepTimer` 由 `scheduler.suspend()`/`resume()` 接管，`setupSleepTimerV2` 与 `sleepTimer` 字段删除。
   7. 退出条件：`rg 'behavior\.wake|wakeOverrideFromTriggers|sleepTimer|pendingWake'` 在 `src profiles scripts` 里为 0（测试构造的历史 state 除外）；`test-audit` 全绿；`test-scheduling-config` 覆盖 `trigger.events.*` 与 `wake.*` 的严格校验。
-- [ ] `behavior.wake.*` 并入 `scheduling.trigger.events`，同批删 `wakeConfig` 与 `sleepTimer`（B2 最后一段）。
+- [x] `behavior.wake.*` 并入 `scheduling.trigger.events`、`wakeConfig` 收缩为睡眠租约。剩余 `sleepTimer` 字段并入 B3。
 
 **退出条件**
 - [ ] `replay-scheduling --strict` 在 24h 真实台账上零未闭合。
@@ -270,7 +270,7 @@ node scripts/test-commands.mjs
 | D-005 | 复核 | 2026-11-26 | D2 | `turn.maxMs` 300s | 改为 600s | 用户要求「参考 v2」：v2 单次 wait 300s、最多两次 | SPEC §5.2 social-v2 取 600000 | 已定 |
 | D-006 | 复核 | 2026-11-26 | D4 | steer 在工具调用中途是否真能送达 | **未实测**；依据是 DSH inbox 的 `next-step` 投影 + 现有 inject 23 次成功 | 无 DSH 内部文档可查 | B4 第一条退出条件就是实验钉住，未通过则退化为「回合结束立即重开」 | 待验证 |
 | D-004 | 复核 | 2026-11-26 | D1 | 唤醒次数 ≤12/h 即接近 v2 | 实测 9.47/h 仍显冷淡 | 观感取决于在场时长而非次数 | 新增「在场覆盖率」「连续参与率」两个验收指标 | 已修（SPEC §0.3） |
-| D-007 | 复核 | 2026-11-26 | D2 | 配置面 20 项 | 增至 24 项：`trigger.ambientProbability`、`pacing.skipProbability`、`pacing.cooldownMs`、`spin.{afterMs,probability,cooldownMs}` | 一代的「选择性沉默 0.15」与「冷场试探 6min/25%」在 20 项里无处表达，照抄会失真 | SPEC §5 与 §5.2 同步；B1 schema 按 24 项做 | 已定 |
+| D-007 | 复核 | 2026-11-26 | D2 | 配置面 20 项 | 增至 24 项（B2b 后 40 项）：`trigger.ambientProbability`、`pacing.skipProbability`、`pacing.cooldownMs`、`spin.{afterMs,probability,cooldownMs}` | 一代的「选择性沉默 0.15」与「冷场试探 6min/25%」在 20 项里无处表达，照抄会失真 | SPEC §5 与 §5.2 同步；B1 schema 按 24 项做 | 已定 |
 | D-008 | 实施 | 2026-11-26 | D1 | B1 只换配置面 | 三项立即生效（`trigger.*`/`batch.*`/`budget.wakesPerHour`），其余只进 schema；`batching.direct` 固定 0/0；heat 的窗口与阈值变常量 | 直接套 SPEC §5.2 目标值会在没有 hold/observe 时改变群聊节拍；`direct` 攒批只会让「在吗」变「人呢」 | SPEC §5.5 写清边界；`heat.*` 三键从 schema 移除，只留 `budget.wakesPerHour` | 已定（B1 落地） |
 | D-009 | 实施 | 2026-11-26 | D2 | `behavior.pacing.*` 四项迁入 `scheduling.*` | B1 不迁，仍由 `src/session/pace.mjs` 读行为段 | 在场窗口要被 B3 的 observing 取代，提前搬会变成同一概念两处生效 | B3 一次性迁移，迁完删除行为段四键 | 已定（延后到 B3） |
 | D-010 | 实施 | 2026-11-26 | D2 | 行为段 `send.*` / `suppress.*` 原样搬运 | 两处语义收紧：`send.allowQuote` 布尔 → `delivery.quoteProbability`（>0 才算开，默认 0.15）；`burstMaxMessages`「一次最多 8 条」硬上限取消 | 30 小时 19 条发言引用 19 次（ratio 1.0），布尔开关只会「全引」或「全不引」；条数上限应由账号级 `limits.send` 兜底，平台不重复设限 | SPEC §5.4/§5.5 记录；回归断言在 `test-outbox-say.mjs`（quoteProbability 0 → 不带引用）与 `test-outbox.mjs`（gapMs 区间） | 已定（B1b 落地） |

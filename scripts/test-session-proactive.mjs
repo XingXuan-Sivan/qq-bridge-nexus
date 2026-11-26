@@ -72,14 +72,15 @@ test('③ 唤醒原因不再决定准入：没有分类表，也没有两轴函�
     assert.equal(new RegExp(`\\b${symbol}\\b`).test(BRIDGE), false, `bridge.js 里不应再有 ${symbol}`);
   }
   // 原因仍然被计算，但只用于观测与投递内容，不进准入。
-  // 函数随单管道改造改名为 wakeOf(behavior, st, event)：触发面来自平台 behavior 段。
-  // 冷场只有一条链（behavior.wake.idle + pacing.idle*）：主动机会定时器连同配置一起删掉，别再长回来。
+  // 触发面来自平台调度的 trigger.events（wakeOf(st, event)）；冷场只有一条链（trigger.events.idle
+  // + 调度器的 spin）：主动机会定时器连同配置一起删掉，别再长回来。
   for (const symbol of ['scheduleProactiveCheckV2', 'cancelProactiveCheckV2', 'proactiveTimer', 'socialV2\\.proactive', 'proactiveCheck']) {
     assert.equal(new RegExp(symbol).test(BRIDGE), false, `bridge.js 里不该再有 ${symbol}`);
   }
   assert.match(BRIDGE, /scheduleWakeV2\(key, 'idle'\)/, '冷场唤醒走 idle');
   assert.match(BRIDGE, /function rescheduleWakeTimersAfterAccessChange\(/, '准入变化只重排唤醒定时器');
-  assert.match(BRIDGE, /function wakeOf\(behavior, st, event\) \{/);
+  assert.match(BRIDGE, /function wakeOf\(st, event\) \{/);
+  assert.match(BRIDGE, /function triggerEventsV2\(\) \{/, '触发面只从平台调度读一处');
 });
 
 test('④ 投递点签发许可，出站只认许可；排程与投递不再各自判一次', () => {

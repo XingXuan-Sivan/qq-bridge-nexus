@@ -20,13 +20,14 @@ test('行为与预设解耦：装了桥接预设 + 会话覆盖行为，两者�
   const h = await bridgeHarness();
   try {
     // 会话覆盖是「对象」（只覆盖写了的字段），不再是 social-v2 这类预设名。
-    h.state.profiles[GROUP] = { agentPreset: 'injected', behavior: { wake: { anyMessage: true } } };
-    assert.equal(h.behaviorOf(GROUP).wake.anyMessage, true);
-    assert.equal(h.behaviorOf(GROUP).wake.at, true, '没写的字段跟随平台 behavior 段');
+    // 触发面已经搬到平台调度，这里用行为段自己的字段验证覆盖语义。
+    h.state.profiles[GROUP] = { agentPreset: 'injected', behavior: { delivery: { merge: true } } };
+    assert.equal(h.behaviorOf(GROUP).delivery.merge, true);
+    assert.equal(h.behaviorOf(GROUP).delivery.commands, true, '没写的字段跟随平台 behavior 段');
     assert.equal(h.agentPresetOf(GROUP), 'injected');
     // 预设换成执行体默认（直通）也不会动行为：两条轴独立。
-    h.state.profiles[PRIVATE] = { agentPreset: 'agent-default', behavior: { wake: { anyMessage: true } } };
-    assert.equal(h.behaviorOf(PRIVATE).wake.anyMessage, true);
+    h.state.profiles[PRIVATE] = { agentPreset: 'agent-default', behavior: { delivery: { merge: true } } };
+    assert.equal(h.behaviorOf(PRIVATE).delivery.merge, true);
     assert.equal(h.agentPresetOf(PRIVATE), 'agent-default');
   } finally {
     await h.close();
@@ -44,13 +45,17 @@ test('Agent 会话的受众：没进名单的群被拦下，owner 私聊照常',
   }
 });
 
-test('未单独覆盖行为的会话用平台 behavior 段的默认值', async () => {
+test('触发面与行为段分家：什么消息能叫起回合由平台调度决定', async () => {
   const h = await bridgeHarness();
   try {
-    // 平台级 defaultBehavior 已随行为档案层删除：默认值直接读 profiles/platforms/qq/platform.yml 的 behavior 段。
-    h.state.profiles[GROUP] = { behavior: null };
-    assert.equal(h.behaviorOf(GROUP).wake.at, true);
-    assert.equal(h.behaviorOf(GROUP).wake.idle, false);
+    // 平台默认预设是 social-v2：@/引用/提问/拍一拍/关键词/积压/潜水结束开着，随机冒泡关着。
+    assert.equal(h.triggerEventsOf(GROUP).atMention, true);
+    assert.equal(h.triggerEventsOf(GROUP).idle, false);
+    assert.equal(h.triggerEventsOf(GROUP).probability, 0);
+    // 行为覆盖只影响「怎么回」，不再有 wake 这一组可写。
+    h.state.profiles[GROUP] = { behavior: { deferred: { minQuietMs: 70000 } } };
+    assert.equal(h.behaviorOf(GROUP).deferred.minQuietMs, 70000);
+    assert.equal(h.triggerEventsOf(GROUP).atMention, true, '改行为不动触发面');
   } finally {
     await h.close();
   }

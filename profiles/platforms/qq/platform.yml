@@ -22,20 +22,6 @@ scheduling:
 # 字段含义见 docs/SESSION_UNIFICATION.md §5；取值按 social-v2 的效果对齐，冷场主动默认关闭。
 behavior:
   prompt: style.md
-  wake:
-    private: true
-    at: true
-    quote: true
-    name: true
-    question: true
-    keyword: [机器人, 小助手, ai, bot]
-    speakerIds: []
-    poke: true
-    anyMessage: false
-    backlog: true
-    silenceEnded: true
-    idle: false
-    probability: 0.05
   pacing:
     replyDelayMs:
       min: 1200

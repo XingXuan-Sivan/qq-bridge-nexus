@@ -15,7 +15,27 @@ export const DEFAULT_PRESET = 'social-v2';
 /** 字段表：`路径 → {type, 取值范围}`。控制台表单、严格校验、报错建议都读这一份。 */
 export const SCHEDULING_SCHEMA = Object.freeze({
   'trigger.mode': { type: 'enum', values: ['everyMessage', 'mention+batch', 'batchOnly'] },
-  'trigger.ambientProbability': { type: 'probability' },
+  // 触发面：哪些事件值得开一次回合。平台只决定「听什么」，不决定「怎么叫」。
+  'trigger.events.private': { type: 'boolean' },
+  'trigger.events.atMention': { type: 'boolean' },
+  'trigger.events.quote': { type: 'boolean' },
+  'trigger.events.nameMention': { type: 'boolean' },
+  'trigger.events.question': { type: 'boolean' },
+  'trigger.events.keyword': { type: 'boolean' },
+  'trigger.events.poke': { type: 'boolean' },
+  'trigger.events.anyMessage': { type: 'boolean' },
+  'trigger.events.backlog': { type: 'boolean' },
+  'trigger.events.silenceEnded': { type: 'boolean' },
+  'trigger.events.idle': { type: 'boolean' },
+  'trigger.events.probability': { type: 'probability' },
+  'trigger.events.speakerIds': { type: 'idArray' },
+  'trigger.events.keywords': { type: 'stringArray' },
+
+  // 睡眠租约：不说话之后「什么时候再来」的兜底。模型可以用 deferred 指定更短的时间，
+  // 这里管的是「没指定时」的默认值与「无限期潜水」的底线。
+  'wake.infinite': { type: 'boolean' },
+  'wake.sleepMs': { type: 'range', min: 0, max: 86400000 },
+  'wake.noActionLimit': { type: 'count', min: 0, max: 100 },
 
   'batch.quietMs': { type: 'ms', min: 0, max: 600000 },
   'batch.maxWaitMs': { type: 'ms', min: 0, max: 600000 },
@@ -55,7 +75,16 @@ export const SCHEDULING_SCHEMA = Object.freeze({
  */
 export const SCHEDULING_PRESET_VALUES = Object.freeze({
   'social-v1': Object.freeze({
-    trigger: { mode: 'everyMessage', ambientProbability: 0.1 },
+    trigger: {
+      mode: 'everyMessage',
+      events: {
+        private: true, atMention: true, quote: true, nameMention: false,
+        question: false, keyword: true, poke: false, anyMessage: true,
+        backlog: false, silenceEnded: false, idle: false,
+        probability: 0.1, speakerIds: [], keywords: ['机器人', '小助手', 'ai', 'bot'],
+      },
+    },
+    wake: { infinite: true, sleepMs: { min: 300000, max: 7200000 }, noActionLimit: 3 },
     batch: { quietMs: 0, maxWaitMs: 15000 },
     presence: { holdMs: { min: 0, max: 0 }, waitMs: 0, observeMs: 0 },
     budget: { wakesPerHour: { idle: 0, warm: 0, hot: 0 } },
@@ -67,7 +96,16 @@ export const SCHEDULING_PRESET_VALUES = Object.freeze({
     turn: { maxMs: 60000 },
   }),
   'social-v2': Object.freeze({
-    trigger: { mode: 'mention+batch', ambientProbability: 1 },
+    trigger: {
+      mode: 'mention+batch',
+      events: {
+        private: true, atMention: true, quote: true, nameMention: true,
+        question: true, keyword: true, poke: true, anyMessage: false,
+        backlog: true, silenceEnded: true, idle: false,
+        probability: 0, speakerIds: [], keywords: ['机器人', '小助手', 'ai', 'bot'],
+      },
+    },
+    wake: { infinite: true, sleepMs: { min: 300000, max: 7200000 }, noActionLimit: 3 },
     batch: { quietMs: 4000, maxWaitMs: 8000 },
     presence: { holdMs: { min: 120000, max: 300000 }, waitMs: 45000, observeMs: 300000 },
     budget: { wakesPerHour: { idle: 4, warm: 8, hot: 12 } },
@@ -158,6 +196,18 @@ function checkValue(path, rule, value, problems) {
     }
     return value;
   }
+  if (rule.type === 'boolean') {
+    if (typeof value !== 'boolean') throw new Error(`「${path}」必须是 true / false`);
+    return value;
+  }
+  if (rule.type === 'stringArray' || rule.type === 'idArray') {
+    if (!Array.isArray(value)) throw new Error(`「${path}」必须是列表`);
+    const items = value.map((item) => String(item).trim()).filter(Boolean);
+    if (rule.type === 'idArray' && items.some((item) => !/^\d+$/.test(item))) {
+      throw new Error(`「${path}」只能放数字 id`);
+    }
+    return [...new Set(items)];
+  }
   if (rule.type === 'range') {
     if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error(`「${path}」必须是 {min,max}`);
     const min = checkValue(`${path}.min`, { type: 'ms', min: rule.min, max: rule.max }, value.min, problems);
@@ -233,6 +283,7 @@ export function toEnginePolicy(config) {
       injectAmbient: true,
     },
     trigger: cfg.trigger,
+    wake: cfg.wake,
     presence: cfg.presence,
     spin: cfg.spin,
     steer: cfg.steer,

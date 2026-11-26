@@ -42,12 +42,10 @@ test('别名指向同一条目，且不会抢走主名', () => {
   assert.equal(registry.match('/new').name, '/new');
 });
 
-test('元数据条目（无 handler）不拦截，返回 handled:false 让调用方回退旧链', async () => {
+test('没有 handler 的命令不允许注册', () => {
   const { registry } = makeRegistry();
-  registry.register({ id: 'silent', name: '/silent', help: '静默' });
-  assert.equal(registry.list()[0].migrated, false);
-  const result = await registry.dispatch('/silent', { isOwner: true });
-  assert.deepEqual(result, { handled: false, matchedId: 'silent', migrated: false });
+  assert.throws(() => registry.register({ id: 'silent', name: '/silent', help: '静默' }), /handler 必须是函数/);
+  assert.equal(registry.list().length, 0);
 });
 
 test('迁移条目：handler 收到 ctx 与参数，返回值透传', async () => {
@@ -177,7 +175,7 @@ test('内置命令：五条都在注册表里，且都挂了 handler', () => {
   const { registry } = makeBuiltinHarness();
   const ids = registry.list().map((entry) => entry.id).sort();
   assert.deepEqual(ids, ['active', 'perm', 'reset', 'role', 'silent']);
-  assert.ok(registry.list().every((entry) => entry.migrated === true && entry.source === 'bridge'));
+  assert.ok(registry.list().every((entry) => entry.source === 'bridge'));
   assert.equal(registry.match('/quiet').entry.id, 'silent');
   assert.equal(registry.match('/speak').entry.id, 'active');
 });

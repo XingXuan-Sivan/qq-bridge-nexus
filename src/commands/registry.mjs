@@ -57,7 +57,7 @@ export function createCommandRegistry({ log = () => {} } = {}) {
     const permission = input.permission ?? 'admin';
     if (!COMMAND_SCOPES.includes(scope)) throw new Error(`命令 ${id} 的 scope 不合法：${scope}`);
     if (!COMMAND_PERMISSIONS.includes(permission)) throw new Error(`命令 ${id} 的 permission 不合法：${permission}`);
-    if (input.handler != null && typeof input.handler !== 'function') throw new Error(`命令 ${id} 的 handler 必须是函数`);
+    if (typeof input.handler !== 'function') throw new Error(`命令 ${id} 的 handler 必须是函数`);
 
     const entry = Object.freeze({
       id,
@@ -69,8 +69,7 @@ export function createCommandRegistry({ log = () => {} } = {}) {
       group: String(input.group ?? '其他').trim() || '其他',
       source: input.source === 'plugin' ? 'plugin' : 'bridge',
       pluginId: input.pluginId ?? null,
-      migrated: typeof input.handler === 'function',
-      handler: input.handler ?? null,
+      handler: input.handler,
     });
 
     const claimed = claimName(name, entry);
@@ -109,7 +108,6 @@ export function createCommandRegistry({ log = () => {} } = {}) {
     const hit = match(text);
     if (!hit) return { handled: false };
     const { entry, name, arg } = hit;
-    if (!entry.handler) return { handled: false, matchedId: entry.id, migrated: false };
     if (overrides.get(entry.id)?.enabled === false) return { handled: true, denied: true, matchedId: entry.id, reason: 'disabled' };
     if (entry.scope === 'private' && ctx.kind !== 'private') return { handled: true, denied: true, matchedId: entry.id, reason: 'scope' };
     if (entry.scope === 'group' && ctx.kind !== 'group') return { handled: true, denied: true, matchedId: entry.id, reason: 'scope' };

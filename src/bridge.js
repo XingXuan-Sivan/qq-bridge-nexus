@@ -203,8 +203,7 @@ import { buildCommandsPayload } from './commands/payload.mjs';
 // 会话重置的清理序列（P7 第三步），deps 见 src/session/reset.mjs 的文件头。
 import { createSessionResetter } from './session/reset.mjs';
 // 会话准入：两态单源名单（白名单/黑名单），不再有 per-profile 三态或白名单投影。
-import { createAccessConfig, normalizeAccessConfig, normalizeAccessEntries, resolveAccess, resolveAccessSummary } from './session/access.mjs';
-import { migrateAccessModel, summarizeAccessConfig } from './session/access-migrate.mjs';
+import { createAccessConfig, normalizeAccessConfig, normalizeAccessEntries, resolveAccess, resolveAccessSummary, summarizeAccessConfig } from './session/access.mjs';
 // 调度内核（L1）：合批、预算、档位、游标全部是纯函数，桥接只负责喂事件与执行结论。
 import { tighterTier } from './scheduling/batching.mjs';
 import { createPacingState, normalizePacingState, takeToken, refundToken, pacingSnapshot } from './scheduling/pacing.mjs';
@@ -1431,71 +1430,12 @@ function loadConfig() {
       }
     }
   }
-  // 结构迁移：早期版本把默认行为档案存在 config.behavior.default、把方案定义指针存在 config.runtime.plans。
-  // 两者都由会话档案的 behavior 承担；旧键留在文件里只会让人以为还能改，启动时自愈删除一次。
-  {
-    const configFile = path.join(ROOT, 'config.json');
-    const fresh = readConfigObject(configFile);
-    let changed = false;
-    if (fresh.behavior && 'default' in fresh.behavior) { delete fresh.behavior.default; changed = true; }
-    if (fresh.runtime && 'plans' in fresh.runtime) { delete fresh.runtime.plans; changed = true; }
-    if (changed) {
-      try {
-        atomicWriteJson(configFile, fresh);
-        log('config.json：已移除 behavior.default 与 runtime.plans 两项废弃键');
-      } catch (error) {
-        log(`⚠️ 迁移 config.json 失败：${error?.message ?? error}`);
-      }
-    }
-  }
   cfg.behaviorPrompt = normalizeBehaviorPrompt(file.behaviorPrompt);
   cfg.promptDelivery = normalizePromptDelivery(file.promptDelivery);
-  // `summary` 模式已并入 `auto`：截断正文会让操作流程断在半句话上，不再提供。
-  if (String(file.behaviorPrompt?.injection ?? '').trim() === 'summary'
-      || Object.hasOwn(file.behaviorPrompt ?? {}, 'summaryChars')) {
-    try {
-      const configFile = path.join(ROOT, 'config.json');
-      const fresh = readConfigObject(configFile);
-      if (fresh.behaviorPrompt && typeof fresh.behaviorPrompt === 'object') {
-        fresh.behaviorPrompt.injection = 'auto';
-        delete fresh.behaviorPrompt.summaryChars;
-        atomicWriteJson(configFile, fresh);
-        log('behaviorPrompt：summary 模式已并入 auto，summaryChars 已从 config.json 删除');
-      }
-    } catch (error) {
-      log(`⚠️ behaviorPrompt 迁移写盘失败：${error?.message ?? error}`);
-    }
-  }
-  // 人格卡注入上限：注入块 `core-persona` 是唯一来源；旧键只做一次性迁移。
-  // 迁移后 config.json 里不再保留 `limits.personaInjectChars` / `role.maxInjectChars`。
-  {
-    const legacy = Number(file.limits?.personaInjectChars) || Number(file.role?.maxInjectChars) || 0;
-    const current = Number(cfg.promptBlocks[PERSONA_BLOCK_ID]?.maxChars);
-    if (!(Number.isInteger(current) && current > 0) && legacy > 0) {
-      cfg.promptBlocks = {
-        ...cfg.promptBlocks,
-        [PERSONA_BLOCK_ID]: { ...(cfg.promptBlocks[PERSONA_BLOCK_ID] ?? {}), maxChars: applyRoleInjectLimit(legacy) },
-      };
-    }
-    const hasLegacyKeys = Boolean(file.limits && 'personaInjectChars' in file.limits)
-      || Boolean(file.role && 'maxInjectChars' in file.role);
-    if (hasLegacyKeys) {
-      try {
-        const configFile = path.join(ROOT, 'config.json');
-        const fresh = readConfigObject(configFile);
-        if (fresh.limits && 'personaInjectChars' in fresh.limits) delete fresh.limits.personaInjectChars;
-        if (fresh.role && 'maxInjectChars' in fresh.role) delete fresh.role.maxInjectChars;
-        atomicWriteJson(configFile, { ...fresh, promptBlocks: cfg.promptBlocks });
-        log('人格卡注入上限已迁到注入块 core-persona.maxChars，旧键已从 config.json 删除');
-      } catch (error) {
-        log(`⚠️ 人格卡注入上限迁移写盘失败：${error?.message ?? error}`);
-      }
-    }
-    roleInjectMaxChars = personaInjectCharsFromBlocks(cfg.promptBlocks);
-    roleInjectEnabled = personaInjectEnabledFromBlocks(cfg.promptBlocks);
-    cfg.role = { ...(file.role ?? {}), saveApply: file.role?.saveApply === 'immediate' ? 'immediate' : 'nextWake' };
-    roleSaveApplyDefault = cfg.role.saveApply;
-  }
+  roleInjectMaxChars = personaInjectCharsFromBlocks(cfg.promptBlocks);
+  roleInjectEnabled = personaInjectEnabledFromBlocks(cfg.promptBlocks);
+  cfg.role = { ...(file.role ?? {}), saveApply: file.role?.saveApply === 'immediate' ? 'immediate' : 'nextWake' };
+  roleSaveApplyDefault = cfg.role.saveApply;
 
   // ── v0.3.0 新配置段（字段说明见 docs/guides/CONFIGURATION.md）──────────────────
   // 人际连续性：默认开启，共享策略默认「仅共享基础身份」（identity）。
@@ -2512,21 +2452,6 @@ let mediaSweepTimer = null;
     corePromptBlocks.setOverrides(cfg.promptBlocks, { perBlockDefault: cfg.limits?.promptBlocks?.perBlockDefault ?? 0 });
   };
   registerCoreBlocks();
-  // P3 迁移：插件配置从 plugins.json 搬进 config.json 的 plugins 段（原文件备份成 .bak）。
-  if (!cfg.plugins) {
-    const legacyPluginsFile = path.join(ROOT, 'plugins.json');
-    const legacyPlugins = fs.existsSync(legacyPluginsFile) ? readJsonSafe(legacyPluginsFile, null) : null;
-    if (legacyPlugins && typeof legacyPlugins === 'object') {
-      cfg.plugins = legacyPlugins;
-      saveConfigSection('plugins', legacyPlugins);
-      try {
-        fs.renameSync(legacyPluginsFile, `${legacyPluginsFile}.bak`);
-        log('插件配置已迁入 config.json（原 plugins.json 备份为 plugins.json.bak）');
-      } catch (error) {
-        log(`⚠️ plugins.json 备份失败（配置已迁入 config.json）：${error?.message ?? error}`);
-      }
-    }
-  }
   // 内置平台（QQ）的后端配置来源：每次发送现取，config 热改后不必重启。
   // 地址与 token 属于平台实现，所以它们只经过适配器；内核不知道 httpUrl 长什么样。
   configureUserPlatformBackend(() => ({
@@ -4085,7 +4010,7 @@ let mediaSweepTimer = null;
     clearManualSilencePasses();
     for (const [key, st] of socialV2.conversations) {
       if (!st) continue;
-      if (st.sleepTimer) { clearTimeout(st.sleepTimer); st.sleepTimer = null; }
+      wakeScheduler.sleep(key, {});
       clearIdleTimer(key);
       st.manualSilenceMissedDirect = false;
     }
@@ -11102,7 +11027,7 @@ let mediaSweepTimer = null;
           if (!v2ToolEnabled('crossGroup')) { sendJson({ ok: false, error: '工具未启用：admin（op=cross_group_query）' }, 403); return; }
           const capability = String(body.capability ?? '');
           const target = String(body.targetConversationId ?? body.targetGroupId ?? '').trim();
-          const check = checkCrossConversation(cfg, key, target, capability);
+          const check = checkCrossConversation(cfg, key, target, capability, { state, platform: activeUserPlatform() });
           ext.audit.append('crossgroup.query', { from: key, to: target, capability, ok: check.ok, reason: check.ok ? undefined : check.reason });
           if (!check.ok) { sendJson({ ok: false, error: check.reason }, 403); return; }
           const echo = { targetConversationId: target, targetGroupId: target };
@@ -13693,10 +13618,6 @@ let mediaSweepTimer = null;
     const key = opts.key || st.key;
     if (!key) return;
     if (!wakeSafetyFor(key, st).guaranteed) {
-      if (st.sleepTimer) {
-        clearTimeout(st.sleepTimer);
-        st.sleepTimer = null;
-      }
       st.wakeConfig = defaultWakeConfigV2();
       if (!opts.skipSave) saveSocialV2State();
       setupSleepTimerV2(key);
@@ -13734,7 +13655,6 @@ let mediaSweepTimer = null;
         wakeOverflow: null,
         wakeMergedCount: 0,
         backlogSinceWake: 0,
-        sleepTimer: null,
         lastIncomingAt: 0,
         lastUnreadSeq: 0,
         lastReadThroughSeq: 0,
@@ -13801,8 +13721,7 @@ let mediaSweepTimer = null;
             wakeOverflow: null,
             wakeMergedCount: 0,
             backlogSinceWake: Number(val.backlogSinceWake) || 0,
-            sleepTimer: null,
-            lastIncomingAt: Number(val.lastIncomingAt) || 0,
+                lastIncomingAt: Number(val.lastIncomingAt) || 0,
             lastUnreadSeq: Number(val.lastUnreadSeq) || 0,
             lastReadThroughSeq: Number.isSafeInteger(val.lastReadThroughSeq) && val.lastReadThroughSeq >= 0
               ? Math.min(val.lastReadThroughSeq, Number(val.lastUnreadSeq) || 0) : 0,
@@ -14004,26 +13923,8 @@ let mediaSweepTimer = null;
       } catch (error) { log(`⚠️ 清理会话唤醒配置失败：${error?.message ?? error}`); }
     };
 
-    const adminPassiveKeys = (cfg.admins ?? [])
-      .filter((admin) => admin?.exemptPassive === true)
-      .map((admin) => keyOfShape('direct', admin.id, { platform: admin.platform, account: admin.account }));
-    const applyAccessMigration = () => {
-      const result = migrateAccessModel(state, {
-        ownerKey: ownerPrivateKey(),
-        adminPassiveKeys,
-      });
-      if (!result.changed) return false;
-      state.defaults = result.defaults;
-      state.profiles = result.profiles;
-      sessionDirectory = null;
-      saveState();
-      log(`会话准入迁移完成：被动 ${result.defaults.passive.mode}/${result.defaults.passive.entries.length} 条，主动 ${result.defaults.proactive.mode}/${result.defaults.proactive.entries.length} 条`);
-      return true;
-    };
-
     if (Number(state.migratedAt) > 0) {
       cleanupLegacy();
-      applyAccessMigration();
       return;
     }
 
@@ -14084,7 +13985,7 @@ let mediaSweepTimer = null;
       sessions: migrated.sessions,
       sessionPolicies: migrated.sessionPolicies,
       profiles: migrated.profiles,
-      defaults: migrated.defaults,
+      defaults: createAccessConfig('deny'),
       migratedAt: 0,
     };
     sessionDirectory = null;
@@ -14098,15 +13999,7 @@ let mediaSweepTimer = null;
       }
       state = verify.state;
       state.migratedAt = Date.now();
-      state.defaults = migrated.defaults;
-      const accessResult = migrateAccessModel(state, {
-        ownerKey: ownerPrivateKey(),
-        adminPassiveKeys,
-      });
-      if (accessResult.changed) {
-        state.defaults = accessResult.defaults;
-        state.profiles = accessResult.profiles;
-      }
+      state.defaults = createAccessConfig('deny');
       sessionDirectory = null;
       saveState();
     } catch (error) {
@@ -16114,10 +16007,7 @@ let mediaSweepTimer = null;
     // 无论提前唤醒还是超时唤醒，都清理有限潜水定时器与 sleepUntil，避免状态残留/重复唤醒
     const prevSleepUntil = st.wakeConfig.sleepUntil;
     const hadFiniteSleep = !st.wakeConfig.infinite && !!prevSleepUntil && Number.isFinite(Date.parse(prevSleepUntil));
-    if (st.sleepTimer) {
-      clearTimeout(st.sleepTimer);
-      st.sleepTimer = null;
-    }
+    wakeScheduler.sleep(key, {});
     st.wakeConfig.sleepUntil = null;
     st.wakeConfig.lastWakeAt = now;
     st.wakeConfig.wakeCount = (st.wakeConfig.wakeCount || 0) + 1;
@@ -16391,49 +16281,16 @@ let mediaSweepTimer = null;
     });
   }
 
+  // 睡眠租约也交给会话调度器：同一会话只有一个到期时间，不再另挂一只定时器。
   function setupSleepTimerV2(key) {
-    return setupSleepTimerV2Impl(key);
-  }
-
-  function setupSleepTimerV2Impl(key) {
     if (cfg.socialV2?.enabled === false) return;
     if (!canEverRun(key, state)) return;
-    // 潜水到期唤醒同样是主动行为：没授权就不排定时器（投递闸门还会再拦一次）。
+    // 潜水到期唤醒同样是主动行为：没授权就不排（投递闸门还会再拦一次）。
     if (!canStartUnprompted(key, state)) return;
     const st = getSocialV2State(key);
-    if (st.sleepTimer) {
-      clearTimeout(st.sleepTimer);
-      st.sleepTimer = null;
-    }
-    if (socialV2.paused) return;
     const wc = st.wakeConfig;
-    if (!wc || wc.infinite || !wc.sleepUntil) return;
-    const until = Date.parse(wc.sleepUntil);
-    if (!Number.isFinite(until)) return;
-    const delay = until - Date.now();
-    if (delay <= 0) {
-      scheduleWakeV2(key, 'timeout');
-      return;
-    }
-    // Node setTimeout 超过 2^31-1ms 会按 1ms 触发；远未来定时器先等一小段后重新续期，
-    // 而不是提前唤醒。这里刻意用 100 秒级的小步长（而不是 24 天的上限）：
-    // 每次续期都会用 Date.now() 重新算剩余时间，系统时钟被校正/跳变时能很快纠正过来。
-    const MAX_TIMEOUT_MS = 100009;
-    if (delay > MAX_TIMEOUT_MS) {
-      st.sleepTimer = setTimeout(() => {
-        st.sleepTimer = null;
-        setupSleepTimerV2(key);
-      }, MAX_TIMEOUT_MS);
-      st.sleepTimer.unref?.();
-      log(`[wake] 设置远未来有限潜水定时器 ${key}，首段 ${Math.round(MAX_TIMEOUT_MS / 1000)} 秒后续期`);
-      return;
-    }
-    st.sleepTimer = setTimeout(() => {
-      st.sleepTimer = null;
-      scheduleWakeV2(key, 'timeout');
-    }, delay);
-    st.sleepTimer.unref?.();
-    log(`[wake] 设置有限潜水定时器 ${key}，剩余 ${Math.round(delay / 1000)}s`);
+    const until = wc && !wc.infinite ? Date.parse(wc.sleepUntil ?? '') : 0;
+    wakeScheduler.sleep(key, { untilAt: Number.isFinite(until) ? until : 0 });
   }
 
   // 准入名单热更新：被拒绝的会话立刻撤掉所有「无人触发的」定时器（回合收尾回看、冷场），
@@ -16458,10 +16315,6 @@ let mediaSweepTimer = null;
   function clearSocialV2Timers(key) {
     const st = socialV2.conversations.get(key);
     if (!st) return;
-    if (st.sleepTimer) {
-      clearTimeout(st.sleepTimer);
-      st.sleepTimer = null;
-    }
     if (st.idleTimer) {
       clearTimeout(st.idleTimer);
       st.idleTimer = null;

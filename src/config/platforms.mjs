@@ -113,8 +113,6 @@ function normalizeUserEntry(entry) {
   // 写进 options 里会让适配器收到一个与它无关的键。缺省即启用。
   const wanted = src.enabled !== undefined ? src.enabled : merged.enabled;
   delete merged.enabled;
-  // 已退役的方案指针不能再落在 options 里：那是内核私有语义，不是平台选项。
-  delete merged.defaultPlan;
   const { connection, options } = splitByKeys(merged, USER_TRANSPORT_KEYS);
   return { account: accountName(src.account), enabled: wanted !== false, transport: connection, options };
 }

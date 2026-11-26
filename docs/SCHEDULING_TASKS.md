@@ -21,7 +21,7 @@
 | B4 | 引导（steer）与忙时让路 | B2 | `steer.mjs`、busy 判定收紧、`steer` 台账 | 3–4 天 |
 | B5 | 投递简化 | B1 | `delivery.gapMs`、引用概率、半句合并默认关 | 2–3 天 |
 | B6 | 平台能力契约 | B1,B5 | `capabilities` 降级、最小平台 smoke | 3–4 天 |
-| C | 迁移兼容层清理（暂缓） | 无 | 删 `platforms.mjs` 旧形状解码、命令表 `migrated` 双路径、`legacyAccess` | 1–2 天 |
+| C | 迁移兼容层清理 | 无 | 删 `platforms.mjs` 旧形状解码、命令表 `migrated` 双路径、`legacyAccess`、旧准入迁移 | 1–2 天 |
 
 **QQ 默认值切换**在 B3 完成后做一次（`preset: social-v2` 上线），B4 完成后补一次（steer 引导生效）。其余批次不改默认手感。
 
@@ -126,14 +126,14 @@ node scripts/watch-message-link.mjs --json --hours 24
 - [x] `presence.jsonl` 每分钟每会话一行（`createCappedLogger`，状态/原因/到期时刻）。
 - [x] `pace.mjs`：在场判定对所有非时钟 reason 生效；`noteSpoken` 有窗口就记在场。
 - [x] `turn.md` 与 registry 加 `act.wait` / `presence.observeMs`，golden 重录。
-- [ ] watcher 读出覆盖率（`watch-message-link.mjs` 还没解析 `presence.jsonl`）。
+- [x] watcher 读出覆盖率（`watch-message-link.mjs` 解析 `presence.jsonl`，输出 `presence.coverage` / `presence.continuousRatio`）。
 - [ ] 真实群 24h 数据。
 
 **退出条件**
 - [ ] 真实群 24h：在场覆盖率 ≥60%、连续参与率 ≥35%、每次发言条数 p50 ≥2、唤醒 4–6/h、引用 ≤40%。
 - [ ] 回合 wall time p50 上升但 `turn.maxMs` 未触顶（<240s）。
 - [ ] 每回合新输入 token ≤ 现状 110%（A4）。
-- [ ] `presence.jsonl` 能被 watcher 读出覆盖率。
+- [x] `presence.jsonl` 能被 watcher 读出覆盖率（2026-11-26 冒烟：`--json --hours 6` 返回 `presence.samples` / `sessions` / `coverage` / `continuousRatio`）。
 
 **验收**
 ```bash
@@ -243,7 +243,7 @@ node scripts/test-deleted-symbols.mjs
 
 ---
 
-### C 批 迁移兼容层清理（暂缓，等用户点头）
+### C 批 迁移兼容层清理（已完成源码侧，2026-11-26）
 
 > 用户已定范围：三处一起清。与 B1 不冲突，但**不要和 B1 同批**，以免一次提交同时改配置语义与兼容层。
 
@@ -251,19 +251,20 @@ node scripts/test-deleted-symbols.mjs
 
 **范围**
 - `src/config/platforms.mjs`：**已完成（2026-11-26）**——`migrateConfigObject()`、`migrated` 标志、`runtime.defaultPlan` / `platforms.users.<id>.defaultPlan` 解码与 `notes` 全部删除，换成只校验形状的 `resolveConfig(raw)`；`loadConfig` 遇到旧形状直接报错。
-- `src/commands/registry.mjs:112`：删 `migrated:false` 双路径；内置命令全部有 handler 后，registry 只认 handler，缺 handler 视为注册错误。
-- `src/session/access-migrate.mjs`、`src/session/directory.mjs:85-117/187-198`、`src/session/migrate.mjs:121`：删 `legacyAccess` 的读、写、翻译。
+- `src/commands/registry.mjs`：**已完成（2026-11-26）**——`migrated` 字段与 `migrated:false` 分支删除；`register()` 缺 handler 直接抛错，`dispatch()` 不再为「元数据条目」留回退。
+- `src/session/access-migrate.mjs`、`src/session/directory.mjs`、`src/session/migrate.mjs`：**已完成（2026-11-26）**——`access-migrate.mjs` 删除（`summarizeAccessConfig` 移入 `access.mjs`）；`directory.mjs` 不再读写 `legacyAccess`，`normalizeDefaults()` 只认名单形状（旧三态字符串直接报错）；`migrate.mjs` 不再产出 `defaults` / `legacy` 报告，新档案一律落 `createAccessConfig('deny')`。
+- `src/social/cross-conversation.js`：**已完成（2026-11-26）**——跨会话查询的两端判定从 `cfg.allow.groups` 改为 `resolveAccess('passive', key, state)`，与准入名单同一事实来源；调用处传 `{ state, platform }`。`config.json` 里已没有 `allow`，这条路径原先会永远 403。
 - 文档：`docs/COMMAND_REGISTRY.md:39`、`docs/AGENT_PLATFORM_EVOLUTION.md:210` 的「迁移期保留旧链 / 先双读再删」改为一次性替换。
 
 **前置校验（不满足就不动）**
-- [ ] `state/sessions/*.json` 与 `state/sessions/defaults.json` 里没有 `legacyAccess`。
-- [ ] 命令表里没有 `migrated:false` 的条目。
+- [x] `state/sessions/*.json` 与 `state/sessions/defaults.json` 里没有 `legacyAccess`（本机 `state/` 已核对）。
+- [x] 命令表里没有 `migrated:false` 的条目（字段本身已删除）。
 - [x] `config.json` 与 `profiles/**/*.yml` 里没有 `defaultPlan`、`snowluma.*`、`dsh.*`、`platform.*` 旧形状（配置侧已于 2026-11-26 改为只校验形状）。
 
 **退出条件**
-- [ ] `rg "migrateConfigObject|legacyAccess|migrated: false|defaultPlan"` 在 `src/` 与 `docs/` 均为 0。
-- [ ] 冷启动日志不出现「已退役 / 已迁移 / 自动回退 / legacy」。
-- [ ] 全量 audit 通过；真机重启一次，会话档案、命令、准入都仍可读。
+- [x] `rg "migrateConfigObject|legacyAccess|migrated: false|defaultPlan"` 在 `src/`、`profiles/`、`scripts/` 均为 0（2026-11-26 核对；`docs/` 仅历史记录保留字样）。
+- [ ] 冷启动日志不出现「已退役 / 已迁移 / 自动回退 / legacy」（待真机重启时看一次日志）。
+- [x] 全量 audit 通过（2026-11-26，`node --test scripts\test-audit.mjs` exit 0）；真机重启待做。
 
 **验收**
 ```bash

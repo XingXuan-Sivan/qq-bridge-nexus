@@ -15,6 +15,7 @@
 // 白名单 `allow.groups` 里存的是平台上的会话地址（QQ 群号）。改名会让老配置静默失效。
 
 import { isGroupKey, parseKey } from '../session/key.mjs';
+import { resolveAccess } from '../session/access.mjs';
 import { conversationRecordable } from './conversation-config.js';
 
 export const CROSS_CONVERSATION_CAPABILITIES = ['presence', 'activity'];
@@ -25,7 +26,7 @@ function str(v) { return String(v ?? '').trim(); }
  * 判断 fromKey 所在会话能否对 toConversationId 使用 capability。
  * @returns {{ok:true}|{ok:false, reason:string}}
  */
-export function checkCrossConversation(cfg, fromKey, toConversationId, capability) {
+export function checkCrossConversation(cfg, fromKey, toConversationId, capability, { state = null, platform = 'qq' } = {}) {
   const cg = cfg?.crossGroup ?? {};
   if (cg.enabled !== true) return { ok: false, reason: '跨会话协作未启用（crossGroup.enabled=false）' };
   if (!CROSS_CONVERSATION_CAPABILITIES.includes(capability)) return { ok: false, reason: `未知能力：${capability}` };
@@ -37,8 +38,9 @@ export function checkCrossConversation(cfg, fromKey, toConversationId, capabilit
   const to = str(toConversationId);
   if (!/^\d+$/.test(to)) return { ok: false, reason: '目标会话 id 无效' };
   if (from === to) return { ok: false, reason: '目标会话就是当前会话' };
-  const conversations = (cfg?.allow?.groups ?? []).map(String);
-  if (!conversations.includes(from) || !conversations.includes(to)) return { ok: false, reason: '两端会话都必须在白名单 allow.groups 内' };
+  // 两端都要在准入名单的允许范围内：名单是唯一事实来源，查的是目标会话的被动准入。
+  const allowed = (id) => Boolean(state) && resolveAccess('passive', `${platform}:group:${id}`, state) === 'allow';
+  if (!allowed(from) || !allowed(to)) return { ok: false, reason: '两端会话都必须在准入名单内' };
   if (!conversationRecordable(cfg?.continuity, to)) return { ok: false, reason: '目标会话不允许被记录/查询' };
   const links = Array.isArray(cg.links) ? cg.links : [];
   const link = links.find((l) => str(l?.from) === from && str(l?.to) === to);

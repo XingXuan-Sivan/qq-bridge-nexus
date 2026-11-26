@@ -362,14 +362,16 @@ test('退群默认不唤醒；撤回只记录不复述', async () => {
 });
 
 test('跨会话协作：默认关闭；有向链接；只给统计不给内容', () => {
+  const allowState = (ids) => ({ defaults: { version: 2, passive: { mode: 'allow', entries: ids.map((id) => `qq:group:${id}`) }, proactive: { mode: 'allow', entries: ids.map((id) => `qq:group:${id}`) } } });
   const base = { allow: { groups: [G1, G2] } };
   assert.equal(checkCrossConversation(base, `qq:group:${G1}`, G2, 'activity').ok, false);
   const cfg = { ...base, crossGroup: { enabled: true, links: [{ from: G1, to: G2, allow: ['activity'] }] } };
-  assert.equal(checkCrossConversation(cfg, `qq:group:${G1}`, G2, 'activity').ok, true);
-  assert.equal(checkCrossConversation(cfg, `qq:group:${G2}`, G1, 'activity').ok, false, '反向未授权');
-  assert.equal(checkCrossConversation(cfg, `qq:group:${G1}`, G2, 'presence').ok, false, '能力未授权');
-  assert.equal(checkCrossConversation(cfg, `qq:private:${ALICE}`, G2, 'activity').ok, false, '私聊不能发起');
-  assert.equal(checkCrossConversation({ ...cfg, allow: { groups: [G1] } }, `qq:group:${G1}`, G2, 'activity').ok, false, '目标不在白名单');
+  const state = allowState([G1, G2]);
+  assert.equal(checkCrossConversation(cfg, `qq:group:${G1}`, G2, 'activity', { state }).ok, true);
+  assert.equal(checkCrossConversation(cfg, `qq:group:${G2}`, G1, 'activity', { state }).ok, false, '反向未授权');
+  assert.equal(checkCrossConversation(cfg, `qq:group:${G1}`, G2, 'presence', { state }).ok, false, '能力未授权');
+  assert.equal(checkCrossConversation(cfg, `qq:private:${ALICE}`, G2, 'activity', { state }).ok, false, '私聊不能发起');
+  assert.equal(checkCrossConversation(cfg, `qq:group:${G1}`, G2, 'activity', { state: allowState([G1]) }).ok, false, '目标不在名单内');
   const now = 1_700_000_000_000;
   const act = queryActivity({ recentMessages: [{ time: now - 1000, userId: ALICE, text: '秘密内容' }, { time: now - 2000, userId: BOB, text: 'x' }, { time: now - 10, isSelf: true, text: '我' }] }, now);
   assert.equal(act.messagesLastHour, 2);

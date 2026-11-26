@@ -143,6 +143,46 @@ const outputStat = stat(turnsUsage.map((row) => row.output));
 const stepsStat = stat(turnsUsage.map((row) => row.steps));
 
 // ── 提示词成本 ──────────────────────────────────────────────────────────────
+// ── 在场采样 ────────────────────────────────────────────────────────────────
+// presence.jsonl 每分钟每会话一行：state 不是 idle/suspended 就算「在场」。
+const presenceRows = readLines('presence.jsonl').filter((row) => atOf(row) >= since);
+const presenceByKey = new Map();
+for (const row of presenceRows) {
+  const key = String(row.key ?? '');
+  if (!key) continue;
+  const bucket = presenceByKey.get(key) ?? { observed: 0, present: 0 };
+  bucket.observed += 1;
+  if (row.state && row.state !== 'idle' && row.state !== 'suspended') bucket.present += 1;
+  presenceByKey.set(key, bucket);
+}
+const presenceObserved = [...presenceByKey.values()].reduce((sum, item) => sum + item.observed, 0);
+const presencePresent = [...presenceByKey.values()].reduce((sum, item) => sum + item.present, 0);
+const presenceCoverage = presenceObserved ? presencePresent / presenceObserved : null;
+// 连续参与：同一会话相邻两轮间隔 ≤10 分钟、后一轮不是被点名触发的（自己接着聊）。
+const turnsByKey = new Map();
+for (const row of turns) {
+  const key = String(row.key ?? '');
+  if (!key) continue;
+  const list = turnsByKey.get(key) ?? [];
+  list.push(row);
+  turnsByKey.set(key, list);
+}
+const DIRECT_REASONS = /^(private|atMention|quote|keyword)/;
+let continuousTurns = 0;
+for (const list of turnsByKey.values()) {
+  list.sort((a, b) => (a.startedAt ?? 0) - (b.startedAt ?? 0));
+  for (let i = 1; i < list.length; i += 1) {
+    const gap = (list[i].startedAt ?? 0) - (list[i - 1].endedAt ?? list[i - 1].startedAt ?? 0);
+    if (gap > 0 && gap <= 10 * 60 * 1000 && !DIRECT_REASONS.test(String(list[i].reason ?? ''))) continuousTurns += 1;
+  }
+}
+const presenceSummary = {
+  samples: presenceObserved,
+  sessions: presenceByKey.size,
+  coverage: presenceCoverage,
+  continuousRatio: turns.length ? continuousTurns / turns.length : null,
+};
+
 const promptRows = readLines('prompt-budget.jsonl').filter((row) => {
   const at = typeof row.at === 'number' ? row.at : Date.parse(row.at);
   return at >= since;
@@ -288,6 +328,7 @@ const summary = {
   latency: { byTier: tierStats, directFree, directBusy, queueWait },
   heat: heatCounts,
   pace: { passiveWakes, wakesPerHour, overflowPerDay },
+  presence: presenceSummary,
   quote: { kept: quotedKept, dropped: quotedDropped, ratio: quoteRatio },
   turnEnd: { terminal, via, leaseShare, wallMs: turnWall },
   tokens: { steps: stepsStat, missPerTurn: missStat, outputPerTurn: outputStat, inputEqTotal: Math.round(inputEq.reduce((a, b) => a + b, 0)) },

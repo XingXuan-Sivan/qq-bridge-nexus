@@ -141,3 +141,13 @@ export function accessReasonText(axis, key, snapshot) {
   }
   return state.member ? '黑名单成员（拒绝）' : '不在黑名单（默认允许）';
 }
+
+/** 控制台摘要：每轴的生效模式与条数。 */
+export function summarizeAccessConfig(defaults) {
+  const out = {};
+  for (const axis of ACCESS_AXES) {
+    const state = accessState(axis, 'qq:group:0', { defaults });
+    out[axis] = { mode: state.mode, count: defaults?.[axis]?.entries?.length ?? 0 };
+  }
+  return out;
+}

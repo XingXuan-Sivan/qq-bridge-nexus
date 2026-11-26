@@ -56,16 +56,13 @@ export function keyPath(key) {
 }
 
 /**
- * 规范化 defaults：v2 名单原样规范化；旧字符串形状原样保留，交给迁移读取。
- * 迁移完成后 writer 只会再写 v2。
+ * 规范化 defaults：只认名单形状（version: 2）。旧的三态字符串形状不再接受。
  */
 export function normalizeDefaults(raw) {
   const v2 = normalizeAccessConfig(raw);
   if (v2) return v2;
-  const src = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
-  const out = {};
-  for (const axis of AXES) out[axis] = src[axis] === 'allow' ? 'allow' : 'deny';
-  return out;
+  if (raw == null) return { version: 2, passive: { mode: 'deny', entries: [] }, proactive: { mode: 'deny', entries: [] } };
+  throw new Error('准入配置不是名单模式（需要 version: 2 的 passive/proactive 名单）');
 }
 
 function normalizeString(value, max = 200) {
@@ -82,23 +79,6 @@ export function normalizeProfile(raw, { key, now = Date.now } = {}) {
   const canonical = parsed.key;
   if (raw.key !== canonical) return null;
 
-  // 旧三态字段只在升级当次保留成 legacyAccess 供迁移读取；迁移完成后 writer 不再写它。
-  // 迁移流程产出的档案本身就带 legacyAccess，所以这里也要认这个形状，否则读档会丢掉三态。
-  const legacySource = raw.legacyAccess && typeof raw.legacyAccess === 'object' ? raw.legacyAccess : null;
-  const rawAccess = raw.access && typeof raw.access === 'object'
-    ? raw.access
-    : legacySource?.access && typeof legacySource.access === 'object' ? legacySource.access : null;
-  const legacyBlocked = raw.blocked === true || legacySource?.blocked === true;
-  const legacyAccess = rawAccess || legacyBlocked
-    ? {
-      blocked: legacyBlocked,
-      access: {
-        passive: ['inherit', 'allow', 'deny'].includes(rawAccess?.passive) ? rawAccess.passive : 'inherit',
-        proactive: ['inherit', 'allow', 'deny'].includes(rawAccess?.proactive) ? rawAccess.proactive : 'inherit',
-      },
-    }
-    : null;
-
   const personaRaw = raw.persona && typeof raw.persona === 'object' ? raw.persona : {};
   const personaMode = ['inherit', 'off', 'card'].includes(personaRaw.mode) ? personaRaw.mode : 'inherit';
   const personaName = normalizeString(personaRaw.name, 80);
@@ -114,7 +94,6 @@ export function normalizeProfile(raw, { key, now = Date.now } = {}) {
     version: SESSION_DIR_VERSION,
     key: canonical,
     displayName: normalizeString(raw.displayName, 120),
-    ...(legacyAccess ? { legacyAccess } : {}),
     // 运行时选择：行为决定说话方式（触发条件、节奏、抑制、送达），注入预设决定工具面与
     // 提示词来自谁，权限决定执行体按哪个条目放行。
     // behavior：null = 跟随平台默认；对象 = 会话覆盖（只覆盖写了的字段）。
@@ -184,21 +163,6 @@ export function createProfile(key, patch = {}, now = Date.now) {
     updatedAt: now(),
   };
   const profile = applyPatch(base, patch, now);
-  // 迁移阶段还会传旧三态；这里先收进 legacyAccess，等 migrateAccessModel 翻译完再清掉。
-  const legacySource = patch.legacyAccess && typeof patch.legacyAccess === 'object' ? patch.legacyAccess : null;
-  const legacyAccess = legacySource?.access && typeof legacySource.access === 'object'
-    ? legacySource.access
-    : patch.access && typeof patch.access === 'object' ? patch.access : null;
-  const legacyBlocked = patch.blocked === true || legacySource?.blocked === true;
-  if (legacyAccess || legacyBlocked) {
-    profile.legacyAccess = {
-      blocked: legacyBlocked,
-      access: {
-        passive: ['inherit', 'allow', 'deny'].includes(legacyAccess?.passive) ? legacyAccess.passive : 'inherit',
-        proactive: ['inherit', 'allow', 'deny'].includes(legacyAccess?.proactive) ? legacyAccess.proactive : 'inherit',
-      },
-    };
-  }
   return profile;
 }
 

@@ -18,6 +18,8 @@ export const SCHEDULER_STATES = Object.freeze([
 
 const DIRECT_TIER = 'direct';
 const AMBIENT_TIER = 'ambient';
+// setTimeout 超过 2^31-1ms 会按 1ms 触发；远未来的睡眠按小步长续期，每段都用当前时间重算。
+const SLEEP_CHUNK_MS = 100_009;
 
 function emptyState(key) {
   return {
@@ -79,6 +81,7 @@ export function createScheduler(deps) {
     if (st.state === 'delaying') return st.windowUntil || st.dueAt;
     if (st.state === 'observing') return st.observeUntil;
     if (st.state === 'held') return st.holdUntil;
+    if (st.state === 'suspended' && st.sleepUntil) return Math.min(st.sleepUntil, now() + SLEEP_CHUNK_MS);
     if (st.state === 'opening') return st.dueAt;
     return 0;
   }
@@ -301,6 +304,14 @@ export function createScheduler(deps) {
   }
 
   function fire(st, at) {
+    if (st.state === 'suspended' && st.sleepUntil) {
+      // 远未来按小步长续期：每次都用当前时间重算，时钟被校正/跳变能自愈。
+      if (st.sleepUntil > at + 1000) return;
+      st.sleepUntil = 0;
+      note(st.key, { kind: 'sleep_end', statePath: st.statePath });
+      inbound(st.key, { tier: AMBIENT_TIER, reason: 'timeout' });
+      return;
+    }
     if (st.state === 'delaying') {
       enter(st, 'opening', { windowUntil: 0 });
       fireOpening(st);
@@ -411,6 +422,24 @@ export function createScheduler(deps) {
     return st.state;
   }
 
+  /**
+   * 睡眠租约：模型说「睡到某个时刻」，到点按 `timeout` 叫醒（与旧 sleepTimer 同一语义）。
+   * `untilAt` 为空表示「取消睡眠」，不动当前状态。
+   */
+  function sleep(key, { untilAt } = {}) {
+    const at = Math.trunc(Number(untilAt) || 0);
+    const st = stateOf(key);
+    st.sleepUntil = 0;
+    if (!Number.isFinite(at) || at <= 0) {
+      if (st.state === 'suspended') arm(st);
+      return st.state;
+    }
+    if (at <= now()) return inbound(key, { tier: AMBIENT_TIER, reason: 'timeout' });
+    enter(st, 'suspended', { windowUntil: 0, observeUntil: 0, holdUntil: 0, sleepUntil: at });
+    note(key, { kind: 'sleep', until: at, statePath: st.statePath });
+    return st.state;
+  }
+
   function suspend(key, { because = 'manual' } = {}) {
     const st = stateOf(key);
     enter(st, 'suspended', { windowUntil: 0, observeUntil: 0, holdUntil: 0 });
@@ -466,5 +495,5 @@ export function createScheduler(deps) {
     timerAt = 0;
   }
 
-  return { inbound, retry, spoke, finished, suspend, forget, stateOf: snapshot, dispose };
+  return { inbound, retry, spoke, finished, sleep, suspend, forget, stateOf: snapshot, dispose };
 }

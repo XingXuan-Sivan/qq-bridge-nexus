@@ -41,7 +41,7 @@ function test(name, fn) { tests.push({ name, fn }); }
 
 test('目录扫描：defaults + 每会话文件，binding/人格/提示词/唤醒都能读回', () => {
   const dir = tempDir();
-  writeJson(path.join(dir, 'defaults.json'), { version: 2, defaults: { passive: 'deny', proactive: 'deny' }, migratedAt: 123 });
+  writeJson(path.join(dir, 'defaults.json'), { version: 2, defaults: { version: 2, passive: { mode: 'deny', entries: [] }, proactive: { mode: 'deny', entries: [] } }, migratedAt: 123 });
   writeJson(path.join(dir, 'qq/group/123.json'), {
     version: 2,
     key: 'qq:group:123',
@@ -65,13 +65,12 @@ test('目录扫描：defaults + 每会话文件，binding/人格/提示词/唤�
 
 test('损坏文件被隔离，不阻断其它会话；key 与路径不一致视为损坏', () => {
   const dir = tempDir();
-  writeJson(path.join(dir, 'defaults.json'), { version: 2, defaults: { passive: 'deny', proactive: 'deny' }, migratedAt: 1 });
+  writeJson(path.join(dir, 'defaults.json'), { version: 2, defaults: { version: 2, passive: { mode: 'deny', entries: [] }, proactive: { mode: 'deny', entries: [] } }, migratedAt: 1 });
   writeJson(path.join(dir, 'qq/group/1.json'), { version: 2, key: 'qq:group:2' });
   writeJson(path.join(dir, 'qq/group/3.json'), { version: 2, key: 'qq:group:3', access: { passive: 'allow' }, updatedAt: 1 });
   fs.writeFileSync(path.join(dir, 'qq/group/4.json'), '{not json', 'utf8');
   const loaded = loadSessionDirectory({ dir, fs, path, log });
   assert.equal(Object.hasOwn(loaded.state.profiles, 'qq:group:1'), false);
-  assert.equal(loaded.state.profiles['qq:group:3'].legacyAccess.access.passive, 'allow');
   const files = fs.readdirSync(path.join(dir, 'qq/group'));
   assert.ok(files.some((f) => f.startsWith('1.json.corrupt-')));
   assert.ok(files.some((f) => f.startsWith('4.json.corrupt-')));
@@ -79,7 +78,7 @@ test('损坏文件被隔离，不阻断其它会话；key 与路径不一致视�
 
 test('重复档案保留 updatedAt 最新的一份，旧文件被隔离', () => {
   const dir = tempDir();
-  writeJson(path.join(dir, 'defaults.json'), { version: 2, defaults: { passive: 'deny' } });
+  writeJson(path.join(dir, 'defaults.json'), { version: 2, defaults: { version: 2, passive: { mode: 'deny', entries: [] }, proactive: { mode: 'deny', entries: [] } } });
   // 手工制造重复 key：通过额外的两层目录不会被扫描，所以这里直接构造「同 key 不同 updatedAt」不可行；
   // 改为验证「扫描器只认三层」，多余层级被忽略。
   writeJson(path.join(dir, 'qq/group/123/extra.json'), { version: 2, key: 'qq:group:123' });
@@ -91,7 +90,7 @@ test('写入只写变化，删除档案会删文件', () => {
   const dir = tempDir();
   const writer = createSessionDirectoryWriter({ dir, fs, path, atomicWriteJson, log, now: () => 100 });
   const state = {
-    sessions: {}, sessionPolicies: {}, defaults: { passive: 'deny', proactive: 'deny' }, migratedAt: 1,
+    sessions: {}, sessionPolicies: {}, defaults: { version: 2, passive: { mode: 'deny', entries: [] }, proactive: { mode: 'deny', entries: [] } }, migratedAt: 1,
     profiles: { 'qq:group:1': createProfile('qq:group:1', {}, () => 100) },
   };
   writer.save(state);
@@ -119,19 +118,11 @@ test('迁移：allow/deny、allowAllWhenEmpty、人格/提示词/唤醒/绑定�
     now: () => 1000,
   };
   const out = migrateSessionProfiles({ ...input, platform: 'qq' });
-  assert.deepEqual(out.defaults, { passive: 'deny', proactive: 'deny' });
-  assert.equal(out.profiles['qq:group:1'].legacyAccess.access.passive, 'allow');
-  assert.equal(out.profiles['qq:group:1'].legacyAccess.access.proactive, 'allow');
-  assert.equal(out.profiles['qq:group:3'].legacyAccess.blocked, true);
   assert.equal(out.profiles['qq:group:1'].persona.mode, 'card');
   assert.equal(out.profiles['qq:group:4'].persona.mode, 'off');
   assert.equal(out.profiles['qq:group:1'].prompt.initialText, '技术群');
   assert.deepEqual(out.profiles['qq:group:2'].wake.config, { mode: 'active' });
   assert.deepEqual(out.sessions['qq:group:1'], { instance: '', sessionId: 'session-1' });
-  const emptyAll = migrateSessionProfiles({
-    allowGroups: [], allowPrivate: [], allowAllWhenEmpty: true, platform: 'qq', now: () => 1,
-  });
-  assert.deepEqual(emptyAll.defaults, { passive: 'allow', proactive: 'allow' });
 });
 
 test('keyPath 与 normalizeProfile 的边界', () => {

@@ -236,3 +236,19 @@ test('任何时刻只有一个定时器在等', () => {
   clock.advance(5000);
   assert.ok(clock.pending() <= 1);
 });
+test('睡眠租约：到点按 timeout 叫醒；取消睡眠不动当前状态', () => {
+  const { scheduler, clock, opens, events } = harness();
+  const key = 'qq:group:9';
+  scheduler.sleep(key, { untilAt: 5 * 60 * 1000 });
+  assert.equal(scheduler.stateOf(key).state, 'suspended');
+  clock.advance(5 * 60 * 1000 + 10_000);
+  assert.equal(opens.length, 1);
+  assert.equal(opens[0].reason, 'timeout');
+  assert.ok(events.some((e) => e.kind === 'sleep_end'));
+
+  const k2 = 'qq:group:10';
+  scheduler.sleep(k2, { untilAt: 60 * 60 * 1000 });
+  scheduler.sleep(k2, {});
+  assert.equal(scheduler.stateOf(k2).state, 'suspended');
+  assert.equal(scheduler.stateOf(k2).dueAt, 0, '取消睡眠后不该再留到期时间');
+});

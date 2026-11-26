@@ -12,7 +12,7 @@
  */
 
 import { formatKey, parseKey } from './key.mjs';
-import { applyPatch, createProfile, normalizeDefaults } from './directory.mjs';
+import { applyPatch, createProfile } from './directory.mjs';
 import { readSessionRef } from './ref.mjs';
 
 /** 旧名单项规范化：完整 key 原样保留，纯 id 按 kindHint 补全，其余判非法。 */
@@ -56,8 +56,6 @@ export function migrateSessionProfiles(input = {}) {
   if (!platform) throw new Error('会话档案迁移缺少平台：migrateSessionProfiles({ platform })');
   const allow = [...listKeys(input.allowGroups, 'group', platform), ...listKeys(input.allowPrivate, 'private', platform)];
   const deny = [...listKeys(input.denyGroups, 'group', platform), ...listKeys(input.denyPrivate, 'private', platform)];
-  const allAllow = input.allowAllWhenEmpty === true && allow.length === 0;
-  const defaults = allAllow ? { passive: 'allow', proactive: 'allow' } : normalizeDefaults({});
 
   /** @type {Record<string, object>} */
   const profiles = {};
@@ -118,25 +116,12 @@ export function migrateSessionProfiles(input = {}) {
     }
 
     profile = applyPatch(profile, patch, now);
-    // 档案 schema 已去掉三态字段；把迁移读到的旧准入先挂在 legacyAccess 上，
-    // 交给后面的 migrateAccessModel 翻译成 v2 名单，翻译完会删掉。
-    if (patch.blocked === true || patch.access) {
-      const access = patch.access && typeof patch.access === 'object' ? patch.access : {};
-      profile.legacyAccess = {
-        blocked: patch.blocked === true,
-        access: {
-          passive: ['inherit', 'allow', 'deny'].includes(access.passive) ? access.passive : 'inherit',
-          proactive: ['inherit', 'allow', 'deny'].includes(access.proactive) ? access.proactive : 'inherit',
-        },
-      };
-    }
     profiles[key] = profile;
   }
   report.keys = Object.keys(profiles).length;
 
   return {
     profiles,
-    defaults,
     sessions: Object.fromEntries(
       Object.entries(profiles)
         .map(([key, profile]) => [key, readSessionRef(profile.binding?.agentRef ?? profile.binding, '')])
@@ -144,7 +129,6 @@ export function migrateSessionProfiles(input = {}) {
     ),
     sessionPolicies: Object.fromEntries(Object.entries(profiles).filter(([, p]) => p.binding?.fingerprint).map(([k, p]) => [k, p.binding.fingerprint])),
     report,
-    legacy: { allowCount: allow.length, denyCount: deny.length, allAllow },
   };
 }
 

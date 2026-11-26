@@ -8,7 +8,7 @@ import assert from 'node:assert/strict';
 import {
   createAccessConfig, normalizeAccessEntries, normalizeAccessConfig, parseAccessEntry, resolveAccess, resolveAccessSummary,
 } from '../src/session/access.mjs';
-import { migrateAccessModel, summarizeAccessConfig } from '../src/session/access-migrate.mjs';
+import { summarizeAccessConfig } from '../src/session/access.mjs';
 import './fixtures/session-grammar.mjs';
 
 let failed = 0;
@@ -52,35 +52,6 @@ await test('白名单空=全拒，黑名单空=全允；名单成员翻转生效
   assert.equal(resolveAccess('passive', 'qq:group:1', { defaults: black }), 'allow');
   black.passive.entries.push('qq:group:1');
   assert.equal(resolveAccess('passive', 'qq:group:1', { defaults: black }), 'deny');
-});
-
-await test('迁移：旧默认 deny→白名单、旧默认 allow→黑名单，并清掉三态字段', () => {
-  const state = {
-    defaults: { passive: 'deny', proactive: 'allow' },
-    profiles: {
-      'qq:group:1': { access: { passive: 'allow', proactive: 'inherit' } },
-      'qq:group:2': { access: { passive: 'deny', proactive: 'deny' } },
-      'qq:group:3': { blocked: true, access: { passive: 'allow', proactive: 'allow' } },
-      'qq:private:99': { access: { passive: 'inherit', proactive: 'inherit' } },
-      'qq:private:88': { access: { passive: 'inherit', proactive: 'inherit' } },
-    },
-  };
-  const out = migrateAccessModel(state, {
-    ownerKey: 'qq:private:99',
-    adminPassiveKeys: ['qq:private:88'],
-  });
-  assert.equal(out.changed, true);
-  assert.equal(out.defaults.passive.mode, 'allow');
-  assert.deepEqual(out.defaults.passive.entries.sort(), ['qq:group:1', 'qq:private:88', 'qq:private:99']);
-  assert.equal(out.defaults.proactive.mode, 'deny');
-  assert.deepEqual(out.defaults.proactive.entries.sort(), ['qq:group:2', 'qq:group:3']);
-  for (const profile of Object.values(out.profiles)) {
-    assert.equal(Object.hasOwn(profile, 'access'), false);
-    assert.equal(Object.hasOwn(profile, 'blocked'), false);
-    assert.equal(Object.hasOwn(profile, 'legacyAccess'), false);
-  }
-  const again = migrateAccessModel({ ...state, defaults: out.defaults, profiles: out.profiles }, {});
-  assert.equal(again.changed, false);
 });
 
 await test('汇总：模式、条数、成员关系与生效值', () => {

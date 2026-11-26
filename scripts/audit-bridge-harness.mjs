@@ -150,7 +150,7 @@ import { declaredToolFlags, toolCatalogSnapshot, TOOL_GROUPS, opNamesOf } from '
 import * as actionsLib from '../src/tools/actions.mjs';
 import { createAdapterRegistry } from '../src/platforms/adapter-registry.mjs';
 
-import { migrateAccessModel, summarizeAccessConfig } from '../src/session/access-migrate.mjs';
+import { summarizeAccessConfig } from '../src/session/access.mjs';
 import { migrateSessionProfiles } from '../src/session/migrate.mjs';
 // 多管理员（P3）：bridge 直接 import，夹具按同名补回。
 import { actorForAddress, addressKey, normalizeOwner, normalizeAdmins } from '../src/admin/admins.mjs';
@@ -210,6 +210,35 @@ export async function bridgeHarness({ config = {}, savedState, files = {}, globa
   const temp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'qq-audit-bridge-')));
   fs.mkdirSync(path.join(temp, 'src'));
   fs.mkdirSync(path.join(temp, 'state'));
+  // 准入：夹具按「白名单」起（名单外一律拒），这样 owner 私聊/固定群可测、名单外的群被拦；
+  // 直接落 defaults.json 而不是靠迁移——迁移层已删，`allow` 只是夹具的入参。
+  const allowFixture = {
+    private: ['123'],
+    groups: ['456'],
+    ...(config.allow && typeof config.allow === 'object' ? config.allow : {}),
+  };
+  const allowEntries = [
+    ...allowFixture.private.map((id) => `qq:private:${id}`),
+    ...allowFixture.groups.map((id) => `qq:group:${id}`),
+  ];
+  fs.mkdirSync(path.join(temp, 'state', 'sessions'), { recursive: true });
+  fs.writeFileSync(path.join(temp, 'state', 'sessions', 'defaults.json'), JSON.stringify({
+    version: 5,
+    defaults: {
+      version: 2,
+      passive: { mode: 'allow', entries: allowEntries },
+      proactive: { mode: 'allow', entries: allowEntries },
+    },
+    migratedAt: 1,
+  }));
+  // 名单里的会话要有档案文件：测试经常直接改 profile 字段（如 agentPreset），
+  // 档案是「文件即会话」的唯一真相，靠迁移造不出来。
+  for (const key of allowEntries) {
+    const rel = key.split(':').join('/');
+    const file = path.join(temp, 'state', 'sessions', `${rel}.json`);
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, JSON.stringify({ key, agentPreset: 'inherit' }));
+  }
   // 平台声明面（C2b）：提示词变量与配置面都从 profiles/platforms/<id>/platform.yml 读，
   // 夹具把真实声明抄进 temp —— 否则身份句里的平台名会退化成中性说法，
   // 夹具与真实现的差异就只会在一句提示词里静默存在。
@@ -239,11 +268,13 @@ export async function bridgeHarness({ config = {}, savedState, files = {}, globa
       agents: { dsh: { endpoint: { authToken: 'fixture-only' }, options: {} } },
     },
     owner: 123,
-    allow: { private: ['123'], groups: ['456'] }, consolePort: 0,
+    consolePort: 0,
     consoleToken: 'fixture-console-token', slang: { enabled: false },
     ...config,
   }));
   if (savedState) fs.writeFileSync(path.join(temp, 'state/sessions.json'), JSON.stringify(savedState));
+  // allow 只是夹具入参，不是 config 的字段。
+  try { const cfgRaw = JSON.parse(fs.readFileSync(path.join(temp, 'config.json'), 'utf8')); delete cfgRaw.allow; fs.writeFileSync(path.join(temp, 'config.json'), JSON.stringify(cfgRaw)); } catch {}
   // 四层模型（profiles/）整份复制：平台、Agent 平台、运行方案、行为档案都在这里，
   // 只复制单个文件会让平台话术、工具表或方案列表缺项，测试就会读到空目录。
   fs.cpSync(path.join(root, 'profiles'), path.join(temp, 'profiles'), { recursive: true });
@@ -676,7 +707,6 @@ export async function bridgeHarness({ config = {}, savedState, files = {}, globa
     createAdapterRegistry,
     toolCatalogSnapshot,
     ...actionsLib,
-    migrateAccessModel,
     summarizeAccessConfig,
     migrateSessionProfiles,
     actorForAddress,

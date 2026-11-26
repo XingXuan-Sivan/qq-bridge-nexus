@@ -1,0 +1,256 @@
+# SCHEDULING_TASKS — 分批实施计划与偏差记录
+
+> 配套：[SCHEDULING_SPEC.md](SCHEDULING_SPEC.md)（机制与契约）。本文件只管「什么时候做什么、做完怎么算完成、偏离了怎么记」。
+> 原则：**批次粗、验收硬、偏差留痕**。一个批次 = 一次可独立发布、可独立回滚的改动；批次内允许有多条子任务，但不再拆成「一个函数一批」。
+
+## 0. 执行规则
+
+1. **一次只开一个批次**。上一批的退出条件未全部满足，不开始下一批。
+2. **每批开始时**：在 §3 偏差记录里补一行「批次启动」，写日期、目标、预期影响面。
+3. **每批结束时**：跑完 §2 该批验收命令，把实际输出贴进偏差记录对应行；指标不达标不关闭批次，只能记偏差并降级或延期。
+4. **偏离目标**（行为/手感/成本与 SPEC 不一致）→ 必须记 D1 并等用户确认；**实现手段不同但语义一致** → 记 D2，自行决定；**文档滞后** → 记 D3，批次内补齐。
+5. 任何批次中途发现「SPEC 写错了」，先改 SPEC 再改代码，并在偏差记录里双向引用。
+
+## 1. 批次总览
+
+| 批次 | 名称 | 依赖 | 交付 | 预估 |
+| --- | --- | --- | --- | --- |
+| B1 | 配置面统一 + 两档预设 | 无 | 22 项 schema、preset 解析（social-v1/social-v2）、旧键同批删除、严格校验、`/api/scheduling/state` | 3–4 天 |
+| B2 | 会话调度状态机 | B1 | `src/scheduling/engine.mjs` + 单定时器 + 回放工具（对照历史台账） | 5–7 天 |
+| B3 | 在场与观察 | B2 | `observing`/`held`、注入式观察、`presence.jsonl` | 4–5 天 |
+| B4 | 引导（steer）与忙时让路 | B2 | `steer.mjs`、busy 判定收紧、`steer` 台账 | 3–4 天 |
+| B5 | 投递简化 | B1 | `delivery.gapMs`、引用概率、半句合并默认关 | 2–3 天 |
+| B6 | 平台能力契约 | B1,B5 | `capabilities` 降级、最小平台 smoke | 3–4 天 |
+| C | 迁移兼容层清理（暂缓） | 无 | 删 `platforms.mjs` 旧形状解码、命令表 `migrated` 双路径、`legacyAccess` | 1–2 天 |
+
+**QQ 默认值切换**在 B3 完成后做一次（`preset: social-v2` 上线），B4 完成后补一次（steer 引导生效）。其余批次不改默认手感。
+
+---
+
+## 2. 批次详情
+
+### B1 配置面统一 + 两档预设
+
+**目标**：让「调参」这件事变得可预期——写错了会报错，切换档位能立刻看到生效值。
+
+**范围**
+- 新增 `src/scheduling/config.mjs`：22 项 schema、两档 preset 表（`social-v1` / `social-v2`）、resolve 顺序（内核 → preset → 平台 → 会话）。
+- 改 `src/session/behavior.mjs`：`socialV2.wake.*` 并入同一 schema；`FIELD_TYPES`/`FIELD_LABELS` 同步；未知键报错（已是此行为，扩展到 wake 段）。
+- 改 `profiles/platforms/qq/platform.yml`：加 `scheduling.preset: social-v2` 与 §5.1 的覆盖块。
+- 新增 `/api/scheduling/state`（只读）。
+- 旧键处置：按 SPEC §5.4 的表在同一个提交里改完代码、平台档案、控制台表单与文档（该表在 B1 关闭时删除）；不写迁移脚本、不留只读别名、代码与测试不保留旧键名。`src/config/platforms.mjs` 里读旧方案层（`runtime.defaultPlan` / `platforms.users.<id>.defaultPlan` / `snowluma.*` / `dsh.*` / `platform.*` 旧形状）的分支同批删除，遇到旧形状报错。
+
+**退出条件**
+- [ ] 未配置任何 `scheduling.*` 的平台启动后，`/api/scheduling/state` 返回的 `preset` 符合 SPEC §6.1（无 `send` 能力 → `social-v1`，有 → `social-v2`）与完整生效值。
+- [ ] 未知键（如 `scheduling.batch.quiteMs`）在启动与控制台保存时都报错；错误信息由 schema 生成（列出同段允许的键），不硬编码、也不认识任何旧键名。
+- [ ] 两档 preset 切换后，生效值差异与 SPEC §5.2 表逐项一致（快照测试）；`social-v1` 的 `delivery.mode=forward`、`presence.holdMs=0`、`trigger.mode=everyMessage` 三项单独断言。
+- [ ] 现有 `scripts/test-behavior.mjs`、`test-turn-contract.mjs` 全绿。
+
+**验收**
+```bash
+node scripts/test-scheduling-config.mjs
+node scripts/test-behavior.mjs
+```
+
+**回滚**：`git revert` 整批（B1 不改运行时行为，revert 后手感与今天一致）。
+
+---
+
+### B2 会话调度状态机
+
+**目标**：把 5 只定时器 + 5 个待决槽换成一个显式状态机，且**行为等价**（不是「差不多」）。
+
+**范围**
+- 新增 `src/scheduling/engine.mjs`：状态定义、迁移表（SPEC §2.2）、单定时器、`note()/tick()/settle()`。
+- 改 `src/bridge.js:16446 scheduleWakeV2` → `scheduler.note()`；删除 `pendingWakeTimer`/`backlogTimer`/`ambientRetryTimer` 的独立调度逻辑（保留 `sleepTimer` 作为「模型主动睡」）。
+- 合并 `notePendingAmbientV2` / `noteBacklogArrivalV2` 为 `engine.note(ambient)`。
+- 新增 `scripts/replay-scheduling.mjs`：吃 `inbox` 事件序列 + 配置，输出状态轨迹与 wake 序列。
+- 删除旧定时器路径，**不保留** `scheduling.engine` 开关，也不做「异常自动回旧路径」。
+
+**退出条件**
+- [ ] 用近 7 天真实 `inbox` + `turn-log` 回放，与 `state/scheduling.jsonl` 记录的历史 wake 时刻逐条对照，差异必须能归因到某个参数或窗口边界。
+- [ ] 同一会话任意时刻只有一个 timer（断言：`engine.timerCount() <= 1`）。
+- [ ] 全部状态迁移都写 `statePath`，`turn_end` 台账可读出完整路径。
+- [ ] 24h 观测 `scheduling.jsonl` 无 `error` / `timer_orphan` 行。
+
+**验收**
+```bash
+node scripts/replay-scheduling.mjs --days 7 --compare
+node scripts/watch-message-link.mjs --json --hours 24
+```
+
+**回滚**：`git revert` 整批。
+
+---
+
+### B3 在场与观察（v2 手感）
+
+**目标**：让「说完别走」成立。这是 QQ 观感与 v2 对齐的关键批次。
+
+**范围**
+- `engine` 增加 `observing` / `held` 状态；`presence.holdMs/observeMs/waitMs` 接入（SPEC §3 M4/M5）。
+- 改 `src/bridge.js:16211 scheduleFollowupV2`：观察窗内改为注入（复用 `injectMidTurnV2`），窗关闭后 followup 仅作兜底且受预算约束。
+- 改 `src/session/pace.mjs:94`：在场判定对所有 reason 生效（不再只 `backlog`）。
+- 新增 `presence.jsonl`（每分钟每会话一行）。
+- 改 `turn.md` 提示词：收尾四选（`replied` 后可 `hold`），变量见 SPEC §7。
+
+**退出条件**
+- [ ] 真实群 24h：在场覆盖率 ≥60%、连续参与率 ≥35%、每次发言条数 p50 ≥2、唤醒 4–6/h、引用 ≤40%。
+- [ ] 回合 wall time p50 上升但 `turn.maxMs` 未触顶（<240s）。
+- [ ] 每回合新输入 token ≤ 现状 110%（A4）。
+- [ ] `presence.jsonl` 能被 watcher 读出覆盖率。
+
+**验收**
+```bash
+node scripts/watch-message-link.mjs --json --hours 24
+node scripts/test-presence-window.mjs
+```
+
+**回滚**：`presence.holdMs: [0,0]` + `presence.observeMs: 0`（回到「发言即收尾、不在场」的现状手感）。
+
+---
+
+### B4 引导与忙时让路（steer）
+
+**目标**：修掉「agent 干活时群聊被卡住」——v2 的唯一硬伤。手段是**引导**（往在途回合插消息），不是强行 cancel。
+
+**范围**
+- 新增 `src/scheduling/steer.mjs`（SPEC §3 M6）：direct 一律 steer，`gapMs` / `maxPerTurn` 限流。
+- 复用现有通道：`agentPort.prompt(sessionId,{content})`（默认 `mode:'queue'` → DSH `next-step` 边界，`client.mjs:212-238`），把 `injectMidTurnV2`（`bridge.js:16418`）的「只对 hot/direct 尽力而为」升级为「direct 必走 + 台账」。
+- 改 `src/bridge.js:16264 isConversationBusyV2`：不再用 15min lease 判忙，改用 `turns.get()` 实际在途 + 短 lease（90s，防幽灵）。
+- 回合结束时若 steer 仍未被接住：跳过合批窗口，立即开新回合。
+- 提示词变量 `wake.steered`（有新消息在等）；`interrupt.mode: preempt` 为可选升级，默认关。
+
+**退出条件**
+- [ ] 长任务（>60s）中 @ 机器人：≤5s 内 steer 送达；模型在下一个 step 能看到（**用实验钉住**：60s 工具中 steer，检查后续 `tool-call`/文本是否引用该消息）。
+- [ ] `queueMs` p90 ≤5s（现状 345s）；`scheduling.jsonl kind='steer'` 有记录。
+- [ ] 无 `cancel` 调用（`interrupt.mode=steer` 下）；不新增 turn terminal。
+- [ ] steer 后无重复发送（`outbox` 幂等校验通过）。
+
+**验收**
+```bash
+node scripts/test-steer.mjs
+node scripts/watch-message-link.mjs --json --hours 24   # 看 steer 计数 / queueMs
+```
+
+**回滚**：`interrupt.mode: off`（回到「只排队 + 注入」）。
+
+---
+
+### B5 投递简化
+
+**目标**：投递层从 11 个参数收到 5 个，且「引用 100%」这类问题不再可能悄悄发生。
+
+**范围**
+- 改 `src/outbox/index.mjs`：`gapBaseMs/gapPerCharMs/gapJitterMs/burstIntervalMs/longGap*/maxGapMs` → `gapMs{min,max}`；`allowQuote` → `quoteProbability`；半句合并默认关（保留开关）。
+- `platform.yml`：键名合并归 B1（`send.*` → `delivery.*`），本批只调 `delivery.gapMs` 与 `delivery.quoteProbability` 的默认值，不再改键名。
+- 新增 golden 测试：同一段长文在不同 `maxMessageChars` 下切分不丢字、顺序不变。
+
+**退出条件**
+- [ ] 引用率落到 ≤40%（24h 观测）。
+- [ ] 投递层参数 ≤5 个；`rg "send\.(gap|allowQuote|longGap)"` 为 0（B1 已并键，B5 复核不要回潮）。
+- [ ] 长文切分 golden 通过；单条不超 `maxMessageChars`。
+- [ ] 平台限速（`limits.send`）行为不变。
+
+**验收**
+```bash
+node scripts/test-outbound-quote.mjs
+node scripts/test-outbound-split.mjs
+```
+
+**回滚**：`git revert` 整批。
+
+---
+
+### B6 平台能力契约
+
+**目标**：新增平台只写 4 行 yml 就能跑，且不会因为缺能力而报错。
+
+**范围**
+- 平台档案 schema 增加 `capabilities: []`（可选）。
+- 内核按 SPEC §6 表降级：无 `quote` 不引用、无 `sticker` 不发表情、无 `typing` 不打字、无 `forward` 走切分。
+- 新增 `scripts/test-platform-minimal.mjs`：注册一个 mock 平台（只有 segments + conversationTypes），跑一遍 inbound → wake → 发言 → 投递 smoke。
+- 校验：平台档案出现调度语义键（`scheduling.*` 之外）时启动报错。
+
+**退出条件**
+- [ ] mock 平台零调度配置跑通 smoke；默认 preset 符合 SPEC §6.1（R1 下 mock 无 `send` 工具 → `social-v1`，且 `delivery.mode` 为 `forward`，文本能真的发出去）。
+- [ ] 补一个「声明了 `send` 工具」的 mock 变体，默认落到 `social-v2`。
+- [ ] 缺 `quote` 时 `quoteProbability` 被忽略且不报错；缺 `sticker` 时不请求表情。
+- [ ] 平台档案写 `scheduling.trigger.mode` 之外的调度键被拒。
+- [ ] QQ 平台加 `capabilities: [quote, sticker, typing, at, forward]` 后行为不变（回归）。
+
+**验收**
+```bash
+node scripts/test-platform-minimal.mjs
+node scripts/test-deleted-symbols.mjs
+```
+
+**回滚**：能力表为空 = 全部降级，不影响 QQ（QQ 显式声明）。
+
+---
+
+### C 批 迁移兼容层清理（暂缓，等用户点头）
+
+> 用户已定范围：三处一起清。与 B1 不冲突，但**不要和 B1 同批**，以免一次提交同时改配置语义与兼容层。
+
+**目标**：删掉三个子系统里「迁移早已跑完、只剩兼容层」的代码（[DEVELOPMENT_RULES.md](DEVELOPMENT_RULES.md) §1）。
+
+**范围**
+- `src/config/platforms.mjs:160-217`：整体删除 `migrateConfigObject()`、`migrated` 标志、`runtime.defaultPlan` / `platforms.users.<id>.defaultPlan` 解码与 `notes`；`loadConfig` 直接按新形状校验，遇到旧形状报错。
+- `src/commands/registry.mjs:112`：删 `migrated:false` 双路径；内置命令全部有 handler 后，registry 只认 handler，缺 handler 视为注册错误。
+- `src/session/access-migrate.mjs`、`src/session/directory.mjs:85-117/187-198`、`src/session/migrate.mjs:121`：删 `legacyAccess` 的读、写、翻译。
+- 文档：`docs/COMMAND_REGISTRY.md:39`、`docs/AGENT_PLATFORM_EVOLUTION.md:210` 的「迁移期保留旧链 / 先双读再删」改为一次性替换。
+
+**前置校验（不满足就不动）**
+- [ ] `state/sessions/*.json` 与 `state/sessions/defaults.json` 里没有 `legacyAccess`。
+- [ ] 命令表里没有 `migrated:false` 的条目。
+- [ ] `config.json` 与 `profiles/**/*.yml` 里没有 `defaultPlan`、`snowluma.*`、`dsh.*`、`platform.*` 旧形状。
+
+**退出条件**
+- [ ] `rg "migrateConfigObject|legacyAccess|migrated: false|defaultPlan"` 在 `src/` 与 `docs/` 均为 0。
+- [ ] 冷启动日志不出现「已退役 / 已迁移 / 自动回退 / legacy」。
+- [ ] 全量 audit 通过；真机重启一次，会话档案、命令、准入都仍可读。
+
+**验收**
+```bash
+node scripts/audit.mjs
+node scripts/test-session-access.mjs
+node scripts/test-session-directory.mjs
+node scripts/test-commands.mjs
+```
+
+**回滚**：`git revert` 整批。
+
+---
+
+## 3. 偏差记录
+
+### 3.1 规则
+
+| 级别 | 含义 | 处置 | 谁批 |
+| --- | --- | --- | --- |
+| **D1** | 目标偏离：手感/成本/行为与 SPEC 或用户要求不一致 | 停，写清期望 vs 实际，给两个选项 | 用户 |
+| **D2** | 实现差异：语义一致但手段不同（如换了数据结构） | 记录即可，批次内说明 | 自行 |
+| **D3** | 文档滞后：代码已改、文档未跟 | 批次关闭前必须补齐 | 自行 |
+| **D4** | 环境/数据缺口：缺数据、缺归档、缺权限导致无法验收 | 记录 + 降级验收口径 | 用户（若影响目标） |
+
+### 3.2 记录表
+
+| 编号 | 批次 | 日期 | 级别 | 期望 | 实际 | 原因 | 处置 | 状态 |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| D-001 | 复核 | 2026-11-26 | D1 | 「S0+S7 纯配置即可 social-v2」 | 纯配置只能调节拍，无法复刻在场/观察 | 回合契约没有「留在场」概念 | 改为 B3 必须做在场+观察，social-v2 默认值在 B3 后上线 | 已修（AUDIT §9 已改口径） |
+| D-002 | 复核 | 2026-11-26 | D4 | 用 v2 生产期 token 台账做成本基线 | 本机无 v2 台账/归档 | v2 从未落 `state/token-usage.jsonl`，会话未归档 | 成本口径改为「nexus 自身前后对比 + 结构推算」，文档标注 absent | 待用户确认 |
+| D-003 | 复核 | 2026-11-26 | D2 | 打断用「cancel + 重开」 | 改为 steer：往在途回合插消息（`next-step`），不 cancel | 用户裁决：用 agent 的引导机制，副作用最小 | SPEC M6 改为 steer；preempt 降级为 `interrupt.mode` 可选 | 已定（用户裁决） |
+| D-005 | 复核 | 2026-11-26 | D2 | `turn.maxMs` 300s | 改为 600s | 用户要求「参考 v2」：v2 单次 wait 300s、最多两次 | SPEC §5.2 social-v2 取 600000 | 已定 |
+| D-006 | 复核 | 2026-11-26 | D4 | steer 在工具调用中途是否真能送达 | **未实测**；依据是 DSH inbox 的 `next-step` 投影 + 现有 inject 23 次成功 | 无 DSH 内部文档可查 | B4 第一条退出条件就是实验钉住，未通过则退化为「回合结束立即重开」 | 待验证 |
+| D-004 | 复核 | 2026-11-26 | D1 | 唤醒次数 ≤12/h 即接近 v2 | 实测 9.47/h 仍显冷淡 | 观感取决于在场时长而非次数 | 新增「在场覆盖率」「连续参与率」两个验收指标 | 已修（SPEC §0.3） |
+| D-007 | 复核 | 2026-11-26 | D2 | 配置面 20 项 | 增至 22 项：`trigger.ambientProbability`、`pacing.skipProbability`、`spin.{afterMs,probability,cooldownMs}` | 一代的「选择性沉默 0.15」与「冷场试探 6min/25%」在 20 项里无处表达，照抄会失真 | SPEC §5 与 §5.2 同步；B1 schema 按 22 项做 | 已定 |
+
+> 每批启动时追加一行「B{n} 启动」，结束时补「B{n} 收尾：验收命令 + 结果摘要 + 遗留偏差编号」。
+
+## 4. 已确认决策（原未决问题）
+1. **引导策略**：采用 steer——在任务执行途中插入消息作为引导（`next-step`），不强行 cancel；`interrupt.mode: preempt` 仅作可选升级。
+2. **social-v2 在场时长**：`presence.holdMs` = 120–300s（发言后在场 2–5 分钟）。
+3. **回合上限**：`turn.maxMs` = 600s（对齐 v2：单次 wait 300s、最多两次）。steer 之后的「有无被接住」用 `steer.graceMs` 判断，不额外占回合时间。
+4. **预设只留两档**：`social-v1` / `social-v2`（默认 `social-v2`），对应 bridge 两代；不再保留 nexus-like / astrbot-like 命名。
+5. **默认档位规则（已确认 §6.1 的 R1）**：无 `send` 能力 → `social-v1`（`delivery.mode: forward`）；有 `send` 能力 → `social-v2`（`delivery.mode: tool`）。平台档案显式写 `preset` 时以显式值为准。

@@ -6,6 +6,8 @@
 - `docs/_internal/` 是本地开发台账、计划、阶段报告与提示词快照，**被 `.gitignore` 排除，不随仓库发布**。
 - `docs/archive/` 是历史设计稿，只用于追溯「当时为什么这么想」，**不要照着做**。
 
+> **开发规范（预发布期，先读）**：[DEVELOPMENT_RULES.md](DEVELOPMENT_RULES.md)——不留技术债、新旧不并存、改即替换、改完旧口径即非法（不写迁移脚本、不做旧键兼容层，回退只靠 `git revert`）。任何批次开工前按那份文档的门禁自检。
+
 ---
 
 ## 一、现行文档
@@ -27,6 +29,7 @@
 | [WORKSPACE_MODEL.md](WORKSPACE_MODEL.md) | **工作区模型（方案）**：统一、跨平台、不绑定 DSH 的工作区体系——shared/project/custom 三类、目录布局、与 DSH/ACP 的映射、插件工作区；权限去叠层（条目为唯一权限来源）、凭据清单收缩到三个文件、配置与一次性迁移、控制台工作区页、W1–W5 批次与验收 | ✅ 已实现（W1/W3/W4，W5 收口）；§9.1 有实施对照；动工作区、守卫/闸门、会话档案之前先读 |
 | [INJECTION_PROFILE_CONFIG.md](INJECTION_PROFILE_CONFIG.md) | **注入块模型**：块定义（id / owner / slot / timing / profiles / maxChars / settings）、三条渲染路径与各自的上限、内置块清单、注入块页的卡片与列 | ✅ §2 按实现维护；其余为设计期记录（§3–§5 已由 PROFILES_MODEL 取代，运行档案页已退役）；投递与体量口径见 PROMPT_BUDGET |
 | [PROMPT_BUDGET.md](PROMPT_BUDGET.md) | **提示词注入分层**：平台机制说明（`mechanics.md` resident 层）与语感提示词（`style.md`）的投递强度（`full`/`ref`/`omit`）、会话内复用判据（`sessionId` + 指纹 + 30 唤醒/12h）、`prompt-budget.jsonl` 按块记账（`blocks[]` 与 `total`）、块级上限与总量告警、控制台读口、验收口径 | ✅ 现行（B0–B6 口径；动手改规则注入前先读） |
+| [PROMPT_LAYERS.md](PROMPT_LAYERS.md) | **提示词分层与改动对照**：一条判据（平台的归平台、核心的归核心）与四层模型（L0 平台事实 / L1 核心机制 / L2 语感 / L3 数值）、四条不变式与 lint 规则、`style.md` 与 `mechanics.md` 逐行归属、**CH-01…CH-16 逐条改动对照（原文 / 处置 / 新位置 / 理由 / 字数）**、字数预算、四道验收闸门、执行顺序与变更流程 | 📝 设计稿（2026-11-26），未动代码 |
 | [HTTP_BOUNDARY.md](HTTP_BOUNDARY.md) | **HTTP 边界**：静态资源穿越守卫、未启用=404、先鉴权后存在性、CSP 与安全响应头、刷新/深链恢复、插件 UI 沙箱 | ✅ 改路由/静态资源前必读 |
 | [FOLDER_MAP.md](FOLDER_MAP.md) | 目录地图：每个顶层目录的作用、`scripts/` 命名约定、疑似过期的一次性脚本清单 | ✅ 现状描述 |
 
@@ -42,6 +45,10 @@
 | [PRESENCE_SPEC.md](PRESENCE_SPEC.md) | **在场模型实现规格**：热度函数签名与三档覆盖表、`effectivePolicy` 覆盖规则、快照窗口/全文算法、注入条件、表情意图解析四级打分与软权重、引用闸门与 `state/outbound.jsonl`、平台档案与提示词逐段改法、配置默认值、观测口径、测试清单、回滚与决策 D1–D7 | 📝 实施基线（写代码前先读） |
 | [PRESENCE_BASELINE.md](PRESENCE_BASELINE.md) | **在场模型改造前基线**：24 小时实测（回合 508 / 发言回合 63.2% / 每次发言 p50 1 条 / 溢出 826）、与 social-v2 的对照表、P0 的目标值与验收口径 | 📊 2026-11-25 实测，改造前的最后一天 |
 | [PRESENCE_TASKS.md](PRESENCE_TASKS.md) | **在场模型分批任务**：P0-1..P0-5 / P1-1..P1-4 的交付物、退出门槛与验收命令、偏差记录表与分级、进度表、跨批风险与预案 | 📝 执行台账（每批收尾更新） |
+| [PRESENCE_V2_LIKE.md](PRESENCE_V2_LIKE.md) | **回到 v2 的手感**：两代调度逐项对照（回合长度 / 谁排下一次醒来 / 在场表达 / 观察期 / 冷场 / 忙时行为）、token 为什么涨与 v2 侧数据缺口、`social-v2` 的八条可验收特征、四个中立机制（在场等待 / 忙时让位 / 发言后观察窗 / 在场窗口抬档）、**配置项逐项对照表（`social-v1` / `social-v2` 两档）+ 提示词逐条对照清单与文案草案**、实施顺序与反向指标 | 📝 方案稿（2026-11-26）；机制与配置已并入 [SCHEDULING_SPEC.md](SCHEDULING_SPEC.md)，本文保留调研数据与论证 |
+| [SCHEDULING_SPEC.md](SCHEDULING_SPEC.md) | **调度内核规格**：平台中立机制契约——会话状态机（idle/delaying/opening/busy/observing/held/suspended）、八个机制（触发/合批/预算/在场/观察/引导/投递/收尾）、22 项配置与 `social-v1`/`social-v2` 两档预设、默认档位的推导规则、平台能力降级表、提示词四变量、台账与验收判据 | 📐 规格（2026-11-26；两档预设与默认档位规则已确认），待开 B1 |
+| [SCHEDULING_TASKS.md](SCHEDULING_TASKS.md) | **分批实施计划与偏差记录**：B1 配置+预设 / B2 状态机 / B3 在场+观察 / B4 引导（steer）+ 忙时让路 / B5 投递简化 / B6 平台能力契约；每批含退出条件、验收命令与回退方式（`git revert`）；D1–D4 偏差分级与记录表 | 🚧 分批执行中，一次只开一批 |
+| [SCHEDULING_AUDIT.md](SCHEDULING_AUDIT.md) | **调度系统评估（过度设计清理）**：现状全景与六道独立否决判据、25 个时间参数 / 5 只定时器 / 5 个待决槽 / 三层分类的清点、与 v2「1 个 wakeConfig + 1 个 wait + 1 个窗口」的机制对照、18 项机制逐条判定（保留 / 合并 / 下沉 / 删除）、**8 个中立机制 + 1 个会话调度状态机**、配置面 74→22 的分层与命名、`social-v1`/`social-v2` 两档预设参数表、S0–S7 实施批次与风险 | 📝 评估稿（2026-11-26），不含代码改动 |
 | [MESSAGE_LINK_REWORK.md](MESSAGE_LINK_REWORK.md) | **消息链路重构（设计 v0.3）**：取证与六缺陷、五层架构（Inbox / Dispatcher / Turn / Outbox / Context）、核心与模型边界、约束归属、提示词变量化、核心中性（文本五层归属 + 平台侧 `mechanics.md` / `style.md` 重组）、与 AstrBot 对照、17 条删除清单、指标与批次 | 📝 设计基线；B0–B6 已落地，B7 收尾中 |
 | [MESSAGE_LINK_PROMPT_DIFF.md](MESSAGE_LINK_PROMPT_DIFF.md) | **提示词变更对照**：现状 25 块 10099 字符的来源与字符量、逐块「删 / 改 / 加 / 留」清单、删除项合计约 5307 字符、改写与新增文本全文、变量化表、预算算术、验证方法 | 📝 对照表，随 SPEC 同步 |
 | [MESSAGE_LINK_SPEC.md](MESSAGE_LINK_SPEC.md) | **重构实现基线**：硬约束 C1–C6、10 条不变量、Inbox / Dispatcher / Turn / Outbox 数据形状与接口、时序与收敛规则、提示词块表、平台侧规格、迁移、符号级删除清单、测试与验收口径、现状坐标附录 | 📝 实施基线（写代码前先读） |
@@ -143,6 +150,7 @@
 
 | 我想…… | 看这个 |
 | --- | --- |
+| 这一批改动要不要留兼容层 / 旧键怎么处理 / 要不要写迁移脚本 | [DEVELOPMENT_RULES.md](DEVELOPMENT_RULES.md) |
 | 统一平台定义 / Agent 协议化 / 平台页重构（总纲） | [PLATFORM_UNIFICATION.md](PLATFORM_UNIFICATION.md) |
 | 搞清楚「配置存在哪、三条轴各管什么」 | [PROFILES_MODEL.md](PROFILES_MODEL.md) |
 | 加一个 Agent 平台 / 改产物链路 | [AGENT_PLATFORM_EVOLUTION.md](AGENT_PLATFORM_EVOLUTION.md) |
@@ -151,6 +159,7 @@
 | 换 Agent 平台、配权限条目、开直通预设 | [EXECUTION_BODY_GENERALIZATION.md](EXECUTION_BODY_GENERALIZATION.md)、[PRESET_PERMISSION_MODEL.md](PRESET_PERMISSION_MODEL.md) §三 |
 | 权限条目怎么定、直通开关是什么、为什么只注入一个预设 | [PRESET_PERMISSION_MODEL.md](PRESET_PERMISSION_MODEL.md) |
 | 每轮唤醒的提示词太长 / token 花得冤 / 规则能不能只发一次 | [PROMPT_BUDGET.md](PROMPT_BUDGET.md) |
+| 提示词该写在哪一层 / 平台的归平台、核心的归核心 / 两处重复了 | [PROMPT_LAYERS.md](PROMPT_LAYERS.md) |
 | 入站正文怎么写、消息外的动作用什么词 | [PLATFORM_UNIFICATION.md](PLATFORM_UNIFICATION.md)、[PLATFORM_DECOUPLING.md](PLATFORM_DECOUPLING.md) |
 | 会话管理弹窗该怎么重排 / 价目表能不能自定义 / 模型与思考强度下拉为什么是灰的 | [CONSOLE.md](CONSOLE.md)、[CONSOLE_IA_REWORK.md](CONSOLE_IA_REWORK.md) |
 | 在新设备上把桥接接进 DSH | [DSH_DEPLOYMENT.md](DSH_DEPLOYMENT.md)、[guides/DSH_SETUP.md](guides/DSH_SETUP.md) |
@@ -161,6 +170,9 @@
 | 改会话准入、注入预设开关、行为覆盖、人格 | [SESSION_SUBSYSTEM.md](SESSION_SUBSYSTEM.md)、[PERSONA_PROVIDER.md](PERSONA_PROVIDER.md) |
 | 消息回得慢 / 被略过 / 调合批与唤醒预算 | [MESSAGE_PACING.md](MESSAGE_PACING.md)（准入部分见 [ADMISSION_MODEL.md](ADMISSION_MODEL.md)） |
 | 群里像群友而不是客服 / 参与感、拟人感 / 出场形态太单一 | [PRESENCE_MODEL.md](PRESENCE_MODEL.md) |
+| 想让 QQ 默认回到 social-v2 的手感（长在场 / 发言后观察 / 忙时让位） | [PRESENCE_V2_LIKE.md](PRESENCE_V2_LIKE.md) |
+| 觉得调度太绕 / 想减少机制与配置项 / 要让平台中立只提供机制 | [SCHEDULING_AUDIT.md](SCHEDULING_AUDIT.md) |
+| 要动手改调度 / 想知道每批做什么、怎么验收、偏离了怎么记 | [SCHEDULING_SPEC.md](SCHEDULING_SPEC.md) → [SCHEDULING_TASKS.md](SCHEDULING_TASKS.md) |
 | 要动手改在场模型（热度、快照全文、引用开关、表情点单） | [PRESENCE_SPEC.md](PRESENCE_SPEC.md) → [PRESENCE_TASKS.md](PRESENCE_TASKS.md) |
 | 回合什么时候算结束 / 模型怎么表态收尾 / `deferred` 怎么排下一次 | [SESSION_UNIFICATION.md](SESSION_UNIFICATION.md) §13、[MESSAGE_PACING.md](MESSAGE_PACING.md) §8 |
 | 看唤醒 / 投递 / 回合的台账，或对账入站事件流 | [MESSAGE_PACING.md](MESSAGE_PACING.md) §10、`scripts/stat-turnlog.mjs`、`scripts/measure-message-link.mjs`、`scripts/inbox-parity.mjs` |

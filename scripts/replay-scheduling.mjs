@@ -16,7 +16,7 @@ const LEDGER = path.join(ROOT, 'state', 'scheduling.jsonl');
 const CLOSE_MS = 120_000;
 
 const argv = process.argv.slice(2);
-const opt = { key: null, strict: false, json: false, runs: false, calibration: false, ledger: LEDGER, limit: 200 };
+const opt = { key: null, strict: false, json: false, runs: false, calibration: false, ledger: LEDGER, limit: 200, since: 0, until: 0 };
 for (let i = 0; i < argv.length; i += 1) {
   const a = argv[i];
   if (a === '--key') opt.key = argv[++i];
@@ -26,6 +26,8 @@ for (let i = 0; i < argv.length; i += 1) {
   else if (a === '--calibration') { opt.calibration = true; opt.runs = true; }
   else if (a === '--ledger') opt.ledger = path.resolve(argv[++i] ?? '');
   else if (a === '--limit') opt.limit = Number(argv[++i]) || 200;
+  else if (a === '--since') opt.since = Date.parse(argv[++i] ?? '') || 0;
+  else if (a === '--until') opt.until = Date.parse(argv[++i] ?? '') || 0;
 }
 
 function readLedger(file) {
@@ -46,7 +48,15 @@ function readLedger(file) {
 }
 
 const OPENING = new Set(['open', 'turn_start']);
-const rows = readLedger(opt.ledger).filter((r) => !opt.key || r.key === opt.key);
+// `--since/--until` 用来只回放一个窗口（比如切到 social-v1 的那几个小时）：
+// 台账是追加写的，整本一起算会把之前形态的数据掺进来，密度就被稀释了。
+const inWindow = (row) => {
+  const at = Number(row.at) || 0;
+  if (opt.since && at < opt.since) return false;
+  if (opt.until && at > opt.until) return false;
+  return true;
+};
+const rows = readLedger(opt.ledger).filter((r) => inWindow(r) && (!opt.key || r.key === opt.key));
 
 const byKey = new Map();
 for (const row of rows) {

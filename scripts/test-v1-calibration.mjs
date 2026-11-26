@@ -12,12 +12,18 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { spawnSync } from 'node:child_process';
 import { SCHEDULING_PRESET_VALUES, resolveSchedulingConfig, toEnginePolicy } from '../src/scheduling/config.mjs';
 import { createScheduler } from '../src/scheduling/scheduler.mjs';
 import { paceVerdict } from '../src/session/pace.mjs';
 import { deliveryNotice } from '../src/runtime/prompt-texts/notices/social.mjs';
 
 const V1 = SCHEDULING_PRESET_VALUES['social-v1'];
+// spawnSync 要的是文件系统路径：Windows 上 `new URL().pathname` 会给出 `/C:/…`。
+const SCRIPT = fileURLToPath(new URL('./replay-scheduling.mjs', import.meta.url));
 
 /** v1 的引擎策略：直接从预设解析，避免测试里另抄一份数。 */
 function v1Policy() {
@@ -203,4 +209,35 @@ test('v1 的送达：forward 文案说清「直接转发、不要汇报」', () 
   const src = fs.readFileSync(new URL('../src/bridge.js', import.meta.url), 'utf8');
   assert.match(src, /if \(deliveryModeV2\(\) !== 'forward'\) \{/, '非 forward 只记内部输出');
   assert.match(src, /await sendToQQ\(key, plain\);/, 'forward 时把最终文本直接发回去');
+});
+
+test('校准窗口：--since/--until 只算这个窗口里的段与跳过', () => {
+  // 真群校准时台账里还有之前形态的数据，整本一起算会把密度和跳过率稀释掉；
+  // `--since` 是那个窗口的起点，切到 v1 的时刻记下来就能只回放这一段。
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'replay-window-'));
+  const ledger = path.join(dir, 'scheduling.jsonl');
+  const key = 'qq:group:v1-window';
+  const T0 = Date.parse('2026-11-27T02:00:00Z');
+  const row = (at, kind, extra = {}) => JSON.stringify({ at, kind, key, ...extra });
+  const lines = [];
+  for (const [start, id] of [[T0, 1], [T0 + 3 * 3600_000, 2]]) {
+    lines.push(row(start, 'run_start', { runId: id, endReason: '' }));
+    lines.push(row(start + 10 * 60_000, 'run_check', { runId: id, open: false, pending: 0 }));
+    lines.push(row(start + 20 * 60_000, 'speak', { runId: id, exchanges: 2 }));
+    lines.push(row(start + 30 * 60_000, 'run_end', { runId: id, endReason: 'silent', exchanges: 2 }));
+  }
+  lines.push(row(T0 + 60_000, 'pace', { action: 'hold', code: 'pace_skip', reason: 'backlog' }));
+  fs.writeFileSync(ledger, `${lines.join('\n')}\n`);
+
+  const run = (args) => spawnSync(process.execPath, [SCRIPT, '--calibration', '--ledger', ledger, ...args], { encoding: 'utf8' });
+  const whole = run([]);
+  assert.equal(whole.status, 0, whole.stderr);
+  assert.match(whole.stdout, /段：2 段（未结 0）/);
+  assert.match(whole.stdout, /跳过率 100\.0%/);
+
+  const later = run(['--since', new Date(T0 + 3600_000).toISOString()]);
+  assert.equal(later.status, 0, later.stderr);
+  assert.match(later.stdout, /段：1 段（未结 0）/, '窗口外的段不算');
+  assert.match(later.stdout, /跳过率 0\.0%/, '窗口外的跳过不算');
+  fs.rmSync(dir, { recursive: true, force: true });
 });

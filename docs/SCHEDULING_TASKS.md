@@ -156,6 +156,15 @@ node scripts/watch-message-link.mjs --json --hours 24
 - [x] 单测：`test-v1-calibration.mjs` 5 条（数值契约、段不按静默结账、回看不到人不开口、15% 跳过、forward 文案与分支）。
 - [ ] 真实群跑一个 v1 窗口（建议 2–4 小时），用 `--calibration` 核对「段长 15–30 分钟、回看 10–30 秒、跳过约 15%」。
 
+**v1 校准窗口怎么做（2026-11-27 记，待白天活跃时段执行）**
+1. 记下切换时刻（ISO，含时区），例如 `$since = (Get-Date).ToString('o')`。
+2. 控制台「平台详情 › 调度机制 › 预设」选 `social-v1` → 保存（等价于 `PUT /api/platforms/qq/scheduling`，body `{"preset":"social-v1"}`）。写的是 `platform.yml`，读侧按文件戳失效缓存，**切换即时生效、不用重启桥接**。
+3. 跑 2–4 小时，挑群里有人说话的时段；期间不要手改别的调度键，否则「自定义」会把预设判定打掉。
+4. 收窗：`node scripts/replay-scheduling.mjs --calibration --since <切换时刻>`（可加 `--until`）。看三行——`段：` 的时长 p50、`校准：` 的段内回看次数/间隔与跳过率、以及唤醒密度。
+5. 判据：段长 p50 落在 15–30 分钟、回看间隔 p50 在 10–30 秒、跳过率接近 15%（样本 < 20 条时只作参考）；`endReason` 应以 `silent` 与 `runMs` 为主，`manual` 不该出现。
+6. 切回 `social-v2` 再跑一次第 4 步确认回到新形态，然后把这组数写进本节。
+
+
 **退出条件**
 - [ ] 真实群 24h：在场覆盖率 ≥60%、连续参与率 ≥35%、每次发言条数 p50 ≥2、唤醒 4–6/h、引用 ≤40%。
 - [ ] 回合 wall time p50 上升但 `turn.maxMs` 未触顶（<240s）。

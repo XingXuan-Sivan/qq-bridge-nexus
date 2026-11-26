@@ -197,6 +197,11 @@ ok(registryCallers.length === 0, '页面源码里没有第二处平台注册表�
     '行为面板读写 /api/platforms/:id/behavior（平台子资源，不再有行为档案 CRUD）');
   ok(/spec/.test(behaviorPanelJs) && /renderFields\(/.test(behaviorPanelJs),
     '行为字段规格由后端下发（spec），页面不另存一份字段定义');
+  // 触发面（SPEC §3.2）挂在行为页：存储仍在 scheduling 段，页面按后端给的 trigger.spec 渲染。
+  ok(/triggerFields/.test(behaviorPanelJs) && /state\.trigger/.test(behaviorPanelJs),
+    '行为页把触发面并进同一张表单（规格来自 trigger.spec，值来自 trigger.values）');
+  ok(/scheduling/.test(behaviorPanelJs) && !/pacing\.|presence\.runMs/.test(behaviorPanelJs),
+    '触发面与话术分两包提交，节拍类字段不出现在这一页');
 
 }
 console.log('## P5：能力位只列声明，权限条目由执行体解释');

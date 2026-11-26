@@ -134,6 +134,8 @@ const tests = [
   'test-inbox-wait.mjs',
   // 新平台开箱即用：只有基本信息的档案也能推出 preset 与开口方式，调度键写错不崩。
   'test-platform-minimal.mjs',
+  // 平台详情两页：触发面（存在 scheduling 段）挂在行为页、按能力/事件门控；两包值一起校验一起写。
+  'test-platform-pages.mjs',
   // 忙时让路：直接找上门的消息插进在途回合，有间隔与每回合上限；非直接档一律排队。
   'test-steer.mjs',
   // 多管理员（P3）：名单归一化、capability、角色与私聊被动豁免。

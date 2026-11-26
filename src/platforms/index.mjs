@@ -292,14 +292,19 @@ export function readPlatformScheduling({ root, id } = {}) {
     const declared = Array.isArray(meta.capabilities)
       ? meta.capabilities.map((item) => String(item ?? '').trim().toLowerCase()).filter(Boolean)
       : [];
+    // 平台声明的事件（可选）：只有声明了 `poke` 的平台才会在行为页出现「被拍一拍」。
+    const events = Array.isArray(meta.events)
+      ? meta.events.map((item) => String(item ?? '').trim().toLowerCase()).filter(Boolean)
+      : [];
     const canSend = declared.includes('send')
       || readPlatformTools({ root, id: platformId }).some((tool) => tool.risk === 'send');
     // 档案里显式写的 preset 优先（config 侧保证），这里只给「没写时」的建议值。
     const result = resolveSchedulingConfig(raw, { preset: canSend ? undefined : 'social-v1', source: `平台「${platformId}」的 scheduling` });
     result.capabilities = declared;
+    result.events = events;
     SCHEDULING_LAST_GOOD.set(slot, result);
     SCHEDULING_READ_CACHE.set(slot, { stamp, result });
-    return { ...result, capabilities: [...declared], problems: [...result.problems] };
+    return { ...result, capabilities: [...declared], events: [...events], problems: [...result.problems] };
   } catch (error) {
     console.warn(`⚠️ 平台调度配置读取失败 ${platformId}：${error?.message ?? error}（沿用上一份有效值）`);
     const last = fallback();

@@ -9,7 +9,8 @@ import os from 'node:os';
 import path from 'node:path';
 
 import {
-  DEFAULT_PRESET, DEFAULT_SCHEDULING, SCHEDULING_PRESETS, presetOfScheduling, resolveSchedulingConfig,
+  DEFAULT_PRESET, DEFAULT_SCHEDULING, SCHEDULING_PRESETS, behaviorSchedulingSpecs, behaviorSchedulingValues,
+  presetOfScheduling, resolveSchedulingConfig,
   schedulingFieldSpecs, schedulingPatchFromFlat, schedulingPresetDiff, schedulingToFlat, toEnginePolicy,
 } from '../src/scheduling/config.mjs';
 import { readPlatformScheduling, writePlatformScheduling } from '../src/platforms/index.mjs';
@@ -212,16 +213,17 @@ test('扁平往返与档位判定：51 个叶子、改一个就是自定义、�
   assert.deepEqual(schedulingPresetDiff(tweaked, 'social-v2'), { budget: { sendPerMinute: 3 } });
 });
 
-test('控制台字段声明：十组卡片、字段带中文标签与预设值，区间拆成两格', () => {
+test('调度页字段声明：九组卡片（触发面搬去行为页）、字段带中文标签与预设值，区间拆成两格', () => {
   const config = resolveSchedulingConfig({ batch: { quietMs: 2500 } }).config;
   const spec = schedulingFieldSpecs(config, { preset: 'social-v2' });
   const sections = spec.filter((item) => item.type === 'section');
-  assert.equal(sections.length, 10);
+  assert.equal(sections.length, 9);
   assert.deepEqual(sections.map((item) => item.name), [
-    'section.trigger', 'section.wake', 'section.batch', 'section.presence', 'section.budget',
+    'section.wake', 'section.batch', 'section.presence', 'section.budget',
     'section.spin', 'section.pacing', 'section.steer', 'section.delivery', 'section.turn',
   ]);
   for (const section of sections) assert.equal(section.card, true, '每组是一张卡');
+  assert.equal(spec.some((item) => String(item.name ?? '').startsWith('trigger.')), false, '触发面不在调度页');
 
   const byName = new Map(spec.filter((item) => item.name && item.type !== 'section').map((item) => [item.name, item]));
   // 区间拆成两格（毫秒），两格都带预设值与「改过没有」。
@@ -233,16 +235,45 @@ test('控制台字段声明：十组卡片、字段带中文标签与预设值�
   assert.equal(byName.get('batch.quietMs').changed, true);
   assert.equal(byName.get('batch.maxWaitMs').changed, false);
   // 枚举 / 开关 / 数组各有各的控件。
-  assert.equal(byName.get('trigger.mode').type, 'select');
-  assert.deepEqual(byName.get('trigger.mode').values, ['everyMessage', 'mention+batch', 'batchOnly']);
-  assert.equal(byName.get('trigger.events.private').type, 'switch');
-  assert.equal(byName.get('trigger.events.keywords').type, 'textarea');
+  assert.equal(byName.get('delivery.mode').type, 'select');
+  assert.equal(byName.get('wake.infinite').type, 'switch');
+  assert.equal(byName.get('spin.afterMs').type, 'number');
   assert.equal(byName.get('budget.sendPerMinute').label, '每分钟最多发几条');
   // 每个字段都有可读标签，页面不解析路径。
   for (const field of spec.filter((item) => item.name && item.type !== 'section')) {
     assert.equal(typeof field.label, 'string');
     assert.equal('path' in field, false);
   }
+});
+
+test('行为页的触发面：按平台能力与事件门控，值仍是调度段那份', () => {
+  const config = resolveSchedulingConfig({}).config;
+  const full = behaviorSchedulingSpecs(config, { preset: 'social-v2', capabilities: ['at', 'quote'], events: ['poke'] });
+  const names = full.filter((item) => item.type !== 'section').map((item) => item.name);
+  assert.ok(names.includes('trigger.events.atMention'));
+  assert.ok(names.includes('trigger.events.quote'));
+  assert.ok(names.includes('trigger.events.poke'));
+  assert.ok(names.includes('delivery.quoteProbability'));
+  assert.equal(full.filter((item) => item.type === 'section').map((item) => item.name).join(','), 'section.trigger,section.quote');
+  assert.equal(full.find((item) => item.name === 'trigger.mode').type, 'select');
+
+  // 没声明 at：那一格不出现（不是显示成「关」）。
+  const noAt = behaviorSchedulingSpecs(config, { preset: 'social-v2', capabilities: ['quote'], events: ['poke'] });
+  assert.equal(noAt.some((item) => item.name === 'trigger.events.atMention'), false);
+  // 没声明 quote：引用开关与引用概率一起消失，整张「引用」卡也不出现。
+  const noQuote = behaviorSchedulingSpecs(config, { preset: 'social-v2', capabilities: ['at'], events: ['poke'] });
+  assert.equal(noQuote.some((item) => item.name === 'delivery.quoteProbability'), false);
+  assert.equal(noQuote.some((item) => item.name === 'section.quote'), false);
+  // 没声明 poke 事件：拍一拍不出现。
+  const noEvents = behaviorSchedulingSpecs(config, { preset: 'social-v2', capabilities: ['at', 'quote'], events: [] });
+  assert.equal(noEvents.some((item) => item.name === 'trigger.events.poke'), false);
+
+  // 扁平值同口径：门控掉的字段也不带出去。
+  const values = behaviorSchedulingValues(config, { capabilities: ['at'], events: [] });
+  assert.equal(values['trigger.events.atMention'], true);
+  assert.equal('trigger.events.poke' in values, false);
+  assert.equal('delivery.quoteProbability' in values, false);
+  assert.equal(typeof values['trigger.events.private'], 'boolean');
 });
 
 test('写盘：只把与预设不同的部分写回 platform.yml，改回预设后只剩 preset 一行', () => {

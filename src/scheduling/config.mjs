@@ -83,9 +83,10 @@ export const SCHEDULING_SCHEMA = Object.freeze({
   'turn.deferred.maxQuietMs': { type: 'ms', min: 0, max: 86400000 },
 });
 
-/** 控制台分组：顺序即页面顺序，一次渲染成一张卡。 */
+/** 控制台分组：顺序即页面顺序，一次渲染成一张卡。`page` 决定这一组落在哪一页。 */
 export const SCHEDULING_GROUPS = Object.freeze([
-  { id: 'trigger', title: '触发面', hint: '哪些事件值得开一次回合；模式决定「逐条看」还是「攒一批再看」。' },
+  // 触发面是「听什么」，与语感、表情包同属行为表现页；存储仍在 scheduling 段。
+  { id: 'trigger', title: '触发面', page: 'behavior', hint: '哪些事件值得开一次回合；模式决定「逐条看」还是「攒一批再看」。' },
   { id: 'wake', title: '睡眠租约', hint: '不说话之后什么时候再来：默认时长、无限潜水的底线、连续无动作的天花板。' },
   { id: 'batch', title: '攒批', hint: '连着几条消息合成一次唤醒的静默窗与最长等待。' },
   { id: 'presence', title: '在场', hint: '一段的寿命：跑多久、隔多久回看一眼、最多来回几次、段内静默多久结账。' },
@@ -162,6 +163,28 @@ export const SCHEDULING_FIELDS = Object.freeze({
   'turn.deferred.enabled': { label: '允许「稍后再说」', hint: '关掉就只能当场回或当场沉默。' },
   'turn.deferred.minQuietMs': { label: '至少延后多久', hint: '太短的「一会儿」不算延后。' },
   'turn.deferred.maxQuietMs': { label: '最多延后多久', hint: '0 = 不能用「安静多久」这种说法。' },
+});
+
+/**
+ * 挂在行为表现页上的调度字段。
+ *
+ * 触发面整组跟着 `SCHEDULING_GROUPS` 走；`delivery.quoteProbability` 是单字段例外——
+ * 它只在平台有引用能力时才说得通，跟「听什么」放在一起比留在调度页更清楚。
+ * 存储仍是同一份 `scheduling:` 段，写盘走同一条校验，页面只是换个地方放。
+ */
+const BEHAVIOR_PAGE_FIELDS = Object.freeze(new Set(['delivery.quoteProbability']));
+
+/**
+ * 能力/事件门控：没声明就不出这一项。
+ *
+ * `capabilities` 为空表示「没声明过能力」，按老档案兼容一律放行（与 `capabilityAllows` 一致）；
+ * `events` 没有这个兜底——没有 `events:` 就是没有这类事件，直接不显示，免得给出一个没有意义的开关。
+ */
+const FIELD_GATES = Object.freeze({
+  'trigger.events.atMention': { capability: 'at' },
+  'trigger.events.quote': { capability: 'quote' },
+  'trigger.events.poke': { event: 'poke' },
+  'delivery.quoteProbability': { capability: 'quote' },
 });
 
 /**
@@ -467,64 +490,134 @@ function groupOf(path) {
   return head === 'interrupt' ? 'steer' : head;
 }
 
-/**
- * 控制台表单的字段清单（含分组标题）。
- *
- * 区间字段拆成 `{path}.min` / `{path}.max` 两个数字控件：页面交回来的仍是整块 `{min,max}`，
- * 拆合只在页面里做一次，存储与校验始终按 schema 的整块形状。
- */
-export function schedulingFieldSpecs(config = DEFAULT_SCHEDULING, { preset = DEFAULT_PRESET } = {}) {
-  const flat = flatten(config);
-  const base = flatten(SCHEDULING_PRESET_VALUES[preset] ?? SCHEDULING_PRESET_VALUES[DEFAULT_PRESET]);
-  const groups = new Map(SCHEDULING_GROUPS.map((group) => [group.id, group]));
-  const out = [];
-  let current = '';
-  for (const [path, rule] of Object.entries(SCHEDULING_SCHEMA)) {
-    const meta = SCHEDULING_FIELDS[path] ?? {};
-    const group = groupOf(path);
-    if (group !== current) {
-      current = group;
-      const info = groups.get(group) ?? { id: group, title: group, hint: '' };
-      out.push({ type: 'section', name: `section.${group}`, card: true, label: info.title, hint: info.hint });
-    }
-    const label = meta.label ?? path;
-    const changed = !sameValue(flat[path], base[path]);
-    if (rule.type === 'range') {
-      const value = flat[path] ?? { min: rule.min ?? 0, max: rule.max ?? 0 };
-      const presetValue = base[path] ?? { min: rule.min ?? 0, max: rule.max ?? 0 };
-      out.push({
+function groupPageOf(group) {
+  return SCHEDULING_GROUPS.find((item) => item.id === group)?.page ?? 'scheduling';
+}
+
+/** 字段落在哪一页：整组跟着组走，`BEHAVIOR_PAGE_FIELDS` 里的单字段例外。 */
+function pageOf(path) {
+  if (BEHAVIOR_PAGE_FIELDS.has(path)) return 'behavior';
+  return groupPageOf(groupOf(path));
+}
+
+function gateAllows(path, { capabilities = [], events = [] } = {}) {
+  const gate = FIELD_GATES[path];
+  if (!gate) return true;
+  if (gate.capability) {
+    const list = Array.isArray(capabilities) ? capabilities : [];
+    // 空清单 = 没声明过能力：老档案一律放行，声明了才严格按清单。
+    if (list.length && !list.includes(gate.capability)) return false;
+  }
+  if (gate.event) {
+    const list = Array.isArray(events) ? events : [];
+    if (!list.includes(gate.event)) return false;
+  }
+  return true;
+}
+
+/** 单个 schema 字段 → 一个或两个表单控件（区间拆 min/max）。 */
+function specItemsOf(path, rule, { flat, base }) {
+  const meta = SCHEDULING_FIELDS[path] ?? {};
+  const label = meta.label ?? path;
+  const changed = !sameValue(flat[path], base[path]);
+  if (rule.type === 'range') {
+    const value = flat[path] ?? { min: rule.min ?? 0, max: rule.max ?? 0 };
+    const presetValue = base[path] ?? { min: rule.min ?? 0, max: rule.max ?? 0 };
+    return [
+      {
         type: 'number', name: `${path}.min`, label: `${label}（最短）`, hint: meta.hint ?? '',
         min: rule.min, max: rule.max, step: 1000, unit: '毫秒',
         value: value.min, presetValue: presetValue.min,
         changed: !sameValue(value.min, presetValue.min),
-      });
-      out.push({
+      },
+      {
         type: 'number', name: `${path}.max`, label: `${label}（最长）`, hint: '',
         min: rule.min, max: rule.max, step: 1000, unit: '毫秒',
         value: value.max, presetValue: presetValue.max,
         changed: !sameValue(value.max, presetValue.max),
-      });
-      continue;
+      },
+    ];
+  }
+  if (rule.type === 'boolean') {
+    return [{ type: 'switch', name: path, label, hint: meta.hint ?? '', value: flat[path] === true, presetValue: base[path] === true, changed }];
+  }
+  if (rule.type === 'enum') {
+    return [{ type: 'select', name: path, label, hint: meta.hint ?? '', values: rule.values, value: flat[path], presetValue: base[path], changed }];
+  }
+  if (rule.type === 'stringArray' || rule.type === 'idArray') {
+    return [{ type: 'textarea', name: path, label, hint: meta.hint ?? '', value: Array.isArray(flat[path]) ? flat[path] : [], presetValue: base[path] ?? [], changed }];
+  }
+  return [{
+    type: 'number', name: path, label, hint: meta.hint ?? '',
+    min: rule.min, max: rule.max,
+    step: rule.type === 'probability' ? 0.05 : 1,
+    unit: rule.type === 'ms' ? '毫秒' : '',
+    value: flat[path], presetValue: base[path], changed,
+  }];
+}
+
+/**
+ * 调度页的字段清单（含分组标题）。
+ *
+ * 只出「调度页」的字段：触发面与引用概率挂在行为表现页（`behaviorSchedulingSpecs`），
+ * 存储仍是同一份 `scheduling:` 段。
+ */
+export function schedulingFieldSpecs(config = DEFAULT_SCHEDULING, { preset = DEFAULT_PRESET } = {}) {
+  const flat = flatten(config);
+  const base = flatten(SCHEDULING_PRESET_VALUES[preset] ?? SCHEDULING_PRESET_VALUES[DEFAULT_PRESET]);
+  const out = [];
+  let current = '';
+  for (const [path, rule] of Object.entries(SCHEDULING_SCHEMA)) {
+    if (pageOf(path) !== 'scheduling') continue;
+    const group = groupOf(path);
+    if (group !== current) {
+      current = group;
+      const info = SCHEDULING_GROUPS.find((item) => item.id === group) ?? { id: group, title: group, hint: '' };
+      out.push({ type: 'section', name: `section.${group}`, card: true, label: info.title, hint: info.hint });
     }
-    if (rule.type === 'boolean') {
-      out.push({ type: 'switch', name: path, label, hint: meta.hint ?? '', value: flat[path] === true, presetValue: base[path] === true, changed });
-      continue;
-    }
-    if (rule.type === 'enum') {
-      out.push({ type: 'select', name: path, label, hint: meta.hint ?? '', values: rule.values, value: flat[path], presetValue: base[path], changed });
-      continue;
-    }
-    if (rule.type === 'stringArray' || rule.type === 'idArray') {
-      out.push({ type: 'textarea', name: path, label, hint: meta.hint ?? '', value: Array.isArray(flat[path]) ? flat[path] : [], presetValue: base[path] ?? [], changed });
-      continue;
-    }
-    out.push({
-      type: 'number', name: path, label, hint: meta.hint ?? '',
-      min: rule.min, max: rule.max,
-      step: rule.type === 'probability' ? 0.05 : 1,
-      unit: rule.type === 'ms' ? '毫秒' : '',
-      value: flat[path], presetValue: base[path], changed,
-    });
+    out.push(...specItemsOf(path, rule, { flat, base }));
   }
   return out;
 }
+
+/**
+ * 行为表现页上的调度字段：触发面 + 引用概率。
+ *
+ * 平台没声明 `at`/`quote` 能力时对应开关不出现；拍一拍要平台声明 `events: [poke]`。
+ */
+export function behaviorSchedulingSpecs(config = DEFAULT_SCHEDULING, { preset = DEFAULT_PRESET, capabilities = [], events = [] } = {}) {
+  const flat = flatten(config);
+  const base = flatten(SCHEDULING_PRESET_VALUES[preset] ?? SCHEDULING_PRESET_VALUES[DEFAULT_PRESET]);
+  const gate = { capabilities, events };
+  const trigger = SCHEDULING_GROUPS.find((item) => item.id === 'trigger');
+  const out = [{ type: 'section', name: 'section.trigger', card: true, label: trigger?.title ?? '触发面', hint: trigger?.hint ?? '' }];
+  for (const [path, rule] of Object.entries(SCHEDULING_SCHEMA)) {
+    if (pageOf(path) !== 'behavior' || groupOf(path) !== 'trigger') continue;
+    if (!gateAllows(path, gate)) continue;
+    out.push(...specItemsOf(path, rule, { flat, base }));
+  }
+  const quoted = [];
+  for (const [path, rule] of Object.entries(SCHEDULING_SCHEMA)) {
+    if (!BEHAVIOR_PAGE_FIELDS.has(path)) continue;
+    if (!gateAllows(path, gate)) continue;
+    quoted.push(...specItemsOf(path, rule, { flat, base }));
+  }
+  if (quoted.length) {
+    out.push({ type: 'section', name: 'section.quote', card: true, label: '引用', hint: '平台有引用能力才出现；0 = 不回引用。' });
+    out.push(...quoted);
+  }
+  return out;
+}
+
+/** 行为表现页可写的调度扁平值：与 `behaviorSchedulingSpecs()` 的字段一一对应。 */
+export function behaviorSchedulingValues(config = DEFAULT_SCHEDULING, { capabilities = [], events = [] } = {}) {
+  const flat = flatten(config);
+  const out = {};
+  for (const [path, value] of Object.entries(flat)) {
+    if (pageOf(path) !== 'behavior') continue;
+    if (!gateAllows(path, { capabilities, events })) continue;
+    out[path] = value;
+  }
+  return out;
+}
+

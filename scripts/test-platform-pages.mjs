@@ -1,0 +1,117 @@
+// 平台详情 ›「行为表现」与「调度机制」的分家（SPEC §2/§3.2/§4）：
+// 触发面与引用概率挂在行为页，存储仍在 platform.yml 的 scheduling 段；
+// 调度页不再出触发面。字段门控按平台声明（能力 / 事件）收放，没声明就不显示。
+// 全部离线、假数据。
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import http from 'node:http';
+import fs from 'node:fs';
+import path from 'node:path';
+import { bridgeHarness } from './audit-bridge-harness.mjs';
+
+const CONSOLE = { 'x-console-token': 'fixture-console-token' };
+
+function call(port, pathname, { method = 'GET', body } = {}) {
+  return new Promise((resolve, reject) => {
+    const req = http.request({ host: '127.0.0.1', port, path: pathname, method, headers: { 'content-type': 'application/json', ...CONSOLE } }, (res) => {
+      let data = '';
+      res.on('data', (c) => { data += c; });
+      res.on('end', () => { let json = null; try { json = JSON.parse(data); } catch {} resolve({ status: res.statusCode, json, text: data }); });
+    });
+    req.on('error', reject);
+    req.end(body === undefined ? undefined : JSON.stringify(body));
+  });
+}
+
+async function page() {
+  const h = await bridgeHarness({});
+  const server = h.startConsoleServer();
+  if (!server.listening) await new Promise((r) => server.once('listening', r));
+  return { h, server, port: server.address().port };
+}
+
+const fieldNames = (spec) => {
+  const items = Array.isArray(spec) ? spec : (Array.isArray(spec?.fields) ? spec.fields : []);
+  return items.filter((item) => item?.name && item.type !== 'section').map((item) => item.name);
+};
+
+test('① 行为页拿到触发面：能力与事件都声明了，四个门控项全在；调度页不再出触发面', async () => {
+  const { h, server, port } = await page();
+  try {
+    const view = (await call(port, '/api/platforms/qq/behavior')).json;
+    assert.equal(view.ok, true, '行为页能读');
+    assert.ok(view.trigger, '响应里带触发面');
+    assert.equal(view.trigger.preset, 'social-v2');
+    const names = fieldNames(view.trigger.spec);
+    assert.ok(names.includes('trigger.events.atMention'), '声明了 at 就有「被 @」');
+    assert.ok(names.includes('trigger.events.quote'), '声明了 quote 就有「被引用」');
+    assert.ok(names.includes('trigger.events.poke'), '声明了 poke 事件就有「被拍一拍」');
+    assert.ok(names.includes('delivery.quoteProbability'), '引用概率跟引用开关一起出现');
+    const sections = view.trigger.spec.filter((item) => item.type === 'section').map((item) => item.name);
+    assert.deepEqual(sections, ['section.trigger', 'section.quote'], '两张卡：触发面 + 引用');
+    assert.equal(view.trigger.values['trigger.mode'], 'mention+batch', '读到的是平台档案里的值');
+
+    const sched = (await call(port, '/api/platforms/qq/scheduling')).json;
+    assert.equal(sched.ok, true);
+    assert.equal(fieldNames(sched.spec).some((name) => String(name).startsWith('trigger.')), false, '调度页没有触发面');
+    assert.equal(sched.spec.filter((item) => item.type === 'section').length, 9, '调度页九组卡片');
+
+    // 行为页与调度页读的是同一份 scheduling 段：值必须一致。
+    assert.equal(view.trigger.values['delivery.quoteProbability'], sched.values['delivery.quoteProbability']);
+    assert.equal(view.trigger.values['budget.sendPerMinute'], undefined, '调度页的字段不混进行为页');
+  } finally {
+    server.close();
+  }
+});
+
+test('② 同一张表单存两包值：话术进 behavior 段、触发面进 scheduling 段', async () => {
+  const { h, server, port } = await page();
+  try {
+    const view = (await call(port, '/api/platforms/qq/behavior')).json;
+    const saved = await call(port, '/api/platforms/qq/behavior', {
+      method: 'PUT',
+      body: {
+        values: { ...view.values, slang: 'group' },
+        scheduling: { ...view.trigger.values, 'trigger.events.poke': false, 'delivery.quoteProbability': 0.3 },
+      },
+    });
+    assert.equal(saved.status, 200, `保存成功：${saved.text}`);
+    assert.equal(saved.json.values.slang, 'group');
+    assert.equal(saved.json.trigger.values['trigger.events.poke'], false, '回读就是刚存的值');
+
+    const yml = fs.readFileSync(path.join(h.temp, 'profiles/platforms/qq/platform.yml'), 'utf8');
+    assert.match(yml, /behavior:\n/);
+    assert.match(yml, /quoteProbability: 0\.3/, '引用概率落在 scheduling 段');
+    assert.match(yml, /scheduling:\n +preset: social-v2\n/, 'preset 不动，只落差异');
+    assert.match(yml, /poke: false/, '触发面也在 scheduling 段');
+    assert.doesNotMatch(yml, /behavior:\n(?:.*\n)*? +poke:/, '触发面不写进 behavior 段');
+
+    // 存完再算「基于哪档」：改过就不是预设值了。
+    const sched = (await call(port, '/api/platforms/qq/scheduling')).json;
+    assert.equal(sched.effectivePreset, 'custom', '改过引用概率就是自定义');
+  } finally {
+    server.close();
+  }
+});
+
+test('③ 两包里有一包不合法就整体拒绝，不留半截写入', async () => {
+  const { h, server, port } = await page();
+  try {
+    const view = (await call(port, '/api/platforms/qq/behavior')).json;
+    const before = fs.readFileSync(path.join(h.temp, 'profiles/platforms/qq/platform.yml'), 'utf8');
+    const bad = await call(port, '/api/platforms/qq/behavior', {
+      method: 'PUT',
+      body: { values: { ...view.values, slang: 'group' }, scheduling: { 'trigger.events.pokee': true } },
+    });
+    assert.equal(bad.status, 400, '未知调度键当场拒绝');
+    assert.match(bad.json.error, /不支持字段「trigger\.events\.pokee」/);
+    const after = fs.readFileSync(path.join(h.temp, 'profiles/platforms/qq/platform.yml'), 'utf8');
+    assert.equal(after, before, '一个字节都没写');
+
+    const empty = await call(port, '/api/platforms/qq/behavior', { method: 'PUT', body: { values: {} } });
+    assert.equal(empty.status, 400, '空改动也拒绝');
+    assert.match(empty.json.error, /没有要保存的字段/);
+  } finally {
+    server.close();
+  }
+});

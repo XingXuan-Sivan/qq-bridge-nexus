@@ -13,7 +13,7 @@ import { join as joinPath } from 'node:path';
 import { createScheduler } from '../src/scheduler/engine.js';
 import { configureKeys, isSessionKey, parseKey } from '../src/session/key.mjs';
 import { applyBehaviorPatch, behaviorFieldSpecs, behaviorPatchFromFlat, behaviorToFlat } from '../src/session/behavior.mjs';
-import { presetOfScheduling, resolveSchedulingConfig, SCHEDULING_PRESET_CHOICES, SCHEDULING_PRESET_VALUES, schedulingFieldSpecs, schedulingPatchFromFlat, schedulingToFlat } from '../src/scheduling/config.mjs';
+import { behaviorSchedulingSpecs, behaviorSchedulingValues, presetOfScheduling, resolveSchedulingConfig, SCHEDULING_PRESET_CHOICES, SCHEDULING_PRESET_VALUES, schedulingFieldSpecs, schedulingPatchFromFlat, schedulingToFlat } from '../src/scheduling/config.mjs';
 import { addBuckets, CN_HOLIDAYS, costOfBuckets, isPeakAt, priceTableFromCatalog, ratesAt, tierAt, totalTokensOf, ZERO_BUCKETS } from '../src/model-prices.js';
 import { withBuiltin } from '../src/pricing/builtins.mjs';
 import { mergeCatalog, normalizeLocalPricing } from '../src/pricing/store.mjs';
@@ -1176,14 +1176,24 @@ export async function startConsoleFixture({ port = 0, original = false, htmlPath
         const restore = platformBehaviorMatch[2] === 'restore';
         const entry = state.platformBehaviors?.[platformId];
         if (!entry) return json({ ok: false, error: `没有这个平台：${platformId}` }, 404);
-        const behaviorView = (problems = []) => json({
-          ok: true,
-          values: behaviorToFlat(entry.behavior),
-          prompt: String(entry.behavior.prompt ?? ''),
-          factory: String(entry.factoryPrompt ?? entry.behavior.prompt ?? ''),
-          spec: behaviorFieldSpecs(),
-          problems,
-        });
+        const behaviorView = (problems = []) => {
+          // 触发面存在 scheduling 段：行为面板把它和话术挂在同一张表单上。
+          const scheduling = state.platformScheduling?.[platformId];
+          const gates = { capabilities: ['quote', 'sticker', 'at', 'forward', 'send'], events: ['poke', 'memberJoin'] };
+          return json({
+            ok: true,
+            values: behaviorToFlat(entry.behavior),
+            prompt: String(entry.behavior.prompt ?? ''),
+            factory: String(entry.factoryPrompt ?? entry.behavior.prompt ?? ''),
+            spec: behaviorFieldSpecs(),
+            trigger: scheduling ? {
+              preset: scheduling.preset,
+              values: behaviorSchedulingValues(scheduling.config, gates),
+              spec: behaviorSchedulingSpecs(scheduling.config, { preset: scheduling.preset, ...gates }),
+            } : undefined,
+            problems,
+          });
+        };
         if (restore && method === 'POST') {
           entry.behavior = { ...entry.behavior, prompt: entry.factoryPrompt };
           requests.push({ method, path, body });
@@ -1205,6 +1215,18 @@ export async function startConsoleFixture({ port = 0, original = false, htmlPath
             return json({ ok: false, error: error?.message ?? '行为值无效' }, 400);
           }
           if (typeof body?.prompt === 'string') entry.behavior.prompt = body.prompt;
+          // 触发面与引用概率落在 scheduling 段：同一张表单交回来的另一包值。
+          if (body?.scheduling && typeof body.scheduling === 'object') {
+            const scheduling = state.platformScheduling?.[platformId];
+            if (scheduling) {
+              const schedulingPatch = schedulingPatchFromFlat(body.scheduling);
+              const { config } = resolveSchedulingConfig(
+                { preset: scheduling.preset, ...schedulingPatch },
+                { preset: scheduling.preset, source: `夹具平台「${platformId}」的 scheduling` },
+              );
+              scheduling.config = config;
+            }
+          }
           requests.push({ method, path, body });
           return behaviorView();
         }

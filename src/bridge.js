@@ -209,7 +209,7 @@ import { tighterTier } from './scheduling/batching.mjs';
 import { createPacingState, normalizePacingState, takeToken, refundToken, pacingSnapshot } from './scheduling/pacing.mjs';
 import { clearAcknowledgedOverflow, noteOverflow } from './scheduling/cursor.mjs';
 import { tierOf, semanticWakeReason } from './scheduling/policy.mjs';
-import { toEnginePolicy, schedulingToFlat, schedulingFieldSpecs, presetOfScheduling, SCHEDULING_PRESET_CHOICES, SCHEDULING_PRESETS, SCHEDULING_PRESET_VALUES } from './scheduling/config.mjs';
+import { toEnginePolicy, schedulingToFlat, schedulingFieldSpecs, presetOfScheduling, SCHEDULING_PRESET_CHOICES, SCHEDULING_PRESETS, SCHEDULING_PRESET_VALUES, behaviorSchedulingSpecs, behaviorSchedulingValues, schedulingPatchFromFlat, resolveSchedulingConfig } from './scheduling/config.mjs';
 import { createScheduler as createWakeScheduler } from './scheduling/scheduler.mjs';
 import { heatOf, effectivePolicy, bucketTierOf, shouldInjectAmbient } from './scheduling/heat.mjs';
 // 多管理员名单与能力判定（纯函数；owner 独占项不放进 ADMIN_CAPS）。
@@ -7266,15 +7266,24 @@ let mediaSweepTimer = null;
         if (platformBehaviorRoute) {
           const behaviorPlatform = platformBehaviorRoute[1];
           const behaviorAction = platformBehaviorRoute[2];
-          // 响应形状固定成一份：扁平值 + 提示词 + 出厂值 + 字段声明。
-          const behaviorView = (read) => ({
-            ok: true,
-            values: behaviorToFlat(read.behavior),
-            prompt: read.prompt,
-            factory: read.factory,
-            spec: behaviorFieldSpecs(),
-            problems: read.problems,
-          });
+          // 响应形状固定成一份：扁平值 + 提示词 + 出厂值 + 字段声明 + 触发面（存在 scheduling 段）。
+          const behaviorView = (read) => {
+            const scheduling = readPlatformScheduling({ root: PLATFORMS_ROOT, id: behaviorPlatform });
+            const gates = { capabilities: scheduling.capabilities, events: scheduling.events };
+            return {
+              ok: true,
+              values: behaviorToFlat(read.behavior),
+              prompt: read.prompt,
+              factory: read.factory,
+              spec: behaviorFieldSpecs(),
+              trigger: {
+                preset: scheduling.preset,
+                values: behaviorSchedulingValues(scheduling.config, gates),
+                spec: behaviorSchedulingSpecs(scheduling.config, { preset: scheduling.preset, ...gates }),
+              },
+              problems: [...read.problems, ...scheduling.problems],
+            };
+          };
           try {
             if (req.method === 'GET' && !behaviorAction) {
               sendJson(behaviorView(readPlatformBehavior({ root: PLATFORMS_ROOT, id: behaviorPlatform })));
@@ -7297,8 +7306,32 @@ let mediaSweepTimer = null;
                 sendJson({ ok: false, error: error?.message ?? '行为值无效' }, 400);
                 return;
               }
-              if (!Object.keys(patch).length) {
-                sendJson({ ok: false, error: '没有要保存的行为字段' }, 400);
+              // 触发面与引用概率存在 scheduling 段：同一张表单交回来的两包值分开校验、一起写。
+              let schedulingPatch = null;
+              if (Object.hasOwn(body, 'scheduling')) {
+                if (!body.scheduling || typeof body.scheduling !== 'object' || Array.isArray(body.scheduling)) {
+                  sendJson({ ok: false, error: 'scheduling 必须是对象' }, 400);
+                  return;
+                }
+                try {
+                  schedulingPatch = schedulingPatchFromFlat(body.scheduling);
+                } catch (error) {
+                  sendJson({ ok: false, error: error?.message ?? '调度值无效' }, 400);
+                  return;
+                }
+                const currentScheduling = readPlatformScheduling({ root: PLATFORMS_ROOT, id: behaviorPlatform });
+                try {
+                  resolveSchedulingConfig(
+                    { preset: currentScheduling.preset, ...schedulingPatch },
+                    { preset: currentScheduling.preset, source: `平台「${behaviorPlatform}」的 scheduling` },
+                  );
+                } catch (error) {
+                  sendJson({ ok: false, error: error?.message ?? '调度值无效' }, 400);
+                  return;
+                }
+              }
+              if (!Object.keys(patch).length && !schedulingPatch) {
+                sendJson({ ok: false, error: '没有要保存的字段' }, 400);
                 return;
               }
               const withPrompt = Object.hasOwn(body, 'prompt');
@@ -7312,6 +7345,15 @@ let mediaSweepTimer = null;
                 patch,
                 ...(withPrompt ? { prompt: body.prompt } : {}),
               });
+              // 触发面按 dotted 扁平值交给调度段：只落与预设不同的键，`preset` 不动。
+              if (schedulingPatch) {
+                writePlatformScheduling({
+                  root: PLATFORMS_ROOT,
+                  id: behaviorPlatform,
+                  values: body.scheduling,
+                });
+                ext.audit.append('config.platform_scheduling.write', { platform: behaviorPlatform, from: 'behavior' });
+              }
               rescheduleIdleTimers();
               ext.audit.append('config.platform_behavior.write', { platform: behaviorPlatform });
               sendJson(behaviorView(readPlatformBehavior({ root: PLATFORMS_ROOT, id: behaviorPlatform })));

@@ -1,10 +1,11 @@
-// 平台 ›「行为表现」：两组表达式字段 + 语感提示词。
+// 平台 ›「行为表现」：触发面 + 两组表达式字段 + 语感提示词。
 //
-// 权威存储：profiles/platforms/<平台>/platform.yml 的 behavior 段，以及同级 style.md。
-// 字段规格由后端下发（GET /api/platforms/<平台>/behavior 的 spec），页面不自带一份。
+// 权威存储：profiles/platforms/<平台>/platform.yml 的 scheduling 段（触发面与引用概率）
+// 与 behavior 段（话术），以及同级 style.md。
+// 字段规格由后端下发（GET /api/platforms/<平台>/behavior 的 spec / trigger.spec），页面不自带一份。
 // 值与字段一一对应（`maxListCount`、`slang`），嵌套形状只在后端，
 // 页面只负责「控件值 ↔ 扁平值」这一步；版式与控件全部复用现成组件。
-// 时间与节拍（回复前等待、冷却、冷场、试探）不在这一页，归调度段。
+// 时间与节拍（回复前等待、冷却、冷场、试探）不在这一页，归「调度机制」页。
 import { api } from '../../js/api.js';
 import { esc, showConsoleToast } from '../../js/ui.js';
 import { detailSectionHtml } from '../../components/detail-panel/detail-panel.js';
@@ -81,7 +82,7 @@ export function mountBehaviorPanel(host, { platformId: id } = {}) {
   if (!host) throw new Error('mountBehaviorPanel: 缺少容器');
   const platformId = String(id ?? '');
   const endpoint = `/api/platforms/${encodeURIComponent(platformId)}/behavior`;
-  let state = { values: {}, prompt: '', factory: '', spec: { fields: [] }, problems: [] };
+  let state = { values: {}, prompt: '', factory: '', spec: { fields: [] }, trigger: { preset: '', values: {}, spec: { fields: [] } }, problems: [] };
   let promptCard = null;
   let form = null;
   let formEl = null;
@@ -89,6 +90,8 @@ export function mountBehaviorPanel(host, { platformId: id } = {}) {
   let notice = '';
 
   const fields = () => (Array.isArray(state.spec?.fields) ? state.spec.fields : []).filter((field) => field?.type !== 'section');
+  // 触发面存在 scheduling 段，但和话术一起挂在同一张表单上：保存时按字段名拆成两包。
+  const triggerFields = () => (Array.isArray(state.trigger?.spec?.fields) ? state.trigger.spec.fields : []).filter((field) => field?.type !== 'section');
 
   function noticeHtml() {
     const problems = state.problems ?? [];
@@ -109,6 +112,14 @@ export function mountBehaviorPanel(host, { platformId: id } = {}) {
   /** 规格里的 section 变成卡片式分组（卡片的 surface 变体），其余交给 renderFields。 */
   function fieldItems() {
     const out = [];
+    // 触发面先出：它决定「听什么」，排在话术之前读起来才顺。
+    for (const field of state.trigger?.spec?.fields ?? []) {
+      if (field.type === 'section') {
+        out.push({ type: 'section', card: true, label: field.label, hint: field.hint });
+        continue;
+      }
+      out.push({ ...field, ...controlValue(field, state.trigger.values) });
+    }
     for (const field of state.spec?.fields ?? []) {
       if (field.type === 'section') {
         out.push({ type: 'section', card: true, label: field.label, hint: field.hint });
@@ -123,7 +134,7 @@ export function mountBehaviorPanel(host, { platformId: id } = {}) {
     return `
       ${detailSectionHtml({
         title: '行为',
-        note: `决定它什么时候开口、回多快、在场多久。写入 <code>profiles/platforms/${esc(platformId)}/platform.yml</code> 的 <code>behavior</code> 段，下一次唤醒生效。`,
+        note: `触发面与话术都写进 <code>profiles/platforms/${esc(platformId)}/platform.yml</code>：触发面在 <code>scheduling</code> 段、话术在 <code>behavior</code> 段。下一次唤醒生效。`,
         body: `<div id="behaviorNotice"></div>
           <form id="behaviorForm" class="form" novalidate></form>`,
       })}
@@ -161,18 +172,25 @@ export function mountBehaviorPanel(host, { platformId: id } = {}) {
       prompt: String(r.prompt ?? state.prompt ?? ''),
       factory: String(r.factory ?? state.factory ?? ''),
       spec: r.spec ?? state.spec,
+      trigger: r.trigger && typeof r.trigger === 'object' ? r.trigger : state.trigger,
       problems: Array.isArray(r.problems) ? r.problems : [],
     };
   }
 
-  /** 提交体只有两种：值（保存行为）或提示词（保存语感），互不携带。 */
+  /** 提交体：话术一组 + 触发面一组（两包分开校验，一起保存）。 */
   function valuesOf(controlValues) {
+    const all = controlValues ?? {};
     const values = {};
     for (const field of fields()) {
       if (!field?.name) continue;
-      values[field.name] = flatValue(field, controlValues?.[field.name]);
+      values[field.name] = flatValue(field, all[field.name]);
     }
-    return values;
+    const scheduling = {};
+    for (const field of triggerFields()) {
+      if (!field?.name) continue;
+      scheduling[field.name] = flatValue(field, all[field.name]);
+    }
+    return { values, scheduling };
   }
 
   async function put(body) {
@@ -184,7 +202,7 @@ export function mountBehaviorPanel(host, { platformId: id } = {}) {
 
   async function saveForm(controlValues) {
     try {
-      await put({ values: valuesOf(controlValues ?? form?.getValues() ?? {}) });
+      await put(valuesOf(controlValues ?? form?.getValues() ?? {}));
       renderFieldsOnly();
       renderPrompt();
       notice = formCallout({ tone: 'success', title: '已保存', body: '下一次唤醒生效。' });
@@ -245,7 +263,7 @@ export function mountBehaviorPanel(host, { platformId: id } = {}) {
     });
     actionsEl = actionsEl.firstElementChild;
     renderFieldsOnly();
-    form = createForm(formEl, { rules: rulesOf(fields()), onSubmit: async (values) => saveForm(values) });
+    form = createForm(formEl, { rules: rulesOf([...triggerFields(), ...fields()]), onSubmit: async (values) => saveForm(values) });
     actionsEl.querySelector('[data-action="fill-sample"]')?.addEventListener('click', fillSample);
     renderNotice();
     renderPrompt();

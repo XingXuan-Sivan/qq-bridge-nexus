@@ -83,6 +83,14 @@ node scripts/test-behavior.mjs
 - [x] bridge 接线与旧定时器删除：`deliverWakeV2` 吃调度器预扣预算，五个外部入口收口到 `scheduleWakeV2`，`settleTurnV2` 走 `finished()`，沉默/定时/角色刷新三条直通语义写进 SPEC §9.6。
 - [x] `scripts/replay-scheduling.mjs`（台账闭合核对，`--strict` 供 CI）。
 - [x] 删除 `pendingWakeReasons` 暂存队列与 `replayPendingWakeReasonsV2`：忙时只由调度器决定排队/引导，投递侧只剩按会话的串行队列（`deliverPrompt`）。
+- [ ] **B2b 触发面与睡眠租约并入调度**（`behavior.wake.*` 13 键 + `wakeConfig` 触发器 + `sleepTimer`）。一次改完，不留半残工具：
+  1. `src/scheduling/config.mjs` 增 `trigger.events.{private,atMention,quote,nameMention,question,keyword,poke,anyMessage,backlog,silenceEnded,idle,probability,speakerIds,keywords}` 与 `wake.{infinite,sleepMs,noActionLimit}`；`checkValue` 补 `boolean / stringArray / idArray`；两档预设写真实值（v1：`anyMessage` + 0.1 概率；v2：mention 类全开、`anyMessage` 关）。
+  2. `src/bridge.js` 的触发读取（`behaviorOf(key).wake.*`，约 10 处：`:4106`、`:5055` 的 `silenceEnded`，`:9485-9495` 的 `hasWake`，`:8277`/`:9110`/`:9186`/`:9194`/`:9332` 的状态回执）改读 `schedulingPolicyV2().trigger.events`。
+  3. 删除 `behavior.wake` 组（`DEFAULT_BEHAVIOR`、`FIELD_TYPES`、`FIELD_LABELS`、`BEHAVIOR_GROUPS`）与 `platform.yml` 的 `behavior.wake`，`behavior.mjs` 从 5 组降到 4 组。
+  4. `qq_set_wake_config` 降级为「睡眠租约」：只收 `sleepMinMs/sleepMaxMs/infinite`，不再改写触发器；`/api/socialV2/wake-config` 同步；`wakeOverrideFromTriggersV2` 删除；`wakeSafetyFor` 改判 `trigger.events` 是否至少有一项可触发。
+  5. `wakeLine()` 的「当前唤醒条件」块改读 `trigger.events` + `wakeConfig.sleepUntil`；提示词不再暴露触发器可调。
+  6. `sleepTimer` 由 `scheduler.suspend()`/`resume()` 接管，`setupSleepTimerV2` 与 `sleepTimer` 字段删除。
+  7. 退出条件：`rg 'behavior\.wake|wakeOverrideFromTriggers|sleepTimer|pendingWake'` 在 `src profiles scripts` 里为 0（测试构造的历史 state 除外）；`test-audit` 全绿；`test-scheduling-config` 覆盖 `trigger.events.*` 与 `wake.*` 的严格校验。
 - [ ] `behavior.wake.*` 并入 `scheduling.trigger.events`，同批删 `wakeConfig` 与 `sleepTimer`（B2 最后一段）。
 
 **退出条件**

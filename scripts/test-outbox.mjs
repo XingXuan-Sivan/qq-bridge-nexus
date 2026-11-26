@@ -38,6 +38,45 @@ test('句柄同步返回，会话内按顺序投递', async () => {
   });
 });
 
+test('whenIdle：队列空时立刻兑现，有方案时等排空，途中新方案一起等', async () => {
+  const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+  const sent = [];
+  const outbox = createOutbox({
+    deliver: async ({ step }) => { sent.push(step?.text ?? step?.kind ?? 'x'); },
+    minGapMsOf: () => 0,
+    sleep,
+  });
+  // ① 空队列：下一个微任务就兑现。
+  let idleCount = 0;
+  await outbox.whenIdle('k').then(() => { idleCount += 1; });
+  assert.equal(idleCount, 1);
+
+  // ② 有方案在跑：不兑现，直到整条方案结束。
+  const first = outbox.enqueue('k', [
+    { kind: 'text', text: '一', delayMs: 0, run: async () => { await sleep(20); sent.push('一'); } },
+    { kind: 'text', text: '二', delayMs: 20, run: async () => { sent.push('二'); } },
+  ]);
+  let done = false;
+  const idle = outbox.whenIdle('k').then(() => { done = true; });
+  await sleep(5);
+  assert.equal(done, false, '还在投递时不能算空闲');
+  await first;
+  await idle;
+  assert.equal(done, true);
+  assert.deepEqual(sent, ['一', '二']);
+
+  // ③ 等的过程中又排了新方案：要等新的链尾，不能提前兑现。
+  sent.length = 0;
+  const second = outbox.enqueue('k', [{ run: async () => { await sleep(15); sent.push('三'); } }]);
+  let done2 = false;
+  const idle2 = outbox.whenIdle('k').then(() => { done2 = true; });
+  const third = outbox.enqueue('k', [{ run: async () => { await sleep(15); sent.push('四'); } }]);
+  await sleep(10);
+  assert.equal(done2, false, '新入链的方案也算进来');
+  await Promise.all([second, third, idle2]);
+  assert.deepEqual(sent, ['三', '四']);
+});
+
 test('一个会话挂住时，另一个会话照常发完', async () => {
   const { deliver, starts } = recordingDeliver({ hangKeys: new Set(['qq:group:A']) });
   const outbox = createOutbox({ deliver, minGapMsOf: () => 0 });

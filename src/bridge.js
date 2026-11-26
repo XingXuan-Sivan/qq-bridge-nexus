@@ -4859,7 +4859,23 @@ let mediaSweepTimer = null;
     disarmPendingWakeLease(key);
     // 台账超时只说明这一轮没动静，不代表平台那一轮已经结束：这时撤掉出站许可，
     // 模型下一次发言就会被拒。许可留给平台 turn-end、显式收尾或准入自己的 TTL。
-    if (turn.via !== 'inactivity' && turn.via !== 'deadline') releaseTurn(key);
+    if (turn.via !== 'inactivity' && turn.via !== 'deadline') releaseTurnWhenDrained(key);
+  }
+
+  /**
+   * 交出这一轮的出站许可——等这个会话的出站队列排空再交。
+   *
+   * 分条投递是后台跑的（句柄先回给模型，条间按 0.8–6 秒的人味间隔走），回合收尾
+   * 几乎总发生在最后一条之前。立刻删许可会让第 2 条起在 guard 处拿 `no_grant`，
+   * 整条方案判失败、只剩第一句。这里只按 grant id 释放：排队期间若已有新回合顶掉
+   * 许可，`releaseTurn(key, 旧 id)` 自然什么都不做。
+   */
+  function releaseTurnWhenDrained(key) {
+    const session = apiKey(key);
+    const grant = currentGrant(session);
+    if (!grant) return;
+    const grantId = grant.id;
+    void outbox.whenIdle(session).then(() => { releaseTurn(session, grantId); }).catch(() => {});
   }
 
   /** 完整的表情块（与唤醒提示里原来那段一致；关掉表情体系、关掉清单或不附带时为空）。 */
@@ -14848,10 +14864,10 @@ let mediaSweepTimer = null;
     entry.running = true;
     try {
       const result = await deliverPromptNow(key, item.promptText, item.opts);
-      if (result && result.ok === false) releaseTurn(key);
+      if (result && result.ok === false) releaseTurnWhenDrained(key);
       item.resolve(result);
     } catch (error) {
-      releaseTurn(key);
+      releaseTurnWhenDrained(key);
       item.reject(error);
     } finally {
       entry.running = false;
@@ -17551,8 +17567,9 @@ let mediaSweepTimer = null;
                       : (sendToolSucceededSessions.has(event.sessionId) ? 'replied' : 'silent')
                   });
                 } else {
-                  // 模型自己收过尾了，平台 turn-end 只需要撤回剩下的出站许可。
-                  releaseTurn(key);
+                  // 模型自己收过尾了，平台 turn-end 只需要撤回剩下的出站许可——
+                  // 但还有分条在后台投递时得等它排空，否则后面几条会被判成 no_grant。
+                  releaseTurnWhenDrained(key);
                 }
               }
               // 无行动兜底：普通唤醒回合若既没发消息、也没有任何工具动作，

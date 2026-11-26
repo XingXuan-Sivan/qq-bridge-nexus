@@ -272,8 +272,11 @@ stats(): {chains: number, queued: number, failed: number}
 ### 5.7 回合占用与出站许可
 
 回合收敛只负责把这一轮记成结论（`replied`/`silent`/`deferred`），不负责撤掉平台侧已发出的出站许可。
-显式收尾与 `turn/end` 会同时撤许可；`inactivity`/`deadline` 这两种兜底超时**不撤**：超时说明这一轮没有活动，
-不等于平台那一轮已经结束，此时撤许可会让模型下一次发言被拒绝。残留许可由平台 `turn-end` 或准入自己的 TTL 收走。
+显式收尾与 `turn/end` 会撤许可，但**撤之前要等这个会话的出站队列排空**（`outbox.whenIdle()`）：
+分条投递是后台跑的（句柄先还给模型，条间 0.8–6 秒），回合往往在最后一条之前就收尾了；
+立刻撤会让第 2 条起在 `captureSendGuard` 处拿 `no_grant`，整条方案失败、只剩第一句。
+`inactivity`/`deadline` 这两种兜底超时**不撤**：超时说明这一轮没有活动，不等于平台那一轮已经结束。
+残留许可由平台 `turn-end`（同样等队列排空）或准入自己的 TTL 收走。
 
 ## 6. 提示词规格（块表）
 

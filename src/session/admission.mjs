@@ -8,7 +8,8 @@
  * 唤醒原因（`reason`）不参与判定：原因描述的是「谁触发了这次思考」，不是「该不该冒泡」。
  * 把原因当准入依据，结果是每加一条新的唤醒路径就要重新登记一次，漏一次就复发。
  *
- * 许可只活在内存里：一轮一个，回合结束（或投递未开始就失败）即作废；名单一改就整批作废。
+ * 许可只活在内存里：一轮一个，回合结束且该会话的出站队列排空后作废（分条投递在后台跑）；
+ * 投递未开始就失败则立即作废；名单一改就整批作废。
  */
 import { parseAccessEntry, resolveAccess } from './access.mjs';
 
@@ -21,8 +22,6 @@ export const GRANT_TTL_MS = 20 * 60_000;
 export const BASIS_TTL_MS = 30 * 60_000;
 /** 单回合硬上限：防止异常回合留下永久有效的许可 */
 export const MAX_TURN_MS = 30 * 60_000;
-/** 回合结束后等多久才真正释放许可（留给收尾的自动转发/分条发送） */
-export const GRANT_QUIET_MS = 5_000;
 
 export const DENY_CODES = Object.freeze({
   behavior: 'denied_behavior',

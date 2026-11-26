@@ -363,7 +363,7 @@ deliverPromptNow:
 
 ## 12. 许可生命周期与轮次边界
 
-**术语**：一轮（turn）＝从 `deliverPromptNow` 受理成功、签发许可起，到回合结束事件到达、且出站静默窗口结束为止。
+**术语**：一轮（turn）＝从 `deliverPromptNow` 受理成功、签发许可起，到回合结束事件到达、且这个会话的出站队列排空为止。
 
 本节只记**与轮次边界有关**的部分；许可的形状、签发/校验的唯一性、拒绝码的完整定义见 `docs/ADMISSION_MODEL.md` §4，两处不一致时以该文为准。
 
@@ -371,7 +371,7 @@ deliverPromptNow:
 - **L2 校验唯一**：只在 `sendAllowed()`（内部 `checkSend()`）里校验，对每一次实际出站独立校验，不缓存结果、不在别处补判。
 - **L3 生命周期**：
   1. 受理成功即签发；许可带 `turnOpen` 标记，回合进行中不受 TTL 约束（TTL 只约束「没有回合挂着」的许可）；另有 `MAX_TURN_MS = 30min` 兜底，超时视为回合已死、直接作废，避免崩溃留下孤儿许可。
-  2. 回合结束（mux 的 `ended`）→ 进入静默窗口 `GRANT_QUIET_MS = 5000`；窗口内每次成功出站都重置窗口；到期释放。
+  2. 回合结束（mux 的 `ended`、模型显式收尾）→ **等这个会话的出站队列排空再释放**：分条投递是后台跑的（句柄先回，条间 0.8–6 秒），立刻撤许可会让第 2 条起被判 `no_grant`、整条方案失败。实现是 `releaseTurnWhenDrained(key)`（`outbox.whenIdle()` → `releaseTurn(key, grantId)`），只按 grant id 释放，排队期间被新回合顶掉就什么都不做。
   3. 投递未开始（`result.ok === false`、抛错、被 `pace` hold）→ 立即释放，不留空许可。
   4. 名单变更（`bumpGeneration`）→ 立刻作废所有在途许可，后续出站一律 `superseded`，不中途换判据。
 - **L4 操作者通道**：operator 请求遇到未过期的同会话许可时复用（`reused: true`），不顶掉进行中的回合；只有真正新签的那次在结束时释放。owner 私聊在**范围层**永久豁免（`canEverRun` 恒真），理由与边界见 `docs/ADMISSION_MODEL.md` §4.6——它是运维通道，发什么仍受许可约束。

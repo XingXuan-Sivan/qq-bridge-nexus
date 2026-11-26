@@ -89,6 +89,27 @@ await test('句柄先回，分条消息在后台按顺序投递', { slowMs: 120 
   assert.deepEqual(texts, ['第一句', '第二句'], '分条内容与顺序必须原样保留');
 });
 
+await test('回合结束时还有分条在后台：许可等队列排空才撤（否则第 2 条起被吞）', { slowMs: 30, scheduling: { delivery: { gapMs: { min: 40, max: 40 } } } }, async ({ h, post, sent }) => {
+  // 这一轮的形状：模型先排三条，然后立刻收尾。收尾只记下 grant id，等队列空了才真撤。
+  assert.ok(h.openBridgeTurn(KEY), '先把「回合」这本账开起来');
+  const res = await post('/api/outbox/say', { key: KEY, messages: ['一', '二', '三'] });
+  assert.equal(res.status, 200, JSON.stringify(res.json));
+  h.turns.settle(KEY, { terminal: 'replied', via: 'explicit' });
+  assert.ok(h.currentGrant(KEY), '队列还没排空，许可不能被撤');
+
+  await waitFor(() => sent.filter(isSend).length >= 3, { label: '三条都投出去' });
+  const texts = sent.filter(isSend).map((call) => call.body.message.find((seg) => seg.type === 'text')?.data?.text);
+  assert.deepEqual(texts, ['一', '二', '三'], '三条都要发出去，不能只剩第一句');
+
+  await h.flushOutbox();
+  await waitFor(() => !h.currentGrant(KEY), { label: '排空之后才撤许可' });
+  const ledger = path.join(h.temp, 'state', 'outbox-failures.jsonl');
+  const rows = fs.existsSync(ledger)
+    ? fs.readFileSync(ledger, 'utf8').trim().split('\n').filter(Boolean).map((line) => JSON.parse(line))
+    : [];
+  assert.equal(rows.length, 0, `不该有投递失败：${JSON.stringify(rows.slice(-1))}`);
+});
+
 await test('媒体只回 mediaPending 句柄，随后按段投递', async ({ h, post, sent }) => {
   const res = await post('/api/outbox/say', {
     key: KEY,

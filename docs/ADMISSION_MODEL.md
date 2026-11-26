@@ -335,7 +335,7 @@ checkSend(grant, target):
 | 位置 | 处理 |
 | --- | --- |
 | `deliverPromptNow` | `openTurn` 签发；拒绝即 `return {ok:false, error:code}`（回合不启动） |
-| `processPromptQueue` 的 `finally` | `releaseTurn(key)`：一轮结束即作废许可 |
+| `processPromptQueue` 的 `finally` | `releaseTurnWhenDrained(key)`：回合结束不立刻作废，等这个会话的出站队列排空（`outbox.whenIdle`）再 `releaseTurn(key, grantId)`——分条是后台投递的，早撤许可会让第 2 条起被判 `no_grant` |
 | `captureSendGuard` | `sendAllowed(key)` → `checkSend` + 会话/模式漂移检查 |
 | `sendWakePromptV2Impl` | 两轴闸门**已删**（签发点已裁决）；只留手动静默、定时静默、档位与预算 |
 | `scheduleWakeV2` | 两轴闸门**已删**；只做粗筛与合批，operator 标记随定时器传递 |

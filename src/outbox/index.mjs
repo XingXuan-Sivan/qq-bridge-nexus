@@ -158,6 +158,8 @@ export function createOutbox({
 } = {}) {
   /** key -> 会话链尾（失败已经吞掉，链本身不会断） */
   const sessions = new Map();
+  /** key -> 入链序号：whenIdle 用它认出「等的那一链之后又排了新东西」 */
+  const chainSeq = new Map();
   /** platform -> 平台链尾 */
   const platforms = new Map();
   /** platform -> 下一次允许开始发送的时刻 */
@@ -260,6 +262,7 @@ export function createOutbox({
     if (!Array.isArray(steps) || steps.length === 0) return Promise.reject(new Error('outbox: 没有要发送的内容'));
     const handle = opts.handle ?? newHandle();
     bump(key, 'queued', 1);
+    chainSeq.set(key, (chainSeq.get(key) ?? 0) + 1);
     const previous = sessions.get(key) ?? Promise.resolve();
     const task = previous.then(() => runPlan(key, handle, steps, { ...opts, handle }));
     const settled = task.finally(() => { plans.delete(settled); });
@@ -330,6 +333,26 @@ export function createOutbox({
       });
   }
 
+  /**
+   * 这个会话的出站队列什么时候空？
+   *
+   * 兑现条件：此刻链上排的方案都已结束，且期间没有新方案入链。队列本来就空时
+   * 立刻兑现（下一个微任务）。分条投递是后台跑的（0.8–6 秒/条），回合收尾要等它，
+   * 否则第 2 条起就会在许可校验处拿 no_grant。
+   */
+  function whenIdle(key) {
+    const wait = () => {
+      const mark = chainSeq.get(key) ?? 0;
+      const settleIdle = () => {
+        // 等的过程中又排了新方案：继续等新的链尾，直到真正安静下来。
+        if ((chainSeq.get(key) ?? 0) !== mark) return wait();
+        return undefined;
+      };
+      return (sessions.get(key) ?? Promise.resolve()).then(settleIdle, settleIdle);
+    };
+    return wait();
+  }
+
   async function flush() {
     for (let guard = 0; guard < 1000 && plans.size > 0; guard += 1) {
       const batch = [...plans];
@@ -353,6 +376,7 @@ export function createOutbox({
     say,
     enqueue,
     sendSegments,
+    whenIdle,
     flush,
     stats,
     pending: () => counters.inflight,

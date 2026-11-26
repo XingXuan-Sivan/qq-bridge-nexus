@@ -48,8 +48,8 @@
 - [x] 三个受影响的测试改到新 schema；新增 `scripts/test-scheduling-config.mjs`（16 项）。
 - [x] 行为段 `send.*` / `suppress.*` 并入 `scheduling.*`（`delivery.*` / `pacing.cooldownMs` / `pacing.skipProbability` / `spin.*`），行为段只剩语感五项。
 - [ ] 行为段 `wake.*` 并入 `scheduling.*`（留给 B2，与 wakeConfig 睡眠租约同批改，避免 `setWakeConfig` 半残）。
-- [ ] `/api/scheduling/state`。
-- [ ] `src/config/platforms.mjs` 的旧形状解码分支删除。
+- [x] `/api/scheduling/state`（平台级：`preset` / 当前配置 / `problems` / 生效参数；会话级状态随 B2 的状态机一起加）。
+- [x] `src/config/platforms.mjs` 的旧形状解码分支删除（改由只校验形状的 `resolveConfig(raw)`）。
 
 **退出条件**
 - [ ] 未配置任何 `scheduling.*` 的平台启动后，`/api/scheduling/state` 返回的 `preset` 符合 SPEC §6.1（无 `send` 能力 → `social-v1`，有 → `social-v2`）与完整生效值。

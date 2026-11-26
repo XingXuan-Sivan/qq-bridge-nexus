@@ -7159,6 +7159,24 @@ let mediaSweepTimer = null;
           }
           return;
         }
+        // 调度生效值：只读一个端点，回答「这个平台现在用哪档、哪些旋钮生效、哪些值被夹到边界」。
+        // 配置来自平台档案的 `scheduling` 段，派生值由内核翻译；控制台不自己算。
+        if (req.method === 'GET' && url.pathname === '/api/scheduling/state') {
+          try {
+            const platformId = activeUserPlatform();
+            const read = readPlatformScheduling({ root: PLATFORMS_ROOT, id: platformId });
+            sendJson({
+              platform: platformId,
+              preset: read.preset,
+              config: read.config,
+              problems: read.problems,
+              effective: toEnginePolicy(read.config),
+            });
+          } catch (error) {
+            sendJson({ ok: false, error: error?.message ?? '读取调度配置失败' }, 500);
+          }
+          return;
+        }
         // 平台配置写口：两侧共用一条路径（P2 Agent 侧 / P3 用户侧）。id 不在表里就 404 ——
         // 写一个没人读的 id 等于制造死数据。`probe` 只有 Agent 侧有：用户侧要看的是入站连接状态。
         const platformWriteRoute = url.pathname.match(/^\/api\/platforms\/registry\/(user|agent)\/([a-z][a-z0-9-]{0,15})\/(config|probe)$/);

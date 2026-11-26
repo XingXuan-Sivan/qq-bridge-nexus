@@ -75,6 +75,11 @@ ok('会话映射', Array.isArray(r.body.sessions), `共 ${r.body.sessions.length
 r = await api('/api/pending');
 ok('挂起列表', Array.isArray(r.body.pending), `共 ${r.body.pending.length} 个`);
 
+// 6.5 调度生效值：控制台只读这一个端点
+r = await api('/api/scheduling/state');
+ok('调度生效值', r.status === 200 && ['social-v1', 'social-v2'].includes(r.body.preset) && r.body.effective?.batching?.direct?.quietMs === 0,
+  `preset=${r.body.preset} problems=${(r.body.problems || []).length}`);
+
 // 7. 白名单：读原值 → 加测试群 → 恢复
 // 注意：/api/whitelist 返回的是 normalizeIdList 之后的「字符串数组」，
 // 而 config.json 里可能是数字，直接 JSON.stringify 比较会因类型不同而误判失败。

@@ -412,7 +412,10 @@ conversationTypes: { group: group, private: direct }
 
 新增 `presence.jsonl`（每分钟一行）：`{at, key, state, consecutiveMs, unread, lastSpokeAt}`，用于算「在场覆盖率」。
 
-`/api/scheduling/state`（只读）返回：每个会话的 `state / nextAt / budget / preset / 生效参数（resolve 后）`，控制台直接展示，避免用户猜「到底哪个参数生效」。
+`/api/scheduling/state`（只读）分两层返回，控制台直接展示，避免用户猜「到底哪个参数生效」：
+
+- **B1 起（平台级）**：`platform` / `preset` / `config`（档案里写的值）/ `problems`（被夹到边界的项）/ `effective`（`toEnginePolicy` 翻译后的引擎策略）。
+- **B2 起（会话级）**：追加 `sessions: [{ key, state, nextAt, budget }]`，来自状态机引擎快照。
 
 ## 9. 替换方式与回退
 

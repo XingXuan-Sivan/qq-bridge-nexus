@@ -72,11 +72,16 @@ node scripts/test-behavior.mjs
 **目标**：把 5 只定时器 + 5 个待决槽换成一个显式状态机，且**行为等价**（不是「差不多」）。
 
 **范围**
-- 新增 `src/scheduling/engine.mjs`：状态定义、迁移表（SPEC §2.2）、单定时器、`note()/tick()/settle()`。
-- 改 `src/bridge.js:16446 scheduleWakeV2` → `scheduler.note()`；删除 `pendingWakeTimer`/`backlogTimer`/`ambientRetryTimer` 的独立调度逻辑（保留 `sleepTimer` 作为「模型主动睡」）。
-- 合并 `notePendingAmbientV2` / `noteBacklogArrivalV2` 为 `engine.note(ambient)`。
+- 新增 `src/scheduling/scheduler.mjs`：状态定义、迁移表（SPEC §2.2）、单定时器、`inbound()/spoke()/finished()/suspend()/stateOf()`。
+- 改 `src/bridge.js:16446 scheduleWakeV2` → `scheduler.inbound()`；删除 `pendingWakeTimer`/`backlogTimer`/`ambientRetryTimer` 的独立调度逻辑（保留 `sleepTimer` 作为「模型主动睡」）。
+- 合并 `notePendingAmbientV2` / `noteBacklogArrivalV2` 为 `scheduler.inbound(ambient)`。
 - 新增 `scripts/replay-scheduling.mjs`：吃 `inbox` 事件序列 + 配置，输出状态轨迹与 wake 序列。
 - 删除旧定时器路径，**不保留** `scheduling.engine` 开关，也不做「异常自动回旧路径」。
+
+**进度（2026-11-26）**
+- [x] `src/scheduling/scheduler.mjs`（七态 + 单定时器 + 状态轨迹）与 `scripts/test-scheduler.mjs`（11 例）落地。
+- [ ] bridge 接线与旧定时器删除（本批剩余）。
+- [ ] `scripts/replay-scheduling.mjs`。
 
 **退出条件**
 - [ ] 用近 7 天真实 `inbox` + `turn-log` 回放，与 `state/scheduling.jsonl` 记录的历史 wake 时刻逐条对照，差异必须能归因到某个参数或窗口边界。

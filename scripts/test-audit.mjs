@@ -34,6 +34,9 @@ const tests = [
   // 调度内核（src/scheduling/）：合批窗口、双桶预算、收尾判据、策略解析，
   // 以及桥接侧接线（积压触达、溢出交代、窗口内原因升级）。
   'test-scheduling.mjs',
+  // 会话调度状态机（src/scheduling/scheduler.mjs）：七态迁移、合批窗口、引导与注入、
+  // 预算拒绝、单定时器不变式。
+  'test-scheduling-engine.mjs',
   // 图片/表情链路（动图/表情包字段、CDN 优先与 emoji_id 兜底）+ 联网搜索
   // （DSH 同一路 DeepSeek 搜索、Bing RSS 兜底、凭据优先级与端点安全；
   //  本轮新增：空结果 note 必须在写缓存之前生成，否则缓存命中丢掉提示）。

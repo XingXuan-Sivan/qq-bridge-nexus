@@ -56,6 +56,8 @@
 
 **一个会话任一时刻处于且仅处于一个状态**。取代现状的「5 只定时器 + 5 个待决槽 + 靠「都不在」做守卫」的隐式状态。
 
+实现：`src/scheduling/scheduler.mjs`；迁移表的逐条测试在 `scripts/test-scheduler.mjs`。
+
 ```
                  ┌──────────── event(direct) ────────────┐
                  │                                        ▼

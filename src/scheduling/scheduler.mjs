@@ -1,0 +1,405 @@
+// 会话调度状态机。
+//
+// 一个会话任一时刻只处于一个状态，只有一个到期时间；所有「等一会儿再看」都只是
+// 状态里的一个时间戳，不再各自挂一只定时器。执行动作（开回合、注入、投递）由
+// 调用方通过 hooks 提供，这里只决定「什么时候该发生什么」。
+
+export const SCHEDULER_STATES = Object.freeze([
+  'idle',        // 无待办，等事件
+  'delaying',    // 已在合批窗口里等
+  'opening',     // 窗口到，正在开回合（准入 + 预算）
+  'busy',        // 回合在飞
+  'observing',   // 说完还在场，接注入
+  'held',        // 在场保持，等接话
+  'suspended'    // 主动退场
+]);
+
+const DIRECT_TIER = 'direct';
+const AMBIENT_TIER = 'ambient';
+
+function emptyState(key) {
+  return {
+    key,
+    state: 'idle',
+    reason: '',
+    tier: AMBIENT_TIER,
+    priority: 0,
+    since: 0,
+    dueAt: 0,
+    windowUntil: 0,
+    observeUntil: 0,
+    holdUntil: 0,
+    steerCount: 0,
+    steerAt: 0,
+    deferred: null,
+    pending: 0,
+    statePath: []
+  };
+}
+
+/**
+ * @param {object} deps
+ * @param {() => number} deps.now 时钟，测试注入
+ * @param {() => number} deps.rng 随机数，测试注入
+ * @param {(key: string) => object} deps.policy 当前会话的调度策略（含 batch/presence/observe/steer/budget）
+ * @param {(entry: object) => void} deps.ledger 台账
+ * @param {(key: string, plan: object) => {ok: boolean, busy?: boolean, denyCode?: string}} deps.openTurn
+ *       开回合；ok=false 表示被拒，busy=true 表示已有回合在跑（沿用并留待注入）
+ * @param {(key: string, message: object) => boolean} deps.inject 往在途回合塞消息；返回是否送达
+ * @param {(key: string, tier: string) => {ok: boolean, bucket?: string, retryAt?: number}} deps.takeBudget
+ *        预算；只在 opening 成功前调用
+ */
+export function createScheduler(deps) {
+  const now = deps.now ?? Date.now;
+  const rng = deps.rng ?? Math.random;
+  const policyOf = deps.policy ?? (() => ({}));
+  const ledger = deps.ledger ?? (() => {});
+  const openTurn = deps.openTurn ?? (() => ({ ok: false, denyCode: 'no_opener' }));
+  const inject = deps.inject ?? (() => false);
+  const takeBudget = deps.takeBudget ?? (() => ({ ok: true }));
+
+  const states = new Map();
+  const setTimer = deps.setTimeout ?? setTimeout;
+  const clearTimer = deps.clearTimeout ?? clearTimeout;
+  let timer = null;
+  let timerAt = 0;
+
+  function stateOf(key) {
+    let st = states.get(key);
+    if (!st) {
+      st = emptyState(key);
+      states.set(key, st);
+    }
+    return st;
+  }
+
+  function dueAtOf(st) {
+    if (st.state === 'delaying') return st.windowUntil || st.dueAt;
+    if (st.state === 'observing') return st.observeUntil;
+    if (st.state === 'held') return st.holdUntil;
+    if (st.state === 'opening') return st.dueAt;
+    return 0;
+  }
+
+  function arm(st) {
+    const at = dueAtOf(st);
+    st.dueAt = at;
+    if (!at) return;
+    if (timer && timerAt <= at) return;
+    if (timer) clearTimer(timer);
+    timerAt = at;
+    timer = setTimer(() => {
+      timer = null;
+      timerAt = 0;
+      drain();
+    }, Math.max(0, at - now()));
+    timer?.unref?.();
+  }
+
+  function drain() {
+    const at = now();
+    for (const st of states.values()) {
+      const due = dueAtOf(st);
+      if (!due || due > at) continue;
+      fire(st, at);
+    }
+    rearmAll();
+  }
+
+  function rearmAll() {
+    let next = 0;
+    for (const st of states.values()) {
+      const at = dueAtOf(st);
+      if (at && (!next || at < next)) next = at;
+    }
+    if (timer) {
+      clearTimer(timer);
+      timer = null;
+      timerAt = 0;
+    }
+    if (!next) return;
+    timerAt = next;
+    timer = setTimer(() => {
+      timer = null;
+      timerAt = 0;
+      drain();
+    }, Math.max(0, next - now()));
+    timer?.unref?.();
+  }
+
+  function enter(st, state, patch = {}) {
+    st.state = state;
+    Object.assign(st, patch);
+    st.since = now();
+    st.statePath.push(state);
+    if (st.statePath.length > 32) st.statePath.shift();
+    arm(st);
+  }
+
+  function note(key, entry) {
+    ledger({ at: now(), key, ...entry });
+  }
+
+  function pendingReason(st) {
+    return st.reason || 'ambient';
+  }
+
+  /** 计算合批窗口：返回该事件应等多久。 */
+  function windowDelay(policy, tier, event) {
+    const batch = tier === DIRECT_TIER ? policy.batching?.direct : policy.batching?.ambient;
+    const quietMs = Math.max(0, Number(batch?.quietMs) || 0);
+    const maxWaitMs = Math.max(0, Number(batch?.maxWaitMs) || 0);
+    if (!quietMs && !maxWaitMs) return 0;
+    const firstAt = event.firstAt ?? now();
+    const lastAt = event.at ?? now();
+    const remaining = maxWaitMs - (now() - firstAt);
+    if (!quietMs) return Math.max(0, remaining);
+    const quiet = Math.min(quietMs, maxWaitMs);
+    return Math.max(0, Math.min(remaining, quiet - (now() - lastAt)));
+  }
+
+  /** 事件入口。event: {tier, reason, priority, seq, at, firstAt} */
+  function inbound(key, event = {}) {
+    const st = stateOf(key);
+    const policy = policyOf(key) ?? {};
+    const tier = event.tier === DIRECT_TIER ? DIRECT_TIER : AMBIENT_TIER;
+    const priority = Number(event.priority) || 0;
+
+    switch (st.state) {
+      case 'idle':
+      case 'suspended': {
+        const delay = windowDelay(policy, tier, event);
+        st.reason = event.reason ?? 'ambient';
+        st.tier = tier;
+        st.priority = priority;
+        st.deferred = null;
+        if (delay <= 0) {
+          enter(st, 'opening', { windowUntil: now() });
+          fireOpening(st);
+        } else {
+          enter(st, 'delaying', { windowUntil: now() + delay });
+          note(key, { kind: 'plan', reason: st.reason, tier, dueAt: st.windowUntil, statePath: st.statePath });
+        }
+        return st.state;
+      }
+      case 'delaying': {
+        const delay = windowDelay(policy, tier, event);
+        const nextAt = now() + delay;
+        const upgrade = tier === DIRECT_TIER || priority > st.priority;
+        if (delay <= 0) {
+          st.reason = event.reason ?? st.reason;
+          st.tier = tier;
+          st.priority = Math.max(st.priority, priority);
+          st.windowUntil = 0;
+          enter(st, 'opening', { windowUntil: 0 });
+          fireOpening(st);
+          return st.state;
+        }
+        if (upgrade || nextAt < st.windowUntil) {
+          st.reason = upgrade ? event.reason ?? st.reason : st.reason;
+          st.tier = tier === DIRECT_TIER ? DIRECT_TIER : st.tier;
+          st.priority = Math.max(st.priority, priority);
+          st.windowUntil = Math.min(st.windowUntil || nextAt, nextAt);
+          arm(st);
+          note(key, { kind: 'plan', reason: st.reason, tier: st.tier, dueAt: st.windowUntil, upgrade: true, statePath: st.statePath });
+        } else {
+          st.pending += 1;
+          note(key, { kind: 'defer', reason: event.reason, because: 'batch', statePath: st.statePath });
+        }
+        return st.state;
+      }
+      case 'busy': {
+        const steer = policy.steer ?? {};
+        const gapMs = Math.max(0, Number(steer.gapMs) || 0);
+        const maxPerTurn = Math.max(0, Number(steer.maxPerTurn) || 0);
+        const canSteer =
+          tier === DIRECT_TIER &&
+          maxPerTurn > 0 &&
+          st.steerCount < maxPerTurn &&
+          (st.steerCount === 0 || now() - st.steerAt >= gapMs);
+        if (canSteer) {
+          const ok = inject(key, { reason: event.reason, tier, pending: st.pending + 1 });
+          if (ok) {
+            st.steerCount += 1;
+            st.steerAt = now();
+            note(key, { kind: 'steer', reason: event.reason, count: st.steerCount, statePath: st.statePath });
+            return st.state;
+          }
+        }
+        st.pending += 1;
+        note(key, { kind: 'defer', reason: event.reason, because: 'busy', statePath: st.statePath });
+        return st.state;
+      }
+      case 'observing': {
+        const ob = policy.observe ?? {};
+        const waitMs = Math.max(0, Number(ob.waitMs) || 0);
+        const hardCapMs = Math.max(0, Number(ob.hardCapMs) || 0);
+        const capFrom = Number(st.observeStart) || now();
+        const next = hardCapMs
+          ? Math.min(now() + waitMs, capFrom + hardCapMs)
+          : now() + waitMs;
+        st.observeUntil = Math.max(st.observeUntil, next);
+        const ok = inject(key, { reason: event.reason, tier, observe: true });
+        st.pending += ok ? 0 : 1;
+        note(key, { kind: 'inject', reason: event.reason, ok, until: st.observeUntil, statePath: st.statePath });
+        arm(st);
+        return st.state;
+      }
+      case 'held': {
+        if (tier === DIRECT_TIER) {
+          st.reason = event.reason ?? st.reason;
+          st.tier = DIRECT_TIER;
+          st.priority = priority;
+          enter(st, 'opening', { holdUntil: 0, windowUntil: now() });
+          fireOpening(st);
+          return st.state;
+        }
+        st.pending += 1;
+        note(key, { kind: 'defer', reason: event.reason, because: 'held', until: st.holdUntil, statePath: st.statePath });
+        return st.state;
+      }
+      default:
+        return st.state;
+    }
+  }
+
+  function fireOpening(st) {
+    const key = st.key;
+    const budget = takeBudget(key, st.tier, { reason: pendingReason(st) });
+    if (!budget?.ok) {
+      st.pending = 0;
+      enter(st, 'idle', { windowUntil: 0 });
+      note(key, { kind: 'deny', reason: st.reason, tier: st.tier, code: budget?.bucket ?? 'budget', retryAt: budget?.retryAt ?? 0, statePath: st.statePath });
+      return;
+    }
+    const opened = openTurn(key, { reason: st.reason, tier: st.tier });
+    if (opened?.ok) {
+      st.steerCount = 0;
+      st.steerAt = 0;
+      st.pending = 0;
+      enter(st, 'busy', { observeUntil: 0, holdUntil: 0 });
+      note(key, { kind: 'open', reason: st.reason, tier: st.tier });
+      note(key, { kind: 'turn_start', reason: st.reason, tier: st.tier, statePath: st.statePath });
+      return;
+    }
+    if (opened?.busy) {
+      st.pending += 1;
+      enter(st, 'busy', {});
+      note(key, { kind: 'piggyback', reason: st.reason, statePath: st.statePath });
+      return;
+    }
+    st.pending = 0;
+    enter(st, 'idle', { windowUntil: 0 });
+    note(key, { kind: 'deny', reason: st.reason, tier: st.tier, code: opened?.denyCode ?? 'denied', statePath: st.statePath });
+  }
+
+  function fire(st, at) {
+    if (st.state === 'delaying') {
+      enter(st, 'opening', { windowUntil: 0 });
+      fireOpening(st);
+      return;
+    }
+    if (st.state === 'observing') {
+      const policy = policyOf(st.key) ?? {};
+      const holdMs = sampleHold(policy);
+      if (holdMs > 0) {
+        enter(st, 'held', { observeUntil: 0, holdUntil: at + holdMs });
+        note(st.key, { kind: 'hold', holdMs, until: st.holdUntil, statePath: st.statePath });
+      } else {
+        enter(st, 'suspended', { observeUntil: 0, holdUntil: 0 });
+        note(st.key, { kind: 'hold_end', statePath: st.statePath });
+      }
+      return;
+    }
+    if (st.state === 'held') {
+      enter(st, 'suspended', { holdUntil: 0 });
+      note(st.key, { kind: 'hold_end', statePath: st.statePath });
+    }
+  }
+
+  function sampleHold(policy) {
+    const range = policy.presence?.holdMs ?? policy.holdMs;
+    if (!range) return 0;
+    const min = Math.max(0, Number(range.min) || 0);
+    const max = Math.max(0, Number(range.max) || 0);
+    if (!min && !max) return 0;
+    if (max <= min) return min;
+    return Math.round(min + rng() * (max - min));
+  }
+
+  /** 回合内已经说了话：进入观察。 */
+  function spoke(key, { at = now() } = {}) {
+    const st = stateOf(key);
+    const policy = policyOf(key) ?? {};
+    const observeMs = Math.max(0, Number(policy.presence?.observeMs ?? policy.observeMs) || 0);
+    st.observeStart = at;
+    st.observeUntil = at + observeMs;
+    if (observeMs > 0) {
+      enter(st, 'observing', { observeUntil: at + observeMs, holdUntil: 0 });
+      note(key, { kind: 'speak', until: st.observeUntil, statePath: st.statePath });
+      return st.state;
+    }
+    const holdMs = sampleHold(policy);
+    if (holdMs > 0) {
+      enter(st, 'held', { observeUntil: 0, holdUntil: at + holdMs });
+      note(key, { kind: 'hold', holdMs, until: st.holdUntil, statePath: st.statePath });
+    } else {
+      enter(st, 'suspended', { observeUntil: 0, holdUntil: 0 });
+      note(key, { kind: 'hold_end', statePath: st.statePath });
+    }
+    return st.state;
+  }
+
+  /** 回合收尾。terminal: replied | silent | deferred | failed | timeout */
+  function finished(key, { terminal, until } = {}) {
+    const st = stateOf(key);
+    const policy = policyOf(key) ?? {};
+    if (terminal === 'replied') {
+      if (st.state === 'observing') return st.state;
+      return spoke(key);
+    }
+    if (terminal === 'deferred' && until) {
+      enter(st, 'held', { holdUntil: until, deferred: { until } });
+      note(key, { kind: 'hold', until, deferred: true, statePath: st.statePath });
+      return st.state;
+    }
+    // silent / failed / timeout：退场
+    if (terminal === 'silent' && policy.presence?.holdOnSilent) {
+      enter(st, 'held', { holdUntil: now() + sampleHold(policy) });
+      note(key, { kind: 'hold', silent: true, statePath: st.statePath });
+      return st.state;
+    }
+    enter(st, 'suspended', { observeUntil: 0, holdUntil: 0 });
+    note(key, { kind: 'turn_end', terminal, statePath: st.statePath });
+    return st.state;
+  }
+
+  function suspend(key, { because = 'manual' } = {}) {
+    const st = stateOf(key);
+    enter(st, 'suspended', { windowUntil: 0, observeUntil: 0, holdUntil: 0 });
+    note(key, { kind: 'suspend', because, statePath: st.statePath });
+    return st.state;
+  }
+
+  function snapshot(key) {
+    const st = stateOf(key);
+    return {
+      key,
+      state: st.state,
+      reason: st.reason,
+      tier: st.tier,
+      dueAt: dueAtOf(st),
+      pending: st.pending,
+      steerCount: st.steerCount,
+      statePath: st.statePath.slice()
+    };
+  }
+
+  function dispose() {
+    if (timer) clearTimer(timer);
+    timer = null;
+    timerAt = 0;
+  }
+
+  return { inbound, spoke, finished, suspend, stateOf: snapshot, dispose };
+}

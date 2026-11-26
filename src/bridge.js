@@ -4781,6 +4781,39 @@ let mediaSweepTimer = null;
     dir: path.join(STATE_DIR, 'inbox'),
     onError: (e) => log(`⚠️ 入站事件流写入失败：${e?.message ?? e}`),
   });
+  /** op=wait 的等待者：按会话 key 挂检查函数，入站事件落盘后立刻叫醒。 */
+  const inboxWaiters = new Map();
+  function notifyInboxWaitersV2(key) {
+    const set = inboxWaiters.get(key);
+    if (!set) return;
+    for (const check of [...set]) { try { check(); } catch {} }
+  }
+  /** 等到「from 之后真的有事件」或到点；返回是否等到。不轮询，靠 append 叫醒。 */
+  function waitForInboxEventsV2(key, from, deadline) {
+    return new Promise((resolve) => {
+      const set = inboxWaiters.get(key) ?? new Set();
+      let timer = null;
+      let done = false;
+      const finish = (arrived) => {
+        if (done) return;
+        done = true;
+        set.delete(check);
+        if (!set.size) inboxWaiters.delete(key);
+        if (timer) clearTimeout(timer);
+        resolve(arrived);
+      };
+      const check = () => {
+        let hit = false;
+        try { hit = inboxLog.listSince(key, from, { limit: 1, respectCursor: false }).events.length > 0; } catch {}
+        if (hit) finish(true);
+      };
+      set.add(check);
+      inboxWaiters.set(key, set);
+      timer = setTimeout(() => finish(false), Math.max(0, deadline - Date.now()));
+      timer.unref?.();
+      check();
+    });
+  }
   /** 把未读缓冲里的一条消息映射成 Inbox 事件（语义段，不是平台消息链）。 */
   function inboxEventOfMessage(msg) {
     const body = [];
@@ -9237,6 +9270,25 @@ let mediaSweepTimer = null;
           const st = getSocialV2State(key);
           const cursor = inboxLog.cursor(key);
           const from = since === null ? Number(cursor.deliveredSeq) || 0 : since;
+          // op=wait：在回合里等一会儿（不占着别的会话，也不靠固定 sleep 空转）。
+          // 等的是「from 之后真的有新事件」，不是固定 sleep；入站落盘会立刻叫醒。
+          let waited = null;
+          if (String(body.op || '') === 'wait') {
+            const waitRange = schedulingPolicyV2().presence?.waitMs ?? {};
+            const cap = Math.min(600_000, Math.max(1_000, Number(waitRange.max) || 120_000));
+            const asked = Number(body.timeoutMs);
+            const timeoutMs = Math.min(cap, Math.max(0, Number.isFinite(asked) ? asked : cap));
+            const startedAt = Date.now();
+            const keepAlive = setInterval(() => { try { turns.touch(key); } catch {} }, 15_000);
+            keepAlive.unref?.();
+            let arrived = false;
+            try {
+              arrived = await waitForInboxEventsV2(key, from, startedAt + timeoutMs);
+            } finally {
+              clearInterval(keepAlive);
+            }
+            waited = { timeoutMs, waitedMs: Date.now() - startedAt, arrived };
+          }
           const { events, truncated } = inboxLog.listSince(key, from, { limit, respectCursor: true });
           // 已交付给模型的事件不再重复投递：下一轮无人给 since 时从 delivered 游标接着读，
           // 被截断时按本次返回的最后一条推进（否则重读会一直卡在同一段）。
@@ -9248,7 +9300,7 @@ let mediaSweepTimer = null;
           // readThroughSeq 用「已展示连续水位」：它和 turn_finish 的 readThroughSeq 是同一套 seq，
           // 模型原样传回去就能推进已读；inbox 自己的 read 游标由回合收尾（settleTurnV2）推进。
           const readThroughSeq = noteModelMessagesV2(st, events);
-          sendJson({ ok: true, key, messages: await withMediaAddresses(events), readThroughSeq, truncated });
+          sendJson({ ok: true, key, messages: await withMediaAddresses(events), readThroughSeq, truncated, ...(waited ? { waited } : {}) });
           return;
         }
         if (req.method === 'GET' && url.pathname === '/api/socialV2/unread') {
@@ -13328,6 +13380,30 @@ let mediaSweepTimer = null;
     },
   });
 
+  // 在场采样：每分钟一行，用来看「到底有多久在场」；观察覆盖率不再靠猜。
+  const appendPresenceLog = createCappedLogger(path.join(STATE_DIR, 'presence.jsonl'), 40000);
+  const presenceSampleTimer = setInterval(() => {
+    const at = new Date().toISOString();
+    for (const key of socialV2.conversations.keys()) {
+      let snap = null;
+      try { snap = wakeScheduler.stateOf(key); } catch { continue; }
+      try {
+        appendPresenceLog(`${JSON.stringify({
+          at,
+          key,
+          state: snap.state,
+          reason: snap.reason ?? '',
+          tier: snap.tier ?? '',
+          dueAt: snap.dueAt ?? 0,
+          observeUntil: snap.observeUntil ?? 0,
+          holdUntil: snap.holdUntil ?? 0,
+          deferred: Boolean(snap.deferred),
+        })}\n`);
+      } catch {}
+    }
+  }, 60_000);
+  presenceSampleTimer.unref?.();
+
   /** 预算：只在真要开口时扣。直桶打空仍放行（异常熔断），环境桶打空给回填时刻。 */
   function takeWakeBudgetV2(key, tier, info = {}) {
     const bucketTier = bucketTierOf(info.reason ?? '', tier);
@@ -14657,7 +14733,6 @@ let mediaSweepTimer = null;
     noteConversationActivity(key);
     noteSpoken(getSocialV2State(key), {
       behavior,
-      direct: isDirectReason(opts.wakeReason),
       probe: opts.wakeReason === 'silenceEnded',
     });
     // 节奏状态跟着这次投递一起落盘：进程重启后 cooldown / 在场窗口不能凭空清空。
@@ -15199,6 +15274,7 @@ let mediaSweepTimer = null;
     trimUnreadV2(key, st, unreadLimit);
     try {
       inboxLog.append(key, inboxEventOfMessage(msg));
+      notifyInboxWaitersV2(key);
     } catch (error) {
       log(`⚠️ 入站事件流写入失败（不影响收消息）：${String(error?.message ?? error)}`);
     }
@@ -15246,6 +15322,7 @@ let mediaSweepTimer = null;
     trimUnreadV2(key, st, unreadLimit);
     try {
       inboxLog.append(key, inboxEventOfMessage(msg));
+      notifyInboxWaitersV2(key);
     } catch (error) {
       log(`⚠️ 入站事件流写入失败（不影响收消息）：${String(error?.message ?? error)}`);
     }
@@ -15799,6 +15876,8 @@ let mediaSweepTimer = null;
       'act.say': nameOf('say'),
       'act.finish': callShape('turn_finish'),
       'act.snapshot': nameOf('inbox_snapshot'),
+      'act.wait': opName('inbox_snapshot', 'wait'),
+      'presence.observeMs': String(Math.max(0, Math.round(Number(schedulingPolicyV2().presence?.observeMs) || 0))),
       // 清单一行一个动作：名字在前、摘要在后，模型扫一眼就知道这一轮能做什么。
       'act.list': available.map((action) => `${action.key}：${action.summary}`).join('\n'),
       // 只表达反应要靠 act 组里的动作；这组被裁掉时，提示词就别提反应。

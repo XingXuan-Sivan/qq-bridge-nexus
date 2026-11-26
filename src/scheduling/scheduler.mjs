@@ -421,6 +421,9 @@ export function createScheduler(deps) {
       reason: st.reason,
       tier: st.tier,
       dueAt: dueAtOf(st),
+      observeUntil: st.observeUntil ?? 0,
+      holdUntil: st.holdUntil ?? 0,
+      deferred: Boolean(st.deferred),
       pending: st.pending,
       steerCount: st.steerCount,
       statePath: st.statePath.slice()

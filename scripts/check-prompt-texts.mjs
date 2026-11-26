@@ -70,6 +70,8 @@ const SAMPLE_VARS = {
   'act.finish': 'turn_finish（terminal=…）',
   'act.say': 'say',
   'act.snapshot': 'inbox_snapshot',
+  'act.wait': 'inbox_snapshot（op=wait）',
+  'presence.observeMs': '300000',
   'act.list': Array.from({ length: 8 }, (_, i) => `act-${i}：一行摘要`).join('\n'),
   'cap.reactions': true,
   'tool.admin_prompt': 'admin（op=get_prompt）',

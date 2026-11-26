@@ -14,6 +14,11 @@ export const PACE_CODES = Object.freeze({
 /** 直接对话档：这些 reason 永不被节奏拦。 */
 const DIRECT_REASONS = Object.freeze(['private', 'atMention', 'quote', 'keyword']);
 
+/** 时钟类唤醒：我们自己排的下一枪，不是「群里的闲话」，不受在场窗口拦。 */
+const CLOCK_REASONS = Object.freeze([
+  'silenceEnded', 'idle', 'probe', 'resume', 'scheduled', 'timeout', 'bootstrap', 'roleRefresh', 'admin', 'followup',
+]);
+
 const SKIP_GRACE_MS = 60_000;
 const PACE_STATE_KEYS = Object.freeze(['lastSpokeAt', 'presenceUntilAt', 'probedAt', 'skipped']);
 
@@ -89,9 +94,10 @@ export function paceVerdict({ key, behavior, policy, st, reason, operator = fals
 
   const presence = pacing.presenceWindowMs ?? { min: 0, max: 0 };
   const presenceOn = Number(presence.min) > 0 || Number(presence.max) > 0;
+  const clockWake = CLOCK_REASONS.includes(String(reason ?? ''));
 
-  // 3 在场限制：不在场时，群里的闲话不跟。
-  if (presenceOn && reason === 'backlog' && !(pace.presenceUntilAt > now)) {
+  // 3 在场限制：不在场时，群里的闲话不跟（自己排的时钟唤醒不算闲话）。
+  if (presenceOn && !clockWake && !(pace.presenceUntilAt > now)) {
     return { action: 'hold', code: PACE_CODES.presence, retryAt: pace.presenceUntilAt || undefined };
   }
 
@@ -127,19 +133,17 @@ export function paceVerdict({ key, behavior, policy, st, reason, operator = fals
 }
 
 /**
- * 记一次「说了话」：更新 lastSpokeAt；直接档顺带开启在场窗口。
+ * 记一次「说了话」：更新 lastSpokeAt，并开启在场窗口（说过话就算在场，不只直接对话档）。
  * `probe` 为真时同时记 probedAt（冷场试探的冷却基准）。
  */
-export function noteSpoken(st, { behavior, direct = false, probe = false, now = Date.now() } = {}) {
+export function noteSpoken(st, { behavior, probe = false, now = Date.now() } = {}) {
   const pace = ensurePace(st);
   pace.lastSpokeAt = now;
   if (probe) pace.probedAt = now;
-  if (direct) {
-    const presence = behavior?.pacing?.presenceWindowMs ?? { min: 0, max: 0 };
-    const min = Math.max(0, Math.round(Number(presence.min) || 0));
-    const max = Math.max(min, Math.round(Number(presence.max) || 0));
-    if (max > 0) pace.presenceUntilAt = now + randInt(Math.random, min, max);
-  }
+  const presence = behavior?.pacing?.presenceWindowMs ?? { min: 0, max: 0 };
+  const min = Math.max(0, Math.round(Number(presence.min) || 0));
+  const max = Math.max(min, Math.round(Number(presence.max) || 0));
+  if (max > 0) pace.presenceUntilAt = now + randInt(Math.random, min, max);
   return pace;
 }
 

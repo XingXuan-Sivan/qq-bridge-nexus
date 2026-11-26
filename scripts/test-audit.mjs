@@ -130,6 +130,8 @@ const tests = [
   'test-admission.mjs',
   // 节奏：在场窗口、冷场、积压、随机冒泡与拟人等待（等待只在区间内取一次）。
   'test-pace.mjs',
+  // 在场与回合内等待：wait 会被新事件叫醒、到点自己收尾、不串会话；在场窗口只拦群里的闲话。
+  'test-presence-window.mjs',
   // 多管理员（P3）：名单归一化、capability、角色与私聊被动豁免。
   'test-admins.mjs',
   // 手动静默：策略归一化、owner/管理员/普通矩阵、阶段开关、sendOnly、旧状态兼容。

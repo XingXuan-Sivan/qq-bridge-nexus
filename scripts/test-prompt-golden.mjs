@@ -42,6 +42,9 @@ function normalize(text) {
   return String(text ?? '')
     .replace(/^【当前时间】[^\n]*$/gm, '【当前时间】<TIME>')
     .replace(/^【会话令牌】[^\n]*$/gm, '【会话令牌】<TOKEN>')
+    // 权限条目名跟着跑测试的这台机器走（config.json 的 permission.default），
+    // 与提示词结构无关：只留形状，避免换个权限档位就整篇对不上。
+    .replace(/^- 当前权限条目是「[^」]*」[：:][^\n]*$/gm, '- 当前权限条目是「<PERM>」：<HINT>')
     .replace(/\d{4}\/\d{1,2}\/\d{1,2}[ T]\d{1,2}:\d{2}(:\d{2})?/g, '<TS>')
     .replace(/还差约 \d+ 秒/g, '还差约 <N> 秒')
     .replace(/约 \d+ 秒后/g, '约 <N> 秒后')

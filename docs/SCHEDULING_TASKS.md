@@ -115,10 +115,19 @@ node scripts/watch-message-link.mjs --json --hours 24
 
 **范围**
 - `engine` 增加 `observing` / `held` 状态；`presence.holdMs/observeMs/waitMs` 接入（SPEC §3 M4/M5）。
-- 改 `src/bridge.js:16211 scheduleFollowupV2`：观察窗内改为注入（复用 `injectMidTurnV2`），窗关闭后 followup 仅作兜底且受预算约束。
-- 改 `src/session/pace.mjs:94`：在场判定对所有 reason 生效（不再只 `backlog`）。
-- 新增 `presence.jsonl`（每分钟每会话一行）。
-- 改 `turn.md` 提示词：收尾四选（`replied` 后可 `hold`），变量见 SPEC §7。
+- `inbox_snapshot` 增加 `op="wait"`：回合内等待新消息，有新事件立刻返回、到点返回空；等待期间每 15s `turns.touch`，不把回合判死。
+- 删除 `scheduleFollowupV2`（「说完 30s 后新开回合回看」），改由模型 `wait` 或调度器 `held` 到期 `resume`。
+- 改 `src/session/pace.mjs`：在场判定对所有非时钟 reason 生效（不再只 `backlog`）；`noteSpoken` 只要配置了窗口就记在场。
+- 新增 `presence.jsonl`（每分钟每会话一行，`createCappedLogger`）。
+- 改 `turn.md` 提示词：说明说完可以 `wait`；收尾仍是三选。变量见 SPEC §7。
+
+**进度（2026-11-26）**
+- [x] `wait` 动作：`inbox_snapshot(op="wait")`，入站事件落盘即叫醒、到点返回空、每 15s `turns.touch`。
+- [x] `presence.jsonl` 每分钟每会话一行（`createCappedLogger`，状态/原因/到期时刻）。
+- [x] `pace.mjs`：在场判定对所有非时钟 reason 生效；`noteSpoken` 有窗口就记在场。
+- [x] `turn.md` 与 registry 加 `act.wait` / `presence.observeMs`，golden 重录。
+- [ ] watcher 读出覆盖率（`watch-message-link.mjs` 还没解析 `presence.jsonl`）。
+- [ ] 真实群 24h 数据。
 
 **退出条件**
 - [ ] 真实群 24h：在场覆盖率 ≥60%、连续参与率 ≥35%、每次发言条数 p50 ≥2、唤醒 4–6/h、引用 ≤40%。

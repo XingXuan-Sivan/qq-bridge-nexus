@@ -149,7 +149,7 @@ test('③「立即」：只唤醒还没读到新卡的会话；主动层暂停�
     const refreshWake = h.buildWakePromptV2(GROUP_KEY, 'roleRefresh');
     assert.match(refreshWake, /唤醒原因：ambient/, '换卡唤醒按语义层报环境唤醒');
     assert.match(refreshWake, /不要在聊天里提起换卡这件事/, '卡块交代了别提换卡');
-    assert.match(refreshWake, /被叫醒不等于必须说话/, '通用收尾段允许这次不说话');
+    assert.match(refreshWake, /被叫醒不等于要说话/, '通用收尾段允许这次不说话');
     h.wakeScheduler.forget(st.key);
 
     // 「聊天模式每条消息都带卡所以不需要唤醒」随会话模式（chat/reserved/reserved2）一起删除，

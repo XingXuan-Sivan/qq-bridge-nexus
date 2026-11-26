@@ -29,12 +29,14 @@ export const ACTIONS = Object.freeze([
     params: {
       since: optional('number', '从哪个事件 seq 之后开始；省略时用会话游标'),
       limit: optional('number', '最多几条事件，默认 50，上限 100'),
+      timeoutMs: optional('number', '仅 op=wait：最多等多久（毫秒），上限由平台调度配置决定'),
     },
-    returns: '{ messages: [{ seq, at, kind, actor, body }], readThroughSeq, truncated }',
+    returns: '{ messages: [{ seq, at, kind, actor, body }], readThroughSeq, truncated, waited }',
     requires: ['inboxSnapshot'],
     maxBlockMs: 2000,
     ops: [
       { op: 'snapshot', summary: '读 since 之后的入站事件与已读水位', requires: ['inboxSnapshot'] },
+      { op: 'wait', summary: '在回合里等一会儿：有新消息就带回，等到超时也没消息就返回空', requires: ['inboxSnapshot'] },
     ],
   },
   {

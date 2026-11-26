@@ -158,7 +158,7 @@ presence.plan(state, behavior) -> {holdMs, waitMs, observeMs}
 - `observeMs`：发言后必须留在回合内的最短观察时间（v2 的 `preSleepWaitMs` 的等价物，但**不阻塞**——它只是「不主动离开」的下限）。
 - 三者都由 `pacing.*` 的 ms 值给出，`min/max` 随机取一次（沿用 `presenceWindowMs` 的形状，语义扩展为对所有 reason 生效，不再只对 `backlog`）。
 
-**不需要新增 wait 动作**：注入通道（`injectMidTurnV2`）已能把新消息塞进在途回合，`observing` 就是 v2 「边听边回」的内核版。
+**在场靠两件东西兑现**：注入通道（`injectMidTurnV2`）把新消息塞进在途回合；`inbox_snapshot(op="wait")` 让模型自己决定「再听一会儿」。后者是有上限的阻塞等待（默认上限 `presence.waitMs.max`，夹在 1s–600s），到点返回空、有新事件立刻返回，因此不会把回合永久占住，也不会让模型空转。
 
 ### M5 观察（observe）
 
@@ -167,8 +167,9 @@ observe.shouldExtend(state, event, behavior) -> boolean
 ```
 
 - 在 `observing` 内每来一条消息：注入（受 `inject.maxLines` / `inject.minGapMs` 限制）+ 延长 `observeUntil = min(now + waitMs, hardCap)`。
+- 模型主动等待时（`op="wait"`）：等待期间每 15s `turns.touch` 一次，避免 45s 静默把回合判死；有新事件立刻返回，到点返回空。
 - `hardCap = min(pacing.maxTurnMs, turn.maxMs)`，默认 300s，可调。
-- 不产生新回合、不扣预算、不写 followup（把现状 `scheduleFollowupV2` 的「30s 后新开回合回看」替换为观察窗内注入；如观察窗已关闭再过 30s 仍无接话，才考虑一次 `followup` 唤醒，且受预算约束）。
+- 不产生新回合、不扣预算；`scheduleFollowupV2` 已删除，「说完再回来看一眼」由模型在回合内 `wait` 完成，或由调度器在 `held` 到期时 `resume`。
 
 ### M6 引导与让路（steer）
 
@@ -419,12 +420,12 @@ conversationTypes: { group: group, private: direct }
 | --- | --- | --- |
 | `wake.line` | 本次唤醒的一句话原因（替代现状的 reason 原值） | 每次回合 |
 | `wake.interrupted` | 上一回合被引导/抢占的说明 | steer 后下一回合，或 via=interrupted 时 |
-| `presence.observeMs` | 「你还可以留 N 秒看有没有人接」 | `replied` 后仍开放 |
-| `act.wait` | 无动作时保持在场（不是阻塞等待） | `observing` / `held` |
+| `presence.observeMs` | 「听完这一轮的观察窗有多长」（毫秒，B3 已接） | 每次回合 |
+| `act.wait` | 回合内等待动作的调用形态（B3 已接，`inbox_snapshot(op="wait")`） | 每次回合 |
 
 必须登记进 `src/runtime/prompt-texts/registry.mjs` 的 `KNOWN_VARIABLES`；未登记的变量在渲染时报错（现状是静默留空）。
 
-`turn.md` 需改一处：把「收尾三选」改成「收尾四选」——`replied` 后可以留在场（`hold`），不再强制 `turn_finish`。这是 v2 手感的关键：v2 的模型说完话不需要立刻决定「下次什么时候回来」，nexus 现在必须决定。
+`turn.md` 已加一段：说完话想多听一会儿，就当场 `wait`；等到了接着回，等空了再收尾。收尾仍是 `replied` / `silent` / `deferred` 三选——**不新增第四种终态**：留在场是「回合还没结束」，不是一个新去向。
 
 ## 8. 台账与可观测性
 

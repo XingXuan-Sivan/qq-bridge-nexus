@@ -52,11 +52,11 @@ nexus 不用"模型在回合里等"，用"回合在记账上开着"来实现同�
 
 | 键 | 类型 | 含义 |
 | --- | --- | --- |
-| `presence.runMs` | range | 一段最长活多久；到点无论有没有人说话都结账 |
-| `presence.checkMs` | ms | 段内"回看"节奏；0 表示不主动回看（v1 形态用轮询值） |
+| `presence.runMs` | range | 一段的硬上限；到点无论有没有人说话都结账 |
+| `presence.checkMs` | range | 段内「回看」节奏；`{0,0}` 表示不主动回看（v1 形态用轮询值） |
 | `presence.maxExchanges` | count | 一段内最多交接几次，到点结账 |
 
-已有的 `presence.observeMs` 在 nexus 里的含义改为"段内静默多久算结束"，与 v2 的观察窗一致；`presence.holdMs` 保留但默认 0（v2 没有静默保持期）。
+`presence.observeMs` 的含义是**段内静默多久算结束**（与 v2 的观察窗一致），v2 = 300000；`presence.runMs` 是硬顶，v2 = 1800000（v2 本身没有段上限，这里只是防止一段挂一整天）。`presence.holdMs` 已删除：v2 没有静默保持期，留着就是第二套在场语义。
 
 ### 4.2 两档预设（同一套机制）
 
@@ -68,8 +68,8 @@ nexus 不用"模型在回合里等"，用"回合在记账上开着"来实现同�
 | `trigger.events.nameMention / question / poke` | true / true / true | false / false / true |
 | `trigger.events.backlog / silenceEnded` | true / true | false / false |
 | `batch.quietMs / maxWaitMs` | 4000 / 8000 | 0 / 0 |
-| `presence.runMs` | {300000, 300000} | {900000, 1800000} |
-| `presence.checkMs` | 30000 | {10000, 30000} |
+| `presence.runMs` | {1800000, 1800000} | {900000, 1800000} |
+| `presence.checkMs` | {30000, 30000} | {10000, 30000} |
 | `presence.observeMs` | 300000 | 0 |
 | `presence.maxExchanges` | 12 | 12 |
 | `pacing.skipProbability` | 0 | 0.15 |
@@ -94,14 +94,16 @@ v1 的"冷场试探"就是 `spin`；v1 的"主动开口"是 `trigger.events.idle
 
 ## 6. 成本模型
 
-一段 N 条消息：
+先把账算对：每步成本的大头不是提示词，是**每步重读的会话上下文**。state/token-usage.jsonl 实测 11-24 一天 618.4M 输入 token / 3,322 步，平均 186k token/步；其中提示词部分 p50 只有 4,613 字符（约 1.5k token），占单步不到 1%。
 
 | 项 | 现状（每次唤醒一份快照） | 一段式 |
 | --- | --- | --- |
 | 提示词份数 | N 份完整快照 | 1 份完整 + N−1 份增量 |
 | 每份字符 | p50 4,613 | 段首 4,613；增量约 600–900 |
+| 单步上下文 | 10–20 万 token | 不变 |
+| 唤醒/台账记录 | N 条 | 1 条 |
 
-按 30 小时 405 回合、每回合 1.3 条估算，输入字符约降到原来的 55%–65%；同时"被叫醒"的次数下降，预算消耗同步下降。
+所以连续性带来的是：**观感更连续、唤醒与台账更少、提示词字符降到约 55%–65%**；对总输入 token 的影响是个位数百分比，不能当降本手段宣传。降本要另做：压缩阈值、会话切分、减少 step。
 
 ## 7. 验收
 

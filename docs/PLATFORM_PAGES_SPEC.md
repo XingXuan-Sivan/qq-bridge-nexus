@@ -62,7 +62,6 @@
 | `presence.maxExchanges` | count | 核心 | 12 | 12 | 一段最多交接几次（新增） |
 | `presence.observeMs` | ms | 核心 | 300000 | 0 | 段内静默多久结账 |
 | `presence.waitMs` | ms | 核心 | 45000 | 45000 | `inbox_snapshot(op=wait)` 上限 |
-| `presence.holdMs` | range | 核心 | {0,0} | {0,0} | 回合结束后静默保持期（默认关） |
 
 ### 2.4 预算（budget）
 
@@ -97,9 +96,8 @@
 | `delivery.gapMs` | range | 核心 | {800,6000} | {1000,3000} | 连发间隔 |
 | `delivery.maxMessageChars` | count | 核心 | 500 | 500 | 单条上限 |
 | `delivery.mergeHalves` | boolean | 核心 | false | false | 半句合并 |
-| `delivery.burst.enabled` | boolean | 核心 | true | true | 补回：连发模式 |
-| `delivery.burst.maxMessages` | count | 核心 | 8 | 8 | 补回：连发条数上限 |
-| `delivery.burst.longGapProbability` | 0–1 | 核心 | 0.2 | 0.1 | 补回：长间隔概率 |
+| `delivery.maxMessagesPerReply` | count | 核心 | 8 | 8 | 一条回复最多拆几条（0=不限） |
+| `delivery.longGapProbability` | 0–1 | 核心 | 0.2 | 0.1 | 偶尔停顿更久的概率（间隔仍由 `gapMs` 决定） |
 
 ### 2.8 回合（turn）
 
@@ -225,7 +223,7 @@
 | --- | --- | --- | --- |
 | `context.*`（九项含 `briefChars`） | 调度 | 核心 | 从全局配置迁入 + 解硬编码 |
 | `budget.sendPerMinute / sendPerHour` | 调度 | 核心 | 从 `limits.send` 迁入 |
-| `delivery.burst.*`（三项） | 调度 | 核心 | 补回 v2 连发节奏 |
+| `delivery.maxMessagesPerReply / longGapProbability` | 调度 | 核心 | 补回 v2 连发节奏（间隔复用 `gapMs`，不设第二套） |
 | `pacing.replyDelayMs` | 调度 | 核心 | 从行为段迁入 |
 | `presence.runMs / checkMs / maxExchanges` | 调度 | 核心 | 新增（在场连续性旋钮） |
 | `turn.deferred.*` | 调度 | 核心 | 从行为段迁入 |

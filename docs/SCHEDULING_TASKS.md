@@ -129,6 +129,16 @@ node scripts/watch-message-link.mjs --json --hours 24
 - [x] watcher 读出覆盖率（`watch-message-link.mjs` 解析 `presence.jsonl`，输出 `presence.coverage` / `presence.continuousRatio`）。
 - [ ] 真实群 24h 数据。
 
+**P3 段式在场（2026-11-27）**
+- [x] `scheduler` 段字段（`runId/runStartAt/runCapAt/runExchanges/runCheckAt/runCheckMs/runPending/runEndReason/lastLine`）+ `run_start`/`run_end` 台账事件。
+- [x] 段内新消息立即投递：能注入就注入，注入不进去立刻开 `continuity` 回合（不吃合批、不扣唤醒预算）。
+- [x] `checkMs` 静默回看：只有 `runPending > 0` 才开增量回合；没有就只记 `run_check{open:false}`。
+- [x] `runMs` 硬顶与 `maxExchanges` 到点结账；`observeMs` 到点结账 `silent`；`finished()` 在段内直接续段。
+- [x] 增量提示词 `src/runtime/prompt-texts/continuity.md`（上一句 + 这段时间的新消息 + 第几次交接），`registry.mjs` 登记 19 个变量。
+- [x] `presence.jsonl` 与 `turn-log.jsonl` 记段字段；`replay-scheduling.mjs --runs` 统计段分布。
+- [x] 单测：`test-scheduling-engine.mjs` 21 条（含 7 条段用例）、`test-turn-log.mjs` 5 条、提示词自检 `check-prompt-texts.mjs`。
+- [ ] 真实群 24h 数据（与上面同一项）。
+
 **退出条件**
 - [ ] 真实群 24h：在场覆盖率 ≥60%、连续参与率 ≥35%、每次发言条数 p50 ≥2、唤醒 4–6/h、引用 ≤40%。
 - [ ] 回合 wall time p50 上升但 `turn.maxMs` 未触顶（<240s）。
@@ -138,7 +148,9 @@ node scripts/watch-message-link.mjs --json --hours 24
 **验收**
 ```bash
 node scripts/watch-message-link.mjs --json --hours 24
-node scripts/test-presence-window.mjs
+node scripts/replay-scheduling.mjs --runs
+node scripts/test-scheduling-engine.mjs
+node scripts/test-inbox-wait.mjs
 ```
 
 **回滚**：`presence.runMs: [0,0]` + `presence.observeMs: 0`（回到「发言即收尾、不在场」的现状手感）。
@@ -307,6 +319,8 @@ node scripts/test-commands.mjs
 | D-012 | 实施 | 2026-11-26 | D2 | `budget.sendPerMinute/sendPerHour`（原 `limits.send`）随 P1 一起迁进调度段 | 推迟到 P2：账号级限速仍读 `config.limits.send`（`config.json` 10/140），控制台 `POST /api/config/send-limit` 也仍写它 | 现在切会让配置页的「发言上限」变成摆设（调度页 P2 才建，届时才有地方改新键）；SPEC 的 P1 退出判据也不含这两项 | P2 建调度页时一并切换并保留 send-limit 兼容或改指向 | 已闭环（P2，见 D-014） |
 | D-013 | 实施 | 2026-11-27 | D2 | P2 按 SPEC §1 把平台详情页拆成四页，能力页并入概览 | 能力页**暂时仍单独一页**（`TABS_COMMON` 保留 `capabilities`），用户平台加「调度机制」「行为表现」两页 | 能力清单目前由注册表下发、结构独立；并进概览要先重排概览的诊断卡，和「先让配置面可用」不是一件事 | 记入待办（概览重排时再并）；`scripts/test-console-static.mjs` 与 `test-console-ui.mjs` 按五页断言 | 已定（能力页留待后续） |
 | D-014 | 实施 | 2026-11-27 | D2 | `budget.send*` 与 `turn.deferred.*` 随 P2 迁进调度段，并删掉 `POST /api/config/send-limit` | 账号级上限改由平台调度 `budget` 读（`sendLimitV2()`），配置页那对输入框删掉、只留最近 24 小时拦截计数；延后回话改由 `turnDeferredV2()` 读，行为段 `deferred` 整组删掉 | 同一组值只能有一处能改；`config.json` 里留 `limits.send` 会让「设置项写了没人读」，两个写口也会互相覆盖 | `config.json` 删 `limits.send`；`profiles/platforms/qq/platform.yml` 的 `behavior.deferred` 改写成 `scheduling.turn.deferred`；`test-config-unify.mjs` / `test-send-limit-console.mjs` 改写；`rg 'send-limit\|limits\.send' src public scripts` = 0（历史文档除外） | 已定（P2 落地） |
+| D-015 | 实施 | 2026-11-27 | D2 | P3 按 `docs/PRESENCE_CONTINUITY.md` 落段式在场 | 四处按设计稿收紧：`checkMs` 是**静默回看**（`runPending>0` 才开回合）；段内续段不吃合批窗口、不扣唤醒预算；增量提示词只带「上一句 + 新消息 + 第几次交接」（`continuity.md`）；`finished()` 在段内直接续段而不是先退场 | 设计稿只说"到点回看"，不静默就会为了看一眼花一次唤醒；段内续段再领预算是把一次发言算两次；完整快照重发会把同一笔 token 花两遍 | 观测：`replay-scheduling.mjs --runs`、`presence.jsonl` 段字段；单测见 `test-scheduling-engine.mjs` 段用例 | 已定（P3 落地） |
+
 
 > 每批启动时追加一行「B{n} 启动」，结束时补「B{n} 收尾：验收命令 + 结果摘要 + 遗留偏差编号」。
 

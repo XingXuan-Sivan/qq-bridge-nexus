@@ -78,7 +78,14 @@ const SAMPLE_VARS = {
   'wake.reason': 'atMention',
   'wake.batch': 3,
   'wake.directed': true,
-  'wake.steered': 2
+  'wake.steered': 2,
+  'wake.last_line': '那我先看下日志',
+  'wake.has_messages': '1',
+  'wake.no_messages': '',
+  'wake.messages': '{"messages":[],"unreadCount":2,"readThroughSeq":120}',
+  'wake.unread_count': '2',
+  'wake.exchanges': '3',
+  'wake.many_exchanges': '1',
 };
 
 // 白名单与实际取值必须一一对应：多出来的变量说明模板没用到却还留着，少了的会在渲染时抛。

@@ -19,7 +19,7 @@ import { fileURLToPath } from 'node:url';
 /** 模板目录：与本文件同级，改文案不用动代码。 */
 export const PROMPT_TEXT_DIR = path.dirname(fileURLToPath(import.meta.url));
 
-export const PROMPT_TEXT_IDS = Object.freeze(['turn', 'actions', 'outbox']);
+export const PROMPT_TEXT_IDS = Object.freeze(['turn', 'actions', 'outbox', 'continuity']);
 
 /**
  * 模板可以引用的变量名。
@@ -39,6 +39,14 @@ export const KNOWN_VARIABLES = Object.freeze([
   'wake.batch',
   'wake.directed',
   'wake.steered',
+  // 段内增量：上一句、这段时间的新消息、这是第几次交接。
+  'wake.last_line',
+  'wake.has_messages',
+  'wake.no_messages',
+  'wake.messages',
+  'wake.unread_count',
+  'wake.exchanges',
+  'wake.many_exchanges',
 ]);
 
 /** {{ name }}：名字小写字母开头，可带点号分层。允许花括号内外留空格。 */

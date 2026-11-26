@@ -31,7 +31,7 @@ function makeClock() {
   };
 }
 
-function harness(overrides = {}, { injectOk = true } = {}) {
+function harness(overrides = {}, { injectOk = true, openTurn } = {}) {
   const clock = makeClock();
   const events = [];
   const opens = [];
@@ -48,6 +48,10 @@ function harness(overrides = {}, { injectOk = true } = {}) {
     policy: () => policy,
     ledger: (e) => events.push(e),
     openTurn: (key, plan) => {
+      if (openTurn) {
+        const decided = openTurn(key, plan);
+        if (decided) return decided;
+      }
       opens.push({ key, ...plan });
       return { ok: true };
     },
@@ -159,23 +163,24 @@ test('观察窗内回合已结束：direct 立刻开新回合，不把消息留�
   clock.advance(10);
 });
 
-test('观察窗内回合已结束：ambient 按合批窗口排下一次，不吞到退场之后', () => {
-  const { scheduler, clock, opens } = harness({}, { injectOk: false });
+test('段内回合已结束：ambient 也立刻续一段，不吃合批窗口', () => {
+  const { scheduler, clock, opens, events } = harness({}, { injectOk: false });
   const key = 'qq:group:9';
   scheduler.inbound(key, { tier: 'direct', reason: 'private' });
   scheduler.spoke(key);
 
-  scheduler.inbound(key, { tier: 'ambient', reason: 'backlog', at: clock.now() });
-  assert.equal(scheduler.stateOf(key).state, 'delaying');
-  clock.advance(3999);
-  assert.equal(opens.length, 1);
-  clock.advance(2);
+  scheduler.inbound(key, { tier: 'ambient', reason: 'backlog' });
+  assert.equal(scheduler.stateOf(key).state, 'busy', '段内新消息立刻开增量回合');
   assert.equal(opens.length, 2);
-  assert.equal(opens[1].reason, 'backlog');
+  assert.equal(opens[1].reason, 'continuity');
+  assert.equal(opens[1].continuity, true, '增量回合要标记成续段，好换小提示词');
+  assert.equal(scheduler.stateOf(key).runExchanges, 2);
+  assert.ok(events.some((e) => e.kind === 'continuity_open' && e.exchanges === 2));
+  clock.advance(10);
 });
 
-test('观察窗顺延有上限：延到 observeMs 封顶，不会无限续期', () => {
-  const { scheduler, clock, events } = harness({ presence: { waitMs: 30000, observeMs: 45000 } });
+test('静默从最近一次活动算：最后一个人说话后 observeMs 才结账', () => {
+  const { scheduler, clock, events } = harness();
   const key = 'qq:group:10';
   scheduler.inbound(key, { tier: 'direct', reason: 'private' });
   scheduler.spoke(key);
@@ -184,9 +189,123 @@ test('观察窗顺延有上限：延到 observeMs 封顶，不会无限续期', 
   scheduler.inbound(key, { tier: 'ambient', reason: 'backlog' });
   assert.ok(events.some((e) => e.kind === 'inject' && e.ok));
 
-  // 期望延到 45000 封顶，而不是 20000+30000=50000。
+  // 静默从最近一次活动（20000）算，45000 之后才结账。
   clock.advance(25001);
+  assert.equal(scheduler.stateOf(key).state, 'observing', '刚说过话，不该提前退场');
+
+  clock.advance(20000);
   assert.equal(scheduler.stateOf(key).state, 'suspended');
+  assert.ok(events.some((e) => e.kind === 'run_end' && e.endReason === 'silent'));
+  assert.ok(events.some((e) => e.kind === 'hold_end' && e.because === 'silent'));
+});
+
+test('段硬顶：到 runMs 就结账，哪怕群里还在说话', () => {
+  const { scheduler, clock, events } = harness({
+    presence: { runMs: { min: 10000, max: 10000 }, checkMs: { min: 10000, max: 10000 }, maxExchanges: 12, waitMs: 0, observeMs: 45000 }
+  });
+  const key = 'qq:group:11';
+  scheduler.inbound(key, { tier: 'direct', reason: 'private' });
+  scheduler.spoke(key);
+  assert.equal(scheduler.stateOf(key).runCapAt, 10000);
+
+  clock.advance(10001);
+  assert.equal(scheduler.stateOf(key).state, 'suspended');
+  assert.ok(events.some((e) => e.kind === 'run_end' && e.endReason === 'runMs'));
+});
+
+test('段内交接次数到顶：再开口就结账', () => {
+  const { scheduler, events } = harness({
+    presence: { runMs: { min: 0, max: 0 }, checkMs: { min: 0, max: 0 }, maxExchanges: 2, waitMs: 0, observeMs: 45000 }
+  });
+  const key = 'qq:group:12';
+  scheduler.inbound(key, { tier: 'direct', reason: 'private' });
+  scheduler.spoke(key);
+  scheduler.spoke(key);
+  assert.equal(scheduler.stateOf(key).state, 'observing');
+  scheduler.spoke(key);
+  assert.equal(scheduler.stateOf(key).state, 'suspended');
+  assert.ok(events.some((e) => e.kind === 'run_end' && e.endReason === 'maxExchanges'));
+});
+
+test('段内 direct 消息只注入，不另开回合，静默截止顺延', () => {
+  const { scheduler, clock, injections, opens } = harness();
+  const key = 'qq:group:13';
+  scheduler.inbound(key, { tier: 'direct', reason: 'private' });
+  scheduler.spoke(key);
+  clock.advance(5000);
+
+  scheduler.inbound(key, { tier: 'direct', reason: 'atMention' });
+  assert.equal(injections.length, 1);
+  assert.equal(opens.length, 1, '回合还开着就只塞消息');
+  assert.equal(scheduler.stateOf(key).state, 'observing');
+  assert.equal(scheduler.stateOf(key).observeUntil, 50000);
+});
+
+test('checkMs 静默回看：没有待办就不开回合', () => {
+  const { scheduler, clock, opens, events } = harness({
+    presence: { runMs: { min: 0, max: 0 }, checkMs: { min: 10000, max: 10000 }, maxExchanges: 12, waitMs: 0, observeMs: 45000 }
+  });
+  const key = 'qq:group:14';
+  scheduler.inbound(key, { tier: 'direct', reason: 'private' });
+  scheduler.spoke(key);
+
+  clock.advance(10001);
+  assert.equal(opens.length, 1, '没人说话就别开回合花 token');
+  assert.ok(events.some((e) => e.kind === 'run_check' && e.open === false && e.pending === 0));
+  assert.equal(scheduler.stateOf(key).state, 'observing');
+});
+
+test('checkMs 静默回看：真有待办才开增量回合', () => {
+  const clock = makeClock();
+  const events = [];
+  const opens = [];
+  let busy = true;
+  const presence = { runMs: { min: 0, max: 0 }, checkMs: { min: 10000, max: 10000 }, maxExchanges: 12, waitMs: 0, observeMs: 45000 };
+  const scheduler = createScheduler({
+    now: clock.now,
+    rng: () => 0,
+    policy: () => ({ batching: { direct: { quietMs: 0, maxWaitMs: 0 }, ambient: { quietMs: 4000, maxWaitMs: 8000 } }, presence }),
+    ledger: (e) => events.push(e),
+    openTurn: (key, plan) => {
+      if (plan.continuity && busy) return { ok: false, busy: true };
+      opens.push({ key, ...plan });
+      return { ok: true };
+    },
+    inject: () => false,
+    takeBudget: () => ({ ok: true }),
+    setTimeout: clock.setTimeout,
+    clearTimeout: clock.clearTimeout
+  });
+  const key = 'qq:group:15';
+  scheduler.inbound(key, { tier: 'direct', reason: 'private' });
+  scheduler.spoke(key);
+
+  scheduler.inbound(key, { tier: 'ambient', reason: 'backlog' });
+  assert.equal(scheduler.stateOf(key).state, 'observing', '回合占着，先记账');
+  assert.equal(scheduler.stateOf(key).runPending, 1);
+
+  busy = false;
+  clock.advance(10001);
+  assert.equal(opens.length, 2, '回看到待办才开');
+  assert.equal(opens[1].continuity, true);
+  assert.ok(events.some((e) => e.kind === 'run_check' && e.open === true && e.pending === 1));
+});
+
+test('快照带段字段：段号、起点、硬顶、交接次数、上一句', () => {
+  const { scheduler, clock } = harness();
+  const key = 'qq:group:16';
+  scheduler.inbound(key, { tier: 'direct', reason: 'private' });
+  scheduler.spoke(key, { line: '我先看着，有事喊我' });
+
+  const snap = scheduler.stateOf(key);
+  assert.equal(snap.state, 'observing');
+  assert.ok(snap.runId > 0);
+  assert.equal(snap.runStartAt, 0);
+  assert.equal(snap.runCapAt, 900000);
+  assert.equal(snap.runExchanges, 1);
+  assert.equal(snap.runCheckAt, 10000);
+  assert.equal(snap.lastLine, '我先看着，有事喊我');
+  clock.advance(10);
 });
 
 test('held 里的 direct 立刻开新回合，ambient 只记待办', () => {

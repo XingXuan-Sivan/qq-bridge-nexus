@@ -58,7 +58,7 @@ export function createTurnLog({
     return row;
   }
 
-  function settle(record, { terminal, via, endedAt }) {
+  function settle(record, { terminal, via, endedAt, runExchanges, runEndReason }) {
     const row = {
       turnId: record.turnId,
       key: record.key,
@@ -72,6 +72,11 @@ export function createTurnLog({
       steps: record.steps,
       toolCalls: record.toolCalls,
       promptChars: record.promptChars,
+      // 这一段连续在场：段号、这是第几次交接、这一轮是不是续段、段为什么结束。
+      runId: record.runId || 0,
+      runExchanges: Number.isFinite(Number(runExchanges)) ? Number(runExchanges) : (record.runExchanges || 0),
+      continuity: record.continuity === true,
+      runEndReason: typeof runEndReason === 'string' ? runEndReason : '',
     };
     return append(row);
   }
@@ -88,7 +93,7 @@ export function createTurnLog({
    * 开一个回合。同一会话已有未收尾的回合时先按 `unknown` 结掉 —— 那是上一轮的
    * turn-end 丢了（重连快照没带上），不结掉就会把两轮的步数算在一起。
    */
-  function start({ key, sessionId, reason, tier, promptChars }) {
+  function start({ key, sessionId, reason, tier, promptChars, runId, runExchanges, continuity }) {
     if (!sessionId || !key) return null;
     const at = now();
     sweep(at);
@@ -108,6 +113,9 @@ export function createTurnLog({
       steps: 0,
       toolCalls: 0,
       promptChars: Number(promptChars) || 0,
+      runId: Math.max(0, Math.trunc(Number(runId) || 0)),
+      runExchanges: Math.max(0, Math.trunc(Number(runExchanges) || 0)),
+      continuity: continuity === true,
     };
     open.set(sessionId, record);
     return record.turnId;
@@ -123,11 +131,11 @@ export function createTurnLog({
     if (record) record.toolCalls += 1;
   }
 
-  function finish(sessionId, { terminal = 'unknown', via = 'turn/end' } = {}) {
+  function finish(sessionId, { terminal = 'unknown', via = 'turn/end', runExchanges, runEndReason } = {}) {
     const record = open.get(sessionId);
     if (!record) return null;
     open.delete(sessionId);
-    return settle(record, { terminal, via, endedAt: now() });
+    return settle(record, { terminal, via, endedAt: now(), runExchanges, runEndReason });
   }
 
   function turnIdOf(sessionId) {

@@ -191,7 +191,7 @@ stats(): {chains: number, queued: number, failed: number}
 
 ### 4.5 提示词模板与变量
 
-- 文件：`src/runtime/prompt-texts/turn.md`、`actions.md`、`outbox.md`；只有这三个文件允许中文 `【`。
+- 文件：`src/runtime/prompt-texts/turn.md`、`actions.md`、`outbox.md`、`continuity.md`；只有这四个文件允许中文 `【`。
 - `registry.mjs` 导出 `ACTIONS`（动作清单）与 `VARS`（变量全表）。渲染规则：
   1. `{{act.<key>}}` → 该动作的紧凑签名（如 `say(messages[])`）；
   2. 平台不具备该能力位 → **整段不渲染**；

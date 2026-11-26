@@ -1,5 +1,7 @@
 # 在场连续性（presence continuity）
 
+> **状态：已落地（2026-11-27，P3 批次）。** 调度器段状态、段内立即投递、`checkMs` 静默回看、`runMs`/`maxExchanges` 结账、增量提示词（`continuity.md`）与 `presence.jsonl` 段字段都已进代码；观测口径见 §5、§7。
+>
 > 设计稿。基准是 social-v2 的**实际时序**：什么时候被叫起来、什么时候算"还在听"、什么时候算"看过了"、什么时候退场。
 > 机制可以换（v2 靠回合内阻塞等待，nexus 不阻塞），但这四段的观感要一样；同一套调度换一组配置，要能变回 social-v1 的形态。
 
@@ -86,11 +88,13 @@ v1 的"冷场试探"就是 `spin`；v1 的"主动开口"是 `trigger.events.idle
 
 ## 5. 状态机与实现要点
 
-- `scheduler` 增加段字段：`runStartAt`、`runExchanges`、`checkAt`；`finished(replied)` 不再直接结账，而是留在 `observing`（段开着）。
-- 段内新消息：`inbound()` 在 `observing` 状态下**立即**投递（不再走合批窗口），并把 `runExchanges += 1`；超过 `maxExchanges` 或 `runMs` 到点结账。
-- `checkMs` 到点：发一次"回看"增量（与普通增量同一条通道，只是文案不同），不发完整快照。
-- 结账：`silent`，并写入 `turn-log` 的 `runExchanges`，便于事后看"一段聊了几句"。
-- 提示词：段首用完整 `turn.md`；段内增量只用一小段（"接着上面这段，有新消息"），不再重复规则。
+- `scheduler` 增加段字段：`runId/runStartAt/runCapAt/runExchanges/runCheckAt/runCheckMs/runPending/runEndReason/lastLine`（`runId=0` 表示不在段里）；`finished(replied)` 不再直接结账，而是留在 `observing`（段开着）。
+- 段内新消息：`inbound()` 在 `observing` 状态下**立即**投递（不走合批窗口）；能注入就注入（`runPending += 1`），注入不进去（没有在途回合）就立刻开一个 `reason='continuity'` 的回合，**不吃合批窗口、不扣唤醒预算**。
+- `checkMs` 到点：**静默回看**——先顺延下一次回看点，`runPending > 0` 才开增量回合；没有待办就只记一条 `run_check{open:false}` 继续等。不为了"看一眼"花一次唤醒。
+- 段内交接上限与寿命：`runExchanges > maxExchanges` 或 `runCapAt` 到点即结账（`maxExchanges`/`runMs`）；`observeMs` 到点结账 `silent`。
+- 结账：写 `turn-log` 的 `runId/runExchanges/continuity/runEndReason`，台账记 `run_start` / `run_end` 一对。
+- 提示词：段首用完整 `turn.md` + 快照；段内增量用 `continuity.md`（上一句 + 这段时间的新消息 + 第几次交接），不再重复规则、角色、机制。
+- 可观测：`presence.jsonl` 每行带段字段；`replay-scheduling.mjs --runs` 统计段数、交接次数、时长与结束原因。
 
 ## 6. 成本模型
 
@@ -119,13 +123,18 @@ v1 的"冷场试探"就是 `spin`；v1 的"主动开口"是 `trigger.events.idle
 | 每段交互次数 | p50 1、p90 3 |
 | 每回合新输入 | ≤ 现状 110%（A4 不变） |
 
-`presence.jsonl` 记段：`{at,key,state,runStartAt,runExchanges,runEndedAt,endReason}`。
+`presence.jsonl` 记段：`{at,key,state,reason,tier,dueAt,observeUntil,holdUntil,deferred,runId,runStartAt,runCapAt,runExchanges,runPending,runEndReason}`；调度台账记 `run_start` / `run_end`（含 `endReason`、`runMs`、`exchanges`）。
+
+```bash
+node scripts/replay-scheduling.mjs --runs        # 段数、交接次数、时长、结束原因
+node scripts/replay-scheduling.mjs --runs --json
+```
 
 ## 8. 分阶段
 
-- **P1**：段状态 + 段内立即投递 + `observeMs` 结账（先群聊，私聊不变）。
-- **P2**：`checkMs` 回看 + `maxExchanges` + 增量提示词。
-- **P3**：`social-v1` 预设按上表校准（轮询节奏与跳过概率），跑一周对照。
+- **P1**：段状态 + 段内立即投递 + `observeMs` 结账（先群聊，私聊不变）。→ 已随 P3 落地。
+- **P2**：`checkMs` 回看 + `maxExchanges` + 增量提示词。→ 已随 P3 落地（回看为静默；增量见 `continuity.md`）。
+- **P3**：`social-v1` 预设按上表校准（轮询节奏与跳过概率），跑一周对照。→ 未做，见 `docs/SCHEDULING_TASKS.md` 的 P5。
 
 ## 9. 风险
 
@@ -138,9 +147,9 @@ v1 的"冷场试探"就是 `spin`；v1 的"主动开口"是 `trigger.events.idle
 
 ## 10. 待决
 
-1. `checkMs` 的"回看"是否要在段内可见（发一条"我看看"还是静默回看）？建议静默。
+1. ~~`checkMs` 的"回看"是否要在段内可见（发一条"我看看"还是静默回看）？~~ 已定（2026-11-27）：静默回看，只有真有待处理消息才开增量回合。
 2. `social-v1` 的 `delivery.mode: forward` 是否要在 QQ 上真的启用（会用回文本直发）？
-3. 段内增量的摘要由谁生成（调度器拼最近两句，还是模型自己带）？
+3. ~~段内增量的摘要由谁生成（调度器拼最近两句，还是模型自己带）？~~ 已定：调度器拼「上一句 + 这段时间的新消息」，走 `continuity.md`。
 
 ## 11. 不在本文范围
 

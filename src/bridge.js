@@ -4830,7 +4830,12 @@ let mediaSweepTimer = null;
     const via = turn.via === 'turn/end' ? 'turn/end'
       : turn.via === 'superseded' ? 'superseded'
         : turn.via === 'explicit' ? 'explicit' : 'lease';
-    turnLog.finish(sessionId, { terminal: turn.terminal, via });
+    turnLog.finish(sessionId, {
+      terminal: turn.terminal,
+      via,
+      // 段里交接了几次要在收尾这一刻记下：下一行 `wakeScheduler.finished` 可能就把段结掉了。
+      runExchanges: wakeScheduler.stateOf(key).runExchanges,
+    });
     if (Number.isSafeInteger(turn.readThroughSeq) && turn.readThroughSeq > 0) {
       try {
         inboxLog.advanceTo(key, turn.readThroughSeq);
@@ -9845,7 +9850,9 @@ let mediaSweepTimer = null;
               saveSocialV2State();
               log(`[outbox] ${key} 句柄 ${handle} 投递完成：文本 ${planned.items.length} 条、媒体 ${media ? 1 : 0} 个、动作 ${reactions.length} 个`);
               appendActivity(`${key} [outbox] 句柄 ${handle} 投递完成`);
-              if (planned.items.length || media) wakeScheduler.spoke(key);
+              if (planned.items.length || media) {
+                wakeScheduler.spoke(key, { line: planned.items[0]?.text ?? (media ? '[媒体]' : '') });
+              }
             },
           });
           sendJson({ ok: true, key, handle, queued: true, messages: planned.items.map((item) => item.text), mediaPending: Boolean(media), ...(quotedInfo ? { quoted: quotedInfo } : {}) });
@@ -11831,7 +11838,7 @@ let mediaSweepTimer = null;
             saveSocialV2State();
             log(`[send] ${url.pathname} ${key}: 成功 ${sentMessages.length}/1 条`);
             appendActivity(`${key} [send] 成功 ${sentMessages.length}/1 条：${message.slice(0, 80)}`);
-            if (sentMessages.length > 0) wakeScheduler.spoke(key);
+            if (sentMessages.length > 0) wakeScheduler.spoke(key, { line: message });
             sendJson({ ok: true, key, sent: sentMessages.length, failed: sentMessages.length ? 0 : 1, quoted: quotedInfo });
           } catch (error) {
             if (error?.sent?.length) {
@@ -13359,6 +13366,8 @@ let mediaSweepTimer = null;
     takeBudget: (key, tier, info) => takeWakeBudgetV2(key, tier, info),
     openTurn: (key, plan) => openTurnForWakeV2(key, plan),
     inject: (key, msg) => {
+      // 只有真有一轮在跑才算注入成功：调度器据此决定「塞进去」还是「立刻续一段」。
+      if (!turns.get(key)) return false;
       const st = getSocialV2State(key);
       void injectMidTurnV2(key, msg.reason, st).catch((error) => {
         log(`[wake] 回合内注入异常 ${key}: ${error?.message ?? error}`);
@@ -13385,6 +13394,13 @@ let mediaSweepTimer = null;
           observeUntil: snap.observeUntil ?? 0,
           holdUntil: snap.holdUntil ?? 0,
           deferred: Boolean(snap.deferred),
+          // 段：一段连续在场从哪开始、几点结束、交接了几次、为什么结束。
+          runId: snap.runId ?? 0,
+          runStartAt: snap.runStartAt ?? 0,
+          runCapAt: snap.runCapAt ?? 0,
+          runExchanges: snap.runExchanges ?? 0,
+          runPending: snap.runPending ?? 0,
+          runEndReason: snap.runEndReason ?? '',
         })}\n`);
       } catch {}
     }
@@ -13458,7 +13474,11 @@ let mediaSweepTimer = null;
       refundWakeBudgetV2(key);
       return { ok: false, busy: true };
     }
-    void deliverWakeV2(key, reason).catch((error) => {
+    // 段内续话：不重新领预算，投递时换成「上一句 + 新消息」的小提示词。
+    const continuity = plan.continuity === true
+      ? { lastLine: wakeScheduler.stateOf(key).lastLine ?? '', exchanges: wakeScheduler.stateOf(key).runExchanges ?? 0 }
+      : null;
+    void deliverWakeV2(key, reason, continuity ? { continuity } : {}).catch((error) => {
       log(`[wake] 唤醒投递失败 ${key}: ${error?.message ?? error}`);
     });
     return { ok: true };
@@ -14578,24 +14598,36 @@ let mediaSweepTimer = null;
         style: stylePromptDecide(key, sessionId, { forceFull: bootstrap }),
       };
       wakeCtx = wakePromptCtx(key, opts.wakeReason, blockPlan);
-      wakeRender = corePromptBlocks.renderProfileSync('wake', wakeCtx);
-      promptText = wakeRender.text;
+      if (opts.continuity) {
+        // 段内增量：不给完整快照，也不重复规则——只带「上一句 + 这段时间的新消息」。
+        const cont = continuityPromptV2(key, opts.continuity);
+        promptText = cont.text;
+        wakeSnapshot = cont.snapshot;
+      } else {
+        wakeRender = corePromptBlocks.renderProfileSync('wake', wakeCtx);
+        promptText = wakeRender.text;
+      }
       // 管理员托付在这次最终构建里已经写进提示词，取走，避免下次唤醒重复交代。
       ownerRelayStore.take(key);
       scheduledNotes.take(key);
-      wakeSnapshot = buildWakeSnapshotV2(key, { tier: opts.wakeReason ? tierOf(opts.wakeReason) : 'direct' });
-      if (wakeSnapshot) {
-        // 快照也是注入块（core-snapshot）：正文在块里，拼接仍走注册表。
-        const snapshotBlock = corePromptBlocks.renderBlockSync('core-snapshot', { snapshot: wakeSnapshot, promptVars: wakeCtx?.promptVars });
-        if (snapshotBlock.text) {
-          promptText += `\n\n${snapshotBlock.text}`;
-          snapshotChars = snapshotBlock.text.length;
+      if (!opts.continuity) {
+        wakeSnapshot = buildWakeSnapshotV2(key, { tier: opts.wakeReason ? tierOf(opts.wakeReason) : 'direct' });
+        if (wakeSnapshot) {
+          // 快照也是注入块（core-snapshot）：正文在块里，拼接仍走注册表。
+          const snapshotBlock = corePromptBlocks.renderBlockSync('core-snapshot', { snapshot: wakeSnapshot, promptVars: wakeCtx?.promptVars });
+          if (snapshotBlock.text) {
+            promptText += `\n\n${snapshotBlock.text}`;
+            snapshotChars = snapshotBlock.text.length;
+          }
         }
       }
       // 调度交代：溢出条数与「本轮合并了几次机会」。
       // 不参与注入块注册表：它只描述调度本身的账，不属于人格/规则/记忆任何一块。
-      const schedulingNotice = schedulingNoticeV2(wakeState, wakeCtx?.promptVars);
-      if (schedulingNotice) promptText += `\n\n${schedulingNotice.trimEnd()}`;
+      // 段内增量不写这段：它说的是「这次快照折叠了什么、合并了几枪」，而增量既没有快照、也不合并。
+      if (!opts.continuity) {
+        const schedulingNotice = schedulingNoticeV2(wakeState, wakeCtx?.promptVars);
+        if (schedulingNotice) promptText += `\n\n${schedulingNotice.trimEnd()}`;
+      }
     }
     let modelText = withSlangContext(promptText, { slang: blockPlan?.slang });
     if (plugins) {
@@ -14676,6 +14708,9 @@ let mediaSweepTimer = null;
       reason: opts.wakeReason ?? '',
       tier: opts.wakeReason ? tierOf(opts.wakeReason) : '',
       promptChars: modelText.length,
+      runId: wakeScheduler.stateOf(key).runId,
+      runExchanges: wakeScheduler.stateOf(key).runExchanges,
+      continuity: opts.continuity === true,
     });
     // 回合开账（契约层）：被受理的投递才开回合；同会话若还有上一轮没结账，
     // createTurns 会先把它按「去向不明」结掉，不会两个回合同时改同一份状态。
@@ -15534,6 +15569,51 @@ let mediaSweepTimer = null;
     return { ...compact, text: clip(compact.text), body };
   }
 
+  /**
+   * 段内增量提示词：只带「上一句 + 这段时间的新消息」。
+   *
+   * 段首那一次已经给过规则、角色、机制与完整快照；同一段里再给一遍只是把同一笔
+   * token 花第二遍。这里只回答模型此刻真正需要的两件事：我上一句说到哪了、
+   * 刚刚又来了什么。动作名仍按平台能力现算，避免写死工具名。
+   */
+  function continuityPromptV2(key, { lastLine = '', exchanges = 0 } = {}) {
+    const st = getSocialV2State(key);
+    const settings = wakeInjectSettings();
+    const limit = Math.max(1, Math.trunc(Number(settings.wakeMessageLimit) || 20));
+    const unread = Array.isArray(st.unread) ? st.unread : [];
+    const window = unread.slice(-limit);
+    const messages = window.map((msg) => compactModelMessage(msg));
+    const readThroughSeq = readThroughSeqV2(st, messages);
+    // 文案在 continuity.md 里，动作名按平台能力现算（与唤醒提示同一套变量）。
+    const text = promptTexts.render('continuity', {
+      ...promptVarsV2(key, { reason: 'continuity' }),
+      'wake.last_line': String(lastLine ?? ''),
+      'wake.has_messages': messages.length > 0 ? '1' : '',
+      'wake.no_messages': messages.length > 0 ? '' : '1',
+      'wake.messages': JSON.stringify({
+        messages,
+        unreadCount: unread.length,
+        readThroughSeq,
+        ...(window.length < unread.length ? { note: `只列最近 ${window.length} 条` } : {}),
+      }),
+      'wake.unread_count': String(unread.length),
+      'wake.exchanges': String(exchanges),
+      'wake.many_exchanges': exchanges > 1 ? '1' : '',
+    });
+    return {
+      text,
+      snapshot: {
+        messages,
+        recent: [],
+        unreadCount: unread.length,
+        includedUnreadCount: messages.length,
+        readThroughSeq,
+        partial: window.length < unread.length,
+        brief: false,
+      },
+    };
+  }
+
   function buildWakeSnapshotV2(key, { tier = 'direct' } = {}) {
     const context = cfg.socialV2?.context ?? {};
     if (context.inlineWakeMessages === false || !v2ToolEnabled('inboxSnapshot')) return null;
@@ -16011,7 +16091,9 @@ let mediaSweepTimer = null;
     const now = Date.now();
     const policy = schedulingPolicyV2();
     const tier = tierOf(reason);
-    const bucketTier = bucketTierOf(reason, tier);
+    const continuity = promptOpts.continuity ?? null;
+    // 段内续话不另扣一次预算：开这一段的那个唤醒已经扣过了。
+    const bucketTier = continuity ? null : bucketTierOf(reason, tier);
     // 热度只影响 ambient 的节拍与额度：热时补桶快、冷时慢；direct 档不受影响。
     const heat = bucketTier === 'direct' ? null : heatOf(st, { policy, now });
     const pacingPolicy = heat ? effectivePolicy(policy, heat.tier) : policy;

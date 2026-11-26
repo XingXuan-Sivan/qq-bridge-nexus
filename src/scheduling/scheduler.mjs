@@ -3,6 +3,13 @@
 // 一个会话任一时刻只处于一个状态，只有一个到期时间；所有「等一会儿再看」都只是
 // 状态里的一个时间戳，不再各自挂一只定时器。执行动作（开回合、注入、投递）由
 // 调用方通过 hooks 提供，这里只决定「什么时候该发生什么」。
+//
+// 「段」（run）是发言之后的那一段连续在场：段里的第一条消息开一枪，之后同一段里的
+// 新消息立刻接、不再走合批窗口，也不再各拿一份完整快照。段有三道闸：
+//   · `presence.observeMs`：段内静默多久算结束（v2 = 5 分钟）；
+//   · `presence.runMs`：段的最长寿命（到点无论有没有人都结账）；
+//   · `presence.maxExchanges`：一段最多交接几次（防模型在段里空转）。
+// 段的寿命与「回合」不同：一段可以跨多个回合，每个回合仍然按 turn.maxMs 收尾。
 
 import { steerDecision } from './steer.mjs';
 
@@ -37,6 +44,16 @@ function emptyState(key) {
     steerAt: 0,
     deferred: null,
     pending: 0,
+    // 「段」：发言之后的那一段连续在场。runId=0 表示当前不在段里。
+    runId: 0,
+    runStartAt: 0,
+    runCapAt: 0,
+    runExchanges: 0,
+    runCheckAt: 0,
+    runCheckMs: 0,
+    runPending: 0,
+    runEndReason: '',
+    lastLine: '',
     statePath: []
   };
 }
@@ -67,6 +84,7 @@ export function createScheduler(deps) {
   const clearTimer = deps.clearTimeout ?? clearTimeout;
   let timer = null;
   let timerAt = 0;
+  let runSeq = 0;
 
   function stateOf(key) {
     let st = states.get(key);
@@ -77,9 +95,79 @@ export function createScheduler(deps) {
     return st;
   }
 
+  /** 区间取值（`{min,max}` 或单个数）；0 表示不启用。 */
+  function spanOf(range) {
+    const min = Math.max(0, Math.trunc(Number(range?.min ?? range) || 0));
+    const max = Math.max(min, Math.trunc(Number(range?.max ?? min) || 0));
+    if (max <= 0) return 0;
+    return min + Math.floor(rng() * (max - min + 1));
+  }
+
+  function inRun(st) {
+    return st.runId > 0;
+  }
+
+  function maxExchangesOf(policy) {
+    return Math.max(0, Math.trunc(Number(policy.presence?.maxExchanges) || 0));
+  }
+
+  /** 段该结账了吗；返回原因或空串。 */
+  function runOver(st, policy, at) {
+    if (!inRun(st)) return '';
+    if (st.runCapAt && at >= st.runCapAt) return 'runMs';
+    const max = maxExchangesOf(policy);
+    if (max > 0 && st.runExchanges >= max) return 'maxExchanges';
+    return '';
+  }
+
+  function startRun(st, policy, at) {
+    const pres = policy.presence ?? {};
+    const capMs = spanOf(pres.runMs);
+    st.runId = ++runSeq;
+    st.runStartAt = at;
+    st.runCapAt = capMs ? at + capMs : 0;
+    st.runExchanges = 1;
+    st.runCheckMs = spanOf(pres.checkMs);
+    st.runCheckAt = st.runCheckMs ? at + st.runCheckMs : 0;
+    st.runPending = 0;
+    st.runEndReason = '';
+    note(st.key, { kind: 'run_start', runId: st.runId, capAt: st.runCapAt, checkMs: st.runCheckMs, statePath: st.statePath });
+  }
+
+  function endRun(st, endReason, at = now()) {
+    if (!inRun(st)) return;
+    note(st.key, {
+      kind: 'run_end',
+      runId: st.runId,
+      endReason,
+      runMs: Math.max(0, at - st.runStartAt),
+      exchanges: st.runExchanges,
+      statePath: st.statePath
+    });
+    st.runEndReason = endReason;
+    st.runId = 0;
+    st.runStartAt = 0;
+    st.runCapAt = 0;
+    st.runExchanges = 0;
+    st.runCheckAt = 0;
+    st.runCheckMs = 0;
+    st.runPending = 0;
+  }
+
+  /** 段内静默截止：observeMs 从最近一次活动算，且不超过段硬顶。 */
+  function observeUntilFrom(st, policy, at) {
+    const observeMs = Math.max(0, Math.trunc(Number(policy.presence?.observeMs) || 0));
+    let until = observeMs ? at + observeMs : 0;
+    if (st.runCapAt && (!until || until > st.runCapAt)) until = st.runCapAt;
+    return until;
+  }
+
   function dueAtOf(st) {
     if (st.state === 'delaying') return st.windowUntil || st.dueAt;
-    if (st.state === 'observing') return st.observeUntil;
+    if (st.state === 'observing') {
+      const candidates = [st.observeUntil, st.runCheckAt, st.runCapAt].filter((v) => v > 0);
+      return candidates.length ? Math.min(...candidates) : 0;
+    }
     if (st.state === 'held') return st.holdUntil;
     if (st.state === 'suspended' && st.sleepUntil) return Math.min(st.sleepUntil, now() + SLEEP_CHUNK_MS);
     if (st.state === 'opening') return st.dueAt;
@@ -232,35 +320,33 @@ export function createScheduler(deps) {
         return st.state;
       }
       case 'observing': {
-        // 观察窗只为「回合还开着」服务：新消息塞进当前回合，窗口按 waitMs 顺延、封顶 observeMs；
-        // 注入失败说明回合已结束，按普通入站重新排一枪。
-        const pres = policy.presence ?? {};
-        const waitMs = Math.max(0, Number(pres.waitMs) || 0);
-        const hardCapMs = Math.max(0, Number(pres.observeMs) || 0);
-        const capFrom = Number.isFinite(Number(st.observeStart)) ? Number(st.observeStart) : now();
-        const next = hardCapMs
-          ? Math.min(now() + waitMs, capFrom + hardCapMs)
-          : now() + waitMs;
-        st.observeUntil = Math.max(st.observeUntil, next);
-        const ok = inject(key, { reason: event.reason, tier, observe: true });
-        if (ok) {
-          note(key, { kind: 'inject', reason: event.reason, ok, until: st.observeUntil, statePath: st.statePath });
-          arm(st);
+        // 段里来新消息：不吃合批窗口，立刻投给在途回合；回合已经收尾就立刻开一段增量。
+        const why = runOver(st, policy, now());
+        if (why) {
+          endRun(st, why);
+          enter(st, 'idle', { observeUntil: 0, holdUntil: 0 });
+          return inbound(key, event);
+        }
+        st.observeUntil = observeUntilFrom(st, policy, now());
+        st.priority = Math.max(st.priority, priority);
+        st.deferred = null;
+        if (inRun(st)) {
+          const ok = inject(key, { reason: event.reason, tier, continuity: true, pending: st.runPending + 1 });
+          if (ok) {
+            note(key, { kind: 'inject', reason: event.reason, ok, continuity: true, until: st.observeUntil, statePath: st.statePath });
+            arm(st);
+            return st.state;
+          }
+          st.runPending += 1;
+          st.reason = 'continuity';
+          st.tier = tier === DIRECT_TIER ? DIRECT_TIER : AMBIENT_TIER;
+          enter(st, 'opening', { windowUntil: 0 });
+          fireOpening(st, { continuity: true });
           return st.state;
         }
-        const delay = windowDelay(policy, tier, event);
-        st.reason = event.reason ?? st.reason;
-        st.tier = tier;
-        st.priority = priority;
-        st.deferred = null;
-        if (delay <= 0) {
-          enter(st, 'opening', { windowUntil: now() });
-          fireOpening(st);
-        } else {
-          enter(st, 'delaying', { windowUntil: now() + delay });
-          note(key, { kind: 'plan', reason: st.reason, tier, dueAt: st.windowUntil, afterObserve: true, statePath: st.statePath });
-        }
-        return st.state;
+        // 没有段（理论上不该在这里）：退回普通入站。
+        enter(st, 'idle', { observeUntil: 0, holdUntil: 0 });
+        return inbound(key, event);
       }
       case 'held': {
         if (tier === DIRECT_TIER) {
@@ -280,9 +366,11 @@ export function createScheduler(deps) {
     }
   }
 
-  function fireOpening(st) {
+  function fireOpening(st, { continuity = false } = {}) {
     const key = st.key;
-    const budget = takeBudget(key, st.tier, { reason: pendingReason(st) });
+    const reason = continuity ? 'continuity' : st.reason;
+    // 段内增量不重新领预算：一次唤醒换来的一段连续在场，不该一格一格扣。
+    const budget = continuity ? { ok: true } : takeBudget(key, st.tier, { reason: pendingReason(st) });
     if (!budget?.ok) {
       st.pending = 0;
       if (budget?.retryAt) {
@@ -295,23 +383,44 @@ export function createScheduler(deps) {
       note(key, { kind: 'deny', reason: st.reason, tier: st.tier, code: budget?.bucket ?? 'budget', statePath: st.statePath });
       return;
     }
-    const opened = openTurn(key, { reason: st.reason, tier: st.tier });
+    const opened = openTurn(key, { reason, tier: st.tier, continuity });
     if (opened?.ok) {
       st.steerCount = 0;
       st.steerAt = 0;
       st.pending = 0;
+      if (continuity && inRun(st)) {
+        st.runPending = 0;
+        st.runExchanges += 1;
+        st.runCheckAt = st.runCheckMs ? now() + st.runCheckMs : 0;
+        if (st.runCapAt && st.runCheckAt > st.runCapAt) st.runCheckAt = st.runCapAt;
+        note(key, { kind: 'continuity_open', runId: st.runId, exchanges: st.runExchanges, statePath: st.statePath });
+      }
       enter(st, 'busy', { observeUntil: 0, holdUntil: 0 });
-      note(key, { kind: 'open', reason: st.reason, tier: st.tier });
-      note(key, { kind: 'turn_start', reason: st.reason, tier: st.tier, statePath: st.statePath });
+      note(key, { kind: 'open', reason, continuity, tier: st.tier });
+      note(key, { kind: 'turn_start', reason, tier: st.tier, statePath: st.statePath });
       return;
     }
     if (opened?.busy) {
+      if (continuity) {
+        // 回合还在跑：这条留给回合内的注入，回段里等着。
+        st.runPending = Math.max(1, st.runPending);
+        enter(st, 'observing', { holdUntil: 0 });
+        note(key, { kind: 'queue', because: 'busy', reason, continuity: true, statePath: st.statePath });
+        return;
+      }
       st.pending += 1;
       // 回合在跑：直接找上门的消息先塞进这一轮，剩下的排队等回合结束。
       note(key, { kind: 'queue', because: 'busy', reason: st.reason });
       const injected = st.tier === DIRECT_TIER && inject(key, { reason: st.reason, tier: st.tier }) === true;
       enter(st, 'busy', {});
       if (!injected) note(key, { kind: 'piggyback', reason: st.reason, statePath: st.statePath });
+      return;
+    }
+    if (continuity) {
+      // 增量开不出来（回合被拒）：留在段里，等下一次回看或下一条消息再试。
+      st.runPending = Math.max(1, st.runPending);
+      enter(st, 'observing', { holdUntil: 0 });
+      note(key, { kind: 'deny', reason, tier: st.tier, code: opened?.denyCode ?? 'denied', continuity: true, statePath: st.statePath });
       return;
     }
     st.pending = 0;
@@ -334,8 +443,34 @@ export function createScheduler(deps) {
       return;
     }
     if (st.state === 'observing') {
-      enter(st, 'suspended', { observeUntil: 0, holdUntil: 0 });
-      note(st.key, { kind: 'hold_end', statePath: st.statePath });
+      if (st.runCapAt && at >= st.runCapAt) {
+        endRun(st, 'runMs', at);
+        enter(st, 'suspended', { observeUntil: 0, holdUntil: 0 });
+        note(st.key, { kind: 'hold_end', because: 'runMs', statePath: st.statePath });
+        return;
+      }
+      if (st.observeUntil && at >= st.observeUntil) {
+        endRun(st, 'silent', at);
+        enter(st, 'suspended', { observeUntil: 0, holdUntil: 0 });
+        note(st.key, { kind: 'hold_end', because: 'silent', statePath: st.statePath });
+        return;
+      }
+      if (st.runCheckAt && at >= st.runCheckAt) {
+        // 静默回看：真有没投出去的东西才开增量回合，否则只记一笔、继续等。
+        st.runCheckAt = st.runCheckMs ? at + st.runCheckMs : 0;
+        if (st.runCapAt && st.runCheckAt > st.runCapAt) st.runCheckAt = st.runCapAt;
+        if (st.runPending > 0) {
+          st.reason = 'continuity';
+          st.tier = AMBIENT_TIER;
+          enter(st, 'opening', { windowUntil: 0 });
+          note(st.key, { kind: 'run_check', pending: st.runPending, open: true, statePath: st.statePath });
+          fireOpening(st, { continuity: true });
+        } else {
+          note(st.key, { kind: 'run_check', pending: 0, open: false, statePath: st.statePath });
+          arm(st);
+        }
+        return;
+      }
       return;
     }
     if (st.state === 'held') {
@@ -355,18 +490,41 @@ export function createScheduler(deps) {
     }
   }
 
-  /** 回合内已经说了话：进入观察。 */
-  function spoke(key, { at = now() } = {}) {
+  /** 回合内已经说了话：记在段上，进入在场。`line` 是这一轮说出口的第一句，留给增量回合当锚。 */
+  function spoke(key, { at = now(), line } = {}) {
     const st = stateOf(key);
     const policy = policyOf(key) ?? {};
-    const observeMs = Math.max(0, Number(policy.presence?.observeMs ?? policy.observeMs) || 0);
-    st.observeStart = at;
-    st.observeUntil = at + observeMs;
-    if (observeMs > 0) {
-      enter(st, 'observing', { observeUntil: at + observeMs, holdUntil: 0 });
-      note(key, { kind: 'speak', until: st.observeUntil, statePath: st.statePath });
+    const why = runOver(st, policy, at);
+    if (why) {
+      // 这一轮已经把段用完了：结账，不再续。下一次开口要从新的入站重新起段。
+      endRun(st, why, at);
+      enter(st, 'suspended', { observeUntil: 0, holdUntil: 0 });
+      note(key, { kind: 'hold_end', because: why, statePath: st.statePath });
       return st.state;
     }
+    if (!inRun(st)) {
+      startRun(st, policy, at);
+    } else {
+      st.runExchanges += 1;
+      st.runCheckAt = st.runCheckMs ? at + st.runCheckMs : 0;
+      if (st.runCapAt && st.runCheckAt > st.runCapAt) st.runCheckAt = st.runCapAt;
+    }
+    if (line) st.lastLine = String(line).replace(/\s+/g, ' ').trim().slice(0, 160);
+    st.observeStart = at;
+    st.observeUntil = observeUntilFrom(st, policy, at);
+    const max = maxExchangesOf(policy);
+    if (max > 0 && st.runExchanges > max) {
+      endRun(st, 'maxExchanges', at);
+      enter(st, 'suspended', { observeUntil: 0, holdUntil: 0 });
+      note(key, { kind: 'hold_end', because: 'maxExchanges', statePath: st.statePath });
+      return st.state;
+    }
+    if (st.observeUntil > at || st.runCheckAt > at || st.runCapAt > at) {
+      enter(st, 'observing', { observeUntil: st.observeUntil, holdUntil: 0 });
+      note(key, { kind: 'speak', runId: st.runId, exchanges: st.runExchanges, until: st.observeUntil, statePath: st.statePath });
+      return st.state;
+    }
+    endRun(st, 'silent', at);
     enter(st, 'suspended', { observeUntil: 0, holdUntil: 0 });
     note(key, { kind: 'hold_end', statePath: st.statePath });
     return st.state;
@@ -381,6 +539,16 @@ export function createScheduler(deps) {
     const reopenIfCarried = () => {
       if (carried <= 0) return false;
       st.pending = 0;
+      if (inRun(st)) {
+        // 段里还有没接上的消息：立刻续一段，不重新领预算、不走合批窗口。
+        st.reason = 'continuity';
+        st.tier = AMBIENT_TIER;
+        st.priority = 0;
+        enter(st, 'opening', { windowUntil: 0, observeUntil: 0, holdUntil: 0 });
+        note(key, { kind: 'plan', reason: st.reason, tier: st.tier, carry: carried, continuity: true, statePath: st.statePath });
+        fireOpening(st, { continuity: true });
+        return true;
+      }
       st.reason = st.reason || 'backlog';
       st.tier = AMBIENT_TIER;
       st.priority = 0;
@@ -399,16 +567,19 @@ export function createScheduler(deps) {
       return st.state;
     }
     if (terminal === 'deferred' && until && !carried) {
+      endRun(st, 'deferred');
       enter(st, 'held', { holdUntil: until, deferred: { until } });
       note(key, { kind: 'hold', until, deferred: true, statePath: st.statePath });
       return st.state;
     }
     // silent / failed / timeout：退场
     if (terminal === 'silent' && policy.presence?.holdOnSilent && !carried) {
+      endRun(st, 'silent');
       enter(st, 'held', { holdUntil: now() + sampleHold(policy) });
       note(key, { kind: 'hold', silent: true, statePath: st.statePath });
       return st.state;
     }
+    endRun(st, `turn:${terminal}`);
     enter(st, 'suspended', { observeUntil: 0, holdUntil: 0 });
     note(key, { kind: 'turn_end', terminal, statePath: st.statePath });
     reopenIfCarried();
@@ -428,6 +599,7 @@ export function createScheduler(deps) {
       return st.state;
     }
     if (at <= now()) return inbound(key, { tier: AMBIENT_TIER, reason: 'timeout' });
+    endRun(st, 'sleep');
     enter(st, 'suspended', { windowUntil: 0, observeUntil: 0, holdUntil: 0, sleepUntil: at });
     note(key, { kind: 'sleep', until: at, statePath: st.statePath });
     return st.state;
@@ -435,6 +607,7 @@ export function createScheduler(deps) {
 
   function suspend(key, { because = 'manual' } = {}) {
     const st = stateOf(key);
+    endRun(st, 'manual');
     enter(st, 'suspended', { windowUntil: 0, observeUntil: 0, holdUntil: 0 });
     note(key, { kind: 'suspend', because, statePath: st.statePath });
     return st.state;
@@ -465,6 +638,15 @@ export function createScheduler(deps) {
       steered: Math.max(0, Math.trunc(Number(st.steerCount) || 0)),
       pending: st.pending,
       steerCount: st.steerCount,
+      runId: st.runId ?? 0,
+      runStartAt: st.runStartAt ?? 0,
+      runCapAt: st.runCapAt ?? 0,
+      runExchanges: st.runExchanges ?? 0,
+      runCheckAt: st.runCheckAt ?? 0,
+      runCheckMs: st.runCheckMs ?? 0,
+      runPending: st.runPending ?? 0,
+      runEndReason: st.runEndReason ?? '',
+      lastLine: st.lastLine ?? '',
       statePath: st.statePath.slice()
     };
   }

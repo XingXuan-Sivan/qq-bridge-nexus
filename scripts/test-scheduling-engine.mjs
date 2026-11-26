@@ -414,3 +414,66 @@ test('睡眠租约：到点按 timeout 叫醒；取消睡眠不动当前状态',
   assert.equal(scheduler.stateOf(k2).state, 'suspended');
   assert.equal(scheduler.stateOf(k2).dueAt, 0, '取消睡眠后不该再留到期时间');
 });
+
+test('abort：段内那一枪被中止后回段里等，不会把会话永远卡在 busy', () => {
+  // inject 失败 → 段内新消息会尝试开一次增量回合，模拟「开了回合但投递又被放弃」。
+  const { scheduler, clock, events, opens } = harness({}, { injectOk: false });
+  const key = 'qq:group:20';
+  scheduler.inbound(key, { tier: 'direct', reason: 'private' });
+  scheduler.finished(key, { terminal: 'replied' });
+  const runId = scheduler.stateOf(key).runId;
+  assert.ok(runId > 0, '发言之后应该在段里');
+  assert.equal(scheduler.stateOf(key).state, 'observing');
+
+  clock.advance(10);
+  scheduler.inbound(key, { tier: 'ambient', reason: 'ambient' });
+  assert.equal(scheduler.stateOf(key).state, 'busy', '注入失败应该已经尝试开增量回合');
+  const opened = opens.length;
+  assert.equal(opens.at(-1).continuity, true);
+
+  // 投递在真正开出回合之前被放弃（节奏拦截、准入拒绝、会话重置都走这条路）。
+  scheduler.abort(key, { reason: 'pace_cooldown', retryAt: 5000 });
+
+  const st = scheduler.stateOf(key);
+  assert.equal(st.state, 'observing', 'abort 之后要收回 busy');
+  assert.equal(st.runId, runId, '段不能因为一枪被中止就丢掉');
+  assert.ok(st.runPending >= 1, '这一枪要记成待续，等下一次回看');
+  assert.ok(events.some((e) => e.kind === 'abort' && e.reason === 'pace_cooldown'));
+  assert.equal(opens.length, opened, 'abort 本身不再开回合');
+
+  // 下一次回看（checkMs=10000）会真的把增量回合开出来。
+  clock.advance(11_000);
+  assert.equal(opens.length, opened + 1);
+  assert.equal(opens.at(-1).continuity, true);
+  assert.equal(scheduler.stateOf(key).state, 'busy');
+});
+
+test('abort：不在段里的一枪退回 idle，下一条消息照常起段', () => {
+  const { scheduler, opens } = harness();
+  const key = 'qq:group:21';
+  scheduler.inbound(key, { tier: 'direct', reason: 'private' });
+  assert.equal(scheduler.stateOf(key).state, 'busy');
+
+  scheduler.abort(key, { reason: 'admission_denied' });
+  const st = scheduler.stateOf(key);
+  assert.equal(st.state, 'idle');
+  assert.equal(st.runId, 0);
+
+  scheduler.inbound(key, { tier: 'direct', reason: 'private' });
+  assert.equal(scheduler.stateOf(key).state, 'busy');
+  assert.equal(opens.length, 2, 'abort 不该把会话钉死，后面还能开回合');
+});
+
+test('abort：给了 retryAt 就按点再排一枪，而不是立刻重试', () => {
+  const { scheduler, clock, opens } = harness();
+  const key = 'qq:group:22';
+  scheduler.inbound(key, { tier: 'direct', reason: 'private' });
+  scheduler.abort(key, { reason: 'pace_cooldown', retryAt: 3000 });
+  assert.equal(scheduler.stateOf(key).state, 'delaying');
+
+  const opened = opens.length;
+  clock.advance(2_999);
+  assert.equal(opens.length, opened, '没到 retryAt 不该再开');
+  clock.advance(2);
+  assert.equal(opens.length, opened + 1);
+});

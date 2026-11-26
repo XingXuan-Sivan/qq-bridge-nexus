@@ -68,6 +68,8 @@
 
 `state.busy` / `state.silenced` / `state.deferred` 三支是纯函数的完整契约，由 `scripts/test-dispatcher.mjs` 覆盖；改接线顺序时先看这张表。
 
+**段内入站不走这张表**：会话已经在「发言之后那一段」里（`inSegmentV2`：`runId > 0` 且状态 `observing` / `busy`）时，普通消息直接交给 `src/scheduling/scheduler.mjs`，由段内注入或 `checkMs` 回看开增量回合处理，不再经过积压阈值与 `planDispatch` 的忙判定（见 `docs/SCHEDULING_SPEC.md` I6 与 D-020）。
+
 ## 4 决策顺序（`planDispatch`）
 
 纯函数，无 IO。六步短路，先命中先返回：

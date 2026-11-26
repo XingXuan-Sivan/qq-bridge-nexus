@@ -4818,6 +4818,8 @@ let mediaSweepTimer = null;
    * 结账时必须给出一个去向。超时兜底也走同一条 onSettle，别处不再单独释放回合。
    */
   const turns = createTurns({
+    // 单回合硬顶按平台调度段的 `turn.maxMs` 现取：改设置就生效，不用重启进程。
+    maxMs: () => schedulingPolicyV2().turn.maxMs,
     onSettle: (turn) => settleTurnV2(turn),
     onError: (e) => log(`⚠️ 回合收敛回调失败：${e?.message ?? e}`),
   });
@@ -13551,6 +13553,10 @@ let mediaSweepTimer = null;
       : null;
     void deliverWakeV2(key, reason, continuity ? { continuity } : {}).catch((error) => {
       log(`[wake] 唤醒投递失败 ${key}: ${error?.message ?? error}`);
+      // 调度器已经记过 open/turn_start 了：投递炸了要让它收回去，否则这条会话会一直卡在 busy。
+      try {
+        wakeScheduler.abort(key, { reason: 'deliver_failed' });
+      } catch {}
     });
     return { ok: true };
   }
@@ -13669,6 +13675,18 @@ let mediaSweepTimer = null;
    * 计数在每次真正投递时归零，所以它不是「定时器」，而是「积压计数器到点了」。
    */
   // 攒批：未读到一定条数才值得叫醒；节拍（窗口 + 冷却）由调度器统一给，这里只报事件。
+  /**
+   * 这个会话是不是正处在「发言之后的在场段」里。
+   *
+   * 段内（observing / busy）收到的普通消息不能按积压阈值攒着——那正是「发言后这几分钟
+   * 群里说什么都能看到」的窗口。段外才是「看了可以不回」的沉默期，继续走 backlog 阈值。
+   */
+  function inSegmentV2(key) {
+    const run = wakeScheduler.stateOf(key);
+    if (!(Number(run.runId) > 0)) return false;
+    return run.state === 'observing' || run.state === 'busy';
+  }
+
   function noteBacklogArrivalV2(key, st) {
     if (triggerEventsV2().backlog !== true) return;
     const policy = schedulingPolicyV2();
@@ -14573,7 +14591,20 @@ let mediaSweepTimer = null;
       disarmPendingWakeLease(key);
       return { ok: true, skipped: true };
     };
-    if (wakeBlocked()) return skipWake();
+    // 这一枪如果已经记过账（调度器置了 busy、写了 open/turn_start），提前放弃时要让它收回去；
+    // 否则会话会永远停在「回合进行中」，之后的消息只能记 defer，群里看起来就是「不 @ 它就不理」。
+    const abortWake = (reason, retryAt) => {
+      if (!opts.wakeReason) return;
+      try {
+        wakeScheduler.abort(key, { reason, retryAt });
+      } catch (error) {
+        log(`[wake] 中止唤醒失败 ${key}: ${error?.message ?? error}`);
+      }
+    };
+    if (wakeBlocked()) {
+      abortWake('wake_blocked');
+      return skipWake();
+    }
     if (!agentReady) {
       // 执行体没就绪：不投、也不丢。等就绪后由 flushPromptQueues 补投，
       // 提示词在补投时现拼，所以 token 与水位数都是新的。
@@ -14592,6 +14623,7 @@ let mediaSweepTimer = null;
     });
     if (!turn.ok) {
       log(`[admission] 拒绝本轮 ${key}（${opts.wakeReason ?? 'deliver'}）：${turn.code}`);
+      abortWake(turn.code);
       return opts.wakeReason ? skipWake() : { ok: false, error: turn.code };
     }
     // 节奏：只把「说」降级成「先别说」，不改准入结论。
@@ -14610,6 +14642,9 @@ let mediaSweepTimer = null;
     if (pace.action === 'hold') {
       releaseTurn(key);
       log(`[pace] hold code=${pace.code} ${key}（${opts.wakeReason ?? 'deliver'}，next ${new Date(pace.retryAt || Date.now()).toISOString()}）`);
+      // 先让调度器收回这一枪（回段里等 / 按 retryAt 再排），再排 followup：
+      // 否则调度器以为回合还开着，followup 回来只会记一条 defer because='busy'。
+      abortWake(pace.code, pace.retryAt);
       scheduleWakeV2(key, 'followup', { delayMs: Math.max(0, Number(pace.retryAt || 0) - Date.now()) });
       return opts.wakeReason ? skipWake() : { ok: false, error: pace.code };
     }
@@ -14619,6 +14654,8 @@ let mediaSweepTimer = null;
     } catch (error) {
       if (String(error?.message ?? error).includes('会话创建期间已重置')) {
         releaseTurn(key);
+        // 这一枪交给重试队列了，调度器这边也得撒手，不然新回合永远开不出来。
+        abortWake('session_reset');
         enqueueForRetry(key, promptText, opts);
         return { ok: true, retried: true };
       }
@@ -14637,7 +14674,10 @@ let mediaSweepTimer = null;
     let wakeCtx = null;
     let snapshotChars = 0;
     if (opts.wakeReason) {
-      if (wakeBlocked()) return skipWake();
+      if (wakeBlocked()) {
+        abortWake('wake_blocked');
+        return skipWake();
+      }
       // 在途入站先落地：prompt 里的未读与「有没有未读」都按记账结果算，
       // 不等就会从还在解析引用的那条消息身上跨过去（见 handleIncoming 上方的说明）。
       await settleIngestV2(key);
@@ -17178,6 +17218,12 @@ let mediaSweepTimer = null;
         const reason = wakeOf(st, { shape, atSelf, quoteTargetIsSelf, plainContent, senderId: String(senderId ?? ''), senderLabel: sender });
         if (reason) {
           scheduleWakeV2(key, reason);
+        } else if (inSegmentV2(key)) {
+          // 段内：普通消息也交给调度器——回合开着就排队等这一轮结束接着续，
+          // 没开就立刻注入或起一次增量回合。段外继续按积压阈值攒批。
+          st.backlogSinceWake = 0;
+          noteSchedulingEvent('ambient', { key, runId: wakeScheduler.stateOf(key).runId ?? 0, state: wakeScheduler.stateOf(key).state });
+          wakeScheduler.inbound(key, { tier: 'ambient', reason: 'ambient', priority: wakePriorityV2('backlog') });
         } else if (triggerEventsV2().backlog === true) {
           // 合批：消息只进未读缓冲，积压到阈值且安静够久时补一次唤醒。
           noteBacklogArrivalV2(key, st);

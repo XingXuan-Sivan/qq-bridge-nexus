@@ -37,6 +37,9 @@ const tests = [
   // 会话调度状态机（src/scheduling/scheduler.mjs）：七态迁移、合批窗口、引导与注入、
   // 预算拒绝、单定时器不变式。
   'test-scheduling-engine.mjs',
+  // 段内入站（B）与单回合硬顶（A2）的桥接侧回归：段内普通群消息直接交给调度器，
+  // 不再攒到 backlog.wakeAfter；turn.maxMs 读平台调度段，改设置下次开账就生效。
+  'test-segment-inbound.mjs',
   // 图片/表情链路（动图/表情包字段、CDN 优先与 emoji_id 兜底）+ 联网搜索
   // （DSH 同一路 DeepSeek 搜索、Bing RSS 兜底、凭据优先级与端点安全；
   //  本轮新增：空结果 note 必须在写缓存之前生成，否则缓存命中丢掉提示）。

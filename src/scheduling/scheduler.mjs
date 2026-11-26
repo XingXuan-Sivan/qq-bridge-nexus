@@ -587,6 +587,38 @@ export function createScheduler(deps) {
   }
 
   /**
+   * 中止一枪「已经记过账」的唤醒。
+   *
+   * 调度器在 `fireOpening` 里先记 `open`/`turn_start`、把状态置成 `busy`，之后才把这一枪交给桥接；
+   * 而桥接那头在真正建起回合之前就可能放弃（节奏拦截、准入拒绝、执行体暂停、会话被重置）。
+   * 这些路径以前只删 pending 标记，调度器一直以为回合还在跑，整个会话就卡在 `busy`：
+   * 之后每条消息都只能记 `defer because:'busy'`，只有 direct 档能硬插进来——群里就表现为「不 @ 它就不理」。
+   *
+   * 这里把状态收回来：段还在就回段里等（`runPending` 记着，下一次回看或下一条消息再试）；
+   * 不在段里就按 `retryAt` 排一枪，没给时间就退回 idle，让下一条消息正常起段。
+   */
+  function abort(key, { reason, retryAt } = {}) {
+    const st = stateOf(key);
+    const at = Math.max(0, Math.trunc(Number(retryAt) || 0));
+    note(key, { kind: 'abort', reason: reason ?? st.reason, retryAt: at, statePath: st.statePath });
+    if (inRun(st)) {
+      st.runPending = Math.max(1, Math.trunc(Number(st.runPending) || 0));
+      st.reason = 'continuity';
+      st.tier = AMBIENT_TIER;
+      const floor = Math.max(now(), at, Number(st.runCheckAt) || 0);
+      const nextCheck = st.runCheckMs ? Math.max(floor, now() + st.runCheckMs) : floor;
+      st.runCheckAt = st.runCapAt ? Math.min(nextCheck, st.runCapAt) : nextCheck;
+      enter(st, 'observing', { observeUntil: st.observeUntil ?? 0, holdUntil: 0 });
+      return st.state;
+    }
+    if (at > now()) return retry(key, { at, reason: reason ?? st.reason });
+    if (st.state === 'busy' || st.state === 'opening' || st.state === 'delaying') {
+      enter(st, 'idle', { windowUntil: 0, observeUntil: 0, holdUntil: 0, deferred: null });
+    }
+    return st.state;
+  }
+
+  /**
    * 睡眠租约：模型说「睡到某个时刻」，到点按 `timeout` 叫醒（与旧 sleepTimer 同一语义）。
    * `untilAt` 为空表示「取消睡眠」，不动当前状态。
    */
@@ -670,5 +702,5 @@ export function createScheduler(deps) {
     timerAt = 0;
   }
 
-  return { inbound, retry, spoke, finished, sleep, suspend, forget, stateOf: snapshot, dispose };
+  return { inbound, retry, abort, spoke, finished, sleep, suspend, forget, stateOf: snapshot, dispose };
 }

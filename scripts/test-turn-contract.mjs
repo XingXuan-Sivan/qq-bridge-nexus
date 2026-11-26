@@ -297,3 +297,26 @@ test('平台关掉 deferred 后，until 一律降级成 silent', async () => {
     assert.equal(res.deferred, null);
   });
 });
+
+test('maxMs 给函数时每次开账现取：调度段改了上限，下一回合立刻按新值', () => {
+  // 平台调度段是热改的，回合上限不能只在进程启动时读一次。
+  let cap = 60_000;
+  // 把静默窗口拉长，免得「45 秒没动」先于硬顶收场。
+  const h = harness({ maxMs: () => cap, inactivityMs: 10 * 60_000 });
+
+  h.turns.open('k', { sessionId: 's1', reason: 'direct' });
+  h.clock.advance(59_000);
+  assert.equal(h.settled.length, 0);
+  h.clock.advance(2_000);
+  assert.equal(h.settled.length, 1);
+  assert.equal(h.settled[0].via, 'deadline');
+  assert.equal(h.settled[0].terminal, 'timeout');
+
+  cap = 300_000;
+  h.turns.open('k', { sessionId: 's1', reason: 'direct' });
+  h.clock.advance(120_000);
+  assert.equal(h.settled.length, 1, '新上限是 5 分钟，过 2 分钟不该结账');
+  h.clock.advance(200_000);
+  assert.equal(h.settled.length, 2);
+  assert.equal(h.settled[1].via, 'deadline');
+});

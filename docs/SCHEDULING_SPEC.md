@@ -96,7 +96,8 @@
 | opening | 已有回合在跑 | busy | 沿用该回合，登记待注入 | `piggyback` |
 | busy | 回合内发言 | observing | 记录 `lastSpokeAt`，起观察定时器 | `speak` |
 | busy | 回合结束无发言 | suspended | — | `turn_end` |
-| observing | inbound(任意) | observing | 注入（有上限），延长观察 | `inject` |
+| observing | inbound(任意) | observing | 段内直送：注入（有上限），延长观察；注入不进去记 `runPending`，等 `checkMs` 回看开增量回合 | `inject` / `run_check` |
+| busy | 唤醒被提前放弃（`abort`） | observing（在段内）或 idle / delaying | 段内：`runPending += 1`、`runCheckAt` 顺延后回观察；段外：按 `retryAt` 排下一枪，否则退回 idle | `abort` |
 | observing | 观察到期 | held | 起保持定时器 | `hold` |
 | observing | 模型调用 `turn_finish(silent)` | suspended | 立即退场 | `turn_end` |
 | held | inbound(ambient) | held | 更新待办，不唤醒 | `defer` |
@@ -112,6 +113,7 @@
 - I3：`observing` / `held` 不消耗唤醒预算（它们不新建回合）。
 - I4：预算只在 `opening` 成功时扣，且只扣「开口」不扣「在场」。
 - I5：状态机可被完整重放：给定事件序列 + 配置，状态轨迹确定（随机性来自显式 `rng` 注入）。
+- I6：一旦 `opening` 答应了开回合（`openTurn` 回 ok），这次唤醒最终必须落到两种收口之一——`turn_start` 之后有回合收尾，或 `abort` 把状态机拉回可继续的状态。不允许「台账里记了 `open`、状态永远停在 `busy`」。所有投递前的提前返回（手动/定时静默、准入拒绝、节奏拦截、会话重置、投递失败）都要 `abort`。
 
 ## 3. 八个机制
 
@@ -196,6 +198,8 @@ steerDecision({steer, state, turn, tier, reason, now}) -> {ok, because}
 **升级（默认关）**：`interrupt.mode: preempt` 时才在 steer 后 `steer.graceMs` 仍未结束时 `cancel`。不建议默认开启：会让工具副作用可能重复（写文件、发消息）。
 
 **不做什么**：不尝试「保留半成品再续写」（DSH 无此语义）；不对非 direct 事件 steer（会变成刷屏）；不在 steer 里重发快照（只给增量摘要，控制 token）。
+
+**与段内增量的分工**：普通群消息进不了 steer（`tier !== 'direct'` 直接拒），但**在段内（`observing` / `busy`）它们不再被积压阈值吞掉**——入站时若该会话已在段里，消息直接交给调度器：`busy` 时先尝试段内注入，注入不进去就记 `runPending`，`busy` 结束、段继续时由 `checkMs` 回看开增量回合（见 D-020、`inSegmentV2`）。所以「回合开着时普通消息也能被看到」靠的是段内增量 + 回看，而不是放宽 steer。
 
 ### M7 投递（delivery）
 

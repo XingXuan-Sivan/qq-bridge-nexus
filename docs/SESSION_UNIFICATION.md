@@ -221,6 +221,8 @@ deliverPromptNow:
   否则 → 渲染 → 回合
 ```
 
+**提前放弃要收口**：上面每一条「不启动回合」的路径（手动静默、准入拒绝、节奏 hold、会话重置、投递中途放弃、投递抛错）都必须调 `wakeScheduler.abort(key, { reason, retryAt })` 再返回。调度器在答应开回合时就已经记了 `open`/`turn_start` 并进了 `busy`，收不到收口信号就会永远停在 `busy`——之后所有入站只能 `defer because=busy`，只有 @/引用靠 steer 挤进来，表现就是「聊着聊着忽然不理人，控制台也没有任何东西」（I6，见 D-019）。
+
 - **INV-S1 只减不增**：`pace` 只能把 `speak` 变成 `hold`，永远不能把 `denied_*` 变成允许。
 - **INV-S2 不读名单**：`pace` 只看调度段（`policy`）与会话节奏状态，不看名单、不看 reason→准入映射。
 - **INV-S3 确定性**：随机源可注入（`rng`），测试不靠概率。

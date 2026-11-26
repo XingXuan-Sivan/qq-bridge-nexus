@@ -65,7 +65,7 @@ function terminalOf(value) {
  * @param {Function} [options.setTimeout]
  * @param {Function} [options.clearTimeout]
  * @param {number} [options.inactivityMs]
- * @param {number} [options.maxMs]
+ * @param {number | (() => number)} [options.maxMs] 单回合硬上限；给函数则每次开账现取（平台调度段可热改）
  * @param {number} [options.deferredMaxMs]
  * @param {(turn: object) => void} [options.onSettle] 回合结账回调（把去向告诉调用方）
  * @param {(error: unknown) => void} [options.onError]
@@ -151,6 +151,9 @@ export function createTurns({
     if (!key) return null;
     if (active.has(key)) settle(key, { terminal: 'unknown', via: 'superseded' });
     const openedAt = now();
+    // 上限允许是函数：平台调度段的 `turn.maxMs` 可以在运行时改，下一次开账就要按新值算，
+    // 不能等到重启进程才生效。
+    const cap = typeof maxMs === 'function' ? Number(maxMs()) : Number(maxMs);
     const turn = {
       key,
       sessionId,
@@ -158,7 +161,7 @@ export function createTurns({
       tier,
       openedAt,
       lastActivityAt: openedAt,
-      deadlineAt: openedAt + Math.max(1000, maxMs),
+      deadlineAt: openedAt + Math.max(1000, Number.isFinite(cap) && cap > 0 ? cap : TURN_MAX_MS),
       toolPending: false,
       inactivityTimer: null,
       deadlineTimer: null,

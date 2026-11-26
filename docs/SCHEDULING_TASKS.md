@@ -15,7 +15,7 @@
 
 | 批次 | 名称 | 依赖 | 交付 | 预估 |
 | --- | --- | --- | --- | --- |
-| B1 | 配置面统一 + 两档预设 | 无 | 40 项 schema、preset 解析（social-v1/social-v2）、旧键同批删除、严格校验、`/api/scheduling/state` | 3–4 天 |
+| B1 | 配置面统一 + 两档预设 | 无 | 41 项 schema、preset 解析（social-v1/social-v2）、旧键同批删除、严格校验、`/api/scheduling/state` | 3–4 天 |
 | B2 | 会话调度状态机 | B1 | `src/scheduling/engine.mjs` + 单定时器 + 回放工具（对照历史台账） | 5–7 天 |
 | B3 | 在场与观察 | B2 | `observing`/`held`、注入式观察、`presence.jsonl` | 4–5 天 |
 | B4 | 引导（steer）与忙时让路 | B2 | `steer.mjs`、busy 判定收紧、`steer` 台账 | 3–4 天 |
@@ -34,14 +34,14 @@
 **目标**：让「调参」这件事变得可预期——写错了会报错，切换档位能立刻看到生效值。
 
 **范围**
-- 新增 `src/scheduling/config.mjs`：40 项 schema、两档 preset 表（`social-v1` / `social-v2`）、resolve 顺序（内核 → preset → 平台 → 会话）。
+- 新增 `src/scheduling/config.mjs`：41 项 schema、两档 preset 表（`social-v1` / `social-v2`）、resolve 顺序（内核 → preset → 平台 → 会话）。
 - 改 `src/session/behavior.mjs`：`socialV2.wake.*` 并入同一 schema；`FIELD_TYPES`/`FIELD_LABELS` 同步；未知键报错（已是此行为，扩展到 wake 段）。
 - 改 `profiles/platforms/qq/platform.yml`：加 `scheduling.preset: social-v2` 与 §5.1 的覆盖块。
 - 新增 `/api/scheduling/state`（只读）。
 - 旧键处置：按 SPEC §5.4 的表在同一个提交里改完代码、平台档案、控制台表单与文档（该表在 B1 关闭时删除）；不写迁移脚本、不留只读别名、代码与测试不保留旧键名。`src/config/platforms.mjs` 里读旧方案层（`runtime.defaultPlan` / `platforms.users.<id>.defaultPlan` / `snowluma.*` / `dsh.*` / `platform.*` 旧形状）的分支同批删除，遇到旧形状报错。
 
 **进度（2026-11-26）**
-- [x] `src/scheduling/config.mjs`：40 项 schema、两档预设、严格校验（未知键报错 + 最近邻）、越界 clamp 记 `problems`。
+- [x] `src/scheduling/config.mjs`：41 项 schema、两档预设、严格校验（未知键报错 + 最近邻）、越界 clamp 记 `problems`。
 - [x] `src/platforms/index.mjs` `readPlatformScheduling()`：R1 派生（`tools.yml` 有 `risk: send` → social-v2，否则 social-v1）、按「目录+平台」缓存、解析失败沿用上一份有效值。
 - [x] `src/scheduling/policy.mjs` 只做翻译与分类；`bridge.js` 的 `schedulingPolicyV2()` 改为按平台读，`autoFollowupMs` 配置项删除（改成 `FOLLOWUP_AFTER_SPEAK_MS` 常量）。
 - [x] `profiles/platforms/qq/platform.yml` 加 `scheduling.preset: social-v2`。
@@ -188,6 +188,11 @@ node scripts/watch-message-link.mjs --json --hours 24   # 看 steer 计数 / que
 - `platform.yml`：键名合并归 B1（`send.*` → `delivery.*`），本批只调 `delivery.gapMs` 与 `delivery.quoteProbability` 的默认值，不再改键名。
 - 新增 golden 测试：同一段长文在不同 `maxMessageChars` 下切分不丢字、顺序不变。
 
+**进度（2026-11-26）**
+- [x] `gapMs{min,max}` / `quoteProbability` / burst 上限删除（B1/B2 同批完成，本批复核未回潮）。
+- [x] 半句合并默认关：新增 `delivery.mergeHalves`（默认 false），只有显式打开才走启发式合并。
+- [x] 切分 golden：`test-outbox.mjs` 覆盖 12/30/80/500 四种上限，拼回原文、单条不超限。
+
 **退出条件**
 - [ ] 引用率落到 ≤40%（24h 观测）。
 - [ ] 投递层参数 ≤5 个；`rg "send\.(gap|allowQuote|longGap)"` 为 0（B1 已并键，B5 复核不要回潮）。
@@ -213,6 +218,13 @@ node scripts/test-outbound-split.mjs
 - 内核按 SPEC §6 表降级：无 `quote` 不引用、无 `sticker` 不发表情、无 `typing` 不打字、无 `forward` 走切分。
 - 新增 `scripts/test-platform-minimal.mjs`：注册一个 mock 平台（只有 segments + conversationTypes），跑一遍 inbound → wake → 发言 → 投递 smoke。
 - 校验：平台档案出现调度语义键（`scheduling.*` 之外）时启动报错。
+
+**进度（2026-11-26）**
+- [x] `platform.yml` 支持可选 `capabilities:`；`readPlatformScheduling()` 解析并随结果返回，`send` 也可由 `tools.yml` 的 `risk: send` 推出。
+- [x] `scripts/test-platform-minimal.mjs`（7 条）：最小档案 → `social-v1` + `forward`；声明 send 工具/能力 → `social-v2` + `tool`；只有读工具不误判；显式 preset 优先；写错调度键不崩、带 `problems`。
+- [x] QQ 档案声明 `[quote, sticker, at, forward, send]`。
+- [ ] 「缺 quote 时 quoteProbability 被忽略且不报错」「缺 sticker 时不请求表情」——降级路径已有，但还没有专门的断言。
+
 
 **退出条件**
 - [ ] mock 平台零调度配置跑通 smoke；默认 preset 符合 SPEC §6.1（R1 下 mock 无 `send` 工具 → `social-v1`，且 `delivery.mode` 为 `forward`，文本能真的发出去）。
@@ -286,7 +298,7 @@ node scripts/test-commands.mjs
 | D-005 | 复核 | 2026-11-26 | D2 | `turn.maxMs` 300s | 改为 600s | 用户要求「参考 v2」：v2 单次 wait 300s、最多两次 | SPEC §5.2 social-v2 取 600000 | 已定 |
 | D-006 | 复核 | 2026-11-26 | D4 | steer 在工具调用中途是否真能送达 | **未实测**；依据是 DSH inbox 的 `next-step` 投影 + 现有 inject 23 次成功 | 无 DSH 内部文档可查 | B4 第一条退出条件就是实验钉住，未通过则退化为「回合结束立即重开」 | 待验证 |
 | D-004 | 复核 | 2026-11-26 | D1 | 唤醒次数 ≤12/h 即接近 v2 | 实测 9.47/h 仍显冷淡 | 观感取决于在场时长而非次数 | 新增「在场覆盖率」「连续参与率」两个验收指标 | 已修（SPEC §0.3） |
-| D-007 | 复核 | 2026-11-26 | D2 | 配置面 20 项 | 增至 24 项（B2b 后 40 项）：`trigger.ambientProbability`、`pacing.skipProbability`、`pacing.cooldownMs`、`spin.{afterMs,probability,cooldownMs}` | 一代的「选择性沉默 0.15」与「冷场试探 6min/25%」在 20 项里无处表达，照抄会失真 | SPEC §5 与 §5.2 同步；B1 schema 按 24 项做 | 已定 |
+| D-007 | 复核 | 2026-11-26 | D2 | 配置面 20 项 | 增至 24 项（B2b 后 41 项，含 B5 的 mergeHalves）：`trigger.ambientProbability`、`pacing.skipProbability`、`pacing.cooldownMs`、`spin.{afterMs,probability,cooldownMs}` | 一代的「选择性沉默 0.15」与「冷场试探 6min/25%」在 20 项里无处表达，照抄会失真 | SPEC §5 与 §5.2 同步；B1 schema 按 24 项做 | 已定 |
 | D-008 | 实施 | 2026-11-26 | D1 | B1 只换配置面 | 三项立即生效（`trigger.*`/`batch.*`/`budget.wakesPerHour`），其余只进 schema；`batching.direct` 固定 0/0；heat 的窗口与阈值变常量 | 直接套 SPEC §5.2 目标值会在没有 hold/observe 时改变群聊节拍；`direct` 攒批只会让「在吗」变「人呢」 | SPEC §5.5 写清边界；`heat.*` 三键从 schema 移除，只留 `budget.wakesPerHour` | 已定（B1 落地） |
 | D-009 | 实施 | 2026-11-26 | D2 | `behavior.pacing.*` 四项迁入 `scheduling.*` | B1 不迁，仍由 `src/session/pace.mjs` 读行为段 | 在场窗口要被 B3 的 observing 取代，提前搬会变成同一概念两处生效 | B3 一次性迁移，迁完删除行为段四键 | 已定（延后到 B3） |
 | D-010 | 实施 | 2026-11-26 | D2 | 行为段 `send.*` / `suppress.*` 原样搬运 | 两处语义收紧：`send.allowQuote` 布尔 → `delivery.quoteProbability`（>0 才算开，默认 0.15）；`burstMaxMessages`「一次最多 8 条」硬上限取消 | 30 小时 19 条发言引用 19 次（ratio 1.0），布尔开关只会「全引」或「全不引」；条数上限应由账号级 `limits.send` 兜底，平台不重复设限 | SPEC §5.4/§5.5 记录；回归断言在 `test-outbox-say.mjs`（quoteProbability 0 → 不带引用）与 `test-outbox.mjs`（gapMs 区间） | 已定（B1b 落地） |

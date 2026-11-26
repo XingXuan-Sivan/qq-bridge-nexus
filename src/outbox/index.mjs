@@ -93,9 +93,12 @@ export function planOutboundMessages(messages, sendPolicy = {}, { random = Math.
 
   const merged = [];
   const merges = [];
+  // 半句合并：默认关。模型用换行分条是明确意图，猜「这半句应该接上」经常猜错
+  // （尤其两句话本来就该分开发）。要开就显式写 delivery.mergeHalves: true。
+  const mergeHalves = policy.mergeHalves === true;
   for (const piece of pieces) {
     const prev = merged[merged.length - 1];
-    if (prev && prev.text.length + piece.length <= maxChars && looksLikeSplitHalf(prev.text, piece)) {
+    if (mergeHalves && prev && prev.text.length + piece.length <= maxChars && looksLikeSplitHalf(prev.text, piece)) {
       merges.push({ prev: prev.text, next: piece });
       prev.text += piece;
       continue;

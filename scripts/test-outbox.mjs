@@ -82,7 +82,7 @@ test('失败走 onFailure 回灌，且不影响其它会话', async () => {
   assert.equal(stats.perKey['qq:group:good'].done, 1);
 });
 
-test('分条规划：换行分条、超长按句读切、半句合并、条间按字数计时', () => {
+test('分条规划：换行分条、超长按句读切、半句合并（默认关）、条间按字数计时', () => {
   const policy = { maxMessageChars: 10, gapMs: { min: 100, max: 1100 } };
   const plan = planOutboundMessages(['第一行\n第二行'], policy, { random: () => 0 });
   assert.deepEqual(plan.items.map((row) => row.text), ['第一行', '第二行']);
@@ -93,7 +93,13 @@ test('分条规划：换行分条、超长按句读切、半句合并、条间�
   const long = planOutboundMessages(['一'.repeat(25)], policy, { random: () => 0 });
   assert.deepEqual(long.items.map((row) => row.text.length), [10, 10, 5]);
 
-  const split = planOutboundMessages(['这是哪个番的', '表情包？'], { ...policy, maxMessageChars: 500 }, { random: () => 0 });
+  // 默认不合并：模型换行分条是明确意图，别替它拼回去。
+  const defaultSplit = planOutboundMessages(['这是哪个番的', '表情包？'], { ...policy, maxMessageChars: 500 }, { random: () => 0 });
+  assert.equal(defaultSplit.items.length, 2);
+  assert.deepEqual(defaultSplit.merges, []);
+
+  // 显式开 mergeHalves 才走半句合并。
+  const split = planOutboundMessages(['这是哪个番的', '表情包？'], { ...policy, maxMessageChars: 500, mergeHalves: true }, { random: () => 0 });
   assert.equal(split.items.length, 1);
   assert.equal(split.items[0].text, '这是哪个番的表情包？');
   assert.deepEqual(split.merges, [{ prev: '这是哪个番的', next: '表情包？' }]);
@@ -126,4 +132,16 @@ test('打字提示由能力位决定：平台声明了就先发「正在输入�
   quiet.say('qq:group:Q', { messages: ['一段'] });
   await quiet.flush();
   assert.equal(silentTyping.length, 0, '平台没声明 typing 就不该调用');
+});
+
+test('长文切分：不同上限下都不丢字、不改序、单条不超上限', () => {
+  const text = '今天群里好安静啊，不过也正常，下午大家都在忙。晚饭后应该就热闹了！你觉得呢？' +
+    '我先去把稿子改完，回来再看你们聊到哪了。要是有人问起调度那件事，就说还在改，别催。';
+  // 上限越小，切的刀数越多；但把结果拼回去必须还是原文。
+  for (const maxChars of [12, 30, 80, 500]) {
+    const plan = planOutboundMessages([text], { maxMessageChars: maxChars, gapMs: { min: 0, max: 0 } });
+    assert.ok(plan.items.length >= 1);
+    for (const row of plan.items) assert.ok(row.text.length <= maxChars, `单条 ${row.text.length} 超过 ${maxChars}`);
+    assert.equal(plan.items.map((row) => row.text).join(''), text, `maxChars=${maxChars} 拼不回原文`);
+  }
 });

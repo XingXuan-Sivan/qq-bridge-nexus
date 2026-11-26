@@ -65,6 +65,7 @@ export const SCHEDULING_SCHEMA = Object.freeze({
   'delivery.quoteProbability': { type: 'probability' },
   'delivery.gapMs': { type: 'range', min: 0, max: 60000 },
   'delivery.maxMessageChars': { type: 'count', min: 1, max: 20000 },
+  'delivery.mergeHalves': { type: 'boolean' },
 
   'turn.maxMs': { type: 'ms', min: 1000, max: 3600000 },
 });
@@ -92,7 +93,7 @@ export const SCHEDULING_PRESET_VALUES = Object.freeze({
     pacing: { skipProbability: 0.15, cooldownMs: 0 },
     steer: { gapMs: 800, graceMs: 60000, maxPerTurn: 0 },
     interrupt: { mode: 'off' },
-    delivery: { mode: 'forward', quoteProbability: 0, gapMs: { min: 1000, max: 3000 }, maxMessageChars: 500 },
+    delivery: { mode: 'forward', quoteProbability: 0, gapMs: { min: 1000, max: 3000 }, maxMessageChars: 500, mergeHalves: false },
     turn: { maxMs: 60000 },
   }),
   'social-v2': Object.freeze({
@@ -113,7 +114,7 @@ export const SCHEDULING_PRESET_VALUES = Object.freeze({
     pacing: { skipProbability: 0, cooldownMs: 0 },
     steer: { gapMs: 800, graceMs: 60000, maxPerTurn: 3 },
     interrupt: { mode: 'steer' },
-    delivery: { mode: 'tool', quoteProbability: 0.15, gapMs: { min: 800, max: 6000 }, maxMessageChars: 500 },
+    delivery: { mode: 'tool', quoteProbability: 0.15, gapMs: { min: 800, max: 6000 }, maxMessageChars: 500, mergeHalves: false },
     turn: { maxMs: 600000 },
   }),
 });

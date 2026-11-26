@@ -232,7 +232,7 @@ settle.apply(turn, {terminal, until, onEvent}, state) -> next
 | 收尾 | `src/turn/index.mjs` `finish` + `settleByEvent` | 不动契约，只加 `statePath` |
 | 定时器 | `pendingWakeTimer`/`sleepTimer`/`followupTimer`/`backlogTimer`/`ambientRetryTimer` | 合并为 `state.timer` 一个 |
 
-## 5. 配置面（40 项）
+## 5. 配置面（41 项）
 
 ### 5.1 形状
 
@@ -288,6 +288,7 @@ scheduling:
     quoteProbability: 0.15
     gapMs: {min: 800, max: 6000}
     maxMessageChars: 500
+    mergeHalves: false     # 半句合并：默认关，模型换行分条就是明确意图
   turn:
     maxMs: 600000          # 单回合上限（v2 是 wait 300s×最多两次）
 ```
@@ -389,6 +390,8 @@ B1 只换配置面，运行时行为保持等值。哪些键已经会被读、�
 | `reaction` | 不回应表情/贴纸 |
 | `send` | **影响默认档位**：未声明 → 默认 `social-v1`（`delivery.mode: forward`，文本即消息）；声明 → 默认 `social-v2`（`delivery.mode: tool`）。见 §6.1 |
 
+实现：`platform.yml` 的 `capabilities` 由 `readPlatformScheduling()` 解析（小写、去重、未知项忽略），并随结果返回；`send` 也可以从 `tools.yml` 的 `risk: send` 推出来，两处任一满足即可。QQ 档案已声明 `[quote, sticker, at, forward, send]`——它的引用/表情能力本来就在适配器里，这里只是把同一事实写进档案，行为不变。
+
 新平台**最小档案**（可运行）：
 
 ```yaml
@@ -400,7 +403,7 @@ conversationTypes: { group: group, private: direct }
 # 没有 capabilities.send → 默认 social-v1（delivery.mode: forward，文本即消息）
 ```
 
-规则：平台档案**不允许**定义新的调度语义（不得出现 `scheduling.*` 之外的调度键）；要改手感只能覆盖 §5 列出的 40 项或换 preset。这样「新增平台」= 写 4 行 + 可能要一个 adapter，不需要重新理解调度。
+规则：平台档案**不允许**定义新的调度语义（不得出现 `scheduling.*` 之外的调度键）；要改手感只能覆盖 §5 列出的 41 项或换 preset。这样「新增平台」= 写 4 行 + 可能要一个 adapter，不需要重新理解调度。
 
 ### 6.1 默认预设怎么定（已确认：R1 能力派生）
 

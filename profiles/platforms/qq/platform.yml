@@ -11,6 +11,9 @@ segments:
 conversationTypes:
   group: group
   private: direct
+# 平台能力：内核按这份清单降级（没有 quote 就不带引用、没有 sticker 就不发表情）。
+# 没写就按适配器注册的能力走；`send` 也可以从 tools.yml 的 risk: send 推出来。
+capabilities: [quote, sticker, at, forward, send]
 prompt:
   active: mechanics.md
   default: mechanics.default.md

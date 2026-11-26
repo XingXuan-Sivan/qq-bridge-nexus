@@ -280,12 +280,19 @@ export function readPlatformScheduling({ root, id } = {}) {
     const meta = readYaml(file);
     if (!meta || typeof meta !== 'object' || Array.isArray(meta)) throw new Error(`平台声明缺失或无法解析：${file}`);
     const raw = meta.scheduling ?? {};
-    const canSend = readPlatformTools({ root, id: platformId }).some((tool) => tool.risk === 'send');
+    // 平台可以自己声明能力（可选）：`capabilities: [quote, sticker, typing, send]`。
+    // 没声明就看工具表；两处都没有 send 就按「只能用文本直发」处理（R1）。
+    const declared = Array.isArray(meta.capabilities)
+      ? meta.capabilities.map((item) => String(item ?? '').trim().toLowerCase()).filter(Boolean)
+      : [];
+    const canSend = declared.includes('send')
+      || readPlatformTools({ root, id: platformId }).some((tool) => tool.risk === 'send');
     // 档案里显式写的 preset 优先（config 侧保证），这里只给「没写时」的建议值。
     const result = resolveSchedulingConfig(raw, { preset: canSend ? undefined : 'social-v1', source: `平台「${platformId}」的 scheduling` });
+    result.capabilities = declared;
     SCHEDULING_LAST_GOOD.set(slot, result);
     SCHEDULING_READ_CACHE.set(slot, { stamp, result });
-    return { ...result, problems: [...result.problems] };
+    return { ...result, capabilities: [...declared], problems: [...result.problems] };
   } catch (error) {
     console.warn(`⚠️ 平台调度配置读取失败 ${platformId}：${error?.message ?? error}（沿用上一份有效值）`);
     const last = fallback();

@@ -9732,7 +9732,7 @@ let mediaSweepTimer = null;
             }
           }
           const delivery = schedulingPolicyV2().delivery;
-          const sendPolicy = { maxMessageChars: delivery.maxMessageChars, gapMs: delivery.gapMs };
+          const sendPolicy = { maxMessageChars: delivery.maxMessageChars, gapMs: delivery.gapMs, mergeHalves: delivery.mergeHalves };
           // 分条/合并先于限频：合并会改变真正发出的条数，额度必须按最终条数占。
           const planned = planOutboundMessages(messages, sendPolicy);
           for (const item of planned.items) {

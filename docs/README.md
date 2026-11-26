@@ -49,6 +49,7 @@
 | [SCHEDULING_SPEC.md](SCHEDULING_SPEC.md) | **调度内核规格**：平台中立机制契约——会话状态机（idle/delaying/opening/busy/observing/held/suspended）、八个机制（触发/合批/预算/在场/观察/引导/投递/收尾）、41 项配置与 `social-v1`/`social-v2` 两档预设、默认档位的推导规则、平台能力降级表、提示词四变量、台账与验收判据 | 📐 规格（2026-11-26；B1/B2 已实施，配置面与状态机接线完成） |
 | [SCHEDULING_TASKS.md](SCHEDULING_TASKS.md) | **分批实施计划与偏差记录**：B1 配置+预设 / B2 状态机 / B3 在场+观察 / B4 引导（steer）+ 忙时让路 / B5 投递简化 / B6 平台能力契约；每批含退出条件、验收命令与回退方式（`git revert`）；D1–D4 偏差分级与记录表 | 🚧 分批执行中，一次只开一批 |
 | [SCHEDULING_AUDIT.md](SCHEDULING_AUDIT.md) | **调度系统评估（过度设计清理）**：现状全景与六道独立否决判据、25 个时间参数 / 5 只定时器 / 5 个待决槽 / 三层分类的清点、与 v2「1 个 wakeConfig + 1 个 wait + 1 个窗口」的机制对照、18 项机制逐条判定（保留 / 合并 / 下沉 / 删除）、**8 个中立机制 + 1 个会话调度状态机**、配置面 74→22 的分层与命名、`social-v1`/`social-v2` 两档预设参数表、S0–S7 实施批次与风险 | 📝 评估稿（2026-11-26），不含代码改动 |
+| [SCHEDULING_CONFIG_AUDIT.md](SCHEDULING_CONFIG_AUDIT.md) | **配置面复核（触发器去哪了）**：41 项调度配置与两档预设的现值表、旧键 → 新位置的三类对照（搬走 / 换形态 / 真删）、控制台为什么只剩「节奏和表情包」、行为面板的自动生成机制、潜水/活跃的语义收缩、C1–C6 整改清单与待决策点 | 📝 复核稿（2026-11-26），不含代码 |
 | [MESSAGE_LINK_REWORK.md](MESSAGE_LINK_REWORK.md) | **消息链路重构（设计 v0.3）**：取证与六缺陷、五层架构（Inbox / Dispatcher / Turn / Outbox / Context）、核心与模型边界、约束归属、提示词变量化、核心中性（文本五层归属 + 平台侧 `mechanics.md` / `style.md` 重组）、与 AstrBot 对照、17 条删除清单、指标与批次 | 📝 设计基线；B0–B6 已落地，B7 收尾中 |
 | [MESSAGE_LINK_PROMPT_DIFF.md](MESSAGE_LINK_PROMPT_DIFF.md) | **提示词变更对照**：现状 25 块 10099 字符的来源与字符量、逐块「删 / 改 / 加 / 留」清单、删除项合计约 5307 字符、改写与新增文本全文、变量化表、预算算术、验证方法 | 📝 对照表，随 SPEC 同步 |
 | [MESSAGE_LINK_SPEC.md](MESSAGE_LINK_SPEC.md) | **重构实现基线**：硬约束 C1–C6、10 条不变量、Inbox / Dispatcher / Turn / Outbox 数据形状与接口、时序与收敛规则、提示词块表、平台侧规格、迁移、符号级删除清单、测试与验收口径、现状坐标附录 | 📝 实施基线（写代码前先读） |
@@ -172,6 +173,7 @@
 | 群里像群友而不是客服 / 参与感、拟人感 / 出场形态太单一 | [PRESENCE_MODEL.md](PRESENCE_MODEL.md) |
 | 想让 QQ 默认回到 social-v2 的手感（长在场 / 发言后观察 / 忙时让位） | [PRESENCE_V2_LIKE.md](PRESENCE_V2_LIKE.md) |
 | 觉得调度太绕 / 想减少机制与配置项 / 要让平台中立只提供机制 | [SCHEDULING_AUDIT.md](SCHEDULING_AUDIT.md) |
+| 「触发器/关键词/引用开关去哪配了」/ 控制台为什么没有调度表单 | [SCHEDULING_CONFIG_AUDIT.md](SCHEDULING_CONFIG_AUDIT.md) |
 | 要动手改调度 / 想知道每批做什么、怎么验收、偏离了怎么记 | [SCHEDULING_SPEC.md](SCHEDULING_SPEC.md) → [SCHEDULING_TASKS.md](SCHEDULING_TASKS.md) |
 | 要动手改在场模型（热度、快照全文、引用开关、表情点单） | [PRESENCE_SPEC.md](PRESENCE_SPEC.md) → [PRESENCE_TASKS.md](PRESENCE_TASKS.md) |
 | 回合什么时候算结束 / 模型怎么表态收尾 / `deferred` 怎么排下一次 | [SESSION_UNIFICATION.md](SESSION_UNIFICATION.md) §13、[MESSAGE_PACING.md](MESSAGE_PACING.md) §8 |

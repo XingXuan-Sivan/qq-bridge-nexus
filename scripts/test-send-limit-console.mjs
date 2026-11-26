@@ -1,10 +1,8 @@
-// 发言上限放到控制台里能直接改，被拦时看得见。全部离线、假数据（夹具里的假号 123 / 456）。
-//   ① 端到端：超过每分钟上限 → AI 收到 429 和说明（是桥接的上限、不是 QQ 的）；日志只记一次、控制台状态里有最近 24 小时的次数；
-//      控制台改上限后马上生效；AI 的令牌拿不到这份状态；
-//   ② 控制台：总览页有「发言上限」卡片。
+// 发言上限归平台调度段（平台详情 › 调度机制 › 预算）：被拦时 AI 知道、控制台看得见，
+// 改平台调度配置后马上生效；全局配置页只留只读的拦截计数，不再有第二处可写。
+// 全部离线、假数据（夹具里的假号 123 / 456）。
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import fs from 'node:fs';
 import http from 'node:http';
 import { bridgeHarness } from './audit-bridge-harness.mjs';
 import { readConsoleSource } from './console-source.mjs';
@@ -23,13 +21,12 @@ function call(port, pathname, { method = 'GET', headers = {}, body } = {}) {
   });
 }
 
-test('① 被发言上限拦下：AI 知道原因、控制台看得见、改了马上生效', async () => {
+test('① 被发言上限拦下：AI 知道原因、控制台看得见、改平台调度后马上生效', async () => {
   // 出站统一由准入层的本轮许可把关（src/session/admission.mjs checkSend），所以这里先
   // 开一轮操作者回合：单测不能靠旧「模式放行」白名单，那层已随统一会话模型删除。
   const h = await bridgeHarness({
-    config: { limits: { send: { maxSendPerMinute: 2, maxSendPerHour: 60 } } },
-    // 拟人等待归调度段：这些用例只关心上限，先把等待关掉。
-    scheduling: { pacing: { replyDelayMs: { min: 0, max: 0 } } },
+    // 发言上限现在只在平台调度段的 budget 里；拟人等待归调度段：这些用例只关心上限，先把等待关掉。
+    scheduling: { pacing: { replyDelayMs: { min: 0, max: 0 } }, budget: { sendPerMinute: 2, sendPerHour: 60 } },
   });
   h.setMode('reserved2');
   const server = h.startConsoleServer();
@@ -55,22 +52,35 @@ test('① 被发言上限拦下：AI 知道原因、控制台看得见、改了�
     const asAgent = await call(port, '/api/status', { headers: { 'x-agent-call': '1', 'x-agent-token': token } });
     assert.equal(asAgent.json.sendLimit, undefined, 'AI 拿不到这份状态');
 
-    const saved = await call(port, '/api/config/send-limit', { method: 'POST', body: { maxSendPerMinute: 10, maxSendPerHour: 100 } });
+    // 唯一可写处：平台调度段的预算。PUT 之后同一个桥接实例马上改口径。
+    const view = (await call(port, '/api/platforms/qq/scheduling')).json;
+    assert.equal(view.ok, true, '调度页能读');
+    assert.equal(view.values['budget.sendPerMinute'], 2, '读到的就是平台档案里的值');
+    const saved = await call(port, '/api/platforms/qq/scheduling', {
+      method: 'PUT',
+      body: { preset: view.preset, values: { ...view.values, 'budget.sendPerMinute': 10, 'budget.sendPerHour': 100 } },
+    });
     assert.equal(saved.status, 200, saved.body);
-    assert.equal(saved.json.send.maxSendPerMinute, 10);
-    assert.notEqual((await send('五')).status, 429, '改了上限马上生效');
+    assert.equal(saved.json.values['budget.sendPerMinute'], 10);
+    assert.notEqual((await send('五')).status, 429, '改了平台调度里的上限马上生效');
   } finally {
     await new Promise((r) => server.close(r));
     await h.close();
   }
 });
 
-test('② 控制台：全局配置页有「发言上限」分组，保存走页面级保存条', () => {
+test('② 控制台：全局配置页只剩只读说明，发言上限在平台的调度页里改', () => {
   const html = readConsoleSource();
-  assert.match(html, /data-overview-fields="sendLimit"/);
-  const hasId = (id) => html.includes(`id="${id}"`) || html.includes(`name: '${id}'`) || html.includes(`id: '${id}'`);
-  // 发言上限不再有独立保存按钮：并入配置页的页面级保存条（saveLimitSection → createSaveBar）。
-  for (const id of ['sendLimitMin', 'sendLimitHour', 'sendLimitMsg', 'sendLimitHits']) assert.ok(hasId(id), id);
-  assert.match(html, /sendLimitSection/);
+  // 旧设置项与旧接口都下线：不留第二处可写。
+  assert.doesNotMatch(html, /data-overview-fields="sendLimit"/);
+  assert.doesNotMatch(html, /id="sendLimitMin"|id="sendLimitHour"|name: 'sendLimitMin'/);
+  assert.doesNotMatch(html, /\/api\/config\/send-limit/);
+  assert.doesNotMatch(html, /sendLimitSection/);
+  // 只读的拦截计数还在（状态刷新时更新），并说明去哪改。
+  assert.match(html, /id="sendLimitHits"/);
   assert.match(html, /renderSendLimitHits\(s\.sendLimit\)/, '状态刷新时显示被拦次数');
+  assert.match(html, /调度机制/, '说明指向平台详情的调度机制页');
+  // 调度页的字段由后端 spec 下发（预算组），页面不自带一份键表。
+  assert.match(html, /预算/, '说明里点明在「预算」组');
+  assert.match(html, /mountSchedulingPanel/, '调度面板按平台挂载');
 });

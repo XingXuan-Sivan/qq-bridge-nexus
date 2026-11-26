@@ -41,6 +41,5 @@ export const CONFIG_FIELDS = {
   roleDefault: OVERVIEW_FIELDS.roleDefault,
   personaSettings: OVERVIEW_FIELDS.personaSettings,
   permission: OVERVIEW_FIELDS.permission,
-  sendLimit: OVERVIEW_FIELDS.sendLimit,
   silence: OVERVIEW_FIELDS.silence,
 };

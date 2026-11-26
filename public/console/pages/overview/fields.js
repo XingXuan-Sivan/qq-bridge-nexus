@@ -13,16 +13,6 @@ const METRICS_HTML = `<div class="overview-summary" id="overviewSummaryMetrics">
   <button class="metric metric-link" data-view="sessions" data-target="section-pending"><span>待处理请求</span><strong id="metricPending">—</strong><small>提问与工具审批 <span aria-hidden="true">↗</span></small></button>
 </div>`;
 
-const SEND_LIMIT_HTML = `<div class="field-inline">
-  <label class="field-inline-label" for="sendLimitMin">每分钟最多</label>
-  <input class="u-w-80" type="number" id="sendLimitMin" min="0" max="999" step="1">
-  <span class="field-unit">条</span>
-  <label class="field-inline-label" for="sendLimitHour">每小时最多</label>
-  <input class="u-w-80" type="number" id="sendLimitHour" min="0" max="9999" step="1">
-  <span class="field-unit">条</span>
-</div>
-<div class="meta" id="sendLimitHits">最近 24 小时没有被拦过</div>`;
-
 const SILENCE_HEAD = `<div class="control-row">
   <span class="tag tag--info" id="silenceStatePill">—</span>
   <button type="button" id="silentToggle" class="btn">开启手动静默</button>
@@ -85,12 +75,6 @@ export const OVERVIEW_FIELDS = {
         hint: '一次性降权全部会话时钉到这条条目；留空表示用默认条目。',
       },
       { name: 'permissionMsg', type: 'custom', span: 2, html: '<div class="meta" id="permissionMsg" role="status"></div>' },
-    ],
-  },
-  sendLimit: {
-    fields: [
-      { name: 'overviewSendLimit', type: 'custom', span: 2, html: SEND_LIMIT_HTML },
-      { name: 'sendLimitStatus', type: 'custom', span: 2, html: '<div class="meta" id="sendLimitMsg" role="status"></div>' },
     ],
   },
   personaSettings: {

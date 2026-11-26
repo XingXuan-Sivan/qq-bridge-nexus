@@ -202,7 +202,7 @@ ambient 重试定时器的延迟 = `max(1000, min(600000, round(waitMs) || 5000)
 
 延后回话的完整链路：
 
-1. `POST /api/turn/finish` 收 `terminal=deferred`，读当前会话 `behavior.deferred`。
+1. `POST /api/turn/finish` 收 `terminal=deferred`，读平台调度段的 `scheduling.turn.deferred`。
 2. `enabled === false` → 直接降级成 `silent`，`until` 作废（平台没开就不许开）。
 3. 否则 `parseUntil(until)`（`quiet:300s` / `after:5m` / 纯数字毫秒），再夹逼到 `[max(0,minQuietMs), max(minQuietMs, maxQuietMs || 600000)]`。
 4. `turns.finish` 返回 `deferred:{untilAt, onEvent}`；接线调 `armDeferredWakeV2`，`setTimeout` 到点 `scheduleWakeV2(key,'resume')`。
@@ -278,7 +278,7 @@ ambient 重试定时器的延迟 = `max(1000, min(600000, round(waitMs) || 5000)
 
 不在这张表里的两项：
 
-- `behavior.deferred { enabled, minQuietMs, maxQuietMs }` 属于平台行为，按会话可覆盖，见 `docs/PROFILES_MODEL.md`。
+- `scheduling.turn.deferred { enabled, minQuietMs, maxQuietMs }` 属于平台调度（回合组），见 `docs/PROFILES_MODEL.md`。
 - 回合的三个超时是内核常量（`src/turn/index.mjs`），没有配置面。
 
 ## 10 台账与三条运维命令
@@ -349,6 +349,6 @@ ambient 重试定时器的延迟 = `max(1000, min(600000, round(waitMs) || 5000)
 ## 13 相关文档
 
 - `docs/MESSAGE_LINK_SPEC.md`：链路契约与端点索引。
-- `docs/PROFILES_MODEL.md`：`behavior.deferred`、`style.md` 与 `mechanics.md` 的归属。
+- `docs/PROFILES_MODEL.md`：`scheduling.turn.deferred`、`style.md` 与 `mechanics.md` 的归属。
 - `docs/SESSION_UNIFICATION.md`：回合状态机、`turn-log.jsonl`、游标。
 - `docs/MESSAGE_LINK_REWORK.md`：批次划分与验收口径。

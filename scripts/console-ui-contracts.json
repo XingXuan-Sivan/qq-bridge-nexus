@@ -169,10 +169,7 @@
         "collectEnabled": true,
         "collectMaxPerMinute": 2,
         "collectMaxPerHour": 10,
-        "collectMaxRemarkChars": 20,
-        "deferredEnabled": true,
-        "minQuietMs": 60000,
-        "maxQuietMs": 600000
+        "collectMaxRemarkChars": 20
       }
     }
   },
@@ -193,10 +190,87 @@
         "collectEnabled": true,
         "collectMaxPerMinute": 2,
         "collectMaxPerHour": 10,
-        "collectMaxRemarkChars": 20,
-        "deferredEnabled": true,
-        "minQuietMs": 60000,
-        "maxQuietMs": 600000
+        "collectMaxRemarkChars": 20
+      }
+    }
+  },
+  {
+    "method": "PUT",
+    "path": "/api/platforms/qq/scheduling",
+    "body": {
+      "preset": "social-v2",
+      "values": {
+        "trigger.mode": "mention+batch",
+        "trigger.events.private": true,
+        "trigger.events.atMention": true,
+        "trigger.events.quote": true,
+        "trigger.events.nameMention": true,
+        "trigger.events.question": true,
+        "trigger.events.keyword": true,
+        "trigger.events.poke": true,
+        "trigger.events.anyMessage": false,
+        "trigger.events.backlog": true,
+        "trigger.events.silenceEnded": true,
+        "trigger.events.idle": false,
+        "trigger.events.probability": 0,
+        "trigger.events.speakerIds": [],
+        "trigger.events.keywords": [
+          "机器人",
+          "小助手",
+          "ai",
+          "bot"
+        ],
+        "wake.infinite": true,
+        "wake.sleepMs": {
+          "min": 300000,
+          "max": 7200000
+        },
+        "wake.noActionLimit": 3,
+        "batch.quietMs": 4000,
+        "batch.maxWaitMs": 8000,
+        "presence.runMs": {
+          "min": 1800000,
+          "max": 1800000
+        },
+        "presence.checkMs": {
+          "min": 30000,
+          "max": 30000
+        },
+        "presence.maxExchanges": 12,
+        "presence.waitMs": 45000,
+        "presence.observeMs": 300000,
+        "budget.wakesPerHour.idle": 4,
+        "budget.wakesPerHour.warm": 8,
+        "budget.wakesPerHour.hot": 12,
+        "budget.sendPerMinute": 10,
+        "budget.sendPerHour": 140,
+        "spin.afterMs": 1800000,
+        "spin.probability": 0.2,
+        "spin.cooldownMs": 5400000,
+        "pacing.skipProbability": 0,
+        "pacing.cooldownMs": 0,
+        "pacing.replyDelayMs": {
+          "min": 1200,
+          "max": 3000
+        },
+        "steer.gapMs": 800,
+        "steer.graceMs": 60000,
+        "steer.maxPerTurn": 3,
+        "interrupt.mode": "steer",
+        "delivery.mode": "tool",
+        "delivery.quoteProbability": 0.15,
+        "delivery.gapMs": {
+          "min": 800,
+          "max": 6000
+        },
+        "delivery.maxMessageChars": 500,
+        "delivery.mergeHalves": false,
+        "delivery.maxMessagesPerReply": 8,
+        "delivery.longGapProbability": 0.2,
+        "turn.maxMs": 600000,
+        "turn.deferred.enabled": true,
+        "turn.deferred.minQuietMs": 60000,
+        "turn.deferred.maxQuietMs": 600000
       }
     }
   },
@@ -367,14 +441,6 @@
     "path": "/api/security",
     "body": {
       "rehardenStateDir": true
-    }
-  },
-  {
-    "method": "POST",
-    "path": "/api/config/send-limit",
-    "body": {
-      "maxSendPerMinute": 7,
-      "maxSendPerHour": 0
     }
   },
   {

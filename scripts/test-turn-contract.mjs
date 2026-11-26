@@ -184,15 +184,16 @@ test('parseUntil：只认「等多久」，超上限钳断，写不清楚返回 
   assert.equal(parseUntil('until they answer'), null);
 });
 
-// ── 桥接侧：until 必须服从平台 behavior.deferred（DEV-017） ────────────────────
+// ── 桥接侧：until 必须服从平台 scheduling.turn.deferred（DEV-017） ──────────────
 const KEY = 'qq:group:456';
 
 /** 直接改夹具平台声明，模拟用户改 yml 后下一回合立即生效。 */
 function patchDeferred(h, patch) {
   const file = path.join(h.temp, 'profiles', 'platforms', 'qq', 'platform.yml');
   const doc = YAML.parse(fs.readFileSync(file, 'utf8'));
-  doc.behavior = { ...(doc.behavior ?? {}) };
-  doc.behavior.deferred = { ...(doc.behavior.deferred ?? {}), ...patch };
+  doc.scheduling = { ...(doc.scheduling ?? {}) };
+  doc.scheduling.turn = { ...(doc.scheduling.turn ?? {}) };
+  doc.scheduling.turn.deferred = { ...(doc.scheduling.turn.deferred ?? {}), ...patch };
   fs.writeFileSync(file, YAML.stringify(doc));
 }
 

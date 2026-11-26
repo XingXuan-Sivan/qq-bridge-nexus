@@ -7,7 +7,7 @@ import { normalizePromptVars } from '../runtime/prompt-compose.mjs';
 import { normalizePricingPolicy } from '../pricing/policy.mjs';
 import { KERNEL_SHAPES } from '../session/key.mjs';
 import { DEFAULT_BEHAVIOR, normalizeBehavior, behaviorFieldSpecs, applyBehaviorPatch } from '../session/behavior.mjs';
-import { resolveSchedulingConfig, DEFAULT_SCHEDULING } from '../scheduling/config.mjs';
+import { resolveSchedulingConfig, DEFAULT_SCHEDULING, SCHEDULING_PRESETS, schedulingPatchFromFlat, schedulingPresetDiff } from '../scheduling/config.mjs';
 
 export { behaviorFieldSpecs };
 
@@ -386,6 +386,42 @@ export function restorePlatformBehavior({ root = PLATFORMS_ROOT, id } = {}) {
   if (!fs.existsSync(factory)) throw new Error(`没有出厂提示词文件：${factory}`);
   writeFileAtomic(path.join(dir, promptName), fs.readFileSync(factory, 'utf8'));
   return readPlatformBehavior({ root, id: platformId });
+}
+
+/**
+ * 平台调度写盘：`scheduling:` 段整块重写（档位 + 与档位的差异）。
+ *
+ * 写盘形状由 `resolveSchedulingConfig` 校验后的配置反推：档位写 `preset`，其余只落
+ * 与预设不同的键——档案里既看得出用的是哪档，也看得出改了什么。未知键、类型不对、
+ * 越界都由同一套校验说清楚；越界项按边界生效，`problems` 随返回值带出。
+ */
+export function writePlatformScheduling({ root = PLATFORMS_ROOT, id, preset, values } = {}) {
+  const platformId = String(id ?? '').trim();
+  if (!platformId) throw new Error('平台 id 为空');
+  const file = path.join(root, platformId, 'platform.yml');
+  if (!fs.existsSync(file)) throw new Error(`平台声明缺失：${file}`);
+  const current = readPlatformScheduling({ root, id: platformId });
+  const base = SCHEDULING_PRESETS.includes(String(preset ?? '')) ? String(preset) : current.preset;
+  const patch = schedulingPatchFromFlat(values ?? {});
+  const source = `平台「${platformId}」的 scheduling`;
+  const resolved = resolveSchedulingConfig({ preset: base, ...patch }, { preset: base, source });
+  const diff = schedulingPresetDiff(resolved.config, base);
+  const block = ['scheduling:', `  preset: ${yamlScalar(base)}`, ...yamlBlock(diff, 2)];
+  const lines = fs.readFileSync(file, 'utf8').split(/\r?\n/);
+  const start = lines.findIndex((line) => /^scheduling:\s*$/.test(line));
+  let next;
+  if (start < 0) {
+    // 没有 scheduling 段就插在 behavior 之前；两个段都没有时追加到末尾。
+    const anchor = lines.findIndex((line) => /^behavior:\s*$/.test(line));
+    const at = anchor >= 0 ? anchor : lines.length;
+    next = [...lines.slice(0, at), ...block, '', ...lines.slice(at)];
+  } else {
+    let end = start + 1;
+    while (end < lines.length && !/^[A-Za-z_][\w-]*:/.test(lines[end])) end += 1;
+    next = [...lines.slice(0, start), ...block, ...lines.slice(end)];
+  }
+  writeFileAtomic(file, next.join('\n'));
+  return readPlatformScheduling({ root, id: platformId });
 }
 
 export function loadPlatform({ root, id } = {}) {  const list = listPlatforms({ root });

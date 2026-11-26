@@ -197,7 +197,7 @@ node scripts/watch-message-link.mjs --json --hours 24   # 看 steer 计数 / que
 - [ ] 引用率落到 ≤40%（24h 观测）。
 - [ ] 投递层参数 ≤5 个；`rg "send\.(gap|allowQuote|longGap)"` 为 0（B1 已并键，B5 复核不要回潮）。
 - [ ] 长文切分 golden 通过；单条不超 `maxMessageChars`。
-- [ ] 平台限速（`limits.send`）行为不变。
+- [ ] 平台限速（`budget.sendPerMinute/sendPerHour`，P2 已从 `limits.send` 迁入调度段）行为不变。
 
 **验收**
 ```bash
@@ -304,7 +304,9 @@ node scripts/test-commands.mjs
 | D-009 | 实施 | 2026-11-26 | D2 | `behavior.pacing.*` 四项迁入 `scheduling.*` | B1 不迁，仍由 `src/session/pace.mjs` 读行为段 | 在场窗口要被 B3 的 observing 取代，提前搬会变成同一概念两处生效 | B3 一次性迁移，迁完删除行为段四键 | 已定（延后到 B3） |
 | D-010 | 实施 | 2026-11-26 | D2 | 行为段 `send.*` / `suppress.*` 原样搬运 | 两处语义收紧：`send.allowQuote` 布尔 → `delivery.quoteProbability`（>0 才算开，默认 0.15）；`burstMaxMessages`「一次最多 8 条」硬上限取消 | 30 小时 19 条发言引用 19 次（ratio 1.0），布尔开关只会「全引」或「全不引」；条数上限应由账号级 `limits.send` 兜底，平台不重复设限 | SPEC §5.4/§5.5 记录；回归断言在 `test-outbox-say.mjs`（quoteProbability 0 → 不带引用）与 `test-outbox.mjs`（gapMs 区间） | 已定（B1b 落地） |
 | D-011 | 实施 | 2026-11-26 | D2 | P1c 按 SPEC §5.2 把行为段旧键一次删净，行为保持不变 | 四处映射落地：`pacing.replyDelayMs` → 调度段同名键；`pacing.presenceWindowMs` 直接删（qq 出厂 `{0,0}`，在场改由 P3 段式 `presence.*` 表达）；`idleAfterMs/idleEveryMs` → `spin.afterMs/spin.cooldownMs`（`trigger.events.idle` 仍 false）；`delivery.merge` → `trigger.events.backlog`。**一处行为差**：冷场试探去重窗口 360000 → `spin.cooldownMs` 5400000 | spec 已定「probeAfterMs 合并进 spin.cooldownMs」，两个键在说同一件事；qq 原值 6 分钟、v2 预设 90 分钟，按预设走 | 记入 P5 校准清单（v1/v2 实跑时观察冷场试探是否过稀，必要时调 `spin.cooldownMs`）；`rg 'presenceWindowMs\|probeAfterMs\|idleAfterMs\|idleEveryMs\|forwardFinal' src profiles` = 0 | 已定 |
-| D-012 | 实施 | 2026-11-26 | D2 | `budget.sendPerMinute/sendPerHour`（原 `limits.send`）随 P1 一起迁进调度段 | 推迟到 P2：账号级限速仍读 `config.limits.send`（`config.json` 10/140），控制台 `POST /api/config/send-limit` 也仍写它 | 现在切会让配置页的「发言上限」变成摆设（调度页 P2 才建，届时才有地方改新键）；SPEC 的 P1 退出判据也不含这两项 | P2 建调度页时一并切换并保留 send-limit 兼容或改指向 | 已延后（P2） |
+| D-012 | 实施 | 2026-11-26 | D2 | `budget.sendPerMinute/sendPerHour`（原 `limits.send`）随 P1 一起迁进调度段 | 推迟到 P2：账号级限速仍读 `config.limits.send`（`config.json` 10/140），控制台 `POST /api/config/send-limit` 也仍写它 | 现在切会让配置页的「发言上限」变成摆设（调度页 P2 才建，届时才有地方改新键）；SPEC 的 P1 退出判据也不含这两项 | P2 建调度页时一并切换并保留 send-limit 兼容或改指向 | 已闭环（P2，见 D-014） |
+| D-013 | 实施 | 2026-11-27 | D2 | P2 按 SPEC §1 把平台详情页拆成四页，能力页并入概览 | 能力页**暂时仍单独一页**（`TABS_COMMON` 保留 `capabilities`），用户平台加「调度机制」「行为表现」两页 | 能力清单目前由注册表下发、结构独立；并进概览要先重排概览的诊断卡，和「先让配置面可用」不是一件事 | 记入待办（概览重排时再并）；`scripts/test-console-static.mjs` 与 `test-console-ui.mjs` 按五页断言 | 已定（能力页留待后续） |
+| D-014 | 实施 | 2026-11-27 | D2 | `budget.send*` 与 `turn.deferred.*` 随 P2 迁进调度段，并删掉 `POST /api/config/send-limit` | 账号级上限改由平台调度 `budget` 读（`sendLimitV2()`），配置页那对输入框删掉、只留最近 24 小时拦截计数；延后回话改由 `turnDeferredV2()` 读，行为段 `deferred` 整组删掉 | 同一组值只能有一处能改；`config.json` 里留 `limits.send` 会让「设置项写了没人读」，两个写口也会互相覆盖 | `config.json` 删 `limits.send`；`profiles/platforms/qq/platform.yml` 的 `behavior.deferred` 改写成 `scheduling.turn.deferred`；`test-config-unify.mjs` / `test-send-limit-console.mjs` 改写；`rg 'send-limit\|limits\.send' src public scripts` = 0（历史文档除外） | 已定（P2 落地） |
 
 > 每批启动时追加一行「B{n} 启动」，结束时补「B{n} 收尾：验收命令 + 结果摘要 + 遗留偏差编号」。
 

@@ -32,7 +32,7 @@
 | 入站 | `src/inbox/index.mjs` | 事件流 `state/inbox/<platform>/<type>/<id>/`：追加、折叠摘要、游标与 `inbox_snapshot` 读口；影子双写，`st.unread` 仍是「回不回」的真相 |
 | 回合 | `src/turn/index.mjs` | 一轮的打开 / 触碰 / 收尾：三级收敛、`deferred` 定时器、`turn_finish` 的准入判断（§13） |
 | 出站 | `src/outbox/index.mjs` | 每会话逻辑链 + 每平台物理链；内容驱动分条、拆句合并、媒体句柄化、失败回灌 `notice` |
-| 行为 schema | `src/session/behavior.mjs` | `delivery` / `sticker` / `deferred` 三组表达字段，加载时校验；触发面与节拍在 `src/scheduling/config.mjs` |
+| 行为 schema | `src/session/behavior.mjs` | `delivery` / `sticker` 两组表达字段，加载时校验；触发面、节拍与延后回话在 `src/scheduling/config.mjs` |
 | 状态 | `state/sessions/**`、`state/session-runtime.json` | 主键一律规范 key；写入前 `parseKey(...).key` |
 
 核心层**不得**出现：平台名（`qq`）、平台专属类型名（`private` 作为判定条件）、平台报文字段（`data.qq`）、平台类型判断（`kind === 'private'` → 改 `shapeOfKey(key) === 'direct'`）。
@@ -72,7 +72,7 @@
 | --- | --- | --- |
 | `parseKey` | 这是哪个会话 | 文法 + 平台声明 |
 | `openTurn` | 能不能开始一轮 | 名单 + 静默状态 + operator 标记 |
-| `behaviorOf` | 这个会话按什么语感行动 | `platform.yml` 的 `behavior` 段（三组）+ 会话覆盖 + 内核兜底 |
+| `behaviorOf` | 这个会话按什么语感行动 | `platform.yml` 的 `behavior` 段（两组）+ 会话覆盖 + 内核兜底 |
 | `paceVerdict` | 现在该不该说 | 调度段 `pacing` / `spin` + 会话节奏状态 |
 | `buildTurnPrompt` | 说什么 | 行为 `delivery` + 人格 + 未读 |
 | `checkSend` | 这条能不能发出去 | 本轮许可 |
@@ -118,7 +118,7 @@
 
 ## 5. 行为配置：平台默认 + 会话覆盖
 
-行为只有一条解析链，没有"预设"这一层。下面这份 YAML 是写在 `platform.yml` 的 `behavior:` 段里的形态：只有**三组表达字段**（`delivery` / `sticker` / `deferred`）+ 语感提示词文件名。
+行为只有一条解析链，没有"预设"这一层。下面这份 YAML 是写在 `platform.yml` 的 `behavior:` 段里的形态：只有**两组表达字段**（`delivery` / `sticker`）+ 语感提示词文件名。
 
 ```yaml
 # 平台默认行为（platform.yml 的 behavior 段）
@@ -148,10 +148,8 @@ sticker:                    # 表情包
 # 分条节奏（`delivery.gapMs` / `maxMessagesPerReply` / `longGapProbability`）、合批（`trigger.events.backlog`）、
 # 送达方式（`delivery.mode`）都在 `scheduling:` 段，不在这一块。
 
-deferred:                   # 延后回话
-  enabled: true             # 关掉则 turn_finish 的 deferred 一律降级为 silent
-  minQuietMs: 60000
-  maxQuietMs: 600000
+# 延后回话（`turn.deferred.{enabled,minQuietMs,maxQuietMs}`）也在 `scheduling:` 段：
+# 它是回合预算的一部分，和 `turn.maxMs` 放在一起。
 ```
 
 `bootstrap`（会话首轮开场）与操作者通道（定时任务、控制台手动唤醒、`/say`）不受这组开关控制，它们走 operator 轴；行为配置只决定「用户消息能引起什么」。
@@ -168,7 +166,7 @@ platform.yml 的 behavior 段（平台默认）
 
 三处同一份 schema，缺什么就往下取；解析永远成功，不存在「档案不存在」这种故障态。`prompt` 是例外：内核没有默认提示词文本，只有平台层与会话覆盖两层，都没有时按空串渲染。
 
-内核 `DEFAULT_BEHAVIOR` 只给「什么都不开」的兜底：`delivery` 为 `ack ''`、`commands true`、`slang none`；`sticker.enabled false`、`includeInPrompt false`、`injectList false`、`collectEnabled false`；`deferred.enabled true`、`minQuietMs 0`、`maxQuietMs 600000`。触发面与节奏的兜底在调度段（`DEFAULT_SCHEDULING`），不在行为段。
+内核 `DEFAULT_BEHAVIOR` 只给「什么都不开」的兜底：`delivery` 为 `ack ''`、`commands true`、`slang none`；`sticker.enabled false`、`includeInPrompt false`、`injectList false`、`collectEnabled false`。触发面、节奏与延后回话的兜底都在调度段（`DEFAULT_SCHEDULING`），不在行为段。
 
 **v1 / v2 退役为两套取值，不再是可选对象。** 它们本来只有参数差异；想复刻哪一种，就在对应位置写那几项。QQ 的平台默认直接采用 `social-v2` 的实值（线上 19/19 都是它）：
 
@@ -185,7 +183,7 @@ platform.yml 的 behavior 段（平台默认）
 
 **两件容易混的事**：`pacing.replyDelayMs`（调度段）是「发出前的拟人等待」，在唯一管道里只应用一次（基线里 `cfg.social.activeReplyDelayMinMs/MaxMs` 散在 5 处调用）；`src/scheduling/pacing.mjs` 的档位令牌桶（`direct` / `ambient`）是「一段时间能发几条」的频率预算，仍由调度器 policy 提供，不进行为 schema。一个管延迟、一个管配额，不互相替代，也不重复判定。
 
-**配置分两处、各管一件事**：`profiles/platforms/<id>/platform.yml` 的 `behavior:` 段（三组表达字段 + `prompt` 指向的语感提示词 `style.md`）与会话档案里的覆盖段管「怎么说」；同一个 `platform.yml` 的 `scheduling:` 段（`preset` + 键覆盖）管「什么时候说」。覆盖范围 = 三组字段 + 语感提示词，逐字段合并、数组整体替换、`null` 表示「取平台默认」。
+**配置分两处、各管一件事**：`profiles/platforms/<id>/platform.yml` 的 `behavior:` 段（两组表达字段 + `prompt` 指向的语感提示词 `style.md`）与会话档案里的覆盖段管「怎么说」；同一个 `platform.yml` 的 `scheduling:` 段（`preset` + 键覆盖）管「什么时候说」，延后回话的开关与时长也在那里（`turn.deferred`）。覆盖范围 = 两组字段 + 语感提示词，逐字段合并、数组整体替换、`null` 表示「取平台默认」。
 
 **控制台按问句排列**，不暴露字段名：收到消息先回不发回执 / 斜杠命令走不走模型 / 黑话给谁看 / 用不用表情包 / 延后回话等多久。时间与节拍的问句在「调度」页（预设下拉 + 自动生成的键表单）。
 
@@ -411,7 +409,7 @@ deliverPromptNow:
 | 情况 | 结果 |
 | --- | --- |
 | `turnFinish` 工具未启用 | 403 |
-| `deferred` 但 `behavior.deferred.enabled === false` | 降级成 `silent`，`until` 置空 |
+| `deferred` 但 `scheduling.turn.deferred.enabled === false` | 降级成 `silent`，`until` 置空 |
 | `until` 解析不出或越界 | 夹到 `[minQuietMs, max(minQuietMs, maxQuietMs \|\| DEFERRED_MAX_MS)]`；彻底解析不出则 `silent` |
 | 没有在途回合 | 409「当前没有进行中的回合」 |
 
@@ -446,7 +444,7 @@ deliverPromptNow:
 
 `terminal: 'deferred'` 表示「现在不说、稍后再说」：
 
-1. 校验 `behavior.deferred.enabled`，关掉就降级 `silent`（§13.2）。
+1. 校验 `scheduling.turn.deferred.enabled`，关掉就降级 `silent`（§13.2）。
 2. `until` 夹到 `[minQuietMs, maxQuietMs]`，默认 60000 ~ 600000 毫秒。
 3. 回合按 `deferred` 结，`turn-log` 记 `terminal: 'deferred'`、`via: 'explicit'`。
 4. 到点由 `armDeferredWakeV2` 以 `resume` 原因重新走一次调度（`state.deferredWake` 是内存态，重启不恢复；重启后按未读重新判定）。

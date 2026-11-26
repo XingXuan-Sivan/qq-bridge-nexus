@@ -1,15 +1,16 @@
 // 平台详情：二级页（#platforms/<side>:<id>[/<tab>]）的正文，按标签页展开。
 //
-// 标签按「看什么」切，两侧基本盘一致，用户平台多一页机制与风格：
+// 标签按「看什么」切，两侧基本盘一致，用户平台多两页（调度机制 / 行为表现）：
 //   概览          这条实例此刻是什么状态（运行期、入站出站、探活、设为默认）+ 资产计数 + 诊断
 //   配置          可写项（条目开关、configSchema 生成的表单、Agent 平台的模型与思考强度）
 //   能力          能做什么（一句话结论 + 只读分组）+ 工具面 + 原始声明（折叠）
-//   机制与风格    平台事实与语感提示词（只有用户平台有）
+//   调度机制      什么时候被叫醒、一回合多久、发言上限（scheduling 段；只有用户平台有）
+//   行为表现      平台事实与语感提示词 + 表达字段（只有用户平台有）
 // 页头下面那句结论由注册表下发（`entry.promise.text`）：前端不拼「能发 / 不能发」，
 // 也不在这层维护第二张中文表 —— 否则接口与界面会对同一件事给出两个答案。
 //
 // 数据来自统一注册表的那一份快照（page.js 传进来的条目），只有需要正文的面板
-// （平台机制说明、平台行为、工具目录）才各自去请求自己的接口。
+// （平台机制说明、平台行为、调度字段、工具目录）才各自去请求自己的接口。
 //
 // 两侧的「运行期」语义不同，界面上分开说：
 //   · 用户平台每一条条目就是一个实例（平台 + 账号），各有自己的入站管线：`enabled`
@@ -33,6 +34,7 @@ import { mountPromptCard } from '../../components/prompt-card/prompt-card.js';
 import { mountAgentModel } from '../../components/agent-model/agent-model.js';
 import { capabilityLabel, conversationTypeLabel, conversationTypeTone, inboundStateLabel, inboundStateTone, outboundViaLabel } from '../../js/registry.js';
 import { mountBehaviorPanel } from './behavior-panel.js';
+import { mountSchedulingPanel } from './scheduling-panel.js';
 
 const SIDE_LABEL = { user: '用户平台', agent: 'Agent 平台' };
 const SOURCE_LABEL = { builtin: '内置', plugin: '插件', 'profile-only': '只有配置目录', 'config-only': '只有配置条目' };
@@ -57,19 +59,20 @@ let tab = 'connect';
 let onChanged = null; // 写成功后的刷新回调（由 page.js 提供：重拉注册表并重画）
 let onTab = null; // 切标签：由 page.js 把 sub/tab 写进地址栏
 let onBack = null; // 返回清单：由 page.js 切回 #platforms
-let promptCard = null; // 平台机制说明卡，只属于「机制与风格」
-let behaviorPanel = null; // 行为面板，只属于「机制与风格」
+let promptCard = null; // 平台机制说明卡，只属于「行为表现」
+let behaviorPanel = null; // 行为面板，只属于「行为表现」
 
-/** 标签：两侧共前三页，用户平台多一页机制与风格。 */
+/** 标签：两侧共前三页，用户平台多「调度机制」与「行为表现」两页。 */
 const TABS_COMMON = Object.freeze([
   { id: 'overview', label: '概览' },
   { id: 'config', label: '配置' },
   { id: 'capabilities', label: '能力' },
 ]);
-const TAB_VOICE = Object.freeze({ id: 'voice', label: '机制与风格' });
+const TAB_SCHEDULING = Object.freeze({ id: 'scheduling', label: '调度机制' });
+const TAB_BEHAVIOR = Object.freeze({ id: 'behavior', label: '行为表现' });
 
 function tabsOf(item) {
-  return item?.side === 'user' ? [...TABS_COMMON, TAB_VOICE] : TABS_COMMON;
+  return item?.side === 'user' ? [...TABS_COMMON, TAB_SCHEDULING, TAB_BEHAVIOR] : TABS_COMMON;
 }
 
 function tagsOf(list, render) {
@@ -409,12 +412,13 @@ function mountConfig(item) {
   }));
 }
 
-// ── 机制与风格（用户平台） ──────────────────────────────────────────────────
+// ── 行为表现（用户平台） ──────────────────────────────────────────────
 /**
- * 机制与风格：两段自带标题的内容（平台机制说明 / 平台行为），与能力页同一种「大卡里分节」的版式。
+ * 行为表现：两段自带标题的内容（平台机制说明 / 平台行为），与能力页同一种「大卡里分节」的版式。
  * 行为面板自己出两块分区，这里只给它一个分节容器，不再套一层卡。
+ * 时间与节拍不在这里：它们归「调度机制」页（scheduling 段）。
  */
-function voiceHtml() {
+function behaviorPageHtml() {
   return `<div class="prompt-card" id="platformPromptCard"></div>
     <p class="meta" id="platformPromptSections" role="status"></p>
     <div class="detail-sections" id="platformBehaviorsHost"></div>`;
@@ -438,7 +442,7 @@ function promptSectionsNote(prompt) {
 }
 
 /** 平台机制说明：正文来自 /api/platform/prompts/<id>，保存与还原都由提示词卡自己收口。 */
-async function mountVoice(item) {
+async function mountMechanics(item) {
   const host = root?.querySelector('#platformPromptCard');
   if (!host) return;
   const note = root?.querySelector('#platformPromptSections');
@@ -466,6 +470,15 @@ async function mountVoice(item) {
       if (r.prompt) renderNote(r.prompt);
       return { text: r.prompt?.text ?? '', factory: r.prompt?.factoryText ?? '' };
     },
+  });
+}
+
+// ── 调度机制（用户平台） ──────────────────────────────────────────
+function mountScheduling(item) {
+  const host = root?.querySelector('#platformSchedulingHost');
+  if (!host) return;
+  void mountSchedulingPanel(host, { platformId: item.id }).load().catch((error) => {
+    host.innerHTML = `<p class="meta err">读取平台调度失败：${esc(error?.message ?? error)}</p>`;
   });
 }
 
@@ -703,9 +716,12 @@ function paintPanel() {
   } else if (tab === 'capabilities') {
     host.innerHTML = capabilityHtml(entry);
     if (entry.side === 'agent') void mountToolSurface();
-  } else if (tab === 'voice') {
-    host.innerHTML = voiceHtml();
-    void mountVoice(entry).catch((error) => {
+  } else if (tab === 'scheduling') {
+    host.innerHTML = '<div class="detail-sections" id="platformSchedulingHost"></div>';
+    mountScheduling(entry);
+  } else if (tab === 'behavior') {
+    host.innerHTML = behaviorPageHtml();
+    void mountMechanics(entry).catch((error) => {
       const card = root?.querySelector('#platformPromptCard');
       if (card) card.innerHTML = `<p class="meta err">读取平台机制说明失败：${esc(error?.message ?? error)}</p>`;
     });

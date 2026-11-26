@@ -108,8 +108,8 @@ test('全局配置页：每个分区都写 config.json 顶层段，准入与会�
         (c) => c.role?.default === '审计卡'],
       ['人格卡生效方式', 'POST', '/api/roles/limit', { saveApply: 'immediate' },
         (c) => c.role?.saveApply === 'immediate'],
-      ['发言上限', 'POST', '/api/config/send-limit', { maxSendPerMinute: 5, maxSendPerHour: 20 },
-        (c) => c.limits?.send?.maxSendPerMinute === 5 && c.limits?.send?.maxSendPerHour === 20],
+      // 「发言上限」这一行已随配置面迁移删除：上限归平台调度段的 budget.send*（见
+      // test-send-limit-console.mjs），config.json 里不再有 limits.send。
       ['上下文压缩', 'POST', '/api/compact/config', { mode: 'early', thresholdWan: '6' },
         (c) => c.compact?.mode === 'early' && c.compact?.thresholdTokens === 60_000],
       ['所有者与管理员', 'POST', '/api/whitelist', { owner: '100001', admins: [] },

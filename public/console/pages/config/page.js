@@ -35,7 +35,7 @@ let pricingPanel = null;
 // 丢弃未保存的修改后，必须把控件恢复成服务端的值——只重置基线的话，用户切回来仍会看到刚才丢弃的编辑。
 // 重读完成后 saveBar.adoptIfPristine() 会用服务端值重拍基线（reset() 已清掉 touched 标记）。
 async function reloadConfigSections() {
-  await Promise.allSettled([loadSecurity(), loadSendLimit(), loadRoleDefault(), loadPersonaSettings(), loadAgentSection(), loadPermission(), loadMessageInject(), loadMedia(), refreshGlobalAccess()]);
+  await Promise.allSettled([loadSecurity(), loadRoleDefault(), loadPersonaSettings(), loadAgentSection(), loadPermission(), loadMessageInject(), loadMedia(), refreshGlobalAccess()]);
   compactPanel?.load();
   void pricingPanel?.load();
   requestStatusRefresh();
@@ -76,21 +76,6 @@ async function loadPermission() {
     setMsg('permissionMsg', `读取权限配置失败：${error?.message ?? error}`, 'err');
   }
 }
-
-const sendLimitSection = {
-  id: 'sendLimit',
-  label: '发言上限',
-  read: () => ({
-    maxSendPerMinute: Math.max(0, Math.round(Number($('sendLimitMin').value) || 0)),
-    maxSendPerHour: Math.max(0, Math.round(Number($('sendLimitHour').value) || 0)),
-  }),
-  save: async (value) => {
-    const r = await api('/api/config/send-limit', 'POST', value);
-    if (r.ok === false) return { ok: false, message: r.error || '保存失败' };
-    requestStatusRefresh();
-    return { ok: true, message: '已保存，立即生效' };
-  },
-};
 
 const permissionSection = {
   id: 'permission',
@@ -291,15 +276,7 @@ async function refreshSilence() {
   } catch {}
 }
 
-// ── 发言上限（二代 socialV2.send.maxSendPerMinute / maxSendPerHour）────────────
-async function loadSendLimit() {
-  const r = await api('/api/config/send-limit');
-  const send = (r && r.send) || {};
-  for (const [id, k, d] of [['sendLimitMin', 'maxSendPerMinute', 8], ['sendLimitHour', 'maxSendPerHour', 60]]) {
-    const el = $(id);
-    if (el && document.activeElement !== el) el.value = send[k] ?? d;
-  }
-}
+// ── 发言上限已归平台调度段（平台详情 › 调度机制 › 预算），这里只留只读的拦截计数 ──
 
 // ── 人格卡保存后的生效方式（注入上限已移到「注入块」页的 core-persona 块）──────
 async function loadPersonaSettings() {
@@ -580,9 +557,10 @@ const CONFIG_CARDS = {
     {
       id: 'section-sendlimit',
       title: '发言上限',
-      note: '保存后立即生效',
-      description: '二代仿真里每个群 / 私聊 AI 最多能发多少条，防止刷屏和账号风控；填 0 表示不限。',
-      body: '<div data-overview-fields="sendLimit"></div>',
+      note: '按平台设置',
+      description: '账号级上限已经归到平台详情 ›「调度机制」页的「预算」里：每个平台一套，填 0 表示不限。'
+        + '这里只显示最近 24 小时有没有被拦。',
+      body: '<div class="meta" id="sendLimitHits">最近 24 小时没有被拦过</div>',
     },
     {
       id: 'section-compact-config',
@@ -694,7 +672,7 @@ export function init() {
   // 页面级保存：安全、全局准入、默认人格、发言上限、令牌。令牌放最后——它换的是后续请求的凭据。
   saveBar = createSaveDock({
     page: 'config',
-    sections: [securitySection, globalAccessSection, roleDefaultSection, personaSettingsSection, compactSection, sendLimitSection, permissionSection, messageInjectSection, mediaSection, tokenSection],
+    sections: [securitySection, globalAccessSection, roleDefaultSection, personaSettingsSection, compactSection, permissionSection, messageInjectSection, mediaSection, tokenSection],
     actions: [{
       id: 'discard',
       label: '撤销未保存的修改',

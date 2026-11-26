@@ -11,6 +11,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { bridgeHarness } from './audit-bridge-harness.mjs';
+import { normalizeBehaviorOverride } from '../src/session/behavior.mjs';
 
 const GROUP = 'qq:group:456';
 const PRIVATE = 'qq:private:123';
@@ -52,9 +53,13 @@ test('触发面与行为段分家：什么消息能叫起回合由平台调度�
     assert.equal(h.triggerEventsOf(GROUP).atMention, true);
     assert.equal(h.triggerEventsOf(GROUP).idle, false);
     assert.equal(h.triggerEventsOf(GROUP).probability, 0);
-    // 行为覆盖只影响「怎么回」，不再有 wake 这一组可写。
-    h.state.profiles[GROUP] = { behavior: { deferred: { minQuietMs: 70000 } } };
-    assert.equal(h.behaviorOf(GROUP).deferred.minQuietMs, 70000);
+    // 行为覆盖只影响「怎么回」：延后回话已归调度段，写进行为档案会被拒收。
+    assert.throws(
+      () => normalizeBehaviorOverride({ deferred: { minQuietMs: 70000 } }),
+      /不支持字段「deferred」/,
+      '延后回话的时长归 scheduling.turn.deferred，行为段不再收',
+    );
+    assert.equal(h.behaviorOf(GROUP).deferred, undefined, '行为段没有 deferred');
     assert.equal(h.triggerEventsOf(GROUP).atMention, true, '改行为不动触发面');
   } finally {
     await h.close();

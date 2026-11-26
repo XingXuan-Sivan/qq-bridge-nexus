@@ -13,6 +13,7 @@ import { join as joinPath } from 'node:path';
 import { createScheduler } from '../src/scheduler/engine.js';
 import { configureKeys, isSessionKey, parseKey } from '../src/session/key.mjs';
 import { applyBehaviorPatch, behaviorFieldSpecs, behaviorPatchFromFlat, behaviorToFlat } from '../src/session/behavior.mjs';
+import { presetOfScheduling, resolveSchedulingConfig, SCHEDULING_PRESET_CHOICES, SCHEDULING_PRESET_VALUES, schedulingFieldSpecs, schedulingPatchFromFlat, schedulingToFlat } from '../src/scheduling/config.mjs';
 import { addBuckets, CN_HOLIDAYS, costOfBuckets, isPeakAt, priceTableFromCatalog, ratesAt, tierAt, totalTokensOf, ZERO_BUCKETS } from '../src/model-prices.js';
 import { withBuiltin } from '../src/pricing/builtins.mjs';
 import { mergeCatalog, normalizeLocalPricing } from '../src/pricing/store.mjs';
@@ -824,13 +825,16 @@ export function makeFixtureState() {
           // 与 profiles/platforms/qq/platform.yml 的出厂值一致：界面看到的就是真平台默认。
           delivery: { ack: '', commands: true, slang: 'group' },
           sticker: { enabled: true, maxListCount: 100, includeInPrompt: true, injectList: false, promptMaxStickers: 8, maxBytes: 10485760, collectEnabled: true, collectMaxPerMinute: 2, collectMaxPerHour: 10, collectMaxRemarkChars: 20 },
-          deferred: { enabled: true, minQuietMs: 60000, maxQuietMs: 600000 },
           prompt: '【平台】你在 QQ 里说话。\n（离线示例：演示用的语感提示词，不会写进任何真实配置。）',
         },
         factoryPrompt: '（出厂提示词：离线示例。）',
       },
     },
-    limits: { send: { maxSendPerMinute: 8, maxSendPerHour: 60 } },
+    // 调度段就是 `platform.yml` 的 scheduling：一个预设 + 相对预设的差异。
+    // 控制台只通过 /api/platforms/:id/scheduling 读、写这一份。
+    platformScheduling: {
+      qq: { preset: 'social-v2', config: structuredClone(SCHEDULING_PRESET_VALUES['social-v2']) },
+    },
     inject: { wakeMessageLimit: 12, wakeRecentLimit: 4, wakeMaxChars: 6000, inlineWakeMessages: true },
   media: {
     defaults: { strategy: 'auto', budget: { maxItems: 3, maxBytes: 8000000, maxPixels: 4000000 } },
@@ -1279,10 +1283,68 @@ export async function startConsoleFixture({ port = 0, original = false, htmlPath
         const restart = enabled !== undefined || Object.keys(patch).some((key) => transportKeys.includes(key));
         return json({ ok: true, requiresRestart: restart });
       }
-      if (path === '/api/config/send-limit') {
-        if (method === 'GET') return json({ ok: true, send: state.limits.send });
-        state.limits.send = { maxSendPerMinute: Number(body?.maxSendPerMinute) || 0, maxSendPerHour: Number(body?.maxSendPerHour) || 0 };
-        return json({ ok: true, send: state.limits.send });
+      // 平台调度：`platform.yml` 的 scheduling 段。与后端同一套 config.mjs 做校验与扁平化，
+      // 页面看到的 spec / values / effectivePreset 都是真函数算出来的。
+      const platformSchedulingMatch = path.match(/^\/api\/platforms\/([^/]+)\/scheduling$/);
+      if (platformSchedulingMatch) {
+        const platformId = decodeURIComponent(platformSchedulingMatch[1]);
+        const entry = state.platformScheduling?.[platformId];
+        if (!entry) return json({ ok: false, error: `没有这个平台：${platformId}` }, 404);
+        const schedulingView = (problems = []) => json({
+          ok: true,
+          preset: entry.preset,
+          effectivePreset: presetOfScheduling(entry.config),
+          presets: SCHEDULING_PRESET_CHOICES,
+          values: schedulingToFlat(entry.config),
+          spec: schedulingFieldSpecs(entry.config, { preset: entry.preset }),
+          capabilities: {},
+          problems,
+        });
+        if (method === 'GET') {
+          const preview = url.searchParams.get('preset');
+          if (preview && !SCHEDULING_PRESET_VALUES[preview]) {
+            return json({ ok: false, error: `preset 只能是 ${Object.keys(SCHEDULING_PRESET_VALUES).join(' / ')}` }, 400);
+          }
+          if (preview) {
+            const previewConfig = structuredClone(SCHEDULING_PRESET_VALUES[preview]);
+            return json({
+              ok: true,
+              preset: preview,
+              effectivePreset: presetOfScheduling(previewConfig),
+              presets: SCHEDULING_PRESET_CHOICES,
+              values: schedulingToFlat(previewConfig),
+              spec: schedulingFieldSpecs(previewConfig, { preset: preview }),
+              capabilities: {},
+              problems: [],
+            });
+          }
+          return schedulingView();
+        }
+        if (method === 'PUT') {
+          const preset = body?.preset ?? entry.preset;
+          if (!SCHEDULING_PRESET_VALUES[preset]) {
+            return json({ ok: false, error: `preset 只能是 ${Object.keys(SCHEDULING_PRESET_VALUES).join(' / ')}` }, 400);
+          }
+          const values = body?.values ?? {};
+          if (typeof values !== 'object' || Array.isArray(values)) {
+            return json({ ok: false, error: 'values 必须是对象' }, 400);
+          }
+          let patch;
+          try {
+            patch = schedulingPatchFromFlat(values);
+          } catch (error) {
+            return json({ ok: false, error: error?.message ?? '调度值无效' }, 400);
+          }
+          try {
+            entry.config = resolveSchedulingConfig({ preset, ...patch }, { preset, source: `${platformId}/platform.yml` }).config;
+          } catch (error) {
+            return json({ ok: false, error: error?.message ?? '调度值无效' }, 400);
+          }
+          entry.preset = preset;
+          requests.push({ method, path, body });
+          return schedulingView();
+        }
+        return json({ ok: false, error: '不支持的方法' }, 405);
       }
       if (path === '/api/config/message-inject') {
         // 注入条数由「扩展功能 → 消息注入」卡片维护；离线预览只回显内存里的那份。

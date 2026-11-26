@@ -107,7 +107,7 @@ function tileHtmlOf(meta, item) {
       `<span class="tag">${esc(item.id)}</span>`,
       `<span class="tag">${esc(SOURCE_LABEL[item.source] ?? item.source)}</span>`,
       item.side === 'user' ? `<span class="tag">${item.inbound ? '可收发' : '只出不进'}</span>` : '',
-      item.side === 'user' && item.behavior ? '<span class="tag">机制与风格</span>' : '',
+      item.side === 'user' && item.behavior ? '<span class="tag">行为表现</span>' : '',
       item.side === 'agent' ? `<span class="tag">能力 ${(item.capabilities ?? []).length}</span>` : '',
     ].filter(Boolean),
     interactive: true,

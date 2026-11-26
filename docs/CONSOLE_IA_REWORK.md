@@ -243,7 +243,7 @@ modelCatalog:
 | 默认用户平台 | `POST /api/config/runtime`（`defaultUser`） | `platforms.active.user` |
 | 默认人格 | `POST /api/config/role-default` | `role.default` |
 | 人格卡生效方式 | `POST /api/roles/limit` | `role.saveApply` |
-| 发言上限 | `POST /api/config/send-limit` | `limits.send` |
+| 发言上限 | ~~`POST /api/config/send-limit`~~（P2 已下线） | ~~`limits.send`~~ → 平台调度 `budget.sendPerMinute / sendPerHour` |
 | 上下文压缩 | `POST /api/compact/config` | `compact` |
 | 所有者与管理员 | `POST /api/whitelist` | `owner` / `admins` |
 | 权限级别 | `POST /api/config/permission` | `permission` |

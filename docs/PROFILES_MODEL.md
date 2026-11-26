@@ -23,7 +23,7 @@
 
 | 轴 | 取值 | 决定什么 | 住哪 |
 | --- | --- | --- | --- |
-| **行为** `behavior` | `null`（跟随平台）或**覆盖对象**（`delivery` / `sticker` / `deferred` / `prompt` 的子集） | 说出去的方式（回执 / 命令 / 黑话）、用不用表情包、延后回话的区间、语感提示词怎么拼。**时间与节拍不在这**——触发面、节奏、在场、预算都在平台 `scheduling` 段 | 会话档案 `behavior` → 平台 `platform.yml` 的 `behavior` 段 + 同级 `style.md` → 内核 `DEFAULT_BEHAVIOR`（`src/session/behavior.mjs`） |
+| **行为** `behavior` | `null`（跟随平台）或**覆盖对象**（`delivery` / `sticker` / `prompt` 的子集） | 说出去的方式（回执 / 命令 / 黑话）、用不用表情包、语感提示词怎么拼。**时间与节拍不在这**——触发面、节奏、在场、预算与延后回话都在平台 `scheduling` 段 | 会话档案 `behavior` → 平台 `platform.yml` 的 `behavior` 段 + 同级 `style.md` → 内核 `DEFAULT_BEHAVIOR`（`src/session/behavior.mjs`） |
 | **注入预设** `agentPreset` | `inherit` / `injected` / `agent-default` | 用桥接注入的那份 `bridge` 预设，还是跑执行体自带默认预设 | 会话档案 `agentPreset`；`inherit` 取全局 `config.json` 的 `agentPreset.default`（缺省 `injected`） |
 | **权限条目标** `permission` | 执行体权限目录里的条目名（`inherit` = 跟随全局） | 这个会话里工具能走到哪一档 | 会话档案 `permission`；`inherit` 取 `config.json` 的 `permission.default`（缺省 `workspace-write`）；**目录由执行体提供** |
 
@@ -160,8 +160,8 @@ artifacts/                        # 各 Agent 平台的产物根（目录名 = a
 | `segments` | 消息段声明（如 `at: { type: at, idKey: qq }`）：内核拼 `at` 段时按这里声明的类型与字段名走 |
 | `conversationTypes` | **会话类型的名字由平台声明**：左键是标识里的第二段，右键是内核形状（只认 `group` / `direct` / `temp`）。QQ 是 `{ group: group, private: direct }` |
 | `prompt` | 平台机制说明文件：`{ active: mechanics.md, default: mechanics.default.md }` |
-| `behavior` | 平台默认行为：`prompt`（语感提示词文件名）+ `delivery` / `sticker` / `deferred` 三组表达字段（§3.2）；缺省或整段缺失都回落内核默认 |
-| `scheduling` | 平台默认调度：`preset`（`social-v1` / `social-v2`）+ 键值覆盖（触发面、合批、预算、在场、冷场、投递、回合上限）；缺省按平台能力推默认档，见 `docs/SCHEDULING_SPEC.md` |
+| `behavior` | 平台默认行为：`prompt`（语感提示词文件名）+ `delivery` / `sticker` 两组表达字段（§3.2）；缺省或整段缺失都回落内核默认 |
+| `scheduling` | 平台默认调度：`preset`（`social-v1` / `social-v2`）+ 键值覆盖（触发面、合批、预算、在场、冷场、投递、回合上限与延后回话）；缺省按平台能力推默认档，见 `docs/SCHEDULING_SPEC.md` |
 | `vars` | 提示词变量（`platform` / `displayName` / `owner`）；构建期渲染产物、运行期渲染唤醒提示词都读它，白名单外键丢弃 |
 | `configSchema` | 这个平台有哪些配置项（扁平字段，`additionalProperties: true`，不设 `required`）；注册表用它判 `config_invalid`，控制台用它画表单 |
 
@@ -170,20 +170,19 @@ artifacts/                        # 各 Agent 平台的产物根（目录名 = a
 
 ### 3.2 平台行为 `behavior` 段与 `style.md`
 
-`behavior` 段只写三组字段（**表达面**：怎么说、用不用表情、要不要延后），**字段名与默认值以内核 `DEFAULT_BEHAVIOR` 为准**：
+`behavior` 段只写两组字段（**表达面**：怎么说、用不用表情），**字段名与默认值以内核 `DEFAULT_BEHAVIOR` 为准**：
 
 | 组 | 管什么 | 典型字段 |
 | --- | --- | --- |
 | `delivery` | 说出去的方式 | `ack`（回执）、`commands`（斜杠命令直执）、`slang`（黑话注入范围） |
 | `sticker` | 表情包：能力开关、列表长度、是否进提示词、收藏限额 | `enabled` / `maxListCount` / `includeInPrompt` / `injectList` / `promptMaxStickers` / `maxBytes` / `collectEnabled` / `collectMaxPerMinute` / `collectMaxPerHour` / `collectMaxRemarkChars` |
-| `deferred` | 延后回话：开不开、最短 / 最长静默 | `enabled` / `minQuietMs` / `maxQuietMs` |
 
 **时间与节拍不属于行为段**：什么消息能叫起回合（`trigger.*`）、首条延迟与冷却（`pacing.*`）、冷场试探（`spin.*`）、
-在场连续性（`presence.*`）、回合上限（`turn.*`）、出站分条与规模（`delivery.*`）、唤醒预算（`budget.*`）都在平台调度的
+在场连续性（`presence.*`）、回合上限与延后回话（`turn.*`）、出站分条与规模（`delivery.*`）、唤醒预算与发言上限（`budget.*`）都在平台调度的
 `scheduling` 段（键表见 `docs/PLATFORM_PAGES_SPEC.md` §2，实现见 `src/scheduling/config.mjs`）。改语感只动 `behavior`，
 改节拍只动 `scheduling`，两边不重叠。
-`deferred` 组的默认值是 `enabled: true` / `minQuietMs: 0` / `maxQuietMs: 600000`；QQ 平台把它收紧成 60000 / 600000。
-这一组是 `turn_finish(terminal=deferred)` 的硬边界，参数语义见 `docs/MESSAGE_PACING.md` §7。
+延后回话现在是 `scheduling.turn.deferred`：默认 `enabled: true` / `minQuietMs: 0` / `maxQuietMs: 600000`；QQ 平台把它收紧成 60000 / 600000。
+它是 `turn_finish(terminal=deferred)` 的硬边界，参数语义见 `docs/MESSAGE_PACING.md` §7。
 
 `behavior.prompt` 指向语感提示词文件（默认 `style.md`），它与 `mechanics.md` 同级、**每轮按文件戳热读**：
 改完下一轮生效，不需要重启。文件里的 `<!-- section: … -->` 标记在读取时剥掉。

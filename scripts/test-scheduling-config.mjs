@@ -8,8 +8,11 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
-import { DEFAULT_PRESET, DEFAULT_SCHEDULING, SCHEDULING_PRESETS, resolveSchedulingConfig, toEnginePolicy } from '../src/scheduling/config.mjs';
-import { readPlatformScheduling } from '../src/platforms/index.mjs';
+import {
+  DEFAULT_PRESET, DEFAULT_SCHEDULING, SCHEDULING_PRESETS, presetOfScheduling, resolveSchedulingConfig,
+  schedulingFieldSpecs, schedulingPatchFromFlat, schedulingPresetDiff, schedulingToFlat, toEnginePolicy,
+} from '../src/scheduling/config.mjs';
+import { readPlatformScheduling, writePlatformScheduling } from '../src/platforms/index.mjs';
 
 let failures = 0;
 const test = (name, run) => {
@@ -160,6 +163,113 @@ test('区间键按整体覆盖，不会被拆成未知子键', () => {
   });
   const got = readPlatformScheduling({ root, id: 'qq' });
   assert.deepEqual(got.config.presence.runMs, { min: 1000, max: 2000 });
+});
+
+test('发言上限与延后回话也在调度段：预设值落位、可选 0、进引擎策略', () => {
+  const v1 = resolveSchedulingConfig({}, { preset: 'social-v1' }).config;
+  const v2 = resolveSchedulingConfig({}).config;
+  assert.equal(v1.budget.sendPerMinute, 8);
+  assert.equal(v1.budget.sendPerHour, 60);
+  assert.equal(v2.budget.sendPerMinute, 10);
+  assert.equal(v2.budget.sendPerHour, 140);
+  // 0 = 不限：不是「没填」，必须原样留下。
+  assert.equal(resolveSchedulingConfig({ budget: { sendPerMinute: 0, sendPerHour: 0 } }).config.budget.sendPerMinute, 0);
+
+  // 延后回话的边界两档一致（60 秒 ~ 10 分钟），开关可关。
+  for (const config of [v1, v2]) {
+    assert.deepEqual(config.turn.deferred, { enabled: true, minQuietMs: 60000, maxQuietMs: 600000 });
+  }
+  const closed = resolveSchedulingConfig({ turn: { deferred: { enabled: false } } }).config;
+  assert.equal(closed.turn.deferred.enabled, false);
+  assert.equal(closed.turn.deferred.minQuietMs, 60000, '只改开关，时长保留');
+
+  const policy = toEnginePolicy(v2);
+  assert.equal(policy.budget.sendPerMinute, 10);
+  assert.equal(policy.turn.deferred.maxQuietMs, 600000);
+});
+
+test('扁平往返与档位判定：51 个叶子、改一个就是自定义、差异只留改过的', () => {
+  const v2 = resolveSchedulingConfig({}).config;
+  const flat = schedulingToFlat(v2);
+  assert.equal(Object.keys(flat).length, 51);
+  assert.equal(flat['budget.sendPerMinute'], 10);
+  assert.equal(flat['turn.deferred.enabled'], true);
+  assert.deepEqual(flat['presence.runMs'], { min: 1800000, max: 1800000 }, '区间是一整块，不拆成 min/max 键');
+
+  // 扁平 → 嵌套：键就是 schema 路径。
+  const patch = schedulingPatchFromFlat({ 'batch.quietMs': 2500, 'trigger.events.keywords': ['甲', '乙'] });
+  assert.deepEqual(patch, { batch: { quietMs: 2500 }, trigger: { events: { keywords: ['甲', '乙'] } } });
+  assert.throws(() => schedulingPatchFromFlat({ 'batch.qiuetMs': 1 }), /不支持字段「batch\.qiuetMs」，是不是「batch\.quietMs」/);
+
+  // 档位：逐字段比对，改任何一个都算自定义。
+  assert.equal(presetOfScheduling(v2), 'social-v2');
+  assert.equal(presetOfScheduling(resolveSchedulingConfig({}, { preset: 'social-v1' }).config), 'social-v1');
+  const tweaked = resolveSchedulingConfig({ budget: { sendPerMinute: 3 } }).config;
+  assert.equal(presetOfScheduling(tweaked), 'custom');
+
+  // 差异：只留与预设不同的叶子，形状仍是嵌套的。
+  assert.deepEqual(schedulingPresetDiff(v2, 'social-v2'), {});
+  assert.deepEqual(schedulingPresetDiff(tweaked, 'social-v2'), { budget: { sendPerMinute: 3 } });
+});
+
+test('控制台字段声明：十组卡片、字段带中文标签与预设值，区间拆成两格', () => {
+  const config = resolveSchedulingConfig({ batch: { quietMs: 2500 } }).config;
+  const spec = schedulingFieldSpecs(config, { preset: 'social-v2' });
+  const sections = spec.filter((item) => item.type === 'section');
+  assert.equal(sections.length, 10);
+  assert.deepEqual(sections.map((item) => item.name), [
+    'section.trigger', 'section.wake', 'section.batch', 'section.presence', 'section.budget',
+    'section.spin', 'section.pacing', 'section.steer', 'section.delivery', 'section.turn',
+  ]);
+  for (const section of sections) assert.equal(section.card, true, '每组是一张卡');
+
+  const byName = new Map(spec.filter((item) => item.name && item.type !== 'section').map((item) => [item.name, item]));
+  // 区间拆成两格（毫秒），两格都带预设值与「改过没有」。
+  assert.equal(byName.get('presence.runMs.min').type, 'number');
+  assert.equal(byName.get('presence.runMs.min').unit, '毫秒');
+  assert.equal(byName.get('presence.runMs.min').presetValue, 1800000);
+  assert.equal(byName.get('batch.quietMs').value, 2500);
+  assert.equal(byName.get('batch.quietMs').presetValue, 4000);
+  assert.equal(byName.get('batch.quietMs').changed, true);
+  assert.equal(byName.get('batch.maxWaitMs').changed, false);
+  // 枚举 / 开关 / 数组各有各的控件。
+  assert.equal(byName.get('trigger.mode').type, 'select');
+  assert.deepEqual(byName.get('trigger.mode').values, ['everyMessage', 'mention+batch', 'batchOnly']);
+  assert.equal(byName.get('trigger.events.private').type, 'switch');
+  assert.equal(byName.get('trigger.events.keywords').type, 'textarea');
+  assert.equal(byName.get('budget.sendPerMinute').label, '每分钟最多发几条');
+  // 每个字段都有可读标签，页面不解析路径。
+  for (const field of spec.filter((item) => item.name && item.type !== 'section')) {
+    assert.equal(typeof field.label, 'string');
+    assert.equal('path' in field, false);
+  }
+});
+
+test('写盘：只把与预设不同的部分写回 platform.yml，改回预设后只剩 preset 一行', () => {
+  const { root, dir } = sandbox({
+    platform: 'version: 1\nid: qq\nlabel: QQ\nscheduling:\n  preset: social-v2\nbehavior:\n  prompt: ""\n',
+    tools: TOOLS_SEND,
+  });
+  const first = writePlatformScheduling({
+    root,
+    id: 'qq',
+    preset: 'social-v2',
+    values: { 'batch.quietMs': 2500, 'budget.sendPerMinute': 5, 'trigger.events.keywords': ['甲', '乙'] },
+  });
+  assert.equal(first.preset, 'social-v2');
+  assert.equal(first.config.batch.quietMs, 2500);
+  const text = fs.readFileSync(path.join(dir, 'platform.yml'), 'utf8');
+  assert.match(text, /scheduling:\n {2}preset: social-v2\n/);
+  assert.match(text, / {4}quietMs: 2500/);
+  assert.match(text, / {6}keywords: \["甲", "乙"\]/, '数组写成 JSON 数组仍是合法 YAML');
+  assert.doesNotMatch(text, /maxWaitMs/, '与预设相同的字段不落盘');
+  assert.match(text, /behavior:\n {2}prompt: ""/, '后面的段原样保留');
+
+  // 清空差异 = 回到预设：档案里只剩 preset。
+  writePlatformScheduling({ root, id: 'qq', preset: 'social-v2', values: {} });
+  const reverted = fs.readFileSync(path.join(dir, 'platform.yml'), 'utf8');
+  assert.match(reverted, /scheduling:\n {2}preset: social-v2\n/);
+  assert.doesNotMatch(reverted, /quietMs/);
 });
 
 if (failures > 0) {

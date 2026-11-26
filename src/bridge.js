@@ -125,7 +125,7 @@ import { textifyTransformer } from './media/transformers/textify.mjs';
 import { findRegistryPlatform, platformRegistrySnapshot, vetPlatformConfig } from './platforms/registry.mjs';
 // 平台清单与提示词变量都来自平台目录（C2b）：profiles/platforms/<id>/platform.yml 是唯一源，
 // src/ 里不再有内置平台清单，插件只能经 adapters:provide 注册一份「描述」。
-import { behaviorFieldSpecs, capabilityAllows, listAgentPlatformDirs, listPlatforms, readPlatformBehavior, readPlatformConversationTypes, readPlatformScheduling, readPlatformSegments, readPlatformTools, readAgentPlatformTools, restorePlatformBehavior, writePlatformBehavior } from './platforms/index.mjs';
+import { behaviorFieldSpecs, capabilityAllows, listAgentPlatformDirs, listPlatforms, readPlatformBehavior, readPlatformConversationTypes, readPlatformScheduling, readPlatformSegments, readPlatformTools, readAgentPlatformTools, restorePlatformBehavior, writePlatformBehavior, writePlatformScheduling } from './platforms/index.mjs';
 import { createAdapterRegistry } from './platforms/adapter-registry.mjs';
 import {
   INHERIT_PERMISSION,
@@ -209,7 +209,7 @@ import { tighterTier } from './scheduling/batching.mjs';
 import { createPacingState, normalizePacingState, takeToken, refundToken, pacingSnapshot } from './scheduling/pacing.mjs';
 import { clearAcknowledgedOverflow, noteOverflow } from './scheduling/cursor.mjs';
 import { tierOf, semanticWakeReason } from './scheduling/policy.mjs';
-import { toEnginePolicy } from './scheduling/config.mjs';
+import { toEnginePolicy, schedulingToFlat, schedulingFieldSpecs, presetOfScheduling, SCHEDULING_PRESET_CHOICES, SCHEDULING_PRESETS, SCHEDULING_PRESET_VALUES } from './scheduling/config.mjs';
 import { createScheduler as createWakeScheduler } from './scheduling/scheduler.mjs';
 import { heatOf, effectivePolicy, bucketTierOf, shouldInjectAmbient } from './scheduling/heat.mjs';
 // 多管理员名单与能力判定（纯函数；owner 独占项不放进 ADMIN_CAPS）。
@@ -1489,11 +1489,8 @@ function loadConfig() {
     totalChars: boundedInt(file.forward?.totalChars, 500, 40000, 6000),
   };
   cfg.limits = {
-    send: {
-      // 发言上限只有这一处来源：config.json 的 limits.send（缺省按出厂 10/120）。
-      maxSendPerMinute: Number(file.limits?.send?.maxSendPerMinute ?? 10),
-      maxSendPerHour: Number(file.limits?.send?.maxSendPerHour ?? 120),
-    },
+    // 账号级的发言上限不在这里：归平台调度段的 budget（每个平台可不同），
+    // 见 docs/PLATFORM_PAGES_SPEC.md §2.4；控制台在「调度机制」页改。
     initialPromptMaxChars: Number(file.limits?.initialPromptMaxChars ?? cfg.socialV2.initialPromptMaxChars) || 2000,
     // 消息详情与引用解析回给模型的正文上限。够长才读得懂公告/长消息，又不至于把唤醒 prompt 撑爆。
     messageDetailChars: boundedInt(file.limits?.messageDetailChars, 200, 8000, 1200),
@@ -7328,6 +7325,79 @@ let mediaSweepTimer = null;
           }
           return;
         }
+        // 平台调度（调度机制页）：platform.yml 的 scheduling 段。字段集就是调度 schema；
+        // 档案里写 `preset` + 只落与预设不同的键，页面据此显示「基于哪档、改了什么」。
+        const platformSchedulingRoute = url.pathname.match(/^\/api\/platforms\/([a-z][a-z0-9-]{0,39})\/scheduling$/);
+        if (platformSchedulingRoute) {
+          const schedulingPlatform = platformSchedulingRoute[1];
+          const readScheduling = () => readPlatformScheduling({ root: PLATFORMS_ROOT, id: schedulingPlatform });
+          const schedulingView = (read) => ({
+            ok: true,
+            preset: read.preset,
+            effectivePreset: presetOfScheduling(read.config),
+            presets: SCHEDULING_PRESET_CHOICES,
+            values: schedulingToFlat(read.config),
+            spec: schedulingFieldSpecs(read.config, { preset: read.preset }),
+            capabilities: read.capabilities,
+            problems: read.problems,
+          });
+          try {
+            if (req.method === 'GET') {
+              // `?preset=social-v1` = 预览那一档：页面换档位时先把值取回来填表，确认后才写盘。
+              const preview = url.searchParams.get('preset');
+              if (preview) {
+                if (!SCHEDULING_PRESETS.includes(preview)) {
+                  sendJson({ ok: false, error: `preset 只能是 ${SCHEDULING_PRESETS.join(' / ')}` }, 400);
+                  return;
+                }
+                const read = readScheduling();
+                sendJson({
+                  ok: true,
+                  preset: preview,
+                  effectivePreset: preview,
+                  presets: SCHEDULING_PRESET_CHOICES,
+                  values: schedulingToFlat(SCHEDULING_PRESET_VALUES[preview]),
+                  spec: schedulingFieldSpecs(SCHEDULING_PRESET_VALUES[preview], { preset: preview }),
+                  capabilities: read.capabilities,
+                  problems: [],
+                });
+                return;
+              }
+              sendJson(schedulingView(readScheduling()));
+              return;
+            }
+            if (req.method === 'PUT') {
+              const body = await readBody();
+              if (!body || typeof body !== 'object' || Array.isArray(body)) {
+                sendJson({ ok: false, error: '提交内容必须是对象' }, 400);
+                return;
+              }
+              if (body.preset !== undefined && !SCHEDULING_PRESETS.includes(String(body.preset))) {
+                sendJson({ ok: false, error: `preset 只能是 ${SCHEDULING_PRESETS.join(' / ')}` }, 400);
+                return;
+              }
+              if (body.values !== undefined && (typeof body.values !== 'object' || Array.isArray(body.values))) {
+                sendJson({ ok: false, error: 'values 必须是对象' }, 400);
+                return;
+              }
+              writePlatformScheduling({
+                root: PLATFORMS_ROOT,
+                id: schedulingPlatform,
+                ...(body.preset === undefined ? {} : { preset: String(body.preset) }),
+                values: body.values ?? {},
+              });
+              // 冷却、冷场计时、发言上限都从这一份配置读，写完立刻按新值重排。
+              rescheduleIdleTimers();
+              ext.audit.append('config.platform_scheduling.write', { platform: schedulingPlatform, preset: body.preset ?? null });
+              sendJson(schedulingView(readScheduling()));
+              return;
+            }
+            sendJson({ ok: false, error: '不支持的方法' }, 405);
+          } catch (error) {
+            sendJson({ ok: false, error: error?.message ?? '平台调度操作失败' }, 400);
+          }
+          return;
+        }
         // 外部 MCP 管理：列表 + CRUD + test/refresh/logs。只接受控制台令牌（上面的集中校验），
         // 秘密值只走 state/extensions/secrets.json；server.json 里只保留 secret:<name> 引用。
         if (req.method === 'GET' && url.pathname === '/api/extensions/mcp') {
@@ -8826,38 +8896,6 @@ let mediaSweepTimer = null;
           }
           return;
         }
-        // ── 全局配置：发言上限（系统层 limits.send；不写回 socialV2） ─────────
-        if (req.method === 'GET' && url.pathname === '/api/config/send-limit') {
-          sendJson({ ok: true, send: cfg.limits?.send ?? { maxSendPerMinute: 0, maxSendPerHour: 0 } });
-          return;
-        }
-        if (req.method === 'POST' && url.pathname === '/api/config/send-limit') {
-          const body = await readBody();
-          const readLimit = (value) => {
-            const n = Math.round(Number(value) || 0);
-            if (n < 0 || n > 10_000) throw new Error('发言上限必须是 0–10000 之间的整数');
-            return n;
-          };
-          let send;
-          try {
-            send = {
-              ...(cfg.limits?.send ?? {}),
-              maxSendPerMinute: readLimit(body.maxSendPerMinute),
-              maxSendPerHour: readLimit(body.maxSendPerHour),
-            };
-          } catch (error) {
-            sendJson({ ok: false, error: error.message }, 400);
-            return;
-          }
-          const configFile = path.join(ROOT, 'config.json');
-          const file = readConfigObject(configFile);
-          file.limits = { ...(file.limits ?? {}), send };
-          atomicWriteJson(configFile, file);
-          cfg.limits = { ...(cfg.limits ?? {}), send: { ...(cfg.limits?.send ?? {}), ...send } };
-          log(`控制台：发言上限已更新（每分钟 ${send.maxSendPerMinute} / 每小时 ${send.maxSendPerHour}）`);
-          sendJson({ ok: true, send });
-          return;
-        }
         // ── 全局配置：消息注入规模（socialV2.context；只影响唤醒提示词） ─────────
         if (req.method === 'GET' && url.pathname === '/api/config/message-inject') {
           sendJson({ ok: true, inject: wakeInjectSettings() });
@@ -9141,8 +9179,8 @@ let mediaSweepTimer = null;
             },
             recommended: cfg.socialV2?.provideRecommendations === false ? null : {
               wake: triggerEventsV2(),
-              send: behaviorOf(key).send,
-              deferred: behaviorOf(key).deferred,
+              send: sendLimitV2(),
+              deferred: turnDeferredV2(),
             },
             enabledTools,
             unreadCount: st.unread.length,
@@ -9334,9 +9372,9 @@ let mediaSweepTimer = null;
               return;
             }
           }
-          // 推迟时长受当前会话的平台行为约束：平台没开 deferred 就不许开，
+          // 推迟时长受当前平台调度段的 turn.deferred 约束：平台没开 deferred 就不许开，
           // 开了也要落进 [minQuietMs, maxQuietMs]，否则模型能凭一句 until 绕过节奏配置。
-          const deferredPolicy = behaviorOf(key).deferred ?? {};
+          const deferredPolicy = turnDeferredV2();
           let until = body.until ?? null;
           if (terminal === 'deferred') {
             if (deferredPolicy.enabled === false) {
@@ -9675,8 +9713,7 @@ let mediaSweepTimer = null;
           // 文本、媒体、顺手动作各自要占一次发送额度：先按总槽位预占，再解析引用，
           // 避免未限流的引用查询打爆 OneBot，也避免并发请求绕过限频。
           const slots = planned.items.length + (media ? 1 : 0) + reactions.length;
-          const maxPerMinute = Number(cfg.limits.send.maxSendPerMinute) || 0;
-          const maxPerHour = Number(cfg.limits.send.maxSendPerHour) || 0;
+          const { maxSendPerMinute: maxPerMinute, maxSendPerHour: maxPerHour } = sendLimitV2();
           const recentMinute = (st.sendTimes || []).filter((t) => now - t < 60000).length;
           const recentHour = (st.sendTimes || []).filter((t) => now - t < 3600000).length;
           if ((maxPerMinute > 0 && recentMinute + slots > maxPerMinute) || (maxPerHour > 0 && recentHour + slots > maxPerHour)) {
@@ -9849,8 +9886,7 @@ let mediaSweepTimer = null;
           }
           const st = getSocialV2State(key);
           const now = Date.now();
-          const maxPerMinute = Number(cfg.limits.send.maxSendPerMinute) || 0;
-          const maxPerHour = Number(cfg.limits.send.maxSendPerHour) || 0;
+          const { maxSendPerMinute: maxPerMinute, maxSendPerHour: maxPerHour } = sendLimitV2();
           const recentMinute = (st.sendTimes || []).filter((t) => now - t < 60000).length;
           const recentHour = (st.sendTimes || []).filter((t) => now - t < 3600000).length;
           if ((maxPerMinute > 0 && recentMinute + 1 > maxPerMinute) || (maxPerHour > 0 && recentHour + 1 > maxPerHour)) {
@@ -10298,8 +10334,7 @@ let mediaSweepTimer = null;
           const now = Date.now();
           try {
             const st = getSocialV2State(key);
-            const maxPerMinute = Number(cfg.limits.send.maxSendPerMinute) || 0;
-            const maxPerHour = Number(cfg.limits.send.maxSendPerHour) || 0;
+            const { maxSendPerMinute: maxPerMinute, maxSendPerHour: maxPerHour } = sendLimitV2();
             const recentMinute = (st.sendTimes || []).filter((t) => now - t < 60000).length;
             const recentHour = (st.sendTimes || []).filter((t) => now - t < 3600000).length;
             if ((maxPerMinute > 0 && recentMinute + 1 > maxPerMinute) || (maxPerHour > 0 && recentHour + 1 > maxPerHour)) {
@@ -11768,8 +11803,7 @@ let mediaSweepTimer = null;
           const st = getSocialV2State(key);
           const now = Date.now();
           try {
-            const maxPerMinute = Number(cfg.limits.send.maxSendPerMinute) || 0;
-            const maxPerHour = Number(cfg.limits.send.maxSendPerHour) || 0;
+            const { maxSendPerMinute: maxPerMinute, maxSendPerHour: maxPerHour } = sendLimitV2();
             const recentMinute = (st.sendTimes || []).filter((t) => now - t < 60000).length;
             const recentHour = (st.sendTimes || []).filter((t) => now - t < 3600000).length;
             if ((maxPerMinute > 0 && recentMinute + 1 > maxPerMinute) || (maxPerHour > 0 && recentHour + 1 > maxPerHour)) {
@@ -13293,6 +13327,20 @@ let mediaSweepTimer = null;
   // 触发面与睡眠租约都只有一个来源：平台档案的 scheduling 段。
   function triggerEventsV2() { return schedulingPolicyV2().trigger.events; }
   function wakeLeaseV2() { return schedulingPolicyV2().wake; }
+
+  /** 账号级发言上限（每分钟 / 每小时；0 = 不限）。现在归平台调度段的 budget。 */
+  function sendLimitV2() {
+    const budget = schedulingPolicyV2().budget ?? {};
+    return {
+      maxSendPerMinute: Math.max(0, Math.round(Number(budget.sendPerMinute) || 0)),
+      maxSendPerHour: Math.max(0, Math.round(Number(budget.sendPerHour) || 0)),
+    };
+  }
+
+  /** 推迟（deferred）的时长边界也归调度段；平台档案没写时按「不许无限期」。 */
+  function turnDeferredV2() {
+    return schedulingPolicyV2().turn?.deferred ?? { enabled: true, minQuietMs: 0, maxQuietMs: DEFERRED_MAX_MS };
+  }
 
   // 平台没声明的能力就当没有：老平台档案没写 capabilities，一律放行。
   function platformCapabilityV2(name) {

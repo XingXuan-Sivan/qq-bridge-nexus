@@ -1,4 +1,4 @@
-// 平台 ›「机制与风格」：三组行为字段 + 语感提示词。
+// 平台 ›「行为表现」：两组表达式字段 + 语感提示词。
 //
 // 权威存储：profiles/platforms/<平台>/platform.yml 的 behavior 段，以及同级 style.md。
 // 字段规格由后端下发（GET /api/platforms/<平台>/behavior 的 spec），页面不自带一份。
@@ -26,9 +26,6 @@ const SAMPLE = Object.freeze({
   collectMaxPerMinute: 4,
   collectMaxPerHour: 20,
   collectMaxRemarkChars: 20,
-  deferredEnabled: true,
-  minQuietMs: 60000,
-  maxQuietMs: 600000,
 });
 
 function splitList(raw) {

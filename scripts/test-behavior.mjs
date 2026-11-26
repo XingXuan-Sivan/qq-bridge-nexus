@@ -1,8 +1,8 @@
-// 行为配置：三组字段的校验、合并、控制台声明与扁平表单往返。
+// 行为配置：两组字段的校验、合并、控制台声明与扁平表单往返。
 //
 // 「听什么消息」属于平台调度配置（scheduling.trigger.events），「回复前等多久 / 冷却 / 冷场」
-// 也归调度段（scheduling.pacing / scheduling.spin）。行为层只表达「怎么回、怎么发、表情怎么用、
-// 什么时候延后」——它没有时间参数，也没有预设：解析永远成功，缺什么往下取。
+// 也归调度段（scheduling.pacing / scheduling.spin），「延后回话」归 scheduling.turn.deferred。
+// 行为层只表达「怎么回、怎么发、表情怎么用」——它没有时间参数，也没有预设：解析永远成功，缺什么往下取。
 // 所以测试的重点是「写错要报清楚」和「合并不能丢字段」，而不是「档案存在与否」。
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -19,14 +19,14 @@ import {
   normalizeBehavior,
 } from '../src/session/behavior.mjs';
 
-test('内核兜底：三组齐全、深冻结、不含触发面与时间节拍', () => {
-  assert.deepEqual([...BEHAVIOR_GROUPS], ['delivery', 'sticker', 'deferred']);
+test('内核兜底：两组齐全、深冻结、不含触发面与时间节拍', () => {
+  assert.deepEqual([...BEHAVIOR_GROUPS], ['delivery', 'sticker']);
   assert.equal('wake' in DEFAULT_BEHAVIOR, false, '触发面已归调度配置');
   assert.equal('pacing' in DEFAULT_BEHAVIOR, false, '时间与节拍已归调度段');
+  assert.equal('deferred' in DEFAULT_BEHAVIOR, false, '延后回话的时长边界归调度段 turn.deferred');
   assert.equal('merge' in DEFAULT_BEHAVIOR.delivery, false, '合批改为调度段的 trigger.events.backlog');
   assert.equal(DEFAULT_BEHAVIOR.delivery.slang, 'none');
   assert.equal(DEFAULT_BEHAVIOR.sticker.maxListCount, 100);
-  assert.equal(DEFAULT_BEHAVIOR.deferred.enabled, true);
   assert.equal(DEFAULT_BEHAVIOR[BEHAVIOR_PROMPT_KEY], '');
 
   // 深冻结：嵌套对象与数组都不能被就地改。
@@ -44,7 +44,7 @@ test('规范化：缺省补全、未知字段报错、整体形状完整', () =>
   const one = normalizeBehavior({ delivery: { commands: false } });
   assert.equal(one.delivery.commands, false);
   assert.equal(one.delivery.slang, 'none', '没写的字段取兜底');
-  assert.equal(one.deferred.enabled, true);
+  assert.equal('deferred' in one, false, '延后回话的开关与时长归调度段');
   assert.equal(one.sticker.maxListCount, 100);
   assert.equal(Object.isFrozen(one), true);
   assert.equal(Object.isFrozen(one.delivery), true);
@@ -73,11 +73,9 @@ test('字段校验：布尔、毫秒、计数、字节、字符串、枚举各�
   assert.throws(() => normalizeBehavior({ delivery: { commands: 1 } }), /「delivery\.commands」必须是 true 或 false/);
   assert.throws(() => normalizeBehavior({ sticker: { enabled: 'yes' } }), /「sticker\.enabled」必须是 true 或 false/);
 
-  // 毫秒：非负整数（行为层只剩延后回话在用）。
-  assert.throws(() => normalizeBehavior({ deferred: { minQuietMs: -1 } }), /「deferred\.minQuietMs」必须是非负整数（毫秒）/);
-  assert.throws(() => normalizeBehavior({ deferred: { minQuietMs: 1.5 } }), /「deferred\.minQuietMs」必须是非负整数（毫秒）/);
-  assert.throws(() => normalizeBehavior({ deferred: { maxQuietMs: '60' } }), /「deferred\.maxQuietMs」必须是非负整数（毫秒）/);
-  assert.equal(normalizeBehavior({ deferred: { maxQuietMs: 0 } }).deferred.maxQuietMs, 0);
+  // 毫秒类字段已经全部搬去调度段：行为层不该再有「非负整数（毫秒）」这条规则。
+  assert.throws(() => normalizeBehavior({ deferred: { minQuietMs: -1 } }), /行为配置 不支持字段「deferred」/);
+  assert.throws(() => normalizeBehavior({ deferred: { enabled: true } }), /行为配置 不支持字段「deferred」/);
 
   // 字符串与枚举。
   assert.throws(() => normalizeBehavior({ delivery: { ack: 1 } }), /「delivery\.ack」必须是字符串/);
@@ -131,9 +129,9 @@ test('合并：逐字段覆盖、数组整体替换、null 回落到上一层', 
   assert.throws(() => mergeBehavior(base, { delivery: { commands: 'yes' } }), /「delivery\.commands」必须是 true 或 false/);
 });
 
-test('控制台声明：三组标题 + 扁平字段，不再有 _min/_max 拆半', () => {
+test('控制台声明：两组标题 + 扁平字段，不再有 _min/_max 拆半', () => {
   const { groups, fields } = behaviorFieldSpecs();
-  assert.deepEqual(groups.map((item) => item.id), ['delivery', 'sticker', 'deferred']);
+  assert.deepEqual(groups.map((item) => item.id), ['delivery', 'sticker']);
   for (const group of groups) {
     assert.equal(typeof group.title, 'string');
     assert.equal(typeof group.hint, 'string');
@@ -148,14 +146,14 @@ test('控制台声明：三组标题 + 扁平字段，不再有 _min/_max 拆半
   // 声明里没有路径，页面不解析路径。
   for (const field of fields.filter((item) => item.name)) assert.equal('path' in field, false);
 
-  // 延后回话的开关与 sticker.enabled 重名，扁平值用带组名的别名，两者都能取到。
-  assert.equal(byName.get('deferredEnabled').type, 'switch');
+  // sticker.enabled 与 delivery 里的字段不重名；延后回话已整组搬走，扁平值里没有它。
+  assert.equal(byName.get('deferredEnabled'), undefined);
   assert.equal(byName.get('enabled').type, 'switch');
   // 类型映射：开关 / 文本 / 多行 / 下拉 / 数字。
   assert.equal(byName.get('commands').type, 'switch');
   assert.equal(byName.get('slang').type, 'select');
   assert.deepEqual(byName.get('slang').options.map((option) => option.value), ['none', 'group', 'all']);
-  assert.equal(byName.get('minQuietMs').step, 100);
+  assert.equal(byName.get('maxListCount').step, 1);
   // 每个字段都有可读标签，不暴露字段名。
   for (const field of fields) assert.equal(typeof field.label, 'string');
 });

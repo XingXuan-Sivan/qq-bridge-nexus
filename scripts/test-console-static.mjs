@@ -160,15 +160,26 @@ ok(registryCallers.length === 0, '页面源码里没有第二处平台注册表�
   ok(!/splitViewHtml|splitItemHtml/.test(platformsJs), '平台页不再用 split-view 组件');
   const detailPath = path.join(ROOT, 'public', 'console', 'pages', 'platforms', 'platform-detail.js');
   const detailJs = fs.existsSync(detailPath) ? fs.readFileSync(detailPath, 'utf8') : '';
-  // 标签固定（不按资产增减）：概览 / 配置 / 能力，用户平台多一页机制与风格。
-  // 资产只决定「能力」与「机制与风格」里要不要挂面板 —— 没有「高级」这个筐。
+  // 标签固定（不按资产增减）：概览 / 配置 / 能力，用户平台多「调度机制」与「行为表现」。
+  // 资产只决定「能力」与这两页里要不要挂面板 —— 没有「高级」这个筐。
   ok(/TABS_COMMON = Object\.freeze\(\[[\s\S]{0,160}?id: 'overview'[\s\S]{0,160}?id: 'config'[\s\S]{0,160}?id: 'capabilities'/.test(detailJs)
-    && /TAB_VOICE = Object\.freeze\(\{ id: 'voice'/.test(detailJs)
-    && /side === 'user' \? \[\.\.\.TABS_COMMON, TAB_VOICE\] : TABS_COMMON/.test(detailJs),
-    '平台详情固定三页，用户平台多一页机制与风格');
+    && /TAB_SCHEDULING = Object\.freeze\(\{ id: 'scheduling'/.test(detailJs)
+    && /TAB_BEHAVIOR = Object\.freeze\(\{ id: 'behavior'/.test(detailJs)
+    && /side === 'user' \? \[\.\.\.TABS_COMMON, TAB_SCHEDULING, TAB_BEHAVIOR\] : TABS_COMMON/.test(detailJs),
+    '平台详情固定三页，用户平台多调度机制与行为表现两页');
   ok(!/advancedHtml|id: 'advanced'/.test(detailJs), '不再有「高级」标签：资产各自落在能力与机制里');
   ok(/\(item\.assets\?\.tools \?\? \[\]\)\.length/.test(detailJs)
-    && /mountBehaviorPanel\(host, \{ platformId: item\.id \}\)/.test(detailJs), '工具面按有无决定要不要挂面板；机制与风格面板按平台挂载');
+    && /mountBehaviorPanel\(host, \{ platformId: item\.id \}\)/.test(detailJs), '工具面按有无决定要不要挂面板；行为面板按平台挂载');
+  // 调度页的字段同样由后端下发（GET /api/platforms/:id/scheduling 的 spec），页面不自带字段表。
+  const schedulingPanelPath = path.join(ROOT, 'public', 'console', 'pages', 'platforms', 'scheduling-panel.js');
+  const schedulingPanelJs = fs.existsSync(schedulingPanelPath) ? fs.readFileSync(schedulingPanelPath, 'utf8') : '';
+  ok(/\/api\/platforms\/\$\{encodeURIComponent\(platformId\)\}\/scheduling/.test(schedulingPanelJs),
+    '调度面板读写 /api/platforms/:id/scheduling（平台子资源）');
+  ok(/spec/.test(schedulingPanelJs) && /renderFields\(/.test(schedulingPanelJs),
+    '调度字段规格由后端下发（spec），页面不另存一份字段定义');
+  ok(/effectivePreset/.test(schedulingPanelJs) && /preset/.test(schedulingPanelJs),
+    '调度页显示当前生效档位，并允许按预设整表填值');
+  ok(/mountSchedulingPanel\(host, \{ platformId: item\.id \}\)/.test(detailJs), '调度面板挂在平台的「调度机制」页');
   // 概览第二段是「运行事实」：会话按用户平台组织，Agent 侧没有这个事实，所以两侧卡片不同。
   // 也不能出现常量卡（「按平台配置」只是把标签页名字复述一遍）。
   ok(/title: '运行事实'/.test(detailJs) && /function factsCardsHtml\(item\)/.test(detailJs),
@@ -237,8 +248,9 @@ console.log('## S6：平台详情按三问三标签（结论由接口下发）')
 {
   const detailJs = fs.readFileSync(path.join(ROOT, 'public', 'console', 'pages', 'platforms', 'platform-detail.js'), 'utf8');
   ok(/const TABS_COMMON = Object\.freeze\(\[[\s\S]{0,160}?\{ id: 'overview', label: '概览' \}[\s\S]{0,160}?\{ id: 'config', label: '配置' \}[\s\S]{0,160}?\{ id: 'capabilities', label: '能力' \},?\s*\]\)/.test(detailJs)
-    && /const TAB_VOICE = Object\.freeze\(\{ id: 'voice', label: '机制与风格' \}\)/.test(detailJs),
-    '平台详情按概览 / 配置 / 能力三页（两侧同构），用户平台多一页机制与风格');
+    && /const TAB_SCHEDULING = Object\.freeze\(\{ id: 'scheduling', label: '调度机制' \}\)/.test(detailJs)
+    && /const TAB_BEHAVIOR = Object\.freeze\(\{ id: 'behavior', label: '行为表现' \}\)/.test(detailJs),
+    '平台详情按概览 / 配置 / 能力三页（两侧同构），用户平台多调度机制与行为表现');
   ok(/item\.promise\?\.text/.test(detailJs) && !/能收能发|只能发不能收/.test(detailJs), '一句话结论由注册表下发（前端不拼「能收能发」）');
   ok(/promise\?\.groups/.test(detailJs), '能力标签的清单用注册表下发的分组（前端不重算支持面）');
   ok(/rawDeclarationHtml\(/.test(detailJs) && /capabilityMatrix\(item\)/.test(detailJs), '原始声明降级到「能力 › 原始声明」');

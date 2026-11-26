@@ -1,6 +1,6 @@
 # 平台详情页：调度机制与行为表现
 
-> 规格稿。平台详情页从「概览 / 配置 / 能力 / 机制与风格」改为「概览（含能力）/ 平台配置 / 调度机制 / 行为表现」。
+> 规格稿（P2 已落地：调度页 + 行为表现页）。平台详情页从「概览 / 配置 / 能力 / 机制与风格」改为「概览（含能力）/ 平台配置 / 调度机制 / 行为表现」；能力页暂时仍单独一页（并入概览留待后续）。
 > 本文给两页的**完整配置项清单**，逐项标注归属（通用 / 能力门控 / 平台），并说明每项归到哪一页、为什么。
 > 分组固定为：调度侧——合批、节奏、在场、预算、冷场与主动、引导、投递、回合、注入与上下文、睡眠租约；行为侧——触发面、表达与能力、表情包、提示词、接入与形态。
 
@@ -212,11 +212,11 @@
 | 项 | 归页 | 归属 | 性质 |
 | --- | --- | --- | --- |
 | 注入与上下文九项 | —— | 注入块系统 | 已移交注入块系统统一管理，平台页只读摘要 |
-| `budget.sendPerMinute / sendPerHour` | 调度 | 核心 | 从 `limits.send` 迁入；**P2 与调度页一起切**（现在切会让配置页的「发言上限」变成没人写的地方） |
+| `budget.sendPerMinute / sendPerHour` | 调度 | 核心 | 已从 `limits.send` 迁入（P2）：控制台只在这一页改，全局配置页只剩只读拦截计数 |
 | `delivery.maxMessagesPerReply / longGapProbability` | 调度 | 核心 | 补回 v2 连发节奏（间隔复用 `gapMs`，不设第二套） |
 | `pacing.replyDelayMs` | 调度 | 核心 | 从行为段迁入 |
 | `presence.runMs / checkMs / maxExchanges` | 调度 | 核心 | 新增（在场连续性旋钮） |
-| `turn.deferred.*` | 调度 | 核心 | 从行为段迁入 |
+| `turn.deferred.*` | 调度 | 核心 | 已从行为段迁入（P2）：`turn.deferred.{enabled,minQuietMs,maxQuietMs}` |
 | `delivery.mode` | 调度 | 核心（需 `send`） | 从行为段迁入 |
 | `trigger.events.memberJoin` | 行为 | 能力门控 | 补回 v2 入群问候 |
 | `trigger.events.keywords` 默认 16 个 | 行为 | 平台定义 | 补回 v2 词表 |

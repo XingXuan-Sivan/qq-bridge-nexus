@@ -480,7 +480,7 @@ try {
     assert.equal(await page.locator('#platformDefaultBehavior').count(), 0, '条目上不再有默认行为下拉');
 
     // 行为档案层已随统一会话模型删除：字段来自 /api/platforms/:id/behavior 的 spec，不再是 yml 档案。
-    await page.click('[data-platform-tab="voice"]');
+    await page.click('[data-platform-tab="behavior"]');
     await page.waitForSelector('#platformBehaviorsHost #behaviorForm', { timeout: 5000 });
     await page.locator('#behaviorForm [data-field="maxListCount"]').fill('120');
     await page.locator('#behaviorForm [data-action="submit"]').click({ force: true });
@@ -496,40 +496,62 @@ try {
 
   await test('Platform detail keeps the behavior panel and the prompt card apart', async () => {
     await openPlatform('user:qq');
-    await page.click('[data-platform-tab="voice"]');
+    await page.click('[data-platform-tab="behavior"]');
     await reveal('#behaviorForm');
     assert.equal(await page.locator('#behaviorPromptSave').count(), 0, '提示词卡不再有独立保存按钮');
-    // 平台话术卡与平台行为面板同在「话术与行为」，但各自有自己的宿主与保存路径。
-    assert.equal(await page.locator('#platformPromptCard').count(), 1, '平台话术卡在「话术与行为」里');
+    // 平台话术卡与平台行为面板同在「行为表现」，但各自有自己的宿主与保存路径。
+    assert.equal(await page.locator('#platformPromptCard').count(), 1, '平台话术卡在「行为表现」里');
     await page.waitForSelector('#platformPromptCard .prompt-card-body', { timeout: 5000 });
     // 分段体量行跟着正文一起出来：说清哪两层进唤醒提示、ondemand 有多少留在磁盘上。
     const sectionNote = await page.locator('#platformPromptSections').textContent();
     assert.match(sectionNote, /resident \+ boot = [\d,]+ \+ [\d,]+ 字/, '分段体量行给出每轮投递的层与字数');
     assert.match(sectionNote, /ondemand [\d,]+ 字/, '分段体量行给出留在磁盘上的体量');
     assert.doesNotMatch(sectionNote, /⚠️/, '分段结构合法时不报警');
-    // 行为面板自带三组字段（表达面）；语感提示词是另一张 prompt 卡（编辑/保存/还原 + 与出厂比对都在卡里）。
+    // 行为面板自带两组字段（表达面）；语感提示词是另一张 prompt 卡（编辑/保存/还原 + 与出厂比对都在卡里）。
     assert.equal(await page.locator('#behaviorPromptCard').count(), 1, '语感提示词是一张独立 prompt 卡');
     assert.equal(await page.locator('#behaviorPromptCard [data-prompt-body] .cm-content').count(), 1, '语感提示词正文在 prompt 卡里');
     assert.ok((await page.textContent('#behaviorPromptCard [data-prompt-body] .cm-content')).trim().length > 0, '提示词正文回填平台当前那一份');
     assert.match(await page.locator('#behaviorPromptCard [data-prompt-status]').textContent(), /字 · 与出厂一致/, '提示词卡显示与出厂的比对');
     assert.equal(await page.locator('#behaviorForm [data-field="commands"]').count(), 1, '行为字段来自行为 spec');
-    // 三组字段各自是一张 surface 卡：边框、圆角、内边距来自卡片组件的变体，页面不再自绘。
-    assert.equal(await page.locator('#platformBehaviorsHost .card--surface').count(), 3, '三组字段是三张 surface 卡');
-    assert.equal(await page.locator('#platformBehaviorsHost .card').count(), 3, '除这三张分组卡外不再另套卡');
+    // 两组字段各自是一张 surface 卡：边框、圆角、内边距来自卡片组件的变体，页面不再自绘。
+    assert.equal(await page.locator('#platformBehaviorsHost .card--surface').count(), 2, '两组字段是两张 surface 卡');
+    assert.equal(await page.locator('#platformBehaviorsHost .card').count(), 2, '除这两张分组卡外不再另套卡');
     const groupGap = await page.$eval('#behaviorForm', (el) => parseFloat(getComputedStyle(el).rowGap) || 0);
     assert.ok(groupGap > 0, `字段分组之间留出间距（${groupGap}px）`);
   });
 
+  await test('Platform detail opens the scheduling page with a preset select and per-field diffs', async () => {
+    await openPlatform('user:qq');
+    await page.click('[data-platform-tab="scheduling"]');
+    await page.waitForSelector('#platformSchedulingHost #schedForm', { timeout: 5000 });
+    // 档位下拉三选一：两档预设 + 自定义；生效档位由后端按当前值算出来下发。
+    assert.equal(await page.locator('#schedPreset').count(), 1, '调度页有档位下拉');
+    const options = await page.$$eval('#schedPreset option', (nodes) => nodes.map((n) => n.value.toLowerCase()));
+    assert.deepEqual(options, ['social-v2', 'social-v1', 'custom'], '两档预设 + 自定义');
+    assert.match((await page.textContent('#schedEffective')).trim(), /social-v2|跟随/, '生效档位来自后端');
+    // 字段集来自后端 spec：预算组就在里面（发言上限只有这一处能改）。
+    assert.equal(await page.locator('#schedForm [data-field="budget.sendPerMinute"]').count(), 1, '预算组渲染出发言上限');
+    // 改一个字段 → 页面标未保存，保存时整表扁平值 + 当前档位一起提交。
+    await page.locator('#schedForm [data-field="batch.quietMs"]').fill('2500');
+    await page.waitForTimeout(200);
+    assert.match((await page.textContent('#schedEffective')).trim(), /未保存|自定义/, '改了值就标未保存');
+    await page.locator('#schedForm [data-action="submit"]').click({ force: true });
+    await page.waitForTimeout(500);
+    const saved = fixture.requests.filter((r) => r.method === 'PUT' && r.path === '/api/platforms/qq/scheduling').at(-1)?.body;
+    assert.equal(saved?.values?.['batch.quietMs'], 2500, '保存提交扁平值（键是 dotted 路径）');
+    assert.equal(saved?.preset, 'social-v2', '保存带上当前档位');
+  });
+
   await test('Platform detail splits the prompt card and the tool table across two tabs', async () => {
     await openPlatform('user:qq');
-    await page.click('[data-platform-tab="voice"]');
+    await page.click('[data-platform-tab="behavior"]');
     await page.waitForSelector('#platformPromptCard .prompt-card-body', { timeout: 5000 });
     assert.equal(await page.locator('#platformSave').count(), 0, '平台机制说明卡不再自带独立保存按钮');
     assert.ok(await page.locator('#platformPromptCard [data-prompt-edit]').count() > 0, '平台提示词卡有编辑按钮');
     await page.click('[data-platform-tab="capabilities"]');
     await page.waitForSelector('[data-platform-panel-body] [data-table]', { timeout: 5000 });
     assert.ok(await page.locator('[data-platform-panel-body] [data-table]').count() > 0, '平台工具走表格组件');
-    assert.equal(await page.locator('#platformPromptCard').count(), 0, '机制说明卡只在「机制与风格」里');
+    assert.equal(await page.locator('#platformPromptCard').count(), 0, '机制说明卡只在「行为表现」里');
   });
 
   await test('Platforms page lists both sides and hides the clean diagnostics card', async () => {
@@ -555,13 +577,13 @@ try {
     assert.equal(await page.locator('[data-tile-id="user:qq"] .tag').filter({ hasText: '已接管' }).count(), 1, '在跑的实例标出入站结论');
   });
 
-  await test('Platform detail answers its questions with four tabs and one conclusion', async () => {
+  await test('Platform detail answers its questions with five tabs and one conclusion', async () => {
     await openPlatform('user:qq');
     // 页头那句话由注册表算好下发：前端不拼「能收能发 / 能发几种段」。
     const promise = (await page.textContent('[data-platform-view="detail"] .platform-promise')).trim();
     assert.match(promise, /^能收能发；能发 \d+ 种段；/, `结论行从能力事实开头：${promise}`);
     assert.deepEqual(await page.$$eval('[data-platform-tab]', (nodes) => nodes.map((node) => node.dataset.platformTab)),
-      ['overview', 'config', 'capabilities', 'voice'], '用户平台：概览 / 配置 / 能力 / 话术与行为');
+      ['overview', 'config', 'capabilities', 'scheduling', 'behavior'], '用户平台：概览 / 配置 / 能力 / 调度机制 / 行为表现');
     assert.equal(await page.locator('[data-platform-tab="overview"].active').count(), 1, '默认落在概览');
     assert.equal(await page.locator('[data-platform-tab="advanced"]').count(), 0, '不再有「高级」标签');
 
@@ -965,13 +987,12 @@ try {
     await page.waitForFunction(() => document.getElementById('stateDirWarn')?.hidden === true);
   });
 
-  await test('Global config send-limit contract', async () => {
+  await test('Global config no longer edits the send limit', async () => {
     await navigate('config');
     await page.locator('[data-config-section="runtime"]').click();
-    await fill('sendLimitMin', 7);
-    await fill('sendLimitHour', 0);
-    assert.deepEqual(await saveBarWrite('/api/config/send-limit'), { maxSendPerMinute: 7, maxSendPerHour: 0 });
-    await page.waitForFunction(() => /已保存/.test(document.getElementById('actionDockResults')?.textContent || ''));
+    assert.equal(await page.locator('#sendLimitMin').count(), 0, '发言上限不在全局配置页改');
+    assert.equal(await page.locator('#sendLimitHour').count(), 0, '发言上限不在全局配置页改');
+    assert.equal(await page.locator('#sendLimitHits').count(), 1, '配置页仍显示只读的拦截计数');
   });
 
   await test('Slang add, search, confirm modal, tab switching and parameter contracts', async () => {

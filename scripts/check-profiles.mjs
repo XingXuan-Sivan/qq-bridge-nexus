@@ -80,7 +80,7 @@ function checkPlatform(id) {
       const promptFile = path.join(dir, behavior.prompt);
       if (!fs.existsSync(promptFile)) note(`${rel}/platform.yml 指向的提示词文件不存在：${behavior.prompt}`);
     }
-    const known = new Set(['prompt', 'wake', 'pacing', 'suppress', 'delivery', 'sticker', 'send', 'deferred']);
+    const known = new Set(['prompt', 'delivery', 'sticker']);
     for (const name of Object.keys(behavior)) {
       if (!known.has(name)) note(`${rel}/platform.yml 的 behavior 段有未知字段：${name}`);
     }

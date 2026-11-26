@@ -21,6 +21,12 @@ prompt:
 # docs/SCHEDULING_SPEC.md §5。行为决定「要不要回」，调度决定「这次唤醒值不值得开回合」。
 scheduling:
   preset: social-v2
+  # 延后回话以前在 behavior.deferred；现在归调度段的回合组（QQ 收紧成 1 分钟起）。
+  turn:
+    deferred:
+      enabled: true
+      minQuietMs: 60000
+      maxQuietMs: 600000
 # 平台默认行为：三组字段 + 语感提示词文件。会话档案可逐字段覆盖，缺省往下取内核兜底。
 # 字段含义见 docs/SESSION_UNIFICATION.md §5；时间与节拍（回复前等待、冷场、试探）不在这里，
 # 全在调度段（见 docs/SCHEDULING_SPEC.md）。
@@ -41,10 +47,6 @@ behavior:
     collectMaxPerMinute: 4
     collectMaxPerHour: 20
     collectMaxRemarkChars: 20
-  deferred:
-    enabled: true
-    minQuietMs: 60000
-    maxQuietMs: 600000
 vars:
   platform: QQ
   displayName: QQ

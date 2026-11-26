@@ -4,6 +4,7 @@
 //   node scripts/replay-scheduling.mjs                # 全部会话汇总
 //   node scripts/replay-scheduling.mjs --key qq:group:123
 //   node scripts/replay-scheduling.mjs --runs         # 额外统计在场段（run）分布
+//   node scripts/replay-scheduling.mjs --calibration  # 校准口径：唤醒密度、回看、跳过率（P5）
 //   node scripts/replay-scheduling.mjs --strict       # 有未闭合的 plan 就 exit 1（CI 用）
 //   node scripts/replay-scheduling.mjs --json
 import fs from 'node:fs';
@@ -15,13 +16,15 @@ const LEDGER = path.join(ROOT, 'state', 'scheduling.jsonl');
 const CLOSE_MS = 120_000;
 
 const argv = process.argv.slice(2);
-const opt = { key: null, strict: false, json: false, runs: false, limit: 200 };
+const opt = { key: null, strict: false, json: false, runs: false, calibration: false, ledger: LEDGER, limit: 200 };
 for (let i = 0; i < argv.length; i += 1) {
   const a = argv[i];
   if (a === '--key') opt.key = argv[++i];
   else if (a === '--strict') opt.strict = true;
   else if (a === '--json') opt.json = true;
   else if (a === '--runs') opt.runs = true;
+  else if (a === '--calibration') { opt.calibration = true; opt.runs = true; }
+  else if (a === '--ledger') opt.ledger = path.resolve(argv[++i] ?? '');
   else if (a === '--limit') opt.limit = Number(argv[++i]) || 200;
 }
 
@@ -43,7 +46,7 @@ function readLedger(file) {
 }
 
 const OPENING = new Set(['open', 'turn_start']);
-const rows = readLedger(LEDGER).filter((r) => !opt.key || r.key === opt.key);
+const rows = readLedger(opt.ledger).filter((r) => !opt.key || r.key === opt.key);
 
 const byKey = new Map();
 for (const row of rows) {
@@ -86,7 +89,57 @@ for (const [key, list] of byKey) {
     unclosed: unclosed.length,
     staleUnclosed: unclosed.filter((u) => u.ageMs > CLOSE_MS).length,
     runs: opt.runs ? runStatsOf(list) : null,
+    calibration: opt.calibration ? calibrationOf(list) : null,
   });
+}
+
+/**
+ * 校准口径（P5）：v1 / v2 的形态差异不只在参数，而在「多久开一次枪、段里多久看一次、跳过多大比例」。
+ *
+ *   · 唤醒密度：`open` / `turn_start` 次数 ÷ 台账覆盖的小时数；
+ *   · 段内回看：`run_check` 次数 ÷ 段数，以及同一段内相邻两次回看的间隔；
+ *   · 跳过率：节奏台账里 `pace` 行中 `action=hold` 且 `code=pace_skip` 的比例；
+ *   · 段长与退场原因由 `--runs` 一起给出。
+ */
+function calibrationOf(list) {
+  const first = Number(list[0]?.at) || 0;
+  const last = Number(list.at(-1)?.at) || 0;
+  const hours = first && last > first ? (last - first) / 3_600_000 : 0;
+
+  const opens = list.filter((r) => OPENING.has(r.kind)).length;
+  const paceRows = list.filter((r) => r.kind === 'pace');
+  const skipped = paceRows.filter((r) => r.action === 'hold' && r.code === 'pace_skip').length;
+  const skippedBy = Object.create(null);
+  for (const r of paceRows) {
+    if (r.action !== 'hold') continue;
+    skippedBy[r.code || '(unknown)'] = (skippedBy[r.code || '(unknown)'] ?? 0) + 1;
+  }
+
+  const checksByRun = new Map();
+  for (const r of list) {
+    if (r.kind !== 'run_check') continue;
+    const runId = Number(r.runId) || 0;
+    if (!runId) continue;
+    if (!checksByRun.has(runId)) checksByRun.set(runId, []);
+    checksByRun.get(runId).push(Number(r.at) || 0);
+  }
+  const gaps = [];
+  for (const ats of checksByRun.values()) {
+    ats.sort((a, b) => a - b);
+    for (let i = 1; i < ats.length; i += 1) gaps.push(Math.max(0, ats[i] - ats[i - 1]));
+  }
+  gaps.sort((a, b) => a - b);
+  const pick = (arr, p) => (arr.length ? arr[Math.min(arr.length - 1, Math.floor(arr.length * p))] : 0);
+
+  return {
+    hours: Math.round(hours * 100) / 100,
+    opensPerHour: hours > 0 ? Math.round((opens / hours) * 10) / 10 : 0,
+    paceTotal: paceRows.length,
+    skipRate: paceRows.length ? Math.round((skipped / paceRows.length) * 1000) / 1000 : 0,
+    holdCodes: skippedBy,
+    checks: { runs: checksByRun.size, perRun: checksByRun.size ? Math.round(([...checksByRun.values()].reduce((n, a) => n + a.length, 0) / checksByRun.size) * 10) / 10 : 0 },
+    checkGapMs: { p50: pick(gaps, 0.5), max: gaps.at(-1) ?? 0 },
+  };
 }
 
 /**
@@ -142,9 +195,9 @@ function runStatsOf(list) {
 summary.sort((a, b) => b.events - a.events);
 
 if (opt.json) {
-  process.stdout.write(`${JSON.stringify({ ledger: LEDGER, keys: summary, totalEvents: rows.length }, null, 2)}\n`);
+  process.stdout.write(`${JSON.stringify({ ledger: opt.ledger, keys: summary, totalEvents: rows.length }, null, 2)}\n`);
 } else {
-  console.log(`台账：${path.relative(ROOT, LEDGER)}`);
+  console.log(`台账：${path.relative(ROOT, opt.ledger)}`);
   console.log(`事件：${rows.length} 条，会话：${summary.length} 个${opt.key ? `（只看 ${opt.key}）` : ''}`);
   for (const s of summary.slice(0, opt.limit)) {
     const c = Object.entries(s.counts).map(([k, v]) => `${k}=${v}`).join(' ');
@@ -153,6 +206,11 @@ if (opt.json) {
     if (s.runs) {
       const reasons = Object.entries(s.runs.endReason).map(([k, v]) => `${k}=${v}`).join(' ');
       console.log(`    段：${s.runs.total} 段（未结 ${s.runs.open}）；交接 p50=${s.runs.exchanges.p50} max=${s.runs.exchanges.max}；时长 p50=${s.runs.runMs.p50}ms max=${s.runs.runMs.max}ms${reasons ? `；结束原因 ${reasons}` : ''}`);
+    }
+    if (s.calibration) {
+      const c = s.calibration;
+      const codes = Object.entries(c.holdCodes).map(([k, v]) => `${k}=${v}`).join(' ');
+      console.log(`    校准：${c.hours}h 内唤醒 ${c.opensPerHour}/h；段内回看 ${c.checks.perRun} 次/段（间隔 p50=${c.checkGapMs.p50}ms max=${c.checkGapMs.max}ms）；跳过率 ${(c.skipRate * 100).toFixed(1)}%（${codes || '无'}）`);
     }
   }
   const stale = summary.reduce((n, s) => n + s.staleUnclosed, 0);

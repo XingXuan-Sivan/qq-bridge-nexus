@@ -14589,6 +14589,8 @@ let mediaSweepTimer = null;
       operator: opts.operator === true,
       cooldownFloorMs: heatForPace.tier === 'hot' ? 15000 : 0,
     });
+    // 节奏判定的台账：校准「跳过率」时要有分母（说了几次 / 跳了几次 / 为什么跳）。
+    noteSchedulingEvent('pace', { key, action: pace.action, code: pace.code ?? '', reason: opts.wakeReason ?? '' });
     if (pace.action === 'hold') {
       releaseTurn(key);
       log(`[pace] hold code=${pace.code} ${key}（${opts.wakeReason ?? 'deliver'}，next ${new Date(pace.retryAt || Date.now()).toISOString()}）`);

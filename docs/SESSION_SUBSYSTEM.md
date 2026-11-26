@@ -291,7 +291,7 @@ platform.yml 缺项 → 内核 DEFAULT_BEHAVIOR
 - 执行体的 system prompt 不参与平台话术：那条通道只有部分执行体提供，用它会让同一份话术在两种执行体上落在不同位置，人格与边界的落点也会跟着漂。因此没有降级、没有 `degraded` 黄条。
 - 人格：注入模式下 `persona` 行（`@deepseek-ai/dsh-persona`，文本静态、与行为/权限无关）进系统提示词；直通模式不注入任何预设，人格与能力边界都走唤醒提示词块。
 - 能力边界：`buildSafetyPrompt({ permission, engine, chat, agentDefault })` 挂成唤醒块 `core-safety`（`slot: identity`、`priority: 95`）。文案按权限**条目名**给（`read-only` / `workspace-write` / `danger-full-access` / `auto` / `custom`），未知条目名只说「由执行体的沙箱与审批策略判定」——桥接拿不到目录项里的 sandbox/approval，这是刻意的取舍。
-- 送达方式：同一个块按 `behavior.delivery.forwardFinal` 追加「自动转发」（`true`：回合结束把最终文字发回去，工具已发过则跳过）/「工具发送」（`false`：只认发送工具）/ 会话内不提。
+- 送达方式：同一个块按 `平台调度的 `delivery.mode`` 追加「自动转发」（`true`：回合结束把最终文字发回去，工具已发过则跳过）/「工具发送」（`false`：只认发送工具）/ 会话内不提。
 
 ### 5.5 Agent 平台与权限条目
 

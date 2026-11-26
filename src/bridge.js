@@ -4413,7 +4413,7 @@ let mediaSweepTimer = null;
     return buildSafetyPrompt({
       permission: resolved.name ? permissionText(resolved.name, permissionLabels()) : '',
       description: entry?.description ?? '',
-      delivery: behaviorOf(key).delivery.forwardFinal ? 'forward' : 'tool',
+      delivery: deliveryModeV2(),
       agentDefault: agentPresetOf(key) === 'agent-default',
     });
   }
@@ -13285,6 +13285,11 @@ let mediaSweepTimer = null;
     return toEnginePolicy(config);
   }
 
+  /** 平台声明的发言形态：tool = 调发送工具，forward = 文本直发。 */
+  function deliveryModeV2() {
+    return schedulingPolicyV2().delivery?.mode === 'forward' ? 'forward' : 'tool';
+  }
+
   // 触发面与睡眠租约都只有一个来源：平台档案的 scheduling 段。
   function triggerEventsV2() { return schedulingPolicyV2().trigger.events; }
   function wakeLeaseV2() { return schedulingPolicyV2().wake; }
@@ -17442,13 +17447,13 @@ let mediaSweepTimer = null;
                   log(`⚠️ 回复被安全策略拦截 (${key})，疑似包含敏感信息${hasKnownToken ? '（含会话令牌）' : ''}`);
                   appendActivity(`${key} agent 回复被拦截（疑似敏感信息${hasKnownToken ? '/会话令牌' : ''}）`);
                   // 只有本来会转发出去的文本才值得在群里提示；内部输出只记日志。
-                  if (cfg.security?.interceptNotify !== false && behaviorOf(key).delivery.forwardFinal) {
+                  if (cfg.security?.interceptNotify !== false && deliveryModeV2() === 'forward') {
                     await sendToQQ(key, '⚠️ 本条回复因疑似包含敏感信息（路径/凭据/会话令牌）被安全策略拦截，已记录并通知管理员。');
                   }
                   continue;
                 }
-                // 回合结束的自动转发：delivery.forwardFinal 决定要不要把模型最终文字发回去（工具已发过则跳过）。
-                if (!behaviorOf(key).delivery.forwardFinal) {
+                // 回合结束的自动转发：delivery.mode 决定要不要把模型最终文字发回去（工具已发过则跳过）。
+                if (deliveryModeV2() !== 'forward') {
                   log(`AI 内部输出（不自动转发）(${key}): ${plain.slice(0, 80)}`);
                   appendActivity(`${key} AI 内部输出：${plain.slice(0, 80)}${plain.length > 80 ? '…' : ''}`);
                 } else if (shouldBlockSilentReply(key)) {

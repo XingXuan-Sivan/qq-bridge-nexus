@@ -42,7 +42,6 @@ behavior:
     commands: true
     slang: group
     merge: true
-    forwardFinal: false
   sticker:
     enabled: true
     maxListCount: 100

@@ -551,8 +551,7 @@ export async function bridgeHarness({ config = {}, savedState, files = {}, globa
         ? { scheduling: { trigger: { events: { probability: 0.1, idle: true } } } }
         : value === 'chat'
           ? {
-            scheduling: { trigger: { events: { anyMessage: true, probability: 0 } } },
-            behavior: { pacing: { replyDelayMs: { min: 0, max: 0 } }, delivery: { forwardFinal: true } },
+            scheduling: { trigger: { events: { anyMessage: true, probability: 0 } }, delivery: { mode: 'forward' } },
           }
           : null;
       if (!patch) return;

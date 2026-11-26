@@ -24,7 +24,6 @@ test('内核兜底：四组齐全、深冻结、不含触发面', () => {
   assert.equal('wake' in DEFAULT_BEHAVIOR, false, '触发面已归调度配置');
   assert.equal(DEFAULT_BEHAVIOR.pacing.presenceWindowMs.max, 0);
   assert.equal(DEFAULT_BEHAVIOR.pacing.replyDelayMs.min, 0);
-  assert.equal(DEFAULT_BEHAVIOR.delivery.forwardFinal, false);
   assert.equal(DEFAULT_BEHAVIOR.delivery.merge, false);
   assert.equal(DEFAULT_BEHAVIOR.deferred.enabled, true);
   assert.equal(DEFAULT_BEHAVIOR[BEHAVIOR_PROMPT_KEY], '');

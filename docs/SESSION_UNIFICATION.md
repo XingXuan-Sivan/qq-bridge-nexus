@@ -206,7 +206,7 @@ platform.yml 的 behavior 段（平台默认）
 | 长时间冷场 | 会开话题：`wake.idle true`、`pacing.idleAfterMs 1800000`、`idleEveryMs {2700000,5400000}`、`suppress.idleSkipProbability 0.8` | 不会：`wake.idle false` |
 | 逐条随机冒泡 | `wake.probability 0.1` | `0` |
 | 回复延迟 | `pacing.replyDelayMs {2000,8000}` | `{0,0}`（不等，立即发） |
-| 最终文字自动发 | `delivery.forwardFinal true` | `false` |
+| 最终文字自动发 | `delivery.mode true` | `false` |
 | 提示词口吻 | 在场感、选择性沉默 | 群聊跟随、不凭空开话题 |
 
 `social-v1` 的其余实值（`probeAfterMs 360000`、`skipProbability 0.15`、`silenceEnded`/`name`/`question` 开）同样照抄基线配置，不采用代码兜底（`?? 0.15`、`?? 0.3`）。
@@ -280,7 +280,7 @@ deliverPromptNow:
 | chat：每条都开一轮 | `wake.anyMessage: true` | 一个字段 |
 | chat：未就绪入队 + 重启提示 | `deliverPromptNow` 的唯一队列 | 保留，去重 |
 | chat：`ackMessage` | `delivery.ack` | 保留 |
-| chat / v1：回合结束自动转发最终文字（工具已发过则跳过） | `delivery.forwardFinal` | 保留为字段；QQ 平台默认 `false` |
+| chat / v1：回合结束自动转发最终文字（工具已发过则跳过） | `delivery.mode` | 保留为字段；QQ 平台默认 `false` |
 | chat：斜杠命令直通 | 入站第 2 步判 `isCommand` | 保留 |
 | chat：黑话上下文 | `delivery.slang` | 保留 |
 | v1：四相状态机 | 在场感 → `pacing.presenceWindowMs` + `pace`；触发 → `wake` | 语义保留 |

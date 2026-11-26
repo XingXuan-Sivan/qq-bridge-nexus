@@ -42,7 +42,6 @@ export const DEFAULT_BEHAVIOR = deepFreeze({
     commands: true,
     slang: 'none',
     merge: false,
-    forwardFinal: false,
   },
   // 表情包：开关、列表上限、是否进提示词（进去时随机抽几张）、收藏频率与单张体积上限。
   sticker: {
@@ -77,7 +76,6 @@ const FIELD_TYPES = Object.freeze({
   'delivery.commands': 'boolean',
   'delivery.slang': 'slang',
   'delivery.merge': 'boolean',
-  'delivery.forwardFinal': 'boolean',
   'sticker.enabled': 'boolean',
   'sticker.maxListCount': 'count',
   'sticker.includeInPrompt': 'boolean',
@@ -303,7 +301,6 @@ const FIELD_LABELS = Object.freeze({
   'delivery.commands': { label: '斜杠命令直接执行、不经模型', hint: '' },
   'delivery.slang': { label: '黑话提示给谁看', hint: 'none 不注入 / group 只群聊 / all 全部。' },
   'delivery.merge': { label: '同一时间的多条消息合并成一轮', hint: '' },
-  'delivery.forwardFinal': { label: '回合结束把模型的最终文字自动发出去', hint: '工具已经发过就跳过。' },
   'sticker.enabled': { label: '允许发表情包', hint: '关掉就只发文字。' },
   'sticker.maxListCount': { label: '表情列表最多给多少个', hint: '超过就截断。' },
   'sticker.includeInPrompt': { label: '把表情清单放进提示词', hint: '关掉就等模型自己想用。' },

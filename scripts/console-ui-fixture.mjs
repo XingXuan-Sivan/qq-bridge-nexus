@@ -824,7 +824,7 @@ export function makeFixtureState() {
           // 与 profiles/platforms/qq/platform.yml 的出厂值一致：界面看到的就是真平台默认。
           wake: { private: true, at: true, quote: true, name: true, question: true, keyword: ['机器人', '小助手', 'ai', 'bot'], speakerIds: [], poke: true, anyMessage: false, backlog: true, silenceEnded: true, idle: false, probability: 0.05 },
           pacing: { replyDelayMs: { min: 1200, max: 3000 }, presenceWindowMs: { min: 0, max: 0 }, probeAfterMs: 360000, idleAfterMs: 0, idleEveryMs: { min: 0, max: 0 } },
-          delivery: { ack: '', commands: true, slang: 'group', merge: true, forwardFinal: false },
+          delivery: { ack: '', commands: true, slang: 'group', merge: true },
           sticker: { enabled: true, maxListCount: 100, includeInPrompt: true, promptMaxStickers: 8, maxBytes: 10485760, collectEnabled: true, collectMaxPerMinute: 2, collectMaxPerHour: 10, collectMaxRemarkChars: 20 },
           deferred: { enabled: true, minQuietMs: 60000, maxQuietMs: 600000 },
           prompt: '【平台】你在 QQ 里说话。\n（离线示例：演示用的语感提示词，不会写进任何真实配置。）',

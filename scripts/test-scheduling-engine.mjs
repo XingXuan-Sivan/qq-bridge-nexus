@@ -38,7 +38,7 @@ function harness(overrides = {}, { injectOk = true } = {}) {
   const injections = [];
   const policy = {
     batching: { direct: { quietMs: 0, maxWaitMs: 0 }, ambient: { quietMs: 4000, maxWaitMs: 8000 } },
-    presence: { holdMs: { min: 120000, max: 300000 }, waitMs: 30000, observeMs: 45000 },
+    presence: { runMs: { min: 900000, max: 1800000 }, checkMs: { min: 10000, max: 30000 }, maxExchanges: 12, waitMs: 30000, observeMs: 45000 },
     steer: { gapMs: 800, maxPerTurn: 3 },
     ...overrides
   };
@@ -126,7 +126,7 @@ test('busy 里的 ambient 只排队不打断', () => {
   clock.advance(10);
 });
 
-test('发言后进 observing，注入会延长观察，到期转 held 再转 suspended', () => {
+test('发言后进 observing，注入会延长观察，到期直接退场', () => {
   const { scheduler, clock, injections, events } = harness();
   const key = 'qq:group:6';
   scheduler.inbound(key, { tier: 'direct', reason: 'private' });
@@ -138,10 +138,10 @@ test('发言后进 observing，注入会延长观察，到期转 held 再转 sus
   assert.equal(injections.length, 1);
   assert.ok(events.some((e) => e.kind === 'inject' && e.ok));
 
-  // observeMs 45000 已过，但注入把它推后；到 held 之后保持 120s（rng=0 取 min）
-  clock.advance(45000 + 120000 + 10);
+  // observeMs 45000 已过，但注入把它推后到封顶；v2 没有静默保持期，到期直接退场。
+  clock.advance(45000 + 10);
   assert.equal(scheduler.stateOf(key).state, 'suspended');
-  assert.ok(events.some((e) => e.kind === 'hold'));
+  assert.ok(!events.some((e) => e.kind === 'hold'));
   assert.ok(events.some((e) => e.kind === 'hold_end'));
 });
 
@@ -175,7 +175,7 @@ test('观察窗内回合已结束：ambient 按合批窗口排下一次，不吞
 });
 
 test('观察窗顺延有上限：延到 observeMs 封顶，不会无限续期', () => {
-  const { scheduler, clock, events } = harness({ presence: { holdMs: { min: 0, max: 0 }, waitMs: 30000, observeMs: 45000 } });
+  const { scheduler, clock, events } = harness({ presence: { waitMs: 30000, observeMs: 45000 } });
   const key = 'qq:group:10';
   scheduler.inbound(key, { tier: 'direct', reason: 'private' });
   scheduler.spoke(key);
@@ -193,8 +193,8 @@ test('held 里的 direct 立刻开新回合，ambient 只记待办', () => {
   const { scheduler, clock, opens, events } = harness();
   const key = 'qq:group:7';
   scheduler.inbound(key, { tier: 'direct', reason: 'private' });
-  scheduler.spoke(key);
-  clock.advance(45000 + 10);
+  // 只有「稍后再说」才会进 held：回合已经结束，但留着一个到点要回来的约定。
+  scheduler.finished(key, { terminal: 'deferred', until: clock.now() + 600000 });
   assert.equal(scheduler.stateOf(key).state, 'held');
 
   scheduler.inbound(key, { tier: 'ambient', reason: 'backlog' });

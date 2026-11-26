@@ -125,7 +125,9 @@ export function effectivePolicy(policy, heatTier = 'warm') {
   const tier = HEAT_TIERS.includes(heatTier) ? heatTier : 'warm';
   const heat = policy.heat ?? DEFAULT_HEAT;
   const perHour = num(heat.maxWakesPerHour?.[tier], DEFAULT_HEAT.maxWakesPerHour[tier]);
-  const refillMs = perHour > 0 ? Math.round(3600000 / perHour) : policy.pacing.ambient.refillMs;
+  // 0 表示不限：桶容量无限、回填即时，避免「写 0 反而变成最严格」。
+  const limited = perHour > 0;
+  const refillMs = limited ? Math.round(3600000 / perHour) : 0;
   const ambientQuietMs = tier === 'hot' ? 2000 : tier === 'warm' ? null : 8000;
   const ambientMaxWaitMs = tier === 'hot' ? 4000 : null;
   const backlogQuietMs = tier === 'hot' ? 20000 : null;
@@ -141,7 +143,7 @@ export function effectivePolicy(policy, heatTier = 'warm') {
     pacing: {
       ...policy.pacing,
       ambient: {
-        capacity: num(heat.ambientCapacity, DEFAULT_HEAT.ambientCapacity),
+        capacity: limited ? num(heat.ambientCapacity, DEFAULT_HEAT.ambientCapacity) : Infinity,
         refillMs,
       },
     },

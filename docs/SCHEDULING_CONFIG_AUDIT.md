@@ -20,7 +20,7 @@
 
 补充：`GET /api/scheduling/state` 只读返回 `{ platform, preset, config, problems, effective }`，**没有对应的写端点**。
 
-## 3. 现有 41 项调度配置（`src/scheduling/config.mjs`）
+## 3. 现有 46 项调度配置（`src/scheduling/config.mjs`）
 
 | 组 | 键 | social-v1 | social-v2（默认） |
 | --- | --- | --- | --- |
@@ -43,7 +43,7 @@
 | 睡眠租约 | `wake.sleepMs` | 300000–7200000 | 300000–7200000 |
 | 睡眠租约 | `wake.noActionLimit` | 3 | 3 |
 | 合批 | `batch.quietMs` / `batch.maxWaitMs` | 0 / 15000 | 4000 / 8000 |
-| 在场 | `presence.holdMs` | `{0,0}` | `{0,0}`（静默保持期默认关，机制保留） |
+| 在场 | `presence.runMs` / `checkMs` / `maxExchanges` / `waitMs` / `observeMs` | 15–30min / 10–30s / 12 / 0 / 0 | 30min / 30s / 12 / 45s / 300s |
 | 在场 | `presence.waitMs` | 0 | 45000 |
 | 在场 | `presence.observeMs` | 0 | 300000 |
 | 预算 | `budget.wakesPerHour.{idle,warm,hot}` | 0/0/0 | 4/8/12 |

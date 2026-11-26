@@ -78,7 +78,7 @@
 | `opening` | 正在开回合（准入 + 预算 + 建会话） | 窗口到 | 成功 → busy；被拒 → idle 并记 `deny` |
 | `busy` | 回合在飞 | 回合 open | 回合结束 → observing |
 | `observing` | 发言后仍在场，接收注入 | 回合内有发言且观察开关开 | 观察到期 → held；再有消息 → 延长（不超过上限） |
-| `held` | 在场保持（v2 的「没走」） | 观察到期且 `presence.holdMs > 0` | 保持到期 → suspended；direct 事件 → delaying(0 延迟) |
+| `held` | 「稍后再说」的等待位（没有在途回合） | 回合以 `deferred` 收尾且带 `until` | 到点 → opening（resume）；期间 direct 事件 → 立刻 opening |
 | `suspended` | 主动退场（潜水） | 保持到期 / 模型选 silent / 预算耗尽 | 任何触发事件 |
 
 **关键取舍**：`observing` 与 `held` 都**不新建回合**，它们复用当前回合或只是「保持会话可被注入」。这修掉 v2 的阻塞：同一时间只有一个回合真的在跑；不同点是回合不会「说完就消失」，而是留在 `observing` 里等接话，可注入、可被引导。
@@ -150,10 +150,10 @@ budget.take(conversation, now) -> {ok, bucket, remaining, refillAt}
 ### M4 在场（presence）
 
 ```js
-presence.plan(state, behavior) -> {holdMs, waitMs, observeMs}
+presence.plan(state, behavior) -> {runMs, checkMs, maxExchanges, waitMs, observeMs}
 ```
 
-- `holdMs`：发言后「不出声也还在场」的时长，默认 `{0,0}`（关）。开着时保持期内只有 direct 事件会立刻开新回合，其余消息排到窗口结束。
+- `runMs`：一段对话的硬顶（v2 = 30 分钟），`checkMs`：段内多久回看一眼（v2 = 30 秒），`maxExchanges`：段内最多来回几次。旧的 `holdMs` 静默保持期已删除——v2 没有这一段，留着就是第二套在场语义。
 - `waitMs`：观察窗内每注入一条新消息，窗口往后顺延的时间（受 `observeMs` 封顶）。
 - `observeMs`：发言后观察窗的总上限（v2 的 `preSleepWaitMs` 的等价物，但**不阻塞**——它只是「不主动离开」的上限）。
 - 三者都由 `pacing.*` 的 ms 值给出，`min/max` 随机取一次（沿用 `presenceWindowMs` 的形状，语义扩展为对所有 reason 生效，不再只对 `backlog`）。
@@ -232,7 +232,7 @@ settle.apply(turn, {terminal, until, onEvent}, state) -> next
 | 收尾 | `src/turn/index.mjs` `finish` + `settleByEvent` | 不动契约，只加 `statePath` |
 | 定时器 | `pendingWakeTimer`/`sleepTimer`/`followupTimer`/`backlogTimer`/`ambientRetryTimer` | 合并为 `state.timer` 一个 |
 
-## 5. 配置面（41 项）
+## 5. 配置面（46 项）
 
 ### 5.1 形状
 
@@ -265,7 +265,9 @@ scheduling:
     quietMs: 4000          # 群里安静多久再开口
     maxWaitMs: 8000        # 最长攒多久（距第一条）
   presence:
-    holdMs: {min: 0, max: 0}  # 发言后静默在场的时长；social-v2 关，需要更黏人的平台再开
+    runMs: {min: 1800000, max: 1800000}   # 一段对话最长多久
+    checkMs: {min: 30000, max: 30000}     # 段内回看间隔
+    maxExchanges: 12                      # 段内最多来回几次
     waitMs: 45000             # 期间每注入一条，观察窗延长多久
     observeMs: 300000         # 发言后必须留在回合内的下限（v2 preSleepWait 的不阻塞版）
   budget:
@@ -306,7 +308,7 @@ scheduling:
 | `trigger.events.nameMention/question/poke` | 关 | 开 |
 | `wake.infinite` / `wake.sleepMs` / `wake.noActionLimit` | true / 300000–7200000 / 3 | 同左 |
 | `batch.quietMs` / `maxWaitMs` | 0 / 15000（活跃期 10–30s 检查间隔取中位） | 4000 / 8000（v2 `batchWindowMs` 8000） |
-| `presence.holdMs` | 0 / 0（不保持回合） | 0 / 0（v2 没有静默保持期；机制留给别的平台开） |
+| `presence.runMs` / `checkMs` / `maxExchanges` | 15–30min / 10–30s / 12 | 30min / 30s / 12 |
 | `presence.waitMs` | 0 | 45000 |
 | `presence.observeMs` | 0 | 300000（v2 `preSleepWaitMs`，改注入不阻塞） |
 | `budget.wakesPerHour` | 0/0/0（不限） | 4 / 8 / 12 |
@@ -338,14 +340,14 @@ B1 之后，运行时**只认识当前 schema**，没有「旧键」这个概念
 
 | 旧键 | 新键 | 说明 |
 | --- | --- | --- |
-| `socialV2.wake.backlogWakeAfter` + `backlogQuietMs` | `presence.holdMs` 的下限 + `batch.quietMs` | backlog 的「攒 N 条再说」被在场保持吸收 |
+| `socialV2.wake.backlogWakeAfter` + `backlogQuietMs` | `batch.quietMs` + `spin.*` | backlog 的「攒 N 条再说」由合批窗口与冷场试探吸收 |
 | `socialV2.wake.ambientQuietMs/ambientMaxWaitMs` | `batch.quietMs/maxWaitMs` | 同名语义 |
 | `socialV2.wake.directQuietMs/directMaxWaitMs` | `batch.quietMs/maxWaitMs`（direct 档单独可覆盖） | 保留 direct 两档，但默认同值 |
 | `socialV2.wake.directBudgetCapacity/directRefillMs/ambientBudgetCapacity/ambientRefillMs` | `budget.*` | 两套桶合并成一套「按触发类型取容量」 |
 | `socialV2.wake.heat.*` | `budget.wakesPerHour` | 热度只按每小时唤醒数换算；窗口 3 分钟、5 条即热、热档注入是内核常量，不再单配 |
-| `socialV2.wake.backlogEnabled` | 删除 | 恒开；要关就设 `presence.holdMs: {min: 0, max: 0}` |
+| `socialV2.wake.backlogEnabled` | 删除 | 恒开；要关就把 `trigger.events.backlog` 置 false |
 | `socialV2.autoFollowupMs` | `presence.observeMs` | 从「新开回合」改为「窗口内注入」 |
-| `pacing.presenceWindowMs` | `presence.holdMs` | 语义扩大，不再限 backlog |
+| `pacing.presenceWindowMs` | 删除 | 在场由 `presence.observeMs`（段内静默）表达，不再有第二个窗口 |
 | `pacing.probeAfterMs` / `idleAfterMs` / `idleEveryMs` | `spin.{afterMs,probability,cooldownMs}` | 三个键在说同一件事 |
 | `send.gapBaseMs/gapPerCharMs/gapJitterMs/burstIntervalMs/longGapProbability/longGapMinMs/longGapMaxMs/maxGapMs` | `delivery.gapMs` | 8 → 1 |
 | `send.burstEnabled/burstMaxMessages` | 删除 | 「一次最多几条」由账号级 `limits.send` 兜底，平台不重复设限 |
@@ -403,7 +405,7 @@ conversationTypes: { group: group, private: direct }
 # 没有 capabilities.send → 默认 social-v1（delivery.mode: forward，文本即消息）
 ```
 
-规则：平台档案**不允许**定义新的调度语义（不得出现 `scheduling.*` 之外的调度键）；要改手感只能覆盖 §5 列出的 41 项或换 preset。这样「新增平台」= 写 4 行 + 可能要一个 adapter，不需要重新理解调度。
+规则：平台档案**不允许**定义新的调度语义（不得出现 `scheduling.*` 之外的调度键）；要改手感只能覆盖 §5 列出的 46 项或换 preset。这样「新增平台」= 写 4 行 + 可能要一个 adapter，不需要重新理解调度。
 
 ### 6.1 默认预设怎么定（已确认：R1 能力派生）
 
@@ -444,7 +446,7 @@ conversationTypes: { group: group, private: direct }
 | `open` | reason, budgetLeft, statePath | 每次开回合 |
 | `deny` | code, statePath | 准入/预算拒绝 |
 | `steer` | reason, gapLeftMs, turnWallMs, injected | 每次引导 |
-| `hold` / `hold_end` | holdMs, actualMs | 在场保持 |
+| `hold` / `hold_end` | 状态迁移 | 观察窗结束或 deferred 等待结束 |
 | `observe_end` | injected, extendedMs | 观察窗结束 |
 
 新增 `presence.jsonl`（每分钟一行）：`{at, key, state, consecutiveMs, unread, lastSpokeAt}`，用于算「在场覆盖率」。
@@ -487,7 +489,7 @@ conversationTypes: { group: group, private: direct }
 
 ---
 
-**已确认**：M6 采用 steer 引导（不强行打断）；`social-v2` `presence.holdMs` 默认 `{0,0}`（静默保持期是可选机制，v2 行为里没有）；`turn.maxMs` 对齐 v2 取 600s；预设只要两档 `social-v1` / `social-v2`（默认 `social-v2`），不再保留 nexus-like/astrbot-like 命名；默认档位按 R1 能力派生（无 `send` → `social-v1`，有 `send` → `social-v2`），并在能力表新增 `send` 位。
+**已确认**：M6 采用 steer 引导（不强行打断）；在场用一个「段」表达（`presence.runMs` 硬顶、`observeMs` 段内静默、`checkMs` 回看），不再有 `holdMs` 静默保持期；`turn.maxMs` 对齐 v2 取 600s；预设只要两档 `social-v1` / `social-v2`（默认 `social-v2`），不再保留 nexus-like/astrbot-like 命名；默认档位按 R1 能力派生（无 `send` → `social-v1`，有 `send` → `social-v2`），并在能力表新增 `send` 位。
 
 **待确认**：无。下一步只在用户点头后开 B1。
 

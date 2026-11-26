@@ -92,10 +92,11 @@ test('原策略不被就地改写', () => {
   assert.equal(JSON.stringify(policy), before);
 });
 
-test('每小时上限换算：配 0 表示不限速，退回默认补满速度', () => {
+test('每小时上限换算：配 0 表示不限速（容量无限、回填即时）', () => {
   const policy = resolveSchedulingPolicy({ budget: { wakesPerHour: { hot: 0 } } });
   const hot = effectivePolicy(policy, 'hot');
-  assert.equal(hot.pacing.ambient.refillMs, policy.pacing.ambient.refillMs);
+  assert.equal(hot.pacing.ambient.refillMs, 0);
+  assert.equal(hot.pacing.ambient.capacity, Infinity);
 });
 
 test('调度吃热度：热档把 ambient 合批窗压到 2 秒，并把档位带回结果', () => {

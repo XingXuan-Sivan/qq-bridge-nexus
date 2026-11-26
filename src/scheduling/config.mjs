@@ -40,7 +40,10 @@ export const SCHEDULING_SCHEMA = Object.freeze({
   'batch.quietMs': { type: 'ms', min: 0, max: 600000 },
   'batch.maxWaitMs': { type: 'ms', min: 0, max: 600000 },
 
-  'presence.holdMs': { type: 'range', min: 0, max: 3600000 },
+  // 一段的寿命：runMs 是硬顶，observeMs 是「段内静默多久结账」，checkMs 是段内回看节奏。
+  'presence.runMs': { type: 'range', min: 0, max: 86400000 },
+  'presence.checkMs': { type: 'range', min: 0, max: 600000 },
+  'presence.maxExchanges': { type: 'count', min: 0, max: 100 },
   'presence.waitMs': { type: 'ms', min: 0, max: 600000 },
   'presence.observeMs': { type: 'ms', min: 0, max: 3600000 },
 
@@ -54,6 +57,7 @@ export const SCHEDULING_SCHEMA = Object.freeze({
 
   'pacing.skipProbability': { type: 'probability' },
   'pacing.cooldownMs': { type: 'ms', min: 0, max: 600000 },
+  'pacing.replyDelayMs': { type: 'range', min: 0, max: 600000 },
 
   'steer.gapMs': { type: 'ms', min: 0, max: 600000 },
   'steer.graceMs': { type: 'ms', min: 0, max: 600000 },
@@ -66,6 +70,8 @@ export const SCHEDULING_SCHEMA = Object.freeze({
   'delivery.gapMs': { type: 'range', min: 0, max: 60000 },
   'delivery.maxMessageChars': { type: 'count', min: 1, max: 20000 },
   'delivery.mergeHalves': { type: 'boolean' },
+  'delivery.maxMessagesPerReply': { type: 'count', min: 0, max: 50 },
+  'delivery.longGapProbability': { type: 'probability' },
 
   'turn.maxMs': { type: 'ms', min: 1000, max: 3600000 },
 });
@@ -87,13 +93,13 @@ export const SCHEDULING_PRESET_VALUES = Object.freeze({
     },
     wake: { infinite: true, sleepMs: { min: 300000, max: 7200000 }, noActionLimit: 3 },
     batch: { quietMs: 0, maxWaitMs: 15000 },
-    presence: { holdMs: { min: 0, max: 0 }, waitMs: 0, observeMs: 0 },
+    presence: { runMs: { min: 900000, max: 1800000 }, checkMs: { min: 10000, max: 30000 }, maxExchanges: 12, waitMs: 0, observeMs: 0 },
     budget: { wakesPerHour: { idle: 0, warm: 0, hot: 0 } },
     spin: { afterMs: 360000, probability: 0.25, cooldownMs: 1800000 },
-    pacing: { skipProbability: 0.15, cooldownMs: 0 },
+    pacing: { skipProbability: 0.15, cooldownMs: 0, replyDelayMs: { min: 2000, max: 8000 } },
     steer: { gapMs: 800, graceMs: 60000, maxPerTurn: 0 },
     interrupt: { mode: 'off' },
-    delivery: { mode: 'forward', quoteProbability: 0, gapMs: { min: 1000, max: 3000 }, maxMessageChars: 500, mergeHalves: false },
+    delivery: { mode: 'forward', quoteProbability: 0, gapMs: { min: 1000, max: 3000 }, maxMessageChars: 500, mergeHalves: false, maxMessagesPerReply: 8, longGapProbability: 0.1 },
     turn: { maxMs: 60000 },
   }),
   'social-v2': Object.freeze({
@@ -109,13 +115,13 @@ export const SCHEDULING_PRESET_VALUES = Object.freeze({
     wake: { infinite: true, sleepMs: { min: 300000, max: 7200000 }, noActionLimit: 3 },
     batch: { quietMs: 4000, maxWaitMs: 8000 },
     // 说完话只留观察窗：窗内还在场，窗过了就退场，普通消息照常按触发面叫醒。
-    presence: { holdMs: { min: 0, max: 0 }, waitMs: 45000, observeMs: 300000 },
+    presence: { runMs: { min: 1800000, max: 1800000 }, checkMs: { min: 30000, max: 30000 }, maxExchanges: 12, waitMs: 45000, observeMs: 300000 },
     budget: { wakesPerHour: { idle: 4, warm: 8, hot: 12 } },
     spin: { afterMs: 1800000, probability: 0.2, cooldownMs: 5400000 },
-    pacing: { skipProbability: 0, cooldownMs: 0 },
+    pacing: { skipProbability: 0, cooldownMs: 0, replyDelayMs: { min: 1200, max: 3000 } },
     steer: { gapMs: 800, graceMs: 60000, maxPerTurn: 3 },
     interrupt: { mode: 'steer' },
-    delivery: { mode: 'tool', quoteProbability: 0.15, gapMs: { min: 800, max: 6000 }, maxMessageChars: 500, mergeHalves: false },
+    delivery: { mode: 'tool', quoteProbability: 0.15, gapMs: { min: 800, max: 6000 }, maxMessageChars: 500, mergeHalves: false, maxMessagesPerReply: 8, longGapProbability: 0.2 },
     turn: { maxMs: 600000 },
   }),
 });
@@ -275,6 +281,7 @@ export function toEnginePolicy(config) {
       direct: { capacity: 3, refillMs: 20000 },
       ambient: { capacity: 6, refillMs: 300000 },
       cooldownMs: cfg.pacing.cooldownMs,
+      replyDelayMs: cfg.pacing.replyDelayMs,
     },
     backlog: { enabled: true, wakeAfter: 3, quietMs: 60000 },
     heat: {

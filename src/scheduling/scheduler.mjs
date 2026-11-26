@@ -334,15 +334,8 @@ export function createScheduler(deps) {
       return;
     }
     if (st.state === 'observing') {
-      const policy = policyOf(st.key) ?? {};
-      const holdMs = sampleHold(policy);
-      if (holdMs > 0) {
-        enter(st, 'held', { observeUntil: 0, holdUntil: at + holdMs });
-        note(st.key, { kind: 'hold', holdMs, until: st.holdUntil, statePath: st.statePath });
-      } else {
-        enter(st, 'suspended', { observeUntil: 0, holdUntil: 0 });
-        note(st.key, { kind: 'hold_end', statePath: st.statePath });
-      }
+      enter(st, 'suspended', { observeUntil: 0, holdUntil: 0 });
+      note(st.key, { kind: 'hold_end', statePath: st.statePath });
       return;
     }
     if (st.state === 'held') {
@@ -362,16 +355,6 @@ export function createScheduler(deps) {
     }
   }
 
-  function sampleHold(policy) {
-    const range = policy.presence?.holdMs ?? policy.holdMs;
-    if (!range) return 0;
-    const min = Math.max(0, Number(range.min) || 0);
-    const max = Math.max(0, Number(range.max) || 0);
-    if (!min && !max) return 0;
-    if (max <= min) return min;
-    return Math.round(min + rng() * (max - min));
-  }
-
   /** 回合内已经说了话：进入观察。 */
   function spoke(key, { at = now() } = {}) {
     const st = stateOf(key);
@@ -384,14 +367,8 @@ export function createScheduler(deps) {
       note(key, { kind: 'speak', until: st.observeUntil, statePath: st.statePath });
       return st.state;
     }
-    const holdMs = sampleHold(policy);
-    if (holdMs > 0) {
-      enter(st, 'held', { observeUntil: 0, holdUntil: at + holdMs });
-      note(key, { kind: 'hold', holdMs, until: st.holdUntil, statePath: st.statePath });
-    } else {
-      enter(st, 'suspended', { observeUntil: 0, holdUntil: 0 });
-      note(key, { kind: 'hold_end', statePath: st.statePath });
-    }
+    enter(st, 'suspended', { observeUntil: 0, holdUntil: 0 });
+    note(key, { kind: 'hold_end', statePath: st.statePath });
     return st.state;
   }
 

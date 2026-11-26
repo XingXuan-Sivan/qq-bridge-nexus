@@ -67,7 +67,7 @@
 
 | 键 | 类型 | 归属 | v2 | v1 | 说明 |
 | --- | --- | --- | --- | --- | --- |
-| `budget.wakesPerHour.idle/warm/hot` | count×3 | 核心 | 4/8/12 | 30/30/30 | 唤醒预算 |
+| udget.wakesPerHour.idle/warm/hot | count×3 | 核心 | 4/8/12 | 0/0/0（0 = 不限） |
 | `budget.sendPerMinute` | count | 核心 | 10 | 8 | 补回：账号级限速（原 `limits.send`） |
 | `budget.sendPerHour` | count | 核心 | 140 | 60 | 补回：同上 |
 
@@ -107,21 +107,11 @@
 | `turn.deferred.enabled` | boolean | 核心 | true | true | 允许模型自排下次唤醒（从行为段迁入） |
 | `turn.deferred.minQuietMs / maxQuietMs` | ms | 核心 | 60000 / 600000 | 同左 | 同上 |
 
-### 2.9 注入与上下文（context）
+### 2.9 注入与上下文
 
-原来在「全局配置 → 拓展功能」，按平台收敛过来。
+这一组**不在平台页重复定义**：唤醒快照的条数、全文条数、字符上限、是否内联、历史保留量，由**注入块系统**统一管理与配置（promptBlocks 的块级 enabled / maxChars、limits.promptBlocks 的总量与默认值、promptDelivery 的刷新窗口，以及「全局配置 → 消息注入」那一页）。
 
-| 键 | 类型 | 归属 | 默认 | 说明 |
-| --- | --- | --- | --- | --- |
-| `context.wakeMessageLimit` | count | 核心 | 20 | 一次唤醒最多带几条 |
-| `context.fullTextMessages` | count | 核心 | 6 | 后几条给全文 |
-| `context.wakeRecentLimit` | count | 核心 | 4 | 带上最近几条自己的话 |
-| `context.wakeMaxChars` | count | 核心 | 6000 | 快照字符上限 |
-| `context.inlineWakeMessages` | boolean | 核心 | true | 内联消息正文 |
-| `context.recentLimit` | count | 核心 | 100 | 会话历史保留条数 |
-| `context.unreadLimit` | count | 核心 | 30 | 未读上限 |
-| `context.initialPromptMaxChars` | count | 核心 | 2000 | 首条提示词上限 |
-| `context.briefChars` | count | 核心 | 60 | 补回：非全文摘要长度（原硬编码） |
+平台页只做两件事：显示当前生效摘要（只读），给一个「去注入块设置」的跳转。调度页不出现这九项，避免两套真相。
 
 ### 2.10 睡眠租约（wake）
 
@@ -221,7 +211,7 @@
 
 | 项 | 归页 | 归属 | 性质 |
 | --- | --- | --- | --- |
-| `context.*`（九项含 `briefChars`） | 调度 | 核心 | 从全局配置迁入 + 解硬编码 |
+| 注入与上下文九项 | —— | 注入块系统 | 已移交注入块系统统一管理，平台页只读摘要 |
 | `budget.sendPerMinute / sendPerHour` | 调度 | 核心 | 从 `limits.send` 迁入 |
 | `delivery.maxMessagesPerReply / longGapProbability` | 调度 | 核心 | 补回 v2 连发节奏（间隔复用 `gapMs`，不设第二套） |
 | `pacing.replyDelayMs` | 调度 | 核心 | 从行为段迁入 |

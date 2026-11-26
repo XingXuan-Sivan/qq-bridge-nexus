@@ -15,7 +15,7 @@
 
 | 批次 | 名称 | 依赖 | 交付 | 预估 |
 | --- | --- | --- | --- | --- |
-| B1 | 配置面统一 + 两档预设 | 无 | 41 项 schema、preset 解析（social-v1/social-v2）、旧键同批删除、严格校验、`/api/scheduling/state` | 3–4 天 |
+| B1 | 配置面统一 + 两档预设 | 无 | 46 项 schema、preset 解析（social-v1/social-v2）、旧键同批删除、严格校验、`/api/scheduling/state` | 3–4 天 |
 | B2 | 会话调度状态机 | B1 | `src/scheduling/engine.mjs` + 单定时器 + 回放工具（对照历史台账） | 5–7 天 |
 | B3 | 在场与观察 | B2 | `observing`/`held`、注入式观察、`presence.jsonl` | 4–5 天 |
 | B4 | 引导（steer）与忙时让路 | B2 | `steer.mjs`、busy 判定收紧、`steer` 台账 | 3–4 天 |
@@ -34,14 +34,14 @@
 **目标**：让「调参」这件事变得可预期——写错了会报错，切换档位能立刻看到生效值。
 
 **范围**
-- 新增 `src/scheduling/config.mjs`：41 项 schema、两档 preset 表（`social-v1` / `social-v2`）、resolve 顺序（内核 → preset → 平台 → 会话）。
+- 新增 `src/scheduling/config.mjs`：46 项 schema、两档 preset 表（`social-v1` / `social-v2`）、resolve 顺序（内核 → preset → 平台 → 会话）。
 - 改 `src/session/behavior.mjs`：`socialV2.wake.*` 并入同一 schema；`FIELD_TYPES`/`FIELD_LABELS` 同步；未知键报错（已是此行为，扩展到 wake 段）。
 - 改 `profiles/platforms/qq/platform.yml`：加 `scheduling.preset: social-v2` 与 §5.1 的覆盖块。
 - 新增 `/api/scheduling/state`（只读）。
 - 旧键处置：按 SPEC §5.4 的表在同一个提交里改完代码、平台档案、控制台表单与文档（该表在 B1 关闭时删除）；不写迁移脚本、不留只读别名、代码与测试不保留旧键名。`src/config/platforms.mjs` 里读旧方案层（`runtime.defaultPlan` / `platforms.users.<id>.defaultPlan` / `snowluma.*` / `dsh.*` / `platform.*` 旧形状）的分支同批删除，遇到旧形状报错。
 
 **进度（2026-11-26）**
-- [x] `src/scheduling/config.mjs`：41 项 schema、两档预设、严格校验（未知键报错 + 最近邻）、越界 clamp 记 `problems`。
+- [x] `src/scheduling/config.mjs`：46 项 schema、两档预设、严格校验（未知键报错 + 最近邻）、越界 clamp 记 `problems`。
 - [x] `src/platforms/index.mjs` `readPlatformScheduling()`：R1 派生（`tools.yml` 有 `risk: send` → social-v2，否则 social-v1）、按「目录+平台」缓存、解析失败沿用上一份有效值。
 - [x] `src/scheduling/policy.mjs` 只做翻译与分类；`bridge.js` 的 `schedulingPolicyV2()` 改为按平台读，`autoFollowupMs` 配置项删除（改成 `FOLLOWUP_AFTER_SPEAK_MS` 常量）。
 - [x] `profiles/platforms/qq/platform.yml` 加 `scheduling.preset: social-v2`。
@@ -54,7 +54,7 @@
 **退出条件**
 - [ ] 未配置任何 `scheduling.*` 的平台启动后，`/api/scheduling/state` 返回的 `preset` 符合 SPEC §6.1（无 `send` 能力 → `social-v1`，有 → `social-v2`）与完整生效值。
 - [ ] 未知键（如 `scheduling.batch.quiteMs`）在启动与控制台保存时都报错；错误信息由 schema 生成（列出同段允许的键），不硬编码、也不认识任何旧键名。
-- [ ] 两档 preset 切换后，生效值差异与 SPEC §5.2 表逐项一致（快照测试）；`social-v1` 的 `delivery.mode=forward`、`presence.holdMs=0`、`trigger.mode=everyMessage` 三项单独断言。
+- [ ] 两档 preset 切换后，生效值差异与 SPEC §5.2 表逐项一致（快照测试）；`social-v1` 的 `delivery.mode=forward`、`presence.observeMs=0`、`trigger.mode=everyMessage` 三项单独断言。
 - [ ] 现有 `scripts/test-behavior.mjs`、`test-turn-contract.mjs` 全绿。
 
 **验收**
@@ -114,7 +114,7 @@ node scripts/watch-message-link.mjs --json --hours 24
 **目标**：让「说完别走」成立。这是 QQ 观感与 v2 对齐的关键批次。
 
 **范围**
-- `engine` 增加 `observing` / `held` 状态；`presence.holdMs/observeMs/waitMs` 接入（SPEC §3 M4/M5）。
+- `engine` 增加 `observing` / `held` 状态；`presence.runMs/checkMs/maxExchanges/observeMs/waitMs` 接入（SPEC §3 M4/M5）。
 - `inbox_snapshot` 增加 `op="wait"`：回合内等待新消息，有新事件立刻返回、到点返回空；等待期间每 15s `turns.touch`，不把回合判死。
 - 删除 `scheduleFollowupV2`（「说完 30s 后新开回合回看」），改由模型 `wait` 或调度器 `held` 到期 `resume`。
 - 改 `src/session/pace.mjs`：在场判定对所有非时钟 reason 生效（不再只 `backlog`）；`noteSpoken` 只要配置了窗口就记在场。
@@ -141,7 +141,7 @@ node scripts/watch-message-link.mjs --json --hours 24
 node scripts/test-presence-window.mjs
 ```
 
-**回滚**：`presence.holdMs: [0,0]` + `presence.observeMs: 0`（回到「发言即收尾、不在场」的现状手感）。
+**回滚**：`presence.runMs: [0,0]` + `presence.observeMs: 0`（回到「发言即收尾、不在场」的现状手感）。
 
 ---
 
@@ -308,7 +308,7 @@ node scripts/test-commands.mjs
 
 ## 4. 已确认决策（原未决问题）
 1. **引导策略**：采用 steer——在任务执行途中插入消息作为引导（`next-step`），不强行 cancel；`interrupt.mode: preempt` 仅作可选升级。
-2. **social-v2 在场时长**：`presence.holdMs` 默认 `{0,0}`。v2 的循环是「发言 → 回合内等 → 潜水带触发条件」，没有「静默保持 2–5 分钟」这一段；保持期作为可选机制保留，别的平台想要更黏人可以打开。
+2. **social-v2 在场时长**：用 `presence.runMs`（30 分钟硬顶）+ `observeMs`（段内静默 300s）表达。v2 的循环是「发言 → 回合内等 → 潜水带触发条件」，没有「静默保持 2–5 分钟」这一段，所以 `holdMs` 删除。
 3. **回合上限**：`turn.maxMs` = 600s（对齐 v2：单次 wait 300s、最多两次）。steer 之后的「有无被接住」用 `steer.graceMs` 判断，不额外占回合时间。
 4. **预设只留两档**：`social-v1` / `social-v2`（默认 `social-v2`），对应 bridge 两代；不再保留 nexus-like / astrbot-like 命名。
 5. **默认档位规则（已确认 §6.1 的 R1）**：无 `send` 能力 → `social-v1`（`delivery.mode: forward`）；有 `send` 能力 → `social-v2`（`delivery.mode: tool`）。平台档案显式写 `preset` 时以显式值为准。

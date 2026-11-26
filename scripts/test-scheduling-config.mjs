@@ -49,8 +49,9 @@ test('两档预设的关键差异落在引擎策略上', () => {
   const v2 = resolveSchedulingConfig({}).config;
   assert.equal(v1.trigger.mode, 'everyMessage');
   assert.equal(v2.trigger.mode, 'mention+batch');
-  assert.deepEqual(v1.presence.holdMs, { min: 0, max: 0 });
-  assert.deepEqual(v2.presence.holdMs, { min: 0, max: 0 });
+  assert.deepEqual(v1.presence.runMs, { min: 900000, max: 1800000 });
+  assert.deepEqual(v2.presence.runMs, { min: 1800000, max: 1800000 });
+  assert.deepEqual(v2.presence.observeMs, 300000);
   assert.equal(v1.delivery.mode, 'forward');
   assert.equal(v2.delivery.mode, 'tool');
   assert.equal(v1.delivery.quoteProbability, 0);
@@ -145,20 +146,20 @@ test('冷却与冷场参数进引擎策略：cooldownMs 可覆盖，skip/spin �
 
 test('区间键按整体覆盖，不会被拆成未知子键', () => {
   const { config, problems } = resolveSchedulingConfig({
-    presence: { holdMs: { min: 1000, max: 2000 } },
+    presence: { runMs: { min: 1000, max: 2000 } },
     delivery: { gapMs: { min: 500, max: 900 } },
   });
-  assert.deepEqual(config.presence.holdMs, { min: 1000, max: 2000 });
+  assert.deepEqual(config.presence.runMs, { min: 1000, max: 2000 });
   assert.deepEqual(config.delivery.gapMs, { min: 500, max: 900 });
   assert.equal(problems.length, 0);
 
   // 平台档案里同样按整体覆盖：读回来就是这一份，而不是 holdMs.min 这种子键。
   const { root } = sandbox({
-    platform: 'version: 1\nid: qq\nlabel: QQ\nscheduling:\n  preset: social-v2\n  presence:\n    holdMs:\n      min: 1000\n      max: 2000\n',
+    platform: 'version: 1\nid: qq\nlabel: QQ\nscheduling:\n  preset: social-v2\n  presence:\n    runMs:\n      min: 1000\n      max: 2000\n',
     tools: TOOLS_SEND,
   });
   const got = readPlatformScheduling({ root, id: 'qq' });
-  assert.deepEqual(got.config.presence.holdMs, { min: 1000, max: 2000 });
+  assert.deepEqual(got.config.presence.runMs, { min: 1000, max: 2000 });
 });
 
 if (failures > 0) {

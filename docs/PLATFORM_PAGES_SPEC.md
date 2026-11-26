@@ -1,196 +1,213 @@
 # 平台详情页：调度机制与行为表现
 
 > 规格稿。平台详情页从「概览 / 配置 / 能力 / 机制与风格」改为「概览（含能力）/ 平台配置 / 调度机制 / 行为表现」。
-> 本文给两页的**完整配置项清单**，逐项标注「通用 / 平台」，并说明每项归到哪一页、为什么。
-> 分类沿用本文的固定分组：合批、节奏、在场、预算、冷场与主动、引导、投递、回合、注入与上下文、睡眠租约；行为侧：触发面、表达与能力、表情包、提示词、接入与形态。
+> 本文给两页的**完整配置项清单**，逐项标注归属（通用 / 能力门控 / 平台），并说明每项归到哪一页、为什么。
+> 分组固定为：调度侧——合批、节奏、在场、预算、冷场与主动、引导、投递、回合、注入与上下文、睡眠租约；行为侧——触发面、表达与能力、表情包、提示词、接入与形态。
 
 ## 1. 信息架构
 
 | 标签页 | 内容 | 表单来源 |
 | --- | --- | --- |
 | 概览 | 装配状态、连接、诊断、能力（原「能力」页并入） | 只读 |
-| 平台配置 | 接入参数：账号、传输（ws/http）、会话类型、消息段 | 平台档案 |
+| 平台配置 | 接入参数：账号、传输（ws/http）、会话类型、消息段、工具 | 平台契约字段 |
 | 调度机制 | 时机与预算：什么时候开回合、多久退场、发多快、注入多少 | **核心 schema 自动生成** + 预设下拉 |
-| 行为表现 | 内容与形态：听什么、说什么、怎么呈现、接什么 | 平台档案 + 通用项默认值，自动生成 |
+| 行为表现 | 内容与形态：提示词、触发面、表达、表情包 | 平台契约 + 能力清单合成 |
 
 ### 1.1 归属判定
 
-- **调度机制**回答「**何时 / 多久 / 多快 / 多少**」：时间、频率、预算、窗口、注入量、以及**由预设直接决定**的形态（如 `delivery.mode` 在 v1 是 forward、v2 是 tool）。
-- **行为表现**回答「**听什么 / 说什么 / 怎么呈现 / 接什么**」：触发面开关、词表、提示词、表情、能力位。
+- **调度机制**回答「**何时 / 多久 / 多快 / 多少**」：时间、频率、预算、窗口、注入量，以及**由预设直接决定**的形态（`delivery.mode` 在 v1 是 forward、v2 是 tool）。
+- **行为表现**回答「**听什么 / 说什么 / 怎么呈现**」：提示词、触发面、表达方式、表情包。
 
-### 1.2 「通用 / 平台」标记
+### 1.2 归属标记（这次修正的关键）
 
-| 标记 | 含义 |
-| --- | --- |
-| **通用** | 核心提供默认值与表单字段。平台档案没写也会自动渲染，显示默认值；平台可覆盖 |
-| **平台** | 由平台档案定义（或平台目录自带），没有就不渲染 |
+判断一项是不是「通用」，看它是否由**平台契约**定义，而不是看它听起来像不像基础功能。
 
-最小平台（只有 id / label / segments / conversationTypes）也能看到：调度页**全部通用项** + 行为页的**通用项**（触发面、表达与能力、表情包），只是默认值。
+| 标记 | 含义 | 例子 |
+| --- | --- | --- |
+| **契约**（通用） | 平台契约里必须声明的字段，所有平台都有；平台没填就用内核默认，表单照常渲染 | 机制提示词与语感提示词、`conversationTypes`、`segments`、`capabilities` 声明、`tools`、`ack/commands/slang` |
+| **能力门控** | 字段本身是核心的，但**只有平台声明了对应能力/会话类型才渲染**；没声明就不出现（不是渲染成关） | `atMention` 需要 `at`；`quote` 需要 `quote`；拍一拍需要平台事件；表情包需要 `sticker`；媒体限制需要 `image/video/file`；语音需要 `voice` |
+| **平台定义** | 内容由平台自己写，核心只提供槽位与默认 | 提示词正文、词表、别名、表情清单的接入方式 |
+
+> 之前把「@ / 引用 / 表情包」标成通用是错的：这三个都是 QQ 适配器自己提供的能力，`platform.yml` 里也是逐个声明的（`capabilities: [quote, sticker, at, forward, send]`）。反过来，机制提示词与语感提示词（`prompt.mechanics` / `prompt.style`）是**契约固定项**，任何平台都要有，哪怕内容是空的；平台的身份与称呼来自角色卡，不在这两页。
+>
+> 能力清单为空时的语义（`capabilityAllows`，`src/platforms/index.mjs`）：**空清单视为未声明，一律放行**（兼容老档案）；一旦声明了清单，就严格按清单门控。
 
 ## 2. 调度机制页（核心提供，平台可覆盖）
 
-顶部是预设下拉：`social-v2`（默认）/ `social-v1` / `自定义`。选中即按预设填满；任何一项改到与两个预设都不一致 → 自动变「自定义」。预设值在 `src/scheduling/config.mjs` 的 `SCHEDULING_PRESET_VALUES`，不是独立文件。
+顶部预设下拉：`social-v2`（默认）/ `social-v1` / `自定义`。选中即按预设填满；任何一项改到与两个预设都不一致 → 自动变「自定义」。预设值在 `src/scheduling/config.mjs` 的 `SCHEDULING_PRESET_VALUES`，不是独立文件。
 
-### 2.1 合批（batch）· 全部通用
+这一页全部是**核心机制**：即使平台没写 `scheduling` 段，整页也按默认值渲染（标「未覆盖」）。唯一带约束的是 `delivery.mode`（`tool` 需要平台声明 `send`，否则只能 `forward`）。
 
-| 键 | 类型 | 通用 | social-v2 | social-v1 | 说明 |
+### 2.1 合批（batch）
+
+| 键 | 类型 | 归属 | social-v2 | social-v1 |
+| --- | --- | --- | --- | --- |
+| `batch.quietMs` | ms | 核心 | 4000 | 0 |
+| `batch.maxWaitMs` | ms | 核心 | 8000 | 0 |
+
+### 2.2 节奏（pacing）
+
+| 键 | 类型 | 归属 | v2 | v1 | 说明 |
 | --- | --- | --- | --- | --- | --- |
-| `batch.quietMs` | ms | 通用 | 4000 | 0 | 最后一条消息之后等多久 |
-| `batch.maxWaitMs` | ms | 通用 | 8000 | 0 | 从第一条消息算，最多等多久 |
+| `pacing.skipProbability` | 0–1 | 核心 | 0 | 0.15 | 普通闲聊被跳过的概率 |
+| `pacing.cooldownMs` | ms | 核心 | 0 | 0 | 两次发言最小间隔 |
+| `pacing.replyDelayMs` | range | 核心 | {1200,3000} | {2000,8000} | 拟人停顿（从行为段迁入） |
 
-### 2.2 节奏（pacing）· 全部通用
+### 2.3 在场（presence）
 
-| 键 | 类型 | 通用 | v2 | v1 | 说明 |
+| 键 | 类型 | 归属 | v2 | v1 | 说明 |
 | --- | --- | --- | --- | --- | --- |
-| `pacing.skipProbability` | 0–1 | 通用 | 0 | 0.15 | 普通闲聊被跳过的概率 |
-| `pacing.cooldownMs` | ms | 通用 | 0 | 0 | 两次发言的最小间隔 |
-| `pacing.replyDelayMs` | range | 通用 | {1200,3000} | {2000,8000} | 回复前的拟人停顿（从行为段迁入） |
+| `presence.runMs` | range | 核心 | {300000,300000} | {900000,1800000} | 一段最长活多久（新增） |
+| `presence.checkMs` | ms | 核心 | 30000 | {10000,30000} | 段内回看节奏（新增） |
+| `presence.maxExchanges` | count | 核心 | 12 | 12 | 一段最多交接几次（新增） |
+| `presence.observeMs` | ms | 核心 | 300000 | 0 | 段内静默多久结账 |
+| `presence.waitMs` | ms | 核心 | 45000 | 45000 | `inbox_snapshot(op=wait)` 上限 |
+| `presence.holdMs` | range | 核心 | {0,0} | {0,0} | 回合结束后静默保持期（默认关） |
 
-### 2.3 在场（presence）· 全部通用
+### 2.4 预算（budget）
 
-| 键 | 类型 | 通用 | v2 | v1 | 说明 |
+| 键 | 类型 | 归属 | v2 | v1 | 说明 |
 | --- | --- | --- | --- | --- | --- |
-| `presence.runMs` | range | 通用 | {300000,300000} | {900000,1800000} | 一段最长活多久（新增） |
-| `presence.checkMs` | ms | 通用 | 30000 | {10000,30000} | 段内回看节奏（新增） |
-| `presence.maxExchanges` | count | 通用 | 12 | 12 | 一段最多交接几次（新增） |
-| `presence.observeMs` | ms | 通用 | 300000 | 0 | 段内静默多久结账 |
-| `presence.waitMs` | ms | 通用 | 45000 | 45000 | 单次 `inbox_snapshot(op=wait)` 上限 |
-| `presence.holdMs` | range | 通用 | {0,0} | {0,0} | 回合结束后的静默保持期（默认关） |
+| `budget.wakesPerHour.idle/warm/hot` | count×3 | 核心 | 4/8/12 | 30/30/30 | 唤醒预算 |
+| `budget.sendPerMinute` | count | 核心 | 10 | 8 | 补回：账号级限速（原 `limits.send`） |
+| `budget.sendPerHour` | count | 核心 | 140 | 60 | 补回：同上 |
 
-### 2.4 预算（budget）· 全部通用
+### 2.5 冷场与主动（spin）
 
-| 键 | 类型 | 通用 | v2 | v1 | 说明 |
+| 键 | 类型 | 归属 | v2 | v1 | 说明 |
 | --- | --- | --- | --- | --- | --- |
-| `budget.wakesPerHour.idle/warm/hot` | count×3 | 通用 | 4/8/12 | 30/30/30 | 唤醒预算 |
-| `budget.sendPerMinute` | count | 通用 | 10 | 8 | 补回：账号级发送限速（原 `limits.send`） |
-| `budget.sendPerHour` | count | 通用 | 140 | 60 | 补回：同上 |
+| `spin.afterMs` | ms | 核心 | 1800000 | 360000 | 多久没人说话算冷场 |
+| `spin.probability` | 0–1 | 核心 | 0.2 | 0.25 | 冷场主动开口概率 |
+| `spin.cooldownMs` | ms | 核心 | 5400000 | 1800000 | 两次主动开口间隔 |
 
-### 2.5 冷场与主动（spin）· 全部通用
+### 2.6 引导（steer）
 
-| 键 | 类型 | 通用 | v2 | v1 | 说明 |
+| 键 | 类型 | 归属 | v2 | v1 | 说明 |
 | --- | --- | --- | --- | --- | --- |
-| `spin.afterMs` | ms | 通用 | 1800000 | 360000 | 多久没人说话算冷场 |
-| `spin.probability` | 0–1 | 通用 | 0.2 | 0.25 | 冷场时主动开口的概率 |
-| `spin.cooldownMs` | ms | 通用 | 5400000 | 1800000 | 两次主动开口的间隔 |
-
-### 2.6 引导（steer）· 全部通用
-
-| 键 | 类型 | 通用 | v2 | v1 | 说明 |
-| --- | --- | --- | --- | --- | --- |
-| `steer.gapMs` | ms | 通用 | 800 | 800 | 两条引导的最小间隔 |
-| `steer.graceMs` | ms | 通用 | 60000 | 60000 | 回合快结束时不再插 |
-| `steer.maxPerTurn` | count | 通用 | 3 | 0 | 一回合最多插几次（0=不插） |
-| `interrupt.mode` | enum | 通用 | steer | off | steer / preempt / off |
+| `steer.gapMs` | ms | 核心 | 800 | 800 | 两条引导最小间隔 |
+| `steer.graceMs` | ms | 核心 | 60000 | 60000 | 回合快结束不再插 |
+| `steer.maxPerTurn` | count | 核心 | 3 | 0 | 一回合最多插几次 |
+| `interrupt.mode` | enum | 核心 | steer | off | steer / preempt / off |
 
 ### 2.7 投递（delivery）
 
-| 键 | 类型 | 通用 | v2 | v1 | 说明 |
+| 键 | 类型 | 归属 | v2 | v1 | 说明 |
 | --- | --- | --- | --- | --- | --- |
-| `delivery.mode` | enum | 通用 | tool | forward | 发言方式：调工具 / 文本直发（**预设直接决定，故放调度页**） |
-| `delivery.gapMs` | range | 通用 | {800,6000} | {1000,3000} | 连发间隔 |
-| `delivery.maxMessageChars` | count | 通用 | 500 | 500 | 单条上限 |
-| `delivery.mergeHalves` | boolean | 通用 | false | false | 半句合并 |
-| `delivery.burst.enabled` | boolean | 通用 | true | true | 补回：连发模式 |
-| `delivery.burst.maxMessages` | count | 通用 | 8 | 8 | 补回：一次最多连发几条 |
-| `delivery.burst.longGapProbability` | 0–1 | 通用 | 0.2 | 0.1 | 补回：长间隔概率 |
+| `delivery.mode` | enum | 核心（`tool` 需 `send`） | tool | forward | 调工具 / 文本直发（预设直接决定） |
+| `delivery.gapMs` | range | 核心 | {800,6000} | {1000,3000} | 连发间隔 |
+| `delivery.maxMessageChars` | count | 核心 | 500 | 500 | 单条上限 |
+| `delivery.mergeHalves` | boolean | 核心 | false | false | 半句合并 |
+| `delivery.burst.enabled` | boolean | 核心 | true | true | 补回：连发模式 |
+| `delivery.burst.maxMessages` | count | 核心 | 8 | 8 | 补回：连发条数上限 |
+| `delivery.burst.longGapProbability` | 0–1 | 核心 | 0.2 | 0.1 | 补回：长间隔概率 |
 
-### 2.8 回合（turn）· 全部通用
+### 2.8 回合（turn）
 
-| 键 | 类型 | 通用 | v2 | v1 | 说明 |
+| 键 | 类型 | 归属 | v2 | v1 | 说明 |
 | --- | --- | --- | --- | --- | --- |
-| `turn.maxMs` | ms | 通用 | 600000 | 1800000 | 单回合硬顶 |
-| `turn.deferred.enabled` | boolean | 通用 | true | true | 允许模型自己排下次唤醒（从行为段迁入） |
-| `turn.deferred.minQuietMs / maxQuietMs` | ms | 通用 | 60000 / 600000 | 60000 / 600000 | 同上 |
+| `turn.maxMs` | ms | 核心 | 600000 | 1800000 | 单回合硬顶 |
+| `turn.deferred.enabled` | boolean | 核心 | true | true | 允许模型自排下次唤醒（从行为段迁入） |
+| `turn.deferred.minQuietMs / maxQuietMs` | ms | 核心 | 60000 / 600000 | 同左 | 同上 |
 
-### 2.9 注入与上下文（context）· 全部通用
+### 2.9 注入与上下文（context）
 
-这一组原来在「全局配置 → 拓展功能」，按平台收敛过来。
+原来在「全局配置 → 拓展功能」，按平台收敛过来。
 
-| 键 | 类型 | 通用 | 默认 | 说明 |
+| 键 | 类型 | 归属 | 默认 | 说明 |
 | --- | --- | --- | --- | --- |
-| `context.wakeMessageLimit` | count | 通用 | 20 | 一次唤醒最多带几条 |
-| `context.fullTextMessages` | count | 通用 | 6 | 后几条给全文 |
-| `context.wakeRecentLimit` | count | 通用 | 4 | 带上最近几条自己说的话 |
-| `context.wakeMaxChars` | count | 通用 | 6000 | 唤醒快照字符上限 |
-| `context.inlineWakeMessages` | boolean | 通用 | true | 唤醒时内联消息正文 |
-| `context.recentLimit` | count | 通用 | 100 | 会话历史保留条数 |
-| `context.unreadLimit` | count | 通用 | 30 | 未读上限 |
-| `context.initialPromptMaxChars` | count | 通用 | 2000 | 首条提示词上限 |
-| `context.briefChars` | count | 通用 | 60 | 补回：非全文消息的摘要长度（原硬编码） |
+| `context.wakeMessageLimit` | count | 核心 | 20 | 一次唤醒最多带几条 |
+| `context.fullTextMessages` | count | 核心 | 6 | 后几条给全文 |
+| `context.wakeRecentLimit` | count | 核心 | 4 | 带上最近几条自己的话 |
+| `context.wakeMaxChars` | count | 核心 | 6000 | 快照字符上限 |
+| `context.inlineWakeMessages` | boolean | 核心 | true | 内联消息正文 |
+| `context.recentLimit` | count | 核心 | 100 | 会话历史保留条数 |
+| `context.unreadLimit` | count | 核心 | 30 | 未读上限 |
+| `context.initialPromptMaxChars` | count | 核心 | 2000 | 首条提示词上限 |
+| `context.briefChars` | count | 核心 | 60 | 补回：非全文摘要长度（原硬编码） |
 
-### 2.10 睡眠租约（wake）· 全部通用
+### 2.10 睡眠租约（wake）
 
-| 键 | 类型 | 通用 | v2 | v1 | 说明 |
+| 键 | 类型 | 归属 | v2 | v1 | 说明 |
 | --- | --- | --- | --- | --- | --- |
-| `wake.infinite` | boolean | 通用 | true | true | 无限期潜水 |
-| `wake.sleepMs` | range | 通用 | {300000,7200000} | {300000,7200000} | 一次潜水的时长范围 |
-| `wake.noActionLimit` | count | 通用 | 3 | 3 | 连续几次没动就重置 |
+| `wake.infinite` | boolean | 核心 | true | true | 无限期潜水 |
+| `wake.sleepMs` | range | 核心 | {300000,7200000} | 同左 | 一次潜水时长范围 |
+| `wake.noActionLimit` | count | 核心 | 3 | 3 | 连续几次没动就重置 |
 
-## 3. 行为表现页（通用项自动渲染 + 平台自定义项）
+## 3. 行为表现页（契约项 + 能力门控 + 平台定义）
 
-### 3.1 触发面（听什么）
+### 3.1 提示词（契约固定项，所有平台都有）
 
-| 键 | 类型 | 通用 | qq 默认 | 说明 |
+| 键 | 类型 | 归属 | 说明 |
+| --- | --- | --- | --- |
+| `prompt.mechanics` | markdown | 契约 | 这个平台的机制说明（怎么发、能不能引用、投递形态） |
+| `prompt.style` | markdown | 契约 | 语感提示词 |
+
+两份都可以为空，但**字段永远在**：契约规定每个平台都要声明自己的提示词文件（`platform.yml` 的 `prompt:` 段与 `behavior.prompt`）。平台的**身份与称呼不在这里**——那来自角色卡（role card），两页都不重复。
+
+### 3.2 触发面（听什么）
+
+字段本身由核心定义，但**能听什么由平台能力与事件决定**：没声明 `at` 就不显示「被 @」，没有拍一拍事件就不显示「被拍」。
+
+| 键 | 类型 | 归属 | 出现条件 | qq 默认 |
 | --- | --- | --- | --- | --- |
-| `trigger.events.private / atMention / quote` | boolean×3 | 通用 | 开 | 私聊、@、引用 |
-| `trigger.events.nameMention / question / poke` | boolean×3 | 通用 | 开 | 叫名字、提问、拍一拍 |
-| `trigger.events.keyword` | boolean | 通用 | 开 | 关键词总开关 |
-| `trigger.events.keywords` | string[] | 通用 | 4 个 | 关键词表（v2 默认 16 个，补回） |
-| `trigger.events.speakerIds` | id[] | 通用 | 空 | 指定成员说话 |
-| `trigger.events.anyMessage` | boolean | 通用 | 关 | 每条消息 |
-| `trigger.events.probability` | 0–1 | 通用 | 0 | 每条消息随手冒泡 |
-| `trigger.events.backlog / silenceEnded / idle` | boolean×3 | 通用 | 开/开/关 | 积压、潜水结束、冷场 |
-| `trigger.events.memberJoin` | boolean | 通用 | 关 | 新人入群（补回） |
-| `trigger.aliases` | string[] | 通用 | 见档案 | 叫法/别名（@ 前缀、称呼，补回） |
+| `trigger.events.private` | boolean | 核心 | 有 direct 会话类型 | 开 |
+| `trigger.events.atMention` | boolean | 能力门控 | `capabilities` 含 `at` | 开 |
+| `trigger.events.quote` | boolean | 能力门控 | 含 `quote`（能识别别人引用你） | 开 |
+| `trigger.events.poke` | boolean | 能力门控 | 平台有拍一拍事件 | 开 |
+| `trigger.events.memberJoin` | boolean | 能力门控 | 平台有入群事件 | 关（补回） |
+| `trigger.events.nameMention` | boolean | 核心 | — | 开 |
+| `trigger.events.question` | boolean | 核心 | — | 开 |
+| `trigger.events.keyword` | boolean | 核心 | — | 开 |
+| `trigger.events.keywords` | string[] | 平台定义 | 同上 | 4 个（v2 默认 16 个，补回） |
+| `trigger.events.speakerIds` | id[] | 平台定义 | — | 空 |
+| `trigger.events.anyMessage` | boolean | 核心 | — | 关 |
+| `trigger.events.probability` | 0–1 | 核心 | — | 0 |
+| `trigger.events.backlog` | boolean | 核心 | 群聊（非 direct） | 开 |
+| `trigger.events.silenceEnded` | boolean | 核心 | — | 开 |
+| `trigger.events.idle` | boolean | 核心 | — | 关 |
+| `trigger.aliases` | string[] | 平台定义 | — | 见档案（补回） |
 
-### 3.2 表达与能力（说什么 / 怎么呈现）
+### 3.3 表达与能力（说什么 / 怎么呈现）
 
-| 键 | 类型 | 通用 | 说明 |
-| --- | --- | --- | --- |
-| `delivery.quoteProbability` | 0–1 | 通用 | 引用概率（0.15 = 约一成五带引用，需要按概率真采样） |
-| `send.ack` | string | 通用 | 收到确认的短句 |
-| `send.commands` | boolean | 通用 | 是否响应指令 |
-| `send.slang` | enum | 通用 | 群黑话使用强度 |
-| `capabilities` | string[] | 平台 | 勾选：`quote / sticker / at / forward / send` 等 |
-| `media.maxBytes / maxPixels / maxCount` | count×3 | 通用 | 媒体限制（平台没有就按默认） |
-| `voice.enabled` | boolean | 通用 | 语音 |
+| 键 | 类型 | 归属 | 出现条件 | 说明 |
+| --- | --- | --- | --- | --- |
+| `delivery.quoteProbability` | 0–1 | 能力门控 | 含 `quote` | 引用概率（0.15 = 约一成五，需真采样） |
+| `send.ack` | string | 契约 | — | 收到确认短句 |
+| `send.commands` | boolean | 契约 | — | 是否响应指令 |
+| `send.slang` | enum | 契约 | — | 群黑话强度 |
+| `media.maxBytes / maxPixels / maxCount` | count×3 | 能力门控 | 有媒体段（`image/video/file`） | 媒体限制 |
+| `voice.enabled` | boolean | 能力门控 | 含 `voice` | 语音 |
+| `capabilities` | string[] | 契约（声明） | — | 平台能力清单，勾选式 |
 
-### 3.3 表情包（单独一组）
+### 3.4 表情包（QQ 这类平台独有，单独一组）
 
-| 键 | 类型 | 通用 | 说明 |
-| --- | --- | --- | --- |
-| `sticker.enabled` | boolean | 通用 | 表情包总开关 |
-| `sticker.includeInPrompt` | boolean | 通用 | 是否把表情写进提示词 |
-| `sticker.injectList` | boolean | 通用 | 是否注入表情清单 |
-| `sticker.promptMaxStickers` | count | 通用 | 提示词里最多列几个 |
-| `sticker.collect.enabled` | boolean | 通用 | 是否允许收藏 |
-| `sticker.collect.maxPerMinute / maxPerHour` | count×2 | 通用 | 收藏限速 |
-| `sticker.collect.maxRemarkChars` | count | 通用 | 备注长度 |
+| 键 | 类型 | 归属 | 出现条件 | 说明 |
+| --- | --- | --- | --- | --- |
+| `sticker.enabled` | boolean | 能力门控 | 含 `sticker` | 表情包总开关 |
+| `sticker.includeInPrompt` | boolean | 能力门控 | 同上 | 是否写进提示词 |
+| `sticker.injectList` | boolean | 能力门控 | 同上 | 是否注入清单 |
+| `sticker.promptMaxStickers` | count | 能力门控 | 同上 | 提示词最多列几个 |
+| `sticker.collect.enabled` | boolean | 能力门控 | 同上（要平台有收藏接口） | 是否允许收藏 |
+| `sticker.collect.maxPerMinute / maxPerHour` | count×2 | 能力门控 | 同上 | 收藏限速 |
+| `sticker.collect.maxRemarkChars` | count | 能力门控 | 同上 | 备注长度 |
 
-### 3.4 提示词（这个平台的口吻）
+### 3.5 接入与形态（「平台配置」页）
 
-| 键 | 类型 | 通用 | 说明 |
-| --- | --- | --- | --- |
-| `prompt.identity` | markdown | 平台 | 平台身份/称呼 |
-| `prompt.mechanics` | markdown | 平台 | 机制说明（发送工具、引用规则等） |
-| `prompt.style` | markdown | 平台 | 语感提示词 |
-
-### 3.5 接入与形态（放在「平台配置」页）
-
-| 键 | 通用 | 说明 |
+| 键 | 归属 | 说明 |
 | --- | --- | --- |
-| `account` | 平台 | 账号 |
-| `transport.wsUrl / httpUrl / accessToken` | 平台 | 连接 |
-| `conversationTypes` | 平台 | 群 / 私聊 / 频道 |
-| `segments` | 平台 | 支持的消息段 |
-| `tools` | 平台 | 工具清单与默认开关 |
+| `account` | 契约（必填） | 账号/实例标识 |
+| `transport.wsUrl / httpUrl / accessToken` | 契约 | 连接参数（由适配器定义字段） |
+| `conversationTypes` | 契约（必填） | 群 / 私聊 / 频道，映射到内核形状 |
+| `segments` | 契约（必填） | 支持的消息段（at/image/...） |
+| `tools` | 契约（必填） | 工具清单与默认开关 |
 
-## 4. 通用项自动渲染
+## 4. 渲染规则
 
-- 渲染器拿「核心默认 + 平台覆盖」合成取值，**字段集合来自核心 schema**，所以平台什么都不写也有整页表单。
-- 平台档案里没有的通用项显示默认值，并标「未覆盖」；保存时只写改过的项。
-- 平台特有项（提示词、能力位、接入）只在档案存在时出现。
-- 最小平台：调度页 10 组全出；行为页出触发面、表达与能力、表情包三组（提示词留空、接入只有 id/label/segments/conversationTypes）。
+1. 调度页：字段集合 = 核心 schema，取值 = 预设/平台覆盖；整页永远渲染。
+2. 行为页：字段集合 = 契约固定项（`prompt.mechanics` / `prompt.style`、`ack/commands/slang`、`capabilities` 声明、接入五项）+ **按平台声明的能力与事件展开**的门控项。
+3. 门控项在平台没声明时**不出现**（不显示为"关"），避免让人以为"关掉了"。
+4. 平台档案里写了但平台没声明的项（例如没 `sticker` 却写了 `sticker.enabled`）→ 保存时提示「这个平台没有该能力」，不静默保存。
+5. 最小平台：调度页全出；行为页出提示词三份 + `ack/commands/slang` + 接入五项，其余等平台声明能力后再出现。
 
 ## 5. 预设下拉的判定逻辑
 
@@ -204,19 +221,19 @@
 
 ## 6. 这次要补的项（汇总）
 
-| 项 | 归页 | 通用 | 性质 |
+| 项 | 归页 | 归属 | 性质 |
 | --- | --- | --- | --- |
-| `context.*`（九项含 `briefChars`） | 调度 | 通用 | 从全局配置迁入 + 解硬编码 |
-| `budget.sendPerMinute / sendPerHour` | 调度 | 通用 | 从 `limits.send` 迁入 |
-| `delivery.burst.*`（三项） | 调度 | 通用 | 补回 v2 连发节奏 |
-| `pacing.replyDelayMs` | 调度 | 通用 | 从行为段迁入 |
-| `presence.runMs / checkMs / maxExchanges` | 调度 | 通用 | 新增（在场连续性旋钮） |
-| `turn.deferred.*` | 调度 | 通用 | 从行为段迁入 |
-| `delivery.mode` | 调度 | 通用 | 从行为段迁入（预设直接决定） |
-| `trigger.events.memberJoin` | 行为 | 通用 | 补回 v2 入群问候 |
-| `trigger.events.keywords` 默认 16 个 | 行为 | 通用 | 补回 v2 词表 |
-| `trigger.aliases` | 行为 | 通用 | 补回叫法配置 |
-| `delivery.quoteProbability` 按概率采样 | 行为 | 通用 | 修实现（现在只当开关） |
+| `context.*`（九项含 `briefChars`） | 调度 | 核心 | 从全局配置迁入 + 解硬编码 |
+| `budget.sendPerMinute / sendPerHour` | 调度 | 核心 | 从 `limits.send` 迁入 |
+| `delivery.burst.*`（三项） | 调度 | 核心 | 补回 v2 连发节奏 |
+| `pacing.replyDelayMs` | 调度 | 核心 | 从行为段迁入 |
+| `presence.runMs / checkMs / maxExchanges` | 调度 | 核心 | 新增（在场连续性旋钮） |
+| `turn.deferred.*` | 调度 | 核心 | 从行为段迁入 |
+| `delivery.mode` | 调度 | 核心（需 `send`） | 从行为段迁入 |
+| `trigger.events.memberJoin` | 行为 | 能力门控 | 补回 v2 入群问候 |
+| `trigger.events.keywords` 默认 16 个 | 行为 | 平台定义 | 补回 v2 词表 |
+| `trigger.aliases` | 行为 | 平台定义 | 补回叫法配置 |
+| `delivery.quoteProbability` 按概率采样 | 行为 | 能力门控 | 修实现（现在只当开关） |
 
 ## 7. 不在本文范围
 

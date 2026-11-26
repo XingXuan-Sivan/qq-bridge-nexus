@@ -46,6 +46,7 @@
 | [PRESENCE_BASELINE.md](PRESENCE_BASELINE.md) | **在场模型改造前基线**：24 小时实测（回合 508 / 发言回合 63.2% / 每次发言 p50 1 条 / 溢出 826）、与 social-v2 的对照表、P0 的目标值与验收口径 | 📊 2026-11-25 实测，改造前的最后一天 |
 | [PRESENCE_TASKS.md](PRESENCE_TASKS.md) | **在场模型分批任务**：P0-1..P0-5 / P1-1..P1-4 的交付物、退出门槛与验收命令、偏差记录表与分级、进度表、跨批风险与预案 | 📝 执行台账（每批收尾更新） |
 | [PRESENCE_V2_LIKE.md](PRESENCE_V2_LIKE.md) | **回到 v2 的手感**：两代调度逐项对照（回合长度 / 谁排下一次醒来 / 在场表达 / 观察期 / 冷场 / 忙时行为）、token 为什么涨与 v2 侧数据缺口、`social-v2` 的八条可验收特征、四个中立机制（在场等待 / 忙时让位 / 发言后观察窗 / 在场窗口抬档）、**配置项逐项对照表（`social-v1` / `social-v2` 两档）+ 提示词逐条对照清单与文案草案**、实施顺序与反向指标 | 📝 方案稿（2026-11-26）；机制与配置已并入 [SCHEDULING_SPEC.md](SCHEDULING_SPEC.md)，本文保留调研数据与论证 |
+| [PRESENCE_CONTINUITY.md](PRESENCE_CONTINUITY.md) | **在场连续性**：把「在场」做成一个回合里连续处理、只发增量——段落（presence run）定义与结束条件、增量提示词、段内预算、延迟预算（direct ≤1.2s / 群聊 4–8s 不放大）、成本模型、验收指标与 P1–P3 分阶段 | 📝 设计稿（2026-11-26），待评审 |
 | [SCHEDULING_SPEC.md](SCHEDULING_SPEC.md) | **调度内核规格**：平台中立机制契约——会话状态机（idle/delaying/opening/busy/observing/held/suspended）、八个机制（触发/合批/预算/在场/观察/引导/投递/收尾）、41 项配置与 `social-v1`/`social-v2` 两档预设、默认档位的推导规则、平台能力降级表、提示词四变量、台账与验收判据 | 📐 规格（2026-11-26；B1/B2 已实施，配置面与状态机接线完成） |
 | [SCHEDULING_TASKS.md](SCHEDULING_TASKS.md) | **分批实施计划与偏差记录**：B1 配置+预设 / B2 状态机 / B3 在场+观察 / B4 引导（steer）+ 忙时让路 / B5 投递简化 / B6 平台能力契约；每批含退出条件、验收命令与回退方式（`git revert`）；D1–D4 偏差分级与记录表 | 🚧 分批执行中，一次只开一批 |
 | [SCHEDULING_AUDIT.md](SCHEDULING_AUDIT.md) | **调度系统评估（过度设计清理）**：现状全景与六道独立否决判据、25 个时间参数 / 5 只定时器 / 5 个待决槽 / 三层分类的清点、与 v2「1 个 wakeConfig + 1 个 wait + 1 个窗口」的机制对照、18 项机制逐条判定（保留 / 合并 / 下沉 / 删除）、**8 个中立机制 + 1 个会话调度状态机**、配置面 74→22 的分层与命名、`social-v1`/`social-v2` 两档预设参数表、S0–S7 实施批次与风险 | 📝 评估稿（2026-11-26），不含代码改动 |
@@ -172,6 +173,7 @@
 | 消息回得慢 / 被略过 / 调合批与唤醒预算 | [MESSAGE_PACING.md](MESSAGE_PACING.md)（准入部分见 [ADMISSION_MODEL.md](ADMISSION_MODEL.md)） |
 | 群里像群友而不是客服 / 参与感、拟人感 / 出场形态太单一 | [PRESENCE_MODEL.md](PRESENCE_MODEL.md) |
 | 想让 QQ 默认回到 social-v2 的手感（长在场 / 发言后观察 / 忙时让位） | [PRESENCE_V2_LIKE.md](PRESENCE_V2_LIKE.md) |
+| 觉得在场感不如 v2 / 回合太碎 / 上下文重复注入 | [PRESENCE_CONTINUITY.md](PRESENCE_CONTINUITY.md) |
 | 觉得调度太绕 / 想减少机制与配置项 / 要让平台中立只提供机制 | [SCHEDULING_AUDIT.md](SCHEDULING_AUDIT.md) |
 | 「触发器/关键词/引用开关去哪配了」/ 控制台为什么没有调度表单 | [SCHEDULING_CONFIG_AUDIT.md](SCHEDULING_CONFIG_AUDIT.md) |
 | 要动手改调度 / 想知道每批做什么、怎么验收、偏离了怎么记 | [SCHEDULING_SPEC.md](SCHEDULING_SPEC.md) → [SCHEDULING_TASKS.md](SCHEDULING_TASKS.md) |

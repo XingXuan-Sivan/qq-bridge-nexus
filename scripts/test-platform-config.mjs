@@ -1,139 +1,201 @@
-// P2 平台配置写口（docs/EXECUTION_BODY_GENERALIZATION.md §9）。
+// 平台配置（`platforms` 段）：形状校验、读归一、派生视图、补丁写回。
 //
-// 这一批新增的能力都是「配置面能改」，所以这里钉住的是写口语义而不是表单：
-//   · 按 id 写：控制台选中的实例不一定是 active，补丁必须落到那一条；
-//   · 白名单切分：端点键进 endpoint（改完要重启），其余进 options（下一次调用就生效）；
-//   · 校验一致：写口与 `config_invalid` 诊断用同一个 vetPlatformConfig；
-//   · 切换默认执行体只改指针，条目原样保留 —— 而且不能连下一个请求一起改。
-// 以及注册表为控制台补的两个读视图：`configured`（配置面选的）与 `probe`（上次探活）。
+// 这一层不碰磁盘，全部用例都是纯函数。配置只有一种形状：按 id 索引的 `platforms`；
+// 更早的顶层 `platform` / `snowluma` / `dsh` 已经被删掉，读到就报错，不做任何翻译。
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import {
   AGENT_ENDPOINT_KEYS,
+  CONFIG_VERSION,
+  USER_TRANSPORT_KEYS,
+  agentPlatformConfig,
+  flatPlatformEntry,
+  flatPlatforms,
   patchPlatformConfig,
+  platformViews,
+  platformsForWrite,
+  readPlatforms,
+  resolveConfig,
   setActivePlatform,
+  userPlatformConfig,
 } from '../src/config/platforms.mjs';
-import {
-  DIAGNOSTIC_CODES,
-  buildPlatformRegistry,
-  findRegistryPlatform,
-  vetPlatformConfig,
-} from '../src/platforms/registry.mjs';
 
-/** 两条 Agent 平台：dsh 是 active，acp 只是「也配了」。 */
-const twoAgents = () => ({
-  active: { user: 'qq', agent: 'dsh' },
-  users: { qq: { transport: {}, options: {} } },
-  agents: {
-    dsh: { endpoint: { baseUrl: 'http://127.0.0.1:3080' }, options: { model: 'deepseek-flash' } },
-    acp: { endpoint: {}, options: {} },
+const BASE = {
+  platforms: {
+    active: { user: 'qq', agent: 'dsh' },
+    users: {
+      qq: {
+        account: 'napcat',
+        transport: { wsUrl: 'ws://127.0.0.1:3001', accessToken: 'tok', viaPlatform: true },
+        options: { backfill: { gapMs: 5000 } },
+      },
+    },
+    agents: {
+      dsh: {
+        endpoint: { baseUrl: 'http://127.0.0.1:19387', authToken: 'launch' },
+        options: { model: 'deepseek-flash', reasoningEffort: 'max' },
+      },
+    },
   },
+  consolePort: 3100,
+};
+
+test('resolveConfig：只接受当前形状，旧顶层键与坏 JSON 都当场报错', () => {
+  assert.throws(() => resolveConfig(null), /必须是 JSON 对象/);
+  assert.throws(() => resolveConfig([]), /必须是 JSON 对象/);
+
+  // 更早的写法：三个顶层键。没有迁移层，直接说缺什么，而不是猜着搬。
+  assert.throws(() => resolveConfig({ platform: { id: 'qq' } }), /缺少 platforms 段/);
+  assert.throws(() => resolveConfig({ snowluma: {}, dsh: {} }), /缺少 platforms 段/);
 });
 
-const agentProfiles = [
-  { id: 'dsh', label: 'DeepSeek Harness', capabilities: [] },
-  { id: 'acp', label: 'ACP 执行体', capabilities: [] },
-];
-
-test('补丁按 id 落到那一条：active 与其它条目都不动', () => {
-  const next = patchPlatformConfig(twoAgents(), 'agent', 'acp', { model: 'deepseek-pro' });
-  assert.equal(next.active.agent, 'dsh', '写非 active 的实例不改默认执行体');
-  assert.equal(next.agents.acp.options.model, 'deepseek-pro');
-  assert.equal(next.agents.dsh.options.model, 'deepseek-flash', '另一条条目的值不受影响');
+test('resolveConfig：形状对时原样返回，不改写调用方的对象', () => {
+  assert.equal(resolveConfig(BASE), BASE);
+  assert.deepEqual(resolveConfig(BASE).platforms.active, { user: 'qq', agent: 'dsh' });
 });
 
-test('端点键进 endpoint，其余进 options（改完要不要重启由这条分界线决定）', () => {
-  const next = patchPlatformConfig(twoAgents(), 'agent', 'dsh', { baseUrl: 'http://127.0.0.1:3999', model: 'deepseek-pro' });
-  assert.equal(next.agents.dsh.endpoint.baseUrl, 'http://127.0.0.1:3999');
-  assert.equal(next.agents.dsh.options.model, 'deepseek-pro');
-  assert.equal('baseUrl' in next.agents.dsh.options, false);
-  assert.deepEqual(
-    Object.keys(next.agents.dsh.options).filter((key) => AGENT_ENDPOINT_KEYS.includes(key)),
-    [],
-    '端点白名单里的键不得落进 options',
-  );
-});
-
-test('写盘只落补丁给出的键，不把 schema 默认值固化成设置', () => {
-  const next = patchPlatformConfig(twoAgents(), 'agent', 'acp', { model: 'deepseek-pro' });
-  assert.deepEqual(Object.keys(next.agents.acp), ['endpoint', 'options']);
-  assert.equal('provider' in next.agents.acp.options, false);
-  assert.equal('baseUrl' in next.agents.acp.endpoint, false);
-});
-
-test('空 id 表示「写当前平台」：选模型、token 自愈这类写正在用的那条', () => {
-  const next = patchPlatformConfig(twoAgents(), 'agent', '', { model: 'deepseek-pro' });
-  assert.equal(next.active.agent, 'dsh');
-  assert.equal(next.agents.dsh.options.model, 'deepseek-pro');
-  assert.equal('model' in next.agents.acp.options, false);
-});
-
-test('非法 id 原表返回，不猜也不新建', () => {
-  const base = twoAgents();
-  assert.deepEqual(patchPlatformConfig(base, 'agent', 'Bad Id', { model: 'x' }), patchPlatformConfig(base, 'agent', '', {}));
-  assert.equal(Object.keys(patchPlatformConfig(base, 'agent', 'Bad Id', { model: 'x' }).agents).length, 2);
-});
-
-test('切换默认执行体只改指针；指向没配过的 id 时补一条空壳（否则报 active_unregistered）', () => {
-  const next = setActivePlatform(twoAgents(), 'agent', 'acp');
-  assert.equal(next.active.agent, 'acp');
-  assert.equal(next.agents.dsh.endpoint.baseUrl, 'http://127.0.0.1:3080', '条目是「怎么连」，与「默认用谁」无关');
-  const added = setActivePlatform(twoAgents(), 'agent', 'newbie');
-  assert.equal(added.active.agent, 'newbie');
-  assert.deepEqual(added.agents.newbie, { endpoint: {}, options: {} });
-});
-
-test('注册表把「配置面选的」与「本进程装配的」分成两个字段，不一致时报 active_pending_restart', () => {
-  const snapshot = buildPlatformRegistry({
-    profileAgentPlatforms: agentProfiles,
-    agentRuntime: { active: 'dsh', platforms: [{ id: 'dsh', label: 'DeepSeek Harness', source: 'builtin' }] },
-    config: { active: { agent: 'acp' }, agents: { acp: {} } },
+test('readPlatforms：写散的键按白名单归位，options 与 transport 合并', () => {
+  const platforms = readPlatforms({
+    platforms: {
+      active: { user: 'TG' },
+      users: {
+        tg: { accessToken: 'a', wsUrl: 'w', transport: { httpUrl: 'h' }, options: { backfill: {} }, extra: 1 },
+      },
+    },
   });
-  const dsh = findRegistryPlatform(snapshot, 'agent', 'dsh');
-  const acp = findRegistryPlatform(snapshot, 'agent', 'acp');
-  assert.equal(dsh.active, true);
-  assert.equal(dsh.configured, false);
-  assert.equal(acp.active, false);
-  assert.equal(acp.configured, true, '刚设为默认的那个必须能看出来，不能显示成「未启用」');
-  const diag = snapshot.diagnostics.find((item) => item.code === DIAGNOSTIC_CODES.ACTIVE_PENDING_RESTART);
-  assert.ok(diag, '刚改过、还没重启这件事必须看得见');
-  assert.equal(diag.level, 'warn');
-  assert.equal(diag.platformId, 'acp');
-  assert.match(diag.message, /重启/);
+  assert.equal(platforms.active.user, 'tg', 'active 的 id 大小写归一');
+  assert.deepEqual(platforms.users.tg.transport, { accessToken: 'a', wsUrl: 'w', httpUrl: 'h' });
+  assert.deepEqual(platforms.users.tg.options, { backfill: {}, extra: 1 });
 });
 
-test('显式探活的结论按 id 进注册表条目；没探过的平台是 null 而不是「失败」', () => {
-  const snapshot = buildPlatformRegistry({
-    profileAgentPlatforms: agentProfiles,
-    agentRuntime: { active: 'dsh', platforms: [{ id: 'dsh', label: 'DeepSeek Harness', source: 'builtin' }] },
-    config: { active: { agent: 'dsh' }, agents: { dsh: {} } },
-    agentProbes: { dsh: { ok: false, error: 'ECONNREFUSED', url: 'http://127.0.0.1:3080', at: '2026-11-15 10:00:00' } },
-  });
-  assert.equal(findRegistryPlatform(snapshot, 'agent', 'dsh').probe.error, 'ECONNREFUSED');
-  assert.equal(findRegistryPlatform(snapshot, 'agent', 'acp').probe, null);
+test('readPlatforms：active 缺省时取目录里唯一的 id，其次才是内置默认', () => {
+  assert.equal(readPlatforms({ platforms: { users: { telegram: {} } } }).active.user, 'telegram');
+  assert.equal(readPlatforms({ platforms: {} }).active.user, 'qq');
+  assert.equal(readPlatforms({ platforms: {} }).active.agent, 'dsh');
 });
 
-test('写口校验与 config_invalid 诊断同一套规则：校的是「旧值 + 补丁」合并后的整份', () => {
-  const schema = {
-    type: 'object',
-    properties: { baseUrl: { type: 'string', minLength: 8 }, model: { type: 'string' } },
-    required: ['baseUrl'],
-    additionalProperties: false,
-  };
-  const stored = { baseUrl: 'http://127.0.0.1:3080', model: 'deepseek-flash' };
-  const patch = { model: 'deepseek-pro' };
-  assert.equal(vetPlatformConfig(schema, { ...stored, ...patch }).error, '', '补丁不带必填项，靠旧值补齐后仍然合法');
-  assert.notEqual(vetPlatformConfig(schema, patch).error, '', '只拿补丁去校会误判，写法必须合并');
-  assert.notEqual(vetPlatformConfig(schema, { ...stored, baseUrl: 'x' }).error, '', '落盘的整份不合法就要拒绝');
+test('readPlatforms：active 指向不存在的 id 时原样保留（交给诊断，不静默改）', () => {
+  const platforms = readPlatforms({ platforms: { active: { user: 'mastodon' }, users: { qq: {} } } });
+  assert.equal(platforms.active.user, 'mastodon');
+});
 
-  // 同一个非法值，注册表也必须报 config_invalid —— 控制台不能「保存成功但带一条错误诊断」。
-  const snapshot = buildPlatformRegistry({
-    profileAgentPlatforms: [{ id: 'dsh', label: 'DeepSeek Harness', configSchema: schema, capabilities: [] }],
-    agentRuntime: { active: 'dsh', platforms: [{ id: 'dsh', label: 'DeepSeek Harness', source: 'builtin' }] },
-    config: { active: { agent: 'dsh' }, agents: { dsh: { baseUrl: 'x' } } },
+test('readPlatforms：非法平台 id 的条目被丢弃，不污染整份配置', () => {
+  const platforms = readPlatforms({ platforms: { users: { 'Q Q': {}, qq: {} } } });
+  assert.deepEqual(Object.keys(platforms.users), ['qq']);
+});
+
+test('userPlatformConfig / agentPlatformConfig：缺条目给空段，account 归一', () => {
+  const platforms = readPlatforms({ platforms: { active: { user: 'qq', agent: 'dsh' } } });
+  const user = userPlatformConfig(platforms);
+  // defaultBehavior 已随行为档案层删除：条目只剩 account / enabled / transport / options。
+  assert.deepEqual(user, { id: 'qq', account: '', enabled: true, transport: {}, options: {} });
+  const agent = agentPlatformConfig(platforms);
+  assert.deepEqual(agent, { id: 'dsh', endpoint: {}, options: {} });
+
+  const withBadAccount = readPlatforms({ platforms: { users: { qq: { account: '坏 名字' } } } });
+  assert.equal(userPlatformConfig(withBadAccount).account, '');
+});
+
+test('platformViews：连接参数与选项拍平，内核只认平台中立的两个视图', () => {
+  const views = platformViews(readPlatforms(BASE));
+  assert.deepEqual(views.platform, { id: 'qq', account: 'napcat' });
+  assert.equal(views.userPlatform.accessToken, 'tok');
+  assert.deepEqual(views.userPlatform.backfill, { gapMs: 5000 });
+  assert.equal(views.agentPlatform.model, 'deepseek-flash');
+  assert.equal(views.agentPlatform.baseUrl, 'http://127.0.0.1:19387');
+});
+
+test('patchPlatformConfig：按白名单分到 endpoint/options，不改变其它平台', () => {
+  const base = readPlatforms(BASE);
+  const patched = patchPlatformConfig(base, 'agent', '', { model: 'deepseek-v4', authToken: 'next' });
+  assert.equal(patched.agents.dsh.options.model, 'deepseek-v4');
+  assert.equal(patched.agents.dsh.endpoint.authToken, 'next');
+  assert.equal(patched.agents.dsh.options.reasoningEffort, 'max', '未提到的选项保持原值');
+  assert.equal(patched.users.qq.transport.accessToken, 'tok', '另一侧不受影响');
+
+  const userPatched = patchPlatformConfig(base, 'user', '', { accessToken: 'tok2', backfill: { gapMs: 1 }, account: 'snow' });
+  assert.equal(userPatched.users.qq.transport.accessToken, 'tok2');
+  assert.deepEqual(userPatched.users.qq.options.backfill, { gapMs: 1 });
+  assert.equal(userPatched.users.qq.account, 'snow');
+});
+
+test('patchPlatformConfig：可以写非当前的那一条（多实例），非法 id 不写', () => {
+  const base = readPlatforms(BASE);
+  const patched = patchPlatformConfig(base, 'agent', 'acp', { command: 'acp-server', allowRemote: true });
+  assert.equal(patched.agents.acp.options.command, 'acp-server', '新条目按白名单分字段');
+  assert.equal(patched.agents.acp.endpoint.allowRemote, true);
+  assert.equal(patched.active.agent, 'dsh', '写某一条不会改「默认用谁」');
+  assert.equal(patched.agents.dsh.options.model, base.agents.dsh.options.model, '其它条目原样');
+
+  // 非法 id 直接丢弃，不静默回落到 active（否则「写了 acp」会变成「改了 dsh」）。
+  const untouched = patchPlatformConfig(base, 'agent', 'Bad Id', { model: 'x' });
+  assert.equal(untouched.agents.dsh.options.model, base.agents.dsh.options.model);
+  assert.equal(untouched.agents.acp, undefined);
+});
+
+test('setActivePlatform：只改指向，缺条目时补空壳', () => {
+  const base = readPlatforms(BASE);
+  const switched = setActivePlatform(base, 'agent', 'acp');
+  assert.equal(switched.active.agent, 'acp');
+  // `active` 必须能在目录里找到：空壳条目的存在就是为了不让注册表报 active_unregistered。
+  assert.deepEqual(switched.agents.acp, { endpoint: {}, options: {} });
+  assert.equal(switched.agents.dsh.options.model, 'deepseek-flash', '旧条目的配置不删');
+  assert.equal(switched.active.user, 'qq', '另一侧不受影响');
+
+  const bad = setActivePlatform(base, 'agent', 'Bad Id');
+  assert.equal(bad.active.agent, base.active.agent, '非法 id 不改指向');
+});
+
+test('platformsForWrite：只回写三段结构，不把读时的推断带进文件', () => {
+  const platforms = readPlatforms({ platforms: { active: { user: 'qq' }, users: { qq: { wsUrl: 'w' } } } });
+  assert.deepEqual(platformsForWrite(platforms), {
+    active: { user: 'qq', agent: 'dsh' },
+    // `account` / `enabled` 是条目级的字段（与连接参数同层），归一化后都是显式值。
+    users: { qq: { account: '', enabled: true, transport: { wsUrl: 'w' }, options: {} } },
+    agents: {},
   });
-  const diag = snapshot.diagnostics.find((item) => item.code === DIAGNOSTIC_CODES.CONFIG_INVALID);
-  assert.ok(diag);
-  assert.equal(diag.level, 'error');
+});
+
+test('白名单本身是封闭集合：连接参数只能是列出来的那几个键', () => {
+  assert.ok(USER_TRANSPORT_KEYS.includes('accessToken'));
+  assert.ok(!USER_TRANSPORT_KEYS.includes('model'), '模型是选项而不是连接参数');
+  assert.ok(AGENT_ENDPOINT_KEYS.includes('baseUrl'));
+  assert.ok(!AGENT_ENDPOINT_KEYS.includes('reasoningEffort'));
+  assert.ok(Object.isFrozen(USER_TRANSPORT_KEYS) && Object.isFrozen(AGENT_ENDPOINT_KEYS));
+});
+
+test('flatPlatformEntry：段内三段（transport/options/endpoint）对调用方不可见', () => {
+  const platforms = readPlatforms(BASE);
+  assert.deepEqual(flatPlatformEntry(platforms, 'user', 'qq'), {
+    account: 'napcat',
+    // 条目级开关也在扁平投影里：控制台与注册表都按实例读它（defaultBehavior 已随行为档案层删除）。
+    enabled: true,
+    wsUrl: 'ws://127.0.0.1:3001',
+    accessToken: 'tok',
+    viaPlatform: true,
+    backfill: { gapMs: 5000 },
+  });
+  assert.deepEqual(flatPlatformEntry(platforms, 'agent', 'dsh'), {
+    baseUrl: 'http://127.0.0.1:19387',
+    authToken: 'launch',
+    model: 'deepseek-flash',
+    reasoningEffort: 'max',
+  });
+  // 没有这一项时给空对象，而不是把 undefined 漏给调用方拼字符串
+  assert.deepEqual(flatPlatformEntry(platforms, 'user', 'mastodon'), { account: '' });
+  assert.deepEqual(flatPlatformEntry(platforms, 'agent', 'nope'), {});
+});
+
+test('flatPlatforms：整份投影保留 active 与全部 id，值都是扁平的', () => {
+  const platform = readPlatforms(BASE);
+  const flat = flatPlatforms(platform);
+  assert.deepEqual(flat.active, { user: 'qq', agent: 'dsh' });
+  assert.deepEqual(Object.keys(flat.users), ['qq']);
+  assert.deepEqual(Object.keys(flat.agents), ['dsh']);
+  assert.equal(flat.users.qq.accessToken, 'tok');
+  assert.equal(flat.users.qq.transport, undefined, '投影里不得再出现 transport 这一层');
+  assert.equal(flat.agents.dsh.endpoint, undefined);
+  // 已经归一过的对象再投影一次结果不变（注册表会被反复调用）
+  assert.deepEqual(flatPlatforms(flat), flat);
 });

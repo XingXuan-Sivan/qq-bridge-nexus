@@ -1,12 +1,5 @@
 /**
- * 配置 v2：平台配置的唯一真源是 config.json 的 `platforms` 段。
- *
- * 为什么必须集中：v1 用三个**顶层键**分别描述「用哪个平台」和「它怎么连」——
- * `platform.id`（用户侧 id）、`snowluma.*`（QQ 的连接参数）、`dsh.*`（DSH 的连接参数）。
- * 三者各自绑定了一个具体平台，于是「支持一个新平台」永远等于「在内核里加一段顶层键」，
- * 而 `cfg.snowluma.viaPlatform` 这种名字会把 QQ 的实现细节漏进内核的每一层。
- *
- * v2 把「哪个平台 + 它怎么连」收进一张按 id 索引的表：
+ * 平台配置的唯一真源是 config.json 的 `platforms` 段：
  *
  *   platforms: {
  *     active: { user: '<平台 id>', agent: 'dsh' },
@@ -23,7 +16,7 @@
  *
  * 三条约束：
  *   1. 本文件只有纯函数和数据形状；读写盘留给调用方（桥接与控制中心各有一套写盘工具）；
- *   2. 迁移是**一次性**的：迁完删掉旧键并写当前 `configVersion`，不留别名双读；
+ *   2. 读侧只认当前形状：缺 `platforms` 段时直接报错，不做就地改写，也不认识旧键；
  *   3. `active` 指向不存在的 id 时**不静默回退**：保留原值，由统一注册表的
  *      `active_unregistered` 诊断和启动期的明确报错把它暴露出来。
  *
@@ -31,17 +24,17 @@
  * 与 `style.md` 承担，会话档案只在需要时做覆盖。条目级只有「连哪、开不开」。
  */
 
-/** 当前配置结构版本。缺失或小于它即视为旧结构，需要迁移。 */
+/** 写盘时打的结构版本戳：读侧不看它，形状由 `resolveConfig()` 当场判定。 */
 export const CONFIG_VERSION = 4;
 
 /**
- * 配置缺省初值：只在旧配置里根本没有 `platforms.active.user` 时用来指一个平台。
+ * 配置缺省初值：`platforms.active.user` 没写时用它指一个平台。
  * 它**不参与会话标识解析** —— 会话标识里的平台必须写出来（见 `src/session/key.mjs`），
  * 解析层不会替调用方猜平台。
  */
 export const DEFAULT_USER_PLATFORM = 'qq';
 
-/** v1 没有「Agent 平台选择」这一项：`dsh.*` 段就是 DSH 自己的。 */
+/** Agent 侧的内置平台 id：`platforms.active.agent` 没写时用它装配。 */
 export const DEFAULT_AGENT_PLATFORM = 'dsh';
 
 /**
@@ -150,73 +143,16 @@ function normalizeCollection(raw, normalizeEntry) {
 }
 
 /**
- * 旧结构迁移（纯函数，不读写盘）。v1 → v2 收平台段；v2/v3 → v4 把默认方案换成默认行为
- * 并删掉两处旧存放点。
- *
- * `raw` 是**已经 `JSON.parse` 过的配置对象**，不是文件路径：传路径会被当成空配置，
- * 一声不响地（不报错）返回空表 —— 这类静默失败正是本模块要消灭的。
- *
- * @returns {{config: object, migrated: boolean, notes: string[]}}
- *   `migrated: true` 时调用方负责备份 + 写盘；`notes` 是要打到日志里的人话。
+ * 配置必须是当前形状：手写的 `platform` / `snowluma` / `dsh` 这些键都不再被识别。
+ * 这里只做形状判定，读写盘留给调用方。
  */
-export function migrateConfig(raw) {
-  const src = isPlainObject(raw) ? raw : {};
-  if (Number(src.configVersion) >= CONFIG_VERSION && isPlainObject(src.platforms)) {
-    return { config: src, migrated: false, notes: [] };
+export function resolveConfig(raw) {
+  if (!isPlainObject(raw)) throw new Error('config.json 必须是 JSON 对象');
+  if (!isPlainObject(raw.platforms)) {
+    throw new Error('config.json 缺少 platforms 段：平台配置只认按 id 索引的 platforms 形状');
   }
-
-  const notes = [];
-  const next = { ...src };
-  if (Number(next.configVersion) < 2 || !isPlainObject(next.platforms)) {
-    const legacyPlatform = isPlainObject(next.platform) ? next.platform : {};
-    const legacyUser = isPlainObject(next.snowluma) ? next.snowluma : {};
-    const legacyAgent = isPlainObject(next.dsh) ? next.dsh : {};
-
-    const userId = platformId(legacyPlatform.id, DEFAULT_USER_PLATFORM);
-    const agentId = DEFAULT_AGENT_PLATFORM;
-
-    const users = {};
-    const agents = {};
-    // 空段落也照搬一个空壳：`active` 指向的平台必须在 users/agents 里出现，否则注册表会报
-    // `active_unregistered` —— 而这里迁出来的恰恰就是「当前平台」。
-    users[userId] = normalizeUserEntry({ account: legacyPlatform.account, ...legacyUser });
-    agents[agentId] = normalizeAgentEntry(legacyAgent);
-    if (Object.keys(legacyUser).length) notes.push(`snowluma.* → platforms.users.${userId}`);
-    if (Object.keys(legacyAgent).length) notes.push(`dsh.* → platforms.agents.${agentId}`);
-    if (legacyPlatform.id || legacyPlatform.account) notes.push(`platform.* → platforms.active.user + platforms.users.${userId}`);
-
-    next.configVersion = 2;
-    next.platforms = { active: { user: userId, agent: agentId }, users, agents };
-    delete next.platform;
-    delete next.snowluma;
-    delete next.dsh;
-  }
-
-  // 方案层退役（v2/v3 → v4）：默认方案的两个旧存放点（`runtime.defaultPlan`、
-  // `platforms.users.<id>.defaultPlan`）换成行为档案 id。旧值语义是方案 id，
-  // 只有两份仿真方案本身就是行为档案，工具型方案一律变成「不挂行为」。
-  if (Number(next.configVersion) < CONFIG_VERSION) {
-    const base = readPlatforms(next);
-    const rawUsers = isPlainObject(next.platforms?.users) ? next.platforms.users : {};
-    for (const [id, entry] of Object.entries(base.users)) {
-      const legacy = String(rawUsers[id]?.defaultPlan ?? '').trim()
-        || (id === base.active.user ? String(next.runtime?.defaultPlan ?? '').trim() : '');
-      if (!legacy) continue;
-      const mapped = /^social-v[12]$/.test(legacy) ? legacy : '';
-      notes.push(`默认方案 ${legacy}（${id}）→ 已退役（行为改由平台 behavior 段决定）`);
-    }
-    if (next.runtime && 'defaultPlan' in next.runtime) {
-      const runtime = { ...next.runtime };
-      delete runtime.defaultPlan;
-      if (Object.keys(runtime).length) next.runtime = runtime; else delete next.runtime;
-      notes.push('runtime.defaultPlan 已删除');
-    }
-    next.platforms = platformsForWrite(base);
-    next.configVersion = CONFIG_VERSION;
-  }
-  return { config: next, migrated: true, notes };
+  return raw;
 }
-
 /**
  * 读 platforms 段（v2 形状）。对磁盘上的脏输入宽容：缺段给空表，写散的键按白名单归位。
  *
@@ -276,37 +212,36 @@ export function platformViews(platforms) {
 }
 
 /**
- * 从**解析后的原始配置**（尚未迁移）得到派生视图：先做一次性迁移，再切段，再拍平。
+ * 从解析后的原始配置得到派生视图：先校验形状，再切段，再拍平。
  *
- * 桥接启动时 `loadConfig()` 会先迁移再落盘；独立脚本、MCP 侧进程、探针都不经过它，
- * 直接读文件时很可能是 v1（三个顶层键）—— 此时 `readPlatforms()` 只能读到空表。
+ * 独立脚本、MCP 侧进程、探针各自读 config.json，都要经过这里，别绕过形状校验。
  * 凡是「自己读 config.json」的地方都走这里，不要各自忘记那一步。
  */
 export function configViews(raw) {
-  return platformViews(readPlatforms(migrateConfig(raw).config));
+  return platformViews(readPlatforms(resolveConfig(raw)));
 }
 
 /**
  * 当前活动的 Agent 平台 id：自己读 config.json 的独立进程（MCP 脚本等）用它定位
- * `profiles/agent-platforms/<id>/`，不必自己重做一遍迁移与归一。
+ * `profiles/agent-platforms/<id>/`，不必自己重做一遍校验与归一。
  */
 export function activeAgentPlatformId(raw) {
-  return readPlatforms(migrateConfig(raw).config).active.agent;
+  return readPlatforms(resolveConfig(raw)).active.agent;
 }
 
 /**
  * 当前活动的用户侧平台 id：自己读 config.json 的独立进程（MCP 脚本等）用它定位
- * `profiles/platforms/<id>/`，不必自己重做一遍迁移与归一。
+ * `profiles/platforms/<id>/`，不必自己重做一遍校验与归一。
  */
 export function activeUserPlatformId(raw) {
-  return readPlatforms(migrateConfig(raw).config).active.user;
+  return readPlatforms(resolveConfig(raw)).active.user;
 }
 
 /**
  * 某个平台条目的**扁平**形状：连接参数在前、选项在后。
  *
- * 为什么需要：`configSchema` / 控制台表单 / 迁移前的 `snowluma.*` 都是扁平字段，
- * 它们不该知道 transport/options 这层分法。分法只属于本文件与写盘路径。
+ * 为什么需要：`configSchema` 与控制台表单都用扁平字段，它们不该知道 transport/options
+ * 这层分法。分法只属于本文件与写盘路径。
  */
 export function flatPlatformEntry(platforms, side, id) {
   const wanted = platformId(id, '');

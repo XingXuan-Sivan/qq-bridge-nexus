@@ -277,8 +277,8 @@ const tests = [
   // C1 平台统一注册表：四源合一 + 诊断码（profile_only / inbound_unsupported /
   // active_unregistered / id_conflict / config_invalid）。界面只读这一个端点。
   'test-platform-registry.mjs',
-  // C2 配置 v2：一次性迁移（不留别名双读）、写散键按白名单归位、扁平投影。
-  'test-config-v2.mjs',
+  // C2 平台配置：只认当前形状（旧形状当场报错，没有迁移层）、写散键按白名单归位、扁平投影。
+  'test-platform-config.mjs',
   // C2 启动期激活：platforms.active 必须真的落到运行期，两侧 fail-closed。
   'test-platform-activate.mjs',
   // C5 AgentPort：中立动词 + 能力位 fail-closed（capability_unsupported 而不是 TypeError），

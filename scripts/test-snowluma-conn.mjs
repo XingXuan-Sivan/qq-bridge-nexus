@@ -91,11 +91,24 @@ console.log('## token 写回 config.json');
 {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sl-cfg-'));
   const cfgPath = path.join(dir, 'config.json');
-  fs.writeFileSync(cfgPath, JSON.stringify({ snowluma: { httpUrl: 'http://127.0.0.1:3000', accessToken: 'old-token' }, allow: { groups: [1] } }, null, 2), 'utf8');
+  fs.writeFileSync(cfgPath, JSON.stringify({
+    platforms: {
+      active: { user: 'qq', agent: 'dsh' },
+      users: {
+        qq: {
+          account: '',
+          transport: { httpUrl: 'http://127.0.0.1:3000', accessToken: 'old-token' },
+          options: {},
+        },
+      },
+      agents: { dsh: { endpoint: {}, options: {} } },
+    },
+    allow: { groups: [1] },
+  }, null, 2), 'utf8');
   const r1 = persistToken(cfgPath, 'new-token');
   ok(r1.updated === true && r1.from === 'old-token', '换 token 时写入');
   const after = JSON.parse(fs.readFileSync(cfgPath, 'utf8'));
-  // 配置 v2：token 属 transport；写回时顺带一次性迁移，旧顶层键不再存在。
+  // token 属 transport：写回只动这一段，其余字段原样。
   const afterTransport = after.platforms.users[after.platforms.active.user].transport;
   ok(afterTransport.accessToken === 'new-token', 'config.json 已更新');
   ok(after.allow.groups[0] === 1, '其它配置字段未被破坏');

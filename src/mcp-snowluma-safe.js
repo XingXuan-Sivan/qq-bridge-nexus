@@ -9,7 +9,7 @@
 import fs from 'node:fs';
 import { configureKeys, key as skillKey } from './session/key.mjs';
 // 配置 v2：平台端点经扁平视图读，不直接认 `snowluma` 段。
-import { activeUserPlatformId, configViews } from './config/platforms.mjs';
+import { platformViews, readPlatforms } from './config/platforms.mjs';
 import { PLATFORMS_ROOT } from './profiles/paths.mjs';
 import { readPlatformConversationTypes, readPlatformTools } from './platforms/index.mjs';
 import path from 'node:path';
@@ -46,7 +46,9 @@ function loadConfig() {
 const cfg = loadConfig();
 // 本文件是 DSH 拉起的独立进程，拿不到桥接进程的 configureKeys 状态：
 // 平台要自己从 config.json 读一次，否则这里会静默退回内置的 qq。
-const userPlatformId = activeUserPlatformId(cfg);
+// 用宽容读（readPlatforms）而不是启动期的严格校验：工具进程可能先于 config.json 起来，
+// 缺文件时按内核默认平台跑，而不是整个 MCP 服务器 import 失败。
+const userPlatformId = readPlatforms(cfg).active.user;
 configureKeys({ platform: userPlatformId, types: readPlatformConversationTypes({ root: PLATFORMS_ROOT, id: userPlatformId }) });
 // 平台工具的注册开关由平台声明决定（profiles/platforms/<id>/tools.yml）：声明了就是「这个平台有」。
 // 注册发生在模块加载期，改完声明后要重启 Agent 平台才会刷新清单。
@@ -60,7 +62,7 @@ function getConfig() {
 function getOneBotConfig() {
   // 配置 v2：端点在 platforms.users.<active>.transport 下，扁平视图由 config/platforms.mjs 统一算，
   // 本进程不再认识 `snowluma` 这个段名（否则新加一个平台就要在这里加一段）。
-  const { userPlatform } = configViews(getConfig());
+  const { userPlatform } = platformViews(readPlatforms(getConfig()));
   return {
     httpUrl: (userPlatform.httpUrl ?? 'http://127.0.0.1:3000').replace(/\/+$/, ''),
     token: userPlatform.accessToken ?? ''

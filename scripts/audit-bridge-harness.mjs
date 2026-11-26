@@ -96,10 +96,10 @@ import { behaviorFieldSpecs, listAgentPlatformDirs, listPlatforms, loadPlatform,
 import { toEnginePolicy } from '../src/scheduling/config.mjs';
 // 会话工具卡（S6）：/profile 的 tools 字段由它算，夹具剥 import 后要按同名补回。
 import { sessionToolsCard } from '../src/session/tools.mjs';
-// 配置 v2（C2）：bridge.js 在 loadConfig 里做迁移与派生视图，夹具剥 import 后要按同名补回。
+// 平台配置（C2）：bridge.js 在 loadConfig 里校验形状并派生视图，夹具剥 import 后要按同名补回。
 // P2 又进了三个：写口按 id 打补丁要用扁平条目，切换默认执行体要用 setActivePlatform，
 // 「改完要不要重启」靠端点白名单判定 —— 都是纯函数，用真实现。
-import { AGENT_ENDPOINT_KEYS, CONFIG_VERSION, USER_TRANSPORT_KEYS, flatPlatformEntry, flatPlatforms, migrateConfig, patchPlatformConfig, platformViews, platformsForWrite, readPlatforms, setActivePlatform, userInstances } from '../src/config/platforms.mjs';
+import { AGENT_ENDPOINT_KEYS, CONFIG_VERSION, USER_TRANSPORT_KEYS, flatPlatformEntry, flatPlatforms, patchPlatformConfig, platformViews, platformsForWrite, readPlatforms, resolveConfig, setActivePlatform, userInstances } from '../src/config/platforms.mjs';
 // 发送调用构造与后端称呼（B5）：bridge.js 只经 src/user-side/user-platform.mjs 门面调用，
 // 夹具剥 import 后必须按门面的名字补回。实现本身在 adapters/qq/ 里。
 // B6 又从这里进了三个名字：统一出站、后端配置注入、插件平台注册表。
@@ -231,7 +231,13 @@ export async function bridgeHarness({ config = {}, savedState, files = {}, globa
     return out;
   };
   fs.writeFileSync(path.join(temp, 'config.json'), JSON.stringify({
-    dsh: { authToken: 'fixture-only' }, owner: 123,
+    // 平台配置只有一种形状：按 id 索引的 platforms（读侧只校验，不迁移）。
+    platforms: {
+      active: { user: 'qq', agent: 'dsh' },
+      users: { qq: { account: '', transport: {}, options: {} } },
+      agents: { dsh: { endpoint: { authToken: 'fixture-only' }, options: {} } },
+    },
+    owner: 123,
     allow: { private: ['123'], groups: ['456'] }, consolePort: 0,
     consoleToken: 'fixture-console-token', slang: { enabled: false },
     ...config,
@@ -570,8 +576,8 @@ export async function bridgeHarness({ config = {}, savedState, files = {}, globa
     ...platformPromptLib,
     listAgentPlatformDirs, listPlatforms, loadPlatform, readPlatformTools, readAgentPlatformTools, PLATFORM_TOOL_RISKS,
     sessionToolsCard,
-    // 配置 v2（C2）：迁移、读归一与派生视图都是纯函数，用真实现。
-    AGENT_ENDPOINT_KEYS, CONFIG_VERSION, USER_TRANSPORT_KEYS, flatPlatformEntry, flatPlatforms, migrateConfig, patchPlatformConfig, platformViews, platformsForWrite, readPlatforms, setActivePlatform, userInstances,
+    // 平台配置（C2）：形状校验、读归一与派生视图都是纯函数，用真实现。
+    AGENT_ENDPOINT_KEYS, CONFIG_VERSION, USER_TRANSPORT_KEYS, flatPlatformEntry, flatPlatforms, patchPlatformConfig, platformViews, platformsForWrite, readPlatforms, resolveConfig, setActivePlatform, userInstances,
     // `platforms.active` 的落地要真注册表；VM 里没有装配内置平台，桩掉。
     // 激活语义（fail-closed、可用 id 列表）由 scripts/test-platform-activate.mjs 覆盖。
     activatePlatforms: () => {},

@@ -243,8 +243,8 @@ import { createExtensionHub } from './extensions/hub.mjs';
 import { ensureHubToken, hubTokenMatches } from './extensions/hub-token.mjs';
 import { accountOfConfig, configureKeys, defaultAddress, directTypeOf, formatKey, groupTypeOf, key as buildKey, kindOfKey, parseKey, idOfKey, isGroupKey, isPrivateKey, platformOfKey, shapeOfKey, shapeOfType, withAddress } from './session/key.mjs';
 import { bumpGeneration, canEverRun, canStartUnprompted, checkSend, classifyDirect, currentGrant, describeGrant, isOwnerKey, markTurnOpen, matchKeywordTrigger, openTurn, releaseTurn, setOwnerKey } from './session/admission.mjs';
-// 配置 v2（`platforms` 段）：平台配置的唯一真源。迁移与派生视图都在这里，见 docs/PLATFORM_UNIFICATION.md §八。
-import { AGENT_ENDPOINT_KEYS, CONFIG_VERSION, USER_TRANSPORT_KEYS, flatPlatformEntry, flatPlatforms, migrateConfig, patchPlatformConfig, platformViews, platformsForWrite, readPlatforms, setActivePlatform, userInstances } from './config/platforms.mjs';
+// 平台配置（`platforms` 段）：唯一真源。形状校验与派生视图都在这里，见 docs/PLATFORM_UNIFICATION.md §八。
+import { AGENT_ENDPOINT_KEYS, CONFIG_VERSION, USER_TRANSPORT_KEYS, flatPlatformEntry, flatPlatforms, patchPlatformConfig, resolveConfig, platformViews, platformsForWrite, readPlatforms, setActivePlatform, userInstances } from './config/platforms.mjs';
 // `platforms.active` 的落地（启动期切换运行期平台，两侧 fail-closed）。
 import { activatePlatforms } from './platforms/activate.mjs';
 // 原子写：唯一实现在 lib/json-store.js，桥接只做别名（原来这里自己抄了一份 rename 重试）。
@@ -1246,26 +1246,8 @@ function normalizeSkills(raw) {  const out = { enabled: true, injectExternal: tr
 
 function loadConfig() {
   const p = path.join(ROOT, 'config.json');
-  const raw = readJsonSafe(p, null, true);
-  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new Error(`配置格式错误：${p}`);
-  // 配置 v2 迁移（只跑一次）：v1 用 `platform` / `snowluma` / `dsh` 三个**顶层键**描述
-  // 「用哪个平台 + 它怎么连」，新增一个平台就等于往内核里加一段顶层键。v2 把它们收进
-  // 按 id 索引的 `platforms` 段。迁完立刻写回（先备份），于是磁盘上只有一份形状，
-  // 下面所有读取都不需要兼容两套。
-  const migration = migrateConfig(raw);
-  if (migration.migrated) {
-    const stamp = new Date().toISOString().replace(/[-:T]/g, '').slice(0, 12).replace(/^(\d{8})(\d{4})$/, '$1-$2');
-    try {
-      fs.copyFileSync(p, `${p}.bak-${stamp}`);
-      atomicWriteJson(p, migration.config);
-      log(`config.json 已迁移到配置 v2（平台配置改存 platforms 段）：${migration.notes.join('、') || '无字段'}`);
-      log(`   原文件已备份为 config.json.bak-${stamp}`);
-    } catch (error) {
-      // 写不进去也不挡住启动：内存里已经是 v2 形状，下次启动再试。
-      log(`⚠️ 配置 v2 迁移写盘失败（本次仍按 v2 运行）：${error?.message ?? error}`);
-    }
-  }
-  const file = migration.config;
+  // 形状不对就在启动时报出来：平台配置只认 `platforms` 段，缺了就补，不做就地改写。
+  const file = resolveConfig(readJsonSafe(p, null, true));
   const platforms = readPlatforms(file);
   const views = platformViews(platforms);
   const platform = normalizePlatform(views.platform);

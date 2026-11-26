@@ -297,7 +297,9 @@ modelCatalog:
 
 写口复用平台配置写口 `PATCH /api/platforms/registry/<side>/<id>/config`，不新开端点：请求体里的 `defaultPlan` 先被摘出来单独校验（只认方案目录里真有的 id、空串表示清掉、agent 侧一律 400），余下的字段才按 `configSchema` 校。注册表条目把 `enabled` / `defaultPlan` 放在 entry 顶层、并从 `entry.config` 里剔除，页面才能像读开关一样读它。
 
-### 5.3 版本迁移
+### 5.3 版本迁移（已退役）
+
+> **现行口径（2026-11-26）**：迁移层已整体删除，`src/config/platforms.mjs` 只导出 `resolveConfig(raw)`——只校验形状，旧形状当场报错。下面这段是当时的设计记录，代码里已不存在。
 
 `CONFIG_VERSION` 2 → 3（`src/config/platforms.mjs`）。迁移只有一个入口 `migrateConfig(raw)`（返回 `{ config, migrated, notes }`，由调用方备份后写盘），v1 → v2 与 v2 → v3 串在同一次调用里，不做第二套函数：
 

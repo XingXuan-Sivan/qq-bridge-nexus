@@ -175,7 +175,7 @@ test('③ 断档触发：桥接启动后第一个事件包发现断档并自动�
   const hist = { group: { 456: [groupMsg(7001, 5, [atSelf, text(' 有人吗')])] } };
   const h = await bridgeHarness({
     botRequest: historyBot(hist),
-    config: { snowluma: { backfill: { settleMs: 0 } } },
+    config: { platforms: { users: { qq: { options: { backfill: { settleMs: 0 } } } } } },
     files: { 'state/upstream-seen.json': { lastPacketAt: Date.now() - 9 * 60_000 } },
   });
   try {
@@ -193,7 +193,7 @@ test('③ 断档触发：桥接启动后第一个事件包发现断档并自动�
 
   const off = await bridgeHarness({
     botRequest: historyBot(hist),
-    config: { snowluma: { backfill: { enabled: false, settleMs: 0 } } },
+    config: { platforms: { users: { qq: { options: { backfill: { enabled: false, settleMs: 0 } } } } } },
     files: { 'state/upstream-seen.json': { lastPacketAt: Date.now() - 9 * 60_000 } },
   });
   try {

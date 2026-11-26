@@ -159,11 +159,31 @@ function req(port, method, route, { body, headers = {} } = {}) {
   });
 }
 
+/** 控制中心测试的最小 config.json：平台段必须存在（读侧只认当前形状）。 */
+const BASE_CONFIG = {
+  platforms: {
+    active: { user: 'qq', agent: 'dsh' },
+    users: { qq: { account: '10001', transport: { wsUrl: 'ws://127.0.0.1:3001' }, options: {} } },
+    agents: { dsh: { endpoint: { baseUrl: 'http://127.0.0.1:19387', authToken: 'test' }, options: {} } },
+  },
+};
+
+function mergeConfig(base, patch) {
+  if (!patch || typeof patch !== 'object' || Array.isArray(patch)) return base;
+  const out = { ...base };
+  for (const [key, value] of Object.entries(patch)) {
+    out[key] = value && typeof value === 'object' && !Array.isArray(value)
+      ? mergeConfig(base[key] ?? {}, value)
+      : value;
+  }
+  return out;
+}
+
 async function withCenter(fn, { config = null } = {}) {
   const d = tmp();
   fs.writeFileSync(path.join(d, 'package.json'), JSON.stringify({ version: '9.9.9-test' }));
   fs.mkdirSync(path.join(d, 'node_modules'));
-  if (config) fs.writeFileSync(path.join(d, 'config.json'), JSON.stringify(config));
+  if (config) fs.writeFileSync(path.join(d, 'config.json'), JSON.stringify(mergeConfig(BASE_CONFIG, config)));
   const fake = path.join(d, 'fake-bridge.mjs');
   fs.writeFileSync(fake, "console.log('fake bridge up'); if (process.env.QQ_BRIDGE_SUPERVISED !== '1') process.exit(9); setInterval(() => {}, 1000);");
   const cc = await startControlCenter({ open: false, port: 0, root: d, bridgeEntry: fake, installSignalHandlers: false, exitOnShutdown: false, log: () => {} });
@@ -270,16 +290,15 @@ test('控制中心：选择目录时同步 config.json 的用户侧平台 homeDi
     const r = await req(port, 'POST', '/api/snowluma/select', { body: { dir: sl }, headers: T });
     assert.equal(r.body.homeDirSynced, true);
     const cfg = JSON.parse(fs.readFileSync(path.join(d, 'config.json'), 'utf8'));
-    // 夹具给的是 v1（snowluma 顶层键）：控制中心得自己迁到当前版本再写，
-    // 否则「platforms 已存在 + 旧键还在」会让桥接启动后的迁移盖掉刚改的值。
+    // 夹具是当前形状：控制中心写回时只补 homeDir，其它字段一律不动。
     assert.equal(cfg.configVersion, CONFIG_VERSION);
-    assert.equal(cfg.snowluma, undefined, '旧顶层键不再保留（一次性迁移）');
+    assert.equal(cfg.snowluma, undefined, '不出现顶层 snowluma 键');
     assert.deepEqual(cfg.platforms.active, { user: 'qq', agent: 'dsh' });
     assert.equal(cfg.platforms.users.qq.transport.homeDir, sl);
     assert.equal(cfg.platforms.users.qq.transport.wsUrl, 'ws://127.0.0.1:3001');
-    // owner 的写法是输入自由：迁移只补结构、不改写用户写的裸号，归一化发生在读取时。
+    // owner 的写法是输入自由：写回不改写用户写的裸号，归一化发生在读取时。
     assert.equal(cfg.owner, 12345678);
-  }, { config: { owner: 12345678, snowluma: { wsUrl: 'ws://127.0.0.1:3001' } } });
+  }, { config: { owner: 12345678, platforms: { users: { qq: { transport: { wsUrl: 'ws://127.0.0.1:3001' } } } } } });
 });
 
 // ── 合规不变量（SnowLuma EULA v1.1 §5.4）─────────────────────────────────────

@@ -15,7 +15,7 @@
 // 这样换账号后无需手改任何配置，工具自动跟上。
 import fs from 'node:fs';
 import path from 'node:path';
-import { CONFIG_VERSION, configViews, migrateConfig, platformsForWrite, readPlatforms } from './config/platforms.mjs';
+import { CONFIG_VERSION, configViews, platformsForWrite, readPlatforms, resolveConfig } from './config/platforms.mjs';
 
 /**
  * 取「用户侧平台连接参数」的扁平视图。
@@ -199,9 +199,9 @@ export async function discoverSnowLumaConnection({
 export function persistToken(cfgPath, newToken) {
   let text = fs.readFileSync(cfgPath, 'utf8');
   if (text.charCodeAt(0) === 0xFEFF) text = text.slice(1);
-  // 先迁再读：磁盘上可能还是 v1（三个顶层键），直接 readPlatforms 会读到空值，
-  // 把「换掉了哪个 token」报成空串。
-  const old = String(readActiveTransport(migrateConfig(JSON.parse(text)).config).accessToken ?? '');
+  // 先校验形状再读：形状不对就在这一行报错，
+  // 免得把「换掉了哪个 token」报成空串。
+  const old = String(readActiveTransport(resolveConfig(JSON.parse(text))).accessToken ?? '');
   const r = persistSnowLumaEndpoint(cfgPath, { accessToken: newToken });
   return { updated: r.updated, from: old, to: newToken };
 }
@@ -225,9 +225,9 @@ export function persistSnowLumaEndpoint(cfgPath, { accessToken, wsUrl, httpUrl }
   // 读的时候必须吃掉 BOM，否则 JSON.parse 会抛「Unexpected token」。
   const hadBom = text.charCodeAt(0) === 0xFEFF;
   if (hadBom) text = text.slice(1);
-  // 先迁再切：v1 文件里的连接参数还在 `snowluma` 顶层键里，直接切 platforms 会写成空表，
-  // 于是「只改一个 token」变成把 wsUrl/httpUrl/homeDir 全删了。
-  const cfg = migrateConfig(JSON.parse(text)).config;
+  // 先校验形状再切：形状不对就报错退出，
+  // 绝不把 wsUrl/httpUrl/homeDir 写成空表。
+  const cfg = resolveConfig(JSON.parse(text));
   const platforms = readPlatforms(cfg);
   const id = platforms.active.user;
   const entry = platforms.users[id] ?? { account: '', transport: {}, options: {} };

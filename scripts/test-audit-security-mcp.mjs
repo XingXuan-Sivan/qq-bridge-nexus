@@ -11,7 +11,7 @@ import { configureKeys, key as skillKey } from '../src/session/key.mjs';
 import { accessState, normalizeAccessConfig } from '../src/session/access.mjs';
 // 配置 v2 的派生视图同样是剥掉 import 后的外部依赖；它是纯函数（入参是解析后的配置对象，
 // 不读盘），所以直接注入真模块即可，夹具配置照样能算出扁平视图。
-import { activeUserPlatformId, configViews } from '../src/config/platforms.mjs';
+import { platformViews, readPlatforms } from '../src/config/platforms.mjs';
 // 工具面由目录推导：8 组 + 组内 op。vm 里剥掉了 import，这几个纯函数要注入。
 import { PLATFORM_TOOLS, TOOL_GROUPS, catalogEntry, declaredToolFlags, describeToolGroups, toolGroup } from '../src/tools/catalog.mjs';
 import { TOKEN_FIELD_HINT as IDENTITY_TOKEN_FIELD_HINT } from '../src/runtime/prompt-texts/notices/identity.mjs';
@@ -145,11 +145,11 @@ function loadSnowlumaTools(fetchImpl, fixtureConfig = null, httpImpl = null) {
     IDENTITY_TOKEN_FIELD_HINT,
     // 会话 key 与准入：模块加载期就会跑 configureKeys，白名单判定用同一个 key 构造出口。
     configureKeys,
-    activeUserPlatformId,
+    platformViews,
+    readPlatforms,
     skillKey,
     accessState,
     normalizeAccessConfig,
-    configViews,
   });
   return async (name, arguments_ = {}) => {
     const tool = tools.get(name);

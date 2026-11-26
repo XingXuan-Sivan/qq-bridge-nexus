@@ -37,7 +37,11 @@ async function until(fn, ms = 8000, what = '条件') {
 }
 
 test('① 接口平台自身测试全部通过', { skip: SKIP }, () => {
-  const r = spawnSync(process.execPath, ['--test', '--test-timeout=30000', 'test/units.test.mjs', 'test/e2e.test.mjs'], { cwd: PLATFORM_DIR, encoding: 'utf8', timeout: 120_000 });
+  // 这条用例本身跑在 `node --test` 里：父进程的 NODE_TEST_CONTEXT 传给子进程会让嵌套的
+  // `node --test` 以为自己是测试 worker，不打印 TAP、直接退出 0 —— 看起来「全过」，其实一条没跑。
+  const env = { ...process.env };
+  delete env.NODE_TEST_CONTEXT;
+  const r = spawnSync(process.execPath, ['--test', '--test-timeout=30000', 'test/units.test.mjs', 'test/e2e.test.mjs'], { cwd: PLATFORM_DIR, encoding: 'utf8', timeout: 120_000, env });
   const summary = (r.stdout ?? '').split('\n').filter((l) => /^# (tests|pass|fail)/.test(l)).join(' / ');
   assert.equal(r.status, 0, `${summary}\n${(r.stdout ?? '').split('\n').filter((l) => /^not ok|error:|expected|actual/.test(l)).join('\n')}${r.stderr ?? ''}`);
   assert.match(summary, /# fail 0/);
@@ -58,7 +62,20 @@ test('② 控制中心管理接口平台子进程：启动、概览出现账号�
   const d = tmp();
   fs.writeFileSync(path.join(d, 'package.json'), JSON.stringify({ version: '9.9.9-test' }));
   fs.mkdirSync(path.join(d, 'node_modules'));
-  const original = { owner: 12345678, snowluma: { wsUrl: 'ws://127.0.0.1:3001', httpUrl: 'http://127.0.0.1:3000', accessToken: 'old-http-token', homeDir: 'D:\\SnowLuma' } };
+  const original = {
+    platforms: {
+      active: { user: 'qq', agent: 'dsh' },
+      users: {
+        qq: {
+          account: '',
+          transport: { wsUrl: 'ws://127.0.0.1:3001', httpUrl: 'http://127.0.0.1:3000', accessToken: 'old-http-token', homeDir: 'D:\\SnowLuma' },
+          options: {},
+        },
+      },
+      agents: { dsh: { endpoint: {}, options: {} } },
+    },
+    owner: 12345678,
+  };
   fs.writeFileSync(path.join(d, 'config.json'), JSON.stringify(original));
   // 平台的数据目录放在临时目录（经环境变量交给平台子进程），绝不碰真实的 interface-platform/state
   const pdir = path.join(d, 'platform-data');
@@ -136,7 +153,7 @@ test('② 控制中心管理接口平台子进程：启动、概览出现账号�
         accessToken: restoredTransport.accessToken,
         homeDir: restoredTransport.homeDir,
       },
-      original.snowluma,
+      original.platforms.users.qq.transport,
       '恢复直连后连接参数与原配置一致',
     );
 
@@ -267,7 +284,14 @@ test('⑥ 开启卡：NapCat 与 SnowLuma 各自开启/关闭、可同时开启�
   const d = tmp();
   fs.writeFileSync(path.join(d, 'package.json'), JSON.stringify({ version: '9.9.9-test' }));
   fs.mkdirSync(path.join(d, 'node_modules'));
-  fs.writeFileSync(path.join(d, 'config.json'), JSON.stringify({ owner: 12345678 }));
+  fs.writeFileSync(path.join(d, 'config.json'), JSON.stringify({
+    platforms: {
+      active: { user: 'qq', agent: 'dsh' },
+      users: { qq: { account: '', transport: {}, options: {} } },
+      agents: { dsh: { endpoint: {}, options: {} } },
+    },
+    owner: 12345678,
+  }));
   // 假 NapCat 配置目录（按 NapCat 的文件名与字段）与假 SnowLuma 配置目录
   const napHome = path.join(d, 'napcat-home');
   fs.mkdirSync(path.join(napHome, 'config'), { recursive: true });
@@ -323,7 +347,14 @@ test('⑧ 平台里默认生成的 SnowLuma 实例（没有目录也没有令牌
   const d = tmp();
   fs.writeFileSync(path.join(d, 'package.json'), JSON.stringify({ version: '9.9.9-test' }));
   fs.mkdirSync(path.join(d, 'node_modules'));
-  fs.writeFileSync(path.join(d, 'config.json'), JSON.stringify({ owner: 12345678 }));
+  fs.writeFileSync(path.join(d, 'config.json'), JSON.stringify({
+    platforms: {
+      active: { user: 'qq', agent: 'dsh' },
+      users: { qq: { account: '', transport: {}, options: {} } },
+      agents: { dsh: { endpoint: {}, options: {} } },
+    },
+    owner: 12345678,
+  }));
   // 假 SnowLuma 目录：账号配置里是假后端的端口与令牌（与真实 SnowLuma 的 config/onebot_<QQ>.json 同格式）
   const snowDir = path.join(d, 'SnowLuma-test');
   fs.mkdirSync(path.join(snowDir, 'config'), { recursive: true });

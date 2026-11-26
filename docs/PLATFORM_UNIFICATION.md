@@ -453,18 +453,18 @@ P2/P3 再加运行期事实：`configured`（配置面选的是哪条，与 `act
 | 导出 | 职责 |
 | --- | --- |
 | `USER_TRANSPORT_KEYS` / `AGENT_ENDPOINT_KEYS` | 白名单：「怎么连上」的键。白名单外一律进 `options` —— 加一个业务选项不需要改这个文件 |
-| `migrateConfig(raw)` | 一次性迁移（纯函数，入参是 `JSON.parse` 后的配置对象、不是文件路径）。v1 → v2：删 `platform` / `snowluma` / `dsh` 三个顶层键；v2 → v3：把 `runtime.defaultPlan` 写到当时活动的用户平台条目上并删掉旧键。两段串在同一次调用里，写当前 `configVersion`，返回 `{ config, migrated, notes }`；调用方负责备份 + 落盘 |
+| `resolveConfig(raw)` | 只校验形状、不迁移：入参是 `JSON.parse` 后的配置对象；不是对象、或缺 `platforms` 段就当场报错，通过则原样返回。更早的顶层 `platform` / `snowluma` / `dsh` 已不在代码里，读到只会得到「缺少 platforms 段」 |
 | `readPlatforms(raw)` | 读 `platforms` 段并对脏输入宽容（写散的键按白名单归位）；`active` 缺省时按「目录里唯一 id → 内置默认」推断，**指向不存在的 id 时原样保留**（交给 `active_unregistered` 诊断） |
 | `platformViews(platforms)` | 内核派生视图：`{ platform: {id, account}, userPlatform, agentPlatform }`，后两者是**扁平**的（连接参数在前、选项在后） |
-| `configViews(raw)` | 从**尚未迁移的原始配置对象**取派生视图（先迁移）。凡自己 `JSON.parse` config.json 的地方（独立脚本、`mcp-*` 侧进程、探针、控制中心）都走这个入口，否则 v1 文件会被读成空表 |
+| `configViews(raw)` | 从原始配置对象取派生视图（先 `resolveConfig` 校验形状）。凡自己 `JSON.parse` config.json 的地方（独立脚本、`mcp-*` 侧进程、探针、控制中心）都走这个入口 |
 | `flatPlatformEntry` / `flatPlatforms` | 注册表端点与控制台表单消费的扁平投影（`transport/options/endpoint` 三段不外泄） |
 | `patchPlatformConfig` / `platformsForWrite` | 写盘：把补丁按白名单分到 `transport`/`endpoint` 与 `options`，序列化只保留三段 |
 
 **`active` 真的生效**：`src/platforms/activate.mjs` 的 `activatePlatforms(cfg)` 在 `main()` 里、`configureKeys` 之前调用，两侧各自 `use*Platform(id)`；id 不可用时 **fail-closed** 并列出已注册的 id（不静默回退到内置平台）。历史上 `platformOfConfig(cfg)` 只用于拼会话 key，从未 `useUserPlatform()` —— 于是「改配置换平台」是没有效果的。
 
-**写配置的三条路**（控制台模型选择 / token 自愈 / 控制中心目录切换）形状不同、语义相同，全部经 `patchPlatformConfig` + `platformsForWrite`，不允许各自拼 `file.dsh = {...}` 把分段结构写坏；写前一律 `migrateConfig`（否则「只改一个 token」会变成把 `wsUrl` / `homeDir` 全删掉）。
+**写配置的三条路**（控制台模型选择 / token 自愈 / 控制中心目录切换）形状不同、语义相同，全部经 `patchPlatformConfig` + `platformsForWrite`，不允许各自拼 `file.dsh = {...}` 把分段结构写坏；写前一律 `resolveConfig` 校验（写盘只回三段，不会把 `wsUrl` / `homeDir` 删掉）。
 
-**不留别名双读**：`snowluma.*` / `dsh.*` / `platform.*` 只在 `migrateConfig` 里出现一次，其余读取点一律经扁平视图；`runtime.defaultPlan` 同理——只在 v2 → v3 迁移里出现一次，运行期读的是 `platforms.users.<id>.defaultPlan`；`src/snowluma-conn.js` 的 `userTransportView()` 也不再认旧 `snowluma` 段。
+**不留别名双读**：`snowluma.*` / `dsh.*` / `platform.*` / `runtime.defaultPlan` 在代码里已经不存在——读到就是未知形状，由 `resolveConfig` 报错；运行期读的一律是 `platforms.users.<id>` / `platforms.agents.<id>` 下的分段字段。
 
 ---
 
@@ -474,7 +474,7 @@ P2/P3 再加运行期事实：`configured`（配置面选的是哪条，与 `act
 | --- | --- | --- | --- |
 | **C0** | 本方案（已完成） | `docs/PLATFORM_UNIFICATION.md` + 索引 | 文档评审通过 |
 | **C1** | 统一注册表：`src/platforms/registry.mjs`、`/api/platforms/registry`、`diagnostics`；旧三端点消费者改完并删除（已完成） | `bridge.js`、`src/platforms/*`、`src/user-side/metadata.mjs`、`src/runtime/adapters.mjs`（删 `snapshot()`） | `verify:repo` 新增“不得有第二份平台清单”断言；`test-platform-registry.mjs`（新，12 条） |
-| **C2** | 配置 v2 + 迁移 + `active` 生效（C2a 已完成）+ 两侧声明面 `configSchema` / `vars` 搬进平台目录（C2b 已完成：`src/runtime/adapters.mjs` 已删、插件注册通道迁到 `src/platforms/adapter-registry.mjs`） | `bridge.js`、`src/config/platforms.mjs`、`src/platforms/*`、`src/session/key.mjs`、`profiles/*/*.yml`、`mcp-snowluma-safe.js` | 迁移幂等；`configVersion` 断言；`useUserPlatform(active)` 有回归（`test-config-v2.mjs` 15 条、`test-platform-activate.mjs` 5 条）；`test-platform-adapter-registry.mjs` 6 条（vars/configSchema 在目录里、内核无内置清单） |
+| **C2** | 配置形状校验 + `active` 生效（C2a 已完成）+ 两侧声明面 `configSchema` / `vars` 搬进平台目录（C2b 已完成：`src/runtime/adapters.mjs` 已删、插件注册通道迁到 `src/platforms/adapter-registry.mjs`） | `bridge.js`、`src/config/platforms.mjs`、`src/platforms/*`、`src/session/key.mjs`、`profiles/*/*.yml`、`mcp-snowluma-safe.js` | `resolveConfig` 对旧形状报错；`configVersion` 断言；`useUserPlatform(active)` 有回归（`test-platform-config.mjs` 15 条、`test-platform-activate.mjs` 5 条）；`test-platform-adapter-registry.mjs` 6 条（vars/configSchema 在目录里、内核无内置清单） |
 | **C3** | 用户侧入站：`connect/onEvent` + 统一入站管线**（已完成）** | `src/user-side/{inbound,event,transport,user-platform,builtin}.mjs`、`src/user-side/adapters/qq/inbound.mjs`、`bridge.js` 入站 | `test-qq-inbound.mjs` 14 条；`test-transport-plugin` mock 平台端到端（收→准入→唤醒→发）；`test-platform-registry` 13 条 |
 | **C4** | 能力模型归一：capability 吸收 agents/、plan 去 `agent` 字段、preset 改渲染产物**（已完成）** | 早期能力目录模块、`profiles/agent-platforms/dsh/*`、`adapters/build.mjs`、`scripts/check-profiles.mjs` | 渲染结果与现有 `artifacts/**/presets/*.patch.yml` 逐字节一致（golden）：`build-artifacts --check` 逐字节一致、`test-capability-unify` 17 条、`test:audit` 126/126 |
 | **C5** | `AgentPort` 契约 + DSH 适配器 + bridge 调用面迁移 + 会话引用去平台化（**已完成**三批：契约与适配器、`bridge.js` 55 处调用面、`state/sessions/*.json` 的 `binding.agentRef`） | `src/agent-side/{port,agent-client,builtin}.mjs`、`src/agent-side/adapters/dsh/port.mjs`、`src/session/{ref,registry,directory,reset,migrate}.mjs`、`bridge.js`、`self-test.js` | `test-agent-port.mjs` 21 条（能力位 fail-closed + 每个动词落到哪个 RPC + 返回值形状）；`test-session-registry.mjs` 11 条（归一、认领、跨平台归属、指纹不被 `undefined` 抹掉）；`verify:repo` 新增五条：内核不直接调平台 RPC（`\bapi\.(sessions?|workspace|settings|respond|stopSessionWork|callUnary|agentPresets|permissionPresets|commands)\b`）、`api.setBaseUrl` 只能在 `bridge.js` 出现一次、`state.sessions` 的直接读写只在会话归一层、档案里不再出现 `binding.sessionId`、`sessions.get()` 之后不再取字段；`test-session-lifecycle` 6 条（含裸 id 复用与跨平台判废） |

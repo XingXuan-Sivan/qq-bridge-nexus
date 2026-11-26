@@ -173,7 +173,14 @@ test('MCP validates/forwards read watermarks and turn finishing against an isola
     // 依赖悄悄失效，所以这里不维护清单。
     cpSync(path.join(ROOT, 'src'), path.join(fixture, 'src'), { recursive: true });
     cpSync(path.join(ROOT, 'profiles'), path.join(fixture, 'profiles'), { recursive: true });
-    await fs.writeFile(path.join(fixture, 'config.json'), JSON.stringify({ consolePort: api.address().port }));
+    await fs.writeFile(path.join(fixture, 'config.json'), JSON.stringify({
+      platforms: {
+        active: { user: 'qq', agent: 'dsh' },
+        users: { qq: { account: '', transport: {}, options: {} } },
+        agents: { dsh: { endpoint: {}, options: {} } },
+      },
+      consolePort: api.address().port,
+    }));
     const transport = new StdioClientTransport({
       command: process.execPath,
       args: [path.join(fixture, 'src', 'mcp-snowluma-safe.js')], cwd: fixture, stderr: 'pipe'

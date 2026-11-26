@@ -359,7 +359,7 @@ IDLE ──触发──▶ BATCHING ──合批到点──▶ QUEUED ──预
 
 | 位置 | 残留 |
 | --- | --- |
-| `src/config/platforms.mjs:160-217` | `migrateConfigObject()` 返回 `migrated` 标志，读 `runtime.defaultPlan` / `platforms.users.<id>.defaultPlan` 后删除并写 notes；`config.json` 已无这些键 —— 迁移早已完成，函数与分支应整体删除 |
+| `src/config/platforms.mjs` | **已处理（2026-11-26）**：`migrateConfigObject()` 与 `migrated` 标志、`runtime.defaultPlan` / `platforms.users.<id>.defaultPlan` 解码、`notes` 全部删除，改由只校验形状的 `resolveConfig(raw)` 统一入口 |
 | `src/commands/registry.mjs:112` | `entry.handler` 缺失时返回 `{ handled:false, migrated:false }`，调用方继续走旧 if 链（双路径） |
 | `src/session/access-migrate.mjs`、`src/session/directory.mjs:85-117/187-198`、`src/session/migrate.mjs:121` | 访问模型三态 → 两态迁移留下的 `legacyAccess` 暂存字段仍在读写 |
 | `docs/COMMAND_REGISTRY.md:39`、`docs/AGENT_PLATFORM_EVOLUTION.md:210` | 文档仍在描述「迁移期保留旧链 / 先双读再删」的做法 |

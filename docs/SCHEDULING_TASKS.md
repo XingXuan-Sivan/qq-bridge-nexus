@@ -207,7 +207,7 @@ node scripts/test-deleted-symbols.mjs
 **目标**：删掉三个子系统里「迁移早已跑完、只剩兼容层」的代码（[DEVELOPMENT_RULES.md](DEVELOPMENT_RULES.md) §1）。
 
 **范围**
-- `src/config/platforms.mjs:160-217`：整体删除 `migrateConfigObject()`、`migrated` 标志、`runtime.defaultPlan` / `platforms.users.<id>.defaultPlan` 解码与 `notes`；`loadConfig` 直接按新形状校验，遇到旧形状报错。
+- `src/config/platforms.mjs`：**已完成（2026-11-26）**——`migrateConfigObject()`、`migrated` 标志、`runtime.defaultPlan` / `platforms.users.<id>.defaultPlan` 解码与 `notes` 全部删除，换成只校验形状的 `resolveConfig(raw)`；`loadConfig` 遇到旧形状直接报错。
 - `src/commands/registry.mjs:112`：删 `migrated:false` 双路径；内置命令全部有 handler 后，registry 只认 handler，缺 handler 视为注册错误。
 - `src/session/access-migrate.mjs`、`src/session/directory.mjs:85-117/187-198`、`src/session/migrate.mjs:121`：删 `legacyAccess` 的读、写、翻译。
 - 文档：`docs/COMMAND_REGISTRY.md:39`、`docs/AGENT_PLATFORM_EVOLUTION.md:210` 的「迁移期保留旧链 / 先双读再删」改为一次性替换。
@@ -215,7 +215,7 @@ node scripts/test-deleted-symbols.mjs
 **前置校验（不满足就不动）**
 - [ ] `state/sessions/*.json` 与 `state/sessions/defaults.json` 里没有 `legacyAccess`。
 - [ ] 命令表里没有 `migrated:false` 的条目。
-- [ ] `config.json` 与 `profiles/**/*.yml` 里没有 `defaultPlan`、`snowluma.*`、`dsh.*`、`platform.*` 旧形状。
+- [x] `config.json` 与 `profiles/**/*.yml` 里没有 `defaultPlan`、`snowluma.*`、`dsh.*`、`platform.*` 旧形状（配置侧已于 2026-11-26 改为只校验形状）。
 
 **退出条件**
 - [ ] `rg "migrateConfigObject|legacyAccess|migrated: false|defaultPlan"` 在 `src/` 与 `docs/` 均为 0。

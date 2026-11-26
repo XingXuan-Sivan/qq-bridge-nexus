@@ -1,4 +1,4 @@
-﻿// 测试安全版 QQ MCP server：工具清单 + 二代工具令牌闸门 + 发送前的参数/引用校验
+// 测试安全版 QQ MCP server：工具清单 + 二代工具令牌闸门 + 发送前的参数/引用校验
 //
 // 需要桥接与 OneBot 在线（get_member 的 op=get_active_members 会真的去问 OneBot），所以不进 test:audit。
 // 默认模式没有落盘文件：与 bridge.js 的 defaultBehavior() 同口径 —— 当前用户平台条目的
@@ -11,7 +11,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
-import { migrateConfig, readPlatforms } from '../src/config/platforms.mjs';
+import { readPlatforms, resolveConfig } from '../src/config/platforms.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, '..');
@@ -19,7 +19,7 @@ const ROOT = path.resolve(__dirname, '..');
 /** 无会话上下文的默认行为：平台声明的 behavior 段（缺失即内核默认）。 */
 function defaultBehavior() {
   const raw = JSON.parse(fs.readFileSync(path.join(ROOT, 'config.json'), 'utf8'));
-  const platforms = readPlatforms(migrateConfig(raw).config);
+  const platforms = readPlatforms(resolveConfig(raw));
   return { platform: platforms.active.user };
 }
 

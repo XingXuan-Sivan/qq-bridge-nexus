@@ -124,14 +124,14 @@ const tests = [
   'test-session-model.mjs',
   // 主动检查点（P2b）：调度器跳过通知去重/落盘、方案 A 的 v1 主动轴门禁。
   'test-session-proactive.mjs',
-  // 行为链路：四组字段的 schema 与扁平值契约（get→flat→patch→apply 往返、区间半边合并、未知键报错）。
+  // 行为链路：三组字段的 schema 与扁平值契约（get→flat→patch→apply 往返、未知键报错）。
   'test-behavior.mjs',
   // 发言许可：回合签发、出站校验、拒绝码、owner 私聊豁免、静默窗口与代次失效。
   'test-admission.mjs',
-  // 节奏：在场窗口、冷场、积压、随机冒泡与拟人等待（等待只在区间内取一次）。
+  // 节奏：冷却、选择性沉默、冷场冒泡与试探去重、拟人等待（全读调度段，等待只在区间内取一次）。
   'test-pace.mjs',
-  // 在场与回合内等待：wait 会被新事件叫醒、到点自己收尾、不串会话；在场窗口只拦群里的闲话。
-  'test-presence-window.mjs',
+  // 回合内等待：wait 会被新事件叫醒、到点自己收尾、不串会话。
+  'test-inbox-wait.mjs',
   // 新平台开箱即用：只有基本信息的档案也能推出 preset 与开口方式，调度键写错不崩。
   'test-platform-minimal.mjs',
   // 忙时让路：直接找上门的消息插进在途回合，有间隔与每回合上限；非直接档一律排队。

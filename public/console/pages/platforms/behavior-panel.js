@@ -1,9 +1,10 @@
-// 平台 ›「机制与风格」：七组行为字段 + 语感提示词。
+// 平台 ›「机制与风格」：三组行为字段 + 语感提示词。
 //
 // 权威存储：profiles/platforms/<平台>/platform.yml 的 behavior 段，以及同级 style.md。
 // 字段规格由后端下发（GET /api/platforms/<平台>/behavior 的 spec），页面不自带一份。
-// 值与字段一一对应（`replyDelayMs_min`、`skipProbability`），嵌套形状只在后端，
+// 值与字段一一对应（`maxListCount`、`slang`），嵌套形状只在后端，
 // 页面只负责「控件值 ↔ 扁平值」这一步；版式与控件全部复用现成组件。
+// 时间与节拍（回复前等待、冷却、冷场、试探）不在这一页，归调度段。
 import { api } from '../../js/api.js';
 import { esc, showConsoleToast } from '../../js/ui.js';
 import { detailSectionHtml } from '../../components/detail-panel/detail-panel.js';
@@ -12,35 +13,22 @@ import { mountPromptCard } from '../../components/prompt-card/prompt-card.js';
 
 /** 示例值：纯前端填充，不写盘，只在人点「填入示例值」时覆盖表单。 */
 const SAMPLE = Object.freeze({
-  private: true,
-  at: true,
-  quote: true,
-  name: false,
-  question: false,
-  keyword: '在吗\n帮忙看看',
-  speakerIds: '',
-  poke: true,
-  anyMessage: false,
-  backlog: true,
-  silenceEnded: true,
-  probability: 0,
-  idle: false,
-  replyDelayMs_min: 2000,
-  replyDelayMs_max: 8000,
-  presenceWindowMs_min: 900000,
-  presenceWindowMs_max: 1800000,
-  probeAfterMs: 360000,
-  idleAfterMs: 1800000,
-  idleEveryMs_min: 2700000,
-  idleEveryMs_max: 5400000,
-  skipProbability: 0.15,
-  idleSkipProbability: 0.8,
-  cooldownMs: 60000,
-  ack: false,
+  ack: '',
   commands: true,
   slang: 'group',
-  merge: false,
-  forwardFinal: false,
+  enabled: true,
+  maxListCount: 100,
+  includeInPrompt: true,
+  injectList: false,
+  promptMaxStickers: 8,
+  maxBytes: 10485760,
+  collectEnabled: true,
+  collectMaxPerMinute: 4,
+  collectMaxPerHour: 20,
+  collectMaxRemarkChars: 20,
+  deferredEnabled: true,
+  minQuietMs: 60000,
+  maxQuietMs: 600000,
 });
 
 function splitList(raw) {

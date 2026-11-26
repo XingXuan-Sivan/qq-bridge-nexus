@@ -21,27 +21,15 @@ prompt:
 # docs/SCHEDULING_SPEC.md §5。行为决定「要不要回」，调度决定「这次唤醒值不值得开回合」。
 scheduling:
   preset: social-v2
-# 平台默认行为：七组字段 + 语感提示词文件。会话档案可逐字段覆盖，缺省往下取内核兜底。
-# 字段含义见 docs/SESSION_UNIFICATION.md §5；取值按 social-v2 的效果对齐，冷场主动默认关闭。
+# 平台默认行为：三组字段 + 语感提示词文件。会话档案可逐字段覆盖，缺省往下取内核兜底。
+# 字段含义见 docs/SESSION_UNIFICATION.md §5；时间与节拍（回复前等待、冷场、试探）不在这里，
+# 全在调度段（见 docs/SCHEDULING_SPEC.md）。
 behavior:
   prompt: style.md
-  pacing:
-    replyDelayMs:
-      min: 1200
-      max: 3000
-    presenceWindowMs:
-      min: 0
-      max: 0
-    probeAfterMs: 360000
-    idleAfterMs: 0
-    idleEveryMs:
-      min: 0
-      max: 0
   delivery:
     ack: ''
     commands: true
     slang: group
-    merge: true
   sticker:
     enabled: true
     maxListCount: 100

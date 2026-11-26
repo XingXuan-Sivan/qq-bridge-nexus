@@ -822,10 +822,8 @@ export function makeFixtureState() {
       qq: {
         behavior: {
           // 与 profiles/platforms/qq/platform.yml 的出厂值一致：界面看到的就是真平台默认。
-          wake: { private: true, at: true, quote: true, name: true, question: true, keyword: ['机器人', '小助手', 'ai', 'bot'], speakerIds: [], poke: true, anyMessage: false, backlog: true, silenceEnded: true, idle: false, probability: 0.05 },
-          pacing: { replyDelayMs: { min: 1200, max: 3000 }, presenceWindowMs: { min: 0, max: 0 }, probeAfterMs: 360000, idleAfterMs: 0, idleEveryMs: { min: 0, max: 0 } },
-          delivery: { ack: '', commands: true, slang: 'group', merge: true },
-          sticker: { enabled: true, maxListCount: 100, includeInPrompt: true, promptMaxStickers: 8, maxBytes: 10485760, collectEnabled: true, collectMaxPerMinute: 2, collectMaxPerHour: 10, collectMaxRemarkChars: 20 },
+          delivery: { ack: '', commands: true, slang: 'group' },
+          sticker: { enabled: true, maxListCount: 100, includeInPrompt: true, injectList: false, promptMaxStickers: 8, maxBytes: 10485760, collectEnabled: true, collectMaxPerMinute: 2, collectMaxPerHour: 10, collectMaxRemarkChars: 20 },
           deferred: { enabled: true, minQuietMs: 60000, maxQuietMs: 600000 },
           prompt: '【平台】你在 QQ 里说话。\n（离线示例：演示用的语感提示词，不会写进任何真实配置。）',
         },
@@ -1167,7 +1165,7 @@ export async function startConsoleFixture({ port = 0, original = false, htmlPath
         return json({ ok: true, id: decodeURIComponent(path.split('/').pop()) });
       }
       // 平台行为：`platform.yml` 的 behavior 段 + 同级 style.md，行为面板只认这一组接口。
-      // 值一律扁平（`replyDelayMs_min` 这种名字），嵌套形状只在 src/session/behavior.mjs 里出现。
+      // 值一律扁平（`maxListCount` 这种名字），嵌套形状只在 src/session/behavior.mjs 里出现。
       const platformBehaviorMatch = path.match(/^\/api\/platforms\/([^/]+)\/behavior(?:\/(restore))?$/);
       if (platformBehaviorMatch) {
         const platformId = decodeURIComponent(platformBehaviorMatch[1]);

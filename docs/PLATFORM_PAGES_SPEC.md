@@ -212,7 +212,7 @@
 | 项 | 归页 | 归属 | 性质 |
 | --- | --- | --- | --- |
 | 注入与上下文九项 | —— | 注入块系统 | 已移交注入块系统统一管理，平台页只读摘要 |
-| `budget.sendPerMinute / sendPerHour` | 调度 | 核心 | 从 `limits.send` 迁入 |
+| `budget.sendPerMinute / sendPerHour` | 调度 | 核心 | 从 `limits.send` 迁入；**P2 与调度页一起切**（现在切会让配置页的「发言上限」变成没人写的地方） |
 | `delivery.maxMessagesPerReply / longGapProbability` | 调度 | 核心 | 补回 v2 连发节奏（间隔复用 `gapMs`，不设第二套） |
 | `pacing.replyDelayMs` | 调度 | 核心 | 从行为段迁入 |
 | `presence.runMs / checkMs / maxExchanges` | 调度 | 核心 | 新增（在场连续性旋钮） |

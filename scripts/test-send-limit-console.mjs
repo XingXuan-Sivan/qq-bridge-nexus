@@ -28,7 +28,8 @@ test('① 被发言上限拦下：AI 知道原因、控制台看得见、改了�
   // 开一轮操作者回合：单测不能靠旧「模式放行」白名单，那层已随统一会话模型删除。
   const h = await bridgeHarness({
     config: { limits: { send: { maxSendPerMinute: 2, maxSendPerHour: 60 } } },
-    behavior: { pacing: { replyDelayMs: { min: 0, max: 0 } } },
+    // 拟人等待归调度段：这些用例只关心上限，先把等待关掉。
+    scheduling: { pacing: { replyDelayMs: { min: 0, max: 0 } } },
   });
   h.setMode('reserved2');
   const server = h.startConsoleServer();

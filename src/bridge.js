@@ -12075,7 +12075,7 @@ let mediaSweepTimer = null;
     if (!grant || grant.axis === 'operator') return 0;
     if (replyDelayedGrants.has(grant)) return 0;
     replyDelayedGrants.add(grant);
-    const waitMs = replyDelayOf(behaviorOf(key));
+    const waitMs = replyDelayOf(schedulingPolicyV2());
     if (waitMs > 0) log(`[pace] 本轮第一句前等待 ${waitMs}ms（${key}）`);
     return waitMs;
   }
@@ -14460,7 +14460,6 @@ let mediaSweepTimer = null;
     const heatForPace = heatOf(getSocialV2State(key), { policy: schedulingPolicyV2(), now: Date.now() });
     const pace = paceVerdict({
       key,
-      behavior,
       policy: schedulingPolicyV2(),
       st: getSocialV2State(key),
       reason: opts.wakeReason ?? '',
@@ -14639,10 +14638,9 @@ let mediaSweepTimer = null;
     }
     noteConversationActivity(key);
     noteSpoken(getSocialV2State(key), {
-      behavior,
       probe: opts.wakeReason === 'silenceEnded',
     });
-    // 节奏状态跟着这次投递一起落盘：进程重启后 cooldown / 在场窗口不能凭空清空。
+    // 节奏状态跟着这次投递一起落盘：进程重启后 cooldown 不能凭空清空。
     saveSocialV2State();
     // 这次唤醒提示确实带着当前这一版角色卡，才记「已读」，下次不再重复给。
     // 以前是无条件记账：只要指纹算得出来就记，于是「块被关掉 / 渲染失败 / 会话刚重建
@@ -16139,20 +16137,18 @@ let mediaSweepTimer = null;
     return WAKE_PRIORITY[base] ?? 0;
   }
 
-  // ── 冷场主动开口（wake.idle）──────────────────────────────────────
+  // ── 冷场主动开口（trigger.events.idle）─────────────────────────────
   //
-  // 行为里把 `wake.idle` 打开、`pacing.idleAfterMs` > 0 时：会话安静到这个时长就排一次
-  // `idle` 唤醒；之后每隔 `pacing.idleEveryMs`（区间内随机）再试。能不能真的开口仍由
-  // `openTurn` 与节奏判定决定，这里只负责「到点提醒一下」。
+  // 调度段把 `trigger.events.idle` 打开、`spin.afterMs` > 0 时：会话安静到这个时长就排一次
+  // `idle` 唤醒；之后每隔 `spin.cooldownMs`（未配则退回 `spin.afterMs`）再试。能不能真的开口
+  // 仍由 `openTurn` 与节奏判定决定，这里只负责「到点提醒一下」。
   function idlePlanOf(key) {
     if (triggerEventsV2().idle !== true) return null;
-    const behavior = behaviorOf(key);
-    const after = Math.max(0, Math.round(Number(behavior.pacing?.idleAfterMs) || 0));
+    const spin = schedulingPolicyV2().spin ?? {};
+    const after = Math.max(0, Math.round(Number(spin.afterMs) || 0));
     if (after <= 0) return null;
-    const every = behavior.pacing?.idleEveryMs ?? { min: 0, max: 0 };
-    const min = Math.max(0, Math.round(Number(every.min) || 0));
-    const max = Math.max(min, Math.round(Number(every.max) || 0));
-    return { after, min, max };
+    const cooldown = Math.max(0, Math.round(Number(spin.cooldownMs) || 0));
+    return { after, next: cooldown > 0 ? cooldown : after };
   }
 
   function clearIdleTimer(key) {
@@ -16163,7 +16159,7 @@ let mediaSweepTimer = null;
     }
   }
 
-  /** 重新压一次冷场计时；`delayMs` 缺省用 idleAfterMs。 */
+  /** 重新压一次冷场计时；`delayMs` 缺省用 `spin.afterMs`。 */
   function armIdleTimer(key, delayMs) {
     const plan = idlePlanOf(key);
     if (!plan) {
@@ -16178,17 +16174,14 @@ let mediaSweepTimer = null;
     const wait = Number.isFinite(delayMs) ? Math.max(1000, Math.round(delayMs)) : plan.after;
     st.idleTimer = setTimeout(() => {
       st.idleTimer = null;
-      // 计时期间又有人说话：回到 idleAfterMs，不提前冒泡。
+      // 计时期间又有人说话：回到 spin.afterMs，不提前冒泡。
       const last = Number(st.lastIncomingAt) || 0;
       if (Date.now() - last < plan.after) {
         armIdleTimer(key);
         return;
       }
       if (canStartUnprompted(key, state)) scheduleWakeV2(key, 'idle');
-      const next = plan.max > plan.min
-        ? plan.min + Math.floor(Math.random() * (plan.max - plan.min))
-        : (plan.min || plan.after);
-      armIdleTimer(key, next);
+      armIdleTimer(key, plan.next);
     }, wait);
     st.idleTimer.unref?.();
   }
@@ -16982,7 +16975,7 @@ let mediaSweepTimer = null;
         const reason = wakeOf(st, { shape, atSelf, quoteTargetIsSelf, plainContent, senderId: String(senderId ?? ''), senderLabel: sender });
         if (reason) {
           scheduleWakeV2(key, reason);
-        } else if (behavior.delivery.merge) {
+        } else if (triggerEventsV2().backlog === true) {
           // 合批：消息只进未读缓冲，积压到阈值且安静够久时补一次唤醒。
           noteBacklogArrivalV2(key, st);
         } else {

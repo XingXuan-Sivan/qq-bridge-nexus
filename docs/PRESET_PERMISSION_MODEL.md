@@ -85,7 +85,7 @@
 
 | 轴 | 取值 | 归属 | 生效时机 |
 | --- | --- | --- | --- |
-| **行为** `behavior` | `null`（跟随平台）或覆盖对象（`wake` / `pacing` / `suppress` / `delivery` / `prompt` 的子集） | 桥接：平台 `platform.yml` 的 `behavior` 段 + 会话覆盖，兜底是内核 `DEFAULT_BEHAVIOR` | 热生效：下一轮按新值合并，不重建执行体会话 |
+| **行为** `behavior` | `null`（跟随平台）或覆盖对象（`delivery` / `sticker` / `deferred` / `prompt` 的子集；时间与节拍在 `scheduling` 段） | 桥接：平台 `platform.yml` 的 `behavior` 段 + 会话覆盖，兜底是内核 `DEFAULT_BEHAVIOR` | 热生效：下一轮按新值合并，不重建执行体会话 |
 | **注入预设** `agentPreset` | `inherit` / `injected` / `agent-default` | 桥接 + 执行体 | 冷切换：会话第一轮之后不再换 |
 | **权限** `permission` | 执行体权限目录里的条目名，或 `inherit` | 执行体 | 热切换：随时改、立即下发 |
 
@@ -116,7 +116,7 @@
 | `permissionMirror` | `{ preset, at }`，上次成功下发的条目名与时间；**只用于漂移判断**，不参与生效值 |
 | `persona` | `{ mode, name }`，人格覆盖 |
 | `prompt` | `{ initialText, updatedAt }`，会话初始提示词 |
-| `wake` | `{ config }`，旧调度覆盖，保留字段；现行唤醒条件在 `behavior.wake` |
+| `wake` | `{ config }`，旧调度覆盖，保留字段；现行触发条件在平台的 `scheduling.trigger.events` |
 | `model` | `{ provider, model, reasoning }` 或 `null` |
 | `binding` | `{ agentRef, workspaceId, fingerprint, status, checkedAt, createdAt }`，执行体会话绑定 |
 | `displayName` / `key` / `version` / `updatedAt` | 标识与版本 |

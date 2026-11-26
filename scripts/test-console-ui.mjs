@@ -482,11 +482,11 @@ try {
     // 行为档案层已随统一会话模型删除：字段来自 /api/platforms/:id/behavior 的 spec，不再是 yml 档案。
     await page.click('[data-platform-tab="voice"]');
     await page.waitForSelector('#platformBehaviorsHost #behaviorForm', { timeout: 5000 });
-    await page.locator('#behaviorForm [data-field="replyDelayMs_min"]').fill('1200');
+    await page.locator('#behaviorForm [data-field="maxListCount"]').fill('120');
     await page.locator('#behaviorForm [data-action="submit"]').click({ force: true });
     await page.waitForTimeout(500);
     const saved = fixture.requests.filter((r) => r.method === 'PUT' && r.path === '/api/platforms/qq/behavior').at(-1)?.body;
-    assert.equal(saved?.values?.replyDelayMs_min, 1200, '保存提交扁平值');
+    assert.equal(saved?.values?.maxListCount, 120, '保存提交扁平值');
     assert.equal('prompt' in (saved ?? {}), false, '保存行为不携带提示词');
     // 还原出厂只动提示词：POST …/behavior/restore。
     await page.locator('#behaviorPromptCard [data-prompt-restore]').click({ force: true });
@@ -507,15 +507,15 @@ try {
     assert.match(sectionNote, /resident \+ boot = [\d,]+ \+ [\d,]+ 字/, '分段体量行给出每轮投递的层与字数');
     assert.match(sectionNote, /ondemand [\d,]+ 字/, '分段体量行给出留在磁盘上的体量');
     assert.doesNotMatch(sectionNote, /⚠️/, '分段结构合法时不报警');
-    // 行为面板自带七组字段；语感提示词是另一张 prompt 卡（编辑/保存/还原 + 与出厂比对都在卡里）。
+    // 行为面板自带三组字段（表达面）；语感提示词是另一张 prompt 卡（编辑/保存/还原 + 与出厂比对都在卡里）。
     assert.equal(await page.locator('#behaviorPromptCard').count(), 1, '语感提示词是一张独立 prompt 卡');
     assert.equal(await page.locator('#behaviorPromptCard [data-prompt-body] .cm-content').count(), 1, '语感提示词正文在 prompt 卡里');
     assert.ok((await page.textContent('#behaviorPromptCard [data-prompt-body] .cm-content')).trim().length > 0, '提示词正文回填平台当前那一份');
     assert.match(await page.locator('#behaviorPromptCard [data-prompt-status]').textContent(), /字 · 与出厂一致/, '提示词卡显示与出厂的比对');
-    assert.equal(await page.locator('#behaviorForm [data-field="at"]').count(), 1, '触发面字段来自行为 spec');
-    // 七组字段各自是一张 surface 卡：边框、圆角、内边距来自卡片组件的变体，页面不再自绘。
-    assert.equal(await page.locator('#platformBehaviorsHost .card--surface').count(), 7, '七组字段是七张 surface 卡');
-    assert.equal(await page.locator('#platformBehaviorsHost .card').count(), 7, '除这七张分组卡外不再另套卡');
+    assert.equal(await page.locator('#behaviorForm [data-field="commands"]').count(), 1, '行为字段来自行为 spec');
+    // 三组字段各自是一张 surface 卡：边框、圆角、内边距来自卡片组件的变体，页面不再自绘。
+    assert.equal(await page.locator('#platformBehaviorsHost .card--surface').count(), 3, '三组字段是三张 surface 卡');
+    assert.equal(await page.locator('#platformBehaviorsHost .card').count(), 3, '除这三张分组卡外不再另套卡');
     const groupGap = await page.$eval('#behaviorForm', (el) => parseFloat(getComputedStyle(el).rowGap) || 0);
     assert.ok(groupGap > 0, `字段分组之间留出间距（${groupGap}px）`);
   });

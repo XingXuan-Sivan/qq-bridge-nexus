@@ -32,7 +32,7 @@
 | 入站 | `src/inbox/index.mjs` | 事件流 `state/inbox/<platform>/<type>/<id>/`：追加、折叠摘要、游标与 `inbox_snapshot` 读口；影子双写，`st.unread` 仍是「回不回」的真相 |
 | 回合 | `src/turn/index.mjs` | 一轮的打开 / 触碰 / 收尾：三级收敛、`deferred` 定时器、`turn_finish` 的准入判断（§13） |
 | 出站 | `src/outbox/index.mjs` | 每会话逻辑链 + 每平台物理链；内容驱动分条、拆句合并、媒体句柄化、失败回灌 `notice` |
-| 行为 schema | `src/session/behavior.mjs` | `wake` / `pacing` / `suppress` / `delivery` / `sticker` / `send` / `deferred` 七组字段，加载时校验 |
+| 行为 schema | `src/session/behavior.mjs` | `delivery` / `sticker` / `deferred` 三组表达字段，加载时校验；触发面与节拍在 `src/scheduling/config.mjs` |
 | 状态 | `state/sessions/**`、`state/session-runtime.json` | 主键一律规范 key；写入前 `parseKey(...).key` |
 
 核心层**不得**出现：平台名（`qq`）、平台专属类型名（`private` 作为判定条件）、平台报文字段（`data.qq`）、平台类型判断（`kind === 'private'` → 改 `shapeOfKey(key) === 'direct'`）。
@@ -58,9 +58,9 @@
  1 身份   parseKey / requireKey         → qq:group:456；失败立即报错
  2 标注   classifyDirect               → directKind（private/at/quote/keyword 或 null）
  3 缓冲   写 unread                     → 唯一真相（不再有 recentMessages / silentContext）
- 4 触发   wakeOf(behavior, st, event)   → reason（只描述「谁在叫我」）
+ 4 触发   wakeOf(st, event)             → reason（读调度段 trigger.events，只描述「谁在叫我」）
  5 签发   openTurn                     → 能不能说（名单 + 静默 + operator）
- 6 节奏   paceVerdict                  → 现在合不合适说（冷却 / 沉默 / 在场）
+ 6 节奏   paceVerdict                  → 现在合不合适说（冷却 / 选择性沉默 / 冷场 / 试探去重）
  7 渲染   buildTurnPrompt               → 上下文 + 人格 + 黑话 + 「看到但没回」
  8 回合   agentPort.prompt              → 一轮
  9 出站   sendAllowed → checkSend        → 唯一守卫
@@ -72,8 +72,8 @@
 | --- | --- | --- |
 | `parseKey` | 这是哪个会话 | 文法 + 平台声明 |
 | `openTurn` | 能不能开始一轮 | 名单 + 静默状态 + operator 标记 |
-| `behaviorOf` | 这个会话按什么参数行动 | `platform.yml` 的 `behavior` 段 + 会话覆盖 + 内核兜底 |
-| `paceVerdict` | 现在该不该说 | 行为 `pacing`/`suppress` + 会话节奏状态 |
+| `behaviorOf` | 这个会话按什么语感行动 | `platform.yml` 的 `behavior` 段（三组）+ 会话覆盖 + 内核兜底 |
+| `paceVerdict` | 现在该不该说 | 调度段 `pacing` / `spin` + 会话节奏状态 |
 | `buildTurnPrompt` | 说什么 | 行为 `delivery` + 人格 + 未读 |
 | `checkSend` | 这条能不能发出去 | 本轮许可 |
 
@@ -118,63 +118,35 @@
 
 ## 5. 行为配置：平台默认 + 会话覆盖
 
-行为只有一条解析链，没有"预设"这一层。下面这份 YAML 是写在 `platform.yml` 的 `behavior:` 段里的形态：
+行为只有一条解析链，没有"预设"这一层。下面这份 YAML 是写在 `platform.yml` 的 `behavior:` 段里的形态：只有**三组表达字段**（`delivery` / `sticker` / `deferred`）+ 语感提示词文件名。
 
 ```yaml
 # 平台默认行为（platform.yml 的 behavior 段）
 prompt: style.md              # 该平台的语感提示词（正文在 style.md，机制说明另由 platform.yml 的 prompt 键指向）
 
-wake:                       # 谁能引起一次唤醒（触发源，不决定能不能说）
-  private: true
-  at: true
-  quote: true
-  keyword: [小鲸鱼, DeepSeek]
-  speakerIds: []             # 指定群友发言就叫我
-  name: false               # 昵称子串
-  question: false           # 启发式提问
-  anyMessage: false         # 每条消息都算（一对一全回场景可开；QQ 默认不开）
-  backlog: true             # 有人说话但没人点名
-  silenceEnded: true        # 潜水到期 / 手动静默结束
-  idle: false               # 无人说话足够久
-  probability: 0            # 逐条消息的随机冒泡
-  poke: true                # 被拍一拍
+# 触发面（谁能引起唤醒）与节奏（首条延迟、冷却、冷场、在场）都不在 behavior 段：
+# 它们是平台调度的键——`scheduling.trigger.*` / `scheduling.pacing.*` / `scheduling.spin.*` /
+# `scheduling.presence.*`，见同文件的 `scheduling:` 段与 docs/PLATFORM_PAGES_SPEC.md §2。
 
-pacing:                     # 节奏：影响「什么时候发」
-  replyDelayMs: { min: 1500, max: 6000 }
-  presenceWindowMs: { min: 0, max: 0 }     # 0 = 不做在场限制
-  probeAfterMs: 0                          # 在场期冷场多久试探，0 = 关
-  idleAfterMs: 0                           # 无人说话多久算冷场，0 = 关
-  idleEveryMs: { min: 0, max: 0 }          # 冷场后每隔多久再看一眼
-
-suppress:                   # 抑制：只会让 bot 更少说
-  skipProbability: 0        # 背对消息时的沉默概率
-  idleSkipProbability: 1    # 冷场时的沉默概率（1 = 永不开口）
-  cooldownMs: 0             # 两次发言之间的最小间隔
-
-delivery:
+delivery:                   # 说出去的方式
   ack: ''                   # 收到即回执
   commands: true            # 斜杠命令不经模型
   slang: group              # none | group | all
-  merge: true               # 合批
-  forwardFinal: false       # 回合结束把模型最终文字自动发出去（工具已发成功则跳过）
 
 sticker:                    # 表情包
   enabled: true
-  includeInPrompt: true     # 把收藏表情的备注/标签列进提示词
-  collectEnabled: true      # 允许模型把别人的图收进收藏
   maxListCount: 100
+  includeInPrompt: true     # 把收藏表情的备注/标签列进提示词
+  injectList: false         # 列表随唤醒提示词一次性投递
   promptMaxStickers: 8
+  maxBytes: 10485760
+  collectEnabled: true      # 允许模型把别人的图收进收藏
+  collectMaxPerMinute: 2
+  collectMaxPerHour: 10
+  collectMaxRemarkChars: 20
 
-send:                       # 分条
-  burstEnabled: true        # 一段话拆成几条发
-  burstMaxMessages: 8
-  burstIntervalMs: { min: 1000, max: 3000 }
-  longGapProbability: 0.2   # 条间偶尔拉长
-  longGapMs: { min: 5000, max: 10000 }
-  maxMessageChars: 500      # 单条上限，超过就切
-  maxGapMs: 10000
-  gapBaseMs: 800
-  gapPerCharMs: 20
+# 分条节奏（`delivery.gapMs` / `maxMessagesPerReply` / `longGapProbability`）、合批（`trigger.events.backlog`）、
+# 送达方式（`delivery.mode`）都在 `scheduling:` 段，不在这一块。
 
 deferred:                   # 延后回话
   enabled: true             # 关掉则 turn_finish 的 deferred 一律降级为 silent
@@ -196,26 +168,26 @@ platform.yml 的 behavior 段（平台默认）
 
 三处同一份 schema，缺什么就往下取；解析永远成功，不存在「档案不存在」这种故障态。`prompt` 是例外：内核没有默认提示词文本，只有平台层与会话覆盖两层，都没有时按空串渲染。
 
-内核 `DEFAULT_BEHAVIOR` 的取值就是「只回直接指向」：`wake` 里 `private`/`at`/`quote`/`keyword` 为 true、其余 false、`probability 0`；`pacing` 全 0（`replyDelayMs {0,0}`、`presenceWindowMs {0,0}`、`probeAfterMs 0`、`idleAfterMs 0`、`idleEveryMs {0,0}`）；`suppress.skipProbability 0`、`idleSkipProbability 1`、`cooldownMs 0`；`delivery` 为 `ack ''`、`commands true`、`slang none`、`merge false`、`forwardFinal false`。
+内核 `DEFAULT_BEHAVIOR` 只给「什么都不开」的兜底：`delivery` 为 `ack ''`、`commands true`、`slang none`；`sticker.enabled false`、`includeInPrompt false`、`injectList false`、`collectEnabled false`；`deferred.enabled true`、`minQuietMs 0`、`maxQuietMs 600000`。触发面与节奏的兜底在调度段（`DEFAULT_SCHEDULING`），不在行为段。
 
 **v1 / v2 退役为两套取值，不再是可选对象。** 它们本来只有参数差异；想复刻哪一种，就在对应位置写那几项。QQ 的平台默认直接采用 `social-v2` 的实值（线上 19/19 都是它）：
 
-| 可观察差异 | 在场参与（原 social-v1） | 群聊跟随（原 social-v2，QQ 默认） |
+| 可观察差异 | 在场参与（`social-v1`） | 群聊跟随（`social-v2`，QQ 默认） |
 | --- | --- | --- |
-| 群里有话没点名 | 只在场窗口内跟：`pacing.presenceWindowMs {900000,1800000}` | 一直跟：`presenceWindowMs {0,0}`、`suppress.skipProbability 0` |
-| 长时间冷场 | 会开话题：`wake.idle true`、`pacing.idleAfterMs 1800000`、`idleEveryMs {2700000,5400000}`、`suppress.idleSkipProbability 0.8` | 不会：`wake.idle false` |
-| 逐条随机冒泡 | `wake.probability 0.1` | `0` |
-| 回复延迟 | `pacing.replyDelayMs {2000,8000}` | `{0,0}`（不等，立即发） |
-| 最终文字自动发 | `delivery.mode true` | `false` |
-| 提示词口吻 | 在场感、选择性沉默 | 群聊跟随、不凭空开话题 |
+| 触发面 | `trigger.events.name/question` 开、`probability 0.1` | 只直接指向 + `backlog`，`probability 0` |
+| 首条延迟 | `pacing.replyDelayMs {2000,8000}` | `{1200,3000}` |
+| 选择性沉默 | `pacing.skipProbability 0.15` | `0` |
+| 长时间冷场 | `trigger.events.idle true`、`spin {afterMs 360000, probability 0.25, cooldownMs 1800000}` | `idle false`、`spin {1800000, 0.2, 5400000}` |
+| 回合上限 | `turn.maxMs 60000` | `600000` |
+| 送达方式 | `delivery.mode forward`（最终文字自动发） | `tool`（只认发送工具） |
 
-`social-v1` 的其余实值（`probeAfterMs 360000`、`skipProbability 0.15`、`silenceEnded`/`name`/`question` 开）同样照抄基线配置，不采用代码兜底（`?? 0.15`、`?? 0.3`）。
+两档的完整取值就是 `src/scheduling/config.mjs` 的 `SCHEDULING_PRESET_VALUES`，文档里的表只是摘要；想复刻哪一档，写 `preset: social-v1|social-v2`，再按需覆盖单键。
 
-**两件容易混的事**：`pacing.replyDelayMs` 是「发出前的拟人等待」，在唯一管道里只应用一次（基线里 `cfg.social.activeReplyDelayMinMs/MaxMs` 散在 5 处调用）；`src/scheduling/pacing.mjs` 的档位令牌桶（`direct` / `ambient`）是「一段时间能发几条」的频率预算，仍由调度器 policy 提供，不进行为 schema。一个管延迟、一个管配额，不互相替代，也不重复判定。
+**两件容易混的事**：`pacing.replyDelayMs`（调度段）是「发出前的拟人等待」，在唯一管道里只应用一次（基线里 `cfg.social.activeReplyDelayMinMs/MaxMs` 散在 5 处调用）；`src/scheduling/pacing.mjs` 的档位令牌桶（`direct` / `ambient`）是「一段时间能发几条」的频率预算，仍由调度器 policy 提供，不进行为 schema。一个管延迟、一个管配额，不互相替代，也不重复判定。
 
-**配置只有两处**：`profiles/platforms/<id>/platform.yml` 的 `behavior:` 段（含 `prompt` 指向的语感提示词 `style.md`），以及会话档案里的覆盖段。覆盖范围 = 七组字段 + 语感提示词，逐字段合并、数组整体替换、`null` 表示「取平台默认」。
+**配置分两处、各管一件事**：`profiles/platforms/<id>/platform.yml` 的 `behavior:` 段（三组表达字段 + `prompt` 指向的语感提示词 `style.md`）与会话档案里的覆盖段管「怎么说」；同一个 `platform.yml` 的 `scheduling:` 段（`preset` + 键覆盖）管「什么时候说」。覆盖范围 = 三组字段 + 语感提示词，逐字段合并、数组整体替换、`null` 表示「取平台默认」。
 
-**控制台按问句排列**，不暴露字段名：什么样的消息会回 / 会不会自己开口 / 回复快慢 / 最终文字要不要自动发。旁边一个「填入示例值」按钮把上表某一列填进表单——纯前端，不落库、无 id。
+**控制台按问句排列**，不暴露字段名：收到消息先回不发回执 / 斜杠命令走不走模型 / 黑话给谁看 / 用不用表情包 / 延后回话等多久。时间与节拍的问句在「调度」页（预设下拉 + 自动生成的键表单）。
 
 ### 5.2 提示词怎么投递
 
@@ -252,7 +224,7 @@ deliverPromptNow:
 ```
 
 - **INV-S1 只减不增**：`pace` 只能把 `speak` 变成 `hold`，永远不能把 `denied_*` 变成允许。
-- **INV-S2 不读名单**：`pace` 只看行为与会话节奏状态，不看名单、不看 reason→准入映射。
+- **INV-S2 不读名单**：`pace` 只看调度段（`policy`）与会话节奏状态，不看名单、不看 reason→准入映射。
 - **INV-S3 确定性**：随机源可注入（`rng`），测试不靠概率。
 
 ### 6.2 判定顺序
@@ -260,42 +232,41 @@ deliverPromptNow:
 | 顺序 | 条件 | 结果 |
 | --- | --- | --- |
 | 1 | `reason` 属直接档（私聊/@/引用/关键词），或本轮是 operator | `speak`（直接对话永不被节奏拦） |
-| 2 | `cooldownMs > 0` 且距上次发言不足 | `hold(pace_cooldown)`，`retryAt = lastSpokeAt + cooldownMs` |
-| 3 | `presenceWindowMs` 非 0 且 `reason === 'backlog'` 且不在场 | `hold(pace_presence)`，`retryAt = presence.untilAt` |
-| 4 | `skipProbability > 0` 且 `reason === 'backlog'`：若 60 秒内刚说过话则跳过本条；否则 `skip = skipProbability - min(0.5, 未读数 × 0.1)`，命中则 | `hold(pace_skip)`，未读保持未读，下次投递渲染成「你看到但没回」 |
-| 5 | `reason === 'idle'` 且 `idleSkipProbability` 命中沉默 | `hold(pace_idle)`，`retryAt = now + rand(idleEveryMs)` |
-| 6 | `probeAfterMs > 0` 且 `reason === 'silenceEnded'` 且本轮已试探过 | `hold(pace_probe)` |
-| 7 | 其余 | `speak` |
+| 2 | `pacing.cooldownMs`（与热档 `cooldownFloorMs` 取大）> 0 且距上次发言不足 | `hold(pace_cooldown)`，`retryAt = lastSpokeAt + cooldownMs` |
+| 3 | `pacing.skipProbability > 0` 且 `reason === 'backlog'`：若 60 秒内刚说过话则跳过本条；否则 `skip = skipProbability - min(0.5, 未读数 × 0.1)`，命中则 | `hold(pace_skip)`，未读保持未读，下次投递渲染成「你看到但没回」 |
+| 4 | `reason === 'idle'` 且 `spin.probability` 没命中 | `hold(pace_idle)`，`retryAt = now + spin.cooldownMs` |
+| 5 | `reason === 'silenceEnded'` 且 `spin.cooldownMs` 内已试探过 | `hold(pace_probe)` |
+| 6 | 其余 | `speak` |
 
-`speak` 时 `noteSpoken()`：记录 `lastSpokeAt`；若本轮是直接档，顺带开启在场窗口 `presence.untilAt = now + rand(min,max)`（与 v1 的 `enterActive` 同一职责，但不再决定准入）。
+`speak` 时 `noteSpoken()`：只记 `lastSpokeAt`；本轮是冷场试探（`silenceEnded`）再记 `probedAt`，给第 5 条去重用。在场窗口已删——「说了话之后还算在场」由 P3 的段式在场（`presence.runMs/checkMs/observeMs`）表达，不再由节奏闸门记账。
 
 ### 6.3 状态
 
-`state/session-runtime.json`（由 `state/social-v2.json` 改名，见 §8.3）每个会话新增 `pace` 段落：`{ lastSpokeAt, presenceUntilAt, probedAt, skipped: [seq...] }`，写进 `saveSessionRuntime` 的白名单。`skipped` 只影响渲染（哪些消息要标「看到但没回」），不影响准入。
+`state/session-runtime.json`（由 `state/social-v2.json` 改名，见 §8.3）每个会话新增 `pace` 段落：`{ lastSpokeAt, probedAt, skipped: [seq...] }`，写进 `saveSessionRuntime` 的白名单。`skipped` 只影响渲染（哪些消息要标「看到但没回」），不影响准入。
 
 ## 7. 机制去哪儿了
 
 | 原机制 | 合并后 | 状态 |
 | --- | --- | --- |
-| chat：每条都开一轮 | `wake.anyMessage: true` | 一个字段 |
+| chat：每条都开一轮 | `trigger.events.anyMessage: true` | 一个字段 |
 | chat：未就绪入队 + 重启提示 | `deliverPromptNow` 的唯一队列 | 保留，去重 |
 | chat：`ackMessage` | `delivery.ack` | 保留 |
-| chat / v1：回合结束自动转发最终文字（工具已发过则跳过） | `delivery.mode` | 保留为字段；QQ 平台默认 `false` |
+| chat / v1：回合结束自动转发最终文字（工具已发过则跳过） | `scheduling.delivery.mode`（`forward` / `tool`） | 保留为字段；QQ 平台默认 `tool` |
 | chat：斜杠命令直通 | 入站第 2 步判 `isCommand` | 保留 |
 | chat：黑话上下文 | `delivery.slang` | 保留 |
-| v1：四相状态机 | 在场感 → `pacing.presenceWindowMs` + `pace`；触发 → `wake` | 语义保留 |
-| v1：观望期主动开话题 | `wake.idle` + `pacing.idleAfterMs`/`idleEveryMs` + `suppress.idleSkipProbability`（第 6.2 节第 5 条） | 保留原参数 |
-| v1：`triggerProbability` | `wake.probability`，走主动档 | 保留且受准入约束 |
-| v1：活跃期批量检测 | `wake.backlog` | 保留 |
-| v1：选择性沉默 | `suppress.skipProbability`（第 6.2 节第 4 条） | 保留 |
+| v1：四相状态机 | 在场感 → P3 段式在场（`presence.runMs/checkMs/observeMs`）；触发 → `trigger.events` | 语义保留 |
+| v1：观望期主动开话题 | `trigger.events.idle` + `spin.afterMs`/`spin.probability`/`spin.cooldownMs`（第 6.2 节第 4 条） | 保留原参数 |
+| v1：`triggerProbability` | `trigger.events.probability`，走主动档 | 保留且受准入约束 |
+| v1：活跃期批量检测 | `trigger.events.backlog` | 保留 |
+| v1：选择性沉默 | `pacing.skipProbability`（第 6.2 节第 3 条） | 保留 |
 | v1：`silentContext`「看到但没回」 | `st.unread` + `pace.skipped` 渲染段 | 保留 |
-| v1：冷场试探 | `wake.silenceEnded` + `pacing.probeAfterMs` | 保留 |
+| v1：冷场试探 | `trigger.events.silenceEnded` + `spin.cooldownMs` 去重 | 保留 |
 | v1：试探无回应回观望 | 第 5 条 `pace_probe` | 保留 |
 | v1：活跃超时退场 + 收尾 | 在场窗口到期 + 现有 `farewell`/`exitingSessions` | 保留 |
-| v1：私聊即时、主人私聊立即 | `wake.private` + 直接档不合批 | 保留 |
+| v1：私聊即时、主人私聊立即 | `trigger.events.private` + 直接档不合批 | 保留 |
 | v1：上下文块 / 摘要投喂 | `buildTurnPrompt`（唯一渲染器） | 保留 |
 | v1：回复延迟 2–8s | `pacing.replyDelayMs` | 保留 |
-| v1：`isDirectAddress` / `isMustReplyText` | `classifyDirect` + `wake.name`/`wake.question` | 保留为可开字段 |
+| v1：`isDirectAddress` / `isMustReplyText` | `classifyDirect` + `trigger.events.name`/`trigger.events.question` | 保留为可开字段 |
 | v2：唤醒管道（触发源 → 签发 → 渲染 → 预算） | 原样并入唯一管道，命名不再叫 `reserved2` | 保留 |
 | 三条路各自的准入前判断、三套队列、三套计时器 | 删除 | 不保留 |
 

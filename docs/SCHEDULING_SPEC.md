@@ -328,7 +328,7 @@ scheduling:
 
 ### 5.3 覆盖顺序
 
-`内核 DEFAULT_SCHEDULING` → `preset` → 平台档案 `scheduling.*` → 会话级 `behavior.pacing.*`（只在场窗口、试探间隔、拟人等待这三件平台语感）。
+`内核 DEFAULT_SCHEDULING` → `preset` → 平台档案 `scheduling.*`。会话级调度覆盖暂不开（P2 起做平台调度页；单会话要不要覆盖属于之后的设计决定），所以现在的链条止于平台层。
 
 未知键**必须报错**（沿用 `behavior.mjs` 的严格校验），不再静默回落。现状是拼错会静默走默认值，这是「调了没反应」的主要来源；改完后任何不在 schema 里的键都当场报错。
 

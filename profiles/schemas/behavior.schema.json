@@ -2,51 +2,12 @@
   "$schema": "http://json-schema.org/draft-07/schema#",
   "title": "行为配置（platform.yml 的 behavior 段 / 会话档案的 behavior 覆盖）",
   "type": "object",
-  "description": "一条链：会话覆盖 → 平台 behavior 段 → 内核 DEFAULT_BEHAVIOR。字段含义见 docs/SESSION_UNIFICATION.md §5。",
+  "description": "一条链：会话覆盖 → 平台 behavior 段 → 内核 DEFAULT_BEHAVIOR。只管「表达」：怎么发、要不要发表情、要不要延后回。时间与节拍（回复前等待、冷却、冷场、试探、合批触发）全归调度段，见 docs/SCHEDULING_SPEC.md。字段含义见 docs/SESSION_UNIFICATION.md §5。",
   "additionalProperties": false,
   "properties": {
     "prompt": {
       "type": "string",
       "description": "语感提示词文件名（只出现在平台段）；内核没有默认文本，缺省为空。"
-    },
-    "wake": {
-      "type": "object",
-      "additionalProperties": false,
-      "properties": {
-        "private": { "type": "boolean" },
-        "at": { "type": "boolean" },
-        "quote": { "type": "boolean" },
-        "name": { "type": "boolean" },
-        "question": { "type": "boolean" },
-        "keyword": { "type": "array", "items": { "type": "string" } },
-        "speakerIds": { "type": "array", "items": { "type": "string" } },
-        "poke": { "type": "boolean" },
-        "anyMessage": { "type": "boolean" },
-        "backlog": { "type": "boolean" },
-        "silenceEnded": { "type": "boolean" },
-        "idle": { "type": "boolean" },
-        "probability": { "type": "number", "minimum": 0, "maximum": 1 }
-      }
-    },
-    "pacing": {
-      "type": "object",
-      "additionalProperties": false,
-      "properties": {
-        "replyDelayMs": { "$ref": "#/definitions/range" },
-        "presenceWindowMs": { "$ref": "#/definitions/range" },
-        "probeAfterMs": { "type": "integer", "minimum": 0 },
-        "idleAfterMs": { "type": "integer", "minimum": 0 },
-        "idleEveryMs": { "$ref": "#/definitions/range" }
-      }
-    },
-    "suppress": {
-      "type": "object",
-      "additionalProperties": false,
-      "properties": {
-        "skipProbability": { "type": "number", "minimum": 0, "maximum": 1 },
-        "idleSkipProbability": { "type": "number", "minimum": 0, "maximum": 1 },
-        "cooldownMs": { "type": "integer", "minimum": 0 }
-      }
     },
     "delivery": {
       "type": "object",
@@ -54,9 +15,23 @@
       "properties": {
         "ack": { "type": "string" },
         "commands": { "type": "boolean" },
-        "slang": { "type": "string", "enum": ["none", "group", "all"] },
-        "merge": { "type": "boolean" },
-        "forwardFinal": { "type": "boolean" }
+        "slang": { "type": "string", "enum": ["none", "group", "all"] }
+      }
+    },
+    "sticker": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "maxListCount": { "type": "integer", "minimum": 0 },
+        "includeInPrompt": { "type": "boolean" },
+        "injectList": { "type": "boolean" },
+        "promptMaxStickers": { "type": "integer", "minimum": 0 },
+        "maxBytes": { "type": "integer", "minimum": 0 },
+        "collectEnabled": { "type": "boolean" },
+        "collectMaxPerMinute": { "type": "integer", "minimum": 0 },
+        "collectMaxPerHour": { "type": "integer", "minimum": 0 },
+        "collectMaxRemarkChars": { "type": "integer", "minimum": 0 }
       }
     },
     "deferred": {
@@ -66,17 +41,6 @@
         "enabled": { "type": "boolean" },
         "minQuietMs": { "type": "integer", "minimum": 0 },
         "maxQuietMs": { "type": "integer", "minimum": 0 }
-      }
-    }
-  },
-  "definitions": {
-    "range": {
-      "type": "object",
-      "required": ["min", "max"],
-      "additionalProperties": false,
-      "properties": {
-        "min": { "type": "integer", "minimum": 0 },
-        "max": { "type": "integer", "minimum": 0 }
       }
     }
   }

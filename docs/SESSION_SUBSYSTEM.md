@@ -86,7 +86,7 @@ state/sessions/
   "version": 5,
   "key": "qq:group:100000003",
   "displayName": "技术闲聊群",
-  "behavior": { "suppress": { "cooldownMs": 15000 } },
+  "behavior": { "delivery": { "ack": "收到" } },
   "agentPreset": "injected",
   "workspace": { "id": "main" },
   "persona": { "mode": "inherit", "name": null },
@@ -110,7 +110,7 @@ state/sessions/
 
 - `defaults.passive/proactive`：每轴一条全局名单；`{mode:'allow'|'deny', entries:[key]}`。`allow` = 白名单，`deny` = 黑名单；`entries` 是唯一准入数据，会话档案里没有第二份。
 - `defaults.migratedAt`：迁移提交点；0 表示旧来源仍有效、迁移未提交，非 0 表示目录已是唯一真相，启动只做旧源清理。
-- `behavior`：**会话覆盖对象**，只存写了的字段（`wake` / `pacing` / `suppress` / `delivery` / `prompt`），缺项或 `null` 表示取上一层，空对象等同没有覆盖。解析链：会话覆盖 → 平台 `platform.yml` 的 `behavior` 段 → 内核 `DEFAULT_BEHAVIOR`（§5.1）。不存整份快照，否则平台后续调整会被会话冻住。
+- `behavior`：**会话覆盖对象**，只存写了的字段（`delivery` / `sticker` / `deferred` / `prompt`），缺项或 `null` 表示取上一层，空对象等同没有覆盖。节拍与触发面不在这里，在平台的 `scheduling` 段（会话级覆盖到 P2 再开）。解析链：会话覆盖 → 平台 `platform.yml` 的 `behavior` 段 → 内核 `DEFAULT_BEHAVIOR`（§5.1）。不存整份快照，否则平台后续调整会被会话冻住。
 - `agentPreset`：`inject` 的三态 `injected`（装桥接预设）/ `agent-default`（直通，用执行体默认预设）/ `inherit`（跟随 `config.agentPreset.default`，缺省 `injected`）。平台没有 `render.yml` 时恒为 `agent-default`（见 §5.2）。
 - `workspace`：会话绑定的工作区 id，`null` 表示跟随默认。工作区决定执行体会话的 `cwd`，换绑会退役旧会话、下一条消息在新目录重建；清单在 `state/workspaces.json`，解析规则见 `src/workspace/model.mjs`。
 - `persona`：`inherit`（按全局三层解析）/ `off`（本会话不挂卡）/ `card`（指定角色卡名）。

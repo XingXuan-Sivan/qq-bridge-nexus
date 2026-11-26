@@ -37,7 +37,7 @@
 
 | 文档 | 内容 | 状态 |
 | --- | --- | --- |
-| [SESSION_UNIFICATION.md](SESSION_UNIFICATION.md) | **会话统一模型**：唯一会话标识文法（`<平台>[@<账号>]:<类型>:<id>`，`parseKey()` 唯一入口）、九步入站管道、行为解析链（七组字段）、`paceVerdict()` 七条判定、许可生命周期 L1–L7；§13 回合契约（三级收敛、`POST /api/turn/finish`、`turn-log.jsonl`、三游标、`deferred`） | ✅ 已实现 |
+| [SESSION_UNIFICATION.md](SESSION_UNIFICATION.md) | **会话统一模型**：唯一会话标识文法（`<平台>[@<账号>]:<类型>:<id>`，`parseKey()` 唯一入口）、九步入站管道、行为解析链（三组表达字段；触发面与节拍在 `scheduling` 段）、`paceVerdict()` 五条判定、许可生命周期 L1–L7；§13 回合契约（三级收敛、`POST /api/turn/finish`、`turn-log.jsonl`、三游标、`deferred`） | ✅ 已实现 |
 | [SESSION_SUBSYSTEM.md](SESSION_SUBSYSTEM.md) | **会话子系统**：`state/sessions/` 档案目录、准入（范围 / 许可 / 节奏）、行为覆盖（`behavior`）与注入预设开关（`agentPreset`）、权限条目标（`permission`）、人格、提示词、唤醒、模型、Agent 平台绑定（权限现值只读回读 + 漂移重钉）；被动/主动每轴一条全局名单；DSH 自愈/对账/命名 | ✅ 现行（准入口径以 [ADMISSION_MODEL.md](ADMISSION_MODEL.md) 为准） |
 | [ADMISSION_MODEL.md](ADMISSION_MODEL.md) | **发言许可模型**：范围（被动/主动两份名单）→ 许可（`openTurn()` 回合前签发 + `checkSend()` 出站校验）→ 节奏（`paceVerdict()` 只降不升）；九个拒绝码、直接依据四类、owner 私聊范围层豁免；来历与实施记录 | ✅ 已实现 |
 | [MESSAGE_PACING.md](MESSAGE_PACING.md) | **消息调度（唤醒时机 / 合批 / 双桶预算 / 收尾）**：四层归属（平台 / 调度内核 / 行为 / 会话状态）、一次唤醒的完整链路与接线入参、`planDispatch` 六步决策、两档合批窗口公式、`direct`/`ambient` 双桶令牌与打空处置、`deferred`/`resume`/`followup`/`probe` 语义、回合收尾契约、12 项参数、三条运维命令与正反向指标；**调度内核的唯一真源**，改唤醒节奏或收尾判据前先读 | ✅ 现行（B0–B6 口径） |

@@ -546,7 +546,7 @@ export async function bridgeHarness({ config = {}, savedState, files = {}, globa
     // 单管道之后没有「模式」：reserved2 就是平台默认行为；chat / reserved 是两个历史档位，
     // 用平台行为的字段表达它们的差别（任何消息都开回合、自动转发最终文字、回复不等延迟）。
     setMode(value) {
-      // 「什么消息能叫起回合」归平台调度的 trigger.events；replyDelay / forwardFinal 仍在行为段。
+      // 「什么消息能叫起回合」与「等多久才回」都归平台调度段；行为段只剩表达（回执 / 命令 / 表情 / 延后）。
       const patch = value === 'reserved'
         ? { scheduling: { trigger: { events: { probability: 0.1, idle: true } } } }
         : value === 'chat'

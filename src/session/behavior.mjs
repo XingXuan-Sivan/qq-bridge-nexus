@@ -1,13 +1,13 @@
 // 行为配置：一条解析链（会话覆盖 → 平台 behavior 段 → 内核兜底），没有「预设」这一层。
 //
-// 五组字段各管一件事：wake 谁能叫起一轮、pacing 什么时候发、delivery 怎么发、
-// sticker 用不用表情、deferred 什么时候说「一会儿再说」。
-// 「要不要少说、条间隔多久、引用不引用」这类节拍归调度段（src/scheduling/config.mjs），
-// 这里只放具体平台的语感。prompt 是平台语感提示词，内核没有默认文本，缺省为空串。
+// 三组字段各管一件事：delivery 怎么发、sticker 用不用表情、deferred 什么时候说「一会儿再说」。
+// 时间与节拍（触发面、刷新频率、拟人等待、冷场节奏、在场窗口）全归调度段
+// （src/scheduling/config.mjs）：改平台只换语感，不换调度。
+// prompt 是平台语感提示词，内核没有默认文本，缺省为空串。
 // 校验只做「形状与取值」；解析永远成功——缺什么往下取，不存在「档案不存在」这种故障态。
 
 export const BEHAVIOR_GROUPS = Object.freeze([
-  'pacing', 'delivery', 'sticker', 'deferred',
+  'delivery', 'sticker', 'deferred',
 ]);
 
 const SLANG_VALUES = Object.freeze(['none', 'group', 'all']);
@@ -30,18 +30,10 @@ function deepFreeze(value) {
 
 /** 内核兜底：只回直接指向（私聊 / @ / 引用 / 关键词），其余全关。触发面在调度配置里，不在这。 */
 export const DEFAULT_BEHAVIOR = deepFreeze({
-  pacing: {
-    replyDelayMs: { min: 0, max: 0 },
-    presenceWindowMs: { min: 0, max: 0 },
-    probeAfterMs: 0,
-    idleAfterMs: 0,
-    idleEveryMs: { min: 0, max: 0 },
-  },
   delivery: {
     ack: '',
     commands: true,
     slang: 'none',
-    merge: false,
   },
   // 表情包：开关、列表上限、是否进提示词（进去时随机抽几张）、收藏频率与单张体积上限。
   sticker: {
@@ -67,15 +59,9 @@ export const DEFAULT_BEHAVIOR = deepFreeze({
 
 // 字段类型表：校验与表单共用一份，避免「能存进去但读不出来」。
 const FIELD_TYPES = Object.freeze({
-  'pacing.replyDelayMs': 'range',
-  'pacing.presenceWindowMs': 'range',
-  'pacing.probeAfterMs': 'ms',
-  'pacing.idleAfterMs': 'ms',
-  'pacing.idleEveryMs': 'range',
   'delivery.ack': 'string',
   'delivery.commands': 'boolean',
   'delivery.slang': 'slang',
-  'delivery.merge': 'boolean',
   'sticker.enabled': 'boolean',
   'sticker.maxListCount': 'count',
   'sticker.includeInPrompt': 'boolean',
@@ -281,26 +267,19 @@ export function mergeBehavior(base, override) {
 }
 
 // ── 控制台表单声明 ───────────────────────────────────────────────────────────
-// 字段名用下划线路径（`wake_at`、`pacing_replyDelayMs_min`），`path` 是同义的点号路径，
-// 控制台据此把扁平表单值还原成嵌套对象。标签一律写成问句，不暴露字段名。
+// 字段名就是扁平值里的名字（`maxListCount`、`deferredEnabled`），表单只有一层；
+// 嵌套对象只在这一层拼。标签一律写成问句，不暴露字段名。
 
 const GROUP_TITLES = Object.freeze({
-  pacing: { title: '回复快慢与在场节奏', hint: '0 表示不做限制；毫秒。' },
-  delivery: { title: '发出去的方式', hint: '回执、命令、黑话与回合结束的收尾。' },
+  delivery: { title: '发出去的方式', hint: '回执、命令与黑话。' },
   sticker: { title: '表情包', hint: '用不用收藏表情、列表给多少、收藏频率与单张体积上限。' },
   deferred: { title: '延后回话', hint: '想等一会儿再回时，至少要等多久、最多能等多久；毫秒。' },
 });
 
 const FIELD_LABELS = Object.freeze({
-  'pacing.replyDelayMs': { label: '回复前先等多久', hint: '拟人等待，只应用一次。' },
-  'pacing.presenceWindowMs': { label: '说了话之后保持在场多久', hint: '0 = 不限；在场期内才会跟群里的闲话。' },
-  'pacing.probeAfterMs': { label: '在场时冷场多久试探一次', hint: '0 = 关。' },
-  'pacing.idleAfterMs': { label: '没人说话多久算冷场', hint: '0 = 关；配合「没人说话够久时主动开口」。' },
-  'pacing.idleEveryMs': { label: '冷场后每隔多久再看一眼', hint: '随机区间。' },
   'delivery.ack': { label: '收到消息先回一句回执', hint: '留空 = 不回执。' },
   'delivery.commands': { label: '斜杠命令直接执行、不经模型', hint: '' },
   'delivery.slang': { label: '黑话提示给谁看', hint: 'none 不注入 / group 只群聊 / all 全部。' },
-  'delivery.merge': { label: '同一时间的多条消息合并成一轮', hint: '' },
   'sticker.enabled': { label: '允许发表情包', hint: '关掉就只发文字。' },
   'sticker.maxListCount': { label: '表情列表最多给多少个', hint: '超过就截断。' },
   'sticker.includeInPrompt': { label: '把表情清单放进提示词', hint: '关掉就等模型自己想用。' },
@@ -379,7 +358,7 @@ export function behaviorFieldSpecs() {
 }
 
 // ── 扁平值 ───────────────────────────────────────────────────────────────────
-// 控制台的表单只有一层：`replyDelayMs_min`、`skipProbability` 这类名字直接就是字段名。
+// 控制台的表单只有一层：`maxListCount`、`deferredEnabled` 这类名字直接就是字段名。
 // 嵌套形状只在这里出现一次——读方向 `behaviorToFlat`，写方向 `behaviorPatchFromFlat`
 // 认增量、`applyBehaviorPatch` 合并。页面不解析路径，也不拼嵌套对象。
 

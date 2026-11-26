@@ -1,12 +1,13 @@
 // 行为配置：一条解析链（会话覆盖 → 平台 behavior 段 → 内核兜底），没有「预设」这一层。
 //
-// 七组字段各管一件事：wake 谁能叫起一轮、pacing 什么时候发、suppress 什么时候宁可不说、
-// delivery 怎么发、sticker 用不用表情、send 分条与限速、deferred 什么时候说「一会儿再说」。
-// prompt 是平台语感提示词，内核没有默认文本，缺省为空串。
+// 五组字段各管一件事：wake 谁能叫起一轮、pacing 什么时候发、delivery 怎么发、
+// sticker 用不用表情、deferred 什么时候说「一会儿再说」。
+// 「要不要少说、条间隔多久、引用不引用」这类节拍归调度段（src/scheduling/config.mjs），
+// 这里只放具体平台的语感。prompt 是平台语感提示词，内核没有默认文本，缺省为空串。
 // 校验只做「形状与取值」；解析永远成功——缺什么往下取，不存在「档案不存在」这种故障态。
 
 export const BEHAVIOR_GROUPS = Object.freeze([
-  'wake', 'pacing', 'suppress', 'delivery', 'sticker', 'send', 'deferred',
+  'wake', 'pacing', 'delivery', 'sticker', 'deferred',
 ]);
 
 const SLANG_VALUES = Object.freeze(['none', 'group', 'all']);
@@ -51,11 +52,6 @@ export const DEFAULT_BEHAVIOR = deepFreeze({
     idleAfterMs: 0,
     idleEveryMs: { min: 0, max: 0 },
   },
-  suppress: {
-    skipProbability: 0,
-    idleSkipProbability: 1,
-    cooldownMs: 0,
-  },
   delivery: {
     ack: '',
     commands: true,
@@ -75,19 +71,6 @@ export const DEFAULT_BEHAVIOR = deepFreeze({
     collectMaxPerMinute: 2,
     collectMaxPerHour: 10,
     collectMaxRemarkChars: 20,
-  },
-  // 分条：一次回几条、隔多久、单条多长。每分钟/每小时上限是账号级保护，留在系统配置的 limits.send。
-  send: {
-    burstEnabled: false,
-    allowQuote: true,
-    burstMaxMessages: 8,
-    burstIntervalMs: { min: 1000, max: 3000 },
-    longGapProbability: 0,
-    longGapMs: { min: 5000, max: 10000 },
-    maxMessageChars: 500,
-    maxGapMs: 10000,
-    gapBaseMs: 800,
-    gapPerCharMs: 20,
   },
   // 延后回话：能不能说「一会儿再说」，以及「一会儿」的上下限。
   deferred: {
@@ -118,9 +101,6 @@ const FIELD_TYPES = Object.freeze({
   'pacing.probeAfterMs': 'ms',
   'pacing.idleAfterMs': 'ms',
   'pacing.idleEveryMs': 'range',
-  'suppress.skipProbability': 'probability',
-  'suppress.idleSkipProbability': 'probability',
-  'suppress.cooldownMs': 'ms',
   'delivery.ack': 'string',
   'delivery.commands': 'boolean',
   'delivery.slang': 'slang',
@@ -136,16 +116,6 @@ const FIELD_TYPES = Object.freeze({
   'sticker.collectMaxPerMinute': 'count',
   'sticker.collectMaxPerHour': 'count',
   'sticker.collectMaxRemarkChars': 'count',
-  'send.burstEnabled': 'boolean',
-  'send.allowQuote': 'boolean',
-  'send.burstMaxMessages': 'count',
-  'send.burstIntervalMs': 'range',
-  'send.longGapProbability': 'probability',
-  'send.longGapMs': 'range',
-  'send.maxMessageChars': 'count',
-  'send.maxGapMs': 'ms',
-  'send.gapBaseMs': 'ms',
-  'send.gapPerCharMs': 'ms',
   'deferred.enabled': 'boolean',
   'deferred.minQuietMs': 'ms',
   'deferred.maxQuietMs': 'ms',
@@ -369,9 +339,6 @@ const FIELD_LABELS = Object.freeze({
   'pacing.probeAfterMs': { label: '在场时冷场多久试探一次', hint: '0 = 关。' },
   'pacing.idleAfterMs': { label: '没人说话多久算冷场', hint: '0 = 关；配合「没人说话够久时主动开口」。' },
   'pacing.idleEveryMs': { label: '冷场后每隔多久再看一眼', hint: '随机区间。' },
-  'suppress.skipProbability': { label: '背对消息时选择沉默的概率', hint: '0~1；越热闹越容易少说。' },
-  'suppress.idleSkipProbability': { label: '冷场时选择沉默的概率', hint: '1 = 永不主动开口。' },
-  'suppress.cooldownMs': { label: '两次发言之间至少隔多久', hint: '毫秒；0 = 不限制。' },
   'delivery.ack': { label: '收到消息先回一句回执', hint: '留空 = 不回执。' },
   'delivery.commands': { label: '斜杠命令直接执行、不经模型', hint: '' },
   'delivery.slang': { label: '黑话提示给谁看', hint: 'none 不注入 / group 只群聊 / all 全部。' },
@@ -387,16 +354,6 @@ const FIELD_LABELS = Object.freeze({
   'sticker.collectMaxPerMinute': { label: '每分钟最多收藏几张', hint: '' },
   'sticker.collectMaxPerHour': { label: '每小时最多收藏几张', hint: '' },
   'sticker.collectMaxRemarkChars': { label: '收藏备注最多几个字', hint: '' },
-  'send.burstEnabled': { label: '分条发送', hint: '关掉就合成一条发。' },
-  'send.allowQuote': { label: '允许引用', hint: '关掉就完全不引用（@ 不受影响）；开着由模型自己决定。' },
-  'send.burstMaxMessages': { label: '一次最多分成几条', hint: '' },
-  'send.burstIntervalMs': { label: '条与条之间隔多久', hint: '随机区间；毫秒。' },
-  'send.longGapProbability': { label: '出现一次长停顿的概率', hint: '0~1；0 表示不停顿。' },
-  'send.longGapMs': { label: '长停顿时长', hint: '随机区间；毫秒。' },
-  'send.maxMessageChars': { label: '单条消息最长多少字', hint: '超过就切；0 不限制。' },
-  'send.maxGapMs': { label: '两条之间最长隔多久', hint: '毫秒。' },
-  'send.gapBaseMs': { label: '两条之间的基础间隔', hint: '毫秒。' },
-  'send.gapPerCharMs': { label: '每多一个字多等多久', hint: '毫秒。' },
   'deferred.enabled': { label: '允许把回话延后', hint: '关掉就只能当场回或当场沉默。' },
   'deferred.minQuietMs': { label: '延后回话至少等多久', hint: '毫秒；太短的「一会儿」不算延后。' },
   'deferred.maxQuietMs': { label: '延后回话最多等多久', hint: '毫秒；0 表示不能用「安静多久」这种说法。' },

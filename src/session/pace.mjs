@@ -68,10 +68,10 @@ function ensurePace(st) {
  * 返回 `{ action: 'speak' }` 或 `{ action: 'hold', code, retryAt? }`；`hold` 时调用方负责
  * 释放许可、不启动回合。`presence` 的 retryAt 取在场窗口到期时刻，`cooldown` 取冷却结束时刻。
  */
-export function paceVerdict({ key, behavior, st, reason, operator = false, now = Date.now(), rng = Math.random, cooldownFloorMs = 0 } = {}) {
+export function paceVerdict({ key, behavior, policy, st, reason, operator = false, now = Date.now(), rng = Math.random, cooldownFloorMs = 0 } = {}) {
   const pace = paceStateOf(st);
   const pacing = behavior?.pacing ?? {};
-  const suppress = behavior?.suppress ?? {};
+  const scheduling = policy ?? {};
   const direct = directOf(reason);
   // 1 直接档与操作者通道永不被节奏拦。
   if (direct || operator) return { action: 'speak' };
@@ -80,7 +80,7 @@ export function paceVerdict({ key, behavior, st, reason, operator = false, now =
   // 平台档案配的是常态冷却；热度高时调用方给一个下限（`cooldownFloorMs`），
   // 保证「刚说完就有人接话」时不至于一秒插一句 —— 取两者的较大值，档案仍可更严。
   const cooldownMs = Math.max(
-    Math.max(0, Math.round(Number(suppress.cooldownMs) || 0)),
+    Math.max(0, Math.round(Number(scheduling.pacing?.cooldownMs) || 0)),
     Math.max(0, Math.round(Number(cooldownFloorMs) || 0)),
   );
   if (cooldownMs > 0 && pace.lastSpokeAt > 0 && now - pace.lastSpokeAt < cooldownMs) {
@@ -96,7 +96,7 @@ export function paceVerdict({ key, behavior, st, reason, operator = false, now =
   }
 
   // 4 选择性沉默：刚说过话就跳过；否则越热闹越容易少说。
-  const skipProbability = Math.max(0, Math.min(1, Number(suppress.skipProbability) || 0));
+  const skipProbability = Math.max(0, Math.min(1, Number(scheduling.skipProbability) || 0));
   if (skipProbability > 0 && reason === 'backlog') {
     const spokeRecently = pace.lastSpokeAt > 0 && now - pace.lastSpokeAt < SKIP_GRACE_MS;
     if (!spokeRecently) {
@@ -107,12 +107,13 @@ export function paceVerdict({ key, behavior, st, reason, operator = false, now =
     }
   }
 
-  // 5 冷场主动开口：按 idleSkipProbability 沉默一次，并安排下一次复查。
+  // 5 冷场主动开口：按 spin.probability 决定这次要不要冒泡；没冒就隔 spin.cooldownMs 再看。
   if (reason === 'idle') {
-    const idleSkip = Math.max(0, Math.min(1, Number(suppress.idleSkipProbability) || 0));
-    if (idleSkip > 0 && rng() < idleSkip) {
-      const every = pacing.idleEveryMs ?? { min: 0, max: 0 };
-      return { action: 'hold', code: PACE_CODES.idle, retryAt: now + randInt(rng, every.min, every.max) };
+    const spin = scheduling.spin ?? {};
+    const speakProbability = Math.max(0, Math.min(1, Number(spin.probability) || 0));
+    if (speakProbability <= 0 || rng() >= speakProbability) {
+      const retryMs = Math.max(0, Math.round(Number(spin.cooldownMs) || 0));
+      return { action: 'hold', code: PACE_CODES.idle, retryAt: now + retryMs };
     }
   }
 

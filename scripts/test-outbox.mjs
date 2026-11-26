@@ -83,7 +83,7 @@ test('失败走 onFailure 回灌，且不影响其它会话', async () => {
 });
 
 test('分条规划：换行分条、超长按句读切、半句合并、条间按字数计时', () => {
-  const policy = { maxMessageChars: 10, gapBaseMs: 100, gapPerCharMs: 10, burstIntervalMs: { min: 1 }, maxGapMs: 5000 };
+  const policy = { maxMessageChars: 10, gapMs: { min: 100, max: 1100 } };
   const plan = planOutboundMessages(['第一行\n第二行'], policy, { random: () => 0 });
   assert.deepEqual(plan.items.map((row) => row.text), ['第一行', '第二行']);
   assert.equal(plan.items[0].delayMs, 0);

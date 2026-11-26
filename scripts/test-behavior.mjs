@@ -18,7 +18,7 @@ import {
 } from '../src/session/behavior.mjs';
 
 test('内核兜底：七组齐全、只回直接指向、深冻结', () => {
-  assert.deepEqual([...BEHAVIOR_GROUPS], ['wake', 'pacing', 'suppress', 'delivery', 'sticker', 'send', 'deferred']);
+  assert.deepEqual([...BEHAVIOR_GROUPS], ['wake', 'pacing', 'delivery', 'sticker', 'deferred']);
   assert.equal(DEFAULT_BEHAVIOR.wake.private, true);
   assert.equal(DEFAULT_BEHAVIOR.wake.at, true);
   assert.equal(DEFAULT_BEHAVIOR.wake.quote, true);
@@ -26,7 +26,7 @@ test('内核兜底：七组齐全、只回直接指向、深冻结', () => {
   assert.equal(DEFAULT_BEHAVIOR.wake.backlog, false);
   assert.equal(DEFAULT_BEHAVIOR.wake.idle, false);
   assert.equal(DEFAULT_BEHAVIOR.wake.probability, 0);
-  assert.equal(DEFAULT_BEHAVIOR.suppress.idleSkipProbability, 1);
+  assert.equal(DEFAULT_BEHAVIOR.pacing.presenceWindowMs.max, 0);
   assert.equal(DEFAULT_BEHAVIOR.delivery.forwardFinal, false);
   assert.equal(DEFAULT_BEHAVIOR[BEHAVIOR_PROMPT_KEY], '');
 
@@ -75,13 +75,14 @@ test('字段校验：布尔、概率、毫秒、范围、字符串、数组各�
   // 概率：0~1 的有限数。
   assert.throws(() => normalizeBehavior({ wake: { probability: 1.5 } }), /「wake\.probability」必须是 0~1 的数/);
   assert.throws(() => normalizeBehavior({ wake: { probability: -0.1 } }), /「wake\.probability」必须是 0~1 的数/);
-  assert.throws(() => normalizeBehavior({ suppress: { skipProbability: '0.5' } }), /「suppress\.skipProbability」必须是 0~1 的数/);
+  // suppress 已并入调度段：行为段不再认识这组字段。
+  assert.throws(() => normalizeBehavior({ suppress: { skipProbability: '0.5' } }), /不支持字段「suppress」/);
   assert.equal(normalizeBehavior({ wake: { probability: 1 } }).wake.probability, 1);
 
   // 毫秒：非负整数。
   assert.throws(() => normalizeBehavior({ pacing: { probeAfterMs: -1 } }), /「pacing\.probeAfterMs」必须是非负整数（毫秒）/);
   assert.throws(() => normalizeBehavior({ pacing: { probeAfterMs: 1.5 } }), /「pacing\.probeAfterMs」必须是非负整数（毫秒）/);
-  assert.throws(() => normalizeBehavior({ suppress: { cooldownMs: '60' } }), /「suppress\.cooldownMs」必须是非负整数（毫秒）/);
+  assert.throws(() => normalizeBehavior({ pacing: { idleAfterMs: '60' } }), /「pacing\.idleAfterMs」必须是非负整数（毫秒）/);
   assert.equal(normalizeBehavior({ pacing: { probeAfterMs: 0 } }).pacing.probeAfterMs, 0);
 
   // 范围：{min,max}，两端都校验，且 min 不能大于 max。
@@ -154,9 +155,9 @@ test('合并：逐字段覆盖、数组整体替换、null 回落到上一层', 
   assert.throws(() => mergeBehavior(base, { wake: { at: 'yes' } }), /「wake\.at」必须是 true 或 false/);
 });
 
-test('控制台声明：七组标题 + 扁平字段，区间拆成 _min/_max', () => {
+test('控制台声明：五组标题 + 扁平字段，区间拆成 _min/_max', () => {
   const { groups, fields } = behaviorFieldSpecs();
-  assert.deepEqual(groups.map((item) => item.id), ['wake', 'pacing', 'suppress', 'delivery', 'sticker', 'send', 'deferred']);
+  assert.deepEqual(groups.map((item) => item.id), ['wake', 'pacing', 'delivery', 'sticker', 'deferred']);
   for (const group of groups) {
     assert.equal(typeof group.title, 'string');
     assert.equal(typeof group.hint, 'string');

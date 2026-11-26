@@ -33,6 +33,7 @@ export const SCHEDULING_SCHEMA = Object.freeze({
   'spin.cooldownMs': { type: 'ms', min: 0, max: 86400000 },
 
   'pacing.skipProbability': { type: 'probability' },
+  'pacing.cooldownMs': { type: 'ms', min: 0, max: 600000 },
 
   'steer.gapMs': { type: 'ms', min: 0, max: 600000 },
   'steer.graceMs': { type: 'ms', min: 0, max: 600000 },
@@ -59,7 +60,7 @@ export const SCHEDULING_PRESET_VALUES = Object.freeze({
     presence: { holdMs: { min: 0, max: 0 }, waitMs: 0, observeMs: 0 },
     budget: { wakesPerHour: { idle: 0, warm: 0, hot: 0 } },
     spin: { afterMs: 360000, probability: 0.25, cooldownMs: 1800000 },
-    pacing: { skipProbability: 0.15 },
+    pacing: { skipProbability: 0.15, cooldownMs: 0 },
     steer: { gapMs: 800, graceMs: 60000, maxPerTurn: 0 },
     interrupt: { mode: 'off' },
     delivery: { mode: 'forward', quoteProbability: 0, gapMs: { min: 1000, max: 3000 }, maxMessageChars: 500 },
@@ -71,7 +72,7 @@ export const SCHEDULING_PRESET_VALUES = Object.freeze({
     presence: { holdMs: { min: 120000, max: 300000 }, waitMs: 45000, observeMs: 300000 },
     budget: { wakesPerHour: { idle: 4, warm: 8, hot: 12 } },
     spin: { afterMs: 1800000, probability: 0.2, cooldownMs: 5400000 },
-    pacing: { skipProbability: 0 },
+    pacing: { skipProbability: 0, cooldownMs: 0 },
     steer: { gapMs: 800, graceMs: 60000, maxPerTurn: 3 },
     interrupt: { mode: 'steer' },
     delivery: { mode: 'tool', quoteProbability: 0.15, gapMs: { min: 800, max: 6000 }, maxMessageChars: 500 },
@@ -91,11 +92,12 @@ function clone(value) {
   return value;
 }
 
-/** 扁平路径 → 值（`presence.holdMs` 这种两级以上都拍平）。 */
+/** 扁平路径 → 值（schema 里登记的叶子不再下钻，`presence.holdMs` 这种区间仍是一整块）。 */
 function flatten(raw, prefix = '', out = {}) {
   for (const [key, value] of Object.entries(raw)) {
     const path = prefix ? `${prefix}.${key}` : key;
-    if (value && typeof value === 'object' && !Array.isArray(value)) flatten(value, path, out);
+    const isLeaf = Boolean(SCHEDULING_SCHEMA[path]);
+    if (!isLeaf && value && typeof value === 'object' && !Array.isArray(value)) flatten(value, path, out);
     else out[path] = value;
   }
   return out;
@@ -220,6 +222,7 @@ export function toEnginePolicy(config) {
     pacing: {
       direct: { capacity: 3, refillMs: 20000 },
       ambient: { capacity: 6, refillMs: 300000 },
+      cooldownMs: cfg.pacing.cooldownMs,
     },
     backlog: { enabled: true, wakeAfter: 3, quietMs: 60000 },
     heat: {

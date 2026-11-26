@@ -9718,8 +9718,8 @@ let mediaSweepTimer = null;
             sendJson({ ok: false, error: 'replyTo 必须是非零整数（消息 id 可能为负数）' }, 400);
             return;
           }
-          // 引用总开关：关掉就完全不带引用（@ 不受影响 —— 那是点名，不是引用）。
-          const allowQuote = behaviorOf(key).send.allowQuote !== false;
+          // 引用开关：概率为 0 就完全不带引用（@ 不受影响 —— 那是点名，不是引用）。
+          const allowQuote = Number(schedulingPolicyV2().delivery.quoteProbability) > 0;
           const droppedQuote = hasReplyTo && !allowQuote;
           if (droppedQuote) noteOutboundQuote(key, 'dropped');
           let mediaType = null;
@@ -9746,16 +9746,8 @@ let mediaSweepTimer = null;
               return;
             }
           }
-          const sendPolicy = behaviorOf(key).send;
-          if (!sendPolicy.burstEnabled && messages.length > 1) {
-            sendJson({ ok: false, error: '已禁用多条发送，请合并为一条消息' }, 403);
-            return;
-          }
-          const maxMsgs = Math.max(1, Number(sendPolicy.burstMaxMessages) || 8);
-          if (messages.length > maxMsgs) {
-            sendJson({ ok: false, error: `最多发送 ${maxMsgs} 条` }, 400);
-            return;
-          }
+          const delivery = schedulingPolicyV2().delivery;
+          const sendPolicy = { maxMessageChars: delivery.maxMessageChars, gapMs: delivery.gapMs };
           // 分条/合并先于限频：合并会改变真正发出的条数，额度必须按最终条数占。
           const planned = planOutboundMessages(messages, sendPolicy);
           for (const item of planned.items) {
@@ -11853,8 +11845,7 @@ let mediaSweepTimer = null;
             quotedInfo = resolved.info;
             actualReplyToMessageId = resolved.messageId;
           }
-          const sendPolicy = behaviorOf(key).send;
-          const maxChars = Math.max(0, Number(sendPolicy.maxMessageChars) || 0);
+          const maxChars = Math.max(0, Number(schedulingPolicyV2().delivery.maxMessageChars) || 0);
           if (maxChars > 0 && message.length > maxChars) { sendJson({ ok: false, error: `单条消息不能超过 ${maxChars} 字` }, 400); return; }          if (SENSITIVE_RE.test(message)) { sendJson({ ok: false, error: '消息含敏感信息，已阻止发送' }, 403); return; }
           // st/now 必须声明在 try **之外**：下面的 catch 要用它们回滚预占的发送额度。
           // 写在 try 里时 catch 拿到的是块作用域外的名字 ⇒ ReferenceError（send-burst
@@ -14586,6 +14577,7 @@ let mediaSweepTimer = null;
     const pace = paceVerdict({
       key,
       behavior,
+      policy: schedulingPolicyV2(),
       st: getSocialV2State(key),
       reason: opts.wakeReason ?? '',
       operator: opts.operator === true,

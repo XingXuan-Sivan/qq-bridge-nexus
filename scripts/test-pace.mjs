@@ -1,9 +1,11 @@
-// 节奏闸门：只回答「现在合不合适说」。
+// 节奏闸门测试：判定顺序、冷却、在场、选择性沉默、冷场开口、冷场试探、记账。
 //
-// 七条判定按顺序短路，随机源全部注入，所以这里不赌概率：
-// 每条 hold 都有自己的 code，放行一律是 speak。
-import test from 'node:test';
+// 约定：行为段（behavior）只剩「在场窗口 / 试探间隔 / 拟人等待」这类具体平台的语感，
+// 调度段（policy）负责「冷却 / 少说概率 / 冷场概率」，两者分属不同层，别混着传。
+
 import assert from 'node:assert/strict';
+import { test } from 'node:test';
+
 import {
   PACE_CODES,
   isDirectReason,
@@ -15,11 +17,15 @@ import {
   resetPace,
 } from '../src/session/pace.mjs';
 
-const NOW = 1_000_000;
+const NOW = 1_700_000_000_000;
 
 /** 只写关心的字段，其余留给模块的缺省。 */
-function behaviorOf({ pacing = {}, suppress = {} } = {}) {
-  return { pacing, suppress };
+function behaviorOf({ pacing = {} } = {}) {
+  return { pacing };
+}
+
+function policyOf({ cooldownMs = 0, skipProbability = 0, spin = {} } = {}) {
+  return { pacing: { cooldownMs }, skipProbability, spin };
 }
 
 function paceOf(pace) {
@@ -30,37 +36,35 @@ const speak = (verdict) => verdict.action === 'speak';
 const holdCode = (verdict) => (verdict.action === 'hold' ? verdict.code : 'speak');
 
 test('判定一：直接档与操作者通道永不被节奏拦', () => {
-  const behavior = behaviorOf({
-    pacing: { presenceWindowMs: { min: 1000, max: 2000 }, probeAfterMs: 60_000 },
-    suppress: { cooldownMs: 60_000, skipProbability: 1, idleSkipProbability: 1 },
-  });
+  const behavior = behaviorOf({ pacing: { presenceWindowMs: { min: 1000, max: 2000 }, probeAfterMs: 60_000 } });
+  const policy = policyOf({ cooldownMs: 60_000, skipProbability: 1 });
   const st = paceOf({ lastSpokeAt: NOW - 1, probedAt: NOW - 1 });
   for (const reason of ['private', 'atMention', 'quote', 'keyword', 'keyword:小鲸鱼']) {
     assert.equal(isDirectReason(reason), true, `${reason} 属于直接档`);
-    assert.equal(speak(paceVerdict({ behavior, st, reason, now: NOW, rng: () => 0 })), true, `${reason} 不该被拦`);
+    assert.equal(speak(paceVerdict({ behavior, policy, st, reason, now: NOW, rng: () => 0 })), true, `${reason} 不该被拦`);
   }
   // 非直接档就是闲话：backlog / idle / silenceEnded 等。
   for (const reason of ['backlog', 'idle', 'silenceEnded', 'poke']) {
     assert.equal(isDirectReason(reason), false, `${reason} 不是直接档`);
   }
   // operator 通道（管理员代发）同样免疫冷却与在场限制。
-  assert.equal(speak(paceVerdict({ behavior, st, reason: 'backlog', operator: true, now: NOW, rng: () => 0 })), true);
+  assert.equal(speak(paceVerdict({ behavior, policy, st, reason: 'backlog', operator: true, now: NOW, rng: () => 0 })), true);
   // 反证：同一份配置下普通闲话会被冷却拦。
-  assert.equal(holdCode(paceVerdict({ behavior, st, reason: 'backlog', now: NOW, rng: () => 0 })), PACE_CODES.cooldown);
+  assert.equal(holdCode(paceVerdict({ behavior, policy, st, reason: 'backlog', now: NOW, rng: () => 0 })), PACE_CODES.cooldown);
 });
 
 test('判定二：冷却未到期 → pace_cooldown，retryAt 指向冷却结束时刻', () => {
-  const behavior = behaviorOf({ suppress: { cooldownMs: 5000 } });
+  const policy = policyOf({ cooldownMs: 5000 });
   const st = paceOf({ lastSpokeAt: NOW - 1000 });
-  const verdict = paceVerdict({ behavior, st, reason: 'backlog', now: NOW, rng: () => 0 });
+  const verdict = paceVerdict({ policy, st, reason: 'backlog', now: NOW, rng: () => 0 });
   assert.equal(verdict.action, 'hold');
   assert.equal(verdict.code, PACE_CODES.cooldown);
   assert.equal(verdict.retryAt, NOW - 1000 + 5000);
   // 冷却到期就放行。
-  assert.equal(speak(paceVerdict({ behavior, st, reason: 'backlog', now: NOW + 4000, rng: () => 0 })), true);
+  assert.equal(speak(paceVerdict({ policy, st, reason: 'backlog', now: NOW + 4000, rng: () => 0 })), true);
   // cooldownMs 为 0 等于不限制；没说过话也不触发。
-  assert.equal(speak(paceVerdict({ behavior: behaviorOf({ suppress: { cooldownMs: 0 } }), st, reason: 'backlog', now: NOW })), true);
-  assert.equal(speak(paceVerdict({ behavior, st: paceOf({}), reason: 'backlog', now: NOW })), true);
+  assert.equal(speak(paceVerdict({ policy: policyOf({ cooldownMs: 0 }), st, reason: 'backlog', now: NOW })), true);
+  assert.equal(speak(paceVerdict({ policy, st: paceOf({}), reason: 'backlog', now: NOW })), true);
 });
 
 test('判定三：在场限制 → 不在场时群里的闲话不跟', () => {
@@ -76,36 +80,33 @@ test('判定三：在场限制 → 不在场时群里的闲话不跟', () => {
 });
 
 test('判定四：选择性沉默 → 越热闹越容易少说，刚说过话就不跳', () => {
-  const behavior = behaviorOf({ suppress: { skipProbability: 0.8 } });
-  const alone = paceVerdict({ behavior, st: paceOf({}), reason: 'backlog', now: NOW, rng: () => 0.5 });
+  const policy = policyOf({ skipProbability: 0.8 });
+  const alone = paceVerdict({ policy, st: paceOf({}), reason: 'backlog', now: NOW, rng: () => 0.5 });
   assert.equal(alone.action, 'hold');
   assert.equal(alone.code, PACE_CODES.skip);
   // 随机数高于阈值就放行。
-  assert.equal(speak(paceVerdict({ behavior, st: paceOf({}), reason: 'backlog', now: NOW, rng: () => 0.95 })), true);
+  assert.equal(speak(paceVerdict({ policy, st: paceOf({}), reason: 'backlog', now: NOW, rng: () => 0.95 })), true);
   // 越热闹，阈值越低（最多减 0.5）：5 条未读时 0.8-0.5=0.3。
   const busy = { pace: {}, unread: [1, 2, 3, 4, 5].map((seq) => ({ seq })) };
-  assert.equal(speak(paceVerdict({ behavior, st: busy, reason: 'backlog', now: NOW, rng: () => 0.4 })), true);
-  assert.equal(holdCode(paceVerdict({ behavior, st: busy, reason: 'backlog', now: NOW, rng: () => 0.2 })), PACE_CODES.skip);
+  assert.equal(speak(paceVerdict({ policy, st: busy, reason: 'backlog', now: NOW, rng: () => 0.4 })), true);
+  assert.equal(holdCode(paceVerdict({ policy, st: busy, reason: 'backlog', now: NOW, rng: () => 0.2 })), PACE_CODES.skip);
   // 刚说过话（60 秒内）不跳：避免连着两轮都装没看见。
   const justSpoke = paceOf({ lastSpokeAt: NOW - 1000 });
-  assert.equal(speak(paceVerdict({ behavior, st: justSpoke, reason: 'backlog', now: NOW, rng: () => 0 })), true);
+  assert.equal(speak(paceVerdict({ policy, st: justSpoke, reason: 'backlog', now: NOW, rng: () => 0 })), true);
   // skipProbability 为 0 等于从不因「热闹」沉默。
-  assert.equal(speak(paceVerdict({ behavior: behaviorOf({ suppress: { skipProbability: 0 } }), st: paceOf({}), reason: 'backlog', now: NOW, rng: () => 0 })), true);
+  assert.equal(speak(paceVerdict({ policy: policyOf({ skipProbability: 0 }), st: paceOf({}), reason: 'backlog', now: NOW, rng: () => 0 })), true);
 });
 
-test('判定五：冷场主动开口 → pace_idle 并排下一次复查', () => {
-  const behavior = behaviorOf({
-    pacing: { idleEveryMs: { min: 1000, max: 2000 } },
-    suppress: { idleSkipProbability: 1 },
-  });
-  const verdict = paceVerdict({ behavior, st: paceOf({}), reason: 'idle', now: NOW, rng: () => 0 });
+test('判定五：冷场主动开口 → 按 spin.probability 冒泡，没冒就隔 spin.cooldownMs 再来', () => {
+  const policy = policyOf({ spin: { probability: 0, cooldownMs: 1000 } });
+  const verdict = paceVerdict({ policy, st: paceOf({}), reason: 'idle', now: NOW, rng: () => 0 });
   assert.equal(verdict.action, 'hold');
   assert.equal(verdict.code, PACE_CODES.idle);
-  assert.equal(verdict.retryAt, NOW + 1000, '复查时刻 = now + 区间下限（rng=0）');
-  // idleSkipProbability 为 0 → 主动开口。
-  assert.equal(speak(paceVerdict({ behavior: behaviorOf({ suppress: { idleSkipProbability: 0 } }), st: paceOf({}), reason: 'idle', now: NOW, rng: () => 0 })), true);
+  assert.equal(verdict.retryAt, NOW + 1000, '复查时刻 = now + spin.cooldownMs');
+  // 概率为 1 → 每次都开口。
+  assert.equal(speak(paceVerdict({ policy: policyOf({ spin: { probability: 1, cooldownMs: 1000 } }), st: paceOf({}), reason: 'idle', now: NOW, rng: () => 0.99 })), true);
   // 只对 idle 生效：闲话不受影响。
-  assert.equal(speak(paceVerdict({ behavior, st: paceOf({}), reason: 'backlog', now: NOW, rng: () => 0 })), true);
+  assert.equal(speak(paceVerdict({ policy, st: paceOf({}), reason: 'backlog', now: NOW, rng: () => 0 })), true);
 });
 
 test('判定六：冷场试探过就不再追 → pace_probe', () => {
@@ -134,9 +135,9 @@ test('记账：noteSpoken 更新 lastSpokeAt，直接档开在场窗口，probe 
   assert.equal(st.pace.probedAt, 0, '普通发言不是试探');
 
   // 记住之后，冷却判定立刻生效（这是 noteSpoken 与判定二的对接点）。
-  const behavior = behaviorOf({ suppress: { cooldownMs: 5000 } });
-  assert.equal(holdCode(paceVerdict({ behavior, st, reason: 'backlog', now: NOW + 1000 })), PACE_CODES.cooldown);
-  assert.equal(speak(paceVerdict({ behavior, st, reason: 'backlog', now: NOW + 6000 })), true);
+  const policy = policyOf({ cooldownMs: 5000 });
+  assert.equal(holdCode(paceVerdict({ policy, st, reason: 'backlog', now: NOW + 1000 })), PACE_CODES.cooldown);
+  assert.equal(speak(paceVerdict({ policy, st, reason: 'backlog', now: NOW + 6000 })), true);
 
   // 直接档且在场窗口有上限 → presenceUntilAt 落在 [now, now+max]。
   const direct = {};

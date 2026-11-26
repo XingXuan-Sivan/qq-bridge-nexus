@@ -103,22 +103,18 @@ export function planOutboundMessages(messages, sendPolicy = {}, { random = Math.
     merged.push({ text: piece });
   }
 
-  const gapBaseMs = Math.max(0, Number(policy.gapBaseMs) || 0);
-  const gapPerCharMs = Math.max(0, Number(policy.gapPerCharMs) || 0);
-  // 抖动只加不减：定长节奏听起来像机器，但要可复现就必须由调用方注入 random。
-  const jitterMs = Number.isFinite(Number(policy.gapJitterMs))
-    ? Math.max(0, Number(policy.gapJitterMs))
-    : Math.round(gapBaseMs / 2);
-  const minGapMs = Math.max(0, Number(policy.burstIntervalMs?.min) || 0);
-  const maxGapMs = Math.max(minGapMs, Number(policy.maxGapMs) || 10000);
+  const gapRange = policy.gapMs ?? {};
+  const minGapMs = Math.max(0, Math.round(Number(gapRange.min) || 0));
+  const maxGapMs = Math.max(minGapMs, Math.round(Number(gapRange.max) || 0));
 
   const items = merged.map((item, index) => {
     const chars = [...item.text].length;
     let delayMs = 0;
     if (index > 0) {
-      const prevChars = [...merged[index - 1].text].length;
-      const raw = gapBaseMs + prevChars * gapPerCharMs + (jitterMs > 0 ? random() * jitterMs : 0);
-      delayMs = clamp(Math.round(raw), minGapMs, maxGapMs);
+      // 间隔只由「上一条多长」和一次随机决定：长句后面多等一会儿，短句接得快。
+      // 0.6/0.4 的比重是手感：字数解释大部分间隔，剩下的留给随机，否则节奏像节拍器。
+      const weight = Math.min(1, chars / 60) * 0.6 + random() * 0.4;
+      delayMs = Math.round(minGapMs + (maxGapMs - minGapMs) * weight);
     }
     return { text: item.text, chars, delayMs };
   });

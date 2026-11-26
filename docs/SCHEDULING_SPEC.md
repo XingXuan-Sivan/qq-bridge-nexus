@@ -226,7 +226,7 @@ settle.apply(turn, {terminal, until, onEvent}, state) -> next
 | 收尾 | `src/turn/index.mjs` `finish` + `settleByEvent` | 不动契约，只加 `statePath` |
 | 定时器 | `pendingWakeTimer`/`sleepTimer`/`followupTimer`/`backlogTimer`/`ambientRetryTimer` | 合并为 `state.timer` 一个 |
 
-## 5. 配置面（23 项）
+## 5. 配置面（24 项）
 
 ### 5.1 形状
 
@@ -241,7 +241,7 @@ scheduling:
     quietMs: 4000          # 群里安静多久再开口
     maxWaitMs: 8000        # 最长攒多久（距第一条）
   presence:
-    holdMs: [120000, 300000]  # 发言后保持在场（min/max 随机取一次）
+    holdMs: {min: 120000, max: 300000}  # 发言后保持在场（区间内随机取一次）
     waitMs: 45000             # 期间每注入一条，观察窗延长多久
     observeMs: 300000         # 发言后必须留在回合内的下限（v2 preSleepWait 的不阻塞版）
   budget:
@@ -252,6 +252,7 @@ scheduling:
     cooldownMs: 5400000    # 两次主动冒泡的最小间隔
   pacing:
     skipProbability: 0     # 已合批但决定不说（选择性沉默）
+    cooldownMs: 0          # 说完话后的冷却，期间群里的闲话不跟；0 = 不设
   steer:
     gapMs: 800             # 两次引导的最小间隔
     graceMs: 60000         # 引导后仍无回应才考虑升级（默认不升级）
@@ -261,7 +262,7 @@ scheduling:
   delivery:
     mode: tool             # tool（模型调发送工具）| forward（文本直发，一代语义）
     quoteProbability: 0.15
-    gapMs: [800, 6000]
+    gapMs: {min: 800, max: 6000}
     maxMessageChars: 500
   turn:
     maxMs: 600000          # 单回合上限（v2 是 wait 300s×最多两次）
@@ -282,6 +283,7 @@ scheduling:
 | `budget.wakesPerHour` | 0/0/0（不限） | 4 / 8 / 12 |
 | `spin.afterMs` / `probability` / `cooldownMs` | 360000 / 0.25 / 1800000（冷场 6min 试探；v1 另有 30min 主动开话题，合并进 spin） | 1800000 / 0.2 / 5400000 |
 | `pacing.skipProbability` | 0.15（60s 内刚说过话则 0，`skipProbability`） | 0 |
+| `pacing.cooldownMs` | 0（一代没有冷却，靠 10–30s 检查间隔） | 0 |
 | `steer.gapMs` / `steer.maxPerTurn` / `interrupt.mode` | — / — / off | 800 / 3 / steer |
 | `delivery.mode` | forward（文本直发，空格分条，`burstEnabled`） | tool（`qq_send_message`/`qq_reply`） |
 | `delivery.quoteProbability` | 0（一代没有引用工具） | 0.15 |
@@ -295,7 +297,7 @@ scheduling:
 
 ### 5.3 覆盖顺序
 
-`内核 DEFAULT_SCHEDULING` → `preset` → 平台档案 `scheduling.*` → 会话级 `behavior.*`（仅 pacing/suppress 等手感项）。
+`内核 DEFAULT_SCHEDULING` → `preset` → 平台档案 `scheduling.*` → 会话级 `behavior.pacing.*`（只在场窗口、试探间隔、拟人等待这三件平台语感）。
 
 未知键**必须报错**（沿用 `behavior.mjs` 的严格校验），不再静默回落。现状是拼错会静默走默认值，这是「调了没反应」的主要来源；改完后任何不在 schema 里的键都当场报错。
 
@@ -312,13 +314,16 @@ B1 之后，运行时**只认识当前 schema**，没有「旧键」这个概念
 | `socialV2.wake.directQuietMs/directMaxWaitMs` | `batch.quietMs/maxWaitMs`（direct 档单独可覆盖） | 保留 direct 两档，但默认同值 |
 | `socialV2.wake.directBudgetCapacity/directRefillMs/ambientBudgetCapacity/ambientRefillMs` | `budget.*` | 两套桶合并成一套「按触发类型取容量」 |
 | `socialV2.wake.heat.*` | `budget.wakesPerHour` | 热度只按每小时唤醒数换算；窗口 3 分钟、5 条即热、热档注入是内核常量，不再单配 |
-| `socialV2.wake.backlogEnabled` | 删除 | 恒开；要关就设 `presence.holdMs: [0,0]` |
+| `socialV2.wake.backlogEnabled` | 删除 | 恒开；要关就设 `presence.holdMs: {min: 0, max: 0}` |
 | `socialV2.autoFollowupMs` | `presence.observeMs` | 从「新开回合」改为「窗口内注入」 |
 | `pacing.presenceWindowMs` | `presence.holdMs` | 语义扩大，不再限 backlog |
 | `pacing.probeAfterMs` / `idleAfterMs` / `idleEveryMs` | `spin.{afterMs,probability,cooldownMs}` | 三个键在说同一件事 |
-| `send.gapBaseMs/gapPerCharMs/gapJitterMs/burstIntervalMs/longGapProbability/longGapMinMs/longGapMaxMs` | `delivery.gapMs` | 7 → 1 |
-| `send.allowQuote` | `quote.probability` | 布尔 → 概率 |
+| `send.gapBaseMs/gapPerCharMs/gapJitterMs/burstIntervalMs/longGapProbability/longGapMinMs/longGapMaxMs/maxGapMs` | `delivery.gapMs` | 8 → 1 |
+| `send.burstEnabled/burstMaxMessages` | 删除 | 「一次最多几条」由账号级 `limits.send` 兜底，平台不重复设限 |
+| `send.maxMessageChars` | `delivery.maxMessageChars` | 同名语义 |
+| `send.allowQuote` | `delivery.quoteProbability` | 布尔 → 概率（>0 即允许，默认 0.15 而不是每次都引） |
 | `suppress.skipProbability` / `idleSkipProbability` | `pacing.skipProbability` | 两个键合并 |
+| `suppress.cooldownMs` | `pacing.cooldownMs` | 冷却从行为段搬到调度段 |
 
 **B1 关闭时的门禁**：`rg "socialV2|autoFollowupMs|presenceWindowMs|probeAfterMs|idleAfterMs|idleEveryMs|allowQuote|idleSkipProbability|gapBaseMs" src profiles scripts config.json` 为 0；反向测试用拼写错误构造（如 `scheduling.batch.quiteMs`），**不引用**已退役键名，否则测试本身就变成了旧口径的墓碑。
 
@@ -329,10 +334,13 @@ B1 只换配置面，运行时行为保持等值。哪些键已经会被读、�
 | 键 | B1 行为 |
 | --- | --- |
 | `trigger.*`、`batch.*`、`budget.wakesPerHour` | 立即生效（触发判定、合批窗口、热档预算换算） |
-| `presence.*`、`spin.*`、`steer.*`、`interrupt.*`、`delivery.mode`、`turn.maxMs` | 只进 schema 与 `/api/scheduling/state`，引擎暂不读；B3/B4 接上机制后生效 |
-| `delivery.quoteProbability` / `gapMs` / `maxMessageChars`、`pacing.skipProbability` | 仍由行为段（`send.*` / `suppress.*`）决定，B5 切过来 |
+| `spin.*`、`pacing.skipProbability` / `cooldownMs`、`delivery.*` | 立即生效（冷场开口、选择性沉默与冷却、引用与分条间隔） |
+| `presence.*`、`steer.*`、`interrupt.*`、`delivery.mode`、`turn.maxMs` | 只进 schema 与 `/api/scheduling/state`，引擎暂不读；B3/B4 接上机制后生效 |
 
-一处刻意的行为变化：`batching.direct` 固定 `{quietMs: 0, maxWaitMs: 0}` —— 被人直接找上门不再攒批。原来的 1.2s/3s 只会让「在吗」变成「人呢」。
+三处刻意的行为变化：
+1. `batching.direct` 固定 `{quietMs: 0, maxWaitMs: 0}`——被人直接找上门不再攒批。原来的 1.2s/3s 只会让「在吗」变成「人呢」。
+2. 引用开关从布尔变成概率：`delivery.quoteProbability > 0` 才算开，默认 0.15 而不是每次都引（30 小时内 19 条发言引用了 19 次，正是这条要治的病）。
+3. `burstMaxMessages` 的「一次最多 8 条」硬上限取消：账号级 `limits.send` 仍然兜底，平台不再重复设限。
 
 ## 6. 平台能力契约（新平台开箱即用）
 
@@ -359,7 +367,7 @@ conversationTypes: { group: group, private: direct }
 # 没有 capabilities.send → 默认 social-v1（delivery.mode: forward，文本即消息）
 ```
 
-规则：平台档案**不允许**定义新的调度语义（不得出现 `scheduling.*` 之外的调度键）；要改手感只能覆盖 §5 列出的 23 项或换 preset。这样「新增平台」= 写 4 行 + 可能要一个 adapter，不需要重新理解调度。
+规则：平台档案**不允许**定义新的调度语义（不得出现 `scheduling.*` 之外的调度键）；要改手感只能覆盖 §5 列出的 24 项或换 preset。这样「新增平台」= 写 4 行 + 可能要一个 adapter，不需要重新理解调度。
 
 ### 6.1 默认预设怎么定（已确认：R1 能力派生）
 

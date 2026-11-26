@@ -128,6 +128,39 @@ test('引擎策略只翻译当前会被读的字段，未接上的机制原样�
   assert.equal(policy.turn.maxMs, 600000);
 });
 
+test('冷却与冷场参数进引擎策略：cooldownMs 可覆盖，skip/spin 各自落位', () => {
+  const v2 = resolveSchedulingConfig({}).config;
+  assert.equal(v2.pacing.cooldownMs, 0);
+  assert.equal(toEnginePolicy(v2).pacing.cooldownMs, 0);
+
+  const policy = toEnginePolicy(resolveSchedulingConfig({
+    pacing: { cooldownMs: 8000, skipProbability: 0.3 },
+    spin: { probability: 0.5, cooldownMs: 600000 },
+  }).config);
+  assert.equal(policy.pacing.cooldownMs, 8000);
+  assert.equal(policy.skipProbability, 0.3);
+  assert.equal(policy.spin.probability, 0.5);
+  assert.equal(policy.spin.cooldownMs, 600000);
+});
+
+test('区间键按整体覆盖，不会被拆成未知子键', () => {
+  const { config, problems } = resolveSchedulingConfig({
+    presence: { holdMs: { min: 1000, max: 2000 } },
+    delivery: { gapMs: { min: 500, max: 900 } },
+  });
+  assert.deepEqual(config.presence.holdMs, { min: 1000, max: 2000 });
+  assert.deepEqual(config.delivery.gapMs, { min: 500, max: 900 });
+  assert.equal(problems.length, 0);
+
+  // 平台档案里同样按整体覆盖：读回来就是这一份，而不是 holdMs.min 这种子键。
+  const { root } = sandbox({
+    platform: 'version: 1\nid: qq\nlabel: QQ\nscheduling:\n  preset: social-v2\n  presence:\n    holdMs:\n      min: 1000\n      max: 2000\n',
+    tools: TOOLS_SEND,
+  });
+  const got = readPlatformScheduling({ root, id: 'qq' });
+  assert.deepEqual(got.config.presence.holdMs, { min: 1000, max: 2000 });
+});
+
 if (failures > 0) {
   console.error(`\n调度配置回归失败 ${failures} 项`);
   process.exitCode = 1;

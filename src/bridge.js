@@ -15711,7 +15711,7 @@ let mediaSweepTimer = null;
       }),
       'wake.unread_count': String(unread.length),
       'wake.exchanges': String(exchanges),
-      'wake.many_exchanges': exchanges > 1 ? '1' : '',
+      'wake.exchange_note': exchanges > 1 ? `（第 ${exchanges} 次交接）` : '',
     });
     return {
       text,
@@ -16021,6 +16021,7 @@ let mediaSweepTimer = null;
     return {
       'act.say': nameOf('say'),
       'act.finish': callShape('turn_finish'),
+      'act.finish_name': nameOf('turn_finish'),
       'act.snapshot': nameOf('inbox_snapshot'),
       'act.wait': opName('inbox_snapshot', 'wait'),
       'presence.observeMs': String(Math.max(0, Math.round(Number(schedulingPolicyV2().presence?.observeMs) || 0))),

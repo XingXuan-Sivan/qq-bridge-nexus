@@ -1,17 +1,14 @@
-（接着上面那一段继续说：不用重新自我介绍，也不用把规则、角色、机制再交代一遍。）
+（接着上面那段说。）
 <!-- if:wake.last_line -->
 你上一句：「{{ wake.last_line }}」
 <!-- /if -->
 <!-- if:wake.has_messages -->
-这段工夫群里又来了 {{ wake.unread_count }} 条：
+期间又来了 {{ wake.unread_count }} 条消息{{ wake.exchange_note }}：
 {{ wake.messages }}
 <!-- /if -->
 <!-- if:wake.no_messages -->
-这段工夫没有新消息。
-<!-- /if -->
-<!-- if:wake.many_exchanges -->
-（这是这一段里的第 {{ wake.exchanges }} 次交接。）
+期间没有新消息。
 <!-- /if -->
 <!-- if:act.finish -->
-想接就接着说；不想接就 {{ act.finish }}(terminal="silent") 收尾。
+想接就接着说；不想接就 {{ act.finish_name }}(terminal="silent") 收尾。
 <!-- /if -->

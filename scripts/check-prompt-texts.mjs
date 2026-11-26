@@ -68,6 +68,7 @@ if (texts.missing.length) note(`${REL} 有模板没加载上：${texts.missing.j
 // 变量取值：取真实形状（动作名带必填参数提示），长度上限按它算。
 const SAMPLE_VARS = {
   'act.finish': 'turn_finish（terminal=…）',
+  'act.finish_name': 'turn_finish',
   'act.say': 'say',
   'act.snapshot': 'inbox_snapshot',
   'act.wait': 'inbox_snapshot（op=wait）',
@@ -85,7 +86,7 @@ const SAMPLE_VARS = {
   'wake.messages': '{"messages":[],"unreadCount":2,"readThroughSeq":120}',
   'wake.unread_count': '2',
   'wake.exchanges': '3',
-  'wake.many_exchanges': '1',
+  'wake.exchange_note': '（第 3 次交接）',
 };
 
 // 白名单与实际取值必须一一对应：多出来的变量说明模板没用到却还留着，少了的会在渲染时抛。

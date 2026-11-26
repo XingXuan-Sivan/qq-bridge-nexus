@@ -188,6 +188,16 @@ const FIELD_GATES = Object.freeze({
 });
 
 /**
+ * 枚举值的中文说法：只给控制台的下拉用，校验仍然认 `SCHEDULING_FIELDS[path].values`。
+ * 没登记的值原样显示——加新档时忘了写标签也只是难看，不会写坏档案。
+ */
+const SCHEDULING_VALUE_LABELS = Object.freeze({
+  'trigger.mode': Object.freeze({ everyMessage: '每条都看', 'mention+batch': '被点到或攒批', batchOnly: '只攒批' }),
+  'interrupt.mode': Object.freeze({ steer: '顺着说', preempt: '打断重来', off: '不插话' }),
+  'delivery.mode': Object.freeze({ tool: '调工具发送', forward: '平台自动转发' }),
+});
+
+/**
  * 两档预设。数值取自 bridge 两代的真实默认值（一代 `social.*`、二代 `socialV2.*`），
  * 不是「调出来的好看值」：换平台时先照抄，跑过真实群再按需覆盖。
  */
@@ -542,7 +552,10 @@ function specItemsOf(path, rule, { flat, base }) {
     return [{ type: 'switch', name: path, label, hint: meta.hint ?? '', value: flat[path] === true, presetValue: base[path] === true, changed }];
   }
   if (rule.type === 'enum') {
-    return [{ type: 'select', name: path, label, hint: meta.hint ?? '', values: rule.values, value: flat[path], presetValue: base[path], changed }];
+    // 控制台的 select 要 `options: [{ value, label }]`；只给 `values` 会渲染成一个空下拉。
+    const labels = SCHEDULING_VALUE_LABELS[path] ?? {};
+    const options = (rule.values ?? []).map((value) => ({ value, label: labels[value] ?? value }));
+    return [{ type: 'select', name: path, label, hint: meta.hint ?? '', values: rule.values, options, value: flat[path], presetValue: base[path], changed }];
   }
   if (rule.type === 'stringArray' || rule.type === 'idArray') {
     return [{ type: 'textarea', name: path, label, hint: meta.hint ?? '', value: Array.isArray(flat[path]) ? flat[path] : [], presetValue: base[path] ?? [], changed }];

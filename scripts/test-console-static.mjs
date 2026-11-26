@@ -179,6 +179,10 @@ ok(registryCallers.length === 0, '页面源码里没有第二处平台注册表�
     '调度字段规格由后端下发（spec），页面不另存一份字段定义');
   ok(/effectivePreset/.test(schedulingPanelJs) && /preset/.test(schedulingPanelJs),
     '调度页显示当前生效档位，并允许按预设整表填值');
+  // 后端给调度页的 spec 是数组（section 与字段平铺）；只认 `{ fields }` 会渲染出一张空表单。
+  ok(/function specItemsOf\(spec\)/.test(schedulingPanelJs) && /Array\.isArray\(spec\)/.test(schedulingPanelJs)
+    && /specItemsOf\(state\.spec\)/.test(schedulingPanelJs),
+    '调度面板接受数组型 spec（后端给的是平铺数组，不是 { fields }）');
   ok(/mountSchedulingPanel\(host, \{ platformId: item\.id \}\)/.test(detailJs), '调度面板挂在平台的「调度机制」页');
   // 概览第二段是「运行事实」：会话按用户平台组织，Agent 侧没有这个事实，所以两侧卡片不同。
   // 也不能出现常量卡（「按平台配置」只是把标签页名字复述一遍）。
@@ -202,6 +206,17 @@ ok(registryCallers.length === 0, '页面源码里没有第二处平台注册表�
     '行为页把触发面并进同一张表单（规格来自 trigger.spec，值来自 trigger.values）');
   ok(/scheduling/.test(behaviorPanelJs) && !/pacing\.|presence\.runMs/.test(behaviorPanelJs),
     '触发面与话术分两包提交，节拍类字段不出现在这一页');
+  // trigger.spec 也是数组：只认 `{ fields }` 会让「触发面」那张卡一个字段都没有。
+  ok(/specItemsOf\(state\.trigger\?\.spec\)/.test(behaviorPanelJs),
+    '行为页的触发面接受数组型 spec（与调度接口同一种形状）');
+  // 行为页顺序：行为（含语感提示词）在前，平台机制说明在后。
+  const behaviorPageStart = detailJs.indexOf('function behaviorPageHtml()');
+  const behaviorPageEnd = detailJs.indexOf('function promptSectionsNote(', behaviorPageStart);
+  const behaviorPage = detailJs.slice(behaviorPageStart, behaviorPageEnd);
+  ok(behaviorPageStart > 0
+    && behaviorPage.indexOf('platformBehaviorsHost') >= 0
+    && behaviorPage.indexOf('platformBehaviorsHost') < behaviorPage.indexOf('platformPromptCard'),
+    '行为表现页把平台机制说明排在语感提示词（行为面板）之后');
 
 }
 console.log('## P5：能力位只列声明，权限条目由执行体解释');

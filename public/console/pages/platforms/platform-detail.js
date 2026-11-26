@@ -414,14 +414,15 @@ function mountConfig(item) {
 
 // ── 行为表现（用户平台） ──────────────────────────────────────────────
 /**
- * 行为表现：两段自带标题的内容（平台机制说明 / 平台行为），与能力页同一种「大卡里分节」的版式。
+ * 行为表现：先行为（触发面 → 两组表达字段 → 语感提示词），最后才是平台机制说明。
  * 行为面板自己出两块分区，这里只给它一个分节容器，不再套一层卡。
+ * 顺序有讲究：机制说明是「这个平台长什么样」的背景资料，读完语感提示词再看不迟。
  * 时间与节拍不在这里：它们归「调度机制」页（scheduling 段）。
  */
 function behaviorPageHtml() {
-  return `<div class="prompt-card" id="platformPromptCard"></div>
-    <p class="meta" id="platformPromptSections" role="status"></p>
-    <div class="detail-sections" id="platformBehaviorsHost"></div>`;
+  return `<div class="detail-sections" id="platformBehaviorsHost"></div>
+    <div class="prompt-card" id="platformPromptCard"></div>
+    <p class="meta" id="platformPromptSections" role="status"></p>`;
 }
 
 /**

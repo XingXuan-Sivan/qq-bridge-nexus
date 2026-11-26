@@ -7,13 +7,22 @@
 import { api } from '../../js/api.js';
 import { esc, showConsoleToast } from '../../js/ui.js';
 import { detailSectionHtml } from '../../components/detail-panel/detail-panel.js';
-import { createForm, formActions, formCallout, renderFields } from '../../components/form/form.js';
+import { createForm, formActions, formCallout, renderFields, setSwitch } from '../../components/form/form.js';
 
 function splitList(raw) {
   return String(raw ?? '')
     .split('\n')
     .map((line) => line.trim())
     .filter(Boolean);
+}
+
+/**
+ * 后端下发的字段规格：调度接口给的是**数组**（section 与字段平铺），行为接口给的是 `{ fields }`。
+ * 两种都吃——只认一种的后果是整页一个字段都不出来。
+ */
+function specItemsOf(spec) {
+  if (Array.isArray(spec)) return spec;
+  return Array.isArray(spec?.fields) ? spec.fields : [];
 }
 
 /** 展示用：区间写「min ~ max」，布尔写「是 / 否」，数组用顿号连。 */
@@ -79,7 +88,7 @@ export function mountSchedulingPanel(host, { platformId: id } = {}) {
     effectivePreset: 'social-v2',
     presets: [],
     values: {},
-    spec: { fields: [] },
+    spec: [],
     capabilities: {},
     problems: [],
   };
@@ -90,7 +99,7 @@ export function mountSchedulingPanel(host, { platformId: id } = {}) {
   let notice = '';
   let dirty = false;
 
-  const fields = () => (Array.isArray(state.spec?.fields) ? state.spec.fields : []).filter((field) => field?.type !== 'section');
+  const fields = () => specItemsOf(state.spec).filter((field) => field?.type !== 'section');
   const presetLabel = (value) => (state.presets ?? []).find((item) => item.value === value)?.label ?? value;
 
   function effectiveText() {
@@ -118,7 +127,7 @@ export function mountSchedulingPanel(host, { platformId: id } = {}) {
   /** 规格里的 section 变成卡片式分组（卡片的 surface 变体），其余交给 renderFields。 */
   function fieldItems() {
     const out = [];
-    for (const field of state.spec?.fields ?? []) {
+    for (const field of specItemsOf(state.spec)) {
       if (field.type === 'section') {
         out.push({ type: 'section', card: true, label: field.label, hint: field.hint });
         continue;
@@ -187,7 +196,7 @@ export function mountSchedulingPanel(host, { platformId: id } = {}) {
       effectivePreset: String(r.effectivePreset ?? r.preset ?? state.effectivePreset),
       presets: Array.isArray(r.presets) ? r.presets : state.presets,
       values: r.values && typeof r.values === 'object' ? r.values : state.values,
-      spec: r.spec ?? state.spec,
+      spec: r.spec ?? [],
       capabilities: r.capabilities ?? state.capabilities,
       problems: Array.isArray(r.problems) ? r.problems : [],
     };
@@ -244,12 +253,13 @@ export function mountSchedulingPanel(host, { platformId: id } = {}) {
       if (!el) continue;
       const presetValue = field.presetValue;
       if (field.type === 'switch') {
-        el.checked = presetValue === true;
-        el.dispatchEvent(new Event('change', { bubbles: true }));
+        // 开关是 <button role="switch">：直接改 .checked 没有用，要走组件自己的 setSwitch。
+        setSwitch(el, presetValue === true);
         continue;
       }
       el.value = Array.isArray(presetValue) ? presetValue.join('\n') : String(presetValue ?? '');
       el.dispatchEvent(new Event('input', { bubbles: true }));
+      if (field.type === 'select') el.dispatchEvent(new Event('change', { bubbles: true }));
     }
     setNotice(formCallout({ tone: 'info', title: '已填回当前档位的值', body: '记得保存，改动只在这一页有效。' }));
   }

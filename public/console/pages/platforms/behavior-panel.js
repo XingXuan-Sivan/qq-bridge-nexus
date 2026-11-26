@@ -89,9 +89,18 @@ export function mountBehaviorPanel(host, { platformId: id } = {}) {
   let actionsEl = null;
   let notice = '';
 
-  const fields = () => (Array.isArray(state.spec?.fields) ? state.spec.fields : []).filter((field) => field?.type !== 'section');
+  /**
+   * 后端下发的字段规格：行为字段给 `{ fields }`，触发面给**数组**（section 与字段平铺）。
+   * 两种都吃——只认一种的后果是整张卡一个字段都不出来。
+   */
+  function specItemsOf(spec) {
+    if (Array.isArray(spec)) return spec;
+    return Array.isArray(spec?.fields) ? spec.fields : [];
+  }
+
+  const fields = () => specItemsOf(state.spec).filter((field) => field?.type !== 'section');
   // 触发面存在 scheduling 段，但和话术一起挂在同一张表单上：保存时按字段名拆成两包。
-  const triggerFields = () => (Array.isArray(state.trigger?.spec?.fields) ? state.trigger.spec.fields : []).filter((field) => field?.type !== 'section');
+  const triggerFields = () => specItemsOf(state.trigger?.spec).filter((field) => field?.type !== 'section');
 
   function noticeHtml() {
     const problems = state.problems ?? [];
@@ -113,14 +122,14 @@ export function mountBehaviorPanel(host, { platformId: id } = {}) {
   function fieldItems() {
     const out = [];
     // 触发面先出：它决定「听什么」，排在话术之前读起来才顺。
-    for (const field of state.trigger?.spec?.fields ?? []) {
+    for (const field of specItemsOf(state.trigger?.spec)) {
       if (field.type === 'section') {
         out.push({ type: 'section', card: true, label: field.label, hint: field.hint });
         continue;
       }
       out.push({ ...field, ...controlValue(field, state.trigger.values) });
     }
-    for (const field of state.spec?.fields ?? []) {
+    for (const field of specItemsOf(state.spec)) {
       if (field.type === 'section') {
         out.push({ type: 'section', card: true, label: field.label, hint: field.hint });
         continue;

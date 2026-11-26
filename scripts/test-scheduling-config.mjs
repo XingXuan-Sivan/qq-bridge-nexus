@@ -236,6 +236,18 @@ test('调度页字段声明：九组卡片（触发面搬去行为页）、字�
   assert.equal(byName.get('batch.maxWaitMs').changed, false);
   // 枚举 / 开关 / 数组各有各的控件。
   assert.equal(byName.get('delivery.mode').type, 'select');
+  // 下拉必须带 options（value + 中文 label）：只给 values 会渲染成一个空下拉。
+  assert.deepEqual(byName.get('delivery.mode').options, [
+    { value: 'tool', label: '调工具发送' },
+    { value: 'forward', label: '平台自动转发' },
+  ]);
+  for (const field of spec.filter((item) => item.type === 'select')) {
+    assert.ok(Array.isArray(field.options) && field.options.length > 0, `${field.name} 的 options 不能为空`);
+    for (const option of field.options) {
+      assert.equal(typeof option.value, 'string');
+      assert.ok(option.label && option.label !== option.value, `${field.name} 的选项要有中文说法`);
+    }
+  }
   assert.equal(byName.get('wake.infinite').type, 'switch');
   assert.equal(byName.get('spin.afterMs').type, 'number');
   assert.equal(byName.get('budget.sendPerMinute').label, '每分钟最多发几条');

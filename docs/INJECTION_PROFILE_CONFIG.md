@@ -104,6 +104,7 @@
 
 - 上限一列写「—」的是不限，但仍受 `limits.promptBlocks.perBlockDefault` 兜底与总量告警约束。
 - 部分块正文内部的预算由块自己决定（如技能清单按 `skills.maxChars`、黑话表按条数），不占注册表的 `maxChars`。
+- `core-stickers` 的内部分层（见 `docs/STICKER_MODEL.md`）：平台有 `sticker` 能力且开着表情时，「怎么发」那一句常给（不依赖张数）；清单只在 `injectCount > 0` 时附 N 张；本分钟还能收藏时再追加一句机会信号。三件事任一为空，块可能是 `empty`，这是正常的 `omit`。
 
 ### 2.4 三条渲染路径
 

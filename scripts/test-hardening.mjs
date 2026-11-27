@@ -14,7 +14,7 @@ import {
   normalizeStickerEntry,
   buildStickerContext,
   buildStickerStrategyHint
-} from '../src/sticker-lib.js';
+} from '../src/user-side/adapters/qq/sticker/library.mjs';
 import {
   normalizeSlangEntry,
   capSlangEntries,

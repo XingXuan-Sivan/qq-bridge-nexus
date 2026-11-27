@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { findSticker, mergeStickerLibrary } from '../src/sticker-lib.js';
+import { findSticker, mergeStickerLibrary } from '../src/user-side/adapters/qq/sticker/library.mjs';
 import { splitForQQ } from '../src/md-to-plain.js';
 import { formatForwardResponse } from '../src/forward.js';
 

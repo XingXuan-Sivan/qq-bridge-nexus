@@ -10,7 +10,7 @@
 // 输出只认 JSON 里的几个字段，逐字段单行化、限长；偏凶或带粗口的表情会打上标签并在用法里写「慎用」，
 // 方便要求「可爱」的会话避开它们。
 
-import { describeTaskIntro } from './runtime/prompt-texts/notices/social.mjs';
+import { describeTaskIntro } from '../../../../runtime/prompt-texts/notices/social.mjs';
 
 /** 每批几张图（一次请求里图太多，模型容易张冠李戴）。 */
 export const DESCRIBE_BATCH = 5;

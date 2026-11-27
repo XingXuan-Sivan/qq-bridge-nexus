@@ -182,7 +182,7 @@ await test('malformed HTTP request targets return 400 without hanging', async (h
     h.openTurn('qq:group:456');
     await h.sendStickerV2('qq:group:456', 'fixture-sticker');
     assert.equal(body.message.find((part) => part.type === 'image').data.file, 'base64://' + image.toString('base64'));
-    assert.equal(fetchLimit, 10 * 1024 * 1024, '发送表情按平台行为 behavior.sticker.maxBytes（默认 10MB）限制下载大小');
+    assert.equal(fetchLimit, 10 * 1024 * 1024, '发送表情按平台档案行为字段 stickerMaxBytes（默认 10MB）限制下载大小');
     console.log('PASS sticker sending gives OneBot validated bytes, never a URL to refetch');
   } catch (error) { failures++; console.error('FAIL safe sticker sending:', error.message); }
   finally { await h.close(); }

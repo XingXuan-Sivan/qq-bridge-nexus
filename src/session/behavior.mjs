@@ -35,18 +35,11 @@ export const DEFAULT_BEHAVIOR = deepFreeze({
     commands: true,
     slang: 'none',
   },
-  // 表情包：开关、列表上限、是否进提示词（进去时随机抽几张）、收藏频率与单张体积上限。
+  // 表情包：开关、每轮注入几张、每轮允不允许发。收藏的限速与体积门槛属于平台资源。
   sticker: {
     enabled: false,
-    maxListCount: 100,
-    includeInPrompt: false,
-    injectList: false,
-    promptMaxStickers: 8,
-    maxBytes: 10 * 1024 * 1024,
-    collectEnabled: false,
-    collectMaxPerMinute: 2,
-    collectMaxPerHour: 10,
-    collectMaxRemarkChars: 20,
+    injectCount: 8,
+    sendProbability: 0.5,
   },
   prompt: '',
 });
@@ -186,15 +179,8 @@ const FIELD_TYPES = Object.freeze({
   'delivery.commands': 'boolean',
   'delivery.slang': 'slang',
   'sticker.enabled': 'boolean',
-  'sticker.maxListCount': 'count',
-  'sticker.includeInPrompt': 'boolean',
-  'sticker.injectList': 'boolean',
-  'sticker.promptMaxStickers': 'count',
-  'sticker.maxBytes': 'bytes',
-  'sticker.collectEnabled': 'boolean',
-  'sticker.collectMaxPerMinute': 'count',
-  'sticker.collectMaxPerHour': 'count',
-  'sticker.collectMaxRemarkChars': 'count',
+  'sticker.injectCount': 'count',
+  'sticker.sendProbability': 'probability',
 });
 
 // 字段级门控：核心字段也可以「平台没这个能力就不出现」（SPEC §3.4）。
@@ -437,12 +423,12 @@ export function mergeBehavior(base, override, { fields = [] } = {}) {
 }
 
 // ── 控制台表单声明 ───────────────────────────────────────────────────────────
-// 字段名就是扁平值里的名字（`maxListCount`、`injectList`），表单只有一层；
+// 字段名就是扁平值里的名字（`injectCount`、`sendProbability`），表单只有一层；
 // 嵌套对象只在这一层拼。标签一律写成问句，不暴露字段名。
 
 const GROUP_TITLES = Object.freeze({
   delivery: { title: '发出去的方式', hint: '回执、命令与黑话。' },
-  sticker: { title: '表情包', hint: '用不用收藏表情、列表给多少、收藏频率与单张体积上限。' },
+  sticker: { title: '表情包', hint: '用不用表情、每轮给几张、允不允许发。' },
 });
 
 const FIELD_LABELS = Object.freeze({
@@ -450,15 +436,8 @@ const FIELD_LABELS = Object.freeze({
   'delivery.commands': { label: '斜杠命令直接执行、不经模型', hint: '' },
   'delivery.slang': { label: '黑话提示给谁看', hint: 'none 不注入 / group 只群聊 / all 全部。' },
   'sticker.enabled': { label: '允许发表情包', hint: '关掉就只发文字。' },
-  'sticker.maxListCount': { label: '表情列表最多给多少个', hint: '超过就截断。' },
-  'sticker.includeInPrompt': { label: '把表情清单放进提示词', hint: '关掉就等模型自己想用。' },
-  'sticker.injectList': { label: '随机给几张表情清单', hint: '打开时每次随机抽下面几张（不是固定那几张）。' },
-  'sticker.promptMaxStickers': { label: '打开时随机给几张', hint: '按备注随机抽，不按使用次数排序。' },
-  'sticker.maxBytes': { label: '单张表情的体积上限', hint: '字节；超过的不收。' },
-  'sticker.collectEnabled': { label: '允许自动收藏别人的表情', hint: '' },
-  'sticker.collectMaxPerMinute': { label: '每分钟最多收藏几张', hint: '' },
-  'sticker.collectMaxPerHour': { label: '每小时最多收藏几张', hint: '' },
-  'sticker.collectMaxRemarkChars': { label: '收藏备注最多几个字', hint: '' },
+  'sticker.injectCount': { label: '每轮随机给几张', hint: '0 = 不给清单；有备注的优先。' },
+  'sticker.sendProbability': { label: '每轮允许发的概率', hint: '每轮掷一次：0 = 只收不发，1 = 想出就出。' },
 });
 
 function specTypeOf(path, type) {
@@ -553,7 +532,7 @@ export function behaviorFieldSpecs({ fields: declarations = [], gates = {} } = {
 }
 
 // ── 扁平值 ───────────────────────────────────────────────────────────────────
-// 控制台的表单只有一层：`maxListCount`、`injectList` 这类名字直接就是字段名。
+// 控制台的表单只有一层：`injectCount`、`sendProbability` 这类名字直接就是字段名。
 // 嵌套形状只在这里出现一次——读方向 `behaviorToFlat`，写方向 `behaviorPatchFromFlat`
 // 认增量、`applyBehaviorPatch` 合并。页面不解析路径，也不拼嵌套对象。
 

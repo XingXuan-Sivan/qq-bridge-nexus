@@ -2,7 +2,7 @@
   "$schema": "http://json-schema.org/draft-07/schema#",
   "title": "行为配置（platform.yml 的 behavior 段 / 会话档案的 behavior 覆盖）",
   "type": "object",
-  "description": "一条链：会话覆盖 → 平台 behavior 段 → 内核 DEFAULT_BEHAVIOR。只管「表达」：怎么发、要不要发表情、要不要延后回。时间与节拍（回复前等待、冷却、冷场、试探、合批触发）全归调度段，见 docs/SCHEDULING_SPEC.md。字段含义见 docs/SESSION_UNIFICATION.md §5。",
+  "description": "一条链：会话覆盖 → 平台 behavior 段 → 内核 DEFAULT_BEHAVIOR。只管「表达」：怎么发、要不要发表情。时间与节拍（回复前等待、冷却、冷场、试探、合批触发、延后回话）全归调度段，见 docs/SCHEDULING_SPEC.md；表情库的收藏护栏与平台自定义字段由 platform.yml 同级 behaviorFields 声明，见 docs/STICKER_MODEL.md。字段含义见 docs/SESSION_UNIFICATION.md §5。",
   "additionalProperties": false,
   "properties": {
     "prompt": {
@@ -22,26 +22,14 @@
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "enabled": { "type": "boolean" },
-        "maxListCount": { "type": "integer", "minimum": 0 },
-        "includeInPrompt": { "type": "boolean" },
-        "injectList": { "type": "boolean" },
-        "promptMaxStickers": { "type": "integer", "minimum": 0 },
-        "maxBytes": { "type": "integer", "minimum": 0 },
-        "collectEnabled": { "type": "boolean" },
-        "collectMaxPerMinute": { "type": "integer", "minimum": 0 },
-        "collectMaxPerHour": { "type": "integer", "minimum": 0 },
-        "collectMaxRemarkChars": { "type": "integer", "minimum": 0 }
+        "enabled": { "type": "boolean", "description": "平台声明 sticker 能力时才出现。" },
+        "injectCount": { "type": "integer", "minimum": 0, "maximum": 30 },
+        "sendProbability": { "type": "number", "minimum": 0, "maximum": 1 }
       }
     },
-    "deferred": {
+    "platform": {
       "type": "object",
-      "additionalProperties": false,
-      "properties": {
-        "enabled": { "type": "boolean" },
-        "minQuietMs": { "type": "integer", "minimum": 0 },
-        "maxQuietMs": { "type": "integer", "minimum": 0 }
-      }
+      "description": "平台自定义字段（由同级 behaviorFields 声明，内核只校验类型）。"
     }
   }
 }

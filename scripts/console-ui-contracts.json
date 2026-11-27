@@ -161,15 +161,8 @@
         "commands": true,
         "slang": "group",
         "enabled": true,
-        "maxListCount": 100,
-        "includeInPrompt": true,
-        "injectList": false,
-        "promptMaxStickers": 8,
-        "maxBytes": 10485760,
-        "collectEnabled": true,
-        "collectMaxPerMinute": 2,
-        "collectMaxPerHour": 10,
-        "collectMaxRemarkChars": 20
+        "injectCount": 8,
+        "sendProbability": 0.5
       }
     }
   },
@@ -182,15 +175,8 @@
         "commands": true,
         "slang": "group",
         "enabled": true,
-        "maxListCount": 100,
-        "includeInPrompt": true,
-        "injectList": false,
-        "promptMaxStickers": 8,
-        "maxBytes": 10485760,
-        "collectEnabled": true,
-        "collectMaxPerMinute": 2,
-        "collectMaxPerHour": 10,
-        "collectMaxRemarkChars": 20
+        "injectCount": 8,
+        "sendProbability": 0.5
       }
     }
   },

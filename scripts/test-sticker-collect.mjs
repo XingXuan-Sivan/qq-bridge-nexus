@@ -82,7 +82,7 @@ test('SnowLuma：base64:// 一次成功，用回执里的 emoji_id、modify_cust
     if (action === 'fetch_custom_face_detail') return { status: 'ok', retcode: 0, data: [{ emoji_id: 'snow-1', url: 'https://public.invalid/s.gif' }] };
     return { status: 'ok', retcode: 0, data: null };
   }, async (h) => {
-    const r = await h.collectStickerV2(KEY, '777', '好图');
+    const r = await h.collectStickerV2(KEY, '777', { remark: '好图' });
     assert.equal(r.emojiId, 'snow-1');
     const acts = h.calls.requests.map((x) => x.action);
     assert.ok(acts.includes('modify_custom_face'));
@@ -111,7 +111,7 @@ test('NapCat：base64 被拒后改用桥接自建的临时文件；按 MD5 找�
     if (action === 'set_custom_face_desc') return { status: 'ok', retcode: 0, data: null };
     return { status: 'ok', retcode: 0, data: null };
   }, async (h) => {
-    const r = await h.collectStickerV2(KEY, '777', '好图');
+    const r = await h.collectStickerV2(KEY, '777', { remark: '好图' });
     assert.equal(r.emojiId, '10001_0_0_0_ABC_0_0');
     assert.ok(seenFile && seenFile.startsWith(base + path.sep), '临时文件在配置的目录里');
     assert.equal(fs.existsSync(seenFile), false, '用完即删');

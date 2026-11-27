@@ -10,7 +10,7 @@ import http from 'node:http';
 import {
   isUndescribed, pickUndescribed, chunk, buildDescribePrompt, extractJsonArray, parseDescribeOutput, describeSummary,
   DESCRIBE_BATCH, DESCRIBE_MAX, NOTE_MAX,
-} from '../src/sticker-describe.js';
+} from '../src/user-side/adapters/qq/sticker/describe.mjs';
 import { bridgeHarness } from './audit-bridge-harness.mjs';
 import { sessionIdOf } from '../src/session/ref.mjs';
 

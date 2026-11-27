@@ -24,7 +24,7 @@ import path from 'node:path';
 import { bridgeHarness } from './audit-bridge-harness.mjs';
 import { mdToPlain } from '../src/md-to-plain.js';
 import { extractJsonArray } from '../src/slang-learner.js';
-import { sanitizeStickerText } from '../src/sticker-lib.js';
+import { sanitizeStickerText } from '../src/user-side/adapters/qq/sticker/library.mjs';
 import { createTokenLedger } from '../src/token-ledger.js';
 import { DSH_PRICE_TABLE } from './dsh-price-fixture.mjs';
 

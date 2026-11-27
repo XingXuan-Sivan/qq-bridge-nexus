@@ -142,7 +142,7 @@ import { actionsForPlatform } from './tools/actions.mjs';
 // 会话能用的工具：全局启用的 MCP 集合 + 权限说明，控制台读它算好的结果。
 import { sessionToolsCard } from './session/tools.mjs';
 import { decideCompact, effectiveCompactThreshold, inputTokensOf, normalizeCompactConfig, compactConfigFromConsole, declaredCompactPoint, COMPACT_THRESHOLD_MIN } from './auto-compact.js';
-import { pickUndescribed, isUndescribed, chunk, buildDescribePrompt, parseDescribeOutput, describeSummary, DESCRIBE_BATCH, DESCRIBE_MAX } from './sticker-describe.js';
+import { pickUndescribed, isUndescribed, chunk, buildDescribePrompt, parseDescribeOutput, describeSummary, describeLimits } from './user-side/sticker.mjs';
 import {
   normalizeEffortId,
   createModelCatalogCache,
@@ -179,9 +179,12 @@ import {
   formatStickerList,
   buildStickerContext,
   buildStickerStrategyHint,
+  resolveStickerIntent,
+  rememberStickerAlias,
   applyStickerNote,
-  markStickerUsed
-} from './sticker-lib.js';
+  markStickerUsed,
+  collectPolicyOf
+} from './user-side/sticker.mjs';
 // v0.3.0：人际连续性（人物库/成员事件/跨会话协作）与 owner 管理通道（模式切换/权限分级/审批增强）。
 // 业务规则全部在 src/social/* 与 src/admin/*，这里只接线。
 // 0.2.0：社交模型的容器词汇统一叫「会话」（conversation）；入站协议字段 `group_id`、会话 key 的
@@ -331,6 +334,10 @@ const SESSION_RUNTIME_FILE = path.join(STATE_DIR, 'session-runtime.json');
 // 单独一个文件：它属于操作者配置，不能随 session-runtime.json 的会话状态一起被重置清掉。
 const INITIAL_PROMPTS_FILE = path.join(STATE_DIR, 'initial-prompts.json');
 const STICKER_FILE = path.join(STATE_DIR, 'stickers.json');
+// 同步收藏时一次最多拉多少个（平台的收藏夹规模，不是提示词里的条数）。
+const STICKER_SYNC_MAX = 500;
+// 列表类动作与接口单次最多回多少条（再多模型也读不完）。
+const STICKER_LIST_MAX = 100;
 // 表情库从远端同步的缓存时长：这是运行期缓存策略，不是说话风格，所以没有进行为配置。
 const STICKER_SYNC_TTL_MS = 60_000;
 const STICKER_DESCRIBE_SESSION_FILE = path.join(STATE_DIR, 'sticker-describe-session.json');
@@ -2590,7 +2597,7 @@ let mediaSweepTimer = null;
       return { entries: stickerEntries, syncedAt: stickerSyncedAt, fromCache: true };
     }
     try {
-      const count = Math.min(500, Math.max(1, Number(platformBehaviorById().sticker.maxListCount) || 100));
+      const count = STICKER_SYNC_MAX;
       // 适配器已经把「拿到的比要的少 = 这就是全部」算成 complete；空数组不再清空本地库。
       const { entries, complete } = await callAction('sticker.list', { count });
       stickerEntries = mergeStickerLibrary(stickerEntries, entries, { complete });
@@ -2981,8 +2988,33 @@ let mediaSweepTimer = null;
     return { ...sent, key, file: resolved.path, via: resolved.via, verification, readback: readbackText };
   }
 
+  /**
+   * 这一轮允不允许发表情：每轮掷一次，掷中记在回合上（连发不重复掷）。
+   *
+   * 只在回合里掷：控制台/管理员直发没有回合，按「允许」算——那里的手势是人在点，
+   * 不该被模型侧的节奏旋钮拦。
+   */
+  function stickerSendGateV2(key) {
+    const sticker = behaviorOf(key).sticker;
+    if (!sticker.enabled) return { allowed: false, reason: 'disabled' };
+    if (!platformCapabilityV2('sticker')) return { allowed: false, reason: 'capability' };
+    const turn = turns.get(key);
+    if (!turn) return { allowed: true, reason: '' };
+    const probability = Math.max(0, Math.min(1, Number(sticker.sendProbability ?? 0.5)));
+    if (!(probability > 0)) return { allowed: false, reason: 'probability' };
+    if (probability >= 1) return { allowed: true, reason: '' };
+    if (turn.stickerAllowed === undefined) turn.stickerAllowed = Math.random() < probability;
+    return { allowed: turn.stickerAllowed, reason: 'probability' };
+  }
+
   // 表情的解析/下载/段组装：动作步骤直接调它，避免在会话链里再排一次队（会等自己）。
   async function prepareStickerV2(key, stickerRef, options = {}) {
+    const gate = stickerSendGateV2(key);
+    if (!gate.allowed) {
+      const error = new Error(gate.reason === 'probability' ? '这一轮没打算发表情（sendProbability 没掷中）' : '表情发送已关闭');
+      error.code = `sticker_${gate.reason}`;
+      throw error;
+    }
     // 发送前强制同步一次，确保“刚新增的表情能立即用、刚删除的表情不会继续发”。
     const synced = await syncStickerLibrary(true);
     const pool = synced?.entries ?? stickerEntries;
@@ -3019,7 +3051,7 @@ let mediaSweepTimer = null;
     let image;
     try {
       // 表情单独的大小上限（behavior.sticker.maxBytes），不用图片识别的 media 上限
-      image = await safeFetchBuffer(url, behaviorOf(key).sticker.maxBytes);
+      image = await safeFetchBuffer(url, collectPolicyOf(behaviorOf(key).platform).maxBytes);
     } catch (error) {
       // r4：错误文案改成可定位的说法（多数是 QQ CDN 网络问题或地址失效，不是「地址不合法」）
       throw new Error(`表情 ${entry.id} 的图片下载失败（QQ CDN 网络异常或地址已失效）：${error?.message ?? error}`);
@@ -3028,10 +3060,19 @@ let mediaSweepTimer = null;
     return { segments, entry };
   }
 
-  // 发送一个收藏表情（按 emoji_id/url/md5 解析，发图片段）。
+  // 发送一个收藏表情（按 emoji_id/url/md5 解析，发图片段）；被概率闸门拦下时返回 skipped。
   async function sendStickerV2(key, stickerRef, options = {}) {
     const assertSendAllowed = captureSendGuard(key);
-    const { segments, entry } = await prepareStickerV2(key, stickerRef, options);
+    let prepared;
+    try {
+      prepared = await prepareStickerV2(key, stickerRef, options);
+    } catch (error) {
+      if (typeof error?.code === 'string' && error.code.startsWith('sticker_')) {
+        return { skipped: true, sticker: error.code.slice('sticker_'.length), entry: null, messageId: null };
+      }
+      throw error;
+    }
+    const { segments, entry } = prepared;
     // 真人发表情前通常会有短暂停顿；延迟留在会话链里，避免和别的会话抢平台窗口。
     const sent = await outbox.sendSegments(key, segments, {
       timeoutMs: 15000,
@@ -3125,30 +3166,41 @@ let mediaSweepTimer = null;
   // 收藏聊天里的一张表情（动作：sticker.save），并按 AI 看到的含义写简短备注。
   // 桥接只负责拿到**已校验的字节**（不从聊天里直接拷 URL 交给网关，见 fetchOneBotImage）；
   // 用哪个动作名、要不要写临时文件、回执算不算成功都是适配器的事。
-  async function collectStickerV2(key, messageRef, remark) {
+  async function collectStickerV2(key, messageRef, options = {}) {
     // 收藏表情是账号侧资产操作，不往会话里发东西：判范围，不判出站许可。
     if (!canEverRun(key, state)) throw new Error(`该会话不在准入范围内：${key}`);
     const st = getSocialV2State(key);
-    const found = (st.recentMessages || []).find((m) => m && (String(m.seq) === String(messageRef) || (m.messageId && String(m.messageId) === String(messageRef))));
-    if (!found) throw new Error('找不到这条消息，请确认 messageId/seq 有效且属于当前会话');
+    const recent = Array.isArray(st.recentMessages) ? st.recentMessages : [];
+    const hasRef = messageRef !== undefined && messageRef !== null && String(messageRef).trim() !== '';
+    // 不给 messageId 就取刚看到的那张：从新到旧找第一条带图片/表情、且不是自己发的消息。
+    const found = hasRef
+      ? recent.find((m) => m && (String(m.seq) === String(messageRef) || (m.messageId && String(m.messageId) === String(messageRef))))
+      : [...recent].reverse().find((m) => m && !m.isSelf && Array.isArray(m.media) && m.media.length > 0);
+    if (!found) {
+      throw new Error(hasRef ? '找不到这条消息，请确认 messageId/seq 有效且属于当前会话' : '最近没有收到可收藏的图片或表情');
+    }
     if (found.isSelf) throw new Error('不能收藏自己发的表情，只能收藏群友发的');
     const mediaList = Array.isArray(found.media) ? found.media : [];
     if (!mediaList.length) throw new Error('这条消息没有可收藏的图片/表情');
     const media = mediaList[0];
-    const stickerPolicy = behaviorOf(key).sticker;
+    // 收藏的水位跟着平台走：字段声明在 platform.yml 的 behaviorFields 里。
+    const policy = collectPolicyOf(behaviorOf(key).platform);
     let validated = null;
     if (media?.kind === 'image') {
       // 取图片字节，避免网关直接下载聊天图片 URL 失败（带签名/防盗链）。
       // 严禁把消息里的原始 media.url / media.file 直接交给平台去下载：那会绕过 SSRF/本地文件防护。
-      validated = await fetchOneBotImage(media, { maxBytes: stickerPolicy.maxBytes });
+      validated = await fetchOneBotImage(media, { maxBytes: policy.maxBytes });
       if (!validated?.buffer) throw new Error('无法安全获取该图片字节，已拒绝收藏');
     } else if (media?.kind === 'face') {
-      const face = await fetchFaceMedia(media, { maxBytes: stickerPolicy.maxBytes });
+      const face = await fetchFaceMedia(media, { maxBytes: policy.maxBytes });
       if (face?.buffer) validated = face;
     }
     if (!validated?.buffer) throw new Error('无法获取该表情的图片源');
-    const maxRemarkChars = Math.max(1, Number(stickerPolicy.collectMaxRemarkChars) || 20);
-    const cleanRemark = String(remark ?? '').trim().slice(0, maxRemarkChars);
+    // 同一张表情只存一份：本地库已有同 md5 的条目就直接认它。
+    const md5 = crypto.createHash('md5').update(validated.buffer).digest('hex');
+    const existing = (stickerEntries || []).find((entry) => entry?.md5 && String(entry.md5).toLowerCase() === md5);
+    if (existing) return { emojiId: existing.id, entry: existing, note: existing.localNote || '', remark: '', duplicate: true };
+    const cleanRemark = String(options.remark ?? '').trim().slice(0, policy.remarkMaxChars);
     const saved = await callAction('sticker.save', {
       bytes: validated.buffer,
       mimeType: validated.mimeType || mimeFromBuffer(validated.buffer),
@@ -3158,8 +3210,15 @@ let mediaSweepTimer = null;
     if (!emojiId) throw new Error('sticker.save 未返回表情 id');
     // 强制刷新本地库，让刚收藏的表情立即可用。
     const synced = await syncStickerLibrary(true);
-    const entry = findSticker(synced?.entries ?? stickerEntries, emojiId);
-    return { emojiId, entry: entry || null, remark: cleanRemark };
+    let entry = findSticker(synced?.entries ?? stickerEntries, emojiId) || null;
+    // 一句话备注 + 标签：和收藏一起给，省掉「先收藏再补备注」的第二趟。
+    const note = String(options.note ?? '').trim();
+    const tags = Array.isArray(options.tags) ? options.tags : [];
+    if (entry && (note || tags.length)) {
+      const noted = await applyStickerNoteV2(emojiId, note, tags);
+      if (noted) entry = noted;
+    }
+    return { emojiId, entry, note: note || '', remark: cleanRemark, duplicate: false };
   }
 
   function saveSlangStore() {
@@ -3212,7 +3271,7 @@ let mediaSweepTimer = null;
     return slangLearnerSessionId;
   }
 
-  // ── 一键补表情说明（逻辑在 src/sticker-describe.js）：专用看图会话，和黑话研究同一个安全 preset ─────────
+  // ── 一键补表情说明（逻辑在 src/user-side/adapters/qq/sticker/describe.mjs）：专用看图会话，和黑话研究同一个安全 preset ─────────
   let stickerDescriberSessionId = null;
   const stickerDescribeJob = { running: false, startedAt: 0, total: 0, done: 0, last: null };
 
@@ -3266,7 +3325,7 @@ let mediaSweepTimer = null;
       const todo = pickUndescribed(synced?.entries ?? stickerEntries, limit);
       job.total = todo.length;
       job.done = 0;
-      for (const batch of chunk(todo, DESCRIBE_BATCH)) {
+      for (const batch of chunk(todo, describeLimits().batch)) {
         const content = [{ type: 'text', text: buildDescribePrompt(batch.length) }];
         const usable = [];
         for (const entry of batch) {
@@ -4880,14 +4939,39 @@ let mediaSweepTimer = null;
     void outbox.whenIdle(session).then(() => { releaseTurn(session, grantId); }).catch(() => {});
   }
 
-  /** 完整的表情块（与唤醒提示里原来那段一致；关掉表情体系、关掉清单或不附带时为空）。 */
-  function stickerBlockTextV2(key) {
+  /**
+   * 表情块的两段：怎么发（只要开着、库非空就给）与随机抽的 N 张清单（`injectCount` 管）。
+   *
+   * 两段分开是因为它们回答不同问题：前者是行为约定，后者是「这一轮手边有哪些」。关掉清单
+   * 不该连「怎么发」一起消失——模型仍然可以按意思点一张（见 `resolveStickerIntent`）。
+   */
+  function stickerBlockPartsV2(key) {
     const sticker = behaviorOf(key).sticker;
-    const list = sticker.enabled && sticker.includeInPrompt && sticker.injectList !== false
-      && platformCapabilityV2('sticker')
-      ? buildStickerContext(stickerEntries, { max: sticker.promptMaxStickers })
-      : '';
-    return list ? `${buildStickerStrategyHint()}\n${list}` : '';
+    if (!sticker.enabled || !platformCapabilityV2('sticker') || !stickerEntries.length) return { hint: '', list: '' };
+    const injectCount = Math.max(0, Math.min(30, Number(sticker.injectCount) || 0));
+    // 收藏的机会信号只在「确实还能收」时出现：额度用完就闭嘴，别拿它当噪音。
+    const collect = collectPolicyOf(behaviorOf(key).platform);
+    let quota = 0;
+    if (collect.enabled) {
+      const now = Date.now();
+      const times = (getSocialV2State(key).stickerCollectTimes || []).filter((t) => now - t < 60000);
+      const hour = (getSocialV2State(key).stickerCollectTimes || []).filter((t) => now - t < 3600000);
+      quota = collect.perMinute > 0 ? Math.max(0, collect.perMinute - times.length) : 1;
+      if (collect.perHour > 0) quota = Math.min(quota, Math.max(0, collect.perHour - hour.length));
+    }
+    const hint = quota > 0
+      ? `${buildStickerStrategyHint()}\n- 看到对味的表情就收：act（op=collect_sticker, note:"什么意思"）；这一分钟还能收 ${quota} 张。`
+      : buildStickerStrategyHint();
+    return {
+      hint,
+      list: injectCount > 0 ? buildStickerContext(stickerEntries, { max: injectCount }) : '',
+    };
+  }
+
+  /** 完整的表情块（唤醒提示用）；关掉表情体系或库为空时为空串。 */
+  function stickerBlockTextV2(key) {
+    const { hint, list } = stickerBlockPartsV2(key);
+    return [hint, list].filter(Boolean).join('\n');
   }
   function slangBlockText(key) {
     const mode = behaviorOf(key).delivery.slang;
@@ -9273,15 +9357,10 @@ let mediaSweepTimer = null;
               entries: confirmedSlangListV2(),
               block: buildSlangContext(slangEntries, cfg.slang?.injectMax ?? 8)
             },
-            stickers: {
-              enabled: stickerPolicy.enabled,
-              total: stickerEntries.length,
-              context: stickerPolicy.includeInPrompt && stickerPolicy.injectList !== false
-                && platformCapabilityV2('sticker')
-                ? buildStickerContext(stickerEntries, { max: stickerPolicy.promptMaxStickers })
-                : '',
-              strategy: stickerPolicy.includeInPrompt ? buildStickerStrategyHint() : ''
-            },
+            stickers: (() => {
+              const parts = stickerBlockPartsV2(key);
+              return { enabled: stickerPolicy.enabled, total: stickerEntries.length, context: parts.list, strategy: parts.hint };
+            })(),
             // 语音库摘要：让 AI 一开始就知道有哪些语音可发（真发之前用 say（op=list_voices） 看详情）。
             voices: cfg.socialV2?.voice?.enabled === false ? { enabled: false } : {
               enabled: true,
@@ -9758,12 +9837,13 @@ let mediaSweepTimer = null;
           let mediaSource = null;
           if (media) {
             mediaType = String(media.type ?? '').trim();
-            mediaSource = String(media.path ?? media.url ?? '').trim();
+            // 表情可以只给「意思」：平台按 desc/备注/标签匹配一张；给 path/url 则按图片发。
+            mediaSource = String(media.path ?? media.url ?? (mediaType === 'sticker' ? media.intent : '') ?? '').trim();
             if (!['image', 'voice', 'video', 'file', 'sticker'].includes(mediaType)) {
               sendJson({ ok: false, error: 'media.type 必须是 image、voice、video、file 或 sticker' }, 400);
               return;
             }
-            if (!mediaSource) { sendJson({ ok: false, error: 'media 需要 path 或 url' }, 400); return; }
+            if (!mediaSource) { sendJson({ ok: false, error: 'media 需要 path、url 或 intent' }, 400); return; }
           }
           for (const reaction of reactions) {
             const at = reaction.indexOf(':');
@@ -9890,7 +9970,16 @@ let mediaSweepTimer = null;
                   return;
                 }
                 // 直接投递准备好的段：再走 sendStickerV2 会二次排队，等自己排在后面的链。
-                const sticker = await prepareStickerV2(key, reactionArg, { replyToMessageId: actualReplyToMessageId, atUserId });
+                let sticker;
+                try {
+                  sticker = await prepareStickerV2(key, reactionArg, { replyToMessageId: actualReplyToMessageId, atUserId });
+                } catch (error) {
+                  if (typeof error?.code === 'string' && error.code.startsWith('sticker_')) {
+                    log(`[sticker] 跳过发送（${error.code.slice('sticker_'.length)}）`);
+                    return;
+                  }
+                  throw error;
+                }
                 await deliverSegments(key, sticker.segments, { timeoutMs: 15000, audit: false });
               },
             });
@@ -10436,6 +10525,10 @@ let mediaSweepTimer = null;
               replyToMessageId: actualReplyToMessageId,
               atUserId
             });
+            if (sent?.skipped) {
+              sendJson({ ok: true, key, skipped: true, sticker: sent.sticker, quote: stickerQuoteStatus });
+              return;
+            }
             // 记录到二代会话的 recentMessages，让 AI 知道自己发过这个表情
             const label = sent.entry?.desc || sent.entry?.localNote || '表情包';
             const text = `[表情包:${label}]`;
@@ -10479,9 +10572,12 @@ let mediaSweepTimer = null;
         if (req.method === 'POST' && url.pathname === '/api/socialV2/collect-sticker') {
           const body = await readBody();
           const key = apiKey(body.key);
+          // 消息引用可省：不给就收「刚看到的那张」。
           const messageRef = String(body.messageId ?? body.seq ?? '').trim();
           const remark = String(body.remark ?? '').trim();
-          if (!key || !messageRef) { sendJson({ ok: false, error: 'key 和 messageId/seq 不能为空' }, 400); return; }
+          const note = String(body.note ?? '').trim();
+          const tags = Array.isArray(body.tags) ? body.tags : [];
+          if (!key) { sendJson({ ok: false, error: 'key 不能为空' }, 400); return; }
           const stickerPolicy = behaviorOf(key).sticker;
           if (!stickerPolicy.enabled) { sendJson({ ok: false, error: '表情包体系已关闭' }, 403); return; }
           if (req.headers['x-agent-token'] && !agentTokenOk(key, req.headers['x-agent-token'])) { sendJson({ ok: false, error: 'agent token 无效' }, 403); return; }
@@ -10490,30 +10586,51 @@ let mediaSweepTimer = null;
           const keyMatch = parseKey(key);
           if (!keyMatch) { sendJson({ ok: false, error: 'key 格式应为 <平台>:<类型>:<id>，例如 qq:group:123456789' }, 400); return; }
           const st = getSocialV2State(key);
-          if (!stickerPolicy.collectEnabled) { sendJson({ ok: false, error: 'AI 收藏表情功能已关闭' }, 403); return; }
+          // 收藏的护栏（开关/频率/体积/备注长度）由平台档案声明，内核不写死。
+          const policy = collectPolicyOf(behaviorOf(key).platform);
+          if (!policy.enabled) { sendJson({ ok: false, error: 'AI 收藏表情功能已关闭' }, 403); return; }
           const now = Date.now();
-          const maxPerMinute = Math.max(0, Number(stickerPolicy.collectMaxPerMinute) || 0);
-          const maxPerHour = Math.max(0, Number(stickerPolicy.collectMaxPerHour) || 0);
-          const recentMinute = (st.stickerCollectTimes || []).filter((t) => now - t < 60000).length;
-          const recentHour = (st.stickerCollectTimes || []).filter((t) => now - t < 3600000).length;
-          if ((maxPerMinute > 0 && recentMinute + 1 > maxPerMinute) || (maxPerHour > 0 && recentHour + 1 > maxPerHour)) {
-            sendJson({ ok: false, error: '收藏表情太频繁了，请过一会儿再偷图' }, 429);
+          const maxPerMinute = policy.perMinute;
+          const maxPerHour = policy.perHour;
+          st.stickerCollectTimes = st.stickerCollectTimes || [];
+          const recentMinute = st.stickerCollectTimes.filter((t) => now - t < 60000).length;
+          const recentHour = st.stickerCollectTimes.filter((t) => now - t < 3600000).length;
+          const remainingMinute = maxPerMinute > 0 ? Math.max(0, maxPerMinute - recentMinute) : -1;
+          const remainingHour = maxPerHour > 0 ? Math.max(0, maxPerHour - recentHour) : -1;
+          if ((maxPerMinute > 0 && recentMinute >= maxPerMinute) || (maxPerHour > 0 && recentHour >= maxPerHour)) {
+            sendJson({ ok: false, error: '收藏表情太频繁了，请过一会儿再偷图', remainingMinute, remainingHour }, 429);
             return;
           }
           // 先预占收藏次数，避免并发调用绕过限频；失败时回滚。
-          st.stickerCollectTimes = st.stickerCollectTimes || [];
           st.stickerCollectTimes.push(now);
           if (st.stickerCollectTimes.length > 500) st.stickerCollectTimes = st.stickerCollectTimes.slice(-500);
-          try {
-            const result = await collectStickerV2(key, messageRef, remark);
-            saveSocialV2State();
-            log(`[sticker] AI 收藏表情 ${key}: ${result.emojiId}${result.remark ? '（备注：' + result.remark + '）' : ''}`);
-            appendActivity(`${key} [sticker] AI 收藏表情：${result.remark || result.emojiId}`);
-            sendJson({ ok: true, key, sticker: result.entry, emojiId: result.emojiId, remark: result.remark });
-          } catch (error) {
+          const dropCharge = () => {
             const idx = st.stickerCollectTimes.indexOf(now);
             if (idx >= 0) st.stickerCollectTimes.splice(idx, 1);
             if (st.stickerCollectTimes.length > 500) st.stickerCollectTimes = st.stickerCollectTimes.slice(-500);
+          };
+          try {
+            const result = await collectStickerV2(key, messageRef, { remark, note, tags });
+            // 同一张不重复存，也不占额度。
+            if (result.duplicate) dropCharge();
+            saveSocialV2State();
+            const after = st.stickerCollectTimes.filter((t) => Date.now() - t < 60000).length;
+            const afterHour = st.stickerCollectTimes.filter((t) => Date.now() - t < 3600000).length;
+            log(`[sticker] AI 收藏表情 ${key}: ${result.emojiId}${result.duplicate ? '（已存在）' : ''}${result.remark ? '（备注：' + result.remark + '）' : ''}`);
+            appendActivity(`${key} [sticker] AI 收藏表情：${result.note || result.remark || result.emojiId}`);
+            sendJson({
+              ok: true,
+              key,
+              sticker: result.entry,
+              emojiId: result.emojiId,
+              note: result.note,
+              remark: result.remark,
+              duplicate: result.duplicate === true,
+              remainingMinute: maxPerMinute > 0 ? Math.max(0, maxPerMinute - after) : -1,
+              remainingHour: maxPerHour > 0 ? Math.max(0, maxPerHour - afterHour) : -1,
+            });
+          } catch (error) {
+            dropCharge();
             saveSocialV2State();
             log(`[sticker] AI 收藏表情失败 ${key}: ${error?.message ?? error}`);
             sendJson({ ok: false, error: `收藏表情失败：${error?.message ?? error}` }, 500);
@@ -10575,7 +10692,7 @@ let mediaSweepTimer = null;
           if (!key) { sendJson({ ok: false, error: 'key 不能为空' }, 400); return; }
           const stickerPolicy = behaviorOf(key).sticker;
           if (!stickerPolicy.enabled) { sendJson({ ok: false, error: '表情包体系已关闭' }, 403); return; }
-          const maxCount = Math.max(1, Number(stickerPolicy.maxListCount) || 100);
+          const maxCount = Math.max(1, STICKER_LIST_MAX);
           const count = Math.min(500, Math.max(1, Math.min(Number(url.searchParams.get('count')) || 48, maxCount)));
           // GET 上**不再支持** refresh：强制同步是有副作用的写操作（拉 OneBot 收藏表情并落盘），
           // 挂在 GET 上会绕开「非 GET 必须 application/json + 同源 Origin」的 CSRF 防护。
@@ -10600,7 +10717,7 @@ let mediaSweepTimer = null;
           if (!key) { sendJson({ ok: false, error: 'key 不能为空' }, 400); return; }
           const stickerPolicy = behaviorOf(key).sticker;
           if (!stickerPolicy.enabled) { sendJson({ ok: false, error: '表情包体系已关闭' }, 403); return; }
-          const maxCount = Math.max(1, Number(stickerPolicy.maxListCount) || 100);
+          const maxCount = Math.max(1, STICKER_LIST_MAX);
           const count = Math.min(500, Math.max(1, Math.min(Number(body.count) || 48, maxCount)));
           let force = body.refresh === true;
           if (req.headers['x-agent-token'] && !agentTokenOk(key, req.headers['x-agent-token'])) { sendJson({ ok: false, error: 'agent token 无效' }, 403); return; }
@@ -10625,14 +10742,15 @@ let mediaSweepTimer = null;
         // 一键补表情说明：GET 看状态，POST 开始（后台跑，控制台轮询 GET）。仅控制台可用（上面已拒绝所有带 agent token 的 /api/stickers/*）。
         if (url.pathname === '/api/stickers/describe' && (req.method === 'GET' || req.method === 'POST')) {
           const undescribed = stickerEntries.filter(isUndescribed).length;
-          const status = () => ({ ok: true, total: stickerEntries.length, undescribed: stickerEntries.filter(isUndescribed).length, running: stickerDescribeJob.running, progress: { done: stickerDescribeJob.done, total: stickerDescribeJob.total }, last: stickerDescribeJob.last, blocker: stickerDescribeBlocker(), model: currentModelLabel(), max: DESCRIBE_MAX });
+          const status = () => ({ ok: true, total: stickerEntries.length, undescribed: stickerEntries.filter(isUndescribed).length, running: stickerDescribeJob.running, progress: { done: stickerDescribeJob.done, total: stickerDescribeJob.total }, last: stickerDescribeJob.last, blocker: stickerDescribeBlocker(), model: currentModelLabel(), max: describeLimits().max });
           if (req.method === 'GET') { sendJson(status()); return; }
           const body = await readBody();
           if (stickerDescribeJob.running) { sendJson({ ok: false, error: '已经在补说明了，请等这一轮结束' }, 409); return; }
           const blocker = stickerDescribeBlocker();
           if (blocker) { sendJson({ ok: false, error: blocker }, 409); return; }
           if (!undescribed) { sendJson({ ok: true, ...status(), message: '所有表情都已经有说明了' }); return; }
-          const limit = Math.max(1, Math.min(DESCRIBE_MAX, Number(body.limit) || DESCRIBE_MAX));
+          const cap = describeLimits().max;
+          const limit = Math.max(1, Math.min(cap, Number(body.limit) || cap));
           Object.assign(stickerDescribeJob, { running: true, startedAt: Date.now(), done: 0, total: Math.min(limit, undescribed), last: null });
           log(`控制台：开始一键补表情说明（最多 ${limit} 张）`);
           void runStickerDescribe(limit);
@@ -10641,7 +10759,7 @@ let mediaSweepTimer = null;
         }
         if (req.method === 'GET' && url.pathname === '/api/stickers') {
           const query = String(url.searchParams.get('query') ?? '').trim();
-          const maxCount = Math.max(1, Number(platformBehaviorById().sticker.maxListCount) || 100);
+          const maxCount = Math.max(1, STICKER_LIST_MAX);
           const count = Math.min(500, Math.max(1, Math.min(Number(url.searchParams.get('count')) || 48, maxCount)));
           // GET 不再触发强制同步（写副作用不能挂在读接口上）：请用 POST /api/stickers/sync。
           try {

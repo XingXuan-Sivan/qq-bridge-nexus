@@ -71,13 +71,16 @@ test('core-stickers：默认不给表情清单；打开后给清单，也能单�
   const stickers = [{ id: 'st1', resId: 'st1', url: 'https://public.invalid/a.png', md5: 'st1', desc: '开心小猫', tags: ['开心'] }];
   const files = { 'state/stickers.json': stickers };
   const byDefault = await capture({}, {}, files);
-  assert.ok(!byDefault.includes(marker), '默认（injectList=false）不注入表情清单');
+  assert.ok(byDefault.includes(marker), '默认就给「怎么发」，不再要求清单开关');
 
-  const enabled = await capture({}, { sticker: { injectList: true } }, files);
-  assert.ok(enabled.includes(marker), '打开 injectList 后应包含表情策略段');
-  assert.ok(enabled.includes('开心小猫'), '打开后清单里有备注');
+  const noList = await capture({}, { sticker: { injectCount: 0 } }, files);
+  assert.ok(noList.includes(marker), 'injectCount=0 仍然给策略句');
+  assert.ok(!noList.includes('开心小猫'), 'injectCount=0 不给清单');
 
-  const disabled = await capture({ promptBlocks: { 'core-stickers': { enabled: false } } }, { sticker: { injectList: true } }, files);
+  const enabled = await capture({}, { sticker: { injectCount: 8 } }, files);
+  assert.ok(enabled.includes('开心小猫'), '给了张数才附清单');
+
+  const disabled = await capture({ promptBlocks: { 'core-stickers': { enabled: false } } }, { sticker: { injectCount: 8 } }, files);
   assert.ok(!disabled.includes(marker), '关掉后不应再出现表情策略段');
   assert.match(disabled, /【进行中的话题】/, '关掉表情块不应影响记忆段');
   assert.ok(disabled.length < enabled.length, '关掉一块后 prompt 应变短');

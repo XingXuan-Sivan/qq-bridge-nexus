@@ -15,7 +15,7 @@ import * as wait from '../src/v2-wait.js';
 import * as safeFetch from '../src/safe-fetch.js';
 import * as forward from '../src/forward.js';
 import * as slang from '../src/slang-learner.js';
-import * as sticker from '../src/sticker-lib.js';
+import * as sticker from '../src/user-side/adapters/qq/sticker/library.mjs';
 import * as modelPrices from '../src/model-prices.js';
 import * as dshModel from '../src/dsh-model.js';
 import * as quoteForward from '../src/quote-forward.js';
@@ -27,7 +27,7 @@ import { buildSkipNotice } from '../src/scheduler/skip-notice.js';
 import { describeInstant } from '../src/scheduler/time.js';
 import { createSilenceSchedule, peakPresetRanges, describeRange, DIRECT_PASS_MS } from '../src/silence-schedule.js';
 import * as roleRefreshLib from '../src/role-refresh.js';
-import * as stickerDescribeLib from '../src/sticker-describe.js';
+import * as stickerDescribeLib from '../src/user-side/adapters/qq/sticker/describe.mjs';
 import * as webImageLib from '../src/web-image.js';
 import * as tokenGuardLib from '../src/agent-token-guard.js';
 import * as promptBlocksLib from '../src/prompt-blocks.js';
@@ -655,7 +655,7 @@ export async function bridgeHarness({ config = {}, savedState, files = {}, globa
     SnowLumaWebSocketClient: FakeBot,
     // bridge.js 从 src/http/security.mjs 导入（夹具会剥掉 import），这里给同名常量。
     SECURITY_HEADERS,
-    ...markdown, ...sensitive, ...wait, ...safeFetch, ...forward, ...slang, ...sticker,
+    ...markdown, ...sensitive, ...wait, ...safeFetch, ...forward, ...slang, ...sticker, collectPolicyOf: sticker.collectPolicyOf, describeLimits: () => ({ batch: stickerDescribeLib.DESCRIBE_BATCH, max: stickerDescribeLib.DESCRIBE_MAX }),
     ...httpAccessLib, ...httpStaticLib,
     ...modelPrices, ...dshModel, ...quoteForward, ...roleCard, ...tokenLedger,
     createScheduler, createWakeScheduler: wakeSchedulerModule.createScheduler, parseRemindCommand, REMIND_HELP, formatTaskList, createScheduledNoteStore, scheduledPromptBlock, scheduledDirectPrompt, buildSkipNotice, describeInstant, createSilenceSchedule, peakPresetRanges, describeRange, DIRECT_PASS_MS, ...roleRefreshLib, ...stickerDescribeLib, ...webImageLib, ...tokenGuardLib, ...promptBlocksLib, ...autoCompactLib, ...defaultRolesLib, ...backfillLib, ...rolePerKeyLib, ...manualSilenceLib, ...voiceLib, ...stateAcl, ...bridgeExt, ...memoryRegistry, ...memoryDefaults, ...memoryIngest, ...memoryLocalStore,

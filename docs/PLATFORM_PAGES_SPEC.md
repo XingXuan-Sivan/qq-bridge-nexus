@@ -175,15 +175,15 @@
 | 键 | 类型 | 归属 | 出现条件 | 说明 |
 | --- | --- | --- | --- | --- |
 | `sticker.enabled` | boolean | 能力门控 | 含 `sticker` | 表情包总开关 |
-| `sticker.includeInPrompt` | boolean | 能力门控 | 同上 | 是否写进提示词 |
-| `sticker.injectList` | boolean | 能力门控 | 同上 | 是否注入清单 |
-| `sticker.promptMaxStickers` | count | 能力门控 | 同上 | 提示词最多列几个 |
-| `sticker.collect.enabled` | boolean | 能力门控 | 同上（要平台有收藏接口） | 是否允许收藏 |
-| `sticker.collect.maxPerMinute / maxPerHour` | count×2 | 能力门控 | 同上 | 收藏限速 |
-| `sticker.collect.maxRemarkChars` | count | 能力门控 | 同上 | 备注长度 |
+| `sticker.injectCount` | count（0–30） | 能力门控 | 同上 | 每轮随机给几张；0 = 只给「怎么发」，不列清单 |
+| `sticker.sendProbability` | probability（0–1） | 能力门控 | 同上 | 每轮掷一次：0 只收不发，1 想让发就允许 |
 
-> **落地（2026-11-27，P4b）**：表情组走 `FIELD_REQUIRES`（`sticker.*` 全部要 `sticker` 能力），
-> 能力清单为空的老档案一律放行；保存与渲染读同一张表，所以「看不到的字段也存不进去」。
+> **落地（2026-11-27，P4b + 表情重做）**：核心只保留上面三个键，全部要 `sticker` 能力（`FIELD_REQUIRES`）；
+> 能力清单为空的老档案一律放行，渲染与保存读同一张表，所以「看不到的字段也存不进去」。
+> 收藏开关、收藏限速、单张体积、备注长度这些是**这个账号的收藏夹规矩**，不进内核——
+> 由平台在 `behaviorFields:` 里声明（QQ 的五个：`stickerCollectEnabled`、`stickerCollectPerMinute`、
+> `stickerCollectPerHour`、`stickerMaxBytes`、`stickerRemarkMaxChars`），落在「这个平台自己的」卡里。
+> 发送走意图（`media: { type: sticker, intent: "…" }`），怎么选由平台的 `stickerProvider` 决定，见 `docs/STICKER_MODEL.md`。
 
 ### 3.4b 平台自定义字段（`behaviorFields`）
 

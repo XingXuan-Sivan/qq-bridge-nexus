@@ -15,8 +15,9 @@ import {
   resolveStickerIntent,
   rememberStickerAlias,
   applyStickerNote,
-  markStickerUsed
-} from '../src/sticker-lib.js';
+  markStickerUsed,
+  collectPolicyOf
+} from '../src/user-side/adapters/qq/sticker/library.mjs';
 import { configViews } from '../src/config/platforms.mjs';
 import { readPlatformBehavior } from '../src/platforms/index.mjs';
 
@@ -142,9 +143,10 @@ console.log('## 配置面');
   ok(!/listStickers:\s*(true|false)/.test(bridge), '旧的单工具开关已不在 bridge 默认表里');
   const read = readPlatformBehavior({ root: path.join(ROOT, 'profiles', 'platforms'), id: 'qq' });
   ok(read.behavior.sticker.enabled === true, '平台行为 sticker.enabled=true（默认开启）');
-  ok(read.behavior.sticker.injectList === false, '平台行为 injectList 默认关（打开时随机给几张）');
+  ok(read.behavior.sticker.injectCount === 8 && read.behavior.sticker.sendProbability === 0.5, '平台行为：每轮默认给 8 张、50% 允许发');
   ok(!('sendCaptionMaxChars' in read.behavior.sticker), '平台行为 sticker 不再包含 sendCaptionMaxChars');
-  ok(read.behavior.sticker.collectMaxPerMinute === 4 && read.behavior.sticker.collectMaxPerHour === 20, '收藏闸门放宽到 4/分、20/时');
+  const collect = collectPolicyOf(read.behavior.platform || {});
+  ok(collect.perMinute === 4 && collect.perHour === 20, '收藏护栏由平台档案声明（4/分、20/时）');
 }
 
 console.log('## 表情单气泡约束');
@@ -154,7 +156,7 @@ console.log('## 表情单气泡约束');
   ok(!sayBlock.includes('message: z.string()'), 'say 只有 messages 数组，不再有单条 message 参数');
   ok(sayBlock.includes('sticker:<表情 id>'), 'say 把表情指向 reactions（表情必须单独一条）');
   const hint = buildStickerStrategyHint();
-  ok(hint.includes('不能在同一气泡里附带文字'), '策略提示禁止同气泡混文字');
+  ok(hint.includes('不能同一气泡'), '策略提示禁止同气泡混文字');
   ok(!hint.includes('先发一句话再发一张'), '策略提示不再引导“先发一句话再发一张”');
 }
 

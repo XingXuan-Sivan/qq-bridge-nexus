@@ -14,8 +14,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import { truncateText } from './md-to-plain.js';
-import { stickerLibraryIntro, stickerStrategyHeading } from './runtime/prompt-texts/notices/social.mjs';
+import { truncateText } from '../../../../md-to-plain.js';
+import { stickerLibraryIntro, stickerStrategyHeading } from '../../../../runtime/prompt-texts/notices/social.mjs';
 
 export function nowIso() {
   return new Date().toISOString();
@@ -345,10 +345,10 @@ export function buildStickerStrategyHint() {
     stickerStrategyHeading(),
     '- 合适时机：被戳中笑点/槽点、接梗、怼人、赞同、自嘲、安慰、无语、赢了/输了、告别/晚安、别人发了表情时回一张，都可以自然用。',
     '- 频率：普通闲聊不用每条都配；大约每 3~5 轮来一张就够，热闹/玩梗时可以更密，但不要连续刷屏。',
-    '- 选择：优先用备注（desc）和你的记忆（localNote/tags）能准确对上语境的；没有备注/不确定的表情，先 act（op=get_sticker_image） 看图再决定，不要瞎发。',
-    '- 发送：用 say（op=send） 的 reactions:["sticker:<表情 id>"]；一条消息只能是一张表情，不能在同一气泡里附带文字；想说的话先用 say（op=send） 的 messages 作为单独气泡发出，再单独发这张表情。需要引用/点名时传 replyTo / mention（群聊）。',
-    '- 不要：在严肃/正式/敏感话题硬塞表情；不要每次都用同一个；不要一条消息里塞多个表情；不要把文字和表情混在同一个气泡里；不要把表情包当回复的唯一内容（偶尔可以，但别让群友觉得你在敷衍）。',
-    '- 学习：看到新表情不确定含义时，先用 act（op=get_sticker_image） 看图，再用 act（op=sticker_note） 记下你的理解，下次就能更准地选。'
+    '- 发法：say（op=send） 的 media: { type:"sticker", intent:"<一个词或短句>" }，系统按备注与标签挑一张；有确切 id 时才用 reactions:["sticker:<id>"]。文字和表情不能同一气泡：想说话先用 messages 单独发，再单独发这张。',
+    '- 这一轮能不能发由系统定：没轮到就不发（会回执告诉你），不用重试；别把「想发没发成」当成失败。',
+    '- 选不准：先 act（op=get_sticker_image） 看图；看到对味的顺手 act（op=collect_sticker, note:"什么意思", tags:[…]） 收进来，messageId 可省（默认刚看到的那张）。',
+    '- 不要：在严肃/正式/敏感话题硬塞表情；不要每次都用同一个；不要一条消息里塞多个表情；不要把文字和表情混在同一个气泡里；不要把表情包当回复的唯一内容（偶尔可以，但别让群友觉得你在敷衍）。'
   ].join('\n');
 }
 
@@ -387,4 +387,25 @@ export function markStickerUsed(entries, id, context = '') {
   if (!next) return { entries: list, entry: null };
   list[idx] = next;
   return { entries: list, entry: next };
+}
+
+/**
+ * 收藏的护栏：这个账号的收藏夹允不允许、多快、单张多大、备注多长。
+ *
+ * 声明在 platform.yml 的 behaviorFields 里（值是 behavior.platform.*），所以这套口径
+ * 跟着平台走：换一个平台没有同一组字段时，退回下面这组默认。
+ */
+export function collectPolicyOf(platformBehavior = {}) {
+  const raw = platformBehavior ?? {};
+  const num = (value, fallback, max = 1e9) => {
+    const n = Number(value);
+    return Number.isFinite(n) && n >= 0 ? Math.min(max, Math.floor(n)) : fallback;
+  };
+  return {
+    enabled: raw.stickerCollectEnabled !== false,
+    perMinute: num(raw.stickerCollectPerMinute, 4, 1000),
+    perHour: num(raw.stickerCollectPerHour, 20, 100000),
+    maxBytes: num(raw.stickerMaxBytes, 10 * 1024 * 1024),
+    remarkMaxChars: num(raw.stickerRemarkMaxChars, 20, 200),
+  };
 }

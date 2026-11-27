@@ -59,6 +59,12 @@ function terminalOf(value) {
   return TURN_TERMINALS.includes(value) ? value : 'unknown';
 }
 
+/** 配置项既可以是数字，也可以是「现取」的函数；取不到有效值就用兜底。 */
+function resolveMs(value, fallback) {
+  const raw = typeof value === 'function' ? Number(value()) : Number(value);
+  return Number.isFinite(raw) && raw > 0 ? raw : fallback;
+}
+
 /**
  * @param {object} options
  * @param {() => number} [options.now]
@@ -66,6 +72,7 @@ function terminalOf(value) {
  * @param {Function} [options.clearTimeout]
  * @param {number} [options.inactivityMs]
  * @param {number | (() => number)} [options.maxMs] 单回合硬上限；给函数则每次开账现取（平台调度段可热改）
+ * @param {number | (() => number)} [options.toolInactivityMs] 工具有动静的间隔上限；给函数则每次重排现取
  * @param {number} [options.deferredMaxMs]
  * @param {(turn: object) => void} [options.onSettle] 回合结账回调（把去向告诉调用方）
  * @param {(error: unknown) => void} [options.onError]
@@ -179,7 +186,10 @@ export function createTurns({
     }
     // 工具没回来的时候给更长的窗口：一条 `pwsh` / 大文件上传跑上两分钟是正常的，
     // 用 45 秒的静默窗口去卡它，等于把「工具还在跑」误判成「回合死了」。
-    const base = turn.toolPending ? toolInactivityMs : inactivityMs;
+    // 两个窗口都可以由平台调度段热改，所以每次重排现取。
+    const base = turn.toolPending
+      ? resolveMs(toolInactivityMs, TURN_TOOL_INACTIVITY_MS)
+      : resolveMs(inactivityMs, TURN_INACTIVITY_MS);
     turn.inactivityTimer = setTimer(() => {
       settle(turn.key, { terminal: 'timeout', via: 'inactivity' });
     }, Math.max(1000, base));

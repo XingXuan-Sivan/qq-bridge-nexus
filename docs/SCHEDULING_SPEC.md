@@ -327,6 +327,7 @@ scheduling:
 | `delivery.gapMs` | 1000–3000（`burstIntervalMinMs/MaxMs`；长间隔 10% 2500–5000） | 800–6000 |
 | `delivery.maxMessageChars` | 500（`maxReplyChars`） | 500 |
 | `turn.maxMs` | 60000（一代没有回合内长等待） | 600000（对齐 v2：单次 wait 300s、最多两次） |
+| `turn.toolSilenceMs` | 120000 | 120000（有工具在跑时的静默上限，可调） |
 
 两档的差别只有四条主线：**触发稀疏度**（每条 vs 攒批+唤醒）、**是否保持在场**（hold/observe）、**怎么说话**（forward vs tool）、**是否引用**。`astrbot-like`（每条消息即回合、无在场）与旧的「攒批唤醒」现状，都可以用这两张表加几行覆盖表达，不再单列预设。
 

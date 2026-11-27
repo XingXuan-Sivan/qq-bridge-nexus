@@ -255,6 +255,7 @@
         "delivery.maxMessagesPerReply": 8,
         "delivery.longGapProbability": 0.2,
         "turn.maxMs": 600000,
+        "turn.toolSilenceMs": 120000,
         "turn.deferred.enabled": true,
         "turn.deferred.minQuietMs": 60000,
         "turn.deferred.maxQuietMs": 600000

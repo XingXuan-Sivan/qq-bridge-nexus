@@ -4879,6 +4879,8 @@ let mediaSweepTimer = null;
   const turns = createTurns({
     // 单回合硬顶按平台调度段的 `turn.maxMs` 现取：改设置就生效，不用重启进程。
     maxMs: () => schedulingPolicyV2().turn.maxMs,
+    // 有工具在跑时的静默上限同理：`turn.toolSilenceMs` 改完，下一次重排就按新值。
+    toolInactivityMs: () => schedulingPolicyV2().turn.toolSilenceMs,
     onSettle: (turn) => settleTurnV2(turn),
     onError: (e) => log(`⚠️ 回合收敛回调失败：${e?.message ?? e}`),
   });

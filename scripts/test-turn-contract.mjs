@@ -320,3 +320,23 @@ test('maxMs 给函数时每次开账现取：调度段改了上限，下一回�
   assert.equal(h.settled.length, 2);
   assert.equal(h.settled[1].via, 'deadline');
 });
+
+test('toolInactivityMs 给函数时每次重排现取：长任务窗口可按平台改大', () => {
+  let window = 2_000;
+  const h = harness({ toolInactivityMs: () => window, inactivityMs: 60_000, maxMs: 600_000 });
+
+  h.turns.open('k', { sessionId: 's1', reason: 'direct' });
+  h.turns.setToolPending('k', true); // 按 2 秒重排
+  h.clock.advance(1_500);
+  assert.equal(h.settled.length, 0);
+
+  window = 5_000; // 「调度段改成 5 秒」
+  h.turns.touch('k'); // 重排时现取新值
+  h.clock.advance(3_000);
+  assert.equal(h.settled.length, 0, '按新窗口还不到点');
+
+  h.clock.advance(2_100);
+  assert.equal(h.settled.length, 1);
+  assert.equal(h.settled[0].via, 'inactivity');
+  assert.equal(h.settled[0].terminal, 'timeout');
+});

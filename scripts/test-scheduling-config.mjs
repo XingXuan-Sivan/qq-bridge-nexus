@@ -189,14 +189,22 @@ test('发言上限与延后回话也在调度段：预设值落位、可选 0、
   const policy = toEnginePolicy(v2);
   assert.equal(policy.budget.sendPerMinute, 10);
   assert.equal(policy.turn.deferred.maxQuietMs, 600000);
+
+  // 工具有动静的间隔上限：两档都是 120 秒，可单独调，进引擎策略。
+  assert.equal(v1.turn.toolSilenceMs, 120000);
+  assert.equal(v2.turn.toolSilenceMs, 120000);
+  const slower = resolveSchedulingConfig({ turn: { toolSilenceMs: 300000 } }).config;
+  assert.equal(slower.turn.toolSilenceMs, 300000);
+  assert.equal(toEnginePolicy(slower).turn.toolSilenceMs, 300000);
 });
 
-test('扁平往返与档位判定：52 个叶子、改一个就是自定义、差异只留改过的', () => {
+test('扁平往返与档位判定：53 个叶子、改一个就是自定义、差异只留改过的', () => {
   const v2 = resolveSchedulingConfig({}).config;
   const flat = schedulingToFlat(v2);
-  assert.equal(Object.keys(flat).length, 52);
+  assert.equal(Object.keys(flat).length, 53);
   assert.equal(flat['budget.sendPerMinute'], 10);
   assert.equal(flat['turn.deferred.enabled'], true);
+  assert.equal(flat['turn.toolSilenceMs'], 120000);
   assert.deepEqual(flat['presence.runMs'], { min: 1800000, max: 1800000 }, '区间是一整块，不拆成 min/max 键');
 
   // 扁平 → 嵌套：键就是 schema 路径。

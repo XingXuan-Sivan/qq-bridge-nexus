@@ -1,6 +1,6 @@
 # 表情包：索引式注入、意图式发送，收藏由模型发起但要够得着
 
-- 状态：**已落地（2026-11-27）**。实现：`src/user-side/sticker.mjs`（中立门面）、`src/user-side/adapters/qq/sticker/`（库、说明生成、策略文案），核心只留三键与两个闸门。影响面：`behavior.sticker.*`、`core-stickers` 注入块、`say` 工具面、`act` 的收藏动作、QQ 适配器的表情库。
+- 状态：**已落地（2026-11-27）**；**发送与注入两节已被 [`STICKER_PROTOCOL.md`](STICKER_PROTOCOL.md) 取代**（收藏侧仍按本文执行）。实现：`src/user-side/sticker.mjs`（中立门面）、`src/user-side/adapters/qq/sticker/`（库、说明生成、策略文案），核心只留三键与两个闸门。影响面：`behavior.sticker.*`、`core-stickers` 注入块、`say` 工具面、`act` 的收藏动作、QQ 适配器的表情库。
 - 一句话：**表情是 QQ 的平台能力，不是内核机制**。内核只留四样东西——能力门控、一个资源块插槽、意图式发送字段、一个 provider 接口；库、收藏、备注、限速、选图全归平台适配器。
 - 两条边界（本轮定的）：
   1. **收藏由模型自己决定，不交给调度**：表情库是有限的，收藏也不是每轮都该发生的行为。内核要做的是让「看到 → 想收 → 收得动」这条链短到模型愿意走，而不是替它决定。

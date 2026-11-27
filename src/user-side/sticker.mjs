@@ -6,6 +6,7 @@
 //   · 平台适配器导出 `sticker.library` / `sticker.describe` 两个纯函数命名空间；
 //   · 当前平台没有这份实现时直接抛错，不静默退化成「没有表情」。
 import { activeUserPlatformId, requireUserPlatform } from './runtime-registry.mjs';
+import { stickerProviderFor } from '../stickers/provider.mjs';
 
 function stickerOf() {
   const platform = activeUserPlatformId();
@@ -33,6 +34,14 @@ export const sanitizeStickerText = (...args) => lib('sanitizeStickerText', ...ar
 export const normalizeStickerEntry = (...args) => lib('normalizeStickerEntry', ...args);
 /** 收藏护栏（能不能收、多快、多大多长的备注）也由平台给。 */
 export const collectPolicyOf = (...args) => lib('collectPolicyOf', ...args);
+
+/**
+ * 当前平台的表情提供者（挑图 / 下载 / 发送）。平台没注册时返回 null ——
+ * 整个表情协议静默关闭，提示词不出现、解析器不发任何东西。
+ */
+export function createStickerProvider(deps = {}) {
+  return stickerProviderFor(activeUserPlatformId(), deps);
+}
 
 export const isUndescribed = (...args) => desc('isUndescribed', ...args);
 export const pickUndescribed = (...args) => desc('pickUndescribed', ...args);

@@ -268,6 +268,8 @@ const tests = [
   // 出站指令语法（`[[名字:参数]]` 注册表与解析器）与「表情」协议：独立成行、
   // 代码块、转义、全角、重复、超长参数、未知名字剥行、意图归一。
   'test-sticker-protocol.mjs',
+  // 表情出站：标记不占正文、图片单独一条 base64、一轮只认一张、旧 media/reactions 通道已退场。
+  'test-sticker-outbound.mjs',
   'test-agent-token-guard.mjs',
   // AI 收藏表情的后端适配：SnowLuma 照旧 base64://；NapCat 只收本地路径时改用桥接自建的受控临时文件（用完即删）。
   'test-sticker-collect.mjs',

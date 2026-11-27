@@ -183,8 +183,10 @@ import {
   rememberStickerAlias,
   applyStickerNote,
   markStickerUsed,
-  collectPolicyOf
+  collectPolicyOf,
+  createStickerProvider
 } from './user-side/sticker.mjs';
+import { STICKER_RESULT, serveStickerRequests, splitStickerMessages } from './stickers/runtime.mjs';
 // v0.3.0：人际连续性（人物库/成员事件/跨会话协作）与 owner 管理通道（模式切换/权限分级/审批增强）。
 // 业务规则全部在 src/social/* 与 src/admin/*，这里只接线。
 // 0.2.0：社交模型的容器词汇统一叫「会话」（conversation）；入站协议字段 `group_id`、会话 key 的
@@ -334,6 +336,8 @@ const SESSION_RUNTIME_FILE = path.join(STATE_DIR, 'session-runtime.json');
 // 单独一个文件：它属于操作者配置，不能随 session-runtime.json 的会话状态一起被重置清掉。
 const INITIAL_PROMPTS_FILE = path.join(STATE_DIR, 'initial-prompts.json');
 const STICKER_FILE = path.join(STATE_DIR, 'stickers.json');
+// 表情请求台账：每条 `[[表情:…]]` 一行。发送成功没有回执，这张表是唯一的可观测面。
+const STICKER_LEDGER_FILE = path.join(STATE_DIR, 'stickers.jsonl');
 // 同步收藏时一次最多拉多少个（平台的收藏夹规模，不是提示词里的条数）。
 const STICKER_SYNC_MAX = 500;
 // 列表类动作与接口单次最多回多少条（再多模型也读不完）。
@@ -1821,6 +1825,15 @@ function noteOutboundQuote(key, decision) {
   } catch {}
 }
 
+// 表情请求台账：sent / miss / quota / disabled / failed / not_invited / repeated。
+// 「请求不是命令」意味着发不出去也没有回执，判断节奏对不对只能看这张表。
+const appendStickerLog = createCappedLogger(STICKER_LEDGER_FILE, 20000);
+function noteStickerRequest(key, row) {
+  try {
+    appendStickerLog(`${JSON.stringify({ at: new Date().toISOString(), key, ...row })}\n`);
+  } catch {}
+}
+
 /**
  * 一次唤醒请求只有两种命运：排进队列（`queue`）或被丢掉（`drop`）。
  *
@@ -2989,102 +3002,95 @@ let mediaSweepTimer = null;
   }
 
   /**
-   * 这一轮允不允许发表情：每轮掷一次，掷中记在回合上（连发不重复掷）。
+   * 这一轮有没有被邀请发表情：每轮掷一次，结果记在回合上（同回合多次出站不重复掷）。
    *
-   * 只在回合里掷：控制台/管理员直发没有回合，按「允许」算——那里的手势是人在点，
-   * 不该被模型侧的节奏旋钮拦。
+   * 没被邀请时提示词整段不注入，模型连语法都看不到；所以「有标记但没被邀请」是异常路径，
+   * 一律剥掉不发、记 not_invited。没有回合（控制台/管理员直发）按被邀请算 —— 那是人在点。
    */
-  function stickerSendGateV2(key) {
-    const sticker = behaviorOf(key).sticker;
-    if (!sticker.enabled) return { allowed: false, reason: 'disabled' };
-    if (!platformCapabilityV2('sticker')) return { allowed: false, reason: 'capability' };
+  function stickerInvitedV2(key) {
     const turn = turns.get(key);
-    if (!turn) return { allowed: true, reason: '' };
-    const probability = Math.max(0, Math.min(1, Number(sticker.sendProbability ?? 0.5)));
-    if (!(probability > 0)) return { allowed: false, reason: 'probability' };
-    if (probability >= 1) return { allowed: true, reason: '' };
-    if (turn.stickerAllowed === undefined) turn.stickerAllowed = Math.random() < probability;
-    return { allowed: turn.stickerAllowed, reason: 'probability' };
+    if (!turn) return true;
+    const probability = Math.max(0, Math.min(100, Number(behaviorOf(key).sticker.inviteProbability ?? 20)));
+    if (probability >= 100) return true;
+    if (!(probability > 0)) return false;
+    if (turn.stickerInvited === undefined) turn.stickerInvited = Math.random() * 100 < probability;
+    return turn.stickerInvited;
   }
 
-  // 表情的解析/下载/段组装：动作步骤直接调它，避免在会话链里再排一次队（会等自己）。
-  async function prepareStickerV2(key, stickerRef, options = {}) {
-    const gate = stickerSendGateV2(key);
-    if (!gate.allowed) {
-      const error = new Error(gate.reason === 'probability' ? '这一轮没打算发表情（sendProbability 没掷中）' : '表情发送已关闭');
-      error.code = `sticker_${gate.reason}`;
-      throw error;
-    }
-    // 发送前强制同步一次，确保“刚新增的表情能立即用、刚删除的表情不会继续发”。
-    const synced = await syncStickerLibrary(true);
-    const pool = synced?.entries ?? stickerEntries;
-    const exact = findSticker(pool, stickerRef);
-    const intentHit = exact ? null : resolveStickerIntent(pool, stickerRef);
-    const entry = exact ?? intentHit?.entry;
-    if (!entry) {
-      throw new Error(`没有「${stickerRef}」这个意思的表情；先用 act（op=list_stickers） 搜一下，或换个说法（也可以直接给表情 id）`);
-    }
-    // 用「意思」点名成功时记下这个说法：下次同一个说法不必再猜。
-    if (intentHit) {
-      rememberStickerAlias(stickerEntries.find((e) => e?.id === entry.id) ?? entry, stickerRef);
-      saveStickerStoreSafe();
-    }
-    const url = entry.url;
-    if (!url) throw new Error(`表情 ${entry.id} 没有可发送的图片地址`);
-    const segments = [];
-    const replyToMessageId = options.replyToMessageId;
-    const atUserId = options.atUserId;
-    // 仿真常识：一条消息只能是一张表情，不能在同一气泡里附带文字说明。
-    // 想说的话请用 say（op=send） 作为单独气泡发送。
-    if (replyToMessageId !== undefined && replyToMessageId !== null && String(replyToMessageId).trim() !== '') {
-      const rid = String(replyToMessageId).trim();
-      if (!/^-?[1-9]\d*$/.test(rid)) throw new Error('replyToMessageId 必须是非零整数（消息 id 可能为负数）');
-      segments.push({ type: 'reply', data: { id: rid } });
-    }
-    if (atUserId !== undefined && atUserId !== null && String(atUserId).trim() !== '') {
-      const at = String(atUserId).trim();
-      if (!/^\d+$/.test(at)) throw new Error(`atUserId 必须是正整数账号 id，且不能为 all`);
-      const atSpec = readPlatformSegments({ root: PLATFORMS_ROOT, id: platformOfKey(key) }).at;
-      segments.push({ type: atSpec.type, data: { [atSpec.idKey]: at } });
-    }
-    // 在桥接内完成带 DNS 固定、逐跳校验和大小限制的下载；不能把 URL 交给网关重新抓取。
-    let image;
+  /** 每小时还能发几张表情；上限没配（0）就不限。 */
+  function stickerQuotaLeftV2(key) {
+    const limit = Math.max(0, Math.floor(Number(behaviorOf(key).sticker.maxPerHour) || 0));
+    if (!limit) return Infinity;
+    const since = Date.now() - 3600000;
+    let recent = 0;
     try {
-      // 表情单独的大小上限（behavior.sticker.maxBytes），不用图片识别的 media 上限
-      image = await safeFetchBuffer(url, collectPolicyOf(behaviorOf(key).platform).maxBytes);
-    } catch (error) {
-      // r4：错误文案改成可定位的说法（多数是 QQ CDN 网络问题或地址失效，不是「地址不合法」）
-      throw new Error(`表情 ${entry.id} 的图片下载失败（QQ CDN 网络异常或地址已失效）：${error?.message ?? error}`);
-    }
-    segments.push({ type: 'image', data: { file: 'base64://' + image.buffer.toString('base64') } });
-    return { segments, entry };
-  }
-
-  // 发送一个收藏表情（按 emoji_id/url/md5 解析，发图片段）；被概率闸门拦下时返回 skipped。
-  async function sendStickerV2(key, stickerRef, options = {}) {
-    const assertSendAllowed = captureSendGuard(key);
-    let prepared;
-    try {
-      prepared = await prepareStickerV2(key, stickerRef, options);
-    } catch (error) {
-      if (typeof error?.code === 'string' && error.code.startsWith('sticker_')) {
-        return { skipped: true, sticker: error.code.slice('sticker_'.length), entry: null, messageId: null };
+      if (fs.existsSync(STICKER_LEDGER_FILE)) {
+        const lines = fs.readFileSync(STICKER_LEDGER_FILE, 'utf8').trim().split('\n').slice(-4000);
+        for (const line of lines) {
+          if (!line.includes(key)) continue;
+          let row;
+          try {
+            row = JSON.parse(line);
+          } catch {
+            continue;
+          }
+          if (row.key !== key || row.result !== STICKER_RESULT.sent) continue;
+          if (Date.parse(row.at) >= since) recent += 1;
+        }
       }
-      throw error;
-    }
-    const { segments, entry } = prepared;
-    // 真人发表情前通常会有短暂停顿；延迟留在会话链里，避免和别的会话抢平台窗口。
-    const sent = await outbox.sendSegments(key, segments, {
-      timeoutMs: 15000,
-      audit: false,
-      guard: assertSendAllowed,
-      delayMs: randInt(800, 2000),
+    } catch {}
+    return Math.max(0, limit - recent);
+  }
+
+  /** 平台 provider + 桥接侧依赖：条目快照、下载成段、投递、别名与使用计数。 */
+  function stickerProviderV2(key) {
+    return createStickerProvider({
+      entries: () => stickerEntries,
+      imageSegment: async (entry) => {
+        if (!entry?.url) throw new Error(`表情 ${entry?.id ?? '?'} 没有可发送的图片地址`);
+        // 下载在桥接内完成（DNS 固定、逐跳校验、大小上限），不把 URL 交给网关重抓。
+        const image = await safeFetchBuffer(entry.url, collectPolicyOf(behaviorOf(key).platform).maxBytes);
+        return { type: 'image', data: { file: 'base64://' + image.buffer.toString('base64') } };
+      },
+      deliver: (segment) => deliverSegments(key, [segment], { timeoutMs: 15000, audit: false, delayMs: randInt(800, 2000) }),
+      rememberAlias: (entry, intent) => {
+        rememberStickerAlias(stickerEntries.find((item) => item?.id === entry.id) ?? entry, intent);
+        saveStickerStoreSafe();
+      },
+      markUsed: (entry) => {
+        const updated = markStickerUsed(stickerEntries, entry.id, 'sticker');
+        stickerEntries = updated.entries;
+        saveStickerStoreSafe();
+      },
     });
-    // 更新本地使用统计
-    const updated = markStickerUsed(stickerEntries, entry.id, 'sticker');
-    stickerEntries = updated.entries;
-    saveStickerStoreSafe();
-    return { entry: updated.entry, messageId: sent?.raw?.message_id ?? sent?.messageId ?? null };
+  }
+
+  /**
+   * 把这一轮的表情请求落成图片，每条请求都记台账。
+   *
+   * 发送前强制同步一次库：刚收藏的要能立刻用、刚删的不能再发。
+   * 顺序上由调用方排在文字之后 —— 图片是单独一条消息，不能和文字同气泡。
+   */
+  async function serveStickerTextV2(key, requests) {
+    if (!requests.length) return [];
+    const sticker = behaviorOf(key).sticker;
+    if (!sticker.enabled || !platformCapabilityV2('sticker')) {
+      for (const request of requests) noteStickerRequest(key, { intent: request.intent, result: STICKER_RESULT.disabled, entryId: '' });
+      return [];
+    }
+    const provider = stickerProviderV2(key);
+    if (!provider) {
+      for (const request of requests) noteStickerRequest(key, { intent: request.intent, result: STICKER_RESULT.disabled, entryId: '' });
+      return [];
+    }
+    await syncStickerLibrary(true);
+    return serveStickerRequests({
+      requests,
+      invited: stickerInvitedV2(key),
+      quota: stickerQuotaLeftV2(key),
+      provider,
+      onRecord: (row) => noteStickerRequest(key, row),
+    });
   }
 
   // ── 搜图并发送（逻辑在 src/web-image.js；管理员私聊专用，socialV2.tools.webImage 默认关闭）──────────
@@ -9797,6 +9803,11 @@ let mediaSweepTimer = null;
           const messages = Array.isArray(rawMessages)
             ? rawMessages.map((m) => String(m ?? '').trim()).filter(Boolean)
             : (typeof rawMessages === 'string' ? [rawMessages.trim()].filter(Boolean) : []);
+          // 表情请求写在正文里（独立一行 `[[表情:吃瓜]]`）：先剥标记再分条，
+          // 免得标记被拆到两条消息里，也免得它参与长度与敏感串检查。
+          const stickerSplit = splitStickerMessages(messages);
+          const texts = stickerSplit.messages;
+          const stickerRequests = stickerSplit.requests;
           const replyToMessageId = body.replyTo ?? body.replyToMessageId;
           const atUserId = body.mention ?? body.atUserId ?? null;
           const media = body.media && typeof body.media === 'object' ? body.media : null;
@@ -9804,7 +9815,7 @@ let mediaSweepTimer = null;
             ? body.reactions.map((r) => String(r ?? '').trim()).filter(Boolean)
             : [];
           if (!key) { sendJson({ ok: false, error: 'key 不能为空' }, 400); return; }
-          if (!messages.length && !media && !reactions.length) {
+          if (!texts.length && !media && !reactions.length && !stickerRequests.length) {
             sendJson({ ok: false, error: 'say 需要至少一种内容：messages、media 或 reactions' }, 400);
             return;
           }
@@ -9840,23 +9851,22 @@ let mediaSweepTimer = null;
           let mediaSource = null;
           if (media) {
             mediaType = String(media.type ?? '').trim();
-            // 表情可以只给「意思」：平台按 desc/备注/标签匹配一张；给 path/url 则按图片发。
-            mediaSource = String(media.path ?? media.url ?? (mediaType === 'sticker' ? media.intent : '') ?? '').trim();
-            if (!['image', 'voice', 'video', 'file', 'sticker'].includes(mediaType)) {
-              sendJson({ ok: false, error: 'media.type 必须是 image、voice、video、file 或 sticker' }, 400);
+            mediaSource = String(media.path ?? media.url ?? '').trim();
+            if (!['image', 'voice', 'video', 'file'].includes(mediaType)) {
+              sendJson({ ok: false, error: 'media.type 必须是 image、voice、video 或 file；表情写成独立一行 [[表情:意思]]' }, 400);
               return;
             }
-            if (!mediaSource) { sendJson({ ok: false, error: 'media 需要 path、url 或 intent' }, 400); return; }
+            if (!mediaSource) { sendJson({ ok: false, error: 'media 需要 path 或 url' }, 400); return; }
           }
           for (const reaction of reactions) {
             const at = reaction.indexOf(':');
             const reactionName = at > 0 ? reaction.slice(0, at) : reaction;
             const reactionArg = at > 0 ? reaction.slice(at + 1) : '';
-            if (!['poke', 'sticker'].includes(reactionName) || !reactionArg) {
-              sendJson({ ok: false, error: `reactions 只认 poke:<QQ号> 或 sticker:<表情 id>，收到：${reaction}` }, 400);
+            if (reactionName !== 'poke' || !reactionArg) {
+              sendJson({ ok: false, error: `reactions 只认 poke:<QQ号>，收到：${reaction}` }, 400);
               return;
             }
-            if (reactionName === 'poke' && kind === 'group' && !/^[1-9]\d*$/.test(reactionArg)) {
+            if (kind === 'group' && !/^[1-9]\d*$/.test(reactionArg)) {
               sendJson({ ok: false, error: '群聊 poke 必须带正整数 QQ 号：poke:<QQ号>' }, 400);
               return;
             }
@@ -9864,7 +9874,7 @@ let mediaSweepTimer = null;
           const delivery = schedulingPolicyV2().delivery;
           const sendPolicy = { maxMessageChars: delivery.maxMessageChars, gapMs: delivery.gapMs, mergeHalves: delivery.mergeHalves };
           // 分条/合并先于限频：合并会改变真正发出的条数，额度必须按最终条数占。
-          const planned = planOutboundMessages(messages, sendPolicy);
+          const planned = planOutboundMessages(texts, sendPolicy);
           for (const item of planned.items) {
             if (SENSITIVE_RE.test(item.text)) {
               sendJson({ ok: false, error: '消息含敏感信息，已阻止发送' }, 403);
@@ -9876,7 +9886,7 @@ let mediaSweepTimer = null;
           const now = Date.now();
           // 文本、媒体、顺手动作各自要占一次发送额度：先按总槽位预占，再解析引用，
           // 避免未限流的引用查询打爆 OneBot，也避免并发请求绕过限频。
-          const slots = planned.items.length + (media ? 1 : 0) + reactions.length;
+          const slots = planned.items.length + (media ? 1 : 0) + reactions.length + (stickerRequests.length ? 1 : 0);
           const { maxSendPerMinute: maxPerMinute, maxSendPerHour: maxPerHour } = sendLimitV2();
           const recentMinute = (st.sendTimes || []).filter((t) => now - t < 60000).length;
           const recentHour = (st.sendTimes || []).filter((t) => now - t < 3600000).length;
@@ -9934,56 +9944,51 @@ let mediaSweepTimer = null;
             });
           }
           for (const reaction of reactions) {
-            const at = reaction.indexOf(':');
-            const reactionName = reaction.slice(0, at);
-            const reactionArg = reaction.slice(at + 1);
+            const reactionArg = reaction.slice(reaction.indexOf(':') + 1);
             steps.push({
               kind: 'action',
               run: async () => {
-                if (reactionName === 'poke') {
-                  if (kind === 'group') {
-                    const memberError = await assertGroupMember(id, reactionArg);
-                    if (memberError) throw new Error(memberError);
-                  }
-                  await callAction('poke.send', {
-                    conversation: { type: kind, id: String(id) },
-                    targetId: kind === 'group' ? reactionArg : undefined,
-                  });
-                  const pokeText = kind === 'group' ? `[拍一拍] 我拍了拍 ${reactionArg}` : '[拍一拍] 我拍了拍你';
-                  st.recentMessages.push({
-                    messageId: null,
-                    sender: '我',
-                    text: pokeText,
-                    plain: pokeText,
-                    tail: pokeText,
-                    kind: 'poke',
-                    quoteTargetIsSelf: false,
-                    isOwner: true,
-                    ownerLabel: '我',
-                    isSelf: true,
-                    media: [],
-                    hasMedia: false,
-                    forwardIds: [],
-                    hasForward: false,
-                    poke: { targetId: reactionArg || String(id), targetIsSelf: false, groupId: kind === 'group' ? String(id) : null },
-                    time: Date.now()
-                  });
-                  const recentLimit = Number(cfg.socialV2?.context?.recentLimit) || 100;
-                  if (st.recentMessages.length > recentLimit) st.recentMessages.splice(0, st.recentMessages.length - recentLimit);
-                  return;
+                if (kind === 'group') {
+                  const memberError = await assertGroupMember(id, reactionArg);
+                  if (memberError) throw new Error(memberError);
                 }
-                // 直接投递准备好的段：再走 sendStickerV2 会二次排队，等自己排在后面的链。
-                let sticker;
-                try {
-                  sticker = await prepareStickerV2(key, reactionArg, { replyToMessageId: actualReplyToMessageId, atUserId });
-                } catch (error) {
-                  if (typeof error?.code === 'string' && error.code.startsWith('sticker_')) {
-                    log(`[sticker] 跳过发送（${error.code.slice('sticker_'.length)}）`);
-                    return;
-                  }
-                  throw error;
-                }
-                await deliverSegments(key, sticker.segments, { timeoutMs: 15000, audit: false });
+                await callAction('poke.send', {
+                  conversation: { type: kind, id: String(id) },
+                  targetId: kind === 'group' ? reactionArg : undefined,
+                });
+                const pokeText = kind === 'group' ? `[拍一拍] 我拍了拍 ${reactionArg}` : '[拍一拍] 我拍了拍你';
+                st.recentMessages.push({
+                  messageId: null,
+                  sender: '我',
+                  text: pokeText,
+                  plain: pokeText,
+                  tail: pokeText,
+                  kind: 'poke',
+                  quoteTargetIsSelf: false,
+                  isOwner: true,
+                  ownerLabel: '我',
+                  isSelf: true,
+                  media: [],
+                  hasMedia: false,
+                  forwardIds: [],
+                  hasForward: false,
+                  poke: { targetId: reactionArg || String(id), targetIsSelf: false, groupId: kind === 'group' ? String(id) : null },
+                  time: Date.now()
+                });
+                const recentLimit = Number(cfg.socialV2?.context?.recentLimit) || 100;
+                if (st.recentMessages.length > recentLimit) st.recentMessages.splice(0, st.recentMessages.length - recentLimit);
+              },
+            });
+          }
+          for (const request of stickerSplit.repeated) {
+            noteStickerRequest(key, { intent: request.intent, result: STICKER_RESULT.repeated, entryId: '' });
+          }
+          if (stickerRequests.length) {
+            // 图片排在文字之后：一条消息只能是一张图，不能和文字同气泡。
+            steps.push({
+              kind: 'action',
+              run: async () => {
+                await serveStickerTextV2(key, stickerRequests);
               },
             });
           }
@@ -9995,6 +10000,7 @@ let mediaSweepTimer = null;
               messages: planned.items.map((item) => item.text),
               media: media ? { type: mediaType, source: mediaSource } : null,
               reactions,
+              stickers: stickerRequests.map((request) => request.intent),
             },
             onSettled: (outcome) => {
               const used = outcome.sent.length;
@@ -10461,117 +10467,6 @@ let mediaSweepTimer = null;
           return;
         }
 
-        if (req.method === 'POST' && url.pathname === '/api/socialV2/send-sticker') {
-          if (!stickerEnabled()) { sendJson({ ok: false, error: '表情包体系已关闭' }, 403); return; }
-          const body = await readBody();
-          const key = apiKey(body.key);
-          const stickerId = String(body.stickerId ?? '').trim();
-          const caption = String(body.message ?? body.caption ?? '').trim();
-          const replyToMessageId = body.replyToMessageId;
-          const atUserId = body.atUserId ?? null;
-          if (!key || !stickerId) { sendJson({ ok: false, error: 'key 和 stickerId 不能为空' }, 400); return; }
-          // 仿真常识：表情消息只能是一张表情，不能在同一气泡里附带文字说明。
-          if (caption) {
-            sendJson({ ok: false, error: '表情消息不能附带文字；请先用 say（op=send） 把想说的话作为单独气泡发送，再用 say（op=send） 单独发表情' }, 400);
-            return;
-          }
-          if (req.headers['x-agent-token'] && !agentTokenOk(key, req.headers['x-agent-token'])) { sendJson({ ok: false, error: agentTokenMismatchMessage(key, req.headers['x-agent-token']) }, 403); return; }
-          if (req.headers['x-agent-token'] && !v2SessionAllowed(key)) { sendJson({ ok: false, error: '目标不在当前模式允许范围内' }, 403); return; }
-          if (req.headers['x-agent-token'] && !v2ToolEnabled('say')) { sendJson({ ok: false, error: '工具未启用：say（op=send）' }, 403); return; }
-          if (!req.headers['x-agent-token']) { sendJson({ ok: false, error: '发送必须携带 agent token' }, 403); return; }
-          const keyMatch = parseKey(key);
-          if (!keyMatch) { sendJson({ ok: false, error: 'key 格式应为 <平台>:<类型>:<id>，例如 qq:group:123456789' }, 400); return; }
-          const kind = keyMatch.type;
-          const id = Number(keyMatch.id);
-          if (!Number.isFinite(id) || id <= 0 || !sendAllowed(key)) {
-            sendJson({ ok: false, error: '目标不在当前模式允许范围内' }, 403);
-            return;
-          }
-          if (kind === 'private' && atUserId) { sendJson({ ok: false, error: '私聊不需要 @' }, 400); return; }
-          if (shouldBlockSilentReply(key)) { sendJson({ ok: false, error: '静默模式已开启，当前不允许发送' }, 403); return; }
-          if (replyToMessageId !== undefined && replyToMessageId !== null && String(replyToMessageId).trim() !== '' && !/^-?[1-9]\d*$/.test(String(replyToMessageId).trim())) {
-            sendJson({ ok: false, error: 'replyToMessageId 必须是非零整数（消息 id 可能为负数）' }, 400);
-            return;
-          }
-          // 表情也走同一个引用闸门：平台能力、允许引用、私聊默认不带。
-          const stickerQuoteDelivery = schedulingPolicyV2().delivery;
-          const stickerQuoteCapable = platformCapabilityV2('quote');
-          const stickerQuoteAllowed = quoteAllowedFor(stickerQuoteDelivery, { capable: stickerQuoteCapable, private: kind === 'private' });
-          const stickerHasReplyTo = replyToMessageId !== undefined && replyToMessageId !== null && String(replyToMessageId).trim() !== '';
-          const stickerQuoteStatus = !stickerHasReplyTo ? 'none' : (stickerQuoteAllowed ? 'kept' : quoteDropReasonFor(stickerQuoteDelivery, { capable: stickerQuoteCapable }));
-          if (stickerHasReplyTo && !stickerQuoteAllowed) noteOutboundQuote(key, stickerQuoteStatus);
-          let quotedInfo = null;
-          let actualReplyToMessageId = stickerQuoteAllowed ? replyToMessageId : undefined;
-          if (stickerHasReplyTo && stickerQuoteAllowed) {
-            const stForReply = getSocialV2State(key);
-            const resolved = await resolveReplyTargetV2(stForReply, kind, id, String(replyToMessageId).trim());
-            if (!resolved) {
-              sendJson({ ok: false, error: '无法解析被引用消息，请确认 message id 正确且属于当前会话' }, 400);
-              return;
-            }
-            quotedInfo = resolved.info;
-            actualReplyToMessageId = resolved.messageId;
-          }
-          const now = Date.now();
-          try {
-            const st = getSocialV2State(key);
-            const { maxSendPerMinute: maxPerMinute, maxSendPerHour: maxPerHour } = sendLimitV2();
-            const recentMinute = (st.sendTimes || []).filter((t) => now - t < 60000).length;
-            const recentHour = (st.sendTimes || []).filter((t) => now - t < 3600000).length;
-            if ((maxPerMinute > 0 && recentMinute + 1 > maxPerMinute) || (maxPerHour > 0 && recentHour + 1 > maxPerHour)) {
-              sendJson({ ok: false, error: noteSendLimitedV2(key, { recentMinute, recentHour, maxPerMinute, maxPerHour }) }, 429);
-              return;
-            }
-            st.sendTimes.push(now);
-            if (st.sendTimes.length > 500) st.sendTimes = st.sendTimes.slice(-500);
-            const sent = await sendStickerV2(key, stickerId, {
-              replyToMessageId: actualReplyToMessageId,
-              atUserId
-            });
-            if (sent?.skipped) {
-              sendJson({ ok: true, key, skipped: true, sticker: sent.sticker, quote: stickerQuoteStatus });
-              return;
-            }
-            // 记录到二代会话的 recentMessages，让 AI 知道自己发过这个表情
-            const label = sent.entry?.desc || sent.entry?.localNote || '表情包';
-            const text = `[表情包:${label}]`;
-            st.recentMessages.push({
-              messageId: sent.messageId ? String(sent.messageId) : null,
-              sender: '我',
-              text: truncateText(text, 200),
-              plain: truncateText(text, 200),
-              quoteTargetIsSelf: false,
-              isOwner: true,
-              ownerLabel: '我',
-              isSelf: true,
-              media: [],
-              hasMedia: false,
-              forwardIds: [],
-              hasForward: false,
-              sticker: { id: sent.entry?.id || stickerId, desc: sent.entry?.desc || '', localNote: sent.entry?.localNote || '' },
-              time: Date.now()
-            });
-            const recentLimit = Number(cfg.socialV2?.context?.recentLimit) || 100;
-            if (st.recentMessages.length > recentLimit) st.recentMessages.splice(0, st.recentMessages.length - recentLimit);
-            st.lastAiReplyAt = now;
-            st.lastActionAt = now;
-            st.wakeConfig.noActionCount = 0;
-            saveSocialV2State();
-            wakeScheduler.spoke(key);
-            log(`[sticker] 工具发送表情 ${key}: ${sent.entry?.id || stickerId}`);
-            appendActivity(`${key} [sticker] 工具发送表情：${label}`);
-            sendJson({ ok: true, key, sticker: sent.entry, sent: 1, failed: 0, quote: stickerQuoteStatus, quoted: quotedInfo });
-          } catch (error) {
-            const st = getSocialV2State(key);
-            const idx = st.sendTimes.indexOf(now);
-            if (idx >= 0) st.sendTimes.splice(idx, 1);
-            if (st.sendTimes.length > 500) st.sendTimes = st.sendTimes.slice(-500);
-            saveSocialV2State();
-            log(`[sticker] 工具发送表情失败 ${key}: ${error?.message ?? error}`);
-            sendJson({ ok: false, error: `发送表情失败：${error?.message ?? error}` }, 500);
-          }
-          return;
-        }
         if (req.method === 'POST' && url.pathname === '/api/socialV2/collect-sticker') {
           const body = await readBody();
           const key = apiKey(body.key);
@@ -11937,7 +11832,9 @@ let mediaSweepTimer = null;
             return;
           }
           const targetId = target.id;
-          const message = unquoteJsonString(String(body.message ?? '').trim());
+          const stickerSplit = splitStickerMessages([unquoteJsonString(String(body.message ?? '').trim())]);
+          const message = stickerSplit.messages[0] ?? '';
+          const stickerRequests = stickerSplit.requests;
           // 媒体与文件走 segments（中立段数组），纯文本仍走 message；两者可以同时给（文案 + 附件）。
           const segments = Array.isArray(body.segments) && body.segments.length > 0 ? body.segments : null;
           // 引用 id 与端点无关：/api/send/reply 与另两个端点都允许带（是否真的引用由下游按 id 判断）。
@@ -11956,7 +11853,7 @@ let mediaSweepTimer = null;
             sendJson({ ok: false, error: 'AI 已暂停，当前不允许执行发送工具' }, 403);
             return;
           }
-          if (!message && !segments) { sendJson({ ok: false, error: 'message 不能为空' }, 400); return; }
+          if (!message && !segments && stickerRequests.length === 0) { sendJson({ ok: false, error: 'message 不能为空' }, 400); return; }
           if (isPrivate && atUserId) { sendJson({ ok: false, error: '私聊不需要 @' }, 400); return; }
           if (isReply && (replyToMessageId === undefined || replyToMessageId === null || String(replyToMessageId).trim() === '')) {
             sendJson({ ok: false, error: 'replyToMessageId 不能为空' }, 400);
@@ -12012,17 +11909,18 @@ let mediaSweepTimer = null;
           // 且部分成功的已发消息不会被记进 recentMessages。
           const st = getSocialV2State(key);
           const now = Date.now();
+          const wantedSlots = (message || segments ? 1 : 0) + (stickerRequests.length ? 1 : 0);
           try {
             const { maxSendPerMinute: maxPerMinute, maxSendPerHour: maxPerHour } = sendLimitV2();
             const recentMinute = (st.sendTimes || []).filter((t) => now - t < 60000).length;
             const recentHour = (st.sendTimes || []).filter((t) => now - t < 3600000).length;
-            if ((maxPerMinute > 0 && recentMinute + 1 > maxPerMinute) || (maxPerHour > 0 && recentHour + 1 > maxPerHour)) {
+            if ((maxPerMinute > 0 && recentMinute + wantedSlots > maxPerMinute) || (maxPerHour > 0 && recentHour + wantedSlots > maxPerHour)) {
               sendJson({ ok: false, error: noteSendLimitedV2(key, { recentMinute, recentHour, maxPerMinute, maxPerHour }) }, 429);
               return;
             }
             st.sendTimes.push(now);
             if (st.sendTimes.length > 500) st.sendTimes = st.sendTimes.slice(-500);
-            let sentMessages;
+            let sentMessages = [];
             if (segments) {
               const delivered = await deliverSegments(key, segments, {
                 replyToMessageId: actualReplyToMessageId,
@@ -12031,7 +11929,7 @@ let mediaSweepTimer = null;
                 audit: true,
               });
               sentMessages = [{ messageId: String(delivered?.raw?.message_id ?? delivered?.messageId ?? ''), at: now, text: message }];
-            } else {
+            } else if (message) {
               sentMessages = await sendMessagesV2(key, [message], [], actualReplyToMessageId, atUserId);
             }
             recordSentMessagesV2(key, sentMessages);
@@ -12039,10 +11937,12 @@ let mediaSweepTimer = null;
             st.lastActionAt = now;
             st.wakeConfig.noActionCount = 0;
             saveSocialV2State();
-            log(`[send] ${url.pathname} ${key}: 成功 ${sentMessages.length}/1 条`);
-            appendActivity(`${key} [send] 成功 ${sentMessages.length}/1 条：${message.slice(0, 80)}`);
+            log(`[send] ${url.pathname} ${key}: 成功 ${sentMessages.length} 条`);
+            if (sentMessages.length) appendActivity(`${key} [send] 成功 ${sentMessages.length} 条：${message.slice(0, 80)}`);
             if (sentMessages.length > 0) wakeScheduler.spoke(key, { line: message });
-            sendJson({ ok: true, key, sent: sentMessages.length, failed: sentMessages.length ? 0 : 1, quoted: quotedInfo });
+            for (const row of stickerSplit.repeated) noteStickerRequest(key, { intent: row.intent, result: STICKER_RESULT.repeated, entryId: '' });
+            const stickers = stickerRequests.length ? await serveStickerTextV2(key, stickerRequests) : [];
+            sendJson({ ok: true, key, sent: sentMessages.length, failed: sentMessages.length || stickers.length ? 0 : 1, quoted: quotedInfo, stickers: stickers.length });
           } catch (error) {
             if (error?.sent?.length) {
               recordSentMessagesV2(key, error.sent);

@@ -4,8 +4,16 @@
 // 字段（QQ 备注、本地笔记、使用次数）与那个账号绑定，换平台不成立。
 // 所以整套实现在适配器目录里，内核经 src/user-side/sticker.mjs 的门面按能力取用。
 //
-// 两份实现：
-//   · library.mjs  —— 条目归一、库合并、按意思匹配、策略/清单文本
+// 三份实现：
+//   · library.mjs  —— 条目归一、库合并、按意思匹配、清单文本
 //   · describe.mjs —— 让模型看图补说明的那一列提示词与结果解析
+//   · provider.mjs —— 表情提供者：挑图、下载、交给桥接投递（核心只看这个接口）
 export * as library from './library.mjs';
 export * as describe from './describe.mjs';
+export * as provider from './provider.mjs';
+
+import { registerStickerProvider } from '../../../../stickers/provider.mjs';
+import { createProvider } from './provider.mjs';
+
+// 平台自带的能力，核心按平台 id 取；没注册的平台就等于没有表情发送。
+registerStickerProvider('qq', createProvider);

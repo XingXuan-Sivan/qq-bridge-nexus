@@ -85,7 +85,7 @@ import { buildSafetyPrompt } from './runtime/safety-prompt.mjs';
 import { createPromptTexts } from './runtime/prompt-texts/registry.mjs';
 // 桥接要说给模型的短句（段落标记、提醒、状态行）住在 notices/core.mjs，这里只传值。
 import {
-  consoleReminder, consoleTokenLine, foldedHistoryNotice, identityLine, initialPromptNotice,
+  consoleReminder, foldedHistoryNotice, identityLine, initialPromptNotice,
   midTurnInjection, nowLine, participationLine, proactivityLine, roleLine, schedulingMergedNotice,
   schedulingOverflowNotice, snapshotNotice, snapshotUnreadNotice, statusLine, tokenLine, wakeLine,
 } from './runtime/prompt-texts/notices/core.mjs';
@@ -9030,7 +9030,7 @@ let mediaSweepTimer = null;
           const roleWhere = consoleVars['tool.admin_prompt'];
           const roleLineText = roleName ? `${roleLine(roleName, roleWhere)}\n\n` : '';
           // 必须带会话令牌，否则 AI 调用任何 MCP 状态/发送工具都会被拒。
-          const tokenLineText = `${consoleTokenLine(getSocialV2State(key).agentToken)}\n\n`;
+          const tokenLineText = `${tokenLine(getSocialV2State(key).agentToken)}\n\n`;
           const consoleHint = `${consoleVars['act.say'] ? `如果需要在群里发言，请使用发送工具（${consoleVars['act.say']}）；` : ''}${consoleVars['act.finish'] ? `不需要发言就用 ${consoleVars['act.finish']} 交代去向，terminal 写 "silent"。` : ''}`;
           const promptText = `${roleLineText}${tokenLineText}${consoleReminder(message, consoleHint)}`;
           let sessionId = null;

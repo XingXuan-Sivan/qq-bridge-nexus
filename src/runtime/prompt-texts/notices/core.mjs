@@ -18,14 +18,14 @@ export function roleLine(role, tool) {
   return withSuffix(base, hint, Boolean(tool));
 }
 
-/** 唤醒提示里的令牌行。模型调用状态工具时要把这串值原样带进参数。 */
+/**
+ * 令牌行：唤醒提示与控制台后台提醒共用同一句。
+ *
+ * 只讲「怎么用」——工具要 token 时把这一串原样抄过去；不点名具体工具，
+ * 免得工具面调整后这句话变成过期的说明。
+ */
 export function tokenLine(token) {
-  return fill('core.token', '【会话令牌】{{token}}（调用二代状态工具时请在参数中带上此令牌）', { token });
-}
-
-/** 控制台后台提醒里的令牌行。与唤醒块分开措辞：这里点名的是状态/发送工具。 */
-export function consoleTokenLine(token) {
-  return fill('core.console.token', '【会话令牌】{{token}}（调用状态/发送工具时请在参数中带上此令牌）', { token });
+  return fill('core.token', '【会话令牌】{{token}}（工具要 token 时原样抄这串）', { token });
 }
 
 /** 行为段里固定的一句积极性说明：模型据此判断这轮该接话还是潜水，以及长任务要不要冒泡。 */

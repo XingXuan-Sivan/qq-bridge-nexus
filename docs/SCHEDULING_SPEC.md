@@ -291,7 +291,8 @@ scheduling:
     mode: steer            # steer（默认，只引导）| preempt（超时抢占，风险高）| off
   delivery:
     mode: tool             # tool（模型调发送工具）| forward（文本直发，一代语义）
-    quoteProbability: 0.15
+    allowQuote: true
+    noQuoteInPrivate: true
     gapMs: {min: 800, max: 6000}
     maxMessageChars: 500
     mergeHalves: false     # 半句合并：默认关，模型换行分条就是明确意图
@@ -321,7 +322,7 @@ scheduling:
 | `pacing.cooldownMs` | 0（一代没有冷却，靠 10–30s 检查间隔） | 0 |
 | `steer.gapMs` / `steer.maxPerTurn` / `interrupt.mode` | — / — / off | 800 / 3 / steer |
 | `delivery.mode` | forward（文本直发，空格分条，`burstEnabled`） | tool（`qq_send_message`/`qq_reply`） |
-| `delivery.quoteProbability` | 0（一代没有引用工具） | 0.15 |
+| `delivery.allowQuote` | false（一代没有引用工具） | true |
 | `delivery.gapMs` | 1000–3000（`burstIntervalMinMs/MaxMs`；长间隔 10% 2500–5000） | 800–6000 |
 | `delivery.maxMessageChars` | 500（`maxReplyChars`） | 500 |
 | `turn.maxMs` | 60000（一代没有回合内长等待） | 600000（对齐 v2：单次 wait 300s、最多两次） |
@@ -356,7 +357,7 @@ B1 之后，运行时**只认识当前 schema**，没有「旧键」这个概念
 | `send.gapBaseMs/gapPerCharMs/gapJitterMs/burstIntervalMs/longGapProbability/longGapMinMs/longGapMaxMs/maxGapMs` | `delivery.gapMs` | 8 → 1 |
 | `send.burstEnabled/burstMaxMessages` | 删除 | 「一次最多几条」由账号级 `limits.send` 兜底，平台不重复设限 |
 | `send.maxMessageChars` | `delivery.maxMessageChars` | 同名语义 |
-| `send.allowQuote` | `delivery.quoteProbability` | 布尔 → 概率（>0 即允许，默认 0.15 而不是每次都引） |
+| `send.allowQuote` | `delivery.allowQuote` + `delivery.noQuoteInPrivate` | 布尔保留，另加「私聊不引」；出站两条路径共用同一个闸门 |
 | `suppress.skipProbability` / `idleSkipProbability` | `pacing.skipProbability` | 两个键合并 |
 | `suppress.cooldownMs` | `pacing.cooldownMs` | 冷却从行为段搬到调度段 |
 | `behavior.wake.private/at/quote/name/question/keyword/poke` | `trigger.events.{private,atMention,quote,nameMention,question,keyword,poke}` | 触发面整组从行为段搬到调度段；`at`→`atMention`、`name`→`nameMention`、`keyword`→`keywords` |
@@ -379,7 +380,7 @@ B1 只换配置面，运行时行为保持等值。哪些键已经会被读、�
 
 三处刻意的行为变化：
 1. `batching.direct` 固定 `{quietMs: 0, maxWaitMs: 0}`——被人直接找上门不再攒批。原来的 1.2s/3s 只会让「在吗」变成「人呢」。
-2. 引用开关从布尔变成概率：`delivery.quoteProbability > 0` 才算开，默认 0.15 而不是每次都引（30 小时内 19 条发言引用了 19 次，正是这条要治的病）。
+2. 引用拆成两个开关：`delivery.allowQuote` 决定能不能带，`delivery.noQuoteInPrivate` 决定私聊带不带（默认不带）。30 小时内 19 条发言引用了 19 次，其中绝大多数在私聊——一对一的引用气泡只是噪音。
 3. `burstMaxMessages` 的「一次最多 8 条」硬上限取消：账号级 `limits.send` 仍然兜底，平台不再重复设限。
 
 ## 6. 平台能力契约（新平台开箱即用）
@@ -388,7 +389,7 @@ B1 只换配置面，运行时行为保持等值。哪些键已经会被读、�
 
 | capability | 缺省行为 |
 | --- | --- |
-| `quote` | 不引用，`quoteProbability` 忽略 |
+| `quote` | 不引用，`allowQuote` 忽略 |
 | `sticker` | 不发表情，`sticker.*` 全部忽略 |
 | `typing` | 不打字 |
 | `at` | 不 @，用纯文本提及 |
@@ -396,7 +397,7 @@ B1 只换配置面，运行时行为保持等值。哪些键已经会被读、�
 | `reaction` | 不回应表情/贴纸 |
 | `send` | **影响默认档位**：未声明 → 默认 `social-v1`（`delivery.mode: forward`，文本即消息）；声明 → 默认 `social-v2`（`delivery.mode: tool`）。见 §6.1 |
 
-实现：`platform.yml` 的 `capabilities` 由 `readPlatformScheduling()` 解析（小写、去重、未知项忽略），并随结果返回；`send` 也可以从 `tools.yml` 的 `risk: send` 推出来，两处任一满足即可。QQ 档案已声明 `[quote, sticker, at, forward, send]`——它的引用/表情能力本来就在适配器里，这里只是把同一事实写进档案，行为不变。降级的具体表现：档案没写 `quote` → 引用概率再高也不带引用；没写 `sticker` → 提示词里不请求表情（连表情清单都不注入）。「正在输入」不属于调度面，仍由适配器能力位决定。没声明 `capabilities` 一律视为不限制，老档案照旧。
+实现：`platform.yml` 的 `capabilities` 由 `readPlatformScheduling()` 解析（小写、去重、未知项忽略），并随结果返回；`send` 也可以从 `tools.yml` 的 `risk: send` 推出来，两处任一满足即可。QQ 档案已声明 `[quote, sticker, at, forward, send]`——它的引用/表情能力本来就在适配器里，这里只是把同一事实写进档案，行为不变。降级的具体表现：档案没写 `quote` → 允许引用也不带；没写 `sticker` → 提示词里不请求表情（连表情清单都不注入）。「正在输入」不属于调度面，仍由适配器能力位决定。没声明 `capabilities` 一律视为不限制，老档案照旧。
 
 新平台**最小档案**（可运行）：
 

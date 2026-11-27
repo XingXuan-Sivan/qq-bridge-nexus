@@ -1,5 +1,5 @@
 // 平台详情 ›「行为表现」与「调度机制」的分家（SPEC §2/§3.2/§4）：
-// 触发面与引用概率挂在行为页，存储仍在 platform.yml 的 scheduling 段；
+// 触发面与引用开关挂在行为页，存储仍在 platform.yml 的 scheduling 段；
 // 调度页不再出触发面。字段门控按平台声明（能力 / 事件）收放，没声明就不显示。
 // 全部离线、假数据。
 import test from 'node:test';
@@ -46,7 +46,8 @@ test('① 行为页拿到触发面：能力与事件都声明了，四个门控�
     assert.ok(names.includes('trigger.events.atMention'), '声明了 at 就有「被 @」');
     assert.ok(names.includes('trigger.events.quote'), '声明了 quote 就有「被引用」');
     assert.ok(names.includes('trigger.events.poke'), '声明了 poke 事件就有「被拍一拍」');
-    assert.ok(names.includes('delivery.quoteProbability'), '引用概率跟引用开关一起出现');
+    assert.ok(names.includes('delivery.allowQuote'), '允许引用跟引用能力一起出现');
+    assert.ok(names.includes('delivery.noQuoteInPrivate'), '私聊不引用也在引用卡里');
     const sections = view.trigger.spec.filter((item) => item.type === 'section').map((item) => item.name);
     assert.deepEqual(sections, ['section.trigger', 'section.quote'], '两张卡：触发面 + 引用');
     assert.equal(view.trigger.values['trigger.mode'], 'mention+batch', '读到的是平台档案里的值');
@@ -57,7 +58,7 @@ test('① 行为页拿到触发面：能力与事件都声明了，四个门控�
     assert.equal(sched.spec.filter((item) => item.type === 'section').length, 9, '调度页九组卡片');
 
     // 行为页与调度页读的是同一份 scheduling 段：值必须一致。
-    assert.equal(view.trigger.values['delivery.quoteProbability'], sched.values['delivery.quoteProbability']);
+    assert.equal(view.trigger.values['delivery.allowQuote'], sched.values['delivery.allowQuote']);
     assert.equal(view.trigger.values['budget.sendPerMinute'], undefined, '调度页的字段不混进行为页');
   } finally {
     server.close();
@@ -72,7 +73,7 @@ test('② 同一张表单存两包值：话术进 behavior 段、触发面进 sc
       method: 'PUT',
       body: {
         values: { ...view.values, slang: 'group' },
-        scheduling: { ...view.trigger.values, 'trigger.events.poke': false, 'delivery.quoteProbability': 0.3 },
+        scheduling: { ...view.trigger.values, 'trigger.events.poke': false, 'delivery.allowQuote': false },
       },
     });
     assert.equal(saved.status, 200, `保存成功：${saved.text}`);
@@ -81,14 +82,14 @@ test('② 同一张表单存两包值：话术进 behavior 段、触发面进 sc
 
     const yml = fs.readFileSync(path.join(h.temp, 'profiles/platforms/qq/platform.yml'), 'utf8');
     assert.match(yml, /behavior:\n/);
-    assert.match(yml, /quoteProbability: 0\.3/, '引用概率落在 scheduling 段');
+    assert.match(yml, /allowQuote: false/, '引用开关落在 scheduling 段');
     assert.match(yml, /scheduling:\n +preset: social-v2\n/, 'preset 不动，只落差异');
     assert.match(yml, /poke: false/, '触发面也在 scheduling 段');
     assert.doesNotMatch(yml, /behavior:\n(?:.*\n)*? +poke:/, '触发面不写进 behavior 段');
 
     // 存完再算「基于哪档」：改过就不是预设值了。
     const sched = (await call(port, '/api/platforms/qq/scheduling')).json;
-    assert.equal(sched.effectivePreset, 'custom', '改过引用概率就是自定义');
+    assert.equal(sched.effectivePreset, 'custom', '改过引用开关就是自定义');
   } finally {
     server.close();
   }

@@ -209,7 +209,7 @@ import { tighterTier } from './scheduling/batching.mjs';
 import { createPacingState, normalizePacingState, takeToken, refundToken, pacingSnapshot } from './scheduling/pacing.mjs';
 import { clearAcknowledgedOverflow, noteOverflow } from './scheduling/cursor.mjs';
 import { tierOf, semanticWakeReason } from './scheduling/policy.mjs';
-import { toEnginePolicy, schedulingToFlat, schedulingFieldSpecs, presetOfScheduling, SCHEDULING_PRESET_CHOICES, SCHEDULING_PRESETS, SCHEDULING_PRESET_VALUES, behaviorSchedulingSpecs, behaviorSchedulingValues, schedulingPatchFromFlat, resolveSchedulingConfig } from './scheduling/config.mjs';
+import { toEnginePolicy, schedulingToFlat, schedulingFieldSpecs, presetOfScheduling, SCHEDULING_PRESET_CHOICES, SCHEDULING_PRESETS, SCHEDULING_PRESET_VALUES, behaviorSchedulingSpecs, behaviorSchedulingValues, schedulingPatchFromFlat, resolveSchedulingConfig, quoteAllowedFor, quoteDropReasonFor } from './scheduling/config.mjs';
 import { createScheduler as createWakeScheduler } from './scheduling/scheduler.mjs';
 import { heatOf, effectivePolicy, bucketTierOf, shouldInjectAmbient } from './scheduling/heat.mjs';
 // 多管理员名单与能力判定（纯函数；owner 独占项不放进 ADMIN_CAPS）。
@@ -7337,7 +7337,7 @@ let mediaSweepTimer = null;
                 sendJson({ ok: false, error: error?.message ?? '行为值无效' }, 400);
                 return;
               }
-              // 触发面与引用概率存在 scheduling 段：同一张表单交回来的两包值分开校验、一起写。
+              // 触发面与引用开关存在 scheduling 段：同一张表单交回来的两包值分开校验、一起写。
               let schedulingPatch = null;
               if (Object.hasOwn(body, 'scheduling')) {
                 if (!body.scheduling || typeof body.scheduling !== 'object' || Array.isArray(body.scheduling)) {
@@ -9746,11 +9746,14 @@ let mediaSweepTimer = null;
             sendJson({ ok: false, error: 'replyTo 必须是非零整数（消息 id 可能为负数）' }, 400);
             return;
           }
-          // 引用开关：概率为 0 就完全不带引用（@ 不受影响 —— 那是点名，不是引用）。
-          // 引用是平台能力：概率设了也要平台支持才带。
-    const allowQuote = Number(schedulingPolicyV2().delivery.quoteProbability) > 0 && platformCapabilityV2('quote');
-          const droppedQuote = hasReplyTo && !allowQuote;
-          if (droppedQuote) noteOutboundQuote(key, 'dropped');
+          // 引用要平台能力 + 开关都在位：关掉后模型给了 replyTo 也会被丢掉（@ 不受影响 —— 那是点名）。
+          // 一对一没有「在回哪句」的歧义，私聊默认不带引用气泡。
+          const quoteDelivery = schedulingPolicyV2().delivery;
+          const quoteCapable = platformCapabilityV2('quote');
+          const quoteAllowed = quoteAllowedFor(quoteDelivery, { capable: quoteCapable, private: kind === 'private' });
+          const droppedQuote = hasReplyTo && !quoteAllowed;
+          const quoteStatus = !hasReplyTo ? 'none' : (quoteAllowed ? 'kept' : quoteDropReasonFor(quoteDelivery, { capable: quoteCapable }));
+          if (droppedQuote) noteOutboundQuote(key, quoteStatus);
           let mediaType = null;
           let mediaSource = null;
           if (media) {
@@ -9809,8 +9812,7 @@ let mediaSweepTimer = null;
             saveSocialV2State();
           };
           let quotedInfo = null;
-          let actualReplyToMessageId = droppedQuote ? undefined : replyToMessageId;
-          if (actualReplyToMessageId !== undefined && actualReplyToMessageId !== null && String(actualReplyToMessageId).trim() !== '') {
+          let actualReplyToMessageId = droppedQuote ? undefined : replyToMessageId;          if (actualReplyToMessageId !== undefined && actualReplyToMessageId !== null && String(actualReplyToMessageId).trim() !== '') {
             const resolved = await resolveReplyTargetV2(st, kind, id, String(actualReplyToMessageId).trim());
             if (!resolved) {
               releaseSlots(slots);
@@ -9928,7 +9930,7 @@ let mediaSweepTimer = null;
               }
             },
           });
-          sendJson({ ok: true, key, handle, queued: true, messages: planned.items.map((item) => item.text), mediaPending: Boolean(media), ...(quotedInfo ? { quoted: quotedInfo } : {}) });
+          sendJson({ ok: true, key, handle, queued: true, messages: planned.items.map((item) => item.text), mediaPending: Boolean(media), quote: quoteStatus, ...(quotedInfo ? { quoted: quotedInfo } : {}) });
           return;
         }
 
@@ -10399,9 +10401,16 @@ let mediaSweepTimer = null;
             sendJson({ ok: false, error: 'replyToMessageId 必须是非零整数（消息 id 可能为负数）' }, 400);
             return;
           }
+          // 表情也走同一个引用闸门：平台能力、允许引用、私聊默认不带。
+          const stickerQuoteDelivery = schedulingPolicyV2().delivery;
+          const stickerQuoteCapable = platformCapabilityV2('quote');
+          const stickerQuoteAllowed = quoteAllowedFor(stickerQuoteDelivery, { capable: stickerQuoteCapable, private: kind === 'private' });
+          const stickerHasReplyTo = replyToMessageId !== undefined && replyToMessageId !== null && String(replyToMessageId).trim() !== '';
+          const stickerQuoteStatus = !stickerHasReplyTo ? 'none' : (stickerQuoteAllowed ? 'kept' : quoteDropReasonFor(stickerQuoteDelivery, { capable: stickerQuoteCapable }));
+          if (stickerHasReplyTo && !stickerQuoteAllowed) noteOutboundQuote(key, stickerQuoteStatus);
           let quotedInfo = null;
-          let actualReplyToMessageId = replyToMessageId;
-          if (replyToMessageId !== undefined && replyToMessageId !== null && String(replyToMessageId).trim() !== '') {
+          let actualReplyToMessageId = stickerQuoteAllowed ? replyToMessageId : undefined;
+          if (stickerHasReplyTo && stickerQuoteAllowed) {
             const stForReply = getSocialV2State(key);
             const resolved = await resolveReplyTargetV2(stForReply, kind, id, String(replyToMessageId).trim());
             if (!resolved) {
@@ -10455,7 +10464,7 @@ let mediaSweepTimer = null;
             wakeScheduler.spoke(key);
             log(`[sticker] 工具发送表情 ${key}: ${sent.entry?.id || stickerId}`);
             appendActivity(`${key} [sticker] 工具发送表情：${label}`);
-            sendJson({ ok: true, key, sticker: sent.entry, sent: 1, failed: 0, quoted: quotedInfo });
+            sendJson({ ok: true, key, sticker: sent.entry, sent: 1, failed: 0, quote: stickerQuoteStatus, quoted: quotedInfo });
           } catch (error) {
             const st = getSocialV2State(key);
             const idx = st.sendTimes.indexOf(now);

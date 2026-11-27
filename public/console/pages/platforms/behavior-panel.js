@@ -1,6 +1,6 @@
 // 平台 ›「行为表现」：触发面 + 两组表达式字段 + 语感提示词。
 //
-// 权威存储：profiles/platforms/<平台>/platform.yml 的 scheduling 段（触发面与引用概率）
+// 权威存储：profiles/platforms/<平台>/platform.yml 的 scheduling 段（触发面与引用开关）
 // 与 behavior 段（话术），以及同级 style.md。
 // 字段规格由后端下发（GET /api/platforms/<平台>/behavior 的 spec / trigger.spec），页面不自带一份。
 // 值与字段一一对应（`maxListCount`、`slang`），嵌套形状只在后端，

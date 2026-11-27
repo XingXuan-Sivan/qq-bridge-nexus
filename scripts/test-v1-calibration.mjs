@@ -111,7 +111,7 @@ test('v1 预设与契约表一致', () => {
   assert.equal(V1.interrupt.mode, 'off');
   // 送达：直接转发，不引用、不分条等太久。
   assert.deepEqual(V1.delivery, {
-    mode: 'forward', quoteProbability: 0, gapMs: { min: 1000, max: 3000 }, maxMessageChars: 500,
+    mode: 'forward', allowQuote: false, noQuoteInPrivate: true, gapMs: { min: 1000, max: 3000 }, maxMessageChars: 500,
     mergeHalves: false, maxMessagesPerReply: 8, longGapProbability: 0.1,
   });
   // 回合上限 60 秒，延后回话 1 分钟起。

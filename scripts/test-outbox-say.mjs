@@ -141,11 +141,12 @@ await test('replyTo 与 mention 只挂在第一条上', async ({ st, post, sent 
   assert.ok(!second.body.message.some((seg) => seg.type === 'reply' || seg.type === 'at'), '第二条不再重复引用/@');
 });
 
-await test('引用开关关掉时完全不带引用，并记一条 dropped', { scheduling: { delivery: { quoteProbability: 0 } } }, async ({ h, st, post, sent }) => {
+await test('允许引用关掉时完全不带引用，并记一条 disabled', { scheduling: { delivery: { allowQuote: false } } }, async ({ h, st, post, sent }) => {
   st.recentMessages = [...(st.recentMessages ?? []), { seq: 7, messageId: '9001', sender: '群友', text: '被引用的原话' }];
   const res = await post('/api/outbox/say', { key: KEY, messages: ['收到'], replyTo: '7' });
   assert.equal(res.status, 200, JSON.stringify(res.json));
-  assert.ok(!res.json.quoted, '开关关掉时不回 quoted');
+  assert.ok(!res.json.quoted, '关掉时不回 quoted');
+  assert.equal(res.json.quote, 'disabled', '结果里要告诉模型引用被丢的原因');
 
   await waitFor(() => sent.filter(isSend).length >= 1, { label: '消息投出去' });
   const [first] = sent.filter(isSend);
@@ -154,7 +155,7 @@ await test('引用开关关掉时完全不带引用，并记一条 dropped', { s
   const ledger = path.join(h.temp, 'state', 'outbound.jsonl');
   await waitFor(() => fs.existsSync(ledger), { label: '引用台账落盘' });
   const rows = fs.readFileSync(ledger, 'utf8').trim().split('\n').map((line) => JSON.parse(line));
-  assert.ok(rows.some((row) => row.key === KEY && row.quote === 'dropped'), '台账记 dropped');
+  assert.ok(rows.some((row) => row.key === KEY && row.quote === 'disabled'), '台账记 disabled');
 });
 
 await test('引用开着时正常带引用，并记一条 kept', async ({ h, st, post, sent }) => {

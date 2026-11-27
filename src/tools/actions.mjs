@@ -47,12 +47,12 @@ export const ACTIONS = Object.freeze([
     summary: '把要说的话发给会话：分条文本、引用、@、媒体、表情/拍一拍；媒体先拿句柄再后台发。',
     params: {
       messages: optional('string[]', '要分条说的话，每个元素单独一条'),
-      replyTo: optional('string', '引用回复的消息 id'),
+      replyTo: optional('string', '要指明在回哪一句时才给；多数发言不用，私聊不带'),
       mention: optional('string', '要 @ 的 QQ 号（群聊）'),
       media: optional('{ path | url, type, name? }', 'type=image|voice|video|file|sticker'),
       reactions: optional('string[]', 'poke:<qq> 或 sticker:<id>'),
     },
-    returns: '{ handle, messages, mediaPending? }',
+    returns: '{ handle, messages, mediaPending?, quote? }',
     requires: ['say'],
     maxBlockMs: 3000,
     ops: [

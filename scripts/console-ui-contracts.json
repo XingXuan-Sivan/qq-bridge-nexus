@@ -258,7 +258,8 @@
         "steer.maxPerTurn": 3,
         "interrupt.mode": "steer",
         "delivery.mode": "tool",
-        "delivery.quoteProbability": 0.15,
+        "delivery.allowQuote": true,
+        "delivery.noQuoteInPrivate": true,
         "delivery.gapMs": {
           "min": 800,
           "max": 6000

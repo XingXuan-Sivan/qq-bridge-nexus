@@ -10,7 +10,7 @@ import path from 'node:path';
 
 import {
   DEFAULT_PRESET, DEFAULT_SCHEDULING, SCHEDULING_PRESETS, behaviorSchedulingSpecs, behaviorSchedulingValues,
-  presetOfScheduling, resolveSchedulingConfig,
+  presetOfScheduling, quoteAllowedFor, quoteDropReasonFor, resolveSchedulingConfig,
   schedulingFieldSpecs, schedulingPatchFromFlat, schedulingPresetDiff, schedulingToFlat, toEnginePolicy,
 } from '../src/scheduling/config.mjs';
 import { readPlatformScheduling, writePlatformScheduling } from '../src/platforms/index.mjs';
@@ -58,8 +58,10 @@ test('两档预设的关键差异落在引擎策略上', () => {
   assert.deepEqual(v2.presence.observeMs, 300000);
   assert.equal(v1.delivery.mode, 'forward');
   assert.equal(v2.delivery.mode, 'tool');
-  assert.equal(v1.delivery.quoteProbability, 0);
-  assert.equal(v2.delivery.quoteProbability, 0.15);
+  assert.equal(v1.delivery.allowQuote, false);
+  assert.equal(v2.delivery.allowQuote, true);
+  assert.equal(v1.delivery.noQuoteInPrivate, true);
+  assert.equal(v2.delivery.noQuoteInPrivate, true);
   assert.equal(toEnginePolicy(v1).skipProbability, 0.15);
   assert.equal(toEnginePolicy(v2).skipProbability, 0);
 });
@@ -189,10 +191,10 @@ test('发言上限与延后回话也在调度段：预设值落位、可选 0、
   assert.equal(policy.turn.deferred.maxQuietMs, 600000);
 });
 
-test('扁平往返与档位判定：51 个叶子、改一个就是自定义、差异只留改过的', () => {
+test('扁平往返与档位判定：52 个叶子、改一个就是自定义、差异只留改过的', () => {
   const v2 = resolveSchedulingConfig({}).config;
   const flat = schedulingToFlat(v2);
-  assert.equal(Object.keys(flat).length, 51);
+  assert.equal(Object.keys(flat).length, 52);
   assert.equal(flat['budget.sendPerMinute'], 10);
   assert.equal(flat['turn.deferred.enabled'], true);
   assert.deepEqual(flat['presence.runMs'], { min: 1800000, max: 1800000 }, '区间是一整块，不拆成 min/max 键');
@@ -265,16 +267,18 @@ test('行为页的触发面：按平台能力与事件门控，值仍是调度�
   assert.ok(names.includes('trigger.events.atMention'));
   assert.ok(names.includes('trigger.events.quote'));
   assert.ok(names.includes('trigger.events.poke'));
-  assert.ok(names.includes('delivery.quoteProbability'));
+  assert.ok(names.includes('delivery.allowQuote'));
+  assert.ok(names.includes('delivery.noQuoteInPrivate'));
   assert.equal(full.filter((item) => item.type === 'section').map((item) => item.name).join(','), 'section.trigger,section.quote');
   assert.equal(full.find((item) => item.name === 'trigger.mode').type, 'select');
 
   // 没声明 at：那一格不出现（不是显示成「关」）。
   const noAt = behaviorSchedulingSpecs(config, { preset: 'social-v2', capabilities: ['quote'], events: ['poke'] });
   assert.equal(noAt.some((item) => item.name === 'trigger.events.atMention'), false);
-  // 没声明 quote：引用开关与引用概率一起消失，整张「引用」卡也不出现。
+  // 没声明 quote：两个引用开关一起消失，整张「引用」卡也不出现。
   const noQuote = behaviorSchedulingSpecs(config, { preset: 'social-v2', capabilities: ['at'], events: ['poke'] });
-  assert.equal(noQuote.some((item) => item.name === 'delivery.quoteProbability'), false);
+  assert.equal(noQuote.some((item) => item.name === 'delivery.allowQuote'), false);
+  assert.equal(noQuote.some((item) => item.name === 'delivery.noQuoteInPrivate'), false);
   assert.equal(noQuote.some((item) => item.name === 'section.quote'), false);
   // 没声明 poke 事件：拍一拍不出现。
   const noEvents = behaviorSchedulingSpecs(config, { preset: 'social-v2', capabilities: ['at', 'quote'], events: [] });
@@ -284,7 +288,7 @@ test('行为页的触发面：按平台能力与事件门控，值仍是调度�
   const values = behaviorSchedulingValues(config, { capabilities: ['at'], events: [] });
   assert.equal(values['trigger.events.atMention'], true);
   assert.equal('trigger.events.poke' in values, false);
-  assert.equal('delivery.quoteProbability' in values, false);
+  assert.equal('delivery.allowQuote' in values, false);
   assert.equal(typeof values['trigger.events.private'], 'boolean');
 });
 
@@ -313,6 +317,24 @@ test('写盘：只把与预设不同的部分写回 platform.yml，改回预设�
   const reverted = fs.readFileSync(path.join(dir, 'platform.yml'), 'utf8');
   assert.match(reverted, /scheduling:\n {2}preset: social-v2\n/);
   assert.doesNotMatch(reverted, /quietMs/);
+});
+
+test('引用闸门：能力 + 开关 + 私聊三件事各管一段，出站两条路径共用', () => {
+  const on = { allowQuote: true, noQuoteInPrivate: true };
+  assert.equal(quoteAllowedFor(on, { capable: true, private: false }), true, '群聊、有能力、开关开着：带引用');
+  assert.equal(quoteAllowedFor(on, { capable: true, private: true }), false, '私聊默认不带');
+  assert.equal(quoteDropReasonFor(on, { capable: true }), 'private', '私聊丢引用报 private');
+
+  const off = { allowQuote: false, noQuoteInPrivate: true };
+  assert.equal(quoteAllowedFor(off, { capable: true, private: false }), false, '开关关掉群聊也不带');
+  assert.equal(quoteDropReasonFor(off, { capable: true }), 'disabled');
+
+  const noCap = { allowQuote: true, noQuoteInPrivate: false };
+  assert.equal(quoteAllowedFor(noCap, { capable: false, private: false }), false, '平台没有引用能力就不带');
+  assert.equal(quoteDropReasonFor(noCap, { capable: false }), 'disabled');
+
+  // 私聊显式允许时（关掉「私聊不引用」）应当带引用。
+  assert.equal(quoteAllowedFor({ allowQuote: true, noQuoteInPrivate: false }, { capable: true, private: true }), true);
 });
 
 if (failures > 0) {

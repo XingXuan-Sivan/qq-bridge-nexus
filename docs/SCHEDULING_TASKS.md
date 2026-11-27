@@ -19,7 +19,7 @@
 | B2 | 会话调度状态机 | B1 | `src/scheduling/engine.mjs` + 单定时器 + 回放工具（对照历史台账） | 5–7 天 |
 | B3 | 在场与观察 | B2 | `observing`/`held`、注入式观察、`presence.jsonl` | 4–5 天 |
 | B4 | 引导（steer）与忙时让路 | B2 | `steer.mjs`、busy 判定收紧、`steer` 台账 | 3–4 天 |
-| B5 | 投递简化 | B1 | `delivery.gapMs`、引用概率、半句合并默认关 | 2–3 天 |
+| B5 | 投递简化 | B1 | `delivery.gapMs`、引用开关、半句合并默认关 | 2–3 天 |
 | B6 | 平台能力契约 | B1,B5 | `capabilities` 降级、最小平台 smoke | 3–4 天 |
 | C | 迁移兼容层清理 | 无 | 删 `platforms.mjs` 旧形状解码、命令表 `migrated` 双路径、`legacyAccess`、旧准入迁移 | 1–2 天 |
 
@@ -140,8 +140,8 @@ node scripts/watch-message-link.mjs --json --hours 24
 - [ ] 真实群 24h 数据（与上面同一项）。
 
 **P4 两页落地（2026-11-27）**
-- [x] 触发面（`trigger.*`）与 `delivery.quoteProbability` 渲染到「行为表现」页第一张卡，存储仍在 `scheduling` 段（`pageOf(path)` 决定归属）。
-- [x] 能力/事件门控：`atMention`→`at`、`quote`+`quoteProbability`→`quote`、`poke`→平台 `events` 声明；能力空清单放行，事件无兜底。
+- [x] 触发面（`trigger.*`）与 `delivery.allowQuote` / `noQuoteInPrivate` 渲染到「行为表现」页第一张卡，存储仍在 `scheduling` 段（`pageOf(path)` 决定归属）。
+- [x] 能力/事件门控：`atMention`→`at`、`quote` + 两个引用开关→`quote`、`poke`→平台 `events` 声明；能力空清单放行，事件无兜底。
 - [x] 一次保存两包：`PUT /api/platforms/:id/behavior` 接受 `{values, scheduling}`，先整体校验再分别写盘，坏包整单拒绝、文件不动。
 - [x] 平台自定义字段：`platform.yml` 的 `behaviorFields:` 声明 + `behavior.platform.<name>` 存储 + 扁平名 `platform.<name>` + 末卡「这个平台自己的」；声明坏只记问题。
 - [x] 字段级门控 `FIELD_REQUIRES`：`sticker.*` 需 `sticker` 能力，渲染与保存读同一张表。
@@ -222,12 +222,12 @@ node scripts/watch-message-link.mjs --json --hours 24   # 看 steer 计数 / que
 **目标**：投递层从 11 个参数收到 5 个，且「引用 100%」这类问题不再可能悄悄发生。
 
 **范围**
-- 改 `src/outbox/index.mjs`：`gapBaseMs/gapPerCharMs/gapJitterMs/burstIntervalMs/longGap*/maxGapMs` → `gapMs{min,max}`；`allowQuote` → `quoteProbability`；半句合并默认关（保留开关）。
-- `platform.yml`：键名合并归 B1（`send.*` → `delivery.*`），本批只调 `delivery.gapMs` 与 `delivery.quoteProbability` 的默认值，不再改键名。
+- 改 `src/outbox/index.mjs`：`gapBaseMs/gapPerCharMs/gapJitterMs/burstIntervalMs/longGap*/maxGapMs` → `gapMs{min,max}`；`allowQuote` → `delivery.allowQuote`（另加「私聊不引用」）；半句合并默认关（保留开关）。
+- `platform.yml`：键名合并归 B1（`send.*` → `delivery.*`），本批只调 `delivery.gapMs` 与引用开关的默认值，不再改键名。
 - 新增 golden 测试：同一段长文在不同 `maxMessageChars` 下切分不丢字、顺序不变。
 
 **进度（2026-11-26）**
-- [x] `gapMs{min,max}` / `quoteProbability` / burst 上限删除（B1/B2 同批完成，本批复核未回潮）。
+- [x] `gapMs{min,max}` / burst 上限删除（B1/B2 同批完成，本批复核未回潮）。
 - [x] 半句合并默认关：新增 `delivery.mergeHalves`（默认 false），只有显式打开才走启发式合并。
 - [x] 切分 golden：`test-outbox.mjs` 覆盖 12/30/80/500 四种上限，拼回原文、单条不超限。
 
@@ -267,7 +267,7 @@ node scripts/test-outbound-split.mjs
 **退出条件**
 - [ ] mock 平台零调度配置跑通 smoke；默认 preset 符合 SPEC §6.1（R1 下 mock 无 `send` 工具 → `social-v1`，且 `delivery.mode` 为 `forward`，文本能真的发出去）。
 - [ ] 补一个「声明了 `send` 工具」的 mock 变体，默认落到 `social-v2`。
-- [x] 缺 `quote` 时 `quoteProbability` 被忽略且不报错；缺 `sticker` 时不请求表情。
+- [x] 缺 `quote` 时引用开关被忽略且不报错；缺 `sticker` 时不请求表情。
 - [ ] 平台档案写 `scheduling.trigger.mode` 之外的调度键被拒。
 - [ ] QQ 平台加 `capabilities: [quote, sticker, typing, at, forward]` 后行为不变（回归）。
 
@@ -340,13 +340,13 @@ node scripts/test-commands.mjs
 | D-007 | 复核 | 2026-11-26 | D2 | 配置面 20 项 | 增至 24 项（B2b 后 41 项，含 B5 的 mergeHalves）：`trigger.ambientProbability`、`pacing.skipProbability`、`pacing.cooldownMs`、`spin.{afterMs,probability,cooldownMs}` | 一代的「选择性沉默 0.15」与「冷场试探 6min/25%」在 20 项里无处表达，照抄会失真 | SPEC §5 与 §5.2 同步；B1 schema 按 24 项做 | 已定 |
 | D-008 | 实施 | 2026-11-26 | D1 | B1 只换配置面 | 三项立即生效（`trigger.*`/`batch.*`/`budget.wakesPerHour`），其余只进 schema；`batching.direct` 固定 0/0；heat 的窗口与阈值变常量 | 直接套 SPEC §5.2 目标值会在没有 hold/observe 时改变群聊节拍；`direct` 攒批只会让「在吗」变「人呢」 | SPEC §5.5 写清边界；`heat.*` 三键从 schema 移除，只留 `budget.wakesPerHour` | 已定（B1 落地） |
 | D-009 | 实施 | 2026-11-26 | D2 | `behavior.pacing.*` 四项迁入 `scheduling.*` | B1 不迁，仍由 `src/session/pace.mjs` 读行为段 | 在场窗口要被 B3 的 observing 取代，提前搬会变成同一概念两处生效 | B3 一次性迁移，迁完删除行为段四键 | 已定（延后到 B3） |
-| D-010 | 实施 | 2026-11-26 | D2 | 行为段 `send.*` / `suppress.*` 原样搬运 | 两处语义收紧：`send.allowQuote` 布尔 → `delivery.quoteProbability`（>0 才算开，默认 0.15）；`burstMaxMessages`「一次最多 8 条」硬上限取消 | 30 小时 19 条发言引用 19 次（ratio 1.0），布尔开关只会「全引」或「全不引」；条数上限应由账号级 `limits.send` 兜底，平台不重复设限 | SPEC §5.4/§5.5 记录；回归断言在 `test-outbox-say.mjs`（quoteProbability 0 → 不带引用）与 `test-outbox.mjs`（gapMs 区间） | 已定（B1b 落地） |
+| D-010 | 实施 | 2026-11-26 | D2 | 行为段 `send.*` / `suppress.*` 原样搬运 | 两处语义收紧：引用拆成 `delivery.allowQuote`（能否带）与 `delivery.noQuoteInPrivate`（私聊带不带，默认不带）；`burstMaxMessages`「一次最多 8 条」硬上限取消 | 30 小时 19 条发言引用 19 次（ratio 1.0），其中私聊 97/149——一对一不缺「在回哪句」；条数上限应由账号级 `budget.send*` 兜底，平台不重复设限 | SPEC §5.4/§5.5 记录；回归断言在 `test-outbox-say.mjs`（`allowQuote: false` → 不带引用且回 `disabled`）与 `test-outbox.mjs`（gapMs 区间） | 已定（B1b 落地） |
 | D-011 | 实施 | 2026-11-26 | D2 | P1c 按 SPEC §5.2 把行为段旧键一次删净，行为保持不变 | 四处映射落地：`pacing.replyDelayMs` → 调度段同名键；`pacing.presenceWindowMs` 直接删（qq 出厂 `{0,0}`，在场改由 P3 段式 `presence.*` 表达）；`idleAfterMs/idleEveryMs` → `spin.afterMs/spin.cooldownMs`（`trigger.events.idle` 仍 false）；`delivery.merge` → `trigger.events.backlog`。**一处行为差**：冷场试探去重窗口 360000 → `spin.cooldownMs` 5400000 | spec 已定「probeAfterMs 合并进 spin.cooldownMs」，两个键在说同一件事；qq 原值 6 分钟、v2 预设 90 分钟，按预设走 | 记入 P5 校准清单（v1/v2 实跑时观察冷场试探是否过稀，必要时调 `spin.cooldownMs`）；`rg 'presenceWindowMs\|probeAfterMs\|idleAfterMs\|idleEveryMs\|forwardFinal' src profiles` = 0 | 已定 |
 | D-012 | 实施 | 2026-11-26 | D2 | `budget.sendPerMinute/sendPerHour`（原 `limits.send`）随 P1 一起迁进调度段 | 推迟到 P2：账号级限速仍读 `config.limits.send`（`config.json` 10/140），控制台 `POST /api/config/send-limit` 也仍写它 | 现在切会让配置页的「发言上限」变成摆设（调度页 P2 才建，届时才有地方改新键）；SPEC 的 P1 退出判据也不含这两项 | P2 建调度页时一并切换并保留 send-limit 兼容或改指向 | 已闭环（P2，见 D-014） |
 | D-013 | 实施 | 2026-11-27 | D2 | P2 按 SPEC §1 把平台详情页拆成四页，能力页并入概览 | 能力页**暂时仍单独一页**（`TABS_COMMON` 保留 `capabilities`），用户平台加「调度机制」「行为表现」两页 | 能力清单目前由注册表下发、结构独立；并进概览要先重排概览的诊断卡，和「先让配置面可用」不是一件事 | 记入待办（概览重排时再并）；`scripts/test-console-static.mjs` 与 `test-console-ui.mjs` 按五页断言 | 已定（能力页留待后续） |
 | D-014 | 实施 | 2026-11-27 | D2 | `budget.send*` 与 `turn.deferred.*` 随 P2 迁进调度段，并删掉 `POST /api/config/send-limit` | 账号级上限改由平台调度 `budget` 读（`sendLimitV2()`），配置页那对输入框删掉、只留最近 24 小时拦截计数；延后回话改由 `turnDeferredV2()` 读，行为段 `deferred` 整组删掉 | 同一组值只能有一处能改；`config.json` 里留 `limits.send` 会让「设置项写了没人读」，两个写口也会互相覆盖 | `config.json` 删 `limits.send`；`profiles/platforms/qq/platform.yml` 的 `behavior.deferred` 改写成 `scheduling.turn.deferred`；`test-config-unify.mjs` / `test-send-limit-console.mjs` 改写；`rg 'send-limit\|limits\.send' src public scripts` = 0（历史文档除外） | 已定（P2 落地） |
 | D-015 | 实施 | 2026-11-27 | D2 | P3 按 `docs/PRESENCE_CONTINUITY.md` 落段式在场 | 四处按设计稿收紧：`checkMs` 是**静默回看**（`runPending>0` 才开回合）；段内续段不吃合批窗口、不扣唤醒预算；增量提示词只带「上一句 + 新消息 + 第几次交接」（`continuity.md`）；`finished()` 在段内直接续段而不是先退场 | 设计稿只说"到点回看"，不静默就会为了看一眼花一次唤醒；段内续段再领预算是把一次发言算两次；完整快照重发会把同一笔 token 花两遍 | 观测：`replay-scheduling.mjs --runs`、`presence.jsonl` 段字段；单测见 `test-scheduling-engine.mjs` 段用例 | 已定（P3 落地） |
-| D-016 | 实施 | 2026-11-27 | D2 | P4 把触发面（`trigger.*`）与引用概率挂到「行为表现」页 | 页面归属改了、**存储没动**：仍是 `platform.yml` 的 `scheduling.trigger` 与 `scheduling.delivery.quoteProbability`；调度页的字段清单按 `pageOf(path)` 过滤掉这一组 | §3.2 说「听什么」归行为页，§2 的十组里本来就没有 trigger；把「设置项属于哪一页」和「值存在哪个段」解耦，才不用为了搬家改存储 | 验收：`schedulingFieldSpecs()` 九组、无 `trigger.*`；`behaviorSchedulingSpecs()` 按 `capabilities`/`events` 收放四个门控项；`test-platform-pages.mjs` 三例（读、两包一起写、坏包整体拒绝） | 已定（P4 落地） |
+| D-016 | 实施 | 2026-11-27 | D2 | P4 把触发面（`trigger.*`）与引用开关挂到「行为表现」页 | 页面归属改了、**存储没动**：仍是 `platform.yml` 的 `scheduling.trigger` 与 `scheduling.delivery.allowQuote`；调度页的字段清单按 `pageOf(path)` 过滤掉这一组 | §3.2 说「听什么」归行为页，§2 的十组里本来就没有 trigger；把「设置项属于哪一页」和「值存在哪个段」解耦，才不用为了搬家改存储 | 验收：`schedulingFieldSpecs()` 九组、无 `trigger.*`；`behaviorSchedulingSpecs()` 按 `capabilities`/`events` 收放四个门控项；`test-platform-pages.mjs` 三例（读、两包一起写、坏包整体拒绝） | 已定（P4 落地） |
 | D-017 | 实施 | 2026-11-27 | D2 | P4b 加平台自定义行为字段（C-03）与字段级门控（C-04） | `platform.yml` 新增 `behaviorFields:` 声明（name/label/type/values/default/hint/requires），值存 `behavior.platform.<name>`；内置字段的门控写成 `FIELD_REQUIRES`（`sticker.*` 需 `sticker` 能力），渲染与保存读同一张表 | 平台语法不能只靠改内核：QQ 有、别的平台没有的表达要能就地声明，内核只做类型与表单，语义归平台自己；渲染与保存共用门控才不会「看不到却存得进去」 | 声明坏只记问题并按无自定义字段继续跑（不清空整段语感配置）；`behaviorFieldSpecs()` 末卡「这个平台自己的」；扁平名统一 `platform.<name>`；验收：`test-behavior.mjs` 自定义字段一例 + `test-platform-pages.mjs` 沙盒平台一例（读/写/坏名/坏值） | 已定（P4b 落地） |
 | D-018 | 实施 | 2026-11-27 | D2 | P5 v1 校准：`social-v1` 到底是「另一套形态」而不是「v2 调小」 | `presence.observeMs = 0` 按「段内不按静默结账」解释（段只由 `runMs`/`maxExchanges` 收尾）；`checkMs` 是纯回看，没人不开口；跳过率 15% 是 `pacing.skipProbability`，直接对话档不吃；送达 `forward` 由回合结束分支直发，模型不调发送工具 | v1 的观感来自「一段 15–30 分钟在群里泡着、每 10–30 秒瞄一眼、约 15% 的话故意不接」，参数只是它的投影；把 observeMs=0 读成「立即结账」会让段秒结束，整段形态就没了 | 观测口径：`replay-scheduling --calibration`（唤醒密度、回看次数与间隔、跳过率）；单测 `test-v1-calibration.mjs`；真群窗口另记 | 已定（P5 代码侧）；真群窗口待跑 |
 | D-019 | 修复 | 2026-11-27 | D2 | 唤醒被提前放弃时，调度器必须收口（否则会话永远卡在 busy） | `wakeScheduler.abort(key,{reason,retryAt})`：在段内 → `runPending += 1`、`runCheckAt` 顺延（封顶 `runCapAt`）、回 `observing`，等回看自己续段；不在段内 → 有 `retryAt` 走 `delaying`，否则退回 `idle`。`deliverPromptNow` 的每条提前返回（`wake_blocked`、准入拒绝、节奏拦截、会话重置、投递中途放弃）与 `deliverWakeV2` 的 catch 都调它，替代裸 `skipWake()` | 现场：私聊 `02:26:23` continuity 唤醒被 `pace_cooldown` 拦下，调度器已记 `turn_start` 并进 `busy`，之后再无 `turn_end`，`presence.jsonl` 里 busy 挂了 31 分钟——所有入站都只能 `defer because=busy`，只有 @/引用能靠 steer 插话。根因是 `openTurnForWakeV2` 对 `deliverWakeV2` 是 fire-and-forget，且投递内部放弃路径对调度器完全静默（`skipWake()` 只清 pending key 与租约） | 另一处同源偏差一并修：`createTurns` 从未接 `turn.maxMs`，回合硬顶恒为 `src/turn/index.mjs` 的 300 秒，调度页配 600 秒也不生效；现在传 `maxMs: () => schedulingPolicyV2().turn.maxMs`，`turn.open()` 支持函数参数、每次开账现取 | 已定（代码 1370efe 之后的本批）；单测 `test-scheduling-engine.mjs` 3 条 abort 用例 + `test-turn-contract.mjs` 的函数化 maxMs 用例 |

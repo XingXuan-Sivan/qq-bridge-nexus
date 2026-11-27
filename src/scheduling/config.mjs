@@ -69,7 +69,9 @@ export const SCHEDULING_SCHEMA = Object.freeze({
   'interrupt.mode': { type: 'enum', values: ['steer', 'preempt', 'off'] },
 
   'delivery.mode': { type: 'enum', values: ['tool', 'forward'] },
-  'delivery.quoteProbability': { type: 'probability' },
+  // 引用：要不要带「回复某条消息」的气泡。一对一没有「在回哪句」的歧义，私聊默认不带。
+  'delivery.allowQuote': { type: 'boolean' },
+  'delivery.noQuoteInPrivate': { type: 'boolean' },
   'delivery.gapMs': { type: 'range', min: 0, max: 60000 },
   'delivery.maxMessageChars': { type: 'count', min: 1, max: 20000 },
   'delivery.mergeHalves': { type: 'boolean' },
@@ -94,7 +96,7 @@ export const SCHEDULING_GROUPS = Object.freeze([
   { id: 'spin', title: '冷场与试探', hint: '安静多久可以主动冒个泡、冒泡的概率与冷却。' },
   { id: 'pacing', title: '节奏', hint: '回复前的等待、两次开口之间的冷却、对积压的选择性沉默。' },
   { id: 'steer', title: '插话', hint: '回合进行中又来了消息：怎么追加、最多插几次。' },
-  { id: 'delivery', title: '发送形态', hint: '分条还是整段、引用概率、条间间隔与单条长度。' },
+  { id: 'delivery', title: '发送形态', hint: '分条还是整段、要不要引用、条间间隔与单条长度。' },
   { id: 'turn', title: '回合', hint: '单回合时长上限，以及「稍后再说」的窗口。' },
 ]);
 
@@ -152,7 +154,8 @@ export const SCHEDULING_FIELDS = Object.freeze({
   'interrupt.mode': { label: '插话方式', hint: 'steer 顺着说；preempt 打断重来；off 不插。' },
 
   'delivery.mode': { label: '发送方式', hint: 'tool 调工具发；forward 走平台转发。' },
-  'delivery.quoteProbability': { label: '引用概率' },
+  'delivery.allowQuote': { label: '允许引用', hint: '关掉后模型给了 replyTo 也会被丢掉。' },
+  'delivery.noQuoteInPrivate': { label: '私聊不引用', hint: '一对一没有「在回哪句」的歧义，默认不带引用气泡。' },
   'delivery.gapMs': { label: '分条间隔' },
   'delivery.maxMessageChars': { label: '单条最长字数' },
   'delivery.mergeHalves': { label: '两半合并发送' },
@@ -168,11 +171,11 @@ export const SCHEDULING_FIELDS = Object.freeze({
 /**
  * 挂在行为表现页上的调度字段。
  *
- * 触发面整组跟着 `SCHEDULING_GROUPS` 走；`delivery.quoteProbability` 是单字段例外——
- * 它只在平台有引用能力时才说得通，跟「听什么」放在一起比留在调度页更清楚。
+ * 触发面整组跟着 `SCHEDULING_GROUPS` 走；两个引用开关是单字段例外——
+ * 它们只在平台有引用能力时才说得通，跟「说成什么样」放在一起比留在调度页更清楚。
  * 存储仍是同一份 `scheduling:` 段，写盘走同一条校验，页面只是换个地方放。
  */
-const BEHAVIOR_PAGE_FIELDS = Object.freeze(new Set(['delivery.quoteProbability']));
+const BEHAVIOR_PAGE_FIELDS = Object.freeze(new Set(['delivery.allowQuote', 'delivery.noQuoteInPrivate']));
 
 /**
  * 能力/事件门控：没声明就不出这一项。
@@ -184,8 +187,27 @@ const FIELD_GATES = Object.freeze({
   'trigger.events.atMention': { capability: 'at' },
   'trigger.events.quote': { capability: 'quote' },
   'trigger.events.poke': { event: 'poke' },
-  'delivery.quoteProbability': { capability: 'quote' },
+  'delivery.allowQuote': { capability: 'quote' },
+  'delivery.noQuoteInPrivate': { capability: 'quote' },
 });
+
+/**
+ * 引用闸门：平台有能力、开关允许，且不是「私聊不带」的那一侧。
+ *
+ * 出站两条路径（文本 / 表情）都读这一份，免得漏掉一个口子。返回 false 时调用方
+ * 用 `quoteDropReason()` 取原因，写进台账与发送结果，让模型知道为什么没引用上。
+ */
+export function quoteAllowedFor(delivery = {}, { capable = false, private: isPrivate = false } = {}) {
+  if (!capable || delivery?.allowQuote !== true) return false;
+  if (isPrivate && delivery?.noQuoteInPrivate === true) return false;
+  return true;
+}
+
+/** 引用被丢掉的原因：`disabled` 开关/能力不允许，`private` 私聊默认不带。 */
+export function quoteDropReasonFor(delivery = {}, { capable = false } = {}) {
+  if (!capable || delivery?.allowQuote !== true) return 'disabled';
+  return 'private';
+}
 
 /**
  * 枚举值的中文说法：只给控制台的下拉用，校验仍然认 `SCHEDULING_FIELDS[path].values`。
@@ -220,7 +242,7 @@ export const SCHEDULING_PRESET_VALUES = Object.freeze({
     pacing: { skipProbability: 0.15, cooldownMs: 0, replyDelayMs: { min: 2000, max: 8000 } },
     steer: { gapMs: 800, graceMs: 60000, maxPerTurn: 0 },
     interrupt: { mode: 'off' },
-    delivery: { mode: 'forward', quoteProbability: 0, gapMs: { min: 1000, max: 3000 }, maxMessageChars: 500, mergeHalves: false, maxMessagesPerReply: 8, longGapProbability: 0.1 },
+    delivery: { mode: 'forward', allowQuote: false, noQuoteInPrivate: true, gapMs: { min: 1000, max: 3000 }, maxMessageChars: 500, mergeHalves: false, maxMessagesPerReply: 8, longGapProbability: 0.1 },
     turn: { maxMs: 60000, deferred: { enabled: true, minQuietMs: 60000, maxQuietMs: 600000 } },
   }),
   'social-v2': Object.freeze({
@@ -242,7 +264,7 @@ export const SCHEDULING_PRESET_VALUES = Object.freeze({
     pacing: { skipProbability: 0, cooldownMs: 0, replyDelayMs: { min: 1200, max: 3000 } },
     steer: { gapMs: 800, graceMs: 60000, maxPerTurn: 3 },
     interrupt: { mode: 'steer' },
-    delivery: { mode: 'tool', quoteProbability: 0.15, gapMs: { min: 800, max: 6000 }, maxMessageChars: 500, mergeHalves: false, maxMessagesPerReply: 8, longGapProbability: 0.2 },
+    delivery: { mode: 'tool', allowQuote: true, noQuoteInPrivate: true, gapMs: { min: 800, max: 6000 }, maxMessageChars: 500, mergeHalves: false, maxMessagesPerReply: 8, longGapProbability: 0.2 },
     turn: { maxMs: 600000, deferred: { enabled: true, minQuietMs: 60000, maxQuietMs: 600000 } },
   }),
 });
@@ -572,7 +594,7 @@ function specItemsOf(path, rule, { flat, base }) {
 /**
  * 调度页的字段清单（含分组标题）。
  *
- * 只出「调度页」的字段：触发面与引用概率挂在行为表现页（`behaviorSchedulingSpecs`），
+ * 只出「调度页」的字段：触发面与引用开关挂在行为表现页（`behaviorSchedulingSpecs`），
  * 存储仍是同一份 `scheduling:` 段。
  */
 export function schedulingFieldSpecs(config = DEFAULT_SCHEDULING, { preset = DEFAULT_PRESET } = {}) {
@@ -594,7 +616,7 @@ export function schedulingFieldSpecs(config = DEFAULT_SCHEDULING, { preset = DEF
 }
 
 /**
- * 行为表现页上的调度字段：触发面 + 引用概率。
+ * 行为表现页上的调度字段：触发面 + 引用开关。
  *
  * 平台没声明 `at`/`quote` 能力时对应开关不出现；拍一拍要平台声明 `events: [poke]`。
  */

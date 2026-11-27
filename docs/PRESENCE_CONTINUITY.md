@@ -78,7 +78,7 @@ nexus 不用"模型在回合里等"，用"回合在记账上开着"来实现同�
 | `spin.afterMs / probability / cooldownMs` | 1800000 / 0.2 / 5400000 | 360000 / 0.25 / 1800000 |
 | `budget.wakesPerHour` | 4 / 8 / 12 | 30 / 30 / 30 |
 | `delivery.mode` | tool | forward |
-| `delivery.quoteProbability` | 0.15 | 0 |
+| `delivery.allowQuote` / `noQuoteInPrivate` | true / true | false / true |
 | `steer.{gapMs,graceMs,maxPerTurn}` | 800 / 60000 / 3 | 800 / 60000 / 0 |
 | `turn.maxMs` | 600000 | 1800000 |
 

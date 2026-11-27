@@ -32,7 +32,7 @@
 | C-02 | `delivery.mode` 迁到调度页，但代码里形态由 `behavior.delivery.forwardFinal` 决定 | `src/bridge.js:4416` `delivery: behaviorOf(key).delivery.forwardFinal ? 'forward' : 'tool'` | 改读 `schedulingPolicyV2().delivery.mode`，删 `forwardFinal`，否则两处真相 |
 | C-03 | 行为页要「平台自定义字段」，但 `normalizeBehavior` 对未知字段抛错 | `src/session/behavior.mjs` `不支持字段「…」` | 新增 `platform.yml` 的 `behaviorFields:` 声明 + 存储 `behavior.platform.<name>`，核心只做类型校验 |
 | C-04 | 能力门控需要字段级元数据，`FIELD_TYPES` 只有类型 | 同上 | 新增 `FIELD_REQUIRES`（`{ field: { capability?, conversationType?, event? } }`），渲染与保存都读它 |
-| C-05 | 引用概率只当布尔闸门 | `src/bridge.js:9635` `Number(...quoteProbability) > 0 && platformCapabilityV2('quote')` | 按概率采样，采不到就这条不引用 |
+| C-05 | 引用闸门只判「> 0」，私聊也照样引 | `src/bridge.js:9751` 只看数值与平台能力 | 改成两个明确开关：`delivery.allowQuote`（允许引用）与 `delivery.noQuoteInPrivate`（私聊不带）；出站两条路径共用 `quoteAllowedFor()`（2026-11-27 落地） |
 | C-06 | 调度配置只读，页面要能写 | 只有 `GET /api/scheduling/state` | 增 `GET/POST /api/platforms/:id/scheduling`，写 `platform.yml` 的 `scheduling` 段（原子写 + 校验 + 预设判定） |
 | C-07 | 段的观测字段不存在 | `presence.jsonl` 只记状态快照 | 采样加 `runStartAt / runExchanges / runEndedAt / endReason`；`turn-log` 加 `runExchanges` |
 | C-08 | 段内增量提示词没有模板与变量 | `turn.md` 只有整段唤醒文案 | 新增 `run-increment.md`（或 `turn.md` 的分支）+ 变量 `run.exchanges` / `run.newCount`，同步 registry、lint、golden |
@@ -76,7 +76,7 @@ wake.infinite / sleepMs(range) / noActionLimit
 ```
 契约：prompt.mechanics / prompt.style / ack / commands / slang / capabilities 声明 / 接入五项
 门控：trigger.events.{atMention←at, quote←quote, poke←事件, memberJoin←事件, private←direct}
-       delivery.quoteProbability←quote / media.*←媒体段 / voice.enabled←voice / sticker.*←sticker
+       delivery.allowQuote←quote / media.*←媒体段 / voice.enabled←voice / sticker.*←sticker
 核心：trigger.events.{nameMention,question,keyword,anyMessage,probability,backlog,silenceEnded,idle}
 平台：trigger.events.{keywords,speakerIds} / trigger.aliases / behavior.platform.*（自定义字段）
 ```

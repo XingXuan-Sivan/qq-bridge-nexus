@@ -52,7 +52,7 @@
 | 引导 | `steer.{gapMs,graceMs,maxPerTurn}` | 800 / 60000 / 0 | 800 / 60000 / 3 |
 | 引导 | `interrupt.mode` | `off` | `steer` |
 | 投递 | `delivery.mode` | `forward` | `tool` |
-| 投递 | `delivery.quoteProbability` | 0 | 0.15 |
+| 投递 | `delivery.allowQuote` / `noQuoteInPrivate` | false / true | true / true |
 | 投递 | `delivery.gapMs` | `{1000,3000}` | `{800,6000}` |
 | 投递 | `delivery.maxMessageChars` | 500 | 500 |
 | 投递 | `delivery.mergeHalves` | false | false |
@@ -87,7 +87,7 @@
 | --- | --- | --- |
 | `behavior.suppress.skipProbability` | `pacing.skipProbability` | 不变 |
 | `behavior.suppress.cooldownMs` | `pacing.cooldownMs` | 不变 |
-| `behavior.send.allowQuote`（布尔） | `delivery.quoteProbability`（概率） | 0 = 完全不引用，>0 = 允许按概率引用 |
+| `behavior.send.allowQuote`（布尔） | `delivery.allowQuote` + `noQuoteInPrivate` | 拆成两个开关：是否允许引用；私聊是否也带（默认不） |
 | `behavior.send.gapBaseMs` / `gapPerCharMs` / `maxGapMs` / `burstIntervalMs` | `delivery.gapMs {min,max}` | 由「基数 + 每字增量」改为区间 + 字数权重 + 随机 |
 | `behavior.send.maxMessageChars` | `delivery.maxMessageChars` | 不变 |
 | `socialV2.wake.sleepMinMs` / `sleepMaxMs` / `recommendedSleepMinMs` / `recommendedSleepMaxMs` | `wake.sleepMs {min,max}` | 「推荐值」概念取消，只剩上下限 |

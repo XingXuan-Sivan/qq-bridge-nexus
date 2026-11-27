@@ -136,7 +136,7 @@
 
 字段本身由核心定义，但**能听什么由平台能力与事件决定**：没声明 `at` 就不显示「被 @」，没有拍一拍事件就不显示「被拍」。
 
-> **落地（2026-11-27，P4）**：这一组渲染在「行为表现」页的第一张卡上，存储仍是 `platform.yml` 的 `scheduling.trigger`；调度页不再出触发面。能力门控读 `capabilities`（空清单 = 老档案，一律放行），事件门控读 `events`（没声明就不显示，没有「老档案放行」）。引用概率 `delivery.quoteProbability` 跟着 `quote` 能力出现，归本页「引用」卡。
+> **落地（2026-11-27，P4）**：这一组渲染在「行为表现」页的第一张卡上，存储仍是 `platform.yml` 的 `scheduling.trigger`；调度页不再出触发面。能力门控读 `capabilities`（空清单 = 老档案，一律放行），事件门控读 `events`（没声明就不显示，没有「老档案放行」）。两个引用开关（`delivery.allowQuote`、`delivery.noQuoteInPrivate`）跟着 `quote` 能力出现，归本页「引用」卡。
 
 | 键 | 类型 | 归属 | 出现条件 | qq 默认 |
 | --- | --- | --- | --- | --- |
@@ -161,7 +161,8 @@
 
 | 键 | 类型 | 归属 | 出现条件 | 说明 |
 | --- | --- | --- | --- | --- |
-| `delivery.quoteProbability` | 0–1 | 能力门控 | 含 `quote` | 引用概率（0.15 = 约一成五，需真采样） |
+| `delivery.allowQuote` | boolean | 能力门控 | 含 `quote` | 发言是否允许带引用；关掉后模型给了 `replyTo` 也会被丢掉 |
+| `delivery.noQuoteInPrivate` | boolean | 能力门控 | 含 `quote` | 私聊默认不带引用（一对一没有「在回哪句」的歧义） |
 | `send.ack` | string | 契约 | — | 收到确认短句 |
 | `send.commands` | boolean | 契约 | — | 是否响应指令 |
 | `send.slang` | enum | 契约 | — | 群黑话强度 |
@@ -245,7 +246,6 @@ behaviorFields:
 | `trigger.events.memberJoin` | 行为 | 能力门控 | 补回 v2 入群问候 |
 | `trigger.events.keywords` 默认 16 个 | 行为 | 平台定义 | 补回 v2 词表 |
 | `trigger.aliases` | 行为 | 平台定义 | 补回叫法配置 |
-| `delivery.quoteProbability` 按概率采样 | 行为 | 能力门控 | 修实现（现在只当开关） |
 
 ## 7. 不在本文范围
 

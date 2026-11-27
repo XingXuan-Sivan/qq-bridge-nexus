@@ -1217,7 +1217,7 @@ export async function startConsoleFixture({ port = 0, original = false, htmlPath
             return json({ ok: false, error: error?.message ?? '行为值无效' }, 400);
           }
           if (typeof body?.prompt === 'string') entry.behavior.prompt = body.prompt;
-          // 触发面与引用概率落在 scheduling 段：同一张表单交回来的另一包值。
+          // 触发面与引用开关落在 scheduling 段：同一张表单交回来的另一包值。
           if (body?.scheduling && typeof body.scheduling === 'object') {
             const scheduling = state.platformScheduling?.[platformId];
             if (scheduling) {

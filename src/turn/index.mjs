@@ -5,8 +5,9 @@
  *   replied  —— 说了话（由发送自动补齐，不必显式声明）
  *   silent   —— 看过了，决定不说
  *   deferred —— 现在不说，但要在某个时刻被重新叫起来
- * 说不清去向的回合由这里兜底收敛：工具活动停止后仍不收尾、或超过总上限，
- * 就按超时结账，并如实记成 timeout/unknown，不假装它正常结束。
+ * 说不清去向的回合由这里兜底收敛：只有总时长上限一条线，超过就按超时结账，
+ * 并如实记成 timeout/unknown，不假装它正常结束。过程里「工具跑了多久、想了几分钟」
+ * 都不做二次判断——中途截断会让模型正在做的事变得不可预期。
  *
  * 时间与定时器都由调用方注入，模块本身不碰全局时钟，测试才能一步一步推。
  */
@@ -15,18 +16,7 @@ export const TURN_TERMINALS = Object.freeze(['replied', 'silent', 'deferred', 'f
 
 export const TURN_SETTLED_TERMINALS = Object.freeze(['replied', 'silent', 'deferred']);
 
-/** 工具活动停止多久算「模型已经不知道自己在干嘛」。 */
-export const TURN_INACTIVITY_MS = 45_000;
-
-/**
- * 有工具在飞的时候，静默窗口放宽到多久。
- *
- * 一条 `pwsh` 跑一百秒、一次大文件上传、一次慢查询都是正常的；用 45 秒去卡它，
- * 会把「工具还在跑」误判成「回合死了」，于是模型稍后交回来的去向会撞上「没有在途回合」。
- */
-export const TURN_TOOL_INACTIVITY_MS = 120_000;
-
-/** 单个回合的硬上限：超过就结账，避免一个回合挂死整条链路。 */
+/** 单个回合的硬上限：超过就结账，避免一个回合挂死整条链路。过程本身不再设第二个窗口。 */
 export const TURN_MAX_MS = 300_000;
 
 /** 延后唤醒的上限：超过这个时间的 until 一律钳断，防止模型开出不合理的远期承诺。 */
@@ -70,9 +60,7 @@ function resolveMs(value, fallback) {
  * @param {() => number} [options.now]
  * @param {Function} [options.setTimeout]
  * @param {Function} [options.clearTimeout]
- * @param {number} [options.inactivityMs]
  * @param {number | (() => number)} [options.maxMs] 单回合硬上限；给函数则每次开账现取（平台调度段可热改）
- * @param {number | (() => number)} [options.toolInactivityMs] 工具有动静的间隔上限；给函数则每次重排现取
  * @param {number} [options.deferredMaxMs]
  * @param {(turn: object) => void} [options.onSettle] 回合结账回调（把去向告诉调用方）
  * @param {(error: unknown) => void} [options.onError]
@@ -81,8 +69,6 @@ export function createTurns({
   now = () => Date.now(),
   setTimeout: setTimer = (fn, ms) => setTimeout(fn, ms),
   clearTimeout: clearTimer = (handle) => clearTimeout(handle),
-  inactivityMs = TURN_INACTIVITY_MS,
-  toolInactivityMs = TURN_TOOL_INACTIVITY_MS,
   maxMs = TURN_MAX_MS,
   deferredMaxMs = DEFERRED_MAX_MS,
   onSettle = null,
@@ -105,10 +91,6 @@ export function createTurns({
     if (turn.deadlineTimer) {
       clearTimer(turn.deadlineTimer);
       turn.deadlineTimer = null;
-    }
-    if (turn.inactivityTimer) {
-      clearTimer(turn.inactivityTimer);
-      turn.inactivityTimer = null;
     }
   }
 
@@ -141,8 +123,6 @@ export function createTurns({
   }
 
   function arm(turn) {
-    turn.inactivityTimer = null;
-    rearmInactivity(turn);
     const remaining = Math.max(1000, turn.deadlineAt - now());
     turn.deadlineTimer = setTimer(() => {
       settle(turn.key, { terminal: 'timeout', via: 'deadline' });
@@ -169,8 +149,6 @@ export function createTurns({
       openedAt,
       lastActivityAt: openedAt,
       deadlineAt: openedAt + Math.max(1000, Number.isFinite(cap) && cap > 0 ? cap : TURN_MAX_MS),
-      toolPending: false,
-      inactivityTimer: null,
       deadlineTimer: null,
     };
     active.set(key, turn);
@@ -178,46 +156,14 @@ export function createTurns({
     return turn;
   }
 
-  /** 有工具在动：把「静默太久」的计时往后推，但硬上限不动。 */
-  function rearmInactivity(turn) {
-    if (turn.inactivityTimer) {
-      clearTimer(turn.inactivityTimer);
-      turn.inactivityTimer = null;
-    }
-    // 工具没回来的时候给更长的窗口：一条 `pwsh` / 大文件上传跑上两分钟是正常的，
-    // 用 45 秒的静默窗口去卡它，等于把「工具还在跑」误判成「回合死了」。
-    // 两个窗口都可以由平台调度段热改，所以每次重排现取。
-    const base = turn.toolPending
-      ? resolveMs(toolInactivityMs, TURN_TOOL_INACTIVITY_MS)
-      : resolveMs(inactivityMs, TURN_INACTIVITY_MS);
-    turn.inactivityTimer = setTimer(() => {
-      settle(turn.key, { terminal: 'timeout', via: 'inactivity' });
-    }, Math.max(1000, base));
-    turn.inactivityTimer?.unref?.();
-  }
-
+  /**
+   * 记一笔「这个回合刚刚有动静」。只更新台账里的最后活动时间；
+   * 收尾只看总时长，不再因为「安静了一会儿」就结算。
+   */
   function touch(key) {
     const turn = active.get(key);
     if (!turn) return false;
     turn.lastActivityAt = now();
-    rearmInactivity(turn);
-    return true;
-  }
-
-  /**
-   * 标记「这个回合手上有没有还没返回的工具」。
-   *
-   * 工具在飞的时候不换窗口，`touch` 会被随后的工具事件反复推后；
-   * 这里只负责在「工具刚开始」和「工具刚结束」这两个时刻改窗口长度。
-   */
-  function setToolPending(key, pending) {
-    const turn = active.get(key);
-    if (!turn) return false;
-    const next = pending === true;
-    if (turn.toolPending === next) return true;
-    turn.toolPending = next;
-    turn.lastActivityAt = now();
-    rearmInactivity(turn);
     return true;
   }
 
@@ -252,14 +198,15 @@ export function createTurns({
   function get(key) {
     const turn = active.get(key);
     if (!turn) return null;
-    return { ...turn, inactivityTimer: undefined, deadlineTimer: undefined };
+    return { ...turn, deadlineTimer: undefined };
   }
 
   function sweep() {
     const at = now();
+    const cap = resolveMs(maxMs, TURN_MAX_MS);
     const expired = [];
     for (const [key, turn] of active) {
-      if (at - turn.openedAt >= maxMs) {
+      if (at - turn.openedAt >= cap) {
         const record = settle(key, { terminal: 'timeout', via: 'deadline' });
         if (record) expired.push(record);
       }
@@ -273,5 +220,5 @@ export function createTurns({
     }
   }
 
-  return { open, touch, setToolPending, finish, settleByEvent, settle, get, sweep, dispose, activeCount: () => active.size };
+  return { open, touch, finish, settleByEvent, settle, get, sweep, dispose, activeCount: () => active.size };
 }

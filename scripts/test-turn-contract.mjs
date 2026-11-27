@@ -104,45 +104,18 @@ test('同一会话再开一次：上一个按「去向不明」结账，不并�
   assert.equal(h.turns.activeCount(), 1, '新的那个还在');
 });
 
-test('工具一直在动就只推静默计时；彻底不动 45 秒按超时结账', () => {
+test('只有总时长一条线：过程中安静多久都不收尾，touch 也不延长寿命', () => {
   const h = harness();
   h.turns.open('k', {});
-  for (let i = 0; i < 6; i += 1) {
-    h.clock.advance(20_000);
-    h.turns.touch('k');
-  }
-  assert.equal(h.settled.length, 0, '一直有活动就不该被静默超时收掉');
-  h.clock.advance(44_000);
+  h.clock.advance(200_000);
+  assert.equal(h.settled.length, 0, '没有静默窗口，安静再久也不收尾');
+  h.turns.touch('k');
+  h.clock.advance(99_000);
   assert.equal(h.settled.length, 0);
   h.clock.advance(1_500);
   assert.equal(h.settled.length, 1);
   assert.equal(h.settled[0].terminal, 'timeout');
-  assert.equal(h.settled[0].via, 'inactivity');
-});
-
-test('工具还没回来时不按 45 秒判死：窗口放宽到 120 秒，回来了再收回', () => {
-  const h = harness();
-  h.turns.open('k', {});
-  h.turns.setToolPending('k', true);
-  // 一条 pwsh 跑两分钟是正常的：40 秒、100 秒都不该结账
-  h.clock.advance(40_000);
-  assert.equal(h.settled.length, 0, '工具在飞时不能被 45 秒空闲窗口收掉');
-  h.clock.advance(60_000);
-  assert.equal(h.settled.length, 0, '100 秒仍在工具窗口内');
-  h.clock.advance(25_000);
-  assert.equal(h.settled.length, 1, '超过 120 秒才算真的没动静');
-  assert.equal(h.settled[0].via, 'inactivity');
-
-  // 工具回来后窗口恢复 45 秒
-  const g = harness();
-  g.turns.open('k', {});
-  g.turns.setToolPending('k', true);
-  g.clock.advance(30_000);
-  g.turns.setToolPending('k', false);
-  g.clock.advance(44_000);
-  assert.equal(g.settled.length, 0);
-  g.clock.advance(1_500);
-  assert.equal(g.settled.length, 1, '工具结束后回到普通空闲窗口');
+  assert.equal(h.settled[0].via, 'deadline');
 });
 
 test('总上限与活动无关：到点就结账，记成 deadline 超时', () => {
@@ -301,8 +274,7 @@ test('平台关掉 deferred 后，until 一律降级成 silent', async () => {
 test('maxMs 给函数时每次开账现取：调度段改了上限，下一回合立刻按新值', () => {
   // 平台调度段是热改的，回合上限不能只在进程启动时读一次。
   let cap = 60_000;
-  // 把静默窗口拉长，免得「45 秒没动」先于硬顶收场。
-  const h = harness({ maxMs: () => cap, inactivityMs: 10 * 60_000 });
+  const h = harness({ maxMs: () => cap });
 
   h.turns.open('k', { sessionId: 's1', reason: 'direct' });
   h.clock.advance(59_000);
@@ -319,24 +291,4 @@ test('maxMs 给函数时每次开账现取：调度段改了上限，下一回�
   h.clock.advance(200_000);
   assert.equal(h.settled.length, 2);
   assert.equal(h.settled[1].via, 'deadline');
-});
-
-test('toolInactivityMs 给函数时每次重排现取：长任务窗口可按平台改大', () => {
-  let window = 2_000;
-  const h = harness({ toolInactivityMs: () => window, inactivityMs: 60_000, maxMs: 600_000 });
-
-  h.turns.open('k', { sessionId: 's1', reason: 'direct' });
-  h.turns.setToolPending('k', true); // 按 2 秒重排
-  h.clock.advance(1_500);
-  assert.equal(h.settled.length, 0);
-
-  window = 5_000; // 「调度段改成 5 秒」
-  h.turns.touch('k'); // 重排时现取新值
-  h.clock.advance(3_000);
-  assert.equal(h.settled.length, 0, '按新窗口还不到点');
-
-  h.clock.advance(2_100);
-  assert.equal(h.settled.length, 1);
-  assert.equal(h.settled[0].via, 'inactivity');
-  assert.equal(h.settled[0].terminal, 'timeout');
 });

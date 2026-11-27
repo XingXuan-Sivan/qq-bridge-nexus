@@ -79,8 +79,6 @@ export const SCHEDULING_SCHEMA = Object.freeze({
   'delivery.longGapProbability': { type: 'probability' },
 
   'turn.maxMs': { type: 'ms', min: 1000, max: 3600000 },
-  // 有工具在跑时的静默上限：超过它没有任何动静就按超时结算（工具本身不会被中断）。
-  'turn.toolSilenceMs': { type: 'ms', min: 30000, max: 1800000 },
   // 「稍后再说」的窗口：从前是行为段的 deferred 三键，现在与回合时长同属调度段。
   'turn.deferred.enabled': { type: 'boolean' },
   'turn.deferred.minQuietMs': { type: 'ms', min: 0, max: 3600000 },
@@ -165,7 +163,6 @@ export const SCHEDULING_FIELDS = Object.freeze({
   'delivery.longGapProbability': { label: '长间隔概率', hint: '偶尔拉长条间间隔，看起来更像人在打字。' },
 
   'turn.maxMs': { label: '单回合上限' },
-  'turn.toolSilenceMs': { label: '工具有动静的间隔上限', hint: '工具还在跑时，超过这么久没有任何动静就按超时结算；工具本身不会被中断。' },
   'turn.deferred.enabled': { label: '允许「稍后再说」', hint: '关掉就只能当场回或当场沉默。' },
   'turn.deferred.minQuietMs': { label: '至少延后多久', hint: '太短的「一会儿」不算延后。' },
   'turn.deferred.maxQuietMs': { label: '最多延后多久', hint: '0 = 不能用「安静多久」这种说法。' },
@@ -246,7 +243,7 @@ export const SCHEDULING_PRESET_VALUES = Object.freeze({
     steer: { gapMs: 800, graceMs: 60000, maxPerTurn: 0 },
     interrupt: { mode: 'off' },
     delivery: { mode: 'forward', allowQuote: false, noQuoteInPrivate: true, gapMs: { min: 1000, max: 3000 }, maxMessageChars: 500, mergeHalves: false, maxMessagesPerReply: 8, longGapProbability: 0.1 },
-    turn: { maxMs: 60000, toolSilenceMs: 120000, deferred: { enabled: true, minQuietMs: 60000, maxQuietMs: 600000 } },
+    turn: { maxMs: 60000, deferred: { enabled: true, minQuietMs: 60000, maxQuietMs: 600000 } },
   }),
   'social-v2': Object.freeze({
     trigger: {
@@ -268,7 +265,7 @@ export const SCHEDULING_PRESET_VALUES = Object.freeze({
     steer: { gapMs: 800, graceMs: 60000, maxPerTurn: 3 },
     interrupt: { mode: 'steer' },
     delivery: { mode: 'tool', allowQuote: true, noQuoteInPrivate: true, gapMs: { min: 800, max: 6000 }, maxMessageChars: 500, mergeHalves: false, maxMessagesPerReply: 8, longGapProbability: 0.2 },
-    turn: { maxMs: 600000, toolSilenceMs: 120000, deferred: { enabled: true, minQuietMs: 60000, maxQuietMs: 600000 } },
+    turn: { maxMs: 600000, deferred: { enabled: true, minQuietMs: 60000, maxQuietMs: 600000 } },
   }),
 });
 

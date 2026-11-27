@@ -226,14 +226,13 @@ ambient 重试定时器的延迟 = `max(1000, min(600000, round(waitMs) || 5000)
 | --- | --- | --- |
 | 1 | 模型显式调 `turn_finish` | `explicit` |
 | 2 | 收到 `turn/end` 事件 | `turn/end` |
-| 3 | 无活动 / 到上限 | `lease`（无活动）、`deadline`（超时） |
+| 3 | 到上限 | `deadline`（超时） |
 
-同会话开新回合时，旧回合按 `unknown` + `via:'superseded'` 结掉；进程退出按 `unknown` + `via:'shutdown'`。三条超时：
+同会话开新回合时，旧回合按 `unknown` + `via:'superseded'` 结掉；进程退出按 `unknown` + `via:'shutdown'`。两条超时：
 
 | 常量 | 值 | 含义 |
 | --- | --- | --- |
-| `TURN_INACTIVITY_MS` | 45 000 | 最后一次活动后多久算无活动（每次 `touch` 重置，下限 1000ms） |
-| `TURN_MAX_MS` | 300 000 | 单回合硬上限（从 `openedAt` 起算，不重置） |
+| `TURN_MAX_MS` | 300 000 | 单回合硬上限（从 `openedAt` 起算，不重置）；过程里不再有第二个静默窗口 |
 | `DEFERRED_MAX_MS` | 600 000 | `until` 的绝对上限，平台 `maxQuietMs` 没写时用它 |
 
 终态取值：`replied` `silent` `deferred` `failed` `timeout` `unknown`。前三个是「已表态」，后三个是异常收敛。

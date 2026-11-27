@@ -384,14 +384,13 @@ deliverPromptNow:
 
 ### 13.1 三级收敛
 
-一轮的终点只有三种说法：模型自己表态（`POST /api/turn/finish`）、回合结束事件（`turn/end`）、或什么都没发生。收敛顺序是「显式 → 事件 → 兜底」，先到者生效：
+一轮的终点只有三种说法：模型自己表态（`POST /api/turn/finish`）、回合结束事件（`turn/end`）、或到总时长上限。收敛顺序是「显式 → 事件 → 兜底」，先到者生效：
 
 | 级别 | 触发 | `via` | `terminal` | 说明 |
 | --- | --- | --- | --- | --- |
 | 1 | `POST /api/turn/finish` | `explicit` | 由模型给 | 唯一强信号；没有在途回合时 409 |
 | 2 | 适配器回执 `turn/end` | `turn/end` | `silent` | 适配器报的结束，不是模型表态 |
-| 3a | `TURN_INACTIVITY_MS`（45000）无活动 | `lease` | `silent` | 只表示「没动静了」，不推进游标 |
-| 3b | `TURN_MAX_MS`（300000）到点 | `lease` | `timeout` | 防长工具链把回合挂死 |
+| 3 | `TURN_MAX_MS`（300000）到点 | `deadline` | `timeout` | 防长工具链把回合挂死；过程中不再按静默时长二次截断 |
 | — | 同会话开了新回合 | `superseded` | `unknown` | 旧回合作废，不推进游标 |
 | — | 进程退出 | `superseded` | `unknown` | 同上 |
 

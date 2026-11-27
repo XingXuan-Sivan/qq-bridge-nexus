@@ -4879,8 +4879,6 @@ let mediaSweepTimer = null;
   const turns = createTurns({
     // 单回合硬顶按平台调度段的 `turn.maxMs` 现取：改设置就生效，不用重启进程。
     maxMs: () => schedulingPolicyV2().turn.maxMs,
-    // 有工具在跑时的静默上限同理：`turn.toolSilenceMs` 改完，下一次重排就按新值。
-    toolInactivityMs: () => schedulingPolicyV2().turn.toolSilenceMs,
     onSettle: (turn) => settleTurnV2(turn),
     onError: (e) => log(`⚠️ 回合收敛回调失败：${e?.message ?? e}`),
   });
@@ -4923,9 +4921,9 @@ let mediaSweepTimer = null;
     pendingWakeKeys.delete(key);
     disarmPendingWakeLease(key);
     wakeScheduler.finished(key, { terminal: turn.terminal, until: turn.deferred?.untilAt });
-    // 台账超时只说明这一轮没动静，不代表平台那一轮已经结束：这时撤掉出站许可，
+    // 台账超时只说明这一轮到了时长上限，不代表平台那一轮已经结束：这时撤掉出站许可，
     // 模型下一次发言就会被拒。许可留给平台 turn-end、显式收尾或准入自己的 TTL。
-    if (turn.via !== 'inactivity' && turn.via !== 'deadline') releaseTurnWhenDrained(key);
+    if (turn.via !== 'deadline') releaseTurnWhenDrained(key);
   }
 
   /**
@@ -15619,14 +15617,8 @@ let mediaSweepTimer = null;
   const appendToolLogFile = createCappedLogger(TOOL_LOG_FILE, 2000);
 
   function appendToolLog(entry) {
-    // 有工具在动说明回合还活着：把「静默太久」的计时往后推（没有回合时是空操作）。
-    // 起止两行都要推，并且要让回合知道「手上还有没有没回来的工具」——
-    // 一条 `pwsh` 跑两分钟是正常的，不能拿 45 秒的空闲窗口把它判死。
-    if (entry?.key) {
-      const running = !Object.hasOwn(entry, 'ok');
-      turns.setToolPending(entry.key, running);
-      turns.touch(entry.key);
-    }
+    // 工具在动说明回合还活着：记一笔最后活动时间（收尾只看总时长，不再有静默窗口）。
+    if (entry?.key) turns.touch(entry.key);
     try {
       const safeEntry = { ...entry };
       if (typeof safeEntry.error === 'string') safeEntry.error = redactSensitiveText(safeEntry.error);

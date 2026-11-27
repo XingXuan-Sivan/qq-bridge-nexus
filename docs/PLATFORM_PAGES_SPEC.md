@@ -104,7 +104,6 @@
 | 键 | 类型 | 归属 | v2 | v1 | 说明 |
 | --- | --- | --- | --- | --- | --- |
 | `turn.maxMs` | ms | 核心 | 600000 | 1800000 | 单回合硬顶 |
-| `turn.toolSilenceMs` | ms | 核心 | 120000 | 120000 | 有工具在跑时，多久没有任何动静算超时（工具本身不会被中断） |
 | `turn.deferred.enabled` | boolean | 核心 | true | true | 允许模型自排下次唤醒（从行为段迁入） |
 | `turn.deferred.minQuietMs / maxQuietMs` | ms | 核心 | 60000 / 600000 | 同左 | 同上 |
 

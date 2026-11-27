@@ -42,10 +42,11 @@ behavior:
     enabled: true
     injectCount: 8
     sendProbability: 0.5
-# 这个平台自己的行为字段：QQ 收藏表情的体积门槛、收藏限速与备注长度。
-# 它们是「这个账号的收藏夹」的规矩，别的平台没有同一套，所以不进内核的行为字段。
+# QQ 收藏夹的规矩（体积门槛、收藏限速、备注长度）：它们是「这个账号」才有的口径，
+# 不进内核的行为字段；`group` 指定它们显示在哪张卡里（这里并进「表情包」）。
 behaviorFields:
   - name: stickerCollectEnabled
+    group: sticker
     label: 允许收藏别人的表情
     type: boolean
     default: true
@@ -53,18 +54,21 @@ behaviorFields:
     requires:
       capability: sticker
   - name: stickerCollectPerMinute
+    group: sticker
     label: 每分钟最多收藏几张
     type: count
     default: 4
     requires:
       capability: sticker
   - name: stickerCollectPerHour
+    group: sticker
     label: 每小时最多收藏几张
     type: count
     default: 20
     requires:
       capability: sticker
   - name: stickerMaxBytes
+    group: sticker
     label: 单张表情的体积上限
     type: bytes
     default: 10485760
@@ -72,6 +76,7 @@ behaviorFields:
     requires:
       capability: sticker
   - name: stickerRemarkMaxChars
+    group: sticker
     label: 收藏备注最多几个字
     type: count
     default: 20

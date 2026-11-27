@@ -67,6 +67,9 @@ function declarationProblem(declaration) {
   if (!PLATFORM_FIELD_TYPES.includes(declaration.type)) {
     return `type 只能是 ${PLATFORM_FIELD_TYPES.join(' / ')}（收到 ${JSON.stringify(declaration.type)}）`;
   }
+  if (!BEHAVIOR_GROUPS.includes(declaration.group)) {
+    return `group 只能是 ${BEHAVIOR_GROUPS.join(' / ')}（收到 ${JSON.stringify(declaration.group)}）`;
+  }
   if (declaration.type === 'enum' && !(Array.isArray(declaration.values) && declaration.values.length)) {
     return 'type: enum 时必须给 values';
   }
@@ -85,10 +88,10 @@ export function normalizeBehaviorFields(raw, { source = '平台 behaviorFields' 
   raw.forEach((declaration, index) => {
     const problem = declarationProblem(declaration);
     if (problem) throw new Error(`${source} 第 ${index + 1} 项${problem}`);
-    const { name, type } = declaration;
+    const { name, type, group } = declaration;
     if (seen.has(name)) throw new Error(`${source} 的字段名重复：「${name}」`);
     seen.add(name);
-    const item = { name, type };
+    const item = { name, type, group };
     if (typeof declaration.label === 'string' && declaration.label) item.label = declaration.label;
     if (typeof declaration.hint === 'string' && declaration.hint) item.hint = declaration.hint;
     if (type === 'enum') item.values = declaration.values.map((value) => String(value));
@@ -518,15 +521,16 @@ export function behaviorFieldSpecs({ fields: declarations = [], gates = {} } = {
       }
       visible.push(specOf(path, flat));
     }
+    // 平台自己声明的字段落在它所属的那张卡里，不另开分类。
+    for (const declaration of declarations) {
+      if (declaration.group !== group) continue;
+      if (!gateAllows(declaration.requires, gates)) continue;
+      visible.push(platformSpecOf(declaration));
+    }
     if (!visible.length) continue;
     groups.push({ id: group, title: meta.title, hint: meta.hint });
     fields.push({ type: 'section', label: meta.title, hint: meta.hint });
     fields.push(...visible);
-  }
-  const custom = declarations.filter((item) => gateAllows(item.requires, gates));
-  if (custom.length) {
-    fields.push({ type: 'section', label: '这个平台自己的', hint: '平台档案里声明的字段，内核只做校验。' });
-    fields.push(...custom.map(platformSpecOf));
   }
   return { groups, fields };
 }

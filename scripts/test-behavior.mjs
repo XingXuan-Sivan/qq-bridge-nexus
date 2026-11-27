@@ -192,10 +192,10 @@ test('扁平值往返：行为 → 扁平 → 增量 → 合并回原样', () =>
 
 test('平台自定义字段：声明、存储、表单与门控都按声明走', () => {
   const fields = normalizeBehaviorFields([
-    { name: 'replyStyle', label: '回复风格', type: 'enum', values: ['简洁', '详细'], default: '简洁' },
-    { name: 'voiceTag', type: 'string', default: '' },
-    { name: 'hotwords', type: 'stringArray', default: [] },
-    { name: 'whisper', type: 'probability', default: 0.2, requires: { capability: 'voice' } },
+    { name: 'replyStyle', group: 'delivery', label: '回复风格', type: 'enum', values: ['简洁', '详细'], default: '简洁' },
+    { name: 'voiceTag', group: 'delivery', type: 'string', default: '' },
+    { name: 'hotwords', group: 'delivery', type: 'stringArray', default: [] },
+    { name: 'whisper', group: 'sticker', type: 'probability', default: 0.2, requires: { capability: 'voice' } },
   ]);
   assert.equal(fields.length, 4);
   assert.equal(Object.isFrozen(fields), true);
@@ -204,9 +204,10 @@ test('平台自定义字段：声明、存储、表单与门控都按声明走',
 
   // 声明写错在启动/读档案时就报清楚，不留到模型读到怪值。
   assert.throws(() => normalizeBehaviorFields([{ name: 'Bad-Name', type: 'string' }]), /name 必须是小写字母开头/);
-  assert.throws(() => normalizeBehaviorFields([{ name: 'ok', type: 'range' }]), /type 只能是/);
-  assert.throws(() => normalizeBehaviorFields([{ name: 'ok', type: 'enum' }]), /type: enum 时必须给 values/);
-  assert.throws(() => normalizeBehaviorFields([{ name: 'dup', type: 'string' }, { name: 'dup', type: 'string' }]), /字段名重复/);
+  assert.throws(() => normalizeBehaviorFields([{ name: 'ok', type: 'string' }]), /group 只能是/);
+  assert.throws(() => normalizeBehaviorFields([{ name: 'ok', group: 'delivery', type: 'range' }]), /type 只能是/);
+  assert.throws(() => normalizeBehaviorFields([{ name: 'ok', group: 'delivery', type: 'enum' }]), /type: enum 时必须给 values/);
+  assert.throws(() => normalizeBehaviorFields([{ name: 'dup', group: 'delivery', type: 'string' }, { name: 'dup', group: 'delivery', type: 'string' }]), /字段名重复/);
 
   // 存储：`behavior.platform.<name>`，缺的按声明 default 补。
   const behavior = normalizeBehavior({ platform: { replyStyle: '详细', hotwords: ['甲', '乙'] }, sticker: { enabled: true } }, { fields });
@@ -235,7 +236,13 @@ test('平台自定义字段：声明、存储、表单与门控都按声明走',
   assert.ok(names.includes('platform.replyStyle'), '自定义字段进表单');
   assert.equal(spec.fields.find((item) => item.name === 'platform.replyStyle').type, 'select');
   assert.equal(spec.fields.find((item) => item.name === 'platform.hotwords').type, 'textarea');
-  assert.equal(spec.fields.filter((item) => item.type === 'section').at(-1).label, '这个平台自己的');
+  // 自定义字段落在它声明的那张卡里，不另开分类。
+  const sections = spec.fields.map((item, index) => (item.type === 'section' ? { index, label: item.label } : null)).filter(Boolean);
+  assert.deepEqual(sections.map((item) => item.label), ['发出去的方式', '表情包']);
+  const styleIndex = spec.fields.findIndex((item) => item.name === 'platform.replyStyle');
+  assert.ok(styleIndex > sections[0].index && styleIndex < sections[1].index, '回复风格落在「发出去的方式」卡里');
+  const whisperIndex = spec.fields.findIndex((item) => item.name === 'platform.whisper');
+  assert.ok(whisperIndex > sections[1].index, '表情概率落在「表情包」卡里');
 
   // 门控：能力缺失时内置表情组整组收起；自定义字段按 requires 单独收。
   const gated = behaviorFieldSpecs({ fields, gates: { capabilities: ['quote'] } });

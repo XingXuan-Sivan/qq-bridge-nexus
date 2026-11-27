@@ -179,7 +179,7 @@ artifacts/                        # 各 Agent 平台的产物根（目录名 = a
 | `platform` | **平台自定义字段**（由同级 `behaviorFields:` 声明，内核只校验类型与表单） | 声明什么就是什么，如 `replyStyle` / `voiceTag` |
 
 **平台自定义字段**：平台在 `platform.yml` 里用 `behaviorFields:` 声明本平台才有的字段，值写在
-`behavior.platform.<name>`；控制台把它们收在「行为表现」页最后一张卡「这个平台自己的」里，
+`behavior.platform.<name>`；控制台把它们渲染在声明里 `group` 指定的那张卡里（QQ 的收藏项并进「表情包」），
 `requires: { capability / event / conversationType }` 不满足时连字段都不出现。声明写错只记问题、
 按「没有自定义字段」继续跑，不清空整个平台的语感配置（细节见 `docs/PLATFORM_PAGES_SPEC.md` §3.4b）。
 

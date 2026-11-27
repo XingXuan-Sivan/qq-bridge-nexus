@@ -90,7 +90,7 @@ return list ? `${buildStickerStrategyHint()}\n${list}` : '';
 
 - 删：`maxListCount`、`includeInPrompt`、`promptMaxStickers`。不保留旧键兼容（开发期，旧键从概念上不存在）。
 - **概率闸门是「每轮一次」不是「每条一次」**：掷中的那一刻记进回合状态（`turn.stickerAllowed`），同一轮里连发两条不会被第二次掷骰掐掉；没掷中就整轮不发，模型提交时才收到 `quote`/`sticker` 级别的回执说明。这样「多爱发表情」是统计上可调的，而单轮内不会忽冷忽热。
-- 收藏相关的四个数（`collectEnabled`、`collectMaxPerMinute`、`collectMaxPerHour`、`collectMaxRemarkChars`）**从核心行为段移出**，改成 QQ 平台档案里的字段，用 P4b 已落地的 `behaviorFields:` 声明成「这个平台自己的」卡：
+- 收藏相关的四个数（`collectEnabled`、`collectMaxPerMinute`、`collectMaxPerHour`、`collectMaxRemarkChars`）**从核心行为段移出**，改成 QQ 平台档案里的字段，用 P4b 已落地的 `behaviorFields:` 声明，并指定 `group: sticker` 以便和三个核心键显示在同一张「表情包」卡里：
 
 ```yaml
 behaviorFields:

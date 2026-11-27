@@ -182,7 +182,8 @@
 > 能力清单为空的老档案一律放行，渲染与保存读同一张表，所以「看不到的字段也存不进去」。
 > 收藏开关、收藏限速、单张体积、备注长度这些是**这个账号的收藏夹规矩**，不进内核——
 > 由平台在 `behaviorFields:` 里声明（QQ 的五个：`stickerCollectEnabled`、`stickerCollectPerMinute`、
-> `stickerCollectPerHour`、`stickerMaxBytes`、`stickerRemarkMaxChars`），落在「这个平台自己的」卡里。
+> `stickerCollectPerHour`、`stickerMaxBytes`、`stickerRemarkMaxChars`，都写 `group: sticker`），
+> 和上面三键显示在同一张「表情包」卡里。
 > 发送走意图（`media: { type: sticker, intent: "…" }`），怎么选由平台的 `stickerProvider` 决定，见 `docs/STICKER_MODEL.md`。
 
 ### 3.4b 平台自定义字段（`behaviorFields`）
@@ -192,6 +193,7 @@
 ```yml
 behaviorFields:
   - name: replyStyle        # 存储键：behavior.platform.replyStyle
+    group: delivery         # 显示在哪张卡里：delivery / sticker
     label: 回复风格          # 表单标签；缺省用字段名
     type: enum              # boolean / probability / ms / count / bytes / string / stringArray / idArray / enum
     values: [简洁, 详细]     # 仅 enum
@@ -200,9 +202,9 @@ behaviorFields:
 ```
 
 - 存储位置固定是 `behavior.platform.<name>`，控制台扁平名是 `platform.<name>`。
-- 声明写错（名字不合规、类型不认识、enum 没给 values、重名）读档案时就报出来，
+- 声明写错（名字不合规、类型不认识、`group` 不认识、enum 没给 values、重名）读档案时就报出来，
   并按「这个平台没有自定义字段」继续跑——一处声明错误不清空整个平台的语感配置。
-- 页面把自定义字段统一收在最后一张卡「这个平台自己的」里；`requires` 不满足就不出现。
+- 字段渲染在 `group` 指定的那张卡里（内置字段之后），**不另开分类**；`requires` 不满足就不出现。
 
 ### 3.5 接入与形态（「平台配置」页）
 

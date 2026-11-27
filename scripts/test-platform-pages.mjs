@@ -130,10 +130,12 @@ test('④ 平台自定义字段：档案声明什么就出什么，值落在 beh
       'behaviorFields:',
       '  - name: replyStyle',
       '    label: 回复风格',
+      '    group: delivery',
       '    type: enum',
       '    values: [简洁, 详细]',
       '    default: 简洁',
       '  - name: voiceTag',
+      '    group: sticker',
       '    type: string',
       '    default: ""',
       '    requires: { capability: voice }',
@@ -152,7 +154,10 @@ test('④ 平台自定义字段：档案声明什么就出什么，值落在 beh
     const names = fieldNames(view.spec);
     assert.ok(names.includes('platform.replyStyle'), '自定义字段进表单');
     assert.equal(names.includes('platform.voiceTag'), false, 'requires 不满足就先不出现');
-    assert.equal(view.spec.fields.filter((item) => item.type === 'section').at(-1).label, '这个平台自己的');
+    const sections = view.spec.fields.map((item, index) => (item.type === 'section' ? { index, label: item.label } : null)).filter(Boolean);
+    assert.deepEqual(sections.map((item) => item.label), ['发出去的方式', '表情包'], '不另开「平台自己的」分类');
+    const styleIndex = view.spec.fields.findIndex((item) => item.name === 'platform.replyStyle');
+    assert.ok(styleIndex > sections[0].index && styleIndex < sections[1].index, '自定义字段落在所属分组卡里');
 
     const saved = await call(port, '/api/platforms/demo/behavior', {
       method: 'PUT',

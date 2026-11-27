@@ -482,11 +482,11 @@ try {
     // 行为档案层已随统一会话模型删除：字段来自 /api/platforms/:id/behavior 的 spec，不再是 yml 档案。
     await page.click('[data-platform-tab="behavior"]');
     await page.waitForSelector('#platformBehaviorsHost #behaviorForm', { timeout: 5000 });
-    await page.locator('#behaviorForm [data-field="injectCount"]').fill('12');
+    await page.locator('#behaviorForm [data-field="inviteProbability"]').fill('35');
     await page.locator('#behaviorForm [data-action="submit"]').click({ force: true });
     await page.waitForTimeout(500);
     const saved = fixture.requests.filter((r) => r.method === 'PUT' && r.path === '/api/platforms/qq/behavior').at(-1)?.body;
-    assert.equal(saved?.values?.injectCount, 12, '保存提交扁平值');
+    assert.equal(saved?.values?.inviteProbability, 35, '保存提交扁平值');
     assert.equal('prompt' in (saved ?? {}), false, '保存行为不携带提示词');
     // 还原出厂只动提示词：POST …/behavior/restore。
     await page.locator('#behaviorPromptCard [data-prompt-restore]').click({ force: true });

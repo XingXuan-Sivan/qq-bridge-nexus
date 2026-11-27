@@ -47,6 +47,9 @@ async function test(name, opts, run) {
       fetch: fetchStub,
       safeFetchBuffer: async () => ({ buffer: IMAGE }),
     },
+    // 默认让邀请恒真、不限额：这几条钉的是「解析 → 剥标记 → 交给 provider」，
+    // 概率与额度各自有专门的用例（见文件末尾）。
+    behavior: opts.behavior ?? { sticker: { enabled: true, inviteProbability: 100, maxPerHour: 0 } },
   });
   h.state.profiles[KEY].agentPreset = 'agent-default';
   const st = h.getSocialV2State(KEY);
@@ -120,6 +123,25 @@ await test('旧通道退场：media.type=sticker 与 reactions sticker: 都当�
   const reaction = await post('/api/outbox/say', { key: KEY, reactions: ['sticker:fixture-sticker'] });
   assert.equal(reaction.status, 400, JSON.stringify(reaction.json));
   assert.match(String(reaction.json.error), /poke/);
+});
+
+await test('没被邀请就不发：标记剥掉、台账记 not_invited', { behavior: { sticker: { enabled: true, inviteProbability: 0, maxPerHour: 0 } } }, async ({ h, post, sent }) => {
+  const res = await post('/api/outbox/say', { key: KEY, messages: ['嗯', '[[表情:fixture-sticker]]'] });
+  assert.equal(res.status, 200, JSON.stringify(res.json));
+  assert.deepEqual(res.json.messages, ['嗯'], '没被邀请也不把标记当正文发出去');
+  await waitFor(() => readLedger(h).some((row) => row.result === 'not_invited'), { label: '未受邀落账' });
+  assert.equal(readLedger(h).find((row) => row.result === 'not_invited')?.intent, 'fixture-sticker');
+  assert.equal(sent.filter((call) => SEND_ACTION.test(call.url) && call.body.message.some((seg) => seg.type === 'image')).length, 0);
+});
+
+await test('额度用完就不发：第二张记 quota，不再投递', { behavior: { sticker: { enabled: true, inviteProbability: 100, maxPerHour: 1 } } }, async ({ h, post, sent }) => {
+  const first = await post('/api/outbox/say', { key: KEY, messages: ['[[表情:fixture-sticker]]'] });
+  assert.equal(first.status, 200, JSON.stringify(first.json));
+  await waitFor(() => readLedger(h).some((row) => row.result === 'sent'), { label: '第一张发出' });
+  const second = await post('/api/outbox/say', { key: KEY, messages: ['[[表情:fixture-sticker]]'] });
+  assert.equal(second.status, 200, JSON.stringify(second.json));
+  await waitFor(() => readLedger(h).some((row) => row.result === 'quota'), { label: '第二张落 quota' });
+  assert.equal(sent.filter((call) => SEND_ACTION.test(call.url) && call.body.message.some((seg) => seg.type === 'image')).length, 1);
 });
 
 if (failures) { console.error(`\n${failures} 个用例失败`); process.exit(1); }

@@ -71,7 +71,6 @@ test('① 模块', () => {
     assert.equal(createBlockTracker({ file, now: () => t }).decide(GROUP, 's1', 'sticker', 'X').full, false, '重启后读回');
     assert.equal(blockFingerprint('a'), blockFingerprint('a'));
     assert.match(BLOCK_REFS.slang, /slang（op=slang_query）/);
-    assert.match(BLOCK_REFS.sticker, /act（op=list_stickers）/);
     assert.match(BLOCK_REFS.mechanics, /admin（op=get_prompt）/);
     assert.match(BLOCK_REFS.style, /section=style/);
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
@@ -79,7 +78,7 @@ test('① 模块', () => {
 
 test('② 端到端：完整 → 一行 → 改了重新完整；引导总完整；群规则每次都在', async () => {
   const stickers = [{ id: 'st1', resId: 'st1', url: 'https://public.invalid/a.png', md5: 'st1', desc: '开心小猫', localNote: '', tags: ['开心'], usage: '' }];
-  const h = await bridgeHarness({ files: { 'state/stickers.json': stickers }, config: { socialV2: { sticker: { enabled: true, syncTtlMs: 3600000 } } }, behavior: { sticker: { enabled: true, injectCount: 8 } } });
+  const h = await bridgeHarness({ files: { 'state/stickers.json': stickers }, config: { socialV2: { sticker: { enabled: true, syncTtlMs: 3600000 } } }, behavior: { sticker: { enabled: true, inviteProbability: 100 } } });
   try {
     h.setMode('reserved2');
     const sid = await h.ensureSession(GROUP);
@@ -88,22 +87,22 @@ test('② 端到端：完整 → 一行 → 改了重新完整；引导总完整
     const last = () => promptText(h.calls.prompts.filter((p) => p.sessionId === sid).at(-1));
 
     await h.deliverPrompt(GROUP, '', { wakeReason: 'atMention' });
-    assert.match(last(), /【表情包策略/, '第一次完整给表情块');
-    assert.ok(last().includes('开心小猫'));
+    assert.match(last(), /【表情包】收藏里有 1 个表情/, '表情块每次都完整给');
+    assert.match(last(), /- 发：想配就配/, 'p=100 给节奏版');
     await h.deliverPrompt(GROUP, '', { wakeReason: 'atMention' });
-    assert.ok(last().includes(BLOCK_REFS.sticker), '第二次只给一行');
-    assert.ok(!last().includes('【表情包策略'), '不再重复整块');
+    assert.match(last(), /【表情包】收藏里有 1 个表情/, '不压成「和上次一样」');
     assert.ok(last().includes('本群语气软一点'), '群规则每次都在');
 
-    h.getStickerEntries()[0].tags = ['开心', '新标签'];
+    // 新人收藏进库：数字跟着变，说明块是每轮现算的。
+    h.getStickerEntries().push({ id: 'st2', resId: 'st2', url: 'https://public.invalid/b.png', md5: 'st2', desc: '无语', localNote: '', tags: [], usage: '' });
     await h.deliverPrompt(GROUP, '', { wakeReason: 'atMention' });
-    assert.match(last(), /【表情包策略/, '表情标签改了：重新完整给');
+    assert.match(last(), /【表情包】收藏里有 2 个表情/, '库变了，数字跟着变');
 
     h.promptBlocks.forget(GROUP);
     await h.deliverPrompt(GROUP, '', { wakeReason: 'bootstrap' });
-    assert.match(last(), /【表情包策略/, '引导唤醒总是完整');
+    assert.match(last(), /【表情包】/, '引导唤醒照旧给');
 
-    assert.match(h.buildWakePromptV2(GROUP, 'atMention'), /【表情包策略/, '没有计划的调用方照旧完整给');
+    assert.match(h.buildWakePromptV2(GROUP, 'atMention'), /【表情包】/, '没有计划的调用方照旧给');
   } finally { await h.close(); }
 });
 

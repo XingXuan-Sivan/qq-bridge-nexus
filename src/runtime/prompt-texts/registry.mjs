@@ -19,7 +19,7 @@ import { fileURLToPath } from 'node:url';
 /** 模板目录：与本文件同级，改文案不用动代码。 */
 export const PROMPT_TEXT_DIR = path.dirname(fileURLToPath(import.meta.url));
 
-export const PROMPT_TEXT_IDS = Object.freeze(['turn', 'actions', 'outbox', 'continuity']);
+export const PROMPT_TEXT_IDS = Object.freeze(['turn', 'actions', 'outbox', 'continuity', 'sticker']);
 
 /**
  * 模板可以引用的变量名。
@@ -36,6 +36,10 @@ export const KNOWN_VARIABLES = Object.freeze([
   'act.list',
   'presence.observeMs',
   'cap.reactions',
+  // 表情包：库条数、本轮邀请语、平台自己的收藏动作说明（没有收藏动作就是空串）。
+  'sticker.total',
+  'sticker.invite',
+  'sticker.collect',
   'tool.admin_prompt',
   'wake.reason',
   'wake.batch',

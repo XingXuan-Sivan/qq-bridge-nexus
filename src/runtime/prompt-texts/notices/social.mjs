@@ -9,20 +9,6 @@ import { fill } from './format.mjs';
 
 // ── 表情库 ─────────────────────────────────────────────
 
-/** 表情库摘要的第一行：总数、展示条数、完整列表工具名。 */
-export function stickerLibraryIntro({ total, shown, tool }) {
-  return fill(
-    'sticker.library.intro',
-    '【可用表情包】你的 QQ 收藏表情里有 {{total}} 个表情（以下为常用/有备注的 {{shown}} 个，完整列表请用 {{tool}} 查看）：',
-    { total, shown, tool },
-  );
-}
-
-/** 表情包策略段的标题行。 */
-export function stickerStrategyHeading() {
-  return '【表情包策略：像真人一样用，不刷屏】';
-}
-
 /** 补表情说明任务的开场说明。 */
 export function describeTaskIntro({ count }) {
   return fill(

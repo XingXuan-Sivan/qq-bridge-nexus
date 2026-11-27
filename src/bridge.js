@@ -138,7 +138,7 @@ import {
 } from './session/permission.mjs';
 import { toolCatalogSnapshot, TOOL_GROUPS, opNamesOf, declaredToolFlags } from './tools/catalog.mjs';
 // 动作名只在这张表里定义一次：提示词模板按平台能力位现算动作名与清单，不在文案里再写一遍。
-import { actionsForPlatform } from './tools/actions.mjs';
+import { actionNamers, actionSummary } from './tools/actions.mjs';
 // 会话能用的工具：全局启用的 MCP 集合 + 权限说明，控制台读它算好的结果。
 import { sessionToolsCard } from './session/tools.mjs';
 import { decideCompact, effectiveCompactThreshold, inputTokensOf, normalizeCompactConfig, compactConfigFromConsole, declaredCompactPoint, COMPACT_THRESHOLD_MIN } from './auto-compact.js';
@@ -177,8 +177,6 @@ import {
   mergeStickerLibrary,
   findSticker,
   formatStickerList,
-  buildStickerContext,
-  buildStickerStrategyHint,
   resolveStickerIntent,
   rememberStickerAlias,
   applyStickerNote,
@@ -2389,12 +2387,9 @@ let mediaSweepTimer = null;
       }
     });
     registerCoreBlock({
-      id: 'core-stickers', label: '表情包策略', slot: 'resources', priority: 170,
-      render: ({ stickerFull, blockPlan } = {}) => {
-        if (!stickerFull) return '';
-        // 表情块和上次一样时只放一行（见 src/prompt-blocks.js）；blockPlan 为空（测试、旧调用方）时照旧完整给。
-        return blockPlan?.sticker && !blockPlan.sticker.full ? BLOCK_REFS.sticker : stickerFull;
-      }
+      id: 'core-stickers', label: '表情包', slot: 'resources', priority: 170,
+      // 整块就一百来字、每句都不同：不做「和上次一样」的压缩，省下的几十字不值代价。
+      render: ({ stickerFull } = {}) => stickerFull || ''
     });
     registerCoreBlock({
       id: 'core-state', label: '此刻状态', slot: 'situation', priority: 190,
@@ -3001,22 +2996,6 @@ let mediaSweepTimer = null;
     return { ...sent, key, file: resolved.path, via: resolved.via, verification, readback: readbackText };
   }
 
-  /**
-   * 这一轮有没有被邀请发表情：每轮掷一次，结果记在回合上（同回合多次出站不重复掷）。
-   *
-   * 没被邀请时提示词整段不注入，模型连语法都看不到；所以「有标记但没被邀请」是异常路径，
-   * 一律剥掉不发、记 not_invited。没有回合（控制台/管理员直发）按被邀请算 —— 那是人在点。
-   */
-  function stickerInvitedV2(key) {
-    const turn = turns.get(key);
-    if (!turn) return true;
-    const probability = Math.max(0, Math.min(100, Number(behaviorOf(key).sticker.inviteProbability ?? 20)));
-    if (probability >= 100) return true;
-    if (!(probability > 0)) return false;
-    if (turn.stickerInvited === undefined) turn.stickerInvited = Math.random() * 100 < probability;
-    return turn.stickerInvited;
-  }
-
   /** 每小时还能发几张表情；上限没配（0）就不限。 */
   function stickerQuotaLeftV2(key) {
     const limit = Math.max(0, Math.floor(Number(behaviorOf(key).sticker.maxPerHour) || 0));
@@ -3086,7 +3065,7 @@ let mediaSweepTimer = null;
     await syncStickerLibrary(true);
     return serveStickerRequests({
       requests,
-      invited: stickerInvitedV2(key),
+      invited: stickerInviteV2(key).invited,
       quota: stickerQuotaLeftV2(key),
       provider,
       onRecord: (row) => noteStickerRequest(key, row),
@@ -4949,38 +4928,46 @@ let mediaSweepTimer = null;
   }
 
   /**
-   * 表情块的两段：怎么发（只要开着、库非空就给）与随机抽的 N 张清单（`injectCount` 管）。
+   * 这一轮邀不邀请发一张：一次唤醒掷一次，结果缓存在会话状态里，提示词与发送共用同一个答案。
    *
-   * 两段分开是因为它们回答不同问题：前者是行为约定，后者是「这一轮手边有哪些」。关掉清单
-   * 不该连「怎么发」一起消失——模型仍然可以按意思点一张（见 `resolveStickerIntent`）。
+   * `p=0` 是关、`p=100` 是不掷（想发就发）；两者都确定，不为它们浪费随机数。
    */
-  function stickerBlockPartsV2(key) {
+  function stickerInviteV2(key) {
     const sticker = behaviorOf(key).sticker;
-    if (!sticker.enabled || !platformCapabilityV2('sticker') || !stickerEntries.length) return { hint: '', list: '' };
-    const injectCount = Math.max(0, Math.min(30, Number(sticker.injectCount) || 0));
-    // 收藏的机会信号只在「确实还能收」时出现：额度用完就闭嘴，别拿它当噪音。
-    const collect = collectPolicyOf(behaviorOf(key).platform);
-    let quota = 0;
-    if (collect.enabled) {
-      const now = Date.now();
-      const times = (getSocialV2State(key).stickerCollectTimes || []).filter((t) => now - t < 60000);
-      const hour = (getSocialV2State(key).stickerCollectTimes || []).filter((t) => now - t < 3600000);
-      quota = collect.perMinute > 0 ? Math.max(0, collect.perMinute - times.length) : 1;
-      if (collect.perHour > 0) quota = Math.min(quota, Math.max(0, collect.perHour - hour.length));
+    const probability = Math.max(0, Math.min(100, Number(sticker.inviteProbability ?? 20)));
+    if (!sticker.enabled || !platformCapabilityV2('sticker')) return { probability, invited: false };
+    if (probability >= 100) return { probability, invited: true };
+    if (probability <= 0) return { probability, invited: false };
+    const state = getSocialV2State(key);
+    if (!state.stickerInvite || state.stickerInvite.probability !== probability) {
+      state.stickerInvite = { probability, invited: Math.random() * 100 < probability };
     }
-    const hint = quota > 0
-      ? `${buildStickerStrategyHint()}\n- 看到对味的表情就收：act（op=collect_sticker, note:"什么意思"）；这一分钟还能收 ${quota} 张。`
-      : buildStickerStrategyHint();
-    return {
-      hint,
-      list: injectCount > 0 ? buildStickerContext(stickerEntries, { max: injectCount }) : '',
-    };
+    return { probability, invited: state.stickerInvite.invited };
   }
 
-  /** 完整的表情块（唤醒提示用）；关掉表情体系或库为空时为空串。 */
+  /**
+   * 表情块：一个块、一个标题（【表情包】），文案住在提示词模板 `sticker.md`。
+   *
+   * 三段各有各的开关：库与能力决定块本身；「发」「场合」跟本轮的邀请走；
+   * 「收」只看平台有没有声明收藏动作——与概率无关，没被邀请也照样能收。
+   */
   function stickerBlockTextV2(key) {
-    const { hint, list } = stickerBlockPartsV2(key);
-    return [hint, list].filter(Boolean).join('\n');
+    const sticker = behaviorOf(key).sticker;
+    if (!sticker.enabled || !platformCapabilityV2('sticker') || !stickerEntries.length) return '';
+    const provider = stickerProviderV2(key);
+    if (!provider) return '';
+    const total = typeof provider.available === 'function' ? Math.max(0, Math.trunc(Number(provider.available()) || 0)) : stickerEntries.length;
+    if (!total) return '';
+    const { probability, invited } = stickerInviteV2(key);
+    // 命中轮才给「发」与「场合」：p = 100 时换成节奏版，平时由概率决定这一轮开不开口。
+    const invite = !invited ? '' : (probability >= 100 ? '想配就配，刚发过就别连着发。' : '这一轮可以配一张。');
+    const { opName } = actionNamers({ flags: cfg.tools ?? {} });
+    const collect = typeof provider.collectHint === 'function' ? String(provider.collectHint({ opName }) ?? '') : '';
+    return promptTexts.render('sticker', {
+      'sticker.total': total,
+      'sticker.invite': invite,
+      'sticker.collect': collect,
+    });
   }
   function slangBlockText(key) {
     const mode = behaviorOf(key).delivery.slang;
@@ -9366,10 +9353,11 @@ let mediaSweepTimer = null;
               entries: confirmedSlangListV2(),
               block: buildSlangContext(slangEntries, cfg.slang?.injectMax ?? 8)
             },
-            stickers: (() => {
-              const parts = stickerBlockPartsV2(key);
-              return { enabled: stickerPolicy.enabled, total: stickerEntries.length, context: parts.list, strategy: parts.hint };
-            })(),
+            stickers: {
+              enabled: stickerPolicy.enabled,
+              total: stickerEntries.length,
+              block: stickerBlockTextV2(key),
+            },
             // 语音库摘要：让 AI 一开始就知道有哪些语音可发（真发之前用 say（op=list_voices） 看详情）。
             voices: cfg.socialV2?.voice?.enabled === false ? { enabled: false } : {
               enabled: true,
@@ -16028,22 +16016,7 @@ let mediaSweepTimer = null;
    * 模板因此不用再抄一遍 schema。
    */
   function promptVarsV2(key, opts = {}) {
-    const available = actionsForPlatform({ flags: cfg.tools ?? {} });
-    const byKey = new Map(available.map((action) => [action.key, action]));
-    const nameOf = (name) => byKey.get(name)?.key ?? '';
-    const callShape = (name) => {
-      const action = byKey.get(name);
-      if (!action) return '';
-      const required = Object.entries(action.params ?? {})
-        .filter(([, spec]) => spec?.required)
-        .map(([param]) => `${param}=…`);
-      return required.length ? `${action.key}（${required.join('，')}）` : action.key;
-    };
-    // 指名某个 op 时写成「组名（op=…）」：同组里 op 不同，光给组名会让人猜该调哪个。
-    const opName = (name, op) => {
-      const action = byKey.get(name);
-      return action?.ops?.some((item) => item.op === op) ? `${action.key}（op=${op}）` : '';
-    };
+    const { available, nameOf, callShape, opName } = actionNamers({ flags: cfg.tools ?? {} });
     const data = wakePromptData(key, opts.reason);
     return {
       'act.say': nameOf('say'),
@@ -16052,10 +16025,11 @@ let mediaSweepTimer = null;
       'act.snapshot': nameOf('inbox_snapshot'),
       'act.wait': opName('inbox_snapshot', 'wait'),
       'presence.observeMs': String(Math.max(0, Math.round(Number(schedulingPolicyV2().presence?.observeMs) || 0))),
-      // 清单一行一个动作：名字在前、摘要在后，模型扫一眼就知道这一轮能做什么。
-      'act.list': available.map((action) => `${action.key}：${action.summary}`).join('\n'),
+      // 清单一行一个动作：名字在前、摘要在后；多 op 的组把 op 与一句说明也列出来，
+      // 模型不必翻 schema 才知道有哪个 op。
+      'act.list': available.map((action) => actionSummary(action)).join('\n'),
       // 只表达反应要靠 act 组里的动作；这组被裁掉时，提示词就别提反应。
-      'cap.reactions': byKey.has('act'),
+      'cap.reactions': available.some((action) => action.key === 'act'),
       'tool.admin_prompt': opName('admin', 'get_prompt'),
       'wake.reason': data.reason,
       'wake.batch': data.batch,
@@ -16079,6 +16053,8 @@ let mediaSweepTimer = null;
 
     const roleName = roleInjectEnabled ? currentRoleName(key) : null;
     const st = getSocialV2State(key);
+    // 邀请是「每轮掷一次」：新的一轮唤醒重新掷，同一轮里的发送沿用同一个答案。
+    st.stickerInvite = null;
 
     // v0.3.0 在场人物：只注入本轮未读/最近消息里出现的人，并在注入时按共享策略过滤可见范围。
     const presentIds = [...(st.unread || []), ...(st.recentMessages || []).slice(-6)]

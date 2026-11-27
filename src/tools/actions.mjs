@@ -44,7 +44,7 @@ export const ACTIONS = Object.freeze([
     aliases: ['send'],
     group: 'say',
     op: 'send',
-    summary: '把要说的话发给会话：分条文本、引用、@、媒体、表情/拍一拍；媒体先拿句柄再后台发。',
+    summary: '把要说的话发给会话：分条文本、引用、@、媒体；表情写成独立一行 [[表情:意思]]，由系统挑图。',
     params: {
       messages: optional('string[]', '要分条说的话，每个元素单独一条'),
       replyTo: optional('string', '要指明在回哪一句时才给；多数发言不用，私聊不带'),
@@ -258,15 +258,47 @@ export function actionsForPlatform(platform) {
   return out;
 }
 
-/** 某个动作（组 key、别名或 `<组>.<op>`）的一行说明；提示词直接拼进动作清单。 */
-export function actionSummary(key) {
-  const action = ACTION_INDEX.get(String(key ?? ''));
-  if (!action) return '';
-  const params = Object.entries(action.params ?? {})
+/** 某个动作的一行说明：传 key（全量表）或已裁剪的动作对象都行。多 op 的组附带 op 清单。 */
+export function actionSummary(action) {
+  const item = typeof action === 'string' ? ACTION_INDEX.get(action) : action;
+  if (!item) return '';
+  const params = Object.entries(item.params ?? {})
     .filter(([, spec]) => spec?.note)
     .map(([name, spec]) => `${name}${spec.required ? '' : '?'}（${spec.note}）`)
     .join('、');
-  const head = `${action.key}：${action.summary}`;
-  const tail = action.returns ? ` 返回 ${action.returns}。` : '';
-  return params ? `${head} 参数 ${params}。${tail}` : `${head}。${tail}`;
+  const head = `${item.key}：${item.summary}`;
+  const tail = item.returns ? ` 返回 ${item.returns}。` : '';
+  const line = params ? `${head} 参数 ${params}。${tail}` : `${head}。${tail}`;
+  const ops = (item.ops ?? []).filter((entry) => entry?.op);
+  if (ops.length < 2) return line;
+  return [line, ...ops.map((entry) => `  · ${entry.op} ${entry.summary ?? ''}`.trimEnd())].join('\n');
+}
+
+/**
+ * 当前平台可见的动作与命名器：提示词模板、平台 provider、MCP 描述共用一份算法，
+ * 能力位裁掉某个动作时，三处同时不再提它。
+ */
+export function actionNamers(platform) {
+  const available = actionsForPlatform(platform);
+  const byKey = new Map(available.map((action) => [action.key, action]));
+  return {
+    available,
+    byKey,
+    nameOf: (name) => byKey.get(name)?.key ?? '',
+    // 必填参数写进动作名：形如 turn_finish（terminal=…）。参数名只从 required 取。
+    callShape: (name) => {
+      const action = byKey.get(name);
+      if (!action) return '';
+      const required = Object.entries(action.params ?? {})
+        .filter(([, spec]) => spec?.required)
+        .map(([param]) => `${param}=…`);
+      return required.length ? `${action.key}（${required.join('，')}）` : action.key;
+    },
+    // 指名某个 op 时写成「组名（op=…）」：同组里 op 不同，光给组名会让人猜该调哪个。
+    opName: (name, op) => {
+      const action = byKey.get(name);
+      if (action?.ops?.some((entry) => entry.op === op)) return `${action.key}（op=${op}）`;
+      return '';
+    },
+  };
 }

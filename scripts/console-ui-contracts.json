@@ -161,8 +161,8 @@
         "commands": true,
         "slang": "group",
         "enabled": true,
-        "injectCount": 8,
-        "sendProbability": 0.5
+        "inviteProbability": 20,
+        "maxPerHour": 12
       }
     }
   },
@@ -175,8 +175,8 @@
         "commands": true,
         "slang": "group",
         "enabled": true,
-        "injectCount": 8,
-        "sendProbability": 0.5
+        "inviteProbability": 20,
+        "maxPerHour": 12
       }
     }
   },

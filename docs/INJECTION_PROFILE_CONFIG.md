@@ -104,7 +104,7 @@
 
 - 上限一列写「—」的是不限，但仍受 `limits.promptBlocks.perBlockDefault` 兜底与总量告警约束。
 - 部分块正文内部的预算由块自己决定（如技能清单按 `skills.maxChars`、黑话表按条数），不占注册表的 `maxChars`。
-- `core-stickers` 的内部分层（见 `docs/STICKER_MODEL.md`）：平台有 `sticker` 能力且开着表情时，「怎么发」那一句常给（不依赖张数）；清单只在 `injectCount > 0` 时附 N 张；本分钟还能收藏时再追加一句机会信号。三件事任一为空，块可能是 `empty`，这是正常的 `omit`。
+- `core-stickers` 只有一个块、一个【表情包】标题，由 `src/runtime/prompt-texts/sticker.md` 渲染（见 `docs/STICKER_PROTOCOL.md` §5）：标题 + 收藏条数常在；被邀请时多出「发」与「场合」两行（`inviteProbability` 命中或为 100）；平台的收藏动作说明单独一行。库为空、能力关掉或总开关关掉时整块不渲染。
 
 ### 2.4 三条渲染路径
 

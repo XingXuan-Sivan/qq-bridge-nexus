@@ -66,24 +66,37 @@ test('memory：local-digest 可关、注入上限可配', async () => {
 
 });
 
-test('core-stickers：默认不给表情清单；打开后给清单，也能单独关掉该块', async () => {
-  const marker = '【表情包策略：像真人一样用，不刷屏】';
+test('core-stickers：一个块一个标题；没被邀请只留「收」，关掉整块消失', async () => {
+  const markers = ['【表情包】', '- 发：', '- 场合：', '- 收：'];
   const stickers = [{ id: 'st1', resId: 'st1', url: 'https://public.invalid/a.png', md5: 'st1', desc: '开心小猫', tags: ['开心'] }];
   const files = { 'state/stickers.json': stickers };
-  const byDefault = await capture({}, {}, files);
-  assert.ok(byDefault.includes(marker), '默认就给「怎么发」，不再要求清单开关');
 
-  const noList = await capture({}, { sticker: { injectCount: 0 } }, files);
-  assert.ok(noList.includes(marker), 'injectCount=0 仍然给策略句');
-  assert.ok(!noList.includes('开心小猫'), 'injectCount=0 不给清单');
+  // 关掉整个能力：库里有图也不开口。
+  const off = await capture({}, { sticker: { enabled: false } }, files);
+  assert.equal(markers.some((line) => off.includes(line)), false, '关掉就没有表情块');
 
-  const enabled = await capture({}, { sticker: { injectCount: 8 } }, files);
-  assert.ok(enabled.includes('开心小猫'), '给了张数才附清单');
+  // 库是空的：没有东西可发，也就没有块。
+  const empty = await capture({}, { sticker: { enabled: true, inviteProbability: 100 } }, { 'state/stickers.json': [] });
+  assert.equal(markers.some((line) => empty.includes(line)), false, '收藏为空就没有表情块');
 
-  const disabled = await capture({ promptBlocks: { 'core-stickers': { enabled: false } } }, { sticker: { injectCount: 8 } }, files);
-  assert.ok(!disabled.includes(marker), '关掉后不应再出现表情策略段');
+  // p=100：不掷骰子，机制 + 场合 + 节奏句一起给，收也跟着能力给。
+  const always = await capture({}, { sticker: { enabled: true, inviteProbability: 100 } }, files);
+  assert.match(always, /【表情包】收藏里有 1 个表情/);
+  assert.match(always, /- 发：想配就配，刚发过就别连着发。/);
+  assert.match(always, /- 场合：/);
+  assert.match(always, /- 收：/);
+
+  // p=0：这一轮没有邀请 —— 只剩标题与「收」，不再提「发」。
+  const never = await capture({}, { sticker: { enabled: true, inviteProbability: 0 } }, files);
+  assert.match(never, /【表情包】收藏里有 1 个表情/);
+  assert.match(never, /- 收：/);
+  assert.equal(never.includes('- 发：'), false, '没被邀请就不写怎么发');
+  assert.equal(never.includes('- 场合：'), false);
+
+  const disabled = await capture({ promptBlocks: { 'core-stickers': { enabled: false } } }, { sticker: { enabled: true, inviteProbability: 100 } }, files);
+  assert.equal(markers.some((line) => disabled.includes(line)), false, '关掉后不应再出现表情块');
   assert.match(disabled, /【进行中的话题】/, '关掉表情块不应影响记忆段');
-  assert.ok(disabled.length < enabled.length, '关掉一块后 prompt 应变短');
+  assert.ok(disabled.length < always.length, '关掉一块后 prompt 应变短');
 });
 
 test('core-skills：技能只以「名字 + 一句说明」进提示，关掉后整段消失', async () => {

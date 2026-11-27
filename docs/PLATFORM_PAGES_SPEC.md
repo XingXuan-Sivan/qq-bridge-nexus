@@ -175,8 +175,8 @@
 | 键 | 类型 | 归属 | 出现条件 | 说明 |
 | --- | --- | --- | --- | --- |
 | `sticker.enabled` | boolean | 能力门控 | 含 `sticker` | 表情包总开关 |
-| `sticker.injectCount` | count（0–30） | 能力门控 | 同上 | 每轮随机给几张；0 = 只给「怎么发」，不列清单 |
-| `sticker.sendProbability` | probability（0–1） | 能力门控 | 同上 | 每轮掷一次：0 只收不发，1 想让发就允许 |
+| `sticker.inviteProbability` | percent（0–100） | 能力门控 | 同上 | 每轮掷一次邀请：命中才在提示词里出现「可以配一张」，写出的标记一律发；100 = 不掷、节奏交给模型 |
+| `sticker.maxPerHour` | count（≥0） | 能力门控 | 同上 | 每小时最多发几张（兜底上限）；0 = 不限 |
 
 > **落地（2026-11-27，P4b + 表情重做）**：核心只保留上面三个键，全部要 `sticker` 能力（`FIELD_REQUIRES`）；
 > 能力清单为空的老档案一律放行，渲染与保存读同一张表，所以「看不到的字段也存不进去」。

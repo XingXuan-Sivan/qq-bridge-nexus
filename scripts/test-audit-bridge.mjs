@@ -176,7 +176,7 @@ await test('malformed HTTP request targets return 400 without hanging', async (h
       body = JSON.parse(init.body);
       return { ok: true, json: async () => ({ status: 'ok', retcode: 0, data: { message_id: 1 } }) };
     },
-  } });
+  }, behavior: { sticker: { enabled: true, inviteProbability: 100 } } });
   try {
     // 回合契约：没有进行中的回合就没有发送许可，这里先开一轮再发。
     h.openTurn('qq:group:456');

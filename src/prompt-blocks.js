@@ -12,7 +12,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { parseKey } from './session/key.mjs';
-import { blockRefMechanics, blockRefSlang, blockRefSticker, blockRefStyle } from './runtime/prompt-texts/notices/identity.mjs';
+import { blockRefMechanics, blockRefSlang, blockRefStyle } from './runtime/prompt-texts/notices/identity.mjs';
 
 /** 满多少次唤醒强制完整给一次（防止早先那次完整内容被对端压缩掉后只剩一句「和上次一样」）。 */
 export const REFRESH_EVERY_WAKES = 30;
@@ -26,7 +26,6 @@ export function blockFingerprint(text) {
 /** 没变时代替完整内容的一行。 */
 export const BLOCK_REFS = {
   slang: blockRefSlang('slang（op=slang_query）'),
-  sticker: blockRefSticker('act（op=list_stickers）', 'act（op=get_sticker_image）'),
   mechanics: blockRefMechanics('admin（op=get_prompt）'),
   style: blockRefStyle('admin（op=get_prompt）'),
 };

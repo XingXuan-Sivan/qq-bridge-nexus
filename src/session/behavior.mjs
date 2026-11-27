@@ -35,11 +35,12 @@ export const DEFAULT_BEHAVIOR = deepFreeze({
     commands: true,
     slang: 'none',
   },
-  // 表情包：开关、每轮注入几张、每轮允不允许发。收藏的限速与体积门槛属于平台资源。
+  // 表情包：开关、每轮被邀请发表情的概率（0–100）、每小时上限（0 = 不限）。
+  // 收藏的限速与体积门槛属于平台资源，在 platform.yml 的 behaviorFields 里。
   sticker: {
     enabled: false,
-    injectCount: 8,
-    sendProbability: 0.5,
+    inviteProbability: 20,
+    maxPerHour: 12,
   },
   prompt: '',
 });
@@ -182,8 +183,8 @@ const FIELD_TYPES = Object.freeze({
   'delivery.commands': 'boolean',
   'delivery.slang': 'slang',
   'sticker.enabled': 'boolean',
-  'sticker.injectCount': 'count',
-  'sticker.sendProbability': 'probability',
+  'sticker.inviteProbability': 'percent',
+  'sticker.maxPerHour': 'count',
 });
 
 // 字段级门控：核心字段也可以「平台没这个能力就不出现」（SPEC §3.4）。
@@ -222,6 +223,14 @@ function fieldPath(group, field) {
 function checkProbability(value, path) {
   if (typeof value !== 'number' || !Number.isFinite(value) || value < 0 || value > 1) {
     throw new Error(`「${path}」必须是 0~1 的数`);
+  }
+  return value;
+}
+
+/** 百分比：0–100 的整数（页面上按百分数填，不写小数）。 */
+function checkPercent(value, path) {
+  if (!Number.isInteger(value) || value < 0 || value > 100) {
+    throw new Error(`「${path}」必须是 0~100 的整数`);
   }
   return value;
 }
@@ -278,6 +287,8 @@ function normalizeGroup(group, raw, source) {
       out[key] = value;
     } else if (type === 'probability') {
       out[key] = checkProbability(value, path);
+    } else if (type === 'percent') {
+      out[key] = checkPercent(value, path);
     } else if (type === 'ms') {
       out[key] = checkMs(value, path);
     } else if (type === 'count') {
@@ -426,12 +437,12 @@ export function mergeBehavior(base, override, { fields = [] } = {}) {
 }
 
 // ── 控制台表单声明 ───────────────────────────────────────────────────────────
-// 字段名就是扁平值里的名字（`injectCount`、`sendProbability`），表单只有一层；
+// 字段名就是扁平值里的名字（`inviteProbability`、`maxPerHour`），表单只有一层；
 // 嵌套对象只在这一层拼。标签一律写成问句，不暴露字段名。
 
 const GROUP_TITLES = Object.freeze({
   delivery: { title: '发出去的方式', hint: '回执、命令与黑话。' },
-  sticker: { title: '表情包', hint: '用不用表情、每轮给几张、允不允许发。' },
+  sticker: { title: '表情包', hint: '用不用表情、多久允许发一张。' },
 });
 
 const FIELD_LABELS = Object.freeze({
@@ -439,8 +450,8 @@ const FIELD_LABELS = Object.freeze({
   'delivery.commands': { label: '斜杠命令直接执行、不经模型', hint: '' },
   'delivery.slang': { label: '黑话提示给谁看', hint: 'none 不注入 / group 只群聊 / all 全部。' },
   'sticker.enabled': { label: '允许发表情包', hint: '关掉就只发文字。' },
-  'sticker.injectCount': { label: '每轮随机给几张', hint: '0 = 不给清单；有备注的优先。' },
-  'sticker.sendProbability': { label: '每轮允许发的概率', hint: '每轮掷一次：0 = 只收不发，1 = 想出就出。' },
+  'sticker.inviteProbability': { label: '每轮被邀请发表情的概率', hint: '0 = 不发；100 = 想发就发，节奏自己把握。' },
+  'sticker.maxPerHour': { label: '每小时最多发几张', hint: '兜底上限，0 = 不限。' },
 });
 
 function specTypeOf(path, type) {
@@ -461,6 +472,7 @@ function specOf(path, name, extra = {}) {
     label: meta.label ?? path,
     ...(meta.hint ? { hint: meta.hint } : {}),
   };
+  if (type === 'percent') Object.assign(item, { min: 0, max: 100, step: 1, unit: '%' });
   if (type === 'probability') Object.assign(item, { min: 0, max: 1, step: 0.05 });
   if (type === 'ms') Object.assign(item, { min: 0, step: 100 });
   if (type === 'count') Object.assign(item, { min: 0, step: 1 });
@@ -536,7 +548,7 @@ export function behaviorFieldSpecs({ fields: declarations = [], gates = {} } = {
 }
 
 // ── 扁平值 ───────────────────────────────────────────────────────────────────
-// 控制台的表单只有一层：`injectCount`、`sendProbability` 这类名字直接就是字段名。
+// 控制台的表单只有一层：`enabled`、`inviteProbability` 这类名字直接就是字段名。
 // 嵌套形状只在这里出现一次——读方向 `behaviorToFlat`，写方向 `behaviorPatchFromFlat`
 // 认增量、`applyBehaviorPatch` 合并。页面不解析路径，也不拼嵌套对象。
 
@@ -631,6 +643,8 @@ export function behaviorPatchFromFlat(values = {}, { fields: declarations = [] }
       if (typeof value !== 'boolean') throw new Error(`「${path}」必须是 true 或 false`);
     } else if (type === 'probability') {
       value = checkProbability(value, path);
+    } else if (type === 'percent') {
+      value = checkPercent(value, path);
     } else if (type === 'ms') {
       value = checkMs(value, path);
     } else if (type === 'count') {

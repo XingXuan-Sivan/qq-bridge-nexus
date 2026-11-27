@@ -45,15 +45,6 @@ export function blockRefSlang(tool) {
   );
 }
 
-/** 没变时代替完整内容的一行：表情包策略。 */
-export function blockRefSticker(list, image) {
-  return fill(
-    'identity.blockRefSticker',
-    '【表情包】策略和常用表情都和上次一样（完整列表用 {{list}} 查，没备注的先 {{image}} 看图）。',
-    { list, image },
-  );
-}
-
 /** 没变时代替完整内容的一行：平台机制。 */
 export function blockRefMechanics(prompt) {
   return fill(

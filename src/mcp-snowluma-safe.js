@@ -343,7 +343,7 @@ defineOp(
 
 defineOp(
   'qq_send',
-  '把要说的话发给会话，立即返回发送句柄。messages 分条发送（每个元素是一条完整消息，不要把一句话拆到两条）；replyTo 引用某条消息，mention @ 某个群友，media 发图片/语音/视频/文件/表情，reactions 顺手拍一拍或发表情。媒体先返回句柄、由后台发送，发送结果以句柄为准，失败会写进台账。',
+  '把要说的话发给会话，立即返回发送句柄。messages 分条发送（每个元素是一条完整消息，不要把一句话拆到两条）；replyTo 引用某条消息，mention @ 某个群友，media 发图片/语音/视频/文件。想发收藏表情时，在一条消息里单独写一行 [[表情:吃瓜]]（括号里换成你想表达的意思），系统会挑一张最接近的发出去、并把标记从正文里去掉。媒体先返回句柄、由后台发送，发送结果以句柄为准，失败会写进台账。',
   {
     key: z.string().describe('会话 key，格式 <平台>[@<账号>]:<类型>:<id>，例如 qq:group:123456789'),
     token: z.string().describe(TOKEN_FIELD_HINT),
@@ -351,12 +351,12 @@ defineOp(
     replyTo: z.union([z.number(), z.string()]).optional().describe('要引用/回复的消息 id（非零整数，可为负数）'),
     mention: z.union([z.number(), z.string()]).optional().describe('要 @ 的群成员 QQ 号（群聊）'),
     media: z.object({
-      type: z.enum(['image', 'voice', 'video', 'file', 'sticker']).describe('媒体类型'),
+      type: z.enum(['image', 'voice', 'video', 'file']).describe('媒体类型'),
       path: z.string().optional().describe('本机文件路径（受工作区限制）'),
       url: z.string().optional().describe('http(s) 链接'),
       name: z.string().optional().describe('file/video 的显示名')
-    }).optional().describe('媒体段：type + path 或 url，可选 name'),
-    reactions: z.array(z.string()).max(3).optional().describe('顺手动作：poke:<QQ号> 拍一拍、sticker:<表情 id> 发表情；最多 3 个')
+    }).optional().describe('媒体段：type + path 或 url，可选 name；表情不走这里'),
+    reactions: z.array(z.string()).max(3).optional().describe('顺手动作：poke:<QQ号> 拍一拍；最多 3 个')
   },
   async ({ key, token, messages, replyTo, mention, media, reactions }) => {
     const list = normalizeSayMessages(messages);

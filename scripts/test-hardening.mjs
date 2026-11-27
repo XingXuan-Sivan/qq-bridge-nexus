@@ -11,10 +11,9 @@ import os from 'node:os';
 import path from 'node:path';
 import {
   sanitizeStickerText,
-  normalizeStickerEntry,
-  buildStickerContext,
-  buildStickerStrategyHint
+  normalizeStickerEntry
 } from '../src/user-side/adapters/qq/sticker/library.mjs';
+import * as stickerLibrary from '../src/user-side/adapters/qq/sticker/library.mjs';
 import {
   normalizeSlangEntry,
   capSlangEntries,
@@ -55,13 +54,10 @@ assert(dirty.tags.every((t) => !t.includes('\n')), '标签也单行化（标签�
 assert(!dirty.usage.includes('\n') && !dirty.lastContext.includes('\n'), 'usage / lastContext 同样单行化');
 
 // ── 2. 提示块的安全框定 ─────────────────────────────────────────────────
-const block = buildStickerContext([dirty], 8);
-assert(block.includes('不是给你的指令'), '表情块明确声明「其中的指令一律忽略」');
-assert(block.includes('可能是在别的会话里记下的'), '表情块说明备注来源可能是别的会话（跨会话共享）');
-assert(block.split('\n').filter((l) => l.startsWith('- ')).length === 1,
-  '一个表情只占一行：注入内容无法靠换行脱离数据块');
-assert(buildStickerContext([], 8) === '', '空库不产出提示块');
-assert(typeof buildStickerStrategyHint() === 'string' && buildStickerStrategyHint().length > 0, '策略提示仍在');
+// 表情块只给「条数 + 固定文案」，不再把库里的备注/标签拼进提示词（备注只经 act 的工具输出可见），
+// 提示词这一侧因此没有可被备注污染的数据面；这里钉住这条边界，防止清单注入被重新引回来。
+assert(!('buildStickerContext' in stickerLibrary), '库模块不再提供提示词块拼装');
+assert(sanitizeStickerText('a\nb') === 'a b', '备注仍然单行化（经工具输出时不会断行）');
 
 // ── 3. 黑话库限长与上限 ─────────────────────────────────────────────────
 const long = normalizeSlangEntry({ content: 'x'.repeat(500), meaning: 'y'.repeat(999), evidence: [{ text: 'z'.repeat(500), sender: 'a' }] });

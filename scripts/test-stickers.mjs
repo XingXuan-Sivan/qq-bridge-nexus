@@ -10,8 +10,6 @@ import {
   mergeStickerLibrary,
   findSticker,
   formatStickerList,
-  buildStickerContext,
-  buildStickerStrategyHint,
   resolveStickerIntent,
   rememberStickerAlias,
   applyStickerNote,
@@ -74,28 +72,6 @@ console.log('## sticker-lib 纯函数');
   ok(q.matched === 1 && q.stickers[0].id === 'b', 'formatStickerList 按备注搜索');
   const q2 = formatStickerList(list, '无语', 10);
   ok(q2.matched === 1 && q2.stickers[0].id === 'c', 'formatStickerList 按本地笔记搜索');
-  const ctx = buildStickerContext(list, { max: 8 });
-  ok(ctx.includes('笑死') && ctx.includes('生气'), 'buildStickerContext 包含备注');
-  ok(!ctx.includes('用过'), '表情清单不再标使用次数');
-  const hint = buildStickerStrategyHint();
-  ok(hint.includes('say（op=send）') && hint.includes('reactions:["sticker:'), '策略提示包含发送表情的调用方式');
-}
-
-// 随机抽签：同一份库连续抽两次，不该永远是同一批（也不能把没备注的挤掉有备注的）。
-{
-  const many = Array.from({ length: 12 }, (_, i) => normalizeStickerEntry({
-    emoji_id: `s${i}`, resId: `s${i}`, url: `https://x/s${i}`, desc: `表情${i}`
-  }));
-  const seen = new Set();
-  for (let round = 0; round < 6; round += 1) {
-    const ctx = buildStickerContext(many, { max: 3 });
-    for (const line of ctx.split('\n').filter((l) => l.startsWith('- '))) seen.add(line);
-  }
-  ok(seen.size > 3, '多次抽取会换不同的表情（不是固定前几张）');
-  const unlabeled = [normalizeStickerEntry({ emoji_id: 'u1', resId: 'u1', url: 'https://x/u1' })];
-  const withLabel = [normalizeStickerEntry({ emoji_id: 'l1', resId: 'l1', url: 'https://x/l1', desc: '吃瓜' })];
-  const mixed = buildStickerContext([...unlabeled, ...withLabel], { max: 1, rng: () => 0.99 });
-  ok(mixed.includes('吃瓜'), '有备注的优先（不够时才用没备注的补位）');
 }
 
 // 按「意思」点名：完全相等 / 包含 / 模糊 / 标签 / 一个都对不上。
@@ -143,7 +119,7 @@ console.log('## 配置面');
   ok(!/listStickers:\s*(true|false)/.test(bridge), '旧的单工具开关已不在 bridge 默认表里');
   const read = readPlatformBehavior({ root: path.join(ROOT, 'profiles', 'platforms'), id: 'qq' });
   ok(read.behavior.sticker.enabled === true, '平台行为 sticker.enabled=true（默认开启）');
-  ok(read.behavior.sticker.injectCount === 8 && read.behavior.sticker.sendProbability === 0.5, '平台行为：每轮默认给 8 张、50% 允许发');
+  ok(read.behavior.sticker.inviteProbability === 20 && read.behavior.sticker.maxPerHour === 12, '平台行为：每轮 20% 邀请、每小时最多 12 张');
   ok(!('sendCaptionMaxChars' in read.behavior.sticker), '平台行为 sticker 不再包含 sendCaptionMaxChars');
   const collect = collectPolicyOf(read.behavior.platform || {});
   ok(collect.perMinute === 4 && collect.perHour === 20, '收藏护栏由平台档案声明（4/分、20/时）');
@@ -154,10 +130,8 @@ console.log('## 表情单气泡约束');
   const mcp = fs.readFileSync(path.join(ROOT, 'src', 'mcp-snowluma-safe.js'), 'utf8');
   const sayBlock = mcp.slice(mcp.indexOf("'qq_send'"), mcp.indexOf("'qq_finish'"));
   ok(!sayBlock.includes('message: z.string()'), 'say 只有 messages 数组，不再有单条 message 参数');
-  ok(sayBlock.includes('sticker:<表情 id>'), 'say 把表情指向 reactions（表情必须单独一条）');
-  const hint = buildStickerStrategyHint();
-  ok(hint.includes('不能同一气泡'), '策略提示禁止同气泡混文字');
-  ok(!hint.includes('先发一句话再发一张'), '策略提示不再引导“先发一句话再发一张”');
+  ok(sayBlock.includes('[[表情:'), 'say 描述写明表情写在正文里（标记即请求）');
+  ok(!sayBlock.includes('sticker:<表情 id>'), 'say 的 reactions 不再接受 sticker');
 }
 
 console.log('## MCP 工具描述存在性');
@@ -171,8 +145,11 @@ console.log('## MCP 工具描述存在性');
 console.log('## bridge 路由/函数存在性');
 {
   const bridge = fs.readFileSync(path.join(ROOT, 'src', 'bridge.js'), 'utf8');
-  for (const s of ['/api/socialV2/sticker-list', '/api/socialV2/sticker-image', '/api/socialV2/sticker-note', '/api/socialV2/send-sticker', '/api/socialV2/sticker-remark', '/api/stickers', 'syncStickerLibrary', 'sendStickerV2']) {
+  for (const s of ['/api/socialV2/sticker-list', '/api/socialV2/sticker-image', '/api/socialV2/sticker-note', '/api/socialV2/sticker-remark', '/api/stickers', '/api/outbox/say', 'syncStickerLibrary', 'serveStickerTextV2']) {
     ok(bridge.includes(s), `bridge 包含 ${s}`);
+  }
+  for (const s of ['/api/socialV2/send-sticker', 'sendStickerV2', 'prepareStickerV2']) {
+    ok(!bridge.includes(s), `bridge 不再包含旧发送路径 ${s}`);
   }
 }
 

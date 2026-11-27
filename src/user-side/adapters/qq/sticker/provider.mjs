@@ -31,5 +31,10 @@ export function createProvider(deps = {}) {
       deps.markUsed?.(entry);
       return sent ?? {};
     },
+    // 收藏动作由平台自己声明：核心只问「怎么收」，不假设工具名与参数。
+    collectHint({ opName }) {
+      const tool = typeof opName === 'function' ? opName('act', 'collect_sticker') : '';
+      return tool ? `收用 ${tool}（note:"什么意思", tags:[…]），messageId 可省。` : '';
+    },
   };
 }

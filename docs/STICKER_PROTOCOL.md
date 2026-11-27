@@ -1,12 +1,12 @@
-# 表情包协议（设计稿）
+# 表情包协议
 
-- 状态：**设计稿（2026-11-27）**——未经实现验证。§9 的 A（邀请制）、B（标记语法）、C（收藏动作归属）、D（提示词链路统一）均已定；按 §8 P1–P4 动工前不改任何代码。
-- 取代：`docs/STICKER_MODEL.md` 的「工具式发送 + 随机清单」部分；该文档的收藏侧结论（模型主动收藏、md5 去重、平台限速字段）继续有效。
+- 状态：**已实现（2026-11-28，P1–P4）**——`41dd167` 指令语法与表情协议、`54ca26a` 出站接线、`40d9bb9` 邀请制配置与单块提示词、`271e443` 平台声明表情动作。§9 的 A（邀请制）、B（标记语法）、C（收藏动作归属）、D（提示词链路统一）均已落进代码。
+- 取代：`docs/STICKER_MODEL.md` 已整篇并入本文档（收藏口径见 §3.4）后删除。
 - 参照实现：AstrBot `meme_manager`（`C:\Users\starl\Desktop\1_Tool\AstrBot\AstrBot\data\plugins\meme_manager`）、原 qq-bridge。
 
 ## 1. 要解决什么
 
-现状（`STICKER_MODEL.md` 落地版）有三个结构性问题：
+现状（上一版落地）有三个结构性问题：
 
 1. **发送是专门工具**：模型要先决定「我要发表情」，再挑一个 `intent`，再调 `media:{type:"sticker",intent}`；多一跳，且跳不过去就整条方案失败。
 2. **意图匹配会失败**：`resolveStickerIntent` 分数不够就直接报错不发——模型说得偏一点就白说。
@@ -121,8 +121,12 @@ readStickerRequests(text) -> { text, requests: [{ intent, raw }] }
 
 标记只负责「发」。收藏、看图、写备注仍然是显式动作，但它们**属于平台能力**，不属于核心工具：
 
-- 核心 `act` 不再硬编码 `list_stickers` / `collect_sticker` / `sticker_note` / `get_sticker_image`；这些 op 改由平台的 `stickerProvider.actions()` 声明，核心只负责把可用动作列进提示词与分发。
-- 平台没有声明这些动作时，提示词里不出现它们。
+- 核心 `act` 不硬编码 `list_stickers` / `get_sticker_image` / `collect_sticker` / `sticker_note` / `set_sticker_remark`；这些 op 由平台的 `stickerProvider.actions()` 声明（`[{ op, flag, label }]`），桥接按声明裁剪 `act` 的 op 列表与 MCP 工具面（`src/mcp-snowluma-safe.js` 注册前查 `stickerOps`）。
+- 平台没有声明某个动作时，提示词与工具面都不出现它。
+- 收藏不受 `inviteProbability` 影响：`sticker.enabled` 与平台 `sticker` 能力都在场时，未命中轮也保留标题、收藏条数与「收」一行。
+- 收藏一次调用就够：`act` 的 `collect_sticker` 支持带 `note` / `tags` / `remark`，`messageId` 可省（缺省收「刚看到的那张」）；同一张重复收藏返回 `duplicate: true`，不占额度。
+- 频率护栏由平台档案的 `behavior.platform.stickerCollect*` 声明，桥接只负责执行（先预占、失败回滚）；超限回 429，并在响应里带 `remainingMinute` / `remainingHour`。
+- 不做后台自动采集：收藏的触发权留在模型手里，库不会被没人清理的图撑大。
 
 ## 4. 核心 / 平台分界
 
@@ -255,9 +259,9 @@ provider 拼工具名时用核心传进来的 `nameOf(group, op)`——就是 `p
 - **P1 协议与解析**（核心）：`protocol.mjs` + 单测（独立成行、代码块、转义、多标记、超长意图、剥离后文本）；不做任何发送改动。
 - **P2 出站接线**：`/api/outbox/say`、`/api/send` 与 forward 分支统一走「解析 → 剥离 → provider.resolve → 发图 + 台账」；删专用发送通道；重启可见。
 - **P3 提示词与配置**：新增模板 `sticker.md` 并接进 `core-stickers` 块（一个【表情包】标题；发 / 场合 / 收三段行，条件段见 §5.3）；`act.list` 改走 `actionSummary()` 并列出 op（§5.4）；`behavior.sticker` 收缩为 `enabled` + `inviteProbability` + `maxPerHour`；删 `style.md` 的【表情】段、`buildStickerStrategyHint()`、清单注入；面板与契约同步。
-- **P4 平台化收尾**：`act` 的 sticker op 改由 provider 声明；`provider.mjs` 接口文档化；`STICKER_MODEL.md` 合并进本文档。
+- **P4 平台化收尾**：`act` 的 sticker op 改由 provider 声明；`provider.mjs` 接口文档化；旧文档的收藏口径并进本文档 §3.4。
 
-每批单独提交，`node --test scripts\test-audit.mjs` 全绿；P2 之后跑一次真群冒烟（写标记 → 出图；写标记但库里没有 → 只出文字；超上限 → 台账 `quota`）。
+每批单独提交，`node scripts\test-audit.mjs` 全绿（P4 之后 169/169）；真群冒烟待跑：写标记 → 出图；写标记但库里没有 → 只出文字；超上限 → 台账 `quota`。
 
 ## 9. 决策记录
 

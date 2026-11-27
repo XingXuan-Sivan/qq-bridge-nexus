@@ -5,6 +5,18 @@
 import { findSticker, resolveStickerIntent } from './library.mjs';
 
 /**
+ * 本平台的表情动作（op 名与目录 flag）。工具面按这份声明裁剪：平台没有的 op
+ * 不进 `act`；核心不需要认识 QQ 的 op 叫什么。
+ */
+export const STICKER_ACTIONS = Object.freeze([
+  { op: 'list_stickers', flag: 'listStickers', label: '查看收藏表情' },
+  { op: 'get_sticker_image', flag: 'getStickerImage', label: '查看表情图片' },
+  { op: 'collect_sticker', flag: 'collectSticker', label: '收藏表情' },
+  { op: 'sticker_note', flag: 'stickerNote', label: '记录表情含义' },
+  { op: 'set_sticker_remark', flag: 'setStickerRemark', label: '设置表情备注' },
+]);
+
+/**
  * @param {object} deps
  * @param {() => Array<object>} deps.entries 当前收藏快照
  * @param {(entry: object) => Promise<object>} deps.imageSegment 下载并组装成图片段（超限/失败会抛）
@@ -36,5 +48,6 @@ export function createProvider(deps = {}) {
       const tool = typeof opName === 'function' ? opName('act', 'collect_sticker') : '';
       return tool ? `收用 ${tool}（note:"什么意思", tags:[…]），messageId 可省。` : '';
     },
+    actions: () => STICKER_ACTIONS,
   };
 }

@@ -127,18 +127,19 @@ export function resolveStickerIntent(entries, intent, { rng = Math.random } = {}
    - 打分：完全等于 `desc`/`alias` → 1；互相包含 → 0.9；中文二元组 Dice 系数 ≥ 0.34 → 该系数；`tags` 命中 +0.2（上限 0.95）；
    - 多候选取 `score × (1/(1+useCount))**0.25` 加权抽签，返回选中条目；
    - 无候选返回 `null`（调用方给明确错误，**不随机**）。
-3. `findSticker(entries, ref)` 保持「id/md5/URL 精确匹配」优先；未命中时**不再由调用方兜底**，改为 `prepareStickerV2` 显式调用 `resolveStickerIntent`。
+3. `findSticker(entries, ref)` 保持「id/md5/URL 精确匹配」优先；未命中时**不再由调用方兜底**，改为平台的 `stickerProvider.actions()` 里声明的 `resolve` 显式调用 `resolveStickerIntent`（见 STICKER_PROTOCOL §4）。
 4. 命中后写别名：`entry.aliases = [...new Set([...(entry.aliases ?? []), intent])].slice(-5)`（落 `state/stickers.json`）。
 5. `formatStickerList` 不变（搜索仍是子串）。
 
-### 2.8 `src/bridge.js` · `prepareStickerV2`（约 `:3067`）
+### 2.8 `src/user-side/adapters/qq/sticker/provider.mjs` · `resolve`（约 `:18`）
 
 ```js
-const found = findSticker(entries, stickerRef) ?? resolveStickerIntent(entries, stickerRef);
-if (!found) throw new Error(`没有「${stickerRef}」这个意思的表情；可以先 act(list_stickers, {query}) 搜索，或换个说法`);
+const found = findSticker(entries, intent) ?? resolveStickerIntent(entries, intent)?.entry ?? null;
+if (found) rememberAlias(found, intent);
+return found;
 ```
 
-成功时把 `intent` 记进别名（仅当是意图解析命中的）。
+挑不到返回 `null`（运行时记 `miss`，不向模型报错）；命中意图时把 `intent` 记进别名。
 
 ### 2.9 `src/bridge.js` · `say` 的引用闸门（P1，约 `:9700-9795`）
 

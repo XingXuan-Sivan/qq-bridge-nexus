@@ -12,6 +12,9 @@ export * as library from './library.mjs';
 export * as describe from './describe.mjs';
 export * as provider from './provider.mjs';
 
+// 工具面用的动作声明（op 名 + 目录 flag）。放在平台这一侧，核心只按名单裁剪。
+export { STICKER_ACTIONS as actions } from './provider.mjs';
+
 import { registerStickerProvider } from '../../../../stickers/provider.mjs';
 import { createProvider } from './provider.mjs';
 

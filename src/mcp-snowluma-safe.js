@@ -26,6 +26,10 @@ import { SENSITIVE_RE } from './sensitive.js';
 import { serializeModelData } from './qq-model-view.js';
 import { TOKEN_FIELD_HINT as IDENTITY_TOKEN_FIELD_HINT } from './runtime/prompt-texts/notices/identity.mjs';
 import { TOOL_GROUPS, declaredToolFlags, catalogEntry, describeToolGroups, toolGroup } from './tools/catalog.mjs';
+// 平台自己声明表情动作（op 名 + 目录 flag）；这个进程按平台实现裁剪工具面，
+// 没有表情能力的平台不会看到收藏/看图这些 op。
+import './user-side/builtin.mjs';
+import { useUserPlatform, userPlatform } from './user-side/runtime-registry.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, '..');
@@ -54,6 +58,16 @@ configureKeys({ platform: userPlatformId, types: readPlatformConversationTypes({
 // 注册发生在模块加载期，改完声明后要重启 Agent 平台才会刷新清单。
 const declaredTools = readPlatformTools({ root: PLATFORMS_ROOT, id: userPlatformId });
 cfg.tools = declaredToolFlags(declaredTools);
+const stickerOps = (() => {
+  try {
+    if (typeof userPlatform !== 'function') return new Set();
+    useUserPlatform(userPlatformId);
+    const actions = userPlatform(userPlatformId)?.sticker?.actions ?? [];
+    return new Set((Array.isArray(actions) ? actions : []).map((item) => item?.op).filter(Boolean));
+  } catch {
+    return new Set();
+  }
+})();
 
 function getConfig() {
   return loadConfig();
@@ -688,7 +702,7 @@ defineOp(
 // ── 图片/表情查看工具 ─────────────────────────────────
 
 // ── 表情包体系工具（） ─────────────────────────────────────────
-if (cfg.socialV2?.sticker?.enabled !== false && cfg.tools?.listStickers !== false) {
+if (cfg.socialV2?.sticker?.enabled !== false && cfg.tools?.listStickers !== false && stickerOps.has('list_stickers')) {
   defineOp(
     'qq_list_stickers',
     '查看 QQ 账号上已收藏的表情包（自定义表情）列表：包含 emoji_id、备注 desc、本地笔记 localNote、标签 tags、使用次数等。可通过 query 按备注/笔记/标签搜索；无备注的表情可以先调用 act（op=get_sticker_image） 看图理解，再用 act（op=sticker_note） 记下含义。刚新增/删除表情后如需立即同步，请传 refresh=true。',
@@ -717,7 +731,7 @@ if (cfg.socialV2?.sticker?.enabled !== false && cfg.tools?.listStickers !== fals
   );
 }
 
-if (cfg.socialV2?.sticker?.enabled !== false && cfg.tools?.getStickerImage !== false) {
+if (cfg.socialV2?.sticker?.enabled !== false && cfg.tools?.getStickerImage !== false && stickerOps.has('get_sticker_image')) {
   defineOp(
     'qq_get_sticker_image',
     '获取指定收藏表情的图片内容并直接以图像返回给模型（视觉模型可“看懂”）。当 act（op=list_stickers） 返回的表情 desc/localNote 为空、或你想确认表情实际长什么样时调用。stickerId 可用 act（op=list_stickers） 返回的 id / md5 / url。',
@@ -746,7 +760,7 @@ if (cfg.socialV2?.sticker?.enabled !== false && cfg.tools?.getStickerImage !== f
 }
 
 
-if (cfg.socialV2?.sticker?.enabled !== false && cfg.tools?.collectSticker !== false) {
+if (cfg.socialV2?.sticker?.enabled !== false && cfg.tools?.collectSticker !== false && stickerOps.has('collect_sticker')) {
   defineOp(
     'qq_collect_sticker',
     '收藏当前会话里别人发的一张表情/图片到你的 QQ 收藏表情，并可写一句简短备注（如“好图偷了，兄弟”）。messageId 用 inbox_snapshot（op=snapshot） 返回的 messageId 或 seq。注意：不要频繁收藏，只在真的觉得有意思/好用/戳中你时才偷图；收藏后你可以在 act（op=list_stickers） 里看到并继续使用。',
@@ -924,7 +938,7 @@ if (cfg.tools?.webImage === true) {
   );
 }
 
-if (cfg.socialV2?.sticker?.enabled !== false && cfg.tools?.stickerNote !== false) {
+if (cfg.socialV2?.sticker?.enabled !== false && cfg.tools?.stickerNote !== false && stickerOps.has('sticker_note')) {
   defineOp(
     'qq_sticker_note',
     '给一个收藏表情记录你自己的理解/备注/标签/用法，供以后选择表情时参考。这是本地记忆，不会修改 QQ 账号的官方备注；适合对没有备注的表情看图后记住含义。',
@@ -955,7 +969,7 @@ if (cfg.socialV2?.sticker?.enabled !== false && cfg.tools?.stickerNote !== false
   );
 }
 
-if (cfg.socialV2?.sticker?.enabled !== false && cfg.tools?.setStickerRemark !== false) {
+if (cfg.socialV2?.sticker?.enabled !== false && cfg.tools?.setStickerRemark !== false && stickerOps.has('set_sticker_remark')) {
   defineOp(
     'qq_set_sticker_remark',
     '修改 QQ 账号里收藏表情的官方备注（desc）。这是写操作，会直接影响 QQ 账号的表情备注；仅在管理员明确允许（socialV2.tools.setStickerRemark=true）时可用。一般优先用 act（op=sticker_note） 记录自己的理解，不要随意改官方备注。',

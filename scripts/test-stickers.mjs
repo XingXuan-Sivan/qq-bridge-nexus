@@ -18,6 +18,7 @@ import {
 } from '../src/user-side/adapters/qq/sticker/library.mjs';
 import { configViews } from '../src/config/platforms.mjs';
 import { readPlatformBehavior } from '../src/platforms/index.mjs';
+import * as qqPlatform from '../src/user-side/adapters/qq/index.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, '..');
@@ -151,6 +152,17 @@ console.log('## bridge 路由/函数存在性');
   for (const s of ['/api/socialV2/send-sticker', 'sendStickerV2', 'prepareStickerV2']) {
     ok(!bridge.includes(s), `bridge 不再包含旧发送路径 ${s}`);
   }
+}
+
+console.log('## 平台声明的表情动作');
+{
+  const declared = qqPlatform.sticker.actions;
+  ok(Array.isArray(declared) && declared.length === 5, '平台声明五个表情 op');
+  const ops = declared.map((item) => item.op);
+  ok(ops.join(',') === 'list_stickers,get_sticker_image,collect_sticker,sticker_note,set_sticker_remark', 'op 名与工具面一致');
+  ok(declared.every((item) => typeof item.flag === 'string' && item.flag), '每个 op 都带目录 flag');
+  const provider = qqPlatform.sticker.provider.createProvider({ entries: () => [] });
+  ok(typeof provider.actions === 'function' && provider.actions().length === declared.length, '提供者把同一份声明暴露给核心');
 }
 
 if (process.env.QQ_BRIDGE_TEST_LIVE === '1') {

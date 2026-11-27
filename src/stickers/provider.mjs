@@ -4,7 +4,8 @@
 //   available()             -> number      库里有多少张（提示词里的「收藏里有 N 个」）
 //   resolve(intent)         -> entry|null  按模型写的意思挑一张；挑不到返回 null，不抛错
 //   send(entry)             -> {messageId} 发出去；失败抛错，由运行时记 failed
-//   actions()               -> [{op,summary}] 可选：平台支持哪些表情动作（收藏、看图……）
+//   actions()               -> [{op,flag,label}] 可选：平台支持哪些表情动作（op 名 + 目录 flag），
+//                              工具面按这份声明裁剪：平台没给的 op 不进 act
 //   resolveLimits(behavior) -> {maxPerHour} 可选：平台自己的频率口径
 //
 // 核心不 import 任何平台实现：桥接按当前平台 id 取工厂，把依赖（条目、下载、投递）传进去。

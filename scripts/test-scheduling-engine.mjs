@@ -36,6 +36,8 @@ function harness(overrides = {}, { injectOk = true, openTurn } = {}) {
   const events = [];
   const opens = [];
   const injections = [];
+  // 领预算的次数要能被断言：重试不该重复付账。
+  const budgets = [];
   const policy = {
     batching: { direct: { quietMs: 0, maxWaitMs: 0 }, ambient: { quietMs: 4000, maxWaitMs: 8000 } },
     presence: { runMs: { min: 900000, max: 1800000 }, checkMs: { min: 10000, max: 30000 }, maxExchanges: 12, waitMs: 30000, observeMs: 45000 },
@@ -59,11 +61,14 @@ function harness(overrides = {}, { injectOk = true, openTurn } = {}) {
       injections.push({ key, ...msg });
       return injectOk;
     },
-    takeBudget: () => ({ ok: true }),
+    takeBudget: (key, tier, meta) => {
+      budgets.push({ key, tier, ...meta });
+      return { ok: true };
+    },
     setTimeout: clock.setTimeout,
     clearTimeout: clock.clearTimeout
   });
-  return { clock, events, opens, injections, scheduler, policy };
+  return { clock, events, opens, injections, scheduler, policy, budgets };
 }
 
 test('direct 事件不攒批，直接开回合', () => {
@@ -546,4 +551,34 @@ test('abort：给了 retryAt 就按点再排一枪，而不是立刻重试', () 
   assert.equal(opens.length, opened, '没到 retryAt 不该再开');
   clock.advance(2);
   assert.equal(opens.length, opened + 1);
+});
+
+test('重试不重复扣预算：同一枪只付一次钱', () => {
+  const h = harness({}, { openTurn: () => ({ ok: false, busy: true }) });
+  const key = 'qq:group:30';
+  h.scheduler.inbound(key, { tier: 'ambient', reason: 'backlog', at: h.clock.now() });
+  assert.equal(h.budgets.length, 0, '还在合批窗口里，这时候不该付账');
+
+  h.clock.advance(4_001);
+  assert.equal(h.budgets.length, 1, '第一枪付一次');
+  assert.equal(h.scheduler.stateOf(key).state, 'delaying');
+
+  h.clock.advance(1_100);
+  assert.equal(h.budgets.length, 1, '退避重试不该再付一次');
+  h.clock.advance(2_100);
+  assert.equal(h.budgets.length, 1, '连着重试仍然只付一次');
+  assert.ok(h.events.filter((e) => e.kind === 'queue').length >= 3, '每次尝试都该留一笔 queue 账');
+});
+
+test('重试不虚增待办：一条消息始终只算一条', () => {
+  const h = harness({}, { openTurn: () => ({ ok: false, busy: true }) });
+  const key = 'qq:group:31';
+  h.scheduler.inbound(key, { tier: 'ambient', reason: 'backlog', at: h.clock.now() });
+
+  h.clock.advance(4_001);
+  assert.equal(h.scheduler.stateOf(key).pending, 1);
+  h.clock.advance(1_100);
+  assert.equal(h.scheduler.stateOf(key).pending, 1, '重试不该把一条消息记成两条');
+  h.clock.advance(2_100);
+  assert.equal(h.scheduler.stateOf(key).pending, 1, '重试多少次都还是一条');
 });

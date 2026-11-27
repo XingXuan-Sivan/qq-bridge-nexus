@@ -385,7 +385,9 @@ export function createScheduler(deps) {
     const key = st.key;
     const reason = continuity ? 'continuity' : st.reason;
     // 段内增量不重新领预算：一次唤醒换来的一段连续在场，不该一格一格扣。
-    const budget = continuity ? { ok: true } : takeBudget(key, st.tier, { reason: pendingReason(st) });
+    // 同一枪的重试同样不扣：第一枪已经付过，重试说的是同一句话。
+    const retry = !continuity && (Number(st.queueAttempts) || 0) > 0;
+    const budget = continuity || retry ? { ok: true } : takeBudget(key, st.tier, { reason: pendingReason(st) });
     if (!budget?.ok) {
       st.pending = 0;
       if (budget?.retryAt) {
@@ -424,7 +426,8 @@ export function createScheduler(deps) {
         note(key, { kind: 'queue', because: 'busy', reason, continuity: true, statePath: st.statePath });
         return;
       }
-      st.pending += 1;
+      // 待办只在第一枪记一次：重试是同一句话，不该把一条消息记成好几条。
+      if (!retry) st.pending += 1;
       // 回合在跑：直接找上门的消息先塞进这一轮，剩下的排队等回合结束。
       note(key, { kind: 'queue', because: 'busy', reason: st.reason });
       const injected = st.tier === DIRECT_TIER && inject(key, { reason: st.reason, tier: st.tier }) === true;

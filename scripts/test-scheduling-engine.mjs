@@ -351,23 +351,93 @@ test('预算被拒：等到回填时刻再试，不建回合', () => {
   assert.equal(deny.code, 'ambient-budget');
 });
 
-test('开回合时发现已有回合在跑：记 piggyback，不重复开', () => {
+test('开回合时发现已有回合在跑：记 piggyback，退避重试而不是停在 busy 干等', () => {
   const clock = makeClock();
   const events = [];
+  let attempts = 0;
   const scheduler = createScheduler({
     now: clock.now,
     rng: () => 0,
     policy: () => ({ batching: { direct: { quietMs: 0, maxWaitMs: 0 }, ambient: { quietMs: 0, maxWaitMs: 0 } } }),
     ledger: (e) => events.push(e),
-    openTurn: () => ({ ok: false, busy: true }),
+    // 第一枪「外面还忙」，之后放行：用来确认它自己会再排一枪。
+    openTurn: () => (++attempts === 1 ? { ok: false, busy: true } : { ok: true }),
     takeBudget: () => ({ ok: true }),
     setTimeout: clock.setTimeout,
     clearTimeout: clock.clearTimeout
   });
   scheduler.inbound('qq:group:9', { tier: 'direct', reason: 'private' });
-  assert.equal(scheduler.stateOf('qq:group:9').state, 'busy');
+  const first = scheduler.stateOf('qq:group:9');
+  // 不能停在 busy：那等于「等一个可能永远不来的 finished」。退避重排，定时器立刻接上。
+  assert.equal(first.state, 'delaying');
+  assert.ok(first.dueAt > clock.now());
+  assert.equal(first.pending, 1);
   assert.ok(events.some((e) => e.kind === 'piggyback'));
   assert.equal(events.filter((e) => e.kind === 'turn_start').length, 0);
+
+  clock.advance(1_000 + 10);
+  assert.equal(scheduler.stateOf('qq:group:9').state, 'busy');
+  assert.equal(attempts, 2);
+  assert.ok(events.some((e) => e.kind === 'turn_start'));
+});
+
+test('busy 自检：回合已经不在了就收回来重排，不会永久卡住', () => {
+  const clock = makeClock();
+  const events = [];
+  let alive = true;
+  const scheduler = createScheduler({
+    now: clock.now,
+    rng: () => 0,
+    policy: () => ({ batching: { direct: { quietMs: 0, maxWaitMs: 0 }, ambient: { quietMs: 0, maxWaitMs: 0 } } }),
+    ledger: (e) => events.push(e),
+    openTurn: () => ({ ok: true }),
+    takeBudget: () => ({ ok: true }),
+    alive: () => alive,
+    setTimeout: clock.setTimeout,
+    clearTimeout: clock.clearTimeout
+  });
+  scheduler.inbound('qq:group:12', { tier: 'direct', reason: 'private' });
+  assert.equal(scheduler.stateOf('qq:group:12').state, 'busy');
+
+  // 回合那头丢了（进程重启、回调被吞）：租约到点必须自查出来。
+  alive = false;
+  clock.advance(20_000 + 10);
+  assert.notEqual(scheduler.stateOf('qq:group:12').state, 'busy');
+  assert.ok(events.some((e) => e.kind === 'abort' && e.reason === 'stale_busy'));
+});
+
+test('收尾时带着没接上的消息：重开被自己判忙也要退避重排，不能停在 busy', () => {
+  const clock = makeClock();
+  const events = [];
+  let attempts = 0;
+  const scheduler = createScheduler({
+    now: clock.now,
+    rng: () => 0,
+    policy: () => ({
+      batching: { direct: { quietMs: 0, maxWaitMs: 0 }, ambient: { quietMs: 0, maxWaitMs: 0 } },
+      steer: { gapMs: 0, maxPerTurn: 0 }
+    }),
+    ledger: (e) => events.push(e),
+    // 前两次都「忙」：第一次开回合，第二次是收尾重开那一刻撞上自己还没收干净的标记。
+    openTurn: () => (++attempts === 1 ? { ok: true } : attempts === 2 ? { ok: false, busy: true } : { ok: true }),
+    takeBudget: () => ({ ok: true }),
+    setTimeout: clock.setTimeout,
+    clearTimeout: clock.clearTimeout
+  });
+  const key = 'qq:group:13';
+  scheduler.inbound(key, { tier: 'direct', reason: 'private' });
+  assert.equal(scheduler.stateOf(key).state, 'busy');
+
+  // 回合里没插上的一条：记成 pending，收尾时要自己续上。
+  scheduler.inbound(key, { tier: 'ambient', reason: 'backlog' });
+  assert.equal(scheduler.stateOf(key).pending, 1);
+
+  scheduler.finished(key, { terminal: 'silent' });
+  // 收尾重开被判忙：必须落在有定时器的状态里，而不是 busy。
+  assert.equal(scheduler.stateOf(key).state, 'delaying');
+  clock.advance(1_000 + 10);
+  assert.equal(scheduler.stateOf(key).state, 'busy');
+  assert.equal(attempts, 3);
 });
 
 test('silent 收尾直接退场，deferred 收尾进 held 并带到点', () => {

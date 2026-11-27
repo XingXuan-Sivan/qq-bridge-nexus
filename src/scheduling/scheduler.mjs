@@ -28,6 +28,16 @@ const AMBIENT_TIER = 'ambient';
 // setTimeout 超过 2^31-1ms 会按 1ms 触发；远未来的睡眠按小步长续期，每段都用当前时间重算。
 const SLEEP_CHUNK_MS = 100_009;
 
+// 「想开一枪但外面还忙」的退避：首枪 1 秒，逐步翻倍到 30 秒封顶。
+// 这一步存在的意义只有一个——任何时刻这个会话都必须有一只定时器接着，
+// 不能停在「没有回合、也没有定时器」的状态里等一个可能永远不来的回调。
+const QUEUE_RETRY_BASE_MS = 1_000;
+const QUEUE_RETRY_MAX_MS = 30_000;
+
+// `busy` 的租约：进入 busy 时挂一个自检，到点确认「真的还有回合在跑」。
+// 没有就收回来——这条不变式比任何一条早退路径都可靠。
+const BUSY_LEASE_MS = 20_000;
+
 function emptyState(key) {
   return {
     key,
@@ -54,6 +64,9 @@ function emptyState(key) {
     runPending: 0,
     runEndReason: '',
     lastLine: '',
+    // 「想开一枪，但外面已经有回合在跑」时的重试计数：退避重排，不占着 busy 干等。
+    queueAttempts: 0,
+    busyCheckAt: 0,
     statePath: []
   };
 }
@@ -78,6 +91,7 @@ export function createScheduler(deps) {
   const openTurn = deps.openTurn ?? (() => ({ ok: false, denyCode: 'no_opener' }));
   const inject = deps.inject ?? (() => false);
   const takeBudget = deps.takeBudget ?? (() => ({ ok: true }));
+  const alive = typeof deps.alive === 'function' ? deps.alive : null;
 
   const states = new Map();
   const setTimer = deps.setTimeout ?? setTimeout;
@@ -170,6 +184,7 @@ export function createScheduler(deps) {
     }
     if (st.state === 'held') return st.holdUntil;
     if (st.state === 'suspended' && st.sleepUntil) return Math.min(st.sleepUntil, now() + SLEEP_CHUNK_MS);
+    if (st.state === 'busy') return st.busyCheckAt || 0;
     if (st.state === 'opening') return st.dueAt;
     return 0;
   }
@@ -388,6 +403,7 @@ export function createScheduler(deps) {
       st.steerCount = 0;
       st.steerAt = 0;
       st.pending = 0;
+      st.queueAttempts = 0;
       if (continuity && inRun(st)) {
         st.runPending = 0;
         st.runExchanges += 1;
@@ -395,7 +411,7 @@ export function createScheduler(deps) {
         if (st.runCapAt && st.runCheckAt > st.runCapAt) st.runCheckAt = st.runCapAt;
         note(key, { kind: 'continuity_open', runId: st.runId, exchanges: st.runExchanges, statePath: st.statePath });
       }
-      enter(st, 'busy', { observeUntil: 0, holdUntil: 0 });
+      enter(st, 'busy', { observeUntil: 0, holdUntil: 0, busyCheckAt: now() + BUSY_LEASE_MS });
       note(key, { kind: 'open', reason, continuity, tier: st.tier });
       note(key, { kind: 'turn_start', reason, tier: st.tier, statePath: st.statePath });
       return;
@@ -412,8 +428,18 @@ export function createScheduler(deps) {
       // 回合在跑：直接找上门的消息先塞进这一轮，剩下的排队等回合结束。
       note(key, { kind: 'queue', because: 'busy', reason: st.reason });
       const injected = st.tier === DIRECT_TIER && inject(key, { reason: st.reason, tier: st.tier }) === true;
-      enter(st, 'busy', {});
-      if (!injected) note(key, { kind: 'piggyback', reason: st.reason, statePath: st.statePath });
+      if (injected) {
+        // 塞进去了：这一枪确实有一只在跑的回合接着，等它的 `finished` 回调即可。
+        enter(st, 'busy', { busyCheckAt: now() + BUSY_LEASE_MS });
+        return;
+      }
+      note(key, { kind: 'piggyback', reason: st.reason, statePath: st.statePath });
+      // 没塞进去，说明「忙」可能只是对面还没收利索（标记没清、队列还在跑），
+      // 那只回合不一定会再来一次 `finished`。不能停在没有回合、也没有定时器的 `busy` 里：
+      // 自己排一枪退避重试，保证这个会话始终有一只定时器接着。
+      st.queueAttempts = Math.min(20, (Number(st.queueAttempts) || 0) + 1);
+      const waitMs = Math.min(QUEUE_RETRY_MAX_MS, QUEUE_RETRY_BASE_MS * 2 ** (st.queueAttempts - 1));
+      enter(st, 'delaying', { windowUntil: now() + waitMs, holdUntil: 0 });
       return;
     }
     if (continuity) {
@@ -435,6 +461,16 @@ export function createScheduler(deps) {
       st.sleepUntil = 0;
       note(st.key, { kind: 'sleep_end', statePath: st.statePath });
       inbound(st.key, { tier: AMBIENT_TIER, reason: 'timeout' });
+      return;
+    }
+    if (st.state === 'busy') {
+      // 自检：busy 必须真有回合接着。没有就是「等一个不会来的 finished」，收回来重排。
+      if (alive && alive(st.key) === false) {
+        abort(st.key, { reason: 'stale_busy' });
+        return;
+      }
+      st.busyCheckAt = at + BUSY_LEASE_MS;
+      arm(st);
       return;
     }
     if (st.state === 'delaying') {
@@ -613,7 +649,7 @@ export function createScheduler(deps) {
     }
     if (at > now()) return retry(key, { at, reason: reason ?? st.reason });
     if (st.state === 'busy' || st.state === 'opening' || st.state === 'delaying') {
-      enter(st, 'idle', { windowUntil: 0, observeUntil: 0, holdUntil: 0, deferred: null });
+      enter(st, 'idle', { windowUntil: 0, observeUntil: 0, holdUntil: 0, deferred: null, busyCheckAt: 0 });
     }
     return st.state;
   }
@@ -679,6 +715,8 @@ export function createScheduler(deps) {
       runPending: st.runPending ?? 0,
       runEndReason: st.runEndReason ?? '',
       lastLine: st.lastLine ?? '',
+      busyCheckAt: st.busyCheckAt ?? 0,
+      queueAttempts: st.queueAttempts ?? 0,
       statePath: st.statePath.slice()
     };
   }

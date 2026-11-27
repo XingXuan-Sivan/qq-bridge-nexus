@@ -4915,9 +4915,12 @@ let mediaSweepTimer = null;
         log(`⚠️ 入站事件流推进水位失败（不影响收尾）：${error?.message ?? error}`);
       }
     }
-    wakeScheduler.finished(key, { terminal: turn.terminal, until: turn.deferred?.untilAt });
+    // 顺序要紧：先把「这一枪还在飞」的标记清掉，再通知调度器收尾。
+    // 否则收尾里想带 pending 再开一枪时，isConversationBusyV2 会看到自己刚留下的标记，
+    // 判成「外面还忙」，于是两笔记账互相卡死——会话从此停在 busy，谁也不再叫醒它。
     pendingWakeKeys.delete(key);
     disarmPendingWakeLease(key);
+    wakeScheduler.finished(key, { terminal: turn.terminal, until: turn.deferred?.untilAt });
     // 台账超时只说明这一轮没动静，不代表平台那一轮已经结束：这时撤掉出站许可，
     // 模型下一次发言就会被拒。许可留给平台 turn-end、显式收尾或准入自己的 TTL。
     if (turn.via !== 'inactivity' && turn.via !== 'deadline') releaseTurnWhenDrained(key);
@@ -13565,6 +13568,9 @@ let mediaSweepTimer = null;
     },
     takeBudget: (key, tier, info) => takeWakeBudgetV2(key, tier, info),
     openTurn: (key, plan) => openTurnForWakeV2(key, plan),
+    // busy 的三个来源里只有 turn 是「我们的回合」；另外两个（排队标记、prompt 队列）说明
+    // 桥接那头还在忙，不能当成「有回合在跑、等 finished 就行」。
+    alive: (key) => Boolean(turns.get(key)),
     inject: (key, msg) => {
       // 只有真有一轮在跑才算注入成功：调度器据此决定「塞进去」还是「立刻续一段」。
       if (!turns.get(key)) return false;

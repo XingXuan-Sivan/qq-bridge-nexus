@@ -86,7 +86,7 @@ test('core-stickers：一个块一个标题；许可常驻，提醒只是多一�
   assert.match(always, /- 发：想配一张时，单独一行写 \[\[表情:吃瓜\]\]/);
   assert.match(always, /- 库：开心小猫。/);
   assert.match(always, /- 收：用 act（op=collect_sticker） 收进收藏/);
-  assert.match(always, /- 提醒：想配就配，刚发过就别连着发。/);
+  assert.match(always, /- 提醒：这一轮可以配一张表情，写法见上。/);
 
   // 参考上限 0：不列名字，机制与提醒照给。
   const noSample = await capture({}, { sticker: { enabled: true, nudgeChance: 1, samplePerTurn: 0 } }, files);

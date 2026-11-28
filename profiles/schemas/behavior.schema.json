@@ -23,7 +23,7 @@
       "additionalProperties": false,
       "properties": {
         "enabled": { "type": "boolean", "description": "平台声明 sticker 能力时才出现。" },
-        "nudgeChance": { "type": "number", "minimum": 0, "maximum": 1, "description": "每轮提一句「可以配一张」的几率（0–1）。只影响提醒，不影响标记是否发送；0 = 不提醒，1 = 每轮都提。" },
+        "nudgeChance": { "type": "number", "minimum": 0, "maximum": 1, "description": "每轮按这个几率提一句「可以配一张表情」；0 = 不提，1 = 每轮都提。" },
         "samplePerTurn": { "type": "integer", "minimum": 0, "maximum": 30, "description": "每轮在提示词里随机给几张表情参考；0 = 只写协议、不给参考。" }
       }
     },

@@ -4911,19 +4911,19 @@ let mediaSweepTimer = null;
   }
 
   /**
-   * 这一轮要不要提一句「可以配一张」：一次唤醒掷一次，结果缓存在会话状态里。
+   * 这一轮要不要提一句「可以配一张表情」：一次唤醒掷一次，结果缓存在会话状态里。
    *
-   * 概率只管提醒，不管许可：标记一律照发，所以 p = 0 只是不提醒，不是不能发。
-   * p = 100 不掷，常驻节奏版提醒。
+   * 几率只管提醒：0 不提醒，1 每轮都提；提醒行只给对象和指路，语法不在这里复述。
    */
   function stickerNudgeV2(key) {
     const sticker = behaviorOf(key).sticker;
     const chance = Math.max(0, Math.min(1, Number(sticker.nudgeChance ?? 0.2)));
     if (chance <= 0) return { chance, nudge: '' };
-    if (chance >= 1) return { chance, nudge: '想配就配，刚发过就别连着发。' };
+    const line = '这一轮可以配一张表情，写法见上。';
+    if (chance >= 1) return { chance, nudge: line };
     const state = getSocialV2State(key);
     if (!state.stickerNudge || state.stickerNudge.chance !== chance) {
-      state.stickerNudge = { chance, nudge: Math.random() < chance ? '这一轮可以配一张。' : '' };
+      state.stickerNudge = { chance, nudge: Math.random() < chance ? line : '' };
     }
     return { chance, nudge: state.stickerNudge.nudge };
   }

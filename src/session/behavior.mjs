@@ -440,9 +440,9 @@ const FIELD_LABELS = Object.freeze({
   'delivery.ack': { label: '收到消息先回一句回执', hint: '留空 = 不回执。' },
   'delivery.commands': { label: '斜杠命令直接执行、不经模型', hint: '' },
   'delivery.slang': { label: '黑话提示给谁看', hint: 'none 不注入 / group 只群聊 / all 全部。' },
-  'sticker.enabled': { label: '允许发表情包', hint: '关掉就只发文字。' },
-  'sticker.nudgeChance': { label: '每轮提一句「可以配一张」的几率', hint: '只影响提醒，不影响能不能发；0 = 不提醒，1 = 每轮都提。' },
-  'sticker.samplePerTurn': { label: '每轮给几张表情参考', hint: '随机抽几张列进提示词，方便照着写名字；0 = 只写协议、不给参考。' },
+  'sticker.enabled': { label: '允许发表情包', hint: '关掉后提示词里不再有表情说明，也不会发。' },
+  'sticker.nudgeChance': { label: '提醒几率', hint: '每轮按这个几率提一句「可以配一张表情」；0 = 不提，1 = 每轮都提。' },
+  'sticker.samplePerTurn': { label: '每轮给几张参考', hint: '从收藏里随机抽几张列进提示词；0 = 不给参考。' },
 });
 
 function specTypeOf(path, type) {

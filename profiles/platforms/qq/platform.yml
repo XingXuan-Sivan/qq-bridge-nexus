@@ -50,7 +50,7 @@ behaviorFields:
     label: 允许收藏别人的表情
     type: boolean
     default: true
-    hint: 关掉后模型看到的收藏机会消失，也不会再收。
+    hint: 关掉后不再提示模型收藏表情，也不会收。
     requires:
       capability: sticker
   - name: stickerCollectPerHour
@@ -58,6 +58,7 @@ behaviorFields:
     label: 每小时最多收藏几张
     type: count
     default: 20
+    hint: 超过就拒绝这次收藏；0 = 不限。
     requires:
       capability: sticker
   - name: stickerMaxBytes
@@ -65,7 +66,7 @@ behaviorFields:
     label: 单张表情的体积上限
     type: bytes
     default: 10485760
-    hint: 字节；超过的不收。
+    hint: 单位字节；超过这个大小的表情不收。
     requires:
       capability: sticker
   - name: stickerRemarkMaxChars
@@ -73,6 +74,7 @@ behaviorFields:
     label: 收藏备注最多几个字
     type: count
     default: 20
+    hint: 收藏时写的备注最长这么多字，多的截掉。
     requires:
       capability: sticker
 vars:

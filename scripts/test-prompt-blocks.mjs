@@ -89,7 +89,7 @@ test('② 端到端：完整 → 一行 → 改了重新完整；引导总完整
     await h.deliverPrompt(GROUP, '', { wakeReason: 'atMention' });
     assert.match(last(), /【表情包】收藏里有 1 个表情/, '首轮给完整机制');
     assert.match(last(), /- 发：想配一张时/, '许可常驻：机制每轮都在');
-    assert.match(last(), /- 提醒：想配就配/, 'p=100 给节奏版提醒');
+    assert.match(last(), /- 提醒：这一轮可以配一张表情/, 'p=100 每轮都提');
     await h.deliverPrompt(GROUP, '', { wakeReason: 'atMention' });
     assert.ok(last().includes(BLOCK_REFS.sticker), '稳定部分没变就给一行引用');
     assert.equal(last().includes('【表情包】收藏里有'), false, '不再重复整段机制');

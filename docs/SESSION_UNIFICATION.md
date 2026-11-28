@@ -135,7 +135,7 @@ delivery:                   # 说出去的方式
 
 sticker:                    # 表情包
   enabled: true
-  nudgeProbability: 20      # 每轮掷一次提醒；100 = 每轮都提，0 = 不提醒
+  nudgeChance: 0.2     # 每轮掷一次提醒；1 = 每轮都提，0 = 不提醒
   samplePerTurn: 8          # 每轮在提示词里给几条参考名字；0 = 不给
 
 # 收藏开关、收藏限速、单张体积、备注长度是「这个账号的收藏夹规矩」，不进行为段——
@@ -163,7 +163,7 @@ platform.yml 的 behavior 段（平台默认）
 
 三处同一份 schema，缺什么就往下取；解析永远成功，不存在「档案不存在」这种故障态。`prompt` 是例外：内核没有默认提示词文本，只有平台层与会话覆盖两层，都没有时按空串渲染。
 
-内核 `DEFAULT_BEHAVIOR` 只给「什么都不开」的兜底：`delivery` 为 `ack ''`、`commands true`、`slang none`；`sticker.enabled false`、`nudgeProbability 20`、`samplePerTurn 8`。触发面、节奏与延后回话的兜底都在调度段（`DEFAULT_SCHEDULING`），不在行为段。
+内核 `DEFAULT_BEHAVIOR` 只给「什么都不开」的兜底：`delivery` 为 `ack ''`、`commands true`、`slang none`；`sticker.enabled false`、`nudgeChance 0.2`、`samplePerTurn 8`。触发面、节奏与延后回话的兜底都在调度段（`DEFAULT_SCHEDULING`），不在行为段。
 
 **v1 / v2 退役为两套取值，不再是可选对象。** 它们本来只有参数差异；想复刻哪一种，就在对应位置写那几项。QQ 的平台默认直接采用 `social-v2` 的实值（线上 19/19 都是它）：
 

@@ -147,7 +147,7 @@ console.log('## 配置面');
   ok(!/listStickers:\s*(true|false)/.test(bridge), '旧的单工具开关已不在 bridge 默认表里');
   const read = readPlatformBehavior({ root: path.join(ROOT, 'profiles', 'platforms'), id: 'qq' });
   ok(read.behavior.sticker.enabled === true, '平台行为 sticker.enabled=true（默认开启）');
-  ok(read.behavior.sticker.nudgeProbability === 20 && read.behavior.sticker.samplePerTurn === 8, '平台行为：每轮 20% 提醒、每轮给 8 条参考');
+  ok(read.behavior.sticker.nudgeChance === 0.2 && read.behavior.sticker.samplePerTurn === 8, '平台行为：每轮 20% 提醒、每轮给 8 条参考');
   ok(!('sendCaptionMaxChars' in read.behavior.sticker), '平台行为 sticker 不再包含 sendCaptionMaxChars');
   const collect = collectPolicyOf(read.behavior.platform || {});
   ok(collect.perHour === 20 && collect.perMinute === undefined, '收藏护栏只剩每小时一档（20/时）');

@@ -175,7 +175,7 @@ artifacts/                        # 各 Agent 平台的产物根（目录名 = a
 | 组 | 管什么 | 典型字段 |
 | --- | --- | --- |
 | `delivery` | 说出去的方式 | `ack`（回执）、`commands`（斜杠命令直执）、`slang`（黑话注入范围） |
-| `sticker` | 表情包：总开关、提醒概率、参考条数 | `enabled` / `nudgeProbability`（0–100，只管提醒）/ `samplePerTurn`（0–30，0 = 不给参考） |
+| `sticker` | 表情包：总开关、提醒概率、参考条数 | `enabled` / `nudgeChance`（0–1，只管提醒）/ `samplePerTurn`（0–30，0 = 不给参考） |
 | `platform` | **平台自定义字段**（由同级 `behaviorFields:` 声明，内核只校验类型与表单） | 声明什么就是什么，如 `replyStyle` / `voiceTag` |
 
 **平台自定义字段**：平台在 `platform.yml` 里用 `behaviorFields:` 声明本平台才有的字段，值写在

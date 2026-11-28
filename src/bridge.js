@@ -4918,14 +4918,14 @@ let mediaSweepTimer = null;
    */
   function stickerNudgeV2(key) {
     const sticker = behaviorOf(key).sticker;
-    const probability = Math.max(0, Math.min(100, Number(sticker.nudgeProbability ?? 20)));
-    if (probability <= 0) return { probability, nudge: '' };
-    if (probability >= 100) return { probability, nudge: '想配就配，刚发过就别连着发。' };
+    const chance = Math.max(0, Math.min(1, Number(sticker.nudgeChance ?? 0.2)));
+    if (chance <= 0) return { chance, nudge: '' };
+    if (chance >= 1) return { chance, nudge: '想配就配，刚发过就别连着发。' };
     const state = getSocialV2State(key);
-    if (!state.stickerNudge || state.stickerNudge.probability !== probability) {
-      state.stickerNudge = { probability, nudge: Math.random() * 100 < probability ? '这一轮可以配一张。' : '' };
+    if (!state.stickerNudge || state.stickerNudge.chance !== chance) {
+      state.stickerNudge = { chance, nudge: Math.random() < chance ? '这一轮可以配一张。' : '' };
     }
-    return { probability, nudge: state.stickerNudge.nudge };
+    return { chance, nudge: state.stickerNudge.nudge };
   }
 
   /**

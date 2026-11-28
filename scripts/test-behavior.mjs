@@ -28,8 +28,8 @@ test('内核兜底：两组齐全、深冻结、不含触发面与时间节拍',
   assert.equal('deferred' in DEFAULT_BEHAVIOR, false, '延后回话的时长边界归调度段 turn.deferred');
   assert.equal('merge' in DEFAULT_BEHAVIOR.delivery, false, '合批改为调度段的 trigger.events.backlog');
   assert.equal(DEFAULT_BEHAVIOR.delivery.slang, 'none');
-  assert.deepEqual(Object.keys(DEFAULT_BEHAVIOR.sticker).sort(), ['enabled', 'nudgeProbability', 'samplePerTurn']);
-  assert.equal(DEFAULT_BEHAVIOR.sticker.nudgeProbability, 20);
+  assert.deepEqual(Object.keys(DEFAULT_BEHAVIOR.sticker).sort(), ['enabled', 'nudgeChance', 'samplePerTurn']);
+  assert.equal(DEFAULT_BEHAVIOR.sticker.nudgeChance, 0.2);
   assert.equal(DEFAULT_BEHAVIOR.sticker.samplePerTurn, 8);
   assert.equal(DEFAULT_BEHAVIOR[BEHAVIOR_PROMPT_KEY], '');
 
@@ -37,7 +37,7 @@ test('内核兜底：两组齐全、深冻结、不含触发面与时间节拍',
   assert.equal(Object.isFrozen(DEFAULT_BEHAVIOR), true);
   for (const group of BEHAVIOR_GROUPS) assert.equal(Object.isFrozen(DEFAULT_BEHAVIOR[group]), true);
   assert.throws(() => { DEFAULT_BEHAVIOR.delivery.slang = 'all'; }, TypeError);
-  assert.throws(() => { DEFAULT_BEHAVIOR.sticker.nudgeProbability = 1; }, TypeError);
+  assert.throws(() => { DEFAULT_BEHAVIOR.sticker.nudgeChance = 1; }, TypeError);
 });
 
 test('规范化：缺省补全、未知字段报错、整体形状完整', () => {
@@ -49,7 +49,7 @@ test('规范化：缺省补全、未知字段报错、整体形状完整', () =>
   assert.equal(one.delivery.commands, false);
   assert.equal(one.delivery.slang, 'none', '没写的字段取兜底');
   assert.equal('deferred' in one, false, '延后回话的开关与时长归调度段');
-  assert.equal(one.sticker.nudgeProbability, 20);
+  assert.equal(one.sticker.nudgeChance, 0.2);
   assert.equal(Object.isFrozen(one), true);
   assert.equal(Object.isFrozen(one.delivery), true);
 
@@ -88,10 +88,10 @@ test('字段校验：布尔、毫秒、计数、字节、字符串、枚举各�
 
   // 计数与百分比：非负整数；百分比越界当场报错（不是静默夹取）。
   assert.throws(() => normalizeBehavior({ sticker: { samplePerTurn: -1 } }), /「sticker\.samplePerTurn」必须是非负整数/);
-  assert.throws(() => normalizeBehavior({ sticker: { nudgeProbability: 101 } }), /「sticker\.nudgeProbability」必须是 0~100 的整数/);
-  assert.throws(() => normalizeBehavior({ sticker: { nudgeProbability: 0.5 } }), /「sticker\.nudgeProbability」必须是 0~100 的整数/);
-  assert.equal(normalizeBehavior({ sticker: { nudgeProbability: 0 } }).sticker.nudgeProbability, 0);
-  assert.equal(normalizeBehavior({ sticker: { nudgeProbability: 100 } }).sticker.nudgeProbability, 100);
+  assert.throws(() => normalizeBehavior({ sticker: { nudgeChance: 1.5 } }), /「sticker\.nudgeChance」必须是 0~1 的数/);
+  assert.throws(() => normalizeBehavior({ sticker: { nudgeChance: '0.5' } }), /「sticker\.nudgeChance」必须是 0~1 的数/);
+  assert.equal(normalizeBehavior({ sticker: { nudgeChance: 0 } }).sticker.nudgeChance, 0);
+  assert.equal(normalizeBehavior({ sticker: { nudgeChance: 1 } }).sticker.nudgeChance, 1);
 
   // prompt 是平台语感提示词：字符串，null 等于「没有」。
   assert.equal(normalizeBehavior({ prompt: '语感' }).prompt, '语感');
@@ -102,16 +102,16 @@ test('字段校验：布尔、毫秒、计数、字节、字符串、枚举各�
 test('合并：逐字段覆盖、数组整体替换、null 回落到上一层', () => {
   const base = normalizeBehavior({
     delivery: { slang: 'group', commands: false },
-    sticker: { nudgeProbability: 25 },
+    sticker: { nudgeChance: 0.25 },
   });
 
   // 只写一个字段，其余保持 base。
-  const merged = mergeBehavior(base, { sticker: { nudgeProbability: 75 } });
-  assert.equal(merged.sticker.nudgeProbability, 75);
+  const merged = mergeBehavior(base, { sticker: { nudgeChance: 0.75 } });
+  assert.equal(merged.sticker.nudgeChance, 0.75);
   assert.equal(merged.delivery.commands, false, 'base 的 false 不能被兜底冲掉');
   assert.equal(merged.delivery.slang, 'group');
   assert.equal(Object.isFrozen(merged), true);
-  assert.equal(base.sticker.nudgeProbability, 25, '合并不能就地改 base');
+  assert.equal(base.sticker.nudgeChance, 0.25, '合并不能就地改 base');
 
   // null 表示「取上一层」，不是「清空」。
   assert.equal(mergeBehavior(base, { delivery: { commands: null } }).delivery.commands, false);
@@ -160,9 +160,9 @@ test('控制台声明：两组标题 + 扁平字段，不再有 _min/_max 拆半
   assert.equal(byName.get('slang').type, 'select');
   assert.deepEqual(byName.get('slang').options.map((option) => option.value), ['none', 'group', 'all']);
   assert.equal(byName.get('samplePerTurn').step, 1);
-  assert.equal(byName.get('nudgeProbability').unit, '%');
-  assert.equal(byName.get('nudgeProbability').min, 0);
-  assert.equal(byName.get('nudgeProbability').max, 100);
+  assert.equal(byName.get('nudgeChance').min, 0);
+  assert.equal(byName.get('nudgeChance').max, 1);
+  assert.equal(byName.get('nudgeChance').step, 0.05);
   // 每个字段都有可读标签，不暴露字段名。
   for (const field of fields) assert.equal(typeof field.label, 'string');
 });
@@ -180,7 +180,7 @@ test('扁平值往返：行为 → 扁平 → 增量 → 合并回原样', () =>
   };
   const bump = applyBehaviorPatch(base, behaviorPatchFromFlat({ samplePerTurn: 12 }));
   assert.equal(bump.sticker.samplePerTurn, 12);
-  assert.equal(bump.sticker.nudgeProbability, DEFAULT_BEHAVIOR.sticker.nudgeProbability);
+  assert.equal(bump.sticker.nudgeChance, DEFAULT_BEHAVIOR.sticker.nudgeChance);
 
   // 非法输入在增量这一步就拦下，不进 normalize。
   assert.throws(() => behaviorPatchFromFlat({ nope: 1 }), /不支持的行为字段「nope」/);
@@ -190,7 +190,7 @@ test('扁平值往返：行为 → 扁平 → 增量 → 合并回原样', () =>
   assert.throws(() => behaviorPatchFromFlat({ replyDelayMs_min: -1 }), /不支持的行为字段「replyDelayMs_min」/);
   assert.throws(() => behaviorPatchFromFlat({ slang: 'everyone' }), /「delivery\.slang」只能是 none \/ group \/ all/);
   assert.throws(() => behaviorPatchFromFlat({ samplePerTurn: -1 }), /「sticker\.samplePerTurn」必须是非负整数/);
-  assert.throws(() => behaviorPatchFromFlat({ nudgeProbability: 120 }), /「sticker\.nudgeProbability」必须是 0~100 的整数/);
+  assert.throws(() => behaviorPatchFromFlat({ nudgeChance: 2 }), /「sticker\.nudgeChance」必须是 0~1 的数/);
   // 空增量合法（调用方据此判断「没有改动」），不产生任何字段。
   assert.deepEqual(behaviorPatchFromFlat({}), {});
 });

@@ -28,7 +28,9 @@ export function approvalTypeList() {
   return [...registry.values()];
 }
 
-// 内置两种：agent 应用内发起（工具/权限请求）与系统自身发起（好友、入群、将来的平台请求）。
-// 审批超时替用户拒绝一次工具调用是合理的；替用户拒绝一个真实好友申请不是，所以后者只标记失效。
+// 内置三种：agent 应用内发起（工具/权限请求）、系统自身发起（好友、入群、将来的平台请求）、
+// agent 的提问（问所在会话的人，不转发）。审批超时替用户拒绝一次工具调用是合理的；
+// 替用户拒绝一个真实好友申请不是，所以后者只标记失效；提问到点只能是「没有答案」。
 registerApprovalType({ id: 'agent-operation', label: 'Agent 操作', timeout: 'reject' });
 registerApprovalType({ id: 'system-request', label: '系统请求', timeout: 'expire' });
+registerApprovalType({ id: 'question', label: '提问', timeout: 'expire' });

@@ -109,6 +109,7 @@ import { sendAction as dispatchSend, configureUserPlatformBackend, configureUser
 import { INBOUND_DROP, createInboundPipeline } from './user-side/inbound.mjs';
 import { cardText } from './user-side/segments.mjs';
 import { parseApprovalReply } from './admin/approval-reply.mjs';
+import { isAnswerWord, parseQuestionReply, questionNumbering, resolveAnswer } from './admin/question-reply.mjs';
 import { productVersion } from './lib/pkg-version.mjs';
 // 媒体管线（M2）：配置形状、缓存与注册表都是核心能力，平台只提供取数实现。
 import { budgetOf, normalizeMediaConfig, validateMediaConfig } from './media/config.mjs';
@@ -4130,6 +4131,8 @@ let mediaSweepTimer = null;
    * 不改变谁能批，否则一静音这条审批就没人能在 QQ 里处理了。
    */
   function notifyTargetsOf(entry) {
+    // 提问只投它所在的会话（docs/QUESTIONS.md §3.4）：别人的会话答不上，也不该被打扰。
+    if (entry?.type === 'question') return entry.key ? [entry.key] : [];
     const targets = cfg.approvals?.targets ?? APPROVAL_TARGETS;
     const keys = [];
     const push = (value) => { if (value && !keys.includes(value)) keys.push(value); };
@@ -4151,6 +4154,8 @@ let mediaSweepTimer = null;
    */
   function canDecide(entry, key, actor) {
     if (!entry || entry.state !== 'pending') return false;
+    // 提问谁问谁答：只认提问所在会话，owner 换个会话也不作数（控制台另有代答通路）。
+    if (entry.type === 'question') return Boolean(entry.key) && key === entry.key;
     const role = actor?.role ?? 'user';
     if (role === 'owner') return true;
     if (role !== 'admin') return false;
@@ -5428,14 +5433,9 @@ let mediaSweepTimer = null;
     // 退役的会话要退订：否则 _desiredFollows 只增不减，每次重连都会为它重开一条
     // follow 流并重发一整份历史快照（内存与重连延迟都随会话数线性增长）。
     agentEvents.forget(sessionId);
-    const entry = pending.get(key);
-    if (entry) { clearTimeout(entry.timer); void cancelPendingEntry(entry).catch(() => {}); }
-    pending.delete(key);
-    // 该会话的挂起审批随会话一起作废：状态置为 outdated，再给执行体回 rejected。
-    for (const e of ext.approvals.pendingOf(key)) {
-      ext.approvals.markOutdated(e.id);
-      void cancelPendingEntry({ ...e, kind: 'approval' }).catch(() => {});
-    }
+    // 该会话的挂起请求随会话一起作废。只置状态：统一结算出口会回执执行体
+    // （审批回 rejected、提问回空答案），这里不重复发。
+    for (const e of ext.approvals.pendingOf(key)) ext.approvals.markOutdated(e.id);
     ext.approvals.forgetSession(sessionId);
     clearSocialV2Timers(key);
     disarmPendingWakeLease(key);
@@ -8785,56 +8785,65 @@ let mediaSweepTimer = null;
           sendJson({ ok: true, ...payload });
           return;
         }
-        // ── 挂起审批 / 提问 ───────────────────────────────────────────────────
+        // ── 挂起的请求（审批 / 平台请求 / 提问）──────────────────────────────
         if (req.method === 'GET' && url.pathname === '/api/pending') {
           const list = [];
-          for (const [key, p] of pending.entries()) {
-            list.push({ key, kind: p.kind, sessionId: p.sessionId, questions: p.questions });
-          }
-          // 只列挂起的审批：已处理的在 /api/approvals 里，混在一起会让「决定」按钮无处可点。
+          // 只列挂起的请求：已处理的在 /api/requests 里，混在一起会让「操作」按钮无处可点。
           const labels = new Map(ext.approvalTypes().map((t) => [t.id, t.label]));
           for (const e of ext.approvals.list({ state: 'pending' })) {
             list.push({
-              key: e.key, kind: 'approval', sessionId: e.sessionId, toolName: e.toolName,
+              key: e.key, kind: e.type === 'question' ? 'question' : 'approval', sessionId: e.sessionId, toolName: e.toolName,
               reason: e.reason, displayReason: e.displayReason, approvalId: e.id, state: e.state,
               type: e.type, typeLabel: labels.get(e.type) ?? e.type, title: e.title, detail: e.detail,
               argsKnown: e.argsKnown, expiresAt: e.expiresAt, createdAt: e.createdAt,
+              questions: e.questions ?? null, answers: e.answers ?? [],
+              // 序号由后端生成：前端照着显示，不能自己再算一套（算错就答不上）。
+              numbering: e.type === 'question' ? questionNumbering(e.questions ?? []) : null,
             });
           }
           sendJson({ pending: list });
           return;
         }
-        // 已处理记录（控制台审批表的数据源之一）、类型标签、审批设置。
-        if (req.method === 'GET' && url.pathname === '/api/approvals') {
+        // 已处理记录（控制台请求表的数据源之一）、类型标签、请求设置。
+        if (req.method === 'GET' && url.pathname === '/api/requests') {
           const limit = Math.min(200, Math.max(1, Number(url.searchParams.get('limit')) || 50));
-          sendJson({ approvals: ext.approvalHistory(limit) });
+          sendJson({ requests: ext.approvalHistory(limit) });
           return;
         }
-        if (req.method === 'POST' && url.pathname === '/api/approvals/clear') {
+        if (req.method === 'POST' && url.pathname === '/api/requests/clear') {
           const removed = ext.clearApprovalHistory();
-          log(`控制台：审批记录已清空（${removed} 条）`);
+          log(`控制台：请求记录已清空（${removed} 条）`);
           sendJson({ ok: true, removed });
           return;
         }
-        if (req.method === 'GET' && url.pathname === '/api/approvals/types') {
+        if (req.method === 'GET' && url.pathname === '/api/requests/types') {
           sendJson({ types: ext.approvalTypes() });
           return;
         }
-        if (url.pathname === '/api/approvals/settings') {
-          if (req.method === 'GET') { sendJson({ ok: true, settings: cfg.approvals }); return; }
+        if (url.pathname === '/api/requests/settings') {
+          if (req.method === 'GET') {
+            sendJson({
+              ok: true,
+              settings: {
+                ...cfg.approvals,
+                questionTimeoutMin: Math.max(1, Math.round((Number(cfg.questionTimeoutMs) || 300_000) / 60_000)),
+              },
+            });
+            return;
+          }
           if (req.method !== 'POST') { sendJson({ ok: false, error: '不支持的请求' }, 405); return; }
           let body;
           try { body = await readBody(); } catch { sendJson({ ok: false, error: '请求体必须是 JSON' }, 400); return; }
           const incoming = body && typeof body === 'object' ? body : {};
-          // 目标为空等于把审批变成死锁：落盘前就拒，别让配置自己把自己锁住。
+          // 目标为空等于把请求变成死锁：落盘前就拒，别让配置自己把自己锁住。
           if (Array.isArray(incoming.targets)) {
             if (!incoming.targets.length) {
-              sendJson({ ok: false, error: '审批发送对象至少要选一项：没人收到通知，审批就只能等超时。' }, 400);
+              sendJson({ ok: false, error: '请求发送对象至少要选一项：没人收到通知，请求就只能等超时。' }, 400);
               return;
             }
             const unknown = incoming.targets.filter((t) => !APPROVAL_TARGETS.includes(String(t)));
             if (unknown.length) {
-              sendJson({ ok: false, error: `未知的审批发送对象：${unknown.join('、')}` }, 400);
+              sendJson({ ok: false, error: `未知的请求发送对象：${unknown.join('、')}` }, 400);
               return;
             }
           }
@@ -8842,15 +8851,48 @@ let mediaSweepTimer = null;
             const minutes = Number(incoming.timeoutMin);
             if (!Number.isFinite(minutes) || minutes < 1) { sendJson({ ok: false, error: '审批超时至少 1 分钟' }, 400); return; }
           }
-          const next = normalizeApprovalsConfig({ ...cfg.approvals, ...incoming });
+          if (incoming.questionTimeoutMin !== undefined) {
+            const minutes = Number(incoming.questionTimeoutMin);
+            if (!Number.isFinite(minutes) || minutes < 1 || minutes > 1440) {
+              sendJson({ ok: false, error: '提问超时要在 1 到 1440 分钟之间' }, 400);
+              return;
+            }
+            const ms = Math.round(minutes) * 60_000;
+            saveConfigSection('questionTimeoutMs', ms);
+            cfg.questionTimeoutMs = ms;
+          }
+          const { questionTimeoutMin: _questionTimeoutMin, ...requestSettings } = incoming;
+          const next = normalizeApprovalsConfig({ ...cfg.approvals, ...requestSettings });
           saveConfigSection('approvals', next);
           cfg.approvals = next;
-          log(`控制台：审批设置已更新（通知${next.notify ? '开' : '关'}，对象 ${next.targets.join('/')}，超时 ${next.timeoutMin} 分钟）`);
-          sendJson({ ok: true, settings: next });
+          log(`控制台：请求设置已更新（通知${next.notify ? '开' : '关'}，对象 ${next.targets.join('/')}，审批超时 ${next.timeoutMin} 分钟）`);
+          sendJson({ ok: true, settings: { ...next, questionTimeoutMin: Math.round(cfg.questionTimeoutMs / 60_000) } });
+          return;
+        }
+        // 作答：控制台与 QQ 回复走同一个 approvals.answer，部分作答仍是挂起。
+        const requestAnswer = url.pathname.match(/^\/api\/requests\/(\d{1,9})\/answer$/);
+        if (requestAnswer) {
+          if (req.method !== 'POST') { sendJson({ ok: false, error: '不支持的请求' }, 405); return; }
+          const id = Number(requestAnswer[1]);
+          let body;
+          try { body = await readBody(); } catch { sendJson({ ok: false, error: '请求体必须是 JSON' }, 400); return; }
+          const answers = Array.isArray(body?.answers) ? body.answers : null;
+          if (answers === null) { sendJson({ ok: false, error: 'answers 必须是数组' }, 400); return; }
+          const r = ext.approvals.answer(id, answers, {
+            by: { kind: 'console', name: '控制台', role: 'owner' },
+            source: 'console',
+          });
+          if (r.ok) {
+            sendJson({ ok: true, id, state: r.state, complete: r.complete, missing: r.missing });
+            return;
+          }
+          if (r.state === 'missing') { sendJson({ ok: false, error: `请求 #${id} 不存在` }, 404); return; }
+          if (r.state === 'not-question') { sendJson({ ok: false, error: 'not-question' }, 400); return; }
+          sendJson({ ok: false, error: 'already-settled', state: r.entry?.state, id }, 409);
           return;
         }
         // 审批决定：控制台按钮与 QQ 回复走同一个 decideApproval，重复决定返回 409。
-        const approvalDecide = url.pathname.match(/^\/api\/approvals\/(\d{1,9})\/decide$/);
+        const approvalDecide = url.pathname.match(/^\/api\/requests\/(\d{1,9})\/decide$/);
         if (approvalDecide) {
           if (req.method !== 'POST') { sendJson({ ok: false, error: '不支持的请求' }, 405); return; }
           const id = Number(approvalDecide[1]);
@@ -8863,7 +8905,8 @@ let mediaSweepTimer = null;
           }
           const r = await decideApproval(id, { decision, by: { kind: 'console', name: '控制台', role: 'owner' }, source: 'console' });
           if (r.ok) { sendJson({ ok: true, state: r.state, id }); return; }
-          if (r.state === 'missing') { sendJson({ ok: false, error: `审批 #${id} 不存在` }, 404); return; }
+          if (r.state === 'missing') { sendJson({ ok: false, error: `请求 #${id} 不存在` }, 404); return; }
+          if (r.state === 'not-approval') { sendJson({ ok: false, error: 'not-approval' }, 400); return; }
           if (r.state === 'already-settled') {
             sendJson({ ok: false, error: 'already-settled', state: r.entry?.state, id }, 409);
             return;
@@ -12196,11 +12239,6 @@ let mediaSweepTimer = null;
               }
             }
           } catch {}
-          for (const entry of pending.values()) {
-            clearTimeout(entry.timer);
-            cancelPendingEntry(entry).catch(() => {});
-          }
-          pending.clear();
           for (const e of ext.approvals.list({ state: 'pending' })) {
             ext.approvals.resolveExternal(e.id, 'cancelled');
             void cancelPendingEntry({ ...e, kind: 'approval' }).catch(() => {});
@@ -12276,9 +12314,6 @@ let mediaSweepTimer = null;
 
   // 会话代际：reset/清空所有会话时递增，防止在途 ensureSession 把旧会话"复活"
   let sessionEpoch = 0;
-
-  // 待应答的提问/审批：convKey -> pending
-  const pending = new Map(); // key -> { kind, rpcId, sessionId, ... }
 
   // 出站分两层：会话链决定「这个会话里消息的先后」，平台链决定「这个平台的发送速率」。
   // 两层共用一条链时，一个会话的慢发送（5MB 图、慢语音）会堵住所有会话。
@@ -16791,6 +16826,8 @@ let mediaSweepTimer = null;
   async function decideApproval(id, { decision, by = null, source = '' }) {
     const entry = ext.approvals.get(id);
     if (entry === null) return { ok: false, state: 'missing', entry: null };
+    // 提问没有「通过/拒绝」这一维：走 approvals.answer，别让审批路径把它结算掉。
+    if (entry.type === 'question') return { ok: false, state: 'not-approval', entry };
     if (entry.state !== 'pending') return { ok: false, state: 'already-settled', entry };
     // 平台请求不绑定会话：好友申请没有会话可失效，也不需要给执行体回执。
     if (entry.origin === 'agent' && !isCurrentSession(entry.key, entry.sessionId)) {
@@ -16852,14 +16889,22 @@ let mediaSweepTimer = null;
    * 执行体的回执在 `decideApproval` 里做（只有那里能回滚），这里只管平台侧与通知。
    */
   async function onApprovalSettled(entry, state) {
-    if (entry.respond && (state === 'allowed' || state === 'denied')) {
+    // 提问的回执是「答案」而不是「通过/拒绝」：答完交给执行体，超时与失效交空答案。
+    const answeredNow = entry.type === 'question'
+      && (state === 'allowed' || state === 'expired' || state === 'cancelled' || state === 'outdated');
+    const decidedNow = entry.type !== 'question' && (state === 'allowed' || state === 'denied');
+    if (entry.respond && (answeredNow || decidedNow)) {
       try {
-        await entry.respond({ state, decision: state === 'allowed' ? 'allow' : 'deny', by: entry.settledBy?.by ?? null });
+        await entry.respond(answeredNow
+          ? { answers: entry.answers ?? [] }
+          : { state, decision: state === 'allowed' ? 'allow' : 'deny', by: entry.settledBy?.by ?? null });
         ext.audit.append('approval.platform_action', { id: entry.id, key: entry.key, type: entry.type, state });
       } catch (error) {
         // 平台侧没接住就退回挂起：不能既算「已通过」又什么都没发生。
         ext.approvals.revert(entry.id);
-        const text = `⚠️ 审批 #${entry.id} 的平台动作失败（${error?.message ?? error}），已恢复为待处理。`;
+        const text = entry.type === 'question'
+          ? `⚠️ 提问 #${entry.id} 的回答没能交给执行体（${error?.message ?? error}），已恢复为待处理。`
+          : `⚠️ 审批 #${entry.id} 的平台动作失败（${error?.message ?? error}），已恢复为待处理。`;
         await sendNoticeTo(entry.type === 'system-request' ? ownerPrivateKeyOf() : entry.key, text);
         return false;
       }
@@ -16934,19 +16979,99 @@ let mediaSweepTimer = null;
     return entry;
   }
 
+  /** 答案交给总线：部分作答给「还剩哪几问」，答完由统一结算出口回执行体。 */
+  async function applyQuestionAnswers(entry, answers, by, reply) {
+    const r = ext.approvals.answer(entry.id, answers, { by, source: 'qq' });
+    if (!r.ok) {
+      if (r.state === 'already-settled') {
+        await reply(`⚠️ 提问 #${entry.id} 已处理（${approvalStateLabel(r.entry?.state)}），这条回复不再生效。`);
+      } else if (r.state === 'not-question') {
+        await reply(`⚠️ #${entry.id} 不是提问。`);
+      } else {
+        await reply(`⚠️ 提问 #${entry.id} 不存在或已处理。`);
+      }
+      return;
+    }
+    const questions = entry.questions ?? [];
+    if (r.complete) {
+      await reply(`✅ 已回答提问 #${entry.id}（共 ${questions.length} 问）`);
+      return;
+    }
+    const left = r.missing
+      .map((qid) => `问题 ${questions.findIndex((q) => q.id === qid) + 1}`)
+      .join('，');
+    await reply(`✅ 已记录这一问；还剩 ${left}。`);
+  }
+
   /**
-   * QQ 侧的审批回复。
+   * 回答一条提问（docs/QUESTIONS.md §6）：序号由 `questionNumbering` 生成，和通知里显示的是同一套。
+   * 只认 `答 #N` 开头——裸序号、裸文字当普通聊天，否则群里随口一句「2」就会被当成答案。
+   */
+  async function handleQuestionReply(key, text, by, reply) {
+    const mine = ext.approvals.pendingAll().filter((e) => e.type === 'question' && canDecide(e, key, null));
+    const parsed = parseQuestionReply(text);
+    if (parsed === null) {
+      if (mine.length === 0) return false;
+      await reply(`这条会话有 ${mine.length} 条待处理请求，请带编号：${mine.map((e) => `答 #${e.id}`).join(' 或 ')}`);
+      return true;
+    }
+    const entry = ext.approvals.get(parsed.id);
+    if (entry === null) { await reply(`⚠️ 提问 #${parsed.id} 不存在或已处理。`); return true; }
+    if (entry.type !== 'question') return false;
+    if (!canDecide(entry, key, null)) {
+      await reply(`⚠️ 提问 #${entry.id} 不属于这个会话，不能在这里回答。`);
+      return true;
+    }
+    const questions = entry.questions ?? [];
+    const numbering = questionNumbering(questions);
+    const answers = [];
+    if (parsed.mode === 'single') {
+      if (questions.length > 1) {
+        await reply(`提问 #${entry.id} 有 ${questions.length} 个问题：请写「答 #${entry.id} 问题2 A」，或「答 #${entry.id}」后按顺序每问一行。`);
+        return true;
+      }
+      const one = resolveAnswer(questions[0], numbering[0]?.labels ?? [], parsed.body);
+      if (!one) { await reply('回答不能为空。'); return true; }
+      answers.push(one);
+    } else if (parsed.mode === 'per-question') {
+      const at = parsed.questionIndex;
+      if (!questions[at]) { await reply(`提问 #${entry.id} 只有 ${questions.length} 个问题。`); return true; }
+      const one = resolveAnswer(questions[at], numbering[at]?.labels ?? [], parsed.body);
+      if (!one) { await reply('回答不能为空。'); return true; }
+      answers.push(one);
+    } else {
+      if (parsed.lines.length !== questions.length) {
+        await reply(`提问 #${entry.id} 有 ${questions.length} 个问题，你给了 ${parsed.lines.length} 行；请按顺序每问一行，或写「答 #${entry.id} 问题2 A」。`);
+        return true;
+      }
+      questions.forEach((question, index) => {
+        const one = resolveAnswer(question, numbering[index]?.labels ?? [], parsed.lines[index]);
+        if (one) answers.push(one);
+      });
+      if (answers.length !== questions.length) { await reply('有的回答是空的，请每行都写内容。'); return true; }
+    }
+    await applyQuestionAnswers(entry, answers, by, reply);
+    return true;
+  }
+
+  /**
+   * QQ 侧的请求回复入口：审批（`通过 #N`）与提问（`答 #N …`）都从这里进。
    *
    * 能不能决定由 `canDecide` 一处判定——不再要求「必须回到发起它的那个会话」：
-   * 只要这条审批通知过你（owner 例外，天然可决），在哪个会话里回都算数。
-   * 返回 false 表示这句话不是审批回复，继续走普通聊天。
+   * 只要这条请求通知过你（owner 例外，天然可决），在哪个会话里回都算数。
+   * 返回 false 表示这句话不是请求回复，继续走普通聊天。
    */
   async function tryHandleApprovalReply(key, text, actor, senderName = '') {
-    const parsed = parseApprovalReply(text);
-    if (parsed === null) return false;
-    const reply = (msg) => (ext.isOwnerPrivateKey(key) ? sendOwnerDirect(msg) : sendToQQ(key, msg));
-    const mine = ext.approvals.pendingAll().filter((entry) => canDecide(entry, key, actor));
+    // 请求回复在「不唤醒模型」的路径上完成，本轮没有模型输出许可——直接 sendToQQ 会被
+    // 发送校验判成 no_grant 丢掉（群里回「答 #N」时尤其明显），所以走操作者通道发。
+    const reply = (msg) => (ext.isOwnerPrivateKey(key) ? sendOwnerDirect(msg) : withOperatorSend(key, () => sendToQQ(key, msg)));
     const by = { kind: 'qq', address: key, name: senderName || actor?.name || '', role: actor?.role ?? 'user' };
+    const parsed = parseApprovalReply(text);
+    if (parsed === null) {
+      if (!isAnswerWord(text)) return false;
+      return handleQuestionReply(key, text, by, reply);
+    }
+    const mine = ext.approvals.pendingAll().filter((entry) => entry.type !== 'question' && canDecide(entry, key, actor));
 
     let targets = [];
     if (parsed.ids === 'all') {
@@ -16956,6 +17081,7 @@ let mediaSweepTimer = null;
       for (const id of parsed.ids) {
         const entry = ext.approvals.get(id);
         if (entry === null) { await reply(`⚠️ 审批 #${id} 不存在或已处理。`); continue; }
+        if (entry.type === 'question') { await reply(`⚠️ 请求 #${id} 是提问，请用「答 #${id} …」回答。`); continue; }
         if (entry.state !== 'pending') { await reply(`⚠️ 审批 #${id} 已处理（${approvalStateLabel(entry.state)}），这条回复不再生效。`); continue; }
         if (!canDecide(entry, key, actor)) { await reply(`⚠️ 审批 #${id} 没有通知到你，不能在这里处理。`); continue; }
         targets.push(entry);
@@ -17031,8 +17157,6 @@ let mediaSweepTimer = null;
         turnLeaseNoted,
         toolCallNames,
       },
-      pending,
-      cancelPendingEntry,
       sessionPromises,
       drainPromptQueue,
       approvals: ext.approvals,
@@ -17366,13 +17490,6 @@ let mediaSweepTimer = null;
     // v0.3.0 审批：带编号的回复（多个挂起时必须带编号）。
     if (!backfill && await tryHandleApprovalReply(key, plainContent, actor, String(event.sender?.name ?? ''))) return;
 
-    // 挂起表里只剩提问：审批走编号总线，由上面的 tryHandleApprovalReply 消费。
-    const p = pending.get(key);
-    if (!backfill && p && p.kind === 'question') {
-      await handlePendingAnswer(p, plainContent, key);
-      return;
-    }
-
     // 定时静默：消息照样记下（不唤醒 AI），恢复后 AI 能补看；有人直接找 AI 的话，结束时补一次唤醒
     {
       const sw = scheduledSilenceFor(key);
@@ -17488,45 +17605,14 @@ let mediaSweepTimer = null;
 
   }
 
-  // 取消/拒绝一个挂起的提问或审批，并给执行体回执（超时、被新请求覆盖时使用）
+  // 取消一个挂起的审批并给执行体回执（清空工作区时使用；提问走总线的统一结算出口）
   async function cancelPendingEntry(entry) {
     if (!entry) return;
     try {
-      if (entry.kind === 'approval') {
-        await withTimeout(agentPort.respondPermission(permissionRefOf(entry), 'rejected'), 5000, '取消挂起回执');
-        log(`已取消挂起审批（拒绝回执）: ${entry.requestId}`);
-      } else if (entry.kind === 'question') {
-        await withTimeout(agentPort.respondPermission(permissionRefOf(entry), { answers: [] }), 5000, '取消挂起回执');
-        log(`已取消挂起提问（空答案回执）: ${entry.requestId}`);
-      }
+      await withTimeout(agentPort.respondPermission(permissionRefOf(entry), 'rejected'), 5000, '取消挂起回执');
+      log(`已取消挂起审批（拒绝回执）: ${entry.requestId}`);
     } catch (error) {
       log('取消挂起请求回执失败:', error?.message ?? error);
-    }
-  }
-
-  // 回答挂起的提问
-  async function handlePendingAnswer(p, answerText, key) {
-    if (p.kind === 'question') {
-      const answers = [];
-      for (const q of p.questions) {
-        const opts = q.options ?? [];
-        const hit = opts.find((o) => o.label.trim().toLowerCase() === answerText.trim().toLowerCase());
-        if (hit) answers.push({ id: q.id, selected: [hit.label] });
-        else answers.push({ id: q.id, selected: [], custom: answerText });
-      }
-      try {
-        const { raw: receipt } = await agentPort.respondPermission(
-          permissionRefOf(p),
-          { answers },
-        );
-        log(`已回答提问 (${key}):`, receipt);
-        // 只有回执成功才移除挂起，且必须仍是同一个挂起（防止期间被新请求覆盖）
-        if (pending.get(key) === p) pending.delete(key);
-      } catch (error) {
-        log('回答问题失败（保留挂起以便重试）:', error.message);
-        await sendToQQ(key, '⚠️ 回答提交失败，请再回复一次。');
-      }
-      return;
     }
   }
 
@@ -17662,26 +17748,6 @@ let mediaSweepTimer = null;
       }
     }
     return out;
-  }
-
-  async function registerPending(key, entry) {
-    const existing = pending.get(key);
-    if (existing) {
-      clearTimeout(existing.timer);
-      pending.delete(key);
-      log(`新挂起请求覆盖旧请求 (${key})`);
-      cancelPendingEntry(existing).catch(() => {});
-    }
-    const timer = setTimeout(() => {
-      if (pending.get(key) === entry) {
-        pending.delete(key);
-        log(`挂起请求超时 (${key})`);
-        cancelPendingEntry(entry).catch(() => {});
-        sendToQQ(key, '⏰ 等待回答超时，已取消该请求');
-      }
-    }, cfg.questionTimeoutMs);
-    entry.timer = timer;
-    pending.set(key, entry);
   }
 
   // DSH 事件流 → QQ
@@ -17986,26 +18052,47 @@ let mediaSweepTimer = null;
             }
           } else if (event.kind === 'question') {
             if (!key) continue;
-            if (!isCurrentSession(key, event.sessionId)) { await cancelPendingEntry({ ...event, kind: 'question' }); continue; }
-            const lines = event.questions.map((q, i) => {
-              const qText = String(q.question ?? '');
-              const sensitive = shouldAuditKey(key) && SENSITIVE_RE.test(qText);
-              if (sensitive) log(`⚠️ 提问文本含敏感信息，已隐藏 (${key})`);
-              const safeQuestion = sensitive ? '（含敏感信息，已隐藏）' : qText;
-              let s = `${i + 1}. ${safeQuestion}`;
-              if (q.options?.length) {
-                const opts = q.options.map((o) => {
-                  const label = String(o.label ?? '');
-                  const optSensitive = shouldAuditKey(key) && SENSITIVE_RE.test(label);
-                  if (optSensitive) log(`⚠️ 提问选项含敏感信息，已隐藏 (${key})`);
-                  return `「${optSensitive ? '（含敏感信息，已隐藏）' : label}」`;
-                });
-                s += '\n   ' + opts.join(' ');
-              }
-              return s;
+            // 提问进同一条请求总线（docs/QUESTIONS.md §3）：只投提问所在会话，
+            // 谁在这个会话里谁就能答；部分作答仍是 pending，答完才结算。
+            const auditKey = shouldAuditKey(key);
+            const safeText = (text) => {
+              const value = String(text ?? '');
+              if (!auditKey || !SENSITIVE_RE.test(value)) return value;
+              log(`⚠️ 提问文本含敏感信息，已隐藏 (${key})`);
+              return '（含敏感信息，已隐藏）';
+            };
+            const questions = (event.questions ?? []).map((q) => ({
+              id: String(q.id ?? ''),
+              question: safeText(q.question),
+              options: (q.options ?? []).map((o) => ({ label: safeText(o.label) })),
+            }));
+            if (questions.length === 0) continue;
+            const first = questions[0].question;
+            const opened = ext.approvals.open({
+              type: 'question',
+              origin: 'agent',
+              sessionKey: key,
+              sessionId: event.sessionId,
+              ref: { instance: agentPort.id, requestId: event.requestId },
+              requestId: event.requestId,
+              questions,
+              title: first.length > 200 ? `${first.slice(0, 199)}…` : first,
+              detail: questions
+                .map((q, i) => `${i + 1}. ${q.question}${q.options.length ? `（${q.options.map((o) => o.label).join(' / ')}）` : ''}`)
+                .join('\n')
+                .slice(0, 2000),
+              respond: (payload) => sendApprovalReceipt(opened.entry, { answers: payload?.answers ?? [] }),
             });
-            await sendToQQ(key, '❓ agent 需要你回答：\n' + lines.join('\n') + '\n（直接回复选项文字或输入你的回答）');
-            await registerPending(key, { kind: 'question', sessionId: event.sessionId, requestId: event.requestId, questions: event.questions });
+            if (opened.duplicate) continue;
+            if (!isCurrentSession(key, event.sessionId)) {
+              // 会话已经换了：按「没人回答」结算，执行体不会一直等。
+              ext.approvals.markOutdated(opened.entry.id);
+              continue;
+            }
+            ext.audit.append('question.requested', { id: opened.entry.id, key, questions: questions.length });
+            for (const target of notifyTargetsOf(opened.entry)) {
+              await sendNoticeTo(target, ext.renderQuestionPrompt(opened.entry, { targetKey: target }));
+            }
           } else if (event.kind === 'permission') {
             if (!key) continue;
             if (!isCurrentSession(key, event.sessionId)) { await cancelPendingEntry({ ...event, kind: 'approval' }); continue; }

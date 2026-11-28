@@ -61,7 +61,7 @@ Approval = {
 }
 ```
 
-**核心不变量**：审批由桥接持有唯一状态；应答者可以有多个（QQ 回复、控制台、执行体自己的客户端），**第一个决定生效**，其余应答者收到「已处理」；决定权只在 `canDecide(entry, key, actor)` 一处判——owner，或收到过该条通知且具备 `approve` 能力位的管理员。终态只落元数据到 `state/admin/approvals.jsonl`，挂起项不落盘。
+**核心不变量**：审批由桥接持有唯一状态；应答者可以有多个（QQ 回复、控制台、执行体自己的客户端），**第一个决定生效**，其余应答者收到「已处理」；决定权只在 `canDecide(entry, key, actor)` 一处判——owner，或收到过该条通知且具备 `approve` 能力位的管理员。终态只落元数据到 `state/admin/requests.jsonl`，挂起项不落盘。
 
 ---
 
@@ -137,8 +137,13 @@ full-ask:        { sandbox: danger-full-access, approval: ask, name: QQ 桥接 L
 
 ### 2.3 问题三：控制台审批页只能看不能管
 
+> **现状（2026-11-29）**：本节是提出时的抽样结论。控制台现在既能决定也能作答——
+> `POST /api/requests/:id/decide`、`POST /api/requests/:id/answer`，列表列是
+> 编号 / 类型 / 会话 / 详情 / 状态 / 应答者 / 操作；旧 `/api/approvals*` 已删除。
+> 设置、记录与清空见 `docs/APPROVALS.md` §6。
+
 - 所有审批决定只有一条路径：`src/bridge.js:15829 tryHandleApprovalReply(key, text, actor)`，签名是「会话 key + 人话 + actor」，**HTTP 层零引用**。
-- 控制台没有任何审批决定端点（全仓库不存在 `POST /api/pending`、`/api/admin/approve`、`/api/approvals/*`）。
+- 当时控制台没有任何审批决定端点（全仓库不存在 `POST /api/pending`、`/api/admin/approve`、`/api/requests/*`）；现已由 `POST /api/requests/:id/decide` 与 `POST /api/requests/:id/answer` 补齐。
 - `GET /api/pending`（`src/bridge.js:8212-8229`）已经返回了 `approvalId`、`argsKnown`、`expiresAt`，但前端 `public/console/pages/sessions/page.js:397-437` 只渲染「会话 / 类型 / 详情」三列，没有按钮、没有表单、连编号都不显示；页面说明（`:1153`）原文：「「审批 / 提问」只读，批准或回答都要去对应会话里回复。」
 - `src/admin/approvals.js` 没有 `decide()`；`resolveReply` 的入参是「会话 key + 人话」，天然无法表达「第 7 号，批准」。
 - 控制台单 token 一律按 owner 处理（`docs/SESSION_SUBSYSTEM.md:420`），但 HTTP 层没有任何「请求 → actor」的构造；`actorForKey`（`src/bridge.js:4034-4040`）只接受会话 key。
@@ -256,7 +261,7 @@ const policy = ctx.sandboxPolicy.resolve({ session });
 ```
 
 - **入口**：执行体请求（`approval/requested`）、超时、外部撤回（`cancel` 帧）。
-- **决定入口**：QQ 文本（`通过 #7`）、控制台按钮（`POST /api/approvals/:id/decide`）。
+- **决定入口**：QQ 文本（`通过 #7`）、控制台按钮（`POST /api/requests/:id/decide`）。
 - **出口**：`settle()` 一次性收尾，写审计，通知其余观察者。
 - **撤回**：收到 `cancel` 帧时把对应 `requestId` 的挂起项标为 `withdrawn`，**不再回执 `rejected`**，也不触发超时通知。
 - **重连**：DSH 会把 pending 请求补投给新连上的 owner 客户端；桥接收到重复 `requestId` 时按现有去重逻辑返回同一编号。
@@ -310,7 +315,7 @@ const policy = ctx.sandboxPolicy.resolve({ session });
 | C3 | 审批表调用方 | `src/bridge.js:15829` 与 `:16939-16954` 改为走 `decide()`；超时走 `decide(id,{decision:'denied', via:'timeout'})`，`withdrawn` 状态跳过超时 |
 | C4 | 新增 `src/admin/identity.mjs` | `who` 枚举、`senderRole()`、`groupRank` 映射与渲染前缀，核心不依赖 QQ |
 | C5 | 工具能力分组 | 从"按沙箱模式判定"改为"按桥接专属工具集判定"，判定表独立成纯函数并单测 |
-| C6 | HTTP 决定端点 | `POST /api/approvals/:id/decide`（控制台 token = owner actor），见 D2 |
+| C6 | HTTP 决定端点 | `POST /api/requests/:id/decide`（控制台 token = owner actor），见 D2 |
 | C7 | 审计 | 新增 `approval.withdrawn`、`approval.decided` 的 `via` 字段（`qq|console|agent-client|timeout`） |
 
 ### 4.2 DSH 平台适配器
@@ -345,7 +350,7 @@ const policy = ctx.sandboxPolicy.resolve({ session });
 | U2 | 同上 `:1153` | 页面说明改为"可在本页直接处理，也可在会话里回复「通过 #n」" |
 | U3 | `src/bridge.js:8211-8229` | `GET /api/pending` 补 `state`、`createdAt`、`decidedBy`；`argsKnown` 在真值时返回摘要而不只是布尔 |
 | U4 | `src/launcher/control-center.mjs:700` | 空态文案删除"审批只能由 owner 在 QQ 里回复" |
-| U5 | 新增 | `POST /api/approvals/:id/decide`，与 QQ 回复共用 `decide()` |
+| U5 | 新增 | `POST /api/requests/:id/decide`，与 QQ 回复共用 `decide()` |
 
 ### 4.5 文档与脚本
 

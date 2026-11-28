@@ -1,4 +1,5 @@
-// 会话与审批页：会话映射（平台侧身份 → DSH 会话）与审批 / 提问两块在同一页用标签页切换。审批可直接在本页决定。
+// 会话与审批页：会话映射（平台侧身份 → DSH 会话）与「请求与审批」两块在同一页用标签页切换。
+// 审批可以在本页通过或拒绝；提问既能在本页作答，也能在会话里用「答 #N」回答。
 //
 // 页面目录约定（docs/PLUGIN_ROADMAP.md §8.7）：page.js 导出 init()，路由器在片段注入后调用。
 // 数据来源只有两个接口：/api/sessions（会话清单，已含平台/模式/人格/未读/最近唤醒）与 /api/pending。
@@ -15,7 +16,7 @@ import { bindCounters, bindSwitches, getSwitch, renderFields, setSwitch, statusB
 import { confirmBox } from '../../components/message-box/message-box.js';
 import { getCurrentPage, onPageRefresh } from '../../js/router.js';
 import { SESSIONS_FIELDS } from './fields.js';
-import { approvalSettingsFields } from './approval-fields.js';
+import { requestSettingsFields } from './request-fields.js';
 import { cardHtml } from '../../components/card/card.js';
 // 平台名、会话类型与上限都从运行期元数据读（B7）：这里是唯一一处「页面认识平台」的地方，
 // 而且认识的方式是查表，不是写死 qq。
@@ -605,18 +606,20 @@ async function refreshSessions() {
   }
 }
 
-// ── 审批表 ──────────────────────────────────────────────────────────────────
-// 挂起与已处理是两份数据（/api/pending、/api/approvals），在页面上合成一张表：
+// ── 请求表 ──────────────────────────────────────────────────────────────────
+// 挂起与已处理是两份数据（/api/pending、/api/requests），在页面上合成一张表：
 // 挂起在前、已处理按时间倒序。列与文案只在这里定义一次，别让两边各写一套渲染。
 const DECIDED_STATE_TEXT = { allowed: '已通过', denied: '已拒绝', expired: '已忽略', cancelled: '已作废', outdated: '会话已失效' };
 const DECIDED_STATE_TONE = { allowed: 'ok', denied: 'err', expired: 'ok', cancelled: '', outdated: 'err' };
 
 // 类型标签由后端类型表给（不在这里写死中文），页内缓存一份供历史行复用。
-let approvalTypeLabels = new Map();
+let requestTypeLabels = new Map();
 let pendingOnly = false;
-let approvalSettingsOverlay = null;
+let requestSettingsOverlay = null;
+let answerOverlay = null;
+let answerTarget = null;
 
-/** 审批者列：谁批的、在哪儿批的。超时与执行体没有地址，只写来源。 */
+/** 应答者列：谁答的、在哪儿答的。超时与执行体没有地址，只写来源。 */
 function settledByText(entry) {
   const by = entry.settledBy?.by;
   if (!by) return '—';
@@ -638,40 +641,65 @@ function approvalDetailText(entry) {
   return body || '（没有可展示的详情）';
 }
 
+/**
+ * 提问的详情：多问只写「N 问 + 第一问」，已答几问也在这里说清楚。
+ * 全文（含每个问题）交给 title 提示，不把整段问题塞进单元格。
+ */
+function questionDetailText(entry) {
+  const questions = Array.isArray(entry.questions) ? entry.questions : [];
+  if (!questions.length) return '（这条提问没有内容）';
+  const answered = Array.isArray(entry.answers) ? entry.answers.length : 0;
+  const head = questions.length > 1
+    ? `${questions.length} 问：${String(questions[0]?.question ?? '')} 等`
+    : String(questions[0]?.question ?? '');
+  return answered ? `${head}（已答 ${answered}/${questions.length}）` : head;
+}
+
 function typeLabelOf(type) {
-  return approvalTypeLabels.get(type) ?? String(type || '审批');
+  return requestTypeLabels.get(type) ?? String(type || '请求');
+}
+
+function typeToneOf(type) {
+  return type === 'system-request' ? 'primary' : (type === 'question' ? 'primary' : 'danger');
 }
 
 function pendingRowOf(x) {
-  const isApproval = x.kind === 'approval';
+  const isQuestion = x.kind === 'question';
   return {
-    kind: isApproval ? 'approval' : 'question',
-    id: isApproval ? String(x.approvalId ?? '') : '',
+    kind: isQuestion ? 'question' : 'approval',
+    // 提问与审批共用一个编号空间，所以都用后端给的 approvalId。
+    id: String(x.approvalId ?? ''),
     key: x.key || '',
-    typeLabel: isApproval ? typeLabelOf(x.type) : '提问',
-    typeTone: isApproval ? 'danger' : 'primary',
-    detail: isApproval
-      ? approvalDetailText(x)
-      : (Array.isArray(x.questions) ? x.questions.map((q) => String(q?.question ?? '')).join(' / ') : ''),
+    typeLabel: typeLabelOf(x.type),
+    typeTone: typeToneOf(x.type),
+    detail: isQuestion ? questionDetailText(x) : approvalDetailText(x),
     stateText: '待处理',
     stateTone: 'warn',
     byText: '—',
     decided: false,
+    questions: Array.isArray(x.questions) ? x.questions : [],
+    answers: Array.isArray(x.answers) ? x.answers : [],
+    numbering: Array.isArray(x.numbering) ? x.numbering : [],
   };
 }
 
 function historyRowOf(entry) {
+  const isQuestion = entry.type === 'question';
+  const answered = Array.isArray(entry.answers) ? entry.answers.length : 0;
   return {
-    kind: 'approval',
+    kind: isQuestion ? 'question' : 'approval',
     id: String(entry.id ?? ''),
     key: entry.key || '',
     typeLabel: typeLabelOf(entry.type),
-    typeTone: entry.type === 'system-request' ? 'primary' : 'danger',
-    detail: approvalDetailText(entry),
+    typeTone: typeToneOf(entry.type),
+    detail: isQuestion ? questionDetailText(entry) : approvalDetailText(entry),
     stateText: DECIDED_STATE_TEXT[entry.state] ?? String(entry.state ?? ''),
     stateTone: DECIDED_STATE_TONE[entry.state] ?? '',
-    byText: settledByText(entry),
+    byText: isQuestion && answered ? `${settledByText(entry)}（答 ${answered} 问）` : settledByText(entry),
     decided: true,
+    questions: [],
+    answers: [],
+    numbering: [],
   };
 }
 
@@ -685,10 +713,10 @@ function renderPending(pendingRows, historyRows) {
       ? `<span class="cell-clamp" title="${esc(row.detail)}">${esc(row.detail)}</span>`
       : '<span class="meta">—</span>';
     const status = statusBadge({ text: row.stateText, tone: row.stateTone });
-    const actions = row.kind === 'question'
-      ? '<span class="meta">去会话回复</span>'
-      : row.decided
-        ? '<span class="meta">已结束</span>'
+    const actions = row.decided
+      ? '<span class="meta">已结束</span>'
+      : row.kind === 'question'
+        ? `<button type="button" class="btn primary small" data-answer="${esc(row.id)}">作答</button>`
         : `<button type="button" class="btn primary small" data-approve="${esc(row.id)}">通过</button>
            <button type="button" class="btn danger small" data-deny="${esc(row.id)}">拒绝</button>`;
     return [id, tag(row.typeLabel, { type: row.typeTone }), `<strong>${esc(row.key || '—')}</strong>`, detail, status, esc(row.byText), actions];
@@ -696,22 +724,28 @@ function renderPending(pendingRows, historyRows) {
   box.innerHTML = dataTableHtml({
     columns: [
       { label: '编号', width: '72px' }, { label: '类型', width: '96px' }, { label: '会话', width: '220px' },
-      { label: '详情' }, { label: '状态', width: '108px' }, { label: '审批者', width: '180px' }, { label: '操作', width: '132px' },
+      { label: '详情' }, { label: '状态', width: '108px' }, { label: '应答者', width: '180px' }, { label: '操作', width: '132px' },
     ],
     rows,
     pageSize: 20,
     refresh: true,
-    actions: '<button type="button" class="btn small" id="approvalSettings">审批设置</button>'
-      + `<button type="button" class="btn small" id="approvalFilter">${pendingOnly ? '显示已处理' : '只看待处理'}</button>`
-      + '<button type="button" class="btn small danger" id="approvalClear">清空所有记录</button>',
-    empty: '当前没有待处理的审批或提问。',
+    actions: '<button type="button" class="btn small" id="requestSettings">请求设置</button>'
+      + `<button type="button" class="btn small" id="requestFilter">${pendingOnly ? '显示已处理' : '只看待处理'}</button>`
+      + '<button type="button" class="btn small danger" id="requestClear">清空所有记录</button>',
+    empty: '当前没有待处理的请求。',
   });
   initDataTables(box, { onRefresh: refreshPending });
   // 表格整体重绘，监听挂在容器上才不会被换掉。
   box.onclick = (event) => {
-    if (event.target.closest('#approvalSettings')) { void openApprovalSettings(); return; }
-    if (event.target.closest('#approvalFilter')) { pendingOnly = !pendingOnly; void refreshPending(); return; }
-    if (event.target.closest('#approvalClear')) { void clearApprovalRecords(); return; }
+    if (event.target.closest('#requestSettings')) { void openRequestSettings(); return; }
+    if (event.target.closest('#requestFilter')) { pendingOnly = !pendingOnly; void refreshPending(); return; }
+    if (event.target.closest('#requestClear')) { void clearRequestRecords(); return; }
+    const answer = event.target.closest('[data-answer]');
+    if (answer) {
+      const row = [...pendingRows].find((item) => item.id === answer.dataset.answer);
+      if (row) void openAnswerModal(row);
+      return;
+    }
     const approve = event.target.closest('[data-approve]');
     const deny = event.target.closest('[data-deny]');
     const btn = approve ?? deny;
@@ -723,66 +757,146 @@ function renderPending(pendingRows, historyRows) {
 async function decideApproval(id, decision, button) {
   if (button) button.disabled = true;
   try {
-    const r = await api(`/api/approvals/${id}/decide`, 'POST', { decision });
+    const r = await api(`/api/requests/${id}/decide`, 'POST', { decision });
     if (r.ok) showConsoleToast(decision === 'allow' ? `已通过审批 #${id}` : `已拒绝审批 #${id}`, 'success');
-    else showConsoleToast(r.error === 'already-settled' ? `审批 #${id} 已处理` : `审批 #${id} 未生效：${r.error ?? '未知原因'}`, 'error');
+    else showConsoleToast(r.error === 'already-settled' ? `请求 #${id} 已处理` : `请求 #${id} 未生效：${r.error ?? '未知原因'}`, 'error');
   } catch (error) {
-    showConsoleToast(`审批 #${id} 提交失败：${String(error?.message ?? error)}`, 'error');
+    showConsoleToast(`请求 #${id} 提交失败：${String(error?.message ?? error)}`, 'error');
   } finally {
     if (button) button.disabled = false;
     void refreshPending();
   }
 }
 
-// 审批设置：复用 modalHtml + wireModal（与「编辑管理员权限」同一套范式），
-// 字段直接用 form 组件渲染，不自己搭控件与样式。
-function ensureApprovalSettings() {
-  if (approvalSettingsOverlay) return approvalSettingsOverlay;
+// 作答弹窗：每问一组单选（序号用后端给的 numbering，别在前端另算一套），
+// 下面留一个输入框——自己写的文字优先于点选的序号（与 QQ 里直接写文字一致）。
+function ensureAnswerModal() {
+  if (answerOverlay) return answerOverlay;
   const host = document.createElement('div');
   host.innerHTML = modalHtml({
-    id: 'approvalSettingsModal',
-    title: '审批设置',
-    body: '<div id="approvalSettingsBody"></div>'
-      + '<div class="meta u-mt-8">通知对象同时决定谁能在 QQ 里直接批复；关掉「发送审批信息」只是不推送，审批仍会挂起。</div>',
+    id: 'requestAnswerModal',
+    title: '作答',
+    body: '<div id="requestAnswerBody"></div>'
+      + '<div class="meta u-mt-8">点序号，或在问题下面写自己的回答；写了文字就以文字为准。</div>',
     footer: '<button class="btn" type="button" data-modal-close>取消</button>'
-      + '<button class="btn primary" type="button" id="approvalSettingsSave">保存</button>',
+      + '<button class="btn primary" type="button" id="requestAnswerSave">提交</button>',
   });
-  approvalSettingsOverlay = host.firstElementChild;
-  document.body.appendChild(approvalSettingsOverlay);
-  wireModal(approvalSettingsOverlay);
-  approvalSettingsOverlay.querySelector('#approvalSettingsSave')?.addEventListener('click', () => { void saveApprovalSettings(); });
-  return approvalSettingsOverlay;
+  answerOverlay = host.firstElementChild;
+  document.body.appendChild(answerOverlay);
+  wireModal(answerOverlay);
+  answerOverlay.querySelector('#requestAnswerSave')?.addEventListener('click', () => { void submitAnswer(); });
+  return answerOverlay;
 }
 
-async function openApprovalSettings() {
-  const overlay = ensureApprovalSettings();
+async function openAnswerModal(row) {
+  const overlay = ensureAnswerModal();
+  answerTarget = row;
+  const questions = Array.isArray(row.questions) ? row.questions : [];
+  const numbering = Array.isArray(row.numbering) ? row.numbering : [];
+  const body = overlay.querySelector('#requestAnswerBody');
+  body.innerHTML = questions.length
+    ? questions.map((question, index) => {
+      const labels = Array.isArray(numbering[index]?.labels) ? numbering[index].labels : [];
+      const options = (Array.isArray(question.options) ? question.options : []).map((option, at) => {
+        const value = String(option?.label ?? '');
+        return `<label class="field-check-item"><input type="radio" name="answer-${index}" value="${esc(value)}">`
+          + `<span>${esc(String(labels[at] ?? at + 1))}「${esc(value)}」</span></label>`;
+      }).join('');
+      return `<div class="field u-mt-12"><div class="field-label">问题 ${index + 1}：${esc(String(question?.question ?? ''))}</div>`
+        + (options ? `<div class="field-checklist">${options}</div>` : '')
+        + `<div class="field-control u-mt-8"><textarea rows="2" data-custom="${index}" placeholder="或输入自己的回答"></textarea></div></div>`;
+    }).join('')
+    : '<div class="meta">这条提问没有内容，直接提交即可。</div>';
+  openModal(overlay);
+}
+
+async function submitAnswer() {
+  const row = answerTarget;
+  if (!row) return;
+  const overlay = ensureAnswerModal();
+  const answers = (Array.isArray(row.questions) ? row.questions : []).map((question, index) => {
+    const custom = String(overlay.querySelector(`[data-custom="${index}"]`)?.value ?? '').trim();
+    const picked = overlay.querySelector(`input[name="answer-${index}"]:checked`);
+    return custom
+      ? { id: question.id, selected: [], custom }
+      : { id: question.id, selected: picked ? [String(picked.value)] : [], custom: '' };
+  });
+  const save = overlay.querySelector('#requestAnswerSave');
+  if (save) save.disabled = true;
+  try {
+    const r = await api(`/api/requests/${row.id}/answer`, 'POST', { answers });
+    if (r.ok) {
+      showConsoleToast(r.complete ? `已回答请求 #${row.id}` : `已记录部分答案（还剩 ${r.missing?.length ?? 0} 问）`, 'success');
+      closeModal(overlay);
+    } else if (r.error === 'already-settled' || r.error === 'outdated') {
+      showConsoleToast('这条请求已经结束', 'error');
+    } else {
+      showConsoleToast(`提交失败：${r.error ?? '未知原因'}`, 'error');
+    }
+  } catch (error) {
+    showConsoleToast(`提交失败：${String(error?.message ?? error)}`, 'error');
+  } finally {
+    if (save) save.disabled = false;
+    void refreshPending();
+  }
+}
+
+// 请求设置：复用 modalHtml + wireModal（与「编辑管理员权限」同一套范式），
+// 字段直接用 form 组件渲染，不自己搭控件与样式。
+function ensureRequestSettings() {
+  if (requestSettingsOverlay) return requestSettingsOverlay;
+  const host = document.createElement('div');
+  host.innerHTML = modalHtml({
+    id: 'requestSettingsModal',
+    title: '请求设置',
+    body: '<div id="requestSettingsBody"></div>'
+      + '<div class="meta u-mt-8">通知对象同时决定谁能在 QQ 里直接批复；关掉「发送审批信息」只是不推送，审批仍会挂起。提问只投给发起它的会话。</div>',
+    footer: '<button class="btn" type="button" data-modal-close>取消</button>'
+      + '<button class="btn primary" type="button" id="requestSettingsSave">保存</button>',
+  });
+  requestSettingsOverlay = host.firstElementChild;
+  document.body.appendChild(requestSettingsOverlay);
+  wireModal(requestSettingsOverlay);
+  requestSettingsOverlay.querySelector('#requestSettingsSave')?.addEventListener('click', () => { void saveRequestSettings(); });
+  return requestSettingsOverlay;
+}
+
+async function openRequestSettings() {
+  const overlay = ensureRequestSettings();
   let settings;
   try {
-    const r = await api('/api/approvals/settings');
+    const r = await api('/api/requests/settings');
     settings = r.settings ?? {};
   } catch (error) {
-    showConsoleToast(`读取审批设置失败：${String(error?.message ?? error)}`, 'error');
+    showConsoleToast(`读取请求设置失败：${String(error?.message ?? error)}`, 'error');
     return;
   }
-  const host = overlay.querySelector('#approvalSettingsBody');
-  renderFields(host, approvalSettingsFields(settings), { columns: 1 });
+  const host = overlay.querySelector('#requestSettingsBody');
+  renderFields(host, requestSettingsFields(settings), { columns: 1 });
   bindSwitches(host);
   openModal(overlay);
 }
 
-async function saveApprovalSettings() {
-  const targets = [...(document.getElementById('approvalTargets')?.querySelectorAll('input[type="checkbox"]:checked') ?? [])]
+async function saveRequestSettings() {
+  const targets = [...(document.getElementById('requestTargets')?.querySelectorAll('input[type="checkbox"]:checked') ?? [])]
     .map((el) => el.value);
-  const timeoutMin = Number(document.getElementById('approvalTimeoutMin')?.value);
+  const timeoutMin = Number(document.getElementById('requestTimeoutMin')?.value);
+  const questionTimeoutMin = Number(document.getElementById('questionTimeoutMin')?.value);
   if (!targets.length) { showConsoleToast('审批发送对象至少要选一项', 'error'); return; }
   if (!Number.isFinite(timeoutMin) || timeoutMin < 1) { showConsoleToast('审批超时至少 1 分钟', 'error'); return; }
-  const save = document.getElementById('approvalSettingsSave');
+  if (!Number.isFinite(questionTimeoutMin) || questionTimeoutMin < 1 || questionTimeoutMin > 1440) {
+    showConsoleToast('提问超时要在 1 到 1440 分钟之间', 'error');
+    return;
+  }
+  const save = document.getElementById('requestSettingsSave');
   if (save) save.disabled = true;
   try {
-    const r = await api('/api/approvals/settings', 'POST', { notify: getSwitch(document.getElementById('approvalNotify')), targets, timeoutMin });
+    const r = await api('/api/requests/settings', 'POST', {
+      notify: getSwitch(document.getElementById('requestNotify')), targets, timeoutMin, questionTimeoutMin,
+    });
     if (!r.ok) throw new Error(r.error || '保存失败');
-    showConsoleToast('审批设置已保存', 'success');
-    closeModal(ensureApprovalSettings());
+    showConsoleToast('请求设置已保存', 'success');
+    closeModal(ensureRequestSettings());
   } catch (error) {
     showConsoleToast(`保存失败：${String(error?.message ?? error)}`, 'error');
   } finally {
@@ -790,17 +904,17 @@ async function saveApprovalSettings() {
   }
 }
 
-async function clearApprovalRecords() {
+async function clearRequestRecords() {
   const confirmed = await confirmBox({
-    title: '清空审批记录',
-    message: '只清已处理的记录，仍挂起的审批不受影响。清空后无法恢复。',
+    title: '清空请求记录',
+    message: '只清已处理的记录，仍挂起的请求不受影响。清空后无法恢复。',
     confirmText: '清空',
     danger: true,
   });
   if (!confirmed) return;
   try {
-    const r = await api('/api/approvals/clear', 'POST');
-    showConsoleToast(`已清空 ${Number(r.removed) || 0} 条审批记录`, 'success');
+    const r = await api('/api/requests/clear', 'POST');
+    showConsoleToast(`已清空 ${Number(r.removed) || 0} 条请求记录`, 'success');
   } catch (error) {
     showConsoleToast(`清空失败：${String(error?.message ?? error)}`, 'error');
   } finally {
@@ -812,12 +926,12 @@ async function refreshPending() {
   try {
     const [p, h, t] = await Promise.all([
       api('/api/pending'),
-      api('/api/approvals?limit=50'),
-      api('/api/approvals/types'),
+      api('/api/requests?limit=50'),
+      api('/api/requests/types'),
     ]);
-    approvalTypeLabels = new Map((Array.isArray(t.types) ? t.types : []).map((item) => [item.id, item.label]));
+    requestTypeLabels = new Map((Array.isArray(t.types) ? t.types : []).map((item) => [item.id, item.label]));
     const pendingRows = (Array.isArray(p.pending) ? p.pending : []).map(pendingRowOf);
-    const historyRows = (Array.isArray(h.approvals) ? h.approvals : []).map(historyRowOf);
+    const historyRows = (Array.isArray(h.requests) ? h.requests : []).map(historyRowOf);
     const metric = document.getElementById('metricPending');
     if (metric) metric.textContent = pendingRows.length;
     const navCount = document.getElementById('pendingCount');
@@ -1562,7 +1676,7 @@ export function mountGlobalAccess(host) {
 const SESSIONS_CARDS = [
   {
     title: '会话与审批',
-    description: '「会话映射」是桥接当前握着的全部会话：只显示平台侧身份与状态，改名会写回 DSH 侧栏标题；单独指定人格、仿真模式等配置不在这一页改。「审批 / 提问」里审批可以直接通过或拒绝，提问要去对应会话里回复。「工作区」登记会话可用的目录，换根只影响之后新建的会话。',
+    description: '「会话映射」是桥接当前握着的全部会话：只显示平台侧身份与状态，改名会写回 DSH 侧栏标题；单独指定人格、仿真模式等配置不在这一页改。「请求与审批」里审批可以直接通过或拒绝，提问既能在这一页作答，也能在会话里用「答 #N」回答。「工作区」登记会话可用的目录，换根只影响之后新建的会话。',
     body: '<div data-sessions-fields="tabs"></div>'
       + '<div data-sessions-panel="sessions">'
       + '<div data-sessions-fields="sessionsPanel"></div>'

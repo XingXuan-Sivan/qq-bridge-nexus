@@ -114,6 +114,8 @@ const tests = [
   'test-approval-bus.mjs', 'test-console-approvals.mjs',
   // 审批回复解析（裸词 / 多编号 / all）与通知文案、终态记录、平台动作失败要退回挂起。
   'test-approval-reply.mjs', 'test-approval-copy.mjs',
+  // 提问回复解析：序号轮换、`答 #N` 的三种形态、只认展示的符号。
+  'test-question-reply.mjs',
   // 运维 Agent 的审批闸门 / 工具白名单 / 凭据路径保护（不依赖 Windows 沙箱）。
   // 插件内核（v1.2.0）：清单/配置坏输入只降级、钩子超时隔离、人格 provider 注册表、关闭流程。
   // 插件内核与配置 schema：清单校验、默认值/边界、无 schema 兼容。

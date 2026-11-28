@@ -34,7 +34,7 @@
 5. **没有类型、没有对外发起入口**。总线条目只有工具字段（`toolName`/`callId`/`args`），没有 `type`，也没有「决定之后该回调谁」的约定——所以系统自身的请求根本进不来。
 6. **超时借用提问的配置**。`src/bridge-extensions.js:88` 用 `cfg.questionTimeoutMs`（`src/bridge.js:1313`，默认 5 分钟）当审批超时；两者语义不同，且控制台没法单独配。
 
-另外两处与「统一」直接冲突：控制台列表把审批和提问混在一张表里、类型列写死成「审批 / 提问」（`public/console/pages/sessions/page.js:613`），且没有任何审批设置、记录、审批者的接口（只有 `GET /api/pending` 与 `POST /api/approvals/:id/decide`，`src/bridge.js:8734-8772`）。
+另外两处与「统一」直接冲突：控制台列表把审批和提问混在一张表里、类型列写死成「审批 / 提问」（`public/console/pages/sessions/page.js:613`），且没有任何审批设置、记录、审批者的接口（只有 `GET /api/pending` 与 `POST /api/requests/:id/decide`，`src/bridge.js:8734-8772`）。
 
 ## 2. 目标与非目标
 
@@ -128,11 +128,11 @@ settledBy: {
 }
 ```
 
-`by` 是「审批者」列的来源。`kind: 'timeout'` 与 `'system'` 不是人，展示为「超时」「系统」。
+`by` 是「应答者」列的来源。`kind: 'timeout'` 与 `'system'` 不是人，展示为「超时」「系统」。
 
 ### 3.5 生命周期与记录
 
-- 终态条目从内存 Map 移到**记录文件** `state/admin/approvals.jsonl`（一行一条终态，只存元数据，**不存参数正文**）。启动时载入最近 `keepRecords` 条进内存（默认 200），`get(id)` 仍能找到，所以「通过 #17」对已处理条目能回「已处理」而不是「不存在」。
+- 终态条目从内存 Map 移到**记录文件** `state/admin/requests.jsonl`（一行一条终态，只存元数据，**不存参数正文**）。启动时载入最近 `keepRecords` 条进内存（默认 200），`get(id)` 仍能找到，所以「通过 #17」对已处理条目能回「已处理」而不是「不存在」。
 - 挂起条目不落盘（进程重启等于全部作废，与现状一致；重连后执行体侧本来也会重新发起）。
 - 清空记录 = 清空终态记录（含内存与文件）。**挂起项不动**：它们还挂着别人的工具调用，静默丢掉等于让执行体等到超时。
 
@@ -141,10 +141,10 @@ settledBy: {
 | 文件 | 改动 |
 | --- | --- |
 | `src/admin/approvals.mjs` | `open()` 接受 `type/origin/platform/account/title/detail/respond`；新增 `request()` 便捷入口（供系统请求）；`settle()` 写新的 `settledBy.by`；新增 `settleExpired` 对 `timeout:'reject'` 的类型走拒绝、对 `'expire'` 只标记；新增 `onSettle(entry, state, ctx)` 钩子（记录 + 广播 + 回调 `respond`）；新增 `history(limit)` 与 `clearHistory()`；`drain()` 同步落盘。 |
-| `src/admin/approval-types.mjs`（新） | 类型登记表：`registerApprovalType`、`approvalTypeOf(id)`、内置两种类型。控制台通过 `GET /api/approvals/types` 拿到标签，**不在前端写死中文**。 |
+| `src/admin/approval-types.mjs`（新） | 类型登记表：`registerApprovalType`、`approvalTypeOf(id)`、内置三种类型（含 `question`）。控制台通过 `GET /api/requests/types` 拿到标签，**不在前端写死中文**。 |
 | `src/admin/approval-reply.mjs` | 解析升级：`通过 #1，#3` / `拒绝 #2,#6` / `通过 all` / 单条裸词。返回 `{decision, ids: number[] | 'all'} | null`。逗号收中英文；`all` 只认英文小写（与现有词表风格一致）。 |
 | `src/bridge-extensions.js` | `renderApprovalRequest(entry, { targetKey, timeoutMin, adminEnabled })`：多一行 `会话：<key>`（仅当 `targetKey !== entry.key`）、文案按 §7 定稿、类型标签从登记表取。总线实例化改为 `timeoutMs` 由 `cfg.approvals.timeoutMin` 推导，并在 `onSettle` 里做广播与记录。 |
-| `src/bridge.js` | ① `tryHandleApprovalReply(key, text, actor)` 改用 `canDecide`，删除 `entry.key !== key` 的拦截；多条/`all` 按 §8 处理；② 决定后广播给其余通知对象；③ 新增 `GET /api/approvals?state=&limit=`（含审批者的记录查询）、`POST /api/approvals/clear`、`GET /api/approvals/types`（类型标签）、`GET/POST /api/approvals/settings`（读写 `config.approvals`，走 `saveConfigSection`，见 `src/bridge.js:867-873`）；`GET /api/pending` 保持不变（提问 + 挂起审批的合并视图，概览页角标在用）；④ 新配置段默认值写进 `readConfig`（`src/bridge.js:1300-1345` 附近）。 |
+| `src/bridge.js` | ① `tryHandleApprovalReply(key, text, actor)` 改用 `canDecide`，删除 `entry.key !== key` 的拦截；多条/`all` 按 §8 处理；② 决定后广播给其余通知对象；③ 新增 `GET /api/requests?state=&limit=`（含审批者的记录查询）、`POST /api/requests/clear`、`GET /api/requests/types`（类型标签）、`GET/POST /api/requests/settings`（读写 `config.approvals`，走 `saveConfigSection`，见 `src/bridge.js:867-873`）；`GET /api/pending` 保持不变（提问 + 挂起审批的合并视图，概览页角标在用）；④ 新配置段默认值写进 `readConfig`（`src/bridge.js:1300-1345` 附近）。 |
 | `src/user-side/inbound.mjs` | 系统车道：`kind === 'request'`（以及将来的 `meta`）不进会话车道，不要求 conversation；交给一个新的 `deliverSystem(event)`。会话车道行为不变。 |
 | `src/bridge.js`（系统车道接收） | `deliverSystem` 里把 `request` 交给平台适配层注册的处理器（QQ 的那一个见 §5），处理器用 `ext.approvals.request(...)` 建条目。核心不认识 `request.friend` 这类字面量。 |
 
@@ -172,11 +172,11 @@ QQ 侧不再单独有「自动同意好友/入群」开关；它等价于「`app
 
 - 列改为：`编号 / 类型 / 会话 / 详情 / 状态 / 审批者 / 操作`。类型取 `approvalTypes` 的 `label`（`Agent 操作` / `系统请求`），**不再用 `tag('审批', …)` 硬编码**；提问行仍显示「提问」。
 - 详情列：单元格内 `<span title="<全文>">`。项目没有独立的 tooltip 组件，现有提示一律用原生 `title`（`pages/slang/page.js:90`、`pages/plugins/page.js:168`、`pages/sessions/page.js:918`），照此即可，不新造样式。截断样式注意 `.cell-clamp` 目前只作用在 `pages/slang/page.css:21` 的 `.slang-list` 下，**不是全局类**；实现时把它提到 `components/table/table.css`（表格通用截断）再复用，而不是在审批页另写一份。
-- 数据源：`GET /api/pending`（提问 + 挂起审批）与 `GET /api/approvals?limit=50`（已处理记录）在前端合并：挂起在前，已处理按时间倒序。**默认展示挂起 + 最近 50 条已处理**——否则「审批者」列永远是空的。工具栏加一个筛选「只看待处理」。
-- 工具栏：`dataTableHtml({ actions })` 右侧放两个按钮（`审批设置` / `清空所有记录`），与 `pages/config/access-section.js:113-114` 的写法一致。
+- 数据源：`GET /api/pending`（提问 + 挂起审批）与 `GET /api/requests?limit=50`（已处理记录）在前端合并：挂起在前，已处理按时间倒序。**默认展示挂起 + 最近 50 条已处理**——否则「应答者」列永远是空的。工具栏加一个筛选「只看待处理」。
+- 工具栏：`dataTableHtml({ actions })` 右侧放两个按钮（`请求设置` / `清空所有记录`），与 `pages/config/access-section.js:113-114` 的写法一致。
 - 空态文案保持「当前没有待处理的审批或提问。」。
 
-### 6.2 审批设置弹窗
+### 6.2 请求设置弹窗
 
 复用 `modalHtml` + `wireModal`（范式见 `pages/config/access-section.js:40-75`），表单体用 `components/form/form.js` 现成字段（`switchField` / `checkListField` / `numberField`，`bindSwitches` 绑开关），不要自写控件：
 
@@ -186,12 +186,12 @@ QQ 侧不再单独有「自动同意好友/入群」开关；它等价于「`app
 | 审批发送对象 | checklist（多选） | `targets` | `requester` 发起审批的会话 / `owner` 所有者 / `admins` 管理员（需 `approve` 能力位） |
 | 审批超时 | number（分钟） | `timeoutMin` | 单位分钟，下限 1、默认 5（对应现有 `Math.max(10_000, …)` 的意图） |
 
-保存走 `POST /api/approvals/settings` → `saveConfigSection('approvals', …)`。校验：`targets` 至少一项（否则没人能批，等于把审批变成死锁——保存时直接拒并说明）。
+保存走 `POST /api/requests/settings` → `saveConfigSection('approvals', …)`。校验：`targets` 至少一项（否则没人能批，等于把审批变成死锁——保存时直接拒并说明）。
 
 ### 6.3 记录与清空
 
 - 「清空所有记录」按钮 → 确认弹窗（`modalHtml` 的确认形态，与本页其他确认一致）文案必须写明「只清已处理的记录，仍挂起的审批不受影响」。
-- 清空后表格只剩挂起项，`GET /api/approvals` 返回空数组。
+- 清空后表格只剩挂起项，`GET /api/requests` 返回空数组。
 
 ### 6.4 扩展点说明（写入文档，不实装）
 
@@ -272,7 +272,7 @@ QQ 侧不再单独有「自动同意好友/入群」开关；它等价于「`app
 
 **控制台**
 
-- 设置弹窗保存后 `/api/approvals/settings` 读回一致；关掉 `notify` 后不再收到消息推送。
+- 设置弹窗保存后 `/api/requests/settings` 读回一致；关掉 `notify` 后不再收到消息推送。
 - 记录列表出现「审批者」；清空后只剩挂起项。
 - 扩展 `scripts/test-console-approvals.mjs`：设置读写的校验（`targets` 为空被拒）、记录查询带审批者、清空只清终态、清空后挂起项仍可决定。
 
@@ -288,7 +288,7 @@ QQ 侧不再单独有「自动同意好友/入群」开关；它等价于「`app
 
 ## 12. 风险与取舍
 
-- **记录落盘与隐私**：只存元数据（编号、会话、工具名、标题、决定、审批者、时间），不存参数正文；与现有 `approvalArgsMaxChars` 的脱敏策略一致。
+- **记录落盘与隐私**：只存元数据（编号、会话、工具名、标题、决定、应答者、时间），不存参数正文；与现有 `approvalArgsMaxChars` 的脱敏策略一致。
 - **`all` 的爆炸半径**：限定在 `canDecide` 为真的集合内，且回执逐条列出被处理的编号。
 - **系统请求超时只忽略不拒绝**：QQ 侧请求本身有有效期，忽略不等于拒绝；文档要向用户说清这个差别。
 - **控制台单人操作**：并发决定由总线 `decide` 的 CAS 语义保证，第二条会拿到 `already-settled`（现状已有）。

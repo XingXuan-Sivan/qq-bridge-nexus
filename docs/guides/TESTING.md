@@ -29,10 +29,11 @@ node scripts/test-audit.mjs --list                # 看清单
 | `scripts/test-media-config-api.mjs` | 媒体配置接口与控制台：`GET/POST /api/config/media` 读写闭环、非法输入不落盘 |
 | `scripts/test-media-policy.mjs` | 投递策略纯函数：能力取决于该平台注册的 renderer、私聊直投与条数 / 字节 / 像素裁剪、群聊降级成提示、未知模态给提示 |
 | `scripts/test-media-delivery.mjs` | 媒体投递：私聊直投成 `image` part、群聊未点名只给提示；执行体报 `MODEL_DOES_NOT_SUPPORT_IMAGES` 时记进 `state/media-capability.json`、本轮改投占位并只重投一次，之后直接走占位 |
-| `scripts/test-approval-bus.mjs` | 审批总线状态机：编号单调与跨重启续号、同请求去重、先到决定生效（后到 `already-settled`）、`resolveExternal` 幂等、回执失败只回滚一次、按类型收敛超时（工具审批 → `denied`，系统请求 → `expired` 且不回调）、`settledBy.by` 形状、`pendingAll` 跨会话、终态记录载入/清空、`maxPerKey` 挤旧、参数缓存与 `argsKnown` |
+| `scripts/test-approval-bus.mjs` | 请求总线状态机：编号单调与跨重启续号、同请求去重、先到决定生效（后到 `already-settled`）、`resolveExternal` 幂等、回执失败只回滚一次、按类型收敛超时（工具审批 → `denied`，系统请求 / 提问 → `expired` 且不回调）、`settledBy.by` 形状、`pendingAll` 跨会话、提问的草稿答案与草稿超时作废、终态记录载入/清空、`maxPerKey` 挤旧、参数缓存与 `argsKnown` |
 | `scripts/test-approval-reply.mjs` | 审批回复解析：裸词、单编号、逗号分隔的多编号、`all`、非审批句子一律 `null` |
-| `scripts/test-approval-copy.mjs` | 审批文案与记录：发起会话 / 非发起会话（多一行 `会话：<key>`）/ 系统请求三种渲染、超时分钟跟配置、决定后落记录且重启可读回、清空只清终态、平台动作失败退回挂起 |
-| `scripts/test-console-approvals.mjs` | 控制台决定通道：`GET /api/pending` 只列挂起、`POST /api/approvals/:id/decide` 放行/拒绝真的下发回执、重复点 409 且不重复下发、未知 id 404、非法决定 400、会话失效 409 `outdated`、AI 令牌拿不到；类型表 / 设置读写（空 `targets` 被拒）/ 清空只清已处理 |
+| `scripts/test-question-reply.mjs` | 提问回复解析：多问时数字 / 字母逐问轮换与选项超 26 退回数字、`答 #N` 的三种形态（单答 / `问题k` / 按行）、非 `答` 开头的句子不认、序号命中给 `selected`、自由文字给 `custom` |
+| `scripts/test-approval-copy.mjs` | 请求文案与记录：发起会话 / 非发起会话（多一行 `会话：<key>`）/ 系统请求 / 提问四种渲染、超时分钟跟配置、决定后落记录且重启可读回、清空只清终态、平台动作失败退回挂起、详情不脱敏落盘 |
+| `scripts/test-console-approvals.mjs` | 控制台决定与作答：`GET /api/pending` 只列挂起、`POST /api/requests/:id/decide` 放行/拒绝真的下发回执、重复点 409 且不重复下发、未知 id 404、非法决定 400、会话失效 409 `outdated`、AI 令牌拿不到；提问部分作答仍是挂起、答完才结算并回执；类型表 / 设置读写（空 `targets` 被拒）/ 清空只清已处理 |
 | `scripts/test-control-center.mjs` | v0.4.0 控制中心：SnowLuma 目录识别（版本、完整版/Lite、端口、账号）、版本比较、更新数据迁移（先备份、只搬 config/data、不碰程序文件、拒绝降级/同目录）、更新检查、子进程输出捕获/脱敏/自动重启/停止、HTTP 令牌/Host/跨站/非 JSON、未部署时不能启动桥接、固定命令集、选择目录不启动 SnowLuma、同步 homeDir、L6 合规 |
 | `scripts/test-snowluma-reconnect.mjs` | v0.4.1：真实 `@snowluma/sdk` + 假 WebSocket，复现握手只报 error 时 SDK 不重连；连接看门狗恢复连接、连上即停、退避上限；正常 close 路径不变 |
 | `scripts/test-agent-errors.mjs` | v0.4.1：DSH 回合错误的错误码识别与分类；日志详情抹掉凭据、令牌、本机路径；群聊只显示错误码 |

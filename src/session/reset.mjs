@@ -20,11 +20,9 @@ import { sessionIdOf } from './ref.mjs';
  *   state: { sessions: Record<string, { instance: string, sessionId: string }>, sessionPolicies: Record<string, any> },
  *   bumpEpoch: () => void,
  *   bySessionId: Record<string, Map<any, any> | Set<any>>,
- *   pending: Map<string, { timer?: any }>,
- *   cancelPendingEntry: (entry: any) => Promise<any>,
  *   sessionPromises: Map<string, any>,
  *   drainPromptQueue: (key: string, reason: string) => void,
- *   approvals: { removeKey: (key: string) => any[], forgetSession: (sid: string) => void },
+ *   approvals: { pendingOf: (key: string) => any[], markOutdated: (id: number) => any, forgetSession: (sid: string) => void },
  *   social: Record<string, Map<any, any> | Set<any>>,
  *   socialV2: { conversations: Map<string, any> },
  *   slang: { windows: Map<string, any>, extractionCooldowns: Map<string, any>, submitTimes: Map<string, any> },
@@ -46,7 +44,7 @@ import { sessionIdOf } from './ref.mjs';
  */
 export function createSessionResetter(deps) {
   const {
-    state, bumpEpoch, pending, cancelPendingEntry, sessionPromises,
+    state, bumpEpoch, sessionPromises,
     drainPromptQueue, approvals, social, socialV2, slang, wake, mediaStore, seenForwardIds,
     clearSocialV2Timers, forgetAgentToken, forgetConversationCaches,
     forgetRoleSeen, saveSocialV2State, saveState, send, api, withTimeout,
@@ -66,16 +64,8 @@ export function createSessionResetter(deps) {
     delete state.sessions[key];
     for (const map of Object.values(bySessionId)) map.delete(old);
     delete state.sessionPolicies[key];
-    const pe = pending.get(key);
-    if (pe) {
-      clearTimeout(pe.timer);
-      cancelPendingEntry(pe).catch(() => {});
-    }
-    pending.delete(key);
-    for (const e of approvals.pendingOf(key)) {
-      approvals.markOutdated(e.id);
-      void cancelPendingEntry({ ...e, kind: 'approval' }).catch(() => {});
-    }
+    // 挂起项一律作废：回执（审批拒绝 / 提问空答案）由统一结算出口发，这里不自己发。
+    for (const e of approvals.pendingOf(key)) approvals.markOutdated(e.id);
     approvals.forgetSession(old);
     sessionPromises.delete(key);
     drainPromptQueue(key, '会话已重置');

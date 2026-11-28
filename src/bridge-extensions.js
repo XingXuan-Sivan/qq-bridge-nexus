@@ -21,6 +21,7 @@ import { conversationRecordable as conversationRecordableIn } from './social/con
 import { createAuditLog } from './admin/audit-log.js';
 import { createApprovalBus, describeToolArgs } from './admin/approvals.mjs';
 import { approvalTypeList } from './admin/approval-types.mjs';
+import { questionNumbering } from './admin/question-reply.mjs';
 import { parseOwnerCommand, ADMIN_HELP } from './admin/owner-commands.js';
 // 副作用：确保内置 Agent 平台已注册（权限条目校验要用平台的实现）。
 import './agent-side/builtin.mjs';
@@ -88,11 +89,20 @@ export function createBridgeExtensions({ cfg, stateDir, log, onPanic, onApproval
       log(`⚠️ 审批编号落盘失败：${error?.message ?? error}`);
     }
   }
-  // 审批终态记录：元数据 + 详情（详情不脱敏，用来回答「当时到底批准了什么」；不存参数对象本身）。
-  const approvalRecordFile = path.join(stateDir, 'admin', 'approvals.jsonl');
+  // 请求终态记录：审批、平台请求与提问共用一份。答案与详情都不脱敏（要能回答「当时到底
+  // 批准/回答了什​么」），只记元数据，不记参数对象本身。
+  const requestRecordFile = path.join(stateDir, 'admin', 'requests.jsonl');
+  const legacyRequestRecordFile = path.join(stateDir, 'admin', 'approvals.jsonl');
   function approvalKeepRecords() {
     const n = Number(cfg.approvals?.keepRecords);
     return Number.isSafeInteger(n) && n > 0 ? n : 200;
+  }
+  function answersOf(entry) {
+    return (Array.isArray(entry.answers) ? entry.answers : []).map((a) => ({
+      id: String(a?.id ?? ''),
+      selected: Array.isArray(a?.selected) ? a.selected.map((s) => String(s)) : [],
+      custom: String(a?.custom ?? '').slice(0, 4000),
+    }));
   }
   function approvalRecordOf(entry) {
     return {
@@ -106,6 +116,8 @@ export function createBridgeExtensions({ cfg, stateDir, log, onPanic, onApproval
       toolName: entry.toolName,
       title: String(entry.title ?? '').slice(0, 200),
       detail: String(entry.detail ?? '').slice(0, 4000),
+      questions: entry.questions ?? null,
+      answers: answersOf(entry),
       state: entry.state,
       createdAt: entry.createdAt,
       expiresAt: entry.expiresAt,
@@ -113,32 +125,68 @@ export function createBridgeExtensions({ cfg, stateDir, log, onPanic, onApproval
       settledBy: entry.settledBy,
     };
   }
-  function rewriteApprovalRecords(records) {
+  function parseRecordLines(text) {
+    const rows = [];
+    for (const line of String(text ?? '').split('\n')) {
+      if (!line.trim()) continue;
+      try { rows.push(JSON.parse(line)); } catch { /* 坏行跳过，不影响其余记录 */ }
+    }
+    return rows;
+  }
+  function writeRequestRecords(records) {
+    fs.mkdirSync(path.dirname(requestRecordFile), { recursive: true });
+    const tmp = `${requestRecordFile}.tmp`;
+    fs.writeFileSync(tmp, records.map((r) => `${JSON.stringify(r)}\n`).join(''), 'utf8');
+    fs.renameSync(tmp, requestRecordFile);
+  }
+  /**
+   * 一次性迁移：早先审批记录写在 approvals.jsonl，现在统一叫 requests.jsonl。
+   * 只有新文件写成功、能读回、条数对得上才删旧文件；任一步失败就保留旧文件下次重试，
+   * 不留「同时读两个文件」的兼容路径。
+   */
+  function migrateLegacyRequestRecords() {
     try {
-      fs.mkdirSync(path.dirname(approvalRecordFile), { recursive: true });
-      fs.writeFileSync(approvalRecordFile, records.map((r) => `${JSON.stringify(r)}\n`).join(''), 'utf8');
+      if (!fs.existsSync(legacyRequestRecordFile)) return 0;
+      const legacy = parseRecordLines(fs.readFileSync(legacyRequestRecordFile, 'utf8'));
+      const current = fs.existsSync(requestRecordFile)
+        ? parseRecordLines(fs.readFileSync(requestRecordFile, 'utf8'))
+        : [];
+      const byId = new Map();
+      for (const r of current) {
+        if (Number.isFinite(Number(r?.id))) byId.set(Number(r.id), r);
+      }
+      for (const r of legacy) {
+        const id = Number(r?.id);
+        if (!Number.isFinite(id) || byId.has(id)) continue;
+        byId.set(id, r);
+      }
+      const merged = [...byId.values()].sort((a, b) => Number(a.id) - Number(b.id));
+      writeRequestRecords(merged);
+      const check = parseRecordLines(fs.readFileSync(requestRecordFile, 'utf8'));
+      if (check.length !== merged.length) throw new Error('迁移后条数对不上');
+      fs.rmSync(legacyRequestRecordFile, { force: true });
+      log(`请求记录已迁移到 requests.jsonl（${merged.length} 条）`);
+      return merged.length;
     } catch (error) {
-      log(`⚠️ 审批记录整理失败：${error?.message ?? error}`);
+      log(`⚠️ 请求记录迁移失败（旧文件保留，下次启动重试）：${error?.message ?? error}`);
+      return 0;
     }
   }
   function appendApprovalRecord(entry) {
     try {
-      fs.mkdirSync(path.dirname(approvalRecordFile), { recursive: true });
-      fs.appendFileSync(approvalRecordFile, `${JSON.stringify(approvalRecordOf(entry))}\n`, 'utf8');
+      fs.mkdirSync(path.dirname(requestRecordFile), { recursive: true });
+      fs.appendFileSync(requestRecordFile, `${JSON.stringify(approvalRecordOf(entry))}\n`, 'utf8');
     } catch (error) {
-      log(`⚠️ 审批记录落盘失败：#${entry.id} ${error?.message ?? error}`);
+      log(`⚠️ 请求记录落盘失败：#${entry.id} ${error?.message ?? error}`);
     }
   }
-  function readApprovalRecords() {
+  function readRequestRecords() {
     const keep = approvalKeepRecords();
+    migrateLegacyRequestRecords();
     try {
-      const lines = fs.readFileSync(approvalRecordFile, 'utf8').split('\n').filter(Boolean);
-      const records = [];
-      for (const line of lines) {
-        try { records.push(JSON.parse(line)); } catch { /* 坏行跳过，不影响其余记录 */ }
-      }
+      const records = parseRecordLines(fs.readFileSync(requestRecordFile, 'utf8'));
       const tail = records.slice(-keep);
-      if (records.length > keep) rewriteApprovalRecords(tail);
+      if (records.length > keep) writeRequestRecords(tail);
       return tail;
     } catch {
       return [];
@@ -176,7 +224,7 @@ export function createBridgeExtensions({ cfg, stateDir, log, onPanic, onApproval
     onAdvance: persistApprovalSeq,
     keepRecords: approvalKeepRecords(),
   });
-  approvals.loadHistory(readApprovalRecords());
+  approvals.loadHistory(readRequestRecords());
 
   const continuity = () => cfg.continuity ?? {};
   const continuityEnabled = () => cfg.continuity?.enabled !== false;
@@ -291,6 +339,34 @@ export function createBridgeExtensions({ cfg, stateDir, log, onPanic, onApproval
     return lines.join('\n');
   }
 
+  /**
+   * 提问通知（docs/QUESTIONS.md §6.1）：问题、带序号的选项、一句语法提示。
+   * 序号与解析器同源（`questionNumbering`）——两边各算一套就会出现「照着通知回还是答不上」。
+   */
+  function renderQuestionPrompt(entry, { targetKey = null } = {}) {
+    const questions = Array.isArray(entry.questions) ? entry.questions : [];
+    const numbering = questionNumbering(questions);
+    const multi = questions.length > 1;
+    const lines = [`❓ 提问 #${entry.id}：${entry.title || '（未命名提问）'}`];
+    if (entry.key && targetKey && targetKey !== entry.key) lines.push(`会话：${entry.key}`);
+    questions.forEach((q, index) => {
+      lines.push('');
+      lines.push(multi ? `问题 ${index + 1}：${q.question}` : `问题：${q.question}`);
+      const labels = numbering[index]?.labels ?? [];
+      q.options.forEach((option, at) => {
+        if (labels[at]) lines.push(`${labels[at]}「${option.label}」`);
+      });
+    });
+    lines.push('');
+    // 示例里用真实存在的序号：第二问没有选项时不能写「问题2 A」误导人。
+    const sampleSecond = multi ? (numbering[1]?.labels?.[0] ?? null) : null;
+    const sampleFirst = numbering[0]?.labels?.[0] ?? null;
+    if (multi && sampleSecond) lines.push(`答 #${entry.id} 问题2 ${sampleSecond}（只答第 2 问），或答 #${entry.id} 后按顺序每问一行；想自己写就换成你的文字。`);
+    else if (!multi && sampleFirst) lines.push(`答 #${entry.id} ${sampleFirst}（选第 1 项）；想自己写就换掉后面的数字，写成 答 #${entry.id} 你的回答。`);
+    else lines.push(`答 #${entry.id} 你的回答（直接写答案；多问时用 答 #${entry.id} 问题2 你的回答，或按顺序每问一行）。`);
+    return lines.join('\n');
+  }
+
   /** 已处理记录（控制台列表用）：按时间倒序。 */
   function approvalHistory(limit = 50) {
     return approvals.history(limit);
@@ -299,7 +375,7 @@ export function createBridgeExtensions({ cfg, stateDir, log, onPanic, onApproval
   /** 清空已处理记录：内存与文件都清，挂起项不动。 */
   function clearApprovalHistory() {
     const removed = approvals.clearHistory();
-    try { fs.rmSync(approvalRecordFile, { force: true }); } catch { /* 文件不存在即已清空 */ }
+    try { fs.rmSync(requestRecordFile, { force: true }); } catch { /* 文件不存在即已清空 */ }
     return removed;
   }
 
@@ -472,6 +548,7 @@ export function createBridgeExtensions({ cfg, stateDir, log, onPanic, onApproval
     peopleBlockFor,
     personViewFor,
     renderApprovalRequest,
+    renderQuestionPrompt,
     approvalHistory,
     clearApprovalHistory,
     approvalTypes,

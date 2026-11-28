@@ -264,6 +264,74 @@ await test('系统请求：好友申请进审批，QQ 回「通过」后适配�
   }
 });
 
+// 提问并入同一条请求总线：只投提问所在会话、分开答、答完才回执。
+await test('提问：分开答，答完才回执，别人的会话答不上', { config: { questionTimeoutMs: 10_000, allow: { private: [String(OWNER)], groups: [String(GROUP)] } } }, async (h) => {
+  h.setMode('reserved2');
+  const key = `qq:private:${OWNER}`;
+  const sid = await h.ensureSession(key);
+  const received = [];
+  const opened = h.ext.approvals.open({
+    type: 'question',
+    origin: 'agent',
+    sessionKey: key,
+    sessionId: sid,
+    ref: { instance: 'dsh', requestId: 'q-1' },
+    requestId: 'q-1',
+    title: '发布前想确认两件事',
+    questions: [
+      { id: 'a', question: '目标环境是哪个？', options: [{ label: '测试' }, { label: '生产' }] },
+      { id: 'b', question: '要不要先备份？', options: [{ label: '要' }, { label: '不要' }] },
+    ],
+    respond: (payload) => { received.push(payload); },
+  });
+  const entry = opened.entry;
+
+  const prompt = h.ext.renderQuestionPrompt(entry, { targetKey: key });
+  assert.match(prompt, new RegExp(`❓ 提问 #${entry.id}：发布前想确认两件事`));
+  assert.match(prompt, /问题 1：目标环境是哪个？/);
+  assert.match(prompt, /1「测试」/);
+  assert.match(prompt, /A「要」/, '第二问用字母序号');
+  assert.equal(/群|私聊/.test(prompt), false, '不写群/私聊字样（多平台）');
+
+  // 只说「答 #N」不带内容：行数与问题数不符，要被明确提示，不能静默吞掉。
+  await h.handleIncoming('private', OWNER, ownerPm(`答 #${entry.id}`), h.cfg);
+  await settle();
+  assert.match(lastOwnerText(h), new RegExp(`提问 #${entry.id} 有 2 个问题，你给了 0 行`));
+
+  // 分开答：先答第二问，仍是挂起。
+  await h.handleIncoming('private', OWNER, ownerPm(`答 #${entry.id} 问题2 要，先备份`), h.cfg);
+  await settle();
+  assert.equal(h.ext.approvals.get(entry.id).state, 'pending', '只答一问仍是挂起');
+  assert.equal(received.length, 0, '没答完不回执');
+  assert.match(lastOwnerText(h), /已记录这一问；还剩 问题 1/);
+
+  // 最后一问用序号答。
+  await h.handleIncoming('private', OWNER, ownerPm(`答 #${entry.id} 问题1 2`), h.cfg);
+  await settle();
+  assert.equal(h.ext.approvals.get(entry.id).state, 'allowed');
+  assert.equal(received.length, 1, '答完只回执一次');
+  assert.equal(received[0].answers.length, 2);
+  assert.equal(received[0].answers.find((a) => a.id === 'a').selected.join(','), '生产');
+  assert.equal(received[0].answers.find((a) => a.id === 'b').custom, '要，先备份');
+  assert.match(lastOwnerText(h), new RegExp(`已回答提问 #${entry.id}（共 2 问）`));
+
+  // 别的会话拿到编号也答不上：提问只属于发起的那个会话。
+  const otherKey = `qq:group:${GROUP}`;
+  await h.ensureSession(otherKey);
+  const second = h.ext.approvals.open({
+    type: 'question', origin: 'agent', sessionKey: key, sessionId: sid,
+    questions: [{ id: 'x', question: '还继续吗？', options: [{ label: '继续' }] }],
+    respond: () => {},
+  }).entry;
+  await h.handleIncoming('group', GROUP, groupMsg(ALICE, 'Alice', `答 #${second.id} 1`), h.cfg);
+  await settle();
+  // 群消息的回复走发送队列，要等它落地才能断言。
+  await h.flushOutbox();
+  assert.equal(h.ext.approvals.get(second.id).state, 'pending');
+  assert.match(sentTo(h, 'group', GROUP).join('\n'), new RegExp(`提问 #${second.id} 不属于这个会话`));
+  clearTimeout(second.timer);
+});
+
 await test('审批编号跨重启连续，不会复用', async (h) => {
   const a = h.ext.approvals.open({ sessionKey: `qq:private:${OWNER}`, sessionId: 's', ref: { instance: 'dsh', requestId: 'r1' }, requestId: 'r1', toolName: 'pwsh' }).entry;
   const { createBridgeExtensions } = await import('../src/bridge-extensions.js');

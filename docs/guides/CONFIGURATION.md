@@ -127,9 +127,11 @@ owner 与管理员名单（`owner` / `admins`）的字段与命令可用范围�
 | `notify` | `true` | 是否推送审批消息；关掉只影响推送，不改变谁能决定 |
 | `targets` | `["requester","owner","admins"]` | 通知对象，同时决定谁能在 QQ 里直接批复：`requester` 发起审批的会话、`owner` 所有者私聊、`admins` 具 `approve` 能力位的管理员私聊 |
 | `timeoutMin` | `5` | 等待分钟数（下限 1）；工具审批到点自动拒绝，系统请求到点只标「已忽略」 |
-| `keepRecords` | `200` | 终态记录保留条数；超出后旧记录从 `state/admin/approvals.jsonl` 里滚掉 |
+| `keepRecords` | `200` | 终态记录保留条数；超出后旧记录从 `state/admin/requests.jsonl` 里滚掉 |
 
-缺省整段即用默认值；控制台「会话与审批」页的「审批设置」读写的就是这一段。
+缺省整段即用默认值；控制台「会话与审批」页的「请求设置」读写的就是这一段。
+
+提问超时不在这一段：顶层 `questionTimeoutMs`（毫秒，默认 `300000`），控制台「请求设置 → 提问超时（分钟）」写的就是它。提问与审批共用同一套条目、通知与记录，类型分别是 `question` 与 `agent-operation` / `system-request`。
 
 ## `crossGroup` —— 跨群受控查询
 
@@ -360,7 +362,7 @@ AI **收藏**群友的表情、**发送**收藏表情时，桥接会先自己下
 | `state/social/people.json`（+ `backups/`） | 人物库 |
 | `state/admin/audit.jsonl`（滚动 `.1`~`.5`） | 管理审计（哈希链） |
 | `state/admin/approval-seq.json` | 审批编号游标（编号跨重启不复用） |
-| `state/admin/approvals.jsonl` | 审批终态记录（编号、会话、类型、标题、结论、审批者、时间；不含参数正文） |
+| `state/admin/requests.jsonl` | 请求（审批 / 提问）终态记录：编号、会话、类型、标题、详情、结论、应答者、时间；挂起项不落盘 |
 | `state/scheduler.json` |定时任务：总开关、默认时区、安全限制、任务列表、执行记录；0600 |
 | `state/silence-schedule.json` |定时静默：时间段、时区、静默期间的行为选项；0600 |
 | `state/sticker-describe-session.json` | 一键补表情说明用的专用会话 ID 与 preset；删掉会在下次使用时重建 |

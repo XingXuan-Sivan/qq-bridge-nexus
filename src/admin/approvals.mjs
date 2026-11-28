@@ -13,6 +13,7 @@
 
 import { parseKey } from '../session/key.mjs';
 import { approvalTypeOf } from './approval-types.mjs';
+import { answered } from './question-reply.mjs';
 
 /** 状态机：pending 是所有记录的起点，其余五种都是终态。 */
 export const APPROVAL_PENDING = 'pending';
@@ -156,6 +157,18 @@ export function createApprovalBus({
     }
   }
 
+  /** 提问单：只保留展示与作答需要的字段，不让执行体的额外结构漏进记录。 */
+  function normalizeQuestions(questions) {
+    if (!Array.isArray(questions)) return null;
+    return questions.map((q) => ({
+      id: String(q?.id ?? ''),
+      question: String(q?.question ?? ''),
+      options: Array.isArray(q?.options)
+        ? q.options.map((o) => ({ label: String(o?.label ?? '') }))
+        : [],
+    }));
+  }
+
   function stopTimer(entry) {
     if (entry.timer !== null) { clearTimeout(entry.timer); entry.timer = null; }
   }
@@ -171,6 +184,8 @@ export function createApprovalBus({
   function onTimeout(entry) {
     if (entry.state !== APPROVAL_PENDING || entries.get(entry.id) !== entry) return;
     const spec = approvalTypeOf(entry.type);
+    // 提问的草稿随超时一起作废：半份答案没有意义，执行体要的是「没人答」或完整答案。
+    if (entry.type === 'question') entry.answers = [];
     if (spec.timeout === 'expire') {
       settle(entry, APPROVAL_EXPIRED, { by: { kind: 'timeout' }, source: 'expire' });
     } else {
@@ -216,7 +231,7 @@ export function createApprovalBus({
     sessionKey, sessionId, ref, requestId,
     toolName, callId, reason, displayReason, args,
     type = 'agent-operation', origin = 'agent', platform = null, account = null,
-    title = '', detail = '', respond = null, timeoutMs: ownTimeoutMs = null,
+    title = '', detail = '', questions = null, answers = null, respond = null, timeoutMs: ownTimeoutMs = null,
   } = {}) {
     const refKey = refKeyOf(ref);
     const known = refKey === '' ? undefined : byRef.get(refKey);
@@ -256,6 +271,14 @@ export function createApprovalBus({
       callId: boundCallId === null || boundCallId === undefined || String(boundCallId) === '' ? null : String(boundCallId),
       title: String(title ?? ''),
       detail: detailText,
+      questions: normalizeQuestions(questions),
+      answers: Array.isArray(answers)
+        ? answers.map((a) => ({
+          id: String(a?.id ?? ''),
+          selected: Array.isArray(a?.selected) ? a.selected.map((s) => String(s)) : [],
+          custom: String(a?.custom ?? ''),
+        }))
+        : [],
       args: args ?? (call ? call.args : undefined),
       argsKnown: call !== undefined || args !== undefined,
       reason: String(reason ?? ''),
@@ -301,6 +324,39 @@ export function createApprovalBus({
     if (entry.state !== APPROVAL_PENDING) return { ok: false, state: 'already-settled', entry };
     settle(entry, target, { by, decision, source });
     return { ok: true, state: target, entry };
+  }
+
+  /**
+   * 回答一条提问：把这一条并进 `entry.answers` 草稿。
+   * 只有全部问题都有答案才收敛（allowed + 完整 answers），否则条目仍是 pending，
+   * 执行体拿不到半份答案。`by` 是「谁答的」，进 settledBy。
+   * @returns {{ ok:boolean, state:string, complete:boolean, missing:string[], entry:object|null }}
+   */
+  function answer(id, incoming = [], { by = null, source = 'qq' } = {}) {
+    const entry = get(id);
+    if (entry === null) return { ok: false, state: 'missing', complete: false, missing: [], entry: null };
+    if (entry.type !== 'question') return { ok: false, state: 'not-question', complete: false, missing: [], entry };
+    if (entry.state !== APPROVAL_PENDING) {
+      return { ok: false, state: 'already-settled', complete: false, missing: [], entry };
+    }
+    const questions = entry.questions ?? [];
+    const next = entry.answers.map((a) => ({ ...a }));
+    for (const item of Array.isArray(incoming) ? incoming : []) {
+      const qid = String(item?.id ?? '');
+      if (!questions.some((q) => q.id === qid)) continue;
+      const custom = String(item?.custom ?? '').trim();
+      const selected = custom === ''
+        ? (Array.isArray(item?.selected) ? item.selected.map((s) => String(s)) : [])
+        : [];
+      const value = { id: qid, selected, custom };
+      const at = next.findIndex((a) => a.id === qid);
+      if (at >= 0) next[at] = value; else next.push(value);
+    }
+    entry.answers = next;
+    const missing = questions.filter((q) => !answered(next.find((a) => a.id === q.id))).map((q) => q.id);
+    if (missing.length > 0) return { ok: true, state: APPROVAL_PENDING, complete: false, missing, entry };
+    settle(entry, APPROVAL_ALLOWED, { by, decision: 'answer', source });
+    return { ok: true, state: APPROVAL_ALLOWED, complete: true, missing: [], entry };
   }
 
   /**
@@ -421,6 +477,14 @@ export function createApprovalBus({
         callId: null,
         title: String(r.title ?? ''),
         detail: String(r.detail ?? ''),
+        questions: normalizeQuestions(r.questions),
+        answers: Array.isArray(r.answers)
+          ? r.answers.map((a) => ({
+            id: String(a?.id ?? ''),
+            selected: Array.isArray(a?.selected) ? a.selected.map((s) => String(s)) : [],
+            custom: String(a?.custom ?? ''),
+          }))
+          : [],
         args: undefined,
         argsKnown: false,
         reason: '',
@@ -453,6 +517,7 @@ export function createApprovalBus({
     request,
     get,
     decide,
+    answer,
     resolveExternal,
     revert,
     markOutdated,

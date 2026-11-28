@@ -8,7 +8,7 @@ const TABS_HTML = tabsHtml({
   label: '会话与审批分段',
   items: [
     { id: 'sessions', label: '会话映射', count: 0 },
-    { id: 'pending', label: '审批 / 提问', count: 0 },
+    { id: 'pending', label: '请求与审批', count: 0 },
     { id: 'workspaces', label: '工作区', count: 0 },
   ],
 });

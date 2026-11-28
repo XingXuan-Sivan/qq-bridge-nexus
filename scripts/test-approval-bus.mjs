@@ -251,3 +251,56 @@ test('审批帧不带 callId 时，绑定同会话最近一次同名工具调用
   const wrong = b.open({ sessionKey: KEY, sessionId: 's1', ref: ref('e11'), toolName: 'pwsh', callId: 'nope' }).entry;
   assert.equal(wrong.argsKnown, false, 'callId 明确但查不到时不做猜测');
 });
+
+test('提问：分问作答，答完才结算，未知问题忽略', () => {
+  const { bus: b } = bus();
+  const questions = [
+    { id: 'q1', question: '目标环境是哪个？', options: [{ label: '测试' }, { label: '生产' }] },
+    { id: 'q2', question: '要不要先备份？', options: [{ label: '要' }, { label: '不要' }] },
+  ];
+  const { entry } = b.open({ type: 'question', sessionKey: KEY, sessionId: 's', ref: ref('q-1'), title: '发布前确认', questions });
+  assert.equal(entry.type, 'question');
+  assert.deepEqual(entry.answers, [], '新提问没有草稿答案');
+
+  const by = { kind: 'console', name: '控制台', role: 'owner' };
+  const first = b.answer(entry.id, [{ id: 'q1', selected: ['生产'] }], { by, source: 'console' });
+  assert.equal(first.ok, true);
+  assert.equal(first.complete, false, '只答一问仍是挂起');
+  assert.deepEqual(first.missing.join(','), 'q2');
+  assert.equal(b.get(entry.id).state, 'pending');
+
+  const replaced = b.answer(entry.id, [{ id: 'q1', selected: ['测试'] }], { by, source: 'console' });
+  assert.equal(replaced.entry.answers.length, 1, '同一问再答是覆盖，不是追加');
+  assert.deepEqual(replaced.entry.answers[0].selected.join(','), '测试');
+
+  const unknown = b.answer(entry.id, [{ id: 'q9', selected: ['生产'] }], { by, source: 'console' });
+  assert.deepEqual(unknown.missing.join(','), 'q2', '不认识的问题 id 直接忽略');
+
+  const done = b.answer(entry.id, [{ id: 'q2', custom: '要，先备份到 NAS' }], { by, source: 'console' });
+  assert.equal(done.complete, true);
+  assert.equal(b.get(entry.id).state, 'allowed', '答完即结算');
+  assert.equal(b.get(entry.id).settledBy.decision, 'answer');
+  assert.equal(b.get(entry.id).settledBy.by.kind, 'console');
+  assert.equal(b.get(entry.id).answers[1].custom, '要，先备份到 NAS');
+
+  const again = b.answer(entry.id, [{ id: 'q2', custom: '不要' }], { by, source: 'console' });
+  assert.equal(again.state, 'already-settled');
+});
+
+test('提问：草稿答案随超时作废，结算为 expired', async () => {
+  const settled = [];
+  const { bus: b } = bus({ timeoutMs: 15, onSettle: (entry, state) => settled.push([entry.id, state]) });
+  const questions = [
+    { id: 'q1', question: '目标环境是哪个？', options: [{ label: '测试' }, { label: '生产' }] },
+    { id: 'q2', question: '要不要先备份？', options: [{ label: '要' }, { label: '不要' }] },
+  ];
+  const { entry } = b.open({ type: 'question', sessionKey: KEY, sessionId: 's', ref: ref('q-2'), title: '发布前确认', questions });
+  b.answer(entry.id, [{ id: 'q1', selected: ['生产'] }], { by: { kind: 'qq', address: KEY }, source: 'qq' });
+  assert.equal(b.get(entry.id).answers.length, 1);
+
+  await new Promise((resolve) => setTimeout(resolve, 60));
+  const after = b.get(entry.id);
+  assert.equal(after.state, 'expired', '提问超时只标已忽略，不当作拒绝');
+  assert.deepEqual(after.answers, [], '没答完的草稿不能当成答案交回去');
+  assert.deepEqual(settled.map((x) => x[1]), ['expired']);
+});

@@ -1,4 +1,4 @@
-// 审批通知文案与已处理记录（src/bridge-extensions.js + docs/APPROVALS.md §7）。
+﻿// 审批通知文案与已处理记录（src/bridge-extensions.js + docs/APPROVALS.md §7）。
 //
 // 文案是审批人与桥接之间唯一的协议：编号、会话 key、回复写法、超时语义都在这里，
 // 所以逐条钉住，不靠集成测试间接验证。
@@ -81,7 +81,7 @@ test('决定之后落一条记录：历史可查、能清空、重开实例能�
   assert.ok(history[1].title === '好友申请');
   assert.equal(history[0].toolName, 'pwsh');
 
-  const file = path.join(stateDir, 'admin', 'approvals.jsonl');
+  const file = path.join(stateDir, 'admin', 'requests.jsonl');
   assert.ok(fs.existsSync(file), '终态落盘，重启不丢');
   const raw = fs.readFileSync(file, 'utf8').trim().split('\n').map((line) => JSON.parse(line));
   assert.equal(raw.length, 2);
@@ -107,7 +107,7 @@ test('详情不脱敏直接落盘：追溯时能看到当时的参数原文', as
   assert.equal(entry.argsKnown, true);
   ext.approvals.decide(entry.id, { decision: 'allow', by: { kind: 'console', name: '控制台' }, source: 'console' });
   await tick();
-  const file = path.join(stateDir, 'admin', 'approvals.jsonl');
+  const file = path.join(stateDir, 'admin', 'requests.jsonl');
   const lines = fs.readFileSync(file, 'utf8').trim().split('\n').map((line) => JSON.parse(line));
   assert.match(lines[0].detail, /sk-live-ABC123/, '记录里保留原文');
 });

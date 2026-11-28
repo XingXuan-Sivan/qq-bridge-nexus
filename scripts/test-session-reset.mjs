@@ -49,8 +49,6 @@ function makeHarness(overrides = {}) {
     state,
     bumpEpoch: () => calls.push('bumpEpoch'),
     bySessionId: buckets,
-    pending: new Map([[KEY, { timer: null }]]),
-    cancelPendingEntry: async () => { calls.push('cancelPendingEntry'); },
     sessionPromises: new Map([[KEY, Promise.resolve()]]),
     drainPromptQueue: (key, reason) => calls.push(`drain:${key}:${reason}`),
     approvals: {
@@ -115,7 +113,6 @@ test('全量清理：所有按键/按旧 sessionId 记账的桶都被清空', as
   assert.equal(h.wake.pending.has(KEY), false);
   assert.equal(h.wake.updated.has(KEY), false);
   assert.equal(h.wake.markRead.has(KEY), false);
-  assert.equal(h.deps.pending.has(KEY), false);
   // 队列桶（queued / queuedHintAt）随 v1 提示词队列删除：单管道只剩 promptQueues，
   // 由 forgetConversationCaches 一并清（见 src/session/reset.mjs:90-92 的注释）。
   assert.equal(h.deps.sessionPromises.has(KEY), false);

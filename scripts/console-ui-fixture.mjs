@@ -1956,20 +1956,37 @@ export async function startConsoleFixture({ port = 0, original = false, htmlPath
             type: 'agent-operation', typeLabel: 'Agent 操作', toolName: '演示工具', title: '',
             reason: '等待管理员确认（离线示例）', argsKnown: false,
             createdAt: timestamp - 60_000, expiresAt: timestamp + 240_000,
+          }, {
+            key: 'qq:group:123456789', kind: 'question', approvalId: 18, state: 'pending', sessionId: 'demo-session',
+            type: 'question', typeLabel: '提问', title: '发布前想确认两件事',
+            detail: '目标环境是哪个？\n要不要先备份？',
+            questions: [
+              { id: 'q1', question: '目标环境是哪个？', options: [{ label: '测试' }, { label: '生产' }] },
+              { id: 'q2', question: '要不要先备份？', options: [{ label: '要' }, { label: '不要' }] },
+            ],
+            answers: [], numbering: [{ style: 'digit', labels: ['1', '2'] }, { style: 'alpha', labels: ['A', 'B'] }],
+            createdAt: timestamp - 30_000, expiresAt: timestamp + 270_000,
           }] });
-          // 审批已处理记录与设置：页面上新的只读接口，预览必须给响应，否则 404 会被当成页面错误。
-          case '/api/approvals': return json({ approvals: [{
+          // 已处理记录：页面上只读，预览必须给响应，否则 404 会被当成页面错误。
+          case '/api/requests': return json({ requests: [{
             id: 16, key: 'qq:group:123456789', type: 'system-request', origin: 'platform',
             platform: 'qq', account: '', sessionId: '', title: '好友申请',
             detail: '申请人：QQ 100001\n附言：想进群看看', state: 'allowed',
             createdAt: timestamp - 600_000, expiresAt: timestamp - 300_000, settledAt: timestamp - 420_000,
             settledBy: { by: { kind: 'qq', address: 'qq:private:100001', name: '演示管理员', role: 'admin' }, decision: 'allow', source: 'qq' },
+          }, {
+            id: 15, key: 'qq:group:123456789', type: 'question', origin: 'agent', sessionId: 'demo-session',
+            title: '发布前想确认两件事', questions: [{ id: 'q1', question: '目标环境是哪个？', options: [{ label: '测试' }] }],
+            answers: [{ id: 'q1', selected: ['测试'], custom: '' }], state: 'allowed',
+            createdAt: timestamp - 900_000, expiresAt: timestamp - 600_000, settledAt: timestamp - 700_000,
+            settledBy: { by: { kind: 'qq', address: 'qq:group:123456789', name: '演示群友', role: 'user' }, decision: 'answer', source: 'qq' },
           }] });
-          case '/api/approvals/types': return json({ types: [
+          case '/api/requests/types': return json({ types: [
             { id: 'agent-operation', label: 'Agent 操作', timeout: 'reject' },
             { id: 'system-request', label: '系统请求', timeout: 'expire' },
+            { id: 'question', label: '提问', timeout: 'expire' },
           ] });
-          case '/api/approvals/settings': return json({ ok: true, settings: { notify: true, targets: ['requester', 'owner', 'admins'], timeoutMin: 5, keepRecords: 200 } });
+          case '/api/requests/settings': return json({ ok: true, settings: { notify: true, targets: ['requester', 'owner', 'admins'], timeoutMin: 5, keepRecords: 200, questionTimeoutMin: 5 } });
           case '/api/social': return json({ config: state.social, states: state.socialStates, pendingSummaries: { 'qq:group:123456789': 2 } });
           case '/api/socialV2/config': return json({ ok: true, config: state.v2 });
           case '/api/socialV2/activity': return json({ ok: true, paused: state.paused });
@@ -2164,6 +2181,16 @@ export async function startConsoleFixture({ port = 0, original = false, htmlPath
         return json({ ok: false, error: 'not found' }, 404);
       }
       if (method === 'POST') {
+        // 作答与决定带编号，用正则先接住（下面的 switch 只认固定路径）。
+        const requestAction = /^\/api\/requests\/(\d+)\/(decide|answer)$/.exec(path);
+        if (requestAction) {
+          const id = Number(requestAction[1]);
+          if (requestAction[2] === 'answer') {
+            const answers = Array.isArray(body?.answers) ? body.answers : [];
+            return json({ ok: true, id, complete: true, missing: [], answers });
+          }
+          return json({ ok: true, id, decision: body?.decision });
+        }
         switch (path) {
           case '/api/workspaces': {
             const title = String(body?.title ?? '').trim();
@@ -2433,9 +2460,9 @@ export async function startConsoleFixture({ port = 0, original = false, htmlPath
           case '/api/console/notify-ai': return json({ ok: true, sessionId: 'mock-dsh-session' });
           case '/api/restart': return json({ ok: true, message: '离线预览：已模拟重启，实际服务未改变。' });
           case '/api/sessions/reset-all': state.sessions = []; return json({ ok: true, archivedCount: 3 });
-          // 审批记录与设置：清空只影响已处理记录，设置写回同一份 approvals 段。
-          case '/api/approvals/clear': return json({ ok: true, removed: 1 });
-          case '/api/approvals/settings': return json({ ok: true, settings: { notify: body.notify !== false, targets: body.targets, timeoutMin: body.timeoutMin, keepRecords: 200 } });
+          // 请求记录与设置：清空只影响已处理记录，设置写回同一份 approvals 段。
+          case '/api/requests/clear': return json({ ok: true, removed: 1 });
+          case '/api/requests/settings': return json({ ok: true, settings: { notify: body.notify !== false, targets: body.targets, timeoutMin: body.timeoutMin, keepRecords: 200, questionTimeoutMin: body.questionTimeoutMin } });
           case '/api/session/reset': state.sessions = state.sessions.filter(x => x.key !== body.key); return json({ ok: true });
           // 改名是对端标题与档案显示名的同一个写口。
           case '/api/session/rename': {

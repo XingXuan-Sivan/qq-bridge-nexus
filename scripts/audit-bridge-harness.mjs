@@ -38,6 +38,8 @@ import * as rolePerKeyLib from '../src/role-per-key.js';
 // 手动静默是 bridge.js 的新 import；夹具剥掉 import 后要补回同名函数。
 import * as manualSilenceLib from '../src/manual-silence.mjs';
 import { parseApprovalReply } from '../src/admin/approval-reply.mjs';
+// 提问的回答解析：bridge.js 顶层只引这四个纯函数，夹具剥 import 后按同名补回。
+import { isAnswerWord, parseQuestionReply, questionNumbering, resolveAnswer } from '../src/admin/question-reply.mjs';
 import { productVersion } from '../src/lib/pkg-version.mjs';
 import { createArtifactStore, ensureMediaRoots } from '../src/media/artifact.mjs';
 import { budgetOf, normalizeMediaConfig, validateMediaConfig } from '../src/media/config.mjs';
@@ -613,7 +615,7 @@ export async function bridgeHarness({ config = {}, savedState, files = {}, globa
     activeAgentPlatformId,
     agentPlatform,
     agentProviderRegistry,
-    parseApprovalReply,
+    parseApprovalReply, isAnswerWord, parseQuestionReply, questionNumbering, resolveAnswer,
     buildSafetyPrompt,
     createPromptTexts,
     ...noticeTexts,

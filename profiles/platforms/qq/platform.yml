@@ -23,15 +23,6 @@ prompt:
 # docs/SCHEDULING_SPEC.md §5。行为决定「要不要回」，调度决定「这次唤醒值不值得开回合」。
 scheduling:
   preset: social-v2
-  # 延后回话以前在 behavior.deferred；现在归调度段的回合组（QQ 收紧成 1 分钟起）。
-  turn:
-    deferred:
-      enabled: true
-      minQuietMs: 60000
-      maxQuietMs: 600000
-# 平台默认行为：三组字段 + 语感提示词文件。会话档案可逐字段覆盖，缺省往下取内核兜底。
-# 字段含义见 docs/SESSION_UNIFICATION.md §5；时间与节拍（回复前等待、冷场、试探）不在这里，
-# 全在调度段（见 docs/SCHEDULING_SPEC.md）。
 behavior:
   prompt: style.md
   delivery:
@@ -40,10 +31,13 @@ behavior:
     slang: group
   sticker:
     enabled: true
-    nudgeChance: 0.2
+    nudgeChance: 0.4
     samplePerTurn: 8
-# QQ 收藏夹的规矩（体积门槛、收藏限速、备注长度）：它们是「这个账号」才有的口径，
-# 不进内核的行为字段；`group` 指定它们显示在哪张卡里（这里并进「表情包」）。
+  platform:
+    stickerCollectEnabled: true
+    stickerCollectPerHour: 20
+    stickerMaxBytes: 10485760
+    stickerRemarkMaxChars: 20
 behaviorFields:
   - name: stickerCollectEnabled
     group: sticker

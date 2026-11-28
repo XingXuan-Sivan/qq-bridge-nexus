@@ -35,13 +35,12 @@ export const DEFAULT_BEHAVIOR = deepFreeze({
     commands: true,
     slang: 'none',
   },
-  // 表情包：开关、每轮被邀请发表情的概率（0–100）、提示词里给几张参考、每小时上限（0 = 不限）。
+  // 表情包：开关、每轮提醒概率（0–100）、提示词里给几张参考。
   // 收藏的限速与体积门槛属于平台资源，在 platform.yml 的 behaviorFields 里。
   sticker: {
     enabled: false,
     nudgeProbability: 20,
     samplePerTurn: 8,
-    maxPerHour: 12,
   },
   prompt: '',
 });
@@ -186,7 +185,6 @@ const FIELD_TYPES = Object.freeze({
   'sticker.enabled': 'boolean',
   'sticker.nudgeProbability': 'percent',
   'sticker.samplePerTurn': 'count',
-  'sticker.maxPerHour': 'count',
 });
 
 // 字段级门控：核心字段也可以「平台没这个能力就不出现」（SPEC §3.4）。
@@ -439,7 +437,7 @@ export function mergeBehavior(base, override, { fields = [] } = {}) {
 }
 
 // ── 控制台表单声明 ───────────────────────────────────────────────────────────
-// 字段名就是扁平值里的名字（`nudgeProbability`、`maxPerHour`），表单只有一层；
+// 字段名就是扁平值里的名字（`nudgeProbability`、`samplePerTurn`），表单只有一层；
 // 嵌套对象只在这一层拼。标签一律写成问句，不暴露字段名。
 
 const GROUP_TITLES = Object.freeze({
@@ -454,7 +452,6 @@ const FIELD_LABELS = Object.freeze({
   'sticker.enabled': { label: '允许发表情包', hint: '关掉就只发文字。' },
   'sticker.nudgeProbability': { label: '每轮提一句「可以配一张」的概率', hint: '只影响提醒，不影响能不能发；0 = 不提醒，100 = 每轮都提。' },
   'sticker.samplePerTurn': { label: '每轮给几张表情参考', hint: '随机抽几张列进提示词，方便照着写名字；0 = 只写协议、不给参考。' },
-  'sticker.maxPerHour': { label: '每小时最多发几张', hint: '兜底上限，0 = 不限。' },
 });
 
 function specTypeOf(path, type) {

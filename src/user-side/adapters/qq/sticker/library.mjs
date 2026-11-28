@@ -401,7 +401,6 @@ export function collectPolicyOf(platformBehavior = {}) {
   };
   return {
     enabled: raw.stickerCollectEnabled !== false,
-    perMinute: num(raw.stickerCollectPerMinute, 4, 1000),
     perHour: num(raw.stickerCollectPerHour, 20, 100000),
     maxBytes: num(raw.stickerMaxBytes, 10 * 1024 * 1024),
     remarkMaxChars: num(raw.stickerRemarkMaxChars, 20, 200),

@@ -84,7 +84,7 @@ readStickerRequests(text) -> { text, requests: [{ intent, raw }] }
 ### 3.2 请求语义
 
 - 标记 = 请求；**系统不保证一定发**。挑不到合适的就只发文字，模型不会收到错误。
-- 每条请求都记台账：`state/stickers.jsonl` → `{at, key, intent, result: 'sent'|'miss'|'quota'|'disabled', entryId?}`。这是唯一的可观测面，不再有「发送失败」这种错误回执。
+- 每条请求都记台账：`state/stickers.jsonl` → `{at, key, intent, result: 'sent'|'miss'|'disabled'|'failed'|'repeated', entryId?}`。这是唯一的可观测面，不再有「发送失败」这种错误回执。
 - 图片**单独一条消息**发在文字之后（QQ 不能图文同气泡）；文字为空时只发表情（等价于 AstrBot 的 image-only reply）。
 
 ### 3.3 频率控制
@@ -104,7 +104,7 @@ readStickerRequests(text) -> { text, requests: [{ intent, raw }] }
 
 邀请制有一个盲点：它把「能不能发」和「提不提醒」绑在一起，于是模型自己想发、或用户明确要求发表情时，标记写出来也会被丢掉（台账 `not_invited`），而且模型拿不到任何反馈。现在把两件事拆开：
 
-- **许可常驻。** `sticker.enabled` 与平台 `sticker` 能力都在场时，机制行（发 / 收）每轮都在；模型任何时候写 `[[表情:意思]]` 都照发，只受 `maxPerHour` 与库匹配约束，发送前没有骰子。
+- **许可常驻。** `sticker.enabled` 与平台 `sticker` 能力都在场时，机制行（发 / 收）每轮都在；模型任何时候写 `[[表情:意思]]` 都照发，只受库匹配约束（发送额度与普通消息共用调度段的 `budget.send*`），发送前没有骰子。
 - **提醒按概率。** `sticker.nudgeProbability`（0–100，默认 20）每轮掷一次，命中才多一行「- 提醒：这一轮可以配一张。」；`p = 100` 时该行常驻并换成「想配就配，刚发过就别连着发。」；`p = 0` 不提醒。它影响的是「系统多久主动提一句」，不是「模型能不能发」。
 - **提醒只说「可以说」，不说「能不能做」。** 被用户点名要图时，有没有提醒都照发。
 
@@ -115,7 +115,7 @@ readStickerRequests(text) -> { text, requests: [{ intent, raw }] }
 | `0 < p < 100`，未命中 | 只有机制行与参考名单 | 照发 |
 | `p = 0` | 只有机制行与参考名单 | 照发 |
 
-- 真正防刷屏的是 `maxPerHour`（超了记 `quota`）与平台语感（`style.md`），不是概率。
+- 真正防刷屏的是调度段的发送额度、每回合一张的协议与平台语感（`style.md`），不是概率。
 - 收藏不受概率影响（§3.4）。
 
 ### 3.4 收藏与查看
@@ -126,7 +126,7 @@ readStickerRequests(text) -> { text, requests: [{ intent, raw }] }
 - 平台没有声明某个动作时，提示词与工具面都不出现它。
 - 收藏不受 `nudgeProbability` 影响：`sticker.enabled` 与平台 `sticker` 能力都在场时，未命中轮也保留标题、收藏条数与「收」一行。
 - 收藏一次调用就够：`act` 的 `collect_sticker` 支持带 `note` / `tags` / `remark`，`messageId` 可省（缺省收「刚看到的那张」）；同一张重复收藏返回 `duplicate: true`，不占额度。
-- 频率护栏由平台档案的 `behavior.platform.stickerCollect*` 声明，桥接只负责执行（先预占、失败回滚）；超限回 429，并在响应里带 `remainingMinute` / `remainingHour`。
+- 频率护栏由平台档案的 `behavior.platform.stickerCollect*` 声明（QQ 只有每小时一档），桥接只负责执行（先预占、失败回滚）；超限回 429，并在响应里带 `remainingHour`。
 - 不做后台自动采集：收藏的触发权留在模型手里，库不会被没人清理的图撑大。
 
 ## 4. 核心 / 平台分界
@@ -142,7 +142,7 @@ readStickerRequests(text) -> { text, requests: [{ intent, raw }] }
 
 约束：
 
-- 核心不得出现 `stickerCollectPerMinute`、`emoji_id`、`margin` 这类平台词；核心只知道「能力 `sticker` 存在 + 有一个 provider」。
+- 核心不得出现 `stickerCollectPerHour`、`emoji_id`、`margin` 这类平台词；核心只知道「能力 `sticker` 存在 + 有一个 provider」。
 - 平台不声明 `sticker` 能力时，整个协议静默关闭（提示词不出现、解析器不启用）。
 - 未来插件化：`registerStickerProvider(platformId, provider)` 由适配器在 `index.mjs` 注册；第三方实现只需实现同样接口即可替换（可演进点）。
 
@@ -267,16 +267,17 @@ P3 删掉的 `style.md`【表情】两条并回语感节；原核心块里的「
 
 - **P1 协议与解析**（核心）：`protocol.mjs` + 单测（独立成行、代码块、转义、多标记、超长意图、剥离后文本）；不做任何发送改动。
 - **P2 出站接线**：`/api/outbox/say`、`/api/send` 与 forward 分支统一走「解析 → 剥离 → provider.resolve → 发图 + 台账」；删专用发送通道；重启可见。
-- **P3 提示词与配置**：新增模板 `sticker.md` 并接进 `core-stickers` 块（一个【表情包】标题）；`act.list` 改走 `actionSummary()` 并列出 op；`behavior.sticker` 收缩为 `enabled` + 概率 + `maxPerHour`；删 `buildStickerStrategyHint()`、清单注入；面板与契约同步。
+- **P3 提示词与配置**：新增模板 `sticker.md` 并接进 `core-stickers` 块（一个【表情包】标题）；`act.list` 改走 `actionSummary()` 并列出 op；`behavior.sticker` 收缩为 `enabled` + 提醒概率 + 参考条数；删 `buildStickerStrategyHint()`、清单注入；面板与契约同步。
 - **P4 平台化收尾**：`act` 的 sticker op 改由 provider 声明；`provider.mjs` 接口文档化；旧文档的收藏口径并进本文档 §3.4。
 - **P5 命中率**：`sticker.samplePerTurn` + `provider.sample()` 给参考名字；`miss` 落台账并在下一轮唤醒提醒一次；`isUndescribed` 改成只认 `localNote` / `tags`，让 `describe` 队列重新有活干（§3.3）。
 - **P6 许可常驻与折叠**：`inviteProbability` → `nudgeProbability`（只控制提醒，标记一律发）、删 `not_invited`；块拆成稳定 `sticker.md` + 动态 `sticker-live.md`，稳定部分按 `prompt-blocks` 台账折叠成一行引用；语感回到平台 `style.md` 的【表情包】节（§5）。
+- **P7 次数上限收口**：删发送侧 `sticker.maxPerHour`（与调度段的全局发送额度重复）与收藏侧的每分钟档（与每小时档重复），收藏只留每小时一档；台账 `quota` 结果码退场。
 
-每批单独提交，`node scripts\test-audit.mjs` 全绿（P5 之后 169/169）；真群冒烟待跑：写标记 → 出图；写标记但库里没有 → 只出文字；超上限 → 台账 `quota`。
+每批单独提交，`node scripts\test-audit.mjs` 全绿（P5 之后 169/169）；真群冒烟待跑：写标记 → 出图；写标记但库里没有 → 只出文字。
 
 ## 9. 决策记录
 
-- **A. 频率**：**已定**——许可常驻 + 提醒制。`sticker.nudgeProbability`（0–100，默认 20）只控制「这一轮要不要主动提一句」；模型写出的标记一律发送（受 `maxPerHour` 约束）。盲点：邀请制会在用户点名要表情时静默丢标记，已改，见 §3.3。
+- **A. 频率**：**已定**——许可常驻 + 提醒制。`sticker.nudgeProbability`（0–100，默认 20）只控制「这一轮要不要主动提一句」；模型写出的标记一律发送（发送额度沿用调度段的全局限额）。盲点：邀请制会在用户点名要表情时静默丢标记，已改，见 §3.3。
 - **B. 标记语法**：**已定** `[[表情:吃瓜]]`。语法是通用的 `[[<名字>:<参数>]]`，靠注册表扩展（`src/markup/directives.mjs`），表情只是第一个注册者；将来引用、语音、停顿等都复用同一形状，见 §3.1。
 - **C. 收藏动作**：**已定**留在 `act` 里，但 op 列表由平台的 `stickerProvider.actions()` 声明；核心不硬编码任何 sticker op，平台没声明就不出现。
 - **D. 提示词链路**：**已定**表情相关提示词只在 `core-stickers` 一个块里、只用一个【表情包】标题；稳定机制住 `sticker.md`、动态行住 `sticker-live.md`，工具名与 op 名经 `actionNamers().opName()` 现算。同时修 `act.list` 看不到 op 名、`actionSummary()` 无调用方两处。

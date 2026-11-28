@@ -28,9 +28,8 @@ test('内核兜底：两组齐全、深冻结、不含触发面与时间节拍',
   assert.equal('deferred' in DEFAULT_BEHAVIOR, false, '延后回话的时长边界归调度段 turn.deferred');
   assert.equal('merge' in DEFAULT_BEHAVIOR.delivery, false, '合批改为调度段的 trigger.events.backlog');
   assert.equal(DEFAULT_BEHAVIOR.delivery.slang, 'none');
-  assert.deepEqual(Object.keys(DEFAULT_BEHAVIOR.sticker).sort(), ['enabled', 'maxPerHour', 'nudgeProbability', 'samplePerTurn']);
+  assert.deepEqual(Object.keys(DEFAULT_BEHAVIOR.sticker).sort(), ['enabled', 'nudgeProbability', 'samplePerTurn']);
   assert.equal(DEFAULT_BEHAVIOR.sticker.nudgeProbability, 20);
-  assert.equal(DEFAULT_BEHAVIOR.sticker.maxPerHour, 12);
   assert.equal(DEFAULT_BEHAVIOR.sticker.samplePerTurn, 8);
   assert.equal(DEFAULT_BEHAVIOR[BEHAVIOR_PROMPT_KEY], '');
 
@@ -88,7 +87,7 @@ test('字段校验：布尔、毫秒、计数、字节、字符串、枚举各�
   assert.equal(normalizeBehavior({ delivery: { slang: 'all' } }).delivery.slang, 'all');
 
   // 计数与百分比：非负整数；百分比越界当场报错（不是静默夹取）。
-  assert.throws(() => normalizeBehavior({ sticker: { maxPerHour: -1 } }), /「sticker\.maxPerHour」必须是非负整数/);
+  assert.throws(() => normalizeBehavior({ sticker: { samplePerTurn: -1 } }), /「sticker\.samplePerTurn」必须是非负整数/);
   assert.throws(() => normalizeBehavior({ sticker: { nudgeProbability: 101 } }), /「sticker\.nudgeProbability」必须是 0~100 的整数/);
   assert.throws(() => normalizeBehavior({ sticker: { nudgeProbability: 0.5 } }), /「sticker\.nudgeProbability」必须是 0~100 的整数/);
   assert.equal(normalizeBehavior({ sticker: { nudgeProbability: 0 } }).sticker.nudgeProbability, 0);
@@ -160,7 +159,7 @@ test('控制台声明：两组标题 + 扁平字段，不再有 _min/_max 拆半
   assert.equal(byName.get('commands').type, 'switch');
   assert.equal(byName.get('slang').type, 'select');
   assert.deepEqual(byName.get('slang').options.map((option) => option.value), ['none', 'group', 'all']);
-  assert.equal(byName.get('maxPerHour').step, 1);
+  assert.equal(byName.get('samplePerTurn').step, 1);
   assert.equal(byName.get('nudgeProbability').unit, '%');
   assert.equal(byName.get('nudgeProbability').min, 0);
   assert.equal(byName.get('nudgeProbability').max, 100);
@@ -177,10 +176,10 @@ test('扁平值往返：行为 → 扁平 → 增量 → 合并回原样', () =>
   // 增量只带提交的字段：没提交的保持盘上的值，不会被默认值补掉。
   const base = {
     ...DEFAULT_BEHAVIOR,
-    sticker: { ...DEFAULT_BEHAVIOR.sticker, maxPerHour: 4 },
+    sticker: { ...DEFAULT_BEHAVIOR.sticker, samplePerTurn: 4 },
   };
-  const bump = applyBehaviorPatch(base, behaviorPatchFromFlat({ maxPerHour: 12 }));
-  assert.equal(bump.sticker.maxPerHour, 12);
+  const bump = applyBehaviorPatch(base, behaviorPatchFromFlat({ samplePerTurn: 12 }));
+  assert.equal(bump.sticker.samplePerTurn, 12);
   assert.equal(bump.sticker.nudgeProbability, DEFAULT_BEHAVIOR.sticker.nudgeProbability);
 
   // 非法输入在增量这一步就拦下，不进 normalize。
@@ -190,7 +189,7 @@ test('扁平值往返：行为 → 扁平 → 增量 → 合并回原样', () =>
   assert.throws(() => behaviorPatchFromFlat({ probeAfterMs: 1 }), /不支持的行为字段「probeAfterMs」/);
   assert.throws(() => behaviorPatchFromFlat({ replyDelayMs_min: -1 }), /不支持的行为字段「replyDelayMs_min」/);
   assert.throws(() => behaviorPatchFromFlat({ slang: 'everyone' }), /「delivery\.slang」只能是 none \/ group \/ all/);
-  assert.throws(() => behaviorPatchFromFlat({ maxPerHour: -1 }), /「sticker\.maxPerHour」必须是非负整数/);
+  assert.throws(() => behaviorPatchFromFlat({ samplePerTurn: -1 }), /「sticker\.samplePerTurn」必须是非负整数/);
   assert.throws(() => behaviorPatchFromFlat({ nudgeProbability: 120 }), /「sticker\.nudgeProbability」必须是 0~100 的整数/);
   // 空增量合法（调用方据此判断「没有改动」），不产生任何字段。
   assert.deepEqual(behaviorPatchFromFlat({}), {});

@@ -1,6 +1,7 @@
 // 表情运行时（核心）：把一行 `[[表情:吃瓜]]` 变成「发一张」或「什么都不发」。
 //
-// 这里不认平台：挑图靠 provider.resolve、发图靠 provider.send、频率上限由调用方算好传进来。
+// 这里不认平台：挑图靠 provider.resolve、发图靠 provider.send。发送额度统一由出站
+// 队列与 `/api/outbox/say` 的全局限额管，核心不再叠一层表情专属的次数上限。
 // 每次请求都落一条台账行（调用方决定写哪里）；不向模型回报错误 —— 请求不是命令。
 import { readStickerRequests } from './protocol.mjs';
 
@@ -8,7 +9,6 @@ import { readStickerRequests } from './protocol.mjs';
 export const STICKER_RESULT = Object.freeze({
   sent: 'sent',
   miss: 'miss',
-  quota: 'quota',
   disabled: 'disabled',
   failed: 'failed',
   repeated: 'repeated',
@@ -40,44 +40,36 @@ export function splitStickerMessages(items) {
  *
  * @param {object} options
  * @param {Array<{intent: string}>} options.requests
- * @param {number} [options.quota] 还能发几张；Infinity 表示不限
  * @param {{ resolve: Function, send: Function } | null} options.provider
  * @param {(row: object) => void} [options.onRecord] 每处理完一条调一次
  * @returns {Promise<Array<{ intent: string, result: string, entryId: string }>>}
  */
 export async function serveStickerRequests({
   requests = [],
-  quota = Infinity,
   provider = null,
   onRecord = () => {},
 } = {}) {
   const results = [];
   if (!provider) return results;
-  let remaining = Number.isFinite(quota) ? Math.max(0, Math.floor(quota)) : Infinity;
   for (const request of requests) {
     const intent = String(request?.intent ?? '');
     if (!intent) continue;
     let result = STICKER_RESULT.sent;
     let entryId = '';
-    if (remaining <= 0) {
-      result = STICKER_RESULT.quota;
+    let entry = null;
+    try {
+      entry = provider.resolve(intent) ?? null;
+    } catch {
+      entry = null;
+    }
+    if (!entry) {
+      result = STICKER_RESULT.miss;
     } else {
-      let entry = null;
       try {
-        entry = provider.resolve(intent) ?? null;
+        await provider.send(entry);
+        entryId = String(entry.id ?? '');
       } catch {
-        entry = null;
-      }
-      if (!entry) {
-        result = STICKER_RESULT.miss;
-      } else {
-        try {
-          await provider.send(entry);
-          entryId = String(entry.id ?? '');
-          remaining -= 1;
-        } catch {
-          result = STICKER_RESULT.failed;
-        }
+        result = STICKER_RESULT.failed;
       }
     }
     const row = { intent, result, entryId };

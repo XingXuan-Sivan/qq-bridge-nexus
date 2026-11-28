@@ -49,7 +49,7 @@ async function test(name, opts, run) {
     },
     // 默认让邀请恒真、不限额：这几条钉的是「解析 → 剥标记 → 交给 provider」，
     // 概率与额度各自有专门的用例（见文件末尾）。
-    behavior: opts.behavior ?? { sticker: { enabled: true, nudgeProbability: 100, maxPerHour: 0 } },
+    behavior: opts.behavior ?? { sticker: { enabled: true, nudgeProbability: 100 } },
     files: opts.files ?? {},
   });
   h.state.profiles[KEY].agentPreset = 'agent-default';
@@ -126,22 +126,12 @@ await test('旧通道退场：media.type=sticker 与 reactions sticker: 都当�
   assert.match(String(reaction.json.error), /poke/);
 });
 
-await test('提醒概率 0 也照发：提醒只管说不说，不管许可', { behavior: { sticker: { enabled: true, nudgeProbability: 0, maxPerHour: 0 } } }, async ({ h, post, sent }) => {
+await test('提醒概率 0 也照发：提醒只管说不说，不管许可', { behavior: { sticker: { enabled: true, nudgeProbability: 0 } } }, async ({ h, post, sent }) => {
   const res = await post('/api/outbox/say', { key: KEY, messages: ['嗯', '[[表情:fixture-sticker]]'] });
   assert.equal(res.status, 200, JSON.stringify(res.json));
   assert.deepEqual(res.json.messages, ['嗯'], '标记不进正文');
   await waitFor(() => readLedger(h).some((row) => row.result === 'sent'), { label: '没有提醒也照发' });
   assert.equal(readLedger(h).find((row) => row.result === 'sent')?.intent, 'fixture-sticker');
-  assert.equal(sent.filter((call) => SEND_ACTION.test(call.url) && call.body.message.some((seg) => seg.type === 'image')).length, 1);
-});
-
-await test('额度用完就不发：第二张记 quota，不再投递', { behavior: { sticker: { enabled: true, nudgeProbability: 100, maxPerHour: 1 } } }, async ({ h, post, sent }) => {
-  const first = await post('/api/outbox/say', { key: KEY, messages: ['[[表情:fixture-sticker]]'] });
-  assert.equal(first.status, 200, JSON.stringify(first.json));
-  await waitFor(() => readLedger(h).some((row) => row.result === 'sent'), { label: '第一张发出' });
-  const second = await post('/api/outbox/say', { key: KEY, messages: ['[[表情:fixture-sticker]]'] });
-  assert.equal(second.status, 200, JSON.stringify(second.json));
-  await waitFor(() => readLedger(h).some((row) => row.result === 'quota'), { label: '第二张落 quota' });
   assert.equal(sent.filter((call) => SEND_ACTION.test(call.url) && call.body.message.some((seg) => seg.type === 'image')).length, 1);
 });
 
@@ -154,7 +144,7 @@ const SAMPLE_LIB = {
 };
 
 await test('提示词里给几张参考：按配置随机抽', {
-  behavior: { sticker: { enabled: true, nudgeProbability: 100, samplePerTurn: 2, maxPerHour: 0 } },
+  behavior: { sticker: { enabled: true, nudgeProbability: 100, samplePerTurn: 2 } },
   files: SAMPLE_LIB,
 }, async ({ h }) => {
   const block = h.stickerBlockTextV2(KEY);
@@ -169,7 +159,7 @@ await test('提示词里给几张参考：按配置随机抽', {
 });
 
 await test('参考上限 0 就不列名字：只留协议', {
-  behavior: { sticker: { enabled: true, nudgeProbability: 100, samplePerTurn: 0, maxPerHour: 0 } },
+  behavior: { sticker: { enabled: true, nudgeProbability: 100, samplePerTurn: 0 } },
   files: SAMPLE_LIB,
 }, async ({ h }) => {
   const block = h.stickerBlockTextV2(KEY);

@@ -2996,31 +2996,6 @@ let mediaSweepTimer = null;
     return { ...sent, key, file: resolved.path, via: resolved.via, verification, readback: readbackText };
   }
 
-  /** 每小时还能发几张表情；上限没配（0）就不限。 */
-  function stickerQuotaLeftV2(key) {
-    const limit = Math.max(0, Math.floor(Number(behaviorOf(key).sticker.maxPerHour) || 0));
-    if (!limit) return Infinity;
-    const since = Date.now() - 3600000;
-    let recent = 0;
-    try {
-      if (fs.existsSync(STICKER_LEDGER_FILE)) {
-        const lines = fs.readFileSync(STICKER_LEDGER_FILE, 'utf8').trim().split('\n').slice(-4000);
-        for (const line of lines) {
-          if (!line.includes(key)) continue;
-          let row;
-          try {
-            row = JSON.parse(line);
-          } catch {
-            continue;
-          }
-          if (row.key !== key || row.result !== STICKER_RESULT.sent) continue;
-          if (Date.parse(row.at) >= since) recent += 1;
-        }
-      }
-    } catch {}
-    return Math.max(0, limit - recent);
-  }
-
   /** 平台 provider + 桥接侧依赖：条目快照、下载成段、投递、别名与使用计数。 */
   function stickerProviderV2(key) {
     return createStickerProvider({
@@ -3065,7 +3040,6 @@ let mediaSweepTimer = null;
     await syncStickerLibrary(true);
     const rows = await serveStickerRequests({
       requests,
-      quota: stickerQuotaLeftV2(key),
       provider,
       onRecord: (row) => noteStickerRequest(key, row),
     });
@@ -10519,15 +10493,12 @@ let mediaSweepTimer = null;
           const policy = collectPolicyOf(behaviorOf(key).platform);
           if (!policy.enabled) { sendJson({ ok: false, error: 'AI 收藏表情功能已关闭' }, 403); return; }
           const now = Date.now();
-          const maxPerMinute = policy.perMinute;
           const maxPerHour = policy.perHour;
           st.stickerCollectTimes = st.stickerCollectTimes || [];
-          const recentMinute = st.stickerCollectTimes.filter((t) => now - t < 60000).length;
           const recentHour = st.stickerCollectTimes.filter((t) => now - t < 3600000).length;
-          const remainingMinute = maxPerMinute > 0 ? Math.max(0, maxPerMinute - recentMinute) : -1;
           const remainingHour = maxPerHour > 0 ? Math.max(0, maxPerHour - recentHour) : -1;
-          if ((maxPerMinute > 0 && recentMinute >= maxPerMinute) || (maxPerHour > 0 && recentHour >= maxPerHour)) {
-            sendJson({ ok: false, error: '收藏表情太频繁了，请过一会儿再偷图', remainingMinute, remainingHour }, 429);
+          if (maxPerHour > 0 && recentHour >= maxPerHour) {
+            sendJson({ ok: false, error: `收藏表情太频繁了，一小时最多 ${maxPerHour} 张`, remainingHour }, 429);
             return;
           }
           // 先预占收藏次数，避免并发调用绕过限频；失败时回滚。
@@ -10543,7 +10514,6 @@ let mediaSweepTimer = null;
             // 同一张不重复存，也不占额度。
             if (result.duplicate) dropCharge();
             saveSocialV2State();
-            const after = st.stickerCollectTimes.filter((t) => Date.now() - t < 60000).length;
             const afterHour = st.stickerCollectTimes.filter((t) => Date.now() - t < 3600000).length;
             log(`[sticker] AI 收藏表情 ${key}: ${result.emojiId}${result.duplicate ? '（已存在）' : ''}${result.remark ? '（备注：' + result.remark + '）' : ''}`);
             appendActivity(`${key} [sticker] AI 收藏表情：${result.note || result.remark || result.emojiId}`);
@@ -10555,7 +10525,6 @@ let mediaSweepTimer = null;
               note: result.note,
               remark: result.remark,
               duplicate: result.duplicate === true,
-              remainingMinute: maxPerMinute > 0 ? Math.max(0, maxPerMinute - after) : -1,
               remainingHour: maxPerHour > 0 ? Math.max(0, maxPerHour - afterHour) : -1,
             });
           } catch (error) {

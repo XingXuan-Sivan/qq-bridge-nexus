@@ -6,7 +6,6 @@
 //   send(entry)             -> {messageId} 发出去；失败抛错，由运行时记 failed
 //   actions()               -> [{op,flag,label}] 可选：平台支持哪些表情动作（op 名 + 目录 flag），
 //                              工具面按这份声明裁剪：平台没给的 op 不进 act
-//   resolveLimits(behavior) -> {maxPerHour} 可选：平台自己的频率口径
 //
 // 核心不 import 任何平台实现：桥接按当前平台 id 取工厂，把依赖（条目、下载、投递）传进去。
 const providers = new Map();

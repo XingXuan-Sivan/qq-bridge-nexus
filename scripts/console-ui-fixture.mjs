@@ -824,7 +824,7 @@ export function makeFixtureState() {
         behavior: {
           // 与 profiles/platforms/qq/platform.yml 的出厂值一致：界面看到的就是真平台默认。
           delivery: { ack: '', commands: true, slang: 'group' },
-          sticker: { enabled: true, nudgeProbability: 20, maxPerHour: 12 },
+          sticker: { enabled: true, nudgeProbability: 20 },
           prompt: '【平台】你在 QQ 里说话。\n（离线示例：演示用的语感提示词，不会写进任何真实配置。）',
         },
         factoryPrompt: '（出厂提示词：离线示例。）',

@@ -177,13 +177,13 @@
 | `sticker.enabled` | boolean | 能力门控 | 含 `sticker` | 表情包总开关 |
 | `sticker.nudgeProbability` | percent（0–100） | 能力门控 | 同上 | 每轮掷一次提醒：命中才在提示词里多一行「这一轮可以配一张」；100 = 每轮都提，0 = 不提醒。许可常驻，写出的标记一律发 |
 | `sticker.samplePerTurn` | count（0–30） | 能力门控 | 同上 | 每轮在提示词里随机给几张表情参考（只抄名字更容易配上）；0 = 只写协议、不给参考 |
-| `sticker.maxPerHour` | count（≥0） | 能力门控 | 同上 | 每小时最多发几张（兜底上限）；0 = 不限 |
 
 > **落地（2026-11-27，P4b + 表情重做）**：核心只保留上面三个键，全部要 `sticker` 能力（`FIELD_REQUIRES`）；
+> 表情发送没有专属次数上限：和普通消息共用调度段的 `budget.sendPerMinute` / `budget.sendPerHour`；
 > 能力清单为空的老档案一律放行，渲染与保存读同一张表，所以「看不到的字段也存不进去」。
 > 收藏开关、收藏限速、单张体积、备注长度这些是**这个账号的收藏夹规矩**，不进内核——
-> 由平台在 `behaviorFields:` 里声明（QQ 的五个：`stickerCollectEnabled`、`stickerCollectPerMinute`、
-> `stickerCollectPerHour`、`stickerMaxBytes`、`stickerRemarkMaxChars`，都写 `group: sticker`），
+> 由平台在 `behaviorFields:` 里声明（QQ 的四个：`stickerCollectEnabled`、`stickerCollectPerHour`、
+> `stickerMaxBytes`、`stickerRemarkMaxChars`，都写 `group: sticker`），
 > 和上面三键显示在同一张「表情包」卡里。
 > 发送写在正文里：单独一行 `[[表情:意思]]`，由平台的 `stickerProvider` 挑图，见 `docs/STICKER_PROTOCOL.md`。
 

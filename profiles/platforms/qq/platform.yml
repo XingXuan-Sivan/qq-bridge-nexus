@@ -42,7 +42,6 @@ behavior:
     enabled: true
     nudgeProbability: 20
     samplePerTurn: 8
-    maxPerHour: 12
 # QQ 收藏夹的规矩（体积门槛、收藏限速、备注长度）：它们是「这个账号」才有的口径，
 # 不进内核的行为字段；`group` 指定它们显示在哪张卡里（这里并进「表情包」）。
 behaviorFields:
@@ -52,13 +51,6 @@ behaviorFields:
     type: boolean
     default: true
     hint: 关掉后模型看到的收藏机会消失，也不会再收。
-    requires:
-      capability: sticker
-  - name: stickerCollectPerMinute
-    group: sticker
-    label: 每分钟最多收藏几张
-    type: count
-    default: 4
     requires:
       capability: sticker
   - name: stickerCollectPerHour

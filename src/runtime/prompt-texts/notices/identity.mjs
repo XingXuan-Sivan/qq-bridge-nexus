@@ -63,6 +63,15 @@ export function blockRefStyle(prompt) {
   );
 }
 
+/** 没变时代替完整内容的一行：表情包机制。 */
+export function blockRefSticker() {
+  return fill(
+    'identity.blockRefSticker',
+    '【表情包】和上次一样，没有变化（写 [[表情:意思]] 就能配图）。',
+    {},
+  );
+}
+
 /** 角色卡被清除后写在唤醒提示最前面的块。 */
 export function roleRefreshClearedText() {
   return fill(

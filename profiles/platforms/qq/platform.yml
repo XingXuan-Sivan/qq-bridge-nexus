@@ -40,7 +40,7 @@ behavior:
     slang: group
   sticker:
     enabled: true
-    inviteProbability: 20
+    nudgeProbability: 20
     samplePerTurn: 8
     maxPerHour: 12
 # QQ 收藏夹的规矩（体积门槛、收藏限速、备注长度）：它们是「这个账号」才有的口径，

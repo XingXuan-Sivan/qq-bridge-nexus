@@ -11,7 +11,6 @@ export const STICKER_RESULT = Object.freeze({
   quota: 'quota',
   disabled: 'disabled',
   failed: 'failed',
-  notInvited: 'not_invited',
   repeated: 'repeated',
 });
 
@@ -41,7 +40,6 @@ export function splitStickerMessages(items) {
  *
  * @param {object} options
  * @param {Array<{intent: string}>} options.requests
- * @param {boolean} [options.invited] 这一轮是否被邀请（未邀请时一律不发，记 not_invited）
  * @param {number} [options.quota] 还能发几张；Infinity 表示不限
  * @param {{ resolve: Function, send: Function } | null} options.provider
  * @param {(row: object) => void} [options.onRecord] 每处理完一条调一次
@@ -49,7 +47,6 @@ export function splitStickerMessages(items) {
  */
 export async function serveStickerRequests({
   requests = [],
-  invited = true,
   quota = Infinity,
   provider = null,
   onRecord = () => {},
@@ -62,9 +59,7 @@ export async function serveStickerRequests({
     if (!intent) continue;
     let result = STICKER_RESULT.sent;
     let entryId = '';
-    if (!invited) {
-      result = STICKER_RESULT.notInvited;
-    } else if (remaining <= 0) {
+    if (remaining <= 0) {
       result = STICKER_RESULT.quota;
     } else {
       let entry = null;

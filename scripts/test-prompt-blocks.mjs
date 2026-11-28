@@ -78,7 +78,7 @@ test('① 模块', () => {
 
 test('② 端到端：完整 → 一行 → 改了重新完整；引导总完整；群规则每次都在', async () => {
   const stickers = [{ id: 'st1', resId: 'st1', url: 'https://public.invalid/a.png', md5: 'st1', desc: '开心小猫', localNote: '', tags: ['开心'], usage: '' }];
-  const h = await bridgeHarness({ files: { 'state/stickers.json': stickers }, config: { socialV2: { sticker: { enabled: true, syncTtlMs: 3600000 } } }, behavior: { sticker: { enabled: true, inviteProbability: 100 } } });
+  const h = await bridgeHarness({ files: { 'state/stickers.json': stickers }, config: { socialV2: { sticker: { enabled: true, syncTtlMs: 3600000 } } }, behavior: { sticker: { enabled: true, nudgeProbability: 100 } } });
   try {
     h.setMode('reserved2');
     const sid = await h.ensureSession(GROUP);
@@ -87,13 +87,16 @@ test('② 端到端：完整 → 一行 → 改了重新完整；引导总完整
     const last = () => promptText(h.calls.prompts.filter((p) => p.sessionId === sid).at(-1));
 
     await h.deliverPrompt(GROUP, '', { wakeReason: 'atMention' });
-    assert.match(last(), /【表情包】收藏里有 1 个表情/, '表情块每次都完整给');
-    assert.match(last(), /- 发：想配就配/, 'p=100 给节奏版');
+    assert.match(last(), /【表情包】收藏里有 1 个表情/, '首轮给完整机制');
+    assert.match(last(), /- 发：想配一张时/, '许可常驻：机制每轮都在');
+    assert.match(last(), /- 提醒：想配就配/, 'p=100 给节奏版提醒');
     await h.deliverPrompt(GROUP, '', { wakeReason: 'atMention' });
-    assert.match(last(), /【表情包】收藏里有 1 个表情/, '不压成「和上次一样」');
+    assert.ok(last().includes(BLOCK_REFS.sticker), '稳定部分没变就给一行引用');
+    assert.equal(last().includes('【表情包】收藏里有'), false, '不再重复整段机制');
+    assert.match(last(), /- 库：/, '动态行（参考名字）照给');
     assert.ok(last().includes('本群语气软一点'), '群规则每次都在');
 
-    // 新人收藏进库：数字跟着变，说明块是每轮现算的。
+    // 新人收藏进库：稳定部分变了，重新完整给。
     h.getStickerEntries().push({ id: 'st2', resId: 'st2', url: 'https://public.invalid/b.png', md5: 'st2', desc: '无语', localNote: '', tags: [], usage: '' });
     await h.deliverPrompt(GROUP, '', { wakeReason: 'atMention' });
     assert.match(last(), /【表情包】收藏里有 2 个表情/, '库变了，数字跟着变');

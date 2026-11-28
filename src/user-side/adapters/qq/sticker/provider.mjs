@@ -54,7 +54,7 @@ export function createProvider(deps = {}) {
     // 收藏动作由平台自己声明：核心只问「怎么收」，不假设工具名与参数。
     collectHint({ opName }) {
       const tool = typeof opName === 'function' ? opName('act', 'collect_sticker') : '';
-      return tool ? `收用 ${tool}（note:"什么意思", tags:[…]），messageId 可省。` : '';
+      return tool ? `用 ${tool} 收进收藏（note:"什么意思", tags:[…]），messageId 可省。` : '';
     },
     actions: () => STICKER_ACTIONS,
   };

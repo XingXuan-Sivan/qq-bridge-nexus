@@ -22,13 +22,13 @@ test('行为与预设解耦：装了桥接预设 + 会话覆盖行为，两者�
   try {
     // 会话覆盖是「对象」（只覆盖写了的字段），不再是 social-v2 这类预设名。
     // 触发面已经搬到平台调度，这里用行为段自己的字段验证覆盖语义。
-    h.state.profiles[GROUP] = { agentPreset: 'injected', behavior: { sticker: { inviteProbability: 7 } } };
-    assert.equal(h.behaviorOf(GROUP).sticker.inviteProbability, 7);
+    h.state.profiles[GROUP] = { agentPreset: 'injected', behavior: { sticker: { nudgeProbability: 7 } } };
+    assert.equal(h.behaviorOf(GROUP).sticker.nudgeProbability, 7);
     assert.equal(h.behaviorOf(GROUP).delivery.commands, true, '没写的字段跟随平台 behavior 段');
     assert.equal(h.agentPresetOf(GROUP), 'injected');
     // 预设换成执行体默认（直通）也不会动行为：两条轴独立。
-    h.state.profiles[PRIVATE] = { agentPreset: 'agent-default', behavior: { sticker: { inviteProbability: 9 } } };
-    assert.equal(h.behaviorOf(PRIVATE).sticker.inviteProbability, 9);
+    h.state.profiles[PRIVATE] = { agentPreset: 'agent-default', behavior: { sticker: { nudgeProbability: 9 } } };
+    assert.equal(h.behaviorOf(PRIVATE).sticker.nudgeProbability, 9);
     assert.equal(h.agentPresetOf(PRIVATE), 'agent-default');
   } finally {
     await h.close();

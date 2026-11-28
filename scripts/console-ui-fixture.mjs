@@ -824,7 +824,7 @@ export function makeFixtureState() {
         behavior: {
           // 与 profiles/platforms/qq/platform.yml 的出厂值一致：界面看到的就是真平台默认。
           delivery: { ack: '', commands: true, slang: 'group' },
-          sticker: { enabled: true, inviteProbability: 20, maxPerHour: 12 },
+          sticker: { enabled: true, nudgeProbability: 20, maxPerHour: 12 },
           prompt: '【平台】你在 QQ 里说话。\n（离线示例：演示用的语感提示词，不会写进任何真实配置。）',
         },
         factoryPrompt: '（出厂提示词：离线示例。）',
@@ -1169,7 +1169,7 @@ export async function startConsoleFixture({ port = 0, original = false, htmlPath
         return json({ ok: true, id: decodeURIComponent(path.split('/').pop()) });
       }
       // 平台行为：`platform.yml` 的 behavior 段 + 同级 style.md，行为面板只认这一组接口。
-      // 值一律扁平（`inviteProbability` 这种名字），嵌套形状只在 src/session/behavior.mjs 里出现。
+      // 值一律扁平（`nudgeProbability` 这种名字），嵌套形状只在 src/session/behavior.mjs 里出现。
       const platformBehaviorMatch = path.match(/^\/api\/platforms\/([^/]+)\/behavior(?:\/(restore))?$/);
       if (platformBehaviorMatch) {
         const platformId = decodeURIComponent(platformBehaviorMatch[1]);

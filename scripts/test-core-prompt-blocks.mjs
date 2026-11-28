@@ -66,8 +66,9 @@ test('memory：local-digest 可关、注入上限可配', async () => {
 
 });
 
-test('core-stickers：一个块一个标题；没被邀请只留「收」，关掉整块消失', async () => {
-  const markers = ['【表情包】', '- 发：', '- 场合：', '- 库：', '- 收：'];
+test('core-stickers：一个块一个标题；许可常驻，提醒只是多一行', async () => {
+  // 只认块内机制行：语感那节也以【表情包】开头，拿标题当存在标记会误判。
+  const markers = ['- 发：', '- 收：', '- 库：', '- 提醒：'];
   const stickers = [{ id: 'st1', resId: 'st1', url: 'https://public.invalid/a.png', md5: 'st1', desc: '开心小猫', tags: ['开心'] }];
   const files = { 'state/stickers.json': stickers };
 
@@ -76,31 +77,30 @@ test('core-stickers：一个块一个标题；没被邀请只留「收」，关�
   assert.equal(markers.some((line) => off.includes(line)), false, '关掉就没有表情块');
 
   // 库是空的：没有东西可发，也就没有块。
-  const empty = await capture({}, { sticker: { enabled: true, inviteProbability: 100 } }, { 'state/stickers.json': [] });
+  const empty = await capture({}, { sticker: { enabled: true, nudgeProbability: 100 } }, { 'state/stickers.json': [] });
   assert.equal(markers.some((line) => empty.includes(line)), false, '收藏为空就没有表情块');
 
-  // p=100：不掷骰子，机制 + 场合 + 参考名字 + 收一起给。
-  const always = await capture({}, { sticker: { enabled: true, inviteProbability: 100 } }, files);
+  // p=100：不掷骰子，机制 + 参考名字 + 收一起给，提醒是节奏版。
+  const always = await capture({}, { sticker: { enabled: true, nudgeProbability: 100 } }, files);
   assert.match(always, /【表情包】收藏里有 1 个表情/);
-  assert.match(always, /- 发：想配就配，刚发过就别连着发。/);
-  assert.match(always, /- 场合：/);
+  assert.match(always, /- 发：想配一张时，单独一行写 \[\[表情:吃瓜\]\]/);
   assert.match(always, /- 库：开心小猫。/);
-  assert.match(always, /- 收：/);
+  assert.match(always, /- 收：用 act（op=collect_sticker） 收进收藏/);
+  assert.match(always, /- 提醒：想配就配，刚发过就别连着发。/);
 
-  // 参考上限 0：不列名字，协议照给。
-  const noSample = await capture({}, { sticker: { enabled: true, inviteProbability: 100, samplePerTurn: 0 } }, files);
+  // 参考上限 0：不列名字，机制与提醒照给。
+  const noSample = await capture({}, { sticker: { enabled: true, nudgeProbability: 100, samplePerTurn: 0 } }, files);
   assert.equal(noSample.includes('- 库：'), false, '上限 0 就不给参考');
   assert.match(noSample, /- 发：/);
 
-  // p=0：这一轮没有邀请 —— 只剩标题与「收」，不再提「发」。
-  const never = await capture({}, { sticker: { enabled: true, inviteProbability: 0 } }, files);
+  // p=0：没有提醒，但许可还在 —— 机制照给，标记照样能发。
+  const never = await capture({}, { sticker: { enabled: true, nudgeProbability: 0 } }, files);
   assert.match(never, /【表情包】收藏里有 1 个表情/);
+  assert.match(never, /- 发：/);
   assert.match(never, /- 收：/);
-  assert.equal(never.includes('- 发：'), false, '没被邀请就不写怎么发');
-  assert.equal(never.includes('- 场合：'), false);
-  assert.equal(never.includes('- 库：'), false, '没被邀请也不列参考');
+  assert.equal(never.includes('- 提醒：'), false, '概率 0 就不提醒');
 
-  const disabled = await capture({ promptBlocks: { 'core-stickers': { enabled: false } } }, { sticker: { enabled: true, inviteProbability: 100 } }, files);
+  const disabled = await capture({ promptBlocks: { 'core-stickers': { enabled: false } } }, { sticker: { enabled: true, nudgeProbability: 100 } }, files);
   assert.equal(markers.some((line) => disabled.includes(line)), false, '关掉后不应再出现表情块');
   assert.match(disabled, /【进行中的话题】/, '关掉表情块不应影响记忆段');
   assert.ok(disabled.length < always.length, '关掉一块后 prompt 应变短');

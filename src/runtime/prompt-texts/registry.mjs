@@ -19,7 +19,7 @@ import { fileURLToPath } from 'node:url';
 /** 模板目录：与本文件同级，改文案不用动代码。 */
 export const PROMPT_TEXT_DIR = path.dirname(fileURLToPath(import.meta.url));
 
-export const PROMPT_TEXT_IDS = Object.freeze(['turn', 'actions', 'outbox', 'continuity', 'sticker']);
+export const PROMPT_TEXT_IDS = Object.freeze(['turn', 'actions', 'outbox', 'continuity', 'sticker', 'sticker-live']);
 
 /**
  * 模板可以引用的变量名。
@@ -36,10 +36,11 @@ export const KNOWN_VARIABLES = Object.freeze([
   'act.list',
   'presence.observeMs',
   'cap.reactions',
-  // 表情包：库条数、本轮邀请语、随手抽的名字、上次没配上的提醒、平台自己的收藏动作说明。
+  // 表情包：稳定机制（库条数、收藏动作）与每轮会变的动态行（参考名字、提醒、上次没配上）分两个模板，
+  // 前者进折叠指纹，后者不进。
   'sticker.total',
-  'sticker.invite',
   'sticker.sample',
+  'sticker.nudge',
   'sticker.miss',
   'sticker.collect',
   'tool.admin_prompt',

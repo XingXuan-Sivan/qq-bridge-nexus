@@ -39,7 +39,7 @@ export const DEFAULT_BEHAVIOR = deepFreeze({
   // 收藏的限速与体积门槛属于平台资源，在 platform.yml 的 behaviorFields 里。
   sticker: {
     enabled: false,
-    inviteProbability: 20,
+    nudgeProbability: 20,
     samplePerTurn: 8,
     maxPerHour: 12,
   },
@@ -184,7 +184,7 @@ const FIELD_TYPES = Object.freeze({
   'delivery.commands': 'boolean',
   'delivery.slang': 'slang',
   'sticker.enabled': 'boolean',
-  'sticker.inviteProbability': 'percent',
+  'sticker.nudgeProbability': 'percent',
   'sticker.samplePerTurn': 'count',
   'sticker.maxPerHour': 'count',
 });
@@ -439,12 +439,12 @@ export function mergeBehavior(base, override, { fields = [] } = {}) {
 }
 
 // ── 控制台表单声明 ───────────────────────────────────────────────────────────
-// 字段名就是扁平值里的名字（`inviteProbability`、`maxPerHour`），表单只有一层；
+// 字段名就是扁平值里的名字（`nudgeProbability`、`maxPerHour`），表单只有一层；
 // 嵌套对象只在这一层拼。标签一律写成问句，不暴露字段名。
 
 const GROUP_TITLES = Object.freeze({
   delivery: { title: '发出去的方式', hint: '回执、命令与黑话。' },
-  sticker: { title: '表情包', hint: '用不用表情、多久允许发一张。' },
+  sticker: { title: '表情包', hint: '用不用表情、提不提醒、多久允许发一张。' },
 });
 
 const FIELD_LABELS = Object.freeze({
@@ -452,7 +452,7 @@ const FIELD_LABELS = Object.freeze({
   'delivery.commands': { label: '斜杠命令直接执行、不经模型', hint: '' },
   'delivery.slang': { label: '黑话提示给谁看', hint: 'none 不注入 / group 只群聊 / all 全部。' },
   'sticker.enabled': { label: '允许发表情包', hint: '关掉就只发文字。' },
-  'sticker.inviteProbability': { label: '每轮被邀请发表情的概率', hint: '0 = 不发；100 = 想发就发，节奏自己把握。' },
+  'sticker.nudgeProbability': { label: '每轮提一句「可以配一张」的概率', hint: '只影响提醒，不影响能不能发；0 = 不提醒，100 = 每轮都提。' },
   'sticker.samplePerTurn': { label: '每轮给几张表情参考', hint: '随机抽几张列进提示词，方便照着写名字；0 = 只写协议、不给参考。' },
   'sticker.maxPerHour': { label: '每小时最多发几张', hint: '兜底上限，0 = 不限。' },
 });
@@ -551,7 +551,7 @@ export function behaviorFieldSpecs({ fields: declarations = [], gates = {} } = {
 }
 
 // ── 扁平值 ───────────────────────────────────────────────────────────────────
-// 控制台的表单只有一层：`enabled`、`inviteProbability` 这类名字直接就是字段名。
+// 控制台的表单只有一层：`enabled`、`nudgeProbability` 这类名字直接就是字段名。
 // 嵌套形状只在这里出现一次——读方向 `behaviorToFlat`，写方向 `behaviorPatchFromFlat`
 // 认增量、`applyBehaviorPatch` 合并。页面不解析路径，也不拼嵌套对象。
 

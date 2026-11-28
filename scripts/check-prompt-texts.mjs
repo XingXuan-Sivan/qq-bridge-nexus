@@ -88,10 +88,10 @@ const SAMPLE_VARS = {
   'wake.exchanges': '3',
   'wake.exchange_note': '（第 3 次交接）',
   'sticker.total': 42,
-  'sticker.invite': '这一轮可以配一张。',
+  'sticker.nudge': '这一轮可以配一张。',
   'sticker.sample': '吃瓜、摸鱼、笑死、盯——、大哭、诶嘿、原来如此、你继续编',
   'sticker.miss': '上次想配「无语」没配上，库里近似的有：汗、嫌弃脸。',
-  'sticker.collect': '收用 act（op=collect_sticker）（note:"什么意思", tags:[…]），messageId 可省。',
+  'sticker.collect': '用 act（op=collect_sticker） 收进收藏（note:"什么意思", tags:[…]），messageId 可省。',
 };
 
 // 白名单与实际取值必须一一对应：多出来的变量说明模板没用到却还留着，少了的会在渲染时抛。

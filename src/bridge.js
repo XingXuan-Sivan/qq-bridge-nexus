@@ -1823,7 +1823,7 @@ function noteOutboundQuote(key, decision) {
   } catch {}
 }
 
-// 表情请求台账：sent / miss / quota / disabled / failed / not_invited / repeated。
+// 表情请求台账：sent / miss / quota / disabled / failed / repeated。
 // 「请求不是命令」意味着发不出去也没有回执，判断节奏对不对只能看这张表。
 const appendStickerLog = createCappedLogger(STICKER_LEDGER_FILE, 20000);
 function noteStickerRequest(key, row) {
@@ -2388,8 +2388,8 @@ let mediaSweepTimer = null;
     });
     registerCoreBlock({
       id: 'core-stickers', label: '表情包', slot: 'resources', priority: 170,
-      // 整块就一百来字、每句都不同：不做「和上次一样」的压缩，省下的几十字不值代价。
-      render: ({ stickerFull } = {}) => stickerFull || ''
+      // 稳定部分（标题、发、收）按台账折叠成一行引用；参考名字、提醒、上次没配上这些每轮会变的行照给。
+      render: ({ stickerText } = {}) => stickerText || ''
     });
     registerCoreBlock({
       id: 'core-state', label: '此刻状态', slot: 'situation', priority: 190,
@@ -3065,7 +3065,6 @@ let mediaSweepTimer = null;
     await syncStickerLibrary(true);
     const rows = await serveStickerRequests({
       requests,
-      invited: stickerInviteV2(key).invited,
       quota: stickerQuotaLeftV2(key),
       provider,
       onRecord: (row) => noteStickerRequest(key, row),
@@ -4938,60 +4937,81 @@ let mediaSweepTimer = null;
   }
 
   /**
-   * 这一轮邀不邀请发一张：一次唤醒掷一次，结果缓存在会话状态里，提示词与发送共用同一个答案。
+   * 这一轮要不要提一句「可以配一张」：一次唤醒掷一次，结果缓存在会话状态里。
    *
-   * `p=0` 是关、`p=100` 是不掷（想发就发）；两者都确定，不为它们浪费随机数。
+   * 概率只管提醒，不管许可：标记一律照发，所以 p = 0 只是不提醒，不是不能发。
+   * p = 100 不掷，常驻节奏版提醒。
    */
-  function stickerInviteV2(key) {
+  function stickerNudgeV2(key) {
     const sticker = behaviorOf(key).sticker;
-    const probability = Math.max(0, Math.min(100, Number(sticker.inviteProbability ?? 20)));
-    if (!sticker.enabled || !platformCapabilityV2('sticker')) return { probability, invited: false };
-    if (probability >= 100) return { probability, invited: true };
-    if (probability <= 0) return { probability, invited: false };
+    const probability = Math.max(0, Math.min(100, Number(sticker.nudgeProbability ?? 20)));
+    if (probability <= 0) return { probability, nudge: '' };
+    if (probability >= 100) return { probability, nudge: '想配就配，刚发过就别连着发。' };
     const state = getSocialV2State(key);
-    if (!state.stickerInvite || state.stickerInvite.probability !== probability) {
-      state.stickerInvite = { probability, invited: Math.random() * 100 < probability };
+    if (!state.stickerNudge || state.stickerNudge.probability !== probability) {
+      state.stickerNudge = { probability, nudge: Math.random() * 100 < probability ? '这一轮可以配一张。' : '' };
     }
-    return { probability, invited: state.stickerInvite.invited };
+    return { probability, nudge: state.stickerNudge.nudge };
   }
 
   /**
-   * 表情块：一个块、一个标题（【表情包】），文案住在提示词模板 `sticker.md`。
+   * 表情块的稳定部分（标题、发、收）：进折叠指纹的就是这段。
    *
-   * 四段各有各的开关：库与能力决定块本身；「发」「场合」跟本轮的邀请走；
-   * 「库」（随手抽的名字）只在被邀请且有配额时给；「收」只看平台有没有声明收藏动作
-   * ——与概率无关，没被邀请也照样能收。
+   * 一个块、一个标题（【表情包】），文案住在 `sticker.md`；语感由平台的 style.md 负责，不在这里。
    */
-  function stickerBlockTextV2(key) {
+  function stickerStableTextV2(key) {
     const sticker = behaviorOf(key).sticker;
     if (!sticker.enabled || !platformCapabilityV2('sticker') || !stickerEntries.length) return '';
     const provider = stickerProviderV2(key);
     if (!provider) return '';
     const total = typeof provider.available === 'function' ? Math.max(0, Math.trunc(Number(provider.available()) || 0)) : stickerEntries.length;
     if (!total) return '';
-    const state = getSocialV2State(key);
-    const { probability, invited } = stickerInviteV2(key);
-    // 命中轮才给「发」与「场合」：p = 100 时换成节奏版，平时由概率决定这一轮开不开口。
-    const invite = !invited ? '' : (probability >= 100 ? '想配就配，刚发过就别连着发。' : '这一轮可以配一张。');
+    const { opName } = actionNamers({ flags: cfg.tools ?? {} });
+    const collect = typeof provider.collectHint === 'function' ? String(provider.collectHint({ opName }) ?? '') : '';
+    return promptTexts.render('sticker', { 'sticker.total': total, 'sticker.collect': collect });
+  }
+
+  /**
+   * 表情块的动态行（参考名字、提醒、上次没配上）：每轮都可能变，不参与折叠指纹。
+   *
+   * 折叠只省稳定的那几十字；参考名单按用户的要求每轮重抽，所以它只能跟在引用行后面。
+   */
+  function stickerLiveTextV2(key) {
+    const sticker = behaviorOf(key).sticker;
+    if (!sticker.enabled || !platformCapabilityV2('sticker') || !stickerEntries.length) return '';
+    const provider = stickerProviderV2(key);
+    if (!provider) return '';
     const sampleLimit = Math.max(0, Math.min(30, Math.trunc(Number(sticker.samplePerTurn ?? 8)) || 0));
-    const sample = invited && sampleLimit && typeof provider.sample === 'function'
+    const sample = sampleLimit && typeof provider.sample === 'function'
       ? provider.sample({ limit: sampleLimit }).filter(Boolean).join('、')
       : '';
+    const { nudge } = stickerNudgeV2(key);
+    const state = getSocialV2State(key);
     const miss = state.stickerMissShown
       ? (state.stickerMissShown.near?.length
         ? `上次想配「${state.stickerMissShown.intent}」没配上，库里近似的有：${state.stickerMissShown.near.join('、')}。`
         : `上次想配「${state.stickerMissShown.intent}」没配上，库里没有接近的，换个更具体的说法。`)
       : '';
-    const { opName } = actionNamers({ flags: cfg.tools ?? {} });
-    const collect = typeof provider.collectHint === 'function' ? String(provider.collectHint({ opName }) ?? '') : '';
-    return promptTexts.render('sticker', {
-      'sticker.total': total,
-      'sticker.invite': invite,
+    return promptTexts.render('sticker-live', {
       'sticker.sample': sample,
-      'sticker.collect': collect,
+      'sticker.nudge': nudge,
       'sticker.miss': miss,
     });
   }
+
+  /** 完整块文本：管理端预览、以及没有台账上下文时用。 */
+  function stickerBlockTextV2(key) {
+    return [stickerStableTextV2(key), stickerLiveTextV2(key)].filter(Boolean).join('\n');
+  }
+
+  /** 按台账结果渲染：引用行替代稳定部分，动态行照给。 */
+  function stickerBlockRenderedV2(key, plan) {
+    const stable = stickerStableTextV2(key);
+    if (!stable) return '';
+    const head = plan && plan.delivery === 'ref' ? BLOCK_REFS.sticker : stable;
+    return [head, stickerLiveTextV2(key)].filter(Boolean).join('\n');
+  }
+
   function slangBlockText(key) {
     const mode = behaviorOf(key).delivery.slang;
     if (mode === 'none') return '';
@@ -14749,7 +14769,7 @@ let mediaSweepTimer = null;
         return bootstrap && !decided.empty ? { ...decided, full: true, delivery: 'full' } : decided;
       };
       blockPlan = {
-        sticker: planFor('sticker', stickerBlockTextV2(key)),
+        sticker: planFor('sticker', stickerStableTextV2(key)),
         slang: planFor('slang', slangBlockText(key)),
         mechanics: platformPromptDecide(key, sessionId, { forceFull: bootstrap }),
         style: stylePromptDecide(key, sessionId, { forceFull: bootstrap }),
@@ -16077,7 +16097,7 @@ let mediaSweepTimer = null;
     const roleName = roleInjectEnabled ? currentRoleName(key) : null;
     const st = getSocialV2State(key);
     // 邀请是「每轮掷一次」：新的一轮唤醒重新掷，同一轮里的发送沿用同一个答案。
-    st.stickerInvite = null;
+    st.stickerNudge = null;
     // 上一轮没配上的表情：只在紧接的那一轮提醒一次，提醒过就清掉，免得一直念。
     const miss = st.stickerMissPending;
     st.stickerMissShown = miss && Date.now() - Number(miss.at || 0) < 30 * 60000 ? miss : null;
@@ -16130,7 +16150,7 @@ let mediaSweepTimer = null;
       agentToken: st.agentToken,
       // 操作者预写的「初始提示词」只在首次唤醒给（之后它已经在这条会话上下文里了）。
       initialPromptText: reason === 'bootstrap' ? formatInitialPromptV2(key) : '',
-      stickerFull: stickerBlockTextV2(key),
+      stickerText: stickerBlockRenderedV2(key, blockPlan?.sticker),
       memoryQuery: memoryQueryV2(st),
       peopleText: ext.peopleBlockFor(key, presentIds),
       participationText: formatParticipationV2(st),

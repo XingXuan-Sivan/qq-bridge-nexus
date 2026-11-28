@@ -11,6 +11,9 @@ import {
   findSticker,
   formatStickerList,
   resolveStickerIntent,
+  rankStickerIntents,
+  pickStickerSamples,
+  stickerLabel,
   rememberStickerAlias,
   applyStickerNote,
   markStickerUsed,
@@ -101,6 +104,30 @@ console.log('## sticker-lib 纯函数');
   ok(entry.aliases.length === 1 && entry.aliases[0] === '吃瓜看戏', '别名去重写入');
   for (let i = 0; i < 8; i += 1) rememberStickerAlias(entry, `说法${i}`);
   ok(entry.aliases.length === 5, '别名最多留 5 个');
+}
+
+// 提示词里那张「随手抽的名字」：有备注优先、用得少优先、数量可控；没配上时给近似候选。
+{
+  const pool = [
+    normalizeStickerEntry({ emoji_id: 'n1', resId: 'n1', url: 'https://x/n1', desc: '吃瓜', useCount: 40 }),
+    normalizeStickerEntry({ emoji_id: 'n2', resId: 'n2', url: 'https://x/n2', desc: '摸鱼', localNote: '上班偷懒', useCount: 9 }),
+    normalizeStickerEntry({ emoji_id: 'n3', resId: 'n3', url: 'https://x/n3', desc: '笑死', tags: ['笑'], useCount: 12 }),
+    normalizeStickerEntry({ emoji_id: 'n4', resId: 'n4', url: 'https://x/n4', desc: '哭了', useCount: 0 })
+  ];
+  const noted = pickStickerSamples(pool, { limit: 2 });
+  ok(noted.length === 2, '抽样数量按上限');
+  ok(noted.every((item) => String(item.localNote || '').trim() || (item.tags || []).length), '有本地说明或标签的优先');
+  ok(pickStickerSamples(pool, { limit: 0 }).length === 0, '上限 0 就不给');
+  ok(pickStickerSamples([], { limit: 8 }).length === 0, '空库不给');
+  ok(pickStickerSamples(pool, { limit: 3 }).length === 3 && pickStickerSamples(pool, { limit: 99 }).length === 4, '超过库存就给全部');
+  ok(stickerLabel(pool[1]) === '摸鱼', '名字优先官方短标签');
+  ok(stickerLabel(normalizeStickerEntry({ emoji_id: 'n5', resId: 'n5', url: 'https://x/n5', desc: '', localNote: '无语' })) === '无语', '没有短标签就用本地说明');
+
+  const near = rankStickerIntents(pool, '笑死我了', { limit: 2 });
+  ok(near.length > 0 && near[0].entry.id === 'n3', '近似候选按分数降序，最像的排第一');
+  ok(near[0].score >= near[near.length - 1].score, '候选分数单调不增');
+  ok(rankStickerIntents(pool, '驴唇不对马嘴', { limit: 3 }).length === 0, '一个都不像就不硬凑');
+  ok(rankStickerIntents(pool, '笑死', { limit: 0 }).length === 0, 'limit 0 返回空');
 }
 
 {

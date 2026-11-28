@@ -50,6 +50,7 @@ async function test(name, opts, run) {
     // 默认让邀请恒真、不限额：这几条钉的是「解析 → 剥标记 → 交给 provider」，
     // 概率与额度各自有专门的用例（见文件末尾）。
     behavior: opts.behavior ?? { sticker: { enabled: true, inviteProbability: 100, maxPerHour: 0 } },
+    files: opts.files ?? {},
   });
   h.state.profiles[KEY].agentPreset = 'agent-default';
   const st = h.getSocialV2State(KEY);
@@ -142,6 +143,51 @@ await test('额度用完就不发：第二张记 quota，不再投递', { behavi
   assert.equal(second.status, 200, JSON.stringify(second.json));
   await waitFor(() => readLedger(h).some((row) => row.result === 'quota'), { label: '第二张落 quota' });
   assert.equal(sent.filter((call) => SEND_ACTION.test(call.url) && call.body.message.some((seg) => seg.type === 'image')).length, 1);
+});
+
+const SAMPLE_LIB = {
+  'state/stickers.json': [
+    { id: 's1', resId: 's1', url: 'https://public.invalid/1.png', md5: 's1', desc: '吃瓜' },
+    { id: 's2', resId: 's2', url: 'https://public.invalid/2.png', md5: 's2', desc: '摸鱼' },
+    { id: 's3', resId: 's3', url: 'https://public.invalid/3.png', md5: 's3', desc: '笑死' },
+  ],
+};
+
+await test('提示词里给几张参考：被邀请时按配置随机抽', {
+  behavior: { sticker: { enabled: true, inviteProbability: 100, samplePerTurn: 2, maxPerHour: 0 } },
+  files: SAMPLE_LIB,
+}, async ({ h }) => {
+  const block = h.stickerBlockTextV2(KEY);
+  assert.match(block, /【表情包】收藏里有 3 个表情/);
+  const line = block.split('\n').find((item) => item.startsWith('- 库：'));
+  assert.ok(line, '被邀请时要列出参考名字');
+  assert.equal(line.split('：')[1].split('。')[0].split('、').length, 2, '按 samplePerTurn 抽 2 条');
+  assert.match(line, /这些是随手抽的/);
+  for (const label of line.split('：')[1].split('。')[0].split('、')) {
+    assert.ok(['吃瓜', '摸鱼', '笑死'].includes(label), `参考名字来自库：${label}`);
+  }
+});
+
+await test('参考上限 0 就不列名字：只留协议', {
+  behavior: { sticker: { enabled: true, inviteProbability: 100, samplePerTurn: 0, maxPerHour: 0 } },
+  files: SAMPLE_LIB,
+}, async ({ h }) => {
+  const block = h.stickerBlockTextV2(KEY);
+  assert.equal(block.includes('- 库：'), false);
+  assert.match(block, /- 发：/, '协议本身还在');
+});
+
+await test('没配上：留痕，并在下一轮唤醒提醒一次', async ({ h }) => {
+  const rows = await h.serveStickerTextV2(KEY, [{ intent: '这个库里没有' }]);
+  assert.equal(rows[0].result, 'miss');
+  assert.equal(readLedger(h).filter((row) => row.result === 'miss').length, 1, '没配上要落台账');
+  assert.ok(h.getSocialV2State(KEY).stickerMissPending, '记下待提醒的意图');
+  const first = h.buildWakePromptV2(KEY, 'message');
+  const text = typeof first === 'string' ? first : first?.text ?? '';
+  assert.match(text, /上次想配「这个库里没有」没配上/);
+  const second = h.buildWakePromptV2(KEY, 'message');
+  const again = typeof second === 'string' ? second : second?.text ?? '';
+  assert.equal(again.includes('上次想配'), false, '只提醒一次，不反复念');
 });
 
 if (failures) { console.error(`\n${failures} 个用例失败`); process.exit(1); }

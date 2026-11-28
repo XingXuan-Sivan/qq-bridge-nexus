@@ -20,7 +20,7 @@ const settle = (ms = 30) => new Promise((r) => setTimeout(r, ms));
 
 test('① 模块：挑选、切批、提示词、解析与清洗', () => {
   assert.equal(isUndescribed(sticker('a')), true);
-  assert.equal(isUndescribed(sticker('b', { desc: '官方备注' })), false);
+  assert.equal(isUndescribed(sticker('b', { desc: '官方备注' })), true, '官方短名不算说明，看图才知道画的是什么');
   assert.equal(isUndescribed(sticker('c', { localNote: '本地笔记' })), false);
   assert.equal(isUndescribed(sticker('d', { tags: ['开心'] })), false);
   const many = Array.from({ length: 30 }, (_, i) => sticker(`s${i}`));
@@ -121,7 +121,7 @@ const images = (p) => p.content.filter((c) => c.type === 'image').length;
 
 test('② 端到端：启动 → 专用会话看图 → 写进本地表情库；已有说明的不动；多批都能收到', async () => {
   const lib = [
-    sticker('keep', { desc: '已有官方备注' }),
+    sticker('keep', { desc: '已有官方备注', localNote: '本地已有说明' }),
     ...Array.from({ length: 7 }, (_, i) => sticker(`s${i + 1}`)),
   ];
   await withHarness(lib, async (h, port, fetched) => {
@@ -150,7 +150,7 @@ test('② 端到端：启动 → 专用会话看图 → 写进本地表情库；
     const entries = h.getStickerEntries();
     const keep = entries.find((e) => e.id === 'keep');
     assert.equal(keep.desc, '已有官方备注');
-    assert.equal(keep.localNote, '', '已有说明的不动');
+    assert.equal(keep.localNote, '本地已有说明', '已有本地说明的不动');
     const s1 = entries.find((e) => e.id === 's1');
     assert.equal(s1.localNote, '测试图1');
     assert.equal(s1.desc, '', 'QQ 官方备注不改');

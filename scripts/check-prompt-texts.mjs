@@ -89,6 +89,8 @@ const SAMPLE_VARS = {
   'wake.exchange_note': '（第 3 次交接）',
   'sticker.total': 42,
   'sticker.invite': '这一轮可以配一张。',
+  'sticker.sample': '吃瓜、摸鱼、笑死、盯——、大哭、诶嘿、原来如此、你继续编',
+  'sticker.miss': '上次想配「无语」没配上，库里近似的有：汗、嫌弃脸。',
   'sticker.collect': '收用 act（op=collect_sticker）（note:"什么意思", tags:[…]），messageId 可省。',
 };
 

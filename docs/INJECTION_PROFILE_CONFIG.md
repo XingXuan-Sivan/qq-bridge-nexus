@@ -104,7 +104,7 @@
 
 - 上限一列写「—」的是不限，但仍受 `limits.promptBlocks.perBlockDefault` 兜底与总量告警约束。
 - 部分块正文内部的预算由块自己决定（如技能清单按 `skills.maxChars`、黑话表按条数），不占注册表的 `maxChars`。
-- `core-stickers` 只有一个块、一个【表情包】标题，由 `src/runtime/prompt-texts/sticker.md` 渲染（见 `docs/STICKER_PROTOCOL.md` §5）：标题 + 收藏条数常在；被邀请时多出「发」与「场合」两行（`inviteProbability` 命中或为 100）；平台的收藏动作说明单独一行。库为空、能力关掉或总开关关掉时整块不渲染。
+- `core-stickers` 只有一个块、一个【表情包】标题，由 `src/runtime/prompt-texts/sticker.md` 渲染（见 `docs/STICKER_PROTOCOL.md` §5）：标题 + 收藏条数常在；被邀请时多出「发」「场合」与「库」三行（`inviteProbability` 命中或为 100；「库」另需 `samplePerTurn > 0`）；上一轮没配上时补一行「上次想配…没配上」；平台的收藏动作说明单独一行。库为空、能力关掉或总开关关掉时整块不渲染。
 
 ### 2.4 三条渲染路径
 

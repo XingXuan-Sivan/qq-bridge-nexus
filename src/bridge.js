@@ -3063,13 +3063,23 @@ let mediaSweepTimer = null;
       return [];
     }
     await syncStickerLibrary(true);
-    return serveStickerRequests({
+    const rows = await serveStickerRequests({
       requests,
       invited: stickerInviteV2(key).invited,
       quota: stickerQuotaLeftV2(key),
       provider,
       onRecord: (row) => noteStickerRequest(key, row),
     });
+    const state = getSocialV2State(key);
+    const miss = rows.filter((row) => row.result === STICKER_RESULT.miss).pop();
+    if (miss) {
+      // 没配上：把最近的名字记下来，下一轮唤醒在提示词里提醒一次，模型才有机会改口。
+      const near = typeof provider.nearby === 'function' ? provider.nearby(miss.intent, { limit: 3 }) : [];
+      state.stickerMissPending = { intent: miss.intent, near: Array.isArray(near) ? near.slice(0, 3) : [], at: Date.now() };
+    } else if (rows.some((row) => row.result === STICKER_RESULT.sent)) {
+      state.stickerMissPending = null;
+    }
+    return rows;
   }
 
   // ── 搜图并发送（逻辑在 src/web-image.js；管理员私聊专用，socialV2.tools.webImage 默认关闭）──────────
@@ -4948,8 +4958,9 @@ let mediaSweepTimer = null;
   /**
    * 表情块：一个块、一个标题（【表情包】），文案住在提示词模板 `sticker.md`。
    *
-   * 三段各有各的开关：库与能力决定块本身；「发」「场合」跟本轮的邀请走；
-   * 「收」只看平台有没有声明收藏动作——与概率无关，没被邀请也照样能收。
+   * 四段各有各的开关：库与能力决定块本身；「发」「场合」跟本轮的邀请走；
+   * 「库」（随手抽的名字）只在被邀请且有配额时给；「收」只看平台有没有声明收藏动作
+   * ——与概率无关，没被邀请也照样能收。
    */
   function stickerBlockTextV2(key) {
     const sticker = behaviorOf(key).sticker;
@@ -4958,15 +4969,27 @@ let mediaSweepTimer = null;
     if (!provider) return '';
     const total = typeof provider.available === 'function' ? Math.max(0, Math.trunc(Number(provider.available()) || 0)) : stickerEntries.length;
     if (!total) return '';
+    const state = getSocialV2State(key);
     const { probability, invited } = stickerInviteV2(key);
     // 命中轮才给「发」与「场合」：p = 100 时换成节奏版，平时由概率决定这一轮开不开口。
     const invite = !invited ? '' : (probability >= 100 ? '想配就配，刚发过就别连着发。' : '这一轮可以配一张。');
+    const sampleLimit = Math.max(0, Math.min(30, Math.trunc(Number(sticker.samplePerTurn ?? 8)) || 0));
+    const sample = invited && sampleLimit && typeof provider.sample === 'function'
+      ? provider.sample({ limit: sampleLimit }).filter(Boolean).join('、')
+      : '';
+    const miss = state.stickerMissShown
+      ? (state.stickerMissShown.near?.length
+        ? `上次想配「${state.stickerMissShown.intent}」没配上，库里近似的有：${state.stickerMissShown.near.join('、')}。`
+        : `上次想配「${state.stickerMissShown.intent}」没配上，库里没有接近的，换个更具体的说法。`)
+      : '';
     const { opName } = actionNamers({ flags: cfg.tools ?? {} });
     const collect = typeof provider.collectHint === 'function' ? String(provider.collectHint({ opName }) ?? '') : '';
     return promptTexts.render('sticker', {
       'sticker.total': total,
       'sticker.invite': invite,
+      'sticker.sample': sample,
       'sticker.collect': collect,
+      'sticker.miss': miss,
     });
   }
   function slangBlockText(key) {
@@ -16055,6 +16078,10 @@ let mediaSweepTimer = null;
     const st = getSocialV2State(key);
     // 邀请是「每轮掷一次」：新的一轮唤醒重新掷，同一轮里的发送沿用同一个答案。
     st.stickerInvite = null;
+    // 上一轮没配上的表情：只在紧接的那一轮提醒一次，提醒过就清掉，免得一直念。
+    const miss = st.stickerMissPending;
+    st.stickerMissShown = miss && Date.now() - Number(miss.at || 0) < 30 * 60000 ? miss : null;
+    st.stickerMissPending = null;
 
     // v0.3.0 在场人物：只注入本轮未读/最近消息里出现的人，并在注入时按共享策略过滤可见范围。
     const presentIds = [...(st.unread || []), ...(st.recentMessages || []).slice(-6)]

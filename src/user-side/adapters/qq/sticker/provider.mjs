@@ -2,7 +2,7 @@
 //
 // 依赖由核心传入（条目快照、下载成段、投递、记使用次数），本文件不做 IO 决定，
 // 也就不必知道队列、限流、会话 key 长什么样。
-import { findSticker, resolveStickerIntent } from './library.mjs';
+import { findSticker, pickStickerSamples, rankStickerIntents, resolveStickerIntent, stickerLabel } from './library.mjs';
 
 /**
  * 本平台的表情动作（op 名与目录 flag）。工具面按这份声明裁剪：平台没有的 op
@@ -42,6 +42,14 @@ export function createProvider(deps = {}) {
       const sent = await deps.deliver(segment);
       deps.markUsed?.(entry);
       return sent ?? {};
+    },
+    // 提示词里那张「随手抽的」名单：给的是能照着写的名字，不是 id。
+    sample({ limit = 8 } = {}) {
+      return pickStickerSamples(entries(), { limit }).map(stickerLabel).filter(Boolean);
+    },
+    // 没配上时返回几个最近的候选，让模型下一轮改口时有方向。
+    nearby(intent, { limit = 3 } = {}) {
+      return rankStickerIntents(entries(), intent, { limit }).map(({ entry }) => stickerLabel(entry)).filter(Boolean);
     },
     // 收藏动作由平台自己声明：核心只问「怎么收」，不假设工具名与参数。
     collectHint({ opName }) {

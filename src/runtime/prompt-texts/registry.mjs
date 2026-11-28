@@ -36,9 +36,11 @@ export const KNOWN_VARIABLES = Object.freeze([
   'act.list',
   'presence.observeMs',
   'cap.reactions',
-  // 表情包：库条数、本轮邀请语、平台自己的收藏动作说明（没有收藏动作就是空串）。
+  // 表情包：库条数、本轮邀请语、随手抽的名字、上次没配上的提醒、平台自己的收藏动作说明。
   'sticker.total',
   'sticker.invite',
+  'sticker.sample',
+  'sticker.miss',
   'sticker.collect',
   'tool.admin_prompt',
   'wake.reason',

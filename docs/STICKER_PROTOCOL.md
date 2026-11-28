@@ -117,6 +117,16 @@ readStickerRequests(text) -> { text, requests: [{ intent, raw }] }
 - 节奏句与「发」的语感是同一类东西（都是「这一轮什么时候发」），拼成一段注入：节奏句由核心按 `p` 渲染，语感来自平台 `style.md`（§5-B）。
 - **收藏不受概率影响**：收的语感（核心块 `core-sticker-collect`）与收藏动作说明（`act` 的动作描述）只要能力在就恒定出现，未命中轮也照样有，否则模型会以为「这轮不能收」（§5-C）。
 
+#### 命中率：给参考名字 + 没配上要说一声
+
+库里的表情通常只有 QQ 给的官方短名（`desc`），没有人工标签；模型看不见词表，只会按自己的说法写标记，而 `resolveStickerIntent` 的相似度门槛又在 0.34，于是「表情少的时候几乎配不上」。三处修法：
+
+- **给参考名字**（`sticker.samplePerTurn`，0–30，默认 8）：只在被邀请那一轮列 `- 库：吃瓜、摸鱼、瞎……`。抽样是「有备注/标签的优先 → 用得少的优先 → 每轮重洗」，并写明「这些是随手抽的；合适就直接写它们的名字，不合适照写自己的意思」，避免模型硬凑。
+- **没配上要说一声**：某轮请求 `resolve` 为空时落台账 `miss` 并记下意图；下一次唤醒的表情块顶部提示「上次想配『无语』没配上，库里近似的有：汗、嫌弃脸。」——30 分钟内有效、只提醒一次；有近似候选才列名字，没有就让模型换个更具体的说法。提示只进下一轮唤醒，不塞进当轮对话。
+- **补说明的口径**（`isUndescribed`）：官方 `desc` 只算系统短名，不算人工说明；只有 `localNote` 或 `tags` 齐全才认为这条已说明，否则 `describe` 队列永远挑不到人。
+
+`samplePerTurn = 0` 时只写协议、不给参考。
+
 ### 3.4 收藏与查看
 
 标记只负责「发」。收藏、看图、写备注仍然是显式动作，但它们**属于平台能力**，不属于核心工具：
@@ -160,12 +170,18 @@ readStickerRequests(text) -> { text, requests: [{ intent, raw }] }
 - 发：{{sticker.invite}}想配一张时，单独一行写 [[表情:吃瓜]]——括号里换成你想表达的意思（情绪、动作或梗）。系统挑一张最接近的，挑不到就只发文字；一条消息一张、一回合一张，标记本身不会发出去。
 - 场合：接梗、自嘲、无语、告别时来一张，对方发了表情可以回一张；严肃话题、连续刷屏、拿表情敷衍时不发。
 <!-- /if -->
+<!-- if:sticker.sample -->
+- 库：{{sticker.sample}}。这些是随手抽的；合适就直接写它们的名字，不合适照写自己的意思。
+<!-- /if -->
 <!-- if:sticker.collect -->
 - 收：看到对味的可以收一张，顺手写个备注，以后好找；一次别收一堆。{{sticker.collect}}
 <!-- /if -->
+<!-- if:sticker.miss -->
+{{sticker.miss}}
+<!-- /if -->
 ```
 
-- 命中轮约 150 字（现 `core-stickers` 整块约 330 字）；未命中轮只剩标题 + 收，约 55 字。
+- 命中轮约 200 字（含 8 个参考名字；模板本体 360 字，`check-prompt-texts` 可查）；未命中轮只剩标题 + 收，约 55 字。
 - 标题、机制、场合、收都在一个【表情包】下用 `- ` 行区分，段落形态与【送达方式】【能力边界】这些核心块一致。
 
 ### 5.2 变量从哪来
@@ -176,6 +192,10 @@ readStickerRequests(text) -> { text, requests: [{ intent, raw }] }
 | `sticker.invite` | 核心按 `inviteProbability` 渲染 | 命中：`这一轮可以配一张。`；`p = 100`：`想配就配，刚发过就别连着发。` |
 | `sticker.collect` | provider 渲染 | QQ：`收用 act（op=collect_sticker, note:"什么意思", tags:[…]），messageId 可省。` |
 | 条件段 `sticker.invite` | 核心：`p = 100` 或本轮命中 | 控制「发」「场合」两行出不出 |
+| `sticker.sample` | provider `sample()`，核心按 `samplePerTurn` 取几条 | 参考名字：`吃瓜、摸鱼、笑死` |
+| `sticker.miss` | 核心按上一轮的 miss 记录渲染 | `上次想配「无语」没配上，库里近似的有：汗、嫌弃脸。` |
+| 条件段 `sticker.sample` | 被邀请 + 库非空 + `samplePerTurn > 0` | 控制「库」这行出不出 |
+| 条件段 `sticker.miss` | 上一轮有 miss 记录且未过期 | 控制「上次没配上」那行出不出 |
 | 条件段 `sticker.collect` | provider 是否声明了收藏动作 | 控制「收」这行出不出 |
 
 provider 拼工具名时用核心传进来的 `nameOf(group, op)`——就是 `promptVarsV2` 里已有的 `opName()`（`src/bridge.js:16143`，输出 `act（op=collect_sticker）`）。平台自己决定 op 叫什么，核心不写死 `collect_sticker`。
@@ -186,6 +206,8 @@ provider 拼工具名时用核心传进来的 `nameOf(group, op)`——就是 `p
 | --- | --- | --- |
 | 整个块 | `sticker.enabled` + 平台声明 `sticker` 能力 + provider 可用 | 关掉表情 / 平台无能力 / provider 不可用 |
 | 发 + 场合 | 额外要求 `p = 100` 或本轮命中邀请 | 未命中 / `p = 0` |
+| 库（参考名字） | 发 + 场合的条件，且库非空、`samplePerTurn > 0` | 未命中 / 上限 0 / 库为空 |
+| 上次没配上 | 上一轮有 miss 记录（30 分钟内），与本轮是否受邀无关 | 没 miss / 已过 30 分钟 / 已提醒过一次 |
 | 收 | 额外要求 provider 声明了收藏动作；**与概率无关** | 平台只读库（没有收藏动作） |
 
 ### 5.4 顺带修 `src/tools/actions.mjs` 的工具清单链路
@@ -260,8 +282,9 @@ provider 拼工具名时用核心传进来的 `nameOf(group, op)`——就是 `p
 - **P2 出站接线**：`/api/outbox/say`、`/api/send` 与 forward 分支统一走「解析 → 剥离 → provider.resolve → 发图 + 台账」；删专用发送通道；重启可见。
 - **P3 提示词与配置**：新增模板 `sticker.md` 并接进 `core-stickers` 块（一个【表情包】标题；发 / 场合 / 收三段行，条件段见 §5.3）；`act.list` 改走 `actionSummary()` 并列出 op（§5.4）；`behavior.sticker` 收缩为 `enabled` + `inviteProbability` + `maxPerHour`；删 `style.md` 的【表情】段、`buildStickerStrategyHint()`、清单注入；面板与契约同步。
 - **P4 平台化收尾**：`act` 的 sticker op 改由 provider 声明；`provider.mjs` 接口文档化；旧文档的收藏口径并进本文档 §3.4。
+- **P5 命中率**：`sticker.samplePerTurn` + `provider.sample()` 给参考名字；`miss` 落台账并在下一轮唤醒提醒一次；`isUndescribed` 改成只认 `localNote` / `tags`，让 `describe` 队列重新有活干（§3.3）。
 
-每批单独提交，`node scripts\test-audit.mjs` 全绿（P4 之后 169/169）；真群冒烟待跑：写标记 → 出图；写标记但库里没有 → 只出文字；超上限 → 台账 `quota`。
+每批单独提交，`node scripts\test-audit.mjs` 全绿（P5 之后 169/169）；真群冒烟待跑：写标记 → 出图；写标记但库里没有 → 只出文字；超上限 → 台账 `quota`。
 
 ## 9. 决策记录
 
@@ -269,3 +292,4 @@ provider 拼工具名时用核心传进来的 `nameOf(group, op)`——就是 `p
 - **B. 标记语法**：**已定** `[[表情:吃瓜]]`。语法是通用的 `[[<名字>:<参数>]]`，靠注册表扩展（`src/markup/directives.mjs`），表情只是第一个注册者；将来引用、语音、停顿等都复用同一形状，见 §3.1。
 - **C. 收藏动作**：**已定**留在 `act` 里，但 op 列表由平台的 `stickerProvider.actions()` 声明；核心不硬编码任何 sticker op，平台没声明就不出现。
 - **D. 提示词链路**：**已定**表情相关提示词只在 `core-stickers` 一个块里、只用一个【表情包】标题（发 / 场合 / 收三行），文案住模板 `src/runtime/prompt-texts/sticker.md`，工具名与 op 名经 `nameOf()` 从动作注册表现算；不再出现【配图】【收藏】【表情】多个标题，也不再在 `library.mjs` / `bridge.js` 手写串。同时修 `act.list` 看不到 op 名、`actionSummary()` 无调用方两处（§5.4）。
+- **E. 命中率**：**已定**——每轮给几条参考名字（`samplePerTurn`，0 = 不给），抽样「有备注/标签优先 → 用得少优先 → 随机」；没配上时下一轮唤醒提醒一次；`isUndescribed` 不再把官方 `desc` 当说明。见 §3.3。

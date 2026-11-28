@@ -35,11 +35,12 @@ export const DEFAULT_BEHAVIOR = deepFreeze({
     commands: true,
     slang: 'none',
   },
-  // 表情包：开关、每轮被邀请发表情的概率（0–100）、每小时上限（0 = 不限）。
+  // 表情包：开关、每轮被邀请发表情的概率（0–100）、提示词里给几张参考、每小时上限（0 = 不限）。
   // 收藏的限速与体积门槛属于平台资源，在 platform.yml 的 behaviorFields 里。
   sticker: {
     enabled: false,
     inviteProbability: 20,
+    samplePerTurn: 8,
     maxPerHour: 12,
   },
   prompt: '',
@@ -184,6 +185,7 @@ const FIELD_TYPES = Object.freeze({
   'delivery.slang': 'slang',
   'sticker.enabled': 'boolean',
   'sticker.inviteProbability': 'percent',
+  'sticker.samplePerTurn': 'count',
   'sticker.maxPerHour': 'count',
 });
 
@@ -451,6 +453,7 @@ const FIELD_LABELS = Object.freeze({
   'delivery.slang': { label: '黑话提示给谁看', hint: 'none 不注入 / group 只群聊 / all 全部。' },
   'sticker.enabled': { label: '允许发表情包', hint: '关掉就只发文字。' },
   'sticker.inviteProbability': { label: '每轮被邀请发表情的概率', hint: '0 = 不发；100 = 想发就发，节奏自己把握。' },
+  'sticker.samplePerTurn': { label: '每轮给几张表情参考', hint: '随机抽几张列进提示词，方便照着写名字；0 = 只写协议、不给参考。' },
   'sticker.maxPerHour': { label: '每小时最多发几张', hint: '兜底上限，0 = 不限。' },
 });
 

@@ -23,9 +23,14 @@ export const TAGS_PER_STICKER = 5;
 export const TONES = ['cute', 'neutral', 'fierce', 'rude'];
 const TONE_TAG = { fierce: '偏凶', rude: '粗口' };
 
-/** 这张表情还没有任何说明（官方备注、本地笔记、标签都空）。 */
+/**
+ * 这张表情还没有本地说明：`localNote` 与 `tags` 都空。
+ *
+ * 官方 `desc` 不算——那只是 QQ 给的短名（「被创到了」「盯——」），看图才能知道
+ * 画的是什么、什么场合能用；把 `desc` 当「已说明」会让补说明永远挑不到人。
+ */
 export function isUndescribed(e) {
-  return !!e && !String(e.desc ?? '').trim() && !String(e.localNote ?? '').trim() && !(Array.isArray(e.tags) && e.tags.length);
+  return !!e && !String(e.localNote ?? '').trim() && !(Array.isArray(e.tags) && e.tags.length);
 }
 
 /** 挑出要补说明的表情（保持表情库原顺序）。 */

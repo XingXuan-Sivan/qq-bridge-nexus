@@ -248,18 +248,10 @@ function diceCoefficient(a, b) {
   return (2 * hit) / (a.length - 1 + (b.length - 1));
 }
 
-/**
- * 按「意思」找表情：模型说「想发一张吃瓜的」，不该逼它记住 id。
- *
- * 打分（取最高一项）：`desc`/`localNote`/`aliases` 完全相等 1、互相包含 0.9、
- * 二元组 Dice（≥0.34 才算）；`tags` 命中 +0.2，上限 0.95。
- * 多个候选取 `score × (1/(1+useCount))^0.25` 加权抽签 —— 常用的略占优，但不至于永远同一张。
- * 一个都匹配不上就返回 null：宁可明确报错，也不要随机发一张不合氛围的图。
- */
-export function resolveStickerIntent(entries, intent, { rng = Math.random } = {}) {
+/** 按意图给每个条目打分（不抽签）：分数只描述「像不像」，挑中了怎么加权由调用方决定。 */
+function scoreByIntent(list, intent) {
   const key = intentKey(intent);
-  if (!key) return null;
-  const list = (Array.isArray(entries) ? entries : []).map(normalizeStickerEntry).filter(Boolean);
+  if (!key) return [];
   const scored = [];
   for (const entry of list) {
     const labels = [entry.desc, entry.localNote, ...(entry.aliases || [])].map(intentKey).filter(Boolean);
@@ -280,6 +272,21 @@ export function resolveStickerIntent(entries, intent, { rng = Math.random } = {}
     if ((entry.tags || []).some((tag) => intentKey(tag) && key.includes(intentKey(tag)))) score = Math.min(0.95, score + 0.2);
     scored.push({ entry, score });
   }
+  return scored;
+}
+
+const normalizePool = (entries) => (Array.isArray(entries) ? entries : []).map(normalizeStickerEntry).filter(Boolean);
+
+/**
+ * 按「意思」找表情：模型说「想发一张吃瓜的」，不该逼它记住 id。
+ *
+ * 打分（取最高一项）：`desc`/`localNote`/`aliases` 完全相等 1、互相包含 0.9、
+ * 二元组 Dice（≥0.34 才算）；`tags` 命中 +0.2，上限 0.95。
+ * 多个候选取 `score × (1/(1+useCount))^0.25` 加权抽签 —— 常用的略占优，但不至于永远同一张。
+ * 一个都匹配不上就返回 null：宁可明确报错，也不要随机发一张不合氛围的图。
+ */
+export function resolveStickerIntent(entries, intent, { rng = Math.random } = {}) {
+  const scored = scoreByIntent(normalizePool(entries), intent);
   if (!scored.length) return null;
   const weighted = scored.map((item) => ({ ...item, weight: item.score * (1 / (1 + (item.entry.useCount || 0))) ** 0.25 }));
   const total = weighted.reduce((sum, item) => sum + item.weight, 0);
@@ -289,6 +296,49 @@ export function resolveStickerIntent(entries, intent, { rng = Math.random } = {}
     if (roll <= 0) return item;
   }
   return weighted[weighted.length - 1];
+}
+
+/** 没配上时列几个最近的候选（按分数降序），给模型一个改口的方向。 */
+export function rankStickerIntents(entries, intent, { limit = 3, floor = 0.34 } = {}) {
+  const n = Math.max(0, Math.min(10, Number(limit) || 0));
+  if (!n) return [];
+  return scoreByIntent(normalizePool(entries), intent)
+    .filter((item) => item.score >= floor)
+    .sort((a, b) => b.score - a.score)
+    .slice(0, n);
+}
+
+/** 显示给模型的名字：优先官方短标签 `desc`，没有就用本地说明。 */
+export function stickerLabel(entry) {
+  const item = entry || {};
+  return sanitizeStickerText(item.desc, 24) || sanitizeStickerText(item.localNote, 24);
+}
+
+/**
+ * 随机抽几张写进提示词，让模型直接照着名字写。
+ *
+ * 抽签规则：有本地说明或标签的优先（那才是能精确对上的词），其次用得少的优先，
+ * 同分随机；抽完再打散一次，免得连续几轮都是同一批。
+ */
+export function pickStickerSamples(entries, { limit = 8, rng = Math.random } = {}) {
+  const n = Math.max(0, Math.min(30, Number(limit) || 0));
+  const list = normalizePool(entries).filter((entry) => stickerLabel(entry));
+  if (!n || !list.length) return [];
+  const shuffle = (items) => {
+    const out = items.slice();
+    for (let i = out.length - 1; i > 0; i -= 1) {
+      const j = Math.floor((Number(rng()) || 0) * (i + 1));
+      [out[i], out[j]] = [out[j], out[i]];
+    }
+    return out;
+  };
+  const ranked = shuffle(list).map((entry, index) => ({
+    entry,
+    index,
+    noted: String(entry.localNote ?? '').trim() || (entry.tags || []).length ? 0 : 1,
+  }));
+  ranked.sort((a, b) => a.noted - b.noted || (a.entry.useCount || 0) - (b.entry.useCount || 0) || a.index - b.index);
+  return shuffle(ranked.slice(0, n).map((item) => item.entry));
 }
 
 /** 命中意图后记下这个说法（最多留 5 个），下次同一种说法能直接对上。 */

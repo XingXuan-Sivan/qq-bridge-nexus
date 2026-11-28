@@ -24,6 +24,7 @@
       "properties": {
         "enabled": { "type": "boolean", "description": "平台声明 sticker 能力时才出现。" },
         "inviteProbability": { "type": "integer", "minimum": 0, "maximum": 100, "description": "每轮被邀请发表情的概率（%）。0 = 不发；100 = 想发就发。" },
+        "samplePerTurn": { "type": "integer", "minimum": 0, "maximum": 30, "description": "每轮在提示词里随机给几张表情参考；0 = 只写协议、不给参考。" },
         "maxPerHour": { "type": "integer", "minimum": 0, "description": "每小时最多发几张，兜底上限；0 = 不限。" }
       }
     },

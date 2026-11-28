@@ -28,9 +28,10 @@ test('内核兜底：两组齐全、深冻结、不含触发面与时间节拍',
   assert.equal('deferred' in DEFAULT_BEHAVIOR, false, '延后回话的时长边界归调度段 turn.deferred');
   assert.equal('merge' in DEFAULT_BEHAVIOR.delivery, false, '合批改为调度段的 trigger.events.backlog');
   assert.equal(DEFAULT_BEHAVIOR.delivery.slang, 'none');
-  assert.deepEqual(Object.keys(DEFAULT_BEHAVIOR.sticker).sort(), ['enabled', 'inviteProbability', 'maxPerHour']);
+  assert.deepEqual(Object.keys(DEFAULT_BEHAVIOR.sticker).sort(), ['enabled', 'inviteProbability', 'maxPerHour', 'samplePerTurn']);
   assert.equal(DEFAULT_BEHAVIOR.sticker.inviteProbability, 20);
   assert.equal(DEFAULT_BEHAVIOR.sticker.maxPerHour, 12);
+  assert.equal(DEFAULT_BEHAVIOR.sticker.samplePerTurn, 8);
   assert.equal(DEFAULT_BEHAVIOR[BEHAVIOR_PROMPT_KEY], '');
 
   // 深冻结：嵌套对象与数组都不能被就地改。

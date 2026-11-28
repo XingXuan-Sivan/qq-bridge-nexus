@@ -2388,8 +2388,16 @@ let mediaSweepTimer = null;
     });
     registerCoreBlock({
       id: 'core-stickers', label: '表情包', slot: 'resources', priority: 170,
+      profiles: ['wake', 'continuity'], timing: 'every-wake',
       // 稳定部分（标题、发、收）按台账折叠成一行引用；参考名字、提醒、上次没配上这些每轮会变的行照给。
       render: ({ stickerText } = {}) => stickerText || ''
+    });
+    // 段内续谈的正文：续期只带「上一句 + 这段时间的新消息」，所以它自己就是一个块——
+    // 这样续期和唤醒走同一条渲染链路，想跟着续期出现的块只要声明 continuity。
+    registerCoreBlock({
+      id: 'core-continuity', label: '段内续谈', slot: 'head', priority: 10,
+      profiles: ['continuity'], timing: 'every-wake',
+      render: ({ continuityText } = {}) => continuityText || ''
     });
     registerCoreBlock({
       id: 'core-state', label: '此刻状态', slot: 'situation', priority: 190,
@@ -14746,9 +14754,12 @@ let mediaSweepTimer = null;
       wakeCtx = wakePromptCtx(key, opts.wakeReason, blockPlan);
       if (opts.continuity) {
         // 段内增量：不给完整快照，也不重复规则——只带「上一句 + 这段时间的新消息」。
+        // 正文自己也是一个块，续期和唤醒共用同一条渲染链路：声明了 continuity 的块（表情包等）
+        // 自然跟着出现，没声明的照旧只在唤醒里出现。
         const cont = continuityPromptV2(key, opts.continuity);
-        promptText = cont.text;
         wakeSnapshot = cont.snapshot;
+        wakeRender = corePromptBlocks.renderProfileSync('continuity', { ...wakeCtx, continuityText: cont.text });
+        promptText = wakeRender.text;
       } else {
         wakeRender = corePromptBlocks.renderProfileSync('wake', wakeCtx);
         promptText = wakeRender.text;
@@ -14879,8 +14890,10 @@ let mediaSweepTimer = null;
     const roleDelivered = roleBlock?.status === 'injected' || roleBlock?.status === 'truncated';
     if (roleFpAtBuild && roleDelivered) roleRefresh.markSeen(key, sessionId, roleFpAtBuild);
     if (opts.wakeReason) { tokenMiss.clearNotice(key); backfillNotices.delete(key); }
-    if (blockPlan) promptBlocks.delivered(key, sessionId, blockPlan);
-    if (wakeRender) {
+    // 续期只「沿用」回合开始时的折叠判定：不推进台账，否则一个段里十几次续谈会把
+    // 引用行反复撑成全文，折叠就失去意义了。
+    if (blockPlan && !opts.continuity) promptBlocks.delivered(key, sessionId, blockPlan);
+    if (wakeRender && !opts.continuity) {
       noteWakeBudget({ key, sessionId, reason: opts.wakeReason, render: wakeRender, snapshotChars, totalChars: modelText.length, blockPlan });
     }
     if (wakeSnapshot && isCurrentSession(key, sessionId)
@@ -16164,6 +16177,9 @@ let mediaSweepTimer = null;
     let ctx;
     if (profile === 'context') {
       ctx = { nowText: nowLine(new Date().toLocaleString('zh-CN', { hour12: false }), Intl.DateTimeFormat().resolvedOptions().timeZone), slangText: cfg.slang?.enabled === false ? '' : buildSlangContext(slangEntries, cfg.slang?.injectMax ?? 8) };
+    } else if (profile === 'continuity') {
+      // 续期正文也是块；预览用空窗口，只关心「哪些块会跟着出现」。
+      ctx = { ...wakeCtx, continuityText: continuityPromptV2(key, { lastLine: '', exchanges: 0 }).text };
     } else {
       ctx = wakeCtx;
     }

@@ -238,14 +238,14 @@ test('deferred 钳制：超过 maxQuietMs 的承诺被截断', async () => {
   });
 });
 
-test('提醒档位不存在：注册表只认 wake / context，reminder 注册被拒且渲染为空', async () => {
+test('提醒档位不存在：注册表只认 wake / context / continuity，reminder 注册被拒且渲染为空', async () => {
   const { PROMPT_BLOCK_PROFILES, createPromptBlockRegistry } = await import('../src/plugins/prompt-blocks.mjs');
-  assert.deepEqual(PROMPT_BLOCK_PROFILES, ['wake', 'context']);
+  assert.deepEqual(PROMPT_BLOCK_PROFILES, ['wake', 'context', 'continuity']);
   const logs = [];
   const registry = createPromptBlockRegistry({ log: (line) => logs.push(line) });
   const ok = registry.register({ id: 'legacy-reminder', render: () => '不该出现的提醒', profiles: ['reminder'] }, 'core');
   assert.equal(ok, false, 'reminder 档位必须注册不进来');
-  assert.match(logs.join('\n'), /profiles 只能是 wake \/ context 的子集/);
+  assert.match(logs.join('\n'), /profiles 只能是 wake \/ context \/ continuity 的子集/);
   assert.equal(registry.renderProfileSync('reminder', {}).text, '');
   assert.equal(registry.renderProfileSync('reminder', {}).blocks.length, 0);
 });

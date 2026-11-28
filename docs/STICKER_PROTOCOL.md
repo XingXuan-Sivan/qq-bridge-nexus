@@ -196,6 +196,8 @@ readStickerRequests(text) -> { text, requests: [{ intent, raw }] }
 
 判定在 `src/bridge.js`：`planFor('sticker', stickerStableTextV2(key))` → `blockPlan.sticker`；渲染由 `stickerBlockRenderedV2(key, plan)` 负责（`plan.delivery === 'ref'` 换引用行），动态行始终拼在最后。这样「收藏条数/发法」不会每轮重复，而「这轮已经提醒过了」「参考换了」仍能每轮看见。
 
+表情块声明的是 `profiles: ['wake', 'continuity']`：段内续谈也是新回合，表情块与提醒行照样出现，只是沿用唤醒那一刻的折叠判定（续期不推进强刷计数）。续期正文本身是 `core-continuity` 块，两个档案共用 `renderProfileSync` 这一条渲染链路。
+
 ### 5.4 变量从哪来
 
 | 变量 | 谁提供 | 内容 |

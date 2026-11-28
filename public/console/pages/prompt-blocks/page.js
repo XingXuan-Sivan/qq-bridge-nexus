@@ -37,7 +37,7 @@ const STATUS_LABEL = {
   idle: ['未调用', 'tag'],
 };
 
-const PROFILE_LABEL = { wake: '唤醒', context: '前置上下文' };
+const PROFILE_LABEL = { wake: '唤醒', context: '前置上下文', continuity: '段内续谈' };
 
 // 投递方式：full 全文、ref 一行引用、omit 本轮不带。
 const DELIVERY_LABEL = {

@@ -123,3 +123,28 @@ test('core-skills：技能只以「名字 + 一句说明」进提示，关掉后
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+// 段内续期：不再是另写一段话术，正文与唤醒共用同一条块渲染链路。
+// 判据：正文块在；声明过 continuity 的表情块跟着出现且照常掷提醒；只声明 wake 的块不重复出现。
+test('core-continuity：续期走同一条块渲染，声明 continuity 的块跟着出现', async () => {
+  const WAKE_KEY = 'qq:group:456';
+  const files = { 'state/stickers.json': [{ id: 'a1', resId: 'a1', url: 'https://public.invalid/a1.png', md5: 'a1', desc: '吃瓜' }] };
+  const bridge = await bridgeHarness({
+    behavior: { sticker: { enabled: true, nudgeChance: 1 } },
+    files,
+    savedState: { sessions: {}, socialV2: { conversations: {} } },
+  });
+  bridge.setReady(true);
+  try {
+    const out = await bridge.deliverPromptNow(WAKE_KEY, '', { wakeReason: 'poke', continuity: { lastLine: '刚说到那家店', exchanges: 2 } });
+    assert.equal(out.ok, true, JSON.stringify(out));
+    const text = (bridge.calls.prompts.at(-1)?.content ?? []).map((part) => String(part?.text ?? '')).join('\n');
+    assert.match(text, /（接着上面那段说。）/, '续期正文要跟着出现');
+    assert.match(text, /【表情包】收藏里有 1 个表情/, '声明了 continuity 的表情块跟着出现');
+    assert.match(text, /- 提醒：这一轮可以配一张表情，写法见上。/, '续期照常掷提醒');
+    assert.doesNotMatch(text, /【会话令牌】/, '只声明 wake 的块不跟着出现');
+    assert.doesNotMatch(text, /【进行中的话题】/, '记忆块也不跟着出现');
+  } finally {
+    await bridge.close();
+  }
+});

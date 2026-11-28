@@ -28,10 +28,12 @@ export const PROMPT_BLOCK_ID_RE = /^[a-z][a-z0-9-]{1,39}$/;
 //   tail      = 操作者塞进来的临时材料（托付、定时任务、消息快照）
 export const PROMPT_BLOCK_SLOTS = ['head', 'identity', 'behavior', 'resources', 'situation', 'action', 'tail'];
 
-// 提示词档案：同一批块可以出现在不同用途的提示词里。
-//   wake     = 唤醒提示词（buildWakePromptV2）
-//   context  = 唤醒前的前导段（当前时间 + 黑话表，见 withSlangContext）
-export const PROMPT_BLOCK_PROFILES = ['wake', 'context'];
+// 提示词档案：同一批块可以出现在不同用途的提示词里，块自己声明参与哪几种。
+//   wake       = 唤醒提示词（buildWakePromptV2）
+//   context    = 唤醒前的前导段（当前时间 + 黑话表，见 withSlangContext）
+//   continuity = 段内续谈（deliverPromptNow 的 continuity 分支）：只给这一段的新消息，
+//                块想跟着出现就声明 continuity，没声明的自然不出现。
+export const PROMPT_BLOCK_PROFILES = ['wake', 'context', 'continuity'];
 
 // 出现时机：every-wake 每次都试；reason 只在指定原因时试（支持 `memberJoin` 前缀匹配
 // `memberJoin:member_start`）；on-event / on-change 由块自己按上下文决定是否为空
@@ -62,7 +64,7 @@ export function createPromptBlockRegistry({ log = () => {}, maxTotalChars = null
     if (definition.slot !== undefined && !PROMPT_BLOCK_SLOTS.includes(definition.slot)) return `slot 非法：${definition.slot}（只能是 ${PROMPT_BLOCK_SLOTS.join(' / ')}）`;
     if (definition.timing !== undefined && !PROMPT_BLOCK_TIMINGS.includes(definition.timing)) return `timing 非法：${definition.timing}`;
     if (definition.timing === 'reason' && !(Array.isArray(definition.reasons) && definition.reasons.length)) return 'timing=reason 的块必须写明 reasons';
-    if (definition.profiles !== undefined && (!Array.isArray(definition.profiles) || definition.profiles.some((p) => !PROMPT_BLOCK_PROFILES.includes(p)))) return 'profiles 只能是 wake / context 的子集';
+    if (definition.profiles !== undefined && (!Array.isArray(definition.profiles) || definition.profiles.some((p) => !PROMPT_BLOCK_PROFILES.includes(p)))) return `profiles 只能是 ${PROMPT_BLOCK_PROFILES.join(' / ')} 的子集`;
     if (definition.settings !== undefined && !Array.isArray(definition.settings)) return 'settings 必须是数组';
     return null;
   }

@@ -67,13 +67,14 @@
   - `every-wake`：每次都试；
   - `reason`：只在 `reasons` 命中的唤醒原因出现（`memberJoin` 会命中 `memberJoin:member_start`）；
   - `on-event` / `on-change`：注册表不筛选，块自己按上下文返回空串决定不注。
-- **profiles（出现在哪种提示词）**：`wake`（唤醒）/ `reminder`（回合收尾提醒）/ `context`（唤醒前导段：当前时间、黑话表）。不写就是 `['wake']`。
+- **profiles（出现在哪种提示词）**：`wake`（唤醒）/ `context`（唤醒前导段：当前时间、黑话表）/ `continuity`（段内续谈）。不写就是 `['wake']`。块只在声明过的档案里出现：续期想带上哪一块，就让那块把 `continuity` 写进 `profiles`，不必在续期模板里再描述一遍。
 
 ### 2.3 内置块清单
 
 | 块 | slot / 优先级 | timing | profiles | 单块上限 |
 | --- | --- | --- | --- | --- |
 | `core-backfill-notice` | head / 10 | on-event | wake | — |
+| `core-continuity` | head / 10 | every-wake | continuity | — |
 | `core-token-notice` | head / 20 | on-event | wake | — |
 | `core-persona-refresh` | head / 30 | on-event | wake | — |
 | `core-now` | head / 100 | every-wake | context | — |
@@ -86,7 +87,7 @@
 | `core-style` | behavior / 148 | every-wake | wake | — |
 | `core-proactivity` | behavior / 150 | every-wake | wake | — |
 | `core-skills` | resources / 160 | every-wake | wake | — |
-| `core-stickers` | resources / 170 | every-wake | wake | — |
+| `core-stickers` | resources / 170 | every-wake | wake + continuity | — |
 | `core-reply-rhythm` | situation / 180 | every-wake | wake | — |
 | `core-state` | situation / 190 | every-wake | wake | — |
 | `core-wake-info` | situation / 200 | every-wake | wake | — |
@@ -110,13 +111,14 @@
 
 | 路径 | 用途 | 顺序 | 上限 |
 | --- | --- | --- | --- |
-| `renderProfileSync(profile, ctx)` | 唤醒 / 回合收尾 / 前导段 | slot 顺序，再 priority | 只做单块 `maxChars`（超出截断）；不做总量裁剪，总量由调用方记台账并告警 |
+| `renderProfileSync(profile, ctx)` | 唤醒 / 段内续谈 / 前导段 | slot 顺序，再 priority | 只做单块 `maxChars`（超出截断）；不做总量裁剪，总量由调用方记台账并告警 |
 | `renderBlockSync(id, ctx)` | 需要就地拼接的单个段落（消息快照等） | — | 单块 `maxChars` |
 | `render(ctx)` | 插件追加段（异步） | priority | 单块 `maxChars` + `limits.maxPromptAppendChars` 总量栅栏：放不下的块**整块**跳过（`status='budget'`），不截半句 |
 
 - 块只返回自己的正文，分隔符（`\n\n`）由注册表统一加；拼接时跳过空块，不会留下空行。
 - 内置块的 `render` 必须是同步的；返回 Promise 会被判为失败（避免「偷偷异步」把文本变成空串）。
 - 每次渲染都把状态与字数记在块自己头上（`injected` / `truncated` / `empty` / `off` / `timing` / `budget` / `error`），控制台的「本轮实际」列与体量台账据此展示。
+- 段内续谈也是一次渲染：续期正文本身就是 `core-continuity` 块，其余块只有在 `profiles` 里声明了 `continuity` 才跟着出现。续期沿用唤醒时刻的折叠判定（`blockPlan`），不推进强刷计数——否则一个段里十几次续谈会把引用行反复撑回全文。
 
 ### 2.5 页面：聊天行为 › 注入块
 
@@ -133,7 +135,7 @@
 | 引用 | 本会话上下文里已有，只给了一行引用 |
 | 不带 | 这一轮根本没放（通道不允许 / 内容为空 / 被关掉） |
 
-预览：选会话 + 唤醒原因 → `POST /api/prompt-preview {key, reason}`，返回分块正文与字数、是否超告警阈值；不写 state、不调模型。
+预览：选会话 + 档案（`wake` / `context` / `continuity`）+ 唤醒原因 → `POST /api/prompt-preview {key, profile, reason}`，返回分块正文与字数、是否超告警阈值；不写 state、不调模型。选 `continuity` 时按「刚聊到一半、期间没有新消息」渲染，用来确认续期实际会带哪几块。
 读写：`GET / PATCH /api/prompt-blocks`，body 为 `{ promptBlocks?, limits?, delivery? }`。
 
 ### 2.6 与插件的关系

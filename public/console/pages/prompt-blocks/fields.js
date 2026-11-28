@@ -77,6 +77,7 @@ export const PROMPT_BLOCK_FIELDS = {
       options: [
         { value: 'wake', label: '唤醒（wake）' },
         { value: 'context', label: '前置上下文（context）' },
+        { value: 'continuity', label: '段内续谈（continuity）' },
       ],
       value: 'wake',
     },

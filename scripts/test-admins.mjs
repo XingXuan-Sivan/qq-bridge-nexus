@@ -19,12 +19,12 @@ configureKeys({
 {
   const admins = normalizeAdmins([
     { qq: '100001', caps: ['approve', 'approve', 'nope'] },
-    { qq: '1000000002', name: '  ', caps: [], notify: false, exemptPassive: false },
+    { qq: '1000000002', name: '  ', caps: [], exemptPassive: false },
   ], { owner: '100001' });
   assert.equal(admins.length, 1, 'owner 不应出现在管理员名单里');
   assert.equal(admins[0].qq, '1000000002');
   assert.equal(admins[0].name, '管理员 0002');
-  assert.equal(admins[0].notify, false);
+  assert.equal('notify' in admins[0], false, '通知开关已删除：静音某人就是收回他的审批能力位');
   assert.equal(admins[0].exemptPassive, false);
   assert.deepEqual(admins[0].caps, []);
 }

@@ -25,6 +25,12 @@
   "admin": {
     "enabled": false
   },
+  "approvals": {
+    "notify": true,
+    "targets": ["requester", "owner", "admins"],
+    "timeoutMin": 5,
+    "keepRecords": 200
+  },
   "crossGroup": {
     "enabled": false,
     "links": []

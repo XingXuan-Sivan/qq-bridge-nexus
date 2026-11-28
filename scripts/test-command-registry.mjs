@@ -55,7 +55,7 @@ test('迁移条目：handler 收到 ctx 与参数，返回值透传', async () =
     id: 'role', name: '/role', permission: 'owner',
     handler: async (ctx) => { seen = ctx; return { ok: true, echoed: ctx.arg }; },
   });
-  const result = await registry.dispatch('/role 魅魔', { key: 'group:1', kind: 'group', isOwner: true });
+  const result = await registry.dispatch('/role 魅魔', { key: 'group:1', kind: 'group', actor: { role: 'owner' } });
   assert.equal(result.handled, true);
   assert.equal(result.result.echoed, '魅魔');
   assert.equal(seen.key, 'group:1');
@@ -66,7 +66,7 @@ test('权限：非 owner 打 owner 命令被拒，且不执行 handler', async (
   const { registry } = makeRegistry();
   let called = false;
   registry.register({ id: 'role', name: '/role', permission: 'owner', handler: async () => { called = true; } });
-  const result = await registry.dispatch('/role', { isOwner: false });
+  const result = await registry.dispatch('/role', { actor: { role: 'user' } });
   assert.equal(result.denied, true);
   assert.equal(result.reason, 'permission');
   assert.equal(called, false);
@@ -76,15 +76,15 @@ test('scope：私聊命令在群里被拒，群命令在私聊被拒', async () 
   const { registry } = makeRegistry();
   registry.register({ id: 'p', name: '/p', scope: 'private', permission: 'all', handler: async () => {} });
   registry.register({ id: 'g', name: '/g', scope: 'group', permission: 'all', handler: async () => {} });
-  assert.equal((await registry.dispatch('/p', { kind: 'group', isOwner: true })).reason, 'scope');
-  assert.equal((await registry.dispatch('/g', { kind: 'private', isOwner: true })).reason, 'scope');
-  assert.equal((await registry.dispatch('/p', { kind: 'private', isOwner: false })).handled, true);
+  assert.equal((await registry.dispatch('/p', { kind: 'group', actor: { role: 'owner' } })).reason, 'scope');
+  assert.equal((await registry.dispatch('/g', { kind: 'private', actor: { role: 'owner' } })).reason, 'scope');
+  assert.equal((await registry.dispatch('/p', { kind: 'private', actor: { role: 'user' } })).handled, true);
 });
 
 test('handler 抛错：主链继续，结果带 error', async () => {
   const { registry, logs } = makeRegistry();
   registry.register({ id: 'boom', name: '/boom', permission: 'all', handler: async () => { throw new Error('kaboom'); } });
-  const result = await registry.dispatch('/boom', { isOwner: true });
+  const result = await registry.dispatch('/boom', { actor: { role: 'owner' } });
   assert.equal(result.handled, true);
   assert.match(result.error.message, /kaboom/);
   assert.ok(logs.some((line) => line.includes('执行失败')));
@@ -167,7 +167,7 @@ function makeBuiltinHarness(overrides = {}) {
   };
   const registry = createCommandRegistry({ log: (line) => logs.push(line) });
   for (const definition of createBuiltinCommands(deps)) registry.register(definition);
-  const run = (text, ctx = {}) => registry.dispatch(text, { key: 'group:1', kind: 'group', id: '1', cfg: {}, isOwner: true, ...ctx });
+  const run = (text, ctx = {}) => registry.dispatch(text, { key: 'group:1', kind: 'group', id: '1', cfg: {}, actor: { role: 'owner' }, ...ctx });
   return { registry, harness, run };
 }
 

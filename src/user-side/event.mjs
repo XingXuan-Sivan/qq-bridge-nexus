@@ -26,6 +26,14 @@ export const NOTICE_TYPES = Object.freeze([
 /** 必须能回答「谁做的」的通知类型：没有当事人的通知（成员事件）只认 target。 */
 const NOTICE_NEEDS_ACTOR = Object.freeze(['poke', 'reaction']);
 
+/**
+ * 请求类事件的闭集（`request.type` 的取值域）。
+ *
+ * 请求和消息不一样：它不发生在会话里（好友申请连会话都还没有），也一定要有人
+ * 做决定才有下文。平台把厂商的 request 翻译成这两种之一，核心只按「要不要我决定」处理。
+ */
+export const REQUEST_TYPES = Object.freeze(['request.friend', 'request.group']);
+
 // `message.group` / `message.private` / `agent.turn`：至少两段，限定字符集。
 const TYPE_RE = /^[a-z][a-z0-9_-]{0,31}(\.[a-z0-9_-]{1,32}){1,2}$/;
 const CONVERSATION_TYPE_RE = /^[a-z][a-z0-9_-]{0,31}$/;
@@ -192,7 +200,10 @@ export function validateUnifiedEvent(raw, origin = {}) {
 
   const conversationRaw = raw.conversation;
   let conversation = null;
-  if (!conversationRaw || typeof conversationRaw !== 'object' || Array.isArray(conversationRaw)) {
+  if (conversationRaw === undefined || conversationRaw === null) {
+    // 平台请求不一定是「某个会话里发生的事」：好友申请来自一个还不存在的会话。
+    if (kind !== 'request') fail(errors, 'conversation 必须是 { type, id }');
+  } else if (typeof conversationRaw !== 'object' || Array.isArray(conversationRaw)) {
     fail(errors, 'conversation 必须是 { type, id }');
   } else {
     const convType = text(conversationRaw.type, 32).toLowerCase();
@@ -269,6 +280,29 @@ export function validateUnifiedEvent(raw, origin = {}) {
     }
   }
 
+  let request = null;
+  if (kind === 'request') {
+    const requestRaw = raw.request && typeof raw.request === 'object' && !Array.isArray(raw.request) ? raw.request : null;
+    if (!REQUEST_TYPES.includes(type)) {
+      fail(errors, `未知请求类型：${type || '(空)'}`);
+    } else if (!requestRaw) {
+      fail(errors, '请求事件必须带 request');
+    } else {
+      // flag 是平台回执用的凭据（OneBot 的 flag）；没有它就没法把决定交回平台。
+      const flag = text(requestRaw.flag, 256);
+      if (!flag) fail(errors, 'request.flag 不能为空（平台要靠它回执决定）');
+      else {
+        request = {
+          type: type.slice('request.'.length),
+          flag,
+          ...(text(requestRaw.subType, 32) ? { subType: text(requestRaw.subType, 32) } : {}),
+          ...(text(requestRaw.comment, 200) ? { comment: text(requestRaw.comment, 200) } : {}),
+          ...(text(requestRaw.groupName, 100) ? { groupName: text(requestRaw.groupName, 100) } : {}),
+        };
+      }
+    }
+  }
+
   const ext = raw.ext && typeof raw.ext === 'object' && !Array.isArray(raw.ext) ? raw.ext : {};
 
   if (errors.length) return { ok: false, errors, event: null };
@@ -291,6 +325,7 @@ export function validateUnifiedEvent(raw, origin = {}) {
       actor,
       message,
       notice,
+      request,
       ext,
     },
   };

@@ -1951,7 +1951,25 @@ export async function startConsoleFixture({ port = 0, original = false, htmlPath
             displayName: state.displayNames?.[item.key] ?? '',
             health: { key: item.key, status: 'online', checkedAt: timestamp, error: '' },
           })) });
-          case '/api/pending': return json({ pending: [{ key: 'qq:group:123456789', kind: 'approval', toolName: '演示工具', reason: '等待管理员确认（离线示例）' }] });
+          case '/api/pending': return json({ pending: [{
+            key: 'qq:group:123456789', kind: 'approval', approvalId: 17, state: 'pending', sessionId: 'demo-session',
+            type: 'agent-operation', typeLabel: 'Agent 操作', toolName: '演示工具', title: '',
+            reason: '等待管理员确认（离线示例）', argsKnown: false,
+            createdAt: timestamp - 60_000, expiresAt: timestamp + 240_000,
+          }] });
+          // 审批已处理记录与设置：页面上新的只读接口，预览必须给响应，否则 404 会被当成页面错误。
+          case '/api/approvals': return json({ approvals: [{
+            id: 16, key: 'qq:group:123456789', type: 'system-request', origin: 'platform',
+            platform: 'qq', account: '', sessionId: '', title: '好友申请',
+            detail: '申请人：QQ 100001\n附言：想进群看看', state: 'allowed',
+            createdAt: timestamp - 600_000, expiresAt: timestamp - 300_000, settledAt: timestamp - 420_000,
+            settledBy: { by: { kind: 'qq', address: 'qq:private:100001', name: '演示管理员', role: 'admin' }, decision: 'allow', source: 'qq' },
+          }] });
+          case '/api/approvals/types': return json({ types: [
+            { id: 'agent-operation', label: 'Agent 操作', timeout: 'reject' },
+            { id: 'system-request', label: '系统请求', timeout: 'expire' },
+          ] });
+          case '/api/approvals/settings': return json({ ok: true, settings: { notify: true, targets: ['requester', 'owner', 'admins'], timeoutMin: 5, keepRecords: 200 } });
           case '/api/social': return json({ config: state.social, states: state.socialStates, pendingSummaries: { 'qq:group:123456789': 2 } });
           case '/api/socialV2/config': return json({ ok: true, config: state.v2 });
           case '/api/socialV2/activity': return json({ ok: true, paused: state.paused });
@@ -2415,6 +2433,9 @@ export async function startConsoleFixture({ port = 0, original = false, htmlPath
           case '/api/console/notify-ai': return json({ ok: true, sessionId: 'mock-dsh-session' });
           case '/api/restart': return json({ ok: true, message: '离线预览：已模拟重启，实际服务未改变。' });
           case '/api/sessions/reset-all': state.sessions = []; return json({ ok: true, archivedCount: 3 });
+          // 审批记录与设置：清空只影响已处理记录，设置写回同一份 approvals 段。
+          case '/api/approvals/clear': return json({ ok: true, removed: 1 });
+          case '/api/approvals/settings': return json({ ok: true, settings: { notify: body.notify !== false, targets: body.targets, timeoutMin: body.timeoutMin, keepRecords: 200 } });
           case '/api/session/reset': state.sessions = state.sessions.filter(x => x.key !== body.key); return json({ ok: true });
           // 改名是对端标题与档案显示名的同一个写口。
           case '/api/session/rename': {

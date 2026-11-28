@@ -19,6 +19,7 @@ import {
   userPlatformLimits as registryUserPlatformLimits,
   activeUserPlatformId,
   listUserPlatforms,
+  userPlatform as registryUserPlatform,
 } from './runtime-registry.mjs';
 import { callAction as registryCallAction, supportsAction as registrySupportsAction } from './actions.mjs';
 import { sendAction as registrySendAction, previewSegments as registryPreviewSegments } from './outbound.mjs';
@@ -158,4 +159,16 @@ export function supportsUserCapability(capability) {
 /** 分条与格式限制。 */
 export function userPlatformLimits() {
   return registryUserPlatformLimits();
+}
+
+/**
+ * 平台对「请求事件」（加好友 / 入群）的处理能力；没有实现的平台返回 null。
+ *
+ * 请求事件不进会话链路（好友申请连会话都还没有），但**谁来显示标题、谁来把决定
+ * 交回给平台**仍然是平台自己的事。返回值就是那个实现，核心只调它的
+ * `describeRequest(event)`，不认任何平台动词。
+ */
+export function userPlatformRequestHandler(id = '') {
+  const impl = registryUserPlatform(id);
+  return typeof impl?.describeRequest === 'function' ? impl : null;
 }

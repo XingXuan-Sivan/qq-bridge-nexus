@@ -118,7 +118,18 @@ Agent 侧可以同时存多条平台的配置：`agents` 里每条都有自己�
 | `showPrivateNotes` | `false` | 管理通道 `/whois` 是否显示私聊来源记忆的原文（默认只显示条数） |
 | `approvalArgsMaxChars` | `600` | 审批消息里参数展示的字数上限 |
 
-owner 与管理员名单（`owner` / `admins`）的字段与命令可用范围见 [ADMIN_CHANNEL.md](ADMIN_CHANNEL.md)。
+owner 与管理员名单（`owner` / `admins`）的字段与命令可用范围见 [ADMIN_CHANNEL.md](ADMIN_CHANNEL.md)；管理员条目的 `caps` 决定他能做什么（`approve` / `sessions` / `scheduler` / `memory`），没有「通知」这一维。
+
+## `approvals` —— 审批通知与记录
+
+| 字段 | 默认 | 说明 |
+| --- | --- | --- |
+| `notify` | `true` | 是否推送审批消息；关掉只影响推送，不改变谁能决定 |
+| `targets` | `["requester","owner","admins"]` | 通知对象，同时决定谁能在 QQ 里直接批复：`requester` 发起审批的会话、`owner` 所有者私聊、`admins` 具 `approve` 能力位的管理员私聊 |
+| `timeoutMin` | `5` | 等待分钟数（下限 1）；工具审批到点自动拒绝，系统请求到点只标「已忽略」 |
+| `keepRecords` | `200` | 终态记录保留条数；超出后旧记录从 `state/admin/approvals.jsonl` 里滚掉 |
+
+缺省整段即用默认值；控制台「会话与审批」页的「审批设置」读写的就是这一段。
 
 ## `crossGroup` —— 跨群受控查询
 
@@ -349,6 +360,7 @@ AI **收藏**群友的表情、**发送**收藏表情时，桥接会先自己下
 | `state/social/people.json`（+ `backups/`） | 人物库 |
 | `state/admin/audit.jsonl`（滚动 `.1`~`.5`） | 管理审计（哈希链） |
 | `state/admin/approval-seq.json` | 审批编号游标（编号跨重启不复用） |
+| `state/admin/approvals.jsonl` | 审批终态记录（编号、会话、类型、标题、结论、审批者、时间；不含参数正文） |
 | `state/scheduler.json` |定时任务：总开关、默认时区、安全限制、任务列表、执行记录；0600 |
 | `state/silence-schedule.json` |定时静默：时间段、时区、静默期间的行为选项；0600 |
 | `state/sticker-describe-session.json` | 一键补表情说明用的专用会话 ID 与 preset；删掉会在下次使用时重建 |

@@ -8,6 +8,7 @@ import { bridgeHarness } from './audit-bridge-harness.mjs';
 import { key as sessionKey } from '../src/session/key.mjs';
 import { validateUnifiedEvent } from '../src/user-side/event.mjs';
 import { noticeToUnified } from '../src/user-side/adapters/qq/inbound.mjs';
+import { describeRequest, resetOneBotClient, setOneBotClient } from '../src/user-side/adapters/qq/index.mjs';
 import './fixtures/session-grammar.mjs';
 
 const OWNER = 123;
@@ -103,6 +104,36 @@ await test('管理员私聊 /perm 同样生效；群友发 /perm 被拒', { conf
   assert.notEqual(h.state.profiles[`qq:group:${GROUP}`]?.permission, 'full', '群会话级别没被改');
 });
 
+// 未命中任何命令的 / 文本：不进注册表、不回「管理命令仅管理员可用」，当普通聊天记进消息流。
+// 这是群友打游戏指令（/help、/give …）时最常见的情况。
+await test('群友发未命中的 / 文本：不拦截、无回执，当聊天进消息流', { config: { allow: { private: [String(OWNER), String(MALLORY)], groups: [String(GROUP)] } } }, async (h) => {
+  h.setMode('reserved2');
+  const key = `qq:group:${GROUP}`;
+  const sentBefore = sentTo(h, 'group', GROUP).length;
+  const streamBefore = h.getSocialV2State(key).recentMessages.length;
+  for (const text of ['/help', '/', '/about']) {
+    await h.handleIncoming('group', GROUP, groupMsg(MALLORY, '路人', text), h.cfg);
+  }
+  await settle();
+  assert.equal(sentTo(h, 'group', GROUP).length, sentBefore, '一条回执都不该发');
+  assert.doesNotMatch(sentTo(h, 'group', GROUP).join('\n'), /管理命令仅管理员可用/);
+  assert.equal(h.getSocialV2State(key).recentMessages.length, streamBefore + 3, '三条都当聊天记进消息流');
+});
+
+// 群里也按发送者解析身份：config.admins 里的账号在群里同样是管理员，群友仍是群友。
+await test('群里的管理员（config.admins）能执行管理员命令，群友仍被拒', { config: { admins: [{ id: String(ADMIN) }], allow: { private: [String(OWNER), String(ADMIN)], groups: [String(GROUP)] } } }, async (h) => {
+  h.setMode('reserved2');
+  await h.handleIncoming('group', GROUP, groupMsg(ADMIN, '管理员', '/perm show'), h.cfg);
+  await settle();
+  assert.match(sentTo(h, 'group', GROUP).join('\n'), /本会话权限/, '群里的管理员能跑 admin 档命令');
+
+  const before = sentTo(h, 'group', GROUP).length;
+  await h.handleIncoming('group', GROUP, groupMsg(MALLORY, '路人', '/perm show'), h.cfg);
+  await settle();
+  assert.equal(sentTo(h, 'group', GROUP).length, before + 1, '群友只收到一句解释');
+  assert.match(sentTo(h, 'group', GROUP).at(-1), /管理命令仅管理员可用/);
+});
+
 await test('/panic：全部会话（含显式设过高档的）降为只读并记审计', { config: { permission: { panic: 'read-only' } } }, async (h) => {
   h.setMode('reserved2');
   const ownerKey = `qq:private:${OWNER}`;
@@ -147,13 +178,13 @@ await test('审批：并发编号、展示实际命令、带编号回复、旧�
   const a = h.ext.approvals.open({ sessionKey: key, sessionId: sid, ref: { instance: 'dsh', requestId: 'e1' }, requestId: 'e1', toolName: 'pwsh', callId: 'call-1' }).entry;
   requestEvent('e2', 'write', 'call-2');
   const b = h.ext.approvals.open({ sessionKey: key, sessionId: sid, ref: { instance: 'dsh', requestId: 'e2' }, requestId: 'e2', toolName: 'write', callId: 'call-2' }).entry;
-  const shown = h.ext.renderApprovalRequest(a, { key, auditKey: false, redactAll: (s) => s });
+  const shown = h.ext.renderApprovalRequest(a, { targetKey: key, auditKey: false, redactAll: (s) => s });
   assert.match(shown, /winget install Some\.App/);
   assert.ok(!shown.includes('hunter2'), '凭据被抹掉');
-  assert.match(h.ext.renderApprovalRequest(b, { key, auditKey: false, redactAll: (s) => s }), /无法展示具体命令/);
+  assert.match(h.ext.renderApprovalRequest(b, { targetKey: key, auditKey: false, redactAll: (s) => s }), /无法展示具体命令/);
   await h.handleIncoming('private', OWNER, ownerPm('通过'), h.cfg);
   await settle();
-  assert.match(lastOwnerText(h), /2 个待审批/);
+  assert.match(lastOwnerText(h), /当前有 2 条待处理/);
   assert.equal(h.calls.responds.length, 0);
   await h.handleIncoming('private', OWNER, ownerPm(`拒绝 #${b.id}`), h.cfg);
   await h.handleIncoming('private', OWNER, ownerPm(`通过 #${b.id}`), h.cfg);
@@ -172,6 +203,65 @@ await test('审批：并发编号、展示实际命令、带编号回复、旧�
   await h.handleIncoming('group', GROUP, groupMsg(MALLORY, '路人', `通过 #${c.id}`), h.cfg);
   await settle();
   assert.ok(!h.calls.responds.some((r) => r.eventId === 'e3'));
+});
+
+// 跨会话审批：申请来自群，owner 在自己的私聊里就能批 —— 通知扇出去了，决定也必须对所有人有效。
+// 旧实现把决定锁死在发起会话（entry.key !== key 直接拒），owner 点批就是「不属于这个会话」。
+await test('审批：owner 在私聊批群里的申请，决定回执行体并广播结果', { config: { questionTimeoutMs: 10_000, allow: { private: [String(OWNER)], groups: [String(GROUP)] } } }, async (h) => {
+  h.setMode('reserved2');
+  const groupKey = `qq:group:${GROUP}`;
+  const ownerKey = `qq:private:${OWNER}`;
+  const sid = await h.ensureSession(groupKey);
+  h.agentEvents.requestEvent({ type: 'approval/requested', clientId: 'k', sessionId: sid, eventId: 'g1', toolName: 'pwsh' });
+  const entry = h.ext.approvals.open({ sessionKey: groupKey, sessionId: sid, ref: { instance: 'dsh', requestId: 'g1' }, requestId: 'g1', toolName: 'pwsh' }).entry;
+
+  // 通知非发起会话时要说清是哪条会话的审批；只给 key，不写「群 / 私聊」（平台不止 QQ）。
+  const notice = h.ext.renderApprovalRequest(entry, { targetKey: ownerKey });
+  const sessionLine = notice.split('\n').find((line) => line.startsWith('会话：'));
+  assert.equal(sessionLine, `会话：${groupKey}`);
+  assert.doesNotMatch(sessionLine, /群|私聊/);
+
+  await h.handleIncoming('private', OWNER, ownerPm(`通过 #${entry.id}`), h.cfg);
+  await settle();
+  await h.flushOutbox();
+  assert.equal(h.calls.responds.filter((r) => r.eventId === 'g1').length, 1, '决定要真的回到执行体');
+  assert.equal(h.calls.responds.at(-1).outcome.value, 'allowed-once');
+  assert.equal(h.ext.approvals.get(entry.id).state, 'allowed');
+  assert.doesNotMatch(lastOwnerText(h), /不属于这个会话/);
+
+  // 群里那条通知也要收尾：谁批的、结论是什么，否则它会一直挂着像没人管。
+  const groupText = sentTo(h, 'group', GROUP).join('\n');
+  assert.match(groupText, new RegExp(`审批 #${entry.id}：.*已通过`), `群里要知道是谁批的；实际收到：\n${groupText || '（空）'}`);
+  assert.match(groupText, /只放行这一次操作/);
+});
+
+// 系统请求全链路里能在夹具里跑的一段：平台翻译出条目 → owner 在 QQ 回「通过 #N」→ 适配器收到回执。
+// 入站车道本身在 test-unified-inbound / test-qq-inbound 里钉（夹具不跑 connect 层）。
+await test('系统请求：好友申请进审批，QQ 回「通过」后适配器收到 set_friend_add_request', { config: { allow: { private: [String(OWNER)] } } }, async (h) => {
+  const calls = [];
+  setOneBotClient(() => ({
+    isConnected: true,
+    async request(action, params) {
+      calls.push({ action, params });
+      return { status: 'ok', retcode: 0, data: {} };
+    },
+  }));
+  try {
+    const event = { kind: 'request', type: 'request.friend', sender: { id: '30001' }, request: { flag: 'f-9', comment: '一起玩' } };
+    const described = describeRequest(event);
+    const entry = h.ext.approvals.request({
+      platform: 'qq', account: '10000', sessionKey: '', title: described.title, detail: described.detail, respond: described.respond,
+    });
+    assert.equal(entry.type, 'system-request');
+    assert.equal(entry.state, 'pending');
+
+    await h.handleIncoming('private', OWNER, ownerPm(`通过 #${entry.id}`), h.cfg);
+    await settle();
+    assert.equal(h.ext.approvals.get(entry.id).state, 'allowed');
+    assert.deepEqual(calls.at(-1), { action: 'set_friend_add_request', params: { flag: 'f-9', approve: true } }, '决策要真的下发到平台');
+  } finally {
+    resetOneBotClient();
+  }
 });
 
 await test('审批编号跨重启连续，不会复用', async (h) => {

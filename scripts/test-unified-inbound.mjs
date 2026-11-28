@@ -38,7 +38,7 @@ function pokeEvent(overrides = {}) {
 }
 
 /** 记录调用顺序的夹具：任何一步被调用都留痕，用来断言顺序与短路。 */
-function harness({ admit = () => true, resolve, deliver } = {}) {
+function harness({ admit = () => true, resolve, deliver, deliverSystem } = {}) {
   const calls = [];
   const drops = [];
   const pipeline = createInboundPipeline({
@@ -55,9 +55,24 @@ function harness({ admit = () => true, resolve, deliver } = {}) {
       calls.push(['deliver', payload.key]);
       return deliver ? deliver(payload) : undefined;
     },
+    deliverSystem: deliverSystem === undefined ? null : (payload) => {
+      calls.push(['system', payload.event?.type]);
+      return deliverSystem(payload);
+    },
     onDrop: (drop) => drops.push(drop),
   });
   return { pipeline, calls, drops };
+}
+
+/** 一条合法的请求事件（加好友；没有 conversation —— 那个会话还不存在）。 */
+function requestEvent(overrides = {}) {
+  return {
+    kind: 'request',
+    type: 'request.friend',
+    sender: { id: '30001', name: '申请人' },
+    request: { flag: 'flag-1', comment: '一起玩' },
+    ...overrides,
+  };
 }
 
 test('合法事件走完四步，唤醒拿到管线拼好的地址与 key', async () => {
@@ -293,4 +308,39 @@ test('适配器：自己拍的不进管线；当事人与操作者分开，私�
 
   // 六种之外的 notice_type 不进统一事件：平台的开放词汇不该流进业务层。
   assert.equal(noticeToUnified({ post_type: 'notice', notice_type: 'group_ban', group_id: 20001, user_id: 30002 }), null);
+});
+
+test('请求事件走系统车道：不要会话、不过 resolve / deliver，直接交给平台处理器', async () => {
+  const { pipeline, calls, drops } = harness({ deliverSystem: async () => undefined });
+  const result = await pipeline.emit(requestEvent());
+
+  assert.equal(result.ok, true, result.errors?.join('；'));
+  assert.equal(result.key, '', '请求不属于任何会话');
+  assert.equal(result.address, null);
+  assert.deepEqual(calls, [['admit', 'request.friend'], ['system', 'request.friend']], '不经过会话映射');
+  assert.deepEqual(drops, []);
+});
+
+test('请求事件没有系统车道就丢弃，不冒充消息进唤醒', async () => {
+  const { pipeline, calls, drops } = harness();
+  const result = await pipeline.emit(requestEvent());
+
+  assert.equal(result.ok, false);
+  assert.equal(result.reason, INBOUND_DROP.UNRESOLVED);
+  assert.deepEqual(calls, [['admit', 'request.friend']]);
+  assert.equal(drops.length, 1);
+  assert.match(drops[0].errors.join('；'), /系统事件车道/);
+});
+
+test('系统车道抛错按丢弃处理，异常不外抛给 WS 回调', async () => {
+  const { pipeline, drops } = harness({
+    deliverSystem: async () => {
+      throw new Error('平台回执接口不可用');
+    },
+  });
+  const result = await pipeline.emit(requestEvent());
+
+  assert.equal(result.ok, false);
+  assert.equal(result.reason, INBOUND_DROP.DELIVER_FAILED);
+  assert.equal(drops.length, 1);
 });

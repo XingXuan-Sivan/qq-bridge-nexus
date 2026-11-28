@@ -20,7 +20,7 @@
   name: '/role',                 // 主名，必须带 /
   aliases: ['/角色'],            // 可选
   scope: 'all',                  // all | private | group
-  permission: 'owner',           // all | admin | owner（P3a 的 admin 与 owner 同义）
+  permission: 'owner',           // all | admin | owner（admin = owner + config.admins）
   help: '查看或切换本会话的人格卡',
   group: '人格',                 // 页面分组
   source: 'bridge',              // bridge | dsh | tool
@@ -35,19 +35,27 @@
 - 只认前缀形态：`text === name` 或 `text.startsWith(name + ' ')`；参数为剩余部分。
 - 同一段文本按 **最长主名** 命中（`/role` 不会抢 `/rolelist` 这类更长的命令）。
 - 命中顺序：内置 → 插件（按 pluginId 字典序）；冲突在注册时告警，**先注册者保留**，不静默覆盖。
-- 非 owner 发任何 `/` 命令，仍在桥接层统一回「管理命令仅管理员可用」，不进入注册表。
+- 判定入口只有一个：`src/commands/gate.mjs` 的 `route(text, ctx)`，返回三种出口——
+  - `{action:'done'}`：命中注册表且有权，handler 已执行（自己回话）；
+  - `{action:'reply', text}`：命中但无权限 / scope 不符 / 已在控制台关闭，或撞上管理通道命令与特权斜杠命令；
+  - `{action:'chat'}`：**未命中任何命令**，`/` 文本当普通聊天继续下沉（DSH 自己的斜杠命令原样执行，如 `/model`）。
+  `/help`、`/`、`/give …` 这类没人注册的文本走第三条，不再回「管理命令仅管理员可用」。
+- 身份只解析一次：bridge 在消息入口按**发送者**算出 `actor = { role: 'owner'|'admin'|'user' }`（群里也按发送者，不看会话 key——群是容器不是人），闸门与注册表都只读 `actor.role`，没有第二个「是不是 owner」的判据。
+- 管理通道命令（`/status` `/whois` `/say …`，见 `src/bridge-extensions.js`）只在本人私聊里由桥接执行；`PRIVILEGED_SLASH`（`/permission` `/sandbox` `/yolo` `/model` …）任何地方都不透传给执行体。
 - 迁移期：命中但 `migrated:false` 的条目返回 `{ handled:false }`，继续走旧 if 链；迁一个删一个，旧链不长期保留。P7 第二步之后五条内置命令全部 `migrated:true`，`migrated:false` 只为将来自愿只登记元数据的条目保留。
 - 不做正则匹配、不做自然语言触发（`/` 前缀是刻意的边界）。
 
 ## 4. 权限
 
-| permission | 谁能用 | P3a 行为 |
+| permission | 谁能用 | 行为 |
 | --- | --- | --- |
-| `all` | 所有人 | 白名单内即可用 |
-| `admin` | owner | 与 `owner` 同义，等有了多管理员再拆 |
-| `owner` | owner | 现有判定（结构化 owner 地址） |
+| `all` | 所有人 | 白名单内任何账号都能用（含群友）；这是「命令系统对所有人开放」的唯一档位 |
+| `admin` | owner 与 `config.admins` 里的管理员 | 身份来自 `actorForAddress()`，群里也按发送者解析，群里的管理员同样生效 |
+| `owner` | 仅 owner | 只认 `actor.role === 'owner'`；`config.admins` 不算 |
 
-插件命令默认 `owner`，要 `all` 必须在 manifest 里显式声明，避免插件悄悄对群开放。
+插件命令默认 `owner`，要 `all` 必须在 manifest 里显式声明，避免插件悄悄对群开放。控制台「扩展 → 管理行为」的权限列可以把任一条改成「所有人 / 管理员 / 所有者」，改的是 `config.commands` 覆盖，不写回命令源码。
+
+内置五条目前是 `/reset`(admin)、`/role`(admin)、`/perm`(admin)、`/silent`(owner)、`/active`(owner)——没有 `all` 档；想让群友用某条，先在控制台把它改成「所有人」。
 
 ## 5. 接口
 
@@ -98,7 +106,8 @@
 | 文件 | 职责 | 依赖 |
 | --- | --- | --- |
 | `src/commands/registry.mjs` | 注册表本体：校验、匹配、分发、权限/scope、冲突与注销 | 无（纯内存） |
-| `src/commands/builtin.mjs` | 五条内置命令的壳（`/reset` `/status` `/role` `/silent` `/active`）+ 文案 | 由 `deps` 注入 `send`/`session`/`acl`/`role`/`log`；`role` 面是 `resolve`/`refresh`/`withKeyFor`/`writeFull`/`nameFor`/`sourceFor`/`setGlobalMode` |
+| `src/commands/gate.mjs` | 斜杠命令的**唯一判定入口**：命中执行 / 拒绝回执 / 当聊天三条出口；管理通道命令与特权斜杠命令在这里拦截 | 注册表 + `adminEnabled()`，无 IO |
+| `src/commands/builtin.mjs` | 五条内置命令的壳（`/reset` `/role` `/silent` `/active` `/perm`）+ 文案 | 由 `deps` 注入 `send`/`session`/`acl`/`role`/`log`；`role` 面是 `resolve`/`refresh`/`withKeyFor`/`writeFull`/`nameFor`/`sourceFor`/`setGlobalMode` |
 | `src/commands/payload.mjs` | `GET /api/commands` 的响应组装（bridge 内置/插件 + DSH 命令 + agent 工具） | 只读注册表，不碰会话 |
 | `src/session/reset.mjs` | `/reset` 的清理序列：删挂账 → 清内存态 → 落盘 → 停 DSH → 归档 → 回执 | 由 `deps` 注入约 30 项状态与 `api`/`withTimeout` |
 
@@ -108,4 +117,4 @@
 - **`/role` 的依赖是 `resolve` + `refresh`，不再是 `sanitize` + `exists`**：`resolve` 与「全局默认人格下拉」同一个解析入口（本地 `roles/*.md` 与外部 `provider:id` 都认），`refresh(key)` 按 `config.role.saveApply` 决定「下次唤醒 / 立即」生效。这样命令与界面不会各写一套、也不会出现「切了但没重新注入」。
 - `resetSession` 依赖 `sessionEpoch` 自增，`bridge.js` 有 9 处使用它，所以通过 `bumpEpoch` 回调传入，模块不直接改这个变量。
 - `deps` 是刻意的窄口：内置命令拿不到 `cfg`、`stateDir`、`sessions` Map，只能通过注入的能力做事——这样单测可以直接给假实现，不需要起桥接进程。
-- 回归：`scripts/test-command-registry.mjs` 17 条（12 条注册表 + 5 条内置命令/payload，含 `/role` 切外部人格与换卡后触发重新注入）、`scripts/test-session-reset.mjs` 5 条（no-session、全桶清理含 `forgetRoleSeen`、顺序、`notify:false` 不发群回执、停止失败容忍）、`scripts/test-audit-bridge.mjs` 全 PASS（含「console reset drops the session policy and stops the retired DSH session」）、`scripts/test-integration-v030.mjs` 31/31。
+- 回归：`scripts/test-command-registry.mjs` 15 条（注册表匹配/权限/冲突 + 内置命令/payload，含 `/role` 切外部人格与换卡后触发重新注入）、`scripts/test-command-gate.mjs` 11 条（三条出口、权限只认 `actor.role`、遗留 `isOwner` 不能提权、特权斜杠与管理通道拦截）、`scripts/test-session-reset.mjs` 5 条（no-session、全桶清理含 `forgetRoleSeen`、顺序、`notify:false` 不发群回执、停止失败容忍）、`scripts/test-audit-bridge.mjs` 全 PASS（含「console reset drops the session policy and stops the retired DSH session」）、`scripts/test-integration-v030.mjs` 22/22（含「群友发未命中的 / 文本不拦截」「群里的管理员能执行 admin 档命令」）。

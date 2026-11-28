@@ -95,11 +95,13 @@ export function createCommandRegistry({ log = () => {} } = {}) {
     return { entry: best.entry, name: best.name, arg: raw.slice(best.name.length).trim() };
   }
 
-  /** `admin` 覆盖 owner 与名单内管理员；`owner` 只认 owner。 */
+  // 权限只看 actor.role：身份在消息入口统一解析一次（bridge 的 actorOfSender →
+  // src/admin/admins.mjs），这里不再接受第二个判据（如 isOwner），否则同一个人会有两条
+  // 互相矛盾的链路。`admin` 覆盖 owner 与名单内管理员；`owner` 只认 owner。
   function permitted(entry, ctx) {
     const permission = overrides.get(entry.id)?.permission ?? entry.permission;
     if (permission === 'all') return true;
-    const role = ctx?.actor?.role ?? (ctx?.isOwner ? 'owner' : 'user');
+    const role = ctx?.actor?.role ?? 'user';
     if (permission === 'owner') return role === 'owner';
     return role === 'owner' || role === 'admin';
   }

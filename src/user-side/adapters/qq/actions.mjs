@@ -284,6 +284,25 @@ async function saveSticker({ bytes, mimeType, remark, stickerId }) {
  *
  * @param {{name: string, params: object}} call
  */
+/**
+ * 回执一条平台请求（加好友 / 入群）。
+ *
+ * 这是「决定已生效」的最后一步：审批系统做出结论后由平台自己把结论交回去。
+ * 失败必须抛出去，桥接会把条目退回待处理 —— 静默失败等于告诉审批人「已处理」
+ * 而平台上什么都没变。
+ */
+export async function respondRequest({ type, flag, subType = '', approve, remark = '' }) {
+  const c = client();
+  const byGroup = type === 'group';
+  const action = byGroup ? 'set_group_add_request' : 'set_friend_add_request';
+  const params = byGroup
+    ? { flag, sub_type: subType || 'add', approve: Boolean(approve), ...(remark ? { reason: remark } : {}) }
+    : { flag, approve: Boolean(approve), ...(remark ? { remark } : {}) };
+  const res = await c.request(action, params);
+  if (!okOf(res)) throw failOf(res, action);
+  return { ok: true, raw: res ?? null };
+}
+
 export async function actionHandler({ name, params = {} } = {}) {
   switch (name) {
     case 'message.send': return sendText(params);

@@ -38,9 +38,11 @@ function text(value, max = 64) {
  * @param {(event: object) => ({key: string, type: string, id: string}|null)} options.resolve 会话映射
  * @param {(payload: {event: object, address: object, key: string}) => unknown} options.deliver 唤醒；
  *   返回 `{reason, errors}` 表示拒绝交给业务体，管线按该 reason 记丢弃。
+ * @param {(payload: {event: object}) => unknown} [options.deliverSystem] 系统事件车道；
+ *   平台请求（好友/入群申请）不属于任何会话，走这里而不是会话唤醒。
  * @param {(drop: {reason: string, errors: string[]}) => void} [options.onDrop] 丢弃审计
  */
-export function createInboundPipeline({ origin, admit, resolve, deliver, onDrop } = {}) {
+export function createInboundPipeline({ origin, admit, resolve, deliver, deliverSystem = null, onDrop } = {}) {
   const platform = text(origin?.platform);
   const account = text(origin?.account);
   // 来源由内核给，缺了就是装配错误：没有 platform 的事件无法判断该落进哪条准入规则。
@@ -49,6 +51,7 @@ export function createInboundPipeline({ origin, admit, resolve, deliver, onDrop 
   if (typeof admit !== 'function') throw new Error('入站管线缺少准入函数 admit(event)');
   if (typeof resolve !== 'function') throw new Error('入站管线缺少会话映射函数 resolve(event)');
   if (typeof deliver !== 'function') throw new Error('入站管线缺少唤醒函数 deliver(payload)');
+  if (deliverSystem !== null && typeof deliverSystem !== 'function') throw new Error('deliverSystem 必须是函数');
 
   function drop(reason, errors = []) {
     try {
@@ -80,7 +83,21 @@ export function createInboundPipeline({ origin, admit, resolve, deliver, onDrop 
     }
     if (!admitted) return drop(INBOUND_DROP.NOT_ADMITTED);
 
-    // 3) 会话映射：拿不到 key 就没有「哪个会话」可言，后面全是按 key 记账。
+    // 3) 系统事件（好友/入群申请）没有会话：走系统车道，不参与会话映射。
+    if (event.kind === 'request') {
+      if (deliverSystem === null) return drop(INBOUND_DROP.UNRESOLVED, ['没有系统事件车道']);
+      let outcome;
+      try {
+        outcome = await deliverSystem({ event });
+      } catch (error) {
+        return drop(INBOUND_DROP.DELIVER_FAILED, [String(error?.message ?? error)]);
+      }
+      const refused = String(outcome?.reason ?? '').trim();
+      if (refused) return drop(refused, Array.isArray(outcome?.errors) ? outcome.errors : []);
+      return { ok: true, key: '', address: null, event };
+    }
+
+    // 4) 会话映射：拿不到 key 就没有「哪个会话」可言，后面全是按 key 记账。
     let target;
     try {
       target = resolve(event);

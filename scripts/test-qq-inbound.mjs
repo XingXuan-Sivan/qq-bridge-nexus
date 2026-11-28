@@ -14,7 +14,9 @@ import test from 'node:test';
 
 import {
   connectOneBot,
+  describeRequest,
   isSelfMessage,
+  requestToUnified,
   oneBotSegmentsToNeutral,
   oneBotToUnified,
   resetOneBotClient,
@@ -64,7 +66,7 @@ function privateMessage(overrides = {}) {
  * （如果两者都收全部，就测不出「同一个引用注册两次只剩一个」这类问题），
  * `onNotice` 只收通知。`notice: false` 模拟不带 onNotice 的老 SDK。
  */
-function fakeClient({ sdk = 'onMessage', notice = true } = {}) {
+function fakeClient({ sdk = 'onMessage', notice = true, request = false } = {}) {
   const routes = new Map(); // handler → { want, kind }
   const subscribe = (handler, route = {}) => {
     routes.set(handler, { want: null, kind: 'message', ...route });
@@ -72,13 +74,19 @@ function fakeClient({ sdk = 'onMessage', notice = true } = {}) {
   };
   const client = {
     isConnected: true,
+    calls: [],
     push(event) {
       for (const [handler, route] of [...routes]) {
         if (route.kind === 'notice' && event?.post_type !== 'notice') continue;
-        if (route.kind === 'message' && event?.post_type === 'notice') continue;
+        if (route.kind === 'request' && event?.post_type !== 'request') continue;
+        if (route.kind === 'message' && event?.post_type !== 'message') continue;
         if (route.want && event?.message_type !== route.want) continue;
         handler(event);
       }
+    },
+    async request(action, params) {
+      client.calls.push({ action, params });
+      return { status: 'ok', retcode: 0, data: {} };
     },
     get listeners() {
       return routes.size;
@@ -90,6 +98,7 @@ function fakeClient({ sdk = 'onMessage', notice = true } = {}) {
     client.onGroupMessage = (handler) => subscribe(handler, { want: 'group' });
   }
   if (notice) client.onNotice = (handler) => subscribe(handler, { kind: 'notice' });
+  if (request) client.onRequest = (handler) => subscribe(handler, { kind: 'request' });
   return client;
 }
 
@@ -333,5 +342,67 @@ test('翻译不判准入：白名单/审计只该有一处（管线），适配�
   assert.deepEqual(delivered, [], '没准入就不该唤醒');
   assert.equal(drops.length, 1);
   assert.equal(drops[0].reason, INBOUND_DROP.NOT_ADMITTED);
+  await handle.close();
+});
+
+test('加好友 / 入群请求：翻成统一事件走系统车道，回执按平台协议下发', async () => {
+  resetOneBotClient();
+  const client = fakeClient({ request: true });
+  setOneBotClient(() => client);
+  const seen = [];
+  const inbound = createInboundPipeline({
+    origin: { platform: 'qq', account: '10000' },
+    admit: () => true,
+    resolve: () => null, // 请求不该走到会话映射
+    deliver: () => assert.fail('请求不是消息，不该进消息车道'),
+    deliverSystem: ({ event }) => seen.push(event),
+  });
+  const handle = await connectOneBot({ onEvent: (event) => inbound.emit(event) });
+
+  client.push({ post_type: 'request', request_type: 'friend', user_id: 30001, comment: '一起玩吧', flag: 'flag-f1', time: 1731500002 });
+  client.push({ post_type: 'request', request_type: 'group', sub_type: 'invite', group_id: 20001, user_id: 30001, comment: '', flag: 'flag-g1', time: 1731500003 });
+  await flush();
+
+  assert.deepEqual(seen.map((e) => e.type), ['request.friend', 'request.group']);
+  assert.equal(requestToUnified({ post_type: 'message' }), null, '不是请求报文不翻译');
+  assert.equal(requestToUnified({ post_type: 'request', request_type: 'friend', user_id: 30001 }), null, '缺 flag 就没法回执，宁可不进内核');
+  assert.equal(seen[0].conversation, null, '好友申请来自还不存在的会话');
+  assert.equal(seen[0].request.comment, '一起玩吧');
+  assert.deepEqual(seen[1].conversation, { type: 'group', id: '20001' });
+  assert.equal(seen[1].request.subType, 'invite');
+
+  // 平台侧翻译成人话 + 提供回执：核心只认「通过/拒绝」，不认 OneBot 的 flag。
+  const friend = describeRequest(seen[0]);
+  assert.equal(friend.title, '好友申请');
+  assert.match(friend.detail, /30001/);
+  assert.match(friend.detail, /一起玩吧/);
+  await friend.respond({ decision: 'allow' });
+  assert.deepEqual(client.calls.at(-1), {
+    action: 'set_friend_add_request',
+    params: { flag: 'flag-f1', approve: true },
+  });
+
+  const group = describeRequest(seen[1]);
+  assert.equal(group.title, '入群邀请');
+  assert.match(group.detail, /20001/);
+  assert.match(group.detail, /邀请入群/);
+  await group.respond({ decision: 'deny' });
+  assert.deepEqual(client.calls.at(-1), {
+    action: 'set_group_add_request',
+    params: { flag: 'flag-g1', sub_type: 'invite', approve: false },
+  });
+  await handle.close();
+});
+
+test('请求不支持的 SDK：不订阅请求、消息照常', async () => {
+  resetOneBotClient();
+  const client = fakeClient({ request: false });
+  setOneBotClient(() => client);
+  const seen = [];
+  const handle = await connectOneBot({ onEvent: (event) => seen.push(event) });
+  assert.equal(client.listeners, 2, '只有消息与通知两条订阅');
+  client.push(groupMessage());
+  await flush();
+  assert.equal(seen.length, 1);
   await handle.close();
 });

@@ -103,7 +103,7 @@ import {
 // 目标解析（resolveSendTarget）。两者都是纯查询，不触网。
 // C3 进来的是入站：把 WS 客户端交给适配器（configureUserPlatformInbound）、
 // 启动平台的 connect（startUserPlatformInbound），以及下面的统一入站管线。
-import { sendAction as dispatchSend, configureUserPlatformBackend, configureUserPlatformInbound, startUserPlatformInbound, transportRegistry, describeBackend, probeBackend, callAction, supportsAction, userPlatformMetadata, resolveSendTarget, activeUserPlatformId, supportsUserCapability, userPlatformMediaSeeds } from './user-side/user-platform.mjs';
+import { sendAction as dispatchSend, configureUserPlatformBackend, configureUserPlatformInbound, startUserPlatformInbound, transportRegistry, describeBackend, probeBackend, callAction, supportsAction, userPlatformMetadata, resolveSendTarget, activeUserPlatformId, supportsUserCapability, userPlatformMediaSeeds, userPlatformRequestHandler } from './user-side/user-platform.mjs';
 // 入站管线（C3）：收消息只有这一条路 —— 校验 → 准入 → 会话映射 → 唤醒。
 // 顺序写死在管线里（见 docs/PLATFORM_UNIFICATION.md §六），桥接只提供四步的策略。
 import { INBOUND_DROP, createInboundPipeline } from './user-side/inbound.mjs';
@@ -189,7 +189,7 @@ import { STICKER_RESULT, serveStickerRequests, splitStickerMessages } from './st
 // 业务规则全部在 src/social/* 与 src/admin/*，这里只接线。
 // 0.2.0：社交模型的容器词汇统一叫「会话」（conversation）；入站协议字段 `group_id`、会话 key 的
 // `<平台>:<类型>:<id>` 段、关系状态值 member/left 属协议/文法面，保持不变。
-import { createBridgeExtensions, redactCredentials, memberEventFromNotice, processMemberEvent, checkCrossConversation, queryPresence, queryActivity, permissionCommandSucceeded, parseOwnerCommandForGuard, createReconnectWatchdog, describeAgentError, agentErrorUserText, isConfigError, ownerRelayConfig, validateOwnerRelay, createOwnerRelayLimiter, createOwnerRelayStore, ownerRelayPromptBlock, ownerRelayResultText, ownerRelayNoticeText, validateOwnerConversationAccess, peekView, conversationRuleResultText, conversationRuleNoticeText } from './bridge-extensions.js';
+import { createBridgeExtensions, redactCredentials, memberEventFromNotice, processMemberEvent, checkCrossConversation, queryPresence, queryActivity, permissionCommandSucceeded, createReconnectWatchdog, describeAgentError, agentErrorUserText, isConfigError, ownerRelayConfig, validateOwnerRelay, createOwnerRelayLimiter, createOwnerRelayStore, ownerRelayPromptBlock, ownerRelayResultText, ownerRelayNoticeText, validateOwnerConversationAccess, peekView, conversationRuleResultText, conversationRuleNoticeText } from './bridge-extensions.js';
 // 插件内核：只提供四个稳定钩子与人格 provider 注册表，具体能力全部在 plugins/<id>/（docs/PLUGIN_KERNEL.md）。
 import { createPluginKernel } from './plugins/kernel.mjs';
 // 内置段落的块化（P4 第一批）：与插件块共用同一套注册表语义，但用自己的预算，避免改变现有 prompt 长度。
@@ -200,6 +200,7 @@ import { createMemoryIngest } from './memory/ingest.mjs';
 import { createLocalMemory } from './memory/local-store.mjs';
 // 命令注册表（docs/COMMAND_REGISTRY.md）：内置命令收进唯一真源，插件命令后续走同一张表。
 import { createCommandRegistry } from './commands/registry.mjs';
+import { createCommandGate } from './commands/gate.mjs';
 // 内置命令的「壳」（元数据 + 参数解析 + 回执文案）与 /api/commands 的响应组装，见 docs/COMMAND_REGISTRY.md。
 import { createBuiltinCommands } from './commands/builtin.mjs';
 import { buildCommandsPayload } from './commands/payload.mjs';
@@ -1310,6 +1311,8 @@ function loadConfig() {
     allowAllWhenEmpty: file.allowAllWhenEmpty === true,
     sendDelayMs: file.sendDelayMs ?? 300,
     questionTimeoutMs: file.questionTimeoutMs ?? 5 * 60 * 1000,
+    // 审批（docs/APPROVALS.md §9）：通知对象、超时、记录条数都在这里，控制台可改。
+    approvals: normalizeApprovalsConfig(file.approvals),
     consolePort: file.consolePort ?? 3100,
     consoleToken: file.consoleToken ?? '',
     // 公网访问（内网穿透/反代）：默认等价于「只认回环、只绑 127.0.0.1」。
@@ -1974,6 +1977,29 @@ const APPROVAL_STATE_LABELS = {
 
 function approvalStateLabel(state) {
   return APPROVAL_STATE_LABELS[String(state ?? '')] ?? String(state ?? '未知状态');
+}
+
+/** 审批通知对象：谁被通知到，谁就能决定（docs/APPROVALS.md §3.3）。 */
+const APPROVAL_TARGETS = ['requester', 'owner', 'admins'];
+const APPROVALS_DEFAULTS = { notify: true, targets: APPROVAL_TARGETS.slice(), timeoutMin: 5, keepRecords: 200 };
+
+/**
+ * 审批配置：`notify` 只管「推不推送」，`targets` 决定收件人（同时决定谁有权决定）。
+ * `targets` 为空等于让所有审批变成死锁，所以归一化时回落默认值而不是接受空数组。
+ */
+function normalizeApprovalsConfig(raw) {
+  const src = raw && typeof raw === 'object' ? raw : {};
+  const targets = Array.isArray(src.targets)
+    ? [...new Set(src.targets.map((t) => String(t)).filter((t) => APPROVAL_TARGETS.includes(t)))]
+    : [];
+  const timeoutMin = Number(src.timeoutMin);
+  const keepRecords = Number(src.keepRecords);
+  return {
+    notify: src.notify !== false,
+    targets: targets.length ? targets : APPROVALS_DEFAULTS.targets.slice(),
+    timeoutMin: Number.isFinite(timeoutMin) && timeoutMin >= 1 ? Math.round(timeoutMin) : APPROVALS_DEFAULTS.timeoutMin,
+    keepRecords: Number.isSafeInteger(keepRecords) && keepRecords > 0 ? keepRecords : APPROVALS_DEFAULTS.keepRecords,
+  };
 }
 
 // state/ 的 ACL 是否已收紧（hardenStateDirAcl 的结果；控制台「访问与安全」页会显示，
@@ -3981,6 +4007,22 @@ let mediaSweepTimer = null;
   function actorForKey(key) {
     return actorForAddress({ owner: cfg.owner, admins: cfg.admins, address: directAddressOf(key) });
   }
+  /**
+   * 发送者 → 统一身份投影。**不只对私聊**：群消息也按「是谁发的」判，不看会话 key。
+   *
+   * 群是容器不是人：拿群 key 查名单永远是 user。owner / 管理员 / 群友都从这一个入口出，
+   * 消息入口解析一次，命令闸门与审批闸门都只认它的 role。
+   */
+  function actorOfSender(senderId) {
+    const id = String(senderId ?? '').trim();
+    return actorForAddress({
+      owner: cfg.owner,
+      admins: cfg.admins,
+      address: id ? { platform: activeUserPlatform(), account: accountOfConfig(cfg), id } : null,
+      platform: activeUserPlatform(),
+      account: accountOfConfig(cfg),
+    });
+  }
   function isAdminPrivate(key) {
     const address = directAddressOf(key);
     if (!address) return false;
@@ -4081,18 +4123,39 @@ let mediaSweepTimer = null;
     saveSocialV2State();
     log('手动静默已解除：按未读/休眠重排自动唤醒');
   }
-  /** 审批通知收件人：owner + 勾了 notify 且有 approve 权限的管理员（私聊）。 */
-  function approvalNotifyTargets(requester) {
+  /**
+   * 审批通知收件人（docs/APPROVALS.md §3.3）：由 `config.approvals.targets` 决定。
+   *
+   * 这既是「推给谁」，也是「谁有权决定」的唯一来源——关掉 `notify` 只停推送，
+   * 不改变谁能批，否则一静音这条审批就没人能在 QQ 里处理了。
+   */
+  function notifyTargetsOf(entry) {
+    const targets = cfg.approvals?.targets ?? APPROVAL_TARGETS;
     const keys = [];
-    if (requester) keys.push(requester);
-    if (cfg.owner) keys.push(ownerPrivateKeyOf());
-    for (const admin of cfg.admins ?? []) {
-      if (admin.notify !== true) continue;
-      if (!admin.caps?.includes('approve')) continue;
-      const key = keyOfShape('direct', admin.id, { platform: admin.platform, account: admin.account });
-      if (!keys.includes(key)) keys.push(key);
+    const push = (value) => { if (value && !keys.includes(value)) keys.push(value); };
+    // 平台请求的「发起会话」是申请人本人（好友申请连会话都没有），绝不能投给它。
+    if (targets.includes('requester') && entry?.type !== 'system-request' && entry?.key) push(entry.key);
+    if (targets.includes('owner') && cfg.owner) push(ownerPrivateKeyOf());
+    if (targets.includes('admins')) {
+      for (const admin of cfg.admins ?? []) {
+        if (!admin.caps?.includes('approve')) continue;
+        push(keyOfShape('direct', admin.id, { platform: admin.platform, account: admin.account }));
+      }
     }
     return keys.filter(Boolean);
+  }
+
+  /**
+   * 谁能决定这条审批——系统里唯一的判定入口。
+   * owner 天然可以；管理员必须被这条审批通知到；群友没有 approve 能力位，永远为假。
+   */
+  function canDecide(entry, key, actor) {
+    if (!entry || entry.state !== 'pending') return false;
+    const role = actor?.role ?? 'user';
+    if (role === 'owner') return true;
+    if (role !== 'admin') return false;
+    if (typeof actor?.can === 'function' && !actor.can('approve')) return false;
+    return notifyTargetsOf(entry).includes(key);
   }
   /**
    * 注入预设：`injected` = 用桥接注入的 `bridge` 预设；`agent-default` = 直通，
@@ -4583,14 +4646,22 @@ let mediaSweepTimer = null;
     }
   }
 
-  // 审批超时：给 DSH 回 rejected，并告诉 owner 是哪一个。
+  // 审批超时：给执行体回 rejected 并告知相关的人；平台请求只是没人理，不等于拒绝。
   async function onApprovalTimeout(entry) {
+    if (entry.type === 'system-request') {
+      if (cfg.approvals?.notify !== false) {
+        await sendNoticeTo(ownerPrivateKeyOf(), `⏰ 审批 #${entry.id}（${entry.title || entry.type}）超时未处理，已忽略；请求仍在平台侧等待。`);
+      }
+      return;
+    }
     try {
       await withTimeout(agentPort.respondPermission(permissionRefOf(entry), 'rejected'), 5000, '审批超时回执');
     } catch (error) {
       log(`审批 #${entry.id} 超时回执失败：${error?.message ?? error}`);
     }
-    await sendToQQ(entry.key, `⏰ 审批 #${entry.id}（${entry.toolName}）超时未回复，已自动拒绝。`);
+    if (cfg.approvals?.notify !== false) {
+      await sendNoticeTo(entry.key, `⏰ 审批 #${entry.id}（${entry.toolName}）超时未回复，已自动拒绝。`);
+    }
   }
 
   const ext = createBridgeExtensions({
@@ -4599,7 +4670,14 @@ let mediaSweepTimer = null;
     log,
     onPanic: (reason) => panicAllSessions(reason),
     onApprovalTimeout,
+    onApprovalSettled,
     whoFor: whoOfAddress,
+  });
+  // 斜杠命令的唯一判定入口（src/commands/gate.mjs）：命中注册表按 actor.role 判权限，
+  // 未命中的 / 文本当普通聊天继续。bridge 不再自己判「是不是 owner」。
+  const commandGate = createCommandGate({
+    registry: commandRegistry,
+    adminEnabled: () => ext.adminEnabled(),
   });
   // ── 定时任务（逻辑在 src/scheduler/，这里只接线：校验目标、怎么发） ──────────────────
   const scheduledNotes = createScheduledNoteStore();
@@ -8713,14 +8791,62 @@ let mediaSweepTimer = null;
           for (const [key, p] of pending.entries()) {
             list.push({ key, kind: p.kind, sessionId: p.sessionId, questions: p.questions });
           }
-          for (const e of ext.approvals.list()) {
+          // 只列挂起的审批：已处理的在 /api/approvals 里，混在一起会让「决定」按钮无处可点。
+          const labels = new Map(ext.approvalTypes().map((t) => [t.id, t.label]));
+          for (const e of ext.approvals.list({ state: 'pending' })) {
             list.push({
               key: e.key, kind: 'approval', sessionId: e.sessionId, toolName: e.toolName,
               reason: e.reason, displayReason: e.displayReason, approvalId: e.id, state: e.state,
+              type: e.type, typeLabel: labels.get(e.type) ?? e.type, title: e.title, detail: e.detail,
               argsKnown: e.argsKnown, expiresAt: e.expiresAt, createdAt: e.createdAt,
             });
           }
           sendJson({ pending: list });
+          return;
+        }
+        // 已处理记录（控制台审批表的数据源之一）、类型标签、审批设置。
+        if (req.method === 'GET' && url.pathname === '/api/approvals') {
+          const limit = Math.min(200, Math.max(1, Number(url.searchParams.get('limit')) || 50));
+          sendJson({ approvals: ext.approvalHistory(limit) });
+          return;
+        }
+        if (req.method === 'POST' && url.pathname === '/api/approvals/clear') {
+          const removed = ext.clearApprovalHistory();
+          log(`控制台：审批记录已清空（${removed} 条）`);
+          sendJson({ ok: true, removed });
+          return;
+        }
+        if (req.method === 'GET' && url.pathname === '/api/approvals/types') {
+          sendJson({ types: ext.approvalTypes() });
+          return;
+        }
+        if (url.pathname === '/api/approvals/settings') {
+          if (req.method === 'GET') { sendJson({ ok: true, settings: cfg.approvals }); return; }
+          if (req.method !== 'POST') { sendJson({ ok: false, error: '不支持的请求' }, 405); return; }
+          let body;
+          try { body = await readBody(); } catch { sendJson({ ok: false, error: '请求体必须是 JSON' }, 400); return; }
+          const incoming = body && typeof body === 'object' ? body : {};
+          // 目标为空等于把审批变成死锁：落盘前就拒，别让配置自己把自己锁住。
+          if (Array.isArray(incoming.targets)) {
+            if (!incoming.targets.length) {
+              sendJson({ ok: false, error: '审批发送对象至少要选一项：没人收到通知，审批就只能等超时。' }, 400);
+              return;
+            }
+            const unknown = incoming.targets.filter((t) => !APPROVAL_TARGETS.includes(String(t)));
+            if (unknown.length) {
+              sendJson({ ok: false, error: `未知的审批发送对象：${unknown.join('、')}` }, 400);
+              return;
+            }
+          }
+          if (incoming.timeoutMin !== undefined) {
+            const minutes = Number(incoming.timeoutMin);
+            if (!Number.isFinite(minutes) || minutes < 1) { sendJson({ ok: false, error: '审批超时至少 1 分钟' }, 400); return; }
+          }
+          const next = normalizeApprovalsConfig({ ...cfg.approvals, ...incoming });
+          saveConfigSection('approvals', next);
+          cfg.approvals = next;
+          log(`控制台：审批设置已更新（通知${next.notify ? '开' : '关'}，对象 ${next.targets.join('/')}，超时 ${next.timeoutMin} 分钟）`);
+          sendJson({ ok: true, settings: next });
           return;
         }
         // 审批决定：控制台按钮与 QQ 回复走同一个 decideApproval，重复决定返回 409。
@@ -8735,7 +8861,7 @@ let mediaSweepTimer = null;
             sendJson({ ok: false, error: 'decision 只能是 allow 或 deny' }, 400);
             return;
           }
-          const r = await decideApproval(id, { decision, actor: 'console', source: 'console' });
+          const r = await decideApproval(id, { decision, by: { kind: 'console', name: '控制台', role: 'owner' }, source: 'console' });
           if (r.ok) { sendJson({ ok: true, state: r.state, id }); return; }
           if (r.state === 'missing') { sendJson({ ok: false, error: `审批 #${id} 不存在` }, 404); return; }
           if (r.state === 'already-settled') {
@@ -12298,6 +12424,23 @@ let mediaSweepTimer = null;
    * 任何模式下都能通知 owner（例如 owner 不在 allow.private 里、或正处于模式切换的瞬间）。
    * 目标只能是配置里的 owner 地址，文本由桥接生成（不含模型输出），仍做令牌脱敏。
    */
+  /**
+   * 系统通知：桥接自己生成的短句，发给审批收件人这类「配置里定好的对象」（结果广播、超时、
+   * 平台动作失败回退）。与模型回复的区别是不吃「本轮通行证」——决定常常发生在回合之外
+   * （控制台点击、超时、另一条消息路径），那时没有任何回合许可可用。仍然脱敏、逐段发送。
+   */
+  async function sendNoticeTo(key, msg) {
+    const target = parseKey(key);
+    if (!target?.id || !msg) return;
+    for (const part of splitForPlatform(redactKnownTokensOnly(String(msg)))) {
+      try {
+        await withTimeout(callAction('message.send', { conversation: { type: target.type, id: target.id }, text: part }), SEND_TIMEOUT_MS, `通知 ${target.type}:${target.id}`);
+      } catch (error) {
+        log(`系统通知发送失败 (${key}):`, error?.message ?? error);
+      }
+    }
+  }
+
   function sendOwnerDirect(msg) {
     const owner = cfg.owner;
     if (!owner || !msg) return Promise.resolve();
@@ -16645,46 +16788,89 @@ let mediaSweepTimer = null;
   }
 
   // 审批决定的唯一收口：校验会话 → 落定状态 → 回执执行体；回执失败时回滚，让 owner 可以重试。
-  async function decideApproval(id, { decision, actor = null, source }) {
+  async function decideApproval(id, { decision, by = null, source = '' }) {
     const entry = ext.approvals.get(id);
     if (entry === null) return { ok: false, state: 'missing', entry: null };
     if (entry.state !== 'pending') return { ok: false, state: 'already-settled', entry };
-    if (!isCurrentSession(entry.key, entry.sessionId)) {
+    // 平台请求不绑定会话：好友申请没有会话可失效，也不需要给执行体回执。
+    if (entry.origin === 'agent' && !isCurrentSession(entry.key, entry.sessionId)) {
       ext.approvals.markOutdated(entry.id);
       // 会话已经不在，执行体侧那条请求多半也随之没了：尽力回一次拒绝，失败不再追究。
       await sendApprovalReceipt(entry, 'rejected').catch(() => {});
       ext.audit.append('approval.stale_rejected', { id: entry.id, key: entry.key, tool: entry.toolName });
       return { ok: false, state: 'outdated', entry };
     }
-    const settled = ext.approvals.decide(entry.id, { decision, actor, source });
+    const settled = ext.approvals.decide(entry.id, { decision, by, source });
     if (!settled.ok) return settled;
-    try {
-      await sendApprovalReceipt(entry, decision === 'allow' ? 'allowed-once' : 'rejected');
-    } catch (error) {
-      ext.approvals.revert(entry.id);
-      log(`审批 #${entry.id} 回执失败（保留挂起以便重试）:`, error?.message ?? error);
-      return { ok: false, state: 'transport', entry, error };
+    if (entry.origin === 'agent') {
+      try {
+        await sendApprovalReceipt(entry, decision === 'allow' ? 'allowed-once' : 'rejected');
+      } catch (error) {
+        ext.approvals.revert(entry.id);
+        log(`审批 #${entry.id} 回执失败（保留挂起以便重试）:`, error?.message ?? error);
+        return { ok: false, state: 'transport', entry, error };
+      }
     }
     ext.audit.append('approval.decided', {
-      id: entry.id, key: entry.key, tool: entry.toolName, decision, source, actor, argsKnown: entry.argsKnown,
+      id: entry.id, key: entry.key, type: entry.type, title: entry.title || entry.toolName || '',
+      decision, source, by, argsKnown: entry.argsKnown,
     });
     return { ok: true, state: settled.state, entry };
+  }
+
+  /** 审批终态的一句话：谁、做了什么、这条以后还算不算。广播与记录共用同一份措辞。 */
+  function approvalSettledText(entry) {
+    const by = entry.settledBy?.by ?? {};
+    const timeout = by.kind === 'timeout';
+    const who = timeout ? '系统' : (by.name || (by.kind === 'console' ? '控制台' : '系统'));
+    const addr = by.address ? `（${by.address}）` : '';
+    let verb;
+    if (entry.state === 'allowed') verb = '已通过';
+    else if (entry.state === 'denied') verb = timeout ? '已超时拒绝' : '已拒绝';
+    else if (entry.state === 'expired') verb = '已忽略（超时）';
+    else if (entry.state === 'cancelled') verb = '已作废';
+    else verb = `已${approvalStateLabel(entry.state)}`;
+    const tail = entry.type === 'system-request'
+      ? (entry.state === 'expired' ? '请求仍在平台侧等待处理。' : '平台侧已按结论处理。')
+      : (entry.state === 'allowed' ? '只放行这一次操作。' : '本条不再生效。');
+    return `审批 #${entry.id}：${who}${addr}${verb}。${tail}`;
+  }
+
+  /** 决定之后通知其余收件人：群里那条通知不能永远挂着。决定者自己那份不重复推。 */
+  async function broadcastApprovalSettled(entry) {
+    if (cfg.approvals?.notify === false) return;
+    const text = approvalSettledText(entry);
+    const decided = entry.settledBy?.by?.address ?? null;
+    for (const target of notifyTargetsOf(entry)) {
+      if (target === decided) continue;
+      await sendNoticeTo(target, text);
+    }
+  }
+
+  /**
+   * 审批终态的统一出口：平台动作 → 广播。
+   * 执行体的回执在 `decideApproval` 里做（只有那里能回滚），这里只管平台侧与通知。
+   */
+  async function onApprovalSettled(entry, state) {
+    if (entry.respond && (state === 'allowed' || state === 'denied')) {
+      try {
+        await entry.respond({ state, decision: state === 'allowed' ? 'allow' : 'deny', by: entry.settledBy?.by ?? null });
+        ext.audit.append('approval.platform_action', { id: entry.id, key: entry.key, type: entry.type, state });
+      } catch (error) {
+        // 平台侧没接住就退回挂起：不能既算「已通过」又什么都没发生。
+        ext.approvals.revert(entry.id);
+        const text = `⚠️ 审批 #${entry.id} 的平台动作失败（${error?.message ?? error}），已恢复为待处理。`;
+        await sendNoticeTo(entry.type === 'system-request' ? ownerPrivateKeyOf() : entry.key, text);
+        return false;
+      }
+    }
+    await broadcastApprovalSettled(entry).catch((error) => log(`审批 #${entry.id} 结果广播失败:`, error?.message ?? error));
+    return true;
   }
 
   /** 给执行体发一次回执；审批与提问共用，超时后放弃以免卡住调用方。 */
   async function sendApprovalReceipt(entry, outcome) {
     await withTimeout(agentPort.respondPermission(permissionRefOf(entry), outcome), 5000, '审批回执');
-  }
-
-  /** 审批被别处结算（agent 应用里点了同意 / 连接断开）：通知同一批接收者，别让人继续等。 */
-  async function notifyApprovalSettled(entry, { why = 'execution-body' } = {}) {
-    const text = why === 'disconnect'
-      ? `⚠️ 审批 #${entry.id}（${entry.toolName}）因与执行体的连接断开而作废，不会执行。`
-      : `✅ 审批 #${entry.id}（${entry.toolName}）已在 agent 侧处理，桥接同步作废，不必再回复。`;
-    for (const target of approvalNotifyTargets(entry.key)) {
-      if (target === ownerPrivateKeyOf()) await sendOwnerDirect(text);
-      else await sendToQQ(target, text);
-    }
   }
 
   /**
@@ -16697,65 +16883,108 @@ let mediaSweepTimer = null;
     const r = ext.approvals.resolveExternal(entry.id, 'cancelled');
     if (!r.ok) return;
     ext.audit.append('approval.externally_settled', { id: entry.id, key: entry.key, tool: entry.toolName });
-    await notifyApprovalSettled(entry).catch(() => {});
+    await broadcastApprovalSettled(entry);
   }
 
   /** 事件流断开：执行体侧的等待已经不可达，挂起审批统一作废并通知。 */
   function cancelApprovalsOnDisconnect() {
     for (const entry of ext.approvals.list({ state: 'pending' })) {
-      if (ext.approvals.resolveExternal(entry.id, 'cancelled').ok) {
-        void notifyApprovalSettled(entry, { why: 'disconnect' }).catch(() => {});
-      }
+      if (ext.approvals.resolveExternal(entry.id, 'cancelled').ok) void broadcastApprovalSettled(entry);
     }
   }
 
   /**
-   * QQ 侧的审批回复：适配层把「通过 #3」翻成结构化决定，桥接只负责找到那一条并交给总线。
-   * 返回 false 表示这条消息根本不是审批回复，应继续走普通聊天。
+   * 平台请求 → 统一审批条目（系统请求）。
+   *
+   * 核心只认「谁想做什么、给人看什么、决定之后怎么交回去」，平台的具体动作
+   * （同意好友、放行入群）全在 `respond` 闭包里。通知走同一份 `notifyTargetsOf`，
+   * 所以「谁收到通知」与「谁能决定」永远是同一批人。
    */
-  async function tryHandleApprovalReply(key, text, actor) {
-    const role = typeof actor === 'object' && actor ? actor.role : (actor === true ? 'owner' : 'user');
-    if (role !== 'owner' && !(role === 'admin' && actor.can?.('approve'))) return false;
+  function requestPlatformApproval(origin, { title, detail = '', conversation = null, respond = null }) {
+    const key = conversation?.type && conversation?.id
+      ? formatKey(origin.platform, conversation.type, conversation.id, origin.account)
+      : '';
+    const entry = ext.approvals.request({
+      platform: origin.platform,
+      account: origin.account,
+      sessionKey: key,
+      title,
+      detail,
+      respond,
+    });
+    if (!entry) {
+      log('⚠️ 请求事件没能建立审批条目');
+      return;
+    }
+    ext.audit.append('approval.requested', {
+      id: entry.id,
+      platform: origin.platform,
+      account: origin.account,
+      key: entry.key,
+      title: entry.title,
+    });
+    void (async () => {
+      if (cfg.approvals?.notify === false) return;
+      for (const target of notifyTargetsOf(entry)) {
+        const msgText = ext.renderApprovalRequest(entry, { targetKey: target });
+        if (target === ownerPrivateKeyOf()) await sendOwnerDirect(msgText);
+        else await sendToQQ(target, msgText);
+      }
+    })().catch((error) => log(`⚠️ 请求审批通知发送失败：${error?.message ?? error}`));
+    return entry;
+  }
+
+  /**
+   * QQ 侧的审批回复。
+   *
+   * 能不能决定由 `canDecide` 一处判定——不再要求「必须回到发起它的那个会话」：
+   * 只要这条审批通知过你（owner 例外，天然可决），在哪个会话里回都算数。
+   * 返回 false 表示这句话不是审批回复，继续走普通聊天。
+   */
+  async function tryHandleApprovalReply(key, text, actor, senderName = '') {
     const parsed = parseApprovalReply(text);
     if (parsed === null) return false;
     const reply = (msg) => (ext.isOwnerPrivateKey(key) ? sendOwnerDirect(msg) : sendToQQ(key, msg));
+    const mine = ext.approvals.pendingAll().filter((entry) => canDecide(entry, key, actor));
+    const by = { kind: 'qq', address: key, name: senderName || actor?.name || '', role: actor?.role ?? 'user' };
 
-    const waiting = ext.approvals.pendingOf(key);
-    let entry;
-    if (parsed.id !== null) {
-      entry = ext.approvals.get(parsed.id);
-      if (entry === null) {
-        await reply(`⚠️ 审批 #${parsed.id} 不存在或已处理，不会对任何操作生效。`);
-        return true;
+    let targets = [];
+    if (parsed.ids === 'all') {
+      targets = mine;
+      if (targets.length === 0) return false;
+    } else if (Array.isArray(parsed.ids)) {
+      for (const id of parsed.ids) {
+        const entry = ext.approvals.get(id);
+        if (entry === null) { await reply(`⚠️ 审批 #${id} 不存在或已处理。`); continue; }
+        if (entry.state !== 'pending') { await reply(`⚠️ 审批 #${id} 已处理（${approvalStateLabel(entry.state)}），这条回复不再生效。`); continue; }
+        if (!canDecide(entry, key, actor)) { await reply(`⚠️ 审批 #${id} 没有通知到你，不能在这里处理。`); continue; }
+        targets.push(entry);
       }
-      if (entry.key !== key) {
-        await reply(`⚠️ 审批 #${parsed.id} 不属于这个会话。`);
-        return true;
-      }
-      if (entry.state !== 'pending') {
-        await reply(`⚠️ 审批 #${parsed.id} 已处理（${approvalStateLabel(entry.state)}），这条回复不再生效。`);
-        return true;
-      }
+      if (targets.length === 0) return true;
     } else {
-      // 无编号的「通过」只在恰好一条挂起时才有意义；多条时要求带编号，避免猜错。
-      if (waiting.length === 0) return false;
-      if (waiting.length > 1) {
-        await reply(`当前有 ${waiting.length} 个待审批（${waiting.map((e) => `#${e.id}`).join('、')}），请回复「通过 #编号」或「拒绝 #编号」。`);
+      // 无编号只在「我恰好能决定一条」时才安全；多条时要求带编号，避免猜错。
+      if (mine.length === 0) return false;
+      if (mine.length > 1) {
+        await reply(`当前有 ${mine.length} 条待处理，请带编号：\n${mine.map((e) => `#${e.id} ${e.key}`).join('\n')}`);
         return true;
       }
-      entry = waiting[0];
+      targets = mine;
     }
 
-    const r = await decideApproval(entry.id, { decision: parsed.decision, actor: role, source: 'qq' });
-    if (r.ok) {
-      await reply(r.state === 'allowed' ? `✅ 已通过审批 #${entry.id}（仅这一次）` : `❌ 已拒绝审批 #${entry.id}`);
-    } else if (r.state === 'outdated') {
-      await reply(`⚠️ 审批 #${entry.id} 所属的会话已失效（会话、能力或准入已变化），已作废并拒绝，不会执行。`);
-    } else if (r.state === 'already-settled') {
-      await reply(`⚠️ 审批 #${entry.id} 已处理（${approvalStateLabel(r.entry?.state)}），这条回复不再生效。`);
-    } else if (r.state === 'transport') {
-      await reply(`⚠️ 审批 #${entry.id} 回执提交失败，请再回复一次「${parsed.decision === 'allow' ? '通过' : '拒绝'} #${entry.id}」。`);
+    const lines = [];
+    for (const entry of targets) {
+      const r = await decideApproval(entry.id, { decision: parsed.decision, by, source: 'qq' });
+      if (r.ok) {
+        lines.push(r.state === 'allowed' ? `✅ 已通过审批 #${entry.id}（仅这一次）` : `❌ 已拒绝审批 #${entry.id}`);
+      } else if (r.state === 'already-settled') {
+        lines.push(`⚠️ 审批 #${entry.id} 已处理（${approvalStateLabel(r.entry?.state)}），这条回复不再生效。`);
+      } else if (r.state === 'outdated') {
+        lines.push(`⚠️ 审批 #${entry.id} 所属的会话已失效（会话、能力或准入已变化），已作废并拒绝，不会执行。`);
+      } else if (r.state === 'transport') {
+        lines.push(`⚠️ 审批 #${entry.id} 回执提交失败，请再回复一次「${parsed.decision === 'allow' ? '通过' : '拒绝'} #${entry.id}」。`);
+      }
     }
+    if (lines.length) await reply(lines.join('\n'));
     return true;
   }
 
@@ -16993,26 +17222,29 @@ let mediaSweepTimer = null;
     // ── 管理通道：owner 与管理员私聊，在**任何**准入判断之前拦截 ──────────
     // 只认本人私聊（私聊对象与发送者一致）。这里处理的消息绝不交给模型：
     // 审批回复与管理命令。群里的同类命令在下面被拒绝。
-    const adminActor = kind === 'private' ? actorForKey(key) : null;
-    if (!backfill && kind === 'private' && ext.adminEnabled() && adminActor && adminActor.role !== 'user'
+    // 身份只解析一次：往后的管理通道、命令闸门、注册表都读这一个 actor。
+    // 群里也按发送者判：管理命令与审批回复不区分会话类型。
+    const actor = actorOfSender(senderId);
+    const isOwner = actor.role === 'owner';
+    if (!backfill && kind === 'private' && ext.adminEnabled() && actor.role !== 'user'
         && senderId === String(id)) {
       const ownerText = String(event.message?.text ?? '').trim();
       if (ownerText) {
-        if (await tryHandleApprovalReply(key, ownerText, adminActor)) { rememberAdminMessageId(incomingId); return; }
+        if (await tryHandleApprovalReply(key, ownerText, actor)) { rememberAdminMessageId(incomingId); return; }
         // /remind 定时任务命令：桥接直接处理，不交给模型；只对 owner 开放。
-        const remindReply = adminActor.role === 'owner' ? await handleRemindCommand(ownerText) : null;
+        const remindReply = actor.role === 'owner' ? await handleRemindCommand(ownerText) : null;
         if (remindReply != null) {
           rememberAdminMessageId(incomingId);
           appendActivity(`${key} 管理通道定时任务命令：${ownerText.slice(0, 40)}`);
           await sendOwnerDirect(remindReply);
           return;
         }
-        const r = await ext.handleOwnerText(ownerText, { say: sayToGroup, actor: adminActor });
+        const r = await ext.handleOwnerText(ownerText, { say: sayToGroup, actor });
         if (r.handled) {
           rememberAdminMessageId(incomingId);
           appendActivity(`${key} 管理通道命令已由桥接处理：${ownerText.replace(/\d{6}$/, '******').slice(0, 40)}`);
           if (r.reply) {
-            if (adminActor.role === 'owner') await sendOwnerDirect(r.reply);
+            if (actor.role === 'owner') await sendOwnerDirect(r.reply);
             else await sendToQQ(key, r.reply);
           }
           return;
@@ -17121,7 +17353,6 @@ let mediaSweepTimer = null;
         id: messageRef,
       });
     }
-    const isOwner = isOwnerAuthor(senderId);
     const roleState = readRoleState();
 
     // v0.3.0 人物库：以对方 id 记录「看到此人发言」（群名片/昵称只是附带字段）。
@@ -17133,7 +17364,7 @@ let mediaSweepTimer = null;
     if (backfill && (plainContent.startsWith('/') || /进入角色扮演|退出角色扮演|切换角色|设置角色|改角色|换角色|关闭角色扮演|开启角色扮演/.test(plainContent))) return;
 
     // v0.3.0 审批：带编号的回复（多个挂起时必须带编号）。
-    if (!backfill && await tryHandleApprovalReply(key, plainContent, isOwner)) return;
+    if (!backfill && await tryHandleApprovalReply(key, plainContent, actor, String(event.sender?.name ?? ''))) return;
 
     // 挂起表里只剩提问：审批走编号总线，由上面的 tryHandleApprovalReply 消费。
     const p = pending.get(key);
@@ -17187,37 +17418,20 @@ let mediaSweepTimer = null;
       return;
     }
 
-    // 管理命令：先查注册表（权限按 actor 判：/perm 对 owner 与管理员开放，见 src/commands/builtin.mjs），
-    // 其它以 / 开头的文本对非管理员一律拦下，绝不透传给执行体。
+    // 斜杠命令：唯一判定入口是 src/commands/gate.mjs。
+    //   · 命中注册表 → 按条目申报的 permission（所有人/管理员/所有者）与 scope 判；
+    //   · 未命中，且不属于管理通道命令或特权斜杠命令 → 当普通聊天继续下沉
+    //     （DSH 自己的斜杠命令原样执行，如 /model）；
+    //   · 管理通道命令与特权斜杠命令（/permission /sandbox /yolo …）任何地方都不透传给执行体。
     if (plainContent.startsWith('/') && behaviorOf(key).delivery.commands !== false) {
-      if (isOwner) {
-        // 模式/权限/preset 类命令只能在私聊的管理通道使用，群里一律拒绝；
-        // 特权斜杠命令（/permission /sandbox /approval /yolo …）任何地方都不透传给 DSH。
-        const adminCmd = parseOwnerCommandForGuard(plainContent);
-        if (adminCmd && shapeOfType(kind) === 'group') {
-          await sendToQQ(key, '模式/权限类命令只能在与机器人的私聊里使用。');
-          return;
-        }
-        if (adminCmd && shapeOfType(kind) === 'direct') {
-          // 管理通道未启用（admin.enabled=false）时走到这里：同样拒绝透传。
-          await withOperatorSend(key, () => sendToQQ(key, '管理通道未启用（config.json 的 admin.enabled=false），模式/权限类命令已拦截。'));
-          return;
-        }
-      }
-      const dispatched = await commandRegistry.dispatch(plainContent, { key, kind, id, cfg, actor: adminActor, isOwner });
-      if (dispatched.handled) {
-        if (dispatched.denied) {
-          await withOperatorSend(key, () => sendToQQ(key, dispatched.reason === 'scope' ? '这条命令不适用于当前会话类型。' : '管理命令仅管理员可用。'));
-        }
+      const decision = await commandGate.route(plainContent, {
+        key, kind, id, cfg, actor, shape: shapeOfType(kind),
+      });
+      if (decision.action === 'reply') {
+        await withOperatorSend(key, () => sendToQQ(key, decision.text));
         return;
       }
-      if (!isOwner) {
-        await withOperatorSend(key, () => sendToQQ(key, '管理命令仅管理员可用。'));
-        return;
-      }
-
-      // /silent 与 /active 已迁进命令注册表（src/commands/builtin.mjs），这里不再兜底；
-      // 未命中的 / 开头内容照常发给 DSH（DSH 的斜杠命令原样执行，如 /model）。
+      if (decision.action === 'done') return;
     }
 
     // 唯一入站管道：标注 direct → 写未读缓冲 → 唤醒判定 → 排唤醒（没命中就只记账等积压）
@@ -17805,8 +18019,10 @@ let mediaSweepTimer = null;
             if (duplicate) continue;
             ext.audit.append('approval.requested', { id: entry.id, key, tool: entry.toolName, argsKnown: entry.argsKnown });
             const auditKey = shouldAuditKey(key);
-            const msgText = ext.renderApprovalRequest(entry, { key, auditKey, redactAll: (s) => (SENSITIVE_RE.test(String(s)) ? redactSensitiveText(s) : String(s)) });
-            for (const target of approvalNotifyTargets(key)) {
+            const redactAll = (s) => (SENSITIVE_RE.test(String(s)) ? redactSensitiveText(s) : String(s));
+            // 一条审批一份收件人名单：它同时决定「推给谁」和「谁有权决定」（notifyTargetsOf）。
+            for (const target of notifyTargetsOf(entry)) {
+              const msgText = ext.renderApprovalRequest(entry, { targetKey: target, auditKey, redactAll });
               if (target === ownerPrivateKeyOf()) await sendOwnerDirect(msgText);
               else await sendToQQ(target, msgText);
             }
@@ -17957,6 +18173,9 @@ let mediaSweepTimer = null;
       // 准入：管理通道（owner / 管理员的本人私聊）先于白名单 —— 与
       // handleIncomingImpl 里的顺序一致，否则 owner 在未授权会话里发命令会被丢掉。
       admit(event) {
+        // 平台请求（加好友 / 入群）不进会话不假：它可能根本没有会话，也不该被白名单挡住
+        // —— 挡它等于让 bot 永远加不上人。它要过的是审批，不是这里的准入。
+        if (event.kind === 'request') return true;
         const { type, id: convId } = event.conversation ?? {};
         // 没有会话类型的通知（如某些成员事件）不进消息管线：这里失败关闭，不抛错。
         if (!type) return false;
@@ -17979,6 +18198,21 @@ let mediaSweepTimer = null;
       deliver({ event, address }) {
         if (event.kind === 'notice') return handleNoticeEvent(event);
         return handleIncoming(address.conversation.type, address.conversation.id, event, cfg, { address });
+      },
+      // 请求类事件：不是「哪个会话里说了什么」，而是「有人要求一件要人点头的事」。
+      // 平台只负责把它翻译成人话并提供回执；条目、通知、决定全在审批链路里。
+      deliverSystem({ event }) {
+        const impl = userPlatformRequestHandler(id);
+        if (impl === null) {
+          noteInbound(id, 'request-unsupported', `${event.type}：平台没有实现请求处理`);
+          return;
+        }
+        const described = impl.describeRequest(event);
+        if (!described) {
+          log(`⚠️ 平台 ${id} 的请求事件没能翻译成审批（${event.type}）`);
+          return;
+        }
+        return requestPlatformApproval(origin, described);
       },
       onDrop: (drop) => {
         // 未准入已经在 admit 里按原措辞记过（带 key 与来源），这里不重复刷屏。

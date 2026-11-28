@@ -20,7 +20,7 @@ import { oneBotSendCall, ONEBOT_CONVERSATIONS } from './onebot.mjs';
 import { qqBackendLabel, qqBackendFromVersionInfo } from './qq-backend-label.js';
 import { sendOneBotAction, setOneBotBackend, resetOneBotBackend } from './transport.mjs';
 import { setOneBotClient, resetOneBotClient } from './connection.mjs';
-import { actions, actionHandler, probeBackend } from './actions.mjs';
+import { actions, actionHandler, probeBackend, respondRequest } from './actions.mjs';
 // 收藏表情的本地知识库与补说明任务：属于这个平台的资源，内核经 src/user-side/sticker.mjs 取用。
 export * as sticker from './sticker/index.mjs';
 import { toOneBotSegments } from './segments.mjs';
@@ -31,13 +31,15 @@ import {
   noticeToUnified,
   oneBotSegmentsToNeutral,
   oneBotToUnified,
+  requestToUnified,
 } from './inbound.mjs';
 
 export { oneBotSendCall, ONEBOT_CONVERSATIONS, qqBackendLabel, qqBackendFromVersionInfo };
 export { sendOneBotAction, setOneBotBackend, resetOneBotBackend, toOneBotSegments };
 export { setOneBotClient, resetOneBotClient };
 export { actions, actionHandler, probeBackend };
-export { connectOneBot, isSelfMessage, noticeToUnified, oneBotSegmentsToNeutral, oneBotToUnified };
+export { connectOneBot, isSelfMessage, noticeToUnified, oneBotSegmentsToNeutral, oneBotToUnified, requestToUnified };
+export { respondRequest };
 
 export const id = 'qq';
 export const label = 'QQ';
@@ -107,4 +109,47 @@ export function describe() {
     actions: [...actions],
     limits: { ...limits },
   };
+}
+
+/**
+ * 中立的「平台请求」描述：一条 request 事件该显示什么、决定之后回执做什么。
+ *
+ * 标题与详情是给审批人看的人话，flag 之类的平台凭据只留在闭包里。好友申请没有
+ * 会话（双方还不是好友）；入群申请发生在那个群里，所以会话取事件里的群。
+ */
+export function describeRequest(event) {
+  const req = event?.request ?? {};
+  const applicantId = String(event?.sender?.id ?? '').trim();
+  if (!applicantId || !req.flag) return null;
+  const who = `QQ ${applicantId}`;
+  if (event.type === 'request.friend') {
+    return {
+      title: '好友申请',
+      detail: [`申请人：${who}`, `附言：${req.comment || '（无）'}`].join('\n'),
+      conversation: null,
+      respond: ({ decision }) => respondRequest({ type: 'friend', flag: req.flag, approve: decision === 'allow' }),
+    };
+  }
+  if (event.type === 'request.group') {
+    const groupId = String(event.conversation?.id ?? '').trim();
+    if (!groupId) return null;
+    const groupLabel = req.groupName ? `${req.groupName}（QQ ${groupId}）` : `QQ ${groupId}`;
+    return {
+      title: `入群${req.subType === 'invite' ? '邀请' : '申请'}`,
+      detail: [
+        `群：${groupLabel}`,
+        `申请人：${who}`,
+        `方式：${req.subType === 'invite' ? '邀请入群' : '申请入群'}`,
+        `附言：${req.comment || '（无）'}`,
+      ].join('\n'),
+      conversation: { type: 'group', id: groupId },
+      respond: ({ decision }) => respondRequest({
+        type: 'group',
+        flag: req.flag,
+        subType: req.subType || 'add',
+        approve: decision === 'allow',
+      }),
+    };
+  }
+  return null;
 }

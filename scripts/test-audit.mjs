@@ -80,6 +80,8 @@ const tests = [
   // 控制台静态契约（跑不了 Playwright 的环境下的替代回归）
   'test-console-static.mjs',
   'test-console-page-css.mjs',
+  // 表单字段规格要能被表单组件渲染（字段类型写错时弹窗会静默打不开）
+  'test-console-form-fields.mjs',
   // 扩展 catalog（P1）：技能/MCP 统一视图、真工具数的缓存与错误隔离
   'test-extension-catalog.mjs',
   // HTTP 边界（docs/HTTP_BOUNDARY.md）：静态资源穿越/符号链接/扩展名白名单，未启用与未知端点 404
@@ -110,6 +112,8 @@ const tests = [
   'test-integration-v030.mjs',
   // 审批总线状态机与「看得见也管得动」的控制台决定通道（问题 3、4）。
   'test-approval-bus.mjs', 'test-console-approvals.mjs',
+  // 审批回复解析（裸词 / 多编号 / all）与通知文案、终态记录、平台动作失败要退回挂起。
+  'test-approval-reply.mjs', 'test-approval-copy.mjs',
   // 运维 Agent 的审批闸门 / 工具白名单 / 凭据路径保护（不依赖 Windows 沙箱）。
   // 插件内核（v1.2.0）：清单/配置坏输入只降级、钩子超时隔离、人格 provider 注册表、关闭流程。
   // 插件内核与配置 schema：清单校验、默认值/边界、无 schema 兼容。
@@ -121,6 +125,9 @@ const tests = [
   'test-soulkit-persona.mjs',
   // 命令注册表（P3a）：最长匹配、别名、元数据回退、权限/scope、冲突保留先注册者。
   'test-command-registry.mjs',
+  // 命令闸门（权限唯一入口）：命中按 actor.role 判权、未命中的 / 文本当聊天、特权斜杠与
+  // 管理通道命令拦截。也钉住「旧 isOwner 字段不再参与判定」这条边界。
+  'test-command-gate.mjs',
   // 会话重置（P7 第三步）：逐桶清理、落盘/停 DSH/回执的顺序、停止失败不阻断归档。
   'test-session-reset.mjs',
   // 会话级模型（P2b）：模型签名进指纹、档案优先、看图能力与全局参数回退。

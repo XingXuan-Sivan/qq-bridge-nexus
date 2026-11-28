@@ -82,6 +82,8 @@ import { BEHAVIOR_PROMPT_KEY, DEFAULT_BEHAVIOR, behaviorPatchFromFlat, behaviorT
 // 节奏闸门（S-节奏）：七条判定与记账，随机源可注入，纯函数。
 import { isDirectReason, noteSpoken, paceVerdict, resetPace } from '../src/session/pace.mjs';
 import { createCommandRegistry } from '../src/commands/registry.mjs';
+// 命令闸门（权限唯一入口）：bridge.js 在消息入口 import 它，夹具剥 import 后要补回同名符号。
+import { createCommandGate } from '../src/commands/gate.mjs';
 // 内置命令的壳与 /api/commands 组装：夹具剥掉 import，所以要在 sandbox 里补这两项（P7 抽层后新增）。
 import { createBuiltinCommands } from '../src/commands/builtin.mjs';
 // 命令层、会话重置与会话准入闸门都是真实现（纯内存 + 注入依赖），夹具剥掉 import 后要在这里补回同名符号。
@@ -119,6 +121,7 @@ import {
   resolveSendTarget,
   activeUserPlatformId,
   userPlatformMediaSeeds,
+  userPlatformRequestHandler,
 } from '../src/user-side/user-platform.mjs';
 // 表情协议（P2）：正文里的 `[[表情:吃瓜]]` 由核心的 runtime 解析，落地交给当前平台的 provider。
 // bridge.js 只认这两个门面的名字，夹具剥 import 后必须原样补回。
@@ -639,6 +642,8 @@ export async function bridgeHarness({ config = {}, savedState, files = {}, globa
     activeUserPlatformId,
     // 媒体组件的平台种子（B1）：解析器与定位器由平台适配器提供，核心只按门面取。
     userPlatformMediaSeeds,
+    // 平台请求（加好友 / 入群）的翻译入口：没有实现的平台返回 null，夹具照门面补。
+    userPlatformRequestHandler,
     // 平台注册表：声明面读模块级 root（真实 profiles），配置面由 VM 传入，与 bridge.js 的调用一致。
     findRegistryPlatform, platformRegistrySnapshot, vetPlatformConfig,
     // 锁文件探测用（bridge.js 顶层的 consolePortInUse）；
@@ -667,6 +672,7 @@ export async function bridgeHarness({ config = {}, savedState, files = {}, globa
     // 命令注册表用真实现（纯内存、无 IO），命令迁移后的行为才能在 VM 里验证。
     createPersonaResolver,
     createCommandRegistry,
+    createCommandGate,
     createBuiltinCommands,
     buildCommandsPayload,
     createSessionResetter,

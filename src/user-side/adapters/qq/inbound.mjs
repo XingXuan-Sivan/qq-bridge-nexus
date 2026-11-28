@@ -279,6 +279,54 @@ export function oneBotToUnified(raw) {
 }
 
 /**
+ * OneBot 请求报文 → 统一事件（未校验）；不属于请求类的返回 null。
+ *
+ * 只接两种：加好友、入群（邀请或申请）。这两种的共同点是要有人做决定才有下文，
+ * 所以它们进的是审批链路，不是会话链路。`flag` 是平台回执凭据，必须带过去——
+ * 没有它，桥接就算做了决定也没法交回给平台。
+ */
+export function requestToUnified(raw) {
+  if (!raw || raw.post_type !== 'request') return null;
+  const flag = String(raw.flag ?? '').trim();
+  const applicantId = String(raw.user_id ?? '').trim();
+  if (!flag || !applicantId) return null;
+  const comment = String(raw.comment ?? '').trim();
+  const requestType = String(raw.request_type ?? '').trim().toLowerCase();
+  if (requestType === 'friend') {
+    return {
+      kind: 'request',
+      type: 'request.friend',
+      // 好友申请还没有会话可言：双方还不是好友，没有可以回复的会话。
+      sender: { id: applicantId },
+      request: { flag, ...(comment ? { comment } : {}) },
+      ...timeOf(raw),
+      ext: { raw },
+    };
+  }
+  if (requestType === 'group') {
+    const groupId = String(raw.group_id ?? '').trim();
+    if (!groupId) return null;
+    const subType = String(raw.sub_type ?? '').trim().toLowerCase();
+    const groupName = String(raw.group_name ?? '').trim();
+    return {
+      kind: 'request',
+      type: 'request.group',
+      conversation: { type: 'group', id: groupId },
+      sender: { id: applicantId },
+      request: {
+        flag,
+        ...(subType ? { subType } : {}),
+        ...(comment ? { comment } : {}),
+        ...(groupName ? { groupName } : {}),
+      },
+      ...timeOf(raw),
+      ext: { raw },
+    };
+  }
+  return null;
+}
+
+/**
  * OneBot 通知报文 → 统一事件（未校验）；不进管线的通知返回 null。
  *
  * 只有六种通知进统一事件（见 src/user-side/event.mjs 的 NOTICE_TYPES），其余的
@@ -437,6 +485,26 @@ export async function connectOneBot({ signal = null, onEvent, onStatus } = {}) {
     }
   };
 
+  // 请求类事件（加好友、入群邀请/申请）：既不是消息也不是通知，走 SDK 的 onRequest。
+  // 翻译不了的请求（未知 request_type、缺 flag）直接不产生事件：它们没法回到平台，
+  // 收进来只会变成一条永远处理不掉的待办。
+  const acceptRequest = (raw) => {
+    if (closed || !raw || typeof raw !== 'object') return;
+    let unified;
+    try {
+      unified = requestToUnified(raw);
+    } catch (error) {
+      status('error', error);
+      return;
+    }
+    if (!unified) return;
+    try {
+      Promise.resolve(onEvent(unified)).catch((error) => status('error', error));
+    } catch (error) {
+      status('error', error);
+    }
+  };
+
   // 优先用 onMessage（一条订阅覆盖私聊与群聊）；老版本 SDK 只有分开的两个。
   // 两个回调**不能**共用同一个函数引用：SDK 内部可能用 Set 存监听器，同一引用
   // 注册两次只会留下一个（那正是「私聊能收、群聊收不到」的最隐蔽形态）。
@@ -450,6 +518,10 @@ export async function connectOneBot({ signal = null, onEvent, onStatus } = {}) {
   // 「戳一戳没反应」会变成一个没有任何线索的谜。
   const noticeSupported = typeof client.onNotice === 'function';
   if (noticeSupported) unsubscribe.push(client.onNotice((raw) => acceptNotice(raw)));
+  // 请求事件没有「不带类型」的订阅：SDK 只给 onRequest(handler) 一个入口时按「全部」
+  // 处理，翻译层再按 request_type 取闭集。收不到就是收不到，不编造能力。
+  const requestSupported = typeof client.onRequest === 'function';
+  if (requestSupported) unsubscribe.push(client.onRequest((raw) => acceptRequest(raw)));
 
   const close = async () => {
     if (closed) return;

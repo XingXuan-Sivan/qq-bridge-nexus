@@ -162,7 +162,6 @@ export function normalizeAdmins(raw, options = {}) {
       qq: address.id, // 旧字段名：控制台表格与既有配置仍按它读
       name: asText(entry.name, 40) || `管理员 ${address.id.slice(-4)}`,
       caps: normalizeCaps(entry.caps),
-      notify: entry.notify !== false,
       exemptPassive: entry.exemptPassive !== false,
     });
   });
@@ -192,7 +191,7 @@ export function actorForAddress(options = {}) {
     account: target?.account ?? account,
     id: target?.id ?? '',
     qq: target?.id ?? '',
-    role: 'user', name: '', caps: [], notify: false, exemptPassive: false,
+    role: 'user', name: '', caps: [], exemptPassive: false,
     can: () => false,
   };
   if (!target) return blank;
@@ -209,7 +208,7 @@ export function actorForAddress(options = {}) {
     return {
       ...base,
       role: 'owner', name: '管理员（owner）', caps: ADMIN_CAPS.slice(),
-      notify: true, exemptPassive: true,
+      exemptPassive: true,
       can: (cap) => ADMIN_CAPS.includes(cap),
     };
   }
@@ -220,7 +219,7 @@ export function actorForAddress(options = {}) {
     return {
       ...base,
       role: 'admin', name: admin.name || `管理员 ${target.id.slice(-4)}`, caps,
-      notify: admin.notify !== false, exemptPassive: admin.exemptPassive !== false,
+      exemptPassive: admin.exemptPassive !== false,
       can: (cap) => caps.includes(cap),
     };
   }

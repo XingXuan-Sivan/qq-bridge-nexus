@@ -20,6 +20,7 @@ import { buildPersonView, renderPeopleBlock } from './social/memory-policy.js';
 import { conversationRecordable as conversationRecordableIn } from './social/conversation-config.js';
 import { createAuditLog } from './admin/audit-log.js';
 import { createApprovalBus, describeToolArgs } from './admin/approvals.mjs';
+import { approvalTypeList } from './admin/approval-types.mjs';
 import { parseOwnerCommand, ADMIN_HELP } from './admin/owner-commands.js';
 // 副作用：确保内置 Agent 平台已注册（权限条目校验要用平台的实现）。
 import './agent-side/builtin.mjs';
@@ -53,9 +54,12 @@ function fmt(t) {
  * @param {(...a:any[])=>void} deps.log
  * @param {(reason:string)=>Promise<{ok:boolean, error?:string}>} deps.onPanic  紧急关闭的执行者（bridge 注入）
  * @param {(entry:object)=>Promise<void>} deps.onApprovalTimeout
+ * @param {(entry:object, state:string)=>Promise<boolean|void>} [deps.onApprovalSettled]
+ *        任何终态收敛后的处理（广播、回调平台动作）；返回 false 表示这条结算不该进记录
+ *        （例如平台动作失败、条目已经回滚成挂起）。
  * @param {() => number} [deps.now]
  */
-export function createBridgeExtensions({ cfg, stateDir, log, onPanic, onApprovalTimeout, whoFor = null, now = Date.now }) {
+export function createBridgeExtensions({ cfg, stateDir, log, onPanic, onApprovalTimeout, onApprovalSettled, whoFor = null, now = Date.now }) {
   const logLine = (m) => log(m);
   const people = createPeopleRegistry({
     file: path.join(stateDir, 'social', 'people.json'),
@@ -84,16 +88,95 @@ export function createBridgeExtensions({ cfg, stateDir, log, onPanic, onApproval
       log(`⚠️ 审批编号落盘失败：${error?.message ?? error}`);
     }
   }
+  // 审批终态记录：元数据 + 详情（详情不脱敏，用来回答「当时到底批准了什么」；不存参数对象本身）。
+  const approvalRecordFile = path.join(stateDir, 'admin', 'approvals.jsonl');
+  function approvalKeepRecords() {
+    const n = Number(cfg.approvals?.keepRecords);
+    return Number.isSafeInteger(n) && n > 0 ? n : 200;
+  }
+  function approvalRecordOf(entry) {
+    return {
+      id: entry.id,
+      key: entry.key,
+      type: entry.type,
+      origin: entry.origin,
+      platform: entry.platform,
+      account: entry.account,
+      sessionId: entry.sessionId,
+      toolName: entry.toolName,
+      title: String(entry.title ?? '').slice(0, 200),
+      detail: String(entry.detail ?? '').slice(0, 4000),
+      state: entry.state,
+      createdAt: entry.createdAt,
+      expiresAt: entry.expiresAt,
+      settledAt: entry.settledAt,
+      settledBy: entry.settledBy,
+    };
+  }
+  function rewriteApprovalRecords(records) {
+    try {
+      fs.mkdirSync(path.dirname(approvalRecordFile), { recursive: true });
+      fs.writeFileSync(approvalRecordFile, records.map((r) => `${JSON.stringify(r)}\n`).join(''), 'utf8');
+    } catch (error) {
+      log(`⚠️ 审批记录整理失败：${error?.message ?? error}`);
+    }
+  }
+  function appendApprovalRecord(entry) {
+    try {
+      fs.mkdirSync(path.dirname(approvalRecordFile), { recursive: true });
+      fs.appendFileSync(approvalRecordFile, `${JSON.stringify(approvalRecordOf(entry))}\n`, 'utf8');
+    } catch (error) {
+      log(`⚠️ 审批记录落盘失败：#${entry.id} ${error?.message ?? error}`);
+    }
+  }
+  function readApprovalRecords() {
+    const keep = approvalKeepRecords();
+    try {
+      const lines = fs.readFileSync(approvalRecordFile, 'utf8').split('\n').filter(Boolean);
+      const records = [];
+      for (const line of lines) {
+        try { records.push(JSON.parse(line)); } catch { /* 坏行跳过，不影响其余记录 */ }
+      }
+      const tail = records.slice(-keep);
+      if (records.length > keep) rewriteApprovalRecords(tail);
+      return tail;
+    } catch {
+      return [];
+    }
+  }
+  /** 审批通知与回执用到的超时：按分钟配，下限 1 分钟。 */
+  function approvalTimeoutMs() {
+    const minutes = Number(cfg.approvals?.timeoutMin);
+    return Math.max(60_000, (Number.isFinite(minutes) && minutes > 0 ? minutes : 5) * 60_000);
+  }
   const approvals = createApprovalBus({
-    timeoutMs: Math.max(10_000, Number(cfg.questionTimeoutMs) || 300_000),
+    timeoutMs: approvalTimeoutMs,
     onExpire: async (entry) => {
-      audit.append('approval.timeout', { id: entry.id, key: entry.key, tool: entry.toolName });
+      audit.append('approval.timeout', {
+        id: entry.id, key: entry.key, type: entry.type, title: entry.title || entry.toolName,
+      });
       await onApprovalTimeout?.(entry);
+    },
+    // 终态统一出口：先让桥接广播/回调平台动作，成功后才落记录（失败会回滚成挂起）。
+    onSettle: async (entry, state) => {
+      let recordable = true;
+      try {
+        recordable = (await onApprovalSettled?.(entry, state)) !== false;
+      } catch (error) {
+        log(`⚠️ 审批结算处理失败：#${entry.id} ${error?.message ?? error}`);
+        // 回调炸了等于「平台动作没做成」：退回挂起让人重试。否则会停在
+        // 「状态已通过、却没有记录、平台侧也没变」的半状态，比失败更难查。
+        approvals.revert(entry.id);
+        recordable = false;
+      }
+      if (recordable) appendApprovalRecord(entry);
     },
     now,
     startId: readApprovalSeq(),
     onAdvance: persistApprovalSeq,
+    keepRecords: approvalKeepRecords(),
   });
+  approvals.loadHistory(readApprovalRecords());
 
   const continuity = () => cfg.continuity ?? {};
   const continuityEnabled = () => cfg.continuity?.enabled !== false;
@@ -165,19 +248,64 @@ export function createBridgeExtensions({ cfg, stateDir, log, onPanic, onApproval
     return rest;
   }
 
-  function renderApprovalRequest(entry, { key, auditKey, redactAll }) {
+  /**
+   * 审批通知文案（docs/APPROVALS.md §7 定稿）。
+   *
+   * 只有「收件会话 ≠ 发起会话」时才多一行 `会话：<key>`——通知扇出到了 owner 与管理员的私聊，
+   * 对方需要知道这条审批属于哪个会话；那一行只放会话 key，不写「群」「私聊」，
+   * 因为系统支持多平台接入，这两个词分不清平台。
+   *
+   * @param {object} entry
+   * @param {object} opts
+   * @param {string} [opts.targetKey]   收件会话 key
+   * @param {boolean} [opts.auditKey]   该会话是否在审计范围内
+   * @param {(s:string)=>string} [opts.redactAll]
+   * @param {number} [opts.timeoutMin]  超时分钟数（缺省按条目自己算）
+   */
+  function renderApprovalRequest(entry, { targetKey = null, auditKey = false, redactAll, timeoutMin } = {}) {
     const redact = auditKey ? redactAll : redactCredentials;
-    const lines = [`🔐 审批 #${entry.id}：agent 请求使用工具「${redact(entry.toolName || '未知')}」`];
-    if (entry.reason) lines.push(`理由：${redact(entry.reason).slice(0, 300)}`);
-    if (entry.argsKnown) {
-      const shown = describeToolArgs(entry.args, { redact, maxChars: Number(cfg.admin?.approvalArgsMaxChars) || 600 });
-      if (shown) lines.push(`参数：\n${shown}`);
+    const lines = [];
+    if (entry.type === 'system-request') {
+      lines.push(`🔐 审批 #${entry.id}：系统请求「${redact(entry.title || '未命名请求')}」`);
     } else {
-      lines.push('参数：（桥接没有收到这次调用的参数，无法展示具体命令——如不确定请拒绝）');
+      lines.push(`🔐 审批 #${entry.id}：agent 请求使用工具「${redact(entry.toolName || '未知')}」`);
     }
-    const timeoutMin = Math.round((entry.expiresAt - entry.createdAt) / 60000);
-    lines.push(`回复「通过 #${entry.id}」或「拒绝 #${entry.id}」，${timeoutMin} 分钟内不回复自动拒绝。只放行这一次操作。`);
+    if (entry.key && targetKey && targetKey !== entry.key) lines.push(`会话：${entry.key}`);
+    if (entry.type === 'system-request') {
+      if (entry.detail) lines.push(`详情：${redact(entry.detail)}`);
+    } else {
+      if (entry.reason) lines.push(`理由：${redact(entry.reason).slice(0, 300)}`);
+      if (entry.argsKnown) {
+        const shown = describeToolArgs(entry.args, { redact, maxChars: Number(cfg.admin?.approvalArgsMaxChars) || 600 });
+        lines.push(shown ? `参数：\n${shown}` : '参数：（桥接没有收到这次调用的参数，无法展示具体命令）');
+      } else {
+        lines.push('参数：（桥接没有收到这次调用的参数，无法展示具体命令）');
+      }
+    }
+    const minutes = timeoutMin ?? Math.max(1, Math.round((entry.expiresAt - entry.createdAt) / 60000));
+    lines.push('');
+    lines.push(`回复「通过 #${entry.id}」或「拒绝 #${entry.id}」；多条一起处理：通过 #${entry.id}，#${entry.id + 1}；通过 all 全部放行。`);
+    lines.push(entry.type === 'system-request'
+      ? `${minutes} 分钟内不回复视为忽略（不会自动拒绝）。`
+      : `${minutes} 分钟内不回复自动拒绝，只放行本次操作。`);
     return lines.join('\n');
+  }
+
+  /** 已处理记录（控制台列表用）：按时间倒序。 */
+  function approvalHistory(limit = 50) {
+    return approvals.history(limit);
+  }
+
+  /** 清空已处理记录：内存与文件都清，挂起项不动。 */
+  function clearApprovalHistory() {
+    const removed = approvals.clearHistory();
+    try { fs.rmSync(approvalRecordFile, { force: true }); } catch { /* 文件不存在即已清空 */ }
+    return removed;
+  }
+
+  /** 类型登记表（控制台拿标签，不在前端写死中文）。 */
+  function approvalTypes() {
+    return approvalTypeList();
   }
 
   function statusText() {
@@ -344,6 +472,10 @@ export function createBridgeExtensions({ cfg, stateDir, log, onPanic, onApproval
     peopleBlockFor,
     personViewFor,
     renderApprovalRequest,
+    approvalHistory,
+    clearApprovalHistory,
+    approvalTypes,
+    approvalTimeoutMs,
     handleOwnerText,
     statusText,
     whoisText,

@@ -85,7 +85,6 @@ function adminRowCells(admin, index) {
     `<input type="text" data-admin-field="name" data-admin-index="${index}" value="${esc(admin.name ?? '')}" placeholder="可留空" aria-label="称呼">`,
     `<button type="button" class="btn small" data-admin-caps="${index}" title="编辑权限">${esc(capsSummary(admin.caps))}</button>`,
     `<select data-admin-field="maxLevel" data-admin-index="${index}" aria-label="最高级别">${level}</select>`,
-    `<span class="admin-check"><input type="checkbox" data-admin-field="notify" data-admin-index="${index}"${admin.notify !== false ? ' checked' : ''} aria-label="通知"></span>`,
     `<span class="admin-check"><input type="checkbox" data-admin-field="exemptPassive" data-admin-index="${index}"${admin.exemptPassive !== false ? ' checked' : ''} aria-label="私聊被动豁免"></span>`,
     `<button type="button" class="btn small danger" data-admin-remove="${index}">移除</button>`,
   ];
@@ -102,7 +101,6 @@ function renderAdminRows() {
       { label: '称呼', width: '140' },
       { label: '权限', width: '150' },
       { label: '最高级别', width: '100' },
-      { label: '通知', width: '72' },
       { label: '私聊被动豁免', width: '124' },
       { label: '操作', width: '88' },
     ],
@@ -128,7 +126,6 @@ function readAdminsFromDom() {
       // 权限在弹窗里改，直接取草稿；不再从 DOM 里数复选。
       caps: Array.isArray(admin.caps) ? [...admin.caps] : [],
       maxLevel: String(valueOf('maxLevel')?.value ?? 'L2'),
-      notify: valueOf('notify')?.checked !== false,
       exemptPassive: valueOf('exemptPassive')?.checked !== false,
     };
   });
@@ -219,7 +216,7 @@ export function init() {
   adminHost?.addEventListener('click', async (event) => {
     if (event.target.closest('#adminAdd')) {
       adminsDraft = readAdminsFromDom();
-      adminsDraft.push({ qq: '', name: '', caps: [], maxLevel: 'L2', notify: true, exemptPassive: true });
+      adminsDraft.push({ qq: '', name: '', caps: [], maxLevel: 'L2', exemptPassive: true });
       renderAdminRows();
       return;
     }

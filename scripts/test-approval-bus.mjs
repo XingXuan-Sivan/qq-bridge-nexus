@@ -9,6 +9,7 @@ import {
   APPROVAL_PENDING, APPROVAL_ALLOWED, APPROVAL_DENIED, APPROVAL_EXPIRED, APPROVAL_CANCELLED, APPROVAL_OUTDATED,
   APPROVAL_TERMINAL_STATES,
 } from '../src/admin/approvals.mjs';
+import { approvalTypeOf } from '../src/admin/approval-types.mjs';
 
 const KEY = 'qq:private:123';
 const ref = (requestId) => ({ instance: 'dsh', requestId });
@@ -50,13 +51,14 @@ test('同一次请求重复登记返回原记录，不产生第二条', () => {
 test('决定只认第一次：第二次返回 already-settled 且不改状态', () => {
   const { bus: b } = bus();
   const { entry } = b.open({ sessionKey: KEY, sessionId: 's', ref: ref('e1'), toolName: 'pwsh' });
-  const first = b.decide(entry.id, { decision: 'allow', actor: 'owner', source: 'qq' });
+  const by = { kind: 'qq', address: KEY, name: 'SR_2897', role: 'owner' };
+  const first = b.decide(entry.id, { decision: 'allow', by, source: 'qq' });
   assert.equal(first.ok, true);
   assert.equal(first.state, APPROVAL_ALLOWED);
-  assert.equal(entry.settledBy.actor, 'owner');
+  assert.deepEqual(entry.settledBy.by, by, '审批者是谁、从哪来，原样记下');
   assert.equal(entry.settledBy.source, 'qq');
 
-  const second = b.decide(entry.id, { decision: 'deny', actor: 'owner', source: 'console' });
+  const second = b.decide(entry.id, { decision: 'deny', by: { kind: 'console' }, source: 'console' });
   assert.equal(second.ok, false);
   assert.equal(second.state, 'already-settled');
   assert.equal(second.entry.state, APPROVAL_ALLOWED, '先到的结论不被覆盖');
@@ -95,16 +97,23 @@ test('回执下发失败可以回滚一次，第二次不再回滚', () => {
   assert.equal(b.pendingOf(KEY).length, 1);
 });
 
-test('超时收敛为 expired，回调一次，记录仍可查询', async () => {
+test('超时按类型收敛：agent 操作自动拒绝，系统请求只标记忽略', async () => {
   const expired = [];
   const { bus: b } = bus({ timeoutMs: 20, onExpire: (e) => expired.push(e.id) });
-  const { entry } = b.open({ sessionKey: KEY, sessionId: 's', ref: ref('e1'), toolName: 'pwsh' });
+  const agent = b.open({ sessionKey: KEY, sessionId: 's', ref: ref('e1'), toolName: 'pwsh' }).entry;
   await new Promise((r) => setTimeout(r, 60));
-  assert.deepEqual(expired, [entry.id]);
-  const after = b.get(entry.id);
-  assert.equal(after.state, APPROVAL_EXPIRED);
+  assert.deepEqual(expired, [agent.id]);
+  const afterAgent = b.get(agent.id);
+  assert.equal(afterAgent.state, APPROVAL_DENIED, '工具审批停在「没人答应」，执行体不能继续');
   assert.equal(b.pendingOf(KEY).length, 0, '终态不再算挂起');
-  assert.equal(b.decide(entry.id, { decision: 'allow' }).state, 'already-settled', '超时后不接受迟到决定');
+  assert.equal(b.decide(agent.id, { decision: 'allow' }).state, 'already-settled', '超时后不接受迟到决定');
+
+  // 系统请求（加好友 / 入群）超时不能替人拒绝：平台侧那件事还在等人处理。
+  let responded = 0;
+  const sys = b.request({ sessionKey: '', title: '好友申请', detail: '申请人：QQ 456', respond: async () => { responded += 1; } });
+  await new Promise((r) => setTimeout(r, 60));
+  assert.equal(b.get(sys.id).state, APPROVAL_EXPIRED);
+  assert.equal(responded, 0, '忽略不等于拒绝，不回执平台动作');
 });
 
 test('同一会话挂起过多时挤掉最旧的一条', () => {
@@ -171,10 +180,74 @@ test('引用形状不解释：字符串与本机形状都能稳定序列化', ()
   assert.equal(refKeyOf(7), '7');
 });
 
+test('终态交回上层一次：onSettle 拿到条目，回滚之后不再回调', async () => {
+  const settled = [];
+  const { bus: b } = bus({ onSettle: (entry, state) => settled.push([entry.id, state]) });
+  const { entry } = b.open({ sessionKey: KEY, sessionId: 's', ref: ref('e1'), toolName: 'pwsh' });
+  b.decide(entry.id, { decision: 'allow', by: { kind: 'console' } });
+  await new Promise((r) => setTimeout(r, 10));
+  assert.deepEqual(settled, [[entry.id, APPROVAL_ALLOWED]]);
+  b.decide(entry.id, { decision: 'deny', by: { kind: 'console' } });
+  await new Promise((r) => setTimeout(r, 10));
+  assert.equal(settled.length, 1, '后到的决定不会再交一次');
+});
+
+test('类型决定超时语义；没注册的类型按「拒绝」办', () => {
+  const { bus: b } = bus();
+  const agent = b.open({ sessionKey: KEY, toolName: 'pwsh' }).entry;
+  const system = b.request({ sessionKey: '', title: '好友申请' });
+  assert.equal(agent.type, 'agent-operation');
+  assert.equal(agent.origin, 'agent');
+  assert.equal(system.type, 'system-request');
+  assert.equal(system.origin, 'platform');
+  assert.equal(approvalTypeOf('system-request').timeout, 'expire');
+  assert.equal(approvalTypeOf('没注册过').timeout, 'reject', '未知类型不许静默放行');
+});
+
+test('挂起可跨会话枚举；已处理记录倒序可查、可清空、可载回', () => {
+  const { bus: b } = bus();
+  const a = b.open({ sessionKey: KEY, sessionId: 's', ref: ref('e1'), toolName: 'pwsh' }).entry;
+  const c = b.open({ sessionKey: 'qq:group:456', sessionId: 'g', ref: ref('e2'), toolName: 'write' }).entry;
+  assert.deepEqual(b.pendingAll().map((e) => e.id), [a.id, c.id], '跨会话也能枚举');
+  b.decide(a.id, { decision: 'allow', by: { kind: 'console' } });
+  b.decide(c.id, { decision: 'deny', by: { kind: 'console' } });
+  assert.deepEqual(b.pendingAll(), [], '全都处理完了');
+  assert.deepEqual(b.history(10).map((e) => e.id), [c.id, a.id], '新的在前');
+  assert.equal(b.history(1).length, 1);
+
+  const records = b.history(10);
+  assert.equal(b.clearHistory(), 2);
+  assert.deepEqual(b.history(10), []);
+
+  const restarted = bus();
+  restarted.bus.loadHistory(records);
+  assert.equal(restarted.bus.get(a.id)?.fromHistory, true, '载入的记录认得出是历史');
+  assert.deepEqual(restarted.bus.list({ state: APPROVAL_PENDING }), [], '历史不算挂起');
+  assert.equal(restarted.bus.history(10).length, 2);
+});
+
 test('终态集合覆盖除 pending 外的全部状态', () => {
   assert.deepEqual(
     [...APPROVAL_TERMINAL_STATES].sort(),
     [APPROVAL_ALLOWED, APPROVAL_DENIED, APPROVAL_EXPIRED, APPROVAL_CANCELLED, APPROVAL_OUTDATED].sort(),
   );
   assert.ok(!APPROVAL_TERMINAL_STATES.includes(APPROVAL_PENDING));
+});
+
+test('审批帧不带 callId 时，绑定同会话最近一次同名工具调用；带错 callId 不猜', () => {
+  const { bus: b } = bus();
+  b.noteToolCall('s1', 'call-a', 'pwsh', { command: 'Get-Item C:\\secret' });
+  b.noteToolCall('s1', 'call-b', 'pwsh', { command: 'Set-Content x 1' });
+  const { entry } = b.open({ sessionKey: KEY, sessionId: 's1', ref: ref('e9'), toolName: 'pwsh' });
+  assert.equal(entry.argsKnown, true, '参数应被补上，否则就是盲批');
+  assert.equal(entry.callId, 'call-b', '取最近一次同名调用');
+  assert.match(entry.detail, /Set-Content x 1/, '详情落参数原文，记录里能追溯');
+
+  const other = b.open({ sessionKey: KEY, sessionId: 's2', ref: ref('e10'), toolName: 'pwsh' }).entry;
+  assert.equal(other.argsKnown, false, '不跨会话借参数');
+  assert.equal(other.detail, '');
+
+  b.noteToolCall('s1', 'call-c', 'pwsh', { command: 'Remove-Item x' });
+  const wrong = b.open({ sessionKey: KEY, sessionId: 's1', ref: ref('e11'), toolName: 'pwsh', callId: 'nope' }).entry;
+  assert.equal(wrong.argsKnown, false, 'callId 明确但查不到时不做猜测');
 });

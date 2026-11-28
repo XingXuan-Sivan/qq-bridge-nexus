@@ -44,28 +44,30 @@ who = 'self' | 'owner' | 'admin' | 'member' | 'system'
 
 ### 1.3 审批（Approval）
 
-一次审批是一个**有状态的对象**，不是一条聊天消息：
+一次审批是一个**有状态的对象**，不是一条聊天消息（完整规格与文案：[APPROVALS.md](APPROVALS.md)）：
 
 ```
 Approval = {
   id           序号（跨重启不复用）
-  sessionKey   会话标识
-  sessionId    执行体会话标识
-  requestId    执行体给的请求标识
-  tool         工具名 + 参数摘要
-  reason       为什么需要批准
+  type         agent-operation | system-request | 扩展类型（登记在 src/admin/approval-types.mjs）
+  origin       agent | platform | …
+  key          会话标识（系统请求可能为空：好友申请还没有会话）
+  sessionId / requestId / toolName / callId
+  title / detail / reason / displayReason / args / argsKnown
   createdAt / expiresAt
-  state        pending | allowed | denied | expired | withdrawn
-  decidedBy    { platform, account, id } | 'console' | 'execution-body'
-  decidedVia   qq | console | agent-client | timeout
+  state        pending | allowed | denied | expired | cancelled | outdated
+  settledBy    { by: { kind, address, name, role }, decision, source, at }
+  respond      平台回执（系统请求才有）
 }
 ```
 
-**核心不变量**：审批由桥接持有唯一状态；应答者可以有多个（QQ 消息、控制台、执行体自己的客户端），**第一个决定生效**，其余应答者收到"已由某某决定"的撤回通知，且不得再改变结果。
+**核心不变量**：审批由桥接持有唯一状态；应答者可以有多个（QQ 回复、控制台、执行体自己的客户端），**第一个决定生效**，其余应答者收到「已处理」；决定权只在 `canDecide(entry, key, actor)` 一处判——owner，或收到过该条通知且具备 `approve` 能力位的管理员。终态只落元数据到 `state/admin/approvals.jsonl`，挂起项不落盘。
 
 ---
 
 ## 2. 现状与根因
+
+> 本节记录统一审批链路落地前的问题与证据，均已修复；保留用于追溯设计动机。当前行为以 [APPROVALS.md](APPROVALS.md) 为准。
 
 ### 2.1 问题一：认错主人
 
@@ -433,9 +435,7 @@ const policy = ctx.sandboxPolicy.resolve({ session });
 
 ### D5 审批通知的默认去向
 
-现状 `approvalNotifyTargets`（`src/bridge.js:4133`）通知 owner + 勾了 notify 且有能力位的管理员私聊。控制台加入后：
-- **D5-a（推荐）**：QQ 通知保持，控制台作为并列入口，不额外推送。
-- **D5-b**：群里发起、就必须在群里回（保持"同一会话"约束）。
+**已定为 D5-a**：`notifyTargetsOf(entry)`（`src/bridge.js`，取代早先写死的名单）按 `config.approvals.targets` 算收件人（发起会话 / 所有者 / 具「审批」能力位的管理员），QQ 通知与控制台并列入口，不额外推送。收到通知的人在自己会话里就能决定；`admins[].notify` 逐人开关已删除，静音某人 = 收回其「审批」能力位。详见 [APPROVALS.md](APPROVALS.md) §3.2–§3.3。
 
 ### D6 归档目录口径
 

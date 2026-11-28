@@ -258,20 +258,17 @@ export function actionsForPlatform(platform) {
   return out;
 }
 
-/** 某个动作的一行说明：传 key（全量表）或已裁剪的动作对象都行。多 op 的组附带 op 清单。 */
+/**
+ * 动作在提示词里的一行：`key：组说明（op 名 / op 名）`。
+ * 参数、返回与每个 op 的用法都在工具 schema 里，提示词不再重复一遍——
+ * 那部分每轮唤醒都要占位置，写在这里只省了模型一次看 schema 的力气。
+ */
 export function actionSummary(action) {
   const item = typeof action === 'string' ? ACTION_INDEX.get(action) : action;
   if (!item) return '';
-  const params = Object.entries(item.params ?? {})
-    .filter(([, spec]) => spec?.note)
-    .map(([name, spec]) => `${name}${spec.required ? '' : '?'}（${spec.note}）`)
-    .join('、');
-  const head = `${item.key}：${item.summary}`;
-  const tail = item.returns ? ` 返回 ${item.returns}。` : '';
-  const line = params ? `${head} 参数 ${params}。${tail}` : `${head}。${tail}`;
-  const ops = (item.ops ?? []).filter((entry) => entry?.op);
-  if (ops.length < 2) return line;
-  return [line, ...ops.map((entry) => `  · ${entry.op} ${entry.summary ?? ''}`.trimEnd())].join('\n');
+  const ops = (item.ops ?? []).map((entry) => entry?.op).filter(Boolean);
+  const names = ops.length > 1 ? ` · ${ops.join(' / ')}` : '';
+  return `${item.key}：${item.summary}${names}`;
 }
 
 /**

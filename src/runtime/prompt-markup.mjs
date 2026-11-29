@@ -183,8 +183,12 @@ export function parseMarkup(text, { kind = 'asset' } = {}) {
       } else if (top.tag !== name) {
         fail('unexpected-close', line, { tag: name, expected: top.tag });
         const index = stack.map((node) => node.tag).lastIndexOf(name);
-        if (index > 0) stack.length = index;
+        if (index > 0) {
+          for (let depth = stack.length - 1; depth >= index; depth -= 1) stack[depth].innerEnd = lt;
+          stack.length = index;
+        }
       } else {
+        top.innerEnd = lt;
         stack.pop();
       }
       textFrom = i + 1;
@@ -204,11 +208,14 @@ export function parseMarkup(text, { kind = 'asset' } = {}) {
     }
 
     const parent = stack[stack.length - 1];
-    const node = { tag: name, attrs: parsed.attrs, children: [], text: '', line };
+    const node = { tag: name, attrs: parsed.attrs, children: [], text: '', line, innerStart: parsed.next, innerEnd: -1 };
     if (name === parent.tag) fail('nested-same-tag', line, { tag: name });
     else if (kind === 'asset' && isReservedTag(name) && !DELIVERY_TAGS.includes(name)) fail('reserved-tag', line, { tag: name });
     parent.children.push(node);
-    if (parsed.selfClosing) fail('self-closing', line, { tag: name });
+    if (parsed.selfClosing) {
+      node.innerEnd = parsed.next;
+      fail('self-closing', line, { tag: name });
+    }
     else stack.push(node);
 
     textFrom = parsed.next;
@@ -218,6 +225,7 @@ export function parseMarkup(text, { kind = 'asset' } = {}) {
   flushText(src.length);
 
   for (let index = stack.length - 1; index >= 1; index -= 1) {
+    stack[index].innerEnd = src.length;
     fail('unclosed', stack[index].line, { tag: stack[index].tag });
   }
 
@@ -258,6 +266,12 @@ function checkAssemblyShape(root, fail) {
   for (const child of outers[0].children) {
     if (!isPromptTag(child.tag)) fail('unknown-tag', child.line, { tag: child.tag });
   }
+}
+
+/** 某个节点内部的原文（保留内层标签），用于把资产里的投递层切出来。 */
+export function innerSource(source, node) {
+  if (!node || node.innerEnd < 0) return '';
+  return String(source ?? '').slice(node.innerStart, node.innerEnd);
 }
 
 /** 取某个节点内部的全部原文文本（含子节点），标签本身不进来。 */

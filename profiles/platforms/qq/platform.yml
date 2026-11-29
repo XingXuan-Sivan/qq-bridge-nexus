@@ -19,6 +19,17 @@ events: [poke, memberJoin]
 prompt:
   active: mechanics.md
   default: mechanics.default.md
+  # 资产格式版本：2 = 超文本标签分块（<resident> / <ondemand> + 语义小节）。
+  format: 2
+  # 这份平台自己承诺必须说明的白名单。机制说明缺一条只提醒、不拦保存。
+  contract:
+    mechanics:
+      required: [platform-shape, identity-rule, content-shapes]
+      recommended: [rare-shapes]
+    style:
+      required: []
+      recommended: [anti-ai, agency, when-to-speak, no-host, openers, pacing, quoting, stickers, presence, memory-hygiene, learn-from-group]
+      maxChars: 8000
 # 调度：两档预设之一（social-v1 即时反应 / social-v2 稀疏唤醒 + 在场），其余旋钮见
 # docs/SCHEDULING_SPEC.md §5。行为决定「要不要回」，调度决定「这次唤醒值不值得开回合」。
 scheduling:

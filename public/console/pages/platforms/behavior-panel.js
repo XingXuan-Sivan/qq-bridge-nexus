@@ -140,7 +140,8 @@ export function mountBehaviorPanel(host, { platformId: id } = {}) {
         body: `<div id="behaviorNotice"></div>
           <form id="behaviorForm" class="form" novalidate></form>`,
       })}
-      <div class="prompt-card" id="behaviorPromptCard"></div>`;
+      <div class="prompt-card" id="behaviorPromptCard"></div>
+      <p class="meta" id="behaviorPromptNote" role="status"></p>`;
   }
 
   /** 重画字段：动作行是固定的一个节点，重画前先摘下来，画完再接回去。 */
@@ -150,22 +151,56 @@ export function mountBehaviorPanel(host, { platformId: id } = {}) {
     formEl.append(actionsEl);
   }
 
+  /** 结构条：这份语感提示词承诺了哪几节、哪节被删掉、每轮投多少。数字与缺失项都由后端算。 */
+  function promptNoteText() {
+    const sections = state.promptSections;
+    if (!sections) return '';
+    const present = new Set([...(sections.tags?.resident ?? []), ...(sections.tags?.ondemand ?? [])]);
+    const contract = sections.contract ?? {};
+    const marks = [];
+    for (const tag of contract.required ?? []) marks.push(`${present.has(tag) ? '✓' : '⚠ 缺'} <${tag}>`);
+    for (const tag of contract.recommended ?? []) {
+      if ((contract.required ?? []).includes(tag)) continue;
+      marks.push(`${present.has(tag) ? '✓' : '⚠ 缺'} <${tag}>（可选）`);
+    }
+    const problems = sections.problems ?? [];
+    const lead = problems.length
+      ? `⚠️ 结构不合法：${problems.map((item) => item.message ?? item.code ?? item).join('；')}（改完保存即可恢复）`
+      : marks.join('　');
+    const chars = sections.sectionChars ?? {};
+    return `${lead}　｜　每轮投递 ${Number(chars.resident ?? 0).toLocaleString('zh-CN')} 字；ondemand ${Number(chars.ondemand ?? 0).toLocaleString('zh-CN')} 字留在磁盘上。`;
+  }
+
+  function renderPromptNote() {
+    const noteHost = host.querySelector('#behaviorPromptNote');
+    if (noteHost) noteHost.textContent = promptNoteText();
+  }
+
   function renderPrompt() {
     const cardHost = host.querySelector('#behaviorPromptCard');
     if (!cardHost) return;
     if (!promptCard) {
       promptCard = mountPromptCard(cardHost, {
         title: '语感提示词',
-        hint: '这一层只写「在这个平台怎么说人话」。空 = 这一层不投递；保存写入 <code>style.md</code>，下一次唤醒生效。',
+        hint: '这一层只写「在这个平台怎么说人话」。每节用语义标签围出（如 <pacing>、<stickers>），结构条列出这份平台承诺的节；空 = 这一层不投递。保存写入 <code>style.md</code>，下一次唤醒生效。',
         value: state.prompt,
         factory: state.factory,
+        extraActions: [{ id: 'skeleton', label: '插入骨架' }],
+        onAction: async (id) => {
+          if (id !== 'skeleton') return undefined;
+          const r = await api(`${endpoint}/skeleton`);
+          if (!r?.ok) throw new Error(r?.error || '取骨架失败');
+          return { text: r.text ?? '' };
+        },
         onSave: (text) => savePrompt(text),
         onRestore: () => restorePrompt(),
       });
+      renderPromptNote();
       return;
     }
     promptCard.setValue(state.prompt);
     promptCard.setFactory(state.factory);
+    renderPromptNote();
   }
 
   function applyResponse(r) {
@@ -176,6 +211,7 @@ export function mountBehaviorPanel(host, { platformId: id } = {}) {
       spec: r.spec ?? state.spec,
       trigger: r.trigger && typeof r.trigger === 'object' ? r.trigger : state.trigger,
       problems: Array.isArray(r.problems) ? r.problems : [],
+      promptSections: r.promptSections && typeof r.promptSections === 'object' ? r.promptSections : state.promptSections,
     };
   }
 
@@ -217,11 +253,13 @@ export function mountBehaviorPanel(host, { platformId: id } = {}) {
   }
 
   async function savePrompt(text) {
-    await put({ prompt: String(text ?? '') });
+    const r = await put({ prompt: String(text ?? '') });
     renderFieldsOnly();
     renderPrompt();
     notice = formCallout({ tone: 'success', title: '已保存', body: '下一次唤醒生效。' });
     renderNotice();
+    const missing = r?.promptSections?.contractMissing ?? [];
+    if (missing.length) promptCard?.setStatus(`已保存，但缺少：${missing.join(' / ')}`, { warn: true });
     showConsoleToast('语感提示词已保存');
   }
 

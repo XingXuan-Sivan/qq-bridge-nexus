@@ -32,10 +32,18 @@
       "description": "消息段声明：内核按这里的类型名与字段名拼段，不写死平台细节。",
       "additionalProperties": {
         "type": "object",
-        "required": ["type"],
+        "required": [
+          "type"
+        ],
         "properties": {
-          "type": { "type": "string", "minLength": 1 },
-          "idKey": { "type": "string", "minLength": 1 }
+          "type": {
+            "type": "string",
+            "minLength": 1
+          },
+          "idKey": {
+            "type": "string",
+            "minLength": 1
+          }
         }
       }
     },
@@ -45,32 +53,90 @@
       "minProperties": 1,
       "additionalProperties": {
         "type": "string",
-        "enum": ["group", "direct", "temp"]
+        "enum": [
+          "group",
+          "direct",
+          "temp"
+        ]
       }
     },
     "prompt": {
       "type": "object",
-      "required": ["active", "default"],
+      "required": [
+        "active",
+        "default",
+        "format"
+      ],
       "properties": {
-        "active": { "type": "string", "minLength": 1 },
-        "default": { "type": "string", "minLength": 1 }
+        "active": {
+          "type": "string",
+          "minLength": 1
+        },
+        "default": {
+          "type": "string",
+          "minLength": 1
+        },
+        "format": {
+          "type": "integer",
+          "const": 2
+        },
+        "contract": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "object",
+            "properties": {
+              "required": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "recommended": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "maxChars": {
+                "type": "integer",
+                "minimum": 1
+              }
+            },
+            "additionalProperties": false
+          }
+        }
       }
     },
     "behavior": {
       "type": "object",
       "description": "平台默认行为：四组字段 + 语感提示词文件。会话档案可逐字段覆盖，缺省往下取内核兜底。",
-      "required": ["prompt"],
+      "required": [
+        "prompt"
+      ],
       "properties": {
-        "prompt": { "type": "string", "minLength": 1 },
-        "wake": { "type": "object" },
-        "pacing": { "type": "object" },
-        "suppress": { "type": "object" },
-        "delivery": { "type": "object" }
+        "prompt": {
+          "type": "string",
+          "minLength": 1
+        },
+        "wake": {
+          "type": "object"
+        },
+        "pacing": {
+          "type": "object"
+        },
+        "suppress": {
+          "type": "object"
+        },
+        "delivery": {
+          "type": "object"
+        }
       }
     },
     "vars": {
       "type": "object",
-      "additionalProperties": { "type": "string" }
+      "additionalProperties": {
+        "type": "string"
+      }
     },
     "configSchema": {
       "type": "object"

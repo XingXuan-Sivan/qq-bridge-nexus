@@ -203,11 +203,11 @@ stats(): {chains: number, queued: number, failed: number}
 | 文件 | 结构 | 进提示词？ |
 |---|---|---|
 | `platform.yml` | `prompt:{active,default}`、`behavior.{…,prompt,deferred}` | 否（配置） |
-| `mechanics.md` | `<!-- section: resident -->`、`<!-- section: ondemand -->` 两段 | resident 每轮；ondemand 按需（`admin(get_prompt, section)`） |
-| `style.md` | 扁平 `【】` 小节 | 全文每轮（受块预算约束） |
+| `mechanics.md` | `<resident>`、`<ondemand>` 两层，层内语义标签分节 | resident 每轮；ondemand 按需（`admin(get_prompt, section)`） |
+| `style.md` | 同两层，层内语义标签分节 | resident 每轮（受块预算约束）；ondemand 按需 |
 | `lexicon.yml` | `endPhrases[]`、`terms`、`pokeVerbs[]` | 否（代码消费） |
 
-校验：`platform.yml` 缺 `conversationTypes` → 抛错；`mechanics.md` 缺段 → 降级为全文当 resident 并记 `problems`；`style.md` 为空 → 合法（平台只是没风格）。
+校验：`platform.yml` 缺 `conversationTypes` → 抛错；缺 `prompt.format: 2` → 读不出来（不降级）；结构不合法 → 拒绝保存并带行号；满足 `prompt.contract` 的 `required` 只是提醒；`style.md` 为空 → 合法（平台只是没风格）。
 
 ### 4.7 工具面与端点
 

@@ -29,12 +29,23 @@ configureKeys({
 });
 // 机制说明样本用真实的分层标记切开，各层字符数交由同一个解析器算：预览里的体量与实际投递一致。
 const MECHANICS_SAMPLE = [
-  '<!-- section: resident -->',
-  '【平台】你在 QQ 里说话。',
-  '<!-- /section -->',
-  '<!-- section: ondemand -->',
+  '<resident>',
+  '<platform-shape>',
+  '你在 QQ 里说话。',
+  '</platform-shape>',
+  '<identity-rule>',
+  '只认 QQ 号。',
+  '</identity-rule>',
+  '<content-shapes>',
+  '文字为主。',
+  '</content-shapes>',
+  '</resident>',
+  '<ondemand>',
+  '<rare-shapes>',
   '低频内容形态：拍一拍。',
-  '<!-- /section -->',
+  '</rare-shapes>',
+  '</ondemand>',
+  '',
 ].join('\n');
 
 import { toolCatalogSnapshot } from '../src/tools/catalog.mjs';

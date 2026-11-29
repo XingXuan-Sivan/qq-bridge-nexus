@@ -10,6 +10,7 @@ import {
   DEFAULT_BEHAVIOR, normalizeBehavior, normalizeBehaviorFields, behaviorFieldSpecs, applyBehaviorPatch,
 } from '../session/behavior.mjs';
 import { resolveSchedulingConfig, DEFAULT_SCHEDULING, SCHEDULING_PRESETS, schedulingPatchFromFlat, schedulingPresetDiff } from '../scheduling/config.mjs';
+import { writePlatformStyle } from '../user-side/prompt.mjs';
 
 export { behaviorFieldSpecs };
 
@@ -386,13 +387,13 @@ export function writePlatformBehavior({ root = PLATFORMS_ROOT, id, patch, prompt
   const next = [...lines.slice(0, start), ...block, ...lines.slice(end)];
   writeFileAtomic(file, next.join('\n'));
   // 没提交 prompt 就不碰提示词文件：保存行为不该顺带改写语感层。
+  let contract = null;
   if (prompt !== undefined) {
-    const promptFile = path.join(dir, promptName);
-    fs.mkdirSync(dir, { recursive: true });
-    writeFileAtomic(promptFile, `${String(prompt).replace(/\r\n/g, '\n').trim()}\n`);
+    const saved = writePlatformStyle({ root, id: platformId, text: String(prompt), file: promptName });
+    contract = saved.contract;
   }
   const read = readPlatformBehavior({ root, id: platformId });
-  return read;
+  return contract ? { ...read, contract } : read;
 }
 
 /** 语感提示词还原成出厂文件（style.default.md）；行为字段不动。 */

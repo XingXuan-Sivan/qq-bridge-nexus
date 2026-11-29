@@ -175,6 +175,7 @@ import { buildCommandsPayload } from '../src/commands/payload.mjs';
 import { createPromptBlockRegistry, PROMPT_BLOCK_ID_RE, PROMPT_BLOCK_PROFILES } from '../src/plugins/prompt-blocks.mjs';
 import { PROMPT_TAGS } from '../src/runtime/prompt-vocab.mjs';
 import { assembleParts } from '../src/runtime/prompt-assembly.mjs';
+import { checkContract } from '../src/runtime/prompt-contract.mjs';
 // 唤醒提示词台账：bridge 直接 import，夹具按同名补回。
 import { createPromptBudgetLog, PROMPT_TOTAL_WARN_CHARS } from '../src/prompt-budget.mjs';
 import { createTurnLog } from '../src/observability/turn-log.mjs';
@@ -778,6 +779,7 @@ PROMPT_BLOCK_ID_RE,
 PROMPT_BLOCK_PROFILES,
 PROMPT_TAGS,
 assembleParts,
+checkContract,
 createPromptBudgetLog,
 PROMPT_TOTAL_WARN_CHARS,
 createTurnLog,

@@ -16,7 +16,27 @@ const DIRECT = { agentPreset: 'agent-default' };
 
 // 夹具只抄平台声明，不抄平台档案（那份是给人改的内容）。用到机制说明的用例自己给一份，
 // 否则 `platformPromptFor` 读不到文件会退回空串，前缀通道的断言就变成了「断言空串」。
-const PROMPT_FILE = { 'profiles/platforms/qq/mechanics.md': '<!-- section: resident -->\n【测试平台机制】这里是一对一私聊。\n<!-- /section -->\n' };
+const PROMPT_FILE = {
+  'profiles/platforms/qq/mechanics.md': [
+    '<resident>',
+    '<platform-shape>',
+    '这里是一对一私聊。',
+    '</platform-shape>',
+    '<identity-rule>',
+    '只认 QQ 号。',
+    '</identity-rule>',
+    '<content-shapes>',
+    '文字为主。',
+    '</content-shapes>',
+    '</resident>',
+    '<ondemand>',
+    '<rare-shapes>',
+    '引用、合并转发、表情包。',
+    '</rare-shapes>',
+    '</ondemand>',
+    '',
+  ].join('\n'),
+};
 
 function call(port, pathname, { method = 'GET', headers = {}, body, token } = {}) {
   const h = { 'content-type': 'application/json', ...CONSOLE, ...headers };

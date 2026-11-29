@@ -5,7 +5,8 @@
 //   1. `profiles/platforms/<id>/platform.yml` 能解析，`id` 与目录名一致，`label`/`tools` 非空；
 //   2. `conversationTypes` 非空，值只能是 group / direct / temp；至少有一个 group 与一个 direct；
 //   3. `behavior` 段能通过内核校验（`readPlatformBehavior`：四组字段 + 提示词文件），且提示词文件存在；
-//   4. `prompt.active` / `prompt.default` 两个文件都在，且都能被 `parsePlatformPrompt` 分段；
+//   4. `prompt.format` 为 2；`prompt.active` / `prompt.default` 两个文件都在、都能按标签分层，
+//      且满足 `prompt.contract` 承诺的必填小节（缺一条只是提醒，不是硬拒）；
 //   5. 平台目录里不再有已删除的旧结构（`behaviors/`、`behavior-types/`），仓库里没有 `profiles/behavior-engines/`；
 //   6. Agent 平台的 `render.yml` 只有一份预设：`preset` + `rows` + `compaction` + 静态 `persona.header`，
 //      行 id 唯一，`persona` 与 `qq-tool-restrict` 不许缺；
@@ -15,7 +16,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import YAML from 'yaml';
-import { parsePlatformPrompt } from '../src/user-side/prompt.mjs';
+import { parsePlatformPrompt, PLATFORM_PROMPT_FORMAT } from '../src/user-side/prompt.mjs';
+import { mergeContract, checkContract } from '../src/runtime/prompt-contract.mjs';
+import { PLATFORM_GROUP } from '../src/session/behavior.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const PLATFORMS_ROOT = path.join(ROOT, 'profiles', 'platforms');
@@ -80,13 +83,17 @@ function checkPlatform(id) {
       const promptFile = path.join(dir, behavior.prompt);
       if (!fs.existsSync(promptFile)) note(`${rel}/platform.yml 指向的提示词文件不存在：${behavior.prompt}`);
     }
-    const known = new Set(['prompt', 'delivery', 'sticker']);
+    const known = new Set(['prompt', 'delivery', 'sticker', PLATFORM_GROUP]);
     for (const name of Object.keys(behavior)) {
       if (!known.has(name)) note(`${rel}/platform.yml 的 behavior 段有未知字段：${name}`);
     }
   }
 
   const promptDecl = meta.prompt ?? {};
+  if (promptDecl.format !== PLATFORM_PROMPT_FORMAT) {
+    note(`${rel}/platform.yml 的 prompt.format 必须是 ${PLATFORM_PROMPT_FORMAT}（收到 ${JSON.stringify(promptDecl.format)}）`);
+  }
+  const contract = mergeContract(promptDecl.contract);
   for (const field of ['active', 'default']) {
     const file = promptDecl[field];
     if (!file) {
@@ -99,14 +106,14 @@ function checkPlatform(id) {
       continue;
     }
     try {
-      const parsed = parsePlatformPrompt(fs.readFileSync(full, 'utf8'));
-      if (!parsed?.segmented) note(`${rel}/${file} 没有分段标记（\`<!-- section: resident -->\` 之类）`);
-      const layers = Object.keys(parsed?.sections ?? {});
-      if (parsed?.segmented && (layers.length !== 2 || !layers.includes('resident') || !layers.includes('ondemand'))) {
-        note(`${rel}/${file} 的分层是 ${layers.join(' / ') || '空'}，机制说明只认 resident / ondemand 两层`);
-      }
+      const text = fs.readFileSync(full, 'utf8');
+      const parsed = parsePlatformPrompt(text);
+      if (parsed.problems.length) note(`${rel}/${file} 结构不合法：${parsed.problems.map((item) => item.message ?? item.code).join('；')}`);
+      const checked = checkContract(text, contract.mechanics);
+      if (checked.missing.length) note(`${rel}/${file} 缺少必须说明的：${checked.missing.join(' / ')}`);
+      if (checked.unknown.length) note(`${rel}/${file} 有契约外的标签：${checked.unknown.join(' / ')}`);
     } catch (error) {
-      note(`${rel}/${file} 分段解析失败：${error?.message ?? error}`);
+      note(`${rel}/${file} 结构解析失败：${error?.message ?? error}`);
     }
   }
 

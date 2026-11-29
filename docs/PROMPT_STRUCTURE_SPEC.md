@@ -244,6 +244,8 @@ export function clipToBoundary(text, maxChars) // → string | null
 ## 6. `src/runtime/prompt-contract.mjs`
 
 ```js
+export const PROMPT_CONTRACT_KINDS = Object.freeze(['mechanics', 'style']);
+
 export const DEFAULT_CONTRACT = Object.freeze({
   mechanics: Object.freeze({
     required: Object.freeze(['platform-shape', 'identity-rule', 'content-shapes']),
@@ -252,10 +254,13 @@ export const DEFAULT_CONTRACT = Object.freeze({
   style: Object.freeze({ required: Object.freeze([]), recommended: Object.freeze([]) }),
 });
 
-export function mergeContract(declared = {})   // 默认 ∪ 声明；required/recommended 取并集，maxChars 覆盖
-export function checkContract(text, contract)  // → { ok, tags, missing, unknown, malformed }
+export function mergeContract(declared = {})   // → { mechanics: { required, recommended, maxChars? }, style: { … } }
+export function checkContract(text, contract)  // contract 是按 kind 的那一份；→ { ok, tags, missing, unknown, malformed }
+export function contractSkeleton(contract)     // → "<tag>\n\n</tag>…"，控制台「插入骨架」用
 ```
 
+- **契约始终按 kind 分开**：`platform.yml` 的 `prompt.contract` 是 `{ mechanics: {…}, style: {…} }`，调用方自己取那一份，`checkContract` 不猜 kind。
+- `mergeContract` 对每个 kind 单独合并：`required`/`recommended` 取并集、`recommended` 去掉已经 `required` 的、`maxChars` 只收正整数。
 - `missing` = `contract.required` 里不存在的标签。
 - `unknown` = 文本里出现、但既不在 required 也不在 recommended 的标签（**不是错**，只用来做「这个标签没人认」的提示）。
 - `malformed` = 解析器返回的 `errors`（已剥掉 `self-closing`）。
@@ -290,20 +295,23 @@ export function createFoldLedger({ file, now = Date.now, log = () => {} })
 ### 8.1 `parsePlatformPrompt` 重写
 
 ```js
-export function parsePlatformPrompt(raw) // → { format, sections, tags, problems }
+export function parsePlatformPrompt(raw) // → { format, sections: { resident, ondemand }, tags: { resident: [], ondemand: [] }, segmented, problems }
+export function readPlatformPromptSpec({ root, id }) // → { format, contract: { mechanics, style } }
 ```
 
-- `format`：`raw` 里含 `<resident>` → `2`；含 `<!-- section:` → `1`；都没有 → `0`。
-- `format === 1` → `problems` 加 `{ code: 'legacy-format', message: '第 N 行：<!-- section: --> 已停用，请改用 <resident> / <ondemand>' }`，**并在写口拒绝保存**（DESIGN 原则：旧格式非法）。
-- `sections` = `{ resident: { text, chars, tags }, ondemand: { … } }`，无 `<ondemand>` 时该层为 `{ text: '', chars: 0, tags: [] }`。
-- `problems` 直接取自 `parseMarkup` 的 `errors` + contract 的 `missing`（`code: 'missing-required'`）。
+- `format`：`raw` 里含 `<resident>` 或 `<ondemand>` → `2`；含 `<!-- section:` → `1`；都没有 → `0`。
+- `format === 1` → `problems` 加 `{ code: 'legacy-format', message: '第 N 行：<!-- section: --> 已停用，请改用 <resident> / <ondemand>' }`；`format === 0` → `{ code: 'missing-layers' }`。两种情况**都拒绝保存**，读口也直接失败（DESIGN 原则：旧格式非法、不降级）。
+- `sections` 是**准原文**：用解析器的 `innerSource` 切，保留层内标签（不剥标签、不降级成纯文本）；`tags` 单独给出每层的语义标签名，供控制台画结构条。
+- `problems` 只放**语法**问题（来自 `parseMarkup`）；`missing-required` 这类语义缺失走 `checkContract` 的 `missing`，两条通道分开——语法错阻断，缺标签只提醒。
 
 ### 8.2 写口
 
 | 函数 | 语法错 | 缺 required | 返回值 |
 | --- | --- | --- | --- |
-| `writePlatformPrompt({ root, id, kind, text })` | 抛 `PlatformPromptSyntaxError` | 不拦 | `{ saved: true, chars, contract: { missing, unknown } }` |
-| `writePlatformBehavior({ root, id, prompt })` | 抛 `PlatformPromptSyntaxError` | 不拦 | 同上 |
+| `writePlatformAsset({ root, id, file, kind, text })` | 抛 `PlatformPromptSyntaxError` | 不拦 | `{ saved: true, chars, contract: { missing, unknown } }` |
+| `writePlatformPrompt({ root, id, text })` | 同上 | 不拦 | 同上（机制说明的薄封装） |
+| `writePlatformStyle({ root, id, text, file })` | 同上 | 不拦 | 同上（语感提示词，由 `writePlatformBehavior` 调用） |
+| `platformPromptSkeleton({ root, id, kind })` | 不适用 | 不适用 | `"<tag>\n\n</tag>…"`（按该 kind 的契约生成） |
 
 ```js
 export class PlatformPromptSyntaxError extends Error {
@@ -326,7 +334,9 @@ prompt:
     style: { required: [], recommended: [], maxChars: 8000 }
 ```
 
-`profiles/schemas/platform.schema.json` 同批加 `prompt.format`（integer, const 2）与 `prompt.contract`（object）。**schema 与实际解析必须一致**——加 `scripts/test-platform-schema.mjs` 用一份样例 yml 跑一遍。
+`profiles/schemas/platform.schema.json` 同批加 `prompt.format`（integer, const 2）与 `prompt.contract`（object，键为 kind）。**schema 与实际解析必须一致**——加 `scripts/test-platform-schema.mjs` 用一份样例 yml 跑一遍。
+
+写口备份文件名形如 `state/platform-backups/<id>/<stamp>-<file>`，同一时刻改两份文件不会互相覆盖。
 
 ### 8.4 `renderPlatformText(text, vars)`
 
@@ -483,9 +493,9 @@ const { text: modelText, parts: report, missing } = assembleParts(parts);
 
 | 页面 | 改动 |
 | --- | --- |
-| 平台 › 行为表现 | 编辑器上方加结构条（复用 `.alert` / `.alert-warn`）；缺 required 显示 `⚠ 缺 <content-shapes> [插入骨架]`；语法错显示行号并 `textarea.setSelectionRange` 跳到该行；保存后回填正文与出厂态 |
-| 平台 › 行为表现 › 语感 | 同上；`behaviorInjection === 'off'` 时顶部 `⚠ 这层现在不会被投递` |
-| 聊天行为 › 注入块 | 块表格 `slot` 列换 `tag`；预览区加三档切换；`parts[]` 按块折叠展示（复用 `.collapse`） |
+| 平台 › 行为表现 | 编辑器下方常驻结构条（`<p class="meta" role="status">`，与页面既有说明行同款）：`✓ <platform-shape>　⚠ 缺 <content-shapes>　｜　每轮投递 N 字；ondemand M 字留在磁盘上`；缺 required 时状态行旁给「插入骨架」按钮（`extraActions`）；语法错显示带行号的原文并 `editor.gotoLine(N)` 把光标落过去；保存成功后用响应回填正文与「缺什么」 |
+| 平台 › 行为表现 › 语感 | 同上；`promptSections.contractMissing` 在保存后写进卡片状态行 |
+| 聊天行为 › 注入块 | 块表格 `slot` 列换 `tag`；预览区按 `parts[]` 的类别折叠展示（复用 `.collapse`） |
 | 新增：提示词体检 | 三张卡：资产表 / 装配明细 / 契约缺口。数据全部来自 `GET /api/prompt-audit` |
 | 人格与角色 | 接后端已算的 `warnings` / `stats` / `sections`（纯前端） |
 

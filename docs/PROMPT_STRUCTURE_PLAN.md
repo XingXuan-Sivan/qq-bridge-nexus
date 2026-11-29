@@ -57,19 +57,19 @@
 
 | ID | 任务 | 依赖 | 涉及文件 | 完成判据 | 状态 |
 | --- | --- | --- | --- | --- | --- |
-| T18 | `mechanics.md` / `.default.md` 标签化（4 节 → 4 个标签 + 两层） | T05 | `profiles/platforms/qq/*.md` | 两份逐字节一致；`parseMarkup` 零错 | ☐ |
-| T19 | `style.md` / `.default.md` 标签化（11 节 + 低频 4 节下沉 `<ondemand>`） | T18 | 同上 | 同上 | ☐ |
-| T20 | `platform.yml` 加 `prompt.format: 2` 与 `prompt.contract`；`platform.schema.json` 同步 | T18 | `profiles/platforms/qq/platform.yml`、`profiles/schemas/platform.schema.json` | `test-platform-schema.mjs` 绿 | ☐ |
-| T21 | `parsePlatformPrompt` 换解析器；`format` 判定；旧 `<!-- section:` 报 `legacy-format` | T18 | `src/user-side/prompt.mjs:92-107` | 单测：三种 format 各一例 | ☐ |
+| T18 | `mechanics.md` / `.default.md` 标签化（4 节 → 4 个标签 + 两层） | T05 | `profiles/platforms/qq/*.md` | 两份逐字节一致；`parseMarkup` 零错 | ☑ |
+| T19 | `style.md` / `.default.md` 标签化（11 节 + 低频 4 节下沉 `<ondemand>`） | T18 | 同上 | 同上 | ☑ |
+| T20 | `platform.yml` 加 `prompt.format: 2` 与 `prompt.contract`；`platform.schema.json` 同步 | T18 | `profiles/platforms/qq/platform.yml`、`profiles/schemas/platform.schema.json` | `test-platform-schema.mjs` 绿 | ☑ |
+| T21 | `parsePlatformPrompt` 换解析器；`format` 判定；旧 `<!-- section:` 报 `legacy-format` | T18 | `src/user-side/prompt.mjs:92-107` | 单测：三种 format 各一例 | ☑ |
 
 ### 批次 B4 · 契约与校验面
 
 | ID | 任务 | 依赖 | 涉及文件 | 完成判据 | 状态 |
 | --- | --- | --- | --- | --- | --- |
-| T22 | 写 `prompt-contract.mjs`：`DEFAULT_CONTRACT` / `mergeContract`（并集）/ `checkContract` | T05 | 新 `src/runtime/prompt-contract.mjs` | `scripts/test-prompt-contract.mjs` 全绿 | ☐ |
-| T23 | 写口改造：语法错抛 `PlatformPromptSyntaxError`，缺 required 只回 `contract.missing` | T22 | `src/user-side/prompt.mjs:204-221`、`src/platforms/index.mjs:363-392` | HTTP 400/200 各一例；写前备份仍生效 | ☐ |
-| T24 | 控制台结构条：缺什么 / 一键插骨架 / 语法错跳行 / 保存后回填 | T23 | `public/console/components/prompt-card/prompt-card.js`、`pages/platforms/*.js` | 手工走查 4 种情形 | ☐ |
-| T25 | 写 `scripts/check-prompt-contract.mjs`：所有 `*.default.md` 满足自身契约 | T22,T20 | 新脚本 | 绿；故意删一节能红 | ☐ |
+| T22 | 写 `prompt-contract.mjs`：`DEFAULT_CONTRACT` / `mergeContract`（并集）/ `checkContract` | T05 | 新 `src/runtime/prompt-contract.mjs` | `scripts/test-prompt-contract.mjs` 全绿 | ☑ |
+| T23 | 写口改造：语法错抛 `PlatformPromptSyntaxError`，缺 required 只回 `contract.missing` | T22 | `src/user-side/prompt.mjs:204-221`、`src/platforms/index.mjs:363-392` | HTTP 400/200 各一例；写前备份仍生效 | ☑ |
+| T24 | 控制台结构条：缺什么 / 一键插骨架 / 语法错跳行 / 保存后回填 | T23 | `public/console/components/prompt-card/prompt-card.js`、`pages/platforms/*.js` | 手工走查 4 种情形 | ☑ |
+| T25 | 写 `scripts/check-prompt-contract.mjs`：所有 `*.default.md` 满足自身契约 | T22,T20 | 新脚本 | 绿；故意删一节能红 | ☑ |
 
 ### 批次 B5 · 插件标准
 
@@ -164,7 +164,18 @@
 | DEV-034 | 2026-11-30 | B2/B5 | `kernel.promptBlocks()` 返回成品文本 | 改为返回 `parts`（交给装配器） | 内核注册表与 bridge 注册表必须同一套契约，否则插件块永远拼在最末（§2.9 债 #13） | `scripts/test-plugin-kernel.mjs` 三处断言同步改（`:402`/`:418`/`:432`） | 已修：连带把截断用例文本补上句末标点（`'AAA。AA'` → `'AAA。'`），因为硬 `slice` 换成了段落边界截断 |
 | DEV-035 | 2026-11-30 | B2 | `onPromptBuild` 在 T29 一次性删除 | 过渡期先把它返回的前后缀包成 `tag:'plugin'` 的部件，再二次装配一遍 | 删钩子牵动 kernel / manifest / bridge / docs 四处，放在轮三才安全；但过渡期也必须受装配器约束，不能回到裸拼接 | 过渡期多一次 `assembleParts` 调用（纯字符串操作，无副作用） | 已修：T29 删除时一并去掉这次二次装配；`bridge.js` 里已注明 |
 
-> 这张表现在只有设计阶段的记录（DEV-001…DEV-025）。B0 开工后，每一条**实现期**偏差都追加在这里，编号从 **DEV-026** 起。
+| DEV-036 | 2026-11-30 | B4 | 契约在 `platform.yml` 里写成扁平 `{ required, recommended }` | 实际按 kind 分开：`{ mechanics: {…}, style: {…} }`，`mergeContract` 返回按 kind 的对象 | 机制说明与语感提示词是两份文件，扁平结构只能表达其中一份的底线，另一份要么被误用要么丢掉 | 调用方必须自己取那一份；`checkContract` 不猜 kind | 已修：SPEC §6 与代码一致 |
+| DEV-037 | 2026-11-30 | B4 | `sections` 返回 `{ resident: { text, chars, tags } }` | 实际返回准原文字符串 + 独立的 `tags` 映射 | 控制台要贴全文，正文必须是原文（含层内标签）；把 `tags` 塞进每个层对象会让「取正文」变成解构套娃 | 控制台 `promptSections.tags` / `sectionChars` 两处分别读 | 已修：SPEC §8.1 与代码一致 |
+| DEV-038 | 2026-11-30 | B4 | `renderPlatformText` 只做占位符替换 | 改为**先解析后替换**：用 `TAG_TOKEN_RE` 切块，只对非标签块替换 | 用户可能在文案里写 `{platform}`，先替换会拼出 `<qq>` 这种伪标签、破坏结构 | 解析器多一次线性扫描（同一份文本） | 已修：SPEC §8.4 已写，代码与之一致 |
+| DEV-039 | 2026-11-30 | B4 | 语感提示词由 `writePlatformBehavior` 直接写盘 | 抽出 `writePlatformStyle`，`writePlatformBehavior` 调它 | 两份文件必须走同一套语法校验与备份；否则语感提示词仍然可以写坏而没人拦 | `src/platforms/index.mjs` 少一条写盘路径 | 已修：写口只剩 `writePlatformAsset` 一条 |
+| DEV-040 | 2026-11-30 | B4 | `prompt.format` 只由 schema 校验 | 解析器自己判：缺 `prompt.format` 或不是 `2` 直接抛错，读不出来 | schema 只在 `check-profiles` 里跑，运行期与写口都不经过它；靠 schema 拦等于没拦 | 写坏 `platform.yml` 会让该平台的机制说明读不出、整块不投 | 已修：`readPlatformPromptSpec` 里硬判，错误文案写明「请写 format: 2」 |
+| DEV-041 | 2026-11-30 | B4 | 控制台只加结构条 | 另加两条出口：机制说明 `GET /api/platform/prompts/<id>?skeleton=1`、语感提示词 `GET /api/platforms/<id>/behavior/skeleton` | 「缺了什么」必须配「一键补上」，否则用户看着 ⚠ 无从下手 | 两个只读接口，无写入副作用 | 已修：`platformPromptSkeleton` 是唯一生成处，两个接口共用 |
+| DEV-042 | 2026-11-30 | B4 | 平台编辑接口回 `requiresRestart: true` | 删除该字段 | 提示词文件每次唤醒都从磁盘读，改完下一轮就生效；回一个假的「需重启」会让用户以为要重启服务 | 前端不再显示「需重启」，与实际一致 | 已修：读写口都不再回该字段 |
+| DEV-043 | 2026-11-30 | B3 | `check-profiles.mjs` 白名单只有 `prompt/delivery/sticker` | 实际平台还合法使用 `behavior.platform`（`src/session/behavior.mjs` 的 `PLATFORM_GROUP`） | 这个白名单一直漏了该组，改动前 `check-profiles` 就是红的；用 `git stash` 单独回退 `platform.yml` 复现确认过 | 若不修，B3 的资产改动会被一条无关的旧红挡住 | 已修：白名单改为 `['prompt', 'delivery', 'sticker', PLATFORM_GROUP]` |
+| DEV-044 | 2026-11-30 | B3/B4 | 平台资产里保留 `【】` 标题作为过渡 | 直接删干净，文案逐条搬进语义标签 | 设计与本计划都写明「标签取代 `【】`、不并存」；并存会让程序读到两个来源 | `check-prompt-contract.mjs` 把「正文出现 `【`」判为失败 | 已修：两份资产与出厂副本、控制台样例、夹具全部同步 |
+| DEV-045 | 2026-11-30 | B4 | 结构条复用 `.alert` / `.alert-warn` 卡片 | 实际用 `<p class="meta" role="status">` 单行，红字靠既有 `.meta.err` | 结构条是一行诊断（几个 ✓/⚠ + 字数），不是需要标题与正文的告警块；页面原来的 `promptSectionsNote` 也是 `.meta`，沿用同款才对得上 | 提示不在视觉上抢眼，但保存失败的那一行是红的 | 已修：SPEC §12.2 与实现一致 |
+| DEV-046 | 2026-11-30 | B4 | 「语法错跳到该行」靠 `textarea.setSelectionRange` | 给 `mountCodeEditor` 两条实现各加 `gotoLine(line)`，`prompt-card` 从错误文案里取 `第 N 行` 后调用 | 编辑器默认是 CodeMirror，`textarea` 只是降级实现；只改 textarea 等于主路径上没这个能力 | `code-editor.js` 多一个方法（fallback 与 CM 各一份），`prompt-card` 多一次正则 | 已修：SPEC §12.2 已写明用 `editor.gotoLine(N)` |
+> 设计阶段记录 DEV-001…DEV-025，实现期从 DEV-026 起逐条追加；当前已登记到 DEV-046。
 
 ---
 

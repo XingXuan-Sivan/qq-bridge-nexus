@@ -426,20 +426,27 @@ function behaviorPageHtml() {
 }
 
 /**
- * 分段体量：管理员要能一眼看出「每轮投递的是哪两层、还有多少留在磁盘上」。
- * 数字来自后端的 sectionChars（已去掉分层注释），前端不重复解析。
+ * 结构条：管理员要一眼看出「这份资产承诺了哪几节、哪节已经被删掉、每轮投多少」。
+ * 数字与缺失项都由后端算（`sectionChars` / `tags` / `contract` / `contractMissing`），前端不重复解析。
  */
 function promptSectionsNote(prompt) {
   const n = (value) => Number(value ?? 0).toLocaleString('zh-CN');
-  if (!prompt?.segmented) {
-    const detail = (prompt?.problems ?? []).join('；');
-    return detail
-      ? `⚠️ 分段结构不合法（${detail}）：整份会当 resident 每轮投递，改完保存即可恢复。`
-      : '⚠️ 没有分层标记：整份会当 resident 每轮投递。按 resident / ondemand 切开后才省 token。';
+  if (!prompt) return '';
+  const contract = prompt.contract ?? {};
+  const present = new Set([...(prompt.tags?.resident ?? []), ...(prompt.tags?.ondemand ?? [])]);
+  const marks = [];
+  for (const tag of contract.required ?? []) marks.push(`${present.has(tag) ? '✓' : '⚠ 缺'} <${tag}>`);
+  for (const tag of contract.recommended ?? []) {
+    if ((contract.required ?? []).includes(tag)) continue;
+    marks.push(`${present.has(tag) ? '✓' : '⚠ 缺'} <${tag}>（可选）`);
   }
+  const problems = prompt.problems ?? [];
+  const lead = problems.length
+    ? `⚠️ 结构不合法：${problems.map((item) => item.message ?? item.code ?? item).join('；')}（改完保存即可恢复）`
+    : `${marks.join('　')}`;
   const chars = prompt.sectionChars ?? {};
-  return `每轮唤醒投递 resident = ${n(chars.resident)} 字；`
-    + `ondemand ${n(chars.ondemand)} 字留在磁盘上，模型用 admin（op=get_prompt）(section=ondemand) 现取。`;
+  const volume = `每轮投递 ${n(chars.resident)} 字；ondemand ${n(chars.ondemand)} 字留在磁盘上，模型用 section=ondemand 现取。`;
+  return `${lead}　｜　${volume}`;
 }
 
 /** 平台机制说明：正文来自 /api/platform/prompts/<id>，保存与还原都由提示词卡自己收口。 */
@@ -454,14 +461,23 @@ async function mountMechanics(item) {
   renderNote(doc);
   promptCard = mountPromptCard(host, {
     title: '平台机制说明',
-    hint: '只写平台事实：这个地方是什么样、怎么认人、内容有哪些形态、平台上有什么限制。两层按 resident → ondemand 顺序用 section 注释围出，只有 resident 进唤醒提示；占位符 {platform}、{displayName}、{owner} 由适配器渲染。保存写入 mechanics.md，下一轮唤醒生效。',
+    hint: '只写平台事实：这个地方是什么样、怎么认人、内容有哪些形态、平台上有什么限制。每节用语义标签围出（如 <platform-shape>、<identity-rule>、<content-shapes>），必填项见下面的结构条；只有 <resident> 层进唤醒提示。占位符 {platform}、{displayName}、{owner} 由适配器渲染。保存写入 mechanics.md，下一轮唤醒生效。',
     value: doc.text ?? '',
     factory: doc.factoryText ?? '',
+    extraActions: [{ id: 'skeleton', label: '插入骨架' }],
+    onAction: async (id) => {
+      if (id !== 'skeleton') return undefined;
+      const r = await api(`/api/platform/prompts/${encodeURIComponent(item.id)}?skeleton=1`);
+      if (!r?.ok) throw new Error(r?.error || '取骨架失败');
+      return { text: r.text ?? '' };
+    },
     onSave: async () => {
       const r = await api(`/api/platform/prompts/${encodeURIComponent(item.id)}`, 'PUT', { text: promptCard.getValue() });
       if (!r?.ok) throw new Error(r?.error || '保存失败');
       showConsoleToast('平台机制说明已保存');
       if (r.prompt) renderNote(r.prompt);
+      const missing = r.prompt?.contractMissing ?? [];
+      if (missing.length) promptCard.setStatus(`已保存，但缺少：${missing.join(' / ')}`, { warn: true });
       return { text: r.prompt?.text ?? promptCard.getValue(), factory: r.prompt?.factoryText ?? doc.factoryText ?? '' };
     },
     onRestore: async () => {

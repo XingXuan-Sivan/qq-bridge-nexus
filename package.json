@@ -46,6 +46,7 @@
     "build:artifacts": "node scripts/build-artifacts.mjs",
     "verify:artifacts": "node scripts/build-artifacts.mjs --check",
     "test:artifact-pipeline": "node scripts/test-artifact-pipeline.mjs",
+    "verify:prompt-contract": "node scripts/check-prompt-contract.mjs",
     "verify:adaptation": "node scripts/verify-adaptation.mjs --layer all",
     "verify:repo": "node scripts/verify-adaptation.mjs --layer repo",
     "verify:deploy": "node scripts/verify-adaptation.mjs --layer deploy",

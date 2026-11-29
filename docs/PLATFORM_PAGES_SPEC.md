@@ -28,7 +28,7 @@
 | **能力门控** | 字段本身是核心的，但**只有平台声明了对应能力/会话类型才渲染**；没声明就不出现（不是渲染成关） | `atMention` 需要 `at`；`quote` 需要 `quote`；拍一拍需要平台事件；表情包需要 `sticker`；媒体限制需要 `image/video/file`；语音需要 `voice` |
 | **平台定义** | 内容由平台自己写，核心只提供槽位与默认 | 提示词正文、词表、别名、表情清单的接入方式 |
 
-> 之前把「@ / 引用 / 表情包」标成通用是错的：这三个都是 QQ 适配器自己提供的能力，`platform.yml` 里也是逐个声明的（`capabilities: [quote, sticker, at, forward, send]`）。反过来，机制提示词与语感提示词（`prompt.mechanics` / `prompt.style`）是**契约固定项**，任何平台都要有，哪怕内容是空的；平台的身份与称呼来自角色卡，不在这两页。
+> 之前把「@ / 引用 / 表情包」标成通用是错的：这三个都是 QQ 适配器自己提供的能力，`platform.yml` 里也是逐个声明的（`capabilities: [quote, sticker, at, forward, send]`）。反过来，两份平台提示词文件（`prompt.active` 与 `behavior.prompt`）与其契约（`prompt.format` / `prompt.contract`）是**契约固定项**，任何平台都要声明，哪怕内容为空；平台的身份与称呼来自角色卡，不在这两页。
 >
 > 能力清单为空时的语义（`capabilityAllows`，`src/platforms/index.mjs`）：**空清单视为未声明，一律放行**（兼容老档案）；一旦声明了清单，就严格按清单门控。
 
@@ -127,10 +127,12 @@
 
 | 键 | 类型 | 归属 | 说明 |
 | --- | --- | --- | --- |
-| `prompt.mechanics` | markdown | 契约 | 这个平台的机制说明（怎么发、能不能引用、投递形态） |
-| `prompt.style` | markdown | 契约 | 语感提示词 |
+| `prompt.format` | 整数，只能是 `2` | 契约 | 文件格式版本。缺它整份提示词读不出来，不做降级 |
+| `prompt.contract` | 对象，按 `mechanics` / `style` 分 | 契约 | 每份文件承诺的语义标签：`required`（缺了提醒）、`recommended`、`maxChars` |
+| `prompt.active` / `prompt.default` | 文件名 | 契约 | 机制说明的现用与出厂副本 |
+| `behavior.prompt` | 文件名 | 契约 | 语感提示词（同目录下的 `*.default.md` 是出厂副本） |
 
-两份都可以为空，但**字段永远在**：契约规定每个平台都要声明自己的提示词文件（`platform.yml` 的 `prompt:` 段与 `behavior.prompt`）。平台的**身份与称呼不在这里**——那来自角色卡（role card），两页都不重复。
+文件正文只有两种容器：`<resident>`（每轮投）与 `<ondemand>`（按需取），层内再用语义标签分节（`<platform-shape>`、`<identity-rule>`、`<content-shapes>`、`<rare-shapes>`、`<pacing>` 之类）。**没有一个标签是装饰**：`prompt.contract` 里写的名字由程序逐轮核对，缺了在表单上标出来、可一键插入骨架，语法坏了直接拒绝保存并带行号。平台的身份与称呼不在这里——那来自角色卡（role card），两页都不重复。
 
 ### 3.2 触发面（听什么）
 
@@ -221,7 +223,7 @@ behaviorFields:
 ## 4. 渲染规则
 
 1. 调度页：字段集合 = 核心 schema，取值 = 预设/平台覆盖；整页永远渲染。
-2. 行为页：字段集合 = 契约固定项（`prompt.mechanics` / `prompt.style`、`ack/commands/slang`、`capabilities` 声明、接入五项）+ **按平台声明的能力与事件展开**的门控项。
+2. 行为页：字段集合 = 契约固定项（`prompt.format` / `prompt.contract` / 两份提示词文件、`ack/commands/slang`、`capabilities` 声明、接入五项）+ **按平台声明的能力与事件展开**的门控项。
 3. 门控项在平台没声明时**不出现**（不显示为"关"），避免让人以为"关掉了"。
 4. 平台档案里写了但平台没声明的项（例如没 `sticker` 却写了 `sticker.enabled`）→ 保存时提示「这个平台没有该能力」，不静默保存。
 5. 最小平台：调度页全出；行为页出提示词三份 + `ack/commands/slang` + 接入五项，其余等平台声明能力后再出现。

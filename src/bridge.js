@@ -94,7 +94,9 @@ import { PLATFORMS_ROOT, AGENT_PLATFORMS_ROOT } from './profiles/paths.mjs';
 // 平台机制说明 = profiles/platforms/<id>/mechanics.md 的两层正文，读写与分层解析只经这一层（注入块 core-mechanics 用同一份）。
 import {
   readPlatformPrompt, listPlatformPrompts, writePlatformPrompt, restorePlatformPrompt,
-  renderPlatformText, deliveredMechanicsText, promptSectionText, PROMPT_SECTIONS, PROMPT_SECTION_VALUES, DELIVERED_PROMPT_SECTIONS,
+  parsePlatformPrompt, platformPromptSkeleton, readPlatformPromptSpec, renderPlatformText, deliveredMechanicsText, promptSectionText,
+  PROMPT_SECTIONS, PROMPT_SECTION_VALUES,
+  DELIVERED_PROMPT_SECTIONS,
 } from './user-side/prompt.mjs';
 // 发送调用的构造与后端称呼：实现是平台专属的（OneBot 动作名、NapCat 程序名），
 // 内核只经 src/user-side/user-platform.mjs 这一道门面问；统一出口是 sendAction
@@ -185,6 +187,7 @@ import { createPluginKernel } from './plugins/kernel.mjs';
 import { createPromptBlockRegistry, PROMPT_BLOCK_PROFILES } from './plugins/prompt-blocks.mjs';
 import { PROMPT_TAGS } from './runtime/prompt-vocab.mjs';
 import { assembleParts } from './runtime/prompt-assembly.mjs';
+import { checkContract } from './runtime/prompt-contract.mjs';
 // 记忆 provider 注册表（docs/MEMORY_SUBSYSTEM.md）：注入只选一个 provider，同步直取、异步读预热缓存。
 import { createMemoryRegistry, normalizeMemoryConfig } from './memory/registry.mjs';
 import { createMemoryIngest } from './memory/ingest.mjs';
@@ -4052,11 +4055,43 @@ let mediaSweepTimer = null;
    * 的分层，但两者的「取全文」只能走同一个入口，否则引用行会指向一个取不到东西的地方。
    */
   const RULE_SECTIONS = Object.freeze([...PROMPT_SECTION_VALUES, 'style']);
-  /** 语感提示词体量：让模型知道磁盘上还有一份全文可取。 */
+  /** 语感提示词的分层正文：会话覆盖 → 平台 style.md → 两层都是空串。 */
+  function stylePromptSections(key) {
+    const raw = behaviorOf(key)[BEHAVIOR_PROMPT_KEY];
+    if (!raw) return { resident: '', ondemand: '' };
+    let parsed;
+    try {
+      parsed = parsePlatformPrompt(String(raw));
+    } catch (error) {
+      log(`⚠️ 读取语感提示词失败（${platformIdOf(key)}）：${error?.message ?? error}`);
+      return { resident: '', ondemand: '' };
+    }
+    if (!parsed.segmented) {
+      const id = platformIdOf(key);
+      if (!promptStructureReported.has(`style:${id}`)) {
+        promptStructureReported.add(`style:${id}`);
+        const detail = parsed.problems.map((item) => item.message ?? item.code).join('；');
+        log(`⚠️ 语感提示词结构不合法（${id}）：${detail}。这一层不投递，请按 platform.yml 的 prompt.contract 改写`);
+      }
+      return { resident: '', ondemand: '' };
+    }
+    return parsed.sections;
+  }
+
+  /** 语感提示词体量：让模型知道磁盘上还有多少没进唤醒提示。 */
   function stylePromptSizesFor(key) {
-    const text = stylePromptFull(key);
-    if (!text) return null;
-    return { id: 'style', chars: { full: text.length } };
+    const sections = stylePromptSections(key);
+    const resident = sections.resident ?? '';
+    const ondemand = sections.ondemand ?? '';
+    if (!resident && !ondemand) return null;
+    return {
+      id: 'style',
+      chars: {
+        resident: resident.length,
+        ondemand: ondemand.length,
+        full: (resident + '\n\n' + ondemand).trim().length,
+      },
+    };
   }
 
   /**
@@ -4080,10 +4115,15 @@ let mediaSweepTimer = null;
     return plan.delivery === 'ref' ? BLOCK_REFS.style : '';
   }
 
-  /** 语感提示词全文：会话覆盖 → 平台 style.md → 空串。 */
+  /** 唤醒提示里的语感提示词：只有 resident 层，ondemand 用 `section=style` 现取。 */
   function stylePromptFull(key) {
-    const prompt = behaviorOf(key)[BEHAVIOR_PROMPT_KEY];
-    return prompt ? String(prompt) : '';
+    return stylePromptSections(key).resident ?? '';
+  }
+
+  /** 两层拼回全文：只给 `admin（op=get_prompt）(section=style)` 用。 */
+  function stylePromptAll(key) {
+    const sections = stylePromptSections(key);
+    return [sections.resident, sections.ondemand].map((item) => String(item ?? '').trim()).filter(Boolean).join('\n\n');
   }
 
   function behaviorPromptInjection() {
@@ -7127,6 +7167,11 @@ let mediaSweepTimer = null;
             }
             if (!id) { sendJson({ ok: false, error: '缺少平台 id' }, 400); return; }
             if (req.method === 'GET') {
+              // `skeleton=1`：按这份平台的契约给一份可编辑的骨架，控制台「插入骨架」用。
+              if (url.searchParams.get('skeleton') === '1') {
+                sendJson({ ok: true, text: platformPromptSkeleton({ root: platformRoot, id }) });
+                return;
+              }
               const prompt = readPlatformPrompt({ root: platformRoot, id });
               // `section`：只看渲染后的那一层（控制台预览分段用）；不带就回整份（正文 + 各层字符数）。
               const section = String(url.searchParams.get('section') ?? '').trim();
@@ -7143,13 +7188,14 @@ let mediaSweepTimer = null;
               const body = await readBody();
               const prompt = writePlatformPrompt({ root: platformRoot, id, text: body?.text, platform: body?.platform });
               ext.audit.append('config.platform_prompt.write', { platform: id, chars: prompt.chars });
-              sendJson({ ok: true, prompt, requiresRestart: true });
+              // 机制说明每次唤醒都从磁盘读，改完下一轮就生效，不需要重启。
+              sendJson({ ok: true, prompt });
               return;
             }
             if (req.method === 'POST' && action === 'restore') {
               const prompt = restorePlatformPrompt({ root: platformRoot, id });
               ext.audit.append('config.platform_prompt.restore', { platform: id });
-              sendJson({ ok: true, prompt, requiresRestart: true });
+              sendJson({ ok: true, prompt });
               return;
             }
             sendJson({ ok: false, error: '不支持的方法' }, 405);
@@ -7159,19 +7205,33 @@ let mediaSweepTimer = null;
           return;
         }
         // 平台行为（话术与行为页）：platform.yml 的 behavior 段 + 同级语感提示词文件。
-        const platformBehaviorRoute = url.pathname.match(/^\/api\/platforms\/([a-z][a-z0-9-]{0,39})\/behavior(?:\/(restore))?$/);
+        const platformBehaviorRoute = url.pathname.match(/^\/api\/platforms\/([a-z][a-z0-9-]{0,39})\/behavior(?:\/(restore|skeleton))?$/);
         if (platformBehaviorRoute) {
           const behaviorPlatform = platformBehaviorRoute[1];
           const behaviorAction = platformBehaviorRoute[2];
           // 响应形状固定成一份：扁平值 + 提示词 + 出厂值 + 字段声明 + 触发面（存在 scheduling 段）。
           const behaviorView = (read) => {
             const scheduling = readPlatformScheduling({ root: PLATFORMS_ROOT, id: behaviorPlatform });
+            // 语感提示词的结构诊断：缺哪一节只是提醒，结构不合法才阻断保存。
+            const styleSpec = readPlatformPromptSpec({ root: PLATFORMS_ROOT, id: behaviorPlatform });
+            const styleText = String(read.prompt ?? '');
+            const styleParsed = styleText ? parsePlatformPrompt(styleText) : { sections: { resident: '', ondemand: '' }, tags: { resident: [], ondemand: [] }, problems: [], format: styleSpec.format };
+            const styleChecked = checkContract(styleText, styleSpec.contract.style);
+            const styleSections = {
+              format: styleParsed.format,
+              tags: styleParsed.tags,
+              sectionChars: { resident: (styleParsed.sections.resident ?? '').length, ondemand: (styleParsed.sections.ondemand ?? '').length },
+              problems: styleParsed.problems,
+              contract: styleSpec.contract.style,
+              contractMissing: styleChecked.missing,
+            };
             const gates = { capabilities: scheduling.capabilities, events: scheduling.events };
             return {
               ok: true,
               values: behaviorToFlat(read.behavior, { fields: read.fields ?? [] }),
               prompt: read.prompt,
               factory: read.factory,
+              promptSections: styleSections,
               spec: behaviorFieldSpecs({ fields: read.fields ?? [], gates }),
               trigger: {
                 preset: scheduling.preset,
@@ -7182,6 +7242,10 @@ let mediaSweepTimer = null;
             };
           };
           try {
+            if (req.method === 'GET' && behaviorAction === 'skeleton') {
+              sendJson({ ok: true, text: platformPromptSkeleton({ root: PLATFORMS_ROOT, id: behaviorPlatform, kind: 'style' }) });
+              return;
+            }
             if (req.method === 'GET' && !behaviorAction) {
               sendJson(behaviorView(readPlatformBehavior({ root: PLATFORMS_ROOT, id: behaviorPlatform })));
               return;
@@ -9147,7 +9211,7 @@ let mediaSweepTimer = null;
             }
             let text = '';
             try {
-              text = section === 'style' ? stylePromptFull(key) : platformPromptSectionFor(key, section);
+              text = section === 'style' ? stylePromptAll(key) : platformPromptSectionFor(key, section);
             } catch (error) {
               sendJson({ ok: false, error: error?.message ?? '读取规则正文失败' }, 500);
               return;

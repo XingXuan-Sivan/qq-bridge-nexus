@@ -77,13 +77,14 @@
 
 ### 2.4 内容分层
 
-`mechanics.md` 用 `<!-- section: resident -->` / `<!-- section: ondemand -->` 分两层：
+`mechanics.md` 与 `style.md` 都用 `<resident>` / `<ondemand>` 分两层，层内再用语义标签分节（`<platform-shape>`、`<pacing>` 之类）：
 
 - `resident` 每轮进唤醒提示（场景、认人、内容形态、平台限制这类每次都成立的事实）。
 - `ondemand` 不主动投，留在磁盘上，模型用 `admin（op=get_prompt）(section=ondemand)` 现取；`section=full` 按 `resident → ondemand` 拼回全文。
 
-分层的写口在 `writePlatformPrompt`：结构坏了直接拒绝（未闭合、重名、未知层名、顺序颠倒、标记前有正文），
-读口遇到坏结构时**降级为不分层**（全文当 `resident` 投），问题随 `problems` 回报，`check-profiles` 判失败。
+分层的写口在 `writePlatformAsset`：语法坏了直接拒绝（未闭合、重名、未知标签、顺序颠倒、层外有正文），
+缺 `prompt.contract` 里 `required` 声明的标签**只提醒不阻断**，与结构问题分开回报（`contract.missing` / `problems`），
+`check-profiles` 与 `check-prompt-contract` 两条命令判失败。`platform.yml` 缺 `prompt.format: 2` 的平台读不出来。
 只声明 `conversationTypes` 的空平台没有这两段，机制块为空、不注入。
 
 ## 3 不变式

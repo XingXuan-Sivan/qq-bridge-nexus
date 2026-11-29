@@ -74,6 +74,14 @@ function createFallback(container, { value, language, readOnly, onChange }) {
     getValue: () => area.value,
     setValue: (next) => { if (area.value !== next) area.value = String(next ?? ''); },
     focus: () => area.focus(),
+    gotoLine: (line) => {
+      const rows = area.value.split('\n');
+      const target = Math.min(Math.max(1, Number(line) || 1), rows.length || 1);
+      let offset = 0;
+      for (let index = 0; index < target - 1; index += 1) offset += rows[index].length + 1;
+      area.focus();
+      area.setSelectionRange(offset, offset + (rows[target - 1] ?? '').length);
+    },
     setReadOnly: (next) => { area.readOnly = Boolean(next); },
     layout: () => {},
     destroy: () => area.remove(),
@@ -135,6 +143,16 @@ export function mountCodeEditor(container, {
       view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: text } });
     },
     focus: () => view.focus(),
+    gotoLine: (line) => {
+      const total = view.state.doc.lines;
+      const target = Math.min(Math.max(1, Number(line) || 1), total);
+      const info = view.state.doc.line(target);
+      view.dispatch({
+        selection: { anchor: info.from },
+        effects: CM.EditorView.scrollIntoView(info.from, { y: 'center' }),
+      });
+      view.focus();
+    },
     setReadOnly: (next) => {
       view.dispatch({
         effects: editable.reconfigure(next

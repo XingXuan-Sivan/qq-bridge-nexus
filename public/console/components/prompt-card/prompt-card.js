@@ -1,5 +1,6 @@
 // 提示词卡片：说明在上、编辑器默认只读；下方按钮统一为「编辑内容 / 取消编辑」「保存」「还原」。
 // 平台机制说明、语感提示词共用这一份结构，避免两处各写一套按钮与状态。
+// `extraActions` 给调用方挂额外动作（如「插入骨架」），动作自己决定改不改正文。
 import { esc } from '../../js/ui.js';
 import { mountCodeEditor } from '../code-editor/code-editor.js';
 
@@ -14,8 +15,10 @@ export function mountPromptCard(host, {
   factory = '',
   language = 'markdown',
   height = '420px',
+  extraActions = [],
   onSave = async () => {},
   onRestore = async () => {},
+  onAction = async () => {},
 } = {}) {
   if (!host) throw new Error('提示词卡片缺少宿主元素');
   host.innerHTML = `
@@ -26,6 +29,7 @@ export function mountPromptCard(host, {
       <button class="btn primary" type="button" data-prompt-edit>编辑内容</button>
       <button class="btn" type="button" data-prompt-save disabled>保存</button>
       <button class="btn" type="button" data-prompt-restore>还原</button>
+      ${extraActions.map((item) => `<button class="btn" type="button" data-prompt-action="${esc(item.id)}">${esc(item.label)}</button>`).join('')}
       <span class="meta" data-prompt-status role="status"></span>
     </div>
   `;
@@ -47,10 +51,16 @@ export function mountPromptCard(host, {
     readOnly: true,
   });
 
+  /** 状态行：`warn` 用红色——保存被拒时只写一行灰字，管理员会以为存上了。 */
+  function setStatus(message, { warn = false } = {}) {
+    status.textContent = String(message ?? '');
+    status.classList.toggle('err', Boolean(warn) && Boolean(message));
+  }
+
   function renderStatus() {
     const text = editor?.getValue?.() ?? current;
     const same = text === factoryText;
-    status.textContent = `${countText(text)} 字 · ${same ? '与出厂一致' : '与出厂不一致'}`;
+    setStatus(`${countText(text)} 字 · ${same ? '与出厂一致' : '与出厂不一致'}`);
   }
 
   function renderButtons() {
@@ -58,6 +68,7 @@ export function mountPromptCard(host, {
     editButton.classList.toggle('primary', !editing);
     saveButton.disabled = !editing || busy;
     restoreButton.disabled = busy;
+    for (const button of host.querySelectorAll('[data-prompt-action]')) button.disabled = busy;
     editor?.setReadOnly?.(!editing);
   }
 
@@ -77,6 +88,7 @@ export function mountPromptCard(host, {
   saveButton.addEventListener('click', async () => {
     if (busy || !editing) return;
     busy = true;
+    setStatus('');
     renderButtons();
     try {
       const text = editor?.getValue?.() ?? current;
@@ -85,7 +97,11 @@ export function mountPromptCard(host, {
       editing = false;
       renderStatus();
     } catch (error) {
-      status.textContent = String(error?.message ?? error);
+      const message = String(error?.message ?? error);
+      setStatus(message, { warn: true });
+      // 结构错自带行号：光标落过去，管理员不用自己数。
+      const line = Number((message.match(/第\s*(\d+)\s*行/) ?? [])[1]);
+      if (line > 0) editor?.gotoLine?.(line);
     } finally {
       busy = false;
       renderButtons();
@@ -95,6 +111,7 @@ export function mountPromptCard(host, {
   restoreButton.addEventListener('click', async () => {
     if (busy) return;
     busy = true;
+    setStatus('');
     renderButtons();
     try {
       const next = await onRestore();
@@ -106,12 +123,32 @@ export function mountPromptCard(host, {
       editing = false;
       renderStatus();
     } catch (error) {
-      status.textContent = String(error?.message ?? error);
+      setStatus(error?.message ?? error, { warn: true });
     } finally {
       busy = false;
       renderButtons();
     }
   });
+
+  for (const button of host.querySelectorAll('[data-prompt-action]')) {
+    button.addEventListener('click', async () => {
+      if (busy) return;
+      busy = true;
+      setStatus('');
+      renderButtons();
+      try {
+        const next = await onAction(button.dataset.promptAction, { getValue: () => editor?.getValue?.() ?? current });
+        if (typeof next === 'string') editor?.setValue?.(next);
+        else if (next && typeof next === 'object' && next.text !== undefined) editor?.setValue?.(String(next.text));
+        renderStatus();
+      } catch (error) {
+        setStatus(error?.message ?? error, { warn: true });
+      } finally {
+        busy = false;
+        renderButtons();
+      }
+    });
+  }
 
   renderStatus();
   renderButtons();
@@ -127,5 +164,6 @@ export function mountPromptCard(host, {
       factoryText = String(next ?? '');
       renderStatus();
     },
+    setStatus,
   };
 }

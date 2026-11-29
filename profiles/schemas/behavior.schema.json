@@ -2,7 +2,7 @@
   "$schema": "http://json-schema.org/draft-07/schema#",
   "title": "行为配置（platform.yml 的 behavior 段 / 会话档案的 behavior 覆盖）",
   "type": "object",
-  "description": "一条链：会话覆盖 → 平台 behavior 段 → 内核 DEFAULT_BEHAVIOR。只管「表达」：怎么发、要不要发表情。时间与节拍（回复前等待、冷却、冷场、试探、合批触发、延后回话）全归调度段，见 docs/SCHEDULING_SPEC.md；表情库的收藏护栏与平台自定义字段由 platform.yml 同级 behaviorFields 声明，见 docs/STICKER_PROTOCOL.md。字段含义见 docs/SESSION_UNIFICATION.md §5。",
+  "description": "一条链：会话覆盖 → 平台 behavior 段 → 内核 DEFAULT_BEHAVIOR。只管「表达」：怎么发、要不要发表情。时间与节拍（回复前等待、冷却、冷场、试探、合批触发、延后回话）全归调度段，见 docs/SCHEDULING_SPEC.md；表情库的收藏护栏与平台自定义字段由 platform.yml 同级 behaviorFields 声明，见 docs/STICKER_BEHAVIOR.md。字段含义见 docs/SESSION_UNIFICATION.md §5。",
   "additionalProperties": false,
   "properties": {
     "prompt": {

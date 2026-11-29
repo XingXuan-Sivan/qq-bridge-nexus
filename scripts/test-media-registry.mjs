@@ -46,6 +46,12 @@ test('段归一化：图片/表情/系统表情/视频/语音/文件六种，其
   // 动画表情（sub_type=1）同样是表情。
   assert.equal(mediaRefFromSegment({ type: 'image', data: { file: 'x.jpg', sub_type: 1 } }).kind, 'sticker');
 
+  // 出站方向：核心自己发的贴纸段（图在手上的那张）也要能认出来。
+  const outboundSticker = mediaRefFromSegment({ type: 'sticker', data: { file: 'base64://x', summary: '吃瓜' } });
+  assert.equal(outboundSticker.kind, 'sticker');
+  assert.equal(outboundSticker.summary, '吃瓜');
+  assert.equal(outboundSticker.ref.file, 'base64://x');
+
   const mface = mediaRefFromSegment({ type: 'mface', data: { emoji_id: 'ab', url: 'https://cdn/x.gif', summary: '[doge]' } });
   assert.equal(mface.kind, 'sticker');
   assert.equal(mface.ref.url, 'https://cdn/x.gif');

@@ -125,10 +125,11 @@ import {
   userPlatformMediaSeeds,
   userPlatformRequestHandler,
 } from '../src/user-side/user-platform.mjs';
-// 表情协议（P2）：正文里的 `[[表情:吃瓜]]` 由核心的 runtime 解析，落地交给当前平台的 provider。
-// bridge.js 只认这两个门面的名字，夹具剥 import 后必须原样补回。
-import { createStickerProvider } from '../src/user-side/sticker.mjs';
-import * as stickerRuntime from '../src/stickers/runtime.mjs';
+// 表情协议：核心只经行为注册表取用，指令解析走通用指令表。
+// 这层门面在 bridge.js 里是普通 import，夹具剥掉后要按同名补回。
+import { activeStickerBehavior } from '../src/user-side/behavior.mjs';
+// 导入适配器即完成平台行为注册（模块加载时注册，与真机启动路径一致）。
+import '../src/user-side/adapters/qq/sticker/index.mjs';
 // Agent 侧的连接层在 VM 里换成离线桩（见下面的 runtimeStub）：真实的地址发现会查本机进程
 // （lsof/netstat），装了 DSH 的机器上会摸到真 DSH。
 // 调用面与健康度用真实现：假 api 的方法名与 DSH 同名，createDshPort 能直接吃下，
@@ -490,7 +491,10 @@ export async function bridgeHarness({ config = {}, savedState, files = {}, globa
   });
   return {
     ensureSession, ensureSlangLearnerSession, resolvePresetName, deliverPrompt, drainPromptQueue,
-    sendToQQ, serveStickerTextV2, collectStickerV2, handleIncoming, startConsoleServer, cfg: bridgeCfg, state, api: fixtureAgentClient, promptQueues,
+    sendToQQ, callStickerAct, collectStickerV2: async (key, messageRef, options = {}) => {
+      const result = await callStickerAct('collect_sticker', { messageId: messageRef, ...options }, { key });
+      return { ...(result?.data ?? {}), ok: result?.ok, text: result?.text };
+    }, handleIncoming, startConsoleServer, cfg: bridgeCfg, state, api: fixtureAgentClient, promptQueues,
     getSocialV2State, appendSocialV2Message, recordSentMessagesV2, localMemory,
     inboxLog, waitForInboxEventsV2, notifyInboxWaitersV2,
     turns,
@@ -506,11 +510,12 @@ export async function bridgeHarness({ config = {}, savedState, files = {}, globa
     scheduler, scheduledNotes, handleRemindCommand, silence, scheduledSilenceFor, silenceTick, shouldBlockSilentReply,
     roleRefresh, currentRoleFingerprintV2, roleRefreshBlockV2, refreshRoleNowV2, currentRoleHintV2, currentRoleHint, roleNameForKey, readRoleState,
     writeRoleStateFull,
-    stickerDescribeJob, learnerWaiters, stickerDescribeBlocker,
+    learnerWaiters,
     tokenMiss, rotateAgentTokenV2, promptBlocks, stickerBlockTextV2, slangBlockText,
     sessionLastInput, maybeAutoCompact, compactConversation, compactAttemptAt, recordSessionUsage, noteCompaction, noteAgentCompactionEvent, noteSendLimitedV2, sendLimitSummaryV2, runBackfill, scheduleBackfill, backfillNotices, seenMsgIds, backfillUnfinished, upstreamGap, noteUpstreamPacket,
     getStickerDescriberSessionId() { return stickerDescriberSessionId; },
-    getStickerEntries() { return stickerEntries; },
+    getStickerEntries() { return activeStickerBehavior()?.entries?.() ?? []; },
+    get stickerDescribeJob() { return activeStickerBehavior()?.describeJob ?? { running: false }; },
     emojiCdnCandidates, getImageDimensions, acceptImageBuffer, MAX_MEDIA_BYTES, bot,
     mediaRuntime,
     isConversationBusyV2, v2TurnStartAt, turnLeaseNoted, TURN_BUSY_LEASE_MS,
@@ -666,7 +671,8 @@ export async function bridgeHarness({ config = {}, savedState, files = {}, globa
     SnowLumaWebSocketClient: FakeBot,
     // bridge.js 从 src/http/security.mjs 导入（夹具会剥掉 import），这里给同名常量。
     SECURITY_HEADERS,
-    ...markdown, ...sensitive, ...wait, ...safeFetch, ...forward, ...slang, ...sticker, ...stickerRuntime, createStickerProvider, collectPolicyOf: sticker.collectPolicyOf, describeLimits: () => ({ batch: stickerDescribeLib.DESCRIBE_BATCH, max: stickerDescribeLib.DESCRIBE_MAX }),
+    ...markdown, ...sensitive, ...wait, ...safeFetch, ...forward, ...slang, ...sticker,
+    activeStickerBehavior,
     ...httpAccessLib, ...httpStaticLib,
     ...modelPrices, ...dshModel, ...quoteForward, ...roleCard, ...tokenLedger,
     createScheduler, createWakeScheduler: wakeSchedulerModule.createScheduler, parseRemindCommand, REMIND_HELP, formatTaskList, createScheduledNoteStore, scheduledPromptBlock, scheduledDirectPrompt, buildSkipNotice, describeInstant, createSilenceSchedule, peakPresetRanges, describeRange, DIRECT_PASS_MS, ...roleRefreshLib, ...stickerDescribeLib, ...webImageLib, ...tokenGuardLib, ...promptBlocksLib, ...autoCompactLib, ...defaultRolesLib, ...backfillLib, ...rolePerKeyLib, ...manualSilenceLib, ...voiceLib, ...stateAcl, ...bridgeExt, ...memoryRegistry, ...memoryDefaults, ...memoryIngest, ...memoryLocalStore,

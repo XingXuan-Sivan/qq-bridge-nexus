@@ -36,12 +36,12 @@ export const KNOWN_VARIABLES = Object.freeze([
   'act.list',
   'presence.observeMs',
   'cap.reactions',
-  // 表情包：稳定机制（库条数、收藏动作）与每轮会变的动态行（参考名字、提醒、上次没配上）分两个模板，
+  // 表情包：稳定机制（库条数、发起/收藏动作）与每轮会变的动态行（参考名字、提醒）分两个模板，
   // 前者进折叠指纹，后者不进。
   'sticker.total',
   'sticker.sample',
   'sticker.nudge',
-  'sticker.miss',
+  'sticker.send',
   'sticker.collect',
   'tool.admin_prompt',
   'wake.reason',

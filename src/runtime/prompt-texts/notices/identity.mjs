@@ -67,7 +67,7 @@ export function blockRefStyle(prompt) {
 export function blockRefSticker() {
   return fill(
     'identity.blockRefSticker',
-    '【表情包】和上次一样，没有变化（写 [[表情:意思]] 就能配图）。',
+    '【表情包】和上次一样，没有变化。',
     {},
   );
 }

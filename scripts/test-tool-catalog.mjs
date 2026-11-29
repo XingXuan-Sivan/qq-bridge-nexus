@@ -20,6 +20,8 @@ import {
   toolGroup,
   opNamesOf,
 } from '../src/tools/catalog.mjs';
+import '../src/user-side/adapters/qq/sticker/index.mjs';
+import { stickerActOps } from '../src/user-side/behavior.mjs';
 import { readAgentPlatformTools, readPlatformTools } from '../src/platforms/index.mjs';
 import { sessionToolsCard } from '../src/session/tools.mjs';
 
@@ -167,6 +169,8 @@ test('目录快照字段齐全，Agent 侧跟着执行体走，不分权限档',
 
 test('提示面点到的 op 都真的注册在对应的组里', () => {
   const valid = new Map(TOOL_GROUPS.map((group) => [group.id, new Set(group.ops.flatMap(opNamesOf))]));
+  // 平台行为声明的 act op 不在目录里（目录只描述 flag），但提示面允许点到它们。
+  for (const item of stickerActOps()) valid.get('act')?.add(item.op);
   const bad = [];
   const skipDir = /node_modules|\.git/;
   const walk = (dir) => {

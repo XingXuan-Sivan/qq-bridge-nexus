@@ -39,6 +39,15 @@ test('扁平写法也收：{ type, target } 等价于 { type, data:{ target } }'
   assert.deepEqual(normalizeSegment({ type: 'text', text: 'hi' }), { type: 'text', data: { text: 'hi' } });
 });
 
+test('表情段可以带图片字节与占位说明：id / url / file 三选一', () => {
+  assert.deepEqual(
+    normalizeSegment({ type: 'sticker', data: { file: 'base64://x', summary: '吃瓜' } }),
+    { type: 'sticker', data: { file: 'base64://x', summary: '吃瓜' } },
+  );
+  assert.deepEqual(normalizeSegment({ type: 'sticker', data: { id: '1' } }), { type: 'sticker', data: { id: '1' } });
+  assert.throws(() => normalizeSegment({ type: 'sticker', data: { summary: '只有说明' } }), /必须有 id、url 或 file/);
+});
+
 test('结构非法抛 invalid_segment：缺字段、缺媒体源、非数组、未知类型', () => {
   assert.throws(() => normalizeSegment({ type: 'mention', data: {} }), (error) => error.code === 'invalid_segment');
   assert.throws(() => normalizeSegment({ type: 'image', data: {} }), /必须有 file 或 url/);

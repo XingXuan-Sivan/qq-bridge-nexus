@@ -105,7 +105,7 @@
 
 - 上限一列写「—」的是不限，但仍受 `limits.promptBlocks.perBlockDefault` 兜底与总量告警约束。
 - 部分块正文内部的预算由块自己决定（如技能清单按 `skills.maxChars`、黑话表按条数），不占注册表的 `maxChars`。
-- `core-stickers` 只有一个块、一个【表情包】标题，分两层渲染（见 `docs/STICKER_PROTOCOL.md` §5）：**稳定机制**住 `src/runtime/prompt-texts/sticker.md`（标题 + 收藏条数 + 「发」+「可用表情」+「收」），**动态行**住 `sticker-live.md`（`nudgeChance` 命中的「提醒」、上一轮没配上的「上次想配…」）。折叠只作用于稳定部分：指纹没变时换成 `【表情包】和上次一样，没有变化（写 [[表情:意思]] 就能配图）。`，动态行照给；参考名单每 `sampleEveryWakes` 轮换一批或收藏条数变了，稳定文本换指纹、整块重新完整给一次；库为空、能力关掉或总开关关掉时整块不渲染。
+- `core-stickers` 只有一个块、一个【表情包】标题，分两层渲染（见 `docs/STICKER_BEHAVIOR.md` §5）：**稳定机制**住 `src/runtime/prompt-texts/sticker.md`（标题 + 收藏条数 + 「发」+「可用表情」+「收」），**动态行**住 `sticker-live.md`（`nudgeChance` 命中的「提醒」）。折叠只作用于稳定部分：指纹没变时换成 `【表情包】和上次一样，没有变化（要配图就调 send_sticker）。`，动态行照给；参考名单每 `sampleEveryWakes` 轮换一批或收藏条数变了，稳定文本换指纹、整块重新完整给一次；库为空、能力关掉或总开关关掉时整块不渲染。
 
 ### 2.4 三条渲染路径
 

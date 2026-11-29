@@ -1,4 +1,4 @@
-﻿# 在场模型 · 任务清单与偏差记录
+# 在场模型 · 任务清单与偏差记录
 
 > 设计稿 `docs/PRESENCE_MODEL.md` · 实现规格 `docs/PRESENCE_SPEC.md`。
 > 用法：一次只做一批，做完就把状态改成 `已验`；任何偏离规格的改动都先登记到 §3 再合并。
@@ -81,7 +81,7 @@
 ### P1-2 表情：随机注入 + 意图点单
 
 - [x] `src/sticker-lib.js`：`buildStickerContext(entries, {max, rng})` 随机抽（有备注优先、删用量标注）；新增 `resolveStickerIntent`（四级打分 + 软权重抽签）；别名写入上限 5（§2.7）
-- [x] `src/user-side/adapters/qq/sticker/provider.mjs` `resolve`：`findSticker ?? resolveStickerIntent`，未命中返回 `null`、由运行时记 `miss`（§2.8）
+- [x] `src/user-side/adapters/qq/sticker/behavior.mjs` `resolve`：`findSticker ?? resolveStickerIntent`，未命中返回 `null`、由运行时记 `miss`（§2.8）
 - [x] `profiles/platforms/qq/platform.yml` + 内核默认值：`sticker.injectList:false`、收藏闸门 4/分 20/时（表情字段本来就没有 schema 枚举，见偏差 D-004）
 - [x] `style.md` 加表情节奏与收藏各一句（§3.2）
 - [x] `scripts/test-stickers.mjs`（改）：随机注入、四级打分、别名上限、未命中文案

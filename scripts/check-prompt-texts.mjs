@@ -88,10 +88,10 @@ const SAMPLE_VARS = {
   'wake.exchanges': '3',
   'wake.exchange_note': '（第 3 次交接）',
   'sticker.total': 42,
-  'sticker.nudge': '这一轮可以配一张表情，比如 [[表情:吃瓜]]。',
+  'sticker.nudge': '这一轮可调 act（op=send_sticker）配一张表情。',
   'sticker.sample': '吃瓜、摸鱼、笑死、盯——、大哭、诶嘿、原来如此、你继续编',
-  'sticker.miss': '上次想配「无语」没配上，库里近似的有：汗、嫌弃脸。',
-  'sticker.collect': '用 act（op=collect_sticker） 收进收藏（note:"什么意思", tags:[…]），messageId 可省。',
+  'sticker.send': 'act（op=send_sticker）',
+  'sticker.collect': '用 act（op=collect_sticker） 收进收藏（note 写"什么意思"给自己看、remark 写界面短名取前 10 个汉字/字母/数字、tags 给几个说法），messageId 可省。',
 };
 
 // 白名单与实际取值必须一一对应：多出来的变量说明模板没用到却还留着，少了的会在渲染时抛。

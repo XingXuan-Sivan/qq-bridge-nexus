@@ -38,7 +38,6 @@ behavior:
     stickerCollectEnabled: true
     stickerCollectPerHour: 20
     stickerMaxBytes: 10485760
-    stickerRemarkMaxChars: 20
 behaviorFields:
   - name: stickerCollectEnabled
     group: sticker
@@ -62,14 +61,6 @@ behaviorFields:
     type: bytes
     default: 10485760
     hint: 单位字节；超过这个大小的表情不收。
-    requires:
-      capability: sticker
-  - name: stickerRemarkMaxChars
-    group: sticker
-    label: 收藏备注最多几个字
-    type: count
-    default: 20
-    hint: 收藏时写的备注最长这么多字，多的截掉。
     requires:
       capability: sticker
 vars:

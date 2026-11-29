@@ -11,6 +11,10 @@
 // 这里是纯数据 + 两个纯函数：不发请求、不读配置、不碰会话。
 // 提示词（B4b）与 MCP 工具注册都从这里取名字与文案，避免两处各写一份而漂移。
 
+// 平台行为声明的 act op：表情这类「平台资产」的动作由适配器自己声明，
+// 核心不替任何平台假设它存在（没注册行为的平台，act 里就没有这些 op）。
+import { stickerActOps } from '../user-side/behavior.mjs';
+
 /** 参数描述：type 只用于提示词与测试，真正的校验在 MCP schema 与端点里。 */
 const required = (type, note) => ({ type, note, required: true });
 const optional = (type, note) => ({ type, note, required: false });
@@ -44,7 +48,7 @@ export const ACTIONS = Object.freeze([
     aliases: ['send'],
     group: 'say',
     op: 'send',
-    summary: '把要说的话发给会话：分条文本、引用、@、媒体；表情写成独立一行 [[表情:意思]]，由系统挑图。',
+    summary: '把要说的话发给会话：分条文本、引用、@、媒体。',
     params: {
       messages: optional('string[]', '要分条说的话，每个元素单独一条'),
       replyTo: optional('string', '要指明在回哪一句时才给；多数发言不用，私聊不带'),
@@ -106,12 +110,14 @@ export const ACTIONS = Object.freeze([
     aliases: [],
     group: 'act',
     op: 'send_poke',
-    summary: '消息之外的动作：拍一拍、收藏表情、写表情备注、查看收藏。',
+    summary: '消息之外的动作：拍一拍、发表情、收藏表情、写表情备注。',
     params: {
-      op: required('string', 'send_poke | list_stickers | get_sticker_image | collect_sticker | sticker_note | set_sticker_remark'),
+      // op 的可选值不写死：它由各平台行为声明的 actOps 决定，见 actionsForPlatform()。
+      op: required('string', '见 ops：本平台声明的动作'),
+      ref: optional('string', '发表情用：表情 id，或一句你想表达的意思'),
       messageId: optional('string', '看图/收藏用：消息 id 或 seq；不给就取刚看到的那张'),
       note: optional('string', '收藏时顺手记一句这表情什么意思'),
-      tags: optional('string[]', '收藏时顺手给几个标签'),
+      aliases: optional('string[]', '收藏/记账时给几个别的说法（同一个意思的别名）'),
       remark: optional('string', '设置备注时的文字'),
       targetUserId: optional('string', '拍一拍的群友 QQ 号（群聊必填）'),
     },
@@ -119,12 +125,9 @@ export const ACTIONS = Object.freeze([
     requires: ['sendPoke'],
     maxBlockMs: 5000,
     ops: [
+      // 表情类的 op 不写在这里：它们属于平台行为（declarations.actOps），
+      // 平台没注册行为就没有这些 op——核心不替任何平台假设表情体系存在。
       { op: 'send_poke', summary: '拍一拍（群聊要 targetUserId）', requires: ['sendPoke'] },
-      { op: 'list_stickers', summary: '看收藏的表情', requires: ['listStickers'] },
-      { op: 'get_sticker_image', summary: '看某个表情的图', requires: ['getStickerImage'] },
-      { op: 'collect_sticker', summary: '把刚看到的表情收进收藏（可带 note/tags，messageId 可省）', requires: ['collectSticker'] },
-      { op: 'sticker_note', summary: '记下表情含义', requires: ['stickerNote'] },
-      { op: 'set_sticker_remark', summary: '设置表情备注', requires: ['setStickerRemark'] },
     ],
   },
   {
@@ -232,14 +235,35 @@ function allows(flags, requires) {
 }
 
 /**
+ * 各平台行为声明的 act op，统一归到 `act` 组。
+ *
+ * 为什么放在运行时收集而不是写进 ACTIONS：声明来自适配器，模块加载顺序决定它什么时候到；
+ * 写成静态数据就得在核心复制一份平台动作表，两边必然漂移。
+ */
+function declaredActOps() {
+  return stickerActOps()
+    .filter((item) => item?.op)
+    .map((item) => ({
+      op: String(item.op),
+      summary: String(item.summary ?? ''),
+      requires: [...(item.requires ?? [])],
+      group: item.group ?? 'act',
+    }));
+}
+
+/**
  * 按平台能力位裁剪动作：组内保留可用 op，一组都不剩就整组不出现。
  * 返回值是纯数据（可直接塞进提示词或控制台），不含函数。
  */
 export function actionsForPlatform(platform) {
   const flags = flagsOf(platform);
+  const declared = declaredActOps();
   const out = [];
   for (const action of ACTIONS) {
-    const ops = (action.ops ?? []).filter((item) => allows(flags, item.requires));
+    const extra = action.group === 'act' ? declared.filter((item) => item.group === action.group) : [];
+    const seen = new Set((action.ops ?? []).map((item) => item.op));
+    const ops = [...(action.ops ?? []), ...extra.filter((item) => !seen.has(item.op))]
+      .filter((item) => allows(flags, item.requires));
     if (!ops.length) continue;
     const primary = ops.find((item) => item.op === action.op) ?? ops[0];
     out.push({
@@ -248,7 +272,10 @@ export function actionsForPlatform(platform) {
       op: primary.op,
       aliases: [...(action.aliases ?? [])],
       summary: primary.summary ?? action.summary,
-      params: action.params,
+      // act 的 op 枚举随平台能力位变化，参数说明也现算，避免提示词写死平台动作名。
+      params: action.group === 'act'
+        ? { ...action.params, op: required('string', ops.map((item) => item.op).join(' | ')) }
+        : action.params,
       returns: action.returns,
       requires: [...(primary.requires ?? action.requires)],
       maxBlockMs: action.maxBlockMs,

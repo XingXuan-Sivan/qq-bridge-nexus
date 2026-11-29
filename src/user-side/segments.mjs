@@ -100,6 +100,9 @@ export function neutralType(type) {
 /** 卡片字段上限：入库与渲染共用这一份。 */
 export const CARD_LIMITS = Object.freeze({ title: 200, desc: 300, url: 2048, source: 64, app: 64 });
 
+/** 表情的占位说明（客户端气泡上的文字）上限：与短文本同量级，不要让它挤进正文。 */
+export const STICKER_SUMMARY_MAX = 40;
+
 /** 卡片的人话渲染：`[卡片 · 标题 · 来源] 摘要 链接`；只留真正有内容的字段。 */
 export function cardText(data = {}) {
   const title = String(data.title ?? '').trim();
@@ -145,10 +148,22 @@ export function normalizeSegment(segment) {
       return { type, data: out };
     }
     case 'sticker': {
+      // 表情可以是「平台侧的一张表情」（id）、一个地址，或者已经取到的图片字节（file）。
+      // `summary` 是给客户端看的占位说明（例如表情含义），平台不支持就丢掉。
       const id = optionalField(data.id);
       const url = optionalField(data.url);
-      if (!id && !url) throw segmentError('invalid_segment', 'sticker 段必须有 id 或 url');
-      return { type, data: { ...(id ? { id } : {}), ...(url ? { url } : {}) } };
+      const file = optionalField(data.file);
+      if (!id && !url && !file) throw segmentError('invalid_segment', 'sticker 段必须有 id、url 或 file');
+      const summary = optionalField(data.summary).slice(0, STICKER_SUMMARY_MAX);
+      return {
+        type,
+        data: {
+          ...(id ? { id } : {}),
+          ...(url ? { url } : {}),
+          ...(file ? { file } : {}),
+          ...(summary ? { summary } : {}),
+        },
+      };
     }
     case 'forward': {
       const id = optionalField(data.id);

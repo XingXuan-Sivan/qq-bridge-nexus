@@ -112,6 +112,16 @@ export function mediaRefFromSegment(seg, ctx = {}) {
     });
   }
 
+  if (type === 'sticker') {
+    // 出站方向的中立贴纸段（图已在手上）：只描述「这是一张表情」，不认平台字段。
+    return makeMediaRef({
+      kind: 'sticker',
+      origin,
+      ref: { url: data.url, file: data.file, stickerId: data.id },
+      summary: data.summary,
+    });
+  }
+
   if (type === 'mface') {
     return makeMediaRef({
       kind: 'sticker',

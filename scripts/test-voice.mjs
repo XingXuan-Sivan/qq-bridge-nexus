@@ -1,4 +1,4 @@
-// 语音发送自检：
+﻿// 语音发送自检：
 // 1) send-voice-lib 纯函数（来源解析、音频库列举、时长/体积校验、目标 key 解析）
 // 2) 配置项 + MCP 工具 + bridge 路由存在性
 // 3) 安全边界：AI 通道不许绝对路径（默认）、不许 base64/http 来源
@@ -178,7 +178,7 @@ console.log('## 安全边界（AI 通道来源限制）');
   ok(/base64:|data:|https\?:/.test(fn), 'AI 通道拒绝 base64/data/http 来源');
   ok(/allowAbsolutePath/.test(fn), 'AI 通道检查 allowAbsolutePath');
   const routeStart = bridge.indexOf("url.pathname === '/api/socialV2/send-voice'");
-  const sendRoute = bridge.slice(routeStart, bridge.indexOf("url.pathname === '/api/socialV2/collect-sticker'", routeStart));
+  const sendRoute = bridge.slice(routeStart, bridge.indexOf("url.pathname === '/api/socialV2/act'", routeStart));
   ok(sendRoute.includes('v2SessionAllowed(key)'), '语音发送校验会话白名单');
   ok(sendRoute.includes('agentTokenOk(key, token)'), '语音发送校验 agent token');
   ok(sendRoute.includes('shouldBlockSilentReply(key)'), '语音发送尊重静默模式');

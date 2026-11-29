@@ -139,9 +139,9 @@ sticker:                    # 表情包
   samplePerTurn: 8          # 表情块里给几条参考名字；0 = 不给
   sampleEveryWakes: 4       # 每几轮换一批参考；换批时表情块重新完整给一次
 
-# 收藏开关、收藏限速、单张体积、备注长度是「这个账号的收藏夹规矩」，不进行为段——
+# 收藏开关、收藏限速、单张体积是「这个账号的收藏夹规矩」，不进行为段——
 # 由平台在 behaviorFields: 里声明（QQ 的 stickerCollectEnabled / stickerCollectPerHour /
-# stickerMaxBytes / stickerRemarkMaxChars），值落 behavior.platform.*。
+# stickerMaxBytes），值落 behavior.platform.*。备注长度属于平台实现细节，不开放配置。
 
 # 分条节奏（`delivery.gapMs` / `maxMessagesPerReply` / `longGapProbability`）、合批（`trigger.events.backlog`）、
 # 送达方式（`delivery.mode`）都在 `scheduling:` 段，不在这一块。

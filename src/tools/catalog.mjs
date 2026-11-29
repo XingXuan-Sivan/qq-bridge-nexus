@@ -32,8 +32,10 @@ export const PLATFORM_TOOLS = Object.freeze([
   { flag: 'sendVoice', label: '发语音', names: ['qq_send_voice', 'qq_list_voices'], risk: 'send', defaultOff: true },
   { flag: 'webImage', label: '搜索/发送网图', names: ['qq_search_images', 'qq_preview_image', 'qq_send_web_image'], risk: 'send', defaultOff: true },
   { flag: 'collectSticker', label: '收藏表情', names: ['qq_collect_sticker'], risk: 'state' },
-  { flag: 'stickerNote', label: '记录表情含义', names: ['qq_sticker_note'], risk: 'state' },
-  { flag: 'setStickerRemark', label: '设置表情备注', names: ['qq_set_sticker_remark'], risk: 'state', defaultOff: true },
+  // 这两个能力位只剩「act 的 op 允许出现」这一层含义：op 由平台行为声明，
+  // 不再有各自独立的 host 工具（统一走 act 分派）。
+  { flag: 'stickerNote', label: '记录表情含义', names: [], risk: 'state' },
+  { flag: 'setStickerRemark', label: '设置表情备注', names: [], risk: 'state', defaultOff: true },
   { flag: 'turnFinish', label: '收尾', names: ['qq_finish'], risk: 'state' },
   { flag: 'feedback', label: '向管理端反馈', names: ['qq_report_feedback'], risk: 'admin' },
   { flag: 'crossGroup', label: '跨群查询', names: ['qq_cross_group_query'], risk: 'admin' },

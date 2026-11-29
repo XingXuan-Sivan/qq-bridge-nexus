@@ -274,10 +274,11 @@ const tests = [
   'test-role-per-key.mjs',
   'test-dsh-auth-hint.mjs',
   'test-prompt-blocks.mjs',
-  // 出站指令语法（`[[名字:参数]]` 注册表与解析器）与「表情」协议：独立成行、
-  // 代码块、转义、全角、重复、超长参数、未知名字剥行、意图归一。
-  'test-sticker-protocol.mjs',
-  // 表情出站：标记不占正文、图片单独一条 base64、一轮只认一张、旧 media/reactions 通道已退场。
+  // 表情库：合并/去重、按意图打分、参考名字与别名、收藏护栏、配置面与提示词接线。
+  'test-stickers.mjs',
+  // 平台行为契约：注册表查表、未注册时整套关闭、6 动词与四类声明、resolve 无副作用。
+  'test-sticker-behavior.mjs',
+  // 发表情：act（op=send_sticker）命中就发一条带 sub_type 的图、没配上当场回候选、旧通道退场。
   'test-sticker-outbound.mjs',
   'test-agent-token-guard.mjs',
   // AI 收藏表情的后端适配：SnowLuma 照旧 base64://；NapCat 只收本地路径时改用桥接自建的受控临时文件（用完即删）。

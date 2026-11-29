@@ -244,7 +244,8 @@ async function saveSticker({ bytes, mimeType, remark, stickerId }) {
     if (!id) throw new Error('add_custom_face 未返回 emoji_id');
     if (desc) {
       const modRes = await c.request('modify_custom_face', { emoji_id: id, desc });
-      if (!okOf(modRes)) throw failOf(modRes, 'modify_custom_face');
+      // 收藏已经成功，备注只是附加信息：被平台拒绝时回给调用方，不把整次收藏判为失败。
+      if (!okOf(modRes)) return { id, remark: '', remarkError: String(failOf(modRes, 'modify_custom_face')?.message ?? '备注没有被平台接受') };
     }
     return { id, remark: desc };
   }
@@ -271,7 +272,7 @@ async function saveSticker({ bytes, mimeType, remark, stickerId }) {
     const id = String(fav.resId || fav.emoId || '');
     if (desc) {
       const descRes = await c.request('set_custom_face_desc', { emoji_id: fav.emoId, res_id: fav.resId, md5: fav.md5, desc });
-      if (!okOf(descRes)) throw failOf(descRes, 'set_custom_face_desc');
+      if (!okOf(descRes)) return { id, remark: '', remarkError: String(failOf(descRes, 'set_custom_face_desc')?.message ?? '备注没有被平台接受') };
     }
     return { id, remark: desc };
   } finally {

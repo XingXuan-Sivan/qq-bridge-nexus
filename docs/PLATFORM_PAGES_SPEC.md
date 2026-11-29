@@ -175,18 +175,18 @@
 | 键 | 类型 | 归属 | 出现条件 | 说明 |
 | --- | --- | --- | --- | --- |
 | `sticker.enabled` | boolean | 能力门控 | 含 `sticker` | 表情包总开关 |
-| `sticker.nudgeChance` | probability（0–1） | 能力门控 | 同上 | 每轮按几率多提一句「这一轮可以配一张表情」；1 = 每轮都提，0 = 不提。许可常驻，写出的标记一律发 |
+| `sticker.nudgeChance` | probability（0–1） | 能力门控 | 同上 | 每轮按几率多提一句「这一轮可以配一张表情」；1 = 每轮都提，0 = 不提。是否真的发由模型调 `send_sticker` 决定 |
 | `sticker.samplePerTurn` | count（0–30） | 能力门控 | 同上 | 表情块里给几张参考名字（只抄名字更容易配上）；0 = 只写协议、不给参考 |
 | `sticker.sampleEveryWakes` | count（1–30） | 能力门控 | 同上 | 每几轮换一批参考；到点或收藏条数变了，表情块重新完整出现一次 |
 
 > **落地（2026-11-27，P4b + 表情重做；2026-11-29 参考并进折叠块）**：核心只保留上面四个键，全部要 `sticker` 能力（`FIELD_REQUIRES`）；
 > 表情发送没有专属次数上限：和普通消息共用调度段的 `budget.sendPerMinute` / `budget.sendPerHour`；
 > 能力清单为空的老档案一律放行，渲染与保存读同一张表，所以「看不到的字段也存不进去」。
-> 收藏开关、收藏限速、单张体积、备注长度这些是**这个账号的收藏夹规矩**，不进内核——
-> 由平台在 `behaviorFields:` 里声明（QQ 的四个：`stickerCollectEnabled`、`stickerCollectPerHour`、
-> `stickerMaxBytes`、`stickerRemarkMaxChars`，都写 `group: sticker`），
+> 收藏开关、收藏限速、单张体积是**这个账号的收藏夹规矩**，不进内核——
+> 由平台在 `behaviorFields:` 里声明（QQ 的三个：`stickerCollectEnabled`、`stickerCollectPerHour`、
+> `stickerMaxBytes`，都写 `group: sticker`），
 > 和上面三键显示在同一张「表情包」卡里。
-> 发送写在正文里：`[[表情:意思]]`（句子里也认），由平台的 `stickerProvider` 挑图，见 `docs/STICKER_PROTOCOL.md`。
+> 发送是动作：模型调 `act`（`op=send_sticker`）单独发一个表情气泡，正文里不写任何标记，见 `docs/STICKER_BEHAVIOR.md`。
 
 ### 3.4b 平台自定义字段（`behaviorFields`）
 

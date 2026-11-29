@@ -24,11 +24,12 @@ test('称呼：经接口平台写「QQ 后端（经接口平台 · NapCat 版本
   assert.equal(qqBackendLabel({ viaPlatform: false, backend: { name: 'NapCat', version: '4.18.38' } }), 'QQ 后端（NapCat 4.18.38）', '直连 NapCat 也不叫 SnowLuma');
 });
 
-test('桥接接线：连上 / 断开的日志用称呼函数，不再写死「SnowLuma 已连接」', () => {
+test('桥接接线：连上 / 断开的日志问平台的称呼函数，桥接自己不留后端身份', () => {
   const src = fs.readFileSync(path.join(root, 'src', 'bridge.js'), 'utf8');
   assert.ok(!/log\(`SnowLuma 已连接/.test(src));
   assert.ok(!/log\(`SnowLuma 连接断开/.test(src));
-  assert.match(src, /log\(`\$\{backendLabelNow\(\)\} 已连接：/);
-  assert.match(src, /log\(`\$\{backendLabelNow\(\)\} 连接断开/);
+  assert.match(src, /log\(`\$\{describeBackend\(\{ viaPlatform: cfg\.userPlatform\?\.viaPlatform === true, backend: info \}\)\} 已连接：/);
+  assert.match(src, /log\(`\$\{describeBackend\(\{ viaPlatform: cfg\.userPlatform\?\.viaPlatform === true \}\)\} 连接断开/);
+  assert.ok(!/qqBackendInfo|backendLabelNow/.test(src), '后端身份属于平台层，桥接不缓存');
   assert.match(fs.readFileSync(path.join(root, 'src', 'bridge-extensions.js'), 'utf8'), /qq-backend-label\.js/);
 });

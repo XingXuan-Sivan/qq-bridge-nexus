@@ -127,11 +127,11 @@ export function resolveStickerIntent(entries, intent, { rng = Math.random } = {}
    - 打分：完全等于 `desc`/`alias` → 1；互相包含 → 0.9；中文二元组 Dice 系数 ≥ 0.34 → 该系数；`tags` 命中 +0.2（上限 0.95）；
    - 多候选取 `score × (1/(1+useCount))**0.25` 加权抽签，返回选中条目；
    - 无候选返回 `null`（调用方给明确错误，**不随机**）。
-3. `findSticker(entries, ref)` 保持「id/md5/URL 精确匹配」优先；未命中时**不再由调用方兜底**，改为平台的 `stickerProvider.actions()` 里声明的 `resolve` 显式调用 `resolveStickerIntent`（见 STICKER_PROTOCOL §4）。
+3. `findSticker(entries, ref)` 保持「id/md5/URL 精确匹配」优先；未命中时**不再由调用方兜底**，改为平台行为在 `resolve` 里显式调用 `resolveStickerIntent`（见 STICKER_BEHAVIOR §3）。
 4. 命中后写别名：`entry.aliases = [...new Set([...(entry.aliases ?? []), intent])].slice(-5)`（落 `state/stickers.json`）。
 5. `formatStickerList` 不变（搜索仍是子串）。
 
-### 2.8 `src/user-side/adapters/qq/sticker/provider.mjs` · `resolve`（约 `:18`）
+### 2.8 `src/user-side/adapters/qq/sticker/behavior.mjs` · `resolve`
 
 ```js
 const found = findSticker(entries, intent) ?? resolveStickerIntent(entries, intent)?.entry ?? null;

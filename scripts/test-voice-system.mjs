@@ -1,4 +1,4 @@
-// 语音系统整体自检（结构层）：把「独立工具 + qq-bridge 语音系统」的所有入口、依赖、
+﻿// 语音系统整体自检（结构层）：把「独立工具 + qq-bridge 语音系统」的所有入口、依赖、
 // 端点、开关、文档一次列全并逐项验证存在性与一致性。
 // 这是"完整检查"的机器可读版本，避免只靠人工翻文件漏项。
 import fs from 'node:fs';
@@ -133,7 +133,7 @@ console.log('## qq-bridge 语音系统：路由与开关');
   const opSection = bridge.slice(bridge.indexOf("url.pathname === '/api/voice/send' || url.pathname === '/api/send/voice'"), bridge.indexOf("'/api/socialV2/send-voice'"));
   ok(!/if \(!voice\.enabled\)/.test(opSection), '操作者通道不被 voice.enabled 挡住（默认关闭时仍可手动试发）');
   const agentStart = bridge.indexOf("url.pathname === '/api/socialV2/send-voice'");
-  const agentSection = bridge.slice(agentStart, bridge.indexOf("'/api/socialV2/collect-sticker'", agentStart));
+  const agentSection = bridge.slice(agentStart, bridge.indexOf("'/api/socialV2/act'", agentStart));
   ok(/if \(!voice\.enabled\)/.test(agentSection), 'AI 通道受 voice.enabled 挡住');
 }
 

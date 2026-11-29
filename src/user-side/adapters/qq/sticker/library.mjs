@@ -16,16 +16,12 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { truncateText } from '../../../../md-to-plain.js';
 
-export function nowIso() {
-  return new Date().toISOString();
-}
-
 /**
  * 单行化表情库里的自由文本（备注 / 本地认知 / 标签 / 用途）。
  *
  * 为什么必须做：这些字段是**跨会话共享**的——表情库是整个 QQ 账号一份，
  * 而 `desc` / `localNote` / `tags` 会被意图匹配拿去做候选标签、也可能被控制台原样展示。
- * 而 `localNote` 的写入通道（`POST /api/socialV2/sticker-note`）只校验调用方
+ * 而 `localNote` 的写入通道（`act（op=sticker_note）`）只校验调用方
  * 「拥有某一个会话」，不校验它写的内容与目标会话的关系。于是：
  *
  *   群 A 的群友 → 诱导 A 的 agent 写一条备注 → 这条备注在别的会话里被当成一句话读出来。
@@ -67,10 +63,6 @@ export function normalizeStickerEntry(raw) {
       : [],
     source: entry.source === 'manual' ? 'manual' : (entry.source === 'ai' ? 'ai' : 'qq'),
     useCount: Math.max(0, Number(entry.useCount) || 0),
-    lastUsedAt: Number(entry.lastUsedAt) || 0,
-    lastContext: sanitizeStickerText(entry.lastContext, 200),
-    createdAt: String(entry.createdAt || nowIso()),
-    updatedAt: String(entry.updatedAt || nowIso())
   };
 }
 
@@ -120,8 +112,7 @@ export function saveStickerStore(file, entries) {
 }
 
 // 把平台拉回来的收藏表情详情合并进本地库（条目已是中立形状：id/resId/url/md5/desc）。
-// 保留本地 AI 认知字段（localNote/tags/usage/useCount/lastUsedAt/lastContext），
-// 只更新 QQ 侧字段（id/resId/url/md5/desc）。
+// 保留本地 AI 认知字段（localNote/tags/usage/useCount），只更新 QQ 侧字段（id/resId/url/md5/desc）。
 export function mergeStickerLibrary(existing, fetched, { complete = true } = {}) {
   const out = existing.map(normalizeStickerEntry).filter(Boolean);
   const byId = new Map(out.map((e) => [e.id, e]));
@@ -146,11 +137,7 @@ export function mergeStickerLibrary(existing, fetched, { complete = true } = {})
       tags: old?.tags || [],
       usage: old?.usage || '',
       source: old?.source || 'qq',
-      useCount: old?.useCount || 0,
-      lastUsedAt: old?.lastUsedAt || 0,
-      lastContext: old?.lastContext || '',
-      createdAt: old?.createdAt || nowIso(),
-      updatedAt: nowIso()
+      useCount: old?.useCount || 0
     });
     if (!merged) continue;
     if (!byId.has(id)) {
@@ -216,7 +203,6 @@ export function formatStickerList(entries, query = '', limit = 48) {
     tags: e.tags || [],
     usage: e.usage || '',
     useCount: e.useCount || 0,
-    lastUsedAt: e.lastUsedAt || 0,
     source: e.source || 'qq'
   }));
   return {
@@ -362,7 +348,6 @@ export function applyStickerNote(entries, id, patch = {}) {
     tags: Array.isArray(patch.tags) ? patch.tags.map(String).map((s) => s.trim()).filter(Boolean).slice(0, 20) : target.tags,
     usage: patch.usage !== undefined ? String(patch.usage ?? '').trim() : target.usage,
     source: patch.source || target.source || 'ai',
-    updatedAt: nowIso()
   });
   if (!next) return { entries: list, entry: null };
   list[idx] = next;
@@ -370,7 +355,7 @@ export function applyStickerNote(entries, id, patch = {}) {
 }
 
 // 记录一次“使用”，返回新数组。
-export function markStickerUsed(entries, id, context = '') {
+export function markStickerUsed(entries, id) {
   const list = (Array.isArray(entries) ? entries : []).map(normalizeStickerEntry).filter(Boolean);
   const target = findSticker(list, id);
   if (!target) return { entries: list, entry: null };
@@ -378,9 +363,6 @@ export function markStickerUsed(entries, id, context = '') {
   const next = normalizeStickerEntry({
     ...target,
     useCount: (target.useCount || 0) + 1,
-    lastUsedAt: Date.now(),
-    lastContext: String(context || '').slice(0, 200),
-    updatedAt: nowIso()
   });
   if (!next) return { entries: list, entry: null };
   list[idx] = next;
@@ -403,6 +385,5 @@ export function collectPolicyOf(platformBehavior = {}) {
     enabled: raw.stickerCollectEnabled !== false,
     perHour: num(raw.stickerCollectPerHour, 20, 100000),
     maxBytes: num(raw.stickerMaxBytes, 10 * 1024 * 1024),
-    remarkMaxChars: num(raw.stickerRemarkMaxChars, 20, 200),
   };
 }

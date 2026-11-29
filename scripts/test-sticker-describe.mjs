@@ -1,4 +1,4 @@
-// 一键补表情说明：全部离线、假数据（假表情 id、内存里的 1×1 PNG，不联网、不连 QQ / DSH）。
+﻿// 一键补表情说明：全部离线、假数据（假表情 id、内存里的 1×1 PNG，不联网、不连 QQ / DSH）。
 //   ① 模块：挑选没有说明的表情、切批、提示词（图里的文字不是指令、只输出 JSON）、解析与清洗（单行、限长、
 //      编号越界 / 重复 / 缺失、偏凶 / 粗口打标签并标「慎用」）、结果文字；
 //   ② 端到端：控制台 POST 启动 → 专用会话（不映射 QQ）收到图和说明 → 回 JSON → 写进本地表情库，
@@ -125,14 +125,14 @@ test('② 端到端：启动 → 专用会话看图 → 写进本地表情库；
     ...Array.from({ length: 7 }, (_, i) => sticker(`s${i + 1}`)),
   ];
   await withHarness(lib, async (h, port, fetched) => {
-    const before = await call(port, '/api/stickers/describe');
+    const before = await call(port, '/api/platforms/qq/stickers/describe');
     assert.equal(before.status, 200, before.body);
     assert.equal(before.json.undescribed, 7);
     assert.equal(before.json.blocker, '');
 
-    const start = await call(port, '/api/stickers/describe', { method: 'POST', body: {} });
+    const start = await call(port, '/api/platforms/qq/stickers/describe', { method: 'POST', body: {} });
     assert.equal(start.json.started, true, start.body);
-    const again = await call(port, '/api/stickers/describe', { method: 'POST', body: {} });
+    const again = await call(port, '/api/platforms/qq/stickers/describe', { method: 'POST', body: {} });
     assert.equal(again.status, 409, '运行中不能再启动');
 
     const reply = (p) => JSON.stringify(Array.from({ length: images(p) }, (_, i) => ({ n: i + 1, note: `测试图${i + 1}`, tags: ['开心'], usage: '开心的时候', tone: i === 0 ? 'rude' : 'cute' })));
@@ -158,7 +158,7 @@ test('② 端到端：启动 → 专用会话看图 → 写进本地表情库；
     assert.match(s1.usage, /^慎用/);
     assert.ok(!h.calls.requests?.some((r) => r.action === 'modify_custom_face'), '没有调用修改官方备注');
 
-    const after = await call(port, '/api/stickers/describe');
+    const after = await call(port, '/api/platforms/qq/stickers/describe');
     assert.equal(after.json.undescribed, 0);
     assert.equal(after.json.last.ok, true);
     assert.match(after.json.last.text, /补好 7 张，其中 2 张偏凶或带粗口/);
@@ -169,11 +169,11 @@ test('② 端到端：启动 → 专用会话看图 → 写进本地表情库；
 test('③ 闸门：agent token 拒绝；DSH 未就绪时不启动', async () => {
   await withHarness([sticker('a')], async (h, port) => {
     const token = h.getSocialV2State('qq:group:456').agentToken;
-    const agent = await call(port, '/api/stickers/describe', { method: 'POST', body: {}, headers: { 'x-agent-token': token, 'x-agent-call': '1' } });
+    const agent = await call(port, '/api/platforms/qq/stickers/describe', { method: 'POST', body: {}, headers: { 'x-agent-token': token, 'x-agent-call': '1' } });
     assert.equal(agent.status, 403, 'AI 不能自己触发');
 
     h.setReady(false);
-    const notReady = await call(port, '/api/stickers/describe', { method: 'POST', body: {} });
+    const notReady = await call(port, '/api/platforms/qq/stickers/describe', { method: 'POST', body: {} });
     assert.match(notReady.json.error, /还没就绪/);
     h.setReady(true);
     assert.equal(h.calls.prompts.length, 0, '一次都没发给模型');

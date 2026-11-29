@@ -80,10 +80,10 @@ test('core-stickers：一个块一个标题；许可常驻，提醒只是多一�
   // p=100：不掷骰子，机制 + 参考名字 + 收一起给，提醒带一个当轮参考当例子。
   const always = await capture({}, { sticker: { enabled: true, nudgeChance: 1 } }, files);
   assert.match(always, /【表情包】收藏里有 1 个表情/);
-  assert.match(always, /- 发：想配一张时，在正文里写 \[\[表情:吃瓜\]\]/);
+  assert.match(always, /- 发：想配一张时，单独调 act（op=send_sticker）/);
   assert.match(always, /- 可用表情：开心小猫。/);
   assert.match(always, /- 收：用 act（op=collect_sticker） 收进收藏/);
-  assert.match(always, /- 提醒：这一轮可以配一张表情，比如 \[\[表情:开心小猫\]\]。/);
+  assert.match(always, /- 提醒：这一轮可调 act（op=send_sticker）配一张表情。/);
   assert.ok(always.indexOf('- 收：') < always.indexOf('- 发：'), '说明顺序：收 → 发');
   assert.ok(always.indexOf('- 发：') < always.indexOf('- 可用表情：'), '说明顺序：发 → 可用表情');
 
@@ -138,7 +138,7 @@ test('core-continuity：续期走同一条块渲染，声明 continuity 的块�
     const text = (bridge.calls.prompts.at(-1)?.content ?? []).map((part) => String(part?.text ?? '')).join('\n');
     assert.match(text, /（接着上面那段说。）/, '续期正文要跟着出现');
     assert.match(text, /【表情包】收藏里有 1 个表情/, '声明了 continuity 的表情块跟着出现');
-    assert.match(text, /- 提醒：这一轮可以配一张表情，比如 \[\[表情:吃瓜\]\]。/, '续期照常掷提醒');
+    assert.match(text, /- 提醒：这一轮可调 act（op=send_sticker）配一张表情。/, '续期照常掷提醒');
     assert.doesNotMatch(text, /【会话令牌】/, '只声明 wake 的块不跟着出现');
     assert.doesNotMatch(text, /【进行中的话题】/, '记忆块也不跟着出现');
   } finally {

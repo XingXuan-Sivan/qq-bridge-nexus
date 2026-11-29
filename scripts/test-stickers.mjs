@@ -136,8 +136,8 @@ console.log('## sticker-lib 纯函数');
   ]);
   const noted = applyStickerNote(list, 'a', { note: '嘲讽用', tags: ['怼人'], usage: '别人犯蠢时' });
   ok(noted.entry.localNote === '嘲讽用' && noted.entry.tags.includes('怼人'), 'applyStickerNote 写入本地认知');
-  const used = markStickerUsed(noted.entries, 'a', '接梗');
-  ok(used.entry.useCount === 1 && used.entry.lastContext === '接梗', 'markStickerUsed 记录使用');
+  const used = markStickerUsed(noted.entries, 'a');
+  ok(used.entry.useCount === 1, 'markStickerUsed 记录使用');
 }
 
 console.log('## 配置面');
@@ -150,7 +150,7 @@ console.log('## 配置面');
   const chance = read.behavior.sticker.nudgeChance;
   const perTurn = read.behavior.sticker.samplePerTurn;
   const every = read.behavior.sticker.sampleEveryWakes;
-  ok(chance > 0 && chance < 1 && perTurn >= 1 && perTurn <= 30 && every >= 1, '平台行为：提醒几率落在 0~1 之间、参考条数与换批轮次都在有效范围内');
+  ok(chance >= 0 && chance <= 1 && perTurn >= 1 && perTurn <= 30 && every >= 1, '平台行为：提醒几率落在 0~1、参考条数与换批轮次都在有效范围内');
   ok(!('sendCaptionMaxChars' in read.behavior.sticker), '平台行为 sticker 不再包含 sendCaptionMaxChars');
   const collect = collectPolicyOf(read.behavior.platform || {});
   ok(collect.perHour === 20 && collect.perMinute === undefined, '收藏护栏只剩每小时一档（20/时）');
@@ -161,38 +161,45 @@ console.log('## 表情单气泡约束');
   const mcp = fs.readFileSync(path.join(ROOT, 'src', 'mcp-snowluma-safe.js'), 'utf8');
   const sayBlock = mcp.slice(mcp.indexOf("'qq_send'"), mcp.indexOf("'qq_finish'"));
   ok(!sayBlock.includes('message: z.string()'), 'say 只有 messages 数组，不再有单条 message 参数');
-  ok(sayBlock.includes('[[表情:'), 'say 描述写明表情写在正文里（标记即请求）');
+  ok(!sayBlock.includes('[[表情:'), 'say 描述不再把表情写进正文（发表情是单独的动作）');
   ok(!sayBlock.includes('sticker:<表情 id>'), 'say 的 reactions 不再接受 sticker');
 }
 
 console.log('## MCP 工具描述存在性');
 {
   const mcp = fs.readFileSync(path.join(ROOT, 'src', 'mcp-snowluma-safe.js'), 'utf8');
-  for (const name of ['qq_list_stickers', 'qq_get_sticker_image', 'qq_send', 'qq_sticker_note', 'qq_set_sticker_remark']) {
+  for (const name of ['qq_list_stickers', 'qq_get_sticker_image', 'qq_send', 'qq_collect_sticker']) {
     ok(mcp.includes(`'${name}'`) || mcp.includes(`"${name}"`), `MCP 工具 ${name} 已注册`);
+  }
+  // 备注与本地认知合并进 act 的动作面：单独的 host 工具不再存在，免得两套口径各写一套校验。
+  for (const name of ['qq_sticker_note', 'qq_set_sticker_remark']) {
+    ok(!mcp.includes(`'${name}'`) && !mcp.includes(`"${name}"`), `MCP 工具 ${name} 已移除`);
   }
 }
 
 console.log('## bridge 路由/函数存在性');
 {
   const bridge = fs.readFileSync(path.join(ROOT, 'src', 'bridge.js'), 'utf8');
-  for (const s of ['/api/socialV2/sticker-list', '/api/socialV2/sticker-image', '/api/socialV2/sticker-note', '/api/socialV2/sticker-remark', '/api/stickers', '/api/outbox/say', 'syncStickerLibrary', 'serveStickerTextV2']) {
+  // 核心只保留声明式挂载与统一动作入口：具体路径与实现都在平台行为里。
+  for (const s of ['/api/platforms/', 'declarations?.httpRoutes', '/api/socialV2/act', '/api/outbox/say']) {
     ok(bridge.includes(s), `bridge 包含 ${s}`);
   }
-  for (const s of ['/api/socialV2/send-sticker', 'sendStickerV2', 'prepareStickerV2']) {
-    ok(!bridge.includes(s), `bridge 不再包含旧发送路径 ${s}`);
+  for (const s of ['/api/socialV2/sticker-list', '/api/socialV2/sticker-image', '/api/socialV2/sticker-note', '/api/socialV2/sticker-remark', '/api/stickers', '/api/socialV2/send-sticker', 'sendStickerV2', 'prepareStickerV2']) {
+    ok(!bridge.includes(s), `bridge 不再包含旧路径 ${s}`);
   }
+  const declarations = fs.readFileSync(path.join(ROOT, 'src', 'user-side', 'adapters', 'qq', 'sticker', 'behavior.mjs'), 'utf8');
+  ok(declarations.includes('/api/platforms/qq/stickers/describe'), '行为声明了补说明的控制台路由');
 }
 
 console.log('## 平台声明的表情动作');
 {
   const declared = qqPlatform.sticker.actions;
-  ok(Array.isArray(declared) && declared.length === 5, '平台声明五个表情 op');
+  ok(Array.isArray(declared) && declared.length === 6, '平台声明六个表情 op（含发送）');
   const ops = declared.map((item) => item.op);
-  ok(ops.join(',') === 'list_stickers,get_sticker_image,collect_sticker,sticker_note,set_sticker_remark', 'op 名与工具面一致');
-  ok(declared.every((item) => typeof item.flag === 'string' && item.flag), '每个 op 都带目录 flag');
-  const provider = qqPlatform.sticker.provider.createProvider({ entries: () => [] });
-  ok(typeof provider.actions === 'function' && provider.actions().length === declared.length, '提供者把同一份声明暴露给核心');
+  ok(ops.join(',') === 'list_stickers,get_sticker_image,collect_sticker,sticker_note,set_sticker_remark,send_sticker', 'op 名与工具面一致');
+  ok(declared.every((item) => Array.isArray(item.requires)), '每个 op 都声明了 requires（发送只要求整个行为开着，所以可以为空）');
+  const behavior = qqPlatform.sticker.behavior.qqStickerBehavior;
+  ok(behavior.declarations.actOps.length === declared.length, '行为把同一份声明暴露给核心');
 }
 
 if (process.env.QQ_BRIDGE_TEST_LIVE === '1') {

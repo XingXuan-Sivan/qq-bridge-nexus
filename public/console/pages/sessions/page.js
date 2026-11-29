@@ -1,4 +1,4 @@
-// 会话与审批页：会话映射（平台侧身份 → DSH 会话）与「请求与审批」两块在同一页用标签页切换。
+// 会话与审批页：会话映射（平台侧身份 → 执行体会话）与「请求与审批」两块在同一页用标签页切换。
 // 审批可以在本页通过或拒绝；提问既能在本页作答，也能在会话里用「答 #N」回答。
 //
 // 页面目录约定（docs/PLUGIN_ROADMAP.md §8.7）：page.js 导出 init()，路由器在片段注入后调用。
@@ -303,7 +303,7 @@ function renderSessions() {
     // 显示名的唯一写口：对端标题与档案 displayName 由这个弹窗一起写。
     const rename = entry.sessionId
       ? `<button type="button" class="btn small" data-rename-key="${esc(entry.key)}">重命名</button>`
-      : '<button type="button" class="btn small" disabled title="还没有 DSH 会话，下一条消息到达后再改">重命名</button>';
+      : '<button type="button" class="btn small" disabled title="还没有执行体会话，下一条消息到达后再改">重命名</button>';
     const delProfile = entry.hasProfile
       ? ` <button type="button" class="btn small danger" data-drop-key="${esc(entry.key)}">删档案</button>`
       : '';
@@ -389,7 +389,7 @@ function renderSessions() {
 async function dropProfile(key) {
   const confirmed = await confirmBox({
     title: '删除会话档案',
-    message: `删除 ${key} 的会话档案？DSH 绑定会一起退役（DSH 里的会话本身保留），下一条消息按默认档案重建；人格文件与记忆不动。`,
+    message: `删除 ${key} 的会话档案？执行体上的会话绑定会一起退役（执行体里的会话本身保留），下一条消息按默认档案重建；人格文件与记忆不动。`,
     confirmText: '删除',
     danger: true,
   });
@@ -1184,7 +1184,7 @@ function renderDetail(data) {
     <div class="session-detail-head">
       <span class="session-detail-key" title="${esc(data.key)}">${esc(data.displayName || data.key)}</span>
       ${agentHealthTag(data.health, data.sessionId)}
-      <span class="meta">${data.sessionId ? esc(data.sessionId) : '还没有 DSH 会话，下一条消息到达时会自动创建'}</span>
+      <span class="meta">${data.sessionId ? esc(data.sessionId) : '还没有执行体会话，下一条消息到达时会自动创建'}</span>
     </div>
     <div class="session-detail-grid">
       ${card('运行', '预设决定装哪份 Agent 预设；行为决定它怎么说话（平台默认 + 会话覆盖）；权限条目由执行体解释（沙箱与审批），桥接只负责把名字下发。预设与权限默认跟随全局。', ['run'],
@@ -1204,11 +1204,11 @@ function renderDetail(data) {
         id: 'session-danger',
         title: '危险操作',
         className: 'detail-danger',
-        body: '<p class="meta">重建会归档当前 DSH 会话并新建一个（上下文清空，人格/提示词/准入保留）；重置会清掉唤醒、未读、队列和审批，下一条消息重新建会话；换过 Agent 平台后可以用「在新平台上重开」把会话迁到新平台的实例。</p>'
-          + '<div class="detail-actions"><button class="btn small" type="button" data-detail-rebuild>重建 DSH 会话</button><button class="btn small danger" type="button" data-detail-reset>重置会话状态</button>'
-          + (canReopenOnNewAgent() ? '<button class="btn small" type="button" data-detail-agent-reopen>在新 Agent 平台上重开</button>' : '')
+        body: '<p class="meta">重建会归档当前会话并在执行体上新建一个（上下文清空，人格/提示词/准入保留）；重置会清掉唤醒、未读、队列和审批，下一条消息重新建会话；换过 Agent 平台后可以用「在新平台上重开」把会话迁到新平台的实例。</p>'
+          + '<div class="detail-actions"><button class="btn small danger" type="button" data-detail-reset>重置会话状态</button><button class="btn small danger" type="button" data-detail-rebuild>重建会话</button>'
+          + `<button class="btn small" type="button" data-detail-agent-reopen${canReopenOnNewAgent() ? '' : ' disabled title="当前会话就在运行中的 Agent 平台上，没有可切换的目标"'}>在新 Agent 平台上重开</button>`
           + '</div>'
-          + (data.sessionId ? '' : '<div class="field-hint">还没有 DSH 会话：下一条消息到达时会自动创建；也可以现在重建一次。</div>'),
+          + (data.sessionId ? '' : '<div class="field-hint">还没有执行体会话：下一条消息到达时会自动创建；也可以现在重建一次。</div>'),
       })}
     </div>`;
 
@@ -1438,7 +1438,7 @@ async function openDetail(key) {
   try {
     const [data, agent] = await Promise.all([
       api(`/api/sessions/${encodeURIComponent(key)}/profile`),
-      // Agent 平台实例归属单独取：它决定危险操作卡里要不要给「在新 Agent 平台上重开」。
+      // Agent 平台实例归属单独取：危险操作卡里的「在新 Agent 平台上重开」始终显示，只有它判定可切换时才可点。
       // 读不到只当「没有换过平台」，不能连带整个详情失败。
       api(`/api/sessions/${encodeURIComponent(key)}/agent`).catch(() => null),
       ensureDetailCatalog(),
@@ -1566,15 +1566,15 @@ async function saveDetailAll() {
 async function detailRebuild() {
   if (!detailKey) return;
   const confirmed = await confirmBox({
-    title: '重建 DSH 会话',
-    message: `重建会归档当前 DSH 会话并新建一个（${detailKey}），继续？`,
+    title: '重建会话',
+    message: `重建会归档当前会话并在执行体上新建一个（${detailKey}），上下文清空，人格/提示词/准入保留。继续？`,
     confirmText: '重建',
   });
   if (!confirmed) return;
   try {
     const r = await api(`/api/sessions/${encodeURIComponent(detailKey)}/rebuild`, 'POST');
     if (!r?.ok) throw new Error(r?.error || '重建失败');
-    showConsoleToast('已重建 DSH 会话');
+    showConsoleToast('已重建会话');
     await refreshSessions();
     await openDetail(detailKey);
   } catch (error) {
@@ -1586,7 +1586,7 @@ async function detailReset() {
   if (!detailKey) return;
   const confirmed = await confirmBox({
     title: '重置会话状态',
-    message: '重置会清掉这个会话的唤醒、未读、队列和待审批，下一条消息重新建 DSH 会话（人格/提示词/准入保留）。继续？',
+    message: '重置会清掉这个会话的唤醒、未读、队列和待审批，下一条消息重新建会话（人格/提示词/准入保留）。继续？',
     confirmText: '重置',
   });
   if (!confirmed) return;
@@ -1676,7 +1676,7 @@ export function mountGlobalAccess(host) {
 const SESSIONS_CARDS = [
   {
     title: '会话与审批',
-    description: '「会话映射」是桥接当前握着的全部会话：只显示平台侧身份与状态，改名会写回 DSH 侧栏标题；单独指定人格、仿真模式等配置不在这一页改。「请求与审批」里审批可以直接通过或拒绝，提问既能在这一页作答，也能在会话里用「答 #N」回答。「工作区」登记会话可用的目录，换根只影响之后新建的会话。',
+    description: '「会话映射」是桥接当前握着的全部会话：只显示平台侧身份与状态，改名会写回执行体侧栏标题；单独指定人格、仿真模式等配置不在这一页改。「请求与审批」里审批可以直接通过或拒绝，提问既能在这一页作答，也能在会话里用「答 #N」回答。「工作区」登记会话可用的目录，换根只影响之后新建的会话。',
     body: '<div data-sessions-fields="tabs"></div>'
       + '<div data-sessions-panel="sessions">'
       + '<div data-sessions-fields="sessionsPanel"></div>'

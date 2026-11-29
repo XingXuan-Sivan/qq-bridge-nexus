@@ -47,11 +47,11 @@ const dirty = normalizeStickerEntry({
   localNote: '备注\r\n换行',
   tags: ['标\n签', 'ok'],
   usage: 'a\nb',
-  lastContext: 'c\nd'
+  aliases: ['c\nd']
 });
 assert(!dirty.desc.includes('\n') && !dirty.localNote.includes('\n'), 'normalizeStickerEntry 对 desc/localNote 单行化');
 assert(dirty.tags.every((t) => !t.includes('\n')), '标签也单行化（标签会以 [a/b] 形式注入提示词）');
-assert(!dirty.usage.includes('\n') && !dirty.lastContext.includes('\n'), 'usage / lastContext 同样单行化');
+assert(!dirty.usage.includes('\n') && dirty.aliases.every((a) => !a.includes('\n')), 'usage / aliases 同样单行化');
 
 // ── 2. 提示块的安全框定 ─────────────────────────────────────────────────
 // 表情块只给「条数 + 固定文案」，不再把库里的备注/标签拼进提示词（备注只经 act 的工具输出可见），

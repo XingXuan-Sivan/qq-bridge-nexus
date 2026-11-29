@@ -79,7 +79,7 @@ test('② 端到端：抄错提示、下次唤醒提醒、连错换新、用对�
     assert.ok(!r1.body.includes(real), '回复里没有正确令牌');
 
     const prompt = h.buildWakePromptV2(GROUP, 'atMention');
-    assert.ok(prompt.startsWith('【令牌提醒 · 桥接提供】'), '下一次唤醒最前面有提醒');
+    assert.match(prompt, /^<bridge-context>\n<notice>\n【令牌提醒 · 桥接提供】/, '下一次唤醒最前面有提醒');
     await h.deliverPrompt(GROUP, '', { wakeReason: 'atMention' });
     assert.match(promptText(h.calls.prompts.filter((p) => p.sessionId === sid).at(-1)), /令牌提醒/);
     assert.ok(!h.buildWakePromptV2(GROUP, 'atMention').includes('令牌提醒'), '送达后清掉');
@@ -90,7 +90,7 @@ test('② 端到端：抄错提示、下次唤醒提醒、连错换新、用对�
     assert.equal(r3.status, 403);
     assert.notEqual(st.agentToken, real, `连错 ${ROTATE_AFTER} 次换新令牌`);
     assert.equal(sessionIdOf(h.state.sessions[GROUP]), sid, 'DSH 会话不动');
-    assert.match(h.buildWakePromptV2(GROUP, 'atMention'), /^【令牌提醒[^\n]*全新的/);
+    assert.match(h.buildWakePromptV2(GROUP, 'atMention'), /^<bridge-context>\n<notice>\n【令牌提醒[^\n]*全新的/);
     const old = await call(port, q, { headers: { 'x-agent-call': '1', 'x-agent-token': real } });
     assert.equal(old.status, 403, '旧令牌立即失效');
     const ok = await call(port, q, { headers: { 'x-agent-call': '1', 'x-agent-token': st.agentToken } });

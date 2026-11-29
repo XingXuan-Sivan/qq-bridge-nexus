@@ -71,7 +71,7 @@ export function stickerActOps() {
   return declared('actOps');
 }
 
-/** 提示词片段声明：核心只按 slot/priority 拼接，不解析内容。 */
+/** 提示词片段声明：核心按 id 取块，类别与优先级由引用它的块决定，不解析内容。 */
 export function stickerPromptBlocks() {
   return declared('promptBlocks');
 }

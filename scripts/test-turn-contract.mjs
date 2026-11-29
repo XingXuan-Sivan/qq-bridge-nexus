@@ -246,7 +246,7 @@ test('提醒档位不存在：注册表只认 wake / context / continuity，remi
   const ok = registry.register({ id: 'legacy-reminder', render: () => '不该出现的提醒', profiles: ['reminder'] }, 'core');
   assert.equal(ok, false, 'reminder 档位必须注册不进来');
   assert.match(logs.join('\n'), /profiles 只能是 wake \/ context \/ continuity 的子集/);
-  assert.equal(registry.renderProfileSync('reminder', {}).text, '');
+  assert.equal(registry.renderProfileSync('reminder', {}).parts.length, 0);
   assert.equal(registry.renderProfileSync('reminder', {}).blocks.length, 0);
 });
 

@@ -49,7 +49,7 @@ export function blockRefSlang(tool) {
 export function blockRefMechanics(prompt) {
   return fill(
     'identity.blockRefMechanics',
-    '【平台机制】和上次一样，没有变化（完整内容用 {{prompt}}(section=full) 查，低频形态在 section=ondemand）。',
+    '【平台机制】和上次一样，没有变化（完整内容用 {{prompt}} 查）。',
     { prompt },
   );
 }
@@ -58,7 +58,7 @@ export function blockRefMechanics(prompt) {
 export function blockRefStyle(prompt) {
   return fill(
     'identity.blockRefStyle',
-    '【说话风格】和上次一样，没有变化（完整内容用 {{prompt}}(section=style) 查）。',
+    '【说话风格】和上次一样，没有变化（完整内容用 {{prompt}} 查）。',
     { prompt },
   );
 }
@@ -67,7 +67,7 @@ export function blockRefStyle(prompt) {
 export function blockRefSticker() {
   return fill(
     'identity.blockRefSticker',
-    '【表情包】和上次一样，没有变化；想发就调 act（op=send_sticker），看到合适的表情想收就调 act（op=collect_sticker）。',
+    '【表情包】和上次一样，没有变化。',
     {},
   );
 }

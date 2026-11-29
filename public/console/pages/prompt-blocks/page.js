@@ -9,15 +9,19 @@ import { onPageRefresh } from '../../js/router.js';
 import { cardHtml } from '../../components/card/card.js';
 import { PROMPT_BLOCK_FIELDS } from './fields.js';
 
-const SLOT_LABEL = {
-  head: '前置通知',
-  identity: '角色与身份',
-  behavior: '行为约束',
-  resources: '资源',
+const TAG_LABEL = {
+  notice: '通知与交代',
+  identity: '身份',
+  persona: '人格卡',
+  safety: '能力边界',
+  mechanics: '平台机制',
+  style: '语感与行为',
   situation: '此刻情境',
-  action: '行动',
-  tail: '尾巴',
-  core: '未分槽',
+  memory: '记忆',
+  resources: '资源',
+  snapshot: '消息快照',
+  actions: '动作',
+  plugin: '插件',
 };
 
 const TIMING_LABEL = {
@@ -56,8 +60,8 @@ function el(id) {
   return document.getElementById(id);
 }
 
-function slotLabel(slot) {
-  return SLOT_LABEL[slot] || slot || '未分槽';
+function tagLabel(tag) {
+  return TAG_LABEL[tag] || tag || '插件';
 }
 
 function summaryHtml() {
@@ -127,13 +131,13 @@ function rowHtml(block) {
   return {
     // 行属性给工具栏的两个筛选器用：槽位 + 来源（核心 / 插件 / 人格卡虚拟块）。
     attrs: {
-      'data-filter-slot': block.slot || 'core',
+      'data-filter-tag': block.tag || 'plugin',
       'data-filter-source': block.synthetic ? 'persona' : (block.pluginId === 'core' ? 'core' : 'plugin'),
     },
     cells: [
       enabledCell,
       `<code>${esc(block.id)}</code><div class="meta">${esc(block.label || '')}</div>`,
-      `<span class="tag">${esc(slotLabel(block.slot))}</span>`,
+      `<span class="tag">${esc(tagLabel(block.tag))}</span>`,
       `<div class="meta"${title}>${esc(timing)}</div><div class="row">${profiles}</div>`,
       `<span class="meta">${esc(owner)}</span>`,
       `<input type="number" data-block-max="${esc(block.id)}" min="0" max="200000" step="100" value="${block.maxChars ?? ''}" placeholder="跟随默认" aria-label="${esc(block.id)} 上限（留空跟随默认）">`,
@@ -144,11 +148,12 @@ function rowHtml(block) {
   };
 }
 
-const SLOT_ORDER = ['head', 'identity', 'behavior', 'resources', 'situation', 'action', 'tail', 'core'];
-function slotFilterOptions(blocks) {
-  const present = new Set(blocks.map((block) => block.slot || 'core'));
-  return [{ value: '', label: '全部槽位' }].concat(
-    SLOT_ORDER.filter((slot) => present.has(slot)).map((slot) => ({ value: slot, label: slotLabel(slot) })),
+// 类别顺序就是提示词里的段落顺序，筛选器按它排，读的人一眼能对上成品。
+const TAG_ORDER = Object.keys(TAG_LABEL);
+function tagFilterOptions(blocks) {
+  const present = new Set(blocks.map((block) => block.tag || 'plugin'));
+  return [{ value: '', label: '全部类别' }].concat(
+    TAG_ORDER.filter((tag) => present.has(tag)).map((tag) => ({ value: tag, label: tagLabel(tag) })),
   );
 }
 
@@ -159,7 +164,7 @@ function tableMarkup() {
     columns: [
       { label: '启用', width: '76' },
       { label: '块', width: '220' },
-      { label: '槽位', width: '92' },
+      { label: '类别', width: '110' },
       { label: '时机', width: '180' },
       { label: '来源', width: '78' },
       { label: '上限', width: '170' },
@@ -172,7 +177,7 @@ function tableMarkup() {
     search: { placeholder: '搜索块名 / id' },
     refresh: { label: '重新读取' },
     filters: [
-      { id: 'slot', label: '槽位', options: slotFilterOptions(blocks) },
+      { id: 'tag', label: '类别', options: tagFilterOptions(blocks) },
       {
         id: 'source',
         label: '来源',
@@ -294,7 +299,7 @@ async function save() {
 function previewBlocksTable(blocks) {
   if (!Array.isArray(blocks) || !blocks.length) return '';
   const rows = blocks.map((block) => [
-    `<span class="tag">${esc(slotLabel(block.slot))}</span>`,
+    `<span class="tag">${esc(tagLabel(block.tag))}</span>`,
     `<code>${esc(block.id)}</code>`,
     `<span class="${(STATUS_LABEL[block.status] || ['', 'tag'])[1]}">${esc((STATUS_LABEL[block.status] || [block.status || ''])[0])}</span>`,
     `<span class="meta">${Number(block.chars) || 0}</span>`,

@@ -44,11 +44,11 @@
   id: 'core-memory',             // ^[a-z][a-z0-9-]{1,39}$
   owner: 'core',                 // core | plugin:<id> | declared（缺省按注册方推断）
   label: '记忆',                  // 控制台显示名
-  priority: 210,                 // 同 slot 内升序
-  slot: 'situation',             // head | identity | behavior | resources | situation | action | tail
+  tag: 'memory',                 // 装配类别，必须是 PROMPT_TAGS 里的一项
+  priority: 210,                 // 同一类别内升序
   timing: 'every-wake',          // every-wake | reason | on-event | on-change
   reasons: [],                   // timing=reason 时必填，支持 memberJoin 前缀匹配
-  profiles: ['wake'],            // wake | reminder | context
+  profiles: ['wake'],            // wake | context | continuity
   maxChars: 2400,                // null = 不限
   settings: [],                  // 控制台字段规格（renderFields 渲染）
   render(ctx) { return ''; }     // 返回空串 / 非字符串 = 本轮不注入
@@ -57,66 +57,74 @@
 
 - 覆盖：`config.promptBlocks[id] = { enabled, maxChars }`，对任意 owner 生效；`limits.promptBlocks.perBlockDefault` 只兜底「内置块且没单独配上限」的情况（插件块内部各段有自己的预算，不在此处再切一刀）。
 - `core-persona` 是**不进注册表**的虚拟块：人格卡由取卡路径单独注入，配置只认 `promptBlocks['core-persona'].enabled | maxChars`（缺省启用、上限 8000），控制台把它列在块表里、改的就是这两个键。
-- 插件 manifest 只能声明 `owner / slot / timing / reasons / profiles / settings / maxChars`；非法值拒绝注册并记日志，插件停用 / 卸载时按 `pluginId` 整体注销。
+- 插件注册块的入口是 `ctx.prompt.registerBlock(def)`，字段校验与内置块一致，`tag` 只能取 `PROMPT_TAGS` 里的值；插件停用 / 卸载时按 `pluginId` 整体注销。
 
-### 2.2 slot / timing / profiles
+### 2.2 tag / timing / profiles
 
-- **slot（位置）**决定段落先后，同 slot 内按 priority 升序：
-  `head`（前情提要）→ `identity`（你是谁）→ `behavior`（怎么说话）→ `resources`（有哪些手段）→ `situation`（此刻处境）→ `action`（这次做什么）→ `tail`（临时材料）。
+- **tag（类别）**决定这一段在成品里的位置与外形。词表见 `src/runtime/prompt-vocab.mjs` 的 `PROMPT_TAGS`，顺序即装配顺序：
+
+  ```
+  notice → identity → persona → safety → mechanics → style
+         → situation → memory → resources → snapshot → actions → plugin
+  ```
+
+  同一类别可以有多个贡献者：装配器在类别内按 `priority` 升序、并列按块 id 排序，再**合并成一段、只包一次标签**。所以「内核的记忆」「插件的摘要」都落在 `<memory>` 里，模型读到的是一个连贯的类别，而不是两个互不相干的段落。
 - **timing（何时出现）**：
   - `every-wake`：每次都试；
   - `reason`：只在 `reasons` 命中的唤醒原因出现（`memberJoin` 会命中 `memberJoin:member_start`）；
   - `on-event` / `on-change`：注册表不筛选，块自己按上下文返回空串决定不注。
 - **profiles（出现在哪种提示词）**：`wake`（唤醒）/ `context`（唤醒前导段：当前时间、黑话表）/ `continuity`（段内续谈）。不写就是 `['wake']`。块只在声明过的档案里出现：续期想带上哪一块，就让那块把 `continuity` 写进 `profiles`，不必在续期模板里再描述一遍。
+- 块与块之间不再约定分隔符：注册表只交部件，装配器负责包标签与空行。正文里不要再自己写 `【小标题】`——标签已经说明了这是哪一类，重复的小标题只会让模型读两遍。
 
 ### 2.3 内置块清单
 
-| 块 | slot / 优先级 | timing | profiles | 单块上限 |
+| 块 | tag / 优先级 | timing | profiles | 单块上限 |
 | --- | --- | --- | --- | --- |
-| `core-backfill-notice` | head / 10 | on-event | wake | — |
-| `core-continuity` | head / 10 | every-wake | continuity | — |
-| `core-token-notice` | head / 20 | on-event | wake | — |
-| `core-persona-refresh` | head / 30 | on-event | wake | — |
-| `core-now` | head / 100 | every-wake | context | — |
-| `core-slang` | head / 110 | on-change | context | — |
-| `core-role` | identity / 100 | every-wake | wake + reminder | — |
-| `core-identity` | identity / 110 | every-wake | wake + reminder | — |
-| `core-token` | identity / 120 | every-wake | wake + reminder | — |
+| `core-backfill-notice` | notice / 10 | on-event | wake | — |
+| `core-token-notice` | notice / 20 | on-event | wake | — |
+| `core-continuity` | notice / 10 | every-wake | continuity | — |
+| `core-owner-relay` | notice / 100 | on-event | wake | — |
+| `core-scheduled` | notice / 110 | on-event | wake | — |
+| `core-role` | identity / 100 | every-wake | wake | — |
+| `core-identity` | identity / 110 | every-wake | wake | — |
+| `core-token` | identity / 120 | every-wake | wake | — |
 | `core-initial-prompt` | identity / 130 | every-wake | wake | — |
-| `core-mechanics` | behavior / 145 | every-wake | wake | — |
-| `core-style` | behavior / 148 | every-wake | wake | — |
-| `core-proactivity` | behavior / 150 | every-wake | wake | — |
-| `core-skills` | resources / 160 | every-wake | wake | — |
-| `core-stickers` | resources / 170 | every-wake | wake + continuity | — |
-| `core-sticker-nudge` | action / 85 | every-wake | wake + continuity | — |
-| `core-reply-rhythm` | situation / 180 | every-wake | wake | — |
+| `core-persona-refresh` | persona / 30 | on-event | wake | — |
+| `core-safety` | safety / 95 | every-wake | wake | — |
+| `core-mechanics` | mechanics / 145 | every-wake | wake | — |
+| `core-style` | style / 148 | every-wake | wake | — |
+| `core-proactivity` | situation / 150 | every-wake | wake | — |
 | `core-state` | situation / 190 | every-wake | wake | — |
 | `core-wake-info` | situation / 200 | every-wake | wake | — |
-| `core-memory` | situation / 210 | every-wake | wake | 2400 |
-| `core-people` | situation / 220 | every-wake | wake | 1600 |
 | `core-participation` | situation / 230 | every-wake | wake | 600 |
-| `core-pre-sleep` | situation / 240 | every-wake | wake | — |
-| `core-wake-task` | action / 100 | every-wake | wake | — |
-| `core-reminder` | action / 100 | every-wake | reminder | — |
-| `core-action` | action / 110 | every-wake | wake | — |
-| `core-owner-relay` | tail / 100 | on-event | wake | — |
-| `core-scheduled` | tail / 110 | on-event | wake | — |
-| `core-snapshot` | tail / 900 | on-event | wake | — |
-| `core-persona`（虚拟） | identity / — | on-change | wake | 默认 8000 |
+| `core-now` | situation / 100 | every-wake | context | — |
+| `core-memory` | memory / 210 | every-wake | wake | 2400 |
+| `core-people` | memory / 220 | every-wake | wake | 1600 |
+| `core-slang` | memory / 110 | on-change | context | — |
+| `core-skills` | resources / 160 | every-wake | wake | — |
+| `core-stickers` | resources / 170 | every-wake | wake + continuity | — |
+| `core-snapshot` | snapshot / 900 | on-event | wake | — |
+| `core-sticker-nudge` | actions / 85 | every-wake | wake + continuity | — |
+| `core-turn` | actions / 90 | every-wake | wake | — |
+| `core-actions` | actions / 95 | every-wake | wake | — |
+| `core-outbox` | actions / 150 | every-wake | wake | — |
+| `core-persona`（虚拟） | persona / — | on-change | wake | 默认 8000 |
 
 - 上限一列写「—」的是不限，但仍受 `limits.promptBlocks.perBlockDefault` 兜底与总量告警约束。
 - 部分块正文内部的预算由块自己决定（如技能清单按 `skills.maxChars`、黑话表按条数），不占注册表的 `maxChars`。
-- `core-stickers` 拆成两块（见 `docs/STICKER_BEHAVIOR.md` §6）：**稳定机制**住 `src/runtime/prompt-texts/sticker.md`（标题 + 收藏条数 + 「发」+「可用表情」+「收」），走 resources 槽、按台账折叠，指纹没变时换成 `【表情包】和上次一样，没有变化；想发就调 act（op=send_sticker），看到合适的表情想收就调 act（op=collect_sticker）。`；**动态判据行**住 `sticker-live.md`（`nudgeChance` 命中的发送判据，以及 `collectNudgeChance` 命中且本轮有可收表情时的收藏提醒），由 `core-sticker-nudge` 挂在 action 槽末尾，每轮独立渲染、不参与折叠。关闭 `core-stickers` 会同时关掉判据行；参考名单每 `sampleEveryWakes` 轮换一批或收藏条数变了，稳定文本换指纹、整块重新完整给一次；库为空、能力关掉或总开关关掉时两块都不渲染。
+- `core-stickers` 拆成两块（见 `docs/STICKER_BEHAVIOR.md` §6）：**稳定机制**住 `src/runtime/prompt-texts/sticker.md`（标题 + 收藏条数 + 「发」+「可用表情」+「收」），落 `resources` 类别、按台账折叠，指纹没变时换成「和上次一样，没有变化。」；**动态判据行**住 `sticker-live.md`（`nudgeChance` 命中的发送判据，以及 `collectNudgeChance` 命中且本轮有可收表情时的收藏提醒），由 `core-sticker-nudge` 落 `actions` 类别、每轮独立渲染、不参与折叠。关闭 `core-stickers` 会同时关掉判据行；参考名单每 `sampleEveryWakes` 轮换一批或收藏条数变了，稳定文本换指纹、整块重新完整给一次；库为空、能力关掉或总开关关掉时两块都不渲染。
 
-### 2.4 三条渲染路径
+### 2.4 三条渲染路径与装配器
 
 | 路径 | 用途 | 顺序 | 上限 |
 | --- | --- | --- | --- |
-| `renderProfileSync(profile, ctx)` | 唤醒 / 段内续谈 / 前导段 | slot 顺序，再 priority | 只做单块 `maxChars`（超出截断）；不做总量裁剪，总量由调用方记台账并告警 |
-| `renderBlockSync(id, ctx)` | 需要就地拼接的单个段落（消息快照等） | — | 单块 `maxChars` |
-| `render(ctx)` | 插件追加段（异步） | priority | 单块 `maxChars` + `limits.maxPromptAppendChars` 总量栅栏：放不下的块**整块**跳过（`status='budget'`），不截半句 |
+| `renderProfileSync(profile, ctx)` | 唤醒 / 段内续谈 / 前导段 | 类别顺序，再 priority | 只做单块 `maxChars`（按段落边界截断）；不做总量裁剪，总量由调用方记台账并告警 |
+| `renderBlockSync(id, ctx)` | 需要就地取用的单个段落（消息快照、推送文案） | — | 单块 `maxChars` |
+| `render(ctx)` | 插件追加段（异步） | 类别顺序，再 priority | 单块 `maxChars` + `limits.maxPromptAppendChars` 总量栅栏：放不下的块**整块**跳过（`status='budget'`），不截半句 |
 
-- 块只返回自己的正文，分隔符（`\n\n`）由注册表统一加；拼接时跳过空块，不会留下空行。
+- 三条路径都只返回**部件**，不返回成品正文：`renderProfileSync` → `{ profile, parts, blocks, chars }`，`render` → `{ parts, blocks, chars }`。部件形如 `{ tag, text, priority, contributors }`。
+- 成品由装配器拼：`assembleParts(parts) → { text, parts, missing }`（`src/runtime/prompt-assembly.mjs`）。同 tag 的部件合并成一段、只包一次标签；空类别整段不出现；最后整体包一层 `<bridge-context>`。**除装配器外，任何地方都不得再用 `\n\n` 拼提示词。**
+- 截断按段落边界：`clipToBoundary(text, maxChars)` 依次找空行、换行、句末标点，切口不到一半就判为「切不干净」→ 整块省略并记 `budget`。
 - 内置块的 `render` 必须是同步的；返回 Promise 会被判为失败（避免「偷偷异步」把文本变成空串）。
 - 每次渲染都把状态与字数记在块自己头上（`injected` / `truncated` / `empty` / `off` / `timing` / `budget` / `error`），控制台的「本轮实际」列与体量台账据此展示。
 - 段内续谈也是一次渲染：续期正文本身就是 `core-continuity` 块，其余块只有在 `profiles` 里声明了 `continuity` 才跟着出现。续期沿用唤醒时刻的折叠判定（`blockPlan`），不推进强刷计数——否则一个段里十几次续谈会把引用行反复撑回全文。
@@ -128,7 +136,7 @@
 1. **上限与阈值**：总量告警阈值（`limits.promptBlocks.total`，字）、单块默认上限（`perBlockDefault`，`0` = 不兜底）、人格卡注入上限（`promptBlocks['core-persona'].maxChars`）。
 2. **投递策略**：平台话术投递（`auto` / `full`）、行为提示词注入（`auto` / `full` / `off`）、强刷窗口（多少次唤醒 / 多少小时）。
 3. **统计行**：告警阈值、近 24 小时样本数 / 均值 / 峰值 / 超阈值次数、平台与行为全文率、最近一轮（会话、原因、各段字数与投递方式）。数据来自 `state/prompt-budget.jsonl`。
-4. **块表**：每行「开关 / 标签 / 归属 / slot · timing / 单块上限 / 本轮实际」。「本轮实际」显示最近一次唤醒里这块实投多少字（有上限时写成 `已用 / 上限`），平台话术 / 行为提示词 / 快照 / 记忆四行另带投递方式标签：
+4. **块表**：每行「开关 / 标签 / 归属 / 类别 · timing / 单块上限 / 本轮实际」。「本轮实际」显示最近一次唤醒里这块实投多少字（有上限时写成 `已用 / 上限`），平台话术 / 行为提示词 / 快照 / 记忆四行另带投递方式标签：
 
 | 标签 | 含义 |
 | --- | --- |
@@ -136,16 +144,18 @@
 | 引用 | 本会话上下文里已有，只给了一行引用 |
 | 不带 | 这一轮根本没放（通道不允许 / 内容为空 / 被关掉） |
 
-预览：选会话 + 档案（`wake` / `context` / `continuity`）+ 唤醒原因 → `POST /api/prompt-preview {key, profile, reason}`，返回分块正文与字数、是否超告警阈值；不写 state、不调模型。选 `continuity` 时按「刚聊到一半、期间没有新消息」渲染，用来确认续期实际会带哪几块。
-读写：`GET / PATCH /api/prompt-blocks`，body 为 `{ promptBlocks?, limits?, delivery? }`。
+预览：选会话 + 档案（`wake` / `context` / `continuity`）+ 唤醒原因 → `POST /api/prompt-preview {key, profile, reason}`，返回装配后的成品正文与每个类别的字数；不写 state、不调模型。选 `continuity` 时按「刚聊到一半、期间没有新消息」渲染，用来确认续期实际会带哪几块。
+
+读写：`GET / PATCH /api/prompt-blocks`，body 为 `{ promptBlocks?, limits?, delivery? }`；读口另回 `tags`（类别词表），供前端筛选项与列名使用。
 
 ### 2.6 与插件的关系
 
-- 插件在 manifest 里声明块元数据；内核注册时校验并登记 `owner`。
+- 插件用 `ctx.prompt.registerBlock(def)` 注册块，落在自己声明的类别里，与内置块同权：同类别内一起排序、一起合并。
+- 插件块不可能挤进别的类别之外的位置：类别就是位置，注册时 `tag` 非法则拒绝注册。
 - 插件页只读展示；编辑统一在注入块页。
 - 插件被停用 / 卸载时，其块自动下线（注册表 `unregisterPlugin`）。
+- 声明式清单、修饰（decorate）与覆盖（override）如何落地见 `docs/PROMPT_STRUCTURE_SPEC.md` §10，批次见 `docs/PROMPT_STRUCTURE_PLAN.md`。
 
----
 
 ## 3. 运行相关对象：完整模型
 

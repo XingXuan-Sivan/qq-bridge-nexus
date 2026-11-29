@@ -24,6 +24,7 @@ import {
   GUARD_SPECIFIER, PRESET_ID, patchFileFor, planArtifacts, readRenderConfig, renderPatch, renderPreset,
 } from '../profiles/agent-platforms/dsh/adapters/build.mjs';
 import { scanTextOwnership } from './check-text-ownership.mjs';
+import { PROMPT_BLOCK_PROFILES } from '../src/plugins/prompt-blocks.mjs';
 
 const ROOT = process.cwd();
 const DSH_HOME = dshHome();
@@ -589,7 +590,7 @@ if (want('repo')) {
   const strays = fs.readdirSync(platformDir).filter((name) => !mechanismFiles.has(name));
   check('repo', '平台目录只含机制文件（mechanics / style / platform / tools）', strays.length === 0, strays.join(', '));
   // 注入块的 profile 只能取注册表里的档位：多一档等于多一条不该出现的注入路径。
-  const allowedProfiles = new Set(['wake', 'context']);
+  const allowedProfiles = new Set(PROMPT_BLOCK_PROFILES);
   const declaredProfiles = new Set();
   const collectProfiles = (code) => {
     for (const block of code.matchAll(/profiles:\s*\[([^\]]*)\]/g)) {

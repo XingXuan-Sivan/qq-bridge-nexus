@@ -880,8 +880,8 @@ export function createQqStickerBehavior() {
         { op: 'send_sticker', summary: '发一张收藏的表情（ref 写 id 或一句想说意思）', requires: ['sendSticker'] },
       ],
       promptBlocks: [
-        { id: 'sticker', role: 'stable', slot: 'resources', priority: 170, render: ({ key }) => stableText(key) },
-        { id: 'sticker-live', role: 'live', slot: 'resources', priority: 171, render: ({ key }) => liveText(key) },
+        { id: 'sticker', role: 'stable', tag: 'resources', priority: 170, render: ({ key }) => stableText(key) },
+        { id: 'sticker-live', role: 'live', tag: 'resources', priority: 171, render: ({ key }) => liveText(key) },
       ],
       // 控制台接口：只保留补说明（读进度 / 起一轮），鉴权在核心。
       httpRoutes: [

@@ -25,9 +25,9 @@ export function blockFingerprint(text) {
 
 /** 没变时代替完整内容的一行。 */
 export const BLOCK_REFS = {
-  slang: blockRefSlang('slang（op=slang_query）'),
-  mechanics: blockRefMechanics('admin（op=get_prompt）'),
-  style: blockRefStyle('admin（op=get_prompt）'),
+  slang: blockRefSlang('slang'),
+  mechanics: blockRefMechanics('admin'),
+  style: blockRefStyle('admin'),
   sticker: blockRefSticker(),
 };
 

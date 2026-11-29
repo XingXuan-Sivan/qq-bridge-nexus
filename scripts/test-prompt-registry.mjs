@@ -1,8 +1,9 @@
-// 注入块注册表 v2：槽位顺序、时机筛选、档案筛选、单块上限、两条渲染路径的总量语义、插件块豁免默认上限。
-// 纯单元测试，不启动桥接。
+// 注入块注册表：按类别（tag）分组、时机筛选、档案筛选、单块上限、两条渲染路径的总量语义、插件块豁免默认上限。
+// 注册表只产出装配部件，成品由 prompt-assembly 拼，所以断言落在 parts 上。
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createPromptBlockRegistry } from '../src/plugins/prompt-blocks.mjs';
+import { assembleParts } from '../src/runtime/prompt-assembly.mjs';
 
 const silentLog = () => {};
 
@@ -13,95 +14,113 @@ function registry(defs, { overrides = {}, perBlockDefault = 0, maxTotalChars = 0
   return reg;
 }
 
-test('按 slot 顺序、同 slot 按 priority 拼装，块之间统一空一行', () => {
+const tags = (out) => out.parts.map((part) => part.tag);
+
+test('部件按类别顺序排，类别内的 priority 只决定谁在前', () => {
   const reg = registry([
-    { id: 'core-b', slot: 'tail', priority: 10, render: () => 'tail-10' },
-    { id: 'core-a', slot: 'head', priority: 50, render: () => 'head-50' },
-    { id: 'core-c', slot: 'head', priority: 10, render: () => 'head-10' },
+    { id: 'core-b', tag: 'actions', priority: 10, render: () => 'actions-10' },
+    { id: 'core-a', tag: 'identity', priority: 50, render: () => 'identity-50' },
+    { id: 'core-c', tag: 'notice', priority: 10, render: () => 'notice-10' },
   ]);
   const out = reg.renderProfileSync('wake', {});
-  assert.equal(out.text, 'head-10\n\nhead-50\n\ntail-10');
-  assert.deepEqual(out.blocks.map((b) => b.id), ['core-c', 'core-a', 'core-b']);
+  assert.deepEqual(tags(out), ['notice', 'identity', 'actions']);
+  const text = assembleParts(out.parts).text;
+  assert.ok(text.indexOf('notice-10') < text.indexOf('identity-50'));
+  assert.ok(text.indexOf('identity-50') < text.indexOf('actions-10'));
+});
+
+test('同一类别的多个块合并成一段，装配器只包一次标签', () => {
+  const reg = registry([
+    { id: 'core-late', tag: 'memory', priority: 220, render: () => '印象' },
+    { id: 'core-early', tag: 'memory', priority: 210, render: () => '话题' },
+  ]);
+  const out = reg.renderProfileSync('wake', {});
+  const text = assembleParts(out.parts).text;
+  assert.equal(text.match(/<memory>/g).length, 1);
+  assert.ok(text.indexOf('话题') < text.indexOf('印象'));
 });
 
 test('timing=reason 只在该原因（含前缀）出现，其它原因整块跳过', () => {
   const reg = registry([
-    { id: 'core-always', slot: 'action', priority: 10, render: () => 'always' },
-    { id: 'core-join', slot: 'action', priority: 20, timing: 'reason', reasons: ['memberJoin'], render: () => 'join' },
-    { id: 'core-timeout', slot: 'action', priority: 30, timing: 'reason', reasons: ['timeout'], render: () => 'timeout' },
+    { id: 'core-always', tag: 'actions', priority: 10, render: () => 'always' },
+    { id: 'core-join', tag: 'actions', priority: 20, timing: 'reason', reasons: ['memberJoin'], render: () => 'join' },
+    { id: 'core-timeout', tag: 'actions', priority: 30, timing: 'reason', reasons: ['timeout'], render: () => 'timeout' },
   ]);
-  assert.equal(reg.renderProfileSync('wake', { reason: 'memberJoin:member_start' }).text, 'always\n\njoin');
-  assert.equal(reg.renderProfileSync('wake', { reason: 'timeout' }).text, 'always\n\ntimeout');
-  assert.equal(reg.renderProfileSync('wake', { reason: 'atMention' }).text, 'always');
+  assert.equal(reg.renderProfileSync('wake', { reason: 'memberJoin:member_start' }).parts.map((p) => p.text).join('|'), 'always|join');
+  assert.equal(reg.renderProfileSync('wake', { reason: 'timeout' }).parts.map((p) => p.text).join('|'), 'always|timeout');
+  assert.equal(reg.renderProfileSync('wake', { reason: 'atMention' }).parts.map((p) => p.text).join('|'), 'always');
 });
 
 test('profiles 决定块出现在哪个提示词档案', () => {
   const reg = registry([
-    { id: 'core-wake', slot: 'head', priority: 10, profiles: ['wake'], render: () => 'wake-only' },
-    { id: 'core-ctx', slot: 'head', priority: 10, profiles: ['context'], render: () => 'ctx-only' },
-    { id: 'core-both', slot: 'head', priority: 20, profiles: ['wake', 'context'], render: () => 'both' },
+    { id: 'core-wake', tag: 'identity', priority: 10, profiles: ['wake'], render: () => 'wake-only' },
+    { id: 'core-ctx', tag: 'situation', priority: 10, profiles: ['context'], render: () => 'ctx-only' },
+    { id: 'core-both', tag: 'situation', priority: 20, profiles: ['wake', 'context'], render: () => 'both' },
   ]);
-  assert.equal(reg.renderProfileSync('wake', {}).text, 'wake-only\n\nboth');
-  assert.equal(reg.renderProfileSync('context', {}).text, 'ctx-only\n\nboth');
+  assert.deepEqual(reg.renderProfileSync('wake', {}).parts.map((p) => p.text).sort(), ['both', 'wake-only']);
+  assert.deepEqual(reg.renderProfileSync('context', {}).parts.map((p) => p.text).sort(), ['both', 'ctx-only']);
 });
 
 test('关掉的块不出现，空串块不出现', () => {
   const reg = registry(
     [
-      { id: 'core-on', slot: 'head', priority: 10, render: () => 'on' },
-      { id: 'core-off', slot: 'head', priority: 20, render: () => 'off' },
-      { id: 'core-empty', slot: 'head', priority: 30, render: () => '' },
+      { id: 'core-on', tag: 'identity', priority: 10, render: () => 'on' },
+      { id: 'core-off', tag: 'identity', priority: 20, render: () => 'off' },
+      { id: 'core-empty', tag: 'identity', priority: 30, render: () => '' },
     ],
     { overrides: { 'core-off': { enabled: false } } },
   );
   const out = reg.renderProfileSync('wake', {});
-  assert.equal(out.text, 'on');
+  assert.deepEqual(out.parts.map((p) => p.text), ['on']);
   assert.equal(out.blocks.find((b) => b.id === 'core-empty').status, 'empty');
 });
 
-test('单块上限截断记 truncated；perBlockDefault 只兜底没配上限的 core 块', () => {
+test('单块上限按段落边界截断；切不出干净边界就整块省略', () => {
   const reg = registry(
     [
-      { id: 'core-long', slot: 'head', priority: 10, render: () => 'x'.repeat(50) },
-      { id: 'core-own', slot: 'head', priority: 20, maxChars: 8, render: () => 'y'.repeat(50) },
-      { id: 'plugin-block', slot: 'head', priority: 30, owner: 'plugin:demo', render: () => 'z'.repeat(50) },
+      { id: 'core-long', tag: 'style', priority: 10, maxChars: 40, render: () => `${'甲'.repeat(30)}\n\n${'乙'.repeat(30)}` },
+      { id: 'core-nobreak', tag: 'style', priority: 20, maxChars: 20, render: () => '丙'.repeat(50) },
+      { id: 'core-own', tag: 'style', priority: 30, maxChars: 35, render: () => `${'甲'.repeat(30)}\n\n${'乙'.repeat(30)}` },
+      { id: 'plugin-block', tag: 'plugin', priority: 40, owner: 'plugin:demo', render: () => '丁'.repeat(50) },
     ],
     { perBlockDefault: 20 },
   );
   const out = reg.renderProfileSync('wake', {});
   const byId = Object.fromEntries(out.blocks.map((b) => [b.id, b]));
-  assert.equal(byId['core-long'].chars, 20);
+  assert.equal(byId['core-long'].chars, 30, '切在段落边界，不切半句');
   assert.equal(byId['core-long'].status, 'truncated');
-  assert.equal(byId['core-own'].chars, 8);
+  assert.equal(byId['core-nobreak'].status, 'budget', '没有可切边界就整块省略');
+  assert.equal(byId['core-own'].chars, 30, '显式上限同样只切在边界上');
+  assert.equal(byId['core-own'].status, 'truncated');
   assert.equal(byId['plugin-block'].chars, 50, '插件块不吃 perBlockDefault');
 });
 
 test('唤醒路径不做总量裁剪：超过阈值照常全给，总量由调用方记台账', () => {
   const reg = registry([
-    { id: 'core-a', slot: 'head', priority: 10, render: () => 'a'.repeat(10) },
-    { id: 'core-b', slot: 'head', priority: 20, render: () => 'b'.repeat(10) },
+    { id: 'core-a', tag: 'identity', priority: 10, render: () => 'a'.repeat(10) },
+    { id: 'core-b', tag: 'identity', priority: 20, render: () => 'b'.repeat(10) },
   ], { maxTotalChars: 15 });
   const out = reg.renderProfileSync('wake', {});
-  assert.equal(out.text, `${'a'.repeat(10)}\n\n${'b'.repeat(10)}`);
-  assert.deepEqual(out.blocks.map((b) => b.status), ['injected', 'injected']);
+  assert.deepEqual(out.parts.map((p) => p.text), ['a'.repeat(10), 'b'.repeat(10)]);
+  assert.equal(out.chars, 20);
 });
 
 test('插件追加段仍按 maxTotalChars 整块跳过记 budget，不是截断', async () => {
   const reg = registry([
-    { id: 'core-a', slot: 'head', priority: 10, render: () => 'a'.repeat(10) },
-    { id: 'core-b', slot: 'head', priority: 20, render: () => 'b'.repeat(10) },
+    { id: 'core-a', tag: 'identity', priority: 10, render: () => 'a'.repeat(10) },
+    { id: 'core-b', tag: 'identity', priority: 20, render: () => 'b'.repeat(10) },
   ], { maxTotalChars: 15 });
   const out = await reg.render({});
-  assert.equal(out.text, 'a'.repeat(10));
+  assert.deepEqual(out.parts.map((p) => p.text), ['a'.repeat(10)]);
   assert.equal(out.blocks.find((b) => b.id === 'core-b').status, 'budget');
 });
 
 test('块抛错只影响自己，status 记 error', () => {
   const reg = registry([
-    { id: 'core-ok', slot: 'head', priority: 10, render: () => 'ok' },
-    { id: 'core-bad', slot: 'head', priority: 20, render: () => { throw new Error('boom'); } },
+    { id: 'core-ok', tag: 'identity', priority: 10, render: () => 'ok' },
+    { id: 'core-bad', tag: 'identity', priority: 20, render: () => { throw new Error('boom'); } },
   ]);
   const out = reg.renderProfileSync('wake', {});
-  assert.equal(out.text, 'ok');
+  assert.deepEqual(out.parts.map((p) => p.text), ['ok']);
   assert.equal(out.blocks.find((b) => b.id === 'core-bad').status, 'error');
 });

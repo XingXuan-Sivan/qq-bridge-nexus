@@ -182,7 +182,9 @@ import { createBridgeExtensions, redactCredentials, memberEventFromNotice, proce
 // 插件内核：只提供四个稳定钩子与人格 provider 注册表，具体能力全部在 plugins/<id>/（docs/PLUGIN_KERNEL.md）。
 import { createPluginKernel } from './plugins/kernel.mjs';
 // 内置段落的块化（P4 第一批）：与插件块共用同一套注册表语义，但用自己的预算，避免改变现有 prompt 长度。
-import { createPromptBlockRegistry, PROMPT_BLOCK_ID_RE, PROMPT_BLOCK_PROFILES, PROMPT_BLOCK_SLOTS } from './plugins/prompt-blocks.mjs';
+import { createPromptBlockRegistry, PROMPT_BLOCK_PROFILES } from './plugins/prompt-blocks.mjs';
+import { PROMPT_TAGS } from './runtime/prompt-vocab.mjs';
+import { assembleParts } from './runtime/prompt-assembly.mjs';
 // 记忆 provider 注册表（docs/MEMORY_SUBSYSTEM.md）：注入只选一个 provider，同步直取、异步读预热缓存。
 import { createMemoryRegistry, normalizeMemoryConfig } from './memory/registry.mjs';
 import { createMemoryIngest } from './memory/ingest.mjs';
@@ -2251,7 +2253,7 @@ let mediaSweepTimer = null;
   // 注册/重注册抽成函数：控制台关掉或恢复某个内置块时，注册表按 'core' 整体重建。
   //
   // 「醒来时说什么」只由这里的块决定，没有第二处硬编码拼接：
-  // - 块只产出自己那段正文，不带分隔符；先后关系由 slot（head → core → action → tail）
+  // - 块只产出自己那段正文，不带分隔符；先后关系由 tag（见 PROMPT_TAGS）
   //   加 priority 决定，分隔符由注册表统一补 '\n\n'；
   // - 块读 ctx 里的字段，不自己查状态：状态在 wakePromptCtx() 里统一取一次，
   //   这样同一份 ctx 既用于真实投递，也能给控制台的预览复用；
@@ -2264,26 +2266,26 @@ let mediaSweepTimer = null;
 
     // —— 前情提要（head）：这次唤醒之前发生、只该出现一次的事 ——
     registerCoreBlock({
-      id: 'core-backfill-notice', label: '断线补收提示', slot: 'head', timing: 'on-event', priority: 10,
+      id: 'core-backfill-notice', label: '断线补收提示', tag: 'notice', timing: 'on-event', priority: 10,
       render: (ctx) => ctx.backfillNoticeText || ''
     });
     registerCoreBlock({
-      id: 'core-token-notice', label: '令牌抄错提醒', slot: 'head', timing: 'on-event', priority: 20,
+      id: 'core-token-notice', label: '令牌抄错提醒', tag: 'notice', timing: 'on-event', priority: 20,
       render: (ctx) => ctx.tokenNoticeText || ''
     });
     registerCoreBlock({
-      id: 'core-persona-refresh', label: '人格卡已更新', slot: 'head', timing: 'on-event', priority: 30,
+      id: 'core-persona-refresh', label: '人格卡已更新', tag: 'persona', timing: 'on-event', priority: 30,
       render: (ctx) => ctx.roleRefreshText || ''
     });
 
     // —— 身份与说话方式（core）——
     // 能力边界与送达方式每条唤醒现算：权限条目与平台行为都可能在会话运行中改掉。
     registerCoreBlock({
-      id: 'core-safety', label: '能力边界', slot: 'identity', priority: 95, profiles: ['wake'],
+      id: 'core-safety', label: '能力边界', tag: 'safety', priority: 95, profiles: ['wake'],
       render: (ctx) => ctx.safetyText || ''
     });
     registerCoreBlock({
-      id: 'core-role', label: '当前角色', slot: 'identity', priority: 100, profiles: ['wake'],
+      id: 'core-role', label: '当前角色', tag: 'identity', priority: 100, profiles: ['wake'],
       render: (ctx) => {
         if (!ctx.roleName) return '';
         // 读整卡的入口由 ACTIONS 现算：平台没声明 admin 时就不提这条路，不留一个空括注。
@@ -2292,15 +2294,15 @@ let mediaSweepTimer = null;
       }
     });
     registerCoreBlock({
-      id: 'core-identity', label: '你的身份', slot: 'identity', priority: 110, profiles: ['wake'],
+      id: 'core-identity', label: '你的身份', tag: 'identity', priority: 110, profiles: ['wake'],
       render: (ctx) => promptStripSeparator(ctx.identityText)
     });
     registerCoreBlock({
-      id: 'core-token', label: '会话令牌', slot: 'identity', priority: 120, profiles: ['wake'],
+      id: 'core-token', label: '会话令牌', tag: 'identity', priority: 120, profiles: ['wake'],
       render: (ctx) => tokenLine(ctx.agentToken)
     });
     registerCoreBlock({
-      id: 'core-initial-prompt', label: '初始提示词', slot: 'identity', priority: 130,
+      id: 'core-initial-prompt', label: '初始提示词', tag: 'identity', priority: 130,
       render: (ctx) => ctx.initialPromptText || ''
     });
     // 平台机制说明只来自平台目录的 mechanics.md（与 style.md 同级），不再额外注册一段硬编码的
@@ -2308,25 +2310,25 @@ let mediaSweepTimer = null;
     registerCoreBlock({
       id: 'core-mechanics',
       label: '平台提示词',
-      slot: 'behavior',
+      tag: 'mechanics',
       priority: 145,
       render: (ctx) => promptStripSeparator(ctx.mechanicsPrompt ?? ''),
     });
     registerCoreBlock({
       id: 'core-style',
       label: '行为提示词',
-      slot: 'behavior',
+      tag: 'style',
       priority: 148,
       render: (ctx) => promptStripSeparator(ctx.stylePrompt ?? ''),
     });
     registerCoreBlock({
-      id: 'core-proactivity', label: '积极性', slot: 'behavior', priority: 150,
+      id: 'core-proactivity', label: '积极性', tag: 'situation', priority: 150,
       render: () => proactivityLine()
     });
     // 怎么说：一次能发几条、怎么引用/点名/带媒体、媒体怎么不堵住回合。
     // 与上面两条平台机制/语感分工：那边说「用什么语气」，这条说「话怎么送出去」。
     registerCoreBlock({
-      id: 'core-outbox', label: '怎么说话', slot: 'behavior', priority: 150,
+      id: 'core-outbox', label: '怎么说话', tag: 'actions', priority: 150,
       profiles: ['wake'], timing: 'every-wake',
       render: (ctx) => {
         const vars = ctx.promptVars ?? {};
@@ -2336,7 +2338,7 @@ let mediaSweepTimer = null;
     // 技能清单：只给「名字 + 一句说明」，全文让 AI 自己读 SKILL.md。
     // 行数由 skills.maxEntries 固定，关掉后整段消失——不会因为技能变多把提示词撑长。
     registerCoreBlock({
-      id: 'core-skills', label: '技能清单', slot: 'resources', priority: 160,
+      id: 'core-skills', label: '技能清单', tag: 'resources', priority: 160,
       render: ({ key, skillText } = {}) => {
         if (typeof skillText === 'string') return skillText;
         if (cfg.skills?.enabled === false) return '';
@@ -2344,7 +2346,7 @@ let mediaSweepTimer = null;
       }
     });
     registerCoreBlock({
-      id: 'core-stickers', label: '表情包', slot: 'resources', priority: 170,
+      id: 'core-stickers', label: '表情包', tag: 'resources', priority: 170,
       profiles: ['wake', 'continuity'], timing: 'every-wake',
       // 稳定部分（标题、发、收）按台账折叠成一行引用；参考名字每轮照给。
       render: ({ stickerStableText } = {}) => stickerStableText || ''
@@ -2352,7 +2354,7 @@ let mediaSweepTimer = null;
     // 「这一轮要不要配一张」是行动决策，放在末尾的行动槽，模型收尾前才会真把它当选项；
     // 稳定部分折成引用后它仍然每轮可见，不跟着一起消失。
     registerCoreBlock({
-      id: 'core-sticker-nudge', label: '表情提醒', slot: 'action', priority: 85,
+      id: 'core-sticker-nudge', label: '表情提醒', tag: 'actions', priority: 85,
       profiles: ['wake', 'continuity'], timing: 'every-wake',
       render: ({ stickerNudgeText } = {}) => (
         cfg.promptBlocks?.['core-stickers']?.enabled === false ? '' : (stickerNudgeText || '')
@@ -2361,33 +2363,33 @@ let mediaSweepTimer = null;
     // 段内续谈的正文：续期只带「上一句 + 这段时间的新消息」，所以它自己就是一个块——
     // 这样续期和唤醒走同一条渲染链路，想跟着续期出现的块只要声明 continuity。
     registerCoreBlock({
-      id: 'core-continuity', label: '段内续谈', slot: 'head', priority: 10,
+      id: 'core-continuity', label: '段内续谈', tag: 'notice', priority: 10,
       profiles: ['continuity'], timing: 'every-wake',
       render: ({ continuityText } = {}) => continuityText || ''
     });
     registerCoreBlock({
-      id: 'core-state', label: '此刻状态', slot: 'situation', priority: 190,
+      id: 'core-state', label: '此刻状态', tag: 'situation', priority: 190,
       render: (ctx) => ctx.statusText || ''
     });
     registerCoreBlock({
-      id: 'core-wake-info', label: '当前唤醒条件', slot: 'situation', priority: 200,
+      id: 'core-wake-info', label: '当前唤醒条件', tag: 'situation', priority: 200,
       render: (ctx) => ctx.wakeText || ''
     });
     // 记忆段：provider 由 memory.inject.provider 决定。同步 provider 直接渲染；
     // 异步 provider 只读唤醒前的预热缓存——拿不到就空着，不阻塞。
     registerCoreBlock({
-      id: 'core-memory', label: '记忆', slot: 'situation', priority: 210, maxChars: CORE_MEMORY_MAX_CHARS,
+      id: 'core-memory', label: '记忆', tag: 'memory', priority: 210, maxChars: CORE_MEMORY_MAX_CHARS,
       render: ({ key, memoryQuery } = {}) => {
         const injected = memoryRegistry.injectionSync({ key, query: memoryQuery });
         return injected.text || '';
       }
     });
     registerCoreBlock({
-      id: 'core-people', label: '在场人物', slot: 'situation', priority: 220, maxChars: CORE_PEOPLE_MAX_CHARS,
+      id: 'core-people', label: '在场人物', tag: 'memory', priority: 220, maxChars: CORE_PEOPLE_MAX_CHARS,
       render: (ctx) => ctx.peopleText || ''
     });
     registerCoreBlock({
-      id: 'core-participation', label: '参与度', slot: 'situation', priority: 230, maxChars: CORE_PARTICIPATION_MAX_CHARS,
+      id: 'core-participation', label: '参与度', tag: 'situation', priority: 230, maxChars: CORE_PARTICIPATION_MAX_CHARS,
       render: (ctx) => ctx.participationText || ''
     });
 
@@ -2395,7 +2397,7 @@ let mediaSweepTimer = null;
     // 两段都从模板来：原因只作为数据出现，不再按原因各写一段话术。
     // 平台把某个动作裁掉时整段不渲染（空串 = 注册表的 empty），否则会剩下「收尾用 交去向」这种半句话。
     registerCoreBlock({
-      id: 'core-turn', label: '本回合怎么收尾', slot: 'action', priority: 90,
+      id: 'core-turn', label: '本回合怎么收尾', tag: 'actions', priority: 90,
       profiles: ['wake'], timing: 'every-wake',
       render: (ctx) => {
         const vars = ctx.promptVars ?? {};
@@ -2403,7 +2405,7 @@ let mediaSweepTimer = null;
       }
     });
     registerCoreBlock({
-      id: 'core-actions', label: '可用动作', slot: 'action', priority: 95,
+      id: 'core-actions', label: '可用动作', tag: 'actions', priority: 95,
       profiles: ['wake'], timing: 'every-wake',
       render: (ctx) => {
         const vars = ctx.promptVars ?? {};
@@ -2413,25 +2415,25 @@ let mediaSweepTimer = null;
 
     // —— 操作者临时材料（tail）——
     registerCoreBlock({
-      id: 'core-owner-relay', label: '管理员托付', slot: 'tail', timing: 'on-event', priority: 100,
+      id: 'core-owner-relay', label: '管理员托付', tag: 'notice', timing: 'on-event', priority: 100,
       render: (ctx) => (ctx.relays?.length ? ownerRelayPromptBlock(ctx.relays) : '')
     });
     registerCoreBlock({
-      id: 'core-scheduled', label: '定时任务说明', slot: 'tail', timing: 'on-event', priority: 110,
+      id: 'core-scheduled', label: '定时任务说明', tag: 'notice', timing: 'on-event', priority: 110,
       render: (ctx) => (ctx.notes?.length ? scheduledPromptBlock(ctx.notes) : '')
     });
     registerCoreBlock({
-      id: 'core-snapshot', label: '本次消息快照', slot: 'tail', timing: 'on-event', priority: 900,
+      id: 'core-snapshot', label: '本次消息快照', tag: 'snapshot', timing: 'on-event', priority: 900,
       render: (ctx) => (ctx.snapshot ? wakeSnapshotBlock(ctx.snapshot, ctx.promptVars) : '')
     });
 
     // —— 前导段（context）：当前时间 + 黑话表，接在唤醒提示词最前面 ——
     registerCoreBlock({
-      id: 'core-now', label: '当前时间', slot: 'head', priority: 100, profiles: ['context'],
+      id: 'core-now', label: '当前时间', tag: 'situation', priority: 100, profiles: ['context'],
       render: (ctx) => ctx.nowText || ''
     });
     registerCoreBlock({
-      id: 'core-slang', label: '群聊黑话', slot: 'head', timing: 'on-change', priority: 110, profiles: ['context'],
+      id: 'core-slang', label: '群聊黑话', tag: 'memory', timing: 'on-change', priority: 110, profiles: ['context'],
       render: (ctx) => ctx.slangText || ''
     });
 
@@ -3333,17 +3335,18 @@ let mediaSweepTimer = null;
 
   // 唤醒前的两段前导：当前时间 + 黑话表。它们也是注入块（context 档案），
   // 这样「提示词由哪些段组成」只有一张表，控制台能逐块关掉/限额。
-  function withSlangContext(promptText, { slang } = {}) {
+  // 当前时间与黑话表也是注入块（context 档案），跟唤醒正文一起交给装配器，
+  // 这样「提示词由哪些段组成」只有一张表，控制台能逐块关掉/限额。
+  function contextParts(blockPlan) {
     const now = new Date();
     const nowText = nowLine(now.toLocaleString('zh-CN', { hour12: false }), Intl.DateTimeFormat().resolvedOptions().timeZone);
     let slangText = '';
     if (cfg.slang?.enabled !== false) {
       const block = buildSlangContext(slangEntries, cfg.slang?.injectMax ?? 8);
       // 二代唤醒：黑话表和上次一样时只放一行（见 src/prompt-blocks.js）
-      if (block) slangText = slang && !slang.full && !slang.empty ? BLOCK_REFS.slang : block;
+      if (block) slangText = blockPlan?.slang && !blockPlan.slang.full && !blockPlan.slang.empty ? BLOCK_REFS.slang : block;
     }
-    const prefix = corePromptBlocks.renderProfileSync('context', { nowText, slangText }).text;
-    return prefix ? `${prefix}\n\n${promptText}` : promptText;
+    return corePromptBlocks.renderProfileSync('context', { nowText, slangText }).parts;
   }
 
   {
@@ -4725,7 +4728,7 @@ let mediaSweepTimer = null;
   /**
    * 按平台行为声明的提示词块渲染一段文本。
    *
-   * 块的标题、槽位、优先级、变量填充全由行为负责（QQ 的实现住在
+   * 块的类别、标题、优先级、变量填充全由行为负责（QQ 的实现住在
    * src/user-side/adapters/qq/sticker/behavior.mjs，文案模板仍是 sticker.md / sticker-live.md）；
    * 核心只按 id 取块并把 vars 递进去，不认识「表情」二字的含义。
    */
@@ -6218,7 +6221,7 @@ let mediaSweepTimer = null;
           sendJson({
             ok: true,
             profiles: PROMPT_BLOCK_PROFILES,
-            slots: PROMPT_BLOCK_SLOTS,
+            tags: PROMPT_TAGS,
             limits: {
               ...cfg.limits.promptBlocks,
               roleInjectMaxChars: roleInjectMaxChars,
@@ -6237,7 +6240,7 @@ let mediaSweepTimer = null;
                 label: '人格卡（人格提示词正文）',
                 owner: 'core',
                 pluginId: 'core',
-                slot: 'head',
+                tag: 'persona',
                 timing: 'every-wake',
                 profiles: ['wake'],
                 enabled: roleInjectEnabled,
@@ -14174,7 +14177,7 @@ let mediaSweepTimer = null;
     const blocks = render.blocks.map((block) => ({
       id: block.id,
       owner: block.owner,
-      slot: block.slot,
+      tag: block.tag,
       status: block.status,
       mode: modeOf(block),
       chars: Number(block.chars) || 0,
@@ -14184,7 +14187,7 @@ let mediaSweepTimer = null;
       blocks.push({
         id: 'core-snapshot',
         owner: 'core',
-        slot: 'tail',
+        tag: 'snapshot',
         status: snapshotChars ? 'injected' : 'empty',
         mode: snapshotChars ? 'full' : 'omit',
         chars: Number(snapshotChars) || 0,
@@ -14307,6 +14310,7 @@ let mediaSweepTimer = null;
     let roleFpAtBuild = null;
     let blockPlan = null;
     let wakeRender = null;
+    const wakeParts = [];
     // 唤醒上下文留着：消息快照块要用同一份模板变量，重新算一遍会与提示词里的那一次不一致。
     let wakeCtx = null;
     let snapshotChars = 0;
@@ -14350,68 +14354,64 @@ let mediaSweepTimer = null;
       wakeCtx = wakePromptCtx(key, opts.wakeReason, blockPlan);
       if (opts.continuity) {
         // 段内增量：不给完整快照，也不重复规则——只带「上一句 + 这段时间的新消息」。
-        // 正文自己也是一个块，续期和唤醒共用同一条渲染链路：声明了 continuity 的块（表情包等）
-        // 自然跟着出现，没声明的照旧只在唤醒里出现。
+        // 声明了 continuity 的块自然跟着出现，没声明的照旧只在唤醒里出现。
         const cont = continuityPromptV2(key, opts.continuity);
         wakeSnapshot = cont.snapshot;
         wakeRender = corePromptBlocks.renderProfileSync('continuity', { ...wakeCtx, continuityText: cont.text });
-        promptText = wakeRender.text;
       } else {
         wakeRender = corePromptBlocks.renderProfileSync('wake', wakeCtx);
-        promptText = wakeRender.text;
       }
+      wakeParts.push(...wakeRender.parts);
       // 管理员托付在这次最终构建里已经写进提示词，取走，避免下次唤醒重复交代。
       ownerRelayStore.take(key);
       scheduledNotes.take(key);
       if (!opts.continuity) {
         wakeSnapshot = buildWakeSnapshotV2(key, { tier: opts.wakeReason ? tierOf(opts.wakeReason) : 'direct' });
         if (wakeSnapshot) {
-          // 快照也是注入块（core-snapshot）：正文在块里，拼接仍走注册表。
+          // 消息快照正文由 core-snapshot 生成，位置与限额仍归它自己。
           const snapshotBlock = corePromptBlocks.renderBlockSync('core-snapshot', { snapshot: wakeSnapshot, promptVars: wakeCtx?.promptVars });
           if (snapshotBlock.text) {
-            promptText += `\n\n${snapshotBlock.text}`;
+            wakeParts.push({ tag: 'snapshot', text: snapshotBlock.text, priority: 900, contributors: [{ id: 'core-snapshot', owner: 'core' }] });
             snapshotChars = snapshotBlock.text.length;
           }
         }
-      }
-      // 调度交代：溢出条数与「本轮合并了几次机会」。
-      // 不参与注入块注册表：它只描述调度本身的账，不属于人格/规则/记忆任何一块。
-      // 段内增量不写这段：它说的是「这次快照折叠了什么、合并了几枪」，而增量既没有快照、也不合并。
-      if (!opts.continuity) {
+        // 调度交代：溢出条数与「本轮合并了几次机会」。它只描述调度本身的账，归 <notice>。
         const schedulingNotice = schedulingNoticeV2(wakeState, wakeCtx?.promptVars);
-        if (schedulingNotice) promptText += `\n\n${schedulingNotice.trimEnd()}`;
+        if (schedulingNotice) {
+          wakeParts.push({ tag: 'notice', text: schedulingNotice.trimEnd(), priority: 500, contributors: [{ id: 'core-scheduling', owner: 'core' }] });
+        }
+      }
+      wakeParts.push(...contextParts(blockPlan));
+    }
+    // 插件的前后缀是历史口子：装配层收下之后统一进 <plugin>，不再允许插到结构中间。
+    if (plugins) {
+      const baseText = assembleParts(wakeParts).text;
+      const additions = await plugins.promptAdditions({ key, sessionId, text: baseText, persona: currentRoleName(key) });
+      if (additions.prependText) {
+        wakeParts.push({ tag: 'plugin', text: additions.prependText, priority: 1, contributors: [{ id: 'plugin-prepend', owner: 'plugin' }] });
+      }
+      if (additions.appendText) {
+        wakeParts.push({ tag: 'plugin', text: additions.appendText, priority: 9999, contributors: [{ id: 'plugin-append', owner: 'plugin' }] });
       }
     }
-    let modelText = withSlangContext(promptText, { slang: blockPlan?.slang });
     if (plugins) {
-      // 插件只做前后缀补充，合并与总长截断由内核负责（plugins.json 的 maxPromptAppendChars）。
-      const additions = await plugins.promptAdditions({
-        key,
-        sessionId,
-        text: modelText,
-        persona: currentRoleName(key),
-      });
-      if (additions.prependText) modelText = `${additions.prependText}\n\n${modelText}`;
-      if (additions.appendText) modelText = `${modelText}\n\n${additions.appendText}`;
-    }
-    if (plugins) {
-      // 具名注入块：按 priority 排序、按块限额，超过插件追加段总预算的块整块跳过。
+      // 具名注入块：正文与标签由块自己声明，位置由装配器按 tag 决定。
       try {
-        const injected = await plugins.promptBlocks({
-          key,
-          sessionId,
-          persona: currentRoleName(key),
-        });
-        if (injected?.text) modelText = `${modelText}\n\n${injected.text}`;
+        const injected = await plugins.promptBlocks({ key, sessionId, persona: currentRoleName(key) });
+        if (injected?.parts) wakeParts.push(...injected.parts);
       } catch (error) {
-        log(`⚠️ 插件注入块渲染失败，本轮跳过：${error?.message ?? error}`);
+        log('⚠️ 插件注入块渲染失败，本轮跳过：' + (error?.message ?? error));
       }
     }
     const mediaRefs = Array.isArray(opts.media) && opts.media.length > 0 ? opts.media : wakeMediaRefs(key, wakeSnapshot);
     const media = await mediaPartsFor(key, mediaRefs, { directed: !isGroupKey(key) || isDirectReason(opts.wakeReason) });
     // 地址行在前（东西在哪），未投递说明在后（为什么没给）。
     const mediaLines = [...(media.lines ?? []), media.hintText].filter(Boolean).join('\n');
-    if (mediaLines) modelText = `${modelText}\n\n${mediaLines}`;
+    if (mediaLines) {
+      wakeParts.push({ tag: 'snapshot', text: mediaLines, priority: 1000, contributors: [{ id: 'core-media', owner: 'core' }] });
+    }
+    promptText = assembleParts(wakeParts).text;
+    let modelText = promptText;
     let content = [{ type: 'text', text: modelText }, ...media.parts];
     // 媒体解析成功后再标记退场，避免解析异常时残留退场标记。
     if (!isCurrentSession(key, sessionId)) throw new Error('投递前会话已重置或权限已变化');
@@ -15532,7 +15532,7 @@ let mediaSweepTimer = null;
     return null;
   }
 
-  // 唤醒提示词的唯一入口。文本由注入块注册表按 slot + priority 拼出来，
+  // 唤醒提示词的唯一入口。部件由注入块注册表产出，成品由装配器按 tag 顺序拼出来，
   // 这里只负责把「此刻的状态」整理成上下文（见 wakePromptCtx）。
   function buildWakePromptV2(key, reason, blockPlan = null) {
     return buildWakePromptV2Core(key, reason, blockPlan);
@@ -15743,7 +15743,7 @@ let mediaSweepTimer = null;
   }
 
   function buildWakePromptV2Core(key, reason, blockPlan = null) {
-    return corePromptBlocks.renderProfileSync('wake', wakePromptCtx(key, reason, blockPlan)).text;
+    return assembleParts(corePromptBlocks.renderProfileSync('wake', wakePromptCtx(key, reason, blockPlan)).parts).text;
   }
 
   /**
@@ -15777,7 +15777,7 @@ let mediaSweepTimer = null;
       ctx = wakeCtx;
     }
     const result = corePromptBlocks.renderProfileSync(profile, ctx);
-    return { profile, reason, key, text: result.text, chars: result.chars, blocks: result.blocks };
+    return { profile, reason, key, text: assembleParts(result.parts).text, chars: result.chars, blocks: result.blocks };
   }
 
   async function deliverWakeV2(key, reason, promptOpts = {}) {

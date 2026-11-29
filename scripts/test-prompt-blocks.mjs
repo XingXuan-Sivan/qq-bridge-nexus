@@ -70,9 +70,11 @@ test('① 模块', () => {
     assert.ok(!fs.readFileSync(file, 'utf8').includes('黑话'), '不存内容');
     assert.equal(createBlockTracker({ file, now: () => t }).decide(GROUP, 's1', 'sticker', 'X').full, false, '重启后读回');
     assert.equal(blockFingerprint('a'), blockFingerprint('a'));
-    assert.match(BLOCK_REFS.slang, /slang（op=slang_query）/);
-    assert.match(BLOCK_REFS.mechanics, /admin（op=get_prompt）/);
-    assert.match(BLOCK_REFS.style, /section=style/);
+    // 折叠行只说「没变」与「怎么取回」，不写工具参数语法（那是 <actions> 的职责）。
+    assert.match(BLOCK_REFS.slang, /需要时用 slang 查/);
+    assert.match(BLOCK_REFS.mechanics, /完整内容用 admin 查/);
+    assert.match(BLOCK_REFS.style, /完整内容用 admin 查/);
+    assert.ok(!/op=|section=/.test(BLOCK_REFS.slang + BLOCK_REFS.mechanics + BLOCK_REFS.style));
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
 

@@ -135,7 +135,8 @@ type MarkupError = { code: string, message: string, line: number, tag?: string }
 
 ### 4.2 扫描规则（一次线性扫描，禁止正则递归）
 
-1. 遇 `<` 时向后读：`/` 开头为闭标签，`[a-z]` 开头为开标签，其余（含 `<` 后跟空格、数字、中文）记 `bad-tag-name` 并**当作普通文本继续**。
+1. 遇 `<` 时只看后一个字符：`/` 开头为闭标签，`[A-Za-z]` 开头为开标签，**其余一律当普通文本、不报错**。理由：正文里随手打的 `1 < 2`、`<3`、`＜`不该让整份资产存不进去；真正的语法错（标签名写坏、没闭合）由 `bad-tag-name` / `unclosed` 拦住。
+1b. 开标签但标签名不匹配 `TAG_NAME_RE` → `bad-tag-name`，并**当作普通文本继续**（不吞掉后面内容）。
 2. 开标签读到 `>` 为止；`/>` 视为自闭合（等价于空内容），但**本体系不使用自闭合**，出现即记 `self-closing`（warning 级，`ok` 仍为 true）。
 3. 属性文法：`名称 = "值"`，名 ∈ `TAG_ATTRS`，值 ∈ `TAG_ATTR_VALUES[名]`；其它一律 `bad-attr` / `bad-attr-value`。
 4. 闭标签必须与栈顶同名；不同名 → `unexpected-close`（报期望名与实际名）；EOF 仍有栈 → 每个残留记 `unclosed`。
@@ -161,6 +162,7 @@ type MarkupError = { code: string, message: string, line: number, tag?: string }
 | `bad-attr-value` | `第 {line} 行：{name}="{value}" 不合法，只允许 "1"` |
 | `delivery-order` | `第 {line} 行：<ondemand> 必须写在 <resident> 之后` |
 | `delivery-duplicate` | `第 {line} 行：<{tag}> 只能出现一次` |
+| `delivery-nested` | `第 {line} 行：<{tag}> 不能写在另一个投递层里面，两层必须是顶层` |
 | `outer-missing` | `装配结果缺少 <bridge-context> 外层` |
 | `self-closing` | `第 {line} 行：<{tag}/> 不支持自闭合，请写成 <{tag}></{tag}>` |
 
@@ -222,8 +224,20 @@ export function clipToBoundary(text, maxChars) // → string | null
 
 - `maxChars` 为 `null` / `0` → 原样返回。
 - 长度 ≤ `maxChars` → 原样返回。
-- 依次尝试在 `\n\n` → `\n` → `[。！？；.!?;]` 的最后一次出现处切；切口必须 > `maxChars * 0.5`，否则视为切不干净 → 返回 `null`（调用方整段省略并记 `status: 'empty'`）。
+- 依次尝试在 `\n\n` → `\n` → `[。！？；.!?;]` 的最后一次出现处切；切口必须 ≥ `ceil(maxChars * 0.5)`，否则视为切不干净 → 返回 `null`（调用方整段省略并记 `status: 'budget'`）。
 - **绝不硬 `slice`**——这正是现有 `prompt-blocks.mjs:215` 的债。
+
+### 5.4 调用方拿到的只有部件
+
+注册表的三条路径都不再产出成品正文，成品出口唯一：
+
+| 路径 | 返回 |
+| --- | --- |
+| `renderProfileSync(profile, ctx)` | `{ profile, parts, blocks, chars }` |
+| `renderBlockSync(id, ctx)` | `{ id, pluginId, owner, tag, status, text, chars }` |
+| `render(ctx)` | `{ parts, blocks, chars }` |
+
+`bridge.js` 把各部分 `push` 进一个数组，最后 `assembleParts(parts).text`。任何一处再写 `text + '\n\n' + more` 都属于回退，门禁里 `scripts/check-prompt-assembly.mjs` 会扫出来。
 
 ---
 
@@ -490,6 +504,7 @@ const { text: modelText, parts: report, missing } = assembleParts(parts);
 | `scripts/test-prompt-contract.mjs` | `mergeContract` 并集语义；缺 required 只报不拦；`unknown` 不算错 |
 | `scripts/test-prompt-fold.mjs` | 30 次/12 小时后转 `ref`；`ref` 时正文是 `FOLD_TEXT` 且**不含 `op=`**；台账跨进程可读 |
 | `scripts/check-prompt-contract.mjs` | 仓库内所有 `*.default.md` 满足自身契约；`platform.yml` 的 `format` 必须为 2 |
+| `scripts/check-prompt-assembly.mjs` | `src/bridge.js` 里除装配器调用外不得出现 `promptText +=` / `modelText = \`…\n\n…\`` 这类手工拼接；`\n\n` 拼提示词的字面量只允许出现在 `src/runtime/prompt-assembly.mjs` |
 | `scripts/check-system-baseline.mjs` | `profiles/agent-platforms/*/render.yml` 的 `persona.header` 不得含 `群聊`/`私聊`/`只读`/`完全访问` 等按会话变化的词 |
 
 ### 13.2 改写脚本
@@ -510,6 +525,7 @@ node scripts/test-prompt-registry.mjs
 node scripts/test-prompt-golden.mjs
 node scripts/check-prompt-texts.mjs
 node scripts/check-prompt-contract.mjs
+node scripts/check-prompt-assembly.mjs
 node scripts/check-system-baseline.mjs
 node scripts/check-text-ownership.mjs
 node scripts/verify-adaptation.mjs --layer repo   # 必须 0 红

@@ -23,7 +23,7 @@
 | 唤醒何时发生、合批与预算 | `docs/MESSAGE_PACING.md` |
 | 记忆怎么采、怎么召回 | `docs/MEMORY_SUBSYSTEM.md` |
 | 人格卡投递（`core-persona`） | `docs/PERSONA_PROVIDER.md` |
-| 注入块注册表机制（slot / timing / profiles） | `docs/INJECTION_PROFILE_CONFIG.md` §2、§7 |
+| 注入块注册表机制（tag / timing / profiles）与装配顺序 | `docs/INJECTION_PROFILE_CONFIG.md` §2、§7 |
 | 工具面本身（分组与 `op` 词表） | `docs/PRESET_PERMISSION_MODEL.md`、`GET /api/runtime/tool-catalog` |
 | 计费口径与看板 | `docs/guides/TOKEN_USAGE_CONSOLE.md` |
 
@@ -38,20 +38,20 @@
 | 规则指纹 `fp` | 规则正文的 `sha256` 前 16 位，由块台账逐块记账 |
 | 上下文重建 | 新建 / 切换对端会话、`compact`、`/reset`、归档后重建 |
 | 资产 `asset` | 一个「内容不变就不必重发」的长文本单元，由 `createBlockTracker` 按名字记账；现行资产名是 `mechanics` / `style` / `sticker` / `slang` |
-| 块 `block` | 注入块注册表里的一个可渲染单元，有 `id` / `owner` / `slot` / `timing`；台账按块逐行记 |
+| 块 `block` | 注入块注册表里的一个可渲染单元，有 `id` / `owner` / `tag` / `timing`；台账按块逐行记 |
 
 ## 2 装配链与块目录
 
 ### 2.1 一次唤醒的流水线
 
 1. `corePromptBlocks`（`src/plugins/prompt-blocks.mjs`）按 `profiles` / `timing` 挑出本轮要渲染的块。
-2. 每块渲染出正文，得到 `{ id, owner, slot, status, chars }`；空块 `status='empty'`。
+2. 每块渲染出部件，得到 `{ id, owner, tag, status, chars }`；空块 `status='empty'`。装配器再把同 `tag` 的部件合并成一段（见 `docs/PROMPT_STRUCTURE_SPEC.md` §5）。
 3. 机制说明与语感提示词另有一层投递判定（§2.3），决定本轮是全文、引用还是空。
 4. 汇总成一行台账写进 `state/prompt-budget.jsonl`（§4）；同一份数据供控制台读口与告警使用。
 
 ### 2.2 块目录（节选）
 
-| 块 id | label | slot | priority | 入参 |
+| 块 id | label | tag | priority | 入参 |
 | --- | --- | --- | --- | --- |
 | `core-mechanics` | 平台提示词 | `behavior` | 145 | `ctx.mechanicsPrompt`（resident 层） |
 | `core-style` | 行为提示词 | `behavior` | 148 | `ctx.stylePrompt`（`style.md`） |
@@ -106,7 +106,7 @@ B1–B5 是验收前提：任何一条被破坏，方案即为错误，不接受
 
 ```json
 {"at":"2026-11-24T12:00:00.000Z","k":"wake","key":"qq:group:123","reason":"private","sessionId":"…",
- "total":9876,"blocks":[{"id":"core-mechanics","owner":"core","slot":"behavior","status":"injected","mode":"ref","chars":88}]}
+ "total":9876,"blocks":[{"id":"core-mechanics","owner":"core","tag":"mechanics","status":"injected","mode":"ref","chars":88}]}
 ```
 
 | 字段 | 含义 |
@@ -114,7 +114,7 @@ B1–B5 是验收前提：任何一条被破坏，方案即为错误，不接受
 | `at` / `k` | 写入时间与记录类型，唤醒固定为 `wake` |
 | `key` / `reason` / `sessionId` | 会话、唤醒原因、对端会话 id（省略判据的一半） |
 | `total` | 本轮唤醒提示词总字符数（各块 `chars` 之和，快照块补行后计入） |
-| `blocks[]` | 本轮每个块的 `{id, owner, slot, status, mode, chars}` |
+| `blocks[]` | 本轮每个块的 `{id, owner, tag, status, mode, chars}` |
 
 `normalizeRow` 会丢掉缺 `at` / `key` / 非空 `blocks` 的行，读到坏行只记日志，不让统计塌掉。
 
@@ -136,7 +136,7 @@ B1–B5 是验收前提：任何一条被破坏，方案即为错误，不接受
 | 统计窗口 | `windowMs` 默认 24 小时 |
 | 写失败 | 只记日志，不影响投递 |
 
-`core-snapshot` 是渲染后现拼的块，注册表的 `blocks` 里没有它，台账会补一行（`slot: 'tail'`），避免它的体量从 `total` 里凭空消失。
+`core-snapshot` 是渲染后现拼的块，注册表的 `blocks` 里没有它，台账会补一行（`tag: 'snapshot'`），避免它的体量从 `total` 里凭空消失。折叠摘要与媒体行也记在这一行上。
 
 ## 5 统计与告警口径
 
@@ -149,7 +149,7 @@ B1–B5 是验收前提：任何一条被破坏，方案即为错误，不接受
 | `windowHours` / `samples` | 窗口小时数与样本数 |
 | `avgChars` / `maxChars` | 窗口内 `total` 的均值与峰值 |
 | `overThreshold` | `total > threshold` 的次数 |
-| `blocks[]` | 每块 `{id, owner, slot, samples, avgChars, maxChars, full, ref, omit, fullRate}` |
+| `blocks[]` | 每块 `{id, owner, tag, samples, avgChars, maxChars, full, ref, omit, fullRate}` |
 
 `fullRate = full / samples`，是判断「复用有没有生效」的唯一口径。
 
@@ -210,7 +210,7 @@ B1–B5 是验收前提：任何一条被破坏，方案即为错误，不接受
 
 ## 9 相关文档
 
-- `docs/INJECTION_PROFILE_CONFIG.md`：块注册表机制（slot / timing / profiles）与拼接顺序。
+- `docs/INJECTION_PROFILE_CONFIG.md`：块注册表机制（tag / timing / profiles）、类别顺序与装配器。
 - `docs/PROFILES_MODEL.md`：`mechanics.md` / `style.md` 的归属、出厂副本与三道闸。
 - `docs/MESSAGE_PACING.md`：唤醒时机与预算；本文只算「一次唤醒里发什么」。
 - `docs/guides/TOKEN_USAGE_CONSOLE.md`：token 账本与看板口径。

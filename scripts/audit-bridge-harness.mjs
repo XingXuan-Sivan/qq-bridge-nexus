@@ -172,7 +172,9 @@ import { createSnowlumaHealth } from '../src/upstream/snowluma-health.mjs';
 // 上游编排的纯策略（P7 第四步）：bridge 的 import 会被本夹具剥掉，必须逐个注入。
 import { resolveConnectionUpdate } from '../src/upstream/snowluma-conn-update.mjs';
 import { buildCommandsPayload } from '../src/commands/payload.mjs';
-import { createPromptBlockRegistry, PROMPT_BLOCK_ID_RE, PROMPT_BLOCK_PROFILES, PROMPT_BLOCK_SLOTS } from '../src/plugins/prompt-blocks.mjs';
+import { createPromptBlockRegistry, PROMPT_BLOCK_ID_RE, PROMPT_BLOCK_PROFILES } from '../src/plugins/prompt-blocks.mjs';
+import { PROMPT_TAGS } from '../src/runtime/prompt-vocab.mjs';
+import { assembleParts } from '../src/runtime/prompt-assembly.mjs';
 // 唤醒提示词台账：bridge 直接 import，夹具按同名补回。
 import { createPromptBudgetLog, PROMPT_TOTAL_WARN_CHARS } from '../src/prompt-budget.mjs';
 import { createTurnLog } from '../src/observability/turn-log.mjs';
@@ -774,7 +776,8 @@ export async function bridgeHarness({ config = {}, savedState, files = {}, globa
 createPromptBlockRegistry,
 PROMPT_BLOCK_ID_RE,
 PROMPT_BLOCK_PROFILES,
-PROMPT_BLOCK_SLOTS,
+PROMPT_TAGS,
+assembleParts,
 createPromptBudgetLog,
 PROMPT_TOTAL_WARN_CHARS,
 createTurnLog,

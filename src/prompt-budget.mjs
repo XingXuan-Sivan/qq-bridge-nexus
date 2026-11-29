@@ -2,7 +2,7 @@
 //
 // 记录形状（每一行都是一个唤醒的快照）：
 //   { at, k:'wake', key, reason, sessionId, total,
-//     blocks: [{ id, owner, slot, status, mode, chars }, …] }
+//     blocks: [{ id, owner, tag, status, mode, chars }, …] }
 //   · total  模型真正收到的总字符数（含快照与调度交代等不进块的部分）
 //   · mode   这一块本次是给了全文（full）、一行引用（ref），还是压根没渲染（omit）
 //   · status 注册表报告的状态：injected / truncated / empty / skipped
@@ -29,7 +29,7 @@ function toBlock(raw) {
   return {
     id,
     owner: typeof raw.owner === 'string' ? raw.owner : '',
-    slot: typeof raw.slot === 'string' ? raw.slot : '',
+    tag: typeof raw.tag === 'string' ? raw.tag : '',
     status: STATUSES.has(raw.status) ? raw.status : 'skipped',
     mode: MODES.has(raw.mode) ? raw.mode : 'omit',
     chars: Math.max(0, Math.round(Number(raw.chars) || 0)),
@@ -145,7 +145,7 @@ export function createPromptBudgetLog({
       for (const block of row.blocks) {
         let entry = table.get(block.id);
         if (!entry) {
-          entry = { id: block.id, owner: block.owner, slot: block.slot, samples: 0, chars: 0, maxChars: 0, full: 0, ref: 0, omit: 0 };
+          entry = { id: block.id, owner: block.owner, tag: block.tag, samples: 0, chars: 0, maxChars: 0, full: 0, ref: 0, omit: 0 };
           table.set(block.id, entry);
         }
         entry.samples += 1;
@@ -153,14 +153,14 @@ export function createPromptBudgetLog({
         if (block.chars > entry.maxChars) entry.maxChars = block.chars;
         entry[block.mode] += 1;
         if (block.owner) entry.owner = block.owner;
-        if (block.slot) entry.slot = block.slot;
+        if (block.tag) entry.tag = block.tag;
       }
     }
     return [...table.values()]
       .map((entry) => ({
         id: entry.id,
         owner: entry.owner,
-        slot: entry.slot,
+        tag: entry.tag,
         samples: entry.samples,
         avgChars: Math.round(entry.chars / Math.max(1, entry.samples)),
         maxChars: entry.maxChars,

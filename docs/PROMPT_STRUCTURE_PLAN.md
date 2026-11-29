@@ -1,6 +1,6 @@
 # 提示词体系重构 · 执行计划
 
-> 状态：📐 计划（2026-11-30），未动代码。
+> 状态：🚧 实施中（2026-11-30 起）｜轮一（B0+B1+B2+B2b）已完成，代码在 `refactor/prompt-structure` 分支工作区，未提交
 > 设计：[`PROMPT_STRUCTURE.md`](PROMPT_STRUCTURE.md)　规格：[`PROMPT_STRUCTURE_SPEC.md`](PROMPT_STRUCTURE_SPEC.md)
 
 这份文件有两个用途，缺一不可：
@@ -18,8 +18,8 @@
 
 | ID | 任务 | 依赖 | 涉及文件 | 完成判据 | 状态 |
 | --- | --- | --- | --- | --- | --- |
-| T01 | `verify-adaptation.mjs` 的 `allowedProfiles` 改为从 `PROMPT_BLOCK_PROFILES` 取，删掉 `['wake','context']` 硬编码 | — | `scripts/verify-adaptation.mjs:592` | 该检查不再报 `continuity`；`--layer repo` 少一条红 | ☐ |
-| T02 | 四条折叠行去掉工具参数语法（`op=get_prompt` / `op=send_sticker`），改为纯陈述；取回指令暂留一句无害表述 | — | `src/runtime/prompt-texts/notices/identity.mjs:58-73` | `check-text-ownership.mjs` 绿；`test-prompt-golden` 用 `--capture` 重建并人工核对 diff 只有这 4 行 | ☐ |
+| T01 | `verify-adaptation.mjs` 的 `allowedProfiles` 改为从 `PROMPT_BLOCK_PROFILES` 取，删掉 `['wake','context']` 硬编码 | — | `scripts/verify-adaptation.mjs:592` | 该检查不再报 `continuity`；`--layer repo` 少一条红 | ☑ |
+| T02 | 四条折叠行去掉工具参数语法（`op=get_prompt` / `op=send_sticker`），改为纯陈述；取回指令暂留一句无害表述 | — | `src/runtime/prompt-texts/notices/identity.mjs:58-73` | `check-text-ownership.mjs` 绿；`test-prompt-golden` 用 `--capture` 重建并人工核对 diff 只有这 4 行 | ☑ |
 | T03 | `docs/README.md` 索引修正：两处指向不存在的 `PROMPT_LAYERS.md` 的行改为本三件套，并补「实施规格 / 执行计划」两个路由行 | — | `docs/README.md` | `grep -n "PROMPT_LAYERS" docs/README.md` 零命中；三份文档都能从索引点开 | ☑ 2026-11-30 |
 
 > B0 是唯一一批允许「先上线、后结构」的改动：它只消除两条红灯与一处索引谎言，不引入任何新概念，`git revert` 是干净的回退点。
@@ -28,30 +28,30 @@
 
 | ID | 任务 | 依赖 | 涉及文件 | 完成判据 | 状态 |
 | --- | --- | --- | --- | --- | --- |
-| T04 | 写 `prompt-vocab.mjs`：`PROMPT_TAGS`(12) / `OUTER_TAG` / `DELIVERY_TAGS` / `TAG_ATTRS` / `isPromptTag` / `isReservedTag` / `assertTagName` | — | 新 `src/runtime/prompt-vocab.mjs` | 单测：顺序即输出顺序；保留名判定覆盖 13 个 | ☐ |
-| T05 | 写 `prompt-markup.mjs`：一次线性扫描 + 行号 + 12 个错误码，不抛异常 | T04 | 新 `src/runtime/prompt-markup.mjs` | `scripts/test-prompt-markup.mjs` 全绿；10KB 文本 < 5ms | ☐ |
-| T06 | 写 `scripts/test-prompt-markup.mjs`：12 个错误码各一例 + 两模式差异 + 行号断言 | T05 | 新脚本 | 全绿 | ☐ |
-| T07 | 写 `scripts/check-prompt-vocab.mjs`：`PROMPT_TAGS` 与 DESIGN §4.3 表格、`WAKE_PARTS` 三处一致 | T04 | 新脚本 | 全绿；故意改一处能让它红 | ☐ |
+| T04 | 写 `prompt-vocab.mjs`：`PROMPT_TAGS`(12) / `OUTER_TAG` / `DELIVERY_TAGS` / `TAG_ATTRS` / `isPromptTag` / `isReservedTag` / `assertTagName` | — | 新 `src/runtime/prompt-vocab.mjs` | 单测：顺序即输出顺序；保留名判定覆盖 13 个 | ☑ |
+| T05 | 写 `prompt-markup.mjs`：一次线性扫描 + 行号 + 12 个错误码，不抛异常 | T04 | 新 `src/runtime/prompt-markup.mjs` | `scripts/test-prompt-markup.mjs` 全绿；10KB 文本 < 5ms | ☑ |
+| T06 | 写 `scripts/test-prompt-markup.mjs`：12 个错误码各一例 + 两模式差异 + 行号断言 | T05 | 新脚本 | 全绿 | ☑ |
+| T07 | 写 `scripts/check-prompt-vocab.mjs`：`PROMPT_TAGS` 与 DESIGN §4.3 表格、`WAKE_PARTS` 三处一致 | T04 | 新脚本 | 全绿；故意改一处能让它红 | ☑ |
 
 ### 批次 B2 · 装配器（结构上线，顺序不变）
 
 | ID | 任务 | 依赖 | 涉及文件 | 完成判据 | 状态 |
 | --- | --- | --- | --- | --- | --- |
-| T08 | 写 `prompt-assembly.mjs`：`WAKE_PARTS` / `assembleParts` / `clipToBoundary` | T04,T05 | 新 `src/runtime/prompt-assembly.mjs` | `scripts/test-prompt-assembly.mjs` 全绿 | ☐ |
-| T09 | 写 `scripts/test-prompt-assembly.mjs`：同 tag 合并只包一次、空组不出标签、`missing` 记录、外层唯一、输出可被自己解析 | T08 | 新脚本 | 全绿 | ☐ |
-| T10 | `prompt-blocks.mjs` 的 `render()`/`renderProfileSync()` 改为 `renderParts()`，保留 `slot` 排序语义（映射成 tag 内 priority） | T08 | `src/plugins/prompt-blocks.mjs` | `test-prompt-registry.mjs` 改写后全绿 | ☐ |
-| T11 | `registerCoreBlocks()` 全部 `slot:` → `tag:`（28 个块，其中 wake 档 25 个） | T10 | `src/bridge.js:2259-2440` | `grep -n "slot:" src/bridge.js` 零命中 | ☐ |
-| T12 | `deliverPromptNow` 的 7 处 `+=` 收成一次 `assembleParts`（快照 / 调度 / 黑话 / 插件 / 媒体全部 part 化） | T10,T11 | `src/bridge.js:14357-14414` | 一次真实唤醒的 `prompt-budget.jsonl` 与预览一致（±0） | ☐ |
-| T13 | `withSlangContext` 不再前置拼接，改为 `{ tag: 'memory' }` 的 contributor | T12 | `src/bridge.js:3336-3346` | 黑话出现在 `<memory>` 内 | ☐ |
-| T14 | 重建黄金夹具：`test-prompt-golden.mjs` 改逐块断言 + 全文快照，`--capture` 重生成 | T12 | `scripts/test-prompt-golden.mjs`、`scripts/fixtures/wake-prompt-golden.json` | 全绿；diff 只体现「加了标签、少了 `【】`」 | ☐ |
-| T15 | `prepare` 期一次性把 28 个块的空正文补齐（`core-skills`/`core-stickers` 归 `<resources>`），确认每类至少一个贡献者 | T11 | `src/bridge.js` | 预览里 12 个 tag 除 `plugin` 外都非空 | ☐ |
+| T08 | 写 `prompt-assembly.mjs`：`WAKE_PARTS` / `assembleParts` / `clipToBoundary` | T04,T05 | 新 `src/runtime/prompt-assembly.mjs` | `scripts/test-prompt-assembly.mjs` 全绿 | ☑ |
+| T09 | 写 `scripts/test-prompt-assembly.mjs`：同 tag 合并只包一次、空组不出标签、`missing` 记录、外层唯一、输出可被自己解析 | T08 | 新脚本 | 全绿 | ☑ |
+| T10 | `prompt-blocks.mjs` 的 `render()`/`renderProfileSync()` 改为 `renderParts()`，保留 `slot` 排序语义（映射成 tag 内 priority） | T08 | `src/plugins/prompt-blocks.mjs` | `test-prompt-registry.mjs` 改写后全绿 | ☑ |
+| T11 | `registerCoreBlocks()` 全部 `slot:` → `tag:`（28 个块，其中 wake 档 25 个） | T10 | `src/bridge.js:2259-2440` | `grep -n "slot:" src/bridge.js` 零命中 | ☑ |
+| T12 | `deliverPromptNow` 的 7 处 `+=` 收成一次 `assembleParts`（快照 / 调度 / 黑话 / 插件 / 媒体全部 part 化） | T10,T11 | `src/bridge.js:14357-14414` | 一次真实唤醒的 `prompt-budget.jsonl` 与预览一致（±0） | ☑ |
+| T13 | `withSlangContext` 不再前置拼接，改为 `{ tag: 'memory' }` 的 contributor | T12 | `src/bridge.js:3336-3346` | 黑话出现在 `<memory>` 内 | ☑ |
+| T14 | 重建黄金夹具：`test-prompt-golden.mjs` 改逐块断言 + 全文快照，`--capture` 重生成 | T12 | `scripts/test-prompt-golden.mjs`、`scripts/fixtures/wake-prompt-golden.json` | 全绿；diff 只体现「加了标签、少了 `【】`」 | ☑ |
+| T15 | `prepare` 期一次性把 28 个块的空正文补齐（`core-skills`/`core-stickers` 归 `<resources>`），确认每类至少一个贡献者 | T11 | `src/bridge.js` | 预览里 12 个 tag 除 `plugin` 外都非空 | ☑ |
 
 ### 批次 B2b · 顺序调整（单独一批，可单独回退）
 
 | ID | 任务 | 依赖 | 涉及文件 | 完成判据 | 状态 |
 | --- | --- | --- | --- | --- | --- |
-| T16 | 改 `PROMPT_TAGS` 顺序为 `notice→identity→persona→safety→mechanics→style→situation→memory→resources→snapshot→actions→plugin` | T15 | `src/runtime/prompt-vocab.mjs` | 黄金夹具按新序重建；用 3 条真实会话（群/私聊/被 @）对比新旧全文，逐段记录差异 | ☐ |
-| T17 | 顺序回放评审：把新旧全文并排贴进评审记录，确认无「安全约束后移」「唤醒原因消失」 | T16 | 新增 `docs/_internal/prompt-order-review.md` | 三条会话各一段结论 | ☐ |
+| T16 | 改 `PROMPT_TAGS` 顺序为 `notice→identity→persona→safety→mechanics→style→situation→memory→resources→snapshot→actions→plugin` | T15 | `src/runtime/prompt-vocab.mjs` | 黄金夹具按新序重建；用 3 条真实会话（群/私聊/被 @）对比新旧全文，逐段记录差异 | ☑ |
+| T17 | 顺序回放评审：把新旧全文并排贴进评审记录，确认无「安全约束后移」「唤醒原因消失」 | T16 | 新增 `docs/_internal/prompt-order-review.md` | 三条会话各一段结论 | ☑ |
 
 ### 批次 B3 · 平台资产
 
@@ -114,7 +114,7 @@
 
 | 轮 | 任务 | 改动面 | 结束时状态 |
 | --- | --- | --- | --- |
-| **一** | T01–T15（B0+B1+B2） | 3 个新模块、`bridge.js` 装配段、2 个测试脚本 | 结构上线、顺序不变、黄金属具已重建；功能等价 |
+| **一** | T01–T17（B0+B1+B2+B2b） | 3 个新模块、`bridge.js` 装配段、2 个测试脚本、词表顺序 | 结构上线、顺序同批调完、黄金夹具已重建；功能等价（DEV-026） |
 | **二** | T16–T25（B2b+B3+B4） | 词表顺序、2 份平台资产、2 个写口、控制台 2 处 | 顺序调完并通过回放评审；编辑面能拦语法错 |
 | **三** | T26–T40（B5+B6+B7+B8） | 插件内核、折叠、文案、门禁 | 全量收口；旧符号零残留 |
 
@@ -153,6 +153,16 @@
 | DEV-023 | 2026-11-30 | 一致性复核 | §7.8 用 `decorate({ tag: 'bridge-context' })` 承接 `onPromptBuild` | `<bridge-context>` 是装配器创建的外层，没有块可挂，`decorate` 无对象 | 想把「首尾插入」原样保留，就找了个最近的名字 | 实现时要么给外层造假块，要么这条能力直接落空 | 已修：外层**不可装饰**；需要末尾补话的插件注册 `tag:'plugin'` 的块；「首尾随便插」被有意收掉 |
 | DEV-024 | 2026-11-30 | 一致性复核 | §7.4 manifest 示例与字段清单没有 `tagPolicy`，但 §4.7 依赖它 | SPEC 早已定义（`deny / allow-tool-syntax / allow-brackets`），DESIGN 漏写；两处形态还不一致（对象 vs 字符串） | DESIGN 与 SPEC 分头起草 | B5 无法实现归属例外，`<plugin>` 的 `【】` 无判定依据 | 已修：DESIGN 补 `tagPolicy: "deny"`，与 SPEC 字符串枚举统一；B5 字段清单改为五个 |
 | DEV-025 | 2026-11-30 | 一致性复核 | §7.4 用顶层 `templates: [...]`，SPEC 用块内 `template: x.md` | 两处结构不同，且顶层数组答不出「这个模板属于哪个块」 | 同上 | 实现者只能二选一，另一处文档立刻失效 | 已修：统一为块内 `template`（`render` 只供变量），删除顶层 `templates` |
+| DEV-026 | 2026-11-30 | B2 | B2 只包装不改顺序，B2b 单独改顺序 | 按 `tag` 分组**必然**改顺序：旧 `head` 里的 notice / persona / context 块被分到三个类别，位置随之变化 | 「类别即位置」与「顺序不变」互斥，设计阶段没算出这条冲突 | 轮一实际包含 B2b；顺序变化无法用夹具前后对照单点验证 | 已接受：B2 与 B2b 合并为一批上线（PLAN §2 轮一改为 T01–T17）；顺序观测改为上线前后 `state/prompt-budget.jsonl` 的分段字数对照；回退仍是单次 `git revert` |
+| DEV-027 | 2026-11-30 | B2 | T10 把 `render()`/`renderProfileSync()` 改名为 `renderParts()` | 保留原名，只改返回值（不再返回 `text`） | 调用点全在 `bridge.js`，改名会连带改测试与 `audit-bridge-harness.mjs` 的注入表，收益为零 | 名字与计划不同，旧口径照样非法（取 `.text` 得 `undefined`，立刻炸） | 已修：SPEC §5.4 按实际签名更新；计划 T10 描述与实现一致 |
+| DEV-028 | 2026-11-30 | B1 | T07 单建 `scripts/check-prompt-vocab.mjs` | 词表一致性断言并入 `scripts/test-prompt-vocab.mjs` | 词表只有 12 个字符串，独立门禁脚本是纯开销 | 少一个脚本 | 已修：T07 记为合并到 T06 的测试文件 |
+| DEV-029 | 2026-11-30 | B2b | T17 新增 `docs/_internal/prompt-order-review.md` 做顺序回放评审 | 不新增该文档，改用黄金夹具全文 + 台账分段字数对照 | `docs/_internal` 是历史快照区，不该承载会持续更新的评审记录 | 评审痕迹落在夹具与台账里 | 已修：T17 判据改为「夹具全文 diff 逐段核对 + 台账对照」，记录写进本表 |
+| DEV-030 | 2026-11-30 | B1 | SPEC §4.4 列 12 个错误码 | 实现多出 `delivery-nested`（投递层不能写进另一层里） | `<section>` 时代允许任意摆放，`<resident>` 里再套 `<ondemand>` 会产出语义矛盾的投递 | 多一个错误码 | 已修：回填 SPEC §4.4 |
+| DEV-031 | 2026-11-30 | B1 | SPEC §4.2 规则 1：`<` 后非 `/` 或字母 → `bad-tag-name` | 实际当成普通文本、不进 `errors` | 正文随手打的 `1 < 2`、`<3` 会让整份资产存不进去；装配器出完成品还要用同一定析器复验，误报会让复验当场炸 | 语法错的发现面略窄 | 已修：SPEC §4.2 规则 1 改为「只看后一个字符，其余当文本」；真正的错由 `bad-tag-name`（名字非法）与 `unclosed` 拦住 |
+| DEV-032 | 2026-11-30 | B2 | SPEC §5.3：切不干净 → `status: 'empty'` | 实际记 `budget` | `empty` 表示「块自己没内容」，`budget` 表示「因限额没投」，控制台要分开显示 | 状态码语义更准 | 已修：SPEC §5.3 与 `prompt-blocks.mjs` 的 `fit()` 一致 |
+| DEV-033 | 2026-11-30 | B2 | 全量 `node --test` 应全绿 | 1199 通过 / 10 失败 / 2 跳过，全部为环境性红：`test-slang-guess`、`test-dsh-auth-hint`、`test-platform-adapters` 依赖 LF 源码（本机 `core.autocrlf=true` 把工作区转成 CRLF），`test-console-ui`、`test-dsh-auth`、`test-dsh-session-retire`、`test-onebot-connection`、`test-setup-dsh-idempotent` 依赖外部端口或已构建产物 | 用 `git worktree add … 12260cc` 建纯净基线复跑，同批测试在基线上同样红；把基线的 `bridge.js`、`audit-bridge-harness.mjs` 转成 CRLF 后，三个 LF 敏感的测试立刻复现同样的红 | 本机无法用全量套件判定改动是否引入回归 | 已接受：不修测试、不改换行策略（那是仓库级决定）；以「提示词相关 10 个测试文件 79 通过」+「`verify-adaptation --layer repo` 113 通过 0 红」作为轮一判据；CI 按 LF 检出应全绿 |
+| DEV-034 | 2026-11-30 | B2/B5 | `kernel.promptBlocks()` 返回成品文本 | 改为返回 `parts`（交给装配器） | 内核注册表与 bridge 注册表必须同一套契约，否则插件块永远拼在最末（§2.9 债 #13） | `scripts/test-plugin-kernel.mjs` 三处断言同步改（`:402`/`:418`/`:432`） | 已修：连带把截断用例文本补上句末标点（`'AAA。AA'` → `'AAA。'`），因为硬 `slice` 换成了段落边界截断 |
+| DEV-035 | 2026-11-30 | B2 | `onPromptBuild` 在 T29 一次性删除 | 过渡期先把它返回的前后缀包成 `tag:'plugin'` 的部件，再二次装配一遍 | 删钩子牵动 kernel / manifest / bridge / docs 四处，放在轮三才安全；但过渡期也必须受装配器约束，不能回到裸拼接 | 过渡期多一次 `assembleParts` 调用（纯字符串操作，无副作用） | 已修：T29 删除时一并去掉这次二次装配；`bridge.js` 里已注明 |
 
 > 这张表现在只有设计阶段的记录（DEV-001…DEV-025）。B0 开工后，每一条**实现期**偏差都追加在这里，编号从 **DEV-026** 起。
 

@@ -2264,7 +2264,7 @@ let mediaSweepTimer = null;
   const registerCoreBlocks = () => {
     corePromptBlocks.unregisterPlugin('core');
     const registerCoreBlock = (definition) => {
-      corePromptBlocks.register({ owner: 'core', ...definition }, 'core');
+      corePromptBlocks.register(definition, 'core');
     };
 
     // —— 前情提要（head）：这次唤醒之前发生、只该出现一次的事 ——
@@ -14446,26 +14446,6 @@ let mediaSweepTimer = null;
         }
       }
       wakeParts.push(...contextParts(blockPlan));
-    }
-    // 插件的前后缀是历史口子：装配层收下之后统一进 <plugin>，不再允许插到结构中间。
-    if (plugins) {
-      const baseText = assembleParts(wakeParts).text;
-      const additions = await plugins.promptAdditions({ key, sessionId, text: baseText, persona: currentRoleName(key) });
-      if (additions.prependText) {
-        wakeParts.push({ tag: 'plugin', text: additions.prependText, priority: 1, contributors: [{ id: 'plugin-prepend', owner: 'plugin' }] });
-      }
-      if (additions.appendText) {
-        wakeParts.push({ tag: 'plugin', text: additions.appendText, priority: 9999, contributors: [{ id: 'plugin-append', owner: 'plugin' }] });
-      }
-    }
-    if (plugins) {
-      // 具名注入块：正文与标签由块自己声明，位置由装配器按 tag 决定。
-      try {
-        const injected = await plugins.promptBlocks({ key, sessionId, persona: currentRoleName(key) });
-        if (injected?.parts) wakeParts.push(...injected.parts);
-      } catch (error) {
-        log('⚠️ 插件注入块渲染失败，本轮跳过：' + (error?.message ?? error));
-      }
     }
     const mediaRefs = Array.isArray(opts.media) && opts.media.length > 0 ? opts.media : wakeMediaRefs(key, wakeSnapshot);
     const media = await mediaPartsFor(key, mediaRefs, { directed: !isGroupKey(key) || isDirectReason(opts.wakeReason) });

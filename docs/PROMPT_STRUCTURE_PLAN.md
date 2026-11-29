@@ -1,6 +1,6 @@
 # 提示词体系重构 · 执行计划
 
-> 状态：🚧 实施中（2026-11-30 起）｜轮一（B0+B1+B2+B2b）已完成，代码在 `refactor/prompt-structure` 分支工作区，未提交
+> 状态：🚧 实施中（2026-11-30 起）｜轮一（B0+B1+B2+B2b）与轮二（B3+B4）、B5（插件标准）已完成并提交（`6e7f019` / `ac082e0` / B5 见下一提交）
 > 设计：[`PROMPT_STRUCTURE.md`](PROMPT_STRUCTURE.md)　规格：[`PROMPT_STRUCTURE_SPEC.md`](PROMPT_STRUCTURE_SPEC.md)
 
 这份文件有两个用途，缺一不可：
@@ -75,12 +75,12 @@
 
 | ID | 任务 | 依赖 | 涉及文件 | 完成判据 | 状态 |
 | --- | --- | --- | --- | --- | --- |
-| T26 | `prompt-blocks.mjs` 增 `decorate` / `override` / 五步流水线 / `clipToBoundary` 接入 | T08 | `src/plugins/prompt-blocks.mjs` | 单测：override 唯一、decorate 顺序确定性、disable 生效 | ☐ |
-| T27 | `manifest.mjs` 增 `prompt` 段与 6 条校验（含 declaration-mismatch） | T26 | `src/plugins/manifest.mjs` | 每条校验一例失败 | ☐ |
-| T28 | `kernel.mjs` 增 `promptParts()` / `decorate` / `override` 转发；`ctx.prompt` 三方法 | T27 | `src/plugins/kernel.mjs`、`src/plugins/host-api.mjs` | 单测覆盖 | ☐ |
-| T29 | 删 `onPromptBuild`（kernel / manifest / bridge / docs 四处同批） | T28 | `kernel.mjs:838-877`、`bridge.js:14388-14395`、`docs/PLUGIN_KERNEL.md` | `grep -rn "onPromptBuild" .` 零命中 | ☐ |
-| T30 | `disposeEntry` 清 decorations / overrides | T28 | `kernel.mjs:300-345` | 停用插件后块回到内核原文 | ☐ |
-| T31 | 总量裁剪只裁插件（声明顺序从后往前），记 `prompt.budget.plugin-omitted` | T26 | `src/plugins/prompt-blocks.mjs` | 单测：超限时最后一个插件块消失、内置块不动 | ☐ |
+| T26 | `prompt-blocks.mjs` 增 `decorate` / `override` / 五步流水线 / `clipToBoundary` 接入 | T08 | `src/plugins/prompt-blocks.mjs` | 单测：override 唯一、decorate 顺序确定性、disable 生效 | ☑ |
+| T27 | `manifest.mjs` 增 `prompt` 段与校验（含 declaration-mismatch、未知顶层字段拒绝） | T26 | `src/plugins/manifest.mjs` | 每条校验一例失败（`scripts/test-manifest-prompt.mjs` 9 条） | ☑ |
+| T28 | `kernel.mjs` / `host-api.mjs`：`ctx.prompt` 三方法、与宿主共用同一个注入块注册表、声明↔注册互验 | T27 | `src/plugins/kernel.mjs`、`src/plugins/host-api.mjs`、`src/bridge.js` | 单测覆盖（`test-plugin-kernel.mjs` 22 通过） | ☑ |
+| T29 | 删 `onPromptBuild`（kernel / manifest / bridge / docs 四处同批） | T28 | `kernel.mjs`、`bridge.js`、`docs/PLUGIN_KERNEL.md` | `grep -rn "onPromptBuild" src/ scripts/ docs/` 零命中 | ☑ |
+| T30 | `disposeEntry` 与 `commit` 清 decorations / overrides / 配置开关 | T28 | `kernel.mjs`、`prompt-blocks.mjs` | 停用插件后块回到内核原文（`test-plugin-kernel.mjs` 用例③） | ☑ |
+| T31 | 总量裁剪只裁插件（从末尾往前），内置块不参与 | T26 | `src/plugins/prompt-blocks.mjs` | 单测：超限时最后一个插件块消失、内置块不动 | ☑ |
 
 ### 批次 B6 · 折叠
 
@@ -175,7 +175,15 @@
 | DEV-044 | 2026-11-30 | B3/B4 | 平台资产里保留 `【】` 标题作为过渡 | 直接删干净，文案逐条搬进语义标签 | 设计与本计划都写明「标签取代 `【】`、不并存」；并存会让程序读到两个来源 | `check-prompt-contract.mjs` 把「正文出现 `【`」判为失败 | 已修：两份资产与出厂副本、控制台样例、夹具全部同步 |
 | DEV-045 | 2026-11-30 | B4 | 结构条复用 `.alert` / `.alert-warn` 卡片 | 实际用 `<p class="meta" role="status">` 单行，红字靠既有 `.meta.err` | 结构条是一行诊断（几个 ✓/⚠ + 字数），不是需要标题与正文的告警块；页面原来的 `promptSectionsNote` 也是 `.meta`，沿用同款才对得上 | 提示不在视觉上抢眼，但保存失败的那一行是红的 | 已修：SPEC §12.2 与实现一致 |
 | DEV-046 | 2026-11-30 | B4 | 「语法错跳到该行」靠 `textarea.setSelectionRange` | 给 `mountCodeEditor` 两条实现各加 `gotoLine(line)`，`prompt-card` 从错误文案里取 `第 N 行` 后调用 | 编辑器默认是 CodeMirror，`textarea` 只是降级实现；只改 textarea 等于主路径上没这个能力 | `code-editor.js` 多一个方法（fallback 与 CM 各一份），`prompt-card` 多一次正则 | 已修：SPEC §12.2 已写明用 `editor.gotoLine(N)` |
-> 设计阶段记录 DEV-001…DEV-025，实现期从 DEV-026 起逐条追加；当前已登记到 DEV-046。
+| DEV-047 | 2026-11-30 | B5 | T28 写「kernel 增 `promptParts()` 转发装饰与覆盖」 | 没有这个函数：装饰与覆盖在 `commit` 阶段登记进注册表，渲染时由注册表统一施加 | 内核与宿主共用同一个注册表实例（`deps.promptBlocks`），再加一层转发只是把同一份状态抄两遍 | 插件停用后的清理必须同时清内核与注册表两处（已由 `disposeEntry` 覆盖） | 已修：PLAN 的 T28 描述改成「共用注册表 + 互验」，SPEC §10 与实现一致 |
+| DEV-048 | 2026-11-30 | B5 | `owner` 由调用方传入，`normalizeOwner` 接受任意非空字符串 | `owner` 改由注册表按 `pluginId` 强制填写，`register` 收到 `owner` 直接判非法 | 旧实现里插件可以写 `owner: 'core'` 从而享受内置块的兜底与预算豁免，是个真漏洞 | 无（内置块调用点已同批改成不传 `owner`） | 已修：`prompt-blocks.mjs` 的 `validate` 明确报错，`bridge.js` 的 `registerCoreBlock` 不再写 `owner` |
+| DEV-049 | 2026-11-30 | B5 | manifest 的修饰 / 覆盖写成扁平的 `{ block, tag }` | 实际是嵌套 `target: { block }` 或 `target: { tag }`；覆盖只认 `{ block }`，且只能 `disable: true` | 两种目标二选一是硬约束，嵌套写法让「写错就报错」这件事在 JSON 里可判 | 声明文件的写法比原设计多一层嵌套 | 已修：SPEC §10.1 与 `test-manifest-prompt.mjs` 都用嵌套形状 |
+| DEV-050 | 2026-11-30 | B5 | 块模板「每次渲染读文件」 | 加载时读一次，把 `render` 换成返回该正文的函数 | 每次渲染读盘会让一轮唤醒里的磁盘 IO 数量随插件数增长，而模板本来就不该在运行时变 | 改模板要重载插件才生效 | 已修：`kernel.mjs` 的 `registerPromptBlock` 写明「模板优先，读不到就算没注册成功」 |
+| DEV-051 | 2026-11-30 | B5 | manifest 只校验已知字段，未知字段静默丢弃 | 增加未知顶层字段白名单校验，写了不认识的键直接拒绝加载 | 静默丢弃会让插件作者以为声明生效了（旧实现里 `prompt` 段就是这样被吃掉的） | 内置两个插件的 plugin.json 只有白名单内的键，无需改动 | 已修：`manifest.mjs` 的白名单与 `test-manifest-prompt.mjs` 用例 |
+| DEV-052 | 2026-11-30 | B5 | 总预算超限时「整块跳过」对所有块生效 | `render()` 只裁插件块（从末尾往前），内置块不参与；`renderProfileSync()` 不裁总量 | 唤醒路径本来就只有单块上限，总量阈值只在插件追加段有意义；让内置块被插件挤掉是本末倒置 | 插件把总预算撑满时，只有插件自己的块会被省略 | 已修：`test-prompt-registry.mjs` 的「超总预算只省略插件块，内核块照常全给」 |
+| DEV-053 | 2026-11-30 | B5 | 插件块与内置块「分账」，各有各的预算 | 共用同一个注册表、同一套类别顺序、同一个总预算；`/api/plugins` 与「注入块」页读同一份状态 | 分账必然导致两套排序规则与两套上限，插件块永远排在最后、永远进不了 identity 这类开头 | 插件块现在可能出现在任何类别的位置 | 已修：`bridge.js` 把 `corePromptBlocks` 传给内核，删掉 `plugins.promptBlocks()` 的二次追加 |
+| DEV-054 | 2026-11-30 | B5 | 测试只要求「P4 用例扩充」 | 实际是 3 条：P4 改用例、声明互验 2 条；另新增 `scripts/test-manifest-prompt.mjs` 9 条、改写 `test-prompt-registry.mjs` 2 条 | 声明段是新契约面，必须逐条失败用例，否则「装之前就能看出会动哪些块」无从验证 | 无 | 已修：三份测试文件同批落地 |
+> 设计阶段记录 DEV-001…DEV-025，实现期从 DEV-026 起逐条追加；当前已登记到 DEV-054。
 
 ---
 

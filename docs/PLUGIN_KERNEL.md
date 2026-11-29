@@ -29,7 +29,6 @@
 | 钩子 | 挂载点 | 说明 |
 | --- | --- | --- |
 | `onInbound` | `handleIncoming()`（`src/bridge.js:12694`）入口 | 私聊/群聊/断线补收都经过这里；默认只观察，`filters.inbound=true` 且插件有 `inbound:filter` 时可丢/改 |
-| `onPromptBuild` | `deliverPromptNow()` 的 `modelText` 组装处（`src/bridge.js:10918`） | 可向本轮 prompt 前/后追加文本 |
 | `onReplyDecorate` | `auditAndSend()` → `sendToQQ()` 的逐段发送前（`src/bridge.js:9099`） | 只对模型回复；可改写或取消某一段，失败一律回落原文 |
 | `onAfterSend` | `sendToQQ()`（`src/bridge.js:8832`）成功发出之后 | 观察发送结果 |
 | `onShutdown` | 进程退出前 | 释放资源 |
@@ -78,7 +77,7 @@ plugins.json             # 插件配置（独立文件，与 config.json 并列�
   "main": "index.mjs",
   "apiVersion": 1,
   "permissions": ["persona:provide", "net:http"],
-  "hooks": ["onInbound", "onPromptBuild"]
+  "hooks": ["onInbound", "onReplyDecorate"]
 }
 ```
 
@@ -198,96 +197,45 @@ plugins.json             # 插件配置（独立文件，与 config.json 并列�
 - 监听不可用（平台不支持 `recursive`、目录不可读、`watcher` 抛错）→ **降级为只手动重载**，日志一行，不影响桥接启动。
 - 为什么默认关：开发时方便，生产上「保存到一半」会触发半成品重载；宁可手动点一次。
 
-### 5.4 具名注入块（P4）
+### 5.4 提示词：块、修饰与覆盖
 
-`ctx.prompt.registerBlock(def)` 注册一段**有名字、有优先级、有块级上限**的 prompt 内容，用来替代「所有插件共用一条 append 管道」的写法。
+插件往提示词里放内容只有一条路：进同一个注入块注册表，落进同一套类别标签。三个动作都由 manifest 声明、由 `ctx.prompt.*` 注册，两边必须兑现。
+
+| 动作 | 注册 | 声明 | 能做什么 | 边界 |
+| --- | --- | --- | --- | --- |
+| `ctx.prompt.registerBlock(def)` | `prompt:provide` | 新增一个具名注入块（见 §5.4）；停用 / 卸载 / 重载时按 pluginId 自动注销 |
+| `ctx.prompt.decorate(def)` | `prompt:provide` | 在目标块或类别前后补话、或就地替换文本（见 §5.4） |
+| `ctx.prompt.override(def)` | `prompt:provide` | 整段替换目标块或让它本轮不投（见 §5.4）；一个块只允许一个覆盖 |
+| 修饰 | `ctx.prompt.decorate(def)` | `prompt.decorates[]` | 在目标块或类别的正文前后补话，或就地替换文本 | 拿不走归属；一个目标可被多个插件修饰 |
+| 覆盖 | `ctx.prompt.override(def)` | `prompt.overrides[]` | 整段替换目标块，或本轮不投 | 只认块名；一个块只允许一个覆盖 |
 
 ```js
-ctx.prompt.registerBlock({
-  id: 'memory-recent',      // 必填，^[a-z][a-z0-9-]{1,39}$，同一插件内唯一
-  priority: 100,            // 可选，默认 100，小的先渲染
-  maxChars: 800,            // 可选，默认取总预算
-  async render(ctx) {       // 必填，返回字符串；空串 = 本轮不注入
-    return `【最近记忆】\n${await load()}`;
-  },
-});
-```
-
-- 注册同样在 `commit` 阶段入表：activate 抛错、清单非法、重载失败都不会留下半截块；停用 / 卸载 / 重载时按 pluginId 批量注销。
-- 渲染发生在 `deliverPromptNow` 组装完人格与钩子前后缀之后；文本用空行接到末尾。
-- 排序：`priority` 升序，同优先级按 `id` 升序（稳定，不依赖插件加载顺序）。
-- 限额：单块超过 `maxChars` 截断并在报告里记 `truncated`；所有块合计超过 `limits.maxPromptAppendChars` 时**整块跳过**（记 `budget`），不会出现半句话。
-- 单块 `render` 抛错只跳过该块（记 `error`），不影响其它块与主链路。
-- `status().promptBlocks` 返回 `{ total, maxTotalChars, renders, injected, skipped, blocks: [...] }`，控制台插件详情能看到每个块的状态；`/api/plugins` 的条目带 `blocks`（注册的 id 列表）。
-- 与 `onPromptBuild` 的分工：钩子适合「改别人的文本、加前后缀」，注入块适合「稳定贡献一段有归属的内容」；两者共用同一个总预算。
-- 内置段落也用同一套语义：贴纸参考（`core-stickers`）、技能清单（`core-skills`）与记忆摘要（`core-digest`）已迁到 bridge 自建的注册表，可用 `config.json` 的 `promptBlocks` 单独关闭或收紧限额（`{ "core-digest": { "enabled": false } }`）。**它与插件块分账**：插件块仍受 `plugins.json` 的 `limits.maxPromptAppendChars` 约束，内置段落维持原有长度，避免互挤；`/api/plugins` 的 `coreBlocks` 返回这几块的上限与调用次数。
-
-### 5.5 统一注入块来源（计划，未实现）
-
-> 本节描述**目标形态**，当前代码只有「插件注册 + 三个写死的内置块」。落地顺序与判据见 [PLUGIN_ROADMAP](./_internal/PLUGIN_ROADMAP.md) §8.10。写在这里是为了先把契约定死，避免上线时又分成两套。
-
-**要解决的问题**：现在加一个新的注入块（例如长期记忆、群规、天气）必须改 `src/bridge.js`——加一行 `registerCoreBlock(...)`、加一份配置白名单、再改控制台目录。希望做到「声明一个块」或「插件注册一个块」即可，源码不动。
-
-**统一模型**：所有块进同一个 `promptBlocks` 注册表，用 `owner` 区分来源，渲染管线只有一条。
-
-| `owner` | 谁注册 | 生命周期 |
-| --- | --- | --- |
-| `core` | 桥接自身（`registerCoreBlock`） | 随桥接启动，`config.json` 的 `promptBlocks` 可开关 |
-| `plugin:<id>` | 插件 `ctx.prompt.registerBlock`（已有） | 随插件 activate/commit/reload/dispose |
-| `declared` | 配置声明（新增） | 随配置热加载，无需重启 |
-
-**`source` 四种（声明式块用它选数据来源）**：
-
-| `source.type` | 取数方式 | 典型用途 |
-| --- | --- | --- |
-| `builtin` | 由桥接内部函数提供（`builtin: stickers` / `skills` / `digest` / `memory`） | 需要运行时状态的块 |
-| `text` | 配置里的静态文本，支持 `{{date}}` 等少量占位 | 固定提醒、群规摘要 |
-| `file` | 读一个文件，带 TTL 与最大字节数 | 外部维护的记忆/规则文件 |
-| `http` | `GET`/`POST` 一个本地地址，JSON 取文本字段，带超时与 TTL 缓存 | soulkit 这类外部记忆服务 |
-| `memory` | 走 memory provider（§9.4） | 长期记忆，与 `persona:provide` 同构 |
-
-**声明写法**（`config.json`，与现有 `promptBlocks` 合并为一节）：
-
-```jsonc
+// plugin.json
 {
-  "promptBlocks": {
-    "core-digest": { "enabled": true },
-    "group-rules": {
-      "enabled": true,
-      "label": "群规",
-      "priority": 140,
-      "maxChars": 600,
-      "source": { "type": "file", "path": "state/group-rules.md", "ttlMs": 60000 }
-    },
-    "soulkit-memory": {
-      "enabled": true,
-      "label": "长期记忆",
-      "priority": 120,
-      "maxChars": 900,
-      "source": { "type": "memory", "provider": "soulkit", "timeoutMs": 1500 }
-    }
+  "permissions": ["prompt:provide"],
+  "prompt": {
+    "tagPolicy": "allow-brackets",
+    "blocks": [{ "id": "daily", "tag": "plugin", "priority": 120, "maxChars": 400, "template": "blocks/daily.md" }],
+    "decorates": [{ "target": { "block": "core-style" }, "order": 10 }],
+    "overrides": []
   }
 }
+
+// index.mjs
+ctx.prompt.registerBlock({ id: 'daily', async render() { return await readDaily(); } });
+ctx.prompt.decorate({ target: { block: 'core-style' }, order: 10, after: '别把「在吗」当完整的问题。' });
+ctx.prompt.override({ target: { block: 'core-turn' }, disable: true });
 ```
 
-**渲染与隔离（沿用 §5.4 的既有语义，不新增规则）**：
-
-- 排序按 `priority` 升序、同优先级按 `id`；单块 `maxChars` 截断记 `truncated`；总预算超限**整块跳过**记 `budget`。
-- 单块取数失败（文件不存在、HTTP 非 2xx、provider 抛错、超时）→ 只跳过该块并记 `error`，写审计，不影响其它块与主链路。
-- 声明式块与内置块**共用同一预算**；账号级总预算仍由 `limits.maxPromptAppendChars` 控制，内置块可用 `maxChars` 单独收紧。
-- `status().promptBlocks` 与 `/api/plugins` 的 `coreBlocks` 合并成一张表：`{ id, owner, label, priority, maxChars, calls, lastChars, truncated, skipped }`，控制台「内置注入块」区按 owner 分组展示。
-
-**明确不做**：不允许声明式块执行任意脚本（不做 `source.type = "script"`）；需要计算能力的块必须写成插件，走已定义的钩子与权限。
-
-**验收判据**（落地时按此验收）：
-
-1. 新增一个 `source.type = "file"` 的块只改 `config.json`，重启后出现在 `/api/plugins` 的块表里、唤醒提示里能看到，源码无改动。
-2. 该块路径写错时唤醒照常完成，日志一条 warn、审计一条 `error`，其它块不受影响。
-3. 关掉块后提示词里整段消失、字数预算立即回收。
-4. `test-prompt-blocks` 增加「声明式块：正常 / 文件缺失 / 超预算 / 热关」四个用例。
-
----
-
+- 类别只能取装配层的十二个名字（[PROMPT_STRUCTURE](./PROMPT_STRUCTURE.md) §4.3），插件自己的内容默认落 `plugin`。类别的先后由内核固定，插件不能插队。
+- 流水线五步：块自身 `render` → 覆盖（至多一个）→ `transform`（按 `order` 升序、同 `order` 按插件 id）→ `before` / `after` 按同一顺序拼接 → 按段落边界截断后包标签。
+- 限额：`maxChars` 必填（1–20000）。超出总预算时**只省略插件块**（从末尾往前），内置块照常全给；截断切不出干净边界就整块不投，记 `budget`。
+- 声明与注册必须互相对上：声明了没注册、注册了没声明、修饰或覆盖指向不存在的块，插件一律判 `invalid`，错误写进 `status().error`。
+- 模板：`template` 指向插件目录内的 `.md`，加载时读成正文，此时 `render` 只负责给模板供变量；读不到文件等同于没注册成功。
+- 归属：`tagPolicy` 声明该插件正文允许出现什么（`deny` / `allow-tool-syntax` / `allow-brackets`），默认 `deny`；违规记审计，不阻断投递。
+- 报告：`status().promptBlocks` 有 `blocks` / `decorations` / `replacements` 三段；控制台插件详情与「注入块」页读同一份。
+- 单块 `render` 抛错只跳过该块（记 `error`），不影响其它块与主链路。
+- 内置块与插件块共用同一个注册表与同一套类别顺序：贴纸参考（`core-stickers`）、技能清单（`core-skills`）、记忆摘要（`core-memory`）都由 `config.json` 的 `promptBlocks` 开关或收紧限额。
 ## 6. 钩子契约
 
 ### 6.1 `onInbound(payload)`
@@ -311,27 +259,7 @@ undefined                      // 不干预
 - 替换文本上限 4000 字，超了忽略并记审计；`drop` 发生在写入社交历史之前，消息不会留痕——只该用于垃圾消息/明确拦截。
 - 钩子抛错或超时：保留上一步结果，主链按当前文本继续。
 
-### 6.2 `onPromptBuild(payload)`
-
-```js
-{
-  key, sessionId, mode,               // 会话
-  text,                               // 本轮已组装好的 prompt（只读）
-  persona: { name, source } | null    // 当前生效人格（provider 或 roles）
-}
-```
-
-返回值：
-
-```js
-{ prependText?: string, appendText?: string }
-```
-
-- 只接受字符串；超过 `limits.maxPromptAppendChars` 截断并告警。
-- 多个插件都追加时，按 id 顺序：prepend 依次前插，append 依次后接。
-- 不允许修改 `text` 本身（要改写就自己返回新块，别偷偷替换别人的内容）。
-
-### 6.3 `onReplyDecorate(payload)`
+### 6.2 `onReplyDecorate(payload)`
 
 ```js
 { key, text, partIndex, totalParts }
@@ -346,7 +274,7 @@ undefined                      // 不干预
 
 按插件 id 顺序**链式**执行，后一个拿到前一个改过的 `text`。任何一步抛错或超时都保留上一步的结果（最差是原文），装饰失败不会让消息发不出去；装饰后的文本仍会再过一次敏感信息审计，不能借装饰绕过。
 
-### 6.4 `onAfterSend(payload)`
+### 6.3 `onAfterSend(payload)`
 
 ```js
 { key, text, ok: boolean, error?: string }
@@ -354,7 +282,7 @@ undefined                      // 不干预
 
 只读观察。用途：记账、失败告警、触发后续动作（后续动作也要走 host-api）。
 
-### 6.5 `onOutbound(payload)`
+### 6.4 `onOutbound(payload)`
 
 ```js
 { key, address: { platform, account, conversation }, segments }
@@ -373,7 +301,7 @@ undefined                      // 不干预
 - 不需要额外权限：能改的只是段，能力边界由 `capabilities` 与降级把关。
 - 钩子抛错或超时：保留上一步结果。
 
-### 6.6 `onShutdown()`
+### 6.5 `onShutdown()`
 
 无参数，同步或异步均可，超时 2s。
 
@@ -427,7 +355,7 @@ undefined                      // 不干预
 | `send:message` | 主动发消息（0.1.x 的 `send:qq` 按别名接受，加载时提示改名） | 高（可能骚扰） |
 | `net:http` | 出站 HTTP | 中（数据外发） |
 | `commands` | 注册插件命令 | 中（命令会被用户直接调用；内置命令优先，冲突不覆盖） |
-| `prompt:provide` | 注册具名注入块 | 中（影响 AI 每轮看到的内容；有块级与总预算上限） |
+| `prompt:provide` | 新增块 / 修饰块 / 覆盖块 | 高（直接影响模型每轮看到的内容；`maxChars` 必填、总预算只裁插件） |
 | `adapters:provide` | 注册平台/Agent 适配器描述 | 低（只登记能力与提示词变量，不改收发路径）。内置平台的描述不住在代码里：C2b 起 `vars` / `configSchema` 都在 `profiles/platforms/<id>/platform.yml` |
 | `task-type:provide` | 注册定时任务类型 | 中（到点会真的发消息；走现有白名单、限额、免打扰与模式判定） |
 | `inbound:filter` | 入站丢消息/改文字 | 高（丢消息不留痕、改文字会影响命令判定；默认 `filters.inbound=false` 时不生效） |
@@ -542,7 +470,7 @@ ctx.persona.register({
 - 「安装插件」折叠区：上传 zip 或填服务器本地目录；安装即执行代码，页面上有明确提示。
 - 二级页（`#plugins/<id>[/<tab>]`）按「概览 / 配置 / 审计」三页：概览给清单（权限/钩子/入口）+ 计数 + 最近错误；配置由 `configSchema` 生成表单；审计给该插件最近 20 条。页头带完整的插件状态动作（启用/停用、重载、卸载），与清单卡片同一组接口。
 - 启用状态没有单独的「写入 plugins.json」开关：`POST /api/plugins/:id/enable|disable` 先把 `plugins.<id>.enabled` 写回配置再改运行态，重启后保持；落盘失败就不动运行态。
-- 「内置注入块」折叠区：`core-stickers` / `core-digest` 的开关与字符上限；保存写 `config.json`，**立即生效**。
+- 「内置注入块」折叠区：`core-stickers` / `core-memory` 的开关与字符上限；保存写 `config.json`，**立即生效**。
 - 「运行设置」折叠区：`filters.inbound`、`watch`、高级里的 `limits.hookTimeoutMs` / `limits.maxPromptAppendChars`、`install.enabled`；保存写 `plugins.json`，**立即生效**（除 `persona.provider` 需重启）。
 - 接口：
   - `GET /api/plugins` → `{ enabled, dir, watch, watching, filters: { inbound }, install: { enabled, maxBytes }, limits, audit, persona: { id, plugin, ... } | null, plugins: [...], coreBlocks: { total, maxTotalChars, blocks, catalog: [{ id, label, enabled, maxChars, registered, calls }] } }`（没有 provider 生效时 `persona` 为 `null`）
@@ -583,11 +511,11 @@ ctx.persona.register({
 
 **已实现**：
 
-- P1：内核（发现、校验、配置、钩子、权限、审计、人格注册表）；`onInbound` / `onPromptBuild` / `onReplyDecorate` / `onAfterSend` 接线；人格 provider 生效于 `currentRoleHintV2` + `buildWakePromptV2Core`；第一个插件 `soulkit-persona`；控制台只读页。
+- P1：内核（发现、校验、配置、钩子、权限、审计、人格注册表）；`onInbound` / `onReplyDecorate` / `onAfterSend` / `onOutbound` / `onShutdown` 接线；人格 provider 生效于 `currentRoleHintV2` + `buildWakePromptV2Core`；第一个插件 `soulkit-persona`；控制台只读页。
 - P2a：运行期启用/停用/重载/详情（见 §5.1 / §11），控制台操作按钮与详情弹窗。
 - P2b：本地目录 / zip 安装、卸载进 `state/_trash`、控制台安装区与「卸载」按钮（见 §5.2）。
 - P2c：`watch: true` 时按文件变更自动重载对应插件（见 §5.3）；默认关闭。
-- P4：具名注入块 `ctx.prompt.registerBlock`（见 §5.4），注册随 `commit` 入表、停用按 pluginId 注销，按 priority 排序、块级限额、超总预算整块跳过；内置段 `core-stickers` / `core-digest` 已走同一注册表（单独预算）。
+- P4：`ctx.prompt.registerBlock` / `decorate` / `override` 三个动作（见 §5.4），注册随 `commit` 入表、停用按 pluginId 注销；块按类别与 priority 排队、块级限额、超总预算只省略插件块；内置块与插件块共用同一注册表。
 - 出站装饰：`onReplyDecorate` 链式改写/取消模型回复的某一段（见 §6.3），装饰失败或超时一律回落原文。
 - 入站过滤：`filters.inbound: true` 时 `onInbound` 可返回 `{ drop }` / `{ text }`（见 §6.1），需 `inbound:filter` 权限；默认关闭，关闭时返回值全部忽略。
 - 定时任务类型：`ctx.scheduler.registerTaskType`（见 §8.1），需 `task-type:provide`；类型按 pluginId 注销，任务本身留在 `state/scheduler.json`。
@@ -613,7 +541,7 @@ ctx.persona.register({
 6. P2a：停用后钩子不再被调用、provider 不再解析；启用后恢复；重载读到新代码与新版本；重载一个 `activate` 抛错的插件 → 旧实例仍在、错误可见。
 7. P2b：目录安装成功即激活、重复安装被拒；坏清单不残留目录与暂存；zip 里 `../`、超限、多个根都被拒；卸载把目录移进 `state/_trash` 且运行实例先被 dispose。
 8. P2c：默认 `watch:false`；设 `true` 后改 `plugins/<id>/index.mjs` 会在 5 秒内重载该插件（`counters.reloads` 增长），改 `plugins.json` 本身不会触发热生效；监听不可用时桥接照常启动。
-9. P4：两个插件各注册一个块 → prompt 末尾按 priority 顺序出现；单块超 `maxChars` 被截断、合计超总预算的块整块跳过；停用其中一个 → 它的块立即消失；`onPromptBuild` 的旧用法不受影响。
+9. P4：两个插件各注册一个块 → 落在各自声明的类别里；单块超 `maxChars` 按段落边界截断、合计超总预算的插件块整块省略；停用其中一个 → 它的块与它做的修饰 / 覆盖一并消失；声明了却没注册 → `invalid`。
 10. 出站装饰：两个插件链式改写 → 后一个看到前一个的结果；`{ drop: true }` 取消该段；装饰抛错或超时 → 原文照发；停用后链自动缩短。
 11. 入站过滤：默认 `filters.inbound:false` 时插件返回 `{ drop }` 不生效、消息照常处理；打开后同一条消息被丢弃/改写；没申请 `inbound:filter` 的插件动作被忽略并记 `inbound-denied`；替换文本超 4000 字被忽略。
 12. 定时任务类型：插件注册后控制台「定时任务」的内容区出现该类型；保存时 `validate` 抛错会被拦下；到点每个 target 调一次 `run`，超 60 秒或抛错记 `failed` 且任务不停用；停用插件后类型消失、已有任务仍在文件里、编辑这类任务被拒（`未知任务类型`）。

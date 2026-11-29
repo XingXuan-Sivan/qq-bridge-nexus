@@ -4,15 +4,19 @@
 // 与钩子的区别：钩子是「通知」，块是「内容」——块必须能单独关掉、单独限额，并且在
 // 插件停用/重载/卸载时随之消失（注销按 pluginId 走）。
 //
-// 归属：owner 区分 core / plugin:<id>，控制台按它分组与展示。
+// 归属：owner 只由内核按 pluginId 决定，插件写不进来。
 // 这里只负责「收块、排序、限额、渲染」，产出的是装配部件；成品由 prompt-assembly 拼。
 //
-// 两条渲染路径的边界：
-//   render()            插件追加段，按 maxTotalChars 做总量栅栏（整块跳过）；
-//   renderProfileSync() 唤醒/前导提示词，只做单块上限，总量只观测不裁。
+// 三条渲染路径的边界：
+//   render()            插件追加段，超总量时只裁插件贡献（内置块不参与）；
+//   renderProfileSync() 唤醒/前导提示词，只做单块上限，总量只观测不裁；
+//   renderBlockSync()   单独取一块（消息快照这类由调用方拼位置的段）。
 //
-// 覆盖：开关与上限可以按块 id 从配置覆盖（`setOverrides`）；
-// 插件块默认不限（maxChars=null），块内部各段的预算由实现者自己决定。
+// 修改已有块的三个动作（插件用，见 docs/PROMPT_STRUCTURE_SPEC.md §10）：
+//   registerBlock  新增一块，进自己声明的类别；
+//   override       整段替换或本轮不投，每块只允许一个；
+//   decorate       在目标块上做变换或前后补话，可多个，按 order + pluginId 排序。
+// 三者都不改变归属：被修饰的块仍算原贡献者，改它的人记在 contributors 里。
 
 import { PROMPT_TAGS } from '../runtime/prompt-vocab.mjs';
 import { clipToBoundary } from '../runtime/prompt-assembly.mjs';
@@ -47,11 +51,21 @@ function sortBlocks(a, b) {
     || a.id.localeCompare(b.id);
 }
 
+/** 修饰顺序只由 order + pluginId 决定，与加载顺序无关；同 order 再按注册序兜底。 */
+function sortDecorations(a, b) {
+  return (a.order - b.order) || a.pluginId.localeCompare(b.pluginId) || (a.seq - b.seq);
+}
+
 export function createPromptBlockRegistry({ log = () => {}, maxTotalChars = null, now = () => Date.now() } = {}) {
   // id -> { id, pluginId, owner, label, tag, priority, maxChars, enabled, render, calls, failures,
   //         lastError, lastRunAt, lastChars, lastStatus, truncated, skipped }
   const blocks = new Map();
+  // 修饰：{ pluginId, target, order, before, after, transform, seq }
+  const decorations = [];
+  // id -> { pluginId, render?, disable? }
+  const replacements = new Map();
   const stats = { renders: 0, injected: 0, skipped: 0 };
+  let decorationSeq = 0;
   // id -> { enabled?: boolean, maxChars?: number|null }，来自 config.json.promptBlocks。
   let overrides = {};
   // config.limits.promptBlocks.perBlockDefault：只兜底没有单独配上限的内置块。
@@ -68,6 +82,49 @@ export function createPromptBlockRegistry({ log = () => {}, maxTotalChars = null
     if (definition.timing === 'reason' && !(Array.isArray(definition.reasons) && definition.reasons.length)) return 'timing=reason 的块必须写明 reasons';
     if (definition.profiles !== undefined && (!Array.isArray(definition.profiles) || definition.profiles.some((p) => !PROMPT_BLOCK_PROFILES.includes(p)))) return `profiles 只能是 ${PROMPT_BLOCK_PROFILES.join(' / ')} 的子集`;
     if (definition.settings !== undefined && !Array.isArray(definition.settings)) return 'settings 必须是数组';
+    // 归属由内核按 pluginId 定，插件不得自报。
+    if (definition.owner !== undefined) return 'owner 由内核按插件 id 填写，不要自己写';
+    return null;
+  }
+
+  /** 修饰与替换的 target：`{ block }` 给三个动作，`{ tag }` 只给 decorate。 */
+  function validateTarget(target, { allowTag }) {
+    if (!target || typeof target !== 'object') return 'target 必须是对象';
+    const hasBlock = typeof target.block === 'string' && target.block;
+    const hasTag = typeof target.tag === 'string' && target.tag;
+    if (hasBlock && hasTag) return 'target 只能选一种：{ block } 或 { tag }';
+    if (!hasBlock && !hasTag) return 'target 要写明 { block } 或 { tag }';
+    if (hasTag) {
+      if (!allowTag) return '这个动作只支持 { block } 目标';
+      if (!PROMPT_TAGS.includes(target.tag)) return `target.tag 非法：${target.tag}`;
+    }
+    if (hasBlock && !PROMPT_BLOCK_ID_RE.test(target.block)) return `target.block 非法：${target.block}`;
+    return null;
+  }
+
+  function validateDecorate(definition) {
+    if (!definition || typeof definition !== 'object') return '定义必须是对象';
+    const targetError = validateTarget(definition.target, { allowTag: true });
+    if (targetError) return targetError;
+    if (definition.order !== undefined && !Number.isFinite(definition.order)) return 'order 必须是数字';
+    for (const key of ['before', 'after']) {
+      if (definition[key] !== undefined && typeof definition[key] !== 'string') return `${key} 必须是字符串`;
+    }
+    if (definition.transform !== undefined && typeof definition.transform !== 'function') return 'transform 必须是函数';
+    if (definition.before === undefined && definition.after === undefined && definition.transform === undefined) {
+      return 'decorate 至少要给 before / after / transform 之一';
+    }
+    return null;
+  }
+
+  function validateOverride(definition) {
+    if (!definition || typeof definition !== 'object') return '定义必须是对象';
+    const targetError = validateTarget(definition.target, { allowTag: false });
+    if (targetError) return targetError;
+    const disable = definition.disable === true;
+    const hasRender = typeof definition.render === 'function';
+    if (disable && hasRender) return 'override 不能同时 disable 与 render';
+    if (!disable && !hasRender) return 'override 要写明 render() 或 disable: true';
     return null;
   }
 
@@ -76,11 +133,6 @@ export function createPromptBlockRegistry({ log = () => {}, maxTotalChars = null
     if (block.timing !== 'reason') return true;
     const value = String(reason ?? '');
     return block.reasons.some((r) => value === r || value.startsWith(`${r}:`));
-  }
-
-  function normalizeOwner(definition, pluginId) {
-    if (typeof definition.owner === 'string' && definition.owner.trim()) return definition.owner.trim();
-    return pluginId === 'core' ? 'core' : `plugin:${pluginId}`;
   }
 
   /** 生效值：有覆盖用覆盖，否则用注册时的默认值。`maxChars: null` = 不限。 */
@@ -109,7 +161,7 @@ export function createPromptBlockRegistry({ log = () => {}, maxTotalChars = null
     blocks.set(definition.id, {
       id: definition.id,
       pluginId,
-      owner: normalizeOwner(definition, pluginId),
+      owner: pluginId === 'core' ? 'core' : `plugin:${pluginId}`,
       label: typeof definition.label === 'string' && definition.label.trim() ? definition.label.trim() : definition.id,
       priority: definition.priority ?? 100,
       tag: definition.tag ?? 'plugin',
@@ -132,9 +184,58 @@ export function createPromptBlockRegistry({ log = () => {}, maxTotalChars = null
     return true;
   }
 
+  function decorate(definition, pluginId) {
+    const error = validateDecorate(definition);
+    if (error) {
+      log(`⚠️ [plugins] ${pluginId} 注册修饰失败：${error}`);
+      return false;
+    }
+    decorationSeq += 1;
+    decorations.push({
+      pluginId,
+      target: definition.target.tag
+        ? { tag: definition.target.tag }
+        : { block: definition.target.block },
+      order: definition.order ?? 100,
+      before: definition.before,
+      after: definition.after,
+      transform: definition.transform,
+      seq: decorationSeq,
+    });
+    return true;
+  }
+
+  function override(definition, pluginId) {
+    const error = validateOverride(definition);
+    if (error) {
+      log(`⚠️ [plugins] ${pluginId} 注册覆盖失败：${error}`);
+      return false;
+    }
+    const id = definition.target.block;
+    if (replacements.has(id)) {
+      log(`⚠️ [plugins] 块 "${id}" 已被 ${replacements.get(id).pluginId} 覆盖；一个块只允许一个 override，叠加请用 decorate`);
+      return false;
+    }
+    replacements.set(id, {
+      pluginId,
+      render: definition.render,
+      disable: definition.disable === true,
+    });
+    return true;
+  }
+
   function unregisterPlugin(pluginId) {
     for (const [id, block] of blocks) {
-      if (block.pluginId === pluginId) blocks.delete(id);
+      if (block.pluginId !== pluginId) continue;
+      blocks.delete(id);
+      // 配置里的开关与上限是「按块 id」存的，块没了这一条就再没人认领。
+      delete overrides[id];
+    }
+    for (let i = decorations.length - 1; i >= 0; i -= 1) {
+      if (decorations[i].pluginId === pluginId) decorations.splice(i, 1);
+    }
+    for (const [id, item] of replacements) {
+      if (item.pluginId === pluginId) replacements.delete(id);
     }
   }
 
@@ -159,7 +260,7 @@ export function createPromptBlockRegistry({ log = () => {}, maxTotalChars = null
 
   function list() {
     return [...blocks.values()]
-      .sort((a, b) => (PROMPT_TAGS.indexOf(a.tag) - PROMPT_TAGS.indexOf(b.tag)) || (a.priority - b.priority) || a.id.localeCompare(b.id))
+      .sort(sortBlocks)
       .map(({ render, enabledDefault, maxCharsDefault, ...rest }) => {
         const live = effective({ ...rest, enabledDefault, maxCharsDefault });
         return { ...rest, enabled: live.enabled, maxChars: live.maxChars };
@@ -186,9 +287,57 @@ export function createPromptBlockRegistry({ log = () => {}, maxTotalChars = null
     return clipped;
   }
 
+  /** 这一块要不要投：override 的 disable 优先。 */
+  function isDisabledByReplacement(block) {
+    const item = replacements.get(block.id);
+    return Boolean(item && item.disable);
+  }
+
+  /**
+   * 五步流水线：自身 render → override → decorate.transform → before/after → 交给 fit 截断。
+   * 返回 { text, contributors }；text 为空串表示这一轮不投。
+   * 抛错由调用方按「块失败」处理，不影响别的块。
+   */
+  function applyPipeline(block, context) {
+    const contributors = [contributorOf(block)];
+    let text;
+    const item = replacements.get(block.id);
+    if (item && item.render) {
+      const value = item.render(context);
+      if (value && typeof value.then === 'function') throw new Error('覆盖渲染不接受 Promise 返回值');
+      text = toText(value);
+      contributors.push({ id: item.pluginId, owner: `plugin:${item.pluginId}`, role: 'override' });
+    } else {
+      const value = block.render(context);
+      if (value && typeof value.then === 'function') throw new Error('同步渲染不接受 Promise 返回值');
+      text = toText(value);
+    }
+    const hits = decorations
+      .filter((d) => (d.target.block ? d.target.block === block.id : d.target.tag === block.tag))
+      .sort(sortDecorations);
+    if (!hits.length) return { text, contributors };
+    const before = [];
+    const after = [];
+    for (const d of hits) {
+      if (d.before !== undefined) before.push(d.before);
+      if (d.transform) {
+        const value = d.transform(text, context);
+        if (value && typeof value.then === 'function') throw new Error('修饰不接受 Promise 返回值');
+        text = toText(value);
+      }
+      if (d.after !== undefined) after.push(d.after);
+      contributors.push({ id: d.pluginId, owner: `plugin:${d.pluginId}`, role: 'decorate' });
+    }
+    const pieces = [...before];
+    if (text.trim()) pieces.push(text);
+    pieces.push(...after);
+    return { text: pieces.join('\n'), contributors };
+  }
+
   /**
    * 渲染所有块，产出装配部件（插件追加段）。单个块失败只记在它自己头上，不影响其它块；
-   * 设了 maxTotalChars 时，超出总预算的块整块跳过。
+   * 设了 maxTotalChars 时超出的部分**只裁插件贡献**：按部件顺序从后往前整块省略，
+   * 内置块不参与裁剪（裁掉内核块会让「这一轮为什么醒来」这类信息消失）。
    */
   async function render(context = {}) {
     const ordered = [...blocks.values()].sort(sortBlocks);
@@ -203,10 +352,14 @@ export function createPromptBlockRegistry({ log = () => {}, maxTotalChars = null
         report.push({ id: block.id, owner: block.owner, tag: block.tag, status: 'off', chars: 0 });
         continue;
       }
+      if (isDisabledByReplacement(block)) {
+        report.push({ id: block.id, owner: block.owner, tag: block.tag, status: 'empty', chars: 0 });
+        continue;
+      }
       begin(block);
-      let text = '';
+      let staged;
       try {
-        text = toText(await block.render(context));
+        staged = applyPipeline(block, context);
       } catch (error) {
         block.failures += 1;
         block.lastError = String(error?.message ?? error).slice(0, 300);
@@ -214,6 +367,7 @@ export function createPromptBlockRegistry({ log = () => {}, maxTotalChars = null
         report.push({ id: block.id, owner: block.owner, tag: block.tag, status: 'error', chars: 0 });
         continue;
       }
+      const text = staged.text;
       if (!text.trim()) {
         finish(block, 'empty', 0);
         report.push({ id: block.id, owner: block.owner, tag: block.tag, status: 'empty', chars: 0 });
@@ -226,24 +380,35 @@ export function createPromptBlockRegistry({ log = () => {}, maxTotalChars = null
         report.push({ id: block.id, owner: block.owner, tag: block.tag, status: 'budget', chars: 0 });
         continue;
       }
-      if (maxTotalChars !== null && maxTotalChars > 0 && total + fitted.length > maxTotalChars) {
-        stats.skipped += 1;
-        finish(block, 'budget', 0);
-        report.push({ id: block.id, owner: block.owner, tag: block.tag, status: 'budget', chars: 0 });
-        continue;
-      }
       parts.push({
         tag: block.tag,
         text: fitted,
         priority: block.priority,
         truncated: fitted.length < text.length,
-        contributors: [contributorOf(block)],
+        contributors: staged.contributors,
+        pluginOwned: block.owner !== 'core',
       });
       total += fitted.length;
       stats.injected += 1;
       const status = fitted.length < text.length ? 'truncated' : 'injected';
       finish(block, status, fitted.length);
       report.push({ id: block.id, owner: block.owner, tag: block.tag, status, chars: fitted.length });
+    }
+
+    if (maxTotalChars !== null && maxTotalChars > 0 && total > maxTotalChars) {
+      let dropped = 0;
+      for (let i = parts.length - 1; i >= 0 && total > maxTotalChars; i -= 1) {
+        if (!parts[i].pluginOwned) continue;
+        total -= parts[i].text.length;
+        dropped += 1;
+        const hit = report.find((item) => item.id === parts[i].contributors[0].id);
+        if (hit) {
+          hit.status = 'budget';
+          hit.chars = 0;
+        }
+        parts.splice(i, 1);
+      }
+      if (dropped) log(`⚠️ [plugins] 注入总量超过 ${maxTotalChars} 字，已省略 ${dropped} 个插件块`);
     }
 
     return { parts, blocks: report, chars: total };
@@ -259,12 +424,13 @@ export function createPromptBlockRegistry({ log = () => {}, maxTotalChars = null
     if (!block) return { id, status: 'missing', text: '', chars: 0 };
     const live = effective(block);
     if (!live.enabled) return { id, owner: block.owner, tag: block.tag, status: 'off', text: '', chars: 0 };
+    if (isDisabledByReplacement(block)) {
+      return { id, pluginId: block.pluginId, owner: block.owner, tag: block.tag, status: 'empty', text: '', chars: 0 };
+    }
     let text = '';
     begin(block);
     try {
-      const value = block.render(context);
-      if (value && typeof value.then === 'function') throw new Error('同步渲染不接受 Promise 返回值');
-      text = toText(value);
+      text = applyPipeline(block, context).text;
     } catch (error) {
       block.failures += 1;
       block.lastError = String(error?.message ?? error).slice(0, 300);
@@ -324,12 +490,14 @@ export function createPromptBlockRegistry({ log = () => {}, maxTotalChars = null
         report.push({ id: block.id, owner: block.owner, tag: block.tag, status: 'timing', chars: 0 });
         continue;
       }
+      if (isDisabledByReplacement(block)) {
+        report.push({ id: block.id, owner: block.owner, tag: block.tag, status: 'empty', chars: 0 });
+        continue;
+      }
       begin(block);
-      let text = '';
+      let staged;
       try {
-        const value = block.render(context);
-        if (value && typeof value.then === 'function') throw new Error('同步渲染不接受 Promise 返回值');
-        text = toText(value);
+        staged = applyPipeline(block, context);
       } catch (error) {
         block.failures += 1;
         block.lastError = String(error?.message ?? error).slice(0, 300);
@@ -337,6 +505,7 @@ export function createPromptBlockRegistry({ log = () => {}, maxTotalChars = null
         report.push({ id: block.id, owner: block.owner, tag: block.tag, status: 'error', chars: 0 });
         continue;
       }
+      const text = staged.text;
       if (!text.trim()) {
         finish(block, 'empty', 0);
         report.push({ id: block.id, owner: block.owner, tag: block.tag, status: 'empty', chars: 0 });
@@ -354,7 +523,8 @@ export function createPromptBlockRegistry({ log = () => {}, maxTotalChars = null
         text: fitted,
         priority: block.priority,
         truncated: fitted.length < text.length,
-        contributors: [contributorOf(block)],
+        contributors: staged.contributors,
+        pluginOwned: block.owner !== 'core',
       });
       total += fitted.length;
       stats.injected += 1;
@@ -374,11 +544,19 @@ export function createPromptBlockRegistry({ log = () => {}, maxTotalChars = null
       renders: stats.renders,
       injected: stats.injected,
       skipped: stats.skipped,
+      decorations: decorations.map(({ pluginId, target, order, before, after }) => ({
+        pluginId,
+        target,
+        order,
+        before: before !== undefined,
+        after: after !== undefined,
+      })),
+      replacements: [...replacements].map(([block, item]) => ({ block, pluginId: item.pluginId, disable: item.disable })),
       blocks: items.map(({ id, pluginId, owner, label, priority, tag, timing, reasons, profiles, enabled, maxChars, calls, failures, lastError, lastRunAt, lastChars, lastStatus, truncated }) => ({
         id, pluginId, owner, label, priority, tag, timing, reasons, profiles, enabled, maxChars, calls, failures, lastError, lastRunAt, lastChars, lastStatus, truncated,
       })),
     };
   }
 
-  return { register, unregisterPlugin, setOverrides, list, render, renderBlockSync, renderProfileSync, status };
+  return { register, decorate, override, unregisterPlugin, setOverrides, list, render, renderBlockSync, renderProfileSync, status };
 }

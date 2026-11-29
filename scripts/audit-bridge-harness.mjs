@@ -822,7 +822,6 @@ createExtensionCatalog,
     createPluginKernel: async () => ({
       init: async () => {},
       notify: () => {},
-      promptAdditions: async () => ({ prependText: '', appendText: '' }),
       // B6：出站两道改造钩子的默认行为是「什么都不改」。夹具默认没有插件，
       // 返回原段才能保证收口前后的报文逐字节一致。
       decorateOutbound: async ({ segments }) => ({ segments, dropped: false, changedBy: null }),

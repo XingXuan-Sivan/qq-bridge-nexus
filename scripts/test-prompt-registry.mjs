@@ -9,7 +9,10 @@ const silentLog = () => {};
 
 function registry(defs, { overrides = {}, perBlockDefault = 0, maxTotalChars = 0 } = {}) {
   const reg = createPromptBlockRegistry({ log: silentLog, maxTotalChars });
-  for (const def of defs) reg.register({ owner: 'core', ...def }, 'core');
+  for (const def of defs) {
+    const { pluginId = 'core', ...rest } = def;
+    reg.register(rest, pluginId);
+  }
   reg.setOverrides(overrides, { perBlockDefault });
   return reg;
 }
@@ -81,7 +84,7 @@ test('单块上限按段落边界截断；切不出干净边界就整块省略',
       { id: 'core-long', tag: 'style', priority: 10, maxChars: 40, render: () => `${'甲'.repeat(30)}\n\n${'乙'.repeat(30)}` },
       { id: 'core-nobreak', tag: 'style', priority: 20, maxChars: 20, render: () => '丙'.repeat(50) },
       { id: 'core-own', tag: 'style', priority: 30, maxChars: 35, render: () => `${'甲'.repeat(30)}\n\n${'乙'.repeat(30)}` },
-      { id: 'plugin-block', tag: 'plugin', priority: 40, owner: 'plugin:demo', render: () => '丁'.repeat(50) },
+      { id: 'plugin-block', pluginId: 'demo', tag: 'plugin', priority: 40, render: () => '丁'.repeat(50) },
     ],
     { perBlockDefault: 20 },
   );
@@ -105,14 +108,14 @@ test('唤醒路径不做总量裁剪：超过阈值照常全给，总量由调�
   assert.equal(out.chars, 20);
 });
 
-test('插件追加段仍按 maxTotalChars 整块跳过记 budget，不是截断', async () => {
+test('超总预算只省略插件块，内核块照常全给', async () => {
   const reg = registry([
     { id: 'core-a', tag: 'identity', priority: 10, render: () => 'a'.repeat(10) },
-    { id: 'core-b', tag: 'identity', priority: 20, render: () => 'b'.repeat(10) },
+    { id: 'plugin-b', pluginId: 'demo', tag: 'plugin', priority: 20, render: () => 'b'.repeat(10) },
   ], { maxTotalChars: 15 });
   const out = await reg.render({});
-  assert.deepEqual(out.parts.map((p) => p.text), ['a'.repeat(10)]);
-  assert.equal(out.blocks.find((b) => b.id === 'core-b').status, 'budget');
+  assert.deepEqual(out.parts.map((p) => p.text), ['a'.repeat(10)], '内核块不参与裁剪');
+  assert.equal(out.blocks.find((b) => b.id === 'plugin-b').status, 'budget');
 });
 
 test('块抛错只影响自己，status 记 error', () => {

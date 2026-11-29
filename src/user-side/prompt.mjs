@@ -386,8 +386,13 @@ const TAG_TOKEN_RE = /<\/?[a-z][^>]*>/g;
 export function renderPlatformText(text, vars) {
   const source = String(text ?? '');
   if (!source) return '';
-  return source
-    .split(TAG_TOKEN_RE)
-    .map((chunk) => (TAG_TOKEN_RE.test(chunk) ? chunk : renderPlatformPrompt(chunk, vars)))
-    .join('');
+  let out = '';
+  let last = 0;
+  TAG_TOKEN_RE.lastIndex = 0;
+  for (let match = TAG_TOKEN_RE.exec(source); match; match = TAG_TOKEN_RE.exec(source)) {
+    if (match.index > last) out += renderPlatformPrompt(source.slice(last, match.index), vars);
+    out += match[0];
+    last = match.index + match[0].length;
+  }
+  return out + renderPlatformPrompt(source.slice(last), vars);
 }

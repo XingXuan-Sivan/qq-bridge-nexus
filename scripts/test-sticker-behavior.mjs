@@ -193,3 +193,60 @@ test('改备注：写后回读不一致时明确说平台没接受', async () =>
   assert.match(out.data.remark.error, /没有接受/);
   assert.match(out.text, /平台没有接受/);
 });
+
+const liveBlockOf = (behavior) => behavior.declarations.promptBlocks.find((block) => block.id === 'sticker-live');
+const liveRender = (vars) => (vars?.['sticker.nudge'] ? `- 表情：${vars['sticker.nudge']}` : '');
+
+test('提醒概率不再被取整：0.8 也能命中', async () => {
+  const dir = tmp();
+  fs.writeFileSync(path.join(dir, 'stickers.json'), JSON.stringify([{ id: 's1', desc: '旧图', url: 'https://public.invalid/a.png' }]));
+  const behavior = createQqStickerBehavior();
+  behavior.bindRuntime(ctxOf(dir, {
+    behaviorOf: () => ({ sticker: { enabled: true, nudgeChance: 0.8 }, platform: {} }),
+    promptTexts: { render: (_id, vars) => liveRender(vars) },
+    random: () => 0.1,
+  }));
+
+  const line = liveBlockOf(behavior).render({ key: 'qq:group:1' });
+  assert.match(line, /对方刚发来表情/, '0.8 的概率不能被 Math.floor 压成 0');
+});
+
+test('收藏提醒：有人发来新表情时按配置提一句，同一条只提一次', async () => {
+  const dir = tmp();
+  fs.writeFileSync(path.join(dir, 'stickers.json'), JSON.stringify([{ id: 's1', desc: '旧图', url: 'https://public.invalid/a.png' }]));
+  const behavior = createQqStickerBehavior();
+  const session = {};
+  behavior.bindRuntime(ctxOf(dir, {
+    behaviorOf: () => ({ sticker: { enabled: true, collectNudgeChance: 1 }, platform: { stickerCollectEnabled: true } }),
+    stateOf: () => session,
+    recentMessages: () => [{
+      seq: 7,
+      messageId: 7,
+      isSelf: false,
+      media: [{ kind: 'sticker', ref: { url: 'https://public.invalid/new.png' } }],
+    }],
+    promptTexts: { render: (_id, vars) => liveRender(vars) },
+  }));
+
+  const first = liveBlockOf(behavior).render({ key: 'qq:group:1' });
+  assert.match(first, /有人发了表情，想收就 act（op=collect_sticker，messageId=7，remark=…）；不收就正常回。/);
+  assert.equal(liveBlockOf(behavior).render({ key: 'qq:group:1' }), '', '同一条表情不再重复提醒');
+});
+
+test('收藏提醒：关掉收藏或库里已有这张时不提', async () => {
+  const dir = tmp();
+  fs.writeFileSync(path.join(dir, 'stickers.json'), JSON.stringify([{ id: 's1', desc: '旧图', url: 'https://public.invalid/a.png' }]));
+  const behavior = createQqStickerBehavior();
+  behavior.bindRuntime(ctxOf(dir, {
+    behaviorOf: () => ({ sticker: { enabled: true, collectNudgeChance: 1 }, platform: { stickerCollectEnabled: false } }),
+    recentMessages: () => [{
+      seq: 7,
+      messageId: 7,
+      isSelf: false,
+      media: [{ kind: 'sticker', ref: { url: 'https://public.invalid/new.png' } }],
+    }],
+    promptTexts: { render: (_id, vars) => liveRender(vars) },
+  }));
+
+  assert.equal(liveBlockOf(behavior).render({ key: 'qq:group:1' }), '', '收藏功能关掉就不提');
+});

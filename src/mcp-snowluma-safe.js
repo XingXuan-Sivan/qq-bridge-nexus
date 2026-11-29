@@ -171,7 +171,10 @@ async function agentApi(path, init = {}) {
   // 桥接的部分端点会用 200 + {ok:false,error} 表达业务失败（例如发送被审计拦截）。
   // 不检查 body.ok 会把「被拦截」当成「发送成功」上报给模型 —— 模型据此认为消息已发出，
   // 于是不再重试也不告诉用户，是典型的静默错误。
-  if (body && typeof body === 'object' && body.ok === false) {
+  // 例外：act 的「没配上」是正常业务结果（ok:false + miss:true + text 候选），不是失败。
+  // 候选就在 text 里，模型靠它换一个再试；当成错误会把候选吞掉，只剩「未说明原因」。
+  const softMiss = Boolean(body && typeof body === 'object' && body.ok === false && body.miss === true && typeof body.text === 'string');
+  if (body && typeof body === 'object' && body.ok === false && !softMiss) {
     throw new Error(errorText(body.error, '桥接 API 返回 ok:false（未说明原因）'));
   }
   return body;
@@ -757,11 +760,11 @@ const ACT_IMPLS = {
   collect_sticker: {
     label: '收藏表情',
     asset: 'sticker',
-    description: '收藏当前会话里别人发的一张表情/图片到你的 QQ 收藏表情，并可写一句简短备注（如“好图偷了，兄弟”）。messageId 用 inbox_snapshot（op=snapshot） 返回的 messageId 或 seq。注意：不要频繁收藏，只在真的觉得有意思/好用/戳中你时才偷图；收藏后你可以在 act（op=list_stickers） 里看到并继续使用。',
+    description: '收藏当前会话里别人发的一张表情到你的 QQ 收藏表情，攒着以后发；可顺手写一句备注/说明。省略 messageId 时取最近一条别人发的表情。看到合眼缘的顺手收，别刷屏式收藏；收藏后可以在 act（op=list_stickers） 里看到并继续用。',
     shape: {
       key: z.string().describe(KEY_HINT),
       token: z.string().describe(TOKEN_FIELD_HINT),
-      messageId: z.string().describe('要收藏的那条消息的 messageId 或 seq（来自 inbox_snapshot（op=snapshot））'),
+      messageId: z.string().optional().describe('要收藏的那条消息的 messageId 或 seq；省略时取最近一条别人发的表情'),
       remark: z.string().optional().describe('简短备注，最多 20 字，例如“好图偷了，兄弟”'),
       note: z.string().optional().describe('顺手记一句这张表情什么意思（你自己的话，以后按意思挑图）'),
       aliases: z.array(z.string()).optional().describe('可选别名：同一个意思的其他说法，最多 8 个，每个≤24 字')
@@ -769,7 +772,7 @@ const ACT_IMPLS = {
     run: async ({ key, token, messageId, remark, note, aliases }) => {
       try {
         const data = await callStickerAct(key, token, 'collect_sticker', {
-          messageId: String(messageId),
+          ...(messageId != null && String(messageId) ? { messageId: String(messageId) } : {}),
           remark: remark || '',
           note: note || '',
           aliases: aliases || []
@@ -792,6 +795,10 @@ const ACT_IMPLS = {
     run: async ({ key, token, ref }) => {
       try {
         const data = await callStickerAct(key, token, 'send_sticker', { ref: String(ref ?? '') });
+        // 没配上不是错误：把候选原样交给模型，跟工具描述里「换一个再试」保持一致。
+        if (data?.miss === true && typeof data.text === 'string') {
+          return { content: [{ type: 'text', text: data.text }] };
+        }
         return { content: [{ type: 'text', text: serializeModelData(data) }] };
       } catch (error) {
         return { content: [{ type: 'text', text: `发表情失败：${error?.message ?? error}` }], isError: true };

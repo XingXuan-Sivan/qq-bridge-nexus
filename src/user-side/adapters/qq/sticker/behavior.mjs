@@ -101,6 +101,12 @@ const clamp = (value, min, max, fallback) => {
   if (!Number.isFinite(n)) return fallback;
   return Math.min(max, Math.max(min, Math.floor(n)));
 };
+/** 概率专用：概率不能取整，0.8 必须还是 0.8。 */
+const clamp01 = (value, fallback) => {
+  const n = Number(value);
+  if (!Number.isFinite(n)) return fallback;
+  return Math.min(1, Math.max(0, n));
+};
 
 /**
  * 造一个 QQ 表情行为实例。
@@ -366,7 +372,7 @@ export function createQqStickerBehavior() {
     if (existing) {
       return {
         ok: true,
-        text: `这张已经收藏过了（id=${existing.id}${existing.desc ? `，备注：${existing.desc}` : ''}）`,
+        text: `这张已经收藏过了（id=${existing.id}${existing.desc ? `，备注：${existing.desc}` : ''}），现在共 ${state.entries.length} 张`,
         data: { emojiId: existing.id, duplicate: true, entry: existing, remainingHour: remainingHourOf(key, policy) },
       };
     }
@@ -420,7 +426,7 @@ export function createQqStickerBehavior() {
       : null;
     return {
       ok: true,
-      text: `已收进收藏（id=${emojiId}）${remarkInfo ? (remarkInfo.error ? `，备注没写进去（${remarkInfo.error}）` : `，备注：${appliedRemark}`) : ''}${note ? `，说明：${note}` : ''}`,
+      text: `已收进收藏（id=${emojiId}）${remarkInfo ? (remarkInfo.error ? `，备注没写进去（${remarkInfo.error}）` : `，备注：${appliedRemark}`) : ''}${note ? `，说明：${note}` : ''}，现在共 ${state.entries.length} 张`,
       data: { emojiId, duplicate: false, entry, remark: remarkInfo, remainingHour: remainingHourOf(key, policy) },
     };
   }
@@ -598,7 +604,7 @@ export function createQqStickerBehavior() {
   /** 提醒行：按概率决定这一轮说不说，但说不说都不影响「能不能发」。 */
   function nudgeText(key) {
     const behavior = state.rt.behaviorOf?.(key) ?? {};
-    const chance = clamp(behavior?.sticker?.nudgeChance, 0, 1, 0.2);
+    const chance = clamp01(behavior?.sticker?.nudgeChance, 0.2);
     if (chance <= 0) return '';
     const send = sendOpName();
     const line = send
@@ -611,6 +617,56 @@ export function createQqStickerBehavior() {
     const nudge = random() < chance ? line : '';
     if (session) session.stickerNudge = { chance, nudge };
     return nudge;
+  }
+
+  /** 收藏动作的名字：与发送一样现算，不写死工具名。 */
+  function collectOpName() {
+    const opName = state.rt.actionNames?.()?.opName;
+    return typeof opName === 'function' ? String(opName('act', 'collect_sticker')).trim() : '';
+  }
+
+  /**
+   * 本轮可收的那张：最近一条别人发的表情，且库里还没有。
+   * 同一条只提一次——提过就记在会话状态里，不追着念。
+   */
+  function collectCandidate(key) {
+    const messages = state.rt.recentMessages?.(key) ?? [];
+    const latest = [...messages].reverse().find((message) => {
+      const media = message?.media?.[0];
+      return message && !message.isSelf && media && media.kind === 'sticker';
+    });
+    if (!latest) return null;
+    const messageId = text(latest.messageId ?? latest.seq);
+    if (!messageId) return null;
+    const session = state.rt.stateOf?.(key);
+    if (text(session?.stickerCollectAsked) === messageId) return null;
+    const media = latest.media[0];
+    const ref = media.ref ?? media;
+    const emojiId = text(ref.emojiId ?? ref.stickerId);
+    const url = text(ref.url);
+    const known = state.entries.some((entry) => (emojiId && entry.id === emojiId) || (url && entry.url === url));
+    return known ? null : { messageId };
+  }
+
+  /** 收藏提醒：只在「有人刚发了表情、库里还没有」时出现，概率可配。 */
+  function collectNudgeText(key) {
+    const behavior = state.rt.behaviorOf?.(key) ?? {};
+    if (!collectPolicyOf(behavior?.platform).enabled) return '';
+    const chance = clamp01(behavior?.sticker?.collectNudgeChance, 0.3);
+    if (chance <= 0) return '';
+    const candidate = collectCandidate(key);
+    if (!candidate) return '';
+    if (chance < 1 && !(random() < chance)) return '';
+    const collect = collectOpName();
+    const call = collect.includes('）')
+      ? collect.replace(/）$/, `，messageId=${candidate.messageId}，remark=…）`)
+      : collect;
+    const line = call
+      ? `有人发了表情，想收就 ${call}；不收就正常回。`
+      : '有人发了表情，想收就收进收藏；不收就正常回。';
+    const session = state.rt.stateOf?.(key);
+    if (session) session.stickerCollectAsked = candidate.messageId;
+    return line;
   }
 
   /** 稳定块：常驻协议 + 参考名单 + 收藏提示。 */
@@ -630,10 +686,10 @@ export function createQqStickerBehavior() {
     }) ?? '';
   }
 
-  /** 活块：这一轮要不要提一句（抽样与概率都在这里）。 */
+  /** 活块：这一轮要不要提一句（抽样与概率都在这里）。发送与收藏各掷一次，谁中了提谁。 */
   function liveText(key) {
     if (!enabledFor(key) || !capabilityOk() || !state.entries.length) return '';
-    const nudge = nudgeText(key);
+    const nudge = [nudgeText(key), collectNudgeText(key)].filter(Boolean).join(' ');
     return state.rt.promptTexts?.render?.('sticker-live', { 'sticker.nudge': nudge }) ?? '';
   }
 

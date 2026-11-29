@@ -31,7 +31,8 @@ behavior:
     slang: group
   sticker:
     enabled: true
-    nudgeChance: 0.4
+    nudgeChance: 0.8
+    collectNudgeChance: 0.3
     samplePerTurn: 10
     sampleEveryWakes: 4
   platform:

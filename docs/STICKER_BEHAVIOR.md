@@ -81,7 +81,7 @@ QQ 的实现把库、收藏、备注、发送、补说明、台账全部放在 `
 3. 用 md5 去重；`stickerCollectPerHour` 限流。
 4. `add_custom_face` 建表情，拿到 `emoji_id`。
 5. 备注：`REMARK = { label: '备注', maxChars: 10, charset: /[\p{L}\p{N}]/u }` —— 只留汉字/字母/数字，按上限截断；平台拒收时收藏仍成功，但回执带 `remark.error` 并明确说「备注没写进去」。
-6. 同步库并回读 `desc`，与请求不一致时如实告诉模型。
+6. 同步库并回读 `desc`，与请求不一致时如实告诉模型；回执文案带「现在共 N 张」。
 7. 本地认知：`note`（给模型看的说明）、`tags`（匹配与检索用）与平台备注互不覆盖。
 
 ## 6 提示词
@@ -89,13 +89,14 @@ QQ 的实现把库、收藏、备注、发送、补说明、台账全部放在 `
 | 位置 | 内容 |
 |---|---|
 | `src/runtime/prompt-texts/sticker.md` | 稳定块：收藏条数、可用表情、`- 收：`（`act op=collect_sticker`）、`- 发：`（`act op=send_sticker`） |
-| `src/runtime/prompt-texts/sticker-live.md` | 动态块：`- 表情：<判据>…就先发一张再回…`（动作名现算，不写死） |
+| `src/runtime/prompt-texts/sticker-live.md` | 动态块：`- 表情：<发送判据>…` 与/或 `<收藏提醒>`（动作名现算，不写死；两个概率各自掷） |
 | `profiles/platforms/qq/mechanics.md` | 机制细节（什么算一条、怎么读图） |
 | `profiles/platforms/qq/style.md` | 语感：什么时候配、频率、斗图分寸 |
 
 - 块的 id 与角色由平台声明（`sticker` = stable、`sticker-live` = live），核心按 `role` 取块，不认字面 id。
 - 参考名单每 `sampleEveryWakes` 轮换一批，取 `samplePerTurn` 条。
 - 动态行不是「许可」而是**行动判据**（什么时候该发、不发也别硬发）；`nudgeChance=0` 时不出现，但发送动作始终可用。
+- 收藏提醒（`collectNudgeChance`，默认 0.3）只在「最近一条别人发的表情、库里还没有、同一条没提过」时出现；`stickerCollectEnabled=false` 或概率 0 时不出现。
 - 没有「上一轮没配上」的残留提醒：没配上当场就告诉模型。
 
 ## 7 数据

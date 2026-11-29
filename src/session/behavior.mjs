@@ -40,6 +40,7 @@ export const DEFAULT_BEHAVIOR = deepFreeze({
   sticker: {
     enabled: false,
     nudgeChance: 0.2,
+    collectNudgeChance: 0.3,
     samplePerTurn: 8,
     sampleEveryWakes: 4,
   },
@@ -185,6 +186,7 @@ const FIELD_TYPES = Object.freeze({
   'delivery.slang': 'slang',
   'sticker.enabled': 'boolean',
   'sticker.nudgeChance': 'probability',
+  'sticker.collectNudgeChance': 'probability',
   'sticker.samplePerTurn': 'count',
   'sticker.sampleEveryWakes': 'count',
 });
@@ -443,7 +445,8 @@ const FIELD_LABELS = Object.freeze({
   'delivery.commands': { label: '斜杠命令直接执行、不经模型', hint: '' },
   'delivery.slang': { label: '黑话提示给谁看', hint: 'none 不注入 / group 只群聊 / all 全部。' },
   'sticker.enabled': { label: '允许发表情包', hint: '关掉后提示词里不再有表情说明，也不会发。' },
-  'sticker.nudgeChance': { label: '提醒几率', hint: '每轮按这个几率提一句「可以配一张表情」；0 = 不提，1 = 每轮都提。' },
+  'sticker.nudgeChance': { label: '提醒几率', hint: '每轮按这个几率提一句「什么时候该配表情」；0 = 不提，1 = 每轮都提。' },
+  'sticker.collectNudgeChance': { label: '收藏提醒几率', hint: '别人发来表情时，每轮按这个几率提一句「想收就收」；0 = 不提，1 = 每轮都提。' },
   'sticker.samplePerTurn': { label: '每轮给几张参考', hint: '从收藏里随机抽几张列进提示词；0 = 不给参考。' },
   'sticker.sampleEveryWakes': { label: '每几轮换一批参考', hint: '到点重新抽一批，并让表情块重新完整出现一次。' },
 });

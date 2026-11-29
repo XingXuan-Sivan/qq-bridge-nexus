@@ -89,13 +89,13 @@ QQ 的实现把库、收藏、备注、发送、补说明、台账全部放在 `
 | 位置 | 内容 |
 |---|---|
 | `src/runtime/prompt-texts/sticker.md` | 稳定块：收藏条数、可用表情、`- 收：`（`act op=collect_sticker`）、`- 发：`（`act op=send_sticker`） |
-| `src/runtime/prompt-texts/sticker-live.md` | 动态块：`- 提醒：这一轮可调 <发送动作> 配一张表情。`（动作名现算，不写死） |
+| `src/runtime/prompt-texts/sticker-live.md` | 动态块：`- 表情：<判据>…就先发一张再回…`（动作名现算，不写死） |
 | `profiles/platforms/qq/mechanics.md` | 机制细节（什么算一条、怎么读图） |
 | `profiles/platforms/qq/style.md` | 语感：什么时候配、频率、斗图分寸 |
 
 - 块的 id 与角色由平台声明（`sticker` = stable、`sticker-live` = live），核心按 `role` 取块，不认字面 id。
 - 参考名单每 `sampleEveryWakes` 轮换一批，取 `samplePerTurn` 条。
-- 提醒只是「说一句」的许可，不是发送前置；`nudgeChance=0` 时仍可调用发送。
+- 动态行不是「许可」而是**行动判据**（什么时候该发、不发也别硬发）；`nudgeChance=0` 时不出现，但发送动作始终可用。
 - 没有「上一轮没配上」的残留提醒：没配上当场就告诉模型。
 
 ## 7 数据

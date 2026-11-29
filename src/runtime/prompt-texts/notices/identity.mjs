@@ -63,11 +63,11 @@ export function blockRefStyle(prompt) {
   );
 }
 
-/** 没变时代替完整内容的一行：表情包机制。 */
+/** 没变时代替完整内容的一行：表情包机制。折叠时也要留一句「怎么发」，否则这一轮就没有可执行动作。 */
 export function blockRefSticker() {
   return fill(
     'identity.blockRefSticker',
-    '【表情包】和上次一样，没有变化。',
+    '【表情包】和上次一样，没有变化；想配一张就调 act（op=send_sticker），ref 写一句意思。',
     {},
   );
 }

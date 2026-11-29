@@ -88,7 +88,7 @@ const SAMPLE_VARS = {
   'wake.exchanges': '3',
   'wake.exchange_note': '（第 3 次交接）',
   'sticker.total': 42,
-  'sticker.nudge': '这一轮可调 act（op=send_sticker）配一张表情。',
+  'sticker.nudge': '对方刚发来表情、这话有情绪/梗、或三五轮没配过，就先发一张再回。发用 act（op=send_sticker），ref 写一句意思；否则正常回。',
   'sticker.sample': '吃瓜、摸鱼、笑死、盯——、大哭、诶嘿、原来如此、你继续编',
   'sticker.send': 'act（op=send_sticker）',
   'sticker.collect': '用 act（op=collect_sticker） 收进收藏（note 写"什么意思"给自己看、remark 写界面短名取前 10 个汉字/字母/数字、tags 给几个说法），messageId 可省。',

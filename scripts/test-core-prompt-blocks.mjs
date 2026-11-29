@@ -65,7 +65,7 @@ test('memory：local-digest 可关、注入上限可配', async () => {
 
 test('core-stickers：一个块一个标题；许可常驻，提醒只是多一行', async () => {
   // 只认块内机制行：语感那节也以【表情包】开头，拿标题当存在标记会误判。
-  const markers = ['- 发：', '- 收：', '- 可用表情：', '- 提醒：'];
+  const markers = ['- 发：', '- 收：', '- 可用表情：', '- 表情：'];
   const stickers = [{ id: 'st1', resId: 'st1', url: 'https://public.invalid/a.png', md5: 'st1', desc: '开心小猫', tags: ['开心'] }];
   const files = { 'state/stickers.json': stickers };
 
@@ -83,7 +83,7 @@ test('core-stickers：一个块一个标题；许可常驻，提醒只是多一�
   assert.match(always, /- 发：想配一张时，单独调 act（op=send_sticker）/);
   assert.match(always, /- 可用表情：开心小猫。/);
   assert.match(always, /- 收：用 act（op=collect_sticker） 收进收藏/);
-  assert.match(always, /- 提醒：这一轮可调 act（op=send_sticker）配一张表情。/);
+  assert.ok(always.includes('- 表情：对方刚发来表情、这话有情绪/梗、或三五轮没配过，就先发一张再回。发用 act（op=send_sticker），ref 写一句意思；否则正常回。'));
   assert.ok(always.indexOf('- 收：') < always.indexOf('- 发：'), '说明顺序：收 → 发');
   assert.ok(always.indexOf('- 发：') < always.indexOf('- 可用表情：'), '说明顺序：发 → 可用表情');
 
@@ -97,7 +97,7 @@ test('core-stickers：一个块一个标题；许可常驻，提醒只是多一�
   assert.match(never, /【表情包】收藏里有 1 个表情/);
   assert.match(never, /- 发：/);
   assert.match(never, /- 收：/);
-  assert.equal(never.includes('- 提醒：'), false, '概率 0 就不提醒');
+  assert.equal(never.includes('- 表情：'), false, '概率 0 就不提醒');
 
   const disabled = await capture({ promptBlocks: { 'core-stickers': { enabled: false } } }, { sticker: { enabled: true, nudgeChance: 1 } }, files);
   assert.equal(markers.some((line) => disabled.includes(line)), false, '关掉后不应再出现表情块');
@@ -138,7 +138,7 @@ test('core-continuity：续期走同一条块渲染，声明 continuity 的块�
     const text = (bridge.calls.prompts.at(-1)?.content ?? []).map((part) => String(part?.text ?? '')).join('\n');
     assert.match(text, /（接着上面那段说。）/, '续期正文要跟着出现');
     assert.match(text, /【表情包】收藏里有 1 个表情/, '声明了 continuity 的表情块跟着出现');
-    assert.match(text, /- 提醒：这一轮可调 act（op=send_sticker）配一张表情。/, '续期照常掷提醒');
+    assert.ok(text.includes('- 表情：对方刚发来表情'), '续期照常掷提醒');
     assert.doesNotMatch(text, /【会话令牌】/, '只声明 wake 的块不跟着出现');
     assert.doesNotMatch(text, /【进行中的话题】/, '记忆块也不跟着出现');
   } finally {

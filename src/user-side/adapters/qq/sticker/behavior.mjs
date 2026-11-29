@@ -601,7 +601,9 @@ export function createQqStickerBehavior() {
     const chance = clamp(behavior?.sticker?.nudgeChance, 0, 1, 0.2);
     if (chance <= 0) return '';
     const send = sendOpName();
-    const line = send ? `这一轮可调 ${send}配一张表情。` : '这一轮可以配一张表情。';
+    const line = send
+      ? `对方刚发来表情、这话有情绪/梗、或三五轮没配过，就先发一张再回。发用 ${send}，ref 写一句意思；否则正常回。`
+      : '对方刚发来表情、这话有情绪/梗、或三五轮没配过，就先发一张再回；否则正常回。';
     if (chance >= 1) return line;
     const session = state.rt.stateOf?.(key);
     const cached = session?.stickerNudge;

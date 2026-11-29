@@ -148,8 +148,8 @@ await test('提示词：发行指向 act（op=send_sticker），提醒行不带�
   const block = h.stickerBlockTextV2(KEY);
   assert.match(block, /- 发：想配一张时，单独调 act（op=send_sticker）/);
   assert.equal(block.includes('[[表情:'), false, '正文标记已经不存在');
-  const nudge = block.split('\n').find((item) => item.startsWith('- 提醒：')) ?? '';
-  assert.match(nudge, /这一轮可调 act（op=send_sticker）配一张表情。/);
+  const nudge = block.split('\n').find((item) => item.startsWith('- 表情：')) ?? '';
+  assert.match(nudge, /对方刚发来表情、这话有情绪\/梗、或三五轮没配过，就先发一张再回。发用 act（op=send_sticker）/);
   assert.equal(nudge.includes('[['), false);
 });
 

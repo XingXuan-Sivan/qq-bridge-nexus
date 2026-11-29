@@ -2346,8 +2346,17 @@ let mediaSweepTimer = null;
     registerCoreBlock({
       id: 'core-stickers', label: '表情包', slot: 'resources', priority: 170,
       profiles: ['wake', 'continuity'], timing: 'every-wake',
-      // 稳定部分（标题、发、收）按台账折叠成一行引用；参考名字、提醒、上次没配上这些每轮会变的行照给。
-      render: ({ stickerText } = {}) => stickerText || ''
+      // 稳定部分（标题、发、收）按台账折叠成一行引用；参考名字每轮照给。
+      render: ({ stickerStableText } = {}) => stickerStableText || ''
+    });
+    // 「这一轮要不要配一张」是行动决策，放在末尾的行动槽，模型收尾前才会真把它当选项；
+    // 稳定部分折成引用后它仍然每轮可见，不跟着一起消失。
+    registerCoreBlock({
+      id: 'core-sticker-nudge', label: '表情提醒', slot: 'action', priority: 85,
+      profiles: ['wake', 'continuity'], timing: 'every-wake',
+      render: ({ stickerNudgeText } = {}) => (
+        cfg.promptBlocks?.['core-stickers']?.enabled === false ? '' : (stickerNudgeText || '')
+      )
     });
     // 段内续谈的正文：续期只带「上一句 + 这段时间的新消息」，所以它自己就是一个块——
     // 这样续期和唤醒走同一条渲染链路，想跟着续期出现的块只要声明 continuity。
@@ -4753,17 +4762,16 @@ let mediaSweepTimer = null;
     return behaviorBlockText('live', key);
   }
 
+  /** 按台账结果渲染稳定部分：引用行替代整段，供 resources 槽的 core-stickers 使用。 */
+  function stickerStableRenderedV2(key, plan) {
+    const stable = stickerStableTextV2(key);
+    if (!stable) return '';
+    return plan && plan.delivery === 'ref' ? BLOCK_REFS.sticker : stable;
+  }
+
   /** 完整块文本：管理端预览、以及没有台账上下文时用。 */
   function stickerBlockTextV2(key) {
     return [stickerStableTextV2(key), stickerLiveTextV2(key)].filter(Boolean).join('\n');
-  }
-
-  /** 按台账结果渲染：引用行替代稳定部分，动态行照给。 */
-  function stickerBlockRenderedV2(key, plan) {
-    const stable = stickerStableTextV2(key);
-    if (!stable) return '';
-    const head = plan && plan.delivery === 'ref' ? BLOCK_REFS.sticker : stable;
-    return [head, stickerLiveTextV2(key)].filter(Boolean).join('\n');
   }
 
   function slangBlockText(key) {
@@ -15716,7 +15724,8 @@ let mediaSweepTimer = null;
       agentToken: st.agentToken,
       // 操作者预写的「初始提示词」只在首次唤醒给（之后它已经在这条会话上下文里了）。
       initialPromptText: reason === 'bootstrap' ? formatInitialPromptV2(key) : '',
-      stickerText: stickerBlockRenderedV2(key, blockPlan?.sticker),
+      stickerStableText: stickerStableRenderedV2(key, blockPlan?.sticker),
+      stickerNudgeText: stickerLiveTextV2(key),
       memoryQuery: memoryQueryV2(st),
       peopleText: ext.peopleBlockFor(key, presentIds),
       participationText: formatParticipationV2(st),

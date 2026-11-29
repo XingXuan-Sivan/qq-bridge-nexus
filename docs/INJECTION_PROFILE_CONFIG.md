@@ -88,6 +88,7 @@
 | `core-proactivity` | behavior / 150 | every-wake | wake | — |
 | `core-skills` | resources / 160 | every-wake | wake | — |
 | `core-stickers` | resources / 170 | every-wake | wake + continuity | — |
+| `core-sticker-nudge` | action / 85 | every-wake | wake + continuity | — |
 | `core-reply-rhythm` | situation / 180 | every-wake | wake | — |
 | `core-state` | situation / 190 | every-wake | wake | — |
 | `core-wake-info` | situation / 200 | every-wake | wake | — |
@@ -105,7 +106,7 @@
 
 - 上限一列写「—」的是不限，但仍受 `limits.promptBlocks.perBlockDefault` 兜底与总量告警约束。
 - 部分块正文内部的预算由块自己决定（如技能清单按 `skills.maxChars`、黑话表按条数），不占注册表的 `maxChars`。
-- `core-stickers` 只有一个块、一个【表情包】标题，分两层渲染（见 `docs/STICKER_BEHAVIOR.md` §5）：**稳定机制**住 `src/runtime/prompt-texts/sticker.md`（标题 + 收藏条数 + 「发」+「可用表情」+「收」），**动态行**住 `sticker-live.md`（`nudgeChance` 命中的「提醒」）。折叠只作用于稳定部分：指纹没变时换成 `【表情包】和上次一样，没有变化（要配图就调 send_sticker）。`，动态行照给；参考名单每 `sampleEveryWakes` 轮换一批或收藏条数变了，稳定文本换指纹、整块重新完整给一次；库为空、能力关掉或总开关关掉时整块不渲染。
+- `core-stickers` 拆成两块（见 `docs/STICKER_BEHAVIOR.md` §6）：**稳定机制**住 `src/runtime/prompt-texts/sticker.md`（标题 + 收藏条数 + 「发」+「可用表情」+「收」），走 resources 槽、按台账折叠，指纹没变时换成 `【表情包】和上次一样，没有变化；想配一张就调 act（op=send_sticker），ref 写一句意思。`；**动态判据行**住 `sticker-live.md`（`nudgeChance` 命中的 `- 表情：…`），由 `core-sticker-nudge` 挂在 action 槽末尾，每轮独立渲染、不参与折叠。关闭 `core-stickers` 会同时关掉判据行；参考名单每 `sampleEveryWakes` 轮换一批或收藏条数变了，稳定文本换指纹、整块重新完整给一次；库为空、能力关掉或总开关关掉时两块都不渲染。
 
 ### 2.4 三条渲染路径
 

@@ -136,6 +136,24 @@ for (const id of pilotIds) {
   ok(new RegExp(`id="section-${id}" data-page="${id}"[^>]*>\\s*(?:<!--[\\s\\S]*?-->\\s*)?<\\/section>`).test(html), `index.html 的 #section-${id} 已清空（只留容器）`);
 }
 
+console.log('## 页面切入动画：只由壳层的路由表面驱动');
+const layoutCss = fs.readFileSync(path.join(ROOT, 'public', 'console', 'css', 'layout.css'), 'utf8');
+const routerSource = fs.readFileSync(path.join(ROOT, 'public', 'console', 'js', 'router.js'), 'utf8');
+// 页面宿主不能挂动画：过半页面是 .page-stack（display:contents），挂在宿主的动画不会生效。
+ok(/#mainContent\.is-entering > \.page-heading,[\s\S]{0,80}#mainContent\.is-entering > \.grid \{[\s\S]{0,80}animation:pageIn/.test(layoutCss),
+  '切入动画只有一个来源：#mainContent.is-entering 的页头 + 内容栅格');
+ok(!/\[data-page\]:not\(\[hidden\]\)\s*\{[^}]*animation/.test(layoutCss), '不再给页面宿主 [data-page] 挂切入动画');
+ok(!/\.page-heading\s*\{[^}]*animation/.test(layoutCss), '页头不自带动画，跟随路由表面');
+ok(/classList\.remove\('is-entering'\)[\s\S]{0,160}?void surface\.offsetWidth[\s\S]{0,160}?classList\.add\('is-entering'\)/.test(routerSource),
+  '切页时移除 → 回流 → 重新加上，动画才会重放');
+ok(/if \(page !== previousPage\) \{[\s\S]{0,220}?classList\.add\('is-entering'\)/.test(routerSource),
+  '只有真正换页面才重放动画（同页的分段 / 标签切换不闪整页）');
+for (const page of pageDirs) {
+  const pageCss = page.css ? fs.readFileSync(page.css, 'utf8') : '';
+  ok(!/@keyframes/.test(pageCss) && !/(^|[\s;}])animation\s*:/.test(pageCss),
+    `pages/${page.id}/page.css 不自带入场动画（壳层已统一）`);
+}
+
 console.log('## C7：界面 IA（平台页）');
 ok(!pageDirs.some((entry) => entry.id === 'behavior'), 'pages/behavior/ 已删除（四标签拆成平台页）');
 ok(!pageDirs.some((entry) => entry.id === 'runtime'), 'pages/runtime/ 已删除（配置搬进平台详情）');

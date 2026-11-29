@@ -194,6 +194,17 @@ export function setConsolePage(page, { updateHash = true, focus = false, target 
     el.hidden = el.dataset.page !== page;
   });
   void hydratePage(page);
+  // 切入动画只在「换页面」时重放：同一页内的分段 / 标签切换（sub、tab 变化）不重播，
+  // 否则整页会跟着闪一下。动画规则在 css/layout.css 的 #mainContent.is-entering，
+  // 页面自己不需要（也不允许）写入场动画。移除 → 回流 → 再加回，动画才会重播。
+  if (page !== previousPage) {
+    const surface = document.getElementById('mainContent');
+    if (surface) {
+      surface.classList.remove('is-entering');
+      void surface.offsetWidth;
+      surface.classList.add('is-entering');
+    }
+  }
   applyRoute(page, currentSub, currentTab);
   // 导航按钮走的是 pushState，不会触发 hashchange/popstate；挂在 body 上的浮动组件
   // （如右下角操作组）只能靠这个事件知道自己该不该显示，否则会跨页残留。

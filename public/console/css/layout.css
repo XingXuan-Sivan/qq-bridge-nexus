@@ -743,13 +743,13 @@ button.metric {
   box-shadow:inset 3px 0 0 var(--accent)
 }
 
-[data-page]:not([hidden]) {
+/* 切入动画只有一个来源：被路由替换的表面（页头 + 内容栅格）。
+   页面宿主不能挂动画——过半页面是 .page-stack（display:contents，不生成盒子），
+   挂在宿主的动画会空转；页面自己也不要写 animation，静态测试会拦。
+   页面切换时由 js/router.js 重放：移除 is-entering → 回流 → 再加回来。 */
+#mainContent.is-entering > .page-heading,
+#mainContent.is-entering > .grid {
   animation:pageIn .26s ease both
-}
-
-.overview-summary,
-.page-heading {
-  animation:pageIn .3s ease both
 }
 
 /* .modal 的入场动画在 components/modal/modal.css。 */
@@ -760,9 +760,8 @@ button.metric {
 @media(prefers-reduced-motion:reduce) {
   .bg-decor::before,
   .bg-decor::after,
-  [data-page]:not([hidden]),
-  .overview-summary,
-  .page-heading,
+  #mainContent.is-entering > .page-heading,
+  #mainContent.is-entering > .grid,
   .modal,
   .search-results:not([hidden]) {
     animation:none

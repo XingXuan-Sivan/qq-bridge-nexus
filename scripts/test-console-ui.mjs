@@ -1640,11 +1640,11 @@ try {
     await calmPage.waitForFunction(() => document.getElementById('statusText')?.textContent !== '正在连接…');
     const motion = await calmPage.evaluate(() => ({
       decor: getComputedStyle(document.querySelector('.bg-decor'), '::before').animationName,
-      page: getComputedStyle(document.querySelector('[data-page="overview"]')).animationName,
+      page: getComputedStyle(document.querySelector('#mainContent > .grid')).animationName,
       transition: getComputedStyle(document.querySelector('button')).transitionDuration,
     }));
     assert.equal(motion.decor, 'none', '背景动效应在 reduced-motion 下关闭');
-    assert.equal(motion.page, 'none', '页面切换动画应在 reduced-motion 下关闭');
+    assert.equal(motion.page, 'none', '页面切入动画应在 reduced-motion 下关闭');
     assert.equal(motion.transition, '0s', '过渡应在 reduced-motion 下关闭');
     await calm.close();
   });

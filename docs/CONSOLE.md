@@ -139,6 +139,7 @@ mountCard(host, spec)   // 替换宿主内容并返回 section
 - 固定输出 `<section class="card span-all">`，`title` 写成 `<h2>`；`note` 写成 `h2[data-note]`，由 CSS `::after` 渲染到卡片头右侧。
 - `actions` 放卡片头右侧；`description` 是标题下的说明（HTML 片段，调用方负责转义）；`body` 包进 `.card-body`；`footer` 包进 `.card-foot`。
 - 卡片宿主用 `<div class="page-stack">`（`display:contents`），否则卡片会被宿主挤成半宽。
+- 页面切入动画不属于页面：它在壳层的路由表面上（`.page-heading` 与 `.grid` 一起淡入，规则见 §6）。页面 CSS/JS 不写 `animation` / `@keyframes`，新页面零配置自动获得。
 - 无标题的分组卡用 `className:'is-group'` + `collapseHtml`，或只给 `body`。
 
 ### 4.2 折叠面板 `collapse`
@@ -249,6 +250,7 @@ tileHtml({ id, title, icon, badges, description, tags, error, actions, body, int
 - **写载荷基线原样**（`scripts/console-ui-contracts.json`，逐条比对 `method` + `path` + `body`）：统计面板、平台注册表、会话档案、配置写入这些既有写口都在基线里；改造后新增的只读页面（工具面）与平台详情改版不进基线，由专项用例覆盖。
 - **基线是改造前的快照**：录制时控制台仍是 `scripts/fixtures/console.before.html` 那一版，所以基线只认「改造前就有的写口」。改造后新加的写口不进基线（每条都有专项用例），由夹具的 `unknownRequests` 兜住「调了没人认领的路线」。
 - 14 个导航目标（`consolePages` 的键，按「管理 / 聊天行为 / 扩展」三组平铺）全部可达、轮询不清草稿；移动/平板无文档级横向溢出；深色模式跟随系统偏好；`prefers-reduced-motion` 关装饰动画。
+- **切入动画只有一个来源**：`css/layout.css` 的 `#mainContent.is-entering > .page-heading` 与 `> .grid`，由 `js/router.js` 在每次切页时「移除 → 回流 → 重新加上」重放；页面 CSS 不得出现 `@keyframes` / `animation`（`scripts/test-console-static.mjs` 会拦）。页面宿主 `.page-stack` 是 `display:contents`，把动画挂在宿主上不会生效，这正是它必须留在壳层的原因。
 
 契约确实变了才重录：`node scripts/test-console-ui.mjs --accept-contracts`，并在提交信息里写明原因。
 

@@ -53,7 +53,7 @@ node scripts/test-console-ui.mjs --artifacts=docs/ui-verification
 - 手机 390px 与平板 768px 下九个视图没有页面级横向溢出。
 - 深色模式：切换生效、写入 `localStorage`、刷新后保持、`aria-pressed` 与 `color-scheme` 同步、正文对比度 ≥ 7:1、深色下 390 / 768px 无横向溢出。
 - 未做选择时跟随系统 `prefers-color-scheme`。
-- `prefers-reduced-motion: reduce` 下关闭背景动效、页面切换动画与过渡。
+- `prefers-reduced-motion: reduce` 下关闭背景动效、页面切入动画（`#mainContent > .grid`）与过渡。
 - 人格管理全流程：新建 → 点列表载入编辑（内容回填、按钮切到「保存修改」）→ 保存修改 → 改名保存（先重命名再保存）→ 删除（确认框自动接受），每步都断言列表随之更新。
 - 仿真提示词：默认可查看且只读、解锁后可编辑、保存后回到只读并提示「需重启 DSH」。
 - DSH 模型：提供方 / 模型 / 思考强度三个下拉联动、档位来自 DSH 目录（含 off）、默认 max；换到第三方提供方时提示隐私 / 价格未覆盖 / 看图未知，无档位模型的强度下拉置灰；保存请求体正确，并断言页面明示会连带修改 DSH 全局默认。

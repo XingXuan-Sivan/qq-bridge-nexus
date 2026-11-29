@@ -5004,17 +5004,19 @@ let mediaSweepTimer = null;
   /**
    * 这一轮要不要提一句「可以配一张表情」：一次唤醒掷一次，结果缓存在会话状态里。
    *
-   * 几率只管提醒：0 不提醒，1 每轮都提；提醒行只给对象和指路，语法不在这里复述。
+   * 几率只管提醒：0 不提醒，1 每轮都提；提醒行给个当轮参考当例子，省得模型知道该配图
+   * 却想不出名字——语法本身仍在稳定段里讲。
    */
-  function stickerNudgeV2(key) {
+  function stickerNudgeV2(key, example = '') {
     const sticker = behaviorOf(key).sticker;
     const chance = Math.max(0, Math.min(1, Number(sticker.nudgeChance ?? 0.2)));
     if (chance <= 0) return { chance, nudge: '' };
-    const line = '这一轮可以配一张表情，写法见上。';
+    const name = String(example ?? '').trim();
+    const line = name ? `这一轮可以配一张表情，比如 [[表情:${name}]]。` : '这一轮可以配一张表情，写法见上。';
     if (chance >= 1) return { chance, nudge: line };
     const state = getSocialV2State(key);
-    if (!state.stickerNudge || state.stickerNudge.chance !== chance) {
-      state.stickerNudge = { chance, nudge: Math.random() < chance ? line : '' };
+    if (!state.stickerNudge || state.stickerNudge.chance !== chance || state.stickerNudge.example !== name) {
+      state.stickerNudge = { chance, example: name, nudge: Math.random() < chance ? line : '' };
     }
     return { chance, nudge: state.stickerNudge.nudge };
   }
@@ -5074,7 +5076,8 @@ let mediaSweepTimer = null;
     if (!sticker.enabled || !platformCapabilityV2('sticker') || !stickerEntries.length) return '';
     const provider = stickerProviderV2(key);
     if (!provider) return '';
-    const { nudge } = stickerNudgeV2(key);
+    const sample = stickerSampleV2(key);
+    const { nudge } = stickerNudgeV2(key, sample ? sample.split('、')[0] : '');
     const state = getSocialV2State(key);
     const miss = state.stickerMissShown
       ? (state.stickerMissShown.near?.length

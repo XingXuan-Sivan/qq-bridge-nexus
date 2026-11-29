@@ -11,7 +11,7 @@ import {
   readStickerRequests,
 } from '../src/stickers/protocol.mjs';
 
-test('独立成行的标记被剥掉，正文按原顺序保留', () => {
+test('单独一行的标记被剥掉，正文按原顺序保留', () => {
   const out = readStickerRequests('行\n[[表情:吃瓜]]\n好耶');
   assert.equal(out.text, '行\n好耶');
   assert.deepEqual(out.requests, [{ intent: '吃瓜', raw: '[[表情:吃瓜]]' }]);
@@ -23,14 +23,18 @@ test('标记在前、在后、夹在中间都能剥掉，且不留空行', () =>
   assert.equal(
     readStickerRequests('前\n[[表情:笑]]\n中\n[[表情:哭]]\n后').text,
     '前\n中\n后',
-    '同一名字只认第一个，第二个整行剥掉（不重复执行）',
+    '同一名字只认第一个，第二个摘掉（不重复执行）',
   );
 });
 
-test('句子中间的不认，原样保留', () => {
+test('写在句子中间也认：只摘标记，句子其余部分照留', () => {
   const out = readStickerRequests('今天[[表情:无语]]真服了');
-  assert.equal(out.text, '今天[[表情:无语]]真服了');
-  assert.deepEqual(out.requests, []);
+  assert.equal(out.text, '今天真服了');
+  assert.deepEqual(out.requests, [{ intent: '无语', raw: '[[表情:无语]]' }]);
+
+  const tail = readStickerRequests('这价听着心里发毛 [[表情:惊讶]]');
+  assert.equal(tail.text, '这价听着心里发毛');
+  assert.deepEqual(tail.requests, [{ intent: '惊讶', raw: '[[表情:惊讶]]' }]);
 });
 
 test('代码块与行内代码里的不认', () => {
@@ -45,6 +49,10 @@ test('转义写法去掉反斜杠后保留为正文', () => {
   const out = readStickerRequests('\\[[表情:吃瓜]]');
   assert.equal(out.text, '[[表情:吃瓜]]');
   assert.deepEqual(out.requests, []);
+
+  const inline = readStickerRequests('示范：\\[[表情:吃瓜]] 这样写');
+  assert.equal(inline.text, '示范：[[表情:吃瓜]] 这样写');
+  assert.deepEqual(inline.requests, []);
 });
 
 test('全角括号与全角冒号也认', () => {
@@ -53,10 +61,14 @@ test('全角括号与全角冒号也认', () => {
   assert.deepEqual(out.requests, [{ intent: '吃瓜', raw: '［［表情：吃瓜］］' }]);
 });
 
-test('未注册的指令整行剥掉并标注 known=false，不漏进聊天', () => {
+test('未注册的指令只摘标记，不漏进聊天', () => {
   const parsed = readStickerRequests('好\n[[语音:在吗]]');
   assert.equal(parsed.text, '好');
   assert.deepEqual(parsed.requests, []);
+
+  const inline = readStickerRequests('行 [[语音:在吗]] 收');
+  assert.equal(inline.text, '行  收');
+  assert.deepEqual(inline.requests, []);
 });
 
 test('参数超长或为空按正文保留（这是写法错误，不是一次请求）', () => {
@@ -66,10 +78,14 @@ test('参数超长或为空按正文保留（这是写法错误，不是一次�
   assert.equal(readStickerRequests('[[表情]]').text, '[[表情]]');
 });
 
-test('同一行写两个标记不算合法标记', () => {
+test('同一行写两个标记：只认第一个，第二个摘掉', () => {
   const two = '[[表情:吃瓜]][[表情:笑]]';
-  assert.equal(readStickerRequests(two).text, two);
-  assert.deepEqual(readStickerRequests(two).requests, []);
+  assert.equal(readStickerRequests(two).text, '');
+  assert.deepEqual(readStickerRequests(two).requests, [{ intent: '吃瓜', raw: '[[表情:吃瓜]]' }]);
+
+  const inline = '两个 [[表情:吃瓜]] 与 [[表情:笑]]';
+  assert.equal(readStickerRequests(inline).text, '两个  与');
+  assert.deepEqual(readStickerRequests(inline).requests, [{ intent: '吃瓜', raw: '[[表情:吃瓜]]' }]);
 });
 
 test('意图归一：合并空白、剥成对引号、压到 32 字', () => {

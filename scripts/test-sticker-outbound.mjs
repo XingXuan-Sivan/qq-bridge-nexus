@@ -104,6 +104,16 @@ await test('标记不占正文：剥掉之后文字照发，图片作为单独�
   assert.deepEqual(readLedger(h).filter((row) => row.result === 'sent').map((row) => row.intent), ['fixture-sticker']);
 });
 
+await test('标记写在句子中间也认：摘掉标记，文字照发', async ({ h, post, sent }) => {
+  const res = await post('/api/outbox/say', { key: KEY, messages: ['这价听着心里发毛 [[表情:fixture-sticker]]'] });
+  assert.equal(res.status, 200, JSON.stringify(res.json));
+  assert.deepEqual(res.json.messages, ['这价听着心里发毛'], '句子保留，标记摘掉');
+  await waitFor(() => readLedger(h).some((row) => row.result === 'sent'), { label: '行内标记也要发图' });
+  const textCall = sent.find((call) => SEND_ACTION.test(call.url) && call.body.message.some((seg) => seg.type === 'text'));
+  assert.equal(textCall?.body.message.find((seg) => seg.type === 'text')?.data?.text, '这价听着心里发毛', '标记不能漏成正文');
+  assert.equal(sent.filter((call) => SEND_ACTION.test(call.url) && call.body.message.some((seg) => seg.type === 'image')).length, 1);
+});
+
 await test('一轮只认一张：第二个请求被丢，台账记 repeated', async ({ h, post, sent }) => {
   const res = await post('/api/outbox/say', { key: KEY, messages: ['[[表情:fixture-sticker]]', '[[表情:另找一张]]'] });
   assert.equal(res.status, 200, JSON.stringify(res.json));
@@ -156,6 +166,8 @@ await test('提示词里给几张参考：按配置随机抽', {
   for (const label of line.split('：')[1].split('。')[0].split('、')) {
     assert.ok(['吃瓜', '摸鱼', '笑死'].includes(label), `参考名字来自库：${label}`);
   }
+  const nudge = block.split('\n').find((item) => item.startsWith('- 提醒：'));
+  assert.match(nudge ?? '', /这一轮可以配一张表情，比如 \[\[表情:(吃瓜|摸鱼|笑死)\]\]。/, '提醒行带一个当轮参考当例子');
 });
 
 await test('参考上限 0 就不列名字：只留协议', {

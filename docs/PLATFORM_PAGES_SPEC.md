@@ -186,7 +186,7 @@
 > 由平台在 `behaviorFields:` 里声明（QQ 的四个：`stickerCollectEnabled`、`stickerCollectPerHour`、
 > `stickerMaxBytes`、`stickerRemarkMaxChars`，都写 `group: sticker`），
 > 和上面三键显示在同一张「表情包」卡里。
-> 发送写在正文里：单独一行 `[[表情:意思]]`，由平台的 `stickerProvider` 挑图，见 `docs/STICKER_PROTOCOL.md`。
+> 发送写在正文里：`[[表情:意思]]`（句子里也认），由平台的 `stickerProvider` 挑图，见 `docs/STICKER_PROTOCOL.md`。
 
 ### 3.4b 平台自定义字段（`behaviorFields`）
 

@@ -29,6 +29,8 @@ export const PLATFORM_TOOLS = Object.freeze([
   { flag: 'slangSubmit', label: '提交黑话候选', names: ['qq_slang_submit'], risk: 'state' },
   { flag: 'say', label: '发消息', names: ['qq_send'], risk: 'send' },
   { flag: 'sendPoke', label: '拍一拍', names: ['qq_send_poke'], risk: 'send' },
+  // 发表情没有独立宿主工具：op 由平台行为声明，统一走 act 分派；这个 flag 只决定它出不出现在 act 枚举里。
+  { flag: 'sendSticker', label: '发表情', names: [], risk: 'send' },
   { flag: 'sendVoice', label: '发语音', names: ['qq_send_voice', 'qq_list_voices'], risk: 'send', defaultOff: true },
   { flag: 'webImage', label: '搜索/发送网图', names: ['qq_search_images', 'qq_preview_image', 'qq_send_web_image'], risk: 'send', defaultOff: true },
   { flag: 'collectSticker', label: '收藏表情', names: ['qq_collect_sticker'], risk: 'state' },
@@ -76,8 +78,8 @@ const TOOL_GROUP_DEFS = Object.freeze([
   {
     id: 'act',
     label: '做动作',
-    note: '消息之外的动作：拍一拍、收藏表情、写表情备注、查看收藏。',
-    covers: ['sendPoke', 'collectSticker', 'setStickerRemark', 'stickerNote', 'listStickers', 'getStickerImage'],
+    note: '消息之外的动作：拍一拍、发表情、收藏表情、写表情备注、查看收藏。',
+    covers: ['sendPoke', 'sendSticker', 'collectSticker', 'setStickerRemark', 'stickerNote', 'listStickers', 'getStickerImage'],
   },
   {
     id: 'memory',

@@ -26,6 +26,7 @@ import { SENSITIVE_RE } from './sensitive.js';
 import { serializeModelData } from './qq-model-view.js';
 import { TOKEN_FIELD_HINT as IDENTITY_TOKEN_FIELD_HINT } from './runtime/prompt-texts/notices/identity.mjs';
 import { TOOL_GROUPS, declaredToolFlags, catalogEntry, describeToolGroups, toolGroup } from './tools/catalog.mjs';
+import { actOpsOf } from './tools/actions.mjs';
 // 平台自己声明表情动作（op 名 + 目录 flag）；这个进程按平台实现裁剪工具面，
 // 没有表情能力的平台不会看到收藏/看图这些 op。
 import './user-side/builtin.mjs';
@@ -58,16 +59,6 @@ configureKeys({ platform: userPlatformId, types: readPlatformConversationTypes({
 // 注册发生在模块加载期，改完声明后要重启 Agent 平台才会刷新清单。
 const declaredTools = readPlatformTools({ root: PLATFORMS_ROOT, id: userPlatformId });
 cfg.tools = declaredToolFlags(declaredTools);
-const stickerOps = (() => {
-  try {
-    if (typeof userPlatform !== 'function') return new Set();
-    useUserPlatform(userPlatformId);
-    const actions = userPlatform(userPlatformId)?.sticker?.actions ?? [];
-    return new Set((Array.isArray(actions) ? actions : []).map((item) => item?.op).filter(Boolean));
-  } catch {
-    return new Set();
-  }
-})();
 
 function getConfig() {
   return loadConfig();
@@ -423,31 +414,6 @@ defineOp(
   }
 );
 
-if (cfg.tools?.sendPoke !== false) {
-  defineOp(
-    'qq_send_poke',
-    '发送 QQ 拍一拍（群聊/私聊）。适合用“戳一下”代替一句废话、提醒对方、自然回应别人的拍一拍，或偶尔主动戳一下正在聊的人/熟人——这样更拟真；但别频繁，真人不会一直戳人。群聊必须传 targetUserId（要拍的群友 QQ 号，可从 get_member（op=get_active_members） / inbox_snapshot（op=snapshot） 的 userId 获取）；私聊可不传 targetUserId（默认拍当前私聊对象）。必须携带会话令牌 token，发送会受桥接白名单与发送频率限制。',
-    {
-      key: z.string().describe('会话 key，格式 <平台>[@<账号>]:<类型>:<id>，例如 qq:group:123456789'),
-      token: z.string().describe(TOKEN_FIELD_HINT),
-      targetUserId: z.union([z.number(), z.string()]).optional().describe('要拍的群友 QQ 号（群聊必填；私聊可选）')
-    },
-    async ({ key, token, targetUserId }) => {
-      try {
-        const data = await agentApi('/api/socialV2/send-poke', {
-          method: 'POST',
-          body: JSON.stringify({ key, targetUserId: targetUserId != null ? String(targetUserId) : '' }),
-          headers: { 'x-agent-token': token },
-          timeoutMs: 60000
-        });
-        return { content: [{ type: 'text', text: serializeModelData(data) }] };
-      } catch (error) {
-        return { content: [{ type: 'text', text: `拍一拍失败：${error?.message ?? error}` }], isError: true };
-      }
-    }
-  );
-}
-
 defineOp(
   'qq_report_feedback',
   '向控制台/管理端反馈 AI 遇到的问题、困惑或需要管理员介入的情况。',
@@ -701,9 +667,11 @@ defineOp(
 
 // ── 图片/表情查看工具 ─────────────────────────────────
 
-// ── 表情包体系工具（） ─────────────────────────────────────────
-// 表情动作统一走 act 分派路由：op 的名字与参数由平台行为声明，MCP 这层不再各写一份校验，
-// 也不再有「一个 op 一条路由」——新增 op 时这里和 bridge 都不用改。
+// ── 表情包体系工具 ─────────────────────────────────────────
+// 表情动作统一走 act 分派路由：op 名、能力位要求、summary 全部由平台行为声明
+// （src/user-side/adapters/qq/sticker/behavior.mjs 的 declarations.actOps），
+// 经 actOpsOf() 汇总后同时喂给提示词与这里的注册。MCP 这层只负责「这个 op 怎么调」。
+// 声明了却没实现、或实现了却没声明，都在启动时抛错——不允许两边各维护一份 op 清单。
 async function callStickerAct(key, token, op, args, timeoutMs = 60000) {
   return agentApi('/api/socialV2/act', {
     method: 'POST',
@@ -713,18 +681,44 @@ async function callStickerAct(key, token, op, args, timeoutMs = 60000) {
   });
 }
 
-if (cfg.socialV2?.sticker?.enabled !== false && cfg.tools?.listStickers !== false && stickerOps.has('list_stickers')) {
-  defineOp(
-    'qq_list_stickers',
-    '查看 QQ 账号上已收藏的表情包（自定义表情）列表：包含 emoji_id、备注 label、本地说明 note、别名 aliases、使用次数等。可通过 query 按备注/说明/别名搜索；没说明的表情可以先调用 act（op=get_sticker_image） 看图理解，再用 act（op=sticker_note） 记下含义。刚新增/删除表情后如需立即同步，请传 refresh=true。',
-    {
-      key: z.string().describe('会话 key，格式 <平台>[@<账号>]:<类型>:<id>，例如 qq:group:123456789'),
+const KEY_HINT = '会话 key，格式 <平台>[@<账号>]:<类型>:<id>，例如 qq:group:123456789';
+
+/** act 各 op 的实现：key 必须与平台声明里的 op 同名。 */
+const ACT_IMPLS = {
+  send_poke: {
+    label: '拍一拍',
+    description: '发送 QQ 拍一拍（群聊/私聊）。适合用“戳一下”代替一句废话、提醒对方、自然回应别人的拍一拍，或偶尔主动戳一下正在聊的人/熟人——这样更拟真；但别频繁，真人不会一直戳人。群聊必须传 targetUserId（要拍的群友 QQ 号，可从 get_member（op=get_active_members） / inbox_snapshot（op=snapshot） 的 userId 获取）；私聊可不传 targetUserId（默认拍当前私聊对象）。必须携带会话令牌 token，发送会受桥接白名单与发送频率限制。',
+    shape: {
+      key: z.string().describe(KEY_HINT),
+      token: z.string().describe(TOKEN_FIELD_HINT),
+      targetUserId: z.union([z.number(), z.string()]).optional().describe('要拍的群友 QQ 号（群聊必填；私聊可选）')
+    },
+    run: async ({ key, token, targetUserId }) => {
+      try {
+        const data = await agentApi('/api/socialV2/send-poke', {
+          method: 'POST',
+          body: JSON.stringify({ key, targetUserId: targetUserId != null ? String(targetUserId) : '' }),
+          headers: { 'x-agent-token': token },
+          timeoutMs: 60000
+        });
+        return { content: [{ type: 'text', text: serializeModelData(data) }] };
+      } catch (error) {
+        return { content: [{ type: 'text', text: `拍一拍失败：${error?.message ?? error}` }], isError: true };
+      }
+    }
+  },
+  list_stickers: {
+    label: '查看收藏表情',
+    asset: 'sticker',
+    description: '查看 QQ 账号上已收藏的表情包（自定义表情）列表：包含 emoji_id、备注 label、本地说明 note、别名 aliases、使用次数等。可通过 query 按备注/说明/别名搜索；没说明的表情可以先调用 act（op=get_sticker_image） 看图理解，再用 act（op=sticker_note） 记下含义。刚新增/删除表情后如需立即同步，请传 refresh=true。',
+    shape: {
+      key: z.string().describe(KEY_HINT),
       token: z.string().describe(TOKEN_FIELD_HINT),
       query: z.string().optional().describe('可选搜索词，按备注/说明/别名过滤'),
       count: z.number().optional().describe('最多返回条数，默认 48，受当前平台行为里的表情上限约束（通常 100）'),
       refresh: z.boolean().optional().describe('是否强制从 QQ 重新同步收藏表情，默认 false（走缓存）')
     },
-    async ({ key, token, query, count, refresh }) => {
+    run: async ({ key, token, query, count, refresh }) => {
       try {
         const data = await callStickerAct(key, token, 'list_stickers', { query: query ? String(query) : '', count, refresh: refresh === true });
         return { content: [{ type: 'text', text: serializeModelData(data) }] };
@@ -732,19 +726,17 @@ if (cfg.socialV2?.sticker?.enabled !== false && cfg.tools?.listStickers !== fals
         return { content: [{ type: 'text', text: `获取表情列表失败：${error?.message ?? error}` }], isError: true };
       }
     }
-  );
-}
-
-if (cfg.socialV2?.sticker?.enabled !== false && cfg.tools?.getStickerImage !== false && stickerOps.has('get_sticker_image')) {
-  defineOp(
-    'qq_get_sticker_image',
-    '获取指定收藏表情的图片内容并直接以图像返回给模型（视觉模型可“看懂”）。当 act（op=list_stickers） 返回的表情 label/note 为空、或你想确认表情实际长什么样时调用。stickerId 可用 act（op=list_stickers） 返回的 id / md5 / url。',
-    {
-      key: z.string().describe('会话 key，格式 <平台>[@<账号>]:<类型>:<id>，例如 qq:group:123456789'),
+  },
+  get_sticker_image: {
+    label: '查看表情图片',
+    asset: 'sticker',
+    description: '获取指定收藏表情的图片内容并直接以图像返回给模型（视觉模型可“看懂”）。当 act（op=list_stickers） 返回的表情 label/note 为空、或你想确认表情实际长什么样时调用。stickerId 可用 act（op=list_stickers） 返回的 id / md5 / url。',
+    shape: {
+      key: z.string().describe(KEY_HINT),
       token: z.string().describe(TOKEN_FIELD_HINT),
       stickerId: z.string().describe('表情标识：emoji_id / md5 / 图片 URL（来自 act（op=list_stickers））')
     },
-    async ({ key, token, stickerId }) => {
+    run: async ({ key, token, stickerId }) => {
       try {
         const data = await callStickerAct(key, token, 'get_sticker_image', { stickerId: String(stickerId) }, 180000);
         const image = data?.data?.image;
@@ -761,36 +753,123 @@ if (cfg.socialV2?.sticker?.enabled !== false && cfg.tools?.getStickerImage !== f
         return { content: [{ type: 'text', text: `获取表情图片失败：${error?.message ?? error}` }], isError: true };
       }
     }
-  );
-}
-
-
-if (cfg.socialV2?.sticker?.enabled !== false && cfg.tools?.collectSticker !== false && stickerOps.has('collect_sticker')) {
-  defineOp(
-    'qq_collect_sticker',
-    '收藏当前会话里别人发的一张表情/图片到你的 QQ 收藏表情，并可写一句简短备注（如“好图偷了，兄弟”）。messageId 用 inbox_snapshot（op=snapshot） 返回的 messageId 或 seq。注意：不要频繁收藏，只在真的觉得有意思/好用/戳中你时才偷图；收藏后你可以在 act（op=list_stickers） 里看到并继续使用。',
-    {
-      key: z.string().describe('会话 key，格式 <平台>[@<账号>]:<类型>:<id>，例如 qq:group:123456789'),
+  },
+  collect_sticker: {
+    label: '收藏表情',
+    asset: 'sticker',
+    description: '收藏当前会话里别人发的一张表情/图片到你的 QQ 收藏表情，并可写一句简短备注（如“好图偷了，兄弟”）。messageId 用 inbox_snapshot（op=snapshot） 返回的 messageId 或 seq。注意：不要频繁收藏，只在真的觉得有意思/好用/戳中你时才偷图；收藏后你可以在 act（op=list_stickers） 里看到并继续使用。',
+    shape: {
+      key: z.string().describe(KEY_HINT),
       token: z.string().describe(TOKEN_FIELD_HINT),
       messageId: z.string().describe('要收藏的那条消息的 messageId 或 seq（来自 inbox_snapshot（op=snapshot））'),
       remark: z.string().optional().describe('简短备注，最多 20 字，例如“好图偷了，兄弟”'),
       note: z.string().optional().describe('顺手记一句这张表情什么意思（你自己的话，以后按意思挑图）'),
       aliases: z.array(z.string()).optional().describe('可选别名：同一个意思的其他说法，最多 8 个，每个≤24 字')
     },
-    async ({ key, token, messageId, remark, note, aliases }) => {
+    run: async ({ key, token, messageId, remark, note, aliases }) => {
       try {
         const data = await callStickerAct(key, token, 'collect_sticker', {
           messageId: String(messageId),
           remark: remark || '',
           note: note || '',
-          aliases: aliases || [],
+          aliases: aliases || []
         });
         return { content: [{ type: 'text', text: serializeModelData(data) }] };
       } catch (error) {
         return { content: [{ type: 'text', text: `收藏表情失败：${error?.message ?? error}` }], isError: true };
       }
     }
-  );
+  },
+  send_sticker: {
+    label: '发表情',
+    asset: 'sticker',
+    description: '发一张收藏的表情（单独一条消息，不占文字气泡）。ref 写表情 id，或一句你想表达的意思（情绪、动作或梗），由桥接在收藏库里匹配；没配上会回几个近似的候选，换一个再试。发送结果当场返回，不要假设已经发出去。',
+    shape: {
+      key: z.string().describe(KEY_HINT),
+      token: z.string().describe(TOKEN_FIELD_HINT),
+      ref: z.string().describe('表情 id，或一句你想表达的意思（情绪、动作或梗）')
+    },
+    run: async ({ key, token, ref }) => {
+      try {
+        const data = await callStickerAct(key, token, 'send_sticker', { ref: String(ref ?? '') });
+        return { content: [{ type: 'text', text: serializeModelData(data) }] };
+      } catch (error) {
+        return { content: [{ type: 'text', text: `发表情失败：${error?.message ?? error}` }], isError: true };
+      }
+    }
+  },
+  sticker_note: {
+    label: '记录表情含义',
+    asset: 'sticker',
+    description: '给收藏里的某张表情记一句“它是什么意思”（本地认知，不动账号备注），以后就能按意思挑图。stickerId 来自 act（op=list_stickers）。',
+    shape: {
+      key: z.string().describe(KEY_HINT),
+      token: z.string().describe(TOKEN_FIELD_HINT),
+      stickerId: z.string().describe('表情 id（来自 act（op=list_stickers））'),
+      note: z.string().optional().describe('这句话表情什么意思（你自己的话）'),
+      tags: z.array(z.string()).optional().describe('可用场景标签，例如“无语”“赞同”“晚安”')
+    },
+    run: async ({ key, token, stickerId, note, tags }) => {
+      try {
+        const data = await callStickerAct(key, token, 'sticker_note', { stickerId: String(stickerId), note: note || '', tags: tags || [] });
+        return { content: [{ type: 'text', text: serializeModelData(data) }] };
+      } catch (error) {
+        return { content: [{ type: 'text', text: `记录表情含义失败：${error?.message ?? error}` }], isError: true };
+      }
+    }
+  },
+  set_sticker_remark: {
+    label: '设置表情备注',
+    asset: 'sticker',
+    description: '把收藏表情在 QQ 账号侧的备注改成一句话（会回读镜像确认平台是否真的接受）。stickerId 来自 act（op=list_stickers）。',
+    shape: {
+      key: z.string().describe(KEY_HINT),
+      token: z.string().describe(TOKEN_FIELD_HINT),
+      stickerId: z.string().describe('表情 id（来自 act（op=list_stickers））'),
+      remark: z.string().describe('新的备注，最多 20 字；空字符串表示清空')
+    },
+    run: async ({ key, token, stickerId, remark }) => {
+      try {
+        const data = await callStickerAct(key, token, 'set_sticker_remark', { stickerId: String(stickerId), remark: String(remark ?? '') });
+        return { content: [{ type: 'text', text: serializeModelData(data) }] };
+      } catch (error) {
+        return { content: [{ type: 'text', text: `设置表情备注失败：${error?.message ?? error}` }], isError: true };
+      }
+    }
+  }
+};
+
+/**
+ * act 组按声明注册：枚举只可能来自 actOpsOf()（平台声明 + 核心的 send_poke）。
+ * 实现表与声明必须同源 —— 任一边多出来都在启动时炸掉，而不是运行期少一个 op。
+ */
+function registerActOps() {
+  const declared = actOpsOf({ flags: cfg.tools ?? {} });
+  const declaredAll = actOpsOf(null).map((item) => item.op);
+  const missing = declared.map((item) => item.op).filter((op) => !(op in ACT_IMPLS));
+  if (missing.length) {
+    throw new Error(`平台声明了 act op（${missing.join('、')}），但 MCP 层没有实现：在 src/mcp-snowluma-safe.js 的 ACT_IMPLS 里补一条`);
+  }
+  if (declaredAll.length > 1) {
+    const extra = Object.keys(ACT_IMPLS).filter((op) => !declaredAll.includes(op));
+    if (extra.length) throw new Error(`ACT_IMPLS 里有平台没有声明的 act op（${extra.join('、')}）：op 清单只能来自平台声明`);
+  }
+  for (const item of declared) {
+    const impl = ACT_IMPLS[item.op];
+    if (impl.asset === 'sticker' && cfg.socialV2?.sticker?.enabled === false) continue;
+    const shape = impl.shape;
+    OPS.push({
+      host: `qq_${item.op}`,
+      op: item.op,
+      group: 'act',
+      flag: null,
+      label: impl.label,
+      description: impl.description ?? item.summary,
+      shape,
+      required: Object.entries(shape).filter(([, field]) => !field?.isOptional?.()).map(([name]) => name),
+      run: impl.run
+    });
+  }
 }
 
 if (cfg.voice?.enabled !== false && cfg.tools?.sendVoice !== false) {
@@ -1184,6 +1263,7 @@ if (cfg.tools?.ownerGroupAccess === true) {
   );
 }
 
+registerActOps();
 registerToolGroups();
 
 await server.connect(new StdioServerTransport());

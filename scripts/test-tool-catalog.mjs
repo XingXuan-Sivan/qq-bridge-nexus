@@ -37,7 +37,7 @@ const ENTRIES = toolCatalogSnapshot({ agentPlatform: 'dsh', agentTools: DSH_TOOL
 const QQ_TOOLS = readPlatformTools({ root: path.join(ROOT, 'profiles', 'platforms'), id: 'qq' });
 
 test('模型可见 8 组，组内 flag 与目录一一对应，Agent 侧 8 个模块并入后共 16 条', () => {
-  assert.equal(PLATFORM_TOOLS.length, 23);
+  assert.equal(PLATFORM_TOOLS.length, 24);
   assert.equal(TOOL_GROUPS.length, 8);
   assert.equal(CATALOG_ENTRIES.length, 8, '静态目录只有平台侧八组，Agent 侧由执行体声明');
   assert.equal(DSH_TOOLS.length, 8, 'dsh 的 tools.yml 应声明八个模块');
@@ -149,7 +149,7 @@ test('目录快照字段齐全，Agent 侧跟着执行体走，不分权限档',
   assert.deepEqual(snapshot.risks, TOOL_RISKS);
   assert.equal(snapshot.entries.length, 16);
   assert.equal(snapshot.groups.length, 8);
-  assert.equal(snapshot.platform.length, 23);
+  assert.equal(snapshot.platform.length, 24);
   assert.ok(snapshot.platform.every((tool) => snapshot.groups.some((group) => group.id === tool.group)), '每个 flag 都能落到一组');
   assert.equal(snapshot.agent.length, 8);
   // 每个模块都带着它承担的效果：控制台靠它把「效果」对到具体模块上。

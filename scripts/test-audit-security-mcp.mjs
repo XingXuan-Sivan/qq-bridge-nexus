@@ -14,6 +14,8 @@ import { accessState, normalizeAccessConfig } from '../src/session/access.mjs';
 import { platformViews, readPlatforms } from '../src/config/platforms.mjs';
 // 工具面由目录推导：8 组 + 组内 op。vm 里剥掉了 import，这几个纯函数要注入。
 import { PLATFORM_TOOLS, TOOL_GROUPS, catalogEntry, declaredToolFlags, describeToolGroups, toolGroup } from '../src/tools/catalog.mjs';
+import { actOpsOf } from '../src/tools/actions.mjs';
+import '../src/user-side/builtin.mjs';
 import { TOKEN_FIELD_HINT as IDENTITY_TOKEN_FIELD_HINT } from '../src/runtime/prompt-texts/notices/identity.mjs';
 import './fixtures/session-grammar.mjs';
 
@@ -131,6 +133,8 @@ function loadSnowlumaTools(fetchImpl, fixtureConfig = null, httpImpl = null) {
     serializeModelData: (value) => JSON.stringify(value),
     // 真实模块从平台声明推导注册面；vm 里剥掉了 import，用夹具声明的开关表代替。
     declaredToolFlags: () => declaredToolFlags(PLATFORM_TOOLS.map((tool) => ({ flag: tool.flag, names: tool.names }))),
+    // act 的 op 清单只来自平台声明；vm 剥掉 import 后注入真实现。
+    actOpsOf,
     // 工具面住在平台声明（profiles/platforms/<id>/tools.yml）：vm 里用目录里的 QQ 声明代替读盘。
     readPlatformTools: () => PLATFORM_TOOLS.map((tool) => ({ flag: tool.flag, names: tool.names })),
     PLATFORMS_ROOT: '/fixture/profiles/platforms',

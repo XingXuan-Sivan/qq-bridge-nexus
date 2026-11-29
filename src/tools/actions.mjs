@@ -252,18 +252,39 @@ function declaredActOps() {
 }
 
 /**
+ * act 组的 op 清单：核心自带 op（send_poke）+ 各平台行为声明的 actOps，按能力位裁剪。
+ *
+ * 这是 act op 名与能力位要求的**唯一来源**：提示词渲染（actionsForPlatform）与 MCP 工具注册
+ * （src/mcp-snowluma-safe.js）都从这里取，谁都不许再维护第二份 op 列表。
+ * 声明来自适配器，模块加载顺序决定它什么时候到，所以只能在运行时收集；
+ * 正因为是运行时收集，MCP 层「声明了却没有实现」必须在启动时直接抛错，而不是静默少一个 op。
+ */
+export function actOpsOf(platform) {
+  const flags = flagsOf(platform);
+  const core = ACTIONS.find((item) => item.group === 'act')?.ops ?? [];
+  const seen = new Set();
+  const out = [];
+  for (const item of [...core, ...declaredActOps()]) {
+    const op = String(item?.op ?? '').trim();
+    if (!op || seen.has(op)) continue;
+    if (!allows(flags, item.requires)) continue;
+    seen.add(op);
+    out.push({ op, summary: String(item.summary ?? ''), requires: [...(item.requires ?? [])], group: 'act' });
+  }
+  return out;
+}
+
+/**
  * 按平台能力位裁剪动作：组内保留可用 op，一组都不剩就整组不出现。
  * 返回值是纯数据（可直接塞进提示词或控制台），不含函数。
  */
 export function actionsForPlatform(platform) {
   const flags = flagsOf(platform);
-  const declared = declaredActOps();
   const out = [];
   for (const action of ACTIONS) {
-    const extra = action.group === 'act' ? declared.filter((item) => item.group === action.group) : [];
-    const seen = new Set((action.ops ?? []).map((item) => item.op));
-    const ops = [...(action.ops ?? []), ...extra.filter((item) => !seen.has(item.op))]
-      .filter((item) => allows(flags, item.requires));
+    const ops = action.group === 'act'
+      ? actOpsOf(platform)
+      : (action.ops ?? []).filter((item) => allows(flags, item.requires));
     if (!ops.length) continue;
     const primary = ops.find((item) => item.op === action.op) ?? ops[0];
     out.push({

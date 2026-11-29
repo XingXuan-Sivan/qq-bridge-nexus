@@ -34,7 +34,7 @@ QQ 的实现把库、收藏、备注、发送、补说明、台账全部放在 `
   describe: { status(ctx), run(ctx, { limit }) } | null,
 
   declarations: {
-    actOps: [{ op, summary, requires }],          // requires 为空表示「行为开着就能用」
+    actOps: [{ op, summary, requires }],          // requires 是 tools.yml 能力位；全部满足才进 act 枚举（send_sticker → sendSticker）
     promptBlocks: [{ id, role: 'stable' | 'live', slot, priority, render(ctx) }],
     httpRoutes: [{ method, path, handler }],
   },
@@ -117,7 +117,7 @@ QQ 的实现把库、收藏、备注、发送、补说明、台账全部放在 `
 
 ## 8 入口
 
-- 模型：`act` 的 6 个 op（枚举由声明生成，没有独立的 `qq_send_sticker` 工具）。
+- 模型：`act` 的 6 个 op（枚举由 `actOpsOf()` 从平台声明生成，没有独立的 `qq_send_sticker` 工具）。MCP 侧的 `ACT_IMPLS` 只写每个 op 的参数与调用；`registerActOps()` 启动时双向核对，声明了没实现、或实现了没声明都直接抛错。
 - 控制台：`GET|POST /api/platforms/qq/stickers/describe`（补说明进度与触发），鉴权在核心。
 - 通用动作通道：`POST /api/socialV2/act`（宿主 MCP 工具走这里）。
 - 查询类：`GET /api/platforms/qq/stickers`、`GET /api/platforms/qq/stickers/:id/image`（控制台的只读视图）。
@@ -129,6 +129,7 @@ QQ 的实现把库、收藏、备注、发送、补说明、台账全部放在 `
 - `scripts/test-sticker-behavior.mjs`：注册表、6 动词与声明、resolve 纯匹配、发送命中/回退/未命中、备注失败可见、改备注回读
 - `scripts/test-sticker-outbound.mjs`：act 发送的 wire 形状、未命中零发送、提醒不影响许可、旧通道退场、提示词文案与抽样
 - `scripts/test-stickers.mjs`：库合并、打分、候选、收藏护栏、配置面与提示词接线
+- `scripts/test-mcp-act-ops.mjs`：以 stdio 真握手核对 `act` 的 op 枚举与平台声明完全一致（防「提示词说有、schema 里没有」复发）
 - `scripts/test-sticker-collect.mjs`、`scripts/test-sticker-describe.mjs`：收藏取件与补说明
 - 全量：`node scripts/test-audit.mjs`
 

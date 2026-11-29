@@ -168,8 +168,10 @@ console.log('## 表情单气泡约束');
 console.log('## MCP 工具描述存在性');
 {
   const mcp = fs.readFileSync(path.join(ROOT, 'src', 'mcp-snowluma-safe.js'), 'utf8');
-  for (const name of ['qq_list_stickers', 'qq_get_sticker_image', 'qq_send', 'qq_collect_sticker']) {
-    ok(mcp.includes(`'${name}'`) || mcp.includes(`"${name}"`), `MCP 工具 ${name} 已注册`);
+  ok(mcp.includes('registerActOps') && mcp.includes('actOpsOf'), 'MCP 的 act 组按平台声明注册（枚举只来自 actOpsOf）');
+  ok(mcp.includes('ACT_IMPLS'), 'MCP 只保留 act 各 op 的实现表（不再各写一份 op 清单）');
+  for (const op of ['list_stickers', 'get_sticker_image', 'collect_sticker', 'sticker_note', 'set_sticker_remark', 'send_sticker']) {
+    ok(mcp.includes(`${op}: {`), `实现表覆盖 ${op}`);
   }
   // 备注与本地认知合并进 act 的动作面：单独的 host 工具不再存在，免得两套口径各写一套校验。
   for (const name of ['qq_sticker_note', 'qq_set_sticker_remark']) {
@@ -197,7 +199,7 @@ console.log('## 平台声明的表情动作');
   ok(Array.isArray(declared) && declared.length === 6, '平台声明六个表情 op（含发送）');
   const ops = declared.map((item) => item.op);
   ok(ops.join(',') === 'list_stickers,get_sticker_image,collect_sticker,sticker_note,set_sticker_remark,send_sticker', 'op 名与工具面一致');
-  ok(declared.every((item) => Array.isArray(item.requires)), '每个 op 都声明了 requires（发送只要求整个行为开着，所以可以为空）');
+  ok(declared.every((item) => Array.isArray(item.requires)), '每个 op 都声明了 requires（发送要求 sendSticker 能力位）');
   const behavior = qqPlatform.sticker.behavior.qqStickerBehavior;
   ok(behavior.declarations.actOps.length === declared.length, '行为把同一份声明暴露给核心');
 }

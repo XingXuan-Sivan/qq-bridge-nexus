@@ -66,6 +66,10 @@ tools:
     names:
       - qq_send_poke
     risk: send
+  - flag: sendSticker
+    label: 发表情
+    names: []
+    risk: send
   - flag: sendVoice
     label: 发语音
     names:

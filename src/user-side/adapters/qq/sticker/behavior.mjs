@@ -819,7 +819,7 @@ export function createQqStickerBehavior() {
         { op: 'collect_sticker', summary: '把刚看到的表情收进收藏（可带 note/tags/remark，messageId 可省）', requires: ['collectSticker'] },
         { op: 'sticker_note', summary: '记下表情含义', requires: ['stickerNote'] },
         { op: 'set_sticker_remark', summary: '设置表情备注', requires: ['setStickerRemark'] },
-        { op: 'send_sticker', summary: '发一张收藏的表情（ref 写 id 或一句想说意思）', requires: [] },
+        { op: 'send_sticker', summary: '发一张收藏的表情（ref 写 id 或一句想说意思）', requires: ['sendSticker'] },
       ],
       promptBlocks: [
         { id: 'sticker', role: 'stable', slot: 'resources', priority: 170, render: ({ key }) => stableText(key) },

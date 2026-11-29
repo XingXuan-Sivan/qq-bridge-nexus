@@ -79,8 +79,8 @@ test('行为对象：6 个动词都在，声明三类齐备', () => {
     ['collect_sticker', 'get_sticker_image', 'list_stickers', 'send_sticker', 'set_sticker_remark', 'sticker_note'],
   );
   const send = declarations.actOps.find((item) => item.op === 'send_sticker');
-  assert.deepEqual(send.requires, [], '发表情只需要会话，不需要额外能力位');
-  for (const item of declarations.actOps.filter((entry) => entry.op !== 'send_sticker')) {
+  assert.deepEqual(send.requires, ['sendSticker'], '发表情要求 sendSticker 能力位');
+  for (const item of declarations.actOps) {
     assert.ok(Array.isArray(item.requires) && item.requires.length, `${item.op} 必须声明能力位`);
   }
   assert.deepEqual(declarations.promptBlocks.map((b) => b.id), ['sticker', 'sticker-live']);

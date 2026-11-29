@@ -79,7 +79,7 @@ import { normalizeBackfillConfig, createUpstreamGapTracker, createSeenMessageIds
 import { createRoleRefreshTracker, roleFingerprint, buildRoleRefreshBlock, normalizeApplyMode } from './role-refresh.js';
 import { cleanImageQuery, searchBingImages, imageCandidatesText, createImageCandidateStore, createImageHourlyLimiter, IMAGE_SEARCH_PER_HOUR, IMAGE_SEND_PER_HOUR, IMAGE_PREVIEW_MAX_BYTES, IMAGE_SEND_MAX_BYTES } from './web-image.js';
 import { findNearToken, nearTokenError, tokenNoticeBlock, createTokenMissTracker } from './agent-token-guard.js';
-import { createBlockTracker, BLOCK_REFS, REFRESH_EVERY_WAKES, REFRESH_EVERY_MS } from './prompt-blocks.js';
+import { createFoldLedger, FOLD_TEXT, FOLD_FOLD_REFRESH_EVERY_WAKES, FOLD_FOLD_REFRESH_EVERY_MS } from './runtime/prompt-fold.mjs';
 import { buildSafetyPrompt } from './runtime/safety-prompt.mjs';
 // 提示词模板：核心文案住在 src/runtime/prompt-texts/*.md，动作名由变量传进去（见 promptVarsV2）。
 import { createPromptTexts } from './runtime/prompt-texts/registry.mjs';
@@ -1164,7 +1164,7 @@ function normalizeBehaviorPrompt(raw) {
 
 /**
  * 长文本投递（`config.promptDelivery`）：`auto` 交给台账按会话复用，`full` 每轮全量。
- * 刷新窗口只影响「多久强制完整给一次」，缺省与 `src/prompt-blocks.js` 的常量一致。
+ * 刷新窗口只影响「多久强制完整给一次」，缺省与 `src/runtime/prompt-fold.mjs` 的常量一致。
  * 行为提示词的开/关与回滚由 `behaviorPrompt.injection` 单独控制，不在这里重复一个开关。
  */
 function normalizePromptDelivery(raw) {
@@ -1172,8 +1172,8 @@ function normalizePromptDelivery(raw) {
   const hours = Number(raw?.refreshHours) || 0;
   return {
     platform: raw?.platform === 'full' ? 'full' : 'auto',
-    refreshWakes: wakes >= 1 && wakes <= 10000 ? wakes : REFRESH_EVERY_WAKES,
-    refreshHours: hours >= 1 && hours <= 24 * 30 ? hours : REFRESH_EVERY_MS / 3600_000,
+    refreshWakes: wakes >= 1 && wakes <= 10000 ? wakes : FOLD_REFRESH_EVERY_WAKES,
+    refreshHours: hours >= 1 && hours <= 24 * 30 ? hours : FOLD_REFRESH_EVERY_MS / 3600_000,
   };
 }
 
@@ -2315,14 +2315,18 @@ let mediaSweepTimer = null;
       label: '平台提示词',
       tag: 'mechanics',
       priority: 145,
-      render: (ctx) => promptStripSeparator(ctx.mechanicsPrompt ?? ''),
+      render: (ctx) => (ctx.blockPlan?.mechanics?.mode === 'ref'
+        ? { text: FOLD_TEXT, collapsed: true }
+        : promptStripSeparator(ctx.mechanicsPrompt ?? '')),
     });
     registerCoreBlock({
       id: 'core-style',
       label: '行为提示词',
       tag: 'style',
       priority: 148,
-      render: (ctx) => promptStripSeparator(ctx.stylePrompt ?? ''),
+      render: (ctx) => (ctx.blockPlan?.style?.mode === 'ref'
+        ? { text: FOLD_TEXT, collapsed: true }
+        : promptStripSeparator(ctx.stylePrompt ?? '')),
     });
     registerCoreBlock({
       id: 'core-proactivity', label: '积极性', tag: 'situation', priority: 150,
@@ -2352,7 +2356,9 @@ let mediaSweepTimer = null;
       id: 'core-stickers', label: '表情包', tag: 'resources', priority: 170,
       profiles: ['wake', 'continuity'], timing: 'every-wake',
       // 稳定部分（标题、发、收）按台账折叠成一行引用；参考名字每轮照给。
-      render: ({ stickerStableText } = {}) => stickerStableText || ''
+      render: (ctx) => (ctx.blockPlan?.sticker?.mode === 'ref'
+        ? { text: FOLD_TEXT, collapsed: true }
+        : (ctx.stickerStableText || ''))
     });
     // 「这一轮要不要配一张」是行动决策，放在末尾的行动槽，模型收尾前才会真把它当选项；
     // 稳定部分折成引用后它仍然每轮可见，不跟着一起消失。
@@ -2412,7 +2418,12 @@ let mediaSweepTimer = null;
       profiles: ['wake'], timing: 'every-wake',
       render: (ctx) => {
         const vars = ctx.promptVars ?? {};
-        return vars['act.list'] ? promptTexts.render('actions', vars) : '';
+        if (!vars['act.list']) return '';
+        const base = promptTexts.render('actions', vars);
+        const folded = ['mechanics', 'style', 'sticker', 'slang']
+          .filter((name) => ctx.blockPlan?.[name]?.mode === 'ref');
+        if (!folded.length || !vars['tool.admin_prompt']) return base;
+        return `${base}\n\n有一段只写了「和上次一样」：想看全文用 ${vars['tool.admin_prompt']}(section=…) 现取。`;
       }
     });
 
@@ -2437,7 +2448,9 @@ let mediaSweepTimer = null;
     });
     registerCoreBlock({
       id: 'core-slang', label: '群聊黑话', tag: 'memory', timing: 'on-change', priority: 110, profiles: ['context'],
-      render: (ctx) => ctx.slangText || ''
+      render: (ctx) => (ctx.blockPlan?.slang?.mode === 'ref'
+        ? { text: FOLD_TEXT, collapsed: true }
+        : (ctx.slangText || ''))
     });
 
     corePromptBlocks.setOverrides(cfg.promptBlocks, { perBlockDefault: cfg.limits?.promptBlocks?.perBlockDefault ?? 0 });
@@ -3346,8 +3359,8 @@ let mediaSweepTimer = null;
     let slangText = '';
     if (cfg.slang?.enabled !== false) {
       const block = buildSlangContext(slangEntries, cfg.slang?.injectMax ?? 8);
-      // 二代唤醒：黑话表和上次一样时只放一行（见 src/prompt-blocks.js）
-      if (block) slangText = blockPlan?.slang && !blockPlan.slang.full && !blockPlan.slang.empty ? BLOCK_REFS.slang : block;
+      // 二代唤醒：黑话表和上次一样时只放一行（见 src/runtime/prompt-fold.mjs）
+      if (block) slangText = blockPlan?.slang?.mode === 'ref' ? FOLD_TEXT : block;
     }
     return corePromptBlocks.renderProfileSync('context', { nowText, slangText }).parts;
   }
@@ -3932,8 +3945,8 @@ let mediaSweepTimer = null;
     const raw = cfg.promptDelivery && typeof cfg.promptDelivery === 'object' ? cfg.promptDelivery : {};
     return {
       platform: raw.platform === 'full' ? 'full' : 'auto',
-      refreshWakes: Math.max(1, Math.round(Number(raw.refreshWakes) || REFRESH_EVERY_WAKES)),
-      refreshHours: Math.max(1, Number(raw.refreshHours) || REFRESH_EVERY_MS / 3600_000),
+      refreshWakes: Math.max(1, Math.round(Number(raw.refreshWakes) || FOLD_REFRESH_EVERY_WAKES)),
+      refreshHours: Math.max(1, Number(raw.refreshHours) || FOLD_REFRESH_EVERY_MS / 3600_000),
     };
   }
 
@@ -3970,20 +3983,16 @@ let mediaSweepTimer = null;
     const resolved = promptChannelOf();
     const channel = resolved.channel;
     const text = platformPromptFor(key);
-    if (!text) return { delivery: 'omit', fp: '', empty: true, full: false, track: false, channel };
-    if (promptDeliveryPolicy().platform === 'full') {
-      return { delivery: 'full', fp: '', empty: false, full: true, track: false, channel };
-    }
-    const decided = promptBlocks.decide(key, sessionId, 'mechanics', text);
-    if (forceFull) return { ...decided, full: true, delivery: 'full', channel };
-    return { ...decided, delivery: decided.full ? 'full' : 'ref', channel };
+    if (!text) return { mode: 'omit', fp: '', channel };
+    if (promptDeliveryPolicy().platform === 'full') return { mode: 'full', fp: '', channel };
+    const decided = foldLedger.decide(key, sessionId, 'mechanics', text);
+    return forceFull ? { ...decided, mode: 'full', channel } : { ...decided, channel };
   }
 
   /** 本轮平台机制说明正文：由 plan 的 `delivery` 决定给全文、一行引用还是空。 */
   function platformPromptTextFor(key, plan) {
     if (!plan) return platformPromptFor(key);
-    if (plan.delivery === 'full') return platformPromptFor(key);
-    return plan.delivery === 'ref' ? BLOCK_REFS.mechanics : '';
+    return plan.mode === 'full' ? platformPromptFor(key) : (plan.mode === 'ref' ? FOLD_TEXT : '');
   }
 
   /**
@@ -4102,17 +4111,16 @@ let mediaSweepTimer = null;
   function stylePromptDecide(key, sessionId, { forceFull = false } = {}) {
     const text = stylePromptFull(key);
     const mode = behaviorPromptInjection();
-    if (!text || mode === 'off') return { delivery: 'omit', fp: '', empty: true, full: false, track: false };
-    if (mode === 'full') return { delivery: 'full', fp: '', empty: false, full: true, track: false };
-    const decided = promptBlocks.decide(key, sessionId, 'style', text);
-    return forceFull ? { ...decided, full: true, delivery: 'full' } : decided;
+    if (!text || mode === 'off') return { mode: 'omit', fp: '' };
+    if (mode === 'full') return { mode: 'full', fp: '' };
+    const decided = foldLedger.decide(key, sessionId, 'style', text);
+    return forceFull ? { ...decided, mode: 'full' } : decided;
   }
 
   /** 本轮语感提示词正文：由 plan 的 `delivery` 决定给全文、一行引用还是空。 */
   function stylePromptTextFor(key, plan) {
     if (!plan) return stylePromptFull(key);
-    if (plan.delivery === 'full') return stylePromptFull(key);
-    return plan.delivery === 'ref' ? BLOCK_REFS.style : '';
+    return plan.mode === 'full' ? stylePromptFull(key) : (plan.mode === 'ref' ? FOLD_TEXT : '');
   }
 
   /** 唤醒提示里的语感提示词：只有 resident 层，ondemand 用 `section=style` 现取。 */
@@ -4568,9 +4576,9 @@ let mediaSweepTimer = null;
   // ── 角色卡变更后重新读卡（逻辑在 src/role-refresh.js）：记下每个会话读到的是哪一版卡 ─────────────
   const roleRefresh = createRoleRefreshTracker({ file: path.join(STATE_DIR, 'role-seen.json'), onError: (e) => log(`⚠️ 角色卡版本记录读写失败：${e?.message ?? e}`) });
 
-  // ── 不常变的大块只在变化时完整注入（逻辑在 src/prompt-blocks.js）：黑话表、表情包策略、
+  // ── 不常变的大块只在变化时完整注入（逻辑在 src/runtime/prompt-fold.mjs）：黑话表、表情包策略、
   // 平台机制、语感提示词 ────── 台账只记指纹 / 唤醒次数，不存正文。
-  const promptBlocks = createBlockTracker({
+  const foldLedger = createFoldLedger({
     file: path.join(STATE_DIR, 'prompt-block-state.json'),
     refresh: () => {
       const policy = promptDeliveryPolicy();
@@ -4809,7 +4817,7 @@ let mediaSweepTimer = null;
   function stickerStableRenderedV2(key, plan) {
     const stable = stickerStableTextV2(key);
     if (!stable) return '';
-    return plan && plan.delivery === 'ref' ? BLOCK_REFS.sticker : stable;
+    return plan && plan.mode === 'ref' ? FOLD_TEXT : stable;
   }
 
   /** 完整块文本：管理端预览、以及没有台账上下文时用。 */
@@ -4826,7 +4834,7 @@ let mediaSweepTimer = null;
 
   /** 会话历史被替换（压缩 / 重置）后，提示词台账必须整体失效。 */
   function clearPromptLedgers(key) {
-    promptBlocks.forget(key);
+    foldLedger.forget(key);
     roleRefresh.forget(key);
   }
 
@@ -14236,7 +14244,7 @@ let mediaSweepTimer = null;
       if (!block.chars || block.status === 'empty') return 'omit';
       const asset = plannedAsset[block.id];
       if (!asset) return 'full';
-      return blockPlan?.[asset]?.delivery === 'ref' ? 'ref' : 'full';
+      return blockPlan?.[asset]?.mode === 'ref' ? 'ref' : 'full';
     };
     const blocks = render.blocks.map((block) => ({
       id: block.id,
@@ -14406,8 +14414,8 @@ let mediaSweepTimer = null;
       // 「通道 + 投递策略」约束，判定在各自的 decide 里。
       const bootstrap = opts.wakeReason === 'bootstrap';
       const planFor = (name, text) => {
-        const decided = promptBlocks.decide(key, sessionId, name, text);
-        return bootstrap && !decided.empty ? { ...decided, full: true, delivery: 'full' } : decided;
+        const decided = foldLedger.decide(key, sessionId, name, text);
+        return bootstrap && decided.mode !== 'omit' ? { ...decided, mode: 'full' } : decided;
       };
       blockPlan = {
         sticker: planFor(behaviorBlockId('stable'), stickerStableTextV2(key)),
@@ -14532,7 +14540,7 @@ let mediaSweepTimer = null;
     if (opts.wakeReason) { tokenMiss.clearNotice(key); backfillNotices.delete(key); }
     // 续期只「沿用」回合开始时的折叠判定：不推进台账，否则一个段里十几次续谈会把
     // 引用行反复撑成全文，折叠就失去意义了。
-    if (blockPlan && !opts.continuity) promptBlocks.delivered(key, sessionId, blockPlan);
+    if (blockPlan && !opts.continuity) foldLedger.markRendered(key, sessionId, blockPlan);
     if (wakeRender && !opts.continuity) {
       noteWakeBudget({ key, sessionId, reason: opts.wakeReason, render: wakeRender, snapshotChars, totalChars: modelText.length, blockPlan });
     }

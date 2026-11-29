@@ -337,9 +337,10 @@ export function assembleParts(parts) // → { text, blocks: [{tag, chars, status
 
 | 场景 | 现在 | 改成 |
 | --- | --- | --- |
-| 语感没变 | 一条裸行 `【说话风格】和上次一样，没有变化（完整内容用 admin（op=get_prompt）(section=style) 查）。` | `<style collapsed="1">和上次一样，没有变化。</style>` |
+| 语感没变 | 一条裸行 `【说话风格】和上次一样，没有变化（完整内容用 admin（op=get_prompt）(section=style) 查）。` | `<style collapsed="1">和上次一样，没有变化。</style>`，取回入口在 `<actions>`（已实施） |
 | 平台机制没变 | 同上，`【平台机制】…` | `<mechanics collapsed="1">和上次一样，没有变化。</mechanics>` |
 | 表情包没变 | `【表情包】…想发就调 act（op=send_sticker）…` | `<resources collapsed="1">和上次一样，没有变化。</resources>`，发送能力由 `<actions>` 说 |
+> 实现口径：折叠态由块的渲染函数返回 `{ text: FOLD_TEXT, collapsed: true }`，注册表经 `readRender` 归一后写进部件，装配器再落成 `collapsed="1"`。文案常量 `FOLD_TEXT` 由 `src/runtime/prompt-fold.mjs` 导出，四个资产共用；「怎么取回」只由 `<actions>` 说一次。
 | 历史被折叠 | `【更早的消息（已折叠）】共 N 条…要全文用 {snapshot}(since=…) 读` | `<snapshot>开头一句「更早的 N 条已折叠，这里留 M 条开头一行」，再接这一批消息</snapshot>` |
 | 段内续谈 | `continuity.md` 的 `（接着上面那段说。）` | 并进 `<snapshot>` 的首句，不再单独成段——续谈只有一个部件：这一段的新消息 |
 

@@ -35,9 +35,16 @@ export const PROMPT_BLOCK_PROFILES = ['wake', 'context', 'continuity'];
 // （例如「令牌抄错了」「黑话表变了」），注册表不做筛选。
 export const PROMPT_BLOCK_TIMINGS = ['every-wake', 'reason', 'on-event', 'on-change'];
 
-/** render 返回空串/非字符串视为「本轮不注入」，不算失败。 */
-function toText(value) {
-  return typeof value === 'string' ? value : '';
+/**
+ * render 的返回值有两种写法：字符串（正文），或 `{ text, collapsed }`（折叠态）。
+ * 空串 / 非字符串视为「本轮不注入」，不算失败。
+ */
+function readRender(value) {
+  if (typeof value === 'string') return { text: value, collapsed: false };
+  if (value && typeof value === 'object' && typeof value.text === 'string') {
+    return { text: value.text, collapsed: value.collapsed === true };
+  }
+  return { text: '', collapsed: false };
 }
 
 function contributorOf(block) {
@@ -301,21 +308,26 @@ export function createPromptBlockRegistry({ log = () => {}, maxTotalChars = null
   function applyPipeline(block, context) {
     const contributors = [contributorOf(block)];
     let text;
+    let collapsed = false;
     const item = replacements.get(block.id);
     if (item && item.render) {
       const value = item.render(context);
       if (value && typeof value.then === 'function') throw new Error('覆盖渲染不接受 Promise 返回值');
-      text = toText(value);
+      const out = readRender(value);
+      text = out.text;
+      collapsed = out.collapsed;
       contributors.push({ id: item.pluginId, owner: `plugin:${item.pluginId}`, role: 'override' });
     } else {
       const value = block.render(context);
       if (value && typeof value.then === 'function') throw new Error('同步渲染不接受 Promise 返回值');
-      text = toText(value);
+      const out = readRender(value);
+      text = out.text;
+      collapsed = out.collapsed;
     }
     const hits = decorations
       .filter((d) => (d.target.block ? d.target.block === block.id : d.target.tag === block.tag))
       .sort(sortDecorations);
-    if (!hits.length) return { text, contributors };
+    if (!hits.length) return { text, contributors, collapsed };
     const before = [];
     const after = [];
     for (const d of hits) {
@@ -331,7 +343,7 @@ export function createPromptBlockRegistry({ log = () => {}, maxTotalChars = null
     const pieces = [...before];
     if (text.trim()) pieces.push(text);
     pieces.push(...after);
-    return { text: pieces.join('\n'), contributors };
+    return { text: pieces.join('\n'), contributors, collapsed: collapsed && pieces.length === 1 };
   }
 
   /**
@@ -384,6 +396,7 @@ export function createPromptBlockRegistry({ log = () => {}, maxTotalChars = null
         tag: block.tag,
         text: fitted,
         priority: block.priority,
+        collapsed: staged.collapsed === true,
         truncated: fitted.length < text.length,
         contributors: staged.contributors,
         pluginOwned: block.owner !== 'core',
@@ -522,6 +535,7 @@ export function createPromptBlockRegistry({ log = () => {}, maxTotalChars = null
         tag: block.tag,
         text: fitted,
         priority: block.priority,
+        collapsed: staged.collapsed === true,
         truncated: fitted.length < text.length,
         contributors: staged.contributors,
         pluginOwned: block.owner !== 'core',

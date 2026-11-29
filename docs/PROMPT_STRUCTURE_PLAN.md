@@ -1,6 +1,6 @@
 # 提示词体系重构 · 执行计划
 
-> 状态：🚧 实施中（2026-11-30 起）｜轮一（B0+B1+B2+B2b）与轮二（B3+B4）、B5（插件标准）已完成并提交（`6e7f019` / `ac082e0` / B5 见下一提交）
+> 状态：🚧 实施中（2026-11-30 起）｜B0–B6 已完成并提交（`6e7f019` 轮一 / `ac082e0` 轮二 / `bab1599` B5 / B6 见下一提交）
 > 设计：[`PROMPT_STRUCTURE.md`](PROMPT_STRUCTURE.md)　规格：[`PROMPT_STRUCTURE_SPEC.md`](PROMPT_STRUCTURE_SPEC.md)
 
 这份文件有两个用途，缺一不可：
@@ -86,9 +86,9 @@
 
 | ID | 任务 | 依赖 | 涉及文件 | 完成判据 | 状态 |
 | --- | --- | --- | --- | --- | --- |
-| T32 | 写 `prompt-fold.mjs`（搬 `src/prompt-blocks.js`），删原文件 | T08 | 新 `src/runtime/prompt-fold.mjs` | `scripts/test-prompt-fold.mjs` 全绿 | ☐ |
-| T33 | 折叠态由装配器产出 `<tag collapsed="1">和上次一样，没有变化。</tag>`；`<actions>` 统一说「怎么取回」 | T32 | `bridge.js`、`src/runtime/prompt-texts/actions.md`、`promptVarsV2` | 折叠态全文不含 `op=`；`{{tool.admin_prompt}}` 在无 admin 工具时不出现 | ☐ |
-| T34 | 预览三档 `full` / `ref` / `auto` | T33 | `bridge.js:15768-15781`、注入块页 | 三档各截图一张 | ☐ |
+| T32 | 写 `prompt-fold.mjs`（搬 `src/prompt-blocks.js`），删原文件 | T08 | 新 `src/runtime/prompt-fold.mjs` | `scripts/test-prompt-fold.mjs` 全绿 | ☑ |
+| T33 | 折叠态由装配器产出 `<tag collapsed="1">和上次一样，没有变化。</tag>`；`<actions>` 统一说「怎么取回」 | T32 | `bridge.js`、`src/runtime/notices/identity.mjs`（删四个 `blockRef*`） | 折叠态全文不含 `op=`；缺 admin 工具时那句取回提示不出现 | ☑ |
+| T34 | 预览三档 `forceFull` / 默认（按台账） / `full` 策略 | T33 | `bridge.js` 的 `promptPreview`、注入块页 | `promptPreview` 走 `assembleParts` 且返回 `blocks` 带 `tag` | ☑ |
 
 ### 批次 B7 · 文案统一
 
@@ -183,7 +183,14 @@
 | DEV-052 | 2026-11-30 | B5 | 总预算超限时「整块跳过」对所有块生效 | `render()` 只裁插件块（从末尾往前），内置块不参与；`renderProfileSync()` 不裁总量 | 唤醒路径本来就只有单块上限，总量阈值只在插件追加段有意义；让内置块被插件挤掉是本末倒置 | 插件把总预算撑满时，只有插件自己的块会被省略 | 已修：`test-prompt-registry.mjs` 的「超总预算只省略插件块，内核块照常全给」 |
 | DEV-053 | 2026-11-30 | B5 | 插件块与内置块「分账」，各有各的预算 | 共用同一个注册表、同一套类别顺序、同一个总预算；`/api/plugins` 与「注入块」页读同一份状态 | 分账必然导致两套排序规则与两套上限，插件块永远排在最后、永远进不了 identity 这类开头 | 插件块现在可能出现在任何类别的位置 | 已修：`bridge.js` 把 `corePromptBlocks` 传给内核，删掉 `plugins.promptBlocks()` 的二次追加 |
 | DEV-054 | 2026-11-30 | B5 | 测试只要求「P4 用例扩充」 | 实际是 3 条：P4 改用例、声明互验 2 条；另新增 `scripts/test-manifest-prompt.mjs` 9 条、改写 `test-prompt-registry.mjs` 2 条 | 声明段是新契约面，必须逐条失败用例，否则「装之前就能看出会动哪些块」无从验证 | 无 | 已修：三份测试文件同批落地 |
-> 设计阶段记录 DEV-001…DEV-025，实现期从 DEV-026 起逐条追加；当前已登记到 DEV-054。
+| DEV-055 | 2026-11-30 | B6 | plan 用 `{ delivery: 'full'\|'ref'\|'omit', full, empty, track, fp }` | 收成 `{ mode: 'full'\|'ref'\|'omit', fp, channel? }` | `full`/`delivery`/`empty`/`track` 四个字段里有两个是另外两个的派生，读的人要自己推 | 所有调用点同批改（`platformPromptDecide`/`platformPromptTextFor`/`stylePromptDecide`/`stylePromptTextFor`/`planFor`/`noteWakeBudget`） | 已修：SPEC §7 与 `test-passthrough-plan.mjs` 同口径 |
+| DEV-056 | 2026-11-30 | B6 | 折叠态由「引用行文本」表达 | 折叠态是块的 `render` 返回 `{ text: FOLD_TEXT, collapsed: true }`，经 `readRender` 归一后由装配器写成 `collapsed="1"` | 文本拼出来的折叠态没有任何机器可读标记，控制台与门禁都分不清「折叠」与「这节就一句话」 | 块渲染函数现在可以返回字符串或对象两种形状 | 已修：`prompt-blocks.mjs` 的 `readRender` 与两处 `parts.push({ collapsed })` |
+| DEV-057 | 2026-11-30 | B6 | 四个资产各有各的折叠行文案 | 折叠文案统一成 `FOLD_TEXT`，取回指令只在 `<actions>` 出现一次 | 四条折叠行里三条重复说「怎么取回」，且硬编码了 `admin（op=get_prompt）`，平台没有 admin 工具时就在教模型调不存在的东西 | 模型要取回时得多看一步 `<actions>` | 已修：删 `notices/identity.mjs` 的 `blockRefSlang/Mechanics/Style/Sticker`，`core-actions` 的 render 补一句 |
+| DEV-058 | 2026-11-30 | B6 | 折叠行落回原标签位置 | 贴纸折叠态落 `<resources>`、黑话落 `<memory>`，标签随类别走 | 折叠是状态不是身份：块属于哪一类是固定的，是否折叠是每轮变的 | 无 | 已修：`core-slang` 的 `tag` 早就是 `memory`，本轮只改渲染 |
+| DEV-059 | 2026-11-30 | B6 | `markRendered` 按 plan 原样记账 | 空指纹（`fp: ''`，即策略设成全量、这段不归台账管）直接跳过 | `injection: 'full'` 时 plan 的 `fp` 是空串，写进台账会把「上次给的指纹」抹成空，下一轮误判为内容变了 | 无 | 已修：`prompt-fold.mjs` 的 `markRendered` 首行判 `!plan.fp` |
+| DEV-060 | 2026-11-30 | B6 | 台账字段 `blocks` | 改名 `assets`，值仍是 `{ fp, at, wakes }` | 「块」在 B1 之后专指注入块，资产是另一层概念，同名会让台账读者以为是块清单 | 台账是内部状态文件，无迁移 | 已修：`prompt-fold.mjs` 的读写两侧 |
+| DEV-061 | 2026-11-30 | B6 | 测试用 `!includes(FOLD_TEXT)` 判断「关掉后不再出现」 | 改成断言 `/<style[\s>]/` 不出现 | `FOLD_TEXT` 四个资产共用，别的资产折叠时也会出现同一句话，按文本判断必然误判 | 无 | 已修：`test-prompt-fold.mjs` 用例③ |
+> 设计阶段记录 DEV-001…DEV-025，实现期从 DEV-026 起逐条追加；当前已登记到 DEV-061。
 
 ---
 

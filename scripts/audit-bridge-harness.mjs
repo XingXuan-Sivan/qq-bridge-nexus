@@ -30,7 +30,7 @@ import * as roleRefreshLib from '../src/role-refresh.js';
 import * as stickerDescribeLib from '../src/user-side/adapters/qq/sticker/describe.mjs';
 import * as webImageLib from '../src/web-image.js';
 import * as tokenGuardLib from '../src/agent-token-guard.js';
-import * as promptBlocksLib from '../src/prompt-blocks.js';
+import * as promptFoldLib from '../src/runtime/prompt-fold.mjs';
 import * as autoCompactLib from '../src/auto-compact.js';
 import * as defaultRolesLib from '../src/default-roles.js';
 import * as backfillLib from '../src/backfill.js';
@@ -514,7 +514,7 @@ export async function bridgeHarness({ config = {}, savedState, files = {}, globa
     roleRefresh, currentRoleFingerprintV2, roleRefreshBlockV2, refreshRoleNowV2, currentRoleHintV2, currentRoleHint, roleNameForKey, readRoleState,
     writeRoleStateFull,
     learnerWaiters,
-    tokenMiss, rotateAgentTokenV2, promptBlocks, stickerBlockTextV2, slangBlockText,
+    tokenMiss, rotateAgentTokenV2, foldLedger, stickerBlockTextV2, slangBlockText,
     sessionLastInput, maybeAutoCompact, compactConversation, compactAttemptAt, recordSessionUsage, noteCompaction, noteAgentCompactionEvent, noteSendLimitedV2, sendLimitSummaryV2, runBackfill, scheduleBackfill, backfillNotices, seenMsgIds, backfillUnfinished, upstreamGap, noteUpstreamPacket,
     getStickerDescriberSessionId() { return stickerDescriberSessionId; },
     getStickerEntries() { return activeStickerBehavior()?.entries?.() ?? []; },
@@ -678,7 +678,7 @@ export async function bridgeHarness({ config = {}, savedState, files = {}, globa
     activeStickerBehavior,
     ...httpAccessLib, ...httpStaticLib,
     ...modelPrices, ...dshModel, ...quoteForward, ...roleCard, ...tokenLedger,
-    createScheduler, createWakeScheduler: wakeSchedulerModule.createScheduler, parseRemindCommand, REMIND_HELP, formatTaskList, createScheduledNoteStore, scheduledPromptBlock, scheduledDirectPrompt, buildSkipNotice, describeInstant, createSilenceSchedule, peakPresetRanges, describeRange, DIRECT_PASS_MS, ...roleRefreshLib, ...stickerDescribeLib, ...webImageLib, ...tokenGuardLib, ...promptBlocksLib, ...autoCompactLib, ...defaultRolesLib, ...backfillLib, ...rolePerKeyLib, ...manualSilenceLib, ...voiceLib, ...stateAcl, ...bridgeExt, ...memoryRegistry, ...memoryDefaults, ...memoryIngest, ...memoryLocalStore,
+    createScheduler, createWakeScheduler: wakeSchedulerModule.createScheduler, parseRemindCommand, REMIND_HELP, formatTaskList, createScheduledNoteStore, scheduledPromptBlock, scheduledDirectPrompt, buildSkipNotice, describeInstant, createSilenceSchedule, peakPresetRanges, describeRange, DIRECT_PASS_MS, ...roleRefreshLib, ...stickerDescribeLib, ...webImageLib, ...tokenGuardLib, ...promptFoldLib, ...autoCompactLib, ...defaultRolesLib, ...backfillLib, ...rolePerKeyLib, ...manualSilenceLib, ...voiceLib, ...stateAcl, ...bridgeExt, ...memoryRegistry, ...memoryDefaults, ...memoryIngest, ...memoryLocalStore,
     // 插件内核与人格解析在 VM 里桩掉：这个夹具只验证 bridge.js 的接线与主链，不加载真插件、不连 soulkit。
     // 命令注册表用真实现（纯内存、无 IO），命令迁移后的行为才能在 VM 里验证。
     createPersonaResolver,

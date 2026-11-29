@@ -7,7 +7,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
 import { bridgeHarness } from './audit-bridge-harness.mjs';
-import { BLOCK_REFS } from '../src/prompt-blocks.js';
+import { FOLD_TEXT } from '../src/runtime/prompt-fold.mjs';
 
 const PRIVATE = 'qq:private:123';
 const GROUP = 'qq:group:456';
@@ -115,19 +115,19 @@ test('prefix 通道：仿真会话首轮带一次平台机制说明，重建会�
     assert.ok(first.length > 0, '首轮要把平台机制说明带进去');
 
     const plan = h.platformPromptDecide(PRIVATE, sessionId);
-    assert.equal(plan.delivery, 'full', '没投递过就给全文');
-    assert.equal(plan.track, true, '要记账，不然下次还会重复给');
+    assert.equal(plan.mode, 'full', '没投递过就给全文');
+    assert.ok(plan.fp, '有指纹才记台账，不然下次还会重复给');
     assert.equal(h.platformPromptTextFor(PRIVATE, plan), first);
 
-    h.promptBlocks.delivered(PRIVATE, sessionId, { mechanics: plan });
+    h.foldLedger.markRendered(PRIVATE, sessionId, { mechanics: plan });
     const later = h.platformPromptDecide(PRIVATE, sessionId);
-    assert.equal(later.delivery, 'ref', 'prefix 通道：首轮已进历史，之后给一行引用');
-    assert.equal(h.platformPromptTextFor(PRIVATE, later), BLOCK_REFS.mechanics);
+    assert.equal(later.mode, 'ref', 'prefix 通道：首轮已进历史，之后给一行引用');
+    assert.equal(h.platformPromptTextFor(PRIVATE, later), FOLD_TEXT);
 
     // 对端会话换了（重建/自愈）：台账里的记录不适用于新会话，要再带一次。
     h.sessions.bindSession(PRIVATE, 'fixture-rebuilt');
     const again = h.platformPromptDecide(PRIVATE, 'fixture-rebuilt');
-    assert.equal(again.delivery, 'full');
+    assert.equal(again.mode, 'full');
     assert.equal(h.platformPromptTextFor(PRIVATE, again), first);
   } finally {
     await h.close();

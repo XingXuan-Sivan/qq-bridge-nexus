@@ -126,7 +126,7 @@ B1–B5 是验收前提：任何一条被破坏，方案即为错误，不接受
 | `status` | `injected` / `truncated` / `empty` / `skipped` | 块注册表：这一块渲染成了什么 |
 | `mode` | `full` / `ref` / `omit` | 投递判定：这一轮给的是全文、引用还是空 |
 
-映射规则：`chars === 0` 或 `status === 'empty'` → `mode = 'omit'`；`core-mechanics` / `core-style` 由本轮 `blockPlan` 的 `delivery` 决定 `full` 或 `ref`；其余块恒 `full`。`truncated` 是块级上限砍过之后的状态，`chars` 记砍后长度。
+映射规则：`chars === 0` 或 `status === 'empty'` → `mode = 'omit'`；`core-mechanics` / `core-style` 由本轮 `blockPlan` 的 `mode` 决定 `full` 或 `ref`；其余块恒 `full`。`truncated` 是块级上限砍过之后的状态，`chars` 记砍后长度。
 
 ### 4.3 落盘与轮转
 
@@ -175,14 +175,14 @@ B1–B5 是验收前提：任何一条被破坏，方案即为错误，不接受
 
 | 入口 | 方法 | 返回 / 作用 |
 | --- | --- | --- |
-| `/api/prompt-blocks` | `GET` | `{ profiles, slots, limits{total,perBlockDefault,roleInjectMaxChars}, delivery{platform,refreshWakes,refreshHours,behaviorInjection}, lastWake, budget, blocks[] }`；`blocks` 末尾补一个 `core-persona` 虚拟块，让控制台用同一张表管它 |
+| `/api/prompt-blocks` | `GET` | `{ profiles, tags, limits{total,perBlockDefault,roleInjectMaxChars}, delivery{platform,refreshWakes,refreshHours,behaviorInjection}, lastWake, budget, blocks[] }`；`blocks` 末尾补一个 `core-persona` 虚拟块，让控制台用同一张表管它 |
 | `/api/prompt-blocks` | `PATCH` | `promptBlocks{id:{enabled,maxChars}}`、`limits`、`delivery{platform,refreshWakes,refreshHours,behaviorInjection}`；写盘后立刻作用到截断点 |
 | `/api/platform/prompts/:id` | `GET` | 机制说明正文；带 `?section=resident|ondemand|full` 只看单层（控制台预览用） |
 | `/api/platforms/:id/behavior` | `GET/PUT` | `behavior` 段 + `style.md` 正文；还原走 `/behavior/restore` |
 
 `lastWake` 是最近一行的原样回放（排障时先看它）；`budget` 是 §5.1 的统计，`threshold` 取当前生效的告警阈值。
 
-投递强度发生翻转（`full` ↔ 非 `full`）时写审计事件 `prompt_delivery_changed`，字段 `{key, asset, from, to, reason}`。
+投递状态发生翻转（`mode` 从 `full` 变成 `ref`/`omit`，或反过来）时写审计事件 `prompt_delivery_changed`，字段 `{key, asset, from, to, reason}`。
 
 ## 7 验收口径
 

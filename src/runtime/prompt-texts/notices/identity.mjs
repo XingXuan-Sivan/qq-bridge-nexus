@@ -36,42 +36,6 @@ export function tokenNoticeRepeatText() {
   );
 }
 
-/** 没变时代替完整内容的一行：群聊黑话表。 */
-export function blockRefSlang(tool) {
-  return fill(
-    'identity.blockRefSlang',
-    '【群聊黑话表】和上次一样，没有变化（需要时用 {{tool}} 查）。',
-    { tool },
-  );
-}
-
-/** 没变时代替完整内容的一行：平台机制。 */
-export function blockRefMechanics(prompt) {
-  return fill(
-    'identity.blockRefMechanics',
-    '【平台机制】和上次一样，没有变化（完整内容用 {{prompt}} 查）。',
-    { prompt },
-  );
-}
-
-/** 没变时代替完整内容的一行：说话风格。 */
-export function blockRefStyle(prompt) {
-  return fill(
-    'identity.blockRefStyle',
-    '【说话风格】和上次一样，没有变化（完整内容用 {{prompt}} 查）。',
-    { prompt },
-  );
-}
-
-/** 没变时代替完整内容的一行：表情包机制。折叠时也要留一句「怎么发」，否则这一轮就没有可执行动作。 */
-export function blockRefSticker() {
-  return fill(
-    'identity.blockRefSticker',
-    '【表情包】和上次一样，没有变化。',
-    {},
-  );
-}
-
 /** 角色卡被清除后写在唤醒提示最前面的块。 */
 export function roleRefreshClearedText() {
   return fill(

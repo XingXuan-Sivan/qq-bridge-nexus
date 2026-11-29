@@ -271,22 +271,24 @@ export function contractSkeleton(contract)     // → "<tag>\n\n</tag>…"，控
 
 ## 7. `src/runtime/prompt-fold.mjs`
 
-搬自 `src/prompt-blocks.js`，语义不变，接口收敛：
+搬自 `src/prompt-blocks.js` 的台账部分，接口按装配器收窄：
 
 ```js
 export const FOLD_REFRESH_EVERY_WAKES = 30;
 export const FOLD_REFRESH_EVERY_MS = 12 * 3600_000;
 export const FOLD_TEXT = '和上次一样，没有变化。';
 
-export function assetFingerprint(text)        // sha256(text).slice(0,16)
-export function createFoldLedger({ file, now = Date.now, log = () => {} })
-// → { decide({ asset, text, key }) → 'full' | 'ref', markRendered({ asset, text, key }) }
+export function assetFingerprint(text) // sha256(text).slice(0,16)
+export function createFoldLedger({ file, refresh, now, onError })
+// → { decide(key, sessionId, name, text) → { mode: 'omit' | 'full' | 'ref', fp },
+//     markRendered(key, sessionId, plans), forget(key), get(key) }
 ```
 
-- `decide` 只看台账，**不产出任何文本**。文本由装配器按 `collapsed` 生成。
-- 台账字段保持 `{ asset, fp, key, wakes, at }`，`file` 仍是 `state/prompt-blocks.json`（文件名不改，避免迁移；它不是对外契约）。
-- 三角色：`mechanics` / `style` / `sticker` 与现状一致；**sticker 走 `<resources>`**，不再有独立折叠行。
-- 取回指令（「完整内容用 `{{tool.admin_prompt}}` 查」）**从折叠行里删掉**，统一由 `<actions>` 说一次。这是 DESIGN §4.6 的决定，也是 `check-text-ownership` 红灯 #1 的根因修复。
+- `decide` 只看台账，**不产出任何文本**，返回 `{ mode, fp }`：`omit`（没内容）/ `full`（给全文）/ `ref`（给折叠态）。文本由块的 `render` 返回 `{ text: FOLD_TEXT, collapsed: true }`，经 `readRender` 归一后由装配器写成 `<tag collapsed="1">`。
+- `markRendered` 一次收一张 `{ 名字: { mode, fp } }`，只落盘一次；`full` 记指纹并清零计数，`ref` 计数 +1，`omit` 与**空指纹**（策略设成全量、或这段不归台账管）跳过。
+- 台账文件仍是 `state/prompt-block-state.json`，结构 `{ key: { sessionId, assets: { 名字: { fp, at, wakes } } } }`；只存指纹不存内容，原子写、`0600`。
+- 四个受管资产：`mechanics` / `style` / `sticker` / `slang`。贴纸折叠态落在 `<resources>`，黑话落在 `<memory>`，都不再有独立折叠行。
+- 取回指令（「完整内容用 `{{tool.admin_prompt}}` 查」）**不在折叠行里**，统一由 `<actions>` 在出现折叠时补一句；`FOLD_TEXT` 不含 `op=` 与 `section=`。
 
 ---
 

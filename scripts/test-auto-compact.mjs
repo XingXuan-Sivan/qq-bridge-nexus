@@ -63,13 +63,13 @@ test('② 端到端：超过阈值 → 空闲后压缩 → 重新完整给关键
     recordUsage(h, sid, 140_000, 2_000);
     assert.ok(h.sessionLastInput.get(sid) >= 140_000, '记下最近一步读了多少');
     h.roleRefresh.markSeen(GROUP, sid, h.currentRoleFingerprintV2());
-    h.promptBlocks.delivered(GROUP, sid, 'sticker', h.promptBlocks.decide(GROUP, sid, 'sticker', 'X'));
+    h.foldLedger.markRendered(GROUP, sid, 'sticker', h.foldLedger.decide(GROUP, sid, 'sticker', 'X'));
 
     h.maybeAutoCompact(GROUP, sid);
     await settle();
     assert.equal(compactCalls(h).length, 1, '执行了 /compact');
     assert.equal(compactCalls(h)[0].sessionId, sid);
-    assert.equal(h.promptBlocks.get(GROUP), null, '下次唤醒重新完整给表情块和黑话表');
+    assert.equal(h.foldLedger.get(GROUP), null, '下次唤醒重新完整给表情块和黑话表');
     assert.equal(h.roleRefresh.needsRefresh(GROUP, sid, h.currentRoleFingerprintV2()), true, '下次唤醒重新给角色卡');
 
     recordUsage(h, sid, 150_000, 0);

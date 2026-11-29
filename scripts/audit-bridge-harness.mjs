@@ -60,8 +60,8 @@ import { createWorkspaceStore } from '../src/workspace/store.mjs';
 import { atomicWriteFile, atomicWriteJsonFile } from '../src/lib/json-store.js';
 // 人格三层解析是纯函数模块（不读盘、不联网），直接用真实现：夹具要验证它读到的本地卡是否正确。
 import { createPersonaResolver } from '../src/persona-resolve.mjs';
-import { createSkillIndex } from '../src/skills/index.mjs';
-// P3 外部技能：bridge 直接 import；夹具剥掉 import 后要补回同名符号。
+import { createSkillIndex, SKILL_SOURCES } from '../src/skills/index.mjs';
+// 技能库：bridge 直接 import；夹具剥掉 import 后要补回同名符号。
 import { createSkillStore, validateSkillText } from '../src/extensions/skill-store.mjs';
 // 扩展 catalog（P1）：bridge.js 新 import；夹具剥掉 import 后补回同名符号。
 // 这里注入的是构造器本身，测试不读 /api/extensions 时不会启动 MCP 子进程。
@@ -779,6 +779,7 @@ DEFERRED_MAX_MS,
 createOutbox,
 planOutboundMessages,
 createSkillIndex,
+SKILL_SOURCES,
 createSkillStore,
 validateSkillText,
 createMcpInventory,

@@ -1763,13 +1763,15 @@ export async function startConsoleFixture({ port = 0, original = false, htmlPath
           case '/api/extensions/skills': return json({
             ok: true,
             skills: [
-              { id: 'demo-skill', name: '内部演示技能', description: '技能库（extensions/skills）里的技能。', path: 'C:/fixture/extensions/skills/demo-skill', source: 'internal', editable: true, origin: null, active: state.skillActive['demo-skill'] !== false },
-              { id: 'demo-repo', name: '从仓库安装的技能', description: '从仓库装进技能库的技能，来源标签记在 origin 里。', path: 'C:/fixture/extensions/skills/demo-repo', source: 'internal', editable: true, origin: { label: 'GitHub vercel-labs/skills@abc1234', host: 'github', owner: 'vercel-labs', repo: 'skills', ref: 'main' }, active: state.skillActive['demo-repo'] !== false },
+              { id: 'demo-skill', name: '内部演示技能', description: '技能库（extensions/skills）里的技能。', path: 'C:/fixture/extensions/skills/demo-skill', source: 'internal', sourceLabel: '内部', editable: true, origin: null, active: state.skillActive['demo-skill'] !== false },
+              { id: 'demo-repo', name: '从仓库安装的技能', description: '从仓库装进技能库的技能，来源标签记在 origin 里。', path: 'C:/fixture/extensions/skills/demo-repo', source: 'internal', sourceLabel: '内部', editable: true, origin: { label: 'GitHub vercel-labs/skills@abc1234', host: 'github', owner: 'vercel-labs', repo: 'skills', ref: 'main' }, active: state.skillActive['demo-repo'] !== false },
             ],
+            // 来源登记表由后端给：页面不硬编码展示名，新增来源只改 src/skills/index.mjs。
+            sources: [{ id: 'internal', label: '内部' }, { id: 'plugin', label: '插件' }],
           });
           case '/api/extensions/skills/demo-skill': return json({
             ok: true,
-            entry: { id: 'demo-skill', name: '内部演示技能', description: '内部目录（extensions/skills）里的技能。', path: 'C:/fixture/extensions/skills/demo-skill', dir: 'C:/fixture/extensions/skills/demo-skill', source: 'internal', editable: true, active: state.skillActive['demo-skill'] !== false },
+            entry: { id: 'demo-skill', name: '内部演示技能', description: '内部目录（extensions/skills）里的技能。', path: 'C:/fixture/extensions/skills/demo-skill', dir: 'C:/fixture/extensions/skills/demo-skill', source: 'internal', sourceLabel: '内部', editable: true, active: state.skillActive['demo-skill'] !== false },
             content: '---\nname: 内部演示技能\ndescription: 内部目录里的技能。\n---\n\n离线预览用的正文。\n',
             file: { path: 'C:/fixture/extensions/skills/demo-skill/SKILL.md', size: 512, updatedAt: Date.parse(timestamp) },
           });

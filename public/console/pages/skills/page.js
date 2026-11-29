@@ -11,18 +11,16 @@ import { hydrateAlerts } from '../../components/alert/alert.js';
 import { closeModal, modalHtml, openModal, wireModal } from '../../components/modal/modal.js';
 import { SKILLS_FIELDS } from './fields.js';
 
-// 「来源」列保留：当前只有 internal，将来插件注册的技能会带 plugin 等标签。
-const SOURCE_LABEL = {
-  internal: '内部',
-  plugin: '插件',
-};
-
+// 「来源」列保留：来源 id 由后端给，展示名也由后端的登记表翻译（sourceLabel），
+// 页面只做渲染 —— 将来插件注册技能带 plugin 来源时，页面不需要改。
 let skillsCache = [];
+let sourceOptions = [];
 let updatable = new Map();
 let discovered = null;
 
-function sourcePill(source) {
-  const label = SOURCE_LABEL[source] ?? source ?? '技能';
+function sourcePill(skill) {
+  const source = String(skill?.source ?? 'internal');
+  const label = String(skill?.sourceLabel ?? source);
   return `<span class="tag${source === 'internal' ? ' tag--primary' : ' tag--info'}">${esc(label)}</span>`;
 }
 
@@ -60,7 +58,7 @@ function skillRow(skill) {
     },
     cells: [
       `<strong>${esc(skill.name || skill.id)}</strong><div class="meta">${esc(skill.id)}</div>`,
-      sourcePill(skill.source),
+      sourcePill(skill),
       activePill(skill.active !== false),
       `<div class="skill-desc">${esc(skill.description || '—')}</div>`,
       `<code class="skill-path">${esc(skill.path || '')}</code>${origin}`,
@@ -76,7 +74,7 @@ function toolbarFilters() {
       label: '来源',
       options: [
         { value: 'all', label: '全部来源' },
-        ...Object.entries(SOURCE_LABEL).map(([value, label]) => ({ value, label })),
+        ...sourceOptions.map(({ id, label }) => ({ value: id, label })),
       ],
     },
     {
@@ -97,6 +95,7 @@ async function refreshSkills() {
   try {
     const data = await api('/api/extensions/skills');
     skillsCache = Array.isArray(data.skills) ? data.skills : [];
+    sourceOptions = Array.isArray(data.sources) ? data.sources : [];
     // 只有还存在的技能才需要更新提示；删掉的条目随之作废。
     const alive = new Set(skillsCache.map((skill) => skill.id));
     updatable = new Map([...updatable].filter(([id]) => alive.has(id)));
@@ -134,7 +133,7 @@ function detailRows(skill, file) {
   return [
     ['名称', esc(skill.name || '—')],
     ['ID', `<code>${esc(skill.id)}</code>`],
-    ['来源', sourcePill(skill.source)],
+    ['来源', sourcePill(skill)],
     ...(origin ? [origin] : []),
     ['状态', activePill(skill.active !== false)],
     ['说明', esc(skill.description || '—')],

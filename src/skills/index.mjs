@@ -6,7 +6,19 @@
 //   真正的 SKILL.md 全文由 AI 在需要时自己读——这也是 AstrBot SkillManager 的渐进式披露口径。
 //
 // 清单只有一个来源：调用方给的 provider（当前是 extensions/skills 技能库；将来插件注册的技能走同一条路）。
-// 本模块不读任何目录、不认识具体来源，`source` 只是给控制台与筛选用的标签。
+// 本模块不读任何目录、不认识具体来源；`source` 是机器用的 id，展示名由下面的登记表翻译，
+// 控制台只消费 `sourceLabel` —— 新增一种来源只改这张表，页面不用跟着改。
+
+/** 技能来源 → 展示名。新增来源（例如插件之外的宿主）只在这里加一行。 */
+export const SKILL_SOURCES = Object.freeze({
+  internal: '内部',
+  plugin: '插件',
+});
+
+export function sourceLabelOf(source) {
+  const id = String(source ?? '').trim();
+  return SKILL_SOURCES[id] ?? (id || SKILL_SOURCES.internal);
+}
 
 /** 一条技能在提示词里的单行文本；描述按字数截断，避免一条描述吃掉整块预算。 */
 export function formatSkillLine(entry, { maxDescriptionChars = 40 } = {}) {
@@ -51,12 +63,14 @@ export function createSkillIndex({
       const id = String(item?.id ?? '').trim();
       if (!id || seen.has(id)) continue;
       seen.add(id);
+      const source = String(item?.source ?? 'internal');
       entries.push({
         id,
         name: String(item?.name ?? id),
         description: String(item?.description ?? ''),
         dir: String(item?.path ?? item?.dir ?? ''),
-        source: String(item?.source ?? 'internal'),
+        source,
+        sourceLabel: sourceLabelOf(source),
         editable: item?.editable === true,
         active: item?.active !== false,
       });

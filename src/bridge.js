@@ -228,7 +228,7 @@ import { createSessionPolicy } from './session/policy.mjs';
 // 人格三层解析（会话覆盖 → provider → 全局本地卡），见 docs/PERSONA_PROVIDER.md。
 import { createPersonaResolver } from './persona-resolve.mjs';
 // 技能清单（§9.2）：只读扫描 skills 目录，产出固定行数的「可用技能」注入块。
-import { createSkillIndex } from './skills/index.mjs';
+import { createSkillIndex, SKILL_SOURCES } from './skills/index.mjs';
 import { createSkillStore } from './extensions/skill-store.mjs';
 import {
   SkillSourceError,
@@ -7097,6 +7097,7 @@ let mediaSweepTimer = null;
               description: entry.description,
               path: entry.dir,
               source: entry.source ?? 'internal',
+              sourceLabel: entry.sourceLabel ?? entry.source,
               editable: entry.editable === true,
               active: entry.active !== false,
               origin: origin ? {
@@ -7108,7 +7109,8 @@ let mediaSweepTimer = null;
               } : null,
             };
           });
-          sendJson({ ok: true, skills });
+          // 来源登记表随列表一起下发：页面只负责渲染，不再自己维护一份「内部 / 插件」。
+          sendJson({ ok: true, skills, sources: Object.entries(SKILL_SOURCES).map(([id, label]) => ({ id, label })) });
           return;
         }
         // 从仓库安装技能：先把地址变成「可安装清单」，再由用户勾选后逐个文件抓下来。

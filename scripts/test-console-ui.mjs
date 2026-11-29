@@ -312,10 +312,10 @@ try {
     // 技能只有技能库一处来源：不再有「注入外部技能」开关与只读来源提示。
     assert.equal(await page.locator('#skillsInjectExternal').count(), 0, '不再有注入外部技能开关');
     assert.equal(await page.locator('#skills-inject-off').count(), 0, '不再有只读来源提示');
-    // 来源筛选保留（将来插件注册的技能会带新来源），当前只有「内部」一项。
+    // 来源筛选保留：选项由后端登记表下发（当前 internal / plugin），页面不硬编码。
     assert.equal(await page.locator('#skillsList [data-filter="source"]').count(), 1, '来源筛选保留');
     const sourceOptions = await page.locator('#skillsList [data-filter="source"] option').allInnerTexts();
-    assert.deepEqual(sourceOptions, ['全部来源', '内部'], '来源只有内部一种');
+    assert.deepEqual(sourceOptions, ['全部来源', '内部', '插件'], '来源展示名由后端登记表给');
     assert.equal(await page.locator('#skillsList [data-filter="status"]').count(), 1, '状态筛选始终显示');
     // 内容只在 SKILL.md 里：没有编辑入口；技能库里的技能都能删。
     assert.equal(await page.locator('#skillsList [data-skill-act="edit"]').count(), 0, '没有编辑按钮');

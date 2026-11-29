@@ -4,9 +4,6 @@
 // 这里走 bridgeHarness 真跑 buildWakePromptV2，避免只测注册表而漏掉桥接接线。
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
-import os from 'node:os';
-import path from 'node:path';
 import { bridgeHarness } from './audit-bridge-harness.mjs';
 
 const KEY = 'qq:group:1047096216';
@@ -109,21 +106,19 @@ test('core-stickers：一个块一个标题；许可常驻，提醒只是多一�
 });
 
 test('core-skills：技能只以「名字 + 一句说明」进提示，关掉后整段消失', async () => {
-  const dir = await mkdtemp(path.join(os.tmpdir(), 'qq-bridge-skills-'));
-  await mkdir(path.join(dir, 'demo-skill'), { recursive: true });
-  await writeFile(path.join(dir, 'demo-skill', 'SKILL.md'), '---\nname: demo-skill\ndescription: 一段演示用技能说明\n---\n正文很长，不应该整段进提示词。\n', 'utf8');
-  try {
-    const enabled = await capture({ skills: { dirs: [dir] } });
-    assert.match(enabled, /可用技能（需要时用文件工具读对应 SKILL\.md 看全文/, '应有一行固定标题');
-    assert.match(enabled, /- demo-skill：一段演示用技能说明/, '技能应以单行形式出现');
-    assert.doesNotMatch(enabled, /正文很长，不应该整段进提示词/, 'SKILL.md 正文不应被整段注入');
+  // 技能只有一个来源：技能库（extensions/skills/<id>/SKILL.md）。夹具把仓库搬到临时目录，
+  // 所以这里用 files 直接写进临时仓库里的技能库。
+  const files = {
+    'extensions/skills/demo-skill/SKILL.md': '---\nname: demo-skill\ndescription: 一段演示用技能说明\n---\n正文很长，不应该整段进提示词。\n',
+  };
+  const enabled = await capture({}, {}, files);
+  assert.match(enabled, /可用技能（需要时用文件工具读对应 SKILL\.md 看全文/, '应有一行固定标题');
+  assert.match(enabled, /- demo-skill：一段演示用技能说明/, '技能应以单行形式出现');
+  assert.doesNotMatch(enabled, /正文很长，不应该整段进提示词/, 'SKILL.md 正文不应被整段注入');
 
-    const disabled = await capture({ skills: { dirs: [dir] }, promptBlocks: { 'core-skills': { enabled: false } } });
-    assert.doesNotMatch(disabled, /可用技能（需要时用文件工具读/, '关掉后不应再出现技能段');
-    assert.ok(disabled.length < enabled.length, '关掉技能块后 prompt 应变短');
-  } finally {
-    await rm(dir, { recursive: true, force: true });
-  }
+  const disabled = await capture({ promptBlocks: { 'core-skills': { enabled: false } } }, {}, files);
+  assert.doesNotMatch(disabled, /可用技能（需要时用文件工具读/, '关掉后不应再出现技能段');
+  assert.ok(disabled.length < enabled.length, '关掉技能块后 prompt 应变短');
 });
 
 // 段内续期：不再是另写一段话术，正文与唤醒共用同一条块渲染链路。

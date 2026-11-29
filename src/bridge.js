@@ -229,7 +229,7 @@ import { createSessionPolicy } from './session/policy.mjs';
 import { createPersonaResolver } from './persona-resolve.mjs';
 // 技能清单（§9.2）：只读扫描 skills 目录，产出固定行数的「可用技能」注入块。
 import { createSkillIndex } from './skills/index.mjs';
-import { createSkillStore, validateSkillText } from './extensions/skill-store.mjs';
+import { createSkillStore } from './extensions/skill-store.mjs';
 import {
   SkillSourceError,
   discover as discoverSkillSource,
@@ -678,17 +678,9 @@ async function listExternalPersonas() {
 // `artifacts/dsh/qq-agent-presets/presets/bridge.patch.yml`，桥接只认名字，不读、不改。
 const BRIDGE_PRESET_NAME = 'bridge';
 
-// 项目内技能的来源：仓库 `skills/` 与没有来源元数据的兜底项。
-// 关掉「注入外部技能」时只注入这两类，外部目录、DSH_HOME 与用户技能都不再进提示词。
-const INTERNAL_SKILL_SOURCES = Object.freeze(['internal']);
-
 /** 预设轴的两个取值；其它一律当「用桥接预设」。 */
 function normalizeAgentPresetMode(raw) {
   return raw === 'agent-default' ? 'agent-default' : 'injected';
-}
-
-function dshHomeDir() {
-  return process.env.DSH_HOME || path.join(os.homedir(), '.dsh');
 }
 
 // 这里**没有**模块级的 resolvePresetName —— 曾经有一个，但它被 main() 内部同名函数完全遮蔽
@@ -1237,20 +1229,13 @@ function normalizePlatform(raw) {
   return { id, account };
 }
 
-function normalizeSkills(raw) {  const out = { enabled: true, injectExternal: true, maxEntries: 12, maxChars: 1200, maxDescriptionChars: 40, dirs: [] };
+function normalizeSkills(raw) {
+  const out = { enabled: true, maxEntries: 12, maxChars: 1200, maxDescriptionChars: 40 };
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return out;
   if (typeof raw.enabled === 'boolean') out.enabled = raw.enabled;
-  if (typeof raw.injectExternal === 'boolean') out.injectExternal = raw.injectExternal;
   for (const [key, min, max] of [['maxEntries', 1, 40], ['maxChars', 100, 8000], ['maxDescriptionChars', 8, 120]]) {
     const value = Number(raw[key]);
     if (Number.isInteger(value) && value >= min && value <= max) out[key] = value;
-  }
-  // 额外目录：只接受字符串数组，含控制字符或过长的一律丢弃（路径来自配置文件，仍需最基本的形状校验）
-  if (Array.isArray(raw.dirs)) {
-    out.dirs = raw.dirs
-      .filter((dir) => typeof dir === 'string' && dir.trim() && dir.length <= 500 && !/[\u0000-\u001f]/.test(dir))
-      .map((dir) => dir.trim())
-      .slice(0, 8);
   }
   return out;
 }
@@ -2185,8 +2170,7 @@ let mediaSweepTimer = null;
     stateFile: path.join(STATE_DIR, 'memory-ingest-pending.json'),
   });
   memoryIngest.start();
-  // 技能索引（§9.2）：内部技能只有 extensions/skills 一处（由 skillStore 管理，可新增/导入/删除/启停）；
-  // 其余目录一律算外部（配置里的额外目录、DSH_HOME/skills），只读扫描，缓存 60s。
+  // 技能索引（§9.2）：唯一来源是 extensions/skills（由 skillStore 管理，可新增/导入/删除/启停），缓存 60s。
   const skillStore = createSkillStore({
     root: path.join(ROOT, 'extensions', 'skills'),
     stateFile: path.join(STATE_DIR, 'extensions', 'skills-state.json'),
@@ -2194,33 +2178,15 @@ let mediaSweepTimer = null;
     log,
     now: Date.now,
   });
-  const externalSkillDirs = Array.isArray(cfg.skills?.dirs) ? cfg.skills.dirs : [];
-  const dshSkillsDir = path.join(dshHomeDir(), 'skills');
+  // 清单只认 store 给的数据，不再扫任何目录；将来插件注册的技能也从同一条 provider 进来。
   const skillIndex = createSkillIndex({
-    roots: [...externalSkillDirs, dshSkillsDir].filter(Boolean),
-    rootMeta: [
-      ...externalSkillDirs.map((dir) => ({ dir, source: 'external', editable: false })),
-      { dir: dshSkillsDir, source: 'dsh', editable: false },
-    ],
-    extraSkills: () => skillStore.list(),
-    // 外部技能的启停状态也记在技能状态文件里：能单独关掉，内容仍只读。
-    isActive: (entry) => skillStore.isActive(entry?.id),
+    skills: () => skillStore.list(),
     maxEntries: cfg.skills?.maxEntries ?? 12,
     maxDescriptionChars: cfg.skills?.maxDescriptionChars ?? 40,
-    fs,
     log,
   });
   const skillEntryById = (id) => skillIndex.list({ includeInactive: true }).find((item) => item.id === id) ?? null;
-  const readSkillText = (id) => {
-    const user = skillStore.list().find((entry) => entry.id === id);
-    if (user) return skillStore.read(id).content;
-    const entry = skillEntryById(id);
-    const file = entry?.dir ? path.join(entry.dir, 'SKILL.md') : '';
-    if (!file) throw new Error(`技能「${id}」不存在`);
-    const text = fs.readFileSync(file, 'utf8');
-    validateSkillText(text);
-    return text;
-  };
+  const readSkillText = (id) => skillStore.read(id).content;
   // 从仓库安装的技能：来源记在 state/extensions/skill-sources.json。
   // 列表显示 owner/repo@短 sha；检查更新时按同一地址重新发现、比对 SKILL.md 的 blob sha。
   const skillSourcesFile = path.join(STATE_DIR, 'extensions', 'skill-sources.json');
@@ -2405,12 +2371,7 @@ let mediaSweepTimer = null;
       render: ({ key, skillText } = {}) => {
         if (typeof skillText === 'string') return skillText;
         if (cfg.skills?.enabled === false) return '';
-        // 技能不再按预设分文件授权：启用状态由技能页统一维护，这里只列启用中的那些。
-        // 「注入外部技能」关掉时只列项目内来源，外部目录与用户技能都不进提示词。
-        return skillIndex.render({
-          maxChars: cfg.skills?.maxChars ?? 1200,
-          sources: cfg.skills?.injectExternal === false ? INTERNAL_SKILL_SOURCES : null,
-        });
+        return skillIndex.render({ maxChars: cfg.skills?.maxChars ?? 1200 });
       }
     });
     registerCoreBlock({
@@ -7124,20 +7085,18 @@ let mediaSweepTimer = null;
           }
           return;
         }
-        // 技能管理：内部技能在 extensions/skills/<id>/SKILL.md，其余来源只读。
+        // 技能管理：技能都在 extensions/skills/<id>/SKILL.md（由技能库管理，可安装/导入/删除/启停）。
         // 只允许控制台令牌；来源标签（owner/repo@sha）来自仓库安装时记下的 skill-sources.json。
         if (req.method === 'GET' && url.pathname === '/api/extensions/skills') {
-          // 关掉外部技能后连清单都不读：这些来源的目录不再扫描，页面也就没有它们。
-          const injectsExternal = cfg.skills?.injectExternal !== false;
           const origins = readSkillOrigins();
-          const skills = skillIndex.list({ includeInactive: true, sources: injectsExternal ? null : INTERNAL_SKILL_SOURCES }).map((entry) => {
+          const skills = skillIndex.list({ includeInactive: true }).map((entry) => {
             const origin = origins[entry.id] ?? null;
             return {
               id: entry.id,
               name: entry.name,
               description: entry.description,
               path: entry.dir,
-              source: entry.source ?? 'external',
+              source: entry.source ?? 'internal',
               editable: entry.editable === true,
               active: entry.active !== false,
               origin: origin ? {
@@ -7149,7 +7108,7 @@ let mediaSweepTimer = null;
               } : null,
             };
           });
-          sendJson({ ok: true, injectsExternal, skills });
+          sendJson({ ok: true, skills });
           return;
         }
         // 从仓库安装技能：先把地址变成「可安装清单」，再由用户勾选后逐个文件抓下来。
@@ -7260,14 +7219,10 @@ let mediaSweepTimer = null;
             try {
               const body = await readBody();
               const wantsContent = Object.hasOwn(body, 'content');
-              if (wantsContent && entry.source !== 'internal') {
-                sendJson({ ok: false, error: '只读技能只能启停，不能修改内容' }, 403);
-                return;
-              }
               let result = null;
               if (wantsContent) result = skillStore.write(id, String(body.content ?? ''));
               if (Object.hasOwn(body, 'active')) {
-                const next = skillStore.setActive(id, body.active !== false, { allowMissing: entry.source !== 'internal' });
+                const next = skillStore.setActive(id, body.active !== false);
                 result = { ...(result ?? {}), active: next.active };
               }
               if (!result) { sendJson({ ok: false, error: '没有可保存的字段' }, 400); return; }
@@ -7280,10 +7235,6 @@ let mediaSweepTimer = null;
             return;
           }
           if (req.method === 'DELETE') {
-            if (entry.source !== 'internal') {
-              sendJson({ ok: false, error: '只读技能不能删除' }, 403);
-              return;
-            }
             try {
               const result = skillStore.remove(id);
               const origins = readSkillOrigins();
@@ -9386,25 +9337,6 @@ let mediaSweepTimer = null;
             labels: permissionLabels(),
             catalogDefault: permissionDefault,
           });
-          return;
-        }
-        // ── 全局配置：技能注入（config.skills；这里只开一个注入开关） ─────────────
-        if (req.method === 'GET' && url.pathname === '/api/config/skills') {
-          sendJson({ ok: true, skills: normalizeSkills(cfg.skills) });
-          return;
-        }
-        if (req.method === 'POST' && url.pathname === '/api/config/skills') {
-          const body = await readBody();
-          if (typeof body?.injectExternal !== 'boolean') {
-            sendJson({ ok: false, error: 'injectExternal 必须是布尔值' }, 400);
-            return;
-          }
-          const next = { ...normalizeSkills(cfg.skills), injectExternal: body.injectExternal };
-          saveConfigSection('skills', next);
-          cfg.skills = next;
-          skillIndex.invalidate();
-          ext.audit.append('config.skills.write', { injectExternal: next.injectExternal });
-          sendJson({ ok: true, skills: next });
           return;
         }
         // 平台工具的注册开关在 tools.yml 里声明，不再有独立的全局开关接口。

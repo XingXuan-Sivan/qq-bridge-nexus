@@ -242,10 +242,8 @@
   "owner": null,
   "skills": {
     "enabled": true,
-    "injectExternal": true,
     "maxEntries": 12,
     "maxChars": 1200,
-    "maxDescriptionChars": 40,
-    "dirs": []
+    "maxDescriptionChars": 40
   }
 }

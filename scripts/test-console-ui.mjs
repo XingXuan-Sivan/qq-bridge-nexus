@@ -306,57 +306,42 @@ try {
     await page.click('#mcpEditor [data-modal-close]');
   });
 
-  await test('Skills page toggles external skill injection and per-skill switches', async () => {
+  await test('Skills page lists the skill library and toggles per-skill switches', async () => {
     await navigate('skills');
-    await page.waitForFunction(() => document.getElementById('skillsInjectExternal'));
-    // 开关先读全局配置：默认「注入」。
-    await page.waitForFunction(() => document.getElementById('skillsInjectExternal')?.getAttribute('aria-checked') === 'true');
     await page.waitForFunction(() => document.querySelectorAll('#skillsList tbody tr').length >= 2);
-    // 开关在工具栏搜索框右侧，不是独立的表单字段。
-    assert.equal(await page.locator('#skillsList .table-toolbar #skillsInjectExternal').count(), 1, '注入开关在表格工具栏里');
-    assert.equal(await page.locator('#skillsList [data-filter="source"]').count(), 1, '注入时显示来源筛选');
+    // 技能只有技能库一处来源：不再有「注入外部技能」开关与只读来源提示。
+    assert.equal(await page.locator('#skillsInjectExternal').count(), 0, '不再有注入外部技能开关');
+    assert.equal(await page.locator('#skills-inject-off').count(), 0, '不再有只读来源提示');
+    // 来源筛选保留（将来插件注册的技能会带新来源），当前只有「内部」一项。
+    assert.equal(await page.locator('#skillsList [data-filter="source"]').count(), 1, '来源筛选保留');
+    const sourceOptions = await page.locator('#skillsList [data-filter="source"] option').allInnerTexts();
+    assert.deepEqual(sourceOptions, ['全部来源', '内部'], '来源只有内部一种');
     assert.equal(await page.locator('#skillsList [data-filter="status"]').count(), 1, '状态筛选始终显示');
-    // 内容只读：任何来源都没有编辑入口；内部技能才给删除。
+    // 内容只在 SKILL.md 里：没有编辑入口；技能库里的技能都能删。
     assert.equal(await page.locator('#skillsList [data-skill-act="edit"]').count(), 0, '没有编辑按钮');
-    assert.equal(await page.locator('#skillsList tbody tr[data-filter-source="internal"] [data-skill-act="delete"]').count(), 1, '内部技能可删除');
-    assert.equal(await page.locator('#skillsList tbody tr[data-filter-source="external"] [data-skill-act="delete"]').count(), 0, '外部技能不可删除');
+    assert.equal(await page.locator('#skillsList tbody tr [data-skill-act="delete"]').count(), 2, '技能库里的技能都可删除');
     // 查看弹窗：属性表 + 完整正文。
-    await page.locator('#skillsList tbody tr[data-filter-source="internal"] [data-skill-act="view"]').click();
+    await page.locator('#skillsList tbody tr[data-filter-source="internal"] [data-skill-act="view"]').first().click();
     await page.waitForSelector('#skillViewer');
     assert.ok(await page.locator('#skillViewer').innerText().then((text) => text.includes('SKILL.md') && text.includes('extensions/skills/demo-skill')), '查看弹窗展示路径与正文');
     await page.locator('#skillViewer [data-modal-close]').last().click();
     await page.waitForFunction(() => !document.getElementById('skillViewer'));
-    // 只读来源的技能也能单独启停（内容仍只读）。
-    const readonlyRow = page.locator('#skillsList tbody tr[data-filter-source="external"]');
-    await readonlyRow.locator('[data-skill-act="disable"]').click();
-    await page.waitForFunction(() => document.querySelector('#skillsList tbody tr[data-filter-source="external"]')?.textContent.includes('停用'));
+    // 单个技能可独立启停。
+    const repoRow = page.locator('#skillsList tbody tr[data-skill-id="demo-repo"]');
+    await repoRow.locator('[data-skill-act="disable"]').click();
+    await page.waitForFunction(() => document.querySelector('#skillsList tbody tr[data-skill-id="demo-repo"]')?.textContent.includes('停用'));
     const toggleRequests = await (await fetch(`${fixture.url}/__fixture/requests`)).json();
     assert.ok(
-      toggleRequests.requests.some((entry) => entry.method === 'PATCH' && entry.path === '/api/extensions/skills/demo-external' && entry.body?.active === false),
-      '技能启停应 PATCH /api/extensions/skills/demo-external { active: false }',
+      toggleRequests.requests.some((entry) => entry.method === 'PATCH' && entry.path === '/api/extensions/skills/demo-repo' && entry.body?.active === false),
+      '技能启停应 PATCH /api/extensions/skills/demo-repo { active: false }',
     );
     // 状态筛选能筛出停用项，筛完要还原，否则后面点不到被隐藏的行。
     await page.selectOption('#skillsList [data-filter="status"]', 'inactive');
     await page.waitForFunction(() => document.querySelectorAll('#skillsList tbody tr:not([hidden])').length === 1);
     await page.selectOption('#skillsList [data-filter="status"]', 'all');
     await page.waitForFunction(() => document.querySelectorAll('#skillsList tbody tr:not([hidden])').length >= 2);
-    await page.locator('#skillsList tbody tr[data-filter-source="external"] [data-skill-act="enable"]').click();
-    await page.waitForFunction(() => document.querySelector('#skillsList tbody tr[data-filter-source="external"]')?.textContent.includes('启用'));
-    // 关掉注入：外部技能不再被读取，清单里直接消失，来源筛选也隐藏。
-    await page.locator('#skillsInjectExternal').click();
-    await page.waitForFunction(() => document.getElementById('skillsInjectExternal')?.getAttribute('aria-checked') === 'false');
-    await page.waitForFunction(() => document.querySelector('#skillsList')?.textContent.includes('外部技能没有注入'));
-    assert.equal(await page.locator('#skillsList tbody tr[data-filter-source="external"]').count(), 0, '关掉注入后外部技能不显示');
-    assert.equal(await page.locator('#skillsList [data-filter="source"]').count(), 0, '关掉注入后来源筛选隐藏');
-    assert.equal(await page.locator('#skillsList [data-filter="status"]').count(), 1, '关掉注入后状态筛选仍在');
-    const recorded = await (await fetch(`${fixture.url}/__fixture/requests`)).json();
-    assert.ok(
-      recorded.requests.some((entry) => entry.method === 'POST' && entry.path === '/api/config/skills' && entry.body?.injectExternal === false),
-      '关掉开关应 POST /api/config/skills { injectExternal: false }',
-    );
-    await page.locator('#skillsInjectExternal').click();
-    await page.waitForFunction(() => document.getElementById('skillsInjectExternal')?.getAttribute('aria-checked') === 'true');
-    await page.waitForFunction(() => document.querySelectorAll('#skillsList tbody tr').length >= 2);
+    await page.locator('#skillsList tbody tr[data-skill-id="demo-repo"] [data-skill-act="enable"]').click();
+    await page.waitForFunction(() => document.querySelector('#skillsList tbody tr[data-skill-id="demo-repo"]')?.textContent.includes('启用'));
   });
 
   await test('Skills page installs from a repo and checks updates', async () => {
@@ -384,12 +369,12 @@ try {
     );
     // 检查更新：有来源且有新版本的行出现「更新」按钮，点它 POST /:id/update。
     await page.locator('#skillsList [data-skill-check]').click();
-    await page.waitForFunction(() => document.querySelector('#skillsList tbody tr[data-filter-source="external"]')?.textContent.includes('更新'));
-    await page.locator('#skillsList tbody tr[data-filter-source="external"] [data-skill-act="update"]').click();
-    await page.waitForFunction(() => !document.querySelector('#skillsList tbody tr[data-filter-source="external"]')?.textContent.includes('更新'));
+    await page.waitForFunction(() => document.querySelector('#skillsList tbody tr[data-skill-id="demo-repo"]')?.textContent.includes('更新'));
+    await page.locator('#skillsList tbody tr[data-skill-id="demo-repo"] [data-skill-act="update"]').click();
+    await page.waitForFunction(() => !document.querySelector('#skillsList tbody tr[data-skill-id="demo-repo"]')?.textContent.includes('更新'));
     const updateRequests = await (await fetch(`${fixture.url}/__fixture/requests`)).json();
     assert.ok(
-      updateRequests.requests.some((entry) => entry.method === 'POST' && entry.path === '/api/extensions/skills/demo-external/update'),
+      updateRequests.requests.some((entry) => entry.method === 'POST' && entry.path === '/api/extensions/skills/demo-repo/update'),
       '更新按钮打 /api/extensions/skills/:id/update',
     );
   });

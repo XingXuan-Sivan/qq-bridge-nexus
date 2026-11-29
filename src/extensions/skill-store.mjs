@@ -70,7 +70,7 @@ export function validateSkillText(text) {
 
 /**
  * @param {object} opts
- * @param {string} opts.root 外部技能根 extensions/skills
+ * @param {string} opts.root 技能库根目录 extensions/skills
  * @param {string} opts.stateFile 启停状态 state/extensions/skills-state.json
  * @param {object} [opts.fs]
  * @param {(line:string)=>void} [opts.log]
@@ -122,7 +122,7 @@ export function createSkillStore({ root, stateFile, fs: fsImpl = fs, log = () =>
         .filter((name) => SKILL_ID_RE.test(name))
         .sort();
     } catch (error) {
-      log(`[skills] 读取外部技能目录失败：${error?.message ?? error}`);
+      log(`[skills] 读取技能目录失败：${error?.message ?? error}`);
       return [];
     }
     const out = [];
@@ -215,8 +215,7 @@ export function createSkillStore({ root, stateFile, fs: fsImpl = fs, log = () =>
   }
 
   /**
-   * 任意技能的启停（用户目录与只读来源共用一份状态）：键就是技能 id。
-   * 只读来源没有本地目录，写入时用 allowMissing 跳过存在性校验。
+   * 任意技能的启停：键就是技能 id，状态统一记在 skills-state.json。
    */
   function isActive(id) {
     const safe = String(id ?? '').trim();
@@ -224,9 +223,9 @@ export function createSkillStore({ root, stateFile, fs: fsImpl = fs, log = () =>
     return readState().active[safe] !== false;
   }
 
-  function setActive(id, active, { allowMissing = false } = {}) {
+  function setActive(id, active) {
     const safe = assertSkillId(id);
-    if (!allowMissing && !fsImpl.existsSync(path.join(dirFor(safe), 'SKILL.md'))) {
+    if (!fsImpl.existsSync(path.join(dirFor(safe), 'SKILL.md'))) {
       throw new SkillStoreError('技能不存在', 'not_found');
     }
     const state = readState();

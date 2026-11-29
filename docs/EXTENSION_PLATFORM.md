@@ -81,7 +81,7 @@
 | 类型 | 说明 | 权威源 | 运行态 |
 | --- | --- | --- | --- |
 | `mcp` | 一个 MCP server（stdio / SSE / Streamable HTTP）及其工具 | `extensions/mcp/<id>/server.json`，内置 server 仍由 `src/mcp-*.js` 提供 | 连接、工具清单、健康、错误 |
-| `skill` | 一份 `SKILL.md`，只注入 name/description，正文按需读 | 内部 `extensions/skills/<id>/SKILL.md`；外部 `DSH_HOME/skills`、`skills.dirs` 额外目录 | 扫描结果、启用状态 |
+| `skill` | 一份 `SKILL.md`，只注入 name/description，正文按需读 | `extensions/skills/<id>/SKILL.md`（技能库是唯一来源） | 入库结果、启用状态 |
 | `plugin` | 桥接进程内插件（钩子 / 人格 provider / 命令 / 注入块） | `plugins/<id>/plugin.json` + `plugins.json` | 加载状态、钩子、调用计数 |
 | `preset` | DSH agent preset（提示词、工具面、compaction） | `profiles/agent-platforms/dsh/render.yml` | 安装后的 patch / 当前会话的 `agentPreset` 开关 |
 
@@ -360,15 +360,14 @@ MCP 页面合并「工具参考」：
 
 ### 6.1 数据与发现
 
-- **内部技能**：`extensions/skills/<id>/SKILL.md`，这是唯一由桥接管理的技能目录；frontmatter 至少 `name`、`description`，可选 `version`、`tags`。
-- **外部技能**：`DSH_HOME/skills/**` 与配置 `skills.dirs` 里的额外目录。除此之外的来源一律算外部，桥接不改这些目录里的任何文件。
-- 同名优先级：内部（`extensions/skills`）→ `DSH_HOME/skills` → 额外目录；同名时标注来源，不静默覆盖。
-- 内容只读：页面不提供编辑入口（用户拍板），正文一律通过文件修改；`PATCH` 带 `content` 时只对内部技能生效，其余返回 403。
+- **唯一来源**：`extensions/skills/<id>/SKILL.md`，这是桥接管理的技能库；frontmatter 至少 `name`、`description`，可选 `version`、`tags`。桥接不扫任何其它目录，技能清单（`src/skills/index.mjs`）只认技能库给的 provider 数据。
+- **将来扩展**：由插件注册的技能从同一条 provider 进来，`source` 标成 `plugin`；「来源」列就是为此保留的。
+- **同名**：技能库内 id 唯一，重复 id 只认先出现的那条，不静默覆盖。
+- 内容只读：页面不提供编辑入口（用户拍板），正文一律通过文件修改；`PATCH` 带 `content` 时写回技能库里的 `SKILL.md`。
 
 ### 6.2 启用与注入
 
-- 全局开关：`skills.injectExternal`（技能页表格工具栏）。关掉后桥接不读外部目录，`core-skills` 与技能清单里都不出现外部来源的技能。
-- 单技能开关：任何来源都能单独启停（`PATCH /api/extensions/skills/:id { active }`），状态记在 `state/extensions/skills-state.json` 的 `active` 表，只读来源也不例外；内部技能可删除，外部技能不可删除。
+- 单技能开关：`PATCH /api/extensions/skills/:id { active }`，状态记在 `state/extensions/skills-state.json` 的 `active` 表；技能库里的技能都可删除。
 - 注入内容：只注入启用中技能的 `name + description + 路径`，正文由模型按需读（渐进披露）。
 - 注入块 `core-skills`，数据源是技能索引的可见条目；行数/字数上限沿用现有配置。
 - 技能内声明的脚本/工具在当前阶段**不执行**；那是插件或 MCP 的职责。以后 `skill` 工具单独讨论。
@@ -540,8 +539,8 @@ P0 验收：`compress` 可被调用；`test-preset-local-tools.mjs` 把 `compres
 | POST | `/api/extensions/skills/check-updates` | 比对已装技能的来源 sha |
 | POST | `/api/extensions/skills/:id/update` | 更新单个从仓库安装的技能 |
 | GET | `/api/extensions/skills/:id` | 技能详情（正文 + 文件信息） |
-| PATCH | `/api/extensions/skills/:id` | 启停（任何来源）；改内容只对内部技能 |
-| DELETE | `/api/extensions/skills/:id` | 删除内部技能（外部技能 403） |
+| PATCH | `/api/extensions/skills/:id` | 启停或改正文（技能库内统一可写） |
+| DELETE | `/api/extensions/skills/:id` | 删除技能 |
 | GET | `/api/extensions/presets` | 预设列表/结构 |
 | PATCH | `/api/extensions/presets/:id` | 结构化保存 |
 | PUT | `/api/extensions/presets/:id/yaml` | YAML 高级保存（校验 + diff） |

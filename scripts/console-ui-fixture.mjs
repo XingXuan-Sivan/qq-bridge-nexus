@@ -794,12 +794,11 @@ export function makeFixtureState() {
       proactive: { mode: 'allow', entries: ['qq:group:123456789', 'qq:group:100003'] },
     },
     permission: { default: 'read-only' },
-    // 技能启停（用户目录与只读来源共用一份状态）。
-    skillActive: { 'demo-skill': true, 'demo-external': true },
+    // 技能启停（技能库统一维护）。
+    skillActive: { 'demo-skill': true, 'demo-repo': true },
     // 外部 server 的启停（全局默认工具面）：只让 test-ext 可改，内置 server 不接受开关。
     mcpEnabled: { 'test-ext': true },
-    // 技能注入开关（config.skills.injectExternal）：关掉后只注入项目内技能的提示。
-    skills: { enabled: true, injectExternal: true, maxEntries: 12, maxChars: 1200, maxDescriptionChars: 40, dirs: [] },
+    skills: { enabled: true, maxEntries: 12, maxChars: 1200, maxDescriptionChars: 40 },
     sessions: [
       { key: 'qq:group:123456789', sessionId: 'demo-community-20260920', owner: false },
       { key: 'qq:group:100003', sessionId: 'demo-development-20260920', owner: false },
@@ -1398,13 +1397,6 @@ export async function startConsoleFixture({ port = 0, original = false, htmlPath
         requests.push({ method, path, body });
         return json({ ok: true, removed });
       }
-      if (path === '/api/config/skills') {
-        // 注入开关只有一项：关掉后外部目录、DSH_HOME 与用户技能都不进唤醒提示。
-        if (method === 'GET') return json({ ok: true, skills: state.skills });
-        state.skills = { ...state.skills, injectExternal: body?.injectExternal !== false };
-        requests.push({ method, path, body });
-        return json({ ok: true, skills: state.skills });
-      }
       if (path === '/api/config/permission') {
         // 条目目录由执行体给，桥接只透传条目名与显示名。
         const options = PERMISSION_ORDER.map((id) => ({ value: id, name: PERMISSION_LABELS[id] }));
@@ -1770,13 +1762,9 @@ export async function startConsoleFixture({ port = 0, original = false, htmlPath
           });
           case '/api/extensions/skills': return json({
             ok: true,
-            // 关掉外部技能后桥接不读这些目录：外部来源的技能连清单都不出现。
-            injectsExternal: state.skills.injectExternal !== false,
             skills: [
-              { id: 'demo-skill', name: '内部演示技能', description: '内部目录（extensions/skills）里的技能。', path: 'C:/fixture/extensions/skills/demo-skill', source: 'internal', editable: true, origin: null, active: state.skillActive['demo-skill'] !== false },
-              ...(state.skills.injectExternal === false ? [] : [
-                { id: 'demo-external', name: '外部目录技能', description: '配置里的额外目录提供的技能。', path: 'C:/fixture/external-skills/demo-external', source: 'external', editable: false, origin: { label: 'GitHub vercel-labs/skills@abc1234', host: 'github', owner: 'vercel-labs', repo: 'skills', ref: 'main' }, active: state.skillActive['demo-external'] !== false },
-              ]),
+              { id: 'demo-skill', name: '内部演示技能', description: '技能库（extensions/skills）里的技能。', path: 'C:/fixture/extensions/skills/demo-skill', source: 'internal', editable: true, origin: null, active: state.skillActive['demo-skill'] !== false },
+              { id: 'demo-repo', name: '从仓库安装的技能', description: '从仓库装进技能库的技能，来源标签记在 origin 里。', path: 'C:/fixture/extensions/skills/demo-repo', source: 'internal', editable: true, origin: { label: 'GitHub vercel-labs/skills@abc1234', host: 'github', owner: 'vercel-labs', repo: 'skills', ref: 'main' }, active: state.skillActive['demo-repo'] !== false },
             ],
           });
           case '/api/extensions/skills/demo-skill': return json({
@@ -2225,11 +2213,11 @@ export async function startConsoleFixture({ port = 0, original = false, htmlPath
           }
           case '/api/extensions/skills/check-updates': {
             requests.push({ method, path, body });
-            return json({ ok: true, updates: [{ id: 'demo-external', from: 'aaaaaaa', to: 'bbbbbbb' }] });
+            return json({ ok: true, updates: [{ id: 'demo-repo', from: 'aaaaaaa', to: 'bbbbbbb' }] });
           }
-          case '/api/extensions/skills/demo-external/update': {
+          case '/api/extensions/skills/demo-repo/update': {
             requests.push({ method, path, body });
-            return json({ ok: true, installed: ['demo-external'] });
+            return json({ ok: true, installed: ['demo-repo'] });
           }
           case '/api/prompt-preview':
             return json({ ok: true, profile: body.profile || 'wake', reason: body.reason || 'atMention', key: body.key || 'qq:group:123456789', chars: 812, text: '【当前角色】演示角色（完整角色卡请调用 qq_get_prompt 查看）\n\n【你的身份】离线预览。', blocks: [{ id: 'core-role', slot: 'identity', status: 'injected', chars: 220, text: '【当前角色】演示角色' }] });

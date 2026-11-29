@@ -238,9 +238,8 @@
 | --- | --- |
 | Hub 装配 | `createExtensionHub({ catalog, runtime, readSkill })`：没有 `policyFor`，没有 `preset`，不按预设名读策略文件 |
 | MCP | MCP 页每台外部 server 一行常驻开关（`PATCH /api/extensions/mcp/:id { enabled }`），状态落 `state/extensions/mcp.json`，停用后 hub 拒绝调用；内置 server 由安装期写进执行体配置，页面上标注不可停用；没有再按会话 / 预设勾选的工具授权 |
-| 技能：来源 | 只有内部与外部两类。内部＝`extensions/skills/<id>/SKILL.md`（桥接唯一管理的目录）；外部＝`DSH_HOME/skills` 与配置 `skills.dirs` 里的额外目录，桥接不改这些文件 |
-| 技能：全局注入开关 | 技能页表格工具栏的「注入外部技能」（`GET/POST /api/config/skills` 的 `injectExternal`）：关掉后桥接根本不读外部目录，唤醒提示与技能清单里都不出现外部来源的技能，来源筛选也随之隐藏 |
-| 技能：单条启停 | 每个技能（含外部来源）都能启停（`PATCH /api/extensions/skills/:id { active }`），状态记在 `state/extensions/skills-state.json` 的 `active` 表；内容一律只读（页面没有编辑入口，`PATCH` 带 `content` 只对内部技能生效），删除只允许内部技能，提示词块只列启用中的技能 |
+| 技能：来源 | 只有技能库一处：`extensions/skills/<id>/SKILL.md`（桥接唯一管理的目录）；将来插件注册的技能用 `source: plugin` 标出，走同一条 provider |
+| 技能：启停与删除 | 每个技能都能启停（`PATCH /api/extensions/skills/:id { active }`，状态记在 `state/extensions/skills-state.json`），也都能删除；内容只读（页面没有编辑入口），提示词块只列启用中的技能 |
 | 技能：从仓库安装 | 技能页「从仓库安装」：`POST /api/extensions/skills/discover` 列出仓库里的技能，`POST /…/install` 拉选中的几个。地址支持 `owner/repo`、GitHub/Gitee 仓库地址与 `…/tree/<ref>/<子目录>`；来源与 sha 记在 `state/extensions/skill-sources.json`，`POST /…/check-updates` 与 `POST /…/:id/update` 负责检查与覆盖安装 |
 | 会话详情工具卡 | 只读展示：平台声明 + 当前权限条目说明；不按会话过滤，也没有「本会话工具白名单」 |
 

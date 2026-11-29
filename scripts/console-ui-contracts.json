@@ -34,58 +34,30 @@
   },
   {
     "method": "PATCH",
-    "path": "/api/extensions/skills/demo-external",
+    "path": "/api/extensions/skills/demo-repo",
     "body": {
       "active": false
     }
   },
   {
     "method": "PATCH",
-    "path": "/api/extensions/skills/demo-external",
+    "path": "/api/extensions/skills/demo-repo",
     "body": {
       "active": false
     }
   },
   {
     "method": "PATCH",
-    "path": "/api/extensions/skills/demo-external",
+    "path": "/api/extensions/skills/demo-repo",
     "body": {
       "active": true
     }
   },
   {
     "method": "PATCH",
-    "path": "/api/extensions/skills/demo-external",
+    "path": "/api/extensions/skills/demo-repo",
     "body": {
       "active": true
-    }
-  },
-  {
-    "method": "POST",
-    "path": "/api/config/skills",
-    "body": {
-      "injectExternal": false
-    }
-  },
-  {
-    "method": "POST",
-    "path": "/api/config/skills",
-    "body": {
-      "injectExternal": false
-    }
-  },
-  {
-    "method": "POST",
-    "path": "/api/config/skills",
-    "body": {
-      "injectExternal": true
-    }
-  },
-  {
-    "method": "POST",
-    "path": "/api/config/skills",
-    "body": {
-      "injectExternal": true
     }
   },
   {
@@ -134,12 +106,12 @@
   },
   {
     "method": "POST",
-    "path": "/api/extensions/skills/demo-external/update",
+    "path": "/api/extensions/skills/demo-repo/update",
     "body": {}
   },
   {
     "method": "POST",
-    "path": "/api/extensions/skills/demo-external/update",
+    "path": "/api/extensions/skills/demo-repo/update",
     "body": {}
   },
   {

@@ -1,30 +1,28 @@
-// 技能页：内部技能（extensions/skills）与外部技能（DSH_HOME/skills、配置里的额外目录）的清单。
-// 内容只读（正文在 SKILL.md 里，页面不编辑），页面负责：查看详情、启停、删除内部技能、
-// 添加技能、从仓库安装、检查更新，以及「是否注入外部技能」的全局开关。
-// 表格、弹窗、开关都复用 console 组件；技能正文保留完整 SKILL.md，不在前端重排 YAML。
+// 技能页：技能只有一处来源 —— 仓库的 extensions/skills（由技能库管理，可新增/导入/删除/启停）。
+// 页面负责：查看详情、启停、删除、添加技能、从仓库安装、检查更新。
+// 表格、弹窗都复用 console 组件；技能正文保留完整 SKILL.md，不在前端重排 YAML。
 import { api } from '../../js/api.js';
 import { esc, showConsoleToast } from '../../js/ui.js';
 import { dataTableHtml, initDataTables } from '../../components/table/table.js';
 import { getCurrentPage, onPageRefresh } from '../../js/router.js';
-import { inlineSwitch, renderFields, bindSwitches, getSwitch, setSwitch, formCallout } from '../../components/form/form.js';
+import { renderFields } from '../../components/form/form.js';
 import { confirmBox } from '../../components/message-box/message-box.js';
 import { hydrateAlerts } from '../../components/alert/alert.js';
 import { closeModal, modalHtml, openModal, wireModal } from '../../components/modal/modal.js';
 import { SKILLS_FIELDS } from './fields.js';
 
+// 「来源」列保留：当前只有 internal，将来插件注册的技能会带 plugin 等标签。
 const SOURCE_LABEL = {
   internal: '内部',
-  dsh: 'DSH',
-  external: '外部目录',
+  plugin: '插件',
 };
 
 let skillsCache = [];
-let injectsExternal = true;
 let updatable = new Map();
 let discovered = null;
 
 function sourcePill(source) {
-  const label = SOURCE_LABEL[source] ?? source ?? '外部';
+  const label = SOURCE_LABEL[source] ?? source ?? '技能';
   return `<span class="tag${source === 'internal' ? ' tag--primary' : ' tag--info'}">${esc(label)}</span>`;
 }
 
@@ -42,9 +40,7 @@ function actionButtons(skill) {
   const update = updatable.has(skill.id)
     ? '<button class="btn small primary" type="button" data-skill-act="update" data-skill-id="' + id + '">更新</button>'
     : '';
-  const remove = skill.source === 'internal'
-    ? '<button class="btn small danger" type="button" data-skill-act="delete" data-skill-id="' + id + '">删除</button>'
-    : '';
+  const remove = '<button class="btn small danger" type="button" data-skill-act="delete" data-skill-id="' + id + '">删除</button>';
   return '<div class="skill-row-actions">'
     + '<button class="btn small" type="button" data-skill-act="view" data-skill-id="' + id + '">查看</button>'
     + toggle
@@ -59,7 +55,7 @@ function skillRow(skill) {
     : '';
   return {
     attrs: {
-      'data-filter-source': skill.source ?? 'external',
+      'data-filter-source': skill.source ?? 'internal',
       'data-filter-status': skill.active === false ? 'inactive' : 'active',
     },
     cells: [
@@ -74,29 +70,25 @@ function skillRow(skill) {
 }
 
 function toolbarFilters() {
-  const filters = [];
-  if (injectsExternal) {
-    filters.push({
+  return [
+    {
       id: 'source',
       label: '来源',
       options: [
         { value: 'all', label: '全部来源' },
-        { value: 'internal', label: '内部' },
-        { value: 'dsh', label: 'DSH' },
-        { value: 'external', label: '外部目录' },
+        ...Object.entries(SOURCE_LABEL).map(([value, label]) => ({ value, label })),
       ],
-    });
-  }
-  filters.push({
-    id: 'status',
-    label: '状态',
-    options: [
-      { value: 'all', label: '全部状态' },
-      { value: 'active', label: '启用' },
-      { value: 'inactive', label: '停用' },
-    ],
-  });
-  return filters;
+    },
+    {
+      id: 'status',
+      label: '状态',
+      options: [
+        { value: 'all', label: '全部状态' },
+        { value: 'active', label: '启用' },
+        { value: 'inactive', label: '停用' },
+      ],
+    },
+  ];
 }
 
 async function refreshSkills() {
@@ -105,20 +97,11 @@ async function refreshSkills() {
   try {
     const data = await api('/api/extensions/skills');
     skillsCache = Array.isArray(data.skills) ? data.skills : [];
-    injectsExternal = data.injectsExternal !== false;
     // 只有还存在的技能才需要更新提示；删掉的条目随之作废。
     const alive = new Set(skillsCache.map((skill) => skill.id));
     updatable = new Map([...updatable].filter(([id]) => alive.has(id)));
-    const notice = injectsExternal ? '' : formCallout({
-      id: 'skills-inject-off',
-      tone: 'info',
-      title: '只读内部技能',
-      body: '外部技能没有注入：清单里不会出现 DSH_HOME/skills 与额外目录里的技能。',
-      closable: true,
-      persist: 'session',
-    });
     const active = skillsCache.filter((skill) => skill.active !== false).length;
-    list.innerHTML = notice + dataTableHtml({
+    list.innerHTML = dataTableHtml({
       columns: [
         { label: '技能', width: '230px' },
         { label: '来源', width: '110px' },
@@ -132,13 +115,6 @@ async function refreshSkills() {
       search: { placeholder: '搜索技能名、说明或路径…' },
       refresh: true,
       filters: toolbarFilters(),
-      toolbarExtra: inlineSwitch({
-        id: 'skillsInjectExternal',
-        label: '注入外部技能',
-        checked: injectsExternal,
-        onLabel: '注入',
-        offLabel: '不注入',
-      }),
       empty: '还没有技能。点「添加技能」从仓库装一个回来。',
       meta: `${skillsCache.length} 个技能 · ${active} 个启用`,
       actions: '<button class="btn" type="button" data-skill-check>检查更新</button>'
@@ -345,38 +321,12 @@ async function handleAction(action, id) {
   }
 }
 
-/**
- * 注入开关：写全局配置（config.skills.injectExternal）。
- * 关掉时桥接根本不读外部技能目录，所以清单也随之少掉这些技能；读不到时按「注入」显示。
- */
-async function saveInjectSwitch(on) {
-  await api('/api/config/skills', 'POST', { injectExternal: on });
-  showConsoleToast(on ? '已注入外部技能' : '只读取内部技能');
-  await refreshSkills();
-}
-
 export function init() {
   document.querySelectorAll('[data-skills-fields]').forEach((host) => {
     const spec = SKILLS_FIELDS[host.dataset.skillsFields];
     if (spec) renderFields(host, spec.fields, { columns: 2 });
   });
-  // 列表内容每次刷新都重建，但容器不变：开关的点击委托只绑一次，避免重复绑定后一次点击翻两次。
-  const listHost = document.getElementById('skillsList');
-  if (listHost && listHost.dataset.switchesBound !== 'true') {
-    bindSwitches(listHost);
-    listHost.dataset.switchesBound = 'true';
-  }
   document.addEventListener('click', (event) => {
-    const injectSwitch = event.target.closest('#skillsInjectExternal');
-    if (injectSwitch) {
-      // 开关的视觉翻转由 bindSwitches 的委托完成，这里只读它翻过之后的值。
-      const next = getSwitch(injectSwitch);
-      saveInjectSwitch(next).catch((error) => {
-        setSwitch(injectSwitch, !next);
-        showConsoleToast(`保存失败：${error.message}`);
-      });
-      return;
-    }
     if (event.target.closest('[data-skill-new]')) { openInstall(); return; }
     if (event.target.closest('[data-skill-check]')) { checkUpdates().catch(() => {}); return; }
     const act = event.target.closest('[data-skill-act]');

@@ -24,6 +24,7 @@ import {
   GUARD_SPECIFIER, PRESET_ID, patchFileFor, planArtifacts, readRenderConfig, renderPatch, renderPreset,
 } from '../profiles/agent-platforms/dsh/adapters/build.mjs';
 import { scanTextOwnership } from './check-text-ownership.mjs';
+import { scanSystemBaseline } from './check-system-baseline.mjs';
 import { PROMPT_BLOCK_PROFILES } from '../src/plugins/prompt-blocks.mjs';
 
 const ROOT = process.cwd();
@@ -577,6 +578,9 @@ if (want('repo')) {
   const ownership = scanTextOwnership();
   check('repo', '文本归属：核心只写机制、平台只写事实', ownership.ok, ownership.problems.join('；'));
   results.push(`ℹ [repo] 核心侧剩余 ${ownership.actualTotal} 处中文【（P2 债，目标 0）`);
+  // 构建期那段静态文本只要写了按会话变化的事实，换一个会话就是错的，且运行期无法纠正。
+  const baseline = scanSystemBaseline({ root: ROOT });
+  check('repo', '系统基线：persona.header 只写静态描述', baseline.ok, baseline.problems.join('；'));
 
   for (const [live, factory] of [['mechanics.md', 'mechanics.default.md'], ['style.md', 'style.default.md']]) {
     const livePath = path.join(ROOT, 'profiles/platforms/qq', live);

@@ -1,6 +1,6 @@
 # 提示词体系重构 · 执行计划
 
-> 状态：🚧 实施中（2026-11-30 起）｜B0–B7 已完成并提交（`6e7f019` 轮一 / `ac082e0` 轮二 / `bab1599` B5 / `dab359f` B6 / B7 见下一提交）
+> 状态：✅ 已完成（2026-11-30）｜B0–B8 全部批次已实施并提交：`6e7f019`（轮一：B0+B1+B2+B2b）/ `ac082e0`（轮二：B3+B4）/ `bab1599`（B5）/ `dab359f`（B6）/ `a450852`（B7）/ 末笔（B8：门禁收口与文档）
 > 设计：[`PROMPT_STRUCTURE.md`](PROMPT_STRUCTURE.md)　规格：[`PROMPT_STRUCTURE_SPEC.md`](PROMPT_STRUCTURE_SPEC.md)
 
 这份文件有两个用途，缺一不可：
@@ -102,9 +102,9 @@
 
 | ID | 任务 | 依赖 | 涉及文件 | 完成判据 | 状态 |
 | --- | --- | --- | --- | --- | --- |
-| T38 | 写 `scripts/check-system-baseline.mjs`：`render.yml` 的 `persona.header` 不得含按会话变化的词 | — | 新脚本 | 绿；故意加「群聊」能红 | ☐ |
-| T39 | `verify-adaptation.mjs` / `test-prompt-registry.mjs` / `audit-bridge-harness.mjs` 全量对齐新结构 | T14,T29 | 三个脚本 | `--layer repo` 0 红 | ☐ |
-| T40 | 文档同批：`PROMPT_BUDGET.md`（装配链）、`PLUGIN_KERNEL.md`（钩子与 API）、`INJECTION_PROFILE_CONFIG.md`（并入/退役）、`PLATFORM_PAGES_SPEC.md`（契约项）、`README.md` 索引 | T39 | 5 份文档 | 索引三件套可点开；`PROMPT_LAYERS` 零命中 | ☐ |
+| T38 | 写 `scripts/check-system-baseline.mjs`：`render.yml` 的 `persona.header` 不得含按会话变化的词 | — | 新脚本 + `verify-adaptation.mjs` 一行 | 绿；故意加「群聊」能红 | ☑ |
+| T39 | `verify-adaptation.mjs` / `test-prompt-registry.mjs` / `audit-bridge-harness.mjs` 全量对齐新结构 | T14,T29 | 三个脚本 | `--layer repo` 114 通过 0 红 | ☑ |
+| T40 | 文档同批：`PROMPT_BUDGET.md`（装配链）、`PLUGIN_KERNEL.md`（钩子与 API）、`INJECTION_PROFILE_CONFIG.md`（并入/退役）、`PLATFORM_PAGES_SPEC.md`（契约项）、`README.md` 索引 | T39 | 5 份文档 | 索引三件套可点开；`PROMPT_LAYERS` 零命中 | ☑ |
 
 ---
 
@@ -197,7 +197,12 @@
 | DEV-066 | 2026-11-30 | B7 | 夹具可直接解析 | 解析前把 `<TOKEN>` / `<PERM>` / `<HINT>` / `<TIME>` 占位符换成 `…` | `normalize()` 抹出来的占位符全大写，会被当成非法标签名判红 | 无 | 已修：`check-text-ownership.mjs` 的 `replace(/<(TIME\|TOKEN\|PERM\|HINT)>/g, '…')` |
 | DEV-067 | 2026-11-30 | B7 | 控制台夹具沿用旧文案 | `console-ui-fixture.mjs` 的预览正文与块正文同步成新文案 | 夹具是给人看的示例，留着旧文案会让人以为线上还是那套 | 无 | 已修：四处字串 |
 | DEV-068 | 2026-11-30 | B7 | 改文案只改代码 | 同一批改的是「产出文案 + 断言文案 + 夹具文案」三处 | 只改一处必然全红；文案是契约面，不是内部实现细节 | 后续每次改文案都要三处同批 | 已修：本轮共改 12 个测试文件的断言 |
-> 设计阶段记录 DEV-001…DEV-025，实现期从 DEV-026 起逐条追加；当前已登记到 DEV-068。
+| DEV-069 | 2026-11-30 | B8 | PLAN 只写了「写一个检查脚本」 | 写成可复用函数 `scanSystemBaseline({root})` + 独立 CLI，并接进 `verify-adaptation.mjs` 多一行检查 | 单独一个脚本没人跑等于没有闸；接进既有闸才真的会红 | 无 | 已修：`--layer repo` 114 通过 |
+| DEV-070 | 2026-11-30 | B8 | 禁则只写中文词 | 中英两套：`this session is a group` / `read-only` / `full access` 也禁 | `persona.header` 是英文写的，只查中文等于没查 | 无 | 已修 |
+| DEV-071 | 2026-11-30 | B8 | 拟按 YAML 解析读 header | 按缩进块读到退格为止的手写解析 | 不给一个门禁脚本引入 YAML 解析依赖；缩进块已足够稳 | 无 | 已修 |
+| DEV-072 | 2026-11-30 | B8 | `INJECTION_PROFILE_CONFIG.md` 保留 §2 讲注入块 | §2 整段退役，改成指路 DESIGN/SPEC/PLAN + 代码位置 | 两处讲同一件事必然漂移；旧口径留着会被当现行规范读 | 无 | 已修 |
+| DEV-073 | 2026-11-30 | B8 | 未定 `<memory>` 的归属规则 | 成品校验里 `<memory>` 同时放开工具语法与【 | 那一段是别人的原话与记忆摘录，强行清掉会改语义 | 无 | 已修：`check-text-ownership.mjs` 的 `TAG_RULES` |
+> 设计阶段记录 DEV-001…DEV-025，实现期从 DEV-026 起逐条追加；当前已登记到 DEV-073。
 
 ---
 

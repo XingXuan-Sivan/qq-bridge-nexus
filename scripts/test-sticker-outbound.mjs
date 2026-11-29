@@ -155,7 +155,7 @@ await test('提示词：发行指向 act（op=send_sticker），提醒行不带�
 
 await test('提示词里给几张参考：按配置随机抽', { behavior: { sticker: { enabled: true, nudgeChance: 1, samplePerTurn: 2 } } }, async ({ h }) => {
   const block = h.stickerBlockTextV2(KEY);
-  assert.match(block, /【表情包】收藏里有 3 个表情/);
+  assert.match(block, /收藏里有 3 个表情/);
   const line = block.split('\n').find((item) => item.startsWith('- 可用表情：'));
   assert.ok(line, '要列出参考名字');
   assert.equal(line.split('：')[1].split('。')[0].split('、').length, 2, '按 samplePerTurn 抽 2 条');

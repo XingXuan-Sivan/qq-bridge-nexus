@@ -214,7 +214,7 @@ test('④ /remind 命令解析', () => {
   assert.match(formatTaskList([]), /还没有定时任务/);
   const notes = createScheduledNoteStore();
   notes.add('k', { taskId: 1, name: 'n', instruction: '发个表情包', whenText: 'x' });
-  assert.match(scheduledPromptBlock(notes.peek('k')), /【定时任务】[\s\S]*发个表情包/);
+  assert.match(scheduledPromptBlock(notes.peek('k')), /定时任务[\s\S]*发个表情包/);
   assert.equal(notes.take('k').length, 1); assert.equal(notes.peek('k').length, 0);
 });
 
@@ -259,7 +259,7 @@ test('⑤ 桥接：/remind 不进模型、到点发文字、AI 来说带上任�
     await h.scheduler.tick();
     for (let i = 0; i < 50 && h.calls.prompts.length === promptsBefore; i += 1) await settle();
     const wake = h.calls.prompts.slice(promptsBefore).map((p) => p.content.map((c) => c.text ?? '').join('\n')).join('\n');
-    assert.match(wake, /【定时任务】[\s\S]*随便发个可爱的表情包/, '唤醒提示词里有任务说明');
+    assert.match(wake, /定时任务[\s\S]*随便发个可爱的表情包/, '唤醒提示词里有任务说明');
     assert.equal(h.scheduledNotes.peek('qq:group:456').length, 0, '投递后取走，不会下次再重复');
 
     // AI 工具：群会话不能用；管理员私聊能用，桥接另发确认

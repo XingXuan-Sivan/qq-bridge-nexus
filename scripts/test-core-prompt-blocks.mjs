@@ -32,16 +32,16 @@ async function capture(config, behavior = {}, files = {}) {
 
 test('core-memory：默认注入记忆摘要，关掉后整段消失，maxChars 可单独收紧', async () => {
   const enabled = await capture({});
-  assert.match(enabled, /【进行中的话题】/, '默认应包含记忆摘要段');
+  assert.match(enabled, /进行中的话题：/, '默认应包含记忆摘要段');
   assert.match(enabled, /周末去哪玩/);
 
   const disabled = await capture({ promptBlocks: { 'core-memory': { enabled: false } } });
-  assert.doesNotMatch(disabled, /【进行中的话题】/, '关掉后不应再出现该段');
+  assert.doesNotMatch(disabled, /进行中的话题：/, '关掉后不应再出现该段');
   assert.doesNotMatch(disabled, /周末去哪玩/);
   assert.ok(disabled.length < enabled.length, '关掉一块后 prompt 应变短');
 
   const clipped = await capture({ promptBlocks: { 'core-memory': { maxChars: 120 } } });
-  assert.match(clipped, /【进行中的话题】/, '限额只截断，不应整段消失');
+  assert.match(clipped, /进行中的话题：/, '限额只截断，不应整段消失');
   assert.ok(clipped.length < enabled.length, '限额后 prompt 应变短');
   assert.ok(clipped.length > disabled.length, '限额后仍应保留一部分摘要');
 });
@@ -50,10 +50,10 @@ test('core-memory：默认注入记忆摘要，关掉后整段消失，maxChars 
 // 判据：关 provider 后无记忆段、注入上限可收紧。
 test('memory：local-digest 可关、注入上限可配', async () => {
   const enabled = await capture({});
-  assert.match(enabled, /【进行中的话题】/);
+  assert.match(enabled, /进行中的话题：/);
 
   const byProvider = await capture({ memory: { providers: { 'local-digest': { enabled: false } } } });
-  assert.doesNotMatch(byProvider, /【进行中的话题】/, '关掉 local-digest 后不应有记忆段');
+  assert.doesNotMatch(byProvider, /进行中的话题：/, '关掉 local-digest 后不应有记忆段');
   assert.ok(byProvider.length < enabled.length);
 
   const clipped = await capture({ memory: { inject: { maxChars: 120 } } });
@@ -64,7 +64,7 @@ test('memory：local-digest 可关、注入上限可配', async () => {
 });
 
 test('core-stickers：一个块一个标题；许可常驻，提醒只是多一行', async () => {
-  // 只认块内机制行：语感那节也以【表情包】开头，拿标题当存在标记会误判。
+  // 只认块内机制行：语感那节也讲表情包，拿关键词当存在标记会误判。
   const markers = ['- 发：', '- 收：', '- 可用表情：', '- 表情：'];
   const stickers = [{ id: 'st1', resId: 'st1', url: 'https://public.invalid/a.png', md5: 'st1', desc: '开心小猫', tags: ['开心'] }];
   const files = { 'state/stickers.json': stickers };
@@ -79,7 +79,7 @@ test('core-stickers：一个块一个标题；许可常驻，提醒只是多一�
 
   // p=100：不掷骰子，机制 + 参考名字 + 收一起给，提醒带一个当轮参考当例子。
   const always = await capture({}, { sticker: { enabled: true, nudgeChance: 1 } }, files);
-  assert.match(always, /【表情包】收藏里有 1 个表情/);
+  assert.match(always, /收藏里有 1 个表情/);
   assert.match(always, /- 发：想配一张时，单独调 act（op=send_sticker）/);
   assert.match(always, /- 可用表情：开心小猫。/);
   assert.match(always, /- 收：用 act（op=collect_sticker） 收进收藏/);
@@ -94,14 +94,14 @@ test('core-stickers：一个块一个标题；许可常驻，提醒只是多一�
 
   // p=0：没有提醒，但许可还在 —— 机制照给，标记照样能发。
   const never = await capture({}, { sticker: { enabled: true, nudgeChance: 0 } }, files);
-  assert.match(never, /【表情包】收藏里有 1 个表情/);
+  assert.match(never, /收藏里有 1 个表情/);
   assert.match(never, /- 发：/);
   assert.match(never, /- 收：/);
   assert.equal(never.includes('- 表情：'), false, '概率 0 就不提醒');
 
   const disabled = await capture({ promptBlocks: { 'core-stickers': { enabled: false } } }, { sticker: { enabled: true, nudgeChance: 1 } }, files);
   assert.equal(markers.some((line) => disabled.includes(line)), false, '关掉后不应再出现表情块');
-  assert.match(disabled, /【进行中的话题】/, '关掉表情块不应影响记忆段');
+  assert.match(disabled, /进行中的话题：/, '关掉表情块不应影响记忆段');
   assert.ok(disabled.length < always.length, '关掉一块后 prompt 应变短');
 });
 
@@ -137,10 +137,10 @@ test('core-continuity：续期走同一条块渲染，声明 continuity 的块�
     assert.equal(out.ok, true, JSON.stringify(out));
     const text = (bridge.calls.prompts.at(-1)?.content ?? []).map((part) => String(part?.text ?? '')).join('\n');
     assert.match(text, /（接着上面那段说。）/, '续期正文要跟着出现');
-    assert.match(text, /【表情包】收藏里有 1 个表情/, '声明了 continuity 的表情块跟着出现');
+    assert.match(text, /收藏里有 1 个表情/, '声明了 continuity 的表情块跟着出现');
     assert.ok(text.includes('- 表情：对方刚发来表情'), '续期照常掷提醒');
-    assert.doesNotMatch(text, /【会话令牌】/, '只声明 wake 的块不跟着出现');
-    assert.doesNotMatch(text, /【进行中的话题】/, '记忆块也不跟着出现');
+    assert.doesNotMatch(text, /会话令牌：/, '只声明 wake 的块不跟着出现');
+    assert.doesNotMatch(text, /进行中的话题：/, '记忆块也不跟着出现');
   } finally {
     await bridge.close();
   }

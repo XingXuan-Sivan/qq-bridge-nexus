@@ -1,6 +1,6 @@
 // 按会话（群 / 私聊）分别设置人格卡。全部离线、假数据（夹具里的假号 123 / 456、假角色卡）。
 //   ① 模块：老状态文件不变、byKey 命中 / 未命中 / null 三种、非法 key 忽略、别名归一、路径穿越拒绝、改名 / 删除跟随；
-//   ② 注入：各会话拿到自己的卡（二代唤醒的【当前角色】、一代角色提示、qq_get_prompt），null 的会话不挂卡，
+//   ② 注入：各会话拿到自己的卡（二代唤醒的当前角色行、一代角色提示、qq_get_prompt），null 的会话不挂卡，
 //      byKey 里的穿越名字读不到 roles/ 外的文件；
 //   ③ 刷新：只给卡真的变了的会话安排读卡唤醒，不误唤醒其它会话；改某张卡只影响用它的会话；
 //      控制台接口（列表 / 单独设置 / 删除 / 改名），AI 的令牌调不了；
@@ -138,16 +138,16 @@ test('② 注入：各会话拿到自己的卡；不挂卡的会话没有角色�
     const gsid = await h.ensureSession(GROUP);
     await h.ensureSession(OWNER);
     // 老状态文件：两个会话都用全局卡
-    assert.match(h.buildWakePromptV2(GROUP, 'timeout'), /【当前角色】甲鱼/);
-    assert.match(h.buildWakePromptV2(OWNER, 'timeout'), /【当前角色】甲鱼/);
+    assert.match(h.buildWakePromptV2(GROUP, 'timeout'), /当前角色：甲鱼/);
+    assert.match(h.buildWakePromptV2(OWNER, 'timeout'), /当前角色：甲鱼/);
     assert.equal(h.currentRoleFingerprintV2(GROUP), h.currentRoleFingerprintV2(), '没有单独设置时指纹和以前一样（升级后不会误判换卡）');
 
     writeRoleFile(h, { role: '甲鱼', mode: 'active', byKey: { [GROUP]: '乙鱼' } });
     assert.ok(h.currentRoleHintV2(GROUP).includes('说话软软的'), '群用乙鱼');
     assert.ok(h.currentRoleHintV2(OWNER).includes('说话很凶'), '私聊跟全局');
     assert.ok(h.currentRoleHint(GROUP).includes('说话软软的'), '一代 / 聊天模式的角色提示也按会话');
-    assert.match(h.buildWakePromptV2(GROUP, 'timeout'), /【当前角色】乙鱼/);
-    assert.match(h.buildWakePromptV2(OWNER, 'timeout'), /【当前角色】甲鱼/);
+    assert.match(h.buildWakePromptV2(GROUP, 'timeout'), /当前角色：乙鱼/);
+    assert.match(h.buildWakePromptV2(OWNER, 'timeout'), /当前角色：甲鱼/);
     // 来回切几次缓存也不串
     for (let i = 0; i < 3; i += 1) {
       assert.ok(h.currentRoleHintV2(OWNER).includes('甲鱼'));
@@ -171,8 +171,8 @@ test('② 注入：各会话拿到自己的卡；不挂卡的会话没有角色�
     writeRoleFile(h, { role: '甲鱼', mode: 'active', byKey: { [GROUP]: null } });
     assert.equal(h.currentRoleHintV2(GROUP), '');
     assert.equal(h.currentRoleHint(GROUP), '');
-    assert.ok(!h.buildWakePromptV2(GROUP, 'timeout').includes('【当前角色】'), '没有【当前角色】行');
-    assert.match(h.buildWakePromptV2(OWNER, 'timeout'), /【当前角色】甲鱼/, '别的会话不受影响');
+    assert.ok(!h.buildWakePromptV2(GROUP, 'timeout').includes('当前角色：'), '没有当前角色行');
+    assert.match(h.buildWakePromptV2(OWNER, 'timeout'), /当前角色：甲鱼/, '别的会话不受影响');
 
     // byKey 里写穿越路径：roles/ 外面的文件读不进来
     fs.writeFileSync(path.join(h.temp, 'secret.md'), '机密内容 SECRET-XYZ');
@@ -221,13 +221,13 @@ test('③ 刷新只针对卡变了的会话；控制台接口；AI 调不了', a
       assert.equal(r.json.refresh.woke, 1, '只唤醒一个会话');
       assert.equal(h.wakeScheduler.stateOf(GROUP).reason, 'roleRefresh');
       assert.equal(h.wakeScheduler.stateOf(OWNER).state, 'idle', '私聊没被唤醒（它等自己的下次唤醒）');
-      assert.match(h.buildWakePromptV2(OWNER, 'timeout'), /<persona>\n【角色卡已更新/);
+      assert.match(h.buildWakePromptV2(OWNER, 'timeout'), /<persona>\n角色卡已更新：/);
       h.roleRefresh.markSeen(OWNER, osid, h.currentRoleFingerprintV2(OWNER));
       assert.equal(readRoleFile(h).role, '甲鱼', '全局不动');
       // 「立即」这一枪是当场投递的：新卡就在这次唤醒里，所以在投递记录里找，而不是等下一次唤醒。
       const delivered = h.calls.prompts.map((p) => JSON.stringify(p)).join('\n');
-      assert.ok(delivered.includes('【角色卡已更新'), '群这次唤醒就带上了新卡');
-      assert.ok(!h.buildWakePromptV2(OWNER, 'timeout').includes('【角色卡已更新'), '私聊不带');
+      assert.ok(delivered.includes('角色卡已更新：'), '群这次唤醒就带上了新卡');
+      assert.ok(!h.buildWakePromptV2(OWNER, 'timeout').includes('角色卡已更新：'), '私聊不带');
       clearWake(GROUP);
       h.roleRefresh.markSeen(GROUP, gsid, h.currentRoleFingerprintV2(GROUP));
 

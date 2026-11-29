@@ -280,7 +280,7 @@ test('在场人物块有字数上限，且声明以 QQ 号认人', () => {
     persons.push(reg.getPerson(qq));
   }
   const block = renderPeopleBlock(persons, `qq:group:${G1}`, {}, { maxPeople: 8, maxChars: 300 });
-  assert.ok(block.startsWith('【在场人物】'));
+  assert.ok(block.startsWith('在场人物（'));
   assert.ok(block.length < 600);
   assert.ok(block.includes('同名不同号'));
 });

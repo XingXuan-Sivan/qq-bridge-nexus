@@ -1,4 +1,4 @@
-【表情包】收藏里有 {{sticker.total}} 个表情。
+收藏里有 {{sticker.total}} 个表情，想用就按下面的说明挑一张。
 <!-- if:sticker.collect -->
 - 收：{{sticker.collect}}
 <!-- /if -->

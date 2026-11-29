@@ -84,7 +84,7 @@ test('① 模块', () => {
 
   assert.equal(describeDuration(37 * 60_000), '约 37 分钟');
   assert.equal(describeDuration(125 * 60_000), '约 2 小时 5 分');
-  assert.match(backfillNoticeBlock({ gapMs: 37 * 60_000, count: 2, earliestAgeMs: 20 * 60_000 }), /^【补收 · 桥接提供】.*断开过约 37 分钟.*2 条.*约 20 分钟前/);
+  assert.match(backfillNoticeBlock({ gapMs: 37 * 60_000, count: 2, earliestAgeMs: 20 * 60_000 }), /^补收：桥接和 QQ.*断开过约 37 分钟.*2 条.*约 20 分钟前/);
 });
 
 const ago = (min) => Math.floor((Date.now() - min * 60_000) / 1000);
@@ -143,10 +143,10 @@ test('② 端到端：补收进未读、排唤醒、提示说明、不执行命�
 
     // 补收本身会排一次唤醒：如果那一枪已经投递，补收说明就在它的提示词里；否则下一次唤醒给。
     const delivered = h.calls.prompts.at(-1)?.content.map((c) => String(c?.text ?? '')).join('\n') ?? '';
-    const prompt = delivered.includes('【补收') ? delivered : h.buildWakePromptV2(GROUP, 'atMention');
-    assert.match(prompt, /【补收 · 桥接提供】.*2 条/, '唤醒提示里说明是补收的');
+    const prompt = delivered.includes('补收：') ? delivered : h.buildWakePromptV2(GROUP, 'atMention');
+    assert.match(prompt, /补收：.*2 条/, '唤醒提示里说明是补收的');
     await h.deliverPrompt(GROUP, '', { wakeReason: 'atMention' });
-    assert.ok(!h.buildWakePromptV2(GROUP, 'atMention').includes('【补收'), '送达后清掉');
+    assert.ok(!h.buildWakePromptV2(GROUP, 'atMention').includes('补收：'), '送达后清掉');
 
     const before = st.unread.length;
     await h.runBackfill({ since: Date.now() - 25 * 60_000, gapMs: 25 * 60_000 });

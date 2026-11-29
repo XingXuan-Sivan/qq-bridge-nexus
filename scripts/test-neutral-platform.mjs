@@ -53,7 +53,7 @@ test('a platform that only declares conversationTypes still renders a clean wake
 
     // 1. 平台投递段：没有 mechanics，平台贡献必须是零。
     assert.equal(h.platformPromptTextFor(KEY), '', '没有 mechanics.md 时平台投递段必须为空');
-    for (const marker of ['【这个地方是什么样】', '【认人：只认 QQ 号】', '【内容形态】', '【不常用的内容形态】']) {
+    for (const marker of ['<platform-shape>', '<identity-rule>', '<content-shapes>', '<rare-shapes>']) {
       assert.ok(!text.includes(marker), `平台机制说明的标题不应出现在空平台渲染里: ${marker}`);
     }
 
@@ -70,7 +70,7 @@ test('a platform that only declares conversationTypes still renders a clean wake
     assert.ok(text.length > 500, `渲染结果太短（${text.length}），核心段可能为空`);
     assert.ok(text.length < 4000, `渲染结果 ${text.length} 字，超过唤醒提示预算`);
     // 只有声明、没有工具表时，动作清单本来就不该有；核心的边界说明必须在。
-    assert.ok(text.includes('【能力边界】'), '核心段（能力边界）不见了');
+    assert.ok(text.includes('能力边界：'), '核心段（能力边界）不见了');
 
     // 3. 缺档案时行为退回内核默认，不能读到上一份有效值。
     const behavior = h.behaviorOf(KEY);

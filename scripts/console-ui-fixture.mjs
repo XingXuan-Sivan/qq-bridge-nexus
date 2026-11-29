@@ -835,7 +835,7 @@ export function makeFixtureState() {
           // 与 profiles/platforms/qq/platform.yml 的出厂值一致：界面看到的就是真平台默认。
           delivery: { ack: '', commands: true, slang: 'group' },
           sticker: { enabled: true, nudgeChance: 0.2 },
-          prompt: '【平台】你在 QQ 里说话。\n（离线示例：演示用的语感提示词，不会写进任何真实配置。）',
+          prompt: '平台：你在 QQ 里说话。\n（离线示例：演示用的语感提示词，不会写进任何真实配置。）',
         },
         factoryPrompt: '（出厂提示词：离线示例。）',
       },
@@ -1759,10 +1759,10 @@ export async function startConsoleFixture({ port = 0, original = false, htmlPath
             reason: 'atMention',
             key: 'qq:group:123456789',
             chars: 812,
-            text: '【当前角色】演示角色（完整角色卡请调用 qq_get_prompt 查看）\n\n【你的身份】离线预览。\n\n【此刻状态】未读 1 条。',
+            text: '当前角色：演示角色（完整角色卡请调用 qq_get_prompt 查看）\n\n你在 QQ 上。\n\n此刻状态：未读 1 条。',
             blocks: [
-              { id: 'core-role', tag: 'identity', status: 'injected', chars: 220, text: '【当前角色】演示角色' },
-              { id: 'core-identity', tag: 'identity', status: 'injected', chars: 180, text: '【你的身份】离线预览。' },
+              { id: 'core-role', tag: 'identity', status: 'injected', chars: 220, text: '当前角色：演示角色' },
+              { id: 'core-identity', tag: 'identity', status: 'injected', chars: 180, text: '你在 QQ 上。' },
             ],
           });
           case '/api/commands': return json({

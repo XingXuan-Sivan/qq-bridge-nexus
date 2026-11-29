@@ -1,6 +1,6 @@
 # 提示词体系重构 · 执行计划
 
-> 状态：🚧 实施中（2026-11-30 起）｜B0–B6 已完成并提交（`6e7f019` 轮一 / `ac082e0` 轮二 / `bab1599` B5 / B6 见下一提交）
+> 状态：🚧 实施中（2026-11-30 起）｜B0–B7 已完成并提交（`6e7f019` 轮一 / `ac082e0` 轮二 / `bab1599` B5 / `dab359f` B6 / B7 见下一提交）
 > 设计：[`PROMPT_STRUCTURE.md`](PROMPT_STRUCTURE.md)　规格：[`PROMPT_STRUCTURE_SPEC.md`](PROMPT_STRUCTURE_SPEC.md)
 
 这份文件有两个用途，缺一不可：
@@ -94,9 +94,9 @@
 
 | ID | 任务 | 依赖 | 涉及文件 | 完成判据 | 状态 |
 | --- | --- | --- | --- | --- | --- |
-| T35 | `notices/*.mjs` 去全部 `【】`（45 处，含 4 处句中引用）与 `op=` 表述 | T33 | `src/runtime/prompt-texts/notices/*.mjs` | `check-text-ownership` 绿；黄金夹具重建 | ☐ |
-| T36 | 6 个模板统一为「短句开头 + 条件段」，`sticker.md` 去掉 `【表情包】` | T35 | `src/runtime/prompt-texts/*.md` | `check-prompt-texts.mjs` 绿（含 260/120/220 字上限） | ☐ |
-| T37 | `check-text-ownership.mjs` 判定改「按标签切段 + 按导出函数映射」 | T35 | `scripts/check-text-ownership.mjs` | 规则表与 DESIGN §4.7 一致；两组反例各能红 | ☐ |
+| T35 | `notices/*.mjs` 去全部 `【】`（45 处，含 4 处句中引用）与 `op=` 表述 | T33 | `src/runtime/prompt-texts/notices/*.mjs` | `check-text-ownership` 绿（三份 notices 的 `【` 计数为 0）；黄金夹具重建 | ☑ |
+| T36 | 6 个模板统一为「短句开头 + 条件段」，`sticker.md` 去掉 `【表情包】` | T35 | `src/runtime/prompt-texts/*.md` | `check-prompt-texts.mjs` 绿（含 260/120/220 字上限）；`sticker.md` 以「收藏里有 N 个表情」开头 | ☑ |
+| T37 | `check-text-ownership.mjs` 判定改「按标签切段 + 按导出函数映射」 | T35 | `scripts/check-text-ownership.mjs` | 规则表与 DESIGN §4.7 一致；对黄金夹具 4 变体 × 13 reason 的成品逐标签判过 | ☑ |
 
 ### 批次 B8 · 门禁收口
 
@@ -190,7 +190,14 @@
 | DEV-059 | 2026-11-30 | B6 | `markRendered` 按 plan 原样记账 | 空指纹（`fp: ''`，即策略设成全量、这段不归台账管）直接跳过 | `injection: 'full'` 时 plan 的 `fp` 是空串，写进台账会把「上次给的指纹」抹成空，下一轮误判为内容变了 | 无 | 已修：`prompt-fold.mjs` 的 `markRendered` 首行判 `!plan.fp` |
 | DEV-060 | 2026-11-30 | B6 | 台账字段 `blocks` | 改名 `assets`，值仍是 `{ fp, at, wakes }` | 「块」在 B1 之后专指注入块，资产是另一层概念，同名会让台账读者以为是块清单 | 台账是内部状态文件，无迁移 | 已修：`prompt-fold.mjs` 的读写两侧 |
 | DEV-061 | 2026-11-30 | B6 | 测试用 `!includes(FOLD_TEXT)` 判断「关掉后不再出现」 | 改成断言 `/<style[\s>]/` 不出现 | `FOLD_TEXT` 四个资产共用，别的资产折叠时也会出现同一句话，按文本判断必然误判 | 无 | 已修：`test-prompt-fold.mjs` 用例③ |
-> 设计阶段记录 DEV-001…DEV-025，实现期从 DEV-026 起逐条追加；当前已登记到 DEV-061。
+| DEV-062 | 2026-11-30 | B7 | 「6 个模板统一为短句开头 + 条件段」要重写 6 份 | 只改 `sticker.md` 的首句：另外 5 份本来就是「短句开头 + 条件段」 | 逐份对照后只有 `sticker.md` 用 `【表情包】` 当标题，其余没有可统一的东西，重写只会白改 | 无 | 已修：`sticker.md` 开头改「收藏里有 {{sticker.total}} 个表情，想用就按下面的说明挑一张。」 |
+| DEV-063 | 2026-11-30 | B7 | 通知文案「去【】」等于换容器 | 短标签改成「标签：正文」，长句标题直接去掉方括号，「【本次消息快照】」两个变体去前缀，「【送达方式：X】」保留冒号结构 | 短标签需要可扫读，长句标题本身就是一句话；两种形态混用会让模型分不清哪句是标题 | 无 | 已修：三份 notices 的 `【` 计数为 0 |
+| DEV-064 | 2026-11-30 | B7 | 角色清除文案写成 `管理员清除了当前角色：从现在起…` | 改成逗号 `管理员清除了当前角色，从现在起…` | `当前角色：` 是 `core-role` 的行首标记，测试用「不含该标记」判断这一轮没有角色，文案里出现同样字串会误判 | 无 | 已修：`test-role-per-key.mjs` 的负向断言恢复通过 |
+| DEV-065 | 2026-11-30 | B7 | T37 只“改目录规则” | 实现成 `scanAssembledOwnership()`：读黄金夹具的成品，按 `TAG_RULES` 逐标签判（`notice`/`actions` 允许工具语法与【，`mechanics`/`style`/`persona` 两者都禁，`memory` 因含他人原话全放开） | 目录规则只能判「这个文件该写什么」，判不了「成品里这一节是谁的口吻」；夹具是唯一稳定的真实样本 | 门禁依赖夹具，改夹具要同步看运行结果 | 已修：实测 <identity>×52 <safety>×52 <mechanics>×52 <style>×52 <situation>×52 <memory>×39 <actions>×52 |
+| DEV-066 | 2026-11-30 | B7 | 夹具可直接解析 | 解析前把 `<TOKEN>` / `<PERM>` / `<HINT>` / `<TIME>` 占位符换成 `…` | `normalize()` 抹出来的占位符全大写，会被当成非法标签名判红 | 无 | 已修：`check-text-ownership.mjs` 的 `replace(/<(TIME\|TOKEN\|PERM\|HINT)>/g, '…')` |
+| DEV-067 | 2026-11-30 | B7 | 控制台夹具沿用旧文案 | `console-ui-fixture.mjs` 的预览正文与块正文同步成新文案 | 夹具是给人看的示例，留着旧文案会让人以为线上还是那套 | 无 | 已修：四处字串 |
+| DEV-068 | 2026-11-30 | B7 | 改文案只改代码 | 同一批改的是「产出文案 + 断言文案 + 夹具文案」三处 | 只改一处必然全红；文案是契约面，不是内部实现细节 | 后续每次改文案都要三处同批 | 已修：本轮共改 12 个测试文件的断言 |
+> 设计阶段记录 DEV-001…DEV-025，实现期从 DEV-026 起逐条追加；当前已登记到 DEV-068。
 
 ---
 

@@ -356,7 +356,7 @@ await test('多会话同号识别：名片不同仍是同一人；同名不同�
   assert.equal(Object.keys(h.ext.people.data.people).length >= 2, true);
   // 唤醒提示词里「在场人物」以用户 id 区分同名的两个人
   const prompt = h.buildWakePromptV2(`qq:group:${GROUP2}`, 'anyMessage');
-  assert.match(prompt, /【在场人物】/);
+  assert.match(prompt, /在场人物（/);
   assert.match(prompt, new RegExp(`id ${ALICE}`));
   assert.match(prompt, new RegExp(`id ${MALLORY}`));
   assert.match(prompt, /在另外 1 处见过/);

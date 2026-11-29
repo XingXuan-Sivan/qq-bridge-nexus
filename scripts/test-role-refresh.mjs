@@ -35,7 +35,7 @@ test('① 模块：指纹、读卡记录、持久化、提示块', () => {
   assert.equal(normalizeApplyMode(undefined), 'nextWake');
 
   const block = buildRoleRefreshBlock({ name: '测试鱼', hint: CARD_B });
-  assert.match(block, /^【角色卡已更新 · 桥接提供】/);
+  assert.match(block, /^角色卡已更新：/);
   assert.match(block, /当前角色：测试鱼/);
   assert.match(block, /旧版角色卡作废/);
   assert.ok(block.includes(CARD_B), '带新卡全文');
@@ -93,39 +93,39 @@ test('② 换卡后下一次唤醒带新卡，投递后记下、不再重复；�
     // 引导唤醒也是「新上下文」：还没读过这一版就把卡整段给出（以前 bootstrap 豁免，
     // 导致新建 / 重置后整场都没有卡，只能赌 AI 会调 qq_get_prompt）。
     const boot = h.buildWakePromptV2(GROUP_KEY, 'bootstrap');
-    assert.match(boot, /<persona>\n【角色卡已更新 · 桥接提供】/, '引导唤醒也带卡');
+    assert.match(boot, /<persona>\n角色卡已更新：/, '引导唤醒也带卡');
     // 不把读卡工具名写进断言：卡块说什么由它自己决定，这条只验「卡已给出」这件事被说清。
     assert.match(boot, /本次不用再调用[\s\S]{0,40}读卡/, '卡已给出这件事由卡块自己说清，不靠唤醒话术补一句');
     // 模拟 AI 在引导时读过卡
     h.roleRefresh.markSeen(GROUP_KEY, sid, h.currentRoleFingerprintV2());
-    assert.ok(!h.buildWakePromptV2(GROUP_KEY, 'atMention').includes('【角色卡已更新'), '读过的卡不重复给');
+    assert.ok(!h.buildWakePromptV2(GROUP_KEY, 'atMention').includes('角色卡已更新：'), '读过的卡不重复给');
 
     // 改当前人格的内容
     fs.writeFileSync(path.join(h.temp, 'roles/测试鱼.md'), CARD_B);
     const prompt = h.buildWakePromptV2(GROUP_KEY, 'atMention');
-    assert.match(prompt, /<persona>\n【角色卡已更新 · 桥接提供】/, '新卡放在最前面');
+    assert.match(prompt, /<persona>\n角色卡已更新：/, '新卡放在最前面');
     assert.ok(prompt.includes('说话软软的'), '带的是新内容');
     assert.ok(!prompt.includes('说话很凶'), '不带旧内容');
 
     // 真正投递一次唤醒：DSH 接受后记下，之后不再给
     await h.deliverPrompt(GROUP_KEY, '', { wakeReason: 'atMention' });
     await settle();
-    assert.ok(lastPromptFor(h, sid).includes('【角色卡已更新'), '投递的唤醒里带新卡');
+    assert.ok(lastPromptFor(h, sid).includes('角色卡已更新：'), '投递的唤醒里带新卡');
     assert.equal(h.roleRefresh.needsRefresh(GROUP_KEY, sid, h.currentRoleFingerprintV2()), false, '投递后记为已读');
-    assert.ok(!h.buildWakePromptV2(GROUP_KEY, 'atMention').includes('【角色卡已更新'), '之后的唤醒不再重复');
+    assert.ok(!h.buildWakePromptV2(GROUP_KEY, 'atMention').includes('角色卡已更新：'), '之后的唤醒不再重复');
 
     // 换人格
     fs.writeFileSync(path.join(h.temp, 'state/current-role.json'), JSON.stringify({ role: '测试鱼-2', mode: 'active' }));
-    assert.match(h.buildWakePromptV2(GROUP_KEY, 'timeout'), /<persona>\n【角色卡已更新[^\n]*当前角色：测试鱼-2/);
+    assert.match(h.buildWakePromptV2(GROUP_KEY, 'timeout'), /<persona>\n角色卡已更新：[^\n]*当前角色：测试鱼-2/);
 
     // 清除人格
     fs.writeFileSync(path.join(h.temp, 'state/current-role.json'), JSON.stringify({ role: null, mode: 'active' }));
-    assert.match(h.buildWakePromptV2(GROUP_KEY, 'timeout'), /<persona>\n【角色卡已更新 · 桥接提供】管理员清除了当前角色/);
+    assert.match(h.buildWakePromptV2(GROUP_KEY, 'timeout'), /<persona>\n角色卡已更新：管理员清除了当前角色/);
 
     // 群规则照样注入，不受影响
     h.localMemory.add({ key: GROUP_KEY, category: 'rule', content: '本群语气软一点' });
     const withRules = h.buildWakePromptV2(GROUP_KEY, 'timeout');
-    assert.ok(withRules.includes('本群语气软一点') && withRules.includes('【角色卡已更新'), '规则和新卡同时在');
+    assert.ok(withRules.includes('本群语气软一点') && withRules.includes('角色卡已更新：'), '规则和新卡同时在');
   });
 });
 
@@ -223,8 +223,8 @@ test('⑥ 关掉人格卡：不注入、不发「已清除角色」、不排读�
     assert.equal(h.roleRefreshBlockV2(), '', '不推新卡');
     const wake = h.buildWakePromptV2(GROUP_KEY, 'atMention');
     assert.ok(!wake.includes(CARD_A), '唤醒提示词里没有人格正文');
-    assert.ok(!wake.includes('【角色卡已更新'), '也不发「已清除角色」');
-    assert.ok(!wake.includes('【当前角色】'), '不再提示去读卡');
+    assert.ok(!wake.includes('角色卡已更新：'), '也不发「已清除角色」');
+    assert.ok(!wake.includes('当前角色：'), '不再提示去读卡');
     assert.equal(h.refreshRoleNowV2().skipped, 'personaOff', '不排读卡唤醒');
 
     // 重新打开：同一个会话按「还没读到这一版」把卡完整给回。
@@ -257,7 +257,7 @@ test('⑤ 接口：保存人格内容也能选生效方式；改的不是当前�
       assert.equal(next.json.refresh.apply, 'nextWake', '默认下次唤醒');
       assert.equal(next.json.refresh.pending, 1);
       assert.ok(!null, '默认不立即唤醒');
-      assert.match(h.buildWakePromptV2(GROUP_KEY, 'atMention'), /<persona>\n【角色卡已更新/);
+      assert.match(h.buildWakePromptV2(GROUP_KEY, 'atMention'), /<persona>\n角色卡已更新：/);
 
       const now = await call(port, '/api/roles/update', { method: 'POST', body: { name: '测试鱼', content: CARD_B + '\n再补一句。', apply: 'immediate' } });
       assert.equal(now.json.refresh.woke, 1, '立即：唤醒还没读到新卡的会话');

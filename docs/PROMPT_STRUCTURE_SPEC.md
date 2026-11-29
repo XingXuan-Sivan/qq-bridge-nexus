@@ -350,7 +350,8 @@ prompt:
 
 - 所有导出函数**只返回标签内部的内容，不带标签**；标签由装配器按 `part.tag` 包。
 - 删掉全部 `【…】` 行首标题（45 处，含 4 处句中引用），改为短句开头或不加。
-- 删掉全部 `op=` 形态（`blockRefSlang/Mechanics/Style/Sticker` 四个函数整个删除，折叠行由 `prompt-fold.mjs` + 装配器生成）。
+- 删掉全部 `【】`：短标签写「标签：正文」，长句标题直接去掉方括号，句中引用改成「唤醒提示里会话令牌那一行」这类说法。
+- 折叠行由 `prompt-fold.mjs` 的 `FOLD_TEXT` + 装配器的 `collapsed="1"` 生成，「怎么取回」只在 `<actions>` 说一次。
 - `identity.mjs` 的 `nearTokenErrorText` / `tokenNoticeRotatedText` 等保留，但文案里不得出现工具参数语法（`check-text-ownership` 规则 2 继续生效）。
 - 例外：`core.mjs` 的 `snapshotNotice` 内部含多行消息摘要，允许换行与 `-` 列表，仍不带标签。
 

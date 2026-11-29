@@ -85,25 +85,25 @@ test('② 端到端：完整 → 折叠 → 改了重新完整；引导总完整
     const last = () => promptText(h.calls.prompts.filter((p) => p.sessionId === sid).at(-1));
 
     await h.deliverPrompt(GROUP, '', { wakeReason: 'atMention' });
-    assert.match(last(), /【表情包】收藏里有 1 个表情/, '首轮给完整机制');
+    assert.match(last(), /收藏里有 1 个表情/, '首轮给完整机制');
     assert.match(last(), /- 发：想配一张时/, '许可常驻：机制每轮都在');
     assert.match(last(), /- 表情：对方刚发来表情/, 'p=100 每轮都提');
     await h.deliverPrompt(GROUP, '', { wakeReason: 'atMention' });
     assert.ok(last().includes(FOLD_TEXT), '稳定部分没变就给折叠态');
-    assert.equal(last().includes('【表情包】收藏里有'), false, '不再重复整段机制');
+    assert.equal(last().includes('收藏里有 1 个表情'), false, '不再重复整段机制');
     assert.equal(last().includes('- 可用表情：'), false, '参考名字跟着稳定段一起折叠');
     assert.ok(last().includes('本群语气软一点'), '群规则每次都在');
 
     // 新人收藏进库：稳定部分变了，重新完整给。
     h.getStickerEntries().push({ id: 'st2', resId: 'st2', url: 'https://public.invalid/b.png', md5: 'st2', desc: '无语', localNote: '', tags: [], usage: '' });
     await h.deliverPrompt(GROUP, '', { wakeReason: 'atMention' });
-    assert.match(last(), /【表情包】收藏里有 2 个表情/, '库变了，数字跟着变');
+    assert.match(last(), /收藏里有 2 个表情/, '库变了，数字跟着变');
 
     h.foldLedger.forget(GROUP);
     await h.deliverPrompt(GROUP, '', { wakeReason: 'bootstrap' });
-    assert.match(last(), /【表情包】/, '引导唤醒照旧给');
+    assert.match(last(), /收藏里有 \d+ 个表情/, '引导唤醒照旧给');
 
-    assert.match(h.buildWakePromptV2(GROUP, 'atMention'), /【表情包】/, '没有计划的调用方照旧给');
+    assert.match(h.buildWakePromptV2(GROUP, 'atMention'), /收藏里有 \d+ 个表情/, '没有计划的调用方照旧给');
   } finally { await h.close(); }
 });
 

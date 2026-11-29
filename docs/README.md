@@ -32,7 +32,9 @@
 | [WORKSPACE_MODEL.md](WORKSPACE_MODEL.md) | **工作区模型（方案）**：统一、跨平台、不绑定 DSH 的工作区体系——shared/project/custom 三类、目录布局、与 DSH/ACP 的映射、插件工作区；权限去叠层（条目为唯一权限来源）、凭据清单收缩到三个文件、配置与一次性迁移、控制台工作区页、W1–W5 批次与验收 | ✅ 已实现（W1/W3/W4，W5 收口）；§9.1 有实施对照；动工作区、守卫/闸门、会话档案之前先读 |
 | [INJECTION_PROFILE_CONFIG.md](INJECTION_PROFILE_CONFIG.md) | **注入块模型**：块定义（id / owner / slot / timing / profiles / maxChars / settings）、三条渲染路径与各自的上限、内置块清单、注入块页的卡片与列 | ✅ §2 按实现维护；其余为设计期记录（§3–§5 已由 PROFILES_MODEL 取代，运行档案页已退役）；投递与体量口径见 PROMPT_BUDGET |
 | [PROMPT_BUDGET.md](PROMPT_BUDGET.md) | **提示词注入分层**：平台机制说明（`mechanics.md` resident 层）与语感提示词（`style.md`）的投递强度（`full`/`ref`/`omit`）、会话内复用判据（`sessionId` + 指纹 + 30 唤醒/12h）、`prompt-budget.jsonl` 按块记账（`blocks[]` 与 `total`）、块级上限与总量告警、控制台读口、验收口径 | ✅ 现行（B0–B6 口径；动手改规则注入前先读） |
-| [PROMPT_LAYERS.md](PROMPT_LAYERS.md) | **提示词分层与改动对照**：一条判据（平台的归平台、核心的归核心）与四层模型（L0 平台事实 / L1 核心机制 / L2 语感 / L3 数值）、四条不变式与 lint 规则、`style.md` 与 `mechanics.md` 逐行归属、**CH-01…CH-16 逐条改动对照（原文 / 处置 / 新位置 / 理由 / 字数）**、字数预算、四道验收闸门、执行顺序与变更流程 | 📝 设计稿（2026-11-26），未动代码 |
+| [PROMPT_STRUCTURE.md](PROMPT_STRUCTURE.md) | **提示词结构与渲染**：模型看到的全景（桥接运行期 / 构建期预设 `persona.header` / 平台自身 / 压缩裁剪四层来源）与现状实证（五类载体、`deliverPromptNow()` 的七处拼接、三套互不知情的投递策略，均带行号）；**折叠机制**（资产折叠 `full/ref/omit` 与消息折叠两处，折叠决策在块渲染之前、预览强制 full 两个后果）；**12 个声明维度的遵循性审计**与 **30 项技术债清算清单**（各带位置与归属批次）；超文本标签分块体系（投递层 `<resident>`/`<ondemand>` + 装配层 13 类（12 个部件 + 外层 `<bridge-context>`）+ 语义层）与分类矩阵；单一装配器与新块顺序；折叠态用 `collapsed="1"` 表达、取回路径统一归 `<actions>`；归属判定从「按目录」改为「按标签」；平台提示词的必填标签契约（`platform.yml` 的 `prompt.format` / `prompt.contract`）与四个校验面；插件提示词标准（新增 / 修饰 / 覆盖三个动作 + manifest 互验、`maxChars` 必填、取消 `onPromptBuild`）；B0–B8 批次与门禁（B2b 顺序重排单列，便于归因与回退）；token 与测试代价实测（4727 字基准）；**§9.5 行为审计的数据前提**（实测哪些指标可算、哪些因输出正文未留存而不可算）；D1–D16 决策记录 | 📝 设计稿（2026-11-30 修订四），未动代码 |
+| [PROMPT_STRUCTURE_SPEC.md](PROMPT_STRUCTURE_SPEC.md) | **提示词重构实施规格**：三个口径（DESIGN 讲为什么、SPEC 讲怎么做、不留兼容层）+ 消亡符号表；模块地图与依赖方向；`prompt-vocab` / `prompt-markup` / `prompt-assembly` / `prompt-contract` / `prompt-fold` 五个新模块的完整签名、数据结构、12 个解析错误码与文案；`assembleParts` 九步算法与段落边界截断；平台写口（语法错 400 / 缺 required 200）；插件 manifest 六条校验、三个注册动作、五步流水线、裁剪与生命周期；`bridge.js` 七处拼接收成一处的目标代码；控制台 API 与五处页面改动（含样式纪律）；六个新脚本与验收命令；交付判据 | 📐 实施规格（2026-11-30），未动代码 |
+| [PROMPT_STRUCTURE_PLAN.md](PROMPT_STRUCTURE_PLAN.md) | **提示词重构执行计划**：T01–T40 任务清单（批次 / 依赖 / 涉及文件 / 完成判据 / 状态）；三刀切分的执行轮次；**偏差记录表**（设计期 DEV-001…DEV-025 已登记，实现期从 DEV-026 续）；每轮三条 `grep` 客观判据（`slot:` / `section: ` / `onPromptBuild` 必须零命中） | 📐 计划（2026-11-30），未动代码 |
 | [HTTP_BOUNDARY.md](HTTP_BOUNDARY.md) | **HTTP 边界**：静态资源穿越守卫、未启用=404、先鉴权后存在性、CSP 与安全响应头、刷新/深链恢复、插件 UI 沙箱 | ✅ 改路由/静态资源前必读 |
 | [FOLDER_MAP.md](FOLDER_MAP.md) | 目录地图：每个顶层目录的作用、`scripts/` 命名约定、疑似过期的一次性脚本清单 | ✅ 现状描述 |
 
@@ -166,7 +168,8 @@
 | 换 Agent 平台、配权限条目、开直通预设 | [EXECUTION_BODY_GENERALIZATION.md](EXECUTION_BODY_GENERALIZATION.md)、[PRESET_PERMISSION_MODEL.md](PRESET_PERMISSION_MODEL.md) §三 |
 | 权限条目怎么定、直通开关是什么、为什么只注入一个预设 | [PRESET_PERMISSION_MODEL.md](PRESET_PERMISSION_MODEL.md) |
 | 每轮唤醒的提示词太长 / token 花得冤 / 规则能不能只发一次 | [PROMPT_BUDGET.md](PROMPT_BUDGET.md) |
-| 提示词该写在哪一层 / 平台的归平台、核心的归核心 / 两处重复了 | [PROMPT_LAYERS.md](PROMPT_LAYERS.md) |
+| 提示词怎么分块、怎么分类 / 哪里读哪个标签 / 插件的提示词怎么声明 | [PROMPT_STRUCTURE.md](PROMPT_STRUCTURE.md) |
+| 提示词结构改造具体怎么写 / 按什么顺序做 / 做到哪一步了 | [PROMPT_STRUCTURE_SPEC.md](PROMPT_STRUCTURE_SPEC.md)、[PROMPT_STRUCTURE_PLAN.md](PROMPT_STRUCTURE_PLAN.md) |
 | 入站正文怎么写、消息外的动作用什么词 | [PLATFORM_UNIFICATION.md](PLATFORM_UNIFICATION.md)、[PLATFORM_DECOUPLING.md](PLATFORM_DECOUPLING.md) |
 | 会话管理弹窗该怎么重排 / 价目表能不能自定义 / 模型与思考强度下拉为什么是灰的 | [CONSOLE.md](CONSOLE.md)、[CONSOLE_IA_REWORK.md](CONSOLE_IA_REWORK.md) |
 | 在新设备上把桥接接进 DSH | [DSH_DEPLOYMENT.md](DSH_DEPLOYMENT.md)、[guides/DSH_SETUP.md](guides/DSH_SETUP.md) |

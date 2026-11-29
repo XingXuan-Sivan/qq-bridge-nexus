@@ -68,7 +68,7 @@ test('memory：local-digest 可关、注入上限可配', async () => {
 
 test('core-stickers：一个块一个标题；许可常驻，提醒只是多一行', async () => {
   // 只认块内机制行：语感那节也以【表情包】开头，拿标题当存在标记会误判。
-  const markers = ['- 发：', '- 收：', '- 库：', '- 提醒：'];
+  const markers = ['- 发：', '- 收：', '- 可用表情：', '- 提醒：'];
   const stickers = [{ id: 'st1', resId: 'st1', url: 'https://public.invalid/a.png', md5: 'st1', desc: '开心小猫', tags: ['开心'] }];
   const files = { 'state/stickers.json': stickers };
 
@@ -84,13 +84,13 @@ test('core-stickers：一个块一个标题；许可常驻，提醒只是多一�
   const always = await capture({}, { sticker: { enabled: true, nudgeChance: 1 } }, files);
   assert.match(always, /【表情包】收藏里有 1 个表情/);
   assert.match(always, /- 发：想配一张时，单独一行写 \[\[表情:吃瓜\]\]/);
-  assert.match(always, /- 库：开心小猫。/);
+  assert.match(always, /- 可用表情：开心小猫。/);
   assert.match(always, /- 收：用 act（op=collect_sticker） 收进收藏/);
   assert.match(always, /- 提醒：这一轮可以配一张表情，写法见上。/);
 
   // 参考上限 0：不列名字，机制与提醒照给。
   const noSample = await capture({}, { sticker: { enabled: true, nudgeChance: 1, samplePerTurn: 0 } }, files);
-  assert.equal(noSample.includes('- 库：'), false, '上限 0 就不给参考');
+  assert.equal(noSample.includes('- 可用表情：'), false, '上限 0 就不给参考');
   assert.match(noSample, /- 发：/);
 
   // p=0：没有提醒，但许可还在 —— 机制照给，标记照样能发。

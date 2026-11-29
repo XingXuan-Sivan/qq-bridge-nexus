@@ -93,7 +93,7 @@ test('② 端到端：完整 → 一行 → 改了重新完整；引导总完整
     await h.deliverPrompt(GROUP, '', { wakeReason: 'atMention' });
     assert.ok(last().includes(BLOCK_REFS.sticker), '稳定部分没变就给一行引用');
     assert.equal(last().includes('【表情包】收藏里有'), false, '不再重复整段机制');
-    assert.match(last(), /- 库：/, '动态行（参考名字）照给');
+    assert.match(last(), /- 可用表情：/, '动态行（参考名字）照给');
     assert.ok(last().includes('本群语气软一点'), '群规则每次都在');
 
     // 新人收藏进库：稳定部分变了，重新完整给。

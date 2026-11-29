@@ -149,10 +149,10 @@ await test('提示词里给几张参考：按配置随机抽', {
 }, async ({ h }) => {
   const block = h.stickerBlockTextV2(KEY);
   assert.match(block, /【表情包】收藏里有 3 个表情/);
-  const line = block.split('\n').find((item) => item.startsWith('- 库：'));
+  const line = block.split('\n').find((item) => item.startsWith('- 可用表情：'));
   assert.ok(line, '要列出参考名字');
   assert.equal(line.split('：')[1].split('。')[0].split('、').length, 2, '按 samplePerTurn 抽 2 条');
-  assert.match(line, /这些是随手抽的/);
+  assert.match(line, /它们是从表情库随机抽的/);
   for (const label of line.split('：')[1].split('。')[0].split('、')) {
     assert.ok(['吃瓜', '摸鱼', '笑死'].includes(label), `参考名字来自库：${label}`);
   }
@@ -163,7 +163,7 @@ await test('参考上限 0 就不列名字：只留协议', {
   files: SAMPLE_LIB,
 }, async ({ h }) => {
   const block = h.stickerBlockTextV2(KEY);
-  assert.equal(block.includes('- 库：'), false);
+  assert.equal(block.includes('- 可用表情：'), false);
   assert.match(block, /- 发：/, '协议本身还在');
 });
 

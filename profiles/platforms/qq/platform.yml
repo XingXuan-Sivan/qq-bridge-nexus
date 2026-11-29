@@ -33,6 +33,7 @@ behavior:
     enabled: true
     nudgeChance: 0.4
     samplePerTurn: 8
+    sampleEveryWakes: 4
   platform:
     stickerCollectEnabled: true
     stickerCollectPerHour: 20

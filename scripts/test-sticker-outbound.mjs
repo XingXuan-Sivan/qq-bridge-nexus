@@ -167,6 +167,19 @@ await test('参考上限 0 就不列名字：只留协议', {
   assert.match(block, /- 发：/, '协议本身还在');
 });
 
+await test('参考名单按轮滚动：同一轮不重抽，过了 N 轮换一批', {
+  behavior: { sticker: { enabled: true, nudgeChance: 1, samplePerTurn: 2, sampleEveryWakes: 2 } },
+  files: SAMPLE_LIB,
+}, async ({ h }) => {
+  const first = h.stickerBlockTextV2(KEY);
+  assert.equal(h.stickerBlockTextV2(KEY), first, '同一轮里指纹与渲染取的是同一批');
+  const state = h.getSocialV2State(KEY);
+  state.stickerWakes = 2;
+  h.stickerBlockTextV2(KEY);
+  assert.equal(state.stickerSample.wake, 2, '到点重抽，缓存记下新一轮的起点');
+  assert.equal(state.stickerSample.values.length, 2, '换批也照 samplePerTurn 抽');
+});
+
 await test('没配上：留痕，并在下一轮唤醒提醒一次', async ({ h }) => {
   const rows = await h.serveStickerTextV2(KEY, [{ intent: '这个库里没有' }]);
   assert.equal(rows[0].result, 'miss');

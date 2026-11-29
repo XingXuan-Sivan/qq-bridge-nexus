@@ -35,12 +35,13 @@ export const DEFAULT_BEHAVIOR = deepFreeze({
     commands: true,
     slang: 'none',
   },
-  // 表情包：开关、每轮提醒几率（0–1）、提示词里给几张参考。
+  // 表情包：开关、每轮提醒几率（0–1）、提示词里给几张参考、几轮换一批。
   // 收藏的限速与体积门槛属于平台资源，在 platform.yml 的 behaviorFields 里。
   sticker: {
     enabled: false,
     nudgeChance: 0.2,
     samplePerTurn: 8,
+    sampleEveryWakes: 4,
   },
   prompt: '',
 });
@@ -185,6 +186,7 @@ const FIELD_TYPES = Object.freeze({
   'sticker.enabled': 'boolean',
   'sticker.nudgeChance': 'probability',
   'sticker.samplePerTurn': 'count',
+  'sticker.sampleEveryWakes': 'count',
 });
 
 // 字段级门控：核心字段也可以「平台没这个能力就不出现」（SPEC §3.4）。
@@ -443,6 +445,7 @@ const FIELD_LABELS = Object.freeze({
   'sticker.enabled': { label: '允许发表情包', hint: '关掉后提示词里不再有表情说明，也不会发。' },
   'sticker.nudgeChance': { label: '提醒几率', hint: '每轮按这个几率提一句「可以配一张表情」；0 = 不提，1 = 每轮都提。' },
   'sticker.samplePerTurn': { label: '每轮给几张参考', hint: '从收藏里随机抽几张列进提示词；0 = 不给参考。' },
+  'sticker.sampleEveryWakes': { label: '每几轮换一批参考', hint: '到点重新抽一批，并让表情块重新完整出现一次。' },
 });
 
 function specTypeOf(path, type) {

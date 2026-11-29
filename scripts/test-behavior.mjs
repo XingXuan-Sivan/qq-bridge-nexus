@@ -28,9 +28,10 @@ test('内核兜底：两组齐全、深冻结、不含触发面与时间节拍',
   assert.equal('deferred' in DEFAULT_BEHAVIOR, false, '延后回话的时长边界归调度段 turn.deferred');
   assert.equal('merge' in DEFAULT_BEHAVIOR.delivery, false, '合批改为调度段的 trigger.events.backlog');
   assert.equal(DEFAULT_BEHAVIOR.delivery.slang, 'none');
-  assert.deepEqual(Object.keys(DEFAULT_BEHAVIOR.sticker).sort(), ['enabled', 'nudgeChance', 'samplePerTurn']);
+  assert.deepEqual(Object.keys(DEFAULT_BEHAVIOR.sticker).sort(), ['enabled', 'nudgeChance', 'sampleEveryWakes', 'samplePerTurn']);
   assert.equal(DEFAULT_BEHAVIOR.sticker.nudgeChance, 0.2);
   assert.equal(DEFAULT_BEHAVIOR.sticker.samplePerTurn, 8);
+  assert.equal(DEFAULT_BEHAVIOR.sticker.sampleEveryWakes, 4);
   assert.equal(DEFAULT_BEHAVIOR[BEHAVIOR_PROMPT_KEY], '');
 
   // 深冻结：嵌套对象与数组都不能被就地改。
@@ -160,6 +161,7 @@ test('控制台声明：两组标题 + 扁平字段，不再有 _min/_max 拆半
   assert.equal(byName.get('slang').type, 'select');
   assert.deepEqual(byName.get('slang').options.map((option) => option.value), ['none', 'group', 'all']);
   assert.equal(byName.get('samplePerTurn').step, 1);
+  assert.equal(byName.get('sampleEveryWakes').step, 1);
   assert.equal(byName.get('nudgeChance').min, 0);
   assert.equal(byName.get('nudgeChance').max, 1);
   assert.equal(byName.get('nudgeChance').step, 0.05);

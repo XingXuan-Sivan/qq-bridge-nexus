@@ -5020,7 +5020,31 @@ let mediaSweepTimer = null;
   }
 
   /**
-   * 表情块的稳定部分（标题、发、收）：进折叠指纹的就是这段。
+   * 参考名字：从收藏里随机抽几张，按「每几轮换一批」滚动。
+   *
+   * 抽出来的名单进折叠指纹：换批次时指纹变，整块重新给全文；收藏条数一变也立刻重抽，
+   * 免得名单还停在旧库上。同一轮里多次取（生成指纹、真正渲染）拿到的是同一批。
+   */
+  function stickerSampleV2(key) {
+    const sticker = behaviorOf(key).sticker;
+    const limit = Math.max(0, Math.min(30, Math.trunc(Number(sticker.samplePerTurn ?? 8)) || 0));
+    if (!limit) return '';
+    const provider = stickerProviderV2(key);
+    if (!provider || typeof provider.sample !== 'function') return '';
+    const every = Math.max(1, Math.min(30, Math.trunc(Number(sticker.sampleEveryWakes ?? 4)) || 4));
+    const state = getSocialV2State(key);
+    const total = stickerEntries.length;
+    const wakes = Number(state.stickerWakes ?? 0);
+    const cache = state.stickerSample;
+    const stale = !cache || cache.limit !== limit || cache.total !== total || wakes - Number(cache.wake ?? 0) >= every;
+    if (stale) {
+      state.stickerSample = { wake: wakes, limit, total, values: provider.sample({ limit }).filter(Boolean) };
+    }
+    return (state.stickerSample.values ?? []).join('、');
+  }
+
+  /**
+   * 表情块的稳定部分（标题、发、可用表情、收）：进折叠指纹的就是这段。
    *
    * 一个块、一个标题（【表情包】），文案住在 `sticker.md`；语感由平台的 style.md 负责，不在这里。
    */
@@ -5033,23 +5057,23 @@ let mediaSweepTimer = null;
     if (!total) return '';
     const { opName } = actionNamers({ flags: cfg.tools ?? {} });
     const collect = typeof provider.collectHint === 'function' ? String(provider.collectHint({ opName }) ?? '') : '';
-    return promptTexts.render('sticker', { 'sticker.total': total, 'sticker.collect': collect });
+    return promptTexts.render('sticker', {
+      'sticker.total': total,
+      'sticker.sample': stickerSampleV2(key),
+      'sticker.collect': collect,
+    });
   }
 
   /**
-   * 表情块的动态行（参考名字、提醒、上次没配上）：每轮都可能变，不参与折叠指纹。
+   * 表情块的动态行（提醒、上次没配上）：每轮都可能变，不参与折叠指纹。
    *
-   * 折叠只省稳定的那几十字；参考名单按用户的要求每轮重抽，所以它只能跟在引用行后面。
+   * 参考名字已经并进稳定段；剩下的这两行本来就该每轮重新判断。
    */
   function stickerLiveTextV2(key) {
     const sticker = behaviorOf(key).sticker;
     if (!sticker.enabled || !platformCapabilityV2('sticker') || !stickerEntries.length) return '';
     const provider = stickerProviderV2(key);
     if (!provider) return '';
-    const sampleLimit = Math.max(0, Math.min(30, Math.trunc(Number(sticker.samplePerTurn ?? 8)) || 0));
-    const sample = sampleLimit && typeof provider.sample === 'function'
-      ? provider.sample({ limit: sampleLimit }).filter(Boolean).join('、')
-      : '';
     const { nudge } = stickerNudgeV2(key);
     const state = getSocialV2State(key);
     const miss = state.stickerMissShown
@@ -5058,7 +5082,6 @@ let mediaSweepTimer = null;
         : `上次想配「${state.stickerMissShown.intent}」没配上，库里没有接近的，换个更具体的说法。`)
       : '';
     return promptTexts.render('sticker-live', {
-      'sticker.sample': sample,
       'sticker.nudge': nudge,
       'sticker.miss': miss,
     });
@@ -16258,6 +16281,8 @@ let mediaSweepTimer = null;
     const st = getSocialV2State(key);
     // 邀请是「每轮掷一次」：新的一轮唤醒重新掷，同一轮里的发送沿用同一个答案。
     st.stickerNudge = null;
+    // 参考名单按「每几轮换一批」滚动：这里只推进轮次，真正重抽在 stickerSampleV2 里判定。
+    st.stickerWakes = Number(st.stickerWakes ?? 0) + 1;
     // 上一轮没配上的表情：只在紧接的那一轮提醒一次，提醒过就清掉，免得一直念。
     const miss = st.stickerMissPending;
     st.stickerMissShown = miss && Date.now() - Number(miss.at || 0) < 30 * 60000 ? miss : null;

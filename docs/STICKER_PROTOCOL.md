@@ -159,20 +159,21 @@ readStickerRequests(text) -> { text, requests: [{ intent, raw }] }
 ```md
 【表情包】收藏里有 {{sticker.total}} 个表情。
 - 发：想配一张时，单独一行写 [[表情:吃瓜]]——括号里换成你想表达的意思（情绪、动作或梗）。系统挑一张最接近的，挑不到就只发文字；一条消息一张、一回合一张，标记本身不会发出去。
+<!-- if:sticker.sample -->
+- 可用表情：{{sticker.sample}}。它们是从表情库随机抽的，合适就直接使用，不合适可写自己的意思。
+<!-- /if -->
 <!-- if:sticker.collect -->
 - 收：{{sticker.collect}}
 <!-- /if -->
 ```
 
-- 标题、发、收都在一个【表情包】下用 `- ` 行区分，段落形态与【送达方式】【能力边界】这些核心块一致。
+- 标题、发、可用表情、收都在一个【表情包】下用 `- ` 行区分，段落形态与【送达方式】【能力边界】这些核心块一致。
 - 「收」是机制：教模型用什么动作收、参数长什么样；「什么时候值得收」的语感在 `style.md`（§5.6）。
+- 参考名单也放在稳定段里：它跟着折叠一起省，`sampleEveryWakes` 到点或库变了才换一批、整块重给一次（§5.3）。
 
 ### 5.2 动态行（`sticker-live.md`）
 
 ```md
-<!-- if:sticker.sample -->
-- 可用表情：{{sticker.sample}}。它们是从表情库随机抽的，仅供参考；合适就直接使用，不合适照写自己的意思。
-<!-- /if -->
 <!-- if:sticker.nudge -->
 - 提醒：{{sticker.nudge}}
 <!-- /if -->
@@ -181,8 +182,8 @@ readStickerRequests(text) -> { text, requests: [{ intent, raw }] }
 <!-- /if -->
 ```
 
-- 这三段每轮都可能变：参考名单随机、提醒掷骰、miss 有时效。它们**不进折叠指纹**。
-- 参考名单写明「随手抽的、仅供参考」，避免模型把抽样当全集、硬凑标签。
+- 这两段每轮都可能变：提醒掷骰、miss 有时效。它们**不进折叠指纹**。
+- 参考名单已经并进稳定段（§5.1）：名单变一批就整块重给，不再每轮跟在引用行后面重新列一遍。
 
 ### 5.3 折叠：稳定部分只留一行引用
 
@@ -190,11 +191,13 @@ readStickerRequests(text) -> { text, requests: [{ intent, raw }] }
 
 | 情况 | 这一轮渲染什么 |
 | --- | --- |
-| 首次 / 指纹变了 / 超过 30 轮或 12 小时 | `sticker.md` 全文 + 动态行 |
+| 首次 / 指纹变了（含换批参考、收藏条数变了）/ 超过 30 轮或 12 小时 | `sticker.md` 全文 + 动态行 |
 | 指纹没变 | `【表情包】和上次一样，没有变化（写 [[表情:意思]] 就能配图）。` + 动态行 |
 | 块被预算压掉 | 只有 `BLOCK_REFS.sticker` 一行引用，动态行也不带 |
 
-判定在 `src/bridge.js`：`planFor('sticker', stickerStableTextV2(key))` → `blockPlan.sticker`；渲染由 `stickerBlockRenderedV2(key, plan)` 负责（`plan.delivery === 'ref'` 换引用行），动态行始终拼在最后。这样「收藏条数/发法」不会每轮重复，而「这轮已经提醒过了」「参考换了」仍能每轮看见。
+判定在 `src/bridge.js`：`planFor('sticker', stickerStableTextV2(key))` → `blockPlan.sticker`；渲染由 `stickerBlockRenderedV2(key, plan)` 负责（`plan.delivery === 'ref'` 换引用行），动态行始终拼在最后。
+
+参考名单的滚动：`stickerSampleV2(key)` 把这一批存在 `state.stickerSample`（`{ wake, limit, total, values }`），`wakePromptCtx` 每轮把 `state.stickerWakes` 加一。缓存命中条件是「条数没变、上限没变、还没到 `sampleEveryWakes` 轮」；一旦重抽，稳定文本变了指纹，表情块就重新完整出现一次，下一轮再回到一行引用。
 
 表情块声明的是 `profiles: ['wake', 'continuity']`：段内续谈也是新回合，表情块与提醒行照样出现，只是沿用唤醒那一刻的折叠判定（续期不推进强刷计数）。续期正文本身是 `core-continuity` 块，两个档案共用 `renderProfileSync` 这一条渲染链路。
 
@@ -204,7 +207,7 @@ readStickerRequests(text) -> { text, requests: [{ intent, raw }] }
 | --- | --- | --- |
 | `sticker.total` | provider `available()` 长度 | 库条数 |
 | `sticker.collect` | provider `collectHint({ opName })` | QQ：`用 act（op=collect_sticker） 收进收藏（note:"什么意思", tags:[…]），messageId 可省。` |
-| `sticker.sample` | provider `sample({ limit })` | 参考名字：`吃瓜、摸鱼、笑死` |
+| `sticker.sample` | provider `sample({ limit })` | 参考名字：`吃瓜、摸鱼、笑死`；同一批里稳定，`sampleEveryWakes` 轮后重抽 |
 | `sticker.nudge` | 核心按 `nudgeChance` 渲染 | `这一轮可以配一张表情，写法见上。`（`p = 1` 与命中同一句） |
 | `sticker.miss` | 核心按上一轮的 miss 记录渲染 | `上次想配「无语」没配上，库里近似的有：汗、嫌弃脸。` |
 
@@ -217,7 +220,8 @@ provider 拼工具名时用核心传进来的 `opName()`（`src/bridge.js` 的 `
 | 整个块 | `sticker.enabled` + 平台声明 `sticker` 能力 + provider 可用 + 库非空 | 关掉表情 / 平台无能力 / provider 不可用 / 库为空 |
 | 发行 | 同上（常驻） | 同上 |
 | 收行 | provider 声明了收藏动作 | 平台只读库（没有收藏动作） |
-| 库行 | 库非空且 `samplePerTurn > 0` | 上限 0 / 库为空 |
+| 可用表情行 | 库非空且 `samplePerTurn > 0` | 上限 0 / 库为空 |
+| 换批时机 | `sampleEveryWakes` 轮到了，或收藏条数变了 | 没到点、库也没变（沿用上一批） |
 | 提醒行 | `nudgeChance` 命中或为 1 | 未命中 / `p = 0` |
 | 上次没配上 | 上一轮有 miss 记录（30 分钟内），只提一次 | 没 miss / 过期 / 已提过 |
 
@@ -274,6 +278,7 @@ P3 删掉的 `style.md`【表情】两条并回语感节；原核心块里的「
 - **P5 命中率**：`sticker.samplePerTurn` + `provider.sample()` 给参考名字；`miss` 落台账并在下一轮唤醒提醒一次；`isUndescribed` 改成只认 `localNote` / `tags`，让 `describe` 队列重新有活干（§3.3）。
 - **P6 许可常驻与折叠**：`inviteProbability` → `nudgeChance`（只控制提醒，标记一律发）、删 `not_invited`；块拆成稳定 `sticker.md` + 动态 `sticker-live.md`，稳定部分按 `prompt-blocks` 台账折叠成一行引用；语感回到平台 `style.md` 的【表情包】节（§5）。
 - **P7 次数上限收口**：删发送侧 `sticker.maxPerHour`（与调度段的全局发送额度重复）与收藏侧的每分钟档（与每小时档重复），收藏只留每小时一档；台账 `quota` 结果码退场。
+- **P8 参考名单并进折叠块**：参考名字从动态行挪进稳定段（跟着折叠省），按 `sampleEveryWakes`（默认 4）换批、收藏条数变了立刻重抽；换批或库变会让稳定文本换指纹，表情块重新完整出现一次（§5.1–§5.3）。
 
 每批单独提交，`node scripts\test-audit.mjs` 全绿（P5 之后 169/169）；真群冒烟待跑：写标记 → 出图；写标记但库里没有 → 只出文字。
 
@@ -283,5 +288,5 @@ P3 删掉的 `style.md`【表情】两条并回语感节；原核心块里的「
 - **B. 标记语法**：**已定** `[[表情:吃瓜]]`。语法是通用的 `[[<名字>:<参数>]]`，靠注册表扩展（`src/markup/directives.mjs`），表情只是第一个注册者；将来引用、语音、停顿等都复用同一形状，见 §3.1。
 - **C. 收藏动作**：**已定**留在 `act` 里，但 op 列表由平台的 `stickerProvider.actions()` 声明；核心不硬编码任何 sticker op，平台没声明就不出现。
 - **D. 提示词链路**：**已定**表情相关提示词只在 `core-stickers` 一个块里、只用一个【表情包】标题；稳定机制住 `sticker.md`、动态行住 `sticker-live.md`，工具名与 op 名经 `actionNamers().opName()` 现算。同时修 `act.list` 看不到 op 名、`actionSummary()` 无调用方两处。
-- **E. 命中率**：**已定**——每轮给几条参考名字（`samplePerTurn`，0 = 不给），抽样「有备注/标签优先 → 用得少优先 → 随机」；没配上时下一轮唤醒提醒一次；`isUndescribed` 不再把官方 `desc` 当说明。见 §3.3。
-- **F. 折叠与分层**：**已定**——稳定部分折叠、动态行尾随；参考名单每轮随机、不进指纹；语感归平台 `style.md`，机制归核心模板；收藏的动作属机制、时机属语感。
+- **E. 命中率**：**已定**——每轮给几条参考名字（`samplePerTurn`，0 = 不给），抽样「有备注/标签优先 → 用得少优先 → 随机」；名单每 `sampleEveryWakes` 轮换一批（0 = 每轮换）；没配上时下一轮唤醒提醒一次；`isUndescribed` 不再把官方 `desc` 当说明。见 §3.3。
+- **F. 折叠与分层**：**已定**——稳定部分（含参考名单）折叠、动态行（提醒 / miss）尾随；换批或收藏变化时稳定文本换指纹、整块重给一次；语感归平台 `style.md`，机制归核心模板；收藏的动作属机制、时机属语感。

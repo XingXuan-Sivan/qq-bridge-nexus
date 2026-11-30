@@ -204,7 +204,8 @@
 | DEV-073 | 2026-11-30 | B8 | 未定 `<memory>` 的归属规则 | 成品校验里 `<memory>` 同时放开工具语法与【 | 那一段是别人的原话与记忆摘录，强行清掉会改语义 | 无 | 已修：`check-text-ownership.mjs` 的 `TAG_RULES` |
 | DEV-074 | 2026-11-30 | B4 返修 | `renderPlatformText` 用 `split(正则)` 只替换文本节点 | 改成 `exec` 循环、标签原样拼回 | `split` 会把标签一起丢掉，平台机制的 `<platform-shape>` 等语义标签在成品里整段消失（`<style>` 走另一条路径所以没暴露），等于平台资产的分块白写 | 无 | 已修：夹具已重建，`<mechanics>` 内三个语义标签回来 |
 | DEV-075 | 2026-11-30 | 收尾 | 全量套件里三处测试依赖 LF 源码 | 改为读入源码时 `replace(/\r\n/g, '\n')` 后再按逻辑行匹配 | 本机 `core.autocrlf=true` 让工作区是 CRLF，`indexOf('…\n…')` 与 `/\n\s+/` 必然落空；这三处红与代码无关，却每次都要人工判定 | 测试写法 | 已修：`test-slang-guess`、`test-dsh-auth-hint`、`test-platform-adapters` 全量下由 4 红转绿，全量从 1210 通过 / 10 失败变为 **1215 通过 / 5 失败 / 2 跳过** |
-> 设计阶段记录 DEV-001…DEV-025，实现期从 DEV-026 起逐条追加；当前已登记到 DEV-075。
+| DEV-076 | 2026-11-30 | 收尾 | 五个活体测试缺环境时记成失败 | 拆成「入口探测 + `*-suite.mjs` 正文」：入口在 `node --test` 下用 `test(name, { skip: 原因 }, …)` 标跳过，环境在才动态 import 正文 | 这五个要真浏览器 / 真 DSH / 真网关 / 已构建产物，默认环境下必然红，把「本机没开服务」和「代码坏了」混在同一个 ❌ 里，全量套件就失去判据 | 测试结构 | 已修：新增 `scripts/test-env.mjs`（`skipUnlessPort` / `skipUnlessOneBot` / `skipUnlessPlaywright` / `skipUnlessFiles`），五个正文原样搬到 `scripts/*-suite.mjs`（`test-` 前缀目录不匹配，不会被跑两遍）；全量 **1223 项 / 1216 通过 / 0 失败 / 7 跳过**；`test-audit` 175/175、`verify-adaptation --layer repo` 114 通过 |
+> 设计阶段记录 DEV-001…DEV-025，实现期从 DEV-026 起逐条追加；当前已登记到 DEV-076。
 
 ---
 

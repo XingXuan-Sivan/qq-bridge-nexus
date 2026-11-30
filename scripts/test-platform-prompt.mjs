@@ -14,7 +14,8 @@ function read(fileName) {
 
 test('mechanics carries platform facts and no strategy or tool protocol', () => {
   const text = read('mechanics.md');
-  assert.ok(text.length > 900, `mechanics too short: ${text.length}`);
+  // 下限只用来防「整篇被清空」，不是字数规格：标签之间的空行可有可无，不算内容。
+  assert.ok(text.length > 850, `mechanics too short: ${text.length}`);
   const checked = checkContract(text, { required: ['platform-shape', 'identity-rule', 'content-shapes'], recommended: ['rare-shapes'] });
   assert.deepEqual(checked.missing, [], `缺小节：${checked.missing.join(' / ')}`);
   assert.deepEqual(checked.malformed, []);

@@ -293,3 +293,40 @@ export function collectTags(nodes) {
   });
   return order;
 }
+
+// 整行只有一个标签：`<tag>`、`<tag a="1">`、`</tag>`。正文里出现的 `<` 不算。
+const TAG_ONLY_LINE_RE = /^<\/?[a-z][a-z0-9-]{1,39}(\s[^>]*)?>$/;
+
+/**
+ * 标签占整行时，紧贴它的空行不携带信息，去掉。
+ * 只动「纯标签行」旁边那一行，正文段落之间的空行保持原样。
+ */
+export function normalizeTagSpacing(text) {
+  const source = String(text ?? '');
+  if (!source.includes('\n')) return source;
+  const lines = source.split('\n');
+  const kept = [];
+  for (let i = 0; i < lines.length; i += 1) {
+    if (lines[i].trim() !== '') {
+      kept.push(lines[i]);
+      continue;
+    }
+    const prev = previousFilled(lines, i);
+    const next = nextFilled(lines, i);
+    if (prev !== null && TAG_ONLY_LINE_RE.test(lines[prev].trim())) continue;
+    if (next !== null && TAG_ONLY_LINE_RE.test(lines[next].trim())) continue;
+    kept.push(lines[i]);
+  }
+  return kept.join('\n');
+}
+
+function previousFilled(lines, from) {
+  for (let i = from - 1; i >= 0; i -= 1) if (lines[i].trim() !== '') return i;
+  return null;
+}
+
+function nextFilled(lines, from) {
+  for (let i = from + 1; i < lines.length; i += 1) if (lines[i].trim() !== '') return i;
+  return null;
+}
+

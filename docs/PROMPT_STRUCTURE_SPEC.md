@@ -173,6 +173,8 @@ type MarkupError = { code: string, message: string, line: number, tag?: string }
 - 需求只有「标签 + 属性 + 行号」，`node-html-parser` 之类会接受 `<!-- -->`、实体、隐式闭合，反而破坏「语法错必须拦住」。
 - 一次线性扫描 ~200 行，无依赖，跑得比任何 DOM 库快一个量级，且行号语义可控。
 
+**排版约定（不是校验项）**：标签占整行时，标签与标签之间不留空行；装配器合并部件时用 `normalizeTagSpacing()` 统一去掉这类空行，所以资产里写不写都不影响成品。正文段落之间的空行保留——那是内容的层次。这里刻意不设断言：排版偏好固化成测试只会增加噪声，偏离它的代价也只是多几行空白。
+
 ---
 
 ## 5. `src/runtime/prompt-assembly.mjs`

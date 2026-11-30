@@ -5,7 +5,7 @@
 // 组之间按 WAKE_PARTS 的顺序排，外层固定包 <bridge-context>。
 
 import { OUTER_TAG, PROMPT_TAGS } from './prompt-vocab.mjs';
-import { parseMarkup } from './prompt-markup.mjs';
+import { parseMarkup, normalizeTagSpacing } from './prompt-markup.mjs';
 
 const REQUIRED_TAGS = new Set(['safety', 'identity', 'actions']);
 
@@ -117,7 +117,7 @@ export function assembleParts(parts = []) {
   const report = [];
   for (const bucket of ordered) {
     bucket.items.sort((a, b) => a.priority - b.priority || a.id.localeCompare(b.id));
-    const merged = bucket.items.map((item) => item.text).join('\n\n');
+    const merged = normalizeTagSpacing(bucket.items.map((item) => item.text).join('\n\n'));
     if (!merged) continue;
     blocks.push(wrapBlock(bucket.tag, merged, bucket));
     report.push({

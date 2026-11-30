@@ -304,6 +304,7 @@ ambient 重试定时器的延迟 = `max(1000, min(600000, round(waitMs) || 5000)
 | --- | --- | --- | --- |
 | `node scripts/stat-turnlog.mjs [--since ISO] [--file path]` | `state/turn-log.jsonl` + `.1` | `via` / `terminal` 分布、步数与工具调用、时长与 `promptChars` 的 n/mean/p50/p90/max、按唤醒原因分组的步数 | 0 |
 | `node scripts/measure-message-link.mjs [--since ISO] [--sessions N] [--out path]` | `token-usage.jsonl`、`scheduling.jsonl`、`prompt-budget.jsonl`、`turn-log.jsonl`，外加 DSH 会话归档（zstd） | 基线 JSON（默认 `state/message-link-baseline.json`）+ 控制台摘要 | 0 |
+| `node scripts/audit-prompt-behavior.mjs [--days 7] [--json]` | `state/turn-archive.jsonl` + `.1` | 按叫醒原因的回不回率与步数、分条数与单条字数分布、总结腔/主持人腔命中、各类别提示词平均字数与折叠占比 | 0 |
 | `node scripts/inbox-parity.mjs [--json] [--limit N]` | `state/session-runtime.json` 的 unread 与 `state/inbox/<key>/` 事件流 | 逐会话对账：缓冲末 seq / 事件流末 seq / 样本数 / 缺事件 / 摘要覆盖 / 正文不符 | 有差异 1 |
 
 `stat-turnlog` 只读，不改任何文件；`measure-message-link` 是唯一会写 `state/` 的那个，只写基线 JSON；`inbox-parity` 只读，差异用退出码表达，适合挂进巡检。

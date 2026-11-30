@@ -1,6 +1,6 @@
 # 提示词体系重构 · 执行计划
 
-> 状态：✅ 已完成（2026-11-30）｜B0–B8 全部批次已实施并提交：`6e7f019`（轮一：B0+B1+B2+B2b）/ `ac082e0`（轮二：B3+B4）/ `bab1599`（B5）/ `dab359f`（B6）/ `a450852`（B7）/ 末笔（B8：门禁收口与文档）
+> 状态：✅ 已完成（2026-11-30）｜B0–B8 全部批次已实施并提交：`6e7f019`（轮一：B0+B1+B2+B2b）/ `ac082e0`（轮二：B3+B4）/ `bab1599`（B5）/ `dab359f`（B6）/ `a450852`（B7）/ 末笔（B8：门禁收口与文档）／收尾追加 T41–T43：行为指标台账与审计脚本
 > 设计：[`PROMPT_STRUCTURE.md`](PROMPT_STRUCTURE.md)　规格：[`PROMPT_STRUCTURE_SPEC.md`](PROMPT_STRUCTURE_SPEC.md)
 
 这份文件有两个用途，缺一不可：
@@ -105,6 +105,9 @@
 | T38 | 写 `scripts/check-system-baseline.mjs`：`render.yml` 的 `persona.header` 不得含按会话变化的词 | — | 新脚本 + `verify-adaptation.mjs` 一行 | 绿；故意加「群聊」能红 | ☑ |
 | T39 | `verify-adaptation.mjs` / `test-prompt-registry.mjs` / `audit-bridge-harness.mjs` 全量对齐新结构 | T14,T29 | 三个脚本 | `--layer repo` 114 通过 0 红 | ☑ |
 | T40 | 文档同批：`PROMPT_BUDGET.md`（装配链）、`PLUGIN_KERNEL.md`（钩子与 API）、`INJECTION_PROFILE_CONFIG.md`（并入/退役）、`PLATFORM_PAGES_SPEC.md`（契约项）、`README.md` 索引 | T39 | 5 份文档 | 索引三件套可点开；`PROMPT_LAYERS` 零命中 | ☑ |
+| T41 | 新增 `src/observability/turn-archive.mjs`：一回合一行，只记指标（提示词各类别字数/折叠/截断、回复分条数与字数分布、总结腔与主持人腔命中） | — | 新模块 + `scripts/test-turn-archive.mjs` | 10 条单测绿；行里不含任何正文 | ☑ |
+| T42 | 接线：唤醒时留块报告、`say` 时暂存本轮文字，回合收尾算成指标后丢弃原文 | T41 | `src/bridge.js`、`scripts/audit-bridge-harness.mjs` | `node --check`、导入自检、`test-audit` 全绿 | ☑ |
+| T43 | 新增 `scripts/audit-prompt-behavior.mjs`：按叫醒原因、回复形态、提示词类别出三张表 | T41 | 新脚本 | 文本与 `--json` 两种输出可用；无数据时不报错 | ☑ |
 
 ---
 
@@ -117,6 +120,7 @@
 | **一** | T01–T17（B0+B1+B2+B2b） | 3 个新模块、`bridge.js` 装配段、2 个测试脚本、词表顺序 | 结构上线、顺序同批调完、黄金夹具已重建；功能等价（DEV-026） |
 | **二** | T16–T25（B2b+B3+B4） | 词表顺序、2 份平台资产、2 个写口、控制台 2 处 | 顺序调完并通过回放评审；编辑面能拦语法错 |
 | **三** | T26–T40（B5+B6+B7+B8） | 插件内核、折叠、文案、门禁 | 全量收口；旧符号零残留 |
+| **四** | T41–T43（收尾） | 行为指标台账与审计脚本 | 回合指标可算、口径可复核 |
 
 轮次之间不做兼容：轮二开始前，轮一留下的 `slot` 相关代码必须已删净，否则宁可把轮一延后半天。
 
@@ -206,7 +210,10 @@
 | DEV-075 | 2026-11-30 | 收尾 | 全量套件里三处测试依赖 LF 源码 | 改为读入源码时 `replace(/\r\n/g, '\n')` 后再按逻辑行匹配 | 本机 `core.autocrlf=true` 让工作区是 CRLF，`indexOf('…\n…')` 与 `/\n\s+/` 必然落空；这三处红与代码无关，却每次都要人工判定 | 测试写法 | 已修：`test-slang-guess`、`test-dsh-auth-hint`、`test-platform-adapters` 全量下由 4 红转绿，全量从 1210 通过 / 10 失败变为 **1215 通过 / 5 失败 / 2 跳过** |
 | DEV-076 | 2026-11-30 | 收尾 | 五个活体测试缺环境时记成失败 | 拆成「入口探测 + `*-suite.mjs` 正文」：入口在 `node --test` 下用 `test(name, { skip: 原因 }, …)` 标跳过，环境在才动态 import 正文 | 这五个要真浏览器 / 真 DSH / 真网关 / 已构建产物，默认环境下必然红，把「本机没开服务」和「代码坏了」混在同一个 ❌ 里，全量套件就失去判据 | 测试结构 | 已修：新增 `scripts/test-env.mjs`（`skipUnlessPort` / `skipUnlessOneBot` / `skipUnlessPlaywright` / `skipUnlessFiles`），五个正文原样搬到 `scripts/*-suite.mjs`（`test-` 前缀目录不匹配，不会被跑两遍）；全量 **1223 项 / 1216 通过 / 0 失败 / 7 跳过**；`test-audit` 175/175、`verify-adaptation --layer repo` 114 通过 |
 | DEV-077 | 2026-11-30 | B8 | 不在计划内 | `src/bridge.js:82` 的折叠常量导入被写成 `FOLD_FOLD_REFRESH_EVERY_WAKES` / `FOLD_FOLD_REFRESH_EVERY_MS`，进程链接阶段直接 `SyntaxError` 并崩溃重启 | 批量改名的补丁脚本把前缀重复应用了一次；`node --check` 只查语法、不查具名导入是否存在，测试与夹具又都绕过真实 import，所以全量绿也照样带病上线 | 新增 `scripts/check-imports.mjs`（扫 `src/**/*.mjs` 的 `import { … } from './x.mjs'`，逐个 `import()` 目标模块核对导出名），接进 `verify-adaptation --layer repo`（114 → 115 通过），并加 `npm run verify:imports`；导入修正为 `FOLD_` 单前缀 |
-> 设计阶段记录 DEV-001…DEV-025，实现期从 DEV-026 起逐条追加；当前已登记到 DEV-077。
+| DEV-078 | 2026-11-30 | 收尾 | 计划里「行为审计」要先埋点、且推迟到 MESSAGE_LINK 之后 | 按「常驻指标埋点 + 按需审计脚本」落地：`state/turn-archive.jsonl` 只存可数指标，正文在内存里算完即弃 | 仓库原有 `turn-log.jsonl`/`prompt-budget.jsonl` 都不收回复正文（`outbound.jsonl` 只有 `quote`），没有分条数与字数就无从判断「改了提示词有没有用」；存原文又会把群友与 AI 的内容落到磁盘 | 新增第四本账 | 已实现：模块 + 接线 + 审计脚本 + 10 条单测；`docs/FOLDER_MAP.md`、`docs/MESSAGE_PACING.md` 同步登记 |
+| DEV-079 | 2026-11-30 | 收尾 | 计划里没有这一项 | `scripts/audit-bridge-harness.mjs` 的依赖注入表第二次漏了新导入 `createTurnArchive`，六条 bridge 用例同时红 | 该夹具会剥掉 `src/bridge.js` 的 import 再按名单注入，任何新增导入都必须补进表里；错法与 B4 的 `checkContract` 一模一样 | 夹具维护 | 已补 import 与注入表一行；`node --check`、导入自检、`test-audit` 转绿。教训：以后改 `bridge.js` 的 import，同一批就要改夹具 |
+| DEV-080 | 2026-11-30 | 收尾 | 指标口径未定义 | 把口径常量放在两处并写明：`SUMMARY_WORDS`/`HOST_WORDS`/`CHARS_LIST_LIMIT` 在模块里（运行期计数用），`LONG_REPLY_CHARS=80` 在审计脚本里（判据用） | 运行期只计数、脚本才判定，是为了让「多少字算长」这类阈值不必重启进程就能改，同时保证写的与算的同一套 | 口径分层 | 已写在脚本尾注：分条数、单条最长、空格断句、腔调词命中的定义；口径变了要连历史数据一起重新理解 |
+> 设计阶段记录 DEV-001…DEV-025，实现期从 DEV-026 起逐条追加；当前已登记到 DEV-080。
 
 ---
 

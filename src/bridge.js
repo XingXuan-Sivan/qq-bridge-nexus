@@ -155,6 +155,7 @@ import {
 } from './dsh-model.js';
 import { createTokenLedger } from './token-ledger.js';
 import { createTurnLog } from './observability/turn-log.mjs';
+import { createTurnArchive } from './observability/turn-archive.mjs';
 import { createInbox } from './inbox/index.mjs';
 import { createTurns, parseUntil, DEFERRED_MAX_MS } from './turn/index.mjs';
 import { createOutbox, planOutboundMessages } from './outbox/index.mjs';
@@ -4598,6 +4599,16 @@ let mediaSweepTimer = null;
     file: path.join(STATE_DIR, 'turn-log.jsonl'),
     onError: (e) => log(`⚠️ 回合台账读写失败：${e?.message ?? e}`),
   });
+  // ── 行为台账（逻辑在 src/observability/turn-archive.mjs）：一行一回合，只记指标不记正文。
+  // 「改了提示词到底有没有用」靠它按类别聚合，不靠人工翻会话。
+  const turnArchive = createTurnArchive({
+    file: path.join(STATE_DIR, 'turn-archive.jsonl'),
+    onError: (e) => log(`⚠️ 行为台账写入失败：${e?.message ?? e}`),
+  });
+  /** key → 这一轮发出去的文字：只活到回合收尾，算成指标后立刻丢掉。 */
+  const turnReplyTexts = new Map();
+  /** sessionId → 这一轮唤醒的块报告，收尾时折成类别字数。 */
+  const lastWakeBlocks = new Map();
   // 入站事件真源（SPEC §3.1）。B1 阶段只做影子双写：与未读缓冲同源 seq，
   // 投递仍然读 `st.unread`，所以这里写失败不能影响收消息。
   const inboxLog = createInbox({
@@ -4733,12 +4744,25 @@ let mediaSweepTimer = null;
     const via = turn.via === 'turn/end' ? 'turn/end'
       : turn.via === 'superseded' ? 'superseded'
         : turn.via === 'explicit' ? 'explicit' : 'lease';
-    turnLog.finish(sessionId, {
+    const settledRow = turnLog.finish(sessionId, {
       terminal: turn.terminal,
       via,
       // 段里交接了几次要在收尾这一刻记下：下一行 `wakeScheduler.finished` 可能就把段结掉了。
       runExchanges: wakeScheduler.stateOf(key).runExchanges,
     });
+    if (settledRow) {
+      const replyTexts = turnReplyTexts.get(key) ?? [];
+      turnReplyTexts.delete(key);
+      const wake = lastWakeBlocks.get(sessionId);
+      lastWakeBlocks.delete(sessionId);
+      turnArchive.record({
+        turn: settledRow,
+        replyTexts,
+        promptBlocks: wake?.blocks ?? [],
+        blockPlan: wake?.blockPlan ?? null,
+        promptChars: settledRow.promptChars,
+      });
+    }
     if (Number.isSafeInteger(turn.readThroughSeq) && turn.readThroughSeq > 0) {
       try {
         inboxLog.advanceTo(key, turn.readThroughSeq);
@@ -9897,6 +9921,8 @@ let mediaSweepTimer = null;
             });
           }
           // 先回句柄：投递（尤其媒体内联/上传）在后台进行，回合不必等它。
+          // 回复正文只进这个 Map，回合收尾算成指标就丢，不落盘。
+          turnReplyTexts.set(key, planned.items.map((item) => item.text).filter((text) => typeof text === 'string'));
           outbox.say(key, { steps }, {
             handle,
             guard: captureSendGuard(key),
@@ -14273,6 +14299,8 @@ let mediaSweepTimer = null;
       blocks,
     };
     promptBudget.record(entry);
+    // 行为台账收尾时要用它折「这一轮提示词给了什么」，只留最近一次。
+    lastWakeBlocks.set(sessionId, { blocks: entry.blocks, blockPlan });
     const modeOfAsset = (asset) => {
       const id = Object.keys(plannedAsset).find((blockId) => plannedAsset[blockId] === asset);
       return entry.blocks.find((block) => block.id === id)?.mode ?? 'omit';

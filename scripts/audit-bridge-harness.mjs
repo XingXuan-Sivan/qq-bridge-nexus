@@ -179,6 +179,7 @@ import { checkContract } from '../src/runtime/prompt-contract.mjs';
 // 唤醒提示词台账：bridge 直接 import，夹具按同名补回。
 import { createPromptBudgetLog, PROMPT_TOTAL_WARN_CHARS } from '../src/prompt-budget.mjs';
 import { createTurnLog } from '../src/observability/turn-log.mjs';
+import { createTurnArchive } from '../src/observability/turn-archive.mjs';
 import { createInbox } from '../src/inbox/index.mjs';
 import { createTurns, parseUntil, DEFERRED_MAX_MS } from '../src/turn/index.mjs';
 import { createOutbox, planOutboundMessages } from '../src/outbox/index.mjs';
@@ -783,6 +784,7 @@ checkContract,
 createPromptBudgetLog,
 PROMPT_TOTAL_WARN_CHARS,
 createTurnLog,
+createTurnArchive,
 createInbox,
 createTurns,
 parseUntil,

@@ -76,12 +76,6 @@ const TOOL_GROUP_DEFS = Object.freeze([
     covers: ['getActiveMembers', 'personProfile'],
   },
   {
-    id: 'act',
-    label: '做动作',
-    note: '消息之外的动作：拍一拍、发表情、收藏表情、写表情备注、查看收藏。',
-    covers: ['sendPoke', 'sendSticker', 'collectSticker', 'setStickerRemark', 'stickerNote', 'listStickers', 'getStickerImage'],
-  },
-  {
     id: 'memory',
     label: '本机记忆',
     note: '本机轻量记忆：写入、查询、召回、删除。',
@@ -267,14 +261,22 @@ export function platformToolRisk(flag) {
  * 执行体由 `agentPlatform` 指定，并作为 agent 条目的 `provider` —— 换成 ACP，
  * 控制台看到的模块名与 provider 就跟着变，回不到写死的那份。
  */
-export function toolCatalogSnapshot({ agentPlatform = '', agentTools = [] } = {}) {
+export function toolCatalogSnapshot({ agentPlatform = '', agentTools = [], actionGroups = [] } = {}) {
   const agent = Array.isArray(agentTools) ? agentTools : [];
+  // 平台动作组（拍一拍、表情包）由适配器声明，它们的 flag 同样要落到一个组名上。
+  const declared = Array.isArray(actionGroups) ? actionGroups : [];
+  const flagGroup = new Map();
+  for (const group of TOOL_GROUPS) for (const flag of group.covers) flagGroup.set(flag, group.id);
+  for (const group of declared) {
+    const flags = [...(group.requires ?? []), ...group.ops.flatMap((op) => op.requires ?? [])];
+    for (const flag of flags) if (!flagGroup.has(flag)) flagGroup.set(flag, group.key);
+  }
   return {
     risks: TOOL_RISKS,
     groups: TOOL_GROUPS.map((group) => ({ ...group })),
     platform: PLATFORM_TOOLS.map((tool) => ({
       ...tool,
-      group: toolGroup(tool.flag)?.id ?? '',
+      group: flagGroup.get(tool.flag) ?? '',
     })),
     agent,
     entries: catalogFromAdapters({ agent, agentProvider: agentPlatform || 'agent' }),

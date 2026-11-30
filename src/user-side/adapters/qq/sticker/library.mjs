@@ -8,7 +8,7 @@
 //
 // 设计原则：
 // - QQ 账号的收藏表情是“源”，本地库是“AI 认知层”：保留 AI 学习到的含义/标签/使用次数，
-//   不覆盖 QQ 的备注；QQ desc 为空时 AI 可以看图后用 act（op=sticker_note） 记录自己的理解。
+//   不覆盖 QQ 的备注；QQ desc 为空时 AI 可以看图后用 sticker（op=sticker_note） 记录自己的理解。
 // - 所有文本只做展示/提示，不执行任何本地操作。
 
 import fs from 'node:fs';
@@ -21,7 +21,7 @@ import { truncateText } from '../../../../md-to-plain.js';
  *
  * 为什么必须做：这些字段是**跨会话共享**的——表情库是整个 QQ 账号一份，
  * 而 `desc` / `localNote` / `tags` 会被意图匹配拿去做候选标签、也可能被控制台原样展示。
- * 而 `localNote` 的写入通道（`act（op=sticker_note）`）只校验调用方
+ * 而 `localNote` 的写入通道（`sticker（op=sticker_note）`）只校验调用方
  * 「拥有某一个会话」，不校验它写的内容与目标会话的关系。于是：
  *
  *   群 A 的群友 → 诱导 A 的 agent 写一条备注 → 这条备注在别的会话里被当成一句话读出来。

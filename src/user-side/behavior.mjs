@@ -66,11 +66,6 @@ function declared(kind) {
   return out;
 }
 
-/** act op 声明：核心据此生成 `act` 的 op 枚举并分派到 `behavior.act()`。 */
-export function stickerActOps() {
-  return declared('actOps');
-}
-
 /** 提示词片段声明：核心按 id 取块，类别与优先级由引用它的块决定，不解析内容。 */
 export function stickerPromptBlocks() {
   return declared('promptBlocks');

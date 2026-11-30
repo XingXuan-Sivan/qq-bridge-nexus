@@ -21,6 +21,7 @@ import {
 } from '../src/user-side/adapters/qq/sticker/library.mjs';
 import { configViews } from '../src/config/platforms.mjs';
 import { readPlatformBehavior } from '../src/platforms/index.mjs';
+import { actionGroupsOf } from '../src/user-side/action-groups.mjs';
 import * as qqPlatform from '../src/user-side/adapters/qq/index.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -168,7 +169,7 @@ console.log('## 表情单气泡约束');
 console.log('## MCP 工具描述存在性');
 {
   const mcp = fs.readFileSync(path.join(ROOT, 'src', 'mcp-snowluma-safe.js'), 'utf8');
-  ok(mcp.includes('registerActOps') && mcp.includes('actOpsOf'), 'MCP 的 act 组按平台声明注册（枚举只来自 actOpsOf）');
+  ok(mcp.includes('registerActionGroupTools') && mcp.includes('actionsForPlatform'), 'MCP 的动作组按平台声明注册（枚举只来自声明）');
   ok(mcp.includes('ACT_IMPLS'), 'MCP 只保留 act 各 op 的实现表（不再各写一份 op 清单）');
   for (const op of ['list_stickers', 'get_sticker_image', 'collect_sticker', 'sticker_note', 'set_sticker_remark', 'send_sticker']) {
     ok(mcp.includes(`${op}: {`), `实现表覆盖 ${op}`);
@@ -195,13 +196,11 @@ console.log('## bridge 路由/函数存在性');
 
 console.log('## 平台声明的表情动作');
 {
-  const declared = qqPlatform.sticker.actions;
+  const declared = actionGroupsOf('qq').find((item) => item.key === 'sticker')?.ops ?? [];
   ok(Array.isArray(declared) && declared.length === 6, '平台声明六个表情 op（含发送）');
   const ops = declared.map((item) => item.op);
   ok(ops.join(',') === 'list_stickers,get_sticker_image,collect_sticker,sticker_note,set_sticker_remark,send_sticker', 'op 名与工具面一致');
   ok(declared.every((item) => Array.isArray(item.requires)), '每个 op 都声明了 requires（发送要求 sendSticker 能力位）');
-  const behavior = qqPlatform.sticker.behavior.qqStickerBehavior;
-  ok(behavior.declarations.actOps.length === declared.length, '行为把同一份声明暴露给核心');
 }
 
 if (process.env.QQ_BRIDGE_TEST_LIVE === '1') {

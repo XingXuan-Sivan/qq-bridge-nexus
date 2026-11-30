@@ -8,7 +8,7 @@
 // 与「平台工具有没有」是两件事。桥接自己的工具准入沿用既有的管理命令分级。
 //
 // 判定函数只有这一份：控制台读的是这里算好的结果，不在页面里再写一遍「谁能不能用」。
-import { TOOL_GROUPS, declaredToolFlags } from '../tools/catalog.mjs';
+import { PLATFORM_TOOLS, TOOL_GROUPS, declaredToolFlags } from '../tools/catalog.mjs';
 
 /**
  * 一条平台工具为什么不可用 —— 只有平台声明这一个原因。
@@ -27,7 +27,7 @@ function unavailableReason(registered) {
  * - `permission` 带上这个会话当前的权限条目名，页面只负责显示；
  * - `groups` 与模型侧 8 个中立工具一一对应，组内再分「可用 / 不可用」，不可用的带原因。
  */
-export function sessionToolsCard({ declared = [], permission = '', platform = '平台' } = {}) {
+export function sessionToolsCard({ declared = [], permission = '', platform = '平台', actionGroups = [] } = {}) {
   const registered = declaredToolFlags(declared);
   const groups = TOOL_GROUPS.map((group) => {
     const available = [];
@@ -40,6 +40,25 @@ export function sessionToolsCard({ declared = [], permission = '', platform = '�
     }
     return { id: group.id, label: group.label, available, unavailable };
   });
+  // 平台动作组（拍一拍、表情包）由适配器声明；它们的 flag 与核心组一样按声明判可用。
+  for (const group of actionGroups) {
+    const flags = [...new Set([
+      ...(group.requires ?? []),
+      ...group.ops.flatMap((op) => op.requires ?? []),
+    ])];
+    const available = [];
+    const unavailable = [];
+    for (const flag of flags) {
+      const tool = PLATFORM_TOOLS.find((item) => item.flag === flag);
+      const reason = unavailableReason(registered[flag]);
+      const item = { id: flag, label: tool?.label ?? flag, risk: tool?.risk ?? 'write', reason };
+      if (reason) unavailable.push(item);
+      else available.push({ ...item, reason: '' });
+    }
+    if (available.length || unavailable.length) {
+      groups.push({ id: group.key, label: group.label ?? group.key, available, unavailable });
+    }
+  }
   const total = groups.reduce((sum, group) => sum + group.available.length, 0);
   const note = permission
     ? `来自 平台声明（${platform}）；权限条目「${permission}」由执行体解释（沙箱 + 审批），不过滤平台工具`

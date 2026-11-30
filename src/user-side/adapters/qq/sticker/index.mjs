@@ -12,6 +12,5 @@ export * as describe from './describe.mjs';
 export * as behavior from './behavior.mjs';
 
 /** 工具面用的动作声明（op 名 + 能力位）：核心据此裁剪 `act` 的 op 枚举。 */
-export const actions = qqStickerBehavior.declarations.actOps;
 
 registerStickerBehavior('qq', qqStickerBehavior);

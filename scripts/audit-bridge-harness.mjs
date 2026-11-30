@@ -100,6 +100,8 @@ import { behaviorFieldSpecs, capabilityAllows, listAgentPlatformDirs, listPlatfo
 import { toEnginePolicy, schedulingToFlat, schedulingFieldSpecs, presetOfScheduling, SCHEDULING_PRESET_CHOICES, SCHEDULING_PRESETS, SCHEDULING_PRESET_VALUES, behaviorSchedulingSpecs, behaviorSchedulingValues, schedulingPatchFromFlat, resolveSchedulingConfig, quoteAllowedFor, quoteDropReasonFor } from '../src/scheduling/config.mjs';
 // 会话工具卡（S6）：/profile 的 tools 字段由它算，夹具剥 import 后要按同名补回。
 import { sessionToolsCard } from '../src/session/tools.mjs';
+import { actionGroupsOf } from '../src/user-side/action-groups.mjs';
+import '../src/user-side/adapters/qq/action-groups.mjs';
 // 平台配置（C2）：bridge.js 在 loadConfig 里校验形状并派生视图，夹具剥 import 后要按同名补回。
 // P2 又进了三个：写口按 id 打补丁要用扁平条目，切换默认执行体要用 setActivePlatform，
 // 「改完要不要重启」靠端点白名单判定 —— 都是纯函数，用真实现。
@@ -496,7 +498,7 @@ export async function bridgeHarness({ config = {}, savedState, files = {}, globa
   return {
     ensureSession, ensureSlangLearnerSession, resolvePresetName, deliverPrompt, drainPromptQueue,
     sendToQQ, callStickerAct, collectStickerV2: async (key, messageRef, options = {}) => {
-      const result = await callStickerAct('collect_sticker', { messageId: messageRef, ...options }, { key });
+      const result = await callStickerAct('sticker', 'collect_sticker', { messageId: messageRef, ...options }, { key });
       return { ...(result?.data ?? {}), ok: result?.ok, text: result?.text };
     }, handleIncoming, startConsoleServer, cfg: bridgeCfg, state, api: fixtureAgentClient, promptQueues,
     getSocialV2State, appendSocialV2Message, recordSentMessagesV2, localMemory,
@@ -638,6 +640,7 @@ export async function bridgeHarness({ config = {}, savedState, files = {}, globa
     ...platformPromptLib,
     listAgentPlatformDirs, listPlatforms, loadPlatform, readPlatformTools, readAgentPlatformTools, PLATFORM_TOOL_RISKS,
     sessionToolsCard,
+  actionGroupsOf,
     // 平台配置（C2）：形状校验、读归一与派生视图都是纯函数，用真实现。
     AGENT_ENDPOINT_KEYS, CONFIG_VERSION, USER_TRANSPORT_KEYS, flatPlatformEntry, flatPlatforms, patchPlatformConfig, platformViews, platformsForWrite, readPlatforms, resolveConfig, setActivePlatform, userInstances,
     // `platforms.active` 的落地要真注册表；VM 里没有装配内置平台，桩掉。

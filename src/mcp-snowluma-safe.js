@@ -26,7 +26,8 @@ import { SENSITIVE_RE } from './sensitive.js';
 import { serializeModelData } from './qq-model-view.js';
 import { TOKEN_FIELD_HINT as IDENTITY_TOKEN_FIELD_HINT } from './runtime/prompt-texts/notices/identity.mjs';
 import { TOOL_GROUPS, declaredToolFlags, catalogEntry, describeToolGroups, toolGroup } from './tools/catalog.mjs';
-import { actOpsOf } from './tools/actions.mjs';
+import { actionsForPlatform } from './tools/actions.mjs';
+import { actionGroupsOf } from './user-side/action-groups.mjs';
 // 平台自己声明表情动作（op 名 + 目录 flag）；这个进程按平台实现裁剪工具面，
 // 没有表情能力的平台不会看到收藏/看图这些 op。
 import './user-side/builtin.mjs';
@@ -254,35 +255,48 @@ function mergeShapes(ops) {
   return merged;
 }
 
+/**
+ * 注册一个动作组：一个工具名、op 是枚举、参数按组内所有 op 的 shape 合并。
+ * 核心组与平台组走同一条路，区别只在组的来源。
+ */
+function registerGroupTool({ name, title, description, ops }) {
+  const catalogue = ops.map((item) => `· ${item.op}（${item.label}）— ${item.description}`).join('\n');
+  const props = { op: z.enum(ops.map((item) => item.op)).describe(`要执行的动作：\n${catalogue}`) };
+  for (const [param, merged] of mergeShapes(ops)) {
+    const base = merged.schema?.isOptional?.() ? merged.schema : merged.schema?.optional?.();
+    if (!base) continue;
+    const scope = merged.ops.length >= ops.length ? '' : `（${merged.ops.join(' / ')}）`;
+    const label = `${merged.schema?.description ?? ''}${scope}`.trim();
+    props[param] = label ? base.describe(label) : base;
+  }
+  server.registerTool(name, {
+    title,
+    description,
+    inputSchema: z.object(props),
+  }, async (args = {}) => {
+    const { op, ...rest } = args;
+    const found = ops.find((item) => item.op === op);
+    if (!found) {
+      return { content: [{ type: 'text', text: `未知操作：${op}（${name} 支持：${ops.map((item) => item.op).join('、')}）` }], isError: true };
+    }
+    const missing = found.required.filter((param) => rest[param] === undefined);
+    if (missing.length) {
+      return { content: [{ type: 'text', text: `op=${op} 缺少必需参数：${missing.join('、')}` }], isError: true };
+    }
+    return found.run(rest);
+  });
+}
+
 function registerToolGroups() {
   const described = new Map(describeToolGroups(declaredTools).map((item) => [item.id, item]));
   for (const group of TOOL_GROUPS) {
     const ops = OPS.filter((item) => item.group === group.id && opEnabled(item));
     if (!ops.length) continue;
-    const catalogue = ops.map((item) => `· ${item.op}（${item.label}）— ${item.description}`).join('\n');
-    const props = { op: z.enum(ops.map((item) => item.op)).describe(`要执行的动作：\n${catalogue}`) };
-    for (const [name, merged] of mergeShapes(ops)) {
-      const base = merged.schema?.isOptional?.() ? merged.schema : merged.schema?.optional?.();
-      if (!base) continue;
-      const scope = merged.ops.length >= ops.length ? '' : `（${merged.ops.join(' / ')}）`;
-      const text = `${merged.schema?.description ?? ''}${scope}`.trim();
-      props[name] = text ? base.describe(text) : base;
-    }
-    server.registerTool(group.id, {
+    registerGroupTool({
+      name: group.id,
       title: group.label,
       description: described.get(group.id)?.description ?? group.note,
-      inputSchema: z.object(props),
-    }, async (args = {}) => {
-      const { op, ...rest } = args;
-      const found = ops.find((item) => item.op === op);
-      if (!found) {
-        return { content: [{ type: 'text', text: `未知操作：${op}（${group.id} 支持：${ops.map((item) => item.op).join('、')}）` }], isError: true };
-      }
-      const missing = found.required.filter((name) => rest[name] === undefined);
-      if (missing.length) {
-        return { content: [{ type: 'text', text: `op=${op} 缺少必需参数：${missing.join('、')}` }], isError: true };
-      }
-      return found.run(rest);
+      ops,
     });
   }
 }
@@ -351,7 +365,7 @@ defineOp(
 
 defineOp(
   'qq_send',
-  '把要说的话发给会话，立即返回发送句柄。messages 分条发送（每个元素是一条完整消息，不要把一句话拆到两条）；replyTo 引用某条消息，mention @ 某个群友，media 发图片/语音/视频/文件。想发表情时单独调 act（op=send_sticker）。媒体先返回句柄、由后台发送，发送结果以句柄为准，失败会写进台账。',
+  '把要说的话发给会话，立即返回发送句柄。messages 分条发送（每个元素是一条完整消息，不要把一句话拆到两条）；replyTo 引用某条消息，mention @ 某个群友，media 发图片/语音/视频/文件。想发表情时单独调 sticker（op=send_sticker）。媒体先返回句柄、由后台发送，发送结果以句柄为准，失败会写进台账。',
   {
     key: z.string().describe('会话 key，格式 <平台>[@<账号>]:<类型>:<id>，例如 qq:group:123456789'),
     token: z.string().describe(TOKEN_FIELD_HINT),
@@ -673,8 +687,8 @@ defineOp(
 // ── 表情包体系工具 ─────────────────────────────────────────
 // 表情动作统一走 act 分派路由：op 名、能力位要求、summary 全部由平台行为声明
 // （src/user-side/adapters/qq/sticker/behavior.mjs 的 declarations.actOps），
-// 经 actOpsOf() 汇总后同时喂给提示词与这里的注册。MCP 这层只负责「这个 op 怎么调」。
-// 声明了却没实现、或实现了却没声明，都在启动时抛错——不允许两边各维护一份 op 清单。
+// 平台动作组由适配器声明（src/user-side/action-groups.mjs），核心按声明把它们与核心动作组
+// 一起排序、按能力位裁剪；MCP 这层只负责「这个 op 怎么调」。
 async function callStickerAct(key, token, op, args, timeoutMs = 60000) {
   return agentApi('/api/socialV2/act', {
     method: 'POST',
@@ -713,7 +727,7 @@ const ACT_IMPLS = {
   list_stickers: {
     label: '查看收藏表情',
     asset: 'sticker',
-    description: '查看 QQ 账号上已收藏的表情包（自定义表情）列表：包含 emoji_id、备注 label、本地说明 note、别名 aliases、使用次数等。可通过 query 按备注/说明/别名搜索；没说明的表情可以先调用 act（op=get_sticker_image） 看图理解，再用 act（op=sticker_note） 记下含义。刚新增/删除表情后如需立即同步，请传 refresh=true。',
+    description: '查看 QQ 账号上已收藏的表情包（自定义表情）列表：包含 emoji_id、备注 label、本地说明 note、别名 aliases、使用次数等。可通过 query 按备注/说明/别名搜索；没说明的表情可以先调用 sticker（op=get_sticker_image） 看图理解，再用 sticker（op=sticker_note） 记下含义。刚新增/删除表情后如需立即同步，请传 refresh=true。',
     shape: {
       key: z.string().describe(KEY_HINT),
       token: z.string().describe(TOKEN_FIELD_HINT),
@@ -733,11 +747,11 @@ const ACT_IMPLS = {
   get_sticker_image: {
     label: '查看表情图片',
     asset: 'sticker',
-    description: '获取指定收藏表情的图片内容并直接以图像返回给模型（视觉模型可“看懂”）。当 act（op=list_stickers） 返回的表情 label/note 为空、或你想确认表情实际长什么样时调用。stickerId 可用 act（op=list_stickers） 返回的 id / md5 / url。',
+    description: '获取指定收藏表情的图片内容并直接以图像返回给模型（视觉模型可“看懂”）。当 sticker（op=list_stickers） 返回的表情 label/note 为空、或你想确认表情实际长什么样时调用。stickerId 可用 sticker（op=list_stickers） 返回的 id / md5 / url。',
     shape: {
       key: z.string().describe(KEY_HINT),
       token: z.string().describe(TOKEN_FIELD_HINT),
-      stickerId: z.string().describe('表情标识：emoji_id / md5 / 图片 URL（来自 act（op=list_stickers））')
+      stickerId: z.string().describe('表情标识：emoji_id / md5 / 图片 URL（来自 sticker（op=list_stickers））')
     },
     run: async ({ key, token, stickerId }) => {
       try {
@@ -760,7 +774,7 @@ const ACT_IMPLS = {
   collect_sticker: {
     label: '收藏表情',
     asset: 'sticker',
-    description: '收藏当前会话里别人发的一张表情到你的 QQ 收藏表情，攒着以后发；可顺手写一句备注/说明。省略 messageId 时取最近一条别人发的表情。看到合眼缘的顺手收，别刷屏式收藏；收藏后可以在 act（op=list_stickers） 里看到并继续用。',
+    description: '收藏当前会话里别人发的一张表情到你的 QQ 收藏表情，攒着以后发；可顺手写一句备注/说明。省略 messageId 时取最近一条别人发的表情。看到合眼缘的顺手收，别刷屏式收藏；收藏后可以在 sticker（op=list_stickers） 里看到并继续用。',
     shape: {
       key: z.string().describe(KEY_HINT),
       token: z.string().describe(TOKEN_FIELD_HINT),
@@ -808,11 +822,11 @@ const ACT_IMPLS = {
   sticker_note: {
     label: '记录表情含义',
     asset: 'sticker',
-    description: '给收藏里的某张表情记一句“它是什么意思”（本地认知，不动账号备注），以后就能按意思挑图。stickerId 来自 act（op=list_stickers）。',
+    description: '给收藏里的某张表情记一句“它是什么意思”（本地认知，不动账号备注），以后就能按意思挑图。stickerId 来自 sticker（op=list_stickers）。',
     shape: {
       key: z.string().describe(KEY_HINT),
       token: z.string().describe(TOKEN_FIELD_HINT),
-      stickerId: z.string().describe('表情 id（来自 act（op=list_stickers））'),
+      stickerId: z.string().describe('表情 id（来自 sticker（op=list_stickers））'),
       note: z.string().optional().describe('这句话表情什么意思（你自己的话）'),
       tags: z.array(z.string()).optional().describe('可用场景标签，例如“无语”“赞同”“晚安”')
     },
@@ -828,11 +842,11 @@ const ACT_IMPLS = {
   set_sticker_remark: {
     label: '设置表情备注',
     asset: 'sticker',
-    description: '把收藏表情在 QQ 账号侧的备注改成一句话（会回读镜像确认平台是否真的接受）。stickerId 来自 act（op=list_stickers）。',
+    description: '把收藏表情在 QQ 账号侧的备注改成一句话（会回读镜像确认平台是否真的接受）。stickerId 来自 sticker（op=list_stickers）。',
     shape: {
       key: z.string().describe(KEY_HINT),
       token: z.string().describe(TOKEN_FIELD_HINT),
-      stickerId: z.string().describe('表情 id（来自 act（op=list_stickers））'),
+      stickerId: z.string().describe('表情 id（来自 sticker（op=list_stickers））'),
       remark: z.string().describe('新的备注，最多 20 字；空字符串表示清空')
     },
     run: async ({ key, token, stickerId, remark }) => {
@@ -846,36 +860,48 @@ const ACT_IMPLS = {
   }
 };
 
+function activePlatformId() {
+  return userPlatform()?.id ?? '';
+}
+
 /**
- * act 组按声明注册：枚举只可能来自 actOpsOf()（平台声明 + 核心的 send_poke）。
- * 实现表与声明必须同源 —— 任一边多出来都在启动时炸掉，而不是运行期少一个 op。
+ * 平台动作组按声明注册：每组一个工具，op 是枚举，参数由该组所有 op 的 shape 合并而成。
+ * 组与 op 只能来自平台声明；实现缺一个、多一个都在启动时抛错。
  */
-function registerActOps() {
-  const declared = actOpsOf({ flags: cfg.tools ?? {} });
-  const declaredAll = actOpsOf(null).map((item) => item.op);
-  const missing = declared.map((item) => item.op).filter((op) => !(op in ACT_IMPLS));
-  if (missing.length) {
-    throw new Error(`平台声明了 act op（${missing.join('、')}），但 MCP 层没有实现：在 src/mcp-snowluma-safe.js 的 ACT_IMPLS 里补一条`);
+function registerActionGroupTools() {
+  const allGroups = actionGroupsOf(activePlatformId());
+  const declaredOps = new Set(allGroups.flatMap((group) => group.ops.map((item) => item.op)));
+  const extra = Object.keys(ACT_IMPLS).filter((op) => !declaredOps.has(op));
+  if (extra.length) {
+    throw new Error(`MCP 层有平台没有声明的动作 op（${extra.join('、')}）：op 清单只能来自平台声明`);
   }
-  if (declaredAll.length > 1) {
-    const extra = Object.keys(ACT_IMPLS).filter((op) => !declaredAll.includes(op));
-    if (extra.length) throw new Error(`ACT_IMPLS 里有平台没有声明的 act op（${extra.join('、')}）：op 清单只能来自平台声明`);
-  }
-  for (const item of declared) {
-    const impl = ACT_IMPLS[item.op];
-    if (impl.asset === 'sticker' && cfg.socialV2?.sticker?.enabled === false) continue;
-    const shape = impl.shape;
-    OPS.push({
-      host: `qq_${item.op}`,
-      op: item.op,
-      group: 'act',
-      flag: null,
-      label: impl.label,
-      description: impl.description ?? item.summary,
-      shape,
-      required: Object.entries(shape).filter(([, field]) => !field?.isOptional?.()).map(([name]) => name),
-      run: impl.run
-    });
+  const platformKeys = new Set(allGroups.map((item) => item.key));
+  for (const group of actionsForPlatform({ flags: cfg.tools ?? {} }, allGroups)) {
+    // 核心组由 registerToolGroups 按 TOOL_GROUPS 注册，这里只管平台声明的组。
+    if (!platformKeys.has(group.key)) continue;
+    const declared = (allGroups.find((item) => item.key === group.key)?.ops ?? []).map((item) => item.op);
+    const missing = declared.filter((op) => !(op in ACT_IMPLS));
+    if (missing.length) {
+      throw new Error(`平台声明了 ${group.key} 的 op（${missing.join('、')}），但 MCP 层没有实现：在 src/mcp-snowluma-safe.js 的 ACT_IMPLS 里补一条`);
+    }
+    const ops = [];
+    for (const item of group.ops) {
+      const impl = ACT_IMPLS[item.op];
+      if (!impl) {
+        throw new Error(`动作 ${group.key}.${item.op} 没有实现；实现表里有：${Object.keys(ACT_IMPLS).join(', ')}`);
+      }
+      if (impl.asset === 'sticker' && cfg.socialV2?.sticker?.enabled === false) continue;
+      ops.push({
+        op: item.op,
+        label: impl.label,
+        description: impl.description ?? item.summary,
+        shape: impl.shape,
+        required: Object.entries(impl.shape).filter(([, field]) => !field?.isOptional?.()).map(([name]) => name),
+        run: impl.run
+      });
+    }
+    if (!ops.length) continue;
+    registerGroupTool({ name: group.key, title: group.key, description: group.summary, ops });
   }
 }
 
@@ -1270,7 +1296,7 @@ if (cfg.tools?.ownerGroupAccess === true) {
   );
 }
 
-registerActOps();
+registerActionGroupTools();
 registerToolGroups();
 
 await server.connect(new StdioServerTransport());

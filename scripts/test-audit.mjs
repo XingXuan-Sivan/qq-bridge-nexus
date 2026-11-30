@@ -278,7 +278,7 @@ const tests = [
   'test-stickers.mjs',
   // 平台行为契约：注册表查表、未注册时整套关闭、6 动词与四类声明、resolve 无副作用。
   'test-sticker-behavior.mjs',
-  // 发表情：act（op=send_sticker）命中就发一条带 sub_type 的图、没配上当场回候选、旧通道退场。
+  // 发表情：sticker（op=send_sticker）命中就发一条带 sub_type 的图、没配上当场回候选、旧通道退场。
   'test-sticker-outbound.mjs',
   'test-agent-token-guard.mjs',
   // AI 收藏表情的后端适配：SnowLuma 照旧 base64://；NapCat 只收本地路径时改用桥接自建的受控临时文件（用完即删）。

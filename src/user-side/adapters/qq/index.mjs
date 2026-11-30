@@ -21,6 +21,7 @@ import { qqBackendLabel, qqBackendFromVersionInfo } from './qq-backend-label.js'
 import { sendOneBotAction, setOneBotBackend, resetOneBotBackend } from './transport.mjs';
 import { setOneBotClient, resetOneBotClient } from './connection.mjs';
 import { actions, actionHandler, probeBackend, respondRequest } from './actions.mjs';
+import './action-groups.mjs';
 // 收藏表情的本地知识库与补说明任务：属于这个平台的资源，内核只经 src/user-side/behavior.mjs 取行为对象。
 export * as sticker from './sticker/index.mjs';
 import { toOneBotSegments } from './segments.mjs';

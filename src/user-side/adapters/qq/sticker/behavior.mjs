@@ -18,7 +18,7 @@
 //   assertSession(key)  会话当前是否允许执行动作（不允许就抛）
 //   deliver(key, segments, { timeoutMs })  把一段出站内容投递到该会话（失败抛错）
 //   promptTexts       提示词模板渲染器
-//   actionNames()     工具命名器（把 op 名渲染成 `act（op=...）`）
+//   actionNames()     工具命名器（把 op 名渲染成 `sticker（op=...）`）
 //   toolAvailable(flag)  这个会话的工具开关
 //   describeRuntime() 补说明依赖的模型是否就绪
 //   describeHost      补说明任务的原语集合：ensureSession / invalidateSession / fetchImage /
@@ -225,7 +225,7 @@ export function createQqStickerBehavior() {
     if (hit) return hit;
     const forced = await sync(true);
     const again = findSticker(forced?.entries ?? state.entries, ref);
-    if (!again) throw new Error(`找不到表情 ${ref}，请先用 act（op=list_stickers） 获取有效 id`);
+    if (!again) throw new Error(`找不到表情 ${ref}，请先用 sticker（op=list_stickers） 获取有效 id`);
     return again;
   }
 
@@ -262,7 +262,7 @@ export function createQqStickerBehavior() {
 
   // ── 六个动词 ──────────────────────────────────────────────────────────────
 
-  /** 给模型看的列表：和 act（op=list_stickers）同一份裁剪与字段，避免两套口径。 */
+  /** 给模型看的列表：和 sticker（op=list_stickers）同一份裁剪与字段，避免两套口径。 */
   function listForModel({ query = '', limit = 48 } = {}) {
     const result = formatStickerList(state.entries, query, limit);
     return {
@@ -598,7 +598,7 @@ export function createQqStickerBehavior() {
   /** 发送动作的名字：提示词里一律现算，不写死工具名。 */
   function sendOpName() {
     const opName = state.rt.actionNames?.()?.opName;
-    return typeof opName === 'function' ? String(opName('act', 'send_sticker')).trim() : '';
+    return typeof opName === 'function' ? String(opName('sticker', 'send_sticker')).trim() : '';
   }
 
   /** 提醒行：按概率决定这一轮说不说，但说不说都不影响「能不能发」。 */
@@ -622,7 +622,7 @@ export function createQqStickerBehavior() {
   /** 收藏动作的名字：与发送一样现算，不写死工具名。 */
   function collectOpName() {
     const opName = state.rt.actionNames?.()?.opName;
-    return typeof opName === 'function' ? String(opName('act', 'collect_sticker')).trim() : '';
+    return typeof opName === 'function' ? String(opName('sticker', 'collect_sticker')).trim() : '';
   }
 
   /**
@@ -676,7 +676,7 @@ export function createQqStickerBehavior() {
     let send = sendOpName();
     const opName = state.rt.actionNames?.()?.opName;
     if (typeof opName === 'function') {
-      collect = `用 ${opName('act', 'collect_sticker')} 收进收藏（note 写"什么意思"给自己看、remark 写界面短名取前 10 个汉字/字母/数字、tags 给几个说法），messageId 可省。`;
+      collect = `用 ${opName('sticker', 'collect_sticker')} 收进收藏（note 写"什么意思"给自己看、remark 写界面短名取前 10 个汉字/字母/数字、tags 给几个说法），messageId 可省。`;
     }
     return state.rt.promptTexts?.render?.('sticker', {
       'sticker.total': state.entries.length,

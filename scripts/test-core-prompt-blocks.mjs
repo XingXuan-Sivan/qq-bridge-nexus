@@ -80,10 +80,10 @@ test('core-stickers：一个块一个标题；许可常驻，提醒只是多一�
   // p=100：不掷骰子，机制 + 参考名字 + 收一起给，提醒带一个当轮参考当例子。
   const always = await capture({}, { sticker: { enabled: true, nudgeChance: 1 } }, files);
   assert.match(always, /收藏里有 1 个表情/);
-  assert.match(always, /- 发：想配一张时，单独调 act（op=send_sticker）/);
+  assert.match(always, /- 发：想配一张时，单独调 sticker（op=send_sticker）/);
   assert.match(always, /- 可用表情：开心小猫。/);
-  assert.match(always, /- 收：用 act（op=collect_sticker） 收进收藏/);
-  assert.ok(always.includes('- 表情：对方刚发来表情、这话有情绪/梗、或三五轮没配过，就先发一张再回。发用 act（op=send_sticker），ref 写一句意思；否则正常回。'));
+  assert.match(always, /- 收：用 sticker（op=collect_sticker） 收进收藏/);
+  assert.ok(always.includes('- 表情：对方刚发来表情、这话有情绪/梗、或三五轮没配过，就先发一张再回。发用 sticker（op=send_sticker），ref 写一句意思；否则正常回。'));
   assert.ok(always.indexOf('- 收：') < always.indexOf('- 发：'), '说明顺序：收 → 发');
   assert.ok(always.indexOf('- 发：') < always.indexOf('- 可用表情：'), '说明顺序：发 → 可用表情');
 

@@ -21,7 +21,8 @@ import {
   opNamesOf,
 } from '../src/tools/catalog.mjs';
 import '../src/user-side/adapters/qq/sticker/index.mjs';
-import { stickerActOps } from '../src/user-side/behavior.mjs';
+import { actionGroupsOf } from '../src/user-side/action-groups.mjs';
+import '../src/user-side/adapters/qq/action-groups.mjs';
 import { readAgentPlatformTools, readPlatformTools } from '../src/platforms/index.mjs';
 import { sessionToolsCard } from '../src/session/tools.mjs';
 
@@ -38,10 +39,10 @@ const QQ_TOOLS = readPlatformTools({ root: path.join(ROOT, 'profiles', 'platform
 
 test('模型可见 8 组，组内 flag 与目录一一对应，Agent 侧 8 个模块并入后共 16 条', () => {
   assert.equal(PLATFORM_TOOLS.length, 24);
-  assert.equal(TOOL_GROUPS.length, 8);
-  assert.equal(CATALOG_ENTRIES.length, 8, '静态目录只有平台侧八组，Agent 侧由执行体声明');
+  assert.equal(TOOL_GROUPS.length, 7);
+  assert.equal(CATALOG_ENTRIES.length, 7, '静态目录只描述核心七组，平台动作组由适配器声明');
   assert.equal(DSH_TOOLS.length, 8, 'dsh 的 tools.yml 应声明八个模块');
-  assert.equal(ENTRIES.length, 16);
+  assert.equal(ENTRIES.length, 15);
   const ids = ENTRIES.map((entry) => entry.id);
   assert.equal(new Set(ids).size, ids.length);
   assert.deepEqual(Object.keys(declaredToolFlags(PLATFORM_TOOLS)), PLATFORM_TOOLS.map((tool) => tool.flag));
@@ -58,6 +59,17 @@ test('每个 flag 只属于一组，组内 ops / 宿主名与单项定义同源'
     const tool = PLATFORM_TOOLS.find((item) => item.flag === group.covers[0]);
     assert.deepEqual(group.ops[0].names, tool.names, group.id);
     assert.deepEqual(group.names, group.ops.flatMap((op) => op.names), group.id);
+  }
+  // 平台动作组（拍一拍、表情包）的 flag 由适配器声明，不在静态目录里，但同样要唯一归属。
+  for (const group of actionGroupsOf('qq')) {
+    const flags = [...new Set([
+      ...(group.requires ?? []),
+      ...group.ops.flatMap((op) => op.requires ?? []),
+    ])];
+    for (const flag of flags) {
+      assert.equal(seen.has(flag), false, `${flag} 出现在两组：${seen.get(flag)} / ${group.key}`);
+      seen.set(flag, group.key);
+    }
   }
   assert.deepEqual([...seen.keys()].sort(), PLATFORM_TOOLS.map((tool) => tool.flag).sort());
   assert.equal(toolGroup('qq_send').id, 'say');
@@ -109,7 +121,7 @@ test('适配器声明的工具能并入目录，未知风险按 admin 兜底', (
     agent: [{ id: 'tool-pwsh', label: '执行命令（覆盖）', risk: 'exec' }],
   });
   // 起点只有平台侧八组；适配器声明的三条（两个平台 + 一个 Agent）全部并入。
-  assert.equal(merged.length, 8 + 2 + 1);
+  assert.equal(merged.length, 7 + 2 + 1);
   const custom = merged.find((entry) => entry.id === 'customQuery');
   assert.equal(custom.side, 'platform');
   const danger = merged.find((entry) => entry.id === 'customDanger');
@@ -125,7 +137,7 @@ test('工具描述由平台声明生成：声明里没有的 flag 写进「不�
     { flag: 'turnFinish' },
     { flag: 'say' },
   ]);
-  assert.equal(docs.length, 8);
+  assert.equal(docs.length, 7);
   const read = docs.find((item) => item.id === 'inbox_snapshot');
   assert.deepEqual(read.supported, ['inboxSnapshot']);
   assert.deepEqual(read.missing, []);
@@ -145,12 +157,14 @@ test('工具描述由平台声明生成：声明里没有的 flag 写进「不�
 });
 
 test('目录快照字段齐全，Agent 侧跟着执行体走，不分权限档', () => {
-  const snapshot = toolCatalogSnapshot({ agentPlatform: 'dsh', agentTools: DSH_TOOLS });
+  const snapshot = toolCatalogSnapshot({ agentPlatform: 'dsh', agentTools: DSH_TOOLS, actionGroups: actionGroupsOf('qq') });
   assert.deepEqual(snapshot.risks, TOOL_RISKS);
-  assert.equal(snapshot.entries.length, 16);
-  assert.equal(snapshot.groups.length, 8);
+  assert.equal(snapshot.entries.length, 15);
+  assert.equal(snapshot.groups.length, 7);
   assert.equal(snapshot.platform.length, 24);
-  assert.ok(snapshot.platform.every((tool) => snapshot.groups.some((group) => group.id === tool.group)), '每个 flag 都能落到一组');
+  // 静态目录只描述核心组；平台动作组的 flag 由适配器声明，两边合起来才覆盖全部 flag。
+  const groupIds = new Set([...snapshot.groups.map((group) => group.id), ...actionGroupsOf('qq').map((group) => group.key)]);
+  assert.ok(snapshot.platform.every((tool) => groupIds.has(tool.group)), '每个 flag 都能落到一组');
   assert.equal(snapshot.agent.length, 8);
   // 每个模块都带着它承担的效果：控制台靠它把「效果」对到具体模块上。
   assert.ok(snapshot.agent.every((tool) => Array.isArray(tool.effects) && tool.effects.length > 0), '模块要声明效果');
@@ -159,7 +173,7 @@ test('目录快照字段齐全，Agent 侧跟着执行体走，不分权限档',
     'Agent 侧条目的 provider 就是活动执行体',
   );
   // 不传执行体就不猜：只有平台侧八组，免得回落到某个写死的模块表。
-  assert.equal(toolCatalogSnapshot().entries.length, 8);
+  assert.equal(toolCatalogSnapshot().entries.length, 7);
   assert.deepEqual(toolCatalogSnapshot().agent, []);
   // 权限条目由执行体解释，快照里不再有等级表或权限矩阵。
   for (const absent of ['levelAllows', 'levelAsks']) {
@@ -170,7 +184,10 @@ test('目录快照字段齐全，Agent 侧跟着执行体走，不分权限档',
 test('提示面点到的 op 都真的注册在对应的组里', () => {
   const valid = new Map(TOOL_GROUPS.map((group) => [group.id, new Set(group.ops.flatMap(opNamesOf))]));
   // 平台行为声明的 act op 不在目录里（目录只描述 flag），但提示面允许点到它们。
-  for (const item of stickerActOps()) valid.get('act')?.add(item.op);
+  for (const group of actionGroupsOf('qq')) {
+    if (!valid.has(group.key)) valid.set(group.key, new Set());
+    for (const item of group.ops) valid.get(group.key).add(item.op);
+  }
   const bad = [];
   const skipDir = /node_modules|\.git/;
   const walk = (dir) => {
@@ -198,9 +215,9 @@ test('提示面点到的 op 都真的注册在对应的组里', () => {
 
 test('会话工具卡：只按平台声明分可用/不可用，权限条目只作展示', () => {
   // qq 声明了 23 项里的大部分，但 sendVoice / webImage 这类默认关闭。
-  const card = sessionToolsCard({ declared: QQ_TOOLS, permission: 'workspace-write', platform: 'QQ' });
+  const card = sessionToolsCard({ declared: QQ_TOOLS, permission: 'workspace-write', platform: 'QQ', actionGroups: actionGroupsOf('qq') });
   assert.equal(card.permission, 'workspace-write');
-  assert.equal(card.groups.length, TOOL_GROUPS.length);
+  assert.equal(card.groups.length, TOOL_GROUPS.length + actionGroupsOf('qq').length);
   const flat = card.groups.flatMap((group) => [...group.available, ...group.unavailable]);
   // 每个 flag 恰好出现一次，总数 = 可用 + 不可用。
   assert.equal(flat.length, PLATFORM_TOOLS.length);
@@ -213,7 +230,7 @@ test('会话工具卡：只按平台声明分可用/不可用，权限条目只�
     assert.equal(flat.find((item) => item.id === 'sendVoice').reason, '平台声明里默认关闭');
   }
   // 换权限条目不会改变可用集合，只在 note 里体现。
-  const other = sessionToolsCard({ declared: QQ_TOOLS, permission: 'read-only', platform: 'QQ' });
+  const other = sessionToolsCard({ declared: QQ_TOOLS, permission: 'read-only', platform: 'QQ', actionGroups: actionGroupsOf('qq') });
   assert.equal(other.total, card.total);
   assert.notEqual(other.note, card.note);
   assert.match(card.note, /平台声明（QQ）/);

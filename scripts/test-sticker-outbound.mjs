@@ -1,4 +1,4 @@
-// 发表情：模型单独调 act（op=send_sticker），当场拿到「发了 / 没配上」。
+// 发表情：模型单独调 sticker（op=send_sticker），当场拿到「发了 / 没配上」。
 // 这里钉住四件事：命中就发一条表情消息、没配上就当场回候选不发东西、
 // 提醒开关只影响提示词、旧的「正文写 [[表情:…]]」通道已经不存在。
 import assert from 'node:assert/strict';
@@ -85,7 +85,7 @@ async function test(name, opts, run) {
     req.setTimeout(5000, () => req.destroy(new Error('fixture HTTP request timed out')));
     req.end(JSON.stringify(body));
   });
-  const act = (op, args = {}) => post('/api/socialV2/act', { key: KEY, op, args, token: st.agentToken });
+  const act = (op, args = {}) => post('/api/socialV2/act', { key: KEY, group: 'sticker', op, args, token: st.agentToken });
   try {
     assert.equal(h.openTurn(KEY, { operator: true }).ok, true, '先签一张本轮许可');
     await run({ h, post, act, sent, st });
@@ -144,12 +144,12 @@ await test('旧通道退场：media.type=sticker 与 reactions sticker: 都当�
   assert.deepEqual(marked.json.messages, ['[[表情:东西]]']);
 });
 
-await test('提示词：发行指向 act（op=send_sticker），提醒行不带标记', async ({ h }) => {
+await test('提示词：发行指向 sticker（op=send_sticker），提醒行不带标记', async ({ h }) => {
   const block = h.stickerBlockTextV2(KEY);
-  assert.match(block, /- 发：想配一张时，单独调 act（op=send_sticker）/);
+  assert.match(block, /- 发：想配一张时，单独调 sticker（op=send_sticker）/);
   assert.equal(block.includes('[[表情:'), false, '正文标记已经不存在');
   const nudge = block.split('\n').find((item) => item.startsWith('- 表情：')) ?? '';
-  assert.match(nudge, /对方刚发来表情、这话有情绪\/梗、或三五轮没配过，就先发一张再回。发用 act（op=send_sticker）/);
+  assert.match(nudge, /对方刚发来表情、这话有情绪\/梗、或三五轮没配过，就先发一张再回。发用 sticker（op=send_sticker）/);
   assert.equal(nudge.includes('[['), false);
 });
 

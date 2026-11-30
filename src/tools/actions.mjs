@@ -1,33 +1,29 @@
-// 动作注册表：模型可见动作的唯一定义处。
+// 动作注册表：模型可见动作的唯一定义处（核心组）。
 //
-// 一个「动作」是模型能做的一件事：`key` 是提示词里的名字，`params` 是它的入参，
-// `requires` 是平台必须声明的能力位，`returns` 是它回给模型的形状。
+// 一个「动作组」是模型能做的一类事：`key` 是提示词与工具里的组名，`summary` 是提示词里那一句，
+// `ops` 是组内可选的 op（MCP 工具里的 `op` 参数）。
 //
-// 能力位不在这里发明：`requires` 里的每一项都是 `src/tools/catalog.mjs` 的 flag，
-// 也就是平台声明（profiles/platforms/<id>/tools.yml）自己列出的那一份。
-// 平台没声明的动作，`actionsForPlatform()` 会直接裁掉 —— 提示词因此不必写
-// 「如果你在 QQ 上……」，裁剪在生成提示词之前就完成了。
+// 这里只放**平台无关**的组。平台自己的组（拍一拍、表情包）由适配器声明到
+// `src/user-side/action-groups.mjs`，本文件只负责把它们与核心组合并、排序、按能力位裁剪。
+// 因此核心代码里不出现任何平台名或平台动作名。
 //
-// 这里是纯数据 + 两个纯函数：不发请求、不读配置、不碰会话。
-// 提示词（B4b）与 MCP 工具注册都从这里取名字与文案，避免两处各写一份而漂移。
-
-// 平台行为声明的 act op：表情这类「平台资产」的动作由适配器自己声明，
-// 核心不替任何平台假设它存在（没注册行为的平台，act 里就没有这些 op）。
-import { stickerActOps } from '../user-side/behavior.mjs';
+// 能力位不在这里发明：`requires` 里的每一项都是平台声明（profiles/platforms/<id>/tools.yml）
+// 自己列出的 flag。平台没声明的动作在生成提示词与注册工具之前就被裁掉。
+//
+// 这里是纯数据 + 纯函数：不发请求、不读配置、不碰会话。
 
 /** 参数描述：type 只用于提示词与测试，真正的校验在 MCP schema 与端点里。 */
 const required = (type, note) => ({ type, note, required: true });
 const optional = (type, note) => ({ type, note, required: false });
 
 /**
- * 八个模型可见组。`ops` 里的每一项是一个具体操作（MCP 工具里的 `op`）；
- * 组自身的 `summary/params/returns` 描述主操作，`actionSummary()` 也读这一层。
+ * 核心组。顺序由 `CORE_ORDER_BASE + 下标 × 10` 决定，平台组的 order 从 200 起，
+ * 因此核心组永远排在平台组之前。
  */
 export const ACTIONS = Object.freeze([
   {
     key: 'inbox_snapshot',
     aliases: ['snapshot'],
-    group: 'inbox_snapshot',
     op: 'snapshot',
     summary: '看本回合的消息快照：since 之后的事件、连续已读水位、是否被截断。',
     params: {
@@ -46,7 +42,6 @@ export const ACTIONS = Object.freeze([
   {
     key: 'say',
     aliases: ['send'],
-    group: 'say',
     op: 'send',
     summary: '把要说的话发给会话：分条文本、引用、@、媒体。',
     params: {
@@ -71,7 +66,6 @@ export const ACTIONS = Object.freeze([
   {
     key: 'turn_finish',
     aliases: ['finish'],
-    group: 'turn_finish',
     op: 'finish',
     summary: '给本回合一个终态，并声明读到哪一条。',
     params: {
@@ -83,19 +77,14 @@ export const ACTIONS = Object.freeze([
     returns: '{ terminal, readThroughSeq, deferred }',
     requires: ['turnFinish'],
     maxBlockMs: 1000,
-    ops: [
-      { op: 'finish', summary: '交代去向（说了/不说/稍后说）', requires: ['turnFinish'] },
-    ],
+    ops: [{ op: 'finish', summary: '交代去向（说了/不说/稍后说）', requires: ['turnFinish'] }],
   },
   {
     key: 'get_member',
     aliases: [],
-    group: 'get_member',
     op: 'get_active_members',
     summary: '查看群成员活跃度与群友档案（可读可记）。',
-    params: {
-      op: required('string', 'get_active_members | get_person | note_person'),
-    },
+    params: { op: required('string', 'get_active_members | get_person | note_person') },
     returns: '{ ok, ... }',
     requires: ['getActiveMembers'],
     maxBlockMs: 2000,
@@ -106,39 +95,11 @@ export const ACTIONS = Object.freeze([
     ],
   },
   {
-    key: 'act',
-    aliases: [],
-    group: 'act',
-    op: 'send_poke',
-    summary: '消息之外的动作：拍一拍、发表情、收藏表情、写表情备注。',
-    params: {
-      // op 的可选值不写死：它由各平台行为声明的 actOps 决定，见 actionsForPlatform()。
-      op: required('string', '见 ops：本平台声明的动作'),
-      ref: optional('string', '发表情用：表情 id，或一句你想表达的意思'),
-      messageId: optional('string', '看图/收藏用：消息 id 或 seq；不给就取刚看到的那张'),
-      note: optional('string', '收藏时顺手记一句这表情什么意思'),
-      aliases: optional('string[]', '收藏/记账时给几个别的说法（同一个意思的别名）'),
-      remark: optional('string', '设置备注时的文字'),
-      targetUserId: optional('string', '拍一拍的群友 QQ 号（群聊必填）'),
-    },
-    returns: '{ ok, ... }',
-    requires: ['sendPoke'],
-    maxBlockMs: 5000,
-    ops: [
-      // 表情类的 op 不写在这里：它们属于平台行为（declarations.actOps），
-      // 平台没注册行为就没有这些 op——核心不替任何平台假设表情体系存在。
-      { op: 'send_poke', summary: '拍一拍（群聊要 targetUserId）', requires: ['sendPoke'] },
-    ],
-  },
-  {
     key: 'memory',
     aliases: [],
-    group: 'memory',
     op: 'memory_recall',
     summary: '本机轻量记忆：写入、查询、召回、删除。',
-    params: {
-      op: required('string', 'memory_recall | memory_note | memory_append | memory_query | memory_remove | memory_clear'),
-    },
+    params: { op: required('string', 'memory_* 六个动作之一') },
     returns: '{ ok, ... }',
     requires: ['memory'],
     maxBlockMs: 5000,
@@ -154,7 +115,6 @@ export const ACTIONS = Object.freeze([
   {
     key: 'slang',
     aliases: [],
-    group: 'slang',
     op: 'slang_query',
     summary: '查群黑话，或提交新候选。',
     params: { op: required('string', 'slang_query | slang_submit') },
@@ -169,12 +129,9 @@ export const ACTIONS = Object.freeze([
   {
     key: 'admin',
     aliases: [],
-    group: 'admin',
     op: 'get_prompt',
     summary: '管理端动作：读提示词、反馈、跨群、owner 群权限、代为转达、定时任务、自画像。',
-    params: {
-      op: required('string', 'get_prompt | report_feedback | get_self_image | cross_group_query | schedule_create | schedule_list | schedule_update | schedule_delete | owner_peek_group | owner_group_rule | ask_group_session'),
-    },
+    params: { op: required('string', 'admin 组内任一动作，见工具说明') },
     returns: '{ ok, ... }',
     requires: ['getPrompt'],
     maxBlockMs: 10000,
@@ -193,6 +150,9 @@ export const ACTIONS = Object.freeze([
     ],
   },
 ]);
+
+const CORE_ORDER_BASE = 100;
+const PLATFORM_ORDER_BASE = 200;
 
 /** key / 别名 / `<组>.<op>` → 动作条目。 */
 const ACTION_INDEX = new Map();
@@ -234,82 +194,64 @@ function allows(flags, requires) {
   return (requires ?? []).every((flag) => flags[flag] === true);
 }
 
-/**
- * 各平台行为声明的 act op，统一归到 `act` 组。
- *
- * 为什么放在运行时收集而不是写进 ACTIONS：声明来自适配器，模块加载顺序决定它什么时候到；
- * 写成静态数据就得在核心复制一份平台动作表，两边必然漂移。
- */
-function declaredActOps() {
-  return stickerActOps()
-    .filter((item) => item?.op)
-    .map((item) => ({
-      op: String(item.op),
-      summary: String(item.summary ?? ''),
-      requires: [...(item.requires ?? [])],
-      group: item.group ?? 'act',
-    }));
-}
-
-/**
- * act 组的 op 清单：核心自带 op（send_poke）+ 各平台行为声明的 actOps，按能力位裁剪。
- *
- * 这是 act op 名与能力位要求的**唯一来源**：提示词渲染（actionsForPlatform）与 MCP 工具注册
- * （src/mcp-snowluma-safe.js）都从这里取，谁都不许再维护第二份 op 列表。
- * 声明来自适配器，模块加载顺序决定它什么时候到，所以只能在运行时收集；
- * 正因为是运行时收集，MCP 层「声明了却没有实现」必须在启动时直接抛错，而不是静默少一个 op。
- */
-export function actOpsOf(platform) {
-  const flags = flagsOf(platform);
-  const core = ACTIONS.find((item) => item.group === 'act')?.ops ?? [];
-  const seen = new Set();
+function coreGroups(flags) {
   const out = [];
-  for (const item of [...core, ...declaredActOps()]) {
-    const op = String(item?.op ?? '').trim();
-    if (!op || seen.has(op)) continue;
-    if (!allows(flags, item.requires)) continue;
-    seen.add(op);
-    out.push({ op, summary: String(item.summary ?? ''), requires: [...(item.requires ?? [])], group: 'act' });
-  }
-  return out;
-}
-
-/**
- * 按平台能力位裁剪动作：组内保留可用 op，一组都不剩就整组不出现。
- * 返回值是纯数据（可直接塞进提示词或控制台），不含函数。
- */
-export function actionsForPlatform(platform) {
-  const flags = flagsOf(platform);
-  const out = [];
-  for (const action of ACTIONS) {
-    const ops = action.group === 'act'
-      ? actOpsOf(platform)
-      : (action.ops ?? []).filter((item) => allows(flags, item.requires));
-    if (!ops.length) continue;
+  ACTIONS.forEach((action, index) => {
+    const ops = (action.ops ?? []).filter((item) => allows(flags, item.requires));
+    if (!ops.length) return;
     const primary = ops.find((item) => item.op === action.op) ?? ops[0];
     out.push({
       key: action.key,
-      group: action.group,
-      op: primary.op,
       aliases: [...(action.aliases ?? [])],
+      order: CORE_ORDER_BASE + index * 10,
       summary: primary.summary ?? action.summary,
-      // act 的 op 枚举随平台能力位变化，参数说明也现算，避免提示词写死平台动作名。
-      params: action.group === 'act'
-        ? { ...action.params, op: required('string', ops.map((item) => item.op).join(' | ')) }
-        : action.params,
-      returns: action.returns,
       requires: [...(primary.requires ?? action.requires)],
+      dispatch: 'mcp',
+      params: action.params,
+      returns: action.returns,
       maxBlockMs: action.maxBlockMs,
       ops: ops.map((item) => ({ op: item.op, summary: item.summary, requires: [...(item.requires ?? [])] })),
+    });
+  });
+  return out;
+}
+
+function platformGroups(flags, groups) {
+  const out = [];
+  for (const group of groups ?? []) {
+    if (!allows(flags, group.requires)) continue;
+    const ops = (group.ops ?? []).filter((item) => allows(flags, item.requires));
+    if (!ops.length) continue;
+    out.push({
+      key: group.key,
+      aliases: [],
+      order: Number.isFinite(group.order) ? group.order : PLATFORM_ORDER_BASE,
+      summary: group.summary,
+      requires: [...(group.requires ?? [])],
+      dispatch: group.dispatch,
+      params: {},
+      returns: '{ ok, ... }',
+      maxBlockMs: 60000,
+      ops: ops.map((item) => ({ op: item.op, label: item.label, summary: item.summary, requires: [...(item.requires ?? [])] })),
     });
   }
   return out;
 }
 
 /**
+ * 本平台可见的动作组：核心组 + 平台声明的组，按 order 排序（同 order 按 key）。
+ * `groups` 是平台声明的原始数组，调用方从 `actionGroupsOf(platformId)` 取。
+ */
+export function actionsForPlatform(platform, groups) {
+  const flags = flagsOf(platform);
+  return [...coreGroups(flags), ...platformGroups(flags, groups)].sort(
+    (a, b) => a.order - b.order || a.key.localeCompare(b.key)
+  );
+}
+
+/**
  * 动作在提示词里的一行：`key：组说明（op 名 / op 名）`。
- * 参数、返回与每个 op 的用法都在工具 schema 里，提示词不再重复一遍——
- * 那部分每轮唤醒都要占位置，写在这里只省了模型一次看 schema 的力气。
+ * 只有一个 op 的组不列 op；参数与用法在工具 schema 里。
  */
 export function actionSummary(action) {
   const item = typeof action === 'string' ? ACTION_INDEX.get(action) : action;
@@ -319,27 +261,22 @@ export function actionSummary(action) {
   return `${item.key}：${item.summary}${names}`;
 }
 
-/**
- * 当前平台可见的动作与命名器：提示词模板、平台 provider、MCP 描述共用一份算法，
- * 能力位裁掉某个动作时，三处同时不再提它。
- */
-export function actionNamers(platform) {
-  const available = actionsForPlatform(platform);
+/** 当前平台可见的动作与命名器：提示词模板、平台 provider、MCP 描述共用一份算法。 */
+export function actionNamers(platform, groups) {
+  const available = actionsForPlatform(platform, groups);
   const byKey = new Map(available.map((action) => [action.key, action]));
   return {
     available,
     byKey,
     nameOf: (name) => byKey.get(name)?.key ?? '',
-    // 必填参数写进动作名：形如 turn_finish（terminal=…）。参数名只从 required 取。
     callShape: (name) => {
       const action = byKey.get(name);
       if (!action) return '';
-      const required = Object.entries(action.params ?? {})
+      const requiredParams = Object.entries(action.params ?? {})
         .filter(([, spec]) => spec?.required)
         .map(([param]) => `${param}=…`);
-      return required.length ? `${action.key}（${required.join('，')}）` : action.key;
+      return requiredParams.length ? `${action.key}（${requiredParams.join('，')}）` : action.key;
     },
-    // 指名某个 op 时写成「组名（op=…）」：同组里 op 不同，光给组名会让人猜该调哪个。
     opName: (name, op) => {
       const action = byKey.get(name);
       if (action?.ops?.some((entry) => entry.op === op)) return `${action.key}（op=${op}）`;

@@ -12,9 +12,9 @@ QQ 的实现把库、收藏、备注、发送、补说明、台账全部放在 `
 
 | 位置 | 职责 |
 |---|---|
-| `src/user-side/behavior.mjs` | 注册表：`registerStickerBehavior` / `stickerBehaviorOf` / `activeStickerBehavior`，以及 `stickerActOps` / `stickerPromptBlocks` / `stickerHttpRoutes` 三个读取器 |
-| `src/bridge.js` | 装配：把行为注入运行时上下文（`callAction` / `deliver` / `fetchImage` / `behaviorOf` / `stateDir` / `log`），渲染它的提示词块、按声明挂控制台路由、提供 `callStickerAct` |
-| `src/tools/actions.mjs` | `act` 的枚举由 `declarations.actOps` 生成，核心不写死表情 op |
+| `src/user-side/behavior.mjs` | 注册表：`registerStickerBehavior` / `stickerBehaviorOf` / `activeStickerBehavior`，以及 `stickerPromptBlocks` / `stickerHttpRoutes` 两个读取器 |
+| `src/bridge.js` | 装配：把行为注入运行时上下文（`callAction` / `deliver` / `fetchImage` / `behaviorOf` / `stateDir` / `log`），渲染它的提示词块、按声明挂控制台路由、提供 `callStickerAct(group, op, args, …)` |
+| `src/user-side/action-groups.mjs` | 平台动作组注册表；`src/tools/actions.mjs` 把核心组与平台组合并成工具面与提示词清单，核心不写死表情 op |
 | `src/user-side/adapters/qq/sticker/behavior.mjs` | QQ 实现：6 动词 + 声明（6 个 op、2 个提示词块、2 条控制台路由） |
 | `sticker/library.mjs` | 库：装载/合并/打分/别名/使用统计/收藏策略 |
 | `sticker/describe.mjs` | 补说明：挑未说明的、组提示词、解析模型输出 |
@@ -34,12 +34,13 @@ QQ 的实现把库、收藏、备注、发送、补说明、台账全部放在 `
   describe: { status(ctx), run(ctx, { limit }) } | null,
 
   declarations: {
-    actOps: [{ op, summary, requires }],          // requires 是 tools.yml 能力位；全部满足才进 act 枚举（send_sticker → sendSticker）
-    promptBlocks: [{ id, role: 'stable' | 'live', slot, priority, render(ctx) }],
+    promptBlocks: [{ id, role: 'stable' | 'live', tag, priority, render(ctx) }],
     httpRoutes: [{ method, path, handler }],
   },
 }
 ```
+
+动作不在这份声明里：表情的 6 个 op 属于平台动作组，声明在 `src/user-side/adapters/qq/action-groups.mjs`（`requires` 是 `tools.yml` 能力位，全部满足才出现；`send_sticker → sendSticker`）。
 
 约束：
 
@@ -118,7 +119,7 @@ QQ 的实现把库、收藏、备注、发送、补说明、台账全部放在 `
 
 ## 8 入口
 
-- 模型：`act` 的 6 个 op（枚举由 `actOpsOf()` 从平台声明生成，没有独立的 `qq_send_sticker` 工具）。MCP 侧的 `ACT_IMPLS` 只写每个 op 的参数与调用；`registerActOps()` 启动时双向核对，声明了没实现、或实现了没声明都直接抛错。
+- 模型：`sticker` 组的 6 个 op（枚举由 `actionGroupsOf('qq')` 的平台声明生成，没有独立的 `qq_send_sticker` 工具）。MCP 侧的 `ACT_IMPLS` 只写每个 op 的参数与调用；`registerActionGroupTools()` 启动时双向核对，声明了没实现、或实现了没声明都直接抛错。
 - 控制台：`GET|POST /api/platforms/qq/stickers/describe`（补说明进度与触发），鉴权在核心。
 - 通用动作通道：`POST /api/socialV2/act`（宿主 MCP 工具走这里）。
 - 查询类：`GET /api/platforms/qq/stickers`、`GET /api/platforms/qq/stickers/:id/image`（控制台的只读视图）。

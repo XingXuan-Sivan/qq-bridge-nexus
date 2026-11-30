@@ -188,9 +188,9 @@ test('MCP validates/forwards read watermarks and turn finishing against an isola
     client = new Client({ name: 'qq-model-view-test', version: '1.0.0' });
     await client.connect(transport);
     const listed = await client.listTools();
-    // 工具面是目录的 8 组：一组一个 MCP 工具，组内动作走 op，宿主名（qq_*）不再出现。
+    // 工具面 = 7 个核心组 + 2 个平台声明的组（拍一拍、表情包），一组一个 MCP 工具，组内动作走 op。
     assert.deepEqual(listed.tools.map((tool) => tool.name).sort(),
-      ['act', 'admin', 'get_member', 'inbox_snapshot', 'memory', 'say', 'slang', 'turn_finish']);
+      ['admin', 'get_member', 'inbox_snapshot', 'memory', 'poke', 'say', 'slang', 'sticker', 'turn_finish']);
     const readSchema = listed.tools.find((tool) => tool.name === 'inbox_snapshot').inputSchema;
     assert.deepEqual(readSchema.properties.op.enum, ['snapshot']);
     assert.equal(readSchema.properties.since.type, 'integer');

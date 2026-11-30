@@ -11,11 +11,11 @@ import {
   activeStickerBehavior,
   registerStickerBehavior,
   resetStickerBehaviors,
-  stickerActOps,
   stickerBehaviorOf,
   stickerPromptBlocks,
 } from '../src/user-side/behavior.mjs';
 import { createQqStickerBehavior, qqStickerBehavior } from '../src/user-side/adapters/qq/sticker/behavior.mjs';
+import { actionGroupsOf } from '../src/user-side/action-groups.mjs';
 
 const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'sticker-behavior-'));
 
@@ -49,7 +49,7 @@ test('未注册的平台：查表拿 null，整套声明为空', () => {
   try {
     assert.equal(activeStickerBehavior(), null, '没注册就没有活动行为');
     assert.equal(stickerBehaviorOf('nope'), null);
-    assert.deepEqual(stickerActOps(), [], 'act 里没有表情 op');
+    assert.deepEqual(actionGroupsOf('nope'), [], '没注册的平台没有动作组');
     assert.deepEqual(stickerPromptBlocks(), [], '提示词里不出现表情块');
   } finally {
     registerStickerBehavior('qq', qqStickerBehavior);
@@ -229,7 +229,7 @@ test('收藏提醒：有人发来新表情时按配置提一句，同一条只�
   }));
 
   const first = liveBlockOf(behavior).render({ key: 'qq:group:1' });
-  assert.match(first, /有人发了表情，想收就 act（op=collect_sticker，messageId=7，remark=…）；不收就正常回。/);
+  assert.match(first, /有人发了表情，想收就 sticker（op=collect_sticker，messageId=7，remark=…）；不收就正常回。/);
   assert.equal(liveBlockOf(behavior).render({ key: 'qq:group:1' }), '', '同一条表情不再重复提醒');
 });
 

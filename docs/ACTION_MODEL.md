@@ -252,48 +252,46 @@ op 与参数见工具 schema。
 
 ### 6.1 声明形态
 
-QQ 适配器在行为声明里给两个组（示例为形状，不是最终代码）：
+QQ 适配器在 `src/user-side/adapters/qq/action-groups.mjs` 里声明两个组。`op` 名沿用平台自己的叫法，与 MCP 的 `op` 枚举、桥接分派是同一串：
 
 ```js
 export const actionGroups = [
   {
-    key: 'poke',
-    order: 200,
-    summary: '拍一拍对方（群聊要 targetUserId）',
+    key: 'poke', label: '拍一拍', order: 200, dispatch: 'mcp',
+    summary: '戳一下、提醒、回应别人的拍一拍。',
     requires: ['sendPoke'],
     ops: [
-      { op: 'send', label: '拍一拍对方', requires: ['sendPoke'], run: pokeRun },
+      { op: 'send_poke', label: '拍一拍', summary: '拍一拍（群聊要 targetUserId）', requires: ['sendPoke'] },
     ],
   },
   {
-    key: 'sticker',
-    order: 210,
-    summary: '表情包：看收藏、发表情、把看到的表情收进收藏、记一句含义',
+    key: 'sticker', label: '表情包', order: 210, dispatch: 'act',
+    summary: '表情包：看收藏、看图像、收藏、加备注、发出去。',
     requires: ['listStickers'],
     ops: [
-      { op: 'list',    label: '看收藏的表情',          requires: ['listStickers'],   run: listRun },
-      { op: 'image',   label: '看某个表情的图',        requires: ['getStickerImage'], run: imageRun },
-      { op: 'collect', label: '把刚看到的表情收进收藏', requires: ['collectSticker'], run: collectRun },
-      { op: 'note',    label: '记下表情含义',          requires: ['stickerNote'],    run: noteRun },
-      { op: 'remark',  label: '设置表情备注',          requires: ['setStickerRemark'], run: remarkRun },
-      { op: 'send',    label: '发一张收藏的表情',      requires: ['sendSticker'],    run: sendRun },
+      { op: 'list_stickers',      label: '查看收藏',   summary: '看收藏的表情，可按备注/说明/别名搜', requires: ['listStickers'] },
+      { op: 'get_sticker_image',  label: '查看表情图', summary: '把某个表情的图直接看一眼',            requires: ['getStickerImage'] },
+      { op: 'collect_sticker',    label: '收藏表情',   summary: '把刚看到的表情收进收藏，可顺手记含义', requires: ['collectSticker'] },
+      { op: 'sticker_note',       label: '记表情含义', summary: '记一句这张表情什么意思',              requires: ['stickerNote'] },
+      { op: 'set_sticker_remark', label: '设置备注',   summary: '改账号侧的备注',                      requires: ['setStickerRemark'] },
+      { op: 'send_sticker',       label: '发表情',     summary: '按 id 或按一句想表达的意思发出去',     requires: ['sendSticker'] },
     ],
   },
 ];
 ```
 
-组级 `requires` 取「整组存在的最小条件」；组内每个 op 各自再声明，裁剪仍按 op 生效——某一项能力没有时，只是那一行 op 消失，组还在。
+组级 `requires` 取「整组存在的最小条件」；组内每个 op 各自再声明，裁剪仍按 op 生效——某一项能力没有时，只是那一行 op 消失，组还在。`dispatch` 只说明这个 op 由谁执行（`mcp` 由 MCP 那层直连桥接的 HTTP，`act` 走桥接的动作入口），不参与注册判定：平台声明了就出现在工具面。
 
 ### 6.2 提示词里长什么样
 
 `groups` 档下就是两行：
 
 ```
-poke：拍一拍对方（群聊要 targetUserId）
-sticker：表情包：看收藏、发表情、把看到的表情收进收藏、记一句含义
+poke：戳一下、提醒、回应别人的拍一拍。
+sticker：表情包：看收藏、看图像、收藏、加备注、发出去。
 ```
 
-模型从工具 schema 的 `op` 枚举里看到 `list / image / collect / note / remark / send` 及各自说明。收（`image` / `collect` / `note` / `remark`）与发（`list` / `send`）在同一条摘要里都说了，这就是「收发都在可用动作里」的落点。
+模型从工具 schema 的 `op` 枚举里看到 `send_poke` 与 `list_stickers / get_sticker_image / collect_sticker / sticker_note / set_sticker_remark / send_sticker` 及各自说明。收（`get_sticker_image` / `collect_sticker` / `sticker_note` / `set_sticker_remark`）与发（`list_stickers` / `send_sticker`）在同一条摘要里都说了，这就是「收发都在可用动作里」的落点。
 
 ### 6.3 为什么不由核心内置
 
@@ -359,3 +357,27 @@ sticker：表情包：看收藏、发表情、把看到的表情收进收藏、�
 - 本文件接管「动作注册表」在 `PLUGIN_KERNEL.md` §5.4 与 `PLATFORM_PAGES_SPEC.md` 里的描述；实施完成后，那两处只保留指向本文件的链接与对外契约（哪些组归核心、平台怎么声明）。
 - 提示词侧的装配规则以 [PROMPT_STRUCTURE.md](PROMPT_STRUCTURE.md) 为准；本文件只决定 `<actions>` 这一节的内容与粒度。
 - 实施完成后，本文档作为决策记录保留；正式规范里不再出现 §7 的旧符号。
+
+## 12. 实施记录（2026-11-30）
+
+本轮只做「先让平台动作能被声明，并让三个视图都从声明长出来」，没有一次把 §7 的删除清单全部走完。已经落地的部分：
+
+| 落地项 | 位置 |
+|---|---|
+| 平台动作组注册表（核心中立） | `src/user-side/action-groups.mjs` |
+| QQ 的两个组声明 | `src/user-side/adapters/qq/action-groups.mjs` |
+| MCP 按组注册工具（核心组与平台组共用 `registerGroupTool`） | `src/mcp-snowluma-safe.js` |
+| 动作入口收 `group`、按声明校验 op 与能力位 | `src/bridge.js` 的 `POST /api/socialV2/act` |
+| 提示词动作清单由组生成、`cap.reactions` 改看 `poke` 组 | `src/tools/actions.mjs`、`src/bridge.js` |
+| 控制台工具面/会话工具卡含平台组 | `src/tools/catalog.mjs`、`src/session/tools.mjs` |
+
+与上文设计稿不一致、以本表为准的四点：
+
+1. **op 名不缩写**：`send_poke`、`list_stickers`、`send_sticker`……沿用平台原名。§6 已按此订正。缩短只会让三处（声明、MCP 实现表、桥接分派）同时改一遍，没有收益。
+2. **`dispatch` 是声明字段，但不是注册开关**：平台声明了就出现在工具面；`dispatch` 只决定这个 op 由 MCP 直连还是走桥接动作入口。
+3. **`ACT_IMPLS` 仍是扁平实现表**：新增一个 op 目前要改两处（声明 + 实现）。这是本轮没消掉的重复，也是 §8 T01/T02 要做的事。
+4. **三档粒度（`full` / `groups` / `off`）尚未实施**：当前提示词始终是完整清单（组 + 每条 op）。`<actions>` 仍是单一形态，没有 `mode` 属性。
+
+本轮验证：全量测试 1233 项 / 1226 通过 / 0 失败 / 7 跳过（跳过项都是缺外部环境），`node scripts/verify-adaptation.mjs --layer repo` 115 通过 / 0 失败，黄金夹具已按新动作清单重建。
+
+后续（按依赖排序）：①T01/T02 把实现也并进声明，消灭「一处 op 两个视图」；②`tools.yml` 能力位改 fail-closed 并在启动期报错；③三档粒度与 `<actions mode="…">`；④控制台动作页读同一份声明。

@@ -53,6 +53,8 @@ import { readAgentPlatformTools, readPlatformTools } from '../src/platforms/inde
 import { labelsPayload } from '../src/platforms/labels.mjs';
 import { platformPromiseOf } from '../src/platforms/registry.mjs';
 import { sessionToolsCard } from '../src/session/tools.mjs';
+import { actionGroupsOf } from '../src/user-side/action-groups.mjs';
+import '../src/user-side/adapters/qq/action-groups.mjs';
 import { createSilenceSchedule, peakPresetRanges } from '../src/silence-schedule.js';
 import { parsePlatformPrompt, PROMPT_SECTIONS } from '../src/user-side/prompt.mjs';
 
@@ -1457,6 +1459,7 @@ export async function startConsoleFixture({ port = 0, original = false, htmlPath
               declared: FIXTURE_PLATFORM_TOOLS,
               permission: fixturePermissionState(state, key).effective,
               platform: 'QQ',
+              actionGroups: actionGroupsOf('qq'),
             }),
             model: null,
             effectiveModel,

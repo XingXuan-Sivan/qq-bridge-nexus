@@ -142,6 +142,7 @@ import {
 import { toolCatalogSnapshot, TOOL_GROUPS, opNamesOf, declaredToolFlags } from './tools/catalog.mjs';
 // 动作名只在这张表里定义一次：提示词模板按平台能力位现算动作名与清单，不在文案里再写一遍。
 import { actionNamers, actionSummary } from './tools/actions.mjs';
+import { actionGroupsOf } from './user-side/action-groups.mjs';
 // 会话能用的工具：全局启用的 MCP 集合 + 权限说明，控制台读它算好的结果。
 import { sessionToolsCard } from './session/tools.mjs';
 import { decideCompact, effectiveCompactThreshold, inputTokensOf, normalizeCompactConfig, compactConfigFromConsole, declaredCompactPoint, COMPACT_THRESHOLD_MIN } from './auto-compact.js';
@@ -2588,7 +2589,7 @@ let mediaSweepTimer = null;
       // 平台行为自己要发东西时走这里：核心只负责「把这段内容投到这个会话」。
       deliver: (key, segments, { timeoutMs = 15000 } = {}) => deliverSegments(key, segments, { timeoutMs, audit: false }),
       promptTexts,
-      actionNames: () => actionNamers({ flags: cfg.tools ?? {} }),
+      actionNames: () => actionNamers({ flags: cfg.tools ?? {} }, actionGroupsOf(activeUserPlatform())),
       toolAvailable: (flag) => (cfg.tools ?? {})[flag] !== false,
       describeRuntime: () => ({ ready: agentReady, label: agentRuntime().label }),
       // 补说明任务的外壳在行为里：核心只给「开会话、发一轮、取图字节、写活动流」四个原语。
@@ -2638,11 +2639,11 @@ let mediaSweepTimer = null;
     return stickerBehavior()?.sync(force) ?? null;
   }
 
-  // 表情动作的唯一入口：op 与参数由平台行为声明与执行，核心只转回执。
-  async function callStickerAct(op, args = {}, { key = '' } = {}) {
+  // 平台动作组的唯一入口：组与 op 来自平台声明，参数与执行交给平台行为，核心只转回执。
+  async function callStickerAct(group, op, args = {}, { key = '' } = {}) {
     const behavior = stickerBehavior();
-    if (!behavior) throw new Error('表情包体系已关闭');
-    return behavior.act(op, args, { key });
+    if (!behavior) throw new Error('动作组已关闭');
+    return behavior.act(op, args, { key, group });
   }
 
   // ── 语音发送（把准备好的音频当 QQ 语音条发出） ──────────────────────────────
@@ -7614,6 +7615,7 @@ let mediaSweepTimer = null;
             catalog: toolCatalogSnapshot({
               agentPlatform: agentId,
               agentTools: readAgentPlatformTools({ root: AGENT_PLATFORMS_ROOT, id: agentId }),
+              actionGroups: actionGroupsOf(activeUserPlatform()),
             }),
           });
           return;
@@ -8353,6 +8355,7 @@ let mediaSweepTimer = null;
                 declared: readPlatformTools({ root: PLATFORMS_ROOT, id: userPlatformId }),
                 permission: permissionResolvedOf(key).name,
                 platform: platformProfileOf(userPlatformId)?.label ?? userPlatformId,
+                actionGroups: actionGroupsOf(userPlatformId),
               }),
               model: profile?.model ?? null,
               // 会话值 → 平台配置 → null；不在这里补平台名当“默认值”，否则界面会拿虚构值当生效值。
@@ -9969,7 +9972,7 @@ let mediaSweepTimer = null;
           if (!req.headers['x-agent-token']) { sendJson({ ok: false, error: '发送拍一拍必须携带 agent token' }, 403); return; }
           if (!agentTokenOk(key, req.headers['x-agent-token'])) { sendJson({ ok: false, error: agentTokenMismatchMessage(key, req.headers['x-agent-token']) }, 403); return; }
           if (!v2SessionAllowed(key)) { sendJson({ ok: false, error: '目标不在当前模式允许范围内' }, 403); return; }
-          if (!v2ToolEnabled('sendPoke')) { sendJson({ ok: false, error: '工具未启用：act（op=send_poke）' }, 403); return; }
+          if (!v2ToolEnabled('sendPoke')) { sendJson({ ok: false, error: '工具未启用：poke（op=send_poke）' }, 403); return; }
           if (socialV2.paused) { sendJson({ ok: false, error: '二代 AI 已暂停，不能发送拍一拍' }, 403); return; }
           const keyMatch = parseKey(key);
           if (!keyMatch) { sendJson({ ok: false, error: 'key 格式应为 <平台>:<类型>:<id>，例如 qq:group:123456789' }, 400); return; }
@@ -10146,18 +10149,21 @@ let mediaSweepTimer = null;
         if (req.method === 'POST' && url.pathname === '/api/socialV2/act') {
           const body = await readBody();
           const key = apiKey(body.key);
+          const groupKey = String(body.group ?? '').trim();
           const op = String(body.op ?? '').trim();
           const args = body.args && typeof body.args === 'object' ? body.args : {};
           const token = String(body.token ?? '').trim();
-          if (!key || !op) { sendJson({ ok: false, error: 'key 和 op 不能为空' }, 400); return; }
+          if (!key || !groupKey || !op) { sendJson({ ok: false, error: 'key、group 和 op 不能为空' }, 400); return; }
           if (!agentTokenOk(key, token)) { sendJson({ ok: false, error: 'agent token 无效' }, 403); return; }
           if (!v2SessionAllowed(key)) { sendJson({ ok: false, error: '目标不在当前模式允许范围内' }, 403); return; }
-          const action = (stickerBehavior()?.declarations?.actOps ?? []).find((item) => item.op === op);
-          if (!action) { sendJson({ ok: false, error: `不支持的动作：${op}` }, 400); return; }
-          const missing = (action.requires ?? []).filter((flag) => (cfg.tools ?? {})[flag] === false);
+          const group = actionGroupsOf(platformIdOf(key)).find((item) => item.key === groupKey && item.dispatch === 'act');
+          const action = group?.ops.find((item) => item.op === op);
+          if (!group || !action) { sendJson({ ok: false, error: `不支持的动作：${groupKey}.${op}` }, 400); return; }
+          const missing = [...new Set([...(group.requires ?? []), ...(action.requires ?? [])])]
+            .filter((flag) => (cfg.tools ?? {})[flag] === false);
           if (missing.length) { sendJson({ ok: false, error: `工具未启用：${missing.join('、')}` }, 403); return; }
           try {
-            sendJson(await callStickerAct(op, args, { key }));
+            sendJson(await callStickerAct(group.key, op, args, { key }));
           } catch (error) {
             sendJson({ ok: false, error: `动作失败：${error?.message ?? error}` }, error?.status ?? 400);
           }
@@ -15717,7 +15723,10 @@ let mediaSweepTimer = null;
    * 模板因此不用再抄一遍 schema。
    */
   function promptVarsV2(key, opts = {}) {
-    const { available, nameOf, callShape, opName } = actionNamers({ flags: cfg.tools ?? {} });
+    const { available, nameOf, callShape, opName } = actionNamers(
+      { flags: cfg.tools ?? {} },
+      actionGroupsOf(platformIdOf(key))
+    );
     const data = wakePromptData(key, opts.reason);
     return {
       'act.say': nameOf('say'),
@@ -15729,8 +15738,8 @@ let mediaSweepTimer = null;
       // 清单一行一个动作：名字在前、摘要在后；多 op 的组把 op 与一句说明也列出来，
       // 模型不必翻 schema 才知道有哪个 op。
       'act.list': available.map((action) => actionSummary(action)).join('\n'),
-      // 只表达反应要靠 act 组里的动作；这组被裁掉时，提示词就别提反应。
-      'cap.reactions': available.some((action) => action.key === 'act'),
+      // 只表达反应要靠 动作组里的动作；这组被裁掉时，提示词就别提反应。
+      'cap.reactions': available.some((action) => action.key === 'poke'),
       'tool.admin_prompt': opName('admin', 'get_prompt'),
       'wake.reason': data.reason,
       'wake.batch': data.batch,

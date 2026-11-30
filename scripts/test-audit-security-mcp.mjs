@@ -14,7 +14,7 @@ import { accessState, normalizeAccessConfig } from '../src/session/access.mjs';
 import { platformViews, readPlatforms } from '../src/config/platforms.mjs';
 // 工具面由目录推导：8 组 + 组内 op。vm 里剥掉了 import，这几个纯函数要注入。
 import { PLATFORM_TOOLS, TOOL_GROUPS, catalogEntry, declaredToolFlags, describeToolGroups, toolGroup } from '../src/tools/catalog.mjs';
-import { actionsForPlatform } from '../src/tools/actions.mjs';
+import { actionsForPlatform, capabilityIssues } from '../src/tools/actions.mjs';
 import { actionGroupsOf } from '../src/user-side/action-groups.mjs';
 import '../src/user-side/adapters/qq/action-groups.mjs';
 import '../src/user-side/builtin.mjs';
@@ -137,6 +137,7 @@ function loadSnowlumaTools(fetchImpl, fixtureConfig = null, httpImpl = null) {
     declaredToolFlags: () => declaredToolFlags(PLATFORM_TOOLS.map((tool) => ({ flag: tool.flag, names: tool.names }))),
     // 平台动作组由适配器声明；vm 剥掉 import 后注入真实现与注册表。
     actionsForPlatform,
+    capabilityIssues,
     actionGroupsOf,
     userPlatform: () => ({ id: 'qq' }),
     // 工具面住在平台声明（profiles/platforms/<id>/tools.yml）：vm 里用目录里的 QQ 声明代替读盘。

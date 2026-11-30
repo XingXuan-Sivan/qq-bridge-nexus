@@ -45,6 +45,8 @@ act：拍一拍（群聊要 targetUserId） · send_poke / list_stickers / get_s
 
 于是新增一个动作、忘了写 flag 时：工具出现在模型面前，提示词却不提它。两边对「这个平台有没有这个能力」的判断不一致。
 
+现在统一为 fail-closed：工具注册也改成 `cfg.tools?.[item.flag] === true`，与 `allows` 一口径——平台没在 `tools.yml` 里声明这个能力，就不注册该 op。启动时 `auditCapabilities()` 会把每个被跳过的 op 与缺失的 flag 打到 stderr，配置文件写漏不再静默。
+
 ## 2. 目标与非目标
 
 **目标**
@@ -394,6 +396,8 @@ sticker：表情包：看收藏、看图像、收藏、加备注、发出去。
 | 平台动作组注册表（核心中立，op 声明携带参数与调用） | `src/user-side/action-groups.mjs` |
 | QQ 的两个组声明 | `src/user-side/adapters/qq/action-groups.mjs` |
 | MCP 按组注册工具（核心组与平台组共用 `registerGroupTool`，不再有实现表） | `src/mcp-snowluma-safe.js` |
+| 能力位 fail-closed：`tools.yml` 没声明的 flag 一律视为「没有」，工具与提示词同时消失 | `src/mcp-snowluma-safe.js` 的 `opEnabled` 与 `src/tools/actions.mjs` 的 `allows` |
+| 加载期体检：声明了 `requires` 却没配能力位的动作逐条报到 stderr | `src/tools/actions.mjs` 的 `capabilityIssues`、`src/mcp-snowluma-safe.js` 的 `auditCapabilities` |
 | 动作入口收 `group`、按声明校验 op 与能力位 | `src/bridge.js` 的 `POST /api/socialV2/act` |
 | 提示词动作清单由组生成、`cap.reactions` 改看 `poke` 组 | `src/tools/actions.mjs`、`src/bridge.js` |
 | 三档粒度：`<actions mode="full|groups|names">`，档位由对端工具面决定 | `src/tools/actions.mjs`、`src/runtime/prompt-assembly.mjs`、`src/bridge.js` |
@@ -415,4 +419,4 @@ sticker：表情包：看收藏、看图像、收藏、加备注、发出去。
 
 本轮验证：全量测试 1233 项 / 1226 通过 / 0 失败 / 7 跳过（跳过项都是缺外部环境），`node scripts/verify-adaptation.mjs --layer repo` 115 通过 / 0 失败，黄金夹具已按新动作清单重建。
 
-后续（按依赖排序）：①`tools.yml` 能力位改 fail-closed 并在启动期报错；②控制台动作页读同一份声明；③`action-group` 声明里的 `description` 与工具 schema 的 `describe` 做一次去重（现在两处都在说 op 怎么用）。
+后续（按依赖排序）：①控制台动作页读同一份声明；②`action-group` 声明里的 `description` 与工具 schema 的 `describe` 做一次去重（现在两处都在说 op 怎么用）；③桥接启动时也跑一遍 `capabilityIssues`，把漏配报到桥接日志（现在只在 MCP 加载期报）。

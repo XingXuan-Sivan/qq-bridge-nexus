@@ -26,7 +26,7 @@ import { SENSITIVE_RE } from './sensitive.js';
 import { serializeModelData } from './qq-model-view.js';
 import { TOKEN_FIELD_HINT as IDENTITY_TOKEN_FIELD_HINT } from './runtime/prompt-texts/notices/identity.mjs';
 import { TOOL_GROUPS, declaredToolFlags, catalogEntry, describeToolGroups, toolGroup } from './tools/catalog.mjs';
-import { actionsForPlatform } from './tools/actions.mjs';
+import { actionsForPlatform, capabilityIssues } from './tools/actions.mjs';
 import { actionGroupsOf } from './user-side/action-groups.mjs';
 // 平台自己声明表情动作（op 名 + 目录 flag）；这个进程按平台实现裁剪工具面，
 // 没有表情能力的平台不会看到收藏/看图这些 op。
@@ -231,7 +231,21 @@ function defineOp(host, description, shape, run) {
 
 /** 组内 op 的开关与目录同源：声明的 flag 被关掉就不注册。 */
 function opEnabled(item) {
-  return !item.flag || cfg.tools?.[item.flag] !== false;
+  // 与提示词的 allows() 同一条规则：tools.yml 里声明了且没被 defaultOff 关掉才算「有」。
+  // 两边都写 `=== true`，新增动作忘了配能力位时，工具和提示词会一起消失，不会一半一半。
+  return !item.flag || cfg.tools?.[item.flag] === true;
+}
+
+/** 加载期体检：动作声明了能力位、平台 tools.yml 里却没写，逐条报到 stderr。 */
+function auditCapabilities() {
+  if (!userPlatformId) return;
+  for (const issue of capabilityIssues(cfg.tools, actionGroupsOf(userPlatformId))) {
+    console.error(
+      `[mcp] 动作 ${issue.group}.${issue.op} 需要能力位 ${issue.missing.join(
+)}，` +
+        `但平台 ${userPlatformId} 的 tools.yml 未声明它——已跳过该 op`
+    );
+  }
 }
 
 /**
@@ -1171,6 +1185,7 @@ if (cfg.tools?.ownerGroupAccess === true) {
   );
 }
 
+auditCapabilities();
 registerActionGroupTools();
 registerToolGroups();
 

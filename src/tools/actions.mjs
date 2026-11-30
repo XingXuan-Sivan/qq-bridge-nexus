@@ -189,6 +189,26 @@ function flagsFromDeclared(declared) {
   return flags;
 }
 
+/**
+ * 能力位体检：动作声明了 `requires`，平台 tools.yml 里却没写这个 flag。
+ *
+ * 与「写了但 defaultOff」不同：后者是平台主动关的，不算错；前者是漏配，
+ * 它的后果是工具面与提示词里都静默消失，所以必须在加载期报出来。
+ */
+export function capabilityIssues(flags, groups = []) {
+  const declared = flags ?? {};
+  const issues = [];
+  const check = (groupKey, ops) => {
+    for (const op of ops ?? []) {
+      const missing = (op.requires ?? []).filter((flag) => !(flag in declared));
+      if (missing.length) issues.push({ group: groupKey, op: op.op ?? groupKey, missing });
+    }
+  };
+  for (const action of ACTIONS) check(action.key, action.ops);
+  for (const group of groups ?? []) check(group.key, group.ops);
+  return issues;
+}
+
 function allows(flags, requires) {
   if (!flags) return true;
   return (requires ?? []).every((flag) => flags[flag] === true);

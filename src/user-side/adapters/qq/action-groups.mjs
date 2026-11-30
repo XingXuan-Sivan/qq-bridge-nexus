@@ -11,13 +11,13 @@ const KEY = { name: 'key', type: 'key' };
 const TOKEN = { name: 'token', type: 'token' };
 
 /**
- * 表情动作统一走 act 分派路由：会话 key/token 与 group/op 都在体里，参数收在 args 中。
- * key/token 必须随体发：桥接的 act 入口用体里的 key 定位会话、用体里的 token 校验 agent。
+ * 表情动作统一走 act 分派路由：key 用来定位会话，group/op 说明做什么，参数收在 args 中。
+ * 会话令牌不在这里传：工具层已经把它放进 x-agent-token 请求头。
  */
-function stickerCall(op, args, key, token, timeoutMs) {
+function stickerCall(op, args, key, timeoutMs) {
   return {
     path: '/api/socialV2/act',
-    body: { key, token, group: 'sticker', op, args },
+    body: { key, group: 'sticker', op, args },
     timeoutMs,
   };
 }
@@ -74,7 +74,7 @@ export const actionGroups = [
           query: args.query ? String(args.query) : '',
           count: args.count,
           refresh: args.refresh === true,
-        }, args.key, args.token),
+        }, args.key),
         failure: '获取表情列表失败',
       },
       {
@@ -125,7 +125,7 @@ export const actionGroups = [
           remark: args.remark || '',
           note: args.note || '',
           aliases: args.aliases || [],
-        }, args.key, args.token),
+        }, args.key),
         failure: '收藏表情失败',
       },
       {
@@ -146,7 +146,7 @@ export const actionGroups = [
           stickerId: String(args.stickerId),
           note: args.note || '',
           tags: args.tags || [],
-        }, args.key, args.token),
+        }, args.key),
         failure: '记录表情含义失败',
       },
       {
@@ -165,7 +165,7 @@ export const actionGroups = [
         call: (args) => stickerCall('set_sticker_remark', {
           stickerId: String(args.stickerId),
           remark: String(args.remark ?? ''),
-        }, args.key, args.token),
+        }, args.key),
         failure: '设置表情备注失败',
       },
       {
@@ -180,7 +180,7 @@ export const actionGroups = [
           TOKEN,
           { name: 'ref', type: 'string', describe: '表情 id，或一句你想表达的意思（情绪、动作或梗）' },
         ],
-        call: (args) => stickerCall('send_sticker', { ref: String(args.ref ?? '') }, args.key, args.token),
+        call: (args) => stickerCall('send_sticker', { ref: String(args.ref ?? '') }, args.key),
         render: (data) => {
           // 没配上不是错误：把候选原样交给模型，跟工具描述里「换一个再试」保持一致。
           if (data?.miss === true && typeof data.text === 'string') {

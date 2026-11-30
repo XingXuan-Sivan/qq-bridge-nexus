@@ -243,3 +243,12 @@ test('tools/list 只有目录里的组与平台声明的动作组', async () => 
     await assert.rejects(callTool(name, {}), /should be registered/, `${name} 不应再作为工具注册`);
   }
 });
+
+// 会话令牌只有一条传递路径：桥接只从 x-agent-token 头读。请求体里的 token 不再参与认证，
+// 唯一允许保留的 body.token 是 rotate-token 的「新令牌」输入（它不是凭据，是要写入的值）。
+test('bridge reads the agent token only from x-agent-token', () => {
+  const source = fs.readFileSync(new URL('../src/bridge.js', import.meta.url), 'utf8');
+  assert.match(source, /const agentTokenOf = \(req\) => String\(req\.headers\?\.\['x-agent-token'\] \?\? ''\)\.trim\(\)/);
+  const bodyReads = source.match(/body\.token\b/g) ?? [];
+  assert.equal(bodyReads.length, 1, `body.token 只剩 rotate 新令牌那一处，实际 ${bodyReads.length} 处`);
+});

@@ -314,7 +314,7 @@ export const actionGroups = [
 
 没有 `dispatch`：`call` 已经写明请求打到哪，再声明一次「由谁执行」就是第二份真相。
 
-`/api/socialV2/act` 的体里必须同时有 `key`、`token`、`group`、`op`：入口用 `key` 定位会话、用 `token` 校验 agent，缺一个就是 400。`stickerCall(op, args, key, token, timeoutMs?)` 的中间两个参数就是这两个，不能只把 `group`/`op` 拼进去。
+`/api/socialV2/act` 的体里必须有 `key`、`group`、`op`：入口用 `key` 定位会话、用 `x-agent-token` 头校验 agent，缺一个就是 400。`stickerCall(op, args, key, timeoutMs?)` 只拼这三样，令牌由工具层放进请求头，不再随体发。
 
 文案分工：`description` 只说「什么时候用、为什么、有什么行为约束」，不重复字段细节；字段是什么、取值范围、默认值、从哪取，只写在 `params[].describe`。这两处各说一遍，模型看到的是两段近义文字，改一处忘一处就会出现自相矛盾的说明。
 

@@ -341,8 +341,7 @@ await test('R15 /api/send/* 失败路径不抛作用域错误，并回滚发送�
     await withServer(h, async (port) => {
       const res = await call(port, '/api/send/private', {
         method: 'POST', headers: { 'x-agent-call': '1' }, token: st.agentToken,
-        // /api/send/* 的 token 从 body 读（src/bridge.js:11398），不是 header。
-        body: { userId: '123', message: '你好', token: st.agentToken }
+        body: { userId: '123', message: '你好' }
       });
       assert.equal(res.status, 500, `发送失败应回 500，实际 ${res.status} ${res.body}`);
       const err = String(res.json?.error ?? '');

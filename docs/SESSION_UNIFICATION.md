@@ -383,6 +383,8 @@ deliverPromptNow:
 
 ## 13. 回合契约、台账与游标
 
+**认证只有一条路径**：所有 agent 路由只从 `x-agent-token` 请求头读会话令牌（`agentTokenOf(req)`），请求体里的 `token` 一律忽略。MCP 工具参数里的 `key` / `token` 由 `src/mcp-snowluma-safe.js` 的 `SESSION_FIELDS` 统一定义（bridge-ext 用同一句 `TOKEN_FIELD_HINT`），工具只写自己特有的参数。
+
 ### 13.1 三级收敛
 
 一轮的终点只有三种说法：模型自己表态（`POST /api/turn/finish`）、回合结束事件（`turn/end`）、或到总时长上限。收敛顺序是「显式 → 事件 → 兜底」，先到者生效：

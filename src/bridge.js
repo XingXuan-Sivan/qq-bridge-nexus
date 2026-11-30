@@ -5727,6 +5727,8 @@ let mediaSweepTimer = null;
       const st = socialV2.conversations.get(canonical ?? key);
       return !!st && !!st.agentToken && tokenEq(token, st.agentToken);
     };
+    // 会话令牌只从请求头读：同一条凭据只有一条传递路径，不再接受 body 里的 token。
+    const agentTokenOf = (req) => String(req.headers?.['x-agent-token'] ?? '').trim();
     // 令牌属于哪个二代会话：用于把「跨会话发送」和「令牌真的无效」分开报错。
     const agentTokenOwnerKey = (token) => {
       if (typeof token !== 'string' || !token) return null;
@@ -5934,7 +5936,7 @@ let mediaSweepTimer = null;
           sendJson({ ok: false, error: `请求体无效：${error?.message ?? error}` }, 400);
           return;
         }
-        const token = String(body?.token ?? req.headers['x-agent-token'] ?? '');
+        const token = String(req.headers['x-agent-token'] ?? '');
         const key = agentTokenOwnerKey(token);
         if (!key) {
           sendJson({ ok: false, error: '未授权：需要有效的会话令牌', code: 'forbidden' }, 403);
@@ -10174,7 +10176,7 @@ let mediaSweepTimer = null;
           const groupKey = String(body.group ?? '').trim();
           const op = String(body.op ?? '').trim();
           const args = body.args && typeof body.args === 'object' ? body.args : {};
-          const token = String(body.token ?? '').trim();
+          const token = agentTokenOf(req);
           if (!key || !groupKey || !op) { sendJson({ ok: false, error: 'key、group 和 op 不能为空' }, 400); return; }
           if (!agentTokenOk(key, token)) { sendJson({ ok: false, error: 'agent token 无效' }, 403); return; }
           if (!v2SessionAllowed(key)) { sendJson({ ok: false, error: '目标不在当前模式允许范围内' }, 403); return; }
@@ -10322,7 +10324,7 @@ let mediaSweepTimer = null;
         // ── 语音发送（AI 通道：agent token，只能发自己那个会话） ────────────
         if (req.method === 'POST' && url.pathname === '/api/socialV2/send-voice') {
           const body = await readBody();
-          const token = String(body.token ?? req.headers['x-agent-token'] ?? '').trim();
+          const token = agentTokenOf(req);
           const key = apiKey(body.key ?? body.target);
           const voice = voiceCfg();
           if (!voice.enabled) { sendJson({ ok: false, error: '语音功能已关闭' }, 403); return; }
@@ -10437,7 +10439,7 @@ let mediaSweepTimer = null;
           const body = await readBody();
           const key = apiKey(body.key);
           const tool = String(body.tool ?? '').trim();
-          const token = String(body.token ?? '').trim();
+          const token = agentTokenOf(req);
           if (!key || !tool || !token) {
             sendJson({ ok: false, error: 'key/tool/token 不能为空' }, 400);
             return;
@@ -11299,7 +11301,6 @@ let mediaSweepTimer = null;
         if (req.method === 'POST' && url.pathname === '/api/socialV2/slang/submit') {
           const body = await readBody();
           const key = apiKey(body.key);
-          const token = String(body.token ?? '').trim();
           const content = redactKnownTokensOnly(String(body.content ?? '')).trim();
           const context = redactKnownTokensOnly(String(body.context ?? '')).trim();
           if (!key) { sendJson({ ok: false, error: 'key 不能为空' }, 400); return; }
@@ -11356,7 +11357,7 @@ let mediaSweepTimer = null;
         if (req.method === 'POST' && url.pathname === '/api/authorize/read') {
           const body = await readBody();
           const key = apiKey(body.key);
-          const token = String(body.token ?? '').trim();
+          const token = agentTokenOf(req);
           const keyMatch = parseKey(key);
           if (!keyMatch) { sendJson({ ok: false, error: 'key 格式应为 <平台>:<类型>:<id>，例如 qq:group:123456789' }, 400); return; }
           if (!token || !agentTokenOk(key, token)) {
@@ -11534,7 +11535,7 @@ let mediaSweepTimer = null;
         // ── 统一发送端点（MCP 旧发送工具也走这里） ───────────────────────────
         if (req.method === 'POST' && (url.pathname === '/api/send/group' || url.pathname === '/api/send/private' || url.pathname === '/api/send/reply')) {
           const body = await readBody();
-          const token = String(body.token ?? '').trim();
+          const token = agentTokenOf(req);
           const isPrivate = url.pathname === '/api/send/private';
           const isReply = url.pathname === '/api/send/reply';
           // 目标地址（B7）：能带完整会话 key（body.key）时以它为准；否则按端点语义

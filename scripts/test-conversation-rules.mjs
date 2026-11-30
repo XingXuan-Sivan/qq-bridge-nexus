@@ -166,7 +166,7 @@ test('集成（真实 bridge.js 夹具）：权限边界、只读、规则落盘
       assert.equal(h.localMemory.list({ key: `qq:group:${GROUP}` }).rules.length, 0);
 
       // 隔离不变：私聊令牌仍然不能直接往多方会话里发
-      const direct = await request(server, 'POST', '/api/send/group', { body: { groupId: String(GROUP), message: 'hi', token: ownerSt.agentToken }, headers: hdr(ownerSt) });
+      const direct = await request(server, 'POST', '/api/send/group', { body: { groupId: String(GROUP), message: 'hi' }, headers: hdr(ownerSt) });
       assert.equal(direct.status, 403, '私聊令牌直接发多方会话仍被拒');
       assert.ok(JSON.stringify(h.ext.audit.tail(30)).includes('grouprule.add'), '记入审计');
     } finally {

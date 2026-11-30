@@ -85,7 +85,7 @@ async function test(name, opts, run) {
     req.setTimeout(5000, () => req.destroy(new Error('fixture HTTP request timed out')));
     req.end(JSON.stringify(body));
   });
-  const act = (op, args = {}) => post('/api/socialV2/act', { key: KEY, group: 'sticker', op, args, token: st.agentToken });
+  const act = (op, args = {}) => post('/api/socialV2/act', { key: KEY, group: 'sticker', op, args });
   try {
     assert.equal(h.openTurn(KEY, { operator: true }).ok, true, '先签一张本轮许可');
     await run({ h, post, act, sent, st });

@@ -131,7 +131,7 @@ export function assembleParts(parts = []) {
   const missing = WAKE_PARTS.filter((item) => item.required && !blocks.some((block) => block.startsWith(`<${item.tag}>`) || block.startsWith(`<${item.tag} `)))
     .map((item) => item.tag);
 
-  const body = blocks.join('\n\n');
+  const body = blocks.join('\n');
   const text = body ? `<${OUTER_TAG}>\n${body}\n</${OUTER_TAG}>` : '';
 
   if (text) {

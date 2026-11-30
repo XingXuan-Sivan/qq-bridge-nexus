@@ -131,6 +131,8 @@ docs/
 ├── CONSOLE_FORMS.md       # 表单系统规格
 ├── CONSOLE_FORM_LESSONS.md# 表单迁移踩坑
 ├── CONSOLE_IA_REWORK.md   # 控制台 IA 重构
+├── OPS_SPEC.md            # 日志、读口与运维动作
+├── OPS_TASKS.md           # 调试与运维改造任务清单
 ├── IDENTITY_PERMISSION_APPROVAL.md  # 身份 / 权限 / 审批
 ├── PERMISSION_BOUNDARY.md # 权限边界
 ├── PRESET_PERMISSION_MODEL.md  # 预设与权限模型

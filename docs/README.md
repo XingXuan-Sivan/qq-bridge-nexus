@@ -73,6 +73,8 @@
 | [CONSOLE_FORMS.md](CONSOLE_FORMS.md) | **表单系统规格**：16 个控件工厂、`createForm()` 内核（类型化取值、校验、条件显示、脏值守卫）、字段注解、两步迁移法 | ✅ 规格已定 |
 | [CONSOLE_FORM_LESSONS.md](CONSOLE_FORM_LESSONS.md) | 表单迁移踩坑与检查清单 | ✅ 迁页面前先读 |
 | [CONSOLE_IA_REWORK.md](CONSOLE_IA_REWORK.md) | **控制台 IA 重构与平台配置归一**：既有结构/风格基线（§2）、组件增量（tile 图标、split-view 宽度变量与工具栏槽、页面子路由）、平台页与插件页的两级 IA、平台自描述 `modelCatalog`、B1–B4 批次与验收（§5 的默认运行方案三级链） | ✅ B1–B4 已落地 |
+| [OPS_SPEC.md](OPS_SPEC.md) | **调试与运维：日志、读口与运维动作**：现状（三类日志载体、`activity` 字符串、`state/` 根堆放场）与从问题倒推的四类读口、六张卡、`/api/ops/` 契约、一行日志的形状与轮转/脱敏、代价与验收口径 | 📝 设计稿（2026-11-30），未动代码 |
+| [OPS_TASKS.md](OPS_TASKS.md) | **调试与运维改造任务清单**：T01–T18（批次 A 读口 / B 写口 / C 诊断与动作 / D 收口）、执行轮次、每轮门禁命令、偏差记录表 | 📝 待办，未开工 |
 
 ### 扩展与插件
 
@@ -174,6 +176,7 @@
 | 会话管理弹窗该怎么重排 / 价目表能不能自定义 / 模型与思考强度下拉为什么是灰的 | [CONSOLE.md](CONSOLE.md)、[CONSOLE_IA_REWORK.md](CONSOLE_IA_REWORK.md) |
 | 在新设备上把桥接接进 DSH | [DSH_DEPLOYMENT.md](DSH_DEPLOYMENT.md)、[guides/DSH_SETUP.md](guides/DSH_SETUP.md) |
 | 改控制台界面 / 加组件 / 跑 UI 回归 | [CONSOLE.md](CONSOLE.md)、[CONSOLE_FORMS.md](CONSOLE_FORMS.md)、[guides/CONSOLE-UI-TESTING.md](guides/CONSOLE-UI-TESTING.md) |
+| 日志怎么看 / 为什么这条消息没回 / 加一个运维动作 | [OPS_SPEC.md](OPS_SPEC.md)、[OPS_TASKS.md](OPS_TASKS.md) |
 | 把卡片页改成二级详情页 / 加页面子路由 / 左栏宽度 | [CONSOLE_IA_REWORK.md](CONSOLE_IA_REWORK.md) §3 |
 | 让核心与全局配置不再认识具体 Agent 平台 | [CONSOLE_IA_REWORK.md](CONSOLE_IA_REWORK.md) §4 |
 | 默认行为（平台 `platform.yml` 的 `behavior` 段 / 会话覆盖）现在从哪来 | [PROFILES_MODEL.md](PROFILES_MODEL.md) §3.2、[SESSION_UNIFICATION.md](SESSION_UNIFICATION.md) §5 |

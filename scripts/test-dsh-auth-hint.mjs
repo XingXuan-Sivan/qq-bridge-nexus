@@ -77,7 +77,8 @@ test('④ 限频', () => {
 });
 
 test('⑤ 接线：诊断与限频归连接层，桥接不直连提示模块', () => {
-  const bridge = fs.readFileSync(path.join(ROOT, 'src/bridge.js'), 'utf8');
+  // 断言按逻辑行匹配源码，工作区换行符随 core.autocrlf 变，读进来先归一。
+  const bridge = fs.readFileSync(path.join(ROOT, 'src/bridge.js'), 'utf8').replace(/\r\n/g, '\n');
   assert.ok(!/dsh-auth-hint/.test(bridge), '401 诊断的实现归 DSH 连接层，桥接不直连');
   const fail = bridge.indexOf('const v = agentHealth.fail(lastErr);');
   assert.ok(fail > 0);

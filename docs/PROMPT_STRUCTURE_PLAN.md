@@ -160,7 +160,7 @@
 | DEV-030 | 2026-11-30 | B1 | SPEC §4.4 列 12 个错误码 | 实现多出 `delivery-nested`（投递层不能写进另一层里） | `<section>` 时代允许任意摆放，`<resident>` 里再套 `<ondemand>` 会产出语义矛盾的投递 | 多一个错误码 | 已修：回填 SPEC §4.4 |
 | DEV-031 | 2026-11-30 | B1 | SPEC §4.2 规则 1：`<` 后非 `/` 或字母 → `bad-tag-name` | 实际当成普通文本、不进 `errors` | 正文随手打的 `1 < 2`、`<3` 会让整份资产存不进去；装配器出完成品还要用同一定析器复验，误报会让复验当场炸 | 语法错的发现面略窄 | 已修：SPEC §4.2 规则 1 改为「只看后一个字符，其余当文本」；真正的错由 `bad-tag-name`（名字非法）与 `unclosed` 拦住 |
 | DEV-032 | 2026-11-30 | B2 | SPEC §5.3：切不干净 → `status: 'empty'` | 实际记 `budget` | `empty` 表示「块自己没内容」，`budget` 表示「因限额没投」，控制台要分开显示 | 状态码语义更准 | 已修：SPEC §5.3 与 `prompt-blocks.mjs` 的 `fit()` 一致 |
-| DEV-033 | 2026-11-30 | B2 | 全量 `node --test` 应全绿 | 1199 通过 / 10 失败 / 2 跳过，全部为环境性红：`test-slang-guess`、`test-dsh-auth-hint`、`test-platform-adapters` 依赖 LF 源码（本机 `core.autocrlf=true` 把工作区转成 CRLF），`test-console-ui`、`test-dsh-auth`、`test-dsh-session-retire`、`test-onebot-connection`、`test-setup-dsh-idempotent` 依赖外部端口或已构建产物 | 用 `git worktree add … 12260cc` 建纯净基线复跑，同批测试在基线上同样红；把基线的 `bridge.js`、`audit-bridge-harness.mjs` 转成 CRLF 后，三个 LF 敏感的测试立刻复现同样的红 | 本机无法用全量套件判定改动是否引入回归 | 已接受：不修测试、不改换行策略（那是仓库级决定）；以「提示词相关 10 个测试文件 79 通过」+「`verify-adaptation --layer repo` 113 通过 0 红」作为轮一判据；CI 按 LF 检出应全绿 |
+| DEV-033 | 2026-11-30 | B2 | 全量 `node --test` 应全绿 | 1199 通过 / 10 失败 / 2 跳过，全部为环境性红：`test-slang-guess`、`test-dsh-auth-hint`、`test-platform-adapters` 依赖 LF 源码（本机 `core.autocrlf=true` 把工作区转成 CRLF），`test-console-ui`、`test-dsh-auth`、`test-dsh-session-retire`、`test-onebot-connection`、`test-setup-dsh-idempotent` 依赖外部端口或已构建产物 | 用 `git worktree add … 12260cc` 建纯净基线复跑，同批测试在基线上同样红；把基线的 `bridge.js`、`audit-bridge-harness.mjs` 转成 CRLF 后，三个 LF 敏感的测试立刻复现同样的红 | 本机无法用全量套件判定改动是否引入回归 | 已接受：不修测试、不改换行策略（那是仓库级决定）；以「提示词相关 10 个测试文件 79 通过」+「`verify-adaptation --layer repo` 113 通过 0 红」作为轮一判据；CI 按 LF 检出应全绿（后续 DEV-075 已把三处 LF 敏感测试改为读入时归一换行） |
 | DEV-034 | 2026-11-30 | B2/B5 | `kernel.promptBlocks()` 返回成品文本 | 改为返回 `parts`（交给装配器） | 内核注册表与 bridge 注册表必须同一套契约，否则插件块永远拼在最末（§2.9 债 #13） | `scripts/test-plugin-kernel.mjs` 三处断言同步改（`:402`/`:418`/`:432`） | 已修：连带把截断用例文本补上句末标点（`'AAA。AA'` → `'AAA。'`），因为硬 `slice` 换成了段落边界截断 |
 | DEV-035 | 2026-11-30 | B2 | `onPromptBuild` 在 T29 一次性删除 | 过渡期先把它返回的前后缀包成 `tag:'plugin'` 的部件，再二次装配一遍 | 删钩子牵动 kernel / manifest / bridge / docs 四处，放在轮三才安全；但过渡期也必须受装配器约束，不能回到裸拼接 | 过渡期多一次 `assembleParts` 调用（纯字符串操作，无副作用） | 已修：T29 删除时一并去掉这次二次装配；`bridge.js` 里已注明 |
 
@@ -203,7 +203,8 @@
 | DEV-072 | 2026-11-30 | B8 | `INJECTION_PROFILE_CONFIG.md` 保留 §2 讲注入块 | §2 整段退役，改成指路 DESIGN/SPEC/PLAN + 代码位置 | 两处讲同一件事必然漂移；旧口径留着会被当现行规范读 | 无 | 已修 |
 | DEV-073 | 2026-11-30 | B8 | 未定 `<memory>` 的归属规则 | 成品校验里 `<memory>` 同时放开工具语法与【 | 那一段是别人的原话与记忆摘录，强行清掉会改语义 | 无 | 已修：`check-text-ownership.mjs` 的 `TAG_RULES` |
 | DEV-074 | 2026-11-30 | B4 返修 | `renderPlatformText` 用 `split(正则)` 只替换文本节点 | 改成 `exec` 循环、标签原样拼回 | `split` 会把标签一起丢掉，平台机制的 `<platform-shape>` 等语义标签在成品里整段消失（`<style>` 走另一条路径所以没暴露），等于平台资产的分块白写 | 无 | 已修：夹具已重建，`<mechanics>` 内三个语义标签回来 |
-> 设计阶段记录 DEV-001…DEV-025，实现期从 DEV-026 起逐条追加；当前已登记到 DEV-073。
+| DEV-075 | 2026-11-30 | 收尾 | 全量套件里三处测试依赖 LF 源码 | 改为读入源码时 `replace(/\r\n/g, '\n')` 后再按逻辑行匹配 | 本机 `core.autocrlf=true` 让工作区是 CRLF，`indexOf('…\n…')` 与 `/\n\s+/` 必然落空；这三处红与代码无关，却每次都要人工判定 | 测试写法 | 已修：`test-slang-guess`、`test-dsh-auth-hint`、`test-platform-adapters` 全量下由 4 红转绿，全量从 1210 通过 / 10 失败变为 **1215 通过 / 5 失败 / 2 跳过** |
+> 设计阶段记录 DEV-001…DEV-025，实现期从 DEV-026 起逐条追加；当前已登记到 DEV-075。
 
 ---
 

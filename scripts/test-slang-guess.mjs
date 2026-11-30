@@ -17,7 +17,8 @@ import {
 import { readConsoleSource } from './console-source.mjs';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
-const read = (rel) => fs.readFileSync(path.join(root, rel), 'utf8');
+// 断言按逻辑行切源码片段，工作区换行符随 core.autocrlf 变，读进来先归一。
+const read = (rel) => fs.readFileSync(path.join(root, rel), 'utf8').replace(/\r\n/g, '\n');
 const GUESS = '示例推测：表示「很厉害」的夸张说法';
 
 test('① lastGuess 字段：清洗控制字符、限长、空推测为 null，旧词库能读、能存回', () => {

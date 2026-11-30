@@ -231,7 +231,9 @@ test('装配点各自只有一处，且都列在内置清单里', () => {
 // 真地址发现会扫本机进程找 DSH，单次桥接启动多花约 0.8 秒，把「记原始发送时间」那条
 // 2 秒容差断言顶成随机失败。这里钉住：连接层必须整体换成离线桩，注入表里不能留旧符号。
 test('审计夹具：连接层整体离线桩，旧注入名不残留', () => {
-  const harness = fs.readFileSync(path.join(ROOT, 'scripts', 'audit-bridge-harness.mjs'), 'utf8');
+  // 断言按逻辑行匹配源码，工作区换行符随 core.autocrlf 变，读进来先归一。
+  const harness = fs.readFileSync(path.join(ROOT, 'scripts', 'audit-bridge-harness.mjs'), 'utf8')
+    .replace(/\r\n/g, '\n');
   assert.match(harness, /\n\s+agentRuntime,\n/, '夹具必须把 agentRuntime 注入 VM');
   assert.match(harness, /prepareEndpoint: async \(agentConfig = \{\}\) => \{/, '地址发现必须离线桩掉');
   assert.ok(!/from '\.\.\/src\/agent-side\/adapters\/dsh\/endpoint\.mjs'/.test(harness),

@@ -35,7 +35,7 @@ ok(JSON.stringify(groupLabels) === JSON.stringify(['管理', '聊天行为', '�
 const navOrder = [...navHtml.matchAll(/data-view="([a-z0-9-]+)"/g)].map((m) => m[1]);
 ok(JSON.stringify(navOrder) === JSON.stringify([
   'overview', 'sessions', 'config', 'platforms', 'operations',
-  'prompt-blocks', 'persona', 'memory', 'slang', 'scheduler',
+  'prompt-blocks', 'actions', 'persona', 'memory', 'slang', 'scheduler',
   'plugins', 'skills', 'mcp', 'commands'
 ]), '导航顺序固定', navOrder.join(', '));
 ok(!/nav-group/.test(navHtml), '导航不再用折叠分组');
@@ -121,7 +121,7 @@ ok(/\.search-results \{[\s\S]{0,240}?position:fixed/.test(html), '搜索候选�
 
 console.log('## 页面片段（运行总览 / 技能 / MCP / 管理行为 / 访问 / 二代仿真 / 一代仿真 / 黑话词库 / 定时任务 / 用量与花费 / 人格与角色 / 调试与运维 / 会话与审批）');
 const pageDirs = consolePageDirs(ROOT);
-const pilotIds = ['plugins', 'skills', 'mcp', 'commands', 'config', 'slang', 'scheduler', 'persona', 'operations', 'sessions', 'overview', 'prompt-blocks', 'platforms'];
+const pilotIds = ['plugins', 'skills', 'mcp', 'commands', 'config', 'slang', 'scheduler', 'persona', 'operations', 'sessions', 'overview', 'prompt-blocks', 'actions', 'platforms'];
 for (const id of pilotIds) {
   const page = pageDirs.find((entry) => entry.id === id);
   ok(!!page && !!page.html && !!page.css && !!page.js, `pages/${id}/ 有 page.html + page.css + page.js`);

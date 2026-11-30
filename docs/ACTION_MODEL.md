@@ -172,9 +172,12 @@ ctx.actions.registerGroup({
 
 `groups` 与 `names` 档都保留尾句「op 与参数见工具 schema」——这句话解释了为什么清单里没有 op，避免模型以为只有这些。
 
-### 4.3 控制台视图（后续，不在本次范围）
+### 4.3 控制台视图
 
-动作页按组列出：来源（核心 / 平台）、是否进提示词、能力位、当前档位下的字数。开关粒度到组（关掉即整组不进提示词与工具）。只读为主，开关一处。
+控制台「动作」页（`public/console/pages/actions/`）读 `GET /api/actions`，按组列出：来源（核心 / 平台）、能力位与缺哪个 flag、是否进提示词、当前档位下占的字数、组内每个 op 是否被裁。数据由 `describeActions({ flags }, actionGroupsOf(platformId), mode)` 生成，与提示词里的清单、MCP 工具面同源，页面不维护第二份动作表。
+
+这一页只读：能力位是平台声明（`profiles/platforms/<id>/tools.yml`）里的开关，控制台不改写平台文件；要关一组就改那份文件再重载。被裁掉的组也照样列出并标出缺的 flag——「声明了却没出现」不该只能翻日志。
+
 
 ## 5. 提示词对比
 
@@ -268,11 +271,11 @@ export const actionGroups = [
         label: '拍一拍',
         summary: '拍一拍（群聊要 targetUserId）',
         requires: ['sendPoke'],
-        description: '发送 QQ 拍一拍（群聊/私聊）…群聊必须传 targetUserId；私聊可不传…',
+        description: '发送 QQ 拍一拍（群聊/私聊）…别频繁，真人不会一直戳人。',
         params: [
           { name: 'key', type: 'key', required: true },
           { name: 'token', type: 'token', required: true },
-          { name: 'targetUserId', type: 'string|number', required: false, describe: '要拍的群友 QQ 号（群聊必填；私聊可选）' },
+          { name: 'targetUserId', type: 'string|number', required: false, describe: '要拍的群友 QQ 号（群聊必填；私聊可选，默认拍当前私聊对象）' },
         ],
         call: (args) => ({
           path: '/api/socialV2/send-poke',
@@ -310,6 +313,10 @@ export const actionGroups = [
 | `failure` | 失败文案前缀 | MCP 拼错误 |
 
 没有 `dispatch`：`call` 已经写明请求打到哪，再声明一次「由谁执行」就是第二份真相。
+
+文案分工：`description` 只说「什么时候用、为什么、有什么行为约束」，不重复字段细节；字段是什么、取值范围、默认值、从哪取，只写在 `params[].describe`。这两处各说一遍，模型看到的是两段近义文字，改一处忘一处就会出现自相矛盾的说明。
+
+组级 `summary` 又比 `description` 更短，只用于提示词里的动作清单（`key：summary`），不要往里塞用法。
 
 ### 6.2 提示词里长什么样
 
@@ -402,12 +409,14 @@ sticker：表情包：看收藏、看图像、收藏、加备注、发出去。
 | 提示词动作清单由组生成、`cap.reactions` 改看 `poke` 组 | `src/tools/actions.mjs`、`src/bridge.js` |
 | 三档粒度：`<actions mode="full|groups|names">`，档位由对端工具面决定 | `src/tools/actions.mjs`、`src/runtime/prompt-assembly.mjs`、`src/bridge.js` |
 | 控制台工具面/会话工具卡含平台组 | `src/tools/catalog.mjs`、`src/session/tools.mjs` |
+| 控制台「动作」页：`GET /api/actions` + 只读表格（来源 / 能力位 / 缺哪个 flag / 进提示词 / 档位字数 / 每个 op 是否被裁） | `src/tools/actions.mjs` 的 `describeActions`、`src/bridge.js`、`public/console/pages/actions/` |
 
-与上文设计稿不一致、以本表为准的三点：
+与上文设计稿不一致、以本表为准的四点：
 
 1. **op 名不缩写**：`send_poke`、`list_stickers`、`send_sticker`……沿用平台原名。§6 已按此订正。缩短只会让声明、声明里的 `call`、桥接分派同时改一遍，没有收益。
 2. **`dispatch` 已删除**：`call` 写明请求打到哪个端点，再声明一次「由谁执行」就是第二份真相。平台声明了就出现在工具面，没有第二道开关。
 3. **三档粒度的第三档叫 `names`，不叫 `off`**：`off` 等于「整节不出现」，而 `names` 仍有诊断价值——模型知道有哪些工具名，只是不知道 op 与参数，它会去读工具 schema。判定依据不是平台名，而是 `profiles/agent-platforms/<id>/agent-platform.yml` 的 `toolSurface`（`mcp` = 对端加载了本服务的工具面），配置 `socialV2.actions.mode` 可显式覆盖。
+4. **动作页只读，不提供「关掉一组」的开关**：能力位是平台声明（`tools.yml`）里的开关，控制台代写平台文件会造出第二个写入方；页面负责把「哪组被裁、缺哪个 flag」摆出来，改还是改文件。§4.3 已按此订正。
 
 三档的落地细节：
 
@@ -417,6 +426,6 @@ sticker：表情包：看收藏、看图像、收藏、加备注、发出去。
 
 实测（黄金夹具 `default.atMention`）：动作清单从 820 字降到 **214 字**，`<actions>` 整节从 1075 字降到 **693 字**，唤醒提示词全文从 3325 字降到 **2943 字**。
 
-本轮验证：全量测试 1233 项 / 1226 通过 / 0 失败 / 7 跳过（跳过项都是缺外部环境），`node scripts/verify-adaptation.mjs --layer repo` 115 通过 / 0 失败，黄金夹具已按新动作清单重建。
+本轮验证：全量测试 1238 项 / 1231 通过 / 0 失败 / 7 跳过（跳过项都是缺外部环境；默认并发下 `test-audit.mjs` 与 `test-control-center.mjs` 偶有重进程抖动，单跑均绿，`--test-concurrency=4` 下全绿），`node scripts/verify-adaptation.mjs --layer repo` 116 通过 / 0 失败，黄金夹具已按新动作清单重建；动作页另有 5 条单测（`scripts/test-actions-page.mjs`）。
 
-后续（按依赖排序）：①控制台动作页读同一份声明；②`action-group` 声明里的 `description` 与工具 schema 的 `describe` 做一次去重（现在两处都在说 op 怎么用）；③桥接启动时也跑一遍 `capabilityIssues`，把漏配报到桥接日志（现在只在 MCP 加载期报）。
+后续（按依赖排序）：①控制台改能力位仍要手改 `tools.yml`，若要做成可编辑，写入方必须只有平台声明这一处（页面走平台的保存接口，而不是自己拼文件）；②`requires` 与 `tools.yml` 的 flag 名仍是两处手写，可让平台保存接口顺带校验声明里用到的 flag 都存在。

@@ -141,7 +141,7 @@ import {
 } from './session/permission.mjs';
 import { toolCatalogSnapshot, TOOL_GROUPS, opNamesOf, declaredToolFlags } from './tools/catalog.mjs';
 // 动作名只在这张表里定义一次：提示词模板按平台能力位现算动作名与清单，不在文案里再写一遍。
-import { actionList, actionNamers } from './tools/actions.mjs';
+import { actionList, actionNamers, describeActions } from './tools/actions.mjs';
 import { actionGroupsOf } from './user-side/action-groups.mjs';
 // 会话能用的工具：全局启用的 MCP 集合 + 权限说明，控制台读它算好的结果。
 import { sessionToolsCard } from './session/tools.mjs';
@@ -7067,6 +7067,26 @@ let mediaSweepTimer = null;
             });
           } catch (error) {
             sendJson({ ok: false, error: error?.message ?? '读取调度配置失败' }, 500);
+          }
+          return;
+        }
+        // 动作体检：控制台「动作」页读这一份，与提示词里的动作清单、MCP 工具面同源。
+        //
+        // 不丢行：被能力位裁掉的组也列出来，标出缺哪个 flag；`total` 就是当前档位下
+        // 提示词里那份清单的长度，用来核对「换个档位省多少字」。只读，没有写口。
+        if (req.method === 'GET' && url.pathname === '/api/actions') {
+          try {
+            const platformId = activeUserPlatform();
+            const mode = actionsMode();
+            sendJson({
+              platform: platformId,
+              mode,
+              hint: actionsHint(mode),
+              flagsFrom: `profiles/platforms/${platformId}/tools.yml`,
+              ...describeActions({ flags: cfg.tools ?? {} }, actionGroupsOf(platformId), mode),
+            });
+          } catch (error) {
+            sendJson({ ok: false, error: error?.message ?? '读取动作清单失败' }, 500);
           }
           return;
         }

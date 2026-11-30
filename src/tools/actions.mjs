@@ -214,48 +214,99 @@ function allows(flags, requires) {
   return (requires ?? []).every((flag) => flags[flag] === true);
 }
 
+/** 核心动作 → 视图。被能力位裁空的组返回 null，调用方负责过滤。 */
+function coreView(action, index, flags) {
+  const ops = (action.ops ?? []).filter((item) => allows(flags, item.requires));
+  if (!ops.length) return null;
+  const primary = ops.find((item) => item.op === action.op) ?? ops[0];
+  return {
+    key: action.key,
+    aliases: [...(action.aliases ?? [])],
+    order: CORE_ORDER_BASE + index * 10,
+    summary: primary.summary ?? action.summary,
+    requires: [...(primary.requires ?? action.requires)],
+    params: action.params,
+    returns: action.returns,
+    maxBlockMs: action.maxBlockMs,
+    ops: ops.map((item) => ({ op: item.op, summary: item.summary, requires: [...(item.requires ?? [])] })),
+  };
+}
+
+/** 平台声明的动作组 → 视图。同样在整组被裁空时返回 null。 */
+function platformView(group, flags) {
+  const ops = (group.ops ?? []).filter((item) => allows(flags, item.requires));
+  if (!ops.length) return null;
+  return {
+    key: group.key,
+    aliases: [],
+    order: Number.isFinite(group.order) ? group.order : PLATFORM_ORDER_BASE,
+    summary: group.summary,
+    requires: [...(group.requires ?? [])],
+    params: {},
+    returns: '{ ok, ... }',
+    maxBlockMs: 60000,
+    ops: ops.map((item) => ({ op: item.op, label: item.label, summary: item.summary, requires: [...(item.requires ?? [])] })),
+  };
+}
+
 function coreGroups(flags) {
-  const out = [];
-  ACTIONS.forEach((action, index) => {
-    const ops = (action.ops ?? []).filter((item) => allows(flags, item.requires));
-    if (!ops.length) return;
-    const primary = ops.find((item) => item.op === action.op) ?? ops[0];
-    out.push({
-      key: action.key,
-      aliases: [...(action.aliases ?? [])],
-      order: CORE_ORDER_BASE + index * 10,
-      summary: primary.summary ?? action.summary,
-      requires: [...(primary.requires ?? action.requires)],
-      dispatch: 'mcp',
-      params: action.params,
-      returns: action.returns,
-      maxBlockMs: action.maxBlockMs,
-      ops: ops.map((item) => ({ op: item.op, summary: item.summary, requires: [...(item.requires ?? [])] })),
-    });
-  });
-  return out;
+  return ACTIONS.map((action, index) => coreView(action, index, flags)).filter(Boolean);
 }
 
 function platformGroups(flags, groups) {
-  const out = [];
-  for (const group of groups ?? []) {
-    if (!allows(flags, group.requires)) continue;
-    const ops = (group.ops ?? []).filter((item) => allows(flags, item.requires));
-    if (!ops.length) continue;
-    out.push({
-      key: group.key,
-      aliases: [],
-      order: Number.isFinite(group.order) ? group.order : PLATFORM_ORDER_BASE,
-      summary: group.summary,
-      requires: [...(group.requires ?? [])],
-      dispatch: group.dispatch,
-      params: {},
-      returns: '{ ok, ... }',
-      maxBlockMs: 60000,
-      ops: ops.map((item) => ({ op: item.op, label: item.label, summary: item.summary, requires: [...(item.requires ?? [])] })),
-    });
-  }
-  return out;
+  return (groups ?? []).map((group) => platformView(group, flags)).filter(Boolean);
+}
+
+/**
+ * 动作体检：控制台「动作」页读这一份，与提示词、MCP 工具面同源。
+ *
+ * 与 `actionsForPlatform` 的差别是不丢行：被能力位裁掉的组也留着，并标明缺哪个 flag。
+ * `chars` 是这一组在当前档位下占的字数（`names` 只有组名，`groups` 组名 + 一句说明，
+ * `full` 再带上 op 名）；`total` 与提示词里 `act.list` 的长度一致，用来核对「改档省了多少字」。
+ */
+export function describeActions(platform, groups, mode = 'full') {
+  const flags = flagsOf(platform);
+  const rowOf = (head, allOps, view) => ({
+    key: head.key,
+    label: head.label ?? head.key,
+    source: head.source,
+    order: head.order,
+    summary: head.summary ?? '',
+    requires: [...(head.requires ?? [])],
+    inPrompt: Boolean(view),
+    missing: flags ? [...new Set(allOps.flatMap((item) => item.requires ?? []))].filter((flag) => !(flag in flags)) : [],
+    chars: view ? actionList([view], mode).length : 0,
+    ops: allOps.map((item) => ({
+      op: item.op,
+      label: item.label ?? '',
+      summary: item.summary,
+      requires: [...(item.requires ?? [])],
+      inPrompt: allows(flags, item.requires),
+    })),
+  });
+  const coreRows = ACTIONS.map((action, index) => {
+    const view = coreView(action, index, flags);
+    return rowOf({
+      key: action.key,
+      label: action.key,
+      source: 'core',
+      order: CORE_ORDER_BASE + index * 10,
+      summary: view?.summary ?? action.summary,
+      requires: action.requires,
+    }, action.ops ?? [], view);
+  });
+  const platformRows = (groups ?? []).map((group) => rowOf({
+    key: group.key,
+    label: group.label ?? group.key,
+    source: 'platform',
+    order: Number.isFinite(group.order) ? group.order : PLATFORM_ORDER_BASE,
+    summary: group.summary,
+    requires: group.requires,
+  }, group.ops ?? [], platformView(group, flags)));
+  const rows = [...coreRows, ...platformRows];
+  rows.sort((a, b) => a.order - b.order || a.key.localeCompare(b.key));
+  const visible = rows.filter((row) => row.inPrompt);
+  return { mode, groups: rows, visible: visible.length, total: actionList(visible, mode).length };
 }
 
 /**

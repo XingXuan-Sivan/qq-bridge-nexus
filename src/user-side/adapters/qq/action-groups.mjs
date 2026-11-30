@@ -32,11 +32,11 @@ export const actionGroups = [
         label: '拍一拍',
         summary: '拍一拍（群聊要 targetUserId）',
         requires: ['sendPoke'],
-        description: '发送 QQ 拍一拍（群聊/私聊）。适合用“戳一下”代替一句废话、提醒对方、自然回应别人的拍一拍，或偶尔主动戳一下正在聊的人/熟人——这样更拟真；但别频繁，真人不会一直戳人。群聊必须传 targetUserId（要拍的群友 QQ 号，可从 get_member（op=get_active_members） / inbox_snapshot（op=snapshot） 的 userId 获取）；私聊可不传 targetUserId（默认拍当前私聊对象）。必须携带会话令牌 token，发送会受桥接白名单与发送频率限制。',
+        description: '发送 QQ 拍一拍（群聊/私聊）。适合用“戳一下”代替一句废话、提醒对方、自然回应别人的拍一拍，或偶尔主动戳一下正在聊的人/熟人——这样更拟真；但别频繁，真人不会一直戳人。',
         params: [
           KEY,
           TOKEN,
-          { name: 'targetUserId', type: 'string|number', required: false, describe: '要拍的群友 QQ 号（群聊必填；私聊可选）' },
+          { name: 'targetUserId', type: 'string|number', required: false, describe: '要拍的群友 QQ 号（群聊必填；私聊可选，默认拍当前私聊对象）。可从 get_member（op=get_active_members）或 inbox_snapshot（op=snapshot） 的 userId 取' },
         ],
         call: (args) => ({
           path: '/api/socialV2/send-poke',
@@ -59,7 +59,7 @@ export const actionGroups = [
         summary: '看收藏的表情，可按备注/说明/别名搜',
         requires: ['listStickers'],
         asset: 'sticker',
-        description: '查看 QQ 账号上已收藏的表情包（自定义表情）列表：包含 emoji_id、备注 label、本地说明 note、别名 aliases、使用次数等。可通过 query 按备注/说明/别名搜索；没说明的表情可以先调用 sticker（op=get_sticker_image） 看图理解，再用 sticker（op=sticker_note） 记下含义。刚新增/删除表情后如需立即同步，请传 refresh=true。',
+        description: '查看 QQ 账号上已收藏的表情包（自定义表情）。没写说明的表情可以先看图理解，再用 sticker（op=sticker_note） 记下含义；刚在 QQ 里增删过时让桥接重新同步一次。',
         params: [
           KEY,
           TOKEN,
@@ -80,7 +80,7 @@ export const actionGroups = [
         summary: '把某个表情的图直接看一眼',
         requires: ['getStickerImage'],
         asset: 'sticker',
-        description: '获取指定收藏表情的图片内容并直接以图像返回给模型（视觉模型可“看懂”）。当 sticker（op=list_stickers） 返回的表情 label/note 为空、或你想确认表情实际长什么样时调用。stickerId 可用 sticker（op=list_stickers） 返回的 id / md5 / url。',
+        description: '取某个收藏表情的图片直接看一眼（视觉模型可“看懂”）。当 sticker（op=list_stickers） 返回的 label/note 为空、或你想确认它实际长什么样时调用。',
         params: [
           KEY,
           TOKEN,
@@ -108,7 +108,7 @@ export const actionGroups = [
         summary: '把刚看到的表情收进收藏，可顺手记含义',
         requires: ['collectSticker'],
         asset: 'sticker',
-        description: '收藏当前会话里别人发的一张表情到你的 QQ 收藏表情，攒着以后发；可顺手写一句备注/说明。省略 messageId 时取最近一条别人发的表情。看到合眼缘的顺手收，别刷屏式收藏；收藏后可以在 sticker（op=list_stickers） 里看到并继续用。',
+        description: '把当前会话里别人发的一张表情收进自己的 QQ 收藏，攒着以后发；可顺手记一句它的意思。看到合眼缘的顺手收，别刷屏式收藏。',
         params: [
           KEY,
           TOKEN,
@@ -131,7 +131,7 @@ export const actionGroups = [
         summary: '记一句这张表情什么意思',
         requires: ['stickerNote'],
         asset: 'sticker',
-        description: '给收藏里的某张表情记一句“它是什么意思”（本地认知，不动账号备注），以后就能按意思挑图。stickerId 来自 sticker（op=list_stickers）。',
+        description: '给收藏里的某张表情记一句“它是什么意思”（本地认知，不动账号备注），以后就能按意思挑图。',
         params: [
           KEY,
           TOKEN,
@@ -152,7 +152,7 @@ export const actionGroups = [
         summary: '改账号侧的备注',
         requires: ['setStickerRemark'],
         asset: 'sticker',
-        description: '把收藏表情在 QQ 账号侧的备注改成一句话（会回读镜像确认平台是否真的接受）。stickerId 来自 sticker（op=list_stickers）。',
+        description: '把收藏表情在 QQ 账号侧的备注改成一句话（会回读镜像，确认平台是否真的接受）。',
         params: [
           KEY,
           TOKEN,
@@ -171,7 +171,7 @@ export const actionGroups = [
         summary: '按 id 或按一句想表达的意思发出去',
         requires: ['sendSticker'],
         asset: 'sticker',
-        description: '发一张收藏的表情（单独一条消息，不占文字气泡）。ref 写表情 id，或一句你想表达的意思（情绪、动作或梗），由桥接在收藏库里匹配；没配上会回几个近似的候选，换一个再试。发送结果当场返回，不要假设已经发出去。',
+        description: '发一张收藏的表情（单独一条消息，不占文字气泡）。没配上就回几个近似的候选，换一个再试。发送结果当场返回，不要假设已经发出去。',
         params: [
           KEY,
           TOKEN,

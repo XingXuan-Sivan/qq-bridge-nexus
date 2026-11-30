@@ -636,6 +636,8 @@ check('repo', '导入自检：具名导入都有对应导出', imports.ok, impor
     'scripts/agent-platform-adapters.mjs',
     'profiles/agent-platforms/dsh/adapters/build.mjs',
     'profiles/agent-platforms/dsh/adapters/install.mjs',
+    // 控制台的动作页是唯一新增的客户端页面模块，语法错要在仓库层就红。
+    'public/console/pages/actions/page.js',
   ];
   const probe = spawnSync(process.execPath, ['--check', path.join(ROOT, 'src/agent-side/adapters/dsh/client.mjs')], { encoding: 'utf8' });
   if (probe.error?.code === 'EPERM') {

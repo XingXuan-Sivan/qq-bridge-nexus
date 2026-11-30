@@ -40,9 +40,8 @@ export function buildRoleRefreshBlock({ name = null, hint = '' } = {}) {
   const label = name ? `（当前角色：${name}）` : '';
   return [
     roleRefreshUpdatedText(label, 'admin（op=get_prompt）'),
-    '〔角色卡开始〕',
+    '',
     card,
-    '〔角色卡结束〕',
   ].join('\n');
 }
 

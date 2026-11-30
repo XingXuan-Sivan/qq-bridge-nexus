@@ -78,7 +78,8 @@
     "release:zip": "node scripts/build-release.mjs",
     "control-center": "node src/launcher/control-center.mjs",
     "mac-app": "node scripts/build-mac-app.mjs",
-    "linux-service": "node scripts/build-linux-service.mjs"
+    "linux-service": "node scripts/build-linux-service.mjs",
+    "verify:imports": "node scripts/check-imports.mjs"
   },
   "dependencies": {
     "@codemirror/lang-yaml": "^6.1.3",

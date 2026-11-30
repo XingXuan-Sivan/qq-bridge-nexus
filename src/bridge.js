@@ -79,7 +79,7 @@ import { normalizeBackfillConfig, createUpstreamGapTracker, createSeenMessageIds
 import { createRoleRefreshTracker, roleFingerprint, buildRoleRefreshBlock, normalizeApplyMode } from './role-refresh.js';
 import { cleanImageQuery, searchBingImages, imageCandidatesText, createImageCandidateStore, createImageHourlyLimiter, IMAGE_SEARCH_PER_HOUR, IMAGE_SEND_PER_HOUR, IMAGE_PREVIEW_MAX_BYTES, IMAGE_SEND_MAX_BYTES } from './web-image.js';
 import { findNearToken, nearTokenError, tokenNoticeBlock, createTokenMissTracker } from './agent-token-guard.js';
-import { createFoldLedger, FOLD_TEXT, FOLD_FOLD_REFRESH_EVERY_WAKES, FOLD_FOLD_REFRESH_EVERY_MS } from './runtime/prompt-fold.mjs';
+import { createFoldLedger, FOLD_TEXT, FOLD_REFRESH_EVERY_WAKES, FOLD_REFRESH_EVERY_MS } from './runtime/prompt-fold.mjs';
 import { buildSafetyPrompt } from './runtime/safety-prompt.mjs';
 // 提示词模板：核心文案住在 src/runtime/prompt-texts/*.md，动作名由变量传进去（见 promptVarsV2）。
 import { createPromptTexts } from './runtime/prompt-texts/registry.mjs';

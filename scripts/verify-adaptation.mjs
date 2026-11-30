@@ -25,6 +25,7 @@ import {
 } from '../profiles/agent-platforms/dsh/adapters/build.mjs';
 import { scanTextOwnership } from './check-text-ownership.mjs';
 import { scanSystemBaseline } from './check-system-baseline.mjs';
+import { checkImports } from './check-imports.mjs';
 import { PROMPT_BLOCK_PROFILES } from '../src/plugins/prompt-blocks.mjs';
 
 const ROOT = process.cwd();
@@ -581,6 +582,10 @@ if (want('repo')) {
   // 构建期那段静态文本只要写了按会话变化的事实，换一个会话就是错的，且运行期无法纠正。
   const baseline = scanSystemBaseline({ root: ROOT });
   check('repo', '系统基线：persona.header 只写静态描述', baseline.ok, baseline.problems.join('；'));
+
+// ── 1g. 导入自检：拼错的名字只有启动时才炸 ─────────────────────────────
+const imports = await checkImports({ root: ROOT, log: () => {} });
+check('repo', '导入自检：具名导入都有对应导出', imports.ok, imports.problems.join('；'));
 
   for (const [live, factory] of [['mechanics.md', 'mechanics.default.md'], ['style.md', 'style.default.md']]) {
     const livePath = path.join(ROOT, 'profiles/platforms/qq', live);

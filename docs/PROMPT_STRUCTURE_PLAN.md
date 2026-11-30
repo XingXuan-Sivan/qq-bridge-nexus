@@ -205,7 +205,8 @@
 | DEV-074 | 2026-11-30 | B4 返修 | `renderPlatformText` 用 `split(正则)` 只替换文本节点 | 改成 `exec` 循环、标签原样拼回 | `split` 会把标签一起丢掉，平台机制的 `<platform-shape>` 等语义标签在成品里整段消失（`<style>` 走另一条路径所以没暴露），等于平台资产的分块白写 | 无 | 已修：夹具已重建，`<mechanics>` 内三个语义标签回来 |
 | DEV-075 | 2026-11-30 | 收尾 | 全量套件里三处测试依赖 LF 源码 | 改为读入源码时 `replace(/\r\n/g, '\n')` 后再按逻辑行匹配 | 本机 `core.autocrlf=true` 让工作区是 CRLF，`indexOf('…\n…')` 与 `/\n\s+/` 必然落空；这三处红与代码无关，却每次都要人工判定 | 测试写法 | 已修：`test-slang-guess`、`test-dsh-auth-hint`、`test-platform-adapters` 全量下由 4 红转绿，全量从 1210 通过 / 10 失败变为 **1215 通过 / 5 失败 / 2 跳过** |
 | DEV-076 | 2026-11-30 | 收尾 | 五个活体测试缺环境时记成失败 | 拆成「入口探测 + `*-suite.mjs` 正文」：入口在 `node --test` 下用 `test(name, { skip: 原因 }, …)` 标跳过，环境在才动态 import 正文 | 这五个要真浏览器 / 真 DSH / 真网关 / 已构建产物，默认环境下必然红，把「本机没开服务」和「代码坏了」混在同一个 ❌ 里，全量套件就失去判据 | 测试结构 | 已修：新增 `scripts/test-env.mjs`（`skipUnlessPort` / `skipUnlessOneBot` / `skipUnlessPlaywright` / `skipUnlessFiles`），五个正文原样搬到 `scripts/*-suite.mjs`（`test-` 前缀目录不匹配，不会被跑两遍）；全量 **1223 项 / 1216 通过 / 0 失败 / 7 跳过**；`test-audit` 175/175、`verify-adaptation --layer repo` 114 通过 |
-> 设计阶段记录 DEV-001…DEV-025，实现期从 DEV-026 起逐条追加；当前已登记到 DEV-076。
+| DEV-077 | 2026-11-30 | B8 | 不在计划内 | `src/bridge.js:82` 的折叠常量导入被写成 `FOLD_FOLD_REFRESH_EVERY_WAKES` / `FOLD_FOLD_REFRESH_EVERY_MS`，进程链接阶段直接 `SyntaxError` 并崩溃重启 | 批量改名的补丁脚本把前缀重复应用了一次；`node --check` 只查语法、不查具名导入是否存在，测试与夹具又都绕过真实 import，所以全量绿也照样带病上线 | 新增 `scripts/check-imports.mjs`（扫 `src/**/*.mjs` 的 `import { … } from './x.mjs'`，逐个 `import()` 目标模块核对导出名），接进 `verify-adaptation --layer repo`（114 → 115 通过），并加 `npm run verify:imports`；导入修正为 `FOLD_` 单前缀 |
+> 设计阶段记录 DEV-001…DEV-025，实现期从 DEV-026 起逐条追加；当前已登记到 DEV-077。
 
 ---
 

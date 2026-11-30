@@ -119,7 +119,7 @@ QQ 的实现把库、收藏、备注、发送、补说明、台账全部放在 `
 
 ## 8 入口
 
-- 模型：`sticker` 组的 6 个 op（枚举由 `actionGroupsOf('qq')` 的平台声明生成，没有独立的 `qq_send_sticker` 工具）。MCP 侧的 `ACT_IMPLS` 只写每个 op 的参数与调用；`registerActionGroupTools()` 启动时双向核对，声明了没实现、或实现了没声明都直接抛错。
+- 模型：`sticker` 组的 6 个 op（枚举由 `actionGroupsOf('qq')` 的平台声明生成，没有独立的 `qq_send_sticker` 工具）。每个 op 的参数（`params`）、怎么调（`call`）、结果怎么呈现（`render`）都写在 `src/user-side/adapters/qq/action-groups.mjs` 的声明里；`registerActionGroupTools()` 只把声明翻译成工具，不再保存第二份实现表，声明缺 `call` 在启动时直接抛错。
 - 控制台：`GET|POST /api/platforms/qq/stickers/describe`（补说明进度与触发），鉴权在核心。
 - 通用动作通道：`POST /api/socialV2/act`（宿主 MCP 工具走这里）。
 - 查询类：`GET /api/platforms/qq/stickers`、`GET /api/platforms/qq/stickers/:id/image`（控制台的只读视图）。

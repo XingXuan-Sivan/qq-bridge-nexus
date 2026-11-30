@@ -10158,7 +10158,7 @@ let mediaSweepTimer = null;
           if (!key || !groupKey || !op) { sendJson({ ok: false, error: 'key、group 和 op 不能为空' }, 400); return; }
           if (!agentTokenOk(key, token)) { sendJson({ ok: false, error: 'agent token 无效' }, 403); return; }
           if (!v2SessionAllowed(key)) { sendJson({ ok: false, error: '目标不在当前模式允许范围内' }, 403); return; }
-          const group = actionGroupsOf(platformIdOf(key)).find((item) => item.key === groupKey && item.dispatch === 'act');
+          const group = actionGroupsOf(platformIdOf(key)).find((item) => item.key === groupKey);
           const action = group?.ops.find((item) => item.op === op);
           if (!group || !action) { sendJson({ ok: false, error: `不支持的动作：${groupKey}.${op}` }, 400); return; }
           const missing = [...new Set([...(group.requires ?? []), ...(action.requires ?? [])])]

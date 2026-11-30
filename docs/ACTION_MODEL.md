@@ -252,35 +252,62 @@ op 与参数见工具 schema。
 
 ### 6.1 声明形态
 
-QQ 适配器在 `src/user-side/adapters/qq/action-groups.mjs` 里声明两个组。`op` 名沿用平台自己的叫法，与 MCP 的 `op` 枚举、桥接分派是同一串：
+QQ 适配器在 `src/user-side/adapters/qq/action-groups.mjs` 里声明两个组。`op` 名沿用平台自己的叫法，与 MCP 的 `op` 枚举是同一串。声明里每个 op 一次写全：提示词摘要、工具目录文案、参数表、怎么调、结果怎么呈现、失败前缀。
 
 ```js
 export const actionGroups = [
   {
-    key: 'poke', label: '拍一拍', order: 200, dispatch: 'mcp',
+    key: 'poke', label: '拍一拍', order: 200,
     summary: '戳一下、提醒、回应别人的拍一拍。',
     requires: ['sendPoke'],
     ops: [
-      { op: 'send_poke', label: '拍一拍', summary: '拍一拍（群聊要 targetUserId）', requires: ['sendPoke'] },
+      {
+        op: 'send_poke',
+        label: '拍一拍',
+        summary: '拍一拍（群聊要 targetUserId）',
+        requires: ['sendPoke'],
+        description: '发送 QQ 拍一拍（群聊/私聊）…群聊必须传 targetUserId；私聊可不传…',
+        params: [
+          { name: 'key', type: 'key', required: true },
+          { name: 'token', type: 'token', required: true },
+          { name: 'targetUserId', type: 'string|number', required: false, describe: '要拍的群友 QQ 号（群聊必填；私聊可选）' },
+        ],
+        call: (args) => ({
+          path: '/api/socialV2/send-poke',
+          body: { key: args.key, targetUserId: args.targetUserId != null ? String(args.targetUserId) : '' },
+        }),
+        failure: '拍一拍失败',
+      },
     ],
   },
   {
-    key: 'sticker', label: '表情包', order: 210, dispatch: 'act',
+    key: 'sticker', label: '表情包', order: 210,
     summary: '表情包：看收藏、看图像、收藏、加备注、发出去。',
     requires: ['listStickers'],
     ops: [
-      { op: 'list_stickers',      label: '查看收藏',   summary: '看收藏的表情，可按备注/说明/别名搜', requires: ['listStickers'] },
-      { op: 'get_sticker_image',  label: '查看表情图', summary: '把某个表情的图直接看一眼',            requires: ['getStickerImage'] },
-      { op: 'collect_sticker',    label: '收藏表情',   summary: '把刚看到的表情收进收藏，可顺手记含义', requires: ['collectSticker'] },
-      { op: 'sticker_note',       label: '记表情含义', summary: '记一句这张表情什么意思',              requires: ['stickerNote'] },
-      { op: 'set_sticker_remark', label: '设置备注',   summary: '改账号侧的备注',                      requires: ['setStickerRemark'] },
-      { op: 'send_sticker',       label: '发表情',     summary: '按 id 或按一句想表达的意思发出去',     requires: ['sendSticker'] },
+      { op: 'list_stickers',      label: '查看收藏',   summary: '看收藏的表情，可按备注/说明/别名搜', requires: ['listStickers'],      params: [...], call: (args) => stickerCall('list_stickers', {...}) },
+      { op: 'get_sticker_image',  label: '查看表情图', summary: '把某个表情的图直接看一眼',            requires: ['getStickerImage'],   params: [...], call: (args) => stickerCall('get_sticker_image', {...}, 180000), render: (data) => ({ content: [/* 文本 + 图片 */] }) },
+      { op: 'collect_sticker',    label: '收藏表情',   summary: '把刚看到的表情收进收藏，可顺手记含义', requires: ['collectSticker'],    params: [...], call: (args) => stickerCall('collect_sticker', {...}) },
+      { op: 'sticker_note',       label: '记表情含义', summary: '记一句这张表情什么意思',              requires: ['stickerNote'],       params: [...], call: (args) => stickerCall('sticker_note', {...}) },
+      { op: 'set_sticker_remark', label: '设置备注',   summary: '改账号侧的备注',                      requires: ['setStickerRemark'],  params: [...], call: (args) => stickerCall('set_sticker_remark', {...}) },
+      { op: 'send_sticker',       label: '发表情',     summary: '按 id 或按一句想表达的意思发出去',     requires: ['sendSticker'],       params: [...], call: (args) => stickerCall('send_sticker', {...}), render: (data) => (data?.miss === true ? { content: [{ type: 'text', text: data.text }] } : null) },
     ],
   },
 ];
 ```
 
-组级 `requires` 取「整组存在的最小条件」；组内每个 op 各自再声明，裁剪仍按 op 生效——某一项能力没有时，只是那一行 op 消失，组还在。`dispatch` 只说明这个 op 由谁执行（`mcp` 由 MCP 那层直连桥接的 HTTP，`act` 走桥接的动作入口），不参与注册判定：平台声明了就出现在工具面。
+组级 `requires` 取「整组存在的最小条件」；组内每个 op 各自再声明，裁剪仍按 op 生效——某一项能力没有时，只是那一行 op 消失，组还在。
+
+四个字段各管一段，缺一个都在加载期报错：
+
+| 字段 | 作用 | 谁读 |
+|---|---|---|
+| `params` | 纯数据的参数表（`type` 只有 `string` / `number` / `boolean` / `string|number` / `string[]`，外加 `key`、`token` 两个哨兵） | MCP 建 zod 形状与 `required` |
+| `call(args)` | 返回 `{ path, body, timeoutMs? }`，说明这个 op 打到哪个端点、带什么体 | MCP 发请求 |
+| `render(data, args)` | 个别 op 需要把结果翻成工具内容（看图要回图片、发图未命中要把候选原样回给模型），返回 `null` 表示交给默认序列化 | MCP 呈现结果 |
+| `failure` | 失败文案前缀 | MCP 拼错误 |
+
+没有 `dispatch`：`call` 已经写明请求打到哪，再声明一次「由谁执行」就是第二份真相。
 
 ### 6.2 提示词里长什么样
 
@@ -364,20 +391,19 @@ sticker：表情包：看收藏、看图像、收藏、加备注、发出去。
 
 | 落地项 | 位置 |
 |---|---|
-| 平台动作组注册表（核心中立） | `src/user-side/action-groups.mjs` |
+| 平台动作组注册表（核心中立，op 声明携带参数与调用） | `src/user-side/action-groups.mjs` |
 | QQ 的两个组声明 | `src/user-side/adapters/qq/action-groups.mjs` |
-| MCP 按组注册工具（核心组与平台组共用 `registerGroupTool`） | `src/mcp-snowluma-safe.js` |
+| MCP 按组注册工具（核心组与平台组共用 `registerGroupTool`，不再有实现表） | `src/mcp-snowluma-safe.js` |
 | 动作入口收 `group`、按声明校验 op 与能力位 | `src/bridge.js` 的 `POST /api/socialV2/act` |
 | 提示词动作清单由组生成、`cap.reactions` 改看 `poke` 组 | `src/tools/actions.mjs`、`src/bridge.js` |
 | 三档粒度：`<actions mode="full|groups|names">`，档位由对端工具面决定 | `src/tools/actions.mjs`、`src/runtime/prompt-assembly.mjs`、`src/bridge.js` |
 | 控制台工具面/会话工具卡含平台组 | `src/tools/catalog.mjs`、`src/session/tools.mjs` |
 
-与上文设计稿不一致、以本表为准的四点：
+与上文设计稿不一致、以本表为准的三点：
 
-1. **op 名不缩写**：`send_poke`、`list_stickers`、`send_sticker`……沿用平台原名。§6 已按此订正。缩短只会让三处（声明、MCP 实现表、桥接分派）同时改一遍，没有收益。
-2. **`dispatch` 是声明字段，但不是注册开关**：平台声明了就出现在工具面；`dispatch` 只决定这个 op 由 MCP 直连还是走桥接动作入口。
-3. **`ACT_IMPLS` 仍是扁平实现表**：新增一个 op 目前要改两处（声明 + 实现）。这是本轮没消掉的重复，也是 §8 T01/T02 要做的事。
-4. **三档粒度的第三档叫 `names`，不叫 `off`**：`off` 等于「整节不出现」，而 `names` 仍有诊断价值——模型知道有哪些工具名，只是不知道 op 与参数，它会去读工具 schema。判定依据不是平台名，而是 `profiles/agent-platforms/<id>/agent-platform.yml` 的 `toolSurface`（`mcp` = 对端加载了本服务的工具面），配置 `socialV2.actions.mode` 可显式覆盖。
+1. **op 名不缩写**：`send_poke`、`list_stickers`、`send_sticker`……沿用平台原名。§6 已按此订正。缩短只会让声明、声明里的 `call`、桥接分派同时改一遍，没有收益。
+2. **`dispatch` 已删除**：`call` 写明请求打到哪个端点，再声明一次「由谁执行」就是第二份真相。平台声明了就出现在工具面，没有第二道开关。
+3. **三档粒度的第三档叫 `names`，不叫 `off`**：`off` 等于「整节不出现」，而 `names` 仍有诊断价值——模型知道有哪些工具名，只是不知道 op 与参数，它会去读工具 schema。判定依据不是平台名，而是 `profiles/agent-platforms/<id>/agent-platform.yml` 的 `toolSurface`（`mcp` = 对端加载了本服务的工具面），配置 `socialV2.actions.mode` 可显式覆盖。
 
 三档的落地细节：
 
@@ -389,4 +415,4 @@ sticker：表情包：看收藏、看图像、收藏、加备注、发出去。
 
 本轮验证：全量测试 1233 项 / 1226 通过 / 0 失败 / 7 跳过（跳过项都是缺外部环境），`node scripts/verify-adaptation.mjs --layer repo` 115 通过 / 0 失败，黄金夹具已按新动作清单重建。
 
-后续（按依赖排序）：①T01/T02 把实现也并进声明，消灭「一处 op 两个视图」；②`tools.yml` 能力位改 fail-closed 并在启动期报错；③控制台动作页读同一份声明。
+后续（按依赖排序）：①`tools.yml` 能力位改 fail-closed 并在启动期报错；②控制台动作页读同一份声明；③`action-group` 声明里的 `description` 与工具 schema 的 `describe` 做一次去重（现在两处都在说 op 怎么用）。

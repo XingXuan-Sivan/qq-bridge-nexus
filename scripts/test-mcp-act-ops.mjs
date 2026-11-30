@@ -1,7 +1,7 @@
 // 动作组 op 枚举的防回归测试：MCP 工具面必须与平台声明完全一致。
 // 背景：act 的 op 曾经是手写 defineOp，表情行为声明里多了 send_sticker，
 // 模型照着提示词调用却收到 MCP -32602（Invalid option），于是学会“不要发表情”。
-// 现在 op 清单只来自 actOpsOf()，本测试用真实 stdio 握手核对两边没有分叉。
+// 现在 op 清单只来自平台声明的动作组（actionGroupsOf），本测试用真实 stdio 握手核对两边没有分叉。
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -20,7 +20,7 @@ const QQ_TOOLS = readPlatformTools({ root: path.join(ROOT, 'profiles', 'platform
 // 平台动作组由适配器声明，MCP 只按声明注册；这里取「实际会注册成工具」的那一部分。
 const declared = actionGroupsOf('qq');
 const expected = actionsForPlatform({ flags: declaredToolFlags(QQ_TOOLS) }, declared)
-  .filter((group) => group.dispatch === 'act')
+  .filter((group) => group.key === 'sticker')
   .flatMap((group) => group.ops.map((item) => item.op))
   .sort();
 const pokeOps = (actionsForPlatform({ flags: declaredToolFlags(QQ_TOOLS) }, declared)
@@ -41,8 +41,9 @@ check(expected.includes('send_sticker'), '平台声明 + 能力位：send_sticke
 // 未命中（ok:false + miss:true + text 候选）是正常业务结果：封装不能把它当错误抛掉，
 // 否则候选被吞，模型只看到「未说明原因」，会以为发送通道坏了。
 const mcpSource = fs.readFileSync(path.join(ROOT, 'src', 'mcp-snowluma-safe.js'), 'utf8');
+const stickerSource = fs.readFileSync(path.join(ROOT, 'src', 'user-side', 'adapters', 'qq', 'action-groups.mjs'), 'utf8');
 check(mcpSource.includes('body.miss === true'), 'MCP 封装把 miss 识别为软结果而不是错误');
-check(mcpSource.includes('data?.miss === true'), 'send_sticker 把候选文本原样回给模型');
+check(stickerSource.includes('data?.miss === true'), 'send_sticker 把候选文本原样回给模型');
 
 const transport = new StdioClientTransport({
   command: NODE,

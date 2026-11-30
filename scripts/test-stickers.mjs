@@ -170,9 +170,10 @@ console.log('## MCP 工具描述存在性');
 {
   const mcp = fs.readFileSync(path.join(ROOT, 'src', 'mcp-snowluma-safe.js'), 'utf8');
   ok(mcp.includes('registerActionGroupTools') && mcp.includes('actionsForPlatform'), 'MCP 的动作组按平台声明注册（枚举只来自声明）');
-  ok(mcp.includes('ACT_IMPLS'), 'MCP 只保留 act 各 op 的实现表（不再各写一份 op 清单）');
+  ok(!mcp.includes('ACT_IMPLS'), 'MCP 不再保存第二份实现表');
+  const declaration = fs.readFileSync(path.join(ROOT, 'src', 'user-side', 'adapters', 'qq', 'action-groups.mjs'), 'utf8');
   for (const op of ['list_stickers', 'get_sticker_image', 'collect_sticker', 'sticker_note', 'set_sticker_remark', 'send_sticker']) {
-    ok(mcp.includes(`${op}: {`), `实现表覆盖 ${op}`);
+    ok(declaration.includes(`op: '${op}'`), `声明覆盖 ${op}`);
   }
   // 备注与本地认知合并进 act 的动作面：单独的 host 工具不再存在，免得两套口径各写一套校验。
   for (const name of ['qq_sticker_note', 'qq_set_sticker_remark']) {

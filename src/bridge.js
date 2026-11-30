@@ -2362,13 +2362,13 @@ let mediaSweepTimer = null;
         ? { text: FOLD_TEXT, collapsed: true }
         : (ctx.stickerStableText || ''))
     });
-    // 「这一轮要不要配一张」是行动决策，放在末尾的行动槽，模型收尾前才会真把它当选项；
-    // 稳定部分折成引用后它仍然每轮可见，不跟着一起消失。
+    // 「这一轮要不要配一张」是这一轮的情境，跟参与度、唤醒条件放一起；放在末尾的行动槽里
+    // 会让它读起来像一条动作说明。稳定部分折成引用后它仍然每轮可见，不跟着一起消失。
     registerCoreBlock({
-      id: 'core-sticker-nudge', label: '表情提醒', tag: 'actions', priority: 85,
+      id: 'core-sticker-nudge', label: '表情提醒', tag: 'situation', priority: 240,
       profiles: ['wake', 'continuity'], timing: 'every-wake',
-      render: ({ stickerNudgeText } = {}) => (
-        cfg.promptBlocks?.['core-stickers']?.enabled === false ? '' : (stickerNudgeText || '')
+      render: ({ stickerLiveText } = {}) => (
+        cfg.promptBlocks?.['core-stickers']?.enabled === false ? '' : (stickerLiveText || '')
       )
     });
     // 段内续谈的正文：续期只带「上一句 + 这段时间的新消息」，所以它自己就是一个块——
@@ -4803,9 +4803,9 @@ let mediaSweepTimer = null;
   /**
    * 按平台行为声明的提示词块渲染一段文本。
    *
-   * 块的类别、标题、优先级、变量填充全由行为负责（QQ 的实现住在
+   * 文本、变量填充由行为负责（QQ 的实现住在
    * src/user-side/adapters/qq/sticker/behavior.mjs，文案模板仍是 sticker.md / sticker-live.md）；
-   * 核心只按 id 取块并把 vars 递进去，不认识「表情」二字的含义。
+   * 块放在哪个标签、排第几由核心自己的块决定，核心不认识「表情」二字的含义。
    */
   function stickerBlock(id, key) {
     const behavior = stickerBehavior();
@@ -15858,7 +15858,7 @@ let mediaSweepTimer = null;
       // 操作者预写的「初始提示词」只在首次唤醒给（之后它已经在这条会话上下文里了）。
       initialPromptText: reason === 'bootstrap' ? formatInitialPromptV2(key) : '',
       stickerStableText: stickerStableRenderedV2(key, blockPlan?.sticker),
-      stickerNudgeText: stickerLiveTextV2(key),
+      stickerLiveText: stickerLiveTextV2(key),
       memoryQuery: memoryQueryV2(st),
       peopleText: ext.peopleBlockFor(key, presentIds),
       participationText: formatParticipationV2(st),

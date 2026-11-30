@@ -16,6 +16,7 @@ import {
 } from '../src/user-side/behavior.mjs';
 import { createQqStickerBehavior, qqStickerBehavior } from '../src/user-side/adapters/qq/sticker/behavior.mjs';
 import { actionGroupsOf } from '../src/user-side/action-groups.mjs';
+import { createPromptTexts } from '../src/runtime/prompt-texts/registry.mjs';
 
 const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'sticker-behavior-'));
 
@@ -195,7 +196,6 @@ test('改备注：写后回读不一致时明确说平台没接受', async () =>
 });
 
 const liveBlockOf = (behavior) => behavior.declarations.promptBlocks.find((block) => block.id === 'sticker-live');
-const liveRender = (vars) => (vars?.['sticker.nudge'] ? `- 表情：${vars['sticker.nudge']}` : '');
 
 test('提醒概率不再被取整：0.8 也能命中', async () => {
   const dir = tmp();
@@ -203,12 +203,14 @@ test('提醒概率不再被取整：0.8 也能命中', async () => {
   const behavior = createQqStickerBehavior();
   behavior.bindRuntime(ctxOf(dir, {
     behaviorOf: () => ({ sticker: { enabled: true, nudgeChance: 0.8 }, platform: {} }),
-    promptTexts: { render: (_id, vars) => liveRender(vars) },
+    promptTexts: createPromptTexts(),
     random: () => 0.1,
   }));
 
   const line = liveBlockOf(behavior).render({ key: 'qq:group:1' });
-  assert.match(line, /对方刚发来表情/, '0.8 的概率不能被 Math.floor 压成 0');
+  assert.match(line, /表情包发送提醒/);
+  assert.match(line, /sticker（op=send_sticker）/);
+  assert.match(line, /按照概率（0\.8）本轮应当发送表情包/, '0.8 的概率不能被 Math.floor 压成 0');
 });
 
 test('收藏提醒：有人发来新表情时按配置提一句，同一条只提一次', async () => {
@@ -225,11 +227,16 @@ test('收藏提醒：有人发来新表情时按配置提一句，同一条只�
       isSelf: false,
       media: [{ kind: 'sticker', ref: { url: 'https://public.invalid/new.png' } }],
     }],
-    promptTexts: { render: (_id, vars) => liveRender(vars) },
+    promptTexts: createPromptTexts(),
+    // 发送提醒这一轮不命中，只验收藏那一条。
+    random: () => 0.99,
   }));
 
   const first = liveBlockOf(behavior).render({ key: 'qq:group:1' });
-  assert.match(first, /有人发了表情，想收就 sticker（op=collect_sticker，messageId=7，remark=…）；不收就正常回。/);
+  assert.match(first, /表情包收藏提醒/);
+  assert.match(first, /sticker（op=collect_sticker）/);
+  assert.match(first, /messageId=7/);
+  assert.match(first, /按照概率（1）本轮应尝试收藏表情包/);
   assert.equal(liveBlockOf(behavior).render({ key: 'qq:group:1' }), '', '同一条表情不再重复提醒');
 });
 
@@ -245,7 +252,7 @@ test('收藏提醒：关掉收藏或库里已有这张时不提', async () => {
       isSelf: false,
       media: [{ kind: 'sticker', ref: { url: 'https://public.invalid/new.png' } }],
     }],
-    promptTexts: { render: (_id, vars) => liveRender(vars) },
+    promptTexts: createPromptTexts(),
   }));
 
   assert.equal(liveBlockOf(behavior).render({ key: 'qq:group:1' }), '', '收藏功能关掉就不提');

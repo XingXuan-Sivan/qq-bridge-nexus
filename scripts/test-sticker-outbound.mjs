@@ -144,12 +144,12 @@ await test('旧通道退场：media.type=sticker 与 reactions sticker: 都当�
   assert.deepEqual(marked.json.messages, ['[[表情:东西]]']);
 });
 
-await test('提示词：发行指向 sticker（op=send_sticker），提醒行不带标记', async ({ h }) => {
+await test('提示词：发行指向 sticker（op=send_sticker），提醒行不带标记', { behavior: { sticker: { enabled: true, nudgeChance: 1 } } }, async ({ h }) => {
   const block = h.stickerBlockTextV2(KEY);
   assert.match(block, /- 发：想配一张时，单独调 sticker（op=send_sticker）/);
   assert.equal(block.includes('[[表情:'), false, '正文标记已经不存在');
-  const nudge = block.split('\n').find((item) => item.startsWith('- 表情：')) ?? '';
-  assert.match(nudge, /对方刚发来表情、这话有情绪\/梗、或三五轮没配过，就先发一张再回。发用 sticker（op=send_sticker）/);
+  const nudge = block.split('\n').find((item) => item.startsWith('- 表情包发送提醒：')) ?? '';
+  assert.match(nudge, /就用 sticker（op=send_sticker） 主动发送。按照概率（1）本轮应当发送表情包/);
   assert.equal(nudge.includes('[['), false);
 });
 

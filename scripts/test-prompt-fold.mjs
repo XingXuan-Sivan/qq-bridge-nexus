@@ -87,7 +87,7 @@ test('② 端到端：完整 → 折叠 → 改了重新完整；引导总完整
     await h.deliverPrompt(GROUP, '', { wakeReason: 'atMention' });
     assert.match(last(), /收藏里有 1 个表情/, '首轮给完整机制');
     assert.match(last(), /- 发：想配一张时/, '许可常驻：机制每轮都在');
-    assert.match(last(), /- 表情：对方刚发来表情/, 'p=100 每轮都提');
+    assert.match(last(), /表情包发送提醒：不要一直不发表情包/, 'p=100 每轮都提');
     await h.deliverPrompt(GROUP, '', { wakeReason: 'atMention' });
     assert.ok(last().includes(FOLD_TEXT), '稳定部分没变就给折叠态');
     assert.equal(last().includes('收藏里有 1 个表情'), false, '不再重复整段机制');

@@ -38,13 +38,19 @@ export const KNOWN_VARIABLES = Object.freeze([
   'act.hint',
   'presence.observeMs',
   'cap.reactions',
-  // 表情包：稳定机制（库条数、发起/收藏动作）与每轮会变的动态行（参考名字、提醒）分两个模板，
-  // 前者进折叠指纹，后者不进。
+  // 表情包：稳定机制（库条数、发起/收藏动作）与每轮会变的动态行（参考名字、概率提醒）分两个模板，
+  // 前者进折叠指纹，后者不进。提醒里的动作名与概率都是变量：配置写多少就渲染多少。
   'sticker.total',
   'sticker.sample',
-  'sticker.nudge',
   'sticker.send',
   'sticker.collect',
+  'sticker.send_on',
+  'sticker.send_op',
+  'sticker.send_chance',
+  'sticker.collect_on',
+  'sticker.collect_op',
+  'sticker.collect_chance',
+  'sticker.collect_message_id',
   'tool.admin_prompt',
   'wake.reason',
   'wake.batch',

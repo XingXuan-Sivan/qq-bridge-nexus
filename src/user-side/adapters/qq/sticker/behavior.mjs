@@ -601,22 +601,18 @@ export function createQqStickerBehavior() {
     return typeof opName === 'function' ? String(opName('sticker', 'send_sticker')).trim() : '';
   }
 
-  /** 提醒行：按概率决定这一轮说不说，但说不说都不影响「能不能发」。 */
-  function nudgeText(key) {
+  /** 发送提醒：按概率决定这一轮提不提，命中才渲染；概率值本身进提示词，配置多少就写多少。 */
+  function sendNudge(key) {
     const behavior = state.rt.behaviorOf?.(key) ?? {};
     const chance = clamp01(behavior?.sticker?.nudgeChance, 0.2);
-    if (chance <= 0) return '';
-    const send = sendOpName();
-    const line = send
-      ? `对方刚发来表情、这话有情绪/梗、或三五轮没配过，就先发一张再回。发用 ${send}，ref 写一句意思；否则正常回。`
-      : '对方刚发来表情、这话有情绪/梗、或三五轮没配过，就先发一张再回；否则正常回。';
-    if (chance >= 1) return line;
+    const op = sendOpName();
+    if (chance <= 0 || !op) return null;
     const session = state.rt.stateOf?.(key);
     const cached = session?.stickerNudge;
-    if (cached && cached.chance === chance) return cached.nudge;
-    const nudge = random() < chance ? line : '';
-    if (session) session.stickerNudge = { chance, nudge };
-    return nudge;
+    if (cached && cached.chance === chance) return cached.hit ? { op, chance } : null;
+    const hit = chance >= 1 || random() < chance;
+    if (session) session.stickerNudge = { chance, hit };
+    return hit ? { op, chance } : null;
   }
 
   /** 收藏动作的名字：与发送一样现算，不写死工具名。 */
@@ -648,25 +644,24 @@ export function createQqStickerBehavior() {
     return known ? null : { messageId };
   }
 
-  /** 收藏提醒：只在「有人刚发了表情、库里还没有」时出现，概率可配。 */
-  function collectNudgeText(key) {
+  /** 收藏提醒：只在「有人刚发了表情、库里还没有」时出现，概率可配；命中才渲染。 */
+  function collectNudge(key) {
     const behavior = state.rt.behaviorOf?.(key) ?? {};
-    if (!collectPolicyOf(behavior?.platform).enabled) return '';
+    if (!collectPolicyOf(behavior?.platform).enabled) return null;
     const chance = clamp01(behavior?.sticker?.collectNudgeChance, 0.3);
-    if (chance <= 0) return '';
+    const op = collectOpName();
+    if (chance <= 0 || !op) return null;
     const candidate = collectCandidate(key);
-    if (!candidate) return '';
-    if (chance < 1 && !(random() < chance)) return '';
-    const collect = collectOpName();
-    const call = collect.includes('）')
-      ? collect.replace(/）$/, `，messageId=${candidate.messageId}，remark=…）`)
-      : collect;
-    const line = call
-      ? `有人发了表情，想收就 ${call}；不收就正常回。`
-      : '有人发了表情，想收就收进收藏；不收就正常回。';
+    if (!candidate) return null;
     const session = state.rt.stateOf?.(key);
+    const cached = session?.stickerCollectNudge;
+    const hit = cached && cached.chance === chance && cached.messageId === candidate.messageId
+      ? cached.hit
+      : chance >= 1 || random() < chance;
+    if (session) session.stickerCollectNudge = { chance, messageId: candidate.messageId, hit };
+    if (!hit) return null;
     if (session) session.stickerCollectAsked = candidate.messageId;
-    return line;
+    return { op, chance, messageId: candidate.messageId };
   }
 
   /** 稳定块：常驻协议 + 参考名单 + 收藏提示。 */
@@ -689,8 +684,18 @@ export function createQqStickerBehavior() {
   /** 活块：这一轮要不要提一句（抽样与概率都在这里）。发送与收藏各掷一次，谁中了提谁。 */
   function liveText(key) {
     if (!enabledFor(key) || !capabilityOk() || !state.entries.length) return '';
-    const nudge = [nudgeText(key), collectNudgeText(key)].filter(Boolean).join(' ');
-    return state.rt.promptTexts?.render?.('sticker-live', { 'sticker.nudge': nudge }) ?? '';
+    const send = sendNudge(key);
+    const collect = collectNudge(key);
+    if (!send && !collect) return '';
+    return state.rt.promptTexts?.render?.('sticker-live', {
+      'sticker.send_on': Boolean(send),
+      'sticker.send_op': send?.op ?? '',
+      'sticker.send_chance': send ? String(send.chance) : '',
+      'sticker.collect_on': Boolean(collect),
+      'sticker.collect_op': collect?.op ?? '',
+      'sticker.collect_chance': collect ? String(collect.chance) : '',
+      'sticker.collect_message_id': collect?.messageId ?? '',
+    }) ?? '';
   }
 
   // ── 补说明任务 ────────────────────────────────────────────────────────────
@@ -879,9 +884,12 @@ export function createQqStickerBehavior() {
         { op: 'set_sticker_remark', summary: '设置表情备注', requires: ['setStickerRemark'] },
         { op: 'send_sticker', summary: '发一张收藏的表情（ref 写 id 或一句想说意思）', requires: ['sendSticker'] },
       ],
+      // 块放在哪个标签、什么顺序由核心的 core-stickers / core-sticker-nudge 决定：
+      // 这里只声明「哪段文本」以及它是稳定部分还是每轮会变的部分。
       promptBlocks: [
-        { id: 'sticker', role: 'stable', tag: 'resources', priority: 170, render: ({ key }) => stableText(key) },
-        { id: 'sticker-live', role: 'live', tag: 'resources', priority: 171, render: ({ key }) => liveText(key) },
+        { id: 'sticker', role: 'stable', render: ({ key }) => stableText(key) },
+        // 收/发表情的概率提醒是「这一轮」的情境，核心把它放进 <situation>。
+        { id: 'sticker-live', role: 'live', render: ({ key }) => liveText(key) },
       ],
       // 控制台接口：只保留补说明（读进度 / 起一轮），鉴权在核心。
       httpRoutes: [

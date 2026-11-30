@@ -90,13 +90,13 @@ QQ 的实现把库、收藏、备注、发送、补说明、台账全部放在 `
 | 位置 | 内容 |
 |---|---|
 | `src/runtime/prompt-texts/sticker.md` | 稳定块：收藏条数、可用表情、`- 收：`（`act op=collect_sticker`）、`- 发：`（`act op=send_sticker`） |
-| `src/runtime/prompt-texts/sticker-live.md` | 动态块：`- 表情：<发送判据>…` 与/或 `<收藏提醒>`（动作名现算，不写死；两个概率各自掷） |
+| `src/runtime/prompt-texts/sticker-live.md` | 动态块（进 `<situation>`）：`- 表情包发送提醒：…` 与/或 `- 表情包收藏提醒：…`；工具名、概率、messageId 都是变量，两个概率各自掷 |
 | `profiles/platforms/qq/mechanics.md` | 机制细节（什么算一条、怎么读图） |
 | `profiles/platforms/qq/style.md` | 语感：什么时候配、频率、斗图分寸 |
 
-- 块的 id 与角色由平台声明（`sticker` = stable、`sticker-live` = live），核心按 `role` 取块，不认字面 id。
+- 块的 id 与角色由平台声明（`sticker` = stable、`sticker-live` = live），核心按 `role` 取块，不认字面 id；**放在哪个标签由核心决定**：稳定部分进 `<resources>`（`core-stickers`），提醒进 `<situation>`（`core-sticker-nudge`）。
 - 参考名单每 `sampleEveryWakes` 轮换一批，取 `samplePerTurn` 条。
-- 动态行不是「许可」而是**行动判据**（什么时候该发、不发也别硬发）；`nudgeChance=0` 时不出现，但发送动作始终可用。
+- 动态行不是「许可」而是**行动判据**（什么时候该发、不发也别硬发）；`nudgeChance=0` 时不出现，但发送动作始终可用。提醒里的概率就是 `nudgeChance` 本身（不写死 0.2/0.8），文案见 `sticker-live.md`。
 - 收藏提醒（`collectNudgeChance`，默认 0.3）只在「最近一条别人发的表情、库里还没有、同一条没提过」时出现；`stickerCollectEnabled=false` 或概率 0 时不出现。
 - 没有「上一轮没配上」的残留提醒：没配上当场就告诉模型。
 

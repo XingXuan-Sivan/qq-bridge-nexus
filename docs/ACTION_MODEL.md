@@ -290,12 +290,12 @@ export const actionGroups = [
     summary: '表情包：看收藏、看图像、收藏、加备注、发出去。',
     requires: ['listStickers'],
     ops: [
-      { op: 'list_stickers',      label: '查看收藏',   summary: '看收藏的表情，可按备注/说明/别名搜', requires: ['listStickers'],      params: [...], call: (args) => stickerCall('list_stickers', {...}) },
-      { op: 'get_sticker_image',  label: '查看表情图', summary: '把某个表情的图直接看一眼',            requires: ['getStickerImage'],   params: [...], call: (args) => stickerCall('get_sticker_image', {...}, 180000), render: (data) => ({ content: [/* 文本 + 图片 */] }) },
-      { op: 'collect_sticker',    label: '收藏表情',   summary: '把刚看到的表情收进收藏，可顺手记含义', requires: ['collectSticker'],    params: [...], call: (args) => stickerCall('collect_sticker', {...}) },
-      { op: 'sticker_note',       label: '记表情含义', summary: '记一句这张表情什么意思',              requires: ['stickerNote'],       params: [...], call: (args) => stickerCall('sticker_note', {...}) },
-      { op: 'set_sticker_remark', label: '设置备注',   summary: '改账号侧的备注',                      requires: ['setStickerRemark'],  params: [...], call: (args) => stickerCall('set_sticker_remark', {...}) },
-      { op: 'send_sticker',       label: '发表情',     summary: '按 id 或按一句想表达的意思发出去',     requires: ['sendSticker'],       params: [...], call: (args) => stickerCall('send_sticker', {...}), render: (data) => (data?.miss === true ? { content: [{ type: 'text', text: data.text }] } : null) },
+      { op: 'list_stickers',      label: '查看收藏',   summary: '看收藏的表情，可按备注/说明/别名搜', requires: ['listStickers'],      params: [...], call: (args) => stickerCall('list_stickers', {...}, args.key, args.token) },
+      { op: 'get_sticker_image',  label: '查看表情图', summary: '把某个表情的图直接看一眼',            requires: ['getStickerImage'],   params: [...], call: (args) => stickerCall('get_sticker_image', {...}, args.key, args.token, 180000), render: (data) => ({ content: [/* 文本 + 图片 */] }) },
+      { op: 'collect_sticker',    label: '收藏表情',   summary: '把刚看到的表情收进收藏，可顺手记含义', requires: ['collectSticker'],    params: [...], call: (args) => stickerCall('collect_sticker', {...}, args.key, args.token) },
+      { op: 'sticker_note',       label: '记表情含义', summary: '记一句这张表情什么意思',              requires: ['stickerNote'],       params: [...], call: (args) => stickerCall('sticker_note', {...}, args.key, args.token) },
+      { op: 'set_sticker_remark', label: '设置备注',   summary: '改账号侧的备注',                      requires: ['setStickerRemark'],  params: [...], call: (args) => stickerCall('set_sticker_remark', {...}, args.key, args.token) },
+      { op: 'send_sticker',       label: '发表情',     summary: '按 id 或按一句想表达的意思发出去',     requires: ['sendSticker'],       params: [...], call: (args) => stickerCall('send_sticker', {...}, args.key, args.token), render: (data) => (data?.miss === true ? { content: [{ type: 'text', text: data.text }] } : null) },
     ],
   },
 ];
@@ -313,6 +313,8 @@ export const actionGroups = [
 | `failure` | 失败文案前缀 | MCP 拼错误 |
 
 没有 `dispatch`：`call` 已经写明请求打到哪，再声明一次「由谁执行」就是第二份真相。
+
+`/api/socialV2/act` 的体里必须同时有 `key`、`token`、`group`、`op`：入口用 `key` 定位会话、用 `token` 校验 agent，缺一个就是 400。`stickerCall(op, args, key, token, timeoutMs?)` 的中间两个参数就是这两个，不能只把 `group`/`op` 拼进去。
 
 文案分工：`description` 只说「什么时候用、为什么、有什么行为约束」，不重复字段细节；字段是什么、取值范围、默认值、从哪取，只写在 `params[].describe`。这两处各说一遍，模型看到的是两段近义文字，改一处忘一处就会出现自相矛盾的说明。
 

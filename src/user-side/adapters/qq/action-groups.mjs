@@ -10,11 +10,14 @@ import { registerActionGroups } from '../../action-groups.mjs';
 const KEY = { name: 'key', type: 'key' };
 const TOKEN = { name: 'token', type: 'token' };
 
-/** 表情动作统一走 act 分派路由：group 与 op 都在体里，参数收在 args 中。 */
-function stickerCall(op, args, timeoutMs) {
+/**
+ * 表情动作统一走 act 分派路由：会话 key/token 与 group/op 都在体里，参数收在 args 中。
+ * key/token 必须随体发：桥接的 act 入口用体里的 key 定位会话、用体里的 token 校验 agent。
+ */
+function stickerCall(op, args, key, token, timeoutMs) {
   return {
     path: '/api/socialV2/act',
-    body: { group: 'sticker', op, args },
+    body: { key, token, group: 'sticker', op, args },
     timeoutMs,
   };
 }
@@ -71,7 +74,7 @@ export const actionGroups = [
           query: args.query ? String(args.query) : '',
           count: args.count,
           refresh: args.refresh === true,
-        }),
+        }, args.key, args.token),
         failure: '获取表情列表失败',
       },
       {
@@ -86,7 +89,7 @@ export const actionGroups = [
           TOKEN,
           { name: 'stickerId', type: 'string', describe: '表情标识：emoji_id / md5 / 图片 URL（来自 sticker（op=list_stickers））' },
         ],
-        call: (args) => stickerCall('get_sticker_image', { stickerId: String(args.stickerId) }, 180000),
+        call: (args) => stickerCall('get_sticker_image', { stickerId: String(args.stickerId) }, args.key, args.token, 180000),
         render: (data, args) => {
           const image = data?.data?.image;
           if (!image?.data || !image?.mimeType) {
@@ -122,7 +125,7 @@ export const actionGroups = [
           remark: args.remark || '',
           note: args.note || '',
           aliases: args.aliases || [],
-        }),
+        }, args.key, args.token),
         failure: '收藏表情失败',
       },
       {
@@ -143,7 +146,7 @@ export const actionGroups = [
           stickerId: String(args.stickerId),
           note: args.note || '',
           tags: args.tags || [],
-        }),
+        }, args.key, args.token),
         failure: '记录表情含义失败',
       },
       {
@@ -162,7 +165,7 @@ export const actionGroups = [
         call: (args) => stickerCall('set_sticker_remark', {
           stickerId: String(args.stickerId),
           remark: String(args.remark ?? ''),
-        }),
+        }, args.key, args.token),
         failure: '设置表情备注失败',
       },
       {
@@ -177,7 +180,7 @@ export const actionGroups = [
           TOKEN,
           { name: 'ref', type: 'string', describe: '表情 id，或一句你想表达的意思（情绪、动作或梗）' },
         ],
-        call: (args) => stickerCall('send_sticker', { ref: String(args.ref ?? '') }),
+        call: (args) => stickerCall('send_sticker', { ref: String(args.ref ?? '') }, args.key, args.token),
         render: (data) => {
           // 没配上不是错误：把候选原样交给模型，跟工具描述里「换一个再试」保持一致。
           if (data?.miss === true && typeof data.text === 'string') {

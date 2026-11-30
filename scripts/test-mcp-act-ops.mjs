@@ -45,6 +45,20 @@ const stickerSource = fs.readFileSync(path.join(ROOT, 'src', 'user-side', 'adapt
 check(mcpSource.includes('body.miss === true'), 'MCP 封装把 miss 识别为软结果而不是错误');
 check(stickerSource.includes('data?.miss === true'), 'send_sticker 把候选文本原样回给模型');
 
+// act 入口（src/bridge.js）用请求体里的 key 定位会话、用 body.token 校验 agent：
+// 声明里的 call 少写一个，工具就会以「key、group 和 op 不能为空」或「agent token 无效」失败。
+const leakyActCalls = declared
+  .flatMap((group) => group.ops.map((op) => ({ group: group.key, op: op.op, call: op.call })))
+  .filter((item) => typeof item.call === 'function')
+  .filter(({ call }) => {
+    const request = call({ key: 'probe-key', token: 'probe-token' });
+    if (request?.path !== '/api/socialV2/act') return false;
+    const body = request.body ?? {};
+    return body.key !== 'probe-key' || body.token !== 'probe-token' || !body.group || !body.op;
+  })
+  .map((item) => `${item.group}.${item.op}`);
+check(leakyActCalls.length === 0, '每个 act 动作的请求体都带 key/token/group/op', leakyActCalls.join('、'));
+
 const transport = new StdioClientTransport({
   command: NODE,
   args: [path.join(ROOT, 'src', 'mcp-snowluma-safe.js')],

@@ -128,7 +128,7 @@ import { textifyTransformer } from './media/transformers/textify.mjs';
 import { findRegistryPlatform, platformRegistrySnapshot, vetPlatformConfig } from './platforms/registry.mjs';
 // 平台清单与提示词变量都来自平台目录（C2b）：profiles/platforms/<id>/platform.yml 是唯一源，
 // src/ 里不再有内置平台清单，插件只能经 adapters:provide 注册一份「描述」。
-import { behaviorFieldSpecs, capabilityAllows, listAgentPlatformDirs, listPlatforms, readPlatformBehavior, readPlatformConversationTypes, readPlatformScheduling, readPlatformSegments, readPlatformTools, readAgentPlatformTools, restorePlatformBehavior, writePlatformBehavior, writePlatformScheduling } from './platforms/index.mjs';
+import { behaviorFieldSpecs, capabilityAllows, listAgentPlatformDirs, listPlatforms, readPlatformBehavior, readPlatformConversationTypes, readPlatformScheduling, readPlatformSegments, readPlatformTools, readAgentPlatformTools, readAgentPlatformSurface, restorePlatformBehavior, writePlatformBehavior, writePlatformScheduling } from './platforms/index.mjs';
 import { createAdapterRegistry } from './platforms/adapter-registry.mjs';
 import {
   INHERIT_PERMISSION,
@@ -141,7 +141,7 @@ import {
 } from './session/permission.mjs';
 import { toolCatalogSnapshot, TOOL_GROUPS, opNamesOf, declaredToolFlags } from './tools/catalog.mjs';
 // 动作名只在这张表里定义一次：提示词模板按平台能力位现算动作名与清单，不在文案里再写一遍。
-import { actionNamers, actionSummary } from './tools/actions.mjs';
+import { actionList, actionNamers } from './tools/actions.mjs';
 import { actionGroupsOf } from './user-side/action-groups.mjs';
 // 会话能用的工具：全局启用的 MCP 集合 + 权限说明，控制台读它算好的结果。
 import { sessionToolsCard } from './session/tools.mjs';
@@ -187,7 +187,7 @@ import { createBridgeExtensions, redactCredentials, memberEventFromNotice, proce
 import { createPluginKernel } from './plugins/kernel.mjs';
 // 内置段落的块化（P4 第一批）：与插件块共用同一套注册表语义，但用自己的预算，避免改变现有 prompt 长度。
 import { createPromptBlockRegistry, PROMPT_BLOCK_PROFILES } from './plugins/prompt-blocks.mjs';
-import { PROMPT_TAGS } from './runtime/prompt-vocab.mjs';
+import { PROMPT_TAGS, TAG_ATTR_VALUES } from './runtime/prompt-vocab.mjs';
 import { assembleParts } from './runtime/prompt-assembly.mjs';
 import { checkContract } from './runtime/prompt-contract.mjs';
 // 记忆 provider 注册表（docs/MEMORY_SUBSYSTEM.md）：注入只选一个 provider，同步直取、异步读预热缓存。
@@ -2421,11 +2421,13 @@ let mediaSweepTimer = null;
       render: (ctx) => {
         const vars = ctx.promptVars ?? {};
         if (!vars['act.list']) return '';
-        const base = promptTexts.render('actions', vars);
+        const mode = vars['act.mode'] ?? 'full';
         const folded = ['mechanics', 'style', 'sticker', 'slang']
           .filter((name) => ctx.blockPlan?.[name]?.mode === 'ref');
-        if (!folded.length || !vars['tool.admin_prompt']) return base;
-        return `${base}\n\n有一段只写了「和上次一样」：想看全文用 ${vars['tool.admin_prompt']}(section=…) 现取。`;
+        const tail = folded.length && vars['tool.admin_prompt']
+          ? `\n\n有一段只写了「和上次一样」：想看全文用 ${vars['tool.admin_prompt']}(section=…) 现取。`
+          : '';
+        return { text: promptTexts.render('actions', vars) + tail, attrs: { mode } };
       }
     });
 
@@ -15722,12 +15724,33 @@ let mediaSweepTimer = null;
    * 必填参数写进动作名：形如 turn_finish（terminal=…）。参数名只从 ACTIONS 的 required 取，
    * 模板因此不用再抄一遍 schema。
    */
+  /**
+   * 动作清单的细度：配置可覆盖，否则看对端有没有加载本服务的工具面。
+   *
+   * 对端能直接看到工具的 schema 时，清单里的 op 名是重复计费——只给组名与一句说明，
+   * 模型照样知道能做什么；对端拿不到工具面时才把 op 名一起列出来。
+   */
+  function actionsMode() {
+    const override = String(cfg.socialV2?.actions?.mode ?? '').trim();
+    if (TAG_ATTR_VALUES.mode.includes(override)) return override;
+    const surface = readAgentPlatformSurface({ root: AGENT_PLATFORMS_ROOT, id: activeAgentPlatformId() });
+    return surface === 'mcp' ? 'groups' : 'full';
+  }
+
+  /** 清单变短之后要交代「op 在哪看」，否则模型会以为一个工具只能做一件事。 */
+  function actionsHint(mode) {
+    return mode === 'full'
+      ? '参数以工具的 schema 为准，不要靠记忆猜。'
+      : 'op 与参数见工具的 schema：同一个工具里用 op 选具体动作。';
+  }
+
   function promptVarsV2(key, opts = {}) {
     const { available, nameOf, callShape, opName } = actionNamers(
       { flags: cfg.tools ?? {} },
       actionGroupsOf(platformIdOf(key))
     );
     const data = wakePromptData(key, opts.reason);
+    const mode = actionsMode();
     return {
       'act.say': nameOf('say'),
       'act.finish': callShape('turn_finish'),
@@ -15735,9 +15758,10 @@ let mediaSweepTimer = null;
       'act.snapshot': nameOf('inbox_snapshot'),
       'act.wait': opName('inbox_snapshot', 'wait'),
       'presence.observeMs': String(Math.max(0, Math.round(Number(schedulingPolicyV2().presence?.observeMs) || 0))),
-      // 清单一行一个动作：名字在前、摘要在后；多 op 的组把 op 与一句说明也列出来，
-      // 模型不必翻 schema 才知道有哪个 op。
-      'act.list': available.map((action) => actionSummary(action)).join('\n'),
+      // 清单按档给（full / groups / names），档位由对端工具面决定，见 actionsMode()。
+      'act.list': actionList(available, mode),
+      'act.mode': mode,
+      'act.hint': actionsHint(mode),
       // 只表达反应要靠 动作组里的动作；这组被裁掉时，提示词就别提反应。
       'cap.reactions': available.some((action) => action.key === 'poke'),
       'tool.admin_prompt': opName('admin', 'get_prompt'),

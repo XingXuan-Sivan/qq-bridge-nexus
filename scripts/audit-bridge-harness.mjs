@@ -95,7 +95,7 @@ import { loadSessionState, saveSessionState } from '../src/session/store.mjs';
 import { applyPatch, createProfile, createSessionDirectoryWriter, loadSessionDirectory, normalizeProfile } from '../src/session/directory.mjs';
 import { createAccessConfig, normalizeAccessConfig, normalizeAccessEntries, resolveAccess, resolveAccessSummary } from '../src/session/access.mjs';
 import { bumpGeneration, canEverRun, canStartUnprompted, checkSend, classifyDirect, currentGrant, describeGrant, isOwnerKey, markTurnOpen, matchKeywordTrigger, openTurn, releaseTurn, resetAdmission, setOwnerKey } from '../src/session/admission.mjs';
-import { behaviorFieldSpecs, capabilityAllows, listAgentPlatformDirs, listPlatforms, loadPlatform, readPlatformBehavior, readPlatformConversationTypes, readPlatformScheduling, readPlatformSegments, readPlatformTools, readAgentPlatformTools, restorePlatformBehavior, writePlatformBehavior, writePlatformScheduling, PLATFORM_TOOL_RISKS } from '../src/platforms/index.mjs';
+import { behaviorFieldSpecs, capabilityAllows, listAgentPlatformDirs, listPlatforms, loadPlatform, readPlatformBehavior, readPlatformConversationTypes, readPlatformScheduling, readPlatformSegments, readPlatformTools, readAgentPlatformTools, readAgentPlatformSurface, restorePlatformBehavior, writePlatformBehavior, writePlatformScheduling, PLATFORM_TOOL_RISKS } from '../src/platforms/index.mjs';
 // 调度配置的默认预设与翻译函数：夹具里平台档案缺省，直接用内核默认。
 import { toEnginePolicy, schedulingToFlat, schedulingFieldSpecs, presetOfScheduling, SCHEDULING_PRESET_CHOICES, SCHEDULING_PRESETS, SCHEDULING_PRESET_VALUES, behaviorSchedulingSpecs, behaviorSchedulingValues, schedulingPatchFromFlat, resolveSchedulingConfig, quoteAllowedFor, quoteDropReasonFor } from '../src/scheduling/config.mjs';
 // 会话工具卡（S6）：/profile 的 tools 字段由它算，夹具剥 import 后要按同名补回。
@@ -175,7 +175,7 @@ import { createSnowlumaHealth } from '../src/upstream/snowluma-health.mjs';
 import { resolveConnectionUpdate } from '../src/upstream/snowluma-conn-update.mjs';
 import { buildCommandsPayload } from '../src/commands/payload.mjs';
 import { createPromptBlockRegistry, PROMPT_BLOCK_ID_RE, PROMPT_BLOCK_PROFILES } from '../src/plugins/prompt-blocks.mjs';
-import { PROMPT_TAGS } from '../src/runtime/prompt-vocab.mjs';
+import { PROMPT_TAGS, TAG_ATTR_VALUES } from '../src/runtime/prompt-vocab.mjs';
 import { assembleParts } from '../src/runtime/prompt-assembly.mjs';
 import { checkContract } from '../src/runtime/prompt-contract.mjs';
 // 唤醒提示词台账：bridge 直接 import，夹具按同名补回。
@@ -638,7 +638,7 @@ export async function bridgeHarness({ config = {}, savedState, files = {}, globa
     ...schedulingDispatcher,
     ...schedulingHeat,
     ...platformPromptLib,
-    listAgentPlatformDirs, listPlatforms, loadPlatform, readPlatformTools, readAgentPlatformTools, PLATFORM_TOOL_RISKS,
+    listAgentPlatformDirs, listPlatforms, loadPlatform, readPlatformTools, readAgentPlatformTools, readAgentPlatformSurface, PLATFORM_TOOL_RISKS,
     sessionToolsCard,
   actionGroupsOf,
     // 平台配置（C2）：形状校验、读归一与派生视图都是纯函数，用真实现。
@@ -782,6 +782,7 @@ createPromptBlockRegistry,
 PROMPT_BLOCK_ID_RE,
 PROMPT_BLOCK_PROFILES,
 PROMPT_TAGS,
+TAG_ATTR_VALUES,
 assembleParts,
 checkContract,
 createPromptBudgetLog,

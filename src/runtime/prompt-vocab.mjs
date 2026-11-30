@@ -25,8 +25,9 @@ export const OUTER_TAG = 'bridge-context';
 export const DELIVERY_TAGS = Object.freeze(['resident', 'ondemand']);
 
 // 属性只表达状态，不表达来源。来源记台账与控制台，不进正文。
-export const TAG_ATTRS = Object.freeze(['collapsed', 'truncated']);
-export const TAG_ATTR_VALUES = Object.freeze({ collapsed: ['1'], truncated: ['1'] });
+// `mode` 只出现在 <actions>：它告诉模型这一节的清单给到多细，值域固定三档。
+export const TAG_ATTRS = Object.freeze(['collapsed', 'truncated', 'mode']);
+export const TAG_ATTR_VALUES = Object.freeze({ collapsed: ['1'], truncated: ['1'], mode: ['full', 'groups', 'names'] });
 
 export const TAG_NAME_RE = /^[a-z][a-z0-9-]{1,39}$/;
 

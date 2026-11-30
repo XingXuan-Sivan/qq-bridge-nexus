@@ -95,8 +95,12 @@ export const PROMPT_TAGS = Object.freeze([
 ]);
 export const OUTER_TAG = 'bridge-context';
 export const DELIVERY_TAGS = Object.freeze(['resident', 'ondemand']);
-export const TAG_ATTRS = Object.freeze(['collapsed', 'truncated']);
-export const TAG_ATTR_VALUES = Object.freeze({ collapsed: ['1'], truncated: ['1'] });
+export const TAG_ATTRS = Object.freeze(['collapsed', 'truncated', 'mode']);
+export const TAG_ATTR_VALUES = Object.freeze({
+  collapsed: ['1'],
+  truncated: ['1'],
+  mode: ['full', 'groups', 'names'],   // 只有 <actions> 用：清单给到多细
+});
 export const TAG_NAME_RE = /^[a-z][a-z0-9-]{1,39}$/;
 
 export function isPromptTag(name)        // name ∈ PROMPT_TAGS
@@ -200,7 +204,8 @@ export const WAKE_PARTS = Object.freeze(PROMPT_TAGS.map((tag) => ({
  */
 export function assembleParts(parts = [])
 
-type Part    = { tag, text, contributors?: Contributor[], collapsed?: boolean, truncated?: boolean, priority?: number }
+type Part    = { tag, text, contributors?: Contributor[], collapsed?: boolean, truncated?: boolean,
+                 attrs?: Record<string,string>, priority?: number }
 type Contributor = { id, owner, priority?: number }
 type OutPart = { tag, chars: number, status: 'full'|'collapsed'|'truncated'|'empty'|'merged',
                  contributors: string[] }
@@ -211,12 +216,14 @@ type OutPart = { tag, chars: number, status: 'full'|'collapsed'|'truncated'|'emp
 1. **分组**：按 `tag` 归档，`plugin` 例外——`plugin` 按 `contributors[0].id` 再分组，因为不同插件的内容不能混成一段（保留各自边界）。
 2. **组内排序**：按 `part.priority ?? 100` 升序，并列按 `contributors[0].id` 字典序。
 3. **组内合并**：`texts.filter(Boolean).map(trim).join('\n\n')`；单条时 `status='full'`，多条时 `status='merged'`。
-4. **生成片段**：`<tag>…</tag>`；`collapsed` → `<tag collapsed="1">…</tag>`；`truncated` 同理；两者可同时出现（顺序固定：`collapsed` 在前）。
+4. **生成片段**：`<tag>…</tag>`；`collapsed` → `<tag collapsed="1">…</tag>`；`truncated` 同理；`part.attrs` 里通过 `TAG_ATTR_VALUES` 白名单的键按 `TAG_ATTRS` 顺序补上（当前只有 `mode`）。顺序固定：`collapsed` → `truncated` → `mode`。
 5. **空组**：合并结果为空 → 整组丢弃，不输出空标签；若 `WAKE_PARTS` 里该 tag `required` → 记入 `missing`。
 6. **拼接**：按 `WAKE_PARTS` 顺序 `join('\n\n')`。
 7. **包外层**：结果非空则 `<bridge-context>\n…\n</bridge-context>`；为空返回 `{ text: '', parts: [], missing }`（不输出空外层）。
 8. **自检**：拼完用 `parseMarkup(text, { kind: 'assembly' })` 复验一次，`!ok` 直接抛 `AssemblyError(errors)`——装配器自己产出非法结构属于 bug，必须当场炸，不能投出去。
 9. **不计数、不写台账**：审计由调用方 `bridge.js` 交给 `prompt-budget.mjs`（职责分离，预览才不会污染统计）。
+
+`attrs` 的来源：块的 `render` 可以返回 `{ text, attrs }`（`prompt-blocks.mjs` 的 `readRender` 归一），`attrs` 透传到部件；装配器只认 `TAG_ATTR_VALUES` 里的键与值，别的键静默丢弃（属性是展示用的，写错不该污染成品）。当前只有 `core-actions` 用它声明清单档位。
 
 ### 5.3 `clipToBoundary`
 

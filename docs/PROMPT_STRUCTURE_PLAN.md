@@ -214,7 +214,8 @@
 | DEV-079 | 2026-11-30 | 收尾 | 计划里没有这一项 | `scripts/audit-bridge-harness.mjs` 的依赖注入表第二次漏了新导入 `createTurnArchive`，六条 bridge 用例同时红 | 该夹具会剥掉 `src/bridge.js` 的 import 再按名单注入，任何新增导入都必须补进表里；错法与 B4 的 `checkContract` 一模一样 | 夹具维护 | 已补 import 与注入表一行；`node --check`、导入自检、`test-audit` 转绿。教训：以后改 `bridge.js` 的 import，同一批就要改夹具 |
 | DEV-080 | 2026-11-30 | 收尾 | 指标口径未定义 | 把口径常量放在两处并写明：`SUMMARY_WORDS`/`HOST_WORDS`/`CHARS_LIST_LIMIT` 在模块里（运行期计数用），`LONG_REPLY_CHARS=80` 在审计脚本里（判据用） | 运行期只计数、脚本才判定，是为了让「多少字算长」这类阈值不必重启进程就能改，同时保证写的与算的同一套 | 口径分层 | 已写在脚本尾注：分条数、单条最长、空格断句、腔调词命中的定义；口径变了要连历史数据一起重新理解 |
 | DEV-081 | 2026-11-30 | 收尾 | 标签之间不空行只改了装配层 | 内层标签的空行来自资产文件本身：新增 `normalizeTagSpacing()`（`src/runtime/prompt-markup.mjs`），装配器在合并时统一去掉「纯标签行」旁边的空行，同时清掉 `mechanics.md` / `style.md` 及两份出厂副本里 4 + 11 个空行；正文段落之间的空行保留 | 同一份约定要在四个地方各写一遍就会不一致，交给一个函数；资产文件清一遍是为了让人读到的与模型读到的相同 | 成品 `default.atMention` 从 3325 字降到 3311 字；`scripts/test-platform-prompt.mjs` 的长度下限从 900 调到 850（它只防整篇被清空） | 不为排版偏好加断言：约定写进 `PROMPT_STRUCTURE_SPEC.md` 的「排版约定」，测试只保留内容与契约检查 |
-> 设计阶段记录 DEV-001…DEV-025，实现期从 DEV-026 起逐条追加；当前已登记到 DEV-081。
+| DEV-082 | 2026-11-30 | 收尾 | `<actions>` 只有一种形态，动作清单每轮都把 op 名重复讲一遍 | 标签属性扩到第三个 `mode`（`full` / `groups` / `names`），值域进 `TAG_ATTR_VALUES`；块的 `render` 可返回 `{ text, attrs }`，`readRender` 归一后由装配器渲染属性；档位由 `agent-platform.yml` 的 `toolSurface` 决定（`mcp` → `groups`），`socialV2.actions.mode` 可覆盖；模板尾句改成 `{{act.hint}}` 随档变化 | 属性从「只表达状态」变成「也表达粒度」，仍不进契约、不参与校验；黄金夹具里动作清单 820 → 214 字，全文 3325 → 2943 字 |
+> 设计阶段记录 DEV-001…DEV-025，实现期从 DEV-026 起逐条追加；当前已登记到 DEV-082。
 
 ---
 

@@ -564,3 +564,19 @@ export function readAgentPlatformTools({ root, id } = {}) {
     }))
     .filter((module) => module.id && PLATFORM_TOOL_RISKS.includes(module.risk));
 }
+
+/**
+ * Agent 侧工具面：`profiles/agent-platforms/<id>/agent-platform.yml` 的 `toolSurface`。
+ *
+ * `mcp` 表示这套执行体会加载桥接注册的 MCP 服务，动作清单因此可以只给「组 + 一句说明」，
+ * op 名由工具的 schema 自己说。缺省 `none`：对端拿不到工具面，清单必须把 op 名一起列出来。
+ */
+export const AGENT_TOOL_SURFACES = Object.freeze(['mcp', 'none']);
+
+export function readAgentPlatformSurface({ root, id } = {}) {
+  if (!root || !id) return 'none';
+  const file = path.join(root, String(id), 'agent-platform.yml');
+  if (!fs.existsSync(file)) return 'none';
+  const raw = String((readYaml(file) ?? {}).toolSurface ?? '').trim();
+  return AGENT_TOOL_SURFACES.includes(raw) ? raw : 'none';
+}

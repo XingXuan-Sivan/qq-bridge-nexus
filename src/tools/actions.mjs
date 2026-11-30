@@ -249,8 +249,7 @@ export function actionsForPlatform(platform, groups) {
   );
 }
 
-/**
- * 动作在提示词里的一行：`key：组说明（op 名 / op 名）`。
+/** 动作在提示词里的一行：`key：组说明（op 名 / op 名）`。
  * 只有一个 op 的组不列 op；参数与用法在工具 schema 里。
  */
 export function actionSummary(action) {
@@ -259,6 +258,21 @@ export function actionSummary(action) {
   const ops = (item.ops ?? []).map((entry) => entry?.op).filter(Boolean);
   const names = ops.length > 1 ? ` · ${ops.join(' / ')}` : '';
   return `${item.key}：${item.summary}${names}`;
+}
+
+/**
+ * 提示词里的动作清单，按档给三种细度。
+ *
+ * `full` 把 op 名一起列出来，对端拿不到本 MCP 工具面时靠它知道能做什么；
+ * `groups` 只留组名与一句说明，op 名由工具的 schema 自己说；
+ * `names` 只留组名，用于上下文最紧张的情形。
+ */
+export function actionList(actions, mode = 'full') {
+  const list = Array.isArray(actions) ? actions.filter(Boolean) : [];
+  if (!list.length) return '';
+  if (mode === 'names') return list.map((action) => action.key).join(' / ');
+  if (mode === 'groups') return list.map((action) => `${action.key}：${action.summary}`).join('\n');
+  return list.map((action) => actionSummary(action)).join('\n');
 }
 
 /** 当前平台可见的动作与命名器：提示词模板、平台 provider、MCP 描述共用一份算法。 */

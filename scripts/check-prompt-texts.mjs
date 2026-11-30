@@ -74,6 +74,7 @@ const SAMPLE_VARS = {
   'act.wait': 'inbox_snapshot（op=wait）',
   'presence.observeMs': '300000',
   'act.list': Array.from({ length: 8 }, (_, i) => `act-${i}：一行摘要`).join('\n'),
+  'act.hint': '参数以工具的 schema 为准，不要靠记忆猜。',
   'cap.reactions': true,
   'tool.admin_prompt': 'admin（op=get_prompt）',
   'wake.reason': 'atMention',

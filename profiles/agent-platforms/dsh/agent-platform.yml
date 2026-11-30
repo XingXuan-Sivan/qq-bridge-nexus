@@ -2,6 +2,9 @@ version: 1
 id: dsh
 label: DeepSeek Harness
 tools: tools.yml
+# 工具面：安装适配器会把桥接的 MCP 服务挂进 DSH profile（见 adapters/install.mjs 的 MANAGED_MCP_IDS），
+# 所以模型能直接看到工具与 op 的 schema —— 唤醒提示词里的动作清单只需给「组 + 一句说明」。
+toolSurface: mcp
 # 渲染层按约定发现：同目录 render.yml 是单预设的行表
 # （`preset` + `rows` + `compaction` + 静态 `persona.header`），
 # 由 adapters/render.mjs 编译、adapters/build.mjs 落成

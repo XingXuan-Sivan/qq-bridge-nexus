@@ -34,6 +34,8 @@ export const KNOWN_VARIABLES = Object.freeze([
   'act.snapshot',
   'act.wait',
   'act.list',
+  // `act.list` 的三档细度由它自己说清（op 在哪看、要不要记参数），模板只留一个坑。
+  'act.hint',
   'presence.observeMs',
   'cap.reactions',
   // 表情包：稳定机制（库条数、发起/收藏动作）与每轮会变的动态行（参考名字、提醒）分两个模板，

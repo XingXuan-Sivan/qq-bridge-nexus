@@ -40,11 +40,12 @@ export const PROMPT_BLOCK_TIMINGS = ['every-wake', 'reason', 'on-event', 'on-cha
  * 空串 / 非字符串视为「本轮不注入」，不算失败。
  */
 function readRender(value) {
-  if (typeof value === 'string') return { text: value, collapsed: false };
+  if (typeof value === 'string') return { text: value, collapsed: false, attrs: {} };
   if (value && typeof value === 'object' && typeof value.text === 'string') {
-    return { text: value.text, collapsed: value.collapsed === true };
+    const attrs = value.attrs && typeof value.attrs === 'object' ? value.attrs : {};
+    return { text: value.text, collapsed: value.collapsed === true, attrs };
   }
-  return { text: '', collapsed: false };
+  return { text: '', collapsed: false, attrs: {} };
 }
 
 function contributorOf(block) {
@@ -309,6 +310,7 @@ export function createPromptBlockRegistry({ log = () => {}, maxTotalChars = null
     const contributors = [contributorOf(block)];
     let text;
     let collapsed = false;
+    let attrs = {};
     const item = replacements.get(block.id);
     if (item && item.render) {
       const value = item.render(context);
@@ -316,6 +318,7 @@ export function createPromptBlockRegistry({ log = () => {}, maxTotalChars = null
       const out = readRender(value);
       text = out.text;
       collapsed = out.collapsed;
+      attrs = out.attrs;
       contributors.push({ id: item.pluginId, owner: `plugin:${item.pluginId}`, role: 'override' });
     } else {
       const value = block.render(context);
@@ -323,11 +326,12 @@ export function createPromptBlockRegistry({ log = () => {}, maxTotalChars = null
       const out = readRender(value);
       text = out.text;
       collapsed = out.collapsed;
+      attrs = out.attrs;
     }
     const hits = decorations
       .filter((d) => (d.target.block ? d.target.block === block.id : d.target.tag === block.tag))
       .sort(sortDecorations);
-    if (!hits.length) return { text, contributors, collapsed };
+    if (!hits.length) return { text, contributors, collapsed, attrs };
     const before = [];
     const after = [];
     for (const d of hits) {
@@ -343,7 +347,7 @@ export function createPromptBlockRegistry({ log = () => {}, maxTotalChars = null
     const pieces = [...before];
     if (text.trim()) pieces.push(text);
     pieces.push(...after);
-    return { text: pieces.join('\n'), contributors, collapsed: collapsed && pieces.length === 1 };
+    return { text: pieces.join('\n'), contributors, collapsed: collapsed && pieces.length === 1, attrs };
   }
 
   /**
@@ -399,6 +403,7 @@ export function createPromptBlockRegistry({ log = () => {}, maxTotalChars = null
         collapsed: staged.collapsed === true,
         truncated: fitted.length < text.length,
         contributors: staged.contributors,
+        attrs: staged.attrs ?? {},
         pluginOwned: block.owner !== 'core',
       });
       total += fitted.length;
@@ -538,6 +543,7 @@ export function createPromptBlockRegistry({ log = () => {}, maxTotalChars = null
         collapsed: staged.collapsed === true,
         truncated: fitted.length < text.length,
         contributors: staged.contributors,
+        attrs: staged.attrs ?? {},
         pluginOwned: block.owner !== 'core',
       });
       total += fitted.length;

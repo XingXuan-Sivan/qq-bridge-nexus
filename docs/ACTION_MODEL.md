@@ -369,6 +369,7 @@ sticker：表情包：看收藏、看图像、收藏、加备注、发出去。
 | MCP 按组注册工具（核心组与平台组共用 `registerGroupTool`） | `src/mcp-snowluma-safe.js` |
 | 动作入口收 `group`、按声明校验 op 与能力位 | `src/bridge.js` 的 `POST /api/socialV2/act` |
 | 提示词动作清单由组生成、`cap.reactions` 改看 `poke` 组 | `src/tools/actions.mjs`、`src/bridge.js` |
+| 三档粒度：`<actions mode="full|groups|names">`，档位由对端工具面决定 | `src/tools/actions.mjs`、`src/runtime/prompt-assembly.mjs`、`src/bridge.js` |
 | 控制台工具面/会话工具卡含平台组 | `src/tools/catalog.mjs`、`src/session/tools.mjs` |
 
 与上文设计稿不一致、以本表为准的四点：
@@ -376,8 +377,16 @@ sticker：表情包：看收藏、看图像、收藏、加备注、发出去。
 1. **op 名不缩写**：`send_poke`、`list_stickers`、`send_sticker`……沿用平台原名。§6 已按此订正。缩短只会让三处（声明、MCP 实现表、桥接分派）同时改一遍，没有收益。
 2. **`dispatch` 是声明字段，但不是注册开关**：平台声明了就出现在工具面；`dispatch` 只决定这个 op 由 MCP 直连还是走桥接动作入口。
 3. **`ACT_IMPLS` 仍是扁平实现表**：新增一个 op 目前要改两处（声明 + 实现）。这是本轮没消掉的重复，也是 §8 T01/T02 要做的事。
-4. **三档粒度（`full` / `groups` / `off`）尚未实施**：当前提示词始终是完整清单（组 + 每条 op）。`<actions>` 仍是单一形态，没有 `mode` 属性。
+4. **三档粒度的第三档叫 `names`，不叫 `off`**：`off` 等于「整节不出现」，而 `names` 仍有诊断价值——模型知道有哪些工具名，只是不知道 op 与参数，它会去读工具 schema。判定依据不是平台名，而是 `profiles/agent-platforms/<id>/agent-platform.yml` 的 `toolSurface`（`mcp` = 对端加载了本服务的工具面），配置 `socialV2.actions.mode` 可显式覆盖。
+
+三档的落地细节：
+
+- 档位写进标签属性：`<actions mode="groups">`。属性只表达状态，档位不参与校验，也不是契约字段。
+- `groups` 档一行一组，`names` 档一行列出组名，`full` 档保留 op 名；三档都保留一句「op 在哪看」，尾句随档变化（`act.hint`）。
+- 属性由块渲染结果带出（`render` 返回 `{ text, attrs }`），装配器按 `TAG_ATTR_VALUES` 白名单渲染，别的类别写了 `mode` 也不会出现。
+
+实测（黄金夹具 `default.atMention`）：动作清单从 820 字降到 **214 字**，`<actions>` 整节从 1075 字降到 **693 字**，唤醒提示词全文从 3325 字降到 **2943 字**。
 
 本轮验证：全量测试 1233 项 / 1226 通过 / 0 失败 / 7 跳过（跳过项都是缺外部环境），`node scripts/verify-adaptation.mjs --layer repo` 115 通过 / 0 失败，黄金夹具已按新动作清单重建。
 
-后续（按依赖排序）：①T01/T02 把实现也并进声明，消灭「一处 op 两个视图」；②`tools.yml` 能力位改 fail-closed 并在启动期报错；③三档粒度与 `<actions mode="…">`；④控制台动作页读同一份声明。
+后续（按依赖排序）：①T01/T02 把实现也并进声明，消灭「一处 op 两个视图」；②`tools.yml` 能力位改 fail-closed 并在启动期报错；③控制台动作页读同一份声明。

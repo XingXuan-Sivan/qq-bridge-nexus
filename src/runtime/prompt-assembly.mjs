@@ -4,7 +4,7 @@
 // 部件按 tag 归组：同一 tag 的多个贡献者合并成一段，只包一次标签；
 // 组之间按 WAKE_PARTS 的顺序排，外层固定包 <bridge-context>。
 
-import { OUTER_TAG, PROMPT_TAGS } from './prompt-vocab.mjs';
+import { OUTER_TAG, PROMPT_TAGS, TAG_ATTR_VALUES } from './prompt-vocab.mjs';
 import { parseMarkup, normalizeTagSpacing } from './prompt-markup.mjs';
 
 const REQUIRED_TAGS = new Set(['safety', 'identity', 'actions']);
@@ -65,11 +65,12 @@ function contributorIds(part) {
   return (part.contributors ?? []).map((item) => item.id).filter(Boolean);
 }
 
-function wrapBlock(tag, text, { collapsed, truncated }) {
-  const attrs = [];
-  if (collapsed) attrs.push('collapsed="1"');
-  if (truncated) attrs.push('truncated="1"');
-  const open = attrs.length ? `<${tag} ${attrs.join(' ')}>` : `<${tag}>`;
+function wrapBlock(tag, text, { collapsed, truncated, attrs = {} }) {
+  const values = [];
+  if (collapsed) values.push('collapsed="1"');
+  if (truncated) values.push('truncated="1"');
+  if (attrs.mode) values.push(`mode="${attrs.mode}"`);
+  const open = values.length ? `<${tag} ${values.join(' ')}>` : `<${tag}>`;
   return `${open}\n${text}\n</${tag}>`;
 }
 
@@ -90,7 +91,7 @@ export function assembleParts(parts = []) {
     const key = groupKey(part);
     let bucket = buckets.get(key);
     if (!bucket) {
-      bucket = { tag: part.tag, items: [], contributors: [], collapsed: false, truncated: false };
+      bucket = { tag: part.tag, items: [], contributors: [], collapsed: false, truncated: false, attrs: {} };
       buckets.set(key, bucket);
     }
     bucket.items.push({
@@ -101,6 +102,10 @@ export function assembleParts(parts = []) {
     for (const id of contributorIds(part)) if (!bucket.contributors.includes(id)) bucket.contributors.push(id);
     if (part.collapsed) bucket.collapsed = true;
     if (part.truncated) bucket.truncated = true;
+    for (const [name, value] of Object.entries(part.attrs ?? {})) {
+      const allowed = TAG_ATTR_VALUES[name];
+      if (allowed && allowed.includes(String(value))) bucket.attrs[name] = String(value);
+    }
   }
 
   const order = new Map(PROMPT_TAGS.map((tag, index) => [tag, index]));
@@ -124,6 +129,7 @@ export function assembleParts(parts = []) {
       tag: bucket.tag,
       chars: merged.length,
       status: bucket.collapsed ? 'collapsed' : bucket.truncated ? 'truncated' : bucket.items.length > 1 ? 'merged' : 'full',
+      mode: bucket.attrs.mode ?? '',
       contributors: bucket.contributors,
     });
   }

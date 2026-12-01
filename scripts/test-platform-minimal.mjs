@@ -1,5 +1,5 @@
 // 新平台开箱即用：一份只有基本信息的平台档案，不写任何调度配置，也要能推出
-// 「用什么手感」和「怎么开口」——声明了发送能力 = 二代（工具发言），没有 = 一代（文本直发）。
+// 「用什么手感」和「怎么开口」——声明了发送能力 = 仿真二代（工具发言），没有 = 仿真一代（文本直发）。
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -23,7 +23,7 @@ function makeRoot(files = {}) {
 }
 
 
-test('最小档案：不写调度也能跑，默认落到一代（文本直发）', () => {
+test('最小档案：不写调度也能跑，默认落到仿真一代（文本直发）', () => {
   const root = makeRoot();
   const { config, preset, capabilities } = readPlatformScheduling({ root, id: 'mock' });
   assert.equal(preset, 'social-v1');
@@ -33,7 +33,7 @@ test('最小档案：不写调度也能跑，默认落到一代（文本直发�
   assert.equal(config.trigger.events.anyMessage, true);
 });
 
-test('声明了发送能力：默认落到二代（模型调工具开口）', () => {
+test('声明了发送能力：默认落到仿真二代（模型调工具开口）', () => {
   const root = makeRoot({
     platform: ['id: mock', 'account: ""', 'conversationTypes:', '  group: group', 'capabilities: [send]', ''].join('\n'),
   });
@@ -52,7 +52,7 @@ test('capabilities 一起带回给调用方', () => {
   assert.equal(config.delivery.mode, 'tool');
 });
 
-test('只有读能力（没有 send）：还是一代，不会误判成能调工具发言', () => {
+test('只有读能力（没有 send）：还是仿真一代，不会误判成能调工具发言', () => {
   const root = makeRoot({
     platform: ['id: mock', 'account: ""', 'conversationTypes:', '  group: group', 'capabilities: [quote]', ''].join('\n'),
   });
@@ -61,7 +61,7 @@ test('只有读能力（没有 send）：还是一代，不会误判成能调工
   assert.equal(config.delivery.mode, 'forward');
 });
 
-test('显式 preset 优先：没有 send 也能被压成二代（平台自己负责开口）', () => {
+test('显式 preset 优先：没有 send 也能被压成仿真二代（平台自己负责开口）', () => {
   const root = makeRoot({
     platform: ['id: mock', 'account: ""', 'conversationTypes:', '  group: group', 'scheduling:', '  preset: social-v2', ''].join('\n'),
   });

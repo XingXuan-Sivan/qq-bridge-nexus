@@ -509,10 +509,10 @@ try {
     await openPlatform('user:qq');
     await page.click('[data-platform-tab="scheduling"]');
     await page.waitForSelector('#platformSchedulingHost #schedForm', { timeout: 5000 });
-    // 档位下拉三选一：两档预设 + 自定义；生效档位由后端按当前值算出来下发。
+    // 预设下拉三选一：两套预设 + 自定义；生效预设由后端按当前值算出来下发。
     assert.equal(await page.locator('#schedPreset').count(), 1, '调度页有档位下拉');
     const options = await page.$$eval('#schedPreset option', (nodes) => nodes.map((n) => n.value.toLowerCase()));
-    assert.deepEqual(options, ['social-v2', 'social-v1', 'custom'], '两档预设 + 自定义');
+    assert.deepEqual(options, ['social-v2', 'social-v1', 'custom'], '两套预设 + 自定义');
     assert.match((await page.textContent('#schedEffective')).trim(), /social-v2|跟随/, '生效档位来自后端');
     // 字段集来自后端 spec：预算组就在里面（发言上限只有这一处能改）。
     assert.equal(await page.locator('#schedForm [data-field="budget.sendPerMinute"]').count(), 1, '预算组渲染出发言上限');
@@ -524,7 +524,7 @@ try {
     await page.waitForTimeout(500);
     const saved = fixture.requests.filter((r) => r.method === 'PUT' && r.path === '/api/platforms/qq/scheduling').at(-1)?.body;
     assert.equal(saved?.values?.['batch.quietMs'], 2500, '保存提交扁平值（键是 dotted 路径）');
-    assert.equal(saved?.preset, 'social-v2', '保存带上当前档位');
+    assert.equal(saved?.preset, 'social-v2', '保存带上当前预设');
   });
 
   await test('Platform detail splits the prompt card and the tool table across two tabs', async () => {

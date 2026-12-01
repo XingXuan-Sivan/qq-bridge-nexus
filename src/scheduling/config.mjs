@@ -1,4 +1,4 @@
-// 调度配置：一份 schema、两档预设、一条解析链。
+// 调度配置：一份 schema、两套预设、一条解析链。
 //
 // 平台只声明「这个平台想怎么在场」，不声明「内核怎么调度」。所有取值都落在下面这张
 // SCHEMA 里；不在表里的键一律报错，错误信息由本表现场生成（同段允许键 + 最近邻），
@@ -7,7 +7,7 @@
 // 预设只决定手感参数，不改变机制：`social-v1` 与 `social-v2` 的差别是
 // 「触发多稀疏、说不说话、怎么说话」，不是两套实现。
 
-/** 预设档位。默认 `social-v2`；平台档案可用 `scheduling.preset` 覆盖。 */
+/** 预设。默认 `social-v2`；平台档案可用 `scheduling.preset` 覆盖。 */
 export const SCHEDULING_PRESETS = Object.freeze(['social-v1', 'social-v2']);
 
 export const DEFAULT_PRESET = 'social-v2';
@@ -113,7 +113,7 @@ export const SCHEDULING_FIELDS = Object.freeze({
   'trigger.events.question': { label: '有人提问时' },
   'trigger.events.keyword': { label: '命中关键词时' },
   'trigger.events.poke': { label: '被拍一拍时' },
-  'trigger.events.anyMessage': { label: '任何消息都算', hint: '一代手感：群里每句话都可能开一次回合。' },
+  'trigger.events.anyMessage': { label: '任何消息都算', hint: '仿真一代：群里每句话都可能开一次回合。' },
   'trigger.events.backlog': { label: '积压时补看' },
   'trigger.events.silenceEnded': { label: '冷场结束时' },
   'trigger.events.idle': { label: '长期安静时主动开口' },
@@ -447,10 +447,10 @@ export function toEnginePolicy(config) {
   };
 }
 
-/** 下拉选项：两档预设 + 自定义（只有当前值不等于任何预设时才落到这一项）。 */
+/** 下拉选项：两套预设 + 自定义（只有当前值不等于任何预设时才落到这一项）。 */
 export const SCHEDULING_PRESET_CHOICES = Object.freeze([
-  { value: 'social-v2', label: '二代手感（social-v2）' },
-  { value: 'social-v1', label: '一代手感（social-v1）' },
+  { value: 'social-v2', label: '仿真二代' },
+  { value: 'social-v1', label: '仿真一代' },
   { value: 'custom', label: '自定义' },
 ]);
 
@@ -469,7 +469,7 @@ function sameValue(a, b) {
   return a === b;
 }
 
-/** 当前值正好等于哪一档预设；都不等于时返回 `custom`。 */
+/** 当前值正好等于哪个预设；都不等于时返回 `custom`。 */
 export function presetOfScheduling(config = DEFAULT_SCHEDULING) {
   const flat = flatten(config);
   for (const name of SCHEDULING_PRESETS) {
@@ -480,9 +480,9 @@ export function presetOfScheduling(config = DEFAULT_SCHEDULING) {
 }
 
 /**
- * 与某档预设的差异（只留不同的叶子，嵌套形状）。
+ * 与某个预设的差异（只留不同的叶子，嵌套形状）。
  *
- * 写盘时用：档位本身写 `preset:`，其余只落与预设不同的键，档案里看得见「改了什么」。
+ * 写盘时用：预设本身写 `preset:`，其余只落与预设不同的键，档案里看得见「改了什么」。
  */
 export function schedulingPresetDiff(config = DEFAULT_SCHEDULING, preset = DEFAULT_PRESET) {
   const base = SCHEDULING_PRESET_VALUES[preset] ?? SCHEDULING_PRESET_VALUES[DEFAULT_PRESET];

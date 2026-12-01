@@ -293,7 +293,7 @@ const SCHEDULING_READ_CACHE = new Map();
 /**
  * 平台调度配置：`platform.yml` 的 `scheduling:` 段 → 两档预设之一。
  *
- * 没写 `preset` 时按能力派生（R1）：平台声明了 `risk: send` 的工具才用二代手感
+ * 没写 `preset` 时按能力派生（R1）：平台声明了 `risk: send` 的工具才用仿真二代
  * （模型调发送工具开口）；只能直发文本的平台退回一代。显式写了就按显式值。
  *
  * 解析失败沿用上一份有效值；从未成功过则退回内核默认（`social-v2`）。

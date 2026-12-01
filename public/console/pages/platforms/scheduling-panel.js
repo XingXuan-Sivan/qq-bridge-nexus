@@ -1,9 +1,9 @@
-// 平台 ›「调度机制」：档位（social-v1 / social-v2）+ 调度字段。
+// 平台 ›「调度机制」：预设（social-v1 / social-v2）+ 调度字段。
 //
 // 权威存储：profiles/platforms/<平台>/platform.yml 的 scheduling 段——写 `preset`，
 // 其余只落与预设不同的键。字段规格由后端下发（GET /api/platforms/<平台>/scheduling 的 spec），
 // 页面不自带字段表；版式与控件全部复用现成组件。
-// 「当前值等于哪档」由后端判定（effectivePreset）：等于哪档就显示哪档，都不等就是「自定义」。
+// 「当前值等于哪个预设」由后端判定（effectivePreset）：等于哪个就显示哪个，都不等就是「自定义」。
 import { api } from '../../js/api.js';
 import { esc, showConsoleToast } from '../../js/ui.js';
 import { detailSectionHtml } from '../../components/detail-panel/detail-panel.js';
@@ -169,7 +169,7 @@ export function mountSchedulingPanel(host, { platformId: id } = {}) {
     return `
       <div class="form form--inline" id="schedBar">
         <label class="field">
-          <span class="field-label">档位</span>
+          <span class="field-label">预设</span>
           <select id="schedPreset" data-field="preset"></select>
         </label>
         <span class="meta" id="schedEffective"></span>
@@ -229,7 +229,7 @@ export function mountSchedulingPanel(host, { platformId: id } = {}) {
     }
   }
 
-  /** 换档位：先把那一档的值取回来铺满表单，用户确认后再保存。 */
+  /** 换预设：先把那个预设的值取回来铺满表单，用户确认后再保存。 */
   async function choosePreset(chosen) {
     if (!chosen) return;
     try {
@@ -242,7 +242,7 @@ export function mountSchedulingPanel(host, { platformId: id } = {}) {
       andStatus();
       setNotice(formCallout({ tone: 'info', title: `已按 ${presetLabel(chosen)} 填表`, body: '还没写入档案：确认后点「保存调度」。' }));
     } catch (error) {
-      setNotice(formCallout({ tone: 'warn', title: '切换档位失败', body: String(error?.message ?? error) }));
+      setNotice(formCallout({ tone: 'warn', title: '切换预设失败', body: String(error?.message ?? error) }));
       showConsoleToast(`切换失败：${error?.message ?? error}`, 'err');
     }
   }
@@ -261,7 +261,7 @@ export function mountSchedulingPanel(host, { platformId: id } = {}) {
       el.dispatchEvent(new Event('input', { bubbles: true }));
       if (field.type === 'select') el.dispatchEvent(new Event('change', { bubbles: true }));
     }
-    setNotice(formCallout({ tone: 'info', title: '已填回当前档位的值', body: '记得保存，改动只在这一页有效。' }));
+    setNotice(formCallout({ tone: 'info', title: '已填回当前预设的值', body: '记得保存，改动只在这一页有效。' }));
   }
 
   function build() {
@@ -271,7 +271,7 @@ export function mountSchedulingPanel(host, { platformId: id } = {}) {
     const actions = document.createElement('div');
     actions.innerHTML = formActions({
       primary: '保存调度',
-      secondary: [{ label: '填回当前档位', action: 'fill-preset' }],
+      secondary: [{ label: '填回当前预设', action: 'fill-preset' }],
       meta: '改动写入平台声明，下一次唤醒生效。',
     });
     actionsEl = actions.firstElementChild;

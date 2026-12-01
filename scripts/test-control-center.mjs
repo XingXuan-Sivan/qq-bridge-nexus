@@ -326,12 +326,13 @@ test('L6：AI 可达的代码里没有 SnowLuma 进程控制；控制中心不�
   assert.ok(cc.includes("shouldRestart: () => false, // 不自动拉起 SnowLuma"), 'SnowLuma 崩溃后不自动重启');
 });
 
-test('控制中心：「打开桥接控制台」在桥接卡片里（启动与重启之间），令牌只经鉴权的 POST 交给页面', async () => {
+test('控制中心：「打开桥接控制台」在桥接卡片里（启停与重启之后），令牌只经鉴权的 POST 交给页面', async () => {
   const html = fs.readFileSync(path.join(root, 'public', 'control-center', 'index.html'), 'utf8') + '\n' + fs.readFileSync(path.join(root, 'public', 'control-center', 'app.js'), 'utf8');
   const head = html.slice(html.indexOf('<header'), html.indexOf('</header>'));
   assert.ok(!head.includes('打开桥接控制台'), '顶栏不再放这个按钮');
-  const iStart = html.indexOf('id="bridgeStart"'); const iOpen = html.indexOf('id="consoleOpen"'); const iRestart = html.indexOf('id="bridgeRestart"');
-  assert.ok(iStart > 0 && iStart < iOpen && iOpen < iRestart, '按钮顺序：启动桥接 → 打开桥接控制台 → 重启');
+  const iToggle = html.indexOf('id="bridgeToggle"'); const iRestart = html.indexOf('id="bridgeRestart"'); const iOpen = html.indexOf('id="consoleOpen"');
+  assert.ok(iToggle > 0 && iToggle < iRestart && iRestart < iOpen, '按钮顺序：启动/停止 → 重启 → 打开桥接控制台');
+  assert.ok(!html.includes('id="bridgeStart"') && !html.includes('id="bridgeStop"'), '启停合并成一个按钮，不再有两个 id');
   assert.ok(html.includes('id="consoleManual"'), '保留手动输入令牌的入口');
   assert.ok(!/localStorage\.setItem\([^)]*console/i.test(html), '控制中心页面不保存桥接令牌');
   await withCenter(async ({ port, T }) => {

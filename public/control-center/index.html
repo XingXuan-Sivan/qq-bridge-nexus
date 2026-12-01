@@ -47,11 +47,10 @@
         <span class="badge" id="bridgeState">未启动</span>
         <span class="badge" id="bridgeRoute" title="桥接当前连接 QQ 的路径">路径 —</span>
         <span class="grow"></span>
-        <button class="primary" id="bridgeStart">启动桥接</button>
+        <button class="primary" id="bridgeToggle">启动桥接</button>
+        <button id="bridgeRestart">重启</button>
         <button id="consoleOpen" title="桥接控制台（模式、会话、人格、黑话、令牌花费等）：自动带上令牌打开">打开桥接控制台 ↗</button>
         <a id="consoleManual" class="minor-link" href="#" target="_blank" rel="noopener" title="不自动带令牌，打开后在弹窗里手动输入桥接控制台令牌">手动输入令牌</a>
-        <button id="bridgeRestart">重启</button>
-        <button class="danger" id="bridgeStop">停止桥接</button>
       </div>
       <div class="toolbar">
         <input type="search" id="bridgeFilter" placeholder="过滤日志…" aria-label="过滤桥接日志">
@@ -93,9 +92,8 @@
         <h2>接口平台核心</h2>
         <span class="badge" id="plState">未启动</span>
         <span class="grow"></span>
-        <button class="primary" id="plStart">启动接口平台</button>
+        <button class="primary" id="plToggle">启动接口平台</button>
         <button id="plRestart">重启</button>
-        <button class="danger" id="plStop">停止接口平台</button>
       </div>
       <div class="tiles">
         <div class="tile"><div class="k">核心状态</div><div class="v small" id="tCore">—</div></div>
@@ -140,8 +138,7 @@
             <span class="badge" id="idProvider">—</span>
             <span class="badge" id="idMgmt">—</span>
             <span class="grow"></span>
-            <button class="primary" id="idConnect">连接</button>
-            <button class="danger" id="idDisconnect">断开</button>
+            <button class="primary" id="idToggle">连接</button>
           </div>
           <p class="note note-block" id="idLocalNote" hidden>这是本机程序（不是平台里的实例）：这里只能启停和设置程序本身。接口平台没运行、或平台里还没有对应实例时显示；启动接口平台并在「概览」里开启后端后，会列出平台里的实例。</p>
           <div class="form platform-only">
@@ -161,8 +158,7 @@
               <h3 id="snowTitle">SnowLuma 程序（由你亲手启停）</h3>
               <span class="badge" id="snowState">未选择目录</span>
               <span class="grow"></span>
-              <button class="primary" id="snowStart" disabled>启动 SnowLuma</button>
-              <button class="danger" id="snowStop" disabled>停止 SnowLuma</button>
+              <button class="primary" id="snowToggle" disabled>启动 SnowLuma</button>
             </div>
             <div id="snowPick" class="empty-state">
               <p>选择你自己下载并解压的 SnowLuma 目录（含 <code>launcher.bat</code>（Windows）或 <code>launcher.sh</code>（Linux）、<code>index.mjs</code> 的那一层）。SnowLuma 不会放进项目里，也不会被自动启动。选择后会同步给接口平台的 SnowLuma 实例。</p>
@@ -228,8 +224,7 @@
               <h3>NapCat 程序（由你亲手启停）</h3>
               <span class="badge" id="napState">—</span>
               <span class="grow"></span>
-              <button class="primary" id="napStart">启动 NapCat</button>
-              <button class="danger" id="napStop">停止 NapCat</button>
+              <button class="primary" id="napToggle">启动 NapCat</button>
             </div>
             <p class="note note-pad" id="napNote"></p>
             <div class="qr-panel" id="napQrPanel" hidden>
@@ -373,9 +368,8 @@
             <h2 id="svcTitle">—</h2>
             <span class="badge" id="svcKind">—</span>
             <span class="grow"></span>
-            <button class="primary" id="svcStart">启动</button>
+            <button class="primary" id="svcToggle">启动</button>
             <button id="svcRestart">重启</button>
-            <button class="danger" id="svcStop">停止</button>
             <button id="svcEdit">编辑</button>
             <button class="danger" id="svcDelete">删除</button>
           </div>

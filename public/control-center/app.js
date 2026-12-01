@@ -60,6 +60,16 @@
   const setDot = (el, kind) => { el.className = `dot ${kind || ''}`; };
   const el = (tag, props = {}, ...kids) => { const e = document.createElement(tag); Object.assign(e, props); for (const k of kids) e.append(k); return e; };
 
+  // 启动与停止是同一个按钮：未运行显示「启动」（蓝底 primary），运行中显示「停止」（红底 danger solid）。
+  // 文案、配色、可用性都由渲染函数给；点击时按当前状态分流，两态不可能同时可点或同时禁用。
+  function paintToggle(btn, running, { start, stop, disabled = false }) {
+    btn.textContent = running ? stop : start;
+    btn.classList.toggle('primary', !running);
+    btn.classList.toggle('danger', running);
+    btn.classList.toggle('solid', running);
+    btn.disabled = disabled;
+  }
+
   // ── 标签切换（只改变显示：不发请求、不建连接、不启停任何模块）──
   const alerts = { bridge: 0, platform: 0 };
   function makeTabs(tabIds, prefKey, onShow) {
@@ -275,8 +285,11 @@
     const bText = bRun ? `运行中 · PID ${b.pid} · ${fmtDur(b.uptimeMs)}${b.restarts ? ` · 已自动重启 ${b.restarts} 次` : ''}` : (b.restartPending ? '等待自动重启…' : (h.bridgeExternal ? '外部运行中' : (b.lastExit ? `已停止（退出码 ${b.lastExit.code ?? '—'}）` : '未启动')));
     $('bridgeState').textContent = bText;
     $('bridgeRoute').textContent = pl.link.viaPlatform ? '路径：经接口平台' : '路径：直连 SnowLuma';
-    $('bridgeStart').disabled = bRun || h.bridgeExternal;
-    $('bridgeStop').disabled = !bRun && !b.restartPending;
+    paintToggle($('bridgeToggle'), bRun || b.restartPending, {
+      start: '启动桥接',
+      stop: '停止桥接',
+      disabled: !bRun && !b.restartPending && h.bridgeExternal,
+    });
     $('bridgeRestart').disabled = !bRun;
     $('bridgeAuto').checked = !!b.autoRestart;
     setDot($('tabBridgeDot'), bRun ? (st ? 'on' : 'warn') : (h.bridgeExternal ? 'warn' : 'off'));
@@ -315,8 +328,11 @@
     const run = pl.running; const up = pl.reachable;
     setDot($('plDot'), up ? 'on' : run ? 'warn' : '');
     $('plState').textContent = run ? `运行中 · PID ${pl.pid} · ${fmtDur(pl.uptimeMs)}${pl.restarts ? ` · 已自动重启 ${pl.restarts} 次` : ''}${up ? '' : ' · 接口未就绪'}` : (pl.restartPending ? '等待自动重启…' : pl.external ? '外部运行中' : (pl.lastExit ? `已停止（退出码 ${pl.lastExit.code ?? '—'}）` : '未启动'));
-    $('plStart').disabled = run || pl.external;
-    $('plStop').disabled = !run && !pl.restartPending;
+    paintToggle($('plToggle'), run || pl.restartPending, {
+      start: '启动接口平台',
+      stop: '停止接口平台',
+      disabled: !run && !pl.restartPending && pl.external,
+    });
     $('plRestart').disabled = !run;
     $('plAuto').checked = !!pl.autoRestart;
     const ready = ov?.counts.accountsReady ?? 0;
@@ -358,7 +374,7 @@
     $('instDetail').hidden = !inst;
     if (!inst) return;
     // 本机 SnowLuma 占位项：只显示 SnowLuma 程序区，不显示平台实例的配置与链路
-    for (const id of ['idConnect', 'idDisconnect', 'idSave']) $(id).hidden = !!inst.local;
+    for (const id of ['idToggle', 'idSave']) $(id).hidden = !!inst.local;
     for (const n of document.querySelectorAll('#instDetail .platform-only')) n.hidden = !!inst.local;
     $('idLocalNote').hidden = !inst.local;
     $('idTitle').textContent = inst.id;
@@ -366,8 +382,7 @@
     $('idMgmt').textContent = inst.local ? '由你亲手启停' : ({ external: '外部运行', hosted: '平台托管', remote: '远程连接' }[inst.management] ?? inst.management);
     const links = inst.links ?? [];
     setDot($('idDot'), !up || !inst.connected ? '' : links.length && links.every((l) => l.state === 'open') ? 'on' : 'warn');
-    $('idConnect').disabled = !up || inst.connected;
-    $('idDisconnect').disabled = !up || !inst.connected;
+    paintToggle($('idToggle'), !!inst.connected, { start: '连接', stop: '断开', disabled: !up });
     $('idSave').disabled = false;
     // 只在切换实例时填表，避免覆盖正在编辑、尚未提交的输入
     if (renderedInst !== inst.id) {
@@ -445,8 +460,11 @@
     const sRun = sl.running;
     setDot($('snowDot'), sRun ? (h.snowlumaPort ? 'on' : 'warn') : (h.snowlumaPort ? 'warn' : ''));
     $('snowState').textContent = !hasDir ? '未选择目录' : sRun ? `运行中 · PID ${sl.pid} · ${fmtDur(sl.uptimeMs)}` : (h.snowlumaPort ? '外部运行中' : (sl.lastExit ? `已停止（退出码 ${sl.lastExit.code ?? '—'}）` : '未启动'));
-    $('snowStart').disabled = !hasDir || sRun || h.snowlumaPort;
-    $('snowStop').disabled = !sRun;
+    paintToggle($('snowToggle'), sRun, {
+      start: '启动 SnowLuma',
+      stop: '停止 SnowLuma',
+      disabled: sRun ? false : (!hasDir || !!h.snowlumaPort),
+    });
     if (hasDir) {
       const i = sl.info;
       $('snowVer').textContent = i.version + (sl.update?.latest ? (sl.update.updateAvailable ? `（有新版本 ${sl.update.latest}）` : '（已是最新）') : '');
@@ -463,8 +481,11 @@
     const n = S.napcat;
     setDot($('napDot'), n.running ? 'on' : n.external ? 'warn' : '');
     $('napState').textContent = n.running ? `运行中 · PID ${n.pid} · ${fmtDur(n.uptimeMs)}` : n.external ? '外部运行中' : (n.lastExit ? `已停止（退出码 ${n.lastExit.code ?? '—'}）` : '未启动');
-    $('napStart').disabled = n.running || n.external || !n.info.ok;
-    $('napStop').disabled = !n.running;
+    paintToggle($('napToggle'), n.running, {
+      start: '启动 NapCat',
+      stop: '停止 NapCat',
+      disabled: n.running ? false : (!n.info.ok || n.external),
+    });
     const mac = S.os === 'darwin';
     const ver = n.version?.runtime || n.version?.file;
     $('napVer').textContent = !ver ? (n.running ? '启动中，登录后显示' : '启动并登录后显示（由 NapCat 自报）')
@@ -610,8 +631,7 @@
     setDot($('svcDot'), s.health && s.health.ok === false ? 'warn' : s.running ? 'on' : '');
     $('svcTitle').textContent = s.name;
     $('svcKind').textContent = `${s.kindLabel}${s.builtin ? ' · 内置' : ''}`;
-    $('svcStart').disabled = !!s.running;
-    $('svcStop').disabled = !s.running;
+    paintToggle($('svcToggle'), !!s.running, { start: '启动', stop: '停止' });
     $('svcRestart').disabled = !s.running;
     $('svcDelete').hidden = !!s.builtin;
     $('svcLogNote').textContent = s.builtin ? '控制中心托管进程的日志（最近 800 行）' : '这个服务的标准输出与错误（最近 800 行）';
@@ -703,11 +723,15 @@
   $('svcEdit').onclick = () => { const s = svcById(svcSel); if (s) openSvcForm('edit', s); };
   $('svcFormCancel').onclick = () => closeSvcForm();
   $('svcFormSave').onclick = () => { void saveSvcForm(); };
-  $('svcStart').onclick = () => act(() => api(`/api/services/${encodeURIComponent(svcSel)}/start`, {}), '已启动');
-  $('svcStop').onclick = async () => {
+  $('svcToggle').onclick = async () => {
     const s = svcById(svcSel);
-    if (!s || !await confirmBox('停止服务', `停止「${s.name}」：控制中心不再托管它运行${s.autoRestart ? '（崩溃自动重启也会一并停止）' : ''}。其他服务不受影响。`, '停止')) return;
-    act(() => api(`/api/services/${encodeURIComponent(s.id)}/stop`, {}), '已停止');
+    if (!s) return;
+    if (s.running) {
+      if (!await confirmBox('停止服务', `停止「${s.name}」：控制中心不再托管它运行${s.autoRestart ? '（崩溃自动重启也会一并停止）' : ''}。其他服务不受影响。`, '停止')) return;
+      act(() => api(`/api/services/${encodeURIComponent(s.id)}/stop`, {}), '已停止');
+      return;
+    }
+    act(() => api(`/api/services/${encodeURIComponent(s.id)}/start`, {}), '已启动');
   };
   $('svcRestart').onclick = async () => {
     const s = svcById(svcSel);
@@ -781,9 +805,14 @@
       if (w) { w.opener = null; w.location.replace(r.url); } else location.assign(r.url);
     } catch (e) { if (w) w.close(); toast(e.message, 'bad'); }
   };
-  $('bridgeStart').onclick = () => act(() => api('/api/bridge/start', {}), '桥接已启动');
+  $('bridgeToggle').onclick = async () => {
+    if (S.bridge.running || S.bridge.restartPending) {
+      if (await confirmBox('停止桥接', '停止后机器人在群里和私聊里都不会再回复（QQ 和接口平台仍然在线）。', '停止桥接')) act(() => api('/api/bridge/stop', {}), '桥接已停止');
+      return;
+    }
+    act(() => api('/api/bridge/start', {}), '桥接已启动');
+  };
   $('bridgeRestart').onclick = async () => { if (await confirmBox('重启桥接', '重启期间群里不会有回复，正在进行的 AI 回合会被中断。', '重启')) act(() => api('/api/bridge/restart', {}), '已重启'); };
-  $('bridgeStop').onclick = async () => { if (await confirmBox('停止桥接', '停止后机器人在群里和私聊里都不会再回复（QQ 和接口平台仍然在线）。', '停止桥接')) act(() => api('/api/bridge/stop', {}), '桥接已停止'); };
   $('bridgeAuto').onchange = (e) => act(() => api('/api/bridge/auto-restart', { enabled: e.target.checked }));
   $('panicBtn').onclick = async () => { if (await confirmBox('紧急关闭', '立即回到安全模式（L0 群友模式），停止运维 Agent，作废所有待审批与待确认申请。', '紧急关闭')) act(() => api('/api/command', { text: 'panic' })); };
   $('exitBtn').onclick = async () => {
@@ -875,14 +904,31 @@
       refresh();
     } catch (e) { $('napSetMsg').textContent = e.message; toast(e.message, 'bad'); }
   };
-  $('napStart').onclick = () => act(() => api('/api/napcat/start', {}), 'NapCat 已启动。需要扫码时二维码在 NapCat 日志里');
-  $('napStop').onclick = async () => { if (await confirmBox('停止 NapCat', '停止后机器人 QQ 会立刻下线，收不到也发不出消息。', '停止 NapCat')) act(() => api('/api/napcat/stop', {}), 'NapCat 已停止'); };
-  $('plStart').onclick = () => act(() => api('/api/platform/start', {}), '接口平台已启动');
+  $('napToggle').onclick = async () => {
+    if (S.napcat?.running) {
+      if (await confirmBox('停止 NapCat', '停止后机器人 QQ 会立刻下线，收不到也发不出消息。', '停止 NapCat')) act(() => api('/api/napcat/stop', {}), 'NapCat 已停止');
+      return;
+    }
+    act(() => api('/api/napcat/start', {}), 'NapCat 已启动。需要扫码时二维码在 NapCat 日志里');
+  };
+  $('plToggle').onclick = async () => {
+    if (S.platform.running || S.platform.restartPending) {
+      if (await confirmBox('停止接口平台', `${S?.platform?.link?.viaPlatform ? '桥接经接口平台收发，停止后机器人收不到也发不出消息。' : '桥接当前直连 SnowLuma，不受影响。'}\n外部运行的 SnowLuma 不会被停止。`, '停止')) act(() => api('/api/platform/stop', {}), '接口平台已停止');
+      return;
+    }
+    act(() => api('/api/platform/start', {}), '接口平台已启动');
+  };
   $('plRestart').onclick = async () => { if (await confirmBox('重启接口平台', S?.platform?.link?.viaPlatform ? '桥接经接口平台收发，重启期间机器人收不到也发不出消息。' : '重启期间平台接口不可用（桥接当前直连 SnowLuma，不受影响）。', '重启')) act(() => api('/api/platform/restart', {}), '已重启'); };
-  $('plStop').onclick = async () => { if (await confirmBox('停止接口平台', `${S?.platform?.link?.viaPlatform ? '桥接经接口平台收发，停止后机器人收不到也发不出消息。' : '桥接当前直连 SnowLuma，不受影响。'}\n外部运行的 SnowLuma 不会被停止。`, '停止')) act(() => api('/api/platform/stop', {}), '接口平台已停止'); };
   $('plAuto').onchange = (e) => act(() => api('/api/platform/auto-restart', { enabled: e.target.checked }));
-  $('idConnect').onclick = () => act(() => api(`/api/platform/instances/${selectedInst}/connect`, {}), '已连接');
-  $('idDisconnect').onclick = async () => { if (await confirmBox('断开实例', `只断开 ${selectedInst} 及其账号的通信连接，其他实例不受影响；不会停止 SnowLuma 进程。`, '断开')) act(() => api(`/api/platform/instances/${selectedInst}/disconnect`, {}), '已断开'); };
+  $('idToggle').onclick = async () => {
+    const inst = (S?.platform?.instances ?? []).find((x) => x.id === selectedInst);
+    if (!inst) return;
+    if (inst.connected) {
+      if (await confirmBox('断开实例', `只断开 ${selectedInst} 及其账号的通信连接，其他实例不受影响；不会停止 SnowLuma 进程。`, '断开')) act(() => api(`/api/platform/instances/${encodeURIComponent(selectedInst)}/disconnect`, {}), '已断开');
+      return;
+    }
+    act(() => api(`/api/platform/instances/${encodeURIComponent(selectedInst)}/connect`, {}), '已连接');
+  };
   $('idSave').onclick = async () => {
     const up = { wsUrl: $('idWs').value.trim(), homeDir: $('idHome').value.trim() };
     if ($('idToken').value) up.accessToken = $('idToken').value;
@@ -948,8 +994,13 @@
     if (r?.ok && r.switched !== false) { delete $('snowPick').dataset.forceShow; renderedInst = null; toast(`已选择 SnowLuma ${r.info.version}${r.platformSynced ? '，并同步给接口平台' : (S?.platform?.reachable ? '' : '（接口平台没运行，未同步；启动后在实例详情里填 SnowLuma 目录）')}${r.homeDirSynced ? '，并同步了 config.json 里当前平台的 homeDir' : ''}`, 'ok'); refresh(); }
   };
   $('snowChange').onclick = () => { $('snowPick').dataset.forceShow = '1'; $('snowDirInput').value = S?.snowluma?.dir || ''; refresh(); };
-  $('snowStart').onclick = () => act(() => api('/api/snowluma/start', {}), 'SnowLuma 已启动。首次使用请打开它的 WebUI 扫码登录机器人 QQ');
-  $('snowStop').onclick = async () => { if (await confirmBox('停止 SnowLuma', '停止后机器人 QQ 会立刻收不到、也发不出消息。', '停止 SnowLuma')) act(() => api('/api/snowluma/stop', {}), 'SnowLuma 已停止'); };
+  $('snowToggle').onclick = async () => {
+    if (S.snowluma.running) {
+      if (await confirmBox('停止 SnowLuma', '停止后机器人 QQ 会立刻收不到、也发不出消息。', '停止 SnowLuma')) act(() => api('/api/snowluma/stop', {}), 'SnowLuma 已停止');
+      return;
+    }
+    act(() => api('/api/snowluma/start', {}), 'SnowLuma 已启动。首次使用请打开它的 WebUI 扫码登录机器人 QQ');
+  };
   $('snowOpenWebui').onclick = () => act(() => api('/api/snowluma/open-webui', {}));
   $('snowCheck').onclick = async () => {
     const r = await act(() => api('/api/snowluma/check-update', {}));

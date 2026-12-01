@@ -15,7 +15,7 @@ import {
   stickerPromptBlocks,
 } from '../src/user-side/behavior.mjs';
 import { createQqStickerBehavior, qqStickerBehavior } from '../src/user-side/adapters/qq/sticker/behavior.mjs';
-import { actionGroupsOf } from '../src/user-side/action-groups.mjs';
+import { resolve as resolveActions } from '../src/actions/registry.mjs';
 import { createPromptTexts } from '../src/runtime/prompt-texts/registry.mjs';
 
 const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'sticker-behavior-'));
@@ -24,7 +24,7 @@ const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'sticker-behavior-'));
 function ctxOf(stateDir, overrides = {}) {
   return {
     stateDir,
-    callAction: async () => [],
+    callPrimitive: async () => [],
     fetchImage: async () => ({ buffer: Buffer.from(''), mimeType: 'image/png' }),
     fetchMedia: async () => ({ buffer: Buffer.from(''), mimeType: 'image/png' }),
     mimeOf: () => 'image/png',
@@ -50,7 +50,9 @@ test('未注册的平台：查表拿 null，整套声明为空', () => {
   try {
     assert.equal(activeStickerBehavior(), null, '没注册就没有活动行为');
     assert.equal(stickerBehaviorOf('nope'), null);
-    assert.deepEqual(actionGroupsOf('nope'), [], '没注册的平台没有动作组');
+    const resolved = resolveActions({ platform: 'nope', cfg: {} });
+    assert.deepEqual(resolved.groups.filter((group) => group.source === 'platform'), [], '没注册的平台没有平台动作组');
+    assert.ok(resolved.groups.every((group) => group.ops.every((op) => op.state === 'unsupported')), '平台未声明能力位时所有 op 都不可用');
     assert.deepEqual(stickerPromptBlocks(), [], '提示词里不出现表情块');
   } finally {
     registerStickerBehavior('qq', qqStickerBehavior);
@@ -158,7 +160,7 @@ test('收藏：平台不收备注时，收藏仍算成功，回执里带 remark.
   behavior.bindRuntime(ctxOf(dir, {
     recentMessages: () => [{ seq: '1', isSelf: false, media: [{ url: 'https://public.invalid/b.png' }] }],
     fetchMedia: async () => ({ buffer: Buffer.from('89504e47', 'hex'), mimeType: 'image/png' }),
-    callAction: async (name, args) => {
+    callPrimitive: async (name, args) => {
       calls.push({ name, args });
       if (name === 'sticker.save') return { id: 'e1', remark: '', remarkError: '平台没有接受这段备注' };
       if (name === 'sticker.list') return { entries: [{ id: 'e1', desc: '', url: 'https://public.invalid/b.png' }], complete: true };
@@ -180,7 +182,7 @@ test('改备注：写后回读不一致时明确说平台没接受', async () =>
   fs.writeFileSync(path.join(dir, 'stickers.json'), JSON.stringify([{ id: 's1', desc: '旧备注', url: 'https://public.invalid/a.png' }]));
   const behavior = createQqStickerBehavior();
   behavior.bindRuntime(ctxOf(dir, {
-    callAction: async (name) => {
+    callPrimitive: async (name) => {
       if (name === 'sticker.save') return { id: 's1', remark: '新备注' };
       // 平台侧还是旧值：说明它没接受这次修改。
       if (name === 'sticker.list') return { entries: [{ id: 's1', desc: '旧备注', url: 'https://public.invalid/a.png' }], complete: true };

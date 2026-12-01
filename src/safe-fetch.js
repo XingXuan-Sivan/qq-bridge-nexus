@@ -1,5 +1,5 @@
 // 只读 HTTP(S) 安全抓取工具：供 qq-bridge / MCP 共用。
-// 设计目标与 mcp-web-search-safe 一致：
+// 设计目标与 web_search / web_fetch 工具一致：
 // - 仅 http/https
 // - 禁止 localhost / .local / 私有 IP / 环回 / 链路本地 / CGNAT 等内网地址
 // - 域名先 DNS 解析并检查全部解析结果，避免 DNS rebinding

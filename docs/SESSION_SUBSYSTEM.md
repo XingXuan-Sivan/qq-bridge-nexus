@@ -601,7 +601,7 @@ key 不符合目录字符集时：迁移**中止并列出全部非法 key**，�
 
 ### 2026-11-22（身份投影）单一身份判据
 
-- **存储保留事实、渲染只给两个字段**：落库消息仍写 `botRole`（整个 actor 对象）与 `groupRole`（OneBot `sender.role`）；`src/session/identity.mjs` 的 `identityOf()` 把它们投影成 `who`（`self|owner|admin|member|system`）与 `groupRank`（`group-owner|group-admin|group-member`），`src/qq-model-view.js` 在压缩时删掉 `isSelf`/`isOwner`/`isAdmin`/`ownerLabel`/`botRole`/`groupRole`，模型只看得到投影后的两个字段。
+- **存储保留事实、渲染只给两个字段**：落库消息仍写 `botRole`（整个 actor 对象）与 `groupRole`（OneBot `sender.role`）；`src/session/identity.mjs` 的 `identityOf()` 把它们投影成 `who`（`self|owner|admin|member|system`）与 `groupRank`（`group-owner|group-admin|group-member`），`src/model-view.js` 在压缩时删掉 `isSelf`/`isOwner`/`isAdmin`/`ownerLabel`/`botRole`/`groupRole`，模型只看得到投影后的两个字段。
 - **判据只有一句话**：`selfIdentityTextV2()` 的身份块写明「消息里的 who 标身份，owner 才是主人；groupRank 是群内角色，两者独立。」，快照脚注里的旧字段说明已删除；身份判断不再依赖字段名里出现 "owner"。
 - **owner 判定按地址**：`isOwnerAuthor()` 改为走 `actorForAddress()`；`src/admin/admins.mjs` 里空账号统一按「本进程当前账号」解析（`||` 而非 `??`），`owner.account` 留空不再让主人掉成普通用户。
 - **人物块带标注**：`renderPeopleBlock()` 接收 `whoOf`，群聊里给 owner/admin 的人物行标「主人」「管理员」，私聊不标；`core-people` 不再依赖已废弃的 `ownerQQ`。

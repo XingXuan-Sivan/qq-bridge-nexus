@@ -75,8 +75,8 @@ Approval = {
 
 | 信号 | 产生处 | 问题 |
 | --- | --- | --- |
-| `botRole` | 入站消息 `src/bridge.js:14520` 写整个 actor 对象 | 类型是对象；而自己的消息被压缩成**字符串** `"owner"`（`src/qq-model-view.js:48`） |
-| `isOwner` | `src/bridge.js:14595-14612` `recordSentMessagesV2` 无条件写 `true` | 每条自己发的消息都带；随后被 `src/qq-model-view.js:49` **删除** |
+| `botRole` | 入站消息 `src/bridge.js:14520` 写整个 actor 对象 | 类型不统一：库里既可能是对象，也可能是裸字符串 `"owner"`；`src/session/identity.mjs:27-31 roleNameOf` 两种都要认 |
+| `isOwner` | `src/bridge.js:14595-14612` `recordSentMessagesV2` 无条件写 `true` | 每条自己发的消息都带；随后被 `src/model-view.js:50` **删除** |
 | `groupRole` | `src/bridge.js:14522` 写入 OneBot `sender.role` | 群里真正的群主值为 `"owner"`，与"主人"同词 |
 
 人格卡（`roles/星苒-内部.md:49` 及其 provider 副本）写的判据是：
@@ -181,7 +181,7 @@ DSH 的 `approval/request` 是 **waterfall**，允许多个应答者，"先 clai
 QQ 适配器：OneBot 事件 → who + groupRank
 ```
 
-模型视图（`src/qq-model-view.js`）的输出规则：
+模型视图（`src/model-view.js`）的输出规则：
 
 | 消息来源 | 模型看到的字段 |
 | --- | --- |
@@ -208,16 +208,16 @@ QQ 适配器：OneBot 事件 → who + groupRank
 
 **注入条数的边界（`wakeMessageLimit` 允许 0）**
 
-- `0` 表示「不从会话里注入消息正文」，模型只能自己调 `read_messages（op=get_unread_messages）` 取；此时**整块脚注被替换**为一行状态：
+- `0` 表示「不从会话里注入消息正文」，模型只能自己调动作 `inbox_snapshot`（传 `since`）取；此时**整块脚注被替换**为一行状态：
 
   ```
-  【本次消息快照】未注入消息正文（未读 3 条）。用 read_messages（op=get_unread_messages）(afterSeq=812) 读取。
+  未读 3 条本次未内联；partial=true 时用 inbox_snapshot(since=812) 读取。收尾时把已处理到的 readThroughSeq 交给 turn_finish。
   ```
 
   替换而非截断：原文的「以上消息已提供，无需重复查询」在零注入时是错的，不能留。
 - `wakeRecentLimit` 已允许 `0`；两者同时为 0 时同上，不出现 `messages`/`recent` 数组。
 - `inlineWakeMessages=false` 与条数 0 的区别：前者整块不出现（工具仍可用），后者保留这一行状态，模型才知道从哪个 `seq` 接着读。
-- 这条状态行不与别处重复：`afterSeq` 只在工具 schema（`src/mcp-snowluma-safe.js:473`）里作为参数说明出现，提示词里讲"接着读"的只有本块。同类先例是 `src/bridge.js:12791` 的 `【调度说明】`（消息被缓冲上限挤出时给一行状态）。
+- 这条状态行不与别处重复：`since` 只在动作 schema（`src/actions/groups/inbox_snapshot.mjs`）里作为参数说明出现，提示词里讲"接着读"的只有本块。同类先例是 `src/bridge.js:12791` 的 `【调度说明】`（消息被缓冲上限挤出时给一行状态）。
 - 这一段属于**核心**，与具体平台无关：条数、字符预算、是否注入都读 `socialV2.context`，平台适配器只负责把段转成文本与媒体引用。控制台在「扩展功能」页仅提供全局默认值。
 
 ### 3.2 执行期判定（核心 + DSH 适配器）
@@ -340,7 +340,7 @@ const policy = ctx.sandboxPolicy.resolve({ session });
 | Q4 | `src/bridge.js:14554-14581` `appendSocialV2Poke` | 补身份字段，使用传入的 sender |
 | Q5 | `src/bridge.js:14475` | 删除 `appendSocialV2Message` 的死参数 `isOwner` |
 | Q6 | `src/bridge-extensions.js:135-153` | 人物卡的 owner 过滤改用结构化 `cfg.owner`，并且群聊也标注 |
-| Q7 | `src/qq-model-view.js:43-71` | 输出 `who` / `groupRank`，删除 `botRole`/`isOwner`/`isOwner`→`botRole` 的转换 |
+| Q7 | `src/model-view.js:45-60` `compactModelMessage` | 输出 `who` / `groupRank`，删除 `botRole`/`isOwner`/`isOwner`→`botRole` 的转换 |
 
 ### 4.4 控制台
 
@@ -455,5 +455,5 @@ const policy = ctx.sandboxPolicy.resolve({ session });
 3. **控制台**：发起一次审批 → 控制台直接批准 → QQ 侧收到"已由控制台批准" → 工具执行；未超时的挂起项在批准后立即消失。
 4. **同步**：在 agent 应用里同意 → 桥接挂起项在数秒内变为 `withdrawn`/已决定，不再回 `rejected`，QQ 不发"已自动拒绝"。
 5. **fail-closed**：`ctx.sessions.get()` 返回 `undefined` 时，守卫拒绝而不是放行。
-6. **注入边界**：`wakeMessageLimit=0` 时快照块只剩一行状态（未读条数 + `afterSeq`），无 JSON、无消息正文；`inlineWakeMessages=false` 时整块不出现；两种情况下判据句仍在身份块里。
+6. **注入边界**：`wakeMessageLimit=0` 时快照块只剩一行状态（未读条数 + `since`），无 JSON、无消息正文；`inlineWakeMessages=false` 时整块不出现；两种情况下判据句仍在身份块里。
 7. **回归**：`npm run test:console-ui`、`npm run test:agents`、`npm run verify:artifacts`、`npm run verify:adaptation`、`npm run test:hardening` 全绿；`scripts/check-profiles.mjs` 不再因 `src/behaviors/` 缺失而崩溃。

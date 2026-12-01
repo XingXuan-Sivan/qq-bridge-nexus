@@ -24,7 +24,7 @@
 | 记忆怎么采、怎么召回 | `docs/MEMORY_SUBSYSTEM.md` |
 | 人格卡投递（`core-persona`） | `docs/PERSONA_PROVIDER.md` |
 | 注入块注册表机制（tag / timing / profiles）与装配顺序 | `docs/INJECTION_PROFILE_CONFIG.md` §2、§7 |
-| 工具面本身（分组与 `op` 词表） | `docs/PRESET_PERMISSION_MODEL.md`、`GET /api/runtime/tool-catalog` |
+| 工具面本身（分组与 `op` 词表） | `docs/PRESET_PERMISSION_MODEL.md`、`GET /api/actions` |
 | 计费口径与看板 | `docs/guides/TOKEN_USAGE_CONSOLE.md` |
 
 ### 1.3 术语

@@ -9,16 +9,9 @@ const DSH_COMMANDS = Object.freeze([
   Object.freeze({ name: '/permission', note: '把会话钉到执行体的某个权限条目，由 DSH 执行' }),
 ]);
 
-/** 桥接自带的 MCP server 暴露给 DSH 的工具：只读展示，启停归 DSH。 */
-const BRIDGE_TOOLS = Object.freeze([
-  Object.freeze({ name: 'web_search', source: 'src/mcp-web-search-safe.js', managed: 'dsh' }),
-  Object.freeze({ name: 'web_fetch', source: 'src/mcp-web-search-safe.js', managed: 'dsh' }),
-  Object.freeze({ name: 'snowluma_status', source: 'src/mcp-host-server.js', managed: 'dsh' }),
-]);
-
 /**
  * @param {{ list: () => Array<object> }} registry
- * @returns {{ ok: true, bridge: { builtin: object[], plugin: object[] }, dsh: object[], tools: object[] }}
+ * @returns {{ ok: true, bridge: { builtin: object[], plugin: object[] }, dsh: object[] }}
  */
 export function buildCommandsPayload(registry) {
   const entries = registry.list();
@@ -29,6 +22,5 @@ export function buildCommandsPayload(registry) {
       plugin: entries.filter((entry) => entry.source === 'plugin'),
     },
     dsh: [...DSH_COMMANDS],
-    tools: [...BRIDGE_TOOLS],
   };
 }

@@ -69,7 +69,7 @@
 
 | 作用域 | 写入方 | 默认可见范围 |
 | --- | --- | --- |
-| `group:<群号>` | AI（`qq_note_person`）、管理员 | 只在该群 |
+| `group:<群号>` | AI（`get_member` 的 `note_person`）、管理员 | 只在该群 |
 | `private:<QQ>` | AI（只能在与本人的私聊里写）、管理员 | 只在与本人的私聊 —— **任何策略下都不外流** |
 | `global` | 只有管理员（`/note <QQ> <内容>`） | `shared` 策略下所有群 |
 
@@ -124,8 +124,7 @@ AI 收到的唤醒提示只描述行为规则（不强制欢迎），具体人�
 
 ## 7. 跨群协作（默认关闭）
 
-`crossGroup.enabled=true` 并配置**有向**链接后，会话可用 `qq_cross_group_query`（工具名是 0.1.x 公开契约，未随
-词汇调整而改名）：
+`crossGroup.enabled=true` 并配置**有向**链接后，会话可用 `admin` 工具组的 `cross_group_query`（`presence` / `activity` 两种查询）：
 
 ```json
 "crossGroup": { "enabled": true, "links": [ { "from": "<群A>", "to": "<群B>", "allow": ["presence", "activity"] } ] }

@@ -45,7 +45,7 @@ QQ 客户端（机器人号）
    ⇅  DSH Web API（离线铸造 Cookie 鉴权）
 DSH（桌面版 desktop profile / 命令行版 web profile）
   ├─ agent preset：`bridge` 单份（群友与 owner 共用；已内置 qq-tool-restrict 守卫与 qq-approval-gate 闸门）
-  ├─ MCP：mcp-snowluma（src/mcp-snowluma-safe.js）、mcp-snowluma-host、mcp-web-search-safe、mcp-bridge-ext、mcp-media
+  ├─ MCP：mcp-bridge（serverName `bridge`，src/mcp/bridge.mjs）、mcp-platform（serverName 为平台 id，src/mcp/platform.mjs）
   └─ 权限预设：条目名由 DSH 的权限目录给出（如 `read-only` / `workspace-write`），桥接不维护等级
 
 控制中心 127.0.0.1:3099（本仓库）管理上面的桥接、接口平台和本机的 QQ 后端程序：
@@ -71,7 +71,7 @@ git --version           # 仅在用 git clone 方式获取时需要
 - macOS：`brew install node@22`（Homebrew），或从 https://nodejs.org 下载安装包。
 
 > **装好或更换 Node 之后，第 8 节的 `node scripts/setup-dsh.mjs` 必须（重新）运行一次**：DSH 的 MCP 配置里记录的是
-> Node 的绝对路径，Node 换了位置而不重跑，DSH 里的 QQ 工具会全部启动失败。
+> Node 的绝对路径，Node 换了位置而不重跑，DSH 里的平台动作会全部启动失败。
 
 ## 3. 确认 DSH
 
@@ -464,13 +464,13 @@ SnowLuma 事件载荷可用 `npm run probe:member-events -- 300` 实测（只读
    然后按第 9 节启动。
 5. 阅读新版 `CHANGELOG.md` 里的「升级注意」。
 
-**换了程序目录之后，这几样各自独立，缺一处就会出现「配置改了没生效」「工具表里没有新工具」「回合直接出错」**（来自 Windows 实机升级的记录）：
+**换了程序目录之后，这几样各自独立，缺一处就会出现「配置改了没生效」「动作表里没有新动作」「回合直接出错」**（来自 Windows 实机升级的记录）：
 
 | 要做的 | 为什么 |
 | --- | --- |
 | **重置会话**（控制台「会话与审批」里重置，或 `POST /api/session/reset {"key":"<会话>"}`；QQ 里管理员发 `/reset`） | DSH 会话创建时记下了**旧目录**的绝对路径（`state/agents`）作为工作目录；旧目录被删或改名后，每一轮都报 `working-directory: directory does not exist`。**先重置会话，再删旧目录** |
-| 让 MCP 进程重启（重启 DSH；或结束 `mcp-*.js` 进程，DSH 会自动重新拉起） | QQ 工具是 MCP 进程**启动时**按 `config.json` 注册的；`setup-dsh` 把 MCP 指到新目录，但已经在跑的进程还是旧代码 |
-| 改了工具开关（如 `socialV2.tools.ownerRelay`）后再重置一次会话 | 会话的工具清单是**创建时的快照**，老会话看不到新工具 |
+| 让 MCP 进程重启（重启 DSH；或结束 `src/mcp/*.mjs` 的进程，DSH 会自动重新拉起） | 动作是 MCP 进程**启动时**按 `config.json` 与平台声明注册的；`setup-dsh` 把 MCP 指到新目录，但已经在跑的进程还是旧代码 |
+| 改了动作能力位（`profiles/platforms/<id>/platform.yml` 的 `actions.defaultOff`）后再重置一次会话 | 会话的动作清单是**创建时的快照**，老会话看不到新动作 |
 | 复制 `interface-platform/state/` | 平台令牌和实例配置在这里；没带上平台会重新生成令牌，桥接经平台连接时要重新「接入桥接」 |
 | 换了 SnowLuma 目录：在控制中心「更换目录」并用「更新助手」迁移 | 控制中心会同步 `snowluma.homeDir` 与接口平台的 SnowLuma 实例；手改的话 `config.json` 与 `state/control-center.json` 两处都要改 |
 | （可选）对照 `config.example.json` 看看新版有没有新配置项 | 没写的新配置项一律按默认值运行，不补也能用；想改默认行为时再加 |

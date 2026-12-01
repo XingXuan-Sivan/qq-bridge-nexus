@@ -1,4 +1,4 @@
-﻿// 语音系统整体自检（结构层）：把「独立工具 + qq-bridge 语音系统」的所有入口、依赖、
+// 语音系统整体自检（结构层）：把「独立工具 + qq-bridge 语音系统」的所有入口、依赖、
 // 端点、开关、文档一次列全并逐项验证存在性与一致性。
 // 这是"完整检查"的机器可读版本，避免只靠人工翻文件漏项。
 import fs from 'node:fs';
@@ -6,7 +6,6 @@ import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 // 独立发语音工具在仓库上一级（不在本仓库里）：位置解析与"不在时怎么跳过"走共享口径。
 import { hasVoiceTool, skipVoiceTool, voiceToolDir, voiceToolPath } from './voice-tool-locator.mjs';
-import { catalogEntry } from '../src/tools/catalog.mjs';
 import { readConsoleSource } from './console-source.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -139,30 +138,40 @@ console.log('## qq-bridge 语音系统：路由与开关');
 
 console.log('## qq-bridge 语音系统：MCP 工具与开关映射');
 {
-  const mcp = read('src/mcp-snowluma-safe.js');
-  ok(mcp.includes("'qq_send_voice'"), '注册 qq_send_voice');
-  ok(mcp.includes("'qq_list_voices'"), '注册 qq_list_voices');
-  ok(catalogEntry('qq_send_voice').flag === 'sendVoice' && catalogEntry('qq_list_voices').flag === 'sendVoice', '两个工具都受 sendVoice 开关控制');
-  ok(/voice\?\.enabled !== false/.test(mcp), '注册期也检查 voice.enabled（关闭时不注册，省 token）');
+  // 工具面没有第二份清单了：语音两个 op 声明在 say 组，能力位是 sendVoice；
+  // 注册表按「平台声明 + 部署配置」判可用性，工具、提示词、控制台都从它派生。
+  const say = read(path.join('src', 'actions', 'groups', 'say.mjs'));
+  ok(/op: 'send_voice',[\s\S]*?requires: \['sendVoice'\]/.test(say), 'say 组声明 send_voice，要 sendVoice 能力位');
+  ok(/op: 'list_voices',[\s\S]*?requires: \['sendVoice'\]/.test(say), 'say 组声明 list_voices，要 sendVoice 能力位');
+  ok(/enabled: \(cfg\) => cfg\.voice\?\.enabled !== false/.test(say), '注册期也检查 voice.enabled（关闭时该 op 不可用，省 token）');
+  const reg = await import(pathToFileURL(path.join(ROOT, 'src', 'actions', 'registry.mjs')).href);
+  const qqActions = reg.resolve({ platform: 'qq' });
+  const sayGroup = qqActions.groups.find((g) => g.key === 'say');
+  const stateOf = (op) => sayGroup.ops.find((x) => x.op === op)?.state;
+  ok(stateOf('send_voice') === 'off' && stateOf('list_voices') === 'off', '出厂声明下两个 op 都是 off（sendVoice 在 defaultOff 里）');
+  ok(qqActions.declared.find((d) => d.id === 'sendVoice')?.defaultOff === true, '平台声明把 sendVoice 标成 defaultOff');
+  // 打开能力位后由部署配置决定：voice.enabled=false 仍然不注册，未设才注册。
+  const declaredOn = { supports: [{ id: 'sendVoice', label: '发语音' }], defaultOff: new Set(), flags: new Set(['sendVoice']), reactions: [] };
+  const onState = (cfg) => reg.resolve({ platform: 'qq', cfg, declared: declaredOn })
+    .groups.find((g) => g.key === 'say').ops.find((x) => x.op === 'send_voice').state;
+  ok(onState({ voice: { enabled: false } }) === 'off', '能力位打开但 voice.enabled=false → 仍不注册');
+  ok(onState({}) === 'on', '能力位打开且没关 voice.enabled → 注册');
   const bridge = read('src/bridge.js');
-  ok(/stickerToolFlags/.test(bridge) && /TOOL_GROUPS/.test(bridge), 'qq_get_prompt 的可用工具按目录分组给出');
-  ok(/['\"]sendVoice['\"]/.test(bridge), 'config API 的 toolFlags 含 sendVoice');
+  ok(!/stickerToolFlags|TOOL_GROUPS/.test(bridge), '桥接不再保存第二份工具清单（工具面由动作注册表派生）');
+  ok(/actionSnapshot\(/.test(bridge), '控制台的动作快照由注册表派生');
   const ex = JSON.parse(read('config.example.json'));
   // 这一段查的是**「出厂默认就该是关的」**这类契约 —— 权威声明是随仓库发布的
-  // config.example.json。**刻意不查用户的 config.json**（早期版本查的是它，两个毛病）：
+  // 平台声明面（platform.yml 的 defaultOff）与 config.example.json。**刻意不查用户的 config.json**：
   //   ① 它是 .gitignore 的本机配置，全新 clone 里不存在 ⇒ 读取直接崩；
-  //   ② AI 发语音是受支持的功能，用户按文档打开后，断言**用户当前状态**的测试会变红
-  //      —— 测试不该因为用户用了功能而失败；
-  //   ③ 用户编辑器给 config.json 写个 UTF-8 BOM 也会让裸 JSON.parse 崩
-  //      （桥接自己的 readJsonSafe 有去 BOM，所以生产路径不受影响，但脚本读法粗糙）。
+  //   ② AI 发语音是受支持的功能，用户按文档打开后，断言**用户当前状态**的测试会变红；
+  //   ③ 用户编辑器给 config.json 写个 UTF-8 BOM 也会让裸 JSON.parse 崩。
   // 用户当前值只提示、不判定（见下）。
-  const catalogSrc = read('src/tools/catalog.mjs');
-  ok(/flag: 'sendVoice'[^\n]*defaultOff: true/.test(catalogSrc), '能力预设目录：sendVoice=defaultOff（出厂默认关）');
-  ok(ex.tools === undefined, 'config.example.json 不再有 tools 段（注册面由能力预设推导）');
+  ok(/defaultOff: \[[^\]]*\bsendVoice\b/.test(read(path.join('profiles', 'platforms', 'qq', 'platform.yml'))), '平台声明：sendVoice 出厂默认关闭');
+  ok(ex.tools === undefined, 'config.example.json 不再有 tools 段（注册面由能力位推导）');
   ok(ex.voice?.enabled === false, 'config.example.json: voice.enabled=false（出厂默认关）');
   try {
     const local = JSON.parse(read('config.json').replace(/^\uFEFF/, ''));
-    console.log(`  ℹ  你本机的值（仅供参考，不参与判定）：tools.sendVoice=${local.tools?.sendVoice} / voice.enabled=${local.voice?.enabled}`);
+    console.log(`  ℹ  你本机的值（仅供参考，不参与判定）：voice.enabled=${local.voice?.enabled}`);
   } catch {
     console.log('  ℹ  本机没有 config.json（不入库）—— 本段只查随仓库发布的出厂默认');
   }
@@ -182,7 +191,7 @@ console.log('## qq-bridge 语音系统：控制台与 preset');
   // 守卫的权威实现只有一份，在 qq-agent-presets bundle 里（能力档的 rows 以裸说明符引用它）。
   // 它只拦恒拒工具与受保护凭据，平台工具一视同仁 —— 语音能力不该被守卫挡掉。
   const guardMod = await import(pathToFileURL(path.join(ROOT, 'artifacts', 'dsh', 'qq-agent-presets', 'qq-tool-restrict.mjs')).href);
-  ok(guardMod.toolReason({ name: 'mcp__snowluma__send', args: { op: 'send_voice' } }) === undefined, '守卫不拦平台语音工具');
+  ok(guardMod.toolReason({ name: 'mcp__qq__say', args: { op: 'send_voice' } }) === undefined, '守卫不拦平台语音工具');
   ok(guardMod.toolReason({ name: 'dev_install_package', args: {} }) !== undefined, '守卫仍拦运行时注入器');
 }
 

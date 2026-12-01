@@ -282,7 +282,7 @@ if (want('repo')) {
 
   check('repo', '守卫：本地执行面、文件工具与平台工具一视同仁，不按会话形态收窄',
     call('bash') === undefined && call('write', { file_path: 'notes.txt' }) === undefined
-    && call('create_worktree') === undefined && call('mcp__snowluma__qq_send_message') === undefined);
+    && call('create_worktree') === undefined && call('mcp__qq__say') === undefined);
   check('repo', '守卫：受保护凭据文件一律拒，工作区里的普通文件放行',
     denied(call('read', { file_path: path.join(ROOT, 'config.json') }))
     && denied(call('read', { file_path: 'state/console-token' }))
@@ -441,9 +441,9 @@ if (want('repo')) {
   const userFacade = fs.readFileSync(path.join(ROOT, 'src/user-side/user-platform.mjs'), 'utf8');
   check('repo', '用户侧门面导出中立名（buildSendCall / describeBackend / probeBackend）',
     ['buildSendCall', 'describeBackend', 'probeBackend'].every((n) => new RegExp(`export function ${n}\\(`).test(userFacade)));
-  // 动作面的内核入口：bridge 不认识 group_poke / get_group_msg_history，只知道 12 个中立动作名。
-  check('repo', '用户侧门面导出动作入口（callAction / supportsAction）',
-    ['callAction', 'supportsAction'].every((n) => new RegExp(`export function ${n}\\(`).test(userFacade)));
+  // 动作面的内核入口：bridge 不认识 group_poke / get_group_msg_history，只知道 13 个中立原语名。
+  check('repo', '用户侧门面导出动作入口（callPrimitive / supportsPrimitive）',
+    ['callPrimitive', 'supportsPrimitive'].every((n) => new RegExp(`export function ${n}\\(`).test(userFacade)));
   const agentRuntimeSource = fs.readFileSync(path.join(ROOT, 'src/agent-side/runtime.mjs'), 'utf8');
   check('repo', 'Agent 侧连接层只经 agentRuntime()，契约成员集中声明',
     /export const RUNTIME_MEMBERS = Object\.freeze\(/.test(agentRuntimeSource)
@@ -566,9 +566,9 @@ if (want('repo')) {
     const sub = JSON.parse(fs.readFileSync(path.join(ROOT, f), 'utf8'));
     check('repo', `${f} 的 version 与主包一致`, sub.version === pkgJson.version, `声明=${sub.version} 主包=${pkgJson.version}`);
   }
-  for (const f of ['src/mcp-snowluma-safe.js', 'src/mcp-host-server.js', 'src/mcp-web-search-safe.js', 'src/mcp-bridge-ext.js', 'src/mcp-media.js']) {
+  for (const f of ['src/mcp/bridge.mjs', 'src/mcp/platform.mjs']) {
     const src = fs.readFileSync(path.join(ROOT, f), 'utf8');
-    const derives = /import \{ productVersion \} from '\.\/lib\/pkg-version\.mjs';/.test(src)
+    const derives = /import \{ productVersion \} from '\.\.\/lib\/pkg-version\.mjs';/.test(src)
       && /new McpServer\(\{[^}]*version:\s*productVersion\(\)/.test(src);
     check('repo', `${f} 的 MCP serverInfo.version 由 package.json 派生`, derives);
   }
@@ -624,8 +624,8 @@ check('repo', '导入自检：具名导入都有对应导出', imports.ok, impor
   // spawnSync 在受限环境（DSH 沙箱的 workspace-write）会以 EPERM 失败——那是**环境**
   // 不允许起子进程，不是文件有语法错。显式记为跳过，否则会输出一串假失败。
   const SYNTAX_FILES = [
-    'src/bridge.js', 'src/mcp-snowluma-safe.js', 'src/mcp-host-server.js',
-    'src/mcp-web-search-safe.js', 'src/mcp-bridge-ext.js', 'src/mcp-media.js',
+    'src/bridge.js', 'src/mcp/bridge.mjs', 'src/mcp/platform.mjs',
+    'src/actions/registry.mjs', 'src/actions/project.mjs', 'src/actions/execute.mjs',
     'src/slang-learner.js', 'src/self-test.js',
     // 执行体适配层整目录纳入：新增平台 / 事件面 / 收集器时不必再回来改这份清单。
     ...srcFiles.map((file) => path.relative(ROOT, file).replace(/\\/g, '/'))
@@ -636,8 +636,6 @@ check('repo', '导入自检：具名导入都有对应导出', imports.ok, impor
     'scripts/agent-platform-adapters.mjs',
     'profiles/agent-platforms/dsh/adapters/build.mjs',
     'profiles/agent-platforms/dsh/adapters/install.mjs',
-    // 控制台的动作页是唯一新增的客户端页面模块，语法错要在仓库层就红。
-    'public/console/pages/actions/page.js',
   ];
   const probe = spawnSync(process.execPath, ['--check', path.join(ROOT, 'src/agent-side/adapters/dsh/client.mjs')], { encoding: 'utf8' });
   if (probe.error?.code === 'EPERM') {
@@ -688,13 +686,17 @@ if (want('deploy')) {
       const mcpEntries = inserts.filter((x) => String(x?.id ?? '').startsWith('mcp-'));
       // 不断言"恰好几个"：那是旧实现的快照，每加一个 MCP 就会红一次。钉住的是**契约**：
       // 桥接自己托管的几条都在（与 install.mjs 的 MANAGED_MCP_IDS 同源），且 id 不重复。
-      const REQUIRED_MCPS = ['mcp-snowluma', 'mcp-snowluma-host', 'mcp-web-search-safe', 'mcp-bridge-ext', 'mcp-media'];
+      const REQUIRED_MCPS = ['mcp-bridge', 'mcp-platform'];
       const mcpIds = mcpEntries.map((x) => x.id);
       check('deploy', 'profile patch 含桥接必需的 MCP 且 id 无重复',
         REQUIRED_MCPS.every((id) => mcpIds.includes(id)) && new Set(mcpIds).size === mcpIds.length,
         mcpIds.join(', '));
-      const snowluma = inserts.find((x) => x.id === 'mcp-snowluma');
-      check('deploy', 'mcp-snowluma 带 toolCallTimeoutMs=725000', snowluma?.config?.toolCallTimeoutMs === 725000);
+      // 平台 server 的两条契约：server 名就是当前平台 id（桥接按它认回自己的会话），
+      // 以及长超时（发语音等动作要等平台回读，短超时会把成功误判成失败）。
+      const platformMcp = inserts.find((x) => x.id === 'mcp-platform');
+      check('deploy', 'mcp-platform 带 serverName=qq 与 toolCallTimeoutMs=725000',
+        platformMcp?.config?.serverName === 'qq' && platformMcp?.config?.toolCallTimeoutMs === 725000,
+        JSON.stringify(platformMcp?.config ?? null));
       check('deploy', 'mcp 路径指向本仓库',
         mcpEntries.every((e) => String(e?.config?.args?.[0] ?? '').includes('qq-bridge')));
     }

@@ -17,8 +17,22 @@
 //   · `platformRegistrySnapshot()` 只负责取运行期事实与磁盘目录，不含判断逻辑。
 // 这样 `test-platform-registry` 不用起进程就能覆盖全部诊断分支。
 
-import { listAgentPlatformDirs, listPlatforms, readAgentPlatformTools, readPlatformTools } from './index.mjs';
+import { listAgentPlatformDirs, listPlatforms, readAgentPlatformTools, readPlatformActions } from './index.mjs';
 import { agentPlatformMetadata } from '../agent-side/metadata.mjs';
+
+/**
+ * 能力位声明转成可序列化的普通对象：注册表要被 JSON 编码给控制台，Set 会在编码里退化成空对象。
+ * @param {object | null | undefined} actions
+ */
+function plainActions(actions) {
+  if (!actions) return null;
+  return {
+    supports: [...(actions.supports ?? [])].map((item) => ({ id: item.id, label: item.label })),
+    defaultOff: [...(actions.defaultOff ?? [])],
+    flags: [...(actions.flags ?? [])],
+    reactions: [...(actions.reactions ?? [])],
+  };
+}
 import { userPlatformMetadata } from '../user-side/metadata.mjs';
 import { SEGMENT_TYPES, segmentCapability } from '../user-side/segments.mjs';
 import {
@@ -266,7 +280,7 @@ function buildUserEntries({ profilePlatforms, runtime, config, inbound = {}, act
           active: Boolean(profile?.prompt?.active),
           hasDefault: Boolean(profile?.prompt?.hasDefault),
         },
-        tools: clone(profile?.tools ?? []),
+        actions: clone(profile?.actions ?? null),
       },
       // 运行事实：这一侧此刻承载着多少会话、最近一次入站消息是什么时候。
       // 只有用户平台有「会话」这个概念（会话按用户平台组织），Agent 侧恒为 null。
@@ -304,7 +318,7 @@ function buildUserEntries({ profilePlatforms, runtime, config, inbound = {}, act
       outbound: outboundOf(impl),
       configSchema: null,
       config: {},
-      assets: { prompt: { active: false, hasDefault: false }, tools: [] },
+      assets: { prompt: { active: false, hasDefault: false }, actions: null },
       facts: factsOf(activity[id]),
     });
   }
@@ -337,7 +351,7 @@ function buildUserEntries({ profilePlatforms, runtime, config, inbound = {}, act
       outbound: outboundOf(null),
       configSchema: null,
       config: configOf(id),
-      assets: { prompt: { active: false, hasDefault: false }, tools: [] },
+      assets: { prompt: { active: false, hasDefault: false }, actions: null },
     });
   }
 
@@ -406,8 +420,8 @@ function buildAgentEntries({ profilePlatforms, runtime, config, probes }) {
       probe: probeOf(id),
       assets: {
         prompt: { active: false, hasDefault: false },
-        // 插件式条目没有 tools.yml，`assets.tools` 留空：效果清单本来就只来自声明目录。
-        tools: clone(profile?.tools ?? []),
+        // 执行体模块来自声明目录；插件式条目没有 tools.yml 时留空。
+        tools: clone(profile?.tools ?? null),
       },
       // 会话按用户平台组织：Agent 侧没有「承载会话」这个事实，界面也不该显示它。
       facts: null,
@@ -439,7 +453,7 @@ function buildAgentEntries({ profilePlatforms, runtime, config, probes }) {
       modelCatalog: impl.modelCatalog ?? null,
       config: clone(config?.agents?.[id] ?? {}),
       probe: probeOf(id),
-      assets: { prompt: { active: false, hasDefault: false }, tools: [] },
+      assets: { prompt: { active: false, hasDefault: false }, actions: null },
       facts: null,
     });
   }
@@ -581,7 +595,7 @@ export function platformRegistrySnapshot({
 } = {}) {
   const profilePlatforms = listPlatforms({ root: profilesRoot }).map((item) => ({
     ...item,
-    tools: readPlatformTools({ root: profilesRoot, id: item.id }),
+    actions: plainActions(readPlatformActions({ root: profilesRoot, id: item.id })),
   }));
   // Agent 侧的 `tools.yml` 同样只在这里读：注册表的「效果」清单与模块声明同源。
   const profileAgentPlatforms = listAgentPlatformDirs({ root: agentPlatformsRoot }).map((item) => ({

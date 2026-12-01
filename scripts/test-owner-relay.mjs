@@ -13,6 +13,9 @@ import {
   ownerRelayConfig, validateOwnerRelay, createOwnerRelayLimiter, createOwnerRelayStore,
   ownerRelayPromptBlock, ownerRelayResultText,
 } from '../src/social/owner-relay.js';
+import { resolve as resolveActions } from '../src/actions/registry.mjs';
+import { toolSpecs } from '../src/actions/project.mjs';
+import '../src/user-side/adapters/qq/actions.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const OWNER = 'qq:private:10001';
@@ -91,16 +94,21 @@ test('提示词与返回文案：标明来源、不让原样转发、不让模�
   assert.equal(c.notifyOwner, false);
 });
 
-test('接线：开关默认关闭、MCP 仅显式 true 才注册、端点不复用目标会话令牌', () => {
+test('接线：开关默认关闭、工具投影只给可用 op、端点不复用目标会话令牌', () => {
   const bridge = fs.readFileSync(path.join(ROOT, 'src', 'bridge.js'), 'utf8');
-  const mcp = fs.readFileSync(path.join(ROOT, 'src', 'mcp-snowluma-safe.js'), 'utf8');
+  const mcp = fs.readFileSync(path.join(ROOT, 'src', 'mcp', 'platform.mjs'), 'utf8');
   const example = JSON.parse(fs.readFileSync(path.join(ROOT, 'config.example.json'), 'utf8'));
-  const catalog = fs.readFileSync(path.join(ROOT, 'src', 'tools', 'catalog.mjs'), 'utf8');
-  assert.equal(example.tools, undefined, '模板不再有 tools 段（注册面由能力预设推导）');
-  assert.match(catalog, /flag: 'ownerRelay'[^\n]*defaultOff: true/, '能力预设目录里 ownerRelay=defaultOff');
+  assert.equal(example.tools, undefined, '模板不再有 tools 段（注册面由平台声明推导）');
+  const resolved = resolveActions({ platform: 'qq', cfg: {} });
+  const admin = resolved.groups.find((group) => group.key === 'admin');
+  const asked = admin.ops.find((op) => op.op === 'ask_group_session');
+  assert.equal(asked.state, 'off', '管理员托付默认关闭');
+  assert.equal(asked.why, 'ownerRelay 默认关闭', '关闭原因来自平台声明');
+  const spec = toolSpecs(resolved).find((item) => item.name === 'admin');
+  assert.ok(!spec.ops.some((op) => op.op === 'ask_group_session'), '工具投影只给可用 op');
   assert.ok(!/ownerRelay:\s*(?:true|false)/.test(bridge), '桥接不再自带工具开关字面量（默认由平台声明推导）');
-  assert.ok(bridge.includes('enabled: cfg.tools?.ownerRelay === true'), '端点要求显式 true');
-  assert.ok(mcp.includes('if (cfg.tools?.ownerRelay === true) {'), 'MCP 只在显式 true 时注册');
+  assert.ok(bridge.includes("actionOn('admin', 'ask_group_session')"), '端点按该 op 的投影状态放行');
+  assert.ok(mcp.includes('toolSpecs') && mcp.includes('registerTools'), 'MCP 只按工具投影注册');
   // 端点的令牌校验针对发起方 key（管理员私聊），并且唤醒的是目标群自己的会话，而不是直接发送。
   const seg = bridge.slice(bridge.indexOf("url.pathname === '/api/socialV2/owner-relay'"), bridge.indexOf('// ── v0.3.0 控制台（管理端专用'));
   assert.ok(seg.includes('agentTokenOk(key, agentToken)'), '令牌只和发起方会话比对');

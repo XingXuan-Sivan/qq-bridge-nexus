@@ -38,7 +38,7 @@
 | `qq-approval-gate` | 审批闸门 | `qq-agent-presets/qq-approval-gate.mjs`，见 §4.2 |
 | `compaction` | 压缩组（`cordis: group`） | 子行 `compaction-basic` / `command-compact` / `tool-result-pruner`；`thresholdChars: 50000`、`headChars: 45000`、`tailChars: 2000` |
 
-桥接不挂 DSH 内置 `tool-web`：联网统一走 `src/mcp-web-search-safe.js`（已做 SSRF 加固）。
+桥接不挂 DSH 内置 `tool-web`：联网统一走 `src/mcp/bridge.mjs` 的 `web_search` / `web_fetch`（已做 SSRF 加固）。
 
 桥接只认预设名：`src/bridge.js` 的 `BRIDGE_PRESET_NAME = 'bridge'`，读名单不读正文，也不改产物。
 
@@ -241,7 +241,6 @@
 | 技能：来源 | 只有技能库一处：`extensions/skills/<id>/SKILL.md`（桥接唯一管理的目录）；将来插件注册的技能用 `source: plugin` 标出，走同一条 provider |
 | 技能：启停与删除 | 每个技能都能启停（`PATCH /api/extensions/skills/:id { active }`，状态记在 `state/extensions/skills-state.json`），也都能删除；内容只读（页面没有编辑入口），提示词块只列启用中的技能 |
 | 技能：从仓库安装 | 技能页「从仓库安装」：`POST /api/extensions/skills/discover` 列出仓库里的技能，`POST /…/install` 拉选中的几个。地址支持 `owner/repo`、GitHub/Gitee 仓库地址与 `…/tree/<ref>/<子目录>`；来源与 sha 记在 `state/extensions/skill-sources.json`，`POST /…/check-updates` 与 `POST /…/:id/update` 负责检查与覆盖安装 |
-| 会话详情工具卡 | 只读展示：平台声明 + 当前权限条目说明；不按会话过滤，也没有「本会话工具白名单」 |
 
 工具面收敛只发生在两处：执行体给的权限目录（§三），以及 §4 的守卫与闸门。桥接内核不再计算「平台声明 ∩ 权限级别」。
 
@@ -265,7 +264,7 @@
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |
 | `GET` | `/api/presets` | 执行体上报的预设清单（`listPresets()`），用于展示与校验 |
-| `GET` | `/api/runtime/tool-catalog` | 只读工具目录：模型可见的工具组与分组说明，随执行体平台给出 |
+| `GET` | `/api/actions` | 只读动作快照：模型可见的工具组、组内操作、来源与状态 |
 | `GET` | `/api/config/permission` | 全局权限默认 + 目录选项 |
 | `POST` | `/api/config/permission` | 写 `permission.default`（必须是目录里的条目名） |
 | `PATCH` | `/api/sessions/:key/profile` | body 支持 `agentPreset`（三态）与 `permission`（条目名） |

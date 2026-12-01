@@ -48,13 +48,11 @@ const MECHANICS_SAMPLE = [
   '',
 ].join('\n');
 
-import { toolCatalogSnapshot } from '../src/tools/catalog.mjs';
-import { readAgentPlatformTools, readPlatformTools } from '../src/platforms/index.mjs';
+import { snapshot as actionSnapshot } from '../src/actions/registry.mjs';
+import { readAgentPlatformTools, readPlatformActions } from '../src/platforms/index.mjs';
 import { labelsPayload } from '../src/platforms/labels.mjs';
 import { platformPromiseOf } from '../src/platforms/registry.mjs';
-import { sessionToolsCard } from '../src/session/tools.mjs';
-import { actionGroupsOf } from '../src/user-side/action-groups.mjs';
-import '../src/user-side/adapters/qq/action-groups.mjs';
+import '../src/user-side/adapters/qq/actions.mjs';
 import { createSilenceSchedule, peakPresetRanges } from '../src/silence-schedule.js';
 import { parsePlatformPrompt, PROMPT_SECTIONS } from '../src/user-side/prompt.mjs';
 
@@ -62,8 +60,8 @@ export const projectRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..'
 const timestamp = '2026-09-20T08:30:00.000Z';
 // 执行体工具面从真实声明读：预览里看到的模块名与真实挂哪个执行体一致。
 const FIXTURE_AGENT_TOOLS = readAgentPlatformTools({ root: joinPath(projectRoot, 'profiles', 'agent-platforms'), id: 'dsh' });
-// 用户平台声明的工具面也读真实那一份：会话工具卡在两处算出来的结论必须一致。
-const FIXTURE_PLATFORM_TOOLS = readPlatformTools({ root: joinPath(projectRoot, 'profiles', 'platforms'), id: 'qq' });
+// 用户平台声明的动作能力位也读真实那一份：控制台按平台行为展示可用的 op，与后端同源。
+const FIXTURE_PLATFORM_ACTIONS = readPlatformActions({ root: joinPath(projectRoot, 'profiles', 'platforms'), id: 'qq' });
 
 /**
  * 平台机制说明的预览载荷，与 GET /api/platform/prompts/<id> 同形：正文 + 各层字符数（已去注释）。
@@ -1454,13 +1452,6 @@ export async function startConsoleFixture({ port = 0, original = false, htmlPath
             permission: fixturePermissionState(state, key),
             // 会话跑在哪个目录：钉住的工作区 + 真正生效的那一条。
             workspace: fixtureWorkspaceOf(state, key),
-            // 会话工具卡：夹具不手写清单，直接调后端的同一个函数。
-            tools: sessionToolsCard({
-              declared: FIXTURE_PLATFORM_TOOLS,
-              permission: fixturePermissionState(state, key).effective,
-              platform: 'QQ',
-              actionGroups: actionGroupsOf('qq'),
-            }),
             model: null,
             effectiveModel,
           });
@@ -1510,11 +1501,9 @@ export async function startConsoleFixture({ port = 0, original = false, htmlPath
             const ids = (kind) => allowed.filter((key) => key.includes(`:${kind}:`)).map((key) => key.split(':').pop());
             return json({ ok: true, agent: { id: 'dsh', label: 'DeepSeek Harness', mode: 'http', ready: true }, platform: 'qq', snowluma: { connected: true, good: true, lastPacketAgoMs: 12000 }, mode: state.mode, role: state.role, roleMode: state.roleMode, owner: state.whitelist.owner, allowGroups: ids('group'), allowPrivate: ids('private'), activity: '[08:30:00] 演示桥接已连接\n[08:30:12] qq:group:123456789 · 已处理一条消息\n[08:30:20] 二代社交助手正在运行\n以上均为离线模拟数据。' });
           }
-          // 工具面只读接口：清单与风险来自声明面，权限条目由执行体解释。
-          case '/api/runtime/tool-catalog': return json({
-            ok: true,
-            catalog: toolCatalogSnapshot({ agentPlatform: 'dsh', agentTools: FIXTURE_AGENT_TOOLS }),
-          });
+          // 动作面只读接口：平台声明、分组与每个 op 的可用性都由注册表算好。
+          case '/api/actions':
+            return json(actionSnapshot({ platform: 'qq', cfg: {} }));
           // 行为档案层已随统一会话模型删除：没有 /api/config/behaviors 这一组接口了，
           // 平台行为改由 /api/platforms/:id/behavior（见上面的行为面板路由）。
           // C1：平台统一注册表。控制台只读这一个端点回答「接了哪些平台、能不能用」。
@@ -1565,7 +1554,12 @@ export async function startConsoleFixture({ port = 0, original = false, htmlPath
                 config: { ...state.userConfigs.qq },
                 assets: {
                   prompt: { active: true, hasDefault: true },
-                  tools: [{ flag: 'sendGroup', label: '发群消息', desc: '往群里发一条消息', risk: 'send', defaultOff: false }],
+                  // 能力位与默认关闭项照抄 platform.yml 的 actions 段，页面只读这两份声明。
+                  actions: {
+                    supports: FIXTURE_PLATFORM_ACTIONS.supports,
+                    defaultOff: [...FIXTURE_PLATFORM_ACTIONS.defaultOff],
+                    reactions: FIXTURE_PLATFORM_ACTIONS.reactions,
+                  },
                 },
                 // 运行事实：真实快照里由 bridge 数完传进来（见 src/bridge.js 的 platformActivity）。
                 facts: { sessions: 3, activeSessions: 2, lastActivityAt: Date.now() - 12 * 60 * 1000 },
@@ -1592,7 +1586,7 @@ export async function startConsoleFixture({ port = 0, original = false, htmlPath
                 outbound: { via: 'transport', owner: 'wx-adapter' },
                 configSchema: null,
                 config: {},
-                assets: { prompt: { active: false, hasDefault: false }, tools: [] },
+                assets: { prompt: { active: false, hasDefault: false }, actions: null },
                 facts: { sessions: 0, activeSessions: 0, lastActivityAt: null },
               },
               {
@@ -1772,7 +1766,6 @@ export async function startConsoleFixture({ port = 0, original = false, htmlPath
             ok: true,
             bridge: { builtin: [{ id: 'reset', name: '/reset', aliases: ['/new'], scope: 'all', permission: 'owner', group: '会话', description: '重置会话' }], plugin: [] },
             dsh: [{ name: '/compact', note: '桥接在上下文压缩时调用，由 DSH 执行' }],
-            tools: [{ name: 'web_search', source: 'src/mcp-web-search-safe.js', managed: 'dsh' }],
           });
           case '/api/extensions/skills': return json({
             ok: true,
@@ -1797,13 +1790,39 @@ export async function startConsoleFixture({ port = 0, original = false, htmlPath
             generatedAt: Date.parse(timestamp),
             skills: [{ id: 'demo-skill', name: '内部演示技能', description: '离线预览用的内部技能。', path: 'C:/fixture/extensions/skills/demo-skill' }],
             mcp: [{
-              id: 'snowluma-host',
-              name: 'snowluma-host',
-              file: 'src/mcp-host-server.js',
-              note: 'SnowLuma 网关状态，只读',
+              id: 'bridge',
+              name: 'bridge',
+              file: 'src/mcp/bridge.mjs',
+              note: '核心工具：只读联网、媒体工件、扩展 Hub；与平台无关',
               status: 'online',
-              toolCount: 1,
-              tools: [{ name: 'snowluma_status', description: '读取网关状态' }],
+              toolCount: 8,
+              tools: [
+                { name: 'web_search', description: '只读联网搜索' },
+                { name: 'web_fetch', description: '抓取网页正文' },
+                { name: 'media_inspect', description: '查看媒体元数据' },
+                { name: 'media_read', description: '读回媒体内容' },
+                { name: 'media_save', description: '把媒体保存到会话目录' },
+                { name: 'ext_list', description: '列出会话可见的扩展' },
+                { name: 'ext_describe', description: '查看扩展的工具与参数' },
+                { name: 'ext_call', description: '调用一个已授权的扩展工具' },
+              ],
+            }, {
+              id: 'platform',
+              name: 'qq',
+              file: 'src/mcp/platform.mjs',
+              note: 'qq 的动作工具：一个动作组一个工具',
+              status: 'online',
+              toolCount: 8,
+              tools: [
+                { name: 'status', description: '检查当前平台的网关是否在线' },
+                { name: 'inbox_snapshot', description: '看本回合的消息快照' },
+                { name: 'say', description: '把要说的话发给会话' },
+                { name: 'turn_finish', description: '给本回合一个终态' },
+                { name: 'get_member', description: '查看群成员活跃度与群友档案' },
+                { name: 'memory', description: '本机轻量记忆：写入、查询、召回、删除' },
+                { name: 'slang', description: '查群黑话，或提交新候选' },
+                { name: 'admin', description: '管理端动作：读提示词、反馈、跨群、owner 群权限、定时任务' },
+              ],
             }, {
               id: 'test-ext',
               name: 'test-ext',
@@ -1817,7 +1836,7 @@ export async function startConsoleFixture({ port = 0, original = false, htmlPath
               toolCount: 1,
               tools: [{ name: 'demo_tool', description: '外部测试工具' }],
             }],
-            summary: { servers: 2, online: state.mcpEnabled['test-ext'] === false ? 1 : 2, errors: 0, tools: 2, skills: 1 },
+            summary: { servers: 3, online: state.mcpEnabled['test-ext'] === false ? 2 : 3, errors: 0, tools: state.mcpEnabled['test-ext'] === false ? 16 : 17, skills: 1 },
           });
           case '/api/persona/sources': return json({ ok: true, provider: null, rows: [] });
           case '/api/persona/external': return json({

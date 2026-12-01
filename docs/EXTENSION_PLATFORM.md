@@ -38,7 +38,7 @@
 
 关键代码位置：
 
-- `src/bridge.js:5309-5319` 的 `GET /api/extensions`：MCP 是 3 条字面量；`snowluma-safe` 的 `tools` 为空，但 `src/mcp-snowluma-safe.js:383-1463` 实际注册 36 个 `qq_*` 工具。
+- `src/bridge.js` 的 `GET /api/extensions` 由 `src/extensions/catalog.mjs` 供数：内置 MCP 是 `bridge` 与当前平台两条（`src/extensions/mcp-inventory.mjs` 的 `builtinMcpServers()`），工具清单由各 server 的 `tools/list` 实测，不写死。`src/mcp/bridge.mjs` 提供 8 个核心工具，`src/mcp/platform.mjs` 提供 10 个（7 个核心动作组 + 平台动作组 + `status`）。
 - `public/console/pages/reference/fields.js:5-15`：9 条硬编码工具说明，页面不发请求。
 - `src/bridge.js:5321-5329`：`GET /api/presets` 只回 `{id, trust}`。
 - `profiles/agent-platforms/dsh/render.yml` 是预设权威源（`preset` + 行表 + `compaction` + `persona.header`）；`adapters/render.mjs` 编译，`artifacts/dsh/qq-agent-presets/presets/bridge.patch.yml` 是生成物；`adapters/install.mjs` 安装进 DSH profile。预设只有这一份，id `bridge`。
@@ -92,7 +92,7 @@
 统一 id 采用 **`kind:namespace/name`** 的可读形式，文件路径使用安全 slug：
 
 ```text
-mcp:builtin/snowluma-safe
+mcp:builtin/bridge
 mcp:external/github
 skill:builtin/pdf
 skill:local/my-writing
@@ -206,7 +206,7 @@ Hub 把「连接外部世界」留在桥接进程内，对 DSH 只暴露一个�
 **提升（P4）**：对高频、稳定、schema 简单的工具，允许在 Hub 内注册为直连工具：
 
 ```text
-mcp__bridge-ext__github__search_repos
+mcp__bridge__github__search_repos
 ```
 
 提升规则：
@@ -223,7 +223,7 @@ mcp__bridge-ext__github__search_repos
 
 ```text
 DSH session
-  → MCP client (bridge-ext)
+  → MCP client (bridge)
   → Hub tool call
   → token → session key
   → session profile → preset id
@@ -264,7 +264,7 @@ running → stopping → stopped
 
 MCP 与技能没有「按会话 / 按预设」这一层授权：MCP 页的 `enabled`、技能页的 `active` 就是全局默认，Hub 只按这些状态暴露工具与技能。
 
-- 内置 QQ MCP（`mcp__snowluma__*`）：始终可见，工具面由 `socialV2.tools` 与守卫收窄。
+- 内置平台 MCP（`mcp__<平台 id>__*`，如 `mcp__qq__*`）：始终可见，工具面由平台声明的 `actions` 与守卫收窄。
 - 外部 MCP：创建时的开关决定是否启用；启用即对全部会话可见，桥接不做会话级二次授权。
 - 技能：`active` 的技能进入 `core-skills` 注入清单（`name` + `description` + 路径），正文由模型按需读。
 - 工具级 `deny` 由两个插件给：`qq-tool-restrict.mjs`（注册期摘除派生/集成类工具）与 `qq-approval-gate.mjs`（`tools/pre-execute` 上决定 allow / ask / deny）。
@@ -453,7 +453,7 @@ profiles/agent-platforms/dsh/render.yml   # 权威源：preset + 行表 + compac
 
 预设编辑器只写意图段，再走渲染、生成、安装；不直接改生成物，否则下次 build 会覆盖。
 
-> 预设编辑器已不存在：平台详情只保留只读「工具面」卡（数据源 `GET /api/runtime/tool-catalog`），扩展启停在 MCP / 技能页。下表 §8.2 / §8.5 是评审时的编辑器设想。
+> 预设编辑器已不存在：平台详情只保留只读「动作」分区（数据源 `GET /api/actions`）与「声明的动作能力」表（数据源 `platform.yml` 的 `actions` 段），扩展启停在 MCP / 技能页。下表 §8.2 / §8.5 是评审时的编辑器设想。
 
 ### 8.2 结构化视图 + YAML 高级编辑
 
@@ -480,7 +480,7 @@ profiles/agent-platforms/dsh/render.yml   # 权威源：preset + 行表 + compac
 
 - `SAFE_EXACT`：模型侧无害工具，当前 `ask_user_question`、`todo_write`；**加入 `compress`**。
 - `TOOL_CATALOG`：已知工具及风险分级（safe / workspace / operator），用于校验 preset 声明、生成 UI 勾选项；不在 catalog 中的工具拒绝，避免拼写/注入绕过。
-- `SAFE_PREFIXES`：桥接 MCP 命名空间（`mcp__snowluma__`、`mcp__snowluma-host__`、`mcp__web-search-safe__`、未来的 `mcp__bridge-ext__`）。
+- `SAFE_PREFIXES`：桥接 MCP 命名空间（`mcp__bridge__`、`mcp__<平台 id>__`，如 `mcp__qq__`）。
 - 默认 `safe` preset 不含 `read/write/edit/pwsh/bash/glob/grep/subagent/...`；`workspace` / `operator` / `custom` preset 可以显式声明这些工具，guard 按声明放行，并在保存/绑定/首次生效时警告。
 - 不做“永久 deny 列表”；只保留“未声明即拒绝”。这样开发者可以把完整 DSH 能力接入群，同时不会因为拼写错误把未知工具带进来。
 
@@ -588,7 +588,7 @@ P0 验收：`compress` 可被调用；`test-preset-local-tools.mjs` 把 `compres
 
 ### P2 Hub + 外部 MCP + 预设授权
 
-- `src/extensions/hub` MCP server（`ext_list/ext_describe/ext_call`）；bridge 配置一个稳定 `mcp-bridge-ext`。
+- `src/extensions/hub` MCP server（`ext_list/ext_describe/ext_call`）；bridge 配置一个稳定 `mcp-bridge`。
 - 外部 MCP CRUD/测试/刷新/日志；连接态/工具清单/错误可视化。
 - 预设的 MCP allowlist 与工具级 allow/deny；Hub 执行期校验。
 - 验收：新增外部 server 不需要重启 DSH；未授权 preset 调用被拒；断线/超时/日志可见；`compress` 正常。

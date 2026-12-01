@@ -25,7 +25,34 @@ export const READ_TOOLS = Object.freeze([
 ])
 const READ_SET = new Set(READ_TOOLS)
 const FILE_TOOLS = new Set(['read', 'read_image', 'glob', 'grep', 'write', 'edit', 'str_replace_editor'])
-const SAFE_PREFIXES = ['mcp__snowluma__', 'mcp__snowluma-host__', 'mcp__web-search-safe__', 'mcp__bridge-ext__']
+// 只读调用直接放行：不改变状态、也没有外部副作用。写动作仍走审批。
+// 核心 server 的只读工具；平台 server 按「工具 + op」逐个放行——同一个工具里的
+// 不同 op 风险不同，按 server 前缀放行等于把写动作也放进来。
+const SAFE_TOOLS = new Set([
+  'mcp__bridge__web_search',
+  'mcp__bridge__web_fetch',
+  'mcp__bridge__media_inspect',
+  'mcp__bridge__media_read',
+  'mcp__bridge__ext_list',
+  'mcp__bridge__ext_describe',
+])
+const SAFE_OPS = new Map([
+  ['mcp__qq__status', null],
+  ['mcp__qq__inbox_snapshot', new Set(['snapshot', 'wait'])],
+  ['mcp__qq__get_member', new Set(['get_active_members', 'get_person'])],
+  ['mcp__qq__memory', new Set(['memory_recall', 'memory_query'])],
+  ['mcp__qq__slang', new Set(['slang_query'])],
+  ['mcp__qq__say', new Set(['list_voices'])],
+  ['mcp__qq__admin', new Set(['get_prompt'])],
+])
+
+/** @returns {boolean} 这次调用是否属于「只读、可以不经审批」。 */
+function safeMcpCall(tool, args) {
+  if (SAFE_TOOLS.has(tool)) return true
+  if (!SAFE_OPS.has(tool)) return false
+  const ops = SAFE_OPS.get(tool)
+  return ops === null || ops.has(String(args?.op ?? ''))
+}
 export const DENY_TOOLS = Object.freeze([
   'subagent', 'subagent_fork', 'subagent_codex', 'subagent_claude_code', 'list_subagent_models',
   'send_message', 'interrupt_agent', 'list_agents', 'spawn_teammate', 'wait_agent',
@@ -66,7 +93,7 @@ export function decide(exec, plan) {
     if (reason) return { deny: reason }
   }
   if (READ_SET.has(tool)) return 'allow'
-  if (SAFE_PREFIXES.some((p) => tool.startsWith(p))) return 'allow'
+  if (safeMcpCall(tool, exec?.arguments ?? exec?.input)) return 'allow'
   if (plan === null) return { deny: `无法确定该会话的权限条目，已拒绝工具「${tool}」` }
   if (plan.approval !== 'ask') return 'allow'
   if (plan.sandbox !== 'danger-full-access') return 'allow'

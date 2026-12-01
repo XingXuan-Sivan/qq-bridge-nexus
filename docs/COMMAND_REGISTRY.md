@@ -2,15 +2,14 @@
 
 桥接侧命令的统一真源。目标不是「所有能执行的东西都归这里管」——DSH 的会话命令与 agent 工具不由桥接执行，硬做开关只会骗人。这里只解决三件事：**能列出、能判定权限、能让插件注册**。
 
-## 1. 三个来源，能力不同
+## 1. 两个来源，能力不同
 
 | 来源 | 例子 | 谁执行 | 桥接能做什么 |
 | --- | --- | --- | --- |
 | 桥接命令 | `/role`、`/reset`、`/status`、`/remind` | 桥接 | 列出、启停（按插件）、改权限、生成帮助 |
 | DSH 会话命令 | `/compact`、`/permission` | DSH | 只能展示「桥接调用过的」，不能枚举全集 |
-| Agent 工具 | `qq_*`、`web_search`、`web_fetch` | DSH / 桥接 MCP server | 展示名字与来源；启停要改 DSH 配置，通常需重启 |
 
-管理行为页把三者放在同一张表里，但**来源列必须可见**，状态列语义分开：桥接命令显示启用/停用，另外两类显示「由 DSH 管理」。
+管理行为页把两者放在同一张表里，但**来源列必须可见**，状态列语义分开：桥接命令显示启用/停用，DSH 命令显示「由 DSH 管理」。Agent 侧的工具清单不在这张表里：那是动作面，去平台配置的能力页看。
 
 ## 2. 数据模型
 
@@ -65,8 +64,7 @@
 {
   "ok": true,
   "bridge": { "builtin": [ /* CommandEntry 去掉 handler */ ], "plugin": [] },
-  "dsh": [ { "name": "/compact", "note": "桥接调用过，由 DSH 执行" } ],
-  "tools": [ { "name": "web_search", "source": "src/mcp-web-search-safe.js", "managed": "dsh" } ]
+  "dsh": [ { "name": "/compact", "note": "桥接调用过，由 DSH 执行" } ]
 }
 ```
 
@@ -108,7 +106,7 @@
 | `src/commands/registry.mjs` | 注册表本体：校验、匹配、分发、权限/scope、冲突与注销 | 无（纯内存） |
 | `src/commands/gate.mjs` | 斜杠命令的**唯一判定入口**：命中执行 / 拒绝回执 / 当聊天三条出口；管理通道命令与特权斜杠命令在这里拦截 | 注册表 + `adminEnabled()`，无 IO |
 | `src/commands/builtin.mjs` | 五条内置命令的壳（`/reset` `/role` `/silent` `/active` `/perm`）+ 文案 | 由 `deps` 注入 `send`/`session`/`acl`/`role`/`log`；`role` 面是 `resolve`/`refresh`/`withKeyFor`/`writeFull`/`nameFor`/`sourceFor`/`setGlobalMode` |
-| `src/commands/payload.mjs` | `GET /api/commands` 的响应组装（bridge 内置/插件 + DSH 命令 + agent 工具） | 只读注册表，不碰会话 |
+| `src/commands/payload.mjs` | `GET /api/commands` 的响应组装（bridge 内置/插件 + DSH 命令） | 只读注册表，不碰会话 |
 | `src/session/reset.mjs` | `/reset` 的清理序列：删挂账 → 清内存态 → 落盘 → 停 DSH → 归档 → 回执 | 由 `deps` 注入约 30 项状态与 `api`/`withTimeout` |
 
 - 入口不变：`package.json` 的 `start` 仍是 `node src/bridge.js`，`bridge.js` 保留为组装根（建注册表、拼 `builtinCommandDeps`、注册、挂 `/api/commands`；`resetSession` 在这里惰性拼 `createSessionResetter` 的 deps）。

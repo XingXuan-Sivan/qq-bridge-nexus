@@ -3,14 +3,14 @@
 // 标签按「看什么」切，两侧基本盘一致，用户平台多两页（调度机制 / 行为表现）：
 //   概览          这条实例此刻是什么状态（运行期、入站出站、探活、设为默认）+ 资产计数 + 诊断
 //   配置          可写项（条目开关、configSchema 生成的表单、Agent 平台的模型与思考强度）
-//   能力          能做什么（一句话结论 + 只读分组）+ 工具面 + 原始声明（折叠）
+//   能力          能做什么（一句话结论 + 只读分组）+ 声明的动作能力 + 动作快照 + 原始声明（折叠）
 //   调度机制      什么时候被叫醒、一回合多久、发言上限（scheduling 段；只有用户平台有）
 //   行为表现      平台事实与语感提示词 + 表达字段（只有用户平台有）
 // 页头下面那句结论由注册表下发（`entry.promise.text`）：前端不拼「能发 / 不能发」，
 // 也不在这层维护第二张中文表 —— 否则接口与界面会对同一件事给出两个答案。
 //
 // 数据来自统一注册表的那一份快照（page.js 传进来的条目），只有需要正文的面板
-// （平台机制说明、平台行为、调度字段、工具目录）才各自去请求自己的接口。
+// （平台机制说明、平台行为、调度字段、动作快照）才各自去请求自己的接口。
 //
 // 两侧的「运行期」语义不同，界面上分开说：
 //   · 用户平台每一条条目就是一个实例（平台 + 账号），各有自己的入站管线：`enabled`
@@ -28,7 +28,7 @@ import { detailCardsHtml, detailPanelHtml, detailSectionHtml } from '../../compo
 import { keyValueHtml } from '../../components/key-value/key-value.js';
 import { dataTableHtml, initDataTables } from '../../components/table/table.js';
 import { tabsHtml } from '../../components/tabs/tabs.js';
-import { bindSwitches, formCallout, getSwitch, inlineActions, renderFields } from '../../components/form/form.js';
+import { bindSwitches, getSwitch, inlineActions, renderFields } from '../../components/form/form.js';
 import { hasSchemaFields, readSchemaPatch, schemaFields } from '../../components/form/schema.js';
 import { mountPromptCard } from '../../components/prompt-card/prompt-card.js';
 import { mountAgentModel } from '../../components/agent-model/agent-model.js';
@@ -186,11 +186,11 @@ function stateSectionHtml(item) {
  * 概览 ›「运行事实」分区：这条平台此刻在扛什么。
  *
  * 两侧的卡片不同 —— 会话按用户平台组织，Agent 侧没有「承载会话」这件事，硬给一格只会是 0；
- * 工具数是两边都有的真实盘面（`tools.yml`），能力条目是执行体自证的能力面。
+ * 用户平台的资产是声明的动作能力（`platform.yml` 的 `actions`），Agent 侧是执行体模块（`tools.yml`）。
+ * 能力条目是执行体自证的能力面。
  * 这里不放「配置改动时间」这类只能证明文件被碰过的信息。
  */
 function factsCardsHtml(item) {
-  const tools = (item.assets?.tools ?? []).length;
   const facts = item.facts ?? null;
   const cards = [];
   if (item.side === 'user') {
@@ -205,9 +205,17 @@ function factsCardsHtml(item) {
       text: true,
       hint: facts?.lastActivityAt ? fmtDateTime(facts.lastActivityAt) : '还没有收到过消息',
     });
-  }
-  cards.push({ title: '平台工具', value: String(tools), hint: 'tools.yml' });
-  if (item.side === 'agent') {
+    cards.push({
+      title: '动作能力',
+      value: String((item.assets?.actions?.supports ?? []).length),
+      hint: 'platform.yml 的 actions 声明',
+    });
+  } else {
+    cards.push({
+      title: '执行体模块',
+      value: String((item.assets?.tools ?? []).length),
+      hint: 'tools.yml 的 modules',
+    });
     cards.push({ title: '能力条目', value: String((item.capabilities ?? []).length), hint: '执行体自证的能力面' });
   }
   return detailCardsHtml(cards);
@@ -249,8 +257,8 @@ function overviewHtml(item) {
     detailSectionHtml({
       title: '运行事实',
       note: item.side === 'user'
-        ? '会话数与最近活动来自运行中的会话状态；工具数来自 <code>tools.yml</code>。'
-        : '工具数来自 <code>tools.yml</code>；能力条目由执行体自证。',
+        ? '会话数与最近活动来自运行中的会话状态；动作能力来自 <code>platform.yml</code> 的 <code>actions</code> 声明。'
+        : '执行体模块来自 <code>tools.yml</code>；能力条目由执行体自证。',
       body: factsCardsHtml(item),
     }),
     diagnosticsSectionHtml(item),
@@ -285,31 +293,129 @@ function promiseCardsHtml(item) {
   }), { wide: true });
 }
 
-/** 用户平台的工具分区：适配器提供的那一层工具（Agent 平台的工具面在「能力」页）。 */
-function toolsSectionHtml(item) {
-  const tools = item.assets?.tools ?? [];
+/**
+ * 用户平台的声明分区：`platform.yml` 的 `actions` 段，能力位 + 默认状态 + 可挂反应。
+ *
+ * 「默认」只是出厂状态，不是开关：能力位声明了就是有，`defaultOff` 只决定对应 op 的初始可用性。
+ */
+function declaredActionsSectionHtml(item) {
+  const actions = item.assets?.actions ?? {};
+  const supports = Array.isArray(actions.supports) ? actions.supports : [];
+  const defaultOff = Array.isArray(actions.defaultOff) ? actions.defaultOff : [];
+  const reactions = Array.isArray(actions.reactions) ? actions.reactions : [];
+  const note = '能力位来自 <code>platform.yml</code> 的 <code>actions</code> 段；缺这个能力位，对应动作会被裁掉。';
+  if (!supports.length) {
+    return detailSectionHtml({ title: '声明的动作能力', note, body: '<p class="meta">这个平台没有声明动作能力。</p>' });
+  }
   return detailSectionHtml({
-    title: '平台工具',
-    note: '工具由平台适配器提供；工具面由 <code>tools.yml</code> 决定，权限条目由执行体解释。',
-    body: tools.length
+    title: '声明的动作能力',
+    note,
+    body: `${dataTableHtml({
+      columns: [{ label: '动作能力' }, { label: '说明', width: '220px' }, { label: '默认', width: '90px' }],
+      rows: supports.map((cap) => ({
+        cells: [
+          esc(cap.label || cap.id),
+          `<code>${esc(cap.id)}</code>`,
+          defaultOff.includes(cap.id) ? '<span class="tag">默认关闭</span>' : '<span class="tag">默认开启</span>',
+        ],
+      })),
+      pageSize: 10,
+      search: { placeholder: '搜索动作能力…' },
+      meta: `${supports.length} 个能力位`,
+      empty: '没有匹配的动作能力。',
+    })}<p class="meta">可挂反应：${reactions.length ? reactions.map((name) => esc(name)).join('、') : '—'}</p>`,
+  });
+}
+
+/** 动作状态与来源的中文名：服务端只给 on / off / unsupported 与 core / platform。 */
+const ACTION_STATE_LABEL = { on: '可用', off: '已关闭', unsupported: '缺能力位' };
+const ACTION_STATE_TONE = { on: 'tag--success', off: '', unsupported: 'tag--warning' };
+const ACTION_SOURCE_LABEL = { core: '核心', platform: '平台' };
+
+/**
+ * 动作分区：读 `GET /api/actions` 的快照，状态与原因都由服务端算好。
+ * 被裁掉的动作照样列出来 —— 少一个 op 时能在这里看到缺的是哪个能力位。
+ */
+function actionsSectionHtml() {
+  return detailSectionHtml({
+    title: '动作',
+    note: '状态与原因来自 <code>GET /api/actions</code>：可用、已关闭与缺能力位都在一张表里。',
+    body: '<div id="platformActionTable"><p class="meta">读取动作快照…</p></div>',
+  });
+}
+
+/** 动作快照的表体：组 / 来源 / 操作 / 状态 / 说明，末尾补一句按来源核对的总结。 */
+async function mountActions() {
+  const host = root?.querySelector('#platformActionTable');
+  if (!host) return;
+  let data = null;
+  try {
+    data = await api('/api/actions');
+    if (!data || data.ok === false) throw new Error(data?.error || '未知错误');
+  } catch (error) {
+    if (host.isConnected) host.innerHTML = `<p class="meta err">读取动作快照失败：${esc(error?.message ?? error)}</p>`;
+    return;
+  }
+  // 请求回来时可能已经切到别的标签页：节点不在文档里就不再写。
+  if (!host.isConnected) return;
+  const groups = Array.isArray(data.groups) ? data.groups : [];
+  const declared = Array.isArray(data.declared) ? data.declared : [];
+  const rows = groups.flatMap((group) => (group.ops ?? []).map((op) => ({
+    cells: [
+      esc(group.label || group.key),
+      `<span class="tag">${esc(ACTION_SOURCE_LABEL[group.source] ?? group.source ?? '—')}</span>`,
+      `${esc(op.label || op.op)}<div class="meta"><code>${esc(op.op)}</code></div>`,
+      `<span class="tag ${ACTION_STATE_TONE[op.state] ?? ''}">${esc(ACTION_STATE_LABEL[op.state] ?? op.state)}</span>`,
+      esc(op.why || '—'),
+    ],
+  })));
+  if (!rows.length) {
+    host.innerHTML = '<p class="meta">这个平台没有动作快照。</p>';
+    return;
+  }
+  const stat = (source) => {
+    const picked = groups.filter((group) => group.source === source);
+    const ops = picked.flatMap((group) => group.ops ?? []);
+    return `${picked.length} 组 ${ops.length} 个 op 中 ${ops.filter((op) => op.state === 'on').length} 个可用`;
+  };
+  const summary = `本平台声明 ${declared.length} 个能力位，核心 ${stat('core')}，平台 ${stat('platform')}。`;
+  host.innerHTML = dataTableHtml({
+    columns: [{ label: '组', width: '120px' }, { label: '来源', width: '80px' }, { label: '操作' }, { label: '状态', width: '100px' }, { label: '说明' }],
+    rows,
+    pageSize: 20,
+    search: { placeholder: '搜索动作、状态或原因…' },
+    meta: `${rows.length} 个 op`,
+    empty: '没有匹配的动作。',
+  }) + `<p class="meta">${esc(summary)}</p>`;
+  initDataTables(host);
+}
+
+/**
+ * Agent 平台的执行体模块：这层不是平台能力位，而是执行体自己的工具（`fs.read`、`shell.exec` …）。
+ * 风险由 `tools.yml` 的 `modules` 声明，控制台只读。
+ */
+function agentModulesSectionHtml(item) {
+  const modules = item.assets?.tools ?? [];
+  return detailSectionHtml({
+    title: '执行体模块',
+    note: '模块来自 <code>tools.yml</code> 的 <code>modules</code>；权限由执行体的沙箱与审批解释，控制台只负责展示。',
+    body: modules.length
       ? dataTableHtml({
-        columns: [{ label: '工具' }, { label: '工具名', width: '180px' }, { label: '说明' }, { label: '风险', width: '90px' }, { label: '默认', width: '90px' }],
-        rows: tools.map((tool) => ({
+        columns: [{ label: '模块' }, { label: '标识', width: '180px' }, { label: '风险', width: '90px' }, { label: '说明' }],
+        rows: modules.map((module) => ({
           cells: [
-            esc(tool.label || tool.flag),
-            `<code>${esc(tool.flag)}</code>`,
-            esc(tool.desc || '—'),
-            `<span class="tag">${esc(tool.risk)}</span>`,
-            tool.defaultOff ? '<span class="tag">默认关闭</span>' : '<span class="tag">默认开启</span>',
+            esc(module.label || module.id),
+            `<code>${esc(module.id)}</code>`,
+            `<span class="tag">${esc(module.risk)}</span>`,
+            esc(module.desc || '—'),
           ],
         })),
         pageSize: 10,
-        search: { placeholder: '搜索工具名或说明…' },
-        refresh: true,
-        meta: `${tools.length} 个工具`,
-        empty: '这个平台没有声明工具清单。',
+        search: { placeholder: '搜索模块名或说明…' },
+        meta: `${modules.length} 个模块`,
+        empty: '没有匹配的模块。',
       })
-      : '<p class="meta">这个平台没有声明工具清单。</p>',
+      : '<p class="meta">这个执行体没有声明模块。</p>',
   });
 }
 
@@ -339,13 +445,14 @@ function rawDeclarationHtml(item) {
 }
 
 /**
- * 能力：注册表给的分组 + 工具面（Agent 平台是执行体的目录，用户平台是适配器的工具清单），
+ * 能力：注册表给的分组 + 用户平台的动作能力与动作快照（Agent 平台是执行体模块），
  * 最后是折叠的原始声明。
  */
 function capabilityHtml(item) {
   return [
     detailSectionHtml({ title: '能力清单', body: promiseCardsHtml(item) }),
-    item.side === 'user' ? toolsSectionHtml(item) : toolSurfaceSectionHtml(),
+    item.side === 'user' ? declaredActionsSectionHtml(item) : agentModulesSectionHtml(item),
+    item.side === 'user' ? actionsSectionHtml() : '',
     rawDeclarationHtml(item),
   ].join('');
 }
@@ -507,62 +614,6 @@ function mountBehaviors(item) {
   void behaviorPanel.load().catch((error) => {
     host.innerHTML = `<p class="meta err">读取平台行为失败：${esc(error?.message ?? error)}</p>`;
   });
-}
-
-// ── 工具面（Agent 平台，只读） ────────────────────────────────────
-/** 工具表的分区骨架：数据是异步取的，先占个挂载点。 */
-function toolSurfaceSectionHtml() {
-  return detailSectionHtml({
-    title: '工具面',
-    note: '清单来自 <code>/api/runtime/tool-catalog</code>：工具面由 <code>tools.yml</code> 决定，权限条目由执行体解释。',
-    body: `${formCallout({
-      tone: 'info',
-      title: '这块只读',
-      body: '工具面由平台的 tools.yml 决定，权限条目由执行体解释（沙箱与审批）；控制台只负责把名字下发，不在这里勾选。',
-    })}<div id="platformToolSurface"></div>`,
-  });
-}
-
-/**
- * 拉一次工具目录并铺成表：列是工具、风险、分组。
- * 目录是执行体运行期的快照，所以每次进「能力」页现取，不在注册表里缓存。
- */
-async function mountToolSurface() {
-  const host = root?.querySelector('#platformToolSurface');
-  if (!host) return;
-  host.innerHTML = '<p class="meta">读取工具目录…</p>';
-  let catalog = null;
-  try {
-    const r = await api('/api/runtime/tool-catalog');
-    if (!r?.ok) throw new Error(r?.error || '未知错误');
-    catalog = r.catalog ?? {};
-  } catch (error) {
-    if (host.isConnected) host.innerHTML = `<p class="meta err">读取工具目录失败：${esc(error?.message ?? error)}</p>`;
-    return;
-  }
-  // 请求回来时可能已经切到别的标签页：节点不在文档里就不再写。
-  if (!host.isConnected) return;
-  const tools = Array.isArray(catalog?.platform) ? catalog.platform : [];
-  if (!tools.length) {
-    host.innerHTML = '<p class="meta">这个执行体没有提供平台工具。</p>';
-    return;
-  }
-  const groupLabel = new Map((catalog?.groups ?? []).map((group) => [group.id, group.label]));
-  host.innerHTML = dataTableHtml({
-    columns: [{ label: '工具' }, { label: '风险', width: '110px' }, { label: '分组', width: '160px' }],
-    rows: tools.map((tool) => ({
-      cells: [
-        `${esc(tool.label || tool.flag)}<div class="meta"><code>${esc(tool.flag)}</code></div>`,
-        `<span class="tag">${esc(tool.risk || '—')}</span>`,
-        esc(groupLabel.get(tool.group) || tool.group || '—'),
-      ],
-    })),
-    pageSize: 10,
-    search: { placeholder: '搜索工具…' },
-    meta: `${tools.length} 个工具`,
-    empty: '这个执行体没有提供平台工具。',
-  });
-  initDataTables(host);
 }
 
 // ── 写口（两侧共用） ───────────────────────────────────────────────────────
@@ -732,7 +783,7 @@ function paintPanel() {
     if (hasModels(entry)) void mountModel(entry);
   } else if (tab === 'capabilities') {
     host.innerHTML = capabilityHtml(entry);
-    if (entry.side === 'agent') void mountToolSurface();
+    if (entry.side === 'user') void mountActions();
   } else if (tab === 'scheduling') {
     host.innerHTML = '<div class="detail-sections" id="platformSchedulingHost"></div>';
     mountScheduling(entry);

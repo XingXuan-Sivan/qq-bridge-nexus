@@ -23,9 +23,9 @@ const groupMsg = (id, body) => ({
   sender: { user_id: 777, card: '群友', nickname: '群友' },
 });
 
-async function test(name, run) {
+async function test(name, run, options) {
   tests++;
-  const h = await bridgeHarness();
+  const h = await bridgeHarness(options);
   h.setMode('reserved2');
   const st = h.getSocialV2State(KEY);
   const server = h.startConsoleServer();
@@ -103,12 +103,11 @@ await test('非法 since 与鉴权失败都在入口拒绝', async ({ h, snapsho
   assert.equal(wrong.status, 403);
 });
 
-await test('工具开关关闭时 403', async ({ h, snapshot }) => {
-  h.cfg.socialV2 = { ...(h.cfg.socialV2 ?? {}), tools: { ...(h.cfg.socialV2?.tools ?? {}), inboxSnapshot: false } };
+await test('能力位默认关闭时 403', async ({ snapshot }) => {
   const res = await snapshot({ key: KEY });
   assert.equal(res.status, 403);
-  assert.match(String(res.json.error), /工具未启用：inbox_snapshot/);
-});
+  assert.match(String(res.json.error), /inbox_snapshot/);
+}, { actions: { inboxSnapshot: false } });
 
 console.log(`inbox snapshot: ${tests - failures}/${tests} passed`);
 process.exit(failures ? 1 : 0);

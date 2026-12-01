@@ -1,7 +1,37 @@
 version: 1
 id: qq
 label: QQ
-tools: tools.yml
+# 动作能力位：桥接的能力清单。`supports` 的键是能力位 id，值是给控制台与人看的标签；
+# 动作声明 `requires` 的能力位必须在这里出现，否则那个动作不会被注册。
+# `defaultOff` 里的能力位默认关闭，可在控制台的本平台能力表里打开；`reactions` 是可挂的反应种类。
+actions:
+  supports:
+    inboxSnapshot: 看消息快照
+    say: 发消息
+    sendPoke: 拍一拍
+    sendSticker: 发表情
+    sendVoice: 发语音
+    webImage: 搜索/发送网图
+    collectSticker: 收藏表情
+    stickerNote: 记表情含义
+    setStickerRemark: 写表情备注
+    listStickers: 查看表情收藏
+    getStickerImage: 查看表情图
+    getActiveMembers: 查看活跃成员
+    personProfile: 查看/记录群友档案
+    getSelfImage: 查看自己的形象
+    memory: 本机轻量记忆
+    slangQuery: 查询黑话
+    slangSubmit: 提交黑话候选
+    turnFinish: 收尾
+    feedback: 向管理端反馈
+    crossGroup: 跨群查询
+    ownerGroupAccess: owner 群权限管理
+    ownerRelay: 让群会话代为转达
+    schedule: 定时任务
+    getPrompt: 读取提示词
+  defaultOff: [sendVoice, webImage, setStickerRemark, ownerGroupAccess, ownerRelay]
+  reactions: [poke, sticker]
 # 消息段：内核拼 at 段时按这里声明的类型与字段名走，不写死平台细节。
 segments:
   at:
@@ -12,7 +42,7 @@ conversationTypes:
   group: group
   private: direct
 # 平台能力：内核按这份清单降级（没有 quote 就不带引用、没有 sticker 就不发表情）。
-# 没写就按适配器注册的能力走；`send` 也可以从 tools.yml 的 risk: send 推出来。
+# 没写就按适配器注册的能力走。这段说的是「消息长什么样」，与上面 `actions` 的能力位是两件事。
 capabilities: [quote, sticker, at, forward, send]
 # 平台事件：行为页的触发面据此展开（没有 poke 就不显示「被拍一拍」）。
 events: [poke, memberJoin]

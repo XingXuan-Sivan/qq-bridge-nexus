@@ -166,7 +166,7 @@ prompt:
 capabilities:           # 「能拿到什么」，由工具面声明（tools.yml）决定
   local: { fs: none, shell: none }   # none / read / write
   network: read
-  mcp: [snowluma-safe, snowluma-host, web-search-safe]
+  mcp: [bridge, qq]      # MCP server 名：桥接通用工具 + 平台 server（名字即平台 id）
   skills: allow
 
 policy:

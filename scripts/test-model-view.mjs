@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
-import { compactModelMessage, compactModelData, serializeModelData } from '../src/qq-model-view.js';
+import { compactModelMessage, compactModelData, serializeModelData } from '../src/model-view.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const shortMessage = {
@@ -183,16 +183,17 @@ test('MCP validates/forwards read watermarks and turn finishing against an isola
     }));
     const transport = new StdioClientTransport({
       command: process.execPath,
-      args: [path.join(fixture, 'src', 'mcp-snowluma-safe.js')], cwd: fixture, stderr: 'pipe'
+      args: [path.join(fixture, 'src', 'mcp', 'platform.mjs')], cwd: fixture, stderr: 'pipe'
     });
-    client = new Client({ name: 'qq-model-view-test', version: '1.0.0' });
+    client = new Client({ name: 'model-view-test', version: '1.0.0' });
     await client.connect(transport);
     const listed = await client.listTools();
-    // 工具面 = 7 个核心组 + 2 个平台声明的组（拍一拍、表情包），一组一个 MCP 工具，组内动作走 op。
+    // 工具面 = 核心 7 组 + 平台自带的只读探活 status；组内动作走 op。
+    // 拍一拍/表情包是**平台动作组**，由平台适配器在桥接进程里登记，独立的平台 MCP server 不含它们。
     assert.deepEqual(listed.tools.map((tool) => tool.name).sort(),
-      ['admin', 'get_member', 'inbox_snapshot', 'memory', 'poke', 'say', 'slang', 'sticker', 'turn_finish']);
+      ['admin', 'get_member', 'inbox_snapshot', 'memory', 'poke', 'say', 'slang', 'status', 'sticker', 'turn_finish']);
     const readSchema = listed.tools.find((tool) => tool.name === 'inbox_snapshot').inputSchema;
-    assert.deepEqual(readSchema.properties.op.enum, ['snapshot']);
+    assert.deepEqual(readSchema.properties.op.enum, ['snapshot', 'wait']);
     assert.equal(readSchema.properties.since.type, 'integer');
     assert.equal(readSchema.properties.since.minimum, 0);
     assert.equal(readSchema.properties.limit.maximum, 100);
@@ -235,10 +236,14 @@ test('MCP validates/forwards read watermarks and turn finishing against an isola
     // say：一次调用就能分条，桥接立即回句柄。
     const said = await call('say', 'send', { ...common, messages: ['a', 'b'] });
     assert.equal(requests.at(-1).url, '/api/outbox/say');
-    assert.deepEqual(requests.at(-1).body,
-      { key: common.key, messages: ['a', 'b'], replyTo: null, mention: null, media: null, reactions: [] });
+    // 没给的段直接不出现：模型省掉可选参数时不该给桥接送一堆 null（null 与「没给」是两回事）。
+    assert.deepEqual(requests.at(-1).body, { key: common.key, messages: ['a', 'b'] });
     assert.equal(requests.at(-1).token, common.token);
     assert.equal('plain' in JSON.parse(said.content[0].text).messages[0], false);
+    // 给了的段原样转发（引用 / @ / 顺手反应）。
+    await call('say', 'send', { ...common, messages: '一句', replyTo: -7, mention: 42, reactions: ['poke:42'] });
+    assert.deepEqual(requests.at(-1).body,
+      { key: common.key, messages: '一句', replyTo: -7, mention: 42, reactions: ['poke:42'] });
     const beforeEmpty = requests.length;
     const empty = await call('say', 'send', common);
     assert.equal(empty.isError, true);

@@ -21,7 +21,7 @@ import {
   listUserPlatforms,
   userPlatform as registryUserPlatform,
 } from './runtime-registry.mjs';
-import { callAction as registryCallAction, supportsAction as registrySupportsAction } from './actions.mjs';
+import { callPrimitive as registryCallPrimitive, supportsPrimitive as registrySupportsPrimitive } from './primitives.mjs';
 import { sendAction as registrySendAction, previewSegments as registryPreviewSegments } from './outbound.mjs';
 import { getTransport, listTransports, registerTransport, unregisterTransportsByOwner } from './transport.mjs';
 import { resolveSendTarget as registryResolveSendTarget } from './metadata.mjs';
@@ -134,16 +134,16 @@ export function probeBackend() {
 /**
  * 让平台执行一个动作（拍一拍、拉历史、存表情…）。
  *
- * 名字与降级口径在 src/user-side/actions.mjs；这里是内核的唯一入口，
+ * 名字与降级口径在 src/user-side/primitives.mjs；这里是内核的唯一入口，
  * bridge 不 import 任何 adapters/。
  */
-export function callAction(name, params, ctx) {
-  return registryCallAction(name, params, ctx);
+export function callPrimitive(name, params, ctx) {
+  return registryCallPrimitive(name, params, ctx);
 }
 
 /** 当前平台是否声明了某个动作（没声明 = 做不到，不猜）。 */
-export function supportsAction(name, ctx) {
-  return registrySupportsAction(name, ctx);
+export function supportsPrimitive(name, ctx) {
+  return registrySupportsPrimitive(name, ctx);
 }
 
 /** 日志 / 状态文字里的后端称呼。 */

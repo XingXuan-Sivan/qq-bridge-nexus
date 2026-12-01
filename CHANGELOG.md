@@ -4,6 +4,36 @@
 `0.1.0` 是本仓库**首个自有版本基线**；在此之前的上游时期版本号（v0.3.0 – v1.1.2）与本仓库版本线无关，
 原始记录存档于 [docs/release/legacy/CHANGELOG-v0.3.0-v1.1.2.md](docs/release/legacy/CHANGELOG-v0.3.0-v1.1.2.md)。
 
+## 0.4.3 —— 2026-12-01
+
+动作与工具面收敛成一条链：平台声明「能做什么」，桥接声明「怎么做」，模型只看到「能看见什么」。
+规格见 [docs/ACTION_MODEL.md](docs/ACTION_MODEL.md)，实施依据见
+[docs/_internal/ACTION_MODEL_SPEC.md](docs/_internal/ACTION_MODEL_SPEC.md)。
+
+### 动作
+
+- 动作只有一处声明：`src/actions/groups/`（内核 7 组 31 个 op）与平台适配器的 `registerGroup()`（QQ 的 poke、sticker 两组）；
+  MCP 工具、提示词、控制台三个投影都从这份声明派生，不再各写一张表。
+- 平台能力位并入 `profiles/platforms/<id>/platform.yml` 的 `actions` 段（`supports` / `defaultOff` / `reactions`），
+  `tools.yml` 与 `socialV2.tools`、`socialV2.actions.mode` 一并删除；未声明的能力位一律不注册，并在启动日志里说明原因。
+- 提示词的动作清单仍按 full / groups / names 三档输出，档位由执行体是否加载了本连接的 MCP 服务自动决定，不再有配置覆盖。
+- 补上 `inbox_snapshot` 的 `wait`：提示词一直宣传它，旧工具面从没注册过。
+
+### 工具面
+
+- 五个内置 MCP server 合成两个：`bridge`（联网、媒体、扩展，8 个工具）与当前平台的 server（探活与全部动作，10 个工具）；server 名就是平台 id。
+- 审批闸门按「工具 + op」判定，读类放行、写类走审批，不再用 server 前缀判断。
+
+### 控制台
+
+- 删掉独立的「动作」页：动作清单统一在「平台配置 → 该平台 → 能力」里，状态由服务端算，被裁掉的动作也照样列出并说明原因。
+- 删掉会话详情里的「可用工具」卡（与平台能力页讲同一件事）与系统 MCP 页里写死的 server 名。
+
+### 兼容性
+
+- 这是一次性切换，不保留旧写法：`tools.yml`、`socialV2.tools`、`/api/runtime/tool-catalog`、`/api/commands` 的 `tools` 字段、
+  五个旧 MCP 入口文件都已从代码里删除。
+
 ## 0.4.2 —— 2026-11-21
 
 三件事一起落地：会话标识只认一种写法、一个管道、一次发言要许可。规格见

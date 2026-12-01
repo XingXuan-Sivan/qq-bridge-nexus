@@ -21,7 +21,7 @@ import {
 } from '../src/user-side/adapters/qq/sticker/library.mjs';
 import { configViews } from '../src/config/platforms.mjs';
 import { readPlatformBehavior } from '../src/platforms/index.mjs';
-import { actionGroupsOf } from '../src/user-side/action-groups.mjs';
+import { resolve as resolveActions } from '../src/actions/registry.mjs';
 import * as qqPlatform from '../src/user-side/adapters/qq/index.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -159,23 +159,23 @@ console.log('## 配置面');
 
 console.log('## 表情单气泡约束');
 {
-  const mcp = fs.readFileSync(path.join(ROOT, 'src', 'mcp-snowluma-safe.js'), 'utf8');
-  const sayBlock = mcp.slice(mcp.indexOf("'qq_send'"), mcp.indexOf("'qq_finish'"));
-  ok(!sayBlock.includes('message: z.string()'), 'say 只有 messages 数组，不再有单条 message 参数');
-  ok(!sayBlock.includes('[[表情:'), 'say 描述不再把表情写进正文（发表情是单独的动作）');
-  ok(!sayBlock.includes('sticker:<表情 id>'), 'say 的 reactions 不再接受 sticker');
+  const resolved = resolveActions({ platform: 'qq', cfg: {} });
+  const send = resolved.groups.find((group) => group.key === 'say').ops.find((op) => op.op === 'send');
+  ok(Object.keys(send.params).join(',') === 'messages,replyTo,mention,media,reactions', 'say 只收 messages 字符串或数组，没有单条 message 参数');
+  ok(!String(send.params.messages.description ?? '').includes('表情'), 'say 描述不把表情写进正文（发表情是单独的动作）');
+  ok(String(send.params.reactions.description ?? '').includes('平台声明的反应'), 'say 的 reactions 种类来自平台声明');
 }
 
 console.log('## MCP 工具描述存在性');
 {
-  const mcp = fs.readFileSync(path.join(ROOT, 'src', 'mcp-snowluma-safe.js'), 'utf8');
-  ok(mcp.includes('registerActionGroupTools') && mcp.includes('actionsForPlatform'), 'MCP 的动作组按平台声明注册（枚举只来自声明）');
+  const mcp = fs.readFileSync(path.join(ROOT, 'src', 'mcp', 'platform.mjs'), 'utf8');
+  ok(mcp.includes('registerTools') && mcp.includes('toolSpecs'), 'MCP 的动作组按注册表的工具投影注册');
   ok(!mcp.includes('ACT_IMPLS'), 'MCP 不再保存第二份实现表');
-  const declaration = fs.readFileSync(path.join(ROOT, 'src', 'user-side', 'adapters', 'qq', 'action-groups.mjs'), 'utf8');
+  const declaration = fs.readFileSync(path.join(ROOT, 'src', 'user-side', 'adapters', 'qq', 'actions.mjs'), 'utf8');
   for (const op of ['list_stickers', 'get_sticker_image', 'collect_sticker', 'sticker_note', 'set_sticker_remark', 'send_sticker']) {
     ok(declaration.includes(`op: '${op}'`), `声明覆盖 ${op}`);
   }
-  // 备注与本地认知合并进 act 的动作面：单独的 host 工具不再存在，免得两套口径各写一套校验。
+  // 备注与本地认知合并进 sticker 组的动作面：单独的 host 工具不再存在，免得两套口径各写一套校验。
   for (const name of ['qq_sticker_note', 'qq_set_sticker_remark']) {
     ok(!mcp.includes(`'${name}'`) && !mcp.includes(`"${name}"`), `MCP 工具 ${name} 已移除`);
   }
@@ -197,7 +197,7 @@ console.log('## bridge 路由/函数存在性');
 
 console.log('## 平台声明的表情动作');
 {
-  const declared = actionGroupsOf('qq').find((item) => item.key === 'sticker')?.ops ?? [];
+  const declared = resolveActions({ platform: 'qq', cfg: {} }).groups.find((item) => item.key === 'sticker')?.ops ?? [];
   ok(Array.isArray(declared) && declared.length === 6, '平台声明六个表情 op（含发送）');
   const ops = declared.map((item) => item.op);
   ok(ops.join(',') === 'list_stickers,get_sticker_image,collect_sticker,sticker_note,set_sticker_remark,send_sticker', 'op 名与工具面一致');

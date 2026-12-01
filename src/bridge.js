@@ -32,7 +32,7 @@ import { BEHAVIOR_PROMPT_KEY, DEFAULT_BEHAVIOR, behaviorPatchFromFlat, behaviorT
 import { isDirectReason, noteSpoken, paceVerdict, replyDelayOf, resetPace } from './session/pace.mjs';
 import { identityOf, whoOf } from './session/identity.mjs';
 import { hasFactory, readFactoryText } from './profiles/factory.mjs';
-import { compactModelMessage } from './qq-model-view.js';
+import { compactModelMessage } from './model-view.js';
 import { safeFetch, safeFetchBuffer, looksLikeImageBuffer } from './safe-fetch.js';
 import { AUDIO_EXTS, cleanupTemp, describeAudio, formatBytes, formatDuration, inspectAudio, listAudioFiles, parseTargetKey, processAudioVolume, resolveAudioProcessing, resolveAudioSource, safeJoinLibrary } from './send-voice-lib.js';
 import { discoverSnowLumaConnection, persistSnowLumaEndpoint, persistToken } from './snowluma-conn.js';
@@ -105,7 +105,7 @@ import {
 // 目标解析（resolveSendTarget）。两者都是纯查询，不触网。
 // C3 进来的是入站：把 WS 客户端交给适配器（configureUserPlatformInbound）、
 // 启动平台的 connect（startUserPlatformInbound），以及下面的统一入站管线。
-import { sendAction as dispatchSend, configureUserPlatformBackend, configureUserPlatformInbound, startUserPlatformInbound, transportRegistry, describeBackend, probeBackend, callAction, supportsAction, userPlatformMetadata, resolveSendTarget, activeUserPlatformId, supportsUserCapability, userPlatformMediaSeeds, userPlatformRequestHandler } from './user-side/user-platform.mjs';
+import { sendAction as dispatchSend, configureUserPlatformBackend, configureUserPlatformInbound, startUserPlatformInbound, transportRegistry, describeBackend, probeBackend, callPrimitive, supportsPrimitive, userPlatformMetadata, resolveSendTarget, activeUserPlatformId, supportsUserCapability, userPlatformMediaSeeds, userPlatformRequestHandler } from './user-side/user-platform.mjs';
 // 入站管线（C3）：收消息只有这一条路 —— 校验 → 准入 → 会话映射 → 唤醒。
 // 顺序写死在管线里（见 docs/PLATFORM_UNIFICATION.md §六），桥接只提供四步的策略。
 import { INBOUND_DROP, createInboundPipeline } from './user-side/inbound.mjs';
@@ -128,7 +128,7 @@ import { textifyTransformer } from './media/transformers/textify.mjs';
 import { findRegistryPlatform, platformRegistrySnapshot, vetPlatformConfig } from './platforms/registry.mjs';
 // 平台清单与提示词变量都来自平台目录（C2b）：profiles/platforms/<id>/platform.yml 是唯一源，
 // src/ 里不再有内置平台清单，插件只能经 adapters:provide 注册一份「描述」。
-import { behaviorFieldSpecs, capabilityAllows, listAgentPlatformDirs, listPlatforms, readPlatformBehavior, readPlatformConversationTypes, readPlatformScheduling, readPlatformSegments, readPlatformTools, readAgentPlatformTools, readAgentPlatformSurface, restorePlatformBehavior, writePlatformBehavior, writePlatformScheduling } from './platforms/index.mjs';
+import { behaviorFieldSpecs, capabilityAllows, listAgentPlatformDirs, listPlatforms, readPlatformActions, readPlatformBehavior, readPlatformConversationTypes, readPlatformScheduling, readPlatformSegments, readAgentPlatformTools, readAgentPlatformSurface, restorePlatformBehavior, writePlatformBehavior, writePlatformScheduling } from './platforms/index.mjs';
 import { createAdapterRegistry } from './platforms/adapter-registry.mjs';
 import {
   INHERIT_PERMISSION,
@@ -139,12 +139,28 @@ import {
   pickPermission,
   resolvePermission,
 } from './session/permission.mjs';
-import { toolCatalogSnapshot, TOOL_GROUPS, opNamesOf, declaredToolFlags } from './tools/catalog.mjs';
-// 动作名只在这张表里定义一次：提示词模板按平台能力位现算动作名与清单，不在文案里再写一遍。
-import { actionList, actionNamers, describeActions } from './tools/actions.mjs';
-import { actionGroupsOf } from './user-side/action-groups.mjs';
-// 会话能用的工具：全局启用的 MCP 集合 + 权限说明，控制台读它算好的结果。
-import { sessionToolsCard } from './session/tools.mjs';
+import { resolve as resolveActions, snapshot as actionSnapshot } from './actions/registry.mjs';
+import { promptProjection, toolSpecs } from './actions/project.mjs';
+
+// 动作注册表是动作的唯一事实来源：提示词清单、工具面、端点闸门、控制台快照都问它。
+function actionDeclared(platform = activeUserPlatform()) {
+  return readPlatformActions({ root: PLATFORMS_ROOT, id: platform });
+}
+
+function actionResolved(platform = activeUserPlatform()) {
+  return resolveActions({ platform, cfg: bridgeCfg ?? {}, declared: actionDeclared(platform) });
+}
+
+// 能力位是否可用：平台声明了，且不在默认关闭里。判定只有这一处。
+function actionDeclaredFlag(flag) {
+  const declared = actionResolved().declared;
+  return declared.some((item) => item.id === flag && !item.defaultOff);
+}
+
+function actionOn(groupKey, op) {
+  const group = actionResolved().groups.find((item) => item.key === groupKey);
+  return group?.ops.some((item) => item.op === op && item.state === 'on') === true;
+}
 import { decideCompact, effectiveCompactThreshold, inputTokensOf, normalizeCompactConfig, compactConfigFromConsole, declaredCompactPoint, COMPACT_THRESHOLD_MIN } from './auto-compact.js';
 import { activeStickerBehavior } from './user-side/behavior.mjs';
 import {
@@ -1453,13 +1469,8 @@ function loadConfig() {
     const n = Number(value);
     return Number.isFinite(n) ? Math.max(min, Math.min(max, Math.trunc(n))) : fallback;
   };
-  // 平台工具的注册开关由平台声明决定（profiles/platforms/<id>/tools.yml）：
-  // 声明了就是「这个平台有」，defaultOff 的不默认注册。工具面只由这一份声明决定。
-  const toolsPlatformId = activeUserPlatformId() || String(cfg.platforms?.active?.user ?? '');
-  cfg.tools = declaredToolFlags(toolsPlatformId ? readPlatformTools({ root: PLATFORMS_ROOT, id: toolsPlatformId }) : []);
-  // 端点闸门（webImage / ownerRelay / ownerGroupAccess / sendVoice / setStickerRemark）仍读
-  // socialV2.tools；把它对齐到推导后的注册开关，避免两套开关各说各话。
-  cfg.socialV2.tools = { ...cfg.socialV2.tools, ...cfg.tools };
+  // 动作开关只有一条门：平台在 platform.yml 里声明能力位，动作自己声明需要哪个。
+  // 部署策略（语音、表情包这类）由动作的 enabled(cfg) 判，没有第二份开关表。
   cfg.compact = normalizeCompactConfig(file.compact);
   cfg.voice = { ...cfg.socialV2.voice, ...(file.voice ?? {}) };
   cfg.media = normalizeMediaConfig(file.media);
@@ -1491,7 +1502,6 @@ function loadConfig() {
   const runtimeV2 = cfg.socialV2;
   const defaultSocialV2 = {
     ...runtimeV2,
-    tools: cfg.tools,
     compact: cfg.compact,
     voice: cfg.voice,
     initialPromptMaxChars: cfg.limits.initialPromptMaxChars,
@@ -2571,7 +2581,7 @@ let mediaSweepTimer = null;
   function stickerRuntimeContext() {
     return {
       stateDir: STATE_DIR,
-      callAction,
+      callPrimitive,
       fetchImage: async (url, { maxBytes = MAX_MEDIA_BYTES } = {}) => ({ buffer: (await safeFetchBuffer(url, maxBytes)).buffer }),
       fetchMedia: async (media, { maxBytes = MAX_MEDIA_BYTES } = {}) => ({
         buffer: (media?.kind === 'face' ? await fetchFaceMedia(media, { maxBytes }) : await fetchOneBotImage(media, { maxBytes })).buffer,
@@ -2591,8 +2601,10 @@ let mediaSweepTimer = null;
       // 平台行为自己要发东西时走这里：核心只负责「把这段内容投到这个会话」。
       deliver: (key, segments, { timeoutMs = 15000 } = {}) => deliverSegments(key, segments, { timeoutMs, audit: false }),
       promptTexts,
-      actionNames: () => actionNamers({ flags: cfg.tools ?? {} }, actionGroupsOf(activeUserPlatform())),
-      toolAvailable: (flag) => (cfg.tools ?? {})[flag] !== false,
+      actionNames: () => ({
+        opName: (group, op) => (actionOn(group, op) ? `${group}（op=${op}）` : ''),
+      }),
+      toolAvailable: (flag) => actionDeclaredFlag(flag),
       describeRuntime: () => ({ ready: agentReady, label: agentRuntime().label }),
       // 补说明任务的外壳在行为里：核心只给「开会话、发一轮、取图字节、写活动流」四个原语。
       describeHost: {
@@ -3004,14 +3016,14 @@ let mediaSweepTimer = null;
     return { ...sent, key, file: resolved.path, via: resolved.via, verification, readback: readbackText };
   }
 
-  // ── 搜图并发送（逻辑在 src/web-image.js；管理员私聊专用，socialV2.tools.webImage 默认关闭）──────────
+  // ── 搜图并发送（逻辑在 src/web-image.js；管理员私聊专用，动作 say.send_web_image 默认关闭）──────────
   const webImageCandidates = createImageCandidateStore();
   const webImageSearchLimiter = createImageHourlyLimiter(IMAGE_SEARCH_PER_HOUR);
   const webImageSendLimiter = createImageHourlyLimiter(IMAGE_SEND_PER_HOUR);
 
   /** 搜图三件套的统一闸门：只放行二代仿真里、带有效令牌的管理员私聊。返回 null 或 { status, error }。 */
   function webImageGate(req, key, { tokenOk, sessionAllowed }) {
-    if (cfg.socialV2?.tools?.webImage !== true) return { status: 403, error: '工具未启用：搜图发图（socialV2.tools.webImage 默认关闭，需要管理员在控制台打开）' };
+    if (!actionOn('say', 'send_web_image')) return { status: 403, error: '工具未启用：搜图发图（say.send_web_image 默认关闭，需要管理员在控制台打开）' };
     const token = req.headers['x-agent-token'];
     if (!token || !tokenOk(key, token)) return { status: 403, error: 'agent token 无效' };
     if (!sessionAllowed(key)) return { status: 403, error: '目标不在当前模式允许范围内' };
@@ -5511,8 +5523,8 @@ let mediaSweepTimer = null;
   //      ⚠️ **不要用 `get_login_info` 取 good**：它只返回 `{ user_id, nickname }`。
   //      取错字段不会报错（SDK 只校验 status/retcode 信封，不校验 data 载荷），
   //      good 会永远停在 null —— 本文件第一版就是这么写的，等于权威信号整条是死代码。
-  //      `src/mcp-snowluma-safe.js` 的 snowluma_status 工具是对的取法（get_login_info
-  //      拿昵称 + get_status 拿 online/good），可对照。
+  //      `src/mcp/platform.mjs` 的 status 工具是对的取法（get_login_info 拿昵称 +
+  //      get_status 拿 online/good），可对照。
   //
   //   ③ `bot_status`（账号会话上下线）—— SnowLuma 1.14.17 起才有，老运行时永不触发，
   //      所以只是加分项，不能作为唯一依据。
@@ -5589,7 +5601,7 @@ let mediaSweepTimer = null;
       let messages = [];
       let failReason = '';
       try {
-        const res = await callAction('history.get', { conversation: { type: kind, id }, count: c.maxPerConversation });
+        const res = await callPrimitive('history.get', { conversation: { type: kind, id }, count: c.maxPerConversation });
         messages = Array.isArray(res?.messages) ? res.messages : [];
       } catch (error) { failReason = String(error?.message ?? error); }
       if (failReason) {
@@ -5677,15 +5689,14 @@ let mediaSweepTimer = null;
   // ── 本地控制台（独立 Web 面板，不依赖 DSH WebUI） ───────────────────────────
   // 模式/角色/静默状态都存 state/*.json，桥接即时感知；此服务只读写这些文件。
   function v2ToolEnabled(flag) {
-    // 平台工具是否注册由 tools.yml 的声明决定，会话不放宽也不收紧；这里只回答
-    // 「这个开关是不是被显式关掉了」。权限条目只影响执行体侧，不参与这里的判定。
-    // 记忆工具已收编到记忆页（S5）：memory.providers['local-digest'].tools.enabled 优先，
-    // 未显式配置时才回落到旧的 socialV2.tools.memory（兼容旧配置，不丢开关）。
+    // 「这个能力位在这台机器上可用吗」只有一处答案：平台声明的能力位减去默认关闭的。
+    // 权限条目只影响执行体侧，不参与这里的判定。
+    // 记忆工具另有一份部署配置（记忆页），它能让一个已声明的能力位停用，但不能凭空开启。
     if (flag === 'memory') {
       const explicit = cfg.memory?.providers?.['local-digest']?.tools?.enabled;
       if (typeof explicit === 'boolean') return explicit;
     }
-    return cfg.socialV2?.tools?.[flag] !== false;
+    return actionDeclaredFlag(flag);
   }
 
   function startConsoleServer() {
@@ -5917,7 +5928,7 @@ let mediaSweepTimer = null;
         serveStaticFile(res, resolveStaticPath(path.join(ROOT, 'public', 'console'), url.pathname, { prefix: '/console/' }));
         return;
       }
-      // Hub 入口不走控制台令牌：mcp-bridge-ext 子进程不可能持有管理端全权。
+      // Hub 入口不走控制台令牌：它由桥接自己的工具子进程调用，不该持有管理端全权。
       // 它带 x-hub-token（本机 0600 文件）证明自己是 Hub，再用 x-agent-token 绑定会话；
       // 真正的授权仍是「会话 → preset → extensions.yml」。
       if (url.pathname.startsWith('/api/extensions/hub/')) {
@@ -6036,7 +6047,7 @@ let mediaSweepTimer = null;
       // 两者都持有，所以「这次请求到底是智能体发的还是管理端发的」必须由请求自己声明。
       // 各端点用 `if (x-agent-token && !agentTokenOk(...))` 做会话绑定校验，但那个写法在
       // **头缺失时整条跳过** —— 而头缺失恰恰是模型没传 token 时的自然结果
-      // （旧版 mcp-snowluma-safe.js 用 `...(token ? {...} : {})` 直接省略了这个头）。
+      // （不带这个头时，端点就分不清这次调用来自模型还是管理端）。
       // 于是「漏传令牌」不是被拒绝，而是**升级成控制台全权**：典型的 confused deputy。
       //
       // 现在 MCP 端一律带上 x-agent-call: 1；带了令牌就必须命中某个活跃会话，
@@ -7078,15 +7089,7 @@ let mediaSweepTimer = null;
         // 提示词里那份清单的长度，用来核对「换个档位省多少字」。只读，没有写口。
         if (req.method === 'GET' && url.pathname === '/api/actions') {
           try {
-            const platformId = activeUserPlatform();
-            const mode = actionsMode();
-            sendJson({
-              platform: platformId,
-              mode,
-              hint: actionsHint(mode),
-              flagsFrom: `profiles/platforms/${platformId}/tools.yml`,
-              ...describeActions({ flags: cfg.tools ?? {} }, actionGroupsOf(platformId), mode),
-            });
+            sendJson(actionSnapshot({ platform: activeUserPlatform(), cfg: bridgeCfg ?? {}, declared: actionDeclared() }));
           } catch (error) {
             sendJson({ ok: false, error: error?.message ?? '读取动作清单失败' }, 500);
           }
@@ -7629,20 +7632,6 @@ let mediaSweepTimer = null;
             sendJson({ ok: false, error: '没有可改的项（defaultAgent / defaultUser）' }, 400);
             return;
           }
-        }
-        // Agent 侧工具表来自**当前执行体**的 tools.yml：换执行体就连模块清单与 provider 一起换。
-        // 工具面不再按会话或档位配置，这里只是给控制台一张「平台声明了什么」的只读清单。
-        if (req.method === 'GET' && url.pathname === '/api/runtime/tool-catalog') {
-          const agentId = runningAgentPlatformId();
-          sendJson({
-            ok: true,
-            catalog: toolCatalogSnapshot({
-              agentPlatform: agentId,
-              agentTools: readAgentPlatformTools({ root: AGENT_PLATFORMS_ROOT, id: agentId }),
-              actionGroups: actionGroupsOf(activeUserPlatform()),
-            }),
-          });
-          return;
         }
         if (req.method === 'POST' && url.pathname === '/api/role') {
           const body = await readBody();
@@ -8374,13 +8363,6 @@ let mediaSweepTimer = null;
               permission: permissionPayload(key),
               // 会话跑在哪个目录：档案钉的工作区 + 真正生效的那一条（未钉 = 跟随默认）。
               workspace: workspacePayload(key),
-              // 这个会话能调用的工具：全局启用的 MCP 集合 + 当前权限能做什么。
-              tools: sessionToolsCard({
-                declared: readPlatformTools({ root: PLATFORMS_ROOT, id: userPlatformId }),
-                permission: permissionResolvedOf(key).name,
-                platform: platformProfileOf(userPlatformId)?.label ?? userPlatformId,
-                actionGroups: actionGroupsOf(userPlatformId),
-              }),
               model: profile?.model ?? null,
               // 会话值 → 平台配置 → null；不在这里补平台名当“默认值”，否则界面会拿虚构值当生效值。
               effectiveModel: profileModelOf(key) ?? platformModelView(),
@@ -8985,7 +8967,7 @@ let mediaSweepTimer = null;
           if (SENSITIVE_RE.test(message)) { sendJson({ ok: false, error: '消息含敏感信息，已阻止发送' }, 403); return; }
           if (!canEverRun(key, state)) { sendJson({ ok: false, error: `会话 ${key} 未授权被动行为（会话详情 → 准入）` }, 403); return; }
           try {
-            const result = await callAction('message.send', {
+            const result = await callPrimitive('message.send', {
               conversation: { type: target.type, id: target.id },
               text: redactKnownTokensOnly(message),
             });
@@ -9292,15 +9274,8 @@ let mediaSweepTimer = null;
           if (req.headers['x-agent-token'] && roleInjectEnabled && sessions.get(key)) {
             roleRefresh.markSeen(key, sessions.get(key), currentRoleFingerprintV2(key));
           }
-          // 工具面按目录收敛成 8 组：这里给的是「组（可用 op）」，模型据此知道该调哪一组。
-          const tools = cfg.socialV2?.tools ?? {};
-          const stickerToolFlags = new Set(['listStickers', 'getStickerImage', 'sendSticker', 'setStickerRemark', 'stickerNote', 'collectSticker']);
-          const enabledTools = [];
-          for (const group of TOOL_GROUPS) {
-            const ops = group.ops.flatMap((item) => (tools[item.flag] !== false
-              && !(stickerToolFlags.has(item.flag) && !stickerAllowedFor(key))) ? opNamesOf(item) : []);
-            if (ops.length) enabledTools.push(`${group.id}（op=${ops.join(' / ')}）`);
-          }
+          // 动作面按组收敛：给模型的是「组（可用 op）」，具体参数由工具的 schema 说。
+          const enabledTools = toolSpecs(actionResolved()).map((spec) => `${spec.name}（op=${spec.ops.map((item) => item.op).join(' / ')}）`);
           sendJson({
             ok: true,
             key,
@@ -9462,7 +9437,7 @@ let mediaSweepTimer = null;
           if (!key) { sendJson({ ok: false, error: 'key 不能为空' }, 400); return; }
           if (req.headers['x-agent-token'] && !agentTokenOk(key, req.headers['x-agent-token'])) { sendJson({ ok: false, error: 'agent token 无效' }, 403); return; }
           if (req.headers['x-agent-token'] && !v2SessionAllowed(key)) { sendJson({ ok: false, error: '目标不在当前模式允许范围内' }, 403); return; }
-          if (req.headers['x-agent-token'] && !v2ToolEnabled('markRead')) { sendJson({ ok: false, error: '工具未启用：标记已读' }, 403); return; }
+          if (req.headers['x-agent-token'] && !v2ToolEnabled('inboxSnapshot')) { sendJson({ ok: false, error: '工具未启用：标记已读' }, 403); return; }
           const st = getSocialV2State(key);
           // 注意：不带 throughSeq 的调用会清空全部未读，这是**有意保留的兼容语义**
           // （旧 preset 与「没有水位」的收尾调用；见 acknowledgeMessagesV2 的注释与
@@ -9549,11 +9524,11 @@ let mediaSweepTimer = null;
           if (!key) { sendJson({ ok: false, error: 'key 不能为空' }, 400); return; }
           if (req.headers['x-agent-token'] && !agentTokenOk(key, req.headers['x-agent-token'])) { sendJson({ ok: false, error: 'agent token 无效' }, 403); return; }
           if (req.headers['x-agent-token'] && !v2SessionAllowed(key)) { sendJson({ ok: false, error: '目标不在当前模式允许范围内' }, 403); return; }
-          if (req.headers['x-agent-token'] && !v2ToolEnabled('setWakeConfig')) { sendJson({ ok: false, error: '工具未启用：调整唤醒配置' }, 403); return; }
+          if (req.headers['x-agent-token'] && !v2ToolEnabled('inboxSnapshot')) { sendJson({ ok: false, error: '工具未启用：调整唤醒配置' }, 403); return; }
           const st = getSocialV2State(key);
           const throughSeq = requestedReadThroughSeqV2(st, body, !!req.headers['x-agent-token']);
           // Preserve the deployed behavior: with markRead disabled, update wake configuration only.
-          const acknowledgeOnClose = throughSeq !== null && v2ToolEnabled('markRead');
+          const acknowledgeOnClose = throughSeq !== null && v2ToolEnabled('inboxSnapshot');
           const input = body.config && typeof body.config === 'object' && !Array.isArray(body.config) ? body.config : {};
           // 只认睡眠租约的四个字段：写错了当场报错，不静默退回旧值 —— 否则调用方以为设上了。
           if (input.mode !== undefined && input.mode !== 'active' && input.mode !== 'diving') {
@@ -9919,7 +9894,7 @@ let mediaSweepTimer = null;
                   const memberError = await assertGroupMember(id, reactionArg);
                   if (memberError) throw new Error(memberError);
                 }
-                await callAction('poke.send', {
+                await callPrimitive('poke.send', {
                   conversation: { type: kind, id: String(id) },
                   targetId: kind === 'group' ? reactionArg : undefined,
                 });
@@ -10041,7 +10016,7 @@ let mediaSweepTimer = null;
               blocked.statusCode = 403;
               throw blocked;
             }
-            await callAction('poke.send', {
+            await callPrimitive('poke.send', {
               conversation: { type: kind, id: String(id) },
               targetId: kind === 'group' ? String(targetUserId) : undefined,
             });
@@ -10180,14 +10155,13 @@ let mediaSweepTimer = null;
           if (!key || !groupKey || !op) { sendJson({ ok: false, error: 'key、group 和 op 不能为空' }, 400); return; }
           if (!agentTokenOk(key, token)) { sendJson({ ok: false, error: 'agent token 无效' }, 403); return; }
           if (!v2SessionAllowed(key)) { sendJson({ ok: false, error: '目标不在当前模式允许范围内' }, 403); return; }
-          const group = actionGroupsOf(platformIdOf(key)).find((item) => item.key === groupKey);
-          const action = group?.ops.find((item) => item.op === op);
-          if (!group || !action) { sendJson({ ok: false, error: `不支持的动作：${groupKey}.${op}` }, 400); return; }
-          const missing = [...new Set([...(group.requires ?? []), ...(action.requires ?? [])])]
-            .filter((flag) => (cfg.tools ?? {})[flag] === false);
-          if (missing.length) { sendJson({ ok: false, error: `工具未启用：${missing.join('、')}` }, 403); return; }
+          const resolved = resolveActions({ platform: platformIdOf(key), cfg: bridgeCfg ?? {}, declared: actionDeclared(platformIdOf(key)) });
+          const action = resolved.groups
+            .find((item) => item.key === groupKey)?.ops.find((item) => item.op === op);
+          if (!action) { sendJson({ ok: false, error: `不支持的动作：${groupKey}.${op}` }, 400); return; }
+          if (action.state !== 'on') { sendJson({ ok: false, error: `动作未启用：${groupKey}.${op}（${action.why || '未启用'}）` }, 403); return; }
           try {
-            sendJson(await callStickerAct(group.key, op, args, { key }));
+            sendJson(await callStickerAct(groupKey, op, args, { key }));
           } catch (error) {
             sendJson({ ok: false, error: `动作失败：${error?.message ?? error}` }, error?.status ?? 400);
           }
@@ -10452,14 +10426,12 @@ let mediaSweepTimer = null;
             sendJson({ ok: false, error: '目标不在当前模式允许范围内' }, 403);
             return;
           }
-          const flagMap = { sendGroup: 'sendGroup', sendPrivate: 'sendPrivate', reply: 'reply' };
-          const flag = flagMap[tool];
-          if (!flag) {
+          if (!['sendGroup', 'sendPrivate', 'reply'].includes(tool)) {
             sendJson({ ok: false, error: 'tool 必须是 sendGroup/sendPrivate/reply' }, 400);
             return;
           }
-          if (!v2ToolEnabled(flag)) {
-            sendJson({ ok: false, error: `工具未启用：qq_${tool === 'sendGroup' ? 'send_group_message' : tool === 'sendPrivate' ? 'send_private_message' : 'reply'}` }, 403);
+          if (!v2ToolEnabled('say')) {
+            sendJson({ ok: false, error: '工具未启用：say' }, 403);
             return;
           }
           sendJson({ ok: true, key, tool });
@@ -10927,7 +10899,7 @@ let mediaSweepTimer = null;
             isOwnerPrivateKey: ext.isOwnerPrivateKey,
             isTargetAllowed: (targetKey) => v2SessionAllowed(targetKey),
             // 默认关闭的风险工具：必须显式 true 才放行（不沿用 v2ToolEnabled 的「非 false 即开」）
-            enabled: cfg.tools?.ownerRelay === true,
+            enabled: actionOn('admin', 'ask_group_session'),
             // 0.2.0 起字段叫 targetConversationId；旧名 targetGroupId 仍然接受（已发出的提示词与工具描述里是旧名）。
             targetConversationId: body.targetConversationId ?? body.targetGroupId,
             instruction: body.instruction,
@@ -10962,7 +10934,7 @@ let mediaSweepTimer = null;
           sendJson({ ok: true, key, message: '已换新令牌：下一次唤醒时 AI 会拿到新令牌，旧令牌立即失效' });
           return;
         }
-        // 管理员私聊的跨会话只读能力（默认关闭，socialV2.tools.ownerGroupAccess === true 才放行）：
+        // 管理员私聊的跨会话只读能力（默认关闭，由 admin 组的 owner_peek_group 动作声明决定）：
         //   GET /api/socialV2/owner-peek  只读查看白名单会话的最近消息、记忆摘要和长期规则（不标记已读、不能代发）
         // 增删规则改走通用记忆管理面 /api/memory/rules（控制台与 AI 同一套 manage）。
         if (req.method === 'GET' && url.pathname === '/api/socialV2/owner-peek') {
@@ -10975,7 +10947,7 @@ let mediaSweepTimer = null;
             isOwnerPrivateKey: ext.isOwnerPrivateKey,
             isTargetAllowed: (targetKey) => v2SessionAllowed(targetKey),
             // 默认关闭的跨会话能力：必须显式 true 才放行
-            enabled: cfg.tools?.ownerGroupAccess === true,
+            enabled: actionOn('admin', 'owner_peek_group'),
             targetConversationId,
           });
           if (!check.ok) {
@@ -11191,7 +11163,7 @@ let mediaSweepTimer = null;
               tokenOk: !!req.headers['x-agent-token'] && agentTokenOk(sourceKey, req.headers['x-agent-token']) && v2SessionAllowed(sourceKey),
               isOwnerPrivateKey: ext.isOwnerPrivateKey,
               isTargetAllowed: (k) => v2SessionAllowed(k),
-              enabled: cfg.tools?.ownerGroupAccess === true,
+              enabled: actionOn('admin', 'owner_peek_group'),
               targetConversationId,
             });
             if (!check.ok) {
@@ -11574,7 +11546,7 @@ let mediaSweepTimer = null;
           const atUserId = body.atUserId ?? null;
           const key = target.key;
           // 安全边界：纯聊天会话的自动转发已覆盖正常回复，发送工具不该成为
-          // prompt injection 的越权出口；Agent 会话按 tools.yml 的平台工具表放行。
+          // prompt injection 的越权出口；Agent 会话按平台声明的 say 能力位放行。
           if (!isAgentSession(key)) {
             sendJson({ ok: false, error: '发送工具只对 Agent 会话开放' }, 403);
             return;
@@ -11591,8 +11563,7 @@ let mediaSweepTimer = null;
           }
           if (!token) { sendJson({ ok: false, error: '发送必须携带 agent token' }, 403); return; }
           if (token && !agentTokenOk(key, token)) { sendJson({ ok: false, error: 'agent token 无效' }, 403); return; }
-          const flag = isPrivate ? 'sendPrivate' : (isReply ? 'reply' : 'sendGroup');
-          if (token && !v2ToolEnabled(flag)) { sendJson({ ok: false, error: `工具未启用：${flag}` }, 403); return; }
+          if (token && !v2ToolEnabled('say')) { sendJson({ ok: false, error: '工具未启用：say' }, 403); return; }
           if (shouldBlockSilentReply(key)) {
             sendJson({ ok: false, error: '静默模式已开启，当前不允许发送' }, 403);
             return;
@@ -11886,7 +11857,7 @@ let mediaSweepTimer = null;
     minGapMsOf: () => PLATFORM_SEND_GAP_MS,
     // 能力位不写死：适配器声明了 typing 才值得先发「正在输入」，否则只保留节奏延迟。
     typingOf: () => supportsUserCapability('typing'),
-    sendTyping: (job) => callAction('typing.send', {
+    sendTyping: (job) => callPrimitive('typing.send', {
       conversation: { type: kindOfKey(job.key), id: idOfKey(job.key) },
     }),
   });
@@ -11978,7 +11949,7 @@ let mediaSweepTimer = null;
             }
           }
           if (!outgoing) return;
-          await withTimeout(callAction('message.send', { conversation: { type: kind, id }, text: outgoing }), SEND_TIMEOUT_MS, `发送 ${kind}:${id}`);
+          await withTimeout(callPrimitive('message.send', { conversation: { type: kind, id }, text: outgoing }), SEND_TIMEOUT_MS, `发送 ${kind}:${id}`);
           // 插件只能看到实际发出去的那一段（已做令牌脱敏；平台侧的转义在适配器内），用于落盘/统计类插件。
           plugins?.notify('onAfterSend', { key, text: outgoing, ok: true });
           // 记忆写回（S5）：只收模型回复（decorate），系统通知/确认语不进记忆。
@@ -12020,7 +11991,7 @@ let mediaSweepTimer = null;
     if (!target?.id || !msg) return;
     for (const part of splitForPlatform(redactKnownTokensOnly(String(msg)))) {
       try {
-        await withTimeout(callAction('message.send', { conversation: { type: target.type, id: target.id }, text: part }), SEND_TIMEOUT_MS, `通知 ${target.type}:${target.id}`);
+        await withTimeout(callPrimitive('message.send', { conversation: { type: target.type, id: target.id }, text: part }), SEND_TIMEOUT_MS, `通知 ${target.type}:${target.id}`);
       } catch (error) {
         log(`系统通知发送失败 (${key}):`, error?.message ?? error);
       }
@@ -12035,7 +12006,7 @@ let mediaSweepTimer = null;
       kind: 'text',
       run: async () => {
         try {
-          await withTimeout(callAction('message.send', { conversation: { type: 'private', id: String(owner.id) }, text: part }), SEND_TIMEOUT_MS, `发送 owner:${owner.id}`);
+          await withTimeout(callPrimitive('message.send', { conversation: { type: 'private', id: String(owner.id) }, text: part }), SEND_TIMEOUT_MS, `发送 owner:${owner.id}`);
         } catch (error) {
           log(`管理通道发送失败 (owner):`, error?.message ?? error);
         }
@@ -13101,7 +13072,7 @@ let mediaSweepTimer = null;
   // forward id 本身已按会话做过可见性校验（见 /api/socialV2/forward-message），缓存按 id 共享不会越权。
   // 缓存的是平台原始回执（.raw）—— 转发内容的统一形状属于入站正文的活（S3）。
   const forwardRawCache = createSlowFetchCache({
-    fetch: async (fid) => (await callAction('forward.get', { id: fid, timeoutMs: SLOW_FETCH_TIMEOUT_MS }))?.raw,
+    fetch: async (fid) => (await callPrimitive('forward.get', { id: fid, timeoutMs: SLOW_FETCH_TIMEOUT_MS }))?.raw,
     max: 200,
   });
   /**
@@ -14852,7 +14823,7 @@ let mediaSweepTimer = null;
     if (!cached || Date.now() - cached.ts > GROUP_MEMBER_IDS_TTL_MS) {
       let members;
       try {
-        ({ members } = await callAction('member.list', { conversation: { type: 'group', id: gid } }));
+        ({ members } = await callPrimitive('member.list', { conversation: { type: 'group', id: gid } }));
       } catch (error) {
         // 失败即拒绝（fail-closed）：宁可拍不出去，也不要绕过校验。
         return `无法获取群 ${gid} 的成员列表：${error?.message ?? error}`;
@@ -14878,7 +14849,7 @@ let mediaSweepTimer = null;
       // 优先精确查询单个成员（快，适合单条 @）
       let name = null;
       try {
-        const { member } = await callAction('member.get', { conversation: { type: 'group', id: String(groupId) }, userId: String(userId) });
+        const { member } = await callPrimitive('member.get', { conversation: { type: 'group', id: String(groupId) }, userId: String(userId) });
         name = member?.card || member?.nickname || null;
       } catch {}
       if (name) {
@@ -14887,7 +14858,7 @@ let mediaSweepTimer = null;
         return name;
       }
       // 回退：拉一次整群成员列表并建立整组缓存（兼容未实现单成员查询的网关）
-      const { members } = await callAction('member.list', { conversation: { type: 'group', id: String(groupId) } });
+      const { members } = await callPrimitive('member.list', { conversation: { type: 'group', id: String(groupId) } });
       const now = Date.now();
       for (const m of members || []) {
         const n = m?.card || m?.nickname || null;
@@ -14909,7 +14880,7 @@ let mediaSweepTimer = null;
   // 取的是动作面的结果（统一事件），内核不再解析 OneBot 的 get_msg 回执。
   const replyRawCache = createSlowFetchCache({
     fetch: async (messageId) => {
-      const res = await callAction('message.get', { messageId: String(messageId), timeoutMs: SLOW_FETCH_TIMEOUT_MS });
+      const res = await callPrimitive('message.get', { messageId: String(messageId), timeoutMs: SLOW_FETCH_TIMEOUT_MS });
       return res?.event ?? null;
     },
     ttlMs: REPLY_INFO_TTL_MS,
@@ -15752,8 +15723,6 @@ let mediaSweepTimer = null;
    * 模型照样知道能做什么；对端拿不到工具面时才把 op 名一起列出来。
    */
   function actionsMode() {
-    const override = String(cfg.socialV2?.actions?.mode ?? '').trim();
-    if (TAG_ATTR_VALUES.mode.includes(override)) return override;
     const surface = readAgentPlatformSurface({ root: AGENT_PLATFORMS_ROOT, id: activeAgentPlatformId() });
     return surface === 'mcp' ? 'groups' : 'full';
   }
@@ -15766,12 +15735,10 @@ let mediaSweepTimer = null;
   }
 
   function promptVarsV2(key, opts = {}) {
-    const { available, nameOf, callShape, opName } = actionNamers(
-      { flags: cfg.tools ?? {} },
-      actionGroupsOf(platformIdOf(key))
-    );
-    const data = wakePromptData(key, opts.reason);
     const mode = actionsMode();
+    const projected = promptProjection(actionResolved(platformIdOf(key)), mode);
+    const { nameOf, callShape, opName } = projected;
+    const data = wakePromptData(key, opts.reason);
     return {
       'act.say': nameOf('say'),
       'act.finish': callShape('turn_finish'),
@@ -15780,11 +15747,11 @@ let mediaSweepTimer = null;
       'act.wait': opName('inbox_snapshot', 'wait'),
       'presence.observeMs': String(Math.max(0, Math.round(Number(schedulingPolicyV2().presence?.observeMs) || 0))),
       // 清单按档给（full / groups / names），档位由对端工具面决定，见 actionsMode()。
-      'act.list': actionList(available, mode),
+      'act.list': projected.list,
       'act.mode': mode,
       'act.hint': actionsHint(mode),
-      // 只表达反应要靠 动作组里的动作；这组被裁掉时，提示词就别提反应。
-      'cap.reactions': available.some((action) => action.key === 'poke'),
+      // 能不能挂反应由平台声明（actions.reactions）；没声明就一个字都不提。
+      'cap.reactions': projected.reactions.length > 0,
       'tool.admin_prompt': opName('admin', 'get_prompt'),
       'wake.reason': data.reason,
       'wake.batch': data.batch,
@@ -17233,8 +17200,8 @@ let mediaSweepTimer = null;
 
   async function fetchMemberInfo(conversationId, userId) {
     // 没有这个动作就是真的做不到，交给对账逻辑当「查不到」处理。
-    if (!supportsAction('member.get')) return null;
-    const query = callAction('member.get', { conversation: { type: 'group', id: String(conversationId) }, userId: String(userId) });
+    if (!supportsPrimitive('member.get')) return null;
+    const query = callPrimitive('member.get', { conversation: { type: 'group', id: String(conversationId) }, userId: String(userId) });
     const { member } = await withTimeout(query, 8000, '查询群成员资料');
     // 查不到时适配器返回空名片/空昵称（不是错误），空串按「无名片」处理。
     if (!member) return null;
@@ -17275,7 +17242,7 @@ let mediaSweepTimer = null;
   const memberReconcileAt = new Map();
   async function reconcileConversationMembers({ force = false } = {}) {
     if (!ext.continuityEnabled() || cfg.continuity?.reconcileOnConnect === false) return [];
-    if (!supportsAction('member.list')) return [];
+    if (!supportsPrimitive('member.list')) return [];
     const out = [];
     let selfId = null;
     try { selfId = (await bot.getLoginInfo())?.user_id ?? null; } catch {}
@@ -17285,7 +17252,7 @@ let mediaSweepTimer = null;
       if (!force && Date.now() - last < 10 * 60 * 1000) continue;
       memberReconcileAt.set(cid, Date.now());
       try {
-        const { members } = await withTimeout(callAction('member.list', { conversation: { type: 'group', id: String(cid) } }), 15000, '拉取群成员名单');
+        const { members } = await withTimeout(callPrimitive('member.list', { conversation: { type: 'group', id: String(cid) } }), 15000, '拉取群成员名单');
         const r = ext.people.reconcileConversation(cid, members, { selfId });
         if (r) {
           out.push(r);

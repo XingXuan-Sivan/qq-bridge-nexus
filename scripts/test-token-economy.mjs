@@ -194,22 +194,20 @@ await test('zero and repeated watermarks never acknowledge a later unseen arriva
   assert.equal((await request('mark-read', { body: { throughSeq: 2 } })).status, 400);
 });
 
-await test('combined close respects the separate mark-read and wake-config tool flags', async ({ h, st, request, append }) => {
-  append('protected by tool flags');
+await test('closing honors the inbox capability: without it the cursor is never advanced', async ({ h, st, request, append }) => {
+  append('protected by the capability');
   await request('unread');
-  h.cfg.socialV2.tools.markRead = false;
-  // Closing is one action: with markRead off the watermark is ignored, not fatal, so
-  // the wake config still lands and the unread messages stay pending.
-  const ignoredCursor = await request('wake-config', { body: { throughSeq: 1, config: ACTIVE } });
-  assert.equal(ignoredCursor.status, 200, 'a disabled markRead must not fail the closing call');
-  assert.equal(ignoredCursor.data.markedCount, 0);
-  assert.equal((await request('mark-read', { body: { throughSeq: 1 } })).status, 403);
-  assert.deepEqual(seqs(st.unread), [1], 'no unread may be cleared while markRead is off');
-  assert.equal((await request('wake-config', { body: { config: ACTIVE } })).status, 200);
-  h.cfg.socialV2.tools.markRead = true;
-  h.cfg.socialV2.tools.setWakeConfig = false;
+  h.setActionFlags({ inboxSnapshot: false });
+  // 看消息这一位关掉后，收尾里的「按水位清未读」也不该悄悄生效：
+  // 宁可整次调用被拒，也不要出现「提示词里看不到消息、水位却往前走了」。
   assert.equal((await request('wake-config', { body: { throughSeq: 1, config: ACTIVE } })).status, 403);
-  assert.deepEqual(seqs(st.unread), [1]);
+  assert.deepEqual(seqs(st.unread), [1], 'no unread may be cleared while the capability is off');
+  assert.equal((await request('mark-read', { body: { throughSeq: 1 } })).status, 403);
+  h.setActionFlags({ inboxSnapshot: true });
+  const ok = await request('wake-config', { body: { throughSeq: 1, config: ACTIVE } });
+  assert.equal(ok.status, 200);
+  assert.equal(ok.data.markedCount, 1);
+  assert.deepEqual(seqs(st.unread), []);
 });
 
 await test('building a budgeted snapshot preserves whole oldest messages without granting a receipt', async ({ h, st, request, append }) => {
@@ -260,9 +258,9 @@ await test('snapshot feature flag cannot be bypassed through inline recent histo
   append('authorized old history');
   await request('mark-read', { body: {} });
   append('unread requiring inboxSnapshot');
-  h.cfg.socialV2.tools.inboxSnapshot = false;
+  h.setActionFlags({ inboxSnapshot: false });
   assert.equal(h.buildWakeSnapshotV2(KEY), null, '关掉快照就不该注入任何消息');
-  h.cfg.socialV2.tools.inboxSnapshot = true;
+  h.setActionFlags({ inboxSnapshot: true });
   const snapshot = h.buildWakeSnapshotV2(KEY);
   assert.deepEqual(seqs(snapshot.messages), [2]);
   assert.deepEqual(seqs(snapshot.recent), [1]);

@@ -362,11 +362,11 @@ git grep -nE "\bapi\.(sessions?|workspace|settings|respond|stopSessionWork|callU
 | **平台** | `profiles/platforms/<id>/` + 运行期注册表 | → 一级「平台」页的**列表 + 详情** | 它本来就该是独立页面，不该藏在"档案"里 |
 | **运行方案** | `profiles/plans/*.yml` | **已退役**：原计划进一级「方案」页；现已删除，注入预设开关 / 行为档案 / 权限条目分别在会话详情与全局配置里改 | 会话只引用三条轴，没有跨平台的「组合壳」了 |
 | **行为档案** | `profiles/platforms/<id>/behaviors/` | → 平台详情 → 「行为」标签（仅用户侧平台有） | 档案是平台的**子资源**，靠平台过滤天然收窄 |
-| **能力预设** | `render.yml`（单份行表）+ `tools.yml` | **已删除**：能力层随单预设收敛整层删除；平台详情「能力」页只展示注册表条目与只读工具面卡 | 权限条目由执行体目录给出，桥接不再按档声明能力 |
+| **能力预设** | `render.yml`（单份行表）+ `tools.yml` | **已删除**：能力层随单预设收敛整层删除；平台详情「能力」页只展示注册表条目与只读动作清单 | 权限条目由执行体目录给出，桥接不再按档声明能力 |
 
 **结论：`public/console/pages/behavior/` 整页删除**，`components/platform-panel/` 拆解：
 表格 → 平台页列表；提示词 + 工具表 → 平台详情「话术与工具」。
-`components/capability-panel/` 已删除：平台详情「能力」页改由注册表条目（一句话结论 + 分组清单）与只读工具面卡（`GET /api/runtime/tool-catalog`）拼装，页面不再自己调 `/api/capabilities`。
+`components/capability-panel/` 已删除：平台详情「能力」页改由注册表条目（一句话结论 + 分组清单）与只读动作清单（`GET /api/actions`）拼装，页面不再自己调 `/api/capabilities`。
 `pages/runtime/page.js`（及改名后的 `pages/plans/page.js`）随运行方案层一起删除，控制台的平台/Agent 列表只由注册表渲染。
 
 ### 7.4 统一注册表（界面唯一数据源）
@@ -421,7 +421,7 @@ P2/P3 再加运行期事实：`configured`（配置面选的是哪条，与 `act
 | `public/console/pages/platforms/*` | **新增**：`page.html` + `page.js` + `page.css` + `platform-detail.js` + `fields.js` |
 | `public/console/pages/plans/*` | 由 `pages/runtime/` 改名，去掉 `AGENT_FALLBACK` |
 | `public/console/components/platform-panel/` | **删除**，表格逻辑并入 `pages/platforms/` |
-| `public/console/components/capability-panel/` | **删除**：能力页改由注册表分组清单 + 只读工具面卡拼装 |
+| `public/console/components/capability-panel/` | **删除**：能力页改由注册表分组清单 + 只读动作清单拼装 |
 | `public/console/js/platforms.js` | 改名 `js/registry.js`（读 `/api/platforms/registry`），函数签名保留 |
 | `public/console/js/router.js` | `consolePages` 加 `platforms`、`plans`，删 `behavior`；标题/描述同步 |
 | `public/console/index.html` | 导航加两项、删一项 |
@@ -656,7 +656,7 @@ acp 的连接层已建立（`src/agent-side/adapters/acp/runtime.mjs`：按 `com
 
 | §7.6 的说法 | 实际 |
 | --- | --- |
-| 平台详情「能力」页的数据源 | 不用面板组件：分组清单来自统一注册表，工具面来自 `GET /api/runtime/tool-catalog`；权限条目在「全局配置 › 权限条目」 |
+| 平台详情「能力」页的数据源 | 不用面板组件：分组清单来自统一注册表，动作清单来自 `GET /api/actions`；权限条目在「全局配置 › 权限条目」 |
 | `pages/platforms/fields.js` 放页面字段规格 | 只放行为面板的两处宿主（清单表 + 备注）；其余卡片由 `cardHtml` 生成，不需要字段规格 |
 | `pages/plans/` 由 `pages/runtime/` 改名 | 编辑器宿主从 `fields.js` 的 custom 字段改成 `cardHtml` + `renderFields`，所以不再需要 `fields.js` |
 | 方案端点改名为 `/api/plans`（§7.4） | 本批不动 `src/`，留给了 C8；**C8 已改名**（`bridge.js` 三处路由 + 方案页 + 写载荷基线 + 控制台夹具），`/api/runtime/plans` 在代码与测试里已无引用（只剩文档里作为“原路径”的历史说明） |

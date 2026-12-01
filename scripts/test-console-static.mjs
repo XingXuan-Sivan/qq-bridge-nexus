@@ -35,10 +35,11 @@ ok(JSON.stringify(groupLabels) === JSON.stringify(['管理', '聊天行为', '�
 const navOrder = [...navHtml.matchAll(/data-view="([a-z0-9-]+)"/g)].map((m) => m[1]);
 ok(JSON.stringify(navOrder) === JSON.stringify([
   'overview', 'sessions', 'config', 'platforms', 'operations',
-  'prompt-blocks', 'actions', 'persona', 'memory', 'slang', 'scheduler',
+  'prompt-blocks', 'persona', 'memory', 'slang', 'scheduler',
   'plugins', 'skills', 'mcp', 'commands'
-]), '导航顺序固定', navOrder.join(', '));
+]), '导航顺序固定（14 项）', navOrder.join(', '));
 ok(!/nav-group/.test(navHtml), '导航不再用折叠分组');
+ok(!/data-view="actions"/.test(navHtml) && !/data-page="actions"/.test(html), '导航与容器都不再有动作页');
 
 console.log('## JS 语法');
 // 控制台脚本已全部外置为 ES 模块，index 里不再有内联 <script>，
@@ -121,7 +122,7 @@ ok(/\.search-results \{[\s\S]{0,240}?position:fixed/.test(html), '搜索候选�
 
 console.log('## 页面片段（运行总览 / 技能 / MCP / 管理行为 / 访问 / 二代仿真 / 一代仿真 / 黑话词库 / 定时任务 / 用量与花费 / 人格与角色 / 调试与运维 / 会话与审批）');
 const pageDirs = consolePageDirs(ROOT);
-const pilotIds = ['plugins', 'skills', 'mcp', 'commands', 'config', 'slang', 'scheduler', 'persona', 'operations', 'sessions', 'overview', 'prompt-blocks', 'actions', 'platforms'];
+const pilotIds = ['plugins', 'skills', 'mcp', 'commands', 'config', 'slang', 'scheduler', 'persona', 'operations', 'sessions', 'overview', 'prompt-blocks', 'platforms'];
 for (const id of pilotIds) {
   const page = pageDirs.find((entry) => entry.id === id);
   ok(!!page && !!page.html && !!page.css && !!page.js, `pages/${id}/ 有 page.html + page.css + page.js`);
@@ -186,8 +187,10 @@ ok(registryCallers.length === 0, '页面源码里没有第二处平台注册表�
     && /side === 'user' \? \[\.\.\.TABS_COMMON, TAB_SCHEDULING, TAB_BEHAVIOR\] : TABS_COMMON/.test(detailJs),
     '平台详情固定三页，用户平台多调度机制与行为表现两页');
   ok(!/advancedHtml|id: 'advanced'/.test(detailJs), '不再有「高级」标签：资产各自落在能力与机制里');
-  ok(/\(item\.assets\?\.tools \?\? \[\]\)\.length/.test(detailJs)
-    && /mountBehaviorPanel\(host, \{ platformId: item\.id \}\)/.test(detailJs), '工具面按有无决定要不要挂面板；行为面板按平台挂载');
+  ok(/\(item\.assets\?\.actions\?\.supports \?\? \[\]\)\.length/.test(detailJs)
+    && /\(item\.assets\?\.tools \?\? \[\]\)\.length/.test(detailJs)
+    && /mountBehaviorPanel\(host, \{ platformId: item\.id \}\)/.test(detailJs),
+    '动作能力按用户平台声明计数，执行体模块按 Agent 侧计数；行为面板按平台挂载');
   // 调度页的字段同样由后端下发（GET /api/platforms/:id/scheduling 的 spec），页面不自带字段表。
   const schedulingPanelPath = path.join(ROOT, 'public', 'console', 'pages', 'platforms', 'scheduling-panel.js');
   const schedulingPanelJs = fs.existsSync(schedulingPanelPath) ? fs.readFileSync(schedulingPanelPath, 'utf8') : '';
@@ -242,9 +245,11 @@ console.log('## P5：能力位只列声明，权限条目由执行体解释');
   const detailText = fs.readFileSync(path.join(ROOT, 'public', 'console', 'pages', 'platforms', 'platform-detail.js'), 'utf8');
   ok(/capabilityMatrix\(item\)/.test(detailText)
     && !/promptChannels|peerPermissions|capabilityProfiles/.test(detailText),
-    '平台详情的能力页只列声明的能力位与工具面，不再有注入通道 / 对端权限档 / 能力档');
-  ok(/\/api\/runtime\/tool-catalog/.test(detailText) && /dataTableHtml\(/.test(detailText),
-    '平台详情的工具面卡是只读表，清单来自 /api/runtime/tool-catalog');
+    '平台详情的能力页只列声明的动作能力与动作快照，不再有注入通道 / 对端权限档 / 能力档');
+  ok(!/catalog\.platform|catalog\.groups|\/api\/runtime\/tool-catalog/.test(detailText),
+    '平台详情不再读已删除的工具目录接口，也不引用 catalog 的平台 / 分组');
+  ok(/\/api\/actions/.test(detailText) && /dataTableHtml\(/.test(detailText),
+    '平台详情的动作卡是只读表，快照来自 /api/actions');
   const sessionsText = fs.readFileSync(path.join(ROOT, 'public', 'console', 'pages', 'sessions', 'page.js'), 'utf8');
   // 执行体与对端权限档只在「平台 › 该 Agent 平台 › 能力」里读：会话详情不再复述一份只读卡。
   ok(!/detailAgentFields|promptChannelHtml/.test(sessionsText), '会话详情不再渲染执行体与对端权限卡（正文在平台 › 能力）');
@@ -297,13 +302,10 @@ console.log('## S6：平台详情按三问三标签（结论由接口下发）')
   ok(!/CAPABILITY_LABEL = Object\.freeze/.test(registryJs), '控制台不再维护第二张能力位中文表');
   ok(/meta\.labels/.test(registryJs) && /export function registryLabel/.test(registryJs), '中文名从注册表快照的 labels 读');
   const sessionsJs = fs.readFileSync(path.join(ROOT, 'public', 'console', 'pages', 'sessions', 'page.js'), 'utf8');
-  ok(/这个会话能用的工具（\$\{tools\.total\}）/.test(sessionsJs)
-    && /collapseHtml\(\{[\s\S]{0,200}?id: 'session-tools'/.test(sessionsJs), '会话页的工具卡是求交结果，默认折叠');
-  ok(!/platformToolAllowedAt|declaredToolFlags/.test(sessionsJs), '求交在 /profile 里算，页面不重复判定');
-  const sessionTools = fs.readFileSync(path.join(ROOT, 'src', 'session', 'tools.mjs'), 'utf8');
-  const bridgeJs = fs.readFileSync(path.join(ROOT, 'src', 'bridge.js'), 'utf8');
-  ok(/export function sessionToolsCard/.test(sessionTools) && /sessionToolsCard\(/.test(bridgeJs),
-    '求交只一份：src/session/tools.mjs，桥接与夹具都调它');
+  ok(!/session-tools|这个会话能用的工具|toolsCardHtml/.test(sessionsJs), '会话工具卡已删除，动作能力只在平台 › 能力页');
+  ok(!/data\.tools/.test(sessionsJs), '会话详情不再读已移除的 tools 字段');
+  ok(!/platformToolAllowedAt|declaredToolFlags/.test(sessionsJs), '页面不重复判定工具可用性');
+  ok(!fs.existsSync(path.join(ROOT, 'src', 'session', 'tools.mjs')), '会话工具求交模块已删除');
 }
 console.log('## S7：会话详情三张常驻卡与 /profile 读口收口');
 {

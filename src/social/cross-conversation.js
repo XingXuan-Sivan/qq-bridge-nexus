@@ -1,4 +1,4 @@
-// 跨会话能力（默认关闭，开关 socialV2.tools.crossGroup / 工具 admin（op=cross_group_query））：
+// 跨会话能力（默认关闭，开关是 admin 组的 cross_group_query 动作）：
 //   在一个会话里，经**显式授权**查询另一个会话的成员关系与活跃度。
 //
 // 原则：

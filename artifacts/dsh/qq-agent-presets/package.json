@@ -1,6 +1,6 @@
 {
   "name": "qq-agent-presets",
-  "version": "0.4.2",
+  "version": "0.4.3",
   "description": "qq-bridge-nexus 的 DSH agent preset bundle：把桥接唯一的 bridge 预设作为 @deepseek-ai/dsh-agent-preset 行插入（DSH 0.1.7+ 的 preset 机制），并携带该预设使用的 qq-tool-restrict 守卫与 qq-approval-gate 审批闸门",
   "type": "module",
   "license": "MIT",

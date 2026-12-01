@@ -305,7 +305,7 @@ test('控制中心：选择目录时同步 config.json 的用户侧平台 homeDi
 test('L6：AI 可达的代码里没有 SnowLuma 进程控制；控制中心不下载/不解压/不自动启动 SnowLuma', () => {
   const read = (p) => fs.readFileSync(path.join(root, p), 'utf8');
   const code = (p) => read(p).split('\n').filter((l) => !/^\s*(\/\/|\*)/.test(l)).join('\n');
-  for (const f of ['src/bridge.js', 'src/mcp-snowluma-safe.js', 'src/mcp-host-server.js', 'src/mcp-web-search-safe.js', 'src/bridge-extensions.js']) {
+  for (const f of ['src/bridge.js', 'src/mcp/bridge.mjs', 'src/mcp/platform.mjs', 'src/bridge-extensions.js']) {
     const c = code(f);
     for (const bad of ['launcher.bat', 'snowlumaLaunchSpec', 'launcher/', 'start_snowluma', 'stop_snowluma', 'napcatLaunchSpec', 'napcat-launch', '--no-sandbox']) {
       assert.ok(!c.includes(bad), `${f} 不得包含「${bad}」（AI 可达路径不得控制 SnowLuma 进程）`);

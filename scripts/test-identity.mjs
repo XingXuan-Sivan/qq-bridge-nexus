@@ -7,7 +7,7 @@ import test from 'node:test';
 import {
   GROUP_RANK_VALUES, WHO_VALUES, groupRankLabel, groupRankOf, identityOf, whoLabel, whoOf,
 } from '../src/session/identity.mjs';
-import { compactModelMessage } from '../src/qq-model-view.js';
+import { compactModelMessage } from '../src/model-view.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const RUNTIME = path.join(ROOT, 'state', 'session-runtime.json');

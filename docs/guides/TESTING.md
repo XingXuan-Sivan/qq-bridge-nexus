@@ -15,7 +15,7 @@ npm run test:v030       # 只跑 v0.3.0 的四个新测试
 
 ```powershell
 node scripts/test-audit.mjs --only preset       # 文件名含该词的脚本，可重复 --only
-node scripts/test-audit.mjs --only tool-catalog --only audit-bridge
+node scripts/test-audit.mjs --only actions-registry --only audit-bridge
 node scripts/test-audit.mjs --list                # 看清单
 ```
 
@@ -75,8 +75,8 @@ node scripts/test-audit.mjs --list                # 看清单
 - `test-preset-local-tools.mjs`：找不到 DSH 安装时跳过工具名对账（原来是抛错）；
   只存在于可选第三方 bundle 的三个工具名（`dsh_snapshot` 等）不算「假名」；
 - `start.bat` / `restart.bat` 恢复 CRLF 并加 `.gitattributes` 固定；补了公开版 `docs/guides/VOICE.md`。
-- `test-qq-model-view.mjs`：MCP 子进程夹具改成整棵 `src/` 拷贝。之前按白名单逐个拷文件，`src/mcp-snowluma-safe.js`
-  每多一条相对 import，子进程就 import 失败退出，在客户端只表现为「MCP error -32000: Connection closed」，
+- `test-model-view.mjs`：MCP 子进程夹具改成整棵 `src/` 拷贝。之前按白名单逐个拷文件，
+  被测模块每多一条相对 import，子进程就 import 失败退出，在客户端只表现为「MCP error -32000: Connection closed」，
   与被测的 MCP 协议行为无关；整树拷贝后新增依赖不会再假装成连接故障。
 
 用真实 DSH 安装包做工具名对账（可选，仍然离线）：
@@ -94,6 +94,25 @@ node scripts/test-preset-local-tools.mjs
 | SnowLuma 实际推送的成员通知字段 | `npm run probe:member-events -- 300`（只读、默认打码） |
 | 入群唤醒、熟人认出、审批消息里的参数展示 | 见 [../DSH_DEPLOYMENT.md](../DSH_DEPLOYMENT.md) 第 11 节 |
 | **审批闸门在真实 DSH 上是否弹审批** | 让 Agent 做一次越过沙箱的操作，必须先收到「🔐 审批 #n」 |
-| 控制台的紧急关闭按钮 | 浏览器手测（Playwright 回归 `npm run test:console-ui` 的基线未重录，见已知问题） |
+| 控制台的紧急关闭按钮 | 浏览器手测（Playwright 回归见下节；契约基线仍是 2026-11 录的，16 条待重录，别拿它当准） |
 - `node scripts/test-media-cards.mjs`：卡片段（五个业务字段的上限、人话渲染）与 QQ 的 `json`/`xml`/`light_app` 解析、`node`/`forward` 同形归一。
 - `node scripts/test-forward-tree.mjs`：合并转发按 `config.forward` 递归展开（默认两层、`maxDepth` 放大到三层、全树字符预算用尽后不再往下）。
+
+## 浏览器冒烟（控制台）
+
+`node scripts/console-ui-suite.mjs` 用 Playwright 真开一次控制台，走导航、表格、详情与 MCP 页，断言的是渲染出来的 DOM 而不是源码字符串。
+
+Playwright 不装进本仓库——它只为这一支回归服务，装在仓库里会被所有克隆继承。脚本按这个顺序找包：环境变量 `PLAYWRIGHT_MODULE`（指向含 `package.json` 的那一层）→ 仓库自己的 `node_modules/playwright` → 都没有就报错退出。
+
+浏览器默认**不下载**：脚本优先用 `PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH` 指定的可执行文件，否则用本机已装的 Chrome / Edge。Windows 上只要装了 Edge 就能跑，不需要 `playwright install`。
+
+第一次在这台机器上跑：
+
+```powershell
+npm install --prefix "$env:LOCALAPPDATA\playwright-runtime" playwright
+[Environment]::SetEnvironmentVariable('PLAYWRIGHT_MODULE', "$env:LOCALAPPDATA\playwright-runtime\node_modules\playwright", 'User')
+```
+
+装完新开一个终端（让环境变量生效）再跑 `node scripts/console-ui-suite.mjs`；只想临时用一次，可以在命令前加 `$env:PLAYWRIGHT_MODULE = '...'`。确实需要一个独立于系统浏览器的 Chromium 时，再跑 `npx --prefix "$env:LOCALAPPDATA\playwright-runtime" playwright install chromium`。
+
+

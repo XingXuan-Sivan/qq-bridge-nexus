@@ -7,43 +7,45 @@
 // - stdio 子进程用当前 node 启动，env 只继承当前进程；
 // - 关闭 client 有超时兜底，避免异常 server 把控制台请求挂住。
 
+import fs from 'node:fs';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 
-/** 桥接仓库自带的 stdio MCP server；工具清单由 tools/list 实测。 */
-export const BUILTIN_MCP_SERVERS = [
-  {
-    id: 'snowluma-host',
-    name: 'snowluma-host',
-    file: 'src/mcp-host-server.js',
-    note: 'SnowLuma 网关状态，只读',
-  },
-  {
-    id: 'web-search-safe',
-    name: 'web-search-safe',
-    file: 'src/mcp-web-search-safe.js',
-    note: '只读联网，禁内网地址',
-  },
-  {
-    id: 'snowluma-safe',
-    name: 'snowluma-safe',
-    file: 'src/mcp-snowluma-safe.js',
-    note: '安全版 SnowLuma 工具集；工具名以 server 实际注册为准',
-  },
-  {
-    id: 'bridge-ext',
-    name: 'bridge-ext',
-    file: 'src/mcp-bridge-ext.js',
-    note: '扩展 Hub：外部 MCP 与技能的列举、说明与调用',
-  },
-  {
-    id: 'bridge-media',
-    name: 'bridge-media',
-    file: 'src/mcp-media.js',
-    note: '媒体工件：查看、读取、落盘到 outbox、按中立段发送',
-  },
-];
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
+
+function activeUserPlatformId() {
+  const file = path.join(ROOT, 'config.json');
+  try {
+    const raw = JSON.parse(fs.readFileSync(file, 'utf8').replace(/^\uFEFF/, ''));
+    return String(raw?.platforms?.active?.user ?? '').trim();
+  } catch {
+    return '';
+  }
+}
+
+/**
+ * 桥接仓库自带的 stdio MCP server：一个是核心，一个是当前用户平台。
+ * 工具清单不写在这里——由 tools/list 实测，写死就等于又一份会漂移的清单。
+ */
+export function builtinMcpServers() {
+  const platformId = activeUserPlatformId();
+  return [
+    {
+      id: 'bridge',
+      name: 'bridge',
+      file: 'src/mcp/bridge.mjs',
+      note: '核心工具：只读联网、媒体工件、扩展 Hub；与平台无关',
+    },
+    {
+      id: 'platform',
+      name: platformId,
+      file: 'src/mcp/platform.mjs',
+      note: `${platformId || '当前平台'} 的动作工具：一个动作组一个工具`,
+    },
+  ].filter((server) => server.name);
+}
 
 function timeout(promise, ms, label) {
   let timer = null;
@@ -65,7 +67,7 @@ function timeout(promise, ms, label) {
  */
 export function createMcpInventory({
   root,
-  servers = BUILTIN_MCP_SERVERS,
+  servers = builtinMcpServers(),
   ttlMs = 5 * 60_000,
   timeoutMs = 15_000,
   now = Date.now,

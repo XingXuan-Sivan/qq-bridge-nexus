@@ -16,28 +16,28 @@ fs.rmSync(tmpHome, { recursive: true, force: true });
 fs.mkdirSync(path.join(tmpHome, 'profiles', 'web'), { recursive: true });
 fs.mkdirSync(path.join(tmpHome, 'plugins'), { recursive: true });
 
-// 预置一个「历史版本」patch：无 BEGIN/END 标记、含空的 [] 根节点、只挂了 2 个 MCP
-const legacyPatch = `# legacy profile patch
+// 预置一份未加托管标记的 patch：根节点为空的 []，只挂 2 个 MCP
+const legacyPatch = `# user profile patch
 []
 - insert:
-    - id: mcp-snowluma
+    - id: mcp-bridge
       name: '@deepseek-ai/dsh-mcp-client'
       config:
-        serverName: snowluma
+        serverName: bridge
         transport: stdio
         command: node
         args:
-          - 'old/path/mcp-snowluma-safe.js'
+          - 'old/path/bridge.mjs'
 
 - insert:
-    - id: mcp-snowluma-host
+    - id: mcp-platform
       name: '@deepseek-ai/dsh-mcp-client'
       config:
-        serverName: snowluma-host
+        serverName: qq
         transport: stdio
         command: node
         args:
-          - 'old/path/mcp-host-server.js'
+          - 'old/path/platform.mjs'
 `;
 fs.writeFileSync(path.join(tmpHome, 'profiles', 'web', 'cordis.patch.yml'), legacyPatch, 'utf8');
 fs.writeFileSync(path.join(tmpHome, 'profiles', 'web', 'package.json'), JSON.stringify({
@@ -70,7 +70,7 @@ const finalPatch = fs.readFileSync(path.join(tmpHome, 'profiles', 'web', 'cordis
 
 // 断言 1：每个托管 id 恰好出现一次
 let failed = 0;
-for (const id of ['mcp-snowluma', 'mcp-snowluma-host', 'mcp-web-search-safe']) {
+for (const id of ['mcp-bridge', 'mcp-platform']) {
   const n = finalPatch.split('\n').filter((l) => new RegExp(`^\\s*-\\s*id:\\s*${id}\\s*$`).test(l)).length;
   const ok = n === 1;
   if (!ok) failed += 1;

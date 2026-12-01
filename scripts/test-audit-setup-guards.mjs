@@ -62,7 +62,7 @@ function guardOf() {
   assert.ok(restricted.includes('dev_install_package'), 'restrict 里要屏蔽宿主注入器族');
   assert.ok(restricted.includes('subagent'), 'restrict 里要屏蔽跨会话/编排工具');
   for (const name of ['ask_user_question', 'todo_write', 'read', 'write', 'edit', 'bash', 'pwsh',
-    'create_worktree', 'mcp__snowluma__qq_send_message', 'mcp__web-search-safe__web_fetch']) {
+    'create_worktree', 'mcp__qq__turn_finish', 'mcp__bridge__media_inspect']) {
     assert.equal(call(name), undefined, `守卫不得替执行体判定 ${name}`);
   }
   console.log('guard: the executor owns the capability boundary; the bridge keeps only its own rules');
@@ -120,7 +120,11 @@ function gateOf(ctx) {
     '升权重试归执行体的审批通道');
   assert.equal((await fullAsk.decide('read', { file_path: path.join(PRIVATE_ROOT, 'a.txt') })).kind, 'allow',
     '只读检索不问');
-  assert.equal((await fullAsk.decide('mcp__snowluma__qq_send_message')).kind, 'allow', 'QQ MCP 不问');
+  assert.equal(
+    (await fullAsk.decide('mcp__qq__inbox_snapshot', { op: 'snapshot' })).kind,
+    'allow',
+    'QQ 只读 MCP 不问',
+  );
   assert.equal((await fullAsk.decide('subagent')).kind, 'deny', '桥接恒拒项仍然拒绝');
 
   const fullNever = gateOf(fakeCtx({ spec: { sandbox: 'danger-full-access', approval: 'never' }, preset: 'danger-full-access' }));
@@ -171,35 +175,35 @@ function gateOf(ctx) {
   console.log('state ACL hardening: helper is non-blocking, recursion-guarded, and wired into start.bat');
 }
 
-// ── 合规不变量 L6：AI 可达的代码**只探测、不部署、不启停** SnowLuma ──────────────────────
-// v0.4.0：人亲手点击的本机控制中心可以按原样启动/停止用户自己的 SnowLuma（见 LICENSE 第三方说明与
-// scripts/test-control-center.mjs 的 L6 断言）；本条仍然钉住「MCP 工具（AI 可达）不得有进程启停」。
+// ── 合规不变量 L6：AI 可达的代码只探测、不部署、不启停 SnowLuma ──────────────────────
 // 依据：SnowLuma EULA §5.4（中文为准）
 //   「除事先取得著作权人的书面授权外……不得复制、修改、单独再分发或再许可该组件。
 //     将其并入第三方安装包或 Docker 镜像、**通过自动化脚本部署**，或者将其用于任何商业用途，
 //     均须事先取得书面授权。」
-// 2026-09-20：`start_snowluma` / `stop_snowluma` 与 `snowluma.allowProcessControl` 已整体移除。
-// 这条测试**防止它们（或同类能力）被无意加回来**——本项目唯一一条"删掉的功能不许复活"的约束。
+// 这条测试钉住 MCP server 的边界：不得出现进程启停原语，也不得读取 allowProcessControl。
 {
-  const host = fs.readFileSync(path.join(root, 'src/mcp-host-server.js'), 'utf8');
-  // ① 代码里不得再出现进程启停原语（注释中为记录原因可以提，故先剔掉纯注释行）
-  const code = host.split('\n')
-    .filter((l) => !l.trim().startsWith('//') && !l.trim().startsWith('*'))
-    .join('\n');
-  for (const bad of ['spawn(', 'taskkill', 'execFileSync', 'child_process']) {
-    assert.ok(!code.includes(bad), `mcp-host-server.js 不得再出现「${bad}」（违反 EULA §5.4 的 L6 不变量）`);
+  const mcpFiles = ['src/mcp/bridge.mjs', 'src/mcp/platform.mjs'];
+  for (const rel of mcpFiles) {
+    const code = fs.readFileSync(path.join(root, rel), 'utf8').split('\n')
+      .filter((l) => !l.trim().startsWith('//') && !l.trim().startsWith('*'))
+      .join('\n');
+    // ① 不得出现进程启停原语（注释中为记录原因可以提，故先剔掉纯注释行）
+    for (const bad of ['spawn(', 'taskkill', 'execFileSync', 'child_process']) {
+      assert.ok(!code.includes(bad), `${rel} 不得出现「${bad}」（违反 EULA §5.4 的 L6 不变量）`);
+    }
+    // ② 不得注册启停工具
+    for (const tool of ['start_snowluma', 'stop_snowluma']) {
+      assert.ok(!code.includes(`'${tool}'`) && !code.includes(`"${tool}"`), `${rel} 不得注册 ${tool}（EULA §5.4）`);
+    }
+    // ③ 配置项不得复活
+    assert.ok(!code.includes('allowProcessControl'), `${rel} 不得读取 allowProcessControl`);
   }
-  // ② 不得再注册这两个工具
-  for (const tool of ['start_snowluma', 'stop_snowluma']) {
-    assert.ok(!host.includes(`'${tool}'`), `不得再注册 ${tool}（EULA §5.4）`);
-  }
-  // ③ 配置项不得复活（代码与模板两侧都查）
-  assert.ok(!code.includes('allowProcessControl'), 'mcp-host-server.js 不得再读取 allowProcessControl');
   const example = fs.readFileSync(path.join(root, 'config.example.json'), 'utf8');
-  assert.ok(!example.includes('allowProcessControl'), 'config.example.json 不得再提供 allowProcessControl');
-  // ④ 只读工具必须还在（别把整个 server 删空）
-  assert.ok(host.includes("'snowluma_status'"), 'snowluma_status（只读探活）必须保留');
-  // ⑤ 包元数据必须声明许可证（独立复核发现此前缺失）
+  assert.ok(!example.includes('allowProcessControl'), 'config.example.json 不得提供 allowProcessControl');
+  // ④ 只读探活工具必须还在（别把整个 server 删空）
+  const platform = fs.readFileSync(path.join(root, 'src/mcp/platform.mjs'), 'utf8');
+  assert.ok(platform.includes("'status'"), 'status（只读探活）必须保留');
+  // ⑤ 包元数据必须声明许可证
   const pkg = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
   assert.equal(pkg.license, 'MIT', 'package.json 必须声明 license 字段');
   console.log('L6 compliance: no SnowLuma process control, no allowProcessControl, license declared');

@@ -56,10 +56,10 @@ test('内置用户平台已注册，且描述里没有平台实现细节', () =>
   // 描述里只允许静态元数据：任何函数都说明实现泄漏进了控制台可见的部分。
   // limits 自 B7 起也在这里（控制台按它画表单，不再自己写死 4000）；
   // inbound 自 C3 起也是布尔值（有没有 connect()，函数本身不出口）；
-  // actions 是能力声明（S2）：平台敢接哪些中立动作，没列出的一律视为做不到。
-  assert.deepEqual(Object.keys(qq).sort(), ['actions', 'capabilities', 'conversationTypes', 'id', 'inbound', 'label', 'limits']);
-  assert.ok(Array.isArray(qq.actions) && qq.actions.every((a) => typeof a === 'string'), 'actions 只能是字符串数组');
-  assert.ok(qq.actions.includes('message.send'), 'message.send 是基本盘，必须声明');
+  // primitives 是能力声明（S2）：平台敢接哪些原语，没列出的一律视为做不到。
+  assert.deepEqual(Object.keys(qq).sort(), ['capabilities', 'conversationTypes', 'id', 'inbound', 'label', 'limits', 'primitives']);
+  assert.ok(Array.isArray(qq.primitives) && qq.primitives.every((a) => typeof a === 'string'), 'primitives 只能是字符串数组');
+  assert.ok(qq.primitives.includes('message.send'), 'message.send 是基本盘，必须声明');
   assert.equal(typeof qq.inbound, 'boolean');
   assert.equal(qq.limits.chunkChars, 4000);
 });
@@ -164,22 +164,35 @@ test('Agent 侧未注册即抛错（fail-closed），注册后恢复', () => {
 
 const PLATFORM_TOKENS = /(?:^|[-_.])(qq|dsh|snowluma|napcat)(?:[-_.]|$)/i;
 
-// src/ 根下仍带平台名的业务模块。B5 的边界是「怎么连上平台」（传输层）；
-// 这些都是「连上之后用它做什么」的业务逻辑，归 B7（控制台元数据化）与后续批次，
+// src/ 根下仍带平台名的业务模块。边界是「怎么连上平台」（传输层）；
+// 这些都是「连上之后用它做什么」的业务逻辑，归控制台元数据化与后续批次，
 // 但因为它们与传输层住在同一个目录，必须逐项登记：新增一个就说明有人把新平台
 // 实现又写回了 src/ 根，本用例会红。
 const KNOWN_ROOT_PLATFORM_MODULES = new Set([
   // 目录不变式里不该再出现 Agent 连接层：它现在住在 src/agent-side/adapters/ 下。
   // 控制台「选模型」的业务规则（提供方 / 模型 / 思考强度联动）。
   'src/dsh-model.js',
-  // MCP server 入口：被 .mcp.json 与 package.json 按固定路径引用，改名会断外部配置。
-  'src/mcp-snowluma-safe.js',
-  // 控制台的模型视图（把 DSH 模型目录渲染成 QQ 侧可选项）。
-  'src/qq-model-view.js',
   // **外部契约**：仓库外独立工具直接引用这个路径（见 scripts/test-snowluma-conn.mjs），
   // 改名会打断 voice-tool/ 等外部调用方。
   'src/snowluma-conn.js',
 ]);
+
+// 共享核心：动作注册表、工具投影、执行层、两个 MCP server 入口与模型视图。
+// 它们必须对平台中立 —— 平台 id、能力位、反应种类全部来自声明面（platform.yml）
+// 与部署配置（config.json），源码里不该出现任何平台专属词或平台工具名。
+const CORE_NEUTRAL_FILES = [
+  'src/mcp/bridge.mjs',
+  'src/mcp/platform.mjs',
+  'src/actions/registry.mjs',
+  'src/actions/project.mjs',
+  'src/actions/execute.mjs',
+  'src/model-view.js',
+];
+
+// 代码里提到平台名（而不是注释里交代来历）就是耦合：注释不参与运行，代码参与。
+const stripComments = (code) => code
+  .replace(/\/\*[\s\S]*?\*\//g, '')
+  .replace(/(^|[^:])\/\/.*$/gm, '$1');
 
 test('平台专属实现只在 src/{user,agent}-side/adapters/ 下', () => {
   assert.ok(!fs.existsSync(path.join(ROOT, 'src', 'dsh-client.js')), 'src/dsh-client.js 必须已下沉');
@@ -199,6 +212,26 @@ test('平台专属实现只在 src/{user,agent}-side/adapters/ 下', () => {
   for (const known of KNOWN_ROOT_PLATFORM_MODULES) {
     assert.ok(fs.existsSync(path.join(ROOT, known)), `${known} 已不存在，请从例外清单里删掉`);
   }
+});
+
+test('共享核心不含平台专属实现（动作组与 MCP 入口都只消费声明面）', () => {
+  const targets = [...CORE_NEUTRAL_FILES];
+  for (const entry of fs.readdirSync(path.join(ROOT, 'src', 'actions', 'groups'), { withFileTypes: true })) {
+    if (entry.isFile() && entry.name.endsWith('.mjs')) targets.push(`src/actions/groups/${entry.name}`);
+  }
+  // 清单不能腐烂：少一个名字就少一层保护，所以先钉住每一层都在。
+  for (const rel of ['src/actions/groups/say.mjs', 'src/actions/groups/admin.mjs', 'src/actions/groups/inbox_snapshot.mjs']) {
+    assert.ok(targets.includes(rel), `中立性扫描漏了动作组：${rel}`);
+  }
+  const dirty = [];
+  for (const rel of targets) {
+    const file = path.join(ROOT, rel);
+    assert.ok(fs.existsSync(file), `${rel} 不存在：名单该跟着重构更新`);
+    const code = stripComments(fs.readFileSync(file, 'utf8'));
+    if (PLATFORM_TOKENS.test(code)) dirty.push(rel);
+  }
+  assert.deepEqual(dirty, [],
+    `这些共享核心文件在代码里写死了平台名（平台 id / 能力位应来自 platform.yml 与 config.json）：${dirty.join(', ')}`);
 });
 
 test('主程序不直接 import 具体平台适配器', () => {

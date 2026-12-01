@@ -1,6 +1,6 @@
 // 端到端验证 QQ preset 的「工具面」与「工具协议」：
 //  1. 建会话挂 preset（chat / chat-v2）
-//  2. 注入一条 prompt，要求 agent 调 mcp__snowluma-host__snowluma_status（不依赖 SnowLuma 在线）
+//  2. 注入一条 prompt，要求 agent 调 mcp__qq__status（平台 server 的只读探活，不依赖网关在线）
 //  3. 观测 turn 事件里的 tool/call 与 tool/result，确认 MCP 工具真的可调用
 //  4. 同时确认本地危险工具（pwsh/bash 等）不在工具面里
 import { randomUUID } from 'node:crypto';
@@ -44,7 +44,7 @@ const done = new Promise((resolve) => {
       const p = await rpc('session/prompt', {
         request: {
           sessionId, requestId: randomUUID(), mode: 'queue',
-          content: [{ type: 'text', text: '请调用 mcp__snowluma-host__snowluma_status 工具一次，然后只回复：完成' }]
+          content: [{ type: 'text', text: '请调用 mcp__qq__status 工具一次，然后只回复：完成' }]
         }
       });
       console.log('prompt ->', JSON.stringify(p).slice(0, 120));
@@ -71,10 +71,10 @@ console.log('最终文本:', JSON.stringify(text.slice(0, 200)));
 console.log('tool/call:', JSON.stringify(toolCalls));
 console.log('tool/result:', JSON.stringify(toolResults));
 
-const calledMcp = toolCalls.some((c) => String(c.name).startsWith('mcp__snowluma-host__'));
+const calledMcp = toolCalls.some((c) => String(c.name).startsWith('mcp__qq__'));
 const calledLocal = toolCalls.some((c) => /^(pwsh|bash|write|edit|read|glob|grep)$/.test(String(c.name)));
 console.log('\n判定:');
-console.log(`  MCP 工具可调用          : ${calledMcp ? '✅' : '❌ 未观测到 mcp__snowluma-host__ 调用'}`);
+console.log(`  MCP 工具可调用          : ${calledMcp ? '✅' : '❌ 未观测到 mcp__qq__ 调用'}`);
 console.log(`  未调用本地危险工具      : ${calledLocal ? '❌ 出现了本地工具调用' : '✅'}`);
 
 try { socket.close(); } catch {}

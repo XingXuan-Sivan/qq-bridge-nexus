@@ -39,9 +39,11 @@ function fixture(name, patch = '') {
   fs.copyFileSync(path.join(root, 'src/platforms/index.mjs'), path.join(repo, 'src/platforms/index.mjs'));
   fs.mkdirSync(path.join(repo, 'src/config'), { recursive: true });
   fs.copyFileSync(path.join(root, 'src/config/platforms.mjs'), path.join(repo, 'src/config/platforms.mjs'));
-  // build.mjs 的产物链要读声明面（profiles/paths + profiles/factory + tools/catalog），
-  // 这些依赖也必须进夹具。
-  for (const rel of ['src/profiles/paths.mjs', 'src/profiles/factory.mjs', 'src/tools/catalog.mjs']) {
+  // 安装适配器要读当前平台；夹具只带平台选择，不复制仓库里的账号凭据。
+  const activePlatforms = JSON.parse(fs.readFileSync(path.join(root, 'config.json'), 'utf8')).platforms.active;
+  fs.writeFileSync(path.join(repo, 'config.json'), JSON.stringify({ platforms: { active: activePlatforms } }));
+  // 适配器与产物链的本地依赖；夹具只拷这几份，避免整棵 src 进来。
+  for (const rel of ['src/profiles/paths.mjs', 'src/profiles/factory.mjs']) {
     fs.mkdirSync(path.dirname(path.join(repo, rel)), { recursive: true });
     fs.copyFileSync(path.join(root, rel), path.join(repo, rel));
   }
@@ -71,7 +73,7 @@ function test(name, fn) {
 
 try {
   test('shared inserts, quoted IDs, flow YAML and unrelated nested arrays survive repeat setup', () => {
-    const source = `# user patch\n- insert:\n    - id: mcp-snowluma\n      name: old\n    - id: custom\n      name: custom-plugin\n      config:\n        empty:\n          []\n        nested:\n          - id: mcp-snowluma-host\n            value: keep\n- insert:\n    - id: 'mcp-snowluma-host' # previous setup\n      name: old\n- {insert: [{id: mcp-web-search-safe, name: old}]}\n`;
+    const source = `# user patch\n- insert:\n    - id: mcp-bridge\n      name: old\n    - id: custom\n      name: custom-plugin\n      config:\n        empty:\n          []\n        nested:\n          - id: mcp-platform\n            value: keep\n- insert:\n    - id: 'mcp-platform' # user entry\n      name: old\n- {insert: [{id: mcp-bridge, name: old}]}\n`;
     const f = fixture('structured', source);
     const originalCustom = parseYaml(source)[0].insert[1];
     for (let i = 0; i < 2; i++) {
@@ -79,11 +81,15 @@ try {
       assert.equal(result.status, 0, result.stderr || result.error?.message);
       const doc = parseYaml(fs.readFileSync(f.patchFile, 'utf8'));
       const entries = doc.flatMap((op) => op.insert || []);
-      assert.deepEqual(entries.find((entry) => entry.id === 'custom'), originalCustom);
-      for (const id of ['mcp-snowluma', 'mcp-snowluma-host', 'mcp-web-search-safe']) {
-        assert.equal(entries.filter((entry) => entry.id === id).length, 1, `${id} duplicate`);
+      assert.deepEqual(entries.find((entry) => entry.id === 'custom'), originalCustom, '无关条目必须原样保留');
+      for (const id of ['mcp-bridge', 'mcp-platform']) {
+        assert.equal(entries.filter((entry) => entry.id === id).length, 1, `${id} 重复`);
       }
-      assert.equal(entries.find((entry) => entry.id === 'mcp-snowluma').config.toolCallTimeoutMs, 725000);
+      const platformEntry = entries.find((entry) => entry.id === 'mcp-platform');
+      assert.equal(platformEntry.config.toolCallTimeoutMs, 725000, 'mcp-platform 必须带长超时');
+      assert.equal(platformEntry.config.serverName, 'qq', 'mcp-platform 的 serverName 必须等于活跃平台 id（工具前缀才对得上）');
+      assert.equal(path.basename(entries.find((entry) => entry.id === 'mcp-bridge').config.args[0]), 'bridge.mjs', 'mcp-bridge 必须指向 bridge.mjs');
+      assert.equal(path.basename(platformEntry.config.args[0]), 'platform.mjs', 'mcp-platform 必须指向 platform.mjs');
     }
     const pkg = JSON.parse(fs.readFileSync(path.join(f.home, 'profiles/web/package.json')));
     assert.equal(pkg.dependencies.existing, '1.0.0');

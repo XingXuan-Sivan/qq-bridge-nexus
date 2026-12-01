@@ -110,7 +110,9 @@ console.log('## 4. bundle 声明与安全边界');
   const call = (name, args) => guardFn({ name, arguments: args });
   ok(restricted.includes('dev_install_package') && restricted.includes('workflow'),
     'restrict 名单含开发注入器与跨会话/编排工具');
-  for (const name of ['ask_user_question', 'todo_write', 'mcp__snowluma__qq_send_message', 'mcp__web-search-safe__web_fetch', 'read', 'write', 'bash']) {
+  // 两个 MCP server 现在的名字是 bridge（通用只读）与当前平台 id（qq）：守卫不按 server 名分类，
+  // 这两个名字只是「普通工具」样本，用来证明它不越权替执行体做判断。
+  for (const name of ['ask_user_question', 'todo_write', 'mcp__qq__say', 'mcp__bridge__web_fetch', 'read', 'write', 'bash']) {
     assert.equal(call(name), undefined, `恒拒清单之外一律交执行体判定，守卫放行 ${name}`);
   }
   ok(true, '守卫对普通工具不再插话（能不能写、要不要审批由执行体按条目决定）');

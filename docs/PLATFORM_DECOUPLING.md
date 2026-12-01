@@ -104,12 +104,12 @@
 | preset 名（B4） | `chat / readonly / workspace / full` | 按上述改名（旧 `qq-chat` / `qq-chat-v2` / `qq-agent-*`），另留 `AGENT_PRESET_ALIASES` 读入归一 | 改名是硬约束（§3.5），但旧 `config.json`、旧 profile 不该因一次升级就报错；归一放在 `loadConfig`、`resolveLevelPlan` 的 `presetIds`、`agentPresetLevel` 反查三处 |
 | bundle 包名（B4） | 一并去前缀 | **不改**：`artifacts/dsh/qq-agent-presets/` 保持原样；权限条目名由执行体的权限目录给出 | 前者是 profile `package.json` 的 `link:` 依赖名与守卫行的裸说明符（`qq-agent-presets/qq-tool-restrict.mjs`），改名要连带 node_modules junction 与环境自愈；权限条目名属执行体侧命名，桥接只透传。二者都在「Agent 平台内部」，不构成内核耦合 |
 | 旧 DSH 会话（B4） | 自动迁移 | 不迁移，`install` 适配器只在安装时**报告**残留的旧 preset 目录/patch，由用户重建会话 | dsh 侧会话绑定的是 preset id，桥接无法安全改写；`state/sessions/*.json` 只存 `planId` 不存 raw preset 名，故桥接自身无需迁移 |
-| 适配器边界（B5） | §3.1 约定下的全部平台相关模块 | 只下沉**传输层**：`dsh-client` / `dsh-endpoint` / `dsh-health` / `onebot` / `qq-backend-label` / `prompt`；`dsh-model`、`qq-model-view`、`mcp-snowluma-safe`、`snowluma-conn` 留在 `src/` | `adapters/` 回答的是「怎么连上平台」；「连上之后拿它做什么」（模型目录视图、MCP 桥、控制台文案）属内核业务，随 B7/B8 元数据化再收敛。一次搬完会让 B5 的回归面从「路径等价」扩大到「行为等价」 |
+| 适配器边界（B5） | §3.1 约定下的全部平台相关模块 | 只下沉**传输层**：`dsh-client` / `dsh-endpoint` / `dsh-health` / `onebot` / `qq-backend-label` / `prompt`；`dsh-model`、`model-view`、`mcp/platform.mjs`、`snowluma-conn` 留在 `src/` | `adapters/` 回答的是「怎么连上平台」；「连上之后拿它做什么」（模型目录视图、MCP 桥、控制台文案）属内核业务，随 B7/B8 元数据化再收敛。一次搬完会让 B5 的回归面从「路径等价」扩大到「行为等价」 |
 | `snowluma-conn.js`（B5） | 一并下沉进 `adapters/qq/` | **不动**，仍在 `src/` 根，登记为唯一豁免 | 它是仓库外独立工具（`voice-tool/`）按固定路径引用的**外部契约**，`scripts/test-snowluma-conn.mjs` 钉死了这个路径；移动会打断仓库外调用方 |
 | `bridge-extensions.js` 直连（B5） | 全部经门面 | 保留**一处**直连 `user-side/adapters/qq/qq-backend-label.js` | `qqBackendLabel` / `qqBackendFromVersionInfo` 是 0.1.x 的公开导出名，文件名也被 `scripts/test-qq-backend-label.mjs` 钉住；门面用的是中立名（`describeBackend` / `probeBackend`），凭空造不出旧名字。测试从「一律禁止」改成「只允许这一条」的精确比对 |
 | 声明面与协议面（B5） | 适配器是一个模块 | 拆成两面：`profiles/agent-platforms/<id>/adapters/runtime.mjs`（能力、权限映射、preset 清单——纯常量与纯函数）与 `src/agent-side/adapters/<id>/`（RPC 客户端、鉴权、事件解包），由 `builtin.mjs` 用 `protocol` 字段拼装 | 声明面被构建期适配器与浏览器端复用，不能 import 依赖本机凭据与 npm SDK 的协议面；让它反向依赖 `src/` 等于把配置模型（声明面）变成内核的从属物 |
 | 门面导出方式（B5） | 统一 `export const X = impl.X` | Agent 侧 `export const X = protocol.X`（协议是模块级单例）；用户侧一律**转发函数** | 用户侧将来要在同一进程里切多个平台（多平台在线），把引用绑死在模块加载期会拿到启动时的那一个 |
-| 夹具同步（B5） | —— | 审计夹具注入表改按门面的中立名补回（`buildSendCall` / `describeBackend` / `probeBackend` / `callAction` / `supportsAction` / `AgentApiClient` / `discoverLaunchToken` / `resolveAgentHome`） | 夹具剥掉 bridge 的 import 后靠同名注入提供绑定；改名不同步会让 bridge 落到门面的**真实现**上。`resolveAgentBaseUrl` 尤其致命：真实现会扫本机进程找 DSH，单次启动多花约 0.8 秒，把 `test-backfill` 里「记原始发送时间」的 2 秒容差顶成随机失败。现在由 `test-platform-adapters.mjs` 钉住「地址发现必须离线桩掉、注入表不得残留旧符号」 |
+| 夹具同步（B5） | —— | 审计夹具注入表改按门面的中立名补回（`buildSendCall` / `describeBackend` / `probeBackend` / `callPrimitive` / `supportsPrimitive` / `AgentApiClient` / `discoverLaunchToken` / `resolveAgentHome`） | 夹具剥掉 bridge 的 import 后靠同名注入提供绑定；改名不同步会让 bridge 落到门面的**真实现**上。`resolveAgentBaseUrl` 尤其致命：真实现会扫本机进程找 DSH，单次启动多花约 0.8 秒，把 `test-backfill` 里「记原始发送时间」的 2 秒容差顶成随机失败。现在由 `test-platform-adapters.mjs` 钉住「地址发现必须离线桩掉、注入表不得残留旧符号」 |
 
 ---
 
@@ -119,10 +119,9 @@
 
 ```
 profiles/platforms/<id>/
-├── platform.yml            # 元数据：label、conversationTypes、behavior 段、configSchema、limits
-├── prompt.md               # 平台话术（已有）
-├── behavior.md             # 语感提示词，与 prompt.md 同级、热读（原 behaviors/ 档案目录已删）
-├── tools.yml               # 平台工具声明（已有）
+├── platform.yml            # 元数据：label、conversationTypes、behavior 段、actions 段、configSchema、limits
+├── mechanics.md            # 平台机制说明（resident + ondemand 两段，热读）
+├── style.md                # 语感提示词，与 mechanics.md 同级、热读
 └── adapters/
     ├── runtime.mjs         # 运行期：create({ config }) → UserPlatform
     ├── build.mjs           # 构建期（可选）：产物清单
@@ -163,10 +162,10 @@ export async function send(address, segments, opts = {}) {}
 // 能力查询与降级
 export function supports(capability) {}
 
-// 动作词表：内核要平台做的那十几件事（词表定义在 src/user-side/actions.mjs）
+// 原语词表：内核要平台做的那十几件事（词表定义在 src/user-side/primitives.mjs）
 // 13 项 = 9 项 scope 'conversation'（必须带 params.conversation）+ 4 项 scope 'global'
-export const actions = Object.freeze(['message.send', 'reaction.add', 'poke.send', 'history.get', 'member.list', 'message.get', 'forward.get', 'sticker.list', /* … */]);
-export async function actionHandler(name, params) {}   // 不支持抛 ActionUnsupportedError，不静默降级
+export const primitives = Object.freeze(['message.send', 'message.reply', 'message.recall', 'message.forward', 'reaction.add', 'poke.send', 'history.get', 'member.list', 'member.get', 'message.get', 'forward.get', 'sticker.list', 'sticker.save']);
+export async function primitiveHandler({ name, params = {} } = {}) {}   // 不支持抛 PrimitiveUnsupportedError，不静默降级
 
 // 元数据（控制台渲染用）
 export function describe() { return { label, conversationTypes, accountLabel, configSchema }; }
@@ -177,7 +176,7 @@ export function describe() { return { label, conversationTypes, accountLabel, co
 - `send` 只接受内核已校验的 segments；**实现不得自行读取配置文件或全局状态**。
 - 能力缺失时**抛明确错误**（`capability_unsupported`），不得静默丢弃——现状里"贴纸/语音/合并转发在非 QQ 平台会假装成功"是必须消灭的行为。
 - 入站事件由实现归一为 §3.3 的形状，**不带上游原始结构**（原始放在 `ext.raw`，业务体不读，只作排障）。
-- 平台方言（`bot.raw` / `bot.request` / `bot.send*`）只允许出现在适配器目录（`src/user-side/adapters/<id>/`），内核对平台只认 `send` 与 `actionHandler`。
+- 平台方言（`bot.raw` / `bot.request` / `bot.send*`）只允许出现在适配器目录（`src/user-side/adapters/<id>/`），内核对平台只认 `send` 与 `primitiveHandler`。
 
 ### 3.3 统一事件（借 interface-platform 的形状）
 

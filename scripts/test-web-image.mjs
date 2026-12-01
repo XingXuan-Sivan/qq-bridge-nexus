@@ -77,7 +77,8 @@ async function withHarness(run = async () => {}, { webImage = true, fetch: fakeG
   const fetched = { pages: [], images: [] };
   const h = await bridgeHarness({
     config: { dsh: { authToken: 'fixture-only' } },
-    platformTools: { webImage },
+    // 能力位来自平台声明：webImage 默认关闭，夹具要开就在声明的 defaultOff 里去掉它。
+    actions: { webImage },
     globals: {
       safeFetch: async (url) => { fetched.pages.push(url); return { url, statusCode: 200, truncated: false, body: PAGE }; },
       safeFetchBuffer: async (url) => { fetched.images.push(url); return { url, statusCode: 200, buffer: PNG }; },
@@ -153,7 +154,7 @@ test('③ 闸门：默认关闭；只认管理员私聊 + 二代仿真 + 有效�
     // 只剩工具开关 / 令牌 / 准入 / 管理员私聊四条。覆盖点转移到 test-admission.mjs（准入判定）与
     // test-behavior.mjs（行为四组字段）。管理员私聊在准入里恒放行（D-009），所以准入这条改成钉原文。
     const bridgeSrc = fs.readFileSync(new URL('../src/bridge.js', import.meta.url), 'utf8');
-    assert.match(bridgeSrc, /if \(cfg\.socialV2\?\.tools\?\.webImage !== true\) return \{ status: 403/, '工具开关在闸门里');
+    assert.match(bridgeSrc, /if \(!actionOn\('say', 'send_web_image'\)\) return \{ status: 403/, '工具开关在闸门里（由动作注册表的 op 状态决定）');
     assert.match(bridgeSrc, /if \(!token \|\| !tokenOk\(key, token\)\) return \{ status: 403, error: 'agent token 无效' \}/, '令牌校验在闸门里');
     assert.match(bridgeSrc, /if \(!sessionAllowed\(key\)\) return \{ status: 403, error: '目标不在当前模式允许范围内' \}/, '准入判定在闸门里');
     assert.match(bridgeSrc, /if \(!ext\.isOwnerPrivateKey\(key\)\) return \{ status: 403, error: '搜图发图只能在管理员私聊里用/, '只认管理员私聊');
@@ -162,8 +163,11 @@ test('③ 闸门：默认关闭；只认管理员私聊 + 二代仿真 + 有效�
     assert.equal(fetched.pages.length, 0, '被拒的请求都没去搜');
   });
 
-  const mcp = fs.readFileSync(new URL('../src/mcp-snowluma-safe.js', import.meta.url), 'utf8');
-  assert.match(mcp, /if \(cfg\.tools\?\.webImage === true\) \{\s*\n\s*defineOp\(\s*\n\s*'qq_search_images'/, 'MCP 只在开关为 true 时注册');
+  // 工具面不再有第二份清单：搜图/预览/发图三条 op 都在 say 组里声明，能力位是 webImage。
+  const say = fs.readFileSync(new URL('../src/actions/groups/say.mjs', import.meta.url), 'utf8');
+  assert.match(say, /op: 'search_images',[\s\S]*?requires: \['webImage'\]/, '搜图声明要 webImage');
+  assert.match(say, /op: 'preview_image',[\s\S]*?requires: \['webImage'\]/, '预览声明要 webImage');
+  assert.match(say, /op: 'send_web_image',[\s\S]*?requires: \['webImage'\]/, '发图声明要 webImage');
 });
 
 test('④ 网关回执超时：结果未知，提示 AI 先问再重发', async () => {

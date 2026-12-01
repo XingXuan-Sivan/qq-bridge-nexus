@@ -7,7 +7,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-import { ACTIONS, ACTION_NAMES, ActionUnsupportedError, actionSpec, callAction } from '../src/user-side/actions.mjs';
+import { PRIMITIVES, PRIMITIVE_NAMES, PrimitiveUnsupportedError, primitiveSpec, callPrimitive } from '../src/user-side/primitives.mjs';
 import { registerUserPlatform, unregisterUserPlatform, requireUserPlatform } from '../src/user-side/runtime-registry.mjs';
 import { registerBuiltinUserPlatforms } from '../src/user-side/builtin.mjs';
 import * as qq from '../src/user-side/adapters/qq/index.mjs';
@@ -36,46 +36,46 @@ function fakeClient(log, replies = {}) {
 const json = (value) => JSON.parse(JSON.stringify(value));
 
 test('词表与规格 §3.2 一致：13 项，每项都有 risk / fallback / scope', () => {
-  assert.deepEqual(ACTION_NAMES, [
+  assert.deepEqual(PRIMITIVE_NAMES, [
     'message.send', 'message.reply', 'message.recall', 'message.forward',
     'reaction.add', 'poke.send', 'message.get',
     'history.get', 'forward.get',
     'member.list', 'member.get',
     'sticker.list', 'sticker.save',
   ]);
-  for (const [name, spec] of Object.entries(ACTIONS)) {
+  for (const [name, spec] of Object.entries(PRIMITIVES)) {
     assert.ok(['send', 'read', 'state'].includes(spec.risk), `${name} 的 risk 必须是 send / read / state`);
     assert.ok(['conversation', 'global'].includes(spec.scope), `${name} 的 scope 必须是 conversation / global`);
     assert.ok(Object.hasOwn(spec, 'fallback'), `${name} 必须显式声明 fallback`);
   }
   // 三档处置各有一个代表：基本盘不许缺、可以降成发消息、只能抛。
-  assert.equal(ACTIONS['message.send'].fallback, null);
-  assert.equal(ACTIONS['message.reply'].fallback, 'message.send');
-  assert.equal(ACTIONS['message.recall'].fallback, 'throw');
+  assert.equal(PRIMITIVES['message.send'].fallback, null);
+  assert.equal(PRIMITIVES['message.reply'].fallback, 'message.send');
+  assert.equal(PRIMITIVES['message.recall'].fallback, 'throw');
   // 按 id 寻址的动作不属于任何会话；写错名字直接抛，不静默降级。
-  assert.equal(ACTIONS['forward.get'].scope, 'global');
-  assert.equal(ACTIONS['sticker.list'].scope, 'global');
+  assert.equal(PRIMITIVES['forward.get'].scope, 'global');
+  assert.equal(PRIMITIVES['sticker.list'].scope, 'global');
   // 引用解析只需要一个 message id，拿不到会话地址。
-  assert.equal(ACTIONS['message.get'].scope, 'global');
-  assert.throws(() => actionSpec('message.teleport'), /未知的用户侧动作/);
+  assert.equal(PRIMITIVES['message.get'].scope, 'global');
+  assert.throws(() => primitiveSpec('message.teleport'), /未知的用户侧原语/);
 });
 
 test('没声明的动作抛 capability_unsupported（带动作名与平台 id）', async () => {
   const platform = {
     id: 'bare', label: 'Bare',
     conversationTypes: ['group'], capabilities: [],
-    actions: ['message.send'],
-    actionHandler: async () => ({ messageId: '1' }),
+    primitives: ['message.send'],
+    primitiveHandler: async () => ({ messageId: '1' }),
   };
   registerUserPlatform(platform);
   try {
     await assert.rejects(
-      callAction('message.recall', { conversation: { type: 'group', id: '1' } }, { platform: 'bare' }),
+      callPrimitive('message.recall', { conversation: { type: 'group', id: '1' } }, { platform: 'bare' }),
       (error) => {
         assert.equal(error.code, 'capability_unsupported');
         assert.equal(error.action, 'message.recall');
         assert.equal(error.platform, 'bare');
-        assert.ok(error instanceof ActionUnsupportedError);
+        assert.ok(error instanceof PrimitiveUnsupportedError);
         return true;
       },
     );
@@ -89,13 +89,13 @@ test('降级：reply / reaction 在只有 message.send 的平台上变成发一�
   const platform = {
     id: 'bare', label: 'Bare',
     conversationTypes: ['group'], capabilities: [],
-    actions: ['message.send', 'forward.get'],
-    actionHandler: async ({ name, params }) => { seen.push({ name, params }); return { messageId: '1' }; },
+    primitives: ['message.send', 'forward.get'],
+    primitiveHandler: async ({ name, params }) => { seen.push({ name, params }); return { messageId: '1' }; },
   };
   registerUserPlatform(platform);
   try {
-    await callAction('message.reply', { conversation: { type: 'group', id: '1' }, text: '嗯' }, { platform: 'bare' });
-    await callAction('reaction.add', { conversation: { type: 'group', id: '1' }, text: '嗯' }, { platform: 'bare' });
+    await callPrimitive('message.reply', { conversation: { type: 'group', id: '1' }, text: '嗯' }, { platform: 'bare' });
+    await callPrimitive('reaction.add', { conversation: { type: 'group', id: '1' }, text: '嗯' }, { platform: 'bare' });
     assert.deepEqual(seen.map((x) => x.name), ['message.send', 'message.send']);
     // 降级不拼新参数：目标动作的入参就是一条消息的入参。
     assert.deepEqual(json(seen[0].params), { conversation: { type: 'group', id: '1' }, text: '嗯' });
@@ -109,22 +109,22 @@ test('会话语义：作用于会话的动作必须给地址，按 id 寻址的�
   registerUserPlatform({
     id: 'bare', label: 'Bare',
     conversationTypes: ['group'], capabilities: [],
-    actions: ['message.send', 'forward.get'],
-    actionHandler: async ({ name, params }) => { seen.push({ name, params }); return {}; },
+    primitives: ['message.send', 'forward.get'],
+    primitiveHandler: async ({ name, params }) => { seen.push({ name, params }); return {}; },
   });
   try {
     // 缺地址：不许猜一个会话发出去。
     await assert.rejects(
-      callAction('message.send', { text: 'x' }, { platform: 'bare' }),
+      callPrimitive('message.send', { text: 'x' }, { platform: 'bare' }),
       /需要 params\.conversation/,
     );
     // 空字段也算缺：type 或 id 少一个就已经不是完整地址。
     await assert.rejects(
-      callAction('message.send', { conversation: { type: 'group', id: '' }, text: 'x' }, { platform: 'bare' }),
+      callPrimitive('message.send', { conversation: { type: 'group', id: '' }, text: 'x' }, { platform: 'bare' }),
       /会话不完整/,
     );
     // global 动作原样传参，不塞一个伪造的会话。
-    await callAction('forward.get', { id: 'f-1' }, { platform: 'bare' });
+    await callPrimitive('forward.get', { id: 'f-1' }, { platform: 'bare' });
     assert.deepEqual(json(seen[0].params), { id: 'f-1' });
   } finally {
     unregisterUserPlatform('bare');
@@ -137,8 +137,8 @@ test('拍一拍：群走 group_poke、私聊走 send_poke，id 按数字传', as
   const log = [];
   setOneBotClient(() => fakeClient(log));
   try {
-    await qq.actionHandler({ name: 'poke.send', params: { conversation: { type: 'group', id: '123' }, targetId: '456' } });
-    await qq.actionHandler({ name: 'poke.send', params: { conversation: { type: 'private', id: '456' } } });
+    await qq.primitiveHandler({ name: 'poke.send', params: { conversation: { type: 'group', id: '123' }, targetId: '456' } });
+    await qq.primitiveHandler({ name: 'poke.send', params: { conversation: { type: 'private', id: '456' } } });
     assert.deepEqual(log.map((x) => x.action), ['group_poke', 'send_poke']);
     assert.deepEqual(json(log[0].params), { group_id: 123, user_id: 456 });
     // 私聊拍一拍不需要目标：send_poke 自动路由到当前私聊对象。
@@ -155,19 +155,19 @@ test('历史消息：群/私聊落到不同动作，成功判据收在适配器�
     get_friend_msg_history: { status: 'failed', retcode: 1200, wording: '权限不足' },
   }));
   try {
-    const res = await qq.actionHandler({ name: 'history.get', params: { conversation: { type: 'group', id: '123' }, count: 50 } });
+    const res = await qq.primitiveHandler({ name: 'history.get', params: { conversation: { type: 'group', id: '123' }, count: 50 } });
     assert.equal(res.messages.length, 2);
     // 返回的每一条都是统一事件：补收与实时入站读同一套字段。
     assert.equal(res.messages[0].message.id, '1');
     assert.equal(res.messages[0].kind, 'message');
     assert.deepEqual(json(log[0].params), { group_id: 123, count: 50 });
     await assert.rejects(
-      qq.actionHandler({ name: 'history.get', params: { conversation: { type: 'private', id: '456' }, count: 50 } }),
+      qq.primitiveHandler({ name: 'history.get', params: { conversation: { type: 'private', id: '456' }, count: 50 } }),
       /get_friend_msg_history 失败.*权限不足/,
     );
     assert.deepEqual(json(log[1].params), { user_id: 456, count: 50 });
     // count 有上下界：内核传什么都没能把网关的拉取量放开到 500 以上。
-    await qq.actionHandler({ name: 'history.get', params: { conversation: { type: 'group', id: '123' }, count: 9999 } });
+    await qq.primitiveHandler({ name: 'history.get', params: { conversation: { type: 'group', id: '123' }, count: 9999 } });
     assert.equal(log[2].params.count, 500);
   } finally {
     resetOneBotClient();
@@ -187,7 +187,7 @@ test('按 id 取消息：message.get 返回统一事件，取不到时给 null',
     },
   }));
   try {
-    const res = await qq.actionHandler({ name: 'message.get', params: { messageId: '9001', timeoutMs: 4321 } });
+    const res = await qq.primitiveHandler({ name: 'message.get', params: { messageId: '9001', timeoutMs: 4321 } });
     assert.deepEqual(json(log[0].params), { message_id: 9001 });
     assert.equal(log[0].opts.timeoutMs, 4321, '慢取超时要透传给网关');
     assert.equal(res.event.message.id, '9001');
@@ -197,9 +197,9 @@ test('按 id 取消息：message.get 返回统一事件，取不到时给 null',
 
     // 回执里没有消息（已撤回等）：给 null 而不是抛，调用方当「引用原文不可用」。
     setOneBotClient(() => fakeClient(log, { get_msg: { status: 'ok', retcode: 0, data: null } }));
-    assert.equal((await qq.actionHandler({ name: 'message.get', params: { messageId: '9002' } })).event, null);
+    assert.equal((await qq.primitiveHandler({ name: 'message.get', params: { messageId: '9002' } })).event, null);
     // 没有 id 是调用错误，不是平台能力缺失。
-    await assert.rejects(qq.actionHandler({ name: 'message.get', params: {} }), /需要 messageId/);
+    await assert.rejects(qq.primitiveHandler({ name: 'message.get', params: {} }), /需要 messageId/);
   } finally {
     resetOneBotClient();
   }
@@ -209,7 +209,7 @@ test('合并转发：按 id 走 get_forward_msg，超时透传，原始回执原
   const log = [];
   setOneBotClient(() => fakeClient(log, { get_forward_msg: { status: 'ok', retcode: 0, data: { messages: [] } } }));
   try {
-    const res = await qq.actionHandler({ name: 'forward.get', params: { id: 'f-9', timeoutMs: 4321 } });
+    const res = await qq.primitiveHandler({ name: 'forward.get', params: { id: 'f-9', timeoutMs: 4321 } });
     assert.deepEqual(log.map((x) => x.action), ['get_forward_msg']);
     assert.deepEqual(json(log[0].params), { id: 'f-9' });
     assert.equal(log[0].opts.timeoutMs, 4321);
@@ -223,7 +223,7 @@ test('收藏表情（含备注）：先 add_custom_face 再用回执 id 写 modi
   const log = [];
   setOneBotClient(() => fakeClient(log, { add_custom_face: { status: 'ok', retcode: 0, data: { emoji_id: 'e-1' } } }));
   try {
-    const res = await qq.actionHandler({
+    const res = await qq.primitiveHandler({
       name: 'sticker.save',
       params: { bytes: GIF, mimeType: 'image/gif', remark: '好图' },
     });
@@ -241,7 +241,7 @@ test('只改备注：给 stickerId 时不收藏新表情，只调一次 modify_c
   const log = [];
   setOneBotClient(() => fakeClient(log));
   try {
-    const res = await qq.actionHandler({ name: 'sticker.save', params: { stickerId: 'e-2', remark: '改过的备注' } });
+    const res = await qq.primitiveHandler({ name: 'sticker.save', params: { stickerId: 'e-2', remark: '改过的备注' } });
     assert.equal(res.id, 'e-2');
     assert.deepEqual(log.map((x) => x.action), ['modify_custom_face']);
     assert.deepEqual(json(log[0].params), { emoji_id: 'e-2', desc: '改过的备注' });
@@ -259,7 +259,7 @@ test('表情列表：条目已经是中立形状，complete 由「拿到的比�
     },
   }));
   try {
-    const res = await qq.actionHandler({ name: 'sticker.list', params: { count: 10 } });
+    const res = await qq.primitiveHandler({ name: 'sticker.list', params: { count: 10 } });
     assert.deepEqual(json(res.entries), [{ id: 'e-1', resId: 'r-1', url: 'https://public.invalid/1.gif', md5: 'AA', desc: '第一张' }]);
     assert.equal(res.complete, true, '要 10 张只拿到 1 张 = 这就是全部');
     assert.deepEqual(json(log[0].params), { count: 10 });
@@ -285,7 +285,7 @@ test('后端身份：探测结果跟着连接走，换连接就重新问', async
       fetch_custom_face_detail: { status: 'ok', retcode: 0, data: [{ emoId: 1, resId: 'r-1', md5: 'X' }] },
     }));
     // 找不到刚收藏的那张会报错，但探测已经发生 —— 这一步只验证探测本身。
-    await qq.actionHandler({ name: 'sticker.save', params: { bytes: GIF, mimeType: 'image/gif' } }).catch(() => {});
+    await qq.primitiveHandler({ name: 'sticker.save', params: { bytes: GIF, mimeType: 'image/gif' } }).catch(() => {});
     assert.ok(log.some((x) => x.action === 'get_version_info'), 'base64 被拒后问了后端身份');
     assert.equal(log.filter((x) => x.action === 'add_custom_face').length, 2, 'NapCat 会换本地路径再试一次');
 
@@ -295,7 +295,7 @@ test('后端身份：探测结果跟着连接走，换连接就重新问', async
       add_custom_face: { status: 'failed', retcode: 200, wording: 'ENAMETOOLONG' },
       get_version_info: () => ({ status: 'ok', retcode: 0, data: { app_name: 'SnowLuma' } }),
     }));
-    await assert.rejects(qq.actionHandler({ name: 'sticker.save', params: { bytes: GIF, mimeType: 'image/gif' } }));
+    await assert.rejects(qq.primitiveHandler({ name: 'sticker.save', params: { bytes: GIF, mimeType: 'image/gif' } }));
     assert.equal(log2.filter((x) => x.action === 'add_custom_face').length, 1, '不是 NapCat 就只试一次');
   } finally {
     resetOneBotClient();
@@ -304,13 +304,13 @@ test('后端身份：探测结果跟着连接走，换连接就重新问', async
 });
 
 test('QQ 适配器声明的 9 个动作 = 当前确实实现的那些', () => {
-  assert.deepEqual([...qq.actions], [
+  assert.deepEqual([...qq.primitives], [
     'message.send', 'poke.send', 'message.get', 'history.get', 'forward.get',
     'member.list', 'member.get', 'sticker.list', 'sticker.save',
   ]);
   // 声明是超集的下限：词表里的每个声明都必须能在 handler 里落地。
-  for (const name of qq.actions) assert.ok(ACTION_NAMES.includes(name), `${name} 不在词表里`);
+  for (const name of qq.primitives) assert.ok(PRIMITIVE_NAMES.includes(name), `${name} 不在词表里`);
   // 注册表（T-033）：控制台与内核读的就是这一份，不是另外抄一份。
   registerBuiltinUserPlatforms();
-  assert.deepEqual([...requireUserPlatform('qq').actions], [...qq.actions]);
+  assert.deepEqual([...requireUserPlatform('qq').primitives], [...qq.primitives]);
 });

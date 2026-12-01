@@ -3,10 +3,10 @@
 // 「这条消息怎么发」由 outbound.mjs 管（段校验、按能力降级、交给平台的 send）；
 // 本文件管的是另一件事：**让平台执行一次操作** —— 拍一拍、撤回、拉历史、存表情。
 // 后者在 OneBot 里是 `group_poke` / `delete_msg` 这类动作名，换平台全都不一样，
-// 所以内核只认这里的名字，具体动作名留在 adapters/<id>/actions.mjs。
+// 所以内核只认这里的名字，具体动作名留在 adapters/<id>/primitives.mjs。
 //
-// 平台适配器用 `actions` 声明自己敢接哪些（没声明 = 做不到），用
-// `actionHandler({ name, params })` 实现。内核的调用口径：
+// 平台适配器用 `primitives` 声明自己敢接哪些（没声明 = 做不到），用
+// `primitiveHandler({ name, params })` 实现。内核的调用口径：
 //   · 声明了 → 直接交给它；
 //   · 没声明 → 按本表降级（例如没有原生表情反应就发一条消息），降不了就抛
 //     capability_unsupported，不静默吞掉。
@@ -26,7 +26,7 @@ import { getTransport } from './transport.mjs';
  * `scope: 'conversation'` 的动作必须带 params.conversation —— 地址猜错就会把命令
  * 发到别处；`'global'` 的按平台对象寻址（转发 id、账号收藏夹），不带会话。
  */
-export const ACTIONS = Object.freeze({
+export const PRIMITIVES = Object.freeze({
   'message.send': { risk: 'send', fallback: null, scope: 'conversation' },
   'message.reply': { risk: 'send', fallback: 'message.send', scope: 'conversation' },
   'message.recall': { risk: 'send', fallback: 'throw', scope: 'conversation' },
@@ -42,24 +42,24 @@ export const ACTIONS = Object.freeze({
   'sticker.save': { risk: 'state', fallback: 'throw', scope: 'global' },
 });
 
-export const ACTION_NAMES = Object.freeze(Object.keys(ACTIONS));
+export const PRIMITIVE_NAMES = Object.freeze(Object.keys(PRIMITIVES));
 
 /** 平台缺这个动作时的错误：带上动作名与平台 id，排障时不必猜是哪一侧没配。 */
-export class ActionUnsupportedError extends Error {
+export class PrimitiveUnsupportedError extends Error {
   constructor(action, platform) {
     super(`用户平台 ${platform} 没有动作 ${action}`);
-    this.name = 'ActionUnsupportedError';
+    this.name = 'PrimitiveUnsupportedError';
     this.code = 'capability_unsupported';
     this.action = action;
     this.platform = platform;
   }
 }
 
-/** 动作的声明；未登记的动作名直接抛（写错名字不该静默降级）。 */
-export function actionSpec(name) {
+/** 原语的声明；未登记的名字直接抛（写错名字不该静默降级）。 */
+export function primitiveSpec(name) {
   const key = String(name ?? '').trim();
-  const spec = ACTIONS[key];
-  if (!spec) throw new Error(`未知的用户侧动作：${key || '(空)'}；可用：${ACTION_NAMES.join(', ')}`);
+  const spec = PRIMITIVES[key];
+  if (!spec) throw new Error(`未知的用户侧原语：${key || '(空)'}；可用：${PRIMITIVE_NAMES.join(', ')}`);
   return spec;
 }
 
@@ -83,41 +83,41 @@ function conversationOf(params, name, spec) {
 
 function platformOf(ctx) {
   const id = String(ctx?.platform ?? '').trim().toLowerCase() || activeUserPlatformId();
-  if (!id) throw new Error('callAction 无法确定平台：既没有传入 platform，也没有当前平台');
+  if (!id) throw new Error('callPrimitive 无法确定平台：既没有传入 platform，也没有当前平台');
   return id;
 }
 
-function declaredActions(impl) {
-  return Array.isArray(impl?.actions) ? impl.actions : [];
+function declaredPrimitives(impl) {
+  return Array.isArray(impl?.primitives) ? impl.primitives : [];
 }
 
 /**
  * 当前平台是否声明了某个动作。
  * 缺省视为不支持（与 supportsUserCapability 同一口径：不猜）。
  */
-export function supportsAction(name, ctx = {}) {
+export function supportsPrimitive(name, ctx = {}) {
   const impl = getTransport(platformOf(ctx)) ?? requireUserPlatform(platformOf(ctx));
-  return typeof impl.actionHandler === 'function' && declaredActions(impl).includes(String(name ?? '').trim());
+  return typeof impl.primitiveHandler === 'function' && declaredPrimitives(impl).includes(String(name ?? '').trim());
 }
 
 /**
  * 让当前平台执行一个动作。
  *
- * @param {string} name     ACTIONS 里的名字
+ * @param {string} name     PRIMITIVES 里的名字
  * @param {object} params   `{ conversation, ... }`，其余键由动作自己解释
  * @param {{platform?: string}} [ctx]
  */
-export async function callAction(name, params = {}, ctx = {}) {
-  const spec = actionSpec(name);
+export async function callPrimitive(name, params = {}, ctx = {}) {
+  const spec = primitiveSpec(name);
   const platform = platformOf(ctx);
   // 与出站同一条选取顺序：插件接管了这个平台，就连动作一起接管。
   const impl = getTransport(platform) ?? requireUserPlatform(platform);
-  if (typeof impl.actionHandler === 'function' && declaredActions(impl).includes(name)) {
+  if (typeof impl.primitiveHandler === 'function' && declaredPrimitives(impl).includes(name)) {
     const conversation = conversationOf(params, name, spec);
-    return impl.actionHandler({ name, params: conversation ? { ...params, conversation } : { ...params } });
+    return impl.primitiveHandler({ name, params: conversation ? { ...params, conversation } : { ...params } });
   }
-  if (spec.fallback === 'throw' || !spec.fallback) throw new ActionUnsupportedError(name, platform);
+  if (spec.fallback === 'throw' || !spec.fallback) throw new PrimitiveUnsupportedError(name, platform);
   // 降级：参数形状与目标动作一致（reply / reaction 的入参就是一条消息的入参），
   // 所以只要换个名字重走一遍，不必在这里再拼参数。
-  return callAction(spec.fallback, params, { ...ctx, platform });
+  return callPrimitive(spec.fallback, params, { ...ctx, platform });
 }

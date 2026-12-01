@@ -1,5 +1,5 @@
 // Hub 自己的凭据：只存在本机 state 目录，0600。
-// 用途：mcp-bridge-ext 进程调 bridge 的 /api/extensions/hub/*，证明「我是本机 Hub」；
+// 用途：核心 MCP server 的 ext_call 工具调 bridge 的 /api/extensions/hub/*，证明「我是本机 Hub」；
 // 真正的会话身份仍由 x-agent-token 提供。两者分开，避免把控制台全权令牌交给 MCP 子进程。
 import fs from 'node:fs';
 import path from 'node:path';

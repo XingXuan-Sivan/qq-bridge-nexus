@@ -249,10 +249,10 @@ try {
     assert.equal(await page.locator('#mcpSplit .split-toolbar #mcpServerSearch').count(), 1, '工具栏在 split-view 的工具栏槽里');
     assert.match(await page.locator('#mcpSplit .split-item').first().innerText(), /个工具/, '列表项带一行摘要');
     const summary = await page.locator('#mcpSummary').innerText();
-    assert.match(summary, /2 个 server · 2 个工具 · 1 个技能/);
+    assert.match(summary, /3 个 server · 17 个工具 · 1 个技能/);
     assert.ok(await page.locator('#mcpSplit .split-item').first().getAttribute('aria-selected') === 'true', '默认选中第一个 server');
     const detail = page.locator('#mcpList [data-split-detail]');
-    assert.match(await detail.innerText(), /snowluma_status/, '内置 server 详情应列出工具');
+    assert.match(await detail.innerText(), /web_search/, '内置 server 详情应列出工具');
 
     await page.locator('#mcpSplit .split-item[data-split-key="test-ext"]').click();
     await page.waitForFunction(() => document.querySelector('#mcpList [data-split-detail]')?.textContent.includes('demo_tool'));
@@ -269,7 +269,7 @@ try {
     await page.selectOption('#mcpFilterSource', 'all');
 
     // 外部 server 行尾有启用开关（它就是全局默认工具面）；内置 server 不给开关。
-    assert.equal(await page.locator('[data-mcp-toggle="snowluma-host"]').count(), 0, '内置 server 不给启用开关');
+    assert.equal(await page.locator('[data-mcp-toggle="platform"]').count(), 0, '内置 server 不给启用开关');
     assert.equal(await page.locator('[data-mcp-toggle="test-ext"]').getAttribute('aria-checked'), 'true', '外部 server 默认启用');
     await page.locator('[data-mcp-toggle="test-ext"]').click();
     await page.waitForFunction(() => document.querySelector('[data-mcp-toggle="test-ext"]')?.getAttribute('aria-checked') === 'false');
@@ -726,25 +726,6 @@ try {
     await page.locator('#sessionDetailOverlay [data-modal-close]').first().click();
   });
 
-  await test('Session detail folds the tool intersection and says why each tool is missing', async () => {
-    await navigate('sessions');
-    await page.waitForSelector('#sessionList [data-manage-key="qq:group:100003"]');
-    await page.click('#sessionList [data-manage-key="qq:group:100003"]');
-    const card = page.locator('#sessionDetailBody details[data-collapse-id="session-tools"]');
-    await card.waitFor({ state: 'attached', timeout: 5000 });
-    assert.equal(await card.getAttribute('open'), null, '工具卡默认折叠');
-    assert.match(await card.locator(':scope > summary').textContent(), /这个会话能用的工具（\d+）/, '卡头写出可用数量');
-    await card.locator(':scope > summary').click();
-    const text = await card.textContent();
-    // 结论行写出来源：平台声明 + 权限条目只影响执行体的解释，不参与求交。
-    assert.match(text, /平台声明（QQ）[\s\S]*由执行体解释/, `结论行写出工具面来源：${text.slice(0, 80)}`);
-    assert.ok(await card.locator('[data-table]').count() >= 1, '工具卡用表格组件摆三列');
-    const reasons = await card.locator('.tag--warning[title]').evaluateAll((nodes) => nodes.map((node) => node.title));
-    assert.ok(reasons.length > 0, '用不了的工具挂上原因');
-    assert.ok(reasons.every((reason) => /平台没有声明|默认关闭/.test(reason)), `原因口径统一：${[...new Set(reasons)].join(' / ')}`);
-    await page.locator('#sessionDetailOverlay [data-modal-close]').first().click();
-  });
-
   await test('Session detail is three cards with a run conclusion and folded danger', async () => {
     await navigate('sessions');
     await page.waitForSelector('#sessionList [data-manage-key="qq:group:123456789"]');
@@ -780,21 +761,20 @@ try {
     await page.waitForFunction(() => document.querySelector('#sessionList [data-manage-key="qq:group:100003"]')?.closest('tr')?.textContent.includes('开发群'));
   });
 
-  await test('Agent platform tool surface is read-only and comes from the tool catalog', async () => {
-    // 工具面归执行体的声明，控制台只把名字摆成只读表：数据现取 /api/runtime/tool-catalog。
+  await test('Agent platform capability page lists executor modules read-only', async () => {
+    // 执行体模块来自声明目录（注册表的 assets.tools），控制台只把名字摆成只读卡片。
     await openPlatform('agent:dsh');
     await page.click('[data-platform-tab="capabilities"]');
-    await page.waitForSelector('#platformToolSurface [data-table]', { timeout: 5000 });
-    await page.waitForFunction(() => (document.querySelectorAll('#platformToolSurface tbody tr')?.length ?? 0) > 0);
-    assert.ok(await page.locator('#platformToolSurface tbody tr').count() > 0, '表里至少一行工具');
-    assert.match(await page.locator('[data-platform-panel-body]').textContent(), /\/api\/runtime\/tool-catalog/,
-      '工具面写明清单来自工具目录接口');
-    assert.equal(await page.locator('#platformToolSurface input[type="checkbox"], #platformToolSurface select:not([data-table-size]), #platformToolSurface [role="switch"]').count(), 0,
-      '工具面只读：没有勾选框与开关');
-    assert.equal(await page.locator('[data-platform-panel-body] [data-cap-edit], #capabilitySave, #platformCapabilityList').count(), 0,
-      '能力档编辑器已随能力档层删除');
-    assert.equal(fixture.requests.filter((r) => r.path.startsWith('/api/runtime/capabilities')).length, 0,
-      '控制台不再读写 /api/runtime/capabilities');
+    await page.waitForSelector('[data-platform-panel-body] .cap-pill', { timeout: 5000 });
+    const body = await page.locator('[data-platform-panel-body]').textContent();
+    assert.match(body, /执行体模块/, '能力页把执行体模块作为一组列出');
+    assert.match(body, /tool-fs/, '模块 id 直接来自 tools.yml');
+    assert.equal(await page.locator('#platformToolSurface, #capabilitySave, #platformCapabilityList').count(), 0,
+      '旧的工具面表与能力档编辑器都不存在了');
+    assert.equal(await page.locator('[data-platform-panel-body] input[type="checkbox"], [data-platform-panel-body] [role="switch"]').count(), 0,
+      '能力页只读：没有勾选框与开关');
+    assert.equal(fixture.requests.filter((r) => r.path.startsWith('/api/runtime/')).length, 0,
+      '控制台不再读写 /api/runtime/*');
   });
 
   await test('Agent platform becomes the default executor only after a successful probe', async () => {

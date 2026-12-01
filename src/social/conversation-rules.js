@@ -1,4 +1,4 @@
-// 管理员私聊的跨会话能力（默认关闭，开关 socialV2.tools.ownerGroupAccess）：
+// 管理员私聊的跨会话能力（默认关闭，开关是 admin 组的 owner_group_rule 动作）：
 //   ① 只读查看白名单会话：最近消息 + 该会话的记忆摘要 + 长期规则（admin（op=owner_peek_group））；
 //   ② 给会话设长期规则（admin（op=owner_group_rule））：由**桥接**写进目标会话的记忆（ownerRules 字段），
 //      每次唤醒目标会话时注入，会话自己的记忆工具改不动、清不掉。

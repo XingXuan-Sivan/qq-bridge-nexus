@@ -273,7 +273,7 @@ test('⑤ 边界：控制中心只经 HTTP 管理接口与平台通信，不导�
   for (const imp of code.matchAll(/^import .* from '([^']+)';$/gm)) assert.ok(!/interface-platform/.test(imp[1]), `不得导入平台模块：${imp[1]}`);
   assert.match(code, /INTERFACE_PLATFORM_ADMIN_TOKEN: platformKey/, '管理令牌由控制中心保管并在启动时交给平台');
   assert.match(code, /\/v1\/admin\/bridge-link/, '桥接凭据经管理接口获取');
-  for (const f of ['src/bridge.js', 'src/mcp-snowluma-safe.js', 'src/snowluma-conn.js']) {
+  for (const f of ['src/bridge.js', 'src/mcp/bridge.mjs', 'src/mcp/platform.mjs', 'src/snowluma-conn.js']) {
     assert.ok(!fs.readFileSync(path.join(root, f), 'utf8').includes('interface-platform/'), `${f} 不得引用平台目录`);
   }
 });

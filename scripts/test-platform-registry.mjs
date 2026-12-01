@@ -40,17 +40,21 @@ test('真实快照：两侧各出至少一个平台，qq 与 dsh 都在，且 id
   assertPlainJson(snapshot, 'platformRegistrySnapshot');
 });
 
-test('用户侧条目带配置面与运行期两份事实（档案名、工具表、能否收）', () => {
+test('用户侧条目带配置面与运行期两份事实（档案名、能力位声明、能否收）', () => {
   const snapshot = platformRegistrySnapshot();
   const qq = findRegistryPlatform(snapshot, 'user', 'qq');
   assert.ok(qq, 'qq 必须能被单独查到');
   assert.equal(qq.source, 'builtin');
   assert.equal(qq.active, true);
-  // 行为不再是「可挂的资产」：`assets` 只列提示词与工具表，行为读 platform.yml 的 behavior 段
+  // 行为不再是「可挂的资产」：`assets` 只列提示词与能力位声明，行为读 platform.yml 的 behavior 段
   // （校验点在 test-behavior.mjs 与 test-platform.mjs 的 /api/platforms/:id/behavior）。
   assert.equal(qq.assets.behaviors, undefined, 'assets 里不再有 behaviors 字段');
   assert.ok(qq.assets.prompt.active, 'qq 的 mechanics.md 存在，应该标为自定义');
-  assert.ok(qq.assets.tools.some((tool) => tool.flag === 'say'), '工具表应随条目带出');
+  assert.ok(
+    qq.assets.actions.supports.some((item) => item.id === 'say'),
+    '能力位声明应随条目带出',
+  );
+  assert.ok(Array.isArray(qq.assets.actions.defaultOff), 'defaultOff 是数组，能直接 JSON 编码');
   assert.equal(typeof qq.inbound, 'boolean');
 });
 

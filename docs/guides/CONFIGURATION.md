@@ -144,8 +144,8 @@ owner 与管理员名单（`owner` / `admins`）的字段与命令可用范围�
 
 | 开关 | 工具 | 说明 |
 | --- | --- | --- |
-| `personProfile` | `qq_get_person` / `qq_note_person` | 按 QQ 号查看/记录人物（按可见范围过滤；只能写当前会话作用域） |
-| `crossGroup` | `qq_cross_group_query` | 还需要 `crossGroup.enabled` 与链接授权 |
+| `personProfile` | `get_member` 的 `get_person` / `note_person` | 按用户 id 查看/记录人物（按可见范围过滤；只能写当前会话作用域） |
+| `crossGroup` | `admin` 的 `cross_group_query` | 还需要 `crossGroup.enabled` 与链接授权 |
 | `schedule` | `qq_schedule_create / list / update / delete` | AI 在管理员私聊里登记定时任务（定时任务的总开关在控制台「定时任务」页面，和这个工具开关是两回事）。见 [SCHEDULER.md](SCHEDULER.md) |
 | `webImage`（**默认 `false`**） | `qq_search_images` / `qq_preview_image` / `qq_send_web_image` | 管理员私聊里搜图并发送：只能发搜到且看过的候选，图片由桥接安全下载；搜索词会发给 Bing。必须显式设为 `true`，改后重启 DSH |
 

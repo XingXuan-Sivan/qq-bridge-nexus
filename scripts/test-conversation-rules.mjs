@@ -78,14 +78,20 @@ test('只读视图：只带需要的字段、不带令牌等内部状态、条�
 
 test('接线：默认关闭、端点与 MCP 都要求显式 true、规则注入记忆摘要、会话自己的清记忆工具碰不到规则', () => {
   const bridge = fs.readFileSync(path.join(ROOT, 'src', 'bridge.js'), 'utf8');
-  const mcp = fs.readFileSync(path.join(ROOT, 'src', 'mcp-snowluma-safe.js'), 'utf8');
+  const platformYml = fs.readFileSync(path.join(ROOT, 'profiles', 'platforms', 'qq', 'platform.yml'), 'utf8');
+  const admin = fs.readFileSync(path.join(ROOT, 'src', 'actions', 'groups', 'admin.mjs'), 'utf8');
+  const mcp = fs.readFileSync(path.join(ROOT, 'src', 'mcp', 'platform.mjs'), 'utf8');
   const example = JSON.parse(fs.readFileSync(path.join(ROOT, 'config.example.json'), 'utf8'));
-  const catalog = fs.readFileSync(path.join(ROOT, 'src', 'tools', 'catalog.mjs'), 'utf8');
-  assert.equal(example.tools, undefined, '模板不再有 tools 段（注册面由能力预设推导）');
-  assert.match(catalog, /flag: 'ownerGroupAccess'[^\n]*defaultOff: true/, '能力预设目录里 ownerGroupAccess=defaultOff');
+  assert.equal(example.tools, undefined, '模板不再有 tools 段（注册面由能力位推导）');
+  // 默认关闭现在只有一个作者：平台声明的 defaultOff。能力预设目录（旧 catalog 表）已随重构消失，
+  // 「两处一致」没有第二处可比，这条断言改成直接看声明面。
+  assert.match(platformYml, /defaultOff: \[[^\]]*\bownerGroupAccess\b[^\]]*\]/, '平台声明里 ownerGroupAccess 默认关闭');
   assert.ok(!/ownerGroupAccess:\s*(?:true|false)/.test(bridge), '桥接不再自带工具开关字面量（默认由平台声明推导）');
-  assert.ok(bridge.includes('enabled: cfg.tools?.ownerGroupAccess === true'), '端点要求显式 true');
-  assert.ok(mcp.includes('if (cfg.tools?.ownerGroupAccess === true) {'), 'MCP 只在显式 true 时注册');
+  assert.match(admin, /op: 'owner_peek_group'[\s\S]*?requires: \['ownerGroupAccess'\]/, '看群状态声明要能力位');
+  assert.match(admin, /op: 'owner_group_rule'[\s\S]*?requires: \['ownerGroupAccess'\]/, '设群规则声明要能力位');
+  assert.ok(bridge.includes("enabled: actionOn('admin', 'owner_peek_group')"), '端点按注册表的 op 状态放行（默认关闭 → 403）');
+  assert.ok(mcp.includes('registerTools(server, toolSpecs(resolve('), 'MCP 工具面只从注册表派生');
+  assert.ok(!mcp.includes('ownerGroupAccess'), 'MCP server 不认识具体能力位（由注册表统一过滤）');
   const store = fs.readFileSync(path.join(ROOT, 'src', 'memory', 'local-store.mjs'), 'utf8');
   assert.ok(store.includes('rulesPromptBlock('), '记忆摘要（每次唤醒注入）带上规则');
   assert.ok(bridge.includes('memoryText: localMemory.digest(check.targetKey)'), '查看视图的记忆摘要来自 store');
@@ -129,7 +135,7 @@ test('集成（真实 bridge.js 夹具）：权限边界、只读、规则落盘
       const rule = (st, from, gid, body) => request(server, 'POST', '/api/memory/rules', { body: { key: from, targetConversationId: String(gid), ...body }, headers: hdr(st) });
 
       assert.equal((await peek(ownerSt, `qq:private:${OWNER}`, GROUP)).status, 403, '默认关闭');
-      h.cfg.socialV2.tools.ownerGroupAccess = true;
+      h.setActionFlags({ ownerGroupAccess: true });
       assert.equal((await peek(groupSt, `qq:group:${GROUP}`, GROUP)).status, 403, '会话本身不能用');
       assert.equal((await peek(groupSt, `qq:private:${OWNER}`, GROUP)).status, 403, '拿会话令牌冒充 owner 私聊 key 不行');
       assert.equal((await peek(ownerSt, `qq:private:${OWNER}`, GROUP2)).status, 403, '白名单外的会话不行');

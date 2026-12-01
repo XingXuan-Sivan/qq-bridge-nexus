@@ -1,4 +1,4 @@
-﻿// 语音发送自检：
+// 语音发送自检：
 // 1) send-voice-lib 纯函数（来源解析、音频库列举、时长/体积校验、目标 key 解析）
 // 2) 配置项 + MCP 工具 + bridge 路由存在性
 // 3) 安全边界：AI 通道不许绝对路径（默认）、不许 base64/http 来源
@@ -14,7 +14,9 @@ import {
   AUDIO_EXTS, describeAudio, formatBytes, formatDuration,
   inspectAudio, isAudioFile, listAudioFiles, parseTargetKey, resolveAudioSource
 } from '../src/send-voice-lib.js';
-import { catalogEntry } from '../src/tools/catalog.mjs';
+import { resolve as resolveActions } from '../src/actions/registry.mjs';
+import { toolSpecs } from '../src/actions/project.mjs';
+import '../src/user-side/adapters/qq/actions.mjs';
 import { splitForPlatform } from '../src/md-to-plain.js';
 // 纯模块测试：会话 key 文法要先登记（真实 bridge 在 loadConfig 里做）。
 import './fixtures/session-grammar.mjs';
@@ -125,14 +127,15 @@ console.log('## 配置项（AI 发语音默认关闭，等语音库准备好再�
   //      这条断言会去断言**用户的当前状态**并失败 —— 测试不该因为用户用了功能而变红。
   // 用户当前值只做提示，不参与判定。
   const exCfg = JSON.parse(fs.readFileSync(path.join(ROOT, 'config.example.json'), 'utf8'));
-  const catalogSrc = fs.readFileSync(path.join(ROOT, 'src', 'tools', 'catalog.mjs'), 'utf8');
-  ok(/flag: 'sendVoice'[^\n]*defaultOff: true/.test(catalogSrc), '能力预设目录里 sendVoice=defaultOff（出厂默认不给 AI 发语音）');
+  const factory = resolveActions({ platform: 'qq', cfg: {} });
+  const voiceOp = factory.groups.find((group) => group.key === 'say').ops.find((op) => op.op === 'send_voice');
+  ok(voiceOp.state === 'off' && voiceOp.why === 'sendVoice 默认关闭', '平台声明里 sendVoice 默认关闭（出厂默认不给 AI 发语音）');
   ok(exCfg.voice?.enabled === false, 'config.example.json voice.enabled=false（出厂默认总闸关闭）');
   ok(exCfg.voice?.allowAbsolutePath === false, '出厂默认禁止绝对路径（安全默认）');
   ok(Number(exCfg.voice?.maxPerHour) > 0, '出厂默认带每小时限流');
   try {
     const localCfg = JSON.parse(fs.readFileSync(path.join(ROOT, 'config.json'), 'utf8'));
-    console.log(`  ℹ  你本机的值（仅供参考，不参与判定）：tools.sendVoice=${localCfg.tools?.sendVoice} / voice.enabled=${localCfg.voice?.enabled}`);
+    console.log(`  ℹ  你本机的值（仅供参考，不参与判定）：voice.enabled=${localCfg.voice?.enabled}`);
   } catch {
     console.log('  ℹ  本机没有 config.json（不入库）——本段只查随仓库发布的出厂默认');
   }
@@ -149,15 +152,21 @@ console.log('## 配置项（AI 发语音默认关闭，等语音库准备好再�
 
 console.log('## MCP 工具与 bridge 路由');
 {
-  const mcp = fs.readFileSync(path.join(ROOT, 'src', 'mcp-snowluma-safe.js'), 'utf8');
-  ok(mcp.includes("'qq_send_voice'"), 'MCP 注册 qq_send_voice');
-  ok(mcp.includes("'qq_list_voices'"), 'MCP 注册 qq_list_voices');
-  // 开关归属以目录为准；工具本身是 send 组里的一个 op。
-  ok(catalogEntry('qq_send_voice').flag === 'sendVoice', 'qq_send_voice 受 sendVoice 开关控制');
-  ok(catalogEntry('qq_list_voices').flag === 'sendVoice', 'qq_list_voices 受 sendVoice 开关控制');
-  const voiceBlock = mcp.slice(mcp.indexOf("'qq_send_voice'"), mcp.indexOf("'qq_list_voices'"));
-  ok(voiceBlock.includes('/api/socialV2/send-voice'), 'qq_send_voice 调 /api/socialV2/send-voice');
-  ok(!voiceBlock.includes("绝对路径的音频"), 'qq_send_voice 不暴露绝对路径参数');
+  // 语音的两个 op 都在 say 组里，能力位是 sendVoice，默认关闭由平台声明决定。
+  const resolved = resolveActions({ platform: 'qq', cfg: {} });
+  const say = resolved.groups.find((group) => group.key === 'say');
+  for (const op of ['send_voice', 'list_voices']) {
+    const item = say.ops.find((entry) => entry.op === op);
+    ok(Boolean(item), `say 组声明了 ${op}`);
+    ok(item.requires.includes('sendVoice'), `${op} 受 sendVoice 开关控制`);
+    ok(item.state === 'off' && item.why === 'sendVoice 默认关闭', `${op} 默认关闭`);
+  }
+  const spec = toolSpecs(resolved).find((item) => item.name === 'say');
+  ok(!spec.ops.some((item) => item.op === 'send_voice' || item.op === 'list_voices'), '工具投影不含默认关闭的语音 op');
+  const impl = fs.readFileSync(path.join(ROOT, 'src', 'actions', 'groups', 'say.mjs'), 'utf8');
+  ok(impl.includes('/api/socialV2/send-voice'), '发语音调 /api/socialV2/send-voice');
+  ok(impl.includes('/api/socialV2/voices'), '看语音库调 /api/socialV2/voices');
+  ok(!impl.includes('绝对路径的音频'), '发语音不暴露绝对路径参数');
 
   const bridge = fs.readFileSync(path.join(ROOT, 'src', 'bridge.js'), 'utf8');
   for (const s of [
@@ -217,7 +226,7 @@ console.log('## 平台档案不写工具调用语法（工具 schema 才是权�
   // 守卫的权威实现只有一份，在 qq-agent-presets bundle 里（预设的 rows 以裸说明符引用它）。
   // 它只拦恒拒工具与受保护凭据，平台工具一视同仁 —— 语音能力不该被守卫挡掉。
   const guardMod = await import(pathToFileURL(path.join(ROOT, 'artifacts/dsh', 'qq-agent-presets', 'qq-tool-restrict.mjs')).href);
-  ok(guardMod.toolReason({ name: 'mcp__snowluma__send', args: { op: 'send_voice' } }) === undefined, '守卫不拦平台语音工具');
+  ok(guardMod.toolReason({ name: 'mcp__qq__say', args: { op: 'send_voice' } }) === undefined, '守卫不拦平台语音工具');
   ok(guardMod.toolReason({ name: 'dev_install_package', args: {} }) !== undefined, '守卫仍拦运行时注入器');
 }
 
@@ -226,7 +235,7 @@ console.log('## 控制台契约');
   const html = readConsoleSource();
   const bridgeSrc = fs.readFileSync(path.join(ROOT, 'src', 'bridge.js'), 'utf8');
   ok(html.includes('initVoiceSection'), '控制台只剩语音库卡，不再有全局 sendVoice 开关');
-  ok(bridgeSrc.includes('declaredToolFlags('), '工具注册面由平台声明的工具表推导（declaredToolFlags）');
+  ok(bridgeSrc.includes('toolSpecs(actionResolved())'), '工具注册面由注册表的工具投影推导（toolSpecs）');
   const uniq = (a) => [...new Set(a)].sort();
   const views = uniq([...html.matchAll(/data-view="([a-z0-9-]+)"/g)].map((m) => m[1]));
   const pages = uniq([...html.matchAll(/data-page="([a-z0-9-]+)"/g)].map((m) => m[1]));

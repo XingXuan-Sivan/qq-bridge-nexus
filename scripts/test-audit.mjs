@@ -22,7 +22,7 @@ const tests = [
   // scripts/test-dsh-session-retire.mjs）。
   'test-dsh-inbox-projection.mjs',
   'test-md-to-plain.mjs', 'test-onebot-send-call.mjs', 'test-slang-learn.mjs', 'test-mux-reconnect.mjs',
-  'test-inbox-snapshot.mjs', 'test-outbox-say.mjs', 'test-token-economy.mjs', 'test-qq-model-view.mjs', 'test-identity.mjs',
+  'test-inbox-snapshot.mjs', 'test-outbox-say.mjs', 'test-token-economy.mjs', 'test-model-view.mjs', 'test-identity.mjs',
   // 出站分链（会话链保序 + 平台链限速 + 失败回灌）与回合契约（deferred 钳制）。
   'test-outbox.mjs', 'test-turn-contract.mjs',
   'test-role-card.mjs',
@@ -207,7 +207,8 @@ const tests = [
   'test-runtime-combo.mjs',
   // 直通运行期（P5）：预设轴三态、前缀话术通道、权限代改的回读与漂移、会话详情两个端点。
   'test-passthrough-plan.mjs',
-  'test-tool-catalog.mjs',
+  // 动作注册表：组顺序、能力位状态、提示词三档投影与工具投影都从同一份声明派生。
+  'test-actions-registry.mjs',
   'test-permission.mjs',
   // 工作区清单的 HTTP 面：增删改、默认项、会话绑定与 409/403。
   'test-workspace-api.mjs',
@@ -286,9 +287,9 @@ const tests = [
   // B5 运行期适配器：两侧注册表的 fail-closed、门面委托（buildSendCall / AgentApiClient），
   // 以及「平台专属实现不得回流 src/ 根与 src/lib/」。
   'test-platform-adapters.mjs',
-  // S2 动作面：12 项词表、未声明即 capability_unsupported、reply/reaction 降级、
+  // S2 原语面：13 项词表、未声明即 capability_unsupported、reply/reaction 降级、
   // 以及 QQ 适配器把拍一拍 / 历史 / 转发 / 收藏表情落到哪个 OneBot 动作。
-  'test-user-actions.mjs',
+  'test-primitives.mjs',
   // B6 中立段与统一出站：11 种段的形状校验、按 capabilities 降级、段降级不得扩大能力。
   'test-unified-segments.mjs',
   // B6 统一事件：形状校验 + platform/account 由内核补全（插件伪造的平台必须被覆盖）。

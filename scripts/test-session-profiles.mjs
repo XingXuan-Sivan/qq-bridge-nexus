@@ -77,10 +77,8 @@ test('profile：无档案 404；建绑后返回默认档案与并集列表', asy
       assert.equal(got.json.permission.catalogDefault, 'workspace-write');
       assert.deepEqual(got.json.permission.options.map((item) => item.value), ['read-only', 'workspace-write', 'danger-full-access']);
       assert.equal(got.json.permission.labels['workspace-write'], '工作区写入');
-      // 权限只解释「能做多重的事」，不再决定工具面：工具卡按平台声明逐项标可用性。
-      assert.equal(typeof got.json.tools.total, 'number');
-      assert.equal(got.json.tools.permission, 'workspace-write');
-      assert.ok(Array.isArray(got.json.tools.groups));
+      // 权限只解释「能做多重的事」；动作清单不在这里重复，读口只有平台页与 /api/actions。
+      assert.equal(got.json.tools, undefined, '会话读口不再下发工具卡');
       assert.equal(got.json.capabilities, undefined, '读口不再下发能力档');
       assert.equal(got.json.defaultCapability, undefined, '读口不再下发默认能力档');
       assert.equal(got.json.presets, undefined, '读口不再下发 presets');

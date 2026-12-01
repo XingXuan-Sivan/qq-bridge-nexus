@@ -39,7 +39,7 @@
 
 | 层 | 回答的问题 | 存储 | 谁提供 |
 | --- | --- | --- | --- |
-| **用户侧平台**（user platform） | AI 在哪个聊天平台上做事（QQ、微信、B 站……）：怎么连、有哪些平台工具、平台长什么样、怎么说话 | `profiles/platforms/<id>/`：`platform.yml` + `tools.yml` + `mechanics.md` + `style.md`（后两份各带 `.default.md` 出厂副本） | 系统给接口与公共配置（`configSchema` / `vars`），平台事实、语感与工具由该平台目录提供 |
+| **用户侧平台**（user platform） | AI 在哪个聊天平台上做事（QQ、微信、B 站……）：怎么连、有哪些动作、平台长什么样、怎么说话 | `profiles/platforms/<id>/`：`platform.yml`（含 `actions` 动作声明）+ `mechanics.md` + `style.md`（后两份各带 `.default.md` 出厂副本） | 系统给接口与公共配置（`configSchema` / `vars`），平台事实、语感与动作由该平台目录提供 |
 | **Agent 平台**（agent platform） | AI 跑在哪个 Agent 运行时（当前 DSH 与 ACP），以及往它注入什么 | `profiles/agent-platforms/<id>/`：`agent-platform.yml` + `tools.yml` + `adapters/`；DSH 另有 `render.yml` 与 `artifacts/dsh/qq-agent-presets/` | 系统给 `AgentPort` 契约与权限目录读取；单预设行表、产物与适配器由该平台目录提供 |
 | **会话档案**（session） | 单个会话的三条轴，以及人格 / 提示词 / 模型 / 绑定 | `state/sessions/<平台>[@<账号>]/<类型>/<id>.json` | 会话级；缺省值按 §1.3 解析 |
 | **范围名单**（access） | 这个会话能被动回话吗、能主动开口吗 | `state/sessions/defaults.json`（`passive` / `proactive` 两轴，各 `allow` / `deny`） | 控制台「访问与安全」；与行为无关，行为段里没有开关 |
@@ -101,8 +101,7 @@
 profiles/
 ├── platforms/                    # 用户侧：一层一个目录，新增平台不改内核
 │   └── qq/
-│       ├── platform.yml          # id / label / tools / segments / conversationTypes / prompt / behavior / vars / configSchema
-│       ├── tools.yml             # 平台工具目录（flag、宿主工具名、风险、defaultOff）
+│       ├── platform.yml          # id / label / actions / prompt / segments / conversationTypes / behavior / behaviorFields / vars / configSchema
 │       ├── mechanics.md          # 平台机制说明：resident + ondemand 两段（可编辑）
 │       ├── mechanics.default.md  # 机制说明出厂副本（「还原」从这里取）
 │       ├── style.md              # 语感提示词，与 mechanics.md 同级、热读
@@ -156,7 +155,7 @@ artifacts/                        # 各 Agent 平台的产物根（目录名 = a
 | 键 | 含义 |
 | --- | --- |
 | `version` / `id` / `label` | 文件版本、平台 id（`^[a-z][a-z0-9-]{0,39}$`）、显示名 |
-| `tools` | 平台工具目录文件名（相对本目录，通常 `tools.yml`） |
+| `actions` | 动作面声明（§3.3）：`supports`（能力位 id → 中文标签）、`defaultOff`（默认关闭的能力位数组）、`reactions`（可挂的反应种类数组） |
 | `segments` | 消息段声明（如 `at: { type: at, idKey: qq }`）：内核拼 `at` 段时按这里声明的类型与字段名走 |
 | `conversationTypes` | **会话类型的名字由平台声明**：左键是标识里的第二段，右键是内核形状（只认 `group` / `direct` / `temp`）。QQ 是 `{ group: group, private: direct }` |
 | `prompt` | 平台机制说明文件：`{ active: mechanics.md, default: mechanics.default.md }` |
@@ -201,11 +200,13 @@ artifacts/                        # 各 Agent 平台的产物根（目录名 = a
 段与语感提示词文件；还原按钮只从 `style.default.md` 复制提示词。
 机制说明走另一个读口：`GET/PUT /api/platform/prompts/:id`（带 `?section=resident|ondemand|full` 可预览单层）。
 
-### 3.3 平台工具 `tools.yml`
+### 3.3 平台动作声明 `actions` 段
 
-工具面只住平台声明：每个工具写 flag 名、宿主工具名（`read_messages` 之类）、风险档（`read` / `write` /
-`send` / `state` / `exec` / `admin`）与 `defaultOff`。内核用 `readPlatformTools()` 读它来注册平台工具，
-控制台的能力面板按同一份清单分组；`config.json` 里不再有 38 键的工具开关。
+动作面只住平台声明：`platform.yml` 的 `actions` 段写 `supports`（能力位 id → 中文标签）、`defaultOff`
+（默认关闭的能力位数组）与 `reactions`（可挂的反应种类数组）。动作 `requires` 的能力位必须出现在
+`supports` 里，否则那个动作不会被注册。内核用 `readPlatformActions()` 读它，`src/actions/registry.mjs`
+据此声明核心组与平台组；控制台在「平台配置 → 某个平台 → 能力清单」按同一份声明列出每个动作的来源与
+启停状态。`config.json` 里没有逐工具开关。
 
 ### 3.4 Agent 平台 `agent-platform.yml`
 
@@ -239,7 +240,7 @@ configSchema: {}              # 扁平字段表，控制台画表单、注册表
 | 9 | `qq-approval-gate` | `qq-agent-presets/qq-approval-gate.mjs` | `tools/pre-execute` 上按沙箱模式派生 allow / ask / deny |
 | 10 | `compaction` | `cordis:group` | 子行 `compaction-basic` / `command-compact` / `tool-result-pruner`，阈值来自 `compaction` 段 |
 
-桥接**不挂** DSH 内置 `tool-web`：联网统一走 `src/mcp-web-search-safe.js`（已做 SSRF 加固）——
+桥接**不挂** DSH 内置 `tool-web`：联网统一走 `src/mcp/bridge.mjs` 的 `web_search` / `web_fetch`（已做 SSRF 加固）——
 少一条行就少一条「谁都能直接抓外网」的路径，也是群聊会话唯一需要的联网口子。
 
 - 占位符：字符串值恰好等于 `${...}` 时整体替换（保留类型）；出现在句子中间时做文本插值。
@@ -283,7 +284,7 @@ configSchema: {}              # 扁平字段表，控制台画表单、注册表
 | 能力 | 模块 |
 | --- | --- |
 | 会话标识 | `src/session/key.mjs`：`configureKeys` / `parseKey` / `canonicalKey` / `normalizeKey` / `keyFor` / `shapeOfKey` / `KERNEL_SHAPES` |
-| 平台与工具目录 | `src/platforms/index.mjs`：`listPlatforms` / `loadPlatform` / `readPlatformTools` / `readPlatformConversationTypes` / `readPlatformSegments` / `listAgentPlatformDirs` / `readAgentPlatformTools` / `PLATFORM_TOOL_RISKS` |
+| 平台与动作目录 | `src/platforms/index.mjs`：`listPlatforms` / `loadPlatform` / `readPlatformActions` / `readPlatformConversationTypes` / `readPlatformSegments` / `listAgentPlatformDirs` / `readAgentPlatformTools` / `readAgentPlatformSurface` / `PLATFORM_TOOL_RISKS` |
 | 平台行为与语感 | `src/platforms/index.mjs`：`readPlatformBehavior` / `writePlatformBehavior` / `restorePlatformBehavior`（读盘、剥 section 标记、失败沿用上一份有效值） |
 | 行为合并 | `src/session/behavior.mjs`：`DEFAULT_BEHAVIOR` / `BEHAVIOR_GROUPS` / `normalizeBehavior` / `normalizeBehaviorOverride` / `mergeBehavior` / `behaviorFieldSpecs` / `behaviorToFlat` / `behaviorPatchFromFlat` / `applyBehaviorPatch` |
 | 范围名单 | `src/session/access.mjs`：`ACCESS_AXES` / `ACCESS_MODES` / `parseAccessEntry` / `resolveAccess` / `resolveAccessSummary` |
@@ -376,7 +377,7 @@ ACP 的声明面同形，`capabilities` 是 `['session', 'permission', 'models',
 | `config.json` 的 `capabilities` / `defaultCapability` | 已删除：会话档案直接记三条轴 |
 | `config.json` 的 `behavior.default` | 已删除：没有全局默认行为，回落链的终点是内核 `DEFAULT_BEHAVIOR` |
 | `config.json` 的 `runtime.plans[]` | 已删除：三条轴直接记在会话档案里，不再有方案层 |
-| `config.json` 的 `tools`（38 键） | 平台声明 `profiles/platforms/<id>/tools.yml`（`defaultOff` 决定默认不注册） |
+| `config.json` 的 `tools`（38 键） | 平台声明 `profiles/platforms/<id>/platform.yml` 的 `actions` 段（`defaultOff` 里的能力位默认关闭） |
 | `config.json` 的 `role.maxInjectChars` / `limits.personaInjectChars` | `config.promptBlocks['core-persona'].maxChars`（注入块页） |
 | `state/social-v2.json` | `state/session-runtime.json`（会话运行态，含 `pace` 段） |
 | `profiles/plans/*.yml`（运行方案整层） | 已删除：行为进会话档案的 `behavior`，预设进 `agentPreset`，权限进 `permission` |

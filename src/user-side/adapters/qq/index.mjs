@@ -6,7 +6,7 @@
 //   · 这个会话该怎么构造发送调用 → buildSendCall
 //   · 一条消息该怎么发给这个平台   → send
 //   · 这个平台收到报文后怎么变成统一事件 → connect（C3 的入站契约）
-//   · 内核要平台做的那 12 件事      → actions / actionHandler（§3.2 的动作词表）
+//   · 内核要平台做的那 13 件事      → primitives / primitiveHandler（§3.2 的原语词表）
 //   · 这条 get_version_info 回执背后是哪个后端 → probeBackend / describeBackend
 //
 // 为什么要把「构造发送调用」留在适配器里：OneBot v11 只有 send_group_msg /
@@ -20,8 +20,8 @@ import { oneBotSendCall, ONEBOT_CONVERSATIONS } from './onebot.mjs';
 import { qqBackendLabel, qqBackendFromVersionInfo } from './qq-backend-label.js';
 import { sendOneBotAction, setOneBotBackend, resetOneBotBackend } from './transport.mjs';
 import { setOneBotClient, resetOneBotClient } from './connection.mjs';
-import { actions, actionHandler, probeBackend, respondRequest } from './actions.mjs';
-import './action-groups.mjs';
+import { primitives, primitiveHandler, probeBackend, respondRequest } from './primitives.mjs';
+import './actions.mjs';
 // 收藏表情的本地知识库与补说明任务：属于这个平台的资源，内核只经 src/user-side/behavior.mjs 取行为对象。
 export * as sticker from './sticker/index.mjs';
 import { toOneBotSegments } from './segments.mjs';
@@ -38,7 +38,7 @@ import {
 export { oneBotSendCall, ONEBOT_CONVERSATIONS, qqBackendLabel, qqBackendFromVersionInfo };
 export { sendOneBotAction, setOneBotBackend, resetOneBotBackend, toOneBotSegments };
 export { setOneBotClient, resetOneBotClient };
-export { actions, actionHandler, probeBackend };
+export { primitives, primitiveHandler, probeBackend };
 export { connectOneBot, isSelfMessage, noticeToUnified, oneBotSegmentsToNeutral, oneBotToUnified, requestToUnified };
 export { respondRequest };
 
@@ -107,7 +107,7 @@ export function describe() {
     label,
     conversationTypes: [...conversationTypes],
     capabilities: [...capabilities],
-    actions: [...actions],
+    primitives: [...primitives],
     limits: { ...limits },
   };
 }

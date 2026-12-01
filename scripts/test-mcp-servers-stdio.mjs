@@ -1,45 +1,89 @@
-// 模拟 DSH 的 dsh-mcp-client：以 stdio 拉起桥接的 MCP server，握手并列出工具，
-// 验证三个 MCP server 在新版 DSH 环境下仍能被正常接入（不需要 SnowLuma 在线）。
+// 以 stdio 拉起两个 MCP server，完成握手并列出工具：工具名集合必须与平台声明一致。
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const NODE = process.execPath;
+const CONFIG = JSON.parse(fs.readFileSync(path.join(ROOT, 'config.json'), 'utf8'));
+const ACTIVE_PLATFORM = CONFIG.platforms.active.user;
 
-const SERVERS = [
-  { serverName: 'snowluma', script: 'src/mcp-snowluma-safe.js' },
-  { serverName: 'snowluma-host', script: 'src/mcp-host-server.js' },
-  { serverName: 'web-search-safe', script: 'src/mcp-web-search-safe.js' },
-  { serverName: 'bridge-ext', script: 'src/mcp-bridge-ext.js' },
-  { serverName: 'bridge-media', script: 'src/mcp-media.js' },
+const BRIDGE_TOOLS = [
+  'web_search', 'web_fetch', 'media_inspect', 'media_read',
+  'media_save', 'ext_list', 'ext_describe', 'ext_call',
+];
+const PLATFORM_TOOLS = [
+  'status', 'inbox_snapshot', 'say', 'turn_finish',
+  'get_member', 'memory', 'slang', 'admin',
+  'poke', 'sticker',
 ];
 
 let failures = 0;
-for (const { serverName, script } of SERVERS) {
+let tests = 0;
+
+async function withClient(script, run) {
   const transport = new StdioClientTransport({
-    command: NODE,
+    command: process.execPath,
     args: [path.join(ROOT, script)],
     cwd: ROOT,
     stderr: 'pipe',
   });
   const client = new Client({ name: 'dsh-mcp-probe', version: '0.0.0' });
+  await client.connect(transport);
   try {
-    await client.connect(transport);
-    const { tools } = await client.listTools();
-    const names = tools.map((t) => t.name).sort();
-    console.log(`✅ ${serverName}: ${names.length} tools`);
-    console.log(`   ${names.join(', ')}`);
-    // 校验 DSH 的命名契约：mcp__<serverName>__<rawName>
-    const bad = names.filter((n) => !/^[A-Za-z0-9_-]{1,64}$/.test(n));
-    if (bad.length) { console.log(`   ⚠️ 不符合 DSH 工具名契约: ${bad.join(', ')}`); failures += 1; }
-  } catch (error) {
-    console.log(`❌ ${serverName}: ${error?.message ?? error}`);
-    failures += 1;
+    await run(client);
   } finally {
     try { await client.close(); } catch {}
   }
 }
-console.log(failures === 0 ? '\n全部 MCP server 接入正常' : `\n${failures} 个 MCP server 异常`);
-process.exit(failures === 0 ? 0 : 1);
+
+async function test(name, run) {
+  tests++;
+  try {
+    await run();
+    console.log(`PASS ${name}`);
+  } catch (error) {
+    failures++;
+    console.error(`FAIL ${name}: ${error.stack ?? error}`);
+  }
+}
+
+await test('bridge 工具面恰好 8 个且名字集合固定', async () => {
+  await withClient('src/mcp/bridge.mjs', async (client) => {
+    assert.equal(client.getServerVersion()?.name, 'bridge', 'server 名必须是 bridge');
+    const { tools } = await client.listTools();
+    assert.equal(tools.length, 8, `bridge 工具数应为 8，实际 ${tools.length}`);
+    assert.deepEqual(
+      tools.map((tool) => tool.name).sort(),
+      [...BRIDGE_TOOLS].sort(),
+      'bridge 工具名集合不一致',
+    );
+  });
+});
+
+await test('platform 工具面跟随当前平台，inbox_snapshot 参数完整', async () => {
+  await withClient('src/mcp/platform.mjs', async (client) => {
+    assert.equal(
+      client.getServerVersion()?.name,
+      ACTIVE_PLATFORM,
+      `平台 server 名应为 ${ACTIVE_PLATFORM}`,
+    );
+    const { tools } = await client.listTools();
+    assert.deepEqual(
+      tools.map((tool) => tool.name).sort(),
+      [...PLATFORM_TOOLS].sort(),
+      '平台工具名集合不一致',
+    );
+    const snapshot = tools.find((tool) => tool.name === 'inbox_snapshot');
+    assert.ok(snapshot, '缺少 inbox_snapshot 工具');
+    const props = snapshot.inputSchema?.properties ?? {};
+    assert.deepEqual(props.op?.enum, ['snapshot', 'wait'], 'inbox_snapshot 的 op 枚举应为 snapshot/wait');
+    assert.ok(props.key, 'inbox_snapshot 缺少 key 参数');
+    assert.ok(props.token, 'inbox_snapshot 缺少 token 参数');
+  });
+});
+
+console.log(`MCP stdio: ${tests - failures}/${tests} passed`);
+process.exit(failures ? 1 : 0);

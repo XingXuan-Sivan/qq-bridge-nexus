@@ -25,7 +25,7 @@ function compactMedia(media, canResolveByMessage) {
   return media.map((item, index) => {
     if (!isRecord(item)) return item;
     const result = { kind: item.kind };
-    // A local seq is a bridge message handle accepted by qq_get_message_images:
+    // A local seq is a bridge message handle accepted by the image tools:
     // transport references never reach the model, only the handle and the
     // platform's own caption. Forwarded nodes only have messageSeq and may not be
     // locally resolvable, so their references travel along.

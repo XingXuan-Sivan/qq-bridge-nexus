@@ -6,7 +6,7 @@
 //
 // ctx（核心装配时传入，每个成员都是一个 IO 原语或只读查询）：
 //   stateDir         状态目录绝对路径；库/台账/补说明会话文件都放在它下面
-//   callAction(name, args)  调平台动作（sticker.list / sticker.save）
+//   callPrimitive(name, args)  调平台动作（sticker.list / sticker.save）
 //   fetchImage(url, { maxBytes })  取一张网络图片的字节
 //   fetchMedia(media, { maxBytes })  取一条入站媒体的字节与 mime
 //   mimeOf(buffer, url)  猜 mime（没有文件头时按扩展名）
@@ -202,7 +202,7 @@ export function createQqStickerBehavior() {
     try {
       // 适配器已经把「拿到的比要的少 = 这就是全部」算成 complete；空数组不再清空本地库。
       // 网关没给出明确的 complete 时按「不完整」处理：宁可留着旧条目，也不能把库清空。
-      const result = await state.rt.callAction('sticker.list', { count: SYNC_MAX });
+      const result = await state.rt.callPrimitive('sticker.list', { count: SYNC_MAX });
       const entries = Array.isArray(result?.entries) ? result.entries : [];
       const complete = result?.complete === true;
       state.entries = mergeStickerLibrary(state.entries, entries, { complete });
@@ -390,7 +390,7 @@ export function createQqStickerBehavior() {
     const remark = REMARK.sanitize(args.remark);
     let saved;
     try {
-      saved = await state.rt.callAction('sticker.save', { bytes: buffer, mimeType, remark });
+      saved = await state.rt.callPrimitive('sticker.save', { bytes: buffer, mimeType, remark });
     } catch (error) {
       // 平台没存成，把刚占的额度还回去。
       const current = loadCollectTimes()[key];
@@ -490,7 +490,7 @@ export function createQqStickerBehavior() {
   async function actSetRemark(args = {}) {
     const entry = await requireEntry(args.stickerId);
     const remark = REMARK.sanitize(args.remark);
-    await state.rt.callAction('sticker.save', { stickerId: entry.id, remark });
+    await state.rt.callPrimitive('sticker.save', { stickerId: entry.id, remark });
     const synced = await sync(true);
     const fresh = findSticker(synced?.entries ?? state.entries, entry.id) || null;
     const applied = String(fresh?.desc ?? '');

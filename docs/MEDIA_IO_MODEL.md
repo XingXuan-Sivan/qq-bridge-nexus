@@ -24,7 +24,7 @@
 | 文件没有处理链 | `file` 没有任何处理器，Word/PDF/压缩包完全读不了 | `src/media/registry.mjs:133-138` |
 | 核心绑定平台 | QQ/HTTP resolver 在核心注册，含 `getImage`、表情 CDN | `src/bridge.js:17859-17883` |
 | 清理不周期 | 只在启动与保存配置时 sweep | `src/bridge.js:17891`、`:8937` |
-| 工具面缺口 | 媒体工具不在 `src/tools/catalog.mjs` 的组里，靠安装器注册的 MCP 进程 | `src/tools/catalog.mjs:49-98` |
+| 工具面另起一路 | 媒体工具不挂在动作组里，由安装器注册的 MCP 进程单独暴露 | `src/mcp/bridge.mjs`（`media_inspect` / `media_read` / `media_save`） |
 
 ### 1.1 视频复盘（2026-11-23 19:04，`qq:private:2897715886`）
 
@@ -133,8 +133,8 @@ state/media/
 | `media_save` | 保存到会话工作区的 `outbox/` | 不变 |
 | `inbox_snapshot` | 消息快照 | 每条媒体的 `media` 带地址（`id`/`path`/`expiresAt`），不再只有 `{kind,index}` |
 
-- 出站不走 `media_send`（已删除）：一律用 `say({ media })`，句柄先回、上传在后台。
-- 授权：`media_*` 由 MCP 进程 `src/mcp-media.js` 暴露，令牌由该进程自己读取，模型不接触凭据。
+- 出站统一用 `say({ media })`：句柄先回、上传在后台，不另设发送媒体的专用工具。
+- 授权：`media_*` 由 MCP 进程 `src/mcp/bridge.mjs` 暴露（server 名 `bridge`），令牌由该进程自己读取，模型不接触凭据。
 - **提示文本不得指向不存在的工具或句柄**；每条提示都要能被模型直接执行。
 
 ## 7. 平台层注册

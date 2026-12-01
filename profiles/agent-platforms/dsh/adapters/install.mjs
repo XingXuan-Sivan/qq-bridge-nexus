@@ -24,7 +24,7 @@ export const agentPlatform = 'dsh';
 const BUNDLE_NAMES = ['qq-agent-presets'];
 
 /** 由桥接托管的 MCP 条目 id：脚本对这些 id 拥有所有权，可安全地按 id 增删。 */
-const MANAGED_MCP_IDS = ['mcp-snowluma', 'mcp-snowluma-host', 'mcp-web-search-safe', 'mcp-bridge-ext', 'mcp-media'];
+const MANAGED_MCP_IDS = ['mcp-bridge', 'mcp-platform'];
 
 /**
  * 没有指定 profile 时自动识别。
@@ -135,14 +135,21 @@ export async function install(ctx = {}) {
     if (!fs.existsSync(file)) throw new Error(`preset ${PRESET_ID} 的 patch 未生成：${file}`);
   }
 
+  /** 平台工具进程的 server 名就是当前用户平台的 id：DSH 里看到的名字要能对上平台目录。 */
+  function activeUserPlatformId() {
+    const file = path.join(REPO_ROOT, 'config.json');
+    const raw = fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8').replace(/^\uFEFF/, '')) : {};
+    const id = String(raw?.platforms?.active?.user ?? '').trim();
+    if (!id) throw new Error('config.json 里没有 platforms.active.user：无法确定平台工具的 server 名');
+    return id;
+  }
+
   function mcpEntries() {
     const node = process.execPath;
+    const platformId = activeUserPlatformId();
     const servers = {
-      'mcp-snowluma': { serverName: 'snowluma', script: path.join(REPO_ROOT, 'src', 'mcp-snowluma-safe.js'), toolCallTimeoutMs: 725000 },
-      'mcp-snowluma-host': { serverName: 'snowluma-host', script: path.join(REPO_ROOT, 'src', 'mcp-host-server.js') },
-      'mcp-web-search-safe': { serverName: 'web-search-safe', script: path.join(REPO_ROOT, 'src', 'mcp-web-search-safe.js') },
-      'mcp-bridge-ext': { serverName: 'bridge-ext', script: path.join(REPO_ROOT, 'src', 'mcp-bridge-ext.js') },
-      'mcp-media': { serverName: 'bridge-media', script: path.join(REPO_ROOT, 'src', 'mcp-media.js') },
+      'mcp-bridge': { serverName: 'bridge', script: path.join(REPO_ROOT, 'src', 'mcp', 'bridge.mjs') },
+      'mcp-platform': { serverName: platformId, script: path.join(REPO_ROOT, 'src', 'mcp', 'platform.mjs'), toolCallTimeoutMs: 725000 },
     };
     let out = '# === qq-bridge MCP BEGIN ===\n';
     out += '# 由 scripts/install-agent-platform.mjs（dsh 适配器）维护；这段区块会被整体替换，请勿手工编辑内部条目。\n';

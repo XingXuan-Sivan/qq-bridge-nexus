@@ -95,13 +95,14 @@ import { loadSessionState, saveSessionState } from '../src/session/store.mjs';
 import { applyPatch, createProfile, createSessionDirectoryWriter, loadSessionDirectory, normalizeProfile } from '../src/session/directory.mjs';
 import { createAccessConfig, normalizeAccessConfig, normalizeAccessEntries, resolveAccess, resolveAccessSummary } from '../src/session/access.mjs';
 import { bumpGeneration, canEverRun, canStartUnprompted, checkSend, classifyDirect, currentGrant, describeGrant, isOwnerKey, markTurnOpen, matchKeywordTrigger, openTurn, releaseTurn, resetAdmission, setOwnerKey } from '../src/session/admission.mjs';
-import { behaviorFieldSpecs, capabilityAllows, listAgentPlatformDirs, listPlatforms, loadPlatform, readPlatformBehavior, readPlatformConversationTypes, readPlatformScheduling, readPlatformSegments, readPlatformTools, readAgentPlatformTools, readAgentPlatformSurface, restorePlatformBehavior, writePlatformBehavior, writePlatformScheduling, PLATFORM_TOOL_RISKS } from '../src/platforms/index.mjs';
+import { behaviorFieldSpecs, capabilityAllows, listAgentPlatformDirs, listPlatforms, loadPlatform, readPlatformActions, readPlatformBehavior, readPlatformConversationTypes, readPlatformScheduling, readPlatformSegments, readAgentPlatformTools, readAgentPlatformSurface, restorePlatformBehavior, writePlatformBehavior, writePlatformScheduling } from '../src/platforms/index.mjs';
 // 调度配置的默认预设与翻译函数：夹具里平台档案缺省，直接用内核默认。
 import { toEnginePolicy, schedulingToFlat, schedulingFieldSpecs, presetOfScheduling, SCHEDULING_PRESET_CHOICES, SCHEDULING_PRESETS, SCHEDULING_PRESET_VALUES, behaviorSchedulingSpecs, behaviorSchedulingValues, schedulingPatchFromFlat, resolveSchedulingConfig, quoteAllowedFor, quoteDropReasonFor } from '../src/scheduling/config.mjs';
-// 会话工具卡（S6）：/profile 的 tools 字段由它算，夹具剥 import 后要按同名补回。
-import { sessionToolsCard } from '../src/session/tools.mjs';
-import { actionGroupsOf } from '../src/user-side/action-groups.mjs';
-import '../src/user-side/adapters/qq/action-groups.mjs';
+// 动作注册表（S2）：能力位判定、动作清单与工具表都由它现算，夹具剥 import 后要按同名补回。
+import { resolve as resolveActions, snapshot as actionSnapshot } from '../src/actions/registry.mjs';
+import { promptProjection, toolSpecs } from '../src/actions/project.mjs';
+// 导入适配器即完成 QQ 平台动作组注册（拍一拍 / 表情），与真机启动路径一致。
+import '../src/user-side/adapters/qq/actions.mjs';
 // 平台配置（C2）：bridge.js 在 loadConfig 里校验形状并派生视图，夹具剥 import 后要按同名补回。
 // P2 又进了三个：写口按 id 打补丁要用扁平条目，切换默认执行体要用 setActivePlatform，
 // 「改完要不要重启」靠端点白名单判定 —— 都是纯函数，用真实现。
@@ -115,8 +116,8 @@ import {
   buildSendCall,
   describeBackend,
   probeBackend,
-  callAction,
-  supportsAction,
+  callPrimitive,
+  supportsPrimitive,
   configureUserPlatformInbound,
   sendAction as dispatchSend,
   configureUserPlatformBackend,
@@ -157,9 +158,6 @@ import * as platformPromptLib from '../src/user-side/prompt.mjs';
 import { DSH_AGENT_CAPABILITIES, createDshPort } from '../src/agent-side/adapters/dsh/port.mjs';
 import { createDshHealth } from '../src/agent-side/adapters/dsh/health.mjs';
 import { INHERIT_PERMISSION, normalizePermissionConfig, normalizeSessionPermission, permissionText, pickPanicPermission, pickPermission, resolvePermission } from '../src/session/permission.mjs';
-import { declaredToolFlags, toolCatalogSnapshot, TOOL_GROUPS, opNamesOf } from '../src/tools/catalog.mjs';
-// 动作表：提示词里的动作名与清单都由它现算，夹具给出真表，别让文案在 VM 里拿不到动作名。
-import * as actionsLib from '../src/tools/actions.mjs';
 import { createAdapterRegistry } from '../src/platforms/adapter-registry.mjs';
 
 import { summarizeAccessConfig } from '../src/session/access.mjs';
@@ -218,7 +216,7 @@ import { oneBotToUnified } from '../src/user-side/adapters/qq/inbound.mjs';
 import { validateUnifiedEvent } from '../src/user-side/event.mjs';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
-export async function bridgeHarness({ config = {}, savedState, files = {}, globals = {}, botRequest = null, behavior = {}, platformTools = {}, scheduling = {},
+export async function bridgeHarness({ config = {}, savedState, files = {}, globals = {}, botRequest = null, behavior = {}, actions = {}, scheduling = {},
   // fetchDelay：按网关动作人为拖慢一条请求（目前只用于 get_msg），构造「入站还在解析」的窗口。
   fetchDelay = {} } = {}) {
   // 取 realpath：macOS 默认的 /var/folders 是 /private/var/folders 的软链接，而语音库解析会返回 realpath（挡 symlink 逃逸），
@@ -308,16 +306,17 @@ export async function bridgeHarness({ config = {}, savedState, files = {}, globa
     doc.scheduling = merge(doc.scheduling ?? {}, scheduling);
     fs.writeFileSync(file, stringifyYaml(doc));
   }
-  // 注册面由平台声明推导，测试要开某个工具就改声明里的 defaultOff，而不是往 config.tools 塞键。
-  if (Object.keys(platformTools).length) {
-    const file = path.join(temp, 'profiles/platforms/qq/tools.yml');
+  // 能力位由平台声明推导，测试要开某个动作就改声明里的 defaultOff，而不是往 config 里塞键。
+  if (Object.keys(actions).length) {
+    const file = path.join(temp, 'profiles/platforms/qq/platform.yml');
     const doc = parseYaml(fs.readFileSync(file, 'utf8'));
-    for (const tool of doc.tools ?? []) {
-      const flag = String(tool.flag ?? tool.id ?? '');
-      if (!Object.hasOwn(platformTools, flag)) continue;
-      if (platformTools[flag] === true) delete tool.defaultOff;
-      else tool.defaultOff = true;
+    doc.actions ??= {};
+    const off = new Set(doc.actions.defaultOff ?? []);
+    for (const [flag, on] of Object.entries(actions)) {
+      if (on === true) off.delete(flag);
+      else off.add(flag);
     }
+    doc.actions.defaultOff = [...off];
     fs.writeFileSync(file, stringifyYaml(doc));
   }
   // r4：额外状态文件（用于测试"启动时读到损坏/旧版文件"这类路径）。
@@ -586,6 +585,20 @@ export async function bridgeHarness({ config = {}, savedState, files = {}, globa
       fs.writeFileSync(file, stringifyYaml(doc));
     },
     setReady(value) { agentReady = value; },
+    // 动作能力位：默认关闭的位是平台声明的一部分，用例要开就得改声明里的 defaultOff，
+    // 与 bridgeHarness({ actions }) 同一条路（config 里已经没有 tools 段了）。
+    setActionFlags(flags) {
+      const file = path.join(harnessTemp, 'profiles/platforms/qq/platform.yml');
+      const doc = parseYaml(fs.readFileSync(file, 'utf8'));
+      doc.actions ??= {};
+      const off = new Set(doc.actions.defaultOff ?? []);
+      for (const [flag, on] of Object.entries(flags)) {
+        if (on === true) off.delete(flag);
+        else off.add(flag);
+      }
+      doc.actions.defaultOff = [...off];
+      fs.writeFileSync(file, stringifyYaml(doc));
+    },
     // 启动侧的一次性初始化（定时器补齐、静默监听）：夹具不跑连接层，由用例显式拉起。
     startOnce() { startSchedulerOnce(); startSilenceMonitorOnce(); },
     setPresets(value) { dshPresetIds = value; dshDefaultPreset = value[0] ?? ''; },
@@ -614,7 +627,7 @@ export async function bridgeHarness({ config = {}, savedState, files = {}, globa
     // 行为层（S-行为）：四组字段、缺省、合并与控制台声明；平台 behavior 段的读写走真实现。
     BEHAVIOR_PROMPT_KEY, DEFAULT_BEHAVIOR, behaviorPatchFromFlat, behaviorToFlat, mergeBehavior, normalizeBehavior, normalizeBehaviorOverride,
     behaviorFieldSpecs, readPlatformBehavior, writePlatformBehavior, restorePlatformBehavior, readPlatformSegments,
-    // 平台调度档案：夹具的临时 profiles 里是真实 platform.yml（含 tools.yml），R1 派生与严格校验都走真实现。
+    // 平台调度档案：夹具的临时 profiles 里是真实 platform.yml，R1 派生与严格校验都走真实现。
     toEnginePolicy, readPlatformScheduling, capabilityAllows,
     // 控制台调度页与写盘共用同一套配置函数：扁平往返、档位判定、字段声明都走真实现。
     schedulingToFlat, schedulingFieldSpecs, presetOfScheduling, SCHEDULING_PRESET_CHOICES, SCHEDULING_PRESETS, SCHEDULING_PRESET_VALUES, behaviorSchedulingSpecs, behaviorSchedulingValues, schedulingPatchFromFlat, resolveSchedulingConfig, quoteAllowedFor, quoteDropReasonFor,
@@ -638,16 +651,17 @@ export async function bridgeHarness({ config = {}, savedState, files = {}, globa
     ...schedulingDispatcher,
     ...schedulingHeat,
     ...platformPromptLib,
-    listAgentPlatformDirs, listPlatforms, loadPlatform, readPlatformTools, readAgentPlatformTools, readAgentPlatformSurface, PLATFORM_TOOL_RISKS,
-    sessionToolsCard,
-  actionGroupsOf,
+    listAgentPlatformDirs, listPlatforms, loadPlatform, readPlatformActions, readAgentPlatformTools, readAgentPlatformSurface,
+    // 动作注册表与投影（S2）：resolve 给出各动作组的 state / why，snapshot 给控制台形状，
+    // toolSpecs 与 promptProjection 分别给工具表和提示词投影。
+    resolveActions, actionSnapshot, promptProjection, toolSpecs,
     // 平台配置（C2）：形状校验、读归一与派生视图都是纯函数，用真实现。
     AGENT_ENDPOINT_KEYS, CONFIG_VERSION, USER_TRANSPORT_KEYS, flatPlatformEntry, flatPlatforms, patchPlatformConfig, platformViews, platformsForWrite, readPlatforms, resolveConfig, setActivePlatform, userInstances,
     // `platforms.active` 的落地要真注册表；VM 里没有装配内置平台，桩掉。
     // 激活语义（fail-closed、可用 id 列表）由 scripts/test-platform-activate.mjs 覆盖。
     activatePlatforms: () => {},
     // 发送调用构造、后端身份探测与动作执行（B5 / S2）：bridge.js 只经门面调用，夹具剥 import 后按门面名补回。
-    buildSendCall, describeBackend, probeBackend, callAction, supportsAction,
+    buildSendCall, describeBackend, probeBackend, callPrimitive, supportsPrimitive,
     // 统一出站与插件平台（B6）：sendAction 在 bridge 里改名 dispatchSend，
     // 因为 bridge 自己有个同名包装（先过 onOutbound 再落到这里）。
     dispatchSend, configureUserPlatformBackend, configureUserPlatformInbound, transportRegistry,
@@ -728,12 +742,7 @@ export async function bridgeHarness({ config = {}, savedState, files = {}, globa
     pickPanicPermission,
     createPricingStore,
     withBuiltin,
-    declaredToolFlags,
-    TOOL_GROUPS,
-    opNamesOf,
     createAdapterRegistry,
-    toolCatalogSnapshot,
-    ...actionsLib,
     summarizeAccessConfig,
     migrateSessionProfiles,
     actorForAddress,
@@ -866,7 +875,7 @@ createExtensionCatalog,
   });
   // Execute the pure model view in the bridge realm. Its plain-object checks
   // should see the same prototypes as real bridge messages, just as in Node.
-  const modelViewSource = fs.readFileSync(path.join(root, 'src/qq-model-view.js'), 'utf8')
+  const modelViewSource = fs.readFileSync(path.join(root, 'src/model-view.js'), 'utf8')
     // 顶层 import 同样换成 context 注入的绑定（identityOf 已在上面）。
     .split(/\r?\n/).filter((line) => !/^import[\s{'"]/.test(line)).join('\n')
     .replace(/^export /gm, '');

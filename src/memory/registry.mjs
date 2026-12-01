@@ -37,7 +37,7 @@ export function normalizeMemoryConfig(raw) {
     if (value.maxChars === null || value.maxChars === 0) conf.maxChars = 0;
     else if (Number.isInteger(Number(value.maxChars))) conf.maxChars = clampInt(value.maxChars, 0, 100000, MEMORY_INJECT_DEFAULT_CHARS);
     if (Number.isInteger(Number(value.timeoutMs))) conf.timeoutMs = clampInt(value.timeoutMs, 100, 10000, MEMORY_TIMEOUT_MS);
-    // 本机轻量记忆的四个动作（memory 组的 append / query / remove / clear）：显式配置优先，缺省仍回落到旧的 socialV2.tools.memory。
+    // 本机轻量记忆的四个动作（memory 组的 append / query / remove / clear）：显式配置优先，缺省跟随平台能力位。
     if (value.tools && typeof value.tools === 'object' && !Array.isArray(value.tools) && typeof value.tools.enabled === 'boolean') {
       conf.tools = { enabled: value.tools.enabled };
     }

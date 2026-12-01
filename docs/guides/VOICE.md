@@ -7,7 +7,7 @@
 
 | 方式 | 谁在用 | 默认 |
 | --- | --- | --- |
-| AI 工具 `qq_send_voice` / `qq_list_voices` | 会话里的 AI（工具面为桥接预设） | **默认是关的**：`socialV2.tools.sendVoice=false` 且 `socialV2.voice.enabled=false` |
+| AI 工具 `say` 组的 `send_voice` / `list_voices` | 会话里的 AI（工具面为桥接预设） | **默认是关的**：平台能力位 `sendVoice` 在 `actions.defaultOff` 里，且 `socialV2.voice.enabled=false` |
 | 独立「发语音」工具 `voice-tool/` | 你本人（命令行或图形界面） | 需要单独放置，不在本仓库内 |
 
 ### AI 发语音（默认关闭）

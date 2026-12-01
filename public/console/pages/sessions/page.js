@@ -1116,35 +1116,6 @@ function canReopenOnNewAgent() {
   return detailAgent?.instanceForeign === true;
 }
 
-/**
- * 「这个会话能用的工具」：平台声明的工具面，默认折叠。
- *
- * 判定不在这里：`/api/sessions/<key>/profile` 的 `tools` 由 src/session/tools.mjs 算好，
- * 页面只把三列摆出来：组 / 能用 / 用不了（原因写在 title 里）。权限条目不过滤工具，
- * 由执行体在调用时解释，所以这里只按平台声明分组。
- */
-function toolsCardHtml(tools) {
-  if (!tools || !Array.isArray(tools.groups) || !tools.groups.length) return '';
-  const tag = (item, cls = '') => `<span class="tag${cls ? ` ${cls}` : ''}"${item.reason ? ` title="${esc(item.reason)}"` : ''}>${esc(item.label)}</span>`;
-  const rows = tools.groups.map((group) => ({
-    cells: [
-      `<strong>${esc(group.label)}</strong>`,
-      group.available.length ? group.available.map((item) => tag(item)).join(' ') : '<span class="meta">全都用不了</span>',
-      group.unavailable.length ? group.unavailable.map((item) => tag(item, 'tag--warning')).join(' ') : '<span class="meta">—</span>',
-    ],
-  }));
-  return collapseHtml({
-    id: 'session-tools',
-    title: `这个会话能用的工具（${tools.total}）`,
-    body: `<p class="meta">${esc(tools.note || '')}</p>${dataTableHtml({
-      columns: [{ label: '工具组', width: '120px' }, { label: '能用' }, { label: '用不了', width: '220px' }],
-      rows,
-      pageSize: 10,
-      fit: true,
-    })}`,
-  });
-}
-
 function renderDetail(data) {
   const body = document.getElementById('sessionDetailBody');
   if (!body) return;
@@ -1187,8 +1158,7 @@ function renderDetail(data) {
       <span class="meta">${data.sessionId ? esc(data.sessionId) : '还没有执行体会话，下一条消息到达时会自动创建'}</span>
     </div>
     <div class="session-detail-grid">
-      ${card('运行', '预设决定装哪份 Agent 预设；行为决定它怎么说话（平台默认 + 会话覆盖）；权限条目由执行体解释（沙箱与审批），桥接只负责把名字下发。预设与权限默认跟随全局。', ['run'],
-        `${toolsCardHtml(data.tools)}`)}
+      ${card('运行', '预设决定装哪份 Agent 预设；行为决定它怎么说话（平台默认 + 会话覆盖）；权限条目由执行体解释（沙箱与审批），桥接只负责把名字下发。预设与权限默认跟随全局。', ['run'])}
       ${card('人格与提示', '人格决定它用谁的语气；初始提示词只在 AI 第一次进入这个会话时读一次。', ['persona', 'prompt'])}
       ${card('唤醒与准入', '上面是本会话的唤醒条件；下面是准入——勾选改的是全局名单，管理命令和审批不受这里影响。', ['wakeAccess'])}
       ${collapseHtml({

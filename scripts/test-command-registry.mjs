@@ -235,7 +235,7 @@ test('/silent 与 /active：只改全局模式并回执', async () => {
   assert.match(harness.sent.at(-1).text, /已退出静默模式/);
 });
 
-test('payload：按来源分组，DSH 命令与工具清单原样返回', () => {
+test('payload：按来源分组，DSH 命令原样返回，工具面不在这里重复', () => {
   const { registry } = makeBuiltinHarness();
   registry.register({ id: 'demo', name: '/demo', source: 'plugin', pluginId: 'x', handler: async () => {} });
   const payload = buildCommandsPayload(registry);
@@ -243,6 +243,7 @@ test('payload：按来源分组，DSH 命令与工具清单原样返回', () => 
   assert.equal(payload.bridge.builtin.length, 5);
   assert.deepEqual(payload.bridge.plugin.map((entry) => entry.id), ['demo']);
   assert.deepEqual(payload.dsh.map((entry) => entry.name), ['/compact', '/permission']);
-  assert.deepEqual(payload.tools.map((entry) => entry.name), ['web_search', 'web_fetch', 'snowluma_status']);
+  // 工具清单只有 MCP 一处来源（`/api/extensions` 的 stdio 探测），命令页不再抄一份。
+  assert.equal('tools' in payload, false);
   assert.equal('handler' in payload.bridge.builtin[0], false);
 });

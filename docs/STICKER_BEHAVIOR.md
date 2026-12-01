@@ -13,8 +13,8 @@ QQ 的实现把库、收藏、备注、发送、补说明、台账全部放在 `
 | 位置 | 职责 |
 |---|---|
 | `src/user-side/behavior.mjs` | 注册表：`registerStickerBehavior` / `stickerBehaviorOf` / `activeStickerBehavior`，以及 `stickerPromptBlocks` / `stickerHttpRoutes` 两个读取器 |
-| `src/bridge.js` | 装配：把行为注入运行时上下文（`callAction` / `deliver` / `fetchImage` / `behaviorOf` / `stateDir` / `log`），渲染它的提示词块、按声明挂控制台路由、提供 `callStickerAct(group, op, args, …)` |
-| `src/user-side/action-groups.mjs` | 平台动作组注册表；`src/tools/actions.mjs` 把核心组与平台组合并成工具面与提示词清单，核心不写死表情 op |
+| `src/bridge.js` | 装配：把行为注入运行时上下文（`callPrimitive` / `deliver` / `fetchImage` / `behaviorOf` / `stateDir` / `log`），渲染它的提示词块、按声明挂控制台路由、提供 `callStickerAct(group, op, args, …)` |
+| `src/actions/registry.mjs`、`src/actions/project.mjs` | 平台动作组注册表与投影：`groupsOf('qq')` 取平台声明，`registerTools()` 把核心组与平台组合并成工具面与提示词清单，核心不写死表情 op |
 | `src/user-side/adapters/qq/sticker/behavior.mjs` | QQ 实现：6 动词 + 声明（6 个 op、2 个提示词块、2 条控制台路由） |
 | `sticker/library.mjs` | 库：装载/合并/打分/别名/使用统计/收藏策略 |
 | `sticker/describe.mjs` | 补说明：挑未说明的、组提示词、解析模型输出 |
@@ -40,7 +40,7 @@ QQ 的实现把库、收藏、备注、发送、补说明、台账全部放在 `
 }
 ```
 
-动作不在这份声明里：表情的 6 个 op 属于平台动作组，声明在 `src/user-side/adapters/qq/action-groups.mjs`（`requires` 是 `tools.yml` 能力位，全部满足才出现；`send_sticker → sendSticker`）。
+动作不在这份声明里：表情的 6 个 op 属于平台动作组，声明在 `src/user-side/adapters/qq/actions.mjs`（`requires` 是 `platform.yml` 里 `actions.supports` 的能力位，全部满足才出现；`send_sticker → sendSticker`）。
 
 约束：
 
@@ -119,7 +119,7 @@ QQ 的实现把库、收藏、备注、发送、补说明、台账全部放在 `
 
 ## 8 入口
 
-- 模型：`sticker` 组的 6 个 op（枚举由 `actionGroupsOf('qq')` 的平台声明生成，没有独立的 `qq_send_sticker` 工具）。每个 op 的参数（`params`）、怎么调（`call`）、结果怎么呈现（`render`）都写在 `src/user-side/adapters/qq/action-groups.mjs` 的声明里；`registerActionGroupTools()` 只把声明翻译成工具，不再保存第二份实现表，声明缺 `call` 在启动时直接抛错。
+- 模型：`sticker` 组的 6 个 op（枚举由 `groupsOf('qq')` 里的平台动作组声明生成，工具面不另开独立工具）。每个 op 的参数（`params`）、怎么调（`call`）、结果怎么呈现（`render`）都写在 `src/user-side/adapters/qq/actions.mjs` 的声明里；`registerTools()` 只把声明翻译成工具，不再保存第二份实现表，声明缺 `call` 在启动时直接抛错。
 - 控制台：`GET|POST /api/platforms/qq/stickers/describe`（补说明进度与触发），鉴权在核心。
 - 通用动作通道：`POST /api/socialV2/act`（宿主 MCP 工具走这里）。
 - 查询类：`GET /api/platforms/qq/stickers`、`GET /api/platforms/qq/stickers/:id/image`（控制台的只读视图）。
@@ -131,7 +131,8 @@ QQ 的实现把库、收藏、备注、发送、补说明、台账全部放在 `
 - `scripts/test-sticker-behavior.mjs`：注册表、6 动词与声明、resolve 纯匹配、发送命中/回退/未命中、备注失败可见、改备注回读
 - `scripts/test-sticker-outbound.mjs`：act 发送的 wire 形状、未命中零发送、提醒不影响许可、旧通道退场、提示词文案与抽样
 - `scripts/test-stickers.mjs`：库合并、打分、候选、收藏护栏、配置面与提示词接线
-- `scripts/test-mcp-act-ops.mjs`：以 stdio 真握手核对 `act` 的 op 枚举与平台声明完全一致（防「提示词说有、schema 里没有」复发）
+- `scripts/test-actions-registry.mjs`：核对 7 个核心组与平台组的 op 枚举、`platform.yml` 的 `actions.supports` 能力位完全一致（防「提示词说有、schema 里没有」复发）
+- `scripts/test-mcp-servers-stdio.mjs`：以 stdio 真握手核对两个 MCP server 的工具清单与平台能力枚举
 - `scripts/test-sticker-collect.mjs`、`scripts/test-sticker-describe.mjs`：收藏取件与补说明
 - 全量：`node scripts/test-audit.mjs`
 

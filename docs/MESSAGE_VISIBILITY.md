@@ -116,9 +116,9 @@ if (!isAgentSession(key)) {
 
 而 `isAgentSession` = `passthroughOf(key)` = `agentPresetOf(key) === 'agent-default'`（`:4177-4179`、`:4153-4158`）。本机 `config.json` 的 `agentPreset` 是字符串 `"qq-chat"`，被归一化成 `injected`，于是**默认配置下恒为 false**，工具永远 403。更讽刺的是错误文案说的"已自动内联"，正是 2.4 里那条不可达的分支。
 
-工具本身是注册且默认开启的：`profiles/platforms/qq/tools.yml:33-37` 声明 `flag: getImages` 且无 `defaultOff`；MCP 侧 `src/mcp-snowluma-safe.js:1003-1043` 也确实会把 `img.data`/`img.mimeType` 变成真正的 `{ type:'image', mimeType, data }`。
+图片能力位写在 `profiles/platforms/qq/platform.yml` 的 `actions.supports`；MCP 侧 `src/actions/groups/say.mjs`、`src/actions/groups/admin.mjs` 负责把 `image.data`/`image.mimeType` 变成真正的 `{ type:'image', mimeType, data }` 内容块，图片按能力表直投（§3.2b）。
 
-**模型实际看到的**：文本只有 `[图片]`；快照 JSON 里 `media` 的 `file`/`url` 被 `src/qq-model-view.js:21-41 compactMedia` 删掉，只剩 `{kind:'image', index:1}`；`hasMedia: true` 是唯一线索。
+**模型实际看到的**：文本只有 `[图片]`；快照 JSON 里 `media` 的 `file`/`url` 被 `src/model-view.js:23-42 compactMedia` 删掉，只剩 `{kind:'image', index:1}`；`hasMedia: true` 是唯一线索。
 
 模型收不收图不再靠配置声明：桥接把图按能力表投递，被拒时记下错误码（`MODEL_DOES_NOT_SUPPORT_IMAGES`）并改投占位（§3.2b）。
 
@@ -367,7 +367,7 @@ ctx.media.registerRenderer({ agent, kinds, available, render });// → PromptCon
 | Q6 | `src/bridge.js:14514-14538` | 入库字段增加 `segments`（裁剪后） |
 | Q7 | `src/bridge.js:11341-11345` | `isAgentSession` 限制删除或按会话档案真实判定（见 V1） |
 | Q8 | `src/bridge.js:12235-12238 mediaHintFor` | 接进唤醒路径（配合 C3），删除死代码状态 |
-| Q9 | `src/qq-model-view.js:21-41 compactMedia` | 保留 `index` 与 `kind`，另带一句可调用工具的提示 |
+| Q9 | `src/model-view.js:23-42 compactMedia` | 保留 `index` 与 `kind`，另带一句可调用工具的提示 |
 
 ### 4.3 文档与测试
 

@@ -79,20 +79,41 @@ export function listPlatforms({ root } = {}) {
     });
 }
 
-export function readPlatformTools({ root, id } = {}) {
-  const file = path.join(root, id, 'tools.yml');
-  if (!fs.existsSync(file)) return [];
-  const data = readYaml(file) ?? {};
-  const tools = Array.isArray(data.tools) ? data.tools : [];
-  return tools
-    .map((tool) => ({
-      flag: String(tool.flag ?? tool.id ?? ''),
-      label: String(tool.label ?? ''),
-      desc: String(tool.desc ?? ''),
-      risk: String(tool.risk ?? 'read'),
-      defaultOff: tool.defaultOff === true,
-    }))
-    .filter((tool) => tool.flag && PLATFORM_TOOL_RISKS.includes(tool.risk));
+/**
+ * 平台的动作能力位：`platform.yml` 的 `actions` 段。
+ *
+ * `supports` 的键是能力位 id（动作声明 `requires` 里写的那个名字），值是给人看的标签；
+ * `defaultOff` 是默认关闭的能力位；`reactions` 是这个平台可挂的反应种类。
+ * 没声明过的能力位就是没有——动作声明引用它时会在加载期报错，而不是静默跳过。
+ */
+export function readPlatformActions({ root, id } = {}) {
+  const empty = { supports: [], defaultOff: new Set(), flags: new Set(), reactions: [] };
+  const file = path.join(root ?? '', String(id ?? '').trim(), 'platform.yml');
+  if (!fs.existsSync(file)) return empty;
+  const meta = readYaml(file);
+  const actions = meta?.actions;
+  if (!actions || typeof actions !== 'object' || Array.isArray(actions)) return empty;
+  const raw = actions.supports;
+  const supports = [];
+  if (Array.isArray(raw)) {
+    for (const item of raw) {
+      const flag = String(item ?? '').trim();
+      if (flag) supports.push({ id: flag, label: flag });
+    }
+  } else if (raw && typeof raw === 'object') {
+    for (const [flag, label] of Object.entries(raw)) {
+      const id = String(flag ?? '').trim();
+      if (id) supports.push({ id, label: String(label ?? id).trim() || id });
+    }
+  }
+  const off = Array.isArray(actions.defaultOff) ? actions.defaultOff.map((item) => String(item ?? '').trim()) : [];
+  const reactions = Array.isArray(actions.reactions) ? actions.reactions.map((item) => String(item ?? '').trim()).filter(Boolean) : [];
+  return {
+    supports,
+    defaultOff: new Set(off.filter(Boolean)),
+    flags: new Set(supports.map((item) => item.id)),
+    reactions
+  };
 }
 
 /**
@@ -312,8 +333,7 @@ export function readPlatformScheduling({ root, id } = {}) {
     const events = Array.isArray(meta.events)
       ? meta.events.map((item) => String(item ?? '').trim().toLowerCase()).filter(Boolean)
       : [];
-    const canSend = declared.includes('send')
-      || readPlatformTools({ root, id: platformId }).some((tool) => tool.risk === 'send');
+    const canSend = declared.includes('send');
     // 档案里显式写的 preset 优先（config 侧保证），这里只给「没写时」的建议值。
     const result = resolveSchedulingConfig(raw, { preset: canSend ? undefined : 'social-v1', source: `平台「${platformId}」的 scheduling` });
     result.capabilities = declared;
@@ -448,7 +468,7 @@ export function writePlatformScheduling({ root = PLATFORMS_ROOT, id, preset, val
 export function loadPlatform({ root, id } = {}) {  const list = listPlatforms({ root });
   const meta = list.find((item) => item.id === id);
   if (!meta) return null;
-  return { ...meta, tools: readPlatformTools({ root, id }) };
+  return { ...meta, actions: readPlatformActions({ root, id }) };
 }
 
 /**

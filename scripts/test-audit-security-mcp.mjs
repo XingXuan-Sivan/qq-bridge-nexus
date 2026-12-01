@@ -1,253 +1,206 @@
-// Exercise MCP callbacks with a fake transport: no network, config or stdio server.
+// 安全审计：两个 MCP server（bridge / platform）的「来源」与「行为」。
+//
+// 重构后工具面只剩一份来源（src/actions/registry.mjs），旧的 5 个 server 与工具目录表
+// 一起删除，所以审计对象收缩为两个入口：
+//   · 文本断言查「没有第二条安全通道」——抓取必须走 safe-fetch、两处都不许起子进程、
+//     平台工具只能来自动作声明；
+//   · 子进程 stdio 探测查真实工具面与真实拒绝行为（不再用 vm 假 transport 模拟）。
+// 工具名集合与 scripts/test-mcp-servers-stdio.mjs 是同一份契约：那边管「能不能起来」，
+// 这里管「起来之后会不会越界」，两份清单不许各自漂移。
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import vm from 'node:vm';
+import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
-import { z } from 'zod';
-// mcp-snowluma-safe.js 会剥掉 import：它现在自己 configureKeys，这两个符号得注入 VM。
-// platformOfConfig 已随统一会话文法删除：平台改为 activeUserPlatformId(cfg) + configureKeys({ platform, types })。
-import { configureKeys, key as skillKey } from '../src/session/key.mjs';
-import { accessState, normalizeAccessConfig } from '../src/session/access.mjs';
-// 配置 v2 的派生视图同样是剥掉 import 后的外部依赖；它是纯函数（入参是解析后的配置对象，
-// 不读盘），所以直接注入真模块即可，夹具配置照样能算出扁平视图。
-import { platformViews, readPlatforms } from '../src/config/platforms.mjs';
-// 工具面由目录推导：8 组 + 组内 op。vm 里剥掉了 import，这几个纯函数要注入。
-import { PLATFORM_TOOLS, TOOL_GROUPS, catalogEntry, declaredToolFlags, describeToolGroups, toolGroup } from '../src/tools/catalog.mjs';
-import { actionsForPlatform, capabilityIssues } from '../src/tools/actions.mjs';
-import { actionGroupsOf } from '../src/user-side/action-groups.mjs';
-import '../src/user-side/adapters/qq/action-groups.mjs';
-import '../src/user-side/builtin.mjs';
-import { TOKEN_FIELD_HINT as IDENTITY_TOKEN_FIELD_HINT } from '../src/runtime/prompt-texts/notices/identity.mjs';
-import './fixtures/session-grammar.mjs';
+import { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
+import groups from '../src/actions/groups/index.mjs';
+import { groupsOf, resolve } from '../src/actions/registry.mjs';
+import { readPlatformActions } from '../src/platforms/index.mjs';
+import { PLATFORMS_ROOT } from '../src/profiles/paths.mjs';
+// 平台动作组（拍一拍、表情包…）由适配器在注册表里登记；能力位覆盖检查必须把它们算进去。
+import '../src/user-side/adapters/qq/actions.mjs';
 
-function loadWebTools({ safeFetch, webSearch }) {
-  const tools = new Map();
-  const source = fs.readFileSync(new URL('../src/mcp-web-search-safe.js', import.meta.url), 'utf8')
-    .replace(/^import .*;\r?\n/gm, '')
-    .replace('await server.connect(new StdioServerTransport());', 'server.connect(new StdioServerTransport());');
-  class McpServer {
-    tool(name, description, schema, callback) { tools.set(name, { schema, callback }); }
-    connect() {}
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const read = (rel) => fs.readFileSync(path.join(ROOT, rel), 'utf8');
+
+const ACTIVE_PLATFORM = (() => {
+  try {
+    return JSON.parse(read('config.json').replace(/^\uFEFF/, '')).platforms.active.user;
+  } catch {
+    return 'qq';
   }
-  vm.runInNewContext(source, {
-    safeFetch,
-    webSearch,
-    McpServer,
-    StdioServerTransport: class {},
-    productVersion: () => '0.0.0-test',
-    z,
-    URL,
-    path,
-    process,
+})();
+
+// bridge：与平台无关的通用工具。平台 server：核心 7 组 + 平台动作组 + 只读探活 status
+// （拍一拍/表情包是平台动作组，平台 server 起来时先装用户平台侧注册表再读动作表）。
+const BRIDGE_TOOLS = [
+  'ext_call', 'ext_describe', 'ext_list', 'media_inspect',
+  'media_read', 'media_save', 'web_fetch', 'web_search',
+];
+const PLATFORM_TOOLS = ['status', ...groupsOf('qq').map((group) => group.key)].sort();
+
+/** 以 stdio 拉起 server，完成握手后交还 client；结束时必定关掉子进程。 */
+async function withServer(script, run) {
+  const transport = new StdioClientTransport({
+    command: process.execPath,
+    args: [path.join(ROOT, script)],
+    cwd: ROOT,
+    stderr: 'pipe',
   });
-  return async (name, arguments_) => {
-    const tool = tools.get(name);
-    return tool.callback(z.object(tool.schema).parse(arguments_));
-  };
+  const client = new Client({ name: 'security-audit-probe', version: '0.0.0' });
+  await client.connect(transport);
+  try {
+    await run(client);
+  } finally {
+    try { await client.close(); } catch {}
+  }
 }
 
-test('MCP search sanitizes the query and delegates to the shared web-search module', async () => {
-  const calls = [];
-  const callTool = loadWebTools({
-    safeFetch: async () => { assert.fail('web_search 不应绕开 webSearch() 直接抓 Bing'); },
-    webSearch: async (query, options) => {
-      calls.push({ query, options });
-      return { query, provider: 'deepseek', results: [{ title: 'Fixture title', url: 'https://example.com/', snippet: 'Fixture summary' }] };
-    }
-  });
-  const result = await callTool('web_search', { query: '  fixture [CQ:at,qq=1]\n phrase  ' });
-  const parsed = JSON.parse(result.content[0].text);
-  assert.equal(parsed.query, 'fixture phrase');
-  assert.equal(parsed.provider, 'deepseek');
-  assert.equal(parsed.results[0].title, 'Fixture title');
-  assert.equal(calls.length, 1);
-  assert.equal(calls[0].query, 'fixture phrase', '查询词必须先清洗再交给搜索模块');
-  assert.ok(calls[0].options?.root, '必须把项目根目录传给搜索模块（用于读 config.json）');
-});
-
-test('MCP fetch uses shared transport and exposes rejection as a tool error', async () => {
-  const callTool = loadWebTools({
-    safeFetch: async () => { throw new Error('fixture: internal redirect rejected'); },
-    webSearch: async () => { throw new Error('fixture: internal redirect rejected'); },
-  });
-  for (const [name, args] of [['web_fetch', { url: 'http://example.com' }], ['web_search', { query: 'fixture' }]]) {
-    const result = await callTool(name, args);
-    assert.equal(result.isError, true);
-    assert.match(result.content[0].text, /internal redirect rejected/);
-  }
-});
-
-test('empty searches are rejected without calling the transport', async () => {
-  const callTool = loadWebTools({
-    safeFetch: async () => { assert.fail('Unexpected transport call'); },
-    webSearch: async () => { assert.fail('Unexpected search call'); },
-  });
-  const result = await callTool('web_search', { query: '[CQ:at,qq=1]\n ' });
-  assert.equal(result.isError, true);
-});
-
-/**
- * 用假 transport 加载 mcp-snowluma-safe.js，拿到它的工具回调。
- * 只需要把 fetch（桥接 API / OneBot HTTP）、http（长轮询）、McpServer、zod、两个本地纯模块塞进上下文。
- */
-function loadSnowlumaTools(fetchImpl, fixtureConfig = null, httpImpl = null) {
-  const tools = new Map();
-  // vm 里没有 ESM 的 import.meta，把模块顶部的 __dirname 推导整段替换成固定值。
-  const source = fs.readFileSync(new URL('../src/mcp-snowluma-safe.js', import.meta.url), 'utf8')
-    .replace(/^import .*;\r?\n/gm, '')
-    .replace("const __dirname = path.dirname(fileURLToPath(import.meta.url));", "const __dirname = '/fixture/src';")
-    .replace('await server.connect(new StdioServerTransport());', 'server.connect(new StdioServerTransport());');
-  class McpServer {
-    constructor() {
-      this.tool = () => {};
-      this.registerTool = (name, config, callback) => tools.set(name, { schema: config.inputSchema, callback });
-    }
-    connect() {}
-  }
-  const fixtureFs = fixtureConfig === null ? fs : {
-    ...fs,
-    readFileSync(file, ...args) {
-      if (path.basename(String(file)) === 'config.json' && String(file).includes('fixture')) {
-        return JSON.stringify(fixtureConfig);
-      }
-      return fs.readFileSync(file, ...args);
-    },
-  };
-  vm.runInNewContext(source, {
-    McpServer,
-    StdioServerTransport: class {},
-    productVersion: () => '0.0.0-test',
-    z,
-    URL,
-    URLSearchParams,
-    fetch: fetchImpl,
-    AbortSignal,
-    http: httpImpl ?? { request: () => { throw new Error('test did not inject http'); } },
-    process,
-    setTimeout,
-    clearTimeout,
-    console,
-    Buffer,
-    path,
-    fs: fixtureFs,
-    SENSITIVE_RE: { test: () => false },
-    serializeModelData: (value) => JSON.stringify(value),
-    // 真实模块从平台声明推导注册面；vm 里剥掉了 import，用夹具声明的开关表代替。
-    declaredToolFlags: () => declaredToolFlags(PLATFORM_TOOLS.map((tool) => ({ flag: tool.flag, names: tool.names }))),
-    // 平台动作组由适配器声明；vm 剥掉 import 后注入真实现与注册表。
-    actionsForPlatform,
-    capabilityIssues,
-    actionGroupsOf,
-    userPlatform: () => ({ id: 'qq' }),
-    // 工具面住在平台声明（profiles/platforms/<id>/tools.yml）：vm 里用目录里的 QQ 声明代替读盘。
-    readPlatformTools: () => PLATFORM_TOOLS.map((tool) => ({ flag: tool.flag, names: tool.names })),
-    PLATFORMS_ROOT: '/fixture/profiles/platforms',
-    // 平台会话类型表同理住在平台声明（profiles/platforms/<id>/platform.yml）：夹具声明 group/private。
-    readPlatformConversationTypes: () => ({ group: 'group', private: 'direct' }),
-    // 注册面由目录推导（8 组）；这些是纯函数，直接把真实现注入。
-    TOOL_GROUPS,
-    toolGroup,
-    catalogEntry,
-    describeToolGroups,
-    // 令牌参数的说明文案住在机制文案目录里：vm 剥掉 import 后要单独注入。
-    IDENTITY_TOKEN_FIELD_HINT,
-    // 会话 key 与准入：模块加载期就会跑 configureKeys，白名单判定用同一个 key 构造出口。
-    configureKeys,
-    platformViews,
-    readPlatforms,
-    skillKey,
-    accessState,
-    normalizeAccessConfig,
-  });
-  return async (name, arguments_ = {}) => {
-    const tool = tools.get(name);
-    assert.ok(tool, `tool ${name} should be registered`);
-    return tool.callback(await tool.schema.parseAsync(arguments_));
-  };
+/** 从 stdio 冒烟脚本里取出它钉住的工具名单，用来防「两份清单各自漂移」。 */
+function toolsPinnedBy(scriptRel, constName) {
+  const source = read(scriptRel).replace(/\r\n/g, '\n');
+  const block = source.match(new RegExp(`const ${constName} = \\[([\\s\\S]*?)\\];`));
+  assert.ok(block, `${scriptRel} 里找不到 ${constName}：契约清单被改名了`);
+  return [...block[1].matchAll(/'([a-z_]+)'/g)].map((match) => match[1]).sort();
 }
 
-// 读消息不再提供「挂着等」这个 op：回合的去向只能由 turn_finish（op=finish）交代。
-// 这里钉住三件事：读取面只剩 snapshot；收尾打 /api/turn/finish；旧组名不再注册。
-test('inbox_snapshot rejects unknown ops; 收尾 posts /api/turn/finish', async () => {
-  const seen = [];
-  const callTool = loadSnowlumaTools(async (url, init) => {
-    seen.push({ url: String(url), init });
-    return Response.json({ ok: true, key: 'qq:group:1', terminal: 'silent', readThroughSeq: 3, deferred: null });
+test('bridge 的网页抓取只有 safe-fetch 一条通道，内网/本机在解析期就被拒', async () => {
+  const bridge = read('src/mcp/bridge.mjs');
+  assert.match(bridge, /import \{ safeFetch \} from '\.\.\/safe-fetch\.js';/,
+    'web_fetch 必须走仓库自己的 safe-fetch');
+  assert.match(bridge, /const result = await safeFetch\(url\);/, 'web_fetch 的回调里必须真的调 safeFetch(url)');
+  // 只允许调本机桥接 API（bridgeBase()）：模型给的 URL 不得直接交给 fetch。
+  const modelUrls = [...bridge.matchAll(/safeFetch\(/g)].length;
+  assert.equal(modelUrls, 1, `safeFetch 只有 web_fetch 一处入口，实际 ${modelUrls} 处`);
+  assert.doesNotMatch(bridge, /from 'node:https?'/, '不得自己发 HTTP：抓取加固全在 safe-fetch.js');
+  assert.doesNotMatch(bridge, /\bexec(Sync|File)?\s*\(|\bspawn(Sync)?\s*\(/, '不得执行本机命令');
+
+  // 加固的下限：协议白名单、URL 凭据、本机名、私网 IP、解析后再校验。
+  const safe = read('src/safe-fetch.js');
+  assert.match(safe, /if \(!\[\s*'http:',\s*'https:'\s*\]\.includes\(url\.protocol\)\)/, '只允许 http/https');
+  assert.match(safe, /if \(url\.username \|\| url\.password\) throw new Error\('URL 不能包含凭据'\)/);
+  assert.match(safe, /h === 'localhost' \|\| h\.endsWith\('\.localhost'\) \|\| h\.endsWith\('\.local'\)/, '本机/局域网名要拒');
+  assert.match(safe, /if \(isPrivateIp\(h\)\) throw new Error\('禁止访问内网\/本机地址'\)/, 'IPv4/IPv6 字面量要拒');
+  assert.match(safe, /throw new Error\('域名解析到内网\/本机地址，已阻止'\)/, 'DNS 结果必须逐个校验（防 DNS rebinding）');
+  assert.match(safe, /export function isPrivateIp\(ip\)/, '私网判定要可被单测/复用');
+  assert.match(safe, /if \(isPrivateIp\(address\)\)/, '要校验的是解析出的**地址**，不只是字面量');
+
+  // 真实调用：这些 URL 一个都不该发出去，必须是工具错误。
+  await withServer('src/mcp/bridge.mjs', async (client) => {
+    assert.equal(client.getServerVersion()?.name, 'bridge');
+    for (const url of [
+      'http://127.0.0.1:1/',
+      'http://localhost:1/',
+      'http://169.254.169.254/latest/meta-data/',
+      'http://[::1]:1/',
+      'http://10.0.0.1/',
+      'file:///etc/passwd',
+    ]) {
+      const result = await client.callTool({ name: 'web_fetch', arguments: { url } });
+      assert.equal(result.isError, true, `${url} 必须被拒（拿到结果就等于穿透了内网）`);
+      assert.match(result.content[0].text, /内网|本机|http\/https/,
+        `${url} 的拒绝理由要可读：${result.content[0].text}`);
+    }
+    // 空查询不进搜索通道。
+    const empty = await client.callTool({ name: 'web_search', arguments: { query: '[CQ:at,qq=1]\n ' } });
+    assert.equal(empty.isError, true, '清洗后为空的查询必须直接拒，不调搜索模块');
   });
-  await assert.rejects(
-    () => callTool('inbox_snapshot', { op: 'no_such_op', key: 'qq:group:1', token: 'fixture-token' }),
-    (error) => /invalid_value|invalid_enum|Invalid option/i.test(String(error?.message ?? error)),
-    '未知 op 必须被参数校验挡下'
-  );
-  for (const legacy of ['read_messages', 'conversation_state', 'send']) {
-    await assert.rejects(callTool(legacy, {}), /should be registered/, `${legacy} 不应再注册`);
-  }
-  const result = await callTool('turn_finish', { op: 'finish', key: 'qq:group:1', token: 'fixture-token', terminal: 'silent', readThroughSeq: 3 });
-  assert.notEqual(result.isError, true, result.content?.[0]?.text);
-  assert.equal(seen.length, 1);
-  assert.match(seen[0].url, /\/api\/turn\/finish$/);
-  assert.equal(seen[0].init.method, 'POST');
-  assert.match(String(seen[0].init.body), /"terminal":"silent"/);
-  assert.equal(JSON.parse(result.content[0].text).terminal, 'silent');
 });
 
-// 回归：桥接个别分支会把 error 回成**对象**。直接 `new Error(obj)` 会变成
-// "[object Object]"（线上曾有工具调用把整条错误回成 `error: "\"Error: [object Object]\""`）。
-// 必须序列化成可读文本。
-test('object-shaped bridge errors are rendered readably, not as [object Object]', async () => {
-  const callTool = loadSnowlumaTools(async () => Response.json(
-    { ok: false, error: { code: 'send/rejected', message: '消息含敏感信息，已阻止发送' } },
-    { status: 200 },
-  ));
-  const result = await callTool('say', { op: 'send', key: 'qq:group:456', token: 'fixture-token', messages: ['fixture'] });
-  assert.equal(result.isError, true);
-  const text = String(result.content[0].text);
-  assert.ok(!/\[object Object\]/.test(text), `错误文本不得是不可读的对象：${text}`);
-  assert.match(text, /send\/rejected|阻止发送/, `应带出对象里的原因：${text}`);
-});
-
-// 回归：桥接用 200 + {ok:false} 表达业务失败（例如发送被安全审计拦截）。
-// agentApi 若不检查 body.ok，就会把「被拦截」当成「发送成功」报给模型 ——
-// 模型据此认为消息已发出，既不再重试也不告诉用户，是典型的静默错误。
-test('a bridge 200 with ok:false is reported to the model as a failure', async () => {
-  const callTool = loadSnowlumaTools(async () => Response.json(
-    { ok: false, error: '消息含敏感信息，已阻止发送' },
-    { status: 200 },
-  ));
-  const result = await callTool('say', { op: 'send', key: 'qq:group:456', token: 'fixture-token', messages: ['fixture'] });
-  assert.equal(result.isError, true, 'ok:false 必须作为工具错误返回');
-  assert.match(result.content[0].text, /阻止发送/);
-});
-
-// 回归：旧的无令牌只读工具（qq_list_groups / qq_get_group_members / qq_get_group_history）已下线。
-// 群名与成员名单只能经带会话令牌的桥接接口读，准入与可见范围由桥接一侧判定。
-// 这条断言防的是「顺手把旧工具加回来」：它们没有令牌，会把白名单群名与群成员名单
-// 直接注入模型上下文。
-test('legacy token-less group read tools are not registered', async () => {
-  const callTool = loadSnowlumaTools(async () => Response.json({ status: 'ok', retcode: 0, data: [] }));
-  for (const name of ['qq_list_groups', 'qq_get_group_members', 'qq_get_group_history']) {
-    await assert.rejects(callTool(name, {}), /should be registered/, `${name} 不应再注册`);
+test('两个 server 都不 import 子进程/命令执行能力', () => {
+  for (const rel of ['src/mcp/bridge.mjs', 'src/mcp/platform.mjs']) {
+    const source = read(rel);
+    assert.doesNotMatch(source, /child_process/, `${rel} 不得引用 child_process`);
+    assert.doesNotMatch(source, /\bexec(Sync|File)?\s*\(|\bspawn(Sync)?\s*\(|execFileSync\s*\(/,
+      `${rel} 不得直接执行命令`);
+    assert.doesNotMatch(source, /from 'node:vm'/, `${rel} 不得在进程内 eval/开 VM 跑外部代码`);
   }
 });
 
-// 工具面是目录的 8 组：宿主名（qq_*）不再作为工具出现，组内动作走 op。
-test('tools/list 只有目录里的组与平台声明的动作组', async () => {
-  const callTool = loadSnowlumaTools(async () => Response.json({ status: 'ok', retcode: 0, data: [] }));
-  for (const name of ['inbox_snapshot', 'say', 'turn_finish', 'get_member', 'poke', 'sticker', 'memory', 'slang', 'admin']) {
-    const error = await callTool(name, { op: 'no_such_op' }).then(() => null, (cause) => cause);
-    assert.ok(error, `${name} 应已注册`);
-    assert.doesNotMatch(String(error.message ?? error), /should be registered/, `${name} 应已注册`);
+test('platform server 的工具只来自 src/actions，没有任何数据库/shell 能力', () => {
+  const platform = read('src/mcp/platform.mjs');
+  // 自己只注册一个只读探活工具；其余全部由动作声明投影出来。
+  const ownTools = [...platform.matchAll(/server\.tool\(\s*'([a-z_]+)'/g)].map((match) => match[1]);
+  assert.deepEqual(ownTools, ['status'], `platform.mjs 只允许自己注册 status，实际 ${ownTools.join(', ')}`);
+  assert.match(platform, /registerTools\(server, toolSpecs\(resolve\(\{ platform: platformId, cfg \}\)\)\)/,
+    '工具面必须来自注册表投影');
+  assert.match(platform, /import \{ reportDeclaredIssues, resolve \} from '\.\.\/actions\/registry\.mjs';/);
+  assert.match(platform, /import \{ registerTools, toolSpecs \} from '\.\.\/actions\/project\.mjs';/);
+  assert.doesNotMatch(platform, /sqlite|better-sqlite|node:sqlite/i, '平台 server 不得直连数据库');
+  assert.doesNotMatch(platform, /shell|powershell|bash -c/i, '平台 server 不得有 shell 能力');
+});
+
+test('platform.yml 的能力位与动作声明互相覆盖（没有永远 unsupported 的 op）', () => {
+  const declared = readPlatformActions({ root: PLATFORMS_ROOT, id: ACTIVE_PLATFORM });
+  const required = new Set();
+  // 核心组 + 该平台注册的动作组：两边都从声明里写 requires。
+  for (const group of groupsOf(ACTIVE_PLATFORM)) {
+    for (const op of group.ops) for (const flag of op.requires) required.add(flag);
   }
-  for (const name of ['read_messages', 'send', 'conversation_state', 'qq_status', 'qq_send_message']) {
-    await assert.rejects(callTool(name, {}), /should be registered/, `${name} 不应再作为工具注册`);
+  assert.ok(required.size >= 20, `动作声明至少用掉 20 个能力位，实际 ${required.size}`);
+
+  // 正向：声明用到的能力位，平台必须先声明 —— 否则该 op 永远 unsupported。
+  for (const flag of required) {
+    assert.ok(declared.flags.has(flag),
+      `动作声明用到能力位 ${flag}，但 platform.yml 的 actions.supports 没声明它（该 op 会永远 unsupported）`);
   }
+  // 反向：平台声明的能力位必须有动作消费 —— 否则是死声明，会误导控制台。
+  for (const id of declared.flags) {
+    assert.ok(required.has(id), `platform.yml 声明了 ${id}，但没有任何动作 require 它（死声明）`);
+  }
+  // defaultOff 只能是已声明能力位的子集。
+  for (const id of declared.defaultOff) {
+    assert.ok(declared.flags.has(id), `defaultOff 里的 ${id} 不在 supports 里`);
+  }
+  assert.ok(declared.reactions.length > 0, '平台要声明自己的反应种类（say 的 reactions 参数靠它）');
+
+  // 结论落到行为上：当前平台没有任何一个 op 落在 unsupported。
+  const resolved = resolve({ platform: ACTIVE_PLATFORM });
+  for (const group of resolved.groups) {
+    for (const op of group.ops) {
+      assert.notEqual(op.state, 'unsupported', `${group.key}.${op.op} 在 ${ACTIVE_PLATFORM} 上 unsupported：${op.why}`);
+    }
+  }
+});
+
+test('bridge 工具面：8 个只读工具，与 stdio 冒烟脚本同一份清单', async () => {
+  await withServer('src/mcp/bridge.mjs', async (client) => {
+    const { tools } = await client.listTools();
+    const names = tools.map((tool) => tool.name).sort();
+    assert.deepEqual(names, BRIDGE_TOOLS, 'bridge 工具面变了：先改这里，再确认 DSH 的 .mcp.json 与提示词');
+    assert.deepEqual(toolsPinnedBy('scripts/test-mcp-servers-stdio.mjs', 'BRIDGE_TOOLS'), BRIDGE_TOOLS,
+      '两份工具清单漂移了：test-mcp-servers-stdio.mjs 与这里必须一致');
+    // 只读：没有任何写文件/发送/执行类工具混进来。
+    for (const name of names) {
+      assert.doesNotMatch(name, /send|write|delete|exec|shell|upload/, `${name} 不该出现在只读 server 里`);
+    }
+  });
+});
+
+test('平台工具面：只来自动作声明，且旧的免令牌读工具不再注册', async () => {
+  await withServer('src/mcp/platform.mjs', async (client) => {
+    assert.equal(client.getServerVersion()?.name, ACTIVE_PLATFORM, 'server 名必须是当前平台 id');
+    const { tools } = await client.listTools();
+    const names = tools.map((tool) => tool.name).sort();
+    assert.deepEqual(names, PLATFORM_TOOLS,
+      '平台工具面必须等于核心动作组 + status（组内动作走 op，不各自成一个工具）');
+    assert.deepEqual(toolsPinnedBy('scripts/test-mcp-servers-stdio.mjs', 'PLATFORM_TOOLS'), PLATFORM_TOOLS,
+      '两份工具清单漂移了：test-mcp-servers-stdio.mjs 与这里必须一致');
+    // 回归：旧的无令牌只读工具会把白名单群名与群成员名单直接注入模型上下文。
+    for (const legacy of [
+      'qq_list_groups', 'qq_get_group_members', 'qq_get_group_history',
+      'read_messages', 'conversation_state', 'qq_send_message', 'qq_status',
+    ]) {
+      assert.equal(names.includes(legacy), false, `${legacy} 不得再注册（读群只走带会话令牌的 inbox_snapshot）`);
+    }
+  });
 });
 
 // 会话令牌只有一条传递路径：桥接只从 x-agent-token 头读。请求体里的 token 不再参与认证，
 // 唯一允许保留的 body.token 是 rotate-token 的「新令牌」输入（它不是凭据，是要写入的值）。
 test('bridge reads the agent token only from x-agent-token', () => {
-  const source = fs.readFileSync(new URL('../src/bridge.js', import.meta.url), 'utf8');
+  const source = read('src/bridge.js');
   assert.match(source, /const agentTokenOf = \(req\) => String\(req\.headers\?\.\['x-agent-token'\] \?\? ''\)\.trim\(\)/);
   const bodyReads = source.match(/body\.token\b/g) ?? [];
   assert.equal(bodyReads.length, 1, `body.token 只剩 rotate 新令牌那一处，实际 ${bodyReads.length} 处`);

@@ -41,7 +41,7 @@
 
 | 关注点 | 位置 | 内容 |
 | --- | --- | --- |
-| 平台声明 | `profiles/platforms/qq/platform.yml` | `id` / `label` / `tools.yml` / 话术 / `vars` / `configSchema` / **新增 `conversationTypes`**（类型名 + 形状） |
+| 平台声明 | `profiles/platforms/qq/platform.yml` | `id` / `label` / `actions`（`supports` / `defaultOff` / `reactions`）/ 话术 / `vars` / `configSchema` / **新增 `conversationTypes`**（类型名 + 形状） |
 | 类型词汇 | 同上 | `group: group`、`private: direct`（QQ 只声明它真有的类型） |
 | 行为配置 | `platform.yml` 的 `behavior` 段 + 会话档案覆盖 | 一条解析链，没有档案 id、不会解析失败 |
 | 适配器 | `src/user-side/adapters/qq/*` | 报文映射、能力声明、动作名；QQ 专属的一切都在这里 |
@@ -383,7 +383,7 @@ deliverPromptNow:
 
 ## 13. 回合契约、台账与游标
 
-**认证只有一条路径**：所有 agent 路由只从 `x-agent-token` 请求头读会话令牌（`agentTokenOf(req)`），请求体里的 `token` 一律忽略。MCP 工具参数里的 `key` / `token` 由 `src/mcp-snowluma-safe.js` 的 `SESSION_FIELDS` 统一定义（bridge-ext 用同一句 `TOKEN_FIELD_HINT`），工具只写自己特有的参数。
+**认证只有一条路径**：所有 agent 路由只从 `x-agent-token` 请求头读会话令牌（`agentTokenOf(req)`），请求体里的 `token` 一律忽略。MCP 工具参数里的 `key` / `token` 由 `src/actions/schema.mjs` 的 `SESSION_FIELDS` 统一定义、四个入口共用（`src/mcp/bridge.mjs` 的扩展工具用同一句 `TOKEN_FIELD_HINT`），工具只写自己特有的参数。
 
 ### 13.1 三级收敛
 

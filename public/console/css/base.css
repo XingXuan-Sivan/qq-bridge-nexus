@@ -299,13 +299,14 @@ input[type=radio] {
   cursor:pointer
 }
 
-/* 单选统一成「圆环」：未选中 1px 细边，选中加粗成环，与文案卡上的 .mode-indicator 同一视觉。 */
+/* 单选统一成「圆环」：未选中 1px 细边，选中加粗成环，与文案卡上的 .mode-indicator 同一视觉。
+   未选中的底色比卡片略深一档（--surface-sunken），否则和卡片同色时看不出控件边界。 */
 input[type=radio] {
   appearance:none;
   -webkit-appearance:none;
   border:1px solid var(--border-strong,var(--border));
   border-radius:50%;
-  background:var(--surface)
+  background:var(--surface-sunken)
 }
 
 input[type=radio]:checked {
@@ -323,7 +324,7 @@ input[type=checkbox] {
   -webkit-appearance:none;
   border:1px solid var(--border-strong,var(--border));
   border-radius:4px;
-  background:var(--surface)
+  background:var(--surface-sunken)
 }
 
 input[type=checkbox]:checked {

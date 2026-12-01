@@ -42,16 +42,35 @@
   transform:translateY(-6px)
 }
 
-.message--success .message-title {
-  color:var(--ok)
+.message--info {
+  --message-tone:var(--accent-soft-fg);
+  --message-tone-bg:var(--accent-soft-bg)
 }
 
-.message--warning .message-title {
-  color:var(--warn-fg-strong)
+.message--success {
+  --message-tone:var(--pill-green-fg);
+  --message-tone-bg:var(--pill-green-bg)
 }
 
-.message--danger .message-title {
-  color:var(--err)
+.message--warning {
+  --message-tone:var(--warn-fg-strong);
+  --message-tone-bg:var(--warn-bg)
+}
+
+.message--danger {
+  --message-tone:var(--pill-red-fg);
+  --message-tone-bg:var(--pill-red-bg)
+}
+
+/* 底色与描边跟着级别走，图标沿用同一枚语气色；不另定义颜色，全部取现有令牌。 */
+.message:is(.message--info,.message--success,.message--warning,.message--danger) {
+  background:var(--message-tone-bg);
+  border-color:color-mix(in srgb,var(--message-tone) 32%,transparent)
+}
+
+.message:is(.message--info,.message--success,.message--warning,.message--danger) .message-title,
+.message:is(.message--info,.message--success,.message--warning,.message--danger) .message-icon {
+  color:var(--message-tone)
 }
 
 .message-icon {
@@ -63,23 +82,7 @@
   justify-content:center;
   border-radius:50%;
   font-size:11px;
-  background:var(--surface-chip);
-  color:var(--muted)
-}
-
-.message--success .message-icon {
-  background:var(--pill-green-bg);
-  color:var(--pill-green-fg)
-}
-
-.message--warning .message-icon {
-  background:var(--warn-bg);
-  color:var(--warn-fg)
-}
-
-.message--danger .message-icon {
-  background:var(--pill-red-bg);
-  color:var(--pill-red-fg)
+  background:color-mix(in srgb,currentColor 16%,transparent)
 }
 
 .message-body {

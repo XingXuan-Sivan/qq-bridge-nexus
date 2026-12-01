@@ -63,10 +63,10 @@ async function saveCommand(id, patch) {
   try {
     const result = await api(`/api/commands/${encodeURIComponent(id)}`, 'POST', patch);
     if (!result?.ok) throw new Error(result?.error || '保存失败');
-    showConsoleToast('已保存命令设置');
+    showConsoleToast('已保存命令设置', 'success');
     await refreshCommands();
   } catch (error) {
-    showConsoleToast(`❌ ${String(error?.message ?? error)}`);
+    showConsoleToast(String(error?.message ?? error), 'danger');
     await refreshCommands();
   }
 }

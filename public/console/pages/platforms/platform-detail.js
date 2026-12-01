@@ -590,7 +590,7 @@ async function mountMechanics(item) {
     onRestore: async () => {
       const r = await api(`/api/platform/prompts/${encodeURIComponent(item.id)}/restore`, 'POST', {});
       if (!r?.ok) throw new Error(r?.error || '还原失败');
-      showConsoleToast('已还原出厂');
+      showConsoleToast('已还原出厂', 'success');
       if (r.prompt) renderNote(r.prompt);
       return { text: r.prompt?.text ?? '', factory: r.prompt?.factoryText ?? '' };
     },

@@ -263,7 +263,7 @@ async function saveEditor() {
       const name = String(editor.name.value ?? '').trim();
       if (!name) { editor.msg.textContent = '请填写人格名'; return; }
       await api('/api/roles/create', 'POST', { name, content: text });
-      showConsoleToast(`已新建人格「${name}」`);
+      showConsoleToast(`已新建人格「${name}」`, 'success');
     } else if (editing.item.source === 'local') {
       await api('/api/roles/update', 'POST', { name: editing.item.id, content: text });
     } else {
@@ -289,7 +289,7 @@ async function saveAsInternal() {
       as,
       text: String(editor.text.value ?? ''),
     });
-    showConsoleToast(`已另存为内部人格「${r.name}」`);
+    showConsoleToast(`已另存为内部人格「${r.name}」`, 'success');
     closeModal(editor.overlay);
     await refresh();
   } catch (error) {
@@ -304,7 +304,7 @@ async function deleteCurrent() {
   try {
     if (item.source === 'local') await api('/api/roles/delete', 'POST', { name: item.id });
     else await api('/api/personas/delete', 'POST', { uid: item.uid });
-    showConsoleToast(`已删除「${item.name}」`);
+    showConsoleToast(`已删除「${item.name}」`, 'success');
     closeModal(editor.overlay);
     await refresh();
   } catch (error) {
@@ -318,7 +318,7 @@ async function setDefault(uid) {
     await api('/api/personas/default', 'POST', { uid });
     await refresh();
   } catch (error) {
-    showConsoleToast(`设置默认人格失败：${error?.message ?? error}`);
+    showConsoleToast(`设置默认人格失败：${error?.message ?? error}`, 'danger');
   }
 }
 
@@ -331,7 +331,7 @@ async function restoreDefault(uid) {
     showConsoleToast(r.unchanged ? `「${item.name}」已是出厂内容` : `已重置「${item.name}」`);
     await refresh();
   } catch (error) {
-    showConsoleToast(`重置失败：${error?.message ?? error}`);
+    showConsoleToast(`重置失败：${error?.message ?? error}`, 'danger');
   }
 }
 
@@ -342,10 +342,10 @@ async function deleteCard(uid) {
   try {
     if (item.source === 'local') await api('/api/roles/delete', 'POST', { name: item.id });
     else await api('/api/personas/delete', 'POST', { uid });
-    showConsoleToast(`已删除「${item.name}」`);
+    showConsoleToast(`已删除「${item.name}」`, 'success');
     await refresh();
   } catch (error) {
-    showConsoleToast(`删除失败：${error?.message ?? error}`);
+    showConsoleToast(`删除失败：${error?.message ?? error}`, 'danger');
   }
 }
 

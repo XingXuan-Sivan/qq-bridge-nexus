@@ -260,10 +260,10 @@ export function initMediaSection() {
     try {
       const result = await api('/api/media/clear', 'POST', {});
       if (result.ok === false) throw new Error(result.error || '清除失败');
-      showConsoleToast(`✅ 已清空 ${result.removed ?? 0} 项工件`);
+      showConsoleToast(`已清空 ${result.removed ?? 0} 项工件`, 'success');
       await loadMedia();
     } catch (error) {
-      showConsoleToast(`❌ 清除失败：${error?.message ?? error}`);
+      showConsoleToast(`清除失败：${error?.message ?? error}`, 'danger');
     }
   });
   void loadMedia();

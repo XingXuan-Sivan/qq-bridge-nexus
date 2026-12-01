@@ -228,7 +228,7 @@ async function runStateAction(action, button) {
     showConsoleToast(`${id} 已${label}`);
   } catch (error) {
     if (button) button.disabled = false;
-    showConsoleToast(`${id} ${label}失败：${error?.message || '未知错误'}`);
+    showConsoleToast(`${id} ${label}失败：${error?.message || '未知错误'}`, 'danger');
     return;
   }
   onChanged?.();

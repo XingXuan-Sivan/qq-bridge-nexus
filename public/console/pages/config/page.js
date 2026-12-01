@@ -499,7 +499,7 @@ async function saveAgent() {
     setMsg('agentMsg', restart
       ? `已把默认 Agent 平台改为 ${label}，重启桥接后生效${modelNote}`
       : `已保存${modelNote}`);
-    if (restart) showConsoleToast(`已设为默认 Agent 平台 ${label}，重启桥接后生效`);
+    if (restart) showConsoleToast(`已设为默认 Agent 平台 ${label}，重启桥接后生效`, 'success');
   } catch (error) {
     // 失败保留用户选的那个值（他要的就是这个），只把原因写出来。
     setMsg('agentMsg', `保存失败：${error?.message ?? error}`, 'err');

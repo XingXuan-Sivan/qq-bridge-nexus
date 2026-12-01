@@ -4,11 +4,9 @@
 
 import { toast } from '../components/message/message.js';
 
-/** 右上角短提示：旧调用点保持原签名，内部按文案前缀推断类型。 */
-export function showConsoleToast(message) {
-  const text = String(message ?? '');
-  const type = text.startsWith('❌') ? 'danger' : text.startsWith('⚠') ? 'warning' : text.startsWith('✅') ? 'success' : 'info';
-  toast({ type, message: text });
+/** 右上角短提示：调用方显式给级别（info / success / warning / danger），颜色与图标都按级别取令牌。 */
+export function showConsoleToast(message, type = 'info') {
+  toast({ type, message: String(message ?? '') });
 }
 
 /** HTML 转义：所有从接口拿到的文本进模板前都要过这里。 */

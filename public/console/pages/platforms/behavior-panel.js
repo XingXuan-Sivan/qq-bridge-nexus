@@ -248,7 +248,7 @@ export function mountBehaviorPanel(host, { platformId: id } = {}) {
       showConsoleToast('平台行为已保存');
     } catch (error) {
       setNotice(formCallout({ tone: 'warn', title: '保存失败', body: String(error?.message ?? error) }));
-      showConsoleToast(`保存失败：${error?.message ?? error}`, 'err');
+      showConsoleToast(`保存失败：${error?.message ?? error}`, 'danger');
     }
   }
 
@@ -271,7 +271,7 @@ export function mountBehaviorPanel(host, { platformId: id } = {}) {
     renderPrompt();
     notice = formCallout({ tone: 'success', title: '已还原', body: '语感提示词回到出厂那一份。' });
     renderNotice();
-    showConsoleToast('已还原出厂提示词');
+    showConsoleToast('已还原出厂提示词', 'success');
     return { text: String(r.prompt ?? ''), factory: String(r.factory ?? r.prompt ?? '') };
   }
 

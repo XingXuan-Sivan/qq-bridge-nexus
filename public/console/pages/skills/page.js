@@ -148,7 +148,7 @@ async function openViewer(id) {
   try {
     data = await api(`/api/extensions/skills/${encodeURIComponent(id)}`);
   } catch (error) {
-    showConsoleToast(`读取技能失败：${error.message}`);
+    showConsoleToast(`读取技能失败：${error.message}`, 'danger');
     return;
   }
   const skill = data.entry ?? {};
@@ -244,7 +244,7 @@ async function discoverRepo(layer) {
 
 async function installSelected(layer) {
   const ids = [...layer.querySelectorAll('[data-install-id]:checked')].map((el) => el.dataset.installId);
-  if (!ids.length) { showConsoleToast('请先选择要安装的技能'); return; }
+  if (!ids.length) { showConsoleToast('请先选择要安装的技能', 'danger'); return; }
   const source = String(layer.querySelector('#skillInstallSource')?.value ?? '').trim();
   const button = layer.querySelector('#skillInstallBtn');
   if (button) button.disabled = true;
@@ -256,7 +256,7 @@ async function installSelected(layer) {
     layer.remove();
     await refreshSkills();
   } catch (error) {
-    showConsoleToast(`安装失败：${error.message}`);
+    showConsoleToast(`安装失败：${error.message}`, 'danger');
     if (button) button.disabled = false;
   }
 }
@@ -280,7 +280,7 @@ async function checkUpdates() {
     showConsoleToast(updates.length ? `${updates.length} 个技能有更新` : '所有技能都是最新的');
     await refreshSkills();
   } catch (error) {
-    showConsoleToast(`检查更新失败：${error.message}`);
+    showConsoleToast(`检查更新失败：${error.message}`, 'danger');
   }
 }
 
@@ -291,7 +291,7 @@ async function updateSkill(id) {
     updatable.delete(id);
     await refreshSkills();
   } catch (error) {
-    showConsoleToast(`更新失败：${error.message}`);
+    showConsoleToast(`更新失败：${error.message}`, 'danger');
   }
 }
 
@@ -305,7 +305,7 @@ async function handleAction(action, id) {
       showConsoleToast('技能已删除');
       await refreshSkills();
     } catch (error) {
-      showConsoleToast(`删除失败：${error.message}`);
+      showConsoleToast(`删除失败：${error.message}`, 'danger');
     }
     return;
   }
@@ -315,7 +315,7 @@ async function handleAction(action, id) {
       showConsoleToast(action === 'enable' ? '技能已启用' : '技能已停用');
       await refreshSkills();
     } catch (error) {
-      showConsoleToast(`操作失败：${error.message}`);
+      showConsoleToast(`操作失败：${error.message}`, 'danger');
     }
   }
 }

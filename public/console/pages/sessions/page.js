@@ -366,10 +366,10 @@ function renderSessions() {
     try {
       const r = await api('/api/sessions/reset-all', 'POST', {});
       if (!r?.ok) throw new Error(r?.error || '清空失败');
-      showConsoleToast(`已归档 ${r.archivedCount} 个会话，会话映射已清空`);
+      showConsoleToast(`已归档 ${r.archivedCount} 个会话，会话映射已清空`, 'success');
       await refreshSessions();
     } catch (error) {
-      showConsoleToast(`清空失败：${String(error?.message ?? error)}`);
+      showConsoleToast(`清空失败：${String(error?.message ?? error)}`, 'danger');
     } finally {
       clearButton.disabled = false;
     }
@@ -400,7 +400,7 @@ async function dropProfile(key) {
     showConsoleToast('会话档案已删除');
     await refreshSessions();
   } catch (error) {
-    showConsoleToast(`删除失败：${error?.message ?? error}`);
+    showConsoleToast(`删除失败：${error?.message ?? error}`, 'danger');
   }
 }
 
@@ -567,7 +567,7 @@ async function makeWorkspaceDefault(id) {
     showConsoleToast('默认工作区已更新', 'success');
     await refreshWorkspaces();
   } catch (error) {
-    showConsoleToast(`设置默认失败：${String(error?.message ?? error)}`);
+    showConsoleToast(`设置默认失败：${String(error?.message ?? error)}`, 'danger');
   }
 }
 
@@ -588,7 +588,7 @@ async function removeWorkspace(id) {
     showConsoleToast(`已删除工作区「${item.title}」`, 'success');
     await refreshWorkspaces();
   } catch (error) {
-    showConsoleToast(`删除失败：${String(error?.message ?? error)}`);
+    showConsoleToast(`删除失败：${String(error?.message ?? error)}`, 'danger');
   }
 }
 
@@ -759,9 +759,10 @@ async function decideApproval(id, decision, button) {
   try {
     const r = await api(`/api/requests/${id}/decide`, 'POST', { decision });
     if (r.ok) showConsoleToast(decision === 'allow' ? `已通过审批 #${id}` : `已拒绝审批 #${id}`, 'success');
-    else showConsoleToast(r.error === 'already-settled' ? `请求 #${id} 已处理` : `请求 #${id} 未生效：${r.error ?? '未知原因'}`, 'error');
+    else if (r.error === 'already-settled') showConsoleToast(`请求 #${id} 已处理`, 'warning');
+    else showConsoleToast(`请求 #${id} 未生效：${r.error ?? '未知原因'}`, 'danger');
   } catch (error) {
-    showConsoleToast(`请求 #${id} 提交失败：${String(error?.message ?? error)}`, 'error');
+    showConsoleToast(`请求 #${id} 提交失败：${String(error?.message ?? error)}`, 'danger');
   } finally {
     if (button) button.disabled = false;
     void refreshPending();
@@ -829,12 +830,12 @@ async function submitAnswer() {
       showConsoleToast(r.complete ? `已回答请求 #${row.id}` : `已记录部分答案（还剩 ${r.missing?.length ?? 0} 问）`, 'success');
       closeModal(overlay);
     } else if (r.error === 'already-settled' || r.error === 'outdated') {
-      showConsoleToast('这条请求已经结束', 'error');
+      showConsoleToast('这条请求已经结束', 'danger');
     } else {
-      showConsoleToast(`提交失败：${r.error ?? '未知原因'}`, 'error');
+      showConsoleToast(`提交失败：${r.error ?? '未知原因'}`, 'danger');
     }
   } catch (error) {
-    showConsoleToast(`提交失败：${String(error?.message ?? error)}`, 'error');
+    showConsoleToast(`提交失败：${String(error?.message ?? error)}`, 'danger');
   } finally {
     if (save) save.disabled = false;
     void refreshPending();
@@ -868,7 +869,7 @@ async function openRequestSettings() {
     const r = await api('/api/requests/settings');
     settings = r.settings ?? {};
   } catch (error) {
-    showConsoleToast(`读取请求设置失败：${String(error?.message ?? error)}`, 'error');
+    showConsoleToast(`读取请求设置失败：${String(error?.message ?? error)}`, 'danger');
     return;
   }
   const host = overlay.querySelector('#requestSettingsBody');
@@ -882,10 +883,10 @@ async function saveRequestSettings() {
     .map((el) => el.value);
   const timeoutMin = Number(document.getElementById('requestTimeoutMin')?.value);
   const questionTimeoutMin = Number(document.getElementById('questionTimeoutMin')?.value);
-  if (!targets.length) { showConsoleToast('审批发送对象至少要选一项', 'error'); return; }
-  if (!Number.isFinite(timeoutMin) || timeoutMin < 1) { showConsoleToast('审批超时至少 1 分钟', 'error'); return; }
+  if (!targets.length) { showConsoleToast('审批发送对象至少要选一项', 'danger'); return; }
+  if (!Number.isFinite(timeoutMin) || timeoutMin < 1) { showConsoleToast('审批超时至少 1 分钟', 'danger'); return; }
   if (!Number.isFinite(questionTimeoutMin) || questionTimeoutMin < 1 || questionTimeoutMin > 1440) {
-    showConsoleToast('提问超时要在 1 到 1440 分钟之间', 'error');
+    showConsoleToast('提问超时要在 1 到 1440 分钟之间', 'danger');
     return;
   }
   const save = document.getElementById('requestSettingsSave');
@@ -898,7 +899,7 @@ async function saveRequestSettings() {
     showConsoleToast('请求设置已保存', 'success');
     closeModal(ensureRequestSettings());
   } catch (error) {
-    showConsoleToast(`保存失败：${String(error?.message ?? error)}`, 'error');
+    showConsoleToast(`保存失败：${String(error?.message ?? error)}`, 'danger');
   } finally {
     if (save) save.disabled = false;
   }
@@ -916,7 +917,7 @@ async function clearRequestRecords() {
     const r = await api('/api/requests/clear', 'POST');
     showConsoleToast(`已清空 ${Number(r.removed) || 0} 条请求记录`, 'success');
   } catch (error) {
-    showConsoleToast(`清空失败：${String(error?.message ?? error)}`, 'error');
+    showConsoleToast(`清空失败：${String(error?.message ?? error)}`, 'danger');
   } finally {
     void refreshPending();
   }
@@ -982,7 +983,7 @@ async function saveRename() {
     const r = await api('/api/session/rename', 'POST', { key: renameTarget.key, title });
     if (r.ok) {
       closeModal(document.getElementById('sessionRenameOverlay'));
-      showConsoleToast('已重命名');
+      showConsoleToast('已重命名', 'success');
       refreshSessions();
     } else if (msg) {
       msg.textContent = `失败：${r.error || '未知原因'}`;
@@ -1525,7 +1526,7 @@ async function saveDetailAll() {
     await openDetail(detailKey);
     const note = warnings.length ? `已保存（${warnings.join('；')}）` : '已保存';
     if (msg) msg.textContent = warnings.length ? `⚠ ${note}` : note;
-    showConsoleToast(warnings.length ? `⚠ ${note}` : note);
+    showConsoleToast(note, warnings.length ? 'warning' : 'info');
   } catch (error) {
     if (msg) msg.textContent = `失败：${String(error?.message ?? error)}`;
   } finally {
@@ -1544,11 +1545,11 @@ async function detailRebuild() {
   try {
     const r = await api(`/api/sessions/${encodeURIComponent(detailKey)}/rebuild`, 'POST');
     if (!r?.ok) throw new Error(r?.error || '重建失败');
-    showConsoleToast('已重建会话');
+    showConsoleToast('已重建会话', 'success');
     await refreshSessions();
     await openDetail(detailKey);
   } catch (error) {
-    showConsoleToast(`重建失败：${String(error?.message ?? error)}`);
+    showConsoleToast(`重建失败：${String(error?.message ?? error)}`, 'danger');
   }
 }
 
@@ -1567,7 +1568,7 @@ async function detailReset() {
     await refreshSessions();
     await openDetail(detailKey);
   } catch (error) {
-    showConsoleToast(`重置失败：${String(error?.message ?? error)}`);
+    showConsoleToast(`重置失败：${String(error?.message ?? error)}`, 'danger');
   }
 }
 
@@ -1583,11 +1584,11 @@ async function detailAgentReopen() {
   try {
     const r = await api(`/api/sessions/${encodeURIComponent(detailKey)}/rebuild`, 'POST');
     if (!r?.ok) throw new Error(r?.error || '重开失败');
-    showConsoleToast('已在新 Agent 平台上重开');
+    showConsoleToast('已在新 Agent 平台上重开', 'success');
     await refreshSessions();
     await openDetail(detailKey);
   } catch (error) {
-    showConsoleToast(`重开失败：${String(error?.message ?? error)}`);
+    showConsoleToast(`重开失败：${String(error?.message ?? error)}`, 'danger');
   }
 }
 
@@ -1606,7 +1607,7 @@ async function detailClearMemory() {
     showConsoleToast('本会话记忆已清空');
     void loadDetailMemory(detailKey);
   } catch (error) {
-    showConsoleToast(`清空失败：${String(error?.message ?? error)}`);
+    showConsoleToast(`清空失败：${String(error?.message ?? error)}`, 'danger');
   }
 }
 

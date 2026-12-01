@@ -225,7 +225,7 @@ export function mountSchedulingPanel(host, { platformId: id } = {}) {
       showConsoleToast('平台调度已保存');
     } catch (error) {
       setNotice(formCallout({ tone: 'warn', title: '保存失败', body: String(error?.message ?? error) }));
-      showConsoleToast(`保存失败：${error?.message ?? error}`, 'err');
+      showConsoleToast(`保存失败：${error?.message ?? error}`, 'danger');
     }
   }
 
@@ -243,7 +243,7 @@ export function mountSchedulingPanel(host, { platformId: id } = {}) {
       setNotice(formCallout({ tone: 'info', title: `已按 ${presetLabel(chosen)} 填表`, body: '还没写入档案：确认后点「保存调度」。' }));
     } catch (error) {
       setNotice(formCallout({ tone: 'warn', title: '切换预设失败', body: String(error?.message ?? error) }));
-      showConsoleToast(`切换失败：${error?.message ?? error}`, 'err');
+      showConsoleToast(`切换失败：${error?.message ?? error}`, 'danger');
     }
   }
 

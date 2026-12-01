@@ -422,7 +422,7 @@ async function openEditor(id = '') {
       config = data.config;
     }
   } catch (error) {
-    showConsoleToast(`读取失败：${error.message}`);
+    showConsoleToast(`读取失败：${error.message}`, 'danger');
     return;
   }
   fillEditor(config);
@@ -479,7 +479,7 @@ async function handleAction(action, id) {
         const text = data.ok !== false ? `测试通过：${(data.tools ?? []).length} 个工具` : `测试失败：${data.error ?? '未知错误'}`;
         if (status) status.textContent = text; else showConsoleToast(text);
       } catch (error) {
-        if (status) status.textContent = `测试失败：${error.message}`; else showConsoleToast(`操作失败：${error.message}`);
+        if (status) status.textContent = `测试失败：${error.message}`; else showConsoleToast(`操作失败：${error.message}`, 'danger');
       }
       return;
     }
@@ -487,11 +487,11 @@ async function handleAction(action, id) {
       if (!(await confirmBox({ message: `删除外部 MCP「${id}」？`, danger: true, confirmText: '删除' }))) return;
       const data = await api(`/api/extensions/mcp/${encodeURIComponent(id)}`, 'DELETE');
       if (data.ok === false) throw new Error(data.error || '删除失败');
-      showConsoleToast('已删除');
+      showConsoleToast('已删除', 'success');
       refreshMcp(false).catch(() => {});
     }
   } catch (error) {
-    showConsoleToast(`操作失败：${error.message}`);
+    showConsoleToast(`操作失败：${error.message}`, 'danger');
   }
 }
 
@@ -508,7 +508,7 @@ async function toggleServer(id, button) {
     if (data.ok === false) throw new Error(data.error || '保存失败');
     showConsoleToast(next ? '已启用' : '已停用');
   } catch (error) {
-    showConsoleToast(`操作失败：${error.message}`);
+    showConsoleToast(`操作失败：${error.message}`, 'danger');
   }
   refreshMcp(false).catch(() => {});
 }
@@ -570,7 +570,7 @@ function bindEditor() {
       const data = await api(path, editingId ? 'PATCH' : 'POST', { ...payload.config, secrets: payload.secrets });
       if (data.ok === false) throw new Error(data.error || '保存失败');
       closeModal(layer);
-      showConsoleToast('已保存');
+      showConsoleToast('已保存', 'success');
       refreshMcp(false).catch(() => {});
     } catch (error) {
       msg.textContent = `❌ ${error.message}`;

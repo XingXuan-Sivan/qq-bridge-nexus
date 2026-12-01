@@ -79,7 +79,7 @@ async function runPluginAction(id, action, button) {
     if (!data?.ok) throw new Error(data?.error || '未知错误');
     showConsoleToast(`${id} 已${label}`);
   } catch (error) {
-    showConsoleToast(`${id} ${label}失败：${error?.message || '未知错误'}`);
+    showConsoleToast(`${id} ${label}失败：${error?.message || '未知错误'}`, 'danger');
   } finally {
     if (button) button.disabled = false;
   }
@@ -233,7 +233,7 @@ async function installPluginFromZip() {
     if (!data?.ok) throw new Error(data?.error || `HTTP ${res.status}`);
     if (msg) msg.textContent = `已安装 ${data.plugin.id}@${data.plugin.version || '?'}`;
     if (input) input.value = '';
-    showConsoleToast(`已安装 ${data.plugin.id}`);
+    showConsoleToast(`已安装 ${data.plugin.id}`, 'success');
     refreshPlugins().catch(() => {});
   } catch (error) {
     if (msg) msg.textContent = `安装失败：${error?.message || '未知错误'}`;
@@ -251,7 +251,7 @@ async function installPluginFromPath() {
     if (!data?.ok) throw new Error(data?.error || '未知错误');
     if (msg) msg.textContent = `已安装 ${data.plugin.id}@${data.plugin.version || '?'}`;
     if (input) input.value = '';
-    showConsoleToast(`已安装 ${data.plugin.id}`);
+    showConsoleToast(`已安装 ${data.plugin.id}`, 'success');
     refreshPlugins().catch(() => {});
   } catch (error) {
     if (msg) msg.textContent = `安装失败：${error?.message || '未知错误'}`;
@@ -310,9 +310,9 @@ export function init() {
     try {
       const data = await api('/api/plugins/reload', 'POST');
       const failed = (data?.results || []).filter((item) => !item.ok);
-      showConsoleToast(failed.length ? `重载完成，${failed.length} 个失败` : '全部插件已重载');
+      showConsoleToast(failed.length ? `重载完成，${failed.length} 个失败` : '全部插件已重载', failed.length ? 'warning' : 'success');
     } catch (error) {
-      showConsoleToast(`全部重载失败：${error?.message || '未知错误'}`);
+      showConsoleToast(`全部重载失败：${error?.message || '未知错误'}`, 'danger');
     } finally {
       button.disabled = false;
     }

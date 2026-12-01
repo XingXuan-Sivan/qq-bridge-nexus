@@ -317,6 +317,25 @@ input[type=radio]:focus-visible {
   outline:none
 }
 
+/* 复选统一成「方框」：与单选同一套边框、底色、圆角；选中填强调色，勾是画在背景上的白描线。 */
+input[type=checkbox] {
+  appearance:none;
+  -webkit-appearance:none;
+  border:1px solid var(--border-strong,var(--border));
+  border-radius:4px;
+  background:var(--surface)
+}
+
+input[type=checkbox]:checked {
+  border-color:var(--accent);
+  background:var(--accent) url("data:image/svg+xml;charset=utf-8,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M3.5 8.5l3 3 6-6.5' fill='none' stroke='%23fff' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") center/11px 11px no-repeat
+}
+
+input[type=checkbox]:focus-visible {
+  outline:2px solid var(--accent-border-focus);
+  outline-offset:1px
+}
+
 input[type=number] {
   font-variant-numeric:tabular-nums
 }

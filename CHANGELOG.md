@@ -1,8 +1,7 @@
 # CHANGELOG
 
 本仓库（qq-bridge-nexus）起步于 [Derpyu520/qq-bridge](https://github.com/Derpyu520/qq-bridge) `v0.2.0-r3`，此后整体重构。
-`0.1.0` 是本仓库**首个自有版本基线**；在此之前的上游时期版本号（v0.3.0 – v1.1.2）与本仓库版本线无关，
-原始记录存档于 [docs/release/legacy/CHANGELOG-v0.3.0-v1.1.2.md](docs/release/legacy/CHANGELOG-v0.3.0-v1.1.2.md)。
+`0.1.0` 是本仓库**首个自有版本基线**，此前的版本记录不属于本仓库的版本线。
 
 ## 0.4.3 —— 2026-12-01
 
@@ -1172,7 +1171,7 @@
 - 测试：`test-audit-bridge` 新增改名用例（400/404/标题归一化/只调一次 `session.rename`）；`test:audit` 90/90。
 
 ### 文档：真机联调记录与 STATUS 更新（2026-11-05）
-- `docs/_internal/STATUS.md`（本地台账，不入库）新增 §5「真机联调记录」：记下已验证项（SnowLuma 连接、白名单、chat 回复、reserved2 唤醒、三个注入块各 2 次调用、soulkit 人格卡）与未验证项。未验证的回复发送不是 nexus 缺陷，而是 DSH profile 的 MCP server 仍指向 `qq-bridge-enhanced` 的脚本（读 enhanced 的 `config.json`，端口 3100，`ECONNREFUSED`）；修复动作已写明（`setup-dsh` 重指 + 重启 DSH）。
+- `docs/_internal/STATUS.md`（本地台账，不入库）新增 §5「真机联调记录」：记下已验证项（SnowLuma 连接、白名单、chat 回复、reserved2 唤醒、三个注入块各 2 次调用、soulkit 人格卡）与未验证项。未验证的回复发送不是 nexus 缺陷，而是 DSH profile 的 MCP server 仍指向旧版桥接的脚本（读旧目录的 `config.json`，端口 3100，`ECONNREFUSED`）；修复动作已写明（`setup-dsh` 重指 + 重启 DSH）。
 - 同步把 §1 第 1 行从「从未跑过」改为按证据描述差什么，依赖列补「MCP 指向 nexus 并重启 DSH」。
 
 ### 新增：技能清单注入（路线图 §9.2）

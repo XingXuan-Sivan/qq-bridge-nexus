@@ -211,7 +211,7 @@ Workspace（工作区）
 
 - `config.json` 的 `permission.default` 保存时校验「必须在当前目录里」，越界直接 400，不留死配置。
 - 校验测试：把 `permissionPresets.catalog()` 换成只含 `custom-a` / `custom-b` 的假执行体，桥接全流程（建会话、`/perm`、控制台、提示词）仍能工作——这是「没有硬编码」的可执行证据。
-- `full-ask` → `full-ask` 的改名同步落在：部署侧 `~/.dsh/profiles/desktop/cordis.patch.yml`、`scripts/test-agent-port.mjs`、`scripts/test-audit-setup-guards.mjs`、`scripts/verify-adaptation.mjs`、`scripts/test-platform-registry.mjs`、以及活文档（`docs/archive/**`、`docs/release/legacy/**` 是历史记录，不改）。
+- `full-ask` → `full-ask` 的改名同步落在：部署侧 `~/.dsh/profiles/desktop/cordis.patch.yml`、`scripts/test-agent-port.mjs`、`scripts/test-audit-setup-guards.mjs`、`scripts/verify-adaptation.mjs`、`scripts/test-platform-registry.mjs`、以及活文档（`docs/archive/**` 是历史记录，不改）。
 
 ### 4.5 `/perm` 的信息展示
 
@@ -326,7 +326,7 @@ Workspace（工作区）
 | W-e | `src/workspace/store.mjs` 的 `createWorkspaceStore({ file: state/workspaces.json })`，原子写复用 `src/lib/json-store.js` |
 | W-f | `defaultWorkspaces(repoRoot)` 返回 `main` + `repo`；测试 `test-workspace-model.mjs` |
 | W-g | `src/session/permission.mjs` 已无 `DEFAULT_PERMISSION`；`test-permission.mjs` 七例覆盖回落与空目录 |
-| W-h | `grep -r "qq-full-ask"` 只剩 `docs/archive/**` 与 `docs/release/legacy/**`（历史存档） |
+| W-h | `grep -r "qq-full-ask"` 只剩 `docs/archive/**`（历史存档） |
 
 ---
 

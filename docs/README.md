@@ -128,8 +128,6 @@
 | [release/RELEASE_NOTES_v0.2.0.md](release/RELEASE_NOTES_v0.2.0.md) | 0.2.0：平台解耦 / 平台统一 / 执行体通用化 |
 | [release/RELEASE_NOTES_v0.1.0.md](release/RELEASE_NOTES_v0.1.0.md) | 本仓库首个发布基线的说明 |
 
-`release/legacy/` 是上游 fork 时期的发布说明（v0.3.0 – v1.1.2），**只作存档**，版本号与本仓库无关。
-
 ---
 
 ## 四、归档（`archive/`）

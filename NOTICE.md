@@ -9,7 +9,7 @@ Copyright (c) 2026 Derpyu520 and qq-bridge / QSH contributors）的二次开发�
 - 上游的全部代码、文档与资源仍按上游 [LICENSE](LICENSE)（MIT）授权；本仓库保留上游的版权声明与 LICENSE 全文。
 - 本仓库自 `cd3b267` 起的重构部分（即 `v0.1.0` 发布基线）同样以 MIT 许可发布。新增与重写的主要目录为 `src/`、
   `public/console/`、`profiles/`、`scripts/`、`interface-platform/`、`docs/`，完整变更清单见 [CHANGELOG.md](CHANGELOG.md)
-  与 [docs/release/RELEASE_NOTES_v0.1.0.md](docs/release/RELEASE_NOTES_v0.1.0.md)（上游时期的版本记录存档在 `docs/release/legacy/`）。
+  与 [docs/release/RELEASE_NOTES_v0.1.0.md](docs/release/RELEASE_NOTES_v0.1.0.md)。
 - 本项目与上游作者、DeepSeek、SnowLuma 项目及腾讯公司均无隶属关系。
 
 ## 第三方组件（不随本项目分发，适用各自许可）

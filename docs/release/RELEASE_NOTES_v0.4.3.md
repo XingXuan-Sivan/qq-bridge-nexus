@@ -133,6 +133,16 @@ node scripts/setup-dsh.mjs           # 重写 profile 里的 MCP 条目
 会话档案不用手工改：按现行 schema 读取，旧字段缺失时用默认值；旧群聊会话第一次复用时会被重建，
 工作目录换到 `state/chat-workspace`。旧的 `state/social-v2.json` 不会被读了，确认无事可以删掉。
 
+## 文档
+
+- 文档按用途分家：`docs/spec/` 是现在仍成立的契约，`docs/guides/` 是操作步骤，`docs/design/`
+  是设计稿、规格、基线与任务清单这类过程稿（只在源码仓库的 `dev` 分支），`docs/release/`
+  是各版本说明，`docs/archive/` 是已废弃的设计。根目录只剩一张 `docs/README.md`。
+- 索引是生成物：`npm run docs:index` 从各篇标题与首段生成索引，`npm run docs:index:check`
+  校验它有没有过期；新加一篇文档不用再改两张手写的表。
+- 全仓库 121 个文件的文档引用同步改写，相对链接 0 处断链（此前 160）。
+- 删掉不属于本仓库版本线的上游发布说明存档，LICENSE 与 NOTICE 里的上游署名保留。
+
 ## 校验
 
 - `npm run test:audit`：175/175 脚本通过。

@@ -3,25 +3,6 @@
 本仓库（qq-bridge-nexus）起步于 [Derpyu520/qq-bridge](https://github.com/Derpyu520/qq-bridge) `v0.2.0-r3`，此后整体重构。
 `0.1.0` 是本仓库**首个自有版本基线**，此前的版本记录不属于本仓库的版本线。
 
-## 0.4.4 —— 2026-12-01
-
-这一版没有改代码，改的是文档：`docs/` 从「按时间追加」变成「按性质分家」，索引从手写变成生成物。
-
-- **文档分到五处**：`spec/` 是现在仍成立的契约，`guides/` 是操作步骤，`design/` 是设计稿、规格、
-  基线与任务清单这类过程稿，`release/` 是各版本的发布说明，`archive/` 是已废弃的设计。
-  根目录只剩 `docs/README.md`，分组靠文件名前缀（`CONSOLE_`、`PRESENCE_`、`SCHEDULING_` …），
-  不再靠目录层级去猜。
-- **索引是生成物**：`npm run docs:index` 从各篇标题与首段生成 `docs/README.md`，
-  `npm run docs:index:check` 校验是否过期；新加一篇文档不用再手工改两张表。
-- **过程稿只在 dev 分支**：`spec/` 与 `guides/` 进 `main`，`docs/design/` 只留在 `dev`，
-  同步规则写进 [docs/release/PUBLISHING.md](docs/release/PUBLISHING.md)。
-- **发布说明补齐**：0.4.3 的说明原本只覆盖了最后一段改造，现在从 0.3.0 起把会话、调度、提示词、
-  媒体、表情、动作、工具面、控制台的改动都写了进去。
-- **清掉上游时期的存档**：删掉不属于本仓库版本线的发布说明，保留 LICENSE 与 NOTICE 里的署名。
-- **隐私检查按路径段匹配**：文档搬目录后白名单不再失效，同时脱敏了三处文档里的本机绝对路径。
-
-升级：本版没有代码改动，不需要动配置或数据。
-
 ## 0.4.3 —— 2026-12-01
 
 自 0.3.0 以来，会话、调度、提示词、媒体、表情、动作与控制台都换了一轮实现。这一版的共同点是
@@ -204,6 +185,19 @@
 
 - 这是一次性切换，不保留旧写法：`tools.yml`、`socialV2.tools`、`/api/runtime/tool-catalog`、`/api/commands` 的 `tools` 字段、
   五个旧 MCP 入口文件都已从代码里删除。
+
+### 文档
+
+- `docs/` 按性质分家：`spec/` 是现在仍成立的契约，`guides/` 是操作步骤，`design/` 是设计稿、规格、
+  基线与任务清单，`release/` 是发布说明，`archive/` 是已废弃的设计。根目录只剩 `docs/README.md`，
+  分组靠文件名前缀（`CONSOLE_`、`PRESENCE_`、`SCHEDULING_` …）。
+- 索引改成生成物：`npm run docs:index` 从各篇标题与首段生成 `docs/README.md`，
+  `npm run docs:index:check` 校验是否过期。
+- `docs/design/` 只在 `dev` 分支，`main` 只保留稳定的契约与事实；同步规则写进
+  [docs/release/PUBLISHING.md](docs/release/PUBLISHING.md)。
+- 全仓库 121 个文件的文档引用同步改写，相对链接 0 处断链（此前 160）。
+- 删掉不属于本仓库版本线的上游发布说明存档，保留 LICENSE 与 NOTICE 里的署名。
+- 隐私检查的白名单改为按路径段匹配，文档换目录后不再失效；三处文档里的本机绝对路径已脱敏。
 
 ## 0.3.0 —— 2026-11-18
 

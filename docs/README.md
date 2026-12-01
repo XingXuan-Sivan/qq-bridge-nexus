@@ -189,7 +189,6 @@
 | [qq-bridge-nexus v0.3.1](<release/RELEASE_NOTES_v0.3.1.md>) | 本文记录 v0.3.1 时期的模型；现行模型见 PRESET_PERMISSION_MODEL.md。 | 2026-12-01 |
 | [qq-bridge-nexus v0.4.0](<release/RELEASE_NOTES_v0.4.0.md>) | 「项目预设 + 权限档」收成三件事：桥接只向执行体注入一份预设、权限条目名原样透传给执行体、 | 2026-12-01 |
 | [qq-bridge-nexus v0.4.3](<release/RELEASE_NOTES_v0.4.3.md>) | 这一版把两条链路收成了单一来源：会话有唯一标识、一条管道、发言要许可；动作只有一份声明，工具、 | 2026-12-01 |
-| [qq-bridge-nexus v0.4.4](<release/RELEASE_NOTES_v0.4.4.md>) | 这一版没有改代码，改的是文档：从「一篇篇按当时那次改造堆在目录里」变成「按用途分家，索引自动生成」。 | 2026-12-01 |
 
 ## design/
 

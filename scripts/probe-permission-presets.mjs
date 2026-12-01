@@ -12,7 +12,7 @@
 //   4. 归档临时会话。不改任何设置，不运行任何工具。
 //
 // 它**不能**验证的：守卫与闸门是否按沙箱模式放行/拦截（那需要真实模型回合，见
-// docs/DSH_DEPLOYMENT.md 与 RULES.md）。
+// docs/guides/DSH_DEPLOYMENT.md 与 RULES.md）。
 import { PROBE_BASE as BASE, probeCookie, probeRpc, probeWorkspaceDir } from './probe-auth.mjs';
 import { randomUUID } from 'node:crypto';
 

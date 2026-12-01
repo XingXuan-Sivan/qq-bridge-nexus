@@ -1,4 +1,4 @@
-// 统一入站事件（docs/PLATFORM_DECOUPLING.md §3.3）。
+// 统一入站事件（docs/spec/PLATFORM_DECOUPLING.md §3.3）。
 //
 // 插件 transport 负责「把厂商报文变成这个形状」，内核负责**校验并补全**：
 //   · platform / account 只认内核给的值，插件写什么都覆盖掉 —— 否则一个插件可以

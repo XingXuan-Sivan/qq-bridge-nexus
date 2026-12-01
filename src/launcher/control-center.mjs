@@ -123,7 +123,7 @@ function loadOrCreateToken() {
 
 function bridgeConfig() {
   const r = readJsonFile(path.join(ROOT, 'config.json'));
-  if (r.missing) return { exists: false, valid: false, error: '还没有 config.json（尚未部署）。部署时会从 config.example.json 复制并填写；见 docs/DSH_DEPLOYMENT.md 第 7 节。' };
+  if (r.missing) return { exists: false, valid: false, error: '还没有 config.json（尚未部署）。部署时会从 config.example.json 复制并填写；见 docs/guides/DSH_DEPLOYMENT.md 第 7 节。' };
   if (!r.ok || !r.value || typeof r.value !== 'object') return { exists: true, valid: false, error: `config.json 无法解析：${r.error?.message ?? r.error}` };
   return { exists: true, valid: true, value: r.value };
 }

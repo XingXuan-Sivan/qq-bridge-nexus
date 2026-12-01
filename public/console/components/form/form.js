@@ -1,5 +1,5 @@
 // 表单组件：16 个控件工厂 + createForm 内核（取值/校验/条件显示/提交态/脏值）。
-// 设计口径见 docs/CONSOLE_FORMS.md。所有工厂返回 HTML 字符串，与 components/table 的 dataTableHtml 一致；
+// 设计口径见 docs/spec/CONSOLE_FORMS.md。所有工厂返回 HTML 字符串，与 components/table 的 dataTableHtml 一致；
 // 事件绑定、校验、回填交给 createForm()，页面不再自己读 DOM。
 import { esc } from '../../js/ui.js';
 import { alertHtml } from '../alert/alert.js';
@@ -418,7 +418,7 @@ const FIELD_FACTORIES = {
 
 /**
  * 规格渲染：把「字段数据」铺成统一的表单 HTML，再交给 createForm 接管。
- * 见 docs/CONSOLE_FORMS.md §4。spec 里每一项是工厂参数 + `name`（即控件 id）；
+ * 见 docs/spec/CONSOLE_FORMS.md §4。spec 里每一项是工厂参数 + `name`（即控件 id）；
  * `type: 'section'` 开一个新分组，`type: 'callout'` / `'actions'` / `'action'` / `'status'` 直接插入对应块。
  * `span` 表示占几列（默认 1；等于 columns 时整行）。
  * options.layout = 'grid'（默认，铺 .cols 栅格）| 'inline'（不铺栅格，字段直接排在父级 flex 行里，用于工具栏条）。
@@ -562,7 +562,7 @@ function toMinutes(value) {
 
 /**
  * 表单内核：取值类型化、字段与跨字段校验、条件显示、提交态、脏值。
- * 见 docs/CONSOLE_FORMS.md §3。
+ * 见 docs/spec/CONSOLE_FORMS.md §3。
  */
 export function createForm(root, options = {}) {
   if (!root) throw new Error('createForm: 缺少根节点');

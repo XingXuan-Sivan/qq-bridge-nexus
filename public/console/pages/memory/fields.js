@@ -1,5 +1,5 @@
 // 记忆页的字段规格：只有静态输入项写在这里，provider 卡片/最近回忆/本机记忆列表
-// 依赖接口返回，由 page.js 渲染（见 docs/MEMORY_SUBSYSTEM.md §4）。
+// 依赖接口返回，由 page.js 渲染（见 docs/spec/MEMORY_SUBSYSTEM.md §4）。
 // 注意：renderFields 的每一项都要有 name（即控件 id）；custom 的 name 只用于 data-custom，不能和 html 里的 id 重名。
 import { modalHtml } from '../../components/modal/modal.js';
 import { tabsHtml } from '../../components/tabs/tabs.js';

@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// B6 中立消息段（docs/PLATFORM_DECOUPLING.md §3.4）。
+// B6 中立消息段（docs/spec/PLATFORM_DECOUPLING.md §3.4）。
 //
 // 这条回归钉住三件事：
 //   1. 段类型恰好 12 种，且 OneBot 的历史写法（at / record）在边界处被归一；

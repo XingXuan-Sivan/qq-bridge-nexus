@@ -41,7 +41,7 @@ import { createSnowlumaHealth } from './upstream/snowluma-health.mjs';
 // 上游编排的纯策略：DSH 探活/地址重识别节流、SnowLuma 连接参数自愈决策。
 import { resolveConnectionUpdate } from './upstream/snowluma-conn-update.mjs';
 import { hardenDir, manualDirCommand } from './state-acl.mjs';
-// HTTP 边界（docs/HTTP_BOUNDARY.md）：安全响应头集中一处，静态资源守卫在 src/http/static.mjs。
+// HTTP 边界（docs/spec/HTTP_BOUNDARY.md）：安全响应头集中一处，静态资源守卫在 src/http/static.mjs。
 import { SECURITY_HEADERS } from './http/security.mjs';
 import {
   HSTS_HEADER,
@@ -107,7 +107,7 @@ import {
 // 启动平台的 connect（startUserPlatformInbound），以及下面的统一入站管线。
 import { sendAction as dispatchSend, configureUserPlatformBackend, configureUserPlatformInbound, startUserPlatformInbound, transportRegistry, describeBackend, probeBackend, callPrimitive, supportsPrimitive, userPlatformMetadata, resolveSendTarget, activeUserPlatformId, supportsUserCapability, userPlatformMediaSeeds, userPlatformRequestHandler } from './user-side/user-platform.mjs';
 // 入站管线（C3）：收消息只有这一条路 —— 校验 → 准入 → 会话映射 → 唤醒。
-// 顺序写死在管线里（见 docs/PLATFORM_UNIFICATION.md §六），桥接只提供四步的策略。
+// 顺序写死在管线里（见 docs/design/PLATFORM_UNIFICATION.md §六），桥接只提供四步的策略。
 import { INBOUND_DROP, createInboundPipeline } from './user-side/inbound.mjs';
 import { cardText } from './user-side/segments.mjs';
 import { parseApprovalReply } from './admin/approval-reply.mjs';
@@ -199,21 +199,21 @@ import {
 // 0.2.0：社交模型的容器词汇统一叫「会话」（conversation）；入站协议字段 `group_id`、会话 key 的
 // `<平台>:<类型>:<id>` 段、关系状态值 member/left 属协议/文法面，保持不变。
 import { createBridgeExtensions, redactCredentials, memberEventFromNotice, processMemberEvent, checkCrossConversation, queryPresence, queryActivity, permissionCommandSucceeded, createReconnectWatchdog, describeAgentError, agentErrorUserText, isConfigError, ownerRelayConfig, validateOwnerRelay, createOwnerRelayLimiter, createOwnerRelayStore, ownerRelayPromptBlock, ownerRelayResultText, ownerRelayNoticeText, validateOwnerConversationAccess, peekView, conversationRuleResultText, conversationRuleNoticeText } from './bridge-extensions.js';
-// 插件内核：只提供四个稳定钩子与人格 provider 注册表，具体能力全部在 plugins/<id>/（docs/PLUGIN_KERNEL.md）。
+// 插件内核：只提供四个稳定钩子与人格 provider 注册表，具体能力全部在 plugins/<id>/（docs/spec/PLUGIN_KERNEL.md）。
 import { createPluginKernel } from './plugins/kernel.mjs';
 // 内置段落的块化（P4 第一批）：与插件块共用同一套注册表语义，但用自己的预算，避免改变现有 prompt 长度。
 import { createPromptBlockRegistry, PROMPT_BLOCK_PROFILES } from './plugins/prompt-blocks.mjs';
 import { PROMPT_TAGS, TAG_ATTR_VALUES } from './runtime/prompt-vocab.mjs';
 import { assembleParts } from './runtime/prompt-assembly.mjs';
 import { checkContract } from './runtime/prompt-contract.mjs';
-// 记忆 provider 注册表（docs/MEMORY_SUBSYSTEM.md）：注入只选一个 provider，同步直取、异步读预热缓存。
+// 记忆 provider 注册表（docs/spec/MEMORY_SUBSYSTEM.md）：注入只选一个 provider，同步直取、异步读预热缓存。
 import { createMemoryRegistry, normalizeMemoryConfig } from './memory/registry.mjs';
 import { createMemoryIngest } from './memory/ingest.mjs';
 import { createLocalMemory } from './memory/local-store.mjs';
-// 命令注册表（docs/COMMAND_REGISTRY.md）：内置命令收进唯一真源，插件命令后续走同一张表。
+// 命令注册表（docs/spec/COMMAND_REGISTRY.md）：内置命令收进唯一真源，插件命令后续走同一张表。
 import { createCommandRegistry } from './commands/registry.mjs';
 import { createCommandGate } from './commands/gate.mjs';
-// 内置命令的「壳」（元数据 + 参数解析 + 回执文案）与 /api/commands 的响应组装，见 docs/COMMAND_REGISTRY.md。
+// 内置命令的「壳」（元数据 + 参数解析 + 回执文案）与 /api/commands 的响应组装，见 docs/spec/COMMAND_REGISTRY.md。
 import { createBuiltinCommands } from './commands/builtin.mjs';
 import { buildCommandsPayload } from './commands/payload.mjs';
 // 会话重置的清理序列（P7 第三步），deps 见 src/session/reset.mjs 的文件头。
@@ -236,7 +236,7 @@ import { migrateSessionProfiles } from './session/migrate.mjs';
 import { loadSessionState } from './session/store.mjs';
 import { createSessionRegistry } from './session/registry.mjs';
 import { createSessionPolicy } from './session/policy.mjs';
-// 人格三层解析（会话覆盖 → provider → 全局本地卡），见 docs/PERSONA_PROVIDER.md。
+// 人格三层解析（会话覆盖 → provider → 全局本地卡），见 docs/spec/PERSONA_PROVIDER.md。
 import { createPersonaResolver } from './persona-resolve.mjs';
 // 技能清单（§9.2）：只读扫描 skills 目录，产出固定行数的「可用技能」注入块。
 import { createSkillIndex, SKILL_SOURCES } from './skills/index.mjs';
@@ -259,7 +259,7 @@ import { createExtensionHub } from './extensions/hub.mjs';
 import { ensureHubToken, hubTokenMatches } from './extensions/hub-token.mjs';
 import { accountOfConfig, configureKeys, defaultAddress, directTypeOf, formatKey, groupTypeOf, key as buildKey, kindOfKey, parseKey, idOfKey, isGroupKey, isPrivateKey, platformOfKey, shapeOfKey, shapeOfType, withAddress } from './session/key.mjs';
 import { bumpGeneration, canEverRun, canStartUnprompted, checkSend, classifyDirect, currentGrant, describeGrant, isOwnerKey, markTurnOpen, matchKeywordTrigger, openTurn, releaseTurn, setOwnerKey } from './session/admission.mjs';
-// 平台配置（`platforms` 段）：唯一真源。形状校验与派生视图都在这里，见 docs/PLATFORM_UNIFICATION.md §八。
+// 平台配置（`platforms` 段）：唯一真源。形状校验与派生视图都在这里，见 docs/design/PLATFORM_UNIFICATION.md §八。
 import { AGENT_ENDPOINT_KEYS, CONFIG_VERSION, USER_TRANSPORT_KEYS, flatPlatformEntry, flatPlatforms, patchPlatformConfig, resolveConfig, platformViews, platformsForWrite, readPlatforms, setActivePlatform, userInstances } from './config/platforms.mjs';
 // `platforms.active` 的落地（启动期切换运行期平台，两侧 fail-closed）。
 import { activatePlatforms } from './platforms/activate.mjs';
@@ -1298,7 +1298,7 @@ function loadConfig() {
     allowAllWhenEmpty: file.allowAllWhenEmpty === true,
     sendDelayMs: file.sendDelayMs ?? 300,
     questionTimeoutMs: file.questionTimeoutMs ?? 5 * 60 * 1000,
-    // 审批（docs/APPROVALS.md §9）：通知对象、超时、记录条数都在这里，控制台可改。
+    // 审批（docs/spec/PERMISSION_APPROVALS.md §9）：通知对象、超时、记录条数都在这里，控制台可改。
     approvals: normalizeApprovalsConfig(file.approvals),
     consolePort: file.consolePort ?? 3100,
     consoleToken: file.consoleToken ?? '',
@@ -1320,7 +1320,7 @@ function loadConfig() {
     },
     // 内置段落的块化（P4）：按块 id 配 enabled / maxChars。只有显式 false 才关闭，配错一律回落默认。
     promptBlocks: normalizePromptBlocks(file.promptBlocks),
-    // 记忆子系统（docs/MEMORY_SUBSYSTEM.md §3）：注入 provider / provider 开关与上限 / 工具。
+    // 记忆子系统（docs/spec/MEMORY_SUBSYSTEM.md §3）：注入 provider / provider 开关与上限 / 工具。
     // 旧版本把「记忆摘要」配成 promptBlocks['core-digest']，这里兼容读一版：
     // 没写 memory.* 时，把它当成 providers['local-digest'] 的 enabled / maxChars。
     memory: normalizeMemoryConfig(file.memory),
@@ -1484,7 +1484,7 @@ function loadConfig() {
   };
   cfg.limits = {
     // 账号级的发言上限不在这里：归平台调度段的 budget（每个平台可不同），
-    // 见 docs/PLATFORM_PAGES_SPEC.md §2.4；控制台在「调度机制」页改。
+    // 见 docs/spec/PLATFORM_PAGES.md §2.4；控制台在「调度机制」页改。
     initialPromptMaxChars: Number(file.limits?.initialPromptMaxChars ?? cfg.socialV2.initialPromptMaxChars) || 2000,
     // 消息详情与引用解析回给模型的正文上限。够长才读得懂公告/长消息，又不至于把唤醒 prompt 撑爆。
     messageDetailChars: boundedInt(file.limits?.messageDetailChars, 200, 8000, 1200),
@@ -1951,7 +1951,7 @@ function approvalStateLabel(state) {
   return APPROVAL_STATE_LABELS[String(state ?? '')] ?? String(state ?? '未知状态');
 }
 
-/** 审批通知对象：谁被通知到，谁就能决定（docs/APPROVALS.md §3.3）。 */
+/** 审批通知对象：谁被通知到，谁就能决定（docs/spec/PERMISSION_APPROVALS.md §3.3）。 */
 const APPROVAL_TARGETS = ['requester', 'owner', 'admins'];
 const APPROVALS_DEFAULTS = { notify: true, targets: APPROVAL_TARGETS.slice(), timeoutMin: 5, keepRecords: 200 };
 
@@ -2100,7 +2100,7 @@ let mediaSweepTimer = null;
     if (item.kind === 'shared') ensureWorkspaceRoot(workspaceStore.rootOf(item.id));
   }
 
-  // 插件内核（docs/PLUGIN_KERNEL.md §5/§12）：插件出问题只影响它自己，绝不挡住桥接启动。
+  // 插件内核（docs/spec/PLUGIN_KERNEL.md §5/§12）：插件出问题只影响它自己，绝不挡住桥接启动。
   // 命令注册表先于插件内核创建：插件在 activate 里就可能注册命令，内核需要拿到同一个实例。
   const commandRegistry = createCommandRegistry({ log });
   commandRegistry.loadOverrides(cfg.commands ?? {});
@@ -2112,7 +2112,7 @@ let mediaSweepTimer = null;
   // 核心文案的模板：启动时读一次、之后只渲染。模板写错变量名会在这一步抛出来，
   // 而不是等到某次唤醒变成一段空白（见 src/runtime/prompt-texts/registry.mjs）。
   const promptTexts = createPromptTexts({ log });
-  // 记忆 provider（docs/MEMORY_SUBSYSTEM.md §2.1）：内置 local-digest 由自己的 store 实现
+  // 记忆 provider（docs/spec/MEMORY_SUBSYSTEM.md §2.1）：内置 local-digest 由自己的 store 实现
   // 注入（digest）、写回（note）与管理（manage），数据在 state/local-memory.json；
   // 插件 provider（如 soulkit）走异步预热 + 缓存，注入时只读缓存。
   const localMemory = createLocalMemory({
@@ -2538,7 +2538,7 @@ let mediaSweepTimer = null;
     log(`⚠️ 插件内核初始化失败，已跳过：${error?.message ?? error}`);
   }
 
-  // 人格三层解析（docs/PERSONA_PROVIDER.md）：会话覆盖 → provider → 全局本地卡。
+  // 人格三层解析（docs/spec/PERSONA_PROVIDER.md）：会话覆盖 → provider → 全局本地卡。
   // 它是个 const，必须在任何 currentRoleHintV2 调用之前初始化，所以放在 main() 开头附近。
   const personaResolver = createPersonaResolver({
     get plugins() { return plugins; },
@@ -3881,13 +3881,13 @@ let mediaSweepTimer = null;
     log('手动静默已解除：按未读/休眠重排自动唤醒');
   }
   /**
-   * 审批通知收件人（docs/APPROVALS.md §3.3）：由 `config.approvals.targets` 决定。
+   * 审批通知收件人（docs/spec/PERMISSION_APPROVALS.md §3.3）：由 `config.approvals.targets` 决定。
    *
    * 这既是「推给谁」，也是「谁有权决定」的唯一来源——关掉 `notify` 只停推送，
    * 不改变谁能批，否则一静音这条审批就没人能在 QQ 里处理了。
    */
   function notifyTargetsOf(entry) {
-    // 提问只投它所在的会话（docs/QUESTIONS.md §3.4）：别人的会话答不上，也不该被打扰。
+    // 提问只投它所在的会话（docs/spec/QUESTIONS.md §3.4）：别人的会话答不上，也不该被打扰。
     if (entry?.type === 'question') return entry.key ? [entry.key] : [];
     const targets = cfg.approvals?.targets ?? APPROVAL_TARGETS;
     const keys = [];
@@ -4030,7 +4030,7 @@ let mediaSweepTimer = null;
     if ((!prompt.segmented || prompt.problems.length) && !promptStructureReported.has(id)) {
       promptStructureReported.add(id);
       const detail = prompt.problems.length ? prompt.problems.join('；') : '没有分层标记';
-      log(`⚠️ 平台机制说明没有分层（${id}）：${detail}。本次把全文当 resident 投递，请按 docs/PROMPT_BUDGET.md 的分段约定切开`);
+      log(`⚠️ 平台机制说明没有分层（${id}）：${detail}。本次把全文当 resident 投递，请按 docs/spec/PROMPT_BUDGET.md 的分段约定切开`);
     }
     return prompt;
   }
@@ -6181,7 +6181,7 @@ let mediaSweepTimer = null;
         }
         if (req.method === 'GET' && (url.pathname === '/' || url.pathname === '/console/' || url.pathname === '/console')) {
           // 控制台页面在 public/console/ 下（样式/脚本独立文件），首页直接给 index.html。
-          // 路径守卫与 404 语义见 docs/HTTP_BOUNDARY.md。
+          // 路径守卫与 404 语义见 docs/spec/HTTP_BOUNDARY.md。
           const resolved = resolveStaticPath(path.join(ROOT, 'public', 'console'), '/', { prefix: '/' });
           if (!resolved.ok) {
             res.writeHead(404, { 'content-type': 'text/plain; charset=utf-8', ...SECURITY_HEADERS });
@@ -6419,7 +6419,7 @@ let mediaSweepTimer = null;
           }
           return;
         }
-        // 记忆子系统（docs/MEMORY_SUBSYSTEM.md §3/§4）：读状态 + 改配置。
+        // 记忆子系统（docs/spec/MEMORY_SUBSYSTEM.md §3/§4）：读状态 + 改配置。
         // 配置写 config.json 的 memory 段，热更新注册表；provider 的启用与上限也走这里。
         if (req.method === 'GET' && url.pathname === '/api/memory') {
           sendJson({
@@ -16520,7 +16520,7 @@ let mediaSweepTimer = null;
   }
 
   /**
-   * 回答一条提问（docs/QUESTIONS.md §6）：序号由 `questionNumbering` 生成，和通知里显示的是同一套。
+   * 回答一条提问（docs/spec/QUESTIONS.md §6）：序号由 `questionNumbering` 生成，和通知里显示的是同一套。
    * 只认 `答 #N` 开头——裸序号、裸文字当普通聊天，否则群里随口一句「2」就会被当成答案。
    */
   async function handleQuestionReply(key, text, by, reply) {
@@ -16644,7 +16644,7 @@ let mediaSweepTimer = null;
     return `已在群 ${gid} 发送。`;
   }
 
-  // ── 命令注册表（docs/COMMAND_REGISTRY.md）───────────────────────────────
+  // ── 命令注册表（docs/spec/COMMAND_REGISTRY.md）───────────────────────────────
   // 命令的元数据、参数解析与回执文案在 src/commands/builtin.mjs；这里只提供它碰不到的东西：
   // 会话重置的真实清理（resetSession，见下）与几处桥接内部状态。deps 里每个成员都必须是稳定的。
   // 清理序列在 src/session/reset.mjs（可脱离 bridge 单测，新增缓存要在这里登记）。
@@ -16954,7 +16954,7 @@ let mediaSweepTimer = null;
       backfill: Boolean(backfill),
     });
     // 插件入站过滤：默认 filters.inbound=false，关着时这一步是空操作；只观察的插件不受影响。
-    // 只有申请了 inbound:filter 的插件能返回 { drop } / { text }，见 docs/PLUGIN_KERNEL.md §6.2。
+    // 只有申请了 inbound:filter 的插件能返回 { drop } / { text }，见 docs/spec/PLUGIN_KERNEL.md §6.2。
     if (plugins) {
       try {
         const filtered = await plugins.filterInbound({
@@ -17568,7 +17568,7 @@ let mediaSweepTimer = null;
             }
           } else if (event.kind === 'question') {
             if (!key) continue;
-            // 提问进同一条请求总线（docs/QUESTIONS.md §3）：只投提问所在会话，
+            // 提问进同一条请求总线（docs/spec/QUESTIONS.md §3）：只投提问所在会话，
             // 谁在这个会话里谁就能答；部分作答仍是 pending，答完才结算。
             const auditKey = shouldAuditKey(key);
             const safeText = (text) => {

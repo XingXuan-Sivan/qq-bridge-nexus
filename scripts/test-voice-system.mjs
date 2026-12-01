@@ -205,7 +205,7 @@ console.log('## 文档');
   ok(readme.includes('voice-gui.mjs') && readme.includes('voice-cli.mjs'), 'README 含两个语音工具的入口说明');
   ok(/AI 发语音默认关闭/.test(readme), 'README 已知限制说明默认关闭');
   ok(read('docs/README.md').includes('FOLDER_MAP.md'), 'docs/README.md 索引链接到 FOLDER_MAP.md');
-  ok(exists(path.join('docs', 'FOLDER_MAP.md')), 'docs/FOLDER_MAP.md 存在');
+  ok(exists(path.join('docs', 'FOLDER_MAP.md')), 'docs/spec/FOLDER_MAP.md 存在');
 }
 
 console.log('## 独立工具的配置解析（env → voice-tool/config.json → ../qq-bridge/config.json → 默认值）');

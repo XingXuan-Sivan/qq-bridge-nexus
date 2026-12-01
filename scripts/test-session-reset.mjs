@@ -1,4 +1,4 @@
-// 会话重置清理序列的回归（docs/COMMAND_REGISTRY.md §9 / src/session/reset.mjs）。
+// 会话重置清理序列的回归（docs/spec/COMMAND_REGISTRY.md §9 / src/session/reset.mjs）。
 //
 // 这个测试的价值在「漏清」：resetSession 以前写在 bridge.js 里，清理项散落在 58 行中，
 // 新增缓存时很容易只清一部分。现在所有要清的桶都由 deps 显式登记，这里逐桶断言，

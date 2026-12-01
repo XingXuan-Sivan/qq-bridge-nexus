@@ -1,5 +1,5 @@
 // 安全响应头：集中一处，避免各请求分支各写一份导致「有的页面有 CSP、有的没有」。
-// 约定见 docs/HTTP_BOUNDARY.md §3。改这里等于改全部 HTTP 响应，务必跑 test:audit。
+// 约定见 docs/spec/HTTP_BOUNDARY.md §3。改这里等于改全部 HTTP 响应，务必跑 test:audit。
 
 // 控制台已完全外置：主题引导是 /console/js/theme-boot.js，样式全是 <link>，
 // HTML 里不再有内联 <style>/<script> 与 style 属性（2026-11-05 收口），所以这里不再放 'unsafe-inline'。

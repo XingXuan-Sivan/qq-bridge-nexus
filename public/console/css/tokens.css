@@ -163,7 +163,7 @@
   --text-lg:17px;
   --text-xl:20px;
 
-  /* ── 控件标尺（2026-11-06，docs/CONSOLE_FORMS.md §5）──────────────
+  /* ── 控件标尺（2026-11-06，docs/spec/CONSOLE_FORMS.md §5）──────────────
      输入框 / 下拉框 / 开关 / 按钮共用同一高度来源。
      为什么不是 padding 撑高：input 的 9px padding + 13px 字号 ≈ 36px，
      button 的 9px padding + 继承 14px 字号 ≈ 41px，两者靠巧合接近 40 而不是同源，

@@ -1,4 +1,4 @@
-// P3 多实例（docs/EXECUTION_BODY_GENERALIZATION.md §8.5 / §9）。
+// P3 多实例（docs/design/PLATFORM_EXECUTION_BODY.md §8.5 / §9）。
 //
 // 「一个实例 = `platforms.users` 里的一条条目（平台 + 账号）」。这一批把它变成**可装配的东西**，
 // 所以这里钉住的是三个接口而不是某个平台：

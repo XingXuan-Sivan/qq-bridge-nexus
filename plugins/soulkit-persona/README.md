@@ -68,4 +68,4 @@ If-None-Match: "257399a91c:..."   # 可选
 { "ok": true, "mode": "none", "reason": "unbound" }
 ```
 
-契约细节（三层优先级、缓存与降级、控制台）见 [`docs/PERSONA_PROVIDER.md`](../../docs/PERSONA_PROVIDER.md)。
+契约细节（三层优先级、缓存与降级、控制台）见 [`docs/spec/PERSONA_PROVIDER.md`](../../docs/spec/PERSONA_PROVIDER.md)。

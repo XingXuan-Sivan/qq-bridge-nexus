@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// B6 出站链路：插件 transport 与内置平台的两条路（docs/PLATFORM_DECOUPLING.md §5.2 / §5.3）。
+// B6 出站链路：插件 transport 与内置平台的两条路（docs/spec/PLATFORM_DECOUPLING.md §5.2 / §5.3）。
 //
 // 这条回归钉住四件事：
 //   1. 插件不能顶替内置平台（id 冲突拒绝），也不能顶替别的插件的平台（换 owner 拒绝）；
@@ -275,7 +275,7 @@ test('同进程多平台在线：地址里的平台各自生效，既不串号�
   resetTransports();
 });
 
-// C3 的验收点（docs/PLATFORM_UNIFICATION.md §九）：一个**只有插件平台可提供**的平台，
+// C3 的验收点（docs/design/PLATFORM_UNIFICATION.md §九）：一个**只有插件平台可提供**的平台，
 // 从收到发走完整链路，中间不经过 qq 任何一行。这条跑通才叫「新增平台既能收又能发」。
 test('mock 平台端到端（C3）：收 → 校验 → 准入 → 会话映射 → 唤醒 → 发', async () => {
   resetTransports();

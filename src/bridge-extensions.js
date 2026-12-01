@@ -297,7 +297,7 @@ export function createBridgeExtensions({ cfg, stateDir, log, onPanic, onApproval
   }
 
   /**
-   * 审批通知文案（docs/APPROVALS.md §7 定稿）。
+   * 审批通知文案（docs/spec/PERMISSION_APPROVALS.md §7 定稿）。
    *
    * 只有「收件会话 ≠ 发起会话」时才多一行 `会话：<key>`——通知扇出到了 owner 与管理员的私聊，
    * 对方需要知道这条审批属于哪个会话；那一行只放会话 key，不写「群」「私聊」，
@@ -340,7 +340,7 @@ export function createBridgeExtensions({ cfg, stateDir, log, onPanic, onApproval
   }
 
   /**
-   * 提问通知（docs/QUESTIONS.md §6.1）：问题、带序号的选项、一句语法提示。
+   * 提问通知（docs/spec/QUESTIONS.md §6.1）：问题、带序号的选项、一句语法提示。
    * 序号与解析器同源（`questionNumbering`）——两边各算一套就会出现「照着通知回还是答不上」。
    */
   function renderQuestionPrompt(entry, { targetKey = null } = {}) {

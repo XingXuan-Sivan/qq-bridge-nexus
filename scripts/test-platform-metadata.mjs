@@ -1,4 +1,4 @@
-// B7 平台元数据（docs/PLATFORM_DECOUPLING.md §6 的 B7 行）。
+// B7 平台元数据（docs/spec/PLATFORM_DECOUPLING.md §6 的 B7 行）。
 //
 // 控制台 / 健康检查拿到的「有哪些平台、每个平台能做什么」只来自这两个纯查询。
 // 这里钉住四件事：

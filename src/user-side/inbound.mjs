@@ -1,4 +1,4 @@
-// 统一入站管线（docs/PLATFORM_UNIFICATION.md §六，C3）。
+// 统一入站管线（docs/design/PLATFORM_UNIFICATION.md §六，C3）。
 //
 // 顺序不可交换，而且只能有**这一份**实现：
 //

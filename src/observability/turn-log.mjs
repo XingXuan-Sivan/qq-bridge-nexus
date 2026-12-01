@@ -5,7 +5,7 @@
 //   · scheduling.jsonl：按叫醒决策记「为什么叫、等了多久」；
 //   · 本账：按回合记「叫醒之后发生了什么」——结束信号从哪来、用了多少步、调了几次工具。
 //
-// 结束信号三级收敛里的「谁收的尾」靠 `via` 区分（见 docs/MESSAGE_LINK_SPEC.md §5.3）：
+// 结束信号三级收敛里的「谁收的尾」靠 `via` 区分（见 docs/spec/MESSAGE_LINK.md §5.3）：
 // 显式终态（`/api/turn/finish`）/ 平台 turn-end / 租约超时 / 被下一次投递顶掉。
 
 import fs from 'node:fs';

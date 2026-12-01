@@ -1,19 +1,19 @@
 # qq-bridge-nexus v0.1.0
 
-> 本文记录 v0.1.0 时期的模型；现行模型见 [PRESET_PERMISSION_MODEL.md](../PRESET_PERMISSION_MODEL.md)。
+> 本文记录 v0.1.0 时期的模型；现行模型见 [PRESET_PERMISSION_MODEL.md](../spec/PERMISSION_PRESET_MODEL.md)。
 
 首个发布基线。
 
 本仓库起步于 [Derpyu520/qq-bridge](https://github.com/Derpyu520/qq-bridge) `v0.2.0-r3`，此后已整体重构：
 配置模型、接口平台、插件内核、扩展平台、控制台、会话与记忆子系统全部重写；上游时期的版本号（v0.3.0 – v1.1.2）
-不再沿用，原始记录存档在 [`legacy/`](legacy/)。
+不再沿用，原始记录存档在 [`legacy/`（该目录已删除）。
 
 ## 本版内容
 
 ### 配置与运行方案
 
 - **四层配置模型**：用户侧平台 → 行为档案 / Agent 平台 → 能力预设 / 运行方案 → 会话权限级别。全部落在 `profiles/`，
-  旧的 `config/behaviors/`、`config/platform/`、`dsh/agent-presets/` 三处存储已删除，无兼容层。详见 `docs/PROFILES_MODEL.md`。
+  旧的 `config/behaviors/`、`config/platform/`、`dsh/agent-presets/` 三处存储已删除，无兼容层。详见 `docs/spec/PROFILES_MODEL.md`。
 - 内置六条运行方案（`chat` / `social-v1` / `social-v2` / `agent-readonly` / `agent-workspace` / `agent-full`），
   出厂副本放在各目录的 `.defaults/`，控制台可一键还原；`node scripts/check-profiles.mjs` 做目录与引用闭合自检。
 - 注入块注册表：26 块 / 7 槽位 / 3 档案，独立的「注入块」页支持排序、启停、上限、作用域与按会话预览。
@@ -43,7 +43,7 @@
 
 ## 升级 / 安装
 
-这是首次发布，没有从旧版本升级的路径。按 [`docs/DSH_DEPLOYMENT.md`](../DSH_DEPLOYMENT.md) 从零部署：
+这是首次发布，没有从旧版本升级的路径。按 [`docs/guides/DSH_DEPLOYMENT.md`](../guides/DSH_DEPLOYMENT.md) 从零部署：
 
 ```powershell
 npm ci

@@ -1,5 +1,5 @@
 // 记忆页：注入源、provider、本机轻量记忆、工具开关、写回队列与最近活动。
-// 规格见 docs/MEMORY_SUBSYSTEM.md §4；provider 卡片与列表依赖 /api/memory 的返回，由本文件渲染。
+// 规格见 docs/spec/MEMORY_SUBSYSTEM.md §4；provider 卡片与列表依赖 /api/memory 的返回，由本文件渲染。
 import { api } from '../../js/api.js';
 import { esc } from '../../js/ui.js';
 import { tableHtml, dataTableHtml, initDataTables } from '../../components/table/table.js';

@@ -1,4 +1,4 @@
-// 命令注册表回归（docs/COMMAND_REGISTRY.md）。
+// 命令注册表回归（docs/spec/COMMAND_REGISTRY.md）。
 //
 // 钉住的是匹配与边界：最长优先、别名、带参数、元数据条目回退、权限与 scope、
 // 以及「内置先注册者保留」这条冲突规则——它决定插件能不能悄悄抢走 /role。

@@ -1,4 +1,4 @@
-// 插件审计落盘（docs/PLUGIN_KERNEL.md §10）。
+// 插件审计落盘（docs/spec/PLUGIN_KERNEL.md §10）。
 //
 // 用同步追加而不是流：审计只在 activate / 出错 / 超时 / 停用时写，量很小；
 // 同步能保证顺序确定，也不会在进程退出时丢最后几行。

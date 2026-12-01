@@ -124,4 +124,4 @@ public/console/
 
 - 不引框架（Vue/React/Svelte）与打包器：当前体量下收益不抵引入成本，且会破坏「改完刷新即生效」。
 - 不引 CSS 预处理器：变量已用 CSS 自定义属性表达。
-- 不做运行时组件注册（插件 UI 是另一件事，见路线图 §8.4 与 `docs/HTTP_BOUNDARY.md` 的插件 UI 沙箱）。
+- 不做运行时组件注册（插件 UI 是另一件事，见路线图 §8.4 与 `docs/spec/HTTP_BOUNDARY.md` 的插件 UI 沙箱）。

@@ -199,7 +199,7 @@ if (!files.length) {
   process.exit(2);
 }
 
-const allowRe = rules.allowPaths.map((p) => (p.includes('*') ? globToRe(p) : new RegExp(`^${p.replace(/[.+^${}()|[\]\\]/g, '\\$&')}`)));
+const allowRe = rules.allowPaths.map((p) => (p.includes('*') ? globToRe(p) : new RegExp(`(^|/)${p.replace(/[.+^${}()|[\]\\]/g, '\\$&')}`)));
 const denyFileRes = rules.denyFiles.map((p) => ({ glob: p, re: globToRe(p) }));
 
 const findings = [];

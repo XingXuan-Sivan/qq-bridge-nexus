@@ -166,7 +166,7 @@ owner 与管理员名单（`owner` / `admins`）的字段与命令可用范围�
 ## 提示词投递与体量观测（`promptDelivery` / `behaviorPrompt` / `limits.promptBlocks`）
 
 平台话术与行为约束不再每轮全量重发：同会话第一次给全文，之后只给一行引用。
-口径与验收指标见 [PROMPT_BUDGET.md](../PROMPT_BUDGET.md)，控制台入口是「注入块」页。
+口径与验收指标见 [PROMPT_BUDGET.md](../spec/PROMPT_BUDGET.md)，控制台入口是「注入块」页。
 
 | 字段 | 默认 | 说明 |
 | --- | --- | --- |

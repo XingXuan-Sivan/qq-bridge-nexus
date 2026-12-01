@@ -4,7 +4,7 @@
 // 的动作都走 deps 注入——`/reset` 那 30 个内存态与 4 个定时器仍是 bridge.js 自己的事，
 // 由 `session.reset(key)` 承担。这样本模块不 import 桥接的任何东西，可以用假 deps 单测。
 //
-// 契约见 docs/COMMAND_REGISTRY.md；注册表见 ./registry.mjs。
+// 契约见 docs/spec/COMMAND_REGISTRY.md；注册表见 ./registry.mjs。
 
 /**
  * @param {{

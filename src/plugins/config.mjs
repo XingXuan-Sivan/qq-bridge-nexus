@@ -1,4 +1,4 @@
-// plugins.json 的读取、默认值与边界校验（docs/PLUGIN_KERNEL.md §4）。
+// plugins.json 的读取、默认值与边界校验（docs/spec/PLUGIN_KERNEL.md §4）。
 //
 // 三条规矩：
 //   1. 文件不存在 = 用默认值，不是错误（新克隆的仓库不该因此启动失败）。

@@ -1,4 +1,4 @@
-// 人格 provider 注册表与缓存策略（docs/PERSONA_PROVIDER.md）。
+// 人格 provider 注册表与缓存策略（docs/spec/PERSONA_PROVIDER.md）。
 //
 // 两层职责分得很开：
 // - provider 只回答「这个会话现在该用哪张卡」——有没有卡、卡是什么、ETag 是多少；

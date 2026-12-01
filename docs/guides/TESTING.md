@@ -92,7 +92,7 @@ node scripts/test-preset-local-tools.mjs
 | --- | --- |
 | 执行体权限目录里有哪些条目、`commands/execute "/permission …"` 是否生效、prompt 不执行斜杠命令 | `npm run probe:permission`（需 DSH 运行；条目名由执行体给出，桥接不预设） |
 | SnowLuma 实际推送的成员通知字段 | `npm run probe:member-events -- 300`（只读、默认打码） |
-| 入群唤醒、熟人认出、审批消息里的参数展示 | 见 [../DSH_DEPLOYMENT.md](../DSH_DEPLOYMENT.md) 第 11 节 |
+| 入群唤醒、熟人认出、审批消息里的参数展示 | 见 [../DSH_DEPLOYMENT.md](./DSH_DEPLOYMENT.md) 第 11 节 |
 | **审批闸门在真实 DSH 上是否弹审批** | 让 Agent 做一次越过沙箱的操作，必须先收到「🔐 审批 #n」 |
 | 控制台的紧急关闭按钮 | 浏览器手测（Playwright 回归见下节；契约基线仍是 2026-11 录的，16 条待重录，别拿它当准） |
 - `node scripts/test-media-cards.mjs`：卡片段（五个业务字段的上限、人话渲染）与 QQ 的 `json`/`xml`/`light_app` 解析、`node`/`forward` 同形归一。

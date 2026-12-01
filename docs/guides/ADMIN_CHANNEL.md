@@ -55,7 +55,7 @@
 
 ## 三、请求与审批
 
-完整规格见 [`docs/APPROVALS.md`](../APPROVALS.md)（审批与平台请求）与 [`docs/QUESTIONS.md`](../QUESTIONS.md)（提问）：一条链路同时处理 agent 的工具审批、agent 发起的提问、平台发起的系统请求（加好友 / 入群）。
+完整规格见 [`docs/spec/PERMISSION_APPROVALS.md`](../spec/PERMISSION_APPROVALS.md)（审批与平台请求）与 [`docs/spec/QUESTIONS.md`](../spec/QUESTIONS.md)（提问）：一条链路同时处理 agent 的工具审批、agent 发起的提问、平台发起的系统请求（加好友 / 入群）。
 
 ### 3.1 通知
 

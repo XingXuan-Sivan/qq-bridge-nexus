@@ -2,7 +2,7 @@
 //
 // 一个 transport 就是一份「能发送的最小实现」：`send({ address, segments, opts })`。
 // 它替换的是**网络与协议**，替换不了策略：段校验、能力降级、准入都在内核里做，
-// transport 拿到的已经是分好条、降完级的段（docs/PLATFORM_DECOUPLING.md §5.3）。
+// transport 拿到的已经是分好条、降完级的段（docs/spec/PLATFORM_DECOUPLING.md §5.3）。
 //
 // 与 src/user-side/runtime-registry.mjs 的分工：
 //   · runtime-registry 住**内置**平台（src/user-side/adapters/ 下，随仓库发布）；

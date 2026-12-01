@@ -1,6 +1,6 @@
 # qq-bridge-nexus v0.2.0
 
-> 本文记录 v0.2.0 时期的模型；现行模型见 [PRESET_PERMISSION_MODEL.md](../PRESET_PERMISSION_MODEL.md)。
+> 本文记录 v0.2.0 时期的模型；现行模型见 [PRESET_PERMISSION_MODEL.md](../spec/PERMISSION_PRESET_MODEL.md)。
 
 内核不再认识具体平台：**平台解耦（B0–B8）**、**平台统一（C1–C9）**、**执行体通用化（P0–P6）**三批同版发布。
 
@@ -10,7 +10,7 @@
 
 - 两侧适配器：地址模型 `platform[@account]:type:id`，多平台并存不串号；中立消息段与统一入站事件。
 - 插件可接管连接（`transport:provide`），控制台元数据化，社交模型容器统一为「会话」。
-- 详见 `docs/PLATFORM_DECOUPLING.md`。
+- 详见 `docs/spec/PLATFORM_DECOUPLING.md`。
 
 ### 平台统一（C1–C9）
 
@@ -18,7 +18,7 @@
 - **配置 v2**：`platforms.active` / `platforms.users` / `platforms.agents`；`platform.*` / `snowluma.*` / `dsh.*` 三个顶层键一次性迁入后删除，不留别名双读。
 - **`AgentPort` 窄契约 + DSH / ACP 双实现**：ACP 自带连接层与 `createRuntime`，与 DSH 同过 `RUNTIME_MEMBERS` 校验，可在「全局配置 › 运行」里切成默认执行体（C6.5 已核销）。
 - **控制台界面 IA**：平台页（清单 + 分栏 + 能力 / 行为 / 配置）、运行方案页；用户侧多入站实例，每实例一条管线，条目级 `enabled` 开关，入站状态（`inboundState` / `outbound` / `rawEvent`）读注册表。
-- 详见 `docs/PLATFORM_UNIFICATION.md`。
+- 详见 `docs/design/PLATFORM_UNIFICATION.md`。
 
 ### 执行体通用化（P0–P6）
 
@@ -27,7 +27,7 @@
 - **直通运行期**：提示注入四通道（`none` / `prefix` / `system` / `tool`），`system` 未被执行体认领时降级为 `prefix` 并记 `passthrough_degraded` 审计；权限权威两分，`agent` 权威下桥接不钉不回。
 - **会话详情一条给全**：`GET /api/sessions/<key>/agent`；代改对端档位 `POST /api/sessions/<key>/permission` 写后回读核对，不一致按 502 报错，`danger-full-access` 既不列也不接收。
 - **界面**：会话详情「执行体与权限」卡、全局配置「执行体」卡（模型卡按 `models` 能力位门控）、方案页「应用方式 / 权限权威」两列与只读生效方式块、平台详情能力位矩阵三行。
-- 详见 `docs/EXECUTION_BODY_GENERALIZATION.md`。
+- 详见 `docs/design/PLATFORM_EXECUTION_BODY.md`。
 
 ### 配置与文档
 

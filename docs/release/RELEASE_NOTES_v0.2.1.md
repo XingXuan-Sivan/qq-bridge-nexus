@@ -1,6 +1,6 @@
 # qq-bridge-nexus v0.2.1
 
-> 本文记录 v0.2.1 时期的模型；现行模型见 [PRESET_PERMISSION_MODEL.md](../PRESET_PERMISSION_MODEL.md)。
+> 本文记录 v0.2.1 时期的模型；现行模型见 [PRESET_PERMISSION_MODEL.md](../spec/PERMISSION_PRESET_MODEL.md)。
 
 消息调度内核上线，同时把「带出厂副本的配置」统一成一套契约：字段与默认值只有一处、内置由出厂副本判定、行为档案存全量快照。
 
@@ -13,7 +13,7 @@
 - **双桶预算**：`direct` 容量 3（每 20s 回填 1）、`ambient` 容量 6（每 300s 回填 1）。`direct` 打空改为照常投递并记 `directOverflow`；`ambient` 打空转 `pendingAmbient` 按回填时间搭车重试；时钟类原因不耗预算。
 - **三态收尾**：`explicitAck` → `unreadStill` → `overflowed`，turn-end 一次性消费暂存队列并合并成一次唤醒；未读溢出不再静默跨过，下一次唤醒写明条数与 seq 范围。
 - **堆积触达**：无人点名但积压到阈值（3 条）且安静够久（60s）时补一次 `ambient` 唤醒，提示词写明来由并允许不接话。
-- 规格见 `docs/MESSAGE_PACING.md`。
+- 规格见 `docs/spec/MESSAGE_PACING.md`。
 
 ### 配置资源统一
 

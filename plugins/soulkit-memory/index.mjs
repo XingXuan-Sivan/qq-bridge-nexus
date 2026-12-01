@@ -1,4 +1,4 @@
-// soulkit 记忆 provider（docs/MEMORY_SUBSYSTEM.md §2.1）。
+// soulkit 记忆 provider（docs/spec/MEMORY_SUBSYSTEM.md §2.1）。
 //
 // 只做一件事：把 soulkit 的 `POST /api/recall` 翻译成 memory-provider/1。
 // 缓存、超时、单飞、截断、失败静默全部在内核的注册表里——这里再写一套就会有两份 TTL、

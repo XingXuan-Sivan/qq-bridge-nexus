@@ -1,4 +1,4 @@
-// 桥接命令注册表（契约见 docs/COMMAND_REGISTRY.md）。
+// 桥接命令注册表（契约见 docs/spec/COMMAND_REGISTRY.md）。
 //
 // 这里只做三件事：匹配、权限、元数据。handler 由调用方提供（内置在 bridge.js，
 // 插件在自己的 index.mjs），模块本身不 import 桥接的任何东西——否则又会变成一个

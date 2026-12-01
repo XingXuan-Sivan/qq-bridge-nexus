@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// C3 统一入站管线（docs/PLATFORM_UNIFICATION.md §六）。
+// C3 统一入站管线（docs/design/PLATFORM_UNIFICATION.md §六）。
 //
 // 这条回归钉的是**顺序**，不是「能不能跑通」：
 //   校验 → 准入 → 会话映射 → 唤醒

@@ -70,4 +70,4 @@ gh release create 0.3.1 ../release/qq-bridge-nexus-v0.3.1.zip ../release/qq-brid
 
 ## 5. 发布后
 
-部署时把仓库地址 https://github.com/XingXuan-Sivan/qq-bridge-nexus 和 `docs/DSH_DEPLOYMENT.md` 交给 DSH agent 即可。
+部署时把仓库地址 https://github.com/XingXuan-Sivan/qq-bridge-nexus 和 `docs/guides/DSH_DEPLOYMENT.md` 交给 DSH agent 即可。

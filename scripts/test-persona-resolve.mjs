@@ -1,4 +1,4 @@
-// 人格三层解析回归（docs/PERSONA_PROVIDER.md §4）。
+// 人格三层解析回归（docs/spec/PERSONA_PROVIDER.md §4）。
 //
 // 钉住的是「优先级」而不是具体 provider：provider（外部，第一来源）→ 会话本地卡 → 全局本地卡，
 // 以及两个容易写错的分支：off 必须硬覆盖 provider；provider 没卡时才回落本地。

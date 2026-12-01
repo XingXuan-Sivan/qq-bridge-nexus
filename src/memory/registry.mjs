@@ -2,7 +2,7 @@
 //
 // 与 persona 注册表同构：插件内核负责 staging → commit（activate 成功才调用这里的
 // register），停用/重载按 pluginId 注销；这里只管「运行时有哪些 provider、注入哪一个、
-// 缓存与状态」。设计见 docs/MEMORY_SUBSYSTEM.md §2.1。
+// 缓存与状态」。设计见 docs/spec/MEMORY_SUBSYSTEM.md §2.1。
 //
 // 两条取数路径：
 // - sync provider（如内置 local-digest）：注入时直接 fetchSync，必须快、不发网络请求。

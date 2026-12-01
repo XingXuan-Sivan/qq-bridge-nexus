@@ -61,7 +61,7 @@ prompt:
       recommended: [anti-ai, agency, when-to-speak, no-host, openers, pacing, quoting, stickers, presence, memory-hygiene, learn-from-group]
       maxChars: 8000
 # 调度：两档预设之一（social-v1 即时反应 / social-v2 稀疏唤醒 + 在场），其余旋钮见
-# docs/SCHEDULING_SPEC.md §5。行为决定「要不要回」，调度决定「这次唤醒值不值得开回合」。
+# docs/spec/SCHEDULING_SPEC.md §5。行为决定「要不要回」，调度决定「这次唤醒值不值得开回合」。
 scheduling:
   preset: social-v2
 behavior:

@@ -1,4 +1,4 @@
-﻿// 审批通知文案与已处理记录（src/bridge-extensions.js + docs/APPROVALS.md §7）。
+﻿// 审批通知文案与已处理记录（src/bridge-extensions.js + docs/spec/PERMISSION_APPROVALS.md §7）。
 //
 // 文案是审批人与桥接之间唯一的协议：编号、会话 key、回复写法、超时语义都在这里，
 // 所以逐条钉住，不靠集成测试间接验证。

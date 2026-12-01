@@ -84,7 +84,7 @@ const tests = [
   'test-console-form-fields.mjs',
   // 扩展 catalog（P1）：技能/MCP 统一视图、真工具数的缓存与错误隔离
   'test-extension-catalog.mjs',
-  // HTTP 边界（docs/HTTP_BOUNDARY.md）：静态资源穿越/符号链接/扩展名白名单，未启用与未知端点 404
+  // HTTP 边界（docs/spec/HTTP_BOUNDARY.md）：静态资源穿越/符号链接/扩展名白名单，未启用与未知端点 404
   'test-http-boundary.mjs',
   // 语音系统整体结构检查（入口/依赖/端点/开关/文档一致性）
   'test-voice-system.mjs',

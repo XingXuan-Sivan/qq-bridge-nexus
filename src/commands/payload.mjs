@@ -1,6 +1,6 @@
 // /api/commands 的响应体（P7 第二步从 bridge.js 抽出的组装逻辑）。
 //
-// 三个来源分开返回，页面自己标来源；桥接不假装能管 DSH 的命令与工具（见 docs/COMMAND_REGISTRY.md）。
+// 三个来源分开返回，页面自己标来源；桥接不假装能管 DSH 的命令与工具（见 docs/spec/COMMAND_REGISTRY.md）。
 // 这里只做分组与常量清单，不碰注册表的内部结构——入参就是 registry.list() 的结果数组。
 
 /** DSH 自己的斜杠命令：桥接只在特定时机调用，执行方是 DSH。 */

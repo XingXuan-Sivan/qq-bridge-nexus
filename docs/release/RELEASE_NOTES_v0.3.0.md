@@ -1,6 +1,6 @@
 # qq-bridge-nexus v0.3.0
 
-> 本文记录 v0.3.0 时期的模型；现行模型见 [PRESET_PERMISSION_MODEL.md](../PRESET_PERMISSION_MODEL.md)。
+> 本文记录 v0.3.0 时期的模型；现行模型见 [PRESET_PERMISSION_MODEL.md](../spec/PERMISSION_PRESET_MODEL.md)。
 
 内核与平台彻底分家：入站事件、出站动作、工具面、预设四处都不再认识具体平台；
 控制台的平台配置、会话详情、价目卡按「声明面能回答的问题」重排。

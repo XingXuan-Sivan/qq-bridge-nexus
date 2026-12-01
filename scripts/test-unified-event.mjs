@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// B6 统一入站事件（docs/PLATFORM_DECOUPLING.md §3.3）。
+// B6 统一入站事件（docs/spec/PLATFORM_DECOUPLING.md §3.3）。
 //
 // 这条回归的重点不是「能不能校验」，而是**谁能决定 platform**：
 // 插件 transport 产出的事件里写 `platform: 'qq'` 必须被内核覆盖掉，否则一个插件

@@ -1,6 +1,6 @@
 // 统一出站：`sendAction(address, segments, opts)` 是内核唯一的发送出口。
 //
-// 一次调用把三件事收在一处（docs/PLATFORM_DECOUPLING.md §5.3）：
+// 一次调用把三件事收在一处（docs/spec/PLATFORM_DECOUPLING.md §5.3）：
 //   1. 段校验 → 按当前平台的 capabilities 降级（degradeSegments）；
 //   2. 选实现：插件 transport 优先，其次内置平台适配器的 send；
 //   3. 把**已经分好条、降完级的段**交给实现，实现看不到原始文本与配置。

@@ -7,7 +7,7 @@
 //   · 权限预设 = 沙箱模式（read-only / workspace-write / danger-full-access）+ 审批策略（ask / never）。
 //     dsh-base 默认表：workspace-write(ask)、danger-full-access(never)。
 //   · 预设表只能通过 profile 的 cordis.patch.yml 覆盖 `id: permission` 行的 config 来扩展；
-//     桥接**不写**这张表，用户目录里有什么就用什么（见 docs/PRESET_PERMISSION_MODEL.md）。
+//     桥接**不写**这张表，用户目录里有什么就用什么（见 docs/spec/PERMISSION_PRESET_MODEL.md）。
 //   · 单个会话的权限只能通过 `commands/execute(sessionId, "/permission <名字>")` 设置
 //     （与 DSH 官方 Web UI 的做法相同）；session.create 没有权限参数。
 //   · `sessions.prompt` 不解析斜杠命令：用户发来的 "/permission ..." 文字只会作为普通文本进模型。

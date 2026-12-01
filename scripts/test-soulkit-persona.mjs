@@ -1,4 +1,4 @@
-// soulkit 人格适配器回归（docs/PERSONA_PROVIDER.md）。
+// soulkit 人格适配器回归（docs/spec/PERSONA_PROVIDER.md）。
 //
 // 适配器只做协议翻译：端点、参数、三态映射、标题行剥离、ETag 透传。
 // 这里用假 ctx，不连 soulkit、不碰磁盘——真实网络行为由 soulkit 自己的测试覆盖。

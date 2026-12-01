@@ -12,7 +12,7 @@
 //   renderProfileSync() 唤醒/前导提示词，只做单块上限，总量只观测不裁；
 //   renderBlockSync()   单独取一块（消息快照这类由调用方拼位置的段）。
 //
-// 修改已有块的三个动作（插件用，见 docs/PROMPT_STRUCTURE_SPEC.md §10）：
+// 修改已有块的三个动作（插件用，见 docs/design/PROMPT_STRUCTURE_SPEC.md §10）：
 //   registerBlock  新增一块，进自己声明的类别；
 //   override       整段替换或本轮不投，每块只允许一个；
 //   decorate       在目标块上做变换或前后补话，可多个，按 order + pluginId 排序。

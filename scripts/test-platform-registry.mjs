@@ -1,4 +1,4 @@
-// C1 平台统一注册表（docs/PLATFORM_UNIFICATION.md §七）。
+// C1 平台统一注册表（docs/design/PLATFORM_UNIFICATION.md §七）。
 //
 // 注册表要回答的那个问题只有一个：「我接了哪些平台、能不能用、哪里坏了」。
 // 它把四处来源合成一张表，所以这里钉住的是**合成规则与诊断**，不是各来源本身

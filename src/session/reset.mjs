@@ -11,7 +11,7 @@
 //   3. 最后才停 DSH 侧工作与归档会话（这两步是网络调用，失败只记日志），
 //      再回执「已重置会话」。反过来会在清理没做完时就让用户看到成功。
 //
-// 契约见 docs/COMMAND_REGISTRY.md §9 与 docs/PLUGIN_KERNEL.md 的会话章节。
+// 契约见 docs/spec/COMMAND_REGISTRY.md §9 与 docs/spec/PLUGIN_KERNEL.md 的会话章节。
 
 import { sessionIdOf } from './ref.mjs';
 

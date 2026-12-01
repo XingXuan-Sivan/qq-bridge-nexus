@@ -362,7 +362,7 @@ await test('offline wake replay builds a fresh snapshot with the current session
 });
 
 // 原用例是「reserved2 的离线队列不能串进聊天会话」。reserved2 / 聊天模式这层模式闸门已随
-// 统一会话模型删除（见 docs/SESSION_UNIFICATION.md），覆盖点转移到「排队中的唤醒在真正投递时
+// 统一会话模型删除（见 docs/design/SESSION_UNIFICATION.md），覆盖点转移到「排队中的唤醒在真正投递时
 // 仍要过一遍准入」：准入不放行就不投，自然也不会串到任何会话。
 await test('a queued wake is re-checked against access when it is finally delivered', async ({ h, append }) => {
   append('queued while offline');

@@ -1,7 +1,7 @@
 /**
  * 管理员名单与能力判定（纯函数）。
  *
- * 设计约束（见 docs/SESSION_SUBSYSTEM.md §10）：
+ * 设计约束（见 docs/spec/SESSION_SUBSYSTEM.md §10）：
  *   · owner 永远拥有全部能力；管理员只拿显式 caps，且不能改名单与控制台令牌。
  *   · 命令的可执行性由命令自己申报的权限档（all / admin / owner）决定，名单不携带级别。
  *   · owner 与名单都按**地址**（平台 + 账号 + id）比对，不按裸 id：同一个号码在不同账号下

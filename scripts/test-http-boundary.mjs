@@ -1,4 +1,4 @@
-// HTTP 边界回归（docs/HTTP_BOUNDARY.md §1/§2/§6）：
+// HTTP 边界回归（docs/spec/HTTP_BOUNDARY.md §1/§2/§6）：
 // 锁住「静态资源只允许根内白名单扩展名的真实文件」，以及穿越失败一律 404、不回显路径。
 import assert from 'node:assert/strict';
 import fs from 'node:fs';

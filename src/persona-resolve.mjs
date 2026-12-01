@@ -1,4 +1,4 @@
-// 人格的三层解析（docs/PERSONA_PROVIDER.md §4）：
+// 人格的三层解析（docs/spec/PERSONA_PROVIDER.md §4）：
 //
 //   L1 会话覆盖：/role 选的本会话卡（或显式 off）
 //   L2 外部 provider：soulkit 按会话返回的卡

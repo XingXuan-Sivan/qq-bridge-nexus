@@ -8,7 +8,7 @@
 > Version state: **0.2.0 is released on `main` (2026-11-15)**: user-side / agent-side platform decoupling (B0–B8),
 > platform unification (C1–C9) and execution-body generalization (P0–P6) all ship in this version.
 > It turns one QQ account into an "AI group member" driven by DeepSeek Harness (DSH) agents, and runs on **Windows, macOS and Linux**.
-> Most documentation is in Chinese: the step-by-step deployment guide is [docs/DSH_DEPLOYMENT.md](docs/DSH_DEPLOYMENT.md), the changelog is [CHANGELOG.md](CHANGELOG.md),
+> Most documentation is in Chinese: the step-by-step deployment guide is [docs/guides/DSH_DEPLOYMENT.md](docs/guides/DSH_DEPLOYMENT.md), the changelog is [CHANGELOG.md](CHANGELOG.md),
 > and the documentation index is [docs/README.md](docs/README.md).
 > Issues and release downloads: this repository's Issues / Releases.
 
@@ -18,7 +18,7 @@ QQ friends/groups become DSH conversations, and agent replies (including questio
 
 | Feature | In one line | Doc (Chinese) |
 | --- | --- | --- |
-| **Windows + macOS + Linux** | Windows / Linux use SnowLuma 2.x or NapCat as the QQ backend, macOS uses NapCat; all three have a no-window way to start | [DSH_DEPLOYMENT.md](docs/DSH_DEPLOYMENT.md) |
+| **Windows + macOS + Linux** | Windows / Linux use SnowLuma 2.x or NapCat as the QQ backend, macOS uses NapCat; all three have a no-window way to start | [DSH_DEPLOYMENT.md](docs/guides/DSH_DEPLOYMENT.md) |
 | **Interface platform** | `interface-platform/` (in this repo): a unified access layer between the bridge and QQ backends. Discovers accounts from the backend's folder, can serve SnowLuma and NapCat at the same time, and leaves room for WeChat / Discord / KOOK connectors later | [interface-platform/README.md](interface-platform/README.md) |
 | **Control center** | One local web page for the bridge, the interface platform and the QQ backends: start/stop buttons (QQ backends are only ever started by you), version and update checks, the NapCat login QR code shown right on the page, an overall status bar | [CONTROL_CENTER.md](docs/guides/CONTROL_CENTER.md) |
 | Cross-group identity | People are identified by QQ number only — same person, different group nicknames, still one person; same nickname, different numbers, never merged | [CONTINUITY.md](docs/guides/CONTINUITY.md) |
@@ -76,7 +76,7 @@ Optional: `npm run test:audit` (offline self-check), `npm run admin:totp-setup` 
 the interface platform and the QQ backend it started). After updating or moving the project, run `npm run mac-app` again on macOS, or `npm run linux-service -- --enable` on Linux.
 Don't start the bridge with `start.bat` / `npm start` while the control center is also running it.
 
-The full guide for a DSH agent (checks, expected output, common errors, update / backup / rollback) is **[docs/DSH_DEPLOYMENT.md](docs/DSH_DEPLOYMENT.md)**.
+The full guide for a DSH agent (checks, expected output, common errors, update / backup / rollback) is **[docs/guides/DSH_DEPLOYMENT.md](docs/guides/DSH_DEPLOYMENT.md)**.
 
 ## Architecture
 
@@ -132,7 +132,7 @@ qq-bridge-nexus/            # the cloned folder is named dsh-qq
   artifacts/<agent-platform>/ # build outputs of that platform's adapters (currently only dsh/)
   roles/                     # persona cards
   scripts/                   # setup, tests and helper scripts
-  docs/                      # documentation (index: docs/README.md; folder map: docs/FOLDER_MAP.md)
+  docs/                      # documentation: spec/ (current contracts), guides/, design/ (dev branch only), release/, archive/; index: docs/README.md
   state/                     # runtime data (not in repo)
 ```
 

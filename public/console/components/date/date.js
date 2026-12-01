@@ -5,7 +5,7 @@
  * 所以可见控件是文本框（可粘贴、可整段输入），日历按钮背后挂一个隐藏的原生 date 输入，
  * 需要面板时把它 showPicker() 出来，选完再回填文本。
  *
- * 约定（见 docs/CONSOLE_FORMS.md）：文本框的 id 就是业务 id，页面照常读它的 value（YYYY-MM-DD）；
+ * 约定（见 docs/spec/CONSOLE_FORMS.md）：文本框的 id 就是业务 id，页面照常读它的 value（YYYY-MM-DD）；
  * 隐藏的原生输入用 data-date-native="<业务 id>" 关联，不参与表单读取。
  */
 

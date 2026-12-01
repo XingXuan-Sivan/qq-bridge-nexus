@@ -1,6 +1,6 @@
 // 记忆写回（ingest）队列：把会话里的 user / assistant 文本攒成事件，批量写给记忆服务。
 //
-// 设计取舍（docs/MEMORY_SUBSYSTEM.md S5）：
+// 设计取舍（docs/spec/MEMORY_SUBSYSTEM.md S5）：
 // - 默认关闭：写回会把对话文本发给外部服务，必须由用户显式打开；
 // - 关闭时一行都不发，连队列也不建（audit 断言「关闭时无外发请求」）；
 // - 队列落盘到 state/，soulkit 停机或桥接重启不丢；成功才删；

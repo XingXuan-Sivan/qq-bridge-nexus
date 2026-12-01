@@ -27,7 +27,7 @@ function listCardsHtml() {
   return [
     cardHtml({
       title: '桥接插件',
-      description: '可以启用 / 停用 / 重载单个插件，启用状态会写回配置、重启后保持；改配置进卡片上的「配置」。插件放在 <code>plugins/&lt;id&gt;/</code>，设计与权限见 <code>docs/PLUGIN_KERNEL.md</code>；首个示例是 <code>soulkit-persona</code>（人格 provider，默认关闭）。',
+      description: '可以启用 / 停用 / 重载单个插件，启用状态会写回配置、重启后保持；改配置进卡片上的「配置」。插件放在 <code>plugins/&lt;id&gt;/</code>，设计与权限见 <code>docs/spec/PLUGIN_KERNEL.md</code>；首个示例是 <code>soulkit-persona</code>（人格 provider，默认关闭）。',
       body: `<div data-plugins-fields="toolbar"></div>
       <div data-plugins-fields="list"></div>`,
     }),

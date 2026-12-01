@@ -1,7 +1,7 @@
 /**
  * 会话标识（session key）：`<platform>[@<account>]:<type>:<id>`，例如 `qq:group:100000003`。
  *
- * 四个维度各自解决一个具体问题（规格见 docs/SESSION_UNIFICATION.md §4）：
+ * 四个维度各自解决一个具体问题（规格见 docs/design/SESSION_UNIFICATION.md §4）：
  *   - platform：哪个用户侧平台。必须显式写出，解析层不做任何默认平台回落——
  *     一旦替调用方猜平台，同一个会话就会在磁盘上分裂成多份，而解析仍然“成功”。
  *   - account：同一平台上的哪个账号。省略 = 该平台的默认账号。

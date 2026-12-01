@@ -46,7 +46,7 @@
 | 13 | `scripts/test-preset-local-tools.mjs` | 删掉自带的模糊抽取器，改用 §3 的唯一实现；名单同步 | §3 |
 | 14 | `scripts/test-audit.mjs` | 清单加入 2 个新脚本（28 → 30） | §6 |
 | 15 | 版本身份：`package.json`、`package-lock.json`、两个插件包、三个 MCP serverInfo | 0.1.7 → **0.2.0** | §6 |
-| 16 | 文档：`README.md`、`README.en.md`、`RULES.md`、`docs/FOLDER_MAP.md`、`docs/guides/DSH_SETUP.md`、`docs/guides/SECURITY_BASELINE.md`、`docs/guides/PROJECT_GUIDE.md` | 版本行、preset 安装位置、鉴权说明、脚本清单、过期清单 | §6 |
+| 16 | 文档：`README.md`、`README.en.md`、`RULES.md`、`docs/spec/FOLDER_MAP.md`、`docs/guides/DSH_SETUP.md`、`docs/guides/SECURITY_BASELINE.md`、`docs/guides/PROJECT_GUIDE.md` | 版本行、preset 安装位置、鉴权说明、脚本清单、过期清单 | §6 |
 
 ---
 
@@ -255,7 +255,7 @@ schema 接受全部 mode 拼写、**不再出现 `settings.register`**（只看�
 | --- | --- |
 | `README.md` / `README.en.md` | 版本行停在 0.1.7；`README.en.md` 更旧，仍停在 v0.1.5，且**仍在介绍已删除的 `start_snowluma`/`stop_snowluma`**；preset 安装位置写成已废弃的 `~/.dsh/.agent-presets/`；`dsh.authToken` 说明仍在讲"从 guard 日志自动发现" |
 | `docs/guides/DSH_SETUP.md` | 同上（preset 位置、命名空间机制、401 排查步骤）；断言项数 45 → 65；EPERM 的说明改为"显式跳过" |
-| `docs/FOLDER_MAP.md` | 脚本数、被删/新增脚本、探针状态 |
+| `docs/spec/FOLDER_MAP.md` | 脚本数、被删/新增脚本、探针状态 |
 | `docs/guides/SECURITY_BASELINE.md` | 守卫两道闸门与对账工具；回归清单脚本数与新增命令 |
 | `RULES.md` | preset 修改说明指向已废弃目录 |
 | `docs/guides/PROJECT_GUIDE.md` | 它是历史说明书（文首自带"已过时"清单），补了第 3、4 条：preset 机制、鉴权链路 |

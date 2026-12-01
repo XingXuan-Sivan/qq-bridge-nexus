@@ -1,4 +1,4 @@
-// 中立消息段（docs/PLATFORM_DECOUPLING.md §3.4）。
+// 中立消息段（docs/spec/PLATFORM_DECOUPLING.md §3.4）。
 //
 // 内核只构造这 12 种段，「怎么变成某个平台的报文」由该平台的传输实现负责。
 // 降级只看 capabilities，不看平台名 —— 这是发送收口的验收点：换平台时行为自动

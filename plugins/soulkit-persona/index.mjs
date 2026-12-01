@@ -1,4 +1,4 @@
-// soulkit 人格 provider（docs/PERSONA_PROVIDER.md）。
+// soulkit 人格 provider（docs/spec/PERSONA_PROVIDER.md）。
 //
 // 两件事：
 //   1) 注入：把 soulkit 的 `GET /api/persona/card` 翻译成 persona-provider/1 的三态返回。

@@ -5,9 +5,162 @@
 
 ## 0.4.3 —— 2026-12-01
 
-动作与工具面收敛成一条链：平台声明「能做什么」，桥接声明「怎么做」，模型只看到「能看见什么」。
-规格见 [docs/ACTION_MODEL.md](docs/ACTION_MODEL.md)，实施依据见
-[docs/_internal/ACTION_MODEL_SPEC.md](docs/_internal/ACTION_MODEL_SPEC.md)。
+自 0.3.0 以来，会话、调度、提示词、媒体、表情、动作与控制台都换了一轮实现。这一版的共同点是
+把「同一件事有几处说法」收成一处：会话有唯一标识与一条管道，动作只有一份声明，提示词按标签装配，
+内置 MCP 服务从五个合并成两个。规格见 [docs/spec/ACTION_MODEL.md](docs/spec/ACTION_MODEL.md)，
+实施依据见 [docs/_internal/ACTION_MODEL_SPEC.md](docs/_internal/ACTION_MODEL_SPEC.md)。
+
+### 会话与许可
+
+#### 会话标识
+
+- 文法唯一：`<平台>[@<账号>]:<类型>:<id>`，平台不可省略，不再有「猜平台」的旧写法；
+  `parseKey()` 是唯一解析入口，未登记的平台或类型直接返回空，解析失败不再回落到某个默认平台。
+- 会话类型的名字由平台自己声明（`platform.yml` 的 `conversationTypes`），内核只认三种形状
+  （`group` / `direct` / `temp`），不再把 `group` / `private` 写进核心代码。
+- 名单、控制台、管理通道、MCP 工具参数统一到同一份文法；`docs`、测试夹具与 `state/` 里的旧写法一并改写。
+
+#### 会话模型
+
+- 三个引擎（chat / social-v1 / social-v2）合成一条管道：入站标注 → 缓冲 → 触发 → 签发 → 节奏 →
+  渲染 → 回合 → 出站。v1 的四阶段状态机与 chat 的独立管线删除，`config.social` 整段移除。
+- 行为只有一条链：会话覆盖 → `platform.yml` 的 `behavior` 段 → 内核 `DEFAULT_BEHAVIOR`。
+  行为预设层（列表、克隆、`usedBy`、备份目录、平台级 `defaultBehavior`）整层删除。
+- 语感提示词回到平台目录：`behavior.md` / `behavior.default.md`，与 `prompt.md` 同级、同样热读。
+- 节奏闸门 `src/session/pace.mjs`：在场窗口、冷场开话题、积压等待、随机冒泡都在这里判，
+  hold 时按 `retryAt` 重排下一次唤醒。
+
+#### 许可
+
+- `src/session/admission.mjs`：回合开始 `openTurn()` 签发，出站 `checkSend()` 校验，
+  拒绝码 `denied_invalid_key` / `denied_behavior` / `denied_silent` / `denied_both` /
+  `denied_directed` / `denied_target` / `no_grant` / `expired` / `superseded`。
+- 只开被动的会话只认私聊、@、引用自己、关键词；启发式（提问判定、昵称子串、随机概率、积压）
+  一律归主动侧。名单变化立刻作废在途许可。
+- owner 私聊在范围层永久豁免（运维通道），发什么仍要许可；操作者通道复用未过期的许可，不顶替回合。
+
+#### 控制台
+
+- 平台详情新增「行为与提示词」面板：四组字段 + 语感提示词一次保存，支持「还原出厂提示词」。
+- 会话详情的行为改成只读展示（编辑入口在平台页），不再有「行为档案」下拉。
+- 「通知 AI」表单改为一个完整的会话标识输入框，不再拼 `kind:id`。
+
+#### 联调修复
+
+- 群聊被当成管理员私聊：判定改用会话形状，安全提示词不再对群聊说「这是管理员私聊会话」。
+- 离线唤醒被丢弃：离线期间的唤醒单独排队，agent 就绪后逐条补投（会话重置也补）。
+- 长消息切分丢失 URL 保护：切分前先把链接换成占位符，切完还原，链接不再被截断。
+- 收藏表情、`/say`、内置命令回执不再走「本轮发言许可」，改走范围判定或操作者通道。
+- 面向用户的旧写法文案全部换成 `<平台>:<类型>:<id>，例如 qq:group:123456789`（含 MCP 工具参数描述）。
+- 控制台「话术与行为」回到既有组件：分区用 `detailSectionHtml`、动作行用 `formActions`、提交用 `createForm`、语感提示词用 `mountPromptCard`，不再手写按钮与状态行。
+- 卡片收口到一处：会话弹窗、表单分组、详情页小卡统一用卡片组件的 `surface` 变体（不叠阴影、16px 内边距、标题降一档，边框与底色沿用卡片变量），删掉各页面自建的卡片类与重复样式。
+- 行为读写改成扁平值契约：`GET /api/platforms/:id/behavior` 回 `values`（键即字段名，如 `wake.at`、`replyDelayMs_min`），`PUT` 只收 `{ values, prompt? }`；前端不再解析字段路径，`specOf()` 不再输出 `path`；后端按段合并后原子写盘，`prompt` 缺省时不动 `behavior.md`。此前路径形状不匹配会让一次保存把平台默认值静默改回保守档。
+- 平台默认值对齐 social-v2 的实际效果：叫名字/像提问重新打开、关键词换成中性词（机器人/小助手/ai/bot）、随手冒泡 0.05、回复前拟人等待 1200–3000ms 并接到发送链路。`pacing.presenceWindowMs` 先归零——它没有 v2 对应键，给一个大值会让积压唤醒全部判成「不在场」而静默丢弃。
+- 冷场只剩一条链：删掉旧的「主动机会检查」定时器及其 `cfg.socialV2.proactive` 配置，冷场唤醒统一走 `behavior.wake.idle` + `pacing.idleAfterMs/idleEveryMs`，唤醒原因 `proactiveCheck` 收敛为 `idle`。两套定时器并存时，关掉的行为开关仍可能被另一条叫醒。
+- 行为面补齐表情包、分条、等待窗口三组（29 → 54 个字段）：`sticker` / `send` / `wait` 原本散在 `cfg.socialV2` 里，改配置要先找代码；现在与唤醒、节奏同处 `platform.yml` 的 `behavior` 段，会话覆盖照样生效。表情库容量与开关是账号级（按平台默认读），会话覆盖只决定这个会话用不用。
+- 限速留在系统配置：`maxSendPerMinute` / `maxSendPerHour` 不进行为层——那是账号级保护，会话覆盖若能放宽就是刷屏后门。
+- 顺带修掉 `send` 默认值被整体覆盖的老 bug：`defaultSocialV2` 装配时把 `send` 换成只剩两个限速键，分条相关字段长期读成 `undefined`、全靠 `||` 兜底。
+- 控制台不再复述「行为模式」：删掉会话详情的行为只读行与底部「生效：预设 … · 行为 … · 权限 … · 模型 …」结论行（四条值各自在卡里），删掉总览的「会话模式」指标格（值恒为常量、副行硬编码）；「用户平台」格改成可点击，进平台配置页。后端随之删掉 `behaviorNameOf()` 与两个 payload 里的 `behavior` 字段、三处恒为常量的 `mode` 字段。
+- 清掉旧行为模型的最后一批残留：注册表快照里的 `assets.behaviors`（恒空）、定时任务与角色刷新响应里的 `mode: 'session'`、`#/behavior → #/platforms` 路由别名，以及页面 id `#/behaviors`（目录与 id 一起改成 `commands`，模块常量 `BEHAVIORS_FIELDS` → `COMMAND_FIELDS`、控件 id `behaviors*` → `commands*`）；源码注释里描述现状的「行为档案」统一改成「平台行为」。
+- 指标格链接的箭头只由箭头自己浮动（`.metric-link small > span[aria-hidden="true"]`），正文留在左侧走次要文字色；正常态不再给上游状态行上色，出问题（`err`）才染红。
+- 总览指标带的列数跟着实际指标数走（`repeat(auto-fit, minmax(160px, 1fr))`）：原先写死五列，删掉「会话模式」那格后多出一个空列，四格挤在左边、右侧留出空白；窄屏现在自动减列换行，不再靠两条断点硬编码列数。
+- 页面样式串页连根拔掉：`.overview-summary` 的列定义只留在 `css/layout.css` 一处，各页 `page.css` 只写本页选择器。根因是「全局配置」的 `page.css` 整段复制过总览的指标带规则——页面 CSS 按需注入、注入后对整份文档生效，先访问配置页再进总览就会带上五列布局，刷新（重新建文档）又正常，看起来像缓存 bug。清掉同类死规则：配置页的准入卡/占位符/行为编辑器、平台页的 `behavior-groups` 与 `cap-tool-names`、黑话页的 `slang-check` 与 `cell-clamp--3`、总览页的活动日志与发言上限（分别归运维页、配置页）。新增 `test-console-page-css.mjs` 守住这条边界：`page.css` 只允许出现本页或共享组件层的类名。
+- 平台详情「资产」段换成「运行事实」：用户平台显示承载会话数（脚注给近 7 天活跃数）与最近活动时间，Agent 平台显示平台工具数与能力条目数；「平台提示词」「话术与行为」两张卡删除——前者在 Agent 平台恒为「无」（注册表对 Agent 侧写死 `assets.prompt = { active: false }`），后者只是把标签页名字复述一遍。会话计数由 `src/bridge.js` 的 `platformActivity()` 数运行期 `lastIncomingAt`，经注册表快照下发（`facts` 字段；Agent 侧恒为 `null`）。
+
+#### 数据
+
+- `state/social-v2.json` 改名 `state/session-runtime.json`，键规范化、重复条目合并、空壳条目清掉。
+- 删除 `state/behavior-backups/`、`state/mode.json`、`state/runtime.json` 等失去读方的旧文件。
+
+#### 测试
+
+- `test-qq-model-view.mjs` 的 MCP 子进程夹具改整棵 `src/` 拷贝：白名单漏带一个模块时，子进程 import 失败退出，
+  在客户端只表现为「MCP error -32000: Connection closed」，看起来像协议回归。
+- `test-audit.mjs` 的清单跟着重组走：去掉已删除的 `test-behavior-profiles` / `test-prompt-layers`，
+  补上 `test-behavior` / `test-admission` / `test-pace`（129/129）。
+
+### 预设与权限
+
+#### 一份预设
+
+- **注入的预设只有一份**：`profiles/agent-platforms/dsh/render.yml` 不再按能力档描述五份预设，只描述一份 `bridge`（10 条顶层行：`persona` / `tool-pwsh` / `tool-fs` / `tool-fs-search` / `tool-jobs` / `tool-ask-user` / `tool-todo` / `qq-tool-restrict` / `qq-approval-gate` / `compaction`），产物固定为 `artifacts/dsh/qq-agent-presets/presets/bridge.patch.yml`。
+- **直通不是档位，是一个开关**：「使用 Agent 默认预设」＝不传 `agentPreset`，会话直接跑执行体自带的标准模式；关掉就是注入 `bridge`。人格提示词两种模式下都在（注入模式走预置的 `persona` 行，直通模式走唤醒提示词里的能力边界块），不再有第二套链路。
+- **静态人设与运行期边界分离**：预设里的 `persona` 行只写「与行为、权限都无关」的桥接人设；按当前权限变化的能力边界与投递方式由 `src/runtime/safety-prompt.mjs` 的 `buildSafetyPrompt` 生成，挂成唤醒块 `core-safety`（`slot: identity`，priority 95），每条唤醒现算。`agent-instructions` 行删除（AGENTS.md 由 DSH 部署级配置加载）。
+- **不再挂内置 `tool-web`**：联网统一走 `mcp__web-search-safe__*`（已做 SSRF 加固），少一行就少一处要给群聊解释的例外。
+
+#### 权限交给执行体
+
+- **权限条目来自执行体自带的目录**：会话档案的 `permission` 存的就是条目名（读 `permissionPresets.catalog()`），桥接不再声明 `read-only / workspace-write / full-ask / full` 四档，也不再在安装期写 `id: permission` 覆盖。
+- **目录里没有就回落**：想要的条目名不在目录里时回落到目录默认（缺省 `workspace-write`），控制台标「已回落」，审计记 `permission.fell_back`——不静默换成别的档，也不假装成功。
+- **改权限立即生效**：`/perm`、控制台会话 PATCH、`/panic` 三处都会即时下发（`/permission <条目名>`），失败如实回报；`/panic` 取目录里最严的条目并逐个会话下发，不再只改档案。
+- **桥接自有工具不再按权限门控**：`src/tools/catalog.mjs` 的 `LEVEL_ALLOWS` / `LEVEL_ASKS` / `platformToolAllowedAt` 全部删除，平台工具按 `tools.yml` 声明注册，准入仍只看既有的命令权限分级（`all` / `admin` / `owner`）。
+
+#### 守卫与闸门：执行期判定
+
+- **单预设下只能执行期判定**：`qq-tool-restrict` 与 `qq-approval-gate` 不再读挂载期 `config.profile` / `config.policy`，改为每次调用读 `sandboxPolicy.resolve({ session }).mode` 与工作目录：只读＝只放行读类与白名单，工作区读写＝再加工作目录内的写类，完全访问＝放行读写与命令，但派生与集成类仍拒。
+- **群聊有独立工作目录**：`<state>/chat-workspace`（标记文件 `.qq-bridge-chat-workspace`），守卫据此拒绝读写宿主机真实路径；档案新增 `chatWorkspace` 布尔，旧群聊会话复用时退役重建一次。
+- **派生与集成类恒拒**：`agents` / `plugins` / `schedule` / `sessionQuery` / `mcpResources` / `workflow` / `ralph` / `cordis_inspect_*` / `load_workspace_dependencies` / `dev_*` 在守卫里两层拦截（注册期隐藏 + 执行期拒绝）。
+
+#### 工具面回到页面
+
+- **MCP 与技能不再有档级开关**：`src/extensions/preset-policy.mjs` 与整个 `src/capabilities/` 删除，扩展授权改为「页面上启停就是全局默认」；会话创建时按全局默认进入工具面。
+- **MCP 页直接启停**：外部 server 的每一行都有常驻启用开关（`PATCH /api/extensions/mcp/:id { enabled }`），停用后 `status` 显示「已停用」、hub 拒绝调用；内置 server 由安装期写进执行体配置，页面上明确标注不可停用。
+- **技能页两条开关**：表格工具栏（搜索框右侧）的「注入外部技能」是全局开关，关掉后桥接根本不读外部目录（唤醒提示与清单里都不出现外部技能，来源筛选也随之隐藏）；每个技能（含外部来源）都能单独启停。
+- **技能只读与单一内部目录**：内部技能只有 `extensions/skills/<id>/SKILL.md` 一处（仓库 `skills/` 那一路删除），其余来源一律算外部；页面移除编辑入口，查看弹窗给属性表（名称 / ID / 来源 / 状态 / 说明 / 路径 / 大小 / 更新时间）+ 完整 `SKILL.md`，内容通过文件修改。
+- **技能从仓库安装**：ZIP 导入与手写 `SKILL.md` 的表单整条移除，「添加技能」这一个按钮就直接开仓库安装（对齐 `npx skills add`）——`POST /api/extensions/skills/discover` 列技能（根目录 / `skills/` / `dist/skills/`），`POST /…/install` 拉选中的几个；来源与 sha 记在 `state/extensions/skill-sources.json`，`check-updates` 与 `:id/update` 负责检查与覆盖安装（旧版本备份到 `state/extensions/skill-backups/`）。抓取只走 GitHub/Gitee 的 https 域名，有单文件 / 总量 / 文件数上限与路径边界。
+- **消息提示统一走组件**：toast 改视口顶部居中堆叠、底色/文字/圆角/阴影全用令牌、整圈边框并按语气给标题上色，默认不带关闭按钮；技能页的「只读内部技能」说明条改用 Alert 自带的关闭按钮（本次会话内记住关闭）；人格页原先手写的 `.layer-note` 说明卡换成 Alert 的 `boxed` 变体，关闭按钮收成 22×22 的图标按钮并排到右侧。
+- **浮层回到全局样式**：消耗走势的悬停信息卡抽成公共 `.tip-card`（整圈边框 + 阴影 + 等宽数字，页面只管定位），页面不再自带一套浮层配色。
+- **工具卡只读**：`sessionToolsCard` 只展示平台声明与权限条目说明（`{ total, permission, note, groups }`），不再按等级求交。
+
+#### 控制台
+
+- **会话详情**：新增「使用 Agent 默认预设」开关（对应档案 `agentPreset` 的 `injected` / `agent-default`，`inherit` 跟随全局），权限下拉改由 `GET /api/config/permission` 的 `options` / `labels` / `catalogDefault` 下发，运行卡结论改成「生效：预设 … · 行为 … · 权限 … · 模型 …」。
+- **平台详情**：能力档面板整块删除（`components/capability-panel/` 552 行、`js/permission-levels.js`），Agent 侧的「能力」页改为只读工具面卡，数据来自新的 `GET /api/runtime/tool-catalog`。
+- **全局配置**：权限分区改叫「权限条目」，选项来自执行体目录，保存后按回执重铺。
+- **会话列表**：行内操作按钮统一包进 `.row-actions`（6px 间距），与定时任务等表格对齐。
+- **命令页**：分组默认全部展开；组头箭头由两根短杆拼成、墨迹以盒心为中心，展开时整块翻 180°（两个方向都不上下漂移），贴行尾并与标题垂直居中对齐。`/reset`（别名 `/new`）与 `/role` 的默认权限由「所有者」调为「管理员」。
+- **MCP 页**：外部 server 卡片的删除按钮改成两根短杆画的居中 ×，圆底只在按钮自身悬停/聚焦时出现（行悬停只负责显形）；「新增 MCP」挪到统计那一行的行首（与「N 个 server · M 个工具」同一行、两端对齐），表格工具栏为此新增 `sideLeading` 插槽。
+- **配置样例**：`config.example.json` 按现行 `config.json` 重写（清掉 `agentPreset` 字符串、`runtime.defaultPlan`、`admin` 的 L1–L3、`permission.allowFull` 等旧键，补齐 `access`/`admins`/`plugins`/`scheduler`/`silence`/`skills.injectExternal`），顶层键与实盘配置一一对应。
+
+#### 删除清单
+
+`profiles/capabilities/`（含 `direct.yml`）、`profiles/agent-platforms/*/capabilities/`、`src/capabilities/`、`src/extensions/preset-policy.mjs`、`profiles/schemas/capability.schema.json`、`docs/CAPABILITY_CONTRACT.md`、五份旧 `presets/*.patch.yml`、`scripts/build-agent-preset-patches.mjs`、控制台能力档面板与权限级别枚举。
+
+#### 门禁
+
+- `test:audit` 128/128；`test:console-ui` 58/58；`verify:repo` 103 通过 / 0 失败；`verify:artifacts` 一致；`verify:persona` 通过（4 项环境降级跳过）；`privacy-scan` 通过。
+
+### 调度与在场
+
+- 五只定时器合成一个状态机：唤醒、合批、预算、在场、观察、引导、投递、收尾都在 `src/scheduling/` 的内核里判定，
+  谁在等、等多久、下一次何时醒都能一处看明白。
+- 两档预设 `social-v1` / `social-v2` 由同一套机制用配置复刻，平台档案带两档参数；配置面 74 项收敛到 22 项。
+- 合批两级计时（安静等待按最后一条、最长等待按批首），双桶预算（直接回应与环境冒泡分开记账）。
+- 在场热度原语：热度决定注入多少上下文、隔多久再看一眼；热会话里回合进行中也会把新消息注进去。
+- 观察窗不再拦消息；能力不支持引用、表情、@ 时按声明降级，并在提示词里说明「有人在等」。
+
+### 提示词
+
+- 同一份平台话术与行为约束只给一次全文，之后每轮给一行引用，AI 需要时按段取原文；压缩发生后台账清零、下一轮重给全文。
+- 取原文走 get_prompt 的分段参数（常驻段 / 按段取）。
+
+- 平台话术（机制说明 / 语感）分层投递，按全文 / 引用 / 省略三档给，会话内复用，减少重复计费；
+  投递台账按块记账并给总量告警。
+- 提示词按语义标签分类装配（`assembleParts` 九步），不再到处裸拼接；平台提示词有契约校验，缺必填标签直接报错。
+- 折叠态改用 `collapsed` 属性表达，长内容按需取回，取回入口统一收在动作里。
+- 插件提示词只有新增 / 修饰 / 覆盖三个动作，`onPromptBuild` 取消。
+
+### 媒体
+
+- 投递阶梯：按模态走「直接投递 / 转写或抽帧 / 给路径 / 只给提示」；视频抽帧与音频转写落成派生件，模型直接拿到图或字。
+- 工件库取代媒体缓存（`state/media/{inbound,derived,tmp}`），带元数据与统计。
+- 出站统一走 `sendSegments()`：主动发文件与转发消息同一个出口，按工作区与实际文件做校验。
+
+### 表情包
+
+- 表情库下沉到平台层，核心只留行为注册表与出站队列。
+- 发送改成显式动作：调用即得「已发送」或「没匹配到 + 候选」，正文里不再有标记。
+- 邀请制：每轮给几条参考名字，跟着表情块折叠；提醒概率 `nudgeChance` 统一成 0–1。
 
 ### 动作
 
@@ -33,169 +186,11 @@
 - 这是一次性切换，不保留旧写法：`tools.yml`、`socialV2.tools`、`/api/runtime/tool-catalog`、`/api/commands` 的 `tools` 字段、
   五个旧 MCP 入口文件都已从代码里删除。
 
-## 0.4.2 —— 2026-11-21
-
-三件事一起落地：会话标识只认一种写法、一个管道、一次发言要许可。规格见
-[docs/SESSION_UNIFICATION.md](docs/SESSION_UNIFICATION.md) 与 [docs/ADMISSION_MODEL.md](docs/ADMISSION_MODEL.md)。
-
-### 会话标识
-
-- 文法唯一：`<平台>[@<账号>]:<类型>:<id>`，平台不可省略，不再有「猜平台」的旧写法；
-  `parseKey()` 是唯一解析入口，未登记的平台或类型直接返回空，解析失败不再回落到某个默认平台。
-- 会话类型的名字由平台自己声明（`platform.yml` 的 `conversationTypes`），内核只认三种形状
-  （`group` / `direct` / `temp`），不再把 `group` / `private` 写进核心代码。
-- 名单、控制台、管理通道、MCP 工具参数统一到同一份文法；`docs`、测试夹具与 `state/` 里的旧写法一并改写。
-
-### 会话模型
-
-- 三个引擎（chat / social-v1 / social-v2）合成一条管道：入站标注 → 缓冲 → 触发 → 签发 → 节奏 →
-  渲染 → 回合 → 出站。v1 的四阶段状态机与 chat 的独立管线删除，`config.social` 整段移除。
-- 行为只有一条链：会话覆盖 → `platform.yml` 的 `behavior` 段 → 内核 `DEFAULT_BEHAVIOR`。
-  行为预设层（列表、克隆、`usedBy`、备份目录、平台级 `defaultBehavior`）整层删除。
-- 语感提示词回到平台目录：`behavior.md` / `behavior.default.md`，与 `prompt.md` 同级、同样热读。
-- 节奏闸门 `src/session/pace.mjs`：在场窗口、冷场开话题、积压等待、随机冒泡都在这里判，
-  hold 时按 `retryAt` 重排下一次唤醒。
-
-### 许可
-
-- `src/session/admission.mjs`：回合开始 `openTurn()` 签发，出站 `checkSend()` 校验，
-  拒绝码 `denied_invalid_key` / `denied_behavior` / `denied_silent` / `denied_both` /
-  `denied_directed` / `denied_target` / `no_grant` / `expired` / `superseded`。
-- 只开被动的会话只认私聊、@、引用自己、关键词；启发式（提问判定、昵称子串、随机概率、积压）
-  一律归主动侧。名单变化立刻作废在途许可。
-- owner 私聊在范围层永久豁免（运维通道），发什么仍要许可；操作者通道复用未过期的许可，不顶替回合。
-
-### 控制台
-
-- 平台详情新增「行为与提示词」面板：四组字段 + 语感提示词一次保存，支持「还原出厂提示词」。
-- 会话详情的行为改成只读展示（编辑入口在平台页），不再有「行为档案」下拉。
-- 「通知 AI」表单改为一个完整的会话标识输入框，不再拼 `kind:id`。
-
-### 联调修复
-
-- 群聊被当成管理员私聊：判定改用会话形状，安全提示词不再对群聊说「这是管理员私聊会话」。
-- 离线唤醒被丢弃：离线期间的唤醒单独排队，agent 就绪后逐条补投（会话重置也补）。
-- 长消息切分丢失 URL 保护：切分前先把链接换成占位符，切完还原，链接不再被截断。
-- 收藏表情、`/say`、内置命令回执不再走「本轮发言许可」，改走范围判定或操作者通道。
-- 面向用户的旧写法文案全部换成 `<平台>:<类型>:<id>，例如 qq:group:123456789`（含 MCP 工具参数描述）。
-- 控制台「话术与行为」回到既有组件：分区用 `detailSectionHtml`、动作行用 `formActions`、提交用 `createForm`、语感提示词用 `mountPromptCard`，不再手写按钮与状态行。
-- 卡片收口到一处：会话弹窗、表单分组、详情页小卡统一用卡片组件的 `surface` 变体（不叠阴影、16px 内边距、标题降一档，边框与底色沿用卡片变量），删掉各页面自建的卡片类与重复样式。
-- 行为读写改成扁平值契约：`GET /api/platforms/:id/behavior` 回 `values`（键即字段名，如 `wake.at`、`replyDelayMs_min`），`PUT` 只收 `{ values, prompt? }`；前端不再解析字段路径，`specOf()` 不再输出 `path`；后端按段合并后原子写盘，`prompt` 缺省时不动 `behavior.md`。此前路径形状不匹配会让一次保存把平台默认值静默改回保守档。
-- 平台默认值对齐 social-v2 的实际效果：叫名字/像提问重新打开、关键词换成中性词（机器人/小助手/ai/bot）、随手冒泡 0.05、回复前拟人等待 1200–3000ms 并接到发送链路。`pacing.presenceWindowMs` 先归零——它没有 v2 对应键，给一个大值会让积压唤醒全部判成「不在场」而静默丢弃。
-- 冷场只剩一条链：删掉旧的「主动机会检查」定时器及其 `cfg.socialV2.proactive` 配置，冷场唤醒统一走 `behavior.wake.idle` + `pacing.idleAfterMs/idleEveryMs`，唤醒原因 `proactiveCheck` 收敛为 `idle`。两套定时器并存时，关掉的行为开关仍可能被另一条叫醒。
-- 行为面补齐表情包、分条、等待窗口三组（29 → 54 个字段）：`sticker` / `send` / `wait` 原本散在 `cfg.socialV2` 里，改配置要先找代码；现在与唤醒、节奏同处 `platform.yml` 的 `behavior` 段，会话覆盖照样生效。表情库容量与开关是账号级（按平台默认读），会话覆盖只决定这个会话用不用。
-- 限速留在系统配置：`maxSendPerMinute` / `maxSendPerHour` 不进行为层——那是账号级保护，会话覆盖若能放宽就是刷屏后门。
-- 顺带修掉 `send` 默认值被整体覆盖的老 bug：`defaultSocialV2` 装配时把 `send` 换成只剩两个限速键，分条相关字段长期读成 `undefined`、全靠 `||` 兜底。
-- 控制台不再复述「行为模式」：删掉会话详情的行为只读行与底部「生效：预设 … · 行为 … · 权限 … · 模型 …」结论行（四条值各自在卡里），删掉总览的「会话模式」指标格（值恒为常量、副行硬编码）；「用户平台」格改成可点击，进平台配置页。后端随之删掉 `behaviorNameOf()` 与两个 payload 里的 `behavior` 字段、三处恒为常量的 `mode` 字段。
-- 清掉旧行为模型的最后一批残留：注册表快照里的 `assets.behaviors`（恒空）、定时任务与角色刷新响应里的 `mode: 'session'`、`#/behavior → #/platforms` 路由别名，以及页面 id `#/behaviors`（目录与 id 一起改成 `commands`，模块常量 `BEHAVIORS_FIELDS` → `COMMAND_FIELDS`、控件 id `behaviors*` → `commands*`）；源码注释里描述现状的「行为档案」统一改成「平台行为」。
-- 指标格链接的箭头只由箭头自己浮动（`.metric-link small > span[aria-hidden="true"]`），正文留在左侧走次要文字色；正常态不再给上游状态行上色，出问题（`err`）才染红。
-- 总览指标带的列数跟着实际指标数走（`repeat(auto-fit, minmax(160px, 1fr))`）：原先写死五列，删掉「会话模式」那格后多出一个空列，四格挤在左边、右侧留出空白；窄屏现在自动减列换行，不再靠两条断点硬编码列数。
-- 页面样式串页连根拔掉：`.overview-summary` 的列定义只留在 `css/layout.css` 一处，各页 `page.css` 只写本页选择器。根因是「全局配置」的 `page.css` 整段复制过总览的指标带规则——页面 CSS 按需注入、注入后对整份文档生效，先访问配置页再进总览就会带上五列布局，刷新（重新建文档）又正常，看起来像缓存 bug。清掉同类死规则：配置页的准入卡/占位符/行为编辑器、平台页的 `behavior-groups` 与 `cap-tool-names`、黑话页的 `slang-check` 与 `cell-clamp--3`、总览页的活动日志与发言上限（分别归运维页、配置页）。新增 `test-console-page-css.mjs` 守住这条边界：`page.css` 只允许出现本页或共享组件层的类名。
-- 平台详情「资产」段换成「运行事实」：用户平台显示承载会话数（脚注给近 7 天活跃数）与最近活动时间，Agent 平台显示平台工具数与能力条目数；「平台提示词」「话术与行为」两张卡删除——前者在 Agent 平台恒为「无」（注册表对 Agent 侧写死 `assets.prompt = { active: false }`），后者只是把标签页名字复述一遍。会话计数由 `src/bridge.js` 的 `platformActivity()` 数运行期 `lastIncomingAt`，经注册表快照下发（`facts` 字段；Agent 侧恒为 `null`）。
-
-### 数据
-
-- `state/social-v2.json` 改名 `state/session-runtime.json`，键规范化、重复条目合并、空壳条目清掉。
-- 删除 `state/behavior-backups/`、`state/mode.json`、`state/runtime.json` 等失去读方的旧文件。
-
-### 测试
-
-- `test-qq-model-view.mjs` 的 MCP 子进程夹具改整棵 `src/` 拷贝：白名单漏带一个模块时，子进程 import 失败退出，
-  在客户端只表现为「MCP error -32000: Connection closed」，看起来像协议回归。
-- `test-audit.mjs` 的清单跟着重组走：去掉已删除的 `test-behavior-profiles` / `test-prompt-layers`，
-  补上 `test-behavior` / `test-admission` / `test-pace`（129/129）。
-
-## 0.4.0 —— 2026-11-20
-
-把「项目预设 + 权限档」收成三件事：只注入一份预设、权限归执行体、工具面归页面。
-能力档那一层整层删除——它同时携带的东西（行为、权限、工具白名单）现在各有归属，
-会话档案因此升到 v4。规格见 [docs/PRESET_PERMISSION_MODEL.md](docs/PRESET_PERMISSION_MODEL.md)、
-[docs/PROFILES_MODEL.md](docs/PROFILES_MODEL.md)。
-
-### 一份预设
-
-- **注入的预设只有一份**：`profiles/agent-platforms/dsh/render.yml` 不再按能力档描述五份预设，只描述一份 `bridge`（10 条顶层行：`persona` / `tool-pwsh` / `tool-fs` / `tool-fs-search` / `tool-jobs` / `tool-ask-user` / `tool-todo` / `qq-tool-restrict` / `qq-approval-gate` / `compaction`），产物固定为 `artifacts/dsh/qq-agent-presets/presets/bridge.patch.yml`。
-- **直通不是档位，是一个开关**：「使用 Agent 默认预设」＝不传 `agentPreset`，会话直接跑执行体自带的标准模式；关掉就是注入 `bridge`。人格提示词两种模式下都在（注入模式走预置的 `persona` 行，直通模式走唤醒提示词里的能力边界块），不再有第二套链路。
-- **静态人设与运行期边界分离**：预设里的 `persona` 行只写「与行为、权限都无关」的桥接人设；按当前权限变化的能力边界与投递方式由 `src/runtime/safety-prompt.mjs` 的 `buildSafetyPrompt` 生成，挂成唤醒块 `core-safety`（`slot: identity`，priority 95），每条唤醒现算。`agent-instructions` 行删除（AGENTS.md 由 DSH 部署级配置加载）。
-- **不再挂内置 `tool-web`**：联网统一走 `mcp__web-search-safe__*`（已做 SSRF 加固），少一行就少一处要给群聊解释的例外。
-
-### 权限交给执行体
-
-- **权限条目来自执行体自带的目录**：会话档案的 `permission` 存的就是条目名（读 `permissionPresets.catalog()`），桥接不再声明 `read-only / workspace-write / full-ask / full` 四档，也不再在安装期写 `id: permission` 覆盖。
-- **目录里没有就回落**：想要的条目名不在目录里时回落到目录默认（缺省 `workspace-write`），控制台标「已回落」，审计记 `permission.fell_back`——不静默换成别的档，也不假装成功。
-- **改权限立即生效**：`/perm`、控制台会话 PATCH、`/panic` 三处都会即时下发（`/permission <条目名>`），失败如实回报；`/panic` 取目录里最严的条目并逐个会话下发，不再只改档案。
-- **桥接自有工具不再按权限门控**：`src/tools/catalog.mjs` 的 `LEVEL_ALLOWS` / `LEVEL_ASKS` / `platformToolAllowedAt` 全部删除，平台工具按 `tools.yml` 声明注册，准入仍只看既有的命令权限分级（`all` / `admin` / `owner`）。
-
-### 守卫与闸门：执行期判定
-
-- **单预设下只能执行期判定**：`qq-tool-restrict` 与 `qq-approval-gate` 不再读挂载期 `config.profile` / `config.policy`，改为每次调用读 `sandboxPolicy.resolve({ session }).mode` 与工作目录：只读＝只放行读类与白名单，工作区读写＝再加工作目录内的写类，完全访问＝放行读写与命令，但派生与集成类仍拒。
-- **群聊有独立工作目录**：`<state>/chat-workspace`（标记文件 `.qq-bridge-chat-workspace`），守卫据此拒绝读写宿主机真实路径；档案新增 `chatWorkspace` 布尔，旧群聊会话复用时退役重建一次。
-- **派生与集成类恒拒**：`agents` / `plugins` / `schedule` / `sessionQuery` / `mcpResources` / `workflow` / `ralph` / `cordis_inspect_*` / `load_workspace_dependencies` / `dev_*` 在守卫里两层拦截（注册期隐藏 + 执行期拒绝）。
-
-### 工具面回到页面
-
-- **MCP 与技能不再有档级开关**：`src/extensions/preset-policy.mjs` 与整个 `src/capabilities/` 删除，扩展授权改为「页面上启停就是全局默认」；会话创建时按全局默认进入工具面。
-- **MCP 页直接启停**：外部 server 的每一行都有常驻启用开关（`PATCH /api/extensions/mcp/:id { enabled }`），停用后 `status` 显示「已停用」、hub 拒绝调用；内置 server 由安装期写进执行体配置，页面上明确标注不可停用。
-- **技能页两条开关**：表格工具栏（搜索框右侧）的「注入外部技能」是全局开关，关掉后桥接根本不读外部目录（唤醒提示与清单里都不出现外部技能，来源筛选也随之隐藏）；每个技能（含外部来源）都能单独启停。
-- **技能只读与单一内部目录**：内部技能只有 `extensions/skills/<id>/SKILL.md` 一处（仓库 `skills/` 那一路删除），其余来源一律算外部；页面移除编辑入口，查看弹窗给属性表（名称 / ID / 来源 / 状态 / 说明 / 路径 / 大小 / 更新时间）+ 完整 `SKILL.md`，内容通过文件修改。
-- **技能从仓库安装**：ZIP 导入与手写 `SKILL.md` 的表单整条移除，「添加技能」这一个按钮就直接开仓库安装（对齐 `npx skills add`）——`POST /api/extensions/skills/discover` 列技能（根目录 / `skills/` / `dist/skills/`），`POST /…/install` 拉选中的几个；来源与 sha 记在 `state/extensions/skill-sources.json`，`check-updates` 与 `:id/update` 负责检查与覆盖安装（旧版本备份到 `state/extensions/skill-backups/`）。抓取只走 GitHub/Gitee 的 https 域名，有单文件 / 总量 / 文件数上限与路径边界。
-- **消息提示统一走组件**：toast 改视口顶部居中堆叠、底色/文字/圆角/阴影全用令牌、整圈边框并按语气给标题上色，默认不带关闭按钮；技能页的「只读内部技能」说明条改用 Alert 自带的关闭按钮（本次会话内记住关闭）；人格页原先手写的 `.layer-note` 说明卡换成 Alert 的 `boxed` 变体，关闭按钮收成 22×22 的图标按钮并排到右侧。
-- **浮层回到全局样式**：消耗走势的悬停信息卡抽成公共 `.tip-card`（整圈边框 + 阴影 + 等宽数字，页面只管定位），页面不再自带一套浮层配色。
-- **工具卡只读**：`sessionToolsCard` 只展示平台声明与权限条目说明（`{ total, permission, note, groups }`），不再按等级求交。
-
-### 控制台
-
-- **会话详情**：新增「使用 Agent 默认预设」开关（对应档案 `agentPreset` 的 `injected` / `agent-default`，`inherit` 跟随全局），权限下拉改由 `GET /api/config/permission` 的 `options` / `labels` / `catalogDefault` 下发，运行卡结论改成「生效：预设 … · 行为 … · 权限 … · 模型 …」。
-- **平台详情**：能力档面板整块删除（`components/capability-panel/` 552 行、`js/permission-levels.js`），Agent 侧的「能力」页改为只读工具面卡，数据来自新的 `GET /api/runtime/tool-catalog`。
-- **全局配置**：权限分区改叫「权限条目」，选项来自执行体目录，保存后按回执重铺。
-- **会话列表**：行内操作按钮统一包进 `.row-actions`（6px 间距），与定时任务等表格对齐。
-- **命令页**：分组默认全部展开；组头箭头由两根短杆拼成、墨迹以盒心为中心，展开时整块翻 180°（两个方向都不上下漂移），贴行尾并与标题垂直居中对齐。`/reset`（别名 `/new`）与 `/role` 的默认权限由「所有者」调为「管理员」。
-- **MCP 页**：外部 server 卡片的删除按钮改成两根短杆画的居中 ×，圆底只在按钮自身悬停/聚焦时出现（行悬停只负责显形）；「新增 MCP」挪到统计那一行的行首（与「N 个 server · M 个工具」同一行、两端对齐），表格工具栏为此新增 `sideLeading` 插槽。
-- **配置样例**：`config.example.json` 按现行 `config.json` 重写（清掉 `agentPreset` 字符串、`runtime.defaultPlan`、`admin` 的 L1–L3、`permission.allowFull` 等旧键，补齐 `access`/`admins`/`plugins`/`scheduler`/`silence`/`skills.injectExternal`），顶层键与实盘配置一一对应。
-
-### 删除清单
-
-`profiles/capabilities/`（含 `direct.yml`）、`profiles/agent-platforms/*/capabilities/`、`src/capabilities/`、`src/extensions/preset-policy.mjs`、`profiles/schemas/capability.schema.json`、`docs/CAPABILITY_CONTRACT.md`、五份旧 `presets/*.patch.yml`、`scripts/build-agent-preset-patches.mjs`、控制台能力档面板与权限级别枚举。
-
-### 门禁
-
-- `test:audit` 128/128；`test:console-ui` 58/58；`verify:repo` 103 通过 / 0 失败；`verify:artifacts` 一致；`verify:persona` 通过（4 项环境降级跳过）；`privacy-scan` 通过。
-
-## 0.3.1 —— 2026-11-18
-
-每轮唤醒的固定成本从「每轮全量」改成「同一会话只给一次全文」：平台话术与行为约束接入
-投递台账，之后各轮只给一行引用，AI 需要时用 `qq_get_prompt` 按段取原文。
-规格见 [docs/PROMPT_BUDGET.md](docs/PROMPT_BUDGET.md)。
-
-### 投递：同一份话术只发一次全文
-
-- **台账**：`platform` / `behavior` 与贴纸、黑话共用一套 `createBlockTracker`（`src/prompt-blocks.js`）——按 `sessionId` + 内容指纹记账，`delivered()` 一次批量落盘；强刷窗口 30 次唤醒 / 12 小时。
-- **按通道决定强度**：`runtime.prompt=none` 与 `prefix` 在内容不变时都给引用（`ref`）——`prefix` 不给空串，因为那份首轮全文会被平台压缩换成摘要，空投等于「规则看起来在、其实已经没了」；`tool` 通道不投也不记账、`system` 通道由 Agent 自己挂着故唤醒块不带；引导唤醒强制给全文，但把指纹同时记进台账，下一轮立即转引用。
-- **行为提示词同一口径**：`behaviorPrompt.injection` 三档 `auto` / `full` / `off`，`off` 后行为约束完全不出现在提示词里。原来的「摘要分支」与 `summaryChars` 删除——摘要省不下调用，还要多维护一套文本。
-- **引用文案**（`BLOCK_REFS`）只写「这份话术已在本会话上下文里 + 怎么取原文」，不再重复正文。
-- **压缩即重投**：历史被压缩后台账里的「已投」就与历史对不上，所以压缩发生就清台账、下次唤醒重新给全文。两条来源共用一个出口 `clearPromptLedgers`：桥接调 `compactSession` 的成功回执，与适配器翻出的归一 `compaction` 事件（`in_progress` 不清，`completed` 才清）；平台没有这类通知时退回 30 次唤醒 / 12 小时强刷，不伪造事件。
-
-### 分段取用
-
-- `prompt.md` 三层分段，`admin（op=get_prompt）` 新增 `section` 参数：唤醒只带常驻段，AI 需要细节时按段取磁盘上的原文。
-- 内置块补上单块上限：记忆 2400、在场人物 1600、参与度 600 字；`limits.promptBlocks.perBlockDefault` 兜底没有单独配上限的内置块。单块超出按字符截断（`status=truncated`），不静默丢块。
-
-### 观测与告警
-
-- `limits.promptBlocks.total` 从「硬预算」改为**告警阈值**（默认 20000 字）：唤醒路径不再因总量裁块，超过只写一条告警日志（同一会话每小时最多一条）；插件追加段仍按 `maxPromptAppendChars` 整块跳过。
-- 新增 `state/prompt-budget.jsonl`（`src/prompt-budget.mjs`）：一行一唤醒，记 `chars.{platform,behavior,snapshot,memory,total}` 与 `mode.{platform,behavior}`，4MB 轮转；`stats()` 按窗口给出样本数、均值、峰值、超阈值次数与各资产全文率。
-- 控制台「注入块」页：统计行改为「告警阈值 / 近 24 小时样本·均值·峰值·超阈值 / 平台与行为全文率 / 最近一轮」；「最近字数」列改为「本轮实际」（实投字符 + 投递方式）；新增「投递策略」卡片（平台话术投递、行为提示词注入、强刷窗口）；注入块的读写口统一为 `GET` / `PATCH /api/prompt-blocks`。
-
-### 门禁
-
-- 新增 `scripts/test-prompt-budget.mjs`（窗口统计、窗口外、坏行、跨文件轮转、空文件）；`test-prompt-blocks.mjs` 补端到端用例（两轮唤醒的 `mode` 与 `chars`、同一份台账的读口统计、压缩事件清台账的三条分支）；`test-prompt-registry.mjs` 把「超过阈值整块跳过」改成「唤醒路径不裁、插件追加段仍整块跳过」；`test-acp-port.mjs` 钉住 `compaction_update` → `compaction` 的映射与摘要块丢弃。
-- `test:audit` 133/133、`test-console-ui` 56/56、`verify:repo` 107 通过、`verify:artifacts` 一致。
-
 ## 0.3.0 —— 2026-11-18
 
 内核与平台彻底分家：入站事件、出站动作、工具面、能力档四处都不再认识具体平台；
 控制台的平台配置、会话详情、价目卡按「声明面能回答的问题」重排。
-规格与逐任务清单见 [docs/CAPABILITY_CONTRACT.md](docs/CAPABILITY_CONTRACT.md)
+规格与逐任务清单见 docs/_internal/CAPABILITY_CONTRACT.md
 与 [docs/_internal/CAPABILITY_CONTRACT_LEDGER.md](docs/_internal/CAPABILITY_CONTRACT_LEDGER.md)。
 
 ### 协议：统一事件与动作词表
@@ -258,7 +253,7 @@
 ## 0.2.1 —— 2026-11-16
 
 消息调度内核（`src/scheduling/`）上线，针对三个现象：回复偏慢、后台略过消息（重发才回）、回复中被吞。
-规格见 [docs/MESSAGE_PACING.md](docs/MESSAGE_PACING.md)：分层归属、档位定义、参数键、收尾判据、验收指标都以它为准。
+规格见 [docs/spec/MESSAGE_PACING.md](docs/spec/MESSAGE_PACING.md)：分层归属、档位定义、参数键、收尾判据、验收指标都以它为准。
 同版把带出厂副本的配置统一成一套契约（行为引擎定义、出厂副本判定、全量快照），见下文「重构：配置资源统一」。
 
 ### 重构：调度内核
@@ -315,9 +310,9 @@
 ## 0.2.0 —— 2026-11-15
 
 平台解耦（B0–B8）、平台统一（C1–C9）、执行体通用化（P0–P6）三批并入同一条版本线。
-目标：内核不认识具体平台。规格与逐批取舍见 [docs/PLATFORM_DECOUPLING.md](docs/PLATFORM_DECOUPLING.md)
-与 [docs/PLATFORM_UNIFICATION.md](docs/PLATFORM_UNIFICATION.md)；执行体通用化见
-[docs/EXECUTION_BODY_GENERALIZATION.md](docs/EXECUTION_BODY_GENERALIZATION.md)。
+目标：内核不认识具体平台。规格与逐批取舍见 [docs/spec/PLATFORM_DECOUPLING.md](docs/spec/PLATFORM_DECOUPLING.md)
+与 [docs/design/PLATFORM_UNIFICATION.md](docs/design/PLATFORM_UNIFICATION.md)；执行体通用化见
+[docs/design/PLATFORM_EXECUTION_BODY.md](docs/design/PLATFORM_EXECUTION_BODY.md)。
 
 ### 重构：两侧适配器（B0–B5）
 - **B0 常量去 QQ**：`RUNTIME_PLATFORM`、`DEFAULT_PROMPT_VARS`、`catalog.mjs` 的 `provider` 参数化、
@@ -846,7 +841,7 @@
 - **样式去特例**：删掉按格子 id 写死的字号（`#metricMode` / `#metricSnowluma` 三处媒体查询），改为
   `.metric strong.is-text` 文本格修饰；新增指示格不再需要新的样式分支。
 - **日志与提示跟着执行体自报的 label 走**（就绪 / 探活偶发失败 / 不可用入队），控制中心与 `send-voice`
-  改读 `agent.ready`，`docs/DSH_DEPLOYMENT.md` 的验证命令同步。
+  改读 `agent.ready`，`docs/guides/DSH_DEPLOYMENT.md` 的验证命令同步。
 - **门禁**：`verify:repo` 101 通过 0 失败；`test:audit` 全绿（含同步重写的 `test-dsh-health`、
   `test-snowluma-upstream-health` 两条断言）；`test-console-static` / `test-console-ui` 通过。
 
@@ -1039,7 +1034,7 @@
   （原 74 通过 1 失败是新增断言的误判）。
 
 ### 方案（仅文档，定版后追加）
-- **新增 [docs/PLATFORM_UNIFICATION.md](docs/PLATFORM_UNIFICATION.md)**：平台统一与 Agent 通用化的总纲。
+- **新增 [docs/design/PLATFORM_UNIFICATION.md](docs/design/PLATFORM_UNIFICATION.md)**：平台统一与 Agent 通用化的总纲。
   适用前提：B0–B8 已完成，但仍有三个用户侧缺口（只能出站 / `cfg.platform.id` 不切平台 / 内置平台无
   `configSchema`）、Agent 侧门面仍导出 DSH 语义、平台相关界面分散在 `behavior/` 的四个标签里。
   内容：现状诊断（三源平台定义 / 能力三处描述 / 界面 IA 错位）、目标概念模型 L0–L5、`AgentPort` 窄契约
@@ -1081,7 +1076,7 @@
 - **新增回归**：`scripts/test-artifact-pipeline.mjs`（发现/路径校验/幂等/相对路径拒绝/重复路径拒绝/
   mock 平台隔离 —— 临时仓库里只放一个 `profiles/agent-platforms/mock/adapters/build.mjs` 即可被发现与构建，
   且真实仓库的 dsh 产物零 diff）。
-- 文档：新增 [docs/AGENT_PLATFORM_EVOLUTION.md](docs/AGENT_PLATFORM_EVOLUTION.md)（P1/P3 现状与维护不变式 +
+- 文档：新增 [docs/spec/PLATFORM_AGENT_EVOLUTION.md](docs/spec/PLATFORM_AGENT_EVOLUTION.md)（P1/P3 现状与维护不变式 +
   P2「中立 Agent IR」的规划、触发条件、验收与反模式）；同步 `PROFILES_MODEL.md`、`FOLDER_MAP.md`、
   `guides/DSH_SETUP.md`、`EXTENSION_PLATFORM.md` 与两份 README 的目录说明。
 - 门禁：`verify:repo` 62 通过 0 失败；`test:audit` 116/116；`test:artifact-pipeline`、`test:setup-idempotent` 全过。
@@ -1270,7 +1265,7 @@
 - `src/bridge.js` 删掉 `commandStatus`/`commandRole`、5 条内联 `commandRegistry.register({...})` 与 `/silent` `/active` 两段旧 `if` 分支；`/api/commands` 由 20 行字面量改成一次 `sendJson(buildCommandsPayload(commandRegistry))`。`commandReset(ctx)` 改名 `resetSession(key)` 留在原地（要收口 30 个内存态对象与 45 处调用，属于第 3 步会话层）。
 - `bridge.js` 14745 → 14686 行（净 −59），`commandReset`/`commandStatus`/`commandRole` 残留 0；入口、行为、文案不变。
 - 回归门禁：`scripts/test-command-registry.mjs` 扩到 17 条（新增 `makeBuiltinHarness` 假 deps，覆盖五条命令注册/别名、`/status` 文案、`/reset` 透传、`/role` 五种分支、`/silent` `/active` 改模式、payload 分组）；`scripts/audit-bridge-harness.mjs` 补 `createBuiltinCommands`/`buildCommandsPayload` 的 import 与 sandbox 条目（VM 夹具剥 import，漏了会 `ReferenceError`）。
-- 文档：`docs/COMMAND_REGISTRY.md` 新增 §9「代码位置」并把迁移状态改成「五条内置全部 `migrated:true`」；`docs/PLUGIN_ROADMAP.md` §8.8 标第 1、2 步完成、第 3 步（`resetSession` + 会话状态）列为 A′ 待做。
+- 文档：`docs/spec/COMMAND_REGISTRY.md` 新增 §9「代码位置」并把迁移状态改成「五条内置全部 `migrated:true`」；`docs/PLUGIN_ROADMAP.md` §8.8 标第 1、2 步完成、第 3 步（`resetSession` + 会话状态）列为 A′ 待做。
 
 ### 重构：控制台组件层（3.2，2026-11-05）
 - 新增 `public/console/js/components/`：`table.js` 的 `tableHtml(columns, rows)`（由 `ui.js` 的 `simpleTable` 迁出，列宽仍走 `data-w`）、`message.js` 的 `setMsg(target, text, kind)`（把「设文本 + 设 `meta ok|err`」收成一处，22 处调用点全部改用它）、`modal.js` 的 `openModal`/`closeModal`/`isModalOpen`/`wireModal`（统一 `.open` 类与 `aria-hidden`，Esc 与点遮罩关闭）。
@@ -1369,7 +1364,7 @@
 - `scripts/test-console-static.mjs` 增加 7 条路由/面包屑/候选框断言，防止三个 bug 回归。
 
 ### 新增：HTTP 边界文档与控制台规范化路线（2026-11-04）
-- 新增 `docs/HTTP_BOUNDARY.md`：静态资源路径穿越守卫（`path.resolve` + `path.relative` + 拒绝清单 + 符号链接）、「未启用 = 404」「先鉴权后存在性」的语义表、CSP 与安全响应头现状与收敛目标、刷新/深链的三层恢复顺序、插件 UI 的 iframe 沙箱与样式隔离约定、验收清单。
+- 新增 `docs/spec/HTTP_BOUNDARY.md`：静态资源路径穿越守卫（`path.resolve` + `path.relative` + 拒绝清单 + 符号链接）、「未启用 = 404」「先鉴权后存在性」的语义表、CSP 与安全响应头现状与收敛目标、刷新/深链的三层恢复顺序、插件 UI 的 iframe 沙箱与样式隔离约定、验收清单。
 - `docs/PLUGIN_ROADMAP.md` 新增 §8.7（控制台前端分层 A 方案 + B1 刷新保页 / B2 面包屑可点 / B3 搜索层级）、§8.8（`bridge.js` 按接缝抽层，第一步 HTTP 层，入口路径不变），并把「不引前端框架」「不重写 bridge.js」写进已拍板决策。
 - `docs/PLUGIN_ROADMAP.md` §8.7 追加第三阶段「3.5 启动器控制中心（B 档）」：`public/control-center.html` 拆为 `public/control-center/{index.html,app.css,app.js}`，仍由 launcher 独立托管（默认 3099），与 console 共享 `app/styles/tokens.css`；列出四条不并入 console 的理由、launcher 静态服务改法、3 个打包脚本 + 5 个测试的影响面与验收。
 
@@ -1381,7 +1376,7 @@
 - 第一个 provider 插件 `plugins/soulkit-persona`：`GET /api/persona/card?platform=qq&key=…`，剥掉 `【人格卡：…】` 标题行，失败保留旧卡；soulkit 不在线时按解析链回落本地角色卡。
 - 控制台：「桥接插件」页（`/api/plugins`）、「人格来源（只读）」页（`/api/persona/sources`）；`role.maxInjectChars` 默认 6000 → 8000（soulkit 卡片约 6.5k 字符）。
 - 测试：`test-plugin-kernel`、`test-soulkit-persona`、`test-persona-resolve`，均已接入 `test:audit`。
-- 文档：新增 `docs/PLUGIN_KERNEL.md`、`docs/PERSONA_PROVIDER.md`、`docs/PLUGIN_ROADMAP.md`（后续路线与明确不做）。
+- 文档：新增 `docs/spec/PLUGIN_KERNEL.md`、`docs/spec/PERSONA_PROVIDER.md`、`docs/PLUGIN_ROADMAP.md`（后续路线与明确不做）。
 
 ### 新增：插件运行期管理（P2a）
 - 内核支持 `reload(id)` / `reloadAll()` / `enable(id)` / `disable(id)` / `detail(id)`：重载先构建新实例（钩子与 persona 暂存），成功后才拆旧实例，失败保留旧实例继续跑；管理动作串行执行。
@@ -1415,7 +1410,7 @@
 - 控制台导航新增「扩展」一级：插件（原有页）、技能、MCP、管理行为。技能页只读扫描 `DSH_HOME/skills` 与仓库 `skills/` 下的 `SKILL.md`；MCP 页只读列出桥接自带的三个 stdio server；管理行为页按来源展示命令与迁移状态，并只读列出 DSH 会话命令与 Agent 工具。
 - 接口：`GET /api/commands`（桥接内置/插件/DSH 命令/工具，三个来源分开返回）、`GET /api/extensions`（技能清单与 MCP server 清单）。
 - 测试：新增 `test-command-registry.mjs`（10 个用例：匹配、别名、元数据回退、权限与 scope、抛错兜底、冲突规则、按插件注销），已接入 `test:audit`；`scripts/audit-bridge-harness.mjs` 注入真实注册表，命令迁移后的行为在 VM 里也能验证。
-- 文档：新增 `docs/COMMAND_REGISTRY.md`（三来源能力矩阵、entry 形状、匹配/权限规则、页面布局、明确不做、P3b 预留）；`PLUGIN_ROADMAP.md` §3 / §7 同步。
+- 文档：新增 `docs/spec/COMMAND_REGISTRY.md`（三来源能力矩阵、entry 形状、匹配/权限规则、页面布局、明确不做、P3b 预留）；`PLUGIN_ROADMAP.md` §3 / §7 同步。
 
 ### 新增：插件注册命令（P3b）
 - 新增权限位 `commands`，插件可在 `activate(ctx)` 里调用 `ctx.commands.register({ name, aliases, scope, permission, help, handler })`；未申请权限时 `ctx.commands` 为 `undefined`。

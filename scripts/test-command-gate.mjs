@@ -1,4 +1,4 @@
-// 命令闸门回归（src/commands/gate.mjs、docs/COMMAND_REGISTRY.md §3）。
+// 命令闸门回归（src/commands/gate.mjs、docs/spec/COMMAND_REGISTRY.md §3）。
 //
 // 钉住的是「一条 / 文本最后去哪」这三条出口：命中执行、拒绝回执、当普通聊天。
 // 最重要的两条边界：

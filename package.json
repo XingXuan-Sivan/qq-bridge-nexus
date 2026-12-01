@@ -79,7 +79,9 @@
     "control-center": "node src/launcher/control-center.mjs",
     "mac-app": "node scripts/build-mac-app.mjs",
     "linux-service": "node scripts/build-linux-service.mjs",
-    "verify:imports": "node scripts/check-imports.mjs"
+    "verify:imports": "node scripts/check-imports.mjs",
+    "docs:index": "node scripts/gen-docs-index.mjs",
+    "docs:index:check": "node scripts/gen-docs-index.mjs --check"
   },
   "dependencies": {
     "@codemirror/lang-yaml": "^6.1.3",

@@ -1,4 +1,4 @@
-// 每个插件拿到的 ctx（docs/PLUGIN_KERNEL.md §7）。
+// 每个插件拿到的 ctx（docs/spec/PLUGIN_KERNEL.md §7）。
 //
 // 权限在这里收口：没申请的权限，ctx 上**根本不存在**对应属性。
 // 这样插件越权时是 `TypeError`，而不是「调用成功但被内核忽略」——后者会让插件作者

@@ -1,7 +1,7 @@
 # 能力预设 · 行为档案 · 工具目录 归一 SPEC
 
 > ⚠️ **历史 SPEC（部分已被取代）**：2026-11-12 的四层重构删除了能力产物链与 order/risk/prompt.base/safety 字段，
-> 当前模型与目录见 **](../../PROFILES_MODEL.md)**；本文保留设计推导与权限矩阵，路径、产物、schema 以新文档为准。
+> 当前模型与目录见 **](../../spec/PROFILES_MODEL.md)**；本文保留设计推导与权限矩阵，路径、产物、schema 以新文档为准。
 
 > 状态：**草案，待批准后再动代码**（2026-11-11）。
 > 适用仓库：`qq-bridge-nexus` 单仓；前端在 `public/console`。

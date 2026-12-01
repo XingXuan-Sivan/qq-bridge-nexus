@@ -1,5 +1,5 @@
 // 静态资源服务：只允许「白名单前缀 → 白名单扩展名 → 根内真实文件」。
-// 约定与拒绝清单见 docs/HTTP_BOUNDARY.md §1。这里的原则是「默认拒绝」：
+// 约定与拒绝清单见 docs/spec/HTTP_BOUNDARY.md §1。这里的原则是「默认拒绝」：
 // 任何一步没通过都返回同一个 404，不区分原因、不回显路径。
 import fs from 'node:fs';
 import path from 'node:path';
@@ -132,7 +132,7 @@ export function serveConsolePage(res, resolved, nonce) {
   return true;
 }
 
-/** 给未知端点用的统一 404（语义见 docs/HTTP_BOUNDARY.md §2）。 */
+/** 给未知端点用的统一 404（语义见 docs/spec/HTTP_BOUNDARY.md §2）。 */
 export function sendNotFound(res) {
   res.writeHead(404, securityHeaders({ 'content-type': 'application/json; charset=utf-8' }));
   res.end(JSON.stringify({ ok: false, error: 'not found' }, null, 2));

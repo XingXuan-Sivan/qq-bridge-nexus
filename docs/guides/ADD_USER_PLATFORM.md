@@ -1,8 +1,8 @@
 # 新增用户平台（微信 / B 站 / Telegram …）
 
 > 对称于 Agent 侧（`profiles/agent-platforms/<id>/` + `src/agent-side/`）。本文描述 **0.2.0（平台解耦 B5 / B6）**
-> 之后、且 **C3 入站接通后**的实际做法；规格与取舍见 [PLATFORM_DECOUPLING.md](../PLATFORM_DECOUPLING.md)
-> §2.5 / §3.2 / §5.4 与 [PLATFORM_UNIFICATION.md](../PLATFORM_UNIFICATION.md) §六。
+> 之后、且 **C3 入站接通后**的实际做法；规格与取舍见 [PLATFORM_DECOUPLING.md](../spec/PLATFORM_DECOUPLING.md)
+> §2.5 / §3.2 / §5.4 与 [PLATFORM_UNIFICATION.md](../design/PLATFORM_UNIFICATION.md) §六。
 
 ---
 

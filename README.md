@@ -4,7 +4,7 @@
 
 **English**: [README.en.md](README.en.md) | **中文**: [README.md](README.md)
 
-> 🗂️ 文档索引见 **[docs/README.md](docs/README.md)**；仓库目录/脚本命名约定见 **[docs/FOLDER_MAP.md](docs/FOLDER_MAP.md)**。
+> 🗂️ 文档索引见 **[docs/README.md](docs/README.md)**；仓库目录/脚本命名约定见 **[docs/spec/FOLDER_MAP.md](docs/spec/FOLDER_MAP.md)**。
 >
 > 🔒 QQ 会话的权限边界与安全承诺见 **[RULES.md](RULES.md)**。
 >
@@ -21,13 +21,13 @@
 
 > 本仓库（<https://github.com/XingXuan-Sivan/qq-bridge-nexus>）起步于 [Derpyu520/qq-bridge](https://github.com/Derpyu520/qq-bridge) v0.2.0-r3（来源与授权见 [NOTICE.md](NOTICE.md)），此后已整体重构：四轴配置模型（应用方式 / 工具面 / 权限权威 / 行为）、接口平台、插件内核、扩展平台、控制台 15 页、会话/记忆子系统。
 > 原版的消息桥接、多群白名单、二代仿真、QQ 自主工具、人格、控制台、安全守卫、令牌统计、MCP、SnowLuma 健康检查等能力全部保留并继续演进。
-> 下表括号里的版本号指上游 qq-bridge-nexus 的历史版本，**相关能力均已包含在本版本中**；部署请以本节和 [docs/DSH_DEPLOYMENT.md](docs/DSH_DEPLOYMENT.md) 为准。
+> 下表括号里的版本号指上游 qq-bridge-nexus 的历史版本，**相关能力均已包含在本版本中**；部署请以本节和 [docs/guides/DSH_DEPLOYMENT.md](docs/guides/DSH_DEPLOYMENT.md) 为准。
 > 问题反馈与 Release 下载：本仓库的 Issues / Releases。
 
 | 新功能 | 一句话 | 文档 |
 | --- | --- | --- |
-| **平台解耦（0.2.0）** | 内核不认识具体平台：用户侧/Agent 侧适配器、中立消息段与统一事件、插件接管连接、控制台元数据化、社交模型容器词统一为「会话」 | [PLATFORM_DECOUPLING.md](docs/PLATFORM_DECOUPLING.md) |
-| **Windows + macOS + Linux** | Windows / Linux 用 SnowLuma 2.x 或 NapCat，macOS 用 NapCat；三个系统都有无窗口启动方式 | [DSH_DEPLOYMENT.md](docs/DSH_DEPLOYMENT.md) |
+| **平台解耦（0.2.0）** | 内核不认识具体平台：用户侧/Agent 侧适配器、中立消息段与统一事件、插件接管连接、控制台元数据化、社交模型容器词统一为「会话」 | [PLATFORM_DECOUPLING.md](docs/spec/PLATFORM_DECOUPLING.md) |
+| **Windows + macOS + Linux** | Windows / Linux 用 SnowLuma 2.x 或 NapCat，macOS 用 NapCat；三个系统都有无窗口启动方式 | [DSH_DEPLOYMENT.md](docs/guides/DSH_DEPLOYMENT.md) |
 | **接口平台** | 仓库里的 `interface-platform/`：桥接和 QQ 后端之间的统一接入层，按后端目录自动发现账号，可同时接 SnowLuma 与 NapCat；为以后接微信 / Discord / KOOK 留好接口 | [interface-platform/README.md](interface-platform/README.md) |
 | **控制中心** | 一个本地网页管理桥接、接口平台和 QQ 后端：按钮启停（QQ 后端只由你点击启动）、版本与更新检查、NapCat 扫码二维码直接显示、整体状态栏 | [CONTROL_CENTER.md](docs/guides/CONTROL_CENTER.md) |
 | 跨群认人 | 只认 QQ 号：同一个人在不同群换了群名片也能认出来；同名不同号绝不合并 | [CONTINUITY.md](docs/guides/CONTINUITY.md) |
@@ -44,7 +44,7 @@
 | 定时静默 | 按时间段（可多段、可选哪些天和时区）让 AI 停止一切唤醒省 token；消息照记，结束后给被直接找过的会话补一次唤醒；一键填入 DeepSeek 高峰时段 | [SILENCE.md](docs/guides/SILENCE.md) |
 | 人格切换即时生效 | 二代仿真里切换 / 修改人格后，下一次唤醒（或选「立即」马上）把新卡交给各会话，不用等会话重建；记忆和群规则不动 | [roles/README.md](roles/README.md) |
 | 长会话自动压缩 | 二代会话上一步读的上下文超过阈值（默认 30 万 token，控制台可调 5～80 万，或交给 DSH 自己约 80 万时压）就在空闲时压缩一次；黑话表、表情块只在变化时完整注入。实测群 A 每步从 679k 降到 33k | [CONFIGURATION.md](docs/guides/CONFIGURATION.md) |
-| 提示词按需复用 | 平台话术与行为约束不再每轮全量重发：同一会话第一次给全文，之后每次唤醒只给一行引用，AI 需要时用 `qq_get_prompt` 分段取原文；强刷窗口（30 次唤醒 / 12 小时）到点自动重新给全文；控制台「注入块」页能看到近 24 小时的平均 / 峰值字符数与全文率 | [PROMPT_BUDGET.md](docs/PROMPT_BUDGET.md) |
+| 提示词按需复用 | 平台话术与行为约束不再每轮全量重发：同一会话第一次给全文，之后每次唤醒只给一行引用，AI 需要时用 `qq_get_prompt` 分段取原文；强刷窗口（30 次唤醒 / 12 小时）到点自动重新给全文；控制台「注入块」页能看到近 24 小时的平均 / 峰值字符数与全文率 | [PROMPT_BUDGET.md](docs/spec/PROMPT_BUDGET.md) |
 | 令牌抄错自动恢复 | AI 把会话令牌抄错一两位时给出明确提示，连错 3 次自动换新令牌（不动会话和记忆）；二代里被拦的内部输出不再往群里发拦截通知 | [CHANGELOG.md](CHANGELOG.md) |
 | 易用性 | 定时静默可选「只在被 @ 或私聊时唤醒」；控制台「恢复默认人格」（改过的先备份）；总览页直接改发言上限、看被拦了几次；一键让 AI 看图补表情说明 | [SILENCE.md](docs/guides/SILENCE.md) |
 | 按会话设置人格卡 | 每个群 / 私聊可以单独用一张卡或不挂卡，没单独设置的跟随全局；管理员在 QQ 里发 `/role 名字` / `/role off` / `/role default` 只改当前会话；换卡只唤醒卡真的变了的会话 | [roles/README.md](roles/README.md) |
@@ -86,7 +86,7 @@ NapCat 要在它的 WebUI 里开启 WebSocket 服务端 `127.0.0.1:3001`）。�
 **日常**：双击无窗口入口 → 开启后端 → 启动桥接；退出用页面右上角「退出控制中心」（会一起停掉桥接、接口平台和它启动的 QQ 后端）。
 更新项目或挪了目录后，macOS 重新运行一次 `npm run mac-app`，Linux 重新运行一次 `npm run linux-service -- --enable`。不要同时用 `start.bat` / `npm start` 和控制中心启动桥接。
 
-给 DSH agent 执行的逐步部署说明（含检查命令、预期输出、常见错误、更新 / 备份 / 回滚）：**[docs/DSH_DEPLOYMENT.md](docs/DSH_DEPLOYMENT.md)**。
+给 DSH agent 执行的逐步部署说明（含检查命令、预期输出、常见错误、更新 / 备份 / 回滚）：**[docs/guides/DSH_DEPLOYMENT.md](docs/guides/DSH_DEPLOYMENT.md)**。
 配置字段：[docs/guides/CONFIGURATION.md](docs/guides/CONFIGURATION.md)。测试：[docs/guides/TESTING.md](docs/guides/TESTING.md)。
 变更：[CHANGELOG.md](CHANGELOG.md)。发布：[docs/release/PUBLISHING.md](docs/release/PUBLISHING.md)。
 
@@ -315,14 +315,13 @@ qq-bridge-nexus/       # fork 后的仓库目录名（上游仓库名为 dsh-qq�
   config.example.json   # 配置模板（脱敏占位符；真实 config.json 不入库）
   README.md / README.en.md / RULES.md   # 根目录只留这三个文档，其余全在 docs/
   docs/
-    README.md           # 文档索引（每篇一句话 + 是否仍然有效）
-    FOLDER_MAP.md       # 目录结构与 scripts/ 命名约定
-    PLUGIN_KERNEL.md    # 插件内核：钩子、清单、配置、权限、人格 provider（已实现部分）
-    PERSONA_PROVIDER.md # 人格三层解析与 persona-provider/1 契约
-    PLUGIN_ROADMAP.md   # 插件与扩展的后续路线；规划变化先改这里再写代码
-    guides/             # 面向使用者/运维的说明（配置、部署、管理通道、定时任务、定时静默、语音、令牌看板……完整列表见 docs/README.md）
+    README.md           # 文档索引（由 scripts/gen-docs-index.mjs 生成）
+    spec/               # 现行契约：系统现在怎么工作（目录地图、配置模型、会话、调度、提示词、动作、控制台……）
+    guides/             # 面向使用者/运维的说明（配置、部署、管理通道、语音、令牌看板……）
+    design/             # 过程稿：设计、规格、基线、任务清单（只入 dev 分支，不进 main）
     release/            # 发布说明与发布流程
-    （design/ research/ audits/ 是本地开发文档，不随仓库发布）
+    archive/            # 已废弃的旧稿，只作历史参照
+    _internal/          # 本地台账（被 .gitignore 排除，不入库）
   audio/                # 语音库（自己建，不入库）：把准备好的音频放这里，AI 可作 QQ 语音发出（用法见 docs/guides/VOICE.md）
   profiles/             # 配置的唯一源（三条轴：预设注入 / 权限条目 / 行为）：platforms/ agent-platforms/<id>/{render.yml,tools.yml,adapters}/ schemas/
   artifacts/<agent平台>/  # 由该平台适配器生成的产物（当前只有 dsh/）
@@ -333,8 +332,8 @@ qq-bridge-nexus/       # fork 后的仓库目录名（上游仓库名为 dsh-qq�
   roles/                # 人格（角色卡）
   src/
     bridge.js           # 主程序（只负责接线；新功能都是 src/ 下的独立模块）
-    persona-resolve.mjs # 人格三层解析：会话覆盖 → 外部 provider（soulkit）→ 全局本地卡（docs/PERSONA_PROVIDER.md）
-    plugins/            # 插件内核：清单/配置/审计/权限/人格 provider（docs/PLUGIN_KERNEL.md）
+    persona-resolve.mjs # 人格三层解析：会话覆盖 → 外部 provider（soulkit）→ 全局本地卡（docs/spec/PERSONA_PROVIDER.md）
+    plugins/            # 插件内核：清单/配置/审计/权限/人格 provider（docs/spec/PLUGIN_KERNEL.md）
     launcher/           # 控制中心
     dsh-client.js       # Node 版 DSH API 客户端（WS 下行）
     md-to-plain.js      # Markdown → QQ 纯文本

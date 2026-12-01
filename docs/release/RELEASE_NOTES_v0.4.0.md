@@ -2,7 +2,7 @@
 
 「项目预设 + 权限档」收成三件事：桥接只向执行体注入**一份**预设、权限**条目名**原样透传给执行体、
 MCP 与技能的启停变成**全局**工具面。自维护的权限四档与承载它们的「能力档」整层删除。
-规格见 [docs/PRESET_PERMISSION_MODEL.md](../PRESET_PERMISSION_MODEL.md)。
+规格见 [docs/spec/PERMISSION_PRESET_MODEL.md](../spec/PERMISSION_PRESET_MODEL.md)。
 
 ## 本版内容
 

@@ -27,18 +27,20 @@ git status --short                 # 确认没有 config.json / state/ / node_mo
 `main` 与 `dev` 同点后才打标签 —— 这样 Release 的 Source zip 与仓库当前树一致。
 
 `dev` 上有一类内容不进 `main`：`docs/design/` 是改造过程稿（设计、规格、基线、任务清单、复核），
-`main` 只保留稳定的契约（`docs/spec/`）与事实（`docs/guides/`、`docs/release/`）。同步时按三步走：
+`main` 只保留稳定的契约（`docs/spec/`）与事实（`docs/guides/`、`docs/release/`）。同步按四步走：
 
 ```powershell
-git checkout main && git merge --ff-only dev
-git rm -r -q docs/design            # 过程稿只留在 dev
-npm run docs:index                  # 索引里去掉 design 小节
-git commit -am "docs: main 不携带过程稿"
+git checkout main
+git merge --no-commit dev            # 合入 dev 的改动，先不提交
+git rm -r -q docs/design             # 过程稿只留在 dev
+npm run docs:index                   # 索引去掉 design 小节
+git commit -am "release: 同步 dev（不含 docs/design）"
 git push origin main
 ```
 
 `docs/README.md` 是生成物：两侧索引本来就会因为 `design/` 有无而不同，合并时出现冲突一律
-**重新跑 `npm run docs:index`** 生成，不要手工合并。
+**重新跑 `npm run docs:index`** 生成，不要手工合并。标签打在 `main` 上（`main` 比 `dev` 多一次
+「去掉过程稿」的提交，这是预期差异）。
 
 ```powershell
 git remote add origin https://github.com/XingXuan-Sivan/qq-bridge-nexus.git   # 已经设置过 origin 就跳过这一行

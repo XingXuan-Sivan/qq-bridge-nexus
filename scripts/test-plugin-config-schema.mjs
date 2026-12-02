@@ -1,6 +1,9 @@
 // 插件 configSchema：清单校验、默认值、类型/边界与旧插件兼容。
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import { normalizeConfigSchema, applyPluginConfig } from '../src/plugins/config-schema.mjs';
 import { validateManifest } from '../src/plugins/manifest.mjs';
 
@@ -17,7 +20,7 @@ const schema = () => ({
 });
 
 const manifest = (extra = {}) => ({
-  id: 'demo', name: '演示', version: '1.0.0', main: 'index.mjs', apiVersion: 1,
+  id: 'demo', name: '演示', version: '1.0.0', apiVersion: 2, files: { main: 'index.mjs' },
   permissions: [], hooks: [], description: '', ...extra,
 });
 
@@ -56,11 +59,13 @@ test('无 schema 的插件配置原样透传', () => {
 });
 
 test('manifest 校验 configSchema 并写入 manifest', () => {
-  const ok = validateManifest(manifest({ configSchema: schema() }), 'demo');
-  assert.equal(ok.ok, true);
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'plugin-schema-'));
+  fs.writeFileSync(path.join(dir, 'index.mjs'), 'export function activate() {}\n');
+  const ok = validateManifest(manifest({ configSchema: schema() }), 'demo', dir);
+  assert.equal(ok.ok, true, ok.errors.join('；'));
   assert.equal(ok.manifest.configSchema.properties.timeoutMs.type, 'integer');
 
-  const bad = validateManifest(manifest({ configSchema: { type: 'object', properties: { n: { type: 'null' } } } }), 'demo');
+  const bad = validateManifest(manifest({ configSchema: { type: 'object', properties: { n: { type: 'null' } } } }), 'demo', dir);
   assert.equal(bad.ok, false);
   assert.match(bad.errors.join(), /configSchema/);
 });

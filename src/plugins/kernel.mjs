@@ -8,7 +8,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { validateManifest, resolveMainPath, KNOWN_HOOKS, PLUGIN_ID_RE } from './manifest.mjs';
+import { validateManifest, resolvePackageFile, KNOWN_HOOKS, PLUGIN_ID_RE } from './manifest.mjs';
 import { applyPluginConfig } from './config-schema.mjs';
 import { normalizeConfig, LIMIT_SPECS } from './config.mjs';
 import { createAuditLog } from './audit.mjs';
@@ -44,6 +44,30 @@ function withTimeout(promise, timeoutMs, label) {
 
 function isoNow() {
   return new Date().toISOString();
+}
+
+const ICON_MIME = {
+  '.svg': 'image/svg+xml',
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.webp': 'image/webp',
+};
+
+/**
+ * 把包内图标读成 data URL。清单已校验过槽位与大小，这里只负责编码；
+ * 读不到或后缀不在白名单时返回 null，控制台用默认字形。
+ */
+function iconDataUrl(dir, rel) {
+  const resolved = resolvePackageFile(dir, rel);
+  if (!resolved) return null;
+  const mime = ICON_MIME[path.extname(resolved.abs).toLowerCase()];
+  if (!mime) return null;
+  try {
+    return `data:${mime};base64,${fs.readFileSync(resolved.abs).toString('base64')}`;
+  } catch {
+    return null;
+  }
 }
 
 /**
@@ -209,6 +233,8 @@ export async function createPluginKernel({ rootDir, builtinRoot = null, stateDir
       dispose: null,
       transports: [],
       agentProviders: [],
+      consoleRoutes: [],
+      icon: null,
       config: config.plugins[id]?.config ?? {},
       updatedAt: null,
       stats: {
@@ -291,6 +317,77 @@ export async function createPluginKernel({ rootDir, builtinRoot = null, stateDir
     }
   }
 
+  // 插件页面接口：key 是 `<pluginId> <METHOD> <path>`。同插件重复注册在 activate 阶段就抛错，
+  // 这样插件是 failed 而不是「一半接口生效」。
+  const consoleRoutes = new Map();
+  const CONSOLE_METHODS = new Set(['GET', 'POST', 'PATCH', 'DELETE']);
+
+  function prepareConsoleRoute(definition, pluginId) {
+    if (!definition || typeof definition !== 'object') throw new Error('console.route 需要 { method, path, handler }');
+    const method = String(definition.method ?? 'GET').toUpperCase();
+    if (!CONSOLE_METHODS.has(method)) throw new Error(`console.route 不支持 ${method}`);
+    const routePath = String(definition.path ?? '');
+    if (!routePath.startsWith('/') || routePath.includes('..') || routePath.includes('?')) {
+      throw new Error(`console.route 的 path 非法：${routePath}`);
+    }
+    if (typeof definition.handler !== 'function') throw new Error('console.route 缺少 handler');
+    return { pluginId, method, path: routePath, handler: definition.handler };
+  }
+
+  function registerPendingConsoleRoute(definition, pluginId, pending) {
+    const route = prepareConsoleRoute(definition, pluginId);
+    if (pending.consoleRoutes.some((item) => item.method === route.method && item.path === route.path)) {
+      throw new Error(`console.route 重复注册：${route.method} ${route.path}`);
+    }
+    pending.consoleRoutes.push(route);
+    return true;
+  }
+
+  function unregisterConsoleRoutes(pluginId) {
+    for (const [key, route] of consoleRoutes) {
+      if (route.pluginId === pluginId) consoleRoutes.delete(key);
+    }
+  }
+
+  /**
+   * 执行插件页面接口（桥接把 `/plugin-api/<id><path>` 转过来）。
+   *
+   * @param {string} pluginId
+   * @param {string} method
+   * @param {string} routePath 已去掉前缀的路径
+   * @param {{ query?: object, body?: unknown, headers?: object }} input
+   * @returns {Promise<{ status: number, json?: unknown, text?: string }>}
+   */
+  async function handleConsoleRoute(pluginId, method, routePath, { query = {}, body = null, headers = {} } = {}) {
+    const entry = entryById.get(pluginId);
+    if (!entry || entry.status !== 'active') return { status: 404, json: { error: '插件未加载' } };
+    const route = consoleRoutes.get(`${pluginId} ${String(method).toUpperCase()} ${routePath}`);
+    if (!route) return { status: 404, json: { error: '接口不存在' } };
+    let result;
+    try {
+      result = await withTimeout(
+        Promise.resolve().then(() => route.handler({ query, body, headers })),
+        config.limits.hookTimeoutMs,
+        `${pluginId}.console`,
+      );
+    } catch (error) {
+      audit.append('error', { id: pluginId, where: `console ${routePath}`, message: error?.message ?? String(error) });
+      return { status: 500, json: { error: '插件接口出错' } };
+    }
+    if (!result || typeof result !== 'object') return { status: 204 };
+    const status = Number.isInteger(result.status) ? result.status : 200;
+    if (result.json !== undefined) {
+      const text = JSON.stringify(result.json);
+      if (Buffer.byteLength(text) > 256 * 1024) return { status: 500, json: { error: '插件接口返回过大' } };
+      return { status, json: result.json };
+    }
+    if (typeof result.text === 'string') {
+      if (Buffer.byteLength(result.text) > 256 * 1024) return { status: 500, json: { error: '插件接口返回过大' } };
+      return { status, text: result.text };
+    }
+    return { status };
+  }
+
   async function disposeEntry(entry) {
     removeHookEntries(entry.id);
     if (entry.dispose) {
@@ -335,6 +432,9 @@ export async function createPluginKernel({ rootDir, builtinRoot = null, stateDir
     entry.taskTypes = [];
     entry.transports = [];
     entry.agentProviders = [];
+    entry.consoleRoutes = [];
+    unregisterConsoleRoutes(entry.id);
+    entry.consoleRoutes = [];
     entry.hooks = [];
     if (entry.status === 'active') entry.status = 'stopped';
     entry.updatedAt = isoNow();
@@ -356,25 +456,18 @@ export async function createPluginKernel({ rootDir, builtinRoot = null, stateDir
       return { ok: false, error: `读取 plugin.json 失败: ${error?.message ?? error}` };
     }
 
-    const checked = validateManifest(raw, dirName);
+    const checked = validateManifest(raw, dirName, pluginDir);
     if (!checked.ok) return { ok: false, error: checked.errors.join('；') };
     const manifest = checked.manifest;
-    // 旧权限名（send:qq）已被归一成正式名，但插件作者应当改：只在加载时打一次日志，不阻断加载。
-    for (const note of checked.deprecations ?? []) logLine(`⚠️ [plugins] ${dirName}：${note}`);
 
     // 启用状态只有一份：配置里的 plugins.<id>.enabled（启停动作会先把它写回去）。
     if (config.plugins[dirName]?.enabled === false) {
-      return { ok: true, status: 'disabled', builtin, manifest, hooks: [], personas: [], memories: [], dispose: null };
+      return { ok: true, status: 'disabled', builtin, dir: pluginDir, manifest, hooks: [], personas: [], memories: [], dispose: null };
     }
 
-    let mainPath;
-    try {
-      mainPath = resolveMainPath(pluginDir, manifest.main);
-    } catch (error) {
-      return { ok: false, error: error.message, manifest };
-    }
-    if (!fs.existsSync(mainPath)) {
-      return { ok: false, error: `入口不存在: ${manifest.main}`, manifest };
+    const mainPath = resolvePackageFile(pluginDir, manifest.files.main)?.abs;
+    if (!mainPath) {
+      return { ok: false, error: `入口不存在: ${manifest.files.main}`, manifest };
     }
 
     let mod;
@@ -391,7 +484,7 @@ export async function createPluginKernel({ rootDir, builtinRoot = null, stateDir
       return { ok: false, error: '入口必须导出 activate(ctx)', manifest };
     }
 
-    const pending = { hooks: [], personas: [], commands: [], blocks: [], decorations: [], overrides: [], taskTypes: [], memories: [], adapters: [], transports: [], agentProviders: [] };
+    const pending = { hooks: [], personas: [], commands: [], blocks: [], decorations: [], overrides: [], taskTypes: [], memories: [], adapters: [], transports: [], agentProviders: [], consoleRoutes: [] };
     const ctx = createHostApi({
       id: dirName,
       version: manifest.version,
@@ -448,6 +541,8 @@ export async function createPluginKernel({ rootDir, builtinRoot = null, stateDir
           return true;
         },
         listTransports: () => deps.transportRegistry?.list?.() ?? [],
+        unregisterTransport: (pluginId) => deps.transportRegistry?.unregisterTransportsByOwner?.(pluginId) ?? [],
+        registerConsoleRoute: (definition, pluginId) => registerPendingConsoleRoute(definition, pluginId, pending),
         // Agent 平台直接进注册表（不在这里建连接层）：`createRuntime` 只在它被选为
         // 当前执行体时由 runtime.mjs 调一次，拿的是 `platforms.agents.<id>` 的活配置。
         registerAgentProvider: (definition, pluginId) => {
@@ -527,7 +622,7 @@ export async function createPluginKernel({ rootDir, builtinRoot = null, stateDir
       return { ok: false, error: `插件提示词声明与实际注册不一致：${problems.join('；')}`, manifest };
     }
 
-    return { ok: true, status: 'active', builtin, manifest, hooks: pending.hooks, personas: pending.personas, commands: pending.commands, blocks: pending.blocks, decorations: pending.decorations, overrides: pending.overrides, taskTypes: pending.taskTypes, memories: pending.memories, adapters: pending.adapters, transports: pending.transports, agentProviders: pending.agentProviders, dispose };
+    return { ok: true, status: 'active', builtin, dir: pluginDir, manifest, hooks: pending.hooks, personas: pending.personas, commands: pending.commands, blocks: pending.blocks, decorations: pending.decorations, overrides: pending.overrides, taskTypes: pending.taskTypes, memories: pending.memories, adapters: pending.adapters, transports: pending.transports, agentProviders: pending.agentProviders, consoleRoutes: pending.consoleRoutes, dispose };
   }
 
   /** 提交实例：替换元数据、挂钩子、注册 provider。调用前必须已经 dispose 旧实例。 */
@@ -548,6 +643,9 @@ export async function createPluginKernel({ rootDir, builtinRoot = null, stateDir
     entry.adapters = [];
     entry.transports = [];
     entry.agentProviders = [];
+    entry.consoleRoutes = [];
+    entry.dir = desc.dir ?? null;
+    entry.icon = desc.manifest?.files?.icon ? iconDataUrl(desc.dir, desc.manifest.files.icon) : null;
     entry.dispose = desc.dispose ?? null;
     entry.updatedAt = isoNow();
 
@@ -645,6 +743,10 @@ export async function createPluginKernel({ rootDir, builtinRoot = null, stateDir
           logLine(`⚠️ [plugins] ${entry.id} 注册 Agent 平台 ${definition?.id ?? '?'} 失败：${error?.message ?? error}`);
         }
       }
+      for (const route of desc.consoleRoutes ?? []) {
+        consoleRoutes.set(`${route.pluginId} ${route.method} ${route.path}`, route);
+        entry.consoleRoutes.push(`${route.method} ${route.path}`);
+      }
       audit.append('activate', { plugin: entry.id, version: entry.version });
       logLine(`[plugins] 已加载 ${entry.id}@${entry.version}${entry.hooks.length ? `（${entry.hooks.join('/')}）` : ''}`);
     } else {
@@ -678,7 +780,15 @@ export async function createPluginKernel({ rootDir, builtinRoot = null, stateDir
       name: entry.name,
       version: entry.version,
       builtin: entry.builtin === true,
+      enabled: config.plugins[entry.id]?.enabled !== false,
+      dir: entry.dir ?? null,
       description: entry.manifest?.description ?? '',
+      tags: [...(entry.manifest?.tags ?? [])],
+      icon: entry.icon ?? null,
+      hasDetail: Boolean(entry.manifest?.files?.detail),
+      console: entry.manifest?.files?.console ?? null,
+      menus: (entry.manifest?.ui?.menus ?? []).map((menu) => ({ label: menu.label, group: menu.group, order: menu.order, icon: menu.icon ?? null })),
+      origin: readOrigin(entry.id),
       permissions: [...(entry.manifest?.permissions ?? [])],
       status: entry.status,
       error: entry.error,
@@ -693,6 +803,21 @@ export async function createPluginKernel({ rootDir, builtinRoot = null, stateDir
       updatedAt: entry.updatedAt,
       counters: { ...entry.stats },
     };
+  }
+
+  /** 安装来源：只有安装来的插件才有这个文件，内置插件返回 null。 */
+  function readOrigin(id) {
+    try {
+      return readJsonFile(path.join(stateDir, 'plugins', id, 'origin.json'));
+    } catch {
+      return null;
+    }
+  }
+
+  function writeOrigin(id, origin) {
+    const file = path.join(stateDir, 'plugins', id, 'origin.json');
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, `${JSON.stringify(origin, null, 2)}\n`);
   }
 
   function readAuditTail() {
@@ -1050,7 +1175,7 @@ export async function createPluginKernel({ rootDir, builtinRoot = null, stateDir
       configSchema: entry.manifest?.configSchema ?? null,
       source: {
         dir: path.join(entry.builtin && builtinDir ? builtinDir : rootDir, id),
-        main: entry.manifest?.main ?? null,
+        main: entry.manifest?.files?.main ?? null,
       },
       audit: readAuditTail().filter((item) => item.plugin === id).slice(-20),
     };
@@ -1111,7 +1236,7 @@ export async function createPluginKernel({ rootDir, builtinRoot = null, stateDir
       }
       const id = typeof raw?.id === 'string' ? raw.id.trim() : '';
       if (!PLUGIN_ID_RE.test(id)) throw new Error(`plugin.json 的 id 不合法：${id || '(空)'}`);
-      const checked = validateManifest(raw, id);
+      const checked = validateManifest(raw, id, staged.dir);
       if (!checked.ok) throw new Error(`清单校验失败：${checked.errors.join('；')}`);
       const target = path.join(rootDir, id);
       if (fs.existsSync(target) || (builtinDir && fs.existsSync(path.join(builtinDir, id)))) throw new Error(`插件 "${id}" 已存在`);
@@ -1124,6 +1249,12 @@ export async function createPluginKernel({ rootDir, builtinRoot = null, stateDir
       const entry = createEntry(id);
       commit(entry, desc);
       indexEntry(entry);
+      writeOrigin(id, {
+        source: kind === 'zip' ? 'zip' : 'directory',
+        ref: kind === 'zip' ? null : String(source),
+        version: entry.version,
+        installedAt: isoNow(),
+      });
       audit.append('install', { plugin: id, version: entry.version, kind });
       logLine(`[plugins] 已安装 ${id}@${entry.version}`);
       return { ok: true, plugin: summarize(entry) };
@@ -1205,6 +1336,8 @@ export async function createPluginKernel({ rootDir, builtinRoot = null, stateDir
     runTaskType,
     status,
     detail,
+    /** 插件页面接口：桥接把 /plugin-api/<id><path> 转进来。 */
+    handleConsoleRoute,
     shutdown,
 
     /** 重载单个插件：新实例构建成功才替换旧的；失败时旧实例继续跑。 */

@@ -8,7 +8,7 @@
 | 批次 | 内容 | 依赖 | 状态 |
 | --- | --- | --- | --- |
 | B1 | 配置单源 + 目录标准 | — | 已完成 |
-| B2 | 清单 v2 + 权限改名 + 内核 | B1 | 待开始 |
+| B2 | 清单 v2 + 权限改名 + 内核 | B1 | 已完成 |
 | B3 | 控制台展示（图标 / tags / 说明） | B2 | 待开始 |
 | B4 | 插件自带界面与侧栏注册点 | B3 | 待开始 |
 | B5 | 安装 / 来源 / 卸载 + 系统更新 | B2 | 待开始 |
@@ -194,6 +194,11 @@
 | D-14 | B1 | 原定清理项漏了两个测试：`scripts/test-agent-provider.mjs`（内嵌内核夹具）与 `scripts/test-soulkit-{memory,persona}.mjs`（直接 import 插件入口） | 不补齐会红 | 已一并迁移：`rootDir` 传插件目录、补 `saveConfig`、审计路径改 `state/plugins/audit.jsonl`、import 改 `builtin-plugins/` | 已修 |
 | D-15 | B1 | 控制台三处文案仍写「写入 plugins.json」（`plugin-detail.js:107,108,169`），原计划归 B3 | 本批提交后文案会撒谎 | 已在 B1 内改掉 | 已修 |
 | D-16 | B1 | `config.json` / `config.example.json` 里现存 `plugins.dir` 与 `plugins.persona.provider` 两个旧键 | 代码已丢弃，留着会让人以为还能用 | example 已删键并把 `persona` 换成 `providers: []`；本机 `config.json` 同步为 `providers: ["soulkit"]` | 已修 |
+| D-17 | B2 | `validateManifest` 现在要 stat `files` 指针，第四个参数是包目录；所有测试夹具都得先在临时目录里落真实文件 | 只传对象的旧夹具会全部 `invalid` | 六个测试脚本统一改 `validateManifest(raw, id, dir)` 并在临时目录写 `index.mjs`/`icon.svg`/`GUIDE.md`/`PANEL.html` | 已修 |
+| D-18 | B2 | 两个内置插件的 `plugin.json` 在 B2 开工时仍是 v1（此前误以为已改），`node --check` 通过不代表清单合法 | 不清点会带 v1 口径进入 B3 | B2 内一次改完并 `validateManifest` 实测 ok | 已修 |
+| D-19 | B2 | 内核的页面接口注册表（`consoleRoutes`、`handleConsoleRoute`）本属 B4，提前在 B2 落地 | 清单的 `files.console` / `ui.menus` 校验若没有对应的执行面，就只是纸面约定 | B4 只做桥接路由与「界面」标签，不再改内核 | 已记录 |
+| D-20 | B2 | 旧权限名还散在注释里：`src/bridge.js:22,130,12841`、`src/agent-side/runtime-registry.mjs:4`、`src/platforms/adapter-registry.mjs:1`、`src/runtime/prompt-compose.mjs:9` | 注释与代码不同名会误导插件作者 | 同期改名（`agent:provide`/`adapter:provide`，删 `ctx.qq.send` 提法） | 已修 |
+| D-21 | B2 | `scripts/test-plugin-kernel.mjs` 新增 3 个用例（files 指针摘要、页面接口 404 语义、内置插件不可卸载），总数 22→25 | 验收面比原计划宽 | 保持 | 已记录 |
 
 ## 4 复核遗留（未决）
 

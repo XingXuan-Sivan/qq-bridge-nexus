@@ -6,7 +6,7 @@
 const VAR_RE = /\{([a-zA-Z][a-zA-Z0-9_]*)\}/g;
 
 // 变量来源：profiles/platforms/<id>/platform.yml 的 vars 是唯一声源；
-// 插件经 adapters:provide 注册的同 id 适配器可以覆盖它。
+// 插件经 adapter:provide 注册的同 id 适配器可以覆盖它。
 // 这里只留与平台无关的默认值：缺 {platform}/{displayName} 时占位符原样保留，
 // 作者能一眼看到，而不是被悄悄渲染成某一个具体平台名。
 export const DEFAULT_PROMPT_VARS = Object.freeze({

@@ -19,7 +19,7 @@ import { SnowLumaWebSocketClient } from '@snowluma/sdk';
 // src/agent-side/runtime.mjs 的 agentRuntime()；具体实现见 src/agent-side/adapters/<id>/，
 // 由 builtin.mjs 装配。本文件不出现执行体专属的动词与连接细节。
 import { agentRuntime, agentRuntimeId } from './agent-side/runtime.mjs';
-// 插件提供的 Agent 平台（`agent-provider:provide`）：注册表本身就是注入给插件内核的依赖，
+// 插件提供的 Agent 平台（`agent:provide`）：注册表本身就是注入给插件内核的依赖，
 // 桥接不维护第二张表，也不在插件停用后再清另一份状态。
 import { activeAgentPlatformId, agentPlatform, agentProviderRegistry } from './agent-side/runtime-registry.mjs';
 import { mdToPlain, splitForPlatform, truncateText, truncateTextTail } from './md-to-plain.js';
@@ -127,7 +127,7 @@ import { transcribeTransformer } from './media/transformers/transcribe.mjs';
 import { textifyTransformer } from './media/transformers/textify.mjs';
 import { findRegistryPlatform, platformRegistrySnapshot, vetPlatformConfig } from './platforms/registry.mjs';
 // 平台清单与提示词变量都来自平台目录（C2b）：profiles/platforms/<id>/platform.yml 是唯一源，
-// src/ 里不再有内置平台清单，插件只能经 adapters:provide 注册一份「描述」。
+// src/ 里不再有内置平台清单，插件只能经 adapter:provide 注册一份「描述」。
 import { behaviorFieldSpecs, capabilityAllows, listAgentPlatformDirs, listPlatforms, readPlatformActions, readPlatformBehavior, readPlatformConversationTypes, readPlatformScheduling, readPlatformSegments, readAgentPlatformTools, readAgentPlatformSurface, restorePlatformBehavior, writePlatformBehavior, writePlatformScheduling } from './platforms/index.mjs';
 import { createAdapterRegistry } from './platforms/adapter-registry.mjs';
 import {
@@ -12838,7 +12838,7 @@ let mediaSweepTimer = null;
     return true;
   }
 
-  // 插件出站（ctx.message.send / ctx.qq.send）的入口：
+  // 插件出站（ctx.message.send）的入口：
   // 先过与 sendToQQ 同一套准入（模式/白名单/发送守卫）与敏感信息拦截，再由 sendAction
   // 做段校验、能力降级与 onOutbound。插件因此**拿不到**绕过准入的发送通道。
   async function sendPluginMessage(key, segments, opts = {}) {

@@ -98,8 +98,8 @@ function writePlugin(pluginsDir, id, indexSource, overrides = {}) {
     id,
     name: id,
     version: '1.0.0',
-    main: 'index.mjs',
-    apiVersion: 1,
+    apiVersion: 2,
+    files: { main: 'index.mjs' },
     ...overrides,
   }, null, 2));
   fs.writeFileSync(path.join(dir, 'index.mjs'), indexSource);
@@ -283,8 +283,8 @@ export function activate(ctx) {
 
 test('插件内核：agent-provider:provide 注册进同一张表，冲突留审计，停用即按 owner 注销', async () => {
   const { root, pluginsDir, stateDir } = makeTempRoot();
-  writePlugin(pluginsDir, 'agentplug', AGENT_PLUGIN, { permissions: ['state', 'agent-provider:provide'], hooks: [] });
-  writePlugin(pluginsDir, 'noperm', NO_PERMISSION_PLUGIN, { permissions: ['state'], hooks: [] });
+  writePlugin(pluginsDir, 'agentplug', AGENT_PLUGIN, { permissions: ['state:store', 'agent:provide'], hooks: [] });
+  writePlugin(pluginsDir, 'noperm', NO_PERMISSION_PLUGIN, { permissions: ['state:store'], hooks: [] });
   const kernel = await createPluginKernel({
     rootDir: pluginsDir,
     stateDir,
@@ -324,7 +324,7 @@ test('插件内核：agent-provider:provide 注册进同一张表，冲突留审
 
 test('插件内核：没申请 agent-provider:provide 时 ctx.agentPlatforms 不存在', async () => {
   const { root, pluginsDir, stateDir } = makeTempRoot();
-  writePlugin(pluginsDir, 'noperm', NO_PERMISSION_PLUGIN, { permissions: ['state'], hooks: [] });
+  writePlugin(pluginsDir, 'noperm', NO_PERMISSION_PLUGIN, { permissions: ['state:store'], hooks: [] });
   const kernel = await createPluginKernel({
     rootDir: pluginsDir,
     stateDir,

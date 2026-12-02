@@ -1,4 +1,4 @@
-// 每个插件拿到的 ctx（docs/spec/PLUGIN_KERNEL.md §7）。
+// 每个插件拿到的 ctx（docs/design/PLUGIN_SYSTEM_SPEC.md §3.2）。
 //
 // 权限在这里收口：没申请的权限，ctx 上**根本不存在**对应属性。
 // 这样插件越权时是 `TypeError`，而不是「调用成功但被内核忽略」——后者会让插件作者
@@ -47,7 +47,7 @@ function assertSafeUrl(rawUrl) {
  * @param {object} options.config
  * @param {string} options.stateDir      桥接的 state 根目录
  * @param {(message: string) => void} options.log
- * @param {object} options.deps          { registerPersona, unregisterPersona, registerPluginCommand, sendToQQ, hasSession, fetch, now, random }
+ * @param {object} options.deps          { registerPersona, unregisterPersona, registerPluginCommand, sendToQQ, hasSession, fetch, registerConsoleRoute, consoleBasePath, now, random }
  */
 export function createHostApi({ id, version, permissions, config, stateDir, log, deps }) {
   const granted = new Set(permissions);
@@ -63,7 +63,7 @@ export function createHostApi({ id, version, permissions, config, stateDir, log,
     random: () => (typeof deps.random === 'function' ? deps.random() : Math.random()),
   };
 
-  if (granted.has('state')) {
+  if (granted.has('state:store')) {
     ctx.state = {
       read(name) {
         if (!STATE_NAME_RE.test(String(name))) throw new Error(`非法状态名: ${name}`);
@@ -102,7 +102,7 @@ export function createHostApi({ id, version, permissions, config, stateDir, log,
     };
   }
 
-  if (granted.has('commands')) {
+  if (granted.has('command:register')) {
     // 插件命令统一打上来源与 pluginId：内置永远优先，插件之间按 pluginId 字典序；
     // 卸载/重载时内核按 pluginId 批量注销，插件不需要自己清。
     ctx.commands = {
@@ -120,14 +120,14 @@ export function createHostApi({ id, version, permissions, config, stateDir, log,
     };
   }
 
-  if (granted.has('task-type:provide')) {
+  if (granted.has('task:provide')) {
     // 定时任务类型：注册后控制台能选到，执行时由内核把任务交给插件的 run()。
     ctx.scheduler = {
       registerTaskType: (definition) => deps.registerTaskType(definition, id),
     };
   }
 
-  if (granted.has('adapters:provide')) {
+  if (granted.has('adapter:provide')) {
     // 两端适配器：平台/Agent 的描述性注册，卸载时内核按 pluginId 批量清。
     ctx.adapters = {
       register: (kind, adapter) => deps.registerAdapter?.(kind, adapter, id),
@@ -137,14 +137,14 @@ export function createHostApi({ id, version, permissions, config, stateDir, log,
 
   if (granted.has('transport:provide')) {
     // 插件提供 UserPlatform 实现（连接/发送）。内核只把**已校验、已降级**的段
-    // 交给它的 send；能力声明由它自己报，内核不允许它扩大已声明能力（§5.3）。
-    ctx.userPlatforms = {
+    // 交给它的 send；能力声明由它自己报，内核不允许它扩大已声明能力。
+    ctx.transport = {
       register: (definition) => deps.registerTransport?.(definition, id),
-      list: () => deps.listTransports?.() ?? [],
+      unregister: () => deps.unregisterTransport?.(id),
     };
   }
 
-  if (granted.has('agent-provider:provide')) {
+  if (granted.has('agent:provide')) {
     // 插件提供 Agent 平台（执行体）。与 transport 同形，但多一道校验：注册时必须给出
     // `createRuntime`（连接层），少了就直接拒 ——
     // 「能被选为当前执行体」是个承诺，不能等到被选中的那一刻才验。
@@ -155,10 +155,9 @@ export function createHostApi({ id, version, permissions, config, stateDir, log,
     };
   }
 
-  if (granted.has('send:message')) {
+  if (granted.has('message:send')) {
     // 出站：插件只能给「文本或中立段」，准入、段校验、能力降级全在内核里。
-    // 旧名 ctx.qq 指向同一对象：0.1.x 插件按 send:qq 申请的就是这段能力。
-    const message = {
+    ctx.message = {
       async send(key, payload, options = {}) {
         const target = String(key ?? '').trim();
         if (!target) throw new Error('send: 会话 key 不能为空');
@@ -169,13 +168,10 @@ export function createHostApi({ id, version, permissions, config, stateDir, log,
         return result?.messageId ?? null;
       },
     };
-    ctx.message = message;
-    ctx.qq = message;
   }
 
-  if (granted.has('net:http')) {
-    // requestJson 暴露状态码与 ETag，304 也算正常返回——人格 provider 的条件请求必需；
-    // fetchJson 保持「只给 JSON」的旧签名，老插件不用改。
+  if (granted.has('http:request')) {
+    // requestJson 暴露状态码与 ETag，304 也算正常返回——人格 provider 的条件请求必需。
     async function requestJson(rawUrl, options = {}) {
       const url = assertSafeUrl(rawUrl);
       const timeoutMs = Math.max(200, Math.min(10000, Number(options.timeoutMs) || 2000));
@@ -195,12 +191,13 @@ export function createHostApi({ id, version, permissions, config, stateDir, log,
       if (body.length > MAX_HTTP_BYTES) throw new Error(`响应超过 ${MAX_HTTP_BYTES} 字节`);
       return { status: response.status, etag, json: JSON.parse(body.toString('utf8')) };
     }
-    ctx.http = {
-      requestJson,
-      async fetchJson(rawUrl, options = {}) {
-        const { json } = await requestJson(rawUrl, options);
-        return json;
-      },
+    ctx.http = { requestJson };
+  }
+
+  if (granted.has('console:page')) {
+    // 插件页面的接口：路径挂在 `/plugin-api/<id>` 下，鉴权与 404 由桥接统一处理。
+    ctx.console = {
+      route: (definition) => deps.registerConsoleRoute?.(definition, id),
     };
   }
 

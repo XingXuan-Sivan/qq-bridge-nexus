@@ -1,35 +1,41 @@
 {
   "id": "soulkit-memory",
-  "name": "soulkit 记忆适配器",
-  "version": "0.1.0",
-  "description": "把 soulkit 的 POST /api/recall 接成 memory-provider/1，作为唤醒时的记忆来源；soulkit 不可用时静默为空",
-  "main": "index.mjs",
-  "apiVersion": 1,
-  "permissions": ["memory:provide", "net:http"],
-  "hooks": [],
+  "name": "soulkit 记忆",
+  "version": "0.2.0",
+  "apiVersion": 2,
+  "description": "把 soulkit 的检索记忆接成桥接记忆来源；soulkit 不可用时回落本地记忆。",
+  "tags": ["memory", "soulkit"],
+  "files": {
+    "main": "index.mjs",
+    "icon": "icon.svg",
+    "detail": "README.md"
+  },
+  "permissions": ["memory:provide", "http:request"],
+  "hooks": ["onShutdown"],
   "configSchema": {
     "type": "object",
     "properties": {
       "baseUrl": {
         "type": "string",
+        "format": "uri",
         "title": "soulkit 地址",
         "default": "http://127.0.0.1:3110",
-        "description": "soulkit 服务的根地址；不可用时记忆静默为空。"
+        "description": "soulkit 服务的根地址；不可用时记忆回落本地实现。"
+      },
+      "view": {
+        "type": "enum",
+        "title": "检索视角",
+        "enum": ["self", "full"],
+        "default": "self",
+        "description": "self 只查当前会话相关的切面，full 查全部记忆。"
       },
       "timeoutMs": {
         "type": "integer",
         "title": "请求超时",
-        "default": 900,
+        "default": 1200,
         "minimum": 50,
         "maximum": 10000,
-        "description": "单次回忆请求的等待上限。"
-      },
-      "view": {
-        "type": "enum",
-        "title": "回忆视角",
-        "default": "self",
-        "enum": ["self", "full"],
-        "description": "self 只取当前会话视角；full 取完整记忆视图。"
+        "description": "单次检索的等待上限，超时即回落。"
       }
     },
     "additionalProperties": false

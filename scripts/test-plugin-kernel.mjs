@@ -13,7 +13,7 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 
-import { validateManifest, resolveMainPath } from '../src/plugins/manifest.mjs';
+import { validateManifest, resolvePackageFile } from '../src/plugins/manifest.mjs';
 import { normalizeConfig, defaultConfig } from '../src/plugins/config.mjs';
 import { createAuditLog } from '../src/plugins/audit.mjs';
 import { createPluginKernel, pluginIdFromPath } from '../src/plugins/kernel.mjs';
@@ -69,13 +69,21 @@ function manifest(overrides = {}) {
     id: 'demo',
     name: 'Demo',
     version: '1.0.0',
-    main: 'index.mjs',
-    apiVersion: 1,
-    permissions: ['state', 'persona:provide'],
+    apiVersion: 2,
+    files: { main: 'index.mjs' },
+    permissions: ['state:store', 'persona:provide'],
     hooks: ['onInbound', 'onAfterSend', 'onShutdown'],
     description: '测试插件',
     ...overrides,
   };
+}
+
+/** 清单校验要 stat 文件，所以校验用的目录得先真实存在。 */
+function manifestDir(files = {}) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'plugin-manifest-'));
+  fs.writeFileSync(path.join(dir, 'index.mjs'), 'export function activate() {}\n');
+  for (const [name, body] of Object.entries(files)) fs.writeFileSync(path.join(dir, name), body);
+  return dir;
 }
 
 function makeTempRoot() {
@@ -129,29 +137,30 @@ function writePlugin(pluginsDir, id, indexSource, overrides = {}) {
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 test('清单校验：id 必须等于目录名，权限与钩子必须在白名单内', () => {
-  const ok = validateManifest(manifest(), 'demo');
-  assert.equal(ok.ok, true);
+  const dir = manifestDir();
+  const ok = validateManifest(manifest(), 'demo', dir);
+  assert.equal(ok.ok, true, ok.errors.join('；'));
   assert.equal(ok.manifest.id, 'demo');
 
-  const mismatch = validateManifest(manifest({ id: 'other' }), 'demo');
+  const mismatch = validateManifest(manifest({ id: 'other' }), 'demo', dir);
   assert.equal(mismatch.ok, false);
   assert.match(mismatch.errors.join('；'), /id/);
 
-  const badPermission = validateManifest(manifest({ permissions: ['root'] }), 'demo');
+  const badPermission = validateManifest(manifest({ permissions: ['root'] }), 'demo', dir);
   assert.equal(badPermission.ok, false);
   assert.match(badPermission.errors.join('；'), /未知权限|permissions/);
 
-  const badHook = validateManifest(manifest({ hooks: ['onEverything'] }), 'demo');
+  const badHook = validateManifest(manifest({ hooks: ['onEverything'] }), 'demo', dir);
   assert.equal(badHook.ok, false);
 
-  const badVersion = validateManifest(manifest({ version: '1.0' }), 'demo');
+  const badVersion = validateManifest(manifest({ version: '1.0' }), 'demo', dir);
   assert.equal(badVersion.ok, false);
 });
 
 test('清单校验：入口路径不允许跳出插件目录', () => {
-  const dir = path.join(os.tmpdir(), 'plugin-path-check');
-  assert.throws(() => resolveMainPath(dir, '../escape.mjs'), /越界|目录/);
-  assert.equal(resolveMainPath(dir, 'index.mjs'), path.join(dir, 'index.mjs'));
+  const dir = manifestDir();
+  assert.equal(resolvePackageFile(dir, '../escape.mjs'), null);
+  assert.equal(resolvePackageFile(dir, 'index.mjs')?.abs, path.join(dir, 'index.mjs'));
 });
 
 test('配置：缺省即默认值，越界只回落而不是报错', () => {
@@ -300,7 +309,7 @@ test('管理动作：disable / enable / reload / detail，重载失败保留旧�
 
   const detail = kernel.detail('demo');
   assert.equal(detail.manifest.id, 'demo');
-  assert.deepEqual([...detail.permissions].sort(), ['persona:provide', 'state']);
+  assert.deepEqual([...detail.permissions].sort(), ['persona:provide', 'state:store']);
   assert.ok(Array.isArray(detail.audit));
   assert.equal(kernel.detail('missing'), null);
 
@@ -393,7 +402,7 @@ export function activate(ctx) {
   return {};
 }
 `;
-  writePlugin(pluginsDir, 'cmdtap', commandIndex, { permissions: ['commands'], hooks: [] });
+  writePlugin(pluginsDir, 'cmdtap', commandIndex, { permissions: ['command:register'], hooks: [] });
   const kernel = await startKernel(root, { deps: { commandRegistry: registry } });
   await kernel.init();
   try {
@@ -739,8 +748,8 @@ export function activate(ctx) {
 
 test('定时任务类型（P8）：注册、校验、执行、停用后消失，重复 id 被忽略', async () => {
   const { root, pluginsDir, stateDir } = makeTempRoot();
-  writePlugin(pluginsDir, 'tasktap', TASK_INDEX, { permissions: ['state', 'task-type:provide'], hooks: [] });
-  writePlugin(pluginsDir, 'taskcopy', TASK_INDEX, { permissions: ['state', 'task-type:provide'], hooks: [] });
+  writePlugin(pluginsDir, 'tasktap', TASK_INDEX, { permissions: ['state:store', 'task:provide'], hooks: [] });
+  writePlugin(pluginsDir, 'taskcopy', TASK_INDEX, { permissions: ['state:store', 'task:provide'], hooks: [] });
   const kernel = await startKernel(root);
   await kernel.init();
   try {
@@ -776,7 +785,7 @@ test('定时任务类型（P8）：注册、校验、执行、停用后消失，
 
 const TRANSPORT_INDEX = `
 export function activate(ctx) {
-  ctx.userPlatforms.register({
+  ctx.transport.register({
     id: 'demo-plat',
     label: '演示平台',
     capabilities: ['text'],
@@ -788,7 +797,7 @@ export function activate(ctx) {
       };
     },
   });
-  ctx.userPlatforms.register({ id: 'qq', send: async () => ({}) });
+  ctx.transport.register({ id: 'qq', send: async () => ({}) });
   return {};
 }
 `;
@@ -796,7 +805,7 @@ export function activate(ctx) {
 test('插件平台（B6）：transport:provide 注册、create(config) 产物、冲突拒绝、停用后 close', async () => {
   resetTransports();
   const { root, pluginsDir, stateDir } = makeTempRoot();
-  writePlugin(pluginsDir, 'plat', TRANSPORT_INDEX, { permissions: ['state', 'transport:provide'], hooks: [] });
+  writePlugin(pluginsDir, 'plat', TRANSPORT_INDEX, { permissions: ['state:store', 'transport:provide'], hooks: [] });
   configStore(root).save({ plugins: { plat: { config: { token: 'abc' } } } });
   const kernel = await startKernel(root, { deps: { transportRegistry } });
   await kernel.init();
@@ -905,22 +914,33 @@ test('出站改造（B6）：onOutbound 链式改段、drop 丢弃、非法段�
   }
 });
 
-const ALIAS_INDEX = `
+const PANEL_INDEX = `
+export function activate(ctx) {
+  ctx.console.route({
+    method: 'GET',
+    path: '/ping',
+    handler: async ({ query }) => ({ json: { pong: String(query?.who ?? '') } }),
+  });
+  return {};
+}
+`;
+
+const MESSAGE_INDEX = `
 export function activate(ctx) {
   return {
     hooks: {
       onInbound: async () => {
-        ctx.state.write('alias', { same: ctx.qq === ctx.message, kind: typeof ctx.message?.send });
-        ctx.state.write('sent', { id: await ctx.qq.send('group:1', 'hello') });
+        ctx.state.write('probe', { hasQq: 'qq' in ctx, kind: typeof ctx.message?.send });
+        ctx.state.write('sent', { id: await ctx.message.send('group:1', 'hello') });
       },
     },
   };
 }
 `;
 
-test('出站权限（B6）：send:qq 按别名归一为 send:message，ctx.qq 与 ctx.message 同一对象', async () => {
+test('发送权限：申请 message:send 才拿到 ctx.message，且没有 ctx.qq', async () => {
   const { root, pluginsDir, stateDir } = makeTempRoot();
-  writePlugin(pluginsDir, 'alias', ALIAS_INDEX, { permissions: ['state', 'send:qq'], hooks: ['onInbound'] });
+  writePlugin(pluginsDir, 'sender', MESSAGE_INDEX, { permissions: ['state:store', 'message:send'], hooks: ['onInbound'] });
   const logs = [];
   const calls = [];
   const kernel = await startKernel(root, {
@@ -935,20 +955,91 @@ test('出站权限（B6）：send:qq 按别名归一为 send:message，ctx.qq �
   });
   await kernel.init();
   try {
-    // 清单存正式名，旧名只在加载时提示一次，不阻断。
-    assert.deepEqual(kernel.detail('alias').permissions, ['state', 'send:message']);
-    assert.ok(logs.some((line) => line.includes('send:qq') && line.includes('send:message')));
+    assert.deepEqual(kernel.detail('sender').permissions, ['state:store', 'message:send']);
 
     kernel.notify('onInbound', { key: 'group:1', text: 'x' });
     await sleep(150);
-    const alias = JSON.parse(fs.readFileSync(path.join(stateDir, 'plugins', 'alias', 'alias.json'), 'utf8'));
-    assert.deepEqual(alias, { same: true, kind: 'function' });
+    const probe = JSON.parse(fs.readFileSync(path.join(stateDir, 'plugins', 'sender', 'probe.json'), 'utf8'));
+    assert.deepEqual(probe, { hasQq: false, kind: 'function' });
 
-    const sent = JSON.parse(fs.readFileSync(path.join(stateDir, 'plugins', 'alias', 'sent.json'), 'utf8'));
+    const sent = JSON.parse(fs.readFileSync(path.join(stateDir, 'plugins', 'sender', 'sent.json'), 'utf8'));
     assert.equal(sent.id, 'mid-1');
     assert.equal(calls.length, 1);
     assert.equal(calls[0].key, 'group:1');
     assert.deepEqual(calls[0].segments, [{ type: 'text', data: { text: 'hello' } }], '字符串被包成文本段');
+  } finally {
+    await kernel.shutdown();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('files 指针：图标读成 data URL，说明、页面与菜单进摘要', async () => {
+  const { root, pluginsDir } = makeTempRoot();
+  const dir = writePlugin(pluginsDir, 'panel', PANEL_INDEX, {
+    permissions: ['console:page'],
+    files: { main: 'index.mjs', icon: 'icon.svg', detail: 'GUIDE.md', console: 'PANEL.html' },
+    tags: ['ui', 'demo'],
+    ui: { menus: [{ label: '演示面板', group: 'ext', order: 10 }] },
+  });
+  fs.writeFileSync(path.join(dir, 'icon.svg'), '<svg xmlns="http://www.w3.org/2000/svg"></svg>');
+  fs.writeFileSync(path.join(dir, 'GUIDE.md'), '# 演示\n');
+  fs.writeFileSync(path.join(dir, 'PANEL.html'), '<p>hi</p>');
+
+  const kernel = await startKernel(root);
+  try {
+    await kernel.init();
+    const [item] = kernel.status().plugins;
+    assert.equal(item.tags.join(','), 'ui,demo');
+    assert.equal(item.hasDetail, true);
+    assert.equal(item.console, 'PANEL.html');
+    assert.deepEqual(item.menus, [{ label: '演示面板', group: 'ext', order: 10, icon: '◈' }]);
+    assert.ok(item.icon.startsWith('data:image/svg+xml;base64,'), `图标要转成 data URL：${item.icon}`);
+    assert.equal(item.builtin, false);
+    assert.equal(item.origin, null, '手动放置的插件没有来源文件');
+  } finally {
+    await kernel.shutdown();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('插件页面接口：注册后能调通，未注册与停用后都是 404', async () => {
+  const { root, pluginsDir } = makeTempRoot();
+  writePlugin(pluginsDir, 'panel', PANEL_INDEX, { permissions: ['console:page'] });
+  const kernel = await startKernel(root);
+  try {
+    await kernel.init();
+    const hit = await kernel.handleConsoleRoute('panel', 'GET', '/ping', { query: { who: 'a' } });
+    assert.deepEqual(hit, { status: 200, json: { pong: 'a' } });
+
+    const missing = await kernel.handleConsoleRoute('panel', 'GET', '/nope');
+    assert.equal(missing.status, 404);
+    assert.equal(missing.json.error, '接口不存在');
+
+    const disabled = await kernel.disable('panel');
+    assert.equal(disabled.ok, true);
+    const off = await kernel.handleConsoleRoute('panel', 'GET', '/ping');
+    assert.equal(off.status, 404);
+    assert.equal(off.json.error, '插件未加载');
+  } finally {
+    await kernel.shutdown();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('内置插件：从 builtin-plugins 载入并标记 builtin，不可卸载', async () => {
+  const { root } = makeTempRoot();
+  const dir = writePlugin(path.join(root, 'builtin-plugins'), 'builtin-demo', 'export function activate() { return {}; }', { permissions: [], hooks: [] });
+  const kernel = await startKernel(root);
+  try {
+    await kernel.init();
+    const [item] = kernel.status().plugins;
+    assert.equal(item.builtin, true);
+    assert.equal(item.dir, dir);
+
+    const removed = await kernel.uninstall('builtin-demo');
+    assert.equal(removed.ok, false);
+    assert.equal(removed.error, '内置插件不能卸载');
+    assert.ok(fs.existsSync(path.join(dir, 'plugin.json')), '拒绝卸载时目录必须还在');
   } finally {
     await kernel.shutdown();
     fs.rmSync(root, { recursive: true, force: true });

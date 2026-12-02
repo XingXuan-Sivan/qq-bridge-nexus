@@ -1,20 +1,32 @@
 {
   "id": "soulkit-persona",
-  "name": "soulkit 人格适配器",
+  "name": "soulkit 人格",
   "version": "0.2.0",
-  "description": "从 soulkit 读取人格卡，作为桥接的人格来源；soulkit 不可用时回落 roles/*.md",
-  "main": "index.mjs",
-  "apiVersion": 1,
-  "permissions": ["persona:provide", "net:http"],
-  "hooks": [],
+  "apiVersion": 2,
+  "description": "从 soulkit 读取人格卡，作为桥接的人格来源；soulkit 不可用时回落 roles/*.md。",
+  "tags": ["persona", "soulkit"],
+  "files": {
+    "main": "index.mjs",
+    "icon": "icon.svg",
+    "detail": "README.md"
+  },
+  "permissions": ["persona:provide", "http:request"],
+  "hooks": ["onShutdown"],
   "configSchema": {
     "type": "object",
     "properties": {
       "baseUrl": {
         "type": "string",
+        "format": "uri",
         "title": "soulkit 地址",
         "default": "http://127.0.0.1:3110",
         "description": "soulkit 服务的根地址；不可用时人格回落 roles/*.md。"
+      },
+      "world": {
+        "type": "string",
+        "title": "世界线",
+        "default": "main",
+        "description": "读取哪一条世界线的人格卡。"
       },
       "timeoutMs": {
         "type": "integer",

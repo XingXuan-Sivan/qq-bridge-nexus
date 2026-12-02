@@ -59,7 +59,7 @@
 .markdown-body .code-block {
   margin:12px 0;
   background:var(--surface-sunken);
-  border:1px solid var(--border);
+  border:none;
   border-radius:var(--radius-sm);
   overflow:hidden
 }

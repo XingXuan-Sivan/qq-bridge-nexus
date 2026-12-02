@@ -43,3 +43,20 @@ export async function api(path, method, body) {
   }
   return res.json();
 }
+
+/**
+ * 取二进制资源（插件包内的图片、字体等）。
+ * 401 的处理与 api() 一致；其余失败返回 null，由调用方决定显示占位还是去掉。
+ */
+export async function apiBlob(path) {
+  const token = localStorage.getItem('consoleToken');
+  const res = await fetch(path, { headers: token ? { 'x-console-token': token } : {} });
+  if (res.status === 401) {
+    if (!reauthing) {
+      reauthing = true;
+      location.replace('/?reauth=1' + (location.hash || ''));
+    }
+    throw new Error('未授权');
+  }
+  return res.ok ? res.blob() : null;
+}

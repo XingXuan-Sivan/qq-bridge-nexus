@@ -54,6 +54,21 @@ const ICON_MIME = {
   '.webp': 'image/webp',
 };
 
+// 包内资源允许的类型：说明文档里引用的图片 + 插件页面会用到的静态文件。
+const ASSET_MIME = {
+  ...ICON_MIME,
+  '.gif': 'image/gif',
+  '.md': 'text/markdown; charset=utf-8',
+  '.txt': 'text/plain; charset=utf-8',
+  '.json': 'application/json; charset=utf-8',
+  '.html': 'text/html; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.js': 'text/javascript; charset=utf-8',
+  '.mjs': 'text/javascript; charset=utf-8',
+  '.map': 'application/json; charset=utf-8',
+  '.woff2': 'font/woff2',
+};
+
 /**
  * 把包内图标读成 data URL。清单已校验过槽位与大小，这里只负责编码；
  * 读不到或后缀不在白名单时返回 null，控制台用默认字形。
@@ -1181,6 +1196,33 @@ export async function createPluginKernel({ rootDir, builtinRoot = null, stateDir
     };
   }
 
+  /** 说明文档原文：清单没有 files.detail 或文件读不出来都算没有。 */
+  function readDetail(id) {
+    const entry = entryById.get(id);
+    const rel = entry?.manifest?.files?.detail;
+    const resolved = entry ? resolvePackageFile(entry.dir, rel) : null;
+    if (!resolved) return { ok: false, error: '插件没有说明文档' };
+    try {
+      return { ok: true, markdown: fs.readFileSync(resolved.abs, 'utf8') };
+    } catch {
+      return { ok: false, error: '说明文档读取失败' };
+    }
+  }
+
+  /** 包内资源：只服务清单声明过的指针与相对引用过的图片，任何失败都是 404。 */
+  function readAsset(id, rel) {
+    const entry = entryById.get(id);
+    const resolved = entry ? resolvePackageFile(entry.dir, rel) : null;
+    if (!resolved) return null;
+    const mime = ASSET_MIME[path.extname(resolved.abs).toLowerCase()];
+    if (!mime) return null;
+    try {
+      return { bytes: fs.readFileSync(resolved.abs), mime };
+    } catch {
+      return null;
+    }
+  }
+
   async function doReload(id) {
     const existing = entryById.get(id);
     const installed = path.join(rootDir, id, 'plugin.json');
@@ -1336,6 +1378,8 @@ export async function createPluginKernel({ rootDir, builtinRoot = null, stateDir
     runTaskType,
     status,
     detail,
+    readDetail,
+    readAsset,
     /** 插件页面接口：桥接把 /plugin-api/<id><path> 转进来。 */
     handleConsoleRoute,
     shutdown,

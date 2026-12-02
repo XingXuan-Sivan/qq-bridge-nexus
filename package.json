@@ -99,6 +99,8 @@
     "zod": "^4.4.3"
   },
   "devDependencies": {
-    "esbuild": "^0.28.2"
+    "dompurify": "^3.5.0",
+    "esbuild": "^0.28.2",
+    "marked": "^18.4.0"
   }
 }

@@ -365,20 +365,20 @@ createPluginKernel({
 ### 9.2 详情页（`pages/plugins/plugin-detail.js`）
 
 标签顺序：概览 / 配置 / 说明 / 界面；后两个仅在 `hasDetail` / `console` 存在时出现。
-- 说明：`GET /api/plugins/:id/detail` → `ConsoleMarkdown.render(container, text, { onResolveImage })`；`onResolveImage` 把相对路径换成 `/api/plugins/:id/asset?path=` 的 blob URL。
+- 说明：`GET /api/plugins/:id/detail` → `renderMarkdown(container, text, { onResolveImage })`；`onResolveImage` 把相对路径换成 `/api/plugins/:id/asset?path=` 的 blob URL（`apiBlob` 带令牌取字节）。
 - 界面：`<iframe src="/console-ext/<id>/<console>">`，`class="ext-frame"`，`sandbox="allow-scripts allow-same-origin allow-forms"`。
 - 配置表单的说明文案删除「写入 plugins.json」，改为「保存后写入 `config.json` 的 `plugins` 段」。
 
 ### 9.3 组件
 
-新增两个组件，形态与现有 25 个一致：
+新增两个组件，形态与现有组件一致（`components/` 由 25 个增至 27 个）：
 
 ```
 components/markdown/{entry.mjs, markdown.js, markdown.css, vendor/markdown.js}
 components/icon-block/{icon-block.js, icon-block.css}   // 有图标用 <img>，没有用首字
 ```
 
-`markdown.js` 导出 `render(el, text, {onResolveImage})`，内部 `DOMPurify.sanitize(marked.parse(text), {ADD_ATTR:['target']})`，外链补 `target="_blank" rel="noopener noreferrer"`；所有颜色只用 `tokens.css` 变量。
+`markdown.js` 导出 `renderMarkdown(el, text, {onResolveImage})`，内部 `DOMPurify.sanitize(marked.parse(text), {ADD_ATTR:['target']})`，外链补 `target="_blank" rel="noopener noreferrer"`；所有颜色只用 `tokens.css` 变量。
 
 `scripts/build-console-vendor.mjs` 增加第二段 build（`globalName: 'ConsoleMarkdown'`）；`scripts/verify-console-vendor.mjs` 增加产物存在性与体积上限（≤200 KB）。
 

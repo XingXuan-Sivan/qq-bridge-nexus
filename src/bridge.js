@@ -6467,6 +6467,23 @@ let mediaSweepTimer = null;
           }
           return;
         }
+        // 插件说明文档与包内资源：只读。这两条必须排在 /api/plugins/:id 的通配之前。
+        const pluginFile = url.pathname.match(/^\/api\/plugins\/([a-z][a-z0-9-]{1,39})\/(detail|asset)$/);
+        if (req.method === 'GET' && pluginFile) {
+          const [, pluginId, kind] = pluginFile;
+          if (!plugins) { sendJson({ ok: false, error: '插件内核未启用' }, 400); return; }
+          if (kind === 'detail') {
+            const doc = plugins.readDetail(pluginId);
+            if (!doc.ok) { sendJson({ ok: false, error: doc.error }, 404); return; }
+            sendJson({ ok: true, markdown: doc.markdown });
+            return;
+          }
+          const asset = plugins.readAsset(pluginId, url.searchParams.get('path') ?? '');
+          if (!asset) { sendJson({ ok: false, error: '资源不存在' }, 404); return; }
+          res.writeHead(200, { 'content-type': asset.mime, 'cache-control': 'no-store', ...SECURITY_HEADERS });
+          res.end(asset.bytes);
+          return;
+        }
         const pluginAction = url.pathname.match(/^\/api\/plugins\/([a-z][a-z0-9-]{1,39})(?:\/(enable|disable|reload|config|test))?$/);
         if (pluginAction) {
           const [, pluginId, action] = pluginAction;

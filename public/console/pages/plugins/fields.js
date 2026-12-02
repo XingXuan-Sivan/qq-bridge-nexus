@@ -56,8 +56,13 @@ export function pluginStatusTag(status) {
   return tag(meta.label, { type: meta.type });
 }
 
+const SEARCH_HTML = `<div class="row">
+  <input type="search" class="search-box search-box--w240" id="pluginSearch" placeholder="搜索插件名或标签…" aria-label="搜索插件" autocomplete="off">
+</div>`;
+
 export const PLUGINS_FIELDS = {
   toolbar: { fields: TOOLBAR },
+  search: { html: SEARCH_HTML },
   list: { html: '<div id="pluginsList" class="tile-list">加载中…</div>' },
   runtime: { fields: RUNTIME_FIELDS },
   install: { html: INSTALL_HTML },

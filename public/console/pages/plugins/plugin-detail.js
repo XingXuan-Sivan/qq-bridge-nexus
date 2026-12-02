@@ -9,10 +9,12 @@
 // 页头的状态动作条（启停 / 重载 / 卸载）与清单卡片同一组接口，操作后就地重画；
 // 写配置成功后只让清单刷新，本页不重挂——重挂会把状态位文案与用户刚敲的值一起冲掉。
 import { esc, showConsoleToast } from '../../js/ui.js';
-import { api } from '../../js/api.js';
+import { api, apiBlob } from '../../js/api.js';
 import { detailHeadHtml } from '../../components/detail-head/detail-head.js';
 import { detailCardsHtml, detailPanelHtml, detailSectionHtml } from '../../components/detail-panel/detail-panel.js';
+import { iconBlockHtml } from '../../components/icon-block/icon-block.js';
 import { keyValueHtml } from '../../components/key-value/key-value.js';
+import { renderMarkdown } from '../../components/markdown/markdown.js';
 import { tag } from '../../components/tag/tag.js';
 import { tabsHtml } from '../../components/tabs/tabs.js';
 import { bindSwitches, inlineActions, renderFields } from '../../components/form/form.js';
@@ -22,14 +24,22 @@ import { pluginStatusTag } from './fields.js';
 
 const BACK_LABEL = '返回插件清单';
 const CONFIG_MOUNT = '<div id="pluginConfigMount"></div>';
+const DOC_MOUNT = '<div id="pluginDocMount"><span class="meta">读取中…</span></div>';
 const STATE_LABELS = { enable: '启用', disable: '停用', reload: '重载', uninstall: '卸载' };
 
-/** 标签两侧同构：概览看「是什么」，配置改「写什么」，审计查「干过什么」。 */
-const TABS = Object.freeze([
-  { id: 'overview', label: '概览' },
-  { id: 'config', label: '配置' },
-  { id: 'audit', label: '审计' },
-]);
+/**
+ * 标签按插件能力出现：概览看「是什么」，配置改「写什么」，说明看作者写的 README，审计查「干过什么」。
+ * 说明只在清单声明了 files.detail 时才有。
+ */
+function tabsFor(item) {
+  const tabs = [
+    { id: 'overview', label: '概览' },
+    { id: 'config', label: '配置' },
+  ];
+  if (item?.hasDetail) tabs.push({ id: 'detail', label: '说明' });
+  tabs.push({ id: 'audit', label: '审计' });
+  return tabs;
+}
 
 let root = null; // 详情视图容器（page.js 的 [data-plugins-view="detail"]）
 let plugin = null; // 当前插件（/api/plugins/<id> 的 plugin）
@@ -61,6 +71,7 @@ function factsRows(item) {
   const rows = [
     ['状态', pluginStatusTag(item.status)],
     ['版本', item.version ? `<code>${esc(item.version)}</code>` : '<span class="meta">—</span>'],
+    ['标签', tagsOf(item.tags)],
     ['权限', tagsOf(item.permissions)],
     ['钩子', tagsOf(item.hooks)],
     ['命令', tagsOf(item.commands)],
@@ -110,6 +121,14 @@ function configHtml(item) {
   });
 }
 
+function docHtml() {
+  return detailSectionHtml({
+    title: '说明',
+    note: '作者写在包里的 <code>files.detail</code>，图片按包内相对路径解析。',
+    body: DOC_MOUNT,
+  });
+}
+
 function auditHtml(item) {
   return detailSectionHtml({
     title: '最近审计',
@@ -126,16 +145,61 @@ function paintPanel() {
   else if (tab === 'config') {
     host.innerHTML = configHtml(plugin);
     mountConfig(plugin);
+  } else if (tab === 'detail') {
+    host.innerHTML = docHtml();
+    mountDoc(plugin);
   } else if (tab === 'audit') host.innerHTML = auditHtml(plugin);
 }
 
-/** 页头的状态动作条：与清单卡片同一组动作，操作后就地重画本页。 */
+/** 说明正文：读到哪画到哪，包内图片换成 blob URL（接口只认请求头，<img src> 带不了令牌）。 */
+async function mountDoc(item) {
+  const host = root?.querySelector('#pluginDocMount');
+  if (!host) return;
+  const mine = loadToken;
+  let data;
+  try {
+    data = await api(`/api/plugins/${encodeURIComponent(item.id)}/detail`);
+  } catch (error) {
+    host.innerHTML = `<p class="meta err">${esc(error?.message || '读取失败')}</p>`;
+    return;
+  }
+  if (mine !== loadToken || !root) return;
+  if (!data?.ok) {
+    host.innerHTML = `<p class="meta err">${esc(data?.error || '没有说明文档')}</p>`;
+    return;
+  }
+  await renderMarkdown(host, data.markdown, {
+    onResolveImage: (src) => assetUrl(item.id, src),
+  });
+}
+
+const assetUrls = new Set();
+
+/** 相对路径 → `/api/plugins/<id>/asset?path=` 的 blob URL；取不到就返回 null，图会被去掉。 */
+async function assetUrl(id, src) {
+  try {
+    const blob = await apiBlob(`/api/plugins/${encodeURIComponent(id)}/asset?path=${encodeURIComponent(src)}`);
+    if (!blob) return null;
+    const url = URL.createObjectURL(blob);
+    assetUrls.add(url);
+    return url;
+  } catch {
+    return null;
+  }
+}
+
+function releaseAssetUrls() {
+  for (const url of assetUrls) URL.revokeObjectURL(url);
+  assetUrls.clear();
+}
+
+/** 页头的状态动作条：与清单卡片同一组动作；内置插件是只读的，不给卸载。 */
 function stateActionsHtml(item) {
   const toggle = item.status === 'active'
     ? '<button class="btn small" type="button" data-plugin-state="disable">停用</button>'
     : '<button class="btn small" type="button" data-plugin-state="enable">启用</button>';
-  return `${toggle}<button class="btn small" type="button" data-plugin-state="reload">重载</button>`
-    + '<button class="btn small danger" type="button" data-plugin-state="uninstall">卸载</button>';
+  const uninstall = item.builtin ? '' : '<button class="btn small danger" type="button" data-plugin-state="uninstall">卸载</button>';
+  return `${toggle}<button class="btn small" type="button" data-plugin-state="reload">重载</button>${uninstall}`;
 }
 
 function shellHtml(item) {
@@ -146,12 +210,13 @@ function shellHtml(item) {
     body: `${detailHeadHtml({
       title: item.name || item.id,
       code: item.id,
+      icon: iconBlockHtml({ icon: item.icon || '', glyph: item.name || item.id }),
       meta: esc(item.description || '这个插件没有写说明。'),
       // 状态与版本已经在「基本信息」里，页头不再重复一份徽标。
       actions: stateActionsHtml(item),
       backLabel: BACK_LABEL,
     })}
-      ${tabsHtml({ compact: true, active: tab, attr: 'data-plugin-tab', label: '插件详情分段', items: TABS })}
+      ${tabsHtml({ compact: true, active: tab, attr: 'data-plugin-tab', label: '插件详情分段', items: tabsFor(item) })}
       <div class="detail-body" data-plugin-panel-body></div>`,
   })}
     </div>`;
@@ -261,6 +326,8 @@ function onClick(event) {
 
 function paint(item) {
   if (!root) return;
+  // 标签可能是深链带来的：这个插件没有说明时，「说明」要退回概览。
+  if (!tabsFor(item).some((entry) => entry.id === tab)) tab = 'overview';
   root.innerHTML = shellHtml(item);
   paintPanel();
 }
@@ -302,7 +369,7 @@ export function mountPluginDetail(target, id, options = {}) {
   onBack = options.onBack ?? null;
   onTab = options.onTab ?? null;
   onChanged = options.onChanged ?? null;
-  tab = TABS.some((entry) => entry.id === options.tab) ? options.tab : 'overview';
+  tab = String(options.tab ?? '') || 'overview';
   root.addEventListener('click', onClick);
   void load(id);
 }
@@ -311,6 +378,7 @@ export function mountPluginDetail(target, id, options = {}) {
 export function unmountPluginDetail() {
   if (!root) return;
   loadToken += 1;
+  releaseAssetUrls();
   root.removeEventListener('click', onClick);
   root.innerHTML = '';
   root = null;

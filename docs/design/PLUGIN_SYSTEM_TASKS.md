@@ -9,7 +9,7 @@
 | --- | --- | --- | --- |
 | B1 | 配置单源 + 目录标准 | — | 已完成 |
 | B2 | 清单 v2 + 权限改名 + 内核 | B1 | 已完成 |
-| B3 | 控制台展示（图标 / tags / 说明） | B2 | 待开始 |
+| B3 | 控制台展示（图标 / tags / 说明） | B2 | 已完成（浏览器验收随 B4 一起做） |
 | B4 | 插件自带界面与侧栏注册点 | B3 | 待开始 |
 | B5 | 安装 / 来源 / 卸载 + 系统更新 | B2 | 待开始 |
 | B6 | 测试挂载、文档重写、索引 | B2–B5 | 待开始 |
@@ -85,13 +85,14 @@
 **改动**
 
 1. `package.json`：`devDependencies` 加 `marked`、`dompurify`。
-2. `public/console/components/markdown/`：`entry.mjs`（`export { marked, DOMPurify }`）、`markdown.js`（`render(el, text, {onResolveImage})`）、`markdown.css`、`vendor/markdown.js`（构建产物）。
-3. `public/console/components/icon-block/`：`icon-block.js`、`icon-block.css`。
+2. `public/console/components/markdown/`：`entry.mjs`（`export { marked, DOMPurify }`）、`markdown.js`（`renderMarkdown(el, text, {onResolveImage})`）、`markdown.css`、`vendor/markdown.js`（构建产物）。
+3. `public/console/components/icon-block/`：`icon-block.js`、`icon-block.css`；`components/detail-head/` 增加可选 `icon` 槽。
 4. `scripts/build-console-vendor.mjs`：加第二段 esbuild（`globalName: 'ConsoleMarkdown'`）。
 5. `scripts/verify-console-vendor.mjs`：加产物存在与 ≤200 KB 校验。
-6. `src/bridge.js`：`GET /api/plugins/:id/detail`（原始 md，≤256 KiB）、`GET /api/plugins/:id/asset?path=`（白名单 + ≤1 MiB + 越界 404）。
-7. `public/console/pages/plugins/page.js`：卡片左图标、标签行含 `tags`、搜索框按 tags/name/id 过滤。
-8. `public/console/pages/plugins/plugin-detail.js`：新增「说明」标签（走 `ConsoleMarkdown.render` + 相对图片转 blob）；配置说明文案去掉 `plugins.json`。
+6. `src/bridge.js`：`GET /api/plugins/:id/detail`（原始 md，≤256 KiB）、`GET /api/plugins/:id/asset?path=`（`ASSET_MIME` 白名单 + 越界 404）；内核提供 `readDetail` / `readAsset`。
+7. `public/console/js/api.js`：`apiBlob(path)`（带令牌取二进制，401 与 `api()` 同一套处理）。
+8. `public/console/pages/plugins/page.js`：卡片左图标、标签行含 `tags`、搜索框（`bindSearchBox`）按 tags/name/id 过滤、内置插件不显示卸载。
+9. `public/console/pages/plugins/plugin-detail.js`：新增「说明」标签（`renderMarkdown` + 相对图片转 blob）；页头带图标；内置插件不显示卸载；配置说明文案去掉 `plugins.json`。
 
 **验收**
 
@@ -199,6 +200,11 @@
 | D-19 | B2 | 内核的页面接口注册表（`consoleRoutes`、`handleConsoleRoute`）本属 B4，提前在 B2 落地 | 清单的 `files.console` / `ui.menus` 校验若没有对应的执行面，就只是纸面约定 | B4 只做桥接路由与「界面」标签，不再改内核 | 已记录 |
 | D-20 | B2 | 旧权限名还散在注释里：`src/bridge.js:22,130,12841`、`src/agent-side/runtime-registry.mjs:4`、`src/platforms/adapter-registry.mjs:1`、`src/runtime/prompt-compose.mjs:9` | 注释与代码不同名会误导插件作者 | 同期改名（`agent:provide`/`adapter:provide`，删 `ctx.qq.send` 提法） | 已修 |
 | D-21 | B2 | `scripts/test-plugin-kernel.mjs` 新增 3 个用例（files 指针摘要、页面接口 404 语义、内置插件不可卸载），总数 22→25 | 验收面比原计划宽 | 保持 | 已记录 |
+| D-22 | B3 | 组件导出名定为 `renderMarkdown`（spec 原文写 `render`） | `render` 太泛、和 `renderFields`/`renderTileList` 的命名层级不一致 | spec §9.3 与 B3 条目同步改为 `renderMarkdown` | 已修 |
+| D-23 | B3 | `detailHeadHtml` 增加可选 `icon` 槽（原组件无图标位） | 详情页头要显示插件图标，不能为此另写页头 | 组件内加 `detail-head-title` 一行，其它页面不传 `icon` 时输出不变 | 已修 |
+| D-24 | B3 | asset 路由的 MIME 白名单放在内核 `ASSET_MIME`（含 md/json/html/js/css/woff2 等 14 类），不是桥接里另写一份 | 白名单要在「读文件」处生效，桥接只负责发字节 | 桥接侧只做 404 与 `content-type` 透传 | 已修 |
+| D-25 | B3 | 内置插件在列表卡片与详情页头都不显示「卸载」按钮 | 原计划只在 `doUninstall` 拒绝，UI 仍会给出必然失败的入口 | 按 spec §9.1「内置隐藏卸载」实现 | 已修 |
+| D-26 | B3 | 控制台页面测试 `node scripts/test-console-ui.mjs` 在基线提交上就是 43/59（16 项历史失败，与本批无关） | 不能拿它当 B3 门禁 | 记入本表；B6 若要恢复该门禁需单独排查，不属插件改造范围 | 已记录 |
 
 ## 4 复核遗留（未决）
 

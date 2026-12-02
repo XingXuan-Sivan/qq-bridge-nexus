@@ -1045,3 +1045,42 @@ test('内置插件：从 builtin-plugins 载入并标记 builtin，不可卸载'
     fs.rmSync(root, { recursive: true, force: true });
   }
 });
+
+test('说明与包内资源：只读声明过的文件，越界与非白名单扩展名都是 404', async () => {
+  const { root, pluginsDir } = makeTempRoot();
+  const dir = writePlugin(pluginsDir, 'reader', 'export function activate() { return {}; }', {
+    permissions: [],
+    hooks: [],
+    files: { main: 'index.mjs', icon: 'icon.svg', detail: 'GUIDE.md' },
+  });
+  fs.writeFileSync(path.join(dir, 'icon.svg'), '<svg xmlns="http://www.w3.org/2000/svg"><rect width="8" height="8"/></svg>');
+  fs.writeFileSync(path.join(dir, 'GUIDE.md'), '# 说明\n\n![图](shot.png)\n');
+  fs.writeFileSync(path.join(dir, 'shot.png'), Buffer.from([0x89, 0x50, 0x4e, 0x47]));
+  fs.writeFileSync(path.join(dir, 'secret.bin'), Buffer.from([0, 1, 2]));
+  const plain = writePlugin(pluginsDir, 'plain', 'export function activate() { return {}; }', { permissions: [], hooks: [] });
+
+  const kernel = await startKernel(root);
+  try {
+    await kernel.init();
+
+    const doc = kernel.readDetail('reader');
+    assert.equal(doc.ok, true);
+    assert.match(doc.markdown, /# 说明/);
+
+    assert.equal(kernel.readDetail('plain').ok, false, '没有 files.detail 就没有说明');
+    assert.equal(kernel.readDetail('ghost').ok, false);
+
+    const image = kernel.readAsset('reader', 'shot.png');
+    assert.equal(image.mime, 'image/png');
+    assert.equal(image.bytes.length, 4);
+
+    assert.equal(kernel.readAsset('reader', 'GUIDE.md').mime, 'text/markdown; charset=utf-8');
+    assert.equal(kernel.readAsset('reader', 'secret.bin'), null, '扩展名不在白名单');
+    assert.equal(kernel.readAsset('reader', '../plain/plugin.json'), null, '不允许跳出包目录');
+    assert.equal(kernel.readAsset('ghost', 'shot.png'), null);
+    assert.ok(fs.existsSync(path.join(plain, 'plugin.json')));
+  } finally {
+    await kernel.shutdown();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});

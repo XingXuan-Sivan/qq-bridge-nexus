@@ -14,6 +14,7 @@ import { bindSwitches, getSwitch, renderFields, setSwitch } from '../../componen
 import { confirmBox } from '../../components/message-box/message-box.js';
 import { PLUGINS_FIELDS, pluginStatusTag } from './fields.js';
 import { mountPluginDetail, unmountPluginDetail } from './plugin-detail.js';
+import { bindSearchBox } from '../../components/search-box/search-box.js';
 
 const ACTION_LABELS = { enable: '启用', disable: '停用', reload: '重载', uninstall: '卸载' };
 
@@ -21,14 +22,19 @@ const ACTION_LABELS = { enable: '启用', disable: '停用', reload: '重载', u
 let routeSub = '';
 let routeTab = '';
 
+// 最近一次 /api/plugins 的结果与搜索词：筛选只在本地做，不额外打请求。
+let loadedPlugins = [];
+let searchQuery = '';
+
 // 卡片外壳统一由 card 组件生成（page.html 只留 #pluginsHost 宿主）。
 // 两张 .is-group 卡本来就没有标题（可见标题是 <summary>），所以只给 className 与 body。
 function listCardsHtml() {
   return [
     cardHtml({
       title: '桥接插件',
-      description: '可以启用 / 停用 / 重载单个插件，启用状态会写回配置、重启后保持；改配置进卡片上的「配置」。插件放在 <code>plugins/&lt;id&gt;/</code>，设计与权限见 <code>docs/spec/PLUGIN_KERNEL.md</code>；首个示例是 <code>soulkit-persona</code>（人格 provider，默认关闭）。',
-      body: `<div data-plugins-fields="toolbar"></div>
+      description: '可以启用 / 停用 / 重载单个插件，启用状态会写回 config.json 的 <code>plugins</code> 段、重启后保持；改配置进卡片上的「配置」。内置插件在 <code>builtin-plugins/&lt;id&gt;/</code>，安装的插件在 <code>plugins/&lt;id&gt;/</code>；清单格式与权限见 <code>docs/spec/PLUGIN_KERNEL.md</code>。',
+      body: `<div data-plugins-fields="search"></div>
+      <div data-plugins-fields="toolbar"></div>
       <div data-plugins-fields="list"></div>`,
     }),
     cardHtml({
@@ -125,6 +131,60 @@ function paint({ sub = '', tab = '' } = {}) {
   });
 }
 
+/** 一张卡片：图标、名称、版本、状态、描述、标签行与动作。 */
+function pluginCardHtml(plugin) {
+  const hooks = (plugin.hooks || []).length ? plugin.hooks.join(' / ') : '无';
+  const counters = plugin.counters || {};
+  const commands = (plugin.commands || []).length;
+  const blocks = (plugin.blocks || []).length;
+  const failures = Number(counters.hookErrors) || 0;
+  const toggle = plugin.status === 'active'
+    ? `<button class="btn small" data-plugin-action="disable" data-plugin-id="${esc(plugin.id)}">停用</button>`
+    : `<button class="btn small" data-plugin-action="enable" data-plugin-id="${esc(plugin.id)}">启用</button>`;
+  return tileHtml({
+    id: plugin.id,
+    title: plugin.name || plugin.id,
+    icon: plugin.icon ? { src: plugin.icon } : null,
+    badges: [pluginStatusTag(plugin.status), tag(`v${plugin.version || '—'}`, { type: 'primary' })],
+    description: plugin.description || '这个插件没有写说明。',
+    tags: [
+      ...(plugin.tags || []).map((name) => tag(name, { type: 'primary' })),
+      tag(plugin.id),
+      ...(plugin.permissions || []).map((permission) => tag(permission)),
+      tag(`钩子 ${hooks}`),
+      commands ? tag(`命令 ${commands}`) : '',
+      blocks ? tag(`注入块 ${blocks}`) : '',
+      tag(`调用 ${Number(counters.hookCalls) || 0}`),
+      failures ? tag(`失败 ${failures}`, { type: 'danger' }) : '',
+    ],
+    error: plugin.error || '',
+    // 内置插件只读：不给卸载按钮，避免点出一个必然失败的请求。
+    actions: `<button class="btn small" data-plugin-config="${esc(plugin.id)}" title="打开这个插件的配置标签页">配置</button>${toggle}<button class="btn small" data-plugin-action="reload" data-plugin-id="${esc(plugin.id)}">重载</button>${plugin.builtin ? '' : `<button class="btn small danger" data-plugin-action="uninstall" data-plugin-id="${esc(plugin.id)}">卸载</button>`}`,
+    interactive: true,
+  });
+}
+
+/** 按搜索词过滤 id / 名称 / 标签，然后重画清单（卡片每次都重建，事件靠宿主的委托）。 */
+function renderList() {
+  const list = document.getElementById('pluginsList');
+  if (!list) return;
+  if (!loadedPlugins.length) {
+    list.innerHTML = '<div class="meta">没有发现插件。把插件目录放进 <code>plugins/&lt;id&gt;/</code> 后重启桥接，或在下面安装。</div>';
+    return;
+  }
+  const matched = searchQuery
+    ? loadedPlugins.filter((plugin) => [plugin.id, plugin.name, ...(plugin.tags || [])]
+      .join(' ')
+      .toLowerCase()
+      .includes(searchQuery))
+    : loadedPlugins;
+  if (!matched.length) {
+    list.innerHTML = `<div class="meta">没有匹配「${esc(searchQuery)}」的插件。</div>`;
+    return;
+  }
+  list.innerHTML = matched.map(pluginCardHtml).join('');
+}
+
 async function refreshPlugins() {
   const meta = document.getElementById('pluginsMeta');
   const list = document.getElementById('pluginsList');
@@ -133,44 +193,13 @@ async function refreshPlugins() {
     const data = await api('/api/plugins');
     const plugins = Array.isArray(data?.plugins) ? data.plugins : [];
     const personaSource = data?.persona?.plugin ? `插件 ${data.persona.plugin}` : 'roles/*.md';
-    meta.textContent = `启用：${data?.enabled === false ? '否' : '是'} · 目录：${data?.dir || 'plugins'} · 人格来源：${personaSource}`;
+    meta.textContent = `启用：${data?.enabled === false ? '否' : '是'} · 安装目录：${data?.dir || 'plugins'} · 内置目录：${data?.builtinDir || 'builtin-plugins'} · 人格来源：${personaSource}`;
     renderPluginSettings(data);
-    if (!plugins.length) {
-      list.innerHTML = '<div class="meta">没有发现插件。把插件放到 <code>plugins/&lt;id&gt;/</code> 后重启桥接，或在下面安装。</div>';
-      return;
-    }
-    // #pluginsList 本身已是 .tile-list（grid 容器），卡片直接作为它的子项；
-    // 再包一层 .tile-list 会让内层只占外层的一个网格列，卡片被迫单列。
-    list.innerHTML = plugins.map((plugin) => {
-      const hooks = (plugin.hooks || []).length ? plugin.hooks.join(' / ') : '无';
-      const counters = plugin.counters || {};
-      const commands = (plugin.commands || []).length;
-      const blocks = (plugin.blocks || []).length;
-      const failures = Number(counters.hookErrors) || 0;
-      const toggle = plugin.status === 'active'
-        ? `<button class="btn small" data-plugin-action="disable" data-plugin-id="${esc(plugin.id)}">停用</button>`
-        : `<button class="btn small" data-plugin-action="enable" data-plugin-id="${esc(plugin.id)}">启用</button>`;
-      return tileHtml({
-        id: plugin.id,
-        title: plugin.name || plugin.id,
-        badges: [pluginStatusTag(plugin.status), tag(`v${plugin.version || '—'}`, { type: 'primary' })],
-        description: plugin.description || '这个插件没有写说明。',
-        tags: [
-          tag(plugin.id),
-          ...(plugin.permissions || []).map((permission) => tag(permission)),
-          tag(`钩子 ${hooks}`),
-          commands ? tag(`命令 ${commands}`) : '',
-          blocks ? tag(`注入块 ${blocks}`) : '',
-          tag(`调用 ${Number(counters.hookCalls) || 0}`),
-          failures ? tag(`失败 ${failures}`, { type: 'danger' }) : '',
-        ],
-        error: plugin.error || '',
-        actions: `<button class="btn small" data-plugin-config="${esc(plugin.id)}" title="打开这个插件的配置标签页">配置</button>${toggle}<button class="btn small" data-plugin-action="reload" data-plugin-id="${esc(plugin.id)}">重载</button><button class="btn small danger" data-plugin-action="uninstall" data-plugin-id="${esc(plugin.id)}">卸载</button>`,
-        interactive: true,
-      });
-    }).join('');
+    loadedPlugins = plugins;
+    renderList();
   } catch (error) {
     meta.textContent = '';
+    loadedPlugins = [];
     list.innerHTML = `<div class="meta err">读取失败：${esc(error?.message || '未知错误')}</div>`;
   }
 }
@@ -297,6 +326,10 @@ export function init() {
     <div class="page-stack" data-plugins-view="detail" hidden></div>`;
   // 先拼卡片外壳：下面 renderPluginsFields 与各处 getElementById 都依赖这些节点。
   renderPluginsFields();
+  bindSearchBox(document.getElementById('pluginSearch'), (value) => {
+    searchQuery = String(value || '').trim().toLowerCase();
+    renderList();
+  });
   // 事件委托挂在宿主上：清单每次刷新都重建，监听只绑一次。
   host.addEventListener('click', onClick);
   host.addEventListener('keydown', onKey);

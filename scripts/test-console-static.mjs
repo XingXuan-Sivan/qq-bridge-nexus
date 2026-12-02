@@ -26,7 +26,14 @@ ok(dups.length === 0, 'ID 唯一', dups.length ? `重复：${dups.join(', ')}` :
 console.log('## 视图 / 页面契约');
 const views = [...new Set([...html.matchAll(/data-view="([a-z0-9-]+)"/g)].map((m) => m[1]))].sort();
 const pages = [...new Set([...html.matchAll(/data-page="([a-z0-9-]+)"/g)].map((m) => m[1]))].sort();
-ok(JSON.stringify(views) === JSON.stringify(pages), 'data-view 与 data-page 一一对应', `${views.length} 个：${views.join(', ')}`);
+// 反向不必一一对应：插件页（ext）的入口由 app.js 按 /api/plugins 运行时注入，静态导航里没有它。
+// 除登记在 ROUTE_ONLY_PAGES 里的页面外，页面与静态导航必须同名同数。
+const ROUTE_ONLY_PAGES = ['ext'];
+const routeOnly = pages.filter((page) => !views.includes(page));
+ok(JSON.stringify(views) === JSON.stringify(pages.filter((page) => !ROUTE_ONLY_PAGES.includes(page)))
+  && routeOnly.every((page) => ROUTE_ONLY_PAGES.includes(page)),
+  '每个静态导航都有同名页面（插件页只挂运行时入口）',
+  `导航 ${views.length} 个 / 页面 ${pages.length} 个；仅运行时：${routeOnly.join(', ') || '无'}`);
 // 导航按「管理 / 聊天行为 / 扩展」三组排列，组内顺序固定。
 const navHtml = html.slice(html.indexOf('<nav id="mainNav">'), html.indexOf('</nav>'));
 const groupLabels = [...navHtml.matchAll(/class="nav-label"[^>]*>([^<]+)</g)].map((m) => m[1]);
@@ -519,8 +526,11 @@ ok(/interactive: true/.test(pluginsPageJs), '清单卡片整卡可点进详情')
 ok(/detailPanelHtml\(/.test(pluginDetailJs) && /detailSectionHtml\(/.test(pluginDetailJs) && /detailCardsHtml\(/.test(pluginDetailJs)
   && /keyValueHtml\(/.test(pluginDetailJs) && /detailHeadHtml\(/.test(pluginDetailJs),
   '详情页是一张大卡：卡内按分区排，计数与短字段走小卡 / 键值网格，页头用 detail-head');
-ok(/const TABS = Object\.freeze\(\[[\s\S]{0,200}?id: 'overview'[\s\S]{0,200}?id: 'config'[\s\S]{0,200}?id: 'audit'/.test(pluginDetailJs)
-  && !/id: 'advanced'/.test(pluginDetailJs), '插件详情按概览 / 配置 / 审计三页（没有「高级」）');
+ok(/function tabsFor\(item\)/.test(pluginDetailJs)
+  && /id: 'overview'/.test(pluginDetailJs) && /id: 'config'/.test(pluginDetailJs)
+  && /id: 'detail'/.test(pluginDetailJs) && /id: 'console'/.test(pluginDetailJs)
+  && /id: 'audit'/.test(pluginDetailJs) && !/id: 'advanced'/.test(pluginDetailJs),
+  '插件详情按概览 / 配置 / 说明 / 界面 / 审计排（后两个按插件能力出现，没有「高级」）');
 const pluginFieldsJs = fs.readFileSync(path.join(ROOT, 'public', 'console', 'pages', 'plugins', 'fields.js'), 'utf8');
 ok(!/pluginPersist|PERSIST_FIELDS/.test(pluginDetailJs + pluginFieldsJs)
   && !/api\/plugins\/settings/.test(pluginDetailJs),

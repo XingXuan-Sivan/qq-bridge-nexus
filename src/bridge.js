@@ -5929,6 +5929,27 @@ let mediaSweepTimer = null;
         serveStaticFile(res, resolveStaticPath(path.join(ROOT, 'public', 'console'), url.pathname, { prefix: '/console/' }));
         return;
       }
+      // 插件页面资源：/console-ext/<插件 id>/<包内相对路径>。
+      // 与上面的控制台资源同级、同样放在鉴权之前——iframe 里的 <img>/<link>/<script> 不会带令牌头。
+      // 能读什么由内核的 readAsset 决定：路径不越界、扩展名在白名单里、只读已加载插件的目录。
+      const extAsset = url.pathname.match(/^\/console-ext\/([a-z][a-z0-9-]{1,39})\/(.+)$/);
+      if (req.method === 'GET' && extAsset) {
+        let rel;
+        try {
+          rel = decodeURIComponent(extAsset[2]);
+        } catch {
+          sendJson({ ok: false, error: '路径无效' }, 400);
+          return;
+        }
+        const asset = plugins?.readAsset(extAsset[1], rel);
+        if (!asset) {
+          sendJson({ ok: false, error: '资源不存在' }, 404);
+          return;
+        }
+        res.writeHead(200, { 'content-type': asset.mime, 'cache-control': 'no-store', ...SECURITY_HEADERS });
+        res.end(asset.bytes);
+        return;
+      }
       // Hub 入口不走控制台令牌：它由桥接自己的工具子进程调用，不该持有管理端全权。
       // 它带 x-hub-token（本机 0600 文件）证明自己是 Hub，再用 x-agent-token 绑定会话；
       // 真正的授权仍是「会话 → preset → extensions.yml」。
@@ -6089,6 +6110,53 @@ let mediaSweepTimer = null;
             return;
           }
         }
+      }
+      // 插件页面自己的接口：/plugin-api/<插件 id>/<路由>，鉴权与控制台 API 相同。
+      // 路由由插件在 activate 里用 ctx.console.route 注册；这里只做方法/请求体与响应分发。
+      const pluginApi = url.pathname.match(/^\/plugin-api\/([a-z][a-z0-9-]{1,39})(\/.*)?$/);
+      if (pluginApi) {
+        if (!plugins) {
+          sendJson({ ok: false, error: '插件内核未启动' }, 503);
+          return;
+        }
+        const method = String(req.method ?? 'GET').toUpperCase();
+        let body = null;
+        if (method !== 'GET' && method !== 'HEAD') {
+          const ctype = String(req.headers['content-type'] ?? '');
+          if (!ctype.toLowerCase().includes('application/json')) {
+            sendJson({ ok: false, error: '请求必须是 application/json' }, 415);
+            return;
+          }
+          try {
+            body = await readBody();
+          } catch (error) {
+            sendJson({ ok: false, error: `请求体无效：${error?.message ?? error}` }, error?.statusCode ?? 400);
+            return;
+          }
+        }
+        const query = Object.fromEntries(url.searchParams.entries());
+        let result;
+        try {
+          result = await plugins.handleConsoleRoute(pluginApi[1], method, pluginApi[2] || '/', {
+            query,
+            body,
+            headers: req.headers,
+          });
+        } catch (error) {
+          log(`[plugins] ${pluginApi[1]} 页面接口异常：${error?.message ?? error}`);
+          sendJson({ ok: false, error: '插件接口出错' }, 500);
+          return;
+        }
+        if (result.json !== undefined) {
+          sendJson(result.json, result.status);
+        } else if (typeof result.text === 'string') {
+          res.writeHead(result.status, { 'content-type': 'text/plain; charset=utf-8', ...SECURITY_HEADERS });
+          res.end(result.text);
+        } else {
+          res.writeHead(result.status, SECURITY_HEADERS);
+          res.end();
+        }
+        return;
       }
       // CSRF 防护：所有写操作必须是 application/json，且（若带 Origin）必须来自本机页面。
       // 默认未配 consoleToken 时，这可阻止任意网页用表单/跨站请求触发

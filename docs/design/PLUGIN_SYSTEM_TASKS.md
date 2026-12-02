@@ -10,7 +10,7 @@
 | B1 | 配置单源 + 目录标准 | — | 已完成 |
 | B2 | 清单 v2 + 权限改名 + 内核 | B1 | 已完成 |
 | B3 | 控制台展示（图标 / tags / 说明） | B2 | 已完成（浏览器验收随 B4 一起做） |
-| B4 | 插件自带界面与侧栏注册点 | B3 | 待开始 |
+| B4 | 插件自带界面与侧栏注册点 | B3 | 已完成（浏览器验收待重启桥接） |
 | B5 | 安装 / 来源 / 卸载 + 系统更新 | B2 | 待开始 |
 | B6 | 测试挂载、文档重写、索引 | B2–B5 | 待开始 |
 
@@ -109,14 +109,14 @@
 **改动**
 
 1. `src/plugins/host-api.mjs`：`ctx.console.route`（`console:page` 裁剪）。
-2. `src/plugins/kernel.mjs`：`consoleRoutes` 表、`status()` 里每项带 `menus`、`detail()` 带 `menus` 与 `console`。。
-3. `src/bridge.js`：`/console-ext/<id>/<path>` 静态路由（放在控制台资源白名单那段、鉴权之前）；`/plugin-api/<id>/<path>` 分发（鉴权之后）；`GET /api/plugins` 响应带 `menus`。
-4. `public/console/js/router.js`：`refreshConsolePageGroups()`、导航点击透传 `data-sub`、高亮比 `sub`。
-5. `public/console/js/app.js`：`syncPluginNav()`（300 ms 节流，插在组末尾）。
-6. `public/console/pages/ext/{page.html,page.js,page.css}`：按 `sub` 挂 iframe。
-7. `public/console/index.html`：`<section data-page="ext" id="section-ext" hidden>`。
-8. `public/console/pages/plugins/plugin-detail.js`：新增「界面」标签。
-9. `builtin-plugins/soulkit-persona`：补 `console/` 一个最小页面（验证链路，不做业务），清单加 `files.console`、`console:page`、`ui.menus`。
+2. `src/plugins/kernel.mjs`：`consoleRoutes` 表、`status()` 里每项带 `menus`、`detail()` 带 `menus` 与 `console`；同一路径换方法回 `405 方法不允许`，未注册路径仍是 `404 接口不存在`。
+3. `src/bridge.js`：`/console-ext/<id>/<相对路径>` 静态资源（放在控制台资源白名单那段、鉴权之前，走内核 `readAsset` 的白名单）；`/plugin-api/<id>/<路由>` 分发（鉴权之后，自己校验 `application/json`、把 `query/body/headers` 交给内核）。
+4. `public/console/js/router.js`：`refreshConsolePageGroups()`、导航点击透传 `data-sub`、高亮比 `sub`；`consolePages` 增 `ext`。
+5. `public/console/js/app.js`：`syncPluginNav()`（初始化一次 + 每次 `console:page-change` + 30 秒兜底），按 `ui.menus` 往对应分组插 `[data-ext]` 按钮。
+6. `public/console/pages/ext/{page.html,page.js,page.css}`：按 `sub` 挂 iframe（`/console-ext/<id>/<files.console>`）；`index.html` 加 `<section data-page="ext" hidden>`。
+7. `public/console/pages/plugins/plugin-detail.js`：新增「界面」标签（与侧栏同一个 iframe）。
+8. `builtin-plugins/soulkit-persona`：`console/index.html`（最小页：一条接口连通性测试）+ 清单加 `files.console`、`console:page`、`ui.menus`。
+9. `public/console/css/layout.css`：`.ext-frame`（侧栏入口与「界面」标签共用这一份样式）。
 
 **验收**
 
@@ -205,6 +205,10 @@
 | D-24 | B3 | asset 路由的 MIME 白名单放在内核 `ASSET_MIME`（含 md/json/html/js/css/woff2 等 14 类），不是桥接里另写一份 | 白名单要在「读文件」处生效，桥接只负责发字节 | 桥接侧只做 404 与 `content-type` 透传 | 已修 |
 | D-25 | B3 | 内置插件在列表卡片与详情页头都不显示「卸载」按钮 | 原计划只在 `doUninstall` 拒绝，UI 仍会给出必然失败的入口 | 按 spec §9.1「内置隐藏卸载」实现 | 已修 |
 | D-26 | B3 | 控制台页面测试 `node scripts/test-console-ui.mjs` 在基线提交上就是 43/59（16 项历史失败，与本批无关） | 不能拿它当 B3 门禁 | 记入本表；B6 若要恢复该门禁需单独排查，不属插件改造范围 | 已记录 |
+| D-27 | B4 | `/plugin-api/…` 的分发放得比「写操作必须 application/json」那道检查更早，自己校验内容类型 | 否则 DELETE/无体的插件接口会被 CSRF 闸门误伤 | 分发内自己做 `application/json` 校验，非 GET 才读体 | 已修 |
+| D-28 | B4 | 内核的页面接口新增 405 语义（同路径换了方法） | 原实现一律 404，插件作者会把「方法写错」当成「路径写错」 | B2 测试用例补了 405 断言 | 已修 |
+| D-29 | B4 | `.ext-frame` 落在 `css/layout.css`，不是 `pages/ext/page.css` | 详情页「界面」标签也要用同一形态，页级 css 在详情页不会加载 | 共享样式进 layout.css，`pages/ext/page.css` 只留说明注释 | 已修 |
+| D-30 | B4 | `soulkit-persona` 的 `console/index.html` 是验证链路用的最小页（一条连通性测试），不含业务 | 它只证明「插件页面 → 插件接口」是通的 | 阶段② 人格页整体插件化时替换 | 已记录 |
 
 ## 4 复核遗留（未决）
 

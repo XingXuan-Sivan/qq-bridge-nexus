@@ -37,6 +37,7 @@ function tabsFor(item) {
     { id: 'config', label: '配置' },
   ];
   if (item?.hasDetail) tabs.push({ id: 'detail', label: '说明' });
+  if (item?.console) tabs.push({ id: 'console', label: '界面' });
   tabs.push({ id: 'audit', label: '审计' });
   return tabs;
 }
@@ -129,6 +130,21 @@ function docHtml() {
   });
 }
 
+/** 插件自带的页面：与侧栏入口是同一个 iframe，src 指到包内 files.console。 */
+function consoleHtml(item) {
+  const rel = String(item.console || '')
+    .replace(/^\/+/, '')
+    .split('/')
+    .filter(Boolean)
+    .map(encodeURIComponent)
+    .join('/');
+  return detailSectionHtml({
+    title: '插件页面',
+    note: '由插件在包里提供（<code>files.console</code>），与侧栏入口指向同一个页面。',
+    body: `<iframe class="ext-frame" title="插件页面" src="${esc(`/console-ext/${encodeURIComponent(item.id)}/${rel}`)}"></iframe>`,
+  });
+}
+
 function auditHtml(item) {
   return detailSectionHtml({
     title: '最近审计',
@@ -148,7 +164,8 @@ function paintPanel() {
   } else if (tab === 'detail') {
     host.innerHTML = docHtml();
     mountDoc(plugin);
-  } else if (tab === 'audit') host.innerHTML = auditHtml(plugin);
+  } else if (tab === 'console') host.innerHTML = consoleHtml(plugin);
+  else if (tab === 'audit') host.innerHTML = auditHtml(plugin);
 }
 
 /** 说明正文：读到哪画到哪，包内图片换成 blob URL（接口只认请求头，<img src> 带不了令牌）。 */

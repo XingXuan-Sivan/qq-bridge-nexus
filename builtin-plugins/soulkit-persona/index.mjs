@@ -215,11 +215,18 @@ export async function activate(ctx) {
         updatedAt: Number.isFinite(soul.updatedAt) ? soul.updatedAt : null,
       };
     },
-    // 兼容旧调用：按 id 取正文，供「另存为内部人格」使用。
+    // 按 id 取正文：控制台的「另存为内部人格」用它。
     async card(id) {
       const soul = await readSoul(id);
       return { name: soul.name, text: soul.text };
     },
+  });
+
+  // 页面接口：控制台插件的「测试接口」按钮打这一条，验证插件页面 → 插件接口这条链路。
+  ctx.console.route({
+    method: 'GET',
+    path: '/ping',
+    handler: () => ({ json: { ok: true, plugin: ctx.id, version: ctx.version, at: new Date().toISOString() } }),
   });
 
   // 没有钩子：刷新由内核实现在唤醒时机调用（kernel.personaWarm）。

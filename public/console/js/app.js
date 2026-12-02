@@ -1,8 +1,8 @@
 // 页面入口：装配各个模块，再启动首屏。所有「能力」都在 ./api.js、./ui.js、./router.js 里，
 // 这个文件只负责把数据、页面、事件接起来。
 import { api, bootstrapConsoleToken } from './api.js';
-import { showConsoleToast, applyPageA11y, fmtAgoMs } from './ui.js';
-import { consolePages, getCurrentPage, initRouter, refreshCurrentPage, setConsolePage, setSearchCloser } from './router.js';
+import { showConsoleToast, applyPageA11y, fmtAgoMs, esc } from './ui.js';
+import { consolePages, getCurrentPage, initRouter, refreshConsolePageGroups, refreshCurrentPage, setConsolePage, setSearchCloser } from './router.js';
 import { setMsg } from '../components/message/message.js';
 import { loadPlatforms, listPlatforms, platformsLoaded } from './registry.js';
 
@@ -309,4 +309,66 @@ setInterval(() => { refresh(); refreshSessionMetrics(); }, 3000);
 })();
 
 // 所有页面模块就绪后再接管路由（首屏恢复也在这里）。
+// 插件侧栏项：插件在清单里声明 ui.menus 后，这里把入口插进 #mainNav 对应分组。
+// 只在「菜单集合变了」时重建 DOM；插件被禁用/卸载后，下一次同步就会把入口摘掉。
+const PLUGIN_NAV_GROUPS = { admin: '管理', chat: '聊天行为', ext: '扩展' };
+let pluginNavKey = '';
+
+function navItemsOf(nav, labelEl) {
+  const items = [];
+  for (let el = labelEl.nextElementSibling; el; el = el.nextElementSibling) {
+    if (el.classList.contains('nav-label')) break;
+    items.push(el);
+  }
+  return items;
+}
+
+function renderPluginNav(entries) {
+  const nav = document.getElementById('mainNav');
+  if (!nav) return;
+  nav.querySelectorAll('[data-ext]').forEach((el) => el.remove());
+  for (const entry of entries) {
+    const labelEl = [...nav.querySelectorAll('.nav-label')]
+      .find((el) => el.textContent.trim() === (PLUGIN_NAV_GROUPS[entry.group] ?? '扩展'));
+    if (!labelEl) continue;
+    const button = document.createElement('button');
+    button.className = 'nav-item';
+    button.dataset.view = 'ext';
+    button.dataset.sub = String(entry.pluginId);
+    button.dataset.ext = String(entry.pluginId);
+    button.dataset.order = String(entry.order ?? 9999);
+    button.innerHTML = `<span class="nav-icon" aria-hidden="true">${esc(entry.icon || '◈')}</span>${esc(entry.label)}`;
+    const next = navItemsOf(nav, labelEl)
+      .find((el) => Number(el.dataset.order ?? 9999) > Number(button.dataset.order));
+    if (next) nav.insertBefore(button, next);
+    else {
+      // 组里没有更大的 order：插到这一组最后一项之后（没有项时直接放在组标题后面）。
+      const items = navItemsOf(nav, labelEl);
+      const last = items[items.length - 1];
+      nav.insertBefore(button, last ? last.nextElementSibling : labelEl.nextElementSibling);
+    }
+  }
+  refreshConsolePageGroups();
+}
+
+async function syncPluginNav() {
+  try {
+    const result = await api('/api/plugins');
+    const plugins = Array.isArray(result.plugins) ? result.plugins : [];
+    const entries = [];
+    for (const plugin of plugins) {
+      if (String(plugin.status) !== 'active' || !Array.isArray(plugin.menus)) continue;
+      for (const menu of plugin.menus) entries.push({ ...menu, pluginId: plugin.id });
+    }
+    const key = JSON.stringify(entries);
+    if (key === pluginNavKey) return;
+    pluginNavKey = key;
+    renderPluginNav(entries);
+  } catch { /* 插件接口不可用时保留上一次的入口，不打扰用户 */ }
+}
+
+// 初始化那一次是必然要拉的；之后靠页面切换触发即时同步，30 秒兜底。
 initRouter();
+void syncPluginNav();
+document.addEventListener('console:page-change', () => { void syncPluginNav(); });
+setInterval(() => { void syncPluginNav(); }, 30000);

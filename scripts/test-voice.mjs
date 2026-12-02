@@ -239,7 +239,12 @@ console.log('## 控制台契约');
   const uniq = (a) => [...new Set(a)].sort();
   const views = uniq([...html.matchAll(/data-view="([a-z0-9-]+)"/g)].map((m) => m[1]));
   const pages = uniq([...html.matchAll(/data-page="([a-z0-9-]+)"/g)].map((m) => m[1]));
-  ok(JSON.stringify(views) === JSON.stringify(pages), `data-view 与 data-page 一一对应（${views.length} 个视图）`);
+  // 插件页（ext）只有运行时注入的入口，静态导航里没有它（见 test-console-static 的同名契约）。
+  const ROUTE_ONLY_PAGES = ['ext'];
+  const staticPages = pages.filter((page) => !ROUTE_ONLY_PAGES.includes(page));
+  ok(JSON.stringify(views) === JSON.stringify(staticPages)
+    && pages.every((page) => views.includes(page) || ROUTE_ONLY_PAGES.includes(page)),
+    `每个静态导航都有同名页面（${views.length} 个视图）`);
 }
 
 console.log('## 回归：AI 语音通道不许穿出语音库（P1，曾可复现）');

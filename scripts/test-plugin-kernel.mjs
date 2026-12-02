@@ -1002,7 +1002,7 @@ test('files 指针：图标读成 data URL，说明、页面与菜单进摘要',
   }
 });
 
-test('插件页面接口：注册后能调通，未注册与停用后都是 404', async () => {
+test('插件页面接口：注册后能调通，方法不符 405，未注册与停用后都是 404', async () => {
   const { root, pluginsDir } = makeTempRoot();
   writePlugin(pluginsDir, 'panel', PANEL_INDEX, { permissions: ['console:page'] });
   const kernel = await startKernel(root);
@@ -1010,6 +1010,11 @@ test('插件页面接口：注册后能调通，未注册与停用后都是 404'
     await kernel.init();
     const hit = await kernel.handleConsoleRoute('panel', 'GET', '/ping', { query: { who: 'a' } });
     assert.deepEqual(hit, { status: 200, json: { pong: 'a' } });
+
+    // 同一路径注册的是 GET：换个方法要说「方法不允许」，而不是让人以为路径写错了。
+    const wrongMethod = await kernel.handleConsoleRoute('panel', 'POST', '/ping');
+    assert.equal(wrongMethod.status, 405);
+    assert.equal(wrongMethod.json.error, '方法不允许');
 
     const missing = await kernel.handleConsoleRoute('panel', 'GET', '/nope');
     assert.equal(missing.status, 404);

@@ -25,6 +25,7 @@ export const consolePages = {
   platforms: ['平台配置', '接进来的每一侧，都能看清、能改。', '用户平台与 Agent 平台分成两组卡片：来源、能力、配置、调度机制、行为表现、工具与诊断。'],
   persona: ['人格与角色', '给你的伙伴，一点独特个性。', '选择已有角色，或用自己的语言写下新的性格与表达方式。'],
   plugins: ['插件', '把能力，做成可插拔的一块。', '查看插件加载状态、钩子与最近错误；可启停、重载、安装与卸载。启用状态自动写回配置，启停后重启仍保持。'],
+  ext: ['插件页面', '插件自己带来的那一页。', '页面由插件声明并提供，侧栏入口在插件启用后才出现。'],
   skills: ['技能', '让 AI 知道，自己会什么。', '查看技能库里的技能：可新增、从仓库安装、启停、查看正文与删除。'],
   'prompt-blocks': ['注入块', '提示词由哪些块拼成，一处看清。', '按槽位查看每次唤醒的拼装顺序，改开关与字数上限；可按会话预览真实提示词。'],
   mcp: ['MCP 与工具', '把外部能力，接成标准接口。', '查看桥接内置 MCP 的真实工具清单，并在本页管理外部 MCP；工具参考已并入本页。'],
@@ -76,7 +77,10 @@ export function setSearchCloser(fn) { searchCloser = typeof fn === 'function' ? 
 // 导航分组从 DOM 推导，避免「页面表加了一页、面包屑忘了改」这种漂移。
 // 分组标题既可以是直接子元素，也可以在折叠容器（<details>）里：折叠起来不影响归属，
 // 里面的页面照样属于那一组（面包屑与搜索都要认得它们）。
-export const consolePageGroups = (() => {
+// 插件侧栏项是运行时插进 #mainNav 的，插入后调 refreshConsolePageGroups 重算这份表。
+export const consolePageGroups = { groups: [], byPage: {}, firstPageOf: () => 'overview' };
+
+function rebuildConsolePageGroups() {
   const groups = [];
   const byPage = {};
   let current = null;
@@ -89,9 +93,14 @@ export const consolePageGroups = (() => {
       byPage[el.dataset.view] = current.label;
     }
   });
-  const firstPageOf = (label) => groups.find((group) => group.label === label)?.pages[0] ?? 'overview';
-  return { groups, byPage, firstPageOf };
-})();
+  consolePageGroups.groups = groups;
+  consolePageGroups.byPage = byPage;
+  consolePageGroups.firstPageOf = (label) => groups.find((group) => group.label === label)?.pages[0] ?? 'overview';
+}
+
+export function refreshConsolePageGroups() { rebuildConsolePageGroups(); }
+
+rebuildConsolePageGroups();
 
 export function readStoredPage() {
   try { return sessionStorage.getItem(PAGE_STORAGE_KEY); } catch { return null; }
@@ -209,8 +218,10 @@ export function setConsolePage(page, { updateHash = true, focus = false, target 
   // 导航按钮走的是 pushState，不会触发 hashchange/popstate；挂在 body 上的浮动组件
   // （如右下角操作组）只能靠这个事件知道自己该不该显示，否则会跨页残留。
   document.dispatchEvent(new CustomEvent('console:page-change', { detail: { page, sub: currentSub, tab: currentTab, from: previousPage, fromSub: previousSub } }));
+  // 插件侧栏项都挂在 ext 一页上，靠 data-sub 区分；没有 data-sub 的普通导航项不受子段影响。
   document.querySelectorAll('#mainNav [data-view]').forEach((button) => {
-    const selected = button.dataset.view === page;
+    const sameSub = !button.dataset.sub || button.dataset.sub === currentSub;
+    const selected = button.dataset.view === page && sameSub;
     button.classList.toggle('active', selected);
     if (selected) button.setAttribute('aria-current', 'page');
     else button.removeAttribute('aria-current');
@@ -280,6 +291,7 @@ export function initRouter() {
     setConsolePage(button.dataset.view, {
       focus: true,
       target: button.dataset.target,
+      sub: button.dataset.sub || '',
       tab: button.dataset.pageTab || '',
     });
   });

@@ -10,11 +10,14 @@ import { activate } from '../builtin-plugins/soulkit-persona/index.mjs';
 function makeCtx({ requestJson, config = {} } = {}) {
   const registered = [];
   const calls = [];
+  const consoleRoutes = [];
   const ctx = {
     id: 'soulkit-persona',
+    version: '0.2.0',
     config,
     log: () => {},
     persona: { register: (provider) => registered.push(provider), unregister: () => {} },
+    console: { route: (definition) => consoleRoutes.push(definition) },
     http: {
       async requestJson(url, options = {}) {
         calls.push({ url, options });
@@ -22,7 +25,7 @@ function makeCtx({ requestJson, config = {} } = {}) {
       },
     },
   };
-  return { ctx, registered, calls };
+  return { ctx, registered, calls, consoleRoutes };
 }
 
 test('注册：契约、能力与无钩子', async () => {
@@ -196,4 +199,16 @@ test('配置：baseUrl 末尾斜杠与协议、timeoutMs 边界', async () => {
   await activate(badBase.ctx);
   await badBase.registered[0].get('group:1');
   assert.match(seen[1].url, /^http:\/\/127\.0\.0\.1:3110\//);
+});
+
+test('页面接口：注册 GET /ping 供控制台验证链路', async () => {
+  const { ctx, consoleRoutes } = makeCtx({ requestJson: async () => ({ status: 200, etag: null, json: { mode: 'none' } }) });
+  await activate(ctx);
+  assert.equal(consoleRoutes.length, 1);
+  assert.equal(consoleRoutes[0].method, 'GET');
+  assert.equal(consoleRoutes[0].path, '/ping');
+  const result = consoleRoutes[0].handler({});
+  assert.equal(result.json.ok, true);
+  assert.equal(result.json.plugin, 'soulkit-persona');
+  assert.equal(result.json.version, '0.2.0');
 });

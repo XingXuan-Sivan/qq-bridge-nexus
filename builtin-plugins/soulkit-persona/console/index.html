@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>人格服务</title>
+<style>
+  :root { color-scheme: light dark; --fg:#1f2328; --muted:#6a737d; --line:#d8dee4; --bg:#ffffff; --ok:#1a7f37; --bad:#cf222e; }
+  @media (prefers-color-scheme: dark) { :root { --fg:#e6edf3; --muted:#8b949e; --line:#30363d; --bg:#161b22; --ok:#3fb950; --bad:#f85149; } }
+  body { margin:0; padding:20px; font:14px/1.6 -apple-system, "Segoe UI", "Microsoft YaHei", sans-serif; color:var(--fg); background:var(--bg); }
+  h1 { margin:0 0 4px; font-size:16px; }
+  p { margin:0 0 14px; color:var(--muted); }
+  button { padding:6px 14px; font:inherit; color:var(--fg); background:transparent; border:1px solid var(--line); border-radius:6px; cursor:pointer; }
+  button:hover { border-color:var(--muted); }
+  pre { margin:14px 0 0; padding:10px 12px; border:1px solid var(--line); border-radius:6px; white-space:pre-wrap; word-break:break-all; }
+  #state { font-weight:600; }
+  .ok { color:var(--ok); }
+  .bad { color:var(--bad); }
+</style>
+</head>
+<body>
+<h1>人格服务</h1>
+<p>这个页面由内置插件 <code>soulkit-persona</code> 提供；人格卡本身在「人格与角色」页维护。</p>
+<div>接口连通性：<span id="state">未测试</span></div>
+<button type="button" id="ping">测试接口</button>
+<pre id="out" hidden></pre>
+<script>
+  const state = document.getElementById('state');
+  const out = document.getElementById('out');
+  document.getElementById('ping').addEventListener('click', async () => {
+    const token = localStorage.getItem('consoleToken') || '';
+    try {
+      const response = await fetch('/plugin-api/soulkit-persona/ping', { headers: { 'x-console-token': token } });
+      const data = await response.json();
+      state.textContent = response.ok ? '正常' : `失败（HTTP ${response.status}）`;
+      state.className = response.ok ? 'ok' : 'bad';
+      out.hidden = false;
+      out.textContent = JSON.stringify(data, null, 2);
+    } catch (error) {
+      state.textContent = '请求失败';
+      state.className = 'bad';
+      out.hidden = false;
+      out.textContent = String(error && error.message || error);
+    }
+  });
+</script>
+</body>
+</html>

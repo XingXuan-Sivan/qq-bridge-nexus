@@ -793,6 +793,17 @@ button.metric {
   }
 }
 
+/* ================= 插件自带页面 ================= */
+/* 侧栏入口与插件详情「界面」标签共用同一个 iframe 形态：整页、无边框、随视口收放。 */
+.ext-frame {
+  width:100%;
+  height:calc(100vh - 260px);
+  min-height:480px;
+  border:1px solid var(--line);
+  border-radius:var(--radius-md);
+  background:var(--surface-2)
+}
+
 /* ================= 背景装饰的漂移 ================= */
 @keyframes decorDriftA {
   from { transform:translate3d(0,0,0) scale(1) }

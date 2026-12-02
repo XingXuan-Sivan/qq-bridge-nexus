@@ -377,7 +377,11 @@ export async function createPluginKernel({ rootDir, builtinRoot = null, stateDir
     const entry = entryById.get(pluginId);
     if (!entry || entry.status !== 'active') return { status: 404, json: { error: '插件未加载' } };
     const route = consoleRoutes.get(`${pluginId} ${String(method).toUpperCase()} ${routePath}`);
-    if (!route) return { status: 404, json: { error: '接口不存在' } };
+    if (!route) {
+      // 同一个路径注册了别的方法时回 405：插件拿不到的方法错误会被误当成「路径写错」。
+      const otherMethod = [...consoleRoutes.keys()].some((key) => key.startsWith(`${pluginId} `) && key.endsWith(` ${routePath}`));
+      return otherMethod ? { status: 405, json: { error: '方法不允许' } } : { status: 404, json: { error: '接口不存在' } };
+    }
     let result;
     try {
       result = await withTimeout(

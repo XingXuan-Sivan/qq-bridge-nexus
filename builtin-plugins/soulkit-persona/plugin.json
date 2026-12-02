@@ -8,10 +8,16 @@
   "files": {
     "main": "index.mjs",
     "icon": "icon.svg",
-    "detail": "README.md"
+    "detail": "README.md",
+    "console": "console/index.html"
   },
-  "permissions": ["persona:provide", "http:request"],
+  "permissions": ["persona:provide", "http:request", "console:page"],
   "hooks": ["onShutdown"],
+  "ui": {
+    "menus": [
+      { "label": "人格", "group": "chat", "order": 8000, "icon": "☺" }
+    ]
+  },
   "configSchema": {
     "type": "object",
     "properties": {

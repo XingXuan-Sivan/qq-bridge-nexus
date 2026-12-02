@@ -64,7 +64,10 @@ export function createSystemUpdater({ root, version, git }) {
     const notes = log.ok ? log.stdout.trim() : '';
     if (dirty) return { ...base, latest, notes, reason: 'dirty', reasonText: UPDATE_REASON_TEXT.dirty };
     if (!latest) return { ...base, notes, reason: 'no-remote', reasonText: UPDATE_REASON_TEXT['no-remote'] };
-    const canUpdate = latest !== current;
+    // 有无更新只看「远端分支上有没有本地没有的提交」，不比较版本号大小：
+    // 本地领先远端时不提示更新（否则按钮会把已经更新的仓库往旧版本拉）。
+    const ahead = git(['rev-list', '--count', `HEAD..${ref}`]);
+    const canUpdate = ahead.ok && Number(ahead.stdout.trim()) > 0;
     return { ...base, latest, notes, canUpdate, reasonText: canUpdate ? null : '已经是最新版本' };
   }
 

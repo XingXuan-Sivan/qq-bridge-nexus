@@ -339,7 +339,7 @@ createPluginKernel({
 { "current": "0.5.0", "latest": "0.5.1", "notes": "…", "canUpdate": true, "reason": null, "reasonText": null }
 ```
 
-`canUpdate=false` 的 `reason` 闭集：`not-git`（无 `.git`）、`dirty`（已跟踪文件有改动）、`no-remote`（无 `origin` 或 fetch 失败）；`reasonText` 是同一原因的人话（如「仓库有未提交的改动，先提交或暂存」），由服务端给，控制台直接显示。`latest` 取 `origin` 分支 tip 的 `package.json` 版本（`git show <remote>/<branch>:package.json`），不比 semver 大小，只判断「是否等于 current」；`notes` 是 `git log --oneline --max-count=20 HEAD..<remote>/<branch>`。
+`canUpdate=false` 的 `reason` 闭集：`not-git`（无 `.git`）、`dirty`（已跟踪文件有改动）、`no-remote`（无 `origin` 或 fetch 失败）；`reasonText` 是同一原因的人话（如「仓库有未提交的改动，先提交或暂存」），由服务端给，控制台直接显示。`latest` 取 `origin` 分支 tip 的 `package.json` 版本（`git show <remote>/<branch>:package.json`），只作展示；**有没有更新只看 `git rev-list --count HEAD..<remote>/<branch>` 是否大于 0**，不比 semver 大小、也不比版本号是否相等——本地领先远端时不提示更新；`notes` 是 `git log --oneline --max-count=20 HEAD..<remote>/<branch>`。
 
 `POST /api/system/update` 序列（任一失败即中止）：
 

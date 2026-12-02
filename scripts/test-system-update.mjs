@@ -42,6 +42,7 @@ test('干净工作区且远端版本相同：已是最新，不提示更新', ()
     if (command.startsWith('fetch --prune')) return FETCH_OK;
     if (command.startsWith('show origin/dev:package.json')) return remoteVersion('0.5.0');
     if (command.startsWith('log --oneline')) return NOTES;
+    if (command.startsWith('rev-list --count')) return { ok: true, stdout: '0\n' };
     return null;
   });
   const status = createSystemUpdater({ root: '/repo', version: () => '0.5.0', git }).status();
@@ -60,6 +61,7 @@ test('远端有新版本：canUpdate=true，notes 带提交摘要', () => {
     if (command.startsWith('fetch --prune')) return FETCH_OK;
     if (command.startsWith('show origin/dev:package.json')) return remoteVersion('0.5.1');
     if (command.startsWith('log --oneline')) return NOTES;
+    if (command.startsWith('rev-list --count')) return { ok: true, stdout: '2\n' };
     return null;
   });
   const status = createSystemUpdater({ root: '/repo', version: () => '0.5.0', git }).status();
@@ -159,4 +161,38 @@ test('apply：拉不到远端返回 502，不尝试合并', () => {
   assert.equal(result.status, 502);
   assert.match(result.error, /拉取失败/);
   assert.equal(calls.some((call) => call.args[0] === 'merge'), false);
+});
+
+test('远端比本地旧：不比版本号大小，按「有没有新提交」判成已是最新', () => {
+  const { git } = makeGit((command) => {
+    if (command.startsWith('rev-parse --is-inside-work-tree')) return INSIDE;
+    if (command.startsWith('status --porcelain')) return CLEAN;
+    if (command.startsWith('rev-parse --abbrev-ref --symbolic-full-name')) return UPSTREAM;
+    if (command.startsWith('fetch --prune')) return FETCH_OK;
+    if (command.startsWith('show origin/dev:package.json')) return remoteVersion('0.4.3');
+    if (command.startsWith('log --oneline')) return { ok: true, stdout: '' };
+    if (command.startsWith('rev-list --count')) return { ok: true, stdout: '0\n' };
+    return null;
+  });
+  const status = createSystemUpdater({ root: '/repo', version: () => '0.5.0', git }).status();
+  assert.equal(status.canUpdate, false);
+  assert.equal(status.reason, null);
+  assert.equal(status.reasonText, '已经是最新版本');
+  assert.equal(status.latest, '0.4.3');
+});
+
+test('版本号没变但远端有新提交：仍然可以更新', () => {
+  const { git } = makeGit((command) => {
+    if (command.startsWith('rev-parse --is-inside-work-tree')) return INSIDE;
+    if (command.startsWith('status --porcelain')) return CLEAN;
+    if (command.startsWith('rev-parse --abbrev-ref --symbolic-full-name')) return UPSTREAM;
+    if (command.startsWith('fetch --prune')) return FETCH_OK;
+    if (command.startsWith('show origin/dev:package.json')) return remoteVersion('0.5.0');
+    if (command.startsWith('log --oneline')) return NOTES;
+    if (command.startsWith('rev-list --count')) return { ok: true, stdout: '1\n' };
+    return null;
+  });
+  const status = createSystemUpdater({ root: '/repo', version: () => '0.5.0', git }).status();
+  assert.equal(status.canUpdate, true);
+  assert.equal(status.latest, '0.5.0');
 });

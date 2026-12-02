@@ -224,6 +224,7 @@
 | D-39 | B6 | `test-manifest-prompt` 的「未知权限」负例原来拿 `send:qq` 当反例，改为 `nope:widget` | 验收 grep 要求旧权限名零残留，而反例本身会命中 | 反例只需要一个不存在的名字，中性名更稳 | 已修 |
 | D-40 | B6 | `docs/spec/PLUGIN_KERNEL.md` 是整篇重写（12 节），不是逐段修补 | 原文按 v1 组织（独立配置、单根目录、旧权限名），逐段改会留下自相矛盾 | 新版只写现行契约，设计过程指向 `PLUGIN_SYSTEM_SPEC.md` | 已修 |
 | D-41 | B6 | `docs/spec/PLATFORM_DECOUPLING.md` §5 的权限表与宿主 API 整段替换为 13 项新名与 `ctx.transport` | 该文件是平台解耦的现行契约，留着旧权限表会与新内核打架 | 同时把 B6 批次表里的 `ctx.userPlatforms` 与「别名」表述改掉 | 已修 |
+| D-42 | 验收 | `canUpdate` 改为 `git rev-list --count HEAD..<ref> > 0`，`latest` 只作展示 | 重启后实测本地已领先远端（0.5.0 对 0.4.3），旧的「版本号不相等就可更新」会给出一个降级方向的更新 | 同步改 `src/lib/system-update.mjs`、spec §8 与测试 | 已修 |
 
 ## 4 复核遗留（未决）
 

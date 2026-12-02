@@ -42,7 +42,7 @@
 2. `src/plugins/kernel.mjs`：`persist` 只留 `saveConfig` 一条路；删 `updateSettings()` 里写 `plugins.json` 的分支（改为 `saveConfigSection('plugins')`）；插件根不再从 `config.dir` 推导，改由 `createPluginKernel({rootDir})` 传入；审计文件改 `state/plugins/audit.jsonl`；`commitPersona` 只接受数组。
 3. `src/plugins/install.mjs`：`createStaging` 建在 `state/_staging/stage-XXXX/`（随机名，动作结束即删）；`moveDirToTrash` 改为 `state/_trash/<id>-<ts>/`。
 4. `src/bridge.js`：构造函数补 `builtinRoot: path.join(ROOT,'builtin-plugins')`；启动时 `mkdirSync(plugins/)`（`recursive: true`）；`/api/plugins/settings` 落盘走 `saveConfigSection`。
-5. 仓库：`git mv plugins/soulkit-memory builtin-plugins/`、`git mv plugins/soulkit-persona builtin-plugins/`；删除 `plugins.json`、`plugins.json.bak`、`plugins.example.json`、`state/plugin-audit.jsonl`（本机）。
+5. 仓库：两个 soulkit 插件留在 `plugins/`（不入库，作为安装版示例）；`builtin-plugins/` 只保留 `.gitkeep`，留给阶段②；删除 `plugins.json`、`plugins.json.bak`、`plugins.example.json`、`state/plugin-audit.jsonl`（本机）。
 6. `.gitignore`：删 `plugins.json` 行，加 `plugins/`。
 7. `scripts/test-plugin-install.mjs`、`test-plugin-kernel.mjs`：构造参数改成 `{rootDir, builtinRoot, stateDir, …}`，去掉对 `plugins.json` 的读写断言。
 
@@ -66,7 +66,7 @@
 3. `src/plugins/kernel.mjs`：`summarize` 增 `builtin/enabled/icon/hasDetail/console/menus/tags/origin`；图标读成 `data:` URL；`commitPersona`/prompt/provider 注册处的权限名字符串全部换新；`loadOne` 支持 `builtin` 标记；`status()` 增 `builtinDir`。
 4. `src/plugins/config-schema.mjs`：不变（若 `normalizeConfigSchema` 的错误文案要跟 spec 对齐，改一处文案即可）。
 5. `src/plugins/prompt-blocks.mjs`：若内部按权限名判断，换新名。
-6. `builtin-plugins/soulkit-memory/{plugin.json,index.mjs}`、`soulkit-persona/{plugin.json,index.mjs}`：清单改 v2（`apiVersion:2`、`files`、`tags`），权限名换新（`http:request`、`memory:provide`、`persona:provide`）；各补一个 `icon.svg`（≤4 KB，纯色块 + 首字，不引外部字体）。
+6. `plugins/soulkit-memory/{plugin.json,index.mjs}`、`plugins/soulkit-persona/{plugin.json,index.mjs}`：清单改 v2（`apiVersion:2`、`files`、`tags`），权限名换新（`http:request`、`memory:provide`、`persona:provide`）；各补一个 `icon.svg`（≤4 KB，纯色块 + 首字，不引外部字体）。
 7. `README.md` 里两个插件的示例配置路径（若提到 `plugins.json`）暂时不动——B6 统一改。
 
 **验收**
@@ -115,7 +115,7 @@
 5. `public/console/js/app.js`：`syncPluginNav()`（初始化一次 + 每次 `console:page-change` + 30 秒兜底），按 `ui.menus` 往对应分组插 `[data-ext]` 按钮。
 6. `public/console/pages/ext/{page.html,page.js,page.css}`：按 `sub` 挂 iframe（`/console-ext/<id>/<files.console>`）；`index.html` 加 `<section data-page="ext" hidden>`。
 7. `public/console/pages/plugins/plugin-detail.js`：新增「界面」标签（与侧栏同一个 iframe）。
-8. `builtin-plugins/soulkit-persona`：`console/index.html`（最小页：一条接口连通性测试）+ 清单加 `files.console`、`console:page`、`ui.menus`。
+8. `plugins/soulkit-persona`：`console/index.html`（最小页：一条接口连通性测试）+ 清单加 `files.console`、`console:page`、`ui.menus`。
 9. `public/console/css/layout.css`：`.ext-frame`（侧栏入口与「界面」标签共用这一份样式）。
 
 **验收**
@@ -225,6 +225,7 @@
 | D-40 | B6 | `docs/spec/PLUGIN_KERNEL.md` 是整篇重写（12 节），不是逐段修补 | 原文按 v1 组织（独立配置、单根目录、旧权限名），逐段改会留下自相矛盾 | 新版只写现行契约，设计过程指向 `PLUGIN_SYSTEM_SPEC.md` | 已修 |
 | D-41 | B6 | `docs/spec/PLATFORM_DECOUPLING.md` §5 的权限表与宿主 API 整段替换为 13 项新名与 `ctx.transport` | 该文件是平台解耦的现行契约，留着旧权限表会与新内核打架 | 同时把 B6 批次表里的 `ctx.userPlatforms` 与「别名」表述改掉 | 已修 |
 | D-42 | 验收 | `canUpdate` 改为 `git rev-list --count HEAD..<ref> > 0`，`latest` 只作展示 | 重启后实测本地已领先远端（0.5.0 对 0.4.3），旧的「版本号不相等就可更新」会给出一个降级方向的更新 | 同步改 `src/lib/system-update.mjs`、spec §8 与测试 | 已修 |
+| D-43 | 验收 | soulkit 两个插件不再算内置：留在 `plugins/` 且不入库；`builtin-plugins/` 只留 `.gitkeep`，留给阶段② | 用户指出它们不是内置插件，内置目录不得擅自删除或清空 | 内核的双目录机制与「内置不可卸载」规则保留；`scripts/test-soulkit-{memory,persona}.mjs` 因插件出库而删除，`test:plugin` 与 `test-audit` 清单同批去掉 | 已修 |
 
 ## 4 复核遗留（未决）
 

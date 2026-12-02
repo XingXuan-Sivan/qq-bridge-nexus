@@ -123,8 +123,6 @@ const tests = [
   'test-plugin-config-schema.mjs',
   // 人格三层解析：会话覆盖 → provider → 全局本地卡，off 硬覆盖，缺卡时继续往下落。
   'test-persona-resolve.mjs',
-  // soulkit 人格适配器：协议三态、标题行剥离、ETag、坏响应抛错。
-  'test-soulkit-persona.mjs',
   // 命令注册表（P3a）：最长匹配、别名、元数据回退、权限/scope、冲突保留先注册者。
   'test-command-registry.mjs',
   // 命令闸门（权限唯一入口）：命中按 actor.role 判权、未命中的 / 文本当聊天、特权斜杠与

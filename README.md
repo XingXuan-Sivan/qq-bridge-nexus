@@ -326,7 +326,7 @@ qq-bridge-nexus/       # fork 后的仓库目录名（上游仓库名为 dsh-qq�
   profiles/             # 配置的唯一源（三条轴：预设注入 / 权限条目 / 行为）：platforms/ agent-platforms/<id>/{render.yml,tools.yml,adapters}/ schemas/
   artifacts/<agent平台>/  # 由该平台适配器生成的产物（当前只有 dsh/）
     dsh/qq-agent-presets  # 注入的单份预设 bundle（bridge.patch.yml 由 npm run build:artifacts 生成，setup-dsh.mjs 装进 DSH）
-  builtin-plugins/      # 随仓库发布的插件（soulkit-persona / soulkit-memory）
+  builtin-plugins/      # 系统自带插件（阶段② 承载记忆/黑话插件，现阶段为空）
   plugins/              # 安装的插件（运行期生成，不入库；卸载进 state/_trash/）
   interface-platform/   # 接口平台：桥接与 QQ 后端之间的统一接入层
   roles/                # 人格（角色卡）

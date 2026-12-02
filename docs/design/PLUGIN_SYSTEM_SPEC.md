@@ -430,7 +430,7 @@ components/icon-block/{icon-block.js, icon-block.css}   // 有图标用 <img>，
 
 - [ ] `grep -n "plugins.json" src public scripts package.json README.md docs/spec docs/guides` 零命中（`CHANGELOG.md`、`docs/release`、`docs/archive` 除外）
 - [ ] `grep -rn "PERMISSION_ALIASES\|ctx.qq\|plugins.dir\|persona.provider\b" src public` 零命中
-- [ ] `git ls-files plugins` 为空；`git ls-files builtin-plugins` 覆盖两个插件（每个 4 个文件，B4 起 `soulkit-persona` 多一个 `console/`）
+- [ ] `git ls-files plugins` 为空；`git ls-files builtin-plugins` 只有 `.gitkeep`（soulkit 两个插件作为安装版留在 `plugins/`，见 TASKS D-43）
 - [ ] `npm run test:plugin` 全绿；`npm run test:audit` 含新测试
 - [ ] 控制台：列表有图标与 tags；详情页「说明」渲染表格与图片；「界面」出 iframe；侧栏出现声明菜单的插件项；`style="` 在 `pages/**` 零命中
 - [ ] `npm run verify:console-vendor` 通过

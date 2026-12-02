@@ -1,4 +1,6 @@
-/* Markdown 正文：插件说明等由 Markdown 渲染出的内容，跟随主题变量。 */
+/* Markdown 正文：插件说明等由 Markdown 渲染出的内容，跟随主题变量。
+   代码块与表格的层次靠 --surface-sunken / --surface-chip / --border 这几档拉开，
+   不用写死的颜色，深浅主题都由 tokens.css 决定。 */
 
 .markdown-body {
   color:var(--text);
@@ -42,30 +44,90 @@
 
 .markdown-body li { margin:4px 0 }
 
+/* 行内代码：比卡片亮/暗一档，才看得出来是「代码」 */
 .markdown-body code {
-  font-family:var(--mono);
+  font-family:var(--font-mono);
   font-size:12px;
-  background:var(--card);
-  border:1px solid var(--border-subtle);
-  border-radius:5px;
-  padding:1px 5px
+  background:var(--surface-chip-strong);
+  color:var(--code-fg-strong);
+  border-radius:4px;
+  padding:1px 5px;
+  white-space:nowrap
+}
+
+/* 代码块：外框 + 标题栏（语言名 / 复制）由 markdown.js 拼出来 */
+.markdown-body .code-block {
+  margin:12px 0;
+  background:var(--surface-sunken);
+  border:1px solid var(--border);
+  border-radius:var(--radius-sm);
+  overflow:hidden
+}
+
+.markdown-body .code-block-head {
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  gap:10px;
+  padding:6px 10px;
+  background:var(--surface-chip);
+  border-bottom:1px solid var(--border-subtle)
+}
+
+.markdown-body .code-lang {
+  font-family:var(--font-mono);
+  font-size:11px;
+  color:var(--muted-soft);
+  letter-spacing:.3px;
+  text-transform:lowercase
+}
+
+.markdown-body .code-copy {
+  padding:2px 8px;
+  font-size:11px;
+  line-height:1.5;
+  color:var(--muted);
+  background:var(--surface);
+  border:1px solid var(--border);
+  border-radius:4px;
+  cursor:pointer
+}
+
+.markdown-body .code-copy:hover {
+  color:var(--accent);
+  border-color:var(--accent-border-soft)
+}
+
+.markdown-body .code-copy.is-copied {
+  color:var(--ok);
+  border-color:var(--ok)
+}
+
+/* 复制降级用的临时 textarea：不写内联样式，靠这个类藏起来 */
+.code-copy-area {
+  position:fixed;
+  left:-9999px;
+  top:0;
+  opacity:0;
+  pointer-events:none
 }
 
 .markdown-body pre {
-  margin:12px 0;
+  margin:0;
   padding:12px 14px;
-  background:var(--card);
-  border:1px solid var(--border-subtle);
-  border-radius:var(--radius-sm);
+  background:none;
+  border:none;
   overflow:auto
 }
 
 .markdown-body pre code {
   background:none;
-  border:none;
+  color:var(--text);
+  border-radius:0;
   padding:0;
   font-size:12px;
-  line-height:1.6
+  line-height:1.6;
+  white-space:pre
 }
 
 .markdown-body blockquote {
@@ -75,6 +137,7 @@
   color:var(--muted)
 }
 
+/* 表格：参考 DSH 的做法，只留横向分隔线，比四周画框更轻，也更容易看清 */
 .markdown-body table {
   width:100%;
   margin:12px 0;
@@ -84,16 +147,20 @@
 
 .markdown-body th,
 .markdown-body td {
-  padding:7px 10px;
-  border:1px solid var(--border-subtle);
+  padding:8px 10px;
+  border:none;
+  border-bottom:1px solid var(--border);
   text-align:left;
   vertical-align:top
 }
 
 .markdown-body th {
-  background:var(--card);
-  font-weight:600
+  background:var(--surface-chip);
+  font-weight:600;
+  white-space:nowrap
 }
+
+.markdown-body tr:last-child td { border-bottom:none }
 
 .markdown-body img {
   max-width:100%;
@@ -111,3 +178,51 @@
 .markdown-body .markdown-empty {
   color:var(--muted)
 }
+
+/* 语法高亮：highlight.js 的 token 映射到 tokens.css 的 --syntax-*，深浅主题各一套 */
+.markdown-body .hljs-comment,
+.markdown-body .hljs-quote {
+  color:var(--syntax-comment);
+  font-style:italic
+}
+
+.markdown-body .hljs-keyword,
+.markdown-body .hljs-selector-tag,
+.markdown-body .hljs-literal,
+.markdown-body .hljs-doctag {
+  color:var(--syntax-keyword)
+}
+
+.markdown-body .hljs-string,
+.markdown-body .hljs-attr,
+.markdown-body .hljs-template-tag,
+.markdown-body .hljs-addition {
+  color:var(--syntax-string)
+}
+
+.markdown-body .hljs-number,
+.markdown-body .hljs-symbol,
+.markdown-body .hljs-bullet {
+  color:var(--syntax-number)
+}
+
+.markdown-body .hljs-title,
+.markdown-body .hljs-name,
+.markdown-body .hljs-section,
+.markdown-body .hljs-built_in,
+.markdown-body .hljs-type,
+.markdown-body .hljs-attribute,
+.markdown-body .hljs-variable,
+.markdown-body .hljs-template-variable,
+.markdown-body .hljs-selector-id,
+.markdown-body .hljs-selector-class {
+  color:var(--syntax-key)
+}
+
+.markdown-body .hljs-meta,
+.markdown-body .hljs-deletion {
+  color:var(--muted)
+}
+
+.markdown-body .hljs-emphasis { font-style:italic }
+.markdown-body .hljs-strong { font-weight:600 }

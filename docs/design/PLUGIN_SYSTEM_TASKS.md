@@ -152,25 +152,26 @@
 **回退点**：一个 commit；`/api/system/update` 是唯一新增外部副作用（git fetch/merge），回退后无残留状态。
 
 
-### B6 测试挂载、文档重写、索引
+### B6 测试挂载、文档重写、索引（已完成，待提交）
 
 **目标**：门禁覆盖内核；文档与代码同批一致；旧口径零残留。
 
 **改动**
 
-1. `scripts/test-plugin-console.mjs`（新）：§11 的 console 断言。
-2. `package.json`：`test:plugin`，并入 `test-audit.mjs` 的 `tests[]`。
-3. `docs/spec/PLUGIN_KERNEL.md`：用 `PLUGIN_SYSTEM_SPEC.md` 重写为 v2（同批删掉 v1 的说法，不保留「旧方案」段落）。
-4. `docs/spec/FOLDER_MAP.md`、`docs/guides/CONFIGURATION.md`、`docs/spec/PLATFORM_EXTENSIONS.md` 里的 `plugins/<id>` 与 `plugins.json` 说法。
-5. `README.md` 插件章节（目录、清单字段、示例、控制台入口）。
-6. `docs/_internal/PLUGIN_ROADMAP.md` §1 加「已被 `PLUGIN_SYSTEM_REFACTOR.md` 取代」。
+1. `scripts/test-plugin-console.mjs`：**不新建**（见 D-37）。控制台契约由 `test-console-static.mjs`、`test-voice.mjs` 的 `tabsFor` 断言行覆盖。
+2. `package.json`：新增 `test:plugin`（内核、安装、清单、配置表单、transport、agent provider、两个内置插件共 8 个脚本）。
+3. `docs/spec/PLUGIN_KERNEL.md`：按 `PLUGIN_SYSTEM_SPEC.md` 重写为 v2（12 节，只写现行口径）。
+4. `docs/spec/FOLDER_MAP.md`（`builtin-plugins/` + `plugins/` 两行）、`docs/spec/PLATFORM_DECOUPLING.md` §5（权限表与 `ctx.transport`）、`docs/spec/PERSONA_PROVIDER.md`（`config.json > plugins.persona.providers`）、`docs/spec/MEMORY_SUBSYSTEM.md`、`docs/spec/PLATFORM_AGENT_EVOLUTION.md`、`docs/spec/EXTENSION_PLATFORM.md`。
+5. `README.md`：目录树换成 `builtin-plugins/` + `plugins/`，去掉 `plugins.json` 一行（README 没有独立插件章节，见 D-38）。
+6. `docs/_internal/PLUGIN_ROADMAP.md`：页头加「2026-12-02 取代」说明，点明两条作废决策。
 7. `npm run docs:index` 重新生成 `docs/README.md`。
+8. 测试里最后几处旧名（`send:qq` 负例、`adapters:provide`/`agent-provider:provide` 注释）一并改成现行名字或中性名。
 
 **验收**
 
-- `npm run test:plugin` 全绿，`npm run test:audit` 含 plugin 测试。
-- §13 判据清单全部勾上。
-- `grep -rn "plugins\.json\|PERMISSION_ALIASES\|ctx\.qq\|plugins\.dir" src public scripts README.md docs/spec docs/guides` 零命中。
+- `npm run test:plugin` 全绿（8 个脚本、0 失败）。
+- `npm run test:audit` 176/176。
+- `grep -rn "plugins\.json\|PERMISSION_ALIASES\|ctx\.qq\|plugins\.dir" src public scripts README.md docs/spec docs/guides` **零命中**（已实测，含 `send:qq`/`net:http`/`agent-provider:provide` 等旧权限名）。
 
 **回退点**：文档 commit 与代码 commit 分开；文档可单独 revert。
 
@@ -218,6 +219,11 @@
 | D-34 | B5 | `GET /api/system/update` 多返回一个 `reasonText`（人话） | 控制台不该自己把 `not-git` 翻成中文，两处文案会漂 | spec §8 的响应形状补上 `reasonText` | 已修 |
 | D-35 | B5 | 「版本与更新」入口放在全局配置页（`pages/config/page.js`）的运行时卡片区，不是独立页 | 与「插件」章节同属运行面，独立页会多一级导航 | 已写入 spec §8 的入口说明 | 已修 |
 | D-36 | B5 | `apply()` 在脏工作区返回 400、非快进返回 409、fetch 失败返回 502 | spec 原写「400」一刀切 | 按原因分类，前端直接显示错误文本 | 已修 |
+| D-37 | B6 | 不新建 `scripts/test-plugin-console.mjs`：它的三类断言已分别落在 `test-console-static.mjs`（`ROUTE_ONLY_PAGES`）、`test-voice.mjs`（静态契约计数）、`tabsFor` 断言（详情页五标签）里 | 再建一个只会重复同一批字符串匹配 | 保留现有三处，验收以它们为准 | 已记录 |
+| D-38 | B6 | README 原本没有「插件」章节，B6 只改了目录树两行 | 用户问「怎么装插件」时入口在控制台与 `PLUGIN_KERNEL.md`，README 不是唯一入口 | 不新增章节：契约类内容放 spec，避免 README 变设计文档 | 已记录 |
+| D-39 | B6 | `test-manifest-prompt` 的「未知权限」负例原来拿 `send:qq` 当反例，改为 `nope:widget` | 验收 grep 要求旧权限名零残留，而反例本身会命中 | 反例只需要一个不存在的名字，中性名更稳 | 已修 |
+| D-40 | B6 | `docs/spec/PLUGIN_KERNEL.md` 是整篇重写（12 节），不是逐段修补 | 原文按 v1 组织（独立配置、单根目录、旧权限名），逐段改会留下自相矛盾 | 新版只写现行契约，设计过程指向 `PLUGIN_SYSTEM_SPEC.md` | 已修 |
+| D-41 | B6 | `docs/spec/PLATFORM_DECOUPLING.md` §5 的权限表与宿主 API 整段替换为 13 项新名与 `ctx.transport` | 该文件是平台解耦的现行契约，留着旧权限表会与新内核打架 | 同时把 B6 批次表里的 `ctx.userPlatforms` 与「别名」表述改掉 | 已修 |
 
 ## 4 复核遗留（未决）
 

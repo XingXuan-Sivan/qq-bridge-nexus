@@ -61,9 +61,9 @@ test('入口写回顶层 main 直接拒绝', () => {
 });
 
 test('未知权限不静默放过', () => {
-  const out = check({ permissions: ['send:qq'] });
+  const out = check({ permissions: ['nope:widget'] });
   assert.equal(out.ok, false);
-  assert.match(errorsOf(out), /未知权限：send:qq/);
+  assert.match(errorsOf(out), /未知权限：nope:widget/);
 });
 
 test('声明块却没申请 prompt:provide：装不起来', () => {

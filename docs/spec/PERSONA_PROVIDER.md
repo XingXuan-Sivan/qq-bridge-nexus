@@ -59,12 +59,12 @@ ctx.persona.register({
 
 ## 4. 缓存与降级（注册表）
 
-配置文件 `plugins.json`：
+配置文件 `config.json > plugins` 的 `persona` 段：
 
 ```json
 {
   "persona": {
-    "provider": "soulkit",
+    "providers": ["soulkit"],
     "cache": { "ttlMs": 300000, "minRefreshGapMs": 30000, "staleMaxMs": 86400000 }
   }
 }
@@ -104,8 +104,8 @@ ctx.persona.register({
 ## 7. 明确不做（P1）
 
 - **不写穿人格选择**：桥接改全局/按会话人格不回调 soulkit（写 `config.json` 的 `role.default` 与本地会话档案）；要让外部服务知道「当前选了谁」，得在它那边改绑定。唯一例外是控制台显式编辑外部卡（§9），那是在改 provider 自己的数据。
-- **不做多 provider 竞争**：`persona.provider` 指定一个；没指定时第一个注册成功的生效，其余记日志忽略。
-- **不做 provider 热切换**：改 `plugins.json` 后重启桥接。
+- **不做多 provider 竞争**：`persona.providers` 白名单里的 provider 都可解析，空数组表示全部可用；同 id 冲突时先注册的生效。
+- **不做 provider 热切换**：改 `config.json` 的 `plugins` 段后重启桥接。
 - **不内置 HTTP provider**：契约足够简单，需要的人照 §3 写十行；先让 soulkit 这个真实实现把接口磨稳。
 - **不接管 `/role` 的命令语义**：外部服务的人格切换命令归外部服务，桥接不镜像。
 

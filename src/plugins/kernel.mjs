@@ -130,7 +130,7 @@ export async function createPluginKernel({ rootDir, builtinRoot = null, stateDir
 
   /**
    * 把单个插件的启用状态写回配置（plugins.<id>.enabled）。
-   * 启停本身就是配置态：控制台点一次就跨重启生效，不再另设「写入 plugins.json」的开关。
+   * 启停本身就是配置态：控制台点一次就跨重启生效，不另设「写回配置」的开关。
    * 已经是目标值时不动文件（缺省 true，所以刚装好的插件停用一次才会出现条目）。
    * @returns {{ ok: boolean, changed?: boolean, error?: string }}
    */

@@ -133,7 +133,7 @@ ctx.memory.registerProvider({
 | --- | --- | --- | --- |
 | S1 块注册表归一 | 块记录补 `owner` / `label` / `priority` / `maxChars` / `truncated` / `skipped`；`status()` 输出统一形状；控制台块表改表格 | `src/plugins/prompt-blocks.mjs`、`src/bridge.js`（`registerCoreBlocks` / `/api/plugins`）、`pages/plugins/fields.js` | 块表显示 owner/优先级/上限/最近字数/状态；关块后整段消失且预算回收；`node scripts/test-prompt-blocks.mjs` 全过 |
 | S2 记忆 provider + local-digest | `memory` 注册表（与内核同构）、`core-memory` 块、`memory.*` 配置与兼容读、上限参数化、注入切换、状态端点 | `src/memory/registry.mjs`（新）、`src/bridge.js`、`config.json` 归一化 | 关 local-digest 后提示词无记忆段；改 `maxChars=400` 后段被截断且状态显示 `truncated`；旧 `promptBlocks['core-digest']` 配置读入后行为等价 |
-| S3 soulkit provider | 插件 `plugins/soulkit-memory/`：`/api/recall`、`(key,query)` 60s 缓存、预热、失败静默、状态上报；权限 `memory:provide` + `net:http` | `plugins/soulkit-memory/`、`src/plugins/host-api.mjs`、`src/plugins/kernel.mjs` | soulkit 停机时唤醒 <1s、记忆段为空、其它块正常；开起来后记忆段出现且字数 ≤ 上限；缓存命中不重复请求 |
+| S3 soulkit provider | 插件 `builtin-plugins/soulkit-memory/`：`/api/recall`、`(key,query)` 60s 缓存、预热、失败静默、状态上报；权限 `memory:provide` + `http:request` | `builtin-plugins/soulkit-memory/`、`src/plugins/host-api.mjs`、`src/plugins/kernel.mjs` | soulkit 停机时唤醒 <1s、记忆段为空、其它块正常；开起来后记忆段出现且字数 ≤ 上限；缓存命中不重复请求 |
 | S4 查询工具 | `memory` 的 `op=recall` / `op=note` + 联邦 + 审计 | `src/bridge.js`、preset 工具表 | 不跨会话；note 关闭时工具不暴露；recall 结果带来源 |
 | S5 写回与收尾 | `/api/ingest` 队列（默认关）、记忆页完整化、文档与偏差登记 | `src/memory/ingest.mjs`（新）、`pages/memory/` | ingest 关闭时无外发请求；打开后队列可观测；记忆页四项开关生效 |
 

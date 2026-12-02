@@ -938,7 +938,7 @@ export function activate(ctx) {
 }
 `;
 
-test('发送权限：申请 message:send 才拿到 ctx.message，且没有 ctx.qq', async () => {
+test('发送权限：申请 message:send 才拿到 ctx.message，且没有其它出站入口', async () => {
   const { root, pluginsDir, stateDir } = makeTempRoot();
   writePlugin(pluginsDir, 'sender', MESSAGE_INDEX, { permissions: ['state:store', 'message:send'], hooks: ['onInbound'] });
   const logs = [];

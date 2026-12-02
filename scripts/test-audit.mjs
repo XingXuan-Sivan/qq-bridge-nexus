@@ -321,7 +321,7 @@ const tests = [
   // S5 第二消费者：同一份能力档意图，DSH 编译成插件行、ACP 编译成 session/new 报文；
   // 两个执行体的认领差异（提示通道 / 对端权限档）必须可计算，不静默失真。
   // P1 Agent 侧插件化：owner 归属（同 owner 覆盖 / 换 owner 拒绝 / 按 owner 注销）、
-  // 装配结论（离线 / 契约不合规 / 自证失败）与三条诊断码、插件内核的 agent-provider:provide。
+  // 装配结论（离线 / 契约不合规 / 自证失败）与三条诊断码、插件内核的 agent:provide。
   'test-agent-provider.mjs',
   // P2 平台配置写口：按 id 打补丁、端点/选项分界、切换默认执行体只改指针，
   // 以及注册表为控制台补的 configured / probe 读视图与 active_pending_restart。

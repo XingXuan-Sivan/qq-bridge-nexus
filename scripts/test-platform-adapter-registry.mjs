@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // 插件适配器注册表 + 平台声明面（C2b）。
 //
-// 两件事一起测：`adapters:provide` 的注册/卸载语义，以及「内置平台的 vars / configSchema
+// 两件事一起测：`adapter:provide` 的注册/卸载语义，以及「内置平台的 vars / configSchema
 // 住在 profiles/* 里」这条不变式 —— 后者一旦退回代码里，就又是一个「新增平台要改 src/」。
 import assert from 'node:assert/strict';
 import test from 'node:test';

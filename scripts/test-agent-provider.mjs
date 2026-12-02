@@ -4,7 +4,7 @@
 //   1. owner 决定一切：同 owner 覆盖、换 owner 拒绝、内置不可被顶替、按 owner 只清自己的；
 //   2. 装配失败必须留下结论（执行体不可用 / 实现不合契约 / 自证失败），且能用控制台看见；
 //   3. 统一注册表把结论翻成诊断码，并把「探过但没连上」与「还没探」分开；
-//   4. 插件内核只在拿到 agent-provider:provide 时才给 ctx.agentPlatforms，停用即按 owner 注销。
+//   4. 插件内核只在拿到 agent:provide 时才给 ctx.agentPlatforms，停用即按 owner 注销。
 //
 // 全部离线：不 import 任何 adapters/，插件夹具写在临时目录，状态与审计也落在临时目录。
 import assert from 'node:assert/strict';
@@ -281,7 +281,7 @@ export function activate(ctx) {
 }
 `;
 
-test('插件内核：agent-provider:provide 注册进同一张表，冲突留审计，停用即按 owner 注销', async () => {
+test('插件内核：agent:provide 注册进同一张表，冲突留审计，停用即按 owner 注销', async () => {
   const { root, pluginsDir, stateDir } = makeTempRoot();
   writePlugin(pluginsDir, 'agentplug', AGENT_PLUGIN, { permissions: ['state:store', 'agent:provide'], hooks: [] });
   writePlugin(pluginsDir, 'noperm', NO_PERMISSION_PLUGIN, { permissions: ['state:store'], hooks: [] });
@@ -322,7 +322,7 @@ test('插件内核：agent-provider:provide 注册进同一张表，冲突留审
   }
 });
 
-test('插件内核：没申请 agent-provider:provide 时 ctx.agentPlatforms 不存在', async () => {
+test('插件内核：没申请 agent:provide 时 ctx.agentPlatforms 不存在', async () => {
   const { root, pluginsDir, stateDir } = makeTempRoot();
   writePlugin(pluginsDir, 'noperm', NO_PERMISSION_PLUGIN, { permissions: ['state:store'], hooks: [] });
   const kernel = await createPluginKernel({

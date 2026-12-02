@@ -22,6 +22,7 @@ import { initMessageInjectSection, loadMessageInject, messageInjectSection } fro
 import { initMediaSection, loadMedia, mediaSection } from './media-section.js';
 import { mountCompact, compactSection } from './compact.js';
 import { cardHtml } from '../../components/card/card.js';
+import { confirmBox } from '../../components/message-box/message-box.js';
 import { mountAgentModel } from '../../components/agent-model/agent-model.js';
 import { mountPricingPanel } from '../../components/pricing-panel/pricing-panel.js';
 
@@ -577,6 +578,18 @@ const CONFIG_CARDS = {
         + '写进本机覆盖层，不动平台申报。',
       body: '<div data-config-pricing></div>',
     },
+    {
+      id: 'section-update',
+      title: '版本与更新',
+      note: '更新只换代码，不动 state/',
+      description: '系统版本只有一个来源：仓库根目录 <code>package.json</code>。'
+        + '「检查更新」看远端跟踪分支 tip 的版本，「更新」只做一次安全快进——'
+        + '有未提交的已跟踪改动、或本地有提交时会被直接拒绝；不装依赖、不碰 <code>state/</code>。'
+        + '更新完需要重启桥接，正在跑的那个进程不会自己换代码。',
+      body: '<div id="systemUpdateBox"><div class="meta" id="systemUpdateMsg">还没检查过。</div></div>'
+        + '<div class="row row-actions"><button class="btn small" type="button" id="systemUpdateCheck">检查更新</button>'
+        + '<button class="btn small primary" type="button" id="systemUpdateApply" disabled>更新</button></div>',
+    },
   ],
   configSecurityCards: [
     {
@@ -624,6 +637,58 @@ const CONFIG_CARDS = {
     },
   ],
 };
+
+// ── 版本与更新 ──────────────────────────────────────────────────────────────
+// 只用一个接口：GET 读状态、POST 做一次安全快进；结果都写回卡片里那一行提示。
+let systemUpdateInfo = null;
+
+async function checkSystemUpdate() {
+  const msg = $('systemUpdateMsg');
+  const apply = $('systemUpdateApply');
+  if (msg) msg.textContent = '正在检查…';
+  if (apply) apply.disabled = true;
+  try {
+    const data = await api('/api/system/update');
+    systemUpdateInfo = data;
+    if (msg) {
+      if (data.canUpdate) msg.innerHTML = `当前 <b>${esc(data.current)}</b>，远端 <b>${esc(data.latest)}</b>；更新后要重启桥接。`;
+      else if (data.reason) msg.textContent = data.reasonText || '暂时不能更新';
+      else msg.textContent = `当前 ${data.current}，已经是最新版本。`;
+    }
+    if (apply) apply.disabled = data.canUpdate !== true;
+  } catch (error) {
+    if (msg) msg.textContent = `检查失败：${error?.message || '未知错误'}`;
+  }
+}
+
+async function applySystemUpdate() {
+  const msg = $('systemUpdateMsg');
+  const apply = $('systemUpdateApply');
+  if (!systemUpdateInfo?.canUpdate) {
+    if (msg) msg.textContent = '先检查更新，确认有远端新版本再更新。';
+    return;
+  }
+  const go = await confirmBox({
+    message: `更新到 ${systemUpdateInfo.latest}？会做一次 git 快进，完成后需要重启桥接。`,
+    confirmText: '更新',
+  });
+  if (!go) return;
+  if (apply) apply.disabled = true;
+  if (msg) msg.textContent = '正在更新…';
+  try {
+    const data = await api('/api/system/update', 'POST', {});
+    if (!data?.ok) throw new Error(data?.error || '更新失败');
+    const text = data.updated ? `已从 ${data.from} 更新到 ${data.to}，重启桥接后生效。` : '已经是最新版本，不需要更新。';
+    if (msg) msg.textContent = text;
+    showConsoleToast(data.updated ? `已更新到 ${data.to}` : '已是最新版本', 'success');
+  } catch (error) {
+    const text = `更新失败：${error?.message || '未知错误'}`;
+    if (msg) msg.textContent = text;
+    showConsoleToast(text, 'danger');
+  } finally {
+    await checkSystemUpdate();
+  }
+}
 
 function renderCards() {
   for (const [hostId, cards] of Object.entries(CONFIG_CARDS)) {
@@ -809,6 +874,10 @@ export function init() {
   }, 0);
   onPageRefresh('config', refreshOverviewPage);
   refreshOverviewPage();
+  // 版本与更新：进页面先查一次，按钮各自绑一次（卡片每次 renderCards 才重建，这里只跑一遍）。
+  $('systemUpdateCheck')?.addEventListener('click', () => { checkSystemUpdate().catch(() => {}); });
+  $('systemUpdateApply')?.addEventListener('click', () => { applySystemUpdate().catch(() => {}); });
+  void checkSystemUpdate();
 
   // 静默状态每分钟对一次表；只在本页可见时发请求（与 sessions 页的约定一致）。
   setInterval(() => { if (getCurrentPage() === 'config') refreshSilence(); }, 60_000);

@@ -260,12 +260,13 @@ createPluginKernel({
 ### 6.1 安装
 
 ```
-1. 落 state/_staging/<id>-<ts>/（从 zip 或成员目录）
+1. 落 state/_staging/stage-<随机>/（从 zip 或成员目录）
 2. 读清单 → id 合法 → 与目标目录名一致
-3. 若 builtin-plugins/<id> 已存在 → 400 '内置插件不能被覆盖'
-4. 若 plugins/<id> 已存在 → 走「替换」：旧目录 → state/_trash/<id>-<ts>/，再原子改名
+3. 若 builtin-plugins/<id> 已存在 → 400 '内置插件不能被覆盖'（内置不能被安装版顶掉）
+4. 若 plugins/<id> 已存在 → 走「替换」：旧目录 → state/_trash/<id>-<ts>/，新目录 rename 占位；
+   占位失败把旧版本搬回原处（替换要么换成、要么保持原样，不留半截目录）
 5. 写 state/plugins/<id>/origin.json
-6. 重载该插件
+6. 重载该插件，返回 { ok, plugin, replaced }
 ```
 
 `origin.json`：
@@ -274,16 +275,16 @@ createPluginKernel({
 { "source": "zip" | "directory", "ref": "<上传文件名或来源路径>", "version": "1.1.0", "installedAt": "2026-12-02T08:00:00.000Z" }
 ```
 
-阶段③ 追加 `remote: { type: "github" | "registry" | "zip", url, ref }`——**字段名现在定死，值后加**。
-
-`origin.json` 由内核写，删除插件时随 `state/plugins/<id>/` 一起进 `_trash`。
+- `directory` 的 `ref` 是成员目录路径；`zip` 的 `ref` 是上传时的原文件名（请求头 `x-plugin-filename`，前端 `encodeURIComponent` 后用，解码失败回落 `plugin.zip`）。
+- 阶段③ 追加 `remote: { type: "github" | "registry" | "zip", url, ref }`——**字段名现在定死，值后加**。
+- `origin.json` 由内核写，删除插件时随 `state/plugins/<id>/` 一起进 `_trash`。
 
 ### 6.2 卸载
 
 | 情况 | 行为 |
 | --- | --- |
-| 内置 | 拒绝：`400 内置插件不能卸载` |
-| 安装 | 目录 + `state/plugins/<id>/` → `state/_trash/<id>-<ts>/`，`audit('uninstall')` |
+| 内置 | 拒绝：`内置插件不能卸载`（`{ ok: false, error }`） |
+| 安装 | 插件目录 → `state/_trash/<id>-<ts>/`；`state/plugins/<id>/` → 同一回收站目录下的 `data/` |
 | 残留 | `_staging` 每个安装动作结束即删（成功改名、失败清理）；`_trash` 不自动清 |
 
 ### 6.3 校验（不变，只换落点）
@@ -335,24 +336,24 @@ createPluginKernel({
 `GET /api/system/update` →
 
 ```json
-{ "current": "0.5.0", "latest": "0.5.1", "notes": "…", "canUpdate": true, "reason": null }
+{ "current": "0.5.0", "latest": "0.5.1", "notes": "…", "canUpdate": true, "reason": null, "reasonText": null }
 ```
 
-`canUpdate=false` 的 `reason` 闭集：`not-git`（无 `.git`）、`dirty`（已跟踪文件有改动）、`no-remote`（无 `origin` 或 fetch 失败）。`latest` 取 `origin` 分支 tip 的 `package.json` 版本（`git show <remote>/<branch>:package.json`），不比 semver 大小，只判断「是否等于 current」。
+`canUpdate=false` 的 `reason` 闭集：`not-git`（无 `.git`）、`dirty`（已跟踪文件有改动）、`no-remote`（无 `origin` 或 fetch 失败）；`reasonText` 是同一原因的人话（如「仓库有未提交的改动，先提交或暂存」），由服务端给，控制台直接显示。`latest` 取 `origin` 分支 tip 的 `package.json` 版本（`git show <remote>/<branch>:package.json`），不比 semver 大小，只判断「是否等于 current」；`notes` 是 `git log --oneline --max-count=20 HEAD..<remote>/<branch>`。
 
-`POST /api/system/update` 序列（任一失败即中止并回滚）：
+`POST /api/system/update` 序列（任一失败即中止）：
 
 ```
 1. git rev-parse --is-inside-work-tree        → 否则 400 not-git
 2. git status --porcelain --untracked-files=no → 有输出 → 400 dirty
-3. git fetch --prune origin
-4. git merge --ff-only origin/<branch>         → 非快进 → 400 '本地有提交，不能快进更新'
+3. git fetch --prune origin                    → 失败 502 '拉取失败：…'
+4. git merge --ff-only <remote>/<branch>       → 非快进 409 '本地有提交，不能快进更新'
 5. 重新读 package.json 版本
-6. 返回 { updated: true, from, to, restartRequired: true }
+6. 返回 { ok, updated, from, to, restartRequired }
 ```
 
 - 不 `npm install`、不重启进程、不碰 `node_modules` 与 `state/`、不写迁移脚本。
-- 控制台入口：全局配置页「版本」区块一行按钮 + 结果提示；`canUpdate=false` 时按钮禁用并显示 `reason` 的人话。
+- 控制台入口：全局配置页「版本与更新」卡片（检查/更新两个按钮 + 结果提示）；`canUpdate=false` 时更新按钮禁用并显示 `reasonText`。
 
 ## 9 控制台
 

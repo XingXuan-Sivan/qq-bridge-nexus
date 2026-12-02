@@ -1089,3 +1089,77 @@ test('说明与包内资源：只读声明过的文件，越界与非白名单�
     fs.rmSync(root, { recursive: true, force: true });
   }
 });
+
+/** 造一个可安装的目录：清单 + 入口，版本可换，用来验证安装与替换。 */
+function makeInstallSource(id, version) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'plugin-src-'));
+  fs.writeFileSync(path.join(dir, 'plugin.json'), JSON.stringify(manifest({ id, version }), null, 2));
+  fs.writeFileSync(path.join(dir, 'index.mjs'), 'export function activate() {}\n');
+  return dir;
+}
+
+test('安装：目录安装写 origin.json，同名再装走替换', async () => {
+  const { root, stateDir } = makeTempRoot();
+  const kernel = await startKernel(root);
+  try {
+    await kernel.init();
+
+    const first = await kernel.install({ kind: 'directory', source: makeInstallSource('demo', '1.0.0') });
+    assert.equal(first.ok, true);
+    assert.equal(first.replaced, false);
+    const origin = JSON.parse(fs.readFileSync(path.join(stateDir, 'plugins', 'demo', 'origin.json'), 'utf8'));
+    assert.equal(origin.source, 'directory');
+    assert.equal(origin.version, '1.0.0');
+    assert.equal(typeof origin.installedAt, 'string');
+
+    const second = await kernel.install({ kind: 'directory', source: makeInstallSource('demo', '2.0.0') });
+    assert.equal(second.ok, true);
+    assert.equal(second.replaced, true);
+    assert.equal(kernel.detail('demo').version, '2.0.0');
+    const replacedOrigin = JSON.parse(fs.readFileSync(path.join(stateDir, 'plugins', 'demo', 'origin.json'), 'utf8'));
+    assert.equal(replacedOrigin.version, '2.0.0');
+    assert.equal(fs.readdirSync(path.join(stateDir, '_trash')).length, 1, '被替换的旧目录留在回收站');
+  } finally {
+    await kernel.shutdown();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('安装：内置同 id 不能被覆盖', async () => {
+  const { root } = makeTempRoot();
+  writePlugin(path.join(root, 'builtin-plugins'), 'demo', 'export function activate() {}\n');
+  const kernel = await startKernel(root);
+  try {
+    await kernel.init();
+    const result = await kernel.install({ kind: 'directory', source: makeInstallSource('demo', '9.9.9') });
+    assert.equal(result.ok, false);
+    assert.equal(result.error, '内置插件不能被覆盖');
+    assert.equal(fs.existsSync(path.join(root, 'plugins', 'demo')), false);
+  } finally {
+    await kernel.shutdown();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('卸载：插件目录与运行数据一起进回收站', async () => {
+  const { root, stateDir } = makeTempRoot();
+  const kernel = await startKernel(root);
+  try {
+    await kernel.init();
+    assert.equal((await kernel.install({ kind: 'directory', source: makeInstallSource('demo', '1.0.0') })).ok, true);
+    const dataFile = path.join(stateDir, 'plugins', 'demo', 'cache.json');
+    fs.writeFileSync(dataFile, '{"a":1}');
+
+    const result = await kernel.uninstall('demo');
+    assert.equal(result.ok, true);
+    assert.equal(fs.existsSync(path.join(root, 'plugins', 'demo')), false);
+    assert.equal(fs.existsSync(dataFile), false);
+    const trash = fs.readdirSync(path.join(stateDir, '_trash'));
+    assert.equal(trash.length, 1);
+    assert.equal(fs.existsSync(path.join(stateDir, '_trash', trash[0], 'data', 'cache.json')), true);
+    assert.equal(kernel.detail('demo'), null);
+  } finally {
+    await kernel.shutdown();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});

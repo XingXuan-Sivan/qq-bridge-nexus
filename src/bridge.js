@@ -113,6 +113,7 @@ import { cardText } from './user-side/segments.mjs';
 import { parseApprovalReply } from './admin/approval-reply.mjs';
 import { isAnswerWord, parseQuestionReply, questionNumbering, resolveAnswer } from './admin/question-reply.mjs';
 import { productVersion } from './lib/pkg-version.mjs';
+import { createSystemUpdater } from './lib/system-update.mjs';
 // 媒体管线（M2）：配置形状、缓存与注册表都是核心能力，平台只提供取数实现。
 import { budgetOf, normalizeMediaConfig, validateMediaConfig } from './media/config.mjs';
 import { createArtifactStore, ensureMediaRoots } from './media/artifact.mjs';
@@ -853,6 +854,22 @@ function setConfigDefaultRole(name) {
   atomicWriteJson(configFile, file);
   if (bridgeCfg) bridgeCfg.role = { ...(bridgeCfg.role ?? {}), default: name ?? undefined };
 }
+
+// 系统更新：判据与顺序在 src/lib/system-update.mjs（测试用假 git，绝不碰真仓库）。
+const systemUpdater = createSystemUpdater({
+  root: ROOT,
+  version: productVersion,
+  git: (args, { timeoutMs = 20000 } = {}) => {
+    try {
+      const stdout = execFileSync('git', args, {
+        cwd: ROOT, timeout: timeoutMs, windowsHide: true, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'],
+      });
+      return { ok: true, stdout: String(stdout ?? '') };
+    } catch (error) {
+      return { ok: false, stdout: String(error?.stdout ?? ''), error: String(error?.stderr || error?.message || error).trim() };
+    }
+  },
+});
 
 /**
  * 写 config.json 的任意一段（P3 配置归一的统一出口）：读-改-写整份文件，保留其它段。
@@ -6331,14 +6348,21 @@ let mediaSweepTimer = null;
           try {
             if (type.startsWith('application/json')) {
               const body = await readBody();
-              const result = await plugins.install({ kind: 'dir', source: body.path });
+              const result = await plugins.install({ kind: 'directory', source: body.path });
               sendJson(result, result.ok ? 200 : 400);
               return;
             }
             if (type.startsWith('application/zip') || type.startsWith('application/octet-stream')) {
               const maxBytes = plugins.config?.install?.maxBytes ?? 5 * 1024 * 1024;
               const buffer = await readRawBody(maxBytes);
-              const result = await plugins.install({ kind: 'zip', source: buffer });
+              // 上传文件名只用来记来源；HTTP 头非 ASCII 会被浏览器拒绝，所以前端先 encodeURIComponent。
+              let name = 'plugin.zip';
+              try {
+                name = decodeURIComponent(String(req.headers['x-plugin-filename'] ?? '')) || name;
+              } catch {
+                name = 'plugin.zip';
+              }
+              const result = await plugins.install({ kind: 'zip', source: buffer, name });
               sendJson(result, result.ok ? 200 : 400);
               return;
             }
@@ -6365,6 +6389,16 @@ let mediaSweepTimer = null;
           } catch (error) {
             sendJson({ ok: false, error: error?.message ?? String(error) }, 400);
           }
+          return;
+        }
+        // 系统更新：GET 只读状态，POST 走一次安全快进（不装依赖、不重启进程）。
+        if (req.method === 'GET' && url.pathname === '/api/system/update') {
+          sendJson(systemUpdater.status());
+          return;
+        }
+        if (req.method === 'POST' && url.pathname === '/api/system/update') {
+          const result = systemUpdater.apply();
+          sendJson(result, result.ok ? 200 : (result.status ?? 400));
           return;
         }
         // 注入块：读配置、投递策略、最近一次唤醒体量与 24h 统计（写配置走同路径的 PATCH）。

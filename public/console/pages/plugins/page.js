@@ -254,7 +254,7 @@ async function installPluginFromZip() {
   if (!file) { if (msg) msg.textContent = '先选择一个 zip 文件'; return; }
   if (msg) msg.textContent = `正在上传 ${file.name}…`;
   try {
-    const headers = { 'content-type': 'application/zip' };
+    const headers = { 'content-type': 'application/zip', 'x-plugin-filename': encodeURIComponent(file.name) };
     const token = localStorage.getItem('consoleToken');
     if (token) headers['x-console-token'] = token;
     const res = await fetch('/api/plugins/install', { method: 'POST', headers, body: file });

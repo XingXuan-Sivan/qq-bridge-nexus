@@ -1255,7 +1255,7 @@ export async function createPluginKernel({ rootDir, builtinRoot = null, stateDir
   }
 
   /** 安装：暂存 → 读清单 → 校验 → 原子改名到 plugins/<id> → 加载；任何一步失败都回滚。 */
-  async function doInstall({ kind, source }) {
+  async function doInstall({ kind, source, name = null }) {
     if (!config.enabled) return { ok: false, error: '插件内核已在 config.json 的 plugins.enabled 中禁用' };
     if (!config.install.enabled) return { ok: false, error: '安装已在 config.json 的 plugins.install.enabled 中关闭' };
 
@@ -1273,6 +1273,7 @@ export async function createPluginKernel({ rootDir, builtinRoot = null, stateDir
     }
 
     let installedId = null;
+    let replacedDir = null;
     try {
       let raw;
       try {
@@ -1285,7 +1286,9 @@ export async function createPluginKernel({ rootDir, builtinRoot = null, stateDir
       const checked = validateManifest(raw, id, staged.dir);
       if (!checked.ok) throw new Error(`清单校验失败：${checked.errors.join('；')}`);
       const target = path.join(rootDir, id);
-      if (fs.existsSync(target) || (builtinDir && fs.existsSync(path.join(builtinDir, id)))) throw new Error(`插件 "${id}" 已存在`);
+      if (builtinDir && fs.existsSync(path.join(builtinDir, id))) throw new Error('内置插件不能被覆盖');
+      // 同名安装件走替换：旧目录先整体进回收站，新目录再原子改名占位。
+      if (fs.existsSync(target)) replacedDir = moveDirToTrash({ sourceDir: target, trashRoot: path.join(stateDir, '_trash') });
 
       fs.renameSync(staged.dir, target);
       installedId = id;
@@ -1297,13 +1300,13 @@ export async function createPluginKernel({ rootDir, builtinRoot = null, stateDir
       indexEntry(entry);
       writeOrigin(id, {
         source: kind === 'zip' ? 'zip' : 'directory',
-        ref: kind === 'zip' ? null : String(source),
+        ref: kind === 'zip' ? String(name ?? 'plugin.zip') : String(source),
         version: entry.version,
         installedAt: isoNow(),
       });
-      audit.append('install', { plugin: id, version: entry.version, kind });
-      logLine(`[plugins] 已安装 ${id}@${entry.version}`);
-      return { ok: true, plugin: summarize(entry) };
+      audit.append('install', { plugin: id, version: entry.version, kind, replaced: Boolean(replacedDir) });
+      logLine(`[plugins] 已${replacedDir ? '替换' : '安装'} ${id}@${entry.version}`);
+      return { ok: true, plugin: summarize(entry), replaced: Boolean(replacedDir) };
     } catch (error) {
       const message = error?.message ?? String(error);
       if (installedId) {
@@ -1311,6 +1314,14 @@ export async function createPluginKernel({ rootDir, builtinRoot = null, stateDir
           moveDirToTrash({ sourceDir: path.join(rootDir, installedId), trashRoot: path.join(stateDir, '_trash') });
         } catch (rollbackError) {
           logLine(`⚠️ [plugins] 回滚 ${installedId} 失败：${rollbackError?.message ?? rollbackError}`);
+        }
+      }
+      // 替换失败时把旧版本原样放回去，别让一次坏包把已在跑的插件弄丢。
+      if (replacedDir && installedId) {
+        try {
+          fs.renameSync(replacedDir, path.join(rootDir, installedId));
+        } catch (restoreError) {
+          logLine(`⚠️ [plugins] 恢复旧版本 ${installedId} 失败：${restoreError?.message ?? restoreError}`);
         }
       }
       audit.append('install-failed', { plugin: installedId, error: message });
@@ -1321,23 +1332,28 @@ export async function createPluginKernel({ rootDir, builtinRoot = null, stateDir
     }
   }
 
-  /** 卸载：先把目录移到 state/_trash（不硬删），失败则不动运行中的实例。 */
+  /** 卸载：目录与它的运行数据先整体移到 state/_trash（不硬删），失败则不动运行中的实例。 */
   async function doUninstall(id) {
     if (!PLUGIN_ID_RE.test(id)) return { ok: false, error: `非法插件 id：${id}` };
     const entry = entryById.get(id);
     if (entry?.builtin) return { ok: false, error: '内置插件不能卸载' };
     const dir = path.join(rootDir, id);
-    if (!entry && !fs.existsSync(dir)) return { ok: false, error: `插件不存在: ${id}` };
+    const dataDir = path.join(stateDir, 'plugins', id);
+    if (!entry && !fs.existsSync(dir) && !fs.existsSync(dataDir)) return { ok: false, error: `插件不存在: ${id}` };
 
+    const trashRoot = path.join(stateDir, '_trash');
     let trashPath = null;
-    if (fs.existsSync(dir)) {
-      try {
-        trashPath = moveDirToTrash({ sourceDir: dir, trashRoot: path.join(stateDir, '_trash') });
-      } catch (error) {
-        const message = `移动插件目录失败：${error?.message ?? error}`;
-        audit.append('uninstall-failed', { plugin: id, error: message });
-        return { ok: false, error: message };
+    try {
+      if (fs.existsSync(dir)) trashPath = moveDirToTrash({ sourceDir: dir, trashRoot });
+      if (fs.existsSync(dataDir)) {
+        // 运行数据跟着插件目录进同一个回收站目录：卸载后还能整体找回。
+        if (!trashPath) trashPath = moveDirToTrash({ sourceDir: dataDir, trashRoot });
+        else fs.renameSync(dataDir, path.join(trashPath, 'data'));
       }
+    } catch (error) {
+      const message = `移动插件目录失败：${error?.message ?? error}`;
+      audit.append('uninstall-failed', { plugin: id, error: message });
+      return { ok: false, error: message };
     }
     if (entry) {
       await disposeEntry(entry);

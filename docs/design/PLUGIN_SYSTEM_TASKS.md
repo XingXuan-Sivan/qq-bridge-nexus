@@ -127,27 +127,30 @@
 
 **回退点**：一个 commit；内置插件的 `console/` 是唯一业务无关的新增文件。
 
-### B5 安装 / 来源 / 卸载 + 系统更新
+### B5 安装 / 来源 / 卸载 + 系统更新（已完成，待提交）
 
 **目标**：安装落 `plugins/`、写 `origin.json`；内置不可覆盖；系统可以一键快进更新。
 
 **改动**
 
-1. `src/plugins/install.mjs`：`origin.json` 写入；替换时旧目录进 `_trash`；`builtin-plugins/<id>` 存在则拒绝。
-2. `src/plugins/kernel.mjs`：`install`/`uninstall` 按 §6 语义改；内置卸载抛 `内置插件不能卸载`。
-3. `src/bridge.js`：`DELETE /api/plugins/:id` 的 400 分支；`GET/POST /api/system/update`（§8 的 git 序列）。
-4. `public/console/pages/plugins/page.js`：内置卡片隐藏卸载按钮，显示「内置」标签。
-5. `public/console/pages/config/page.js`（或全局配置页对应文件）：版本区块加检查/更新按钮与结果提示。
-6. `scripts/test-plugin-install.mjs`：补 origin.json、内置覆盖拒绝、替换进 `_trash` 三条断言。
+1. `src/plugins/install.mjs`：未改。来源文件由内核在安装成功后写入，安装器只负责搬目录。
+2. `src/plugins/kernel.mjs`：`install({kind,source,name})` —— `builtin-plugins/<id>` 存在抛 `内置插件不能被覆盖`；`plugins/<id>` 已存在时旧目录进 `_trash`、新目录 `renameSync` 占位、失败把旧版本搬回；成功后写 `state/plugins/<id>/origin.json`；`uninstall` 把插件目录与运行数据一起移走，内置抛 `内置插件不能卸载`。
+3. 新增 `src/lib/system-update.mjs`：`createSystemUpdater({root,version,git})` 返回 `status()/apply()`，git 由调用方注入（测试用假 git）。
+4. `src/bridge.js`：安装 JSON 分支传 `kind:'directory'`；zip 分支用 `x-plugin-filename` 头当来源名；新增 `GET/POST /api/system/update`。
+5. `public/console/pages/plugins/page.js`：zip 上传带 `x-plugin-filename`；内置卡片的「内置」标签与隐藏卸载在 B3 已做。
+6. `public/console/pages/config/page.js`：全局配置页「版本与更新」卡片（检查/更新按钮 + 结果提示）。
+7. `scripts/test-plugin-kernel.mjs`：目录安装写 origin、同名替换、内置覆盖拒绝、卸载带运行数据四条断言（29/29）。
+8. 新增 `scripts/test-system-update.mjs`（假 git 覆盖 §8 全部分支，9/9）；`scripts/test-audit.mjs` 挂上它。
 
 **验收**
 
 - 装一个 zip 插件 → `plugins/<id>/` 有文件、`state/plugins/<id>/origin.json` 有 `{source:"zip",version}`。
-- 卸载 → 目录进 `state/_trash/`；内置插件无卸载按钮，直接 DELETE 返回 400。
+- 卸载 → 目录进 `state/_trash/<id>-<ts>/`、运行数据进同目录 `data/`；内置插件直接卸载返回 `内置插件不能卸载`。
 - 干净仓库 `GET /api/system/update` 返回 `canUpdate` 正确；改一个已跟踪文件后返回 `{canUpdate:false, reason:'dirty'}`。
-- `POST /api/system/update` 在快进场景成功、在有本地提交时 400。
+- `POST /api/system/update` 在快进场景成功、在有本地提交时 409。
 
 **回退点**：一个 commit；`/api/system/update` 是唯一新增外部副作用（git fetch/merge），回退后无残留状态。
+
 
 ### B6 测试挂载、文档重写、索引
 
@@ -209,6 +212,12 @@
 | D-28 | B4 | 内核的页面接口新增 405 语义（同路径换了方法） | 原实现一律 404，插件作者会把「方法写错」当成「路径写错」 | B2 测试用例补了 405 断言 | 已修 |
 | D-29 | B4 | `.ext-frame` 落在 `css/layout.css`，不是 `pages/ext/page.css` | 详情页「界面」标签也要用同一形态，页级 css 在详情页不会加载 | 共享样式进 layout.css，`pages/ext/page.css` 只留说明注释 | 已修 |
 | D-30 | B4 | `soulkit-persona` 的 `console/index.html` 是验证链路用的最小页（一条连通性测试），不含业务 | 它只证明「插件页面 → 插件接口」是通的 | 阶段② 人格页整体插件化时替换 | 已记录 |
+| D-31 | B5 | 「同名插件存在」从「拒绝安装」改成「替换」：旧目录进 `_trash`、新目录原子占位、失败把旧版本搬回 | spec §6.1 原文只写了拒绝，实际没有升级入口 | 已在 spec §6.1 写清替换语义与失败回滚 | 已修 |
+| D-32 | B5 | zip 的来源 `ref` 用上传时的 `x-plugin-filename` 头（前端 `encodeURIComponent`，解码失败回落 `plugin.zip`），不是磁盘路径 | zip 走请求体、没有源路径可记 | 已写入 spec §6.1 的 `origin.json` 说明 | 已修 |
+| D-33 | B5 | 系统更新逻辑抽到 `src/lib/system-update.mjs`，git 作为参数注入 | 逻辑留在 `src/bridge.js` 里只能用真仓库测，测不了脏工作区/无上游/非快进 | 桥接只做适配器（`execFileSync` + 超时 + `windowsHide`），测试注入假 git | 已修 |
+| D-34 | B5 | `GET /api/system/update` 多返回一个 `reasonText`（人话） | 控制台不该自己把 `not-git` 翻成中文，两处文案会漂 | spec §8 的响应形状补上 `reasonText` | 已修 |
+| D-35 | B5 | 「版本与更新」入口放在全局配置页（`pages/config/page.js`）的运行时卡片区，不是独立页 | 与「插件」章节同属运行面，独立页会多一级导航 | 已写入 spec §8 的入口说明 | 已修 |
+| D-36 | B5 | `apply()` 在脏工作区返回 400、非快进返回 409、fetch 失败返回 502 | spec 原写「400」一刀切 | 按原因分类，前端直接显示错误文本 | 已修 |
 
 ## 4 复核遗留（未决）
 

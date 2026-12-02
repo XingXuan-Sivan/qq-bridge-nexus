@@ -1,7 +1,7 @@
 // 插件安装/卸载回归（docs/spec/PLUGIN_KERNEL.md §5.2 / §14）。
 //
 // 只钉住「装错东西会出事」的那几条契约：
-//   1. 目录安装成功后插件真的能激活，重复安装被拒绝；
+//   1. 目录安装成功后插件真的能激活，同名再装走替换（旧目录进 _trash）；
 //   2. 清单不合法时不留下 plugins/ 目录，也不留 .staging-*；
 //   3. zip 必须恰好一个含 plugin.json 的根，`../` 穿越与超限在解压前就被挡住；
 //   4. 卸载是「移到 state/_trash」，不是硬删，且运行实例先被 dispose。
@@ -112,7 +112,7 @@ async function bootKernel(root) {
   return kernel;
 }
 
-test('目录安装：成功后插件激活，重复安装被拒绝', async () => {
+test('目录安装：成功后插件激活，同名再装走替换', async () => {
   const root = makeRoot();
   const source = writeSource(root, 'demo');
   const kernel = await bootKernel(root);
@@ -124,8 +124,9 @@ test('目录安装：成功后插件激活，重复安装被拒绝', async () =>
   assert.equal(kernel.status().plugins.find((p) => p.id === 'demo')?.status, 'active');
 
   const second = await kernel.install({ kind: 'dir', source });
-  assert.equal(second.ok, false);
-  assert.match(second.error, /已存在/);
+  assert.equal(second.ok, true, second.error);
+  assert.equal(second.replaced, true, '同名安装是替换，不是拒绝');
+  assert.equal(fs.readdirSync(path.join(root, 'state', '_trash')).length, 1, '旧目录进回收站');
   await kernel.shutdown();
 });
 

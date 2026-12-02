@@ -7,7 +7,7 @@
 
 | 批次 | 内容 | 依赖 | 状态 |
 | --- | --- | --- | --- |
-| B1 | 配置单源 + 目录标准 | — | 待开始 |
+| B1 | 配置单源 + 目录标准 | — | 已完成 |
 | B2 | 清单 v2 + 权限改名 + 内核 | B1 | 待开始 |
 | B3 | 控制台展示（图标 / tags / 说明） | B2 | 待开始 |
 | B4 | 插件自带界面与侧栏注册点 | B3 | 待开始 |
@@ -15,6 +15,18 @@
 | B6 | 测试挂载、文档重写、索引 | B2–B5 | 待开始 |
 
 依赖关系：B3 与 B5 都只依赖 B2，可互换顺序，但不并行（同一批内会同时碰 `bridge.js` 与 `kernel.mjs`，串行更省心）。
+
+### 1.1 基线
+
+| 项 | 值 |
+| --- | --- |
+| 分支 | `dev` |
+| 基线提交 | `52b04e3`（`chore: 建立 0.5.0 基线（插件系统 v2 设计、规格与任务清单）`） |
+| 版本 | `0.5.0`（`package.json`、`package-lock.json`、`interface-platform/package.json`、`artifacts/dsh/qq-agent-presets/package.json` 四处同步） |
+| 门禁 | `npm run test:audit` 全绿（结果回填在本节末） |
+| 回退 | 每批是一个提交，回退用 `git revert <sha>`；不写迁移脚本、不保留旧文件 |
+
+基线提交之后才动第一行代码。任何一批失败又不打算立即修好时，回到「上一批结束」的提交继续，不留半成品在工作区。
 
 ---
 
@@ -28,7 +40,7 @@
 
 1. `src/plugins/config.mjs`：删 `PLUGIN_CONFIG_FILE`、`readConfigFile`、`writeConfigFile`、`serializeConfig`；`LIMIT_SPECS` 不变；`normalizeConfig` 删 `dir` 段与 `persona.provider`（改 `persona.providers`，只收数组）。
 2. `src/plugins/kernel.mjs`：`persist` 只留 `saveConfig` 一条路；删 `updateSettings()` 里写 `plugins.json` 的分支（改为 `saveConfigSection('plugins')`）；插件根不再从 `config.dir` 推导，改由 `createPluginKernel({rootDir})` 传入；审计文件改 `state/plugins/audit.jsonl`；`commitPersona` 只接受数组。
-3. `src/plugins/install.mjs`：`createStaging` 改为 `state/_staging/<id>-<ts>/`；`moveDirToTrash` 改为 `state/_trash/<id>-<ts>/`。
+3. `src/plugins/install.mjs`：`createStaging` 建在 `state/_staging/stage-XXXX/`（随机名，动作结束即删）；`moveDirToTrash` 改为 `state/_trash/<id>-<ts>/`。
 4. `src/bridge.js`：构造函数补 `builtinRoot: path.join(ROOT,'builtin-plugins')`；启动时 `mkdirSync(plugins/)`（`recursive: true`）；`/api/plugins/settings` 落盘走 `saveConfigSection`。
 5. 仓库：`git mv plugins/soulkit-memory builtin-plugins/`、`git mv plugins/soulkit-persona builtin-plugins/`；删除 `plugins.json`、`plugins.json.bak`、`plugins.example.json`、`state/plugin-audit.jsonl`（本机）。
 6. `.gitignore`：删 `plugins.json` 行，加 `plugins/`。
@@ -178,6 +190,10 @@
 | D-10 | B4 | 同一插件的菜单项与详情页「界面」标签指向同一 iframe，路由不同（`#ext/<id>` vs `#plugins/<id>/console`） | 双入口 | 接受：侧栏是快捷入口，详情页保留完整信息 | 已记录 |
 | D-11 | B5 | 系统更新只做快进，本地有提交即中止；不提供 `git pull --rebase` | 开发者本地有提交时不能一键更新 | 接受：避免自动 rebase 冲突；`reason` 会说明 | 已记录 |
 | D-12 | B6 | `docs/spec/PLUGIN_KERNEL.md` 在 B2–B5 期间与代码不一致（仍写 v1） | 中途查阅会误导 | 接受：文档只在 B6 重写；期间以 spec 文档为准，B6 前不对外 | 已记录 |
+| D-13 | B1 | 暂存目录用 `mkdtemp` 随机名 `stage-XXXX`，不是原定的 `_staging/<id>-<ts>`：解压/拷贝之前还不知道插件 id | 只是命名差异 | spec §2 与本文 B1 第 3 条已按实现改写 | 已修 |
+| D-14 | B1 | 原定清理项漏了两个测试：`scripts/test-agent-provider.mjs`（内嵌内核夹具）与 `scripts/test-soulkit-{memory,persona}.mjs`（直接 import 插件入口） | 不补齐会红 | 已一并迁移：`rootDir` 传插件目录、补 `saveConfig`、审计路径改 `state/plugins/audit.jsonl`、import 改 `builtin-plugins/` | 已修 |
+| D-15 | B1 | 控制台三处文案仍写「写入 plugins.json」（`plugin-detail.js:107,108,169`），原计划归 B3 | 本批提交后文案会撒谎 | 已在 B1 内改掉 | 已修 |
+| D-16 | B1 | `config.json` / `config.example.json` 里现存 `plugins.dir` 与 `plugins.persona.provider` 两个旧键 | 代码已丢弃，留着会让人以为还能用 | example 已删键并把 `persona` 换成 `providers: []`；本机 `config.json` 同步为 `providers: ["soulkit"]` | 已修 |
 
 ## 4 复核遗留（未决）
 

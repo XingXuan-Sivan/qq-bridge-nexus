@@ -56,22 +56,21 @@ test('定时静默：时间段配置走 config，状态文件只留 override', (
   assert.ok(Array.isArray(peakPresetRanges([])));
 });
 
-test('插件配置：传入 config 时不再读写 plugins.json，保存走 saveConfig', async () => {
+test('插件配置：只从传入的 config 归一化，保存走 saveConfig', async () => {
   const dir = tmpDir();
-  const legacy = path.join(dir, 'plugins.json');
-  fs.writeFileSync(legacy, JSON.stringify({ enabled: false }));
+  const pluginsDir = path.join(dir, 'plugins');
   const saved = [];
   const kernel = await createPluginKernel({
-    rootDir: dir,
+    rootDir: pluginsDir,
     stateDir: path.join(dir, 'state'),
     log: () => {},
     config: { enabled: true, plugins: {} },
     saveConfig: (next) => saved.push(next),
   });
   await kernel.init();
-  assert.equal(kernel.status().enabled, true, '以传入的 config 为准，而不是 plugins.json');
-  await kernel.close?.();
-  assert.equal(fs.existsSync(legacy), true, '不应删除旧文件（迁移由 bridge 负责）');
+  assert.equal(kernel.status().enabled, true, '以传入的 config 为准');
+  assert.equal(fs.existsSync(pluginsDir), true, '初始化会建好插件目录');
+  await kernel.shutdown();
   assert.equal(saved.length, 0, '初始化不写配置');
 });
 

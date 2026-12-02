@@ -2515,7 +2515,8 @@ let mediaSweepTimer = null;
 
   try {
     plugins = await createPluginKernel({
-      rootDir: ROOT,
+      rootDir: path.join(ROOT, 'plugins'),
+      builtinRoot: path.join(ROOT, 'builtin-plugins'),
       stateDir: STATE_DIR,
       log,
       config: cfg.plugins ?? null,
@@ -6286,7 +6287,7 @@ let mediaSweepTimer = null;
           sendJson({ ok: result.ok, results: result.results });
           return;
         }
-        // 插件运行设置（写 plugins.json）：只接受白名单字段，校验失败整份不落盘。
+        // 插件运行设置（写 config.json 的 plugins 段）：只接受白名单字段，校验失败整份不落盘。
         if (req.method === 'PATCH' && url.pathname === '/api/plugins/settings') {
           if (!plugins) { sendJson({ ok: false, error: '插件内核未启用' }, 400); return; }
           try {

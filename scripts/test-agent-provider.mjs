@@ -286,9 +286,10 @@ test('插件内核：agent-provider:provide 注册进同一张表，冲突留审
   writePlugin(pluginsDir, 'agentplug', AGENT_PLUGIN, { permissions: ['state', 'agent-provider:provide'], hooks: [] });
   writePlugin(pluginsDir, 'noperm', NO_PERMISSION_PLUGIN, { permissions: ['state'], hooks: [] });
   const kernel = await createPluginKernel({
-    rootDir: root,
+    rootDir: pluginsDir,
     stateDir,
     log: () => {},
+    saveConfig: () => {},
     deps: { agentRegistry: agentProviderRegistry },
   });
   await kernel.init();
@@ -303,7 +304,7 @@ test('插件内核：agent-provider:provide 注册进同一张表，冲突留审
     assert.deepEqual(registered.capabilities, ['session']);
     assert.equal(typeof registered.createRuntime, 'function', '连接层由内核在切换执行体时再调');
 
-    const auditText = fs.readFileSync(path.join(stateDir, 'plugin-audit.jsonl'), 'utf8');
+    const auditText = fs.readFileSync(path.join(stateDir, 'plugins', 'audit.jsonl'), 'utf8');
     assert.match(auditText, /"agent-provider-denied"/);
     assert.equal(agentPlatform('dsh').owner, 'builtin', '内置平台没有被顶替');
 
@@ -325,9 +326,10 @@ test('插件内核：没申请 agent-provider:provide 时 ctx.agentPlatforms 不
   const { root, pluginsDir, stateDir } = makeTempRoot();
   writePlugin(pluginsDir, 'noperm', NO_PERMISSION_PLUGIN, { permissions: ['state'], hooks: [] });
   const kernel = await createPluginKernel({
-    rootDir: root,
+    rootDir: pluginsDir,
     stateDir,
     log: () => {},
+    saveConfig: () => {},
     deps: { agentRegistry: agentProviderRegistry },
   });
   await kernel.init();

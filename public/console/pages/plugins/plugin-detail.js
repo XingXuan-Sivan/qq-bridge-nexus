@@ -104,8 +104,8 @@ function configHtml(item) {
   return detailSectionHtml({
     title: '插件配置',
     note: declared
-      ? '字段来自插件声明的 <code>configSchema</code>：保存后写入 <code>plugins.json</code> 并重载该插件。'
-      : '这个插件没有声明 <code>configSchema</code>：下面只展示 <code>plugins.json</code> 里的原始配置。',
+      ? '字段来自插件声明的 <code>configSchema</code>：保存后写入 <code>config.json</code> 的 <code>plugins</code> 段并重载该插件。'
+      : '这个插件没有声明 <code>configSchema</code>：下面只展示它当前的原始配置。',
     body: CONFIG_MOUNT,
   });
 }
@@ -166,7 +166,7 @@ function mountConfig(item) {
     const raw = Object.keys(item.config ?? {}).length
       ? `<pre class="plugin-log-pre" id="pluginConfigRaw">${esc(JSON.stringify(item.config, null, 2))}</pre>`
       : '';
-    host.innerHTML = `<div class="plugin-config-none">该插件未声明配置项。${raw ? '下面是 plugins.json 里的原始配置。' : ''}</div>${raw}`;
+    host.innerHTML = `<div class="plugin-config-none">该插件未声明配置项。${raw ? '下面是它当前的原始配置。' : ''}</div>${raw}`;
     return;
   }
   renderFields(host, schemaFields(schema, item.config ?? {}), { columns: 1 });

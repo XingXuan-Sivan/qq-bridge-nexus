@@ -5,7 +5,7 @@
 // 2. 接进内核的记忆注册表后，预热 → 注入 → 截断/状态这条链路成立。
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { activate } from '../plugins/soulkit-memory/index.mjs';
+import { activate } from '../builtin-plugins/soulkit-memory/index.mjs';
 import { createMemoryRegistry, normalizeMemoryConfig } from '../src/memory/registry.mjs';
 
 const TEXT = '<记忆片段>\n## 你还记得的事\n- 他周末去了杭州\n</记忆片段>';

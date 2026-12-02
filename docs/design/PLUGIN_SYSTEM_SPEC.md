@@ -13,7 +13,7 @@ builtin-plugins/<id>/          系统自带（入库；可禁用、不可卸载�
 plugins/<id>/                  用户安装（gitignore；启动时确保存在）
 state/plugins/<id>/            该插件的运行数据：<name>.json、origin.json
 state/plugins/audit.jsonl      生命周期审计
-state/_staging/<id>-<ts>/      安装暂存（与 plugins/ 同一文件系统，才能原子改名）
+state/_staging/stage-XXXX/       安装暂存（随机名，成功或失败都删；与 plugins/ 同一文件系统才能原子改名）
 state/_trash/<id>-<ts>/        卸载/替换的旧目录 + 旧数据
 ```
 
@@ -284,7 +284,7 @@ createPluginKernel({
 | --- | --- |
 | 内置 | 拒绝：`400 内置插件不能卸载` |
 | 安装 | 目录 + `state/plugins/<id>/` → `state/_trash/<id>-<ts>/`，`audit('uninstall')` |
-| 残留 | 启动时 `_staging` 超过 1 小时的目录直接删（崩溃遗留）；`_trash` 不自动清 |
+| 残留 | `_staging` 每个安装动作结束即删（成功改名、失败清理）；`_trash` 不自动清 |
 
 ### 6.3 校验（不变，只换落点）
 

@@ -27,7 +27,11 @@
   },
   "approvals": {
     "notify": true,
-    "targets": ["requester", "owner", "admins"],
+    "targets": [
+      "requester",
+      "owner",
+      "admins"
+    ],
     "timeoutMin": 5,
     "keepRecords": 200
   },
@@ -129,7 +133,6 @@
   },
   "plugins": {
     "enabled": true,
-    "dir": "plugins",
     "watch": true,
     "limits": {
       "hookTimeoutMs": 2000,
@@ -149,7 +152,7 @@
       "inbound": false
     },
     "persona": {
-      "provider": null,
+      "providers": [],
       "cache": {
         "ttlMs": 300000,
         "minRefreshGapMs": 30000,

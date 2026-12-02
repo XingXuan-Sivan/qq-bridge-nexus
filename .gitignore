@@ -11,8 +11,8 @@ workspaces/
 # 外部扩展的数据目录（用户新增的 MCP 配置；秘密只在 state/extensions/secrets.json）
 /extensions/
 config.json
-# 插件内核的本机配置（启用哪些插件、各自的 config 可能含本机地址与服务名），与 config.json 同属不入库
-plugins.json
+# 插件内核的安装目录：运行时由内核建出来，不入库（内置插件在 builtin-plugins/ 随仓库发布）
+plugins/
 *.log
 *.bak
 *.bak-*

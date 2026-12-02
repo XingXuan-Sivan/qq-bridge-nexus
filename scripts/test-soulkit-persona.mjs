@@ -5,7 +5,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { activate } from '../plugins/soulkit-persona/index.mjs';
+import { activate } from '../builtin-plugins/soulkit-persona/index.mjs';
 
 function makeCtx({ requestJson, config = {} } = {}) {
   const registered = [];

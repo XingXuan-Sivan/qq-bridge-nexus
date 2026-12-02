@@ -82,9 +82,40 @@ function makeTempRoot() {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'plugin-kernel-'));
   const pluginsDir = path.join(root, 'plugins');
   fs.mkdirSync(pluginsDir, { recursive: true });
+  fs.mkdirSync(path.join(root, 'builtin-plugins'), { recursive: true });
   const stateDir = path.join(root, 'state');
   fs.mkdirSync(stateDir, { recursive: true });
   return { root, pluginsDir, stateDir };
+}
+
+/** 测试用的配置存储：模拟 bridge 的 saveConfigSection('plugins')，只落 config.json 的 plugins 段。 */
+function configStore(root) {
+  const file = path.join(root, 'config.json');
+  const read = () => {
+    try {
+      return JSON.parse(fs.readFileSync(file, 'utf8'));
+    } catch {
+      return {};
+    }
+  };
+  return {
+    plugins: () => read().plugins ?? null,
+    save: (plugins) => fs.writeFileSync(file, JSON.stringify({ ...read(), plugins }, null, 2)),
+  };
+}
+
+/** 按现行口径起内核：rootDir 是安装目录 plugins/，内置目录另给，配置只走 config.json。 */
+function startKernel(root, options = {}) {
+  const store = configStore(root);
+  return createPluginKernel({
+    rootDir: path.join(root, 'plugins'),
+    builtinRoot: path.join(root, 'builtin-plugins'),
+    stateDir: path.join(root, 'state'),
+    log: () => {},
+    config: store.plugins(),
+    saveConfig: (next) => store.save(next),
+    ...options,
+  });
 }
 
 function writePlugin(pluginsDir, id, indexSource, overrides = {}) {
@@ -128,12 +159,11 @@ test('配置：缺省即默认值，越界只回落而不是报错', () => {
   assert.deepEqual(defaults.config, defaultConfig());
 
   const { config, warnings } = normalizeConfig({
-    dir: '../outside',
     limits: { hookTimeoutMs: 1, maxPlugins: 999, maxPromptAppendChars: -5 },
     audit: { keep: 99 },
     plugins: { demo: { enabled: false, config: { a: 1 } }, 'Bad_Id': {} },
   });
-  assert.equal(config.dir, 'plugins');
+  assert.equal('dir' in config, false, '插件目录不再可配置，固定为仓库根下的 plugins/');
   assert.equal(config.limits.hookTimeoutMs, 2000);
   assert.equal(config.limits.maxPlugins, 32);
   assert.equal(config.limits.maxPromptAppendChars, 4000);
@@ -164,15 +194,13 @@ test('内核：加载/禁用/坏清单的状态与人格 provider', async () => 
   const { root, pluginsDir, stateDir } = makeTempRoot();
   writePlugin(pluginsDir, 'demo', DEMO_INDEX);
   writePlugin(pluginsDir, 'off', DEMO_INDEX, { permissions: [], hooks: [] });
-  fs.writeFileSync(path.join(root, 'plugins.json'), JSON.stringify({
-    plugins: { off: { enabled: false } },
-  }, null, 2));
+  configStore(root).save({ plugins: { off: { enabled: false } } });
   // 坏清单：id 与目录名不一致
   const badDir = path.join(pluginsDir, 'bad');
   fs.mkdirSync(badDir, { recursive: true });
   fs.writeFileSync(path.join(badDir, 'plugin.json'), JSON.stringify(manifest({ id: 'not-bad', hooks: [] })));
 
-  const kernel = await createPluginKernel({ rootDir: root, stateDir, log: () => {} });
+  const kernel = await startKernel(root);
   await kernel.init();
   const status = kernel.status();
   const byId = Object.fromEntries(status.plugins.map((entry) => [entry.id, entry]));
@@ -204,7 +232,7 @@ test('内核：加载/禁用/坏清单的状态与人格 provider', async () => 
   assert.ok(fs.existsSync(path.join(stateDir, 'plugins', 'demo', 'disposed.json')));
   assert.ok(fs.existsSync(path.join(stateDir, 'plugins', 'demo', 'shutdown.json')));
 
-  const auditLines = fs.readFileSync(path.join(stateDir, 'plugin-audit.jsonl'), 'utf8').trim().split('\n');
+  const auditLines = fs.readFileSync(path.join(stateDir, 'plugins', 'audit.jsonl'), 'utf8').trim().split('\n');
   assert.ok(auditLines.some((line) => line.includes('"activate"')));
   assert.ok(auditLines.some((line) => line.includes('"deactivate"')));
   fs.rmSync(root, { recursive: true, force: true });
@@ -213,9 +241,9 @@ test('内核：加载/禁用/坏清单的状态与人格 provider', async () => 
 test('内核：钩子超时被隔离，且不阻塞 notify 调用方', async () => {
   const { root, pluginsDir, stateDir } = makeTempRoot();
   writePlugin(pluginsDir, 'slow', SLOW_INDEX, { permissions: [], hooks: ['onInbound'] });
-  fs.writeFileSync(path.join(root, 'plugins.json'), JSON.stringify({ limits: { hookTimeoutMs: 120 } }, null, 2));
+  configStore(root).save({ limits: { hookTimeoutMs: 120 } });
 
-  const kernel = await createPluginKernel({ rootDir: root, stateDir, log: () => {} });
+  const kernel = await startKernel(root);
   await kernel.init();
   const startedAt = Date.now();
   kernel.notify('onInbound', { text: 'x' });
@@ -225,7 +253,7 @@ test('内核：钩子超时被隔离，且不阻塞 notify 调用方', async () 
   const entry = kernel.status().plugins.find((plugin) => plugin.id === 'slow');
   assert.equal(entry.counters.hookErrors, 1);
   assert.match(entry.error, /超时/);
-  const auditText = fs.readFileSync(path.join(stateDir, 'plugin-audit.jsonl'), 'utf8');
+  const auditText = fs.readFileSync(path.join(stateDir, 'plugins', 'audit.jsonl'), 'utf8');
   assert.match(auditText, /"timeout"/);
   await kernel.shutdown();
   fs.rmSync(root, { recursive: true, force: true });
@@ -235,7 +263,7 @@ test('内核：未在清单声明的钩子被忽略（防止插件绕过声明�
   const { root, pluginsDir, stateDir } = makeTempRoot();
   writePlugin(pluginsDir, 'sneaky', UNDECLARED_INDEX, { permissions: [], hooks: [] });
   const logs = [];
-  const kernel = await createPluginKernel({ rootDir: root, stateDir, log: (line) => logs.push(line) });
+  const kernel = await startKernel(root, { log: (line) => logs.push(line) });
   await kernel.init();
   const entry = kernel.status().plugins.find((plugin) => plugin.id === 'sneaky');
   assert.equal(entry.status, 'active');
@@ -265,7 +293,7 @@ export function activate() {
 test('管理动作：disable / enable / reload / detail，重载失败保留旧实例', async () => {
   const { root, pluginsDir, stateDir } = makeTempRoot();
   writePlugin(pluginsDir, 'demo', DEMO_INDEX);
-  const kernel = await createPluginKernel({ rootDir: root, stateDir, log: () => {} });
+  const kernel = await startKernel(root);
   await kernel.init();
 
   const stateFile = (name) => path.join(stateDir, 'plugins', 'demo', `${name}.json`);
@@ -276,21 +304,19 @@ test('管理动作：disable / enable / reload / detail，重载失败保留旧�
   assert.ok(Array.isArray(detail.audit));
   assert.equal(kernel.detail('missing'), null);
 
-  // 停用：钩子不再调用，provider 也不再解析，并把 false 写回 plugins.json
+  // 停用：钩子不再调用，provider 也不再解析，并把 false 写回 config.json 的 plugins 段
   assert.equal((await kernel.disable('demo')).ok, true);
   assert.equal(kernel.status().plugins.find((p) => p.id === 'demo').status, 'disabled');
-  const afterDisable = JSON.parse(fs.readFileSync(path.join(root, 'plugins.json'), 'utf8'));
-  assert.equal(afterDisable.plugins.demo.enabled, false, '停用会写回 plugins.json（重启后仍停用）');
+  assert.equal(configStore(root).plugins().plugins.demo.enabled, false, '停用会写回 config.json（重启后仍停用）');
   kernel.notify('onInbound', { key: 'g', text: 'disabled' });
   await sleep(80);
   assert.equal(fs.existsSync(stateFile('inbound')), false);
   assert.equal(kernel.personaResolve('qq:group:123'), null);
 
-  // 启用：从磁盘重新加载，同样写回 plugins.json
+  // 启用：从磁盘重新加载，同样写回 config.json
   assert.equal((await kernel.enable('demo')).ok, true);
   assert.equal(kernel.status().plugins.find((p) => p.id === 'demo').status, 'active');
-  const afterEnable = JSON.parse(fs.readFileSync(path.join(root, 'plugins.json'), 'utf8'));
-  assert.equal(afterEnable.plugins.demo.enabled, true, '启用也会写回 plugins.json');
+  assert.equal(configStore(root).plugins().plugins.demo.enabled, true, '启用也会写回 config.json');
 
   // 重载：换一份实现，验证读到新版本、新行为
   await sleep(20);
@@ -320,7 +346,7 @@ test('管理动作：disable / enable / reload / detail，重载失败保留旧�
   assert.equal((await kernel.reload('nope')).ok, false);
   assert.equal((await kernel.enable('nope')).ok, false);
 
-  const auditText = fs.readFileSync(path.join(stateDir, 'plugin-audit.jsonl'), 'utf8');
+  const auditText = fs.readFileSync(path.join(stateDir, 'plugins', 'audit.jsonl'), 'utf8');
   assert.match(auditText, /"disable"/);
   assert.match(auditText, /"enable"/);
   assert.match(auditText, /"reload"/);
@@ -368,7 +394,7 @@ export function activate(ctx) {
 }
 `;
   writePlugin(pluginsDir, 'cmdtap', commandIndex, { permissions: ['commands'], hooks: [] });
-  const kernel = await createPluginKernel({ rootDir: root, stateDir, log: () => {}, deps: { commandRegistry: registry } });
+  const kernel = await startKernel(root, { deps: { commandRegistry: registry } });
   await kernel.init();
   try {
     const entry = kernel.status().plugins.find((item) => item.id === 'cmdtap');
@@ -392,7 +418,7 @@ export function activate(ctx) {
 
 test('注入块：声明与注册一致，按类别与优先级渲染，超预算只裁插件块', async () => {
   const { root, pluginsDir, stateDir } = makeTempRoot();
-  fs.writeFileSync(path.join(root, 'plugins.json'), JSON.stringify({ limits: { maxPromptAppendChars: 10 } }, null, 2));
+  configStore(root).save({ limits: { maxPromptAppendChars: 10 } });
   const registry = createPromptBlockRegistry({ log: () => {}, maxTotalChars: 10 });
   const blockIndex = `
 export function activate(ctx) {
@@ -412,7 +438,7 @@ export function activate(ctx) {
     ],
   };
   writePlugin(pluginsDir, 'blocktap', blockIndex, { permissions: ['prompt:provide'], hooks: [], prompt });
-  const kernel = await createPluginKernel({ rootDir: root, stateDir, log: () => {}, deps: { promptBlocks: registry } });
+  const kernel = await startKernel(root, { deps: { promptBlocks: registry } });
   await kernel.init();
   try {
     const entry = kernel.status().plugins.find((item) => item.id === 'blocktap');
@@ -461,7 +487,7 @@ export function activate(ctx) {
     hooks: [],
     prompt: { decorates: [{ target: { block: 'core-missing' }, order: 200, after: '补一句' }] },
   });
-  const kernel = await createPluginKernel({ rootDir: root, stateDir, log: () => {}, deps: { promptBlocks: registry } });
+  const kernel = await startKernel(root, { deps: { promptBlocks: registry } });
   await kernel.init();
   try {
     const byId = Object.fromEntries(kernel.status().plugins.map((item) => [item.id, item]));
@@ -495,7 +521,7 @@ export function activate(ctx) {
       decorates: [{ target: { block: 'core-style' }, order: 200, after: '（插件补一句）' }],
     },
   });
-  const kernel = await createPluginKernel({ rootDir: root, stateDir, log: () => {}, deps: { promptBlocks: registry } });
+  const kernel = await startKernel(root, { deps: { promptBlocks: registry } });
   await kernel.init();
   try {
     const text = () => registry.renderProfileSync('wake', {}).parts[0]?.text;
@@ -514,9 +540,9 @@ export function activate(ctx) {
 
 test('文件监听（P2c）：开启后 watching 为真，改入口文件会在 5 秒内重载该插件', async () => {
   const { root, pluginsDir, stateDir } = makeTempRoot();
-  fs.writeFileSync(path.join(root, 'plugins.json'), JSON.stringify({ watch: true }, null, 2));
+  configStore(root).save({ watch: true });
   writePlugin(pluginsDir, 'watchme', DEMO_INDEX);
-  const kernel = await createPluginKernel({ rootDir: root, stateDir, log: () => {} });
+  const kernel = await startKernel(root);
   await kernel.init();
   try {
     assert.equal(kernel.status().watch, true);
@@ -569,7 +595,7 @@ test('出站装饰：链式改写、drop 取消、抛错保留上一步结果', 
   writePlugin(pluginsDir, 'deco-a', DECORATE_A, hooks);
   writePlugin(pluginsDir, 'deco-b', DECORATE_B, hooks);
   writePlugin(pluginsDir, 'deco-boom', DECORATE_BOOM, hooks);
-  const kernel = await createPluginKernel({ rootDir: root, stateDir, log: () => {} });
+  const kernel = await startKernel(root);
   await kernel.init();
   try {
     // 按 id 顺序链式执行：a 追加 → b 大写 → boom 抛错但不回滚前面的结果。
@@ -618,7 +644,7 @@ test('入站过滤：默认关不生效、开关打开后可丢可改、无权�
   writePlugin(pluginsDir, 'filter-drop', FILTER_DROP, withPerm);
   writePlugin(pluginsDir, 'filter-rewrite', FILTER_REWRITE, withPerm);
   writePlugin(pluginsDir, 'filter-noperm', FILTER_NOPERM, { permissions: [], hooks: ['onInbound'] });
-  const kernel = await createPluginKernel({ rootDir: root, stateDir, log: () => {} });
+  const kernel = await startKernel(root);
   await kernel.init();
   try {
     // 默认 filters.inbound=false：钩子不参与过滤，返回值原样。
@@ -629,8 +655,8 @@ test('入站过滤：默认关不生效、开关打开后可丢可改、无权�
     await kernel.shutdown();
   }
 
-  fs.writeFileSync(path.join(root, 'plugins.json'), JSON.stringify({ filters: { inbound: true } }, null, 2));
-  const kernel2 = await createPluginKernel({ rootDir: root, stateDir, log: () => {} });
+  configStore(root).save({ filters: { inbound: true } });
+  const kernel2 = await startKernel(root);
   await kernel2.init();
   try {
     const dropped = await kernel2.filterInbound({ key: 'group:1', text: '这是广告' });
@@ -651,17 +677,17 @@ test('入站过滤：默认关不生效、开关打开后可丢可改、无权�
   }
 });
 
-test('设置接口：白名单字段校验、写回 plugins.json、watch 即时生效', async () => {
+test('设置接口：白名单字段校验、写回 config.json 的 plugins 段、watch 即时生效', async () => {
   const { root, pluginsDir, stateDir } = makeTempRoot();
   writePlugin(pluginsDir, 'demo', DEMO_INDEX);
-  const kernel = await createPluginKernel({ rootDir: root, stateDir, log: () => {} });
+  const kernel = await startKernel(root);
   await kernel.init();
   try {
     // 越界值会被 normalizeConfig 降级并产生 warning：整份拒绝，不落盘。
     const rejected = await kernel.updateSettings({ limits: { hookTimeoutMs: 999999 } });
     assert.equal(rejected.ok, false);
     assert.match(rejected.error, /hookTimeoutMs/);
-    assert.equal(fs.existsSync(path.join(root, 'plugins.json')), false);
+    assert.equal(configStore(root).plugins(), null, '校验失败不落盘');
 
     const ok = await kernel.updateSettings({
       watch: true,
@@ -669,9 +695,9 @@ test('设置接口：白名单字段校验、写回 plugins.json、watch 即时�
       limits: { hookTimeoutMs: 1500 },
     });
     assert.equal(ok.ok, true);
-    // 插件启停不从这里走：只有 persona.provider 会要求重启。
+    // 插件启停不从这里走：只有 persona.providers 会要求重载。
     assert.equal(ok.restartRequired, false);
-    const file = JSON.parse(fs.readFileSync(path.join(root, 'plugins.json'), 'utf8'));
+    const file = configStore(root).plugins();
     assert.equal(file.watch, true);
     assert.equal(file.filters.inbound, true);
     assert.equal(file.limits.hookTimeoutMs, 1500);
@@ -682,7 +708,7 @@ test('设置接口：白名单字段校验、写回 plugins.json、watch 即时�
     // 不在白名单里的字段直接忽略：audit 不能被界面改掉，plugins 段也不在这里写。
     const ignored = await kernel.updateSettings({ nope: 1, audit: { enabled: false }, plugins: { demo: { enabled: false } } });
     assert.equal(ignored.ok, true);
-    const file2 = JSON.parse(fs.readFileSync(path.join(root, 'plugins.json'), 'utf8'));
+    const file2 = configStore(root).plugins();
     assert.equal(file2.audit.enabled, true);
     assert.equal(file2.plugins.demo, undefined, '启用状态改由 enable/disable 落盘');
   } finally {
@@ -715,7 +741,7 @@ test('定时任务类型（P8）：注册、校验、执行、停用后消失，
   const { root, pluginsDir, stateDir } = makeTempRoot();
   writePlugin(pluginsDir, 'tasktap', TASK_INDEX, { permissions: ['state', 'task-type:provide'], hooks: [] });
   writePlugin(pluginsDir, 'taskcopy', TASK_INDEX, { permissions: ['state', 'task-type:provide'], hooks: [] });
-  const kernel = await createPluginKernel({ rootDir: root, stateDir, log: () => {} });
+  const kernel = await startKernel(root);
   await kernel.init();
   try {
     // 两个插件注册同一个 id：只保留先注册的，后一个只记日志。
@@ -771,15 +797,8 @@ test('插件平台（B6）：transport:provide 注册、create(config) 产物、
   resetTransports();
   const { root, pluginsDir, stateDir } = makeTempRoot();
   writePlugin(pluginsDir, 'plat', TRANSPORT_INDEX, { permissions: ['state', 'transport:provide'], hooks: [] });
-  fs.writeFileSync(path.join(root, 'plugins.json'), JSON.stringify({
-    plugins: { plat: { config: { token: 'abc' } } },
-  }, null, 2));
-  const kernel = await createPluginKernel({
-    rootDir: root,
-    stateDir,
-    log: () => {},
-    deps: { transportRegistry },
-  });
+  configStore(root).save({ plugins: { plat: { config: { token: 'abc' } } } });
+  const kernel = await startKernel(root, { deps: { transportRegistry } });
   await kernel.init();
   try {
     const entry = kernel.status().plugins.find((item) => item.id === 'plat');
@@ -797,7 +816,7 @@ test('插件平台（B6）：transport:provide 注册、create(config) 产物、
       'send 从 create() 的产物上取',
     );
 
-    const auditText = fs.readFileSync(path.join(stateDir, 'plugin-audit.jsonl'), 'utf8');
+    const auditText = fs.readFileSync(path.join(stateDir, 'plugins', 'audit.jsonl'), 'utf8');
     assert.match(auditText, /"transport-denied"/);
     assert.equal(listTransports().length, 1, '内置平台 qq 没有被插件顶替');
 
@@ -856,7 +875,7 @@ test('出站改造（B6）：onOutbound 链式改段、drop 丢弃、非法段�
   writePlugin(pluginsDir, 'ob-a', OUTBOUND_APPEND, hooks);
   writePlugin(pluginsDir, 'ob-b', OUTBOUND_DROP, hooks);
   writePlugin(pluginsDir, 'ob-bad', OUTBOUND_BAD, hooks);
-  const kernel = await createPluginKernel({ rootDir: root, stateDir, log: () => {} });
+  const kernel = await startKernel(root);
   await kernel.init();
   try {
     const normal = await kernel.decorateOutbound({
@@ -872,7 +891,7 @@ test('出站改造（B6）：onOutbound 链式改段、drop 丢弃、非法段�
     assert.equal(dropped.dropped, true);
     assert.equal(dropped.changedBy, 'ob-b');
 
-    const auditText = fs.readFileSync(path.join(stateDir, 'plugin-audit.jsonl'), 'utf8');
+    const auditText = fs.readFileSync(path.join(stateDir, 'plugins', 'audit.jsonl'), 'utf8');
     assert.match(auditText, /"outbound-denied"/);
 
     // 入站段不合法：直接抛错，不把半截消息交给平台。
@@ -904,9 +923,7 @@ test('出站权限（B6）：send:qq 按别名归一为 send:message，ctx.qq �
   writePlugin(pluginsDir, 'alias', ALIAS_INDEX, { permissions: ['state', 'send:qq'], hooks: ['onInbound'] });
   const logs = [];
   const calls = [];
-  const kernel = await createPluginKernel({
-    rootDir: root,
-    stateDir,
+  const kernel = await startKernel(root, {
     log: (line) => logs.push(line),
     deps: {
       hasSession: (key) => key === 'group:1',

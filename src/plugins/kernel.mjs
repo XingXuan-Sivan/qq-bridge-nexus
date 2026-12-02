@@ -3,14 +3,14 @@
 // 内核的职责只有四件事：发现并校验插件、把钩子分发给它们、给人格 provider 一个注册表、
 // 在出错时保证主链不受影响。它**不认识**任何具体插件，也不解释插件的配置字段。
 //
-// P2a 起多了三个管理动作：enable / disable / reload。它们都只改运行态，不写 plugins.json——
-// 配置文件的改动仍然要重启（或等文件监听，见路线图 P2c），避免出现「界面和文件各说一套」。
+// 管理动作 enable / disable / reload 只改运行态与 `config.json` 的 `plugins` 段：
+// 启停本身就是配置态，改完立即生效并跨重启保留，不存在「界面和文件各说一套」的第二种存储。
 import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { validateManifest, resolveMainPath, KNOWN_HOOKS, PLUGIN_ID_RE } from './manifest.mjs';
 import { applyPluginConfig } from './config-schema.mjs';
-import { loadConfig, normalizeConfig, serializeConfig, writeConfigFile, PLUGIN_CONFIG_FILE, LIMIT_SPECS } from './config.mjs';
+import { normalizeConfig, LIMIT_SPECS } from './config.mjs';
 import { createAuditLog } from './audit.mjs';
 import { createPersonaRegistry } from './persona.mjs';
 import { createPromptBlockRegistry } from './prompt-blocks.mjs';
@@ -69,25 +69,25 @@ export function pluginIdFromPath(pluginDir, filePath) {
 
 /**
  * @param {object} options
- * @param {string} options.rootDir   仓库根目录（plugins.json 与插件目录都在这里）
- * @param {string} options.stateDir  桥接 state 目录
+ * @param {string} options.rootDir      安装插件目录（`plugins/`）
+ * @param {string} [options.builtinRoot] 内置插件目录（`builtin-plugins/`）
+ * @param {string} options.stateDir     桥接 state 目录
+ * @param {object} options.config       `config.json` 的 `plugins` 段（规范化前的原始对象）
+ * @param {(config: object) => void} options.saveConfig 把插件配置写回 `config.json` 的 `plugins` 段
  * @param {(message: string) => void} options.log
- * @param {object} [options.deps]    { sendToQQ, hasSession, fetch, now, random }
+ * @param {object} [options.deps]       { commandRegistry, memoryRegistry, adapterRegistry, transportRegistry, agentRegistry, sendMessage, hasSession, fetch, now, random }
  */
-export async function createPluginKernel({ rootDir, stateDir, log, config: initialConfig = null, saveConfig = null, deps = {} }) {
+export async function createPluginKernel({ rootDir, builtinRoot = null, stateDir, log, config: initialConfig = null, saveConfig = null, deps = {} }) {
   const logLine = (message) => log?.(message);
-  // P3：插件配置的新家是 config.json 的 plugins 段；老用法（不传 config/saveConfig）仍读写 plugins.json。
-  const loaded = initialConfig
-    ? normalizeConfig(initialConfig)
-    : loadConfig(path.join(rootDir, PLUGIN_CONFIG_FILE));
+  const loaded = normalizeConfig(initialConfig);
   const config = loaded.config;
   const warnings = [...(loaded.warnings ?? [])];
-  if (loaded.error) warnings.push(loaded.error);
+  const builtinDir = builtinRoot ? path.resolve(builtinRoot) : null;
   const persist = (next) => {
-    if (typeof saveConfig === 'function') { saveConfig(next); return; }
-    writeConfigFile(path.join(rootDir, PLUGIN_CONFIG_FILE), next);
+    if (typeof saveConfig !== 'function') throw new Error('插件内核未接线 saveConfig');
+    saveConfig(next);
   };
-  const persistErrorText = () => (typeof saveConfig === 'function' ? '写入 config.json 的 plugins 段失败' : `写入 ${PLUGIN_CONFIG_FILE} 失败`);
+  const persistErrorText = () => '写入 config.json 的 plugins 段失败';
 
   /**
    * 把单个插件的启用状态写回配置（plugins.<id>.enabled）。
@@ -96,7 +96,7 @@ export async function createPluginKernel({ rootDir, stateDir, log, config: initi
    * @returns {{ ok: boolean, changed?: boolean, error?: string }}
    */
   function persistEnabled(id, enabled) {
-    const raw = serializeConfig(config);
+    const raw = structuredClone(config);
     if ((raw.plugins?.[id]?.enabled !== false) === enabled) return { ok: true, changed: false };
     raw.plugins[id] = { ...(raw.plugins[id] ?? {}), enabled };
     const { config: next, warnings } = normalizeConfig(raw);
@@ -110,7 +110,7 @@ export async function createPluginKernel({ rootDir, stateDir, log, config: initi
     return { ok: true, changed: true };
   }
 
-  const auditFile = path.join(stateDir, 'plugin-audit.jsonl');
+  const auditFile = path.join(stateDir, 'plugins', 'audit.jsonl');
   const audit = createAuditLog({
     file: auditFile,
     maxBytes: config.audit.maxBytes,
@@ -142,10 +142,6 @@ export async function createPluginKernel({ rootDir, stateDir, log, config: initi
   // 管理动作串行化：reload 期间不能让另一个 reload/enable 插进来，否则 hookIndex 会被写乱。
   let queue = Promise.resolve();
 
-  function pluginRoot() {
-    return path.join(rootDir, config.dir);
-  }
-
   // ── 文件监听（P2c）─────────────────────────────────────────────
   // 默认关。开启后只重载「变更文件所属的那一个插件」，其余插件不受影响；
   // 同一个插件 500ms 内的多次事件合并成一次重载（编辑器保存经常连发好几个）。
@@ -155,7 +151,7 @@ export async function createPluginKernel({ rootDir, stateDir, log, config: initi
 
   /** 把监听事件的绝对路径翻译成插件 id；不在 plugins/ 下或不是合法 id 的一律忽略。 */
   function pluginIdForEvent(filePath) {
-    return pluginIdFromPath(pluginRoot(), filePath);
+    return pluginIdFromPath(rootDir, filePath);
   }
 
   function stopWatching() {
@@ -169,8 +165,8 @@ export async function createPluginKernel({ rootDir, stateDir, log, config: initi
   function startWatching() {
     if (!config.watch || watcher) return;
     try {
-      watcher = fs.watch(pluginRoot(), { recursive: true }, (_event, filename) => {
-        const id = pluginIdForEvent(path.join(pluginRoot(), String(filename ?? '')));
+      watcher = fs.watch(rootDir, { recursive: true }, (_event, filename) => {
+        const id = pluginIdForEvent(path.join(rootDir, String(filename ?? '')));
         if (!id) return;
         const existing = watchTimers.get(id);
         if (existing) clearTimeout(existing);
@@ -186,7 +182,7 @@ export async function createPluginKernel({ rootDir, stateDir, log, config: initi
         logLine(`⚠️ [plugins] 文件监听出错，已停止（后续只能手动重载）：${error?.message ?? error}`);
         stopWatching();
       });
-      logLine(`[plugins] 文件监听已开启（${config.dir}，默认关，仅开发时建议开）`);
+      logLine(`[plugins] 文件监听已开启（${rootDir}，默认关，仅开发时建议开）`);
     } catch (error) {
       watcher = null;
       logLine(`⚠️ [plugins] 文件监听不可用，已降级为手动重载：${error?.message ?? error}`);
@@ -204,6 +200,7 @@ export async function createPluginKernel({ rootDir, stateDir, log, config: initi
       id,
       name: previous?.name ?? id,
       version: previous?.version ?? null,
+      builtin: previous?.builtin ?? false,
       status: 'invalid',
       error: null,
       manifest: null,
@@ -241,16 +238,12 @@ export async function createPluginKernel({ rootDir, stateDir, log, config: initi
     }
   }
 
-  /** 把 persona 注册真正落到注册表（manifest 声明的 provider 白名单也在这里判）。 */
+  /** 把 persona 注册真正落到注册表（config.json 里 plugins.persona.providers 的白名单也在这里判）。 */
   function commitPersona(provider, pluginId) {
-    const wanted = config.persona.provider;
-    // 白名单可以是单个 id，也可以是数组：数组表示「这些 provider 都可以列目录」，
-    // 注入仍然只认最后注册（或第一个）那个，由注册表自己决定。
-    const allowed = Array.isArray(wanted)
-      ? wanted.filter((item) => typeof item === 'string' && item.trim()).map((item) => item.trim())
-      : (typeof wanted === 'string' && wanted.trim() ? [wanted.trim()] : []);
+    const allowed = config.persona.providers;
+    // 空数组 = 所有注册成功的 provider 都可用；列了 id 就只有列表里的，其余忽略并记日志。
     if (allowed.length && !allowed.includes(String(provider?.id))) {
-      logLine(`[plugins] ${pluginId} 的人格 provider "${provider?.id}" 未在 plugins.json 的 persona.provider 中启用，已忽略`);
+      logLine(`[plugins] ${pluginId} 的人格 provider "${provider?.id}" 未在 config.json 的 plugins.persona.providers 中启用，已忽略`);
       return;
     }
     persona.register(provider, pluginId);
@@ -352,8 +345,8 @@ export async function createPluginKernel({ rootDir, stateDir, log, config: initi
    * 关键点：钩子与 persona 都先收在 `pending` 里，**不碰全局索引**；调用方确认成功后再 commit。
    * 这样 reload 失败时旧实例原封不动，persona 也不会被半成品 provider 顶掉。
    */
-  async function buildInstance(dirName) {
-    const pluginDir = path.join(pluginRoot(), dirName);
+  async function buildInstance(dirName, { builtin = false } = {}) {
+    const pluginDir = path.join(builtin && builtinDir ? builtinDir : rootDir, dirName);
     const manifestFile = path.join(pluginDir, 'plugin.json');
 
     let raw;
@@ -371,7 +364,7 @@ export async function createPluginKernel({ rootDir, stateDir, log, config: initi
 
     // 启用状态只有一份：配置里的 plugins.<id>.enabled（启停动作会先把它写回去）。
     if (config.plugins[dirName]?.enabled === false) {
-      return { ok: true, status: 'disabled', manifest, hooks: [], personas: [], memories: [], dispose: null };
+      return { ok: true, status: 'disabled', builtin, manifest, hooks: [], personas: [], memories: [], dispose: null };
     }
 
     let mainPath;
@@ -413,7 +406,7 @@ export async function createPluginKernel({ rootDir, stateDir, log, config: initi
           let prepared = definition;
           if (definition && typeof definition.template === 'string') {
             try {
-              const text = fs.readFileSync(path.join(pluginRoot(), pluginId, definition.template), 'utf8');
+              const text = fs.readFileSync(path.join(pluginDir, definition.template), 'utf8');
               prepared = { ...definition, render: () => text.trim() };
             } catch (error) {
               logLine(`⚠️ [plugins] ${pluginId} 读取块模板 ${definition.template} 失败：${error?.message ?? error}`);
@@ -534,7 +527,7 @@ export async function createPluginKernel({ rootDir, stateDir, log, config: initi
       return { ok: false, error: `插件提示词声明与实际注册不一致：${problems.join('；')}`, manifest };
     }
 
-    return { ok: true, status: 'active', manifest, hooks: pending.hooks, personas: pending.personas, commands: pending.commands, blocks: pending.blocks, decorations: pending.decorations, overrides: pending.overrides, taskTypes: pending.taskTypes, memories: pending.memories, adapters: pending.adapters, transports: pending.transports, agentProviders: pending.agentProviders, dispose };
+    return { ok: true, status: 'active', builtin, manifest, hooks: pending.hooks, personas: pending.personas, commands: pending.commands, blocks: pending.blocks, decorations: pending.decorations, overrides: pending.overrides, taskTypes: pending.taskTypes, memories: pending.memories, adapters: pending.adapters, transports: pending.transports, agentProviders: pending.agentProviders, dispose };
   }
 
   /** 提交实例：替换元数据、挂钩子、注册 provider。调用前必须已经 dispose 旧实例。 */
@@ -542,6 +535,7 @@ export async function createPluginKernel({ rootDir, stateDir, log, config: initi
     entry.manifest = desc.manifest;
     entry.name = desc.manifest.name;
     entry.version = desc.manifest.version;
+    entry.builtin = desc.builtin === true;
     entry.status = desc.status;
     entry.error = null;
     entry.hooks = [];
@@ -659,12 +653,13 @@ export async function createPluginKernel({ rootDir, stateDir, log, config: initi
     }
   }
 
-  async function loadOne(dirName) {
-    const desc = await buildInstance(dirName);
+  async function loadOne(dirName, { builtin = false } = {}) {
+    const desc = await buildInstance(dirName, { builtin });
     const entry = createEntry(dirName, entryById.get(dirName));
     if (!desc.ok) {
       entry.status = 'invalid';
       entry.error = desc.error;
+      entry.builtin = builtin;
       entry.manifest = desc.manifest ?? null;
       entry.updatedAt = isoNow();
       audit.append('error', { plugin: dirName, error: entry.error });
@@ -682,6 +677,7 @@ export async function createPluginKernel({ rootDir, stateDir, log, config: initi
       id: entry.id,
       name: entry.name,
       version: entry.version,
+      builtin: entry.builtin === true,
       description: entry.manifest?.description ?? '',
       permissions: [...(entry.manifest?.permissions ?? [])],
       status: entry.status,
@@ -727,32 +723,51 @@ export async function createPluginKernel({ rootDir, stateDir, log, config: initi
   async function init() {
     for (const warning of warnings) logLine(`⚠️ [plugins] ${warning}`);
     if (!config.enabled) {
-      logLine('[plugins] 已在 plugins.json 中禁用，不加载任何插件');
+      logLine('[plugins] 已在 config.json 的 plugins.enabled 中禁用，不加载任何插件');
       return;
     }
 
-    let names;
-    try {
-      names = fs.readdirSync(pluginRoot(), { withFileTypes: true })
-        // 跳过暂存目录（.staging-*）：安装中途崩掉时残留的目录不能被当成插件扫描。
-        .filter((dirent) => dirent.isDirectory() && !dirent.name.startsWith('.'))
-        .map((dirent) => dirent.name)
-        .sort();
-    } catch (error) {
-      if (error?.code === 'ENOENT') {
-        logLine(`[plugins] 插件目录不存在（${config.dir}），跳过`);
-        return;
+    // plugins/ 是运行时目录：第一次启动时建出来，免得安装或监听因为目录缺失而失败。
+    fs.mkdirSync(rootDir, { recursive: true });
+
+    const discovered = [];
+    for (const [root, builtin] of [[builtinDir, true], [rootDir, false]]) {
+      if (!root) continue;
+      let names;
+      try {
+        names = fs.readdirSync(root, { withFileTypes: true })
+          // 隐藏目录一律不扫：暂存在 state/_staging，这里剩下的都是真插件。
+          .filter((dirent) => dirent.isDirectory() && !dirent.name.startsWith('.'))
+          .map((dirent) => dirent.name)
+          .sort();
+      } catch (error) {
+        if (error?.code === 'ENOENT') {
+          logLine(`[plugins] 插件目录不存在（${root}），跳过`);
+          continue;
+        }
+        throw error;
       }
-      throw error;
+      for (const name of names) discovered.push({ name, builtin });
     }
 
-    if (names.length > config.limits.maxPlugins) {
-      logLine(`⚠️ [plugins] 插件目录有 ${names.length} 个，超过上限 ${config.limits.maxPlugins}，其余忽略`);
-      names = names.slice(0, config.limits.maxPlugins);
+    // 同一个 id 出现在两个目录时以内置为准：安装目录里的那份不加载，也不删（留给用户自己处理）。
+    const seen = new Set();
+    let picked = [];
+    for (const item of discovered) {
+      if (seen.has(item.name)) {
+        logLine(`⚠️ [plugins] 插件 id "${item.name}" 重复，忽略${item.builtin ? '内置' : '安装'}目录里的这一份`);
+        continue;
+      }
+      seen.add(item.name);
+      picked.push(item);
+    }
+    if (picked.length > config.limits.maxPlugins) {
+      logLine(`⚠️ [plugins] 共发现 ${picked.length} 个插件，超过上限 ${config.limits.maxPlugins}，其余忽略`);
+      picked = picked.slice(0, config.limits.maxPlugins);
     }
 
-    for (const name of names) {
-      await loadOne(name);
+    for (const item of picked) {
+      await loadOne(item.name, { builtin: item.builtin });
     }
     startWatching();
   }
@@ -1006,13 +1021,14 @@ export async function createPluginKernel({ rootDir, stateDir, log, config: initi
       : null;
     return {
       enabled: config.enabled,
-      dir: config.dir,
+      dir: rootDir,
+      builtinDir,
       watch: config.watch,
       watching: Boolean(watcher),
       filters: { inbound: config.filters.inbound },
       install: { enabled: config.install.enabled, maxBytes: config.install.maxBytes },
       limits: { ...config.limits },
-      audit: { enabled: config.audit.enabled, file: 'state/plugin-audit.jsonl', maxBytes: config.audit.maxBytes, keep: config.audit.keep },
+      audit: { enabled: config.audit.enabled, file: path.relative(path.dirname(rootDir), auditFile), maxBytes: config.audit.maxBytes, keep: config.audit.keep },
       // provider 的基本信息平铺在 persona 下（控制台不用再往下挖一层），但不再保留一份嵌套副本。
       persona: personaInfo,
       promptBlocks: promptBlockRegistry.status(),
@@ -1033,7 +1049,7 @@ export async function createPluginKernel({ rootDir, stateDir, log, config: initi
       config: entry.config,
       configSchema: entry.manifest?.configSchema ?? null,
       source: {
-        dir: path.join(config.dir, id),
+        dir: path.join(entry.builtin && builtinDir ? builtinDir : rootDir, id),
         main: entry.manifest?.main ?? null,
       },
       audit: readAuditTail().filter((item) => item.plugin === id).slice(-20),
@@ -1042,10 +1058,12 @@ export async function createPluginKernel({ rootDir, stateDir, log, config: initi
 
   async function doReload(id) {
     const existing = entryById.get(id);
-    if (!existing && !fs.existsSync(path.join(pluginRoot(), id, 'plugin.json'))) {
+    const installed = path.join(rootDir, id, 'plugin.json');
+    const inBuiltin = Boolean(builtinDir && fs.existsSync(path.join(builtinDir, id, 'plugin.json')));
+    if (!existing && !inBuiltin && !fs.existsSync(installed)) {
       return { ok: false, error: `插件不存在: ${id}` };
     }
-    const desc = await buildInstance(id);
+    const desc = await buildInstance(id, { builtin: existing ? existing.builtin === true : inBuiltin });
     if (!desc.ok) {
       if (existing) {
         existing.error = desc.error;
@@ -1067,14 +1085,15 @@ export async function createPluginKernel({ rootDir, stateDir, log, config: initi
 
   /** 安装：暂存 → 读清单 → 校验 → 原子改名到 plugins/<id> → 加载；任何一步失败都回滚。 */
   async function doInstall({ kind, source }) {
-    if (!config.enabled) return { ok: false, error: '插件内核已在 plugins.json 中禁用' };
-    if (!config.install.enabled) return { ok: false, error: '安装已在 plugins.json 中关闭（install.enabled=false）' };
+    if (!config.enabled) return { ok: false, error: '插件内核已在 config.json 的 plugins.enabled 中禁用' };
+    if (!config.install.enabled) return { ok: false, error: '安装已在 config.json 的 plugins.install.enabled 中关闭' };
 
+    const stagingRoot = path.join(stateDir, '_staging');
     let staged;
     try {
       staged = kind === 'zip'
-        ? stageFromZip({ pluginsDir: pluginRoot(), buffer: source, maxBytes: config.install.maxBytes })
-        : stageFromDirectory({ pluginsDir: pluginRoot(), sourcePath: source, maxBytes: config.install.maxBytes });
+        ? stageFromZip({ stagingRoot, buffer: source, maxBytes: config.install.maxBytes })
+        : stageFromDirectory({ stagingRoot, sourcePath: source, maxBytes: config.install.maxBytes });
     } catch (error) {
       const message = error?.message ?? String(error);
       audit.append('install-failed', { plugin: null, error: message });
@@ -1094,8 +1113,8 @@ export async function createPluginKernel({ rootDir, stateDir, log, config: initi
       if (!PLUGIN_ID_RE.test(id)) throw new Error(`plugin.json 的 id 不合法：${id || '(空)'}`);
       const checked = validateManifest(raw, id);
       if (!checked.ok) throw new Error(`清单校验失败：${checked.errors.join('；')}`);
-      const target = path.join(pluginRoot(), id);
-      if (fs.existsSync(target)) throw new Error(`插件 "${id}" 已存在`);
+      const target = path.join(rootDir, id);
+      if (fs.existsSync(target) || (builtinDir && fs.existsSync(path.join(builtinDir, id)))) throw new Error(`插件 "${id}" 已存在`);
 
       fs.renameSync(staged.dir, target);
       installedId = id;
@@ -1112,7 +1131,7 @@ export async function createPluginKernel({ rootDir, stateDir, log, config: initi
       const message = error?.message ?? String(error);
       if (installedId) {
         try {
-          moveDirToTrash({ pluginsDir: pluginRoot(), trashRoot: path.join(stateDir, '_trash'), id: installedId });
+          moveDirToTrash({ sourceDir: path.join(rootDir, installedId), trashRoot: path.join(stateDir, '_trash') });
         } catch (rollbackError) {
           logLine(`⚠️ [plugins] 回滚 ${installedId} 失败：${rollbackError?.message ?? rollbackError}`);
         }
@@ -1129,13 +1148,14 @@ export async function createPluginKernel({ rootDir, stateDir, log, config: initi
   async function doUninstall(id) {
     if (!PLUGIN_ID_RE.test(id)) return { ok: false, error: `非法插件 id：${id}` };
     const entry = entryById.get(id);
-    const dir = path.join(pluginRoot(), id);
+    if (entry?.builtin) return { ok: false, error: '内置插件不能卸载' };
+    const dir = path.join(rootDir, id);
     if (!entry && !fs.existsSync(dir)) return { ok: false, error: `插件不存在: ${id}` };
 
     let trashPath = null;
     if (fs.existsSync(dir)) {
       try {
-        trashPath = moveDirToTrash({ pluginsDir: pluginRoot(), trashRoot: path.join(stateDir, '_trash'), id });
+        trashPath = moveDirToTrash({ sourceDir: dir, trashRoot: path.join(stateDir, '_trash') });
       } catch (error) {
         const message = `移动插件目录失败：${error?.message ?? error}`;
         audit.append('uninstall-failed', { plugin: id, error: message });
@@ -1148,7 +1168,7 @@ export async function createPluginKernel({ rootDir, stateDir, log, config: initi
       if (index >= 0) entries.splice(index, 1);
       entryById.delete(id);
     }
-    const relativeTrash = trashPath ? path.relative(rootDir, trashPath) : null;
+    const relativeTrash = trashPath ? path.relative(stateDir, trashPath) : null;
     audit.append('uninstall', { plugin: id, detail: relativeTrash });
     logLine(`[plugins] 已卸载 ${id}${relativeTrash ? `（移到 ${relativeTrash}）` : ''}`);
     return { ok: true, id, trash: relativeTrash };
@@ -1208,7 +1228,7 @@ export async function createPluginKernel({ rootDir, stateDir, log, config: initi
     enable(id) {
       const key = String(id);
       return withLock(async () => {
-        if (!config.enabled) return { ok: false, error: '插件内核已在 plugins.json 中禁用' };
+        if (!config.enabled) return { ok: false, error: '插件内核已在 config.json 的 plugins.enabled 中禁用' };
         const persisted = persistEnabled(key, true);
         if (!persisted.ok) return { ok: false, error: persisted.error };
         const existing = entryById.get(key);
@@ -1257,13 +1277,13 @@ export async function createPluginKernel({ rootDir, stateDir, log, config: initi
 
     /**
      * 控制台改配置：只接受白名单字段（watch / filters.inbound / limits / install.enabled /
-     * persona.provider），校验失败整份不落盘。
-     * 生效边界：watch、filters、limits、install 立即生效；persona.provider 需重启。
+     * persona.providers），校验失败整份不落盘。
+     * 生效边界：watch、filters、limits、install 立即生效；persona.providers 在下一次插件重载时生效。
      * 插件启停不从这里走：enable/disable 自己写 plugins.<id>.enabled。
      */
     /**
-     * 写单个插件的 config（plugins.json → plugins.<id>.config）。
-     * 有 configSchema 时先填默认值并按 schema 校验；没有 schema 的旧插件原样透传。
+     * 写单个插件的 config（config.json 的 plugins.<id>.config）。
+     * 有 configSchema 时先填默认值并按 schema 校验；没有 schema 的插件原样透传。
      * 写完默认重载该插件；禁用中的插件只落盘、不启动。
      */
     async updatePluginConfig(id, patch = {}, { reload = true } = {}) {
@@ -1274,7 +1294,7 @@ export async function createPluginKernel({ rootDir, stateDir, log, config: initi
       const merged = { ...(isPlainObject(entry.config) ? entry.config : {}), ...patch };
       const applied = applyPluginConfig(schema, merged);
       if (!applied.ok) return { ok: false, error: applied.errors.join('；'), errors: applied.errors };
-      const raw = serializeConfig(config);
+      const raw = structuredClone(config);
       raw.plugins[id] = { ...(raw.plugins[id] ?? {}), config: applied.value };
       const { config: next, warnings } = normalizeConfig(raw);
       if (warnings.length) return { ok: false, error: warnings.join('；'), warnings };
@@ -1309,7 +1329,7 @@ export async function createPluginKernel({ rootDir, stateDir, log, config: initi
 
     async updateSettings(patch = {}) {
       if (!isPlainObject(patch)) return { ok: false, error: '请求体必须是对象' };
-      const raw = serializeConfig(config);
+      const raw = structuredClone(config);
       if (patch.watch !== undefined) raw.watch = patch.watch;
       if (isPlainObject(patch.filters) && patch.filters.inbound !== undefined) raw.filters.inbound = patch.filters.inbound;
       if (isPlainObject(patch.limits)) {
@@ -1318,13 +1338,12 @@ export async function createPluginKernel({ rootDir, stateDir, log, config: initi
         }
       }
       if (isPlainObject(patch.install) && patch.install.enabled !== undefined) raw.install.enabled = patch.install.enabled;
-      if (isPlainObject(patch.persona) && patch.persona.provider !== undefined) raw.persona.provider = patch.persona.provider;
+      if (isPlainObject(patch.persona) && patch.persona.providers !== undefined) raw.persona.providers = patch.persona.providers;
 
       const { config: next, warnings } = normalizeConfig(raw);
       if (warnings.length) return { ok: false, error: warnings.join('；'), warnings };
-      const file = path.join(rootDir, PLUGIN_CONFIG_FILE);
       try {
-        writeConfigFile(file, next);
+        persist(next);
       } catch (error) {
         return { ok: false, error: `${persistErrorText()}：${error?.message ?? error}` };
       }
@@ -1337,7 +1356,7 @@ export async function createPluginKernel({ rootDir, stateDir, log, config: initi
       }
       const restartRequired = Boolean(patch.persona);
       audit.append('settings', { detail: Object.keys(patch).join(',') });
-      return { ok: true, config: serializeConfig(config), restartRequired, warnings: [] };
+      return { ok: true, config: structuredClone(config), restartRequired, warnings: [] };
     },
 
     config,

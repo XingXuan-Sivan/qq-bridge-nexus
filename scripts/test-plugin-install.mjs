@@ -40,10 +40,11 @@ function manifest(overrides = {}) {
 function makeRoot(config = {}) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'plugin-install-'));
   fs.mkdirSync(path.join(root, 'plugins'), { recursive: true });
+  fs.mkdirSync(path.join(root, 'builtin-plugins'), { recursive: true });
   fs.mkdirSync(path.join(root, 'state'), { recursive: true });
   fs.writeFileSync(
-    path.join(root, 'plugins.json'),
-    JSON.stringify({ audit: { enabled: true }, install: { enabled: true, maxBytes: 2 * 1024 * 1024 }, ...config }, null, 2),
+    path.join(root, 'config.json'),
+    JSON.stringify({ plugins: { audit: { enabled: true }, install: { enabled: true, maxBytes: 2 * 1024 * 1024 }, ...config } }, null, 2),
   );
   return root;
 }
@@ -96,10 +97,15 @@ function buildZip(entries) {
 }
 
 async function bootKernel(root) {
+  const file = path.join(root, 'config.json');
+  const read = () => JSON.parse(fs.readFileSync(file, 'utf8'));
   const kernel = await createPluginKernel({
-    rootDir: root,
+    rootDir: path.join(root, 'plugins'),
+    builtinRoot: path.join(root, 'builtin-plugins'),
     stateDir: path.join(root, 'state'),
     log: () => {},
+    config: read().plugins ?? null,
+    saveConfig: (next) => fs.writeFileSync(file, JSON.stringify({ ...read(), plugins: next }, null, 2)),
     deps: {},
   });
   await kernel.init();
@@ -215,12 +221,12 @@ test('卸载：先 dispose，目录移到 state/_trash，不硬删', async () =>
     assert.equal(result.ok, true, result.error);
     assert.equal(fs.existsSync(path.join(root, 'plugins', 'gone')), false);
     assert.ok(result.trash, '应返回 trash 相对路径');
-    const trashDir = path.join(root, result.trash);
+    const trashDir = path.join(root, 'state', result.trash);
     assert.equal(fs.existsSync(path.join(trashDir, 'plugin.json')), true);
     assert.equal(kernel.status().plugins.some((p) => p.id === 'gone'), false);
 
-    // 插件自己的 dispose 在卸载时被调用过（state/plugins/gone/ 下应有写入）。
-    const auditFile = path.join(root, 'state', 'plugin-audit.jsonl');
+    // 插件自己的 dispose 在卸载时被调用过（审计里应有 uninstall 记录）。
+    const auditFile = path.join(root, 'state', 'plugins', 'audit.jsonl');
     assert.match(fs.readFileSync(auditFile, 'utf8'), /"uninstall"/);
   } finally {
     await kernel.shutdown();

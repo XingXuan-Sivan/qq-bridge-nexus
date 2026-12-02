@@ -42,7 +42,7 @@ import { createSnowlumaHealth } from './upstream/snowluma-health.mjs';
 import { resolveConnectionUpdate } from './upstream/snowluma-conn-update.mjs';
 import { hardenDir, manualDirCommand } from './state-acl.mjs';
 // HTTP 边界（docs/spec/HTTP_BOUNDARY.md）：安全响应头集中一处，静态资源守卫在 src/http/static.mjs。
-import { SECURITY_HEADERS } from './http/security.mjs';
+import { SECURITY_HEADERS, pluginAssetHeaders } from './http/security.mjs';
 import {
   HSTS_HEADER,
   createAuthThrottle,
@@ -5963,7 +5963,8 @@ let mediaSweepTimer = null;
           sendJson({ ok: false, error: '资源不存在' }, 404);
           return;
         }
-        res.writeHead(200, { 'content-type': asset.mime, 'cache-control': 'no-store', ...SECURITY_HEADERS });
+          // 插件页面要被控制台的同源 iframe 打开，不能用默认的 frame-ancestors 'none'。
+          res.writeHead(200, pluginAssetHeaders(asset.mime));
         res.end(asset.bytes);
         return;
       }
@@ -6582,7 +6583,8 @@ let mediaSweepTimer = null;
           }
           const asset = plugins.readAsset(pluginId, url.searchParams.get('path') ?? '');
           if (!asset) { sendJson({ ok: false, error: '资源不存在' }, 404); return; }
-          res.writeHead(200, { 'content-type': asset.mime, 'cache-control': 'no-store', ...SECURITY_HEADERS });
+            // 插件页面要被控制台的同源 iframe 打开，不能用默认的 frame-ancestors 'none'。
+          res.writeHead(200, pluginAssetHeaders(asset.mime));
           res.end(asset.bytes);
           return;
         }

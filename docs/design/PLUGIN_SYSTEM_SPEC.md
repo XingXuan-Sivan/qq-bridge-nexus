@@ -367,7 +367,7 @@ createPluginKernel({
 
 标签顺序：概览 / 配置 / 说明 / 界面；后两个仅在 `hasDetail` / `console` 存在时出现。
 - 说明：`GET /api/plugins/:id/detail` → `renderMarkdown(container, text, { onResolveImage })`；`onResolveImage` 把相对路径换成 `/api/plugins/:id/asset?path=` 的 blob URL（`apiBlob` 带令牌取字节）。
-- 界面：`<iframe src="/console-ext/<id>/<console>">`，`class="ext-frame"`，`sandbox="allow-scripts allow-same-origin allow-forms"`。
+- 界面：`<iframe class="ext-frame" src="/console-ext/<id>/<console>">`，同源、不加 `sandbox`（插件即受信任代码）；页面 HTML 走 `pluginAssetHeaders()`，即 `X-Frame-Options: SAMEORIGIN` + `frame-ancestors 'self'` + 允许内联样式/脚本，否则同源 iframe 会被 §3 的默认头挡掉。
 - 配置表单的说明文案删除「写入 plugins.json」，改为「保存后写入 `config.json` 的 `plugins` 段」。
 
 ### 9.3 组件

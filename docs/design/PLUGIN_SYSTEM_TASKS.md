@@ -226,6 +226,7 @@
 | D-41 | B6 | `docs/spec/PLATFORM_DECOUPLING.md` §5 的权限表与宿主 API 整段替换为 13 项新名与 `ctx.transport` | 该文件是平台解耦的现行契约，留着旧权限表会与新内核打架 | 同时把 B6 批次表里的 `ctx.userPlatforms` 与「别名」表述改掉 | 已修 |
 | D-42 | 验收 | `canUpdate` 改为 `git rev-list --count HEAD..<ref> > 0`，`latest` 只作展示 | 重启后实测本地已领先远端（0.5.0 对 0.4.3），旧的「版本号不相等就可更新」会给出一个降级方向的更新 | 同步改 `src/lib/system-update.mjs`、spec §8 与测试 | 已修 |
 | D-43 | 验收 | soulkit 两个插件不再算内置：留在 `plugins/` 且不入库；`builtin-plugins/` 只留 `.gitkeep`，留给阶段② | 用户指出它们不是内置插件，内置目录不得擅自删除或清空 | 内核的双目录机制与「内置不可卸载」规则保留；`scripts/test-soulkit-{memory,persona}.mjs` 因插件出库而删除，`test:plugin` 与 `test-audit` 清单同批去掉 | 已修 |
+| D-44 | 验收 | 插件自带页面在控制台 iframe 里显示「拒绝连接」：/console-ext/ 的 HTML 也带了 rame-ancestors 'none' 与 X-Frame-Options: DENY | 插件页面必须由同源 iframe 打开（页面用 localStorage.consoleToken 调 /plugin-api） | 新增 pluginAssetHeaders(mime)：HTML 给 SAMEORIGIN + rame-ancestors 'self' + 允许内联，其它资源维持原口径；	est-http-boundary 加断言 | 已记录 |
 
 ## 4 复核遗留（未决）
 

@@ -101,6 +101,10 @@ export const SECURITY_HEADERS = {
 
 控制台持有 `x-console-token`，被任何站点 iframe 嵌套都可能被点击劫持。两个头同时给，兼容老浏览器。
 
+### 唯一例外：插件自带页面（`/console-ext/<id>/…`）
+
+插件页面由控制台用**同源 iframe**打开（`#ext/<id>` 与详情页「界面」标签），所以它的 HTML 响应换成 `pluginAssetHeaders(mime)`：`X-Frame-Options: SAMEORIGIN` + `frame-ancestors 'self'`，并允许内联 `style`/`script`（页面是作者包内的自包含整页文档）。其它资源（css/js/png…）仍走 `SECURITY_HEADERS`，嵌入一律 DENY。插件不设沙箱是本项目的既定口径（插件即受信任代码），这个例外不改变「除插件页外一律不许嵌入」。
+
 ---
 
 ## 4. 路由与刷新语义（前端契约）
@@ -150,22 +154,22 @@ export const SECURITY_HEADERS = {
 - 主题仍是 `:root` 浅色 + `[data-theme="dark"]`；终端配色只在 `:root` 定义、深色块不覆盖（终端恒深底）。
 - `public/control-center/app.css` 不再有 `:root`、不再用 `prefers-color-scheme`；控制中心 `index.html` 先加载 `/shared/theme-boot.js` 与 `/shared/tokens.css`，再加载自己的 `app.css`。
 
-### 插件 UI（未来契约，先定边界）
+### 插件 UI（现行契约）
 
-插件若要在控制台里出界面，**一律 iframe 沙箱**：
+插件在包内提供整页文档（`files.console`），控制台用**同源 iframe** 打开 `/console-ext/<id>/<files.console>`，「界面」标签与侧栏 `#ext/<id>` 是同一个页面：
 
 ```html
-<iframe sandbox="allow-scripts" src="/plugin-ui/<id>/"></iframe>
+<iframe class="ext-frame" title="插件页面" src="/console-ext/<id>/console/index.html"></iframe>
 ```
 
-- 不给 `allow-same-origin`（插件脚本拿不到宿主 cookie/localStorage/token）；
-- 通信只走 `postMessage`，协议版本化（`{v:1, type, payload}`），宿主侧对消息做白名单校验；
-- 插件 CSS 只作用于自己的 iframe 文档，**禁止**通过注入 `<style>` 影响宿主；
-- 插件 UI 的资源同样走 §1 的静态守卫（前缀 `/plugin-ui/<id>/`）。
+- 同源、不加 `sandbox`：页面用 `localStorage.consoleToken` 调 `/plugin-api/<id>/…`，与宿主同一份令牌；插件即受信任代码，本项目的权限模型不靠浏览器沙箱（见 `PLUGIN_KERNEL.md` 的权限表）；
+- 响应头按 §3 的例外给：HTML 是 `frame-ancestors 'self'` + `X-Frame-Options: SAMEORIGIN`，其它资源仍 `DENY`；
+- 插件页面的样式只作用于自己的文档，不会污染宿主（iframe 是浏览器强制的边界）；
+- 资源一律走 §1 的静态守卫：前缀 `/console-ext/<id>/`，扩展名白名单、只读已加载插件的目录、路径不许越界。
 
 ### 为什么不用「同一个文档 + 命名空间前缀」
 
-命名空间靠自觉，一次 `body{...}` 就污染全局；iframe 是浏览器强制的边界，代价只是多一次 postMessage。
+命名空间靠自觉，一次 `body{...}` 就污染全局；iframe 是浏览器强制的边界，代价只是多一次同源通信。
 
 ---
 

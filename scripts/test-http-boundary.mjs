@@ -7,7 +7,7 @@ import path from 'node:path';
 import test from 'node:test';
 
 import { resolveStaticPath, serveStaticFile, sendNotFound, STATIC_MIME } from '../src/http/static.mjs';
-import { SECURITY_HEADERS } from '../src/http/security.mjs';
+import { SECURITY_HEADERS, pluginAssetHeaders } from '../src/http/security.mjs';
 
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'qqb-http-'));
 fs.mkdirSync(path.join(root, 'js'), { recursive: true });
@@ -114,6 +114,20 @@ test('serveStaticFile 带安全头，失败与未知端点都是 404', () => {
   sendNotFound(notFound);
   assert.equal(notFound.calls[0].status, 404);
   assert.equal(JSON.parse(notFound.calls[1].body).ok, false);
+});
+
+test('插件包内资源：HTML 允许被控制台同源 iframe 打开，其它资源仍禁止嵌入', () => {
+  const html = pluginAssetHeaders('text/html; charset=utf-8');
+  assert.equal(html['X-Frame-Options'], 'SAMEORIGIN');
+  assert.match(html['Content-Security-Policy'], /frame-ancestors 'self'/);
+  assert.equal(html['Content-Security-Policy'].includes("frame-ancestors 'none'"), false);
+  // 页面是作者包内的自包含整页文档，允许内联样式/脚本；但仍不许外链与对象嵌入。
+  assert.match(html['Content-Security-Policy'], /object-src 'none'/);
+  assert.match(html['Content-Security-Policy'], /default-src 'self'/);
+
+  const script = pluginAssetHeaders('text/javascript; charset=utf-8');
+  assert.equal(script['X-Frame-Options'], 'DENY');
+  assert.equal(script['Content-Security-Policy'], SECURITY_HEADERS['Content-Security-Policy']);
 });
 
 test('清理夹具', () => {

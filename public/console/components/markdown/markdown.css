@@ -55,7 +55,7 @@
   white-space:nowrap
 }
 
-/* 代码块：外框 + 标题栏（语言名 / 复制）由 markdown.js 拼出来 */
+/* 代码块：整块一个底色，语言名与复制按钮浮在顶部同一底上，不再单独画一条标题行 */
 .markdown-body .code-block {
   margin:12px 0;
   background:var(--surface-sunken);
@@ -69,9 +69,7 @@
   align-items:center;
   justify-content:space-between;
   gap:10px;
-  padding:6px 10px;
-  background:var(--surface-chip);
-  border-bottom:1px solid var(--border-subtle)
+  padding:8px 12px 0
 }
 
 .markdown-body .code-lang {
@@ -86,16 +84,17 @@
   padding:2px 8px;
   font-size:11px;
   line-height:1.5;
-  color:var(--muted);
-  background:var(--surface);
-  border:1px solid var(--border);
+  color:var(--muted-soft);
+  background:none;
+  border:1px solid transparent;
   border-radius:4px;
   cursor:pointer
 }
 
 .markdown-body .code-copy:hover {
   color:var(--accent);
-  border-color:var(--accent-border-soft)
+  background:var(--surface-chip);
+  border-color:var(--border)
 }
 
 .markdown-body .code-copy.is-copied {
@@ -112,9 +111,9 @@
   pointer-events:none
 }
 
-.markdown-body pre {
+.markdown-body .code-block pre {
   margin:0;
-  padding:12px 14px;
+  padding:6px 14px 14px;
   background:none;
   border:none;
   overflow:auto

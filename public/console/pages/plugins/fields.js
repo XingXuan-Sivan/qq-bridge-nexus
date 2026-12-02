@@ -2,18 +2,16 @@
 // 页面只留三张卡的说明与宿主；控件全在这里生成，id 与迁移前保持一致（page.js 按 id 取值）。
 // 开关是 <button role="switch">，渲染后由页面统一 bindSwitches，读写走 getSwitch/setSwitch。
 import { tag } from '../../components/tag/tag.js';
+import { tableToolbarHtml } from '../../components/table/table.js';
 
-const TOOLBAR = [
-  {
-    type: 'action',
-    items: [
-      { id: 'pluginsRefresh', label: '刷新' },
-      { id: 'pluginsReloadAll', label: '全部重载' },
-    ],
-    status: 'pluginsMeta',
-    statusText: '加载中…',
-  },
-];
+// 工具栏统一由表格组件生成：刷新 / 搜索 / 全部重载同在一行，与人格、命令等列表页同构。
+const TOOLBAR_HTML = tableToolbarHtml({
+  refresh: { label: '刷新', attrs: { id: 'pluginsRefresh' } },
+  search: { id: 'pluginSearch', placeholder: '搜索插件名或标签…' },
+  meta: '加载中…',
+  metaId: 'pluginsMeta',
+  actions: '<button class="btn" type="button" id="pluginsReloadAll">全部重载</button>',
+});
 
 const RUNTIME_FIELDS = [
   { type: 'switch', name: 'pluginFilterInbound', label: '入站过滤', hint: '打开后，申请了 inbound:filter 的插件可以丢弃或改写消息，改完立即生效。' },
@@ -56,13 +54,8 @@ export function pluginStatusTag(status) {
   return tag(meta.label, { type: meta.type });
 }
 
-const SEARCH_HTML = `<div class="row">
-  <input type="search" class="search-box search-box--w240" id="pluginSearch" placeholder="搜索插件名或标签…" aria-label="搜索插件" autocomplete="off">
-</div>`;
-
 export const PLUGINS_FIELDS = {
-  toolbar: { fields: TOOLBAR },
-  search: { html: SEARCH_HTML },
+  toolbar: { html: TOOLBAR_HTML },
   list: { html: '<div id="pluginsList" class="tile-list">加载中…</div>' },
   runtime: { fields: RUNTIME_FIELDS },
   install: { html: INSTALL_HTML },

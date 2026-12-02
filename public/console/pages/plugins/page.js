@@ -32,9 +32,8 @@ function listCardsHtml() {
   return [
     cardHtml({
       title: '桥接插件',
-      description: '可以启用 / 停用 / 重载单个插件，启用状态会写回 config.json 的 <code>plugins</code> 段、重启后保持；改配置进卡片上的「配置」。内置插件在 <code>builtin-plugins/&lt;id&gt;/</code>，安装的插件在 <code>plugins/&lt;id&gt;/</code>；清单格式与权限见 <code>docs/spec/PLUGIN_KERNEL.md</code>。',
-      body: `<div data-plugins-fields="search"></div>
-      <div data-plugins-fields="toolbar"></div>
+      description: '可以启用 / 停用 / 重载单个插件，启用状态会写回 config.json 的 <code>plugins</code> 段、重启后保持；改配置进卡片上的「配置」。插件装在 <code>plugins/&lt;id&gt;/</code>；清单格式与权限见 <code>docs/spec/PLUGIN_KERNEL.md</code>。',
+      body: `<div data-plugins-fields="toolbar"></div>
       <div data-plugins-fields="list"></div>`,
     }),
     cardHtml({
@@ -131,31 +130,40 @@ function paint({ sub = '', tab = '' } = {}) {
   });
 }
 
-/** 一张卡片：图标、名称、版本、状态、描述、标签行与动作。 */
+// 一行最多放几张标签，其余收进「+n」；悬停看全量。
+const TAG_ROW_LIMIT = 3;
+
+function tagRow(names, { type = 'default' } = {}) {
+  const list = names.filter(Boolean).map(String);
+  if (!list.length) return [];
+  if (list.length <= TAG_ROW_LIMIT) return list.map((name) => tag(name, { type }));
+  const head = list.slice(0, TAG_ROW_LIMIT).map((name) => tag(name, { type }));
+  head.push(tag(`+${list.length - TAG_ROW_LIMIT}`, { title: list.slice(TAG_ROW_LIMIT).join('、') }));
+  return head;
+}
+
+/** 一张卡片：图标、名称、版本、状态、描述、分类/权限两行标签与动作。 */
 function pluginCardHtml(plugin) {
-  const hooks = (plugin.hooks || []).length ? plugin.hooks.join(' / ') : '无';
-  const counters = plugin.counters || {};
   const commands = (plugin.commands || []).length;
   const blocks = (plugin.blocks || []).length;
-  const failures = Number(counters.hookErrors) || 0;
   const toggle = plugin.status === 'active'
     ? `<button class="btn small" data-plugin-action="disable" data-plugin-id="${esc(plugin.id)}">停用</button>`
     : `<button class="btn small" data-plugin-action="enable" data-plugin-id="${esc(plugin.id)}">启用</button>`;
+  // 分类标签（清单里的 tags）与权限标签分开两行；命令/注入块只有非零时才出现。
+  const capability = [
+    ...(plugin.permissions || []),
+    ...(commands ? [`命令 ${commands}`] : []),
+    ...(blocks ? [`注入块 ${blocks}`] : []),
+  ];
   return tileHtml({
     id: plugin.id,
     title: plugin.name || plugin.id,
     icon: plugin.icon ? { src: plugin.icon } : null,
     badges: [pluginStatusTag(plugin.status), tag(`v${plugin.version || '—'}`, { type: 'primary' })],
     description: plugin.description || '这个插件没有写说明。',
-    tags: [
-      ...(plugin.tags || []).map((name) => tag(name, { type: 'primary' })),
-      tag(plugin.id),
-      ...(plugin.permissions || []).map((permission) => tag(permission)),
-      tag(`钩子 ${hooks}`),
-      commands ? tag(`命令 ${commands}`) : '',
-      blocks ? tag(`注入块 ${blocks}`) : '',
-      tag(`调用 ${Number(counters.hookCalls) || 0}`),
-      failures ? tag(`失败 ${failures}`, { type: 'danger' }) : '',
+    tagRows: [
+      tagRow(plugin.tags || [], { type: 'primary' }),
+      tagRow(capability),
     ],
     error: plugin.error || '',
     // 内置插件只读：不给卸载按钮，避免点出一个必然失败的请求。
@@ -192,8 +200,7 @@ async function refreshPlugins() {
   try {
     const data = await api('/api/plugins');
     const plugins = Array.isArray(data?.plugins) ? data.plugins : [];
-    const personaSource = data?.persona?.plugin ? `插件 ${data.persona.plugin}` : 'roles/*.md';
-    meta.textContent = `启用：${data?.enabled === false ? '否' : '是'} · 安装目录：${data?.dir || 'plugins'} · 内置目录：${data?.builtinDir || 'builtin-plugins'} · 人格来源：${personaSource}`;
+    meta.textContent = `共 ${plugins.length} 个插件`;
     renderPluginSettings(data);
     loadedPlugins = plugins;
     renderList();

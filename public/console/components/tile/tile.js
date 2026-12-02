@@ -25,7 +25,7 @@ function iconHtml(icon, title) {
  *   id?: string, title: string,
  *   icon?: { glyph?: string, src?: string, tone?: 'accent'|'ok'|'warn'|'danger' },
  *   badges?: string[], description?: string,
- *   tags?: string[], error?: string, actions?: string,
+ *   tags?: string[], tagRows?: string[][], error?: string, actions?: string,
  *   interactive?: boolean, className?: string
  * }} spec
  */
@@ -36,6 +36,7 @@ export function tileHtml({
   badges = [],
   description = '',
   tags = [],
+  tagRows = [],
   error = '',
   actions = '',
   body = '',
@@ -48,10 +49,17 @@ export function tileHtml({
     .join(' ');
   const badgeHtml = badges.filter(Boolean).join('');
   const tagHtml = tags.filter(Boolean).join('');
+  // 分类标签与权限标签各占一行：数量多时由调用方截断成「+n」，悬停看全量。
+  const rowsHtml = tagRows
+    .map((row) => row.filter(Boolean).join(''))
+    .filter(Boolean)
+    .map((row) => `<div class="row tile-tags">${row}</div>`)
+    .join('');
   const inner = body || `
     <div class="tile-head">${iconHtml(icon, title)}<div class="tile-head-body"><strong>${esc(title)}</strong>${badgeHtml}</div></div>
     ${description ? `<div class="meta">${esc(description)}</div>` : ''}
-    ${tagHtml ? `<div class="row tile-tags">${tagHtml}</div>` : ''}`;
+    ${tagHtml ? `<div class="row tile-tags">${tagHtml}</div>` : ''}
+    ${rowsHtml}`;
   return `<div class="${classes}"${attrs ? ` ${attrs}` : ''}>
     ${inner}
     ${error ? `<div class="meta err">${esc(error)}</div>` : ''}

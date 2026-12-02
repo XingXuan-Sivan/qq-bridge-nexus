@@ -1,0 +1,194 @@
+# 插件系统 v2 执行清单与偏差记录
+
+> 配套：决策见 `PLUGIN_SYSTEM_REFACTOR.md`，契约见 `PLUGIN_SYSTEM_SPEC.md`。
+> 执行规则：**一批做完、验收通过、跑完门禁，再开下一批**；批内可以连续改，跨批不并行。每批结束时更新本文的「状态」列，任何与 spec 不一致的做法必须先在 §3 登记，不许静默变通。
+
+## 1 批次总览
+
+| 批次 | 内容 | 依赖 | 状态 |
+| --- | --- | --- | --- |
+| B1 | 配置单源 + 目录标准 | — | 待开始 |
+| B2 | 清单 v2 + 权限改名 + 内核 | B1 | 待开始 |
+| B3 | 控制台展示（图标 / tags / 说明） | B2 | 待开始 |
+| B4 | 插件自带界面与侧栏注册点 | B3 | 待开始 |
+| B5 | 安装 / 来源 / 卸载 + 系统更新 | B2 | 待开始 |
+| B6 | 测试挂载、文档重写、索引 | B2–B5 | 待开始 |
+
+依赖关系：B3 与 B5 都只依赖 B2，可互换顺序，但不并行（同一批内会同时碰 `bridge.js` 与 `kernel.mjs`，串行更省心）。
+
+---
+
+## 2 分批任务
+
+### B1 配置单源 + 目录标准
+
+**目标**：配置只剩 `config.json > plugins`；插件来源靠路径区分；暂存与审计搬出插件根。
+
+**改动**
+
+1. `src/plugins/config.mjs`：删 `PLUGIN_CONFIG_FILE`、`readConfigFile`、`writeConfigFile`、`serializeConfig`；`LIMIT_SPECS` 不变；`normalizeConfig` 删 `dir` 段与 `persona.provider`（改 `persona.providers`，只收数组）。
+2. `src/plugins/kernel.mjs`：`persist` 只留 `saveConfig` 一条路；删 `updateSettings()` 里写 `plugins.json` 的分支（改为 `saveConfigSection('plugins')`）；插件根不再从 `config.dir` 推导，改由 `createPluginKernel({rootDir})` 传入；审计文件改 `state/plugins/audit.jsonl`；`commitPersona` 只接受数组。
+3. `src/plugins/install.mjs`：`createStaging` 改为 `state/_staging/<id>-<ts>/`；`moveDirToTrash` 改为 `state/_trash/<id>-<ts>/`。
+4. `src/bridge.js`：构造函数补 `builtinRoot: path.join(ROOT,'builtin-plugins')`；启动时 `mkdirSync(plugins/)`（`recursive: true`）；`/api/plugins/settings` 落盘走 `saveConfigSection`。
+5. 仓库：`git mv plugins/soulkit-memory builtin-plugins/`、`git mv plugins/soulkit-persona builtin-plugins/`；删除 `plugins.json`、`plugins.json.bak`、`plugins.example.json`、`state/plugin-audit.jsonl`（本机）。
+6. `.gitignore`：删 `plugins.json` 行，加 `plugins/`。
+7. `scripts/test-plugin-install.mjs`、`test-plugin-kernel.mjs`：构造参数改成 `{rootDir, builtinRoot, stateDir, …}`，去掉对 `plugins.json` 的读写断言。
+
+**验收**
+
+- `grep -n "plugins\.json\|PLUGIN_CONFIG_FILE\|config\.dir" src scripts` 零命中。
+- 桥接启动：两个内置插件 `active`，`plugins/` 自动创建，`state/plugins/audit.jsonl` 有新行。
+- 改「注入上限」后 `config.json > plugins.limits.maxPromptAppendChars` 变化，`plugins.json` 不再生成。
+- `npm run test:plugin`（此时可能还没这个 script，用 `node scripts/test-plugin-kernel.mjs` 直跑）全绿。
+
+**回退点**：本批提交单独一个 commit；回退 `git revert`。
+
+### B2 清单 v2 + 权限改名 + 内核
+
+**目标**：`apiVersion: 2` 生效；v1 清单整类作废；13 项权限名到位；`files` 四指针可用。
+
+**改动**
+
+1. `src/plugins/manifest.mjs`：`API_VERSION = 2`；顶层键闭集改为 §2.1；新增 `resolvePackageFile(dir, rel)`；`files` 四指针校验（§2.2 第 12–15 条）；`tags`、`ui.menus` 校验（16–17 条）；删 `PERMISSION_ALIASES` 与 `KNOWN_PERMISSIONS` 旧表，换 13 项新表；删 `resolveMainPath`（被 `resolvePackageFile` 取代）。
+2. `src/plugins/host-api.mjs`：权限名换新；删 `ctx.qq`；删 `fetchJson`；`state` 落点不变。
+3. `src/plugins/kernel.mjs`：`summarize` 增 `builtin/enabled/icon/hasDetail/console/menus/tags/origin`；图标读成 `data:` URL；`commitPersona`/prompt/provider 注册处的权限名字符串全部换新；`loadOne` 支持 `builtin` 标记；`status()` 增 `builtinDir`。
+4. `src/plugins/config-schema.mjs`：不变（若 `normalizeConfigSchema` 的错误文案要跟 spec 对齐，改一处文案即可）。
+5. `src/plugins/prompt-blocks.mjs`：若内部按权限名判断，换新名。
+6. `builtin-plugins/soulkit-memory/{plugin.json,index.mjs}`、`soulkit-persona/{plugin.json,index.mjs}`：清单改 v2（`apiVersion:2`、`files`、`tags`），权限名换新（`http:request`、`memory:provide`、`persona:provide`）；各补一个 `icon.svg`（≤4 KB，纯色块 + 首字，不引外部字体）。
+7. `README.md` 里两个插件的示例配置路径（若提到 `plugins.json`）暂时不动——B6 统一改。
+
+**验收**
+
+- 两个内置插件 `status=active`，控制台列表能看到（此批还没有图标 UI，但 API 已带 `icon`）。
+- 造一份 v1 清单（`main` 在顶层）→ `invalid`，错误文案是 `未知字段：main`。
+- 造一份申请 `send:message`（旧名 `send:qq`）的插件 → `invalid 未知权限：send:qq`。
+- `node --check` 全部改动文件；`npm run test:plugin`（或直跑四个脚本）全绿。
+
+**回退点**：一个 commit；注意 `builtin-plugins/` 的 `git mv` 已在 B1，回退本批不能动路径。
+
+### B3 控制台展示（图标 / tags / 说明）
+
+**目标**：列表有图标与标签；详情页能读 README（含表格、代码块、相对图片）；不引入自研渲染器。
+
+**改动**
+
+1. `package.json`：`devDependencies` 加 `marked`、`dompurify`。
+2. `public/console/components/markdown/`：`entry.mjs`（`export { marked, DOMPurify }`）、`markdown.js`（`render(el, text, {onResolveImage})`）、`markdown.css`、`vendor/markdown.js`（构建产物）。
+3. `public/console/components/icon-block/`：`icon-block.js`、`icon-block.css`。
+4. `scripts/build-console-vendor.mjs`：加第二段 esbuild（`globalName: 'ConsoleMarkdown'`）。
+5. `scripts/verify-console-vendor.mjs`：加产物存在与 ≤200 KB 校验。
+6. `src/bridge.js`：`GET /api/plugins/:id/detail`（原始 md，≤256 KiB）、`GET /api/plugins/:id/asset?path=`（白名单 + ≤1 MiB + 越界 404）。
+7. `public/console/pages/plugins/page.js`：卡片左图标、标签行含 `tags`、搜索框按 tags/name/id 过滤。
+8. `public/console/pages/plugins/plugin-detail.js`：新增「说明」标签（走 `ConsoleMarkdown.render` + 相对图片转 blob）；配置说明文案去掉 `plugins.json`。
+
+**验收**
+
+- `npm run build:console-vendor` 产出 `vendor/markdown.js`；`npm run verify:console-vendor` 通过。
+- 两个自带插件的 README 在控制台可见；表格、代码块正常；README 里放一张相对路径图片能显示；`?path=../plugin.json` 返回 404。
+- `grep -rn 'style="' public/console/pages/plugins` 零命中。
+
+**回退点**：一个 commit；vendor 产物一并入库。
+
+### B4 插件自带界面与侧栏注册点
+
+**目标**：插件能挂自己的页面与接口；声明 `ui.menus` 的插件出现在侧栏，点进去是整页。
+
+**改动**
+
+1. `src/plugins/host-api.mjs`：`ctx.console.route`（`console:page` 裁剪）。
+2. `src/plugins/kernel.mjs`：`consoleRoutes` 表、`status()` 里每项带 `menus`、`detail()` 带 `menus` 与 `console`。。
+3. `src/bridge.js`：`/console-ext/<id>/<path>` 静态路由（放在控制台资源白名单那段、鉴权之前）；`/plugin-api/<id>/<path>` 分发（鉴权之后）；`GET /api/plugins` 响应带 `menus`。
+4. `public/console/js/router.js`：`refreshConsolePageGroups()`、导航点击透传 `data-sub`、高亮比 `sub`。
+5. `public/console/js/app.js`：`syncPluginNav()`（300 ms 节流，插在组末尾）。
+6. `public/console/pages/ext/{page.html,page.js,page.css}`：按 `sub` 挂 iframe。
+7. `public/console/index.html`：`<section data-page="ext" id="section-ext" hidden>`。
+8. `public/console/pages/plugins/plugin-detail.js`：新增「界面」标签。
+9. `builtin-plugins/soulkit-persona`：补 `console/` 一个最小页面（验证链路，不做业务），清单加 `files.console`、`console:page`、`ui.menus`。
+
+**验收**
+
+- 侧栏「聊天行为」组末尾出现「人格」入口，点击进入 `#ext/soulkit-persona`，iframe 出页面，不留详情页外壳。
+- 插件页里 `fetch('/plugin-api/soulkit-persona/ping')` 返回 JSON；无令牌 → 401；未注册路径 → 404；`DELETE` → 405。
+- 禁用该插件后侧栏项消失、`/console-ext/` 404。
+- `style="` 零命中；`grep -rn "data-sub" public/console/js/router.js` 有透传。
+
+**回退点**：一个 commit；内置插件的 `console/` 是唯一业务无关的新增文件。
+
+### B5 安装 / 来源 / 卸载 + 系统更新
+
+**目标**：安装落 `plugins/`、写 `origin.json`；内置不可覆盖；系统可以一键快进更新。
+
+**改动**
+
+1. `src/plugins/install.mjs`：`origin.json` 写入；替换时旧目录进 `_trash`；`builtin-plugins/<id>` 存在则拒绝。
+2. `src/plugins/kernel.mjs`：`install`/`uninstall` 按 §6 语义改；内置卸载抛 `内置插件不能卸载`。
+3. `src/bridge.js`：`DELETE /api/plugins/:id` 的 400 分支；`GET/POST /api/system/update`（§8 的 git 序列）。
+4. `public/console/pages/plugins/page.js`：内置卡片隐藏卸载按钮，显示「内置」标签。
+5. `public/console/pages/config/page.js`（或全局配置页对应文件）：版本区块加检查/更新按钮与结果提示。
+6. `scripts/test-plugin-install.mjs`：补 origin.json、内置覆盖拒绝、替换进 `_trash` 三条断言。
+
+**验收**
+
+- 装一个 zip 插件 → `plugins/<id>/` 有文件、`state/plugins/<id>/origin.json` 有 `{source:"zip",version}`。
+- 卸载 → 目录进 `state/_trash/`；内置插件无卸载按钮，直接 DELETE 返回 400。
+- 干净仓库 `GET /api/system/update` 返回 `canUpdate` 正确；改一个已跟踪文件后返回 `{canUpdate:false, reason:'dirty'}`。
+- `POST /api/system/update` 在快进场景成功、在有本地提交时 400。
+
+**回退点**：一个 commit；`/api/system/update` 是唯一新增外部副作用（git fetch/merge），回退后无残留状态。
+
+### B6 测试挂载、文档重写、索引
+
+**目标**：门禁覆盖内核；文档与代码同批一致；旧口径零残留。
+
+**改动**
+
+1. `scripts/test-plugin-console.mjs`（新）：§11 的 console 断言。
+2. `package.json`：`test:plugin`，并入 `test-audit.mjs` 的 `tests[]`。
+3. `docs/spec/PLUGIN_KERNEL.md`：用 `PLUGIN_SYSTEM_SPEC.md` 重写为 v2（同批删掉 v1 的说法，不保留「旧方案」段落）。
+4. `docs/spec/FOLDER_MAP.md`、`docs/guides/CONFIGURATION.md`、`docs/spec/PLATFORM_EXTENSIONS.md` 里的 `plugins/<id>` 与 `plugins.json` 说法。
+5. `README.md` 插件章节（目录、清单字段、示例、控制台入口）。
+6. `docs/_internal/PLUGIN_ROADMAP.md` §1 加「已被 `PLUGIN_SYSTEM_REFACTOR.md` 取代」。
+7. `npm run docs:index` 重新生成 `docs/README.md`。
+
+**验收**
+
+- `npm run test:plugin` 全绿，`npm run test:audit` 含 plugin 测试。
+- §13 判据清单全部勾上。
+- `grep -rn "plugins\.json\|PERMISSION_ALIASES\|ctx\.qq\|plugins\.dir" src public scripts README.md docs/spec docs/guides` 零命中。
+
+**回退点**：文档 commit 与代码 commit 分开；文档可单独 revert。
+
+---
+
+## 3 偏差记录
+
+登记规则：任何偏离 spec 的实现（字段名不同、路径不同、状态机不同、少做一步）在执行前登记，写明原因与替代做法；不得只写「有差异」。
+
+| 编号 | 批次 | 偏差 / 发现 | 影响 | 处置 | 状态 |
+| --- | --- | --- | --- | --- | --- |
+| D-01 | 复核 | 设计文档原写「控制台已有 24 个组件」，实际 25 个（`code-editor` 不计入；`groups` 只有 js 无 css） | 只影响文档准确性 | 已在设计文档三处改正 | 已修 |
+| D-02 | 复核 | §4.5 原描述「`app.js` 重建 `[data-ext]` 项」未提路由器三处改动，照原文字写会得到「侧栏项点亮不了、面包屑回落到工作空间」 | 实施会返工 | 已改为「`#ext/<id>` 走页 id + 子段」并列出 `refreshConsolePageGroups`、点击透传 `data-sub`、高亮比 `sub` 三处 | 已修 |
+| D-03 | 复核 | 列表卡片规格漏了 `tags` | 标签展示无处落 | 已补 | 已修 |
+| D-04 | B1 | `config.json > plugins` 里本机已有 `watch:true`，删 `dir` 后 `normalizeConfig` 会丢弃该键；文档未说明「丢键不提示」是预期行为 | 可能被误判为 bug | spec §7.1 已写明：旧键被丢弃且不提示 | 已记录 |
+| D-05 | B1 | 旧审计 `state/plugin-audit.jsonl` 不迁移，直接删；历史审计丢失 | 仅开发机历史 | 已并入 §10「无迁移」表 | 已记录 |
+| D-06 | B2 | `builtin-plugins/` 的 `git mv` 在 B1 落，但清单改 v2 在 B2；两批之间内置插件短暂 `invalid`（v1 清单 + `apiVersion:2` 校验） | 中间态不可用 | 接受：批间不发布、不停机验收；B2 验收即恢复 | 已记录 |
+| D-07 | B2 | 两项权限改名影响 `soulkit-persona` 的 `persona:provide` 与 `soulkit-memory` 的 `memory:provide` 之外的 `http:request`；两个插件同批改，无第三方插件 | 无 | — | 已记录 |
+| D-08 | B3 | `marked` + `DOMPurify` 打包体积估计 60 KB；若实际 > 200 KB，`verify-console-vendor` 上限需改 | 门禁可能误报 | 上限先定 200 KB，实测后按实际值收紧并回写 spec | 待验证 |
+| D-09 | B4 | `consolePages.ext` 会让搜索索引多一条「插件页面」的兜底条目 | 搜索里多一个泛化结果 | 接受；若干扰大，改为 `buildFeatureIndex` 跳过 `ext` | 已记录 |
+| D-10 | B4 | 同一插件的菜单项与详情页「界面」标签指向同一 iframe，路由不同（`#ext/<id>` vs `#plugins/<id>/console`） | 双入口 | 接受：侧栏是快捷入口，详情页保留完整信息 | 已记录 |
+| D-11 | B5 | 系统更新只做快进，本地有提交即中止；不提供 `git pull --rebase` | 开发者本地有提交时不能一键更新 | 接受：避免自动 rebase 冲突；`reason` 会说明 | 已记录 |
+| D-12 | B6 | `docs/spec/PLUGIN_KERNEL.md` 在 B2–B5 期间与代码不一致（仍写 v1） | 中途查阅会误导 | 接受：文档只在 B6 重写；期间以 spec 文档为准，B6 前不对外 | 已记录 |
+
+## 4 复核遗留（未决）
+
+| 编号 | 事项 | 现状 | 需要谁定 |
+| --- | --- | --- | --- |
+| Q-01 | 阶段② 完成后，「记忆」「黑话词库」两个一级控制台页是留入口还是删掉、统一从「扩展 → 插件」进 | 设计文档 §9 已标注「等做到那步再定」 | 用户（阶段② 开始时） |
+| Q-02 | 插件更新（`GET /api/plugins/:id/update`）只定了契约，没有批次 | 属阶段③，随市场一起做 | 用户（阶段③ 立项时） |
+
+## 5 每批收尾的固定动作
+
+1. 改完跑：`node --check`（改到的 `.js/.mjs`）→ `npm run test:plugin`（B6 前直跑脚本）→ `npm run verify:console-vendor`（B3 起）。
+2. 更新本文「批次总览」的状态列，补新的偏差条目。
+3. 提交信息用 `refactor(plugins): …` / `feat(plugins): …`，正文写清「本批对应设计文档 §x.y」。
+4. 不改 `CHANGELOG.md` 历史条目、不改 `docs/release|archive`。

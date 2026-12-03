@@ -196,6 +196,7 @@
 | D-31 | 控制台预览夹具的残留 | `scripts/console-ui-fixture.mjs` 删除全部记忆/黑话路由与种子，`console-ui-contracts.json` 与 `console-ui-suite.mjs` 同批删用例；`scripts/fixtures/console.before.html` 是规范声明保留的历史快照，不动 | 已执行 |
 | D-32 | 页面草稿保持用例的去处 | 黑话页删除后，该用例没有等价页面可测（调度页的编辑器在弹窗里），直接删除而不是换成别的页面凑数 | 已定 |
 | D-33 | 运行时验收方式 | 不重启用户进程，改用内核直连脚本验证 `builtin-plugins/` + `plugins/` 的加载、块注册、人格 provider 与钩子；控制台目检留给用户重启后确认 | 已定 |
+| D-34 | 人格管理面归属 | 人格卡管理仍留在核心（控制台「人格与角色」页 + `/api/persona*`/`/api/personas*`）：内核有 provider 抽象，管理面是内核能力；soulkit 插件页面只做连通性与状态 | 已定，规格 §5 已同步 |
 
 ## 3 未决问题
 

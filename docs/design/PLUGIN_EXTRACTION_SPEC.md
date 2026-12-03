@@ -200,7 +200,7 @@ const info = ctx.agent.info(key); // { sessionId, preset, workspace } | null
 
 **写回队列**：`onInbound`/`onAfterSend` 入队、按 `batchSize` 或 `flushIntervalMs` 定时 `POST /api/ingest`（`{events}`），成功即删除已发批次，`onShutdown` 强制 flush；队列落 `state/plugins/soulkit/ingest.json`（经 `ctx.state`，上限 `maxQueue`）。
 
-**人格**：沿用现有 `/api/persona/card`（`?platform=&key=`、`If-None-Match`）与缓存策略，provider id 仍为 `soulkit`；人格卡管理、绑定、卡片渲染全部由插件自带的 `/plugin-api/soulkit/*` 承担。
+**人格**：沿用现有 `/api/persona/card`（`?platform=&key=`、`If-None-Match`）与缓存策略，provider id 仍为 `soulkit`；人格卡的管理面（列表、编辑、绑定、另存为内部人格）仍由控制台「人格与角色」页与核心的 `/api/persona*`、`/api/personas*` 承担——内核有 provider 抽象，管理面属于内核能力，不随某个 provider 插件走；插件自带页面只做连通性与状态（`/plugin-api/soulkit/{ping,status}`）。
 
 **配置**：`baseUrl`、`world`、`timeoutMs`、`memory.{view,maxChars,timeoutMs}`、`ingest.{enabled,maxQueue,batchSize,flushIntervalMs,timeoutMs}`（`view` 取 `self`/`full`；嵌套一层由内核 `configSchema` 支持）。
 

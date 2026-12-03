@@ -56,43 +56,7 @@
   flex-wrap:wrap
 }
 
-/* 图标位：没传自定义图标时显示标题首字（.is-default），结构不因有无图标而分叉。 */
-.tile-icon {
-  flex:none;
-  display:inline-flex;
-  align-items:center;
-  justify-content:center;
-  width:36px;
-  height:36px;
-  overflow:hidden;
-  border:1px solid var(--border-chip);
-  border-radius:var(--radius-sm);
-  background:var(--surface);
-  color:var(--text-strong);
-  font-size:14px;
-  font-weight:600;
-  line-height:1
-}
-
-.tile-icon.is-default {
-  color:var(--muted);
-  background:var(--surface-chip)
-}
-
-.tile-icon img {
-  display:block;
-  width:100%;
-  height:100%;
-  object-fit:cover
-}
-
-/* 图标文件内联成 svg 后铺在图标位里：颜色取 currentColor，随主题变化。 */
-.tile-icon svg {
-  display:block;
-  width:68%;
-  height:68%;
-  color:var(--text-strong)
-}
+/* 图标位由 components/icon 组件提供（.icon.icon--chip.icon--lg），本文件不再定义图标样式。 */
 
 .tile-head strong {
   font-size:13px;

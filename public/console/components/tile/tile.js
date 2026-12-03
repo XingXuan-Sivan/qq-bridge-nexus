@@ -1,25 +1,22 @@
 // 插件 / 人格 / 平台列表共用的小卡片（tile）：图标 + 标题 + 状态标签 + 描述 + 标签行 + 错误 + 操作行。
-// 样式沿用 .tile / .tile-head / .tile-icon / .tile-actions（都在 components/tile/tile.css）。
+// 样式沿用 .tile / .tile-head / .tile-actions（都在 components/tile/tile.css），
+// 图标位统一走 components/icon 组件（36px 带框图标块，与平台卡一致）。
+
+import { iconHtml as iconComponentHtml } from '../icon/icon.js';
 
 const TEXT_ESCAPES = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
 const esc = (value) => String(value ?? '').replace(/[&<>"']/g, (c) => TEXT_ESCAPES[c]);
 const ICON_TONES = new Set(['accent', 'ok', 'warn', 'danger']);
 
-/** 没有自定义图标时的默认图案：中文取首字，英文取首字母大写。 */
-function defaultGlyph(title) {
-  const chars = [...String(title ?? '').trim()];
-  return chars.length ? chars[0].toUpperCase() : '·';
-}
-
 function iconHtml(icon, title) {
-  const tone = ICON_TONES.has(icon?.tone) ? ` tile-icon--${icon.tone}` : '';
-  const src = String(icon?.src ?? '').trim();
-  // 有图标文件时留一个 `[data-icon-src]` 占位，由 js/icons.js 换成内联 svg：
-  // 图标用 currentColor 画，内联后才能跟随主题；<img> 里的 currentColor 会变成黑色。
-  if (src) return `<span class="tile-icon${tone}" data-icon-src="${esc(src)}" aria-hidden="true"></span>`;
-  const glyph = String(icon?.glyph ?? '').trim() || defaultGlyph(title);
-  const isDefault = String(icon?.glyph ?? '').trim() ? '' : ' is-default';
-  return `<span class="tile-icon${isDefault}${tone}" aria-hidden="true">${esc([...glyph][0])}</span>`;
+  const tone = ICON_TONES.has(icon?.tone) ? icon.tone : '';
+  return iconComponentHtml({
+    icon: icon?.src ? { svg: icon.src } : { glyph: icon?.glyph },
+    title,
+    size: 'lg',
+    chip: true,
+    tone,
+  });
 }
 
 /**

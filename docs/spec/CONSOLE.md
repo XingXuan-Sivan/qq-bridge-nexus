@@ -196,6 +196,18 @@ await alertBox({ title, message, type })                                    // �
 
 替代浏览器原生 `confirm/alert`（401 门页除外）；内部复用 `components/modal` 的三段式弹窗，按钮带 `[data-box-confirm]` / `[data-box-cancel]`，UI 回归测试按这两个选择器自动确认。
 
+### 4.6b 图标 `icon`
+
+```js
+iconHtml({ icon, title, size, chip, tone, className })   // → HTML 片段
+normalizeIcon(icon, title)                              // → { kind, value }
+hydrateIcons(root) / observeIcons()                     // 内联 svg 与动态节点观察
+```
+
+- 页面上所有图标位都走这一份，不要在页面里另写字号或宽高。来源四种：`{ glyph }` 字形、`{ svg }` 包内 svg（路径或 data URL）、`{ src }` 位图、`{ font }` 外部图标库的 class（如 `bi bi-folder`）；直接传字符串时按后缀/空格/其它自动判定。
+- 尺寸只有四档：`xs` 18px（侧栏）、`sm` 24px、`md` 32px、`lg` 36px（卡片与详情页头）；`chip` 加外框与底色（平台卡、插件卡那种图标块），不加就是裸图形。
+- svg 一律内联进 DOM（`[data-icon-src]` 占位 → 内联），因为 `<img>` 里的 `currentColor` 拿不到页面颜色，暗色主题下会糊进背景；位图没有这个问题，退回 `<img>` 按原色显示。data URL 自己 base64 解码（CSP 的 `connect-src` 拦 `fetch('data:')`）。
+
 ### 4.7 卡片 `tile`
 
 ```js
@@ -203,10 +215,10 @@ tileHtml({ id, title, icon, badges, description, tags, error, actions, body, int
 ```
 
 - `badges` / `tags` / `actions` 是 HTML 片段（调用方转义文本）。
-- `icon` 是 `{ glyph | src, tone }`（`tone` = `accent`/`ok`/`warn`/`danger`）；**不传也渲染图标位**，内容取标题首字（`.tile-icon.is-default`）。这样 DOM 结构不因有无自定义图标而分叉，作者将来补图标只需传参。
+- `icon` 是 `{ glyph | src | svg | font, tone }`（`tone` = `accent`/`ok`/`warn`/`danger`），交给 `components/icon` 组件渲染；**不传也渲染图标位**，内容取标题首字（弱化一档）。这样 DOM 结构不因有无自定义图标而分叉，作者将来补图标只需传参。
 - 给了 `body` 就不再输出默认的标题/描述/标签行（此时图标也由调用方自己放）。
 - `interactive: true` 让整张卡可点：输出 `role="button"` + `tabindex="0"`，配合页面的点击委托（排除卡内的 `button` / `a`）与 `Enter` / 空格键进二级页。平台清单与插件清单就是这么用的。
-- 插件页、人格页与平台清单的列表都用它，样式 `.tile` / `.tile-head` / `.tile-icon` / `.tile-head-body` / `.tile-actions` 共享（均在 `components/tile/tile.css`）。
+- 插件页、人格页与平台清单的列表都用它，样式 `.tile` / `.tile-head` / `.tile-head-body` / `.tile-actions` 共享（均在 `components/tile/tile.css`）；图标位本身是 `components/icon` 的 `lg` 档带框图标块。
 
 ### 4.8 其它
 

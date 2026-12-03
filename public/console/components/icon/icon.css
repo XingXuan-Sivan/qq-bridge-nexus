@@ -1,0 +1,59 @@
+/* 图标组件：一个图标位就是「盒子 + 中间内容」。盒子负责尺寸/外框，中间内容负责图形。
+   尺寸只有四档，页面上需要图标的地方都从这里取，不要各页再写字号或宽高。 */
+
+.icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+  color: var(--text-strong);
+  line-height: 1;
+}
+
+.icon--xs { width: 18px; height: 18px; font-size: 11px }
+.icon--sm { width: 24px; height: 24px; font-size: 13px }
+.icon--md { width: 32px; height: 32px; font-size: 15px }
+.icon--lg { width: 36px; height: 36px; font-size: 16px }
+
+/* 卡片左上角那种「带外框的图标块」：tile、详情页头都用它。 */
+.icon--chip {
+  border: 1px solid var(--border-chip);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+}
+
+/* 没有自定义图标时的兜底字形（标题首字）：弱化一档，不抢标题。 */
+.icon[data-icon-fallback] { color: var(--muted); background: var(--surface-chip) }
+
+.icon--accent { color: var(--accent) }
+.icon--ok { color: var(--ok) }
+.icon--warn { color: var(--warn) }
+.icon--danger { color: var(--danger) }
+
+/* 图形铺满盒子：位图用 contain 保比例，svg 由图形自己留白。
+   早先按 68% 缩放会在 36px 的块里缩成一小团，图片图标更明显。 */
+.icon-media {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
+/* 字形：跟盒子走，居中；用 text-strong 而不是继承正文色，深浅主题都有对比度。 */
+.icon-media--text {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: inherit;
+  line-height: 1;
+  letter-spacing: 0;
+}
+
+/* 外部图标库（Bootstrap Icons 这类 class 图标）：字号与颜色跟着盒子。 */
+.icon-media--font {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: inherit;
+  line-height: 1;
+}

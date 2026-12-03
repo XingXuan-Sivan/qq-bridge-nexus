@@ -4,7 +4,7 @@ import { api, bootstrapConsoleToken } from './api.js';
 import { showConsoleToast, applyPageA11y, fmtAgoMs, esc } from './ui.js';
 import { consolePages, getCurrentPage, initRouter, refreshConsolePageGroups, refreshCurrentPage, registerConsolePage, setConsolePage, setSearchCloser, unregisterConsolePage } from './router.js';
 import { mountPluginFrame } from './plugin-frame.js';
-import { observeIcons } from './icons.js';
+import { iconHtml as iconComponentHtml, observeIcons } from '../components/icon/icon.js';
 import { setMsg } from '../components/message/message.js';
 import { loadPlatforms, listPlatforms, platformsLoaded } from './registry.js';
 
@@ -353,13 +353,12 @@ function renderPluginNav(entries) {
     button.dataset.view = String(entry.pluginId);
     button.dataset.pluginNav = String(entry.pluginId);
     button.dataset.order = String(entry.order ?? 9999);
-    const icon = String(entry.icon || '◈');
-    // 字形直接写进 span；包内 svg（以 .svg 结尾）留 [data-icon-src] 占位，
-    // 由 js/icons.js 内联成 svg——图标用 currentColor 画，内联后才跟主题。
-    const iconHtml = icon.toLowerCase().endsWith('.svg')
-      ? `<span class="nav-icon nav-icon-img" data-icon-src="${esc(`/console-ext/${encodeURIComponent(entry.pluginId)}/${icon.replace(/^\/+/, '')}`)}" aria-hidden="true"></span>`
-      : `<span class="nav-icon" aria-hidden="true">${esc(icon)}</span>`;
-    button.innerHTML = `${iconHtml}${esc(entry.label)}`;
+    const raw = String(entry.icon || '◈');
+    // 字形与包内 svg 都交给 icon 组件：svg 走 /console-ext/<id>/<包内路径>，组件负责内联与颜色。
+    const navIcon = raw.toLowerCase().endsWith('.svg')
+      ? { svg: `/console-ext/${encodeURIComponent(entry.pluginId)}/${raw.replace(/^\/+/, '')}` }
+      : { glyph: raw };
+    button.innerHTML = `${iconComponentHtml({ icon: navIcon, size: 'xs', className: 'nav-icon' })}${esc(entry.label)}`;
     const next = navItemsOf(nav, labelEl)
       .find((el) => Number(el.dataset.order ?? 9999) > Number(button.dataset.order));
     if (next) nav.insertBefore(button, next);

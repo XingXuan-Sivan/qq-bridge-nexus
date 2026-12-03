@@ -214,6 +214,8 @@
 
 | D-48 | 插件图标在暗色主题下看不清 | 插件图标用 `currentColor` 画，但控制台原来用 `<img src="data:...svg">` 显示——`<img>` 里的 `currentColor` 退化成黑色，暗色主题下糊进背景（用户截图确认）。中途试过 mask 剪影，但图标是「底色块 + 图形」的 app 图标，mask 会把它压成纯色方块 | 新增 `public/console/js/icons.js`：`data-icon-src` 占位由它内联成 svg（data URL 自己 base64 解码，因为 CSP 是 `connect-src` 受限），颜色随所在容器；png/jpg/webp 退回 `<img>` 原色显示。`tile` / `icon-block` / 侧栏插件图标三处统一走这条路 | 已改，实测暗色主题图标为 `rgb(243,246,251)`、浅色主题为深色 |
 
+| D-49 | 图标实现分散在 tile / icon-block / 侧栏三处 | 同一套「图标位」被三份代码各写一遍，尺寸与兜底规则互不一致（36/32/18px、68%/62%/100%），插件卡图标因此比其他卡片小一圈 | 新建 `public/console/components/icon/{icon.js,icon.css}`：来源四种（glyph / svg / src / font class）、尺寸四档（xs 18 / sm 24 / md 32 / lg 36）、`chip` 决定外框；svg 内联、位图 `<img>`、兜底字形弱化一档。tile、详情页头、侧栏三处改为调用它，删除 `components/icon-block/` 与 `js/icons.js`，`tile-icon` 样式一并移除 | 已改，实测插件卡与平台卡图标同为 36×36、svg 在暗色 `rgb(243,246,251)` / 浅色 `rgb(41,48,68)` |
+
 ## 3 未决问题
 
 - 暂无。阶段② 的开口问题（`conversation-rules` 的剩余使用者、黑话研究结果是否进 `skills`）已随 X2/X3 收口：前者随文件删除消失，后者维持「只进词库」。

@@ -89,21 +89,13 @@
   width:18px;
   font-size:21px
 }
-/* 插件自带的 svg 图标：铺在同一个 18px 槽里，内联成 svg 后颜色跟导航的 currentColor 走
-   （作者用 currentColor 画图，内联才不会在暗色主题下变成黑色）。 */
-.nav-icon-img {
-  width:18px;
-  height:18px;
-  display:inline-flex;
-  align-items:center;
-  justify-content:center
+/* 插件自带的图标（字形或包内 svg）由 components/icon 的 xs 档承担，尺寸与其它导航字形一致。 */
+/* 导航里的图标位由 components/icon 的 xs 档提供（18px 盒子），字形字号沿用原来的 19px，
+   与系统页的导航字形同大；svg 图标铺满 18px 盒子。 */
+.nav-item .icon {
+  font-size:19px
 }
-.nav-icon-img svg,
-.nav-icon-img img {
-  width:100%;
-  height:100%;
-  display:block
-}
+
 .nav-count,.nav-note {
   margin-left:auto;
   font-size:10px;

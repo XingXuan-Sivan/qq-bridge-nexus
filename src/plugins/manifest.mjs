@@ -250,7 +250,7 @@ function normalizeUi(raw, dir, files, permissions, fail) {
     const icon = rawIcon.trim();
     if (icon.toLowerCase().endsWith('.svg')) {
       const resolved = resolvePackageFile(dir, icon);
-      if (!resolved || resolved.bytes > ICON_MAX_BYTES) { fail(`${at}.icon 指向的 svg 不存在或超过 32 KiB`); continue; }
+      if (!resolved || resolved.bytes > ICON_MAX_BYTES) { fail(`${at}.icon 指向的图标文件不存在或超过 32 KiB`); continue; }
     } else if ([...icon].length > 4) {
       fail(`${at}.icon 最多 4 个字符，或写包内 svg 的相对路径`);
       continue;

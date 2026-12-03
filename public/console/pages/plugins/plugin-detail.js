@@ -12,7 +12,7 @@ import { esc, showConsoleToast } from '../../js/ui.js';
 import { api, apiBlob } from '../../js/api.js';
 import { detailHeadHtml } from '../../components/detail-head/detail-head.js';
 import { detailCardsHtml, detailPanelHtml, detailSectionHtml } from '../../components/detail-panel/detail-panel.js';
-import { iconBlockHtml } from '../../components/icon-block/icon-block.js';
+import { iconHtml } from '../../components/icon/icon.js';
 import { keyValueHtml } from '../../components/key-value/key-value.js';
 import { renderMarkdown } from '../../components/markdown/markdown.js';
 import { tag } from '../../components/tag/tag.js';
@@ -237,7 +237,7 @@ function shellHtml(item) {
     body: `${detailHeadHtml({
       title: item.name || item.id,
       code: item.id,
-      icon: iconBlockHtml({ icon: item.icon || '', glyph: item.name || item.id }),
+      icon: iconHtml({ icon: item.icon ? { svg: item.icon } : { glyph: item.name || item.id }, size: 'lg', chip: true }),
       meta: esc(item.description || '这个插件没有写说明。'),
       // 状态与版本已经在「基本信息」里，页头不再重复一份徽标。
       actions: stateActionsHtml(item),

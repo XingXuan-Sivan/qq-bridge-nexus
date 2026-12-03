@@ -14,7 +14,7 @@ const esc = (value) => String(value ?? '').replace(/[&<>"']/g, (c) => TEXT_ESCAP
  *   actions?: string, backLabel?: string, icon?: string
  * }} spec
  *   title / code / backLabel 由这里转义；icon、meta、badges 与 actions 是已渲染的片段（调用方负责转义）。
- *   icon 排在标题左侧，通常是 icon-block 组件的一个实例；不传时标题就是纯文字。
+ *   icon 排在标题左侧，通常是 icon 组件的一个实例；不传时标题就是纯文字。
  *   actions 排在徽标下面一行；不传 actions 时页头与原来完全一致，不传 badges 时动作行落在标题那一行。
  */
 export function detailHeadHtml({

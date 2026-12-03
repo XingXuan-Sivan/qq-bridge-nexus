@@ -1,0 +1,87 @@
+# 阶段② 任务清单与偏差记录
+
+> 配套：方案 `PLUGIN_EXTRACTION.md`、规格 `PLUGIN_EXTRACTION_SPEC.md`。
+> 每批独立提交，改完一批再开下一批；每批的「验收」全部通过才算完成。
+
+## 0 总则
+
+- 批次之间不并行，避免内核能力与插件互相等待。
+- 每批必须同批完成：代码、测试、文档、偏差记录。
+- 不写迁移脚本；数据搬家在对应批次里手工执行一次并写进提交说明。
+- 完成定义（DoD）：`npm run test:plugin` 与 `node scripts/test-audit.mjs` 全绿；本批涉及的 grep 断言零命中；文档已改；`git status` 干净。
+
+## 1 批次
+
+### X1 内核通用能力（5 步）
+
+1. `manifest.mjs`：`API_VERSION` 升到 2、`KNOWN_HOOKS` 加 `onBeforeWake`、新增 `actions` 段校验、`KNOWN_PERMISSIONS` 加 `agent:ask` 与 `action:register`。
+2. `host-api.mjs`：`ctx.agent.ask`（校验、串行、超时、错误码）与 `ctx.actions.register`（形状与清单一致性校验）。
+3. `src/actions/registry.mjs`：plugin 来源（`registerPluginGroup`/`unregisterPlugin`/order 300），`kernel.disposeEntry` 调用注销。
+4. `kernel.mjs`：`onBeforeWake` 钩子派发；`bridge.js` 的 `deps` 补 `promptBlocks`、`askAgent`、`agentSession`（后者先实现最小面：按 key 建内部会话、返回只读的 sessionId/preset/workspace、支持 `prompt` 与 `close`）。
+5. `config-schema.mjs`：一层嵌套；`test-plugin-{kernel,config-schema,manifest}` 补例。
+
+**验收**：新增 5 项能力各有测试；全量审计绿；`PLUGIN_KERNEL.md` 权限/钩子/actions 三节已改。
+
+### X2 `memory` 插件（4 步）
+
+1. 建 `builtin-plugins/memory/`：`store.mjs`（从 `src/memory/local-store.mjs` 迁移，去掉对 `conversation-rules` 的 import，规则逻辑内联）、`index.mjs`（块 + 6 个 op + 路由）。
+2. 迁页面：`public/console/pages/memory/*` → `builtin-plugins/memory/console/`，`/api/memory/*` → `/plugin-api/memory/*`。
+3. 删核心记忆：`src/memory/*`、`bridge.js` 的 `memoryRegistry`/`localMemory`/`core-memory`/`ingest`/`owner-peek` 两字段/`:9429` 字段、`actions/groups/memory.mjs`、8 条端点、`cfg.memory`、`memory:provide`、`conversation-rules` 的规则部分与 `bridge-extensions` 再导出。
+4. 测试：`test-memory-ingest`、`test-memory-tools` 改写为插件测试（放 `scripts/`，import 插件文件）；`test-plugin-kernel` 补注销断言。
+
+**验收**：`grep -R "localMemory\|memoryRegistry\|/api/memory\|core-memory" src public/console` 零命中；记忆功能手工等价；全量审计绿。
+
+### X3 `slang` 插件（4 步）
+
+1. 建 `builtin-plugins/slang/`：`index.mjs`（窗口、冷却、块、2 个 op、路由）、`learn.mjs`（提炼/研究提示词与解析，走 `ctx.agent.ask`）。
+2. 迁页面与路由：`/api/slang*` → `/plugin-api/slang/*`；`/api/socialV2/slang/{query,submit}` 删除。
+3. 删核心黑话：`bridge.js` 的 14 个符号与相关状态、`core-slang` 块、`actions/groups/slang.mjs`、11+2 条端点、`cfg.slang`。
+4. 测试：`test-slang-guess`、`test-slang-learn`、`test-slang-tabs` 迁移或改写；`test-actions-registry` 更新为插件来源用例。
+
+**验收**：`grep -R "slang" src/ | grep -v "actions/groups"` 只剩平台能力位与历史注释清理后的零命中；学习链路手工跑通一次（提炼 + 研究）；全量审计绿。
+
+### X4 `soulkit` 插件（3 步）
+
+1. 合并 `plugins/soulkit-persona` 与 `plugins/soulkit-memory` 为 `plugins/soulkit/`：人格 provider + 记忆块 + 写回队列（钩子驱动）。
+2. 配置与数据：`plugins.soulkit.config` 按规格 §5；队列落 `state/plugins/soulkit/ingest-queue.json`。
+3. 文档与手工验证：README 按插件页面规范重写（含 `theme-boot` 与组件 import）；两插件同时开启时两段记忆并存的行为写清楚。
+
+**验收**：人格与记忆注入等价；队列重启不丢；全量审计绿。
+
+### X5 文档收口（2 步）
+
+1. 改 `PLUGIN_KERNEL.md`（剩余部分）、`FOLDER_MAP.md`、`CONFIGURATION.md`、`PLATFORM_DECOUPLING.md`、`PLUGIN_SYSTEM_{SPEC,TASKS}.md`，删 `MEMORY_SUBSYSTEM.md`。
+2. 跑 `npm run docs:index`；全仓 grep 旧口径（`memory:provide`、`core-memory`、`/api/memory`、`/api/slang`、`local-digest`、`plugins.json`）零命中。
+
+**验收**：文档索引生成成功；旧口径零命中。
+
+### X6 全量验收（3 步）
+
+1. `npm run test:plugin` + `node scripts/test-audit.mjs`。
+2. 重启桥接：禁用/启用 `memory`、`slang` 各一次；`soulkit` 同时开启；控制台两页在明暗两套主题下目检。
+3. 提交并汇报：列出破坏性变更（端点、权限、配置键、数据路径）。
+
+**验收**：测试全绿；手册清单全部勾掉；`git status` 干净。
+
+## 2 偏差记录
+
+> 记录「规格没写、但实施时必须决定」的事项；每条都要么进规格、要么进方案，不允许留在口头。
+
+| # | 事项 | 结论 | 状态 |
+|---|---|---|---|
+| D-1 | 插件页面形态（Q4） | 沿用 iframe + 三条约定；不实现 DSH 式模块插槽、不做 AstrBot 式请求代理 | 已定，进规格 §2.6 |
+| D-2 | 插件注入块此前无渲染出口 | 判定为内核缺陷，X1 修（`deps.promptBlocks`） | 已定 |
+| D-3 | `conversation-rules.js` 归属 | 准入校验与 peek 留核心；规则存储/文案进 `memory` 插件，入口 `/plugin-api/memory/rules` | 已定，进规格 §6 |
+| D-4 | `memory-policy.js` 是否算记忆概念 | 不算，留核心（人物档案可见性） | 已定，进规格 §1 |
+| D-5 | `owner-peek` 失去规则与记忆摘要 | 接受；只读视图只留消息，文档写死 | 已定 |
+| D-6 | 两套记忆可同时开启 | 接受，不强制互斥；提示词出现两段 | 已定 |
+| D-7 | 插件测试放哪 | 放 `scripts/`，import `../builtin-plugins/...`；不随插件分发 | 已定 |
+| D-8 | 提示词金样与台账变化 | 块 id 改名导致金样失效，同批更新；台账按名记账，旧记录自然失效 | 已定 |
+| D-9 | `apiVersion` 是否升 | 升到 2：新增 `actions` 段与 `onBeforeWake`，不做双版本支持 | 已定（用户确认） |
+| D-10 | 插件是否需要会话 id 与 preset | 需要：`ctx.agent` 提供 `ask` / `session` / `info` 三层，`sessionId` 只读、preset 可显式指定但由桥接严格校验 | 已定（用户确认） |
+| D-11 | 插件页面样式是否代码层禁止 | 不禁止：复用系统组件与样式是**规范**，允许插件自建 class/样式，只要求不重定义设计变量、不复制既有组件样式 | 已定（用户确认） |
+
+## 3 未决问题
+
+- `conversation-rules` 里 `validateOwnerConversationAccess` 是否还有「跨会话代发」之外的使用者——X2 实施前用一次全仓 grep 确认，若有则连同能力位一起评估。
+- `slang` 的研究结果是否需要进 `skills`/文档——按现状只进词库，不做。

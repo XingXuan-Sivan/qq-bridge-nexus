@@ -339,6 +339,8 @@ async function sendAction(key, segments, opts = {}) {
 const ROLE_STATE_FILE = path.join(STATE_DIR, 'current-role.json');
 const SLANG_FILE = path.join(STATE_DIR, 'slang.json');
 const SLANG_SESSION_FILE = path.join(STATE_DIR, 'slang-session.json');
+// 插件内核的 Agent 会话（ctx.agent）：按插件 + 用途分桶，只存 sessionId 与 preset。
+const PLUGIN_AGENT_FILE = path.join(STATE_DIR, 'plugin-agent-sessions.json');
 const SESSION_RUNTIME_FILE = path.join(STATE_DIR, 'session-runtime.json');
 // 操作者为每个会话预写的「初始提示词」（见 main() 里的 initialPrompts）。
 // 单独一个文件：它属于操作者配置，不能随 session-runtime.json 的会话状态一起被重置清掉。
@@ -2489,6 +2491,13 @@ let mediaSweepTimer = null;
         sendMessage: (key, segments, opts) => sendPluginMessage(key, segments, opts),
         hasSession: (key) => sessions.has(key),
         fetch: globalThis.fetch,
+        // 插件内核的 Agent 能力：内部会话开在桥接自己的工作区，不外发、不映射 QQ。
+        askAgent: (request) => askPluginAgent(request),
+        agentSession: (request) => openPluginAgentSession(request),
+        agentInfo: (pluginId, key = 'ask') => {
+          const saved = loadPluginAgentSessions()[pluginId]?.[key];
+          return saved?.sessionId ? { sessionId: String(saved.sessionId), preset: String(saved.preset ?? '') } : null;
+        },
       },
     });
     await plugins.init();
@@ -2527,6 +2536,8 @@ let mediaSweepTimer = null;
   const learnerSessions = new Set();    // sessionId -> 学习会话（不映射 QQ，不发送）
   const learnerCollectors = new Map();  // sessionId -> turn collector
   const learnerWaiters = new Map();     // sessionId -> [{resolve,reject,timer}]
+  // 插件内核的 Agent 会话：sessionId -> 展示名（记账与日志用，不影响 QQ 会话归属）。
+  const internalAgentSessions = new Map();
   let slangLearnerSessionId = null;
   let slangTaskChain = Promise.resolve();
 
@@ -3119,6 +3130,81 @@ let mediaSweepTimer = null;
     });
   }
 
+  // ── 插件内核的 Agent 能力（ctx.agent） ────────────────────────────────────
+  // 插件不自建会话：这里用桥接自己的内部工作区开一个「不映射 QQ、不发送」的会话，
+  // 一轮结束取回文本。会话按 插件 + 用途（ask / session）分桶持久化，重启后复用。
+
+  function loadPluginAgentSessions() {
+    const saved = readJsonSafe(PLUGIN_AGENT_FILE, {});
+    return saved && typeof saved === 'object' && !Array.isArray(saved) ? saved : {};
+  }
+
+  function savePluginAgentSessions(data) {
+    try { atomicWriteJson(PLUGIN_AGENT_FILE, data); } catch (error) { log('保存插件 Agent 会话失败:', error?.message ?? error); }
+  }
+
+  function pluginAgentLabel(pluginId, label) {
+    return String(label || `插件 ${pluginId}`).slice(0, 40);
+  }
+
+  async function ensurePluginAgentSession(pluginId, { key = 'ask', label = '', preset = '' } = {}) {
+    const wanted = resolvePresetName(preset || BRIDGE_PRESET_NAME, { strict: true });
+    if (!wanted) throw new Error('插件 Agent 会话缺少已验证的 preset，拒绝创建或复用会话');
+    const store = loadPluginAgentSessions();
+    const bucket = store[pluginId] && typeof store[pluginId] === 'object' ? store[pluginId] : {};
+    const saved = bucket[key];
+    const attach = async (sessionId) => {
+      internalAgentSessions.set(sessionId, pluginAgentLabel(pluginId, label));
+      learnerSessions.add(sessionId);
+      agentEvents.follow(sessionId);
+      await ensureChatModel(sessionId);
+      return sessionId;
+    };
+    if (saved?.sessionId && saved.preset === wanted) return attach(String(saved.sessionId));
+    const title = pluginAgentLabel(pluginId, label);
+    const target = internalWorkspace(`plugin-${pluginId}`, title);
+    const created = await agentPort.ensureSession({ ...(await workspaceBinding(agentPort, target)), agentPreset: wanted });
+    const sessionId = String(created.sessionId);
+    bucket[key] = { sessionId, preset: wanted };
+    store[pluginId] = bucket;
+    savePluginAgentSessions(store);
+    log(`插件 Agent 会话已创建：${pluginId}/${key} → ${sessionId}`);
+    return attach(sessionId);
+  }
+
+  async function promptPluginAgentSession(sessionId, text, timeoutMs = 120000) {
+    const accepted = await agentPort.prompt(sessionId, { content: [{ type: 'text', text }] });
+    if (!accepted.ok) throw new Error(`Agent 调用被拒：${accepted.error?.code}: ${accepted.error?.message}`);
+    return waitLearnerTurn(sessionId, Math.max(1000, Number(timeoutMs) || 120000));
+  }
+
+  async function askPluginAgent({ pluginId, text, timeoutMs = 120000, preset = '', label = '' }) {
+    const sessionId = await ensurePluginAgentSession(pluginId, { key: 'ask', label, preset });
+    return { text: await promptPluginAgentSession(sessionId, text, timeoutMs) };
+  }
+
+  async function openPluginAgentSession({ pluginId, label = '', preset = '' }) {
+    const wanted = resolvePresetName(preset || BRIDGE_PRESET_NAME, { strict: true });
+    const sessionId = await ensurePluginAgentSession(pluginId, { key: 'session', label, preset });
+    return {
+      sessionId,
+      preset: wanted ?? '',
+      workspace: { id: `plugin-${pluginId}`, label: pluginAgentLabel(pluginId, label) },
+      prompt: (text, options = {}) => promptPluginAgentSession(sessionId, text, options?.timeoutMs),
+      close: () => {
+        const store = loadPluginAgentSessions();
+        if (store[pluginId]?.session) {
+          delete store[pluginId].session;
+          if (!Object.keys(store[pluginId]).length) delete store[pluginId];
+          savePluginAgentSessions(store);
+        }
+        internalAgentSessions.delete(sessionId);
+        learnerSessions.delete(sessionId);
+        agentEvents.forget(sessionId);
+      },
+    };
+  }
+
   async function runSlangExtraction(key) {
     if (cfg.slang?.enabled === false) return;
     if (!agentReady) return;
@@ -3496,9 +3582,11 @@ let mediaSweepTimer = null;
     getPriceTable: () => priceTable,
     // 会话 → QQ 会话归属：学习会话单独记账，其余未知会话归入「未归属」。
     resolveKey: (sessionId) => reverse.get(sessionId)
-      ?? (learnerSessions.has(sessionId) || (slangLearnerSessionId && sessionId === slangLearnerSessionId)
-        ? 'internal:黑话学习'
-        : undefined)
+      ?? (internalAgentSessions.has(sessionId)
+        ? `internal:${internalAgentSessions.get(sessionId)}`
+        : learnerSessions.has(sessionId) || (slangLearnerSessionId && sessionId === slangLearnerSessionId)
+          ? 'internal:黑话学习'
+          : undefined)
   });
 
   /** sessionId -> 最近一次已知的实际模型。切换模型会让单价差好几倍，所以按会话记。 */

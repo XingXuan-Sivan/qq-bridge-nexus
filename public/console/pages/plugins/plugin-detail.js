@@ -131,19 +131,15 @@ function docHtml() {
   });
 }
 
-/** 插件自带的页面：与侧栏入口是同一个 iframe，src 指到包内 files.console。 */
-function consoleHtml(item) {
+/** 插件自带的页面：直接铺在内容区，不套卡片、不加说明——它就是插件自己的界面。 */
+function consoleFrameHtml(item) {
   const rel = String(item.console || '')
     .replace(/^\/+/, '')
     .split('/')
     .filter(Boolean)
     .map(encodeURIComponent)
     .join('/');
-  return detailSectionHtml({
-    title: '插件页面',
-    note: '由插件在包里提供（<code>files.console</code>），与侧栏入口指向同一个页面。',
-    body: `<iframe class="ext-frame" title="插件页面" src="${esc(`/console-ext/${encodeURIComponent(item.id)}/${rel}`)}"></iframe>`,
-  });
+  return `<iframe class="ext-frame" title="${esc(item.name || item.id)}" src="${esc(`/console-ext/${encodeURIComponent(item.id)}/${rel}`)}"></iframe>`;
 }
 
 function auditHtml(item) {
@@ -156,8 +152,21 @@ function auditHtml(item) {
 
 function paintPanel() {
   const host = root?.querySelector('[data-plugin-panel-body]');
-  if (!host || !plugin) return;
+  const card = root?.querySelector('[data-plugin-panel-card]');
+  const surface = root?.querySelector('[data-plugin-frame-host]');
+  if (!host || !card || !surface || !plugin) return;
+  const isConsole = tab === 'console';
+  // 「界面」标签里没有卡片、没有说明：整块内容区归插件，与侧栏入口看到的是同一页。
+  card.hidden = isConsole;
+  surface.hidden = !isConsole;
   host.innerHTML = '';
+  surface.innerHTML = '';
+  if (isConsole) {
+    surface.innerHTML = consoleFrameHtml(plugin);
+    const frame = surface.querySelector('iframe.ext-frame');
+    if (frame) mountPluginFrame(frame);
+    return;
+  }
   if (tab === 'overview') host.innerHTML = overviewHtml(plugin);
   else if (tab === 'config') {
     host.innerHTML = configHtml(plugin);
@@ -165,12 +174,7 @@ function paintPanel() {
   } else if (tab === 'detail') {
     host.innerHTML = docHtml();
     mountDoc(plugin);
-  } else if (tab === 'console') {
-    host.innerHTML = consoleHtml(plugin);
-    const frame = host.querySelector('iframe.ext-frame');
-    if (frame) mountPluginFrame(frame);
-  }
-  else if (tab === 'audit') host.innerHTML = auditHtml(plugin);
+  } else if (tab === 'audit') host.innerHTML = auditHtml(plugin);
 }
 
 /** 说明正文：读到哪画到哪，包内图片换成 blob URL（接口只认请求头，<img src> 带不了令牌）。 */
@@ -225,7 +229,8 @@ function stateActionsHtml(item) {
 }
 
 function shellHtml(item) {
-  // 整页是一张大卡：页头、标签条与面板都在卡内，卡外不留裸露的页面底色。
+  // 两张卡：上面是页头与标签条，下面是当前标签的正文。
+  // 「界面」标签不由第二张卡承载——插件自己的页面直接铺在内容区（见 paintPanel）。
   return `
     <div class="detail-view" data-plugin-detail>
       ${detailPanelHtml({
@@ -238,9 +243,12 @@ function shellHtml(item) {
       actions: stateActionsHtml(item),
       backLabel: BACK_LABEL,
     })}
-      ${tabsHtml({ compact: true, active: tab, attr: 'data-plugin-tab', label: '插件详情分段', items: tabsFor(item) })}
-      <div class="detail-body" data-plugin-panel-body></div>`,
+      ${tabsHtml({ compact: true, active: tab, attr: 'data-plugin-tab', label: '插件详情分段', items: tabsFor(item) })}`,
   })}
+      <section class="detail-panel plugin-detail-panel" data-plugin-panel-card>
+        <div class="detail-body" data-plugin-panel-body></div>
+      </section>
+      <div class="plugin-surface" data-plugin-frame-host hidden></div>
     </div>`;
 }
 

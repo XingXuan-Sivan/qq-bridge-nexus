@@ -3,6 +3,11 @@
 // 片段被注入在 section.card 里，.card 的动画/滤镜会给 position:fixed 造包含块。
 // 样式同住本目录 modal.css（.modal-overlay / .modal 系列）。
 //
+// 插件页例外但同一套语义：插件页面跑在同源 iframe 里，遮罩留在 iframe 文档就只盖得住
+// iframe 那一块。所以打开时把遮罩节点搬到**父文档的 body**（与内置页的遮罩同一层，
+// 固定定位相对整个窗口），关闭时再搬回它原来的文档——页面自己的 HTML 结构不变。
+// 遮罩、面板的样式由父文档已加载的 modal.css / form.css 提供，不需要插件重复定义。
+//
 // 标准结构（三段式，主体滚动、头尾固定）：
 //   .modal-overlay#id > .modal[data-modal-panel]
 //     > header.modal-head > h3 + button.modal-close[data-modal-close]
@@ -10,13 +15,31 @@
 //     > footer.modal-foot     （左侧 .modal-status + 右侧 .btn）
 // 只要把 .modal 标记成 data-modal-panel，样式就会启用；不标记则是旧的整块滚动弹窗。
 
+/** 嵌入时的宿主 body：同源 iframe 才能拿到，拿不到就返回 null。 */
+function hostBodyOf(overlay) {
+  try {
+    const win = overlay.ownerDocument?.defaultView;
+    const parent = win?.parent;
+    if (!parent || parent === win) return null;
+    return parent.document?.body ?? null;
+  } catch {
+    return null;
+  }
+}
+
 export function openModal(overlay) {
   if (!overlay) return false;
   overlay.classList.add('open');
   overlay.setAttribute('aria-hidden', 'false');
+  // 先记住原文档，再搬到宿主——搬完 ownerDocument 就变成父文档了。
+  const host = hostBodyOf(overlay);
+  if (host && overlay.parentElement !== host) {
+    if (!overlay.__homeDoc) overlay.__homeDoc = overlay.ownerDocument;
+    host.appendChild(overlay);
+  }
   // 焦点移进弹窗，Esc/空格等键盘操作才有落点；关闭时交还给原来的元素。
   const panel = overlay.querySelector('.modal');
-  const active = document.activeElement;
+  const active = overlay.ownerDocument.activeElement;
   if (panel) {
     panel.__returnFocus = active instanceof HTMLElement ? active : null;
     panel.focus({ preventScroll: true });
@@ -30,8 +53,11 @@ export function closeModal(overlay) {
   overlay.setAttribute('aria-hidden', 'true');
   const panel = overlay.querySelector('.modal');
   const back = panel?.__returnFocus;
-  if (back && document.contains(back)) back.focus({ preventScroll: true });
+  if (back && back.isConnected) back.focus({ preventScroll: true });
   if (panel) panel.__returnFocus = null;
+  // 搬回原文档：页面里的节点位置与 DOM 结构保持打开前的样子。
+  const home = overlay.__homeDoc;
+  if (home && overlay.ownerDocument !== home && home.body) home.body.appendChild(overlay);
   return true;
 }
 
@@ -93,9 +119,16 @@ export function wireModal(overlay, { onClose = null, onBeforeClose = null, close
     if (hit && overlay.contains(hit)) close();
   });
   if (closeOnEscape) {
-    document.addEventListener('keydown', (event) => {
+    // 遮罩可能被搬到父文档（插件页在 iframe 里）：两边都监听，Esc 才总是有效。
+    const docs = [document];
+    try {
+      const parentDoc = window.parent?.document;
+      if (parentDoc && parentDoc !== document) docs.push(parentDoc);
+    } catch { /* 跨源就只听自己的文档 */ }
+    const onKey = (event) => {
       if (event.key === 'Escape' && isModalOpen(overlay)) { event.preventDefault(); close(); }
-    });
+    };
+    for (const doc of docs) doc.addEventListener('keydown', onKey);
   }
   return close;
 }

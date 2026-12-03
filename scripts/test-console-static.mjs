@@ -26,13 +26,13 @@ ok(dups.length === 0, 'ID 唯一', dups.length ? `重复：${dups.join(', ')}` :
 console.log('## 视图 / 页面契约');
 const views = [...new Set([...html.matchAll(/data-view="([a-z0-9-]+)"/g)].map((m) => m[1]))].sort();
 const pages = [...new Set([...html.matchAll(/data-page="([a-z0-9-]+)"/g)].map((m) => m[1]))].sort();
-// 反向不必一一对应：插件页（ext）的入口由 app.js 按 /api/plugins 运行时注入，静态导航里没有它。
-// 除登记在 ROUTE_ONLY_PAGES 里的页面外，页面与静态导航必须同名同数。
-const ROUTE_ONLY_PAGES = ['ext'];
+// 插件页的入口与容器都是 app.js 按 /api/plugins 运行时注册的，静态导航与 index.html 里都没有它们。
+// 所以这里只要求「静态导航与静态页面同名同数」，不再有「仅运行时」的静态页。
+const ROUTE_ONLY_PAGES = [];
 const routeOnly = pages.filter((page) => !views.includes(page));
 ok(JSON.stringify(views) === JSON.stringify(pages.filter((page) => !ROUTE_ONLY_PAGES.includes(page)))
   && routeOnly.every((page) => ROUTE_ONLY_PAGES.includes(page)),
-  '每个静态导航都有同名页面（插件页只挂运行时入口）',
+  '每个静态导航都有同名页面（插件页由运行时注册）',
   `导航 ${views.length} 个 / 页面 ${pages.length} 个；仅运行时：${routeOnly.join(', ') || '无'}`);
 // 导航按「管理 / 聊天行为 / 扩展」三组排列，组内顺序固定。
 const navHtml = html.slice(html.indexOf('<nav id="mainNav">'), html.indexOf('</nav>'));

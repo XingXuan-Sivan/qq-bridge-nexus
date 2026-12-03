@@ -285,20 +285,15 @@ function loadSlangConfig() {
 }
 
 // ── 卡片外壳 ────────────────────────────────────────────────────────────────
-// 两张卡片都由 components/card 的 cardHtml 生成；page.html 只剩两个宿主，
+// 词库卡由 components/card 的 cardHtml 生成；page.html 只剩两个宿主，
 // 中间的「黑话配置」折叠分组不是卡片，仍留在 HTML 里。
-// 第二张卡的 body 里保留原来的分栏挂载点：[data-slang-fields] 由 init() 填规格，
+// 卡的 body 里保留原来的分栏挂载点：[data-slang-fields] 由 init() 填规格，
 // #slangPanel* 与 #slang*List 是表格的挂载点，setSlangTab/refreshSlang 按 id 取。
-const SLANG_INTRO_CARD = {
-  title: '群聊黑话 / 网络用语库',
-  actions: '<span class="form-actions-status" id="slangMsg"></span>',
-  description: 'DSH 会从群聊中自动提取疑似黑话候选；二代仿真模式下 AI 也可用 <code>slang（op=slang_submit）</code> 主动提交陌生词。'
-    + '候选可批量送 DSH 深度联网研究，研究结果回到控制台由你删改修正后转正；'
-    + '确认后的词条会写入「黑话提示词」，注入一代/二代 AI 的聊天上下文，成为 AI 可查询和使用的记忆。',
-};
-
+// 页面标题与说明由控制台标题区给（插件名 + 清单 description），页面里不再重复一张介绍卡。
 const SLANG_LIBRARY_CARD = {
   title: '词库',
+  // 状态位跟着词库卡走：它是这个页面里唯一会被保存 / 批量操作改状态的地方。
+  actions: '<span class="form-actions-status" id="slangMsg"></span>',
   body: '<div data-slang-fields="tabs"></div>'
     + '<div data-slang-panel="candidate" hidden>'
     + '<div data-slang-fields="barCandidate"></div>'
@@ -315,8 +310,6 @@ const SLANG_LIBRARY_CARD = {
 };
 
 function renderCards() {
-  const intro = document.getElementById('slangCards');
-  if (intro) intro.innerHTML = cardHtml(SLANG_INTRO_CARD);
   const config = document.getElementById('slangConfigPanel');
   if (config) {
     config.innerHTML = collapseHtml({

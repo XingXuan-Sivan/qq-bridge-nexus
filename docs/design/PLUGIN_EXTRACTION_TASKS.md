@@ -205,6 +205,10 @@
 | D-40 | 插件页宽度 | 插件页的卡片只有内容区一半宽。根因是宿主 `index.html` 把各页 section 放在 `.grid`（两列）里，`#section-ext` 是 `display:contents`，插件页的一级元素直接成了两列网格项；插件作者不该知道这套栅格 | `layout.css` 增 `#section-ext > * { grid-column:1/-1 }`，由宿主保证插件页一级元素占满整行 | 已改，见 `PLUGIN_KERNEL.md` §8 |
 | D-41 | 插件页间距与首行网格 | 卡片之间没有 22px 间隙、第一张卡被压到 76px。根因是 `body.console-embed` 只把 `body` 改回 `block`，既丢了 `.grid` 的 `gap`，又留下了外壳的 `grid-template-rows: var(--topbar-h) minmax(0,1fr)` | 改成单栏网格：`grid-template-columns:minmax(0,1fr)`、`grid-template-rows:none`、`gap:22px`、`align-content:start`；留白仍由宿主 `main` 提供，插件页首张卡与系统页首张卡同一条线 | 已改 |
 | D-42 | 插件页高度跟随 | `ResizeObserver` 只在尺寸变化时回调，插件页「先挂空壳、再由自己的脚本填内容」时会停在 320px 并把内容裁掉 | `plugin-frame.js` 再加 `MutationObserver`（盯 `body` 子树）与 `0/120/400/1200ms` 四次补测，滚回内容区、页内不再截断 | 已改 |
+| D-43 | 插件页路由 | 原方案把每个插件塞进共用页 `#ext/<id>`，面包屑与标题都是「插件页面」，切换动画也套不到插件内容；用户要求「每个插件页单独作为侧栏页面注册」 | 新增 `router.registerConsolePage(id, meta, hydrate)`：插件页有自己的 hash `#<插件 id>`、自己的 section（挂进 `#mainContent > .grid`）、标题取 `name`、说明取 `description`、面包屑取菜单分组，和内置页同一套路由/标题区/切换动画；删除共用 `pages/ext/` 与 `#section-ext` | 已改，`test-console-static.mjs` 的「仅运行时页面」约定同步去掉 |
+| D-44 | 弹窗挂载 | 插件页在 iframe 里，遮罩 `position:fixed` 只盖住 iframe；用户指出「弹窗背景不该只占满 iframe，挂载位置本身就不对」 | 照系统约定处理：遮罩仍写在插件页 HTML，`modal.js` 的 `openModal()` 打开时把节点搬到控制台 `document.body`（同源），关闭时搬回原文档；Esc 在父/子文档两边监听，样式沿用控制台的 `modal.css`/`form.css` | 已改 |
+| D-45 | 黑话页介绍卡 | 页首那张「群聊黑话 / 网络用语库」说明卡与标题区重复 | 删除该卡与 `#slangCards` 挂载点，状态位 `#slangMsg` 移到词库卡标题行 | 已改 |
+| D-46 | 插件详情页布局 | 详情页原本是一张大卡（页头、标签条、正文都在卡里），「界面」标签还把插件页包在 `detailSectionHtml` 里 | 拆成两张卡（页头+标签条 / 标签正文）；「界面」标签下第二张卡整体让位，插件页直接铺在内容区、不套卡片 | 已改 |
 
 ## 3 未决问题
 

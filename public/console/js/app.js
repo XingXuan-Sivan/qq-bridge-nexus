@@ -2,7 +2,8 @@
 // 这个文件只负责把数据、页面、事件接起来。
 import { api, bootstrapConsoleToken } from './api.js';
 import { showConsoleToast, applyPageA11y, fmtAgoMs, esc } from './ui.js';
-import { consolePages, getCurrentPage, initRouter, refreshConsolePageGroups, refreshCurrentPage, setConsolePage, setSearchCloser } from './router.js';
+import { consolePages, getCurrentPage, initRouter, refreshConsolePageGroups, refreshCurrentPage, registerConsolePage, setConsolePage, setSearchCloser, unregisterConsolePage } from './router.js';
+import { mountPluginFrame } from './plugin-frame.js';
 import { setMsg } from '../components/message/message.js';
 import { loadPlatforms, listPlatforms, platformsLoaded } from './registry.js';
 
@@ -303,10 +304,12 @@ setInterval(() => { refresh(); refreshSessionMetrics(); }, 3000);
   });
 })();
 
-// 所有页面模块就绪后再接管路由（首屏恢复也在这里）。
-// 插件侧栏项：插件在清单里声明 ui.menus 后，这里把入口插进 #mainNav 对应分组。
-// 只在「菜单集合变了」时重建 DOM；插件被禁用/卸载后，下一次同步就会把入口摘掉。
+// 插件页：插件在清单里声明 ui.menus 与 files.console 之后，这里把它注册成**一个独立页面**——
+// 有自己的 hash（#<插件 id>）、自己的 section、自己的标题与说明，侧栏入口按 order 插进对应分组。
+// 页面内容整块归插件：宿主只提供 iframe 容器，不往里加卡片、说明或按钮。
+// 只在「菜单集合变了」时重建导航；插件被禁用/卸载后，下一次同步会摘掉入口并注销页面。
 const PLUGIN_NAV_GROUPS = { admin: '管理', chat: '聊天行为', ext: '扩展' };
+const pluginPageIds = new Set();
 let pluginNavKey = '';
 
 function navItemsOf(nav, labelEl) {
@@ -318,19 +321,34 @@ function navItemsOf(nav, labelEl) {
   return items;
 }
 
+/** 插件的页面地址：/console-ext/<id>/<files.console>，逐段编码，允许放在子目录。 */
+function pluginPageSrc(plugin) {
+  const rel = String(plugin.console || '').replace(/^\/+/, '');
+  const path = rel.split('/').filter(Boolean).map((part) => encodeURIComponent(part)).join('/');
+  return `/console-ext/${encodeURIComponent(plugin.id)}/${path}`;
+}
+
+function registerPluginPage(plugin) {
+  registerConsolePage(plugin.id, [plugin.name, plugin.name, plugin.description ?? ''], (host) => {
+    host.innerHTML = `<iframe class="ext-frame" title="${esc(plugin.name)}" src="${esc(pluginPageSrc(plugin))}"></iframe>`;
+    const frame = host.querySelector('iframe');
+    if (frame) mountPluginFrame(frame);
+  });
+}
+
 function renderPluginNav(entries) {
   const nav = document.getElementById('mainNav');
   if (!nav) return;
-  nav.querySelectorAll('[data-ext]').forEach((el) => el.remove());
+  // 插件页的导航项标了 data-plugin-nav：清掉它们，避免把系统页按钮一起删掉。
+  nav.querySelectorAll('[data-plugin-nav]').forEach((el) => el.remove());
   for (const entry of entries) {
     const labelEl = [...nav.querySelectorAll('.nav-label')]
       .find((el) => el.textContent.trim() === (PLUGIN_NAV_GROUPS[entry.group] ?? '扩展'));
     if (!labelEl) continue;
     const button = document.createElement('button');
     button.className = 'nav-item';
-    button.dataset.view = 'ext';
-    button.dataset.sub = String(entry.pluginId);
-    button.dataset.ext = String(entry.pluginId);
+    button.dataset.view = String(entry.pluginId);
+    button.dataset.pluginNav = String(entry.pluginId);
     button.dataset.order = String(entry.order ?? 9999);
     const icon = String(entry.icon || '◈');
     // 字形直接写进 span；包内 svg（以 .svg 结尾）走 /console-ext 的只读资源，同源、不需要令牌。
@@ -351,24 +369,42 @@ function renderPluginNav(entries) {
   refreshConsolePageGroups();
 }
 
-async function syncPluginNav() {
+async function syncPlugins() {
+  let plugins = [];
   try {
     const result = await api('/api/plugins');
-    const plugins = Array.isArray(result.plugins) ? result.plugins : [];
-    const entries = [];
-    for (const plugin of plugins) {
-      if (String(plugin.status) !== 'active' || !Array.isArray(plugin.menus)) continue;
-      for (const menu of plugin.menus) entries.push({ ...menu, pluginId: plugin.id });
-    }
-    const key = JSON.stringify(entries);
-    if (key === pluginNavKey) return;
+    plugins = Array.isArray(result.plugins) ? result.plugins : [];
+  } catch {
+    return; // 插件接口不可用时保留上一次的入口，不打扰用户
+  }
+  const active = plugins.filter((plugin) => String(plugin.status) === 'active');
+  const pageful = active.filter((plugin) => typeof plugin.console === 'string' && plugin.console);
+  const nextIds = new Set(pageful.map((plugin) => plugin.id));
+  for (const id of [...pluginPageIds]) {
+    if (nextIds.has(id)) continue;
+    pluginPageIds.delete(id);
+    unregisterConsolePage(id);
+    if (getCurrentPage() === id) setConsolePage('plugins');
+  }
+  for (const plugin of pageful) {
+    registerPluginPage(plugin);
+    pluginPageIds.add(plugin.id);
+  }
+  const entries = [];
+  for (const plugin of active) {
+    if (!Array.isArray(plugin.menus)) continue;
+    for (const menu of plugin.menus) entries.push({ ...menu, pluginId: plugin.id });
+  }
+  const key = JSON.stringify(entries);
+  if (key !== pluginNavKey) {
     pluginNavKey = key;
     renderPluginNav(entries);
-  } catch { /* 插件接口不可用时保留上一次的入口，不打扰用户 */ }
+  }
 }
 
-// 初始化那一次是必然要拉的；之后靠页面切换触发即时同步，30 秒兜底。
+// 插件页要先注册、路由才能认它的 hash（深链与首屏恢复都依赖页面表）。
+// 所以首屏顺序是「先同步插件、再接管路由」；之后靠页面切换即时同步，30 秒兜底。
+await syncPlugins();
 initRouter();
-void syncPluginNav();
-document.addEventListener('console:page-change', () => { void syncPluginNav(); });
-setInterval(() => { void syncPluginNav(); }, 30000);
+document.addEventListener('console:page-change', () => { void syncPlugins(); });
+setInterval(() => { void syncPlugins(); }, 30000);

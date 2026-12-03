@@ -25,7 +25,6 @@ export const consolePages = {
   platforms: ['平台配置', '接进来的每一侧，都能看清、能改。', '用户平台与 Agent 平台分成两组卡片：来源、能力、配置、调度机制、行为表现、工具与诊断。'],
   persona: ['人格与角色', '给你的伙伴，一点独特个性。', '选择已有角色，或用自己的语言写下新的性格与表达方式。'],
   plugins: ['插件', '把能力，做成可插拔的一块。', '查看插件加载状态、钩子与最近错误；可启停、重载、安装与卸载。启用状态自动写回配置，启停后重启仍保持。'],
-  ext: ['插件页面', '插件自己带来的那一页。', '页面由插件声明并提供，侧栏入口在插件启用后才出现。'],
   skills: ['技能', '让 AI 知道，自己会什么。', '查看技能库里的技能：可新增、从仓库安装、启停、查看正文与删除。'],
   'prompt-blocks': ['注入块', '提示词由哪些块拼成，一处看清。', '按槽位查看每次唤醒的拼装顺序，改开关与字数上限；可按会话预览真实提示词。'],
   mcp: ['MCP 与工具', '把外部能力，接成标准接口。', '查看桥接内置 MCP 的真实工具清单，并在本页管理外部 MCP；工具参考已并入本页。'],
@@ -46,10 +45,53 @@ function hashOf(page, sub = '', tab = '') {
   return '#' + [page, sub, tab].filter(Boolean).join('/');
 }
 
-// 页面片段：每页的 DOM 都在 public/console/pages/<id>/page.html，由路由器按需注入。
-// C7 起 index.html 里只剩空 section —— 不再有「静态页 / 片段页」两种渲染方式。
-// 每页只取一次：并发切页复用同一个 Promise，避免重复注入与重复绑定事件。
+/** 页面片段：每页的 DOM 都在 public/console/pages/<id>/page.html，由路由器按需注入。
+ *  C7 起 index.html 里只剩空 section —— 不再有「静态页 / 片段页」两种渲染方式。
+ *  插件页例外：它由宿主注册（registerConsolePage 的 hydrate），内容整块属于插件自己。
+ *  每页只取一次：并发切页复用同一个 Promise，避免重复注入与重复绑定事件。 */
 const fragmentLoads = new Map();
+
+// 插件页的宿主：不是「片段 + 模块」，而是调用注册时给的回调，把整页内容交给插件。
+const pageHydrators = new Map();
+
+/**
+ * 注册一个由插件（或别的运行时来源）带来的页面。
+ * 侧栏入口、面包屑、标题、URL 都走与内置页完全相同的机制——插件页不是「插件页面」里的一段。
+ * @param {string} id 页面 id，同时是 hash 与 section id
+ * @param {[string, string, string]} meta [栏目名, 大标题, 说明]
+ * @param {(host: HTMLElement) => void | Promise<void>} hydrate 往 section 里挂页面的函数
+ * @returns {boolean} 是否注册成功（id 非法或找不到 main 时返回 false）
+ */
+export function registerConsolePage(id, meta, hydrate) {
+  if (!/^[a-z][a-z0-9-]{1,39}$/.test(String(id))) return false;
+  // 页面片段都挂在 main 里的 .grid 下（页脚在 .grid 之外），插件页同样进这个容器，
+  // 否则会排到页脚后面去。
+  const grid = document.querySelector('#mainContent > .grid');
+  if (!grid) return false;
+  let host = document.getElementById(`section-${id}`);
+  if (!host) {
+    host = document.createElement('section');
+    host.id = `section-${id}`;
+    host.className = 'page-stack';
+    host.dataset.page = id;
+    host.hidden = true;
+    grid.appendChild(host);
+  }
+  consolePages[id] = meta;
+  if (typeof hydrate === 'function') pageHydrators.set(id, hydrate);
+  return true;
+}
+
+/** 注销一个运行时注册的页面（插件被禁用、卸载或改了清单）。 */
+export function unregisterConsolePage(id) {
+  delete consolePages[id];
+  pageHydrators.delete(id);
+  fragmentLoads.delete(id);
+  pageRoutes.delete(id);
+  pageRefreshers.delete(id);
+  document.getElementById(`section-${id}`)?.remove();
+  document.querySelector(`link[data-page-css="${id}"]`)?.remove();
+}
 
 // 页面进来时要跑的回调：由页面模块注册，路由器只负责触发。
 const pageRefreshers = new Map();
@@ -133,34 +175,40 @@ function hydratePage(page) {
   if (fragmentLoads.has(page)) return fragmentLoads.get(page);
   const host = document.getElementById(`section-${page}`);
   if (!host) return Promise.resolve();
-  const load = (async () => {
-    const response = await fetch(`/console/pages/${page}/page.html`, { cache: 'no-store' });
-    if (!response.ok) throw new Error(`HTTP ${response.status}`);
-    host.innerHTML = await response.text();
-    if (!document.querySelector(`link[data-page-css="${page}"]`)) {
-      const link = document.createElement('link');
-      link.rel = 'stylesheet';
-      link.dataset.pageCss = page;
-      link.href = `/console/pages/${page}/page.css`;
-      document.head.appendChild(link);
-    }
-    const module = await import(`/console/pages/${page}/page.js`);
-    module.init?.();
-    // 折叠分组：默认展开第一组，之后按页面记忆用户展开过哪些（跨页一致的体验）。
-    // 必须放在 init() 之后——有些页面的分组是 init() 里渲染出来的。
-    initGroups(host, { pageId: page });
-    hydrateAlerts(host);
-    decorateSelects(host);
-    initDateFields(host);
-    initTimeFields(host);
-    applyPageA11y(host);
-    // 就绪标记：字段由 fields.js 的规格在 init() 里渲染，片段 HTML 到位 ≠ 页面可用。
-    // 浏览器回归（test-console-ui）与深链定位都等这个标记，避免量到「还没渲染」的空壳。
-    host.dataset.pageReady = '1';
-  })().catch((error) => {
-    host.innerHTML = `<div class="meta">页面加载失败：${error?.message || '未知错误'}（刷新重试）</div>`;
-    console.error(`[console] 页面片段加载失败：${page}`, error);
-  });
+  const custom = pageHydrators.get(page);
+  const load = (custom
+    ? Promise.resolve().then(() => custom(host))
+    : (async () => {
+      const response = await fetch(`/console/pages/${page}/page.html`, { cache: 'no-store' });
+      if (!response.ok) throw new Error(`HTTP ${response.status}`);
+      host.innerHTML = await response.text();
+      if (!document.querySelector(`link[data-page-css="${page}"]`)) {
+        const link = document.createElement('link');
+        link.rel = 'stylesheet';
+        link.dataset.pageCss = page;
+        link.href = `/console/pages/${page}/page.css`;
+        document.head.appendChild(link);
+      }
+      const module = await import(`/console/pages/${page}/page.js`);
+      module.init?.();
+    })())
+    .then(() => {
+      // 折叠分组：默认展开第一组，之后按页面记忆用户展开过哪些（跨页一致的体验）。
+      // 必须放在 init() 之后——有些页面的分组是 init() 里渲染出来的。
+      initGroups(host, { pageId: page });
+      hydrateAlerts(host);
+      decorateSelects(host);
+      initDateFields(host);
+      initTimeFields(host);
+      applyPageA11y(host);
+      // 就绪标记：字段由 fields.js 的规格在 init() 里渲染，片段 HTML 到位 ≠ 页面可用。
+      // 浏览器回归（test-console-ui）与深链定位都等这个标记，避免量到「还没渲染」的空壳。
+      host.dataset.pageReady = '1';
+    })
+    .catch((error) => {
+      host.innerHTML = `<div class="meta">页面加载失败：${error?.message || '未知错误'}（刷新重试）</div>`;
+      console.error(`[console] 页面片段加载失败：${page}`, error);
+    });
   fragmentLoads.set(page, load);
   return load;
 }
@@ -216,7 +264,8 @@ export function setConsolePage(page, { updateHash = true, focus = false, target 
   // 导航按钮走的是 pushState，不会触发 hashchange/popstate；挂在 body 上的浮动组件
   // （如右下角操作组）只能靠这个事件知道自己该不该显示，否则会跨页残留。
   document.dispatchEvent(new CustomEvent('console:page-change', { detail: { page, sub: currentSub, tab: currentTab, from: previousPage, fromSub: previousSub } }));
-  // 插件侧栏项都挂在 ext 一页上，靠 data-sub 区分；没有 data-sub 的普通导航项不受子段影响。
+  // 导航高亮按 data-view 对齐当前页；data-sub 只用于「一页多入口」的内置页（如平台详情按 agent 分），
+  // 插件页是各自独立的页面 id，不靠 sub 区分。
   document.querySelectorAll('#mainNav [data-view]').forEach((button) => {
     const sameSub = !button.dataset.sub || button.dataset.sub === currentSub;
     const selected = button.dataset.view === page && sameSub;

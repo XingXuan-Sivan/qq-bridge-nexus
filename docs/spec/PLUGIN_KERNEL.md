@@ -131,7 +131,15 @@ builtin-plugins/<id>/          # 或 plugins/<id>/
 - 插件页面：`/console-ext/<id>/<files.console>`，插件接口 `/plugin-api/<id>/*`。
 - 管理：`PATCH /api/plugins/:id/config`、`POST /api/plugins/:id/{enable,disable,reload,test}`、`DELETE /api/plugins/:id`、`POST /api/plugins/install`、`PATCH /api/plugins/settings`；全部要控制台令牌，不在智能体令牌白名单里。
 
-插件声明了 `ui.menus` 时，侧栏会在对应分组多一个入口，点进去是 `#ext/<id>` 整页 iframe；详情页的「界面」标签是同一页。两处都**只有 iframe**（不套卡片、不加说明文字），父页面把 `data-theme` 同步写进 iframe 文档，所以切换明暗即时生效；iframe 高度等于插件页文档的实际高度（同源读 `contentDocument.scrollHeight`，用 `ResizeObserver` + `MutationObserver` 跟随内容变化），滚动发生在内容区，插件页内部不会出现第二条滚动条、也不会被固定高度截断。插件页面按自己的需要 link 控制台的 css、import 控制台的组件；允许自建 class 与就近 `style`，但不得重定义 `--` 变量或复制既有组件的样式。插件页文档的 `body` 要带 `console-embed` 类：控制台 css 里的 `body` 是外壳专用的「侧栏 + 顶栏」网格，这个类把它退回**单栏网格**（列宽 1fr、间隙 22px、清掉 `--topbar-h` 行），内容区留白仍由宿主 `main` 负责——插件作者不需要知道宿主的 `.grid`/`.span-all` 栅格，一级元素由宿主统一占满整行（见 `layout.css` 的 `body.console-embed` 与 `#section-ext > *`）。
+插件声明了 `ui.menus` 时，控制台会把它注册成**一个独立页面**：地址是 `#<插件 id>`，侧栏在对应分组多一个入口，页面标题取 `name`、说明取 `description`、面包屑取菜单的 `group`——和内置页走同一套路由、标题区、切换动画与面包屑，不存在「所有插件共用的插件页面」。运行时注册在 `public/console/js/router.js` 的 `registerConsolePage(id, meta, hydrate)`：section 由路由器建进 `#mainContent > .grid`，内容由 `app.js` 的 hydrate 塞入 iframe。插件被禁用、卸载或撤掉 `files.console` 时，页面与入口一起注销；当前正停在这个页面上会退回插件清单。
+
+页面内容**整块归插件**：宿主只给一个撑满内容区的 iframe（`/console-ext/<id>/<files.console>`），不套卡片、不加标题或说明文字。详情页的「界面」标签展示同一页，同样不套卡片；详情页本体是两张卡（页头+标签条 / 标签正文），「界面」标签下第二张卡整体让位给 iframe。
+
+父页面把 `data-theme` 同步写进 iframe 文档，切换明暗即时生效；iframe 高度等于插件页文档的实际高度（同源读 `contentDocument.scrollHeight`，用 `ResizeObserver` + `MutationObserver` 跟随内容变化），滚动发生在内容区，插件页内部不会出现第二条滚动条、也不会被固定高度截断。
+
+弹窗按系统约定挂载：遮罩节点写在插件页 HTML 里，但 `openModal()` 打开时把它搬到**控制台文档的 `body`**（同源 iframe，`modal.js` 里做），关闭时搬回原文档。这样遮罩与内置页一样铺满整个窗口，而不是只盖住 iframe；样式由控制台已加载的 `modal.css` / `form.css` 提供，插件不需要自己写一套。Esc 键在父文档与 iframe 文档两边都监听。
+
+插件页面按自己的需要 link 控制台的 css、import 控制台的组件；允许自建 class 与就近 `style`，但不得重定义 `--` 变量或复制既有组件的样式。插件页文档的 `body` 要带 `console-embed` 类：控制台 css 里的 `body` 是外壳专用的「侧栏 + 顶栏」网格，这个类把它退回**单栏网格**（列宽 1fr、间隙 22px、清掉 `--topbar-h` 行），内容区留白仍由宿主 `main` 负责——插件作者不需要知道宿主的 `.grid`/`.span-all` 栅格，一级元素由宿主统一占满整行（见 `layout.css` 的 `body.console-embed` 与 `.page-stack > .ext-frame`）。
 
 ## 9 通用能力：Agent 工具与 Agent 调用
 

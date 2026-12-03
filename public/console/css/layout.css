@@ -800,8 +800,8 @@ button.metric {
 }
 
 /* ================= 插件自带页面 ================= */
-/* 侧栏入口与插件详情「界面」标签共用同一个 iframe 形态：整页、无边框、随内容区收放。
-   高度由 pages/ext/page.js 按内容区实际剩余高度写入，这里只兜底。 */
+/* 每个插件页都是独立页面（自己的 section、自己的 hash），内容整块交给 iframe：
+   整页、无边框、随内容长高。高度由 js/plugin-frame.js 按 iframe 文档高度写入。 */
 .ext-frame {
   display:block;
   width:100%;
@@ -810,10 +810,10 @@ button.metric {
   background:transparent
 }
 
-/* 插件页的内容被注进 #section-ext（.page-stack，display:contents），于是它的一级元素
+/* 插件页的内容被注进 section（.page-stack，display:contents），于是它的一级元素
    直接成了 main 里 .grid 的网格项——两列网格会把它们压成半宽。插件作者不需要知道
    这套栅格，由宿主统一让一级元素占满整行，插件页的卡片才和系统页一样宽。 */
-#section-ext > * {
+.page-stack > .ext-frame {
   grid-column:1/-1
 }
 

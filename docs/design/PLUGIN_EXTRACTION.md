@@ -197,7 +197,7 @@ ctx.actions.register({
 
 ## 9 控制台
 
-- 侧栏：记忆 → `#ext/memory`（`chat` 组、order 与现在位置一致）；黑话 → `#ext/slang`。核心 `index.html` 里这两项删除。
+- 侧栏：记忆 → `#memory`（`chat` 组、order 与现在位置一致）；黑话 → `#slang`。核心 `index.html` 里这两项删除。
 - 页面：迁移后仍用同一套 css 与组件（绝对路径），观感不变；`/api/*` 全部换成 `/plugin-api/<id>/*`。
 - 插件页在 iframe 里，shell 只负责菜单、标题与跳转。
 

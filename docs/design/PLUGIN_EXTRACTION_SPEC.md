@@ -125,7 +125,7 @@ const info = ctx.agent.info(key); // { sessionId, preset, workspace } | null
 - `files.console` 指向包内 HTML；页面应 `link /console/js/theme-boot.js`、`/console/css/tokens.css`、`/console/css/base.css`（需要时再加 `layout.css`/`utilities.css`），组件用绝对路径 import。**页面风格与组件复用是规范，不是代码层拦截**：优先用系统组件与样式，确需自定义样式时允许自建 class 与就近的 `<style>`，但不要重定义 `--` 设计变量、也不要把卡片/表格/toast 的样式复制一份；评审按规范把握，内核不做静态检查。
 - 数据只走 `/plugin-api/<id>/*`，令牌 `localStorage.getItem('consoleToken')`，请求头 `x-console-token`。
 - shell ↔ 页面只保留 `ready` / `resize` / `refresh` 三类 `postMessage`（channel `qq-console-ext`）。
-- 菜单：`ui.menus: [{ label, group: 'chat', order, icon }]`，`group ∈ {admin, chat, ext}`；目标路由 `#ext/<id>`。
+- 菜单：`ui.menus: [{ label, group: 'chat', order, icon }]`，`group ∈ {admin, chat, ext}`；目标路由 `#<插件 id>`。
 
 ## 3 `memory` 插件（内置）
 
@@ -240,7 +240,7 @@ const info = ctx.agent.info(key); // { sessionId, preset, workspace } | null
 
 ## 9 控制台
 
-- 侧栏：`记忆` → `#ext/memory`、`黑话词库` → `#ext/slang`，位置与现有顺序一致（chat 组、50/60）。
+- 侧栏：`记忆` → `#memory`、`黑话词库` → `#slang`，位置与现有顺序一致（chat 组、50/60）。
 - 页面迁移后：`/api/memory/*` → `/plugin-api/memory/*`、`/api/slang*` → `/plugin-api/slang/*`；css 与组件保持现有 import 方式，不新增样式变量。
 - 插件页面上线前跑 `node scripts/test-console-static.mjs`，并人工在浏览器确认明暗两套主题。
 
@@ -258,7 +258,7 @@ const info = ctx.agent.info(key); // { sessionId, preset, workspace } | null
 1. `npm run test:plugin` 全绿（含新增内核用例）。
 2. `node scripts/test-audit.mjs` 全绿。
 3. 零命中：`localMemory|memoryRegistry|createMemoryIngest|local-digest|core-memory|core-slang|/api/memory|/api/slang|memory:provide` 在 `src/`、`public/console/`、`docs/spec/` 中不再出现（插件目录除外）。
-4. 手工：禁用 `memory` 插件后唤醒提示词无记忆段；启用后恢复；`#ext/memory` 页面可读写；`soulkit` 插件同时开启时两个块都在。
+4. 手工：禁用 `memory` 插件后唤醒提示词无记忆段；启用后恢复；`#memory` 页面可读写；`soulkit` 插件同时开启时两个块都在。
 5. `git ls-files builtin-plugins` 只含插件文件与 `.gitkeep`。
 
 ## 12 文档同步

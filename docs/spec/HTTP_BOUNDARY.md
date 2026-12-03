@@ -103,7 +103,7 @@ export const SECURITY_HEADERS = {
 
 ### 唯一例外：插件自带页面（`/console-ext/<id>/…`）
 
-插件页面由控制台用**同源 iframe**打开（`#ext/<id>` 与详情页「界面」标签），所以它的 HTML 响应换成 `pluginAssetHeaders(mime)`：`X-Frame-Options: SAMEORIGIN` + `frame-ancestors 'self'`，并允许内联 `style`/`script`（页面是作者包内的自包含整页文档）。其它资源（css/js/png…）仍走 `SECURITY_HEADERS`，嵌入一律 DENY。插件不设沙箱是本项目的既定口径（插件即受信任代码），这个例外不改变「除插件页外一律不许嵌入」。
+插件页面由控制台用**同源 iframe**打开（`#<插件 id>` 与详情页「界面」标签），所以它的 HTML 响应换成 `pluginAssetHeaders(mime)`：`X-Frame-Options: SAMEORIGIN` + `frame-ancestors 'self'`，并允许内联 `style`/`script`（页面是作者包内的自包含整页文档）。其它资源（css/js/png…）仍走 `SECURITY_HEADERS`，嵌入一律 DENY。插件不设沙箱是本项目的既定口径（插件即受信任代码），这个例外不改变「除插件页外一律不许嵌入」。
 
 ---
 
@@ -156,7 +156,7 @@ export const SECURITY_HEADERS = {
 
 ### 插件 UI（现行契约）
 
-插件在包内提供整页文档（`files.console`），控制台用**同源 iframe** 打开 `/console-ext/<id>/<files.console>`，「界面」标签与侧栏 `#ext/<id>` 是同一个页面：
+插件在包内提供整页文档（`files.console`），控制台用**同源 iframe** 打开 `/console-ext/<id>/<files.console>`，「界面」标签与侧栏 `#<插件 id>` 是同一个页面：
 
 ```html
 <iframe class="ext-frame" title="插件页面" src="/console-ext/<id>/console/index.html"></iframe>

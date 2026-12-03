@@ -24,3 +24,10 @@
   color: var(--text-secondary);
   font-size: 12px;
 }
+
+/* 「界面」标签：插件自己的页面直接铺在内容区，不套卡片、不加说明。
+   它和详情页的两张卡片同级，所以要自己占满 main .grid 的整行。 */
+.plugin-surface {
+  grid-column: 1 / -1;
+  min-width: 0;
+}

@@ -131,7 +131,7 @@ builtin-plugins/<id>/          # 或 plugins/<id>/
 - 插件页面：`/console-ext/<id>/<files.console>`，插件接口 `/plugin-api/<id>/*`。
 - 管理：`PATCH /api/plugins/:id/config`、`POST /api/plugins/:id/{enable,disable,reload,test}`、`DELETE /api/plugins/:id`、`POST /api/plugins/install`、`PATCH /api/plugins/settings`；全部要控制台令牌，不在智能体令牌白名单里。
 
-插件声明了 `ui.menus` 时，侧栏会在对应分组多一个入口，点进去是 `#ext/<id>` 整页 iframe；详情页的「界面」标签是同一页。两处都**只有 iframe**（撑满内容区，不套卡片、不加说明文字），父页面把 `data-theme` 同步写进 iframe 文档，所以切换明暗即时生效。插件页面按自己的需要 link 控制台的 css、import 控制台的组件；允许自建 class 与就近 `style`，但不得重定义 `--` 变量或复制既有组件的样式。
+插件声明了 `ui.menus` 时，侧栏会在对应分组多一个入口，点进去是 `#ext/<id>` 整页 iframe；详情页的「界面」标签是同一页。两处都**只有 iframe**（不套卡片、不加说明文字），父页面把 `data-theme` 同步写进 iframe 文档，所以切换明暗即时生效；iframe 高度等于插件页文档的实际高度（同源读 `contentDocument.scrollHeight`，用 `ResizeObserver` 跟随内容变化），滚动发生在内容区，插件页内部不会出现第二条滚动条、也不会被固定高度截断。插件页面按自己的需要 link 控制台的 css、import 控制台的组件；允许自建 class 与就近 `style`，但不得重定义 `--` 变量或复制既有组件的样式。插件页文档的 `body` 要带 `console-embed` 类：控制台 css 里的 `body` 是外壳专用的「侧栏 + 顶栏」网格，这个类把它退回普通文档流（见 `layout.css`）。
 
 ## 9 通用能力：Agent 工具与 Agent 调用
 

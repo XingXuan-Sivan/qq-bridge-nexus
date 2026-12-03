@@ -16,6 +16,7 @@ import { iconBlockHtml } from '../../components/icon-block/icon-block.js';
 import { keyValueHtml } from '../../components/key-value/key-value.js';
 import { renderMarkdown } from '../../components/markdown/markdown.js';
 import { tag } from '../../components/tag/tag.js';
+import { mountPluginFrame } from '../../js/plugin-frame.js';
 import { tabsHtml } from '../../components/tabs/tabs.js';
 import { bindSwitches, inlineActions, renderFields } from '../../components/form/form.js';
 import { readSchemaPatch, schemaFields } from '../../components/form/schema.js';
@@ -164,7 +165,11 @@ function paintPanel() {
   } else if (tab === 'detail') {
     host.innerHTML = docHtml();
     mountDoc(plugin);
-  } else if (tab === 'console') host.innerHTML = consoleHtml(plugin);
+  } else if (tab === 'console') {
+    host.innerHTML = consoleHtml(plugin);
+    const frame = host.querySelector('iframe.ext-frame');
+    if (frame) mountPluginFrame(frame);
+  }
   else if (tab === 'audit') host.innerHTML = auditHtml(plugin);
 }
 

@@ -201,8 +201,8 @@
 | D-36 | `#ext/<id>` 外壳 | 原 `pages/ext/page.html` 套了 `card` + 插件 id/名称 + 「插件详情」按钮 + 空态文案，用户判定「非常难看且突兀」；已删到只剩一个 `iframe.ext-frame`，高度按内容区实测撑满（最小 320px），无插件时整块隐藏、不显示任何文字 | 已改，`HTTP_BOUNDARY.md` 与 `PLUGIN_KERNEL.md` 同批写明「只有 iframe」 |
 | D-37 | 主题同步 | iframe 内的 `theme-boot.js` 只在加载时读一次 `localStorage`，切主题后不跟随；改为父页面 `apply()` 把 `data-theme` 写进 iframe 文档（同源，try/catch 兜未加载），`ext/page.js` 也做一次首帧同步 | 已改 |
 | D-38 | 侧栏图标 | `ui.menus[].icon` 原来只收字形，插件没法带图标文件；内核放宽为「字形（≤4 码元）或包内 `.svg` 相对路径（≤32 KiB）」，控制台按后缀渲染 `<img class="nav-icon nav-icon-img">`；记忆/黑话恢复历史字形 `◍`/`▤` | 已改，`PLUGIN_KERNEL.md` §2 同批 |
+| D-39 | 插件页高度 | 第一版给 iframe 固定 `height:calc(100vh - 120px)` 并在页内滚动，用户明确「插件自定义页内高度默认不应该是固定的（除非插件页面自己固定高度）」 | 改为 iframe 高度等于插件页文档的实际高度：`public/console/js/plugin-frame.js` 在 load 后读 `contentDocument.scrollHeight`，用 `ResizeObserver` 跟随内容变化，`MIN_HEIGHT=320` 兜底；滚动交给内容区，页内不再出现第二条滚动条 | 已改 |
 
 ## 3 未决问题
 
-- `conversation-rules` 里 `validateOwnerConversationAccess` 是否还有「跨会话代发」之外的使用者——X2 实施前用一次全仓 grep 确认，若有则连同能力位一起评估。
-- `slang` 的研究结果是否需要进 `skills`/文档——按现状只进词库，不做。
+- 暂无。阶段② 的开口问题（`conversation-rules` 的剩余使用者、黑话研究结果是否进 `skills`）已随 X2/X3 收口：前者随文件删除消失，后者维持「只进词库」。

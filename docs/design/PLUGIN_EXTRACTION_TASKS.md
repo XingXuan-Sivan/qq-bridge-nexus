@@ -202,6 +202,9 @@
 | D-37 | 主题同步 | iframe 内的 `theme-boot.js` 只在加载时读一次 `localStorage`，切主题后不跟随；改为父页面 `apply()` 把 `data-theme` 写进 iframe 文档（同源，try/catch 兜未加载），`ext/page.js` 也做一次首帧同步 | 已改 |
 | D-38 | 侧栏图标 | `ui.menus[].icon` 原来只收字形，插件没法带图标文件；内核放宽为「字形（≤4 码元）或包内 `.svg` 相对路径（≤32 KiB）」，控制台按后缀渲染 `<img class="nav-icon nav-icon-img">`；记忆/黑话恢复历史字形 `◍`/`▤` | 已改，`PLUGIN_KERNEL.md` §2 同批 |
 | D-39 | 插件页高度 | 第一版给 iframe 固定 `height:calc(100vh - 120px)` 并在页内滚动，用户明确「插件自定义页内高度默认不应该是固定的（除非插件页面自己固定高度）」 | 改为 iframe 高度等于插件页文档的实际高度：`public/console/js/plugin-frame.js` 在 load 后读 `contentDocument.scrollHeight`，用 `ResizeObserver` 跟随内容变化，`MIN_HEIGHT=320` 兜底；滚动交给内容区，页内不再出现第二条滚动条 | 已改 |
+| D-40 | 插件页宽度 | 插件页的卡片只有内容区一半宽。根因是宿主 `index.html` 把各页 section 放在 `.grid`（两列）里，`#section-ext` 是 `display:contents`，插件页的一级元素直接成了两列网格项；插件作者不该知道这套栅格 | `layout.css` 增 `#section-ext > * { grid-column:1/-1 }`，由宿主保证插件页一级元素占满整行 | 已改，见 `PLUGIN_KERNEL.md` §8 |
+| D-41 | 插件页间距与首行网格 | 卡片之间没有 22px 间隙、第一张卡被压到 76px。根因是 `body.console-embed` 只把 `body` 改回 `block`，既丢了 `.grid` 的 `gap`，又留下了外壳的 `grid-template-rows: var(--topbar-h) minmax(0,1fr)` | 改成单栏网格：`grid-template-columns:minmax(0,1fr)`、`grid-template-rows:none`、`gap:22px`、`align-content:start`；留白仍由宿主 `main` 提供，插件页首张卡与系统页首张卡同一条线 | 已改 |
+| D-42 | 插件页高度跟随 | `ResizeObserver` 只在尺寸变化时回调，插件页「先挂空壳、再由自己的脚本填内容」时会停在 320px 并把内容裁掉 | `plugin-frame.js` 再加 `MutationObserver`（盯 `body` 子树）与 `0/120/400/1200ms` 四次补测，滚回内容区、页内不再截断 | 已改 |
 
 ## 3 未决问题
 

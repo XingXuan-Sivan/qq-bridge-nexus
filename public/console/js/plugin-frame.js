@@ -19,6 +19,8 @@ function currentTheme() {
  */
 export function mountPluginFrame(frame) {
   let observer = null;
+  let mutationObserver = null;
+  let timers = [];
   let resizeListener = null;
 
   const detach = () => {
@@ -26,6 +28,12 @@ export function mountPluginFrame(frame) {
       observer.disconnect();
       observer = null;
     }
+    if (mutationObserver) {
+      mutationObserver.disconnect();
+      mutationObserver = null;
+    }
+    for (const timer of timers) clearTimeout(timer);
+    timers = [];
     if (resizeListener) {
       resizeListener();
       resizeListener = null;
@@ -63,6 +71,16 @@ export function mountPluginFrame(frame) {
       observer = new ResizeObserver(remeasure);
       observer.observe(doc.body);
       observer.observe(doc.documentElement);
+    }
+    // resize 观察器只在元素尺寸变化时回调；插件页是「先挂空壳、再由自己的脚本填内容」，
+    // 首次测量经常早于填充完成。这里再盯一次 DOM 结构变化，并在加载后的几个时间点补测，
+    // 避免 iframe 停在最小高度、内容被裁掉。多次补测的开销可以忽略。
+    if (typeof MutationObserver === 'function') {
+      mutationObserver = new MutationObserver(remeasure);
+      mutationObserver.observe(doc.body, { childList: true, subtree: true });
+    }
+    for (const delay of [0, 120, 400, 1200]) {
+      timers.push(setTimeout(remeasure, delay));
     }
     // 老浏览器没有 ResizeObserver 时退化成窗口尺寸变化时重量一次。
     if (!observer) {

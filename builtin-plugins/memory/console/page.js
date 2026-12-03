@@ -81,7 +81,7 @@ function renderCards() {
       body: `
         <div class="cols">
           <div class="col-12 col-md-6">${switchField({ id: 'memToolsRecall', label: '读取（memory_recall / memory_query）', checked: state.tools?.recall === true, hint: '允许智能体检索记忆' })}</div>
-          <div>${switchField({ id: 'memToolsNote', label: '写入（memory_note / memory_append）', checked: state.tools?.note === true, hint: '允许智能体记一条' })}</div>
+          <div class="col-12 col-md-6">${switchField({ id: 'memToolsNote', label: '写入（memory_note / memory_append）', checked: state.tools?.note === true, hint: '允许智能体记一条' })}</div>
         </div>
         <div class="form-actions"><span class="form-actions-status" id="memToolsMsg"></span><button class="btn primary" type="button" id="memToolsSave">保存</button></div>`,
     }),

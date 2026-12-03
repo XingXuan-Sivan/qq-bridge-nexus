@@ -810,18 +810,37 @@ button.metric {
   background:transparent
 }
 
+/* 插件页的内容被注进 #section-ext（.page-stack，display:contents），于是它的一级元素
+   直接成了 main 里 .grid 的网格项——两列网格会把它们压成半宽。插件作者不需要知道
+   这套栅格，由宿主统一让一级元素占满整行，插件页的卡片才和系统页一样宽。 */
+#section-ext > * {
+  grid-column:1/-1
+}
+
 /* 插件页是独立文档（files.console）：它链接的同样是 base/layout，但文档里没有侧栏与顶栏，
    所以 body 必须退回普通文档流，不能沿用外壳的「侧栏 + 顶栏」两列两行网格。
+   它是单栏网格（列与行间距和 main 里的 .grid 一致，卡片之间才有同样的 22px 间隙）；
    留白由承载它的内容区（main 的 38px 40px 20px）负责，这里不再叠加，插件页的首张卡
    才与系统页的首张卡落在同一条线上。 */
 body.console-embed {
-  display:block;
+  display:grid;
+  grid-template-columns:minmax(0,1fr);
+  /* 外壳的 base.css 给 body 定了「顶栏 + 内容」两行栅格（--topbar-h + 1fr），
+     这里必须清掉：否则插件页的第一张卡会被塞进 56px 的顶栏行。 */
+  grid-template-rows:none;
+  gap:22px;
+  align-content:start;
   height:auto;
   min-height:0;
   overflow:visible;
   padding:0 0 8px;
   margin:0;
   background:transparent
+}
+
+/* 插件页的一级元素占满这一列（作者不需要知道宿主栅格）。 */
+body.console-embed > * {
+  grid-column:1/-1
 }
 
 /* ================= 背景装饰的漂移 ================= */

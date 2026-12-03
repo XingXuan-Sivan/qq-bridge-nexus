@@ -4,10 +4,13 @@ import { api, bootstrapConsoleToken } from './api.js';
 import { showConsoleToast, applyPageA11y, fmtAgoMs, esc } from './ui.js';
 import { consolePages, getCurrentPage, initRouter, refreshConsolePageGroups, refreshCurrentPage, registerConsolePage, setConsolePage, setSearchCloser, unregisterConsolePage } from './router.js';
 import { mountPluginFrame } from './plugin-frame.js';
+import { observeIcons } from './icons.js';
 import { setMsg } from '../components/message/message.js';
 import { loadPlatforms, listPlatforms, platformsLoaded } from './registry.js';
 
 bootstrapConsoleToken();
+// 插件图标：把 [data-icon-src] 占位内联成 svg，让 currentColor 生效（暗色主题可见）。
+observeIcons();
 // 平台注册表（B7 / C7）预热：页面渲染不等网络，先把两侧平台的平台名、会话类型与上限拉回本地。
 // 失败时静默（后半启动阶段端点可能还不在），页面本身有「只显示会话里出现过的平台」的降级。
 void loadPlatforms().then(() => renderUserPlatformMetric());
@@ -351,9 +354,10 @@ function renderPluginNav(entries) {
     button.dataset.pluginNav = String(entry.pluginId);
     button.dataset.order = String(entry.order ?? 9999);
     const icon = String(entry.icon || '◈');
-    // 字形直接写进 span；包内 svg（以 .svg 结尾）走 /console-ext 的只读资源，同源、不需要令牌。
+    // 字形直接写进 span；包内 svg（以 .svg 结尾）留 [data-icon-src] 占位，
+    // 由 js/icons.js 内联成 svg——图标用 currentColor 画，内联后才跟主题。
     const iconHtml = icon.toLowerCase().endsWith('.svg')
-      ? `<img class="nav-icon nav-icon-img" alt="" src="${esc(`/console-ext/${encodeURIComponent(entry.pluginId)}/${icon.replace(/^\/+/, '')}`)}">`
+      ? `<span class="nav-icon nav-icon-img" data-icon-src="${esc(`/console-ext/${encodeURIComponent(entry.pluginId)}/${icon.replace(/^\/+/, '')}`)}" aria-hidden="true"></span>`
       : `<span class="nav-icon" aria-hidden="true">${esc(icon)}</span>`;
     button.innerHTML = `${iconHtml}${esc(entry.label)}`;
     const next = navItemsOf(nav, labelEl)

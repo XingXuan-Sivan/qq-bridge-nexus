@@ -29,6 +29,8 @@ builtin-plugins/<id>/          # 或 plugins/<id>/
 
 清单里的 `files` 四指针是包内相对路径；`resolvePackageFile(dir, rel)` 只接受包内普通文件（拒 `..`、绝对路径、符号链接），越界即视为没有这个文件。
 
+图标（`files.icon` 与控制台里的图标）按**内联 svg** 渲染：控制台把内核给的 data URL 解码成 svg 文本塞进页面，因此图标要按 `currentColor` 画（`stroke`/`fill` 用 `currentColor`），深浅主题才各自可见；固定深色的图标在暗色主题下会糊进背景。`<img>` 承载不了 `currentColor`，所以不用 `<img>`。png/jpg/webp 按原色显示、不随主题变化。
+
 ## 3 清单（`plugin.json`，`apiVersion: 2`）
 
 ```json
@@ -64,7 +66,7 @@ builtin-plugins/<id>/          # 或 plugins/<id>/
 | `hooks` | 只认 `onInbound`、`onReplyDecorate`、`onAfterSend`、`onOutbound`、`onBeforeWake`、`onShutdown` |
 | `configSchema` | `type: "object"` + 标量或一层嵌套对象属性；类型只有 string/number/integer/boolean/array/enum/object |
 | `actions` | 可选动作组：`{ key, label, ops[] }`；`key` 是 `^[a-z][a-z0-9_]{1,31}$` 且全局唯一，`ops` 1–20 个且不重复；声明即要求 `action:register`，必须与 `ctx.actions.register` 的注册一模一样 |
-| `ui.menus` | 声明了就要有 `files.console` + `console:page`；`group` ∈ `admin`/`chat`/`ext`，`order` 0–9999，`label` 1–12 字，≤4 条；`icon` 是字形（≤4 码元，缺省 `◈`）或包内 `.svg` 相对路径（≤32 KiB，按 `<img>` 渲染） |
+| `ui.menus` | 声明了就要有 `files.console` + `console:page`；`group` ∈ `admin`/`chat`/`ext`，`order` 0–9999，`label` 1–12 字，≤4 条；`icon` 是字形（≤4 码元，缺省 `◈`）或包内 `.svg` 相对路径（≤32 KiB） |
 | `prompt` | `blocks`/`decorates`/`overrides`，必须与 `ctx.prompt` 的实际注册一一对应 |
 
 未知顶层键、未知权限、`apiVersion` 不是 2、`files` 指向不存在的文件，都让该插件成为 `invalid`：其它插件照常运行，控制台显示原因。

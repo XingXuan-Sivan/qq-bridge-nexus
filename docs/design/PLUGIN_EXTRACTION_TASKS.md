@@ -212,6 +212,8 @@
 
 | D-47 | 插件页底部空白 | iframe 高度取 `scrollHeight`：插件页内容比视口短时 `scrollHeight` 等于视口（body 是单栏网格），量出来的高度永远偏大，底部多一段空白；内容再变少也不会自动缩回 | 改成量「内容底边」：沿 `body` 取最后一个可见块的下沿（跳过 fixed/hidden、穿进 `display:contents`），再加 `padding-bottom`；补 `fonts.ready` 与 2.4s/4s 两次补测 | 已改，实测切到「已确认」标签后 iframe 从 3219px 收到 1134px，卡片底边 1126px |
 
+| D-48 | 插件图标在暗色主题下看不清 | 插件图标用 `currentColor` 画，但控制台原来用 `<img src="data:...svg">` 显示——`<img>` 里的 `currentColor` 退化成黑色，暗色主题下糊进背景（用户截图确认）。中途试过 mask 剪影，但图标是「底色块 + 图形」的 app 图标，mask 会把它压成纯色方块 | 新增 `public/console/js/icons.js`：`data-icon-src` 占位由它内联成 svg（data URL 自己 base64 解码，因为 CSP 是 `connect-src` 受限），颜色随所在容器；png/jpg/webp 退回 `<img>` 原色显示。`tile` / `icon-block` / 侧栏插件图标三处统一走这条路 | 已改，实测暗色主题图标为 `rgb(243,246,251)`、浅色主题为深色 |
+
 ## 3 未决问题
 
 - 暂无。阶段② 的开口问题（`conversation-rules` 的剩余使用者、黑话研究结果是否进 `skills`）已随 X2/X3 收口：前者随文件删除消失，后者维持「只进词库」。

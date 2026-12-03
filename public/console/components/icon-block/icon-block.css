@@ -30,4 +30,17 @@
   padding:5px
 }
 
+/* 图标文件内联成 svg 后铺在图标位里：颜色取 currentColor，随主题变化。 */
+.icon-block svg {
+  display:block;
+  width:62%;
+  height:62%;
+  color:var(--text)
+}
+
+.icon-block--sm svg {
+  width:58%;
+  height:58%
+}
+
 .icon-block--sm img { padding:3px }

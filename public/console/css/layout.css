@@ -89,11 +89,20 @@
   width:18px;
   font-size:21px
 }
-/* 插件自带的 svg 图标：铺在同一个 18px 槽里，颜色由图形自己决定（mask 会把多色压平）。 */
+/* 插件自带的 svg 图标：铺在同一个 18px 槽里，内联成 svg 后颜色跟导航的 currentColor 走
+   （作者用 currentColor 画图，内联才不会在暗色主题下变成黑色）。 */
 .nav-icon-img {
+  width:18px;
   height:18px;
-  object-fit:contain;
-  display:inline-block
+  display:inline-flex;
+  align-items:center;
+  justify-content:center
+}
+.nav-icon-img svg,
+.nav-icon-img img {
+  width:100%;
+  height:100%;
+  display:block
 }
 .nav-count,.nav-note {
   margin-left:auto;

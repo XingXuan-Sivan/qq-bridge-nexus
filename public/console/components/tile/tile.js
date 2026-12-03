@@ -14,7 +14,9 @@ function defaultGlyph(title) {
 function iconHtml(icon, title) {
   const tone = ICON_TONES.has(icon?.tone) ? ` tile-icon--${icon.tone}` : '';
   const src = String(icon?.src ?? '').trim();
-  if (src) return `<span class="tile-icon${tone}" aria-hidden="true"><img src="${esc(src)}" alt=""></span>`;
+  // 有图标文件时留一个 `[data-icon-src]` 占位，由 js/icons.js 换成内联 svg：
+  // 图标用 currentColor 画，内联后才能跟随主题；<img> 里的 currentColor 会变成黑色。
+  if (src) return `<span class="tile-icon${tone}" data-icon-src="${esc(src)}" aria-hidden="true"></span>`;
   const glyph = String(icon?.glyph ?? '').trim() || defaultGlyph(title);
   const isDefault = String(icon?.glyph ?? '').trim() ? '' : ' is-default';
   return `<span class="tile-icon${isDefault}${tone}" aria-hidden="true">${esc([...glyph][0])}</span>`;

@@ -539,7 +539,7 @@ prompt:
 `profiles` 与 `timing` 的取值直接沿用 §4.3 表格里的「投递」列：`always` → `profiles:['wake','context','continuity']` + `timing:'every-wake'`；`on-event` → 保留 `profiles` 并写 `timing:'on-event'`；`full/ref/omit` 是**资产投递策略**，由平台配置决定，不由块声明。这一列到两个字段的映射由 `prompt-vocab.mjs` 提供（`deliveryToDecl(delivery)`），免得每个插件各自解释。
 
 ```js
-// 新增：进 <memory>，按 priority 插在 core-memory 之后
+// 新增：进 <memory>，按 priority 插在系统自带的记忆块之后
 ctx.prompt.registerBlock({
   id: 'digest', tag: 'memory', priority: 500,
   profiles: ['wake'], timing: 'every-wake', maxChars: 4000,

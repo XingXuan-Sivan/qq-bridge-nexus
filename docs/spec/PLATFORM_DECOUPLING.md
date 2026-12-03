@@ -297,13 +297,15 @@ export function describe() { return { label, modelLabel, permissionLevels }; }
 ### 5.1 权限与钩子
 
 ```js
-KNOWN_PERMISSIONS: ['state:store','persona:provide','prompt:provide','memory:provide',
+KNOWN_PERMISSIONS: ['state:store','persona:provide','prompt:provide',
   'task:provide','message:send','http:request','command:register','inbound:filter',
   'adapter:provide',                         // 声明能力/提示词变量
   'agent:provide',                           // 提供 Agent provider
   'transport:provide',                       // 提供 UserPlatform 实现
+  'agent:ask',                               // 调桥接的 Agent
+  'action:register',                         // 注册动作组
   'console:page']                            // 提供自带页面与页面接口
-KNOWN_HOOKS: [...现有五个, 'onOutbound']
+KNOWN_HOOKS: [...现有六个, 'onOutbound']
 ```
 
 权限名统一是 `<域>:<动作>`，没有别名表。

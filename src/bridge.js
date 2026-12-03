@@ -199,7 +199,7 @@ import {
 // 业务规则全部在 src/social/* 与 src/admin/*，这里只接线。
 // 0.2.0：社交模型的容器词汇统一叫「会话」（conversation）；入站协议字段 `group_id`、会话 key 的
 // `<平台>:<类型>:<id>` 段、关系状态值 member/left 属协议/文法面，保持不变。
-import { createBridgeExtensions, redactCredentials, memberEventFromNotice, processMemberEvent, checkCrossConversation, queryPresence, queryActivity, permissionCommandSucceeded, createReconnectWatchdog, describeAgentError, agentErrorUserText, isConfigError, ownerRelayConfig, validateOwnerRelay, createOwnerRelayLimiter, createOwnerRelayStore, ownerRelayPromptBlock, ownerRelayResultText, ownerRelayNoticeText, validateOwnerConversationAccess, peekView, conversationRuleResultText, conversationRuleNoticeText } from './bridge-extensions.js';
+import { createBridgeExtensions, redactCredentials, memberEventFromNotice, processMemberEvent, checkCrossConversation, queryPresence, queryActivity, permissionCommandSucceeded, createReconnectWatchdog, describeAgentError, agentErrorUserText, isConfigError, ownerRelayConfig, validateOwnerRelay, createOwnerRelayLimiter, createOwnerRelayStore, ownerRelayPromptBlock, ownerRelayResultText, ownerRelayNoticeText, validateOwnerConversationAccess, peekView } from './bridge-extensions.js';
 // 插件内核：只提供四个稳定钩子与人格 provider 注册表，具体能力全部在 plugins/<id>/（docs/spec/PLUGIN_KERNEL.md）。
 import { createPluginKernel } from './plugins/kernel.mjs';
 // 内置段落的块化（P4 第一批）：与插件块共用同一套注册表语义，但用自己的预算，避免改变现有 prompt 长度。
@@ -207,10 +207,6 @@ import { createPromptBlockRegistry, PROMPT_BLOCK_PROFILES } from './plugins/prom
 import { PROMPT_TAGS, TAG_ATTR_VALUES } from './runtime/prompt-vocab.mjs';
 import { assembleParts } from './runtime/prompt-assembly.mjs';
 import { checkContract } from './runtime/prompt-contract.mjs';
-// 记忆 provider 注册表（docs/spec/MEMORY_SUBSYSTEM.md）：注入只选一个 provider，同步直取、异步读预热缓存。
-import { createMemoryRegistry, normalizeMemoryConfig } from './memory/registry.mjs';
-import { createMemoryIngest } from './memory/ingest.mjs';
-import { createLocalMemory } from './memory/local-store.mjs';
 // 命令注册表（docs/spec/COMMAND_REGISTRY.md）：内置命令收进唯一真源，插件命令后续走同一张表。
 import { createCommandRegistry } from './commands/registry.mjs';
 import { createCommandGate } from './commands/gate.mjs';
@@ -1337,10 +1333,6 @@ function loadConfig() {
     },
     // 内置段落的块化（P4）：按块 id 配 enabled / maxChars。只有显式 false 才关闭，配错一律回落默认。
     promptBlocks: normalizePromptBlocks(file.promptBlocks),
-    // 记忆子系统（docs/spec/MEMORY_SUBSYSTEM.md §3）：注入 provider / provider 开关与上限 / 工具。
-    // 旧版本把「记忆摘要」配成 promptBlocks['core-digest']，这里兼容读一版：
-    // 没写 memory.* 时，把它当成 providers['local-digest'] 的 enabled / maxChars。
-    memory: normalizeMemoryConfig(file.memory),
     // 技能清单（§9.2）：唤醒时注入固定行数的可用技能索引，全文由 AI 需要时自己读。
     skills: normalizeSkills(file.skills),
     platform,
@@ -2129,50 +2121,6 @@ let mediaSweepTimer = null;
   // 核心文案的模板：启动时读一次、之后只渲染。模板写错变量名会在这一步抛出来，
   // 而不是等到某次唤醒变成一段空白（见 src/runtime/prompt-texts/registry.mjs）。
   const promptTexts = createPromptTexts({ log });
-  // 记忆 provider（docs/spec/MEMORY_SUBSYSTEM.md §2.1）：内置 local-digest 由自己的 store 实现
-  // 注入（digest）、写回（note）与管理（manage），数据在 state/local-memory.json；
-  // 插件 provider（如 soulkit）走异步预热 + 缓存，注入时只读缓存。
-  const localMemory = createLocalMemory({
-    file: path.join(STATE_DIR, 'local-memory.json'),
-    limits: () => cfg.memory?.providers?.['local-digest']?.limits ?? {},
-    sanitize: (text) => redactKnownTokensOnly(text),
-    log,
-  });
-  const memoryRegistry = createMemoryRegistry({ log, config: cfg.memory });
-  memoryRegistry.register({
-    id: 'local-digest',
-    label: '本机轻量记忆',
-    contract: 'memory-provider/1',
-    capabilities: { sync: true, write: true, listable: true, manage: true },
-    fetchSync: ({ key }) => ({ text: localMemory.digest(key) }),
-    // 写回：把模型主动记下的一句话落成一条进行中的话题，下一轮 digest 会带上它。
-    note: ({ key, text }) => {
-      const r = localMemory.add({ key, category: 'topic', content: text });
-      return r.ok === false ? { ok: false, error: r.error } : { ok: true, category: 'topic' };
-    },
-    // 管理：控制台与 MCP 都走这里，不再有第二套本地记忆写入逻辑。
-    manage: {
-      list: (params) => localMemory.list(params),
-      add: (params) => localMemory.add(params),
-      update: (params) => localMemory.update(params),
-      remove: (params) => localMemory.remove(params),
-      clear: (params) => localMemory.clear(params),
-      sessions: () => localMemory.sessions(),
-      ensure: (params) => localMemory.ensure(params),
-      drop: (params) => localMemory.drop(params),
-    },
-  }, 'core');
-  // 记忆写回（S5，默认关）：QQ 会话里的 user / assistant 文本攒成事件，批量写给记忆服务。
-  // 关闭时 enqueue 直接返回 false，不发请求、不建队列文件。
-  const memoryIngest = createMemoryIngest({
-    log,
-    config: {
-      ...cfg.memory.ingest,
-      baseUrl: cfg.memory.ingest?.baseUrl || cfg.memory.providers?.soulkit?.baseUrl || 'http://127.0.0.1:3110',
-    },
-    stateFile: path.join(STATE_DIR, 'memory-ingest-pending.json'),
-  });
-  memoryIngest.start();
   // 技能索引（§9.2）：唯一来源是 extensions/skills（由 skillStore 管理，可新增/导入/删除/启停），缓存 60s。
   const skillStore = createSkillStore({
     root: path.join(ROOT, 'extensions', 'skills'),
@@ -2276,9 +2224,8 @@ let mediaSweepTimer = null;
     policyFor: () => GLOBAL_EXTENSION_POLICY,
     readSkill: (id) => readSkillText(id),
   });
-  // 列举类块的上限：记忆、在场人物、参与度随会话规模增长，必须有天花板。
+  // 列举类块的上限：在场人物、参与度随会话规模增长，必须有天花板。
   // 截断由注册表统一做（status=truncated），不在这里各自 slice。
-  const CORE_MEMORY_MAX_CHARS = 2400;
   const CORE_PEOPLE_MAX_CHARS = 1600;
   const CORE_PARTICIPATION_MAX_CHARS = 600;
 
@@ -2413,15 +2360,6 @@ let mediaSweepTimer = null;
       id: 'core-wake-info', label: '当前唤醒条件', tag: 'situation', priority: 200,
       render: (ctx) => ctx.wakeText || ''
     });
-    // 记忆段：provider 由 memory.inject.provider 决定。同步 provider 直接渲染；
-    // 异步 provider 只读唤醒前的预热缓存——拿不到就空着，不阻塞。
-    registerCoreBlock({
-      id: 'core-memory', label: '记忆', tag: 'memory', priority: 210, maxChars: CORE_MEMORY_MAX_CHARS,
-      render: ({ key, memoryQuery } = {}) => {
-        const injected = memoryRegistry.injectionSync({ key, query: memoryQuery });
-        return injected.text || '';
-      }
-    });
     registerCoreBlock({
       id: 'core-people', label: '在场人物', tag: 'memory', priority: 220, maxChars: CORE_PEOPLE_MAX_CHARS,
       render: (ctx) => ctx.peopleText || ''
@@ -2540,7 +2478,6 @@ let mediaSweepTimer = null;
       saveConfig: (next) => saveConfigSection('plugins', next),
       deps: {
         commandRegistry,
-        memoryRegistry,
         adapterRegistry,
         transportRegistry,
         agentRegistry: agentProviderRegistry,
@@ -5713,11 +5650,6 @@ let mediaSweepTimer = null;
   function v2ToolEnabled(flag) {
     // 「这个能力位在这台机器上可用吗」只有一处答案：平台声明的能力位减去默认关闭的。
     // 权限条目只影响执行体侧，不参与这里的判定。
-    // 记忆工具另有一份部署配置（记忆页），它能让一个已声明的能力位停用，但不能凭空开启。
-    if (flag === 'memory') {
-      const explicit = cfg.memory?.providers?.['local-digest']?.tools?.enabled;
-      if (typeof explicit === 'boolean') return explicit;
-    }
     return actionDeclaredFlag(flag);
   }
 
@@ -6211,7 +6143,7 @@ let mediaSweepTimer = null;
           return;
         }
         // 暂停二代 AI 时，所有带 agent token 的 v2 工具调用一律拒绝
-        if (socialV2.paused && req.headers['x-agent-token'] && (url.pathname.startsWith('/api/socialV2/') || url.pathname.startsWith('/api/memory/') || url.pathname.startsWith('/api/send/') || url.pathname.startsWith('/api/images/') || url.pathname.startsWith('/api/media/'))) {
+        if (socialV2.paused && req.headers['x-agent-token'] && (url.pathname.startsWith('/api/socialV2/') || url.pathname.startsWith('/api/send/') || url.pathname.startsWith('/api/images/') || url.pathname.startsWith('/api/media/'))) {
           sendJson({ ok: false, error: 'AI 已暂停，当前不允许执行 v2 工具' }, 403);
           return;
         }
@@ -6239,10 +6171,6 @@ let mediaSweepTimer = null;
         if (req.headers['x-agent-token']) {
           const agentAllowed = url.pathname === '/api/status'
             || url.pathname.startsWith('/api/socialV2/')
-            || url.pathname.startsWith('/api/memory/entries')
-            || url.pathname === '/api/memory/rules'
-            || url.pathname === '/api/memory/recall'
-            || url.pathname === '/api/memory/note'
             || url.pathname.startsWith('/api/send/')
             || url.pathname.startsWith('/api/images/')
             || url.pathname.startsWith('/api/inbox/')
@@ -6522,53 +6450,6 @@ let mediaSweepTimer = null;
               behaviorPrompt,
             });
             sendJson({ ok: true, promptBlocks: normalized, limits, delivery: { ...promptDelivery, behaviorInjection: behaviorPrompt.injection } });
-          } catch (error) {
-            sendJson({ ok: false, error: error?.message ?? String(error) }, 400);
-          }
-          return;
-        }
-        // 记忆子系统（docs/spec/MEMORY_SUBSYSTEM.md §3/§4）：读状态 + 改配置。
-        // 配置写 config.json 的 memory 段，热更新注册表；provider 的启用与上限也走这里。
-        if (req.method === 'GET' && url.pathname === '/api/memory') {
-          sendJson({
-            ok: true,
-            config: memoryRegistry.getConfig(),
-            status: memoryRegistry.status(),
-            manageable: memoryRegistry.manageable(),
-            promptBlocks: corePromptBlocks.status(),
-            ingest: memoryIngest.status(),
-          });
-          return;
-        }
-        if (req.method === 'PATCH' && url.pathname === '/api/memory') {
-          try {
-            const body = await readBody();
-            const file = path.join(ROOT, 'config.json');
-            const raw = readJsonSafe(file, {}, true);
-            if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new Error('config.json 格式错误');
-            const base = normalizeMemoryConfig(raw.memory);
-            const incoming = body && typeof body === 'object' ? body : {};
-            const next = {
-              inject: { ...base.inject, ...(incoming.inject && typeof incoming.inject === 'object' ? incoming.inject : {}) },
-              providers: { ...base.providers },
-              tools: { ...base.tools, ...(incoming.tools && typeof incoming.tools === 'object' ? incoming.tools : {}) },
-              handover: { ...base.handover, ...(incoming.handover && typeof incoming.handover === 'object' ? incoming.handover : {}) },
-              ingest: { ...base.ingest, ...(incoming.ingest && typeof incoming.ingest === 'object' ? incoming.ingest : {}) },
-            };
-            for (const [id, value] of Object.entries(incoming.providers ?? {})) {
-              if (!value || typeof value !== 'object' || Array.isArray(value)) continue;
-              next.providers[id] = { ...(next.providers[id] ?? {}), ...value };
-            }
-            const normalized = normalizeMemoryConfig(next);
-            cfg.memory = normalized;
-            memoryRegistry.setConfig(normalized);
-            // 写回队列与 memory.ingest 同步：地址缺省跟随 soulkit provider，避免两处配置打架。
-            memoryIngest.setConfig({
-              ...normalized.ingest,
-              baseUrl: normalized.ingest?.baseUrl || normalized.providers?.soulkit?.baseUrl || 'http://127.0.0.1:3110',
-            });
-            atomicWriteJson(file, { ...raw, memory: normalized });
-            sendJson({ ok: true, memory: normalized, status: memoryRegistry.status(), ingest: memoryIngest.status() });
           } catch (error) {
             sendJson({ ok: false, error: error?.message ?? String(error) }, 400);
           }
@@ -9430,7 +9311,6 @@ let mediaSweepTimer = null;
             currentWakeConfig: st.wakeConfig,
             currentWake: triggerEventsV2(),
             wakeSafety: wakeSafetyFor(key, st),
-            memory: localMemory.digest(key),
             participation: formatParticipationV2(st),
             slang: {
               enabled: cfg.slang?.enabled !== false,
@@ -11061,8 +10941,7 @@ let mediaSweepTimer = null;
           return;
         }
         // 管理员私聊的跨会话只读能力（默认关闭，由 admin 组的 owner_peek_group 动作声明决定）：
-        //   GET /api/socialV2/owner-peek  只读查看白名单会话的最近消息、记忆摘要和长期规则（不标记已读、不能代发）
-        // 增删规则改走通用记忆管理面 /api/memory/rules（控制台与 AI 同一套 manage）。
+        //   GET /api/socialV2/owner-peek  只读查看白名单会话的最近消息（不标记已读、不能代发）
         if (req.method === 'GET' && url.pathname === '/api/socialV2/owner-peek') {
           const key = String(url.searchParams.get('key') ?? '').trim();
           const targetConversationId = url.searchParams.get('targetConversationId') ?? url.searchParams.get('targetGroupId');
@@ -11083,8 +10962,7 @@ let mediaSweepTimer = null;
           }
           const target = getSocialV2State(check.targetKey);
           // 只读：不记录「模型已读到哪」，目标群的已读进度不受影响
-          const peekRules = localMemory.list({ key: check.targetKey }).rules;
-          const view = peekView({ ...target, ownerRules: peekRules }, { limit: url.searchParams.get('limit'), memoryText: localMemory.digest(check.targetKey) });
+          const view = peekView(target, { limit: url.searchParams.get('limit') });
           ext.audit.append('ownerpeek', { from: key, to: check.targetKey, messages: view.messages.length });
           sendJson({ ok: true, targetKey: check.targetKey, ...view, note: '只读视图：你不能直接在这个群发言；要在群里说话请用 admin（op=ask_group_session） 托付，要让它长期改说话习惯请用 admin（op=owner_group_rule）。' });
           return;
@@ -11165,214 +11043,7 @@ let mediaSweepTimer = null;
           }
           return;
         }
-﻿        // ── 记忆管理面（统一 provider 契约）──────────────────────────────
-        // 控制台与 AI 共用同一组端点：控制台只带 x-console-token；AI 带 x-agent-token 时
-        // 必须命中会话、在允许范围内，并受 memory.tools 开关约束。写入统一落到 provider.manage。
-        const memConsole = !req.headers['x-agent-token'];
-        const memProvider = (value) => String(value ?? 'local-digest').trim() || 'local-digest';
-        const memDeny = (error, status = 403) => { sendJson({ ok: false, error }, status); return false; };
-        const memAgentAllowed = (key, tool = 'memory') => {
-          if (memConsole) return true;
-          if (!agentTokenOk(key, req.headers['x-agent-token'])) return memDeny('agent token 无效');
-          if (!v2SessionAllowed(key)) return memDeny('目标不在当前模式允许范围内');
-          if (tool && !v2ToolEnabled(tool)) return memDeny(`工具未启用：${tool}`);
-          return true;
-        };
-        const memCall = async (provider, action, params) => {
-          const r = await memoryRegistry.manage({ provider, action, params });
-          if (!r.ok) { sendJson({ ok: false, error: r.error }, r.status ?? 400); return null; }
-          return r;
-        };
-        const MEM_FIELDS = { topic: 'topics', thought: 'thoughts', impression: 'impressions', rule: 'rules' };
-        const memCategory = (value) => String(value ?? '').trim();
-        // 记忆会话：控制台可以新建/删除本地记忆键；AI 不提供这条路径（不需要凭空造会话）。
-        if (url.pathname === '/api/memory/sessions') {
-          if (!memConsole) { memDeny('仅控制台可用'); return; }
-          if (req.method === 'GET') {
-            const r = await memCall(memProvider(''), 'sessions', {});
-            if (!r) return;
-            sendJson({ ok: true, provider: r.provider, sessions: r.result?.sessions ?? [] });
-            return;
-          }
-          if (req.method === 'POST' || req.method === 'DELETE') {
-            const body = await readBody();
-            const key = apiKey(body.key);
-            if (!key) { memDeny('key 不能为空', 400); return; }
-            const r = await memCall(memProvider(body.provider), req.method === 'POST' ? 'ensure' : 'drop', { key });
-            if (!r) return;
-            ext.audit.append(req.method === 'POST' ? 'memory.session.add' : 'memory.session.drop', { key, source: 'console' });
-            sendJson({ ok: true, provider: r.provider, key, removed: r.result?.removed === true });
-            return;
-          }
-        }
-        if (req.method === 'GET' && url.pathname === '/api/memory/entries') {
-          const key = apiKey(url.searchParams.get('key'));
-          const category = memCategory(url.searchParams.get('category'));
-          if (!key) { memDeny('key 不能为空', 400); return; }
-          if (category && !MEM_FIELDS[category]) { memDeny('category 必须是 topic / thought / impression / rule', 400); return; }
-          if (!memAgentAllowed(key)) return;
-          const r = await memCall(memProvider(url.searchParams.get('provider')), 'list', { key });
-          if (!r) return;
-          const data = r.result && typeof r.result === 'object' ? { ...r.result } : {};
-          if (category) for (const [cat, field] of Object.entries(MEM_FIELDS)) if (cat !== category) data[field] = [];
-          sendJson({ ok: true, provider: r.provider, key, data });
-          return;
-        }
-        if (req.method === 'POST' && url.pathname === '/api/memory/entries') {
-          const body = await readBody();
-          const key = apiKey(body.key);
-          const category = memCategory(body.category);
-          const content = redactKnownTokensOnly(String(body.content ?? '')).trim();
-          const extra = body.extra && typeof body.extra === 'object' && !Array.isArray(body.extra) ? body.extra : {};
-          if (!key || !category) { memDeny('key/category 不能为空', 400); return; }
-          if (!MEM_FIELDS[category]) { memDeny('category 必须是 topic / thought / impression / rule', 400); return; }
-          if (!memAgentAllowed(key)) return;
-          const r = await memCall(memProvider(body.provider), 'add', { key, category, content, extra });
-          if (!r) return;
-          sendJson({ ok: true, provider: r.provider, key, category, item: r.result?.item ?? null, duplicate: !!r.result?.duplicate });
-          return;
-        }
-        if (req.method === 'PATCH' && url.pathname === '/api/memory/entries') {
-          const body = await readBody();
-          const key = apiKey(body.key);
-          const category = memCategory(body.category);
-          const id = String(body.id ?? '').trim();
-          if (!key || !category || !id) { memDeny('key/category/id 不能为空', 400); return; }
-          if (!MEM_FIELDS[category]) { memDeny('category 必须是 topic / thought / impression / rule', 400); return; }
-          if (!memAgentAllowed(key)) return;
-          const extra = body.extra && typeof body.extra === 'object' && !Array.isArray(body.extra) ? body.extra : {};
-          const r = await memCall(memProvider(body.provider), 'update', {
-            key, category, id,
-            content: body.content === undefined || body.content === null ? undefined : redactKnownTokensOnly(String(body.content)).trim(),
-            extra,
-          });
-          if (!r) return;
-          sendJson({ ok: true, provider: r.provider, key, category, item: r.result?.item ?? null });
-          return;
-        }
-        if (req.method === 'DELETE' && url.pathname === '/api/memory/entries') {
-          const body = await readBody();
-          const key = apiKey(body.key);
-          const category = memCategory(body.category);
-          const id = String(body.id ?? '').trim();
-          if (!key || !category || !id) { memDeny('key/category/id 不能为空', 400); return; }
-          if (!MEM_FIELDS[category]) { memDeny('category 必须是 topic / thought / impression / rule', 400); return; }
-          if (!memAgentAllowed(key)) return;
-          const r = await memCall(memProvider(body.provider), 'remove', { key, category, id });
-          if (!r) return;
-          sendJson({ ok: true, provider: r.provider, key, category, item: r.result?.item ?? null });
-          return;
-        }
-        if (req.method === 'POST' && url.pathname === '/api/memory/entries/clear') {
-          const body = await readBody();
-          const key = apiKey(body.key);
-          const category = memCategory(body.category);
-          if (!key) { memDeny('key 不能为空', 400); return; }
-          if (category && !MEM_FIELDS[category]) { memDeny('category 必须是 topic / thought / impression / rule', 400); return; }
-          if (!memAgentAllowed(key)) return;
-          const r = await memCall(memProvider(body.provider), 'clear', { key, category: category || undefined });
-          if (!r) return;
-          ext.audit.append('memory.clear', { key, category: category || 'all', source: memConsole ? 'console' : 'agent' });
-          sendJson({ ok: true, provider: r.provider, key, category: category || 'all', removed: r.result?.removed ?? {} });
-          return;
-        }
-        // 长期规则：控制台可对任意会话增删；AI 仍要求「管理员私聊 + agent token + ownerGroupAccess + 白名单」。
-        // 0.2.0 起字段叫 targetConversationId，旧名 targetGroupId 仍然接受。
-        if ((req.method === 'GET' || req.method === 'POST') && url.pathname === '/api/memory/rules') {
-          const body = req.method === 'POST' ? await readBody() : {};
-          const sourceKey = String((req.method === 'GET' ? url.searchParams.get('key') : body.key) ?? '').trim();
-          const targetConversationId = req.method === 'GET' ? (url.searchParams.get('targetConversationId') ?? url.searchParams.get('targetGroupId')) : (body.targetConversationId ?? body.targetGroupId);
-          let targetKey = sourceKey;
-          if (!memConsole) {
-            const check = validateOwnerConversationAccess({
-              fromKey: sourceKey,
-              tokenOk: !!req.headers['x-agent-token'] && agentTokenOk(sourceKey, req.headers['x-agent-token']) && v2SessionAllowed(sourceKey),
-              isOwnerPrivateKey: ext.isOwnerPrivateKey,
-              isTargetAllowed: (k) => v2SessionAllowed(k),
-              enabled: actionOn('admin', 'owner_peek_group'),
-              targetConversationId,
-            });
-            if (!check.ok) {
-              ext.audit.append('grouprule.reject', { from: sourceKey, to: String(targetConversationId ?? ''), reason: check.error });
-              memDeny(check.error, check.status);
-              return;
-            }
-            targetKey = check.targetKey;
-          } else if (!/^[1-9]\d{0,11}$/.test(String(targetConversationId ?? '').trim())) {
-            // 控制台按会话 key 操作：必须是多方会话（规则是「为本会话设定」）
-            const parsedTarget = parseKey(String(targetKey ?? '').trim());
-            if (!parsedTarget || parsedTarget.shape !== 'group') { memDeny('targetConversationId 必须是群会话 id（或传 <platform>:<type>:<id> 的群会话 key）', 400); return; }
-            targetKey = parsedTarget.key;
-          } else {
-            targetKey = keyOfShape('group', String(targetConversationId).trim());
-          }
-          if (req.method === 'GET') {
-            const r = await memCall('local-digest', 'list', { key: targetKey });
-            if (!r) return;
-            sendJson({ ok: true, targetKey, rules: r.result?.rules ?? [] });
-            return;
-          }
-          const action = String(body.action ?? 'list');
-          if (action === 'list') {
-            const r = await memCall('local-digest', 'list', { key: targetKey });
-            if (!r) return;
-            sendJson({ ok: true, targetKey, rules: r.result?.rules ?? [] });
-            return;
-          }
-          if (action === 'add') {
-            if (SENSITIVE_RE.test(String(body.text ?? ''))) { memDeny('规则内容含敏感信息，已阻止', 403); return; }
-            const r = await memCall('local-digest', 'add', { key: targetKey, category: 'rule', content: String(body.text ?? '') });
-            if (!r) return;
-            const rule = r.result?.item;
-            if (!r.result?.duplicate && rule) {
-              ext.audit.append('grouprule.add', { from: sourceKey, to: targetKey, ruleId: rule.id, chars: rule.text.length, source: memConsole ? 'console' : 'agent' });
-              appendActivity(`${sourceKey} 设定 ${targetKey} 长期规则 #${rule.id}：${rule.text.slice(0, 60)}`);
-              if (!memConsole) void sendOwnerDirect(conversationRuleNoticeText(targetKey, 'add', rule));
-            }
-            sendJson({ ok: true, targetKey, duplicate: !!r.result?.duplicate, rules: r.result?.rules ?? [], message: r.result?.duplicate ? `${targetKey} 已有同样的规则 #${rule.id}，没有重复添加。` : conversationRuleResultText(targetKey, 'add', rule) });
-            return;
-          }
-          if (action === 'remove') {
-            const r = await memCall('local-digest', 'remove', { key: targetKey, category: 'rule', id: String(body.ruleId ?? body.id ?? '') });
-            if (!r) return;
-            const rule = r.result?.item;
-            ext.audit.append('grouprule.remove', { from: sourceKey, to: targetKey, ruleId: rule?.id, source: memConsole ? 'console' : 'agent' });
-            appendActivity(`${sourceKey} 删除 ${targetKey} 长期规则 #${rule?.id}：${String(rule?.text ?? '').slice(0, 60)}`);
-            if (!memConsole) void sendOwnerDirect(conversationRuleNoticeText(targetKey, 'remove', rule));
-            sendJson({ ok: true, targetKey, rules: (await memoryRegistry.manage({ provider: 'local-digest', action: 'list', params: { key: targetKey } })).result?.rules ?? [], message: conversationRuleResultText(targetKey, 'remove', rule) });
-            return;
-          }
-          memDeny('action 只能是 list / add / remove', 400);
-          return;
-        }
-        // ── 记忆 provider：主动回忆 / 写回（工具开关在 memory.tools）──────────
-        if (req.method === 'POST' && url.pathname === '/api/memory/recall') {
-          const body = await readBody();
-          const key = apiKey(body.key);
-          const query = redactKnownTokensOnly(String(body.query ?? '')).trim().slice(0, 600);
-          const only = String(body.provider ?? '').trim();
-          if (!key) { memDeny('key 不能为空', 400); return; }
-          if (!memAgentAllowed(key, null)) return;
-          if (!memConsole && cfg.memory?.tools?.recall !== true) { memDeny('工具未启用：memory（op=memory_recall）'); return; }
-          if (only && !memoryRegistry.has(only)) { memDeny(`未知记忆 provider：${only}`, 404); return; }
-          const recalled = await memoryRegistry.recall({ key, query, limit: body.limit, provider: only });
-          sendJson({ ok: true, key, query: recalled.query, totalChars: recalled.totalChars, results: recalled.results });
-          return;
-        }
-        if (req.method === 'POST' && url.pathname === '/api/memory/note') {
-          const body = await readBody();
-          const key = apiKey(body.key);
-          const text = redactKnownTokensOnly(String(body.text ?? '')).trim().slice(0, 500);
-          const tags = Array.isArray(body.tags) ? body.tags : [];
-          if (!key || !text) { memDeny('key/text 不能为空', 400); return; }
-          if (!memAgentAllowed(key, null)) return;
-          if (!memConsole && cfg.memory?.tools?.note !== true) { memDeny('工具未启用：memory（op=memory_note）'); return; }
-          const wrote = await memoryRegistry.note({ key, text, tags });
-          if (!wrote.ok) { sendJson({ ok: false, error: wrote.error ?? '写入失败', provider: wrote.provider ?? null }, 400); return; }
-          sendJson({ ok: true, key, provider: wrote.provider, label: wrote.label, result: wrote.result });
-          return;
-        }
-        // ── 黑话学习：AI 查询/提交黑话候选 ──────────────────────────────────
+﻿        // ── 黑话学习：AI 查询/提交黑话候选 ──────────────────────────────────
         if (req.method === 'GET' && url.pathname === '/api/socialV2/slang/query') {
           const key = apiKey(url.searchParams.get('key'));
           const q = String(url.searchParams.get('q') ?? '').trim().toLowerCase();
@@ -12078,17 +11749,6 @@ let mediaSweepTimer = null;
           await withTimeout(callPrimitive('message.send', { conversation: { type: kind, id }, text: outgoing }), SEND_TIMEOUT_MS, `发送 ${kind}:${id}`);
           // 插件只能看到实际发出去的那一段（已做令牌脱敏；平台侧的转义在适配器内），用于落盘/统计类插件。
           plugins?.notify('onAfterSend', { key, text: outgoing, ok: true });
-          // 记忆写回（S5）：只收模型回复（decorate），系统通知/确认语不进记忆。
-          if (opts.decorate) {
-            memoryIngest.enqueue({
-              key,
-              role: 'assistant',
-              text: outgoing,
-              ts: Date.now(),
-              sender: 'self',
-              id: `${key}:${Date.now()}:${index}`,
-            });
-          }
         } catch (error) {
           lastSendFailed.set(key, true);
           log(`QQ 发送失败 (${key}):`, error?.message ?? error);
@@ -14550,12 +14210,8 @@ let mediaSweepTimer = null;
       await settleIngestV2(key);
       // 唤醒时顺手刷新人格卡：TTL、单飞、失败降级都在内核注册表里，这里只给它一次机会。
       // 首次唤醒缓存为空时也在这里拿卡；超时/失败不阻塞唤醒，回落旧缓存或本地卡。
-      // 人格卡与记忆预热互不依赖：并行发起，串行会让唤醒的固定成本变成两者之和。
-      // 各自失败只影响对应的注入块，绝不影响唤醒本身。
-      await Promise.all([
-        plugins ? plugins.personaWarm(key).catch(() => {}) : Promise.resolve(),
-        memoryRegistry.warm({ key, query: memoryQueryV2(getSocialV2State(key)) }).catch(() => {}),
-      ]);
+      // 人格卡预热失败只影响人格注入，不影响唤醒本身。
+      if (plugins) await plugins.personaWarm(key).catch(() => {});
       // Build only after session creation: retries may rotate the token, and an
       // offline queue may have received more messages since this wake was queued.
       wakeState = getSocialV2State(key);
@@ -15228,7 +14884,6 @@ let mediaSweepTimer = null;
       log(`⚠️ 入站事件流写入失败（不影响收消息）：${String(error?.message ?? error)}`);
     }
     const lowerPlain = String(plainContent ?? textContent ?? '');
-    localMemory.touch({ key, text: lowerPlain });
     // 有人直接找过来（点名 / @ / 引用自己）时，延后唤醒作废：人已经在眼前，不必再等定时器。
     saveSocialV2State();
   }
@@ -15769,14 +15424,6 @@ let mediaSweepTimer = null;
     });
   }
 
-  // 记忆检索的 query：本轮最后一条「不是自己发的」消息文本（最多 300 字）。
-  // 没有新消息时退回最近一条别人的消息，让记忆至少贴着当前话题；异步 provider 也用同一个 query 预热。
-  function memoryQueryV2(st) {
-    const list = [...(st?.unread || []), ...(st?.recentMessages || [])].filter((m) => m && !m.isSelf && m.text);
-    const last = list[list.length - 1];
-    return last ? String(last.text).slice(-300) : '';
-  }
-
   /** 块之间统一用 '\n\n' 连接；块自己的正文不带这个尾巴。 */
   function promptStripSeparator(text) {
     return typeof text === 'string' && text.endsWith('\n\n') ? text.slice(0, -2) : (text ?? '');
@@ -15953,7 +15600,6 @@ let mediaSweepTimer = null;
       initialPromptText: reason === 'bootstrap' ? formatInitialPromptV2(key) : '',
       stickerStableText: stickerStableRenderedV2(key, blockPlan?.sticker),
       stickerLiveText: stickerLiveTextV2(key),
-      memoryQuery: memoryQueryV2(st),
       peopleText: ext.peopleBlockFor(key, presentIds),
       participationText: formatParticipationV2(st),
       statusText: statusLine(statusBits.join('；')),
@@ -17105,19 +16751,6 @@ let mediaSweepTimer = null;
       } catch (error) {
         log(`⚠️ 入站过滤失败，已按原文继续：${error?.message ?? error}`);
       }
-    }
-    // 记忆写回（S5）：只收通过模式/空文本过滤、且没被插件丢弃的真实消息；
-    // backfill 的补收消息也算（它们本来就是要进记忆的历史），但命令不写回。
-    if (!plainContent.startsWith('/')) {
-      memoryIngest.enqueue({
-        key,
-        role: 'user',
-        text: plainContent,
-        ts: Date.now(),
-        sender: senderId,
-        name: String(event.sender?.name ?? ''),
-        id: messageRef,
-      });
     }
     const roleState = readRoleState();
 

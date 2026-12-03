@@ -27,7 +27,7 @@
 | 文档 | 说明 | 更新 |
 | --- | --- | --- |
 | [Agent 平台适配层](<spec/PLATFORM_AGENT_EVOLUTION.md>) | P2「中立 Agent IR」—— 已移交，不再单独实施（见下方“P2 已移交”）。 | 2026-12-02 |
-| [用户侧 / Agent 侧平台解耦规格](<spec/PLATFORM_DECOUPLING.md>) | 1. 用户侧支持多平台同时在线。 | 2026-12-02 |
+| [用户侧 / Agent 侧平台解耦规格](<spec/PLATFORM_DECOUPLING.md>) | 1. 用户侧支持多平台同时在线。 | 2026-12-03 |
 | [平台详情页：调度机制与行为表现](<spec/PLATFORM_PAGES.md>) | 本文给两页的完整配置项清单，逐项标注归属（通用 / 能力门控 / 平台），并说明每项归到哪一页、为什么。 | 2026-12-01 |
 
 ### 会话
@@ -35,7 +35,7 @@
 | 文档 | 说明 | 更新 |
 | --- | --- | --- |
 | [唤醒准入模型：发言许可](<spec/SESSION_ADMISSION.md>) | 本方案的核心主张：准入不再按「唤醒原因」分类，而是**按会话状态签发一次「发言许可」， | 2026-12-01 |
-| [会话子系统](<spec/SESSION_SUBSYSTEM.md>) | 目标：把原先散在 state/sessions.json、state/current-role.json、state/initial-prompts.jso… | 2026-12-01 |
+| [会话子系统](<spec/SESSION_SUBSYSTEM.md>) | 目标：把原先散在 state/sessions.json、state/current-role.json、state/initial-prompts.jso… | 2026-12-03 |
 
 ### 在场
 
@@ -63,8 +63,8 @@
 
 | 文档 | 说明 | 更新 |
 | --- | --- | --- |
-| [提示词注入分层](<spec/PROMPT_BUDGET.md>) | 会话内复用判据、块级上限、按块记账与控制台读口。 | 2026-12-01 |
-| [提示词结构与渲染](<spec/PROMPT_STRUCTURE.md>) | 一句话：把「提示词」从一个七处手拼、五种载体、三套投递策略、两处折叠互相不知道对方存在的状态，收成一张词表、一个装配器、一份契约；分块统一用超文本标签（<t… | 2026-12-01 |
+| [提示词注入分层](<spec/PROMPT_BUDGET.md>) | 会话内复用判据、块级上限、按块记账与控制台读口。 | 2026-12-03 |
+| [提示词结构与渲染](<spec/PROMPT_STRUCTURE.md>) | 一句话：把「提示词」从一个七处手拼、五种载体、三套投递策略、两处折叠互相不知道对方存在的状态，收成一张词表、一个装配器、一份契约；分块统一用超文本标签（<t… | 2026-12-03 |
 
 ### 权限
 
@@ -97,7 +97,7 @@
 
 | 文档 | 说明 | 更新 |
 | --- | --- | --- |
-| [记忆子系统](<spec/MEMORY_SUBSYSTEM.md>) | 目标：记忆从「散落的硬编码 + 各页开关」收成一套 provider 模型——一个注册表、一套预算、一处开关、一处查看；soulkit 作为 provide… | 2026-12-02 |
+| [记忆](<spec/MEMORY_SUBSYSTEM.md>) | builtin-plugins/memory/：plugin.json、index.mjs、store.mjs、GUIDE.md、icon.svg、cons… | 2026-12-03 |
 
 ### 工作区
 
@@ -139,7 +139,7 @@
 
 | 文档 | 说明 | 更新 |
 | --- | --- | --- |
-| [仓库目录地图](<spec/FOLDER_MAP.md>) | 一句话说明每个顶层目录干什么、scripts/ 里的命名约定是什么、哪些脚本像是过期的一次性产物。 | 2026-12-02 |
+| [仓库目录地图](<spec/FOLDER_MAP.md>) | 一句话说明每个顶层目录干什么、scripts/ 里的命名约定是什么、哪些脚本像是过期的一次性产物。 | 2026-12-03 |
 
 ### 开发
 
@@ -162,7 +162,7 @@
 | --- | --- | --- |
 | [新增用户平台](<guides/ADD_USER_PLATFORM.md>) | 对称于 Agent 侧（profiles/agent-platforms/<id>/ + src/agent-side/）。 | 2026-12-01 |
 | [owner 私聊管理通道](<guides/ADMIN_CHANNEL.md>) | 代码：src/admin/owner-commands.js（命令解析与 /admin 帮助文本）· src/admin/admins.mjs（owner … | 2026-12-01 |
-| [配置说明](<guides/CONFIGURATION.md>) | 0.4.2 口径：行为预设层已整层删除（档案列表、克隆、usedBy、备份目录、条目级 defaultBehavior 都不存在了）。 | 2026-12-01 |
+| [配置说明](<guides/CONFIGURATION.md>) | 0.4.2 口径：行为预设层已整层删除（档案列表、克隆、usedBy、备份目录、条目级 defaultBehavior 都不存在了）。 | 2026-12-03 |
 | [控制台离线预览与回归测试](<guides/CONSOLE-UI-TESTING.md>) | 这些脚本只读取控制台 HTML，使用内存中的演示数据模拟 API。 | 2026-12-01 |
 | [人际连续性：跨群认人、人物记忆、入群感知、跨群协作](<guides/CONTINUITY.md>) | 代码：src/social/people.js（人物库）· src/social/memory-policy.js（可见性过滤）· | 2026-12-01 |
 | [控制中心（v0.4.0）：一个网页管理桥接、接口平台与 SnowLuma](<guides/CONTROL_CENTER.md>) | 页面布局已更新（v1.0.0 起）：顶部有两个大标签「桥接」「接口平台」，切换只改变显示，不会启动、停止或重连任何模块； | 2026-12-01 |
@@ -173,7 +173,7 @@
 | [定时任务](<guides/SCHEDULER.md>) | 按时区和规则到点发消息，或者到点叫 AI 来说。 | 2026-12-01 |
 | [安全基线与威胁模型](<guides/SECURITY_BASELINE.md>) | 本文把项目里已经实现的安全边界、已知的残余风险、以及每次发布必须回归的 | 2026-12-02 |
 | [定时静默](<guides/SILENCE.md>) | 运行总览 →「静默开关」卡片里的「定时静默」：按时间段自动让 AI 停下来，用来避开高峰价、省 token。 | 2026-12-01 |
-| [测试说明](<guides/TESTING.md>) | 通过的只回一行 ok <脚本> (<ms>)，失败才整段回放并汇总到最后一行的「失败：…」。 | 2026-12-01 |
+| [测试说明](<guides/TESTING.md>) | 通过的只回一行 ok <脚本> (<ms>)，失败才整段回放并汇总到最后一行的「失败：…」。 | 2026-12-03 |
 | [控制台「令牌与花费」看板](<guides/TOKEN_USAGE_CONSOLE.md>) | 运行总览里的 花费与调用 一组卡片（原「令牌与花费」页已并入总览），实时显示 AI 的 token 消耗与折算金额，可下钻到 每个群 / 每个好友 / 每一… | 2026-11-21 |
 | [语音发送说明](<guides/VOICE.md>) | 本文是 v0.3.0 补充的公开版说明。 | 2026-12-01 |
 

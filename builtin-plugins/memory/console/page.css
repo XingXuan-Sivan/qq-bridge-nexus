@@ -1,0 +1,37 @@
+/* 记忆插件页：只做本页独有的排布，颜色与间距全部来自控制台设计变量。 */
+
+.console-embed {
+  padding: 16px 20px 32px;
+  background: var(--bg);
+}
+
+.memory-session-bar {
+  display: flex;
+  align-items: flex-end;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-bottom: 12px;
+}
+
+.memory-session-bar .field {
+  margin: 0;
+  min-width: 260px;
+  flex: 1 1 320px;
+}
+
+.memory-counts {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.memory-empty {
+  padding: 24px 8px;
+  text-align: center;
+  color: var(--muted);
+}
+
+.memory-rule {
+  font-family: var(--font-mono);
+  font-size: 12px;
+}

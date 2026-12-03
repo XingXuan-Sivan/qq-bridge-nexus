@@ -389,7 +389,7 @@ function renderSessions() {
 async function dropProfile(key) {
   const confirmed = await confirmBox({
     title: '删除会话档案',
-    message: `删除 ${key} 的会话档案？执行体上的会话绑定会一起退役（执行体里的会话本身保留），下一条消息按默认档案重建；人格文件与记忆不动。`,
+    message: `删除 ${key} 的会话档案？执行体上的会话绑定会一起退役（执行体里的会话本身保留），下一条消息按默认档案重建；人格文件不动。`,
     confirmText: '删除',
     danger: true,
   });
@@ -1164,10 +1164,8 @@ function renderDetail(data) {
       ${card('唤醒与准入', '上面是本会话的唤醒条件；下面是准入——勾选改的是全局名单，管理命令和审批不受这里影响。', ['wakeAccess'])}
       ${collapseHtml({
         id: 'session-links',
-        title: '关联（记忆 · 定时任务）',
-        body: '<p class="meta">还有什么挂在这个会话上；清空与跳转都在这里。</p>'
-          + '<div class="detail-readonly" id="detailMemory"><span class="meta">读取中…</span></div>'
-          + '<div class="detail-actions"><button class="btn small danger" type="button" data-detail-clear-memory>清空本会话记忆</button><button class="btn small" type="button" data-detail-nav="memory">去记忆页</button></div>'
+        title: '关联（定时任务）',
+        body: '<p class="meta">还有什么挂在这个会话上；跳转都在这里。</p>'
           + '<div class="detail-readonly u-mt-12" id="detailTasks"><span class="meta">读取中…</span></div>'
           + '<div class="detail-actions"><button class="btn small" type="button" data-detail-nav="scheduler">去定时任务</button></div>',
       })}
@@ -1323,7 +1321,6 @@ function renderDetail(data) {
   };
   personaModeEl?.addEventListener('change', syncPersonaSelect);
   syncPersonaSelect();
-  void loadDetailMemory(data.key);
   void loadDetailTasks(data.key);
   void loadDetailScheduling(data.key);
   detailRendering = false;
@@ -1346,21 +1343,6 @@ async function loadDetailTasks(key) {
       + `</div>`).join('');
   } catch {
     box.innerHTML = '<span class="meta">定时任务读取失败</span>';
-  }
-}
-
-async function loadDetailMemory(key) {
-  const box = document.getElementById('detailMemory');
-  if (!box) return;
-  try {
-    const r = await api('/api/memory/sessions');
-    const row = (r.sessions || []).find((x) => x.key === key);
-    if (!row) { box.innerHTML = '<span class="meta">这个会话还没有本机记忆</span>'; return; }
-    box.innerHTML = [
-      ['话题', row.topics], ['想法', row.thoughts], ['印象', row.impressions], ['规则', row.rules],
-    ].map(([label, n]) => `<span><span class="meta">${label}</span> <strong>${Number(n) || 0}</strong></span>`).join('');
-  } catch {
-    box.innerHTML = '<span class="meta">记忆计数读取失败</span>';
   }
 }
 
@@ -1592,25 +1574,6 @@ async function detailAgentReopen() {
   }
 }
 
-async function detailClearMemory() {
-  if (!detailKey) return;
-  const confirmed = await confirmBox({
-    title: '清空本会话记忆',
-    message: `清空 ${detailKey} 的本机轻量记忆（话题/想法/印象/规则）？`,
-    confirmText: '清空',
-    danger: true,
-  });
-  if (!confirmed) return;
-  try {
-    const r = await api('/api/memory/entries/clear', 'POST', { key: detailKey });
-    if (!r?.ok) throw new Error(r?.error || '清空失败');
-    showConsoleToast('本会话记忆已清空');
-    void loadDetailMemory(detailKey);
-  } catch (error) {
-    showConsoleToast(`清空失败：${String(error?.message ?? error)}`, 'danger');
-  }
-}
-
 function refreshActive() {
   refreshSessions();
   refreshPending();
@@ -1714,7 +1677,6 @@ export function init() {
     if (event.target.closest('[data-detail-rebuild]')) { void detailRebuild(); return; }
     if (event.target.closest('[data-detail-reset]')) { void detailReset(); return; }
     if (event.target.closest('[data-detail-agent-reopen]')) { void detailAgentReopen(); return; }
-    if (event.target.closest('[data-detail-clear-memory]')) { void detailClearMemory(); return; }
     const nav = event.target.closest('[data-detail-nav]');
     if (nav) {
       closeModal(detailOverlay);

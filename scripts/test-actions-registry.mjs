@@ -6,13 +6,12 @@ import { promptProjection, toolSpecs } from '../src/actions/project.mjs';
 
 const QQ = () => resolve({ platform: 'qq', cfg: {} });
 
-const NAMES = 'inbox_snapshot / say / turn_finish / get_member / memory / slang / admin / poke / sticker';
+const NAMES = 'inbox_snapshot / say / turn_finish / get_member / slang / admin / poke / sticker';
 const GROUPS = [
   'inbox_snapshot：读 since 之后的入站事件与已读水位',
   'say：发文本/媒体/引用/@，返回发送句柄',
   'turn_finish：交代去向（说了/不说/稍后说）',
   'get_member：最近活跃成员',
-  'memory：按一句话检索长期记忆',
   'slang：查已确认的黑话',
   'admin：读当前规则正文',
   'poke：戳一下、提醒、回应别人的拍一拍。',
@@ -23,7 +22,6 @@ const FULL = [
   'say：发文本/媒体/引用/@，返回发送句柄',
   'turn_finish：交代去向（说了/不说/稍后说）',
   'get_member：最近活跃成员 · get_active_members / get_person / note_person',
-  'memory：按一句话检索长期记忆 · memory_recall / memory_note / memory_append / memory_query / memory_remove / memory_clear',
   'slang：查已确认的黑话 · slang_query / slang_submit',
   'admin：读当前规则正文 · get_prompt / report_feedback / get_self_image / cross_group_query / schedule_create / schedule_list / schedule_update / schedule_delete',
   'poke：戳一下、提醒、回应别人的拍一拍。',
@@ -59,23 +57,23 @@ function test(name, run) {
   }
 }
 
-test('qq 解析出 9 组，核心 7 组共 31 个 op，反应面为 poke/sticker', () => {
+test('qq 解析出 8 组，核心 6 组共 25 个 op，反应面为 poke/sticker', () => {
   const resolved = QQ();
-  assert.equal(resolved.groups.length, 9, `组数应为 9，实际 ${resolved.groups.length}`);
+  assert.equal(resolved.groups.length, 8, `组数应为 8，实际 ${resolved.groups.length}`);
   const core = resolved.groups.filter((group) => group.source === 'core');
   const platform = resolved.groups.filter((group) => group.source === 'platform');
-  assert.equal(core.length, 7, '核心组应为 7 个');
+  assert.equal(core.length, 6, '核心组应为 6 个');
   assert.equal(platform.length, 2, '平台组应为 2 个');
   assert.deepEqual(
     core.map((group) => [group.key, group.ops.length]),
     [
       ['inbox_snapshot', 2], ['say', 6], ['turn_finish', 1], ['get_member', 3],
-      ['memory', 6], ['slang', 2], ['admin', 11],
+      ['slang', 2], ['admin', 10],
     ],
     '核心组 op 数不符合声明',
   );
   const total = core.reduce((sum, group) => sum + group.ops.length, 0);
-  assert.equal(total, 31, `核心 op 总数应为 31，实际 ${total}`);
+  assert.equal(total, 24, `核心 op 总数应为 24，实际 ${total}`);
   assert.deepEqual(resolved.reactions, ['poke', 'sticker'], '反应面应为 poke/sticker');
 });
 
@@ -83,13 +81,13 @@ test('组顺序按 order 升序排列', () => {
   const resolved = QQ();
   assert.deepEqual(
     resolved.groups.map((group) => group.order),
-    [110, 120, 130, 140, 150, 160, 170, 200, 210],
+    [110, 120, 130, 140, 160, 170, 200, 210],
     '组 order 序列不符合声明',
   );
   const keys = resolved.groups.map((group) => group.key);
   assert.deepEqual(keys, [
     'inbox_snapshot', 'say', 'turn_finish', 'get_member',
-    'memory', 'slang', 'admin', 'poke', 'sticker',
+    'slang', 'admin', 'poke', 'sticker',
   ], '组顺序必须与 order 一致');
 });
 
@@ -112,12 +110,12 @@ test('promptProjection 三档输出与黄金字符串逐字相等', () => {
   const resolved = QQ();
   const names = promptProjection(resolved, 'names');
   assert.equal(names.list, NAMES, 'names 投影不一致');
-  assert.equal(names.list.split(' / ').length, 9, 'names 必须是组名以 / 连接');
+  assert.equal(names.list.split(' / ').length, 8, 'names 必须是组名以 / 连接');
 
   const groups = promptProjection(resolved, 'groups');
   assert.equal(groups.list, GROUPS.join('\n'), 'groups 投影不一致');
   const groupLines = groups.list.split('\n');
-  assert.equal(groupLines.length, 9, 'groups 每行一个组');
+  assert.equal(groupLines.length, 8, 'groups 每行一个组');
   groupLines.forEach((line, index) => {
     assert.ok(line.startsWith(`${resolved.groups[index].key}：`), `groups 第 ${index + 1} 行必须以组名和全角冒号开头`);
     assert.ok(!line.includes(' · '), `groups 第 ${index + 1} 行不得列出 op`);
@@ -146,7 +144,7 @@ test('toolSpecs 只保留有可见 op 的组，并裁掉不可用 op', () => {
   const specs = toolSpecs(resolved);
   assert.deepEqual(
     specs.map((spec) => spec.name),
-    ['inbox_snapshot', 'say', 'turn_finish', 'get_member', 'memory', 'slang', 'admin', 'poke', 'sticker'],
+    ['inbox_snapshot', 'say', 'turn_finish', 'get_member', 'slang', 'admin', 'poke', 'sticker'],
     'toolSpecs 组集合不一致',
   );
   for (const spec of specs) {

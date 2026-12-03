@@ -57,9 +57,9 @@ function normalize(text) {
 const VARIANTS = {
   default: {},
   // 关块：验证块被关掉时不会留下空行或残留分隔符。
-  'blocks-off': { promptBlocks: { 'core-memory': { enabled: false }, 'core-stickers': { enabled: false } } },
+  'blocks-off': { promptBlocks: { 'core-stickers': { enabled: false }, 'core-skills': { enabled: false } } },
   // 块级上限：验证截断只影响该块。
-  'blocks-clipped': { promptBlocks: { 'core-memory': { maxChars: 120 } } },
+  'blocks-clipped': { promptBlocks: { 'core-stickers': { maxChars: 120 } } },
   // 黑话关闭：验证 withSlangContext 摘除后前导段仍一致。
   'slang-off': { slang: { enabled: false } }
 };
@@ -72,8 +72,6 @@ async function captureVariant(config) {
     savedState: { sessions: {}, socialV2: { conversations: {} } }
   });
   try {
-    bridge.localMemory.add({ key: KEY, category: 'topic', content: '周末去哪玩' });
-    bridge.localMemory.add({ key: KEY, category: 'impression', content: '', extra: { target: '小明', traits: ['爱迟到'] } });
     const out = {};
     for (const reason of REASONS) out[reason] = normalize(bridge.buildWakePromptV2(KEY, reason));
     return out;

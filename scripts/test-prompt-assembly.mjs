@@ -40,14 +40,14 @@ test('顺序按词表，不按传入顺序', () => {
 
 test('同一类别的多个贡献者合并成一段，只包一次标签', () => {
   const result = assembleParts([
-    { tag: 'memory', text: '话题', contributors: [{ id: 'core-memory', owner: 'core' }], priority: 210 },
+    { tag: 'memory', text: '话题', contributors: [{ id: 'core-people', owner: 'core' }], priority: 210 },
     { tag: 'memory', text: '插件摘要', contributors: [{ id: 'demo-memory', owner: 'plugin:demo' }], priority: 100 },
   ]);
   assert.equal(result.text.match(/<memory>/g).length, 1);
   assert.ok(result.text.includes('插件摘要\n\n话题'));
   assert.equal(result.parts.length, 1);
   assert.equal(result.parts[0].status, 'merged');
-  assert.deepEqual(result.parts[0].contributors, ['core-memory', 'demo-memory']);
+  assert.deepEqual(result.parts[0].contributors, ['core-people', 'demo-memory']);
 });
 
 test('plugin 按贡献者分组，各自成段，按 priority 排', () => {

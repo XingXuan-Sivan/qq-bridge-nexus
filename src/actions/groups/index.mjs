@@ -5,8 +5,7 @@ import inboxSnapshot from './inbox_snapshot.mjs';
 import say from './say.mjs';
 import turnFinish from './turn_finish.mjs';
 import getMember from './get_member.mjs';
-import memory from './memory.mjs';
 import slang from './slang.mjs';
 import admin from './admin.mjs';
 
-export default [inboxSnapshot, say, turnFinish, getMember, memory, slang, admin];
+export default [inboxSnapshot, say, turnFinish, getMember, slang, admin];

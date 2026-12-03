@@ -22,14 +22,14 @@
 
 **验收结果**：`test-plugin-kernel` 35/35、`test-plugin-config-schema` 5/5、全量审计绿；`PLUGIN_KERNEL.md` 权限/钩子/actions/ctx/通用能力五节已改。
 
-### X2 `memory` 插件（4 步）
+### X2 `memory` 插件（4 步，已完成）
 
-1. 建 `builtin-plugins/memory/`：`store.mjs`（从 `src/memory/local-store.mjs` 迁移，去掉对 `conversation-rules` 的 import，规则逻辑内联）、`index.mjs`（块 + 6 个 op + 路由）。
-2. 迁页面：`public/console/pages/memory/*` → `builtin-plugins/memory/console/`，`/api/memory/*` → `/plugin-api/memory/*`。
-3. 删核心记忆：`src/memory/*`、`bridge.js` 的 `memoryRegistry`/`localMemory`/`core-memory`/`ingest`/`owner-peek` 两字段/`:9429` 字段、`actions/groups/memory.mjs`、8 条端点、`cfg.memory`、`memory:provide`、`conversation-rules` 的规则部分与 `bridge-extensions` 再导出。
-4. 测试：`test-memory-ingest`、`test-memory-tools` 改写为插件测试（放 `scripts/`，import 插件文件）；`test-plugin-kernel` 补注销断言。
+1. ✅ 建 `builtin-plugins/memory/`：`store.mjs`（从 `src/memory/local-store.mjs` 迁移，规则四函数与文案内联，读写走 `ctx.state` 的 `store.json`）、`index.mjs`（注入块 `memory` + `memory_tools` 组的 6 个 op + `/plugin-api/memory/*` 路由）、`plugin.json`（4 个权限、三段 `configSchema`、`ui.menus`）、`GUIDE.md`、`icon.svg`。
+2. ✅ 迁页面：`public/console/pages/memory/*` → `builtin-plugins/memory/console/{index.html,page.css,page.js}`，接口从 `/api/memory/*` 改 `/plugin-api/memory/*`；导航由插件的 `ui.menus` 生成，核心侧栏与 `router.js` 不再有 `memory` 页。
+3. ✅ 删核心记忆：`src/memory/*` 四个文件、`bridge.js` 的 `memoryRegistry`/`localMemory`/`memoryIngest`/`core-memory`/`/api/memory*`/`memoryQueryV2`/owner-peek 的规则与摘要、`src/actions/groups/memory.mjs`、`cfg.memory`、权限 `memory:provide`、`conversation-rules.js`（准入与 peek 迁进新的 `src/social/owner-access.js`）、`admin` 的 `owner_group_rule`。
+4. ✅ 测试：删 `test-memory-ingest`、`test-memory-tools`、`test-conversation-rules`，新增 `test-owner-peek`；`test-actions-registry`（8 组 / 核心 6 组 24 op）、`test-console-static`、`test-core-prompt-blocks`、`test-prompt-{fold,golden,assembly}`、`test-role-refresh`、`test-model-view`、`test-audit-security-mcp`、`test-audit-regressions` 同批更新。
 
-**验收**：`grep -R "localMemory\|memoryRegistry\|/api/memory\|core-memory" src public/console` 零命中；记忆功能手工等价；全量审计绿。
+**验收结果**：`grep` 旧口径在 `src/`、`public/console/` 零命中；`npm run test:plugin` 86 例全绿；全量审计 175/175（60.0s）；数据手工搬迁已执行（`state/local-memory.json` → `state/plugins/memory/store.json`，旧文件删除）。
 
 ### X3 `slang` 插件（4 步）
 
@@ -50,7 +50,7 @@
 
 ### X5 文档收口（2 步）
 
-1. 改 `PLUGIN_KERNEL.md`（剩余部分）、`FOLDER_MAP.md`、`CONFIGURATION.md`、`PLATFORM_DECOUPLING.md`、`PLUGIN_SYSTEM_{SPEC,TASKS}.md`，删 `MEMORY_SUBSYSTEM.md`。
+1. 改 `PLUGIN_KERNEL.md`（剩余部分）、`FOLDER_MAP.md`、`CONFIGURATION.md`、`PLATFORM_DECOUPLING.md`、`PLUGIN_SYSTEM_{SPEC,TASKS}.md`，把 `MEMORY_SUBSYSTEM.md` 改写成「记忆由内置插件提供」。
 2. 跑 `npm run docs:index`；全仓 grep 旧口径（`memory:provide`、`core-memory`、`/api/memory`、`/api/slang`、`local-digest`、`plugins.json`）零命中。
 
 **验收**：文档索引生成成功；旧口径零命中。
@@ -84,6 +84,12 @@
 | D-13 | 插件没传 `deps.actionRegistry` 时动作注册失效 | 内核自己兜底：`deps.actionRegistry ?? { registerPluginGroup, unregisterPlugin }`，`registerPluginActions` 仍要求恰好一个组 | 已定，进规格 §2.4 |
 | D-14 | 桥接侧 `askAgent`/`agentSession` 真实实现 | X1 只完成内核面与桩测试；桥接的 Agent 实现随 X4（soulkit 写回、黑话提炼）落地，X4 之前声明 `agent:ask` 的插件在运行期拿不到可用的 `ctx.agent` | 已定，X4 收口 |
 | D-15 | 内核与清单的动作一致性校验失败处理 | 整个插件判 `invalid`（与提示词块同一规矩），不是只丢动作 | 已定 |
+| D-16 | 记忆插件的数据落法 | 单个 `state/plugins/memory/store.json`（经 `ctx.state`），桶形状沿用旧 `topics/thoughts/impressions/rules` | 已定，进 `MEMORY_SUBSYSTEM.md` §3 |
+| D-17 | 记忆工具名 | 组名 `memory_tools`、6 个 op 名沿用旧工具名，模型侧的调用方式不变 | 已定 |
+| D-18 | 记忆页保留哪些控件 | 只保留会话选择、四类条目、增删改清、会话管理；provider 选择 / 预热 / ingest 面板随概念一起删除 | 已定 |
+| D-19 | `admin` 的 `owner_group_rule` | 删除；长期规则由记忆插件的控制台页维护，AI 侧不再有改规则的入口 | 已定 |
+| D-20 | 旧数据文件 | `state/local-memory.json` 一次性搬到 `state/plugins/memory/store.json` 后删除；不写迁移脚本、不留只读兼容 | 已执行 |
+| D-21 | 记忆相关测试 | 删 `test-memory-ingest` / `test-memory-tools` / `test-conversation-rules`，新增 `test-owner-peek`；提示词金样同批重生成 | 已定 |
 
 ## 3 未决问题
 

@@ -16,7 +16,7 @@ const BRIDGE_TOOLS = [
 ];
 const PLATFORM_TOOLS = [
   'status', 'inbox_snapshot', 'say', 'turn_finish',
-  'get_member', 'memory', 'slang', 'admin',
+  'get_member', 'slang', 'admin',
   'poke', 'sticker',
 ];
 

@@ -138,6 +138,14 @@ test('platform.yml 的能力位与动作声明互相覆盖（没有永远 unsupp
   for (const group of groupsOf(ACTIVE_PLATFORM)) {
     for (const op of group.ops) for (const flag of op.requires) required.add(flag);
   }
+  // 内置插件声明的动作同样消费能力位（插件在运行时才注册，这里读清单静态补齐）。
+  const builtinDir = path.join(ROOT, 'builtin-plugins');
+  for (const id of fs.readdirSync(builtinDir)) {
+    const manifestPath = path.join(builtinDir, id, 'plugin.json');
+    if (!fs.existsSync(manifestPath)) continue;
+    const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
+    for (const op of manifest.actions?.ops ?? []) for (const flag of op.requires ?? []) required.add(flag);
+  }
   assert.ok(required.size >= 20, `动作声明至少用掉 20 个能力位，实际 ${required.size}`);
 
   // 正向：声明用到的能力位，平台必须先声明 —— 否则该 op 永远 unsupported。

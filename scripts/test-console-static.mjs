@@ -42,9 +42,9 @@ ok(JSON.stringify(groupLabels) === JSON.stringify(['管理', '聊天行为', '�
 const navOrder = [...navHtml.matchAll(/data-view="([a-z0-9-]+)"/g)].map((m) => m[1]);
 ok(JSON.stringify(navOrder) === JSON.stringify([
   'overview', 'sessions', 'config', 'platforms', 'operations',
-  'prompt-blocks', 'persona', 'memory', 'slang', 'scheduler',
+  'prompt-blocks', 'persona', 'slang', 'scheduler',
   'plugins', 'skills', 'mcp', 'commands'
-]), '导航顺序固定（14 项）', navOrder.join(', '));
+]), '导航顺序固定（13 项）', navOrder.join(', '));
 ok(!/nav-group/.test(navHtml), '导航不再用折叠分组');
 ok(!/data-view="actions"/.test(navHtml) && !/data-page="actions"/.test(html), '导航与容器都不再有动作页');
 

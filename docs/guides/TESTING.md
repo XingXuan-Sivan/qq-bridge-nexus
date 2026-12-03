@@ -60,7 +60,7 @@ node scripts/test-audit.mjs --list                # 看清单
 | `scripts/test-platform-prompt.mjs` | 平台档案两段（常驻 / 按需）、出厂副本与生效文件一致、硬规则常驻；语感块的注入块（`core-style`）在 `test-console-ui` 的块表断言里钉住 |
 | `scripts/test-prompt-registry.mjs` | 注入块注册表：id / priority / slot / profiles / timing 校验、按块覆盖与 `perBlockDefault` 兜底、唤醒路径不做总量裁剪、插件追加段按 `maxPromptAppendChars` 整块跳过 |
 | `scripts/test-prompt-golden.mjs` | 唤醒提示词逐字节金标：同一份夹具与原因，注入块搬迁前后文本必须完全一致 |
-| `scripts/test-core-prompt-blocks.mjs` | 内置段落块化端到端：关掉 `core-memory` 后唤醒提示词里不再出现记忆摘要、`maxChars` 收紧不乱码也不截半句 |
+| `scripts/test-core-prompt-blocks.mjs` | 内置段落块化端到端：关掉 `core-snapshot` 后唤醒提示词里不再出现本轮快照、`maxChars` 收紧不乱码也不截半句 |
 | `scripts/test-prompt-compose.mjs` | 平台提示词渲染：占位符替换与变量白名单，产物与 `render.yml` 源文件逐字一致 |
 | `scripts/test-platform-prompt.mjs` | `mechanics.md` 分段解析与取用：唤醒只带常驻段、`deliveredPromptText` / `promptSectionText` 按段给出原文 |
 | `scripts/test-auto-compact.mjs` | 自动压缩：配置规范化、阈值与冷却、超阈值空闲后执行 /compact 并让关键内容下次重新完整给、忙 / 未超 / 非二代 / 关闭时不压、手动接口只给控制台；控制台改压缩方式（提前压缩填几万 / 交给 DSH，校验 5～80 万、写进 config.json、马上按新阈值判断、AI 改不了） |

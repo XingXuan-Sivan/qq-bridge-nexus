@@ -64,41 +64,6 @@
       "maxChars": 6000
     }
   },
-  "memory": {
-    "inject": {
-      "provider": "local-digest",
-      "maxChars": 2400,
-      "timeoutMs": 900,
-      "cacheTtlMs": 60000
-    },
-    "providers": {
-      "local-digest": {
-        "enabled": true,
-        "timeoutMs": 900
-      },
-      "soulkit": {
-        "enabled": false,
-        "baseUrl": "http://127.0.0.1:3110",
-        "maxChars": 1200,
-        "timeoutMs": 900
-      }
-    },
-    "tools": {
-      "recall": true,
-      "note": false
-    },
-    "handover": {
-      "enabled": true
-    },
-    "ingest": {
-      "enabled": false,
-      "baseUrl": "http://127.0.0.1:3110",
-      "maxQueue": 200,
-      "batchSize": 40,
-      "flushIntervalMs": 1500,
-      "timeoutMs": 5000
-    }
-  },
   "admins": [],
   "compact": {
     "mode": "early",

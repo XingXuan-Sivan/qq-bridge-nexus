@@ -67,9 +67,9 @@ test('configSchema 支持一层嵌套 object：默认值、必填与边界', () 
   assert.match(missing.errors.join('\n'), /^inject\.provider: 必填项不能为空/m);
 
   // 默认值落进嵌套层；多余键按 additionalProperties 拒绝。
-  const filled = applyPluginConfig(normalized.schema, { inject: { provider: 'local-digest' } });
+  const filled = applyPluginConfig(normalized.schema, { inject: { provider: 'example' } });
   assert.equal(filled.ok, true, filled.errors.join('；'));
-  assert.deepEqual(filled.value, { inject: { provider: 'local-digest', maxChars: 2400 } });
+  assert.deepEqual(filled.value, { inject: { provider: 'example', maxChars: 2400 } });
 
   const extra = applyPluginConfig(normalized.schema, { inject: { provider: 'x', nope: 1 } });
   assert.equal(extra.ok, false);

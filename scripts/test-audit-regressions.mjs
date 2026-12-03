@@ -208,40 +208,6 @@ await test('R8 wake-config 只写睡眠租约，triggers 一律忽略', async ()
   } finally { await h.close(); }
 });
 
-// ── R9. memory-update 不得凭空建条目 / 写穿原型链 ────────────────────────────
-await test('R9 memory entries 只编辑已有条目，不写穿对象原型', async () => {
-  const h = await bridgeHarness();
-  try {
-    h.setMode('reserved2');
-    const key = 'qq:group:456';
-    const token = h.getSocialV2State(key).agentToken;
-    const seeded = h.localMemory.add({ key, category: 'impression', content: '', extra: { target: '群友A', traits: ['友善'], interactionCount: 1 } });
-    const id = seeded.item.id;
-    await withServer(h, async (port) => {
-      const inherited = await call(port, '/api/memory/entries', {
-        method: 'POST', token, body: { key, category: 'impression', content: '', extra: { target: '__proto__', traits: ['x'] } }
-      });
-      assert.equal(inherited.status, 400, '原型链关键字不得当作对象名');
-      assert.equal(Object.prototype.hasOwnProperty.call(h.localMemory.list({ key }).impressions ?? {}, '__proto__'), false);
-      assert.equal(Object.prototype.traits, undefined, '不得往内置对象原型上写属性');
-
-      const unknown = await call(port, '/api/memory/entries', {
-        method: 'PATCH', token, body: { key, category: 'impression', id: 'i_nope', content: 'x' }
-      });
-      assert.equal(unknown.status, 404, '不存在的条目不凭空创建');
-
-      const ok = await call(port, '/api/memory/entries', {
-        method: 'PATCH', token, body: { key, category: 'impression', id, content: '', extra: { traits: ['幽默', '爱接梗'] } }
-      });
-      assert.equal(ok.status, 200, ok.body);
-      const row = h.localMemory.list({ key }).impressions.find((x) => x.id === id);
-      assert.equal(row.traits.length, 2);
-      assert.equal(row.traits[0], '幽默');
-      assert.equal(row.traits[1], '爱接梗');
-    });
-  } finally { await h.close(); }
-});
-
 // ── R10. 回合收尾按归一化 key 记账 ───────────────────────────────────────────
 await test('R10 回合收尾按归一化 key 记账，收过的回合再收必须 409', async () => {
   const h = await bridgeHarness();

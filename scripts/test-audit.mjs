@@ -244,8 +244,8 @@ const tests = [
   // 接入桥接的备份/还原；viaPlatform 时自愈不得绕过平台；顶部大标签切换不发请求。
   'test-platform.mjs',
   // 表情单张大小上限 behavior.sticker.maxBytes（默认 10MB）：收藏/发送用它；媒体管线用 media.defaults.budget.maxBytes（默认 8MB）。
-  // 管理员私聊跨会话只读 + 会话长期规则（默认关闭）：只有 owner 私聊能用、只读不改已读、规则由桥接写入并注入目标会话唤醒。
-  'test-conversation-rules.mjs',
+  // 管理员私聊跨会话只读（默认关闭）：只有 owner 私聊能用、只读不改已读、不碰目标会话的已读进度。
+  'test-owner-peek.mjs',
   'test-slang-tabs.mjs',
   // NapCat 管理：版本显示（后端自报 / Windows 安装文件）、检查更新（只提示）、目录与启动文件设置、系统「浏览…」窗口（Mac / Windows）。
   'test-napcat-manage.mjs',

@@ -19,7 +19,6 @@ export const KNOWN_PERMISSIONS = Object.freeze([
   'inbound:filter',
   'prompt:provide',
   'persona:provide',
-  'memory:provide',
   'task:provide',
   'adapter:provide',
   'transport:provide',

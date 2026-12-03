@@ -560,7 +560,7 @@ export function createBridgeExtensions({ cfg, stateDir, log, onPanic, onApproval
     normalizeConversationId,
   };
 }
-export { CONVERSATION_RULE_LIMITS, validateOwnerConversationAccess, normalizeRules, addRule, removeRule, rulesPromptBlock, peekView, conversationRuleResultText, conversationRuleNoticeText } from './social/conversation-rules.js';
+export { validateOwnerConversationAccess, peekView } from './social/owner-access.js';
 export { OWNER_RELAY_DEFAULTS, ownerRelayConfig, validateOwnerRelay, createOwnerRelayLimiter, createOwnerRelayStore, ownerRelayPromptBlock, ownerRelayResultText, ownerRelayNoticeText } from './social/owner-relay.js';
 // 为什么这里直接 re-export 适配器文件而不是门面：`qqBackendLabel` / `qqBackendFromVersionInfo`
 // 是 0.1.x 的**公开导出名**，文件名本身也被 scripts/test-qq-backend-label.mjs 钉住；

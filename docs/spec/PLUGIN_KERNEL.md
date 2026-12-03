@@ -80,7 +80,6 @@ builtin-plugins/<id>/          # 或 plugins/<id>/
 | `inbound:filter` | `onInbound` 允许 `{ drop }` / `{ text }`（替换上限 4000 字） |
 | `prompt:provide` | `ctx.prompt.registerBlock/decorate/override` |
 | `persona:provide` | `ctx.persona.register` |
-| `memory:provide` | `ctx.memory.registerProvider` |
 | `task:provide` | `ctx.scheduler.registerTaskType` |
 | `adapter:provide` | `ctx.adapters.register` |
 | `transport:provide` | `ctx.transport.register` |

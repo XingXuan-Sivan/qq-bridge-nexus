@@ -59,7 +59,8 @@
 | `core-actions` | 可用动作 | `action` | 95 | `actions.md`，需要 `act.list` |
 | `core-outbox` | 怎么说话 | `behavior` | 150 | `outbox.md`，需要 `act.say` |
 | `core-snapshot` | 本轮快照 | `tail` | 900 | 渲染后现拼，台账单独补一行 |
-| `core-memory` | 记忆 | `head` | 210 | 受 `promptBlocks['core-memory'].maxChars` 夹 |
+
+记忆段不在核心：由内置插件 `memory` 注册块 `memory`（tag `memory`、priority 210），上限来自插件配置 `inject.maxChars`（默认 2400），见 `MEMORY_SUBSYSTEM.md`。
 
 `core-turn` / `core-actions` / `core-outbox` 的正文来自 `src/runtime/prompt-texts/`，变量（`{{act.*}}` / `{{tool.*}}` / `{{cap.*}}`）未提供时渲染直接抛错；变量清单在 `registry.mjs` 的 `KNOWN_VARIABLES`。完整块表见 `docs/design/PROFILE_INJECTION_CONFIG.md`。
 

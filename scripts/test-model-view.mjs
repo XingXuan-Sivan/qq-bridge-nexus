@@ -191,7 +191,7 @@ test('MCP validates/forwards read watermarks and turn finishing against an isola
     // 工具面 = 核心 7 组 + 平台自带的只读探活 status；组内动作走 op。
     // 拍一拍/表情包是**平台动作组**，由平台适配器在桥接进程里登记，独立的平台 MCP server 不含它们。
     assert.deepEqual(listed.tools.map((tool) => tool.name).sort(),
-      ['admin', 'get_member', 'inbox_snapshot', 'memory', 'poke', 'say', 'slang', 'status', 'sticker', 'turn_finish']);
+      ['admin', 'get_member', 'inbox_snapshot', 'poke', 'say', 'slang', 'status', 'sticker', 'turn_finish']);
     const readSchema = listed.tools.find((tool) => tool.name === 'inbox_snapshot').inputSchema;
     assert.deepEqual(readSchema.properties.op.enum, ['snapshot', 'wait']);
     assert.equal(readSchema.properties.since.type, 'integer');

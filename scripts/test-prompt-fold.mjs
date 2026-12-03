@@ -74,14 +74,13 @@ test('① 模块', () => {
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
 
-test('② 端到端：完整 → 折叠 → 改了重新完整；引导总完整；群规则每次都在', async () => {
+test('② 端到端：完整 → 折叠 → 改了重新完整；引导总完整', async () => {
   const stickers = [{ id: 'st1', resId: 'st1', url: 'https://public.invalid/a.png', md5: 'st1', desc: '开心小猫', localNote: '', tags: ['开心'], usage: '' }];
   const h = await bridgeHarness({ files: { 'state/stickers.json': stickers }, config: { socialV2: { sticker: { enabled: true, syncTtlMs: 3600000 } } }, behavior: { sticker: { enabled: true, nudgeChance: 1 } } });
   try {
     h.setMode('reserved2');
     const sid = await h.ensureSession(GROUP);
     h.roleRefresh.markSeen(GROUP, sid, h.currentRoleFingerprintV2());
-    h.localMemory.add({ key: GROUP, category: 'rule', content: '本群语气软一点' });
     const last = () => promptText(h.calls.prompts.filter((p) => p.sessionId === sid).at(-1));
 
     await h.deliverPrompt(GROUP, '', { wakeReason: 'atMention' });
@@ -92,7 +91,6 @@ test('② 端到端：完整 → 折叠 → 改了重新完整；引导总完整
     assert.ok(last().includes(FOLD_TEXT), '稳定部分没变就给折叠态');
     assert.equal(last().includes('收藏里有 1 个表情'), false, '不再重复整段机制');
     assert.equal(last().includes('- 可用表情：'), false, '参考名字跟着稳定段一起折叠');
-    assert.ok(last().includes('本群语气软一点'), '群规则每次都在');
 
     // 新人收藏进库：稳定部分变了，重新完整给。
     h.getStickerEntries().push({ id: 'st2', resId: 'st2', url: 'https://public.invalid/b.png', md5: 'st2', desc: '无语', localNote: '', tags: [], usage: '' });

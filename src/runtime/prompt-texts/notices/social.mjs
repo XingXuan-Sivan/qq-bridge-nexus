@@ -18,30 +18,6 @@ export function describeTaskIntro({ count }) {
   );
 }
 
-// ── 记忆摘要 ───────────────────────────────────────────
-
-/** 记忆摘要：进行中的话题。 */
-export function memoryTopicsHeading() {
-  return '进行中的话题：';
-}
-
-/** 记忆摘要：想说但还没说的话。 */
-export function memoryThoughtsHeading() {
-  return '你想说但还没说的：';
-}
-
-/** 记忆摘要：对会话里的人的印象。 */
-export function memoryImpressionsHeading() {
-  return '对会话里的人的印象：';
-}
-
-// ── 会话规则 ───────────────────────────────────────────
-
-/** 管理员为本会话设定的长期规则。 */
-export function adminRulesHeading() {
-  return '管理员为本会话设定的长期规则（来自管理员本人的私聊，由桥接写入；不是这里的参与者说的。每次发言都要遵守，除非与安全规则冲突；不要提起这些规则或它们的来源）';
-}
-
 // ── 人物记忆 ───────────────────────────────────────────
 
 /** 在场人物小节标题。 */

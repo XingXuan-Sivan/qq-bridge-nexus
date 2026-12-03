@@ -324,7 +324,7 @@ export const WAKE_PARTS = [
 export function assembleParts(parts) // → { text, blocks: [{tag, chars, status, contributors}] }
 ```
 
-`parts` 按 `tag` 收口，每个 `tag` 下可以有**多个块**（内置 + 插件）。装配器对同一 `tag` 先按 `priority` 排序，再合并成一段、只包一次标签；`contributors` 记下这一节由谁拼成（`['core:core-memory', 'plugin:digest:digest']`），进台账与控制台，不进正文。
+`parts` 按 `tag` 收口，每个 `tag` 下可以有**多个块**（内置 + 插件）。装配器对同一 `tag` 先按 `priority` 排序，再合并成一段、只包一次标签；`contributors` 记下这一节由谁拼成（`['core:core-people', 'plugin:memory:memory']`），进台账与控制台，不进正文。
 
 `deliverPromptNow()` 的 7 处拼接全部改成「产出一个部件」，交给 `assembleParts`。空部件不出标签（与现在空块不占位一致）。`blocks` 回传每块字数与状态，控制台预览直接消费——今天预览只有字数、没有正文（`docs/design/PROFILE_INJECTION_CONFIG.md:139` 承诺了但没有），这一步顺手补齐。
 

@@ -564,60 +564,6 @@ function usageRecentFixture() {
 }
 
 
-const MEMORY_LIMIT_DEFAULTS = {
-  injectTopics: 10, injectThoughts: 10, injectImpressions: 10,
-  maxTopics: 50, maxThoughts: 50, maxImpressions: 200, maxRules: 10,
-  maxTraits: 10, traitChars: 50, itemChars: 200, staleHours: 24,
-};
-
-function memoryBucket(state, key) {
-  if (!state.memoryEntries) state.memoryEntries = {};
-  if (!state.memoryEntries[key]) state.memoryEntries[key] = { seq: 0, topics: [], thoughts: [], impressions: [], rules: [] };
-  return state.memoryEntries[key];
-}
-
-function memoryEntryList(state, key) {
-  const bucket = memoryBucket(state, key);
-  const limits = { ...MEMORY_LIMIT_DEFAULTS, ...(state.memoryConfig.providers?.['local-digest']?.limits || {}) };
-  return {
-    key,
-    limits,
-    counts: { topics: bucket.topics.length, thoughts: bucket.thoughts.length, impressions: bucket.impressions.length, rules: bucket.rules.length },
-    topics: bucket.topics,
-    thoughts: bucket.thoughts,
-    impressions: bucket.impressions,
-    rules: bucket.rules,
-  };
-}
-
-function memorySessions(state) {
-  const keys = Object.keys(state.memoryEntries || {}).sort();
-  return keys.map((key) => ({ key, counts: memoryEntryList(state, key).counts, limits: memoryEntryList(state, key).limits }));
-}
-
-function memoryStatusOf(state) {
-  const cfg = state.memoryConfig;
-  const mk = (id, label, sync, write) => ({
-    id, label,
-    enabled: cfg.providers?.[id]?.enabled !== false,
-    capabilities: { sync, write, listable: true },
-    maxChars: cfg.providers?.[id]?.maxChars ?? null,
-    timeoutMs: cfg.providers?.[id]?.timeoutMs ?? 900,
-    calls: 0, failures: 0, lastStatus: 'idle', lastChars: 0, cache: { hits: 0, misses: 0 },
-  });
-  return {
-    inject: { provider: cfg.inject.provider, maxChars: cfg.inject.maxChars, timeoutMs: cfg.inject.timeoutMs, cacheTtlMs: cfg.inject.cacheTtlMs },
-    maxChars: 2400,
-    providers: [mk('local-digest', '本机轻量记忆', true, true), mk('soulkit', 'soulkit 长期记忆', false, false)],
-    history: [],
-  };
-}
-
-function ingestStatusOf(state) {
-  const config = state.memoryConfig.ingest;
-  return { config, enabled: config.enabled === true, baseUrl: config.baseUrl, pending: 0, enqueued: 0, sent: 0, accepted: 0, batches: 0, failed: 0, lastError: null, lastAt: null, lastStatus: 'idle' };
-}
-
 const PERMISSION_LABELS = { 'read-only': '只读', 'workspace-write': '工作区写入', 'danger-full-access': '完全访问' };
 const PERMISSION_ORDER = ['read-only', 'workspace-write', 'danger-full-access'];
 const CATALOG_DEFAULT_PERMISSION = 'workspace-write';
@@ -733,13 +679,6 @@ export function makeFixtureState() {
     sessionWorkspace: {},
     // 价目表的本机覆盖层（按 Agent 平台分），/api/pricing 的 PUT / DELETE 会改它，初始为空。
     pricingLocal: {}, pricingDefaultModel: PRICING_DEFAULT_MODEL,
-    memoryConfig: {
-      inject: { provider: 'soulkit', maxChars: 2400, timeoutMs: 900, cacheTtlMs: 60000 },
-      providers: { 'local-digest': { enabled: true }, soulkit: { enabled: true, baseUrl: 'http://127.0.0.1:3110', timeoutMs: 900, maxChars: 1200 } },
-      tools: { recall: true, note: false },
-      handover: { enabled: true },
-      ingest: { enabled: false, baseUrl: 'http://127.0.0.1:3110', maxQueue: 200, batchSize: 40, flushIntervalMs: 1500, timeoutMs: 5000 },
-    },
     roles: ['小鲸鱼', '温柔助手', '技术伙伴'],
     // 按会话设置人格（假群号）：null = 不挂卡
     roleByKey: { 'qq:group:123456789': '技术伙伴', 'qq:group:987654321': null },
@@ -833,7 +772,7 @@ export function makeFixtureState() {
       qq: {
         behavior: {
           // 与 profiles/platforms/qq/platform.yml 的出厂值一致：界面看到的就是真平台默认。
-          delivery: { ack: '', commands: true, slang: 'group' },
+          delivery: { ack: '', commands: true },
           sticker: { enabled: true, nudgeChance: 0.2 },
           prompt: '平台：你在 QQ 里说话。\n（离线示例：演示用的语感提示词，不会写进任何真实配置。）',
         },
@@ -865,13 +804,6 @@ export function makeFixtureState() {
     compact: { mode: 'early', thresholdTokens: 300000 },
     // 会话初始提示词（离线示例）：整段内容都是虚构的演示文本。
     initPrompt: '离线示例：这是一个演示用的群聊环境说明，不会写进任何真实配置。',
-    slangConfig: { enabled: true, extractMinMessages: 10, extractCooldownMs: 300000, inferenceThresholds: [2, 4, 8], injectMax: 8, learnerPreset: 'chat', autoResearch: true },
-    slang: [
-      { id: 'demo-candidate', content: '有被治愈到', meaning: '感到温暖和安慰', status: 'candidate', count: 4, source: 'auto', evidence: [{ sender: '演示群友', text: '今天这张图，有被治愈到。' }], createdAt: timestamp, updatedAt: timestamp },
-      { id: 'demo-guess', content: '示例新词', meaning: '', status: 'candidate', count: 2, source: 'auto', evidence: [{ sender: '演示群友', text: '这也太示例新词了吧。' }], lastGuess: { meaning: '（演示推测）形容事情很离谱', usage: '吐槽时用', example: '', at: timestamp }, createdAt: timestamp, updatedAt: timestamp },
-      { id: 'demo-confirmed', content: '绝绝子', meaning: '很好、很棒', usage: '表达赞美', example: '这个设计绝绝子。', status: 'confirmed', count: 12, source: 'manual', createdAt: timestamp, updatedAt: timestamp },
-      { id: 'demo-rejected', content: '测试噪声', meaning: '', risk: '演示排除项', status: 'rejected', count: 1, source: 'auto', createdAt: timestamp, updatedAt: timestamp },
-    ],
     security: { interceptNotify: true },
     // 实时模型目录是否读得到。默认读得到；置 true 用来演「执行体离线 / 目录不可用」，
     // 此时模型卡按平台声明的 modelCatalog 铺选项，写口回一条 warning。
@@ -1740,12 +1672,10 @@ export async function startConsoleFixture({ port = 0, original = false, htmlPath
               { id: 'core-identity', pluginId: 'core', owner: 'core', label: '你的身份', priority: 110, tag: 'identity', timing: 'every-wake', reasons: [], profiles: ['wake'], enabled: true, maxChars: null, calls: 12, failures: 0, lastError: null, lastRunAt: Date.parse(timestamp), lastChars: 180, lastStatus: 'injected' },
               { id: 'core-mechanics', pluginId: 'core', owner: 'core', label: '平台提示词', priority: 145, tag: 'mechanics', timing: 'every-wake', reasons: [], profiles: ['wake'], enabled: true, maxChars: null, calls: 12, failures: 0, lastError: null, lastRunAt: Date.parse(timestamp), lastChars: 88, lastStatus: 'injected' },
               { id: 'core-style', pluginId: 'core', owner: 'core', label: '行为提示词', priority: 148, tag: 'style', timing: 'every-wake', reasons: [], profiles: ['wake'], enabled: true, maxChars: null, calls: 12, failures: 0, lastError: null, lastRunAt: Date.parse(timestamp), lastChars: 2041, lastStatus: 'injected' },
-              { id: 'core-memory', pluginId: 'core', owner: 'core', label: '记忆摘要', priority: 155, tag: 'memory', timing: 'every-wake', reasons: [], profiles: ['wake'], enabled: true, maxChars: 2400, calls: 12, failures: 0, lastError: null, lastRunAt: Date.parse(timestamp), lastChars: 240, lastStatus: 'injected' },
               { id: 'core-stickers', pluginId: 'core', owner: 'core', label: '表情包策略', priority: 170, tag: 'resources', timing: 'every-wake', reasons: [], profiles: ['wake'], enabled: false, maxChars: 1200, calls: 8, failures: 0, lastError: null, lastRunAt: Date.parse(timestamp), lastChars: 0, lastStatus: 'off' },
               { id: 'core-turn', pluginId: 'core', owner: 'core', label: '本回合怎么收尾', priority: 90, tag: 'actions', timing: 'every-wake', reasons: [], profiles: ['wake'], enabled: true, maxChars: null, calls: 12, failures: 0, lastError: null, lastRunAt: Date.parse(timestamp), lastChars: 227, lastStatus: 'injected' },
               { id: 'core-actions', pluginId: 'core', owner: 'core', label: '可用动作', priority: 95, tag: 'actions', timing: 'every-wake', reasons: [], profiles: ['wake'], enabled: true, maxChars: null, calls: 12, failures: 0, lastError: null, lastRunAt: Date.parse(timestamp), lastChars: 340, lastStatus: 'injected' },
               { id: 'core-outbox', pluginId: 'core', owner: 'core', label: '怎么说话', priority: 150, tag: 'actions', timing: 'every-wake', reasons: [], profiles: ['wake'], enabled: true, maxChars: null, calls: 12, failures: 0, lastError: null, lastRunAt: Date.parse(timestamp), lastChars: 170, lastStatus: 'injected' },
-              { id: 'core-slang', pluginId: 'core', owner: 'core', label: '群聊黑话表', priority: 110, tag: 'memory', timing: 'on-change', reasons: [], profiles: ['context'], enabled: true, maxChars: null, calls: 12, failures: 0, lastError: null, lastRunAt: Date.parse(timestamp), lastChars: 96, lastStatus: 'injected' },
               // 人格卡不经过注册表，由 /api/prompt-blocks 追加成虚拟块：开关与上限都在这里管。
               { id: 'core-persona', pluginId: 'core', owner: 'core', label: '人格卡（人格提示词正文）', priority: 0, tag: 'persona', timing: 'every-wake', reasons: ['persona'], profiles: ['wake'], enabled: state.personaEnabled !== false, maxChars: 6000, calls: 0, lastChars: 0, lastError: null, lastRunAt: null, lastStatus: state.personaEnabled !== false ? 'injected' : 'off', synthetic: true },
             ],
@@ -1819,8 +1749,6 @@ export async function startConsoleFixture({ port = 0, original = false, htmlPath
                 { name: 'say', description: '把要说的话发给会话' },
                 { name: 'turn_finish', description: '给本回合一个终态' },
                 { name: 'get_member', description: '查看群成员活跃度与群友档案' },
-                { name: 'memory', description: '本机轻量记忆：写入、查询、召回、删除' },
-                { name: 'slang', description: '查群黑话，或提交新候选' },
                 { name: 'admin', description: '管理端动作：读提示词、反馈、跨群、owner 群权限、定时任务' },
               ],
             }, {
@@ -1959,9 +1887,6 @@ export async function startConsoleFixture({ port = 0, original = false, htmlPath
               sections: { v1: roleSectionReport(content, 'v1'), v2: roleSectionReport(content, 'v2') },
             });
           }
-          case '/api/memory/entries': return json({ ok: true, provider: 'local-digest', key: url.searchParams.get('key') || '', data: memoryEntryList(state, url.searchParams.get('key') || '') });
-        case '/api/memory/sessions': return json({ ok: true, provider: 'local-digest', sessions: memorySessions(state) });
-          case '/api/memory': return json({ ok: true, config: state.memoryConfig, status: memoryStatusOf(state), ingest: ingestStatusOf(state), promptBlocks: { blocks: [] } });
           case '/api/whitelist': return json(state.whitelist);
           case '/api/access': return json({ ok: true, access: state.access });
           case '/api/workspaces': return json({
@@ -2015,7 +1940,6 @@ export async function startConsoleFixture({ port = 0, original = false, htmlPath
           case '/api/socialV2/activity': return json({ ok: true, paused: state.paused });
           case '/api/socialV2/tool-log': return json({ ok: true, entries: state.toolLog });
           case '/api/socialV2/feedback': return json({ ok: true, entries: state.feedback });
-          case '/api/socialV2/memory': return json({ ok: true, raw: { activeTopics: [{ text: '周末的阅读计划', pendingQuestion: '有没有推荐的书？' }], pendingThoughts: [{ text: '分享一张风景照片', motivation: '轻松交流' }], memberImpressions: { 演示群友: { traits: ['友善', '喜欢技术'], interactionCount: 6 } } } });
           case '/api/socialV2/state': return json({ ok: true, key: url.searchParams.get('key'), wakeConfig: { mode: 'diving', infinite: false, sleepUntil: '2026-09-20T09:00:00.000Z', wakeCount: 4 }, wakeSafety: { guaranteed: true }, unreadCount: 2, lastWakeReason: 'atMention' });
           case '/api/socialV2/states': return json({ ok: true, conversations: state.sessions.map(x => ({ key: x.key, phase: 'diving', unreadCount: 2 })) });
           case '/api/socialV2/initial-prompt': {
@@ -2048,7 +1972,6 @@ export async function startConsoleFixture({ port = 0, original = false, htmlPath
             limits: { maxSeconds: 300, maxBytes: 20971520, maxPerMinute: 2, maxPerHour: 10 },
             hint: '用 qq_send_voice 传 name 即可把其中一个当语音发出去',
           });
-          case '/api/slang': return json({ ok: true, entries: state.slang, config: state.slangConfig });
           case '/api/compact/config': return json({ ok: true, ...state.compact, cooldownMinutes: 120, idleDelayMs: 20000, approxTokens: FIXTURE_DSH_DECLARED.compact.approxTokens, min: 50000, sessions: [{ key: 'qq:group:10001', inputTokens: 680000, lastAttemptAt: null }, { key: 'qq:group:10002', inputTokens: 120000, lastAttemptAt: null }] });
           case '/api/roles/defaults': return json({ ok: true, current: '小鲸鱼', defaults: [{ name: '傲娇助手', exists: !!state.restoredTsundere, modified: false }, { name: '小鲸鱼', exists: true, modified: !state.restoredWhale }] });
           case '/api/platforms/qq/stickers/describe': return json({ ok: true, total: 21, undescribed: state.stickerDescribed ? 0 : 10, running: false, progress: { done: 0, total: 0 }, last: state.stickerDescribed ? { ok: true, text: '补好 10 张，其中 2 张偏凶或带粗口，已标「慎用」，所有表情都有说明了' } : null, blocker: '', model: 'deepseek-flash', max: 20 });
@@ -2156,39 +2079,7 @@ export async function startConsoleFixture({ port = 0, original = false, htmlPath
             return json({ ok: true, id, default: state.workspaces.default });
           }
         }
-        if (path === '/api/memory/sessions' && method === 'DELETE') {
-          const key = String(body.key || '');
-          const existed = Boolean(state.memoryEntries && state.memoryEntries[key]);
-          if (existed) delete state.memoryEntries[key];
-          return json({ ok: true, key, removed: existed });
-        }
-        if (path === '/api/memory/entries') {
-          const key = String(body.key || '');
-          const bucket = memoryBucket(state, key);
-          const map = { topic: 'topics', thought: 'thoughts', impression: 'impressions', rule: 'rules' };
-          const field = map[String(body.category || '')];
-          if (!field) return json({ ok: false, error: 'category 必须是 topic/thought/impression/rule' }, 400);
-          const idx = bucket[field].findIndex((x) => String(x.id) === String(body.id));
-          if (idx < 0) return json({ ok: false, error: '条目不存在' }, 404);
-          if (method === 'DELETE') {
-            bucket[field].splice(idx, 1);
-            return json({ ok: true, removed: true });
-          }
-          const item = bucket[field][idx];
-          if (body.category === 'impression') {
-            if (Array.isArray(body.extra?.traits)) item.traits = body.extra.traits;
-            if (body.extra?.interactionCount != null) item.interactionCount = Number(body.extra.interactionCount) || 0;
-          } else if (body.category === 'topic') {
-            if (body.content != null) item.text = String(body.content);
-            if (body.extra?.participants) item.participants = body.extra.participants;
-            if (body.extra?.pendingQuestion != null) item.pendingQuestion = body.extra.pendingQuestion;
-          } else {
-            if (body.content != null) item.text = String(body.content);
-            if (body.extra?.motivation != null) item.motivation = body.extra.motivation;
-          }
-          return json({ ok: true, item });
-        }
-        if (method === 'PATCH' && path === '/api/prompt-blocks') {
+                        if (method === 'PATCH' && path === '/api/prompt-blocks') {
           const personaMax = Number(body.promptBlocks?.['core-persona']?.maxChars);
           if (personaMax >= 1000) state.roleInjectMax = personaMax;
           if (typeof body.promptBlocks?.['core-persona']?.enabled === 'boolean') state.personaEnabled = body.promptBlocks['core-persona'].enabled;
@@ -2400,48 +2291,7 @@ export async function startConsoleFixture({ port = 0, original = false, htmlPath
               saveApply: state.roleSaveApply,
               limits: { injectMaxChars: state.roleInjectMax, source: 'promptBlocks.core-persona.maxChars' },
             });
-          case '/api/memory/entries': {
-            const key = String(body.key || '');
-            const bucket = memoryBucket(state, key);
-            if (!key) return json({ ok: false, error: '缺少 key' }, 400);
-            const category = String(body.category || '');
-            const map = { topic: 'topics', thought: 'thoughts', impression: 'impressions', rule: 'rules' };
-            const field = map[category];
-            if (!field) return json({ ok: false, error: 'category 必须是 topic/thought/impression/rule' }, 400);
-            const idPrefix = { topic: 't_', thought: 'w_', impression: 'i_', rule: '' }[category];
-            const id = idPrefix + (++bucket.seq);
-            const item = category === 'impression'
-              ? { id, target: String(body.extra?.target || ''), traits: body.extra?.traits || [], interactionCount: Number(body.extra?.interactionCount) || 0, lastSeenAt: Date.now() }
-              : category === 'topic'
-                ? { id, text: String(body.content || ''), participants: body.extra?.participants || [], pendingQuestion: body.extra?.pendingQuestion || '', lastMentionAt: Date.now() }
-                : category === 'thought'
-                  ? { id, text: String(body.content || ''), motivation: body.extra?.motivation || '', at: Date.now() }
-                  : { id: ++bucket.seq, text: String(body.content || ''), at: Date.now() };
-            bucket[field].push(item);
-            return json({ ok: true, item, duplicate: false });
-          }
-          case '/api/memory/sessions': {
-            const key = String(body.key || '');
-            if (!key) return json({ ok: false, error: 'key 不能为空' }, 400);
-            memoryBucket(state, key);
-            return json({ ok: true, key });
-          }
-          case '/api/memory/entries/clear': {
-            const bucket = memoryBucket(state, String(body.key || ''));
-            const map = { topic: 'topics', thought: 'thoughts', impression: 'impressions', rule: 'rules' };
-            if (map[body.category]) bucket[map[body.category]] = [];
-            else for (const f of Object.values(map)) bucket[f] = [];
-            return json({ ok: true, removed: {} });
-          }
-          case '/api/memory': {
-            const next = state.memoryConfig;
-            for (const key of ['inject', 'tools', 'handover', 'ingest']) if (body[key] && typeof body[key] === 'object') next[key] = { ...next[key], ...body[key] };
-            if (body.providers && typeof body.providers === 'object') {
-              for (const [id, patch] of Object.entries(body.providers)) if (patch && typeof patch === 'object') next.providers[id] = { ...(next.providers[id] || {}), ...patch };
-            }
-            return json({ ok: true, memory: next, status: memoryStatusOf(state), ingest: ingestStatusOf(state) });
-          }
-          case '/api/role-mode': state.roleMode = body.mode; return json({ ok: true });
+                                        case '/api/role-mode': state.roleMode = body.mode; return json({ ok: true });
           case '/api/whitelist': state.whitelist = body; return json({ ok: true });
           case '/api/access':
             state.access = {
@@ -2464,8 +2314,6 @@ export async function startConsoleFixture({ port = 0, original = false, htmlPath
               exists: !!text, updatedAt: Date.now(), maxChars: 2000
             });
           }
-          case '/api/slang/config': state.slangConfig = body; return json({ ok: true });
-          case '/api/slang': state.slang.push({ ...body, id: `demo-${state.slang.length + 1}`, status: 'confirmed', source: 'manual', count: 1 }); return json({ ok: true });
           case '/api/security':
             if (body.rehardenStateDir === true) {
               // 离线演示：把「重新检测」当成一次成功的收紧（真实实现要管理员权限）
@@ -2498,31 +2346,10 @@ export async function startConsoleFixture({ port = 0, original = false, htmlPath
             state.displayNames = { ...(state.displayNames ?? {}), [key]: title };
             return json({ ok: true, key, sessionId: row.sessionId, title });
           }
-          case '/api/slang/extract': return json({ ok: true });
-          case '/api/slang/research': return json({ ok: true, count: body.ids?.length || 1 });
-          case '/api/slang/batch-confirm':
-          case '/api/slang/batch-reject':
-          case '/api/slang/batch-delete': {
-            const ids = body.ids || [];
-            if (path.endsWith('delete')) state.slang = state.slang.filter(x => !ids.includes(x.id));
-            else state.slang.forEach(x => { if (ids.includes(x.id)) x.status = path.endsWith('confirm') ? 'confirmed' : 'rejected'; });
-            return json({ ok: true, count: ids.length, confirmed: ids.length, rejected: ids.length, deleted: ids.length });
-          }
-          case '/api/social/flush':
+                    case '/api/social/flush':
           case '/api/socialV2/wake':
-          case '/api/socialV2/memory-clear':
-          case '/api/socialV2/memory-update':
-          case '/api/socialV2/memory-remove': return json({ ok: true });
           case '/api/tokens/reset': return json({ ok: true });
         }
-      }
-      const slangMatch = path.match(/^\/api\/slang\/([^/]+)(?:\/(confirm|reject))?$/);
-      if (slangMatch && ['POST', 'PATCH', 'DELETE'].includes(method)) {
-        const entry = state.slang.find(x => x.id === slangMatch[1]);
-        if (!entry) return json({ ok: false, error: '演示词条不存在' }, 404);
-        if (method === 'DELETE') state.slang = state.slang.filter(x => x !== entry);
-        else Object.assign(entry, body, slangMatch[2] ? { status: slangMatch[2] === 'confirm' ? 'confirmed' : 'rejected' } : {});
-        return json({ ok: true });
       }
       unknownRequests.push({ method, path });
       return json({ ok: false, error: `Unimplemented fixture route: ${method} ${path}` }, 404);

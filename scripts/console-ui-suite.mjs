@@ -18,7 +18,7 @@ const original = args.includes('--original');
 const acceptContracts = args.includes('--accept-contracts');
 const record = args.includes('--record-baseline') || acceptContracts;
 const artifacts = args.find(x => x.startsWith('--artifacts='))?.slice('--artifacts='.length);
-const views = ['overview', 'config', 'sessions', 'persona', 'plugins', 'skills', 'mcp', 'commands', 'slang', 'memory', 'scheduler', 'operations', 'platforms'];
+const views = ['overview', 'config', 'sessions', 'persona', 'plugins', 'skills', 'mcp', 'commands', 'scheduler', 'operations', 'platforms'];
 const retiredIds = new Set(existsSync(join(here, 'console-ui-retired-ids.json'))
   ? JSON.parse((await readFile(join(here, 'console-ui-retired-ids.json'), 'utf8')).replace(/^\uFEFF/, ''))
   : []);
@@ -227,11 +227,6 @@ try {
     await fill('tsMsg', '未发送的测试消息');
     await page.waitForTimeout(3300);
     assert.equal(await page.locator('#tsMsg').inputValue(), '未发送的测试消息', 'tsMsg lost its draft');
-    // 「手动添加」表单已搬进弹窗（关闭状态不可见，fill 会超时）：直接写 DOM 值，仍然验证「轮询不吞草稿」。
-    await navigate('slang');
-    await page.evaluate(() => { document.getElementById('slangMeaning').value = '未保存的含义'; });
-    await page.waitForTimeout(3300);
-    assert.equal(await page.evaluate(() => document.getElementById('slangMeaning').value), '未保存的含义', 'slangMeaning lost its draft');
     // Restore fixture defaults so the independent payload baseline remains deterministic.
     await page.reload();
     await page.waitForFunction(() => document.querySelectorAll('#mainNav [data-view]').length > 0);
@@ -960,51 +955,6 @@ try {
     assert.equal(await page.locator('#sendLimitHits').count(), 1, '配置页仍显示只读的拦截计数');
   });
 
-  await test('Slang add, search, confirm modal, tab switching and parameter contracts', async () => {
-    // 新增走弹窗：先打开，填完再提交。
-    await (await reveal('#slangAddOpen')).click();
-    for (const [id, value] of Object.entries({ slangContent: '测试词条', slangMeaning: '很棒', slangUsage: '赞美', slangExample: '这个效果很棒。' })) await fill(id, value);
-    assert.deepEqual(await clickWrite('#slangAdd', '/api/slang'), { content: '测试词条', meaning: '很棒', usage: '赞美', example: '这个效果很棒。' });
-    await (await reveal('.slang-tab[data-slang-tab="confirmed"]')).click();
-    // 搜索框在表格组件自带工具栏里（页面不再自己画搜索行）。
-    await page.fill('#slangConfirmedList [data-table-search]', '测试词条');
-    // 分页/搜索只切行显隐，不删 DOM：断言可见行数。
-    assert.equal(await page.locator('#slangConfirmedList tbody tr:not([hidden])').count(), 1, 'Filtered table should show only the matching entry');
-    // demo-candidate 已有含义：在「候选词-已研究」栏，不在「待研究」栏
-    await (await reveal('.slang-tab[data-slang-tab="candidate"]')).click();
-    assert.equal(await page.locator('#slangCandidateList [data-slang-confirm="demo-candidate"]').count(), 0, '有含义的候选不在待研究栏');
-    await (await reveal('.slang-tab[data-slang-tab="researched"]')).click();
-    await page.locator('[data-slang-confirm="demo-candidate"]').click();
-    // 弹窗组件标准结构：头（标题 + 自带关闭）、体（唯一滚动区）、脚（动作按钮）。
-    const chrome = await page.evaluate(() => {
-      const ov = document.getElementById('slangModalOverlay');
-      const panel = ov?.querySelector('.modal[data-modal-panel]');
-      const body = panel?.querySelector('.modal-body');
-      const foot = panel?.querySelector('.modal-foot');
-      const close = panel?.querySelector('.modal-head [data-modal-close]');
-      return {
-        open: ov?.classList.contains('open'),
-        head: !!panel?.querySelector('.modal-head h3'),
-        close: !!close,
-        bodyScrolls: body ? getComputedStyle(body).overflowY === 'auto' : false,
-        footVisible: foot ? foot.getBoundingClientRect().height > 20 : false,
-        footInside: foot && panel ? panel.getBoundingClientRect().bottom - foot.getBoundingClientRect().bottom < 2 : false,
-      };
-    });
-    assert.deepEqual(chrome, { open: true, head: true, close: true, bodyScrolls: true, footVisible: true, footInside: true }, 'modal should be header/body/footer with a built-in close button');
-    await fill('slangModalMeaning', '感到安慰');
-    await fill('slangModalUsage', '轻松聊天');
-    await fill('slangModalExample', '有被治愈到。');
-    await fill('slangModalRisk', '无');
-    await fill('slangModalSources', 'https://example.invalid/offline-source');
-    assert.deepEqual(await clickWrite('#slangModalDirectConfirm', '/api/slang/demo-candidate/confirm'), { meaning: '感到安慰', usage: '轻松聊天', example: '有被治愈到。', risk: '无', sources: ['https://example.invalid/offline-source'] });
-    await fill('slangExtractMin', 14);
-    await fill('slangThresholds', '3，6 12');
-    const config = await clickWrite('#slangConfigSave', '/api/slang/config');
-    assert.equal(config.extractMinMessages, 14);
-    assert.deepEqual(config.inferenceThresholds, [3, 6, 12]);
-  });
-
   await test('Test message and AI notification reach only the mock endpoints', async () => {
     await fill('tsKey', 'qq:group:123456789');
     await fill('tsMsg', '离线测试，不会发往 QQ。');
@@ -1100,49 +1050,6 @@ try {
       page.waitForResponse((r) => new URL(r.url()).pathname === '/api/roles/delete'),
       page.locator('#personaDelete').click(),
     ]);
-  });
-
-  await test('Memory page: session modal with tabs, entry add/edit/delete and limits', async () => {
-    await navigate('memory');
-    await page.waitForSelector('#memorySessionTable [data-mem-session-add]');
-    await page.click('#memorySessionTable [data-mem-session-add]');
-    await page.waitForFunction(() => document.getElementById('memSessionAddModal')?.classList.contains('open'));
-    await fill('memSessionKey', 'qq:group:123456789');
-    await page.click('#memSessionAddSave');
-    await page.waitForSelector('#memorySessionTable [data-mem-open]');
-    await page.click('#memorySessionTable [data-mem-open]');
-    await page.waitForFunction(() => document.getElementById('memMemoryModal')?.classList.contains('open'));
-    await page.waitForFunction(() => (document.getElementById('memoryLocalTable')?.textContent || '').includes('话题为空'));
-    assert.equal(await page.inputValue('#memLimitMaxTopics'), '50', '存储上限应从配置回填');
-
-    await page.click('#memoryLocalTable [data-mem-add]');
-    await page.waitForFunction(() => document.getElementById('memEntryView') && !document.getElementById('memEntryView').hidden);
-    await fill('memEntryContent', '周末一起看书');
-    await page.click('#memEntrySave');
-    await page.waitForFunction(() => (document.getElementById('memoryLocalTable')?.textContent || '').includes('周末一起看书'));
-
-    await page.click('#memoryLocalTable [data-mem-edit]');
-    await page.waitForFunction(() => document.getElementById('memEntryView') && !document.getElementById('memEntryView').hidden);
-    await fill('memEntryContent', '周末一起看展');
-    await page.click('#memEntrySave');
-    await page.waitForFunction(() => (document.getElementById('memoryLocalTable')?.textContent || '').includes('周末一起看展'));
-
-    await page.click('#memoryLocalTabs [data-mem-cat="rule"]');
-    await page.click('#memoryLocalTable [data-mem-add]');
-    await page.waitForFunction(() => document.getElementById('memEntryView') && !document.getElementById('memEntryView').hidden);
-    await fill('memEntryContent', '本群不聊工作');
-    await page.click('#memEntrySave');
-    await page.waitForFunction(() => (document.getElementById('memoryLocalTable')?.textContent || '').includes('本群不聊工作'));
-
-    await page.click('#memoryLocalTable [data-mem-del]');
-    await page.waitForFunction(() => !(document.getElementById('memoryLocalTable')?.textContent || '').includes('本群不聊工作'));
-    assert.match(await page.textContent('#memLocalMsg'), /已删除/);
-
-    await page.click('#memMemoryModal [data-modal-close]');
-    await page.waitForFunction(() => !document.getElementById('memMemoryModal')?.classList.contains('open'));
-
-    await page.click('#memorySessionTable [data-mem-session-del]');
-    await page.waitForFunction(() => (document.getElementById('memorySessionTable')?.textContent || '').includes('还没有会话记忆'));
   });
 
   if (!original) await test('Token usage panel renders totals, per-conversation and per-turn cost', async () => {
@@ -1536,7 +1443,7 @@ try {
         await navigate(view);
         const dimensions = await page.evaluate(() => ({ viewport: document.documentElement.clientWidth, document: document.documentElement.scrollWidth, body: document.body.scrollWidth }));
         assert(dimensions.document <= dimensions.viewport + 1, `${width}px / ${view}: ${JSON.stringify(dimensions)}`);
-        if (artifacts && width === 390 && ['overview', 'config', 'slang'].includes(view)) {
+        if (artifacts && width === 390 && ['overview', 'config', 'scheduler'].includes(view)) {
           await mkdir(resolve(artifacts), { recursive: true });
           await page.screenshot({ path: resolve(artifacts, `mobile-${view}.png`), fullPage: true, animations: 'disabled' });
         }
@@ -2042,7 +1949,7 @@ try {
   if (artifacts) {
     await mkdir(resolve(artifacts), { recursive: true });
     await page.setViewportSize({ width: 1440, height: 1000 });
-    for (const view of original ? ['overview'] : ['overview', 'config', 'persona', 'slang', 'operations']) {
+    for (const view of original ? ['overview'] : ['overview', 'config', 'persona', 'scheduler', 'operations']) {
       await navigate(view);
       await page.screenshot({ path: resolve(artifacts, `${original ? 'original' : 'desktop'}-${view}.png`), fullPage: true, animations: 'disabled' });
     }

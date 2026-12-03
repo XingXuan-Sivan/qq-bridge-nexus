@@ -1,5 +1,5 @@
 // 折叠面板：统一 <details class="settings-group"> 的结构、箭头与可选展开记忆。
-// 用法：collapseHtml({ id: 'slang-config', title: '黑话配置', body: html, open: true, persist: true })
+// 用法：collapseHtml({ id: 'advanced', title: '高级选项', body: html, open: true, persist: true })
 // 需要记住展开状态时传 persist（存 localStorage 'qq-console:collapse:<id>'）。
 // 传 plain 时换成「非卡片」的外观：没有外框与底色，只有一行可点的小标题，
 // 用于卡片内部的分类分组，或详情页的附注段（原始声明这类）。

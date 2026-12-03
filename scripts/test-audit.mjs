@@ -121,6 +121,8 @@ const tests = [
   // 插件内核与配置 schema：清单校验、默认值/边界、无 schema 兼容。
   'test-plugin-kernel.mjs',
   'test-plugin-config-schema.mjs',
+  // 内置插件（memory / slang）从 builtin-plugins 真实装载：能力注册、写一条、渲染一次、读回来。
+  'test-builtin-plugins.mjs',
   // 人格三层解析：会话覆盖 → provider → 全局本地卡，off 硬覆盖，缺卡时继续往下落。
   'test-persona-resolve.mjs',
   // 命令注册表（P3a）：最长匹配、别名、元数据回退、权限/scope、冲突保留先注册者。
@@ -246,7 +248,6 @@ const tests = [
   // 表情单张大小上限 behavior.sticker.maxBytes（默认 10MB）：收藏/发送用它；媒体管线用 media.defaults.budget.maxBytes（默认 8MB）。
   // 管理员私聊跨会话只读（默认关闭）：只有 owner 私聊能用、只读不改已读、不碰目标会话的已读进度。
   'test-owner-peek.mjs',
-  'test-slang-tabs.mjs',
   // NapCat 管理：版本显示（后端自报 / Windows 安装文件）、检查更新（只提示）、目录与启动文件设置、系统「浏览…」窗口（Mac / Windows）。
   'test-napcat-manage.mjs',
   // 桥接日志按实际 QQ 后端称呼（经接口平台 · NapCat），不再一律写 SnowLuma。
@@ -259,7 +260,6 @@ const tests = [
   'test-linux-support.mjs',
   // Windows 实机部署反馈的问题：Release ZIP 中文文件名 UTF-8 标志、黑话研究日志计数、会话重置清等待租约、Linux 服务文件 POSIX 路径、禁止 URL.pathname 当路径。
   'test-deploy-fixes.mjs',
-  'test-slang-guess.mjs',
   'test-dsh-model.mjs',
   'test-quote-forward.mjs',
   'test-scheduler.mjs',

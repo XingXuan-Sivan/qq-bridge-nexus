@@ -45,8 +45,7 @@ node scripts/test-audit.mjs --list                # 看清单
 | `scripts/test-mac-app.mjs` | macOS 无窗口启动 App 的脚本约定（后台启动、reopen、控制中心退出后 App 退出、不碰 SnowLuma/QQ）；macOS 上实际生成并校验签名 |
 | `scripts/test-dsh-health.mjs` | DSH 探活：连续 2 次失败才判定不可用；失败原因分类（用真实的 fetch「连接被拒」「超时」错误验证）；连接层接线（bridge 用 `agentRuntime()` 的 `health` / `probe`，源码里不再出现探活构造器） |
 | `scripts/test-linux-support.mjs` | Linux 支持：SnowLuma 2.x Windows / Linux 发行包识别与启动、Node 要求与平台不符时拒绝启动、按平台的更新建议、Linux「浏览…」（zenity / kdialog）、NapCat 在 Linux、systemd 用户服务；并断言 Windows / macOS 原有行为不变 |
-| `scripts/test-deploy-fixes.mjs` | Windows 实机部署反馈的回归：ZIP 中文文件名 UTF-8 标志与可执行位、黑话研究日志计数、会话重置清等待租约、Linux 服务文件 POSIX 路径、禁止用 `URL.pathname` 当文件路径 |
-| `scripts/test-slang-guess.mjs` | 黑话研究未确认时的 AI 推测（`lastGuess`）：字段清洗与限长、不进提示词、不进给 AI 的公开条目、确认 / 填含义后清空、控制台只在「待研究」显示并转义、「采用为含义」只填编辑框 |
+| `scripts/test-deploy-fixes.mjs` | Windows 实机部署反馈的回归：ZIP 中文文件名 UTF-8 标志与可执行位、会话重置清等待租约、Linux 服务文件 POSIX 路径、禁止用 `URL.pathname` 当文件路径 |
 | `scripts/test-dsh-model.mjs` | 控制台选择 DSH 模型：档位规范化与目录硬校验、selectModel 参数（无档位不带字段）、目录缓存、第三方 / 价格 / 声明面合并；接口读口与写口（非法选择拒绝、目录不可用不拦、AI 令牌无权） |
 | `scripts/test-quote-forward.mjs` | 引用合并转发：慢取缓存（并发去重、负缓存、后台完成后命中）、收消息时引用解析最多等几秒不卡住、引用里的转发 id 登记为本会话可见（跨群不登记）、消息详情对加载中的 id 明确提示、读合并转发走缓存与长超时、接口平台只给 get_msg / get_forward_msg 放宽超时、发送引用时「加载中」不算确认归属 |
 | `scripts/test-scheduler.mjs` | 定时任务：按任务时区计算（含夏令时）、各种重复方式与边界日期、随机规则确定且在时间段内、不合法规则的提示；引擎的限额 / 免打扰 / 错过补发 / 满次停用 / 持久化 / 读坏不覆盖；AI 改不了开关和限制、只能发给管理员私聊；`/remind` 解析；桥接端到端（/remind 不进模型、到点发文字、AI 来说带上任务、AI 工具只在管理员私聊并另发确认、控制台接口拒绝 agent token）；控制台页面接线 |

@@ -69,7 +69,6 @@ behavior:
   delivery:
     ack: ''
     commands: true
-    slang: group
   sticker:
     enabled: true
     nudgeChance: 0.8

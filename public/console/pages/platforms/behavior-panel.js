@@ -3,7 +3,7 @@
 // 权威存储：profiles/platforms/<平台>/platform.yml 的 scheduling 段（触发面与引用开关）
 // 与 behavior 段（话术），以及同级 style.md。
 // 字段规格由后端下发（GET /api/platforms/<平台>/behavior 的 spec / trigger.spec），页面不自带一份。
-// 值与字段一一对应（`injectCount`、`slang`），嵌套形状只在后端，
+// 值与字段一一对应（`injectCount`），嵌套形状只在后端，
 // 页面只负责「控件值 ↔ 扁平值」这一步；版式与控件全部复用现成组件。
 // 时间与节拍（回复前等待、冷却、冷场、试探）不在这一页，归「调度机制」页。
 import { api } from '../../js/api.js';
@@ -16,7 +16,6 @@ import { mountPromptCard } from '../../components/prompt-card/prompt-card.js';
 const SAMPLE = Object.freeze({
   ack: '',
   commands: true,
-  slang: 'group',
   enabled: true,
   injectCount: 8,
   sendProbability: 0.5,

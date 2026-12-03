@@ -34,7 +34,7 @@
   vertical-align: bottom;
 }
 
-/* 长文本摘要：两行截断，全文放 title（审批详情、黑话含义/用法这类列共用）。
+/* 长文本摘要：两行截断，全文放 title（审批详情、长文本备注这类列共用）。
    通过 class 显式选用，不影响其它列的换行行为。 */
 .cell-clamp {
   display: -webkit-box;

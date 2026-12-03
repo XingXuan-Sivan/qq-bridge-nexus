@@ -132,8 +132,6 @@ src/actions/
     say.mjs              120
     turn_finish.mjs      130
     get_member.mjs       140
-    memory.mjs           150
-    slang.mjs            160
     admin.mjs            170
     index.mjs            按顺序导出
 ```

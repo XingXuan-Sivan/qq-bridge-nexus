@@ -61,7 +61,7 @@
   },
   "prompt": {
     "blocks": [
-      { "id": "memory", "tag": "memory", "priority": 210, "profiles": ["context"], "timing": "on-change" }
+      { "id": "memory", "tag": "memory", "priority": 210, "profiles": ["context"], "timing": "on-change", "maxChars": 20000 }
     ]
   },
   "ui": {

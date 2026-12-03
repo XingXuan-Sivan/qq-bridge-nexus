@@ -25,7 +25,6 @@ import { sessionIdOf } from './ref.mjs';
  *   approvals: { pendingOf: (key: string) => any[], markOutdated: (id: number) => any, forgetSession: (sid: string) => void },
  *   social: Record<string, Map<any, any> | Set<any>>,
  *   socialV2: { conversations: Map<string, any> },
- *   slang: { windows: Map<string, any>, extractionCooldowns: Map<string, any>, submitTimes: Map<string, any> },
  *   wake: { pending: Set<string>, updated: Set<string>, markRead: Set<string> },
  *   mediaStore: Map<string, any>, seenForwardIds: Set<string>,
  *   clearSocialV2Timers: (key: string) => void,
@@ -45,7 +44,7 @@ import { sessionIdOf } from './ref.mjs';
 export function createSessionResetter(deps) {
   const {
     state, bumpEpoch, sessionPromises,
-    drainPromptQueue, approvals, social, socialV2, slang, wake, mediaStore, seenForwardIds,
+    drainPromptQueue, approvals, social, socialV2, wake, mediaStore, seenForwardIds,
     clearSocialV2Timers, forgetAgentToken, forgetConversationCaches,
     forgetRoleSeen, saveSocialV2State, saveState, send, api, withTimeout,
     dshControlTimeoutMs, log,
@@ -71,7 +70,6 @@ export function createSessionResetter(deps) {
     drainPromptQueue(key, '会话已重置');
     mediaStore.delete(key);
     for (const map of Object.values(social)) map.delete(key);
-    for (const map of Object.values(slang)) map.delete(key);
     clearSocialV2Timers(key);
     wake.pending.delete(key);
     wake.updated.delete(key);

@@ -23,7 +23,7 @@
 
 | 轴 | 取值 | 决定什么 | 住哪 |
 | --- | --- | --- | --- |
-| **行为** `behavior` | `null`（跟随平台）或**覆盖对象**（`delivery` / `sticker` / `prompt` 的子集） | 说出去的方式（回执 / 命令 / 黑话）、用不用表情包、语感提示词怎么拼。**时间与节拍不在这**——触发面、节奏、在场、预算与延后回话都在平台 `scheduling` 段 | 会话档案 `behavior` → 平台 `platform.yml` 的 `behavior` 段 + 同级 `style.md` → 内核 `DEFAULT_BEHAVIOR`（`src/session/behavior.mjs`） |
+| **行为** `behavior` | `null`（跟随平台）或**覆盖对象**（`delivery` / `sticker` / `prompt` 的子集） | 说出去的方式（回执 / 命令）、用不用表情包、语感提示词怎么拼。**时间与节拍不在这**——触发面、节奏、在场、预算与延后回话都在平台 `scheduling` 段 | 会话档案 `behavior` → 平台 `platform.yml` 的 `behavior` 段 + 同级 `style.md` → 内核 `DEFAULT_BEHAVIOR`（`src/session/behavior.mjs`） |
 | **注入预设** `agentPreset` | `inherit` / `injected` / `agent-default` | 用桥接注入的那份 `bridge` 预设，还是跑执行体自带默认预设 | 会话档案 `agentPreset`；`inherit` 取全局 `config.json` 的 `agentPreset.default`（缺省 `injected`） |
 | **权限条目标** `permission` | 执行体权限目录里的条目名（`inherit` = 跟随全局） | 这个会话里工具能走到哪一档 | 会话档案 `permission`；`inherit` 取 `config.json` 的 `permission.default`（缺省 `workspace-write`）；**目录由执行体提供** |
 
@@ -173,7 +173,7 @@ artifacts/                        # 各 Agent 平台的产物根（目录名 = a
 
 | 组 | 管什么 | 典型字段 |
 | --- | --- | --- |
-| `delivery` | 说出去的方式 | `ack`（回执）、`commands`（斜杠命令直执）、`slang`（黑话注入范围） |
+| `delivery` | 说出去的方式 | `ack`（回执）、`commands`（斜杠命令直执） |
 | `sticker` | 表情包：总开关、提醒概率、参考条数与换批轮次 | `enabled` / `nudgeChance`（0–1，只管提醒）/ `samplePerTurn`（0–30，0 = 不给参考）/ `sampleEveryWakes`（1–30，每几轮换一批） |
 | `platform` | **平台自定义字段**（由同级 `behaviorFields:` 声明，内核只校验类型与表单） | 声明什么就是什么，如 `replyStyle` / `voiceTag` |
 

@@ -37,7 +37,7 @@
 | 省略 `omit` | 本轮一个字符都不给（块为空，或平台关掉了这一路） |
 | 规则指纹 `fp` | 规则正文的 `sha256` 前 16 位，由块台账逐块记账 |
 | 上下文重建 | 新建 / 切换对端会话、`compact`、`/reset`、归档后重建 |
-| 资产 `asset` | 一个「内容不变就不必重发」的长文本单元，由 `createBlockTracker` 按名字记账；现行资产名是 `mechanics` / `style` / `sticker` / `slang` |
+| 资产 `asset` | 一个「内容不变就不必重发」的长文本单元，由 `createBlockTracker` 按名字记账；现行资产名是 `mechanics` / `style` / `sticker`（插件块走同一套 tracker，名字即块 id） |
 | 块 `block` | 注入块注册表里的一个可渲染单元，有 `id` / `owner` / `tag` / `timing`；台账按块逐行记 |
 
 ## 2 装配链与块目录
@@ -72,7 +72,7 @@
 | --- | --- | --- | --- |
 | `mechanics` | `promptDeliveryPolicy().platform` | 首轮 / 指纹变了 / 距上次够 `refreshWakes` 次或 `refreshHours` 小时 / `platform: 'full'` | `ref`（`BLOCK_REFS.mechanics`） |
 | `style` | `behaviorPrompt.injection` | 同上；`injection: 'full'` 恒全量、`'off'` 恒 `omit` | `ref`（`BLOCK_REFS.style`） |
-| `sticker` / `slang` | 同一套 tracker | 同上 | `ref` |
+| `sticker` | 同一套 tracker | 同上 | `ref` |
 
 首轮前缀不给空串：首轮那份全文只是普通会话历史，平台压缩会把它整段换掉，空投等于「规则看起来在、其实已经没了」。`forceFull` 只给引导唤醒用，照常带回指纹，下一轮即可退回引用。
 

@@ -406,7 +406,7 @@ async function dropProfile(key) {
 
 // ── 工作区 ──────────────────────────────────────────────────────────────────
 // 登记表只改「会话的默认目录」：删登记不删目录，换根只影响之后新建的会话。
-// 内置工作区（黑话学习、表情整理）与仍被会话绑定的条目不能删，按钮直接不可用。
+// 内置工作区（插件 Agent 会话、表情整理）与仍被会话绑定的条目不能删，按钮直接不可用。
 const WORKSPACE_KIND_LABELS = { shared: '共享目录', project: '项目目录', custom: '自定义目录' };
 const WORKSPACE_KIND_OPTIONS = Object.entries(WORKSPACE_KIND_LABELS).map(([value, label]) => ({ value, label }));
 

@@ -1,0 +1,48 @@
+/* 黑话词库插件页：只写本页独有的排布，颜色与间距全部来自控制台设计变量。 */
+
+.console-embed {
+  padding: 16px 20px 32px;
+  background: var(--bg);
+}
+
+.slang-bar {
+  display: flex;
+  align-items: flex-end;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.slang-bar .field {
+  margin: 0;
+  min-width: 200px;
+  flex: 0 1 240px;
+}
+
+.slang-bar .slang-bar-grow {
+  flex: 1 1 260px;
+}
+
+.slang-counts {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.slang-empty {
+  padding: 24px 8px;
+  text-align: center;
+  color: var(--muted);
+}
+
+.slang-content {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.slang-rows {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}

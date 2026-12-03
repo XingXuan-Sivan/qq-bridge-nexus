@@ -72,12 +72,12 @@ test('② 同一张表单存两包值：话术进 behavior 段、触发面进 sc
     const saved = await call(port, '/api/platforms/qq/behavior', {
       method: 'PUT',
       body: {
-        values: { ...view.values, slang: 'group' },
+        values: { ...view.values, commands: false },
         scheduling: { ...view.trigger.values, 'trigger.events.poke': false, 'delivery.allowQuote': false },
       },
     });
     assert.equal(saved.status, 200, `保存成功：${saved.text}`);
-    assert.equal(saved.json.values.slang, 'group');
+    assert.equal(saved.json.values.commands, false);
     assert.equal(saved.json.trigger.values['trigger.events.poke'], false, '回读就是刚存的值');
 
     const yml = fs.readFileSync(path.join(h.temp, 'profiles/platforms/qq/platform.yml'), 'utf8');
@@ -102,7 +102,7 @@ test('③ 两包里有一包不合法就整体拒绝，不留半截写入', asyn
     const before = fs.readFileSync(path.join(h.temp, 'profiles/platforms/qq/platform.yml'), 'utf8');
     const bad = await call(port, '/api/platforms/qq/behavior', {
       method: 'PUT',
-      body: { values: { ...view.values, slang: 'group' }, scheduling: { 'trigger.events.pokee': true } },
+      body: { values: { ...view.values, commands: false }, scheduling: { 'trigger.events.pokee': true } },
     });
     assert.equal(bad.status, 400, '未知调度键当场拒绝');
     assert.match(bad.json.error, /不支持字段「trigger\.events\.pokee」/);

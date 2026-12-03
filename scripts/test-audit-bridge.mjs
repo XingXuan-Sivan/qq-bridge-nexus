@@ -25,11 +25,10 @@ await test('behavior is hot-read (changing it keeps the session); the session mo
   assert.equal(h.calls.created.at(-1).agentPreset, 'bridge');
   assert.ok(h.calls.cancelled.includes(before));
 });
-await test('unavailable preset catalogue fails closed for QQ and learner sessions', async (h) => {
+await test('unavailable preset catalogue fails closed for QQ sessions', async (h) => {
   h.setPresets([]);
   assert.equal(h.resolvePresetName('missing', { strict: true }), '');
   await assert.rejects(h.ensureSession('qq:group:456'));
-  await assert.rejects(h.ensureSlangLearnerSession());
   assert.equal(h.calls.created.length, 0);
 });
 await test('session creation crossing a model change never accepts the stale session', async (h) => {

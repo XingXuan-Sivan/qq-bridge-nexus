@@ -239,15 +239,6 @@ searchInput.addEventListener('input', () => {
       setConsolePage(entry.page);
       let ancestor = entry.target.closest('details');
       while (ancestor) { ancestor.open = true; ancestor = ancestor.parentElement.closest('details'); }
-      // 黑话分栏的切换由 pages/slang/page.js 绑定：这里点对应的 tab，避免 app.js 反向依赖页面模块。
-      // 候选与已研究共用一个面板，所以进候选面板时保留已选的那一栏，没选时落到「待研究」。
-      const slangPanel = entry.target.closest('[data-slang-panel]');
-      if (slangPanel) {
-        const panel = slangPanel.dataset.slangPanel;
-        const researched = document.querySelector('.tabs-tab.is-active[data-slang-tab="researched"]');
-        const tab = panel === 'candidate' && researched ? 'researched' : panel;
-        document.querySelector(`.tabs-tab[data-slang-tab="${tab}"]`)?.click();
-      }
       entry.target.scrollIntoView({ block:'center', behavior:'instant' });
       if (!entry.target.hasAttribute('tabindex') && !entry.target.matches('input,textarea,select,button,summary')) entry.target.tabIndex = -1;
       entry.target.focus({ preventScroll:true });

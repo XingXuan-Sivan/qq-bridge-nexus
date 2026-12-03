@@ -24,7 +24,7 @@
 
 | 标记 | 含义 | 例子 |
 | --- | --- | --- |
-| **契约**（通用） | 平台契约里必须声明的字段，所有平台都有；平台没填就用内核默认，表单照常渲染 | 机制提示词与语感提示词、`conversationTypes`、`segments`、`capabilities` 声明、`tools`、`ack/commands/slang` |
+| **契约**（通用） | 平台契约里必须声明的字段，所有平台都有；平台没填就用内核默认，表单照常渲染 | 机制提示词与语感提示词、`conversationTypes`、`segments`、`capabilities` 声明、`tools`、`ack/commands` |
 | **能力门控** | 字段本身是核心的，但**只有平台声明了对应能力/会话类型才渲染**；没声明就不出现（不是渲染成关） | `atMention` 需要 `at`；`quote` 需要 `quote`；拍一拍需要平台事件；表情包需要 `sticker`；媒体限制需要 `image/video/file`；语音需要 `voice` |
 | **平台定义** | 内容由平台自己写，核心只提供槽位与默认 | 提示词正文、词表、别名、表情清单的接入方式 |
 
@@ -167,7 +167,6 @@
 | `delivery.noQuoteInPrivate` | boolean | 能力门控 | 含 `quote` | 私聊默认不带引用（一对一没有「在回哪句」的歧义） |
 | `send.ack` | string | 契约 | — | 收到确认短句 |
 | `send.commands` | boolean | 契约 | — | 是否响应指令 |
-| `send.slang` | enum | 契约 | — | 群黑话强度 |
 | `media.maxBytes / maxPixels / maxCount` | count×3 | 能力门控 | 有媒体段（`image/video/file`） | 媒体限制 |
 | `voice.enabled` | boolean | 能力门控 | 含 `voice` | 语音 |
 | `capabilities` | string[] | 契约（声明） | — | 平台能力清单，勾选式 |
@@ -223,10 +222,10 @@ behaviorFields:
 ## 4. 渲染规则
 
 1. 调度页：字段集合 = 核心 schema，取值 = 预设/平台覆盖；整页永远渲染。
-2. 行为页：字段集合 = 契约固定项（`prompt.format` / `prompt.contract` / 两份提示词文件、`ack/commands/slang`、`capabilities` 声明、接入五项）+ **按平台声明的能力与事件展开**的门控项。
+2. 行为页：字段集合 = 契约固定项（`prompt.format` / `prompt.contract` / 两份提示词文件、`ack/commands`、`capabilities` 声明、接入五项）+ **按平台声明的能力与事件展开**的门控项。
 3. 门控项在平台没声明时**不出现**（不显示为"关"），避免让人以为"关掉了"。
 4. 平台档案里写了但平台没声明的项（例如没 `sticker` 却写了 `sticker.enabled`）→ 保存时提示「这个平台没有该能力」，不静默保存。
-5. 最小平台：调度页全出；行为页出提示词三份 + `ack/commands/slang` + 接入五项，其余等平台声明能力后再出现。
+5. 最小平台：调度页全出；行为页出提示词三份 + `ack/commands` + 接入五项，其余等平台声明能力后再出现。
 
 ## 5. 预设下拉的判定逻辑
 

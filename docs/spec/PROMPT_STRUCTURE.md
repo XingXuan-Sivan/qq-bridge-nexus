@@ -66,10 +66,9 @@
 
 | # | 位置 | 内容 | 方式 |
 | --- | --- | --- | --- |
-| 1 | `14357` / `14360` | `renderProfileSync('continuity'\|'wake', wakeCtx)` — wake 档 25 块（`core-continuity` 只进 continuity，`core-now`/`core-slang` 只进 context），按 slot+priority 排序，`\n\n` 拼接，**无任何标记** | 赋给 `promptText` |
+| 1 | `14357` / `14360` | `renderProfileSync('continuity'\|'wake', wakeCtx)` — wake 档按注册表全部常驻块（`core-continuity` 只进 continuity，`core-now` 只进 context），按 slot+priority 排序，`\n\n` 拼接，**无任何标记** | 赋给 `promptText` |
 | 2 | `14366-14375` | `core-snapshot` 用 `renderBlockSync` 单独渲染（块注册在 `2423-2426`） | `+=` 追加 |
 | 3 | `14380-14383` | `schedulingNoticeV2()` 返回裸字符串（注释明写「不参与注入块注册表」） | `+=` 追加 |
-| 4 | `14385` + `3336-3347` | `withSlangContext()` 内部再跑 `renderProfileSync('context', …)` | **前置**拼接 |
 | 5 | `14388-14395` | `plugins.promptAdditions()` 的 `{prependText, appendText}` | 首尾各一 |
 | 6 | `14400-14405` | `plugins.promptBlocks()` 的 `injected.text` | `+=` 追加 |
 | 7 | `14410-14414` | `media.lines` + `media.hintText` | `+=` 追加 |
@@ -269,7 +268,7 @@ export const BLOCK_REFS = {
 | `<mechanics>` | 这个平台怎么运作（事实） | **平台目录，可改** | 变则投 | full/ref/omit | `mechanics.md` |
 | `<style>` | 用什么语气说话（风格） | **平台目录，可改** | 变则投 | full/ref/omit | `style.md` |
 | `<situation>` | 此刻：唤醒原因、未读、积极性、参与度 | 内核 | 每轮 | always | 运行期 + 模板 |
-| `<memory>` | 我记得什么：话题 / 想法 / 印象 / 在场人物 / 黑话 | 内核 + 插件 | 每轮 | always | memory provider |
+| `<memory>` | 我记得什么：话题 / 想法 / 印象 / 在场人物 / 群规则 | **插件**（`memory` 内置插件，块 id `memory`） | 每轮 | always | `state/plugins/memory/store.json` |
 | `<resources>` | 我手上有什么：技能清单、收藏的表情包 | 内核 + 插件 | 每轮 | always | 运行期 |
 | `<snapshot>` | 这一批消息（含折叠摘要与媒体行） | 内核 | 每轮 | always | 运行期 |
 | `<actions>` | 怎么发、怎么收尾、有哪些动作可用、**怎么取回省略的内容** | 内核 | 每轮 | always | 模板 |
@@ -381,7 +380,7 @@ export function assembleParts(parts) // → { text, blocks: [{tag, chars, status
 | `<mechanics>` `<style>` `<persona>` | ❌ | ❌（由标签承担分节） |
 | `<plugin>` | 由 manifest 的 `tagPolicy` 声明，默认 ❌ | 默认 ❌ |
 
-判定方式：`check-text-ownership` 改为先按标签切段、再对每段施规则。对 JS 字符串字面量（`notices/*.mjs`）无法切段，改为**按导出函数映射到标签**——今天与工具语法相关的导出函数共 4 个，必须全部列出（漏一个就是留一个白名单洞）：`blockRefSlang` → `<memory>`、`blockRefMechanics` → `<mechanics>`、`blockRefStyle` → `<style>`、`blockRefSticker` → `<resources>`。其中只有 `blockRefSticker` 把 `op=` 硬编码在函数体里（`notices/identity.mjs:70`，就是今天那条红灯），另外三个的 `op=` 是由 `src/prompt-blocks.js:28-31` 作为参数传进去的——所以按函数映射只是把「错在哪个目录」换成「错在哪个函数」，真正的收敛要等 B7 让这些函数只返回标签内文本。这条规则不完美，但比目录准得多，且随 B7 把 notices 标签化后，`notices/*.mjs` 会退化成常量表，规则自然收紧。
+判定方式：`check-text-ownership` 改为先按标签切段、再对每段施规则。对 JS 字符串字面量（`notices/*.mjs`）无法切段，改为**按导出函数映射到标签**——今天与工具语法相关的导出函数共 3 个，必须全部列出（漏一个就是留一个白名单洞）：`blockRefMechanics` → `<mechanics>`、`blockRefStyle` → `<style>`、`blockRefSticker` → `<resources>`。其中只有 `blockRefSticker` 把 `op=` 硬编码在函数体里（`notices/identity.mjs:70`，就是今天那条红灯），另外三个的 `op=` 是由 `src/prompt-blocks.js:28-31` 作为参数传进去的——所以按函数映射只是把「错在哪个目录」换成「错在哪个函数」，真正的收敛要等 B7 让这些函数只返回标签内文本。这条规则不完美，但比目录准得多，且随 B7 把 notices 标签化后，`notices/*.mjs` 会退化成常量表，规则自然收紧。
 
 ### 4.8 契约
 

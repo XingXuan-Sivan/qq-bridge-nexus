@@ -10,7 +10,6 @@ export const BEHAVIOR_GROUPS = Object.freeze([
   'delivery', 'sticker',
 ]);
 
-const SLANG_VALUES = Object.freeze(['none', 'group', 'all']);
 
 function freezeRange(range) {
   return Object.freeze({ min: range.min, max: range.max });
@@ -33,7 +32,6 @@ export const DEFAULT_BEHAVIOR = deepFreeze({
   delivery: {
     ack: '',
     commands: true,
-    slang: 'none',
   },
   // 表情包：开关、每轮提醒几率（0–1）、提示词里给几张参考、几轮换一批。
   // 收藏的限速与体积门槛属于平台资源，在 platform.yml 的 behaviorFields 里。
@@ -183,7 +181,6 @@ function normalizePlatform(raw, { fields = [], source = '行为配置', fillDefa
 const FIELD_TYPES = Object.freeze({
   'delivery.ack': 'string',
   'delivery.commands': 'boolean',
-  'delivery.slang': 'slang',
   'sticker.enabled': 'boolean',
   'sticker.nudgeChance': 'probability',
   'sticker.collectNudgeChance': 'probability',
@@ -295,8 +292,6 @@ function normalizeGroup(group, raw, source) {
     } else if (type === 'string') {
       if (typeof value !== 'string') throw new Error(`「${path}」必须是字符串`);
       out[key] = value;
-    } else if (type === 'slang') {
-      if (!SLANG_VALUES.includes(value)) throw new Error(`「delivery.slang」只能是 none / group / all`);
       out[key] = value;
     } else if (type === 'stringArray') {
       out[key] = checkStringArray(value, path);
@@ -436,14 +431,13 @@ export function mergeBehavior(base, override, { fields = [] } = {}) {
 // 嵌套对象只在这一层拼。标签一律写成问句，不暴露字段名。
 
 const GROUP_TITLES = Object.freeze({
-  delivery: { title: '发出去的方式', hint: '回执、命令与黑话。' },
+  delivery: { title: '发出去的方式', hint: '回执与命令。' },
   sticker: { title: '表情包', hint: '用不用表情、提不提醒、多久允许发一张。' },
 });
 
 const FIELD_LABELS = Object.freeze({
   'delivery.ack': { label: '收到消息先回一句回执', hint: '留空 = 不回执。' },
   'delivery.commands': { label: '斜杠命令直接执行、不经模型', hint: '' },
-  'delivery.slang': { label: '黑话提示给谁看', hint: 'none 不注入 / group 只群聊 / all 全部。' },
   'sticker.enabled': { label: '允许发表情包', hint: '关掉后提示词里不再有表情说明，也不会发。' },
   'sticker.nudgeChance': { label: '提醒几率', hint: '每轮按这个几率提一句「什么时候该配表情」；0 = 不提，1 = 每轮都提。' },
   'sticker.collectNudgeChance': { label: '收藏提醒几率', hint: '别人发来表情时，每轮按这个几率提一句「想收就收」；0 = 不提，1 = 每轮都提。' },
@@ -456,7 +450,6 @@ function specTypeOf(path, type) {
   if (type === 'string') return 'text';
   // 数组字段一律按「一行一个」编辑：文本域 ↔ 数组的转换只在页面的两个取值函数里。
   if (type === 'stringArray' || type === 'idArray') return 'textarea';
-  if (type === 'slang') return 'select';
   return 'number';
 }
 
@@ -474,7 +467,6 @@ function specOf(path, name, extra = {}) {
   if (type === 'count') Object.assign(item, { min: 0, step: 1 });
   if (type === 'bytes') Object.assign(item, { min: 0, step: 1024 });
   if (type === 'idArray') Object.assign(item, { placeholder: '一行一个号' });
-  if (type === 'slang') Object.assign(item, { options: SLANG_VALUES.map((value) => ({ value, label: value })) });
   return Object.assign(item, extra);
 }
 
@@ -647,8 +639,6 @@ export function behaviorPatchFromFlat(values = {}, { fields: declarations = [] }
       value = checkBytes(value, path);
     } else if (type === 'string') {
       if (typeof value !== 'string') throw new Error(`「${path}」必须是字符串`);
-    } else if (type === 'slang') {
-      if (!SLANG_VALUES.includes(value)) throw new Error(`「${path}」只能是 ${SLANG_VALUES.join(' / ')}`);
     } else if (type === 'stringArray' || type === 'idArray') {
       value = checkStringArray(value, path);
     } else if (type === 'range') {

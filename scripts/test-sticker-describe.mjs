@@ -186,7 +186,7 @@ test('④ 看图会话在每一批结束后仍留在学习会话集合里（否�
   // 变量名跟着事件面走，判据只认「两个常驻学习会话不参与清理」这件事本身。
   assert.match(
     src,
-    /(\w+)\.sessionId !== slangLearnerSessionId && \1\.sessionId !== stickerDescriberSessionId\) learnerSessions\.delete/,
-    '学习会话结束时必须先排除黑话学习与看图会话，否则第二批回答收不到',
+    /(\w+)\.sessionId !== stickerDescriberSessionId\) learnerSessions\.delete/,
+    '学习会话结束时必须先排除看图会话，否则第二批回答收不到',
   );
 });

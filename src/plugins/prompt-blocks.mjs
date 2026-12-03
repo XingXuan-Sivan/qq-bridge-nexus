@@ -25,14 +25,14 @@ export const PROMPT_BLOCK_ID_RE = /^[a-z][a-z0-9-]{1,39}$/;
 
 // 提示词档案：同一批块可以出现在不同用途的提示词里，块自己声明参与哪几种。
 //   wake       = 唤醒提示词（buildWakePromptV2）
-//   context    = 唤醒前的前导段（当前时间 + 黑话表）
+//   context    = 唤醒前的前导段（当前时间 + 插件注入块）
 //   continuity = 段内续谈（deliverPromptNow 的 continuity 分支）：只给这一段的新消息，
 //                块想跟着出现就声明 continuity，没声明的自然不出现。
 export const PROMPT_BLOCK_PROFILES = ['wake', 'context', 'continuity'];
 
 // 出现时机：every-wake 每次都试；reason 只在指定原因时试（支持 `memberJoin` 前缀匹配
 // `memberJoin:member_start`）；on-event / on-change 由块自己按上下文决定是否为空
-// （例如「令牌抄错了」「黑话表变了」），注册表不做筛选。
+// （例如「令牌抄错了」「平台话术变了」），注册表不做筛选。
 export const PROMPT_BLOCK_TIMINGS = ['every-wake', 'reason', 'on-event', 'on-change'];
 
 /**

@@ -31,14 +31,14 @@
 
 **验收结果**：`grep` 旧口径在 `src/`、`public/console/` 零命中；`npm run test:plugin` 86 例全绿；全量审计 175/175（60.0s）；数据手工搬迁已执行（`state/local-memory.json` → `state/plugins/memory/store.json`，旧文件删除）。
 
-### X3 `slang` 插件（4 步）
+### X3 `slang` 插件（4 步，已完成）
 
-1. 建 `builtin-plugins/slang/`：`index.mjs`（窗口、冷却、块、2 个 op、路由）、`learn.mjs`（提炼/研究提示词与解析，走 `ctx.agent.ask`）。
-2. 迁页面与路由：`/api/slang*` → `/plugin-api/slang/*`；`/api/socialV2/slang/{query,submit}` 删除。
-3. 删核心黑话：`bridge.js` 的 14 个符号与相关状态、`core-slang` 块、`actions/groups/slang.mjs`、11+2 条端点、`cfg.slang`。
-4. 测试：`test-slang-guess`、`test-slang-learn`、`test-slang-tabs` 迁移或改写；`test-actions-registry` 更新为插件来源用例。
+1. ✅ 建 `builtin-plugins/slang/`：`learn.mjs`（从 `src/slang-learner.js` 迁移并自包含——内联 `truncateText` 与黑话表模板，删掉基于 `fs`/`path` 的 `loadSlang`/`saveSlang`，只保留 `crypto` 生成 id）、`index.mjs`（`onInbound` 滚动窗口、限频、块 `slang`、`slang_tools` 组的 2 个 op、`/plugin-api/slang/*` 路由、`ctx.agent.ask` 走提炼与研究）、`plugin.json`（5 个权限、六项 `configSchema`、`ui.menus`、块声明 `maxChars: 20000`）、`GUIDE.md`、`icon.svg`、`console/{index.html,page.css,page.js}`。
+2. ✅ 页面与路由迁移：`public/console/pages/slang/*` 删除，页面随插件分发；控制台黑话页的全部接口改到 `/plugin-api/slang/{state,entries,entries/update,entries/delete,entries/clear,entries/batch,learn/extract,learn/research}`（内核路由只做精确路径匹配，所以 id 走 body）。
+3. ✅ 删核心黑话：`src/bridge.js` 的 `./slang-learner.js` import、`SLANG_FILE`/`SLANG_SESSION_FILE`、`core-slang` 块、`slangEntries`/`slangWindows`/`slangExtractionCooldowns`/`slangSubmitTimes`/`slangResearchingIds`/`slangLearnerSessionId`/`slangTaskChain`、`saveSlangStore`/`queueSlangTask`/`ensureSlangLearnerSession`/`invalidateSlangLearnerSession`/`runSlangExtraction`/`runSlangResearch`/`maybeQueueSlangExtraction`/`publicSlangEntry`/`confirmedSlangListV2`/`slangBlockText`、全部 `/api/slang*` 与 `/api/socialV2/slang/*`、`status.slang`、`blockPlan.slang`、只读降级块里的 slang 分支、清空会话的 slang 表；`scripts/console-ui-fixture.mjs` 的黑话分支；`config.json`/`config.example.json`/`profiles/schemas/behavior.schema.json`/`profiles/platforms/qq/platform.yml` 的 `delivery.slang`；`src/session/{behavior,reset}.mjs` 与 `notices/identity.mjs` 的 `slangTableText`；`src/actions/groups/slang.mjs`。
+4. ✅ 测试：删 `test-slang-guess`、`test-slang-tabs`；`test-slang-learn` 改测插件 `learn.mjs`；`test-actions-registry`（7 组 / 核心 5 组 22 op）、`test-behavior`、`test-audit-bridge`、`test-session-reset`、`test-console-static`（12 项导航）、`test-core-prompt-blocks`、`test-prompt-{fold,golden}`、`test-model-view`、`test-audit-security-mcp`、`test-platform-pages`、`test-scheduler`、`test-deploy-fixes`、`test-sticker-*`、`test-mcp-servers-stdio` 同批更新；`test-prompt-golden` 用 `--capture` 重生成夹具。
 
-**验收**：`grep -R "slang" src/ | grep -v "actions/groups"` 只剩平台能力位与历史注释清理后的零命中；学习链路手工跑通一次（提炼 + 研究）；全量审计绿。
+**验收结果**：`src/` 与 `public/console/` 里黑话残留零命中（`profiles/platforms/qq/platform.yml` 保留能力位 `slangQuery`/`slangSubmit`，由插件 `requires` 消费）；`npm run test:plugin` 全绿；全量审计 174/174（71.6s）；数据手工搬迁已执行（`state/slang.json` → `state/plugins/slang/store.json`，603 条，旧文件删除）。
 
 ### X4 `soulkit` 插件（3 步）
 
@@ -90,6 +90,103 @@
 | D-19 | `admin` 的 `owner_group_rule` | 删除；长期规则由记忆插件的控制台页维护，AI 侧不再有改规则的入口 | 已定 |
 | D-20 | 旧数据文件 | `state/local-memory.json` 一次性搬到 `state/plugins/memory/store.json` 后删除；不写迁移脚本、不留只读兼容 | 已执行 |
 | D-21 | 记忆相关测试 | 删 `test-memory-ingest` / `test-memory-tools` / `test-conversation-rules`，新增 `test-owner-peek`；提示词金样同批重生成 | 已定 |
+| D-22 | 插件控制台路由没有 `:id` 动态段 | 内核按精确路径匹配，插件只能用固定路径 + body 传 id（黑话条目的增删改都这样）；不改内核路由匹配 | 已定 |
+| D-23 | `memory` / `slang` 能力位留在 `platform.yml` | 能力位是平台声明，插件 `actions.ops[].requires` 消费；`test-audit-security-mcp` 的死声明检查已把 `builtin-plugins/*/plugin.json` 算作消费方 | 已定 |
+| D-24 | 黑话插件的存储文件名 | `ctx.state` 只接受 `^[a-z0-9][a-z0-9-]{0,40}# 阶段② 任务清单与偏差记录
+
+> 配套：方案 `PLUGIN_EXTRACTION.md`、规格 `PLUGIN_EXTRACTION_SPEC.md`。
+> 每批独立提交，改完一批再开下一批；每批的「验收」全部通过才算完成。
+
+## 0 总则
+
+- 批次之间不并行，避免内核能力与插件互相等待。
+- 每批必须同批完成：代码、测试、文档、偏差记录。
+- 不写迁移脚本；数据搬家在对应批次里手工执行一次并写进提交说明。
+- 完成定义（DoD）：`npm run test:plugin` 与 `node scripts/test-audit.mjs` 全绿；本批涉及的 grep 断言零命中；文档已改；`git status` 干净。
+
+## 1 批次
+
+### X1 内核通用能力（5 步，已完成）
+
+1. ✅ `manifest.mjs`：`KNOWN_HOOKS` 加 `onBeforeWake`、新增 `actions` 段校验（`{key,label,ops}`）、`KNOWN_PERMISSIONS` 加 `agent:ask` 与 `action:register`。`API_VERSION` 阶段① 已是 2，本批无需改。
+2. ✅ `host-api.mjs`：`ctx.agent.ask/session/info`、`ctx.actions.register`（按权限裁剪）。
+3. ✅ `src/actions/registry.mjs`：plugin 来源（`registerPluginGroup`/`unregisterPlugin`/order 300），`kernel.disposeEntry` 调用注销。
+4. ✅ `kernel.mjs`：`onBeforeWake` 派发与 `beforeWake` 导出；清单与注册双向一致性校验；Agent 调用按插件串行（`enqueueAgent`）、审计 `agent-ask`；`bridge.js` 的 `deps` 补 `promptBlocks`（修掉插件块无渲染出口）与 `actionRegistry`。
+5. ✅ `config-schema.mjs`：一层嵌套 object；`test-plugin-kernel` 新增 8 例（共 35 例）、`test-plugin-config-schema` 新增嵌套用例（5 例）。
+
+**验收结果**：`test-plugin-kernel` 35/35、`test-plugin-config-schema` 5/5、全量审计绿；`PLUGIN_KERNEL.md` 权限/钩子/actions/ctx/通用能力五节已改。
+
+### X2 `memory` 插件（4 步，已完成）
+
+1. ✅ 建 `builtin-plugins/memory/`：`store.mjs`（从 `src/memory/local-store.mjs` 迁移，规则四函数与文案内联，读写走 `ctx.state` 的 `store.json`）、`index.mjs`（注入块 `memory` + `memory_tools` 组的 6 个 op + `/plugin-api/memory/*` 路由）、`plugin.json`（4 个权限、三段 `configSchema`、`ui.menus`）、`GUIDE.md`、`icon.svg`。
+2. ✅ 迁页面：`public/console/pages/memory/*` → `builtin-plugins/memory/console/{index.html,page.css,page.js}`，接口从 `/api/memory/*` 改 `/plugin-api/memory/*`；导航由插件的 `ui.menus` 生成，核心侧栏与 `router.js` 不再有 `memory` 页。
+3. ✅ 删核心记忆：`src/memory/*` 四个文件、`bridge.js` 的 `memoryRegistry`/`localMemory`/`memoryIngest`/`core-memory`/`/api/memory*`/`memoryQueryV2`/owner-peek 的规则与摘要、`src/actions/groups/memory.mjs`、`cfg.memory`、权限 `memory:provide`、`conversation-rules.js`（准入与 peek 迁进新的 `src/social/owner-access.js`）、`admin` 的 `owner_group_rule`。
+4. ✅ 测试：删 `test-memory-ingest`、`test-memory-tools`、`test-conversation-rules`，新增 `test-owner-peek`；`test-actions-registry`（8 组 / 核心 6 组 24 op）、`test-console-static`、`test-core-prompt-blocks`、`test-prompt-{fold,golden,assembly}`、`test-role-refresh`、`test-model-view`、`test-audit-security-mcp`、`test-audit-regressions` 同批更新。
+
+**验收结果**：`grep` 旧口径在 `src/`、`public/console/` 零命中；`npm run test:plugin` 86 例全绿；全量审计 175/175（60.0s）；数据手工搬迁已执行（`state/local-memory.json` → `state/plugins/memory/store.json`，旧文件删除）。
+
+### X3 `slang` 插件（4 步，已完成）
+
+1. ✅ 建 `builtin-plugins/slang/`：`learn.mjs`（从 `src/slang-learner.js` 迁移并自包含——内联 `truncateText` 与黑话表模板，删掉基于 `fs`/`path` 的 `loadSlang`/`saveSlang`，只保留 `crypto` 生成 id）、`index.mjs`（`onInbound` 滚动窗口、限频、块 `slang`、`slang_tools` 组的 2 个 op、`/plugin-api/slang/*` 路由、`ctx.agent.ask` 走提炼与研究）、`plugin.json`（5 个权限、六项 `configSchema`、`ui.menus`、块声明 `maxChars: 20000`）、`GUIDE.md`、`icon.svg`、`console/{index.html,page.css,page.js}`。
+2. ✅ 页面与路由迁移：`public/console/pages/slang/*` 删除，页面随插件分发；控制台黑话页的全部接口改到 `/plugin-api/slang/{state,entries,entries/update,entries/delete,entries/clear,entries/batch,learn/extract,learn/research}`（内核路由只做精确路径匹配，所以 id 走 body）。
+3. ✅ 删核心黑话：`src/bridge.js` 的 `./slang-learner.js` import、`SLANG_FILE`/`SLANG_SESSION_FILE`、`core-slang` 块、`slangEntries`/`slangWindows`/`slangExtractionCooldowns`/`slangSubmitTimes`/`slangResearchingIds`/`slangLearnerSessionId`/`slangTaskChain`、`saveSlangStore`/`queueSlangTask`/`ensureSlangLearnerSession`/`invalidateSlangLearnerSession`/`runSlangExtraction`/`runSlangResearch`/`maybeQueueSlangExtraction`/`publicSlangEntry`/`confirmedSlangListV2`/`slangBlockText`、全部 `/api/slang*` 与 `/api/socialV2/slang/*`、`status.slang`、`blockPlan.slang`、只读降级块里的 slang 分支、清空会话的 slang 表；`scripts/console-ui-fixture.mjs` 的黑话分支；`config.json`/`config.example.json`/`profiles/schemas/behavior.schema.json`/`profiles/platforms/qq/platform.yml` 的 `delivery.slang`；`src/session/{behavior,reset}.mjs` 与 `notices/identity.mjs` 的 `slangTableText`；`src/actions/groups/slang.mjs`。
+4. ✅ 测试：删 `test-slang-guess`、`test-slang-tabs`；`test-slang-learn` 改测插件 `learn.mjs`；`test-actions-registry`（7 组 / 核心 5 组 22 op）、`test-behavior`、`test-audit-bridge`、`test-session-reset`、`test-console-static`（12 项导航）、`test-core-prompt-blocks`、`test-prompt-{fold,golden}`、`test-model-view`、`test-audit-security-mcp`、`test-platform-pages`、`test-scheduler`、`test-deploy-fixes`、`test-sticker-*`、`test-mcp-servers-stdio` 同批更新；`test-prompt-golden` 用 `--capture` 重生成夹具。
+
+**验收结果**：`src/` 与 `public/console/` 里黑话残留零命中（`profiles/platforms/qq/platform.yml` 保留能力位 `slangQuery`/`slangSubmit`，由插件 `requires` 消费）；`npm run test:plugin` 全绿；全量审计 174/174（71.6s）；数据手工搬迁已执行（`state/slang.json` → `state/plugins/slang/store.json`，603 条，旧文件删除）。
+
+### X4 `soulkit` 插件（3 步）
+
+1. 合并 `plugins/soulkit-persona` 与 `plugins/soulkit-memory` 为 `plugins/soulkit/`：人格 provider + 记忆块 + 写回队列（钩子驱动）。
+2. 配置与数据：`plugins.soulkit.config` 按规格 §5；队列落 `state/plugins/soulkit/ingest-queue.json`。
+3. 文档与手工验证：README 按插件页面规范重写（含 `theme-boot` 与组件 import）；两插件同时开启时两段记忆并存的行为写清楚。
+
+**验收**：人格与记忆注入等价；队列重启不丢；全量审计绿。
+
+### X5 文档收口（2 步）
+
+1. 改 `PLUGIN_KERNEL.md`（剩余部分）、`FOLDER_MAP.md`、`CONFIGURATION.md`、`PLATFORM_DECOUPLING.md`、`PLUGIN_SYSTEM_{SPEC,TASKS}.md`，把 `MEMORY_SUBSYSTEM.md` 改写成「记忆由内置插件提供」。
+2. 跑 `npm run docs:index`；全仓 grep 旧口径（`memory:provide`、`core-memory`、`/api/memory`、`/api/slang`、`local-digest`、`plugins.json`）零命中。
+
+**验收**：文档索引生成成功；旧口径零命中。
+
+### X6 全量验收（3 步）
+
+1. `npm run test:plugin` + `node scripts/test-audit.mjs`。
+2. 重启桥接：禁用/启用 `memory`、`slang` 各一次；`soulkit` 同时开启；控制台两页在明暗两套主题下目检。
+3. 提交并汇报：列出破坏性变更（端点、权限、配置键、数据路径）。
+
+**验收**：测试全绿；手册清单全部勾掉；`git status` 干净。
+
+## 2 偏差记录
+
+> 记录「规格没写、但实施时必须决定」的事项；每条都要么进规格、要么进方案，不允许留在口头。
+
+| # | 事项 | 结论 | 状态 |
+|---|---|---|---|
+| D-1 | 插件页面形态（Q4） | 沿用 iframe + 三条约定；不实现 DSH 式模块插槽、不做 AstrBot 式请求代理 | 已定，进规格 §2.6 |
+| D-2 | 插件注入块此前无渲染出口 | 判定为内核缺陷，X1 修（`deps.promptBlocks`） | 已定 |
+| D-3 | `conversation-rules.js` 归属 | 准入校验与 peek 留核心；规则存储/文案进 `memory` 插件，入口 `/plugin-api/memory/rules` | 已定，进规格 §6 |
+| D-4 | `memory-policy.js` 是否算记忆概念 | 不算，留核心（人物档案可见性） | 已定，进规格 §1 |
+| D-5 | `owner-peek` 失去规则与记忆摘要 | 接受；只读视图只留消息，文档写死 | 已定 |
+| D-6 | 两套记忆可同时开启 | 接受，不强制互斥；提示词出现两段 | 已定 |
+| D-7 | 插件测试放哪 | 放 `scripts/`，import `../builtin-plugins/...`；不随插件分发 | 已定 |
+| D-8 | 提示词金样与台账变化 | 块 id 改名导致金样失效，同批更新；台账按名记账，旧记录自然失效 | 已定 |
+| D-9 | `apiVersion` 是否升 | 必须是 2：`actions` 段与 `onBeforeWake` 都是 2 的内容，不认 1（阶段① 已把 `API_VERSION` 定在 2，本批只补字段，不需要再改版本号） | 已定（用户确认） |
+| D-10 | 插件是否需要会话 id 与 preset | 需要：`ctx.agent` 提供 `ask` / `session` / `info` 三层，`sessionId` 只读、preset 可显式指定但由桥接严格校验 | 已定（用户确认） |
+| D-11 | 插件页面样式是否代码层禁止 | 不禁止：复用系统组件与样式是**规范**，允许插件自建 class/样式，只要求不重定义设计变量、不复制既有组件样式 | 已定（用户确认） |
+| D-12 | 清单 `actions` 段的组名字段 | 统一用 `key`（与 `src/actions/registry.mjs` 的 `normalizeGroup` 一致），不叫 `group`，避免与「组」的 UI 概念混淆 | 已定，进规格 §2.2 |
+| D-13 | 插件没传 `deps.actionRegistry` 时动作注册失效 | 内核自己兜底：`deps.actionRegistry ?? { registerPluginGroup, unregisterPlugin }`，`registerPluginActions` 仍要求恰好一个组 | 已定，进规格 §2.4 |
+| D-14 | 桥接侧 `askAgent`/`agentSession` 真实实现 | X1 只完成内核面与桩测试；桥接的 Agent 实现随 X4（soulkit 写回、黑话提炼）落地，X4 之前声明 `agent:ask` 的插件在运行期拿不到可用的 `ctx.agent` | 已定，X4 收口 |
+| D-15 | 内核与清单的动作一致性校验失败处理 | 整个插件判 `invalid`（与提示词块同一规矩），不是只丢动作 | 已定 |
+| D-16 | 记忆插件的数据落法 | 单个 `state/plugins/memory/store.json`（经 `ctx.state`），桶形状沿用旧 `topics/thoughts/impressions/rules` | 已定，进 `MEMORY_SUBSYSTEM.md` §3 |
+| D-17 | 记忆工具名 | 组名 `memory_tools`、6 个 op 名沿用旧工具名，模型侧的调用方式不变 | 已定 |
+| D-18 | 记忆页保留哪些控件 | 只保留会话选择、四类条目、增删改清、会话管理；provider 选择 / 预热 / ingest 面板随概念一起删除 | 已定 |
+| D-19 | `admin` 的 `owner_group_rule` | 删除；长期规则由记忆插件的控制台页维护，AI 侧不再有改规则的入口 | 已定 |
+| D-20 | 旧数据文件 | `state/local-memory.json` 一次性搬到 `state/plugins/memory/store.json` 后删除；不写迁移脚本、不留只读兼容 | 已执行 |
+| D-21 | 记忆相关测试 | 删 `test-memory-ingest` / `test-memory-tools` / `test-conversation-rules`，新增 `test-owner-peek`；提示词金样同批重生成 | 已定 |
+，带点的 `store.json` 非法；插件统一用 `'store'` | 已定 |
+| D-25 | 插件块的 `maxChars` 必填 | 清单 `prompt.blocks[]` 的 `maxChars` 是必填项（1–20000），两个内置插件都写 20000，避免上层配置调大后被块级上限掐住 | 已定 |
+| D-26 | 提示词金样 | `core-slang` 删除后唤醒文本变化，`test-prompt-golden` 同批 `--capture` 重生成 | 已定 |
 
 ## 3 未决问题
 

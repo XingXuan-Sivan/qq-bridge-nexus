@@ -14,8 +14,7 @@
       "additionalProperties": false,
       "properties": {
         "ack": { "type": "string" },
-        "commands": { "type": "boolean" },
-        "slang": { "type": "string", "enum": ["none", "group", "all"] }
+        "commands": { "type": "boolean" }
       }
     },
     "sticker": {

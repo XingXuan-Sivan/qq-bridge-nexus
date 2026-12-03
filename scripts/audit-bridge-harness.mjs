@@ -14,7 +14,6 @@ import * as sensitive from '../src/sensitive.js';
 import * as wait from '../src/v2-wait.js';
 import * as safeFetch from '../src/safe-fetch.js';
 import * as forward from '../src/forward.js';
-import * as slang from '../src/slang-learner.js';
 import * as sticker from '../src/user-side/adapters/qq/sticker/library.mjs';
 import * as modelPrices from '../src/model-prices.js';
 import * as dshModel from '../src/dsh-model.js';
@@ -280,7 +279,7 @@ export async function bridgeHarness({ config = {}, savedState, files = {}, globa
     },
     owner: 123,
     consolePort: 0,
-    consoleToken: 'fixture-console-token', slang: { enabled: false },
+    consoleToken: 'fixture-console-token',
     ...config,
   }));
   if (savedState) fs.writeFileSync(path.join(temp, 'state/sessions.json'), JSON.stringify(savedState));
@@ -492,7 +491,7 @@ export async function bridgeHarness({ config = {}, savedState, files = {}, globa
     types: readPlatformConversationTypes({ root: PLATFORMS_ROOT, id: cfg?.platform?.id ?? 'qq' }),
   });
   return {
-    ensureSession, ensureSlangLearnerSession, resolvePresetName, deliverPrompt, drainPromptQueue,
+    ensureSession, resolvePresetName, deliverPrompt, drainPromptQueue,
     sendToQQ, callStickerAct, collectStickerV2: async (key, messageRef, options = {}) => {
       const result = await callStickerAct('sticker', 'collect_sticker', { messageId: messageRef, ...options }, { key });
       return { ...(result?.data ?? {}), ok: result?.ok, text: result?.text };
@@ -513,7 +512,7 @@ export async function bridgeHarness({ config = {}, savedState, files = {}, globa
     roleRefresh, currentRoleFingerprintV2, roleRefreshBlockV2, refreshRoleNowV2, currentRoleHintV2, currentRoleHint, roleNameForKey, readRoleState,
     writeRoleStateFull,
     learnerWaiters,
-    tokenMiss, rotateAgentTokenV2, foldLedger, stickerBlockTextV2, slangBlockText,
+    tokenMiss, rotateAgentTokenV2, foldLedger, stickerBlockTextV2,
     sessionLastInput, maybeAutoCompact, compactConversation, compactAttemptAt, recordSessionUsage, noteCompaction, noteAgentCompactionEvent, noteSendLimitedV2, sendLimitSummaryV2, runBackfill, scheduleBackfill, backfillNotices, seenMsgIds, backfillUnfinished, upstreamGap, noteUpstreamPacket,
     getStickerDescriberSessionId() { return stickerDescriberSessionId; },
     getStickerEntries() { return activeStickerBehavior()?.entries?.() ?? []; },
@@ -689,7 +688,7 @@ export async function bridgeHarness({ config = {}, savedState, files = {}, globa
     SnowLumaWebSocketClient: FakeBot,
     // bridge.js 从 src/http/security.mjs 导入（夹具会剥掉 import），这里给同名常量。
     SECURITY_HEADERS,
-    ...markdown, ...sensitive, ...wait, ...safeFetch, ...forward, ...slang, ...sticker,
+    ...markdown, ...sensitive, ...wait, ...safeFetch, ...forward, ...sticker,
     activeStickerBehavior,
     ...httpAccessLib, ...httpStaticLib,
     ...modelPrices, ...dshModel, ...quoteForward, ...roleCard, ...tokenLedger,

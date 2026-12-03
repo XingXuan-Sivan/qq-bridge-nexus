@@ -42,9 +42,9 @@ ok(JSON.stringify(groupLabels) === JSON.stringify(['管理', '聊天行为', '�
 const navOrder = [...navHtml.matchAll(/data-view="([a-z0-9-]+)"/g)].map((m) => m[1]);
 ok(JSON.stringify(navOrder) === JSON.stringify([
   'overview', 'sessions', 'config', 'platforms', 'operations',
-  'prompt-blocks', 'persona', 'slang', 'scheduler',
+  'prompt-blocks', 'persona', 'scheduler',
   'plugins', 'skills', 'mcp', 'commands'
-]), '导航顺序固定（13 项）', navOrder.join(', '));
+]), '导航顺序固定（12 项）', navOrder.join(', '));
 ok(!/nav-group/.test(navHtml), '导航不再用折叠分组');
 ok(!/data-view="actions"/.test(navHtml) && !/data-page="actions"/.test(html), '导航与容器都不再有动作页');
 
@@ -127,9 +127,9 @@ ok(!/id="breadcrumbPage"/.test(html), '旧的纯文本面包屑 id 已移除');
 ok(/function positionConsoleSearch\(\)/.test(html) && /document\.body\.appendChild\(searchResults\)/.test(html), '搜索候选挂到 body（脱离 page-heading 层叠上下文）');
 ok(/\.search-results \{[\s\S]{0,240}?position:fixed/.test(html), '搜索候选改为 fixed 定位');
 
-console.log('## 页面片段（运行总览 / 技能 / MCP / 管理行为 / 访问 / 二代仿真 / 一代仿真 / 黑话词库 / 定时任务 / 用量与花费 / 人格与角色 / 调试与运维 / 会话与审批）');
+console.log('## 页面片段（运行总览 / 技能 / MCP / 管理行为 / 访问 / 二代仿真 / 一代仿真 / 定时任务 / 用量与花费 / 人格与角色 / 调试与运维 / 会话与审批）');
 const pageDirs = consolePageDirs(ROOT);
-const pilotIds = ['plugins', 'skills', 'mcp', 'commands', 'config', 'slang', 'scheduler', 'persona', 'operations', 'sessions', 'overview', 'prompt-blocks', 'platforms'];
+const pilotIds = ['plugins', 'skills', 'mcp', 'commands', 'config', 'scheduler', 'persona', 'operations', 'sessions', 'overview', 'prompt-blocks', 'platforms'];
 for (const id of pilotIds) {
   const page = pageDirs.find((entry) => entry.id === id);
   ok(!!page && !!page.html && !!page.css && !!page.js, `pages/${id}/ 有 page.html + page.css + page.js`);
@@ -701,9 +701,9 @@ ok(!/^\.status-badge \{/m.test(layerText['layout.css'] + layerText['base.css']),
 
 // 棘轮：social-v2 已清零，其余页面的手写控件数量只许下降；迁移一页就把基线改成该页的新值（最终全 0）。
 const BARE_CONTROL_BASELINE = {
-  slang: 0, overview: 0, plugins: 0, usage: 0,
+  overview: 0, plugins: 0, usage: 0,
   operations: 0, sessions: 10, behaviors: 0, mcp: 0, skills: 0,
-  config: 13, scheduler: 0, persona: 0, memory: 0,
+  config: 13, scheduler: 0, persona: 0,
 };
 const bareByPage = {};
 for (const page of consolePageDirs(ROOT)) {

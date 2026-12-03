@@ -39,9 +39,6 @@
     "enabled": false,
     "links": []
   },
-  "slang": {
-    "enabled": false
-  },
   "webSearch": {
     "provider": "auto",
     "apiKey": "",

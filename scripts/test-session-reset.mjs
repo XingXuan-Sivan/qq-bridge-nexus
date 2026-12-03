@@ -29,11 +29,6 @@ function makeHarness(overrides = {}) {
     silentTurns: new Map([[KEY, 1]]),
     exitingSessions: new Set([KEY]),
   };
-  const slang = {
-    windows: new Map([[KEY, []]]),
-    extractionCooldowns: new Map([[KEY, 1]]),
-    submitTimes: new Map([[KEY, 2]]),
-  };
   const wake = {
     pending: new Set([KEY]),
     updated: new Set([KEY]),
@@ -58,7 +53,6 @@ function makeHarness(overrides = {}) {
     },
     social,
     socialV2: { conversations: new Map([[KEY, { turns: 1 }]]) },
-    slang,
     wake,
     mediaStore: new Map([[KEY, []]]),
     seenForwardIds: new Set([KEY]),
@@ -82,7 +76,7 @@ function makeHarness(overrides = {}) {
   };
 
   return {
-    calls, buckets, social, slang, wake, state, deps,
+    calls, buckets, social, wake, state, deps,
     reset: createSessionResetter(deps),
   };
 }
@@ -106,9 +100,6 @@ test('全量清理：所有按键/按旧 sessionId 记账的桶都被清空', as
   }
   for (const [name, map] of Object.entries(h.social)) {
     assert.equal(map.has(KEY), false, `social.${name} 还留着会话`);
-  }
-  for (const [name, map] of Object.entries(h.slang)) {
-    assert.equal(map.has(KEY), false, `slang.${name} 还留着会话`);
   }
   assert.equal(h.wake.pending.has(KEY), false);
   assert.equal(h.wake.updated.has(KEY), false);

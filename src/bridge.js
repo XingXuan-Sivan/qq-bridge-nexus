@@ -178,21 +178,6 @@ import { createInbox } from './inbox/index.mjs';
 import { createTurns, parseUntil, DEFERRED_MAX_MS } from './turn/index.mjs';
 import { createOutbox, planOutboundMessages } from './outbox/index.mjs';
 import { planDispatch } from './scheduling/dispatcher.mjs';
-import {
-  loadSlang,
-  saveSlang,
-  upsertSlangEntry,
-  buildSlangContext,
-  buildExtractionPrompt,
-  buildResearchPrompt,
-  parseExtractionJson,
-  parseResearchJson,
-  createSlangEntry,
-  mergeEvidence,
-  slangGuessFromResult,
-  SLANG_STATUS,
-  SLANG_MAX_ENTRIES
-} from './slang-learner.js';
 // 表情库的读写、匹配、动作执行全在平台行为里（QQ: src/user-side/adapters/qq/sticker/behavior.mjs）；
 // 核心只在出站、动作、提示词、控制台四处按声明取用。
 // v0.3.0：人际连续性（人物库/成员事件/跨会话协作）与 owner 管理通道（模式切换/权限分级/审批增强）。
@@ -337,8 +322,6 @@ async function sendAction(key, segments, opts = {}) {
   return dispatchSend(address, outbound, opts);
 }
 const ROLE_STATE_FILE = path.join(STATE_DIR, 'current-role.json');
-const SLANG_FILE = path.join(STATE_DIR, 'slang.json');
-const SLANG_SESSION_FILE = path.join(STATE_DIR, 'slang-session.json');
 // 插件内核的 Agent 会话（ctx.agent）：按插件 + 用途分桶，只存 sessionId 与 preset。
 const PLUGIN_AGENT_FILE = path.join(STATE_DIR, 'plugin-agent-sessions.json');
 const SESSION_RUNTIME_FILE = path.join(STATE_DIR, 'session-runtime.json');
@@ -1324,15 +1307,6 @@ function loadConfig() {
       interceptNotify: true,
       ...(file.security ?? {})
     },
-    slang: {
-      enabled: true,
-      extractMinMessages: 10,
-      extractCooldownMs: 5 * 60 * 1000,
-      inferenceThresholds: [2, 4, 8],
-      injectMax: 8,
-      autoResearch: true,
-      ...(file.slang ?? {})
-    },
     // 内置段落的块化（P4）：按块 id 配 enabled / maxChars。只有显式 false 才关闭，配错一律回落默认。
     promptBlocks: normalizePromptBlocks(file.promptBlocks),
     // 技能清单（§9.2）：唤醒时注入固定行数的可用技能索引，全文由 AI 需要时自己读。
@@ -1537,7 +1511,7 @@ const sessions = createSessionRegistry(() => state, { instance: () => agentPortI
 // sessions.json 读不动/读坏时必须**大声失败**，不能静默回落成空映射：
 // 那会让每个 QQ 会话都拿到一个全新的 DSH 会话（上下文全丢），而紧接着的
 // saveState() 会把这份空映射原子写回磁盘 —— 一次截断/占用/写满就变成永久丢失。
-// 与表情库、黑话库一样走「只读不写」降级：保留原文件，等人来处理。
+// 与表情库一样走「只读不写」降级：保留原文件，等人来处理。
 let stateWritable = true;
 let sessionDirectory = null;
 function loadState() {
@@ -1589,7 +1563,7 @@ function workspaceFor(key) {
   return { ...target, root: ensureWorkspaceRoot(target.root) };
 }
 
-/** 桥接自己用的工作区（黑话学习、表情整理）：不进控制台列表，也不允许被删。 */
+/** 桥接自己用的工作区（表情整理、插件学习会话）：不进控制台列表，也不允许被删。 */
 function internalWorkspace(id, title) {
   const existing = workspaceStore.get(id);
   if (!existing) workspaceStore.upsert({ id, kind: 'shared', title, hidden: true });
@@ -2389,7 +2363,7 @@ let mediaSweepTimer = null;
         const vars = ctx.promptVars ?? {};
         if (!vars['act.list']) return '';
         const mode = vars['act.mode'] ?? 'full';
-        const folded = ['mechanics', 'style', 'sticker', 'slang']
+        const folded = ['mechanics', 'style', 'sticker']
           .filter((name) => ctx.blockPlan?.[name]?.mode === 'ref');
         const tail = folded.length && vars['tool.admin_prompt']
           ? `\n\n有一段只写了「和上次一样」：想看全文用 ${vars['tool.admin_prompt']}(section=…) 现取。`
@@ -2412,16 +2386,10 @@ let mediaSweepTimer = null;
       render: (ctx) => (ctx.snapshot ? wakeSnapshotBlock(ctx.snapshot, ctx.promptVars) : '')
     });
 
-    // —— 前导段（context）：当前时间 + 黑话表，接在唤醒提示词最前面 ——
+    // —— 前导段（context）：当前时间，接在唤醒提示词最前面 ——
     registerCoreBlock({
       id: 'core-now', label: '当前时间', tag: 'situation', priority: 100, profiles: ['context'],
       render: (ctx) => ctx.nowText || ''
-    });
-    registerCoreBlock({
-      id: 'core-slang', label: '群聊黑话', tag: 'memory', timing: 'on-change', priority: 110, profiles: ['context'],
-      render: (ctx) => (ctx.blockPlan?.slang?.mode === 'ref'
-        ? { text: FOLD_TEXT, collapsed: true }
-        : (ctx.slangText || ''))
     });
 
     corePromptBlocks.setOverrides(cfg.promptBlocks, { perBlockDefault: cfg.limits?.promptBlocks?.perBlockDefault ?? 0 });
@@ -2517,29 +2485,12 @@ let mediaSweepTimer = null;
     log,
   });
 
-  // ── 群聊黑话/网络用语学习（slang） ──────────────────────────────────────
-  let slangEntries = [];
-  // 读失败时（被占用 / 权限 / JSON 损坏）必须**暂停写入**：否则内存里的空数组
-  // 会在下一次 saveSlangStore() 时覆盖掉磁盘上那份数据，学到的词条全丢。
-  let slangStoreWritable = true;
-  try {
-    slangEntries = loadSlang(SLANG_FILE, { onCorrupt: (message) => log(`⚠️ ${message}`) });
-  } catch (error) {
-    slangStoreWritable = false;
-    log(`⚠️ 黑话库加载失败，已暂停写入以免覆盖磁盘数据（修好后重启即可恢复）：${error?.message ?? error}`);
-  }
-  const slangWindows = new Map();       // key -> [{sender,text,time}]：待学习消息窗口
-  const slangExtractionCooldowns = new Map(); // key -> timestamp
-  const slangSubmitTimes = new Map();   // key -> [timestamp]：AI 提交黑话候选限频（内存态）
   const feedbackTimes = new Map();      // key -> [timestamp]：AI 反馈限频（内存态）
-  const slangResearchingIds = new Set(); // 正在研究中的候选 id，防止重复排队
   const learnerSessions = new Set();    // sessionId -> 学习会话（不映射 QQ，不发送）
   const learnerCollectors = new Map();  // sessionId -> turn collector
   const learnerWaiters = new Map();     // sessionId -> [{resolve,reject,timer}]
   // 插件内核的 Agent 会话：sessionId -> 展示名（记账与日志用，不影响 QQ 会话归属）。
   const internalAgentSessions = new Map();
-  let slangLearnerSessionId = null;
-  let slangTaskChain = Promise.resolve();
 
   // ── 表情包体系：业务全在平台行为里，这里只做装配与转发 ────────────────────
   // 行为对象是账号级单例：库文件、同步、匹配、动作、台账都由它自己管。
@@ -3067,53 +3018,6 @@ let mediaSweepTimer = null;
     try { fs.unlinkSync(stickerDescribeSessionFile()); } catch {}
   }
 
-  function saveSlangStore() {
-    if (!slangStoreWritable) {
-      log('⚠️ 黑话库处于只读降级状态（启动时加载失败），本次改动不落盘');
-      return;
-    }
-    try {
-      atomicWriteJson(SLANG_FILE, { version: 1, entries: slangEntries });
-    } catch (error) { log('保存黑话库失败:', error?.message ?? error); }
-  }
-
-  function queueSlangTask(fn) {
-    slangTaskChain = slangTaskChain.then(fn).catch((error) => log('黑话学习任务异常:', error?.message ?? error));
-    return slangTaskChain;
-  }
-
-  async function ensureSlangLearnerSession() {
-    const preset = resolvePresetName(BRIDGE_PRESET_NAME, { strict: true });
-    if (!preset) throw new Error('黑话学习缺少已验证的安全 preset，拒绝创建或复用会话');
-    const saved = readJsonSafe(SLANG_SESSION_FILE, null);
-    if (saved?.preset !== preset) invalidateSlangLearnerSession();
-    if (slangLearnerSessionId) return slangLearnerSessionId;
-    if (saved?.sessionId && saved.preset === preset) {
-      slangLearnerSessionId = String(saved.sessionId);
-    } else {
-      const target = internalWorkspace('slang', '黑话研究');
-      const created = await agentPort.ensureSession({ ...(await workspaceBinding(agentPort, target)), agentPreset: preset });
-      slangLearnerSessionId = created.sessionId;
-      atomicWriteJson(SLANG_SESSION_FILE, { sessionId: slangLearnerSessionId, preset });
-      log(`黑话学习会话已创建：${slangLearnerSessionId}`);
-    }
-    learnerSessions.add(slangLearnerSessionId);
-    agentEvents.follow(slangLearnerSessionId);
-    await ensureChatModel(slangLearnerSessionId);
-    return slangLearnerSessionId;
-  }
-
-  function invalidateSlangLearnerSession() {
-    // 如果在途任务仍在使用旧会话，先保留 learnerSessions 以便事件继续被消费；
-    // 没有等待/收集中的旧会话才从集合移除。
-    const oldId = slangLearnerSessionId;
-    slangLearnerSessionId = null;
-    if (oldId && !learnerWaiters.has(oldId) && !learnerCollectors.has(oldId)) {
-      learnerSessions.delete(oldId);
-    }
-    try { fs.unlinkSync(SLANG_SESSION_FILE); } catch {}
-  }
-
   function waitLearnerTurn(sessionId, timeoutMs = 120000) {
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => {
@@ -3205,225 +3109,12 @@ let mediaSweepTimer = null;
     };
   }
 
-  async function runSlangExtraction(key) {
-    if (cfg.slang?.enabled === false) return;
-    if (!agentReady) return;
-    const messages = slangWindows.get(key) ?? [];
-    const min = Math.max(1, Number(cfg.slang?.extractMinMessages ?? 10));
-    if (messages.length < min) return;
-
-    let sessionId;
-    try {
-      sessionId = await ensureSlangLearnerSession();
-    } catch (error) {
-      log(`黑话学习会话创建失败 (${key}):`, error?.message ?? error);
-      return;
-    }
-
-    const promptText = buildExtractionPrompt(messages);
-    try {
-      const accepted = await agentPort.prompt(sessionId, { content: [{ type: 'text', text: promptText }] });
-      if (!accepted.ok) {
-        log(`黑话提取被拒 (${key}): ${accepted.error?.code}: ${accepted.error?.message}`);
-        return;
-      }
-      const output = await waitLearnerTurn(sessionId);
-      const items = parseExtractionJson(output);
-      if (!items.length) {
-        log(`黑话提取：${key} 未发现候选`);
-        const win = slangWindows.get(key) ?? [];
-        slangWindows.set(key, win.slice(messages.length));
-        return;
-      }
-      let added = 0;
-      let updated = 0;
-      const researchCandidates = [];
-      const thresholds = Array.isArray(cfg.slang?.inferenceThresholds) ? cfg.slang.inferenceThresholds.map(Number).filter(Boolean) : [2, 4, 8];
-      const seenContents = new Set();
-      for (const item of items) {
-        if (seenContents.has(item.content)) continue;
-        seenContents.add(item.content);
-        const idx = Number(item.source_id) - 1;
-        const src = Number.isInteger(idx) && idx >= 0 && idx < messages.length ? messages[idx] : null;
-        const evidence = src ? [{ key, sender: src.sender, text: src.text, time: src.time }] : [];
-        const result = upsertSlangEntry(slangEntries, item.content, { evidence, countIncrement: 1 });
-        if (result.created) added += 1; else updated += 1;
-        if (result.entry && result.entry.status === SLANG_STATUS.CANDIDATE && thresholds.includes(result.entry.count) && result.entry.count > result.entry.lastInferenceCount) {
-          researchCandidates.push(result.entry);
-        }
-      }
-      const win = slangWindows.get(key) ?? [];
-      slangWindows.set(key, win.slice(messages.length));
-      saveSlangStore();
-      log(`黑话提取：${key} 新增 ${added} 条，更新 ${updated} 条`);
-      if (researchCandidates.length && cfg.slang?.autoResearch !== false) {
-        queueSlangTask(() => runSlangResearch(researchCandidates));
-      }
-    } catch (error) {
-      if (/会话|session|not found|404/i.test(String(error?.message ?? error))) {
-        invalidateSlangLearnerSession();
-      }
-      log(`黑话提取失败 (${key}):`, error?.message ?? error);
-    }
-  }
-
-  async function runSlangResearch(candidates) {
-    if (!candidates || !candidates.length) return;
-    if (cfg.slang?.enabled === false) return;
-    if (!agentReady) return;
-    // 过滤掉已经在研究队列里的候选，避免同一批被重复排队研究。
-    const targets = candidates.filter((e) => e && !slangResearchingIds.has(e.id));
-    if (!targets.length) return;
-    for (const e of targets) slangResearchingIds.add(e.id);
-    let sessionId;
-    try {
-      sessionId = await ensureSlangLearnerSession();
-    } catch (error) {
-      for (const e of targets) slangResearchingIds.delete(e.id);
-      log('黑话研究会话创建失败:', error?.message ?? error);
-      return;
-    }
-    const promptText = buildResearchPrompt(targets);
-    try {
-      const accepted = await agentPort.prompt(sessionId, { content: [{ type: 'text', text: promptText }] });
-      if (!accepted.ok) {
-        log(`黑话研究被拒: ${accepted.error?.code}: ${accepted.error?.message}`);
-        return;
-      }
-      const output = await waitLearnerTurn(sessionId);
-      const results = parseResearchJson(output);
-      // 计数口径必须与实际写库一致：`results.length` 是「解析到的结果条数」，
-      // 而未确认的结果会被跳过、一个字都不写。若这里直接打 results.length，
-      // 「3 条全部未确认」也会打印「已更新 3 条」—— 管理端看起来研究成功了，
-      // 词库却毫无变化，只能反复重送研究。改为分别统计「写入」与「未确认」。
-      let written = 0;
-      let unconfirmed = 0;
-      for (const r of results) {
-        const entry = slangEntries.find((e) => e.content === r.content);
-        if (!entry) continue;
-        // 只有明确确认（confirmed: true）的结果才写入解释字段；
-        // 不确定/未确认的结果保留原状，允许后续再次研究。
-        if (r.confirmed !== true) {
-          unconfirmed += 1;
-          // 未确认的结果仍然不写库（避免把模型的猜测当事实注入提示词），
-          // 但把它的推测打进日志：否则管理端只看到「研究完成」却看不到任何内容，
-          // 无法判断该手填还是该换关键词重研。
-          const guess = String(r.meaning ?? '').replace(/\s+/g, ' ').trim().slice(0, 120);
-          log(`黑话研究：${r.content} 未确认，保留候选待后续研究${guess ? `（AI 推测：${guess}）` : ''}`);
-          // 推测另存到 lastGuess，只在控制台卡片上显示（不是含义：不进提示词、不进给 AI 的公开条目，
-          // 词条仍在「待研究」）；这次没给推测时保留上一次的。
-          const lastGuess = slangGuessFromResult(r);
-          if (lastGuess) entry.lastGuess = lastGuess;
-          continue;
-        }
-        if (r.meaning) entry.meaning = r.meaning;
-        if (r.usage) entry.usage = r.usage;
-        if (r.example) entry.example = r.example;
-        if (r.risk) entry.risk = r.risk;
-        if (Array.isArray(r.sources) && r.sources.length) entry.sources = r.sources.map((s) => String(s ?? '').trim()).filter(Boolean).slice(0, 10);
-        entry.lastInferenceCount = entry.count;
-        entry.lastGuess = null; // 已经研究确认，推测作废
-        entry.updatedAt = new Date().toISOString();
-        written += 1;
-      }
-      saveSlangStore();
-      log(`黑话研究：写入 ${written} 条候选解释（解析 ${results.length} 条，未确认 ${unconfirmed} 条）`);
-    } catch (error) {
-      if (/会话|session|not found|404/i.test(String(error?.message ?? error))) {
-        invalidateSlangLearnerSession();
-      }
-      log('黑话研究失败:', error?.message ?? error);
-    } finally {
-      for (const e of targets) slangResearchingIds.delete(e.id);
-    }
-  }
-
-  function maybeQueueSlangExtraction(key) {
-    if (cfg.slang?.enabled === false) return;
-    if (!agentReady) return;
-    const cooldown = Number(cfg.slang?.extractCooldownMs ?? 300000);
-    const last = slangExtractionCooldowns.get(key) ?? 0;
-    if (Date.now() - last < cooldown) return;
-    const messages = slangWindows.get(key) ?? [];
-    const min = Math.max(1, Number(cfg.slang?.extractMinMessages ?? 10));
-    if (messages.length < min) return;
-    slangExtractionCooldowns.set(key, Date.now());
-    queueSlangTask(() => runSlangExtraction(key));
-  }
-
-  // 黑话学习素材入口：群聊普通消息进入滚动窗口（命令/角色控制语不学；
-  // 只学当前消息自己的文字，不学引用原文）。一代/二代共用。
-  function feedSlangWindow(key, sender, plainContent) {
-    if (cfg.slang?.enabled === false) return;
-    if (!key || !plainContent || typeof plainContent !== 'string') return;
-    const text = plainContent.trim();
-    if (!text || text.startsWith('/')) return;
-    if (/进入角色扮演|退出角色扮演|切换角色|设置角色|改角色|换角色|关闭角色扮演|开启角色扮演/.test(text)) return;
-    if (!slangWindows.has(key)) slangWindows.set(key, []);
-    const win = slangWindows.get(key);
-    win.push({ sender: String(sender || '未知'), text: truncateText(text, 200), time: Date.now() });
-    if (win.length > 80) win.splice(0, win.length - 80);
-    maybeQueueSlangExtraction(key);
-  }
-
-  // AI 提交黑话候选的限频：防止单个会话在短时间内刷大量候选。
-  function allowSlangSubmit(key) {
-    const now = Date.now();
-    const arr = (slangSubmitTimes.get(key) ?? []).filter((t) => now - t < 60 * 60 * 1000);
-    const recentMinute = arr.filter((t) => now - t < 60 * 1000).length;
-    const MAX_PER_MINUTE = 2;
-    const MAX_PER_HOUR = 10;
-    if (recentMinute >= MAX_PER_MINUTE || arr.length >= MAX_PER_HOUR) return false;
-    arr.push(now);
-    slangSubmitTimes.set(key, arr);
-    return true;
-  }
-
-  // 返回给 AI 的“公开黑话条目”（只含安全展示字段，不泄露内部字段）。
-  //
-  // 刻意**不含 evidence**：证据行的形状是 `{ key, sender, text, time }`，
-  // 其中 text 是提交该词条的那个会话里的消息片段、key 是那个会话的名字。
-  // 黑话库是全群共享的，带上 evidence 就等于让 A 群的 AI 读到 B 群的会话名和原话。
-  // 控制台要证据走 `GET /api/slang`（原始条目，含 evidence，仅控制台可达）。
-  function publicSlangEntry(e) {
-    return {
-      id: e?.id ?? '',
-      content: e?.content ?? '',
-      meaning: e?.meaning ?? '',
-      usage: e?.usage ?? '',
-      example: e?.example ?? '',
-      risk: e?.risk ?? '',
-      status: e?.status ?? SLANG_STATUS.CANDIDATE,
-      source: e?.source ?? 'ai',
-      count: Number(e?.count) || 0,
-      updatedAt: e?.updatedAt ?? ''
-    };
-  }
-
-  // 已确认黑话的公开列表（按出现次数排序，最多 injectMax 条）。
-  function confirmedSlangListV2() {
-    const max = Math.max(1, Math.min(30, Number(cfg.slang?.injectMax) || 8));
-    return slangEntries
-      .filter((e) => e.status === SLANG_STATUS.CONFIRMED && e.content && e.meaning)
-      .sort((a, b) => (Number(b.count) || 0) - (Number(a.count) || 0))
-      .slice(0, max)
-      .map(publicSlangEntry);
-  }
-
-  // 唤醒前的两段前导：当前时间 + 黑话表。它们也是注入块（context 档案），
+  // 唤醒正文的前导段（context）：当前时间。它也是注入块（context 档案），
   // 这样「提示词由哪些段组成」只有一张表，控制台能逐块关掉/限额。
-  // 当前时间与黑话表也是注入块（context 档案），跟唤醒正文一起交给装配器，
-  // 这样「提示词由哪些段组成」只有一张表，控制台能逐块关掉/限额。
-  function contextParts(blockPlan) {
+  function contextParts() {
     const now = new Date();
     const nowText = nowLine(now.toLocaleString('zh-CN', { hour12: false }), Intl.DateTimeFormat().resolvedOptions().timeZone);
-    let slangText = '';
-    if (cfg.slang?.enabled !== false) {
-      const block = buildSlangContext(slangEntries, cfg.slang?.injectMax ?? 8);
-      // 二代唤醒：黑话表和上次一样时只放一行（见 src/runtime/prompt-fold.mjs）
-      if (block) slangText = blockPlan?.slang?.mode === 'ref' ? FOLD_TEXT : block;
-    }
-    return corePromptBlocks.renderProfileSync('context', { nowText, slangText }).parts;
+    return corePromptBlocks.renderProfileSync('context', { nowText }).parts;
   }
 
   {
@@ -3584,8 +3275,8 @@ let mediaSweepTimer = null;
     resolveKey: (sessionId) => reverse.get(sessionId)
       ?? (internalAgentSessions.has(sessionId)
         ? `internal:${internalAgentSessions.get(sessionId)}`
-        : learnerSessions.has(sessionId) || (slangLearnerSessionId && sessionId === slangLearnerSessionId)
-          ? 'internal:黑话学习'
+        : learnerSessions.has(sessionId)
+          ? 'internal:学习会话'
           : undefined)
   });
 
@@ -4639,7 +4330,7 @@ let mediaSweepTimer = null;
   // ── 角色卡变更后重新读卡（逻辑在 src/role-refresh.js）：记下每个会话读到的是哪一版卡 ─────────────
   const roleRefresh = createRoleRefreshTracker({ file: path.join(STATE_DIR, 'role-seen.json'), onError: (e) => log(`⚠️ 角色卡版本记录读写失败：${e?.message ?? e}`) });
 
-  // ── 不常变的大块只在变化时完整注入（逻辑在 src/runtime/prompt-fold.mjs）：黑话表、表情包策略、
+  // ── 不常变的大块只在变化时完整注入（逻辑在 src/runtime/prompt-fold.mjs）：表情包策略、
   // 平台机制、语感提示词 ────── 台账只记指纹 / 唤醒次数，不存正文。
   const foldLedger = createFoldLedger({
     file: path.join(STATE_DIR, 'prompt-block-state.json'),
@@ -4911,13 +4602,6 @@ let mediaSweepTimer = null;
     return [stickerStableTextV2(key), stickerLiveTextV2(key)].filter(Boolean).join('\n');
   }
 
-  function slangBlockText(key) {
-    const mode = behaviorOf(key).delivery.slang;
-    if (mode === 'none') return '';
-    if (mode === 'group' && shapeOfType(kindOfKey(key)) !== 'group') return '';
-    return cfg.slang?.enabled !== false ? (buildSlangContext(slangEntries, cfg.slang?.injectMax ?? 8) || '') : '';
-  }
-
   /** 会话历史被替换（压缩 / 重置）后，提示词台账必须整体失效。 */
   function clearPromptLedgers(key) {
     foldLedger.forget(key);
@@ -4953,7 +4637,7 @@ let mediaSweepTimer = null;
 
   /**
    * 压缩一个 QQ 会话的上下文：让 Agent 平台执行 /compact（把较早的历史换成一条摘要，近期对话原样保留）。
-   * 成功后让黑话表、表情块、角色卡在下一次唤醒时重新完整给一次（原来那份可能被压进了摘要）。
+   * 成功后让表情块、角色卡在下一次唤醒时重新完整给一次（原来那份可能被压进了摘要）。
    * 会话正在跑回合时不压（平台也会拒绝）。返回 { ok, text } 或 { ok:false, error }。
    */
   async function compactConversation(key, reason) {
@@ -5233,7 +4917,6 @@ let mediaSweepTimer = null;
    */
   function forgetConversationCaches(key) {
     lastSendFailed.delete(key);
-    slangSubmitTimes.delete(key);
     feedbackTimes.delete(key);
     wakeConfigUpdatedKeys.delete(key);
     markReadCalledKeys.delete(key);
@@ -5516,8 +5199,6 @@ let mediaSweepTimer = null;
         // 聊天/一代仿真会话不设定时器。
         for (const key of socialV2.conversations.keys()) setupSleepTimerV2(key);
         rescheduleIdleTimers();
-        // DSH 恢复后，把离线期间攒下的黑话学习窗口补触发
-        for (const key of [...slangWindows.keys()]) maybeQueueSlangExtraction(key);
       }
     } else {
       const v = agentHealth.fail(lastErr);
@@ -6267,22 +5948,6 @@ let mediaSweepTimer = null;
             || url.pathname === '/api/authorize/read';
           if (!agentAllowed) {
             sendJson({ ok: false, error: '该接口仅控制台可用' }, 403);
-            return;
-          }
-        }
-        // 只读降级：黑话库/表情库在启动时加载失败时，写接口必须**明确失败**。
-        // 旧行为是 save 函数里只打一行日志就 return，而接口照样回 {ok:true}：
-        // 控制台显示"✅ 已保存"，实际只改在内存里，重启后全部消失。
-        if (req.method !== 'GET') {
-          const readonlyStore = (!slangStoreWritable && (url.pathname === '/api/slang'
-            || url.pathname === '/api/slang/clear'
-            || url.pathname === '/api/slang/extract'
-            || url.pathname === '/api/slang/research'
-            || url.pathname.startsWith('/api/slang/batch-')
-            || url.pathname === '/api/socialV2/slang/submit')) ? '黑话库'
-            : '';
-          if (readonlyStore) {
-            sendJson({ ok: false, error: `${readonlyStore}处于只读降级状态（启动时加载失败，未覆盖原文件），本次修改不会落盘；请修复 state/ 下的对应文件后重启桥接` }, 503);
             return;
           }
         }
@@ -7979,254 +7644,6 @@ let mediaSweepTimer = null;
           return;
         }
 
-        // ── 黑话库管理 ──────────────────────────────────────────────────────
-        if (req.method === 'GET' && url.pathname === '/api/slang') {
-          const status = url.searchParams.get('status') || '';
-          const list = status ? slangEntries.filter((e) => e.status === status) : slangEntries;
-          sendJson({ entries: list, config: cfg.slang, writable: slangStoreWritable });
-          return;
-        }
-        if (req.method === 'POST' && url.pathname === '/api/slang') {
-          const body = await readBody();
-          const content = String(body.content ?? '').trim();
-          if (!content) { sendJson({ ok: false, error: '黑话内容不能为空' }, 400); return; }
-          if (slangEntries.some((e) => e.content === content)) { sendJson({ ok: false, error: `黑话「${content}」已存在` }, 400); return; }
-          const entry = createSlangEntry({
-            content,
-            meaning: String(body.meaning ?? '').trim(),
-            usage: String(body.usage ?? '').trim(),
-            example: String(body.example ?? '').trim(),
-            risk: String(body.risk ?? '').trim(),
-            sources: Array.isArray(body.sources) ? body.sources.map(String).filter(Boolean) : [],
-            status: body.status === SLANG_STATUS.CANDIDATE ? SLANG_STATUS.CANDIDATE : SLANG_STATUS.CONFIRMED,
-            source: 'manual',
-            evidence: Array.isArray(body.evidence) ? body.evidence : []
-          });
-          slangEntries.push(entry);
-          saveSlangStore();
-          log(`控制台：新增黑话「${content}」`);
-          sendJson({ ok: true, entry });
-          return;
-        }
-        if (req.method === 'POST' && url.pathname === '/api/slang/clear') {
-          const body = await readBody();
-          const status = String(body.status ?? '').trim();
-          if (status && ![SLANG_STATUS.CANDIDATE, SLANG_STATUS.CONFIRMED, SLANG_STATUS.REJECTED].includes(status)) {
-            sendJson({ ok: false, error: `无效的 status：${status}，仅支持 candidate/confirmed/rejected 或留空全部删除` }, 400);
-            return;
-          }
-          let removedCount = 0;
-          if (status) {
-            removedCount = slangEntries.filter((e) => e.status === status).length;
-            slangEntries = slangEntries.filter((e) => e.status !== status);
-          } else {
-            removedCount = slangEntries.length;
-            slangEntries = [];
-            // 清空所有时同步清掉待提取窗口和冷却，避免“删了又回来”
-            slangWindows.clear();
-            slangExtractionCooldowns.clear();
-            slangSubmitTimes.clear();
-            slangResearchingIds.clear();
-          }
-          saveSlangStore();
-          log(`控制台：清空黑话 ${removedCount} 条${status ? `（${status}）` : ''}`);
-          sendJson({ ok: true, removedCount });
-          return;
-        }
-        if (req.method === 'POST' && url.pathname === '/api/slang/batch-delete') {
-          const body = await readBody();
-          const ids = Array.isArray(body.ids) ? body.ids.map(String).filter(Boolean) : [];
-          const status = String(body.status ?? '').trim();
-          if (ids.length) {
-            const idSet = new Set(ids);
-            const before = slangEntries.length;
-            slangEntries = slangEntries.filter((e) => !idSet.has(e.id));
-            const removedCount = before - slangEntries.length;
-            if (!removedCount) { sendJson({ ok: false, error: '没有匹配到要删除的黑话' }, 404); return; }
-            saveSlangStore();
-            log(`控制台：批量删除黑话 ${removedCount} 条`);
-            sendJson({ ok: true, removedCount });
-            return;
-          }
-          if (status && ![SLANG_STATUS.CANDIDATE, SLANG_STATUS.CONFIRMED, SLANG_STATUS.REJECTED].includes(status)) {
-            sendJson({ ok: false, error: `无效的 status：${status}` }, 400);
-            return;
-          }
-          if (!status) { sendJson({ ok: false, error: '请提供 ids 或 status' }, 400); return; }
-          const removedCount = slangEntries.filter((e) => e.status === status).length;
-          slangEntries = slangEntries.filter((e) => e.status !== status);
-          saveSlangStore();
-          log(`控制台：批量删除黑话 ${removedCount} 条（${status}）`);
-          sendJson({ ok: true, removedCount });
-          return;
-        }
-        if (req.method === 'POST' && url.pathname === '/api/slang/batch-confirm') {
-          const body = await readBody();
-          const ids = Array.isArray(body.ids) ? body.ids.map(String).filter(Boolean) : [];
-          if (!ids.length) { sendJson({ ok: false, error: '请选择要确认的黑话' }, 400); return; }
-          let confirmedCount = 0;
-          let skippedCount = 0;
-          const skipped = [];
-          for (const id of ids) {
-            const idx = slangEntries.findIndex((e) => e.id === id);
-            if (idx < 0) { skippedCount++; skipped.push({ id, reason: '不存在' }); continue; }
-            const entry = slangEntries[idx];
-            if (entry.status !== SLANG_STATUS.CANDIDATE) { skippedCount++; skipped.push({ id, content: entry.content, reason: '不是候选' }); continue; }
-            if (!entry.meaning || !String(entry.meaning).trim()) { skippedCount++; skipped.push({ id, content: entry.content, reason: '缺少含义' }); continue; }
-            entry.status = SLANG_STATUS.CONFIRMED;
-            entry.lastGuess = null;
-            entry.updatedAt = new Date().toISOString();
-            confirmedCount++;
-          }
-          if (confirmedCount) saveSlangStore();
-          log(`控制台：批量确认黑话 ${confirmedCount} 条，跳过 ${skippedCount} 条`);
-          sendJson({ ok: true, confirmedCount, skippedCount, skipped: skipped.slice(0, 20) });
-          return;
-        }
-        if (req.method === 'POST' && url.pathname === '/api/slang/batch-reject') {
-          const body = await readBody();
-          const ids = Array.isArray(body.ids) ? body.ids.map(String).filter(Boolean) : [];
-          if (!ids.length) { sendJson({ ok: false, error: '请选择要拒绝的黑话' }, 400); return; }
-          let rejectedCount = 0;
-          for (const id of ids) {
-            const idx = slangEntries.findIndex((e) => e.id === id);
-            if (idx < 0) continue;
-            const entry = slangEntries[idx];
-            if (entry.status === SLANG_STATUS.REJECTED) continue;
-            entry.status = SLANG_STATUS.REJECTED;
-            entry.updatedAt = new Date().toISOString();
-            rejectedCount++;
-          }
-          if (rejectedCount) saveSlangStore();
-          log(`控制台：批量拒绝黑话 ${rejectedCount} 条`);
-          sendJson({ ok: true, rejectedCount });
-          return;
-        }
-        const slangMatch = url.pathname.match(/^\/api\/slang\/([^/]+)(?:\/(confirm|reject))?$/);
-        if (req.method === 'PATCH' && slangMatch && !slangMatch[2]) {
-          const id = slangMatch[1];
-          const idx = slangEntries.findIndex((e) => e.id === id);
-          if (idx < 0) { sendJson({ ok: false, error: '黑话不存在' }, 404); return; }
-          const body = await readBody();
-          const entry = { ...slangEntries[idx] };
-          if (body.content !== undefined) entry.content = String(body.content ?? '').trim();
-          if (body.content !== undefined && slangEntries.some((e) => e.id !== id && e.content === entry.content)) {
-            sendJson({ ok: false, error: `黑话「${entry.content}」已存在` }, 400);
-            return;
-          }
-          if (body.meaning !== undefined) entry.meaning = String(body.meaning ?? '').trim();
-          if (body.usage !== undefined) entry.usage = String(body.usage ?? '').trim();
-          if (body.example !== undefined) entry.example = String(body.example ?? '').trim();
-          if (body.risk !== undefined) entry.risk = String(body.risk ?? '').trim();
-          if (body.sources !== undefined) entry.sources = Array.isArray(body.sources) ? body.sources.map(String).filter(Boolean).slice(0, 10) : [];
-          if (body.status !== undefined && [SLANG_STATUS.CANDIDATE, SLANG_STATUS.CONFIRMED, SLANG_STATUS.REJECTED].includes(body.status)) entry.status = body.status;
-          if (!entry.content) { sendJson({ ok: false, error: '黑话内容不能为空' }, 400); return; }
-          // 管理员填了含义（包括「采用为含义」后改好保存），AI 推测就作废了
-          if (String(entry.meaning ?? '').trim()) entry.lastGuess = null;
-          entry.updatedAt = new Date().toISOString();
-          slangEntries[idx] = entry;
-          saveSlangStore();
-          log(`控制台：更新黑话「${entry.content}」`);
-          sendJson({ ok: true, entry });
-          return;
-        }
-        if (req.method === 'POST' && slangMatch && slangMatch[2] === 'confirm') {
-          const id = slangMatch[1];
-          const idx = slangEntries.findIndex((e) => e.id === id);
-          if (idx < 0) { sendJson({ ok: false, error: '黑话不存在' }, 404); return; }
-          const body = await readBody();
-          const entry = slangEntries[idx];
-          if (body.meaning !== undefined) entry.meaning = String(body.meaning ?? '').trim();
-          if (body.usage !== undefined) entry.usage = String(body.usage ?? '').trim();
-          if (body.example !== undefined) entry.example = String(body.example ?? '').trim();
-          if (body.risk !== undefined) entry.risk = String(body.risk ?? '').trim();
-          if (body.sources !== undefined) entry.sources = Array.isArray(body.sources) ? body.sources.map(String).filter(Boolean).slice(0, 10) : [];
-          if (!entry.meaning) {
-            sendJson({ ok: false, error: '请先填写含义再确认，否则不会注入 AI 上下文' }, 400);
-            return;
-          }
-          entry.status = SLANG_STATUS.CONFIRMED;
-          entry.lastGuess = null;
-          entry.updatedAt = new Date().toISOString();
-          saveSlangStore();
-          log(`控制台：确认黑话「${entry.content}」`);
-          sendJson({ ok: true, entry });
-          return;
-        }
-        if (req.method === 'POST' && slangMatch && slangMatch[2] === 'reject') {
-          const id = slangMatch[1];
-          const idx = slangEntries.findIndex((e) => e.id === id);
-          if (idx < 0) { sendJson({ ok: false, error: '黑话不存在' }, 404); return; }
-          const entry = slangEntries[idx];
-          entry.status = SLANG_STATUS.REJECTED;
-          entry.updatedAt = new Date().toISOString();
-          saveSlangStore();
-          log(`控制台：拒绝黑话「${entry.content}」`);
-          sendJson({ ok: true, entry });
-          return;
-        }
-        if (req.method === 'DELETE' && slangMatch && !slangMatch[2]) {
-          const id = slangMatch[1];
-          const idx = slangEntries.findIndex((e) => e.id === id);
-          if (idx < 0) { sendJson({ ok: false, error: '黑话不存在' }, 404); return; }
-          const [removed] = slangEntries.splice(idx, 1);
-          saveSlangStore();
-          log(`控制台：删除黑话「${removed.content}」`);
-          sendJson({ ok: true, removed });
-          return;
-        }
-        if (req.method === 'POST' && url.pathname === '/api/slang/extract') {
-          if (cfg.slang?.enabled === false) { sendJson({ ok: false, error: '黑话学习已关闭（slang.enabled=false）' }, 400); return; }
-          const body = await readBody();
-          const key = apiKey(body.key);
-          if (key && slangWindows.has(key)) {
-            queueSlangTask(() => runSlangExtraction(key));
-            sendJson({ ok: true, key });
-          } else {
-            const firstKey = slangWindows.keys().next().value;
-            if (!firstKey) { sendJson({ ok: false, error: '当前没有可学习消息窗口' }, 400); return; }
-            queueSlangTask(() => runSlangExtraction(firstKey));
-            sendJson({ ok: true, key: firstKey });
-          }
-          return;
-        }
-        if (req.method === 'POST' && url.pathname === '/api/slang/research') {
-          if (cfg.slang?.enabled === false) { sendJson({ ok: false, error: '黑话学习已关闭（slang.enabled=false）' }, 400); return; }
-          const body = await readBody();
-          const ids = Array.isArray(body.ids) ? body.ids.map(String) : [];
-          const candidates = ids.length
-            ? slangEntries.filter((e) => ids.includes(e.id) && e.status === SLANG_STATUS.CANDIDATE)
-            : slangEntries.filter((e) => e.status === SLANG_STATUS.CANDIDATE);
-          if (!candidates.length) { sendJson({ ok: false, error: '没有可研究的候选黑话' }, 400); return; }
-          queueSlangTask(() => runSlangResearch(candidates));
-          sendJson({ ok: true, count: candidates.length });
-          return;
-        }
-        if (req.method === 'POST' && url.pathname === '/api/slang/config') {
-          const body = await readBody();
-          const configFile = path.join(ROOT, 'config.json');
-          const file = readConfigObject(configFile);
-          const merged = { ...(file.slang ?? {}), ...body };
-          if (typeof merged.enabled === 'boolean') merged.enabled = merged.enabled;
-          else if (merged.enabled !== undefined) merged.enabled = merged.enabled === true;
-          if (merged.extractMinMessages !== undefined) merged.extractMinMessages = Math.max(1, Math.round(Number(merged.extractMinMessages) || 1));
-          if (merged.extractCooldownMs !== undefined) merged.extractCooldownMs = Math.max(0, Math.round(Number(merged.extractCooldownMs) || 0));
-          if (merged.injectMax !== undefined) merged.injectMax = Math.min(30, Math.max(1, Math.round(Number(merged.injectMax) || 1)));
-          if (merged.autoResearch !== undefined) merged.autoResearch = merged.autoResearch === true;
-          if (body.inferenceThresholds !== undefined) {
-            const raw = Array.isArray(body.inferenceThresholds)
-              ? body.inferenceThresholds
-              : String(body.inferenceThresholds).split(/[,，\s]+/);
-            merged.inferenceThresholds = [...new Set(raw.map((n) => Math.max(1, Math.round(Number(n) || 1))))].sort((a, b) => a - b);
-            if (!merged.inferenceThresholds.length) merged.inferenceThresholds = [2, 4, 8];
-          }
-          file.slang = merged;
-          atomicWriteJson(configFile, file);
-          cfg.slang = { ...cfg.slang, ...merged };
-          log('控制台：黑话系统配置已更新');
-          sendJson({ ok: true, config: cfg.slang });
-          return;
-        }
         // ── 会话查看 ──────────────────────────────────────────────────────────
         if (req.method === 'GET' && url.pathname === '/api/sessions') {
           // 控制台「会话」页的唯一数据源：把桥接知道的、和这个会话有关的东西一次给全，
@@ -9400,11 +8817,6 @@ let mediaSweepTimer = null;
             currentWake: triggerEventsV2(),
             wakeSafety: wakeSafetyFor(key, st),
             participation: formatParticipationV2(st),
-            slang: {
-              enabled: cfg.slang?.enabled !== false,
-              entries: confirmedSlangListV2(),
-              block: buildSlangContext(slangEntries, cfg.slang?.injectMax ?? 8)
-            },
             stickers: {
               enabled: stickerAllowedFor(key),
               total: stickerBehavior()?.entries?.().length ?? 0,
@@ -11131,87 +10543,7 @@ let mediaSweepTimer = null;
           }
           return;
         }
-﻿        // ── 黑话学习：AI 查询/提交黑话候选 ──────────────────────────────────
-        if (req.method === 'GET' && url.pathname === '/api/socialV2/slang/query') {
-          const key = apiKey(url.searchParams.get('key'));
-          const q = String(url.searchParams.get('q') ?? '').trim().toLowerCase();
-          if (!key) { sendJson({ ok: false, error: 'key 不能为空' }, 400); return; }
-          if (req.headers['x-agent-token'] && !agentTokenOk(key, req.headers['x-agent-token'])) { sendJson({ ok: false, error: 'agent token 无效' }, 403); return; }
-          if (req.headers['x-agent-token'] && !v2SessionAllowed(key)) { sendJson({ ok: false, error: '目标不在当前模式允许范围内' }, 403); return; }
-          if (req.headers['x-agent-token'] && !v2ToolEnabled('slangQuery')) { sendJson({ ok: false, error: '工具未启用：slang（op=slang_query）' }, 403); return; }
-          const list = confirmedSlangListV2().filter((e) => {
-            if (!q) return true;
-            return e.content.toLowerCase().includes(q)
-              || e.meaning.toLowerCase().includes(q)
-              || e.usage.toLowerCase().includes(q)
-              || e.example.toLowerCase().includes(q);
-          });
-          sendJson({
-            ok: true,
-            key,
-            total: list.length,
-            entries: list,
-            block: buildSlangContext(slangEntries, cfg.slang?.injectMax ?? 8)
-          });
-          return;
-        }
-        if (req.method === 'POST' && url.pathname === '/api/socialV2/slang/submit') {
-          const body = await readBody();
-          const key = apiKey(body.key);
-          const content = redactKnownTokensOnly(String(body.content ?? '')).trim();
-          const context = redactKnownTokensOnly(String(body.context ?? '')).trim();
-          if (!key) { sendJson({ ok: false, error: 'key 不能为空' }, 400); return; }
-          if (req.headers['x-agent-token'] && !agentTokenOk(key, req.headers['x-agent-token'])) { sendJson({ ok: false, error: 'agent token 无效' }, 403); return; }
-          if (req.headers['x-agent-token'] && !v2SessionAllowed(key)) { sendJson({ ok: false, error: '目标不在当前模式允许范围内' }, 403); return; }
-          if (req.headers['x-agent-token'] && !v2ToolEnabled('slangSubmit')) { sendJson({ ok: false, error: '工具未启用：slang（op=slang_submit）' }, 403); return; }
-          if (cfg.slang?.enabled === false) { sendJson({ ok: false, error: '黑话学习已关闭（slang.enabled=false）' }, 403); return; }
-          if (!content) { sendJson({ ok: false, error: 'content 不能为空' }, 400); return; }
-          if (content.length > 50) { sendJson({ ok: false, error: '黑话词条过长（最多 50 字）' }, 400); return; }
-          if (!allowSlangSubmit(key)) { sendJson({ ok: false, error: '黑话提交过于频繁，请稍后再试' }, 429); return; }
-          const existing = slangEntries.find((e) => e.content === content);
-          if (existing) {
-            if (existing.status === SLANG_STATUS.CONFIRMED) {
-              sendJson({ ok: true, duplicate: true, status: 'confirmed', entry: publicSlangEntry(existing) });
-              return;
-            }
-            if (existing.status === SLANG_STATUS.REJECTED) {
-              sendJson({ ok: false, error: '该词已被管理员拒绝，如需重新收录请联系管理员' }, 403);
-              return;
-            }
-            // candidate：累计出现次数并追加语境证据
-            existing.count = (Number(existing.count) || 0) + 1;
-            if (context) {
-              existing.evidence = mergeEvidence(existing.evidence, [{ key, sender: 'AI提交', text: context.slice(0, 200), time: Date.now() }]);
-            }
-            existing.updatedAt = new Date().toISOString();
-            saveSlangStore();
-            if (cfg.slang?.autoResearch !== false) {
-              const thresholds = Array.isArray(cfg.slang?.inferenceThresholds) ? cfg.slang.inferenceThresholds.map(Number).filter(Boolean) : [2, 4, 8];
-              if (thresholds.includes(existing.count) && existing.count > (Number(existing.lastInferenceCount) || 0)) {
-                queueSlangTask(() => runSlangResearch([existing]));
-              }
-            }
-            log(`[wake] AI 再次提交黑话候选「${content}」(${key})，累计 ${existing.count} 次`);
-            sendJson({ ok: true, duplicate: true, status: 'candidate', entry: publicSlangEntry(existing) });
-            return;
-          }
-          const entry = createSlangEntry({
-            content,
-            source: 'ai',
-            status: SLANG_STATUS.CANDIDATE,
-            evidence: context ? [{ key, sender: 'AI提交', text: context.slice(0, 200), time: Date.now() }] : []
-          });
-          slangEntries.push(entry);
-          saveSlangStore();
-          if (cfg.slang?.autoResearch !== false) {
-            queueSlangTask(() => runSlangResearch([entry]));
-          }
-          log(`[wake] AI 提交黑话候选「${content}」(${key})`);
-          appendActivity(`${key} [wake] AI 提交黑话候选：${content}${context ? '（附语境）' : ''}`);
-          sendJson({ ok: true, entry: publicSlangEntry(entry) });
-          return;
-        }
-        if (req.method === 'POST' && url.pathname === '/api/authorize/read') {
+﻿        if (req.method === 'POST' && url.pathname === '/api/authorize/read') {
           const body = await readBody();
           const key = apiKey(body.key);
           const token = agentTokenOf(req);
@@ -11656,9 +10988,6 @@ let mediaSweepTimer = null;
           seenForwardIds.clear();
           social.silentTurns.clear();
           social.exitingSessions.clear();
-          slangWindows.clear();
-          slangExtractionCooldowns.clear();
-          slangSubmitTimes.clear();
           clearAllSocialV2Timers();
           // 清空所有会话 = 每个会话连同 token 一起作废，两张表整体清掉（比逐会话摘除更不容易漏）。
           socialV2.conversations.clear();
@@ -13616,7 +12945,7 @@ let mediaSweepTimer = null;
 
   /**
    * 读取 state/initial-prompts.json。
-   * 读不动/读坏时降级为「只读不写」（与 sessions.json、表情库、黑话库同一口径）：
+   * 读不动/读坏时降级为「只读不写」（与 sessions.json、表情库同一口径）：
    * 否则内存里的空映射会在下一次保存时把原文件覆盖掉，操作者写的内容永久丢失。
    */
   function loadInitialPrompts() {
@@ -14317,7 +13646,6 @@ let mediaSweepTimer = null;
       };
       blockPlan = {
         sticker: planFor(behaviorBlockId('stable'), stickerStableTextV2(key)),
-        slang: planFor('slang', slangBlockText(key)),
         mechanics: platformPromptDecide(key, sessionId, { forceFull: bootstrap }),
         style: stylePromptDecide(key, sessionId, { forceFull: bootstrap }),
       };
@@ -15716,7 +15044,6 @@ let mediaSweepTimer = null;
     const full = (plan) => (plan.delivery === 'omit' ? plan : { ...plan, full: true, delivery: 'full' });
     return {
       sticker: { full: true },
-      slang: { full: true },
       mechanics: full(platformPromptDecide(key, sessionId)),
       style: full(stylePromptDecide(key, sessionId)),
     };
@@ -15730,7 +15057,7 @@ let mediaSweepTimer = null;
     const wakeCtx = wakePromptCtx(key, reason, previewBlockPlan(key));
     let ctx;
     if (profile === 'context') {
-      ctx = { nowText: nowLine(new Date().toLocaleString('zh-CN', { hour12: false }), Intl.DateTimeFormat().resolvedOptions().timeZone), slangText: cfg.slang?.enabled === false ? '' : buildSlangContext(slangEntries, cfg.slang?.injectMax ?? 8) };
+      ctx = { nowText: nowLine(new Date().toLocaleString('zh-CN', { hour12: false }), Intl.DateTimeFormat().resolvedOptions().timeZone) };
     } else if (profile === 'continuity') {
       // 续期正文也是块；预览用空窗口，只关心「哪些块会跟着出现」。
       ctx = { ...wakeCtx, continuityText: continuityPromptV2(key, { lastLine: '', exchanges: 0 }).text };
@@ -16541,11 +15868,6 @@ let mediaSweepTimer = null;
         exitingSessions: social.exitingSessions,
       },
       socialV2,
-      slang: {
-        windows: slangWindows,
-        extractionCooldowns: slangExtractionCooldowns,
-        submitTimes: slangSubmitTimes,
-      },
       wake: {
         pending: pendingWakeKeys,
         updated: wakeConfigUpdatedKeys,
@@ -16933,8 +16255,7 @@ let mediaSweepTimer = null;
         noteWakeDropped(key, 'backfill-too-old', { reason: 'backfill' });
         return;
       }
-      // 群聊黑话学习素材：AI 自主提交之外，桥接仍自动提取高频陌生词
-      if (shapeOfType(kind) === 'group' && behavior.delivery.slang !== 'none') feedSlangWindow(key, sender, plainContent);
+      // 群聊消息进入投递流程后，插件内核的 onInbound 钩子会看到它。
       noteConversationActivity(key);
       if (socialV2.paused) {
         appendActivity(`${key} AI 已暂停，消息仅入库不唤醒：${textContent.slice(0, 80)}`);
@@ -17184,7 +16505,7 @@ let mediaSweepTimer = null;
           // 审批 / 提问不进回合文本，也不走回合通道。
           if (event.kind !== 'permission' && event.kind !== 'question') {
             if (!key) {
-              // 黑话学习会话：只收集 turn，不发送 QQ，并唤醒等待中的学习任务。
+              // Agent 学习会话：只收集 turn，不发送 QQ，并唤醒等待中的学习任务。
               if (learnerSessions.has(event.sessionId)) {
                 // 与主 collector 同样的道理（issue #26 的补充）：**只有 turn-start 才建** collector。
                 // 迟到事件（标题、种子、模型选择…）不会有 turn-end，
@@ -17210,7 +16531,7 @@ let mediaSweepTimer = null;
                     }
                   }
                   // 旧学习会话 turn 结束后从集合移除，避免残留
-                  if (event.sessionId !== slangLearnerSessionId && event.sessionId !== stickerDescriberSessionId) learnerSessions.delete(event.sessionId);
+                  if (event.sessionId !== stickerDescriberSessionId) learnerSessions.delete(event.sessionId);
                 }
               }
               continue;
@@ -17399,7 +16720,7 @@ let mediaSweepTimer = null;
               }
             }
           } else if (learnerSessions.has(event.sessionId)) {
-            // 黑话学习会话不应向用户提问/请求审批；自动跳过，避免阻塞学习任务。
+            // Agent 学习会话不应向用户提问/请求审批；自动跳过，避免阻塞学习任务。
             try {
               if (event.kind === 'question') {
                 await agentPort.respondPermission(
@@ -17409,7 +16730,7 @@ let mediaSweepTimer = null;
               } else {
                 await agentPort.respondPermission(permissionRefOf(event), 'rejected');
               }
-              log('黑话学习会话自动跳过提问/审批');
+              log('Agent 学习会话自动跳过提问/审批');
             } catch (error) {
               log('自动响应学习会话提问/审批失败:', error?.message ?? error);
             }

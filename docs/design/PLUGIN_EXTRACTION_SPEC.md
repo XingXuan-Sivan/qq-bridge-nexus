@@ -171,22 +171,22 @@ const info = ctx.agent.info(key); // { sessionId, preset, workspace } | null
 
 ## 4 `slang` 插件（内置）
 
-**目录**：`builtin-plugins/slang/`，`plugin.json`、`index.mjs`、`learn.mjs`、`console/*`、`README.md`、`icon.svg`。
+**目录**：`builtin-plugins/slang/`：`plugin.json`、`index.mjs`、`learn.mjs`（`src/slang-learner.js` 迁入并自包含）、`console/{index.html,page.css,page.js}`、`GUIDE.md`、`icon.svg`。
 
-**清单**：`permissions: ["state:store","prompt:provide","action:register","agent:ask","console:page"]`，`hooks: ["onInbound","onBeforeWake","onShutdown"]`，`prompt.blocks: ["slang"]`，`actions.group: "slang"`（ops `slang_query`/`slang_submit`），`ui.menus: [{label:"黑话词库",group:"chat",order:60}]`。
+**清单**：`permissions: ["state:store","prompt:provide","action:register","console:page","agent:ask"]`，`hooks: ["onInbound"]`，`prompt.blocks: [{id:"slang", tag:"memory", priority:110, timing:"on-change", profiles:["context"], maxChars:20000}]`，`actions: {key:"slang_tools", ops:[slang_query, slang_submit]}`，`ui.menus: [{label:"黑话词库", group:"chat", order:8100, icon:"◈"}]`。
 
-**块**：id `slang`、`tag: 'memory'`、`priority: 110`、`timing: 'on-change'`、`profiles: ['context']`、`maxChars` 取 `injectMax`。
+**配置（`configSchema`）**：`injectMax`（1–30，默认 8）、`extractMinMessages`（默认 10）、`extractCooldownMs`（默认 300000）、`autoResearch`（默认 true）、`inferenceThresholds`（数组）、`maxEntries`（默认 2000）。
 
 **链路**：
 
-1. `onInbound` 取 `text`，追加到按 key 的窗口（上限 200 条），超 `extractMinMessages` 且过冷却 → 入队。
-2. 队首调 `ctx.agent.ask(EXTRACT_PROMPT + 窗口文本, { label:'黑话提炼' })`，解析 JSON（沿用现有提示词与解析容错），去重后写词库。
-3. `onBeforeWake` 触发研究（`autoResearch` 且冷却到期）与预热。
-4. `onShutdown` 落盘。
+1. `onInbound` 取 `text`（`backfill` 直接跳过），追加到按 key 的窗口，超 `extractMinMessages` 且过冷却 → 入队（单链串行）。
+2. 队首调 `ctx.agent.ask(EXTRACT_PROMPT, {key:'learn', label:'黑话提炼', timeoutMs:120000})`，解析 JSON 去重写库；候选命中 `inferenceThresholds` 时自动 `runResearch`（`buildResearchPrompt` → `parseResearchJson` 回填 meaning/usage/example/risk）。
+3. 注入：块 `slang` 的 `render()` 同步返回 `buildSlangContext(entries, injectMax)`，不注入候选。
+4. 提交工具限频：同一会话每小时 10 次。
 
-**数据**：`state/plugins/slang/slang.json`（词条）、`state/plugins/slang/agent-session.json`（插件会话标记）。
+**数据**：`state/plugins/slang/store.json`（`{version:1, entries:[]}`，经 `ctx.state`；状态名必须是不带点的 `store`）。
 
-**HTTP**：`GET /plugin-api/slang/list`、`POST /plugin-api/slang/{extract,research,clear,config}`、`POST /plugin-api/slang/batch-{delete,confirm,reject}`、`GET/POST /plugin-api/slang/query|submit`。
+**HTTP（`/plugin-api/slang/*`，内核只做精确路径匹配，id 走 body）**：`GET /state`、`POST /entries`、`POST /entries/update`、`POST /entries/delete`、`POST /entries/clear`、`POST /entries/batch`（`action=delete|confirm|reject`）、`POST /learn/extract`、`POST /learn/research`。
 
 ## 5 `soulkit` 插件（外部）
 

@@ -11,7 +11,7 @@
   "scripts": {
     "start": "node src/bridge.js",
     "test:audit": "node scripts/test-audit.mjs",
-    "test:plugin": "node scripts/test-plugin-kernel.mjs && node scripts/test-plugin-install.mjs && node scripts/test-manifest-prompt.mjs && node scripts/test-plugin-config-schema.mjs && node scripts/test-transport-plugin.mjs && node scripts/test-agent-provider.mjs",
+    "test:plugin": "node scripts/test-plugin-kernel.mjs && node scripts/test-plugin-install.mjs && node scripts/test-manifest-prompt.mjs && node scripts/test-plugin-config-schema.mjs && node scripts/test-transport-plugin.mjs && node scripts/test-agent-provider.mjs && node scripts/test-builtin-plugins.mjs",
     "test:regressions": "node scripts/test-audit-regressions.mjs",
     "test:tck": "node scripts/test-agent-port-tck.mjs",
     "test:agents": "node scripts/test-agent-port.mjs && node scripts/test-acp-port.mjs && node scripts/test-agent-port-tck.mjs",

@@ -8,11 +8,24 @@
 //
 // 按 qq-bridge 轻量化为 JSON 存储 + 控制台人工确认，不引入数据库。
 
-import fs from 'node:fs';
-import path from 'node:path';
 import crypto from 'node:crypto';
-import { truncateText } from './md-to-plain.js';
-import { slangTableText } from './runtime/prompt-texts/notices/identity.mjs';
+
+// 按码元截断但不切坏代理对：emoji 不会留下孤立高/低代理。
+function truncateText(value, max) {
+  const s = String(value ?? '');
+  const limit = Number.isFinite(Number(max)) ? Math.max(0, Math.floor(Number(max))) : 0;
+  if (limit === 0) return '';
+  if (s.length <= limit) return s;
+  let cut = limit;
+  const code = s.charCodeAt(cut - 1);
+  if (code >= 0xd800 && code <= 0xdbff) cut -= 1;
+  if (cut <= 0) {
+    const first = s.charCodeAt(0);
+    const second = s.charCodeAt(1);
+    cut = first >= 0xd800 && first <= 0xdbff && second >= 0xdc00 && second <= 0xdfff ? 2 : 1;
+  }
+  return s.slice(0, cut);
+}
 
 export const SLANG_STATUS = Object.freeze({
   CANDIDATE: 'candidate',
@@ -57,7 +70,7 @@ export function normalizeSlangEntry(raw) {
   const clip = (value, max) => {
     const s = String(value ?? '').replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, '').trim();
     // 用 truncateText 而不是 slice：emoji 占两个码元，按码元切会留下孤立高代理
-    // （写进 slang.json / 提示词后一律渲染成 �）。
+    // （写进 store.json / 提示词后一律渲染成 �）。
     return truncateText(s, max);
   };
   return {
@@ -130,63 +143,6 @@ export function capSlangEntries(entries, max = SLANG_MAX_ENTRIES) {
   return { entries: kept, dropped: list.length - kept.length };
 }
 
-/**
- * 读取黑话库。
- *
- * 关键区别：**文件不存在**（ENOENT，首次运行）和**读失败**（EPERM/EBUSY/JSON 损坏）
- * 必须分开处理。旧实现一律 `catch { return [] }`，于是一次杀软占用或一次半截写入
- * 就会让整库看起来是空的 —— 而调用方察觉不到，紧接着的保存就把空数组写回去，
- * 学到的词条（花 LLM 钱研究出来的、不可复现）永久消失。
- * 现在：解析失败时把原始文件另存为 `.corrupt-<时间戳>` 并抛错，让上层决定是否继续。
- */
-export function loadSlang(file, { onCorrupt } = {}) {
-  let text;
-  try {
-    text = fs.readFileSync(file, 'utf8');
-  } catch (error) {
-    if (error?.code === 'ENOENT') return [];
-    // 文件存在但读不出来：绝不能当成「空库」，否则下一次保存会覆盖掉它。
-    throw new Error(`黑话库读取失败（${error?.code || 'unknown'}）：${error?.message ?? error}`);
-  }
-  if (text.charCodeAt(0) === 0xfeff) text = text.slice(1);
-  if (!text.trim()) return [];
-  let parsed;
-  try {
-    parsed = JSON.parse(text);
-  } catch (error) {
-    const quarantine = `${file}.corrupt-${Date.now()}`;
-    try { fs.writeFileSync(quarantine, text, { encoding: 'utf8', mode: 0o600 }); } catch {}
-    const message = `黑话库 JSON 解析失败，原文已另存为 ${quarantine}：${error?.message ?? error}`;
-    onCorrupt?.(message);
-    throw new Error(message);
-  }
-  if (!Array.isArray(parsed)) {
-    const quarantine = `${file}.corrupt-${Date.now()}`;
-    try { fs.writeFileSync(quarantine, text, { encoding: 'utf8', mode: 0o600 }); } catch {}
-    const message = `黑话库顶层不是数组，原文已另存为 ${quarantine}`;
-    onCorrupt?.(message);
-    throw new Error(message);
-  }
-  return parsed.map(normalizeSlangEntry).filter((e) => e.content);
-}
-
-export function saveSlang(file, entries, { max = SLANG_MAX_ENTRIES } = {}) {
-  const { entries: capped, dropped } = capSlangEntries(
-    (Array.isArray(entries) ? entries : []).map(normalizeSlangEntry).filter((e) => e?.content),
-    max
-  );
-  fs.mkdirSync(path.dirname(file), { recursive: true });
-  const tmp = `${file}.${process.pid}.${crypto.randomBytes(6).toString('hex')}.tmp`;
-  try {
-    fs.writeFileSync(tmp, JSON.stringify(capped, null, 2), { encoding: 'utf8', mode: 0o600 });
-    fs.renameSync(tmp, file);
-  } catch (error) {
-    try { fs.unlinkSync(tmp); } catch {}
-    throw error;
-  }
-  return { entries: capped, dropped };
-}
-
 export function createSlangEntry({ content, meaning = '', usage = '', example = '', risk = '', sources = [], status = SLANG_STATUS.CANDIDATE, source = 'ai', evidence = [] } = {}) {
   return normalizeSlangEntry({
     content,
@@ -256,7 +212,8 @@ export function buildSlangContext(entries, max = 8) {
     if (e.example) line += `（例：${clean(e.example)}）`;
     return line;
   });
-  return slangTableText(lines.join('\n'));
+  const body = lines.join('\n');
+  return `群聊黑话表：群里已确认/常用的网络用语和梗（按出现次数排序，知道即可，不要刻意堆砌）：\n${body}`;
 }
 
 export function buildExtractionPrompt(messages) {

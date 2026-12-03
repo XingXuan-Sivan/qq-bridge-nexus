@@ -626,7 +626,7 @@ check('repo', '导入自检：具名导入都有对应导出', imports.ok, impor
   const SYNTAX_FILES = [
     'src/bridge.js', 'src/mcp/bridge.mjs', 'src/mcp/platform.mjs',
     'src/actions/registry.mjs', 'src/actions/project.mjs', 'src/actions/execute.mjs',
-    'src/slang-learner.js', 'src/self-test.js',
+    'builtin-plugins/slang/learn.mjs', 'builtin-plugins/slang/index.mjs', 'builtin-plugins/memory/index.mjs', 'src/self-test.js',
     // 执行体适配层整目录纳入：新增平台 / 事件面 / 收集器时不必再回来改这份清单。
     ...srcFiles.map((file) => path.relative(ROOT, file).replace(/\\/g, '/'))
       .filter((rel) => rel.startsWith('src/agent-side/')),

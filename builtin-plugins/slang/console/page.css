@@ -42,11 +42,3 @@
   overflow-wrap:anywhere
 }
 
-/* 插件页直接铺在 iframe 里：留白与最大宽度沿用系统内容区（main 的 38px 40px 20px / 1514px），
-   页面自己不画外壳，看起来就和系统页一样。 */
-body.console-embed {
-  padding: 38px 40px 20px;
-  max-width: 1514px;
-  margin: 0 auto;
-  background: transparent;
-}

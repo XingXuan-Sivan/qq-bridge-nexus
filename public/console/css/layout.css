@@ -811,6 +811,20 @@ button.metric {
   background:transparent
 }
 
+/* 插件页是独立文档（files.console）：它链接的同样是 base/layout，但文档里没有侧栏与顶栏，
+   所以 body 必须退回普通文档流，不能沿用外壳的「侧栏 + 顶栏」两列两行网格。
+   留白由承载它的内容区（main 的 38px 40px 20px）负责，这里不再叠加，插件页的首张卡
+   才与系统页的首张卡落在同一条线上。 */
+body.console-embed {
+  display:block;
+  height:auto;
+  min-height:0;
+  overflow:visible;
+  padding:0 0 8px;
+  margin:0;
+  background:transparent
+}
+
 /* ================= 背景装饰的漂移 ================= */
 @keyframes decorDriftA {
   from { transform:translate3d(0,0,0) scale(1) }

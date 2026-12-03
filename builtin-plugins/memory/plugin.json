@@ -65,6 +65,6 @@
     ]
   },
   "ui": {
-    "menus": [{ "label": "记忆", "group": "chat", "order": 8000, "icon": "◈" }]
+    "menus": [{ "label": "记忆", "group": "chat", "order": 8000, "icon": "◍" }]
   }
 }

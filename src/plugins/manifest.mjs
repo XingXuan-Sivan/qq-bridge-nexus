@@ -223,7 +223,7 @@ function normalizeFiles(raw, dir, permissions, fail) {
 }
 
 /** `ui.menus`：只允许进既有三个分组，其余一律拒绝。 */
-function normalizeUi(raw, files, permissions, fail) {
+function normalizeUi(raw, dir, files, permissions, fail) {
   if (raw === undefined) return null;
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) { fail('ui 必须是对象'); return null; }
   for (const key of Object.keys(raw)) {
@@ -244,8 +244,17 @@ function normalizeUi(raw, files, permissions, fail) {
       fail(`${at}.order 必须是 0–9999 的整数`);
       continue;
     }
-    const icon = item.icon === undefined ? '◈' : item.icon;
-    if (typeof icon !== 'string' || [...icon].length > 4) { fail(`${at}.icon 最多 4 个字符`); continue; }
+    // icon 两种写法：一个字形（沿用系统字形，最多 4 个字符），或包内 svg 的相对路径。
+    const rawIcon = item.icon === undefined ? '◈' : item.icon;
+    if (typeof rawIcon !== 'string' || !rawIcon.trim()) { fail(`${at}.icon 必须是字形或包内 svg 路径`); continue; }
+    const icon = rawIcon.trim();
+    if (icon.toLowerCase().endsWith('.svg')) {
+      const resolved = resolvePackageFile(dir, icon);
+      if (!resolved || resolved.bytes > ICON_MAX_BYTES) { fail(`${at}.icon 指向的 svg 不存在或超过 32 KiB`); continue; }
+    } else if ([...icon].length > 4) {
+      fail(`${at}.icon 最多 4 个字符，或写包内 svg 的相对路径`);
+      continue;
+    }
     menus.push(Object.freeze({ label, group, order: item.order ?? null, icon }));
   }
   if (menus.length && (!files.console || !permissions.includes('console:page'))) {
@@ -383,7 +392,7 @@ export function validateManifest(raw, dirName, dir) {
   if (declaresPrompt && !permissions.includes('prompt:provide')) {
     fail('prompt 段声明了块，但没有申请 prompt:provide 权限');
   }
-  const ui = normalizeUi(raw.ui, files, permissions, fail);
+  const ui = normalizeUi(raw.ui, dir, files, permissions, fail);
   const actions = normalizeActionsSection(raw.actions, permissions, fail);
 
   const schemaResult = normalizeConfigSchema(raw.configSchema);

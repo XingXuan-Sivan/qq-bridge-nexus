@@ -283,6 +283,10 @@ setInterval(() => { refresh(); refreshSessionMetrics(); }, 3000);
   }
   function apply(theme, persist) {
     root.dataset.theme = theme;
+    // 插件页面是同源 iframe，自己只在加载时读一次主题；切换主题时由这里把新值写进去。
+    for (var frame of document.querySelectorAll('iframe.ext-frame')) {
+      try { frame.contentDocument.documentElement.dataset.theme = theme; } catch (error) {}
+    }
     if (persist) { try { localStorage.setItem('qq-console-theme', theme); } catch (error) {} }
     var dark = theme === 'dark';
     button.textContent = dark ? '☀' : '☾';
@@ -328,7 +332,12 @@ function renderPluginNav(entries) {
     button.dataset.sub = String(entry.pluginId);
     button.dataset.ext = String(entry.pluginId);
     button.dataset.order = String(entry.order ?? 9999);
-    button.innerHTML = `<span class="nav-icon" aria-hidden="true">${esc(entry.icon || '◈')}</span>${esc(entry.label)}`;
+    const icon = String(entry.icon || '◈');
+    // 字形直接写进 span；包内 svg（以 .svg 结尾）走 /console-ext 的只读资源，同源、不需要令牌。
+    const iconHtml = icon.toLowerCase().endsWith('.svg')
+      ? `<img class="nav-icon nav-icon-img" alt="" src="${esc(`/console-ext/${encodeURIComponent(entry.pluginId)}/${icon.replace(/^\/+/, '')}`)}">`
+      : `<span class="nav-icon" aria-hidden="true">${esc(icon)}</span>`;
+    button.innerHTML = `${iconHtml}${esc(entry.label)}`;
     const next = navItemsOf(nav, labelEl)
       .find((el) => Number(el.dataset.order ?? 9999) > Number(button.dataset.order));
     if (next) nav.insertBefore(button, next);

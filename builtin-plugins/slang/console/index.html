@@ -4,6 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>黑话词库</title>
+  <!-- 主题由父页面写入 data-theme；theme-boot 只在直接打开这一页时兜底。 -->
   <script src="/console/js/theme-boot.js"></script>
   <link rel="stylesheet" href="/console/css/tokens.css">
   <link rel="stylesheet" href="/console/css/base.css">
@@ -11,18 +12,73 @@
   <link rel="stylesheet" href="/console/css/grid.css">
   <link rel="stylesheet" href="/console/css/utilities.css">
   <link rel="stylesheet" href="/console/components/card/card.css">
-  <link rel="stylesheet" href="/console/components/table/table.css">
-  <link rel="stylesheet" href="/console/components/form/form.css">
-  <link rel="stylesheet" href="/console/components/select/select.css">
-  <link rel="stylesheet" href="/console/components/modal/modal.css">
-  <link rel="stylesheet" href="/console/components/message-box/message-box.css">
+  <link rel="stylesheet" href="/console/components/collapse/collapse.css">
   <link rel="stylesheet" href="/console/components/tag/tag.css">
+  <link rel="stylesheet" href="/console/components/alert/alert.css">
+  <link rel="stylesheet" href="/console/components/message/message.css">
+  <link rel="stylesheet" href="/console/components/message-box/message-box.css">
+  <link rel="stylesheet" href="/console/components/modal/modal.css">
+  <link rel="stylesheet" href="/console/components/form/form.css">
+  <link rel="stylesheet" href="/console/components/search-box/search-box.css">
+  <link rel="stylesheet" href="/console/components/select/select.css">
+  <link rel="stylesheet" href="/console/components/date/date.css">
+  <link rel="stylesheet" href="/console/components/time/time.css">
+  <link rel="stylesheet" href="/console/components/table/table.css">
+  <link rel="stylesheet" href="/console/components/tabs/tabs.css">
+  <link rel="stylesheet" href="/console/components/action-dock/action-dock.css">
   <link rel="stylesheet" href="./page.css">
 </head>
 <body class="console-embed">
-  <main class="page-stack" data-page="slang">
+  <!-- 与系统页面同一套结构：section.page-stack + 两张卡片 + 中间一个折叠面板，页面自己不画外壳。 -->
+  <section id="section-slang" data-page="slang" class="page-stack">
     <div id="slangCards" class="page-stack"></div>
-  </main>
+    <div id="slangConfigPanel" class="page-stack"></div>
+    <div id="slangLibraryCards" class="page-stack"></div>
+  </section>
+
+  <div class="modal-overlay" id="slangModalOverlay">
+    <div class="modal" data-modal-panel role="dialog" aria-modal="true" aria-labelledby="slangModalTitle" tabindex="-1">
+      <header class="modal-head">
+        <h3 id="slangModalTitle">确认黑话</h3>
+        <button class="modal-close" type="button" data-modal-close aria-label="关闭">×</button>
+      </header>
+      <div class="modal-body">
+        <div class="meta u-mb-6" id="slangModalContent"></div>
+        <div class="meta slang-guess u-mb-6" id="slangModalGuess" hidden></div>
+        <label>含义 *</label>
+        <input type="text" id="slangModalMeaning" placeholder="必须填写，确认后才会注入 AI 上下文">
+        <label>用法（可选）</label>
+        <input type="text" id="slangModalUsage" placeholder="使用场景 / 语气">
+        <label>示例（可选）</label>
+        <input type="text" id="slangModalExample" placeholder="自然短句示例">
+        <label>风险/慎用说明（可选）</label>
+        <input type="text" id="slangModalRisk" placeholder="敏感 / 慎用风险">
+        <label>参考来源（可选，每行一个 URL）</label>
+        <textarea id="slangModalSources" rows="3" placeholder="https://..."></textarea>
+      </div>
+      <footer class="modal-foot">
+        <button id="slangModalSendResearch" class="btn">送 DSH 深度研究</button>
+        <button id="slangModalCancel" class="btn" type="button">取消</button>
+        <button id="slangModalDirectConfirm" class="btn primary" type="button">直接确认（转正）</button>
+      </footer>
+    </div>
+  </div>
+
+  <div class="modal-overlay" id="slangAddOverlay" aria-hidden="true">
+    <div class="modal" data-modal-panel role="dialog" aria-modal="true" aria-labelledby="slangAddTitle" tabindex="-1">
+      <header class="modal-head">
+        <h3 id="slangAddTitle">手动添加黑话</h3>
+        <button class="modal-close" type="button" data-modal-close aria-label="关闭">×</button>
+      </header>
+      <div class="modal-body" id="slangAddFields"></div>
+      <footer class="modal-foot">
+        <span class="modal-status" id="slangAddMsg"></span>
+        <button class="btn" id="slangAddCancel" type="button">取消</button>
+        <button class="btn primary" id="slangAdd" type="button">添加入库</button>
+      </footer>
+    </div>
+  </div>
+
   <script type="module" src="./page.js"></script>
 </body>
 </html>

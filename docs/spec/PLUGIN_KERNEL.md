@@ -64,7 +64,7 @@ builtin-plugins/<id>/          # 或 plugins/<id>/
 | `hooks` | 只认 `onInbound`、`onReplyDecorate`、`onAfterSend`、`onOutbound`、`onBeforeWake`、`onShutdown` |
 | `configSchema` | `type: "object"` + 标量或一层嵌套对象属性；类型只有 string/number/integer/boolean/array/enum/object |
 | `actions` | 可选动作组：`{ key, label, ops[] }`；`key` 是 `^[a-z][a-z0-9_]{1,31}$` 且全局唯一，`ops` 1–20 个且不重复；声明即要求 `action:register`，必须与 `ctx.actions.register` 的注册一模一样 |
-| `ui.menus` | 声明了就要有 `files.console` + `console:page`；`group` ∈ `admin`/`chat`/`ext`，`order` 0–9999，`label` 1–12 字，≤4 条 |
+| `ui.menus` | 声明了就要有 `files.console` + `console:page`；`group` ∈ `admin`/`chat`/`ext`，`order` 0–9999，`label` 1–12 字，≤4 条；`icon` 是字形（≤4 码元，缺省 `◈`）或包内 `.svg` 相对路径（≤32 KiB，按 `<img>` 渲染） |
 | `prompt` | `blocks`/`decorates`/`overrides`，必须与 `ctx.prompt` 的实际注册一一对应 |
 
 未知顶层键、未知权限、`apiVersion` 不是 2、`files` 指向不存在的文件，都让该插件成为 `invalid`：其它插件照常运行，控制台显示原因。
@@ -131,7 +131,7 @@ builtin-plugins/<id>/          # 或 plugins/<id>/
 - 插件页面：`/console-ext/<id>/<files.console>`，插件接口 `/plugin-api/<id>/*`。
 - 管理：`PATCH /api/plugins/:id/config`、`POST /api/plugins/:id/{enable,disable,reload,test}`、`DELETE /api/plugins/:id`、`POST /api/plugins/install`、`PATCH /api/plugins/settings`；全部要控制台令牌，不在智能体令牌白名单里。
 
-插件声明了 `ui.menus` 时，侧栏会在对应分组多一个入口，点进去是 `#ext/<id>` 整页 iframe；详情页的「界面」标签是同一页。
+插件声明了 `ui.menus` 时，侧栏会在对应分组多一个入口，点进去是 `#ext/<id>` 整页 iframe；详情页的「界面」标签是同一页。两处都**只有 iframe**（撑满内容区，不套卡片、不加说明文字），父页面把 `data-theme` 同步写进 iframe 文档，所以切换明暗即时生效。插件页面按自己的需要 link 控制台的 css、import 控制台的组件；允许自建 class 与就近 `style`，但不得重定义 `--` 变量或复制既有组件的样式。
 
 ## 9 通用能力：Agent 工具与 Agent 调用
 

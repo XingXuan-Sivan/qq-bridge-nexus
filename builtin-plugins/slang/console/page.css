@@ -1,48 +1,52 @@
-/* 黑话词库插件页：只写本页独有的排布，颜色与间距全部来自控制台设计变量。 */
-
-.console-embed {
-  padding: 16px 20px 32px;
-  background: var(--bg);
-}
-
+﻿/* 黑话页私有样式：只排「批量操作条」，表格与参数区全部走公共组件。 */
 .slang-bar {
   display: flex;
-  align-items: flex-end;
-  gap: 12px;
   flex-wrap: wrap;
-}
-
-.slang-bar .field {
-  margin: 0;
-  min-width: 200px;
-  flex: 0 1 240px;
-}
-
-.slang-bar .slang-bar-grow {
-  flex: 1 1 260px;
-}
-
-.slang-counts {
-  display: flex;
-  gap: 8px;
-  flex-wrap: wrap;
-}
-
-.slang-empty {
-  padding: 24px 8px;
-  text-align: center;
-  color: var(--muted);
-}
-
-.slang-content {
-  display: flex;
   align-items: center;
   gap: 8px;
-  flex-wrap: wrap;
+  padding: 10px 0 12px;
+  border-bottom: 1px solid var(--border-subtle);
+  margin-bottom: 12px;
+}
+/* 把「立即提取 / 研究全部」推到右侧，和批量操作分开 */
+.slang-bar-sep { flex: 1 1 auto; }
+/* 表格宿主要给空态留出高度，避免切栏时卡片高度跳一下 */
+.slang-list { min-height: 48px; }
+
+/* 分栏标签跟内容在同一张卡里：标签条紧贴卡片标题，下沿细线直接接到操作条 */
+.card > .tabs { margin: 10px 0 0; }
+[data-slang-panel] > .slang-bar:first-child { padding-top: 12px; }
+
+/* 垃圾桶按钮：项目没有通用 .btn-icon，按 config 页时段表格的写法给本页单独定义。 */
+.slang-list .row-actions .btn-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: var(--control-h, 40px);
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+}
+.slang-list .row-actions .btn-icon:hover {
+  color: var(--err);
+  border-color: var(--danger-border);
+  background: var(--danger);
 }
 
-.slang-rows {
-  display: flex;
-  gap: 6px;
-  flex-wrap: wrap;
+.slang-guess {
+  font-style:italic;
+  overflow-wrap:anywhere
+}
+
+/* 插件页直接铺在 iframe 里：留白与最大宽度沿用系统内容区（main 的 38px 40px 20px / 1514px），
+   页面自己不画外壳，看起来就和系统页一样。 */
+body.console-embed {
+  padding: 38px 40px 20px;
+  max-width: 1514px;
+  margin: 0 auto;
+  background: transparent;
 }

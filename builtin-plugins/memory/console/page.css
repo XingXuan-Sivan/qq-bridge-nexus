@@ -1,37 +1,59 @@
-/* 记忆插件页：只做本页独有的排布，颜色与间距全部来自控制台设计变量。 */
+/* 记忆页：provider 卡片、本机记忆列表与最近活动表。表格与表单复用通用组件，这里只补布局。 */
 
-.console-embed {
-  padding: 16px 20px 32px;
-  background: var(--bg);
-}
-
-.memory-session-bar {
+/* 注入源单选：一行一个 provider，名字后面跟 id，避免“两个都叫记忆”时分不清。 */
+.memory-radios {
   display: flex;
-  align-items: flex-end;
-  gap: 12px;
   flex-wrap: wrap;
-  margin-bottom: 12px;
+  gap: 10px 18px;
 }
-
-.memory-session-bar .field {
-  margin: 0;
-  min-width: 260px;
-  flex: 1 1 320px;
-}
-
-.memory-counts {
-  display: flex;
+.memory-radio {
+  display: inline-flex;
+  align-items: center;
   gap: 8px;
-  flex-wrap: wrap;
+  margin: 0;
+  font-size: 13px;
+  color: var(--text);
+  cursor: pointer;
 }
-
-.memory-empty {
-  padding: 24px 8px;
-  text-align: center;
+.memory-radio code {
+  margin-left: 6px;
+  font-size: 12px;
   color: var(--muted);
 }
 
-.memory-rule {
-  font-family: var(--font-mono);
-  font-size: 12px;
+/* provider 卡片：一张卡里一行标题 + 一行配置，状态直接写在标题右侧。 */
+.memory-providers {
+  display: grid;
+  gap: 12px;
+}
+.memory-provider {
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 14px 16px;
+  background: var(--surface);
+}
+.memory-provider-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 10px;
+  margin-bottom: 10px;
+}
+.memory-provider-head strong { font-size: 14px; }
+.memory-provider-head code { font-size: 12px; color: var(--muted); }
+.memory-provider-head .meta { margin-left: auto; }
+
+/* 本机记忆：会话表与条目表都复用通用表格组件，标签用 components/tabs，不再另定义样式。 */
+
+@media (max-width: 1100px) {
+  .memory-provider-head .meta { margin-left: 0; }
+}
+
+/* 插件页直接铺在 iframe 里：留白与最大宽度沿用系统内容区（main 的 38px 40px 20px / 1514px），
+   页面自己不画外壳，看起来就和系统页一样。 */
+body.console-embed {
+  padding: 38px 40px 20px;
+  max-width: 1514px;
+  margin: 0 auto;
+  background: transparent;
 }

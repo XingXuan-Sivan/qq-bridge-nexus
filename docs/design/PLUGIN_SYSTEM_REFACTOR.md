@@ -257,7 +257,7 @@ ctx.console.route({ method: 'GET', path: '/entries', async handler({ query, body
 
 - `group` 只能取既有三组的键 `admin` / `chat` / `ext`（对应 `index.html` 里三个 `nav-label`）。插件不能新增分组——分组是核心的排版决定。
 - `order` 0–9999，缺省排在该组末尾；同 order 按插件 id。
-- `icon` 可选，一个字符（emoji 或符号，≤4 码元），缺省 `◈`；外观仍由 `.nav-icon` 决定，插件不带图标文件。
+- `icon` 可选，一个字符（emoji 或符号，≤4 码元），缺省 `◈`；外观仍由 `.nav-icon` 决定，插件不带图标文件。（0.5.0 阶段② 放宽：也接受包内 `.svg` 路径，见 `PLUGIN_KERNEL.md` 与 D-38。）
 - 目标路由 `#ext/<id>` 由路由器现有的「页面 id + 子段」承载，不新开一套路由命名空间：`consolePages` 加一项 `ext`（标题「插件页面」），`sub` 是插件 id；`index.html` 加宿主 `<section data-page="ext" id="section-ext" hidden>`；内容由 `pages/ext/{page.html,page.js,page.css}` 三件套渲染（`hydratePage` 只认这个约定）。
 - 侧栏项是 `button.nav-item[data-view="ext"][data-sub="<id>"]`，插在既有 `nav-label` 组的末尾。路由器要配合三处小改：`consolePageGroups` 加一个重建入口（它现在在模块加载时扫一次 `#mainNav`，动态项进来后必须重算才进得了面包屑与分组）、导航点击把 `data-sub` 透传给 `setConsolePage`（现在只传 `view/focus/target/pageTab`）、高亮同时比 `data-view` 与 `data-sub`（否则同一页的多条插件入口会一起点亮）。
 - `app.js` 在每次 `/api/plugins` 快照更新后重建这些 `[data-view="ext"]` 项（幂等），启用/禁用/卸载/加载失败即增删；不写 `nav-label`，不写内联样式，不硬编码任何插件名或图标。

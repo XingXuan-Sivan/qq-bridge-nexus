@@ -29,6 +29,7 @@ function readConfig(ctx) {
     ? [...new Set(raw.inferenceThresholds.map(Number).filter((n) => Number.isFinite(n) && n >= 1))].sort((a, b) => a - b)
     : [];
   return {
+    enabled: raw.enabled !== false,
     injectMax: Math.min(30, Math.max(1, Number(raw.injectMax) || 8)),
     extractMinMessages: Math.max(1, Number(raw.extractMinMessages) || 10),
     extractCooldownMs: Math.max(0, Number(raw.extractCooldownMs) || 0),
@@ -142,6 +143,7 @@ export async function activate(ctx) {
   }
 
   function feed(key, sender, text) {
+    if (!config.enabled) return;
     const line = String(text ?? '').trim();
     if (!line) return;
     const win = windows.get(key) ?? [];
@@ -162,7 +164,7 @@ export async function activate(ctx) {
     timing: 'on-change',
     priority: 110,
     profiles: ['context'],
-    render: () => buildSlangContext(entries, config.injectMax)
+    render: () => (config.enabled ? buildSlangContext(entries, config.injectMax) : '')
   });
 
   ctx.actions.register({
@@ -240,7 +242,7 @@ export async function activate(ctx) {
   ctx.console.route({
     method: 'GET',
     path: '/state',
-    handler: () => json({ entries, config, counts: countByStatus() })
+    handler: () => json({ ok: true, entries: entries.map(publicEntry), config: { ...config }, counts: countByStatus() })
   });
 
   function countByStatus() {
@@ -367,11 +369,13 @@ export async function activate(ctx) {
       }
       if (action === 'confirm') {
         if (!ids.length) return bad('请选择要确认的黑话');
+        const patch = body?.patch && typeof body.patch === 'object' ? body.patch : null;
         let confirmed = 0;
         const skipped = [];
         for (const id of ids) {
           const entry = entries.find((candidate) => candidate.id === id);
           if (!entry) { skipped.push({ id, reason: '不存在' }); continue; }
+          if (patch) readFields(patch, entry);
           if (entry.status !== SLANG_STATUS.CANDIDATE) { skipped.push({ id, content: entry.content, reason: '不是候选' }); continue; }
           if (!String(entry.meaning ?? '').trim()) { skipped.push({ id, content: entry.content, reason: '缺少含义' }); continue; }
           entry.status = SLANG_STATUS.CONFIRMED;

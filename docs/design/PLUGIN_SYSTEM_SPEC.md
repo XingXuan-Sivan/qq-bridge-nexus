@@ -86,7 +86,7 @@ state/_trash/<id>-<ts>/        卸载/替换的旧目录 + 旧数据
 | 13 | `files.icon` 扩展名 ∈ `svg/png/jpeg/webp`、≤32 KiB | `files.icon 只能是 svg/png/jpeg/webp，且不超过 32 KiB` |
 | 14 | `files.detail` 扩展名 ∈ `md/markdown`、≤256 KiB | `files.detail 只能是 .md/.markdown，且不超过 256 KiB` |
 | 15 | `files.console` 扩展名 = `.html`；声明了必须申请 `console:page` | `files.console 只能是 .html，且需要 console:page` |
-| 16 | `ui` 只有 `menus`；`menus` ≤4 条；`label` 1–12 字；`group ∈ {admin,chat,ext}`；`order` 0–9999 整数；`icon` ≤4 码元 | `ui.menus[0].group 只能是 admin/chat/ext` |
+| 16 | `ui` 只有 `menus`；`menus` ≤4 条；`label` 1–12 字；`group ∈ {admin,chat,ext}`；`order` 0–9999 整数；`icon` 是字形 ≤4 码元，或包内 `.svg` 相对路径（≤32 KiB） | `ui.menus[0].group 只能是 admin/chat/ext` |
 | 17 | 声明了菜单 ⇒ 有 `files.console` 且申请 `console:page` | `声明 ui.menus 需要 files.console 与 console:page` |
 | 18 | `configSchema` 过 `normalizeConfigSchema` | 由它抛：`configSchema 只支持 object + string/number/integer/boolean/array（可带 enum）` |
 | 19 | `prompt` 段只用三个键 | `prompt 只支持 blocks/decorates/overrides` |

@@ -16,6 +16,7 @@
   "configSchema": {
     "type": "object",
     "properties": {
+      "enabled": { "type": "boolean", "title": "启用学习与注入", "description": "关掉后不再从群聊学习，也不再向提示词注入词库。", "default": true },
       "injectMax": { "type": "integer", "title": "单次注入上限", "description": "每次唤醒最多注入多少条已确认黑话。", "default": 8, "minimum": 1, "maximum": 30 },
       "extractMinMessages": { "type": "integer", "title": "触发学习的最少消息数", "description": "一个会话累计这么多条消息后开始学习。", "default": 10, "minimum": 1, "maximum": 200 },
       "extractCooldownMs": { "type": "integer", "title": "学习冷却（毫秒）", "description": "同一个会话两次学习之间的最小间隔。", "default": 300000, "minimum": 0, "maximum": 86400000 },
@@ -39,6 +40,6 @@
     ]
   },
   "ui": {
-    "menus": [{ "label": "黑话词库", "group": "chat", "order": 8100, "icon": "◈" }]
+    "menus": [{ "label": "黑话词库", "group": "chat", "order": 8100, "icon": "▤" }]
   }
 }

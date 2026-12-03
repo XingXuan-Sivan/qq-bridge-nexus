@@ -33,12 +33,12 @@ builtin-plugins/<id>/          # 或 plugins/<id>/
 
 ```json
 {
-  "id": "soulkit-persona",
-  "name": "soulkit 人格",
+  "id": "soulkit",
+  "name": "soulkit",
   "version": "1.0.0",
   "apiVersion": 2,
   "description": "从 soulkit 读取人格正文。",
-  "tags": ["persona", "soulkit"],
+  "tags": ["soulkit", "persona", "memory"],
   "files": { "main": "index.mjs", "icon": "icon.svg", "detail": "GUIDE.md", "console": "console/index.html" },
   "permissions": ["persona:provide", "http:request", "console:page"],
   "hooks": ["onShutdown"],

@@ -161,11 +161,11 @@ ctx.actions.register({
 
 ### 6.3 `soulkit`（外部，合并现有两个插件）
 
-- 权限：`state:store`、`persona:provide`、`prompt:provide`、`hook:onBeforeWake`（钩子不需权限，走清单）、`http:request`、`console:page`。
-- 人格：保留现有 `persona` 注册逻辑（读 `/api/persona/card`）。
-- 记忆：块 `soulkit-memory`，tag `memory`、priority 200，同步 render 读 `onBeforeWake` 预热的缓存；`maxChars` 配置化。
-- 写回：`onInbound` + `onAfterSend` 攒事件，批量 POST `/api/ingest`；队列落 `state/plugins/soulkit/ingest-queue.json`。
-- 配置：`baseUrl`、`timeoutMs`、`memory.{enabled,maxChars,view}`、`persona.{enabled}`、`ingest.{...}`。
+- 权限：`state:store`、`persona:provide`、`prompt:provide`、`http:request`、`console:page`（钩子不需要权限，走清单）。
+- 人格：保留现有 `persona` 注册逻辑（读 `/api/persona/card`），管理面经 `/plugin-api/soulkit/*` 由插件自带页面提供。
+- 记忆：块 id `soulkit`（与插件同名），tag `memory`、priority 200、`profiles: ['context']`，`onInbound` 预取 `/api/recall`、render 只读缓存；`maxChars` 配置化。
+- 写回：`onInbound` + `onAfterSend` 攒事件，批量 POST `/api/ingest`；队列落 `state/plugins/soulkit/ingest.json`（经 `ctx.state`）。
+- 配置：`baseUrl`、`world`、`timeoutMs`、`memory.{view,maxChars,timeoutMs}`、`ingest.{enabled,maxQueue,batchSize,flushIntervalMs,timeoutMs}`。
 - 从 `plugins/` 安装即可用（不入库）。
 
 ## 7 从核心里删除的东西
@@ -227,5 +227,5 @@ ctx.actions.register({
 - **提示词金样会变**：`test-prompt-golden`/`test-prompt-fold`/`test-core-prompt-blocks` 里含 `core-memory`/`core-slang` 的期望要同批更新，块 id 变化可能影响台账（`foldLedger` 按块名记账）。
 - **黑话学习会话的生命周期**从桥接挪到 `ctx.agent.session()`（按 key 管理、`prompt` 多次往返、`close` 释放），这是最容易出错的一处：原来的 `waitLearnerTurn` 事件收集要重写。
 - **owner-peek 能力缩水**：只读视图不再带长期规则与记忆摘要——这是「记忆不再是核心概念」的必然结果，需要在文档里写清楚。
-- **两套记忆同时开会并存**：`memory-local` 与 `soulkit-memory` 两个块都会进提示词；按用户决定接受，不强制互斥。
+- **两套记忆同时开会并存**：`memory` 与 `soulkit` 两个块都会进提示词（tag 都是 `memory`）；按用户决定接受，不强制互斥。
 - **owner 侧能力缩水**：`owner-peek` 不再回长期规则与记忆摘要（只留消息）；规则增删从 `/api/memory/rules` 变成 `/plugin-api/memory/rules`（控制台令牌，原来也只在控制台与 AI 的 manage 面）。这是概念收口的必然结果，文档里写死，不留旧端点。

@@ -96,7 +96,7 @@ mcp:builtin/bridge
 mcp:external/github
 skill:builtin/pdf
 skill:local/my-writing
-plugin:builtin/soulkit-persona
+plugin:local/soulkit
 preset:builtin/chat-v2
 ```
 

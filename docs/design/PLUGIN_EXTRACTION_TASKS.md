@@ -42,11 +42,11 @@
 
 ### X4 `soulkit` 插件（3 步）
 
-1. 合并 `plugins/soulkit-persona` 与 `plugins/soulkit-memory` 为 `plugins/soulkit/`：人格 provider + 记忆块 + 写回队列（钩子驱动）。
-2. 配置与数据：`plugins.soulkit.config` 按规格 §5；队列落 `state/plugins/soulkit/ingest-queue.json`。
-3. 文档与手工验证：README 按插件页面规范重写（含 `theme-boot` 与组件 import）；两插件同时开启时两段记忆并存的行为写清楚。
+1. ✅ 合并为 `plugins/soulkit/`（安装版、不入库）：人格 provider + 记忆注入块 + 会话写回队列。清单 `permissions: ["state:store","persona:provide","prompt:provide","http:request","console:page"]`、`hooks: ["onInbound","onAfterSend","onShutdown"]`、`prompt.blocks: [{id:"soulkit", tag:"memory", priority:200, timing:"on-change", profiles:["context"], maxChars:2000}]`；配置 `{baseUrl,world,timeoutMs,memory:{view,timeoutMs,maxChars},ingest:{enabled,maxQueue,batchSize,flushIntervalMs,timeoutMs}}`。
+2. ✅ 记忆注入：`onInbound` 预取 `POST /api/recall`（同会话 15 秒节流），块渲染只读缓存、失败保留上一份；写回队列落 `state/plugins/soulkit/ingest.json`，`setInterval` 按批 `POST /api/ingest`，`onShutdown` 强制 flush。
+3. ✅ 文档与手工验证：`plugins/soulkit/GUIDE.md` 与自带页面（`/console-ext/soulkit/console/index.html`，只读状态，接口 `/plugin-api/soulkit/{ping,status}`）；`config.json` 的 `plugins.soulkit` 直接写成新形状（旧的两个 id 随插件一起不存在）。
 
-**验收**：人格与记忆注入等价；队列重启不丢；全量审计绿。
+**验收结果**：用内核 + 桩 fetch 手工链路验证——插件 `active`，`onInbound` 后 `renderProfileSync('context')` 注入「记忆」段、`personaWarm` 后 `personaResolve` 返回人格卡、`onShutdown` 触发 `POST /api/ingest` 且队列清空；全量审计 174/174。
 
 ### X5 文档收口（2 步）
 
@@ -184,9 +184,15 @@
 | D-19 | `admin` 的 `owner_group_rule` | 删除；长期规则由记忆插件的控制台页维护，AI 侧不再有改规则的入口 | 已定 |
 | D-20 | 旧数据文件 | `state/local-memory.json` 一次性搬到 `state/plugins/memory/store.json` 后删除；不写迁移脚本、不留只读兼容 | 已执行 |
 | D-21 | 记忆相关测试 | 删 `test-memory-ingest` / `test-memory-tools` / `test-conversation-rules`，新增 `test-owner-peek`；提示词金样同批重生成 | 已定 |
-，带点的 `store.json` 非法；插件统一用 `'store'` | 已定 |
+| D-22 | 插件控制台路由的路径形态 | 内核只做精确路径匹配，没有 `:id` 动态段；黑话插件的词条 id 一律放 body，路径固定为 `/plugin-api/slang/entries/{update,delete,batch}` | 已定 |
+| D-23 | 平台能力位是否随功能一起删 | 保留：`profiles/platforms/qq/platform.yml` 的 `memory`/`slangQuery`/`slangSubmit` 是平台声明（这个平台有没有这个能力），由插件动作组的 `requires` 消费；`test-audit-security-mcp` 的死声明检查把 `builtin-plugins/*/plugin.json` 的 `requires` 算作消费方 | 已定 |
+| D-24 | 插件状态文件名 | `ctx.state` 的名字必须匹配 `/^[a-z0-9][a-z0-9-]{0,40}$/`，带点的 `store.json` 非法；插件统一用 `'store'`（内核补 `.json`） | 已定 |
 | D-25 | 插件块的 `maxChars` 必填 | 清单 `prompt.blocks[]` 的 `maxChars` 是必填项（1–20000），两个内置插件都写 20000，避免上层配置调大后被块级上限掐住 | 已定 |
 | D-26 | 提示词金样 | `core-slang` 删除后唤醒文本变化，`test-prompt-golden` 同批 `--capture` 重生成 | 已定 |
+| D-27 | soulkit 记忆块 id | 用 `soulkit`（与插件同名），不叫规格里拟的 `soulkit-memory`；块只声明 `profiles: ["context"]`（唤醒前导段），不需要 `wake` | 已定 |
+| D-28 | 插件钩子的返回形状 | `activate` 必须返回 `{ hooks: {...}, dispose? }`；直接把钩子平铺在返回值上会被内核忽略（实施中踩过一次，已在插件里改正） | 已定 |
+| D-29 | soulkit 插件是否入仓 | 不入库：`plugins/` 被 `.gitignore` 忽略，soulkit 是外部安装插件；仓库里没有依赖它的测试，验证靠内核 + 桩 fetch 的手工链路 | 已定 |
+| D-30 | soulkit 写回默认值 | `ingest.enabled` 兼容旧运行态取 `true`（此前 `memory.ingest.enabled` 为 true），其余取默认；关闭时一行都不发 | 已定 |
 
 ## 3 未决问题
 

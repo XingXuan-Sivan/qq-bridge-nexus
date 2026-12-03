@@ -192,15 +192,19 @@ const info = ctx.agent.info(key); // { sessionId, preset, workspace } | null
 
 **目录**：`plugins/soulkit/`（不入库），合并现有 `soulkit-persona` 与 `soulkit-memory`。
 
-**清单**：`permissions: ["state:store","persona:provide","prompt:provide","http:request","console:page"]`，`hooks: ["onInbound","onAfterSend","onBeforeWake","onShutdown"]`，`prompt.blocks: ["soulkit-memory"]`。
+**清单**：`permissions: ["state:store","persona:provide","prompt:provide","http:request","console:page"]`，`hooks: ["onInbound","onAfterSend","onShutdown"]`，`files` 含 `main`/`icon`/`detail: 'GUIDE.md'`/`console: 'console/index.html'`。
 
-**块**：id `soulkit-memory`、`tag: 'memory'`、`priority: 200`、`profiles: ['wake']`，render 只读缓存。
+**块**：id `soulkit`（与插件同名，不叫 `soulkit-memory`）、`tag: 'memory'`、`priority: 200`、`profiles: ['context']`、`maxChars: 2000`，`render` 只读缓存、返回 `记忆：<digest>`；唤醒前导段已经是注入位，不需要 `wake`。
 
-**写回队列**：`onInbound`/`onAfterSend` 入队；每次钩子调用检查是否达到 `batchSize` 或超过 `flushIntervalMs`，到点异步 POST `/api/ingest`；`onShutdown` 强制 flush；队列落 `state/plugins/soulkit/ingest-queue.json`，上限 `maxQueue`。
+**记忆注入**：`onInbound` 里预取 `POST /api/recall`（`{key, query}`，query 截 600 字），同一会话 15 秒内复用上一份结果；`memory.view` 与 `memory.maxChars` 决定请求参数与截断；失败保留上一份缓存、不抛。
 
-**人格**：沿用现有 `/api/persona/card` 与缓存策略，provider id 仍为 `soulkit`。
+**写回队列**：`onInbound`/`onAfterSend` 入队、按 `batchSize` 或 `flushIntervalMs` 定时 `POST /api/ingest`（`{events}`），成功即删除已发批次，`onShutdown` 强制 flush；队列落 `state/plugins/soulkit/ingest.json`（经 `ctx.state`，上限 `maxQueue`）。
 
-**配置**：`baseUrl`、`timeoutMs`、`memory.{enabled,maxChars,view}`、`persona.{enabled,timeoutMs}`、`ingest.{enabled,maxQueue,batchSize,flushIntervalMs,timeoutMs}`。
+**人格**：沿用现有 `/api/persona/card`（`?platform=&key=`、`If-None-Match`）与缓存策略，provider id 仍为 `soulkit`；人格卡管理、绑定、卡片渲染全部由插件自带的 `/plugin-api/soulkit/*` 承担。
+
+**配置**：`baseUrl`、`world`、`timeoutMs`、`memory.{view,maxChars,timeoutMs}`、`ingest.{enabled,maxQueue,batchSize,flushIntervalMs,timeoutMs}`（`view` 取 `self`/`full`；嵌套一层由内核 `configSchema` 支持）。
+
+**钩子返回**：`activate(ctx)` 返回 `{ hooks: { onInbound, onAfterSend, onShutdown }, dispose }`——钩子必须挂在这个对象里，平铺在返回值上会被内核忽略。
 
 ## 6 核心删除清单
 
@@ -212,7 +216,7 @@ const info = ctx.agent.info(key); // { sessionId, preset, workspace } | null
 | `src/bridge.js` | 删 `createMemoryRegistry/createMemoryIngest/createLocalMemory` 接线、`memoryRegistry` 全部调用、`localMemory` 全部调用（含 `touch`、`:9429` 的 `memory` 字段、`owner-peek` 的 `ownerRules/memoryText`）、`core-memory` 与 `core-slang` 两块、slang 函数群（`SLANG_FILE`…`slangBlockText` 共 14 个符号与相关状态）、8+11+2 条端点、`cfg.memory`/`cfg.slang` 归一化 |
 | `src/actions/groups/{memory,slang}.mjs` + `index.mjs` 的注册项 | 删除 |
 | `public/console/pages/{memory,slang}/` | 删除；`index.html` 侧栏两项删除 |
-| `docs/spec/MEMORY_SUBSYSTEM.md` | 删除（内容并入插件 README 与 `PLUGIN_KERNEL.md`） |
+| `docs/spec/MEMORY_SUBSYSTEM.md` | 改写成「记忆由内置插件提供」（`/plugin-api/memory/*` 契约、`store.json` 形状、块与动作），不删——控制台「记忆」页与 `CONFIGURATION.md` 都指向它 |
 | 权限 `memory:provide` | 从 `KNOWN_PERMISSIONS`、文档、`soulkit` 清单中移除 |
 
 ## 7 数据与配置直迁

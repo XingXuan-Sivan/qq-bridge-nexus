@@ -1,6 +1,6 @@
 # 人格 provider：三层解析、缓存与降级
 
-> 状态：v1.2.0 已实现。入口在 `src/persona-resolve.mjs`（优先级）、`src/plugins/persona.mjs`（缓存与降级）、`plugins/soulkit-persona/`（第一个实现）。
+> 状态：v1.2.0 已实现。入口在 `src/persona-resolve.mjs`（优先级）、`src/plugins/persona.mjs`（缓存与降级）；参考实现是安装插件 `plugins/soulkit/`（人格卡 + 检索记忆 + 会话写回合并为一个插件，不入库，按需安装）。
 
 ## 0. 一句话
 
@@ -112,7 +112,6 @@ ctx.persona.register({
 ## 8. 验收
 
 - `scripts/test-persona-resolve.mjs`：L1 优先、`off` 硬覆盖、缺卡回落、L3 回落、`none`、`stale` 透传、`warm` 委托。
-- `scripts/test-soulkit-persona.mjs`：注册形态、URL 参数、标题行剥离、ETag/304、未绑定与空 key、坏响应抛错、`baseUrl`/`timeoutMs` 边界。
 - `scripts/test-plugin-kernel.mjs`：注册表的 `warm` 前后行为、指纹格式、`status().persona`。
 - 手测：`GET /api/persona/sources` 与控制台只读页；把 soulkit 停掉后旧卡继续用、超过 24h 回落本地卡（`state/persona-cache.json` 可手工改 `fetchedAt` 验证）。
 

@@ -33,11 +33,10 @@ const STATE_LABELS = { enable: '启用', disable: '停用', reload: '重载', un
  * 说明只在清单声明了 files.detail 时才有。
  */
 function tabsFor(item) {
-  const tabs = [
-    { id: 'overview', label: '概览' },
-    { id: 'config', label: '配置' },
-  ];
+  // 说明讲「这个插件是什么」，配置讲「怎么调」——先读说明再改配置，顺序跟人的阅读习惯一致。
+  const tabs = [{ id: 'overview', label: '概览' }];
   if (item?.hasDetail) tabs.push({ id: 'detail', label: '说明' });
+  tabs.push({ id: 'config', label: '配置' });
   if (item?.console) tabs.push({ id: 'console', label: '界面' });
   tabs.push({ id: 'audit', label: '审计' });
   return tabs;
@@ -124,11 +123,9 @@ function configHtml(item) {
 }
 
 function docHtml() {
-  return detailSectionHtml({
-    title: '说明',
-    note: '作者写在包里的 <code>files.detail</code>，图片按包内相对路径解析。',
-    body: DOC_MOUNT,
-  });
+  // 说明正文本身就是一份 Markdown（插件作者写的第一行通常是标题），
+  // 不再叠一层「说明 + 文件来自 files.detail」的分区头，避免同一屏出现两个标题。
+  return detailSectionHtml({ body: DOC_MOUNT });
 }
 
 /** 插件自带的页面：直接铺在内容区，不套卡片、不加说明——它就是插件自己的界面。 */

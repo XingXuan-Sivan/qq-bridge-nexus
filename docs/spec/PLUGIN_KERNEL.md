@@ -135,7 +135,7 @@ builtin-plugins/<id>/          # 或 plugins/<id>/
 
 页面内容**整块归插件**：宿主只给一个撑满内容区的 iframe（`/console-ext/<id>/<files.console>`），不套卡片、不加标题或说明文字。详情页的「界面」标签展示同一页，同样不套卡片；详情页本体是两张卡（页头+标签条 / 标签正文），「界面」标签下第二张卡整体让位给 iframe。
 
-父页面把 `data-theme` 同步写进 iframe 文档，切换明暗即时生效；iframe 高度等于插件页文档的实际高度（同源读 `contentDocument.scrollHeight`，用 `ResizeObserver` + `MutationObserver` 跟随内容变化），滚动发生在内容区，插件页内部不会出现第二条滚动条、也不会被固定高度截断。
+父页面把 `data-theme` 同步写进 iframe 文档，切换明暗即时生效；iframe 高度等于插件页**内容的底边**（同源沿 `contentDocument.body` 走一遍取最后一个可见块的下沿，跳过 `fixed`/`display:none`、穿进 `display:contents`；不用 `scrollHeight`——内容比视口短时它会被撑到视口高度，页面底部就留出一段空白），用 `ResizeObserver` + `MutationObserver` + 若干次延迟补测跟随内容变化，滚动发生在内容区，插件页内部不会出现第二条滚动条、也不会被固定高度截断。
 
 弹窗按系统约定挂载：遮罩节点写在插件页 HTML 里，但 `openModal()` 打开时把它搬到**控制台文档的 `body`**（同源 iframe，`modal.js` 里做），关闭时搬回原文档。这样遮罩与内置页一样铺满整个窗口，而不是只盖住 iframe；样式由控制台已加载的 `modal.css` / `form.css` 提供，插件不需要自己写一套。Esc 键在父文档与 iframe 文档两边都监听。
 

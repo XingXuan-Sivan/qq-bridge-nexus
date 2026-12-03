@@ -6,10 +6,38 @@
 //
 // 同源所以父页面能直接读 contentDocument：加载完量一次，之后用 ResizeObserver 盯住
 // body 的尺寸变化（切标签、表格分页、图片加载都会触发）。
+//
+// 量的是「内容最后一行元素的底边」，不是 scrollHeight：插件页的 body 是单栏网格，
+// 内容比视口短时 scrollHeight 会被撑到视口高度，用它会把 iframe 定在一个比内容大的值上，
+// 页面底部就多出一段空白（用户报过这个现象）。
 const MIN_HEIGHT = 320;
 
 function currentTheme() {
   return document.documentElement.dataset.theme === 'dark' ? 'dark' : 'light';
+}
+
+// 内容底边：沿 body 走一遍，跳过 fixed/hidden，穿进 display:contents 的包装层。
+function contentHeight(doc) {
+  const body = doc.body;
+  if (!body) return MIN_HEIGHT;
+  const view = doc.defaultView || window;
+  let bottom = 0;
+  const walk = (node) => {
+    for (const child of node.children) {
+      const style = view.getComputedStyle(child);
+      if (style.display === 'none' || style.position === 'fixed') continue;
+      if (style.display === 'contents') {
+        walk(child);
+        continue;
+      }
+      const rect = child.getBoundingClientRect();
+      if (rect.height <= 0 && rect.width <= 0) continue;
+      bottom = Math.max(bottom, rect.bottom);
+    }
+  };
+  walk(body);
+  const padBottom = parseFloat(view.getComputedStyle(body).paddingBottom) || 0;
+  return Math.ceil(Math.max(bottom + padBottom, MIN_HEIGHT));
 }
 
 /**
@@ -44,11 +72,7 @@ export function mountPluginFrame(frame) {
     if (!frame || frame.hidden) return;
     const doc = frame.contentDocument;
     if (!doc || !doc.documentElement) return;
-    const height = Math.max(
-      MIN_HEIGHT,
-      doc.documentElement.scrollHeight,
-      doc.body ? doc.body.scrollHeight : 0,
-    );
+    const height = contentHeight(doc);
     if (frame.style.height !== `${height}px`) frame.style.height = `${height}px`;
   };
 
@@ -79,8 +103,12 @@ export function mountPluginFrame(frame) {
       mutationObserver = new MutationObserver(remeasure);
       mutationObserver.observe(doc.body, { childList: true, subtree: true });
     }
-    for (const delay of [0, 120, 400, 1200]) {
+    for (const delay of [0, 120, 400, 1200, 2400, 4000]) {
       timers.push(setTimeout(remeasure, delay));
+    }
+    // 字体就位后行高会变（表格里的中文换行尤其明显），补一次。
+    if (doc.fonts && typeof doc.fonts.ready?.then === 'function') {
+      doc.fonts.ready.then(remeasure).catch(() => {});
     }
     // 老浏览器没有 ResizeObserver 时退化成窗口尺寸变化时重量一次。
     if (!observer) {

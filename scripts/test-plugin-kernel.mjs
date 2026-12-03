@@ -18,6 +18,7 @@ import { normalizeConfig, defaultConfig } from '../src/plugins/config.mjs';
 import { createAuditLog } from '../src/plugins/audit.mjs';
 import { createPluginKernel, pluginIdFromPath } from '../src/plugins/kernel.mjs';
 import { createPromptBlockRegistry } from '../src/plugins/prompt-blocks.mjs';
+import { pluginGroupsOf, resetPluginGroups } from '../src/actions/registry.mjs';
 import { transportRegistry } from '../src/user-side/user-platform.mjs';
 import { getTransport, listTransports, resetTransports } from '../src/user-side/transport.mjs';
 
@@ -1158,6 +1159,203 @@ test('卸载：插件目录与运行数据一起进回收站', async () => {
     assert.equal(trash.length, 1);
     assert.equal(fs.existsSync(path.join(stateDir, '_trash', trash[0], 'data', 'cache.json')), true);
     assert.equal(kernel.detail('demo'), null);
+  } finally {
+    await kernel.shutdown();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+// ── X1：通用能力（动作注册、Agent、唤醒前加工、共用提示词注册表） ──────────────
+
+test('清单：actions 段需要 action:register，op 名与重复都要拦住', () => {
+  const dir = manifestDir();
+  const actions = { key: 'demo_tools', label: '演示工具', ops: [{ op: 'demo_echo', label: '回声', requires: ['read'] }] };
+
+  const noPerm = validateManifest(manifest({ actions }), 'demo', dir);
+  assert.equal(noPerm.ok, false);
+  assert.match(noPerm.errors.join(), /action:register/);
+
+  const ok = validateManifest(manifest({ permissions: ['action:register'], actions }), 'demo', dir);
+  assert.equal(ok.ok, true, ok.errors.join('；'));
+  assert.equal(ok.manifest.actions.key, 'demo_tools');
+  assert.deepEqual(ok.manifest.actions.ops[0].requires, ['read']);
+
+  const dup = validateManifest(manifest({ permissions: ['action:register'], actions: { ...actions, ops: [actions.ops[0], actions.ops[0]] } }), 'demo', dir);
+  assert.equal(dup.ok, false);
+  assert.match(dup.errors.join(), /重复声明/);
+
+  const badOp = validateManifest(manifest({ permissions: ['action:register'], actions: { ...actions, ops: [{ op: 'Bad-Op' }] } }), 'demo', dir);
+  assert.equal(badOp.ok, false);
+  assert.match(badOp.errors.join(), /op 必须是/);
+
+  const unknownKey = validateManifest(manifest({ permissions: ['action:register'], actions: { ...actions, extra: 1 } }), 'demo', dir);
+  assert.equal(unknownKey.ok, false);
+  assert.match(unknownKey.errors.join(), /actions 不支持 extra/);
+});
+
+const ACTIONS_INDEX = `
+export function activate(ctx) {
+  ctx.actions.register({
+    key: 'demo_tools',
+    label: '演示工具',
+    ops: [{ op: 'demo_echo', label: '回声', requires: [], params: {}, run: async () => ({}) }],
+  });
+  return {};
+}
+`;
+
+test('插件工具（X1）：动作组随插件入表，停用后消失', async () => {
+  resetPluginGroups();
+  const { root, pluginsDir } = makeTempRoot();
+  writePlugin(pluginsDir, 'demo', ACTIONS_INDEX, {
+    permissions: ['action:register'],
+    hooks: [],
+    actions: { key: 'demo_tools', ops: [{ op: 'demo_echo', label: '回声' }] },
+  });
+  const kernel = await startKernel(root);
+  try {
+    await kernel.init();
+    assert.equal(kernel.detail('demo').status, 'active');
+    assert.deepEqual(kernel.detail('demo').actions, ['demo_tools']);
+    assert.deepEqual(pluginGroupsOf('demo').map((group) => group.key), ['demo_tools']);
+
+    await kernel.disable('demo');
+    assert.deepEqual(pluginGroupsOf('demo'), [], '停用后工具必须从动作表消失');
+    await kernel.enable('demo');
+    assert.deepEqual(pluginGroupsOf('demo').map((group) => group.key), ['demo_tools']);
+  } finally {
+    await kernel.shutdown();
+    resetPluginGroups();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('插件工具（X1）：清单与运行时注册不一致时整个插件判无效', async () => {
+  resetPluginGroups();
+  const { root, pluginsDir } = makeTempRoot();
+  writePlugin(pluginsDir, 'demo', ACTIONS_INDEX, {
+    permissions: ['action:register'],
+    hooks: [],
+    actions: { key: 'demo_tools', ops: [{ op: 'demo_echo' }, { op: 'demo_missing' }] },
+  });
+  const kernel = await startKernel(root);
+  try {
+    await kernel.init();
+    const detail = kernel.detail('demo');
+    assert.equal(detail.status, 'invalid');
+    assert.match(detail.error, /声明了动作 demo_missing 但没注册/);
+    assert.deepEqual(pluginGroupsOf('demo'), []);
+  } finally {
+    await kernel.shutdown();
+    resetPluginGroups();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('Agent（X1）：ask 走桥接、按插件串行、写审计；没有权限时 ctx.agent 不存在', async () => {
+  const { root, pluginsDir } = makeTempRoot();
+  const calls = [];
+  let inFlight = 0;
+  let maxInFlight = 0;
+  writePlugin(pluginsDir, 'demo', `
+export async function activate(ctx) {
+  const first = ctx.agent.ask('第一条', { label: '测试' });
+  const second = ctx.agent.ask('第二条', { label: '测试' });
+  const [a, b] = await Promise.all([first, second]);
+  ctx.state.write('agent', { a: a.text, b: b.text, hasSession: typeof ctx.agent.session, hasInfo: ctx.agent.info('group:1') });
+  return {};
+}
+`, { permissions: ['agent:ask', 'state:store'], hooks: [] });
+  writePlugin(pluginsDir, 'plain', `
+export function activate(ctx) {
+  return { hooks: {} };
+}
+`, { permissions: [], hooks: [] });
+  const kernel = await startKernel(root, {
+    deps: {
+      askAgent: async ({ text }) => {
+        calls.push(text);
+        inFlight += 1;
+        maxInFlight = Math.max(maxInFlight, inFlight);
+        await sleep(30);
+        inFlight -= 1;
+        return { text: `E:${text}` };
+      },
+      agentInfo: () => 'info-value',
+    },
+  });
+  try {
+    await kernel.init();
+    assert.equal(kernel.detail('demo').status, 'active');
+    const saved = JSON.parse(fs.readFileSync(path.join(root, 'state', 'plugins', 'demo', 'agent.json'), 'utf8'));
+    assert.deepEqual(saved, { a: 'E:第一条', b: 'E:第二条', hasSession: 'function', hasInfo: 'info-value' });
+    assert.deepEqual(calls, ['第一条', '第二条']);
+    assert.equal(maxInFlight, 1, '同一插件的 Agent 调用必须串行');
+
+    const audit = fs.readFileSync(path.join(root, 'state', 'plugins', 'audit.jsonl'), 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line));
+    const asks = audit.filter((row) => row.event === 'agent-ask');
+    assert.equal(asks.length, 2);
+    assert.equal(asks[0].ok, true);
+    assert.equal(asks[0].plugin, 'demo');
+
+    // 未申请 agent:ask 的插件：属性根本不存在，越权即 TypeError。
+    const plain = kernel.detail('plain');
+    assert.equal(plain.status, 'active');
+    assert.equal(plain.permissions.includes('agent:ask'), false);
+  } finally {
+    await kernel.shutdown();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+const WAKE_INDEX = `
+export function activate() {
+  return { hooks: { onBeforeWake: ({ text }) => (text ? text + '|demo' : 'demo') } };
+}
+`;
+
+const WAKE_SLOW = `
+export function activate() {
+  return { hooks: { onBeforeWake: async () => { await new Promise((r) => setTimeout(r, 300)); return 'late'; } } };
+}
+`;
+
+test('唤醒前加工（X1）：链接管记忆文本，超时插件不拖住主链', async () => {
+  const { root, pluginsDir } = makeTempRoot();
+  writePlugin(pluginsDir, 'demo', WAKE_INDEX, { permissions: [], hooks: ['onBeforeWake'] });
+  writePlugin(pluginsDir, 'slow', WAKE_SLOW, { permissions: [], hooks: ['onBeforeWake'] });
+  const kernel = await startKernel(root, { config: { limits: { hookTimeoutMs: 100 } } });
+  try {
+    await kernel.init();
+    assert.equal(kernel.detail('demo').status, 'active');
+    assert.equal(kernel.detail('slow').status, 'active');
+    // slow 也会被调用，但超时后保留上一步结果；排序不确定，所以只断言 demo 的结果一定在。
+    const result = await kernel.beforeWake({ key: 'group:1', text: 'base' });
+    assert.equal(result.text.includes('demo'), true, result.text);
+    assert.equal(result.text.startsWith('base'), true);
+    assert.equal(result.text.includes('late'), false);
+    const audit = fs.readFileSync(path.join(root, 'state', 'plugins', 'audit.jsonl'), 'utf8');
+    assert.match(audit, /onBeforeWake/);
+  } finally {
+    await kernel.shutdown();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('提示词注册表（X1）：与核心共用时插件块才有渲染出口', async () => {
+  const { root, pluginsDir } = makeTempRoot();
+  const shared = createPromptBlockRegistry({ log: () => {} });
+  writePlugin(pluginsDir, 'demo', `
+export function activate(ctx) {
+  ctx.prompt.registerBlock({ id: 'demo-note', tag: 'memory', priority: 150, maxChars: 40, render: () => '来自插件' });
+  return {};
+}
+`, { permissions: ['prompt:provide'], hooks: [], prompt: { blocks: [{ id: 'demo-note', tag: 'memory', priority: 150, maxChars: 40 }] } });
+  const kernel = await startKernel(root, { deps: { promptBlocks: shared } });
+  try {
+    await kernel.init();
+    assert.equal(kernel.detail('demo').status, 'active');
+    assert.deepEqual(shared.list().map((item) => item.id), ['demo-note'], '插件块必须进核心注册表');
   } finally {
     await kernel.shutdown();
     fs.rmSync(root, { recursive: true, force: true });

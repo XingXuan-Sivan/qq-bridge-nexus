@@ -1,8 +1,9 @@
-// 动作注册表：核心组与平台组在同一个表里，能力位决定哪些 op 真的可用。
+// 动作注册表：核心组、平台组、插件组在同一个表里，能力位决定哪些 op 真的可用。
 //
 // 一份声明只有一个作者：核心组的声明在 src/actions/groups/<key>.mjs，平台组的声明由平台
-// 适配器 `registerGroup()` 交进来。工具面、提示词、控制台三处都从 `resolve()` 派生，
-// 谁都不再保存第二份清单。
+// 适配器 `registerGroup()` 交进来，插件组的声明在插件包 manifest 的 `actions` 段、由内核在
+// activate 后 `registerPluginGroup()` 交进来。工具面、提示词、控制台三处都从 `resolve()`
+// 派生，谁都不再保存第二份清单。
 //
 // 能力位来自平台声明（profiles/platforms/<id>/platform.yml 的 actions 段），核心只认
 // 「名字」这一件事：声明了就是有，没声明就是没有；`defaultOff` 由平台自己关。
@@ -14,11 +15,14 @@ const GROUP_KEY_RE = /^[a-z][a-z0-9_]{1,31}$/;
 const OP_RE = /^[a-z][a-z0-9_]{1,39}$/;
 const CORE_ORDER_BASE = 100;
 const PLATFORM_ORDER_BASE = 200;
+const PLUGIN_ORDER_BASE = 300;
 
 /** 核心组：key → 声明。 */
 const core = new Map();
 /** 平台组：platformId → Map(key → 声明)。 */
 const platform = new Map();
+/** 插件组：pluginId → Map(key → 声明)。插件工具与平台无关，对所有平台都可见。 */
+const plugin = new Map();
 /** 已经报到 stderr 的缺失，避免每次读快照都刷一遍。 */
 const reported = new Set();
 
@@ -44,9 +48,9 @@ function normalizeGroup(raw, source, index) {
     }
     const params = item.params ?? {};
     if (typeof params !== 'object' || Array.isArray(params)) invalid(`动作 ${key}.${op} 的 params 必须是对象（${where}）`);
-    const handle = source === 'core' ? item.run : item.call;
+    const handle = source === 'platform' ? item.call : item.run;
     if (typeof handle !== 'function') {
-      invalid(`动作 ${key}.${op} 缺少 ${source === 'core' ? 'run' : 'call'} 函数（${where}）`);
+      invalid(`动作 ${key}.${op} 缺少 ${source === 'platform' ? 'call' : 'run'} 函数（${where}）`);
     }
     if (item.enabled !== undefined && typeof item.enabled !== 'function') {
       invalid(`动作 ${key}.${op} 的 enabled 必须是函数（${where}）`);
@@ -58,8 +62,8 @@ function normalizeGroup(raw, source, index) {
       description: String(item.description ?? '').trim(),
       requires: [...new Set(item.requires)],
       params,
-      run: source === 'core' ? item.run : null,
-      call: source === 'core' ? null : item.call,
+      run: source === 'platform' ? null : item.run,
+      call: source === 'platform' ? item.call : null,
       render: typeof item.render === 'function' ? item.render : null,
       failure: String(item.failure ?? '').trim(),
       enabled: typeof item.enabled === 'function' ? item.enabled : null,
@@ -72,7 +76,7 @@ function normalizeGroup(raw, source, index) {
     key,
     label: String(raw?.label ?? key).trim() || key,
     summary: String(raw?.summary ?? '').trim(),
-    order: Number.isFinite(raw?.order) ? raw.order : (source === 'core' ? CORE_ORDER_BASE + index * 10 : PLATFORM_ORDER_BASE),
+    order: Number.isFinite(raw?.order) ? raw.order : (source === 'core' ? CORE_ORDER_BASE + index * 10 : source === 'plugin' ? PLUGIN_ORDER_BASE + index * 10 : PLATFORM_ORDER_BASE),
     source,
     ops: normalizedOps
   };
@@ -105,12 +109,54 @@ export function resetPlatformGroups() {
   reported.clear();
 }
 
-/** 某个平台的全部组声明：核心在前、平台在后，各自按 order 再按 key。 */
+/**
+ * 插件组：内核在插件激活后登记，一个插件最多一个组，与核心组及其它插件重名即失败。
+ * 插件工具对所有平台可见，因此不进 `platform` 表。
+ */
+export function registerPluginGroup(pluginId, raw) {
+  const id = String(pluginId ?? '').trim();
+  if (!id) invalid('插件动作组必须声明插件 id');
+  const group = normalizeGroup(raw, 'plugin', plugin.size);
+  if (core.has(group.key)) invalid(`插件动作组 ${group.key} 与核心组重名（${group.file}）`);
+  for (const [owner, table] of plugin) {
+    if (table.has(group.key)) invalid(`插件动作组 ${group.key} 与插件 ${owner} 重名（${group.file}）`);
+  }
+  const table = plugin.get(id) ?? new Map();
+  if (table.has(group.key)) invalid(`插件 ${id} 的动作组 ${group.key} 声明了两次（${group.file}）`);
+  table.set(group.key, group);
+  plugin.set(id, table);
+  return group;
+}
+
+/** 插件卸载/重载时撤销它登记的全部动作组。 */
+export function unregisterPlugin(pluginId) {
+  const id = String(pluginId ?? '').trim();
+  if (!id) return [];
+  const table = plugin.get(id);
+  if (!table) return [];
+  const keys = [...table.keys()];
+  plugin.delete(id);
+  return keys;
+}
+
+/** 某个插件登记的动作组（重载前的一致性校验用）。 */
+export function pluginGroupsOf(pluginId) {
+  return [...(plugin.get(String(pluginId ?? '').trim())?.values() ?? [])];
+}
+
+/** 测试用：清空插件组。 */
+export function resetPluginGroups() {
+  plugin.clear();
+}
+
+/** 某个平台的全部组声明：核心在前、平台其次、插件最后，各自按 order 再按 key。 */
 export function groupsOf(platformId) {
   const sort = (list) => [...list].sort((a, b) => a.order - b.order || a.key.localeCompare(b.key));
+  const pluginGroups = [...plugin.values()].flatMap((table) => [...table.values()]);
   return [
     ...sort([...core.values()]),
-    ...sort([...(platform.get(String(platformId ?? '').trim())?.values() ?? [])])
+    ...sort([...(platform.get(String(platformId ?? '').trim())?.values() ?? [])]),
+    ...sort(pluginGroups)
   ];
 }
 

@@ -47,7 +47,7 @@ function assertSafeUrl(rawUrl) {
  * @param {object} options.config
  * @param {string} options.stateDir      桥接的 state 根目录
  * @param {(message: string) => void} options.log
- * @param {object} options.deps          { registerPersona, unregisterPersona, registerPluginCommand, sendToQQ, hasSession, fetch, registerConsoleRoute, consoleBasePath, now, random }
+ * @param {object} options.deps          { registerPersona, unregisterPersona, registerPluginCommand, sendToQQ, hasSession, fetch, registerConsoleRoute, consoleBasePath, registerPluginActions, askAgent, agentSession, agentInfo, now, random }
  */
 export function createHostApi({ id, version, permissions, config, stateDir, log, deps }) {
   const granted = new Set(permissions);
@@ -90,6 +90,24 @@ export function createHostApi({ id, version, permissions, config, stateDir, log,
     ctx.persona = {
       register: (provider) => deps.registerPersona(provider, id),
       unregister: () => deps.unregisterPersona(id),
+    };
+  }
+
+  if (granted.has('action:register')) {
+    // Agent 工具：插件声明一组动作，内核校验它与清单 `actions` 段一致后登记进动作表，
+    // 于是它和其它工具一样出现在提示词、`/api/actions` 快照与控制台「命令」页里。
+    ctx.actions = {
+      register: (definition) => deps.registerPluginActions?.(definition, id),
+    };
+  }
+
+  if (granted.has('agent:ask')) {
+    // 通用 Agent 能力：一次性问答、多轮会话、只查不建。会话 id 只是诊断信息，
+    // 插件不能把它当句柄传回内核；preset 由内核转交桥接校验。
+    ctx.agent = {
+      ask: (text, options = {}) => deps.askAgent?.(id, text, options),
+      session: (options = {}) => deps.agentSession?.(id, options),
+      info: (key) => deps.agentInfo?.(id, key) ?? null,
     };
   }
 

@@ -8,13 +8,14 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { validateManifest, resolvePackageFile, KNOWN_HOOKS, PLUGIN_ID_RE } from './manifest.mjs';
+import { validateManifest, resolvePackageFile, KNOWN_HOOKS, PLUGIN_ID_RE, PROMPT_BLOCK_MAX_CHARS_LIMIT } from './manifest.mjs';
 import { applyPluginConfig } from './config-schema.mjs';
 import { normalizeConfig, LIMIT_SPECS } from './config.mjs';
 import { createAuditLog } from './audit.mjs';
 import { createPersonaRegistry } from './persona.mjs';
 import { createPromptBlockRegistry } from './prompt-blocks.mjs';
 import { createHostApi } from './host-api.mjs';
+import { registerPluginGroup, unregisterPlugin as unregisterPluginActions } from '../actions/registry.mjs';
 import { stageFromDirectory, stageFromZip, discardStaging, moveDirToTrash } from './install.mjs';
 // 段形状校验用中立段模块：插件 onOutbound 返回的段必须过同一道校验，
 // 否则插件可以用「改造出站」的名义把发不出去的段塞给适配器。
@@ -250,6 +251,7 @@ export async function createPluginKernel({ rootDir, builtinRoot = null, stateDir
       agentProviders: [],
       consoleRoutes: [],
       icon: null,
+      actions: [],
       config: config.plugins[id]?.config ?? {},
       updatedAt: null,
       stats: {
@@ -407,6 +409,80 @@ export async function createPluginKernel({ rootDir, builtinRoot = null, stateDir
     return { status };
   }
 
+  // ── 通用能力：Agent 调用（ctx.agent） ──────────────────────────────────────
+  // 一次 Agent 调用的文本上限：比一条消息大得多，但不允许把整份对话塞进去。
+  const AGENT_TEXT_MAX = 12000;
+
+  // Agent 调用按插件串行：一个插件同时只跑一个 turn，插件不用自己处理并发。
+  const agentBusy = new Map();
+  // activate 期间插件还没有 entry，正在构建的插件同样要允许调用 Agent。
+  const building = new Set();
+  // 动作表默认用核心注册表；测试与宿主都可以用 deps.actionRegistry 覆盖。
+  const actionRegistry = deps.actionRegistry ?? { registerPluginGroup, unregisterPlugin: unregisterPluginActions };
+
+  function enqueueAgent(pluginId, task) {
+    const previous = agentBusy.get(pluginId) ?? Promise.resolve();
+    const run = previous.then(task, task);
+    agentBusy.set(pluginId, run.then(() => {}, () => {}));
+    return run;
+  }
+
+  function assertActivePlugin(pluginId, capability) {
+    if (building.has(pluginId)) return entryById.get(pluginId) ?? null;
+    const entry = entryById.get(pluginId);
+    if (!entry || entry.status !== 'active') throw new Error(`插件 ${pluginId} 当前不是 active，不能调用 ${capability}`);
+    return entry;
+  }
+
+  function normalizeAgentText(text) {
+    const prompt = typeof text === 'string' ? text.trim() : '';
+    if (!prompt) throw new Error('Agent 文本不能为空');
+    if (prompt.length > AGENT_TEXT_MAX) throw new Error(`Agent 文本不超过 ${AGENT_TEXT_MAX} 字`);
+    return prompt;
+  }
+
+  /**
+   * `ctx.agent.ask()`：一次性问答。preset 原样交给桥接校验，内核不认识 preset 名。
+   */
+  async function askAgent(pluginId, text, options = {}) {
+    assertActivePlugin(pluginId, 'ctx.agent.ask');
+    if (typeof deps.askAgent !== 'function') throw new Error('桥接没有提供 Agent 能力');
+    const prompt = normalizeAgentText(text);
+    const label = typeof options?.label === 'string' ? options.label.trim().slice(0, 40) : '';
+    const timeoutMs = Math.max(1000, Math.min(300000, Number(options?.timeoutMs) || 120000));
+    const queued = agentBusy.has(pluginId);
+    const startedAt = Date.now();
+    try {
+      const result = await enqueueAgent(pluginId, () => deps.askAgent({ pluginId, label, text: prompt, timeoutMs, preset: options?.preset }));
+      audit.append('agent-ask', { plugin: pluginId, ok: true, ms: Date.now() - startedAt, chars: prompt.length, label, queued });
+      return { text: String(result?.text ?? '') };
+    } catch (error) {
+      audit.append('agent-ask', { plugin: pluginId, ok: false, ms: Date.now() - startedAt, chars: prompt.length, label, queued, reason: String(error?.message ?? error) });
+      throw error;
+    }
+  }
+
+  /**
+   * `ctx.agent.session()`：多轮会话。sessionId 只读（诊断 + 日志），插件不能拿它当句柄；
+   * 每轮 prompt 与 ask 共用同一个按插件串行的队列。
+   */
+  async function openAgentSession(pluginId, options = {}) {
+    assertActivePlugin(pluginId, 'ctx.agent.session');
+    if (typeof deps.agentSession !== 'function') throw new Error('桥接没有提供 Agent 能力');
+    const label = typeof options?.label === 'string' ? options.label.trim().slice(0, 40) : '';
+    const handle = await deps.agentSession({ pluginId, label, preset: options?.preset });
+    return {
+      sessionId: String(handle?.sessionId ?? ''),
+      preset: String(handle?.preset ?? ''),
+      workspace: handle?.workspace ?? null,
+      prompt: async (text, promptOptions = {}) => {
+        const prompt = normalizeAgentText(text);
+        return enqueueAgent(pluginId, () => handle.prompt(prompt, promptOptions));
+      },
+      close: () => handle.close(),
+    };
+  }
+
   async function disposeEntry(entry) {
     removeHookEntries(entry.id);
     if (entry.dispose) {
@@ -422,6 +498,7 @@ export async function createPluginKernel({ rootDir, builtinRoot = null, stateDir
     deps.commandRegistry?.unregisterPlugin?.(entry.id);
     promptBlockRegistry.unregisterPlugin(entry.id);
     deps.memoryRegistry?.unregisterPlugin?.(entry.id);
+    actionRegistry.unregisterPlugin?.(entry.id);
     unregisterTaskTypes(entry.id);
     deps.adapterRegistry?.unregisterPlugin?.(entry.id);
     // 插件提供的平台：先注销再 close。注销后新建的事件不会再路由到它，
@@ -454,6 +531,7 @@ export async function createPluginKernel({ rootDir, builtinRoot = null, stateDir
     entry.consoleRoutes = [];
     unregisterConsoleRoutes(entry.id);
     entry.consoleRoutes = [];
+    entry.actions = [];
     entry.hooks = [];
     if (entry.status === 'active') entry.status = 'stopped';
     entry.updatedAt = isoNow();
@@ -503,7 +581,7 @@ export async function createPluginKernel({ rootDir, builtinRoot = null, stateDir
       return { ok: false, error: '入口必须导出 activate(ctx)', manifest };
     }
 
-    const pending = { hooks: [], personas: [], commands: [], blocks: [], decorations: [], overrides: [], taskTypes: [], memories: [], adapters: [], transports: [], agentProviders: [], consoleRoutes: [] };
+    const pending = { hooks: [], personas: [], commands: [], blocks: [], decorations: [], overrides: [], taskTypes: [], memories: [], adapters: [], transports: [], agentProviders: [], consoleRoutes: [], actions: [] };
     const ctx = createHostApi({
       id: dirName,
       version: manifest.version,
@@ -562,6 +640,16 @@ export async function createPluginKernel({ rootDir, builtinRoot = null, stateDir
         listTransports: () => deps.transportRegistry?.list?.() ?? [],
         unregisterTransport: (pluginId) => deps.transportRegistry?.unregisterTransportsByOwner?.(pluginId) ?? [],
         registerConsoleRoute: (definition, pluginId) => registerPendingConsoleRoute(definition, pluginId, pending),
+        // 动作注册只登记声明，真正入表在 commit（那时才确定插件是 active）；
+        // 与清单 `actions` 段的一致性校验在 activate 之后统一做。
+        registerPluginActions: (definition, pluginId) => {
+          if (pending.actions.length) throw new Error('一个插件只能注册一个动作组');
+          pending.actions.push({ definition, pluginId });
+          return true;
+        },
+        askAgent: (pluginId, text, options) => askAgent(pluginId, text, options),
+        agentSession: (pluginId, options) => openAgentSession(pluginId, options),
+        agentInfo: (pluginId, key) => (typeof deps.agentInfo === 'function' ? deps.agentInfo(pluginId, key) : null),
         // Agent 平台直接进注册表（不在这里建连接层）：`createRuntime` 只在它被选为
         // 当前执行体时由 runtime.mjs 调一次，拿的是 `platforms.agents.<id>` 的活配置。
         registerAgentProvider: (definition, pluginId) => {
@@ -579,10 +667,13 @@ export async function createPluginKernel({ rootDir, builtinRoot = null, stateDir
     });
 
     let result;
+    building.add(dirName);
     try {
       result = await activate(ctx);
     } catch (error) {
       return { ok: false, error: `activate 失败: ${error?.message ?? error}`, manifest };
+    } finally {
+      building.delete(dirName);
     }
 
     let dispose = null;
@@ -641,7 +732,31 @@ export async function createPluginKernel({ rootDir, builtinRoot = null, stateDir
       return { ok: false, error: `插件提示词声明与实际注册不一致：${problems.join('；')}`, manifest };
     }
 
-    return { ok: true, status: 'active', builtin, dir: pluginDir, manifest, hooks: pending.hooks, personas: pending.personas, commands: pending.commands, blocks: pending.blocks, decorations: pending.decorations, overrides: pending.overrides, taskTypes: pending.taskTypes, memories: pending.memories, adapters: pending.adapters, transports: pending.transports, agentProviders: pending.agentProviders, consoleRoutes: pending.consoleRoutes, dispose };
+    // 动作组同理：清单里声明的 group/op 必须与运行时注册的一模一样，否则工具面会与
+    // 插件作者以为的不一致——宁可在激活时判失败，也不要静默少注册或多出一个工具。
+    const declaredActions = manifest.actions;
+    const registeredAction = pending.actions[0]?.definition ?? null;
+    if (declaredActions && !registeredAction) {
+      return { ok: false, error: '插件动作声明与实际注册不一致：清单声明了 actions 段但没注册', manifest };
+    }
+    if (!declaredActions && registeredAction) {
+      return { ok: false, error: '插件动作声明与实际注册不一致：注册了动作组但清单没有 actions 段', manifest };
+    }
+    if (declaredActions && registeredAction) {
+      const actionProblems = [];
+      if (registeredAction.key !== declaredActions.key) {
+        actionProblems.push(`组名 ${registeredAction.key ?? '(空)'} 与清单的 ${declaredActions.key} 不一致`);
+      }
+      const declaredOps = new Set(declaredActions.ops.map((item) => item.op));
+      const registeredOps = new Set((registeredAction.ops ?? []).map((item) => item.op));
+      for (const op of declaredOps) if (!registeredOps.has(op)) actionProblems.push(`声明了动作 ${op} 但没注册`);
+      for (const op of registeredOps) if (!declaredOps.has(op)) actionProblems.push(`注册了未声明的动作 ${op}`);
+      if (actionProblems.length) {
+        return { ok: false, error: `插件动作声明与实际注册不一致：${actionProblems.join('；')}`, manifest };
+      }
+    }
+
+    return { ok: true, status: 'active', builtin, dir: pluginDir, manifest, hooks: pending.hooks, personas: pending.personas, commands: pending.commands, blocks: pending.blocks, decorations: pending.decorations, overrides: pending.overrides, taskTypes: pending.taskTypes, memories: pending.memories, adapters: pending.adapters, transports: pending.transports, agentProviders: pending.agentProviders, consoleRoutes: pending.consoleRoutes, actions: pending.actions, dispose };
   }
 
   /** 提交实例：替换元数据、挂钩子、注册 provider。调用前必须已经 dispose 旧实例。 */
@@ -663,6 +778,7 @@ export async function createPluginKernel({ rootDir, builtinRoot = null, stateDir
     entry.transports = [];
     entry.agentProviders = [];
     entry.consoleRoutes = [];
+    entry.actions = [];
     entry.dir = desc.dir ?? null;
     entry.icon = desc.manifest?.files?.icon ? iconDataUrl(desc.dir, desc.manifest.files.icon) : null;
     entry.dispose = desc.dispose ?? null;
@@ -686,6 +802,16 @@ export async function createPluginKernel({ rootDir, builtinRoot = null, stateDir
           if (registered) entry.commands.push(definition.name);
         } catch (error) {
           logLine(`⚠️ [plugins] ${entry.id} 注册命令 ${definition?.name ?? '?'} 失败：${error?.message ?? error}`);
+        }
+      }
+      for (const { definition, pluginId } of desc.actions ?? []) {
+        try {
+          const registered = actionRegistry.registerPluginGroup?.(pluginId, definition);
+          if (registered) entry.actions.push(registered.key);
+        } catch (error) {
+          // 与 transport 同处置：id 冲突拒绝注册并留审计，插件其余部分照常跑。
+          audit.append('action-denied', { plugin: pluginId, group: definition?.key ?? null, reason: String(error?.message ?? error) });
+          logLine(`⚠️ [plugins] ${entry.id} 注册动作组 ${definition?.key ?? '?'} 失败：${error?.message ?? error}`);
         }
       }
       for (const { definition, pluginId } of desc.blocks ?? []) {
@@ -817,6 +943,7 @@ export async function createPluginKernel({ rootDir, builtinRoot = null, stateDir
       decorations: [...(entry.decorations ?? [])],
       overrides: [...(entry.overrides ?? [])],
       taskTypes: [...(entry.taskTypes ?? [])],
+      actions: [...(entry.actions ?? [])],
       transports: [...(entry.transports ?? [])],
       agentProviders: [...(entry.agentProviders ?? [])],
       updatedAt: entry.updatedAt,
@@ -959,6 +1086,31 @@ export async function createPluginKernel({ rootDir, builtinRoot = null, stateDir
       if (result.ok && result.value !== undefined) results.push({ id, value: result.value });
     }
     return results;
+  }
+
+  /**
+   * 唤醒前的记忆加工：`onBeforeWake` 只处理注入什么，不处理放在哪。
+   * 链式执行，后一个插件拿到前一个改过的文本；抛错/超时保留上一步的结果。
+   * 返回 `{ text, changedBy }`，`text` 为空表示这段不注入了。
+   */
+  async function beforeWake(payload) {
+    const list = [...(hookIndex.get('onBeforeWake') ?? [])];
+    let text = typeof payload?.text === 'string' ? payload.text : '';
+    let changedBy = null;
+    for (const { id, handler } of list) {
+      const result = await invokeHook('onBeforeWake', id, handler, { ...payload, text });
+      if (!result.ok || result.value === undefined || result.value === null) continue;
+      const value = result.value;
+      if (typeof value === 'string') {
+        if (value !== text) { text = value; changedBy = id; }
+        continue;
+      }
+      if (typeof value === 'object' && typeof value.text === 'string' && value.text !== text) {
+        text = value.text;
+        changedBy = id;
+      }
+    }
+    return { text: String(text ?? '').slice(0, PROMPT_BLOCK_MAX_CHARS_LIMIT), changedBy };
   }
 
   /**
@@ -1384,6 +1536,7 @@ export async function createPluginKernel({ rootDir, builtinRoot = null, stateDir
     notify,
     decorateReply,
     decorateOutbound,
+    beforeWake,
     filterInbound,
     personaResolve,
     personaProvider,

@@ -60,15 +60,16 @@ builtin-plugins/<id>/          # 或 plugins/<id>/
 | `files.icon` | `.svg/.png/.jpg/.jpeg/.webp`，≤32 KiB |
 | `files.detail` | `.md/.markdown`，≤256 KiB |
 | `files.console` | `.html`，声明了就要申请 `console:page` |
-| `permissions` | 表见 §4，只认 13 个字符串 |
-| `hooks` | 只认 `onInbound`、`onReplyDecorate`、`onAfterSend`、`onOutbound`、`onShutdown` |
-| `configSchema` | `type: "object"` + 标量属性；类型只有 string/number/integer/boolean/array/enum |
+| `permissions` | 表见 §4，只认 15 个字符串 |
+| `hooks` | 只认 `onInbound`、`onReplyDecorate`、`onAfterSend`、`onOutbound`、`onBeforeWake`、`onShutdown` |
+| `configSchema` | `type: "object"` + 标量或一层嵌套对象属性；类型只有 string/number/integer/boolean/array/enum/object |
+| `actions` | 可选动作组：`{ key, label, ops[] }`；`key` 是 `^[a-z][a-z0-9_]{1,31}$` 且全局唯一，`ops` 1–20 个且不重复；声明即要求 `action:register`，必须与 `ctx.actions.register` 的注册一模一样 |
 | `ui.menus` | 声明了就要有 `files.console` + `console:page`；`group` ∈ `admin`/`chat`/`ext`，`order` 0–9999，`label` 1–12 字，≤4 条 |
 | `prompt` | `blocks`/`decorates`/`overrides`，必须与 `ctx.prompt` 的实际注册一一对应 |
 
 未知顶层键、未知权限、`apiVersion` 不是 2、`files` 指向不存在的文件，都让该插件成为 `invalid`：其它插件照常运行，控制台显示原因。
 
-## 4 权限（13 项，代码里只认这些字符串）
+## 4 权限（15 项，代码里只认这些字符串）
 
 | 权限 | 换来的 `ctx` 能力 |
 | --- | --- |
@@ -84,6 +85,8 @@ builtin-plugins/<id>/          # 或 plugins/<id>/
 | `adapter:provide` | `ctx.adapters.register` |
 | `transport:provide` | `ctx.transport.register` |
 | `agent:provide` | `ctx.agentPlatforms.register` |
+| `agent:ask` | `ctx.agent.ask/session/info`（桥接的 Agent 调用，见 §9） |
+| `action:register` | `ctx.actions.register`（Agent 工具，见 §9） |
 | `console:page` | `ctx.console.route` + `files.console` + `ui.menus` |
 
 没申请的权限，对应属性**根本不存在**（越权调用是 `TypeError`，不是静默失败）。
@@ -106,6 +109,7 @@ builtin-plugins/<id>/          # 或 plugins/<id>/
 | `onReplyDecorate` | 回复发出去之前 | 是：返回字符串或 `{ text }`，`{ drop: true }` 停止发送 |
 | `onAfterSend` | 发送完成 | 否（只读） |
 | `onOutbound` | 出站段降级之前 | 是：返回段数组或 `{ segments }`，段会过 `normalizeSegments` |
+| `onBeforeWake` | 唤醒前、人格正文注入之后 | 是：返回字符串或 `{ text }`；链式，`text` 为空表示不注入；结果截到 20000 字 |
 | `onShutdown` | 内核关机 | 否 |
 
 链式钩子按插件 id 字典序执行，上一步的返回值是下一步的输入；单次超时 `limits.hookTimeoutMs`，超时记审计并继续主链。
@@ -113,7 +117,8 @@ builtin-plugins/<id>/          # 或 plugins/<id>/
 ## 7 `ctx`
 
 - 身份与环境：`ctx.id` / `ctx.version` / `ctx.log` / `ctx.config`（深冻结）/ `ctx.now` / `ctx.random`。
-- 内容面：`ctx.prompt`、`ctx.persona`、`ctx.memory`、`ctx.commands`、`ctx.scheduler`、`ctx.adapters`、`ctx.transport`、`ctx.agentPlatforms`。
+- 内容面：`ctx.prompt`、`ctx.persona`、`ctx.memory`、`ctx.commands`、`ctx.scheduler`、`ctx.adapters`、`ctx.transport`、`ctx.agentPlatforms`、`ctx.actions`、`ctx.agent`。
+- 插件提示词块进的是宿主同一个注册表（`deps.promptBlocks`）：控制台「注入块」页能看到、唤醒时才会真的渲染。
 - 出站：`ctx.message.send(key, payload, options)` —— `payload` 只接受字符串、单个段或段数组；准入、段校验、降级、`onOutbound` 在内核里做完才发出去。
 - 网络：`ctx.http.requestJson(url, options)` —— 只允许 http(s)，拒链路本地与云元数据地址，超时 200–10000 ms，响应体上限 256 KiB，`304` 返回 `{ status: 304, etag, json: null }`。
 - 页面接口：`ctx.console.route({ method, path, handler })` —— `path` 以 `/` 开头，挂在 `/plugin-api/<id><path>`；`handler({ query, body, headers })` 返回 `{ json }` / `{ text }` / `{ status }`。
@@ -129,7 +134,21 @@ builtin-plugins/<id>/          # 或 plugins/<id>/
 
 插件声明了 `ui.menus` 时，侧栏会在对应分组多一个入口，点进去是 `#ext/<id>` 整页 iframe；详情页的「界面」标签是同一页。
 
-## 9 安装、卸载、来源
+## 9 通用能力：Agent 工具与 Agent 调用
+
+**Agent 工具（`action:register`）**：插件在 `activate` 里调 `ctx.actions.register({ key, label, ops })` 声明一组工具，内核校验它与清单 `actions` 段完全一致后登记进 `src/actions/registry.mjs` 的插件表；工具和其它核心工具一样进提示词与 `/api/actions` 快照。一个插件最多一个组，`key` 不能与核心组或其他插件重名（冲突只拒绝该组、写 `action-denied` 审计，插件其余部分照常跑）。op 的 `params` 用项目同一份 zod 实例，`requires` 引用平台 `platform.yml` 声明的能力位。
+
+**Agent 调用（`agent:ask`）**：`ctx.agent` 三层，全部按插件串行（同一插件的调用排队，不同插件互不影响）：
+
+| API | 说明 |
+| --- | --- |
+| `ask(text, { label, timeoutMs })` | 一次性问答，返回 `{ text }`；文本 ≤12000 字，超时默认 120000 ms |
+| `session({ label, preset })` | 多轮会话，返回 `{ sessionId, preset, workspace, prompt(text), close() }`；`sessionId` 只读（诊断用） |
+| `info(key)` | 只查该会话当前绑定的信息，不建会话 |
+
+`preset` 由桥接按 `resolvePresetName` 严格校验，未知即报错；每次调用写 `agent-ask` 审计（`ok`/`ms`/`chars`/`label`/`queued`）。
+
+## 10 安装、卸载、来源
 
 1. 落 `state/_staging/stage-<随机>/`。
 2. 读清单、校验 id 与目录名。
@@ -138,14 +157,14 @@ builtin-plugins/<id>/          # 或 plugins/<id>/
 
 卸载：插件目录与 `state/plugins/<id>/` 一起进 `state/_trash/<id>-<ts>/`（运行数据在 `data/` 子目录）；内置插件拒绝卸载。
 
-## 10 审计
+## 11 审计
 
-`state/plugins/audit.jsonl`，事件闭集：`activate`、`error`、`timeout`、`deactivate`、`enable`、`disable`、`enable-failed`、`reload`、`reload-failed`、`install`、`uninstall`、`inbound-denied`、`outbound-denied`、`console-denied`。5 MB 轮转、保留 3 份。
+`state/plugins/audit.jsonl`，事件闭集：`activate`、`error`、`timeout`、`deactivate`、`enable`、`disable`、`enable-failed`、`reload`、`reload-failed`、`install`、`uninstall`、`inbound-denied`、`outbound-denied`、`console-denied`、`action-denied`、`agent-ask`。5 MB 轮转、保留 3 份。
 
-## 11 验收与回归
+## 12 验收与回归
 
 `npm run test:plugin` 覆盖：清单与提示词声明（`test-manifest-prompt`）、内核装配与钩子（`test-plugin-kernel`）、安装/卸载/来源（`test-plugin-install`）、配置表单（`test-plugin-config-schema`）、出站接管（`test-transport-plugin`）、Agent provider（`test-agent-provider`）、两个内置插件。全量回归见 `npm run test:audit`。
 
-## 12 明确不做
+## 13 明确不做
 
 插件市场与远端来源（阶段③）、插件级权限之外的沙箱、插件安装 npm 依赖、多 provider 竞争、任意事件总线、插件自建导航分组或注入任意 HTML。

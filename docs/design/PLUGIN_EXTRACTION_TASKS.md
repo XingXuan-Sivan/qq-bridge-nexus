@@ -12,15 +12,15 @@
 
 ## 1 批次
 
-### X1 内核通用能力（5 步）
+### X1 内核通用能力（5 步，已完成）
 
-1. `manifest.mjs`：`API_VERSION` 升到 2、`KNOWN_HOOKS` 加 `onBeforeWake`、新增 `actions` 段校验、`KNOWN_PERMISSIONS` 加 `agent:ask` 与 `action:register`。
-2. `host-api.mjs`：`ctx.agent.ask`（校验、串行、超时、错误码）与 `ctx.actions.register`（形状与清单一致性校验）。
-3. `src/actions/registry.mjs`：plugin 来源（`registerPluginGroup`/`unregisterPlugin`/order 300），`kernel.disposeEntry` 调用注销。
-4. `kernel.mjs`：`onBeforeWake` 钩子派发；`bridge.js` 的 `deps` 补 `promptBlocks`、`askAgent`、`agentSession`（后者先实现最小面：按 key 建内部会话、返回只读的 sessionId/preset/workspace、支持 `prompt` 与 `close`）。
-5. `config-schema.mjs`：一层嵌套；`test-plugin-{kernel,config-schema,manifest}` 补例。
+1. ✅ `manifest.mjs`：`KNOWN_HOOKS` 加 `onBeforeWake`、新增 `actions` 段校验（`{key,label,ops}`）、`KNOWN_PERMISSIONS` 加 `agent:ask` 与 `action:register`。`API_VERSION` 阶段① 已是 2，本批无需改。
+2. ✅ `host-api.mjs`：`ctx.agent.ask/session/info`、`ctx.actions.register`（按权限裁剪）。
+3. ✅ `src/actions/registry.mjs`：plugin 来源（`registerPluginGroup`/`unregisterPlugin`/order 300），`kernel.disposeEntry` 调用注销。
+4. ✅ `kernel.mjs`：`onBeforeWake` 派发与 `beforeWake` 导出；清单与注册双向一致性校验；Agent 调用按插件串行（`enqueueAgent`）、审计 `agent-ask`；`bridge.js` 的 `deps` 补 `promptBlocks`（修掉插件块无渲染出口）与 `actionRegistry`。
+5. ✅ `config-schema.mjs`：一层嵌套 object；`test-plugin-kernel` 新增 8 例（共 35 例）、`test-plugin-config-schema` 新增嵌套用例（5 例）。
 
-**验收**：新增 5 项能力各有测试；全量审计绿；`PLUGIN_KERNEL.md` 权限/钩子/actions 三节已改。
+**验收结果**：`test-plugin-kernel` 35/35、`test-plugin-config-schema` 5/5、全量审计绿；`PLUGIN_KERNEL.md` 权限/钩子/actions/ctx/通用能力五节已改。
 
 ### X2 `memory` 插件（4 步）
 
@@ -77,9 +77,13 @@
 | D-6 | 两套记忆可同时开启 | 接受，不强制互斥；提示词出现两段 | 已定 |
 | D-7 | 插件测试放哪 | 放 `scripts/`，import `../builtin-plugins/...`；不随插件分发 | 已定 |
 | D-8 | 提示词金样与台账变化 | 块 id 改名导致金样失效，同批更新；台账按名记账，旧记录自然失效 | 已定 |
-| D-9 | `apiVersion` 是否升 | 升到 2：新增 `actions` 段与 `onBeforeWake`，不做双版本支持 | 已定（用户确认） |
+| D-9 | `apiVersion` 是否升 | 必须是 2：`actions` 段与 `onBeforeWake` 都是 2 的内容，不认 1（阶段① 已把 `API_VERSION` 定在 2，本批只补字段，不需要再改版本号） | 已定（用户确认） |
 | D-10 | 插件是否需要会话 id 与 preset | 需要：`ctx.agent` 提供 `ask` / `session` / `info` 三层，`sessionId` 只读、preset 可显式指定但由桥接严格校验 | 已定（用户确认） |
 | D-11 | 插件页面样式是否代码层禁止 | 不禁止：复用系统组件与样式是**规范**，允许插件自建 class/样式，只要求不重定义设计变量、不复制既有组件样式 | 已定（用户确认） |
+| D-12 | 清单 `actions` 段的组名字段 | 统一用 `key`（与 `src/actions/registry.mjs` 的 `normalizeGroup` 一致），不叫 `group`，避免与「组」的 UI 概念混淆 | 已定，进规格 §2.2 |
+| D-13 | 插件没传 `deps.actionRegistry` 时动作注册失效 | 内核自己兜底：`deps.actionRegistry ?? { registerPluginGroup, unregisterPlugin }`，`registerPluginActions` 仍要求恰好一个组 | 已定，进规格 §2.4 |
+| D-14 | 桥接侧 `askAgent`/`agentSession` 真实实现 | X1 只完成内核面与桩测试；桥接的 Agent 实现随 X4（soulkit 写回、黑话提炼）落地，X4 之前声明 `agent:ask` 的插件在运行期拿不到可用的 `ctx.agent` | 已定，X4 收口 |
+| D-15 | 内核与清单的动作一致性校验失败处理 | 整个插件判 `invalid`（与提示词块同一规矩），不是只丢动作 | 已定 |
 
 ## 3 未决问题
 

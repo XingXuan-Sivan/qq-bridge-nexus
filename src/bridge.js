@@ -140,7 +140,7 @@ import {
   pickPermission,
   resolvePermission,
 } from './session/permission.mjs';
-import { resolve as resolveActions, snapshot as actionSnapshot } from './actions/registry.mjs';
+import { resolve as resolveActions, snapshot as actionSnapshot, registerPluginGroup as registerPluginActionGroup, unregisterPlugin as unregisterPluginActions } from './actions/registry.mjs';
 import { promptProjection, toolSpecs } from './actions/project.mjs';
 
 // 动作注册表是动作的唯一事实来源：提示词清单、工具面、端点闸门、控制台快照都问它。
@@ -2544,6 +2544,10 @@ let mediaSweepTimer = null;
         adapterRegistry,
         transportRegistry,
         agentRegistry: agentProviderRegistry,
+        // 插件注入块与核心块共用同一张表，否则注册了也没有渲染出口。
+        promptBlocks: corePromptBlocks,
+        // 插件 Agent 工具进同一张动作表：工具面、提示词、控制台三处都从它派生。
+        actionRegistry: { registerPluginGroup: registerPluginActionGroup, unregisterPlugin: unregisterPluginActions },
         // 插件出站只给中立段；准入、段校验、降级、onOutbound 都在 sendAction 里。
         sendMessage: (key, segments, opts) => sendPluginMessage(key, segments, opts),
         hasSession: (key) => sessions.has(key),

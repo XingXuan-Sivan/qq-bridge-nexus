@@ -10,7 +10,7 @@ import { PROMPT_BLOCK_ID_RE, PROMPT_BLOCK_PROFILES, PROMPT_BLOCK_TIMINGS } from 
 
 export const API_VERSION = 2;
 
-// 权限名一律 <域>:<动作>；代码里只认这 13 个字符串，没有别名表。
+// 权限名一律 <域>:<动作>；代码里只认这 15 个字符串，没有别名表。
 export const KNOWN_PERMISSIONS = Object.freeze([
   'state:store',
   'http:request',
@@ -24,18 +24,26 @@ export const KNOWN_PERMISSIONS = Object.freeze([
   'adapter:provide',
   'transport:provide',
   'agent:provide',
+  'agent:ask',
+  'action:register',
   'console:page',
 ]);
 
 // 钩子只做「通知与改造」；往提示词里加内容一律走 prompt 段（块 / 修饰 / 覆盖），
-// 因为只有那三样能被单独关掉、单独限额、随卸载撤销。
-export const KNOWN_HOOKS = Object.freeze(['onInbound', 'onReplyDecorate', 'onAfterSend', 'onOutbound', 'onShutdown']);
+// 因为只有那三样能被单独关掉、单独限额、随卸载撤销。`onBeforeWake` 只该返回加工后的
+// 记忆文本（插件自己的检索、缓存、超时都在里面），不改变块的结构。
+export const KNOWN_HOOKS = Object.freeze(['onInbound', 'onBeforeWake', 'onReplyDecorate', 'onAfterSend', 'onOutbound', 'onShutdown']);
 
 // 插件的提示词声明能写多少字。上限是「一块」的量级，不是整份提示词。
 export const PROMPT_BLOCK_MAX_CHARS_LIMIT = 20000;
 
-const TOP_LEVEL_KEYS = ['id', 'name', 'version', 'apiVersion', 'description', 'tags', 'files', 'permissions', 'hooks', 'configSchema', 'prompt', 'ui'];
+const TOP_LEVEL_KEYS = ['id', 'name', 'version', 'apiVersion', 'description', 'tags', 'files', 'permissions', 'hooks', 'configSchema', 'prompt', 'actions', 'ui'];
 const FILE_SLOTS = ['main', 'icon', 'detail', 'console'];
+// 动作组/动作名与 `src/actions/registry.mjs` 的约束一致：插件工具在外观与调用方式上
+// 与核心工具没有分别，只是来源不同。
+const ACTION_GROUP_RE = /^[a-z][a-z0-9_]{1,31}$/;
+const ACTION_OP_RE = /^[a-z][a-z0-9_]{1,39}$/;
+const ACTION_OPS_MAX = 20;
 const ICON_EXTS = ['.svg', '.png', '.jpg', '.jpeg', '.webp'];
 const ICON_MAX_BYTES = 32 * 1024;
 const DETAIL_EXTS = ['.md', '.markdown'];
@@ -248,6 +256,61 @@ function normalizeUi(raw, files, permissions, fail) {
 }
 
 /**
+ * `actions` 段：一个插件最多注册一个动作组，组里若干动作，运行时注册必须与这里一一对应。
+ * 声明只是「工具会出现在提示词与平台动作表里」，真正能不能调由 `requires` 的能力位决定。
+ */
+function normalizeActionsSection(raw, permissions, fail) {
+  if (raw === undefined) return null;
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) { fail('actions 必须是对象'); return null; }
+  for (const key of Object.keys(raw)) {
+    if (!['key', 'label', 'ops'].includes(key)) fail(`actions 不支持 ${key}`);
+  }
+  const group = typeof raw.key === 'string' ? raw.key.trim() : '';
+  if (!ACTION_GROUP_RE.test(group)) fail('actions.key 必须是 2–32 位小写字母/数字/下划线，且以字母开头');
+  const label = raw.label === undefined ? '' : raw.label;
+  if (typeof label !== 'string' || label.length > 60) fail('actions.label 不超过 60 字');
+
+  if (!Array.isArray(raw.ops) || raw.ops.length === 0) {
+    fail('actions.ops 必须是非空数组');
+    return null;
+  }
+  if (raw.ops.length > ACTION_OPS_MAX) fail(`actions.ops 最多 ${ACTION_OPS_MAX} 个`);
+
+  const ops = [];
+  const seen = new Set();
+  for (const [index, item] of raw.ops.entries()) {
+    const at = `actions.ops[${index}]`;
+    if (!item || typeof item !== 'object' || Array.isArray(item)) { fail(`${at} 必须是对象`); continue; }
+    for (const key of Object.keys(item)) {
+      if (!['op', 'label', 'requires', 'description'].includes(key)) fail(`${at} 不支持 ${key}`);
+    }
+    const op = typeof item.op === 'string' ? item.op.trim() : '';
+    if (!ACTION_OP_RE.test(op)) { fail(`${at}.op 必须是 2–40 位小写字母/数字/下划线，且以字母开头`); continue; }
+    if (seen.has(op)) { fail(`${at}.op "${op}" 重复声明`); continue; }
+    seen.add(op);
+    const opLabel = item.label === undefined ? '' : item.label;
+    if (typeof opLabel !== 'string' || opLabel.length > 40) fail(`${at}.label 不超过 40 字`);
+    const description = item.description === undefined ? '' : item.description;
+    if (typeof description !== 'string' || description.length > 200) fail(`${at}.description 不超过 200 字`);
+    const requires = [];
+    if (item.requires !== undefined) {
+      if (!Array.isArray(item.requires) || item.requires.some((flag) => typeof flag !== 'string' || !flag.trim())) {
+        fail(`${at}.requires 必须是字符串数组`);
+      } else {
+        for (const flag of item.requires) {
+          const value = flag.trim();
+          if (!requires.includes(value)) requires.push(value);
+        }
+      }
+    }
+    ops.push(Object.freeze({ op, label: opLabel, description, requires: Object.freeze(requires) }));
+  }
+
+  if (!permissions.includes('action:register')) fail('actions 段声明了动作，但没有申请 action:register 权限');
+  return Object.freeze({ key: group, label, ops: Object.freeze(ops) });
+}
+
+/**
  * @param {unknown} raw plugin.json 解析后的对象
  * @param {string} dirName 插件目录名（必须与 id 一致）
  * @param {string} dir 插件目录绝对路径（`files` 指针要 stat 真实文件）
@@ -322,6 +385,7 @@ export function validateManifest(raw, dirName, dir) {
     fail('prompt 段声明了块，但没有申请 prompt:provide 权限');
   }
   const ui = normalizeUi(raw.ui, files, permissions, fail);
+  const actions = normalizeActionsSection(raw.actions, permissions, fail);
 
   const schemaResult = normalizeConfigSchema(raw.configSchema);
   if (!schemaResult.ok) {
@@ -345,6 +409,7 @@ export function validateManifest(raw, dirName, dir) {
       hooks: Object.freeze([...new Set(hooks)]),
       configSchema: schemaResult.schema,
       prompt,
+      actions,
       ui,
     }),
   };

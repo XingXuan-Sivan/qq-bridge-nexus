@@ -1,8 +1,9 @@
 // 插件配置 schema（plugin.json 的可选 configSchema）。
 //
-// 只支持控制台表单需要的那一小撮 JSON Schema：object + 标量属性 + 枚举 + 数组。
+// 只支持控制台表单需要的那一小撮 JSON Schema：object + 标量属性 + 枚举 + 数组，
+// 对象可以再套一层对象（记忆/黑话这类插件按域分组配置，扁平化会让字段名变成 `inject.maxChars` 这种拼串）。
 // 不引入完整 JSON Schema 依赖——插件清单是启动路径，宁可小而可预测，也不要半套校验。
-const SUPPORTED_TYPES = new Set(['string', 'number', 'integer', 'boolean', 'array']);
+const SUPPORTED_TYPES = new Set(['string', 'number', 'integer', 'boolean', 'array', 'object']);
 
 const isPlainObject = (value) => Boolean(value) && typeof value === 'object' && !Array.isArray(value);
 
@@ -11,6 +12,8 @@ const clone = (value) => (value === undefined ? undefined : JSON.parse(JSON.stri
 function fail(errors, path, message) {
   errors.push(path ? `${path}: ${message}` : message);
 }
+
+const KEY_RE = /^[A-Za-z_][A-Za-z0-9_-]{0,63}$/;
 
 function normalizeProperty(path, raw, errors) {
   if (!isPlainObject(raw)) {
@@ -39,6 +42,33 @@ function normalizeProperty(path, raw, errors) {
   }
   if (raw.enum !== undefined) property.enum = raw.enum.map((value) => clone(value));
   if (raw.format === 'textarea') property.format = 'textarea';
+  if (type === 'object') {
+    if (!isPlainObject(raw.properties)) {
+      fail(errors, path, 'object 必须声明 properties');
+      return null;
+    }
+    const nested = {};
+    for (const [key, value] of Object.entries(raw.properties)) {
+      if (!KEY_RE.test(key)) { fail(errors, `${path}.${key}`, '字段名不合法'); continue; }
+      const child = normalizeProperty(`${path}.${key}`, value, errors);
+      if (child) nested[key] = child;
+    }
+    property.properties = nested;
+    const nestedRequired = raw.required === undefined ? [] : raw.required;
+    if (!Array.isArray(nestedRequired) || nestedRequired.some((key) => typeof key !== 'string' || !key)) {
+      fail(errors, path, 'required 必须是字符串数组');
+    } else {
+      for (const key of nestedRequired) {
+        if (!nested[key]) fail(errors, path, `required 引用了未声明字段 "${key}"`);
+      }
+      property.required = [...new Set(nestedRequired)];
+    }
+    if (raw.additionalProperties !== undefined && typeof raw.additionalProperties !== 'boolean') {
+      fail(errors, path, 'additionalProperties 必须是布尔值');
+    }
+    property.additionalProperties = raw.additionalProperties !== false;
+    return property;
+  }
   if (type === 'array') {
     if (raw.items === undefined) {
       fail(errors, path, 'array 必须声明 items');
@@ -86,7 +116,7 @@ export function normalizeConfigSchema(raw) {
   }
   const properties = {};
   for (const [key, value] of Object.entries(raw.properties)) {
-    if (!/^[A-Za-z_][A-Za-z0-9_-]{0,63}$/.test(key)) {
+    if (!KEY_RE.test(key)) {
       errors.push(`configSchema.properties.${key}: 字段名不合法`);
       continue;
     }
@@ -142,12 +172,62 @@ function checkValue(value, property, path, errors) {
     if (property.maximum !== undefined && value > property.maximum) fail(errors, path, `不能大于 ${property.maximum}`);
     return;
   }
+  if (type === 'object') {
+    if (!isPlainObject(value)) { fail(errors, path, '必须是对象'); return; }
+    for (const [key, child] of Object.entries(property.properties)) {
+      if (value[key] === undefined) {
+        if (property.required.includes(key)) fail(errors, path, `缺少必填项 ${key}`);
+        continue;
+      }
+      checkValue(value[key], child, `${path}.${key}`, errors);
+    }
+    if (!property.additionalProperties) {
+      for (const key of Object.keys(value)) {
+        if (!property.properties[key]) fail(errors, `${path}.${key}`, '未声明的配置项');
+      }
+    }
+    return;
+  }
   if (type === 'array') {
     if (!Array.isArray(value)) { fail(errors, path, '必须是数组'); return; }
     if (property.minItems !== undefined && value.length < property.minItems) fail(errors, path, `至少 ${property.minItems} 项`);
     if (property.maxItems !== undefined && value.length > property.maxItems) fail(errors, path, `最多 ${property.maxItems} 项`);
     value.forEach((item, index) => checkValue(item, property.items, `${path}[${index}]`, errors));
   }
+}
+
+/**
+ * 单值落地：填默认值、校验、深拷贝。对象递归，其余交给 `checkValue`。
+ * 返回 `undefined` 表示「这一项不该出现在结果里」（缺省且没有默认值）。
+ */
+function applyProperty(property, input, path, errors, required) {
+  if (property.type === 'object') {
+    const source = input === undefined || input === null ? {} : input;
+    if (!isPlainObject(source)) { fail(errors, path, '必须是对象'); return undefined; }
+    const value = {};
+    for (const [key, child] of Object.entries(property.properties)) {
+      const next = applyProperty(child, source[key], `${path}.${key}`, errors, property.required.includes(key));
+      if (next !== undefined) value[key] = next;
+    }
+    if (!property.additionalProperties) {
+      for (const key of Object.keys(source)) {
+        if (!property.properties[key]) fail(errors, `${path}.${key}`, '未声明的配置项');
+      }
+    } else {
+      for (const [key, item] of Object.entries(source)) {
+        if (!property.properties[key]) value[key] = clone(item);
+      }
+    }
+    return value;
+  }
+  if (input === undefined) {
+    if (property.default !== undefined) return clone(property.default);
+    if (required) fail(errors, path, '必填项不能为空');
+    return undefined;
+  }
+  const before = errors.length;
+  checkValue(input, property, path, errors);
+  return errors.length === before ? clone(input) : undefined;
 }
 
 /** 按 schema 填默认值、校验类型/范围；没有 schema 的插件原样透传。 */
@@ -158,15 +238,8 @@ export function applyPluginConfig(schema, raw) {
   if (!isPlainObject(source)) return { ok: false, errors: ['插件配置必须是对象'], value: {} };
   const value = {};
   for (const [key, property] of Object.entries(schema.properties)) {
-    const input = source[key];
-    if (input === undefined) {
-      if (property.default !== undefined) value[key] = clone(property.default);
-      else if (schema.required.includes(key)) fail(errors, key, '必填项不能为空');
-      continue;
-    }
-    const before = errors.length;
-    checkValue(input, property, key, errors);
-    if (errors.length === before) value[key] = clone(input);
+    const next = applyProperty(property, source[key], key, errors, schema.required.includes(key));
+    if (next !== undefined) value[key] = next;
   }
   if (!schema.additionalProperties) {
     for (const key of Object.keys(source)) {

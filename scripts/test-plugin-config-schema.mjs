@@ -24,7 +24,7 @@ const manifest = (extra = {}) => ({
   permissions: [], hooks: [], description: '', ...extra,
 });
 
-test('normalizeConfigSchema 接受支持的子集，拒绝未知类型', () => {
+test('normalizeConfigSchema 接受支持的子集，拒绝没有 properties 的对象', () => {
   const ok = normalizeConfigSchema(schema());
   assert.equal(ok.ok, true);
   assert.equal(ok.schema.properties.timeoutMs.default, 900);
@@ -33,7 +33,47 @@ test('normalizeConfigSchema 接受支持的子集，拒绝未知类型', () => {
 
   const bad = normalizeConfigSchema({ type: 'object', properties: { x: { type: 'object' } } });
   assert.equal(bad.ok, false);
-  assert.match(bad.errors.join(), /不支持的 type/);
+  assert.match(bad.errors.join(), /object 必须声明 properties/);
+
+  const unknown = normalizeConfigSchema({ type: 'object', properties: { x: { type: 'null' } } });
+  assert.equal(unknown.ok, false);
+  assert.match(unknown.errors.join(), /不支持的 type/);
+});
+
+test('configSchema 支持一层嵌套 object：默认值、必填与边界', () => {
+  const nested = {
+    type: 'object',
+    properties: {
+      inject: {
+        type: 'object',
+        properties: {
+          provider: { type: 'string' },
+          maxChars: { type: 'integer', default: 2400, minimum: 0, maximum: 20000 },
+        },
+        required: ['provider'],
+        additionalProperties: false,
+      },
+    },
+    additionalProperties: false,
+  };
+  const normalized = normalizeConfigSchema(nested);
+  assert.equal(normalized.ok, true, normalized.errors.join('；'));
+  assert.deepEqual(normalized.schema.properties.inject.required, ['provider']);
+  assert.equal(normalized.schema.properties.inject.properties.maxChars.default, 2400);
+
+  // 必填缺失：报在嵌套路径上，不是顶层。
+  const missing = applyPluginConfig(normalized.schema, {});
+  assert.equal(missing.ok, false);
+  assert.match(missing.errors.join('\n'), /^inject\.provider: 必填项不能为空/m);
+
+  // 默认值落进嵌套层；多余键按 additionalProperties 拒绝。
+  const filled = applyPluginConfig(normalized.schema, { inject: { provider: 'local-digest' } });
+  assert.equal(filled.ok, true, filled.errors.join('；'));
+  assert.deepEqual(filled.value, { inject: { provider: 'local-digest', maxChars: 2400 } });
+
+  const extra = applyPluginConfig(normalized.schema, { inject: { provider: 'x', nope: 1 } });
+  assert.equal(extra.ok, false);
+  assert.match(extra.errors.join('\n'), /inject\.nope: 未声明的配置项/);
 });
 
 test('applyPluginConfig 填默认值、校验边界与枚举', () => {

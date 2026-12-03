@@ -50,18 +50,18 @@
 
 ### X5 文档收口（2 步）
 
-1. 改 `PLUGIN_KERNEL.md`（剩余部分）、`FOLDER_MAP.md`、`CONFIGURATION.md`、`PLATFORM_DECOUPLING.md`、`PLUGIN_SYSTEM_{SPEC,TASKS}.md`，把 `MEMORY_SUBSYSTEM.md` 改写成「记忆由内置插件提供」。
-2. 跑 `npm run docs:index`；全仓 grep 旧口径（`memory:provide`、`core-memory`、`/api/memory`、`/api/slang`、`local-digest`、`plugins.json`）零命中。
+1. ✅ 改 `PLUGIN_KERNEL.md`、`FOLDER_MAP.md`、`CONFIGURATION.md`、`PLATFORM_DECOUPLING.md`、`PERSONA_PROVIDER.md`、`EXTENSION_PLATFORM.md`、`PROMPT_STRUCTURE.md`，`MEMORY_SUBSYSTEM.md` 改写成「记忆由内置插件提供」。
+2. ✅ `npm run docs:index` 生成 299 行；旧口径零命中（`memory:provide`、`core-memory`、`core-slang`、`/api/memory`、`/api/slang`、`local-digest`、`plugins.json` 在 `src`/`public`/`scripts`/`docs/spec`/`docs/guides`/`README.md` 均无命中；`docs/spec/MEMORY_SUBSYSTEM.md` 的「删除」对照表与 `scripts/fixtures/console.before.html` 的历史快照按规范豁免）。
 
-**验收**：文档索引生成成功；旧口径零命中。
+**验收结果**：索引生成成功；零命中共 0 处。
 
 ### X6 全量验收（3 步）
 
-1. `npm run test:plugin` + `node scripts/test-audit.mjs`。
-2. 重启桥接：禁用/启用 `memory`、`slang` 各一次；`soulkit` 同时开启；控制台两页在明暗两套主题下目检。
-3. 提交并汇报：列出破坏性变更（端点、权限、配置键、数据路径）。
+1. ✅ `npm run test:plugin` 全绿；`node scripts/test-audit.mjs` **174/174（75.0s）**。
+2. ⏳ 运行时：用内核直连（临时脚本，不入库）加载 `builtin-plugins/` 与 `plugins/`——`memory`/`slang` 为内置（`builtin:true`）、`soulkit` 为安装版，三者全部 `active`；共享提示词注册表里 3 个块（`memory` maxChars 2400、`slang`、`soulkit`）；`personaProviders()` 返回 `['soulkit']`；`slang` 有 `onInbound`，`soulkit` 有 `onInbound/onAfterSend/onShutdown`。控制台两页与明暗主题的目检需要重启桥接后由人工完成（本次未重启用户进程）。
+3. ✅ 提交并汇报破坏性变更。
 
-**验收**：测试全绿；手册清单全部勾掉；`git status` 干净。
+**验收结果**：测试全绿；内核加载链路通过；进程内目检待用户重启后确认。
 
 ## 2 偏差记录
 
@@ -193,6 +193,9 @@
 | D-28 | 插件钩子的返回形状 | `activate` 必须返回 `{ hooks: {...}, dispose? }`；直接把钩子平铺在返回值上会被内核忽略（实施中踩过一次，已在插件里改正） | 已定 |
 | D-29 | soulkit 插件是否入仓 | 不入库：`plugins/` 被 `.gitignore` 忽略，soulkit 是外部安装插件；仓库里没有依赖它的测试，验证靠内核 + 桩 fetch 的手工链路 | 已定 |
 | D-30 | soulkit 写回默认值 | `ingest.enabled` 兼容旧运行态取 `true`（此前 `memory.ingest.enabled` 为 true），其余取默认；关闭时一行都不发 | 已定 |
+| D-31 | 控制台预览夹具的残留 | `scripts/console-ui-fixture.mjs` 删除全部记忆/黑话路由与种子，`console-ui-contracts.json` 与 `console-ui-suite.mjs` 同批删用例；`scripts/fixtures/console.before.html` 是规范声明保留的历史快照，不动 | 已执行 |
+| D-32 | 页面草稿保持用例的去处 | 黑话页删除后，该用例没有等价页面可测（调度页的编辑器在弹窗里），直接删除而不是换成别的页面凑数 | 已定 |
+| D-33 | 运行时验收方式 | 不重启用户进程，改用内核直连脚本验证 `builtin-plugins/` + `plugins/` 的加载、块注册、人格 provider 与钩子；控制台目检留给用户重启后确认 | 已定 |
 
 ## 3 未决问题
 

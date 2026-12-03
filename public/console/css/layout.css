@@ -93,7 +93,10 @@
 /* 导航里的图标位由 components/icon 的 xs 档提供（18px 盒子），字形字号沿用原来的 19px，
    与系统页的导航字形同大；svg 图标铺满 18px 盒子。 */
 .nav-item .icon {
-  font-size:19px
+  font-size:19px;
+  /* 颜色跟随导航项：未选中是 --text-secondary、选中是 --accent-soft-fg，
+     图标不再自己写死 --text-strong，否则选中时只有文字变色。 */
+  color:inherit
 }
 
 .nav-count,.nav-note {

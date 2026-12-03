@@ -25,6 +25,7 @@ import { cardHtml } from '../../components/card/card.js';
 import { confirmBox } from '../../components/message-box/message-box.js';
 import { mountAgentModel } from '../../components/agent-model/agent-model.js';
 import { mountPricingPanel } from '../../components/pricing-panel/pricing-panel.js';
+import { builtinIconHtml } from '../../components/icon/icon.js';
 
 const $ = (id) => document.getElementById(id);
 const requestStatusRefresh = () => document.dispatchEvent(new Event('console:refresh-status'));
@@ -130,7 +131,7 @@ let silenceDraft = [];
 
 // 时段行的三个小图标/开关片段：时间用项目自带的时间组件（文本框 + 时钟按钮 + 隐藏原生输入），
 // 启用与「跳过法定节假日」都用 role=switch（点击委托由 init() 里对 #section-overview 的 bindSwitches 负责）。
-const SILENCE_TRASH = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 4.6h10M6.3 4.6V3.1h3.4v1.5M4.9 4.6l.6 8.3h5l.6-8.3" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+const SILENCE_TRASH = builtinIconHtml('trash');
 
 function silenceSwitch(field, silKey, on, onLabel, offLabel) {
   return `<button type="button" class="field-switch" role="switch" data-field="${field}" data-sil="${silKey}"`

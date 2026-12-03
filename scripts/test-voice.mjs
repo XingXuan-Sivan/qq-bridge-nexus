@@ -237,13 +237,14 @@ console.log('## 控制台契约');
   ok(html.includes('initVoiceSection'), '控制台只剩语音库卡，不再有全局 sendVoice 开关');
   ok(bridgeSrc.includes('toolSpecs(actionResolved())'), '工具注册面由注册表的工具投影推导（toolSpecs）');
   const uniq = (a) => [...new Set(a)].sort();
-  const views = uniq([...html.matchAll(/data-view="([a-z0-9-]+)"/g)].map((m) => m[1]));
+  // 侧栏导航只有一份数据源 js/nav.js 的 BUILTIN_NAV（插件项运行时追加），index.html 里没有静态按钮。
+  const navSource = fs.readFileSync(path.join(ROOT, 'public', 'console', 'js', 'nav.js'), 'utf8');
+  const navStart = navSource.indexOf('export const BUILTIN_NAV = [');
+  const navLiteral = navSource.slice(navStart, navSource.indexOf('\n];', navStart));
+  const views = uniq([...navLiteral.matchAll(/view:\s*'([a-z0-9-]+)'/g)].map((m) => m[1]));
   const pages = uniq([...html.matchAll(/data-page="([a-z0-9-]+)"/g)].map((m) => m[1]));
-  // 插件页（ext）只有运行时注入的入口，静态导航里没有它（见 test-console-static 的同名契约）。
-  const ROUTE_ONLY_PAGES = ['ext'];
-  const staticPages = pages.filter((page) => !ROUTE_ONLY_PAGES.includes(page));
-  ok(JSON.stringify(views) === JSON.stringify(staticPages)
-    && pages.every((page) => views.includes(page) || ROUTE_ONLY_PAGES.includes(page)),
+  // 插件页容器由 app.js 按 /api/plugins 运行时注册，静态页面里没有它们（见 test-console-static 的同名契约）。
+  ok(JSON.stringify(views) === JSON.stringify(pages),
     `每个静态导航都有同名页面（${views.length} 个视图）`);
 }
 

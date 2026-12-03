@@ -46,11 +46,11 @@ export const SCHED_FIELDS = {
         hint: '按北京时间，精确到分钟。',
         html: '<div class="field-inline">'
           + '<span class="time-field"><input type="text" class="time-field-text" id="schedQuietStart" placeholder="HH:mm" inputmode="numeric" autocomplete="off" aria-label="免打扰开始时间">'
-          + '<button type="button" class="time-field-btn btn-icon" aria-label="选择免打扰开始时间"><svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="6.1" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M8 4.6V8l2.4 1.5" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg></button>'
+          + '<button type="button" class="time-field-btn btn-icon" aria-label="选择免打扰开始时间" data-icon-builtin="clock"></button>'
           + '<input type="time" data-time-native="schedQuietStart" tabindex="-1" aria-hidden="true"></span>'
           + '<span class="field-unit">～</span>'
           + '<span class="time-field"><input type="text" class="time-field-text" id="schedQuietEnd" placeholder="HH:mm" inputmode="numeric" autocomplete="off" aria-label="免打扰结束时间">'
-          + '<button type="button" class="time-field-btn btn-icon" aria-label="选择免打扰结束时间"><svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="6.1" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M8 4.6V8l2.4 1.5" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg></button>'
+          + '<button type="button" class="time-field-btn btn-icon" aria-label="选择免打扰结束时间" data-icon-builtin="clock"></button>'
           + '<input type="time" data-time-native="schedQuietEnd" tabindex="-1" aria-hidden="true"></span>'
           + '</div>',
       },

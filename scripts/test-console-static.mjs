@@ -24,29 +24,38 @@ const dups = [...new Set(ids.filter((v, i) => ids.indexOf(v) !== i))];
 ok(dups.length === 0, 'ID 唯一', dups.length ? `重复：${dups.join(', ')}` : `共 ${ids.length} 个`);
 
 console.log('## 视图 / 页面契约');
-const views = [...new Set([...html.matchAll(/data-view="([a-z0-9-]+)"/g)].map((m) => m[1]))].sort();
+// 侧栏导航现在只有一份数据源 js/nav.js 的 BUILTIN_NAV（插件项在它之后按 ui.menus 追加），
+// index.html 里不再有静态按钮，所以断言改读 nav.js 的字面量。
+const navSource = fs.readFileSync(path.join(ROOT, 'public', 'console', 'js', 'nav.js'), 'utf8');
+const navStart = navSource.indexOf('export const BUILTIN_NAV = [');
+const navLiteral = navSource.slice(navStart, navSource.indexOf('\n];', navStart));
+const navItems = [...navLiteral.matchAll(
+  /\{\s*view:\s*'([a-z0-9-]+)',\s*group:\s*'([a-z]+)',\s*label:\s*'[^']*',\s*icon:\s*'[^']*',\s*order:\s*(\d+)/g,
+)].map((m) => ({ view: m[1], group: m[2], order: Number(m[3]) }));
+ok(navItems.length === 12, '导航数据源可解析', `读到 ${navItems.length} 项`);
+const views = navItems.map((item) => item.view).sort();
 const pages = [...new Set([...html.matchAll(/data-page="([a-z0-9-]+)"/g)].map((m) => m[1]))].sort();
-// 插件页的入口与容器都是 app.js 按 /api/plugins 运行时注册的，静态导航与 index.html 里都没有它们。
-// 所以这里只要求「静态导航与静态页面同名同数」，不再有「仅运行时」的静态页。
-const ROUTE_ONLY_PAGES = [];
-const routeOnly = pages.filter((page) => !views.includes(page));
-ok(JSON.stringify(views) === JSON.stringify(pages.filter((page) => !ROUTE_ONLY_PAGES.includes(page)))
-  && routeOnly.every((page) => ROUTE_ONLY_PAGES.includes(page)),
+// 插件页的容器由 app.js 按 /api/plugins 运行时注册，静态页面里没有它们。
+ok(JSON.stringify(views) === JSON.stringify(pages),
   '每个静态导航都有同名页面（插件页由运行时注册）',
-  `导航 ${views.length} 个 / 页面 ${pages.length} 个；仅运行时：${routeOnly.join(', ') || '无'}`);
-// 导航按「管理 / 聊天行为 / 扩展」三组排列，组内顺序固定。
-const navHtml = html.slice(html.indexOf('<nav id="mainNav">'), html.indexOf('</nav>'));
-const groupLabels = [...navHtml.matchAll(/class="nav-label"[^>]*>([^<]+)</g)].map((m) => m[1]);
+  `导航 ${views.length} 个 / 页面 ${pages.length} 个`);
+const groupOrder = [...new Set(navItems.map((item) => item.group))];
+const groupLabels = groupOrder.map((key) => ({ admin: '管理', chat: '聊天行为', ext: '扩展' })[key]);
 ok(JSON.stringify(groupLabels) === JSON.stringify(['管理', '聊天行为', '扩展']),
   '导航按三组排列', groupLabels.join(' → '));
-const navOrder = [...navHtml.matchAll(/data-view="([a-z0-9-]+)"/g)].map((m) => m[1]);
-ok(JSON.stringify(navOrder) === JSON.stringify([
+ok(JSON.stringify(navItems.map((item) => item.view)) === JSON.stringify([
   'overview', 'sessions', 'config', 'platforms', 'operations',
   'prompt-blocks', 'persona', 'scheduler',
   'plugins', 'skills', 'mcp', 'commands'
-]), '导航顺序固定（12 项）', navOrder.join(', '));
-ok(!/nav-group/.test(navHtml), '导航不再用折叠分组');
-ok(!/data-view="actions"/.test(navHtml) && !/data-page="actions"/.test(html), '导航与容器都不再有动作页');
+]), '导航顺序固定（12 项）', navItems.map((item) => item.view).join(', '));
+// 组内 order 必须严格递增，插件项才能稳定地落在系统项之间或之后。
+const orderOk = groupOrder.every((group) => {
+  const orders = navItems.filter((item) => item.group === group).map((item) => item.order);
+  return orders.every((value, index) => index === 0 || value > orders[index - 1]);
+});
+ok(orderOk, '组内 order 递增（插件项按 order 插入）');
+ok(!/nav-group/.test(html), '导航不再用折叠分组');
+ok(!/data-view="actions"/.test(html) && !/data-page="actions"/.test(html), '导航与容器都不再有动作页');
 
 console.log('## JS 语法');
 // 控制台脚本已全部外置为 ES 模块，index 里不再有内联 <script>，

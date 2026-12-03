@@ -4,7 +4,8 @@ import { api, bootstrapConsoleToken } from './api.js';
 import { showConsoleToast, applyPageA11y, fmtAgoMs, esc } from './ui.js';
 import { consolePages, getCurrentPage, initRouter, refreshConsolePageGroups, refreshCurrentPage, registerConsolePage, setConsolePage, setSearchCloser, unregisterConsolePage } from './router.js';
 import { mountPluginFrame } from './plugin-frame.js';
-import { iconHtml as iconComponentHtml, observeIcons } from '../components/icon/icon.js';
+import { observeIcons } from '../components/icon/icon.js';
+import { renderNav } from './nav.js';
 import { setMsg } from '../components/message/message.js';
 import { loadPlatforms, listPlatforms, platformsLoaded } from './registry.js';
 
@@ -339,36 +340,26 @@ function registerPluginPage(plugin) {
   });
 }
 
-function renderPluginNav(entries) {
+// 侧栏整块重绘：系统项与插件项同一套结构（见 js/nav.js），不再分两次 append。
+function renderNavWith(plugins) {
   const nav = document.getElementById('mainNav');
-  if (!nav) return;
-  // 插件页的导航项标了 data-plugin-nav：清掉它们，避免把系统页按钮一起删掉。
-  nav.querySelectorAll('[data-plugin-nav]').forEach((el) => el.remove());
-  for (const entry of entries) {
-    const labelEl = [...nav.querySelectorAll('.nav-label')]
-      .find((el) => el.textContent.trim() === (PLUGIN_NAV_GROUPS[entry.group] ?? '扩展'));
-    if (!labelEl) continue;
-    const button = document.createElement('button');
-    button.className = 'nav-item';
-    button.dataset.view = String(entry.pluginId);
-    button.dataset.pluginNav = String(entry.pluginId);
-    button.dataset.order = String(entry.order ?? 9999);
-    const raw = String(entry.icon || '◈');
-    // 字形与包内 svg 都交给 icon 组件：svg 走 /console-ext/<id>/<包内路径>，组件负责内联与颜色。
-    const navIcon = raw.toLowerCase().endsWith('.svg')
-      ? { svg: `/console-ext/${encodeURIComponent(entry.pluginId)}/${raw.replace(/^\/+/, '')}` }
-      : { glyph: raw };
-    button.innerHTML = `${iconComponentHtml({ icon: navIcon, size: 'xs', className: 'nav-icon' })}${esc(entry.label)}`;
-    const next = navItemsOf(nav, labelEl)
-      .find((el) => Number(el.dataset.order ?? 9999) > Number(button.dataset.order));
-    if (next) nav.insertBefore(button, next);
-    else {
-      // 组里没有更大的 order：插到这一组最后一项之后（没有项时直接放在组标题后面）。
-      const items = navItemsOf(nav, labelEl);
-      const last = items[items.length - 1];
-      nav.insertBefore(button, last ? last.nextElementSibling : labelEl.nextElementSibling);
+  const entries = [];
+  for (const plugin of plugins) {
+    if (!Array.isArray(plugin.menus)) continue;
+    for (const menu of plugin.menus) {
+      const raw = String(menu.icon || '');
+      const isSvg = raw.toLowerCase().endsWith('.svg');
+      entries.push({
+        pluginId: plugin.id,
+        label: menu.label,
+        group: menu.group,
+        order: menu.order,
+        svg: isSvg ? '/console-ext/' + encodeURIComponent(plugin.id) + '/' + raw.replace(/^\/+/, '') : '',
+        icon: isSvg ? '' : raw,
+      });
     }
   }
+  renderNav({ nav, plugins: entries, active: getCurrentPage() });
   refreshConsolePageGroups();
 }
 
@@ -398,10 +389,10 @@ async function syncPlugins() {
     if (!Array.isArray(plugin.menus)) continue;
     for (const menu of plugin.menus) entries.push({ ...menu, pluginId: plugin.id });
   }
-  const key = JSON.stringify(entries);
+  const key = JSON.stringify(pageful.map((plugin) => [plugin.id, plugin.menus])) + '|' + getCurrentPage();
   if (key !== pluginNavKey) {
     pluginNavKey = key;
-    renderPluginNav(entries);
+    renderNavWith(active);
   }
 }
 

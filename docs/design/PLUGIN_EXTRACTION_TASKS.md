@@ -216,6 +216,10 @@
 
 | D-49 | 图标实现分散在 tile / icon-block / 侧栏三处 | 同一套「图标位」被三份代码各写一遍，尺寸与兜底规则互不一致（36/32/18px、68%/62%/100%），插件卡图标因此比其他卡片小一圈 | 新建 `public/console/components/icon/{icon.js,icon.css}`：来源四种（glyph / svg / src / font class）、尺寸四档（xs 18 / sm 24 / md 32 / lg 36）、`chip` 决定外框；svg 内联、位图 `<img>`、兜底字形弱化一档。tile、详情页头、侧栏三处改为调用它，删除 `components/icon-block/` 与 `js/icons.js`，`tile-icon` 样式一并移除 | 已改，实测插件卡与平台卡图标同为 36×36、svg 在暗色 `rgb(243,246,251)` / 浅色 `rgb(41,48,68)` |
 
+| D-50 | 侧栏两套元素 | 系统项写在 `index.html`，插件项由 `renderPluginNav` 追加，两套 `<button>` 结构（图标字号、选中态颜色、aria 属性）稍有出入就露馅；用户指出「不要重复造轮子/多此一举」并要求插件项排在系统项之后 | 侧栏只留一份数据源 `public/console/js/nav.js`：`NAV_GROUPS` + `BUILTIN_NAV`（12 项带 `order`）+ 唯一 `navItemHtml`，`index.html` 只剩空 `nav#mainNav`，首屏与插件增删都由 `renderNav` 整块重绘；插件项 `order` 落同一条轴、缺省排同组系统项之后 | 已改，`test-console-static` / `test-scheduler` / `test-voice` 改为读这份数据源 |
+
+| D-51 | 插件页重复标题 | 插件页有自己的标题，外壳又按 `name`/`description` 注入一套标题与说明，页首出现两套文案（用户截图指出多余） | `#<插件 id>` 页面只放撑满内容区的 iframe，不再注入标题区与说明；面包屑仍取菜单分组，`page-heading` 由插件自己做主 | 已改，D-43 里「标题取 `name`、说明取 `description`」随之作废 |
+
 ## 3 未决问题
 
 - 暂无。阶段② 的开口问题（`conversation-rules` 的剩余使用者、黑话研究结果是否进 `skills`）已随 X2/X3 收口：前者随文件删除消失，后者维持「只进词库」。

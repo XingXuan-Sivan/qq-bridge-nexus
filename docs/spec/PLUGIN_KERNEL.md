@@ -29,7 +29,7 @@ builtin-plugins/<id>/          # 或 plugins/<id>/
 
 清单里的 `files` 四指针是包内相对路径；`resolvePackageFile(dir, rel)` 只接受包内普通文件（拒 `..`、绝对路径、符号链接），越界即视为没有这个文件。
 
-图标（`files.icon` 与控制台里的图标）按**内联 svg** 渲染：控制台把内核给的 data URL 解码成 svg 文本塞进页面，因此图标要按 `currentColor` 画（`stroke`/`fill` 用 `currentColor`），深浅主题才各自可见；固定深色的图标在暗色主题下会糊进背景。`<img>` 承载不了 `currentColor`，所以不用 `<img>`。png/jpg/webp 按原色显示、不随主题变化。
+图标（`files.icon`、侧栏菜单与控制台里的图标）统一由 `public/console/components/icon/` 渲染：`iconHtml()` 按 `{glyph}|{svg}|{src}|{font}` 四种来源产出标记，尺寸只有 `xs/sm/md/lg` 四档（18/24/32/36），控件里不写死像素。svg 走**内联渲染**——控制台把 data URL 解码成 svg 文本塞进页面（`<img>` 承载不了 `currentColor`，所以不用 `<img>`），因此插件图标要按 `currentColor` 画（`stroke`/`fill` 用 `currentColor`），深浅主题才各自可见；固定深色的图标在暗色主题下会糊进背景。png/jpg/webp 按原色显示、不随主题变化。图标字形与内建图形（时钟、日历、垃圾桶等）都登记在同一个组件里，页面不再各自内联一份 `<svg>`。
 
 ## 3 清单（`plugin.json`，`apiVersion: 2`）
 
@@ -133,7 +133,7 @@ builtin-plugins/<id>/          # 或 plugins/<id>/
 - 插件页面：`/console-ext/<id>/<files.console>`，插件接口 `/plugin-api/<id>/*`。
 - 管理：`PATCH /api/plugins/:id/config`、`POST /api/plugins/:id/{enable,disable,reload,test}`、`DELETE /api/plugins/:id`、`POST /api/plugins/install`、`PATCH /api/plugins/settings`；全部要控制台令牌，不在智能体令牌白名单里。
 
-插件声明了 `ui.menus` 时，控制台会把它注册成**一个独立页面**：地址是 `#<插件 id>`，侧栏在对应分组多一个入口，页面标题取 `name`、说明取 `description`、面包屑取菜单的 `group`——和内置页走同一套路由、标题区、切换动画与面包屑，不存在「所有插件共用的插件页面」。运行时注册在 `public/console/js/router.js` 的 `registerConsolePage(id, meta, hydrate)`：section 由路由器建进 `#mainContent > .grid`，内容由 `app.js` 的 hydrate 塞入 iframe。插件被禁用、卸载或撤掉 `files.console` 时，页面与入口一起注销；当前正停在这个页面上会退回插件清单。
+插件声明了 `ui.menus` 时，控制台会把它注册成**一个独立页面**：地址是 `#<插件 id>`，侧栏在对应分组多一个入口，面包屑取菜单的 `group`。侧栏只有一份数据源 `public/console/js/nav.js` 的 `BUILTIN_NAV`：系统项与插件项用同一个 `renderNav` 渲染、同一个 `navItemHtml` 结构、同一个 `order` 轴（系统项 10/20/…，插件项取 `ui.menus[].order`，缺省排在同组系统项之后），所以图标字号、选中态颜色、aria 属性不会两套。运行时注册在 `public/console/js/router.js` 的 `registerConsolePage(id, meta, hydrate)`：section 由路由器建进 `#mainContent > .grid`，内容由 `app.js` 的 hydrate 塞入 iframe。插件被禁用、卸载或撤掉 `files.console` 时，页面与入口一起注销；当前正停在这个页面上会退回插件清单。
 
 页面内容**整块归插件**：宿主只给一个撑满内容区的 iframe（`/console-ext/<id>/<files.console>`），不套卡片、不加标题或说明文字。详情页的「界面」标签展示同一页，同样不套卡片；详情页本体是两张卡（页头+标签条 / 标签正文），「界面」标签下第二张卡整体让位给 iframe。
 

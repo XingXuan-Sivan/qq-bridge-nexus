@@ -19,7 +19,7 @@ import { createScheduler, normalizeSettings, inQuietHours, DEFAULT_LIMITS } from
 import { parseRemindCommand, formatTaskList } from '../src/scheduler/commands.js';
 import { createScheduledNoteStore, scheduledPromptBlock } from '../src/scheduler/notes.js';
 import { bridgeHarness } from './audit-bridge-harness.mjs';
-import { readConsoleSource } from './console-source.mjs';
+import { consoleSourcePaths, readConsoleSource } from './console-source.mjs';
 // 引擎的「每群上限 / 免打扰只对群生效」用 isGroupKey(target) 判定；不先登记文法
 // 它就一律返回 false，群目标会被当成私聊处理。
 import './fixtures/session-grammar.mjs';
@@ -298,12 +298,15 @@ test('⑤ 桥接：/remind 不进模型、到点发文字、AI 来说带上任�
 
 test('⑥ 控制台：「聊天行为」组里人格与角色下面有定时任务，页面与接口接上', () => {
   const html = readConsoleSource();
-  const nav = html.slice(html.indexOf('<nav id="mainNav">'), html.indexOf('</nav>'));
-  // 导航按三组排列后，定时任务仍在「聊天行为」组、紧跟人格与角色。
-  const group = nav.slice(nav.indexOf('>聊天行为</div>'), nav.indexOf('>扩展</div>'));
+  // 侧栏只有一份数据源 nav.js 的 BUILTIN_NAV：定时任务仍在「聊天行为」组、紧跟人格与角色。
+  const navSource = fs.readFileSync(path.join(consoleSourcePaths().jsDir, 'nav.js'), 'utf8');
+  const navStart = navSource.indexOf('export const BUILTIN_NAV = [');
+  const navLiteral = navSource.slice(navStart, navSource.indexOf('\n];', navStart));
+  const personaAt = navLiteral.indexOf("view: 'persona'");
+  const schedulerAt = navLiteral.indexOf("view: 'scheduler'");
+  const chatGroup = navLiteral.slice(navLiteral.indexOf("group: 'chat'"), navLiteral.indexOf("group: 'ext'"));
   assert.ok(
-    group.indexOf('data-view="persona"') >= 0
-      && group.indexOf('data-view="persona"') < group.indexOf('data-view="scheduler"'),
+    personaAt >= 0 && schedulerAt > personaAt && chatGroup.includes("view: 'scheduler'"),
     '位置在人格与角色下面、同一个「聊天行为」分组内',
   );
   assert.match(html, /scheduler: \['定时任务'/);

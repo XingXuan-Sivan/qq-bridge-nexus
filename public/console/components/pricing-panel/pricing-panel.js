@@ -20,6 +20,7 @@ import { initTimeFields, timeFieldHtml } from '../time/time.js';
 import { closeModal, isModalOpen, modalHtml, openModal, wireModal } from '../modal/modal.js';
 import { setMsg } from '../message/message.js';
 import { confirmBox } from '../message-box/message-box.js';
+import { builtinIconHtml } from '../icon/icon.js';
 
 const PRICE_KEYS = ['cacheHit', 'cacheMiss', 'cacheWrite', 'output'];
 const PRICE_KEY_LABELS = { cacheHit: '缓存命中', cacheMiss: '缓存未命中', cacheWrite: '缓存写入', output: '输出' };
@@ -27,7 +28,7 @@ const WEEKDAY_TEXT = { 1: '一', 2: '二', 3: '三', 4: '四', 5: '五', 6: '六
 const WEEKDAYS = [1, 2, 3, 4, 5, 6, 7];
 /** 没有任何口径可继承时的空峰谷：全天同价、倍数 1。 */
 const NO_PEAK = { peakMultiplier: 1, peakWindows: [], peakWeekdays: [] };
-const TRASH = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 4.6h10M6.3 4.6V3.1h3.4v1.5M4.9 4.6l.6 8.3h5l.6-8.3" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+const TRASH = builtinIconHtml('trash');
 const SOURCE_TAGS = {
   local: '<span class="tag tag--primary">本机覆盖</span>',
   declared: '<span class="tag tag--success">平台申报</span>',

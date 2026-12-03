@@ -19,6 +19,7 @@
 // - 形状由 `shape`（circle / square）决定，颜色一律取主题令牌，不写死品牌色。
 // - 每个按钮都必须有 label：它是 aria-label 与原生 title，图标本身对读屏隐藏。
 import { getCurrentPage } from '../../js/router.js';
+import { builtinIconHtml } from '../icon/icon.js';
 
 const $ = (id) => document.getElementById(id);
 
@@ -160,10 +161,10 @@ export function createActionDock({
   };
 }
 
-// 常用图标（16–20px 线性图标，stroke 取 currentColor）
+// 常用图标取自 icon 组件的内建集合（同一份 path 不再各写一遍）
 export const DOCK_ICONS = {
-  save: '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"/><path d="M17 21v-8H7v8"/><path d="M7 3v5h8"/></svg>',
-  refresh: '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-3-6.7"/><path d="M21 3v6h-6"/></svg>',
-  close: '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg>',
-  undo: '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 7 4 12l5 5"/><path d="M4 12h10a5 5 0 0 1 0 10h-3"/></svg>',
+  save: builtinIconHtml('save'),
+  refresh: builtinIconHtml('refresh'),
+  close: builtinIconHtml('close'),
+  undo: builtinIconHtml('undo'),
 };

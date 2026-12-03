@@ -11,6 +11,7 @@ import { closeModal, modalHtml, openModal, wireModal } from '../../components/mo
 import { checkCellHtml, dataTableHtml, initDataTables, selectCellHtml } from '../../components/table/table.js';
 import { SCHED_FIELDS } from './fields.js';
 import { alertBox, confirmBox } from '../../components/message-box/message-box.js';
+import { builtinIconHtml } from '../../components/icon/icon.js';
 
 // ── 定时任务 ────────────────────────────────────────────────────────────────
 // 规则的计算、限额、到点执行都在桥接（src/scheduler/）；这里只负责编辑和展示。
@@ -189,7 +190,7 @@ function schedFieldsHtml(type, s = {}) {
   const v = (x, d = '') => esc(x ?? d);
   // 日期字段：可见的是文本框（能整段粘贴/键入），日历按钮背后挂隐藏的原生 date 输入。
   // 与 index.html 里的有效期两个框、以及 components/date/date.js 的约定保持一致。
-  const CAL = '<svg viewBox="0 0 16 16" aria-hidden="true"><rect x="2.2" y="3.4" width="11.6" height="10.2" rx="2" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M2.4 6.6h11.2M5.4 2.2v2.4M10.6 2.2v2.4" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg>';
+  const CAL = builtinIconHtml('calendar');
   const dateField = (id, value = '', label = '日期') => `<span class="date-field">`
     + `<input type="text" class="date-field-text" id="${id}" value="${v(value)}" placeholder="YYYY-MM-DD" inputmode="numeric" autocomplete="off" aria-label="${label}">`
     + `<button type="button" class="date-field-btn btn-icon" aria-label="选择${label}">${CAL}</button>`

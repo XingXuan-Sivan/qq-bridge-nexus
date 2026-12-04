@@ -50,6 +50,8 @@ let loadToken = 0; // 换插件 / 离开时让在途响应作废
 let onBack = null; // 返回清单：由 page.js 把 sub 写空
 let onTab = null; // 切标签：由 page.js 把 tab 写进地址栏
 let onChanged = null; // 写成功后的刷新回调（由 page.js 提供：重拉清单）
+let marketSource = ''; // 非空表示看的是市场里没装的条目：数据改走市场接口
+let entry = null; // 市场条目（marketSource 非空时才有）
 
 /** 一组短标记；空数组写「—」，别留空单元格。 */
 function tagsOf(list) {
@@ -347,6 +349,7 @@ function onClick(event) {
   }
   const stateButton = event.target.closest('[data-plugin-state]');
   if (stateButton) { void runStateAction(stateButton.dataset.pluginState, stateButton); return; }
+  if (event.target.closest('[data-market-install]')) { void installFromMarket(event.target.closest('[data-market-install]')); return; }
   if (event.target.closest('#pluginConfigSave')) { void saveConfig(false); return; }
   if (event.target.closest('#pluginConfigTest')) { void saveConfig(true); return; }
 }
@@ -360,6 +363,7 @@ function paint(item) {
 }
 
 async function load(id) {
+  if (marketSource) return loadMarket(id);
   const mine = ++loadToken;
   root.innerHTML = detailPanelHtml({
     body: detailHeadHtml({ title: id, meta: '读取中…', backLabel: BACK_LABEL }),
@@ -397,6 +401,8 @@ export function mountPluginDetail(target, id, options = {}) {
   onTab = options.onTab ?? null;
   onChanged = options.onChanged ?? null;
   tab = String(options.tab ?? '') || 'overview';
+  marketSource = String(options.market ?? '');
+  entry = null;
   root.addEventListener('click', onClick);
   void load(id);
 }
@@ -412,7 +418,95 @@ export function unmountPluginDetail() {
   plugin = null;
   schema = null;
   tab = 'overview';
+  marketSource = '';
+  entry = null;
   onBack = null;
   onTab = null;
   onChanged = null;
+}
+
+// ── 市场条目 ────────────────────────────────────────────────────────────────
+// 从市场点进来的条目还没装进内核，拿不到 status / hooks / 审计，数据改走市场接口；
+// 页面骨架与插件详情同构（页头 + 一整张大卡），装好之后就地换回插件详情。
+
+/** 市场条目的正文：基本信息与 README 都在索引里，不额外打请求。 */
+function marketShellHtml(item) {
+  const rows = [
+    ['版本', esc(item.version)],
+    ['作者', item.author ? esc(item.author) : '<span class="meta">—</span>'],
+    ['分类', item.category ? tag(item.category, { type: 'primary' }) : '<span class="meta">没有标注</span>'],
+    ['标签', tagsOf(item.tags)],
+    ['下载量', Number.isFinite(item.downloads) ? String(item.downloads) : '<span class="meta">—</span>'],
+    ['发布时间', item.publishedAt ? esc(String(item.publishedAt).slice(0, 10)) : '<span class="meta">—</span>'],
+    ['主页', item.homepage ? `<a href="${esc(item.homepage)}" target="_blank" rel="noreferrer">${esc(item.homepage)}</a>` : '<span class="meta">—</span>'],
+    ['仓库', item.repository?.url ? `<a href="${esc(item.repository.url)}" target="_blank" rel="noreferrer">${esc(item.repository.url)}</a>` : '<span class="meta">—</span>'],
+  ];
+  return `
+    <div class="detail-view" data-plugin-detail>
+      ${detailPanelHtml({
+    body: detailHeadHtml({
+      title: item.title || item.name,
+      code: item.name,
+      icon: iconHtml({ icon: item.icon ? { src: item.icon } : { glyph: item.name }, size: 'lg', chip: true }),
+      meta: esc(item.description || '这个条目没有写说明。'),
+      badges: [tag(`v${item.version}`, { type: 'primary' })],
+      actions: '<button class="btn small primary" type="button" data-market-install>安装</button>',
+      backLabel: '返回市场',
+    }),
+  })}
+      <section class="detail-panel">
+        <div class="detail-body">
+          ${detailSectionHtml({ title: '基本信息', body: keyValueHtml({ rows }) })}
+          ${detailSectionHtml({ title: '说明', body: item.readme ? renderMarkdown(item.readme) : '<p class="meta">这个条目没有写说明。</p>' })}
+        </div>
+      </section>
+    </div>`;
+}
+
+/** 先问服务端装没装：装过就直接落回插件详情，两套视图不各说各话。 */
+async function loadMarket(name) {
+  const mine = ++loadToken;
+  root.innerHTML = detailPanelHtml({
+    body: detailHeadHtml({ title: name, meta: '读取中…', backLabel: BACK_LABEL }),
+  });
+  try {
+    const query = new URLSearchParams({ source: marketSource, name });
+    const data = await api(`/api/plugins/market/detail?${query.toString()}`);
+    if (mine !== loadToken || !root) return;
+    if (data?.installed) {
+      marketSource = '';
+      entry = null;
+      await load(name);
+      return;
+    }
+    entry = data?.entry ?? null;
+    if (!entry) throw new Error('条目不存在');
+    root.innerHTML = marketShellHtml(entry);
+  } catch (error) {
+    if (mine !== loadToken || !root) return;
+    entry = null;
+    root.innerHTML = detailPanelHtml({
+      body: `${detailHeadHtml({ title: name, meta: '读取失败', backLabel: BACK_LABEL })}
+        ${detailSectionHtml({ title: '读取失败', body: `<p class="meta err">${esc(error?.message || '未知错误')}</p>` })}`,
+    });
+  }
+}
+
+/** 装上之后就地换成插件详情：id 以服务端返回的为准，索引里的 name 只用来定位条目。 */
+async function installFromMarket(button) {
+  if (!entry || !marketSource) return;
+  const name = entry.name;
+  if (button) button.disabled = true;
+  try {
+    const data = await api('/api/plugins/market/install', 'POST', { source: marketSource, name });
+    const id = data?.plugin?.id || name;
+    showConsoleToast(`已安装 ${id}`);
+    marketSource = '';
+    entry = null;
+    onChanged?.();
+    await load(id);
+  } catch (error) {
+    if (button) button.disabled = false;
+    showConsoleToast(`安装 ${name} 失败：${error?.message || '未知错误'}`, 'danger');
+  }
 }

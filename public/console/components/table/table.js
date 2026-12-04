@@ -134,7 +134,15 @@ function pageNumbers(page, pages) {
   return out;
 }
 
-function pagerHtml(page, pages) {
+/**
+ * 分页器按钮组。给「不是表格、但用同一套分页」的动作：卡片墙把它放进自己的
+ * `<nav class="pager">` 里，点击仍走 `[data-pager-page]`。
+ *
+ * @param {number} page 当前页，从 1 开始
+ * @param {number} pages 总页数，至少 1
+ * @returns {string} 上一页 / 页码 / 下一页的按钮 HTML
+ */
+export function pagerHtml(page, pages) {
   const button = (n) => `<button type="button" class="pager-btn${n === page ? ' is-current' : ''}" data-pager-page="${n}"${n === page ? ' aria-current="page"' : ''}>${n}</button>`;
   const steps = pageNumbers(page, pages).map((n) => (n === '…' ? '<span class="pager-gap" aria-hidden="true">…</span>' : button(n))).join('');
   return `<button type="button" class="pager-btn pager-step" data-pager-page="${page - 1}"${page <= 1 ? ' disabled' : ''} aria-label="上一页">‹</button>`

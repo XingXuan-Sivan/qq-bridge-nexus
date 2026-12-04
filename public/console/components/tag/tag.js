@@ -18,6 +18,16 @@ function escapeText(value) {
  * @param {string} text
  * @param {{ type?: 'default'|'primary'|'success'|'warning'|'danger'|'info', size?: ''|'sm', title?: string }} [options]
  */
+export function tagRow(names, { type = 'default', limit = 3 } = {}) {
+  const list = (names || []).filter(Boolean).map(String);
+  if (!list.length) return [];
+  if (list.length <= limit) return list.map((name) => tag(name, { type }));
+  const head = list.slice(0, limit).map((name) => tag(name, { type }));
+  // 多出来的收进「+n」，悬停看全量：一行放不下就把卡片撑歪。
+  head.push(tag(`+${list.length - limit}`, { title: list.slice(limit).join('、') }));
+  return head;
+}
+
 export function tag(text, { type = 'default', size = '', title = '' } = {}) {
   const safeType = TYPES.has(type) ? type : 'default';
   const classes = ['tag'];

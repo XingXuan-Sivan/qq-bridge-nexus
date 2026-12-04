@@ -137,8 +137,8 @@ test('列表（M5）：带已装版本、不带 readme，内存缓存命中且�
   assert.equal(first.source, SOURCE);
   assert.equal(first.total, 2);
   assert.equal(first.stale, false);
-  assert.equal(first.entries[0].installedVersion, '0.9.0');
-  assert.equal(first.entries[1].installedVersion, null);
+  assert.equal(first.entries[0].installed?.version, '0.9.0');
+  assert.equal(first.entries[1].installed, null);
   assert.equal(first.entries[0].readme, undefined);
   assert.equal(calls.length, 1);
 

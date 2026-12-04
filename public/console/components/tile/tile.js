@@ -23,7 +23,7 @@ function iconHtml(icon, title) {
  * @param {{
  *   id?: string, title: string,
  *   icon?: { glyph?: string, src?: string, tone?: 'accent'|'ok'|'warn'|'danger' },
- *   badges?: string[], description?: string,
+ *   badges?: string[], meta?: string, description?: string,
  *   tags?: string[], tagRows?: string[][], error?: string, actions?: string,
  *   interactive?: boolean, className?: string
  * }} spec
@@ -33,6 +33,7 @@ export function tileHtml({
   title = '',
   icon = null,
   badges = [],
+  meta = '',
   description = '',
   tags = [],
   tagRows = [],
@@ -56,6 +57,7 @@ export function tileHtml({
     .join('');
   const inner = body || `
     <div class="tile-head">${iconHtml(icon, title)}<div class="tile-head-body"><strong>${esc(title)}</strong>${badgeHtml}</div></div>
+    ${meta ? `<div class="meta">${esc(meta)}</div>` : ''}
     ${description ? `<div class="meta">${esc(description)}</div>` : ''}
     ${tagHtml ? `<div class="row tile-tags">${tagHtml}</div>` : ''}
     ${rowsHtml}`;

@@ -15,6 +15,8 @@ import { confirmBox } from '../../components/message-box/message-box.js';
 import { PLUGINS_FIELDS, pluginStatusTag } from './fields.js';
 import { mountPluginDetail, unmountPluginDetail } from './plugin-detail.js';
 import { bindSearchBox } from '../../components/search-box/search-box.js';
+import { initTabs, tabsHtml } from '../../components/tabs/tabs.js';
+import { activate as activateMarket, mount as mountMarket, unmount as unmountMarket } from './market-tab.js';
 
 const ACTION_LABELS = { enable: '启用', disable: '停用', reload: '重载', uninstall: '卸载' };
 
@@ -25,6 +27,10 @@ let routeTab = '';
 // 最近一次 /api/plugins 的结果与搜索词：筛选只在本地做，不额外打请求。
 let loadedPlugins = [];
 let searchQuery = '';
+
+// 市场条目的详情不是路由的一部分：从市场点进来时记下来源，深链刷新按已装插件处理。
+let marketEntry = null;
+let pluginsTabs = null;
 
 // 卡片外壳统一由 card 组件生成（page.html 只留 #pluginsHost 宿主）。
 // 两张 .is-group 卡本来就没有标题（可见标题是 <summary>），所以只给 className 与 body。
@@ -123,8 +129,15 @@ function paint({ sub = '', tab = '' } = {}) {
   routeTab = nextTab;
   mountPluginDetail(detailView(), next, {
     tab: nextTab,
+    market: marketEntry?.name === next ? marketEntry.source : '',
     onTab: (id) => { setConsolePage('plugins', { sub: next, tab: id }); },
-    onBack: () => { setConsolePage('plugins', { sub: '' }); },
+    onBack: () => {
+      const fromMarket = marketEntry?.name === next;
+      marketEntry = null;
+      setConsolePage('plugins', { sub: '' });
+      // 从市场进来的，返回时回市场面板，而不是把人丢到「已安装」。
+      if (fromMarket) pluginsTabs?.select('market');
+    },
     // 写成功只刷新清单：详情保持原样，状态位文案与用户刚敲的值都还在。
     onChanged: () => { refreshPlugins().catch(() => {}); },
   });
@@ -298,7 +311,15 @@ async function installPluginFromPath() {
 
 function openPlugin(id, tab = '') {
   if (!id) return;
+  marketEntry = null;
   setConsolePage('plugins', { sub: id, tab });
+}
+
+/** 市场里的条目：装过的走同一个详情页，没装过的把来源带过去，详情页据此拉市场接口。 */
+function openMarketEntry(name, source) {
+  if (!name) return;
+  marketEntry = { name, source };
+  setConsolePage('plugins', { sub: name });
 }
 
 function onClick(event) {
@@ -329,10 +350,36 @@ export function init() {
   const host = document.getElementById('pluginsHost');
   if (!host) return;
   host.innerHTML = `
-    <div class="page-stack" data-plugins-view="list">${listCardsHtml()}</div>
+    <div class="page-stack" data-plugins-view="list">
+      ${tabsHtml({
+    id: 'pluginsTabs',
+    attr: 'data-plugins-tab',
+    label: '插件分区',
+    active: 'installed',
+    items: [{ id: 'installed', label: '已安装' }, { id: 'market', label: '市场' }],
+  })}
+      <div data-plugins-panel="installed">${listCardsHtml()}</div>
+      <div data-plugins-panel="market" hidden></div>
+    </div>
     <div class="page-stack" data-plugins-view="detail" hidden></div>`;
   // 先拼卡片外壳：下面 renderPluginsFields 与各处 getElementById 都依赖这些节点。
   renderPluginsFields();
+  // 已安装 / 市场是两个面板：切面板只切显隐，市场的筛选与滚动位置都留着。
+  const listView = host.querySelector('[data-plugins-view="list"]');
+  mountMarket(listView.querySelector('[data-plugins-panel="market"]'), {
+    onOpen: (id) => { openPlugin(id); },
+    onOpenEntry: (name, source) => { openMarketEntry(name, source); },
+    onChanged: () => { refreshPlugins().catch(() => {}); },
+  });
+  pluginsTabs = initTabs(document.getElementById('pluginsTabs'), {
+    attr: 'data-plugins-tab',
+    panelAttr: 'data-plugins-panel',
+    panels: listView,
+    persist: 'plugins-tab',
+    onChange: (id) => { if (id === 'market') activateMarket(); },
+  });
+  pluginsTabs.restore();
+  if (pluginsTabs.current() === 'market') activateMarket();
   bindSearchBox(document.getElementById('pluginSearch'), (value) => {
     searchQuery = String(value || '').trim().toLowerCase();
     renderList();

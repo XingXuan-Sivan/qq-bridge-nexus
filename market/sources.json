@@ -3,14 +3,15 @@
   "plugins": [
     {
       "name": "soulkit",
-      "repo": "XingXuan-Sivan/qq-bridge-nexus",
-      "ref": "dev",
-      "directory": "plugins/soulkit",
-      "zip": "https://github.com/XingXuan-Sivan/qq-bridge-nexus/tree/dev/plugins/soulkit",
+      "repo": "XingXuan-Sivan/qq-bridge-soulkit",
       "title": "soulkit 人格与记忆",
       "description": "把 soulkit 的人格卡接成桥接的人格来源，并把检索到的记忆注入唤醒、把会话写回 soulkit。",
       "category": "人格",
-      "tags": ["soulkit", "人格", "记忆"]
+      "tags": [
+        "soulkit",
+        "人格",
+        "记忆"
+      ]
     }
   ]
 }

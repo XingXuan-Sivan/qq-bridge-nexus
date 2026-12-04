@@ -39,6 +39,24 @@ function readConfig(ctx) {
   };
 }
 
+// 列表不带证据：证据是群聊原文片段，几百条叠起来会把 /state 撑到几百 KB，
+// 撞上内核的 256KB 响应上限（列表只需要词条与释义，证据在词条详情里看）。
+// 列表只需要能渲染表格的字段：667 条把 usage/example/risk/sources 全带上会超过
+// 内核 256KB 的插件响应上限，详情按 id 单独取。
+function liteEntry(entry) {
+  return {
+    id: entry.id,
+    content: entry.content,
+    meaning: entry.meaning ?? '',
+    status: entry.status,
+    source: entry.source ?? '',
+    count: entry.count ?? 1,
+    lastGuess: entry.lastGuess ?? null,
+    createdAt: entry.createdAt ?? '',
+    updatedAt: entry.updatedAt ?? ''
+  };
+}
+
 function publicEntry(entry) {
   return {
     id: entry.id,
@@ -51,7 +69,6 @@ function publicEntry(entry) {
     status: entry.status,
     source: entry.source ?? '',
     count: entry.count ?? 1,
-    evidence: Array.isArray(entry.evidence) ? entry.evidence : [],
     lastGuess: entry.lastGuess ?? null,
     createdAt: entry.createdAt ?? '',
     updatedAt: entry.updatedAt ?? ''
@@ -242,7 +259,25 @@ export async function activate(ctx) {
   ctx.console.route({
     method: 'GET',
     path: '/state',
-    handler: () => json({ ok: true, entries: entries.map(publicEntry), config: { ...config }, counts: countByStatus() })
+    handler: () => json({
+      ok: true,
+      entries: entries.map(liteEntry),
+      config: { ...config },
+      counts: countByStatus(),
+      total: entries.length
+    })
+  });
+
+  // 单条详情：编辑弹窗要 usage/example/risk/sources，这些字段不进列表接口。
+  ctx.console.route({
+    method: 'GET',
+    path: '/entries',
+    handler: ({ query }) => {
+      const id = String(query?.id ?? '').trim();
+      const entry = entries.find((item) => item.id === id);
+      if (!entry) return bad('词条不存在', 404);
+      return json({ ok: true, entry: publicEntry(entry) });
+    }
   });
 
   function countByStatus() {

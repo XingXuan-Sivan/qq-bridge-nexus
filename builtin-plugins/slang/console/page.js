@@ -227,9 +227,17 @@ async function refreshSlang() {
   }
 }
 
-function openSlangModal(id, mode, { adoptGuess = false } = {}) {
-  const e = slangEntriesCache.find((x) => x.id === id);
-  if (!e) return;
+async function openSlangModal(id, mode, { adoptGuess = false } = {}) {
+  // 列表接口只带能渲染表格的字段，编辑要的 usage/example/risk/sources 按 id 单独取。
+  const cached = slangEntriesCache.find((x) => x.id === id);
+  if (!cached) return;
+  let e = cached;
+  try {
+    const detail = await api(`/plugin-api/slang/entries?id=${encodeURIComponent(id)}`);
+    if (detail?.entry) e = { ...cached, ...detail.entry };
+  } catch (error) {
+    // 取不到详情就退回列表里的字段：至少能让用户看到词条本身。
+  }
   slangModalId = id;
   slangModalMode = mode;
   document.getElementById('slangModalTitle').textContent = mode === 'confirm' ? `确认黑话：${e.content}` : `编辑黑话：${e.content}`;

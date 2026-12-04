@@ -446,22 +446,22 @@ function sourceUrlError(raw) {
   return '';
 }
 
-/** 一行一个源：整行就是一张卡片，生效的那个用卡片自己的选中态描边。 */
+/** 一行一个源：左边名称与地址，右边垃圾桶；生效的那行整行高亮。 */
 function sourceRowsHtml() {
   if (!draftSources.length) return '<p class="meta">还没有索引源，先加一个。</p>';
-  return '<div class="tile-list">'
+  return '<div class="market-source-list">'
     + draftSources.map((item, index) => {
       const active = item.url === draftActive;
-      return tileHtml({
-        id: 'source-' + index,
-        className: active ? 'active' : '',
-        title: item.title || item.url,
-        description: item.url,
-        badges: active ? [tag('当前生效', { type: 'primary' })] : [],
-        actions: '<button class="btn-icon" type="button" data-market-source-remove="' + index
-          + '" aria-label="删掉这个索引源" title="删掉这个索引源">' + builtinIconHtml('trash') + '</button>',
-        interactive: true,
-      });
+      const titled = Boolean(item.title) && item.title !== item.url;
+      return '<div class="market-source' + (active ? ' is-active' : '') + '" data-market-source="' + index
+        + '" role="button" tabindex="0" aria-pressed="' + (active ? 'true' : 'false') + '" title="点一下设为当前生效">'
+        + '<div class="market-source-main">'
+        + '<strong>' + esc(titled ? item.title : item.url) + '</strong>'
+        + (titled ? '<span class="meta">' + esc(item.url) + '</span>' : '')
+        + '</div>'
+        + '<button class="btn-icon" type="button" data-market-source-remove="' + index
+        + '" aria-label="删掉这个索引源" title="删掉这个索引源">' + builtinIconHtml('trash') + '</button>'
+        + '</div>';
     })
     .join('')
     + '</div>';
@@ -567,9 +567,9 @@ function openSources() {
       void saveSources(node);
       return;
     }
-    const card = target.closest('[data-tile-id]');
-    if (card) {
-      const at = Number(String(card.dataset.tileId || '').replace('source-', ''));
+    const row = target.closest('[data-market-source]');
+    if (row) {
+      const at = Number(row.dataset.marketSource);
       const picked = draftSources[at];
       if (!picked || picked.url === draftActive) return;
       draftActive = picked.url;

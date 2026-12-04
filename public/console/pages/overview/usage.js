@@ -105,7 +105,7 @@ function renderUsageChartLegend(el, metric, platformOrder, bands) {
   if (metric === 'tokens') {
     parts.push(['usage-seg-miss', '未命中输入'], ['usage-seg-hit', '命中输入'], ['usage-seg-out', '输出']);
   } else if (usageChartStack === 'platform' && platformOrder.length > 1) {
-    platformOrder.forEach((pf, i) => parts.push([null, platformLabel(pf), CHART_PLATFORM_FILLS[i % CHART_PLATFORM_FILLS.length]]));
+    platformOrder.forEach((pf, i) => parts.push([null, pf ? platformLabel(pf) : '未归属', pf ? CHART_PLATFORM_FILLS[i % CHART_PLATFORM_FILLS.length] : 'var(--muted-soft)']));
   } else {
     parts.push(['usage-bar', '花费']);
   }
@@ -307,10 +307,12 @@ function renderUsageChart(series) {
   // 窗口里出现过的平台（按花费倒序），分平台堆叠和图例都按这个顺序上色。
   const platformOrder = [];
   for (const b of buckets) {
-    for (const pf of Object.keys(b.byPlatform || {})) if (!platformOrder.includes(pf)) platformOrder.push(pf);
+    for (const pf of Object.keys(b.byPlatform || {})) if (pf && !platformOrder.includes(pf)) platformOrder.push(pf);
   }
   const platformCost = (pf) => buckets.reduce((acc, b) => acc + (b.byPlatform?.[pf]?.cost || 0), 0);
   platformOrder.sort((a, b) => platformCost(b) - platformCost(a));
+  // 没登记平台的消耗（早期插件 Agent 会话写下的 internal:* 之类）单独收成一格，图例里明确写成「未归属」。
+  if (platformCost('') > 0) platformOrder.push('');
 
   // 柱：花费视图按平台堆叠（只有一个平台时就是单色柱），token 视图按 未命中/命中/输出 堆叠。
   for (let i = 0; i < buckets.length; i += 1) {
@@ -364,7 +366,7 @@ function renderUsageChart(series) {
           const rect = svgEl('rect', {
             class: 'usage-seg usage-seg-platform', x, y, width: barW, height: Math.max(0.6, segH),
             rx: pi === present.length - 1 ? 2 : 0, opacity,
-            fill: CHART_PLATFORM_FILLS[platformOrder.indexOf(pf) % CHART_PLATFORM_FILLS.length],
+            fill: pf ? CHART_PLATFORM_FILLS[platformOrder.indexOf(pf) % CHART_PLATFORM_FILLS.length] : 'var(--muted-soft)',
           });
           rect.appendChild(tooltip.cloneNode(true));
           group.appendChild(rect);

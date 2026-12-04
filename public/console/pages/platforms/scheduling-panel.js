@@ -38,8 +38,14 @@ function formatValue(value) {
 }
 
 /** 扁平值 → 控件初始值（只补控件要的 checked / value）。 */
+/** 区间的两格（`<key>.min` / `<key>.max`）从复合键里展开：值是 { min, max }。 */
+function nestedValue(name, values) {
+  const match = /^(.+)\.(min|max)$/.exec(String(name ?? ''));
+  return match ? values?.[match[1]]?.[match[2]] : undefined;
+}
+
 function controlValue(field, values) {
-  const raw = values?.[field.name];
+  const raw = values?.[field.name] ?? nestedValue(field.name, values);
   if (field.type === 'switch') return { checked: raw === true };
   if (field.type === 'number') {
     const n = Number(raw);
@@ -202,11 +208,21 @@ export function mountSchedulingPanel(host, { platformId: id } = {}) {
     };
   }
 
+  /** 控件取值 → 扁平值：区间字段的两格要还原成复合键 `<key>: { min, max }`。 */
   function valuesOf(controlValues) {
     const values = {};
     for (const field of fields()) {
       if (!field?.name) continue;
       values[field.name] = flatValue(field, controlValues?.[field.name]);
+    }
+    for (const key of Object.keys(values)) {
+      if (!key.endsWith('.min')) continue;
+      const base = key.slice(0, -'.min'.length);
+      const maxKey = base + '.max';
+      if (!(maxKey in values)) continue;
+      values[base] = { min: values[key], max: values[maxKey] };
+      delete values[key];
+      delete values[maxKey];
     }
     return values;
   }

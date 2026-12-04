@@ -53,6 +53,7 @@ function skillRow(skill) {
     : '';
   return {
     attrs: {
+      'data-skill-id': skill.id,
       'data-filter-source': skill.source ?? 'internal',
       'data-filter-status': skill.active === false ? 'inactive' : 'active',
     },

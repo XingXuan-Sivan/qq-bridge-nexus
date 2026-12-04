@@ -29,7 +29,7 @@
 | 接口 | 读/写 | 触网 |
 | --- | --- | --- |
 | `GET /api/plugins`（`market` 段） | 配置里的源清单 + 两个工具开关 | 否 |
-| `GET /api/plugins/market?source=&refresh=1` | 索引 → 全量条目 + `installedVersion` | 是（缓存命中时不） |
+| `GET /api/plugins/market?source=&refresh=1` | 索引 → 全量条目 + 每条 `installed` / `updateAvailable` | 是（缓存命中时不） |
 | `GET /api/plugins/market/detail?source=&name=` | 单条（含 `readme`）+ 已装状态 | 是（同上） |
 | `POST /api/plugins/market/install` | 地址归一 → 下载 → 装 | 是 |
 | `POST /api/plugins/market/refresh` | 强制重抓并落盘缓存 | 是 |

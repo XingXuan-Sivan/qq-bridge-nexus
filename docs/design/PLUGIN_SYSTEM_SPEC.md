@@ -407,12 +407,13 @@ components/icon-block/{icon-block.js, icon-block.css}   // 有图标用 <img>，
 | 文件 | 覆盖 |
 | --- | --- |
 | `scripts/test-plugin-kernel.mjs` | 生命周期、权限裁剪（越权 TypeError）、钩子超时、审计、重载、`builtin` 不可卸载 |
-| `scripts/test-plugin-install.mjs` | staging → 校验 → 原子改名；覆盖安装；`_trash`；zip 穿越/符号链接/超限拒绝 |
+| `scripts/test-plugin-market.mjs` | 索引解析与校验、按地址安装、安装失败码、更新检查、索引源标题读取 |
 | `scripts/test-plugin-config-schema.mjs` | 4 种标量 + enum + 默认值 + `additionalProperties:false` |
 | `scripts/test-transport-plugin.mjs` | 平台 create 拿控制台配置 |
-| `scripts/test-plugin-console.mjs`（新） | `/console-ext/<id>/*` 白名单与越界 404、`/plugin-api/<id>/*` 鉴权与 404/405、`/api/plugins/:id/detail` 与 `asset` 上限、`ui.menus` 校验、`listMenus()` 排序 |
+| `scripts/test-manifest-prompt.mjs` | 清单与提示词声明一致 |
+| `scripts/test-builtin-plugins.mjs` | 两个内置插件的装配与钩子 |
 
-`package.json` 增加 `"test:plugin": "node scripts/test-plugin-kernel.mjs && node scripts/test-plugin-install.mjs && node scripts/test-plugin-config-schema.mjs && node scripts/test-transport-plugin.mjs && node scripts/test-plugin-console.mjs"`，并入 `test:audit` 的 `tests[]` 清单。
+`package.json` 的 `"test:plugin"` 串起 `test-plugin-kernel`、`test-plugin-market`、`test-manifest-prompt`、`test-plugin-config-schema`、`test-transport-plugin`、`test-agent-provider`、`test-builtin-plugins`，并入 `test:audit` 的 `tests[]` 清单。
 
 ## 12 文档同一批改动
 

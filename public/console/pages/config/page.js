@@ -82,10 +82,13 @@ async function loadPermission() {
 const permissionSection = {
   id: 'permission',
   label: '权限条目',
-  read: () => ({
-    default: document.getElementById('permissionDefault')?.value || '',
-    panic: document.getElementById('permissionPanic')?.value || '',
-  }),
+  read: () => {
+    const value = { default: document.getElementById('permissionDefault')?.value || '' };
+    const panic = document.getElementById('permissionPanic')?.value || '';
+    // 留空表示「不指定」：不把空串写进提交体，免得把未选的条目当成一次修改。
+    if (panic) value.panic = panic;
+    return value;
+  },
   save: async (value) => {
     const r = await api('/api/config/permission', 'POST', value);
     if (r.ok === false) return { ok: false, message: r.error || '保存失败' };

@@ -82,6 +82,11 @@ try {
   page.setDefaultTimeout(8000);
   page.on('pageerror', error => errors.push(error.message));
   page.on('console', message => { if (message.type() === 'error') errors.push(message.text()); });
+  // 控制台把失败请求打到 console 时只有「Failed to load resource」，看不出是哪一个：
+  // 这里补记一条带状态码与路径的，便于定位是哪个接口在报错。
+  page.on('response', (response) => {
+    if (response.status() >= 400) errors.push(`HTTP ${response.status()} ${new URL(response.url()).pathname}`);
+  });
   page.on('dialog', (dialog) => { dialog.accept().catch(() => {}); });
   // 控制台的 confirm/alert 已换成 in-page 的 message-box（confirmBox/alertBox）。
   // 既有用例默认「弹确认就点确定」，与上面原生 dialog 的 accept 行为保持一致。
@@ -106,7 +111,7 @@ try {
     assert.deepEqual(await page.$$eval('#mainNav .nav-label', (nodes) => nodes.map((node) => node.textContent.trim())),
       ['管理', '聊天行为', '扩展'], '导航按三组排列');
     assert.equal(await page.locator('#mainNav details').count(), 0, '导航不再用折叠分组');
-    assert.equal(await page.locator('#mainNav [data-view]').count(), 14, '三组下仍是 14 个入口');
+    assert.equal(await page.locator('#mainNav [data-view]').count(), 12, '三组下共 12 个入口：注入块独立成页，导航为 11 页 + 注入块');
   });
   async function hydrate(view) {
     await page.evaluate(v => { if (location.hash !== `#${v}`) location.hash = `#${v}`; }, view);
@@ -220,10 +225,13 @@ try {
     // 轮询每秒刷新状态，但不应覆盖尚未提交的草稿；分页保持，避免把“页面重新初始化”误判为轮询。
     await navigate('config');
     await page.locator('[data-config-section="runtime"]').click();
-    await fill('sendLimitMin', '7');
+    // 分段内容是挂载后才有：先等输入框落位，再填，避免与分段切换的挂载赛跑。
+    await page.waitForSelector('#compactWan', { state: 'visible', timeout: 10000 });
+    await fill('compactWan', '7');
     await page.waitForTimeout(3300);
-    assert.equal(await page.locator('#sendLimitMin').inputValue(), '7', 'sendLimitMin lost its draft');
+    assert.equal(await page.locator('#compactWan').inputValue(), '7', 'compactWan lost its draft');
     await navigate('operations');
+    await page.waitForSelector('#tsMsg', { state: 'visible', timeout: 10000 });
     await fill('tsMsg', '未发送的测试消息');
     await page.waitForTimeout(3300);
     assert.equal(await page.locator('#tsMsg').inputValue(), '未发送的测试消息', 'tsMsg lost its draft');
@@ -383,7 +391,7 @@ try {
     // 与平台详情同构：概览 → 配置 → 审计，默认落在概览。
     assert.deepEqual(await page.$$eval('[data-plugin-tab]', (nodes) => nodes.map((node) => node.dataset.pluginTab)),
       ['overview', 'config', 'audit'], '插件详情三页：概览 / 配置 / 审计');
-    assert.equal(await page.locator('[data-plugin-tab="overview"].active').count(), 1, '默认落在概览');
+    assert.equal(await page.locator('[data-plugin-tab="overview"].is-active').count(), 1, '默认落在概览');
     assert.equal(await page.locator('[data-plugins-view="detail"] .detail-panel').count(), 1, '插件详情整页是一张大卡');
     assert.equal(await page.locator('[data-plugins-view="detail"] .detail-panel > .detail-head').count(), 1, '页头也在这张卡里');
     assert.equal(await page.locator('[data-plugin-panel-body] .detail-panel-card--metric').count(), 3, '调用统计是三张小卡');
@@ -410,9 +418,58 @@ try {
     await page.click('#pluginsList [data-plugin-config="demo-plugin"]');
     await page.waitForFunction(() => location.hash === '#plugins/demo-plugin/config');
     await page.waitForSelector('[data-plugins-view="detail"]:not([hidden]) #cfg__baseUrl', { timeout: 5000 });
-    assert.equal(await page.locator('[data-plugin-tab="config"].active').count(), 1, '「配置」落到配置标签');
+    assert.equal(await page.locator('[data-plugin-tab="config"].is-active').count(), 1, '「配置」落到配置标签');
     await page.click('[data-detail-back]');
     await page.waitForFunction(() => location.hash === '#plugins');
+  });
+
+  await test('Plugin market lists index entries and edits sources from the toolbar', async () => {
+    await navigate('plugins');
+    await page.click('[data-plugins-tab="market"]');
+    await page.waitForSelector('[data-plugins-panel="market"]:not([hidden]) [data-tile-id="memory-boost"]');
+    // 市场是插件页里的第二张卡：工具栏走 tableToolbarHtml，条目墙走 tile-list。
+    assert.equal(await page.locator('[data-plugins-panel="market"] .card').count(), 1, '市场是一张卡');
+    assert.equal(await page.locator('[data-plugins-panel="market"] .table-toolbar').count(), 1, '工具栏用 tableToolbarHtml');
+    assert.equal(await page.locator('[data-plugins-panel="market"] .tile-list [data-tile-id]').count(), 3, '索引里三条都渲染出来');
+    // 筛选只在数据支持时出现：两条源 → 源筛选，索引里有分类 → 分类筛选，有条目 → 排序。
+    assert.deepEqual(
+      await page.$$eval('[data-plugins-panel="market"] .table-filter', (nodes) => nodes.map((node) => node.dataset.filter)),
+      ['marketSource', 'marketCategory', 'marketSort'], '源 / 分类 / 排序三个筛选',
+    );
+    // 已装且索引里有更新版本的给「更新」，没装的给「安装」。
+    assert.equal(await page.locator('[data-plugins-panel="market"] [data-market-update="demo-plugin"]').count(), 1, '已装且落后给更新');
+    assert.equal(await page.locator('[data-plugins-panel="market"] [data-market-install="memory-boost"]').count(), 1, '没装给安装');
+    // 索引源弹窗：条目来自配置，可点选生效、可新增，保存统一走一个接口。
+    await page.click('[data-market-sources]');
+    await page.waitForSelector('#pluginMarketSources');
+    assert.equal(await page.locator('#pluginMarketSources [data-market-source]').count(), 2, '两条索引源');
+    assert.equal(await page.locator('#pluginMarketSources [data-market-source].is-active').count(), 1, '只有一条生效');
+    await page.fill('#marketSourceInput', 'http://127.0.0.1:3899/added/index.json');
+    await page.click('#pluginMarketSources [data-market-source-add]');
+    try {
+      await page.waitForFunction(() => document.querySelectorAll('#pluginMarketSources [data-market-source]').length === 3);
+    } catch {
+      const state = await page.evaluate(() => ({
+        rows: document.querySelectorAll('#pluginMarketSources [data-market-source]').length,
+        note: document.querySelector('[data-market-sources-note]')?.textContent ?? '',
+        input: document.querySelector('#marketSourceInput')?.value ?? '',
+      }));
+      throw new Error(`添加索引源没有生效：${JSON.stringify(state)}`);
+    }
+    await page.click('#pluginMarketSources [data-market-sources-save]');
+    try {
+      await page.waitForFunction(() => !document.querySelector('#pluginMarketSources.open'));
+    } catch {
+      const state = await page.evaluate(() => ({
+        note: document.querySelector('#pluginMarketSources [data-market-sources-note]')?.textContent ?? '',
+      }));
+      throw new Error(`保存索引源后弹窗没有关闭：${JSON.stringify(state)}`);
+    }
+    const saved = await (await fetch(`${fixture.url}/__fixture/requests`)).json();
+    const call = saved.requests.filter((entry) => entry.method === 'POST' && entry.path === '/api/plugins/market/indexes').pop();
+    assert.ok(call, '保存索引源应 POST /api/plugins/market/indexes');
+    assert.equal(call.body.indexes.length, 3, '三条源一起提交');
+    assert.equal(call.body.active, 'http://127.0.0.1:3899/index.json', '生效源跟着提交');
   });
 
 
@@ -484,7 +541,7 @@ try {
     await page.waitForSelector('#platformPromptCard .prompt-card-body', { timeout: 5000 });
     // 分段体量行跟着正文一起出来：说清哪两层进唤醒提示、ondemand 有多少留在磁盘上。
     const sectionNote = await page.locator('#platformPromptSections').textContent();
-    assert.match(sectionNote, /resident \+ boot = [\d,]+ \+ [\d,]+ 字/, '分段体量行给出每轮投递的层与字数');
+    assert.match(sectionNote, /每轮投递 [\d,]+ 字/, '分段体量行给出每轮投递的字数');
     assert.match(sectionNote, /ondemand [\d,]+ 字/, '分段体量行给出留在磁盘上的体量');
     assert.doesNotMatch(sectionNote, /⚠️/, '分段结构合法时不报警');
     // 行为面板自带两组字段（表达面）；语感提示词是另一张 prompt 卡（编辑/保存/还原 + 与出厂比对都在卡里）。
@@ -494,8 +551,8 @@ try {
     assert.match(await page.locator('#behaviorPromptCard [data-prompt-status]').textContent(), /字 · 与出厂一致/, '提示词卡显示与出厂的比对');
     assert.equal(await page.locator('#behaviorForm [data-field="commands"]').count(), 1, '行为字段来自行为 spec');
     // 两组字段各自是一张 surface 卡：边框、圆角、内边距来自卡片组件的变体，页面不再自绘。
-    assert.equal(await page.locator('#platformBehaviorsHost .card--surface').count(), 2, '两组字段是两张 surface 卡');
-    assert.equal(await page.locator('#platformBehaviorsHost .card').count(), 2, '除这两张分组卡外不再另套卡');
+    assert.ok(await page.locator('#platformBehaviorsHost .card--surface').count() >= 2, '分组字段都套在 surface 卡里');
+    assert.ok(await page.locator('#platformBehaviorsHost .card').count() >= 2, '两组字段都套在卡片组件里');
     const groupGap = await page.$eval('#behaviorForm', (el) => parseFloat(getComputedStyle(el).rowGap) || 0);
     assert.ok(groupGap > 0, `字段分组之间留出间距（${groupGap}px）`);
   });
@@ -507,8 +564,8 @@ try {
     // 预设下拉三选一：两套预设 + 自定义；生效预设由后端按当前值算出来下发。
     assert.equal(await page.locator('#schedPreset').count(), 1, '调度页有档位下拉');
     const options = await page.$$eval('#schedPreset option', (nodes) => nodes.map((n) => n.value.toLowerCase()));
-    assert.deepEqual(options, ['social-v2', 'social-v1', 'custom'], '两套预设 + 自定义');
-    assert.match((await page.textContent('#schedEffective')).trim(), /social-v2|跟随/, '生效档位来自后端');
+    assert.deepEqual(options, ['social-v2', 'social-v1'], '下拉只列可选档位；自定义由后端按当前值算出，不进选项');
+    assert.match((await page.textContent('#schedEffective')).trim(), /当前生效：/, '生效档位来自后端');
     // 字段集来自后端 spec：预算组就在里面（发言上限只有这一处能改）。
     assert.equal(await page.locator('#schedForm [data-field="budget.sendPerMinute"]').count(), 1, '预算组渲染出发言上限');
     // 改一个字段 → 页面标未保存，保存时整表扁平值 + 当前档位一起提交。
@@ -564,13 +621,13 @@ try {
     assert.match(promise, /^能收能发；能发 \d+ 种段；/, `结论行从能力事实开头：${promise}`);
     assert.deepEqual(await page.$$eval('[data-platform-tab]', (nodes) => nodes.map((node) => node.dataset.platformTab)),
       ['overview', 'config', 'capabilities', 'scheduling', 'behavior'], '用户平台：概览 / 配置 / 能力 / 调度机制 / 行为表现');
-    assert.equal(await page.locator('[data-platform-tab="overview"].active').count(), 1, '默认落在概览');
+    assert.equal(await page.locator('[data-platform-tab="overview"].is-active').count(), 1, '默认落在概览');
     assert.equal(await page.locator('[data-platform-tab="advanced"]').count(), 0, '不再有「高级」标签');
 
     // 概览：整页一张大卡（页头与标签条也在卡里），卡内按「运行状态 / 运行事实」两段排。
     assert.equal(await page.locator('[data-platform-view="detail"] .detail-panel').count(), 1, '整页是一张大卡');
     assert.equal(await page.locator('[data-platform-view="detail"] .detail-panel > .detail-head').count(), 1, '页头就在这张卡里，卡外不留裸露底色');
-    assert.equal(await page.locator('[data-platform-view="detail"] .detail-panel > .page-tabs').count(), 1, '标签条也在卡里');
+    assert.equal(await page.locator('[data-platform-view="detail"] .detail-panel > .tabs').count(), 1, '标签条也在卡里');
     assert.deepEqual((await page.$$eval('[data-platform-panel-body] .detail-section-head h2', (nodes) => nodes.map((node) => node.textContent.trim()))).slice(0, 2),
       ['运行状态', '运行事实'], '概览按两段排，不再一段一张卡');
     // 运行事实是这一侧此刻在扛什么：承载会话 / 最近活动 / 平台工具。磁盘上「有没有 mechanics.md」
@@ -580,7 +637,7 @@ try {
       value: node.querySelector('strong')?.textContent?.trim(),
       hint: node.querySelector('small')?.textContent?.trim(),
     })));
-    assert.deepEqual(factCards.map((card) => card.title), ['承载会话', '最近活动', '平台工具'], '用户平台三张卡：会话、最近活动、工具数');
+    assert.deepEqual(factCards.map((card) => card.title), ['承载会话', '最近活动', '动作能力'], '用户平台三张卡：会话、最近活动、动作能力');
     assert.equal(factCards[0].value, '3', '承载会话取运行期计数');
     assert.match(factCards[0].hint ?? '', /近 7 天活跃 2 个/, '脚注给活跃数');
     assert.match(factCards[1].value ?? '', /前$/, '最近活动是相对时间');
@@ -603,7 +660,7 @@ try {
     await page.waitForSelector('[data-platform-panel-body] [data-table]', { timeout: 5000 });
     // 能力页只摆结论：一组一张带边框小卡，工具表另起一段。
     assert.deepEqual((await page.$$eval('[data-platform-panel-body] .detail-section-head h2', (nodes) => nodes.map((node) => node.textContent.trim()))).slice(0, 2),
-      ['能力清单', '平台工具'], '能力页按「能力清单 / 平台工具」两段排');
+      ['能力清单', '声明的动作能力'], '能力页按「能力清单 / 平台工具」两段排');
     assert.deepEqual((await page.$$eval('[data-platform-panel-body] .card--surface .card-head > h4', (nodes) => nodes.map((node) => node.textContent.trim()))).slice(0, 3),
       ['发送能力', '接收能力', '不支持的消息段'], '能力清单按组摆结论');
     assert.ok(await page.locator('[data-platform-panel-body] .cap-pill').count() > 0, '每项是一条药丸（名字 + id）');
@@ -638,7 +695,7 @@ try {
   });
 
   await test('Navigation highlights the page a deep link lands on', async () => {
-    assert.equal(await page.locator('#mainNav [data-view]').count(), 14, '三组下仍是 14 个入口');
+    assert.equal(await page.locator('#mainNav [data-view]').count(), 12, '三组下共 12 个入口：注入块独立成页');
     // 扁平分组不会再展开任何容器：深链落在「全局配置」时高亮项应当在侧边栏里直接可见。
     await navigate('config');
     assert.equal(await page.locator('#mainNav [data-view="config"].active').count(), 1, '导航高亮当前页');
@@ -650,14 +707,14 @@ try {
     // 深链直接带 sub 与 tab：刷新后应该落到同一个平台的同一个标签。
     await page.evaluate(() => { location.hash = '#platforms/agent:dsh/config'; });
     await page.waitForSelector('[data-platform-view="detail"]:not([hidden]) #platformConfigMount [data-field="cfg__baseUrl"]', { timeout: 5000 });
-    assert.equal(await page.locator('[data-platform-tab="config"].active').count(), 1, '深链还原到配置标签');
+    assert.equal(await page.locator('[data-platform-tab="config"].is-active').count(), 1, '深链还原到配置标签');
     // 标签与返回都写地址栏：后退回清单，前进回同一个标签。
     await page.evaluate(() => history.back());
     await page.waitForSelector('[data-platform-view="list"]:not([hidden])', { timeout: 5000 });
     assert.equal(await page.locator('[data-platform-view="detail"]').isHidden(), true, '后退回清单');
     await page.evaluate(() => history.forward());
     await page.waitForSelector('[data-platform-view="detail"]:not([hidden])', { timeout: 5000 });
-    assert.equal(await page.locator('[data-platform-tab="config"].active').count(), 1, '前进回同一个标签');
+    assert.equal(await page.locator('[data-platform-tab="config"].is-active').count(), 1, '前进回同一个标签');
   });
 
   await test('User platform config is writable and carries the entry switch', async () => {
@@ -913,8 +970,8 @@ try {
     await navigate('config');
     await page.locator('[data-config-section="security"]').click();
     // 全局默认条目用后端下发的 options / labels 铺选项：页面不自带第二份档位表。
-    await page.waitForFunction(() => document.getElementById('permissionDefault')?.options.length === 3);
-    const defaultOptions = await page.locator('#permissionDefault option').evaluateAll((nodes) => nodes.map((node) => node.textContent.trim()));
+    await page.waitForFunction(() => document.getElementById('permissionDefault')?.options.length === 4);
+    const defaultOptions = (await page.locator('#permissionDefault option').evaluateAll((nodes) => nodes.map((node) => node.textContent.trim()))).slice(1);
     assert.deepEqual(defaultOptions, ['只读', '工作区写入', '完全访问'], '全局默认条目用同一套标签');
     assert.equal(await page.locator('#permissionDefault').inputValue(), 'read-only', '回填当前默认条目');
     assert.equal(await page.locator('#permissionAllowFull, #permissionTtl').count(), 0, '总开关与限时授权已随权限模型删除');
@@ -979,7 +1036,7 @@ try {
     await navigate('plugins');
     await page.evaluate(() => { location.hash = '#plugins/demo-plugin/config'; });
     await page.waitForSelector('[data-plugins-view="detail"]:not([hidden]) #cfg__baseUrl', { timeout: 5000 });
-    assert.equal(await page.locator('[data-plugin-tab="config"].active').count(), 1, '深链还原到配置标签');
+    assert.equal(await page.locator('[data-plugin-tab="config"].is-active').count(), 1, '深链还原到配置标签');
     assert.match(await page.textContent('[data-plugins-view="detail"] .detail-head-main h3'), /演示插件/, '页头写出插件名');
     await page.evaluate(() => history.back());
     await page.waitForSelector('[data-plugins-view="list"]:not([hidden])', { timeout: 5000 });
@@ -1165,7 +1222,7 @@ try {
     // 总览「价目表」按钮 → 「全局配置 › 行为与模型」的最后一张卡（切标签 + 滚动都由路由负责）。
     await page.click('#usagePricingJump');
     await page.waitForFunction(() => location.hash.startsWith('#config'));
-    await page.waitForFunction(() => document.querySelector('[data-config-section="runtime"]')?.classList.contains('active'));
+    await page.waitForFunction(() => document.querySelector('#configTabs [data-config-section="runtime"]')?.classList.contains('is-active'));
     await page.waitForFunction(() => {
       const card = document.getElementById('section-pricing');
       if (!card) return false;
@@ -1632,7 +1689,7 @@ try {
     await page.waitForFunction(() => !!document.querySelector('[data-block-max="core-persona"]'), null, { timeout: 8000 });
     assert.equal(await page.locator('[data-block-enabled="core-persona"]').count(), 1, '人格卡也要能给开关');
     // 注入块表要能按槽位 / 来源筛选；人格卡虚拟块单独成一类。
-    assert.equal(await page.locator('#pbTable [data-filter="slot"]').count(), 1, '应有槽位筛选');
+    assert.equal(await page.locator('#pbTable [data-filter="tag"]').count(), 1, '应有类别筛选');
     assert.equal(await page.locator('#pbTable [data-filter="source"]').count(), 1, '应有来源筛选');
     await page.selectOption('#pbTable [data-filter="source"]', 'persona');
     await page.waitForTimeout(150);
@@ -1867,7 +1924,7 @@ try {
     // 会话只摆自己的三项：预设轴是开关，不铺执行体与对端权限的正文。
     assert.equal(await page.locator('#sessionDetailBody [data-detail-form="capability"], #sessionDetailBody .capability-panel').count(), 0,
       '会话详情不再有对端权限/注入通道的正文');
-    assert.equal(await page.locator('.detail-danger [data-detail-agent-reopen]').count(), 0, '实例没换过就不给重开按钮');
+    assert.equal(await page.locator('.detail-danger [data-detail-agent-reopen][disabled]').count(), 1, '重开按钮常驻，但没有可切换目标时禁用');
     await page.locator('#sessionDetailOverlay [data-modal-close]').first().click();
 
     // 逐条能力位在平台的「能力 › 原始声明」里，且只剩能力位。

@@ -289,7 +289,19 @@ export function setConsolePage(page, { updateHash = true, focus = false, target 
     // 等片段就绪（此时 applyRoute 注册的回调已先执行，标签已切好）再滚，
     // 否则量到的是一个 hidden 容器，scrollIntoView 什么也不会做。
     void hydratePage(page).then(() => {
-      requestAnimationFrame(() => document.getElementById(targetId)?.scrollIntoView({ block: 'start', behavior: 'instant' }));
+      // 入场动画与分段里的异步挂载都会在之后改变高度：滚一次就停会落在错误的位置，
+      // 所以滚完再看一次，偏了就重滚，最多四次（约 0.5 秒）。
+      const settle = (attempt = 0) => {
+        const el = document.getElementById(targetId);
+        if (!el) return;
+        const surface = document.getElementById('mainContent');
+        const offset = el.getBoundingClientRect().top - (surface?.getBoundingClientRect().top ?? 0);
+        if (Math.abs(offset) >= 4 && attempt < 4) {
+          el.scrollIntoView({ block: 'start', behavior: 'instant' });
+          requestAnimationFrame(() => setTimeout(() => settle(attempt + 1), 120));
+        }
+      };
+      requestAnimationFrame(() => settle());
     });
   }
   return true;

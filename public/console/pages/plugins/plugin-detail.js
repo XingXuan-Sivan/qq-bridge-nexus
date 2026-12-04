@@ -228,11 +228,12 @@ function stateActionsHtml(item) {
 }
 
 function shellHtml(item) {
-  // 两张卡：上面是页头与标签条，下面是当前标签的正文。
-  // 「界面」标签不由第二张卡承载——插件自己的页面直接铺在内容区（见 paintPanel）。
+  // 一张卡装完：页头、标签条与当前标签的正文都在同一张卡里。
+  // 「界面」标签的正文由插件自己的页面直接铺在内容区（见 paintPanel）。
   return `
     <div class="detail-view" data-plugin-detail>
       ${detailPanelHtml({
+    className: 'plugin-detail-panel',
     body: `${detailHeadHtml({
       title: item.name || item.id,
       code: item.id,
@@ -242,11 +243,9 @@ function shellHtml(item) {
       actions: stateActionsHtml(item),
       backLabel: BACK_LABEL,
     })}
-      ${tabsHtml({ compact: true, active: tab, attr: 'data-plugin-tab', label: '插件详情分段', items: tabsFor(item) })}`,
+      ${tabsHtml({ compact: true, active: tab, attr: 'data-plugin-tab', label: '插件详情分段', items: tabsFor(item) })}
+      <div class="detail-body" data-plugin-panel-card data-plugin-panel-body></div>`,
   })}
-      <section class="detail-panel plugin-detail-panel" data-plugin-panel-card>
-        <div class="detail-body" data-plugin-panel-body></div>
-      </section>
       <div class="plugin-surface" data-plugin-frame-host hidden></div>
     </div>`;
 }

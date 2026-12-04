@@ -1004,6 +1004,19 @@ export async function startConsoleFixture({ port = 0, original = false, htmlPath
     }
   }
   const state = makeFixtureState();
+  // 市场夹具：索引里的条目由这里提供，安装状态用 demo-plugin 演示「已装 + 有更新」。
+  state.market = {
+    indexes: [
+      { url: 'http://127.0.0.1:3899/index.json', title: 'QQ Bridge 插件市场' },
+      { url: 'http://127.0.0.1:3899/third/index.json', title: '第三方索引' },
+    ],
+    active: 'http://127.0.0.1:3899/index.json',
+    entries: [
+      { name: 'memory-boost', title: '记忆增强', description: '把长期记忆按主题聚成卡片，唤醒时按需注入。', author: 'demo', version: '1.2.0', category: '记忆', tags: ['memory', '长期记忆', '主题'], downloads: 1280, publishedAt: '2026-11-20T00:00:00.000Z', repository: { url: 'https://github.com/demo/memory-boost' }, download: 'https://example.com/memory-boost.zip' },
+      { name: 'tool-box', title: '小工具箱', description: '补几个常用小工具：取色、算日差、查拼音。', author: 'demo', version: '0.4.1', category: '工具', tags: ['toolbox'], downloads: 64, publishedAt: '2026-11-02T00:00:00.000Z', repository: { url: 'https://github.com/demo/tool-box' }, download: 'https://example.com/tool-box.zip' },
+      { name: 'demo-plugin', title: '演示插件', description: '离线预览用的假插件。', author: 'demo', version: '0.2.0', category: '其它', tags: ['demo'], downloads: 3, publishedAt: '2026-11-01T00:00:00.000Z', repository: { url: 'https://github.com/demo/demo-plugin' }, download: 'https://example.com/demo.zip' },
+    ],
+  };
   const requests = [];
   const unknownRequests = [];
   const server = http.createServer(async (req, res) => {
@@ -1077,6 +1090,44 @@ export async function startConsoleFixture({ port = 0, original = false, htmlPath
         },
         audit: [{ ts: '2026-11-09T04:00:01.000Z', event: 'config', plugin: 'demo-plugin' }],
       };
+      // 市场路由必须排在插件 id 正则之前：market 也匹配插件 id 的形状。
+      if (path.startsWith('/api/plugins/market')) {
+        const installedOf = (name) => (name === demoPlugin.id ? { version: demoPlugin.version, status: demoPlugin.status } : null);
+        if (path === '/api/plugins/market') {
+          const source = url.searchParams.get('source') || state.market.active;
+          const sourceIndex = state.market.indexes.find((item) => item.url === source) || state.market.indexes[0];
+          const entries = state.market.entries.map((entry) => {
+            const installed = installedOf(entry.name);
+            return { ...entry, installed, updateAvailable: Boolean(installed?.version) && entry.version !== installed.version };
+          });
+          return json({
+            ok: true,
+            source: sourceIndex.url,
+            title: sourceIndex.title,
+            description: '离线预览用的市场：条目全部是夹具数据。',
+            updatedAt: '2026-12-04T00:00:00.000Z',
+            total: entries.length,
+            dropped: 0,
+            stale: false,
+            entries,
+          });
+        }
+        if (path === '/api/plugins/market/detail') {
+          const name = url.searchParams.get('name') || '';
+          const entry = state.market.entries.find((item) => item.name === name) || null;
+          if (!entry) return json({ ok: false, error: '索引里没有这个插件', code: 'not-found' }, 404);
+          return json({ ok: true, entry, installed: installedOf(entry.name) });
+        }
+        if (path === '/api/plugins/market/indexes') {
+          if (method === 'POST') {
+            const incoming = Array.isArray(body.indexes) ? body.indexes : state.market.indexes;
+            state.market.indexes = incoming.map((item) => ({ url: String(item?.url || ''), title: String(item?.title || '') })).filter((item) => item.url);
+            state.market.active = String(body.active || '') || state.market.indexes[0]?.url || '';
+          }
+          return json({ ok: true, indexes: state.market.indexes, active: state.market.active, unreadable: [] });
+        }
+        return json({ ok: false, error: 'Unimplemented fixture route: ' + method + ' ' + path }, 404);
+      }
       const pluginMatch = path.match(/^\/api\/plugins\/([a-z][a-z0-9-]+)(?:\/(config|test|enable|disable|reload))?$/);
       if (pluginMatch) {
         const [, pluginId, suffix] = pluginMatch;
@@ -1622,6 +1673,8 @@ export async function startConsoleFixture({ port = 0, original = false, htmlPath
           case '/api/presets': return json({ presets: [{ id: 'chat-v2', trust: 'user' }, { id: 'chat', trust: 'user' }] });
           // 以下几个是控制台「扩展」页在页面片段化之后新增的只读接口：预览也要给响应，
           // 否则 Playwright 的「没有未知 API / JS 错误」检查会被 404 打穿（真实桥接里它们都在）。
+          case '/api/system/update':
+            return json({ ok: true, current: '0.0.1', latest: '0.0.1', canUpdate: false, reason: 'no-remote', reasonText: '没有配置远端仓库' });
           case '/api/plugins': return json({
             ok: true,
             enabled: true,
@@ -1631,6 +1684,7 @@ export async function startConsoleFixture({ port = 0, original = false, htmlPath
             coreBlocks: { blocks: [], catalog: [] },
             taskTypes: [],
             settings: { watch: false, filters: { inbound: false }, limits: { hookTimeoutMs: 2000, maxPromptAppendChars: 4000 }, install: { enabled: true } },
+            market: { indexes: state.market.indexes, active: state.market.active, tools: { search: true, install: false } },
           });
           case '/api/prompt-blocks': return json({
             ok: true,

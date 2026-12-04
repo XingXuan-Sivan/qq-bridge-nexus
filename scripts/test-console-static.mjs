@@ -561,6 +561,22 @@ const detailHeadCss = fs.readFileSync(path.join(ROOT, 'public', 'console', 'comp
 ok(/detail-head-aside--solo/.test(detailHeadModule) && /\.detail-head-aside--solo[\s\S]{0,80}?padding-top/.test(detailHeadCss),
   '只有动作、没有徽标时动作行留在标题那一行，不跟着页头行上移');
 
+console.log('## 插件市场');
+const marketTabJs = fs.readFileSync(path.join(ROOT, 'public', 'console', 'pages', 'plugins', 'market-tab.js'), 'utf8');
+const pluginSettingsJs = fs.readFileSync(path.join(ROOT, 'public', 'console', 'pages', 'plugins', 'settings.js'), 'utf8');
+ok(/market-tab\.js/.test(pluginsPageJs) && /mountMarket\(/.test(pluginsPageJs), '插件页的市场面板走 market-tab.js');
+ok(/tabsHtml\(/.test(pluginsPageJs) && /initTabs\(/.test(pluginsPageJs) && /data-plugins-panel="market"/.test(pluginsPageJs),
+  '已安装 / 市场是页内两个标签，不是两条路由');
+ok(!/CATEGORIES|'memory'\s*,\s*'persona'|全部类别'[^\n]{0,80}'工具'/.test(marketTabJs),
+  '市场不写死分类枚举：分类来自索引里的实际取值');
+ok(/pagerHtml\(/.test(marketTabJs) && /tableToolbarHtml\(/.test(marketTabJs) && !/class="table-toolbar"|marketPrev|marketNext/.test(marketTabJs),
+  '市场分页复用 pagerHtml、工具栏复用 tableToolbarHtml（不手写分页与工具栏标记）');
+ok(/data-market-sources/.test(marketTabJs) && /data-market-source-add/.test(marketTabJs),
+  '索引源在工具栏按钮 + 弹窗里增删，标题由索引自己给出');
+ok(/openPluginSettings\(/.test(pluginsPageJs) && /openPluginSettings/.test(pluginSettingsJs)
+  && !/安装插件|install-' \+ 'zip|data-plugin-zip/.test(pluginsPageJs),
+  '插件页不再有「安装插件」卡片：运行设置与市场工具都在插件设置弹窗里');
+
 console.log('## 组件层（3.2）');
 for (const name of ['message', 'table', 'modal', 'search-box', 'form']) {
   ok(fs.existsSync(path.join(componentDir, name, `${name}.js`)), `组件 ${name}.js 在 components/${name}/`);

@@ -92,7 +92,7 @@ function notice({ type = 'info', title = '', description = '' } = {}) {
 
 async function reload({ refresh = false } = {}) {
   const toolbar = slot('toolbar');
-  if (toolbar && !toolbar.childElementCount) toolbar.innerHTML = `<div class="table-toolbar"><div class="table-toolbar-main"><span class="table-toolbar-meta">读取索引…</span></div></div>`;
+  if (toolbar && !toolbar.childElementCount) toolbar.innerHTML = tableToolbarHtml({ refresh: { label: '刷新索引' }, meta: '读取索引…' });
   try {
     const listing = await api('/api/plugins');
     sources = Array.isArray(listing?.market?.indexes) ? listing.market.indexes : [];
@@ -343,7 +343,6 @@ async function submitLink(button) {
     if (msg) msg.textContent = `已安装 ${data?.plugin?.id || ''}@${data?.plugin?.version || '?'}`;
     showConsoleToast(`已安装 ${data?.plugin?.id || url}`, 'success');
     handlers.onChanged?.();
-    document.getElementById(LINK_MODAL)?.classList.remove('is-open');
     closeLink();
   } catch (error) {
     if (msg) msg.textContent = `安装失败：${error?.message || '未知错误'}`;
@@ -354,11 +353,7 @@ async function submitLink(button) {
 }
 
 function closeLink() {
-  const overlay = document.getElementById(LINK_MODAL);
-  // 关掉遮罩由 modal 组件负责；这里只把内容清回去，下次打开是干净的。
-  if (overlay && typeof overlay.dispatchEvent === 'function') {
-    overlay.querySelector('[data-modal-close]')?.click();
-  }
+  closeModal(document.getElementById(LINK_MODAL));
 }
 
 function onClick(event) {

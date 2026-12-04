@@ -268,7 +268,7 @@
 | [插件市场](<design/PLUGIN_MARKET.md>) | 设计过程稿：解释 spec/PLUGIN_MARKET.md 那份契约为什么这么定。 | 2026-12-04 |
 | [插件市场：任务清单](<design/PLUGIN_MARKET_TASKS.md>) | 排期与验收口径。 | 2026-12-04 |
 | [插件系统重构](<design/PLUGIN_SYSTEM_REFACTOR.md>) | 把插件包定死成一份 v2 契约——清单四个包内文件指针、一张权限表、一条目录标准、一份数据落点——让 0.5.0 的后续两步只写插件、只加数据，不再回头改内… | 2026-12-03 |
-| [插件系统 v2 实施规格](<design/PLUGIN_SYSTEM_SPEC.md>) | 定位：把 PLUGIN_SYSTEM_REFACTOR.md 的决策翻译成可以直接照着写代码的契约。 | 2026-12-03 |
+| [插件系统 v2 实施规格](<design/PLUGIN_SYSTEM_SPEC.md>) | 定位：把 PLUGIN_SYSTEM_REFACTOR.md 的决策翻译成可以直接照着写代码的契约。 | 2026-12-04 |
 | [插件系统 v2 执行清单与偏差记录](<design/PLUGIN_SYSTEM_TASKS.md>) | 执行规则：一批做完、验收通过、跑完门禁，再开下一批；批内可以连续改，跨批不并行。 | 2026-12-02 |
 
 ## archive/

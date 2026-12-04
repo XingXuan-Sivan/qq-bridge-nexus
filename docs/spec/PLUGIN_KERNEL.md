@@ -131,7 +131,8 @@ builtin-plugins/<id>/          # 或 plugins/<id>/
 - 详情：`GET /api/plugins/:id`；说明文档原文 `GET /api/plugins/:id/detail`。
 - 包内资源：`GET /api/plugins/:id/asset?path=<相对路径>`，只发白名单扩展名。
 - 插件页面：`/console-ext/<id>/<files.console>`，插件接口 `/plugin-api/<id>/*`。
-- 管理：`PATCH /api/plugins/:id/config`、`POST /api/plugins/:id/{enable,disable,reload,test}`、`DELETE /api/plugins/:id`、`POST /api/plugins/install`、`PATCH /api/plugins/settings`；全部要控制台令牌，不在智能体令牌白名单里。
+- 管理：`PATCH /api/plugins/:id/config`、`POST /api/plugins/:id/{enable,disable,reload,test}`、`DELETE /api/plugins/:id`、`GET|POST /api/plugins/:id/update`、`PATCH /api/plugins/settings`；全部要控制台令牌，不在智能体令牌白名单里。
+- 市场：`GET /api/plugins/market`、`GET /api/plugins/market/detail`、`POST /api/plugins/market/{install,refresh}`、`GET|POST /api/plugins/market/indexes`；同样要控制台令牌。安装只有「按索引或地址取 zip」一条通道，不再有上传安装包或指定本地路径的入口。
 
 插件声明了 `ui.menus` 时，控制台会把它注册成**一个独立页面**：地址是 `#<插件 id>`，侧栏在对应分组多一个入口，面包屑取菜单的 `group`。侧栏只有一份数据源 `public/console/js/nav.js` 的 `BUILTIN_NAV`：系统项与插件项用同一个 `renderNav` 渲染、同一个 `navItemHtml` 结构、同一个 `order` 轴（系统项 10/20/…，插件项取 `ui.menus[].order`，缺省排在同组系统项之后），所以图标字号、选中态颜色、aria 属性不会两套。运行时注册在 `public/console/js/router.js` 的 `registerConsolePage(id, meta, hydrate)`：section 由路由器建进 `#mainContent > .grid`，内容由 `app.js` 的 hydrate 塞入 iframe。插件被禁用、卸载或撤掉 `files.console` 时，页面与入口一起注销；当前正停在这个页面上会退回插件清单。
 
@@ -162,7 +163,7 @@ builtin-plugins/<id>/          # 或 plugins/<id>/
 1. 落 `state/_staging/stage-<随机>/`。
 2. 读清单、校验 id 与目录名。
 3. `builtin-plugins/<id>` 存在 → 拒绝（内置不能被安装版顶掉）；`plugins/<id>` 存在 → 替换（旧目录进 `state/_trash/`，失败搬回）。
-4. 原子改名到 `plugins/<id>`，写 `state/plugins/<id>/origin.json`（`{ source, ref, version, installedAt }`），重载插件。
+4. 原子改名到 `plugins/<id>`，写 `state/plugins/<id>/origin.json`（`{ source, ref, remote?, market?, version, installedAt }`），重载插件。
 
 卸载：插件目录与 `state/plugins/<id>/` 一起进 `state/_trash/<id>-<ts>/`（运行数据在 `data/` 子目录）；内置插件拒绝卸载。
 
@@ -172,8 +173,8 @@ builtin-plugins/<id>/          # 或 plugins/<id>/
 
 ## 12 验收与回归
 
-`npm run test:plugin` 覆盖：清单与提示词声明（`test-manifest-prompt`）、内核装配与钩子（`test-plugin-kernel`）、安装/卸载/来源（`test-plugin-install`）、配置表单（`test-plugin-config-schema`）、出站接管（`test-transport-plugin`）、Agent provider（`test-agent-provider`）、两个内置插件。全量回归见 `npm run test:audit`。
+`npm run test:plugin` 覆盖：清单与提示词声明（`test-manifest-prompt`）、内核装配与钩子（`test-plugin-kernel`）、市场索引解析与按地址安装（`test-plugin-market`）、配置表单（`test-plugin-config-schema`）、出站接管（`test-transport-plugin`）、Agent provider（`test-agent-provider`）、两个内置插件。索引生成器另有 `scripts/test-market-index.mjs`。全量回归见 `npm run test:audit`。
 
 ## 13 明确不做
 
-插件市场与远端来源（阶段③）、插件级权限之外的沙箱、插件安装 npm 依赖、多 provider 竞争、任意事件总线、插件自建导航分组或注入任意 HTML。
+插件级权限之外的沙箱、插件安装 npm 依赖、多 provider 竞争、任意事件总线、插件自建导航分组或注入任意 HTML。

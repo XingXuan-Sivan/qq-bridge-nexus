@@ -107,3 +107,4 @@ _probe/
 
 # 平台话术的出厂副本（运行时生成）
 config/platform/.factory/
+.commitmsg*

@@ -142,13 +142,14 @@ function factsOf(plugin) {
   // all 与「没写」一样表示全平台：这两种情况都说「所有平台」，别写成「支持 1 个平台」。
   const anywhere = !platforms.length || platforms.includes('all');
   const platform = anywhere
-    ? tag('所有平台', { title: '清单没有限制平台' })
-    : tag(platforms.length === 1 ? platforms[0] : `支持 ${platforms.length} 个平台`, {
+    ? { text: '所有平台', title: '清单没有限制平台' }
+    : {
+      text: platforms.length === 1 ? platforms[0] : `支持 ${platforms.length} 个平台`,
       title: platforms.length === 1 ? '只在这个平台上生效' : platforms.join('、'),
-    });
+    };
   const core = plugin.coreVersion
-    ? tag(`桥接 ${plugin.coreVersion}`, { title: '要求这个区间的桥接版本' })
-    : tag('所有桥接版本', { title: '清单没有限制桥接版本' });
+    ? { text: `桥接 ${plugin.coreVersion}`, title: '要求这个区间的桥接版本' }
+    : { text: '所有桥接版本', title: '清单没有限制桥接版本' };
   return [platform, core];
 }
 

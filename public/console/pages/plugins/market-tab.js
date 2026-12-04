@@ -233,13 +233,14 @@ function factsOf(entry) {
   // all 与「没写」一样表示全平台：这两种情况都说「所有平台」，别写成「支持 1 个平台」。
   const anywhere = !platforms.length || platforms.includes('all');
   const platform = anywhere
-    ? tag('所有平台', { title: '清单没有限制平台' })
-    : tag(platforms.length === 1 ? platforms[0] : `支持 ${platforms.length} 个平台`, {
+    ? { text: '所有平台', title: '清单没有限制平台' }
+    : {
+      text: platforms.length === 1 ? platforms[0] : `支持 ${platforms.length} 个平台`,
       title: platforms.length === 1 ? '只在这个平台上生效' : platforms.join('、'),
-    });
+    };
   const core = entry.coreVersion
-    ? tag(`桥接 ${entry.coreVersion}`, { title: '要求这个区间的桥接版本' })
-    : tag('所有桥接版本', { title: '清单没有限制桥接版本' });
+    ? { text: `桥接 ${entry.coreVersion}`, title: '要求这个区间的桥接版本' }
+    : { text: '所有桥接版本', title: '清单没有限制桥接版本' };
   return [platform, core];
 }
 
@@ -263,9 +264,13 @@ function entryCardHtml(entry) {
     if (entry.updateAvailable) actions.push(`<button class="btn small" type="button" data-market-update="${esc(entry.name)}">更新</button>`);
     actions.push(`<button class="btn small" type="button" data-market-open="${esc(entry.name)}">详情</button>`);
   }
-  const badges = [tag(`v${entry.version}`, { type: 'primary' })];
+  // 版本徽标就是更新提示：有更新时整枚变金并戴上箭头，不再另挂「有更新」。
+  const badges = [
+    tag(entry.updateAvailable ? `↑ v${entry.version}` : `v${entry.version}`, {
+      type: entry.updateAvailable ? 'warning' : 'primary',
+    }),
+  ];
   if (installed) badges.push(tag('已安装', { type: 'success' }));
-  if (entry.updateAvailable) badges.push(tag('有更新', { type: 'warning' }));
   const warning = platformWarning(entry);
   if (warning) badges.push(warning);
   const facts = [starsText(entry.stars), downloadsText(entry.downloads)].filter(Boolean).join(' · ');

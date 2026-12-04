@@ -14,7 +14,7 @@ function iconHtml(icon, title) {
   return iconComponentHtml({
     icon: icon?.src ? { svg: icon.src } : { glyph: icon?.glyph },
     title,
-    size: 'lg',
+    size: 'xl',
     chip: true,
     tone,
   });
@@ -25,7 +25,7 @@ function iconHtml(icon, title) {
  *   id?: string, title: string,
  *   icon?: { glyph?: string, src?: string, tone?: 'accent'|'ok'|'warn'|'danger' },
  *   badges?: string[], meta?: string, description?: string,
- *   tags?: string[], facts?: string | string[], error?: string, actions?: string,
+ *   tags?: string[], facts?: Array<string | { text: string, title?: string }>, error?: string, actions?: string,
  *   interactive?: boolean, className?: string
  * }} spec
  */
@@ -49,16 +49,18 @@ export function tileHtml({
     .filter(Boolean)
     .join(' ');
   const badgeHtml = badges.filter(Boolean).join('');
-  // facts 常传数组：数组按元素拼，字符串原样用。
-  const factsHtml = Array.isArray(facts) ? facts.filter(Boolean).join('') : String(facts ?? '');
+  // 适用范围（平台、桥接版本）是纯文本：可以给字符串，也可以给 { text, title } 把说明挂到悬停上。
+  const factItems = (Array.isArray(facts) ? facts : [facts])
+    .filter(Boolean)
+    .map((item) => (typeof item === 'string' ? { text: item } : item));
+  const factsHtml = factItems.map((item) => tag(item.text, { title: item.title ?? '', attrs: { 'data-tile-fact': '' } })).join('');
   // 自定义标签只占一行：放不下时由 fitTiles() 收成「+n」，悬停看全量。
   const tagHtml = tags
     .filter(Boolean)
     .map((name) => tag(name, { attrs: { 'data-tile-tag': '' } }))
     .join('');
   const inner = body || `
-    <div class="tile-head">${iconHtml(icon, title)}<div class="tile-head-body"><strong>${esc(title)}</strong>${badgeHtml}</div></div>
-    ${meta ? `<div class="meta">${esc(meta)}</div>` : ''}
+    <div class="tile-head">${iconHtml(icon, title)}<div class="tile-head-body"><div class="tile-title-row"><strong>${esc(title)}</strong>${badgeHtml}</div>${meta ? `<div class="tile-meta">${esc(meta)}</div>` : ''}</div></div>
     ${description ? `<div class="meta tile-desc" data-tile-desc>${esc(description)}</div>` : ''}
     ${tagHtml ? `<div class="row tile-tags" data-tile-tags>${tagHtml}</div>` : ''}
     ${factsHtml ? `<div class="row tile-tags" data-tile-facts>${factsHtml}</div>` : ''}`;

@@ -1,10 +1,61 @@
 /* 磁贴：列表、选中态、图标与操作区的紧凑展示。 */
 
+/* ================= 卡片头部 ================= */
 
-/* 插件卡补充：public/console/components/tile/tile.js */
+/* 头部一行：图标在左，标题与来源信息在右，两行都不许越出去。
+   .tile-head-body 的 min-width:0 是省略号生效的前提，别删。 */
+.tile-head {
+  display:flex;
+  align-items:center;
+  gap:10px;
+  width:100%;
+  min-width:0
+}
+
+.tile-head-body {
+  display:flex;
+  flex-direction:column;
+  gap:3px;
+  flex:1 1 auto;
+  min-width:0
+}
+
+.tile-title-row {
+  display:flex;
+  align-items:center;
+  gap:6px;
+  flex-wrap:nowrap;
+  min-width:0
+}
+
+.tile-head strong {
+  font-size:13px;
+  color:var(--text-strong);
+  font-weight:600;
+  min-width:0;
+  overflow:hidden;
+  text-overflow:ellipsis;
+  white-space:nowrap
+}
+
+/* 来源信息行（作者 · 星数 · 下载量）：单行省略，不许折到下一行。 */
+.tile-meta {
+  font-size:11px;
+  color:var(--muted-soft);
+  min-width:0;
+  overflow:hidden;
+  text-overflow:ellipsis;
+  white-space:nowrap
+}
+
+/* 图标位由 components/icon 组件提供（.icon.icon--chip.icon--xl），本文件不定义图标样式。 */
+
+/* ================= 两排标签 ================= */
+
+/* 行距沿用 .tile 的 gap：两排之间不再各加 margin，否则空得能塞下一行字。 */
 .tile-tags {
   gap:6px;
-  margin-top:8px
+  margin-top:0
 }
 
 /* 自定义标签只占一行：放不下时 fitTiles() 把溢出的收成「+n」，所以这里不回绕。 */
@@ -18,6 +69,13 @@
 /* 标签本身是可伸缩的 inline-block：不锁住宽度就会被 flex 压扁而不是溢出，行内收不起「+n」。 */
 .tile [data-tile-tags] > .tag {
   flex:none
+}
+
+/* 适用范围（平台、桥接版本）是声明的条件，不是分类：用描边样式与上面的实心标签区分开。 */
+.tile [data-tile-facts] > .tag {
+  background:transparent;
+  border:1px solid var(--border-chip);
+  color:var(--muted)
 }
 
 /* 介绍固定两行：完整文本由 fitTiles() 补到 title 上，悬停看全文。 */
@@ -37,7 +95,6 @@
   outline-offset:2px
 }
 
-
 /* ================= 人格与提示词编辑 ================= */
 
 /* 通用 tile 列表：人格卡、插件卡共用同一套间距，避免各页自造网格 */
@@ -51,14 +108,14 @@
 .tile {
   display:flex;
   flex-direction:column;
-  min-width:0;
-  gap:5px;
+  gap:6px;
   align-items:flex-start;
-  text-align:left;
+  min-width:0;
   padding:13px 15px;
   border-radius:11px;
   border:1px solid var(--border-chip);
-  background:var(--surface-subtle)
+  background:var(--surface-subtle);
+  text-align:left
 }
 
 .tile:hover {
@@ -69,21 +126,6 @@
 .tile.active {
   border-color:var(--accent-border-active);
   background:var(--accent-soft-bg)
-}
-
-.tile-head {
-  display:flex;
-  align-items:center;
-  gap:8px;
-  flex-wrap:wrap
-}
-
-/* 图标位由 components/icon 组件提供（.icon.icon--chip.icon--lg），本文件不再定义图标样式。 */
-
-.tile-head strong {
-  font-size:13px;
-  color:var(--text-strong);
-  font-weight:600
 }
 
 .tile small {

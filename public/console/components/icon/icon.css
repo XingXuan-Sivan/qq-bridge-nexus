@@ -14,6 +14,7 @@
 .icon--sm { width: 24px; height: 24px; font-size: 13px }
 .icon--md { width: 32px; height: 32px; font-size: 15px }
 .icon--lg { width: 36px; height: 36px; font-size: 16px }
+.icon--xl { width: 44px; height: 44px; font-size: 18px }
 
 /* 卡片左上角那种「带外框的图标块」：tile、详情页头都用它。 */
 .icon--chip {

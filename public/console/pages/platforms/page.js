@@ -13,6 +13,7 @@ import { esc } from '../../js/ui.js';
 import { onPageRefresh, onPageRoute, setConsolePage } from '../../js/router.js';
 import { cardHtml } from '../../components/card/card.js';
 import { collapseHtml } from '../../components/collapse/collapse.js';
+import { tag } from '../../components/tag/tag.js';
 import { tileHtml } from '../../components/tile/tile.js';
 import { dataTableHtml, initDataTables, tableToolbarHtml } from '../../components/table/table.js';
 import { diagnosticsOf, inboundStateLabel, inboundStateTone, loadPlatforms, registryMeta } from '../../js/registry.js';
@@ -82,17 +83,17 @@ function tileBadges(meta, item) {
   const diags = diagnosticsOf(item.side, item.id, meta);
   const hasError = diags.some((diag) => diag.level === 'error');
   return [
-    item.active ? '<span class="tag tag--success tag--sm">运行中</span>' : '',
+    item.active ? tag('运行中', { type: 'success', size: 'sm' }) : '',
     // 配置面已改为默认、本进程还没装配：重启后才会变成「运行中」。
-    item.configured && !item.active ? '<span class="tag tag--warning tag--sm">待重启</span>' : '',
+    item.configured && !item.active ? tag('待重启', { type: 'warning', size: 'sm' }) : '',
     // 用户平台多两态：停用的实例不会装配；入站结论是这个实例此刻的真实状态
     // （停用的实例已经有「已停用」徽标，不再叠一枚同名的入站徽标）。
-    item.side === 'user' && item.enabled === false ? '<span class="tag tag--warning tag--sm">已停用</span>' : '',
+    item.side === 'user' && item.enabled === false ? tag('已停用', { type: 'warning', size: 'sm' }) : '',
     item.side === 'user' && item.enabled !== false && item.inboundState?.state
-      ? `<span class="tag ${inboundStateTone(item.inboundState.state)} tag--sm">${esc(inboundStateLabel(item.inboundState.state))}</span>`
+      ? tag(inboundStateLabel(item.inboundState.state), { type: inboundStateTone(item.inboundState.state).replace('tag--', ''), size: 'sm' })
       : '',
-    hasError ? '<span class="tag tag--danger tag--sm">错误</span>' : '',
-    !hasError && diags.length ? '<span class="tag tag--warning tag--sm">警告</span>' : '',
+    hasError ? tag('错误', { type: 'danger', size: 'sm' }) : '',
+    !hasError && diags.length ? tag('警告', { type: 'warning', size: 'sm' }) : '',
   ].filter(Boolean);
 }
 
@@ -104,11 +105,11 @@ function tileHtmlOf(meta, item) {
     badges: tileBadges(meta, item),
     description: SOURCE_HINT[item.source] ?? '',
     tags: [
-      `<span class="tag">${esc(item.id)}</span>`,
-      `<span class="tag">${esc(SOURCE_LABEL[item.source] ?? item.source)}</span>`,
-      item.side === 'user' ? `<span class="tag">${item.inbound ? '可收发' : '只出不进'}</span>` : '',
-      item.side === 'user' && item.behavior ? '<span class="tag">行为表现</span>' : '',
-      item.side === 'agent' ? `<span class="tag">能力 ${(item.capabilities ?? []).length}</span>` : '',
+      item.id,
+      SOURCE_LABEL[item.source] ?? item.source,
+      item.side === 'user' ? (item.inbound ? '可收发' : '只出不进') : '',
+      item.side === 'user' && item.behavior ? '行为表现' : '',
+      item.side === 'agent' ? `能力 ${(item.capabilities ?? []).length}` : '',
     ].filter(Boolean),
     interactive: true,
   });

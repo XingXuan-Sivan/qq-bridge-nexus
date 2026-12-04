@@ -19,7 +19,7 @@
 //
 // 样式在 icon.css：尺寸只切 size（xs/sm/md/lg），chip 决定要不要外框底。
 
-export const ICON_SIZES = new Set(['xs', 'sm', 'md', 'lg']);
+export const ICON_SIZES = new Set(['xs', 'sm', 'md', 'lg', 'xl']);
 
 // 界面里自带的几个小图形只在这里画一份。两族线宽各自成体系：
 //   · 16px / stroke 1.3 —— 字段按钮（时钟、日历）与表格里的删除；

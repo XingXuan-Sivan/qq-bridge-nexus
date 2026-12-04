@@ -205,7 +205,7 @@ hydrateIcons(root) / observeIcons()                     // 内联 svg 与动态�
 ```
 
 - 页面上所有图标位都走这一份，不要在页面里另写字号或宽高。来源四种：`{ glyph }` 字形、`{ svg }` 包内 svg（路径或 data URL）、`{ src }` 位图、`{ font }` 外部图标库的 class（如 `bi bi-folder`）；直接传字符串时按后缀/空格/其它自动判定。
-- 尺寸只有四档：`xs` 18px（侧栏）、`sm` 24px、`md` 32px、`lg` 36px（卡片与详情页头）；`chip` 加外框与底色（平台卡、插件卡那种图标块），不加就是裸图形。
+- 尺寸五档：`xs` 18px（侧栏）、`sm` 24px、`md` 32px、`lg` 36px（详情页头）、`xl` 44px（列表卡片）；`chip` 加外框与底色（平台卡、插件卡那种图标块），不加就是裸图形。
 - svg 一律内联进 DOM（`[data-icon-src]` 占位 → 内联），因为 `<img>` 里的 `currentColor` 拿不到页面颜色，暗色主题下会糊进背景；位图没有这个问题，退回 `<img>` 按原色显示。data URL 自己 base64 解码（CSP 的 `connect-src` 拦 `fetch('data:')`）。
 
 ### 4.7 卡片 `tile`
@@ -215,7 +215,7 @@ tileHtml({ id, title, icon, badges, meta, description, tags, facts, error, actio
 ```
 
 - `badges` / `actions` 是 HTML 片段（调用方转义文本）。
-- `meta` 是来源信息行（作者、星数、下载量这类一句话补充），渲染在介绍之上；`facts` 是适用范围信息（平台、桥接版本这类），字符串或数组都给，渲染在自定义标签下面，两处都复用 `.meta` / `.tile-tags` 的既有样式。
+- `meta` 是来源信息行（作者、星数、下载量这类一句话补充），与标题同排显示在图标右侧、标题下方，单行省略不换行；`facts` 是适用范围信息（平台、桥接版本这类），可给字符串或 `{ text, title }`，渲染在自定义标签下面，用描边样式与自定义标签区分（一个是分类、一个是声明条件）。卡片头部「图标 + 标题/来源两行」的结构与行距由 `.tile-head` 统一给，页面不要再各自写。
 - `tags` 是字符串数组，卡片只给一行：放不下时由 `fitTiles` 在行尾收成 `+n`（悬停列出被收起的标签），页面不写折叠逻辑。
 - `description` 固定两行、超出省略；`fitTiles` 量出溢出时补 `title`，悬停看全文。
 - `icon` 是 `{ glyph | src | svg | font, tone }`（`tone` = `accent`/`ok`/`warn`/`danger`），交给 `components/icon` 组件渲染；**不传也渲染图标位**，内容取标题首字（弱化一档）。这样 DOM 结构不因有无自定义图标而分叉，作者将来补图标只需传参。

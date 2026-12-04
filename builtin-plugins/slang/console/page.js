@@ -15,11 +15,30 @@ import { collapseHtml } from '/console/components/collapse/collapse.js';
 import { initTabs } from '/console/components/tabs/tabs.js';
 
 let slangEntriesCache = [];
+let slangSignature = '';
+const slangPageStore = {};
+const slangPageSizeStore = {};
 let slangSelected = new Set();
 let slangActiveTab = 'candidate';
 let slangTabs = null;
 let slangModalId = null;
 let slangModalMode = 'confirm'; // confirm | edit
+
+/** 弹窗节点缓存：打开时遮罩会被搬到父文档（见 components/modal 的说明），搬走后本文件用
+ *  document.getElementById 就查不到了，所以初始化时抓住引用，之后一律走缓存。 */
+const slangModalNodes = Object.create(null);
+function slangModalOverlayNode() {
+  if (!slangModalNodes.overlay) slangModalNodes.overlay = document.getElementById('slang' + 'ModalOverlay');
+  return slangModalNodes.overlay;
+}
+function slangModalNode(id) {
+  if (id === 'slangModalOverlay') return slangModalOverlayNode();
+  if (!slangModalNodes[id]) {
+    slangModalNodes[id] = slangModalOverlayNode()?.querySelector(`#${id}`) ?? document.getElementById(id);
+  }
+  return slangModalNodes[id];
+}
+
 
 // 「候选词-待研究 / 已研究」只是页面上的分栏：数据里都还是 status=candidate（确认、拒绝、研究接口都不变）。
 function slangIsResearched(e) {
@@ -92,8 +111,6 @@ function clampCell(text, max = 120) {
   return `<div class="cell-clamp" title="${esc(raw)}">${esc(short)}</div>`;
 }
 
-const TRASH_SVG = '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" '
-  + 'stroke-width="1.8" stroke-linecap="round" aria-hidden="true">'
   + '<path d="M4 7h16M9 7V5h6v2M6 7l1 13h10l1-13M10 11v6M14 11v6"/></svg>';
 
 /** 还差几次才会自动研究：门槛取自配置，命中最近的一档就写出来。 */
@@ -124,7 +141,7 @@ function slangRowCells(e, status) {
   } else {
     actions.push(`<button class="btn small" type="button" data-slang-restore="${esc(e.id)}">恢复候选</button>`);
   }
-  actions.push(`<button class="btn-icon" type="button" data-slang-del="${esc(e.id)}" title="删除" aria-label="删除 ${esc(e.content)}">${TRASH_SVG}</button>`);
+  actions.push(`<button class="btn small danger" type="button" data-slang-del="${esc(e.id)}" aria-label="删除 ${esc(e.content)}">删除</button>`);
   const sourceLinks = slangSourcesHtml(e);
   const evidence = Array.isArray(e.evidence) ? e.evidence : [];
   const evidenceLine = evidence[0]?.text
@@ -158,6 +175,8 @@ function renderSlangPanel() {
   const researchedN = slangEntriesCache.filter((e) => slangInTab(e, 'researched')).length;
   slangTabs?.setCount('candidate', pendingN ? `(${pendingN})` : '');
   slangTabs?.setCount('researched', researchedN ? `(${researchedN})` : '');
+  const keepPage = slangPageStore[status] ?? 1;
+  const keepSize = slangPageSizeStore[status] ?? 20;
   const host = document.getElementById(slangHostId(status));
   if (!host) return;
   const list = slangEntriesCache.filter((e) => slangInTab(e, tab));
@@ -181,11 +200,40 @@ function renderSlangPanel() {
     empty: slangEmptyText(tab, status),
   });
   initDataTables(host, { onRefresh: () => { void refreshSlang(); } });
+  restorePager(host, status, keepPage, keepSize);
   bindSlangRowEvents(host, status);
+}
+
+/** 分页状态按分栏记：表格每次都是新 DOM，翻页后要能回到原位。 */
+function currentPager(host) {
+  const now = host.querySelector('.pager [aria-current="page"]') || host.querySelector('.pager .pager-btn.is-current');
+  const size = host.querySelector('[data-table-size]');
+  return { page: Number(now?.dataset.pagerPage || 1) || 1, size: Number(size?.value || 0) || 0 };
+}
+
+function restorePager(host, status, page, size) {
+  if (size > 1) {
+    const select = host.querySelector('[data-table-size]');
+    if (select && Number(select.value) !== size) {
+      select.value = String(size);
+      select.dispatchEvent(new Event('change', { bubbles: true }));
+    }
+  }
+  if (page <= 1) return;
+  const button = host.querySelector(`.pager [data-pager-page="${page}"]`);
+  if (button && !button.disabled) button.click();
 }
 
 function bindSlangRowEvents(host, status) {
   // 多选列由表格组件生成（表头全选 + 行 data-select-row）；这里只把勾选状态同步进集合。
+  host.addEventListener('click', (event) => {
+    const button = event.target.closest('[data-pager-page]');
+    if (!button) return;
+    const state = currentPager(host);
+    slangPageStore[status] = state.page;
+    if (state.size) slangPageSizeStore[status] = state.size;
+  });
+
   host.addEventListener('change', (event) => {
     const box = event.target;
     if (!(box instanceof HTMLInputElement) || box.type !== 'checkbox') return;
@@ -229,12 +277,22 @@ function bindSlangRowEvents(host, status) {
 async function refreshSlang() {
   try {
     const r = await api('/plugin-api/slang/state');
-    slangEntriesCache = r.entries || [];
+    const next = r.entries || [];
+    // 数据没变就不重画：表格的分页与搜索状态活在 DOM 上，重画会把用户翻到的页打回第一页。
+    const signature = slangSnapshot(next);
+    if (signature === slangSignature) return;
+    slangSignature = signature;
+    slangEntriesCache = next;
     renderSlangPanel();
   } catch (e) {
     const box = document.getElementById(slangHostId(slangTabStatus(slangActiveTab)));
     if (box) box.innerHTML = '<div class="meta u-p-8">加载失败</div>';
   }
+}
+
+/** 只用来判断「数据变没变」：字段取到能让表格观感变化的粒度，不动排序与分页。 */
+function slangSnapshot(entries) {
+  return JSON.stringify(entries.map((e) => [e.id, e.status, e.meaning, e.usage, e.count, e.updatedAt]));
 }
 
 async function openSlangModal(id, mode, { adoptGuess = false } = {}) {
@@ -250,40 +308,40 @@ async function openSlangModal(id, mode, { adoptGuess = false } = {}) {
   }
   slangModalId = id;
   slangModalMode = mode;
-  document.getElementById('slangModalTitle').textContent = mode === 'confirm' ? `确认黑话：${e.content}` : `编辑黑话：${e.content}`;
-  document.getElementById('slangModalContent').textContent = mode === 'confirm'
+  slangModalNode('slangModalTitle').textContent = mode === 'confirm' ? `确认黑话：${e.content}` : `编辑黑话：${e.content}`;
+  slangModalNode('slangModalContent').textContent = mode === 'confirm'
     ? '可以直接填写含义/用法并转正，也可以先送 DSH 深度联网研究，研究结果回来后在此处删改再确认。'
     : '修改后保存；候选不会转正，已确认仍保持已确认。';
-  document.getElementById('slangModalMeaning').value = e.meaning || '';
-  document.getElementById('slangModalUsage').value = e.usage || '';
-  document.getElementById('slangModalExample').value = e.example || '';
-  document.getElementById('slangModalRisk').value = e.risk || '';
-  document.getElementById('slangModalSources').value = Array.isArray(e.sources) ? e.sources.join('\n') : '';
-  const guessBox = document.getElementById('slangModalGuess');
+  slangModalNode('slangModalMeaning').value = e.meaning || '';
+  slangModalNode('slangModalUsage').value = e.usage || '';
+  slangModalNode('slangModalExample').value = e.example || '';
+  slangModalNode('slangModalRisk').value = e.risk || '';
+  slangModalNode('slangModalSources').value = Array.isArray(e.sources) ? e.sources.join('\n') : '';
+  const guessBox = slangModalNode('slangModalGuess');
   const guessHtml = !e.meaning ? slangGuessHtml(e) : '';
   guessBox.innerHTML = guessHtml ? guessHtml + '<br>' + (adoptGuess ? '已把推测填进空着的栏位：请核对、修改后再保存（推测不一定对）。' : '可以参考它填写含义。') : '';
   guessBox.hidden = !guessHtml;
   if (adoptGuess && guessHtml) {
     for (const [field, inputId] of [['meaning', 'slangModalMeaning'], ['usage', 'slangModalUsage'], ['example', 'slangModalExample']]) {
-      const input = document.getElementById(inputId);
+      const input = slangModalNode(inputId);
       if (!input.value.trim() && e.lastGuess[field]) input.value = e.lastGuess[field];
     }
   }
-  document.getElementById('slangModalDirectConfirm').textContent = mode === 'confirm' ? '直接确认（转正）' : '保存修改';
-  document.getElementById('slangModalSendResearch').hidden = !(mode === 'confirm' && e.status === 'candidate');
-  openModal(document.getElementById('slangModalOverlay'));
+  slangModalNode('slangModalDirectConfirm').textContent = mode === 'confirm' ? '直接确认（转正）' : '保存修改';
+  slangModalNode('slangModalSendResearch').hidden = !(mode === 'confirm' && e.status === 'candidate');
+  openModal(slangModalNode('slangModalOverlay'));
 }
 function closeSlangModal() {
-  closeModal(document.getElementById('slangModalOverlay'));
+  closeModal(slangModalNode('slangModalOverlay'));
   slangModalId = null;
 }
 function readSlangModalPayload() {
   return {
-    meaning: document.getElementById('slangModalMeaning').value.trim(),
-    usage: document.getElementById('slangModalUsage').value.trim(),
-    example: document.getElementById('slangModalExample').value.trim(),
-    risk: document.getElementById('slangModalRisk').value.trim(),
-    sources: document.getElementById('slangModalSources').value.split(/\n/).map((s) => s.trim()).filter(Boolean),
+    meaning: slangModalNode('slangModalMeaning').value.trim(),
+    usage: slangModalNode('slangModalUsage').value.trim(),
+    example: slangModalNode('slangModalExample').value.trim(),
+    risk: slangModalNode('slangModalRisk').value.trim(),
+    sources: slangModalNode('slangModalSources').value.split(/\n/).map((s) => s.trim()).filter(Boolean),
   };
 }
 
@@ -344,6 +402,8 @@ function renderCards() {
 export function init() {
   // 卡片外壳先长出来：下面 root.querySelectorAll('[data-slang-fields]') 与所有 getElementById 都依赖它。
   renderCards();
+  // 先把弹窗节点抓进缓存：它一旦被搬到父文档就再也查不到了。
+  slangModalOverlayNode();
   const root = document.getElementById('section-slang');
   // 字段规格先渲染，后面所有 getElementById 才取得到节点。
   root.querySelectorAll('[data-slang-fields]').forEach((host) => {
@@ -504,7 +564,7 @@ export function init() {
   });
 
   // 编辑/确认弹窗：DOM 在 index.html，启动即存在；init 只跑一次。
-  document.getElementById('slangModalDirectConfirm').addEventListener('click', async () => {
+  slangModalNode('slangModalDirectConfirm').addEventListener('click', async () => {
     if (!slangModalId) return;
     const payload = readSlangModalPayload();
     if (!payload.meaning) { await alertBox({ message: '请先填写含义，确认后才会注入 AI 上下文', type: 'warning' }); return; }
@@ -519,18 +579,21 @@ export function init() {
     closeSlangModal();
     refreshSlang();
   });
-  document.getElementById('slangModalSendResearch').addEventListener('click', async () => {
+  slangModalNode('slangModalSendResearch').addEventListener('click', async () => {
     if (!slangModalId) return;
     const r = await api('/plugin-api/slang/learn/research', 'POST', { ids: [slangModalId] });
     setSlangMsg(r.ok ? `✅ 已送「${slangEntriesCache.find((x) => x.id === slangModalId)?.content || ''}」到 DSH 深度联网研究，稍后刷新查看结果` : ('❌ ' + (r.error || '失败')), r.ok);
     closeSlangModal();
     refreshSlang();
   });
-  document.getElementById('slangModalCancel').addEventListener('click', closeSlangModal);
-  wireModal(document.getElementById('slangModalOverlay'), { closeOnEscape: false });
+  slangModalNode('slangModalCancel').addEventListener('click', closeSlangModal);
+  wireModal(slangModalNode('slangModalOverlay'), { closeOnEscape: false });
 
   onPageRefresh('slang', () => { refreshSlang(); });
-  setInterval(() => { if (getCurrentPage() === 'slang' && !document.hidden) refreshSlang(); }, 3000);
+  // 不在后台定时重画表格：分页与搜索状态活在 DOM 上，定时重建会把用户翻到的页打回第一页。
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden) void refreshSlang();
+  });
   refreshSlang();
   loadSlangConfig();
 }

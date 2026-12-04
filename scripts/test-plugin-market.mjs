@@ -194,7 +194,7 @@ test('安装（M8）：市场安装校验地址与核心版本，成功的来源
   const result = await ok.market.installFromUrl({ url: 'https://example.com/alpha.zip', source: SOURCE, name: 'alpha' });
   assert.deepEqual(result, { ok: true, id: 'alpha', version: '1.0.0' });
   assert.equal(ok.installs.length, 1);
-  assert.equal(ok.installs[0].kind, 'zip');
+  assert.ok(Buffer.isBuffer(ok.installs[0].source), '市场安装把 zip 字节交给内核');
   assert.deepEqual(ok.installs[0].origin, {
     source: 'market',
     ref: 'https://example.com/alpha.zip',

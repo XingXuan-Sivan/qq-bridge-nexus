@@ -281,13 +281,14 @@ export function createMarket({
     const market = isPlainObject(config.market) ? config.market : {};
     const indexes = Array.isArray(market.indexes) ? market.indexes : [];
     const tools = isPlainObject(market.tools) ? market.tools : { search: true, install: false };
-    return { indexes, tools };
+    return { indexes, tools, active: text(market.active) };
   }
 
   function resolveSource(source) {
-    const { indexes } = marketConfig();
+    const { indexes, active } = marketConfig();
     if (!indexes.length) throw marketError('invalid-source', '没有配置索引源', 400);
-    if (!source) return indexes[0];
+    // 没点名就用已经生效的那个源；生效源被删掉时退回第一条。
+    if (!source) return indexes.find((item) => item.url === active) || indexes[0];
     const found = indexes.find((item) => item.url === source);
     if (!found) throw marketError('invalid-source', `未知的索引源：${source}`, 400);
     return found;
@@ -421,9 +422,9 @@ export function createMarket({
       const result = target.directory
         ? await (async () => {
           staged = extractSubdirectory(buffer, target.directory);
-          return install({ kind: 'dir', source: staged.dir, origin });
+          return install({ source: staged.dir, origin });
         })()
-        : await install({ kind: 'zip', source: buffer, name: origin.source === 'market' ? expectedName : path.basename(new URL(target.downloadUrl).pathname), origin });
+        : await install({ source: buffer, name: origin.source === 'market' ? expectedName : path.basename(new URL(target.downloadUrl).pathname), origin });
       if (!result?.ok) throw marketError(installFailureCode(result?.error), result?.error ?? '安装失败', 422);
       const installedId = result.plugin?.id ?? '';
       if (expectedName && installedId !== expectedName) {
@@ -532,7 +533,6 @@ export function createMarket({
     const { entry, origin } = resolved;
     const buffer = await download(entry.download);
     const result = await install({
-      kind: 'zip',
       source: buffer,
       name: entry.name,
       origin: { source: 'market', ref: entry.download, remote: origin.remote, market: entry.name },
@@ -541,5 +541,15 @@ export function createMarket({
     return { ok: true, id: String(id), from: resolved.current, to: entry.version };
   }
 
-  return { list, detail, refresh, installFromUrl, checkUpdate, update };
+  /**
+   * 读一个新源的标题：源只填地址，标题由索引自己给出。
+   * 读不到就交给调用方决定（保存时不阻塞，标题留空，界面回落到显示地址）。
+   */
+  async function describeSource(rawUrl) {
+    const url = normalizeUrl(rawUrl);
+    const { index } = await loadIndex(url, { refresh: true });
+    return { url, title: text(index.title) };
+  }
+
+  return { list, detail, refresh, installFromUrl, checkUpdate, update, describeSource };
 }

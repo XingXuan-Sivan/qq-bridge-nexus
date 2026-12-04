@@ -82,16 +82,26 @@
 
 所有接口都以控制台令牌鉴权，响应体统一 `{ok, ...}`；失败为 `{ok:false, error, code?}`。鉴权与状态码口径见 `HTTP_BOUNDARY.md` §4。
 
-### 5.1 源清单
+### 5.1 源清单与维护
 
-市场不单独提供源清单接口：`GET /api/plugins` 的 `market` 段就是源清单与两个 AI 开关。
+`GET /api/plugins` 的 `market` 段给出源清单、生效源与两个 AI 开关：
 
 ```
 GET /api/plugins
-→ { ok, ..., market: { sources: [{url, title, default: bool}], tools: {search: bool, install: bool} } }
+→ { ok, ..., market: { indexes: [{url, title}], active: <url>, tools: {search: bool, install: bool} } }
 ```
 
-`sources[].title` 取配置里的名字，为空时控制台显示索引自己的 `title`；索引的 `title` 在列表接口里返回。`sources` 为空不是错误，控制台显示「没有配置索引源」。两个 AI 开关的写入口是 `PATCH /api/plugins/settings`。
+`title` 由索引自己给出（`plugins.market.indexes[].title` 可留空）；`active` 是当前生效源的地址，为空时按第一条。两个 AI 开关的写入口是 `PATCH /api/plugins/settings`。
+
+源的增删改与切换生效源走同一对接口，控制台在弹窗里维护：
+
+```
+GET  /api/plugins/market/indexes
+POST /api/plugins/market/indexes { indexes: [{url, title?}], active? }
+→ { ok, indexes, active }
+```
+
+只接受 http(s) 地址（本机调试允许 `http://127.0.0.1:端口`），去重、最多 8 条；`title` 缺省时后端读一次该索引的 `title`，读不到就留空（不阻塞保存，界面回落到显示地址）。`active` 不在提交的清单里时退回第一条。保存后立即生效，不需要重启：市场下一次请求就按新配置抓取。
 
 ### 5.2 列表
 
@@ -100,10 +110,10 @@ GET /api/plugins/market?source=<url>&refresh=1
 → { ok, source, title, description, updatedAt, total, dropped, entries, stale }
 ```
 
-- `source` 省略时用第一个配置源；不在配置里的 `source` 判 `invalid-source`（400）。
+- `source` 省略时用生效源 `plugins.market.active`，生效源不在清单里时退回第一条；不在配置里的 `source` 判 `invalid-source`（400）。
 - `refresh=1` 跳过缓存直接重抓，失败时回退到磁盘缓存并令 `stale:true`。
 - 返回该源的**全部**条目，不做筛选与分页——索引本身受 2000 条上限约束，一次取回后由控制台做搜索、分类、排序、分页，交互才不依赖每次请求。
-- 每条附带 `installedVersion`（已安装为 `x.y.z`，未安装为 `null`）。列表不返回 `readme`。
+- 每条附带 `installed`（已安装为 `{version, status}`，未安装为 `null`）与 `updateAvailable`（布尔，由后端比较版本得出）。列表不返回 `readme`。
 
 ### 5.3 详情
 

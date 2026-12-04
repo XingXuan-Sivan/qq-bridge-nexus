@@ -864,14 +864,21 @@ const systemUpdater = createSystemUpdater({
  */
 function readMarketIndexes() {
   const file = readConfigObject(path.join(ROOT, 'config.json'));
-  const list = file?.plugins && typeof file.plugins === 'object' ? file.plugins.market?.indexes : null;
-  return Array.isArray(list) ? list : [];
+  const market = file?.plugins && typeof file.plugins === 'object' ? file.plugins.market ?? {} : {};
+  return {
+    indexes: Array.isArray(market.indexes) ? market.indexes : [],
+    active: typeof market.active === 'string' ? market.active : '',
+  };
 }
 
-/** 校验并写回索引源：只认 http(s)，地址重复按第一次出现算，最多八条。 */
-function writeMarketIndexes(input) {
+/**
+ * 校验并写回索引源。源只登记地址，标题由索引自己给出：没带标题的先去读一次，
+ * 读不到就把地址原样存下（界面回落成显示地址），不让一次网络故障挡住配置。
+ * active 指向其中一个源，删掉它时退回第一条。
+ */
+async function writeMarketIndexes(input, describe) {
   const fail = (message) => Object.assign(new Error(message), { code: 'invalid-source', status: 400 });
-  const list = Array.isArray(input) ? input : [];
+  const list = Array.isArray(input?.indexes) ? input.indexes : [];
   const seen = new Set();
   const clean = [];
   for (const item of list) {
@@ -882,14 +889,20 @@ function writeMarketIndexes(input) {
     if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') throw fail('只支持 http(s) 地址：' + url);
     if (seen.has(url)) continue;
     seen.add(url);
-    clean.push({ url, title: String(item?.title ?? '').trim().slice(0, 40) });
+    let title = String(item?.title ?? '').trim().slice(0, 60);
+    if (!title && describe) {
+      try { title = (await describe(url)).title.slice(0, 60); } catch { title = ''; }
+    }
+    clean.push({ url, title });
   }
   if (clean.length > 8) throw fail('索引源最多八个');
+  const wanted = String(input?.active ?? '').trim();
+  const active = clean.some((item) => item.url === wanted) ? wanted : (clean[0]?.url ?? '');
   const file = readConfigObject(path.join(ROOT, 'config.json'));
   const plugins = file?.plugins && typeof file.plugins === 'object' ? file.plugins : {};
   const market = plugins.market && typeof plugins.market === 'object' ? plugins.market : {};
-  saveConfigSection('plugins', { ...plugins, market: { ...market, indexes: clean } });
-  return clean;
+  saveConfigSection('plugins', { ...plugins, market: { ...market, indexes: clean, active } });
+  return { indexes: clean, active };
 }
 
 function saveConfigSection(key, value) {
@@ -5937,16 +5950,14 @@ let mediaSweepTimer = null;
       // /api/restart、/api/sessions/reset-all、/api/role 等破坏性接口。
       if (req.method !== 'GET') {
         const ctype = String(req.headers['content-type'] ?? '');
-        // 两个例外：插件 zip 上传走 application/zip，插件卸载是不带请求体的 DELETE。
-        // 其余写接口仍然只收 application/json；Origin 校验对所有写操作一视同仁。
-        const pluginUpload = url.pathname === '/api/plugins/install'
-          && /^application\/(zip|octet-stream)\b/i.test(ctype);
+        // 插件卸载是不带请求体的 DELETE；其余写接口仍然只收 application/json，
+        // Origin 校验对所有写操作一视同仁。
         const pluginDelete = req.method === 'DELETE'
           && /^\/api\/plugins\/[a-z][a-z0-9-]{1,39}$/.test(url.pathname);
         // 标准 DELETE 可以不带请求体；浏览器只能通过 fetch/XHR 发，HTML 表单发不出 DELETE，
         // 因此放行「无 content-type 的 DELETE」不会削弱 Origin 校验；带 body 的 DELETE 仍要求 JSON。
         const bodylessDelete = req.method === 'DELETE' && !ctype;
-        if (!ctype.toLowerCase().includes('application/json') && !pluginUpload && !pluginDelete && !bodylessDelete) {
+        if (!ctype.toLowerCase().includes('application/json') && !pluginDelete && !bodylessDelete) {
           sendJson({ ok: false, error: '请求必须是 application/json' }, 415);
           return;
         }
@@ -6067,6 +6078,7 @@ let mediaSweepTimer = null;
           // 「全部已注册块」表格；关闭的块仍然在列（enabled=false），不会被隐藏。
           sendJson({
             ...pluginStatus,
+            market: plugins?.config?.market ?? null,
             coreBlocks: coreStatus,
             promptBlocks: {
               maxTotalChars: coreStatus.maxTotalChars,
@@ -6076,37 +6088,6 @@ let mediaSweepTimer = null;
               blocks: coreStatus.blocks,
             },
           });
-          return;
-        }
-        // 插件安装（P2b）：JSON {path} 装服务器本地目录，application/zip 装上传包。
-        if (req.method === 'POST' && url.pathname === '/api/plugins/install') {
-          if (!plugins) { sendJson({ ok: false, error: '插件内核未启用' }, 400); return; }
-          const type = String(req.headers['content-type'] ?? '').toLowerCase();
-          try {
-            if (type.startsWith('application/json')) {
-              const body = await readBody();
-              const result = await plugins.install({ kind: 'directory', source: body.path });
-              sendJson(result, result.ok ? 200 : 400);
-              return;
-            }
-            if (type.startsWith('application/zip') || type.startsWith('application/octet-stream')) {
-              const maxBytes = plugins.config?.install?.maxBytes ?? 5 * 1024 * 1024;
-              const buffer = await readRawBody(maxBytes);
-              // 上传文件名只用来记来源；HTTP 头非 ASCII 会被浏览器拒绝，所以前端先 encodeURIComponent。
-              let name = 'plugin.zip';
-              try {
-                name = decodeURIComponent(String(req.headers['x-plugin-filename'] ?? '')) || name;
-              } catch {
-                name = 'plugin.zip';
-              }
-              const result = await plugins.install({ kind: 'zip', source: buffer, name });
-              sendJson(result, result.ok ? 200 : 400);
-              return;
-            }
-            sendJson({ ok: false, error: '安装请求需要 application/json（本地目录）或 application/zip（上传）' }, 415);
-          } catch (error) {
-            sendJson({ ok: false, error: error?.message ?? String(error) }, error?.statusCode ?? 400);
-          }
           return;
         }
         // 插件管理（P2a）：重载只换实例；单个插件的启停走下方 pluginAction（会把启用状态写回配置）。
@@ -6292,12 +6273,12 @@ let mediaSweepTimer = null;
               return;
             }
             if (req.method === 'GET' && marketPath === '/api/plugins/market/indexes') {
-              sendJson({ ok: true, indexes: readMarketIndexes() });
+              sendJson({ ok: true, ...readMarketIndexes() });
               return;
             }
             if (req.method === 'POST' && marketPath === '/api/plugins/market/indexes') {
               const body = await readBody();
-              sendJson({ ok: true, indexes: writeMarketIndexes(body?.indexes) });
+              sendJson({ ok: true, ...(await writeMarketIndexes(body, market?.describeSource)) });
               return;
             }
             if (req.method === 'POST' && marketPath === '/api/plugins/market/install') {

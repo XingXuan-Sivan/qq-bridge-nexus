@@ -1402,14 +1402,15 @@ export async function createPluginKernel({ rootDir, builtinRoot = null, stateDir
    * 安装：暂存 → 读清单 → 校验 → 原子改名到 plugins/<id> → 加载；任何一步失败都回滚。
    * `origin` 是安装来源记录（市场安装传入索引源与条目名），只并入 origin.json，不参与落盘判断。
    */
-  async function doInstall({ kind, source, name = null, origin = null }) {
+  // source 是 Buffer 就是上传的 zip，是字符串就是服务器本地目录（市场装仓库子目录时走这条）。
+  async function doInstall({ source, name = null, origin = null }) {
     if (!config.enabled) return { ok: false, error: '插件内核已在 config.json 的 plugins.enabled 中禁用' };
     if (!config.install.enabled) return { ok: false, error: '安装已在 config.json 的 plugins.install.enabled 中关闭' };
 
     const stagingRoot = path.join(stateDir, '_staging');
     let staged;
     try {
-      staged = kind === 'zip'
+      staged = Buffer.isBuffer(source)
         ? stageFromZip({ stagingRoot, buffer: source, maxBytes: config.install.maxBytes })
         : stageFromDirectory({ stagingRoot, sourcePath: source, maxBytes: config.install.maxBytes });
     } catch (error) {
@@ -1447,16 +1448,16 @@ export async function createPluginKernel({ rootDir, builtinRoot = null, stateDir
       indexEntry(entry);
       const originInfo = isPlainObject(origin) ? origin : {};
       writeOrigin(id, {
-        source: typeof originInfo.source === 'string' ? originInfo.source : (kind === 'zip' ? 'zip' : 'directory'),
+        source: typeof originInfo.source === 'string' ? originInfo.source : (Buffer.isBuffer(source) ? 'zip' : 'directory'),
         ref: typeof originInfo.ref === 'string'
           ? originInfo.ref
-          : (kind === 'zip' ? String(name ?? 'plugin.zip') : String(source)),
+          : String(name ?? (Buffer.isBuffer(source) ? 'plugin.zip' : source)),
         ...(typeof originInfo.remote === 'string' && originInfo.remote ? { remote: originInfo.remote } : {}),
         ...(typeof originInfo.market === 'string' && originInfo.market ? { market: originInfo.market } : {}),
         version: entry.version,
         installedAt: isoNow(),
       });
-      audit.append('install', { plugin: id, version: entry.version, kind, replaced: Boolean(replacedDir) });
+      audit.append('install', { plugin: id, version: entry.version, kind: Buffer.isBuffer(source) ? 'zip' : 'dir', replaced: Boolean(replacedDir) });
       logLine(`[plugins] 已${replacedDir ? '替换' : '安装'} ${id}@${entry.version}`);
       return { ok: true, plugin: summarize(entry), replaced: Boolean(replacedDir) };
     } catch (error) {
@@ -1615,9 +1616,9 @@ export async function createPluginKernel({ rootDir, builtinRoot = null, stateDir
       });
     },
 
-    /** 安装插件：kind='dir' 传本地目录，kind='zip' 传 Buffer；origin 记录来源（市场安装用）。 */
-    install({ kind = 'dir', source, name = null, origin = null } = {}) {
-      return withLock(() => doInstall({ kind, source, name, origin }));
+    /** 安装插件：source 传本地目录路径，或上传的 zip 字节（Buffer）；origin 记录来源（市场安装用）。 */
+    install({ source, name = null, origin = null } = {}) {
+      return withLock(() => doInstall({ source, name, origin }));
     },
 
     /** 安装来源记录（origin.json 原样返回，缺失为 null）。 */

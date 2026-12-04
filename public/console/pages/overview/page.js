@@ -20,7 +20,9 @@ function renderCards() {
     cardHtml({
       id: 'section-usage-conversations',
       title: '按会话（平台 / 类型）',
-      body: '<div data-usage-fields="conversations"></div>',
+      // 平台汇总紧贴表格工具栏上方：它跟着表格的平台筛选走，所以属于同一张卡，不单独包一层卡片。
+      body: `<div id="usagePlatformSplit" class="usage-platform-split" hidden></div>
+        <div data-usage-fields="conversations"></div>`,
     }),
     // 标题右侧的 data-note 走 cardHtml 的 note；#usageTurnScope 带 id，只能放 body。
     cardHtml({

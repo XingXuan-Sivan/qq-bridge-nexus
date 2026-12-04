@@ -105,7 +105,7 @@ function renderUsageChartLegend(el, metric, platformOrder, bands) {
   if (metric === 'tokens') {
     parts.push(['usage-seg-miss', '未命中输入'], ['usage-seg-hit', '命中输入'], ['usage-seg-out', '输出']);
   } else if (usageChartStack === 'platform' && platformOrder.length > 1) {
-    platformOrder.forEach((pf, i) => parts.push([null, pf ? platformLabel(pf) : '未归属', pf ? CHART_PLATFORM_FILLS[i % CHART_PLATFORM_FILLS.length] : 'var(--muted-soft)']));
+    platformOrder.forEach((pf, i) => parts.push([pf ? `usage-fill-${i % CHART_PLATFORM_FILLS.length}` : 'usage-fill-unknown', pf ? platformLabel(pf) : '未归属']));
   } else {
     parts.push(['usage-bar', '花费']);
   }
@@ -364,9 +364,8 @@ function renderUsageChart(series) {
           const y = top + acc;
           acc += segH;
           const rect = svgEl('rect', {
-            class: 'usage-seg usage-seg-platform', x, y, width: barW, height: Math.max(0.6, segH),
+            class: 'usage-seg usage-seg-platform' + (pf ? ' usage-fill-' + (platformOrder.indexOf(pf) % CHART_PLATFORM_FILLS.length) : ' usage-fill-unknown'), x, y, width: barW, height: Math.max(0.6, segH),
             rx: pi === present.length - 1 ? 2 : 0, opacity,
-            fill: pf ? CHART_PLATFORM_FILLS[platformOrder.indexOf(pf) % CHART_PLATFORM_FILLS.length] : 'var(--muted-soft)',
           });
           rect.appendChild(tooltip.cloneNode(true));
           group.appendChild(rect);
@@ -466,6 +465,7 @@ async function refreshUsageChart() {
 // 金额一律在渲染时算，价目表改了不需要重算历史。
 let usageSelectedKey = '';
 let usageConversationsCache = [];
+let usagePlatformTotals = [];
 // 3 秒轮询会在数据变化时重建整个表格；筛选值必须存在模块里，
 // 否则用户刚选中「仅私聊」，下一条采样到达就把下拉退回「全部」。
 let usagePlatformFilter = 'all';
@@ -535,34 +535,6 @@ function usageSessionLabel(meta, fallbackKey) {
   return [platformLabel(meta.platform), conversationTypeLabel(meta.kind), meta.id].filter(Boolean).join(' · ');
 }
 
-// ── 四指标按平台拆分 ─────────────────────────────────────────────────────
-// 多平台并存时顶部四个指标是「全部平台合计」；这一行把它们按平台拆开，
-// 否则接上第二个平台后没人看得出钱花在哪个平台。
-function renderUsagePlatformSplit(t, sym) {
-  const host = document.getElementById('usagePlatformSplit');
-  if (!host) return;
-  const list = Array.isArray(t.byPlatform) ? t.byPlatform.filter((p) => p.platform) : [];
-  // 只有一个平台时收起来：合计本来就等于它，拆开只是重复。
-  if (list.length < 2) {
-    host.hidden = true;
-    host.dataset.platformSig = '';
-    host.innerHTML = '';
-    return;
-  }
-  const sig = list.map((p) => [p.platform, p.cost, p.totalTokens, p.turns].join(',')).join('|');
-  if (host.dataset.platformSig === sig) return;
-  host.dataset.platformSig = sig;
-  host.hidden = false;
-  host.innerHTML = list.map((p) => (
-    '<span class="usage-platform-chip">'
-    + '<span class="usage-platform-chip-name">' + esc(platformLabel(p.platform)) + '</span>'
-    + '<span class="usage-platform-chip-value">' + usageMoney(p.cost, sym) + '</span>'
-    + '<span class="meta">' + usageNum(p.totalTokens) + ' token ｜ 命中 ' + usagePct(p.cacheHitRate)
-    + ' ｜ ' + usageNum(p.turns) + ' 轮 ｜ ' + usageMoney(p.avgCostPerTurn, sym) + '/轮</span>'
-    + '</span>'
-  )).join('');
-}
-
 function usageTable(box, { sig, ...opts }) {
   // 3 秒轮询不得打断用户正在用的搜索/筛选/分页：数据没变就不重建。
   if (box.dataset.usageSig === sig) return false;
@@ -592,11 +564,57 @@ function usageKindOptions() {
   ];
 }
 
+// 平台汇总：跟着下面这张表的平台筛选走，只列有数据的平台；一行纯文本，不套卡片。
+function usagePlatformRollup(list) {
+  const byPlatform = new Map();
+  for (const c of list) {
+    const pf = String(c.platform ?? '');
+    if (!pf) continue;
+    const b = c.buckets || {};
+    const row = byPlatform.get(pf) || { platform: pf, cost: 0, hit: 0, miss: 0, out: 0, tokens: 0, turns: 0 };
+    row.cost += Number(c.cost) || 0;
+    row.hit += Number(b.cacheHit) || 0;
+    row.miss += Number(b.cacheMiss) || 0;
+    row.out += Number(b.output) || 0;
+    row.turns += Number(c.turns) || 0;
+    byPlatform.set(pf, row);
+  }
+  const rows = [...byPlatform.values()];
+  for (const row of rows) row.tokens = row.hit + row.miss + row.out;
+  return rows.sort((a, b) => b.cost - a.cost);
+}
+
+function renderUsagePlatformSplit(sym) {
+  const host = document.getElementById('usagePlatformSplit');
+  if (!host) return;
+  const picked = usagePlatformFilter && usagePlatformFilter !== 'all' ? String(usagePlatformFilter) : '';
+  const rows = picked ? usagePlatformTotals.filter((row) => row.platform === picked) : usagePlatformTotals;
+  if (!rows.length) {
+    host.hidden = true;
+    host.innerHTML = '';
+    return;
+  }
+  host.hidden = false;
+  host.innerHTML = rows.map((row) => {
+    const rate = row.hit + row.miss > 0 ? row.hit / (row.hit + row.miss) : null;
+    const parts = [
+      usageMoney(row.cost, sym),
+      usageNum(row.tokens) + ' token',
+      '命中 ' + usagePct(rate),
+      usageNum(row.turns) + ' 轮',
+    ];
+    return '<span class="usage-platform-chip"><span class="usage-platform-chip-name">' + esc(platformLabel(row.platform)) + '</span>'
+      + '<span class="usage-platform-chip-value">' + parts.join(' · ') + '</span></span>';
+  }).join('');
+}
+
 function renderUsageConversations(r) {
   const box = document.getElementById('usageConversations');
   const list = r.conversations || [];
   const sym = r.symbol || '¥';
   usageConversationsCache = list;
+  usagePlatformTotals = usagePlatformRollup(list);
+  renderUsagePlatformSplit(sym);
   if (!list.length) {
     box.dataset.usageSig = 'empty';
     box.innerHTML = '<div class="empty-state"><strong>还没有用量记录</strong><p>会话产生一次 LLM 调用后，这里会按会话列出 token 与花费。新账本从桥接重启后开始记账。</p></div>';
@@ -654,6 +672,7 @@ function renderUsageConversations(r) {
     const kind = box.querySelector('[data-filter="kind"]');
     usagePlatformFilter = platform ? platform.value : 'all';
     usageKindFilter = kind ? kind.value : 'all';
+    renderUsagePlatformSplit(r.symbol || '¥');
   }));
   const totals = r.totals || {};
   if (Number(totals.unattributedCost) > 0) {
@@ -825,7 +844,6 @@ async function refreshUsage() {
     document.getElementById('metricUsagePerTurn').textContent = usageMoney(t.avgCostPerTurn, sym);
     document.getElementById('metricUsagePerTurnHint').textContent =
       `${usageNum(t.turns)} 轮 ｜ ${usageNum(t.steps)} 步 ｜ 当前${r.nowTier?.tier === 'peak' ? '高峰' : '空闲'}时段`;
-    renderUsagePlatformSplit(t, sym);
     renderUsageConversations(r);
     if (!usageSelectedKey) usageSelectedKey = String((r.conversations || [])[0]?.key ?? '');
     if (usageSelectedKey) refreshUsageTurns();

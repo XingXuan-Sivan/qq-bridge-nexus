@@ -1137,11 +1137,14 @@ try {
     assert.match(conversations, /未命中输入/, '按会话表应拆分缓存命中 / 未命中');
     assert.match(conversations, /lark/, '第二个平台应出现在平台列');
 
-    // 四指标按平台拆分：接入两个平台以上才出现，否则只是重复合计
-    assert.equal(await page.isVisible('#usagePlatformSplit'), true, '两个平台时应显示按平台拆分');
-    const split = await page.textContent('#usagePlatformSplit');
-    assert.match(split, /QQ/, '按平台拆分应列出 QQ');
-    assert.match(split, /lark/, '按平台拆分应列出第二个平台');
+    // 平台汇总挂在按会话表里（工具栏上方），内容跟着这张表的平台筛选走
+    assert.equal(await page.locator('#usagePlatformSplit').count(), 1, '平台汇总行应挂在按会话卡里');
+    const splitText = (await page.textContent('#usagePlatformSplit')) || '';
+    assert.match(splitText, /QQ/, '平台汇总应列出 QQ');
+    assert.match(splitText, /lark/, '平台汇总应列出第二个平台');
+    const legendText = (await page.textContent('#usageChartLegend')) || '';
+    assert.match(legendText, /QQ/, '图例应列出 QQ');
+    assert.match(legendText, /lark/, '图例应列出第二个平台');
 
     // 会话名是链接：点它跳到「会话与审批」，并把搜索框预填成这个 key
     await page.click('#usageConversations [data-open-session="qq:group:123456789"]');
@@ -1164,7 +1167,13 @@ try {
         .filter((tr) => !tr.hidden);
       return shown.length > 0 && shown.every((tr) => tr.dataset.filterPlatform === 'lark');
     });
+    // 平台汇总跟着筛选走：选 lark 时只剩 lark 的数字
+    await page.waitForFunction(() => {
+      const text = document.getElementById('usagePlatformSplit')?.textContent || '';
+      return text.includes('lark') && !text.includes('QQ');
+    });
     await page.selectOption('#usageConversations [data-filter="platform"]', 'all');
+    await page.waitForFunction(() => (document.getElementById('usagePlatformSplit')?.textContent || '').includes('QQ'));
 
     // 三张表统一由表格组件渲染（工具栏 / 分页都在组件内）
     assert.equal(await page.locator('#usageConversations [data-table]').count(), 1, '按会话表应使用表格组件');

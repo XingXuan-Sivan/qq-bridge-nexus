@@ -53,31 +53,6 @@
 }
 
 /* 按平台拆分：只在接入两个以上平台时出现（一行小胶囊，跟着四个指标走）。 */
-.overview-summary--spend .usage-platform-split {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 10px 18px;
-  margin: 14px -26px 0;
-  padding: 0 26px;
-}
-.overview-summary--spend .usage-platform-split[hidden] {
-  display: none;
-}
-.usage-platform-chip {
-  display: inline-flex;
-  align-items: baseline;
-  gap: 8px;
-  padding: 6px 12px;
-  border: 1px solid var(--border);
-  border-radius: 999px;
-  background: var(--surface-chip);
-}
-.usage-platform-chip-name {
-  font-weight: 600;
-}
-.usage-platform-chip-value {
-  font-variant-numeric: tabular-nums;
-}
 
 /* 卡片网格底部的脚注行：说明来源与时间，窄屏改成竖排。 */
 .overview-footnote {

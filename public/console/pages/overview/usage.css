@@ -30,6 +30,13 @@
 #section-usage .usage-chart .usage-seg-miss { fill:var(--accent) }
 #section-usage .usage-chart .usage-seg-hit { fill:var(--ok) }
 #section-usage .usage-chart .usage-seg-out { fill:var(--warn-fg-strong) }
+/* 柱段的平台配色：颜色只写在样式表里，SVG 上的 fill="var(--x)" 不生效（表现属性不吃自定义属性）。 */
+#section-usage .usage-chart .usage-fill-0 { fill:var(--accent) }
+#section-usage .usage-chart .usage-fill-1 { fill:var(--ok) }
+#section-usage .usage-chart .usage-fill-2 { fill:var(--warn-fg-strong) }
+#section-usage .usage-chart .usage-fill-3 { fill:var(--err) }
+#section-usage .usage-chart .usage-fill-4 { fill:var(--accent-hover) }
+#section-usage .usage-chart .usage-fill-unknown { fill:var(--muted-soft) }
 #section-usage .usage-chart .usage-band-fill { fill-opacity:.07 }
 #section-usage .usage-chart .usage-band-top { fill-opacity:.45 }
 #section-usage .usage-chart .usage-band-peak { fill:var(--warn-fg-strong) }
@@ -57,6 +64,20 @@
 #section-usage .usage-legend i.usage-seg-out,
 #section-usage .usage-legend i.usage-band-peak { background:var(--warn-fg-strong) }
 #section-usage .usage-legend i.usage-band-mixed { background:var(--muted) }
+
+/* 图例与柱段同一套色：颜色只能来自样式表，页面里的内联 style 会被 CSP 拦掉（看不见色块）。 */
+#section-usage .usage-legend i.usage-fill-0 { background:var(--accent) }
+#section-usage .usage-legend i.usage-fill-1 { background:var(--ok) }
+#section-usage .usage-legend i.usage-fill-2 { background:var(--warn-fg-strong) }
+#section-usage .usage-legend i.usage-fill-3 { background:var(--err) }
+#section-usage .usage-legend i.usage-fill-4 { background:var(--accent-hover) }
+#section-usage .usage-legend i.usage-fill-unknown { background:var(--muted-soft) }
+/* 平台汇总：紧贴按会话表的工具栏上方，跟着平台筛选走；只用文字与分隔点，不套卡片。 */
+#section-usage .usage-platform-split { display:flex; flex-wrap:wrap; align-items:baseline; gap:6px 18px; margin-bottom:10px; font-size:12px; color:var(--muted) }
+#section-usage .usage-platform-split[hidden] { display:none }
+#section-usage .usage-platform-chip { display:inline-flex; align-items:baseline; gap:6px }
+#section-usage .usage-platform-chip-name { color:var(--text); font-weight:600 }
+#section-usage .usage-platform-chip-value { font-variant-numeric:tabular-nums }
 #section-usage .usage-drill { margin-top:14px; padding-top:12px; border-top:1px solid var(--border-subtle) }
 #section-usage .usage-drill-head { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:10px; margin-bottom:10px }
 /* 逐轮金额里「已含在开场基线」的部分：金额照常显示，但压暗并挂一个标记，提醒不能相加 */

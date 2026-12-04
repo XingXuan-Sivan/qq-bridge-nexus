@@ -74,9 +74,8 @@
   background: var(--surface-hover);
 }
 
-/* 当前生效：用系统里被选中的那块底色（与选中的导航项同色），边框是唯一的高亮线索。 */
+/* 当前生效：底色与其它行一致，只用边框高亮，卡片不因为选中而变色。 */
 .market-source.is-active {
-  background: var(--surface-chip-strong);
   border-color: var(--accent-border-active);
 }
 

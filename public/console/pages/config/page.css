@@ -36,30 +36,6 @@
   opacity: 0.55;
 }
 
-/* 删除按钮：项目里没有 .btn-icon 的通用样式（时间/日期组件的类名是 .time-field-btn），
-   这里给时段表格的垃圾桶单独定义一块方形图标按钮，避免出现「空边框方块」。 */
-#silenceRanges button[data-sil-del] {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 36px;
-  height: var(--control-h, 40px);
-  padding: 0;
-  border: 1px solid transparent;
-  border-radius: 8px;
-  background: transparent;
-  color: var(--muted);
-  cursor: pointer;
-}
-#silenceRanges button[data-sil-del] svg {
-  width: 16px;
-  height: 16px;
-}
-#silenceRanges button[data-sil-del]:hover {
-  color: var(--err);
-  border-color: var(--danger-border);
-  background: var(--danger);
-}
 
 /* 发言上限：两个数字框是固定宽度的小格子，不要被 .field-inline 的 flex:1 拉满整行。 */
 #section-sendlimit .field-inline { gap: 10px; }

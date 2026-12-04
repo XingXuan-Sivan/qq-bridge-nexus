@@ -504,6 +504,34 @@ tr:last-child td {
   color:#fff
 }
 
+/* 图标按钮：只有一个图标的方形按钮（删除、拾取时间这类）。
+   无边框、静止时用次要色，只有危险动作在 hover / 聚焦时才染红。 */
+.btn-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: var(--control-h, 40px);
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.btn-icon svg {
+  width: 16px;
+  height: 16px;
+}
+
+.btn-icon:hover:not(:disabled),
+.btn-icon:focus-visible {
+  color: var(--err);
+  border-color: var(--danger-border);
+  background: var(--danger);
+}
+
 /* ================= 动效 ================= */
 button,
 .nav-item,

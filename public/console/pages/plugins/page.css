@@ -1,3 +1,13 @@
+/* 分区面板（已安装 / 市场）本身不落格子：display:contents 让面板里的卡片继续当主网格的项，
+   否则面板会占掉一格，卡片被挤成半宽。隐藏时整块退出布局。 */
+[data-plugins-panel] {
+  display: contents;
+}
+
+[data-plugins-panel][hidden] {
+  display: none;
+}
+
 /* 插件页：清单是三张卡（桥接插件 / 运行设置 / 安装插件），详情是同页二级路由（#plugins/<id>）。
    这里只写详情里那两块「不是卡片」的内容：审计正文与空配置提示。 */
 

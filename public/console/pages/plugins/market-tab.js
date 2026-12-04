@@ -12,6 +12,7 @@ import { pagerHtml, tableToolbarHtml } from '../../components/table/table.js';
 import { tag } from '../../components/tag/tag.js';
 import { builtinIconHtml } from '../../components/icon/icon.js';
 import { fitTiles, tileHtml } from '../../components/tile/tile.js';
+import { listPlatforms, loadPlatforms } from '../../js/registry.js';
 import { renderFields } from '../../components/form/form.js';
 
 const PAGE_SIZE = 12;
@@ -25,6 +26,8 @@ let loaded = false;
 let sources = []; // 配置里的源：[{ url, title }]
 let source = ''; // 正在浏览的源 url
 let activeSource = ''; // 配置里生效的源 url（弹窗里点选的也是它）
+// 本机已注册的用户平台 id：市场卡片据此判断「声明的平台本机认不认识」。
+let knownPlatforms = new Set();
 let entries = []; // 当前源的整份索引
 let info = null; // 最近一次 list 的元信息：title / updatedAt / stale
 let categories = []; // 本次索引里出现过的分类，按出现次数排
@@ -91,6 +94,9 @@ function notice({ type = 'info', title = '', description = '' } = {}) {
 }
 
 async function reload({ refresh = false } = {}) {
+  // 注册表是幂等的：读过就用缓存，没读过才会真发一次请求。
+  await loadPlatforms();
+  knownPlatforms = new Set(listPlatforms('user').map((item) => item.id));
   const toolbar = slot('toolbar');
   if (toolbar && !toolbar.childElementCount) toolbar.innerHTML = tableToolbarHtml({ refresh: { label: '刷新索引' }, meta: '读取索引…' });
   try {
@@ -237,6 +243,16 @@ function factsOf(entry) {
   return [platform, core];
 }
 
+// 声明的平台本机一个都没有时给一句提示。按约定只提示、不禁装：能不能用由装的人判断。
+// 注册表还没读到时当作「不知道」，不猜也不提示。
+function platformWarning(entry) {
+  const platforms = entry.platforms || [];
+  if (!platforms.length || platforms.includes('all')) return null;
+  if (!knownPlatforms.size) return null;
+  if (platforms.some((id) => knownPlatforms.has(id))) return null;
+  return tag('本机没有这个通道', { type: 'warning', title: `清单声明只支持 ${platforms.join('、')}` });
+}
+
 /** 一张市场卡片：与插件卡同构，多一行作者与收藏/下载。 */
 function entryCardHtml(entry) {
   const installed = entry.installed ?? null;
@@ -250,6 +266,8 @@ function entryCardHtml(entry) {
   const badges = [tag(`v${entry.version}`, { type: 'primary' })];
   if (installed) badges.push(tag('已安装', { type: 'success' }));
   if (entry.updateAvailable) badges.push(tag('有更新', { type: 'warning' }));
+  const warning = platformWarning(entry);
+  if (warning) badges.push(warning);
   const facts = [starsText(entry.stars), downloadsText(entry.downloads)].filter(Boolean).join(' · ');
   return tileHtml({
     id: entry.name,

@@ -89,6 +89,7 @@ export function defaultConfig() {
     // tools.install 默认关：安装会往磁盘写可执行代码，交给用户显式打开。
     market: {
       indexes: [{ url: DEFAULT_MARKET_SOURCE.url, title: DEFAULT_MARKET_SOURCE.title }],
+      active: DEFAULT_MARKET_SOURCE.url,
       tools: {
         search: true,
         install: false,
@@ -251,6 +252,12 @@ export function normalizeConfig(raw) {
       config.market.indexes = indexes;
     }
   }
+  // 生效源写坏了就退回第一条：它不参与校验，免得一处手改把市场卡死。
+  const wantedActive = typeof rawMarket.active === 'string' ? rawMarket.active.trim() : '';
+  config.market.active = config.market.indexes.some((entry) => entry.url === wantedActive)
+    ? wantedActive
+    : (config.market.indexes[0]?.url ?? '');
+
   const rawTools = isPlainObject(rawMarket.tools) ? rawMarket.tools : {};
   for (const key of Object.keys(config.market.tools)) {
     if (rawTools[key] === undefined) continue;

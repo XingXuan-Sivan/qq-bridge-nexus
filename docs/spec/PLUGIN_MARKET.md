@@ -98,10 +98,12 @@ GET /api/plugins
 ```
 GET  /api/plugins/market/indexes
 POST /api/plugins/market/indexes { indexes: [{url, title?}], active? }
-→ { ok, indexes, active }
+→ { ok, indexes, active, unreadable: [<url>] }
 ```
 
-只接受 http(s) 地址（本机调试允许 `http://127.0.0.1:端口`），去重、最多 8 条；`title` 缺省时后端读一次该索引的 `title`，读不到就留空（不阻塞保存，界面回落到显示地址）。`active` 不在提交的清单里时退回第一条。保存后立即生效，不需要重启：市场下一次请求就按新配置抓取。
+只接受 http(s) 地址（本机调试允许 `http://127.0.0.1:端口`），去重、最多 8 条；非 URL 或非 http(s) 直接 400，不做静默丢弃。`title` 缺省时后端读一次该索引的 `title`，读不到就留空并把这些地址放进 `unreadable`（保存照旧生效，界面把它们标出来）。`active` 不在提交的清单里时退回第一条。
+
+索引源属于插件内核的配置（`plugins.market`），写入口只有 `PATCH /api/plugins/settings` 背后那一个：内核一次完成「写盘 + 刷新内存」，所以保存后立即生效、不需要重启，也不存在第二份会覆盖它的副本。
 
 ### 5.2 列表
 
@@ -197,7 +199,7 @@ POST /api/plugins/:id/update → { ok, id, from, to }
 
 ## 8. AI 工具
 
-- `plugin_market`：`action` 为 `search`（`query?`、`source?`）、`detail`（`name`）、`sources`。`search` 返回条目精简字段（`name/title/description/author/version/category/tags/downloads/publishedAt`），最多 20 条并提示是否截断；`sources` 读 `GET /api/plugins` 的 `market.sources`。
+- `plugin_market`：`action` 为 `search`（`query?`、`source?`）、`detail`（`name`）、`indexes`。`search` 返回条目精简字段（`name/title/description/author/version/category/tags/downloads/publishedAt`），最多 20 条并提示是否截断；`indexes` 读 `GET /api/plugins` 的 `market.indexes`，每条带 `active`。
 - `plugin_install`：`action` 为 `install`（`url`）或 `uninstall`（`name`）。两者都走控制台已有的 HTTP 路由，鉴权、缓存、落盘与审计复用同一套实现。
 
 对应开关关闭时工具不出现在工具列表里（与权限工具的开关口径一致）：开关在 MCP server 进程启动时读取，改完配置新会话生效。开关开着也只代表「有了入口」；`plugin_install` 用会话令牌走 `/api/plugins/market/install` 与 `DELETE /api/plugins/:id`，权限与审批沿用该会话已有的那套，控制台不为插件安装加第二道判定。

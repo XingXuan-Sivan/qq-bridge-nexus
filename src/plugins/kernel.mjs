@@ -1310,9 +1310,9 @@ export async function createPluginKernel({ rootDir, builtinRoot = null, stateDir
       watching: Boolean(watcher),
       filters: { inbound: config.filters.inbound },
       install: { enabled: config.install.enabled, maxBytes: config.install.maxBytes },
-      // 市场源清单随状态一起下发：控制台打开插件页就能画源下拉与两个 AI 开关，不必再多一次请求。
+      // 市场索引源随状态一起下发：控制台打开插件页就能画源下拉与两个 AI 开关，不必再多一次请求。
       market: {
-        sources: config.market.indexes.map((item, index) => ({ url: item.url, title: item.title, default: index === 0 })),
+        indexes: config.market.indexes.map((item) => ({ url: item.url, title: item.title, active: item.url === config.market.active })),
         tools: { ...config.market.tools },
       },
       limits: { ...config.limits },
@@ -1700,9 +1700,13 @@ export async function createPluginKernel({ rootDir, builtinRoot = null, stateDir
       }
       if (isPlainObject(patch.install) && patch.install.enabled !== undefined) raw.install.enabled = patch.install.enabled;
       if (isPlainObject(patch.persona) && patch.persona.providers !== undefined) raw.persona.providers = patch.persona.providers;
-      if (isPlainObject(patch.market) && isPlainObject(patch.market.tools)) {
-        for (const key of Object.keys(raw.market.tools)) {
-          if (patch.market.tools[key] !== undefined) raw.market.tools[key] = patch.market.tools[key];
+      if (isPlainObject(patch.market)) {
+        if (Array.isArray(patch.market.indexes)) raw.market.indexes = patch.market.indexes;
+        if (typeof patch.market.active === 'string') raw.market.active = patch.market.active;
+        if (isPlainObject(patch.market.tools)) {
+          for (const key of Object.keys(raw.market.tools)) {
+            if (patch.market.tools[key] !== undefined) raw.market.tools[key] = patch.market.tools[key];
+          }
         }
       }
 

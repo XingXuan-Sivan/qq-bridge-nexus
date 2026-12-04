@@ -1368,8 +1368,8 @@ test('市场接缝（X2）：安装写 origin、状态下发 market 段、开关
   try {
     await kernel.init();
     const before = kernel.status();
-    assert.equal(before.market.sources.length, 1, '默认带一个索引源');
-    assert.equal(before.market.sources[0].default, true);
+    assert.equal(before.market.indexes.length, 1, '默认带一个索引源');
+    assert.equal(before.market.indexes[0].active, true, '默认源就是生效源');
     assert.equal(before.market.tools.search, true);
     assert.equal(before.market.tools.install, false);
 
@@ -1380,7 +1380,6 @@ test('市场接缝（X2）：安装写 origin、状态下发 market 段、开关
     fs.writeFileSync(path.join(pkg, 'index.mjs'), 'export function activate() { return {}; }\n');
 
     const installed = await kernel.install({
-      kind: 'dir',
       source: pkg,
       origin: {
         source: 'market',
@@ -1402,6 +1401,29 @@ test('市场接缝（X2）：安装写 origin、状态下发 market 段、开关
     const patched = await kernel.updateSettings({ market: { tools: { install: true } } });
     assert.equal(patched.ok, true, patched.error);
     assert.equal(kernel.status().market.tools.install, true);
+
+    // 索引源也归内核写：改完内存里立刻是新值，不用重启，也不会有第二份写盘。
+    const saved2 = await kernel.updateSettings({
+      market: {
+        indexes: [
+          { url: 'https://example.com/a.json', title: 'A 源' },
+          { url: 'https://example.com/b.json' },
+        ],
+        active: 'https://example.com/b.json',
+      },
+    });
+    assert.equal(saved2.ok, true, saved2.error);
+    const marketNow = kernel.status().market;
+    assert.deepEqual(marketNow.indexes.map((item) => item.url), ['https://example.com/a.json', 'https://example.com/b.json']);
+    assert.deepEqual(marketNow.indexes.map((item) => item.active), [false, true], '生效源跟着 active 走');
+    assert.equal(kernel.config.market.active, 'https://example.com/b.json', '内存配置立即生效');
+
+    const badSource = await kernel.updateSettings({ market: { indexes: [{ url: 'ftp://nope/index.json' }] } });
+    assert.equal(badSource.ok, false, '非 http(s) 的索引源要被拒绝');
+
+    const staleActive = await kernel.updateSettings({ market: { active: 'https://example.com/gone.json' } });
+    assert.equal(staleActive.ok, true, staleActive.error);
+    assert.equal(kernel.config.market.active, 'https://example.com/a.json', '生效源不在清单里就退回第一条');
   } finally {
     await kernel.shutdown();
     fs.rmSync(root, { recursive: true, force: true });

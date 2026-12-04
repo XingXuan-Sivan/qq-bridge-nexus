@@ -456,8 +456,9 @@ function sourceRowsHtml() {
       return '<div class="market-source' + (active ? ' is-active' : '') + '" data-market-source="' + index
         + '" role="button" tabindex="0" aria-pressed="' + (active ? 'true' : 'false') + '" title="点一下设为当前生效">'
         + '<div class="market-source-main">'
-        + '<strong>' + esc(titled ? item.title : item.url) + '</strong>'
-        + (titled ? '<span class="meta">' + esc(item.url) + '</span>' : '')
+        + '<div class="row"><strong>' + esc(titled ? item.title : item.url) + '</strong>'
+        + (active ? '<span class="meta">当前生效</span>' : '') + '</div>'
+        + '<span class="meta">' + esc(item.url) + '</span>'
         + '</div>'
         + '<button class="btn-icon" type="button" data-market-source-remove="' + index
         + '" aria-label="删掉这个索引源" title="删掉这个索引源">' + builtinIconHtml('trash') + '</button>'
@@ -491,6 +492,12 @@ async function saveSources(node) {
     activeSource = String(data?.active ?? '');
     source = activeSource;
     view.page = 1;
+    const unreadable = Array.isArray(data?.unreadable) ? data.unreadable : [];
+    if (unreadable.length) {
+      setMsg('已保存；这几条索引读不出来：' + unreadable.join('、'));
+      await reload({ refresh: true });
+      return;
+    }
     closeModal(node);
     await reload({ refresh: true });
   } catch (error) {

@@ -309,16 +309,16 @@ if (marketTools.search) {
     'plugin_market',
     '查看插件市场：按关键词找插件、看一条插件的完整信息、或列出已配置的索引源。只读，不改动本地插件。',
     {
-      action: z.enum(['search', 'detail', 'sources']).describe('search 按关键词找插件；detail 看一条插件的完整信息；sources 列出已配置的索引源'),
+      action: z.enum(['search', 'detail', 'indexes']).describe('search 按关键词找插件；detail 看一条插件的完整信息；indexes 列出已配置的索引源并标出生效的那条'),
       query: z.string().optional().describe('search 的关键词，匹配插件名、标题、描述与标签'),
       source: z.string().optional().describe('索引源地址；省略时用配置里的默认源'),
       name: z.string().optional().describe('detail 要查看的插件名'),
     },
     async ({ action, query, source, name }) => {
       try {
-        if (action === 'sources') {
+        if (action === 'indexes') {
           const body = await call('GET', '/api/plugins');
-          return textResult({ ok: true, sources: body?.market?.sources ?? [] });
+          return textResult({ ok: true, indexes: body?.market?.indexes ?? [] });
         }
         if (action === 'detail') {
           if (!name) return { content: [{ type: 'text', text: '缺少 name：detail 需要插件名。' }], isError: true };

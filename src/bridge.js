@@ -859,16 +859,20 @@ const systemUpdater = createSystemUpdater({
  * 传 `undefined` 表示删掉该段。写成功后同步内存里的 cfg，避免同一进程里读到旧值。
  */
 /**
- * 插件市场的索引源：事实源是 config.json 的 plugins.market.indexes。
- * 读写都走 saveConfigSection，写完内存里的 cfg 同步，市场下一次请求就取到新值，不需要重启。
+ * 插件市场的索引源：事实源是插件内核的 plugins.market（写盘与内存由内核一次完成）。
+ * 桥接只读不写，免得两处各写一份、重启前谁也不知道哪份是新的。
  */
 function readMarketIndexes() {
-  const file = readConfigObject(path.join(ROOT, 'config.json'));
-  const market = file?.plugins && typeof file.plugins === 'object' ? file.plugins.market ?? {} : {};
-  return {
-    indexes: Array.isArray(market.indexes) ? market.indexes : [],
-    active: typeof market.active === 'string' ? market.active : '',
-  };
+  const market = plugins?.config?.market ?? {};
+  const indexes = Array.isArray(market.indexes)
+    ? market.indexes
+      .map((item) => ({ url: String(item?.url ?? ''), title: String(item?.title ?? '') }))
+      .filter((item) => item.url)
+    : [];
+  const active = typeof market.active === 'string' && indexes.some((item) => item.url === market.active)
+    ? market.active
+    : (indexes[0]?.url ?? '');
+  return { indexes, active };
 }
 
 /**
@@ -889,20 +893,25 @@ async function writeMarketIndexes(input, describe) {
     if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') throw fail('只支持 http(s) 地址：' + url);
     if (seen.has(url)) continue;
     seen.add(url);
-    let title = String(item?.title ?? '').trim().slice(0, 60);
-    if (!title && describe) {
-      try { title = (await describe(url)).title.slice(0, 60); } catch { title = ''; }
-    }
-    clean.push({ url, title });
+    clean.push({ url, title: String(item?.title ?? '').trim().slice(0, 60) });
   }
   if (clean.length > 8) throw fail('索引源最多八个');
+  if (!plugins) throw Object.assign(new Error('插件内核没有启动，改不了索引源'), { code: 'invalid-source', status: 503 });
   const wanted = String(input?.active ?? '').trim();
   const active = clean.some((item) => item.url === wanted) ? wanted : (clean[0]?.url ?? '');
-  const file = readConfigObject(path.join(ROOT, 'config.json'));
-  const plugins = file?.plugins && typeof file.plugins === 'object' ? file.plugins : {};
-  const market = plugins.market && typeof plugins.market === 'object' ? plugins.market : {};
-  saveConfigSection('plugins', { ...plugins, market: { ...market, indexes: clean, active } });
-  return { indexes: clean, active };
+  // 标题就地补：读不出来的先留空，地址照样能存，但要把「读不出来」告诉界面。
+  const unreadable = [];
+  for (const item of clean) {
+    if (item.title || !describe) continue;
+    try {
+      item.title = (await describe(item.url)).title.slice(0, 60);
+    } catch {
+      unreadable.push(item.url);
+    }
+  }
+  const written = await plugins.updateSettings({ market: { indexes: clean, active } });
+  if (!written?.ok) throw fail(written?.error ?? '索引源没有保存成功');
+  return { ...readMarketIndexes(), unreadable };
 }
 
 function saveConfigSection(key, value) {

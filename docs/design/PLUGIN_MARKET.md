@@ -82,7 +82,9 @@
 
 ## 5. AI 工具
 
-`plugin_market`（`search` / `detail` / `sources`）与 `plugin_install`（`install` / `uninstall`）两个工具，受 `plugins.market.tools.{search,install}` 控制。关掉时工具不出现在工具面（不是调用时报错）。`search` 的结果只保留前 20 条摘要，避免把整份索引塞进模型上下文；审计记录 `via:'agent'`。安装类动作默认关闭，需要用户显式打开。
+`plugin_market`（`search` / `detail` / `sources`）与 `plugin_install`（`install` / `uninstall`）两个工具，受 `plugins.market.tools.{search,install}` 控制：关掉时工具根本不出现在工具面（不是调用时报错）。`search` 只保留前 20 条摘要，避免把整份索引塞进模型上下文；审计记录 `via:'agent'`。
+
+开关只管「给不给入口」。装不装得了由发起它的那次会话决定：`plugin_install` 必须带会话令牌，控制台的集中关卡把调用绑到那个会话，权限与审批沿用会话已有的那套——插件系统不另立权限层，也不因为「是市场来的」放宽或收紧。
 
 ## 6. 与现有代码的接缝
 

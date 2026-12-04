@@ -13,7 +13,13 @@ const ACTIVE_PLATFORM = CONFIG.platforms.active.user;
 const BRIDGE_TOOLS = [
   'web_search', 'web_fetch', 'media_inspect', 'media_read',
   'media_save', 'ext_list', 'ext_describe', 'ext_call',
+  'plugin_market', 'plugin_install',
 ];
+// 插件市场那一对受 plugins.market.tools 控制：关掉就不出现在工具面，所以期望集合按 config 收窄。
+const MARKET_TOOLS = {
+  plugin_market: CONFIG.plugins?.market?.tools?.search !== false,
+  plugin_install: CONFIG.plugins?.market?.tools?.install === true,
+};
 const PLATFORM_TOOLS = [
   'status', 'inbox_snapshot', 'say', 'turn_finish',
   'get_member', 'admin',
@@ -50,14 +56,13 @@ async function test(name, run) {
   }
 }
 
-await test('bridge 工具面恰好 8 个且名字集合固定', async () => {
+await test('bridge 工具面跟随 config，名字集合固定', async () => {
   await withClient('src/mcp/bridge.mjs', async (client) => {
     assert.equal(client.getServerVersion()?.name, 'bridge', 'server 名必须是 bridge');
     const { tools } = await client.listTools();
-    assert.equal(tools.length, 8, `bridge 工具数应为 8，实际 ${tools.length}`);
     assert.deepEqual(
       tools.map((tool) => tool.name).sort(),
-      [...BRIDGE_TOOLS].sort(),
+      BRIDGE_TOOLS.filter((name) => MARKET_TOOLS[name] ?? true).sort(),
       'bridge 工具名集合不一致',
     );
   });

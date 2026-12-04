@@ -1,11 +1,14 @@
 // 核心 MCP server（stdio）。由 DSH 的 MCP 客户端 spawn。
 //
 // 这里只放**与具体聊天平台无关**的通用工具：联网（web_search / web_fetch）、媒体工件
-// （media_inspect / media_read / media_save）、扩展 Hub（ext_list / ext_describe / ext_call）。
+// （media_inspect / media_read / media_save）、扩展 Hub（ext_list / ext_describe / ext_call）、
+// 插件市场（plugin_market 只读浏览 / plugin_install 装与卸）。
 // 平台相关的工具在 `src/mcp/platform.mjs`：server 按「一条生命周期 + 一份凭据」切，
 // 不按功能分类——凭据能用在哪、进程活多久，才是一个 server 的边界。
 //
 // 本进程只做转发与只读校验：授权、连接、落盘都在 bridge，这里不读 state/media，也不自己拼路径。
+// 插件市场是唯一有写动作的一组，且只用会话令牌发起：能装不能装由那次会话的权限与审批决定，
+// 插件系统不另立一套权限。
 // 凭据不经过模型：控制台令牌与 Hub 令牌由本进程自己从 config.json / state/ 读取；
 // 模型只持有唤醒提示里给出的会话令牌，扩展调用也只用它。
 import fs from 'node:fs';
@@ -56,15 +59,21 @@ function readConsoleToken() {
   }
 }
 
-async function call(method, route, payload) {
-  const token = readConsoleToken();
-  if (!token) throw new Error('桥接控制台令牌不可用：检查 config.json 的 consoleToken 或 state/console-token');
+async function call(method, route, payload, agentToken = '') {
+  // 带会话令牌就按「智能体调用」发：控制台的集中关卡据此把请求绑定到那个会话，再由端点
+  // 自己的规则判定 —— 插件系统不另设权限层。不带令牌才是管理端全权。
+  const headers = { 'content-type': 'application/json' };
+  if (agentToken) {
+    headers['x-agent-token'] = agentToken;
+    headers['x-agent-call'] = '1';
+  } else {
+    const token = readConsoleToken();
+    if (!token) throw new Error('桥接控制台令牌不可用：检查 config.json 的 consoleToken 或 state/console-token');
+    headers['x-console-token'] = token;
+  }
   const res = await fetch(`${bridgeBase()}${route}`, {
     method,
-    headers: {
-      'content-type': 'application/json',
-      'x-console-token': token,
-    },
+    headers,
     body: method === 'GET' ? undefined : JSON.stringify(payload ?? {}),
     // 不设全局超时：媒体上传已经后台化，这里只剩快速查询；固定 30s 只会把慢盘误判成失败。
   });
@@ -265,7 +274,8 @@ server.tool(
   async ({ token, server: serverId, tool, args }) => textResult(await hubRequest('call', token, { server: serverId, tool, args }))
 );
 
-// ── 插件市场：查询只读，安装与卸载受 plugins.market.tools 控制 ─────────────
+// ── 插件市场：查询只读，安装与卸载要会话令牌 ─────────────────────────────
+// `plugins.market.tools` 只决定「给不给这个工具」，不表示装得了或装不了：能装不能装由发起它的会话决定。
 // 开关在模块加载时读一次：MCP server 由宿主按会话拉起，改完配置新会话即生效。
 // 两个工具都走控制台已有的 HTTP 路由，鉴权、缓存、落盘与审计复用同一套实现。
 const marketTools = (() => {
@@ -338,20 +348,22 @@ if (marketTools.search) {
 if (marketTools.install) {
   server.tool(
     'plugin_install',
-    '从插件市场安装插件或卸载已安装的插件。安装完成后插件仍需启用才会生效。',
+    '从插件市场安装插件或卸载已安装的插件（需要会话令牌：能否真的装由这次会话的权限决定）。安装完成后插件仍需启用才会生效。',
     {
+      token: TOKEN_FIELD,
       action: z.enum(['install', 'uninstall']).describe('install 装一个插件；uninstall 卸掉一个已安装插件'),
       url: z.string().optional().describe('install 的地址：zip 直链、owner/repo，或 GitHub 目录链接'),
       name: z.string().optional().describe('uninstall 的插件名'),
     },
-    async ({ action, url, name }) => {
+    async ({ token, action, url, name }) => {
       try {
+        if (!token) return { content: [{ type: 'text', text: '缺少 token：安装与卸载要用会话令牌发起。' }], isError: true };
         if (action === 'uninstall') {
           if (!name) return { content: [{ type: 'text', text: '缺少 name：uninstall 需要插件名。' }], isError: true };
-          return textResult(await call('DELETE', `/api/plugins/${encodeURIComponent(name)}`));
+          return textResult(await call('DELETE', `/api/plugins/${encodeURIComponent(name)}`, undefined, token));
         }
         if (!url) return { content: [{ type: 'text', text: '缺少 url：install 需要插件地址。' }], isError: true };
-        return textResult(await call('POST', '/api/plugins/market/install', { url }));
+        return textResult(await call('POST', '/api/plugins/market/install', { url }, token));
       } catch (error) {
         return { content: [{ type: 'text', text: `插件操作失败：${error?.message ?? error}` }], isError: true };
       }

@@ -32,11 +32,22 @@ const ACTIVE_PLATFORM = (() => {
   }
 })();
 
+// 插件市场那一对受 plugins.market.tools 控制：关掉就不出现在工具面，期望集合按 config 收窄。
+const MARKET_TOOLS = (() => {
+  try {
+    const tools = JSON.parse(read('config.json').replace(/^\uFEFF/, '')).plugins?.market?.tools ?? {};
+    return { plugin_market: tools.search !== false, plugin_install: tools.install === true };
+  } catch {
+    return { plugin_market: true, plugin_install: false };
+  }
+})();
+
 // bridge：与平台无关的通用工具。平台 server：核心 7 组 + 平台动作组 + 只读探活 status
 // （拍一拍/表情包是平台动作组，平台 server 起来时先装用户平台侧注册表再读动作表）。
 const BRIDGE_TOOLS = [
   'ext_call', 'ext_describe', 'ext_list', 'media_inspect',
-  'media_read', 'media_save', 'web_fetch', 'web_search',
+  'media_read', 'media_save', 'plugin_install', 'plugin_market',
+  'web_fetch', 'web_search',
 ];
 const PLATFORM_TOOLS = ['status', ...groupsOf('qq').map((group) => group.key)].sort();
 
@@ -172,11 +183,12 @@ test('platform.yml 的能力位与动作声明互相覆盖（没有永远 unsupp
   }
 });
 
-test('bridge 工具面：8 个只读工具，与 stdio 冒烟脚本同一份清单', async () => {
+test('bridge 工具面：10 个通用工具（插件安装那一对要会话令牌），与 stdio 冒烟脚本同一份清单', async () => {
   await withServer('src/mcp/bridge.mjs', async (client) => {
     const { tools } = await client.listTools();
     const names = tools.map((tool) => tool.name).sort();
-    assert.deepEqual(names, BRIDGE_TOOLS, 'bridge 工具面变了：先改这里，再确认 DSH 的 .mcp.json 与提示词');
+    const enabled = BRIDGE_TOOLS.filter((name) => MARKET_TOOLS[name] ?? true);
+    assert.deepEqual(names, enabled, 'bridge 工具面变了：先改这里，再确认 DSH 的 .mcp.json 与提示词');
     assert.deepEqual(toolsPinnedBy('scripts/test-mcp-servers-stdio.mjs', 'BRIDGE_TOOLS'), BRIDGE_TOOLS,
       '两份工具清单漂移了：test-mcp-servers-stdio.mjs 与这里必须一致');
     // 只读：没有任何写文件/发送/执行类工具混进来。

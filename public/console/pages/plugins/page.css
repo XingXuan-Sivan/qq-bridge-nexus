@@ -50,3 +50,37 @@
   flex-direction: column;
   gap: var(--space-5);
 }
+
+/* 索引源弹窗：一行一个源，左边名称与地址，右边删除；生效的那个整行描边。 */
+.market-source-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.market-source {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  cursor: pointer;
+}
+
+.market-source.is-active {
+  border-color: var(--accent);
+}
+
+.market-source-main {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  flex: 1;
+  min-width: 0;
+}
+
+.market-source-add {
+  align-items: center;
+  margin-top: var(--space-4);
+}

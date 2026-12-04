@@ -1,19 +1,19 @@
-// 插件页：清单（三张卡）+ 二级详情页（#plugins/<id>）。
+// 插件页：清单（一张卡）+ 插件设置弹窗 + 二级详情页（#plugins/<id>）。
 //
 // 清单只放摘要与插件动作（配置 / 启停 / 重载 / 卸载）：点「配置」直接落详情页的配置标签，
 // 点卡片进概览。路由：#plugins 是清单，#plugins/<id>[/<tab>] 是某个插件的详情。两个视图都常驻本页 DOM，
-// 切子段只切显隐 —— 来回切不会丢掉清单的滚动位置。
+// 切子段只切显隐 —— 来回切不会丢掉清单的滚动位置。设置与安装都在别处：设置进弹窗，安装走市场。
 import { api } from '../../js/api.js';
 import { esc, showConsoleToast } from '../../js/ui.js';
 import { getCurrentPage, onPageRefresh, onPageRoute, setConsolePage } from '../../js/router.js';
 import { cardHtml } from '../../components/card/card.js';
-import { collapseHtml } from '../../components/collapse/collapse.js';
 import { tag } from '../../components/tag/tag.js';
 import { tileHtml } from '../../components/tile/tile.js';
-import { bindSwitches, getSwitch, renderFields, setSwitch } from '../../components/form/form.js';
+import { bindSwitches, renderFields } from '../../components/form/form.js';
 import { confirmBox } from '../../components/message-box/message-box.js';
 import { PLUGINS_FIELDS, pluginStatusTag } from './fields.js';
 import { mountPluginDetail, unmountPluginDetail } from './plugin-detail.js';
+import { openPluginSettings } from './settings.js';
 import { bindSearchBox } from '../../components/search-box/search-box.js';
 import { initTabs, tabsHtml } from '../../components/tabs/tabs.js';
 import { activate as activateMarket, mount as mountMarket, unmount as unmountMarket } from './market-tab.js';
@@ -33,33 +33,13 @@ let marketEntry = null;
 let pluginsTabs = null;
 
 // 卡片外壳统一由 card 组件生成（page.html 只留 #pluginsHost 宿主）。
-// 两张 .is-group 卡本来就没有标题（可见标题是 <summary>），所以只给 className 与 body。
 function listCardsHtml() {
-  return [
-    cardHtml({
-      title: '桥接插件',
-      description: '可以启用 / 停用 / 重载单个插件，启用状态会写回 config.json 的 <code>plugins</code> 段、重启后保持；改配置进卡片上的「配置」。插件装在 <code>plugins/&lt;id&gt;/</code>；清单格式与权限见 <code>docs/spec/PLUGIN_KERNEL.md</code>。',
-      body: `<div data-plugins-fields="toolbar"></div>
+  return cardHtml({
+    title: '桥接插件',
+    description: '可以启用 / 停用 / 重载单个插件，启用状态会写回 config.json 的 <code>plugins</code> 段、重启后保持；改配置进卡片上的「配置」。插件装在 <code>plugins/&lt;id&gt;/</code>；清单格式与权限见 <code>docs/spec/PLUGIN_KERNEL.md</code>。',
+    body: `<div data-plugins-fields="toolbar"></div>
       <div data-plugins-fields="list"></div>`,
-    }),
-    cardHtml({
-      className: 'is-group',
-      body: collapseHtml({
-        elementId: 'pluginRuntimeGroup',
-        title: '运行设置',
-        body: '<div data-plugins-fields="runtime"></div>',
-      }),
-    }),
-    cardHtml({
-      className: 'is-group',
-      body: collapseHtml({
-        title: '安装插件',
-        body: `<div class="meta">安装即执行代码：只在本机控制台操作，每次安装 / 卸载都写审计。zip 里必须恰好有一个含 <code>plugin.json</code> 的目录；上限 5MB，不允许符号链接。</div>
-          <div data-plugins-fields="install"></div>
-          <div data-plugins-fields="installPath"></div>`,
-      }),
-    }),
-  ].join('');
+  });
 }
 
 // 渲染工具行与设置块的控件；开关由 bindSwitches 统一接管（值在 aria-checked 上）。
@@ -214,96 +194,12 @@ async function refreshPlugins() {
     const data = await api('/api/plugins');
     const plugins = Array.isArray(data?.plugins) ? data.plugins : [];
     meta.textContent = `共 ${plugins.length} 个插件`;
-    renderPluginSettings(data);
     loadedPlugins = plugins;
     renderList();
   } catch (error) {
     meta.textContent = '';
     loadedPlugins = [];
     list.innerHTML = `<div class="meta err">读取失败：${esc(error?.message || '未知错误')}</div>`;
-  }
-}
-
-// 把 /api/plugins 的配置节填进「运行设置」表单；
-// 正在编辑的输入框不覆盖，避免 15 秒自动刷新把用户刚敲的数字冲掉。
-function renderPluginSettings(data) {
-  const group = document.getElementById('pluginRuntimeGroup');
-  if (group && !document.activeElement?.closest('#pluginRuntimeGroup')) {
-    const filter = document.getElementById('pluginFilterInbound');
-    const watch = document.getElementById('pluginWatch');
-    const timeout = document.getElementById('pluginHookTimeout');
-    const append = document.getElementById('pluginAppendLimit');
-    const install = document.getElementById('pluginInstallEnabled');
-    if (filter) setSwitch(filter, data?.filters?.inbound === true);
-    if (watch) setSwitch(watch, data?.watch === true);
-    if (timeout) timeout.value = data?.limits?.hookTimeoutMs ?? '';
-    if (append) append.value = data?.limits?.maxPromptAppendChars ?? '';
-    if (install) setSwitch(install, data?.install?.enabled !== false);
-  }
-}
-
-async function savePluginRuntimeSettings() {
-  const msg = document.getElementById('pluginSettingsMsg');
-  if (msg) msg.textContent = '保存中…';
-  const patch = {
-    filters: { inbound: getSwitch(document.getElementById('pluginFilterInbound')) },
-    watch: getSwitch(document.getElementById('pluginWatch')),
-    install: { enabled: getSwitch(document.getElementById('pluginInstallEnabled')) },
-  };
-  // 空输入不发：内核把 0 当越界并拒绝整份保存，留空应该表示「不改」。
-  const timeoutRaw = document.getElementById('pluginHookTimeout')?.value?.trim() ?? '';
-  const appendRaw = document.getElementById('pluginAppendLimit')?.value?.trim() ?? '';
-  patch.limits = {};
-  if (timeoutRaw !== '') patch.limits.hookTimeoutMs = Number(timeoutRaw);
-  if (appendRaw !== '') patch.limits.maxPromptAppendChars = Number(appendRaw);
-  try {
-    const data = await api('/api/plugins/settings', 'PATCH', patch);
-    if (msg) msg.textContent = data?.restartRequired ? '已保存，部分设置需重启后生效' : '已保存，立即生效';
-    showConsoleToast('运行设置已保存');
-    refreshPlugins().catch(() => {});
-  } catch (error) {
-    if (msg) msg.textContent = `保存失败：${error?.message || '未知错误'}`;
-  }
-}
-
-// ── 安装 ────────────────────────────────────────────────────────────────────
-async function installPluginFromZip() {
-  const input = document.getElementById('pluginInstallZip');
-  const msg = document.getElementById('pluginInstallMsg');
-  const file = input?.files?.[0];
-  if (!file) { if (msg) msg.textContent = '先选择一个 zip 文件'; return; }
-  if (msg) msg.textContent = `正在上传 ${file.name}…`;
-  try {
-    const headers = { 'content-type': 'application/zip', 'x-plugin-filename': encodeURIComponent(file.name) };
-    const token = localStorage.getItem('consoleToken');
-    if (token) headers['x-console-token'] = token;
-    const res = await fetch('/api/plugins/install', { method: 'POST', headers, body: file });
-    const data = await res.json();
-    if (!data?.ok) throw new Error(data?.error || `HTTP ${res.status}`);
-    if (msg) msg.textContent = `已安装 ${data.plugin.id}@${data.plugin.version || '?'}`;
-    if (input) input.value = '';
-    showConsoleToast(`已安装 ${data.plugin.id}`, 'success');
-    refreshPlugins().catch(() => {});
-  } catch (error) {
-    if (msg) msg.textContent = `安装失败：${error?.message || '未知错误'}`;
-  }
-}
-
-async function installPluginFromPath() {
-  const input = document.getElementById('pluginInstallPath');
-  const msg = document.getElementById('pluginInstallMsg');
-  const dir = String(input?.value || '').trim();
-  if (!dir) { if (msg) msg.textContent = '先填服务器本地目录'; return; }
-  if (msg) msg.textContent = `正在安装 ${dir}…`;
-  try {
-    const data = await api('/api/plugins/install', 'POST', { path: dir });
-    if (!data?.ok) throw new Error(data?.error || '未知错误');
-    if (msg) msg.textContent = `已安装 ${data.plugin.id}@${data.plugin.version || '?'}`;
-    if (input) input.value = '';
-    showConsoleToast(`已安装 ${data.plugin.id}`, 'success');
-    refreshPlugins().catch(() => {});
-  } catch (error) {
-    if (msg) msg.textContent = `安装失败：${error?.message || '未知错误'}`;
   }
 }
 
@@ -405,9 +301,7 @@ export function init() {
     }
     refreshPlugins().catch(() => {});
   });
-  document.getElementById('pluginInstallZipBtn').addEventListener('click', () => { installPluginFromZip().catch(() => {}); });
-  document.getElementById('pluginInstallPathBtn').addEventListener('click', () => { installPluginFromPath().catch(() => {}); });
-  document.getElementById('pluginSettingsSave').addEventListener('click', () => { savePluginRuntimeSettings().catch(() => {}); });
+  document.getElementById('pluginsSettings').addEventListener('click', () => { openPluginSettings(); });
   onPageRefresh('plugins', () => { refreshPlugins().catch(() => {}); });
   onPageRoute('plugins', ({ sub, tab }) => paint({ sub, tab }));
   setInterval(() => { if (getCurrentPage() === 'plugins' && !document.hidden) refreshPlugins().catch(() => {}); }, 15_000);

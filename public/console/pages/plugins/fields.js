@@ -1,42 +1,41 @@
-// 桥接插件：工具行、插件卡片列表、运行设置与安装两块设置。
-// 页面只留三张卡的说明与宿主；控件全在这里生成，id 与迁移前保持一致（page.js 按 id 取值）。
-// 开关是 <button role="switch">，渲染后由页面统一 bindSwitches，读写走 getSwitch/setSwitch。
+// 桥接插件：工具行、清单容器与「插件设置」弹窗的字段清单。
+// 页面只负责挂载与事件，控件与文案都在这里生成；开关由页面统一 bindSwitches，值在 aria-checked 上。
 import { tag } from '../../components/tag/tag.js';
 import { tableToolbarHtml } from '../../components/table/table.js';
 
-// 工具栏统一由表格组件生成：刷新 / 搜索 / 全部重载同在一行，与人格、命令等列表页同构。
+// 工具栏统一由表格组件生成：刷新 / 搜索 / 设置 / 全部重载同在一行，与人格、命令等列表页同构。
 const TOOLBAR_HTML = tableToolbarHtml({
   refresh: { label: '刷新', attrs: { id: 'pluginsRefresh' } },
   search: { id: 'pluginSearch', placeholder: '搜索插件名或标签…' },
   meta: '加载中…',
   metaId: 'pluginsMeta',
-  actions: '<button class="btn" type="button" id="pluginsReloadAll">全部重载</button>',
+  actions: '<button class="btn" type="button" id="pluginsSettings">插件设置</button>'
+    + '<button class="btn" type="button" id="pluginsReloadAll">全部重载</button>',
 });
 
-const RUNTIME_FIELDS = [
-  { type: 'switch', name: 'pluginFilterInbound', label: '入站过滤', hint: '打开后，申请了 inbound:filter 的插件可以丢弃或改写消息，改完立即生效。' },
-  { type: 'switch', name: 'pluginWatch', label: '文件监听自动重载', hint: '只影响开发时的自动重载，不影响线上发送。' },
-  { type: 'number', name: 'pluginHookTimeout', label: '钩子超时', unit: 'ms', min: 100, max: 10000, step: 100, hint: '插件钩子单次执行的上限；留空表示不改。' },
-  { type: 'number', name: 'pluginAppendLimit', label: '插件注入上限', unit: '字符', min: 0, max: 20000, step: 100, hint: '插件往 prompt 追加内容的总长度上限；留空表示不改。' },
-  { type: 'switch', name: 'pluginInstallEnabled', label: '允许安装', hint: '关掉后安装接口直接拒绝，已安装的插件不受影响。' },
+/**
+ * 「插件设置」弹窗的两节：运行、市场工具。
+ * 一节一张卡，卡片与字段都由组件生成，弹窗只提供外壳与底部动作。
+ */
+export const PLUGIN_SETTINGS_SECTIONS = [
   {
-    type: 'action',
-    items: [{ id: 'pluginSettingsSave', label: '保存运行设置', variant: 'primary' }],
-    status: 'pluginSettingsMsg',
+    title: '运行',
+    description: '启用状态写回 config.json 的 plugins 段，重启后保持；改动对下一次唤醒生效。',
+    fields: [
+      { type: 'switch', name: 'pluginFilterInbound', label: '入站过滤', hint: '打开后，申请了 inbound:filter 的插件可以丢弃或改写消息，改完立即生效。' },
+      { type: 'switch', name: 'pluginWatch', label: '文件监听自动重载', hint: '只影响开发时的自动重载，不影响线上发送。' },
+      { type: 'number', name: 'pluginHookTimeout', label: '钩子超时', unit: 'ms', min: 100, max: 10000, step: 100, hint: '插件钩子单次执行的上限；留空表示不改。' },
+      { type: 'number', name: 'pluginAppendLimit', label: '插件注入上限', unit: '字符', min: 0, max: 20000, step: 100, hint: '插件往 prompt 追加内容的总长度上限；留空表示不改。' },
+      { type: 'switch', name: 'pluginInstallEnabled', label: '允许安装', hint: '关掉后市场里也装不了新插件，已经装好的不受影响。' },
+    ],
   },
-];
-
-const INSTALL_HTML = `<div class="row">
-  <input class="u-flex-1-minw-220" type="file" id="pluginInstallZip" accept=".zip,application/zip">
-  <button class="btn" type="button" id="pluginInstallZipBtn">上传安装</button>
-</div>`;
-
-const INSTALL_PATH_FIELDS = [
-  { type: 'text', name: 'pluginInstallPath', label: '本地目录', placeholder: '服务器本地目录，例如 D:\\dev\\my-plugin', hint: '读的是桥接所在机器上的目录，不是浏览器所在机器。' },
   {
-    type: 'action',
-    items: [{ id: 'pluginInstallPathBtn', label: '从目录安装' }],
-    status: 'pluginInstallMsg',
+    title: '市场工具',
+    description: '这两个开关只决定给不给 AI 工具；能不能真的装，由那一次会话自己的权限与审批决定，插件系统不另设权限。',
+    fields: [
+      { type: 'switch', name: 'pluginMarketSearch', label: '查询插件', hint: '允许 AI 按关键词检索索引里的插件。' },
+      { type: 'switch', name: 'pluginMarketInstall', label: '安装与卸载', hint: '允许 AI 用会话令牌发起安装；改动插件清单与目录，属于写操作。' },
+    ],
   },
 ];
 
@@ -57,7 +56,4 @@ export function pluginStatusTag(status) {
 export const PLUGINS_FIELDS = {
   toolbar: { html: TOOLBAR_HTML },
   list: { html: '<div id="pluginsList" class="tile-list">加载中…</div>' },
-  runtime: { fields: RUNTIME_FIELDS },
-  install: { html: INSTALL_HTML },
-  installPath: { fields: INSTALL_PATH_FIELDS },
 };

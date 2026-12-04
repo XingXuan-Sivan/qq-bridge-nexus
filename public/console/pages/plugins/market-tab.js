@@ -22,7 +22,8 @@ const LINK_FIELDS = 'pluginMarketLinkFields';
 let host = null;
 let loaded = false;
 let sources = []; // 配置里的源：[{ url, title }]
-let source = ''; // 当前源的 url
+let source = ''; // 正在浏览的源 url
+let activeSource = ''; // 配置里生效的源 url（弹窗里点选的也是它）
 let entries = []; // 当前源的整份索引
 let info = null; // 最近一次 list 的元信息：title / updatedAt / stale
 let categories = []; // 本次索引里出现过的分类，按出现次数排
@@ -94,6 +95,7 @@ async function reload({ refresh = false } = {}) {
   try {
     const listing = await api('/api/plugins');
     sources = Array.isArray(listing?.market?.indexes) ? listing.market.indexes : [];
+    activeSource = String(listing?.market?.active ?? '');
     if (!sources.length) {
       loaded = true;
       entries = [];
@@ -369,8 +371,6 @@ function onClick(event) {
   if (event.target.closest('[data-market-link-submit]')) { void submitLink(event.target.closest('[data-market-link-submit]')); return; }
   if (event.target.closest('[data-market-link]')) { openLinkInstall(); return; }
   if (event.target.closest('[data-market-sources]')) { openSources(); return; }
-  if (event.target.closest('[data-market-source-add]')) { addSource(); return; }
-  if (event.target.closest('[data-market-sources-save]')) { void saveSources(event.target.closest('[data-market-sources-save]')); return; }
   if (event.target.closest('[data-table-refresh]')) { void reload({ refresh: true }); return; }
   const pagerButton = event.target.closest('[data-pager-page]');
   if (pagerButton && !pagerButton.disabled) {
@@ -421,94 +421,105 @@ function onChange(event) {
 }
 
 
+
 // ── 索引源 ──────────────────────────────────────────────────────────────────
-// 源存在 config.json 的 plugins.market.indexes 里，这里只做读出、改写、存回；
-// 存回之后市场立刻按新源重拉，不需要重启。
+// 源存在 config.json 的 plugins.market.indexes 里，标题由索引自己给出——这里不让人手填标题。
+// 同一时刻只有一个源生效（plugins.market.active）；增删与换源都当场写回，关掉弹窗就能看到新结果。
 
 let draftSources = [];
+let draftActive = '';
 
-function paintSources(overlay) {
-  const host = overlay?.querySelector('#' + SOURCES_FIELDS);
-  if (!host) return;
-  const fields = draftSources.flatMap((item, index) => ([
-    {
-      type: 'text',
-      name: 'marketSourceUrl' + index,
-      label: '第 ' + (index + 1) + ' 个源',
-      placeholder: 'https://example.com/index.json',
-      value: item.url,
-    },
-    {
-      type: 'text',
-      name: 'marketSourceTitle' + index,
-      label: '标题',
-      placeholder: '可留空，默认显示地址',
-      value: item.title,
-    },
-  ]));
-  renderFields(host, fields, { columns: 1 });
+function sourceRowsHtml() {
+  if (!draftSources.length) return '<p class="meta">还没有索引源，先加一个。</p>';
+  return draftSources.map((item, index) => {
+    const active = item.url === draftActive;
+    return '<div class="market-source' + (active ? ' is-active' : '') + '" data-market-source="' + index + '" role="button" tabindex="0" title="点一下设为当前生效">'
+      + '<div class="market-source-main">'
+      + '<strong>' + esc(item.title || item.url) + '</strong>'
+      + '<span class="meta">' + esc(item.url) + '</span>'
+      + '</div>'
+      + (active ? '<span class="meta">当前生效</span>' : '')
+      + '<button class="btn small" type="button" data-market-source-remove="' + index + '">删除</button>'
+      + '</div>';
+  }).join('');
 }
 
-/** 把弹窗里已填的值读回草稿：加一条 / 删一条要重画，不能把用户刚敲的字冲掉。 */
-function readSourcesBack(overlay) {
-  draftSources = draftSources.map((item, index) => ({
-    url: String(overlay?.querySelector('#marketSourceUrl' + index)?.value ?? item.url).trim(),
-    title: String(overlay?.querySelector('#marketSourceTitle' + index)?.value ?? item.title).trim(),
-  }));
+function paintSources(node) {
+  const body = node.querySelector('[data-market-sources-body]');
+  if (!body) return;
+  body.innerHTML = sourceRowsHtml();
+}
+
+/** 把草稿写回去：服务端补标题、定生效源，然后按新源立刻重读一次。 */
+async function commitSources(node, indexes, active, note) {
+  const msg = node.querySelector('#marketSourcesMsg');
+  if (msg) msg.textContent = note;
+  try {
+    const data = await api('/api/plugins/market/indexes', 'POST', { indexes, active });
+    draftSources = Array.isArray(data?.indexes) ? data.indexes : [];
+    draftActive = String(data?.active ?? '');
+    activeSource = draftActive;
+    sources = draftSources;
+    source = draftActive;
+    view.page = 1;
+    paintSources(node);
+    if (msg) msg.textContent = '已保存，正在按新源重读…';
+    await reload({ refresh: true });
+  } catch (error) {
+    if (msg) msg.textContent = '保存失败：' + (error?.message || '未知错误');
+  }
 }
 
 function openSources() {
   draftSources = sources.map((item) => ({ url: item.url, title: item.title || '' }));
-  if (!draftSources.length) draftSources.push({ url: '', title: '' });
-  const existing = document.getElementById(SOURCES_MODAL);
-  const overlay = existing || (() => {
-    const shell = document.createElement('div');
-    shell.innerHTML = modalHtml({
-      id: SOURCES_MODAL,
-      title: '索引源',
-      body: '<div class="meta">一个源就是一份静态索引 JSON 的地址，市场按这里的顺序逐个读取。地址留空的条目保存时会被丢掉。</div><div id="' + SOURCES_FIELDS + '"></div>',
-      footer: '<span class="modal-status" id="marketSourcesMsg"></span>'
-        + '<button class="btn" type="button" data-modal-close>取消</button>'
-        + '<button class="btn" type="button" data-market-source-add>添加一条</button>'
-        + '<button class="btn primary" type="button" data-market-sources-save>保存</button>',
-    });
-    const node = shell.firstElementChild;
-    document.body.appendChild(node);
-    wireModal(node);
-    return node;
-  })();
-  paintSources(overlay);
-  const msg = overlay.querySelector('#marketSourcesMsg');
-  if (msg) msg.textContent = '';
-  openModal(overlay);
-}
-
-function addSource() {
-  const overlay = document.getElementById(SOURCES_MODAL);
-  readSourcesBack(overlay);
-  draftSources.push({ url: '', title: '' });
-  paintSources(overlay);
-}
-
-async function saveSources(button) {
-  const overlay = document.getElementById(SOURCES_MODAL);
-  readSourcesBack(overlay);
-  const msg = overlay?.querySelector('#marketSourcesMsg');
-  const list = draftSources.filter((item) => item.url).map((item) => ({ url: item.url, title: item.title }));
-  if (button) button.disabled = true;
-  if (msg) msg.textContent = '保存中…';
-  try {
-    const data = await api('/api/plugins/market/indexes', 'POST', { indexes: list });
-    sources = Array.isArray(data?.indexes) ? data.indexes : list;
-    source = sources[0]?.url ?? '';
-    view.page = 1;
-    if (msg) msg.textContent = '已保存，正在按新源重读…';
-    overlay?.querySelector('[data-modal-close]')?.click();
-    await reload({ refresh: true });
-    showConsoleToast('索引源已更新', 'success');
-  } catch (error) {
-    if (msg) msg.textContent = '保存失败：' + (error?.message || '未知错误');
-  } finally {
-    if (button) button.disabled = false;
-  }
+  draftActive = activeSource || draftSources[0]?.url || '';
+  const shell = document.createElement('div');
+  shell.innerHTML = modalHtml({
+    id: SOURCES_MODAL,
+    title: '索引源',
+    body: '<div class="market-source-list" data-market-sources-body></div>'
+      + '<div class="row market-source-add">'
+      + '<input class="search-box u-flex-1-minw-220" type="url" id="marketSourceInput" placeholder="https://example.com/index.json" autocomplete="off">'
+      + '<button class="btn" type="button" data-market-source-add>添加</button>'
+      + '</div>'
+      + alertHtml({
+        type: 'warning',
+        boxed: true,
+        title: '索引由第三方提供',
+        description: '只添加你信任的来源：其中的插件安装后以你的权限运行。',
+      }),
+    footer: '<span class="modal-status" id="marketSourcesMsg"></span>'
+      + '<button class="btn" type="button" data-modal-close>关闭</button>',
+  });
+  const node = shell.firstElementChild;
+  document.body.appendChild(node);
+  wireModal(node);
+  paintSources(node);
+  node.addEventListener('click', (event) => {
+    const target = event.target;
+    if (!(target instanceof Element)) return;
+    const msg = node.querySelector('#marketSourcesMsg');
+    const remove = target.closest('[data-market-source-remove]');
+    if (remove) {
+      const index = Number(remove.dataset.marketSourceRemove);
+      commitSources(node, draftSources.filter((_, at) => at !== index), draftActive, '正在删除…').catch(() => {});
+      return;
+    }
+    if (target.closest('[data-market-source-add]')) {
+      const input = node.querySelector('#marketSourceInput');
+      const url = String(input?.value || '').trim();
+      if (!url) { if (msg) msg.textContent = '先填一个索引地址'; return; }
+      if (draftSources.some((item) => item.url === url)) { if (msg) msg.textContent = '这个源已经在列表里了'; return; }
+      if (input) input.value = '';
+      commitSources(node, [...draftSources, { url, title: '' }], draftActive, '正在读取标题…').catch(() => {});
+      return;
+    }
+    const row = target.closest('[data-market-source]');
+    if (row) {
+      const picked = draftSources[Number(row.dataset.marketSource)];
+      if (!picked || picked.url === draftActive) return;
+      commitSources(node, draftSources, picked.url, '正在切换…').catch(() => {});
+    }
+  });
+  openModal(node);
 }

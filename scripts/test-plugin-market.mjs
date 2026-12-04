@@ -16,6 +16,14 @@ import test from 'node:test';
 import { createMarket, parseIndex, resolveDownloadUrl } from '../src/plugins/market.mjs';
 import { compareVersion } from '../src/plugins/version.mjs';
 
+const BRIDGE_SRC = fs.readFileSync(new URL('../src/bridge.js', import.meta.url), 'utf8');
+
+// 索引源写在 config.json 的 plugins 段里；桥接启动时若没把这一段交给内核，内核会按默认单源起来，
+// 下一次写配置还会把用户配的源覆盖掉（重启一次就丢）。
+test('bridge hands the raw plugins section to the kernel', () => {
+  assert.match(BRIDGE_SRC, /plugins: file\.plugins && typeof file\.plugins === 'object' \? file\.plugins : \{\}/);
+});
+
 const SOURCE = 'https://example.com/market/index.json';
 const OTHER_SOURCE = 'https://example.com/other/index.json';
 

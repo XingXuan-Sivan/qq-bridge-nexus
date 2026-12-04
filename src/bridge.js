@@ -1339,6 +1339,8 @@ function loadConfig() {
     // 用户侧平台视图：同上（transport 与 options 拍平）。
     userPlatform: { wsUrl: 'ws://127.0.0.1:3001', accessToken: '', ...views.userPlatform },
     agentPreset: file.agentPreset ?? { default: 'injected' },
+    // 插件段的原始对象：内核按自己的白名单规范化，桥接只负责原样交出去。
+    plugins: file.plugins && typeof file.plugins === 'object' ? file.plugins : {},
     // 结构化 owner：`{ platform, account, id }`，权限判定与所有展示都只认它。
     owner,
     admins: normalizeAdmins(file.admins, { owner, platform: platform.id, account: platform.account }),

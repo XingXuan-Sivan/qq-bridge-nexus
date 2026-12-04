@@ -456,7 +456,7 @@ function sourceRowsHtml() {
       return '<div class="market-source' + (active ? ' is-active' : '') + '" data-market-source="' + index
         + '" role="button" tabindex="0" aria-pressed="' + (active ? 'true' : 'false') + '" title="点一下设为当前生效">'
         + '<div class="market-source-main">'
-        + '<div class="row"><strong>' + esc(titled ? item.title : item.url) + '</strong>'
+        + '<div class="market-source-head"><strong>' + esc(titled ? item.title : item.url) + '</strong>'
         + (active ? '<span class="meta">当前生效</span>' : '') + '</div>'
         + '<span class="meta">' + esc(item.url) + '</span>'
         + '</div>'
@@ -512,18 +512,19 @@ function openSources() {
   shell.innerHTML = modalHtml({
     id: SOURCES_MODAL,
     title: '索引源',
-    body: '<div data-market-sources-body></div>'
-      + '<div class="row u-mt-12">'
+    body: '<div class="market-sources">'
+      + '<div data-market-sources-body></div>'
+      + '<div class="market-source-add">'
       + '<input class="search-box u-flex-1-minw-220" type="url" id="marketSourceInput" placeholder="https://example.com/index.json" autocomplete="off">'
       + '<button class="btn primary" type="button" data-market-source-add>添加</button>'
       + '</div>'
       + alertHtml({
         type: 'warning',
         boxed: true,
-        className: 'u-mt-12',
         title: '索引由第三方提供',
         description: '只添加你信任的来源：其中的插件安装后以你的权限运行。',
-      }),
+      })
+      + '</div>',
     footer: '<span class="modal-status" id="marketSourcesMsg"></span>'
       + '<button class="btn" type="button" data-modal-close>关闭</button>'
       + '<button class="btn primary" type="button" data-market-sources-save>保存</button>',

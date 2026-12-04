@@ -89,3 +89,22 @@
 .market-source-main .meta {
   overflow-wrap: anywhere;
 }
+/* 弹窗正文竖排：列表、添加行、说明各占一段，间距只在这里给，子元素不带外边距。 */
+.market-sources {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-5);
+}
+
+.market-source-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.market-source-add {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+}

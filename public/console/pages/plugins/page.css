@@ -41,3 +41,10 @@
   grid-column: 1 / -1;
   min-width: 0;
 }
+
+/* 市场的工具栏、提示与卡片墙之间用同一个间距：提示条自身没有外边距，紧贴工具栏会粘成一块。 */
+[data-market-fields="body"] {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-5);
+}

@@ -858,6 +858,40 @@ const systemUpdater = createSystemUpdater({
  * 写 config.json 的任意一段（P3 配置归一的统一出口）：读-改-写整份文件，保留其它段。
  * 传 `undefined` 表示删掉该段。写成功后同步内存里的 cfg，避免同一进程里读到旧值。
  */
+/**
+ * 插件市场的索引源：事实源是 config.json 的 plugins.market.indexes。
+ * 读写都走 saveConfigSection，写完内存里的 cfg 同步，市场下一次请求就取到新值，不需要重启。
+ */
+function readMarketIndexes() {
+  const file = readConfigObject(path.join(ROOT, 'config.json'));
+  const list = file?.plugins && typeof file.plugins === 'object' ? file.plugins.market?.indexes : null;
+  return Array.isArray(list) ? list : [];
+}
+
+/** 校验并写回索引源：只认 http(s)，地址重复按第一次出现算，最多八条。 */
+function writeMarketIndexes(input) {
+  const fail = (message) => Object.assign(new Error(message), { code: 'invalid-source', status: 400 });
+  const list = Array.isArray(input) ? input : [];
+  const seen = new Set();
+  const clean = [];
+  for (const item of list) {
+    const url = String(item?.url ?? '').trim();
+    if (!url) continue;
+    let parsed = null;
+    try { parsed = new URL(url); } catch { throw fail('地址不是合法的 URL：' + url); }
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') throw fail('只支持 http(s) 地址：' + url);
+    if (seen.has(url)) continue;
+    seen.add(url);
+    clean.push({ url, title: String(item?.title ?? '').trim().slice(0, 40) });
+  }
+  if (clean.length > 8) throw fail('索引源最多八个');
+  const file = readConfigObject(path.join(ROOT, 'config.json'));
+  const plugins = file?.plugins && typeof file.plugins === 'object' ? file.plugins : {};
+  const market = plugins.market && typeof plugins.market === 'object' ? plugins.market : {};
+  saveConfigSection('plugins', { ...plugins, market: { ...market, indexes: clean } });
+  return clean;
+}
+
 function saveConfigSection(key, value) {
   const configFile = path.join(ROOT, 'config.json');
   const file = readConfigObject(configFile);
@@ -6255,6 +6289,15 @@ let mediaSweepTimer = null;
             }
             if (req.method === 'GET' && marketPath === '/api/plugins/market/detail') {
               sendJson(await market.detail({ source: url.searchParams.get('source') ?? '', name: url.searchParams.get('name') ?? '' }));
+              return;
+            }
+            if (req.method === 'GET' && marketPath === '/api/plugins/market/indexes') {
+              sendJson({ ok: true, indexes: readMarketIndexes() });
+              return;
+            }
+            if (req.method === 'POST' && marketPath === '/api/plugins/market/indexes') {
+              const body = await readBody();
+              sendJson({ ok: true, indexes: writeMarketIndexes(body?.indexes) });
               return;
             }
             if (req.method === 'POST' && marketPath === '/api/plugins/market/install') {

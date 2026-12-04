@@ -14,6 +14,8 @@ import { tileHtml } from '../../components/tile/tile.js';
 import { renderFields } from '../../components/form/form.js';
 
 const PAGE_SIZE = 12;
+const SOURCES_MODAL = 'pluginMarketSources';
+const SOURCES_FIELDS = 'pluginMarketSourceFields';
 const LINK_MODAL = 'pluginMarketLink';
 const LINK_FIELDS = 'pluginMarketLinkFields';
 
@@ -101,7 +103,7 @@ async function reload({ refresh = false } = {}) {
       notice({
         type: 'info',
         title: '没有配置索引源',
-        description: '在 config.json 的 plugins.market.indexes 里填一个索引地址，重启桥接后这里就能浏览。',
+        description: '点工具栏上的「索引源」填一个索引地址，保存后立即生效。',
       });
       return;
     }
@@ -181,7 +183,7 @@ function renderToolbar() {
     search: entries.length ? { id: 'marketSearch', placeholder: '搜索名称、作者或标签…', value: view.query } : undefined,
     meta: '共 0 个插件',
     metaId: 'marketMeta',
-    actions: '<button class="btn" type="button" data-market-link>通过链接安装</button>',
+    actions: '<button class="btn" type="button" data-market-sources>索引源</button><button class="btn" type="button" data-market-link>通过链接安装</button>',
   });
 }
 
@@ -366,6 +368,9 @@ function onClick(event) {
   if (open) { handlers.onOpen?.(open.dataset.marketOpen); return; }
   if (event.target.closest('[data-market-link-submit]')) { void submitLink(event.target.closest('[data-market-link-submit]')); return; }
   if (event.target.closest('[data-market-link]')) { openLinkInstall(); return; }
+  if (event.target.closest('[data-market-sources]')) { openSources(); return; }
+  if (event.target.closest('[data-market-source-add]')) { addSource(); return; }
+  if (event.target.closest('[data-market-sources-save]')) { void saveSources(event.target.closest('[data-market-sources-save]')); return; }
   if (event.target.closest('[data-table-refresh]')) { void reload({ refresh: true }); return; }
   const pagerButton = event.target.closest('[data-pager-page]');
   if (pagerButton && !pagerButton.disabled) {
@@ -412,5 +417,98 @@ function onChange(event) {
     view.sort = event.target.value;
     view.page = 1;
     renderList();
+  }
+}
+
+
+// ── 索引源 ──────────────────────────────────────────────────────────────────
+// 源存在 config.json 的 plugins.market.indexes 里，这里只做读出、改写、存回；
+// 存回之后市场立刻按新源重拉，不需要重启。
+
+let draftSources = [];
+
+function paintSources(overlay) {
+  const host = overlay?.querySelector('#' + SOURCES_FIELDS);
+  if (!host) return;
+  const fields = draftSources.flatMap((item, index) => ([
+    {
+      type: 'text',
+      name: 'marketSourceUrl' + index,
+      label: '第 ' + (index + 1) + ' 个源',
+      placeholder: 'https://example.com/index.json',
+      value: item.url,
+    },
+    {
+      type: 'text',
+      name: 'marketSourceTitle' + index,
+      label: '标题',
+      placeholder: '可留空，默认显示地址',
+      value: item.title,
+    },
+  ]));
+  renderFields(host, fields, { columns: 1 });
+}
+
+/** 把弹窗里已填的值读回草稿：加一条 / 删一条要重画，不能把用户刚敲的字冲掉。 */
+function readSourcesBack(overlay) {
+  draftSources = draftSources.map((item, index) => ({
+    url: String(overlay?.querySelector('#marketSourceUrl' + index)?.value ?? item.url).trim(),
+    title: String(overlay?.querySelector('#marketSourceTitle' + index)?.value ?? item.title).trim(),
+  }));
+}
+
+function openSources() {
+  draftSources = sources.map((item) => ({ url: item.url, title: item.title || '' }));
+  if (!draftSources.length) draftSources.push({ url: '', title: '' });
+  const existing = document.getElementById(SOURCES_MODAL);
+  const overlay = existing || (() => {
+    const shell = document.createElement('div');
+    shell.innerHTML = modalHtml({
+      id: SOURCES_MODAL,
+      title: '索引源',
+      body: '<div class="meta">一个源就是一份静态索引 JSON 的地址，市场按这里的顺序逐个读取。地址留空的条目保存时会被丢掉。</div><div id="' + SOURCES_FIELDS + '"></div>',
+      footer: '<span class="modal-status" id="marketSourcesMsg"></span>'
+        + '<button class="btn" type="button" data-modal-close>取消</button>'
+        + '<button class="btn" type="button" data-market-source-add>添加一条</button>'
+        + '<button class="btn primary" type="button" data-market-sources-save>保存</button>',
+    });
+    const node = shell.firstElementChild;
+    document.body.appendChild(node);
+    wireModal(node);
+    return node;
+  })();
+  paintSources(overlay);
+  const msg = overlay.querySelector('#marketSourcesMsg');
+  if (msg) msg.textContent = '';
+  openModal(overlay);
+}
+
+function addSource() {
+  const overlay = document.getElementById(SOURCES_MODAL);
+  readSourcesBack(overlay);
+  draftSources.push({ url: '', title: '' });
+  paintSources(overlay);
+}
+
+async function saveSources(button) {
+  const overlay = document.getElementById(SOURCES_MODAL);
+  readSourcesBack(overlay);
+  const msg = overlay?.querySelector('#marketSourcesMsg');
+  const list = draftSources.filter((item) => item.url).map((item) => ({ url: item.url, title: item.title }));
+  if (button) button.disabled = true;
+  if (msg) msg.textContent = '保存中…';
+  try {
+    const data = await api('/api/plugins/market/indexes', 'POST', { indexes: list });
+    sources = Array.isArray(data?.indexes) ? data.indexes : list;
+    source = sources[0]?.url ?? '';
+    view.page = 1;
+    if (msg) msg.textContent = '已保存，正在按新源重读…';
+    overlay?.querySelector('[data-modal-close]')?.click();
+    await reload({ refresh: true });
+    showConsoleToast('索引源已更新', 'success');
+  } catch (error) {
+    if (msg) msg.textContent = '保存失败：' + (error?.message || '未知错误');
+  } finally {
+    if (button) button.disabled = false;
   }
 }

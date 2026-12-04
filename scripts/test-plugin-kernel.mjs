@@ -14,6 +14,7 @@ import path from 'node:path';
 import test from 'node:test';
 
 import { validateManifest, resolvePackageFile } from '../src/plugins/manifest.mjs';
+import { compareVersion, satisfiesRange } from '../src/plugins/version.mjs';
 import { normalizeConfig, defaultConfig } from '../src/plugins/config.mjs';
 import { createAuditLog } from '../src/plugins/audit.mjs';
 import { createPluginKernel, pluginIdFromPath } from '../src/plugins/kernel.mjs';
@@ -1191,6 +1192,47 @@ test('清单：actions 段需要 action:register，op 名与重复都要拦住',
   const unknownKey = validateManifest(manifest({ permissions: ['action:register'], actions: { ...actions, extra: 1 } }), 'demo', dir);
   assert.equal(unknownKey.ok, false);
   assert.match(unknownKey.errors.join(), /actions 不支持 extra/);
+});
+
+test('版本：比较与区间，空区间表示不限', () => {
+  assert.equal(compareVersion('0.5.10', '0.5.9'), 1);
+  assert.equal(compareVersion('1.0.0', '1.0.0'), 0);
+  assert.equal(compareVersion('0.4.9', '0.5.0'), -1);
+  assert.equal(satisfiesRange('0.5.1', '>=0.5.0,<1.0.0'), true);
+  assert.equal(satisfiesRange('1.0.0', '>=0.5.0,<1.0.0'), false);
+  assert.equal(satisfiesRange('0.5.0', '0.5.0'), true);
+  assert.equal(satisfiesRange('0.5.0', ''), true);
+  assert.equal(satisfiesRange('0.5.0', '>=1.0'), false);
+});
+
+test('清单：平台与桥接版本是声明式区间，不写表示不限', () => {
+  const dir = manifestDir();
+
+  const declared = validateManifest(manifest({ platforms: ['qq', 'telegram'], coreVersion: '>=0.5.0,<1.0.0' }), 'demo', dir);
+  assert.equal(declared.ok, true, declared.errors.join('；'));
+  assert.deepEqual([...declared.manifest.platforms], ['qq', 'telegram']);
+  assert.equal(declared.manifest.coreVersion, '>=0.5.0,<1.0.0');
+
+  const empty = validateManifest(manifest(), 'demo', dir);
+  assert.equal(empty.ok, true, empty.errors.join('；'));
+  assert.deepEqual([...empty.manifest.platforms], []);
+  assert.equal(empty.manifest.coreVersion, '');
+
+  const badPlatform = validateManifest(manifest({ platforms: ['QQ'] }), 'demo', dir);
+  assert.equal(badPlatform.ok, false);
+  assert.match(badPlatform.errors.join(), /平台 id 要以小写字母开头/);
+
+  const tooMany = validateManifest(manifest({ platforms: ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'i'] }), 'demo', dir);
+  assert.equal(tooMany.ok, false);
+  assert.match(tooMany.errors.join(), /最多 8 个/);
+
+  const badRange = validateManifest(manifest({ coreVersion: '0.5' }), 'demo', dir);
+  assert.equal(badRange.ok, false);
+  assert.match(badRange.errors.join(), /coreVersion 不是合法的版本区间/);
+
+  const notString = validateManifest(manifest({ coreVersion: 5 }), 'demo', dir);
+  assert.equal(notString.ok, false);
+  assert.match(notString.errors.join(), /coreVersion 是版本区间/);
 });
 
 const ACTIONS_INDEX = `

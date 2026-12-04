@@ -52,6 +52,8 @@ state/_trash/<id>-<ts>/        卸载/替换的旧目录 + 旧数据
   "apiVersion": 2,
   "description": "把本地记忆换成 SoulKit 服务",
   "tags": ["memory", "soulkit"],
+  "platforms": ["qq"],
+  "coreVersion": ">=0.5.0,<1.0.0",
   "files": { "main": "index.mjs", "icon": "icon.svg", "detail": "README.md", "console": "console/page.html" },
   "permissions": ["memory:provide", "http:request", "console:page"],
   "hooks": ["onInbound"],
@@ -62,7 +64,7 @@ state/_trash/<id>-<ts>/        卸载/替换的旧目录 + 旧数据
 ```
 
 顶层键闭集，多一个即 `invalid`：
-`id, name, version, apiVersion, description, tags, files, permissions, hooks, configSchema, prompt, ui`。
+`id, name, version, apiVersion, description, tags, platforms, coreVersion, files, permissions, hooks, configSchema, prompt, ui`。
 **删除**：`main`（并入 `files.main`）。
 
 ### 2.2 校验顺序与错误文案
@@ -80,16 +82,18 @@ state/_trash/<id>-<ts>/        卸载/替换的旧目录 + 旧数据
 | 7 | `version` 严格 `x.y.z` | `version 必须是 x.y.z` |
 | 8 | `description` ≤200 | `description 不超过 200 字` |
 | 9 | `tags` 0–8 个、每个 1–24 字、去空去重后仍合法 | `tags 最多 8 个，每个 1–24 字` |
-| 10 | 每个权限 ∈ 13 项表 | `未知权限：xxx` |
-| 11 | 每个 hook ∈ 5 个 | `未知钩子：xxx` |
-| 12 | `files` 只含四个键、值都是相对路径且通过 `resolvePackageFile` | `files.main 必须是包内 .mjs/.js` |
-| 13 | `files.icon` 扩展名 ∈ `svg/png/jpeg/webp`、≤32 KiB | `files.icon 只能是 svg/png/jpeg/webp，且不超过 32 KiB` |
-| 14 | `files.detail` 扩展名 ∈ `md/markdown`、≤256 KiB | `files.detail 只能是 .md/.markdown，且不超过 256 KiB` |
-| 15 | `files.console` 扩展名 = `.html`；声明了必须申请 `console:page` | `files.console 只能是 .html，且需要 console:page` |
-| 16 | `ui` 只有 `menus`；`menus` ≤4 条；`label` 1–12 字；`group ∈ {admin,chat,ext}`；`order` 0–9999 整数；`icon` 是字形 ≤4 码元，或包内 `.svg` 相对路径（≤32 KiB） | `ui.menus[0].group 只能是 admin/chat/ext` |
-| 17 | 声明了菜单 ⇒ 有 `files.console` 且申请 `console:page` | `声明 ui.menus 需要 files.console 与 console:page` |
-| 18 | `configSchema` 过 `normalizeConfigSchema` | 由它抛：`configSchema 只支持 object + string/number/integer/boolean/array（可带 enum）` |
-| 19 | `prompt` 段只用三个键 | `prompt 只支持 blocks/decorates/overrides` |
+| 10 | `platforms` 0–8 个平台 id，形态 `^[a-z][a-z0-9_-]{0,31}$`，重复的合并 | `platforms 里的平台 id 要以小写字母开头，只含小写字母、数字、下划线与连字符` |
+| 11 | `coreVersion` 是逗号分隔的版本区间，单段为「比较符 + x.y.z」 | `coreVersion 不是合法的版本区间：xxx` |
+| 12 | 每个权限 ∈ 13 项表 | `未知权限：xxx` |
+| 13 | 每个 hook ∈ 5 个 | `未知钩子：xxx` |
+| 14 | `files` 只含四个键、值都是相对路径且通过 `resolvePackageFile` | `files.main 必须是包内 .mjs/.js` |
+| 15 | `files.icon` 扩展名 ∈ `svg/png/jpeg/webp`、≤32 KiB | `files.icon 只能是 svg/png/jpeg/webp，且不超过 32 KiB` |
+| 16 | `files.detail` 扩展名 ∈ `md/markdown`、≤256 KiB | `files.detail 只能是 .md/.markdown，且不超过 256 KiB` |
+| 17 | `files.console` 扩展名 = `.html`；声明了必须申请 `console:page` | `files.console 只能是 .html，且需要 console:page` |
+| 18 | `ui` 只有 `menus`；`menus` ≤4 条；`label` 1–12 字；`group ∈ {admin,chat,ext}`；`order` 0–9999 整数；`icon` 是字形 ≤4 码元，或包内 `.svg` 相对路径（≤32 KiB） | `ui.menus[0].group 只能是 admin/chat/ext` |
+| 19 | 声明了菜单 ⇒ 有 `files.console` 且申请 `console:page` | `声明 ui.menus 需要 files.console 与 console:page` |
+| 20 | `configSchema` 过 `normalizeConfigSchema` | 由它抛：`configSchema 只支持 object + string/number/integer/boolean/array（可带 enum）` |
+| 21 | `prompt` 段只用三个键 | `prompt 只支持 blocks/decorates/overrides` |
 
 图标不要求任何权限：列表卡片要显示它，读的人是内核，不是插件页。
 

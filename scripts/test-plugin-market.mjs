@@ -13,7 +13,8 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 
-import { compareVersion, createMarket, parseIndex, resolveDownloadUrl } from '../src/plugins/market.mjs';
+import { createMarket, parseIndex, resolveDownloadUrl } from '../src/plugins/market.mjs';
+import { compareVersion } from '../src/plugins/version.mjs';
 
 const SOURCE = 'https://example.com/market/index.json';
 const OTHER_SOURCE = 'https://example.com/other/index.json';

@@ -7,6 +7,7 @@ import path from 'node:path';
 import { normalizeConfigSchema } from './config-schema.mjs';
 import { PROMPT_TAGS } from '../runtime/prompt-vocab.mjs';
 import { PROMPT_BLOCK_ID_RE, PROMPT_BLOCK_PROFILES, PROMPT_BLOCK_TIMINGS } from './prompt-blocks.mjs';
+import { VERSION_RE, parseRange } from './version.mjs';
 
 export const API_VERSION = 2;
 
@@ -36,7 +37,7 @@ export const KNOWN_HOOKS = Object.freeze(['onInbound', 'onBeforeWake', 'onReplyD
 // 插件的提示词声明能写多少字。上限是「一块」的量级，不是整份提示词。
 export const PROMPT_BLOCK_MAX_CHARS_LIMIT = 20000;
 
-const TOP_LEVEL_KEYS = ['id', 'name', 'version', 'apiVersion', 'description', 'tags', 'files', 'permissions', 'hooks', 'configSchema', 'prompt', 'actions', 'ui'];
+const TOP_LEVEL_KEYS = ['id', 'name', 'version', 'apiVersion', 'description', 'tags', 'platforms', 'coreVersion', 'files', 'permissions', 'hooks', 'configSchema', 'prompt', 'actions', 'ui'];
 const FILE_SLOTS = ['main', 'icon', 'detail', 'console'];
 // 动作组/动作名与 `src/actions/registry.mjs` 的约束一致：插件工具在外观与调用方式上
 // 与核心工具没有分别，只是来源不同。
@@ -164,7 +165,10 @@ function normalizePromptSection(raw, fail) {
 // id 同时是目录名与审计里的标识，限制得窄一点：避免大小写不敏感文件系统上的歧义。
 export const PLUGIN_ID_RE = /^[a-z][a-z0-9-]{1,39}$/;
 
-const VERSION_RE = /^\d+\.\d+\.\d+$/;
+// 平台 id 与 `src/platforms/` 下的通道同名：小写开头，允许数字、下划线与连字符。
+export const PLATFORM_ID_RE = /^[a-z][a-z0-9_-]{0,31}$/;
+
+const PLATFORMS_MAX = 8;
 
 /** `files` 四指针：结构、权限、扩展名与大小一次判完。 */
 function normalizeFiles(raw, dir, permissions, fail) {
@@ -368,6 +372,35 @@ export function validateManifest(raw, dirName, dir) {
     }
   }
 
+  // 支持的平台：不写就是「所有平台」，写了就只有这些（平台 id 与 src/platforms/ 同名）。
+  const platforms = [];
+  if (raw.platforms !== undefined) {
+    if (!Array.isArray(raw.platforms)) {
+      fail(`platforms 是最多 ${PLATFORMS_MAX} 个平台 id 的数组`);
+    } else {
+      for (const item of raw.platforms) {
+        const platform = typeof item === 'string' ? item.trim() : '';
+        if (!PLATFORM_ID_RE.test(platform)) {
+          fail('platforms 里的平台 id 要以小写字母开头，只含小写字母、数字、下划线与连字符');
+          break;
+        }
+        if (!platforms.includes(platform)) platforms.push(platform);
+      }
+      if (platforms.length > PLATFORMS_MAX) fail(`platforms 最多 ${PLATFORMS_MAX} 个`);
+    }
+  }
+
+  // 支持的桥接版本区间：不写就是所有版本都行。
+  const coreVersion = typeof raw.coreVersion === 'string' ? raw.coreVersion.trim() : '';
+  if (raw.coreVersion !== undefined) {
+    if (typeof raw.coreVersion !== 'string') {
+      fail('coreVersion 是版本区间，例如 >=0.5.0,<1.0.0');
+    } else {
+      const range = parseRange(coreVersion);
+      if (!range.ok) fail(`coreVersion 不是合法的版本区间：${range.reason}`);
+    }
+  }
+
   const permissions = Array.isArray(raw.permissions) ? raw.permissions : [];
   if (!Array.isArray(raw.permissions)) {
     fail('permissions 必须是数组');
@@ -412,6 +445,8 @@ export function validateManifest(raw, dirName, dir) {
       apiVersion: API_VERSION,
       description,
       tags: Object.freeze(tags),
+      platforms: Object.freeze(platforms),
+      coreVersion,
       files: Object.freeze(files),
       permissions: Object.freeze([...new Set(permissions)]),
       hooks: Object.freeze([...new Set(hooks)]),

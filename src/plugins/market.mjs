@@ -10,6 +10,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { extractZip } from './zip.mjs';
+import { VERSION_RE, compareVersion } from './version.mjs';
 
 const INDEX_MAX_BYTES = 1024 * 1024;
 const DOWNLOAD_MAX_BYTES = 5 * 1024 * 1024;
@@ -23,7 +24,6 @@ const MAX_ICON_BYTES = 8 * 1024;
 const MAX_README_BYTES = 32 * 1024;
 const MAX_UNZIP_ENTRIES = 500;
 const NAME_RE = /^[a-z][a-z0-9-]{1,39}$/;
-const VERSION_RE = /^\d+\.\d+\.\d+$/;
 
 export const MARKET_LIMITS = Object.freeze({
   indexMaxBytes: INDEX_MAX_BYTES,
@@ -74,17 +74,6 @@ function isAllowedUrl(value) {
 function normalizeUrl(value) {
   const url = text(value);
   return url && isAllowedUrl(url) ? url : '';
-}
-
-export function compareVersion(left, right) {
-  const a = String(left ?? '').split('.');
-  const b = String(right ?? '').split('.');
-  for (let i = 0; i < 3; i += 1) {
-    const x = Number.parseInt(a[i] ?? '0', 10) || 0;
-    const y = Number.parseInt(b[i] ?? '0', 10) || 0;
-    if (x !== y) return x > y ? 1 : -1;
-  }
-  return 0;
 }
 
 /**

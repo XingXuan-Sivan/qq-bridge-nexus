@@ -916,6 +916,8 @@ export async function createPluginKernel({ rootDir, builtinRoot = null, stateDir
       dir: entry.dir ?? null,
       description: entry.manifest?.description ?? '',
       tags: [...(entry.manifest?.tags ?? [])],
+      platforms: [...(entry.manifest?.platforms ?? [])],
+      coreVersion: entry.manifest?.coreVersion ?? '',
       icon: entry.icon ?? null,
       hasDetail: Boolean(entry.manifest?.files?.detail),
       console: entry.manifest?.files?.console ?? null,

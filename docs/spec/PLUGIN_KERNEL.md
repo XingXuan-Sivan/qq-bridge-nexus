@@ -41,6 +41,8 @@ builtin-plugins/<id>/          # 或 plugins/<id>/
   "apiVersion": 2,
   "description": "从 soulkit 读取人格正文。",
   "tags": ["soulkit", "persona", "memory"],
+  "platforms": ["qq", "telegram"],
+  "coreVersion": ">=0.5.0,<1.0.0",
   "files": { "main": "index.mjs", "icon": "icon.svg", "detail": "GUIDE.md", "console": "console/index.html" },
   "permissions": ["persona:provide", "http:request", "console:page"],
   "hooks": ["onShutdown"],
@@ -58,6 +60,8 @@ builtin-plugins/<id>/          # 或 plugins/<id>/
 | `version` | 严格 `x.y.z`（不允许预发布后缀） |
 | `apiVersion` | 必须是 `2` |
 | `tags` | 0–8 个，每个 1–24 字；分类不写进包，留给市场索引 |
+| `platforms` | 0–8 个平台 id（`^[a-z][a-z0-9_-]{0,31}$`），与 `src/platforms/` 下的通道同名；不写表示所有平台 |
+| `coreVersion` | 桥接版本区间：逗号分隔的且（如 `>=0.5.0,<1.0.0`），单段可省略比较符表示等于；不写表示所有版本 |
 | `files` | 只认 `main`/`icon`/`detail`/`console` 四个槽；`main` 必填且存在 |
 | `files.icon` | `.svg/.png/.jpg/.jpeg/.webp`，≤32 KiB |
 | `files.detail` | `.md/.markdown`，≤256 KiB |

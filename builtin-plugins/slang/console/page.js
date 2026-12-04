@@ -96,11 +96,21 @@ const TRASH_SVG = '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" s
   + 'stroke-width="1.8" stroke-linecap="round" aria-hidden="true">'
   + '<path d="M4 7h16M9 7V5h6v2M6 7l1 13h10l1-13M10 11v6M14 11v6"/></svg>';
 
+/** 还差几次才会自动研究：门槛取自配置，命中最近的一档就写出来。 */
+function slangResearchHint(e) {
+  const thresholds = Array.isArray(slangConfigCache.inferenceThresholds) && slangConfigCache.inferenceThresholds.length
+    ? slangConfigCache.inferenceThresholds
+    : [2, 4, 8];
+  const count = Number(e.count ?? 1) || 1;
+  const next = thresholds.filter((n) => n > count).sort((a, b) => a - b)[0];
+  return next ? `再出现 ${next - count} 次自动研究` : '已达最高门槛';
+}
+
 /** 一行 = 一个单元格数组；表格组件负责 thead/tbody 与分页、搜索。 */
 function slangRowCells(e, status) {
   const guessHtml = status === 'candidate' && !e.meaning ? slangGuessHtml(e) : '';
   const meaning = e.meaning ? clampCell(e.meaning, 120) : (status === 'candidate'
-    ? '<span class="meta">待研究</span>'
+    ? `<span class="meta">待研究</span><div class="meta">${esc(slangResearchHint(e))}</div>`
       + (guessHtml ? `<div class="cell-clamp" title="${esc(e.lastGuess?.meaning || '')}">${guessHtml}</div>`
         + `<button class="btn small" type="button" data-slang-adopt="${esc(e.id)}" title="把推测填进编辑框，改好后再保存">采用为含义</button>` : '')
     : '<span class="meta">无</span>');

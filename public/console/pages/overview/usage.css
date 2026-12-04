@@ -72,12 +72,8 @@
 #section-usage .usage-legend i.usage-fill-3 { background:var(--err) }
 #section-usage .usage-legend i.usage-fill-4 { background:var(--accent-hover) }
 #section-usage .usage-legend i.usage-fill-unknown { background:var(--muted-soft) }
-/* 平台汇总：紧贴按会话表的工具栏上方，跟着平台筛选走；只用文字与分隔点，不套卡片。 */
-#section-usage .usage-platform-split { display:flex; flex-wrap:wrap; align-items:baseline; gap:6px 18px; margin-bottom:10px; font-size:12px; color:var(--muted) }
-#section-usage .usage-platform-split[hidden] { display:none }
-#section-usage .usage-platform-chip { display:inline-flex; align-items:baseline; gap:6px }
-#section-usage .usage-platform-chip-name { color:var(--text); font-weight:600 }
-#section-usage .usage-platform-chip-value { font-variant-numeric:tabular-nums }
+/* 平台汇总：紧贴按会话表的工具栏上方，跟着平台筛选走；一行说明，与「逐轮花费」的范围行同款。 */
+#section-usage .usage-platform-split { margin:0 0 10px }
 #section-usage .usage-drill { margin-top:14px; padding-top:12px; border-top:1px solid var(--border-subtle) }
 #section-usage .usage-drill-head { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:10px; margin-bottom:10px }
 /* 逐轮金额里「已含在开场基线」的部分：金额照常显示，但压暗并挂一个标记，提醒不能相加 */

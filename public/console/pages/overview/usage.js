@@ -591,21 +591,27 @@ function renderUsagePlatformSplit(sym) {
   const rows = picked ? usagePlatformTotals.filter((row) => row.platform === picked) : usagePlatformTotals;
   if (!rows.length) {
     host.hidden = true;
-    host.innerHTML = '';
+    host.textContent = '';
     return;
   }
+  // 全部平台时给合计（各平台相加），选定平台时给该平台自己的数字：一行说明，和「逐轮花费」的范围行同一种写法。
+  const sum = { cost: 0, tokens: 0, hit: 0, miss: 0, turns: 0 };
+  for (const row of rows) {
+    sum.cost += row.cost;
+    sum.tokens += row.tokens;
+    sum.hit += row.hit;
+    sum.miss += row.miss;
+    sum.turns += row.turns;
+  }
+  const rate = sum.hit + sum.miss > 0 ? sum.hit / (sum.hit + sum.miss) : null;
   host.hidden = false;
-  host.innerHTML = rows.map((row) => {
-    const rate = row.hit + row.miss > 0 ? row.hit / (row.hit + row.miss) : null;
-    const parts = [
-      usageMoney(row.cost, sym),
-      usageNum(row.tokens) + ' token',
-      '命中 ' + usagePct(rate),
-      usageNum(row.turns) + ' 轮',
-    ];
-    return '<span class="usage-platform-chip"><span class="usage-platform-chip-name">' + esc(platformLabel(row.platform)) + '</span>'
-      + '<span class="usage-platform-chip-value">' + parts.join(' · ') + '</span></span>';
-  }).join('');
+  host.textContent = [
+    picked ? platformLabel(picked) : '全部平台',
+    usageMoney(sum.cost, sym),
+    usageNum(sum.tokens) + ' token',
+    '命中 ' + usagePct(rate),
+    usageNum(sum.turns) + ' 轮',
+  ].join(' ｜ ');
 }
 
 function renderUsageConversations(r) {

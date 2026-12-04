@@ -1140,8 +1140,8 @@ try {
     // 平台汇总挂在按会话表里（工具栏上方），内容跟着这张表的平台筛选走
     assert.equal(await page.locator('#usagePlatformSplit').count(), 1, '平台汇总行应挂在按会话卡里');
     const splitText = (await page.textContent('#usagePlatformSplit')) || '';
-    assert.match(splitText, /QQ/, '平台汇总应列出 QQ');
-    assert.match(splitText, /lark/, '平台汇总应列出第二个平台');
+    assert.match(splitText, /全部平台/, '未选平台时给各平台合计，而不是逐个列出');
+    assert.match(splitText, /¥/, '平台汇总应显示金额合计');
     const legendText = (await page.textContent('#usageChartLegend')) || '';
     assert.match(legendText, /QQ/, '图例应列出 QQ');
     assert.match(legendText, /lark/, '图例应列出第二个平台');
@@ -1170,10 +1170,10 @@ try {
     // 平台汇总跟着筛选走：选 lark 时只剩 lark 的数字
     await page.waitForFunction(() => {
       const text = document.getElementById('usagePlatformSplit')?.textContent || '';
-      return text.includes('lark') && !text.includes('QQ');
+      return text.includes('lark') && !text.includes('全部平台');
     });
     await page.selectOption('#usageConversations [data-filter="platform"]', 'all');
-    await page.waitForFunction(() => (document.getElementById('usagePlatformSplit')?.textContent || '').includes('QQ'));
+    await page.waitForFunction(() => (document.getElementById('usagePlatformSplit')?.textContent || '').includes('全部平台'));
 
     // 三张表统一由表格组件渲染（工具栏 / 分页都在组件内）
     assert.equal(await page.locator('#usageConversations [data-table]').count(), 1, '按会话表应使用表格组件');

@@ -68,7 +68,10 @@ export function openPluginSettings() {
   shell.innerHTML = modalHtml({
     id: 'pluginSettings',
     title: '插件设置',
-    body: `<div class="page-stack">${PLUGIN_SETTINGS_SECTIONS.map((section, index) => cardHtml({
+    wide: true,
+    body: `<div class="card-stack">${PLUGIN_SETTINGS_SECTIONS.map((section, index) => cardHtml({
+      variant: 'surface',
+      headLevel: 4,
       title: section.title,
       description: section.description,
       body: `<div data-plugin-settings="${index}"></div>`,

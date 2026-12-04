@@ -478,13 +478,14 @@ function openSources() {
     id: SOURCES_MODAL,
     title: '索引源',
     body: '<div class="market-source-list" data-market-sources-body></div>'
-      + '<div class="row market-source-add">'
+      + '<div class="row market-source-add u-mt-12">'
       + '<input class="search-box u-flex-1-minw-220" type="url" id="marketSourceInput" placeholder="https://example.com/index.json" autocomplete="off">'
       + '<button class="btn" type="button" data-market-source-add>添加</button>'
       + '</div>'
       + alertHtml({
         type: 'warning',
         boxed: true,
+        className: 'u-mt-12',
         title: '索引由第三方提供',
         description: '只添加你信任的来源：其中的插件安装后以你的权限运行。',
       }),

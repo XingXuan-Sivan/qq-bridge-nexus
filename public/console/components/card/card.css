@@ -39,6 +39,15 @@
   padding:16px
 }
 
+/* 卡片组：弹窗与抽屉里一列铺满的卡片（会话详情、插件设置）。间距与页面栅格同一节奏，
+   卡片本身仍由 .card 定义，这里只管排版。 */
+.card-stack {
+  display:grid;
+  grid-template-columns:minmax(0,1fr);
+  gap:var(--space-6);
+  align-items:start
+}
+
 .card--surface .card-head {
   margin-bottom:6px
 }

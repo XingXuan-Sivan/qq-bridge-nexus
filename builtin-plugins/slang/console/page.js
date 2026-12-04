@@ -67,10 +67,18 @@ function slangEvidenceHtml(e) {
     ? e.evidence.slice(-2).map((ev) => `<span class="meta">${esc(String(ev.sender || '未知'))}：${esc(String(ev.text || '').slice(0, 30))}</span>`).join('<br>')
     : '<span class="meta">—</span>';
 }
+function slangSourceHost(url) {
+  try {
+    return new URL(url).host.replace(/^www\./, '');
+  } catch {
+    return url;
+  }
+}
 function slangSourcesHtml(e) {
-  return Array.isArray(e.sources) && e.sources.length
-    ? e.sources.slice(0, 5).map((s) => `<span class="meta">🔗 ${esc(s)}</span>`).join('<br>')
-    : '<span class="meta">—</span>';
+  if (!Array.isArray(e.sources) || !e.sources.length) return '<span class="meta">—</span>';
+  return e.sources.slice(0, 5)
+    .map((s) => `<div class="slang-source-row"><a href="${esc(s)}" target="_blank" rel="noreferrer" title="${esc(s)}">🔗 ${esc(slangSourceHost(s))}</a></div>`)
+    .join('');
 }
 // 研究「未确认」时 AI 给的推测（lastGuess）：只作参考，不是含义，不能凭它确认。
 function slangGuessHtml(e) {
@@ -598,6 +606,11 @@ export function init() {
     refreshSlang();
   });
   slangModalNode('slangModalCancel').addEventListener('click', closeSlangModal);
+  // 右上角的 × 与「取消」走同一条路：遮罩打开时会被搬到父文档，这条监听挂在遮罩本身上才稳。
+  slangModalNode('slangModalOverlay').addEventListener('click', (event) => {
+    const hit = event.target instanceof Element ? event.target.closest('[data-modal-close]') : null;
+    if (hit) closeSlangModal();
+  });
   wireModal(slangModalNode('slangModalOverlay'), { closeOnEscape: false });
 
   onPageRefresh('slang', () => { refreshSlang(); });

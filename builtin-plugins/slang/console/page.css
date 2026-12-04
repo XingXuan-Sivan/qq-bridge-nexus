@@ -41,4 +41,13 @@
   font-style:italic;
   overflow-wrap:anywhere
 }
-
+/* 参考来源：一行一个链接，图标与域名同排，长链接省略但可点、可悬停看全文。 */
+.slang-source-row {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.slang-source-row a {
+  white-space: nowrap;
+}

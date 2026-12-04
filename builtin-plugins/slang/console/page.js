@@ -179,10 +179,11 @@ function slangEmptyText(tab, status) {
 function renderSlangPanel() {
   const tab = slangActiveTab;
   const status = slangTabStatus(tab);
-  const pendingN = slangEntriesCache.filter((e) => slangInTab(e, 'candidate')).length;
-  const researchedN = slangEntriesCache.filter((e) => slangInTab(e, 'researched')).length;
-  slangTabs?.setCount('candidate', pendingN ? `(${pendingN})` : '');
-  slangTabs?.setCount('researched', researchedN ? `(${researchedN})` : '');
+  // 四个分栏都带数量：空栏也显示 (0)，一眼能看出这一栏确实没有内容。
+  const tabCount = (id) => slangEntriesCache.filter((e) => slangInTab(e, id)).length;
+  for (const id of ['candidate', 'researched', 'confirmed', 'rejected']) {
+    slangTabs?.setCount(id, `(${tabCount(id)})`);
+  }
   const keepPage = slangPageStore[status] ?? 1;
   const keepSize = slangPageSizeStore[status] ?? 20;
   const host = document.getElementById(slangHostId(status));

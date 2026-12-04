@@ -31,7 +31,8 @@ export function tabsHtml({ items = [], active = '', attr = 'data-tab', compact =
   const idAttr = id ? ` id="${esc(id)}"` : '';
   const buttons = items.map((item) => {
     const on = item.id === current;
-    const count = item.count === undefined || item.count === null ? '' : `<span class="tabs-count">${esc(item.count)}</span>`;
+    // 计数槽总是渲染：页面可能在拿到数据后调 setCount，届时标签已经画好了。
+    const count = `<span class="tabs-count">${item.count === undefined || item.count === null ? '' : esc(item.count)}</span>`;
     const title = item.title ? ` title="${esc(item.title)}"` : '';
     return `<button type="button" class="tabs-tab${on ? ' is-active' : ''}" role="tab"`
       + ` aria-selected="${on}" tabindex="${on ? '0' : '-1'}" ${attr}="${esc(item.id)}"${title}>`

@@ -83,7 +83,8 @@
     "verify:imports": "node scripts/check-imports.mjs",
     "market:index": "node scripts/market-index.mjs",
     "docs:index": "node scripts/gen-docs-index.mjs",
-    "docs:index:check": "node scripts/gen-docs-index.mjs --check"
+    "docs:index:check": "node scripts/gen-docs-index.mjs --check",
+    "market:dev": "node scripts/market-dev-server.mjs"
   },
   "dependencies": {
     "@codemirror/lang-yaml": "^6.1.3",

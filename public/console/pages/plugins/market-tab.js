@@ -252,12 +252,13 @@ function factsOf(entry) {
 function entryCardHtml(entry) {
   const installed = entry.installed ?? null;
   const actions = [];
+  // 详情对两种状态都给：没装看介绍与平台支持，装了看运行情况。
   if (!installed) {
     actions.push(`<button class="btn small primary" type="button" data-market-install="${esc(entry.name)}">安装</button>`);
-  } else {
-    if (entry.updateAvailable) actions.push(`<button class="btn small" type="button" data-market-update="${esc(entry.name)}">更新</button>`);
-    actions.push(`<button class="btn small" type="button" data-market-open="${esc(entry.name)}">详情</button>`);
+  } else if (entry.updateAvailable) {
+    actions.push(`<button class="btn small" type="button" data-market-update="${esc(entry.name)}">更新</button>`);
   }
+  actions.push(`<button class="btn small" type="button" ${installed ? 'data-market-open' : 'data-market-open-entry'}="${esc(entry.name)}">详情</button>`);
   // 版本徽标就是更新提示：有更新时整枚变金并戴上箭头，不再另挂「有更新」。
   const badges = [
     tag(entry.updateAvailable ? `↑ v${entry.version}` : `v${entry.version}`, {
@@ -401,7 +402,10 @@ function onClick(event) {
   if (install) { void installEntry(install.dataset.marketInstall, install); return; }
   const update = event.target.closest('[data-market-update]');
   if (update) { void updateEntry(update.dataset.marketUpdate, update); return; }
+  const openEntry = event.target.closest('[data-market-open-entry]');
+  if (openEntry) { handlers.onOpenEntry?.(openEntry.dataset.marketOpenEntry, source); return; }
   const open = event.target.closest('[data-market-open]');
+  if (open) { handlers.onOpen?.(open.dataset.marketOpen); return; }
   if (open) { handlers.onOpen?.(open.dataset.marketOpen); return; }
   if (event.target.closest('[data-market-link-submit]')) { void submitLink(event.target.closest('[data-market-link-submit]')); return; }
   if (event.target.closest('[data-market-link]')) { openLinkInstall(); return; }

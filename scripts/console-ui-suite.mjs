@@ -439,6 +439,9 @@ try {
     // 已装且索引里有更新版本的给「更新」，没装的给「安装」。
     assert.equal(await page.locator('[data-plugins-panel="market"] [data-market-update="demo-plugin"]').count(), 1, '已装且落后给更新');
     assert.equal(await page.locator('[data-plugins-panel="market"] [data-market-install="memory-boost"]').count(), 1, '没装给安装');
+    // 详情对两种状态都给：没装进市场详情，装了的进本地面板。
+    assert.equal(await page.locator('[data-plugins-panel="market"] [data-market-open-entry="memory-boost"]').count(), 1, '没装也给详情');
+    assert.equal(await page.locator('[data-plugins-panel="market"] [data-market-open="demo-plugin"]').count(), 1, '装了的详情进本地面板');
     // 索引源弹窗：条目来自配置，可点选生效、可新增，保存统一走一个接口。
     await page.click('[data-market-sources]');
     await page.waitForSelector('#pluginMarketSources');

@@ -62,7 +62,7 @@ export function tileHtml({
     .map((name) => tag(name, { attrs: { 'data-tile-tag': '' } }))
     .join('');
   const inner = body || `
-    <div class="tile-head">${iconHtml(icon, title)}<div class="tile-head-body"><div class="tile-title-row"><strong>${esc(title)}</strong>${badgeHtml}</div>${meta ? `<div class="tile-meta">${esc(meta)}</div>` : ''}</div></div>
+    <div class="tile-head">${iconHtml(icon, title)}<div class="tile-head-body"><div class="tile-title-row"><strong title="${esc(title)}">${esc(title)}</strong>${badgeHtml}</div>${meta ? `<div class="tile-meta">${esc(meta)}</div>` : ''}</div></div>
     ${description ? `<div class="meta tile-desc" data-tile-desc>${esc(description)}</div>` : ''}
     ${tagHtml ? `<div class="row tile-tags" data-tile-tags>${tagHtml}</div>` : ''}
     ${factsHtml ? `<div class="row tile-tags" data-tile-facts>${factsHtml}</div>` : ''}`;

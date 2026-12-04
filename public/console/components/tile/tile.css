@@ -76,10 +76,16 @@
 }
 
 /* 适用范围（平台、桥接版本）是声明的条件，不是分类：用描边样式与上面的实心标签区分开。 */
+/* 适用范围那排单独用一种颜色：与上面的自定义标签区分，不用变淡来做区分。 */
 .tile [data-tile-facts] > .tag {
-  background:transparent;
-  border:1px dashed var(--border-chip);
-  color:var(--muted-soft)
+  background: var(--accent-soft-bg);
+  border: 1px solid transparent;
+  color: var(--accent-soft-fg)
+}
+
+.tile [data-tile-facts] > .tag--warning {
+  background: var(--warn-bg);
+  color: var(--warn-fg)
 }
 
 /* 介绍固定两行：完整文本由 fitTiles() 补到 title 上，悬停看全文。 */
@@ -104,7 +110,7 @@
 /* 通用 tile 列表：人格卡、插件卡共用同一套间距，避免各页自造网格 */
 .tile-list {
   display:grid;
-  grid-template-columns:repeat(auto-fill,minmax(min(260px,100%),1fr));
+  grid-template-columns:repeat(auto-fill,minmax(min(300px,100%),1fr));
   gap:10px;
   margin:10px 0 4px
 }

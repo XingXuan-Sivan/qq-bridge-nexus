@@ -69,8 +69,8 @@
   cursor: pointer;
 }
 
-/* 悬停只换底色，不动边框：边框留给「当前生效」那一行，两种状态不会看起来一样。 */
-.market-source:hover:not(.is-active) {
+/* 悬停只换底色，不动边框：边框是「当前生效」的线索，两种状态叠在一起也不冲突。 */
+.market-source:hover {
   background: var(--surface-hover);
 }
 

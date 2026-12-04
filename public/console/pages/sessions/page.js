@@ -1123,17 +1123,6 @@ function renderDetail(data) {
   // 渲染期间会派发 change 让下拉联动，监听器要忽略这些事件；渲染完成后再清一次脏标记。
   detailRendering = true;
   detailDirty = false;
-  const wake = data.wake && typeof data.wake === 'object' ? data.wake : {};
-  // 听什么由平台调度决定（scheduling.trigger.events）；这里只留睡眠租约的 mode。
-  const triggerEvents = data.triggerEvents && typeof data.triggerEvents === 'object' ? data.triggerEvents : {};
-  const triggerSummary = [
-    triggerEvents.atMention ? '@' : '', triggerEvents.nameMention ? '叫名字' : '',
-    triggerEvents.quote ? '引用' : '', triggerEvents.question ? '提问' : '',
-    triggerEvents.poke ? '拍一拍' : '', triggerEvents.anyMessage ? '任意消息' : '',
-    Array.isArray(triggerEvents.keywords) && triggerEvents.keywords.length ? '关键词' : '',
-    triggerEvents.backlog ? '积压' : '', triggerEvents.silenceEnded ? '潜水结束' : '',
-    triggerEvents.idle ? '冷场' : '',
-  ].filter(Boolean).join(' / ') || '只回私聊与直接点名';
   const access = data.access || {};
   const persona = data.persona || {};
   const prompt = data.prompt || {};
@@ -1282,11 +1271,6 @@ function renderDetail(data) {
   // 唤醒与准入共用一张表单栅格：两段字段同一条标签列、同一个行距，勾选组整行铺满，
   // 不再出现「半栏里换行」与「两块栅格无间距相接」的拥挤感。
   renderFields(formHost('wakeAccess'), [
-    {
-      name: 'detailWakeMode', type: 'select', label: '模式', value: wake.mode === 'active' ? 'active' : 'diving',
-      options: [{ value: 'diving', label: '潜水' }, { value: 'active', label: '活跃' }],
-      hint: `听什么由平台调度决定：${triggerSummary}。这里只管说完话之后是继续挂着（活跃）还是先睡一会儿（潜水）。`,
-    },
     {
       name: 'detailAccess', type: 'checkboxGroup', label: '允许', span: 2, inline: true,
       value: accessValue, options: ACCESS_AXES.map(([value, label]) => ({ value, label })), hint: accessHint,
@@ -1466,12 +1450,7 @@ function buildDetailPatch() {
   }
   if (Object.keys(accessPatch).length) patch.access = accessPatch;
 
-  const wake = data.wake && typeof data.wake === 'object' ? data.wake : {};
-  const nextMode = document.getElementById('detailWakeMode')?.value === 'active' ? 'active' : 'diving';
-  const wakeChanged = nextMode !== (wake.mode === 'active' ? 'active' : 'diving');
-  // 触发面由平台调度决定，会话详情只发睡眠租约的 mode。
-  const wakeConfig = wakeChanged ? { mode: nextMode } : null;
-  return { patch, wakeChanged, wakeConfig };
+  return { patch };
 }
 
 async function saveDetailAll() {
@@ -1479,9 +1458,9 @@ async function saveDetailAll() {
   const msg = document.getElementById('sessionDetailMsg');
   const btn = document.getElementById('sessionDetailSave');
   try {
-    const { patch, wakeChanged, wakeConfig } = buildDetailPatch();
+    const { patch } = buildDetailPatch();
     const hasPatch = Object.keys(patch).length > 0;
-    if (!hasPatch && !wakeChanged) {
+    if (!hasPatch) {
       detailDirty = false;
       if (msg) msg.textContent = '没有改动';
       return;
@@ -1498,10 +1477,6 @@ async function saveDetailAll() {
       if (r.personaSync?.synced === 'failed') {
         warnings = [...warnings, `人格没有同步到人格服务（${r.personaSync.error}），这条会话仍会用旧卡`];
       }
-    }
-    if (wakeChanged) {
-      const r = await api('/api/socialV2/wake-config', 'POST', { key: detailKey, config: wakeConfig });
-      if (!r?.ok) throw new Error(r?.error || '保存唤醒失败');
     }
     detailDirty = false;
     await refreshSessions();

@@ -135,9 +135,9 @@ export function statusLine(bits) {
   return fill('core.status', '此刻状态：{{bits}}', { bits });
 }
 
-/** 当前唤醒行：这轮是活跃还是潜水、睡眠设置到什么时候、哪些条件触发了它。 */
-export function wakeLine(mode, time, triggers) {
-  const base = fill('core.wake', '当前唤醒：{{mode}}，{{time}}', { mode, time });
+/** 当前唤醒行：睡眠租约到什么时候、哪些条件触发了它。 */
+export function wakeLine(time, triggers) {
+  const base = fill('core.wake', '当前唤醒：{{time}}', { time });
   const triggerText = triggers ? fill('core.wake.triggers', '；触发：{{triggers}}', { triggers }) : '';
   return withSuffix(base, triggerText, Boolean(triggers));
 }

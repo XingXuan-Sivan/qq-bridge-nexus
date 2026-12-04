@@ -1377,7 +1377,6 @@ function loadConfig() {
       agentPreset: 'chat-v2',
       provideRecommendations: true,
       wake: {
-        defaultMode: 'diving',
         recommendedDefaultInfinite: true, // 默认下一次唤醒是否无限期（true=永久潜水等条件；false=有限时长）
         sleepMinMs: 60000,
         sleepMaxMs: 0,
@@ -9134,11 +9133,7 @@ let mediaSweepTimer = null;
           // Preserve the deployed behavior: with markRead disabled, update wake configuration only.
           const acknowledgeOnClose = throughSeq !== null && v2ToolEnabled('inboxSnapshot');
           const input = body.config && typeof body.config === 'object' && !Array.isArray(body.config) ? body.config : {};
-          // 只认睡眠租约的四个字段：写错了当场报错，不静默退回旧值 —— 否则调用方以为设上了。
-          if (input.mode !== undefined && input.mode !== 'active' && input.mode !== 'diving') {
-            sendJson({ ok: false, error: `mode 只认 active / diving，收到「${String(input.mode)}」` }, 400);
-            return;
-          }
+          // 只认睡眠租约的三个字段：写错了当场报错，不静默退回旧值 —— 否则调用方以为设上了。
           if (input.infinite !== undefined && typeof input.infinite !== 'boolean') {
             sendJson({ ok: false, error: 'infinite 必须是 true 或 false' }, 400);
             return;
@@ -9154,16 +9149,10 @@ let mediaSweepTimer = null;
           const current = st.wakeConfig;
           const next = {
             ...current,
-            mode: input.mode === 'active' ? 'active' : input.mode === 'diving' ? 'diving' : current.mode,
             infinite: typeof input.infinite === 'boolean' ? input.infinite : current.infinite,
             sleepUntil: current.sleepUntil
             // 这里只存睡眠租约：听什么由平台档案的 scheduling.trigger 决定，工具不再改它。
           };
-          if (next.mode === 'active') {
-            next.infinite = true;
-            next.sleepUntil = null;
-          }
-          if (typeof input.infinite === 'boolean' && next.mode !== 'active') next.infinite = input.infinite;
           if (next.infinite) {
             next.sleepUntil = null;
           } else if (input.sleepUntil) {
@@ -12742,7 +12731,6 @@ let mediaSweepTimer = null;
 
   function defaultWakeConfigV2() {
     const w = cfg.socialV2?.wake ?? {};
-    const defaultMode = w.defaultMode === 'active' ? 'active' : 'diving';
     const defaultInfinite = w.recommendedDefaultInfinite !== false;
     const recMin = Number(w.recommendedSleepMinMs) || 300000;
     const recMax = Number(w.recommendedSleepMaxMs) || 7200000;
@@ -12752,7 +12740,6 @@ let mediaSweepTimer = null;
     if (hardMin > 0 && finiteMs < hardMin) finiteMs = hardMin;
     if (hardMax > 0 && finiteMs > hardMax) finiteMs = hardMax;
     return {
-      mode: defaultMode,
       infinite: defaultInfinite,
       sleepUntil: defaultInfinite ? null : new Date(Date.now() + Math.round(finiteMs)).toISOString(),
       // 唤醒条件不在这里生成：它只属于平台档案的 scheduling.trigger。wakeConfig 只记睡眠租约。
@@ -12792,12 +12779,6 @@ let mediaSweepTimer = null;
     return changed;
   }
 
-  // 是否处于「沉睡/潜水」只由睡眠租约的 mode 与平台触发面的 anyMessage 决定。
-  function isSleepingConfigV2(wc, wake) {
-    if (!wc) return false;
-    if (wc.mode === 'active' || wake?.anyMessage === true) return false;
-    return true; // diving 且不是 anyMessage 都视为“沉睡/潜水”
-  }
 
   // 可唤醒性只看平台档案的触发面；wakeConfig 只剩睡眠租约，不参与判断。
   function wakeSafetyFor(key, st) {
@@ -15077,7 +15058,6 @@ let mediaSweepTimer = null;
     if (lastAiMin != null) statusBits.push(`你上次发言 ${lastAiMin} 分钟前`);
 
     const wc = st.wakeConfig || {};
-    const wcMode = wc.mode === 'active' ? '活跃' : '潜水';
     const wcTime = wc.infinite ? '无限' : (wc.sleepUntil && Number.isFinite(Date.parse(wc.sleepUntil)) ? `有限至 ${new Date(wc.sleepUntil).toLocaleString()}` : '未设时间');
     // 触发条件只有一份真相：行为链（会话覆盖 → platform.yml 的 behavior 段 → 内核默认）。
     // 这里只列出「实际为真」的项，睡眠租约（wakeConfig）不再参与。
@@ -15117,7 +15097,7 @@ let mediaSweepTimer = null;
       peopleText: ext.peopleBlockFor(key, presentIds),
       participationText: formatParticipationV2(st),
       statusText: statusLine(statusBits.join('；')),
-      wakeText: wakeLine(wcMode, wcTime, wcTriggers.length ? wcTriggers.join('/') : ''),
+      wakeText: wakeLine(wcTime, wcTriggers.length ? wcTriggers.join('/') : ''),
       // 提示词模板变量：块只读它，动作名与这一轮的原因都在这里一次算好。
       promptVars: promptVarsV2(key, { reason }),
       // 前情提要：角色卡换了 / 令牌抄错过 / 断线期间补收了消息。

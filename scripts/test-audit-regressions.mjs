@@ -191,7 +191,7 @@ await test('R8 wake-config 只写睡眠租约，triggers 一律忽略', async ()
       const res = await call(port, '/api/socialV2/wake-config', {
         method: 'POST', token: st.agentToken, body: {
           key: 'qq:group:456',
-          config: { mode: 'diving', infinite: true, triggers: { atMention: true, junkKey: 'x'.repeat(100), another: { nested: true } } }
+          config: { infinite: true, triggers: { atMention: true, junkKey: 'x'.repeat(100), another: { nested: true } } }
         }
       });
       assert.equal(res.status, 200, res.body);
@@ -200,7 +200,7 @@ await test('R8 wake-config 只写睡眠租约，triggers 一律忽略', async ()
       assert.equal(res.json.wake.triggers, undefined, '返回的触发面不得带 triggers');
       assert.equal(res.json.wake.atMention, true, '返回的是平台档案里生效的触发面');
       assert.equal(st.wakeConfig.triggers, undefined, '内存态不得被污染');
-      assert.equal(st.wakeConfig.mode, 'diving');
+      assert.equal(st.wakeConfig.infinite, true);
       assert.equal('wake' in h.behaviorOf('qq:group:456'), false, '行为层不再有触发面');
       const file = JSON.parse(fs.readFileSync(path.join(h.temp, 'state', 'sessions', 'qq', 'group', '456.json'), 'utf8'));
       assert.equal(file.behavior?.wake, undefined, '落盘档案不得再写行为侧覆盖');

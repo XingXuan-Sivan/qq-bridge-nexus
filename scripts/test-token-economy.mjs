@@ -5,8 +5,7 @@ import http from 'node:http';
 import { bridgeHarness } from './audit-bridge-harness.mjs';
 
 const KEY = 'qq:group:456';
-const ACTIVE = { mode: 'active' };
-const DIVING = { mode: 'diving', infinite: true, triggers: { atMention: true, anyMessage: false } };
+const ACTIVE = { infinite: true };
 const plain = (value) => JSON.parse(JSON.stringify(value));
 const seqs = (messages) => Array.from(messages, (message) => message.seq);
 let failures = 0;
@@ -16,7 +15,6 @@ async function test(name, run) {
   tests++;
   // 这些是社交层运行参数（cfg.socialV2.*），不是会话行为（behavior 四组）：
   // 行为档案层的 v2 预设已随统一会话模型删除，旧的 behavior.v2 在这里只会被拒收。
-  // 「模式」概念同样删除，原先的 setMode('reserved2') 现在是空操作，不再调用。
   const h = await bridgeHarness({
     behavior: {
       // 表情块不进提示词：这里断言的是记忆/水位的 token 账，不掺表情清单。
@@ -81,7 +79,7 @@ await test('wake-config atomically acknowledges its displayed watermark while pr
   assert.equal(result.status, 200);
   assert.equal(result.data.markedCount, 1);
   assert.equal(st.wakeConfig.confirmedBy, 'setWakeConfig');
-  assert.equal(st.wakeConfig.mode, 'active');
+  assert.equal(st.wakeConfig.infinite, true);
   assert.deepEqual(seqs(st.unread), [2]);
 });
 
@@ -175,8 +173,8 @@ await test('an invalid wake configuration cannot acknowledge an otherwise valid 
   append('must remain unread');
   await request('unread');
   const before = plain(st.wakeConfig);
-  // 触发面已经不在这个接口里：用真正非法的值（mode 只认 active / diving）验证「坏配置不认账」。
-  const result = await request('wake-config', { body: { throughSeq: 1, config: { mode: 'always', infinite: true } } });
+  // 触发面已经不在这个接口里：用类型不对的租约值验证「坏配置不认账」。
+  const result = await request('wake-config', { body: { throughSeq: 1, config: { infinite: 'always' } } });
   assert.equal(result.status, 400);
   assert.deepEqual(seqs(st.unread), [1]);
   assert.deepEqual(plain(st.wakeConfig), before);

@@ -45,14 +45,14 @@
 
 ### B2 后端
 
-- [ ] `src/plugins/config.mjs`：`MARKET_SPECS`（`indexes` 数组 ≤8、每项 `{url,title}`、`url` 必须 `https:` 或 `http://127.0.0.1|localhost`）、`tools.{search,install}` 默认 `true`/`false`；`defaultConfig()` 给默认源；`normalizeConfig` 越界直接报错
-- [ ] `config.example.json`：同批加 `plugins.market`
-- [ ] `src/plugins/market.mjs`（新）：`sources(config)` / `load(config, {source, refresh})`（内存 10 分钟 + 磁盘缓存 + 同 URL 单飞）/ `detail(config, {source,name})` / `install(config, {url})`（地址归一 → 下载 → 交给内核）/ `refresh(config, {source})`；条目校验与 `dropped` 计数按契约 §2.3
-- [ ] `src/plugins/kernel.mjs`：`doInstall({kind, source, name, origin})` 合并 `origin`；`checkUpdate(id)`（`no-remote` / `upstream-unreachable` / 版本比较）；`doUpdate(id)`（staging → 校验 → 换名 → 失败搬回）
-- [ ] `src/bridge.js`：六条路由，**排在插件 id 路由之前**（D-01）；`plugin_market` / `plugin_install` 两个 AI 工具按开关出现
-- [ ] `scripts/test-plugin-market.mjs`：索引校验（超限丢弃 + `dropped`）、`format≠1` 整份非法、三种地址归一、错误码、`market` 不被 `:id` 吞、缓存与 `stale`、并发单飞
-- [ ] `scripts/test-plugin-kernel.mjs`：`origin` 带 `remote`、`no-remote`、版本比较、更新失败回滚
-- [ ] `scripts/test-audit.mjs` 清单加 `test-plugin-market.mjs`
+- [x] `src/plugins/config.mjs`：`MARKET_SPECS`（`indexes` ≤8、每项 `{url,title}`、`url` 必须 `https:` 或回环 http）、`tools.{search,install}` 默认 `true`/`false`；`defaultConfig()` 给默认源；`normalizeConfig` 逐项越界回默认并计告警
+- [x] `config.example.json`：同批加 `plugins.market`
+- [x] `src/plugins/market.mjs`（新）：`compareVersion` / `resolveDownloadUrl` / `parseIndex` 三个纯函数 + `createMarket()` 门面（`list` / `detail` / `refresh` / `installFromUrl` / `checkUpdate` / `update`）；内存 10 分钟 + 磁盘兜底缓存；条目校验与 `dropped` 计数按契约 §2.3
+- [x] `src/plugins/kernel.mjs`：`doInstall({kind, source, name, origin})` 合并 `origin`、新增 `origin(id)` 与只读 `config`，`status()` 下发 `market`（源清单 + 两个开关），`updateSettings` 支持 `market.tools`
+- [x] `src/bridge.js`：市场四条路由 + `/:id/update` 一条，**都排在插件 id 路由之前**；`src/mcp/bridge.mjs` 加 `plugin_market` / `plugin_install`，模块加载时按开关决定是否注册
+- [x] `scripts/test-plugin-market.mjs`：索引解析的丢弃粒度、`format≠1` 整份非法、四种地址归一、列表缓存与 `stale` 回退、`invalid-source`、市场安装的地址/版本校验、更新状态机
+- [x] `scripts/test-plugin-kernel.mjs`：`origin` 带 `remote`/`market`、`status().market` 形状、`market.tools` 可改
+- [x] `scripts/test-audit.mjs` 清单加 `test-plugin-market.mjs`，`package.json` 的 `test:plugin` 同步加一节
 
 验收：`node scripts/test-plugin-market.mjs`、`npm run test:plugin`、`npm run test:audit` 全绿；`grep -r "market/indexes\|market/resolve" src/` 为 0。
 

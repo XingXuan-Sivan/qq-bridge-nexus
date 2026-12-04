@@ -265,4 +265,98 @@ server.tool(
   async ({ token, server: serverId, tool, args }) => textResult(await hubRequest('call', token, { server: serverId, tool, args }))
 );
 
+// ── 插件市场：查询只读，安装与卸载受 plugins.market.tools 控制 ─────────────
+// 开关在模块加载时读一次：MCP server 由宿主按会话拉起，改完配置新会话即生效。
+// 两个工具都走控制台已有的 HTTP 路由，鉴权、缓存、落盘与审计复用同一套实现。
+const marketTools = (() => {
+  const tools = loadConfig()?.plugins?.market?.tools ?? {};
+  return { search: tools.search !== false, install: tools.install === true };
+})();
+
+const MARKET_BRIEF_FIELDS = ['name', 'title', 'description', 'author', 'version', 'category', 'tags', 'downloads', 'publishedAt'];
+const MARKET_BRIEF_LIMIT = 20;
+
+function marketBrief(entry) {
+  const brief = {};
+  for (const key of MARKET_BRIEF_FIELDS) {
+    const value = entry?.[key];
+    if (value !== undefined && value !== null) brief[key] = value;
+  }
+  return brief;
+}
+
+function marketQueryRoute(source) {
+  return source ? `/api/plugins/market?${new URLSearchParams({ source }).toString()}` : '/api/plugins/market';
+}
+
+function marketHit(entry, keyword) {
+  const tags = Array.isArray(entry?.tags) ? entry.tags.join(' ') : '';
+  return `${entry?.name ?? ''} ${entry?.title ?? ''} ${entry?.description ?? ''} ${tags}`.toLowerCase().includes(keyword);
+}
+
+if (marketTools.search) {
+  server.tool(
+    'plugin_market',
+    '查看插件市场：按关键词找插件、看一条插件的完整信息、或列出已配置的索引源。只读，不改动本地插件。',
+    {
+      action: z.enum(['search', 'detail', 'sources']).describe('search 按关键词找插件；detail 看一条插件的完整信息；sources 列出已配置的索引源'),
+      query: z.string().optional().describe('search 的关键词，匹配插件名、标题、描述与标签'),
+      source: z.string().optional().describe('索引源地址；省略时用配置里的默认源'),
+      name: z.string().optional().describe('detail 要查看的插件名'),
+    },
+    async ({ action, query, source, name }) => {
+      try {
+        if (action === 'sources') {
+          const body = await call('GET', '/api/plugins');
+          return textResult({ ok: true, sources: body?.market?.sources ?? [] });
+        }
+        if (action === 'detail') {
+          if (!name) return { content: [{ type: 'text', text: '缺少 name：detail 需要插件名。' }], isError: true };
+          const params = new URLSearchParams({ name });
+          if (source) params.set('source', source);
+          return textResult(await call('GET', `/api/plugins/market/detail?${params.toString()}`));
+        }
+        const body = await call('GET', marketQueryRoute(source));
+        const entries = Array.isArray(body?.entries) ? body.entries : [];
+        const keyword = String(query ?? '').trim().toLowerCase();
+        const matched = keyword ? entries.filter((entry) => marketHit(entry, keyword)) : entries;
+        const entries20 = matched.slice(0, MARKET_BRIEF_LIMIT).map(marketBrief);
+        return textResult({
+          ok: true,
+          source: body?.source ?? '',
+          total: matched.length,
+          entries: entries20,
+          truncated: matched.length > entries20.length,
+        });
+      } catch (error) {
+        return { content: [{ type: 'text', text: `市场查询失败：${error?.message ?? error}` }], isError: true };
+      }
+    }
+  );
+}
+
+if (marketTools.install) {
+  server.tool(
+    'plugin_install',
+    '从插件市场安装插件或卸载已安装的插件。安装完成后插件仍需启用才会生效。',
+    {
+      action: z.enum(['install', 'uninstall']).describe('install 装一个插件；uninstall 卸掉一个已安装插件'),
+      url: z.string().optional().describe('install 的地址：zip 直链、owner/repo，或 GitHub 目录链接'),
+      name: z.string().optional().describe('uninstall 的插件名'),
+    },
+    async ({ action, url, name }) => {
+      try {
+        if (action === 'uninstall') {
+          if (!name) return { content: [{ type: 'text', text: '缺少 name：uninstall 需要插件名。' }], isError: true };
+          return textResult(await call('DELETE', `/api/plugins/${encodeURIComponent(name)}`));
+        }
+        if (!url) return { content: [{ type: 'text', text: '缺少 url：install 需要插件地址。' }], isError: true };
+        return textResult(await call('POST', '/api/plugins/market/install', { url }));
+      } catch (error) {
+        return { content: [{ type: 'text', text: `插件操作失败：${error?.message ?? error}` }], isError: true };
+      }
+    }
+  );
+}
+
 await server.connect(new StdioServerTransport());

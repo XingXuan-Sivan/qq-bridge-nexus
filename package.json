@@ -1,9 +1,9 @@
-{
+﻿{
   "name": "qq-bridge-nexus",
   "version": "0.5.0",
   "private": true,
   "license": "MIT",
-  "description": "qq-bridge-nexus: SnowLuma / NapCat (OneBot v11) ↔ DeepSeek Harness bridge with cross-group identity by QQ number, layered person memory, member-join awareness, four-layer profiles, and an owner-only QQ admin channel with capability presets and session-level permission filtering. Started from Derpyu520/qq-bridge v0.2.0-r3, now a full rewrite. Targets DSH 0.2.0-rc.2 – 0.2.2-rc.2 (see dsh-baseline.json).",
+  "description": "qq-bridge-nexus: SnowLuma / NapCat (OneBot v11) 鈫?DeepSeek Harness bridge with cross-group identity by QQ number, layered person memory, member-join awareness, four-layer profiles, and an owner-only QQ admin channel with capability presets and session-level permission filtering. Started from Derpyu520/qq-bridge v0.2.0-r3, now a full rewrite. Targets DSH 0.2.0-rc.2 鈥?0.2.2-rc.2 (see dsh-baseline.json).",
   "type": "module",
   "engines": {
     "node": ">=22.13.0"
@@ -11,7 +11,7 @@
   "scripts": {
     "start": "node src/bridge.js",
     "test:audit": "node scripts/test-audit.mjs",
-    "test:plugin": "node scripts/test-plugin-kernel.mjs && node scripts/test-plugin-install.mjs && node scripts/test-manifest-prompt.mjs && node scripts/test-plugin-config-schema.mjs && node scripts/test-transport-plugin.mjs && node scripts/test-agent-provider.mjs && node scripts/test-builtin-plugins.mjs",
+    "test:plugin": "node scripts/test-plugin-kernel.mjs && node scripts/test-plugin-install.mjs && node scripts/test-plugin-market.mjs && node scripts/test-manifest-prompt.mjs && node scripts/test-plugin-config-schema.mjs && node scripts/test-transport-plugin.mjs && node scripts/test-agent-provider.mjs && node scripts/test-builtin-plugins.mjs",
     "test:regressions": "node scripts/test-audit-regressions.mjs",
     "test:tck": "node scripts/test-agent-port-tck.mjs",
     "test:agents": "node scripts/test-agent-port.mjs && node scripts/test-acp-port.mjs && node scripts/test-agent-port-tck.mjs",

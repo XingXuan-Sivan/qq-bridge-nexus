@@ -121,6 +121,18 @@
         "staleMaxMs": 86400000
       }
     },
+    "market": {
+      "indexes": [
+        {
+          "url": "https://raw.githubusercontent.com/XingXuan-Sivan/qq-bridge-nexus/dev/market/index.json",
+          "title": "QQ Bridge 插件市场"
+        }
+      ],
+      "tools": {
+        "search": true,
+        "install": false
+      }
+    },
     "plugins": {}
   },
   "scheduler": {

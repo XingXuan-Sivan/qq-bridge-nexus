@@ -1310,6 +1310,11 @@ export async function createPluginKernel({ rootDir, builtinRoot = null, stateDir
       watching: Boolean(watcher),
       filters: { inbound: config.filters.inbound },
       install: { enabled: config.install.enabled, maxBytes: config.install.maxBytes },
+      // 市场源清单随状态一起下发：控制台打开插件页就能画源下拉与两个 AI 开关，不必再多一次请求。
+      market: {
+        sources: config.market.indexes.map((item, index) => ({ url: item.url, title: item.title, default: index === 0 })),
+        tools: { ...config.market.tools },
+      },
       limits: { ...config.limits },
       audit: { enabled: config.audit.enabled, file: path.relative(path.dirname(rootDir), auditFile), maxBytes: config.audit.maxBytes, keep: config.audit.keep },
       // provider 的基本信息平铺在 persona 下（控制台不用再往下挖一层），但不再保留一份嵌套副本。
@@ -1393,8 +1398,11 @@ export async function createPluginKernel({ rootDir, builtinRoot = null, stateDir
     return { ok: true, plugin: summarize(entry) };
   }
 
-  /** 安装：暂存 → 读清单 → 校验 → 原子改名到 plugins/<id> → 加载；任何一步失败都回滚。 */
-  async function doInstall({ kind, source, name = null }) {
+  /**
+   * 安装：暂存 → 读清单 → 校验 → 原子改名到 plugins/<id> → 加载；任何一步失败都回滚。
+   * `origin` 是安装来源记录（市场安装传入索引源与条目名），只并入 origin.json，不参与落盘判断。
+   */
+  async function doInstall({ kind, source, name = null, origin = null }) {
     if (!config.enabled) return { ok: false, error: '插件内核已在 config.json 的 plugins.enabled 中禁用' };
     if (!config.install.enabled) return { ok: false, error: '安装已在 config.json 的 plugins.install.enabled 中关闭' };
 
@@ -1437,9 +1445,14 @@ export async function createPluginKernel({ rootDir, builtinRoot = null, stateDir
       const entry = createEntry(id);
       commit(entry, desc);
       indexEntry(entry);
+      const originInfo = isPlainObject(origin) ? origin : {};
       writeOrigin(id, {
-        source: kind === 'zip' ? 'zip' : 'directory',
-        ref: kind === 'zip' ? String(name ?? 'plugin.zip') : String(source),
+        source: typeof originInfo.source === 'string' ? originInfo.source : (kind === 'zip' ? 'zip' : 'directory'),
+        ref: typeof originInfo.ref === 'string'
+          ? originInfo.ref
+          : (kind === 'zip' ? String(name ?? 'plugin.zip') : String(source)),
+        ...(typeof originInfo.remote === 'string' && originInfo.remote ? { remote: originInfo.remote } : {}),
+        ...(typeof originInfo.market === 'string' && originInfo.market ? { market: originInfo.market } : {}),
         version: entry.version,
         installedAt: isoNow(),
       });
@@ -1602,9 +1615,19 @@ export async function createPluginKernel({ rootDir, builtinRoot = null, stateDir
       });
     },
 
-    /** 安装插件：kind='dir' 传本地目录，kind='zip' 传 Buffer。 */
-    install({ kind = 'dir', source } = {}) {
-      return withLock(() => doInstall({ kind, source }));
+    /** 安装插件：kind='dir' 传本地目录，kind='zip' 传 Buffer；origin 记录来源（市场安装用）。 */
+    install({ kind = 'dir', source, name = null, origin = null } = {}) {
+      return withLock(() => doInstall({ kind, source, name, origin }));
+    },
+
+    /** 安装来源记录（origin.json 原样返回，缺失为 null）。 */
+    origin(id) {
+      return readOrigin(String(id));
+    },
+
+    /** 当前生效的插件配置（归一后），只读语义：调用方不得改这份对象。 */
+    get config() {
+      return config;
     },
 
     /** 卸载插件：目录进 state/_trash，实例被拆掉。 */
@@ -1614,7 +1637,7 @@ export async function createPluginKernel({ rootDir, builtinRoot = null, stateDir
 
     /**
      * 控制台改配置：只接受白名单字段（watch / filters.inbound / limits / install.enabled /
-     * persona.providers），校验失败整份不落盘。
+     * persona.providers / market.tools），校验失败整份不落盘。
      * 生效边界：watch、filters、limits、install 立即生效；persona.providers 在下一次插件重载时生效。
      * 插件启停不从这里走：enable/disable 自己写 plugins.<id>.enabled。
      */
@@ -1676,6 +1699,11 @@ export async function createPluginKernel({ rootDir, builtinRoot = null, stateDir
       }
       if (isPlainObject(patch.install) && patch.install.enabled !== undefined) raw.install.enabled = patch.install.enabled;
       if (isPlainObject(patch.persona) && patch.persona.providers !== undefined) raw.persona.providers = patch.persona.providers;
+      if (isPlainObject(patch.market) && isPlainObject(patch.market.tools)) {
+        for (const key of Object.keys(raw.market.tools)) {
+          if (patch.market.tools[key] !== undefined) raw.market.tools[key] = patch.market.tools[key];
+        }
+      }
 
       const { config: next, warnings } = normalizeConfig(raw);
       if (warnings.length) return { ok: false, error: warnings.join('；'), warnings };

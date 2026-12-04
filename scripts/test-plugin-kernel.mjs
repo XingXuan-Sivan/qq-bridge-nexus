@@ -1361,3 +1361,49 @@ export function activate(ctx) {
     fs.rmSync(root, { recursive: true, force: true });
   }
 });
+
+test('市场接缝（X2）：安装写 origin、状态下发 market 段、开关可改', async () => {
+  const { root } = makeTempRoot();
+  const kernel = await startKernel(root);
+  try {
+    await kernel.init();
+    const before = kernel.status();
+    assert.equal(before.market.sources.length, 1, '默认带一个索引源');
+    assert.equal(before.market.sources[0].default, true);
+    assert.equal(before.market.tools.search, true);
+    assert.equal(before.market.tools.install, false);
+
+    // 从市场安装的包必须把来源写进 origin.json，更新检查才有依据。
+    const pkg = path.join(root, 'pkg', 'demo');
+    fs.mkdirSync(pkg, { recursive: true });
+    fs.writeFileSync(path.join(pkg, 'plugin.json'), JSON.stringify(manifest({ id: 'demo', hooks: [], permissions: [] }), null, 2));
+    fs.writeFileSync(path.join(pkg, 'index.mjs'), 'export function activate() { return {}; }\n');
+
+    const installed = await kernel.install({
+      kind: 'dir',
+      source: pkg,
+      origin: {
+        source: 'market',
+        ref: 'https://example.com/demo.zip',
+        remote: 'https://example.com/market/index.json',
+        market: 'demo',
+      },
+    });
+    assert.equal(installed.ok, true, installed.error);
+
+    const saved = kernel.origin('demo');
+    assert.equal(saved.source, 'market');
+    assert.equal(saved.remote, 'https://example.com/market/index.json');
+    assert.equal(saved.market, 'demo');
+    assert.equal(saved.version, '1.0.0');
+    assert.equal(typeof saved.installedAt, 'string');
+    assert.equal(kernel.detail('demo').origin.market, 'demo');
+
+    const patched = await kernel.updateSettings({ market: { tools: { install: true } } });
+    assert.equal(patched.ok, true, patched.error);
+    assert.equal(kernel.status().market.tools.install, true);
+  } finally {
+    await kernel.shutdown();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});

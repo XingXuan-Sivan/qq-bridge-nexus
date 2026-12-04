@@ -187,6 +187,7 @@ import { planDispatch } from './scheduling/dispatcher.mjs';
 import { createBridgeExtensions, redactCredentials, memberEventFromNotice, processMemberEvent, checkCrossConversation, queryPresence, queryActivity, permissionCommandSucceeded, createReconnectWatchdog, describeAgentError, agentErrorUserText, isConfigError, ownerRelayConfig, validateOwnerRelay, createOwnerRelayLimiter, createOwnerRelayStore, ownerRelayPromptBlock, ownerRelayResultText, ownerRelayNoticeText, validateOwnerConversationAccess, peekView } from './bridge-extensions.js';
 // 插件内核：只提供四个稳定钩子与人格 provider 注册表，具体能力全部在 plugins/<id>/（docs/spec/PLUGIN_KERNEL.md）。
 import { createPluginKernel } from './plugins/kernel.mjs';
+import { createMarket } from './plugins/market.mjs';
 // 内置段落的块化（P4 第一批）：与插件块共用同一套注册表语义，但用自己的预算，避免改变现有 prompt 长度。
 import { createPromptBlockRegistry, PROMPT_BLOCK_PROFILES } from './plugins/prompt-blocks.mjs';
 import { PROMPT_TAGS, TAG_ATTR_VALUES } from './runtime/prompt-vocab.mjs';
@@ -293,6 +294,7 @@ const BRIDGE_VERSION = productVersion();
 // 插件内核实例：main() 里创建；初始化失败保持 null，主链按「没有插件」继续跑。
 // 放在模块级是为了让 SIGINT/SIGTERM 的退出钩子也能拿到它做 dispose。
 let plugins = null;
+let market = null;
 
 /**
  * 统一出站（B6）：会话 key + 中立段 → 插件 onOutbound → 降级 → 平台实现。
@@ -2469,6 +2471,21 @@ let mediaSweepTimer = null;
       },
     });
     await plugins.init();
+    // 市场门面：只做索引、链接归一与更新检查，落盘全部复用内核的安装入口。
+    market = createMarket({
+      stateDir: STATE_DIR,
+      getConfig: () => plugins?.config ?? null,
+      coreVersion: BRIDGE_VERSION,
+      fetch: globalThis.fetch,
+      installedOf: (id) => {
+        const detail = plugins?.detail(id);
+        return detail ? { version: detail.version ?? null, enabled: detail.enabled !== false } : null;
+      },
+      originOf: (id) => plugins?.origin(id) ?? null,
+      install: (options) => plugins.install(options),
+      uninstall: (id) => plugins.uninstall(id),
+      log,
+    });
   } catch (error) {
     plugins = null;
     log(`⚠️ 插件内核初始化失败，已跳过：${error?.message ?? error}`);
@@ -6224,6 +6241,52 @@ let mediaSweepTimer = null;
             // 插件页面要被控制台的同源 iframe 打开，不能用默认的 frame-ancestors 'none'。
           res.writeHead(200, pluginAssetHeaders(asset.mime));
           res.end(asset.bytes);
+          return;
+        }
+        // 插件市场：索引与安装。这些路由必须排在 /api/plugins/:id 之前——`market` 本身也符合插件 id 的形状。
+        if (url.pathname === '/api/plugins/market' || url.pathname.startsWith('/api/plugins/market/')) {
+          if (!market) { sendJson({ ok: false, error: '插件内核未启用' }, 400); return; }
+          const marketPath = url.pathname;
+          try {
+            if (req.method === 'GET' && marketPath === '/api/plugins/market') {
+              const refresh = ['1', 'true'].includes(url.searchParams.get('refresh') ?? '');
+              sendJson(await market.list({ source: url.searchParams.get('source') ?? '', refresh }));
+              return;
+            }
+            if (req.method === 'GET' && marketPath === '/api/plugins/market/detail') {
+              sendJson(await market.detail({ source: url.searchParams.get('source') ?? '', name: url.searchParams.get('name') ?? '' }));
+              return;
+            }
+            if (req.method === 'POST' && marketPath === '/api/plugins/market/install') {
+              const body = await readBody();
+              sendJson(await market.installFromUrl({ url: body?.url, source: body?.source ?? '', name: body?.name ?? '' }));
+              return;
+            }
+            if (req.method === 'POST' && marketPath === '/api/plugins/market/refresh') {
+              const body = await readBody();
+              sendJson(await market.refresh({ source: body?.source ?? '' }));
+              return;
+            }
+          } catch (error) {
+            sendJson({ ok: false, error: error?.message ?? String(error), code: error?.code ?? 'request-failed' }, error?.status ?? 400);
+            return;
+          }
+          sendJson({ ok: false, error: '接口不存在' }, 404);
+          return;
+        }
+        // 更新检查与执行：只认 GET/POST，其余方法走 404。
+        const pluginUpdate = url.pathname.match(/^\/api\/plugins\/([a-z][a-z0-9-]{1,39})\/update$/);
+        if (pluginUpdate) {
+          if (!market) { sendJson({ ok: false, error: '插件内核未启用' }, 400); return; }
+          const [, pluginId] = pluginUpdate;
+          try {
+            if (req.method === 'GET') { sendJson(await market.checkUpdate(pluginId)); return; }
+            if (req.method === 'POST') { sendJson(await market.update(pluginId)); return; }
+          } catch (error) {
+            sendJson({ ok: false, error: error?.message ?? String(error), code: error?.code ?? 'request-failed' }, error?.status ?? 400);
+            return;
+          }
+          sendJson({ ok: false, error: '接口不存在' }, 404);
           return;
         }
         const pluginAction = url.pathname.match(/^\/api\/plugins\/([a-z][a-z0-9-]{1,39})(?:\/(enable|disable|reload|config|test))?$/);

@@ -230,6 +230,9 @@ const tests = [
   'test-extension-hub.mjs',
   // 插件安装/卸载（P2b）：目录与 zip、清单失败回滚、路径穿越与超限拒绝、卸载进 _trash。
   'test-plugin-install.mjs',
+  // 插件市场（PLUGIN_MARKET.md §2/§4/§5）：索引解析的丢弃粒度、四种安装写法归一、
+  // 缓存命中与 stale 回退、市场安装的来源校验、只有市场来源才可检查更新。
+  'test-plugin-market.mjs',
   // 系统更新：只做安全快进，脏工作区/本地提交/远端不可达都拒绝（假 git，不碰真仓库）。
   'test-system-update.mjs',
   // preset 源与 bundle patch 不漂移（v0.3.0 起多了 readonly，一并钉住）。

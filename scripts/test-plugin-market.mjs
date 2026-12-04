@@ -1,0 +1,245 @@
+// 插件市场回归（docs/spec/PLUGIN_MARKET.md §2 / §4 / §5 / §5.6）。
+//
+// 市场是「半个网络功能」，集成时最容易炸的四处：
+//   1. 索引里一条脏数据不能带走整份索引，坏的是那一行而不是这一个源；
+//   2. 四种安装写法归一后必须与索引条目的下载地址严格一致，否则「卡片说 A、实际装 B」；
+//   3. 缓存命中、强制刷新、源不可达时回退磁盘缓存三条路径都要能走通；
+//   4. 只有「从市场装、且源还在配置里」的插件才允许检查与执行更新。
+//
+// 全部离线：fetch 用夹具替换，缓存写在临时目录，不碰仓库 state/。
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import test from 'node:test';
+
+import { compareVersion, createMarket, parseIndex, resolveDownloadUrl } from '../src/plugins/market.mjs';
+
+const SOURCE = 'https://example.com/market/index.json';
+const OTHER_SOURCE = 'https://example.com/other/index.json';
+
+/** 一条合法条目；用 overrides 把某一项改坏来构造脏数据。 */
+function entry(name, overrides = {}) {
+  return {
+    name,
+    title: `${name} 标题`,
+    description: `${name} 的说明`,
+    version: '1.0.0',
+    download: `https://example.com/${name}.zip`,
+    ...overrides,
+  };
+}
+
+function indexBody(plugins, extra = {}) {
+  return JSON.stringify({ format: 1, title: '示例市场', updatedAt: '2026-12-01T00:00:00.000Z', plugins, ...extra });
+}
+
+/** 夹具 fetch：把 `body` 当作索引正文返回，同时记下调用次数。 */
+function fakeFetch(body, calls) {
+  return async (url) => {
+    calls?.push(url);
+    return {
+      ok: true,
+      url,
+      status: 200,
+      text: async () => body,
+      arrayBuffer: async () => new Uint8Array([1, 2, 3]).buffer,
+    };
+  };
+}
+
+function makeMarket({ stateDir, body, fetch, coreVersion, installedOf, originOf, installResult } = {}) {
+  const calls = [];
+  const installs = [];
+  const market = createMarket({
+    stateDir: stateDir ?? fs.mkdtempSync(path.join(os.tmpdir(), 'market-')),
+    getConfig: () => ({ market: { indexes: [{ url: SOURCE, title: '示例源' }], tools: { search: true, install: false } } }),
+    coreVersion: coreVersion ?? '0.5.0',
+    fetch: fetch ?? fakeFetch(body ?? indexBody([entry('alpha'), entry('beta')]), calls),
+    installedOf: installedOf ?? (() => null),
+    originOf: originOf ?? (() => null),
+    install: async (input) => {
+      installs.push(input);
+      return installResult ?? { ok: true, plugin: { id: input.name ?? 'alpha', version: '1.0.0' } };
+    },
+    uninstall: async () => ({ ok: true }),
+    log: () => {},
+  });
+  return { market, calls, installs, stateDir };
+}
+
+test('索引解析（M1）：条目按名排序，readme 保留给详情', () => {
+  const parsed = parseIndex(indexBody([
+    entry('beta'),
+    entry('alpha', { readme: '# 说明', category: '记忆', tags: ['记忆', '检索'] }),
+    entry('gamma', { readme: '正文' }),
+  ]), { source: SOURCE });
+  assert.equal(parsed.title, '示例市场');
+  assert.equal(parsed.dropped, 0);
+  assert.deepEqual(parsed.entries.map((item) => item.name), ['alpha', 'beta', 'gamma']);
+  assert.equal(parsed.entries[0].readme, '# 说明');
+  assert.equal(parsed.entries[0].category, '记忆');
+  assert.deepEqual(parsed.entries[0].tags, ['记忆', '检索']);
+});
+
+test('索引解析（M2）：坏条目只丢自己，坏格式整份拒绝', () => {
+  const parsed = parseIndex(indexBody([
+    entry('ok-one'),
+    entry('ok-two', { title: '' }),
+    entry('ok-three', { version: '1.0' }),
+    entry('Bad_Name'),
+    entry('ok-four', { download: 'http://example.com/x.zip' }),
+    entry('ok-five'),
+    entry('ok-five'),
+  ]));
+  assert.deepEqual(parsed.entries.map((item) => item.name), ['ok-five', 'ok-one']);
+  assert.equal(parsed.dropped, 5);
+  assert.throws(() => parseIndex('{}'), (error) => error.code === 'invalid-index');
+  assert.throws(() => parseIndex('{"format":1,"plugins":{}}'), (error) => error.code === 'invalid-index');
+  assert.throws(() => parseIndex('<html>'), (error) => error.code === 'invalid-index');
+});
+
+test('安装地址归一（M3）：四种写法与非法输入', () => {
+  assert.deepEqual(resolveDownloadUrl('owner/repo'), {
+    downloadUrl: 'https://codeload.github.com/owner/repo/zip/HEAD',
+    directory: null,
+  });
+  assert.deepEqual(resolveDownloadUrl('https://github.com/owner/repo'), {
+    downloadUrl: 'https://codeload.github.com/owner/repo/zip/HEAD',
+    directory: null,
+  });
+  assert.deepEqual(resolveDownloadUrl('https://github.com/owner/repo/tree/dev/plugins/demo'), {
+    downloadUrl: 'https://codeload.github.com/owner/repo/zip/dev',
+    directory: 'plugins/demo',
+  });
+  assert.deepEqual(resolveDownloadUrl('https://example.com/x.zip'), {
+    downloadUrl: 'https://example.com/x.zip',
+    directory: null,
+  });
+  for (const bad of ['', './local.zip', 'file:///tmp/x.zip', 'ftp://example.com/x.zip', 'javascript:alert(1)']) {
+    assert.throws(() => resolveDownloadUrl(bad), (error) => error.code === 'invalid-url', bad);
+  }
+});
+
+test('版本比较（M4）：按段比数字而不是字典序', () => {
+  assert.equal(compareVersion('1.10.0', '1.9.0'), 1);
+  assert.equal(compareVersion('0.9.9', '1.0.0'), -1);
+  assert.equal(compareVersion('1.0.0', '1.0.0'), 0);
+});
+
+test('列表（M5）：带已装版本、不带 readme，内存缓存命中且可强制刷新', async () => {
+  const { market, calls } = makeMarket({
+    body: indexBody([entry('alpha', { readme: '# 说明' }), entry('beta')]),
+    installedOf: (name) => (name === 'alpha' ? { version: '0.9.0', enabled: true } : null),
+  });
+  const first = await market.list({});
+  assert.equal(first.ok, true);
+  assert.equal(first.source, SOURCE);
+  assert.equal(first.total, 2);
+  assert.equal(first.stale, false);
+  assert.equal(first.entries[0].installedVersion, '0.9.0');
+  assert.equal(first.entries[1].installedVersion, null);
+  assert.equal(first.entries[0].readme, undefined);
+  assert.equal(calls.length, 1);
+
+  await market.list({});
+  assert.equal(calls.length, 1, '第二次读内存缓存，不该再请求索引源');
+
+  await market.list({ refresh: true });
+  assert.equal(calls.length, 2, 'refresh 必须跳过缓存');
+});
+
+test('列表（M6）：源不可达时回退磁盘缓存并标 stale', async () => {
+  const stateDir = fs.mkdtempSync(path.join(os.tmpdir(), 'market-'));
+  const online = makeMarket({ stateDir, body: indexBody([entry('alpha')]) });
+  await online.market.list({});
+
+  const offline = createMarket({
+    stateDir,
+    getConfig: () => ({ market: { indexes: [{ url: SOURCE, title: '示例源' }], tools: { search: true, install: false } } }),
+    coreVersion: '0.5.0',
+    fetch: async () => { throw new Error('offline'); },
+    installedOf: () => null,
+    originOf: () => null,
+    install: async () => ({ ok: true }),
+    uninstall: async () => ({ ok: true }),
+    log: () => {},
+  });
+  const fallback = await offline.list({});
+  assert.equal(fallback.stale, true);
+  assert.equal(fallback.total, 1);
+});
+
+test('列表（M7）：未配置的索引源判 invalid-source', async () => {
+  const { market } = makeMarket({});
+  await assert.rejects(() => market.list({ source: OTHER_SOURCE }), (error) => error.code === 'invalid-source');
+});
+
+test('安装（M8）：市场安装校验地址与核心版本，成功的来源写 remote + market', async () => {
+  const body = indexBody([entry('alpha', { minCoreVersion: '0.6.0' })]);
+
+  const tooOld = makeMarket({ body });
+  await assert.rejects(
+    () => tooOld.market.installFromUrl({ url: 'https://example.com/alpha.zip', source: SOURCE, name: 'alpha' }),
+    (error) => error.code === 'unsupported-version',
+  );
+
+  const mismatch = makeMarket({ body: indexBody([entry('alpha')]) });
+  await assert.rejects(
+    () => mismatch.market.installFromUrl({ url: 'https://example.com/other.zip', source: SOURCE, name: 'alpha' }),
+    (error) => error.code === 'invalid-url',
+  );
+
+  const ok = makeMarket({ body: indexBody([entry('alpha')]) });
+  const result = await ok.market.installFromUrl({ url: 'https://example.com/alpha.zip', source: SOURCE, name: 'alpha' });
+  assert.deepEqual(result, { ok: true, id: 'alpha', version: '1.0.0' });
+  assert.equal(ok.installs.length, 1);
+  assert.equal(ok.installs[0].kind, 'zip');
+  assert.deepEqual(ok.installs[0].origin, {
+    source: 'market',
+    ref: 'https://example.com/alpha.zip',
+    remote: SOURCE,
+    market: 'alpha',
+  });
+});
+
+test('更新检查（M9）：非市场来源、有新版本、已是最新', async () => {
+  const body = indexBody([entry('alpha', { version: '1.0.0' })]);
+
+  const local = makeMarket({
+    body,
+    installedOf: () => ({ version: '0.9.0', enabled: true }),
+    originOf: () => ({ source: 'zip', ref: 'demo.zip' }),
+  });
+  assert.deepEqual(await local.market.checkUpdate('alpha'), {
+    ok: true,
+    status: 'unavailable',
+    current: '0.9.0',
+    reason: 'no-remote',
+  });
+
+  const origin = { source: 'market', remote: SOURCE, market: 'alpha' };
+  const behind = makeMarket({
+    body,
+    installedOf: () => ({ version: '0.9.0', enabled: true }),
+    originOf: () => origin,
+  });
+  assert.deepEqual(await behind.market.checkUpdate('alpha'), {
+    ok: true,
+    status: 'available',
+    current: '0.9.0',
+    latest: '1.0.0',
+  });
+
+  const ahead = makeMarket({
+    body,
+    installedOf: () => ({ version: '1.0.0', enabled: true }),
+    originOf: () => origin,
+  });
+  assert.deepEqual(await ahead.market.checkUpdate('alpha'), {
+    ok: true,
+    status: 'latest',
+    current: '1.0.0',
+    latest: '1.0.0',
+  });
+});

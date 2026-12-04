@@ -30,6 +30,28 @@ const INSTALL_SPECS = Object.freeze({
   maxBytes: { min: 1024 * 1024, max: 50 * 1024 * 1024, def: 5 * 1024 * 1024 },
 });
 
+// 市场只认 https 源（本机调试放行回环地址）；默认源是本仓库 dev 分支的 market/index.json。
+const MARKET_SPECS = Object.freeze({
+  maxIndexes: 8,
+  urlMax: 2048,
+  titleMax: 60,
+});
+const DEFAULT_MARKET_SOURCE = Object.freeze({
+  url: 'https://raw.githubusercontent.com/XingXuan-Sivan/qq-bridge-nexus/dev/market/index.json',
+  title: 'QQ Bridge 插件市场',
+});
+export { MARKET_SPECS };
+
+function isLoopbackUrl(url) {
+  try {
+    const parsed = new URL(url);
+    if (parsed.protocol === 'https:') return true;
+    return parsed.protocol === 'http:' && (parsed.hostname === '127.0.0.1' || parsed.hostname === 'localhost');
+  } catch {
+    return false;
+  }
+}
+
 export function defaultConfig() {
   return {
     enabled: true,
@@ -62,6 +84,15 @@ export function defaultConfig() {
     // 入站过滤默认关：打开后插件才能丢消息或改文字，默认行为保持逐字节不变（P4 入站过滤链）。
     filters: {
       inbound: false,
+    },
+    // 市场索引源：第一个是默认源。分类由索引作者填的自由文本决定，内核不认识任何分类取值。
+    // tools.install 默认关：安装会往磁盘写可执行代码，交给用户显式打开。
+    market: {
+      indexes: [{ url: DEFAULT_MARKET_SOURCE.url, title: DEFAULT_MARKET_SOURCE.title }],
+      tools: {
+        search: true,
+        install: false,
+      },
     },
     plugins: {},
   };
@@ -184,6 +215,47 @@ export function normalizeConfig(raw) {
   if (rawFilters.inbound !== undefined) {
     if (typeof rawFilters.inbound === 'boolean') config.filters.inbound = rawFilters.inbound;
     else warnings.push('filters.inbound 必须是布尔值，已按 false 处理');
+  }
+
+  if (raw.market !== undefined && !isPlainObject(raw.market)) {
+    warnings.push('market 必须是对象，已用默认源');
+  }
+  const rawMarket = isPlainObject(raw.market) ? raw.market : {};
+  if (rawMarket.indexes !== undefined) {
+    if (!Array.isArray(rawMarket.indexes)) {
+      warnings.push('market.indexes 必须是数组，已用默认源');
+    } else {
+      const indexes = [];
+      for (const item of rawMarket.indexes) {
+        if (indexes.length >= MARKET_SPECS.maxIndexes) {
+          warnings.push(`market.indexes 最多 ${MARKET_SPECS.maxIndexes} 个，多余条目已忽略`);
+          break;
+        }
+        if (!isPlainObject(item) || typeof item.url !== 'string') {
+          warnings.push(`market.indexes 里的 ${JSON.stringify(item)} 缺少 url，已忽略`);
+          continue;
+        }
+        const url = item.url.trim();
+        if (!url || url.length > MARKET_SPECS.urlMax || !isLoopbackUrl(url)) {
+          warnings.push(`market.indexes 的 url 必须是 https（本机调试可用回环 http），已忽略：${url.slice(0, 120)}`);
+          continue;
+        }
+        if (indexes.some((entry) => entry.url === url)) {
+          warnings.push(`market.indexes 里的 ${url} 重复，已忽略`);
+          continue;
+        }
+        const title = typeof item.title === 'string' ? item.title.trim() : '';
+        indexes.push({ url, title: title ? title.slice(0, MARKET_SPECS.titleMax) : '' });
+      }
+      // 空数组是有效取值：表示用户不配任何源，市场页显示「没有配置索引源」。
+      config.market.indexes = indexes;
+    }
+  }
+  const rawTools = isPlainObject(rawMarket.tools) ? rawMarket.tools : {};
+  for (const key of Object.keys(config.market.tools)) {
+    if (rawTools[key] === undefined) continue;
+    if (typeof rawTools[key] === 'boolean') config.market.tools[key] = rawTools[key];
+    else warnings.push(`market.tools.${key} 必须是布尔值，已按 ${config.market.tools[key]} 处理`);
   }
 
   return { config, warnings };

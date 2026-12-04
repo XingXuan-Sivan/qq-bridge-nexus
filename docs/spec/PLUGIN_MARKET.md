@@ -83,12 +83,14 @@
 
 ### 5.1 源清单
 
+市场不单独提供源清单接口：`GET /api/plugins` 的 `market` 段就是源清单与两个 AI 开关。
+
 ```
-GET /api/plugins/market/sources
-→ { ok, sources: [{url, title, default: bool}], tools: {search: bool, install: bool} }
+GET /api/plugins
+→ { ok, ..., market: { sources: [{url, title, default: bool}], tools: {search: bool, install: bool} } }
 ```
 
-`title` 取配置里的名字；索引自己的 `title` 在拉取成功后由列表接口返回。`sources` 为空不是错误，控制台显示「没有配置索引源」。
+`sources[].title` 取配置里的名字，为空时控制台显示索引自己的 `title`；索引的 `title` 在列表接口里返回。`sources` 为空不是错误，控制台显示「没有配置索引源」。两个 AI 开关的写入口是 `PATCH /api/plugins/settings`。
 
 ### 5.2 列表
 
@@ -114,13 +116,15 @@ GET /api/plugins/market/detail?source=<url>&name=<name>
 ### 5.4 安装
 
 ```
-POST /api/plugins/market/install { url }
+POST /api/plugins/market/install { url, source?, name? }
 → { ok, id, version }
 ```
 
 `url` 按 §4 解析后下载（上限 5MB、超时 60s），校验 `plugin.json` 的 `id` 为合法插件、版本满足 `minCoreVersion`，然后走与 zip 安装完全相同的落盘流程，最后写 `origin.json`（§7）。已装同 id 时按 `PLUGIN_KERNEL.md` 的覆盖规则处理。
 
-错误码：`invalid-url`、`download-failed`、`not-a-plugin`、`id-mismatch`（url 里声明的名字与 `plugin.json` 不一致）、`unsupported-version`、`too-large`。
+只带 `url` 是链接安装（`origin.source = 'zip'`）。同时带 `source` 与 `name` 表示从市场条目安装：`url` 必须等于该条目的 `download`，`origin.source = 'market'` 并写入远端来源；`name` 与包内 `id` 不一致时判 `id-mismatch` 并把刚装的那份撤掉。
+
+错误码：`invalid-url`、`download-failed`、`not-a-plugin`、`id-mismatch`、`unsupported-version`、`too-large`、`invalid-source`、`not-found`。
 
 ### 5.5 刷新
 
@@ -138,7 +142,7 @@ GET  /api/plugins/:id/update → { ok, status, current, latest? , reason? }
 POST /api/plugins/:id/update → { ok, id, from, to }
 ```
 
-`GET` 的 `status` 为 `available` / `latest` / `unavailable`；`unavailable` 时带 `reason`（`no-remote`、`upstream-unreachable`）。只有 `origin.source === 'market'` 且有 `remote`、`market` 的插件才可能 `available`。`POST` 重装新版本并更新 `origin.json`；不是 `available` 时判 `not-found`。
+`GET` 的 `status` 为 `available` / `latest` / `unavailable`；`unavailable` 时带 `reason`（`no-remote`、`upstream-unreachable`、`not-found`）。只有 `origin.source === 'market'` 且有 `remote`、`market`、且该源仍在配置里的插件才可能 `available`。`POST` 重装新版本并更新 `origin.json`；不是 `available` 时判 `not-found`。
 
 ### 5.7 路由顺序
 
@@ -181,16 +185,16 @@ POST /api/plugins/:id/update → { ok, id, from, to }
 
 ## 8. AI 工具
 
-- `plugin_market`：`action` 为 `search`（`query?`、`source?`）、`detail`（`name`）、`sources`。返回条目的精简字段（`name/title/description/version/category/downloads`），最多 20 条，超出提示「结果已截断」。
-- `plugin_install`：`action` 为 `install`（`url`）或 `uninstall`（`name`）。安装/卸载都记审计，`via:'agent'`。
+- `plugin_market`：`action` 为 `search`（`query?`、`source?`）、`detail`（`name`）、`sources`。`search` 返回条目精简字段（`name/title/description/author/version/category/tags/downloads/publishedAt`），最多 20 条并提示是否截断；`sources` 读 `GET /api/plugins` 的 `market.sources`。
+- `plugin_install`：`action` 为 `install`（`url`）或 `uninstall`（`name`）。两者都走控制台已有的 HTTP 路由，鉴权、缓存、落盘与审计复用同一套实现。
 
-对应开关关闭时工具不出现在工具列表里（与权限工具的开关口径一致）。
+对应开关关闭时工具不出现在工具列表里（与权限工具的开关口径一致）：开关在 MCP server 进程启动时读取，改完配置新会话生效。
 
 ## 9. 安全
 
 - 只请求配置里的源与条目里的 `download`；不跟随重定向到非 `https` 目标。
 - 索引缓存 `state/plugins/market/<sha1(url)>.json`，内存 10 分钟后过期，磁盘缓存无期限但只在网络失败时使用；同一 URL 的并发请求合并成一次。
-- 下载先落临时文件、校验通过才解包；解包拒绝绝对路径、`..`、符号链接与超过 300 个文件。
+- 下载先落临时文件、校验通过才解包；解包拒绝绝对路径、`..`、符号链接与超过 500 个文件（与 zip 安装同一道上限）。
 - 控制台渲染 `readme` 走 `components/markdown`，不允许 HTML 直出。
 
 ## 10. 验收

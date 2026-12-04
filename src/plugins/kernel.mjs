@@ -1586,7 +1586,7 @@ export async function createPluginKernel({ rootDir, builtinRoot = null, stateDir
         if (!persisted.ok) return { ok: false, error: persisted.error };
         const existing = entryById.get(key);
         if (existing?.status === 'active') return { ok: true, plugin: summarize(existing) };
-        const desc = await buildInstance(key);
+        const desc = await buildInstance(key, { builtin: Boolean(existing?.builtin) });
         if (!desc.ok) {
           // 构建失败就把持久值退回去：一次失败不该让插件在重启后仍被当成「已启用」。
           if (persisted.changed) persistEnabled(key, false);

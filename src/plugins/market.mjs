@@ -10,7 +10,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { extractZip } from './zip.mjs';
-import { VERSION_RE, compareVersion } from './version.mjs';
+import { VERSION_RE, compareVersion, parseRange, satisfiesRange } from './version.mjs';
 
 const INDEX_MAX_BYTES = 1024 * 1024;
 const DOWNLOAD_MAX_BYTES = 5 * 1024 * 1024;
@@ -18,12 +18,14 @@ const FETCH_TIMEOUT_MS = 60 * 1000;
 const MEMORY_TTL_MS = 10 * 60 * 1000;
 const MAX_ENTRIES = 2000;
 const MAX_TAGS = 8;
+const MAX_PLATFORMS = 8;
 const MAX_TAG_CHARS = 24;
 const MAX_CATEGORY_CHARS = 24;
 const MAX_ICON_BYTES = 8 * 1024;
 const MAX_README_BYTES = 32 * 1024;
 const MAX_UNZIP_ENTRIES = 500;
 const NAME_RE = /^[a-z][a-z0-9-]{1,39}$/;
+const PLATFORM_RE = /^[a-z][a-z0-9_-]{0,31}$/;
 
 export const MARKET_LIMITS = Object.freeze({
   indexMaxBytes: INDEX_MAX_BYTES,
@@ -160,8 +162,23 @@ function normalizeEntry(raw) {
     const stamp = Date.parse(publishedAt);
     if (Number.isFinite(stamp)) entry.publishedAt = new Date(stamp).toISOString();
   }
-  const minCoreVersion = text(raw.minCoreVersion);
-  if (VERSION_RE.test(minCoreVersion)) entry.minCoreVersion = minCoreVersion;
+  // 桥接版本区间与平台都是清单原话：索引说区间，安装时再按本机版本判断。
+  if (text(raw.coreVersion)) {
+    const range = parseRange(text(raw.coreVersion));
+    if (range.ok) entry.coreVersion = text(raw.coreVersion);
+  }
+  if (Array.isArray(raw.platforms)) {
+    const platforms = [];
+    for (const item of raw.platforms) {
+      const platform = text(item);
+      if (!PLATFORM_RE.test(platform) || platforms.includes(platform)) continue;
+      platforms.push(platform);
+      if (platforms.length >= MAX_PLATFORMS) break;
+    }
+    if (platforms.length) entry.platforms = platforms;
+  }
+  const stars = Number(raw.stars);
+  if (Number.isInteger(stars) && stars >= 0) entry.stars = stars;
   return entry;
 }
 
@@ -387,7 +404,7 @@ export function createMarket({
     const target = resolveDownloadUrl(url);
     let origin = { source: 'zip', ref: text(url) };
     let expectedName = '';
-    let minCoreVersion = '';
+    let coreRange = '';
     if (source) {
       const resolved = resolveSource(source);
       const { index } = await loadIndex(resolved.url);
@@ -398,11 +415,11 @@ export function createMarket({
         // 市场安装只认索引给的地址，避免「卡片说 A、实际装 B」。
         throw marketError('invalid-url', '安装地址与索引条目的下载地址不一致', 400);
       }
-      minCoreVersion = entry.minCoreVersion ?? '';
+      coreRange = entry.coreVersion ?? '';
       origin = { source: 'market', ref: entry.download, remote: resolved.url, market: entry.name };
     }
-    if (minCoreVersion && coreVersion && compareVersion(coreVersion, minCoreVersion) < 0) {
-      throw marketError('unsupported-version', `需要桥接 ${minCoreVersion} 及以上，当前 ${coreVersion}`, 422);
+    if (coreRange && coreVersion && !satisfiesRange(coreVersion, coreRange)) {
+      throw marketError('unsupported-version', `需要桥接 ${coreRange}，当前 ${coreVersion}`, 422);
     }
 
     const buffer = await download(target.downloadUrl);

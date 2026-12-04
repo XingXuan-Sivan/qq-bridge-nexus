@@ -17,6 +17,7 @@ const REPO = 'XingXuan-Sivan/qq-bridge-nexus';
 const CONTENTS = `https://api.github.com/repos/${REPO}/contents/plugins/soulkit/plugin.json?ref=dev`;
 const CONTENTS_ANOTHER = `https://api.github.com/repos/${REPO}/contents/plugins/another/plugin.json?ref=dev`;
 const RELEASE = `https://api.github.com/repos/${REPO}/releases/latest`;
+const REPO_META = `https://api.github.com/repos/${REPO}`;
 
 /** 把一个 JS 对象包成 Contents API 的响应形状。 */
 function contents(manifest) {
@@ -148,3 +149,23 @@ test('索引生成（G5）：仓库路径拼装正确，directory 为空时落�
   assert.equal(fetchImpl.calls[0], rootContents);
 });
 
+test('索引生成（G6）：平台、桥接版本区间与星数照抄清单，区间不合法就跳过', async () => {
+  const fetchImpl = fakeFetch({
+    [CONTENTS]: contents({ ...MANIFEST, platforms: ['qq', 'telegram', 'qq'], coreVersion: '>=0.5.0,<1.0.0' }),
+    [RELEASE]: release([{ name: 'soulkit.zip', browser_download_url: 'https://example.com/soulkit.zip' }]),
+    [REPO_META]: { ok: true, status: 200, json: async () => ({ stargazers_count: 128 }) },
+  });
+  const { index, skipped } = await buildIndex({ plugins: [ITEM], fetch: fetchImpl, now: FIXED_NOW });
+  assert.equal(skipped.length, 0);
+  assert.deepEqual(index.plugins[0].platforms, ['qq', 'telegram']);
+  assert.equal(index.plugins[0].coreVersion, '>=0.5.0,<1.0.0');
+  assert.equal(index.plugins[0].stars, 128);
+
+  const badRange = fakeFetch({
+    [CONTENTS]: contents({ ...MANIFEST, coreVersion: '0.5' }),
+    [RELEASE]: release([{ name: 'soulkit.zip', browser_download_url: 'https://example.com/soulkit.zip' }]),
+  });
+  const second = await buildIndex({ plugins: [ITEM], fetch: badRange, now: FIXED_NOW });
+  assert.equal(second.index.plugins.length, 0);
+  assert.match(second.skipped[0].reason, /coreVersion/);
+});

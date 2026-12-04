@@ -17,7 +17,10 @@ const INDEX_FILE = path.join(ROOT, 'market', 'index.json');
 const INDEX_TITLE = 'QQ Bridge 插件市场';
 const INDEX_DESCRIPTION = 'QQ Bridge 的插件目录：人格、记忆、工具与桥接能力，一次装好就能用。';
 
+import { parseRange } from '../src/plugins/version.mjs';
+
 const NAME_RE = /^[a-z][a-z0-9-]{1,39}$/;
+const PLATFORM_RE = /^[a-z][a-z0-9_-]{0,31}$/;
 const REPO_RE = /^[A-Za-z0-9][A-Za-z0-9._-]*\/[A-Za-z0-9][A-Za-z0-9._-]*$/;
 const VERSION_RE = /^\d+\.\d+\.\d+$/;
 const REQUEST_TIMEOUT_MS = 30_000;
@@ -69,6 +72,18 @@ async function latestRelease(fetchImpl, repo, name) {
   };
 }
 
+/** 仓库星数：拿不到就当作没有，索引里不写这一项。 */
+async function repoStars(fetchImpl, repo) {
+  const response = await fetchImpl(`https://api.github.com/repos/${repo}`, {
+    headers: { accept: 'application/vnd.github+json', 'user-agent': 'qq-bridge-nexus-market-index' },
+    signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+  });
+  if (!response.ok) return null;
+  const body = await response.json();
+  const stars = Number(body?.stargazers_count);
+  return Number.isInteger(stars) && stars >= 0 ? stars : null;
+}
+
 /** 把 sources.json 的一条翻译成索引条目；任何一项不合约束就抛错，由调用方计入跳过。 */
 async function buildEntry(item, fetchImpl) {
   const name = text(item?.name);
@@ -118,8 +133,22 @@ async function buildEntry(item, fetchImpl) {
   const directory = text(manifest?.directory) || dir;
   entry.repository = directory ? { url: `https://github.com/${repo}`, directory } : { url: `https://github.com/${repo}` };
 
-  const minCoreVersion = text(manifest?.minCoreVersion);
-  if (VERSION_RE.test(minCoreVersion)) entry.minCoreVersion = minCoreVersion;
+  // 平台与桥接版本区间都照抄清单：索引只搬运，不解释。
+  const platforms = Array.isArray(manifest?.platforms)
+    ? manifest.platforms.map((value) => text(value)).filter((value) => PLATFORM_RE.test(value))
+    : [];
+  if (platforms.length) entry.platforms = [...new Set(platforms)].slice(0, 8);
+
+  const coreVersion = text(manifest?.coreVersion);
+  if (coreVersion) {
+    const range = parseRange(coreVersion);
+    if (!range.ok) throw new Error(`plugin.json 的 coreVersion 不是合法区间：${range.reason}`);
+    entry.coreVersion = coreVersion;
+  }
+
+  const stars = await repoStars(fetchImpl, repo);
+  if (Number.isInteger(stars) && stars >= 0) entry.stars = stars;
+
   if (release?.downloads !== undefined) entry.downloads = release.downloads;
   if (release?.publishedAt && Number.isFinite(Date.parse(release.publishedAt))) {
     entry.publishedAt = new Date(Date.parse(release.publishedAt)).toISOString();

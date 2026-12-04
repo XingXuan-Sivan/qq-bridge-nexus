@@ -83,6 +83,21 @@ test('索引解析（M1）：条目按名排序，readme 保留给详情', () =>
   assert.deepEqual(parsed.entries[0].tags, ['记忆', '检索']);
 });
 
+test('索引解析（M9）：桥接版本区间、平台与星数只在合法时保留', () => {
+  const parsed = parseIndex(indexBody([
+    entry('alpha', { coreVersion: '>=0.5.0,<1.0.0', platforms: ['qq', 'QQ', 'telegram', 'qq'], stars: 128 }),
+  ]), { source: SOURCE });
+  assert.equal(parsed.entries[0].coreVersion, '>=0.5.0,<1.0.0');
+  assert.deepEqual(parsed.entries[0].platforms, ['qq', 'telegram']);
+  assert.equal(parsed.entries[0].stars, 128);
+
+  const badRange = parseIndex(indexBody([entry('alpha', { coreVersion: '0.5' })]), { source: SOURCE });
+  assert.equal(badRange.entries[0].coreVersion, undefined, '区间写错就当没写');
+
+  const badStars = parseIndex(indexBody([entry('alpha', { stars: -1 })]), { source: SOURCE });
+  assert.equal(badStars.entries[0].stars, undefined, '星数必须是非负整数');
+});
+
 test('索引解析（M2）：坏条目只丢自己，坏格式整份拒绝', () => {
   const parsed = parseIndex(indexBody([
     entry('ok-one'),
@@ -176,14 +191,24 @@ test('列表（M7）：未配置的索引源判 invalid-source', async () => {
   await assert.rejects(() => market.list({ source: OTHER_SOURCE }), (error) => error.code === 'invalid-source');
 });
 
-test('安装（M8）：市场安装校验地址与核心版本，成功的来源写 remote + market', async () => {
-  const body = indexBody([entry('alpha', { minCoreVersion: '0.6.0' })]);
+test('安装（M8）：市场安装校验地址与桥接版本区间，成功的来源写 remote + market', async () => {
+  const body = indexBody([entry('alpha', { coreVersion: '>=0.6.0' })]);
 
   const tooOld = makeMarket({ body });
   await assert.rejects(
     () => tooOld.market.installFromUrl({ url: 'https://example.com/alpha.zip', source: SOURCE, name: 'alpha' }),
     (error) => error.code === 'unsupported-version',
   );
+
+  const tooNew = makeMarket({ body: indexBody([entry('alpha', { coreVersion: '>=0.4.0,<0.5.0' })]) });
+  await assert.rejects(
+    () => tooNew.market.installFromUrl({ url: 'https://example.com/alpha.zip', source: SOURCE, name: 'alpha' }),
+    (error) => error.code === 'unsupported-version',
+  );
+
+  const inRange = makeMarket({ body: indexBody([entry('alpha', { coreVersion: '>=0.5.0,<1.0.0' })]) });
+  const installed = await inRange.market.installFromUrl({ url: 'https://example.com/alpha.zip', source: SOURCE, name: 'alpha' });
+  assert.equal(installed.ok, true, '区间内可以装');
 
   const mismatch = makeMarket({ body: indexBody([entry('alpha')]) });
   await assert.rejects(

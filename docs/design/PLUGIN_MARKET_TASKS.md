@@ -33,7 +33,7 @@
 
 ### B1 契约与规范
 
-- [x] `docs/spec/PLUGIN_MARKET.md` 整体重写（六个接口、自由分类、全量列表、`minCoreVersion`、错误码）
+- [x] `docs/spec/PLUGIN_MARKET.md` 整体重写（六个接口、自由分类、全量列表、`coreVersion` 区间、`platforms`、`stars`、错误码）
 - [x] `docs/spec/HTTP_BOUNDARY.md` §2 补 400 判据
 - [x] `docs/spec/CONSOLE.md` 组件表补 `pagerHtml`；§7 补市场门禁；§9 补插件页一行
 - [x] `docs/spec/FOLDER_MAP.md` 加 `market/`、补 `src/plugins/market.mjs`

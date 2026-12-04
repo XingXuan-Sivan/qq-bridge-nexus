@@ -45,7 +45,9 @@
 | `readme` | string | 可选，Markdown，≤32KiB。只在详情里返回 |
 | `downloads` | number | 可选，非负整数。缺失即不显示下载量 |
 | `publishedAt` | string | 可选，ISO 8601。缺失即不参与「最新发布」排序 |
-| `minCoreVersion` | string | 可选，严格 `x.y.z`。本机核心版本低于它则拒绝安装 |
+| `coreVersion` | string | 可选，版本区间（逗号分隔的且，如 `>=0.5.0,<1.0.0`；单段可省略比较符表示等于）。本机桥接版本不满足则拒绝安装 |
+| `platforms` | string[] | 可选，0–8 个平台 id（与清单同一个形态）。缺失即「所有平台」 |
+| `stars` | number | 可选，非负整数。来源是仓库星数，缺失即不显示 |
 
 `icon` 只收 data URI，是因为控制台 CSP 为 `img-src 'self' data:`，外域图片会被浏览器拦掉——与其写一个「看起来支持」的字段，不如把约束写死。
 
@@ -133,7 +135,7 @@ POST /api/plugins/market/install { url, source?, name? }
 → { ok, id, version }
 ```
 
-`url` 按 §4 解析后下载（上限 5MB、超时 60s），校验 `plugin.json` 的 `id` 为合法插件、版本满足 `minCoreVersion`，然后走与 zip 安装完全相同的落盘流程，最后写 `origin.json`（§7）。已装同 id 时按 `PLUGIN_KERNEL.md` 的覆盖规则处理。
+`url` 按 §4 解析后下载（上限 5MB、超时 60s），校验 `plugin.json` 的 `id` 为合法插件、本机桥接版本满足 `coreVersion` 区间，然后走与 zip 安装完全相同的落盘流程，最后写 `origin.json`（§7）。已装同 id 时按 `PLUGIN_KERNEL.md` 的覆盖规则处理。
 
 只带 `url` 是链接安装（`origin.source = 'zip'`）。同时带 `source` 与 `name` 表示从市场条目安装：`url` 必须等于该条目的 `download`，`origin.source = 'market'` 并写入远端来源；`name` 与包内 `id` 不一致时判 `id-mismatch` 并把刚装的那份撤掉。
 

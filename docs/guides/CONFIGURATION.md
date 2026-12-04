@@ -328,6 +328,36 @@ AI **收藏**群友的表情、**发送**收藏表情时，桥接会先自己下
 - **补收的消息不执行任何命令、审批、角色切换**；管理员私聊里补收到的命令只私聊提醒你「没有执行，需要的话重发」。
 - 补不回来的：拍一拍、入群等通知事件；断线期间被撤回的消息。
 
+## `plugins.market` —— 插件市场的索引源与工具开关
+
+```json
+{
+  "plugins": {
+    "market": {
+      "indexes": [
+        {
+          "url": "https://raw.githubusercontent.com/XingXuan-Sivan/qq-bridge-nexus/dev/market/index.json",
+          "title": "QQ Bridge 插件市场"
+        }
+      ],
+      "tools": { "search": true, "install": false }
+    }
+  }
+}
+```
+
+| 字段 | 默认 | 说明 |
+| --- | --- | --- |
+| `indexes` | 一条默认源 | 索引源清单，最多 8 条，**第一个是默认源**。`url` 只接受 `https:`；本机调试可写 `http://127.0.0.1:端口/...`。写空数组表示不配任何源，市场页显示「没有配置索引源」，不报错 |
+| `indexes[].title` | 索引自己的 `title` | 下拉里显示的名字；省略时用索引里的 `title`，再省略用主机名 |
+| `tools.search` | `true` | 是否把 `plugin_market`（列源 / 搜索 / 看详情）暴露给 AI |
+| `tools.install` | `false` | 是否把 `plugin_install`（安装 / 卸载）暴露给 AI。默认关闭：安装会往磁盘写代码 |
+
+- 索引格式见 [PLUGIN_MARKET.md](../spec/PLUGIN_MARKET.md) §2——任何按它写的 HTTPS JSON 都是一个可用的源，不限于本仓库。
+- 分类不是配置项：条目里的 `category` 是自由文本，控制台按当前源里真实出现过的值生成筛选器，一个都没有就不显示这个下拉，也不会因此报错。
+- 索引缓存在 `state/plugins/market/<sha1(url)>.json`，内存 10 分钟；网络失败时回落磁盘缓存，页面标注「索引可能过期」。
+- 改了 `indexes` 下一次打开市场标签即生效，不需要重启。
+
 ## 工作区（`state/workspaces.json`）
 
 会话的工作目录由**工作区**登记表决定，不在 `config.json` 里：

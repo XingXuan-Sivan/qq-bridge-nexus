@@ -225,7 +225,7 @@ tileHtml({ id, title, icon, badges, description, tags, error, actions, body, int
 | 组件 | 导出 | 说明 |
 | --- | --- | --- |
 | `split-view` | `splitViewHtml({ id, listLabel, listHtml, detailHtml, empty, toolbar, className })` / `splitItemHtml({ key, title, meta, badges, active, attrs })` / `setSplitActive(root, key)` / `initSplitView(root, { onSelect, onEnter })` | 左栏宽度的唯一开关是 CSS 变量 `--split-list-w`（默认 `minmax(272px, 348px)`），页面在自己的 `page.css` 里对宿主作用域重设它，组件不接收宽度参数；`toolbar` 槽里放 `tableToolbarHtml()` 生成的工具栏（槽内搜索框按整栏撑开、工具栏不再留表格的上边距）；`split-detail` 是一列分节卡（flex column，卡间距 16px），多张 `cardHtml()` 直接放进去，不再另套容器；窄屏 ≤900px 自动上下堆叠。**现仅 MCP 页使用**，并把 `--split-list-w` 重设为 `minmax(300px, 360px)`：平台页已改为「卡片网格清单 + 二级页」（见 [CONSOLE_FORMS.md](./CONSOLE_FORMS.md) §4），不再适合塞进两栏 |
-| `table` | `tableHtml(columns, rows)` / `dataTableHtml({ columns, rows, …, fit })` / `tableToolbarHtml({ … })` | 页面不许手写表格骨架；工具栏 + 表体 + 分页的完整表格用 `dataTableHtml`。键值表（属性 / 开关这类两三列的短表）传 `fit: true` 去掉 1000px 最小宽度，否则会在分栏右栏、窄卡片里溢出并被硬切 |
+| `table` | `tableHtml(columns, rows)` / `dataTableHtml({ columns, rows, …, fit })` / `tableToolbarHtml({ … })` | 页面不许手写表格骨架；工具栏 + 表体 + 分页的完整表格用 `dataTableHtml`。键值表（属性 / 开关这类两三列的短表）传 `fit: true` 去掉 1000px 最小宽度，否则会在分栏右栏、窄卡片里溢出并被硬切。卡片墙（`.tile-list`）要分页时用导出的 `pagerHtml(page, pages)` + `bindPager(nav, { page, pages, onPage })`，与表格共用同一套 `.pager` 样式，页面不另写分页标记 |
 | `tabs` | `tabsHtml({ items, active, attr, compact, label, id, className })` / `initTabs(container, { attr, panelAttr, panels, persist, onChange, panelOf })` | 页内分段标签的唯一实现：标签条 + 面板显隐 + 可选的 `localStorage` 记忆。`items` 里给 `count` 就渲染计数槽，之后用 `setCount(id, n)` 更新；多个标签共用一块面板时传 `panelOf(id)` 映射面板名（分栏共用候选列表的页面）。键盘 Home/End/左右箭头换焦，`select(id)` 同时同步 `aria-selected` 与 `tabindex`。页面不再手写 `.page-tabs` 标记或自己绑点击 |
 | `detail-head` | `detailHeadHtml({ title, code, meta, badges, backLabel })` | 二级页页头：返回按钮（`data-detail-back`，点击由页面的事件委托接住）+ 标题 + 可选的 `code` 次级标识 + 一行说明 + 右侧徽标。`title` / `code` / `backLabel` 由组件转义，`meta` 与 `badges` 是已渲染的片段（调用方转义）。样式 `components/detail-head/detail-head.css` 写 `grid-column: 1 / -1`，直接放进 `display:contents` 的二级页外壳即可；现在它放在 `detail-panel` 大卡里，那条网格声明在卡内不再生效（卡不是网格容器）；平台详情与插件详情共用 |
 | `key-value` | `keyValueHtml({ rows, columns })` | 键值网格：把两三列、行数又少的「属性 / 值」表格摊成「两对一行」（`columns` 可 1–3）。值可以是 HTML 片段（标签、代码、补充说明），调用方转义；一行放不下就只开一对（`columns: 1`），长值给 row 加 `wide` 独占整行。**短属性优先用它，不要用 `dataTableHtml`**——两列表格会一屏只放十行、剩下都是留白，还给人「这是可排序数据集」的错觉 |
@@ -272,7 +272,7 @@ tileHtml({ id, title, icon, badges, description, tags, error, actions, body, int
 
 | 门禁 | 覆盖什么 |
 | --- | --- |
-| `node scripts/test-console-static.mjs` | 结构约定：页面必须用 `tableHtml`、不许手写 `className='meta ok\|err'`、组件导出齐全、`input.search-box` 唯一定义、页面搜索框带 `type` |
+| `node scripts/test-console-static.mjs` | 结构约定：页面必须用 `tableHtml`、不许手写 `className='meta ok\|err'`、组件导出齐全、`input.search-box` 唯一定义、页面搜索框带 `type`；市场面板不许出现分类枚举表、分页必须复用 `pagerHtml` |
 | `PLAYWRIGHT_MODULE=playwright-core npm run test:console-ui` | 浏览器回归：点得动、请求发得出、29 条写载荷契约基线、几何与分页、移动端无横向溢出 |
 | `npm run test:audit` | 全量脚本回归（提交前必跑） |
 | 截图 | 视觉一致性：`sessions` / `platforms` / `persona` / `overview` 三档（1440 / 1180 / 760） |
@@ -307,9 +307,9 @@ tileHtml({ id, title, icon, badges, description, tags, error, actions, body, int
 
 ---
 
-## 9. Agent 平台 / 预设 / 权限的界面口径
+## 9. Agent 平台 / 预设 / 权限 / 扩展页的界面口径
 
-这四块界面共用一条规矩：**值从哪来写清、写口只有一个**。三条轴与存储分层见
+这些界面共用一条规矩：**值从哪来写清、写口只有一个**。三条轴与存储分层见
 [PROFILES_MODEL.md](./PROFILES_MODEL.md) §1.1 / §1.2，权限条目透传与守卫见
 [PRESET_PERMISSION_MODEL.md](./PERMISSION_PRESET_MODEL.md) §三 / §四。
 
@@ -326,6 +326,7 @@ tileHtml({ id, title, icon, badges, description, tags, error, actions, body, int
 | 会话详情›显示名 | `GET /api/sessions` 的 `displayName` / `health` | `POST /api/session/rename`（唯一写口） | 列表行「重命名」按钮打开弹窗（没有 `sessionId` 时置灰）；它同时改对端标题与档案 `displayName`，详情头部只读。`PATCH /profile` 收到 `displayName` 一律 400 |
 | 运行总览›指标格「用户平台」 | 注册表快照（`listPlatforms('user')` 的 `inboundState`） | 无（只读） | 格子里是**已连接的用户侧平台条数**，不是某个平台名：判据是每条实例的入站结论 `inboundState.state === 'open'`（真的在收），不是「默认出站实例是哪个」。`title` 写「x / y 条用户实例已接管：名称」，不让一个数字没有分母；注册表未就绪时写 `—`。副行仍是上游健康摘要（`#metricUpstream`） |
 | 全局配置›权限条目 | `GET /api/config/permission`（`options` 条目清单 + `default`） | `POST /api/config/permission` | 选项就是执行体权限目录（`permissionPresets.catalog()`）给的条目名，桥接不自建等级表；写口径只有 `default` 一项，没有总开关、没有限时授权。目录不可用时保留原值并标「目录不可用」，不静默清空 |
+| 插件页（已安装 / 市场） | 已安装 `GET /api/plugins`；源清单 `GET /api/plugins/market/sources`；市场 `GET /api/plugins/market?source=`；条目详情 `GET /api/plugins/market/detail?source=&name=` | `POST /api/plugins/<id>/<enable\|disable\|reload>`、`DELETE /api/plugins/<id>`、`POST /api/plugins/install`（zip 或 `{path}`）、`POST /api/plugins/reload`、`POST /api/plugins/market/install {url}`、`GET\|POST /api/plugins/<id>/update` | 「已安装 / 市场」是**同一张卡里的两个页内标签**（`tabsHtml` + `initTabs`），不写 hash——`market` 与插件 id 同名，会撞 `#plugins/<id>` 子路由。两个标签共用一条工具栏与同一套卡片墙：已安装 = 刷新 + 搜索 + 计数，市场 = 搜索 + 分类 + 排序 + 计数；**分类与排序只用索引里真实出现过的值**，源里没有分类就整个下拉不出现，不写死枚举。两者都用 `.tile-list` 排卡片，超过一页才出 `.pager`（复用 `pagerHtml`）。插件只有一种二级页 `#plugins/<id>`，已安装卡片与市场条目进的是同一个：市场来源的条目在详情头多一行「市场：<源> · <版本>」与安装 / 更新按钮，其余版面完全一致 |
 
 三条落地细节：
 

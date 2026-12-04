@@ -139,7 +139,7 @@
 
 | 文档 | 说明 | 更新 |
 | --- | --- | --- |
-| [仓库目录地图](<spec/FOLDER_MAP.md>) | 一句话说明每个顶层目录干什么、scripts/ 里的命名约定是什么、哪些脚本像是过期的一次性产物。 | 2026-12-03 |
+| [仓库目录地图](<spec/FOLDER_MAP.md>) | 一句话说明每个顶层目录干什么、scripts/ 里的命名约定是什么、哪些脚本像是过期的一次性产物。 | 2026-12-04 |
 
 ### 开发
 
@@ -153,7 +153,7 @@
 | --- | --- | --- |
 | [控制台：结构、组件与门禁](<spec/CONSOLE.md>) | 改 public/console/ 前先读本文。 | 2026-12-04 |
 | [桥接插件内核](<spec/PLUGIN_KERNEL.md>) | 插件是跑在桥接进程里的 .mjs 模块，只能通过 ctx 触碰桥接，不能访问 MCP、DSH 或 src/ 里的内部对象。 | 2026-12-04 |
-| [插件市场：数据、接口与语义](<spec/PLUGIN_MARKET.md>) | 本文是阶段③ 的现行契约。 | 2026-12-04 |
+| [插件市场契约](<spec/PLUGIN_MARKET.md>) | 插件市场是「索引 + 安装」两件事：索引是一份静态 JSON，任何第三方都能自己生成、自己托管；控制台只负责把某个源的索引读出来给人看，并把选中的条目装成本… | 2026-12-04 |
 | [配置模型：三条轴与存储分层](<spec/PROFILES_MODEL.md>) | 文中的字段名与文件路径都可在仓库里核对，语义争议以代码为准。 | 2026-12-03 |
 | [提问：并入请求总线](<spec/QUESTIONS.md>) | 本文是「提问」子系统的规格，已按 §11 落地（2026-11-29）。 | 2026-12-01 |
 
@@ -163,7 +163,7 @@
 | --- | --- | --- |
 | [新增用户平台](<guides/ADD_USER_PLATFORM.md>) | 对称于 Agent 侧（profiles/agent-platforms/<id>/ + src/agent-side/）。 | 2026-12-01 |
 | [owner 私聊管理通道](<guides/ADMIN_CHANNEL.md>) | 代码：src/admin/owner-commands.js（命令解析与 /admin 帮助文本）· src/admin/admins.mjs（owner … | 2026-12-01 |
-| [配置说明](<guides/CONFIGURATION.md>) | 0.4.2 口径：行为预设层已整层删除（档案列表、克隆、usedBy、备份目录、条目级 defaultBehavior 都不存在了）。 | 2026-12-03 |
+| [配置说明](<guides/CONFIGURATION.md>) | 0.4.2 口径：行为预设层已整层删除（档案列表、克隆、usedBy、备份目录、条目级 defaultBehavior 都不存在了）。 | 2026-12-04 |
 | [控制台离线预览与回归测试](<guides/CONSOLE-UI-TESTING.md>) | 这些脚本只读取控制台 HTML，使用内存中的演示数据模拟 API。 | 2026-12-01 |
 | [人际连续性：跨群认人、人物记忆、入群感知、跨群协作](<guides/CONTINUITY.md>) | 代码：src/social/people.js（人物库）· src/social/memory-policy.js（可见性过滤）· | 2026-12-01 |
 | [控制中心（v0.4.0）：一个网页管理桥接、接口平台与 SnowLuma](<guides/CONTROL_CENTER.md>) | 页面布局已更新（v1.0.0 起）：顶部有两个大标签「桥接」「接口平台」，切换只改变显示，不会启动、停止或重连任何模块； | 2026-12-01 |
@@ -265,8 +265,8 @@
 | [阶段②：把记忆与黑话从内核剥离为插件](<design/PLUGIN_EXTRACTION.md>) | 0.5.0 路线第二段。 | 2026-12-04 |
 | [阶段② 实施规格：记忆与黑话插件化](<design/PLUGIN_EXTRACTION_SPEC.md>) | 本规格是实施时的唯一判据：实现与本文不一致时，先改文档再改码。 | 2026-12-04 |
 | [阶段② 任务清单与偏差记录](<design/PLUGIN_EXTRACTION_TASKS.md>) | 每批独立提交，改完一批再开下一批；每批的「验收」全部通过才算完成。 | 2026-12-04 |
-| [插件市场](<design/PLUGIN_MARKET.md>) | 本文只谈市场本身：索引从哪来、装到哪、界面怎么放、AI 能做什么。 | 2026-12-04 |
-| [插件市场：任务清单与偏差记录](<design/PLUGIN_MARKET_TASKS.md>) | 当前状态：方案与规格已写，代码未动。 | 2026-12-04 |
+| [插件市场](<design/PLUGIN_MARKET.md>) | 设计过程稿：解释 spec/PLUGIN_MARKET.md 那份契约为什么这么定。 | 2026-12-04 |
+| [插件市场：任务清单](<design/PLUGIN_MARKET_TASKS.md>) | 排期与验收口径。 | 2026-12-04 |
 | [插件系统重构](<design/PLUGIN_SYSTEM_REFACTOR.md>) | 把插件包定死成一份 v2 契约——清单四个包内文件指针、一张权限表、一条目录标准、一份数据落点——让 0.5.0 的后续两步只写插件、只加数据，不再回头改内… | 2026-12-03 |
 | [插件系统 v2 实施规格](<design/PLUGIN_SYSTEM_SPEC.md>) | 定位：把 PLUGIN_SYSTEM_REFACTOR.md 的决策翻译成可以直接照着写代码的契约。 | 2026-12-03 |
 | [插件系统 v2 执行清单与偏差记录](<design/PLUGIN_SYSTEM_TASKS.md>) | 执行规则：一批做完、验收通过、跑完门禁，再开下一批；批内可以连续改，跨批不并行。 | 2026-12-02 |

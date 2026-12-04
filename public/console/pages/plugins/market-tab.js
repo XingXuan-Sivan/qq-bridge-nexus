@@ -193,7 +193,7 @@ function renderToolbar() {
     search: entries.length ? { id: 'marketSearch', placeholder: '搜索名称、作者或标签…', value: view.query } : undefined,
     meta: '共 0 个插件',
     metaId: 'marketMeta',
-    actions: '<button class="btn" type="button" data-market-sources>索引源</button><button class="btn" type="button" data-market-link>通过链接安装</button>',
+    actions: '<button class="btn" type="button" data-market-sources>索引源</button><button class="btn primary" type="button" data-market-link>通过链接安装</button>',
   });
 }
 
@@ -347,7 +347,7 @@ function openLinkInstall() {
     shell.innerHTML = modalHtml({
       id: LINK_MODAL,
       title: '通过链接安装',
-      body: `<div class="meta">支持 zip 直链、<code>owner/repo</code>，以及 GitHub 的 <code>tree/&lt;分支&gt;/&lt;子目录&gt;</code> 地址。</div>
+      body: `<div class="meta">插件地址：支持 zip 直链、<code>owner/repo</code>，以及 GitHub 的 <code>tree/&lt;分支&gt;/&lt;子目录&gt;</code> 地址。</div>
         <div id="${LINK_FIELDS}"></div>`,
       footer: '<span class="modal-status" id="marketLinkMsg"></span>'
         + '<button class="btn" type="button" data-modal-close>取消</button>'
@@ -357,7 +357,7 @@ function openLinkInstall() {
     document.body.appendChild(node);
     wireModal(node);
     renderFields(node.querySelector(`#${LINK_FIELDS}`), [
-      { type: 'text', name: 'marketLinkInput', label: '插件地址', placeholder: 'https://example.com/plugin.zip 或 owner/repo' },
+      { type: 'text', name: 'marketLinkInput', placeholder: 'https://example.com/plugin.zip 或 owner/repo' },
     ], { columns: 1 });
     return node;
   })();

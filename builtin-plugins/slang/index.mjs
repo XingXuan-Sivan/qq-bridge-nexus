@@ -66,6 +66,7 @@ function publicEntry(entry) {
     example: entry.example ?? '',
     risk: entry.risk ?? '',
     sources: Array.isArray(entry.sources) ? entry.sources : [],
+    evidence: Array.isArray(entry.evidence) ? entry.evidence : [],
     status: entry.status,
     source: entry.source ?? '',
     count: entry.count ?? 1,

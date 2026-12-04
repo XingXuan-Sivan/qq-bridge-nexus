@@ -348,7 +348,7 @@ function openLinkInstall() {
       id: LINK_MODAL,
       title: '通过链接安装',
       body: `<div class="meta">插件地址：支持 zip 直链、<code>owner/repo</code>，以及 GitHub 的 <code>tree/&lt;分支&gt;/&lt;子目录&gt;</code> 地址。</div>
-        <div id="${LINK_FIELDS}"></div>`,
+        <div id="${LINK_FIELDS}" class="u-mt-12"></div>`,
       footer: '<span class="modal-status" id="marketLinkMsg"></span>'
         + '<button class="btn" type="button" data-modal-close>取消</button>'
         + '<button class="btn primary" type="button" data-market-link-submit>安装</button>',

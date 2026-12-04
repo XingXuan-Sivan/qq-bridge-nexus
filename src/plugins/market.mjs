@@ -261,7 +261,7 @@ function writeDiskCache(stateDir, url, index) {
  * @param {object} deps
  * @param {string} deps.stateDir 运行数据根（缓存落 stateDir/plugins/market）
  * @param {() => object} deps.getConfig 取当前插件配置（`plugins.market` 在里面）
- * @param {string} [deps.coreVersion] 桥接版本，用来判 `minCoreVersion`
+ * @param {string} [deps.coreVersion] 桥接版本，用来判条目的 `coreVersion` 区间
  * @param {Function} [deps.fetch] 取网络的实现
  * @param {(id: string) => object | null} [deps.installedOf] 已安装查询：返回 `{version, enabled}` 或 null
  * @param {(id: string) => object | null} [deps.originOf] 安装来源查询

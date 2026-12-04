@@ -7,6 +7,27 @@
   margin-top:8px
 }
 
+/* 自定义标签只占一行：放不下时 fitTiles() 把溢出的收成「+n」，所以这里不回绕。 */
+.tile [data-tile-tags] {
+  flex-wrap:nowrap;
+  min-width:0;
+  max-width:100%;
+  overflow:hidden
+}
+
+/* 标签本身是可伸缩的 inline-block：不锁住宽度就会被 flex 压扁而不是溢出，行内收不起「+n」。 */
+.tile [data-tile-tags] > .tag {
+  flex:none
+}
+
+/* 介绍固定两行：完整文本由 fitTiles() 补到 title 上，悬停看全文。 */
+.tile-desc {
+  display:-webkit-box;
+  -webkit-line-clamp:2;
+  -webkit-box-orient:vertical;
+  overflow:hidden
+}
+
 .tile--interactive {
   cursor:pointer
 }
@@ -30,6 +51,7 @@
 .tile {
   display:flex;
   flex-direction:column;
+  min-width:0;
   gap:5px;
   align-items:flex-start;
   text-align:left;

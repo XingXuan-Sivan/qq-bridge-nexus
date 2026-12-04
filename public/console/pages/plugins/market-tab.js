@@ -9,9 +9,9 @@ import { alertHtml } from '../../components/alert/alert.js';
 import { cardHtml } from '../../components/card/card.js';
 import { closeModal, modalHtml, openModal, wireModal } from '../../components/modal/modal.js';
 import { pagerHtml, tableToolbarHtml } from '../../components/table/table.js';
-import { tag, tagRow } from '../../components/tag/tag.js';
+import { tag } from '../../components/tag/tag.js';
 import { builtinIconHtml } from '../../components/icon/icon.js';
-import { tileHtml } from '../../components/tile/tile.js';
+import { fitTiles, tileHtml } from '../../components/tile/tile.js';
 import { renderFields } from '../../components/form/form.js';
 
 const PAGE_SIZE = 12;
@@ -209,12 +209,35 @@ function sorted(list) {
   return out;
 }
 
-function downloadText(count) {
+/** 收集数：跟下载量一样，没有就整段不写。 */
+function starsText(count) {
   if (!Number.isFinite(count)) return '';
-  return count >= 10000 ? `${(count / 10000).toFixed(1)} 万次下载` : `${count} 次下载`;
+  return `★${count}`;
 }
 
-/** 一张市场卡片：图标、名称、版本与安装状态、作者与下载量、说明、分类与标签、动作。 */
+/** 下载数：过万折成「1.2 万」。 */
+function downloadsText(count) {
+  if (!Number.isFinite(count)) return '';
+  return count >= 10000 ? `⤓${(count / 10000).toFixed(1)}万` : `⤓${count}`;
+}
+
+/** 平台与桥接版本：与插件卡同一套说法，两页的卡片才对得上。 */
+function factsOf(entry) {
+  const platforms = entry.platforms || [];
+  // all 与「没写」一样表示全平台：这两种情况都说「所有平台」，别写成「支持 1 个平台」。
+  const anywhere = !platforms.length || platforms.includes('all');
+  const platform = anywhere
+    ? tag('所有平台', { title: '清单没有限制平台' })
+    : tag(platforms.length === 1 ? platforms[0] : `支持 ${platforms.length} 个平台`, {
+      title: platforms.length === 1 ? '只在这个平台上生效' : platforms.join('、'),
+    });
+  const core = entry.coreVersion
+    ? tag(`桥接 ${entry.coreVersion}`, { title: '要求这个区间的桥接版本' })
+    : tag('所有桥接版本', { title: '清单没有限制桥接版本' });
+  return [platform, core];
+}
+
+/** 一张市场卡片：与插件卡同构，多一行作者与收藏/下载。 */
 function entryCardHtml(entry) {
   const installed = entry.installed ?? null;
   const actions = [];
@@ -222,22 +245,21 @@ function entryCardHtml(entry) {
     actions.push(`<button class="btn small primary" type="button" data-market-install="${esc(entry.name)}">安装</button>`);
   } else {
     if (entry.updateAvailable) actions.push(`<button class="btn small" type="button" data-market-update="${esc(entry.name)}">更新</button>`);
-    actions.push(`<button class="btn small" type="button" data-market-open="${esc(entry.name)}">打开</button>`);
+    actions.push(`<button class="btn small" type="button" data-market-open="${esc(entry.name)}">详情</button>`);
   }
   const badges = [tag(`v${entry.version}`, { type: 'primary' })];
-  if (installed) badges.push(tag('已安装', { type: 'ok' }));
-  if (entry.updateAvailable) badges.push(tag('有更新', { type: 'warn' }));
+  if (installed) badges.push(tag('已安装', { type: 'success' }));
+  if (entry.updateAvailable) badges.push(tag('有更新', { type: 'warning' }));
+  const facts = [starsText(entry.stars), downloadsText(entry.downloads)].filter(Boolean).join(' · ');
   return tileHtml({
     id: entry.name,
     title: entry.title || entry.name,
     icon: entry.icon ? { src: entry.icon } : null,
     badges,
-    meta: [entry.author, downloadText(entry.downloads)].filter(Boolean).join(' · '),
+    meta: [entry.author, facts].filter(Boolean).join(' · '),
     description: entry.description || '',
-    tagRows: [
-      tagRow(entry.category ? [entry.category] : [], { type: 'primary' }),
-      tagRow(entry.tags || []),
-    ],
+    tags: [...(entry.category ? [entry.category] : []), ...(entry.tags || [])],
+    facts: factsOf(entry),
     actions: actions.join(''),
     interactive: true,
   });
@@ -267,6 +289,8 @@ function renderList() {
     ? `<div class="table-footer"><nav class="pager" role="navigation" aria-label="市场分页">${pagerHtml(view.page, pages)}</nav></div>`
     : '';
   body.innerHTML = stale + listHtml + pagerHtmlBlock;
+  // 介绍两行、标签一行都靠实测宽度收：渲染完再量一次。
+  fitTiles(body);
 }
 
 // ── 动作 ────────────────────────────────────────────────────────────────────

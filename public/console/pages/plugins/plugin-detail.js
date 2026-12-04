@@ -75,6 +75,9 @@ function factsRows(item) {
     ['状态', pluginStatusTag(item.status)],
     ['版本', item.version ? `<code>${esc(item.version)}</code>` : '<span class="meta">—</span>'],
     ['标签', tagsOf(item.tags)],
+    // 平台与桥接版本是清单声明的适用范围：没写就是全都适用。
+    ['平台', (item.platforms ?? []).length ? tagsOf(item.platforms) : '<span class="meta">所有平台</span>'],
+    ['桥接版本', item.coreVersion ? `<code>${esc(item.coreVersion)}</code>` : '<span class="meta">所有桥接版本</span>'],
     ['权限', tagsOf(item.permissions)],
     ['钩子', tagsOf(item.hooks)],
     ['命令', tagsOf(item.commands)],

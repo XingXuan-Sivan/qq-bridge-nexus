@@ -62,11 +62,11 @@
 
 - [x] `market/sources.json`：本仓 `soulkit` 一条，含 `title` / `description` / `category` / `tags` 覆盖
 - [x] `scripts/market-index.mjs`：拉 `plugin.json` → 校验 id/版本 → 选最新 Release 的 `*.zip` → 取 `download_count` / `published_at` → 按 name 排序写 `index.json`；`--dry-run` 只打印
-- [ ] `market/index.json`：等 `dev` 推送后跑一次生成再随清单提交（当前为空文件，页面用空态文案说明来源）
+- [x] `market/index.json`：默认源已经指向 `XingXuan-Sivan/qq-bridge-soulkit` 的 Release，条目由 `npm run market:index` 生成并随清单提交
 - [x] `scripts/test-market-index.mjs`：正常合成、三类跳过、给了 zip 不打 Release、描述截断与 tags 去重、无 `directory` 落仓库根
 - [x] `package.json`：`"market:index": "node scripts/market-index.mjs"`
 
-验收：`npm run market:index` 后 `market/index.json` 非空且 `plugins.length ≥ 1`；再跑一次 `git diff --exit-code market/index.json` 无改动（幂等）。**待 `dev` 推送后补跑。**
+验收：`npm run market:index` 后 `market/index.json` 非空且 `plugins.length ≥ 1`；再跑一次 `git diff --exit-code market/index.json` 无改动（幂等）。
 
 ### B4 前端
 
@@ -88,6 +88,19 @@
 - [x] 冷启动日志检查：新增与改写文件里没有「兼容 / 迁移 / 回退 / legacy」字样
 - [x] 交付说明：新增配置键 `plugins.market.{indexes,active,tools}`；新增接口 `GET|POST /api/plugins/market/indexes`，删除 `POST /api/plugins/install`；默认源在 `config.mjs` 的 `defaultConfig()`；升级方式 = 无需迁移，旧配置缺 `market` 段按默认值补齐
 
+### B6 卡片统一与声明式适用范围
+
+- [x] 清单新增 `platforms` / `coreVersion`（区间语义），内核 `summarize()` 透出
+- [x] 索引生成读清单的平台与区间，条目带 `platforms` / `coreVersion` / `stars`
+- [x] `tileHtml` 支持 `tags`（单行，按宽度收 `+n`）与 `facts`（平台 / 桥接版本），组件的 resize 自己兜
+- [x] 插件卡与市场卡同构；权限、命令、注入块撤到详情「基本信息」
+- [x] 插件卡：版本徽标在有更新时变金色 `↑ vX` 并可就地升级；有自带界面时多一个「界面」
+- [x] 市场卡：作者 · ★ · ⤓ 一行；已装且有更新时给「更新」，原「打开」改「详情」
+- [x] 本地多状态测试市场 `npm run market:dev`（五条源，含可升级与无星数条目）
+- [x] 详情页「基本信息」新增「平台」「桥接版本」两行
+
+验收：`test:plugin`、`test-audit`、`test-console-static`、`test-console-page-css`、`docs:index:check` 全绿。
+
 ## 3 偏差记录
 
 | 编号 | 偏差 | 结论 |
@@ -104,3 +117,7 @@
 | D-10 | 安装入口曾有三条（上传 zip / 本地目录 / 市场） | 只留市场按索引或地址取 zip；内核 `doInstall({buffer, name, origin})` 同步收窄，安装卡与 `POST /api/plugins/install` 整条删除 |
 | D-11 | 运行设置占一张卡、开关散在页面上 | 收进「插件设置」弹窗（结构对齐会话详情弹窗），页面上只留一张插件清单卡 |
 | D-12 | 插件详情是上下两张卡 | 改成与平台详情同构的单卡：页头、标签条与正文同在一张卡里 |
+| D-13 | 插件卡上并列权限标签与命令/注入块计数 | 卡片只留自定义标签与适用范围行，计数进详情「基本信息」 |
+| D-14 | 清单用 `minCoreVersion` 表达最低版本 | 改成 `coreVersion` 区间（如 `>=0.5.0,<1.0.0`），与参考项目同语义 |
+| D-15 | 清单无法声明平台与桥接版本 | 加 `platforms`（0–8 个通道 id，不写=所有平台）与 `coreVersion`（不写=所有版本）；不匹配只提示、不禁装 |
+| D-16 | 标签按数量折叠（超过 3 个折 `+n`） | 改成按实际宽度收尾，由 `tile` 组件统一处理，页面不再各写一套 |

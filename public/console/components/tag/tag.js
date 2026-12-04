@@ -16,7 +16,10 @@ function escapeText(value) {
 
 /**
  * @param {string} text
- * @param {{ type?: 'default'|'primary'|'success'|'warning'|'danger'|'info', size?: ''|'sm', title?: string }} [options]
+ * @param {{
+ *   type?: 'default'|'primary'|'success'|'warning'|'danger'|'info',
+ *   size?: ''|'sm', title?: string, attrs?: Record<string, string>
+ * }} [options]
  */
 export function tagRow(names, { type = 'default', limit = 3 } = {}) {
   const list = (names || []).filter(Boolean).map(String);
@@ -28,11 +31,15 @@ export function tagRow(names, { type = 'default', limit = 3 } = {}) {
   return head;
 }
 
-export function tag(text, { type = 'default', size = '', title = '' } = {}) {
+export function tag(text, { type = 'default', size = '', title = '', attrs = {} } = {}) {
   const safeType = TYPES.has(type) ? type : 'default';
   const classes = ['tag'];
   if (safeType !== 'default') classes.push(`tag--${safeType}`);
   if (size === 'sm') classes.push('tag--sm');
   const titleAttr = title ? ` title="${escapeAttr(title)}"` : '';
-  return `<span class="${classes.join(' ')}"${titleAttr}>${escapeText(text)}</span>`;
+  // 附加属性给调用方做钩子（例如按宽度折叠时要用 data-* 认人），不参与样式。
+  const extra = Object.entries(attrs)
+    .map(([key, value]) => (value === '' ? ` ${key}` : ` ${key}="${escapeAttr(value)}"`))
+    .join('');
+  return `<span class="${classes.join(' ')}"${titleAttr}${extra}>${escapeText(text)}</span>`;
 }

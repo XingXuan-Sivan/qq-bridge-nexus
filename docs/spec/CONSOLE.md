@@ -211,13 +211,17 @@ hydrateIcons(root) / observeIcons()                     // 内联 svg 与动态�
 ### 4.7 卡片 `tile`
 
 ```js
-tileHtml({ id, title, icon, badges, description, tags, error, actions, body, interactive, className })
+tileHtml({ id, title, icon, badges, meta, description, tags, facts, error, actions, body, interactive, className })
 ```
 
-- `badges` / `tags` / `actions` 是 HTML 片段（调用方转义文本）。
+- `badges` / `actions` 是 HTML 片段（调用方转义文本）。
+- `meta` 是来源信息行（作者、星数、下载量这类一句话补充），渲染在介绍之上；`facts` 是适用范围信息（平台、桥接版本这类），字符串或数组都给，渲染在自定义标签下面，两处都复用 `.meta` / `.tile-tags` 的既有样式。
+- `tags` 是字符串数组，卡片只给一行：放不下时由 `fitTiles` 在行尾收成 `+n`（悬停列出被收起的标签），页面不写折叠逻辑。
+- `description` 固定两行、超出省略；`fitTiles` 量出溢出时补 `title`，悬停看全文。
 - `icon` 是 `{ glyph | src | svg | font, tone }`（`tone` = `accent`/`ok`/`warn`/`danger`），交给 `components/icon` 组件渲染；**不传也渲染图标位**，内容取标题首字（弱化一档）。这样 DOM 结构不因有无自定义图标而分叉，作者将来补图标只需传参。
 - 给了 `body` 就不再输出默认的标题/描述/标签行（此时图标也由调用方自己放）。
 - `interactive: true` 让整张卡可点：输出 `role="button"` + `tabindex="0"`，配合页面的点击委托（排除卡内的 `button` / `a`）与 `Enter` / 空格键进二级页。平台清单与插件清单就是这么用的。
+- 渲染完调一次 `fitTiles(root)`（`import { fitTiles } from '../../components/tile/tile.js'`）：介绍的两行截断提示与标签行的 `+n` 都在这一步算；组件自己监听视口变化重测，页面不再各写 `resize`。
 - 插件页、人格页与平台清单的列表都用它，样式 `.tile` / `.tile-head` / `.tile-head-body` / `.tile-actions` 共享（均在 `components/tile/tile.css`）；图标位本身是 `components/icon` 的 `lg` 档带框图标块。
 
 ### 4.8 其它

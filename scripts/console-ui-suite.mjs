@@ -561,6 +561,8 @@ try {
     await openPlatform('user:qq');
     await page.click('[data-platform-tab="scheduling"]');
     await page.waitForSelector('#platformSchedulingHost #schedForm', { timeout: 5000 });
+    // 面板先读接口再建表单：等预设下拉真的画出来，避免抓到「读取平台调度…」占位。
+    await page.waitForSelector('#platformSchedulingHost #schedPreset', { timeout: 5000 });
     // 预设下拉三选一：两套预设 + 自定义；生效预设由后端按当前值算出来下发。
     assert.equal(await page.locator('#schedPreset').count(), 1, '调度页有档位下拉');
     const options = await page.$$eval('#schedPreset option', (nodes) => nodes.map((n) => n.value.toLowerCase()));

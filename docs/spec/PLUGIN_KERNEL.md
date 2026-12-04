@@ -131,7 +131,7 @@ builtin-plugins/<id>/          # 或 plugins/<id>/
 
 ## 8 控制台
 
-- 列表：`GET /api/plugins`（含 `id/name/version/status/icon/tags/builtin/hasDetail/console/menus/hooks/...`）。
+- 列表：`GET /api/plugins`（含 `id/name/version/status/icon/tags/platforms/coreVersion/builtin/hasDetail/console/menus/hooks/...`）。
 - 详情：`GET /api/plugins/:id`；说明文档原文 `GET /api/plugins/:id/detail`。
 - 包内资源：`GET /api/plugins/:id/asset?path=<相对路径>`，只发白名单扩展名。
 - 插件页面：`/console-ext/<id>/<files.console>`，插件接口 `/plugin-api/<id>/*`。

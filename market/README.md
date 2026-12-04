@@ -20,13 +20,11 @@
   "plugins": [
     {
       "name": "soulkit",
-      "repo": "XingXuan-Sivan/qq-bridge-nexus",
-      "ref": "dev",
-      "directory": "plugins/soulkit",
-      "title": "SoulKit 人格包",
-      "description": "把人格卡、语气与示例对话打包成一个插件。",
+      "repo": "XingXuan-Sivan/qq-bridge-soulkit",
+      "title": "soulkit 人格与记忆",
+      "description": "把 soulkit 的人格卡接成桥接的人格来源，并把检索到的记忆注入唤醒、把会话写回 soulkit。",
       "category": "人格",
-      "tags": ["persona", "prompt"]
+      "tags": ["soulkit", "人格", "记忆"]
     }
   ]
 }
@@ -37,6 +35,7 @@
 - `ref`：可选，分支 / 标签 / 提交。省略时用仓库默认分支。
 - `directory`：可选，插件在仓库里的子目录。省略时仓库根就是插件根。
 - `title` / `description` / `category` / `tags`：可选，覆盖上游清单里的同名字段。**`category` 是自由文本**，写什么由你定（写「人格」「tools」「乱七八糟」都行），系统不会校验取值，也不会假定有哪些分类。
+- `platforms` / `coreVersion`：不在这里写，直接从插件清单读；清单声明的是适用范围，不写表示所有平台、所有桥接版本。
 - `zip`：可选，直接指定下载地址。给了它就不再从 Release 里找。
 
 ## 生成

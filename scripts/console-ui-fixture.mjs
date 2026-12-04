@@ -1012,9 +1012,9 @@ export async function startConsoleFixture({ port = 0, original = false, htmlPath
     ],
     active: 'http://127.0.0.1:3899/index.json',
     entries: [
-      { name: 'memory-boost', title: '记忆增强', description: '把长期记忆按主题聚成卡片，唤醒时按需注入。', author: 'demo', version: '1.2.0', category: '记忆', tags: ['memory', '长期记忆', '主题'], downloads: 1280, publishedAt: '2026-11-20T00:00:00.000Z', repository: { url: 'https://github.com/demo/memory-boost' }, download: 'https://example.com/memory-boost.zip' },
-      { name: 'tool-box', title: '小工具箱', description: '补几个常用小工具：取色、算日差、查拼音。', author: 'demo', version: '0.4.1', category: '工具', tags: ['toolbox'], downloads: 64, publishedAt: '2026-11-02T00:00:00.000Z', repository: { url: 'https://github.com/demo/tool-box' }, download: 'https://example.com/tool-box.zip' },
-      { name: 'demo-plugin', title: '演示插件', description: '离线预览用的假插件。', author: 'demo', version: '0.2.0', category: '其它', tags: ['demo'], downloads: 3, publishedAt: '2026-11-01T00:00:00.000Z', repository: { url: 'https://github.com/demo/demo-plugin' }, download: 'https://example.com/demo.zip' },
+      { name: 'memory-boost', title: '记忆增强', description: '把长期记忆按主题聚成卡片，唤醒时按需注入。', author: 'demo', version: '1.2.0', category: '记忆', tags: ['memory', '长期记忆', '主题'], stars: 128, downloads: 1280, publishedAt: '2026-11-20T00:00:00.000Z', repository: { url: 'https://github.com/demo/memory-boost' }, download: 'https://example.com/memory-boost.zip' },
+      { name: 'tool-box', title: '小工具箱', description: '补几个常用小工具：取色、算日差、查拼音。', author: 'demo', version: '0.4.1', category: '工具', tags: ['toolbox'], stars: 12, downloads: 64, platforms: ['qq', 'onebot'], coreVersion: '>=0.5.0', publishedAt: '2026-11-02T00:00:00.000Z', repository: { url: 'https://github.com/demo/tool-box' }, download: 'https://example.com/tool-box.zip' },
+      { name: 'demo-plugin', title: '演示插件', description: '离线预览用的假插件。', author: 'demo', version: '0.2.0', category: '其它', tags: ['demo'], stars: 3, downloads: 3, platforms: ['all'], coreVersion: '>=0.5.0,<1.0.0', publishedAt: '2026-11-01T00:00:00.000Z', repository: { url: 'https://github.com/demo/demo-plugin' }, download: 'https://example.com/demo.zip' },
     ],
   };
   const requests = [];
@@ -1075,6 +1075,10 @@ export async function startConsoleFixture({ port = 0, original = false, htmlPath
       const demoPlugin = {
         id: 'demo-plugin', name: '演示插件', version: '0.1.0', status: 'active',
         description: '离线预览用的假插件，不加载任何代码。',
+        tags: ['demo', 'preview'],
+        platforms: ['qq'],
+        coreVersion: '>=0.5.0,<1.0.0',
+        origin: { source: 'market', ref: 'https://example.com/demo.zip', remote: 'https://example.com/index.json', market: 'demo-plugin', version: '0.1.0' },
         permissions: ['state'], hooks: [], commands: [], blocks: [], personas: [], taskTypes: [],
         source: { dir: 'plugins/demo-plugin', main: 'index.mjs' },
         counters: { hookCalls: 1, hookErrors: 0, reloads: 0 },

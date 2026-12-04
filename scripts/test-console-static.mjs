@@ -544,9 +544,12 @@ const pluginFieldsJs = fs.readFileSync(path.join(ROOT, 'public', 'console', 'pag
 ok(!/pluginPersist|PERSIST_FIELDS/.test(pluginDetailJs + pluginFieldsJs)
   && !/api\/plugins\/settings/.test(pluginDetailJs),
   '插件配置页不再有单独的「启用状态」区块（启停本身就是配置态，自动落盘）');
-ok(/data-plugin-config="\$\{esc\(plugin\.id\)\}"[\s\S]{0,160}?\$\{toggle\}/.test(pluginsPageJs)
+const cardActions = pluginsPageJs.slice(pluginsPageJs.indexOf('const actions = ['), pluginsPageJs.indexOf("].join('')"));
+ok(cardActions.indexOf('data-plugin-console=') > -1
+  && cardActions.indexOf('data-plugin-console=') < cardActions.indexOf('data-plugin-config=')
+  && cardActions.indexOf('data-plugin-config=') < cardActions.indexOf('toggle,')
   && /class="btn small danger" data-plugin-action="uninstall"/.test(pluginsPageJs),
-  '清单卡片：配置排在启停之前，卸载用项目自带的红边危险按钮');
+  '清单卡片动作依次是 界面 / 配置 / 启停 / 重载 / 卸载，卸载用项目自带的红边危险按钮');
 ok(/openPlugin\(configButton\.dataset\.pluginConfig, 'config'\)/.test(pluginsPageJs),
   '卡片上的「配置」直接落到详情页的配置标签');
 ok(/data-plugin-state="disable"/.test(pluginDetailJs) && /data-plugin-state="reload"/.test(pluginDetailJs)

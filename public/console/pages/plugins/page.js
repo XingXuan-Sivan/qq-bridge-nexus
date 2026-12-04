@@ -8,7 +8,7 @@ import { esc, showConsoleToast } from '../../js/ui.js';
 import { getCurrentPage, onPageRefresh, onPageRoute, setConsolePage } from '../../js/router.js';
 import { cardHtml } from '../../components/card/card.js';
 import { tag } from '../../components/tag/tag.js';
-import { tileHtml } from '../../components/tile/tile.js';
+import { fitTiles, tileHtml } from '../../components/tile/tile.js';
 import { bindSwitches, renderFields } from '../../components/form/form.js';
 import { confirmBox } from '../../components/message-box/message-box.js';
 import { PLUGINS_FIELDS, pluginStatusTag } from './fields.js';
@@ -30,6 +30,8 @@ let searchQuery = '';
 
 // 市场条目的详情不是路由的一部分：从市场点进来时记下来源，深链刷新按已装插件处理。
 let marketEntry = null;
+// 插件 id → 市场里的新版本号：只有从市场装过、且源里有更新时才有条目。
+let pluginUpdates = new Map();
 let pluginsTabs = null;
 
 // 卡片外壳统一由 card 组件生成（page.html 只留 #pluginsHost 宿主）。
@@ -123,46 +125,87 @@ function paint({ sub = '', tab = '' } = {}) {
   });
 }
 
-// 一行最多放几张标签，其余收进「+n」；悬停看全量。
-const TAG_ROW_LIMIT = 3;
-
-function tagRow(names, { type = 'default' } = {}) {
-  const list = names.filter(Boolean).map(String);
-  if (!list.length) return [];
-  if (list.length <= TAG_ROW_LIMIT) return list.map((name) => tag(name, { type }));
-  const head = list.slice(0, TAG_ROW_LIMIT).map((name) => tag(name, { type }));
-  head.push(tag(`+${list.length - TAG_ROW_LIMIT}`, { title: list.slice(TAG_ROW_LIMIT).join('、') }));
-  return head;
+/** 版本标签：有更新时变金并带上箭头，点它就升级。 */
+function versionBadge(plugin) {
+  const latest = pluginUpdates.get(plugin.id);
+  if (!latest) return tag(`v${plugin.version || '—'}`, { type: 'primary' });
+  return tag(`↑ v${latest}`, {
+    type: 'warning',
+    title: `有新版本：v${plugin.version || '—'} → v${latest}，点击升级`,
+    attrs: { 'data-plugin-update': plugin.id },
+  });
 }
 
-/** 一张卡片：图标、名称、版本、状态、描述、分类/权限两行标签与动作。 */
+/** 平台与桥接版本：权限、命令、注入块都在详情页看，卡片上只留这两句。 */
+function factsOf(plugin) {
+  const platforms = plugin.platforms || [];
+  // all 与「没写」一样表示全平台：这两种情况都说「所有平台」，别写成「支持 1 个平台」。
+  const anywhere = !platforms.length || platforms.includes('all');
+  const platform = anywhere
+    ? tag('所有平台', { title: '清单没有限制平台' })
+    : tag(platforms.length === 1 ? platforms[0] : `支持 ${platforms.length} 个平台`, {
+      title: platforms.length === 1 ? '只在这个平台上生效' : platforms.join('、'),
+    });
+  const core = plugin.coreVersion
+    ? tag(`桥接 ${plugin.coreVersion}`, { title: '要求这个区间的桥接版本' })
+    : tag('所有桥接版本', { title: '清单没有限制桥接版本' });
+  return [platform, core];
+}
+
+/** 一张卡片：图标、名称、版本、状态、介绍、一行标签、平台与桥接版本、动作。 */
 function pluginCardHtml(plugin) {
-  const commands = (plugin.commands || []).length;
-  const blocks = (plugin.blocks || []).length;
   const toggle = plugin.status === 'active'
     ? `<button class="btn small" data-plugin-action="disable" data-plugin-id="${esc(plugin.id)}">停用</button>`
     : `<button class="btn small" data-plugin-action="enable" data-plugin-id="${esc(plugin.id)}">启用</button>`;
-  // 分类标签（清单里的 tags）与权限标签分开两行；命令/注入块只有非零时才出现。
-  const capability = [
-    ...(plugin.permissions || []),
-    ...(commands ? [`命令 ${commands}`] : []),
-    ...(blocks ? [`注入块 ${blocks}`] : []),
-  ];
+  const actions = [
+    plugin.console
+      ? `<button class="btn small" data-plugin-console="${esc(plugin.id)}" title="打开这个插件的界面">界面</button>`
+      : '',
+    `<button class="btn small" data-plugin-config="${esc(plugin.id)}" title="打开这个插件的配置标签页">配置</button>`,
+    toggle,
+    `<button class="btn small" data-plugin-action="reload" data-plugin-id="${esc(plugin.id)}">重载</button>`,
+    // 内置插件只读：不给卸载按钮，避免点出一个必然失败的请求。
+    plugin.builtin ? '' : `<button class="btn small danger" data-plugin-action="uninstall" data-plugin-id="${esc(plugin.id)}">卸载</button>`,
+  ].join('');
   return tileHtml({
     id: plugin.id,
     title: plugin.name || plugin.id,
     icon: plugin.icon ? { src: plugin.icon } : null,
-    badges: [pluginStatusTag(plugin.status), tag(`v${plugin.version || '—'}`, { type: 'primary' })],
+    badges: [pluginStatusTag(plugin.status), versionBadge(plugin)],
     description: plugin.description || '这个插件没有写说明。',
-    tagRows: [
-      tagRow(plugin.tags || [], { type: 'primary' }),
-      tagRow(capability),
-    ],
+    tags: plugin.tags || [],
+    facts: factsOf(plugin),
     error: plugin.error || '',
-    // 内置插件只读：不给卸载按钮，避免点出一个必然失败的请求。
-    actions: `<button class="btn small" data-plugin-config="${esc(plugin.id)}" title="打开这个插件的配置标签页">配置</button>${toggle}<button class="btn small" data-plugin-action="reload" data-plugin-id="${esc(plugin.id)}">重载</button>${plugin.builtin ? '' : `<button class="btn small danger" data-plugin-action="uninstall" data-plugin-id="${esc(plugin.id)}">卸载</button>`}`,
+    actions,
     interactive: true,
   });
+}
+
+/** 更新信息随清单一起取：没有从市场装过的插件就不可能有新版本，也就不用打这次请求。 */
+async function loadUpdates(plugins) {
+  pluginUpdates = new Map();
+  if (!plugins.some((plugin) => plugin.origin?.source === 'market')) return;
+  try {
+    const listing = await api('/api/plugins/market');
+    for (const item of listing?.entries ?? []) {
+      if (item.updateAvailable && item.version) pluginUpdates.set(item.name, item.version);
+    }
+  } catch {
+    // 没有配置索引源时本来就没有更新信息：卡片照常显示当前版本。
+  }
+}
+
+/** 点版本标签上的箭头就升级：装完重拉清单，卡片自己换成新版本。 */
+async function upgradePlugin(id, chip) {
+  chip.removeAttribute('data-plugin-update');
+  chip.textContent = '升级中…';
+  try {
+    const data = await api(`/api/plugins/${encodeURIComponent(id)}/update`, 'POST');
+    showConsoleToast(`已升级到 v${data?.to || '新版本'}`, 'success');
+  } catch (error) {
+    showConsoleToast(`升级失败：${error?.message || '未知错误'}`, 'danger');
+  }
+  refreshPlugins().catch(() => {});
 }
 
 /** 按搜索词过滤 id / 名称 / 标签，然后重画清单（卡片每次都重建，事件靠宿主的委托）。 */
@@ -184,6 +227,8 @@ function renderList() {
     return;
   }
   list.innerHTML = matched.map(pluginCardHtml).join('');
+  // 描述两行、标签一行都靠实测宽度收：渲染完再量一次。
+  fitTiles(list);
 }
 
 async function refreshPlugins() {
@@ -195,6 +240,7 @@ async function refreshPlugins() {
     const plugins = Array.isArray(data?.plugins) ? data.plugins : [];
     meta.textContent = `共 ${plugins.length} 个插件`;
     loadedPlugins = plugins;
+    await loadUpdates(plugins);
     renderList();
   } catch (error) {
     meta.textContent = '';
@@ -228,6 +274,11 @@ function onClick(event) {
   // 卡片上的「配置」直接落到详情页的配置标签：换子路由后由 onPageRoute 挂详情。
   const configButton = event.target.closest('[data-plugin-config]');
   if (configButton) { openPlugin(configButton.dataset.pluginConfig, 'config'); return; }
+  const consoleButton = event.target.closest('[data-plugin-console]');
+  if (consoleButton) { openPlugin(consoleButton.dataset.pluginConsole, 'console'); return; }
+  // 版本标签上的箭头是升级入口：就地装新版本，不跳详情。
+  const upgrade = event.target.closest('[data-plugin-update]');
+  if (upgrade) { upgradePlugin(upgrade.dataset.pluginUpdate, upgrade); return; }
   const tile = event.target.closest('[data-tile-id]');
   // 卡片里的按钮自己处理点击，不把整卡当跳转。
   if (tile?.dataset.tileId && !event.target.closest('button, a')) openPlugin(tile.dataset.tileId);

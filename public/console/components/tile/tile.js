@@ -53,7 +53,9 @@ export function tileHtml({
   const factItems = (Array.isArray(facts) ? facts : [facts])
     .filter(Boolean)
     .map((item) => (typeof item === 'string' ? { text: item } : item));
-  const factsHtml = factItems.map((item) => tag(item.text, { title: item.title ?? '', attrs: { 'data-tile-fact': '' } })).join('');
+  const factsHtml = factItems
+    .map((item) => tag(item.text, { type: item.type ?? 'default', title: item.title ?? '', attrs: { 'data-tile-fact': '' } }))
+    .join('');
   // 自定义标签只占一行：放不下时由 fitTiles() 收成「+n」，悬停看全量。
   const tagHtml = tags
     .filter(Boolean)
@@ -107,7 +109,7 @@ export function fitTiles(root = document) {
   for (const row of root.querySelectorAll('[data-tile-tags]')) {
     row.querySelector('[data-tile-more]')?.remove();
     const items = [...row.querySelectorAll('[data-tile-tag]')];
-    for (const item of items) item.style.display = '';
+    for (const item of items) item.hidden = false;
     const available = row.clientWidth;
     if (items.length < 2 || !available) continue;
 
@@ -135,7 +137,7 @@ export function fitTiles(root = document) {
       more?.remove();
       continue;
     }
-    for (const item of items.slice(keep)) item.style.display = 'none';
+    for (const item of items.slice(keep)) item.hidden = true;
     more.title = items.slice(keep).map((node) => node.textContent.trim()).join('、');
   }
 }

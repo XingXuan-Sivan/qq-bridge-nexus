@@ -116,7 +116,8 @@ async function reload({ refresh = false } = {}) {
       });
       return;
     }
-    if (!source || !sources.some((item) => item.url === source)) source = sources[0].url;
+    // 生效源由配置决定：没选过就跟着 active 走，active 失效才退回第一条。
+    if (!source || !sources.some((item) => item.url === source)) source = activeSource || sources[0].url;
     const query = new URLSearchParams({ source });
     if (refresh) query.set('refresh', '1');
     const data = await api(`/api/plugins/market?${query.toString()}`);
@@ -232,26 +233,19 @@ function factsOf(entry) {
   const platforms = entry.platforms || [];
   // all 与「没写」一样表示全平台：这两种情况都说「所有平台」，别写成「支持 1 个平台」。
   const anywhere = !platforms.length || platforms.includes('all');
+  // 声明的平台本机一个都没有时只提示、不禁装：能不能用由装的人判断；提示挂在适用范围那一格。
+  const missing = !anywhere && knownPlatforms.size > 0 && !platforms.some((id) => knownPlatforms.has(id));
   const platform = anywhere
     ? { text: '所有平台', title: '清单没有限制平台' }
     : {
       text: platforms.length === 1 ? platforms[0] : `支持 ${platforms.length} 个平台`,
-      title: platforms.length === 1 ? '只在这个平台上生效' : platforms.join('、'),
+      title: missing ? `${platforms.join('、')}：本机没有这个通道` : (platforms.length === 1 ? '只在这个平台上生效' : platforms.join('、')),
+      type: missing ? 'warning' : 'default',
     };
   const core = entry.coreVersion
     ? { text: `桥接 ${entry.coreVersion}`, title: '要求这个区间的桥接版本' }
     : { text: '所有桥接版本', title: '清单没有限制桥接版本' };
   return [platform, core];
-}
-
-// 声明的平台本机一个都没有时给一句提示。按约定只提示、不禁装：能不能用由装的人判断。
-// 注册表还没读到时当作「不知道」，不猜也不提示。
-function platformWarning(entry) {
-  const platforms = entry.platforms || [];
-  if (!platforms.length || platforms.includes('all')) return null;
-  if (!knownPlatforms.size) return null;
-  if (platforms.some((id) => knownPlatforms.has(id))) return null;
-  return tag('本机没有这个通道', { type: 'warning', title: `清单声明只支持 ${platforms.join('、')}` });
 }
 
 /** 一张市场卡片：与插件卡同构，多一行作者与收藏/下载。 */
@@ -271,8 +265,6 @@ function entryCardHtml(entry) {
     }),
   ];
   if (installed) badges.push(tag('已安装', { type: 'success' }));
-  const warning = platformWarning(entry);
-  if (warning) badges.push(warning);
   const facts = [starsText(entry.stars), downloadsText(entry.downloads)].filter(Boolean).join(' · ');
   return tileHtml({
     id: entry.name,

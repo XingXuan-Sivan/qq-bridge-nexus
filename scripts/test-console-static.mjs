@@ -572,10 +572,14 @@ ok(/tabsHtml\(/.test(pluginsPageJs) && /initTabs\(/.test(pluginsPageJs) && /data
   '已安装 / 市场是页内两个标签，不是两条路由');
 ok(!/CATEGORIES|'memory'\s*,\s*'persona'|全部类别'[^\n]{0,80}'工具'/.test(marketTabJs),
   '市场不写死分类枚举：分类来自索引里的实际取值');
+ok(!/item\.style\.display/.test(fs.readFileSync(path.join(ROOT, 'public', 'console', 'components', 'tile', 'tile.js'), 'utf8')),
+  '标签折叠用 hidden 属性：内联样式会被控制台的 CSP 拦掉');
 ok(/pagerHtml\(/.test(marketTabJs) && /tableToolbarHtml\(/.test(marketTabJs) && !/class="table-toolbar"|marketPrev|marketNext/.test(marketTabJs),
   '市场分页复用 pagerHtml、工具栏复用 tableToolbarHtml（不手写分页与工具栏标记）');
 ok(/data-market-sources/.test(marketTabJs) && /data-market-source-add/.test(marketTabJs),
   '索引源在工具栏按钮 + 弹窗里增删，标题由索引自己给出');
+ok(/activeSource \|\| sources\[0\]\.url/.test(marketTabJs),
+  '市场默认打开配置里的生效源，不是永远第一条');
 ok(/openPluginSettings\(/.test(pluginsPageJs) && /openPluginSettings/.test(pluginSettingsJs)
   && !/安装插件|install-' \+ 'zip|data-plugin-zip/.test(pluginsPageJs),
   '插件页不再有「安装插件」卡片：运行设置与市场工具都在插件设置弹窗里');

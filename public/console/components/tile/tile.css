@@ -67,6 +67,10 @@
 }
 
 /* 标签本身是可伸缩的 inline-block：不锁住宽度就会被 flex 压扁而不是溢出，行内收不起「+n」。 */
+.tile [data-tile-tags] > .tag[hidden] {
+  display:none
+}
+
 .tile [data-tile-tags] > .tag {
   flex:none
 }
@@ -74,8 +78,8 @@
 /* 适用范围（平台、桥接版本）是声明的条件，不是分类：用描边样式与上面的实心标签区分开。 */
 .tile [data-tile-facts] > .tag {
   background:transparent;
-  border:1px solid var(--border-chip);
-  color:var(--muted)
+  border:1px dashed var(--border-chip);
+  color:var(--muted-soft)
 }
 
 /* 介绍固定两行：完整文本由 fitTiles() 补到 title 上，悬停看全文。 */

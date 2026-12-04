@@ -256,7 +256,7 @@ function entryCardHtml(entry) {
   if (!installed) {
     actions.push(`<button class="btn small primary" type="button" data-market-install="${esc(entry.name)}">安装</button>`);
   } else if (entry.updateAvailable) {
-    actions.push(`<button class="btn small" type="button" data-market-update="${esc(entry.name)}">更新</button>`);
+    actions.push(`<button class="btn small primary" type="button" data-market-update="${esc(entry.name)}">更新</button>`);
   }
   actions.push(`<button class="btn small" type="button" ${installed ? 'data-market-open' : 'data-market-open-entry'}="${esc(entry.name)}">详情</button>`);
   // 版本徽标就是更新提示：有更新时整枚变金并戴上箭头，不再另挂「有更新」。
@@ -494,8 +494,7 @@ function sourceRowsHtml() {
       return '<div class="market-source' + (active ? ' is-active' : '') + '" data-market-source="' + index
         + '" role="button" tabindex="0" aria-pressed="' + (active ? 'true' : 'false') + '" title="点一下设为当前生效">'
         + '<div class="market-source-main">'
-        + '<div class="market-source-head"><strong>' + esc(titled ? item.title : item.url) + '</strong>'
-        + (active ? '<span class="meta">当前生效</span>' : '') + '</div>'
+        + '<div class="market-source-head"><strong>' + esc(titled ? item.title : item.url) + '</strong></div>'
         + '<span class="meta">' + esc(item.url) + '</span>'
         + '</div>'
         + '<button class="btn-icon" type="button" data-market-source-remove="' + index

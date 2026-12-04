@@ -69,13 +69,15 @@
   cursor: pointer;
 }
 
-.market-source:hover {
-  border-color: var(--accent-border-hover);
+/* 悬停只换底色，不动边框：边框留给「当前生效」那一行，两种状态不会看起来一样。 */
+.market-source:hover:not(.is-active) {
+  background: var(--surface-hover);
 }
 
+/* 当前生效：用系统里被选中的那块底色（与选中的导航项同色），边框是唯一的高亮线索。 */
 .market-source.is-active {
+  background: var(--surface-chip-strong);
   border-color: var(--accent-border-active);
-  background: var(--accent-soft-bg);
 }
 
 .market-source-main {

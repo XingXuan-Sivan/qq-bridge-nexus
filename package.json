@@ -1,4 +1,4 @@
-﻿{
+{
   "name": "qq-bridge-nexus",
   "version": "0.5.0",
   "private": true,
@@ -81,6 +81,7 @@
     "mac-app": "node scripts/build-mac-app.mjs",
     "linux-service": "node scripts/build-linux-service.mjs",
     "verify:imports": "node scripts/check-imports.mjs",
+    "market:index": "node scripts/market-index.mjs",
     "docs:index": "node scripts/gen-docs-index.mjs",
     "docs:index:check": "node scripts/gen-docs-index.mjs --check"
   },

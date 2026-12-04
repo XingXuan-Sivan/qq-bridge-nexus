@@ -59,8 +59,9 @@
 
 本仓的索引由脚本生成，不手改。
 
-- `market/sources.json` 是唯一手写清单：`{format: 1, plugins: [{name, repo, ref?, zip?}]}`。`repo` 为 `owner/repo`，`zip` 可覆盖默认的 Release 下载地址。
-- `scripts/market-index.mjs` 对每条逐个处理：取 `raw.githubusercontent.com/<repo>/<ref|HEAD>/plugin.json` 校验 `id`/`version`/`files` 指针 → 取最新 Release 里第一个 `*.zip` 的下载地址、`download_count`、`published_at` → 合并 `sources.json` 里维护者手填的 `title`/`description`/`category`/`tags` 字段（可选）→ 输出按 `name` 排序的 `market/index.json`。
+- `market/sources.json` 是唯一手写清单：`{format: 1, plugins: [{name, repo, ref?, directory?, zip?}]}`。`repo` 为 `owner/repo`，`directory` 是 `plugin.json` 相对仓库根的目录（省略即仓库根），`zip` 可覆盖默认的 Release 下载地址。
+- `scripts/market-index.mjs` 对每条逐个处理：读仓库里的 `<directory>/plugin.json`（走 GitHub Contents API，`ref` 省略时用仓库默认分支）校验 `id`/`version` → 取最新 Release 里第一个 `*.zip` 的下载地址、`download_count`、`published_at` → 合并 `sources.json` 里维护者手填的 `title`/`description`/`category`/`tags`（可选）→ 输出按 `name` 排序的 `market/index.json`。
+- `zip` 与 Release 二选一：给了 `zip` 就不查 Release，条目也没有 `downloads`/`publishedAt`；没给就必须有 Release，仓库还没发过包时该条被跳过。
 - 单条失败只打印到 stderr 并跳过，全部失败才以非零码退出。`--dry-run` 只打印不写文件。
 - CI 里跑一次生成，`git diff --exit-code market/index.json` 不为空即失败——索引必须与清单同步提交。
 
@@ -163,8 +164,9 @@ POST /api/plugins/:id/update → { ok, id, from, to }
 ```
 
 - `indexes`：最多 8 个，第一个为默认源；每项 `{url, title}`，`url` 必须 `https:`（`http:` 仅允许 `127.0.0.1`/`localhost` 便于本地调试），`title` ≤60 字。空数组合法。
-- `tools.search`：控制台 AI 的 `plugin_market` 工具开关，默认 `true`。
-- `tools.install`：`plugin_install` 工具开关，默认 `false`。
+- `tools.search`：`plugin_market`（只读浏览）的工具开关，默认 `true`。
+- `tools.install`：`plugin_install`（装与卸）的工具开关，默认 `false`。
+- 两个开关只决定「给不给这个工具」，不表示装得了或装不了：`plugin_install` 必须带会话令牌发起，能不能装由那次会话自己的权限与审批决定——插件系统不另立权限层。
 
 默认值写在 `src/plugins/config.mjs` 的 schema 里；`src/plugins/market.mjs` 不写死任何 URL。
 
@@ -188,7 +190,7 @@ POST /api/plugins/:id/update → { ok, id, from, to }
 - `plugin_market`：`action` 为 `search`（`query?`、`source?`）、`detail`（`name`）、`sources`。`search` 返回条目精简字段（`name/title/description/author/version/category/tags/downloads/publishedAt`），最多 20 条并提示是否截断；`sources` 读 `GET /api/plugins` 的 `market.sources`。
 - `plugin_install`：`action` 为 `install`（`url`）或 `uninstall`（`name`）。两者都走控制台已有的 HTTP 路由，鉴权、缓存、落盘与审计复用同一套实现。
 
-对应开关关闭时工具不出现在工具列表里（与权限工具的开关口径一致）：开关在 MCP server 进程启动时读取，改完配置新会话生效。
+对应开关关闭时工具不出现在工具列表里（与权限工具的开关口径一致）：开关在 MCP server 进程启动时读取，改完配置新会话生效。开关开着也只代表「有了入口」；`plugin_install` 用会话令牌走 `/api/plugins/market/install` 与 `DELETE /api/plugins/:id`，权限与审批沿用该会话已有的那套，控制台不为插件安装加第二道判定。
 
 ## 9. 安全
 

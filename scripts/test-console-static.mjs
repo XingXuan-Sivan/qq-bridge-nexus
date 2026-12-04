@@ -849,5 +849,27 @@ for (const page of consolePageDirs(ROOT)) {
 }
 ok(undefinedClasses.length === 0, `页面类名都有样式定义（未定义 ${undefinedClasses.length} 个：${[...new Set(undefinedClasses)].slice(0, 4).join(', ')}）`);
 
+// 插件 Agent 会话：平台登记、key 形状与工作区可见性
+const bridgeSrc = fs.readFileSync(path.join(ROOT, 'src', 'bridge.js'), 'utf8');
+ok(bridgeSrc.includes("platforms: { plugin: { direct: 'direct' } }"), '插件 Agent 会话在会话文法里登记了 plugin 平台');
+ok(bridgeSrc.includes('function pluginSessionKey('), '插件 Agent 会话有独立的 key 构造（plugin:direct:<插件>.<用途>）');
+ok(
+  bridgeSrc.includes('internalWorkspace(`plugin-${pluginId}`, pluginAgentLabel(pluginId, label), { hidden: false })'),
+  '插件 Agent 会话的工作区对用户可见',
+);
+
+// 用量图：没有平台的消耗必须单独成图例，不能静默堆进柱子里
+const usageSrc = fs.readFileSync(path.join(ROOT, 'public', 'console', 'pages', 'overview', 'usage.js'), 'utf8');
+ok(usageSrc.includes("pf ? platformLabel(pf) : '未归属'"), '用量图把无平台的消耗标成「未归属」');
+
+// 黑话插件：列表走精简字段，详情按需取，evidence 不进列表
+const slangSrcPath = path.join(ROOT, 'builtin-plugins', 'slang', 'index.mjs');
+const slangSrc = fs.readFileSync(slangSrcPath, 'utf8');
+ok(slangSrc.includes('entries: entries.map(liteEntry)'), '黑话列表逐条走精简字段');
+const liteStart = slangSrc.indexOf('function liteEntry(');
+const liteBlock = slangSrc.slice(liteStart, slangSrc.indexOf('\n}', liteStart) + 2);
+ok(liteStart >= 0 && !/evidence/.test(liteBlock), '精简字段不携带 evidence（避免列表响应撞内核 256KB 上限）');
+ok(slangSrc.includes("path: '/entries'"), '黑话详情有按需取接口');
+
 console.log(bad === 0 ? '\n全部通过' : `\n${bad} 项失败`);
 if (bad > 0) process.exit(1);

@@ -1310,6 +1310,9 @@ function loadConfig() {
     platform: platform.id,
     account: platform.account,
     types: readPlatformConversationTypes({ root: PLATFORMS_ROOT, id: platform.id }),
+    // 插件自己的 Agent 会话也进会话文法：平台固定叫 plugin、形状是 direct，
+    // 这样它们的用量能按平台归类，工作区与会话也走既有的那一套（不另建链路）。
+    platforms: { plugin: { direct: 'direct' } }
   });
   const owner = normalizeOwnerAddress(file.owner, platform);
   const cfg = {
@@ -1623,9 +1626,13 @@ function workspaceFor(key) {
 }
 
 /** 桥接自己用的工作区（表情整理、插件学习会话）：不进控制台列表，也不允许被删。 */
-function internalWorkspace(id, title) {
+function internalWorkspace(id, title, { hidden = true } = {}) {
   const existing = workspaceStore.get(id);
-  if (!existing) workspaceStore.upsert({ id, kind: 'shared', title, hidden: true });
+  if (!existing) workspaceStore.upsert({ id, kind: 'shared', title, hidden });
+  // 已经建过的工作区也要跟上可见性：插件会话的工作区是给人看的，不能一直沿用旧的隐藏标记。
+  else if (hidden === false && existing.hidden !== false) {
+    workspaceStore.upsert({ id, kind: existing.kind ?? 'shared', title: existing.title ?? title, hidden: false });
+  }
   const root = ensureWorkspaceRoot(workspaceStore.rootOf(id));
   return { id, root, title };
 }
@@ -3125,14 +3132,27 @@ let mediaSweepTimer = null;
     return String(label || `插件 ${pluginId}`).slice(0, 40);
   }
 
+// 插件 Agent 会话的 key：plugin:direct:<插件 id>.<用途 slug>。
+// 用途从标签派生，只留小写字母数字与连字符，避免把中文标签写进目录名。
+function pluginSessionKey(entry) {
+  const slug = String(entry?.label ?? '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 32);
+  return `plugin:direct:${entry?.pluginId ?? 'unknown'}${slug ? `.${slug}` : ''}`;
+}
+
   async function ensurePluginAgentSession(pluginId, { key = 'ask', label = '', preset = '' } = {}) {
     const wanted = resolvePresetName(preset || BRIDGE_PRESET_NAME, { strict: true });
     if (!wanted) throw new Error('插件 Agent 会话缺少已验证的 preset，拒绝创建或复用会话');
     const store = loadPluginAgentSessions();
     const bucket = store[pluginId] && typeof store[pluginId] === 'object' ? store[pluginId] : {};
     const saved = bucket[key];
+    // 工作区要可见：插件会话在 agent 侧与控制台工作区列表里都应当能被看到、被管理。
+    internalWorkspace(`plugin-${pluginId}`, pluginAgentLabel(pluginId, label), { hidden: false });
     const attach = async (sessionId) => {
-      internalAgentSessions.set(sessionId, pluginAgentLabel(pluginId, label));
+      internalAgentSessions.set(sessionId, { pluginId: String(pluginId), label: pluginAgentLabel(pluginId, label) });
       learnerSessions.add(sessionId);
       agentEvents.follow(sessionId);
       await ensureChatModel(sessionId);
@@ -3140,7 +3160,7 @@ let mediaSweepTimer = null;
     };
     if (saved?.sessionId && saved.preset === wanted) return attach(String(saved.sessionId));
     const title = pluginAgentLabel(pluginId, label);
-    const target = internalWorkspace(`plugin-${pluginId}`, title);
+    const target = internalWorkspace(`plugin-${pluginId}`, title, { hidden: false });
     const created = await agentPort.ensureSession({ ...(await workspaceBinding(agentPort, target)), agentPreset: wanted });
     const sessionId = String(created.sessionId);
     bucket[key] = { sessionId, preset: wanted };
@@ -3348,7 +3368,7 @@ let mediaSweepTimer = null;
     // 会话 → QQ 会话归属：学习会话单独记账，其余未知会话归入「未归属」。
     resolveKey: (sessionId) => reverse.get(sessionId)
       ?? (internalAgentSessions.has(sessionId)
-        ? `internal:${internalAgentSessions.get(sessionId)}`
+        ? pluginSessionKey(internalAgentSessions.get(sessionId))
         : learnerSessions.has(sessionId)
           ? 'internal:学习会话'
           : undefined)

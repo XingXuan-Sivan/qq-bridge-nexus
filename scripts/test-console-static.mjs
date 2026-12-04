@@ -865,7 +865,8 @@ ok(usageSrc.includes("pf ? platformLabel(pf) : '未归属'"), '用量图把无�
 // 黑话插件：列表走精简字段，详情按需取，evidence 不进列表
 const slangSrcPath = path.join(ROOT, 'builtin-plugins', 'slang', 'index.mjs');
 const slangSrc = fs.readFileSync(slangSrcPath, 'utf8');
-ok(slangSrc.includes('entries: entries.map(liteEntry)'), '黑话列表逐条走精简字段');
+ok(slangSrc.includes('entries.slice(offset, offset + limit).map(liteEntry)'), '黑话列表逐条走精简字段');
+ok(/const LIST_CHUNK = 200;/.test(slangSrc), '黑话列表按页下发（667 条一次全给会撞内核 256KB 上限）');
 const liteStart = slangSrc.indexOf('function liteEntry(');
 const liteBlock = slangSrc.slice(liteStart, slangSrc.indexOf('\n}', liteStart) + 2);
 ok(liteStart >= 0 && !/evidence/.test(liteBlock), '精简字段不携带 evidence（避免列表响应撞内核 256KB 上限）');

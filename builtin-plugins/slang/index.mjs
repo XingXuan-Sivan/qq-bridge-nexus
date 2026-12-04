@@ -41,8 +41,10 @@ function readConfig(ctx) {
 
 // 列表不带证据：证据是群聊原文片段，几百条叠起来会把 /state 撑到几百 KB，
 // 撞上内核的 256KB 响应上限（列表只需要词条与释义，证据在词条详情里看）。
-// 列表只需要能渲染表格的字段：667 条把 usage/example/risk/sources 全带上会超过
-// 内核 256KB 的插件响应上限，详情按 id 单独取。
+// 列表只不带证据（evidence）：它是群聊原文片段，667 条叠起来会把 /state 撑过内核 256KB
+// 的插件响应上限。释义、用法、示例、风险与参考来源都留在列表里，表格要显示、按 id 取详情时也用得上。
+const LIST_CHUNK = 200;
+
 function liteEntry(entry) {
   return {
     id: entry.id,
@@ -50,6 +52,10 @@ function liteEntry(entry) {
     meaning: entry.meaning ?? '',
     status: entry.status,
     source: entry.source ?? '',
+    usage: entry.usage ?? '',
+    example: entry.example ?? '',
+    risk: entry.risk ?? '',
+    sources: Array.isArray(entry.sources) ? entry.sources : [],
     count: entry.count ?? 1,
     lastGuess: entry.lastGuess ?? null,
     createdAt: entry.createdAt ?? '',
@@ -257,16 +263,22 @@ export async function activate(ctx) {
   const json = (value, status = 200) => ({ status, json: value });
   const bad = (message, status = 400) => ({ status, json: { error: message } });
 
+  // 列表按页取：667 条一次全给会撞内核 256KB 的响应上限，控制台自己按 offset 拉齐。
   ctx.console.route({
     method: 'GET',
     path: '/state',
-    handler: () => json({
-      ok: true,
-      entries: entries.map(liteEntry),
-      config: { ...config },
-      counts: countByStatus(),
-      total: entries.length
-    })
+    handler: ({ query }) => {
+      const offset = Math.max(0, Number.parseInt(String(query?.offset ?? '0'), 10) || 0);
+      const wanted = Number.parseInt(String(query?.limit ?? '0'), 10) || LIST_CHUNK;
+      const limit = Math.min(LIST_CHUNK, Math.max(1, wanted));
+      return json({
+        ok: true,
+        entries: entries.slice(offset, offset + limit).map(liteEntry),
+        config: { ...config },
+        counts: countByStatus(),
+        total: entries.length
+      });
+    }
   });
 
   // 单条详情：编辑弹窗要 usage/example/risk/sources，这些字段不进列表接口。

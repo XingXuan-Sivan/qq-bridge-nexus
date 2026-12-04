@@ -276,8 +276,19 @@ function bindSlangRowEvents(host, status) {
 
 async function refreshSlang() {
   try {
-    const r = await api('/plugin-api/slang/state');
-    const next = r.entries || [];
+    // 服务端按 200 条一页给：667 条一次全取会撞内核 256KB 的响应上限。
+    const next = [];
+    let offset = 0;
+    let total = 0;
+    for (let guard = 0; guard < 50; guard += 1) {
+      const r = await api(`/plugin-api/slang/state?offset=${offset}`);
+      total = Number(r.total ?? 0);
+      const chunk = r.entries || [];
+      if (!chunk.length) break;
+      next.push(...chunk);
+      offset += chunk.length;
+      if (offset >= total) break;
+    }
     // 数据没变就不重画：表格的分页与搜索状态活在 DOM 上，重画会把用户翻到的页打回第一页。
     const signature = slangSnapshot(next);
     if (signature === slangSignature) return;

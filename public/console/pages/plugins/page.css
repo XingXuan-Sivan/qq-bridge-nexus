@@ -42,8 +42,10 @@
   min-width: 0;
 }
 
-/* 市场的工具栏、提示与卡片墙之间用同一个间距：提示条自身没有外边距，紧贴工具栏会粘成一块。 */
-[data-market-fields="body"] {
+
+/* 市场的工具栏、提示条与卡片墙是三个块：间距落在卡片内容层，纵向统一一档，
+   提示条（alert）自身不带外边距，靠这里的 gap 与工具栏、列表拉开。 */
+[data-plugins-panel="market"] .card-body {
   display: flex;
   flex-direction: column;
   gap: var(--space-5);

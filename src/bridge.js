@@ -9180,7 +9180,7 @@ function pluginSessionKey(entry) {
             }
           }
           // 推迟时长受当前平台调度段的 turn.deferred 约束：平台没开 deferred 就不许开，
-          // 开了也要落进 [minQuietMs, maxQuietMs]，否则模型能凭一句 until 绕过节奏配置。
+          // 开了也要落进睡眠租约的 [min, max]，否则模型能凭一句 until 绕过节奏配置。
           const deferredPolicy = turnDeferredV2();
           let until = body.until ?? null;
           if (terminal === 'deferred') {
@@ -9190,8 +9190,9 @@ function pluginSessionKey(entry) {
             } else {
               const ms = parseUntil(until);
               if (ms !== null) {
-                const minMs = Math.max(0, Number(deferredPolicy.minQuietMs) || 0);
-                const maxMs = Math.max(minMs, Number(deferredPolicy.maxQuietMs) || DEFERRED_MAX_MS);
+                const lease = wakeLeaseV2().sleepMs ?? {};
+                const minMs = Math.max(0, Number(lease.min) || DEFERRED_MIN_MS);
+                const maxMs = Math.max(minMs, Number(lease.max) || DEFERRED_MAX_MS);
                 until = Math.min(Math.max(ms, minMs), maxMs);
               }
             }
@@ -12562,9 +12563,9 @@ function pluginSessionKey(entry) {
     };
   }
 
-  /** 推迟（deferred）的时长边界也归调度段；平台档案没写时按「不许无限期」。 */
+  /** 「稍后再说」只留开关；时长上下界沿用睡眠租约的那一对，避免三处各说一套。 */
   function turnDeferredV2() {
-    return schedulingPolicyV2().turn?.deferred ?? { enabled: true, minQuietMs: 0, maxQuietMs: DEFERRED_MAX_MS };
+    return schedulingPolicyV2().turn?.deferred ?? { enabled: true };
   }
 
   // 平台没声明的能力就当没有：老平台档案没写 capabilities，一律放行。
@@ -15254,7 +15255,6 @@ function pluginSessionKey(entry) {
     if (Number(wake.probability) > 0) wcTriggers.push(`概率${wake.probability}`);
     if (wake.backlog === true) wcTriggers.push('积压');
     if (wake.silenceEnded === true) wcTriggers.push('潜水结束');
-    if (wake.idle === true) wcTriggers.push('冷场');
 
     const tokenNotice = tokenMiss.notice(key);
     const bfNotice = backfillNotices.get(key);
@@ -15578,7 +15578,7 @@ function pluginSessionKey(entry) {
     const plan = {};
     const idle = spin.idle ?? {};
     const idleAfter = Math.max(0, Math.round(Number(idle.afterMs) || 0));
-    if (triggerEventsV2().idle === true && idleAfter > 0) {
+    if (idleAfter > 0) {
       const idleCooldown = Math.max(0, Math.round(Number(idle.cooldownMs) || 0));
       plan.idle = {
         after: idleAfter,

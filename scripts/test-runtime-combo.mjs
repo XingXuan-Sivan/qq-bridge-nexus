@@ -51,7 +51,7 @@ test('触发面与行为段分家：什么消息能叫起回合由平台调度�
   try {
     // 平台默认预设是 social-v2：@/引用/提问/拍一拍/关键词/积压/潜水结束开着，随机冒泡关着。
     assert.equal(h.triggerEventsOf(GROUP).atMention, true);
-    assert.equal(h.triggerEventsOf(GROUP).idle, false);
+    assert.equal(h.triggerEventsOf(GROUP).silenceEnded, true);
     assert.equal(h.triggerEventsOf(GROUP).probability, 0);
     // 行为覆盖只影响「怎么回」：延后回话已归调度段，写进行为档案会被拒收。
     assert.throws(

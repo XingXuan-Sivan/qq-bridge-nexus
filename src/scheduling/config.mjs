@@ -25,7 +25,6 @@ export const SCHEDULING_SCHEMA = Object.freeze({
   'trigger.events.anyMessage': { type: 'boolean' },
   'trigger.events.backlog': { type: 'boolean' },
   'trigger.events.silenceEnded': { type: 'boolean' },
-  'trigger.events.idle': { type: 'boolean' },
   'trigger.events.probability': { type: 'probability' },
   'trigger.events.speakerIds': { type: 'idArray' },
   'trigger.events.keywords': { type: 'stringArray' },
@@ -86,8 +85,6 @@ export const SCHEDULING_SCHEMA = Object.freeze({
   'turn.maxMs': { type: 'ms', min: 1000, max: 3600000 },
   // 「稍后再说」的窗口：从前是行为段的 deferred 三键，现在与回合时长同属调度段。
   'turn.deferred.enabled': { type: 'boolean' },
-  'turn.deferred.minQuietMs': { type: 'ms', min: 0, max: 3600000 },
-  'turn.deferred.maxQuietMs': { type: 'ms', min: 0, max: 86400000 },
 });
 
 /** 控制台分组：顺序即页面顺序，一次渲染成一张卡。`page` 决定这一组落在哪一页。 */
@@ -120,7 +117,6 @@ export const SCHEDULING_FIELDS = Object.freeze({
   'trigger.events.anyMessage': { label: '任何消息都算', hint: '仿真一代：群里每句话都可能开一次回合。' },
   'trigger.events.backlog': { label: '积压时补看' },
   'trigger.events.silenceEnded': { label: '冷场结束时' },
-  'trigger.events.idle': { label: '长期安静时主动开口' },
   'trigger.events.probability': { label: '额外触发概率', hint: '0 = 只看上面这些事件。' },
   'trigger.events.speakerIds': { label: '只认这些人的消息', hint: 'QQ 号，一行一个；空 = 所有人。' },
   'trigger.events.keywords': { label: '触发关键词', hint: '一行一个。' },
@@ -171,8 +167,6 @@ export const SCHEDULING_FIELDS = Object.freeze({
 
   'turn.maxMs': { label: '单回合上限' },
   'turn.deferred.enabled': { label: '允许「稍后再说」', hint: '关掉就只能当场回或当场沉默。' },
-  'turn.deferred.minQuietMs': { label: '至少延后多久', hint: '太短的「一会儿」不算延后。' },
-  'turn.deferred.maxQuietMs': { label: '最多延后多久', hint: '0 = 不能用「安静多久」这种说法。' },
 });
 
 /**
@@ -234,7 +228,7 @@ export const SCHEDULING_PRESET_VALUES = Object.freeze({
       events: {
         private: true, atMention: true, quote: true, nameMention: false,
         question: false, keyword: true, poke: false, anyMessage: true,
-        backlog: false, silenceEnded: false, idle: false,
+        backlog: false, silenceEnded: false,
         probability: 0.1, speakerIds: [], keywords: ['机器人', '小助手', 'ai', 'bot'],
       },
     },
@@ -249,14 +243,14 @@ export const SCHEDULING_PRESET_VALUES = Object.freeze({
     pacing: { skipProbability: 0.15, cooldownMs: 0, replyDelayMs: { min: 2000, max: 8000 } },
     steer: { gapMs: 800, graceMs: 60000, maxPerTurn: 0 },
     delivery: { mode: 'forward', allowQuote: false, noQuoteInPrivate: true, gapMs: { min: 1000, max: 3000 }, maxMessageChars: 500, mergeHalves: false, maxMessagesPerReply: 8, longGapProbability: 0.1 },
-    turn: { maxMs: 60000, deferred: { enabled: true, minQuietMs: 60000, maxQuietMs: 600000 } },
+    turn: { maxMs: 60000, deferred: { enabled: true } },
   }),
   'social-v2': Object.freeze({
     trigger: {
       events: {
         private: true, atMention: true, quote: true, nameMention: true,
         question: true, keyword: true, poke: true, anyMessage: false,
-        backlog: true, silenceEnded: true, idle: false,
+        backlog: true, silenceEnded: true,
         probability: 0, speakerIds: [], keywords: ['机器人', '小助手', 'ai', 'bot'],
       },
     },
@@ -272,7 +266,7 @@ export const SCHEDULING_PRESET_VALUES = Object.freeze({
     pacing: { skipProbability: 0, cooldownMs: 0, replyDelayMs: { min: 1200, max: 3000 } },
     steer: { gapMs: 800, graceMs: 60000, maxPerTurn: 3 },
     delivery: { mode: 'tool', allowQuote: true, noQuoteInPrivate: true, gapMs: { min: 800, max: 6000 }, maxMessageChars: 500, mergeHalves: false, maxMessagesPerReply: 8, longGapProbability: 0.2 },
-    turn: { maxMs: 600000, deferred: { enabled: true, minQuietMs: 60000, maxQuietMs: 600000 } },
+    turn: { maxMs: 600000, deferred: { enabled: true } },
   }),
 });
 

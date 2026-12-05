@@ -17,7 +17,7 @@ await test('behavior is hot-read (changing it keeps the session); the session mo
   const before = await h.ensureSession('qq:private:123');
   assert.equal(h.calls.created.at(-1).agentPreset, 'bridge');
   h.setMode('reserved');
-  assert.equal(h.triggerEventsOf('qq:private:123').idle, true, '平台调度段改完立刻生效（热读）');
+  assert.equal(h.triggerEventsOf('qq:private:123').backlog, true, '平台调度段改完立刻生效（热读）');
   assert.equal(await h.ensureSession('qq:private:123'), before, '改行为不退役会话');
 
   h.state.profiles['qq:private:123'] = { ...(h.state.profiles['qq:private:123'] ?? {}), model: { provider: 'fixture', model: 'model-a' } };

@@ -157,7 +157,7 @@ test('parseUntil：只认「等多久」，超上限钳断，写不清楚返回 
   assert.equal(parseUntil('until they answer'), null);
 });
 
-// ── 桥接侧：until 必须服从平台 scheduling.turn.deferred（DEV-017） ──────────────
+// ── 桥接侧：until 必须服从平台调度段的睡眠租约（DEV-017） ──────────────────────
 const KEY = 'qq:group:456';
 
 /** 直接改夹具平台声明，模拟用户改 yml 后下一回合立即生效。 */
@@ -167,6 +167,16 @@ function patchDeferred(h, patch) {
   doc.scheduling = { ...(doc.scheduling ?? {}) };
   doc.scheduling.turn = { ...(doc.scheduling.turn ?? {}) };
   doc.scheduling.turn.deferred = { ...(doc.scheduling.turn.deferred ?? {}), ...patch };
+  fs.writeFileSync(file, YAML.stringify(doc));
+}
+
+/** 睡眠租约（wake.sleepMs）是 range，改一半会被 schema 驳回，调用方要给全 min 与 max。 */
+function patchWakeLease(h, patch) {
+  const file = path.join(h.temp, 'profiles', 'platforms', 'qq', 'platform.yml');
+  const doc = YAML.parse(fs.readFileSync(file, 'utf8'));
+  doc.scheduling = { ...(doc.scheduling ?? {}) };
+  doc.scheduling.wake = { ...(doc.scheduling.wake ?? {}) };
+  doc.scheduling.wake.sleepMs = { ...(doc.scheduling.wake.sleepMs ?? {}), ...patch };
   fs.writeFileSync(file, YAML.stringify(doc));
 }
 
@@ -210,8 +220,9 @@ async function withBridge(run) {
   finally { await new Promise((resolve) => server.close(resolve)); await h.close(); }
 }
 
-test('deferred 钳制：until 低于平台 minQuietMs 时抬到下限', async () => {
-  await withBridge(async ({ finishDeferred }) => {
+test('deferred 钳制：until 低于睡眠租约下限时抬到下限', async () => {
+  await withBridge(async ({ h, finishDeferred }) => {
+    patchWakeLease(h, { min: 60_000, max: 7_200_000 });
     const res = await finishDeferred('quiet:5s');
     assert.equal(res.terminal, 'deferred');
     const delay = res.deferred.untilAt - Date.now();
@@ -219,10 +230,11 @@ test('deferred 钳制：until 低于平台 minQuietMs 时抬到下限', async ()
   });
 });
 
-test('deferred 钳制：改 yml 的 minQuietMs 后，下一回合 untilAt 立刻跟着变', async () => {
+test('deferred 钳制：改 yml 的睡眠租约下限后，下一回合 untilAt 立刻跟着变', async () => {
   await withBridge(async ({ h, finishDeferred }) => {
+    patchWakeLease(h, { min: 60_000, max: 7_200_000 });
     const before = (await finishDeferred('quiet:5s')).deferred.untilAt - Date.now();
-    patchDeferred(h, { minQuietMs: 120_000 });
+    patchWakeLease(h, { min: 120_000, max: 7_200_000 });
     const after = (await finishDeferred('quiet:5s')).deferred.untilAt - Date.now();
     assert.ok(before > 50_000 && before <= 62_000, `改前应 60s，实际 ${before}ms`);
     assert.ok(after > 110_000 && after <= 122_000, `改后应 120s，实际 ${after}ms`);
@@ -230,9 +242,9 @@ test('deferred 钳制：改 yml 的 minQuietMs 后，下一回合 untilAt 立刻
   });
 });
 
-test('deferred 钳制：超过 maxQuietMs 的承诺被截断', async () => {
+test('deferred 钳制：超过睡眠租约上限的承诺被截断', async () => {
   await withBridge(async ({ h, finishDeferred }) => {
-    patchDeferred(h, { minQuietMs: 10_000, maxQuietMs: 90_000 });
+    patchWakeLease(h, { min: 10_000, max: 90_000 });
     const delay = (await finishDeferred('quiet:99999s')).deferred.untilAt - Date.now();
     assert.ok(delay > 80_000 && delay <= 92_000, `应截到 90s，实际 ${delay}ms`);
   });

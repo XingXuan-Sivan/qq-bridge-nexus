@@ -161,7 +161,6 @@
 | `trigger.events.probability` | 0–1 | 核心 | — | 0 |
 | `trigger.events.backlog` | boolean | 核心 | 群聊（非 direct） | 开 |
 | `trigger.events.silenceEnded` | boolean | 核心 | — | 开 |
-| `trigger.events.idle` | boolean | 核心 | — | 关 |
 | `trigger.aliases` | string[] | 平台定义 | — | 见档案（补回） |
 
 ### 3.3 表达与能力（说什么 / 怎么呈现）

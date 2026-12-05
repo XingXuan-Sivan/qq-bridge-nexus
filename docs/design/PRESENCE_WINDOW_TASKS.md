@@ -94,11 +94,11 @@
 
 **退出**：v1 冷场失败后 2 分钟重探、探满 `maxProbes` 才退回 30 分钟冷却；v2 不再兼任冷场试探。
 
-### B8 收尾（部分，见 D-006/D-007）
+### B8 收尾（已完成，见 D-007）
 
 - [x] 删 `trigger.mode`、`interrupt.mode`（schema、文案、值标签、两档预设、四个测试断言）
-- [ ] `trigger.events.idle` 折叠进 `spin.idle.afterMs` —— 结构已就绪，留待与行为页投影一起改（见 D-006）
-- [ ] `turn.deferred` 收窄 —— 需同步迁移现有档案的校验语义，未做
+- [x] `trigger.events.idle` 折叠进 `spin.idle.afterMs` —— 删键、删行为页投影、删唤醒提示词的「冷场」触发行（v1 冷场试探因此真正生效）
+- [x] `turn.deferred` 只留 `enabled`，时长上下界改用 `wake.sleepMs`
 - [x] `CHANGELOG`、文档与索引
 
 **退出**：全量 `test-audit` 红项不增加。
@@ -113,7 +113,7 @@
 
 | D-004 | B6 | 任务「唤醒最小间隔 60 秒」 | `scheduler.mjs` 的 `fireOpening` 前判两次 `turn_start` 间隔，< 60s 按 `retryAt` 重排 | 未实现 | 参考实现的每分钟 1 次限的是**主动唤醒**，nexus 的 `fireOpening` 同时承载 direct/continuity 等被动路径，一刀切 60 秒会把「被点到的消息立刻回」重新堵回去 | 同会话在密集 direct 下可能 2 秒内开两段（仅此场景） | 由 `budget.wakesPerHour` 与热度节拍承担；真实回归时观察两段并发是否造成重复回复 | P1 |
 | D-005 | B7 | 任务「v1 冷场后半段」 | 拆 `spin.idle/proactive` + `retryAfterMs/maxProbes` | 已完成（单笔提交） | 原计划与 presence 同批，拆分后需独立回归，故单独实施 | 无 | 见 B7 | 已解决 |
-| D-006 | B8 | 任务「折叠 idle / 收窄 deferred」 | 删 `trigger.events.idle`，`turn.deferred` 只留 `enabled` | 未做 | 前者依赖 B7 的 `spin.idle` 结构；后者改 `platform.yml` 校验语义，需同步迁移现有档案 | 两处冗余仍在，均为「有消费点」的配置，不是死配置 | 随 B7 一起做 | P2 |
+| D-006 | B8 | 任务「折叠 idle / 收窄 deferred」 | 删 `trigger.events.idle`，`turn.deferred` 只留 `enabled` | 已完成（B8） | 前者依赖 B7 的 `spin.idle` 结构；后者一并删掉 `minQuietMs/maxQuietMs` | 无 | 已解决 | P2 |
 | D-007 | B8 | 无 | 不改 `scripts/console-ui-contracts.json` | 该基线快照仍含 `trigger.mode`/`interrupt.mode` | 它是 `console-ui-suite.mjs` 的浏览器基线，仓库内无 Playwright 时整份跳过；手改快照等于伪造基线 | 有浏览器环境跑 UI 契约时会报字段消失 | 下次在有浏览器环境时重录 | P2 |
 | D-008 | B3 | 任务「新增 `scripts/test-turn-gate.mjs`」 | 独立文件 | 并入 `test-presence.mjs` | 闸门判定与窗口状态强耦合，拆开要重复搭夹具 | 无 | 任务表已改 | P2 |
 分级：`P0` 影响正确性（必须修）· `P1` 影响体验（当批修）· `P2` 可延后（登记即可，不得口头带过）。

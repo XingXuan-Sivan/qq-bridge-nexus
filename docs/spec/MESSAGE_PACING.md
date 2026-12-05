@@ -206,7 +206,7 @@ ambient 重试定时器的延迟 = `max(1000, min(600000, round(waitMs) || 5000)
 
 1. `POST /api/turn/finish` 收 `terminal=deferred`，读平台调度段的 `scheduling.turn.deferred`。
 2. `enabled === false` → 直接降级成 `silent`，`until` 作废（平台没开就不许开）。
-3. 否则 `parseUntil(until)`（`quiet:300s` / `after:5m` / 纯数字毫秒），再夹逼到 `[max(0,minQuietMs), max(minQuietMs, maxQuietMs || 600000)]`。
+3. 否则 `parseUntil(until)`（`quiet:300s` / `after:5m` / 纯数字毫秒），再夹逼到睡眠租约的 `[wake.sleepMs.min, wake.sleepMs.max]`——延后回话与「下次什么时候来」用同一对边界，不再各存一份。
 4. `turns.finish` 返回 `deferred:{untilAt, onEvent}`；接线调 `armDeferredWakeV2`，`setTimeout` 到点 `scheduleWakeV2(key,'resume')`。
 5. 状态记在 `st.deferredWake = {untilAt, onEvent}`，**内存态**，进程重启不恢复。
 
@@ -279,7 +279,7 @@ ambient 重试定时器的延迟 = `max(1000, min(600000, round(waitMs) || 5000)
 
 不在这张表里的两项：
 
-- `scheduling.turn.deferred { enabled, minQuietMs, maxQuietMs }` 属于平台调度（回合组），见 `docs/spec/PROFILES_MODEL.md`。
+- `scheduling.turn.deferred { enabled }` 属于平台调度（回合组），见 `docs/spec/PROFILES_MODEL.md`；延后回话的时长上下界不单独配置，沿用 `wake.sleepMs`。
 - 回合的三个超时是内核常量（`src/turn/index.mjs`），没有配置面。
 
 ## 10 台账与三条运维命令

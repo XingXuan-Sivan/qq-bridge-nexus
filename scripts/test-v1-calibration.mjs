@@ -93,7 +93,6 @@ test('v1 预设与契约表一致', () => {
   assert.equal(V1.trigger.events.anyMessage, true);
   assert.equal(V1.trigger.events.backlog, false);
   assert.equal(V1.trigger.events.silenceEnded, false);
-  assert.equal(V1.trigger.events.idle, false);
   assert.equal(V1.trigger.events.probability, 0.1);
   // 合批：v1 不等静默窗，直接开。
   assert.deepEqual(V1.batch, { quietMs: 0, maxWaitMs: 15000 });
@@ -115,9 +114,9 @@ test('v1 预设与契约表一致', () => {
     mode: 'forward', allowQuote: false, noQuoteInPrivate: true, gapMs: { min: 1000, max: 3000 }, maxMessageChars: 500,
     mergeHalves: false, maxMessagesPerReply: 8, longGapProbability: 0.1,
   });
-  // 回合上限 60 秒，延后回话 1 分钟起。
+  // 回合上限 60 秒；「稍后再说」只留开关，时长上下界走睡眠租约。
   assert.equal(V1.turn.maxMs, 60000);
-  assert.deepEqual(V1.turn.deferred, { enabled: true, minQuietMs: 60000, maxQuietMs: 600000 });
+  assert.deepEqual(V1.turn.deferred, { enabled: true });
 
   // 解析后的引擎策略必须把「形态」带出来，而不是只把数搬过去。
   const policy = v1Policy();
@@ -125,7 +124,7 @@ test('v1 预设与契约表一致', () => {
   assert.equal(policy.skipProbability, 0.15);
   assert.equal(policy.presence.observeMs, 0);
   assert.equal(policy.presence.requestMs, 0);
-  assert.deepEqual(policy.turn.deferred, { enabled: true, minQuietMs: 60000, maxQuietMs: 600000 });
+  assert.deepEqual(policy.turn.deferred, { enabled: true });
 });
 
 test('v1 的段不按静默结账，只按 runMs 硬顶', () => {

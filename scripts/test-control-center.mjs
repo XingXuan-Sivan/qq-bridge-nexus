@@ -556,6 +556,25 @@ test('控制中心：服务注册表通用化（内置四项自动补齐、自�
   });
 });
 
+test('启动日志：地址块只放地址，令牌单独一行；首次给完整值，之后只给存放位置', async () => {
+  const d = tmp();
+  const first = [];
+  const cc1 = await startControlCenter({ open: false, port: 0, root: d, installSignalHandlers: false, exitOnShutdown: false, log: (m) => first.push(m) });
+  const token = cc1.token;
+  await cc1.shutdown('test');
+  const firstText = first.join('\n');
+  assert.match(firstText, /^WebUI 地址：\n\t内网：http:\/\/127\.0\.0\.1:\d+$/m, '地址块只有地址行');
+  assert.ok(!firstText.includes('\t令牌：'), '令牌不得混进地址块');
+  assert.ok(firstText.includes(`控制台令牌：${token}（保存在 state/control-center-token）`), '首次给完整令牌并说明位置');
+
+  const second = [];
+  const cc2 = await startControlCenter({ open: false, port: 0, root: d, installSignalHandlers: false, exitOnShutdown: false, log: (m) => second.push(m) });
+  await cc2.shutdown('test');
+  const secondText = second.join('\n');
+  assert.ok(secondText.includes('控制台令牌：保存在 state/control-center-token'), '之后只说存放位置');
+  assert.ok(!secondText.includes(token), '之后不得再出现令牌原文');
+});
+
 test('不复存在的东西不留残迹：QQ_BRIDGE_SUPERVISED 已从启动链里彻底删除', () => {
   const walk = (dir) => fs.readdirSync(dir, { withFileTypes: true }).flatMap((e) => {
     const p = path.join(dir, e.name);

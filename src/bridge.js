@@ -5557,7 +5557,6 @@ function pluginSessionKey(entry) {
     // 挡不住本机进程。这里改成失败关闭：宁可启动时报错，也不要静默开着一个无鉴权的管理 API。
     if (!consoleToken) throw new Error('控制台令牌为空：拒绝以无鉴权方式启动控制台 API');
     if (!tokenValid && configuredToken) log(`控制台 config.consoleToken 长度/字符不合法，已忽略并回退到自动生成令牌`);
-    if (!configuredToken) log(`控制台未配置 consoleToken，已自动生成：${String(consoleToken).slice(0, 6)}…（完整值保存在 state/console-token）`);
     // 二代会话级隔离：MCP 工具调用时若带 x-agent-token，则必须匹配该会话的 agentToken。
     // 控制台/管理端请求不带此头，仍走 consoleToken 管理通道。
     //
@@ -11167,9 +11166,10 @@ function pluginSessionKey(entry) {
       if (!loopback) {
         log(`⚠ 控制台监听在 ${bindHost}（不只是本机回环）：任何能到达该端口的人都会看到登录页。请确认前面有防火墙或 TLS 反代。`);
       }
-      // 令牌单独一行、每个令牌只打印一次，不拼进 URL：URL 会被日志、截图、剪贴板原样带走。
-      // 走 log() 即可——「令牌」不在 redactSensitiveText 的凭据关键字里，不会被抹成 ***。
-      if (consumeFirstConsoleEntry(consoleToken)) log(`控制台令牌：${consoleToken}`);
+      // 令牌单独一行，不拼进地址：URL 会被日志、截图、剪贴板原样带走。
+      // 首次（这个令牌第一次出现）给完整值并说明存放位置，之后只说存放位置。
+      if (consumeFirstConsoleEntry(consoleToken)) log(`控制台令牌：${consoleToken}（保存在 state/console-token）`);
+      else log('控制台令牌：保存在 state/console-token');
     });
     // 端口被占用说明已有实例在跑：以 exit 2 退出，守护脚本会识别为"已有实例"而不是无限重启
     server.on('error', (error) => {

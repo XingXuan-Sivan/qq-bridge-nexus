@@ -195,8 +195,8 @@ export const SECURITY_HEADERS = {
 - `publicScheme: "https"` 时：cookie 带 `Secure`（且用 `__Host-` 前缀，浏览器强制要求）、响应带 `Strict-Transport-Security`、Origin 必须 `https://`。
 - **地址按「这次从哪进来」算**：`addressFor(hostHeader, …)` 命中登记域名就给 `${publicScheme}://${host}[:端口]`，否则给 `http://${回环主机名}:${boundPort}`。控制中心的「打开控制台」用它——本机打开就得到本机地址，经公网入口打开才得到公网地址。**没有「全局公网地址」这回事**，也就不会出现「本地点进去被送进已失效的隧道域名」。
 - 失败限流：连续失败超过 `failedAuthLimit` 后返回 `429 + Retry-After`，窗口滑出或鉴权成功即恢复。计数是全局的——穿透后来源 IP 全是 `127.0.0.1`，按 IP 计数无意义，`X-Forwarded-For` 默认可伪造，本设计**不信任**它。
-- 启动日志把地址打成一块：标题 `WebUI 地址：` 一行，下面每个入口一行、缩进一个制表符（`内网：http://…`，公网用 `publicOrigins` 逐条列成 `公网：https://…`，没有登记就不出现）。整块是一次 `log()` 输出。**地址里不带令牌**；令牌首次单独打一行 `控制台令牌：…`，同一个令牌只发生一次（标记存 `state/console-entry-shown`，只有 sha256 前缀）。控制中心日志页显示前会抹掉凭据，那里看不到令牌原文。
-- 非回环绑定时启动日志会打警告；控制中心启动日志仍打印 `describeAccess` 的实际边界，`docs/_internal/CONSOLE_PUBLIC_ACCESS_PLAN.md` 有完整的现状、风险与拓扑说明。
+- 启动日志把地址打成一块：标题 `WebUI 地址：` 一行，下面每个入口一行、缩进一个制表符（`内网：http://…`，公网用 `publicOrigins` 逐条列成 `公网：https://…`，没有登记就不出现）。整块是一次 `log()` 输出。**地址里不带令牌**；令牌另起一行——首次给完整值并说明存放位置（`控制台令牌：<token>（保存在 state/console-token）`），之后只说存放位置（`控制台令牌：保存在 state/console-token`）。「首次」的判据是这个令牌第一次出现（标记存 `state/console-entry-shown`，只有 sha256 前缀）。控制中心日志页显示前会抹掉凭据，那里看不到令牌原文。
+- 非回环绑定时启动日志会打警告；控制中心启动也打同样形状的地址块（`内网：` / `公网：`），令牌同样另起一行（`state/control-center-token`），`docs/_internal/CONSOLE_PUBLIC_ACCESS_PLAN.md` 有完整的现状、风险与拓扑说明。
 - 用例：`npm run test:access`（Host / Origin / 地址解析 / 配置归一化 / 限流，表驱动）。
 
 ---

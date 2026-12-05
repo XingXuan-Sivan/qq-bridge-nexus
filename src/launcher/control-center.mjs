@@ -259,6 +259,7 @@ export async function startControlCenter({ open = true, port: portOverride = nul
   const settings = loadSettings();
   // portOverride=0：由系统分配空闲端口（离线测试用）。
   const port = portOverride === 0 ? 0 : (Number(portOverride ?? process.env.QQ_BRIDGE_CONTROL_PORT ?? settings.port) || 3099);
+  const tokenWasMissing = !/^[a-f0-9]{48}$/.test(readText(TOKEN_FILE));
   const token = loadOrCreateToken();
   platformSettings = {
     dir: path.resolve(process.env.QQ_BRIDGE_PLATFORM_DIR || settings.platformDir || defaultPlatformDir()),
@@ -1105,7 +1106,9 @@ export async function startControlCenter({ open = true, port: portOverride = nul
   const startupAccess = readAccessConfig(bridgeConfig().value?.access);
   const startupPort = server.address().port;
   const startupHost = startupAccess.bind === '0.0.0.0' || startupAccess.bind === '::' ? '127.0.0.1' : startupAccess.bind;
-  log(['WebUI 地址：', `\t内网：http://${startupHost}:${startupPort}`, ...publicOrigins(startupAccess).map((origin) => `\t公网：${origin}`), '\t令牌：state/control-center-token'].join('\n'));
+  log(['WebUI 地址：', `\t内网：http://${startupHost}:${startupPort}`, ...publicOrigins(startupAccess).map((origin) => `\t公网：${origin}`)].join('\n'));
+  // 令牌单独一行，不混进地址块：首次（这个文件刚生成）给完整值并说明位置，之后只说位置。
+  log(tokenWasMissing ? `控制台令牌：${token}（保存在 state/control-center-token）` : '控制台令牌：保存在 state/control-center-token');
   if (startupAccess.bind !== '127.0.0.1') {
     log(`⚠ 控制中心监听在 ${startupAccess.bind}（不只是本机回环）：任何能到达该端口的人都会看到页面。请确认前面有防火墙或 TLS 反代。`);
   }

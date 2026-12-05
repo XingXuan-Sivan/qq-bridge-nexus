@@ -519,7 +519,7 @@ await test('malformed HTTP request targets return 400 without hanging', async (h
     assert.equal(lines.filter((line) => line.includes('?token=')).length, 0, '地址里不得带令牌');
     const tokenLines = lines.filter((line) => line.includes('控制台令牌：'));
     assert.equal(tokenLines.length, 1, `首次启动应单独打印一行令牌，实际 ${tokenLines.length} 行`);
-    assert.match(tokenLines[0], /控制台令牌：fixture-console-token$/, '令牌行必须是完整令牌，不能被脱敏成 ***');
+    assert.match(tokenLines[0], /控制台令牌：fixture-console-token（保存在 state\/console-token）$/, '首次给完整令牌并说明存放位置，不能被脱敏成 ***');
     console.log('PASS startup log prints one address line and one token line');
   } catch (error) { failures++; console.error('FAIL startup log prints one address line and one token line:', error.message); }
   finally { await new Promise((resolve) => server.close(resolve)); await h.close(); }
@@ -536,7 +536,10 @@ await test('malformed HTTP request targets return 400 without hanging', async (h
     if (!server.listening) await new Promise((resolve) => server.once('listening', resolve));
     const text = lines.join('\n');
     assert.match(text, /WebUI 地址：\n\t内网：http:\/\/127\.0\.0\.1:\d+/, '地址块任何时候都要有');
-    assert.equal(lines.filter((line) => line.includes('控制台令牌：')).length, 0, '同一令牌第二次启动不得再打印令牌');
+    const tokenLines = lines.filter((line) => line.includes('控制台令牌：'));
+    assert.equal(tokenLines.length, 1, `同一令牌第二次启动只说存放位置，实际 ${tokenLines.length} 行`);
+    assert.match(tokenLines[0], /控制台令牌：保存在 state\/console-token$/, '第二次只给路径');
+    assert.ok(!text.includes('fixture-console-token'), '第二次启动不得再出现令牌原文');
     console.log('PASS console token is printed once per token');
   } catch (error) { failures++; console.error('FAIL console token is printed once per token:', error.message); }
   finally { await new Promise((resolve) => server.close(resolve)); await h.close(); }

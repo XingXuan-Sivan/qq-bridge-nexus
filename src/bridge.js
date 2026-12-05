@@ -46,9 +46,9 @@ import { SECURITY_HEADERS, pluginAssetHeaders } from './http/security.mjs';
 import {
   HSTS_HEADER,
   createAuthThrottle,
-  describeAccess,
   hostAllowed,
   originAllowed,
+  publicOrigins,
   readAccessConfig,
 } from './http/access.mjs';
 import { resolveStaticPath, serveConsolePage, serveStaticFile } from './http/static.mjs';
@@ -384,6 +384,24 @@ function loadOrCreateConsoleToken() {
   const token = crypto.randomBytes(24).toString('hex');
   atomicWriteText(tokenFile, token);
   return token;
+}
+
+// 控制台入口的「带令牌链接」只打印一次。
+//
+// 判据是「这个令牌」而不是「这次启动」：换了令牌（改 config.consoleToken、或删掉
+// state/console-token 让它重新生成）就该再给一次，否则用户永远拿不到能直接点开的链接。
+// 标记文件只存令牌的 sha256 指纹——这里不需要第二份凭据原文。
+const CONSOLE_ENTRY_MARK = path.join(STATE_DIR, 'console-entry-shown');
+
+function consumeFirstConsoleEntry(token) {
+  const fingerprint = crypto.createHash('sha256').update(String(token)).digest('hex').slice(0, 16);
+  try {
+    if (fs.readFileSync(CONSOLE_ENTRY_MARK, 'utf8').trim() === fingerprint) return false;
+  } catch {}
+  try {
+    atomicWriteText(CONSOLE_ENTRY_MARK, fingerprint);
+  } catch {}
+  return true;
 }
 
 /**
@@ -5601,8 +5619,8 @@ function pluginSessionKey(entry) {
         res.writeHead(status, { 'content-type': 'application/json; charset=utf-8', ...SECURITY_HEADERS });
         res.end(JSON.stringify(obj, null, 2));
       };
-      // 页面令牌的浏览器凭据（方案 B）：登录成功后种 HttpOnly cookie，刷新导航直接带上，
-      // 服务端 200 出页，不再「401 门页 → 再跳 ?token=」。API 不认它，仍只认 x-console-token。
+      // 浏览器的令牌凭据只有这一个：登录成功后种 HttpOnly cookie，页面导航与同源 API 请求
+      // 都由浏览器自动带上，前端不保存令牌；x-console-token 留给脚本与 MCP（它们没有 cookie 罐）。
       // 名字不带平台名：bridge 与具体平台解耦。`__Host-` 前缀要求 Secure + Path=/ + 无 Domain，
       // 浏览器会拒绝不合规的同名 cookie，因此只在 https 时启用（也顺手挡掉子域投毒）。
       const CONSOLE_COOKIE = secureCookies ? '__Host-console_token' : 'console_token';
@@ -5812,20 +5830,17 @@ function pluginSessionKey(entry) {
         }
         return;
       }
-      // 控制台鉴权：API 只认 x-console-token；页面 GET 还可以用 ?token= 或页面 cookie（见下）。
+      // 控制台鉴权：浏览器用 HttpOnly cookie（页面与同源 API 同一份凭据），脚本与 MCP 用
+      // x-console-token 请求头，`?token=` 只用于打开控制台页面。
       // 定长比较：`!==` 会在第一个不同的字符处短路，理论上可被本机进程用响应时延逐字节试探。
       // 令牌是 192 bit 随机值且只监听回环，所以这是纵深防御而非在野漏洞。
-      // v0.3.0：`?token=` 只接受用于打开控制台页面（GET /、/console/、/console）。API 一律要求 x-console-token
-      // 请求头 —— 否则一个只能发 GET 的工具（例如 L1 运维 Agent 的 web_fetch）拿到令牌后就能读管理接口。
+      // `?token=` 不接受用于 API —— 否则一个只能发 GET 的工具（例如 L1 运维 Agent 的 web_fetch）
+      // 拿到令牌后就能读管理接口。URL 里的令牌是引导凭据，页面一开出来就换成 cookie。
       const isConsolePage = req.method === 'GET' && (url.pathname === '/' || url.pathname === '/console/' || url.pathname === '/console');
-      // 控制台里 API 401 会跳 /?reauth=1：即使页面 cookie 仍有效，也强制回门页重新登录，
-      // 否则「cookie 有效但页面拿不到令牌」会被 200 直接送回控制台，形成 401 循环。
-      const forceGate = isConsolePage && url.searchParams.get('reauth') === '1';
       const queryToken = isConsolePage ? url.searchParams.get('token') : null;
-      // 页面导航带不了自定义头：登录成功后服务端种 HttpOnly cookie（见下），刷新由浏览器自动带上，
-      // 直接 200，不再「401 → 门页 → 再跳 ?token=」闪一下（方案 B）。cookie 只参与页面 GET 鉴权，
-      // API 仍只认 x-console-token；取值优先级 ?token= > cookie > 头。
-      const cookieToken = isConsolePage ? readConsoleCookie() : '';
+      // 页面导航带不了自定义头，所以登录成功后种 cookie（见下）；同源 API 由浏览器自动带上，
+      // 页面脚本因此完全不碰令牌。取值优先级 ?token= > cookie > 头。
+      const cookieToken = readConsoleCookie();
       const suppliedToken = String(queryToken || cookieToken || req.headers['x-console-token'] || '');
       const tokenMatches = (() => {
         if (!consoleToken) return false; // 上面已拒绝空令牌；真出现也只许失败关闭，绝不 return true
@@ -5834,7 +5849,7 @@ function pluginSessionKey(entry) {
         if (a.length !== b.length) return false;
         return crypto.timingSafeEqual(a, b);
       })();
-      if (consoleToken && (!tokenMatches || forceGate)) {
+      if (consoleToken && !tokenMatches) {
         // 失败限流：穿透到公网后，扫描器会持续撞门。令牌是 192 bit 随机值、撞不出来，
         // 这里挡的是日志膨胀与无谓的连接占用；计数是全局的，因为穿透后来源 IP 全是 127.0.0.1。
         const throttleState = authThrottle.check();
@@ -5855,7 +5870,7 @@ function pluginSessionKey(entry) {
           // 门页是 public/console/gate/index.html：整页文档，与 pages/ 分开放（pages/ 会被
           // console-source 拼进控制台源码，整页文档混进去语义就错了）。
           // CSP 已去掉 unsafe-inline，脚本/样式必须外链，否则无令牌时只剩白屏。
-          // URL 仍是 /，hash 原样保留；gate.js 提交时把 ?token= 拼回去，api.js 落盘后再 replaceState 还原 hash。
+          // URL 仍是 /，hash 原样保留；gate.js 提交时把 ?token= 拼回去，api.js 再把地址栏里的令牌抹掉。
           let gate = '';
           try {
             gate = fs.readFileSync(path.join(ROOT, 'public', 'console', 'gate', 'index.html'), 'utf8');
@@ -5872,8 +5887,8 @@ function pluginSessionKey(entry) {
         return;
       }
       if (tokenMatches && isConsolePage) {
-        // 页面鉴权通过：种/续期页面 cookie（30 天滑动）。HttpOnly 让前端读不到，SameSite=Strict
-        // 让别的站点发起的导航也不带它；API 不认 cookie，所以 CSRF 拿不到管理能力。
+        // 页面鉴权通过：种/续期 cookie（30 天滑动）。HttpOnly 让前端读不到，SameSite=Strict 让别的
+        // 站点发起的导航与 fetch 都不带它；写请求另有 application/json + Origin 校验，跨站表单过不去。
         // https 部署时带 Secure（`__Host-` 前缀的硬性要求），明文 http 下则不加，否则 cookie 永远存不下。
         authThrottle.reset();
         const secureAttr = secureCookies ? '; Secure' : '';
@@ -11140,11 +11155,26 @@ function pluginSessionKey(entry) {
       }
     });
     server.listen(port, bindHost, () => {
+      const boundPort = server.address()?.port ?? port;
       const loopback = bindHost === '127.0.0.1' || bindHost === 'localhost' || bindHost === '::1';
-      log(`本地控制台已启动：http://${loopback ? '127.0.0.1' : bindHost}:${port}（${describeAccess(access, { boundPort: server.address()?.port ?? port })}）`);
+      // 监听在 0.0.0.0 / :: 时回环照样可达，所以本机这一行给 127.0.0.1 才点得开。
+      const localHost = bindHost === '0.0.0.0' || bindHost === '::' ? '127.0.0.1' : (loopback ? '127.0.0.1' : bindHost);
+      log(`控制台（内网）：http://${localHost}:${boundPort}`);
+      const publicEntries = publicOrigins(access);
+      if (publicEntries.length > 0) {
+        // 多个公网入口只第一行带标签，其余行缩进到第一个地址的起始列；
+        // 标签是中日韩全角字符（终端里占两列），所以宽度要按两列算才对得齐。
+        const label = '控制台（公网）：';
+        const indent = ' '.repeat([...label].reduce((width, ch) => width + (ch.codePointAt(0) > 0xff ? 2 : 1), 0));
+        log(`${label}${publicEntries[0]}`);
+        for (const origin of publicEntries.slice(1)) log(`${indent}${origin}`);
+      }
       if (!loopback) {
         log(`⚠ 控制台监听在 ${bindHost}（不只是本机回环）：任何能到达该端口的人都会看到登录页。请确认前面有防火墙或 TLS 反代。`);
       }
+      // 令牌单独一行、每个令牌只打印一次，不拼进 URL：URL 会被日志、截图、剪贴板原样带走。
+      // 走 log() 即可——「令牌」不在 redactSensitiveText 的凭据关键字里，不会被抹成 ***。
+      if (consumeFirstConsoleEntry(consoleToken)) log(`控制台令牌：${consoleToken}`);
     });
     // 端口被占用说明已有实例在跑：以 exit 2 退出，守护脚本会识别为"已有实例"而不是无限重启
     server.on('error', (error) => {

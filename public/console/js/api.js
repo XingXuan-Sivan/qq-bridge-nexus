@@ -1,44 +1,39 @@
-// 控制台 API 客户端：令牌的保存与 JSON 请求都在这里，页面代码只管「调哪个接口」。
+// 控制台 API 客户端：页面代码只管「调哪个接口」。
 //
-// 令牌有两个来源：URL 的 ?token=（首次打开控制台时由 401 门页引导）与 localStorage
-// （同一浏览器后续访问）。401 不再弹原生 prompt——那和门页是两套登录 UI；统一跳回门页
-// 重新登录，并带上当前 hash 与 reauth=1（服务端据此强制回门页、忽略仍然有效的 cookie）。
+// 令牌不在前端保存：登录成功后服务端种 HttpOnly cookie，同源请求由浏览器自动带上，
+// 页面脚本读不到也不需要读它。401 说明 cookie 已失效（换过令牌或过期），回门页重登，
+// 地址栏的 hash 保留，重登后回到原页面。
 
-/** 从 ?token= 落盘的引导逻辑；入口脚本在启动时调一次。 */
+/** 抹掉地址栏里的引导令牌；入口脚本在启动时调一次。 */
 export function bootstrapConsoleToken() {
   const qs = new URLSearchParams(location.search);
-  const token = qs.get('token');
-  if (token) {
-    localStorage.setItem('consoleToken', token);
-    history.replaceState({}, '', location.pathname + location.hash);
-  }
+  if (!qs.get('token')) return;
+  history.replaceState({}, '', location.pathname + location.hash);
 }
 
 let reauthing = false;
 
+/** 回门页重登。同一个页面里可能并发多个 401，只跳一次。 */
+function backToGate() {
+  if (reauthing) return;
+  reauthing = true;
+  location.replace('/' + (location.hash || ''));
+}
+
 /**
  * 统一的 API 请求。
- * 401 说明页面手里的令牌已经不能用了（换过令牌、或 localStorage 被清过）：
- * 交给门页重新登录，登录后按 hash 回到原来那一页。不在控制台里再放一个登录弹窗。
+ * 写请求一律带 application/json 和 JSON 体：服务端的 CSRF 校验只接受 JSON 请求。
+ * 以前「没有 body 就不带 content-type」，于是「重建会话」「重载插件」这类无参 POST
+ * 会被拦成 415「请求必须是 application/json」。
  */
 export async function api(path, method, body) {
   const verb = String(method || 'GET').toUpperCase();
   const hasBody = body !== undefined && body !== null;
-  // 写请求一律带 application/json 和 JSON 体：服务端的 CSRF 校验只接受 JSON 请求。
-  // 以前「没有 body 就不带 content-type」，于是「重建会话」「重载插件」这类无参 POST
-  // 会被拦成 415「请求必须是 application/json」。
   const headers = verb === 'GET' ? {} : { 'content-type': 'application/json' };
   const payload = verb === 'GET' ? undefined : JSON.stringify(hasBody ? body : {});
-  const token = localStorage.getItem('consoleToken');
-  if (token) headers['x-console-token'] = token;
   const res = await fetch(path, { method: verb, headers, body: payload });
   if (res.status === 401) {
-    // reauth=1 让服务端忽略仍然有效的页面 cookie 强制返回门页——否则「cookie 有效但
-    // 页面拿不到令牌」会变成 401 → 控制台 → 401 的循环。
-    if (!reauthing) {
-      reauthing = true;
-      location.replace('/?reauth=1' + (location.hash || ''));
-    }
+    backToGate();
     throw new Error('未授权');
   }
   return res.json();
@@ -49,13 +44,9 @@ export async function api(path, method, body) {
  * 401 的处理与 api() 一致；其余失败返回 null，由调用方决定显示占位还是去掉。
  */
 export async function apiBlob(path) {
-  const token = localStorage.getItem('consoleToken');
-  const res = await fetch(path, { headers: token ? { 'x-console-token': token } : {} });
+  const res = await fetch(path);
   if (res.status === 401) {
-    if (!reauthing) {
-      reauthing = true;
-      location.replace('/?reauth=1' + (location.hash || ''));
-    }
+    backToGate();
     throw new Error('未授权');
   }
   return res.ok ? res.blob() : null;

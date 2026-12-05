@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { bridgeHarness } from './audit-bridge-harness.mjs';
 import http from 'node:http';
+import crypto from 'node:crypto';
 
 let failures = 0;
 async function test(name, run) {
@@ -468,9 +469,12 @@ await test('malformed HTTP request targets return 400 without hanging', async (h
 
     // ① DNS rebinding 硬化：非本机 Host 一律拒绝（即使带着正确的控制台令牌）。
     // 注意 Host 必须走 headers（Node 会用 options.host 覆盖它，那样测不到伪造 Host）。
-    for (const host of ['evil.example.com:' + port, '127.0.0.1:1', 'localhost']) {
+    const foreign = await call('/api/status', 'GET', { ...admin, host: 'evil.example.com:' + port });
+    assert.equal(foreign.status, 403, `伪造 Host 必须被拒绝，实际 HTTP ${foreign.status}`);
+    // 回环只认主机名、不看端口：本地反代（Host 不带端口）与端口转发（Host 端口与绑定端口不同）都必须放行。
+    for (const host of ['127.0.0.1:1', 'localhost', '[::1]']) {
       const res = await call('/api/status', 'GET', { ...admin, host });
-      assert.equal(res.status, 403, `Host=${host} 必须被拒绝，实际 HTTP ${res.status}`);
+      assert.equal(res.status, 200, `Host=${host} 是本机，应被接受，实际 HTTP ${res.status}`);
     }
     // 合法的三个 Host 都要放行（127.0.0.1 / localhost / [::1] 加实际端口）
     for (const host of [`127.0.0.1:${port}`, `localhost:${port}`, `[::1]:${port}`]) {
@@ -493,6 +497,81 @@ await test('malformed HTTP request targets return 400 without hanging', async (h
     assert.equal(noToken.status, 403, '空会话令牌必须被拒绝');
     console.log('PASS console rejects foreign Host headers, non-exact tokens and token-less authorize/read');
   } catch (error) { failures++; console.error('FAIL console transport guards:', error.message); }
+  finally { await new Promise((resolve) => server.close(resolve)); await h.close(); }
+}
+
+// 启动日志：内网、公网各一行，令牌不拼进地址，只在「这个令牌第一次出现」时单独打一行。
+//
+// 令牌行走 log()，所以这里断言它没被 redactSensitiveText 抹成 ***——「令牌」不在凭据
+// 关键字里是对的，一旦将来有人把它加进去，屏幕上就再也抄不到令牌了。
+{
+  const lines = [];
+  const captureConsole = { log: (...a) => lines.push(a.join(' ')), error: () => {} };
+  const h = await bridgeHarness({ globals: { console: captureConsole } });
+  const server = h.startConsoleServer();
+  try {
+    if (!server.listening) await new Promise((resolve) => server.once('listening', resolve));
+    const text = lines.join('\n');
+    assert.match(text, /控制台（内网）：http:\/\/127\.0\.0\.1:\d+/, '启动日志要有内网地址一行');
+    assert.equal(lines.filter((line) => line.includes('?token=')).length, 0, '地址里不得带令牌');
+    const tokenLines = lines.filter((line) => line.includes('控制台令牌：'));
+    assert.equal(tokenLines.length, 1, `首次启动应单独打印一行令牌，实际 ${tokenLines.length} 行`);
+    assert.match(tokenLines[0], /控制台令牌：fixture-console-token$/, '令牌行必须是完整令牌，不能被脱敏成 ***');
+    console.log('PASS startup log prints one address line and one token line');
+  } catch (error) { failures++; console.error('FAIL startup log prints one address line and one token line:', error.message); }
+  finally { await new Promise((resolve) => server.close(resolve)); await h.close(); }
+}
+
+// 同一个令牌的下一次启动（标记文件已就位）不再打印令牌，但地址行照旧。
+{
+  const fingerprint = crypto.createHash('sha256').update('fixture-console-token').digest('hex').slice(0, 16);
+  const lines = [];
+  const captureConsole = { log: (...a) => lines.push(a.join(' ')), error: () => {} };
+  const h = await bridgeHarness({ files: { 'state/console-entry-shown': fingerprint }, globals: { console: captureConsole } });
+  const server = h.startConsoleServer();
+  try {
+    if (!server.listening) await new Promise((resolve) => server.once('listening', resolve));
+    const text = lines.join('\n');
+    assert.match(text, /控制台（内网）：http:\/\/127\.0\.0\.1:\d+/, '地址行任何时候都要有');
+    assert.equal(lines.filter((line) => line.includes('控制台令牌：')).length, 0, '同一令牌第二次启动不得再打印令牌');
+    console.log('PASS console token is printed once per token');
+  } catch (error) { failures++; console.error('FAIL console token is printed once per token:', error.message); }
+  finally { await new Promise((resolve) => server.close(resolve)); await h.close(); }
+}
+
+// 登记了多个公网入口时：内网一行；公网只有第一行带标签，其余行缩进对齐到第一个地址；
+// 令牌仍然只有一行（首次启动）。
+{
+  const lines = [];
+  const captureConsole = { log: (...a) => lines.push(a.join(' ')), error: () => {} };
+  const h = await bridgeHarness({
+    config: { access: { publicHosts: ['nexus.example.com:8443', 'proxy.example.com'], publicScheme: 'https' } },
+    globals: { console: captureConsole },
+  });
+  const server = h.startConsoleServer();
+  try {
+    if (!server.listening) await new Promise((resolve) => server.once('listening', resolve));
+    const text = lines.join('\n');
+    const labelled = lines.filter((line) => line.includes('控制台（公网）：'));
+    assert.equal(labelled.length, 1, `公网标签只该出现一次，实际 ${labelled.length} 次`);
+    assert.match(labelled[0], /控制台（公网）：https:\/\/nexus\.example\.com:8443$/, '第一行是第一个入口');
+    const second = lines.find((line) => line.includes('https://proxy.example.com'));
+    assert.ok(second, '第二个公网地址必须单独成行');
+    assert.equal(second.trimStart().startsWith('控制台'), false, '后续行不得重复标签');
+    // 对齐是终端里的显示列：中日韩全角字符占两列，不能直接比字符下标。
+    const columnOf = (line, needle) => {
+      let width = 0;
+      for (const ch of line.slice(0, line.indexOf(needle))) width += ch.codePointAt(0) > 0xff ? 2 : 1;
+      return width;
+    };
+    assert.equal(
+      columnOf(second, 'https://proxy.example.com'),
+      columnOf(labelled[0], 'https://nexus.example.com:8443'),
+      '第二个公网地址要与第一个对齐',
+    );
+    assert.equal(lines.filter((line) => line.includes('控制台令牌：')).length, 1, '多个入口也只打印一行令牌');
+    console.log('PASS startup log lists local and public addresses');
+  } catch (error) { failures++; console.error('FAIL startup log lists local and public addresses:', error.message); }
   finally { await new Promise((resolve) => server.close(resolve)); await h.close(); }
 }
 

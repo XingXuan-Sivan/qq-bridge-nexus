@@ -76,16 +76,16 @@ Agent 侧可以同时存多条平台的配置：`agents` 里每条都有自己�
 ```jsonc
 "access": {
   "bind": "127.0.0.1",                       // 穿透客户端与控制台同机时保持默认；只有穿透终点在别的机器才改 0.0.0.0
-  "publicHosts": ["nexus.example.com"],      // 逐条写，不接受通配符
+  "publicHosts": ["nexus.example.com"],      // 逐条写，不接受通配符；映射到非标准端口就写 "example.com:8443"
   "publicScheme": "https",                   // https 时 cookie 带 Secure（改名为 __Host-console_token）、下发 HSTS
-  "publicUrl": "https://nexus.example.com",  // 可选：对外展示的绝对地址（控制中心「打开控制台」链接）；不参与校验
   "failedAuthLimit": 10,                     // 连续失败超过该次数返回 429（默认 10）
   "failedAuthWindowSec": 300                 // 计数窗口（默认 300 秒）
 }
 ```
 
-- 判断逻辑唯一真源：`src/http/access.mjs`（`hostAllowed` / `originAllowed`）。控制台 3111 与控制中心 3099 共用同一组 `publicHosts`。
-- 端口不是安全边界：回环主机名必须带实际绑定端口，公网域名允许空端口 / 绑定端口 / scheme 默认端口。隧道把服务映射到非标准端口时，把端口写进条目（`"publicHosts": ["example.com:8443"]`），只放行该域名的该端口。DNS rebinding 用的攻击者域名仍在 hostname 层被拒绝。
+- 判断逻辑唯一真源：`src/http/access.mjs`（`hostAllowed` / `originAllowed` / `addressFor`）。控制台 3111 与控制中心 3099 共用同一组 `publicHosts`。
+- 回环不看端口：`127.0.0.1` / `localhost` / `[::1]` 带任何端口都算本机；公网域名必须登记，允许空端口 / 绑定端口 / scheme 默认端口。DNS rebinding 用的攻击者域名仍在 hostname 层被拒绝。
+- 「打开控制台」的地址按访问者实际从哪进来算（`addressFor`）：本机进就给本机地址，经公网域名进才给公网地址。没有全局公网地址可配，所以不会出现「本地点进去被送进已失效的隧道」。
 - 没有真实来源 IP 可用（穿透后全是 `127.0.0.1`，`X-Forwarded-For` 可伪造），所以限流按全局计数，不按 IP。
 - 部署步骤、风险清单与两种典型拓扑见 `docs/_internal/CONSOLE_PUBLIC_ACCESS_PLAN.md`。
 

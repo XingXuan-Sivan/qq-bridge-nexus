@@ -251,7 +251,7 @@ createPluginKernel({
 - 注册顺序：`/api/plugins/:id/{detail,asset,update}` 必须排在 `/api/plugins/:id` 之前，否则会被通配吃掉。
 
 - `/console-ext/*`：**放在控制台资源白名单位置（`src/bridge.js` 现有「鉴权之前放行子资源」的那段）**，只服务 `<包>/` 内文件，扩展名白名单 `html/js/mjs/css/map/svg/png/jpeg/webp/woff2/json/md`，`Cache-Control: no-store`，`Content-Security-Policy: sandbox allow-scripts allow-same-origin allow-forms`。
-- `/plugin-api/*`：`x-console-token` 校验与其它 API 一致；先 `decodeURIComponent` 再按最长前缀匹配插件的已注册路由；未知 → 404，方法不符 → 405。
+- `/plugin-api/*`：鉴权与控制台其它 API 一致（同源 cookie 或 `x-console-token` 头）；先 `decodeURIComponent` 再按最长前缀匹配插件的已注册路由；未知 → 404，方法不符 → 405。
 
 ### 5.3 静态路由的安全边界
 

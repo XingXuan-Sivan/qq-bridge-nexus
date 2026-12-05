@@ -24,7 +24,7 @@
 - **权限**：`state:store`（数据）、`prompt:provide`（注入块）、`action:register`（工具）、`console:page`（页面与接口）。
 - **注入块**：`id: memory`、`tag: memory`、`priority: 210`、`profiles: ['context']`、`timing: on-change`、`maxChars: config.inject.maxChars ?? 2400`；`render({ key })` 同步返回当前会话的记忆段，取不到就返回空串（不抛、不 await）。
 - **动作**：一个组 `memory_tools`（label「记忆」），6 个 op——`memory_recall`（检索）、`memory_note`（记一句）、`memory_append`（记一条）、`memory_query`（看记忆）、`memory_remove`（删一条）、`memory_clear`（清空）；全部 `requires: ['memory']`，参数用内核给的同一份 `zod`。`tools.recall` / `tools.note` 关闭时对应 op 返回「工具未启用」。
-- **页面**：`console/index.html` 只 link 控制台现有样式（`tokens/base/layout/grid/utilities`）与组件 css，引 `theme-boot.js` 同步明暗；数据只走 `/plugin-api/memory/*`，令牌取 `localStorage.consoleToken`。自定义样式集中在 `page.css`。
+- **页面**：`console/index.html` 只 link 控制台现有样式（`tokens/base/layout/grid/utilities`）与组件 css，引 `theme-boot.js` 同步明暗；数据只走 `/plugin-api/memory/*`，浏览器用同源 cookie 鉴权。自定义样式集中在 `page.css`。
 - **配置项**（`configSchema` 三段，控制台自动成表单）：`inject.maxChars`（0–20000，默认 2400）；`limits.*`（条数与字数上限）；`tools.{recall,note}`。
 
 ## 3. 数据

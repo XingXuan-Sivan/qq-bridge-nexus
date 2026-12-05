@@ -134,7 +134,7 @@ ctx.actions.register({
 ### 5.6 插件页面三条约定（Q4 = A）
 
 1. 页面应 `link /console/js/theme-boot.js` + `/console/css/{tokens,base}.css`（按需再加 `layout/utilities`），组件用绝对路径 import（`/console/components/table/table.js`）；**优先复用系统样式与组件**，确需自定义时允许自建 class 与就近 `<style>`，但不要重定义 `--` 变量、不要复制卡片/表格样式——这是规范，不做代码拦截。
-2. 数据只走 `/plugin-api/<id>/*`（`ctx.console.route`），令牌从 `localStorage.getItem('consoleToken')` 取——同源，不需要 AstrBot 那种父窗口代理。
+2. 数据只走 `/plugin-api/<id>/*`（`ctx.console.route`），浏览器用同源 cookie 鉴权——同源，不需要 AstrBot 那种父窗口代理。
 3. shell ↔ 页面只保留一个 postMessage 握手：`ready` / `resize` / `refresh`（插件重载后 shell 发 `refresh`）。
 
 ## 6 插件设计

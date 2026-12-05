@@ -361,22 +361,23 @@ test('桥接控制台 401 门页：public/console/gate/ 整页文档、外链脚
   assert.match(page, /href="\/console\/gate\/gate\.css"/, '门页私有样式与页面同目录');
   const js = fs.readFileSync(path.join(gateDir, 'gate.js'), 'utf8');
   assert.match(js, /location\.hash/, '记住上一页 hash');
-  assert.match(js, /'\/\?token=' \+ encodeURIComponent\((?:saved|value)\) \+ hash/, '令牌拼回 URL 时带上 hash');
-  assert.match(js, /manual/, '手动入口跳过自动尝试');
-  assert.match(js, /localStorage\.removeItem\('consoleToken'\)/, '被拒的令牌要清掉');
+  assert.match(js, /'\/\?token=' \+ encodeURIComponent\(value\) \+ hash/, '令牌拼回 URL 时带上 hash');
+  assert.ok(!/localStorage/.test(js), '门页不保存令牌（浏览器只靠 HttpOnly cookie）');
+  assert.ok(!/reauth/.test(js), '没有 reauth 中转（前端不再自带令牌，也就不存在令牌失效循环）');
   assert.match(js, /history\.replaceState/, '失效令牌从地址栏抹掉（hash 保留）');
   const src = fs.readFileSync(path.join(root, 'src', 'bridge.js'), 'utf8');
   assert.ok(!src.includes('<title>需要令牌</title>'), 'bridge.js 不再内联登录页 HTML');
   assert.match(src, /'console', 'gate', 'index\.html'/, '401 读取静态门页');
-  assert.match(src, /Set-Cookie/, '页面鉴权成功后种 cookie（刷新不再回门页）');
-  assert.match(src, /HttpOnly; SameSite=Strict/, 'cookie 仅页面导航可用、脚本读不到');
+  assert.match(src, /Set-Cookie/, '鉴权成功后种 cookie（刷新不再回门页）');
+  assert.match(src, /HttpOnly; SameSite=Strict/, 'cookie 脚本读不到、跨站不带');
   assert.match(src, /Max-Age=2592000/, 'cookie 30 天滑动续期');
-  assert.match(src, /forceGate/, 'reauth=1 时即使 cookie 有效也强制回门页，避免 401 循环');
-  assert.match(js, /reauth/, '会话内 401 跳回门页（不再弹原生 prompt）');
-  assert.match(js, /登录状态已失效/, '门页区分「换过令牌」与「会话失效」');
+  assert.ok(!src.includes('forceGate'), '没有「强制回门页」分支：令牌只有 cookie 与请求头两个来源');
+  assert.match(src, /const cookieToken = readConsoleCookie\(\);/, 'cookie 对页面与同源 API 一视同仁');
+  assert.match(js, /令牌无效或已更换/, '门页说明令牌为什么不可用');
   const apiSrc = fs.readFileSync(path.join(root, 'public', 'console', 'js', 'api.js'), 'utf8');
   assert.ok(!/prompt\(/.test(apiSrc), '控制台不再用原生 prompt 要令牌（与门页重复）');
-  assert.match(apiSrc, /\/\?reauth=1/, 'API 401 统一跳回门页');
+  assert.ok(!/localStorage/.test(apiSrc), '前端不保存令牌');
+  assert.match(apiSrc, /location\.replace\('\/' \+/, 'API 401 统一回门页');
 });
 
 test('NapCat 自动登录设置：读 webui.json 的 autoLoginAccount，结果缓存 10 分钟（避免反复触发 macOS「访问其他 App 的数据」）', async () => {

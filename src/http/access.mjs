@@ -1,11 +1,16 @@
-// 控制台 / 控制中心的访问边界：Host、Origin、绑定地址、令牌失败限流。
+// 控制台 / 控制中心的访问边界：Host、Origin、绑定地址、地址解析、令牌失败限流。
 //
-// 设计见 docs/_internal/CONSOLE_PUBLIC_ACCESS_PLAN.md。默认（config.json 里没有 `access` 段）
-// 与改造前完全一致：只认回环 Host、只绑 127.0.0.1。要让内网穿透 / 反代进来，在 config.access
-// 里登记域名即可——放开的只是「哪些 Host/Origin 算自己人」，鉴权逻辑一点没松。
+// 这里只回答三件事，互不冒充：
+//   1. `bind` —— 进程监听在哪（部署期决定谁能连上）。
+//   2. `publicHosts` —— 反代 / 隧道**可能送进来的 Host 白名单**（安全边界：决定「这个 Host/Origin
+//      算不算自己人」）。默认没有，等价于只认回环。
+//   3. `addressFor()` —— **本次请求**该用哪个地址回给人（只用于生成跳转与外链）。
+//      地址是「这次从哪进来」的函数，不是配置里写死的全局真值：从公网进来给公网地址，
+//      从本机进来给回环地址。以前把「登记了公网域名」当成「所有人一律跳公网」，
+//      结果隧道失效后本地入口也被劫走（这就是那个 bug 的根因）。
 //
-// 两个服务（src/bridge.js 的控制台、src/launcher/control-center.mjs）都调这里，
-// 避免各写一份白名单导致日后漂移。
+// 设计见 docs/_internal/CONSOLE_PUBLIC_ACCESS_PLAN.md。两个服务（src/bridge.js 的控制台、
+// src/launcher/control-center.mjs）都调这里，避免各写一份白名单导致日后漂移。
 
 /** 未配置 access 时的默认值：等价于改造前的行为。 */
 export const DEFAULT_ACCESS = Object.freeze({
@@ -96,36 +101,13 @@ export function readAccessConfig(raw) {
   }
   const publicScheme = String(src.publicScheme ?? '').trim().toLowerCase() === 'https' ? 'https' : 'http';
   const bind = typeof src.bind === 'string' && src.bind.trim() ? src.bind.trim() : DEFAULT_ACCESS.bind;
-  // 公网地址（对外展示的绝对 URL；同时决定没有写 publicUrl 时的展示端口）。
-  // 隧道把 https://host 映射到 3111 时写 `publicUrl: "https://nexus.example.com"`；
-  // 对外端口不是 80/443 时写全，例如 "https://nexus.example.com:8443"，或在 publicHosts 里带端口。
-  let publicUrl = '';
-  const rawUrl = typeof src.publicUrl === 'string' ? src.publicUrl.trim() : '';
-  if (rawUrl) {
-    try {
-      const u = new URL(rawUrl);
-      if (u.protocol === 'http:' || u.protocol === 'https:') publicUrl = `${u.protocol}//${u.host}`;
-    } catch {
-      publicUrl = '';
-    }
-  }
-  if (!publicUrl && publicHosts.length) {
-    // 没写 publicUrl：用第一条域名的登记端口拼（没写端口就不带）。
-    const first = publicHosts[0];
-    const declared = publicHostPorts.get(first);
-    const portPart = declared && declared.size ? `:${[...declared][0]}` : '';
-    publicUrl = `${publicScheme}://${first}${portPart}`;
-  }
   return {
     bind,
     publicHosts,
     publicHostPorts,
     publicScheme,
-    publicUrl,
     failedAuthLimit: positiveIntOr(src.failedAuthLimit, DEFAULT_ACCESS.failedAuthLimit),
     failedAuthWindowSec: positiveIntOr(src.failedAuthWindowSec, DEFAULT_ACCESS.failedAuthWindowSec),
-    // 是否登记了公网域名：控制中心据此决定 console-link 给回环地址还是公网地址。
-    public: publicHosts.length > 0,
   };
 }
 
@@ -144,26 +126,30 @@ function publicPortAllowed(cfg, hostname, port, bound) {
 /**
  * Host 头是否允许。
  *
- * 回环：只认「回环主机名 + 实际绑定端口」，与改造前的白名单完全等价。
+ * 回环：只看主机名，任何端口都算本机访问。端口不是身份——本地反代、端口转发、
+ * 直接敲 `localhost:3111` 都会让 Host 与绑定端口不一致，按端口判会把人挡在门外。
  * 公网域名：必须登记在 publicHosts 里；端口允许空（浏览器省略默认端口）、本端口、
  * scheme 的默认端口，或登记条目里写明的端口（隧道映射到非标准端口时用）。
  *
- * 之所以主要校验 hostname：穿透/反代都会改写端口，端口不是安全边界；DNS rebinding 用的是
- * 攻击者自己的域名，在 hostname 这层就被拒掉了。
+ * 真正挡 DNS rebinding 的是 hostname 这层：攻击者只能用自己域名解析到 127.0.0.1，
+ * 到不了回环主机名。
  */
 export function hostAllowed(hostHeader, { boundPort, access } = {}) {
   const cfg = access ?? DEFAULT_ACCESS;
   const bound = String(boundPort ?? '');
   const { hostname, port } = splitHostHeader(hostHeader);
   if (!hostname) return false;
-  if (LOOPBACK.has(hostname)) return port === bound;
+  if (LOOPBACK.has(hostname)) return true;
   if (!cfg.publicHosts.includes(hostname)) return false;
   return publicPortAllowed(cfg, hostname, port, bound);
 }
 
 /**
  * Origin 头是否允许（只对写请求校验；缺失 Origin 视为不校验，保持改造前行为）。
- * 回环页面必须是 http；公网域名必须与 publicScheme 一致。
+ *
+ * 比 Host 严一档：cookie 不按端口隔离，挂在同一回环主机名上的任何页面都能带上控制台 cookie。
+ * 写请求因此要求 Origin 的端口正好是绑定端口——本机别的服务想借 cookie 发 JSON 写请求，
+ * 卡在这一条上。公网域名必须与 publicScheme 一致。
  */
 export function originAllowed(originHeader, { boundPort, access } = {}) {
   const raw = String(originHeader ?? '').trim();
@@ -184,13 +170,54 @@ export function originAllowed(originHeader, { boundPort, access } = {}) {
   return publicPortAllowed(cfg, hostname, port, bound);
 }
 
+/**
+ * 本次请求该用哪个地址回给人：`{ locality, origin }`。
+ *
+ * 地址是「这次从哪进来」的函数：Host 命中公网登记就给公网地址，否则给回环地址。
+ * 只用于生成跳转链接与展示，不参与鉴权。以前这里是「只要登记过公网域名就一律给公网」，
+ * 隧道一失效，本地入口也被跳到打不开的域名上。
+ */
+export function addressFor(hostHeader, { boundPort, access } = {}) {
+  const cfg = access ?? DEFAULT_ACCESS;
+  const bound = String(boundPort ?? '');
+  const { hostname, port } = splitHostHeader(hostHeader);
+  if (!hostname || !cfg.publicHosts.includes(hostname)) {
+    const localHost = LOOPBACK.has(hostname) && hostname ? hostname : '127.0.0.1';
+    return { locality: 'local', origin: `http://${localHost}:${bound}` };
+  }
+  const declared = cfg.publicHostPorts instanceof Map ? cfg.publicHostPorts.get(hostname) : null;
+  const publicPort = port && port !== bound
+    ? port
+    : declared && declared.size ? [...declared][0] : '';
+  return { locality: 'public', origin: `${cfg.publicScheme}://${hostname}${publicPort ? `:${publicPort}` : ''}` };
+}
+
+/**
+ * 启动日志要列出的公网入口：登记了几个域名/端口就列几个。
+ *
+ * 端口口径与 addressFor 一致：登记时写了端口就带上，没写就交给浏览器补默认端口。
+ * 只用于展示——能不能进来仍由 hostAllowed 判。
+ */
+export function publicOrigins(access) {
+  const cfg = access ?? DEFAULT_ACCESS;
+  const origins = [];
+  for (const hostname of cfg.publicHosts) {
+    const declared = cfg.publicHostPorts instanceof Map ? cfg.publicHostPorts.get(hostname) : null;
+    const ports = declared && declared.size ? [...declared] : [''];
+    for (const port of ports) origins.push(`${cfg.publicScheme}://${hostname}${port ? `:${port}` : ''}`);
+  }
+  return origins;
+}
+
 /** 启动日志用的一行描述。 */
 export function describeAccess(access, { boundPort } = {}) {
   const cfg = access ?? DEFAULT_ACCESS;
-  const local = `127.0.0.1:${boundPort ?? ''}`;
-  if (!cfg.public) return `仅本机回环（${local}）`;
-  const hosts = cfg.publicUrl || `${cfg.publicScheme}://${cfg.publicHosts[0]}`;
-  return `本机回环（${local}）+ 公网 ${hosts}`;
+  const local = `http://127.0.0.1:${boundPort ?? ''}`;
+  if (!cfg.publicHosts.length) return `仅本机回环（${local}）`;
+  const first = cfg.publicHosts[0];
+  const declared = cfg.publicHostPorts instanceof Map ? cfg.publicHostPorts.get(first) : null;
+  const portPart = declared && declared.size ? `:${[...declared][0]}` : '';
+  return `本机回环（${local}）+ 公网登记 ${cfg.publicScheme}://${first}${portPart}（未登记的 Host 一律拒绝）`;
 }
 
 /**

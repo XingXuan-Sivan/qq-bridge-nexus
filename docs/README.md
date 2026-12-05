@@ -97,7 +97,7 @@
 
 | 文档 | 说明 | 更新 |
 | --- | --- | --- |
-| [记忆](<spec/MEMORY_SUBSYSTEM.md>) | builtin-plugins/memory/：plugin.json、index.mjs、store.mjs、GUIDE.md、icon.svg、cons… | 2026-12-03 |
+| [记忆](<spec/MEMORY_SUBSYSTEM.md>) | builtin-plugins/memory/：plugin.json、index.mjs、store.mjs、GUIDE.md、icon.svg、cons… | 2026-12-05 |
 
 ### 工作区
 
@@ -127,7 +127,7 @@
 
 | 文档 | 说明 | 更新 |
 | --- | --- | --- |
-| [HTTP 边界约定](<spec/HTTP_BOUNDARY.md>) | 适用对象：所有改 src/bridge.js 请求处理、加静态资源、加插件 UI、动 CSP 的改动。 | 2026-12-04 |
+| [HTTP 边界约定](<spec/HTTP_BOUNDARY.md>) | 适用对象：所有改 src/bridge.js 请求处理、加静态资源、加插件 UI、动 CSP 的改动。 | 2026-12-06 |
 
 ### 人格
 
@@ -163,17 +163,17 @@
 | --- | --- | --- |
 | [新增用户平台](<guides/ADD_USER_PLATFORM.md>) | 对称于 Agent 侧（profiles/agent-platforms/<id>/ + src/agent-side/）。 | 2026-12-01 |
 | [owner 私聊管理通道](<guides/ADMIN_CHANNEL.md>) | 代码：src/admin/owner-commands.js（命令解析与 /admin 帮助文本）· src/admin/admins.mjs（owner … | 2026-12-01 |
-| [配置说明](<guides/CONFIGURATION.md>) | 0.4.2 口径：行为预设层已整层删除（档案列表、克隆、usedBy、备份目录、条目级 defaultBehavior 都不存在了）。 | 2026-12-04 |
+| [配置说明](<guides/CONFIGURATION.md>) | 0.4.2 口径：行为预设层已整层删除（档案列表、克隆、usedBy、备份目录、条目级 defaultBehavior 都不存在了）。 | 2026-12-05 |
 | [控制台离线预览与回归测试](<guides/CONSOLE-UI-TESTING.md>) | 这些脚本只读取控制台 HTML，使用内存中的演示数据模拟 API。 | 2026-12-01 |
 | [人际连续性：跨群认人、人物记忆、入群感知、跨群协作](<guides/CONTINUITY.md>) | 代码：src/social/people.js（人物库）· src/social/memory-policy.js（可见性过滤）· | 2026-12-01 |
-| [控制中心（v0.4.0）：一个网页管理桥接、接口平台与 SnowLuma](<guides/CONTROL_CENTER.md>) | 页面布局已更新（v1.0.0 起）：顶部有两个大标签「桥接」「接口平台」，切换只改变显示，不会启动、停止或重连任何模块； | 2026-12-01 |
+| [控制中心（v0.4.0）：一个网页管理桥接、接口平台与 SnowLuma](<guides/CONTROL_CENTER.md>) | 页面布局已更新（v1.0.0 起）：顶部有两个大标签「桥接」「接口平台」，切换只改变显示，不会启动、停止或重连任何模块； | 2026-12-06 |
 | [DSH 0.2.0 适配改动记录](<guides/DSH_020_ADAPTATION.md>) | 现象 / 为什么必须改 / 证据 / 怎么验证。 | 2026-12-01 |
 | [DSH_DEPLOYMENT.md —— 给部署 agent 的完整部署说明](<guides/DSH_DEPLOYMENT.md>) | 约定：每一步都写明「在哪个目录执行 / 前置条件 / 预期结果」。 | 2026-12-01 |
 | [DSH 端安装说明](<guides/DSH_SETUP.md>) | qq-bridge 仓库本身包含桥接、控制台和插件，但 DSH 端的一份 agent preset（bridge）以及 MCP 挂载 不在仓库根目录，需要通… | 2026-12-01 |
 | [发布前隐私检查](<guides/PRIVACY.md>) | 这个项目在一台真实机器上运行过，工作树里天然散落着真实 QQ 号、群号、本机绝对路径、 | 2026-11-13 |
 | [注入块规范](<guides/PROMPT_BLOCKS.md>) | 设计依据：../design/PROMPT_BLOCK_LAYOUT.md。 | 2026-12-05 |
 | [定时任务](<guides/SCHEDULER.md>) | 按时区和规则到点发消息，或者到点叫 AI 来说。 | 2026-12-01 |
-| [安全基线与威胁模型](<guides/SECURITY_BASELINE.md>) | 本文把项目里已经实现的安全边界、已知的残余风险、以及每次发布必须回归的 | 2026-12-02 |
+| [安全基线与威胁模型](<guides/SECURITY_BASELINE.md>) | 本文把项目里已经实现的安全边界、已知的残余风险、以及每次发布必须回归的 | 2026-12-05 |
 | [定时静默](<guides/SILENCE.md>) | 运行总览 →「静默开关」卡片里的「定时静默」：按时间段自动让 AI 停下来，用来避开高峰价、省 token。 | 2026-12-01 |
 | [测试说明](<guides/TESTING.md>) | 通过的只回一行 ok <脚本> (<ms>)，失败才整段回放并汇总到最后一行的「失败：…」。 | 2026-12-03 |
 | [控制台「令牌与花费」看板](<guides/TOKEN_USAGE_CONSOLE.md>) | 运行总览里的 花费与调用 一组卡片（原「令牌与花费」页已并入总览），实时显示 AI 的 token 消耗与折算金额，可下钻到 每个群 / 每个好友 / 每一… | 2026-11-21 |
@@ -269,8 +269,8 @@
 | [阶段② 任务清单与偏差记录](<design/PLUGIN_EXTRACTION_TASKS.md>) | 每批独立提交，改完一批再开下一批；每批的「验收」全部通过才算完成。 | 2026-12-04 |
 | [插件市场](<design/PLUGIN_MARKET.md>) | 设计过程稿：解释 spec/PLUGIN_MARKET.md 那份契约为什么这么定。 | 2026-12-04 |
 | [插件市场：任务清单](<design/PLUGIN_MARKET_TASKS.md>) | 排期与验收口径。 | 2026-12-05 |
-| [插件系统重构](<design/PLUGIN_SYSTEM_REFACTOR.md>) | 把插件包定死成一份 v2 契约——清单四个包内文件指针、一张权限表、一条目录标准、一份数据落点——让 0.5.0 的后续两步只写插件、只加数据，不再回头改内… | 2026-12-03 |
-| [插件系统 v2 实施规格](<design/PLUGIN_SYSTEM_SPEC.md>) | 定位：把 PLUGIN_SYSTEM_REFACTOR.md 的决策翻译成可以直接照着写代码的契约。 | 2026-12-04 |
+| [插件系统重构](<design/PLUGIN_SYSTEM_REFACTOR.md>) | 把插件包定死成一份 v2 契约——清单四个包内文件指针、一张权限表、一条目录标准、一份数据落点——让 0.5.0 的后续两步只写插件、只加数据，不再回头改内… | 2026-12-05 |
+| [插件系统 v2 实施规格](<design/PLUGIN_SYSTEM_SPEC.md>) | 定位：把 PLUGIN_SYSTEM_REFACTOR.md 的决策翻译成可以直接照着写代码的契约。 | 2026-12-05 |
 | [插件系统 v2 执行清单与偏差记录](<design/PLUGIN_SYSTEM_TASKS.md>) | 执行规则：一批做完、验收通过、跑完门禁，再开下一批；批内可以连续改，跨批不并行。 | 2026-12-02 |
 
 ## archive/

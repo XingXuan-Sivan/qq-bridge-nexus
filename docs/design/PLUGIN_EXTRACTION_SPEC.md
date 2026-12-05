@@ -123,7 +123,7 @@ const info = ctx.agent.info(key); // { sessionId, preset, workspace } | null
 ### 2.6 插件页面与菜单（规范）
 
 - `files.console` 指向包内 HTML；页面应 `link /console/js/theme-boot.js`、`/console/css/tokens.css`、`/console/css/base.css`（需要时再加 `layout.css`/`utilities.css`），组件用绝对路径 import。**页面风格与组件复用是规范，不是代码层拦截**：优先用系统组件与样式，确需自定义样式时允许自建 class 与就近的 `<style>`，但不要重定义 `--` 设计变量、也不要把卡片/表格/toast 的样式复制一份；评审按规范把握，内核不做静态检查。
-- 数据只走 `/plugin-api/<id>/*`，令牌 `localStorage.getItem('consoleToken')`，请求头 `x-console-token`。
+- 数据只走 `/plugin-api/<id>/*`，鉴权与控制台一致：浏览器用同源 HttpOnly cookie（`api.js` 不再保存令牌），脚本用 `x-console-token` 请求头。
 - shell ↔ 页面只保留 `ready` / `resize` / `refresh` 三类 `postMessage`（channel `qq-console-ext`）。
 - 菜单：`ui.menus: [{ label, group: 'chat', order, icon }]`，`group ∈ {admin, chat, ext}`；目标路由 `#<插件 id>`。
 

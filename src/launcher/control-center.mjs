@@ -38,7 +38,7 @@ import { CONFIG_VERSION, platformViews, platformsForWrite, readPlatforms, resolv
 import { agentRuntime } from '../agent-side/runtime.mjs';
 // 静态资源守卫与控制台共用一套：解码一次、拒绝穿越/盘符/符号链接/白名单外扩展名。
 import { resolveStaticPath, serveStaticFile } from '../http/static.mjs';
-import { HSTS_HEADER, hostAllowed, originAllowed, readAccessConfig } from '../http/access.mjs';
+import { addressFor, describeAccess, HSTS_HEADER, hostAllowed, originAllowed, readAccessConfig } from '../http/access.mjs';
 
 const DEFAULT_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 // 路径都按「项目根目录」计算；离线测试可以传入临时根目录（见 scripts/test-control-center.mjs）。
@@ -822,16 +822,15 @@ export async function startControlCenter({ open = true, port: portOverride = nul
         return send(200, { ok: true, lines: src.linesSince(Number(url.searchParams.get('after')) || 0, 2000), lastSeq: src.lastSeq });
       }
       // 打开桥接控制台：把桥接控制台令牌交给（已通过控制中心令牌鉴权的）本页，由页面带 ?token= 打开一次；
-      // 桥接页面收到后存进它自己源（127.0.0.1:<consolePort>）的 localStorage 并立即从地址栏抹掉。用 POST，令牌不进任何 GET 地址。
+      // 桥接收到后把它换成 HttpOnly cookie，令牌随即从地址栏抹掉。用 POST，令牌不进任何 GET 地址。
       if (req.method === 'POST' && p === '/api/bridge/console-link') {
         const cfg = bridgeConfig();
         const port = consolePort(cfg.valid ? cfg.value : {});
         const tok = cfg.valid ? consoleToken(cfg.value) : '';
-        // 配了公网域名时给公网地址：否则从手机/外网点这个链接会指向访问者自己的 127.0.0.1。
-        // 默认不带端口（隧道一般是 443 → 3111）；对外端口特殊时用 access.publicUrl 写全。
+        // 从哪进来就回哪去：本机访问给回环地址，经公网入口进来给公网地址。
+        // 以前是「只要登记过公网域名就一律给公网」，隧道一失效，本地入口也被跳到打不开的域名上。
         const access = readAccessConfig(cfg.valid ? cfg.value?.access : undefined);
-        const base = access.publicUrl
-          || (access.public ? `${access.publicScheme}://${access.publicHosts[0]}` : `http://127.0.0.1:${port}`);
+        const base = addressFor(String(req.headers.host ?? ''), { boundPort: port, access }).origin;
         if (!tok) return send(200, { ok: true, url: `${base}/`, auto: false, note: '还没有桥接控制台令牌（桥接首次启动后生成），打开后需要手动输入' });
         return send(200, { ok: true, url: `${base}/?token=${encodeURIComponent(tok)}`, auto: true });
       }
@@ -1105,9 +1104,7 @@ export async function startControlCenter({ open = true, port: portOverride = nul
   snowluma.note(snowInfo.ok ? `SnowLuma 目录：${snowInfo.dir}（${snowInfo.version}）。未启动 —— 需要时点击「启动 SnowLuma」。` : '尚未选择 SnowLuma 目录。');
   const startupAccess = readAccessConfig(bridgeConfig().value?.access);
   log(`已启动：http://127.0.0.1:${server.address().port}/  （令牌在 state/control-center-token）`);
-  if (startupAccess.public) {
-    log(`公网访问已登记：${startupAccess.publicScheme}://${startupAccess.publicHosts[0]}:${server.address().port}/ （Host/Origin 已放行该域名，鉴权仍需控制中心令牌）`);
-  }
+  log(`访问边界：${describeAccess(startupAccess, { boundPort: server.address().port })}`);
   if (startupAccess.bind !== '127.0.0.1') {
     log(`⚠ 控制中心监听在 ${startupAccess.bind}（不只是本机回环）：任何能到达该端口的人都会看到页面。请确认前面有防火墙或 TLS 反代。`);
   }

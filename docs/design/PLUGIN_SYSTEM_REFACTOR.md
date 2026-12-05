@@ -216,7 +216,7 @@ state/_trash/<id>-<ts>/   卸载/替换的旧目录与旧数据
 新增两处，其余不动：
 
 ```js
-// 声明一个接口，挂在 /plugin-api/<id><path>，鉴权与控制台其它接口一致（x-console-token）
+// 声明一个接口，挂在 /plugin-api/<id><path>，鉴权与控制台其它接口一致（浏览器走同源 cookie，脚本走 x-console-token）
 ctx.console.route({ method: 'GET', path: '/entries', async handler({ query, body }) {
   return { json: { entries } };            // 或 { status, text } / { status: 204 }
 } });
@@ -225,13 +225,13 @@ ctx.console.route({ method: 'GET', path: '/entries', async handler({ query, body
 - `path` 必须以 `/` 开头，只做前缀拼接，不允许 `..`；`method` 限 `GET/POST/PATCH/DELETE`。
 - `handler` 抛错 → 500 + 审计 `error`，不影响其它路由。
 - 静态页面：`/console-ext/<id>/<相对路径>`，只服务该插件目录内的文件，扩展名白名单（`html/js/css/map/svg/png/jpeg/webp/woff2/json`），`Content-Security-Policy: sandbox allow-scripts allow-same-origin allow-forms`，`Cache-Control: no-store`（开发期插件页面改完刷新即生效）。
-- 页面与控制台同源，插件页直接用 `fetch('/plugin-api/<id>/…')` 并带 `x-console-token` 头（`public/console/js/api.js` 已有封装）即可。
+- 页面与控制台同源，插件页直接用 `fetch('/plugin-api/<id>/…')`（`public/console/js/api.js` 已有封装）；浏览器靠同源 HttpOnly cookie 鉴权，脚本用 `x-console-token` 头。
 
 同时删掉 `ctx.qq` 与 `fetchJson` 两个旧名。
 
 ### 4.5 控制台如何展示插件
 
-**图标内联。** 控制台 API 只认 `x-console-token` 请求头（`src/bridge.js:5786-5796`：cookie 只用于页面导航，API 明确不认它），所以 `<img src="/api/…">` 带不了令牌。图标因此在加载时读成 `data:<mime>;base64,…` 放进列表响应，上限 32 KiB（一张 128×128 PNG 或 3 KB 的 SVG 都远小于此）。按本地 32 个插件、多数用 SVG 估算，列表响应增量在百 KB 量级，可接受。
+**图标内联。** 列表响应里直接带 `data:<mime>;base64,…`，上限 32 KiB（一张 128×128 PNG 或 3 KB 的 SVG 都远小于此）：一次请求取全，不必为每个插件再发一次图片请求。浏览器端现在也能靠同源 cookie 鉴权、`<img src>` 本身可行，内联因此是「少一轮请求」的选择而不是被迫的绕路。按本地 32 个插件、多数用 SVG 估算，列表响应增量在百 KB 量级，可接受。
 
 没有图标时用首字占位块（取 `name` 第一个字 + 主题色），不出现破图。
 
@@ -240,7 +240,7 @@ ctx.console.route({ method: 'GET', path: '/entries', async handler({ query, body
 - 新增 `public/console/components/markdown/{entry.mjs,markdown.js,markdown.css,vendor/markdown.js}`。`entry.mjs` 只 `export { marked, DOMPurify }`，产物挂 `window.ConsoleMarkdown`，随 `npm run build:console-vendor` 一起构建，`verify:console-vendor` 一并校验产物存在与体积上限。
 - 依赖只加两个：`marked`、`dompurify`（devDependency，与 `esbuild` / `@codemirror/*` 同规格）。
 - `GET /api/plugins/:id/detail` 返回**原始 markdown 文本**（≤256 KiB），不返回 HTML、不在服务端解析；浏览器侧 `DOMPurify.sanitize(marked.parse(text))`，外链统一加 `target="_blank" rel="noopener noreferrer"`。
-- 相对图片：渲染完做一次 DOM 遍历，把非绝对地址的 `img[src]` 换成 `GET /api/plugins/:id/asset?path=<相对路径>`（带 `x-console-token`）取回的 blob URL。该路由只做三件事——`realpath` 必须在包内、扩展名白名单、单文件 ≤1 MiB，不解析 markdown、不做缓存。
+- 相对图片：渲染完做一次 DOM 遍历，把非绝对地址的 `img[src]` 换成 `GET /api/plugins/:id/asset?path=<相对路径>` 取回的 blob URL（浏览器自动带 cookie）。该路由只做三件事——`realpath` 必须在包内、扩展名白名单、单文件 ≤1 MiB，不解析 markdown、不做缓存。
 - 为什么不写自己的子集：表格、嵌套列表、转义与消毒的边角会一直漏，漏一次修一次；marked + DOMPurify 打包约 60 KB，与 code-editor 那 418 KB 相比可以忽略。
 
 **页面结构变化：**

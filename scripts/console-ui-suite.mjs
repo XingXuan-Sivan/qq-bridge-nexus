@@ -901,7 +901,7 @@ try {
     assert.deepEqual(await page.evaluate(async () => {
       const res = await fetch('/api/role-mode', {
         method: 'POST',
-        headers: { 'content-type': 'application/json', 'x-console-token': localStorage.getItem('consoleToken') },
+        headers: { 'content-type': 'application/json' },
         body: JSON.stringify({
           mode: 'silent',
           silent: {
@@ -918,7 +918,7 @@ try {
     assert.deepEqual(await page.evaluate(async () => {
       const res = await fetch('/api/role-mode', {
         method: 'POST',
-        headers: { 'content-type': 'application/json', 'x-console-token': localStorage.getItem('consoleToken') },
+        headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ mode: 'active' }),
       });
       return { ok: res.ok, body: await res.json() };

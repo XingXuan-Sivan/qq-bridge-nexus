@@ -59,9 +59,9 @@
 | 机制 | 位置 | 行为 |
 | --- | --- | --- |
 | 只监听回环 | `server.listen(port, bindHost)` | 默认 `127.0.0.1`；只有 `config.access.bind` 显式改成 `0.0.0.0` 才对外监听，且启动日志打警告 |
-| 令牌门 | 请求最前面 | **所有**路由（读+写）都要 `x-console-token` 或 `?token=`；未配置时启动自动生成 192 bit 随机值 |
+| 令牌门 | 请求最前面 | **所有**路由（读+写）都要令牌：页面用 `?token=` 换 HttpOnly cookie，之后页面与同源 API 认 cookie，脚本 / MCP / 控制中心内部转发用 `x-console-token` 头；`?token=` 只用于打开页面，不被 API 接受。未配置时启动自动生成 192 bit 随机值 |
 | 定长比较 | `crypto.timingSafeEqual` | 比较前先比长度，避免 `!==` 短路带来的时延侧信道 |
-| Host 校验 | 请求最前面 | 默认只认 `127.0.0.1:<port>` / `localhost:<port>` / `[::1]:<port>`；`config.access.publicHosts` 登记的域名额外放行（DNS rebinding 硬化仍成立：攻击者域名不在白名单） |
+| Host 校验 | 请求最前面 | 回环只认主机名（`127.0.0.1` / `localhost` / `[::1]` 带任何端口都算本机，本地反代与端口转发不改身份）；`config.access.publicHosts` 登记的域名额外放行（DNS rebinding 硬化仍成立：攻击者域名不在白名单） |
 | 失败限流 | 令牌校验后 | 连续失败超过 `access.failedAuthLimit`（默认 10）返回 429 + `Retry-After`；窗口 300 秒，鉴权成功即清零 |
 | CSRF | 非 GET 请求 | 必须 `content-type: application/json`；若带 `Origin`，其 host 必须命中同一份白名单且 scheme 与 `access.publicScheme` 一致 |
 | agent 令牌隔离 | 请求前缀白名单 | 带 `x-agent-token` 的请求默认拒绝，仅放行 `/api/status`、`/api/socialV2/*`、`/api/send/*`、`/api/images/*`、`/api/authorize/read`；管理端点（人格/提示词/思考强度/白名单/重启/令牌）一律 403 |

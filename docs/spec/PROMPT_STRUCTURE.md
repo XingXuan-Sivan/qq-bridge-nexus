@@ -4,7 +4,7 @@
 
 一句话：把「提示词」从一个**七处手拼、五种载体、三套投递策略、两处折叠互相不知道对方存在**的状态，收成**一张词表、一个装配器、一份契约**；分块统一用超文本标签（`<tag>`）表达，标签既是模型的阅读边界，也是程序唯一的读取依据。
 
-本版在上一稿基础上补了三块内容：**模型实际看到的全景**（§2.6）、**折叠机制**（§2.7）、**注入块的遵循性审计与债务清算**（§2.8 / §2.9）；并用一整节重写了 §7 插件标准——插件可以**新增、修饰、覆盖**任意块，用哪一个由插件自己决定，不再被限定在 `<plugin>` 里。修订四按一致性复核意见修了 10 处「文档自相矛盾、照抄会写错实现」的地方，逐条记在 `PROMPT_STRUCTURE_PLAN.md` 的 DEV-016…DEV-025。
+本版在上一稿基础上补了三块内容：**模型实际看到的全景**（§2.6）、**折叠机制**（§2.7）、**注入块的遵循性审计与债务清算**（§2.8 / §2.9）；并用一整节重写了 §7 插件标准——插件可以**新增、修饰、覆盖**任意块，用哪一个由插件自己决定，不再被限定在同一个兜底标签里（每块用自己的标签，需要归到某一段时声明 `into`）。修订四按一致性复核意见修了 10 处「文档自相矛盾、照抄会写错实现」的地方，逐条记在 `PROMPT_STRUCTURE_PLAN.md` 的 DEV-016…DEV-025。
 
 ---
 
@@ -252,12 +252,12 @@ export const BLOCK_REFS = {
 | 层 | 谁写 | 出现位置 | 作用 |
 | --- | --- | --- | --- |
 | **投递层** `<resident>` / `<ondemand>` | 用户（平台提示词文件顶层） | 只在文件里，装配时被消费、不进成品 | 决定这段投不投 |
-| **装配层** `<identity>` 等 12 个（另有外层 `<bridge-context>`） | 桥接 | 成品正文 | 给模型划边界，给程序做体检 |
+| **装配层** `<identity>` 等 11 个（另有外层 `<bridge-context>`） | 桥接 | 成品正文 | 给模型划边界，给程序做体检 |
 | **语义层** `<platform-shape>` 等 | 用户（资产文件内层）+ 插件 | 成品正文（跟着装配层的块一起） | 声明「这一节讲的是什么」，**必填校验的对象** |
 
 ### 4.3 分类矩阵
 
-装配层 13 个类别（12 个部件 + 1 个外层），每个类别的 owner / 生命周期 / 投递策略都不同——这张表就是「系统性地重新整理分类」的落点：
+装配层 12 个类别（11 个部件 + 1 个外层），每个类别的 owner / 生命周期 / 投递策略都不同——这张表就是「系统性地重新整理分类」的落点：
 
 | 标签 | 讲什么 | owner | 生命周期 | 投递 | 载体 |
 | --- | --- | --- | --- | --- | --- |
@@ -272,7 +272,7 @@ export const BLOCK_REFS = {
 | `<resources>` | 我手上有什么：技能清单、收藏的表情包 | 内核 + 插件 | 每轮 | always | 运行期 |
 | `<snapshot>` | 这一批消息（含折叠摘要与媒体行） | 内核 | 每轮 | always | 运行期 |
 | `<actions>` | 怎么发、怎么收尾、有哪些动作可用、**怎么取回省略的内容** | 内核 | 每轮 | always | 模板 |
-| `<plugin>` | 不属于任何内置类别的插件自有内容（**兜底类别**；插件也可以直接声明进上面任一类，见 §7.2） | **插件** | 声明式 | 按声明 | 插件 |
+| 插件自有标签 | 每个块用自己的标签；要归到某一段就声明 `into`（见 §7.2）。不再有统一的兜底类别 | **插件** | 声明式 | 按声明 | 插件 |
 | `<bridge-context>` | **外层**：整段都是桥接上下文，不是某个人说的话 | 内核 | 每轮 | always | 装配器 |
 
 **一个类别可以有多个贡献者。** 内置块和插件块都可以落到同一个类别里；装配器先在类别内按 `priority` 排序，再合并成一段、**只包一次标签**。所以 `<memory>` 里既有内核的话题与印象、也有插件塞进来的摘要，模型读到的是一个连贯的「我记得什么」，而不是两个抢地盘的同名标签。谁贡献了哪一段记在台账与控制台，不进正文。
@@ -318,7 +318,6 @@ export const WAKE_PARTS = [
   { tag: 'resources', required: false },
   { tag: 'snapshot',  required: false },
   { tag: 'actions',   required: true  },
-  { tag: 'plugin',    required: false },
 ];
 
 export function assembleParts(parts) // → { text, blocks: [{tag, chars, status, contributors}] }
@@ -378,7 +377,7 @@ export function assembleParts(parts) // → { text, blocks: [{tag, chars, status
 | `<notice>` | ✅（令牌抄错提示要报出参数名） | ✅ |
 | `<identity>` `<safety>` `<situation>` `<snapshot>` `<memory>` `<resources>` `<bridge-context>` | ❌ | ✅ |
 | `<mechanics>` `<style>` `<persona>` | ❌ | ❌（由标签承担分节） |
-| `<plugin>` | 由 manifest 的 `tagPolicy` 声明，默认 ❌ | 默认 ❌ |
+| 插件自定义的标签 | 由 manifest 的 `tagPolicy` 声明，默认 ❌ | 默认 ❌ |
 
 判定方式：`check-text-ownership` 改为先按标签切段、再对每段施规则。对 JS 字符串字面量（`notices/*.mjs`）无法切段，改为**按导出函数映射到标签**——今天与工具语法相关的导出函数共 3 个，必须全部列出（漏一个就是留一个白名单洞）：`blockRefMechanics` → `<mechanics>`、`blockRefStyle` → `<style>`、`blockRefSticker` → `<resources>`。其中只有 `blockRefSticker` 把 `op=` 硬编码在函数体里（`notices/identity.mjs:70`，就是今天那条红灯），另外三个的 `op=` 是由 `src/prompt-blocks.js:28-31` 作为参数传进去的——所以按函数映射只是把「错在哪个目录」换成「错在哪个函数」，真正的收敛要等 B7 让这些函数只返回标签内文本。这条规则不完美，但比目录准得多，且随 B7 把 notices 标签化后，`notices/*.mjs` 会退化成常量表，规则自然收紧。
 
@@ -561,9 +560,9 @@ ctx.prompt.override({
 });
 ```
 
-`tag` 省略时默认 `'plugin'`（兜底类别，放「不属于任何内置类别」的自有内容）。装配层的 12 个类别不因插件而封闭：插件可以往任何一个里加（`plugin` 自己也是其中之一），只是不能用新的类别名——类别是词表，词表由内核维护，这样 §4.3 的分类才守得住。
+`tag` 省略时用块 id（块名就是标签名）。系统类别（11 个部件 + 外层）是词表，由内核维护；插件块的标签名不能占用它们，但可以**声明 `into` 落进其中任一类**，也可以自带一个容器把别的块收进去——这样 §4.3 的分类才守得住，插件又不被挤进同一个兜底名字里。
 
-**但「能加」不等于「该加」。** 插件自有内容默认必须走 `<plugin>`（不写 `tag` 即可），装配器会按插件分别成段，彼此不合并；只有内容确实属于某个内置类别的语义时才复用那一类，例如提醒与通知走 `<notice>`、环境与在场信息走 `<situation>`、长期记忆走 `<memory>`。判断标准只有一条：**别的主语是否也会产出同类内容**。把插件私有的知识塞进 `<memory>` 这类通用段落，会让模型读到的是「被某插件专属数据稀释过的通用语义」，属于把可用性债务转嫁给内核——§7.2 举的 `digest` 例子是往 `<memory>` 加块，前提是它真的是记忆摘要；黑话表、表情包清单、插件私有统计这类内容不属于任何内置类别，一律留在 `<plugin>`。
+**但「能落进」不等于「该落进」。** 插件自有内容默认落在自己的标签里（不写 `into` 就是顶级块），只有确实属于某个系统类别语义时才声明 `into`，例如提醒与通知走 `<notice>`、环境与在场信息走 `<situation>`、长期记忆补注走 `<memory>`。只有内容确实属于某个内置类别的语义时才复用那一类，例如提醒与通知走 `<notice>`、环境与在场信息走 `<situation>`、长期记忆走 `<memory>`。判断标准只有一条：**别的主语是否也会产出同类内容**。把插件私有的知识塞进 `<memory>` 这类通用段落，会让模型读到的是「被某插件专属数据稀释过的通用语义」，属于把可用性债务转嫁给内核——§7.2 举的 `digest` 例子是往 `<memory>` 加块，前提是它真的是记忆摘要；黑话表、表情包清单、插件私有统计这类内容不属于任何内置类别，一律留在 `<plugin>`。
 
 ### 7.3 流水线：固定五步，顺序不可调
 
@@ -597,7 +596,7 @@ decorate.before / after → 按 order 拼在标签内前后
 }
 ```
 
-`tagPolicy` 取 `deny | allow-tool-syntax | allow-brackets`，缺省 `deny`，与 §4.7「`<plugin>` 默认禁」一致；要从宽由插件自己声明并承担 CI 红。B5 的字段清单里必须包含它（四个 → 五个）。`template` 与 `render` 的关系只有一条：**给了 `template` 就用文件渲染，`render` 只提供模板变量**；没给 `template` 才用 `render` 作正文。两者同时给正文就无法回答「这个块到底写在哪」，因此注册时二选一，同时给则加载失败——`template` 让插件提示词也能享受 `{{var}}` 与条件段，不必再手写字符串。
+`tagPolicy` 取 `deny | allow-tool-syntax | allow-brackets`，缺省 `deny`，与 §4.7「插件自定义标签默认禁」一致；要从宽由插件自己声明并承担 CI 红。B5 的字段清单里必须包含它（四个 → 五个）。`template` 与 `render` 的关系只有一条：**给了 `template` 就用文件渲染，`render` 只提供模板变量**；没给 `template` 才用 `render` 作正文。两者同时给正文就无法回答「这个块到底写在哪」，因此注册时二选一，同时给则加载失败——`template` 让插件提示词也能享受 `{{var}}` 与条件段，不必再手写字符串。
 
 **声明与注册必须互相兑现**：声明了却没注册 → 插件加载失败；注册了却没声明 → 加载失败。这条不只管新块，也管 `decorates` / `overrides`——于是**安装之前**就能从 manifest 读出「这个插件会动哪些块」，而不是装上以后在提示词里发现某一段变了样。
 
@@ -632,7 +631,7 @@ decorate.before / after → 按 order 拼在标签内前后
 
 按 `DEVELOPMENT_RULES.md` 规则 1：**删除钩子**。等价能力由 `decorate({ target: { block } })` 与 `decorate({ target: { tag } })` 承担，测试同步改。四条通道收成三条，且三条共用同一套标签与契约。
 
-外层 `<bridge-context>` **不可装饰**——它是装配器自己的框，没有块可挂，也不该给插件。需要在整段末尾补一句话的插件，注册一个 `tag: 'plugin'` 的块即可（它排在 `plugin` 类里，位置就在末尾）。这样「首尾随便插」的能力被有意收掉：那正是今天 `prependText` / `appendText` 破坏结构的方式。
+外层 `<bridge-context>` **不可装饰**——它是装配器自己的框，没有块可挂，也不该给插件。需要在整段末尾补一句话的插件，注册一个不带 `into` 的块即可（顶级块排在系统标签之后，按优先级升序、同序按名字）。这样「首尾随便插」的能力被有意收掉：那正是今天 `prependText` / `appendText` 破坏结构的方式。
 
 ### 7.9 卸载与生命周期
 
@@ -651,7 +650,7 @@ decorate.before / after → 按 order 拼在标签内前后
 | --- | --- | --- |
 | **B0 止血** | 修两处红灯：①`BLOCK_REFS` 的「怎么取」从四条折叠行收出——B0 只做「删掉 `op=` 表述」，把取回句的落点交给 B6 的 `<actions>`（中间几轮不带取回提示，比教模型调不存在的工具更安全）；②`verify-adaptation.mjs:592` 的白名单补 `continuity`。索引勘误（本稿已修）。 | `verify:adaptation --layer repo` **0 红** |
 | **B1 词表与解析** | 新增 `src/runtime/prompt-tags.mjs`（语法、解析、包装、行号报错）；单测覆盖未闭合 / 重名 / 未知 / 属性非法 | `node --test scripts/test-prompt-tags.mjs` |
-| **B2 装配器** | 新增 `prompt-assembly.mjs`；§2.3 的 7 处拼接改成 12 个部件 + 1 个外层；输出加标签；补齐 §2.9 的 #4-#11（`slot` 删除、`settings`、截断、总量栅栏、`list` 排序、`perBlockDefault`、`begin` 计数、预览正文）；`prompt-budget.jsonl` 的 `blocks[]` 把 `slot` 字段换成 `tag`、并补 `turnId`（**只对 B2 起新写入的行生效**：旧行按 `DEVELOPMENT_RULES.md` §3 不迁移、不回填，§9.5 的统计口径按「新段样本」计算）；同步更新 `docs/design/PROFILE_INJECTION_CONFIG.md` | golden 重捕 + 逐块语义对照；`test-prompt-registry` / `test-core-prompt-blocks` 全绿；`docs/design/PROFILE_INJECTION_CONFIG.md` 与实现一致 |
+| **B2 装配器** | 新增 `prompt-assembly.mjs`；§2.3 的 7 处拼接改成 11 个部件 + 1 个外层；输出加标签；补齐 §2.9 的 #4-#11（`slot` 删除、`settings`、截断、总量栅栏、`list` 排序、`perBlockDefault`、`begin` 计数、预览正文）；`prompt-budget.jsonl` 的 `blocks[]` 把 `slot` 字段换成 `tag`、并补 `turnId`（**只对 B2 起新写入的行生效**：旧行按 `DEVELOPMENT_RULES.md` §3 不迁移、不回填，§9.5 的统计口径按「新段样本」计算）；同步更新 `docs/design/PROFILE_INJECTION_CONFIG.md` | golden 重捕 + 逐块语义对照；`test-prompt-registry` / `test-core-prompt-blocks` 全绿；`docs/design/PROFILE_INJECTION_CONFIG.md` 与实现一致 |
 | **B2b 顺序重排** | 只改 `WAKE_PARTS` 的次序（§4.4），不动包装 | 前后各 3–5 天，§9.5 三个指标偏离超 15% 即回退本批（B2 保留） |
 | **B3 平台资产** | `mechanics.md` / `style.md` 标签化；`.default.md` 同批逐字节一致；`platform.yml` 加 `format` + `contract`；`prompt.mjs` 改用标签读取，旧注释标记报错 | `verify:adaptation --layer repo`；`test-platform-prompt` 全绿 |
 | **B4 契约与校验面** | `prompt-contract.mjs`；写口/读口/表单/预览/体检五处接上；`check-prompt-contract.mjs` 新闸；补齐 #20-#25 | 把 `mechanics.md` 的 `<platform-shape>` 改名为 `<platform-shap>` 后，`verify:prompt-contract` 报 `missing: [platform-shape]`；改回即绿 |
@@ -672,7 +671,7 @@ decorate.before / after → 按 order 拼在标签内前后
 
 | 做法 | 增量 | 占比 |
 | --- | --- | --- |
-| 12 个部件各加开闭标签（该夹具里 `resources` 为空，实际落地 11 个），`【】` 全保留 | +176 token | **+5.2%** |
+| 11 个部件各加开闭标签（该夹具里 `resources` 为空，实际落地 10 个），`【】` 全保留 | +176 token | **+5.2%** |
 | 同上，但删掉被标签取代的 22 个 `【】` 标题 | +44 token | **+1.3%** |
 | 再把 4 条折叠行的工具语法收编进 `<actions>` | 常在态 +18（多一句取回说明）、折叠态 −32，合计约 **+1.8%** | — |
 
@@ -746,13 +745,13 @@ decorate.before / after → 按 order 拼在标签内前后
 | D7 | 折叠态的「取回路径」统一归 `<actions>`，折叠行只表达「没变」 | 消除 §2.7 的归属冲突与硬编码工具名两个问题；代价是多一跳，可验证 |
 | D8 | 归属判定从「按目录」改为「按标签」 | 目录只是代理指标，已被折叠行证伪；标签是内容自身的属性 |
 | D9 | 插件块 `maxChars` 必填 | 不限长的插件块 + 无总量栅栏 = 可被一个写坏的插件撑爆提示词；声明式比兜底更可查 |
-| D10 | 插件可**新增 / 修饰 / 覆盖任意块**，用哪一个由插件自己决定；宿主只保证声明得到、顺序确定、来源可见 | 只许写进 `<plugin>` 会让插件无法参与已有类别（§7.2）；而「修饰」与「覆盖」是两种不同的意图，不该被压成一种 |
+| D10 | 插件可**新增 / 修饰 / 覆盖任意块**，用哪一个由插件自己决定；宿主只保证声明得到、顺序确定、来源可见 | 只许写进同一个兜底标签会让插件无法参与已有类别（§7.2）；而「修饰」与「覆盖」是两种不同的意图，不该被压成一种 |
 | D11 | 取消 `onPromptBuild` | 它拼在首尾、绕过一切标签与契约，还能拿到并改坏整段文本；全仓零真实使用者，能力由 `decorate` 承担（§7.8） |
 | D12 | 删除 `slot`，位置由类别标签决定，`priority` 只管类别内先后 | `slot` 与 `tag` 是两套并存的位置概念，缺省值还不在词表里；一套就够 |
 | D13 | 同一类别允许多个贡献者，合并成一段、只包一次标签 | 让插件能真正进入 `<memory>` / `<style>`，同时保证模型读到的是连贯的「这一节是什么」，而不是两个抢地盘的同名标签 |
 | D14 | 行为审计现在只做「能算的」（`terminal` / `steps` / 每块字数），语感类推迟到回复正文埋点积累之后 | 输出正文今天没有任何留存，事后无法构造基线；人工标注样本少、不可复现，且同一窗口上线多个变量时无法归因（§9.5） |
 | D15 | `override` 只接受 `{ block }`，`{ tag }` 仅 `decorate` 可用 | 覆盖整个类别会把其他贡献者一起吞掉：别的插件刚注册的内容凭空消失，且不报错。这是不可预测，不是「插件自己决定」 |
-| D16 | 新增第 13 类 `<resources>`（技能清单、表情包） | 设计初审时 12 类无处安放 `core-skills` 与 `core-stickers`；旧 slot 名本来就叫 `resources`，靠「塞进 `<memory>`」会更错 |
+| D16 | 新增第 13 类 `<resources>`（技能清单、表情包） | 设计初审时分类表里无处安放 `core-skills` 与 `core-stickers`；旧 slot 名本来就叫 `resources`，靠「塞进 `<memory>`」会更错 |
 
 ---
 

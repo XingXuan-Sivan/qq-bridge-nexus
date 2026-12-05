@@ -4,14 +4,22 @@
   "version": "0.1.0",
   "apiVersion": 2,
   "description": "本机轻量记忆：话题、想法、群友印象与长期规则，唤醒时注入提示词，也能被智能体主动读写。",
-  "tags": ["memory", "builtin"],
+  "tags": [
+    "memory",
+    "builtin"
+  ],
   "files": {
     "main": "index.mjs",
     "icon": "icon.svg",
     "detail": "GUIDE.md",
     "console": "console/index.html"
   },
-  "permissions": ["state:store", "prompt:provide", "action:register", "console:page"],
+  "permissions": [
+    "state:store",
+    "prompt:provide",
+    "action:register",
+    "console:page"
+  ],
   "hooks": [],
   "configSchema": {
     "type": "object",
@@ -20,29 +28,91 @@
         "type": "object",
         "title": "注入",
         "properties": {
-          "maxChars": { "type": "integer", "title": "注入上限（字）", "default": 2400, "minimum": 0, "maximum": 8000 }
+          "maxChars": {
+            "type": "integer",
+            "title": "注入上限（字）",
+            "default": 2400,
+            "minimum": 0,
+            "maximum": 8000
+          }
         }
       },
       "limits": {
         "type": "object",
         "title": "存储上限",
         "properties": {
-          "injectTopics": { "type": "integer", "title": "每次注入话题数", "default": 10, "minimum": 0, "maximum": 50 },
-          "injectThoughts": { "type": "integer", "title": "每次注入想法数", "default": 10, "minimum": 0, "maximum": 50 },
-          "injectImpressions": { "type": "integer", "title": "每次注入印象数", "default": 10, "minimum": 0, "maximum": 100 },
-          "maxTopics": { "type": "integer", "title": "话题存储上限", "default": 50, "minimum": 1, "maximum": 500 },
-          "maxThoughts": { "type": "integer", "title": "想法存储上限", "default": 50, "minimum": 1, "maximum": 500 },
-          "maxImpressions": { "type": "integer", "title": "印象存储上限", "default": 200, "minimum": 1, "maximum": 1000 },
-          "maxRules": { "type": "integer", "title": "规则条数上限", "default": 10, "minimum": 1, "maximum": 50 },
-          "staleHours": { "type": "integer", "title": "话题过期（小时）", "default": 24, "minimum": 0, "maximum": 720 }
+          "injectTopics": {
+            "type": "integer",
+            "title": "每次注入话题数",
+            "default": 10,
+            "minimum": 0,
+            "maximum": 50
+          },
+          "injectThoughts": {
+            "type": "integer",
+            "title": "每次注入想法数",
+            "default": 10,
+            "minimum": 0,
+            "maximum": 50
+          },
+          "injectImpressions": {
+            "type": "integer",
+            "title": "每次注入印象数",
+            "default": 10,
+            "minimum": 0,
+            "maximum": 100
+          },
+          "maxTopics": {
+            "type": "integer",
+            "title": "话题存储上限",
+            "default": 50,
+            "minimum": 1,
+            "maximum": 500
+          },
+          "maxThoughts": {
+            "type": "integer",
+            "title": "想法存储上限",
+            "default": 50,
+            "minimum": 1,
+            "maximum": 500
+          },
+          "maxImpressions": {
+            "type": "integer",
+            "title": "印象存储上限",
+            "default": 200,
+            "minimum": 1,
+            "maximum": 1000
+          },
+          "maxRules": {
+            "type": "integer",
+            "title": "规则条数上限",
+            "default": 10,
+            "minimum": 1,
+            "maximum": 50
+          },
+          "staleHours": {
+            "type": "integer",
+            "title": "话题过期（小时）",
+            "default": 24,
+            "minimum": 0,
+            "maximum": 720
+          }
         }
       },
       "tools": {
         "type": "object",
         "title": "智能体工具",
         "properties": {
-          "recall": { "type": "boolean", "title": "允许 memory_recall", "default": true },
-          "note": { "type": "boolean", "title": "允许 memory_note", "default": false }
+          "recall": {
+            "type": "boolean",
+            "title": "允许 memory_recall",
+            "default": true
+          },
+          "note": {
+            "type": "boolean",
+            "title": "允许 memory_note",
+            "default": false
+          }
         }
       }
     }
@@ -51,20 +121,79 @@
     "key": "memory_tools",
     "label": "记忆",
     "ops": [
-      { "op": "memory_recall", "label": "回忆记忆", "requires": ["memory"], "description": "按一句话检索记忆（只读）。" },
-      { "op": "memory_note", "label": "记一笔", "requires": ["memory"], "description": "把一句话写进当前会话的记忆。" },
-      { "op": "memory_append", "label": "新增记忆条目", "requires": ["memory"], "description": "按分类新增一条记忆。" },
-      { "op": "memory_query", "label": "查看记忆", "requires": ["memory"], "description": "读取某个会话的全部记忆条目。" },
-      { "op": "memory_remove", "label": "删除记忆条目", "requires": ["memory"], "description": "按 id 删除一条记忆。" },
-      { "op": "memory_clear", "label": "清空记忆", "requires": ["memory"], "description": "清空某个会话的记忆。" }
+      {
+        "op": "memory_recall",
+        "label": "回忆记忆",
+        "requires": [
+          "memory"
+        ],
+        "description": "按一句话检索记忆（只读）。"
+      },
+      {
+        "op": "memory_note",
+        "label": "记一笔",
+        "requires": [
+          "memory"
+        ],
+        "description": "把一句话写进当前会话的记忆。"
+      },
+      {
+        "op": "memory_append",
+        "label": "新增记忆条目",
+        "requires": [
+          "memory"
+        ],
+        "description": "按分类新增一条记忆。"
+      },
+      {
+        "op": "memory_query",
+        "label": "查看记忆",
+        "requires": [
+          "memory"
+        ],
+        "description": "读取某个会话的全部记忆条目。"
+      },
+      {
+        "op": "memory_remove",
+        "label": "删除记忆条目",
+        "requires": [
+          "memory"
+        ],
+        "description": "按 id 删除一条记忆。"
+      },
+      {
+        "op": "memory_clear",
+        "label": "清空记忆",
+        "requires": [
+          "memory"
+        ],
+        "description": "清空某个会话的记忆。"
+      }
     ]
   },
   "prompt": {
     "blocks": [
-      { "id": "memory", "tag": "memory", "priority": 210, "profiles": ["context"], "timing": "on-change", "maxChars": 20000 }
+      {
+        "id": "memory",
+        "tag": "memory-notes",
+        "priority": 210,
+        "profiles": [
+          "context"
+        ],
+        "timing": "on-change",
+        "maxChars": 20000,
+        "into": "memory"
+      }
     ]
   },
   "ui": {
-    "menus": [{ "label": "记忆", "group": "chat", "order": 8000, "icon": "◍" }]
+    "menus": [
+      {
+        "label": "记忆",
+        "group": "chat",
+        "order": 8000,
+        "icon": "◍"
+      }
+    ]
   }
 }

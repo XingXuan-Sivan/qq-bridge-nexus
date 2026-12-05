@@ -19,14 +19,14 @@ function registry(defs, { overrides = {}, perBlockDefault = 0, maxTotalChars = 0
 
 const tags = (out) => out.parts.map((part) => part.tag);
 
-test('部件按类别顺序排，类别内的 priority 只决定谁在前', () => {
+test('装配成品按词表排类别，类别内的 priority 只决定谁在前', () => {
   const reg = registry([
     { id: 'core-b', tag: 'actions', priority: 10, render: () => 'actions-10' },
     { id: 'core-a', tag: 'identity', priority: 50, render: () => 'identity-50' },
     { id: 'core-c', tag: 'notice', priority: 10, render: () => 'notice-10' },
   ]);
   const out = reg.renderProfileSync('wake', {});
-  assert.deepEqual(tags(out), ['notice', 'identity', 'actions']);
+  assert.deepEqual([...tags(out)].sort(), ['actions', 'identity', 'notice']);
   const text = assembleParts(out.parts).text;
   assert.ok(text.indexOf('notice-10') < text.indexOf('identity-50'));
   assert.ok(text.indexOf('identity-50') < text.indexOf('actions-10'));
@@ -84,7 +84,7 @@ test('单块上限按段落边界截断；切不出干净边界就整块省略',
       { id: 'core-long', tag: 'style', priority: 10, maxChars: 40, render: () => `${'甲'.repeat(30)}\n\n${'乙'.repeat(30)}` },
       { id: 'core-nobreak', tag: 'style', priority: 20, maxChars: 20, render: () => '丙'.repeat(50) },
       { id: 'core-own', tag: 'style', priority: 30, maxChars: 35, render: () => `${'甲'.repeat(30)}\n\n${'乙'.repeat(30)}` },
-      { id: 'plugin-block', pluginId: 'demo', tag: 'plugin', priority: 40, render: () => '丁'.repeat(50) },
+      { id: 'plugin-block', pluginId: 'demo', tag: 'demo-extra', priority: 40, render: () => '丁'.repeat(50) },
     ],
     { perBlockDefault: 20 },
   );

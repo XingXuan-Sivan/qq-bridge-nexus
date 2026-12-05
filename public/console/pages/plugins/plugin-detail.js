@@ -16,6 +16,7 @@ import { iconHtml } from '../../components/icon/icon.js';
 import { keyValueHtml } from '../../components/key-value/key-value.js';
 import { renderMarkdown } from '../../components/markdown/markdown.js';
 import { tag } from '../../components/tag/tag.js';
+import { tableHtml } from '../../components/table/table.js';
 import { mountPluginFrame } from '../../js/plugin-frame.js';
 import { tabsHtml } from '../../components/tabs/tabs.js';
 import { bindSwitches, inlineActions, renderFields } from '../../components/form/form.js';
@@ -109,9 +110,40 @@ function auditText(item) {
 
 // ── 三个标签的正文 ──────────────────────────────────────────────────────────
 
+/** 注入块：块名就是标签、容器就是层级，这里给插件自己注册的那几块的基本信息。 */
+function blocksSectionHtml(item) {
+  const blocks = Array.isArray(item.promptBlocks) ? item.promptBlocks : [];
+  if (!blocks.length) {
+    return detailSectionHtml({ title: '注入块', note: '这个插件没有注册注入块。', body: '' });
+  }
+  const rows = blocks.map((block) => [
+    `<code>${esc(block.id)}</code><div class="meta">${esc(block.label || '')}</div>`,
+    `<span class="tag">${esc(block.tag || '')}</span>`,
+    block.into ? `<span class="tag">${esc(block.into)}</span>` : '<span class="meta">顶层</span>',
+    `<span class="meta">${esc(String(block.priority ?? '—'))}</span>`,
+    `<span class="meta">${esc((block.profiles ?? ['wake']).join(' / '))}</span>`,
+    `<span class="meta">${esc(Number(block.maxChars) > 0 ? String(block.maxChars) : '跟随默认')}</span>`,
+    `<span class="meta">${esc(block.lastError ? '出错' : String(Number(block.lastChars) || 0))}</span>`,
+  ]);
+  return detailSectionHtml({
+    title: '注入块',
+    note: '块名就是标签、容器就是层级：多个块合进同一容器时各包一层，单独一块时直接落在容器里。',
+    body: tableHtml([
+      { label: '块', width: '220' },
+      { label: '标签', width: '140' },
+      { label: '容器', width: '140' },
+      { label: '优先级', width: '90' },
+      { label: '档案', width: '160' },
+      { label: '字符上限', width: '110' },
+      { label: '本轮' },
+    ], rows),
+  });
+}
+
 function overviewHtml(item) {
   return [
     detailSectionHtml({ title: '调用统计', body: countersCardsHtml(item) }),
+    blocksSectionHtml(item),
     detailSectionHtml({ title: '基本信息', body: keyValueHtml({ rows: factsRows(item) }) }),
   ].join('');
 }
@@ -371,10 +403,15 @@ async function load(id) {
     body: detailHeadHtml({ title: id, meta: '读取中…', backLabel: BACK_LABEL }),
   });
   try {
-    const data = await api(`/api/plugins/${encodeURIComponent(id)}`);
+    const [data, prompt] = await Promise.all([
+      api(`/api/plugins/${encodeURIComponent(id)}`),
+      api('/api/prompt-blocks').catch(() => null),
+    ]);
     if (mine !== loadToken || !root) return;
     if (!data?.plugin) throw new Error('插件不存在');
     plugin = data.plugin;
+    // 注入块是跨插件的公共注册表，这里只取这个插件自己注册的那几块。
+    plugin.promptBlocks = (Array.isArray(prompt?.blocks) ? prompt.blocks : []).filter((block) => block.pluginId === plugin.id);
     paint(plugin);
   } catch (error) {
     if (mine !== loadToken || !root) return;

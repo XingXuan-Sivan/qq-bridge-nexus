@@ -433,19 +433,19 @@ test('注入块：声明与注册一致，按类别与优先级渲染，超预�
   const registry = createPromptBlockRegistry({ log: () => {}, maxTotalChars: 10 });
   const blockIndex = `
 export function activate(ctx) {
-  ctx.prompt.registerBlock({ id: 'demo-alpha', tag: 'memory', priority: 10, maxChars: 5, render: () => 'AAA。AA' });
-  ctx.prompt.registerBlock({ id: 'demo-beta', tag: 'memory', priority: 20, render: () => 'BBBBB' });
-  ctx.prompt.registerBlock({ id: 'demo-gamma', tag: 'plugin', priority: 30, render: () => 'CCCCCC' });
-  ctx.prompt.registerBlock({ id: 'demo-boom', tag: 'plugin', priority: 40, render: () => { throw new Error('nope'); } });
+  ctx.prompt.registerBlock({ id: 'demo-alpha', tag: 'demo-alpha', priority: 10, maxChars: 5, render: () => 'AAA。AA' });
+  ctx.prompt.registerBlock({ id: 'demo-beta', tag: 'demo-beta', priority: 20, render: () => 'BBBBB' });
+  ctx.prompt.registerBlock({ id: 'demo-gamma', tag: 'demo-gamma', priority: 30, render: () => 'CCCCCC' });
+  ctx.prompt.registerBlock({ id: 'demo-boom', tag: 'demo-boom', priority: 40, render: () => { throw new Error('nope'); } });
   return {};
 }
 `;
   const prompt = {
     blocks: [
-      { id: 'demo-alpha', tag: 'memory', priority: 10, maxChars: 5 },
-      { id: 'demo-beta', tag: 'memory', priority: 20, maxChars: 200 },
-      { id: 'demo-gamma', tag: 'plugin', priority: 30, maxChars: 200 },
-      { id: 'demo-boom', tag: 'plugin', priority: 40, maxChars: 200 },
+      { id: 'demo-alpha', tag: 'demo-alpha', priority: 10, maxChars: 5 },
+      { id: 'demo-beta', tag: 'demo-beta', priority: 20, maxChars: 200 },
+      { id: 'demo-gamma', tag: 'demo-gamma', priority: 30, maxChars: 200 },
+      { id: 'demo-boom', tag: 'demo-boom', priority: 40, maxChars: 200 },
     ],
   };
   writePlugin(pluginsDir, 'blocktap', blockIndex, { permissions: ['prompt:provide'], hooks: [], prompt });
@@ -482,7 +482,7 @@ test('注入块：声明与注册对不上、改不存在的块，都会被拒�
   const registry = createPromptBlockRegistry({ log: () => {} });
   const undeclared = `
 export function activate(ctx) {
-  ctx.prompt.registerBlock({ id: 'demo-x', tag: 'plugin', maxChars: 20, render: () => 'x' });
+  ctx.prompt.registerBlock({ id: 'demo-x', tag: 'demo-x', maxChars: 20, render: () => 'x' });
   return {};
 }
 `;
@@ -1389,10 +1389,10 @@ test('提示词注册表（X1）：与核心共用时插件块才有渲染出口
   const shared = createPromptBlockRegistry({ log: () => {} });
   writePlugin(pluginsDir, 'demo', `
 export function activate(ctx) {
-  ctx.prompt.registerBlock({ id: 'demo-note', tag: 'memory', priority: 150, maxChars: 40, render: () => '来自插件' });
+  ctx.prompt.registerBlock({ id: 'demo-note', tag: 'demo-note', into: 'memory', priority: 150, maxChars: 40, render: () => '来自插件' });
   return {};
 }
-`, { permissions: ['prompt:provide'], hooks: [], prompt: { blocks: [{ id: 'demo-note', tag: 'memory', priority: 150, maxChars: 40 }] } });
+`, { permissions: ['prompt:provide'], hooks: [], prompt: { blocks: [{ id: 'demo-note', tag: 'demo-note', into: 'memory', priority: 150, maxChars: 40 }] } });
   const kernel = await startKernel(root, { deps: { promptBlocks: shared } });
   try {
     await kernel.init();

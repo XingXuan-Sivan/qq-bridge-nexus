@@ -4,42 +4,130 @@
   "version": "0.1.0",
   "apiVersion": 2,
   "description": "收集群聊黑话、按需向 AI 注入词库，并提供提交与检索工具。",
-  "tags": ["slang", "builtin"],
+  "tags": [
+    "slang",
+    "builtin"
+  ],
   "files": {
     "main": "index.mjs",
     "icon": "icon.svg",
     "detail": "GUIDE.md",
     "console": "console/index.html"
   },
-  "permissions": ["state:store", "prompt:provide", "action:register", "console:page", "agent:ask"],
-  "hooks": ["onInbound"],
+  "permissions": [
+    "state:store",
+    "prompt:provide",
+    "action:register",
+    "console:page",
+    "agent:ask"
+  ],
+  "hooks": [
+    "onInbound"
+  ],
   "configSchema": {
     "type": "object",
     "properties": {
-      "enabled": { "type": "boolean", "title": "启用学习与注入", "description": "关掉后不再从群聊学习，也不再向提示词注入词库。", "default": true },
-      "injectMax": { "type": "integer", "title": "单次注入上限", "description": "每次唤醒最多注入多少条已确认黑话。", "default": 8, "minimum": 1, "maximum": 30 },
-      "extractMinMessages": { "type": "integer", "title": "触发学习的最少消息数", "description": "一个会话累计这么多条消息后开始学习。", "default": 10, "minimum": 1, "maximum": 200 },
-      "extractCooldownMs": { "type": "integer", "title": "学习冷却（毫秒）", "description": "同一个会话两次学习之间的最小间隔。", "default": 300000, "minimum": 0, "maximum": 86400000 },
-      "autoResearch": { "type": "boolean", "title": "自动研究候选", "description": "学习出候选后立刻再问一轮，补全含义。", "default": true },
-      "inferenceThresholds": { "type": "array", "title": "推断频次阈值", "description": "某个词出现这么多次后开始推断含义。", "items": { "type": "integer", "minimum": 1, "maximum": 100 } },
-      "maxEntries": { "type": "integer", "title": "词条上限", "description": "超过后丢弃最旧且证据最少的词条。", "default": 2000, "minimum": 100, "maximum": 5000 }
+      "enabled": {
+        "type": "boolean",
+        "title": "启用学习与注入",
+        "description": "关掉后不再从群聊学习，也不再向提示词注入词库。",
+        "default": true
+      },
+      "injectMax": {
+        "type": "integer",
+        "title": "单次注入上限",
+        "description": "每次唤醒最多注入多少条已确认黑话。",
+        "default": 8,
+        "minimum": 1,
+        "maximum": 30
+      },
+      "extractMinMessages": {
+        "type": "integer",
+        "title": "触发学习的最少消息数",
+        "description": "一个会话累计这么多条消息后开始学习。",
+        "default": 10,
+        "minimum": 1,
+        "maximum": 200
+      },
+      "extractCooldownMs": {
+        "type": "integer",
+        "title": "学习冷却（毫秒）",
+        "description": "同一个会话两次学习之间的最小间隔。",
+        "default": 300000,
+        "minimum": 0,
+        "maximum": 86400000
+      },
+      "autoResearch": {
+        "type": "boolean",
+        "title": "自动研究候选",
+        "description": "学习出候选后立刻再问一轮，补全含义。",
+        "default": true
+      },
+      "inferenceThresholds": {
+        "type": "array",
+        "title": "推断频次阈值",
+        "description": "某个词出现这么多次后开始推断含义。",
+        "items": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100
+        }
+      },
+      "maxEntries": {
+        "type": "integer",
+        "title": "词条上限",
+        "description": "超过后丢弃最旧且证据最少的词条。",
+        "default": 2000,
+        "minimum": 100,
+        "maximum": 5000
+      }
     },
     "additionalProperties": false
   },
   "prompt": {
     "blocks": [
-      { "id": "slang", "tag": "plugin", "priority": 110, "timing": "on-change", "profiles": ["context"], "maxChars": 20000 }
+      {
+        "id": "slang",
+        "tag": "slang",
+        "priority": 110,
+        "timing": "on-change",
+        "profiles": [
+          "context"
+        ],
+        "maxChars": 20000
+      }
     ]
   },
   "actions": {
     "key": "slang_tools",
     "label": "黑话",
     "ops": [
-      { "op": "slang_query", "label": "查黑话", "requires": ["slangQuery"], "description": "查已确认的黑话（只读）。" },
-      { "op": "slang_submit", "label": "提交候选", "requires": ["slangSubmit"], "description": "提交一个陌生词或梗，交给管理员筛选。" }
+      {
+        "op": "slang_query",
+        "label": "查黑话",
+        "requires": [
+          "slangQuery"
+        ],
+        "description": "查已确认的黑话（只读）。"
+      },
+      {
+        "op": "slang_submit",
+        "label": "提交候选",
+        "requires": [
+          "slangSubmit"
+        ],
+        "description": "提交一个陌生词或梗，交给管理员筛选。"
+      }
     ]
   },
   "ui": {
-    "menus": [{ "label": "黑话词库", "group": "chat", "order": 8100, "icon": "▤" }]
+    "menus": [
+      {
+        "label": "黑话词库",
+        "group": "chat",
+        "order": 8100,
+        "icon": "▤"
+      }
+    ]
   }
 }

@@ -5,7 +5,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { normalizeConfigSchema } from './config-schema.mjs';
-import { PROMPT_TAGS } from '../runtime/prompt-vocab.mjs';
+import { TAG_NAME_RE, isPromptTag } from '../runtime/prompt-vocab.mjs';
 import { PROMPT_BLOCK_ID_RE, PROMPT_BLOCK_PROFILES, PROMPT_BLOCK_TIMINGS } from './prompt-blocks.mjs';
 import { VERSION_RE, parseRange } from './version.mjs';
 
@@ -107,7 +107,13 @@ function normalizePromptSection(raw, fail) {
     } else {
       seenBlockIds.add(item.id);
     }
-    if (!PROMPT_TAGS.includes(item.tag)) fail(`${at}.tag 必须是 ${PROMPT_TAGS.join(' / ')} 之一`);
+    const ownTag = typeof item.tag === 'string' && item.tag ? item.tag : item.id;
+    if (typeof item.tag === 'string' && !TAG_NAME_RE.test(item.tag)) fail(`${at}.tag 必须是 2–40 位小写标签名`);
+    if (isPromptTag(ownTag)) fail(`${at}.tag 不能占用系统标签 ${ownTag}`);
+    if (item.into !== undefined) {
+      if (typeof item.into !== 'string' || !TAG_NAME_RE.test(item.into)) fail(`${at}.into 必须是 2–40 位小写标签名`);
+      else if (item.into === ownTag) fail(`${at}.into 不能和标签同名`);
+    }
     if (item.priority !== undefined && !Number.isFinite(item.priority)) fail(`${at}.priority 必须是数字`);
     if (item.profiles !== undefined && (!Array.isArray(item.profiles) || item.profiles.some((p) => !PROMPT_BLOCK_PROFILES.includes(p)))) {
       fail(`${at}.profiles 只能是 ${PROMPT_BLOCK_PROFILES.join(' / ')} 的子集`);
@@ -133,7 +139,7 @@ function normalizePromptSection(raw, fail) {
     const hasTag = typeof target.tag === 'string' && target.tag;
     if (Boolean(hasBlock) === Boolean(hasTag)) { fail(`${at}.target 要写明 { block } 或 { tag } 之一`); continue; }
     if (hasBlock && !PROMPT_BLOCK_ID_RE.test(target.block)) fail(`${at}.target.block 非法`);
-    if (hasTag && !PROMPT_TAGS.includes(target.tag)) fail(`${at}.target.tag 必须是 ${PROMPT_TAGS.join(' / ')} 之一`);
+    if (hasTag && !TAG_NAME_RE.test(target.tag)) fail(`${at}.target.tag 必须是 2–40 位小写标签名`);
     if (item.order !== undefined && !Number.isFinite(item.order)) fail(`${at}.order 必须是数字`);
     for (const key of ['before', 'after']) {
       if (item[key] !== undefined && typeof item[key] !== 'string') fail(`${at}.${key} 必须是字符串`);

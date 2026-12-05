@@ -36,7 +36,7 @@ test('合法声明：文件指针、标签、菜单、注入块全部通过', ()
     permissions: ['prompt:provide', 'console:page'],
     ui: { menus: [{ label: '演示面板', group: 'ext', order: 10, icon: '◈' }] },
     prompt: {
-      blocks: [{ id: 'demo-note', tag: 'style', maxChars: 400, template: 'blocks/note.md' }],
+      blocks: [{ id: 'demo-note', tag: 'demo-note', into: 'style', maxChars: 400, template: 'blocks/note.md' }],
       decorates: [{ target: { block: 'core-style' }, before: '插件补一句' }],
       overrides: [{ target: { block: 'core-role' }, disable: true }],
     },
@@ -69,7 +69,7 @@ test('未知权限不静默放过', () => {
 test('声明块却没申请 prompt:provide：装不起来', () => {
   const out = check({
     permissions: [],
-    prompt: { blocks: [{ id: 'demo-note', tag: 'style', maxChars: 10 }] },
+    prompt: { blocks: [{ id: 'demo-note', tag: 'demo-note', maxChars: 10 }] },
   });
   assert.equal(out.ok, false);
   assert.match(errorsOf(out), /prompt:provide/);
@@ -126,15 +126,21 @@ test('标签最多 8 个且去重', () => {
 });
 
 test('缺 maxChars：块必须有上限', () => {
-  const out = check({ prompt: { blocks: [{ id: 'demo-note', tag: 'style' }] } });
+  const out = check({ prompt: { blocks: [{ id: 'demo-note', tag: 'demo-note' }] } });
   assert.equal(out.ok, false);
   assert.match(errorsOf(out), /maxChars/);
 });
 
-test('类别必须是装配层认识的名字', () => {
-  const out = check({ prompt: { blocks: [{ id: 'demo-note', tag: 'nope', maxChars: 10 }] } });
-  assert.equal(out.ok, false);
-  assert.match(errorsOf(out), /tag/);
+test('标签名要合法，且不能占用系统标签', () => {
+  const bad = check({ prompt: { blocks: [{ id: 'demo-note', tag: 'Bad Tag', maxChars: 10 }] } });
+  assert.equal(bad.ok, false);
+  assert.match(errorsOf(bad), /tag/);
+  const reserved = check({ prompt: { blocks: [{ id: 'demo-note', tag: 'style', maxChars: 10 }] } });
+  assert.equal(reserved.ok, false);
+  assert.match(errorsOf(reserved), /系统标签/);
+  const same = check({ prompt: { blocks: [{ id: 'demo-note', tag: 'demo-note', into: 'demo-note', maxChars: 10 }] } });
+  assert.equal(same.ok, false);
+  assert.match(errorsOf(same), /同名/);
 });
 
 test('修饰目标只能写块名或类别名，二选一', () => {
@@ -151,7 +157,7 @@ test('覆盖只认块名，不认类别名', () => {
 });
 
 test('模板路径不能跑出插件目录', () => {
-  const out = check({ prompt: { blocks: [{ id: 'demo-note', tag: 'style', maxChars: 10, template: '../x.md' }] } });
+  const out = check({ prompt: { blocks: [{ id: 'demo-note', tag: 'demo-note', maxChars: 10, template: '../x.md' }] } });
   assert.equal(out.ok, false);
   assert.match(errorsOf(out), /template/);
 });

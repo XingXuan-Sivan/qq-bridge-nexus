@@ -18,7 +18,7 @@
 //   decorate       在目标块上做变换或前后补话，可多个，按 order + pluginId 排序。
 // 三者都不改变归属：被修饰的块仍算原贡献者，改它的人记在 contributors 里。
 
-import { PROMPT_TAGS } from '../runtime/prompt-vocab.mjs';
+import { TAG_NAME_RE, isPromptTag } from '../runtime/prompt-vocab.mjs';
 import { clipToBoundary } from '../runtime/prompt-assembly.mjs';
 
 export const PROMPT_BLOCK_ID_RE = /^[a-z][a-z0-9-]{1,39}$/;
@@ -52,11 +52,9 @@ function contributorOf(block) {
   return { id: block.id, owner: block.owner };
 }
 
-/** 类别顺序即成品顺序；同一类别内按 priority，再按 id 兜底保证稳定。 */
+/** 同一容器内按 priority，再按 id 兜底保证稳定；容器顺序由装配器决定。 */
 function sortBlocks(a, b) {
-  return (PROMPT_TAGS.indexOf(a.tag) - PROMPT_TAGS.indexOf(b.tag))
-    || (a.priority - b.priority)
-    || a.id.localeCompare(b.id);
+  return (a.priority - b.priority) || a.id.localeCompare(b.id);
 }
 
 /** 修饰顺序只由 order + pluginId 决定，与加载顺序无关；同 order 再按注册序兜底。 */
@@ -79,13 +77,29 @@ export function createPromptBlockRegistry({ log = () => {}, maxTotalChars = null
   // config.limits.promptBlocks.perBlockDefault：只兜底没有单独配上限的内置块。
   let perBlockDefault = 0;
 
-  function validate(definition) {
+  function validate(definition, pluginId = 'core') {
     if (!definition || typeof definition !== 'object') return '定义必须是对象';
     if (typeof definition.id !== 'string' || !PROMPT_BLOCK_ID_RE.test(definition.id)) return `注入块 id 非法：${definition.id}`;
     if (typeof definition.render !== 'function') return 'render 必须是函数';
     if (definition.priority !== undefined && !Number.isFinite(definition.priority)) return 'priority 必须是数字';
     if (definition.maxChars !== undefined && definition.maxChars !== null && (!Number.isInteger(definition.maxChars) || definition.maxChars < 1)) return 'maxChars 必须是正整数或 null';
-    if (definition.tag !== undefined && !PROMPT_TAGS.includes(definition.tag)) return `tag 非法：${definition.tag}（只能是 ${PROMPT_TAGS.join(' / ')}）`;
+    if (definition.tag !== undefined) {
+      if (typeof definition.tag !== 'string' || !TAG_NAME_RE.test(definition.tag)) return `tag 非法：${definition.tag}`;
+      // 内核块落系统标签，插件块用自己起的名字：占系统标签会把别人的段落挤进同一个目录。
+      if (pluginId === 'core' ? !isPromptTag(definition.tag) : isPromptTag(definition.tag)) {
+        return pluginId === 'core'
+          ? `tag 必须是系统标签：${definition.tag}`
+          : `tag 不能占用系统标签：${definition.tag}`;
+      }
+    }
+    if (definition.into !== undefined) {
+      if (typeof definition.into !== 'string' || !TAG_NAME_RE.test(definition.into)) return `into 非法：${definition.into}`;
+      const target = definition.into;
+      if (!isPromptTag(target) && ![...blocks.values()].some((block) => block.tag === target)) {
+        return `into 目标不存在：${target}（只能是系统标签或已注册的块标签）`;
+      }
+      if (target === (definition.tag ?? definition.id)) return `tag 与 into 不能同名：${target}`;
+    }
     if (definition.timing !== undefined && !PROMPT_BLOCK_TIMINGS.includes(definition.timing)) return `timing 非法：${definition.timing}`;
     if (definition.timing === 'reason' && !(Array.isArray(definition.reasons) && definition.reasons.length)) return 'timing=reason 的块必须写明 reasons';
     if (definition.profiles !== undefined && (!Array.isArray(definition.profiles) || definition.profiles.some((p) => !PROMPT_BLOCK_PROFILES.includes(p)))) return `profiles 只能是 ${PROMPT_BLOCK_PROFILES.join(' / ')} 的子集`;
@@ -104,7 +118,7 @@ export function createPromptBlockRegistry({ log = () => {}, maxTotalChars = null
     if (!hasBlock && !hasTag) return 'target 要写明 { block } 或 { tag }';
     if (hasTag) {
       if (!allowTag) return '这个动作只支持 { block } 目标';
-      if (!PROMPT_TAGS.includes(target.tag)) return `target.tag 非法：${target.tag}`;
+      if (typeof target.tag !== 'string' || !TAG_NAME_RE.test(target.tag)) return `target.tag 非法：${target.tag}`;
     }
     if (hasBlock && !PROMPT_BLOCK_ID_RE.test(target.block)) return `target.block 非法：${target.block}`;
     return null;
@@ -157,7 +171,7 @@ export function createPromptBlockRegistry({ log = () => {}, maxTotalChars = null
   }
 
   function register(definition, pluginId) {
-    const error = validate(definition);
+    const error = validate(definition, pluginId);
     if (error) {
       log(`⚠️ [plugins] ${pluginId} 注册注入块失败：${error}`);
       return false;
@@ -172,7 +186,8 @@ export function createPromptBlockRegistry({ log = () => {}, maxTotalChars = null
       owner: pluginId === 'core' ? 'core' : `plugin:${pluginId}`,
       label: typeof definition.label === 'string' && definition.label.trim() ? definition.label.trim() : definition.id,
       priority: definition.priority ?? 100,
-      tag: definition.tag ?? 'plugin',
+      tag: definition.tag ?? definition.id,
+      into: definition.into ?? null,
       timing: definition.timing ?? 'every-wake',
       reasons: Array.isArray(definition.reasons) ? [...definition.reasons] : [],
       profiles: Array.isArray(definition.profiles) && definition.profiles.length ? [...definition.profiles] : ['wake'],
@@ -398,6 +413,7 @@ export function createPromptBlockRegistry({ log = () => {}, maxTotalChars = null
       }
       parts.push({
         tag: block.tag,
+        into: block.into,
         text: fitted,
         priority: block.priority,
         collapsed: staged.collapsed === true,
@@ -538,6 +554,7 @@ export function createPromptBlockRegistry({ log = () => {}, maxTotalChars = null
       }
       parts.push({
         tag: block.tag,
+        into: block.into,
         text: fitted,
         priority: block.priority,
         collapsed: staged.collapsed === true,
@@ -572,8 +589,8 @@ export function createPromptBlockRegistry({ log = () => {}, maxTotalChars = null
         after: after !== undefined,
       })),
       replacements: [...replacements].map(([block, item]) => ({ block, pluginId: item.pluginId, disable: item.disable })),
-      blocks: items.map(({ id, pluginId, owner, label, priority, tag, timing, reasons, profiles, enabled, maxChars, calls, failures, lastError, lastRunAt, lastChars, lastStatus, truncated }) => ({
-        id, pluginId, owner, label, priority, tag, timing, reasons, profiles, enabled, maxChars, calls, failures, lastError, lastRunAt, lastChars, lastStatus, truncated,
+      blocks: items.map(({ id, pluginId, owner, label, priority, tag, into, timing, reasons, profiles, enabled, maxChars, calls, failures, lastError, lastRunAt, lastChars, lastStatus, truncated }) => ({
+        id, pluginId, owner, label, priority, tag, into, timing, reasons, profiles, enabled, maxChars, calls, failures, lastError, lastRunAt, lastChars, lastStatus, truncated,
       })),
     };
   }

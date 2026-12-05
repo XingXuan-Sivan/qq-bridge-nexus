@@ -6,7 +6,7 @@ import { assembleParts, clipToBoundary, WAKE_PARTS, AssemblyError } from '../src
 test('WAKE_PARTS 顺序与词表一致，只有三类是必需', () => {
   assert.deepEqual(
     WAKE_PARTS.map((item) => item.tag),
-    ['notice', 'identity', 'persona', 'safety', 'mechanics', 'style', 'situation', 'memory', 'resources', 'snapshot', 'actions', 'plugin'],
+    ['notice', 'identity', 'persona', 'safety', 'mechanics', 'style', 'situation', 'memory', 'resources', 'snapshot', 'actions'],
   );
   assert.deepEqual(
     WAKE_PARTS.filter((item) => item.required).map((item) => item.tag),
@@ -50,15 +50,26 @@ test('同一类别的多个贡献者合并成一段，只包一次标签', () =>
   assert.deepEqual(result.parts[0].contributors, ['core-people', 'demo-memory']);
 });
 
-test('plugin 按贡献者分组，各自成段，按 priority 排', () => {
+test('插件块各用自己的标签做目录，系统标签仍按词表排在前', () => {
   const result = assembleParts([
-    { tag: 'plugin', text: '乙插件', contributors: [{ id: 'b' }], priority: 200 },
-    { tag: 'plugin', text: '甲插件', contributors: [{ id: 'a' }], priority: 100 },
+    { tag: 'slang', text: '黑话', contributors: [{ id: 'slang' }], priority: 100 },
     { tag: 'actions', text: '动作' },
+    { tag: 'memory-notes', into: 'memory', text: '我的记忆', contributors: [{ id: 'memory' }], priority: 210 },
   ]);
-  assert.equal(result.text.match(/<plugin>/g).length, 2);
-  assert.ok(result.text.indexOf('甲插件') < result.text.indexOf('乙插件'));
-  assert.ok(result.text.indexOf('动作') < result.text.indexOf('甲插件'));
+  assert.ok(result.text.indexOf('<actions>') < result.text.indexOf('<slang>'));
+  assert.ok(result.text.includes('<slang>\n黑话\n</slang>'));
+  assert.ok(result.text.includes('<memory>\n我的记忆\n</memory>'), '单贡献不叠层');
+});
+
+test('同一容器里的多个贡献各包一层标签，容器只包一次', () => {
+  const result = assembleParts([
+    { tag: 'memory-notes', into: 'memory', text: '甲记忆', contributors: [{ id: 'a' }], priority: 10 },
+    { tag: 'soulkit', into: 'memory', text: '乙记忆', contributors: [{ id: 'b' }], priority: 20 },
+  ]);
+  assert.equal(result.text.match(/<memory>/g).length, 1);
+  assert.ok(result.text.includes('<memory-notes>\n甲记忆\n</memory-notes>'));
+  assert.ok(result.text.includes('<soulkit>\n乙记忆\n</soulkit>'));
+  assert.ok(result.text.indexOf('甲记忆') < result.text.indexOf('乙记忆'));
 });
 
 test('collapsed 与 truncated 分别落到属性上，同时出现时 collapsed 在前', () => {
@@ -77,8 +88,8 @@ test('空文本的部件整类丢弃', () => {
   assert.deepEqual(result.parts.map((part) => part.tag), ['identity']);
 });
 
-test('未知类别直接抛错', () => {
-  assert.throws(() => assembleParts([{ tag: 'nope', text: 'x' }]), /未知的装配类别/);
+test('标签名不合法直接抛错', () => {
+  assert.throws(() => assembleParts([{ tag: 'Bad Tag', text: 'x' }]), /未知的装配标签/);
 });
 
 test('部件文本破坏外层结构时抛 AssemblyError', () => {

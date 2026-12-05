@@ -21,7 +21,6 @@ const TAG_LABEL = {
   resources: '资源',
   snapshot: '消息快照',
   actions: '动作',
-  plugin: '插件',
 };
 
 const TIMING_LABEL = {
@@ -131,7 +130,7 @@ function rowHtml(block) {
   return {
     // 行属性给工具栏的两个筛选器用：槽位 + 来源（核心 / 插件 / 人格卡虚拟块）。
     attrs: {
-      'data-filter-tag': block.tag || 'plugin',
+      'data-filter-tag': block.tag || '',
       'data-filter-source': block.synthetic ? 'persona' : (block.pluginId === 'core' ? 'core' : 'plugin'),
     },
     cells: [
@@ -151,9 +150,12 @@ function rowHtml(block) {
 // 类别顺序就是提示词里的段落顺序，筛选器按它排，读的人一眼能对上成品。
 const TAG_ORDER = Object.keys(TAG_LABEL);
 function tagFilterOptions(blocks) {
-  const present = new Set(blocks.map((block) => block.tag || 'plugin'));
+  const present = new Set(blocks.map((block) => block.tag).filter(Boolean));
+  // 系统标签按词表顺序；插件块的名字是它自己起的，排在后面按字母。
+  const extras = [...present].filter((tag) => !TAG_LABEL[tag]).sort();
   return [{ value: '', label: '全部类别' }].concat(
     TAG_ORDER.filter((tag) => present.has(tag)).map((tag) => ({ value: tag, label: tagLabel(tag) })),
+    extras.map((tag) => ({ value: tag, label: tag })),
   );
 }
 

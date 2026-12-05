@@ -15,7 +15,6 @@ export const PROMPT_TAGS = Object.freeze([
   'resources',
   'snapshot',
   'actions',
-  'plugin',
 ]);
 
 // 外层包裹。它是装配器自己的框，不在 PROMPT_TAGS 里，也不可被插件装饰。

@@ -149,7 +149,7 @@
         }
         const p = l.parsed;
         const row = el('span', { className: `l ${p ? p.level : l.stream}${l.text.startsWith('> ') ? ' cmd' : ''}` });
-        row.appendChild(el('span', { className: 't', textContent: new Date(p?.time ?? l.time).toLocaleTimeString() }));
+        row.appendChild(el('span', { className: 't', textContent: new Date(l.time).toLocaleTimeString() }));
         if (p) row.appendChild(el('span', { className: 'tag', textContent: `[${p.instance ?? p.scope}${p.account ? ` ${p.account}` : ''}]` }));
         row.appendChild(document.createTextNode(p ? p.msg : l.text));
         frag.appendChild(row);

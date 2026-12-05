@@ -146,6 +146,56 @@ test('子进程管理：捕获输出、脱敏、按需自动重启、停止', as
   assert.equal(p.running, false);
 });
 
+test('日志时间：一行只有一个时间，自带时间优先，落盘行是 `[ISO] [ERR] 正文`', async () => {
+  const d = tmp();
+  const script = path.join(d, 'clock.mjs');
+  fs.writeFileSync(script, [
+    "console.log('12:34:56 [bridge] hello');",
+    "console.log('12:34:56 你好，今天吃什么');",
+    'console.error(\'12:35:01 [bridge] 出错了\');',
+    "console.log(JSON.stringify({ pl: 1, seq: 1, time: 1796400021381, level: 'warn', msg: '上游连接失败' }));",
+    'setInterval(() => {}, 1000);',
+  ].join('\n'));
+  const p = createManagedProcess({ name: 'clock', logDir: path.join(d, 'logs'), resolveLaunch: () => ({ command: process.execPath, args: [script], cwd: d }) });
+  assert.equal(p.start().ok, true);
+  await sleep(800);
+  p.note('启动完成');
+  const rows = p.linesSince(0);
+  const dump = rows.map((l) => `${l.stream}:${l.clock}:${l.text}`).join(' | ');
+
+  // ① 行首时钟被识别：正文剥掉那一段，时间来自日志本身。
+  const bridge = rows.find((l) => l.text === '[bridge] hello');
+  assert.ok(bridge, dump);
+  assert.equal(bridge.clock, 'self');
+  assert.equal(new Date(bridge.time).toTimeString().slice(0, 8), '12:34:56');
+
+  // ② 形状像时间但不是日志头的行，一个字都不许动。
+  const chat = rows.find((l) => l.text === '12:34:56 你好，今天吃什么');
+  assert.ok(chat, dump);
+  assert.equal(chat.clock, 'arrival');
+
+  // ③ NDJSON 自带毫秒时间：时间取它，正文保持整行。
+  const json = rows.find((l) => l.text.startsWith('{"pl":1'));
+  assert.ok(json, dump);
+  assert.equal(json.clock, 'self');
+  assert.equal(json.time, 1796400021381);
+
+  // ④ 落盘：每行一个绝对时间，自带时间的不出现第二个；stderr / system 带标记。
+  const logFile = path.join(d, 'logs', fs.readdirSync(path.join(d, 'logs'))[0]);
+  const written = fs.readFileSync(logFile, 'utf8');
+  const rowsWritten = written.split('\n').filter(Boolean);
+  assert.equal(rowsWritten.filter((line) => line.includes('[bridge] hello')).length, 1, written);
+  assert.match(written, /^\[[^\]]+\] \[bridge\] hello$/m);
+  assert.match(written, /^\[[^\]]+\] 12:34:56 你好，今天吃什么$/m, '未识别的行原样保留，只加前缀');
+  assert.match(written, /^\[[^\]]+\] \[ERR\] \[bridge\] 出错了$/m);
+  assert.match(written, /^\[[^\]]+\] \[控制中心\] 启动完成$/m);
+  assert.match(written, /^\[[^\]]+\] \{"pl":1,"seq":1,"time":1796400021381,"level":"warn","msg":"上游连接失败"\}$/m, 'JSON 行正文不重写');
+  // 落盘里的时间必须只有前缀这一份：正文里不能再出现 HH:MM:SS。
+  const helloLine = written.split('\n').find((line) => line.includes('[bridge] hello'));
+  assert.equal((helloLine.match(/\d{2}:\d{2}:\d{2}/g) || []).length, 1, `只允许前缀里的一个时间：${helloLine}`);
+  await p.stop();
+});
+
 // ── 控制中心 HTTP（临时项目根目录 + 假桥接）──────────────────────────────────
 
 function req(port, method, route, { body, headers = {} } = {}) {
@@ -185,7 +235,7 @@ async function withCenter(fn, { config = null } = {}) {
   fs.mkdirSync(path.join(d, 'node_modules'));
   if (config) fs.writeFileSync(path.join(d, 'config.json'), JSON.stringify(mergeConfig(BASE_CONFIG, config)));
   const fake = path.join(d, 'fake-bridge.mjs');
-  fs.writeFileSync(fake, "console.log('fake bridge up'); if (process.env.QQ_BRIDGE_SUPERVISED !== '1') process.exit(9); setInterval(() => {}, 1000);");
+  fs.writeFileSync(fake, "console.log('fake bridge up'); if (process.env.QQ_BRIDGE_SUPERVISED) process.exit(9); setInterval(() => {}, 1000);");
   const cc = await startControlCenter({ open: false, port: 0, root: d, bridgeEntry: fake, installSignalHandlers: false, exitOnShutdown: false, log: () => {} });
   const T = { 'x-control-token': cc.token };
   try { await fn({ cc, d, T, port: cc.port }); } finally { await cc.shutdown('test'); }
@@ -504,4 +554,18 @@ test('控制中心：服务注册表通用化（内置四项自动补齐、自�
     const noCmd = await req(port, 'POST', '/api/services', { headers: T, body: { id: 'zz-x' } });
     assert.equal(noCmd.status, 400);
   });
+});
+
+test('不复存在的东西不留残迹：QQ_BRIDGE_SUPERVISED 已从启动链里彻底删除', () => {
+  const walk = (dir) => fs.readdirSync(dir, { withFileTypes: true }).flatMap((e) => {
+    const p = path.join(dir, e.name);
+    if (e.isDirectory()) return walk(p);
+    return /\.(mjs|js)$/.test(e.name) ? [p] : [];
+  });
+  const self = fileURLToPath(import.meta.url);
+  const hits = ['src', 'public', 'scripts']
+    .flatMap((d) => walk(path.join(root, d)))
+    .filter((f) => f !== self)
+    .filter((f) => fs.readFileSync(f, 'utf8').includes('QQ_BRIDGE_SUPERVISED'));
+  assert.deepEqual(hits, [], `还有文件引用已删除的变量：${hits.join('、')}`);
 });

@@ -295,7 +295,7 @@ export async function startControlCenter({ open = true, port: portOverride = nul
       const cfg = bridgeConfig();
       if (!cfg.valid) return { error: cfg.error };
       if (!fs.existsSync(path.join(ROOT, 'node_modules'))) return { error: '还没有安装依赖：请在项目目录运行 npm ci' };
-      return { command: process.execPath, args: [bridgeEntry ?? path.join(ROOT, 'src', 'bridge.js')], cwd: ROOT, env: { QQ_BRIDGE_SUPERVISED: '1' }, display: 'node src/bridge.js' };
+      return { command: process.execPath, args: [bridgeEntry ?? path.join(ROOT, 'src', 'bridge.js')], cwd: ROOT, display: 'node src/bridge.js' };
     },
     // 退出码 2 = 已有另一个桥接实例（锁文件），1 且无配置 = 配置问题：重启也没用。
     shouldRestart: ({ code }) => code !== 0 && code !== 2 && bridgeConfig().valid,

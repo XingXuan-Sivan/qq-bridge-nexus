@@ -1919,7 +1919,7 @@ function log(...args) {
     const body = args
       .map((a) => redactSensitiveText(typeof a === 'string' ? a : JSON.stringify(a)))
       .join(' ')
-      .replace(/[\r\n]+/g, ' ');
+      .replace(/\r\n?/g, '\n');
     line = `${localClock()} [bridge] ${body.length > LOG_LINE_MAX ? `${body.slice(0, LOG_LINE_MAX)}…[截断]` : body}`;
   } catch {
     line = `${localClock()} [bridge] (日志参数无法序列化)`;
@@ -11159,16 +11159,11 @@ function pluginSessionKey(entry) {
       const loopback = bindHost === '127.0.0.1' || bindHost === 'localhost' || bindHost === '::1';
       // 监听在 0.0.0.0 / :: 时回环照样可达，所以本机这一行给 127.0.0.1 才点得开。
       const localHost = bindHost === '0.0.0.0' || bindHost === '::' ? '127.0.0.1' : (loopback ? '127.0.0.1' : bindHost);
-      log(`控制台（内网）：http://${localHost}:${boundPort}`);
-      const publicEntries = publicOrigins(access);
-      if (publicEntries.length > 0) {
-        // 多个公网入口只第一行带标签，其余行缩进到第一个地址的起始列；
-        // 标签是中日韩全角字符（终端里占两列），所以宽度要按两列算才对得齐。
-        const label = '控制台（公网）：';
-        const indent = ' '.repeat([...label].reduce((width, ch) => width + (ch.codePointAt(0) > 0xff ? 2 : 1), 0));
-        log(`${label}${publicEntries[0]}`);
-        for (const origin of publicEntries.slice(1)) log(`${indent}${origin}`);
-      }
+      // 一条记录给完所有入口：标题一行、每个入口一行且缩进一致（\t），
+      // 这样控制台日志里它是「一次输出」，而不是几条互不相干的地址。
+      const entries = ['WebUI 地址：', `\t内网：http://${localHost}:${boundPort}`];
+      for (const origin of publicOrigins(access)) entries.push(`\t公网：${origin}`);
+      log(entries.join('\n'));
       if (!loopback) {
         log(`⚠ 控制台监听在 ${bindHost}（不只是本机回环）：任何能到达该端口的人都会看到登录页。请确认前面有防火墙或 TLS 反代。`);
       }
@@ -16847,7 +16842,7 @@ function pluginSessionKey(entry) {
                 }
                 // 回合结束的自动转发：delivery.mode 决定要不要把模型最终文字发回去（工具已发过则跳过）。
                 if (deliveryModeV2() !== 'forward') {
-                  log(`AI 内部输出（不自动转发）(${key}): ${plain.slice(0, 80)}`);
+                  log(`AI 内部输出（不自动转发）(${key}): ${plain}`);
                   appendActivity(`${key} AI 内部输出：${plain.slice(0, 80)}${plain.length > 80 ? '…' : ''}`);
                 } else if (shouldBlockSilentReply(key)) {
                   log(`静默模式，拦截在途回复 (${key})`);

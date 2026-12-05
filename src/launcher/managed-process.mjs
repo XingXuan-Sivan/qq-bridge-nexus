@@ -7,6 +7,28 @@ import { spawn, execFile } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 
+// 日志里的「行首时钟」：只认 HH:MM:SS 后面紧跟 [标记] 或一个日志级别词，
+// 避免把聊天内容里恰好出现的 12:34:56 当成时间（宁可漏识别，不可错识别）。
+const CLOCK_AT_START = /^(\d{2}):(\d{2}):(\d{2})(?=\s+(?:\[|TRACE\b|DEBUG\b|INFO\b|WARN\b|ERROR\b|FATAL\b))/;
+
+/** 行首只有时分秒，按「离收到时刻最近的那一天」归属；跨零点时判为前一天。 */
+function atClock(hh, mm, ss, receivedAt) {
+  const at = new Date(receivedAt);
+  const candidate = new Date(at.getFullYear(), at.getMonth(), at.getDate(), Number(hh), Number(mm), Number(ss)).getTime();
+  return candidate - receivedAt > 12 * 3600 * 1000 ? candidate - 86400000 : candidate;
+}
+
+/** NDJSON 行里自带的毫秒时间；不是 JSON 或没有 time 就返回 null。 */
+function clockFromJson(text) {
+  if (!text.startsWith('{')) return null;
+  try {
+    const j = JSON.parse(text);
+    return typeof j?.time === 'number' ? j.time : null;
+  } catch {
+    return null;
+  }
+}
+
 /** Windows 上按进程树强制结束（cmd.exe → node.exe 两层，只杀外层会留下孤儿进程）。 */
 export function killTree(pid) {
   return new Promise((resolve) => {
@@ -35,7 +57,7 @@ export function killTree(pid) {
 export function createManagedProcess({ name, resolveLaunch, maxLines = 3000, logDir = null, redact = (s) => s, shouldRestart = () => false, gracefulStop = null, now = Date.now }) {
   let child = null;
   let seq = 0;
-  const lines = []; // { seq, time, stream, text }
+  const lines = []; // { seq, time, receivedAt, clock, stream, text }
   let startedAt = 0;
   let lastExit = null; // { code, signal, at }
   let restarts = 0;
@@ -52,15 +74,34 @@ export function createManagedProcess({ name, resolveLaunch, maxLines = 3000, log
   }
 
   function push(stream, text) {
+    const receivedAt = now();
     const clean = redact(String(text).replace(/\u001b\[[0-9;]*[A-Za-z]/g, ''));
+    // 时间只有一个来源：日志自带的优先（NDJSON 的 time > 行首时钟），没有才用采集时刻。
+    // 自带时间的行要把正文里那一段剥掉，否则同一行会同时有前缀和正文两个时间。
+    let time = receivedAt;
+    let clock = 'arrival';
+    let body = clean;
+    const jsonTime = clockFromJson(clean);
+    if (jsonTime !== null) {
+      time = jsonTime;
+      clock = 'self';
+    } else {
+      const m = CLOCK_AT_START.exec(clean);
+      if (m) {
+        time = atClock(m[1], m[2], m[3], receivedAt);
+        clock = 'self';
+        body = clean.slice(m[0].length).replace(/^\s+/, '');
+      }
+    }
     seq += 1;
-    lines.push({ seq, time: now(), stream, text: clean });
+    lines.push({ seq, time, receivedAt, clock, stream, text: body });
     if (lines.length > maxLines) lines.splice(0, lines.length - maxLines);
     const f = logFile();
     if (f) {
       try {
         fs.mkdirSync(path.dirname(f), { recursive: true });
-        fs.appendFileSync(f, `[${new Date(now()).toISOString()}] ${stream === 'stderr' ? 'ERR ' : ''}${clean}\n`, { encoding: 'utf8', mode: 0o600 });
+        const mark = stream === 'stderr' ? ' [ERR]' : stream === 'system' ? ' [控制中心]' : '';
+        fs.appendFileSync(f, `[${new Date(time).toISOString()}]${mark} ${body}\n`, { encoding: 'utf8', mode: 0o600 });
       } catch {}
     }
   }

@@ -512,7 +512,10 @@ await test('malformed HTTP request targets return 400 without hanging', async (h
   try {
     if (!server.listening) await new Promise((resolve) => server.once('listening', resolve));
     const text = lines.join('\n');
-    assert.match(text, /控制台（内网）：http:\/\/127\.0\.0\.1:\d+/, '启动日志要有内网地址一行');
+    // 地址是「一条记录」：标题行 + 制表符缩进的入口行，来自同一次输出。
+    const addressBlocks = lines.filter((line) => line.includes('WebUI 地址：'));
+    assert.equal(addressBlocks.length, 1, `地址块只该输出一次，实际 ${addressBlocks.length} 次`);
+    assert.match(addressBlocks[0], /^\d{2}:\d{2}:\d{2} \[bridge\] WebUI 地址：\n\t内网：http:\/\/127\.0\.0\.1:\d+/, '标题行只有时钟与标签，内网行缩进一个制表符');
     assert.equal(lines.filter((line) => line.includes('?token=')).length, 0, '地址里不得带令牌');
     const tokenLines = lines.filter((line) => line.includes('控制台令牌：'));
     assert.equal(tokenLines.length, 1, `首次启动应单独打印一行令牌，实际 ${tokenLines.length} 行`);
@@ -532,7 +535,7 @@ await test('malformed HTTP request targets return 400 without hanging', async (h
   try {
     if (!server.listening) await new Promise((resolve) => server.once('listening', resolve));
     const text = lines.join('\n');
-    assert.match(text, /控制台（内网）：http:\/\/127\.0\.0\.1:\d+/, '地址行任何时候都要有');
+    assert.match(text, /WebUI 地址：\n\t内网：http:\/\/127\.0\.0\.1:\d+/, '地址块任何时候都要有');
     assert.equal(lines.filter((line) => line.includes('控制台令牌：')).length, 0, '同一令牌第二次启动不得再打印令牌');
     console.log('PASS console token is printed once per token');
   } catch (error) { failures++; console.error('FAIL console token is printed once per token:', error.message); }
@@ -552,23 +555,16 @@ await test('malformed HTTP request targets return 400 without hanging', async (h
   try {
     if (!server.listening) await new Promise((resolve) => server.once('listening', resolve));
     const text = lines.join('\n');
-    const labelled = lines.filter((line) => line.includes('控制台（公网）：'));
-    assert.equal(labelled.length, 1, `公网标签只该出现一次，实际 ${labelled.length} 次`);
-    assert.match(labelled[0], /控制台（公网）：https:\/\/nexus\.example\.com:8443$/, '第一行是第一个入口');
-    const second = lines.find((line) => line.includes('https://proxy.example.com'));
-    assert.ok(second, '第二个公网地址必须单独成行');
-    assert.equal(second.trimStart().startsWith('控制台'), false, '后续行不得重复标签');
-    // 对齐是终端里的显示列：中日韩全角字符占两列，不能直接比字符下标。
-    const columnOf = (line, needle) => {
-      let width = 0;
-      for (const ch of line.slice(0, line.indexOf(needle))) width += ch.codePointAt(0) > 0xff ? 2 : 1;
-      return width;
-    };
-    assert.equal(
-      columnOf(second, 'https://proxy.example.com'),
-      columnOf(labelled[0], 'https://nexus.example.com:8443'),
-      '第二个公网地址要与第一个对齐',
-    );
+    const blocks = lines.filter((line) => line.includes('WebUI 地址：'));
+    assert.equal(blocks.length, 1, `地址块只该输出一次，实际 ${blocks.length} 次`);
+    const blockRows = blocks[0].split('\n');
+    assert.match(blockRows[0], /^\d{2}:\d{2}:\d{2} \[bridge\] WebUI 地址：$/, '标题行只有时钟与标签，不带地址');
+    assert.match(blockRows[1], /^\t内网：http:\/\/127\.0\.0\.1:\d+$/, '内网行缩进一个制表符');
+    const publicRows = blockRows.filter((line) => line.includes('公网：'));
+    assert.equal(publicRows.length, 2, `两个公网入口各占一行，实际 ${publicRows.length} 行`);
+    assert.ok(publicRows.every((line) => line.startsWith('\t公网：')), '每个公网入口都带标签且缩进一致');
+    assert.equal(publicRows.filter((line) => line.includes('https://nexus.example.com:8443')).length, 1, '第一个入口要出现且只出现一次');
+    assert.equal(publicRows.filter((line) => line.includes('https://proxy.example.com')).length, 1, '第二个入口要出现且只出现一次');
     assert.equal(lines.filter((line) => line.includes('控制台令牌：')).length, 1, '多个入口也只打印一行令牌');
     console.log('PASS startup log lists local and public addresses');
   } catch (error) { failures++; console.error('FAIL startup log lists local and public addresses:', error.message); }

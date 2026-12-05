@@ -38,7 +38,7 @@ import { CONFIG_VERSION, platformViews, platformsForWrite, readPlatforms, resolv
 import { agentRuntime } from '../agent-side/runtime.mjs';
 // 静态资源守卫与控制台共用一套：解码一次、拒绝穿越/盘符/符号链接/白名单外扩展名。
 import { resolveStaticPath, serveStaticFile } from '../http/static.mjs';
-import { addressFor, describeAccess, HSTS_HEADER, hostAllowed, originAllowed, readAccessConfig } from '../http/access.mjs';
+import { addressFor, HSTS_HEADER, hostAllowed, originAllowed, publicOrigins, readAccessConfig } from '../http/access.mjs';
 
 const DEFAULT_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 // 路径都按「项目根目录」计算；离线测试可以传入临时根目录（见 scripts/test-control-center.mjs）。
@@ -1103,8 +1103,9 @@ export async function startControlCenter({ open = true, port: portOverride = nul
   platform.note('接口平台尚未启动 —— 需要时点击「启动接口平台」。启动后桥接不会自动改道，要经平台收发请在「设置」里点「接入桥接」。');
   snowluma.note(snowInfo.ok ? `SnowLuma 目录：${snowInfo.dir}（${snowInfo.version}）。未启动 —— 需要时点击「启动 SnowLuma」。` : '尚未选择 SnowLuma 目录。');
   const startupAccess = readAccessConfig(bridgeConfig().value?.access);
-  log(`已启动：http://127.0.0.1:${server.address().port}/  （令牌在 state/control-center-token）`);
-  log(`访问边界：${describeAccess(startupAccess, { boundPort: server.address().port })}`);
+  const startupPort = server.address().port;
+  const startupHost = startupAccess.bind === '0.0.0.0' || startupAccess.bind === '::' ? '127.0.0.1' : startupAccess.bind;
+  log(['WebUI 地址：', `\t内网：http://${startupHost}:${startupPort}`, ...publicOrigins(startupAccess).map((origin) => `\t公网：${origin}`), '\t令牌：state/control-center-token'].join('\n'));
   if (startupAccess.bind !== '127.0.0.1') {
     log(`⚠ 控制中心监听在 ${startupAccess.bind}（不只是本机回环）：任何能到达该端口的人都会看到页面。请确认前面有防火墙或 TLS 反代。`);
   }

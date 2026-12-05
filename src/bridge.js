@@ -13026,7 +13026,7 @@ function pluginSessionKey(entry) {
       };
       rememberAgentToken(key, st.agentToken);
       socialV2.conversations.set(key, st);
-      armIdleTimer(key);
+      armSpinTimer(key);
       setupSleepTimerV2(key);
     }
     return st;
@@ -13114,7 +13114,7 @@ function pluginSessionKey(entry) {
             if (rebuilt.size) seenForwardIds.set(key, rebuilt);
           }
           ensureWakeableV2(st, { skipSave: true, key });
-          armIdleTimer(key);
+          armSpinTimer(key);
         }
         // 加载阶段统一落盘一次，避免 ensureWakeableV2 中途写盘覆盖未加载会话。
         // 但只有在文件仍是「我们读到的那一份」时才写：否则说明有另一个进程写过它，
@@ -15567,70 +15567,108 @@ function pluginSessionKey(entry) {
     return WAKE_PRIORITY[base] ?? 0;
   }
 
-  // ── 冷场主动开口（trigger.events.idle）─────────────────────────────
+  // ── 冷场（两阶段：试探 / 主动开话题）───────────────────────────────
   //
-  // 调度段把 `trigger.events.idle` 打开、`spin.afterMs` > 0 时：会话安静到这个时长就排一次
-  // `idle` 唤醒；之后每隔 `spin.cooldownMs`（未配则退回 `spin.afterMs`）再试。能不能真的开口
-  // 仍由 `openTurn` 与节奏判定决定，这里只负责「到点提醒一下」。
-  function idlePlanOf(key) {
-    if (triggerEventsV2().idle !== true) return null;
+  // `spin.idle`：刚聊完、有人在场时的试探——安静到 `afterMs` 排一次 `idle` 唤醒；
+  // 没被接住时按 `retryAfterMs` 追加 `maxProbes` 次，之后退回 `cooldownMs`。
+  // `spin.proactive`：长时间没有任何动静时主动开话题，两次之间隔 `cooldownMs`。
+  // 两阶段共用一个计时器；能不能真的开口仍由节奏判定与 `openTurn` 决定。
+  function spinPlanOf() {
     const spin = schedulingPolicyV2().spin ?? {};
-    const after = Math.max(0, Math.round(Number(spin.afterMs) || 0));
-    if (after <= 0) return null;
-    const cooldown = Math.max(0, Math.round(Number(spin.cooldownMs) || 0));
-    return { after, next: cooldown > 0 ? cooldown : after };
+    const plan = {};
+    const idle = spin.idle ?? {};
+    const idleAfter = Math.max(0, Math.round(Number(idle.afterMs) || 0));
+    if (triggerEventsV2().idle === true && idleAfter > 0) {
+      const idleCooldown = Math.max(0, Math.round(Number(idle.cooldownMs) || 0));
+      plan.idle = {
+        after: idleAfter,
+        cooldown: idleCooldown > 0 ? idleCooldown : idleAfter,
+        retryAfter: Math.max(0, Math.round(Number(idle.retryAfterMs) || 0)),
+        maxProbes: Math.max(0, Math.round(Number(idle.maxProbes) || 0))
+      };
+    }
+    const proactive = spin.proactive ?? {};
+    const proactiveAfter = Math.max(0, Math.round(Number(proactive.afterMs) || 0));
+    if (proactiveAfter > 0) {
+      const proactiveCooldown = Math.max(0, Math.round(Number(proactive.cooldownMs) || 0));
+      plan.proactive = { after: proactiveAfter, cooldown: proactiveCooldown > 0 ? proactiveCooldown : proactiveAfter };
+    }
+    return plan.idle || plan.proactive ? plan : null;
   }
 
-  function clearIdleTimer(key) {
+  function clearSpinTimer(key) {
     const st = getSocialV2State(key);
-    if (st?.idleTimer) {
-      clearTimeout(st.idleTimer);
-      st.idleTimer = null;
+    if (st?.spinTimer) {
+      clearTimeout(st.spinTimer);
+      st.spinTimer = null;
     }
   }
 
-  /** 重新压一次冷场计时；`delayMs` 缺省用 `spin.afterMs`。 */
-  function armIdleTimer(key, delayMs) {
-    const plan = idlePlanOf(key);
+  function spinProbesOf(st) {
+    return Math.max(0, Math.round(Number(st?.spinProbes) || 0));
+  }
+
+  function resetSpinProbes(st) {
+    if (st) {
+      st.spinProbes = 0;
+      st.spinIdleDone = false;
+    }
+  }
+
+  /** 重新压一次冷场计时；`delayMs` 缺省取两阶段里最近的那个阈值。 */
+  function armSpinTimer(key, delayMs) {
+    const plan = spinPlanOf();
     if (!plan) {
-      clearIdleTimer(key);
+      clearSpinTimer(key);
       return;
     }
     const st = getSocialV2State(key);
-    if (st.idleTimer) {
-      clearTimeout(st.idleTimer);
-      st.idleTimer = null;
-    }
-    const wait = Number.isFinite(delayMs) ? Math.max(1000, Math.round(delayMs)) : plan.after;
-    st.idleTimer = setTimeout(() => {
-      st.idleTimer = null;
-      // 计时期间又有人说话：回到 spin.afterMs，不提前冒泡。
-      const last = Number(st.lastIncomingAt) || 0;
-      if (Date.now() - last < plan.after) {
-        armIdleTimer(key);
+    clearSpinTimer(key);
+    const thresholds = [plan.idle?.after, plan.proactive?.after].filter((n) => Number.isFinite(n) && n > 0);
+    const fallback = thresholds.length > 0 ? Math.min(...thresholds) : 60000;
+    const wait = Math.max(1000, Number.isFinite(delayMs) ? Math.round(delayMs) : fallback);
+    st.spinTimer = setTimeout(() => {
+      st.spinTimer = null;
+      const quiet = Date.now() - (Number(st.lastIncomingAt) || 0);
+      if (plan.idle && st.spinIdleDone !== true && quiet >= plan.idle.after) {
+        if (canStartUnprompted(key, state)) scheduleWakeV2(key, 'idle');
+        st.spinProbes = spinProbesOf(st) + 1;
+        const exhausted = st.spinProbes > plan.idle.maxProbes;
+        if (exhausted) {
+          st.spinIdleDone = true;
+          armSpinTimer(key, plan.proactive ? plan.proactive.cooldown : plan.idle.cooldown);
+        } else {
+          armSpinTimer(key, plan.idle.retryAfter > 0 ? plan.idle.retryAfter : plan.idle.cooldown);
+        }
         return;
       }
-      if (canStartUnprompted(key, state)) scheduleWakeV2(key, 'idle');
-      armIdleTimer(key, plan.next);
+      if (plan.proactive && quiet >= plan.proactive.after) {
+        if (canStartUnprompted(key, state)) scheduleWakeV2(key, 'proactive');
+        armSpinTimer(key, plan.proactive.cooldown);
+        return;
+      }
+      armSpinTimer(key);
     }, wait);
-    st.idleTimer.unref?.();
+    st.spinTimer.unref?.();
   }
 
-  /** 会话里有动静（入站、投递、回合结束）：冷场计时重新开始。 */
+  /** 会话里有动静（入站、投递、回合结束）：冷场计时与试探计数重新开始。 */
   function noteConversationActivity(key) {
-    const plan = idlePlanOf(key);
+    const plan = spinPlanOf();
     if (!plan) {
-      clearIdleTimer(key);
+      clearSpinTimer(key);
       return;
     }
-    armIdleTimer(key, plan.after);
+    resetSpinProbes(getSocialV2State(key));
+    const thresholds = [plan.idle?.after, plan.proactive?.after].filter((n) => Number.isFinite(n) && n > 0);
+    armSpinTimer(key, thresholds.length > 0 ? Math.min(...thresholds) : undefined);
   }
 
   /** 行为或会话列表变了之后，把全部会话的冷场计时对齐到新配置。 */
   function rescheduleIdleTimers() {
     for (const key of socialV2.conversations.keys()) {
-      if (idlePlanOf(key)) armIdleTimer(key);
-      else clearIdleTimer(key);
+      if (spinPlanOf()) armSpinTimer(key);
+      else clearSpinTimer(key);
     }
   }
 

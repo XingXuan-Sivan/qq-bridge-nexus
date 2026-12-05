@@ -75,9 +75,14 @@
 
 | 键 | 类型 | 归属 | v2 | v1 | 说明 |
 | --- | --- | --- | --- | --- | --- |
-| `spin.afterMs` | ms | 核心 | 1800000 | 360000 | 多久没人说话算冷场 |
-| `spin.probability` | 0–1 | 核心 | 0.2 | 0.25 | 冷场主动开口概率 |
-| `spin.cooldownMs` | ms | 核心 | 5400000 | 1800000 | 两次主动开口间隔 |
+| `spin.idle.afterMs` | ms | 核心 | 0 | 360000 | 有人在场时的冷场试探：安静多久试一次（0 = 关） |
+| `spin.idle.probability` | 0–1 | 核心 | 0 | 0.25 | 试探概率 |
+| `spin.idle.cooldownMs` | ms | 核心 | 0 | 1800000 | 试探次数用完后两次之间的最短间隔 |
+| `spin.idle.retryAfterMs` | ms | 核心 | 0 | 120000 | 试探没被接住后多久再试 |
+| `spin.idle.maxProbes` | count | 核心 | 0 | 1 | 最多追加几次（0 = 试一次就退） |
+| `spin.proactive.afterMs` | ms | 核心 | 900000 | 1800000 | 长时间没人时主动开话题的阈值 |
+| `spin.proactive.probability` | 0–1 | 核心 | 0.3 | 0.2 | 开话题概率 |
+| `spin.proactive.cooldownMs` | ms | 核心 | 5400000 | 5400000 | 两次开话题之间的最短间隔 |
 
 ### 2.6 引导（steer）
 

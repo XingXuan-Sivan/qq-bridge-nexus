@@ -140,12 +140,12 @@ test('冷却与冷场参数进引擎策略：cooldownMs 可覆盖，skip/spin �
 
   const policy = toEnginePolicy(resolveSchedulingConfig({
     pacing: { cooldownMs: 8000, skipProbability: 0.3 },
-    spin: { probability: 0.5, cooldownMs: 600000 },
+    spin: { idle: { probability: 0.5, cooldownMs: 600000 } },
   }).config);
   assert.equal(policy.pacing.cooldownMs, 8000);
   assert.equal(policy.skipProbability, 0.3);
-  assert.equal(policy.spin.probability, 0.5);
-  assert.equal(policy.spin.cooldownMs, 600000);
+  assert.equal(policy.spin.idle.probability, 0.5);
+  assert.equal(policy.spin.idle.cooldownMs, 600000);
 });
 
 test('区间键按整体覆盖，不会被拆成未知子键', () => {
@@ -189,7 +189,7 @@ test('发言上限与延后回话也在调度段：预设值落位、可选 0、
   assert.equal(policy.turn.deferred.maxQuietMs, 600000);
 });
 
-test('扁平往返与档位判定：49 个叶子、改一个就是自定义、差异只留改过的', () => {
+test('扁平往返与档位判定：54 个叶子、改一个就是自定义、差异只留改过的', () => {
   const v2 = resolveSchedulingConfig({}).config;
   const flat = schedulingToFlat(v2);
   assert.equal(Object.keys(flat).length, 49);
@@ -249,7 +249,7 @@ test('调度页字段声明：九组卡片（触发面搬去行为页）、字�
     }
   }
   assert.equal(byName.get('wake.infinite').type, 'switch');
-  assert.equal(byName.get('spin.afterMs').type, 'number');
+  assert.equal(byName.get('spin.proactive.afterMs').type, 'number');
   assert.equal(byName.get('budget.sendPerMinute').label, '每分钟最多发几条');
   // 每个字段都有可读标签，页面不解析路径。
   for (const field of spec.filter((item) => item.name && item.type !== 'section')) {

@@ -54,9 +54,15 @@ export const SCHEDULING_SCHEMA = Object.freeze({
   'budget.sendPerMinute': { type: 'count', min: 0, max: 1000 },
   'budget.sendPerHour': { type: 'count', min: 0, max: 100000 },
 
-  'spin.afterMs': { type: 'ms', min: 0, max: 86400000 },
-  'spin.probability': { type: 'probability' },
-  'spin.cooldownMs': { type: 'ms', min: 0, max: 86400000 },
+  // 冷场分两阶段：试探（刚聊完、有人在场）与主动开话题（长时间没人）。
+  'spin.idle.afterMs': { type: 'ms', min: 0, max: 86400000 },
+  'spin.idle.probability': { type: 'probability' },
+  'spin.idle.cooldownMs': { type: 'ms', min: 0, max: 86400000 },
+  'spin.idle.retryAfterMs': { type: 'ms', min: 0, max: 86400000 },
+  'spin.idle.maxProbes': { type: 'count', min: 0, max: 20 },
+  'spin.proactive.afterMs': { type: 'ms', min: 0, max: 86400000 },
+  'spin.proactive.probability': { type: 'probability' },
+  'spin.proactive.cooldownMs': { type: 'ms', min: 0, max: 86400000 },
 
   'pacing.skipProbability': { type: 'probability' },
   'pacing.cooldownMs': { type: 'ms', min: 0, max: 600000 },
@@ -92,7 +98,7 @@ export const SCHEDULING_GROUPS = Object.freeze([
   { id: 'batch', title: '攒批', hint: '连着几条消息合成一次唤醒的静默窗与最长等待。' },
   { id: 'presence', title: '在场', hint: '一段的寿命：跑多久、隔多久回看一眼、最多来回几次、段内静默多久结账。' },
   { id: 'budget', title: '额度', hint: '每小时的唤醒上限（0 = 不限），以及账号级的每分钟/每小时发言上限。' },
-  { id: 'spin', title: '冷场与试探', hint: '安静多久可以主动冒个泡、冒泡的概率与冷却。' },
+  { id: 'spin', title: '冷场与试探', hint: '刚聊完的试探：多久试一次、试几次；长时间没人时的主动开话题。' },
   { id: 'pacing', title: '节奏', hint: '回复前的等待、两次开口之间的冷却、对积压的选择性沉默。' },
   { id: 'steer', title: '插话', hint: '回合进行中又来了消息：怎么追加、最多插几次。' },
   { id: 'delivery', title: '发送形态', hint: '分条还是整段、要不要引用、条间间隔与单条长度。' },
@@ -137,9 +143,14 @@ export const SCHEDULING_FIELDS = Object.freeze({
   'budget.sendPerMinute': { label: '每分钟最多发几条', hint: '账号级上限；0 = 不限。' },
   'budget.sendPerHour': { label: '每小时最多发几条' },
 
-  'spin.afterMs': { label: '安静多久后可冒泡' },
-  'spin.probability': { label: '冒泡概率' },
-  'spin.cooldownMs': { label: '冒泡冷却', hint: '上一次试探之后至少隔这么久。' },
+  'spin.idle.afterMs': { label: '安静多久后可试探' },
+  'spin.idle.probability': { label: '试探概率', hint: '到点后按这个概率决定要不要再看一眼。' },
+  'spin.idle.cooldownMs': { label: '试探冷却', hint: '试探次数用完之后，两次试探之间的最短间隔。' },
+  'spin.idle.retryAfterMs': { label: '试探无回应后多久再试', hint: '0 表示不追加。' },
+  'spin.idle.maxProbes': { label: '最多追加几次', hint: '0 表示试探一次就退。' },
+  'spin.proactive.afterMs': { label: '安静多久后可主动开话题' },
+  'spin.proactive.probability': { label: '开话题概率' },
+  'spin.proactive.cooldownMs': { label: '开话题冷却', hint: '两次主动开话题之间的最短间隔。' },
 
   'pacing.skipProbability': { label: '选择性沉默概率', hint: '积压越多越容易先不说话。' },
   'pacing.cooldownMs': { label: '两次开口的最小间隔' },
@@ -231,7 +242,10 @@ export const SCHEDULING_PRESET_VALUES = Object.freeze({
     batch: { quietMs: 0, maxWaitMs: 15000 },
     presence: { runMs: { min: 900000, max: 1800000 }, observeMs: 0, quietMs: 0, requestMs: 0 },
     budget: { wakesPerHour: { idle: 0, warm: 0, hot: 0 }, sendPerMinute: 8, sendPerHour: 60 },
-    spin: { afterMs: 360000, probability: 0.25, cooldownMs: 1800000 },
+    spin: {
+      idle: { afterMs: 360000, probability: 0.25, cooldownMs: 1800000, retryAfterMs: 120000, maxProbes: 1 },
+      proactive: { afterMs: 1800000, probability: 0.2, cooldownMs: 5400000 }
+    },
     pacing: { skipProbability: 0.15, cooldownMs: 0, replyDelayMs: { min: 2000, max: 8000 } },
     steer: { gapMs: 800, graceMs: 60000, maxPerTurn: 0 },
     delivery: { mode: 'forward', allowQuote: false, noQuoteInPrivate: true, gapMs: { min: 1000, max: 3000 }, maxMessageChars: 500, mergeHalves: false, maxMessagesPerReply: 8, longGapProbability: 0.1 },
@@ -251,7 +265,10 @@ export const SCHEDULING_PRESET_VALUES = Object.freeze({
     // 说完话只留观察窗：窗内还在场，窗过了就退场，普通消息照常按触发面叫醒。
     presence: { runMs: { min: 1800000, max: 1800000 }, observeMs: 300000, quietMs: 10000, requestMs: 300000 },
     budget: { wakesPerHour: { idle: 8, warm: 10, hot: 12 }, sendPerMinute: 8, sendPerHour: 60 },
-    spin: { afterMs: 900000, probability: 0.3, cooldownMs: 5400000 },
+    spin: {
+      idle: { afterMs: 0, probability: 0, cooldownMs: 0, retryAfterMs: 0, maxProbes: 0 },
+      proactive: { afterMs: 900000, probability: 0.3, cooldownMs: 5400000 }
+    },
     pacing: { skipProbability: 0, cooldownMs: 0, replyDelayMs: { min: 1200, max: 3000 } },
     steer: { gapMs: 800, graceMs: 60000, maxPerTurn: 3 },
     delivery: { mode: 'tool', allowQuote: true, noQuoteInPrivate: true, gapMs: { min: 800, max: 6000 }, maxMessageChars: 500, mergeHalves: false, maxMessagesPerReply: 8, longGapProbability: 0.2 },

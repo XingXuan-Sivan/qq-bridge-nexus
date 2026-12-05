@@ -87,19 +87,19 @@ test('判定三：选择性沉默 → 越热闹越容易少说，刚说过话就
 });
 
 test('判定四：冷场主动开口 → 按 spin.probability 冒泡，没冒就隔 spin.cooldownMs 再来', () => {
-  const policy = policyOf({ spin: { probability: 0, cooldownMs: 1000 } });
+  const policy = policyOf({ spin: { idle: { probability: 0, cooldownMs: 1000 } } });
   const verdict = paceVerdict({ policy, st: paceOf({}), reason: 'idle', now: NOW, rng: () => 0 });
   assert.equal(verdict.action, 'hold');
   assert.equal(verdict.code, PACE_CODES.idle);
-  assert.equal(verdict.retryAt, NOW + 1000, '复查时刻 = now + spin.cooldownMs');
+  assert.equal(verdict.retryAt, NOW + 1000, '复查时刻 = now + spin.idle.cooldownMs');
   // 概率为 1 → 每次都开口。
-  assert.equal(speak(paceVerdict({ policy: policyOf({ spin: { probability: 1, cooldownMs: 1000 } }), st: paceOf({}), reason: 'idle', now: NOW, rng: () => 0.99 })), true);
+  assert.equal(speak(paceVerdict({ policy: policyOf({ spin: { idle: { probability: 1, cooldownMs: 1000 } } }), st: paceOf({}), reason: 'idle', now: NOW, rng: () => 0.99 })), true);
   // 只对 idle 生效：闲话不受影响。
   assert.equal(speak(paceVerdict({ policy, st: paceOf({}), reason: 'backlog', now: NOW, rng: () => 0 })), true);
 });
 
-test('判定五：冷场试探的间隔就是 spin.cooldownMs', () => {
-  const policy = policyOf({ spin: { cooldownMs: 60_000 } });
+test('判定五：冷场试探的间隔就是 spin.idle.cooldownMs', () => {
+  const policy = policyOf({ spin: { idle: { cooldownMs: 60_000 } } });
   const fresh = paceVerdict({ policy, st: paceOf({ probedAt: NOW - 1000 }), reason: 'silenceEnded', now: NOW });
   assert.equal(fresh.action, 'hold');
   assert.equal(fresh.code, PACE_CODES.probe);
@@ -107,8 +107,8 @@ test('判定五：冷场试探的间隔就是 spin.cooldownMs', () => {
   assert.equal(speak(paceVerdict({ policy, st: paceOf({ probedAt: NOW - 120_000 }), reason: 'silenceEnded', now: NOW })), true);
   // 从没试探过 → 放行。
   assert.equal(speak(paceVerdict({ policy, st: paceOf({}), reason: 'silenceEnded', now: NOW })), true);
-  // spin.cooldownMs 为 0 等于关掉这条。
-  assert.equal(speak(paceVerdict({ policy: policyOf({ spin: { cooldownMs: 0 } }), st: paceOf({ probedAt: NOW - 1 }), reason: 'silenceEnded', now: NOW })), true);
+  // 冷却为 0 等于关掉这条。
+  assert.equal(speak(paceVerdict({ policy: policyOf({ spin: { idle: { cooldownMs: 0 } } }), st: paceOf({ probedAt: NOW - 1 }), reason: 'silenceEnded', now: NOW })), true);
 });
 
 test('判定六：都不命中就放行，空入参也不炸', () => {

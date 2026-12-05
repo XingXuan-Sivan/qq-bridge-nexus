@@ -78,17 +78,26 @@
 
 - [x] v2 `sendPerMinute 8` / `sendPerHour 60`
 - [x] v2 `wakesPerHour {idle 8, warm 10, hot 12}`
-- [x] v2 `spin.afterMs 900000`、`spin.probability 0.3`
+- [x] v2 `spin.proactive` 900000 / 0.3 / 5400000
 - [ ] 唤醒最小间隔 60 秒 —— 未做，见 D-004
 
 **退出**：`test-heat` 14/14、`test-scheduler` 7/7。
 
-### B7 v1 补齐（未做，见 D-005）
+### B7 v1 补齐（已完成）
+
+- [x] `spin` 拆成 `spin.idle` 与 `spin.proactive` 两个阶段（共享计时器、各自的概率与冷却）
+- [x] v1 `spin.idle`：6 分钟 / 0.25 / 冷却 30 分钟，失败后 2 分钟再探一次（`retryAfterMs 120000`、`maxProbes 1`）
+- [x] v1 `spin.proactive`：30 分钟 / 0.2 / 冷却 90 分钟
+- [x] v2 `spin.idle` 关闭（`afterMs 0`），`spin.proactive` 沿用 15 分钟 / 0.3 / 90 分钟
+- [x] 节奏判定按阶段取概率与冷却（`src/session/pace.mjs` 的判定四）
+- [x] 测试：`test-pace` 10/10、`test-v1-calibration` 6/0、`test-scheduling-config` 只剩既有 R1
+
+**退出**：v1 冷场失败后 2 分钟重探、探满 `maxProbes` 才退回 30 分钟冷却；v2 不再兼任冷场试探。
 
 ### B8 收尾（部分，见 D-006/D-007）
 
 - [x] 删 `trigger.mode`、`interrupt.mode`（schema、文案、值标签、两档预设、四个测试断言）
-- [ ] `trigger.events.idle` 折叠进 `spin.idle.afterMs` —— 依赖 B7，未做
+- [ ] `trigger.events.idle` 折叠进 `spin.idle.afterMs` —— 结构已就绪，留待与行为页投影一起改（见 D-006）
 - [ ] `turn.deferred` 收窄 —— 需同步迁移现有档案的校验语义，未做
 - [x] `CHANGELOG`、文档与索引
 
@@ -103,7 +112,7 @@
 | D-003 | B1 | 无 | 只改 `src/` | 同步改了 `scripts/audit-bridge-harness.mjs` 的导入名单 `:98` 与 VM 注入名单 `:650` | 夹具自己维护 `src/platforms/index.mjs` 的导出清单，新增导出不登记就在 `main()` 里 `ReferenceError` | 无：夹具专用接线 | 已修，`test-inbox-snapshot` / `test-token-economy` 复跑通过 | P2 |
 
 | D-004 | B6 | 任务「唤醒最小间隔 60 秒」 | `scheduler.mjs` 的 `fireOpening` 前判两次 `turn_start` 间隔，< 60s 按 `retryAt` 重排 | 未实现 | 参考实现的每分钟 1 次限的是**主动唤醒**，nexus 的 `fireOpening` 同时承载 direct/continuity 等被动路径，一刀切 60 秒会把「被点到的消息立刻回」重新堵回去 | 同会话在密集 direct 下可能 2 秒内开两段（仅此场景） | 由 `budget.wakesPerHour` 与热度节拍承担；真实回归时观察两段并发是否造成重复回复 | P1 |
-| D-005 | B7 | 任务「v1 冷场后半段」 | 拆 `spin.idle/proactive` + `retryAfterMs/maxProbes` | 未做 | 拆分改变 v1 冷场计时器的重排语义（失败 2 分钟后重探），需独立场景回归；与 presence 混在一起归因不清 | v1 冷场失败后仍按 `cooldownMs` 30 分钟再试，与参考实现的 2 分钟不同 | 单独立项，任务表保留 B7 | P1 |
+| D-005 | B7 | 任务「v1 冷场后半段」 | 拆 `spin.idle/proactive` + `retryAfterMs/maxProbes` | 已完成（单笔提交） | 原计划与 presence 同批，拆分后需独立回归，故单独实施 | 无 | 见 B7 | 已解决 |
 | D-006 | B8 | 任务「折叠 idle / 收窄 deferred」 | 删 `trigger.events.idle`，`turn.deferred` 只留 `enabled` | 未做 | 前者依赖 B7 的 `spin.idle` 结构；后者改 `platform.yml` 校验语义，需同步迁移现有档案 | 两处冗余仍在，均为「有消费点」的配置，不是死配置 | 随 B7 一起做 | P2 |
 | D-007 | B8 | 无 | 不改 `scripts/console-ui-contracts.json` | 该基线快照仍含 `trigger.mode`/`interrupt.mode` | 它是 `console-ui-suite.mjs` 的浏览器基线，仓库内无 Playwright 时整份跳过；手改快照等于伪造基线 | 有浏览器环境跑 UI 契约时会报字段消失 | 下次在有浏览器环境时重录 | P2 |
 | D-008 | B3 | 任务「新增 `scripts/test-turn-gate.mjs`」 | 独立文件 | 并入 `test-presence.mjs` | 闸门判定与窗口状态强耦合，拆开要重复搭夹具 | 无 | 任务表已改 | P2 |

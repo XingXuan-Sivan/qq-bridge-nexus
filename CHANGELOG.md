@@ -20,6 +20,7 @@
 - **能力位 `inboxSnapshot` → `inbox`**：平台档案要声明 `inbox`；启动自检对「会收消息却没声明 `inbox`」与「仍写旧名 `inboxSnapshot`」各报一条 error，旧名不再生效。
 - **预设字段**：新增 `presence.quietMs`（回复前短静默）与 `presence.requestMs`（窗口上限）；删除 `presence.waitMs`、`presence.checkMs`、`presence.maxExchanges`（段内回看固定 30 秒）。
 - **控制台**：会话页删「模式」列（类型已由会话列的私聊/群聊标签承载），会话行加在场 badge（在场 / 观察 + 剩余时间）。
+- **冷场拆成两段**：`spin.idle`（刚聊完的试探，没被接住时按 `retryAfterMs` 再探 `maxProbes` 次）与 `spin.proactive`（长时间没人时主动开话题），各有自己的概率与冷却。v1 补齐了参考实现里的「失败后 2 分钟再探」和主动开话题；v2 不再让一个 `spin` 兼两职，`spin.idle` 关闭、只保留 `spin.proactive`。
 - **校准（v2）**：发送 8/分钟、60/小时；`wakesPerHour` 8/10/12；冷场主动开口 15 分钟、概率 0.3。
 - 删除从未有消费点的 `trigger.mode`、`interrupt.mode`。
 

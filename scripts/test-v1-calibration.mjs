@@ -104,7 +104,10 @@ test('v1 预设与契约表一致', () => {
   // 预算：v1 没有唤醒预算（0 = 不限），发言上限 8/分钟、60/小时。
   assert.deepEqual(V1.budget, { wakesPerHour: { idle: 0, warm: 0, hot: 0 }, sendPerMinute: 8, sendPerHour: 60 });
   // 冷场试探：6 分钟起、25% 概率、冷却 30 分钟。
-  assert.deepEqual(V1.spin, { afterMs: 360000, probability: 0.25, cooldownMs: 1800000 });
+  assert.deepEqual(V1.spin, {
+    idle: { afterMs: 360000, probability: 0.25, cooldownMs: 1800000, retryAfterMs: 120000, maxProbes: 1 },
+    proactive: { afterMs: 1800000, probability: 0.2, cooldownMs: 5400000 }
+  });
   // 插话：v1 不引导、不打断。
   assert.equal(V1.steer.maxPerTurn, 0);
   // 送达：直接转发，不引用、不分条等太久。

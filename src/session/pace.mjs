@@ -71,6 +71,8 @@ export function paceVerdict({ key, policy, st, reason, operator = false, now = D
   const pace = paceStateOf(st);
   const scheduling = policy ?? {};
   const spin = scheduling.spin ?? {};
+  const idleStage = spin.idle ?? {};
+  const proactiveStage = spin.proactive ?? {};
   const direct = directOf(reason);
   // 1 直接档与操作者通道永不被节奏拦。
   if (direct || operator) return { action: 'speak' };
@@ -98,17 +100,19 @@ export function paceVerdict({ key, policy, st, reason, operator = false, now = D
     }
   }
 
-  // 4 冷场主动开口：按 spin.probability 决定这次要不要冒泡；没冒就隔 spin.cooldownMs 再看。
-  if (reason === 'idle') {
-    const speakProbability = Math.max(0, Math.min(1, Number(spin.probability) || 0));
+  // 4 冷场：试探与主动开话题各按自己阶段的概率决定这次要不要冒泡，
+  //   没冒就隔对应阶段的冷却再看。
+  const stage = reason === 'idle' ? idleStage : (reason === 'proactive' ? proactiveStage : null);
+  if (stage) {
+    const speakProbability = Math.max(0, Math.min(1, Number(stage.probability) || 0));
     if (speakProbability <= 0 || rng() >= speakProbability) {
-      const retryMs = Math.max(0, Math.round(Number(spin.cooldownMs) || 0));
+      const retryMs = Math.max(0, Math.round(Number(stage.cooldownMs) || 0));
       return { action: 'hold', code: PACE_CODES.idle, retryAt: now + retryMs };
     }
   }
 
-  // 5 冷场试探：刚试探过就不再追一次，间隔就是 spin.cooldownMs（两次试探之间的最短间隔）。
-  const probeCooldownMs = Math.max(0, Math.round(Number(spin.cooldownMs) || 0));
+  // 5 冷场试探：刚试探过就不再追一次，间隔取试一试阶段的冷却。
+  const probeCooldownMs = Math.max(0, Math.round(Number(idleStage.cooldownMs ?? proactiveStage.cooldownMs) || 0));
   if (probeCooldownMs > 0 && reason === 'silenceEnded' && pace.probedAt > 0 && now - pace.probedAt < probeCooldownMs) {
     return { action: 'hold', code: PACE_CODES.probe };
   }

@@ -214,7 +214,7 @@ ambient 重试定时器的延迟 = `max(1000, min(600000, round(waitMs) || 5000)
 
 `followup` 的触发点是回合收尾后的 `followup` 定时器（`scheduleFollowupV2`，间隔读 `socialV2.autoFollowupMs`，默认 30 秒）。它和 `resume` 一样是时钟类，不耗预算，也不参与合批。
 
-冷场试探不在调度内核里：真正的试探在 `src/session/pace.mjs`，由 `spin.cooldownMs`（调度段，两次试探的最小间隔）+ `reason === 'silenceEnded'` + `pace.probedAt` 判定，命中时 hold 原因为 `pace_probe`，走节奏闸门而不是调度内核。`DISPATCH_REASONS` 里因此没有 `probe`。
+冷场试探不在调度内核里：真正的试探在 `src/session/pace.mjs`，由 `spin.idle` 阶段的概率与冷却（调度段，两次试探的最小间隔）+ `reason === 'silenceEnded'` + `pace.probedAt` 判定，命中时 hold 原因为 `pace_probe`，走节奏闸门而不是调度内核。`reason === 'idle'` 与 `'proactive'` 分别取 `spin.idle` / `spin.proactive` 的概率与冷却。`DISPATCH_REASONS` 里因此没有 `probe`。
 
 ## 8 回合契约与 `turn_finish`
 

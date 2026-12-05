@@ -17,7 +17,7 @@ export const DISPATCH_ACTIONS = ['wake', 'defer'];
 export const DISPATCH_TIERS = ['direct', 'ambient'];
 export const DISPATCH_REASONS = ['direct', 'ambient', 'resume', 'followup'];
 export const DISPATCH_QUEUE_REASONS = ['busy', 'batch', 'paused', 'silenced'];
-// 注意：没有 `probe`。真正「主动看一眼」是 `src/session/pace.mjs` 的试探去重（`spin.cooldownMs`）
+// 注意：没有 `probe`。真正「主动看一眼」是 `src/session/pace.mjs` 的试探去重（`spin.idle.cooldownMs`）
 // 触发 `silenceEnded`，它走时钟档；在这里留一个没人发的原因，只会让文档写出一条实际不存在的链路。
 
 const clampMs = (value, fallback = 0) => {

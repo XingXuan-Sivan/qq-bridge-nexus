@@ -1310,9 +1310,9 @@ function loadConfig() {
     platform: platform.id,
     account: platform.account,
     types: readPlatformConversationTypes({ root: PLATFORMS_ROOT, id: platform.id }),
-    // 插件自己的 Agent 会话也进会话文法：平台固定叫 plugin、形状是 direct，
-    // 这样它们的用量能按平台归类，工作区与会话也走既有的那一套（不另建链路）。
-    platforms: { plugin: { direct: 'direct' } }
+    // 插件自己的 Agent 会话用 `plugin:direct:*`：它是**命名空间**不是地址平台（消息不是从它来的），
+    // 登记进来只为让 parseKey / formatKey 认得出，不参与「多平台要不要地址上下文」的判定。
+    namespaces: { plugin: { direct: 'direct' } }
   });
   const owner = normalizeOwnerAddress(file.owner, platform);
   const cfg = {
@@ -15166,7 +15166,19 @@ function pluginSessionKey(entry) {
     return { profile, reason, key, text: assembleParts(result.parts).text, chars: result.chars, blocks: result.blocks };
   }
 
-  async function deliverWakeV2(key, reason, promptOpts = {}) {
+  /**
+   * 唤醒投递的地址上下文：key 本身就写着「哪个平台、哪个账号」，投递链路上任何模块组装
+   * 会话 key 时都用它，不必依赖「当前只有一个平台」这种假设——多平台并存时这就是正确姿势。
+   */
+  function deliverWakeV2(key, reason, promptOpts = {}) {
+    const parsed = parseKey(key);
+    const address = parsed
+      ? { platform: parsed.platform, account: parsed.account }
+      : defaultAddress();
+    return withAddress(address, () => deliverWakeV2InAddress(key, reason, promptOpts));
+  }
+
+  async function deliverWakeV2InAddress(key, reason, promptOpts = {}) {
     if (cfg.socialV2?.enabled === false) return;
     if (socialV2.paused) return;
     // 手动静默：按环节统一拦截所有唤醒（定时静默是另一套，顺序不影响结果）。

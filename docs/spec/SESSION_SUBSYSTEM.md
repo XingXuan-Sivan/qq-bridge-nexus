@@ -12,7 +12,7 @@
 不变量（实现时不许破）：
 
 1. **覆盖不污染全局**：会话级配置只在该会话生效，任何读取失败都回落平台 `platform.yml` 与内核默认，绝不把会话值写回平台配置。
-2. **会话标识只有一个文法**：`<平台>[@<账号>]:<类型>:<id>`，平台不可省略；`src/session/key.mjs` 的 `parseKey()` 是唯一解析入口，平台或类型未登记时返回 `null`；启动期必须调用 `configureKeys({ platform, account, types })` 完成登记。旧写法 `group:123` / `private:456` 一律非法。
+2. **会话标识只有一个文法**：`<平台>[@<账号>]:<类型>:<id>`，平台不可省略；`src/session/key.mjs` 的 `parseKey()` 是唯一解析入口，平台或类型未登记时返回 `null`；启动期必须调用 `configureKeys({ platform, account, types, platforms?, namespaces? })` 完成登记。`platforms` 是其它真实平台的类型表，`namespaces` 是非地址命名空间（如插件 Agent 会话的 `plugin`）——命名空间只参与解析/组装，不参与「多平台要不要地址上下文」的判定。旧写法 `group:123` / `private:456` 一律非法。
 3. **范围只看名单**：一个会话归不归桥接管，只由 `state/sessions/defaults.json` 的被动/主动两份名单决定，每根轴只有 `allow`（白名单：默认拒绝、名单内允许）与 `deny`（黑名单：默认允许、名单内拒绝）两态；owner 私聊在范围层永久豁免。会话档案里不再有准入字段。
 4. **发言要许可**：回合开始前由 `src/session/admission.mjs` 的 `openTurn()` 唯一签发，出站由 `checkSend()` 唯一校验；唤醒原因不参与判定——它描述「谁触发了这次思考」，不回答「该不该冒泡」。
 5. **节奏只降不升**：`src/session/pace.mjs` 的 `paceVerdict()` 只会把 `speak` 降成 `hold`，永远不会把拒绝变成允许，也不读名单。

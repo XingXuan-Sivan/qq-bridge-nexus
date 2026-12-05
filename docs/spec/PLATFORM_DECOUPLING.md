@@ -80,9 +80,11 @@
 
 落地规则：
 
-1. `key()` 的地址优先级：显式地址参数 > `withAddress()` 上下文 > 进程默认（`configureKeys()` 注册的平台/账号）。**`strict: true`** 时（多平台部署启用）没有显式地址或上下文就直接抛错。
-2. 新增 `keyFor(platform, type, id, account?)` 供无法使用上下文的场景（如 MCP 独立进程）。
-3. 测试加"跨平台串号"用例：在 `withAddress(qq)` 内调用 `keyFor(telegram, ...)` 必须被显式允许（说明调用方知情），而 `withAddress()` 上下文不能泄漏到外层。
+1. `key()` 的地址优先级：显式地址参数 > `withAddress()` 上下文 > 进程默认（`configureKeys()` 注册的平台/账号）。**地址平台超过一个**时（或显式 `strict: true`）没有显式地址或上下文就直接抛错——这条判据只看**地址平台**，不看命名空间。
+2. `configureKeys({ platform, account, types, platforms, namespaces })` 里 `platforms` 是其它真实平台的类型表，`namespaces` 是**非地址命名空间**（例如插件 Agent 会话用的 `plugin`）：两者都要登记进文法，好让 `formatKey` / `parseKey` 认得；但只有地址平台参与「要不要地址上下文」的判定。命名空间不能与地址平台同名。
+3. 新增 `keyFor(platform, type, id, account?)` 供无法使用上下文的场景（如 MCP 独立进程）。
+4. 链路入口按事件自带的地址进上下文：入站投递（`deliverWakeV2`）用 key 里的 `platform/account` 包 `withAddress()`，这样将来多加一个真实平台时不用改判定逻辑，调用方也不必假设「当前只有一个平台」。
+5. 测试加"跨平台串号"用例：在 `withAddress(qq)` 内调用 `keyFor(telegram, ...)` 必须被显式允许（说明调用方知情），而 `withAddress()` 上下文不能泄漏到外层；另加"命名空间不影响默认地址"用例。
 
 **这一步不做"读旧数据自动猜平台"**：猜错比报错贵得多。
 

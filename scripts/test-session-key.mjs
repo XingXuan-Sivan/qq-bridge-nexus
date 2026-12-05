@@ -135,3 +135,29 @@ test('⑩ keyFor 与 key：没有上下文就不要猜平台', () => {
   configureKeys({ platform: 'qq', types: QQ, platforms: { qq: QQ, tg: { private: 'direct' } } });
   assert.throws(() => buildKey('group', '1'), /会话文法未配置：多个平台在跑，请用 withAddress\(\)/);
 });
+
+test('⑪ 命名空间：能进 key 但不是地址平台', () => {
+  // plugin 这种内部会话用 `plugin:direct:<id>`；它只为了解析/组装，不该把单平台部署逼成「多平台」。
+  configureKeys({ platform: 'qq', types: QQ, namespaces: { plugin: { direct: 'direct' } } });
+  assert.equal(buildKey('group', '1'), 'qq:group:1', '有命名空间时仍可用默认地址');
+  assert.equal(formatKey('plugin', 'direct', 'slang.learn'), 'plugin:direct:slang.learn');
+  const parsed = parseKey('plugin:direct:slang.learn');
+  assert.equal(parsed?.platform, 'plugin');
+  assert.equal(parsed?.shape, 'direct');
+  assert.equal(shapeOfKey('plugin:direct:slang.learn'), 'direct');
+
+  // 命名空间不能和地址平台同名：那样等于给一个平台安了两个身份。
+  assert.throws(
+    () => configureKeys({ platform: 'qq', types: QQ, namespaces: { qq: { direct: 'direct' } } }),
+    /命名空间不能和地址平台同名：「qq」/,
+  );
+
+  // 真有两个地址平台时，仍然必须给地址上下文（命名空间不改变这条规则）。
+  configureKeys({
+    platform: 'qq',
+    types: QQ,
+    platforms: { tg: { private: 'direct' } },
+    namespaces: { plugin: { direct: 'direct' } },
+  });
+  assert.throws(() => buildKey('group', '1'), /会话文法未配置：多个平台在跑，请用 withAddress\(\)/);
+});

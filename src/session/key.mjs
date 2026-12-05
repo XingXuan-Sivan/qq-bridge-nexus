@@ -39,6 +39,12 @@ const ID_RE = new RegExp(`^${ID_TEXT}$`);
 
 /** 平台 → (类型 → 形状)。启动时按平台声明重建，运行期只读。 */
 let registries = new Map();
+/**
+ * 命名空间：能出现在 key 里、但不是「消息从哪来」的平台名（例如插件自己的 Agent 会话用
+ * `plugin`）。它们同样登记类型表，好让 `formatKey` / `parseKey` 认得；但不参与「默认地址」
+ * 的歧义判定——否则多一个内部命名空间，单平台部署就会被误判成多平台。
+ */
+let namespaces = new Set();
 let strictMulti = false;
 const addressContext = new AsyncLocalStorage();
 const active = { platform: '', account: '' };
@@ -98,13 +104,17 @@ function normalizeTypes(raw, platformId) {
  * @param {object} input.types      当前平台的类型表（必填）
  * @param {object} [input.platforms] 其他平台已声明的类型表（多平台部署时给出，
  *                                   让 `parseKey` 能认出别的平台的 key）
+ * @param {object} [input.namespaces] 非地址命名空间的类型表（例如插件的 `plugin`）；
+ *                                   只为了 key 的解析与组装，不参与默认地址歧义判定
  * @param {boolean} [input.strict]  true 表示多平台并存：没有地址上下文时不给默认地址
+ *                                   （地址平台 > 1 时自动开启）
  */
-export function configureKeys({ platform, account = '', types, platforms, strict = false } = {}) {
+export function configureKeys({ platform, account = '', types, platforms, namespaces: ns, strict = false } = {}) {
   if (!platform || !types) throw new Error('会话文法未配置：需要 platform 与 types');
   const p = canonicalPlatform(platform);
   if (!p) throw new Error(`会话文法配置的平台名不合法：「${platform}」`);
   const next = new Map();
+  const nsIds = new Set();
   if (platforms && typeof platforms === 'object' && !Array.isArray(platforms)) {
     for (const [id, table] of Object.entries(platforms)) {
       const pid = canonicalPlatform(id);
@@ -112,9 +122,20 @@ export function configureKeys({ platform, account = '', types, platforms, strict
       next.set(pid, normalizeTypes(table, pid));
     }
   }
+  if (ns && typeof ns === 'object' && !Array.isArray(ns)) {
+    for (const [id, table] of Object.entries(ns)) {
+      const pid = canonicalPlatform(id);
+      if (!pid) throw new Error(`会话文法配置的命名空间名不合法：「${id}」`);
+      if (next.has(pid) || pid === p) throw new Error(`命名空间不能和地址平台同名：「${pid}」`);
+      next.set(pid, normalizeTypes(table, pid));
+      nsIds.add(pid);
+    }
+  }
   next.set(p, normalizeTypes(types, p));
   registries = next;
-  strictMulti = strict === true;
+  namespaces = nsIds;
+  // 地址平台才决定「要不要地址上下文」：命名空间再多也还是一个地址平台。
+  strictMulti = strict === true || next.size - nsIds.size > 1;
   active.platform = p;
   active.account = canonicalAccount(account);
   return keyFormat();
@@ -371,6 +392,7 @@ export function key(type, id, address) {
   const ctx = addressContext.getStore();
   if (ctx) return formatKey(ctx.platform, type, id, ctx.account);
   if (!registries.size) throw new Error('会话文法未配置：先调用 configureKeys({ platform, types })');
-  if (strictMulti || registries.size > 1) throw new Error('会话文法未配置：多个平台在跑，请用 withAddress()');
+  // 只看地址平台：命名空间（如 plugin）不构成「多平台」，不该逼调用方准备地址上下文。
+  if (strictMulti) throw new Error('会话文法未配置：多个平台在跑，请用 withAddress()');
   return formatKey(active.platform, type, id, active.account);
 }

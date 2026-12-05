@@ -851,8 +851,12 @@ ok(undefinedClasses.length === 0, `页面类名都有样式定义（未定义 ${
 
 // 插件 Agent 会话：平台登记、key 形状与工作区可见性
 const bridgeSrc = fs.readFileSync(path.join(ROOT, 'src', 'bridge.js'), 'utf8');
-ok(bridgeSrc.includes("platforms: { plugin: { direct: 'direct' } }"), '插件 Agent 会话在会话文法里登记了 plugin 平台');
+ok(bridgeSrc.includes("namespaces: { plugin: { direct: 'direct' } }"), '插件 Agent 会话登记为命名空间，不参与多平台判定');
 ok(bridgeSrc.includes('function pluginSessionKey('), '插件 Agent 会话有独立的 key 构造（plugin:direct:<插件>.<用途>）');
+ok(
+  /function deliverWakeV2\(key, reason, promptOpts = \{\}\) \{\n(\s*\/\/.*\n)?\s*const parsed = parseKey\(key\);/.test(bridgeSrc),
+  '唤醒投递按 key 的地址进上下文（多平台并存时也能组装 key）',
+);
 ok(
   bridgeSrc.includes('internalWorkspace(`plugin-${pluginId}`, pluginAgentLabel(pluginId, label), { hidden: false })'),
   '插件 Agent 会话的工作区对用户可见',

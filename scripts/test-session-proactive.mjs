@@ -1,4 +1,4 @@
-﻿// 准入与主动机会：名单只决定「范围」与「这一轮凭什么开始」，唤醒原因不再被分类成轴。
+// 准入与主动机会：名单只决定「范围」与「这一轮凭什么开始」，唤醒原因不再被分类成轴。
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -90,8 +90,9 @@ test('④ 投递点签发许可，出站只认许可；排程与投递不再各�
   const schedule = sliceBetween('function scheduleWakeV2(key, reason, promptOpts = {}) {', 'function setupSleepTimerV2(');
   const scheduleCode = schedule.split('\n').filter((line) => !line.trim().startsWith('//')).join('\n');
   assert.equal(/if \(!canEverRun\(|if \(!canStartUnprompted\(|wakeAccessAxis|openTurn\(/.test(scheduleCode), false, '排程不判准入，避免两套判据');
-  // deliverWakeV2 不再拆 Impl（单管道只剩一层），锚点改到函数本身，范围到下一个函数之前。
-  const impl = sliceBetween('async function deliverWakeV2(key, reason, promptOpts = {}) {', 'function busyBreakdownV2(key, st) {');
+  // 投递入口是「地址上下文包装 + 实现」两层：key 里带着地址，多平台并存时也组装得出来。
+  // 两段都不该出现准入判定——准入只在投递点签发一次。
+  const impl = sliceBetween('function deliverWakeV2(key, reason, promptOpts = {}) {', 'function busyBreakdownV2(key, st) {');
   const implCode = impl.split('\n').filter((line) => !line.trim().startsWith('//')).join('\n');
   assert.equal(/if \(!canEverRun\(|if \(!canStartUnprompted\(|wakeAccessAxis/.test(implCode), false, '投递函数自身不再判准入');
 });

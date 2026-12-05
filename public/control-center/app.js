@@ -150,8 +150,12 @@
         const p = l.parsed;
         const row = el('span', { className: `l ${p ? p.level : l.stream}${l.text.startsWith('> ') ? ' cmd' : ''}` });
         row.appendChild(el('span', { className: 't', textContent: new Date(l.time).toLocaleTimeString() }));
-        if (p) row.appendChild(el('span', { className: 'tag', textContent: `[${p.instance ?? p.scope}${p.account ? ` ${p.account}` : ''}]` }));
-        row.appendChild(document.createTextNode(p ? p.msg : l.text));
+        // 正文单独一层：它自己是一个块容器，制表符的制表位从正文开头算，
+        // 而不是从「时间 + 间距」之后的那一小格算（否则 \t 只会前进几像素）。
+        const msg = el('span', { className: 'msg' });
+        if (p) msg.appendChild(el('span', { className: 'tag', textContent: `[${p.instance ?? p.scope}${p.account ? ` ${p.account}` : ''}]` }));
+        msg.appendChild(document.createTextNode(p ? p.msg : l.text));
+        row.appendChild(msg);
         frag.appendChild(row);
       }
       term.replaceChildren(frag);

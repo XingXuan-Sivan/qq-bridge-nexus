@@ -14,7 +14,8 @@
   white-space: pre-wrap;
   word-break: break-all;
   border-radius: 10px;
-  tab-size: 2;
+  /* 和真实终端一致：制表位每 8 列一个（浏览器默认也是 8，写出来是为了别被误改）。 */
+  tab-size: 8;
 }
 .terminal[data-height="240"] { height: 240px; }
 .terminal[data-height="320"] { height: 320px; }
@@ -28,13 +29,29 @@
 
 .terminal-line,
 .term .l {
-  display: block;
+  /* 时间是独立的一列，正文是另一列。正文列因此成为独立的块容器：
+     行首的制表符从正文开头算起，而不是从整行开头算起（见下）。 */
+  display: flex;
+  align-items: baseline;
+  min-width: 0;
 }
+.term .l.img { display: block; }
 .terminal-time,
 .term .t {
   margin-right: 8px;
   color: var(--term-fg-dim);
   user-select: none;
+  flex: none;
+}
+/* 正文：块容器 + 保留换行，制表符在这里按 tab-size 展开。
+   如果正文只是行内的一个文本节点，\t 会从「时间 + 间距」之后的位置找制表位，
+   在等宽字体下只剩几像素——看起来就像一个空格。 */
+.terminal-text,
+.term .msg {
+  flex: 1 1 auto;
+  min-width: 0;
+  white-space: pre-wrap;
+  word-break: break-all;
 }
 .terminal-tag,
 .term .tag {

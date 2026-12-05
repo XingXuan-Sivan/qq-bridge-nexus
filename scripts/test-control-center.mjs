@@ -575,6 +575,15 @@ test('启动日志：地址块只放地址，令牌单独一行；首次给完�
   assert.ok(!secondText.includes(token), '之后不得再出现令牌原文');
 });
 
+test('控制中心：多行输出的制表符按终端制表位展开（正文独立成块，tab-size 8）', () => {
+  const app = fs.readFileSync(path.join(root, 'public', 'control-center', 'app.js'), 'utf8');
+  assert.match(app, /className: 'msg'/, '正文要单独包一层 .msg');
+  const css = fs.readFileSync(path.join(root, 'public', 'console', 'components', 'terminal', 'terminal.css'), 'utf8');
+  assert.match(css, /tab-size:\s*8/, '制表位要和真实终端一致（8 列）');
+  assert.match(css, /\.term \.l\s*\{[^}]*display:\s*flex/, '日志行要分成时间列与正文列');
+  assert.match(css, /\.term \.msg[^{]*\{[^}]*white-space:\s*pre-wrap/, '正文自己保留换行');
+});
+
 test('不复存在的东西不留残迹：QQ_BRIDGE_SUPERVISED 已从启动链里彻底删除', () => {
   const walk = (dir) => fs.readdirSync(dir, { withFileTypes: true }).flatMap((e) => {
     const p = path.join(dir, e.name);

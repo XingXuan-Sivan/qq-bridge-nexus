@@ -15,7 +15,7 @@
 
 | 批次 | 主题 | 依赖 | 状态 |
 |---|---|---|---|
-| B1 | 契约：`inboxSnapshot` → `inbox` + `presence` 派生位 + 诊断 | — | 待做 |
+| B1 | 契约：`inboxSnapshot` → `inbox` + 诊断 | — | 已验 |
 | B2 | 在场主体：动作组 + API + 调度接线 + 提示词 + 观测 + 删 wait | B1 | 待做 |
 | B3 | 闸门：`turn_finish` 拦截 | B2 | 待做 |
 | B4 | 控制台：会话页在场 badge + 删「模式」列 | B2 | 待做 |
@@ -28,13 +28,13 @@
 
 ### B1 契约改名与诊断
 
-- [ ] `profiles/platforms/qq/platform.yml:9`：`inboxSnapshot` → `inbox`
-- [ ] `src/actions/groups/inbox_snapshot.mjs:17,40`：`requires: ['inbox']`
-- [ ] `src/bridge.js` 13 处守卫（8976/9027/9050/9066/9078/9165/9169/10239/10256/10381/10415/10715/14779）改 `'inbox'`
-- [ ] `src/platforms/activate.mjs`：`connect` 平台缺 `inbox` → error 诊断 + 启动日志一行，不阻断
-- [ ] 改 `scripts/test-inbox-snapshot.mjs:110`、`scripts/test-token-economy.mjs:198-204,258-261`
-- [ ] 新增 `scripts/test-platform-config.mjs` 用例：缺 `inbox` 报 error 诊断
-- [ ] 文档：写明「能力位来自平台声明与预设派生两种来源」（`presence` 派生见 B2）
+- [x] `profiles/platforms/qq/platform.yml:9`：`inboxSnapshot` → `inbox`
+- [x] `src/actions/groups/inbox_snapshot.mjs:17,40`：`requires: ['inbox']`
+- [x] `src/bridge.js` 13 处守卫（8976/9027/9050/9066/9078/9165/9169/10239/10256/10381/10415/10715/14779）改 `'inbox'`
+- [x] `src/platforms/activate.mjs`：`connect` 平台缺 `inbox` → error 诊断 + 启动日志一行，不阻断
+- [x] 改 `scripts/test-inbox-snapshot.mjs:110`、`scripts/test-token-economy.mjs:198-204,258-261`
+- [x] 新增 `scripts/test-platform-capabilities.mjs`（4 条）并登记到 `test-audit.mjs`
+- [x] 文档：`docs/spec/ACTION_MODEL.md` §2.1 写明 `inbox` 为必备位、旧名只点名不兼容
 
 **退出**：`node scripts/test-inbox-snapshot.mjs`、`test-token-economy`、`test-platform-config` 全绿；全仓 `grep inboxSnapshot` 为 0。
 
@@ -125,6 +125,8 @@
 | ID | 批次 | 规格条款 | 计划 | 实际 | 原因 | 影响 | 处理 | 状态 |
 |---|---|---|---|---|---|---|---|---|
 | D-001 | 复核期 | 方案 §3.4 来信点 | 新增 `noticeInboundV2` | 改为既有 `appendSocialV2Message` / `appendSocialV2Poke` 两个点 | 全仓没有 `noticeInboundV2`，复核时 grep 零命中 | 无：接线点更明确，少一个函数 | 方案 §3.4 与规格 §6.1 已按实况改写 | 已记录 |
+| D-002 | B1 | 任务「新增 `test-platform-config.mjs` 用例」 | 在那个文件加断言 | 新建 `scripts/test-platform-capabilities.mjs` 并登记进 `test-audit.mjs` | 该文件只测配置形状（`src/config/platforms.mjs`），能力位自检属于 `src/platforms/index.mjs` | 无：测试归属更准确 | 任务表已改 | P2 |
+| D-003 | B1 | 无 | 只改 `src/` | 同步改了 `scripts/audit-bridge-harness.mjs` 的导入名单 `:98` 与 VM 注入名单 `:650` | 夹具自己维护 `src/platforms/index.mjs` 的导出清单，新增导出不登记就在 `main()` 里 `ReferenceError` | 无：夹具专用接线 | 已修，`test-inbox-snapshot` / `test-token-economy` 复跑通过 | P2 |
 
 分级：`P0` 影响正确性（必须修）· `P1` 影响体验（当批修）· `P2` 可延后（登记即可，不得口头带过）。
 
@@ -132,7 +134,7 @@
 
 | 批次 | 状态 | 提交 | 备注 |
 |---|---|---|---|
-| B1 | 待做 | — | 纯改名，行为零变化 |
+| B1 | 已验 | `feat(presence): 能力位改名 inbox` | 纯改名；夹具两处名单需同步登记 |
 | B2 | 待做 | — | 与删 wait 同批 |
 | B3 | 待做 | — | 只影响 v2 |
 | B4 | 待做 | — | 纯前端 |

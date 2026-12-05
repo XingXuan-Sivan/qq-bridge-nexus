@@ -6,7 +6,7 @@ label: QQ
 # `defaultOff` 里的能力位默认关闭，可在控制台的本平台能力表里打开；`reactions` 是可挂的反应种类。
 actions:
   supports:
-    inboxSnapshot: 看消息快照
+    inbox: 收消息
     say: 发消息
     sendPoke: 拍一拍
     sendSticker: 发表情

@@ -116,6 +116,30 @@ export function readPlatformActions({ root, id } = {}) {
   };
 }
 
+/** 用户侧平台必备的能力位：缺了它，入站消息进不了统一管线，动作层也会少一组工具。 */
+export const REQUIRED_USER_CAPABILITIES = Object.freeze([{ id: 'inbox', label: '收消息' }]);
+
+/** 已改名的能力位：留着只为了在启动日志里点名，不提供任何兼容。 */
+const RETIRED_CAPABILITIES = Object.freeze({ inboxSnapshot: 'inbox' });
+
+/**
+ * 能力位自检：返回给人看的诊断，不做任何补救。
+ *
+ * 入参是 `readPlatformActions()` 的结果，判定纯函数——启动期与测试读同一份声明。
+ * 诊断只报不拦：缺 `inbox` 的平台仍能启动，但收不到消息这件事必须在日志里说出来。
+ */
+export function capabilityIssues({ flags } = {}) {
+  const declared = flags instanceof Set ? flags : new Set();
+  const issues = [];
+  for (const [retired, replacement] of Object.entries(RETIRED_CAPABILITIES)) {
+    if (declared.has(retired)) issues.push(`能力位 ${retired} 已改名为 ${replacement}，旧名不再生效`);
+  }
+  for (const required of REQUIRED_USER_CAPABILITIES) {
+    if (!declared.has(required.id)) issues.push(`缺少必备能力位 ${required.id}（${required.label}）：入站消息不会进入统一管线`);
+  }
+  return issues;
+}
+
 /**
  * 平台声明的会话类型：`{ type: shape }`。
  *

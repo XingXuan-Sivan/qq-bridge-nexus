@@ -107,7 +107,7 @@ await test('能力位默认关闭时 403', async ({ snapshot }) => {
   const res = await snapshot({ key: KEY });
   assert.equal(res.status, 403);
   assert.match(String(res.json.error), /inbox_snapshot/);
-}, { actions: { inboxSnapshot: false } });
+}, { actions: { inbox: false } });
 
 console.log(`inbox snapshot: ${tests - failures}/${tests} passed`);
 process.exit(failures ? 1 : 0);

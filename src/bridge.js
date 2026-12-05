@@ -129,7 +129,7 @@ import { textifyTransformer } from './media/transformers/textify.mjs';
 import { findRegistryPlatform, platformRegistrySnapshot, vetPlatformConfig } from './platforms/registry.mjs';
 // 平台清单与提示词变量都来自平台目录（C2b）：profiles/platforms/<id>/platform.yml 是唯一源，
 // src/ 里不再有内置平台清单，插件只能经 adapter:provide 注册一份「描述」。
-import { behaviorFieldSpecs, capabilityAllows, listAgentPlatformDirs, listPlatforms, readPlatformActions, readPlatformBehavior, readPlatformConversationTypes, readPlatformScheduling, readPlatformSegments, readAgentPlatformTools, readAgentPlatformSurface, restorePlatformBehavior, writePlatformBehavior, writePlatformScheduling } from './platforms/index.mjs';
+import { behaviorFieldSpecs, capabilityAllows, capabilityIssues, listAgentPlatformDirs, listPlatforms, readPlatformActions, readPlatformBehavior, readPlatformConversationTypes, readPlatformScheduling, readPlatformSegments, readAgentPlatformTools, readAgentPlatformSurface, restorePlatformBehavior, writePlatformBehavior, writePlatformScheduling } from './platforms/index.mjs';
 import { createAdapterRegistry } from './platforms/adapter-registry.mjs';
 import {
   INHERIT_PERMISSION,
@@ -2150,6 +2150,7 @@ async function main() {
   // 先激活平台再固化会话地址：configureKeys 拿的是「配置说哪个平台」，
   // 两者必须指向同一个平台，否则 key 里的前缀和实际收发的平台会不是一回事。
   activatePlatforms(cfg);
+  for (const issue of capabilityIssues(actionDeclared())) log(`⚠️ 平台「${activeUserPlatform()}」${issue}`);
   // 媒体管线的运行时（注册表 + 落盘缓存）在第一次用到时装配：那时 OneBot 客户端已建好。
   let mediaRuntimeState = null;
 // 工件库的周期清理：只在启动与保存配置时 sweep 会让「长期不重启」的机器一直涨。
@@ -8973,7 +8974,7 @@ function pluginSessionKey(entry) {
           if (!req.headers['x-agent-token']) { sendJson({ ok: false, error: '读取消息必须携带 agent token' }, 403); return; }
           if (!agentTokenOk(key, req.headers['x-agent-token'])) { sendJson({ ok: false, error: agentTokenMismatchMessage(key, req.headers['x-agent-token']) }, 403); return; }
           if (!v2SessionAllowed(key)) { sendJson({ ok: false, error: '目标不在当前模式允许范围内' }, 403); return; }
-          if (!v2ToolEnabled('inboxSnapshot')) { sendJson({ ok: false, error: '工具未启用：inbox_snapshot（op=snapshot）' }, 403); return; }
+          if (!v2ToolEnabled('inbox')) { sendJson({ ok: false, error: '工具未启用：inbox_snapshot（op=snapshot）' }, 403); return; }
           if (!parseKey(key)) { sendJson({ ok: false, error: 'key 格式应为 <平台>:<类型>:<id>，例如 qq:group:123456789' }, 400); return; }
           const sinceRaw = body.since;
           const since = sinceRaw === undefined || sinceRaw === null || sinceRaw === '' ? null : Number(sinceRaw);
@@ -9024,7 +9025,7 @@ function pluginSessionKey(entry) {
           if (!key) { sendJson({ ok: false, error: 'key 不能为空' }, 400); return; }
           if (req.headers['x-agent-token'] && !agentTokenOk(key, req.headers['x-agent-token'])) { sendJson({ ok: false, error: 'agent token 无效' }, 403); return; }
           if (req.headers['x-agent-token'] && !v2SessionAllowed(key)) { sendJson({ ok: false, error: '目标不在当前模式允许范围内' }, 403); return; }
-          if (req.headers['x-agent-token'] && !v2ToolEnabled('inboxSnapshot')) { sendJson({ ok: false, error: '工具未启用：inbox_snapshot（op=snapshot）' }, 403); return; }
+          if (req.headers['x-agent-token'] && !v2ToolEnabled('inbox')) { sendJson({ ok: false, error: '工具未启用：inbox_snapshot（op=snapshot）' }, 403); return; }
           const afterRaw = url.searchParams.get('afterSeq');
           const afterSeq = afterRaw === null ? null : Number(afterRaw);
           if (afterRaw !== null && (!/^\d+$/.test(afterRaw) || !Number.isSafeInteger(afterSeq) || afterSeq < 0)) {
@@ -9047,7 +9048,7 @@ function pluginSessionKey(entry) {
           if (!key) { sendJson({ ok: false, error: 'key 不能为空' }, 400); return; }
           if (req.headers['x-agent-token'] && !agentTokenOk(key, req.headers['x-agent-token'])) { sendJson({ ok: false, error: 'agent token 无效' }, 403); return; }
           if (req.headers['x-agent-token'] && !v2SessionAllowed(key)) { sendJson({ ok: false, error: '目标不在当前模式允许范围内' }, 403); return; }
-          if (req.headers['x-agent-token'] && !v2ToolEnabled('inboxSnapshot')) { sendJson({ ok: false, error: '工具未启用：inbox_snapshot（op=snapshot）' }, 403); return; }
+          if (req.headers['x-agent-token'] && !v2ToolEnabled('inbox')) { sendJson({ ok: false, error: '工具未启用：inbox_snapshot（op=snapshot）' }, 403); return; }
           const st = getSocialV2State(key);
           const start = Math.max(0, st.recentMessages.length - offset - limit);
           const end = Math.max(0, st.recentMessages.length - offset);
@@ -9063,7 +9064,7 @@ function pluginSessionKey(entry) {
           if (!key) { sendJson({ ok: false, error: 'key 不能为空' }, 400); return; }
           if (req.headers['x-agent-token'] && !agentTokenOk(key, req.headers['x-agent-token'])) { sendJson({ ok: false, error: 'agent token 无效' }, 403); return; }
           if (req.headers['x-agent-token'] && !v2SessionAllowed(key)) { sendJson({ ok: false, error: '目标不在当前模式允许范围内' }, 403); return; }
-          if (req.headers['x-agent-token'] && !v2ToolEnabled('inboxSnapshot')) { sendJson({ ok: false, error: '工具未启用：inbox_snapshot（op=snapshot）' }, 403); return; }
+          if (req.headers['x-agent-token'] && !v2ToolEnabled('inbox')) { sendJson({ ok: false, error: '工具未启用：inbox_snapshot（op=snapshot）' }, 403); return; }
           const st = getSocialV2State(key);
           const mine = st.recentMessages.filter((m) => m.isSelf).slice(-limit);
           sendJson({ ok: true, key, messages: mine, readThroughSeq: readThroughSeqV2(st) });
@@ -9075,7 +9076,7 @@ function pluginSessionKey(entry) {
           if (!key) { sendJson({ ok: false, error: 'key 不能为空' }, 400); return; }
           if (req.headers['x-agent-token'] && !agentTokenOk(key, req.headers['x-agent-token'])) { sendJson({ ok: false, error: 'agent token 无效' }, 403); return; }
           if (req.headers['x-agent-token'] && !v2SessionAllowed(key)) { sendJson({ ok: false, error: '目标不在当前模式允许范围内' }, 403); return; }
-          if (req.headers['x-agent-token'] && !v2ToolEnabled('inboxSnapshot')) { sendJson({ ok: false, error: '工具未启用：标记已读' }, 403); return; }
+          if (req.headers['x-agent-token'] && !v2ToolEnabled('inbox')) { sendJson({ ok: false, error: '工具未启用：标记已读' }, 403); return; }
           const st = getSocialV2State(key);
           // 注意：不带 throughSeq 的调用会清空全部未读，这是**有意保留的兼容语义**
           // （旧 preset 与「没有水位」的收尾调用；见 acknowledgeMessagesV2 的注释与
@@ -9162,11 +9163,11 @@ function pluginSessionKey(entry) {
           if (!key) { sendJson({ ok: false, error: 'key 不能为空' }, 400); return; }
           if (req.headers['x-agent-token'] && !agentTokenOk(key, req.headers['x-agent-token'])) { sendJson({ ok: false, error: 'agent token 无效' }, 403); return; }
           if (req.headers['x-agent-token'] && !v2SessionAllowed(key)) { sendJson({ ok: false, error: '目标不在当前模式允许范围内' }, 403); return; }
-          if (req.headers['x-agent-token'] && !v2ToolEnabled('inboxSnapshot')) { sendJson({ ok: false, error: '工具未启用：调整唤醒配置' }, 403); return; }
+          if (req.headers['x-agent-token'] && !v2ToolEnabled('inbox')) { sendJson({ ok: false, error: '工具未启用：调整唤醒配置' }, 403); return; }
           const st = getSocialV2State(key);
           const throughSeq = requestedReadThroughSeqV2(st, body, !!req.headers['x-agent-token']);
           // Preserve the deployed behavior: with markRead disabled, update wake configuration only.
-          const acknowledgeOnClose = throughSeq !== null && v2ToolEnabled('inboxSnapshot');
+          const acknowledgeOnClose = throughSeq !== null && v2ToolEnabled('inbox');
           const input = body.config && typeof body.config === 'object' && !Array.isArray(body.config) ? body.config : {};
           // 只认睡眠租约的三个字段：写错了当场报错，不静默退回旧值 —— 否则调用方以为设上了。
           if (input.infinite !== undefined && typeof input.infinite !== 'boolean') {
@@ -10236,7 +10237,7 @@ function pluginSessionKey(entry) {
           if (!key) { sendJson({ ok: false, error: 'key 不能为空' }, 400); return; }
           if (req.headers['x-agent-token'] && !agentTokenOk(key, req.headers['x-agent-token'])) { sendJson({ ok: false, error: 'agent token 无效' }, 403); return; }
           if (req.headers['x-agent-token'] && !v2SessionAllowed(key)) { sendJson({ ok: false, error: '目标不在当前模式允许范围内' }, 403); return; }
-          if (req.headers['x-agent-token'] && !v2ToolEnabled('inboxSnapshot')) { sendJson({ ok: false, error: '工具未启用：inbox_snapshot（op=snapshot）' }, 403); return; }
+          if (req.headers['x-agent-token'] && !v2ToolEnabled('inbox')) { sendJson({ ok: false, error: '工具未启用：inbox_snapshot（op=snapshot）' }, 403); return; }
           const st = getSocialV2State(key);
           const mine = st.recentMessages.filter((m) => m.isSelf).slice(-limit);
           sendJson({ ok: true, key, messages: mine, readThroughSeq: readThroughSeqV2(st) });
@@ -10253,7 +10254,7 @@ function pluginSessionKey(entry) {
           if (!key || !messageId) { sendJson({ ok: false, error: 'key 和 messageId 不能为空' }, 400); return; }
           if (req.headers['x-agent-token'] && !agentTokenOk(key, req.headers['x-agent-token'])) { sendJson({ ok: false, error: 'agent token 无效' }, 403); return; }
           if (req.headers['x-agent-token'] && !v2SessionAllowed(key)) { sendJson({ ok: false, error: '目标不在当前模式允许范围内' }, 403); return; }
-          if (req.headers['x-agent-token'] && !v2ToolEnabled('inboxSnapshot')) { sendJson({ ok: false, error: '工具未启用：inbox_snapshot（op=snapshot）' }, 403); return; }
+          if (req.headers['x-agent-token'] && !v2ToolEnabled('inbox')) { sendJson({ ok: false, error: '工具未启用：inbox_snapshot（op=snapshot）' }, 403); return; }
           const keyMatch = parseKey(key);
           if (!keyMatch) { sendJson({ ok: false, error: 'key 格式应为 <平台>:<类型>:<id>，例如 qq:group:123456789' }, 400); return; }
           const kind = keyMatch.type;
@@ -10378,7 +10379,7 @@ function pluginSessionKey(entry) {
             sendJson({ ok: false, error: '不在准入范围内（会话详情 → 准入）' }, 403);
             return;
           }
-          if (!v2ToolEnabled('inboxSnapshot')) {
+          if (!v2ToolEnabled('inbox')) {
             sendJson({ ok: false, error: '工具未启用：inbox_snapshot（op=snapshot）' }, 403);
             return;
           }
@@ -10412,7 +10413,7 @@ function pluginSessionKey(entry) {
           if (!key) { sendJson({ ok: false, error: 'key 不能为空' }, 400); return; }
           if (req.headers['x-agent-token'] && !agentTokenOk(key, req.headers['x-agent-token'])) { sendJson({ ok: false, error: 'agent token 无效' }, 403); return; }
           if (req.headers['x-agent-token'] && !v2SessionAllowed(key)) { sendJson({ ok: false, error: '目标不在当前模式允许范围内' }, 403); return; }
-          if (req.headers['x-agent-token'] && !v2ToolEnabled('inboxSnapshot')) { sendJson({ ok: false, error: '工具未启用：inbox_snapshot（op=snapshot）' }, 403); return; }
+          if (req.headers['x-agent-token'] && !v2ToolEnabled('inbox')) { sendJson({ ok: false, error: '工具未启用：inbox_snapshot（op=snapshot）' }, 403); return; }
           if (!media.length) { sendJson({ ok: true, key, media: [], images: [] }); return; }
           try {
             const images = await fetchMediaData(media, key);
@@ -10712,7 +10713,7 @@ function pluginSessionKey(entry) {
             return;
           }
           // 服务端开关 = tools.yml 的平台工具声明；令牌只决定是否绑定到某个对话环境会话。
-          if (!v2ToolEnabled('inboxSnapshot')) {
+          if (!v2ToolEnabled('inbox')) {
             sendJson({ ok: false, error: '工具未启用：inbox_snapshot（op=snapshot）' }, 403);
             return;
           }
@@ -14776,7 +14777,7 @@ function pluginSessionKey(entry) {
 
   function buildWakeSnapshotV2(key, { tier = 'direct' } = {}) {
     const context = cfg.socialV2?.context ?? {};
-    if (context.inlineWakeMessages === false || !v2ToolEnabled('inboxSnapshot')) return null;
+    if (context.inlineWakeMessages === false || !v2ToolEnabled('inbox')) return null;
     const st = getSocialV2State(key);
     const settings = wakeInjectSettings();
     const bounded = (name, fallback) => {

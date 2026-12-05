@@ -14,7 +14,7 @@ export default {
       op: 'snapshot',
       label: '看消息',
       summary: '读 since 之后的入站事件与已读水位',
-      requires: ['inboxSnapshot'],
+      requires: ['inbox'],
       params: {
         since: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER).optional()
           .describe('从哪个事件 seq 之后开始；省略时用会话游标'),
@@ -37,7 +37,7 @@ export default {
       op: 'wait',
       label: '等一会儿',
       summary: '在回合里等一会儿：有新消息就带回，等到超时也没消息就返回空',
-      requires: ['inboxSnapshot'],
+      requires: ['inbox'],
       params: {
         since: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER).optional()
           .describe('从哪个事件 seq 之后开始等；省略时用会话游标'),

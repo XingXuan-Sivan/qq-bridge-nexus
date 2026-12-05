@@ -95,7 +95,7 @@ import { loadSessionState, saveSessionState } from '../src/session/store.mjs';
 import { applyPatch, createProfile, createSessionDirectoryWriter, loadSessionDirectory, normalizeProfile } from '../src/session/directory.mjs';
 import { createAccessConfig, normalizeAccessConfig, normalizeAccessEntries, resolveAccess, resolveAccessSummary } from '../src/session/access.mjs';
 import { bumpGeneration, canEverRun, canStartUnprompted, checkSend, classifyDirect, currentGrant, describeGrant, isOwnerKey, markTurnOpen, matchKeywordTrigger, openTurn, releaseTurn, resetAdmission, setOwnerKey } from '../src/session/admission.mjs';
-import { behaviorFieldSpecs, capabilityAllows, listAgentPlatformDirs, listPlatforms, loadPlatform, readPlatformActions, readPlatformBehavior, readPlatformConversationTypes, readPlatformScheduling, readPlatformSegments, readAgentPlatformTools, readAgentPlatformSurface, restorePlatformBehavior, writePlatformBehavior, writePlatformScheduling } from '../src/platforms/index.mjs';
+import { behaviorFieldSpecs, capabilityAllows, capabilityIssues, listAgentPlatformDirs, listPlatforms, loadPlatform, readPlatformActions, readPlatformBehavior, readPlatformConversationTypes, readPlatformScheduling, readPlatformSegments, readAgentPlatformTools, readAgentPlatformSurface, restorePlatformBehavior, writePlatformBehavior, writePlatformScheduling } from '../src/platforms/index.mjs';
 // 调度配置的默认预设与翻译函数：夹具里平台档案缺省，直接用内核默认。
 import { toEnginePolicy, schedulingToFlat, schedulingFieldSpecs, presetOfScheduling, SCHEDULING_PRESET_CHOICES, SCHEDULING_PRESETS, SCHEDULING_PRESET_VALUES, behaviorSchedulingSpecs, behaviorSchedulingValues, schedulingPatchFromFlat, resolveSchedulingConfig, quoteAllowedFor, quoteDropReasonFor } from '../src/scheduling/config.mjs';
 // 动作注册表（S2）：能力位判定、动作清单与工具表都由它现算，夹具剥 import 后要按同名补回。
@@ -647,7 +647,7 @@ export async function bridgeHarness({ config = {}, savedState, files = {}, globa
     ...schedulingDispatcher,
     ...schedulingHeat,
     ...platformPromptLib,
-    listAgentPlatformDirs, listPlatforms, loadPlatform, readPlatformActions, readAgentPlatformTools, readAgentPlatformSurface,
+    listAgentPlatformDirs, listPlatforms, loadPlatform, readPlatformActions, readAgentPlatformTools, readAgentPlatformSurface, capabilityIssues,
     // 动作注册表与投影（S2）：resolve 给出各动作组的 state / why，snapshot 给控制台形状，
     // toolSpecs 与 promptProjection 分别给工具表和提示词投影。
     resolveActions, actionSnapshot, promptProjection, toolSpecs,

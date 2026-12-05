@@ -317,6 +317,8 @@ const tests = [
   'test-platform-config.mjs',
   // C2 启动期激活：platforms.active 必须真的落到运行期，两侧 fail-closed。
   'test-platform-activate.mjs',
+  // C2 能力位自检：缺必备位与旧名字只报不拦，启动日志点名。
+  'test-platform-capabilities.mjs',
   // C5 AgentPort：中立动词 + 能力位 fail-closed（capability_unsupported 而不是 TypeError），
   // 以及 DSH 适配器把每个动词落到正确的 RPC（策略判定留在桥接）。
   'test-agent-port.mjs',

@@ -67,6 +67,10 @@ function emptyState(key) {
     // 「想开一枪，但外面已经有回合在跑」时的重试计数：退避重排，不占着 busy 干等。
     queueAttempts: 0,
     busyCheckAt: 0,
+    // 被挡下的消息里最强的那一条：direct 找上门（@ / 引用 / 私聊）必须跟着这一枪走到下一次开口，
+    // 不能因为「回合收尾时只剩一个计数」就被降级成 ambient 水聊。
+    carryTier: '',
+    carryReason: '',
     statePath: []
   };
 }
@@ -267,6 +271,37 @@ export function createScheduler(deps) {
     return Math.max(0, Math.min(remaining, quiet - (now() - lastAt)));
   }
 
+  /**
+   * 记一条「被挡下、等下一次开口」的消息。
+   *
+   * 只加计数不够：收尾时若只剩一个数字，`@` 和群聊水话就没区别了，下一枪必然按 ambient 打。
+   * 所以把最强的那条单独留成标记（direct 压过 ambient），`finished` 用它决定下一枪的档位与理由。
+   */
+  function markWaiting(st, tier, reason) {
+    st.pending += 1;
+    const why = String(reason ?? '').trim();
+    if (tier === DIRECT_TIER) {
+      st.carryTier = DIRECT_TIER;
+      if (why) st.carryReason = why;
+      return;
+    }
+    if (!st.carryTier && why) st.carryReason = why;
+  }
+
+  function clearCarry(st) {
+    st.carryTier = '';
+    st.carryReason = '';
+  }
+
+  /** 把等待标记折进当前这一枪：预算/重试拒了也要按最强的那条重排，别在收尾时丢掉。 */
+  function foldCarry(st) {
+    if (st.carryTier === DIRECT_TIER) {
+      st.tier = DIRECT_TIER;
+      if (st.carryReason) st.reason = st.carryReason;
+    }
+    clearCarry(st);
+  }
+
   /** 事件入口。event: {tier, reason, priority, seq, at, firstAt} */
   function inbound(key, event = {}) {
     const st = stateOf(key);
@@ -312,7 +347,7 @@ export function createScheduler(deps) {
           arm(st);
           note(key, { kind: 'plan', reason: st.reason, tier: st.tier, dueAt: st.windowUntil, upgrade: true, statePath: st.statePath });
         } else {
-          st.pending += 1;
+          markWaiting(st, tier, event.reason);
           note(key, { kind: 'defer', reason: event.reason, because: 'batch', statePath: st.statePath });
         }
         return st.state;
@@ -330,7 +365,7 @@ export function createScheduler(deps) {
             return st.state;
           }
         }
-        st.pending += 1;
+        markWaiting(st, tier, event.reason);
         note(key, { kind: 'defer', reason: event.reason, because: 'busy', statePath: st.statePath });
         return st.state;
       }
@@ -372,7 +407,7 @@ export function createScheduler(deps) {
           fireOpening(st);
           return st.state;
         }
-        st.pending += 1;
+        markWaiting(st, tier, event.reason);
         note(key, { kind: 'defer', reason: event.reason, because: 'held', until: st.holdUntil, statePath: st.statePath });
         return st.state;
       }
@@ -389,7 +424,9 @@ export function createScheduler(deps) {
     const retry = !continuity && (Number(st.queueAttempts) || 0) > 0;
     const budget = continuity || retry ? { ok: true } : takeBudget(key, st.tier, { reason: pendingReason(st) });
     if (!budget?.ok) {
+      // 这一枪被预算挡下：先把等待里最强的那条折进来，再归零，别让它跟着计数一起消失。
       st.pending = 0;
+      foldCarry(st);
       if (budget?.retryAt) {
         // 预算回填：等到 retryAt 再看一眼，不丢这一枪（drop 比慢更糟）。
         enter(st, 'delaying', { windowUntil: budget.retryAt });
@@ -453,6 +490,7 @@ export function createScheduler(deps) {
       return;
     }
     st.pending = 0;
+    clearCarry(st);
     enter(st, 'idle', { windowUntil: 0 });
     note(key, { kind: 'deny', reason: st.reason, tier: st.tier, code: opened?.denyCode ?? 'denied', statePath: st.statePath });
   }
@@ -575,21 +613,28 @@ export function createScheduler(deps) {
     const policy = policyOf(key) ?? {};
     // 回合期间有消息没被 steer 进来：收尾后别再等合批窗口，直接开下一轮。
     const carried = Math.max(0, Math.trunc(Number(st.pending) || 0));
+    // 被挡下的那批消息里最强的一条：收尾时决定下一枪的档位与理由。
+    const carriedTier = st.carryTier === DIRECT_TIER ? DIRECT_TIER : '';
+    const carriedReason = String(st.carryReason ?? '').trim();
     const reopenIfCarried = () => {
       if (carried <= 0) return false;
       st.pending = 0;
+      clearCarry(st);
+      const tier = carriedTier || AMBIENT_TIER;
       if (inRun(st)) {
         // 段里还有没接上的消息：立刻续一段，不重新领预算、不走合批窗口。
         st.reason = 'continuity';
-        st.tier = AMBIENT_TIER;
+        st.tier = tier;
         st.priority = 0;
         enter(st, 'opening', { windowUntil: 0, observeUntil: 0, holdUntil: 0 });
-        note(key, { kind: 'plan', reason: st.reason, tier: st.tier, carry: carried, continuity: true, statePath: st.statePath });
+        note(key, { kind: 'plan', reason: st.reason, tier: st.tier, carry: carried, carryReason: carriedReason || undefined, continuity: true, statePath: st.statePath });
         fireOpening(st, { continuity: true });
         return true;
       }
-      st.reason = st.reason || 'backlog';
-      st.tier = AMBIENT_TIER;
+      // 直接找上门的那条没接上：下一枪仍按 direct 重开，理由照原样带过去，
+      // 不能因为「收尾时只剩一个计数」被稀释成 ambient 水聊。
+      st.reason = carriedReason || (st.reason || 'backlog');
+      st.tier = tier;
       st.priority = 0;
       enter(st, 'opening', { windowUntil: 0, observeUntil: 0, holdUntil: 0 });
       note(key, { kind: 'plan', reason: st.reason, tier: st.tier, carry: carried, statePath: st.statePath });
@@ -649,6 +694,16 @@ export function createScheduler(deps) {
       st.runCheckAt = st.runCapAt ? Math.min(nextCheck, st.runCapAt) : nextCheck;
       enter(st, 'observing', { observeUntil: st.observeUntil ?? 0, holdUntil: 0 });
       return st.state;
+    }
+    const carried = Math.max(0, Math.trunc(Number(st.pending) || 0));
+    if (carried > 0) {
+      // 被中止的这一枪身后还排着消息：按最强的那条重排，别跟着 abort 一起丢。
+      // 这里宁可晚一秒再试，也不要「回头重发一条已经在排队的消息」。
+      const tier = st.carryTier === DIRECT_TIER ? DIRECT_TIER : AMBIENT_TIER;
+      const why = st.carryReason || st.reason || 'backlog';
+      st.pending = 0;
+      clearCarry(st);
+      return retry(key, { at: Math.max(now() + QUEUE_RETRY_BASE_MS, at), reason: why, tier });
     }
     if (at > now()) return retry(key, { at, reason: reason ?? st.reason });
     if (st.state === 'busy' || st.state === 'opening' || st.state === 'delaying') {

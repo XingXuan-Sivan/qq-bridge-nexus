@@ -2,8 +2,6 @@
 // 这里的规则只有一条主线——直接找上门的消息，往在途回合里插一句；其余排队。
 // 插话本身有节流：同一回合最多 maxPerTurn 次，两次之间至少 gapMs，避免把工具调用挤碎。
 
-export const STEER_REASONS = Object.freeze(['atMention', 'private', 'quote', 'keyword', 'ownerRelay']);
-
 /**
  * 决定这一枪要不要插进在途回合。
  * @param {object} args
@@ -33,5 +31,5 @@ export function steerDecision({ steer = {}, state = {}, turn = null, tier, reaso
   const endsAt = Number(turn?.endsAt) || 0;
   if (graceMs > 0 && endsAt > 0 && endsAt - now <= graceMs) return { ok: false, because: 'grace' };
 
-  return { ok: true, because: STEER_REASONS.includes(String(reason)) ? 'direct' : 'direct' };
+  return { ok: true, because: 'direct' };
 }

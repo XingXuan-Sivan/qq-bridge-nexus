@@ -135,6 +135,48 @@ test('busy 里的 ambient 只排队不打断', () => {
   clock.advance(10);
 });
 
+test('direct 被挡下后收尾重开仍按 direct：理由原样带过去，不被 ambient 稀释', () => {
+  const { scheduler, opens, events } = harness({}, { injectOk: false });
+  const key = 'qq:group:41';
+  scheduler.inbound(key, { tier: 'direct', reason: 'private' });
+  assert.equal(opens.length, 1);
+  // 引导失败：direct 只能进 pending，但必须记住这是一条 @。
+  scheduler.inbound(key, { tier: 'direct', reason: 'atMention' });
+  assert.ok(events.some((e) => e.kind === 'defer' && e.because === 'busy'));
+  // 后面再来的水聊不能把「最强的那条」降级。
+  scheduler.inbound(key, { tier: 'ambient', reason: 'backlog' });
+
+  scheduler.finished(key, { terminal: 'silent' });
+  assert.equal(opens.length, 2);
+  assert.equal(opens[1].tier, 'direct', '被挡下的 @ 在下一枪仍是 direct');
+  assert.equal(opens[1].reason, 'atMention', '理由照原样带过去');
+});
+
+test('只有 ambient 排队时，收尾重开仍是 ambient（不能一律升成 direct）', () => {
+  const { scheduler, opens } = harness({}, { injectOk: false });
+  const key = 'qq:group:43';
+  scheduler.inbound(key, { tier: 'direct', reason: 'private' });
+  scheduler.inbound(key, { tier: 'ambient', reason: 'backlog' });
+  scheduler.finished(key, { terminal: 'silent' });
+  assert.equal(opens.length, 2);
+  assert.equal(opens[1].tier, 'ambient');
+  assert.equal(opens[1].reason, 'backlog');
+});
+
+test('abort 时还有待办：按最强的那条重排，不跟着 abort 一起丢', () => {
+  const { scheduler, clock, events } = harness({}, { injectOk: false });
+  const key = 'qq:group:42';
+  scheduler.inbound(key, { tier: 'direct', reason: 'private' });
+  scheduler.inbound(key, { tier: 'direct', reason: 'quote' });
+  scheduler.abort(key, { reason: 'pace_cooldown', retryAt: 0 });
+  const planned = events.filter((e) => e.kind === 'plan' && e.retry).at(-1);
+  assert.ok(planned, 'abort 后必须留下一次重试');
+  assert.equal(planned.tier, 'direct');
+  assert.equal(planned.reason, 'quote');
+  clock.advance(1_100);
+  assert.equal(scheduler.stateOf(key).state, 'busy', '重试到点应当重新开回合');
+});
+
 test('发言后进 observing，注入会延长观察，到期直接退场', () => {
   const { scheduler, clock, injections, events } = harness();
   const key = 'qq:group:6';

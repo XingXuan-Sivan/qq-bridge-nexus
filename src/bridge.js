@@ -12515,13 +12515,20 @@ function pluginSessionKey(entry) {
     policy: () => schedulingPolicyV2(),
     ledger: (entry) => {
       const { kind, at: _at, key, statePath: _statePath, ...rest } = entry;
-      if (key) noteSchedulingEvent(kind, { key, ...rest });
+      if (!key) return;
+      noteSchedulingEvent(kind, { key, ...rest });
+      // 排队归因只在两个时刻开始记：被合批窗口推迟（plan.dueAt）与忙时被挡回（defer）。
+      // 之前这两个字段只有一个「预算回填」的写入点，其余路径永远是 null，台账等于没写。
+      if (kind === 'plan' && rest.dueAt) noteWakeQueued(key, rest.retry ? 'retry' : 'batch-window');
+      if (kind === 'defer') noteWakeQueued(key, rest.because ? `busy-${rest.because}` : 'defer');
+      if (kind === 'plan' && rest.carry) noteWakeBatched(key, rest.carry);
     },
     takeBudget: (key, tier, info) => takeWakeBudgetV2(key, tier, info),
     openTurn: (key, plan) => openTurnForWakeV2(key, plan),
-    // busy 的三个来源里只有 turn 是「我们的回合」；另外两个（排队标记、prompt 队列）说明
-    // 桥接那头还在忙，不能当成「有回合在跑、等 finished 就行」。
-    alive: (key) => Boolean(turns.get(key)),
+    // 「忙」的定义只有一份（isConversationBusyV2）：排队中的唤醒、正在投递的 prompt、在飞的回合
+    // 都算这一枪有人接。以前只看 turns，把「已经记账、还没建起回合」的那几秒判成幽灵回合，
+    // 20 秒后自己 abort 成 stale_busy，再重开一枪——同一会话就出现两个在途回合。
+    alive: (key) => isConversationBusyV2(key, getSocialV2State(key)),
     inject: (key, msg) => {
       // 只有真有一轮在跑才算注入成功：调度器据此决定「塞进去」还是「立刻续一段」。
       if (!turns.get(key)) return false;

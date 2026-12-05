@@ -27,7 +27,7 @@
 | 文档 | 说明 | 更新 |
 | --- | --- | --- |
 | [Agent 平台适配层](<spec/PLATFORM_AGENT_EVOLUTION.md>) | P2「中立 Agent IR」—— 已移交，不再单独实施（见下方“P2 已移交”）。 | 2026-12-02 |
-| [用户侧 / Agent 侧平台解耦规格](<spec/PLATFORM_DECOUPLING.md>) | 1. 用户侧支持多平台同时在线。 | 2026-12-03 |
+| [用户侧 / Agent 侧平台解耦规格](<spec/PLATFORM_DECOUPLING.md>) | 1. 用户侧支持多平台同时在线。 | 2026-12-05 |
 | [平台详情页：调度机制与行为表现](<spec/PLATFORM_PAGES.md>) | 本文给两页的完整配置项清单，逐项标注归属（通用 / 能力门控 / 平台），并说明每项归到哪一页、为什么。 | 2026-12-03 |
 
 ### 会话
@@ -35,7 +35,7 @@
 | 文档 | 说明 | 更新 |
 | --- | --- | --- |
 | [唤醒准入模型：发言许可](<spec/SESSION_ADMISSION.md>) | 本方案的核心主张：准入不再按「唤醒原因」分类，而是**按会话状态签发一次「发言许可」， | 2026-12-01 |
-| [会话子系统](<spec/SESSION_SUBSYSTEM.md>) | 目标：把原先散在 state/sessions.json、state/current-role.json、state/initial-prompts.jso… | 2026-12-03 |
+| [会话子系统](<spec/SESSION_SUBSYSTEM.md>) | 目标：把原先散在 state/sessions.json、state/current-role.json、state/initial-prompts.jso… | 2026-12-05 |
 
 ### 在场
 

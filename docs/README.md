@@ -44,6 +44,7 @@
 | [在场连续性](<spec/PRESENCE_CONTINUITY.md>) | — | 2026-12-01 |
 | [在场与语感：参与感、拟人感的设计](<spec/PRESENCE_MODEL.md>) | 问题：同一条消息进来，为什么 social-v2 像「群友」、AstrBot 像「应答机」、现在的链路像「偶尔冒一句的人机」？ | 2026-12-01 |
 | [在场模型 · 实现规格](<spec/PRESENCE_SPEC.md>) | 约束（用户明示）：不留技术债与兼容层、旧方案同批删除、注释不写历史、核心保持平台中立、文档与代码同批更新。 | 2026-12-01 |
+| [在场窗口 · 实现规格](<spec/PRESENCE_WINDOW_SPEC.md>) | 一句话：把「等消息」从「模型挂住回合」改成「模型声明一次在场意图，核心持有窗口、来信时叫醒，没观察完不许静默退场」。 | 2026-12-06 |
 
 ### 消息
 
@@ -215,6 +216,8 @@
 | [复核：在场连续性与平台两页](<design/PRESENCE_PAGES_REVIEW.md>) | 复核对象：PRESENCE_CONTINUITY.md（下称 C）与 PLATFORM_PAGES_SPEC.md（下称 P）。 | 2026-12-01 |
 | [在场模型 · 任务清单与偏差记录](<design/PRESENCE_TASKS.md>) | 用法：一次只做一批，做完就把状态改成 已验；任何偏离规格的改动都先登记到 §3 再合并。 | 2026-12-01 |
 | [回到 v2 的手感：调度对照、social-v2 默认值与机制补充](<design/PRESENCE_V2_LIKE.md>) | 1. social-v2 和现在的 nexus 在「什么时候开口」上到底差在哪，为什么 nexus 的群聊表现更差、token 反而更高。 | 2026-12-01 |
+| [在场窗口 · 实施前基线](<design/PRESENCE_WINDOW_BASELINE.md>) | 记录开始实施时的仓库状态与观测数据。 | 2026-12-06 |
+| [在场窗口 · 任务清单与偏差记录](<design/PRESENCE_WINDOW_TASKS.md>) | 规格 docs/spec/PRESENCE_WINDOW_SPEC.md；方案 docs/_internal/PRESENCE_PLAN.md；实施前基线 … | 2026-12-06 |
 
 ### 消息
 

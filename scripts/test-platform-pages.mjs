@@ -50,7 +50,7 @@ test('① 行为页拿到触发面：能力与事件都声明了，四个门控�
     assert.ok(names.includes('delivery.noQuoteInPrivate'), '私聊不引用也在引用卡里');
     const sections = view.trigger.spec.filter((item) => item.type === 'section').map((item) => item.name);
     assert.deepEqual(sections, ['section.trigger', 'section.quote'], '两张卡：触发面 + 引用');
-    assert.equal(view.trigger.values['trigger.mode'], 'mention+batch', '读到的是平台档案里的值');
+    assert.equal(view.trigger.values['trigger.events.atMention'], true, '读到的是平台档案里的值');
 
     const sched = (await call(port, '/api/platforms/qq/scheduling')).json;
     assert.equal(sched.ok, true);

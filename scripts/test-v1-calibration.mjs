@@ -90,7 +90,6 @@ function engine({ injectOk = true, openTurn } = {}) {
 
 test('v1 预设与契约表一致', () => {
   // 触发面：任何消息都算，不做概率抽样拦截（0.1 是「名字/关键词以外」的兜底抽样，仍保留）。
-  assert.equal(V1.trigger.mode, 'everyMessage');
   assert.equal(V1.trigger.events.anyMessage, true);
   assert.equal(V1.trigger.events.backlog, false);
   assert.equal(V1.trigger.events.silenceEnded, false);
@@ -98,8 +97,8 @@ test('v1 预设与契约表一致', () => {
   assert.equal(V1.trigger.events.probability, 0.1);
   // 合批：v1 不等静默窗，直接开。
   assert.deepEqual(V1.batch, { quietMs: 0, maxWaitMs: 15000 });
-  // 在场：一段 15–30 分钟、每 10–30 秒回看、observeMs=0 表示「不按静默结账」。
-  assert.deepEqual(V1.presence, { runMs: { min: 900000, max: 1800000 }, checkMs: { min: 10000, max: 30000 }, maxExchanges: 12, waitMs: 0, observeMs: 0 });
+  // 在场：一段 15–30 分钟、段内回看固定 30 秒、observeMs=0 表示「不按静默结账」、v1 不提供在场窗口。
+  assert.deepEqual(V1.presence, { runMs: { min: 900000, max: 1800000 }, observeMs: 0, quietMs: 0, requestMs: 0 });
   // 跳过与冷却：v1 有 15% 跳过，没有冷却。
   assert.deepEqual(V1.pacing, { skipProbability: 0.15, cooldownMs: 0, replyDelayMs: { min: 2000, max: 8000 } });
   // 预算：v1 没有唤醒预算（0 = 不限），发言上限 8/分钟、60/小时。
@@ -108,7 +107,6 @@ test('v1 预设与契约表一致', () => {
   assert.deepEqual(V1.spin, { afterMs: 360000, probability: 0.25, cooldownMs: 1800000 });
   // 插话：v1 不引导、不打断。
   assert.equal(V1.steer.maxPerTurn, 0);
-  assert.equal(V1.interrupt.mode, 'off');
   // 送达：直接转发，不引用、不分条等太久。
   assert.deepEqual(V1.delivery, {
     mode: 'forward', allowQuote: false, noQuoteInPrivate: true, gapMs: { min: 1000, max: 3000 }, maxMessageChars: 500,
@@ -123,7 +121,7 @@ test('v1 预设与契约表一致', () => {
   assert.equal(policy.delivery.mode, 'forward');
   assert.equal(policy.skipProbability, 0.15);
   assert.equal(policy.presence.observeMs, 0);
-  assert.deepEqual(policy.presence.checkMs, { min: 10000, max: 30000 });
+  assert.equal(policy.presence.requestMs, 0);
   assert.deepEqual(policy.turn.deferred, { enabled: true, minQuietMs: 60000, maxQuietMs: 600000 });
 });
 

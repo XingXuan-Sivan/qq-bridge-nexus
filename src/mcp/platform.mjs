@@ -7,6 +7,8 @@ import path from 'node:path';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { activeUserPlatformId, configViews } from '../config/platforms.mjs';
+import { PLATFORMS_ROOT } from '../profiles/paths.mjs';
+import { readPlatformActions, readPlatformScheduling } from '../platforms/index.mjs';
 import { productVersion } from '../lib/pkg-version.mjs';
 import { getConfig } from '../actions/execute.mjs';
 import { reportDeclaredIssues, resolve } from '../actions/registry.mjs';
@@ -64,6 +66,18 @@ server.tool(
   async () => ({ content: [{ type: 'text', text: JSON.stringify(await status(), null, 2) }] })
 );
 
-registerTools(server, toolSpecs(resolve({ platform: platformId, cfg })));
+// `presence` 由预设派生（`presence.requestMs > 0` 时补一个能力位），平台档案不声明它。
+function declaredWithPreset(platform) {
+  const declared = readPlatformActions({ root: PLATFORMS_ROOT, id: platform });
+  const requestMs = Number(readPlatformScheduling({ root: PLATFORMS_ROOT, id: platform })?.config?.presence?.requestMs) || 0;
+  if (requestMs <= 0) return declared;
+  return {
+    ...declared,
+    supports: [...declared.supports, { id: 'presence', label: '在场' }],
+    flags: new Set([...declared.flags, 'presence']),
+  };
+}
+
+registerTools(server, toolSpecs(resolve({ platform: platformId, cfg, declared: declaredWithPreset(platformId) })));
 
 await server.connect(new StdioServerTransport());

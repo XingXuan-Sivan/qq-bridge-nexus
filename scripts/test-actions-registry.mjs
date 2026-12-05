@@ -17,7 +17,7 @@ const GROUPS = [
   'sticker：表情包：看收藏、看图像、收藏、加备注、发出去。',
 ];
 const FULL = [
-  'inbox_snapshot：读 since 之后的入站事件与已读水位 · snapshot / wait',
+  'inbox_snapshot：读 since 之后的入站事件与已读水位',
   'say：发文本/媒体/引用/@，返回发送句柄',
   'turn_finish：交代去向（说了/不说/稍后说）',
   'get_member：最近活跃成员 · get_active_members / get_person / note_person',
@@ -55,22 +55,22 @@ function test(name, run) {
   }
 }
 
-test('qq 解析出 7 组，核心 5 组共 22 个 op，反应面为 poke/sticker', () => {
+test('qq 解析出 8 组，核心 6 组共 23 个 op，反应面为 poke/sticker', () => {
   const resolved = QQ();
-  assert.equal(resolved.groups.length, 7, `组数应为 7，实际 ${resolved.groups.length}`);
+  assert.equal(resolved.groups.length, 8, `组数应为 8，实际 ${resolved.groups.length}`);
   const core = resolved.groups.filter((group) => group.source === 'core');
   const platform = resolved.groups.filter((group) => group.source === 'platform');
-  assert.equal(core.length, 5, '核心组应为 5 个');
+  assert.equal(core.length, 6, '核心组应为 6 个');
   assert.equal(platform.length, 2, '平台组应为 2 个');
   assert.deepEqual(
     core.map((group) => [group.key, group.ops.length]),
     [
-      ['inbox_snapshot', 2], ['say', 6], ['turn_finish', 1], ['get_member', 3], ['admin', 10],
+      ['inbox_snapshot', 1], ['say', 6], ['turn_finish', 1], ['get_member', 3], ['presence', 2], ['admin', 10],
     ],
     '核心组 op 数不符合声明',
   );
   const total = core.reduce((sum, group) => sum + group.ops.length, 0);
-  assert.equal(total, 22, `核心 op 总数应为 22，实际 ${total}`);
+  assert.equal(total, 23, `核心 op 总数应为 23，实际 ${total}`);
   assert.deepEqual(resolved.reactions, ['poke', 'sticker'], '反应面应为 poke/sticker');
 });
 
@@ -78,13 +78,13 @@ test('组顺序按 order 升序排列', () => {
   const resolved = QQ();
   assert.deepEqual(
     resolved.groups.map((group) => group.order),
-    [110, 120, 130, 140, 170, 200, 210],
+    [110, 120, 130, 140, 150, 170, 200, 210],
     '组 order 序列不符合声明',
   );
   const keys = resolved.groups.map((group) => group.key);
   assert.deepEqual(keys, [
     'inbox_snapshot', 'say', 'turn_finish', 'get_member',
-    'admin', 'poke', 'sticker',
+    'presence', 'admin', 'poke', 'sticker',
   ], '组顺序必须与 order 一致');
 });
 
@@ -113,8 +113,9 @@ test('promptProjection 三档输出与黄金字符串逐字相等', () => {
   assert.equal(groups.list, GROUPS.join('\n'), 'groups 投影不一致');
   const groupLines = groups.list.split('\n');
   assert.equal(groupLines.length, 7, 'groups 每行一个组');
+  const visibleGroups = resolved.groups.filter((group) => group.ops.some((op) => op.state !== 'unsupported' && op.state !== 'off'));
   groupLines.forEach((line, index) => {
-    assert.ok(line.startsWith(`${resolved.groups[index].key}：`), `groups 第 ${index + 1} 行必须以组名和全角冒号开头`);
+    assert.ok(line.startsWith(`${visibleGroups[index].key}：`), `groups 第 ${index + 1} 行必须以组名和全角冒号开头`);
     assert.ok(!line.includes(' · '), `groups 第 ${index + 1} 行不得列出 op`);
   });
 

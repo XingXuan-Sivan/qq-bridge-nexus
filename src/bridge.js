@@ -149,7 +149,21 @@ function actionDeclared(platform = activeUserPlatform()) {
 }
 
 function actionResolved(platform = activeUserPlatform()) {
-  return resolveActions({ platform, cfg: bridgeCfg ?? {}, declared: actionDeclared(platform) });
+  const base = actionDeclared(platform);
+  // 在场能力位由调度预设派生：预设把 requestMs 设成 0 的平台看不到这个工具。
+  // 能力位只有「平台声明」与「预设派生」两种来源，不额外开开关。
+  let requestMs = 0;
+  try {
+    requestMs = Number(readPlatformScheduling({ root: PLATFORMS_ROOT, id: platform })?.config?.presence?.requestMs) || 0;
+  } catch { requestMs = 0; }
+  const declared = requestMs > 0
+    ? {
+        ...base,
+        supports: [...base.supports, { id: 'presence', label: '在场' }],
+        flags: new Set([...base.flags, 'presence'])
+      }
+    : base;
+  return resolveActions({ platform, cfg: bridgeCfg ?? {}, declared });
 }
 
 // 能力位是否可用：平台声明了，且不在默认关闭里。判定只有这一处。
@@ -4482,39 +4496,6 @@ function pluginSessionKey(entry) {
     dir: path.join(STATE_DIR, 'inbox'),
     onError: (e) => log(`⚠️ 入站事件流写入失败：${e?.message ?? e}`),
   });
-  /** op=wait 的等待者：按会话 key 挂检查函数，入站事件落盘后立刻叫醒。 */
-  const inboxWaiters = new Map();
-  function notifyInboxWaitersV2(key) {
-    const set = inboxWaiters.get(key);
-    if (!set) return;
-    for (const check of [...set]) { try { check(); } catch {} }
-  }
-  /** 等到「from 之后真的有事件」或到点；返回是否等到。不轮询，靠 append 叫醒。 */
-  function waitForInboxEventsV2(key, from, deadline) {
-    return new Promise((resolve) => {
-      const set = inboxWaiters.get(key) ?? new Set();
-      let timer = null;
-      let done = false;
-      const finish = (arrived) => {
-        if (done) return;
-        done = true;
-        set.delete(check);
-        if (!set.size) inboxWaiters.delete(key);
-        if (timer) clearTimeout(timer);
-        resolve(arrived);
-      };
-      const check = () => {
-        let hit = false;
-        try { hit = inboxLog.listSince(key, from, { limit: 1, respectCursor: false }).events.length > 0; } catch {}
-        if (hit) finish(true);
-      };
-      set.add(check);
-      inboxWaiters.set(key, set);
-      timer = setTimeout(() => finish(false), Math.max(0, deadline - Date.now()));
-      timer.unref?.();
-      check();
-    });
-  }
   /** 把未读缓冲里的一条消息映射成 Inbox 事件（语义段，不是平台消息链）。 */
   function inboxEventOfMessage(msg) {
     const body = [];
@@ -6020,12 +6001,12 @@ function pluginSessionKey(entry) {
           return;
         }
         // 暂停二代 AI 时，所有带 agent token 的 v2 工具调用一律拒绝
-        if (socialV2.paused && req.headers['x-agent-token'] && (url.pathname.startsWith('/api/socialV2/') || url.pathname.startsWith('/api/send/') || url.pathname.startsWith('/api/images/') || url.pathname.startsWith('/api/media/'))) {
+        if (socialV2.paused && req.headers['x-agent-token'] && (url.pathname.startsWith('/api/socialV2/') || url.pathname.startsWith('/api/send/') || url.pathname.startsWith('/api/images/') || url.pathname.startsWith('/api/media/') || url.pathname.startsWith('/api/presence/'))) {
           sendJson({ ok: false, error: 'AI 已暂停，当前不允许执行 v2 工具' }, 403);
           return;
         }
         // 二代模式总开关：关闭后 agent token 调用的 v2 工具全部拒绝（控制台仍可管理）
-        if (cfg.socialV2?.enabled === false && req.headers['x-agent-token'] && (url.pathname.startsWith('/api/socialV2/') || url.pathname.startsWith('/api/send/') || url.pathname.startsWith('/api/images/') || url.pathname.startsWith('/api/media/') || url.pathname.startsWith('/api/inbox/') || url.pathname.startsWith('/api/outbox/') || url.pathname.startsWith('/api/turn/'))) {
+        if (cfg.socialV2?.enabled === false && req.headers['x-agent-token'] && (url.pathname.startsWith('/api/socialV2/') || url.pathname.startsWith('/api/send/') || url.pathname.startsWith('/api/images/') || url.pathname.startsWith('/api/media/') || url.pathname.startsWith('/api/inbox/') || url.pathname.startsWith('/api/outbox/') || url.pathname.startsWith('/api/turn/') || url.pathname.startsWith('/api/presence/'))) {
           sendJson({ ok: false, error: '二代模式已关闭，当前不允许执行 v2 工具' }, 403);
           return;
         }
@@ -6053,6 +6034,7 @@ function pluginSessionKey(entry) {
             || url.pathname.startsWith('/api/inbox/')
             || url.pathname.startsWith('/api/outbox/')
             || url.pathname.startsWith('/api/turn/')
+            || url.pathname.startsWith('/api/presence/')
             || url.pathname === '/api/authorize/read';
           if (!agentAllowed) {
             sendJson({ ok: false, error: '该接口仅控制台可用' }, 403);
@@ -7827,6 +7809,7 @@ function pluginSessionKey(entry) {
               mode: policyMode,
               preset: policyPreset,
               level: policyLevel,
+              presence: presenceSummaryV2(key),
               displayName: profile?.displayName ?? null,
               hasProfile: Boolean(profile),
               // 两根轴的生效值 + 名单成员关系；详情页开关直接改这份全局名单。
@@ -8966,6 +8949,81 @@ function pluginSessionKey(entry) {
           });
           return;
         }
+        if (req.method === 'POST' && url.pathname === '/api/presence/request') {
+          const body = await readBody();
+          const key = apiKey(body.key);
+          if (!key) { sendJson({ ok: false, code: 'bad_key', error: 'key 不能为空' }, 400); return; }
+          if (!req.headers['x-agent-token']) { sendJson({ ok: false, error: '申请在场必须携带 agent token' }, 403); return; }
+          if (!agentTokenOk(key, req.headers['x-agent-token'])) { sendJson({ ok: false, error: agentTokenMismatchMessage(key, req.headers['x-agent-token']) }, 403); return; }
+          if (!v2SessionAllowed(key)) { sendJson({ ok: false, code: 'unauthorized', error: '目标不在当前模式允许范围内' }, 403); return; }
+          if (!v2ToolEnabled('presence')) { sendJson({ ok: false, code: 'preset_disabled', error: '这个平台的调度预设没有开放在场' }, 403); return; }
+          if (!parseKey(key)) { sendJson({ ok: false, code: 'bad_key', error: 'key 格式应为 <平台>:<类型>:<id>' }, 400); return; }
+          const purpose = String(body.purpose ?? 'reply').trim();
+          if (purpose !== 'reply' && purpose !== 'observe') {
+            sendJson({ ok: false, code: 'bad_purpose', error: 'purpose 只能是 reply 或 observe' }, 400);
+            return;
+          }
+          const policy = schedulingPolicyV2().presence ?? {};
+          const st = getSocialV2State(key);
+          const nowMs = Date.now();
+          const prev = activePresenceV2(key);
+          if (prev && Number(prev.renews) >= 2) {
+            sendJson({ ok: false, code: 'presence_renew_exhausted', error: '这个窗口已经续过两次，先取消再申请' }, 409);
+            return;
+          }
+          const askedQuiet = Number(body.quietMs);
+          const quietMs = Math.min(600000, Math.max(0, Number.isFinite(askedQuiet) ? askedQuiet : Number(policy.quietMs) || 0));
+          const defaultWindow = purpose === 'observe' ? Number(policy.observeMs) || 0 : Number(policy.requestMs) || 0;
+          const askedWindow = Number(body.windowMs);
+          const windowMs = Math.min(3600000, Math.max(1000, Number.isFinite(askedWindow) ? askedWindow : defaultWindow || 300000));
+          // 窗口不能活过当前这一段：段内结账后不该还有「在场」的残留。
+          let runCap = 0;
+          try { runCap = Number(wakeScheduler.stateOf(key).runCapAt) || 0; } catch { runCap = 0; }
+          const wallClock = nowMs + windowMs;
+          const deadlineAt = runCap > nowMs ? Math.min(wallClock, runCap) : wallClock;
+          if (prev) closePresenceV2(key, 'replaced', nowMs);
+          const win = {
+            id: `pres-${crypto.randomBytes(6).toString('hex')}`,
+            purpose,
+            requestedAt: nowMs,
+            quietMs,
+            windowMs,
+            deadlineAt,
+            lastInboundAt: nowMs,
+            satisfiedAt: 0,
+            wallClock,
+            closedAt: 0,
+            closeReason: '',
+            renews: prev ? Number(prev.renews || 0) + 1 : 0,
+            refusedAt: 0,
+          };
+          st.presence = win;
+          saveSocialV2State();
+          noteSchedulingEvent('presence_open', { key, purpose, quietMs, windowMs, presenceId: win.id, renews: win.renews });
+          sendJson({
+            ok: true,
+            presenceId: win.id,
+            purpose,
+            quietMs,
+            windowMs,
+            deadlineAt,
+            quietRemainingMs: presenceQuietRemainingV2(win, nowMs),
+            canFinishNow: presenceSatisfiedV2(win, nowMs)
+          });
+          return;
+        }
+        if (req.method === 'POST' && url.pathname === '/api/presence/cancel') {
+          const body = await readBody();
+          const key = apiKey(body.key);
+          if (!key) { sendJson({ ok: false, code: 'bad_key', error: 'key 不能为空' }, 400); return; }
+          if (!req.headers['x-agent-token']) { sendJson({ ok: false, error: '取消在场必须携带 agent token' }, 403); return; }
+          if (!agentTokenOk(key, req.headers['x-agent-token'])) { sendJson({ ok: false, error: agentTokenMismatchMessage(key, req.headers['x-agent-token']) }, 403); return; }
+          if (!v2SessionAllowed(key)) { sendJson({ ok: false, code: 'unauthorized', error: '目标不在当前模式允许范围内' }, 403); return; }
+          const closed = closePresenceV2(key, 'cancel');
+          if (body.reason) log(`[presence] ${key} 取消在场：${String(body.reason).slice(0, 120)}`);
+          sendJson({ ok: true, closed });
+          return;
+        }
         if (req.method === 'POST' && url.pathname === '/api/inbox/snapshot') {
           const body = await readBody();
           const key = apiKey(body.key);
@@ -8986,25 +9044,6 @@ function pluginSessionKey(entry) {
           const st = getSocialV2State(key);
           const cursor = inboxLog.cursor(key);
           const from = since === null ? Number(cursor.deliveredSeq) || 0 : since;
-          // op=wait：在回合里等一会儿（不占着别的会话，也不靠固定 sleep 空转）。
-          // 等的是「from 之后真的有新事件」，不是固定 sleep；入站落盘会立刻叫醒。
-          let waited = null;
-          if (String(body.op || '') === 'wait') {
-            const waitRange = schedulingPolicyV2().presence?.waitMs ?? {};
-            const cap = Math.min(600_000, Math.max(1_000, Number(waitRange.max) || 120_000));
-            const asked = Number(body.timeoutMs);
-            const timeoutMs = Math.min(cap, Math.max(0, Number.isFinite(asked) ? asked : cap));
-            const startedAt = Date.now();
-            const keepAlive = setInterval(() => { try { turns.touch(key); } catch {} }, 15_000);
-            keepAlive.unref?.();
-            let arrived = false;
-            try {
-              arrived = await waitForInboxEventsV2(key, from, startedAt + timeoutMs);
-            } finally {
-              clearInterval(keepAlive);
-            }
-            waited = { timeoutMs, waitedMs: Date.now() - startedAt, arrived };
-          }
           const { events, truncated } = inboxLog.listSince(key, from, { limit, respectCursor: true });
           // 已交付给模型的事件不再重复投递：下一轮无人给 since 时从 delivered 游标接着读，
           // 被截断时按本次返回的最后一条推进（否则重读会一直卡在同一段）。
@@ -9016,7 +9055,7 @@ function pluginSessionKey(entry) {
           // readThroughSeq 用「已展示连续水位」：它和 turn_finish 的 readThroughSeq 是同一套 seq，
           // 模型原样传回去就能推进已读；inbox 自己的 read 游标由回合收尾（settleTurnV2）推进。
           const readThroughSeq = noteModelMessagesV2(st, events);
-          sendJson({ ok: true, key, messages: await withMediaAddresses(events), readThroughSeq, truncated, ...(waited ? { waited } : {}) });
+          sendJson({ ok: true, key, messages: await withMediaAddresses(events), readThroughSeq, truncated });
           return;
         }
         if (req.method === 'GET' && url.pathname === '/api/socialV2/unread') {
@@ -9113,6 +9152,23 @@ function pluginSessionKey(entry) {
             return;
           }
           const st = getSocialV2State(key);
+          // 收尾闸门：observe 窗口没观察完时不放 silent 走，但只拦一次——同一个窗口第二次一定放行，
+          // 否则模型一旦判断失误就再也退不出去。第一次拒绝会写 refusedAt 并拒绝。
+          {
+            const win = activePresenceV2(key);
+            if (terminal === 'silent' && win && win.purpose === 'observe' && !win.refusedAt && !presenceSatisfiedV2(win)) {
+              win.refusedAt = Date.now();
+              saveSocialV2State();
+              const quietRemainingMs = presenceQuietRemainingV2(win);
+              sendJson({
+                ok: false,
+                code: 'presence_observe_pending',
+                quietRemainingMs,
+                hint: `还在观察窗里：再等 ${Math.max(1, Math.ceil(quietRemainingMs / 1000))} 秒，或先取消在场再收尾`
+              }, 403);
+              return;
+            }
+          }
           // readThroughSeq 只认已经展示给模型的连续水位；不传就不推进，不替模型猜。
           let readThroughSeq = null;
           if (body.readThroughSeq !== undefined && body.readThroughSeq !== null) {
@@ -9142,6 +9198,18 @@ function pluginSessionKey(entry) {
           }
           const record = turns.finish(key, { terminal, readThroughSeq, until, onEvent: body.onEvent ?? null });
           if (!record) { sendJson({ ok: false, error: '当前没有进行中的回合' }, 409); return; }
+          {
+            // 窗口跟着收尾走：说了话就结束 reply 窗口（observe 继续观察，只把满足标记清零）；
+            // 沉默与稍后再说都关窗——留着窗口却不打算再说话，等于挂一个永远不会兑现的承诺。
+            const win = activePresenceV2(key);
+            if (win) {
+              if (terminal === 'replied') {
+                if (win.purpose === 'observe') win.satisfiedAt = 0;
+                else closePresenceV2(key, 'replied');
+              } else if (terminal === 'deferred') closePresenceV2(key, 'deferred');
+              else closePresenceV2(key, 'cancel');
+            }
+          }
           if (readThroughSeq !== null) acknowledgeMessagesV2(st, readThroughSeq);
           st.lastActionAt = Date.now();
           st.wakeConfig.noActionCount = 0;
@@ -12536,11 +12604,65 @@ function pluginSessionKey(entry) {
     },
   });
 
+  // ── 在场窗口 ────────────────────────────────────────────────
+  // 真相只有一份：会话状态上的 `presence`。窗口不占住回合，也不新开投递通道；
+  // 它只决定「什么时候把模型叫回来」与「收尾前要不要先观察完」。
+  function activePresenceV2(key) {
+    const win = socialV2.conversations.get(key)?.presence ?? null;
+    if (!win || win.closedAt) return null;
+    return win;
+  }
+  function presenceQuietRemainingV2(win, at = Date.now()) {
+    if (!win) return 0;
+    return Math.max(0, win.lastInboundAt + win.quietMs - at);
+  }
+  function presenceSatisfiedV2(win, at = Date.now()) {
+    if (!win) return true;
+    if (win.purpose === 'reply') return true;
+    if (win.satisfiedAt) return true;
+    return presenceQuietRemainingV2(win, at) <= 0;
+  }
+  function presenceSummaryV2(key) {
+    const win = activePresenceV2(key);
+    if (!win) return null;
+    return {
+      purpose: win.purpose,
+      deadlineAt: win.deadlineAt,
+      quietRemainingMs: presenceQuietRemainingV2(win),
+      canFinishNow: presenceSatisfiedV2(win),
+      requestedAt: win.requestedAt,
+      windowMs: win.windowMs,
+    };
+  }
+  function closePresenceV2(key, reason, at = Date.now()) {
+    const win = activePresenceV2(key);
+    if (!win) return false;
+    win.closedAt = at;
+    win.closeReason = reason;
+    noteSchedulingEvent('presence_close', { key, reason, presenceId: win.id });
+    saveSocialV2State();
+    return true;
+  }
+  function noticePresenceInboundV2(key, at = Date.now()) {
+    const win = activePresenceV2(key);
+    if (!win) return;
+    win.lastInboundAt = at;
+    // 新消息进来，观察重新计时：observe 窗口要重新安静够 quietMs 才算观察完成。
+    if (win.purpose !== 'reply') win.satisfiedAt = 0;
+  }
+
   // 在场采样：每分钟一行，用来看「到底有多久在场」；观察覆盖率不再靠猜。
   const appendPresenceLog = createCappedLogger(path.join(STATE_DIR, 'presence.jsonl'), 40000);
   const presenceSampleTimer = setInterval(() => {
     const at = new Date().toISOString();
+    const nowMs = Date.now();
     for (const key of socialV2.conversations.keys()) {
+      // 窗口到期与「安静够了」都在这里结算：不额外挂定时器，也不为每个窗口单独排队。
+      const win = socialV2.conversations.get(key)?.presence ?? null;
+      if (win && !win.closedAt) {
+        if (nowMs >= win.deadlineAt) closePresenceV2(key, 'timeout', nowMs);
+        else if (win.purpose !== 'reply' && !win.satisfiedAt && nowMs - win.lastInboundAt >= win.quietMs) win.satisfiedAt = nowMs;
+      }
       let snap = null;
       try { snap = wakeScheduler.stateOf(key); } catch { continue; }
       try {
@@ -12882,6 +13004,8 @@ function pluginSessionKey(entry) {
         wakeConfig: defaultWakeConfigV2(),
         recentMessages: [],
         unread: [],
+        // 在场窗口：内存态，不落盘。重启后会话按「没有窗口」处理，不恢复旧的等待意图。
+        presence: null,
         lastWakeReason: '',
         lastAiReplyAt: 0,
         lastActionAt: 0,
@@ -14430,7 +14554,7 @@ function pluginSessionKey(entry) {
     trimUnreadV2(key, st, unreadLimit);
     try {
       inboxLog.append(key, inboxEventOfMessage(msg));
-      notifyInboxWaitersV2(key);
+      noticePresenceInboundV2(key);
     } catch (error) {
       log(`⚠️ 入站事件流写入失败（不影响收消息）：${String(error?.message ?? error)}`);
     }
@@ -14477,7 +14601,7 @@ function pluginSessionKey(entry) {
     trimUnreadV2(key, st, unreadLimit);
     try {
       inboxLog.append(key, inboxEventOfMessage(msg));
-      notifyInboxWaitersV2(key);
+      noticePresenceInboundV2(key);
     } catch (error) {
       log(`⚠️ 入站事件流写入失败（不影响收消息）：${String(error?.message ?? error)}`);
     }
@@ -15068,7 +15192,7 @@ function pluginSessionKey(entry) {
       'act.finish': callShape('turn_finish'),
       'act.finish_name': nameOf('turn_finish'),
       'act.snapshot': nameOf('inbox_snapshot'),
-      'act.wait': opName('inbox_snapshot', 'wait'),
+      'act.presence': opName('presence', 'request'),
       'presence.observeMs': String(Math.max(0, Math.round(Number(schedulingPolicyV2().presence?.observeMs) || 0))),
       // 清单按档给（full / groups / names），档位由对端工具面决定，见 actionsMode()。
       'act.list': projected.list,
@@ -16414,7 +16538,16 @@ function pluginSessionKey(entry) {
       } else {
         const reason = wakeOf(st, { shape, atSelf, quoteTargetIsSelf, plainContent, senderId: String(senderId ?? ''), senderLabel: sender });
         if (reason) {
-          scheduleWakeV2(key, reason);
+          // 在场窗口开着且是「等对方接话」：把这次唤醒压到「最后一条来信 + 短静默」之后再叫。
+          // observe 窗口不压唤醒——它只负责收尾闸门，不该改变投递节奏。
+          const win = activePresenceV2(key);
+          const delay = win && win.purpose === 'reply' ? presenceQuietRemainingV2(win) : 0;
+          if (delay > 0) {
+            noteSchedulingEvent('presence_armed', { key, delayMs: delay, purpose: win.purpose });
+            scheduleWakeV2(key, reason, { delayMs: delay });
+          } else {
+            scheduleWakeV2(key, reason);
+          }
         } else if (inSegmentV2(key)) {
           // 段内：普通消息也交给调度器——回合开着就排队等这一轮结束接着续，
           // 没开就立刻注入或起一次增量回合。段外继续按积压阈值攒批。

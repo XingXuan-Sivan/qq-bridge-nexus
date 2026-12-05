@@ -51,8 +51,6 @@ test('预设只有两档，默认 social-v2', () => {
 test('两档预设的关键差异落在引擎策略上', () => {
   const v1 = resolveSchedulingConfig({}, { preset: 'social-v1' }).config;
   const v2 = resolveSchedulingConfig({}).config;
-  assert.equal(v1.trigger.mode, 'everyMessage');
-  assert.equal(v2.trigger.mode, 'mention+batch');
   assert.deepEqual(v1.presence.runMs, { min: 900000, max: 1800000 });
   assert.deepEqual(v2.presence.runMs, { min: 1800000, max: 1800000 });
   assert.deepEqual(v2.presence.observeMs, 300000);
@@ -173,8 +171,8 @@ test('发言上限与延后回话也在调度段：预设值落位、可选 0、
   const v2 = resolveSchedulingConfig({}).config;
   assert.equal(v1.budget.sendPerMinute, 8);
   assert.equal(v1.budget.sendPerHour, 60);
-  assert.equal(v2.budget.sendPerMinute, 10);
-  assert.equal(v2.budget.sendPerHour, 140);
+  assert.equal(v2.budget.sendPerMinute, 8);
+  assert.equal(v2.budget.sendPerHour, 60);
   // 0 = 不限：不是「没填」，必须原样留下。
   assert.equal(resolveSchedulingConfig({ budget: { sendPerMinute: 0, sendPerHour: 0 } }).config.budget.sendPerMinute, 0);
 
@@ -187,15 +185,15 @@ test('发言上限与延后回话也在调度段：预设值落位、可选 0、
   assert.equal(closed.turn.deferred.minQuietMs, 60000, '只改开关，时长保留');
 
   const policy = toEnginePolicy(v2);
-  assert.equal(policy.budget.sendPerMinute, 10);
+  assert.equal(policy.budget.sendPerMinute, 8);
   assert.equal(policy.turn.deferred.maxQuietMs, 600000);
 });
 
-test('扁平往返与档位判定：52 个叶子、改一个就是自定义、差异只留改过的', () => {
+test('扁平往返与档位判定：49 个叶子、改一个就是自定义、差异只留改过的', () => {
   const v2 = resolveSchedulingConfig({}).config;
   const flat = schedulingToFlat(v2);
-  assert.equal(Object.keys(flat).length, 52);
-  assert.equal(flat['budget.sendPerMinute'], 10);
+  assert.equal(Object.keys(flat).length, 49);
+  assert.equal(flat['budget.sendPerMinute'], 8);
   assert.equal(flat['turn.deferred.enabled'], true);
   assert.deepEqual(flat['presence.runMs'], { min: 1800000, max: 1800000 }, '区间是一整块，不拆成 min/max 键');
 
@@ -270,7 +268,6 @@ test('行为页的触发面：按平台能力与事件门控，值仍是调度�
   assert.ok(names.includes('delivery.allowQuote'));
   assert.ok(names.includes('delivery.noQuoteInPrivate'));
   assert.equal(full.filter((item) => item.type === 'section').map((item) => item.name).join(','), 'section.trigger,section.quote');
-  assert.equal(full.find((item) => item.name === 'trigger.mode').type, 'select');
 
   // 没声明 at：那一格不出现（不是显示成「关」）。
   const noAt = behaviorSchedulingSpecs(config, { preset: 'social-v2', capabilities: ['quote'], events: ['poke'] });

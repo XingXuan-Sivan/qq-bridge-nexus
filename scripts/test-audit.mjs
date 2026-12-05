@@ -23,6 +23,8 @@ const tests = [
   'test-dsh-inbox-projection.mjs',
   'test-md-to-plain.mjs', 'test-onebot-send-call.mjs', 'test-slang-learn.mjs', 'test-mux-reconnect.mjs',
   'test-inbox-snapshot.mjs', 'test-outbox-say.mjs', 'test-token-economy.mjs', 'test-model-view.mjs', 'test-identity.mjs',
+  // 在场窗口（替掉回合内等待）：申请/取消、收尾闸门只拦一次、续窗上限、令牌门。
+  'test-presence.mjs',
   // 出站分链（会话链保序 + 平台链限速 + 失败回灌）与回合契约（deferred 钳制）。
   'test-outbox.mjs', 'test-turn-contract.mjs',
   'test-role-card.mjs',
@@ -142,8 +144,6 @@ const tests = [
   'test-admission.mjs',
   // 节奏：冷却、选择性沉默、冷场冒泡与试探去重、拟人等待（全读调度段，等待只在区间内取一次）。
   'test-pace.mjs',
-  // 回合内等待：wait 会被新事件叫醒、到点自己收尾、不串会话。
-  'test-inbox-wait.mjs',
   // 新平台开箱即用：只有基本信息的档案也能推出 preset 与开口方式，调度键写错不崩。
   'test-platform-minimal.mjs',
   // 平台详情两页：触发面（存在 scheduling 段）挂在行为页、按能力/事件门控；两包值一起校验一起写。

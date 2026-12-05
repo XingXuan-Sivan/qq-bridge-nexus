@@ -497,7 +497,7 @@ export async function bridgeHarness({ config = {}, savedState, files = {}, globa
       return { ...(result?.data ?? {}), ok: result?.ok, text: result?.text };
     }, handleIncoming, startConsoleServer, cfg: bridgeCfg, state, api: fixtureAgentClient, promptQueues,
     getSocialV2State, appendSocialV2Message, recordSentMessagesV2,
-    inboxLog, waitForInboxEventsV2, notifyInboxWaitersV2,
+    inboxLog,
     turns,
     buildWakePromptV2, buildWakeSnapshotV2, deliverWakeV2, scheduleWakeV2, socialV2, pendingWakeKeys, wakeScheduler,
     trackTurnEvent,

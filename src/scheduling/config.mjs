@@ -14,7 +14,6 @@ export const DEFAULT_PRESET = 'social-v2';
 
 /** 字段表：`路径 → {type, 取值范围}`。控制台表单、严格校验、报错建议都读这一份。 */
 export const SCHEDULING_SCHEMA = Object.freeze({
-  'trigger.mode': { type: 'enum', values: ['everyMessage', 'mention+batch', 'batchOnly'] },
   // 触发面：哪些事件值得开一次回合。平台只决定「听什么」，不决定「怎么叫」。
   'trigger.events.private': { type: 'boolean' },
   'trigger.events.atMention': { type: 'boolean' },
@@ -40,12 +39,13 @@ export const SCHEDULING_SCHEMA = Object.freeze({
   'batch.quietMs': { type: 'ms', min: 0, max: 600000 },
   'batch.maxWaitMs': { type: 'ms', min: 0, max: 600000 },
 
-  // 一段的寿命：runMs 是硬顶，observeMs 是「段内静默多久结账」，checkMs 是段内回看节奏。
+  // 一段的寿命：runMs 是硬顶，observeMs 是「段内静默多久结账」。
   'presence.runMs': { type: 'range', min: 0, max: 86400000 },
-  'presence.checkMs': { type: 'range', min: 0, max: 600000 },
-  'presence.maxExchanges': { type: 'count', min: 0, max: 100 },
-  'presence.waitMs': { type: 'ms', min: 0, max: 600000 },
   'presence.observeMs': { type: 'ms', min: 0, max: 3600000 },
+  // 在场窗口：quietMs 是「最后一条来信之后要安静多久才叫醒」，requestMs 是 reply 窗口的默认长度；
+  // requestMs 为 0 的预设等于没有这个能力（派生位不出现）。
+  'presence.quietMs': { type: 'ms', min: 0, max: 600000 },
+  'presence.requestMs': { type: 'ms', min: 0, max: 3600000 },
 
   'budget.wakesPerHour.idle': { type: 'count', min: 0, max: 600 },
   'budget.wakesPerHour.warm': { type: 'count', min: 0, max: 600 },
@@ -66,7 +66,6 @@ export const SCHEDULING_SCHEMA = Object.freeze({
   'steer.graceMs': { type: 'ms', min: 0, max: 600000 },
   'steer.maxPerTurn': { type: 'count', min: 0, max: 20 },
 
-  'interrupt.mode': { type: 'enum', values: ['steer', 'preempt', 'off'] },
 
   'delivery.mode': { type: 'enum', values: ['tool', 'forward'] },
   // 引用：要不要带「回复某条消息」的气泡。一对一没有「在回哪句」的歧义，私聊默认不带。
@@ -105,7 +104,6 @@ export const SCHEDULING_GROUPS = Object.freeze([
  * 分组成员不在这里写（按路径前缀归组，`interrupt` 归「插话」）。
  */
 export const SCHEDULING_FIELDS = Object.freeze({
-  'trigger.mode': { label: '触发模式', hint: 'everyMessage 逐条看；mention+batch 被点到或攒够一批再看；batchOnly 只攒批。' },
   'trigger.events.private': { label: '私聊必回' },
   'trigger.events.atMention': { label: '被 @ 时' },
   'trigger.events.quote': { label: '被引用或回复时' },
@@ -129,10 +127,9 @@ export const SCHEDULING_FIELDS = Object.freeze({
   'batch.maxWaitMs': { label: '攒批最长等待', hint: '从第一条算起，超过这个时间不再等。' },
 
   'presence.runMs': { label: '在场时长', hint: '一段最多能聊多久，到点结账退场。' },
-  'presence.checkMs': { label: '段内回看间隔' },
-  'presence.maxExchanges': { label: '一段最多来回几次' },
-  'presence.waitMs': { label: '说完一句后等回复' },
   'presence.observeMs': { label: '说完话后的观察窗', hint: '窗内还算在场，窗过了就退场。' },
+  'presence.quietMs': { label: '回复前的短静默', hint: '最后一条来信之后静这么久才叫醒；0 = 立刻。' },
+  'presence.requestMs': { label: '在场窗口上限', hint: '一次在场最多持续多久；0 = 该预设不提供在场。' },
 
   'budget.wakesPerHour.idle': { label: '冷场唤醒 / 小时', hint: '0 = 不限。' },
   'budget.wakesPerHour.warm': { label: '温和唤醒 / 小时' },
@@ -151,7 +148,6 @@ export const SCHEDULING_FIELDS = Object.freeze({
   'steer.gapMs': { label: '插话最小间隔' },
   'steer.graceMs': { label: '收尾宽限' },
   'steer.maxPerTurn': { label: '单回合最多插几次', hint: '0 = 不插话。' },
-  'interrupt.mode': { label: '插话方式', hint: 'steer 顺着说；preempt 打断重来；off 不插。' },
 
   'delivery.mode': { label: '发送方式', hint: 'tool 调工具发；forward 走平台转发。' },
   'delivery.allowQuote': { label: '允许引用', hint: '关掉后模型给了 replyTo 也会被丢掉。' },
@@ -214,8 +210,6 @@ export function quoteDropReasonFor(delivery = {}, { capable = false } = {}) {
  * 没登记的值原样显示——加新档时忘了写标签也只是难看，不会写坏档案。
  */
 const SCHEDULING_VALUE_LABELS = Object.freeze({
-  'trigger.mode': Object.freeze({ everyMessage: '每条都看', 'mention+batch': '被点到或攒批', batchOnly: '只攒批' }),
-  'interrupt.mode': Object.freeze({ steer: '顺着说', preempt: '打断重来', off: '不插话' }),
   'delivery.mode': Object.freeze({ tool: '调工具发送', forward: '平台自动转发' }),
 });
 
@@ -226,7 +220,6 @@ const SCHEDULING_VALUE_LABELS = Object.freeze({
 export const SCHEDULING_PRESET_VALUES = Object.freeze({
   'social-v1': Object.freeze({
     trigger: {
-      mode: 'everyMessage',
       events: {
         private: true, atMention: true, quote: true, nameMention: false,
         question: false, keyword: true, poke: false, anyMessage: true,
@@ -236,18 +229,16 @@ export const SCHEDULING_PRESET_VALUES = Object.freeze({
     },
     wake: { infinite: true, sleepMs: { min: 300000, max: 7200000 }, noActionLimit: 3 },
     batch: { quietMs: 0, maxWaitMs: 15000 },
-    presence: { runMs: { min: 900000, max: 1800000 }, checkMs: { min: 10000, max: 30000 }, maxExchanges: 12, waitMs: 0, observeMs: 0 },
+    presence: { runMs: { min: 900000, max: 1800000 }, observeMs: 0, quietMs: 0, requestMs: 0 },
     budget: { wakesPerHour: { idle: 0, warm: 0, hot: 0 }, sendPerMinute: 8, sendPerHour: 60 },
     spin: { afterMs: 360000, probability: 0.25, cooldownMs: 1800000 },
     pacing: { skipProbability: 0.15, cooldownMs: 0, replyDelayMs: { min: 2000, max: 8000 } },
     steer: { gapMs: 800, graceMs: 60000, maxPerTurn: 0 },
-    interrupt: { mode: 'off' },
     delivery: { mode: 'forward', allowQuote: false, noQuoteInPrivate: true, gapMs: { min: 1000, max: 3000 }, maxMessageChars: 500, mergeHalves: false, maxMessagesPerReply: 8, longGapProbability: 0.1 },
     turn: { maxMs: 60000, deferred: { enabled: true, minQuietMs: 60000, maxQuietMs: 600000 } },
   }),
   'social-v2': Object.freeze({
     trigger: {
-      mode: 'mention+batch',
       events: {
         private: true, atMention: true, quote: true, nameMention: true,
         question: true, keyword: true, poke: true, anyMessage: false,
@@ -258,12 +249,11 @@ export const SCHEDULING_PRESET_VALUES = Object.freeze({
     wake: { infinite: true, sleepMs: { min: 300000, max: 7200000 }, noActionLimit: 3 },
     batch: { quietMs: 4000, maxWaitMs: 8000 },
     // 说完话只留观察窗：窗内还在场，窗过了就退场，普通消息照常按触发面叫醒。
-    presence: { runMs: { min: 1800000, max: 1800000 }, checkMs: { min: 30000, max: 30000 }, maxExchanges: 12, waitMs: 45000, observeMs: 300000 },
-    budget: { wakesPerHour: { idle: 4, warm: 8, hot: 12 }, sendPerMinute: 10, sendPerHour: 140 },
-    spin: { afterMs: 1800000, probability: 0.2, cooldownMs: 5400000 },
+    presence: { runMs: { min: 1800000, max: 1800000 }, observeMs: 300000, quietMs: 10000, requestMs: 300000 },
+    budget: { wakesPerHour: { idle: 8, warm: 10, hot: 12 }, sendPerMinute: 8, sendPerHour: 60 },
+    spin: { afterMs: 900000, probability: 0.3, cooldownMs: 5400000 },
     pacing: { skipProbability: 0, cooldownMs: 0, replyDelayMs: { min: 1200, max: 3000 } },
     steer: { gapMs: 800, graceMs: 60000, maxPerTurn: 3 },
-    interrupt: { mode: 'steer' },
     delivery: { mode: 'tool', allowQuote: true, noQuoteInPrivate: true, gapMs: { min: 800, max: 6000 }, maxMessageChars: 500, mergeHalves: false, maxMessagesPerReply: 8, longGapProbability: 0.2 },
     turn: { maxMs: 600000, deferred: { enabled: true, minQuietMs: 60000, maxQuietMs: 600000 } },
   }),

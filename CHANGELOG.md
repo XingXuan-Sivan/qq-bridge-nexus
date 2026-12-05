@@ -13,6 +13,16 @@
 - **启动日志给地址**：启动时打一整块——`WebUI 地址：` 标题一行，下面每个入口一行、缩进一个制表符（`内网：http://…`，登记了公网入口才有 `公网：https://…`，几个入口列几行）；整块是一次输出，`log()` 因此改为保留换行（只归一 CRLF），不再把多行压成一行。地址里不带令牌；令牌另起一行——首次给完整值并说明存放位置（`控制台令牌：<token>（保存在 state/console-token）`），之后只说存放位置（`控制台令牌：保存在 state/console-token`）。换令牌会当成首次再给一次。控制中心日志页显示前会抹掉凭据，那里看不到令牌原文。
 - **控制中心启动同一形状**：它自己的启动输出也只打地址块（`内网：` / `公网：`），令牌同样另起一行（`state/control-center-token`，首次给完整值），删掉原来那行「访问边界：仅本机回环（…）+ 公网登记 …（未登记的 Host 一律拒绝）」的说明。
 
+### 在场窗口（破坏性变更）
+
+- **删掉回合内等待**：`inbox_snapshot` 的 `wait` 动作、`/api/inbox/snapshot` 的 `op=wait` 与 `waited` 字段、`inboxWaiters` / `waitForInboxEventsV2` 全部删除。模型不能再把回合挂住等消息。
+- **改为「请求 + 判定」**：新增核心动作组 `presence`（`request` / `cancel`）。模型申请一个窗口就返回；核心按窗口判断何时把它叫回来，`turn_finish` 在 `silent` 时若观察窗还没满足，返回一次 `presence_observe_pending`（带剩余静默毫秒与提示），第二次放行。
+- **能力位 `inboxSnapshot` → `inbox`**：平台档案要声明 `inbox`；启动自检对「会收消息却没声明 `inbox`」与「仍写旧名 `inboxSnapshot`」各报一条 error，旧名不再生效。
+- **预设字段**：新增 `presence.quietMs`（回复前短静默）与 `presence.requestMs`（窗口上限）；删除 `presence.waitMs`、`presence.checkMs`、`presence.maxExchanges`（段内回看固定 30 秒）。
+- **控制台**：会话页删「模式」列（类型已由会话列的私聊/群聊标签承载），会话行加在场 badge（在场 / 观察 + 剩余时间）。
+- **校准（v2）**：发送 8/分钟、60/小时；`wakesPerHour` 8/10/12；冷场主动开口 15 分钟、概率 0.3。
+- 删除从未有消费点的 `trigger.mode`、`interrupt.mode`。
+
 ### 会话调度
 
 - **「忙」的定义收敛到一处**：调度器 `alive` 回调改用 `isConversationBusyV2`（覆盖待投递、prompt 队列、回合契约与 90 秒幽灵租约）。此前只看回合契约，「已记账、还没建回合」的窗口被判空闲，20 秒后触发一次 `stale_busy` 重开，同一会话出现两个在途回合。

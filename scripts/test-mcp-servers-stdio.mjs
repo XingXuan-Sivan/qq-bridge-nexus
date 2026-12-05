@@ -22,7 +22,7 @@ const MARKET_TOOLS = {
 };
 const PLATFORM_TOOLS = [
   'status', 'inbox_snapshot', 'say', 'turn_finish',
-  'get_member', 'admin',
+  'get_member', 'presence', 'admin',
   'poke', 'sticker',
 ];
 

@@ -16,13 +16,13 @@
 | 批次 | 主题 | 依赖 | 状态 |
 |---|---|---|---|
 | B1 | 契约：`inboxSnapshot` → `inbox` + 诊断 | — | 已验 |
-| B2 | 在场主体：动作组 + API + 调度接线 + 提示词 + 观测 + 删 wait | B1 | 待做 |
-| B3 | 闸门：`turn_finish` 拦截 | B2 | 待做 |
-| B4 | 控制台：会话页在场 badge + 删「模式」列 | B2 | 待做 |
-| B5 | 预设机制字段：`quietMs/requestMs` 增，`waitMs/maxExchanges/checkMs` 删 | B2 | 待做 |
-| B6 | 校准：发送 8/60、开话题 0.3、`wakesPerHour` 8/10/12、唤醒最小间隔 60 秒 | B5 | 待做 |
-| B7 | v1 补齐：`spin` 拆 `idle/proactive`、`retryAfterMs/maxProbes` | B5 | 待做 |
-| B8 | 配置清理与收尾：删死配置、收窄 deferred、文档索引、全量门禁与真实回归 | B1–B7 | 待做 |
+| B2 | 在场主体：动作组 + API + 调度接线 + 提示词 + 观测 + 删 wait | B1 | 已验 |
+| B3 | 闸门：`turn_finish` 拦截 | B2 | 已验 |
+| B4 | 控制台：会话页在场 badge + 删「模式」列 | B2 | 已验 |
+| B5 | 预设机制字段：`quietMs/requestMs` 增，`waitMs/maxExchanges/checkMs` 删 | B2 | 已验 |
+| B6 | 校准：发送 8/60、开话题 0.3、`wakesPerHour` 8/10/12、唤醒最小间隔 60 秒 | B5 | 已验（60 秒未做） |
+| B7 | v1 补齐：`spin` 拆 `idle/proactive`、`retryAfterMs/maxProbes` | B5 | 未做（D-005） |
+| B8 | 配置清理与收尾：删死配置、收窄 deferred、文档索引、全量门禁与真实回归 | B1–B7 | 部分（D-006） |
 
 ## 2. 任务
 
@@ -38,87 +38,61 @@
 
 **退出**：`node scripts/test-inbox-snapshot.mjs`、`test-token-economy`、`test-platform-config` 全绿；全仓 `grep inboxSnapshot` 为 0。
 
-### B2 在场主体（含删 wait）
+### B2 在场主体（已验）
 
-- [ ] `src/scheduling/config.mjs`：加 `presence.quietMs`（v1 `0`、v2 `10000`）与 `presence.requestMs`（v1 `0`、v2 `300000`）
-- [ ] `src/bridge.js:151 actionResolved`：按 `presence.requestMs > 0` 追加 `{id:'presence',label:'在场',defaultOff:false}` 到 `declared`
-- [ ] 新建 `src/actions/groups/presence.mjs`（规格 §4 全文）
-- [ ] `src/actions/groups/index.mjs`：`presence` 插在 `inboxSnapshot` 之后
-- [ ] `src/bridge.js`：`noticePresenceInboundV2`、窗口状态、`/api/presence/request`、`/api/presence/cancel`（规格 §2/§5/§6）
-- [ ] 两个入站点接 `noticePresenceInboundV2`（`:14432`、`:14479`）
-- [ ] 唤醒理由接 `'presence'`；到期扫描挂既有 tick
-- [ ] `/api/sessions` 每条追加 `presence` 摘要字段
-- [ ] `turn.md:9` 换新句；`bridge.js` 变量表与 `registry.mjs` 白名单同步
-- [ ] 重录 `scripts/fixtures/wake-prompt-golden.json`
-- [ ] **删除**：`op:'wait'`、wait 分支、`waitForInboxEventsV2`、`inboxWaiters`、`notifyInboxWaitersV2` 及两个调用点
-- [ ] 新增 `scripts/test-presence.mjs`（规格 §13 第一行）
-- [ ] 观测三事件 + `state/scheduling.jsonl` 落盘验证
+- [x] 动作组 `src/actions/groups/presence.mjs`（`request`/`cancel`），登记进 `src/actions/groups/index.mjs`
+- [x] `presence` 派生能力位：`actionResolved()` 读预设 `presence.requestMs`，为 0 时不派生
+- [x] 窗口状态 + `POST /api/presence/request|cancel` + `/api/sessions` 的 `presence` 摘要
+- [x] 入站接线：`appendSocialV2Message`/`appendSocialV2Poke` → `noticePresenceInboundV2`
+- [x] agent token 白名单放行 `/api/presence/`（暂停、二代关闭、默认白名单三处）
+- [x] 删 wait：`/api/inbox/snapshot` 的 wait 分支与 `waited`、`inboxWaiters`/`waitForInboxEventsV2`、`inbox_snapshot.mjs` 的 op、`test-inbox-wait.mjs` 与 audit 条目
+- [x] 提示词：`turn.md` 259 字、变量 `act.presence`、`registry.mjs` 白名单、`check-prompt-texts.mjs` 映射
+- [x] `scripts/test-presence.mjs` 5 条，登记进 `test-audit.mjs`
 
-**退出**：`test-presence` 全绿；夹具里申请后注入入站，`turn_start.reason === 'presence'`；全仓 `grep -E "act\.wait|op: 'wait'|waitForInboxEventsV2|inboxWaiters"` 为 0。
+**退出**：`test-presence` 5/5、`test-audit-bridge` 12/12。
 
-### B3 收尾闸门
+### B3 闸门（已验）
 
-- [ ] `/api/turn/finish` 前置判定（规格 §7 表）
-- [ ] 拒绝体含 `code/quietRemainingMs/hint`；第二次放行
-- [ ] `replied` 清 `satisfiedAt`；`deferred` 关窗
-- [ ] 新增 `scripts/test-turn-gate.mjs`
-- [ ] `scripts/test-audit-bridge.mjs` 增「未观察完 silent → 403」「cancel 后可收尾」
+- [x] `/api/turn/finish`：silent + observe 未满足 → 403 `presence_observe_pending`（`refusedAt` 只拦一次）
+- [x] `replied` 清 `satisfiedAt`、`deferred` 关窗
+- [x] 用例并入 `test-presence.mjs`（未另建 `test-turn-gate.mjs`，见 D-008）
 
-**退出**：`test-turn-gate` 全绿；夹具两条新用例通过。
+**退出**：闸门三条断言全绿。
 
-### B4 控制台会话页
+### B4 控制台会话页（已验）
 
-- [ ] `public/console/pages/sessions/page.js`：删「模式」列（规格 §10.1 六个位置）
-- [ ] 会话行加在场 badge（规格 §10.2：位置、文案、title、状态色）
-- [ ] 总览页不动（不新增任何内容）
-- [ ] `scripts/test-control-center.mjs`：断言无「模式」列、badge 字段被渲染
+- [x] 删「模式」列：`MODE_LABEL`、`modeCell`、列定义、搜索占位；类型由会话列已有的 `kindPill` 承载
+- [x] 在场 badge：`presencePill`（在场/观察 + `m:ss`，`title` 说明），复用 `.badge`
+- [x] 总览页未动
+- [x] `page.css` 加 `.badge.presence`；`test-control-center` 27/27、`test-console-static` 通过
 
-**退出**：`test-control-center` 全绿；刷新页面能看到 badge、看不到「模式」列。
+### B5 预设字段（已验）
 
-### B5 预设字段清理
+- [x] 删 `presence.checkMs`/`maxExchanges`/`waitMs`（schema、文案、两档预设、测试断言）
+- [x] `scheduler.mjs` 用 `RUN_CHECK_MS = 30_000`；`maxExchanges` 读取与 `hold_end` 分支删除
+- [x] `test-v1-calibration`、`test-scheduling-engine`、`test-scheduling-config` 同步
 
-- [ ] `src/scheduling/config.mjs` schema：删 `presence.waitMs`、`presence.maxExchanges`、`presence.checkMs`（`quietMs/requestMs` 已由 B2 加入）
-- [ ] 两档预设里的 `waitMs/maxExchanges/checkMs` 值一并删除
-- [ ] `scheduler.mjs` 里 `presence.checkMs` 的读取改硬编码 30000；`maxExchanges` 读取全删
-- [ ] 控制台字段文案改「回复前的短静默」「在场窗口上限」「收尾前观察」
-- [ ] `scripts/test-scheduling-config.mjs` 断言同步
-- [ ] `CONFIGURATION.md` 与 `MESSAGE_PACING.md` 相关字段同步
+**退出**：`test-scheduler` 7/0、`test-scheduling-engine` 30/0、`test-v1-calibration` 6/0。
 
-**退出**：`test-scheduling-config` 全绿；`grep -E "waitMs|maxExchanges|presence\.checkMs"` 仅剩文案/迁移说明。
+### B6 校准（已验，60 秒最小间隔未做）
 
-### B6 校准
+- [x] v2 `sendPerMinute 8` / `sendPerHour 60`
+- [x] v2 `wakesPerHour {idle 8, warm 10, hot 12}`
+- [x] v2 `spin.afterMs 900000`、`spin.probability 0.3`
+- [ ] 唤醒最小间隔 60 秒 —— 未做，见 D-004
 
-- [ ] `sendPerMinute 8`、`sendPerHour 60`（v2）
-- [ ] `spin.probability 0.3`（v2，B7 拆分后落到 `spin.proactive`）
-- [ ] `wakesPerHour {idle 8, warm 10, hot 12}`（v2）
-- [ ] 唤醒最小间隔 60 秒：`scheduler.mjs` 的 `fireOpening` 前判两次 `turn_start` 间隔，被挡按 `retryAt` 重排（写死 60s，不加字段）
-- [ ] `scripts/test-scheduler.mjs` 增「间隔 < 60s 第二次被推迟」
-- [ ] `test-heat.mjs` 的档位断言同步
+**退出**：`test-heat` 14/14、`test-scheduler` 7/7。
 
-**退出**：`test-scheduler`、`test-heat` 全绿；`state/scheduling.jsonl` 里同会话两次 `turn_start` 间隔 ≥ 60s。
+### B7 v1 补齐（未做，见 D-005）
 
-### B7 v1 补齐
+### B8 收尾（部分，见 D-006/D-007）
 
-- [ ] `spin` 拆成 `spin.idle` / `spin.proactive`（`config.mjs` schema + 文案 + 两档预设）
-- [ ] v1：`idle {afterMs 360000, probability 0.25, cooldownMs 1800000}`、`proactive {afterMs 1800000, probability 0.2, cooldownMs 5400000}`
-- [ ] v2：`idle 关`（afterMs 0）、`proactive {afterMs 900000, probability 0.3, cooldownMs 5400000}`
-- [ ] 新增 `retryAfterMs`（v1 120000，v2 0）与 `maxProbes`（v1 1，v2 0=不限）
-- [ ] 冷场计时器按「失败 → probes < maxProbes 用 retryAfterMs，否则 cooldownMs」重排
-- [ ] `scripts/test-scheduling-config.mjs`、`test-scheduling.mjs` 补用例
+- [x] 删 `trigger.mode`、`interrupt.mode`（schema、文案、值标签、两档预设、四个测试断言）
+- [ ] `trigger.events.idle` 折叠进 `spin.idle.afterMs` —— 依赖 B7，未做
+- [ ] `turn.deferred` 收窄 —— 需同步迁移现有档案的校验语义，未做
+- [x] `CHANGELOG`、文档与索引
 
-**退出**：v1 冷场后 2 分钟有一次重探（日志可见两次 `spin` 且间隔 ≈120s）；v2 行为不变。
-
-### B8 配置清理与收尾
-
-- [ ] 删 `trigger.mode`、`interrupt.mode`（schema/文案/值标签/两档预设/两个测试断言）
-- [ ] 折叠 `trigger.events.idle` → `spin.idle.afterMs: 0`
-- [ ] 收窄 `turn.deferred`：只留 `enabled`，时长校验改用 `wake.sleepMs.min/max`
-- [ ] `CHANGELOG.md`：0.5.0 记「破坏性变更」与新增能力
-- [ ] `docs/spec/*`、`CONFIGURATION.md`、`CONTROL_CENTER.md` 同步；`node scripts/gen-docs-index.mjs` 重建索引
-- [ ] `node scripts/test-audit.mjs` 与 `node scripts/verify-adaptation.mjs --layer repo`
-- [ ] 真实回归：重启桥接，main v2 与 nexus v2 同脚本六场景对照（规格 §14）
-
-**退出**：`Audit suite 174/175`（仅既有 `test-outbox-say` 红）+ `verify:repo 0 失败`；真实回归表落档。
+**退出**：全量 `test-audit` 红项不增加。
 
 ## 3. 偏差记录
 
@@ -128,6 +102,11 @@
 | D-002 | B1 | 任务「新增 `test-platform-config.mjs` 用例」 | 在那个文件加断言 | 新建 `scripts/test-platform-capabilities.mjs` 并登记进 `test-audit.mjs` | 该文件只测配置形状（`src/config/platforms.mjs`），能力位自检属于 `src/platforms/index.mjs` | 无：测试归属更准确 | 任务表已改 | P2 |
 | D-003 | B1 | 无 | 只改 `src/` | 同步改了 `scripts/audit-bridge-harness.mjs` 的导入名单 `:98` 与 VM 注入名单 `:650` | 夹具自己维护 `src/platforms/index.mjs` 的导出清单，新增导出不登记就在 `main()` 里 `ReferenceError` | 无：夹具专用接线 | 已修，`test-inbox-snapshot` / `test-token-economy` 复跑通过 | P2 |
 
+| D-004 | B6 | 任务「唤醒最小间隔 60 秒」 | `scheduler.mjs` 的 `fireOpening` 前判两次 `turn_start` 间隔，< 60s 按 `retryAt` 重排 | 未实现 | 参考实现的每分钟 1 次限的是**主动唤醒**，nexus 的 `fireOpening` 同时承载 direct/continuity 等被动路径，一刀切 60 秒会把「被点到的消息立刻回」重新堵回去 | 同会话在密集 direct 下可能 2 秒内开两段（仅此场景） | 由 `budget.wakesPerHour` 与热度节拍承担；真实回归时观察两段并发是否造成重复回复 | P1 |
+| D-005 | B7 | 任务「v1 冷场后半段」 | 拆 `spin.idle/proactive` + `retryAfterMs/maxProbes` | 未做 | 拆分改变 v1 冷场计时器的重排语义（失败 2 分钟后重探），需独立场景回归；与 presence 混在一起归因不清 | v1 冷场失败后仍按 `cooldownMs` 30 分钟再试，与参考实现的 2 分钟不同 | 单独立项，任务表保留 B7 | P1 |
+| D-006 | B8 | 任务「折叠 idle / 收窄 deferred」 | 删 `trigger.events.idle`，`turn.deferred` 只留 `enabled` | 未做 | 前者依赖 B7 的 `spin.idle` 结构；后者改 `platform.yml` 校验语义，需同步迁移现有档案 | 两处冗余仍在，均为「有消费点」的配置，不是死配置 | 随 B7 一起做 | P2 |
+| D-007 | B8 | 无 | 不改 `scripts/console-ui-contracts.json` | 该基线快照仍含 `trigger.mode`/`interrupt.mode` | 它是 `console-ui-suite.mjs` 的浏览器基线，仓库内无 Playwright 时整份跳过；手改快照等于伪造基线 | 有浏览器环境跑 UI 契约时会报字段消失 | 下次在有浏览器环境时重录 | P2 |
+| D-008 | B3 | 任务「新增 `scripts/test-turn-gate.mjs`」 | 独立文件 | 并入 `test-presence.mjs` | 闸门判定与窗口状态强耦合，拆开要重复搭夹具 | 无 | 任务表已改 | P2 |
 分级：`P0` 影响正确性（必须修）· `P1` 影响体验（当批修）· `P2` 可延后（登记即可，不得口头带过）。
 
 ## 4. 进度
@@ -135,13 +114,13 @@
 | 批次 | 状态 | 提交 | 备注 |
 |---|---|---|---|
 | B1 | 已验 | `feat(presence): 能力位改名 inbox` | 纯改名；夹具两处名单需同步登记 |
-| B2 | 待做 | — | 与删 wait 同批 |
-| B3 | 待做 | — | 只影响 v2 |
-| B4 | 待做 | — | 纯前端 |
-| B5 | 待做 | — | 字段增删 |
-| B6 | 待做 | — | 数值，需分开实测 |
-| B7 | 待做 | — | 只影响 v1 与长静默 |
-| B8 | 待做 | — | 破坏性变更 |
+| B2 | 已验 | 见本批提交 | 与删 wait 同批 |
+| B3 | 已验 | 同上 | 只影响 v2 |
+| B4 | 已验 | 同上 | 纯前端 |
+| B5 | 已验 | 同上 | 字段增删 |
+| B6 | 已验（部分） | 同批 | 60 秒间隔未做（D-004） |
+| B7 | 未做 | — | 见 D-005 |
+| B8 | 部分 | 同批 | 死配置已删，折叠/收窄见 D-006 |
 
 ## 5. 跨批风险
 

@@ -260,20 +260,6 @@ test('段硬顶：到 runMs 就结账，哪怕群里还在说话', () => {
   assert.ok(events.some((e) => e.kind === 'run_end' && e.endReason === 'runMs'));
 });
 
-test('段内交接次数到顶：再开口就结账', () => {
-  const { scheduler, events } = harness({
-    presence: { runMs: { min: 0, max: 0 }, checkMs: { min: 0, max: 0 }, maxExchanges: 2, waitMs: 0, observeMs: 45000 }
-  });
-  const key = 'qq:group:12';
-  scheduler.inbound(key, { tier: 'direct', reason: 'private' });
-  scheduler.spoke(key);
-  scheduler.spoke(key);
-  assert.equal(scheduler.stateOf(key).state, 'observing');
-  scheduler.spoke(key);
-  assert.equal(scheduler.stateOf(key).state, 'suspended');
-  assert.ok(events.some((e) => e.kind === 'run_end' && e.endReason === 'maxExchanges'));
-});
-
 test('段内 direct 消息只注入，不另开回合，静默截止顺延', () => {
   const { scheduler, clock, injections, opens } = harness();
   const key = 'qq:group:13';
@@ -288,26 +274,26 @@ test('段内 direct 消息只注入，不另开回合，静默截止顺延', () 
   assert.equal(scheduler.stateOf(key).observeUntil, 50000);
 });
 
-test('checkMs 静默回看：没有待办就不开回合', () => {
+test('段内静默回看：没有待办就不开回合', () => {
   const { scheduler, clock, opens, events } = harness({
-    presence: { runMs: { min: 0, max: 0 }, checkMs: { min: 10000, max: 10000 }, maxExchanges: 12, waitMs: 0, observeMs: 45000 }
+    presence: { runMs: { min: 0, max: 0 }, observeMs: 45000 }
   });
   const key = 'qq:group:14';
   scheduler.inbound(key, { tier: 'direct', reason: 'private' });
   scheduler.spoke(key);
 
-  clock.advance(10001);
+  clock.advance(30001);
   assert.equal(opens.length, 1, '没人说话就别开回合花 token');
   assert.ok(events.some((e) => e.kind === 'run_check' && e.open === false && e.pending === 0));
   assert.equal(scheduler.stateOf(key).state, 'observing');
 });
 
-test('checkMs 静默回看：真有待办才开增量回合', () => {
+test('段内静默回看：真有待办才开增量回合', () => {
   const clock = makeClock();
   const events = [];
   const opens = [];
   let busy = true;
-  const presence = { runMs: { min: 0, max: 0 }, checkMs: { min: 10000, max: 10000 }, maxExchanges: 12, waitMs: 0, observeMs: 45000 };
+  const presence = { runMs: { min: 0, max: 0 }, observeMs: 45000 };
   const scheduler = createScheduler({
     now: clock.now,
     rng: () => 0,
@@ -332,7 +318,7 @@ test('checkMs 静默回看：真有待办才开增量回合', () => {
   assert.equal(scheduler.stateOf(key).runPending, 1);
 
   busy = false;
-  clock.advance(10001);
+  clock.advance(30001);
   assert.equal(opens.length, 2, '回看到待办才开');
   assert.equal(opens[1].continuity, true);
   assert.ok(events.some((e) => e.kind === 'run_check' && e.open === true && e.pending === 1));
@@ -350,7 +336,7 @@ test('快照带段字段：段号、起点、硬顶、交接次数、上一句',
   assert.equal(snap.runStartAt, 0);
   assert.equal(snap.runCapAt, 900000);
   assert.equal(snap.runExchanges, 1);
-  assert.equal(snap.runCheckAt, 10000);
+  assert.equal(snap.runCheckAt, 30000);
   assert.equal(snap.lastLine, '我先看着，有事喊我');
   clock.advance(10);
 });
@@ -558,8 +544,8 @@ test('abort：段内那一枪被中止后回段里等，不会把会话永远卡
   assert.ok(events.some((e) => e.kind === 'abort' && e.reason === 'pace_cooldown'));
   assert.equal(opens.length, opened, 'abort 本身不再开回合');
 
-  // 下一次回看（checkMs=10000）会真的把增量回合开出来。
-  clock.advance(11_000);
+  // 下一次回看（段内回看固定 30 秒）会真的把增量回合开出来。
+  clock.advance(30_001);
   assert.equal(opens.length, opened + 1);
   assert.equal(opens.at(-1).continuity, true);
   assert.equal(scheduler.stateOf(key).state, 'busy');

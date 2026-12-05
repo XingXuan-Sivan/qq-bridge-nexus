@@ -32,7 +32,7 @@ export const KNOWN_VARIABLES = Object.freeze([
   'act.finish_name',
   'act.say',
   'act.snapshot',
-  'act.wait',
+  'act.presence',
   'act.list',
   // `act.list` 的三档细度由它自己说清（op 在哪看、要不要记参数），模板只留一个坑。
   'act.hint',

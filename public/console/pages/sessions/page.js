@@ -30,12 +30,6 @@ import {
   platformLabel,
 } from '../../js/registry.js';
 
-const MODE_LABEL = {
-  chat: '聊天模式',
-  reserved: '一代仿真',
-  reserved2: '二代仿真',
-};
-
 let activeTab = 'sessions';
 let tabs = null;
 let sessionsCache = [];
@@ -54,9 +48,17 @@ function kindPill(entry) {
   return `<span class="${cls}">${esc(conversationTypeLabel(entry.kind))}</span>`;
 }
 
-function modeCell(entry) {
-  if (!entry.mode) return '<span class="meta">—</span>';
-  return esc(MODE_LABEL[entry.mode] || entry.mode);
+function presencePill(entry) {
+  const p = entry.presence;
+  if (!p) return '';
+  const left = Math.max(0, Number(p.deadlineAt || 0) - Date.now());
+  const clock = `${Math.floor(left / 60000)}:${String(Math.floor((left % 60000) / 1000)).padStart(2, '0')}`;
+  const observing = p.purpose === 'observe';
+  const label = observing ? '观察' : '在场';
+  const tip = observing
+    ? `对话收尾前先观察，还剩 ${clock}；这段时间没人再说话就可以退场`
+    : `在场窗口，还剩 ${clock}；有人接话会把你叫回来`;
+  return `<span class="badge presence" title="${esc(tip)}">${label} ${clock}</span>`;
 }
 
 function personaCell(entry) {
@@ -100,7 +102,7 @@ function nameCell(entry) {
   const name = `<strong>${esc(entry.displayName || entry.key)}</strong>`;
   const keyLine = entry.displayName ? `<span class="meta">${esc(entry.key)}</span>` : '';
   return `<div class="session-name">${name}</div>`
-    + `<div class="session-tags">${keyLine}${platformTag}${kindPill(entry)}${ownerTag}</div>`;
+    + `<div class="session-tags">${keyLine}${platformTag}${kindPill(entry)}${ownerTag}${presencePill(entry)}</div>`;
 }
 
 /** 健康度：列表行与详情头部共用一份映射（在线 / 缺失 / 未知），还没有会话就写「未建」。 */
@@ -310,7 +312,6 @@ function renderSessions() {
     return {
       cells: [
         nameCell(entry),
-        modeCell(entry),
         accessCell(entry),
         personaCell(entry),
         agentHealthTag(entry.health, entry.sessionId),
@@ -324,7 +325,6 @@ function renderSessions() {
   box.innerHTML = dataTableHtml({
     columns: [
       { label: '会话', width: '250px' },
-      { label: '模式', width: '110px' },
       { label: '准入（被动 / 主动）', width: '180px' },
       { label: '人格', width: '160px' },
       { label: '状态', width: '80px' },
@@ -334,7 +334,7 @@ function renderSessions() {
     ],
     rows,
     pageSize: 20,
-    search: { placeholder: '搜索会话、模式或人格…' },
+    search: { placeholder: '搜索会话、类型或人格…' },
     refresh: true,
     filters: [
       {

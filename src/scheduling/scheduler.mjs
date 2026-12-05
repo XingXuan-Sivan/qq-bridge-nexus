@@ -38,6 +38,10 @@ const QUEUE_RETRY_MAX_MS = 30_000;
 // 没有就收回来——这条不变式比任何一条早退路径都可靠。
 const BUSY_LEASE_MS = 20_000;
 
+// 段内回看的节奏：固定 30 秒。它不是手感的旋钮，只是「段里没动静时多久查一次」，
+// 因此不放进预设，也不允许按平台覆盖。
+const RUN_CHECK_MS = 30_000;
+
 function emptyState(key) {
   return {
     key,
@@ -125,16 +129,10 @@ export function createScheduler(deps) {
     return st.runId > 0;
   }
 
-  function maxExchangesOf(policy) {
-    return Math.max(0, Math.trunc(Number(policy.presence?.maxExchanges) || 0));
-  }
-
   /** 段该结账了吗；返回原因或空串。 */
   function runOver(st, policy, at) {
     if (!inRun(st)) return '';
     if (st.runCapAt && at >= st.runCapAt) return 'runMs';
-    const max = maxExchangesOf(policy);
-    if (max > 0 && st.runExchanges >= max) return 'maxExchanges';
     return '';
   }
 
@@ -145,7 +143,7 @@ export function createScheduler(deps) {
     st.runStartAt = at;
     st.runCapAt = capMs ? at + capMs : 0;
     st.runExchanges = 1;
-    st.runCheckMs = spanOf(pres.checkMs);
+    st.runCheckMs = RUN_CHECK_MS;
     st.runCheckAt = st.runCheckMs ? at + st.runCheckMs : 0;
     st.runPending = 0;
     st.runEndReason = '';
@@ -589,13 +587,6 @@ export function createScheduler(deps) {
     if (line) st.lastLine = String(line).replace(/\s+/g, ' ').trim().slice(0, 160);
     st.observeStart = at;
     st.observeUntil = observeUntilFrom(st, policy, at);
-    const max = maxExchangesOf(policy);
-    if (max > 0 && st.runExchanges > max) {
-      endRun(st, 'maxExchanges', at);
-      enter(st, 'suspended', { observeUntil: 0, holdUntil: 0 });
-      note(key, { kind: 'hold_end', because: 'maxExchanges', statePath: st.statePath });
-      return st.state;
-    }
     if (st.observeUntil > at || st.runCheckAt > at || st.runCapAt > at) {
       enter(st, 'observing', { observeUntil: st.observeUntil, holdUntil: 0 });
       note(key, { kind: 'speak', runId: st.runId, exchanges: st.runExchanges, until: st.observeUntil, statePath: st.statePath });

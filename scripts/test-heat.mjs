@@ -78,11 +78,11 @@ test('策略覆盖：热时 ambient 窗口更短、补桶更快；direct 一概�
 
   const warm = effectivePolicy(policy, 'warm');
   assert.equal(warm.batching.ambient.quietMs, policy.batching.ambient.quietMs, 'warm 用默认节拍');
-  assert.equal(warm.pacing.ambient.refillMs, 450000, '8 次/小时');
+  assert.equal(warm.pacing.ambient.refillMs, 360000, '10 次/小时');
 
   const idle = effectivePolicy(policy, 'idle');
   assert.equal(idle.batching.ambient.quietMs, 8000, '安静群慢一点');
-  assert.equal(idle.pacing.ambient.refillMs, 900000, '4 次/小时');
+  assert.equal(idle.pacing.ambient.refillMs, 450000, '8 次/小时');
 });
 
 test('原策略不被就地改写', () => {

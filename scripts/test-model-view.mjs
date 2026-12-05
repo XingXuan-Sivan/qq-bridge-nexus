@@ -188,12 +188,12 @@ test('MCP validates/forwards read watermarks and turn finishing against an isola
     client = new Client({ name: 'model-view-test', version: '1.0.0' });
     await client.connect(transport);
     const listed = await client.listTools();
-    // 工具面 = 核心 7 组 + 平台自带的只读探活 status；组内动作走 op。
+    // 工具面 = 核心组 + 平台自带的只读探活 status；组内动作走 op。
     // 拍一拍/表情包是**平台动作组**，由平台适配器在桥接进程里登记，独立的平台 MCP server 不含它们。
     assert.deepEqual(listed.tools.map((tool) => tool.name).sort(),
-      ['admin', 'get_member', 'inbox_snapshot', 'poke', 'say', 'status', 'sticker', 'turn_finish']);
+      ['admin', 'get_member', 'inbox_snapshot', 'poke', 'presence', 'say', 'status', 'sticker', 'turn_finish']);
     const readSchema = listed.tools.find((tool) => tool.name === 'inbox_snapshot').inputSchema;
-    assert.deepEqual(readSchema.properties.op.enum, ['snapshot', 'wait']);
+    assert.deepEqual(readSchema.properties.op.enum, ['snapshot']);
     assert.equal(readSchema.properties.since.type, 'integer');
     assert.equal(readSchema.properties.since.minimum, 0);
     assert.equal(readSchema.properties.limit.maximum, 100);

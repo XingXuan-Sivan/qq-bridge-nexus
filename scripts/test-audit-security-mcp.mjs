@@ -134,7 +134,7 @@ test('platform server 的工具只来自 src/actions，没有任何数据库/she
   // 自己只注册一个只读探活工具；其余全部由动作声明投影出来。
   const ownTools = [...platform.matchAll(/server\.tool\(\s*'([a-z_]+)'/g)].map((match) => match[1]);
   assert.deepEqual(ownTools, ['status'], `platform.mjs 只允许自己注册 status，实际 ${ownTools.join(', ')}`);
-  assert.match(platform, /registerTools\(server, toolSpecs\(resolve\(\{ platform: platformId, cfg \}\)\)\)/,
+  assert.match(platform, /registerTools\(server, toolSpecs\(resolve\(\{ platform: platformId, cfg, declared: declaredWithPreset\(platformId\) \}\)\)\)/,
     '工具面必须来自注册表投影');
   assert.match(platform, /import \{ reportDeclaredIssues, resolve \} from '\.\.\/actions\/registry\.mjs';/);
   assert.match(platform, /import \{ registerTools, toolSpecs \} from '\.\.\/actions\/project\.mjs';/);
@@ -160,7 +160,10 @@ test('platform.yml 的能力位与动作声明互相覆盖（没有永远 unsupp
   assert.ok(required.size >= 20, `动作声明至少用掉 20 个能力位，实际 ${required.size}`);
 
   // 正向：声明用到的能力位，平台必须先声明 —— 否则该 op 永远 unsupported。
+  // `presence` 由预设派生（`presence.requestMs > 0` 时由 actionResolved 合成），不是 platform.yml 声明的。
+  const derived = new Set(['presence']);
   for (const flag of required) {
+    if (derived.has(flag)) continue;
     assert.ok(declared.flags.has(flag),
       `动作声明用到能力位 ${flag}，但 platform.yml 的 actions.supports 没声明它（该 op 会永远 unsupported）`);
   }
@@ -175,8 +178,10 @@ test('platform.yml 的能力位与动作声明互相覆盖（没有永远 unsupp
   assert.ok(declared.reactions.length > 0, '平台要声明自己的反应种类（say 的 reactions 参数靠它）');
 
   // 结论落到行为上：当前平台没有任何一个 op 落在 unsupported。
+  // `presence` 组由预设派生，静态 `resolve()` 看不到派生位，这里跳过。
   const resolved = resolve({ platform: ACTIVE_PLATFORM });
   for (const group of resolved.groups) {
+    if (group.key === 'presence') continue;
     for (const op of group.ops) {
       assert.notEqual(op.state, 'unsupported', `${group.key}.${op.op} 在 ${ACTIVE_PLATFORM} 上 unsupported：${op.why}`);
     }

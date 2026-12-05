@@ -3205,10 +3205,11 @@ function pluginSessionKey(entry) {
 
   // 唤醒正文的前导段（context）：当前时间。它也是注入块（context 档案），
   // 这样「提示词由哪些段组成」只有一张表，控制台能逐块关掉/限额。
-  function contextParts() {
+  // 块读 ctx 里的 nowText 与 key：context 档案上的记忆类块按会话取缓存，缺 key 就永远是空串。
+  function contextParts(key) {
     const now = new Date();
     const nowText = nowLine(now.toLocaleString('zh-CN', { hour12: false }), Intl.DateTimeFormat().resolvedOptions().timeZone);
-    return corePromptBlocks.renderProfileSync('context', { nowText }).parts;
+    return corePromptBlocks.renderProfileSync('context', { nowText, key }).parts;
   }
 
   {
@@ -13780,7 +13781,7 @@ function pluginSessionKey(entry) {
           wakeParts.push({ tag: 'notice', text: schedulingNotice.trimEnd(), priority: 500, contributors: [{ id: 'core-scheduling', owner: 'core' }] });
         }
       }
-      wakeParts.push(...contextParts(blockPlan));
+      wakeParts.push(...contextParts(key));
     }
     const mediaRefs = Array.isArray(opts.media) && opts.media.length > 0 ? opts.media : wakeMediaRefs(key, wakeSnapshot);
     const media = await mediaPartsFor(key, mediaRefs, { directed: !isGroupKey(key) || isDirectReason(opts.wakeReason) });
@@ -15157,7 +15158,7 @@ function pluginSessionKey(entry) {
     const wakeCtx = wakePromptCtx(key, reason, previewBlockPlan(key));
     let ctx;
     if (profile === 'context') {
-      ctx = { nowText: nowLine(new Date().toLocaleString('zh-CN', { hour12: false }), Intl.DateTimeFormat().resolvedOptions().timeZone) };
+      ctx = { nowText: nowLine(new Date().toLocaleString('zh-CN', { hour12: false }), Intl.DateTimeFormat().resolvedOptions().timeZone), key };
     } else if (profile === 'continuity') {
       // 续期正文也是块；预览用空窗口，只关心「哪些块会跟着出现」。
       ctx = { ...wakeCtx, continuityText: continuityPromptV2(key, { lastLine: '', exchanges: 0 }).text };

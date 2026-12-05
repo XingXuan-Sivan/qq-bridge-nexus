@@ -168,7 +168,7 @@
 | [人际连续性：跨群认人、人物记忆、入群感知、跨群协作](<guides/CONTINUITY.md>) | 代码：src/social/people.js（人物库）· src/social/memory-policy.js（可见性过滤）· | 2026-12-01 |
 | [控制中心（v0.4.0）：一个网页管理桥接、接口平台与 SnowLuma](<guides/CONTROL_CENTER.md>) | 页面布局已更新（v1.0.0 起）：顶部有两个大标签「桥接」「接口平台」，切换只改变显示，不会启动、停止或重连任何模块； | 2026-12-06 |
 | [DSH 0.2.0 适配改动记录](<guides/DSH_020_ADAPTATION.md>) | 现象 / 为什么必须改 / 证据 / 怎么验证。 | 2026-12-01 |
-| [DSH_DEPLOYMENT.md —— 给部署 agent 的完整部署说明](<guides/DSH_DEPLOYMENT.md>) | 约定：每一步都写明「在哪个目录执行 / 前置条件 / 预期结果」。 | 2026-12-01 |
+| [DSH_DEPLOYMENT.md —— 给部署 agent 的完整部署说明](<guides/DSH_DEPLOYMENT.md>) | 约定：每一步都写明「在哪个目录执行 / 前置条件 / 预期结果」。 | 2026-12-06 |
 | [DSH 端安装说明](<guides/DSH_SETUP.md>) | qq-bridge 仓库本身包含桥接、控制台和插件，但 DSH 端的一份 agent preset（bridge）以及 MCP 挂载 不在仓库根目录，需要通… | 2026-12-01 |
 | [发布前隐私检查](<guides/PRIVACY.md>) | 这个项目在一台真实机器上运行过，工作树里天然散落着真实 QQ 号、群号、本机绝对路径、 | 2026-11-13 |
 | [注入块规范](<guides/PROMPT_BLOCKS.md>) | 设计依据：../design/PROMPT_BLOCK_LAYOUT.md。 | 2026-12-05 |

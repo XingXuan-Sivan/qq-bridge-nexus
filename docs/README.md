@@ -171,6 +171,7 @@
 | [DSH_DEPLOYMENT.md —— 给部署 agent 的完整部署说明](<guides/DSH_DEPLOYMENT.md>) | 约定：每一步都写明「在哪个目录执行 / 前置条件 / 预期结果」。 | 2026-12-01 |
 | [DSH 端安装说明](<guides/DSH_SETUP.md>) | qq-bridge 仓库本身包含桥接、控制台和插件，但 DSH 端的一份 agent preset（bridge）以及 MCP 挂载 不在仓库根目录，需要通… | 2026-12-01 |
 | [发布前隐私检查](<guides/PRIVACY.md>) | 这个项目在一台真实机器上运行过，工作树里天然散落着真实 QQ 号、群号、本机绝对路径、 | 2026-11-13 |
+| [注入块规范](<guides/PROMPT_BLOCKS.md>) | 设计依据：../design/PROMPT_BLOCK_LAYOUT.md。 | 2026-12-05 |
 | [定时任务](<guides/SCHEDULER.md>) | 按时区和规则到点发消息，或者到点叫 AI 来说。 | 2026-12-01 |
 | [安全基线与威胁模型](<guides/SECURITY_BASELINE.md>) | 本文把项目里已经实现的安全边界、已知的残余风险、以及每次发布必须回归的 | 2026-12-02 |
 | [定时静默](<guides/SILENCE.md>) | 运行总览 →「静默开关」卡片里的「定时静默」：按时间段自动让 AI 停下来，用来避开高峰价、省 token。 | 2026-12-01 |
@@ -236,6 +237,7 @@
 
 | 文档 | 说明 | 更新 |
 | --- | --- | --- |
+| [注入块布局设计：标签即目录](<design/PROMPT_BLOCK_LAYOUT.md>) | 一句话：注入块里的 <tag> 不是装饰，它就是目录与标题——人和模型扫一眼标签就知道注入了什么、各自什么用途、来自谁。 | 2026-12-05 |
 | [提示词体系重构 · 执行计划](<design/PROMPT_STRUCTURE_PLAN.md>) | 设计：PROMPT_STRUCTURE.md　规格：PROMPT_STRUCTURE_SPEC.md | 2026-12-01 |
 | [提示词体系 · 实施规格](<design/PROMPT_STRUCTURE_SPEC.md>) | 上游：PROMPT_STRUCTURE.md（设计与理由）。 | 2026-12-01 |
 

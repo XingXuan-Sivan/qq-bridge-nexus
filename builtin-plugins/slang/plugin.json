@@ -28,7 +28,7 @@
   },
   "prompt": {
     "blocks": [
-      { "id": "slang", "tag": "memory", "priority": 110, "timing": "on-change", "profiles": ["context"], "maxChars": 20000 }
+      { "id": "slang", "tag": "plugin", "priority": 110, "timing": "on-change", "profiles": ["context"], "maxChars": 20000 }
     ]
   },
   "actions": {

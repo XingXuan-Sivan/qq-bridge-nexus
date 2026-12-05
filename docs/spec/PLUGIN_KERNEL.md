@@ -124,6 +124,7 @@ builtin-plugins/<id>/          # 或 plugins/<id>/
 - 身份与环境：`ctx.id` / `ctx.version` / `ctx.log` / `ctx.config`（深冻结）/ `ctx.now` / `ctx.random`。
 - 内容面：`ctx.prompt`、`ctx.persona`、`ctx.memory`、`ctx.commands`、`ctx.scheduler`、`ctx.adapters`、`ctx.transport`、`ctx.agentPlatforms`、`ctx.actions`、`ctx.agent`。
 - 插件提示词块进的是宿主同一个注册表（`deps.promptBlocks`）：控制台「注入块」页能看到、唤醒时才会真的渲染。
+- 块归属：插件自有内容**必须注册自己的块**（`tag` 省略时默认兜底类别 `<plugin>`，装配器按插件分别成段、不与别的插件合并），**不得占用内置类别来省事**——把插件私有数据塞进 `<memory>` / `<style>` / `<situation>` 会稀释该类别本来的语义，模型读到的是掺了某插件专属数据的通用段落。只有内容确实属于该类别时才复用，例如提醒与通知走 `<notice>`、环境与在场信息走 `<situation>`、真正的长期记忆走 `<memory>`；判断标准是「别的主语也会产出同类内容」，不是「放在这里比较方便」。
 - 出站：`ctx.message.send(key, payload, options)` —— `payload` 只接受字符串、单个段或段数组；准入、段校验、降级、`onOutbound` 在内核里做完才发出去。
 - 网络：`ctx.http.requestJson(url, options)` —— 只允许 http(s)，拒链路本地与云元数据地址，超时 200–10000 ms，响应体上限 256 KiB，`304` 返回 `{ status: 304, etag, json: null }`。
 - 页面接口：`ctx.console.route({ method, path, handler })` —— `path` 以 `/` 开头，挂在 `/plugin-api/<id><path>`；`handler({ query, body, headers })` 返回 `{ json }` / `{ text }` / `{ status }`。

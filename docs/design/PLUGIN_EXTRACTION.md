@@ -152,7 +152,7 @@ ctx.actions.register({
 ### 6.2 `slang`（内置）
 
 - 权限：`state:store`、`prompt:provide`、`action:register`、`agent:ask`、`console:page`。
-- 块：`slang`，tag `memory`、priority 110、`timing:'on-change'`、`profiles:['context']`。
+- 块：`slang`，tag `plugin`、priority 110、`timing:'on-change'`、`profiles:['context']`。
 - 工具：group `slang`，2 个 op（`slang_query`/`slang_submit`），实现直接读词库，不再走 `/api/socialV2/slang/*`。
 - 学习：`onInbound` 收集窗口（payload 与现在 `feedSlangWindow` 同一份文本）+ 冷却 + `ctx.agent.ask()` 提炼；`onBeforeWake` 预热；`onShutdown` 落盘。
 - 页面：词库管理页迁移，`/api/slang*` → `/plugin-api/slang/*`。

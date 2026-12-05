@@ -184,7 +184,9 @@ export async function activate(ctx) {
   ctx.prompt.registerBlock({
     id: 'slang',
     label: '群聊黑话',
-    tag: 'memory',
+    // 插件自有知识进兜底类别 <plugin>，不占用系统记忆块：同一类别里混入别的插件内容，
+    // 会把「我记得什么」这条通用段落稀释成插件专属数据。
+    tag: 'plugin',
     timing: 'on-change',
     priority: 110,
     profiles: ['context'],

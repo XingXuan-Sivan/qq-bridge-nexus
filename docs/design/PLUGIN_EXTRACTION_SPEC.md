@@ -173,7 +173,7 @@ const info = ctx.agent.info(key); // { sessionId, preset, workspace } | null
 
 **目录**：`builtin-plugins/slang/`：`plugin.json`、`index.mjs`、`learn.mjs`（`src/slang-learner.js` 迁入并自包含）、`console/{index.html,page.css,page.js}`、`GUIDE.md`、`icon.svg`。
 
-**清单**：`permissions: ["state:store","prompt:provide","action:register","console:page","agent:ask"]`，`hooks: ["onInbound"]`，`prompt.blocks: [{id:"slang", tag:"memory", priority:110, timing:"on-change", profiles:["context"], maxChars:20000}]`，`actions: {key:"slang_tools", ops:[slang_query, slang_submit]}`，`ui.menus: [{label:"黑话词库", group:"chat", order:8100, icon:"◈"}]`。
+**清单**：`permissions: ["state:store","prompt:provide","action:register","console:page","agent:ask"]`，`hooks: ["onInbound"]`，`prompt.blocks: [{id:"slang", tag:"plugin", priority:110, timing:"on-change", profiles:["context"], maxChars:20000}]`，`actions: {key:"slang_tools", ops:[slang_query, slang_submit]}`，`ui.menus: [{label:"黑话词库", group:"chat", order:8100, icon:"◈"}]`。
 
 **配置（`configSchema`）**：`injectMax`（1–30，默认 8）、`extractMinMessages`（默认 10）、`extractCooldownMs`（默认 300000）、`autoResearch`（默认 true）、`inferenceThresholds`（数组）、`maxEntries`（默认 2000）。
 
@@ -234,7 +234,7 @@ const info = ctx.agent.info(key); // { sessionId, preset, workspace } | null
 
 ## 8 提示词与台账
 
-- 块 id 由 `core-memory`/`core-slang` 改为 `memory-local`/`slang`，`tag` 与 priority 不变；台账（`prompt-fold.mjs` 的 `assets[name]`）按块名记账，改名后旧记录自然失效，不需要迁移。
+- 块 id 由 `core-memory`/`core-slang` 改为 `memory-local`/`slang`，priority 不变；`tag` 按内容归属定：`memory-local` 仍是 `memory`（它确实是记忆），`slang` 是 `plugin`（黑话表不占记忆类别）；台账（`prompt-fold.mjs` 的 `assets[name]`）按块名记账，改名后旧记录自然失效，不需要迁移。
 - 需同批更新的测试：`test-prompt-golden.mjs`、`test-prompt-fold.mjs`、`test-core-prompt-blocks.mjs`、`test-prompt-assembly.mjs`、`test-prompt-registry.mjs`。
 - `test-plugin-kernel.mjs` 加「插件块进入 renderProfileSync」的断言。
 

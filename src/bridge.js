@@ -9471,6 +9471,8 @@ function pluginSessionKey(entry) {
             actualReplyToMessageId = resolved.messageId;
             noteOutboundQuote(key, 'kept');
           }
+          // 引用与 @ 二选一：同时给时保留引用、静默丢弃 @。
+          const effectiveAtUserId = quotedInfo && atUserId ? null : atUserId;
           const handle = `out_${now.toString(36)}_${crypto.randomBytes(4).toString('hex')}`;
           // 先把方案拆成「一步一次平台调用」：会话链按顺序执行，平台链只管速率。
           const steps = planned.items.map((item, index) => ({
@@ -9479,7 +9481,7 @@ function pluginSessionKey(entry) {
             delayMs: item.delayMs,
             segments: [{ type: 'text', data: { text: item.text } }],
             // 只有第一条挂引用/@：每条都引用会变成刷屏。
-            ...(index === 0 ? { replyToMessageId: actualReplyToMessageId, atUserId } : {}),
+            ...(index === 0 ? { replyToMessageId: actualReplyToMessageId, atUserId: effectiveAtUserId } : {}),
             audit: false,
           }));
           if (media) {
@@ -9493,7 +9495,7 @@ function pluginSessionKey(entry) {
               // 归一/内联（读文件、base64）只拖这个会话，不占平台的发送窗口。
               prepare: () => prepareOutboundSegments(key, [{ type: mediaType, data }], {
                 replyToMessageId: actualReplyToMessageId,
-                atUserId,
+                atUserId: effectiveAtUserId,
               }),
               run: ({ prepared }) => sendPreparedSegments(key, prepared, { timeoutMs: 60000 }),
             });

@@ -28,7 +28,7 @@ export default {
         messages: z.union([z.string(), z.array(z.string()).min(1)])
           .describe('要分条说的话：字符串=一条，数组=多条；每条要读起来完整'),
         replyTo: z.union([z.number(), z.string()]).optional().describe('要引用/回复的消息 id（非零整数，可为负数）'),
-        mention: z.union([z.number(), z.string()]).optional().describe('要 @ 的群成员 用户 id（群聊）'),
+        mention: z.union([z.number(), z.string()]).optional().describe('要 @ 的群成员 用户 id（群聊）；与 replyTo 二选一'),
         media: media.optional().describe('媒体段：type + path 或 url，可选 name；表情不走这里'),
         reactions: z.array(z.string()).max(3).optional().describe('顺手动作，形如 <种类>:<参数>；种类见本平台声明的反应')
       },

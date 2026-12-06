@@ -224,6 +224,7 @@ import { clearAcknowledgedOverflow, noteOverflow } from './scheduling/cursor.mjs
 import { tierOf, semanticWakeReason } from './scheduling/policy.mjs';
 import { toEnginePolicy, schedulingToFlat, schedulingFieldSpecs, presetOfScheduling, SCHEDULING_PRESET_CHOICES, SCHEDULING_PRESETS, SCHEDULING_PRESET_VALUES, behaviorSchedulingSpecs, behaviorSchedulingValues, schedulingPatchFromFlat, resolveSchedulingConfig, quoteAllowedFor, quoteDropReasonFor } from './scheduling/config.mjs';
 import { createScheduler as createWakeScheduler } from './scheduling/scheduler.mjs';
+import { decideSend, sendClassOfWakeReason } from './scheduling/send-limit.mjs';
 import { heatOf, effectivePolicy, bucketTierOf, shouldInjectAmbient } from './scheduling/heat.mjs';
 // 多管理员名单与能力判定（纯函数；owner 独占项不放进 ADMIN_CAPS）。
 import { actorForAddress, addressKey, normalizeAdmins, normalizeOwner } from './admin/admins.mjs';
@@ -4752,29 +4753,95 @@ function pluginSessionKey(entry) {
     }
   }
 
-  // ── 二代发言上限被触发：记下来给控制台看，并在日志里说清楚去哪调 ─────────────────────
-  // 背景（用户反馈）：被限流后只看到 AI 不说话，不知道是发言上限拦的，也不知道在哪改。
-  const sendLimitHits = []; // { at, key, recentMinute, recentHour, maxPerMinute, maxPerHour }，最多留 50 条
-  const sendLimitLoggedAt = new Map(); // key -> 上次写日志的时间（同一会话 5 分钟内只记一次日志）
-  function noteSendLimitedV2(key, info) {
+  // ── 发言额度：账号级窗口 + 命中统计 ───────────────────────────────────────────
+  // 一批算一格：一次发送调用（拆几条气泡、带不带媒体与动作）只占一格。窗口按平台账号算，
+  // 多会话共享同一份计数；统计落盘，重启后控制台仍看得到最近 24 小时被拦过几次。
+  const SEND_LIMIT_HITS_FILE = path.join(STATE_DIR, 'send-limit-hits.json');
+  const sendWindows = new Map(); // platformId -> [{ at, klass }]
+  const sendLimitLoggedAt = new Map(); // key -> 上次写日志的时间（同一会话 5 分钟内只记一次）
+  let sendLimitHits = loadSendLimitHits();
+  let sendLimitDirty = false;
+  let sendLimitFlushTimer = null;
+
+  function platformIdOfKey(key) {
+    return String(key ?? '').split(':')[0] || '';
+  }
+  /** 该平台的最近一小时窗口（顺手裁掉过期条目）。 */
+  function sendWindowOf(platformId) {
     const now = Date.now();
-    sendLimitHits.push({ at: now, key, ...info });
-    if (sendLimitHits.length > 50) sendLimitHits.splice(0, sendLimitHits.length - 50);
+    const trimmed = (sendWindows.get(platformId) ?? []).filter((item) => now - item.at < 3_600_000);
+    sendWindows.set(platformId, trimmed);
+    return trimmed;
+  }
+  function noteSendBatch(platformId, klass, at) {
+    const list = sendWindowOf(platformId);
+    list.push({ at, klass });
+    sendWindows.set(platformId, list);
+  }
+  /** 撤掉刚占的那一格（发送在真正落地前失败时回滚）。 */
+  function releaseSendBatch(platformId, at) {
+    const list = sendWindowOf(platformId);
+    const index = list.findIndex((item) => item.at === at);
+    if (index >= 0) list.splice(index, 1);
+    sendWindows.set(platformId, list);
+  }
+  function loadSendLimitHits() {
+    try {
+      const raw = JSON.parse(fs.readFileSync(SEND_LIMIT_HITS_FILE, 'utf8'));
+      const since = Date.now() - 24 * 3600_000;
+      return (Array.isArray(raw) ? raw : []).filter((item) => Number(item?.at ?? 0) >= since).slice(-200);
+    } catch {
+      return [];
+    }
+  }
+  function persistSendLimitHits() {
+    if (!sendLimitDirty) return;
+    sendLimitDirty = false;
+    try {
+      fs.mkdirSync(STATE_DIR, { recursive: true });
+      fs.writeFileSync(SEND_LIMIT_HITS_FILE, JSON.stringify(sendLimitHits.slice(-200)), 'utf8');
+    } catch (error) {
+      log(`[wake] 保存发言额度统计失败：${error?.message ?? error}`);
+    }
+  }
+  function schedulePersistSendLimitHits() {
+    sendLimitDirty = true;
+    if (sendLimitFlushTimer) return;
+    sendLimitFlushTimer = setTimeout(() => {
+      sendLimitFlushTimer = null;
+      persistSendLimitHits();
+    }, 1000);
+    sendLimitFlushTimer.unref?.();
+  }
+  /** 被额度拦下：记一笔、按会话 5 分钟去重写日志，并按原因给出能照做的提示。 */
+  function noteSendLimitedV2(key, decision) {
+    const now = Date.now();
+    const platform = platformIdOfKey(key);
+    sendLimitHits.push({ at: now, platform, key, code: decision.code });
+    if (sendLimitHits.length > 200) sendLimitHits.splice(0, sendLimitHits.length - 200);
+    schedulePersistSendLimitHits();
+    const limits = sendLimitV2();
+    const why = decision.code === 'proactive'
+      ? `主动开口每小时最多 ${limits.proactivePerHour} 次`
+      : decision.code === 'burst'
+        ? `每分钟最多 ${limits.sendPerMinute} 批`
+        : '总额度用满了';
     if (now - (sendLimitLoggedAt.get(key) ?? 0) > 5 * 60_000) {
       sendLimitLoggedAt.set(key, now);
-      const which = info.maxPerMinute > 0 && info.recentMinute >= info.maxPerMinute ? `每分钟最多 ${info.maxPerMinute} 条` : `每小时最多 ${info.maxPerHour} 条`;
-      log(`[wake] ${key} 发言达到上限（${which}），AI 这次没发出去；可在控制台「二代仿真 → 发送限制」里调`);
-      appendActivity(`${key} 发言达到上限（${which}），这次没发出去`);
+      log(`[wake] ${key} 发言达到上限（${why}），AI 这次没发出去；可在控制台「平台详情 → 调度机制 → 额度」里调`);
+      appendActivity(`${key} 发言达到上限（${why}），这次没发出去`);
     }
-    return '发送频率超限，请稍后再试（这是桥接的发言上限，不是 QQ 的限制；过一会儿再发，或者少分几条）';
+    if (decision.code === 'proactive') return '主动开口的额度用完了：这一小时里自己开的话题已经够多，等有人找你再说';
+    if (decision.code === 'burst') return '一分钟内发得太密了，等几秒再发';
+    return '发送额度用满了，过一会儿再发';
   }
-  /** 最近 24 小时被发言上限拦下的情况（控制台用）。 */
-  function sendLimitSummaryV2() {
+  /** 某个平台最近 24 小时被拦的情况（控制台「额度」卡用）。 */
+  function sendLimitStatsOf(platformId) {
     const since = Date.now() - 24 * 3600_000;
-    const hits = sendLimitHits.filter((x) => x.at >= since);
+    const hits = sendLimitHits.filter((item) => item.at >= since && item.platform === platformId);
     if (!hits.length) return null;
     const last = hits.at(-1);
-    return { count: hits.length, lastAt: last.at, lastKey: last.key, keys: [...new Set(hits.map((x) => x.key))].length };
+    return { count: hits.length, keys: new Set(hits.map((item) => item.key)).size, lastAt: last.at, lastKey: last.key };
   }
 
   // ── 上下文太长时自动压缩（逻辑在 src/auto-compact.js）────────────────────────────────
@@ -6077,7 +6144,6 @@ function pluginSessionKey(entry) {
             pendingApprovals: ext.approvals.list({ state: 'pending' }).length,
             role: rs.role ?? null,
             roleMode: rs.mode ?? 'active',
-            sendLimit: sendLimitSummaryV2(),
             silence: (() => {
               if (rs.mode === 'silent') return { source: 'manual' };
               const w = silence.current();
@@ -7276,13 +7342,21 @@ function pluginSessionKey(entry) {
         if (platformSchedulingRoute) {
           const schedulingPlatform = platformSchedulingRoute[1];
           const readScheduling = () => readPlatformScheduling({ root: PLATFORMS_ROOT, id: schedulingPlatform });
+          // 「额度」这一组加一句最近 24 小时的拦截统计：位置就在用户要调的字段旁边。
+          const withSendLimitHint = (items, platformId) => {
+            const stats = sendLimitStatsOf(platformId);
+            const hint = stats
+              ? `最近 24 小时被拦 ${stats.count} 次（${stats.keys} 个会话；最近一次 ${new Date(stats.lastAt).toTimeString().slice(0, 8)}，${stats.lastKey}）。`
+              : '最近 24 小时没有被拦过。';
+            return items.map((item) => (item?.type === 'section' && item.label === '额度' ? { ...item, hint: item.hint ? `${item.hint} ${hint}` : hint } : item));
+          };
           const schedulingView = (read) => ({
             ok: true,
             preset: read.preset,
             effectivePreset: presetOfScheduling(read.config),
             presets: SCHEDULING_PRESET_CHOICES,
             values: schedulingToFlat(read.config),
-            spec: schedulingFieldSpecs(read.config, { preset: read.preset }),
+            spec: withSendLimitHint(schedulingFieldSpecs(read.config, { preset: read.preset }), schedulingPlatform),
             capabilities: read.capabilities,
             problems: read.problems,
           });
@@ -7302,7 +7376,7 @@ function pluginSessionKey(entry) {
                   effectivePreset: preview,
                   presets: SCHEDULING_PRESET_CHOICES,
                   values: schedulingToFlat(SCHEDULING_PRESET_VALUES[preview]),
-                  spec: schedulingFieldSpecs(SCHEDULING_PRESET_VALUES[preview], { preset: preview }),
+                  spec: withSendLimitHint(schedulingFieldSpecs(SCHEDULING_PRESET_VALUES[preview], { preset: preview }), schedulingPlatform),
                   capabilities: read.capabilities,
                   problems: [],
                 });
@@ -9524,31 +9598,22 @@ function pluginSessionKey(entry) {
           if (planned.merges.length) noteSplitMergesV2(key, planned.merges);
           const st = getSocialV2State(key);
           const now = Date.now();
-          // 文本、媒体、顺手动作各自要占一次发送额度：先按总槽位预占，再解析引用，
-          // 避免未限流的引用查询打爆 OneBot，也避免并发请求绕过限频。
-          const slots = planned.items.length + (media ? 1 : 0) + reactions.length;
-          const { maxSendPerMinute: maxPerMinute, maxSendPerHour: maxPerHour } = sendLimitV2();
-          const recentMinute = (st.sendTimes || []).filter((t) => now - t < 60000).length;
-          const recentHour = (st.sendTimes || []).filter((t) => now - t < 3600000).length;
-          if ((maxPerMinute > 0 && recentMinute + slots > maxPerMinute) || (maxPerHour > 0 && recentHour + slots > maxPerHour)) {
-            sendJson({ ok: false, error: noteSendLimitedV2(key, { recentMinute, recentHour, maxPerMinute, maxPerHour }) }, 429);
+          // 一批算一格：先占额度再解析引用，避免未限流的引用查询打爆 OneBot，也避免并发请求绕过限频。
+          const platformId = platformIdOfKey(key);
+          const batchClass = sendClassOfWakeReason(st.lastWakeReason);
+          const decision = decideSend({ window: sendWindowOf(platformId), now, klass: batchClass, limits: sendLimitV2() });
+          if (!decision.ok) {
+            sendJson({ ok: false, error: noteSendLimitedV2(key, decision) }, 429);
             return;
           }
-          for (let i = 0; i < slots; i++) st.sendTimes.push(now);
-          if (st.sendTimes.length > 500) st.sendTimes = st.sendTimes.slice(-500);
-          const releaseSlots = (count) => {
-            for (let i = 0; i < count; i++) {
-              const idx = st.sendTimes.indexOf(now);
-              if (idx >= 0) st.sendTimes.splice(idx, 1);
-            }
-            if (st.sendTimes.length > 500) st.sendTimes = st.sendTimes.slice(-500);
-            saveSocialV2State();
-          };
+          noteSendBatch(platformId, batchClass, now);
+          if (decision.extraGapMs > 0) await sleep(decision.extraGapMs);
+          const releaseSlot = () => releaseSendBatch(platformId, now);
           let quotedInfo = null;
           let actualReplyToMessageId = droppedQuote ? undefined : replyToMessageId;          if (actualReplyToMessageId !== undefined && actualReplyToMessageId !== null && String(actualReplyToMessageId).trim() !== '') {
             const resolved = await resolveReplyTargetV2(st, kind, id, String(actualReplyToMessageId).trim());
             if (!resolved) {
-              releaseSlots(slots);
+              releaseSlot();
               sendJson({ ok: false, error: '无法解析被引用消息，请确认 message id 正确且属于当前会话（可用 inbox_snapshot（op=snapshot） 查看）' }, 400);
               return;
             }
@@ -9697,15 +9762,15 @@ function pluginSessionKey(entry) {
           }
           const st = getSocialV2State(key);
           const now = Date.now();
-          const { maxSendPerMinute: maxPerMinute, maxSendPerHour: maxPerHour } = sendLimitV2();
-          const recentMinute = (st.sendTimes || []).filter((t) => now - t < 60000).length;
-          const recentHour = (st.sendTimes || []).filter((t) => now - t < 3600000).length;
-          if ((maxPerMinute > 0 && recentMinute + 1 > maxPerMinute) || (maxPerHour > 0 && recentHour + 1 > maxPerHour)) {
-            sendJson({ ok: false, error: noteSendLimitedV2(key, { recentMinute, recentHour, maxPerMinute, maxPerHour }) }, 429);
+          const pokePlatform = platformIdOfKey(key);
+          const pokeClass = sendClassOfWakeReason(st.lastWakeReason);
+          const pokeDecision = decideSend({ window: sendWindowOf(pokePlatform), now, klass: pokeClass, limits: sendLimitV2() });
+          if (!pokeDecision.ok) {
+            sendJson({ ok: false, error: noteSendLimitedV2(key, pokeDecision) }, 429);
             return;
           }
-          st.sendTimes.push(now);
-          if (st.sendTimes.length > 500) st.sendTimes = st.sendTimes.slice(-500);
+          noteSendBatch(pokePlatform, pokeClass, now);
+          if (pokeDecision.extraGapMs > 0) await sleep(pokeDecision.extraGapMs);
           // 成员校验是异步的（要问 OneBot）；期间操作者可能切模式/改白名单/开静默。
           // 拍一拍此前完全没有发送守卫，这里补上：真正发之前再确认一次。
           const sendGuard = captureSendGuard(key);
@@ -11021,17 +11086,16 @@ function pluginSessionKey(entry) {
           // 且部分成功的已发消息不会被记进 recentMessages。
           const st = getSocialV2State(key);
           const now = Date.now();
-          const wantedSlots = message || segments ? 1 : 0;
           try {
-            const { maxSendPerMinute: maxPerMinute, maxSendPerHour: maxPerHour } = sendLimitV2();
-            const recentMinute = (st.sendTimes || []).filter((t) => now - t < 60000).length;
-            const recentHour = (st.sendTimes || []).filter((t) => now - t < 3600000).length;
-            if ((maxPerMinute > 0 && recentMinute + wantedSlots > maxPerMinute) || (maxPerHour > 0 && recentHour + wantedSlots > maxPerHour)) {
-              sendJson({ ok: false, error: noteSendLimitedV2(key, { recentMinute, recentHour, maxPerMinute, maxPerHour }) }, 429);
+            const sendPlatform = platformIdOfKey(key);
+            const sendClass = sendClassOfWakeReason(st.lastWakeReason);
+            const sendDecision = decideSend({ window: sendWindowOf(sendPlatform), now, klass: sendClass, limits: sendLimitV2() });
+            if (!sendDecision.ok) {
+              sendJson({ ok: false, error: noteSendLimitedV2(key, sendDecision) }, 429);
               return;
             }
-            st.sendTimes.push(now);
-            if (st.sendTimes.length > 500) st.sendTimes = st.sendTimes.slice(-500);
+            noteSendBatch(sendPlatform, sendClass, now);
+            if (sendDecision.extraGapMs > 0) await sleep(sendDecision.extraGapMs);
             let sentMessages = [];
             if (segments) {
               const delivered = await deliverSegments(key, segments, {
@@ -12554,12 +12618,12 @@ function pluginSessionKey(entry) {
   function triggerEventsV2() { return schedulingPolicyV2().trigger.events; }
   function wakeLeaseV2() { return schedulingPolicyV2().wake; }
 
-  /** 账号级发言上限（每分钟 / 每小时；0 = 不限）。现在归平台调度段的 budget。 */
+  /** 发言额度：每分钟批数与主动开口的小时上限（0 = 不限）。归平台调度段的 budget。 */
   function sendLimitV2() {
     const budget = schedulingPolicyV2().budget ?? {};
     return {
-      maxSendPerMinute: Math.max(0, Math.round(Number(budget.sendPerMinute) || 0)),
-      maxSendPerHour: Math.max(0, Math.round(Number(budget.sendPerHour) || 0)),
+      sendPerMinute: Math.max(0, Math.round(Number(budget.sendPerMinute) || 0)),
+      proactivePerHour: Math.max(0, Math.round(Number(budget.proactivePerHour) || 0)),
     };
   }
 

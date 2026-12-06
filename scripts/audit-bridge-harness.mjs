@@ -207,6 +207,7 @@ import * as schedulingPolicy from '../src/scheduling/policy.mjs';
 import * as schedulingDispatcher from '../src/scheduling/dispatcher.mjs';
 import * as schedulingHeat from '../src/scheduling/heat.mjs';
 import * as wakeSchedulerModule from '../src/scheduling/scheduler.mjs';
+import * as schedulingSendLimit from '../src/scheduling/send-limit.mjs';
 // 入站报文 → 统一事件：夹具按 OneBot 报文写用例，翻译与校验走的就是适配器与管线的同一套实现。
 import { oneBotToUnified } from '../src/user-side/adapters/qq/inbound.mjs';
 import { validateUnifiedEvent } from '../src/user-side/event.mjs';
@@ -513,7 +514,7 @@ export async function bridgeHarness({ config = {}, savedState, files = {}, globa
     writeRoleStateFull,
     learnerWaiters,
     tokenMiss, rotateAgentTokenV2, foldLedger, stickerBlockTextV2,
-    sessionLastInput, maybeAutoCompact, compactConversation, compactAttemptAt, recordSessionUsage, noteCompaction, noteAgentCompactionEvent, noteSendLimitedV2, sendLimitSummaryV2, runBackfill, scheduleBackfill, backfillNotices, seenMsgIds, backfillUnfinished, upstreamGap, noteUpstreamPacket,
+    sessionLastInput, maybeAutoCompact, compactConversation, compactAttemptAt, recordSessionUsage, noteCompaction, noteAgentCompactionEvent, noteSendLimitedV2, sendLimitStatsOf, runBackfill, scheduleBackfill, backfillNotices, seenMsgIds, backfillUnfinished, upstreamGap, noteUpstreamPacket,
     getStickerDescriberSessionId() { return stickerDescriberSessionId; },
     getStickerEntries() { return activeStickerBehavior()?.entries?.() ?? []; },
     get stickerDescribeJob() { return activeStickerBehavior()?.describeJob ?? { running: false }; },
@@ -642,6 +643,7 @@ export async function bridgeHarness({ config = {}, savedState, files = {}, globa
     ...noticeIdentity,
     ...schedulingBatching,
     ...schedulingPacing,
+    ...schedulingSendLimit,
     ...schedulingCursor,
     ...schedulingPolicy,
     ...schedulingDispatcher,

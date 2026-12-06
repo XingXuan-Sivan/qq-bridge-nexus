@@ -170,11 +170,11 @@ test('发言上限与延后回话也在调度段：预设值落位、可选 0、
   const v1 = resolveSchedulingConfig({}, { preset: 'social-v1' }).config;
   const v2 = resolveSchedulingConfig({}).config;
   assert.equal(v1.budget.sendPerMinute, 8);
-  assert.equal(v1.budget.sendPerHour, 60);
+  assert.equal(v1.budget.proactivePerHour, 0);
   assert.equal(v2.budget.sendPerMinute, 8);
-  assert.equal(v2.budget.sendPerHour, 60);
+  assert.equal(v2.budget.proactivePerHour, 12);
   // 0 = 不限：不是「没填」，必须原样留下。
-  assert.equal(resolveSchedulingConfig({ budget: { sendPerMinute: 0, sendPerHour: 0 } }).config.budget.sendPerMinute, 0);
+  assert.equal(resolveSchedulingConfig({ budget: { sendPerMinute: 0, proactivePerHour: 0 } }).config.budget.sendPerMinute, 0);
 
   // 「稍后再说」只留开关；时长上下界统一走睡眠租约，不再各存一份。
   for (const config of [v1, v2]) {
@@ -189,10 +189,10 @@ test('发言上限与延后回话也在调度段：预设值落位、可选 0、
   assert.deepEqual(policy.turn.deferred, { enabled: true });
 });
 
-test('扁平往返与档位判定：51 个叶子、改一个就是自定义、差异只留改过的', () => {
+test('扁平往返与档位判定：49 个叶子、改一个就是自定义、差异只留改过的', () => {
   const v2 = resolveSchedulingConfig({}).config;
   const flat = schedulingToFlat(v2);
-  assert.equal(Object.keys(flat).length, 51);
+  assert.equal(Object.keys(flat).length, 49);
   assert.equal(flat['budget.sendPerMinute'], 8);
   assert.equal(flat['turn.deferred.enabled'], true);
   assert.deepEqual(flat['presence.runMs'], { min: 1800000, max: 1800000 }, '区间是一整块，不拆成 min/max 键');
@@ -250,7 +250,7 @@ test('调度页字段声明：九组卡片（触发面搬去行为页）、字�
   }
   assert.equal(byName.get('wake.infinite').type, 'switch');
   assert.equal(byName.get('spin.proactive.afterMs').type, 'number');
-  assert.equal(byName.get('budget.sendPerMinute').label, '每分钟最多发几条');
+  assert.equal(byName.get('budget.sendPerMinute').label, '每分钟最多发几批');
   // 每个字段都有可读标签，页面不解析路径。
   for (const field of spec.filter((item) => item.name && item.type !== 'section')) {
     assert.equal(typeof field.label, 'string');

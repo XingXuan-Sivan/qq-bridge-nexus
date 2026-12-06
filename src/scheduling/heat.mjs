@@ -124,7 +124,7 @@ export function effectivePolicy(policy, heatTier = 'warm') {
   if (!policy || !policy.batching || !policy.pacing) return policy;
   const tier = HEAT_TIERS.includes(heatTier) ? heatTier : 'warm';
   const heat = policy.heat ?? DEFAULT_HEAT;
-  const perHour = num(heat.maxWakesPerHour?.[tier], DEFAULT_HEAT.maxWakesPerHour[tier]);
+  const perHour = num(heat.maxWakesPerHour, 0);
   // 0 表示不限：桶容量无限、回填即时，避免「写 0 反而变成最严格」。
   const limited = perHour > 0;
   const refillMs = limited ? Math.round(3600000 / perHour) : 0;

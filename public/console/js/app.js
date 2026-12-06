@@ -76,7 +76,6 @@ async function refresh() {
     updateOverview(s);
     const activityEl = document.getElementById('activity');
     if (activityEl) activityEl.textContent = s.activity || '（空）';
-    renderSendLimitHits(s.sendLimit);
   } catch (e) {
     const status = document.getElementById('statusText');
     if (status) status.textContent = '连接中断 · 请检查桥接服务';
@@ -267,13 +266,6 @@ searchResults.addEventListener('keydown', event => { if (event.key === 'Escape')
 // 而那个输入框现在由页面片段注入——留在这里会在启动时对 null 调 .after()）。
 // 首屏恢复在 router.js 的 initRouter() 里（文件末尾统一调用）。
 
-
-function renderSendLimitHits(x) {
-  const el = document.getElementById('sendLimitHits');
-  if (!el) return;
-  if (!x) { el.textContent = '最近 24 小时没有被拦过'; el.className = 'meta'; return; }
-  setMsg(el, `⚠️ 最近 24 小时被拦了 ${x.count} 次（${x.keys} 个会话；最近一次 ${new Date(x.lastAt).toLocaleTimeString()}，${x.lastKey}）。AI 经常一次发好几条的话，可以把上限调高一点`, 'err');
-}
 
 // 全局：状态轮询 + 概览指标。各页自己的首次加载由 pages/<id>/page.js 的 init 负责。
 refresh(); refreshSessionMetrics();

@@ -46,12 +46,12 @@ export const SCHEDULING_SCHEMA = Object.freeze({
   'presence.quietMs': { type: 'ms', min: 0, max: 600000 },
   'presence.requestMs': { type: 'ms', min: 0, max: 3600000 },
 
-  'budget.wakesPerHour.idle': { type: 'count', min: 0, max: 600 },
-  'budget.wakesPerHour.warm': { type: 'count', min: 0, max: 600 },
-  'budget.wakesPerHour.hot': { type: 'count', min: 0, max: 600 },
-  // 账号级的发言上限：从前是 config.json 的 limits.send，现在归平台调度段（0 = 不限）。
+  // 唤醒预算：每小时最多被叫醒几次（0 = 不限），按平台账号计。
+  'budget.wakesPerHour': { type: 'count', min: 0, max: 600 },
+  // 发言额度：每分钟最多几批（一次发送算一批，0 = 不限）。
   'budget.sendPerMinute': { type: 'count', min: 0, max: 1000 },
-  'budget.sendPerHour': { type: 'count', min: 0, max: 100000 },
+  // 只有「没人找它、自己开口」那类发送受这个小时上限约束。
+  'budget.proactivePerHour': { type: 'count', min: 0, max: 1000 },
 
   // 冷场分两阶段：试探（刚聊完、有人在场）与主动开话题（长时间没人）。
   'spin.idle.afterMs': { type: 'ms', min: 0, max: 86400000 },
@@ -133,11 +133,9 @@ export const SCHEDULING_FIELDS = Object.freeze({
   'presence.quietMs': { label: '回复前的短静默', hint: '最后一条来信之后静这么久才叫醒；0 = 立刻。' },
   'presence.requestMs': { label: '在场窗口上限', hint: '一次在场最多持续多久；0 = 该预设不提供在场。' },
 
-  'budget.wakesPerHour.idle': { label: '冷场唤醒 / 小时', hint: '0 = 不限。' },
-  'budget.wakesPerHour.warm': { label: '温和唤醒 / 小时' },
-  'budget.wakesPerHour.hot': { label: '热闹时唤醒 / 小时' },
-  'budget.sendPerMinute': { label: '每分钟最多发几条', hint: '账号级上限；0 = 不限。' },
-  'budget.sendPerHour': { label: '每小时最多发几条' },
+  'budget.wakesPerHour': { label: '唤醒 / 小时', hint: '0 = 不限。' },
+  'budget.sendPerMinute': { label: '每分钟最多发几批', hint: '账号级；一批算一次发送，0 = 不限。' },
+  'budget.proactivePerHour': { label: '主动开口 / 小时', hint: '只有自己开口那类发送受它限制；0 = 不限。' },
 
   'spin.idle.afterMs': { label: '安静多久后可试探' },
   'spin.idle.probability': { label: '试探概率', hint: '到点后按这个概率决定要不要再看一眼。' },
@@ -235,7 +233,7 @@ export const SCHEDULING_PRESET_VALUES = Object.freeze({
     wake: { infinite: true, sleepMs: { min: 300000, max: 7200000 }, noActionLimit: 3 },
     batch: { quietMs: 0, maxWaitMs: 15000 },
     presence: { runMs: { min: 900000, max: 1800000 }, observeMs: 0, quietMs: 0, requestMs: 0 },
-    budget: { wakesPerHour: { idle: 0, warm: 0, hot: 0 }, sendPerMinute: 8, sendPerHour: 60 },
+    budget: { wakesPerHour: 0, sendPerMinute: 8, proactivePerHour: 0 },
     spin: {
       idle: { afterMs: 360000, probability: 0.25, cooldownMs: 1800000, retryAfterMs: 120000, maxProbes: 1 },
       proactive: { afterMs: 1800000, probability: 0.2, cooldownMs: 5400000 }
@@ -258,7 +256,7 @@ export const SCHEDULING_PRESET_VALUES = Object.freeze({
     batch: { quietMs: 4000, maxWaitMs: 8000 },
     // 说完话只留观察窗：窗内还在场，窗过了就退场，普通消息照常按触发面叫醒。
     presence: { runMs: { min: 1800000, max: 1800000 }, observeMs: 300000, quietMs: 10000, requestMs: 300000 },
-    budget: { wakesPerHour: { idle: 8, warm: 10, hot: 12 }, sendPerMinute: 8, sendPerHour: 60 },
+    budget: { wakesPerHour: 12, sendPerMinute: 8, proactivePerHour: 12 },
     spin: {
       idle: { afterMs: 0, probability: 0, cooldownMs: 0, retryAfterMs: 0, maxProbes: 0 },
       proactive: { afterMs: 900000, probability: 0.3, cooldownMs: 5400000 }

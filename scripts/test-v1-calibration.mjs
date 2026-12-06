@@ -101,7 +101,7 @@ test('v1 预设与契约表一致', () => {
   // 跳过与冷却：v1 有 15% 跳过，没有冷却。
   assert.deepEqual(V1.pacing, { skipProbability: 0.15, cooldownMs: 0, replyDelayMs: { min: 2000, max: 8000 } });
   // 预算：v1 没有唤醒预算（0 = 不限），发言上限 8/分钟、60/小时。
-  assert.deepEqual(V1.budget, { wakesPerHour: { idle: 0, warm: 0, hot: 0 }, sendPerMinute: 8, sendPerHour: 60 });
+  assert.deepEqual(V1.budget, { wakesPerHour: 0, sendPerMinute: 8, proactivePerHour: 0 });
   // 冷场试探：6 分钟起、25% 概率、冷却 30 分钟。
   assert.deepEqual(V1.spin, {
     idle: { afterMs: 360000, probability: 0.25, cooldownMs: 1800000, retryAfterMs: 120000, maxProbes: 1 },

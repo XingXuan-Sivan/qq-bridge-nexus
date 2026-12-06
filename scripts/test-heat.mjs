@@ -66,7 +66,7 @@ test('热度门槛是内核常量：5 条未读即热，4 条只到温', () => {
   assert.equal(heatOf(warm, { policy, now: NOW }).tier, 'warm');
 });
 
-test('策略覆盖：热时 ambient 窗口更短、补桶更快；direct 一概不动', () => {
+test('策略覆盖：热时 ambient 窗口更短，补桶速度不随热度分档；direct 一概不动', () => {
   const policy = resolveSchedulingPolicy({});
   const hot = effectivePolicy(policy, 'hot');
   assert.equal(hot.batching.ambient.quietMs, 2000);
@@ -78,11 +78,11 @@ test('策略覆盖：热时 ambient 窗口更短、补桶更快；direct 一概�
 
   const warm = effectivePolicy(policy, 'warm');
   assert.equal(warm.batching.ambient.quietMs, policy.batching.ambient.quietMs, 'warm 用默认节拍');
-  assert.equal(warm.pacing.ambient.refillMs, 360000, '10 次/小时');
+  assert.equal(warm.pacing.ambient.refillMs, 300000, '同一份唤醒预算：12 次/小时');
 
   const idle = effectivePolicy(policy, 'idle');
   assert.equal(idle.batching.ambient.quietMs, 8000, '安静群慢一点');
-  assert.equal(idle.pacing.ambient.refillMs, 450000, '8 次/小时');
+  assert.equal(idle.pacing.ambient.refillMs, 300000, '同一份预算，不再按档位分');
 });
 
 test('原策略不被就地改写', () => {
@@ -93,7 +93,7 @@ test('原策略不被就地改写', () => {
 });
 
 test('每小时上限换算：配 0 表示不限速（容量无限、回填即时）', () => {
-  const policy = resolveSchedulingPolicy({ budget: { wakesPerHour: { hot: 0 } } });
+  const policy = resolveSchedulingPolicy({ budget: { wakesPerHour: 0 } });
   const hot = effectivePolicy(policy, 'hot');
   assert.equal(hot.pacing.ambient.refillMs, 0);
   assert.equal(hot.pacing.ambient.capacity, Infinity);

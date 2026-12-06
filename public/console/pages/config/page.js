@@ -560,14 +560,6 @@ const CONFIG_CARDS = {
         + '<div data-overview-fields="personaSettings"></div>',
     },
     {
-      id: 'section-sendlimit',
-      title: '发言上限',
-      note: '按平台设置',
-      description: '账号级上限已经归到平台详情 ›「调度机制」页的「预算」里：每个平台一套，填 0 表示不限。'
-        + '这里只显示最近 24 小时有没有被拦。',
-      body: '<div class="meta" id="sendLimitHits">最近 24 小时没有被拦过</div>',
-    },
-    {
       id: 'section-compact-config',
       title: '上下文压缩',
       note: '保存后下一轮结束时生效',

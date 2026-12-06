@@ -26,7 +26,7 @@ test('① 被发言上限拦下：AI 知道原因、控制台看得见、改平�
   // 开一轮操作者回合：单测不能靠旧「模式放行」白名单，那层已随统一会话模型删除。
   const h = await bridgeHarness({
     // 发言上限现在只在平台调度段的 budget 里；拟人等待归调度段：这些用例只关心上限，先把等待关掉。
-    scheduling: { pacing: { replyDelayMs: { min: 0, max: 0 } }, budget: { sendPerMinute: 2, sendPerHour: 60 } },
+    scheduling: { pacing: { replyDelayMs: { min: 0, max: 0 } }, budget: { sendPerMinute: 2, proactivePerHour: 12 } },
   });
   h.setMode('reserved2');
   const server = h.startConsoleServer();
@@ -38,17 +38,16 @@ test('① 被发言上限拦下：AI 知道原因、控制台看得见、改平�
     assert.equal(h.openTurn(GROUP, { operator: true }).ok, true, '先签一张本轮许可');
     const send = (text) => call(port, '/api/outbox/say', { method: 'POST', headers: { 'x-agent-call': '1', 'x-agent-token': token }, body: { key: GROUP, token, messages: [text] } });
 
-    assert.equal((await call(port, '/api/status')).json.sendLimit, null, '没被拦过');
+    assert.equal((await call(port, '/api/status')).json.sendLimit, undefined, '全局状态里不再有这份统计');
     for (const t of ['一', '二']) assert.notEqual((await send(t)).status, 429, `第 ${t} 条能发`);
     const third = await send('三');
     assert.equal(third.status, 429, '超过每分钟 2 条');
-    assert.match(third.json.error, /桥接的发言上限，不是 QQ 的限制/, 'AI 知道是哪一层拦的');
+    assert.match(third.json.error, /一分钟内发得太密了/, 'AI 知道是频率问题、该等一等');
     await send('四');
 
-    const st = (await call(port, '/api/status')).json.sendLimit;
-    assert.equal(st.count, 2, '控制台看得到最近 24 小时被拦了几次');
+    const st = h.sendLimitStatsOf('qq');
+    assert.equal(st.count, 2, '统计看得到最近 24 小时被拦了几次');
     assert.equal(st.lastKey, GROUP);
-    assert.equal(h.sendLimitSummaryV2().count, 2);
     const asAgent = await call(port, '/api/status', { headers: { 'x-agent-call': '1', 'x-agent-token': token } });
     assert.equal(asAgent.json.sendLimit, undefined, 'AI 拿不到这份状态');
 
@@ -58,7 +57,7 @@ test('① 被发言上限拦下：AI 知道原因、控制台看得见、改平�
     assert.equal(view.values['budget.sendPerMinute'], 2, '读到的就是平台档案里的值');
     const saved = await call(port, '/api/platforms/qq/scheduling', {
       method: 'PUT',
-      body: { preset: view.preset, values: { ...view.values, 'budget.sendPerMinute': 10, 'budget.sendPerHour': 100 } },
+      body: { preset: view.preset, values: { ...view.values, 'budget.sendPerMinute': 10, 'budget.proactivePerHour': 20 } },
     });
     assert.equal(saved.status, 200, saved.body);
     assert.equal(saved.json.values['budget.sendPerMinute'], 10);
@@ -69,18 +68,14 @@ test('① 被发言上限拦下：AI 知道原因、控制台看得见、改平�
   }
 });
 
-test('② 控制台：全局配置页只剩只读说明，发言上限在平台的调度页里改', () => {
+test('② 控制台：全局配置页不再有发言上限卡，字段与拦截统计都在平台调度页里', () => {
   const html = readConsoleSource();
-  // 旧设置项与旧接口都下线：不留第二处可写。
+  // 旧卡片、旧计数、旧接口全部下线：不留第二处显示或可写。
+  assert.doesNotMatch(html, /id="sendLimitHits"/);
+  assert.doesNotMatch(html, /renderSendLimitHits/);
+  assert.doesNotMatch(html, /title: '发言上限'/);
   assert.doesNotMatch(html, /data-overview-fields="sendLimit"/);
-  assert.doesNotMatch(html, /id="sendLimitMin"|id="sendLimitHour"|name: 'sendLimitMin'/);
   assert.doesNotMatch(html, /\/api\/config\/send-limit/);
-  assert.doesNotMatch(html, /sendLimitSection/);
-  // 只读的拦截计数还在（状态刷新时更新），并说明去哪改。
-  assert.match(html, /id="sendLimitHits"/);
-  assert.match(html, /renderSendLimitHits\(s\.sendLimit\)/, '状态刷新时显示被拦次数');
-  assert.match(html, /调度机制/, '说明指向平台详情的调度机制页');
-  // 调度页的字段由后端 spec 下发（预算组），页面不自带一份键表。
-  assert.match(html, /预算/, '说明里点明在「预算」组');
+  // 字段与「最近 24 小时被拦几次」都由平台调度页承载（spec 由后端下发，页面不自带键表）。
   assert.match(html, /mountSchedulingPanel/, '调度面板按平台挂载');
 });

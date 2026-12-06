@@ -1014,7 +1014,7 @@ try {
     await page.locator('[data-config-section="runtime"]').click();
     assert.equal(await page.locator('#sendLimitMin').count(), 0, '发言上限不在全局配置页改');
     assert.equal(await page.locator('#sendLimitHour').count(), 0, '发言上限不在全局配置页改');
-    assert.equal(await page.locator('#sendLimitHits').count(), 1, '配置页仍显示只读的拦截计数');
+    assert.equal(await page.locator('#sendLimitHits').count(), 0, '发言上限卡已从全局配置页移除');
   });
 
   await test('Test message and AI notification reach only the mock endpoints', async () => {

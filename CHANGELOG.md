@@ -13,6 +13,14 @@
 - **启动日志给地址**：启动时打一整块——`WebUI 地址：` 标题一行，下面每个入口一行、缩进一个制表符（`内网：http://…`，登记了公网入口才有 `公网：https://…`，几个入口列几行）；整块是一次输出，`log()` 因此改为保留换行（只归一 CRLF），不再把多行压成一行。地址里不带令牌；令牌另起一行——首次给完整值并说明存放位置（`控制台令牌：<token>（保存在 state/console-token）`），之后只说存放位置（`控制台令牌：保存在 state/console-token`）。换令牌会当成首次再给一次。控制中心日志页显示前会抹掉凭据，那里看不到令牌原文。
 - **控制中心启动同一形状**：它自己的启动输出也只打地址块（`内网：` / `公网：`），令牌同样另起一行（`state/control-center-token`，首次给完整值），删掉原来那行「访问边界：仅本机回环（…）+ 公网登记 …（未登记的 Host 一律拒绝）」的说明。
 
+### 发言限额（破坏性变更）
+
+- **批是唯一计数单位**：一次发送调用算一批——拆成几条气泡、带不带媒体与动作，都只占一格；窗口按平台账号算，多个会话共享同一份计数。
+- **被动回复不设小时上限**：被 @ / 引用 / 私聊叫到时只受每分钟突发上限（`budget.sendPerMinute`，默认 8 批）约束；只有自己开口（ambient / 冷场 / 主动开话题）才走每小时上限（`budget.proactivePerHour`，v2 12 次、v1 0）。
+- **自适应减速取代硬拒**：最近一分钟已发 3 批，本批多等 1 秒；已发 6 批，多等 2 秒。急停交给每分钟上限——连续自言自语不会把被动回复一起扣住。
+- **账号级统计**：被拦次数落到 `state/send-limit-hits.json`（24 小时滚动），重启后仍可查看；控制台「平台详情 → 调度机制 → 额度」显示「最近 24 小时被拦 N 次（M 个会话；最近一次 …）」。
+- **配置键**：`budget.wakesPerHour` 由三档对象改为单值（v2 12、v1 0 = 不限），删除 `budget.sendPerHour`，新增 `budget.proactivePerHour`。旧档案写 `budget.sendPerHour` 或 `wakesPerHour.idle/warm/hot` 会被校验拒绝。
+- **控制台**：全局配置页删掉「发言上限」卡；拦截统计移到平台调度页的「额度」卡。
 ### 在场窗口（破坏性变更）
 
 - **删掉回合内等待**：`inbox_snapshot` 的 `wait` 动作、`/api/inbox/snapshot` 的 `op=wait` 与 `waited` 字段、`inboxWaiters` / `waitForInboxEventsV2` 全部删除。模型不能再把回合挂住等消息。
@@ -21,7 +29,7 @@
 - **预设字段**：新增 `presence.quietMs`（回复前短静默）与 `presence.requestMs`（窗口上限）；删除 `presence.waitMs`、`presence.checkMs`、`presence.maxExchanges`（段内回看固定 30 秒）。
 - **控制台**：会话页删「模式」列（类型已由会话列的私聊/群聊标签承载），会话行加在场 badge（在场 / 观察 + 剩余时间）。
 - **冷场拆成两段**：`spin.idle`（刚聊完的试探，没被接住时按 `retryAfterMs` 再探 `maxProbes` 次）与 `spin.proactive`（长时间没人时主动开话题），各有自己的概率与冷却。v1 补齐了参考实现里的「失败后 2 分钟再探」和主动开话题；v2 不再让一个 `spin` 兼两职，`spin.idle` 关闭、只保留 `spin.proactive`。
-- **校准（v2）**：发送 8/分钟、60/小时；`wakesPerHour` 8/10/12；冷场主动开口 15 分钟、概率 0.3。
+- **校准（v2）**：每分钟突发 8 批、主动开口 12 次/小时；`wakesPerHour` 12；冷场主动开口 15 分钟、概率 0.3。
 - 删除两个从未有消费点的调度键（触发模式、打断模式）。
 - **`trigger.events.idle` 折叠进 `spin.idle.afterMs`**：行为页不再有「冷场」开关，冷场由 `spin.idle` 自己的 `afterMs` 决定。v1 的冷场试探此前被这个开关挡着，现在才真正生效。旧档案若还写 `trigger.events.idle` 会被校验拒绝。
 - **`turn.deferred` 只留 `enabled`**：延后回话的时长上下界不再单独配置，改用 `wake.sleepMs` 那一对；旧档案写了 `minQuietMs` / `maxQuietMs` 会被校验拒绝。

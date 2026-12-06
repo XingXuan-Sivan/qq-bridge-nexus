@@ -67,9 +67,9 @@
 
 | 键 | 类型 | 归属 | v2 | v1 | 说明 |
 | --- | --- | --- | --- | --- | --- |
-| udget.wakesPerHour.idle/warm/hot | count×3 | 核心 | 4/8/12 | 0/0/0（0 = 不限） |
-| `budget.sendPerMinute` | count | 核心 | 10 | 8 | 补回：账号级限速（原 `limits.send`） |
-| `budget.sendPerHour` | count | 核心 | 140 | 60 | 补回：同上 |
+| `budget.wakesPerHour` | count | 核心 | 12 | 0 | 每小时最多被主动叫醒几次（0 = 不限） |
+| `budget.sendPerMinute` | count | 核心 | 8 | 8 | 账号级突发上限：每分钟最多几批 |
+| `budget.proactivePerHour` | count | 核心 | 12 | 0 | 自己开口的上限：每小时最多几批（被动回复不计） |
 
 ### 2.5 冷场与主动（spin）
 
@@ -184,7 +184,7 @@
 | `sticker.sampleEveryWakes` | count（1–30） | 能力门控 | 同上 | 每几轮换一批参考；到点或收藏条数变了，表情块重新完整出现一次 |
 
 > **落地（2026-11-27，P4b + 表情重做；2026-11-29 参考并进折叠块）**：核心只保留上面四个键，全部要 `sticker` 能力（`FIELD_REQUIRES`）；
-> 表情发送没有专属次数上限：和普通消息共用调度段的 `budget.sendPerMinute` / `budget.sendPerHour`；
+> 表情发送没有专属次数上限：和普通消息共用调度段的 `budget.sendPerMinute` / `budget.proactivePerHour`；
 > 能力清单为空的老档案一律放行，渲染与保存读同一张表，所以「看不到的字段也存不进去」。
 > 收藏开关、收藏限速、单张体积是**这个账号的收藏夹规矩**，不进内核——
 > 由平台在 `behaviorFields:` 里声明（QQ 的三个：`stickerCollectEnabled`、`stickerCollectPerHour`、
@@ -245,7 +245,7 @@ behaviorFields:
 | 项 | 归页 | 归属 | 性质 |
 | --- | --- | --- | --- |
 | 注入与上下文九项 | —— | 注入块系统 | 已移交注入块系统统一管理，平台页只读摘要 |
-| `budget.sendPerMinute / sendPerHour` | 调度 | 核心 | 已从 `limits.send` 迁入（P2）：控制台只在这一页改，全局配置页只剩只读拦截计数 |
+| `budget.sendPerMinute / proactivePerHour` | 调度 | 核心 | 控制台只在这一页改；全局配置页不再有「发言上限」卡，拦截计数显示在本页「额度」卡里 |
 | `delivery.maxMessagesPerReply / longGapProbability` | 调度 | 核心 | 补回 v2 连发节奏（间隔复用 `gapMs`，不设第二套） |
 | `pacing.replyDelayMs` | 调度 | 核心 | 从行为段迁入 |
 | `presence.runMs / checkMs / maxExchanges` | 调度 | 核心 | 新增（在场连续性旋钮） |

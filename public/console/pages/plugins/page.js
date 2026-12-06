@@ -131,8 +131,7 @@ function versionBadge(plugin) {
   if (!latest) return tag(`v${plugin.version || '—'}`, { type: 'primary' });
   return tag(`↑ v${latest}`, {
     type: 'warning',
-    title: `有新版本：v${plugin.version || '—'} → v${latest}，点击升级`,
-    attrs: { 'data-plugin-update': plugin.id },
+    title: `有新版本：v${plugin.version || '—'} → v${latest}`,
   });
 }
 
@@ -193,19 +192,6 @@ async function loadUpdates(plugins) {
   } catch {
     // 没有配置索引源时本来就没有更新信息：卡片照常显示当前版本。
   }
-}
-
-/** 点版本标签上的箭头就升级：装完重拉清单，卡片自己换成新版本。 */
-async function upgradePlugin(id, chip) {
-  chip.removeAttribute('data-plugin-update');
-  chip.textContent = '升级中…';
-  try {
-    const data = await api(`/api/plugins/${encodeURIComponent(id)}/update`, 'POST');
-    showConsoleToast(`已升级到 v${data?.to || '新版本'}`, 'success');
-  } catch (error) {
-    showConsoleToast(`升级失败：${error?.message || '未知错误'}`, 'danger');
-  }
-  refreshPlugins().catch(() => {});
 }
 
 /** 按搜索词过滤 id / 名称 / 标签，然后重画清单（卡片每次都重建，事件靠宿主的委托）。 */
@@ -276,9 +262,7 @@ function onClick(event) {
   if (configButton) { openPlugin(configButton.dataset.pluginConfig, 'config'); return; }
   const consoleButton = event.target.closest('[data-plugin-console]');
   if (consoleButton) { openPlugin(consoleButton.dataset.pluginConsole, 'console'); return; }
-  // 版本标签上的箭头是升级入口：就地装新版本，不跳详情。
-  const upgrade = event.target.closest('[data-plugin-update]');
-  if (upgrade) { upgradePlugin(upgrade.dataset.pluginUpdate, upgrade); return; }
+  // 版本标签只是提示，没有点击行为：升级在详情页（页头「更新」按钮）。
   const tile = event.target.closest('[data-tile-id]');
   // 卡片里的按钮自己处理点击，不把整卡当跳转。
   if (tile?.dataset.tileId && !event.target.closest('button, a')) openPlugin(tile.dataset.tileId);

@@ -260,9 +260,11 @@ function entryCardHtml(entry) {
   }
   actions.push(`<button class="btn small" type="button" ${installed ? 'data-market-open' : 'data-market-open-entry'}="${esc(entry.name)}">详情</button>`);
   // 版本徽标就是更新提示：有更新时整枚变金并戴上箭头，不再另挂「有更新」。
+  // 它只是提示，没有点击行为（升级在详情页）；悬停文案与已安装页的徽标保持一致。
   const badges = [
     tag(entry.updateAvailable ? `↑ v${entry.version}` : `v${entry.version}`, {
       type: entry.updateAvailable ? 'warning' : 'primary',
+      title: entry.updateAvailable ? `有新版本：v${installed?.version || '—'} → v${entry.version}` : '',
     }),
   ];
   if (installed) badges.push(tag('已安装', { type: 'success' }));

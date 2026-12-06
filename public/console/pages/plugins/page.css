@@ -44,6 +44,14 @@
 }
 
 
+/* 「界面」标签里未启用时的占位：说明与启用按钮左对齐，和插件页面同宽。 */
+.plugin-console-off {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  align-items: flex-start;
+}
+
 /* 市场的工具栏、提示条与卡片墙是三个块：间距落在卡片内容层，纵向统一一档，
    提示条（alert）自身不带外边距，靠这里的 gap 与工具栏、列表拉开。 */
 [data-plugins-panel="market"] .card-body {

@@ -155,9 +155,9 @@ function factsOf(plugin) {
   return [platform, core];
 }
 
-/** 有界面 = 插件正在运行、且清单声明了 files.console。停用或没声明的插件不注册页面，入口也不该出现。 */
-function hasConsolePage(plugin) {
-  return plugin?.status === 'active' && typeof plugin?.console === 'string' && plugin.console !== '';
+/** 声明了界面 = 清单里有 files.console；停用后入口仍显示，但按钮置灰不可点。 */
+function hasConsole(plugin) {
+  return typeof plugin?.console === 'string' && plugin.console !== '';
 }
 
 /** 一张卡片：图标、名称、版本、状态、介绍、一行标签、平台与桥接版本、动作。 */
@@ -166,8 +166,10 @@ function pluginCardHtml(plugin) {
     ? `<button class="btn small disable" data-plugin-action="disable" data-plugin-id="${esc(plugin.id)}">停用</button>`
     : `<button class="btn small enable" data-plugin-action="enable" data-plugin-id="${esc(plugin.id)}">启用</button>`;
   const actions = [
-    hasConsolePage(plugin)
-      ? `<button class="btn small" data-plugin-console="${esc(plugin.id)}" title="打开这个插件的界面">界面</button>`
+    hasConsole(plugin)
+      ? plugin.status === 'active'
+        ? `<button class="btn small" data-plugin-console="${esc(plugin.id)}" title="打开这个插件的界面">界面</button>`
+        : `<button class="btn small" type="button" data-plugin-console="${esc(plugin.id)}" disabled title="插件已停用，启用后才能打开界面">界面</button>`
       : '',
     `<button class="btn small" data-plugin-config="${esc(plugin.id)}" title="打开这个插件的配置标签页">配置</button>`,
     toggle,

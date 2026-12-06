@@ -125,6 +125,16 @@ button:hover {
   background:var(--surface-hover);
   border-color:var(--accent-border-soft-hover)
 }
+/* 不可点的按钮保持原位并置灰：用 disabled 表达“现在不能点”，不用隐藏代替。 */
+button:disabled {
+  opacity:.5;
+  cursor:not-allowed
+}
+button:disabled:hover {
+  background:var(--surface);
+  border-color:var(--border);
+  color:var(--text)
+}
 button.active,.primary {
   background:var(--accent);
   border-color:var(--accent);

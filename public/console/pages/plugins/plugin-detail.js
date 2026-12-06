@@ -13,6 +13,7 @@ import { api, apiBlob } from '../../js/api.js';
 import { detailHeadHtml } from '../../components/detail-head/detail-head.js';
 import { detailCardsHtml, detailPanelHtml, detailSectionHtml } from '../../components/detail-panel/detail-panel.js';
 import { iconHtml } from '../../components/icon/icon.js';
+import { alertHtml } from '../../components/alert/alert.js';
 import { keyValueHtml } from '../../components/key-value/key-value.js';
 import { renderMarkdown } from '../../components/markdown/markdown.js';
 import { tag } from '../../components/tag/tag.js';
@@ -36,8 +37,8 @@ function tabsFor(item) {
   const tabs = [{ id: 'overview', label: '概览' }];
   if (item?.hasDetail) tabs.push({ id: 'detail', label: '说明' });
   tabs.push({ id: 'config', label: '配置' });
-  // 界面只在插件运行且声明了页面时出现：停用插件的页面不会被注册，标签只会打开空白。
-  if (item?.status === 'active' && typeof item?.console === 'string' && item.console !== '') {
+  // 声明了界面就一直给标签：没启用时标签页里提示先启动，不把入口藏起来。
+  if (typeof item?.console === 'string' && item.console !== '') {
     tabs.push({ id: 'console', label: '界面' });
   }
   tabs.push({ id: 'audit', label: '审计' });
@@ -298,6 +299,15 @@ function paintPanel() {
   host.innerHTML = '';
   surface.innerHTML = '';
   if (isConsole) {
+    if (plugin.status !== 'active') {
+      // 停用插件的页面不会被注册：给一段可读的说明与启用入口，而不是留空白或藏起标签。
+      surface.innerHTML = `<div class="plugin-console-off">${alertHtml({
+        type: 'info',
+        title: '插件已停用',
+        description: `${plugin.name || plugin.id} 停用期间不会加载它的页面。启用后切回「界面」即可打开。`,
+      })}<button class="btn small primary" type="button" data-plugin-state="enable">启用插件</button></div>`;
+      return;
+    }
     surface.innerHTML = consoleFrameHtml(plugin);
     const frame = surface.querySelector('iframe.ext-frame');
     if (frame) mountPluginFrame(frame);

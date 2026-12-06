@@ -40,7 +40,7 @@
 | `category` | string | 可选，自由文本，≤24 字。不填即不参与分类 |
 | `tags` | string[] | 可选，0–8 个，每个 ≤24 字 |
 | `icon` | string | 可选，只接受 `data:image/...` 的 data URI，≤8KiB；其它值按「没有图标」处理 |
-| `homepage` | string | 可选，`http(s)` |
+| `homepage` | string | 可选，`http(s)`；作者主页**或**仓库地址，二选一——详情页的「仓库」行在没有 `repository.url` 时用它 |
 | `repository` | object | 可选，`{url, directory?}`，`url` 为 `http(s)` |
 | `readme` | string | 可选，Markdown，≤32KiB。只在详情里返回 |
 | `downloads` | number | 可选，非负整数。缺失即不显示下载量 |

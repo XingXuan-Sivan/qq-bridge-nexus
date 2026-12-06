@@ -394,12 +394,25 @@ try {
     assert.equal(await page.locator('[data-plugin-tab="overview"].is-active').count(), 1, '默认落在概览');
     assert.equal(await page.locator('[data-plugins-view="detail"] .detail-panel').count(), 1, '插件详情整页是一张大卡');
     assert.equal(await page.locator('[data-plugins-view="detail"] .detail-panel > .detail-head').count(), 1, '页头也在这张卡里');
-    // 统计卡至少三张（钩子调用 / 调用失败 / 本轮注入），有市场更新检查时再多一张版本卡。
-    assert.ok(await page.locator('[data-plugin-panel-body] .detail-panel-card--metric').count() >= 3, '调用统计至少三张小卡');
-    // 基本信息按组摊开：加载时间与文件时间来自两个字段，不能混成一句「最近变更」。
+    // 概览固定四张市场卡（版本 / 作者 / 下载量 / 星标）：缺数据也占位，不消失。
+    assert.equal(await page.locator('[data-plugin-panel-body] .detail-panel-card--metric').count(), 4, '概览固定四张小卡');
     const overviewText = await page.locator('[data-plugin-panel-body]').innerText();
-    assert.ok(overviewText.includes('加载于'), '基本信息要区分「加载于」');
+    for (const label of ['版本', '作者', '下载量', '星标']) {
+      assert.ok(overviewText.includes(label), `概览要有「${label}」卡`);
+    }
+    for (const row of ['仓库', '分类', 'API 版本']) {
+      assert.ok(overviewText.includes(row), `基本信息要有「${row}」`);
+    }
+    assert.ok(!overviewText.includes('加载于'), '加载时间归审计页，不上概览');
     assert.ok(!overviewText.includes('最近变更'), '不能再用会误导的「最近变更」');
+    // 装上之后才有的事实全部在审计页：来源、加载时间、入口、声明的能力面。
+    await page.click('[data-plugin-tab="audit"]');
+    await page.waitForTimeout(150);
+    const auditText = await page.locator('[data-plugin-panel-body]').innerText();
+    for (const row of ['来源', '加载于', '文件修改于', '入口', '权限', '钩子']) {
+      assert.ok(auditText.includes(row), `审计页要有「${row}」`);
+    }
+    await page.click('[data-plugin-tab="overview"]');
     await page.click('[data-plugin-tab="config"]');
     await page.waitForSelector('[data-plugins-view="detail"]:not([hidden]) #cfg__baseUrl', { timeout: 5000 });
     assert.equal(await page.locator('#cfg__baseUrl').inputValue(), 'http://127.0.0.1:3110');

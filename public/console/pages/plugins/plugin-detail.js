@@ -80,10 +80,29 @@ function injectedChars(item) {
     .reduce((sum, block) => sum + (Number(block.lastChars) || 0), 0);
 }
 
-/** 四张计数卡：计数都是本次启动以来的进程内值，副文案给「最近一次」或规模。 */
-function countersCardsHtml(item) {
+/** 四张一眼卡：版本、作者、下载量、星标。缺数据写 —，卡片位置不因缺数据而增减。 */
+function marketCardsHtml(item) {
+  const market = entry ?? updateInfo?.entry ?? null;
+  const available = updateInfo?.status === 'available';
+  const missing = market ? '市场未提供' : '该插件不在索引里';
+  const number = (value) => (Number.isFinite(Number(value)) ? Number(value).toLocaleString('zh-CN') : '—');
+  return detailCardsHtml([
+    {
+      title: '版本',
+      value: available ? `${item.version ?? '—'} → ${updateInfo.latest}` : `v${item.version ?? '—'}`,
+      hint: available ? '落后' : updateInfo?.status === 'latest' ? '最新' : market ? '索引版本' : '该插件不在索引里',
+      text: true,
+    },
+    { title: '作者', value: market?.author || '—', hint: market?.author ? '' : missing, text: true },
+    { title: '下载量', value: number(market?.downloads), hint: 'Release 资产下载', text: true },
+    { title: '星标', value: number(market?.stars), hint: '仓库星标', text: true },
+  ]);
+}
+
+/** 审计页的计数卡：都是本次启动以来的进程内值，副文案给「最近一次」或规模。 */
+function opsCardsHtml(item) {
   const counters = item.counters ?? {};
-  const cards = [
+  return detailCardsHtml([
     {
       title: '钩子调用',
       value: String(Number(counters.hookCalls) || 0),
@@ -95,22 +114,25 @@ function countersCardsHtml(item) {
       hint: counters.lastErrorAt ? `最近 ${fmtClock(counters.lastErrorAt)}` : '',
     },
     {
+      title: '热重载',
+      value: String(Number(counters.reloads) || 0),
+      hint: '开发时重载才累加',
+    },
+    {
       title: '本轮注入',
       value: String(injectedChars(item)),
       hint: `${(item.blocks ?? []).length} 个块`,
     },
-  ];
-  // 版本卡只在拿到更新检查结果时出现：没配索引源时这一格空着，不硬编一张「未知」。
-  if (updateInfo) {
-    const available = updateInfo.status === 'available';
-    cards.push({
-      title: '版本',
-      value: available ? `${item.version ?? '—'} → ${updateInfo.latest}` : `v${item.version ?? '—'}`,
-      hint: available ? '落后' : updateInfo.status === 'latest' ? '最新' : '无市场来源',
-      text: true,
-    });
-  }
-  return detailCardsHtml(cards);
+  ]);
+}
+
+/** 仓库：索引里的仓库地址优先，没有就回落到作者主页；只显示 owner/repo，title 给全 URL。 */
+function repositoryLink(item) {
+  const market = entry ?? updateInfo?.entry ?? null;
+  const url = String(market?.repository?.url || market?.homepage || '');
+  if (!url) return '';
+  const label = url.replace(/^https?:\/\/[^/]+\//, '').replace(/\/$/, '') || url;
+  return `<a href="${esc(url)}" title="${esc(url)}" target="_blank" rel="noopener noreferrer">${esc(label)}</a>`;
 }
 
 /** 版本值：当前版本，落后时跟一枚金色箭头标签（与清单卡片同一说法）。 */
@@ -124,52 +146,44 @@ function versionValue(item) {
   })}`;
 }
 
-/** 来源：市场装的说清是哪个源，内置与手工放入分开说。 */
+/** 来源：市场装的说清是哪个源，内置单独说，其余一律「未知」——目录里手动放的没有来源证据。 */
 function originValue(item) {
   const origin = item.origin ?? null;
   if (origin?.source === 'market') {
     const name = origin.market ? ` · <code>${esc(origin.market)}</code>` : '';
     return `市场${name}`;
   }
-  return item.builtin ? '内置' : '手工放入';
+  return item.builtin ? '内置' : '未知';
 }
 
-/** 只读事实：一条一条列，不分组——组标题在窄栏里只会增加噪音。 */
+/** 只读事实：一条一条列，不分组——组标题在窄栏里只会增加噪音；每条都显示，没有值写「—」。 */
 function factsRows(item) {
-  const counters = item.counters ?? {};
-  const market = updateInfo?.entry ?? null;
-  const rows = [
-    ['版本', versionValue(item)],
-    ['来源', originValue(item)],
-  ];
-  if (market?.author) rows.push(['作者', esc(market.author)]);
+  const market = entry ?? updateInfo?.entry ?? null;
+  const dash = '<span class="meta">—</span>';
   const published = market?.publishedAt ? fmtStamp(market.publishedAt) : '';
-  if (published) rows.push(['发布时间', `<code>${esc(published)}</code>`]);
   const platforms = item.platforms ?? [];
-  rows.push(['平台', platforms.length && !platforms.includes('all') ? tagsOf(platforms) : '<span class="meta">所有平台</span>']);
-  rows.push(['桥接版本', item.coreVersion ? `<code>${esc(item.coreVersion)}</code>` : '<span class="meta">所有桥接版本</span>']);
-  if ((item.permissions ?? []).length) rows.push(['权限', tagsOf(item.permissions)]);
-  if ((item.hooks ?? []).length) rows.push(['钩子', tagsOf(item.hooks)]);
-  if ((item.commands ?? []).length) rows.push(['命令', tagsOf(item.commands)]);
-  if ((item.actions ?? []).length) rows.push(['动作', tagsOf(item.actions)]);
   const transports = item.transports ?? [];
   const agents = item.agentProviders ?? [];
-  if (transports.length || agents.length) {
-    rows.push(['传输 / Agent', [
+  const blocks = (item.blocks ?? []).map(String);
+  const scope = transports.length || agents.length
+    ? [
       transports.length ? `传输 ${tagsOf(transports)}` : '',
       agents.length ? `Agent ${tagsOf(agents)}` : '',
-    ].filter(Boolean).join('　')]);
-  }
-  // 注入块：只回答「它往提示词里放了什么」，块名就是标签；容器/优先级/字数留给「注入块」页。
-  const blocks = (item.blocks ?? []).map(String);
-  if (blocks.length) rows.push(['注入块', tagsOf(blocks)]);
-  // 出错才占一行：正常情况下「没有记录」这种信息对用户没有价值。
-  const loadError = item.error ? `<span class="meta err" title="${esc(item.error)}">${esc(item.error)}</span>` : '';
-  const hookError = counters.lastErrorAt
-    ? `<div class="meta">钩子失败 · ${esc(fmtStamp(counters.lastErrorAt))}</div>`
-    : '';
-  if (loadError || hookError) rows.push(['最近错误', `${loadError}${hookError}`]);
-  return rows;
+    ].filter(Boolean).join('　')
+    : dash;
+  return [
+    ['版本', versionValue(item)],
+    ['作者', market?.author ? esc(market.author) : dash],
+    ['发布时间', published ? `<code>${esc(published)}</code>` : dash],
+    ['仓库', repositoryLink(item) || dash],
+    ['分类', market?.category ? esc(market.category) : dash],
+    ['标签', tagsOf(item.tags)],
+    ['平台', platforms.length && !platforms.includes('all') ? tagsOf(platforms) : '<span class="meta">所有平台</span>'],
+    ['桥接版本', item.coreVersion ? `<code>${esc(item.coreVersion)}</code>` : '<span class="meta">所有桥接版本</span>'],
+    ['API 版本', item.apiVersion != null ? `<code>${esc(String(item.apiVersion))}</code>` : dash],
+    ['传输 / Agent', scope],
+    ['注入块', tagsOf(blocks)],
+  ];
 }
 
 /** 审计正文：一行一条，字段按 key=value 摊平（时间与事件名放在最前）。 */
@@ -189,12 +203,12 @@ function auditText(item) {
 
 function overviewHtml(item) {
   return [
-    detailSectionHtml({ title: '基本信息', body: keyValueHtml({ rows: factsRows(item) }) }),
     detailSectionHtml({
-      title: '调用统计',
-      note: '计数是本次启动以来的进程内值：重启桥接后归零，不做持久化。',
-      body: countersCardsHtml(item),
+      title: '市场信息',
+      note: '四张卡都来自插件市场的索引；不在索引里的插件显示为 —。',
+      body: marketCardsHtml(item),
     }),
+    detailSectionHtml({ title: '基本信息', body: keyValueHtml({ rows: factsRows(item) }) }),
   ].join('');
 }
 
@@ -226,12 +240,47 @@ function consoleFrameHtml(item) {
   return `<iframe class="ext-frame" title="${esc(item.name || item.id)}" src="${esc(`/console-ext/${encodeURIComponent(item.id)}/${rel}`)}"></iframe>`;
 }
 
+/** 审计页的运行状态：装上之后才有的事实，概览里一律不出现。 */
+function auditFactsRows(item) {
+  const counters = item.counters ?? {};
+  const dash = '<span class="meta">—</span>';
+  const loadError = item.error ? `<span class="meta err" title="${esc(item.error)}">${esc(item.error)}</span>` : '';
+  const hookError = counters.lastErrorAt ? `<div class="meta">钩子失败 · ${esc(fmtStamp(counters.lastErrorAt))}</div>` : '';
+  const loadedAt = fmtStamp(item.updatedAt);
+  const fileAt = fmtStamp(item.fileUpdatedAt);
+  const dir = String(item.source?.dir ?? '');
+  const main = String(item.source?.main ?? '');
+  return [
+    ['来源', originValue(item)],
+    ['加载于', loadedAt ? `<code>${esc(loadedAt)}</code>` : dash],
+    ['文件修改于', fileAt ? `<code>${esc(fileAt)}</code>` : dash],
+    ['入口', dir ? `<code>${esc(dir)}</code>${main ? `<div class="meta"><code>${esc(main)}</code></div>` : ''}` : dash],
+    ['权限', tagsOf(item.permissions)],
+    ['钩子', tagsOf(item.hooks)],
+    ['命令', tagsOf(item.commands)],
+    ['动作', tagsOf(item.actions)],
+    ['最近错误', loadError || hookError || '<span class="meta">没有记录</span>'],
+  ];
+}
+
 function auditHtml(item) {
-  return detailSectionHtml({
-    title: '最近审计',
-    note: '内核把安装、卸载与配置写入都记在这里（最近 12 条）。',
-    body: `<pre class="plugin-log-pre" id="pluginDetailLogs">${esc(auditText(item))}</pre>`,
-  });
+  return [
+    detailSectionHtml({
+      title: '运行状态',
+      note: '装上之后才有的事实：来源、加载时间、入口，以及清单声明并注册的能力面。',
+      body: keyValueHtml({ rows: auditFactsRows(item) }),
+    }),
+    detailSectionHtml({
+      title: '计数',
+      note: '计数是本次启动以来的进程内值：重启桥接后归零，不做持久化。',
+      body: opsCardsHtml(item),
+    }),
+    detailSectionHtml({
+      title: '最近审计',
+      note: '内核把安装、卸载与配置写入都记在这里（最近 12 条）。',
+      body: `<pre class="plugin-log-pre" id="pluginDetailLogs">${esc(auditText(item))}</pre>`,
+    }),
+  ].join('');
 }
 
 function paintPanel() {

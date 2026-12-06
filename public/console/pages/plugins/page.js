@@ -18,7 +18,7 @@ import { bindSearchBox } from '../../components/search-box/search-box.js';
 import { initTabs, tabsHtml } from '../../components/tabs/tabs.js';
 import { activate as activateMarket, mount as mountMarket, unmount as unmountMarket } from './market-tab.js';
 
-const ACTION_LABELS = { enable: '启用', disable: '停用', reload: '重载', uninstall: '卸载' };
+const ACTION_LABELS = { enable: '启用', disable: '停用', uninstall: '卸载' };
 
 // 当前画出来的子路由；空表示在清单页。详情只在换插件 / 换标签时重挂：重画会丢掉表单草稿与状态位。
 let routeSub = '';
@@ -164,7 +164,6 @@ function pluginCardHtml(plugin) {
       : '',
     `<button class="btn small" data-plugin-config="${esc(plugin.id)}" title="打开这个插件的配置标签页">配置</button>`,
     toggle,
-    `<button class="btn small" data-plugin-action="reload" data-plugin-id="${esc(plugin.id)}">重载</button>`,
     // 内置插件只读：不给卸载按钮，避免点出一个必然失败的请求。
     plugin.builtin ? '' : `<button class="btn small danger" data-plugin-action="uninstall" data-plugin-id="${esc(plugin.id)}">卸载</button>`,
   ].join('');

@@ -6,7 +6,7 @@
 //   配置  configSchema 生成的表单
 //   审计  内核记下的安装、卸载与配置写入
 // 数据来自 /api/plugins/<id>：清单只给摘要，审计与计数器只有这个接口才有。
-// 页头的状态动作条（启停 / 重载 / 卸载）与清单卡片同一组接口，操作后就地重画；
+// 页头的状态动作条（更新 / 重载 / 启停 / 卸载）与清单卡片同一组接口，操作后就地重画；
 // 写配置成功后只让清单刷新，本页不重挂——重挂会把状态位文案与用户刚敲的值一起冲掉。
 import { esc, showConsoleToast } from '../../js/ui.js';
 import { api, apiBlob } from '../../js/api.js';
@@ -264,7 +264,8 @@ function stateActionsHtml(item) {
     ? '<button class="btn small disable" type="button" data-plugin-state="disable">停用</button>'
     : '<button class="btn small enable" type="button" data-plugin-state="enable">启用</button>';
   const uninstall = item.builtin ? '' : '<button class="btn small danger" type="button" data-plugin-state="uninstall">卸载</button>';
-  return `${update}${toggle}<button class="btn small" type="button" data-plugin-state="reload">重载</button>${uninstall}`;
+  // 顺序：更新（有事要做）→ 重载（换实例）→ 启停（当前状态）→ 卸载（不可逆，离得最远）。
+  return `${update}<button class="btn small" type="button" data-plugin-state="reload">重载</button>${toggle}${uninstall}`;
 }
 
 function shellHtml(item) {

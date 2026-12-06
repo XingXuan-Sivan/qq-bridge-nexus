@@ -63,7 +63,6 @@ presence.runMs(range) / observeMs / checkMs(range) / maxExchanges / waitMs
 budget.wakesPerHour.{idle,warm,hot} / sendPerMinute / sendPerHour
 spin.afterMs / probability / cooldownMs
 steer.gapMs / graceMs / maxPerTurn
-interrupt.mode
 delivery.mode / gapMs(range) / maxMessageChars / mergeHalves / maxMessagesPerReply / longGapProbability
 turn.maxMs / deferred.{enabled,minQuietMs,maxQuietMs}
 wake.infinite / sleepMs(range) / noActionLimit

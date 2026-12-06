@@ -54,7 +54,7 @@
 **退出条件**
 - [ ] 未配置任何 `scheduling.*` 的平台启动后，`/api/scheduling/state` 返回的 `preset` 符合 SPEC §6.1（无 `send` 能力 → `social-v1`，有 → `social-v2`）与完整生效值。
 - [ ] 未知键（如 `scheduling.batch.quiteMs`）在启动与控制台保存时都报错；错误信息由 schema 生成（列出同段允许的键），不硬编码、也不认识任何旧键名。
-- [ ] 两档 preset 切换后，生效值差异与 SPEC §5.2 表逐项一致（快照测试）；`social-v1` 的 `delivery.mode=forward`、`presence.observeMs=0`、`trigger.mode=everyMessage` 三项单独断言。
+- [ ] 两档 preset 切换后，生效值差异与 SPEC §5.2 表逐项一致（快照测试）；`social-v1` 的 `delivery.mode=forward`、`presence.observeMs=0` 两项单独断言。
 - [ ] 现有 `scripts/test-behavior.mjs`、`test-turn-contract.mjs` 全绿。
 
 **验收**
@@ -149,7 +149,7 @@ node scripts/watch-message-link.mjs --json --hours 24
 - [ ] 真实平台接入一个新平台、声明一个自定义字段走通（留待 P5 一起看）。
 
 **P5 v1 校准（2026-11-27）**
-- [x] `social-v1` 预设逐键对照契约表：`trigger.mode everyMessage` / `batch {0,15000}` / `presence {runMs {900000,1800000}, checkMs {10000,30000}, maxExchanges 12, observeMs 0}` / `pacing {0.15, 0, {2000,8000}}` / `budget {0,0,0, 8, 60}` / `spin {360000,0.25,1800000}` / `delivery {forward, 0, {1000,3000}, 500, false, 8, 0.1}` / `turn {60000, deferred {true,60000,600000}}` / `steer.maxPerTurn 0` / `interrupt off`。
+- [x] `social-v1` 预设逐键对照契约表：`batch {0,15000}` / `presence {runMs {900000,1800000}, checkMs {10000,30000}, maxExchanges 12, observeMs 0}` / `pacing {0.15, 0, {2000,8000}}` / `budget {0,0,0, 8, 60}` / `spin {360000,0.25,1800000}` / `delivery {forward, 0, {1000,3000}, 500, false, 8, 0.1}` / `turn {60000, deferred {true,60000,600000}}` / `steer.maxPerTurn 0`。
 - [x] 段语义对齐 v1：`presence.observeMs = 0` 表示「段内不按静默结账」，段的寿命只由 `runMs`（15–30 分钟）与 `maxExchanges` 决定；`checkMs` 到点先看 `runPending`，没人就只记 `run_check{open:false}`。
 - [x] `delivery.mode: forward` 链路核对：送达文案（`deliveryNotice('forward')` 说「直接转发、不要汇报」）与回合结束的自动转发分支（非 forward 只记内部输出）。
 - [x] 校准观测口径：`replay-scheduling.mjs --calibration`（唤醒密度/h、段内回看次数与间隔、跳过率与拦截原因），节奏台账新增 `pace` 行（`action`/`code`/`reason`）才跳得出来。
@@ -192,7 +192,7 @@ node scripts/test-inbox-wait.mjs
 - 复用现有通道：`agentPort.prompt(sessionId,{content})`（默认 `mode:'queue'` → DSH `next-step` 边界），direct 必走 steer + 台账 `kind='steer'`。
 - 忙的判定改用「实际在途回合」：`turns.get(key)`，其余只用 90s 短租约兜幽灵回合（不再用 15min）。
 - 回合结束时若还有没接住的消息：跳过合批窗口，立即开下一轮（`carried` → opening）。
-- 提示词变量 `wake.steered`（有新消息在等）；`interrupt.mode: preempt` 为可选升级，默认关。
+- 提示词变量 `wake.steered`（有新消息在等）；打断只有引导一种形态。
 
 **进度（2026-11-26）**
 - [x] `steer.mjs` + 状态机接线（`steerDecision`），引擎 11 条、`test-steer.mjs` 7 条通过。
@@ -204,7 +204,7 @@ node scripts/test-inbox-wait.mjs
 **退出条件**
 - [ ] 长任务（>60s）中 @ 机器人：≤5s 内 steer 送达；模型在下一个 step 能看到（**用实验钉住**：60s 工具中 steer，检查后续 `tool-call`/文本是否引用该消息）。
 - [ ] `queueMs` p90 ≤5s（现状 345s）；`scheduling.jsonl kind='steer'` 有记录。
-- [ ] 无 `cancel` 调用（`interrupt.mode=steer` 下）；不新增 turn terminal。
+- [ ] 无 `cancel` 调用（引导上限由 `steer.maxPerTurn` 决定）；不新增 turn terminal。
 - [ ] steer 后无重复发送（`outbox` 幂等校验通过）。
 
 **验收**
@@ -213,7 +213,7 @@ node scripts/test-steer.mjs
 node scripts/watch-message-link.mjs --json --hours 24   # 看 steer 计数 / queueMs
 ```
 
-**回滚**：`interrupt.mode: off`（回到「只排队 + 注入」）。
+**回滚**：把 `steer.maxPerTurn` 设为 0（回到「只排队 + 注入」）。
 
 ---
 
@@ -268,7 +268,7 @@ node scripts/test-outbound-split.mjs
 - [ ] mock 平台零调度配置跑通 smoke；默认 preset 符合 SPEC §6.1（R1 下 mock 无 `send` 工具 → `social-v1`，且 `delivery.mode` 为 `forward`，文本能真的发出去）。
 - [ ] 补一个「声明了 `send` 工具」的 mock 变体，默认落到 `social-v2`。
 - [x] 缺 `quote` 时引用开关被忽略且不报错；缺 `sticker` 时不请求表情。
-- [ ] 平台档案写 `scheduling.trigger.mode` 之外的调度键被拒。
+- [ ] 平台档案写调度段之外的键被拒。
 - [ ] QQ 平台加 `capabilities: [quote, sticker, typing, at, forward]` 后行为不变（回归）。
 
 **验收**
@@ -333,7 +333,7 @@ node scripts/test-commands.mjs
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | D-001 | 复核 | 2026-11-26 | D1 | 「S0+S7 纯配置即可 social-v2」 | 纯配置只能调节拍，无法复刻在场/观察 | 回合契约没有「留在场」概念 | 改为 B3 必须做在场+观察，social-v2 默认值在 B3 后上线 | 已修（AUDIT §9 已改口径） |
 | D-002 | 复核 | 2026-11-26 | D4 | 用 v2 生产期 token 台账做成本基线 | 本机无 v2 台账/归档 | v2 从未落 `state/token-usage.jsonl`，会话未归档 | 成本口径改为「nexus 自身前后对比 + 结构推算」，文档标注 absent | 待用户确认 |
-| D-003 | 复核 | 2026-11-26 | D2 | 打断用「cancel + 重开」 | 改为 steer：往在途回合插消息（`next-step`），不 cancel | 用户裁决：用 agent 的引导机制，副作用最小 | SPEC M6 改为 steer；preempt 降级为 `interrupt.mode` 可选 | 已定（用户裁决） |
+| D-003 | 复核 | 2026-11-26 | D2 | 打断用「cancel + 重开」 | 改为 steer：往在途回合插消息（`next-step`），不 cancel | 用户裁决：用 agent 的引导机制，副作用最小 | SPEC M6 改为 steer；抢占升级取消，只保留引导 | 已定（用户裁决） |
 | D-005 | 复核 | 2026-11-26 | D2 | `turn.maxMs` 300s | 改为 600s | 用户要求「参考 v2」：v2 单次 wait 300s、最多两次 | SPEC §5.2 social-v2 取 600000 | 已定 |
 | D-006 | 复核 | 2026-11-26 | D4 | steer 在工具调用中途是否真能送达 | **未实测**；依据是 DSH inbox 的 `next-step` 投影 + 现有 inject 23 次成功 | 无 DSH 内部文档可查 | B4 第一条退出条件就是实验钉住，未通过则退化为「回合结束立即重开」 | 待验证 |
 | D-004 | 复核 | 2026-11-26 | D1 | 唤醒次数 ≤12/h 即接近 v2 | 实测 9.47/h 仍显冷淡 | 观感取决于在场时长而非次数 | 新增「在场覆盖率」「连续参与率」两个验收指标 | 已修（SPEC §0.3） |
@@ -358,7 +358,7 @@ node scripts/test-commands.mjs
 > 每批启动时追加一行「B{n} 启动」，结束时补「B{n} 收尾：验收命令 + 结果摘要 + 遗留偏差编号」。
 
 ## 4. 已确认决策（原未决问题）
-1. **引导策略**：采用 steer——在任务执行途中插入消息作为引导（`next-step`），不强行 cancel；`interrupt.mode: preempt` 仅作可选升级。
+1. **引导策略**：采用 steer——在任务执行途中插入消息作为引导（`next-step`），不强行 cancel。
 2. **social-v2 在场时长**：用 `presence.runMs`（30 分钟硬顶）+ `observeMs`（段内静默 300s）表达。v2 的循环是「发言 → 回合内等 → 潜水带触发条件」，没有「静默保持 2–5 分钟」这一段，所以 `holdMs` 删除。
 3. **回合上限**：`turn.maxMs` = 600s（对齐 v2：单次 wait 300s、最多两次）。steer 之后的「有无被接住」用 `steer.graceMs` 判断，不额外占回合时间。
 4. **预设只留两档**：`social-v1` / `social-v2`（默认 `social-v2`），对应 bridge 两代；不再保留 nexus-like / astrbot-like 命名。

@@ -24,7 +24,6 @@
 
 | 组 | 键 | social-v1 | social-v2（默认） |
 | --- | --- | --- | --- |
-| 触发 | `trigger.mode` | `everyMessage` | `mention+batch` |
 | 触发 | `trigger.events.private` | true | true |
 | 触发 | `trigger.events.atMention` | true | true |
 | 触发 | `trigger.events.quote` | true | true |
@@ -50,7 +49,6 @@
 | 冷场 | `spin.{afterMs,probability,cooldownMs}` | 6min / 0.25 / 30min | 30min / 0.2 / 90min |
 | 沉默 | `pacing.skipProbability` / `pacing.cooldownMs` | 0.15 / 0 | 0 / 0 |
 | 引导 | `steer.{gapMs,graceMs,maxPerTurn}` | 800 / 60000 / 0 | 800 / 60000 / 3 |
-| 引导 | `interrupt.mode` | `off` | `steer` |
 | 投递 | `delivery.mode` | `forward` | `tool` |
 | 投递 | `delivery.allowQuote` / `noQuoteInPrivate` | false / true | true / true |
 | 投递 | `delivery.gapMs` | `{1000,3000}` | `{800,6000}` |

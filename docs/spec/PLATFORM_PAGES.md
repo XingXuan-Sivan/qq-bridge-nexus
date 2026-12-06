@@ -91,7 +91,6 @@
 | `steer.gapMs` | ms | 核心 | 800 | 800 | 两条引导最小间隔 |
 | `steer.graceMs` | ms | 核心 | 60000 | 60000 | 回合快结束不再插 |
 | `steer.maxPerTurn` | count | 核心 | 3 | 0 | 一回合最多插几次 |
-| `interrupt.mode` | enum | 核心 | steer | off | steer / preempt / off |
 
 ### 2.7 投递（delivery）
 

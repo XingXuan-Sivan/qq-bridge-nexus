@@ -22,7 +22,7 @@
 - **控制台**：会话页删「模式」列（类型已由会话列的私聊/群聊标签承载），会话行加在场 badge（在场 / 观察 + 剩余时间）。
 - **冷场拆成两段**：`spin.idle`（刚聊完的试探，没被接住时按 `retryAfterMs` 再探 `maxProbes` 次）与 `spin.proactive`（长时间没人时主动开话题），各有自己的概率与冷却。v1 补齐了参考实现里的「失败后 2 分钟再探」和主动开话题；v2 不再让一个 `spin` 兼两职，`spin.idle` 关闭、只保留 `spin.proactive`。
 - **校准（v2）**：发送 8/分钟、60/小时；`wakesPerHour` 8/10/12；冷场主动开口 15 分钟、概率 0.3。
-- 删除从未有消费点的 `trigger.mode`、`interrupt.mode`。
+- 删除两个从未有消费点的调度键（触发模式、打断模式）。
 - **`trigger.events.idle` 折叠进 `spin.idle.afterMs`**：行为页不再有「冷场」开关，冷场由 `spin.idle` 自己的 `afterMs` 决定。v1 的冷场试探此前被这个开关挡着，现在才真正生效。旧档案若还写 `trigger.events.idle` 会被校验拒绝。
 - **`turn.deferred` 只留 `enabled`**：延后回话的时长上下界不再单独配置，改用 `wake.sleepMs` 那一对；旧档案写了 `minQuietMs` / `maxQuietMs` 会被校验拒绝。
 

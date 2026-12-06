@@ -203,13 +203,12 @@ if (tier === 'direct' && interrupt.enabled
 | `pacing.probeAfterMs` / `idleAfterMs` / `idleEveryMs` | `spin.afterMs` / `spin.probability` / `spin.cooldownMs` | 三个键其实在说同一件事：冷场了要不要试探 |
 | `send.allowQuote`（布尔） | `quote.probability` | 布尔表达不了「偶尔引用」，实测因此变成 100% |
 | `pacing.observeMs` / `waitMs` / `maxWaitsPerTurn` / `waitTotalMs` | `presence.observeMs` / `waitMs` / `maxWaits` / `totalMs` | 从行为层挪到调度层，和其它节奏参数放一起 |
-| `pacing.interruptAfterMs` / `interruptMaxPerTurn` | `steer.gapMs` / `steer.maxPerTurn` + `interrupt.mode` | 默认从「抢占」改为「引导」（§4 M2） |
+| `pacing.interruptAfterMs` / `interruptMaxPerTurn` | `steer.gapMs` / `steer.maxPerTurn` | 默认从「抢占」改为「引导」（§4 M2） |
 
 ### 5.2 触发与合批
 
 | 配置键 | 现在 | `social-v1` | `social-v2` | 说明 |
 | --- | --- | --- | --- | --- |
-| `trigger.mode`（新） | —（攒批） | `everyMessage` | `mention+batch` | 每条消息都评估，还是先攒后判 |
 | `trigger.ambientProbability`（新） | —（恒 1） | 0.1 | 1 | 一代「普通消息 10% 概率进入活跃」 |
 | `directQuietMs` | 1200 | 0 | 1200 | 有人直接找，不攒批 |
 | `directMaxWaitMs` | 3000 | 0 | 3000 | 同上 |
@@ -226,7 +225,6 @@ if (tier === 'direct' && interrupt.enabled
 | `presence.waitMs` | 无动作 | 0 | 45000 | 回合内单次等待上限 |
 | `presence.observeMs` | 30000（另开一回合） | 0 | 300000 | 发言后的观察窗 |
 | `steer.gapMs` | — | —（关） | 800 | 忙时插话的最短间隔 |
-| `interrupt.mode` | — | `off` | `steer` | 引导优先，`preempt` 只作可选升级 |
 | `turn.maxMs` | 300000 | 60000 | 600000 | 有等待时的墙钟上限（v2 的 wait 是 300s×2） |
 | `deferred.minQuietMs` | 60000 | 0（关） | 20000 | 「一会儿」最短 20s |
 | `deferred.maxQuietMs` | 600000 | 0 | 180000 | 「一会儿」最长 3 分钟 |

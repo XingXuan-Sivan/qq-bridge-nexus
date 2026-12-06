@@ -108,7 +108,7 @@
 
 ### 2.3 不变式
 
-- I1：`busy` 最多一个回合；只有 `interrupt.mode: preempt` 才允许带 via=interrupted 结账后重开，`steer` 永不改变回合身份。
+- I1：`busy` 最多一个回合；引导（`steer`）不改变回合身份，也不允许把回合拆成两段。
 - I2：任何时刻只有一个定时器（`nextAt` + 一个 timer），其余都是「下一个动作的时间戳」。
 - I3：`observing` / `held` 不消耗唤醒预算（它们不新建回合）。
 - I4：预算只在 `opening` 成功时扣，且只扣「开口」不扣「在场」。
@@ -196,7 +196,6 @@ steerDecision({steer, state, turn, tier, reason, now}) -> {ok, because}
 
 动作：拼一条引导消息（谁在等、几条、`wake.directed` 提示）→ `agentPort.prompt(sessionId,{content})` → `turns.touch(key)` → 台账 `steer`。**不取消回合、不新建回合、不扣预算**（只让当前回合多走一步）。排队原因照旧保留；回合结束时若仍未被接住，直接开新回合（跳过合批窗口）。
 
-**升级（默认关）**：`interrupt.mode: preempt` 时才在 steer 后 `steer.graceMs` 仍未结束时 `cancel`。不建议默认开启：会让工具副作用可能重复（写文件、发消息）。
 
 **不做什么**：不尝试「保留半成品再续写」（DSH 无此语义）；不对非 direct 事件 steer（会变成刷屏）；不在 steer 里重发快照（只给增量摘要，控制 token）。
 
@@ -307,7 +306,6 @@ scheduling:
 
 | 键 | `social-v1`（一代：即时反应） | `social-v2`（二代：稀疏唤醒 + 在场，**默认**） |
 | --- | --- | --- |
-| `trigger.mode` | everyMessage | mention+batch |
 | `trigger.events.anyMessage` | true（每条消息都算叫到） | false |
 | `trigger.events.probability` | 0.1（10% 的普通消息会叫起它，`triggerProbability`） | 0（靠积压与冷场，不掷骰子） |
 | `trigger.events.backlog` / `silenceEnded` / `idle` | 关 / 关 / 关 | 开 / 开 / 关 |
@@ -321,7 +319,7 @@ scheduling:
 | `spin.afterMs` / `probability` / `cooldownMs` | 360000 / 0.25 / 1800000（冷场 6min 试探；v1 另有 30min 主动开话题，合并进 spin） | 1800000 / 0.2 / 5400000 |
 | `pacing.skipProbability` | 0.15（60s 内刚说过话则 0，`skipProbability`） | 0 |
 | `pacing.cooldownMs` | 0（一代没有冷却，靠 10–30s 检查间隔） | 0 |
-| `steer.gapMs` / `steer.maxPerTurn` / `interrupt.mode` | — / — / off | 800 / 3 / steer |
+| `steer.gapMs` / `steer.maxPerTurn` | — / — | 800 / 3 |
 | `delivery.mode` | forward（文本直发，空格分条，`burstEnabled`） | tool（`qq_send_message`/`qq_reply`） |
 | `delivery.allowQuote` | false（一代没有引用工具） | true |
 | `delivery.gapMs` | 1000–3000（`burstIntervalMinMs/MaxMs`；长间隔 10% 2500–5000） | 800–6000 |

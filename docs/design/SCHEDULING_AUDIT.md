@@ -158,7 +158,7 @@
 | **M3 预算** budget | tier、capacity、refill | `{allow, retryAt}` | `budget.enabled=false` | `wake.budget` |
 | **M4 在场** presence | 最近发言时刻、hold 时长 | `{holdUntil}` | `presence.mode=off` | `wake.hold` |
 | **M5 观察** observe | 上次发言、observeMs | `nextCheckAt` | `observe.enabled=false` | `wake.observe` |
-| **M6 引导** steer | 当前在途回合、direct 到达时刻、已引导次数 | `{steer, reason}` | `interrupt.mode: off` | `wake.steer` |
+| **M6 引导** steer | 当前在途回合、direct 到达时刻、已引导次数 | `{steer, reason}` | `steer.maxPerTurn` | `wake.steer` |
 | **M7 投递** deliver | 文本/媒体/引用/@、节奏参数 | 句柄 + 失败回灌 | 分条/引用各自开关 | `deliver.sent` / `deliver.failed` |
 | **M8 收尾** finish | 模型的 terminal | 状态迁移 | 不可关（契约） | `turn.end` |
 
@@ -182,7 +182,6 @@ IDLE ──触发──▶ BATCHING ──合批到点──▶ QUEUED ──预
 
 | 旋钮 | `social-v1`（活跃期 + 文本直发） | `social-v2`（稀疏唤醒 + 工具发言，默认） |
 | --- | --- | --- |
-| `trigger.mode` | `everyMessage` | `mention+batch` |
 | `trigger.ambientProbability` | 0.1 | 1 |
 | `batch.quietMs / maxWaitMs` | 0 / 15000 | 4000 / 8000 |
 | `presence.holdMs` | 0（不保持） | 0（静默保持期默认关） |
@@ -190,7 +189,7 @@ IDLE ──触发──▶ BATCHING ──合批到点──▶ QUEUED ──预
 | `budget.wakesPerHour` | 0（不限） | `{idle:4,warm:8,hot:12}` |
 | `spin` | 6min 冷场 / 25% / 退场 15–30min | 30min 静默 / 20% / 45–90min |
 | `pacing.skipProbability` | 0.15 | 0 |
-| `steer.gapMs` / `interrupt.mode` | — / off | 800 / steer |
+| `steer.gapMs` / `steer.maxPerTurn` | — / — | 800 / 3 |
 | `delivery.mode` | `forward`（文本即消息） | `tool`（必须调发送工具） |
 | `quote.probability` | 0 | 0.15 |
 | 预期回合/h | 随消息密度（每条评估） | 4–6 |
@@ -226,7 +225,7 @@ IDLE ──触发──▶ BATCHING ──合批到点──▶ QUEUED ──预
 
 | 层 | 项数 | 内容 | 谁能改 |
 | --- | --- | --- | --- |
-| 日常 | 8 | `trigger.mode`、`presence.mode`、`observe.ms`、`pace.wakesPerHour`、`pace.minGapMs`、`delivery.split`、`delivery.quote`、`preset` | 控制台表单 |
+| 日常 | 8 | `pace.wakesPerHour`、`pace.minGapMs`、`delivery.split`、`delivery.quote`、`preset` | 控制台表单 |
 | 进阶 | 12 | 触发布尔组（6）、`batch.*`（2）、`budget.*`（2）、`deferred.*`（2） | 控制台「高级」折叠 |
 | 内部 | 6 | 回合超时 4 个、租约、注入间隔 | 代码常量（事故排查用） |
 
@@ -320,7 +319,7 @@ IDLE ──触发──▶ BATCHING ──合批到点──▶ QUEUED ──预
 
 ### 12.3 复核新增的两个结论
 
-- **打断不能只有「抢占」一种（用户裁决后已改为 steer）**：直接 cancel 长任务会让工具副作用重复（写文件、发消息）。DSH 的 inbox 有 `next-turn` / `next-step` 两个边界（`client.mjs:212-238`），运行中 `session/prompt` 会落到 `next-step`，模型在下一个 step 就能读到——所以默认「引导」、不 cancel；`interrupt.mode: preempt` 只作可选升级（SPEC M6）。
+- **打断不能只有「抢占」一种（用户裁决后已改为 steer）**：直接 cancel 长任务会让工具副作用重复（写文件、发消息）。DSH 的 inbox 有 `next-turn` / `next-step` 两个边界（`client.mjs:212-238`），运行中 `session/prompt` 会落到 `next-step`，模型在下一个 step 就能读到——所以默认「引导」、不 cancel（SPEC M6）。
 - **`observing` 会拉长回合、可能反升 token**：v2 的 wait 之所以贵（7 天 37.6h）就是回合被占死。→ 观察窗内只注入增量、不重发快照，`turn.maxMs` 硬顶，A4 守住「每回合新输入 ≤ 现状 110%」。
 
 ### 12.4 偏差登记

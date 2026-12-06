@@ -58,7 +58,7 @@
 
 | 文档 | 说明 | 更新 |
 | --- | --- | --- |
-| [SCHEDULING_SPEC — 调度内核规格](<spec/SCHEDULING_SPEC.md>) | 上游：SCHEDULING_AUDIT.md（问题清点）、PRESENCE_V2_LIKE.md（QQ 目标态）。 | 2026-12-01 |
+| [SCHEDULING_SPEC — 调度内核规格](<spec/SCHEDULING_SPEC.md>) | 上游：SCHEDULING_AUDIT.md（问题清点）、PRESENCE_V2_LIKE.md（QQ 目标态）。 | 2026-12-06 |
 
 ### 提示词
 
@@ -213,9 +213,9 @@
 | 文档 | 说明 | 更新 |
 | --- | --- | --- |
 | [在场模型改造：基线](<design/PRESENCE_BASELINE.md>) | 这份文件固定的是动手前的实测数字。 | 2026-12-01 |
-| [复核：在场连续性与平台两页](<design/PRESENCE_PAGES_REVIEW.md>) | 复核对象：PRESENCE_CONTINUITY.md（下称 C）与 PLATFORM_PAGES_SPEC.md（下称 P）。 | 2026-12-01 |
+| [复核：在场连续性与平台两页](<design/PRESENCE_PAGES_REVIEW.md>) | 复核对象：PRESENCE_CONTINUITY.md（下称 C）与 PLATFORM_PAGES_SPEC.md（下称 P）。 | 2026-12-06 |
 | [在场模型 · 任务清单与偏差记录](<design/PRESENCE_TASKS.md>) | 用法：一次只做一批，做完就把状态改成 已验；任何偏离规格的改动都先登记到 §3 再合并。 | 2026-12-01 |
-| [回到 v2 的手感：调度对照、social-v2 默认值与机制补充](<design/PRESENCE_V2_LIKE.md>) | 1. social-v2 和现在的 nexus 在「什么时候开口」上到底差在哪，为什么 nexus 的群聊表现更差、token 反而更高。 | 2026-12-01 |
+| [回到 v2 的手感：调度对照、social-v2 默认值与机制补充](<design/PRESENCE_V2_LIKE.md>) | 1. social-v2 和现在的 nexus 在「什么时候开口」上到底差在哪，为什么 nexus 的群聊表现更差、token 反而更高。 | 2026-12-06 |
 | [在场窗口 · 实施前基线](<design/PRESENCE_WINDOW_BASELINE.md>) | 记录开始实施时的仓库状态与观测数据。 | 2026-12-06 |
 | [在场窗口 · 任务清单与偏差记录](<design/PRESENCE_WINDOW_TASKS.md>) | 规格 docs/spec/PRESENCE_WINDOW_SPEC.md；方案 docs/_internal/PRESENCE_PLAN.md；实施前基线 … | 2026-12-06 |
 
@@ -232,9 +232,9 @@
 
 | 文档 | 说明 | 更新 |
 | --- | --- | --- |
-| [调度系统评估：nexus 与 v2 的机制对比，以及「机制 / 策略」分离的简化方案](<design/SCHEDULING_AUDIT.md>) | 审计对象：rework/message-link@3b3e558 的调度链路（入站 → 唤醒 → 回合 → 投递）。 | 2026-12-01 |
-| [调度配置面复核：触发器去了哪、还差什么、从哪改](<design/SCHEDULING_CONFIG_AUDIT.md>) | 目标态与机制契约以 SCHEDULING_SPEC.md 为准；分批实施与偏差记录在 SCHEDULING_TASKS.md。 | 2026-12-01 |
-| [SCHEDULING_TASKS — 分批实施计划与偏差记录](<design/SCHEDULING_TASKS.md>) | 原则：批次粗、验收硬、偏差留痕。 | 2026-12-01 |
+| [调度系统评估：nexus 与 v2 的机制对比，以及「机制 / 策略」分离的简化方案](<design/SCHEDULING_AUDIT.md>) | 审计对象：rework/message-link@3b3e558 的调度链路（入站 → 唤醒 → 回合 → 投递）。 | 2026-12-06 |
+| [调度配置面复核：触发器去了哪、还差什么、从哪改](<design/SCHEDULING_CONFIG_AUDIT.md>) | 目标态与机制契约以 SCHEDULING_SPEC.md 为准；分批实施与偏差记录在 SCHEDULING_TASKS.md。 | 2026-12-06 |
+| [SCHEDULING_TASKS — 分批实施计划与偏差记录](<design/SCHEDULING_TASKS.md>) | 原则：批次粗、验收硬、偏差留痕。 | 2026-12-06 |
 
 ### 提示词
 

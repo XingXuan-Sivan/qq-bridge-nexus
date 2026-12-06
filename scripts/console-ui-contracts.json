@@ -159,7 +159,6 @@
         "sampleEveryWakes": 4
       },
       "scheduling": {
-        "trigger.mode": "mention+batch",
         "trigger.events.private": true,
         "trigger.events.atMention": true,
         "trigger.events.quote": true,
@@ -170,7 +169,6 @@
         "trigger.events.anyMessage": false,
         "trigger.events.backlog": true,
         "trigger.events.silenceEnded": true,
-        "trigger.events.idle": false,
         "trigger.events.probability": 0,
         "trigger.events.speakerIds": [],
         "trigger.events.keywords": [
@@ -198,7 +196,6 @@
         "sampleEveryWakes": 4
       },
       "scheduling": {
-        "trigger.mode": "mention+batch",
         "trigger.events.private": true,
         "trigger.events.atMention": true,
         "trigger.events.quote": true,
@@ -209,7 +206,6 @@
         "trigger.events.anyMessage": false,
         "trigger.events.backlog": true,
         "trigger.events.silenceEnded": true,
-        "trigger.events.idle": false,
         "trigger.events.probability": 0,
         "trigger.events.speakerIds": [],
         "trigger.events.keywords": [
@@ -243,23 +239,27 @@
         "wake.noActionLimit": 3,
         "batch.quietMs": 2500,
         "batch.maxWaitMs": 8000,
-        "presence.maxExchanges": 12,
-        "presence.waitMs": 45000,
         "presence.observeMs": 300000,
-        "budget.wakesPerHour.idle": 4,
-        "budget.wakesPerHour.warm": 8,
+        "presence.quietMs": 10000,
+        "presence.requestMs": 300000,
+        "budget.wakesPerHour.idle": 8,
+        "budget.wakesPerHour.warm": 10,
         "budget.wakesPerHour.hot": 12,
-        "budget.sendPerMinute": 10,
-        "budget.sendPerHour": 140,
-        "spin.afterMs": 1800000,
-        "spin.probability": 0.2,
-        "spin.cooldownMs": 5400000,
+        "budget.sendPerMinute": 8,
+        "budget.sendPerHour": 60,
+        "spin.idle.afterMs": 0,
+        "spin.idle.probability": 0,
+        "spin.idle.cooldownMs": 0,
+        "spin.idle.retryAfterMs": 0,
+        "spin.idle.maxProbes": 0,
+        "spin.proactive.afterMs": 900000,
+        "spin.proactive.probability": 0.3,
+        "spin.proactive.cooldownMs": 5400000,
         "pacing.skipProbability": 0,
         "pacing.cooldownMs": 0,
         "steer.gapMs": 800,
         "steer.graceMs": 60000,
         "steer.maxPerTurn": 3,
-        "interrupt.mode": "steer",
         "delivery.mode": "tool",
         "delivery.maxMessageChars": 500,
         "delivery.mergeHalves": false,
@@ -267,8 +267,6 @@
         "delivery.longGapProbability": 0.2,
         "turn.maxMs": 600000,
         "turn.deferred.enabled": true,
-        "turn.deferred.minQuietMs": 60000,
-        "turn.deferred.maxQuietMs": 600000,
         "wake.sleepMs": {
           "min": 300000,
           "max": 7200000
@@ -276,10 +274,6 @@
         "presence.runMs": {
           "min": 1800000,
           "max": 1800000
-        },
-        "presence.checkMs": {
-          "min": 30000,
-          "max": 30000
         },
         "pacing.replyDelayMs": {
           "min": 1200,
@@ -302,23 +296,27 @@
         "wake.noActionLimit": 3,
         "batch.quietMs": 2500,
         "batch.maxWaitMs": 8000,
-        "presence.maxExchanges": 12,
-        "presence.waitMs": 45000,
         "presence.observeMs": 300000,
-        "budget.wakesPerHour.idle": 4,
-        "budget.wakesPerHour.warm": 8,
+        "presence.quietMs": 10000,
+        "presence.requestMs": 300000,
+        "budget.wakesPerHour.idle": 8,
+        "budget.wakesPerHour.warm": 10,
         "budget.wakesPerHour.hot": 12,
-        "budget.sendPerMinute": 10,
-        "budget.sendPerHour": 140,
-        "spin.afterMs": 1800000,
-        "spin.probability": 0.2,
-        "spin.cooldownMs": 5400000,
+        "budget.sendPerMinute": 8,
+        "budget.sendPerHour": 60,
+        "spin.idle.afterMs": 0,
+        "spin.idle.probability": 0,
+        "spin.idle.cooldownMs": 0,
+        "spin.idle.retryAfterMs": 0,
+        "spin.idle.maxProbes": 0,
+        "spin.proactive.afterMs": 900000,
+        "spin.proactive.probability": 0.3,
+        "spin.proactive.cooldownMs": 5400000,
         "pacing.skipProbability": 0,
         "pacing.cooldownMs": 0,
         "steer.gapMs": 800,
         "steer.graceMs": 60000,
         "steer.maxPerTurn": 3,
-        "interrupt.mode": "steer",
         "delivery.mode": "tool",
         "delivery.maxMessageChars": 500,
         "delivery.mergeHalves": false,
@@ -326,8 +324,6 @@
         "delivery.longGapProbability": 0.2,
         "turn.maxMs": 600000,
         "turn.deferred.enabled": true,
-        "turn.deferred.minQuietMs": 60000,
-        "turn.deferred.maxQuietMs": 600000,
         "wake.sleepMs": {
           "min": 300000,
           "max": 7200000
@@ -335,10 +331,6 @@
         "presence.runMs": {
           "min": 1800000,
           "max": 1800000
-        },
-        "presence.checkMs": {
-          "min": 30000,
-          "max": 30000
         },
         "pacing.replyDelayMs": {
           "min": 1200,

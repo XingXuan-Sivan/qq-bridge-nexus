@@ -27,6 +27,9 @@ let routeTab = '';
 // 最近一次 /api/plugins 的结果与搜索词：筛选只在本地做，不额外打请求。
 let loadedPlugins = [];
 let searchQuery = '';
+// 状态筛选：空 = 全部；active / disabled 看插件状态，updated 看市场里有没有新版本。
+let statusFilter = '';
+const FILTER_LABELS = { active: '启用', disabled: '停用', updated: '有更新' };
 
 // 市场条目的详情不是路由的一部分：从市场点进来时记下来源，深链刷新按已装插件处理。
 let marketEntry = null;
@@ -194,7 +197,15 @@ async function loadUpdates(plugins) {
   }
 }
 
-/** 按搜索词过滤 id / 名称 / 标签，然后重画清单（卡片每次都重建，事件靠宿主的委托）。 */
+/** 一条插件是否过当前筛选：状态筛选与搜索词是「与」的关系。 */
+function matchesView(plugin) {
+  if (statusFilter === 'updated' && !pluginUpdates.has(plugin.id)) return false;
+  if (statusFilter && statusFilter !== 'updated' && plugin.status !== statusFilter) return false;
+  if (!searchQuery) return true;
+  return [plugin.id, plugin.name, ...(plugin.tags || [])].join(' ').toLowerCase().includes(searchQuery);
+}
+
+/** 按搜索词与状态筛选重画清单（卡片每次都重建，事件靠宿主的委托）。 */
 function renderList() {
   const list = document.getElementById('pluginsList');
   if (!list) return;
@@ -202,14 +213,12 @@ function renderList() {
     list.innerHTML = '<div class="meta">没有发现插件。把插件目录放进 <code>plugins/&lt;id&gt;/</code> 后重启桥接，或在下面安装。</div>';
     return;
   }
-  const matched = searchQuery
-    ? loadedPlugins.filter((plugin) => [plugin.id, plugin.name, ...(plugin.tags || [])]
-      .join(' ')
-      .toLowerCase()
-      .includes(searchQuery))
-    : loadedPlugins;
+  const matched = loadedPlugins.filter(matchesView);
   if (!matched.length) {
-    list.innerHTML = `<div class="meta">没有匹配「${esc(searchQuery)}」的插件。</div>`;
+    const reason = searchQuery
+      ? `没有匹配「${esc(searchQuery)}」的插件`
+      : `没有${FILTER_LABELS[statusFilter] ?? ''}的插件`;
+    list.innerHTML = `<div class="meta">${reason}。</div>`;
     return;
   }
   list.innerHTML = matched.map(pluginCardHtml).join('');
@@ -315,6 +324,14 @@ export function init() {
     searchQuery = String(value || '').trim().toLowerCase();
     renderList();
   });
+  // 状态筛选是本地筛选：切换只重画清单，不重新请求。
+  const filter = document.getElementById('pluginsFilter');
+  if (filter) {
+    filter.addEventListener('change', () => {
+      statusFilter = filter.value;
+      renderList();
+    });
+  }
   // 事件委托挂在宿主上：清单每次刷新都重建，监听只绑一次。
   host.addEventListener('click', onClick);
   host.addEventListener('keydown', onKey);

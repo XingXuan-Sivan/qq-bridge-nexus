@@ -6,6 +6,17 @@ import { tableToolbarHtml } from '../../components/table/table.js';
 // 工具栏统一由表格组件生成：刷新 / 搜索 / 设置 / 全部重载同在一行，与人格、命令等列表页同构。
 const TOOLBAR_HTML = tableToolbarHtml({
   refresh: { label: '刷新', attrs: { id: 'pluginsRefresh' } },
+  filters: [{
+    id: 'status',
+    label: '按状态筛选',
+    domId: 'pluginsFilter',
+    options: [
+      { value: '', label: '全部状态' },
+      { value: 'active', label: '启用' },
+      { value: 'disabled', label: '停用' },
+      { value: 'updated', label: '有更新' },
+    ],
+  }],
   search: { id: 'pluginSearch', placeholder: '搜索插件名或标签…' },
   meta: '加载中…',
   metaId: 'pluginsMeta',

@@ -258,7 +258,7 @@ function releaseAssetUrls() {
 function stateActionsHtml(item) {
   // 有新版时它排在最前：这是「这次进来值得做的事」，启停与重载是日常维护。
   const update = updateInfo?.status === 'available'
-    ? `<button class="btn small primary" type="button" data-plugin-state="update">更新到 v${esc(updateInfo.latest)}</button>`
+    ? '<button class="btn small primary" type="button" data-plugin-state="update" title="装上市场里的新版本">更新</button>'
     : '';
   const toggle = item.status === 'active'
     ? '<button class="btn small disable" type="button" data-plugin-state="disable">停用</button>'

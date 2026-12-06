@@ -494,36 +494,51 @@ export function createMarket({
     return { ok: true, source: resolved.url, fetchedAt: isoNow() };
   }
 
-  /** 只有「从市场装、且源还在配置里」的插件才可能拿到新版本。 */
+  /** 只有「从市场装、且源还在配置里」的插件才可能拿到新版本；手工放进 plugins/ 的按 id 认领。 */
   async function resolveUpdate(id) {
     const current = installedState(id);
     if (!current) throw marketError('not-found', `插件 ${id} 未安装`, 404);
     const origin = originOf?.(id);
-    if (!origin || origin.source !== 'market' || !origin.remote || !origin.market) {
+    if (origin && origin.source !== 'market') {
       return { ok: true, status: 'unavailable', current: current.version, reason: 'no-remote' };
     }
     const { indexes } = marketConfig();
-    if (!indexes.some((item) => item.url === origin.remote)) {
+    // 有 origin：只认它记录的那个源；没有 origin（手工复制进来的目录）：按 id 在所有已配置的源里找。
+    // 不认领的话，市场列表说「有更新」而详情页说「没有来源」，两处口径打架。
+    const sources = origin
+      ? (origin.market && indexes.some((item) => item.url === origin.remote)
+        ? [{ remote: origin.remote, market: origin.market }]
+        : [])
+      : indexes.map((item) => ({ remote: item.url, market: id }));
+    if (!sources.length) {
       return { ok: true, status: 'unavailable', current: current.version, reason: 'no-remote' };
     }
-    let index;
-    try {
-      ({ index } = await loadIndex(origin.remote));
-    } catch {
-      return { ok: true, status: 'unavailable', current: current.version, reason: 'upstream-unreachable' };
+    let unreachable = false;
+    for (const source of sources) {
+      let index;
+      try {
+        ({ index } = await loadIndex(source.remote));
+      } catch {
+        unreachable = true;
+        continue;
+      }
+      const entry = index.entries.find((item) => item.name === source.market);
+      if (!entry) continue;
+      const available = compareVersion(entry.version, current.version) > 0;
+      return {
+        ok: true,
+        status: available ? 'available' : 'latest',
+        current: current.version,
+        latest: entry.version,
+        entry,
+        origin: { source: 'market', remote: source.remote, market: entry.name },
+      };
     }
-    const entry = index.entries.find((item) => item.name === origin.market);
-    if (!entry) {
-      return { ok: true, status: 'unavailable', current: current.version, reason: 'not-found' };
-    }
-    const available = compareVersion(entry.version, current.version) > 0;
     return {
       ok: true,
-      status: available ? 'available' : 'latest',
+      status: 'unavailable',
       current: current.version,
-      latest: entry.version,
-      entry,
-      origin,
+      reason: unreachable ? 'upstream-unreachable' : 'not-found',
     };
   }
 

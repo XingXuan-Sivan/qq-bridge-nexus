@@ -27,7 +27,7 @@ import { pluginStatusTag } from './fields.js';
 const BACK_LABEL = '返回插件清单';
 const CONFIG_MOUNT = '<div id="pluginConfigMount"></div>';
 const DOC_MOUNT = '<div id="pluginDocMount"><span class="meta">读取中…</span></div>';
-const STATE_LABELS = { enable: '启用', disable: '停用', reload: '重载', uninstall: '卸载' };
+const STATE_LABELS = { enable: '启用', disable: '停用', reload: '重载', uninstall: '卸载', update: '更新' };
 
 /**
  * 标签按插件能力出现：概览看「是什么」，配置改「写什么」，说明看作者写的 README，审计查「干过什么」。
@@ -53,6 +53,7 @@ let onTab = null; // 切标签：由 page.js 把 tab 写进地址栏
 let onChanged = null; // 写成功后的刷新回调（由 page.js 提供：重拉清单）
 let marketSource = ''; // 非空表示看的是市场里没装的条目：数据改走市场接口
 let entry = null; // 市场条目（marketSource 非空时才有）
+let updateInfo = null; // /api/plugins/<id>/update 的结果：有新版时页头才出现「更新」
 
 /** 一组短标记；空数组写「—」，别留空单元格。 */
 function tagsOf(list) {
@@ -255,11 +256,15 @@ function releaseAssetUrls() {
 
 /** 页头的状态动作条：与清单卡片同一组动作；内置插件是只读的，不给卸载。 */
 function stateActionsHtml(item) {
+  // 有新版时它排在最前：这是「这次进来值得做的事」，启停与重载是日常维护。
+  const update = updateInfo?.status === 'available'
+    ? `<button class="btn small primary" type="button" data-plugin-state="update">更新到 v${esc(updateInfo.latest)}</button>`
+    : '';
   const toggle = item.status === 'active'
-    ? '<button class="btn small" type="button" data-plugin-state="disable">停用</button>'
-    : '<button class="btn small" type="button" data-plugin-state="enable">启用</button>';
+    ? '<button class="btn small disable" type="button" data-plugin-state="disable">停用</button>'
+    : '<button class="btn small enable" type="button" data-plugin-state="enable">启用</button>';
   const uninstall = item.builtin ? '' : '<button class="btn small danger" type="button" data-plugin-state="uninstall">卸载</button>';
-  return `${toggle}<button class="btn small" type="button" data-plugin-state="reload">重载</button>${uninstall}`;
+  return `${update}${toggle}<button class="btn small" type="button" data-plugin-state="reload">重载</button>${uninstall}`;
 }
 
 function shellHtml(item) {
@@ -351,17 +356,20 @@ async function runStateAction(action, button) {
   try {
     data = action === 'uninstall'
       ? await api(`/api/plugins/${encodeURIComponent(id)}`, 'DELETE')
-      : await api(`/api/plugins/${encodeURIComponent(id)}/${action}`, 'POST');
+      : action === 'update'
+        ? await api(`/api/plugins/${encodeURIComponent(id)}/update`, 'POST')
+        : await api(`/api/plugins/${encodeURIComponent(id)}/${action}`, 'POST');
     if (!data?.ok) throw new Error(data?.error || '未知错误');
-    showConsoleToast(`${id} 已${label}`);
+    showConsoleToast(action === 'update' ? `已更新到 v${data?.to || '新版本'}` : `${id} 已${label}`);
   } catch (error) {
     if (button) button.disabled = false;
     showConsoleToast(`${id} ${label}失败：${error?.message || '未知错误'}`, 'danger');
     return;
   }
   onChanged?.();
-  // 卸载后详情没有对象了，退回清单；其余动作推进状态并重画。
+  // 卸载后详情没有对象了，退回清单；更新换了实例，重拉一份详情；其余动作就地重画。
   if (action === 'uninstall') { onBack?.(); return; }
+  if (action === 'update') { await load(id); return; }
   if (data.plugin) {
     plugin = { ...plugin, ...data.plugin };
     paint(plugin);
@@ -403,13 +411,15 @@ async function load(id) {
     body: detailHeadHtml({ title: id, meta: '读取中…', backLabel: BACK_LABEL }),
   });
   try {
-    const [data, prompt] = await Promise.all([
+    const [data, prompt, update] = await Promise.all([
       api(`/api/plugins/${encodeURIComponent(id)}`),
       api('/api/prompt-blocks').catch(() => null),
+      api(`/api/plugins/${encodeURIComponent(id)}/update`).catch(() => null),
     ]);
     if (mine !== loadToken || !root) return;
     if (!data?.plugin) throw new Error('插件不存在');
     plugin = data.plugin;
+    updateInfo = update?.status === 'available' ? update : null;
     // 注入块是跨插件的公共注册表，这里只取这个插件自己注册的那几块。
     plugin.promptBlocks = (Array.isArray(prompt?.blocks) ? prompt.blocks : []).filter((block) => block.pluginId === plugin.id);
     paint(plugin);
@@ -459,6 +469,7 @@ export function unmountPluginDetail() {
   tab = 'overview';
   marketSource = '';
   entry = null;
+  updateInfo = null;
   onBack = null;
   onTab = null;
   onChanged = null;
@@ -505,6 +516,7 @@ function marketShellHtml(item) {
 /** 先问服务端装没装：装过就直接落回插件详情，两套视图不各说各话。 */
 async function loadMarket(name) {
   const mine = ++loadToken;
+  updateInfo = null; // 市场条目还没装进来，没有「可更新」这回事
   root.innerHTML = detailPanelHtml({
     body: detailHeadHtml({ title: name, meta: '读取中…', backLabel: BACK_LABEL }),
   });

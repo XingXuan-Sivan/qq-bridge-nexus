@@ -156,8 +156,8 @@ function factsOf(plugin) {
 /** 一张卡片：图标、名称、版本、状态、介绍、一行标签、平台与桥接版本、动作。 */
 function pluginCardHtml(plugin) {
   const toggle = plugin.status === 'active'
-    ? `<button class="btn small" data-plugin-action="disable" data-plugin-id="${esc(plugin.id)}">停用</button>`
-    : `<button class="btn small" data-plugin-action="enable" data-plugin-id="${esc(plugin.id)}">启用</button>`;
+    ? `<button class="btn small disable" data-plugin-action="disable" data-plugin-id="${esc(plugin.id)}">停用</button>`
+    : `<button class="btn small enable" data-plugin-action="enable" data-plugin-id="${esc(plugin.id)}">启用</button>`;
   const actions = [
     plugin.console
       ? `<button class="btn small" data-plugin-console="${esc(plugin.id)}" title="打开这个插件的界面">界面</button>`
@@ -182,10 +182,10 @@ function pluginCardHtml(plugin) {
   });
 }
 
-/** 更新信息随清单一起取：没有从市场装过的插件就不可能有新版本，也就不用打这次请求。 */
+/** 更新信息随清单一起取：市场索引里有的插件才可能有新版本，与安装来源无关。 */
 async function loadUpdates(plugins) {
   pluginUpdates = new Map();
-  if (!plugins.some((plugin) => plugin.origin?.source === 'market')) return;
+  if (!plugins.length) return;
   try {
     const listing = await api('/api/plugins/market');
     for (const item of listing?.entries ?? []) {

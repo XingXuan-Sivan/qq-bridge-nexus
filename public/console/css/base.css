@@ -149,6 +149,23 @@ button.danger {
 button.danger:hover {
   background:var(--danger-hover-bg)
 }
+/* 状态动作只换颜色、标尺不动：启用是「可以开」，停用是「会关掉」，都别有主按钮的重量。 */
+button.enable {
+  color:var(--ok);
+  border-color:color-mix(in srgb,var(--ok) 34%,var(--border));
+  background:color-mix(in srgb,var(--ok) 8%,var(--surface))
+}
+button.enable:hover {
+  background:color-mix(in srgb,var(--ok) 15%,var(--surface))
+}
+button.disable {
+  color:var(--warn-fg-strong);
+  border-color:var(--warn-border);
+  background:var(--warn-bg)
+}
+button.disable:hover {
+  background:color-mix(in srgb,var(--warn-fg) 12%,var(--warn-bg))
+}
 button.small {
   font-size:12px;
   height:var(--control-h-sm,32px);

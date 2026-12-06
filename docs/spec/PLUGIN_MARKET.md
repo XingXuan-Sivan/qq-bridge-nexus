@@ -157,7 +157,7 @@ GET  /api/plugins/:id/update → { ok, status, current, latest? , reason? }
 POST /api/plugins/:id/update → { ok, id, from, to }
 ```
 
-`GET` 的 `status` 为 `available` / `latest` / `unavailable`；`unavailable` 时带 `reason`（`no-remote`、`upstream-unreachable`、`not-found`）。只有 `origin.source === 'market'` 且有 `remote`、`market`、且该源仍在配置里的插件才可能 `available`。`POST` 重装新版本并更新 `origin.json`；不是 `available` 时判 `not-found`。
+`GET` 的 `status` 为 `available` / `latest` / `unavailable`；`unavailable` 时带 `reason`（`no-remote`、`upstream-unreachable`、`not-found`）。解析顺序：`origin` 是市场来源且 `remote`/`market` 齐全、源仍在配置里时用该源；**没有 `origin`**（手工放进 `plugins/` 的目录）时在所有已配置源里按插件 id 找同名条目，找到即视为可更新、更新后把来源补成市场来源；`origin` 存在但不是市场来源（zip）时判 `no-remote`。`POST` 重装新版本并写 `origin.json`；不是 `available` 时判 `not-found`。
 
 ### 5.7 路由顺序
 
@@ -197,7 +197,7 @@ POST /api/plugins/:id/update → { ok, id, from, to }
   "installedAt": "ISO 8601" }
 ```
 
-`source` 取安装入口，不用路径推断。不是从市场装的插件没有 `remote`/`market`，更新检查直接判 `unavailable/no-remote`。`origin.json` 只由安装流程写，控制台只读。
+`source` 取安装入口，不用路径推断。不是从市场装的插件没有 `remote`/`market`：有 `origin` 的直接判 `unavailable/no-remote`，没有 `origin` 的按 id 在已配置源里认领（见 5.6）。`origin.json` 只由安装流程写，控制台只读。
 
 ## 8. AI 工具
 

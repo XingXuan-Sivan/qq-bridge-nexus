@@ -277,3 +277,36 @@ test('更新检查（M9）：非市场来源、有新版本、已是最新', asy
     latest: '1.0.0',
   });
 });
+
+test('更新检查（M10）：没有 origin 的手工插件按 id 在已配置的源里认领', async () => {
+  const body = indexBody([entry('alpha', { version: '1.0.0' })]);
+
+  const adopted = makeMarket({ body, installedOf: () => ({ version: '0.9.0', enabled: true }) });
+  assert.deepEqual(await adopted.market.checkUpdate('alpha'), {
+    ok: true,
+    status: 'available',
+    current: '0.9.0',
+    latest: '1.0.0',
+  });
+
+  const stranger = makeMarket({
+    body: indexBody([entry('beta')]),
+    installedOf: () => ({ version: '0.9.0', enabled: true }),
+  });
+  assert.deepEqual(await stranger.market.checkUpdate('alpha'), {
+    ok: true,
+    status: 'unavailable',
+    current: '0.9.0',
+    reason: 'not-found',
+  });
+
+  // 认领之后要能真的更新，并把来源补成市场来源——否则下次又得重新认领一次。
+  const run = makeMarket({ body, installedOf: () => ({ version: '0.9.0', enabled: true }) });
+  assert.deepEqual(await run.market.update('alpha'), { ok: true, id: 'alpha', from: '0.9.0', to: '1.0.0' });
+  assert.deepEqual(run.installs[0].origin, {
+    source: 'market',
+    ref: 'https://example.com/alpha.zip',
+    remote: SOURCE,
+    market: 'alpha',
+  });
+});

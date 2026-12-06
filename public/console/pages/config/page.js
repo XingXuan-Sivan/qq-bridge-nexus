@@ -103,7 +103,7 @@ const permissionSection = {
 const personaSettingsSection = {
   id: 'personaSettings',
   label: '人格提示词',
-  // 注入上限已经归「注入块」页管（core-persona 块），这里只剩「保存人格卡后怎么生效」。
+  // 注入上限已经归「提示词结构」页管（`persona.card` 节点），这里只剩「保存人格卡后怎么生效」。
   read: () => ({
     saveApply: document.querySelector('input[name="personaSaveApply"]:checked')?.value || 'nextWake',
   }),
@@ -283,7 +283,7 @@ async function refreshSilence() {
 
 // ── 发言上限已归平台调度段（平台详情 › 调度机制 › 预算），这里只留只读的拦截计数 ──
 
-// ── 人格卡保存后的生效方式（注入上限已移到「注入块」页的 core-persona 块）──────
+// ── 人格卡保存后的生效方式（注入上限已移到「提示词结构」页的 `persona.card` 节点）──────
 async function loadPersonaSettings() {
   const r = await api('/api/roles/limit');
   const apply = r?.persona?.saveApply === 'immediate' ? 'immediate' : 'nextWake';

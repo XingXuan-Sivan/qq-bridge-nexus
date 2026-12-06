@@ -64,18 +64,16 @@ const pageHydrators = new Map();
  */
 export function registerConsolePage(id, meta, hydrate) {
   if (!/^[a-z][a-z0-9-]{1,39}$/.test(String(id))) return false;
-  // 页面片段都挂在 main 里的 .grid 下（页脚在 .grid 之外），插件页同样进这个容器，
-  // 否则会排到页脚后面去。
-  const grid = document.querySelector('#mainContent > .grid');
-  if (!grid) return false;
+  // 页面片段挂在 main 里、页脚之前；宿主 section 只负责显隐，不参与布局。
+  const main = document.getElementById('mainContent');
+  if (!main) return false;
   let host = document.getElementById(`section-${id}`);
   if (!host) {
     host = document.createElement('section');
     host.id = `section-${id}`;
-    host.className = 'page-stack';
     host.dataset.page = id;
     host.hidden = true;
-    grid.appendChild(host);
+    main.insertBefore(host, main.querySelector(':scope > .page-footer'));
   }
   consolePages[id] = meta;
   if (typeof hydrate === 'function') pageHydrators.set(id, hydrate);

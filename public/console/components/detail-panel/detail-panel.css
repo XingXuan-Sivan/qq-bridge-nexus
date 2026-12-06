@@ -2,7 +2,6 @@
    整页是一张大卡 —— 页头、结论句、标签条与面板都在卡里，卡外不留裸露的页面底色；
    卡内按分区排，分区之间只用一条分隔线分层；分区里的短内容用带边框小卡。 */
 .detail-panel {
-  grid-column: 1 / -1;
   background: var(--card);
   border: 1px solid var(--card-border);
   border-radius: var(--radius);
@@ -12,8 +11,7 @@
 }
 
 /* ---- 卡内页头与标签条 ---- */
-/* 页头与结论句进到这里就是卡里的一段：它们自带的 grid-column 在卡内不再生效，
-   因为大卡本身不是网格容器。 */
+/* 页头与结论句进到这里就是卡里的一段：卡本身不是网格容器，内部按块流排。 */
 .detail-panel > .platform-promise {
   margin: var(--space-5) 0 0;
 }
@@ -80,11 +78,6 @@
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
   gap: var(--space-4);
-}
-
-/* 卡各占一列：.span-all 是页面级网格的约定（整行），这里的网格要按列排。 */
-.detail-panel-cards > .card {
-  grid-column: auto;
 }
 
 /* 内容多的一组（药丸清单、带表单的卡）：单卡放宽，窄屏自动落到一列。 */
@@ -157,14 +150,16 @@
   margin: 0 0 var(--space-4);
 }
 
-/* 二级详情页的公共骨架：页头 / 标签条 / 面板三块都是 main .grid 的直接网格项。
-   页面自己的根节点仍可带自己的类名（.platform-detail 等），这里只管铺满与间距。 */
+/* 二级详情页的公共骨架：页头 / 标签条 / 面板在页面根里纵向排开。
+   页面自己的根节点仍可带自己的类名（.platform-detail 等），这里只管纵向间距。 */
 .detail-view {
-  display:contents
+  display:flex;
+  flex-direction:column;
+  gap:22px;
+  min-width:0
 }
 
 .detail-stack {
-  grid-column:1 / -1;
   display:flex;
   flex-direction:column;
   gap:var(--space-6);

@@ -1,7 +1,6 @@
 /* 二级页页头：组件入口 public/console/components/detail-head/detail-head.js。
-   页头是 main 网格的整行块——二级页外壳通常是 display:contents。 */
+   页头是详情页根里的一段，宽度由页面根的纵向流决定。 */
 .detail-head {
-  grid-column: 1 / -1;
   display: flex;
   align-items: flex-start;
   justify-content: space-between;

@@ -63,7 +63,7 @@
 .u-row-6-nowrap { display:flex; align-items:center; gap:6px; flex-wrap:nowrap }
 .u-gap-6 { gap:6px }
 .u-gap-6-nowrap { gap:6px; flex-wrap:nowrap }
-.u-mt-8-grid { margin-top:8px; display:grid; gap:10px }
+.u-mt-8-grid { margin-top:8px; display:grid; grid-template-columns:minmax(0,1fr); gap:10px }
 .u-maxh-60vh-scroll { max-height:60vh; overflow:auto; white-space:pre-wrap }
 .u-code-block { user-select:all; overflow:auto; margin:4px 0; padding:6px; background:rgba(127,127,127,.12); border-radius:4px }
 .u-minw-180 { min-width:180px }

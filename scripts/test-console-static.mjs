@@ -147,19 +147,57 @@ for (const id of pilotIds) {
   // 卡片已改为 JS 生成（cardHtml）：标题可以来自 page.js；两条满足其一即可。
   ok(/<h2[\s>]/.test(fragment) || /cardHtml\(/.test(module), `pages/${id}/page.html 或 page.js 提供卡片标题`);
   ok(/export function init\(/.test(module), `pages/${id}/page.js 导出 init()`);
-  ok(!/class="card[\s"]/.test(fragment), `pages/${id}/page.html 不再手写卡片外壳（应交给 cardHtml）`);
+  // 页面片段的根只有一个：布局由 main 的纵向流负责，片段不再参与任何隐式网格。
+  ok(/^<!--[\s\S]*?-->\s*<div class="page">/.test(fragment.trimStart()) || /^<div class="page">/.test(fragment.trimStart()),
+    `pages/${id}/page.html 以单根 .page 开头`);
+  ok((fragment.match(/<div class="page">/g) ?? []).length === 1, `pages/${id}/page.html 只有一个 .page 根`);
+  ok(!/page-stack|span-all|class="grid"/.test(fragment), `pages/${id}/page.html 不再使用 page-stack / span-all / grid`);
+  // 静态内容卡允许手写 section.card（单卡片页面），但不允许附加任何栅格类。
+  const handCards = [...fragment.matchAll(/class="(card[^"]*)"/g)].map((m) => m[1]);
+  ok(handCards.every((value) => value === 'card'), `pages/${id}/page.html 手写卡片不带 span-all / 附加类（${handCards.join(' / ') || '无'}）`);
 }
+
+console.log('## 页面布局契约：section 是宿主，卡片在页面根里');
+const layoutCss = fs.readFileSync(path.join(ROOT, 'public', 'console', 'css', 'layout.css'), 'utf8');
+ok(!/class="grid"/.test(html), 'index.html 不再有历史遗留的 .grid 包裹层');
+ok(/main > section\[data-page\] \{[\s\S]{0,120}?display:\s*flex/.test(layoutCss), 'main 下每个页面 section 是纵向 flex 宿主');
+ok(/\.page,\s*\.stack-page \{[\s\S]{0,120}?display:\s*flex/.test(layoutCss), '.page / .stack-page 是纵向 flex 容器');
+ok(!/page-stack/.test(layoutCss) && !/span-all/.test(layoutCss), 'layout.css 不再出现 page-stack / span-all');
+ok(!/display:\s*contents/.test(layoutCss), 'layout.css 不再用 display:contents 让片段参与外壳栅格');
+const cardJs = fs.readFileSync(path.join(ROOT, 'public', 'console', 'components', 'card', 'card.js'), 'utf8');
+const formJs = fs.readFileSync(path.join(ROOT, 'public', 'console', 'components', 'form', 'form.js'), 'utf8');
+ok(!/span-all/.test(cardJs) && !/span-all/.test(formJs), 'card.js / form.js 不再输出 span-all');
+const configPageCss = fs.readFileSync(path.join(ROOT, 'public', 'console', 'pages', 'config', 'page.css'), 'utf8');
+ok(!/grid-column:\s*1\s*\/\s*-1/.test(configPageCss), 'config/page.css 不再用 grid-column 兜底（页面根已不参与网格）');
+
+// CSS 顶层不允许出现孤立声明：它们会被解析成下一条选择器的前缀，静默吞掉整条规则。
+const orphanCss = [];
+for (const file of fs.readdirSync(path.join(ROOT, 'public', 'console', 'pages'), { withFileTypes: true }).filter((entry) => entry.isDirectory()).map((entry) => path.join('public', 'console', 'pages', entry.name, 'page.css'))) {
+  const cssPath = path.join(ROOT, file);
+  if (!fs.existsSync(cssPath)) continue;
+  const lines = fs.readFileSync(cssPath, 'utf8').split('\n');
+  let depth = 0;
+  lines.forEach((line, index) => {
+    const trimmed = line.trim();
+    if (depth === 0 && /^[a-z-]+\s*:\s*[^;{}]+;/.test(trimmed) && !trimmed.startsWith('/*')) orphanCss.push(`${file}:${index + 1}: ${trimmed}`);
+    for (const char of line.replace(/\/\*[\s\S]*?\*\//g, '')) {
+      if (char === '{') depth += 1;
+      else if (char === '}') depth = Math.max(0, depth - 1);
+    }
+  });
+}
+ok(orphanCss.length === 0, '没有页面 CSS 顶层孤立声明（会吞掉下一条规则）', orphanCss.slice(0, 3).join(' | ') || '无');
+
+console.log('## index.html 的页面宿主：清空、无栅格类');
 for (const id of pilotIds) {
   ok(new RegExp(`id="section-${id}" data-page="${id}"[^>]*>\\s*(?:<!--[\\s\\S]*?-->\\s*)?<\\/section>`).test(html), `index.html 的 #section-${id} 已清空（只留容器）`);
 }
 
 console.log('## 页面切入动画：只由壳层的路由表面驱动');
-const layoutCss = fs.readFileSync(path.join(ROOT, 'public', 'console', 'css', 'layout.css'), 'utf8');
 const routerSource = fs.readFileSync(path.join(ROOT, 'public', 'console', 'js', 'router.js'), 'utf8');
-// 页面宿主不能挂动画：过半页面是 .page-stack（display:contents），挂在宿主的动画不会生效。
-ok(/#mainContent\.is-entering > \.page-heading,[\s\S]{0,80}#mainContent\.is-entering > \.grid \{[\s\S]{0,80}animation:pageIn/.test(layoutCss),
-  '切入动画只有一个来源：#mainContent.is-entering 的页头 + 内容栅格');
-ok(!/\[data-page\]:not\(\[hidden\]\)\s*\{[^}]*animation/.test(layoutCss), '不再给页面宿主 [data-page] 挂切入动画');
+// 宿主是块级盒子后，动画可以挂在 section 上；页面自己仍然不许写 animation。
+ok(/#mainContent\.is-entering > \.page-heading,[\s\S]{0,100}#mainContent\.is-entering > section\[data-page\]:not\(\[hidden\]\) \{[\s\S]{0,80}animation:pageIn/.test(layoutCss),
+  '切入动画只有一个来源：#mainContent.is-entering 的页头 + section 宿主');
 ok(!/\.page-heading\s*\{[^}]*animation/.test(layoutCss), '页头不自带动画，跟随路由表面');
 ok(/classList\.remove\('is-entering'\)[\s\S]{0,160}?void surface\.offsetWidth[\s\S]{0,160}?classList\.add\('is-entering'\)/.test(routerSource),
   '切页时移除 → 回流 → 重新加上，动画才会重放');

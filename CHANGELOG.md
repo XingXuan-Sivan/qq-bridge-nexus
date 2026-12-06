@@ -5,6 +5,14 @@
 
 ## 0.5.0 —— 未发布
 
+### 控制台布局
+
+- **页面不再依赖外壳两列网格**：删除 `main` 的网格列与 `.page-stack`（`display:contents`）/`.span-all` 占位约定；`main > section[data-page]` 只负责挂载，页面根统一为 `.page`，页内纵向区块用 `.stack-page`。卡片不再需要占位类，宿主自己负责 22px 间距；`scripts/test-console-static.mjs` 会拦掉旧类名与页面根栅格。
+- **详情页骨架不再穿透父层**：`.detail-view` 由 `display:contents` 改为纵向 flex（22px 间距），页头 `.detail-head`、标签条与 `.detail-panel` 都在卡片内正常排版，不再依赖页面根网格。
+- **修复全局配置页孤儿声明**：`public/console/pages/config/page.css` 里一段没有选择器的 `flex/width` 残片会被 CSS 解析器并入下一条规则，吞掉 `.config-layout`，导致宽屏下配置页只剩单列；删除残片并让 `.config-layout` 恢复单列纵向排列。
+- **注入块页表格不再撑破页面**：`u-mt-8-grid` 的隐式 `auto` 列按表格最小内容宽度撑开，改为 `minmax(0,1fr)`，表格在卡片内滚动，页面没有横向溢出。
+- **插件页与总览页去掉遗留的 `grid-column` 兜底**：`[data-plugins-panel]`、`#section-usage` 等宿主改为正常纵向容器，`display:contents` 不再出现在组件与页面里。
+
 ### 控制台访问
 
 - **地址按入口解析**：新增 `addressFor(hostHeader, { boundPort, access })`，「打开控制台」不再读全局公网地址，而是看当前请求从哪进来——本机进就给本机地址，经公网域名进才给公网地址。删除 `access.publicUrl` 与 `access.public`：它们是「本地打开被自动送进已失效隧道」的根因。

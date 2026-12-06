@@ -1,7 +1,8 @@
 /* 12 列栅格与堆叠/簇布局（2026-11-06，见 docs/CONSOLE_UI_REWORK.md §3.2）。
    断点与 tokens.css 的 --bp-* 一一对应，但媒体查询不能读自定义属性，这里写数值：
      sm 760 / md 900 / lg 1180 / xl 1500（与现有 layout/components 的断点一致）
-   命名避开已完成的两套：`.grid` 是卡片两列网格、`.row` 是工具栏行。 */
+   这是需要时显式使用的栅格（`.cols`），页面根不再套外壳主网格：
+   页面私有区块是否分栏由该区块自己声明，见 docs/spec/CONSOLE.md §3.2。 */
 .cols {
   display:grid;
   grid-template-columns:repeat(12,minmax(0,1fr));

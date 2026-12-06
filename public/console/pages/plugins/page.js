@@ -290,7 +290,7 @@ export function init() {
   const host = document.getElementById('pluginsHost');
   if (!host) return;
   host.innerHTML = `
-    <div class="page-stack" data-plugins-view="list">
+    <div class="stack-page" data-plugins-view="list">
       ${tabsHtml({
     id: 'pluginsTabs',
     attr: 'data-plugins-tab',
@@ -301,7 +301,7 @@ export function init() {
       <div data-plugins-panel="installed">${listCardsHtml()}</div>
       <div data-plugins-panel="market" hidden></div>
     </div>
-    <div class="page-stack" data-plugins-view="detail" hidden></div>`;
+    <div class="stack-page" data-plugins-view="detail" hidden></div>`;
   // 先拼卡片外壳：下面 renderPluginsFields 与各处 getElementById 都依赖这些节点。
   renderPluginsFields();
   // 已安装 / 市场是两个面板：切面板只切显隐，市场的筛选与滚动位置都留着。

@@ -7,7 +7,7 @@
 // 同源所以父页面能直接读 contentDocument：加载完量一次，之后用 ResizeObserver 盯住
 // body 的尺寸变化（切标签、表格分页、图片加载都会触发）。
 //
-// 量的是「内容最后一行元素的底边」，不是 scrollHeight：插件页的 body 是单栏网格，
+// 量的是「内容最后一行元素的底边」，不是 scrollHeight：插件页的 body 是单栏块流，
 // 内容比视口短时 scrollHeight 会被撑到视口高度，用它会把 iframe 定在一个比内容大的值上，
 // 页面底部就多出一段空白（用户报过这个现象）。
 const MIN_HEIGHT = 320;

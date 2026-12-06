@@ -1,7 +1,10 @@
-/* 分区面板（已安装 / 市场）本身不落格子：display:contents 让面板里的卡片继续当主网格的项，
-   否则面板会占掉一格，卡片被挤成半宽。隐藏时整块退出布局。 */
+/* 分区面板（已安装 / 市场）在页面根里占一段：面板里的卡片按面板自己的纵向间距排。
+   隐藏时整块退出布局。 */
 [data-plugins-panel] {
-  display: contents;
+  display: flex;
+  flex-direction: column;
+  gap: 22px;
+  min-width: 0;
 }
 
 [data-plugins-panel][hidden] {
@@ -35,10 +38,8 @@
   font-size: 12px;
 }
 
-/* 「界面」标签：插件自己的页面直接铺在内容区，不套卡片、不加说明。
-   它和详情页的两张卡片同级，所以要自己占满 main .grid 的整行。 */
+/* 「界面」标签：插件自己的页面直接铺在内容区，不套卡片、不加说明。 */
 .plugin-surface {
-  grid-column: 1 / -1;
   min-width: 0;
 }
 

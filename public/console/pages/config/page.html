@@ -1,26 +1,27 @@
+<div class="page">
 <div class="config-layout">
   <div id="configTabs"></div>
-  <!-- 卡片外壳由 page.js 的 renderCards() 用 components/card 生成，这里只留每个面板的宿主。
-       宿主用 .page-stack（display:contents）：生成的 section 直接成为 .config-panel 的 flex 子项，
-       面板间距仍由 .config-panel 的 gap 决定，注入前后布局一致。 -->
+  <!-- 卡片外壳由 page.js 的 renderCards() 用 components/card 生成，这里只留每个面板的宿主。 -->
   <div class="config-body">
     <section class="config-panel" data-config-panel="runtime">
-      <div id="configRuntimeCards" class="page-stack"></div>
+      <div id="configRuntimeCards" class="stack-page"></div>
     </section>
 
     <section class="config-panel" data-config-panel="security" hidden>
-      <div id="configSecurityCards" class="page-stack"></div>
+      <div id="configSecurityCards" class="stack-page"></div>
     </section>
 
     <section class="config-panel" data-config-panel="access" hidden>
-      <div id="configAccessCards" class="page-stack"></div>
+      <div id="configAccessCards" class="stack-page"></div>
     </section>
 
     <!-- 扩展功能没有静态卡片：voice-section.js / inject-section.js / media-section.js 自己往各自宿主里挂载。 -->
     <section class="config-panel" data-config-panel="voice" hidden>
-      <div id="voicePanel"></div>
-      <div id="injectPanel"></div>
-      <div id="mediaPanel"></div>
+      <div id="voicePanel" class="stack-page"></div>
+      <div id="injectPanel" class="stack-page"></div>
+      <div id="mediaPanel" class="stack-page"></div>
     </section>
   </div>
 </div>
+</div>
+

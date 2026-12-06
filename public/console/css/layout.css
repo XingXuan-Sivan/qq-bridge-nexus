@@ -345,26 +345,22 @@ button.metric {
   font-size:19px
 }
 
-/* 页面骨架：网格与页面级容器。卡片、折叠组、标签、提示条、表格与弹窗各自在 components/ 下。 */
-.grid {
-  display:grid;
-  grid-template-columns:repeat(2,minmax(0,1fr));
+/* 页面骨架：section 是内容宿主，纵向排列自己的直接子元素（插件页可能直接往里挂卡片）；
+   页面内容统一放在 .page 根里，多列只来自显式容器（.cols / .split-view），外壳不提供自动分列。 */
+main > section[data-page] {
+  display:flex;
+  flex-direction:column;
   gap:22px;
-  align-items:start
+  min-width:0
 }
 
-.span-all {
-  grid-column:1/-1
-}
-
-/* 多卡片页面：宿主用 display:contents，让注入的 section 直接成为 main 的网格项——
-   注入前后布局完全一致，不需要给宿主再套一层卡片。 */
-.page-stack {
-  display:contents
-}
-
-.page-stack[hidden] {
-  display:none
+/* 页面根：纵向堆叠，间距与旧 grid 的 gap 一致。页面自己的卡片、分栏、折叠组都放在这里。 */
+.page,
+.stack-page {
+  display:flex;
+  flex-direction:column;
+  gap:22px;
+  min-width:0
 }
 
 .page-footer {
@@ -646,13 +642,6 @@ button.metric {
 }
 
 @media(max-width:760px) {
-  .grid {
-    grid-template-columns:1fr;
-    gap:18px
-  }
-}
-
-@media(max-width:760px) {
   .page-footer {
     margin-top:26px;
     font-size:9px;
@@ -753,12 +742,11 @@ button.metric {
   box-shadow:inset 3px 0 0 var(--accent)
 }
 
-/* 切入动画只有一个来源：被路由替换的表面（页头 + 内容栅格）。
-   页面宿主不能挂动画——过半页面是 .page-stack（display:contents，不生成盒子），
-   挂在宿主的动画会空转；页面自己也不要写 animation，静态测试会拦。
+/* 切入动画只有一个来源：页头与当前页宿主（section 本身是块级盒子，动画不会被空转）。
+   页面自己不要写 animation，静态测试会拦。
    页面切换时由 js/router.js 重放：移除 is-entering → 回流 → 再加回来。 */
 #mainContent.is-entering > .page-heading,
-#mainContent.is-entering > .grid {
+#mainContent.is-entering > section[data-page]:not([hidden]) {
   animation:pageIn .26s ease both
 }
 
@@ -771,7 +759,7 @@ button.metric {
   .bg-decor::before,
   .bg-decor::after,
   #mainContent.is-entering > .page-heading,
-  #mainContent.is-entering > .grid,
+  #mainContent.is-entering > section[data-page]:not([hidden]),
   .modal,
   .search-results:not([hidden]) {
     animation:none
@@ -814,18 +802,8 @@ button.metric {
   background:transparent
 }
 
-/* 插件页的内容被注进 section（.page-stack，display:contents），于是它的一级元素
-   直接成了 main 里 .grid 的网格项——两列网格会把它们压成半宽。插件作者不需要知道
-   这套栅格，由宿主统一让一级元素占满整行，插件页的卡片才和系统页一样宽。 */
-.page-stack > .ext-frame {
-  grid-column:1/-1
-}
-
-/* 插件页是独立文档（files.console）：它链接的同样是 base/layout，但文档里没有侧栏与顶栏，
-   所以 body 必须退回普通文档流，不能沿用外壳的「侧栏 + 顶栏」两列两行网格。
-   它是单栏网格（列与行间距和 main 里的 .grid 一致，卡片之间才有同样的 22px 间隙）；
-   留白由承载它的内容区（main 的 38px 40px 20px）负责，这里不再叠加，插件页的首张卡
-   才与系统页的首张卡落在同一条线上。 */
+/* 插件页的内容被注进 section（块级宿主），页面根与卡片都是普通块流里的元素，
+   插件作者不需要知道控制台的栅格；这里不再叠加宿主约束。 */
 body.console-embed {
   display:grid;
   grid-template-columns:minmax(0,1fr);

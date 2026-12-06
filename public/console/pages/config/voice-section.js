@@ -59,7 +59,7 @@ async function sendVoice() {
 export function initVoiceSection() {
   const host = document.getElementById('voicePanel');
   if (!host) return;
-  host.innerHTML = `<section class="card span-all">
+  host.innerHTML = `<section class="card">
     <h2>语音库与语音发送</h2>
     <p class="meta">语音库目录由 <code>config.voice.dir</code> 决定；试发走与 AI 通道相同的解析/校验/限流路径。AI 能否拿到发语音工具，由能力预设的「平台工具」表决定。</p>
     ${VOICE_HTML}

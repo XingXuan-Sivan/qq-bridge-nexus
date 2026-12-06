@@ -1,5 +1,5 @@
 // 卡片骨架：header / body / footer，header 与 footer 可选。
-// 静态页仍保留 <section class="card span-all"> 结构，但统一由这里生成，避免每页手写。
+// 卡片是普通块级容器，宽度由页面根（.page / .cols 的列）决定；组件不写栅格位次。
 //
 // 用法：host.innerHTML = cardHtml({ title: '模型', description: '…', actions: '<button …>', body: '…' })
 //
@@ -44,7 +44,7 @@ export function cardHtml({
   if (!HEAD_LEVELS.includes(level)) {
     throw new Error(`cardHtml: 标题层级只能是 ${HEAD_LEVELS.join('~')}，收到「${headLevel}」`);
   }
-  const classes = ['card', 'span-all', variant ? `card--${variant}` : '', className].filter(Boolean).join(' ');
+  const classes = ['card', variant ? `card--${variant}` : '', className].filter(Boolean).join(' ');
   const idAttr = id ? ` id="${esc(id)}"` : '';
   const headClasses = actions ? 'card-head' : 'card-head card-head--plain';
   const head = title

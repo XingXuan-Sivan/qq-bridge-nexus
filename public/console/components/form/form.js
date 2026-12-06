@@ -476,13 +476,13 @@ export function renderFields(host, spec, options = {}) {
       closeGrid();
       if (item.card === true && item.collapsed === true) {
         // 默认收起的卡片：复用全局的 .card.is-group + details.settings-group（social-v2 / 插件页同一套），
-        // 不在这里另写折叠样式；.span-all 让它和其它 section 一样占满整行栅格。
-        out.push(`<section class="card is-group span-all"><details class="settings-group" data-default-open="closed"><summary>${esc(item.label ?? '')}</summary><div class="settings-content">${item.hint ? `<p class="form-section-hint">${esc(item.hint)}</p>` : ''}`);
+        // 不在这里另写折叠样式；分组卡本身是块级容器，宽度跟随所在页面根。
+        out.push(`<section class="card is-group"><details class="settings-group" data-default-open="closed"><summary>${esc(item.label ?? '')}</summary><div class="settings-content">${item.hint ? `<p class="form-section-hint">${esc(item.hint)}</p>` : ''}`);
         sectionClose = '</div></details></section>';
       } else if (item.card === true) {
         // 卡片式分组直接沿用卡片组件的 surface 变体：边框、圆角、内边距与弹窗里的分组卡同源，
-        // 这里不另写 .form-section 的样式；span-all 让它在两列字段里占满整行。
-        out.push(`<section class="card card--surface span-all"><div class="card-head card-head--plain"><h3>${esc(item.label ?? '')}</h3></div>${item.hint ? `<p class="meta">${esc(item.hint)}</p>` : ''}`);
+        // 这里不另写 .form-section 的样式。
+        out.push(`<section class="card card--surface"><div class="card-head card-head--plain"><h3>${esc(item.label ?? '')}</h3></div>${item.hint ? `<p class="meta">${esc(item.hint)}</p>` : ''}`);
         sectionClose = '</section>';
       } else {
         out.push(`<fieldset class="form-section"><legend>${esc(item.label ?? '')}</legend>${item.hint ? `<p class="form-section-hint">${esc(item.hint)}</p>` : ''}`);

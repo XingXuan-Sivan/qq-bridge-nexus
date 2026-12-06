@@ -91,7 +91,7 @@ export const messageInjectSection = {
 export function initMessageInjectSection() {
   const host = document.getElementById('injectPanel');
   if (!host) return;
-  host.innerHTML = `<section class="card span-all">
+  host.innerHTML = `<section class="card">
     <h2>消息注入</h2>
     <p class="meta">唤醒时随提示词一起送进去的历史消息规模。把它调小能省 token，代价是模型需要自己调用 <code>read_messages</code> 翻记录。</p>
     <div id="injectFields"></div>

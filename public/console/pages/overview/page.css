@@ -1,10 +1,6 @@
-/* 运行总览：六个块都按页面骨架排（page-stack + 每块 span-all），私有样式只补网格占位和两处内容形态。 */
+/* 运行总览：块都按页面根的纵向流排，私有样式只补内容形态。 */
 
-/* 摘要指标自带卡片外观（.overview-summary 本身就是一张卡），宿主是 main 网格的直接子项
-   （#section-overview 是 display:contents），所以要给宿主也铺满整行。 */
-[data-overview-fields="metrics"] {
-  grid-column: 1 / -1;
-}
+/* 摘要指标自带卡片外观（.overview-summary 本身就是一张卡），宽度由页面根决定。 */
 .overview-summary {
   /* 列定义在 layout.css 的 .overview-summary（auto-fit 均分），这里只取消卡片自带的下外边距。 */
   margin-bottom: 0;
@@ -14,11 +10,7 @@
    这里不再出现「这一页没有的东西」——活动日志归 operations、发言上限归 config，
    页面 CSS 是按需注入的，写别人的选择器会在跨页访问时互相污染。 */
 
-/* 令牌与花费：并入总览后不再单独成页。外层用 contents 让各张卡直接落到主栅格，
-   否则这个 div 自己占一列，卡片会被挤成窄条。 */
-#section-usage {
-  display: contents;
-}
+/* 令牌与花费：并入总览后不再单独成页。#section-usage 是纵向堆叠宿主（.stack-page）。 */
 
 /* 花费概览：与顶部连接指标卡同款外壳（.overview-summary），但内部改为「指标网格 + 说明 + 操作」。 */
 .overview-summary--spend {
@@ -56,7 +48,6 @@
 
 /* 卡片网格底部的脚注行：说明来源与时间，窄屏改成竖排。 */
 .overview-footnote {
-  grid-column:1/-1;
   margin:0;
   display:flex;
   align-items:center;

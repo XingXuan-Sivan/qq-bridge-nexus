@@ -241,7 +241,7 @@ export const mediaSection = {
 export function initMediaSection() {
   const host = document.getElementById('mediaPanel');
   if (!host) return;
-  host.innerHTML = `<section class="card span-all">
+  host.innerHTML = `<section class="card">
     <h2>媒体处理</h2>
     <p class="meta">图片、语音、视频这些模态要不要送进模型、怎么送，都由这张表决定。策略、预算与缓存只影响桥接侧的处理，模型本身能不能看图由执行体的模型决定。</p>
     <div id="mediaFields"></div>

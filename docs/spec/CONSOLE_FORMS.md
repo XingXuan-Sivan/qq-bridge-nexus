@@ -290,36 +290,38 @@ span.time-field
 2. 给控件写 `height: 36px` 这类字面量，或给 `.field-switch` 单独定高。
 3. 用 `margin` / `padding` 把两个不同高的控件「凑齐」——对齐靠标尺，不靠微调。
 
-### 一个页面的固定骨架（2026-11-06 定，`scheduler` 为样板）
+### 一个页面的固定骨架（2026-11-06 定，`scheduler` 为样板；2026-12-07 改单栏）
 
-一页由若干张卡片自上而下组成，宿主是 `section[data-page]`，class 用 `page-stack`（`display:contents`，让卡片直接成为 `main` 的网格项）。**卡片必须带 `span-all`**，否则会掉进 `main` 的两列网格里被挤成半宽——这是 `scheduler` 首版踩过的坑。
+一页是一个 `<div class="page">`，里面自上而下排若干张卡片。页面根负责纵向间距（22px），宿主区再分 `stack-page`；卡片就是普通 `.card`，不带位次类——外壳不再有主网格，卡片不会因为「没写占位」被挤成半宽。
 
 ```
-<card span-all>                     ← 页头
-  <h2>页标题</h2>
-  <div class="meta">一句话说明</div>
-  <div class="form-inline-bar">     ← 开关 + 输入 + 状态徽标 + 保存
-    <div class="form-inline-fields" data-x-fields="header" data-x-layout="inline"></div>
-    <div class="form-inline-tail">
-      <span class="status-badge is-pill" id="xStatePill">—</span>
-      <div data-x-fields="headerActions"></div>
+<div class="page">                  ← page.html：单根，页面自己的所有块都放里面
+  <section class="card">            ← 页头（h2 + 说明 + 行内开关/保存）
+    <h2>页标题</h2>
+    <div class="meta">一句话说明</div>
+    <div class="form-inline-bar">   ← 开关 + 输入 + 状态徽标 + 保存
+      <div class="form-inline-fields" data-x-fields="header" data-x-layout="inline"></div>
+      <div class="form-inline-tail">
+        <span class="status-badge is-pill" id="xStatePill">—</span>
+        <div data-x-fields="headerActions"></div>
+      </div>
     </div>
-  </div>
-</card>
+  </section>
 
-<card span-all>                     ← 设置卡片：h3 + 说明 + 字段组
-  <h3>分组标题</h3>
-  <div class="meta">这一组在管什么</div>
-  <div data-x-fields="policy" data-x-columns="1"></div>
-</card>
+  <section class="card">            ← 设置卡片：h3 + 说明 + 字段组
+    <h3>分组标题</h3>
+    <div class="meta">这一组在管什么</div>
+    <div data-x-fields="policy" data-x-columns="1"></div>
+  </section>
 
-<card span-all>                     ← 列表卡片：卡片头右侧放主操作
-  <div class="card-head">
-    <h3>任务列表</h3>
-    <div data-x-fields="listActions"></div>
-  </div>
-  <div data-x-fields="taskList"></div>
-</card>
+  <section class="card">            ← 列表卡片：卡片头右侧放主操作
+    <div class="card-head">
+      <h3>任务列表</h3>
+      <div data-x-fields="listActions"></div>
+    </div>
+    <div data-x-fields="taskList"></div>
+  </section>
+</div>
 ```
 
 约定：
@@ -333,12 +335,12 @@ span.time-field
 
 ### 列表页：卡片网格清单 + 二级详情页（2026-11-16 落地，`platforms` 与 `plugins` 为样板）
 
-「一屏看全 + 点进去改」的页面不再用左右分栏：清单页只放可点的卡片，改配置进二级页。两层都是 `.page-stack`，由页面自己切 `hidden`（清单留在 DOM 里，折叠组的展开状态不会因来回切而丢）。插件页没有折叠组：清单是三张卡（桥接插件 / 运行设置 / 安装插件），详情页是一张大卡，卡内按「概览 / 配置 / 审计」三标签排。
+「一屏看全 + 点进去改」的页面清单与详情都是页面根里的一段：清单视图与详情视图各自是 `stack-page`，由页面自己切 `hidden`（清单留在 DOM 里，折叠组的展开状态不会因来回切而丢）。插件页没有折叠组：清单是三张卡（桥接插件 / 运行设置 / 安装插件），详情页是一张大卡，卡内按「概览 / 配置 / 审计」三标签排。
 
 ```html
-<section class="page-stack">                 <!-- page.html：只留宿主 -->
-  <div id="platformHost" class="page-stack"></div>
-</section>
+<div class="page">                          <!-- page.html：单根 + 两个视图宿主 -->
+  <div id="platformHost" class="stack-page"></div>
+</div>
 
 <!-- 清单（[data-platform-view="list"]） -->
 <section class="card is-group">              <!-- cardHtml({ className: 'is-group', … }) -->

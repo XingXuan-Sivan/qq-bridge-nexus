@@ -1,9 +1,10 @@
+<div class="page">
 <h2 class="sr-only">运行总览</h2>
 <div data-overview-fields="metrics"></div>
 
-<!-- 花费与调用：卡片按「先看总数、再看走势与明细」排列；#section-usage 只是样式作用域，display:contents 不参与布局。 -->
-<div id="section-usage">
-<section id="section-usage-summary" class="overview-summary overview-summary--spend span-all">
+<!-- 花费与调用：卡片按「先看总数、再看走势与明细」排列；#section-usage 只是样式作用域。 -->
+<div id="section-usage" class="stack-page">
+<section id="section-usage-summary" class="overview-summary overview-summary--spend">
   <div class="overview-metric-grid" data-usage-fields="summary"></div>
   <!-- 接入两个以上平台时由 usage.js 填内容并取消隐藏：同一组指标按平台拆开看。 -->
   <p class="meta">累计总量取 <code>tokenUsage</code> 投影，逐轮明细由 <code>assistant/message</code> 折算；金额按当前 Agent 平台的价目折算（价目表在「全局配置 › 行为与模型」里维护），区分高峰 / 空闲。</p>
@@ -12,9 +13,7 @@
 
 <p class="overview-footnote" id="accessSummary">正在读取全局准入…</p>
 
-<!-- 卡片外壳由 page.js 的 renderCards() 用 components/card/card.js 生成，这里只留宿主。
-     宿主用 .page-stack（display:contents）让卡片继续做 main 栅格的直接子项，和注入前一样。 -->
-<section class="page-stack" data-page="overview">
-  <div id="overviewCards" class="page-stack"></div>
-</section>
+<!-- 卡片外壳由 page.js 的 renderCards() 用 components/card/card.js 生成，这里只留宿主。 -->
+<div id="overviewCards" class="stack-page"></div>
+</div>
 </div>

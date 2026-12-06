@@ -345,10 +345,10 @@ export function init() {
   const host = document.getElementById('platformHost');
   if (!host) return;
   host.innerHTML = `
-    <div class="page-stack" data-platform-view="list">
+    <div class="stack-page" data-platform-view="list">
       ${listHtml()}
     </div>
-    <div class="page-stack" data-platform-view="detail" hidden></div>`;
+    <div class="stack-page" data-platform-view="detail" hidden></div>`;
   renderToolbar();
   // 事件委托挂在宿主上：清单每次刷新都重建，监听只绑一次。
   host.addEventListener('click', onClick);

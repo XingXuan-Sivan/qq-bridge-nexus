@@ -79,7 +79,7 @@ async function runPluginAction(id, action, button) {
   } finally {
     if (button) button.disabled = false;
   }
-  refreshPlugins().catch(() => {});
+  notifyPluginsChanged();
 }
 
 function setView(name) {
@@ -124,7 +124,7 @@ function paint({ sub = '', tab = '' } = {}) {
       if (fromMarket) pluginsTabs?.select('market');
     },
     // 写成功只刷新清单：详情保持原样，状态位文案与用户刚敲的值都还在。
-    onChanged: () => { refreshPlugins().catch(() => {}); },
+    onChanged: () => { notifyPluginsChanged(); },
   });
 }
 
@@ -155,13 +155,18 @@ function factsOf(plugin) {
   return [platform, core];
 }
 
+/** 有界面 = 插件正在运行、且清单声明了 files.console。停用或没声明的插件不注册页面，入口也不该出现。 */
+function hasConsolePage(plugin) {
+  return plugin?.status === 'active' && typeof plugin?.console === 'string' && plugin.console !== '';
+}
+
 /** 一张卡片：图标、名称、版本、状态、介绍、一行标签、平台与桥接版本、动作。 */
 function pluginCardHtml(plugin) {
   const toggle = plugin.status === 'active'
     ? `<button class="btn small disable" data-plugin-action="disable" data-plugin-id="${esc(plugin.id)}">停用</button>`
     : `<button class="btn small enable" data-plugin-action="enable" data-plugin-id="${esc(plugin.id)}">启用</button>`;
   const actions = [
-    plugin.console
+    hasConsolePage(plugin)
       ? `<button class="btn small" data-plugin-console="${esc(plugin.id)}" title="打开这个插件的界面">界面</button>`
       : '',
     `<button class="btn small" data-plugin-config="${esc(plugin.id)}" title="打开这个插件的配置标签页">配置</button>`,
@@ -244,6 +249,12 @@ async function refreshPlugins() {
   }
 }
 
+/** 插件集合变了：清单要重拉，侧栏的插件入口与页面注册也要跟着重建（不等下一次路由切换）。 */
+function notifyPluginsChanged() {
+  refreshPlugins().catch(() => {});
+  document.dispatchEvent(new CustomEvent('console:plugins-changed'));
+}
+
 // ── 事件与入口 ──────────────────────────────────────────────────────────────
 
 function openPlugin(id, tab = '') {
@@ -309,7 +320,7 @@ export function init() {
   mountMarket(listView.querySelector('[data-plugins-panel="market"]'), {
     onOpen: (id) => { openPlugin(id); },
     onOpenEntry: (name, source) => { openMarketEntry(name, source); },
-    onChanged: () => { refreshPlugins().catch(() => {}); },
+    onChanged: () => { notifyPluginsChanged(); },
   });
   pluginsTabs = initTabs(document.getElementById('pluginsTabs'), {
     attr: 'data-plugins-tab',

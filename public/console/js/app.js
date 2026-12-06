@@ -393,4 +393,6 @@ async function syncPlugins() {
 await syncPlugins();
 initRouter();
 document.addEventListener('console:page-change', () => { void syncPlugins(); });
+// 插件启停/安装/卸载后由插件页广播：侧栏入口与插件页面立刻重建，不等下一次路由切换或 30 秒兜底。
+document.addEventListener('console:plugins-changed', () => { void syncPlugins(); });
 setInterval(() => { void syncPlugins(); }, 30000);

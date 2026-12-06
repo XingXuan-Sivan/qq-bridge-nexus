@@ -29,11 +29,11 @@
   <link rel="stylesheet" href="./page.css">
 </head>
 <body class="console-embed">
-  <!-- 与系统页面同一套结构：section.page-stack + 两张卡片 + 中间一个折叠面板，页面自己不画外壳。 -->
-  <section id="section-slang" data-page="slang" class="page-stack">
-<div id="slangConfigPanel" class="page-stack"></div>
-    <div id="slangLibraryCards" class="page-stack"></div>
-  </section>
+  <!-- 与系统页面同一套页面模型：.page 根 + .stack-page 宿主编排，两张卡片与折叠面板由页面脚本填。 -->
+  <div class="page" data-page="slang">
+    <div id="slangConfigPanel" class="stack-page"></div>
+    <div id="slangLibraryCards" class="stack-page"></div>
+  </div>
 
   <div class="modal-overlay" id="slangModalOverlay">
     <div class="modal" data-modal-panel role="dialog" aria-modal="true" aria-labelledby="slangModalTitle" tabindex="-1">

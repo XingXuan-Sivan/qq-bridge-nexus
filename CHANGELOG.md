@@ -13,6 +13,12 @@
 - **注入块页表格不再撑破页面**：`u-mt-8-grid` 的隐式 `auto` 列按表格最小内容宽度撑开，改为 `minmax(0,1fr)`，表格在卡片内滚动，页面没有横向溢出。
 - **插件页与总览页去掉遗留的 `grid-column` 兜底**：`[data-plugins-panel]`、`#section-usage` 等宿主改为正常纵向容器，`display:contents` 不再出现在组件与页面里。
 
+### 插件
+
+- **没界面的插件不再显示「界面」**：插件卡片按钮与详情页标签都要求插件处于 `active` 且清单声明了 `files.console`；停用或卸载后入口即时消失，不再出现点开是空 iframe 的情况。
+- **启停即时同步侧栏与页面**：插件启停/卸载后派发 `console:plugins-changed`，控制台重跑 `syncPlugins()`，侧栏菜单与插件页面不用手动刷新。
+- **带界面的插件迁移到单栏页面模型**：`builtin-plugins/memory`、`builtin-plugins/slang`、`plugins/soulkit` 的 `console/` 由 `.page-stack` 改为 `.page` 根 + `.stack-page`；`layout.css` 不再保留旧骨架类，静态测试护栏禁止 `page-stack`/`span-all` 回归。
+
 ### 控制台访问
 
 - **地址按入口解析**：新增 `addressFor(hostHeader, { boundPort, access })`，「打开控制台」不再读全局公网地址，而是看当前请求从哪进来——本机进就给本机地址，经公网域名进才给公网地址。删除 `access.publicUrl` 与 `access.public`：它们是「本地打开被自动送进已失效隧道」的根因。

@@ -27,10 +27,10 @@
   <link rel="stylesheet" href="./page.css">
 </head>
 <body class="console-embed">
-  <!-- 与系统页面同一套结构：一个 page-stack，卡片由 page.js 生成，页面自己不画外壳。 -->
-  <section id="section-memory" data-page="memory" class="page-stack">
-    <div id="memoryCards" class="page-stack"></div>
-  </section>
+  <!-- 与系统页面同一套页面模型：.page 根 + .stack-page 宿主编排，卡片由 page.js 生成，页面自己不画外壳。 -->
+  <div class="page" data-page="memory">
+    <div id="memoryCards" class="stack-page"></div>
+  </div>
 
   <div class="modal-overlay" id="memSessionAddModal" aria-hidden="true">
     <div class="modal" data-modal-panel role="dialog" aria-modal="true" aria-labelledby="memSessionAddTitle" tabindex="-1">

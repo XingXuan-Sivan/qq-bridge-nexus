@@ -36,7 +36,10 @@ function tabsFor(item) {
   const tabs = [{ id: 'overview', label: '概览' }];
   if (item?.hasDetail) tabs.push({ id: 'detail', label: '说明' });
   tabs.push({ id: 'config', label: '配置' });
-  if (item?.console) tabs.push({ id: 'console', label: '界面' });
+  // 界面只在插件运行且声明了页面时出现：停用插件的页面不会被注册，标签只会打开空白。
+  if (item?.status === 'active' && typeof item?.console === 'string' && item.console !== '') {
+    tabs.push({ id: 'console', label: '界面' });
+  }
   tabs.push({ id: 'audit', label: '审计' });
   return tabs;
 }

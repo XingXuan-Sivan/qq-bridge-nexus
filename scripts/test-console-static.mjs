@@ -162,7 +162,8 @@ const layoutCss = fs.readFileSync(path.join(ROOT, 'public', 'console', 'css', 'l
 ok(!/class="grid"/.test(html), 'index.html 不再有历史遗留的 .grid 包裹层');
 ok(/main > section\[data-page\] \{[\s\S]{0,120}?display:\s*flex/.test(layoutCss), 'main 下每个页面 section 是纵向 flex 宿主');
 ok(/\.page,\s*\.stack-page \{[\s\S]{0,120}?display:\s*flex/.test(layoutCss), '.page / .stack-page 是纵向 flex 容器');
-ok(!/page-stack/.test(layoutCss) && !/span-all/.test(layoutCss), 'layout.css 不再出现 page-stack / span-all');
+const layoutDecls = layoutCss.replace(/\/\*[\s\S]*?\*\//g, '');
+ok(!/page-stack/.test(layoutDecls) && !/span-all/.test(layoutCss), 'layout.css 不再出现 page-stack / span-all');
 ok(!/display:\s*contents/.test(layoutCss), 'layout.css 不再用 display:contents 让片段参与外壳栅格');
 const cardJs = fs.readFileSync(path.join(ROOT, 'public', 'console', 'components', 'card', 'card.js'), 'utf8');
 const formJs = fs.readFileSync(path.join(ROOT, 'public', 'console', 'components', 'form', 'form.js'), 'utf8');

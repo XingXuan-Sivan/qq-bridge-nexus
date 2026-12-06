@@ -139,15 +139,15 @@ builtin-plugins/<id>/          # 或 plugins/<id>/
 - 管理：`PATCH /api/plugins/:id/config`、`POST /api/plugins/:id/{enable,disable,reload,test}`、`DELETE /api/plugins/:id`、`GET|POST /api/plugins/:id/update`、`PATCH /api/plugins/settings`；全部要控制台令牌，不在智能体令牌白名单里。
 - 市场：`GET /api/plugins/market`、`GET /api/plugins/market/detail`、`POST /api/plugins/market/{install,refresh}`、`GET|POST /api/plugins/market/indexes`；同样要控制台令牌。安装只有「按索引或地址取 zip」一条通道，不再有上传安装包或指定本地路径的入口。
 
-插件声明了 `ui.menus` 时，控制台会把它注册成**一个独立页面**：地址是 `#<插件 id>`，侧栏在对应分组多一个入口，面包屑取菜单的 `group`。侧栏只有一份数据源 `public/console/js/nav.js` 的 `BUILTIN_NAV`：系统项与插件项用同一个 `renderNav` 渲染、同一个 `navItemHtml` 结构、同一个 `order` 轴（系统项 10/20/…，插件项取 `ui.menus[].order`，缺省排在同组系统项之后），所以图标字号、选中态颜色、aria 属性不会两套。运行时注册在 `public/console/js/router.js` 的 `registerConsolePage(id, meta, hydrate)`：section 由路由器建进 `#mainContent > .grid`，内容由 `app.js` 的 hydrate 塞入 iframe。插件被禁用、卸载或撤掉 `files.console` 时，页面与入口一起注销；当前正停在这个页面上会退回插件清单。
+插件声明了 `ui.menus` 时，控制台会把它注册成**一个独立页面**：地址是 `#<插件 id>`，侧栏在对应分组多一个入口，面包屑取菜单的 `group`。侧栏只有一份数据源 `public/console/js/nav.js` 的 `BUILTIN_NAV`：系统项与插件项用同一个 `renderNav` 渲染、同一个 `navItemHtml` 结构、同一个 `order` 轴（系统项 10/20/…，插件项取 `ui.menus[].order`，缺省排在同组系统项之后），所以图标字号、选中态颜色、aria 属性不会两套。运行时注册在 `public/console/js/router.js` 的 `registerConsolePage(id, meta, hydrate)`：section 由路由器建进 `#mainContent`（单栏页面模型，见 `docs/spec/CONSOLE.md` §3.2），内容由 `app.js` 的 hydrate 塞入 iframe。插件被禁用、卸载或撤掉 `files.console` 时，页面与入口一起注销；当前正停在这个页面上会退回插件清单。
 
-页面内容**整块归插件**：宿主只给一个撑满内容区的 iframe（`/console-ext/<id>/<files.console>`），不套卡片、不加标题或说明文字。详情页的「界面」标签展示同一页，同样不套卡片；详情页本体是两张卡（页头+标签条 / 标签正文），「界面」标签下第二张卡整体让位给 iframe。
+页面内容**整块归插件**：宿主只给一个撑满内容区的 iframe（`/console-ext/<id>/<files.console>`），不套卡片、不加标题或说明文字。详情页的「界面」标签展示同一页，同样不套卡片；详情页本体是两张卡（页头+标签条 / 标签正文），「界面」标签下第二张卡整体让位给 iframe。「界面」入口只在插件 `status === 'active'` 且清单声明了 `files.console` 时出现（插件卡片按钮与详情标签同一判定）；停用或卸载后入口与侧栏菜单立即消失，不需要手动刷新。
 
 父页面把 `data-theme` 同步写进 iframe 文档，切换明暗即时生效；iframe 高度等于插件页**内容的底边**（同源沿 `contentDocument.body` 走一遍取最后一个可见块的下沿，跳过 `fixed`/`display:none`、穿进 `display:contents`；不用 `scrollHeight`——内容比视口短时它会被撑到视口高度，页面底部就留出一段空白），用 `ResizeObserver` + `MutationObserver` + 若干次延迟补测跟随内容变化，滚动发生在内容区，插件页内部不会出现第二条滚动条、也不会被固定高度截断。
 
 弹窗按系统约定挂载：遮罩节点写在插件页 HTML 里，但 `openModal()` 打开时把它搬到**控制台文档的 `body`**（同源 iframe，`modal.js` 里做），关闭时搬回原文档。这样遮罩与内置页一样铺满整个窗口，而不是只盖住 iframe；样式由控制台已加载的 `modal.css` / `form.css` 提供，插件不需要自己写一套。Esc 键在父文档与 iframe 文档两边都监听。
 
-插件页面按自己的需要 link 控制台的 css、import 控制台的组件；允许自建 class 与就近 `style`，但不得重定义 `--` 变量或复制既有组件的样式。插件页文档的 `body` 要带 `console-embed` 类：控制台 css 里的 `body` 是外壳专用的「侧栏 + 顶栏」网格，这个类把它退回**单栏网格**（列宽 1fr、间隙 22px、清掉 `--topbar-h` 行），内容区留白仍由宿主 `main` 负责——插件作者不需要知道宿主的 `.grid`/`.span-all` 栅格，一级元素由宿主统一占满整行（见 `layout.css` 的 `body.console-embed` 与 `.page-stack > .ext-frame`）。
+插件页面是独立文档，**是否使用系统布局由插件自己决定**：页面按自己的需要 link 控制台的 css、import 控制台的组件，自建 class 与就近 `style`（不得重定义 `--` 变量或复制既有组件的样式）。想沿用系统页面模型的插件，根用 `.page`、页内堆叠区用 `.stack-page`，与内置页是同一套（见 `docs/spec/CONSOLE.md` §3.2）；旧的 `.page-stack` / `.span-all` 已随单栏页面模型移除，不再提供。插件页文档的 `body` 要带 `console-embed` 类：控制台 css 用它退掉外壳的「侧栏 + 顶栏」结构，并让一级元素占满内容区宽度；内容区留白仍由宿主 `main` 负责。
 
 ## 9 通用能力：Agent 工具与 Agent 调用
 

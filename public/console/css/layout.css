@@ -802,27 +802,18 @@ main > section[data-page] {
   background:transparent
 }
 
-/* 插件页的内容被注进 section（块级宿主），页面根与卡片都是普通块流里的元素，
-   插件作者不需要知道控制台的栅格；这里不再叠加宿主约束。 */
+/* 通用容器只做外壳复位，不提供任何布局：清掉 base.css 给 body 的
+   「侧栏 + 顶栏」两行栅格与 100vh 约束，回到块流、零内外边距、不设 gap。
+   插件页是否使用系统页面模型（.page / .stack-page）由插件自己决定：
+   用就自己 link 控制台 CSS 并加类名，不用就完全自己写；系统不检查插件页 DOM。 */
 body.console-embed {
-  display:grid;
-  grid-template-columns:minmax(0,1fr);
-  /* 外壳的 base.css 给 body 定了「顶栏 + 内容」两行栅格（--topbar-h + 1fr），
-     这里必须清掉：否则插件页的第一张卡会被塞进 56px 的顶栏行。 */
-  grid-template-rows:none;
-  gap:22px;
-  align-content:start;
+  display:block;
   height:auto;
   min-height:0;
-  overflow:visible;
-  padding:0 0 8px;
   margin:0;
+  padding:0;
+  overflow:visible;
   background:transparent
-}
-
-/* 插件页的一级元素占满这一列（作者不需要知道宿主栅格）。 */
-body.console-embed > * {
-  grid-column:1/-1
 }
 
 /* ================= 背景装饰的漂移 ================= */

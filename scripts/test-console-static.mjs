@@ -165,6 +165,10 @@ ok(/\.page,\s*\.stack-page \{[\s\S]{0,120}?display:\s*flex/.test(layoutCss), '.p
 const layoutDecls = layoutCss.replace(/\/\*[\s\S]*?\*\//g, '');
 ok(!/page-stack/.test(layoutDecls) && !/span-all/.test(layoutCss), 'layout.css 不再出现 page-stack / span-all');
 ok(!/display:\s*contents/.test(layoutCss), 'layout.css 不再用 display:contents 让片段参与外壳栅格');
+const embedRule = /body\.console-embed\s*\{([^}]*)\}/.exec(layoutDecls)?.[1] ?? '';
+ok(embedRule && !/display:\s*grid/.test(embedRule) && !/grid-template/.test(embedRule) && !/\bgap\s*:/.test(embedRule),
+  'console-embed 是零布局容器：不复用外壳栅格、不设间距');
+ok(!/body\.console-embed\s*>\s*\*/.test(layoutDecls), 'console-embed 不规定插件页子元素布局');
 const cardJs = fs.readFileSync(path.join(ROOT, 'public', 'console', 'components', 'card', 'card.js'), 'utf8');
 const formJs = fs.readFileSync(path.join(ROOT, 'public', 'console', 'components', 'form', 'form.js'), 'utf8');
 ok(!/span-all/.test(cardJs) && !/span-all/.test(formJs), 'card.js / form.js 不再输出 span-all');

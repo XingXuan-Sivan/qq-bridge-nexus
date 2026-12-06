@@ -410,7 +410,6 @@ function renderCards() {
   if (config) {
     config.innerHTML = collapseHtml({
       id: 'slang-config',
-      className: 'span-all',
       title: '黑话配置',
       body: '<div data-slang-fields="config"></div>',
     });
@@ -424,7 +423,7 @@ export function init() {
   renderCards();
   // 先把弹窗节点抓进缓存：它一旦被搬到父文档就再也查不到了。
   slangModalOverlayNode();
-  const root = document.getElementById('section-slang');
+  const root = document.querySelector('.page');
   // 字段规格先渲染，后面所有 getElementById 才取得到节点。
   root.querySelectorAll('[data-slang-fields]').forEach((host) => {
     const spec = SLANG_FIELDS[host.dataset.slangFields];

@@ -293,24 +293,25 @@ function paintPanel() {
   const surface = root?.querySelector('[data-plugin-frame-host]');
   if (!host || !card || !surface || !plugin) return;
   const isConsole = tab === 'console';
-  // 「界面」标签里没有卡片、没有说明：整块内容区归插件，与侧栏入口看到的是同一页。
-  card.hidden = isConsole;
-  surface.hidden = !isConsole;
+  // 只有真正加载插件页时，第二张卡才让位给 iframe；停用时提示仍放在卡片里，和概览等标签同一形态。
+  const showFrame = isConsole && plugin.status === 'active';
+  card.hidden = showFrame;
+  surface.hidden = !showFrame;
   host.innerHTML = '';
   surface.innerHTML = '';
-  if (isConsole) {
-    if (plugin.status !== 'active') {
-      // 停用插件的页面不会被注册：给一段可读的说明与启用入口，而不是留空白或藏起标签。
-      surface.innerHTML = `<div class="plugin-console-off">${alertHtml({
-        type: 'info',
-        title: '插件已停用',
-        description: `${plugin.name || plugin.id} 停用期间不会加载它的页面。启用后切回「界面」即可打开。`,
-      })}<button class="btn small primary" type="button" data-plugin-state="enable">启用插件</button></div>`;
-      return;
-    }
+  if (showFrame) {
     surface.innerHTML = consoleFrameHtml(plugin);
     const frame = surface.querySelector('iframe.ext-frame');
     if (frame) mountPluginFrame(frame);
+    return;
+  }
+  if (isConsole) {
+    // 停用插件的页面不会被注册：在卡片里说明，不另起外层、也不另给启动按钮（页头已有「启用」）。
+    host.innerHTML = alertHtml({
+      type: 'info',
+      title: '插件已停用',
+      description: `${plugin.name || plugin.id} 停用期间不会加载它的页面。启用后切回「界面」即可打开。`,
+    });
     return;
   }
   if (tab === 'overview') host.innerHTML = overviewHtml(plugin);

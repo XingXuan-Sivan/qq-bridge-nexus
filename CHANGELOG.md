@@ -15,7 +15,7 @@
 
 ### 插件
 
-- **「界面」入口按 `files.console` 判定，未启用时置灰**：没声明页面的插件不出现「界面」；声明了但停用的插件，卡片按钮保留并置灰，详情页「界面」标签常驻、页内提示先启用并给出「启用插件」按钮，不再隐藏入口或点开空 iframe。
+- **「界面」入口按 `files.console` 判定，未启用时置灰**：没声明页面的插件不出现「界面」；声明了但停用的插件，卡片按钮保留并置灰，详情页「界面」标签常驻、提示落在标签页卡片里且不另给启动按钮（启用走页头），不再隐藏入口或点开空 iframe。
 - **启停即时同步侧栏与页面**：插件启停/卸载后派发 `console:plugins-changed`，控制台重跑 `syncPlugins()`，侧栏菜单与插件页面不用手动刷新。
 - **带界面的插件迁移到单栏页面模型**：`builtin-plugins/memory`、`builtin-plugins/slang`、`plugins/soulkit` 的 `console/` 由 `.page-stack` 改为 `.page` 根 + `.stack-page`；`layout.css` 不再保留旧骨架类，静态测试护栏禁止 `page-stack`/`span-all` 回归。
 

@@ -8,7 +8,7 @@
 // 数据来自 /api/plugins/<id>：清单只给摘要，审计与计数器只有这个接口才有。
 // 页头的状态动作条（更新 / 重载 / 启停 / 卸载）与清单卡片同一组接口，操作后就地重画；
 // 写配置成功后只让清单刷新，本页不重挂——重挂会把状态位文案与用户刚敲的值一起冲掉。
-import { esc, showConsoleToast } from '../../js/ui.js';
+import { esc, fmtDateTime, showConsoleToast } from '../../js/ui.js';
 import { api, apiBlob } from '../../js/api.js';
 import { detailHeadHtml } from '../../components/detail-head/detail-head.js';
 import { detailCardsHtml, detailPanelHtml, detailSectionHtml } from '../../components/detail-panel/detail-panel.js';
@@ -61,39 +61,143 @@ function tagsOf(list) {
   return items.length ? items.join(' ') : '<span class="meta">—</span>';
 }
 
-/** 计数卡：调用、失败与热重载是插件「有没有在跑」的三个数字。 */
-function countersCardsHtml(item) {
-  const counters = item.counters ?? {};
-  return detailCardsHtml([
-    { title: '钩子调用', value: String(Number(counters.hookCalls) || 0) },
-    { title: '调用失败', value: String(Number(counters.hookErrors) || 0) },
-    { title: '热重载', value: String(Number(counters.reloads) || 0) },
-  ]);
+/** 时间戳：ISO 字符串 → 本地 `YYYY-MM-DD HH:MM`；读不出来给空串。 */
+function fmtStamp(iso) {
+  const ms = Date.parse(String(iso ?? ''));
+  return Number.isFinite(ms) ? fmtDateTime(ms) : '';
 }
 
-/** 基本信息：清单卡片上只够放摘要，这里把入口、声明与最近一次错误都摊开。 */
-function factsRows(item) {
-  const rows = [
-    ['状态', pluginStatusTag(item.status)],
-    ['版本', item.version ? `<code>${esc(item.version)}</code>` : '<span class="meta">—</span>'],
-    ['标签', tagsOf(item.tags)],
-    // 平台与桥接版本是清单声明的适用范围：没写就是全都适用。
-    ['平台', (item.platforms ?? []).length ? tagsOf(item.platforms) : '<span class="meta">所有平台</span>'],
-    ['桥接版本', item.coreVersion ? `<code>${esc(item.coreVersion)}</code>` : '<span class="meta">所有桥接版本</span>'],
-    ['权限', tagsOf(item.permissions)],
-    ['钩子', tagsOf(item.hooks)],
-    ['命令', tagsOf(item.commands)],
-    ['注入块', tagsOf(item.blocks)],
+/** 只要时分：计数卡的副文案用。 */
+function fmtClock(iso) {
+  const ms = Date.parse(String(iso ?? ''));
+  if (!Number.isFinite(ms)) return '';
+  return new Date(ms).toLocaleTimeString('zh-CN', { hour12: false }).slice(0, 5);
+}
+
+/** 本轮注入字数：只算这个插件注册的块，别的插件与内核块不算进来。 */
+function injectedChars(item) {
+  const ids = new Set(item.blocks ?? []);
+  return (item.promptBlocks ?? [])
+    .filter((block) => ids.has(block.id))
+    .reduce((sum, block) => sum + (Number(block.lastChars) || 0), 0);
+}
+
+/** 四张计数卡：计数都是本次启动以来的进程内值，副文案给「最近一次」或规模。 */
+function countersCardsHtml(item) {
+  const counters = item.counters ?? {};
+  const cards = [
+    {
+      title: '钩子调用',
+      value: String(Number(counters.hookCalls) || 0),
+      hint: counters.lastHookAt ? `最近 ${fmtClock(counters.lastHookAt)}` : '',
+    },
+    {
+      title: '调用失败',
+      value: String(Number(counters.hookErrors) || 0),
+      hint: counters.lastErrorAt ? `最近 ${fmtClock(counters.lastErrorAt)}` : '',
+    },
+    {
+      title: '本轮注入',
+      value: String(injectedChars(item)),
+      hint: `${(item.blocks ?? []).length} 个块`,
+    },
   ];
-  if (item.updatedAt) rows.push(['最近变更', `<code>${esc(item.updatedAt)}</code>`]);
-  rows.push(['最近错误', item.error ? `<span class="meta err">${esc(item.error)}</span>` : '<span class="meta">没有记录</span>']);
-  // 入口是一串路径：独占一整行，不跟别的键值挤在半栏里。
-  rows.push({
+  // 版本卡只在拿到更新检查结果时出现：没配索引源时这一格空着，不硬编一张「未知」。
+  if (updateInfo) {
+    const available = updateInfo.status === 'available';
+    cards.push({
+      title: '版本',
+      value: available ? `${item.version ?? '—'} → ${updateInfo.latest}` : `v${item.version ?? '—'}`,
+      hint: available ? '落后' : updateInfo.status === 'latest' ? '最新' : '无市场来源',
+      text: true,
+    });
+  }
+  return detailCardsHtml(cards);
+}
+
+/** 版本值：当前版本，落后时跟一枚金色箭头标签（与清单卡片同一说法）。 */
+function versionValue(item) {
+  if (!item.version) return '<span class="meta">—</span>';
+  const current = `<code>${esc(item.version)}</code>`;
+  if (updateInfo?.status !== 'available') return current;
+  return `${current} ${tag(`↑ v${updateInfo.latest}`, {
+    type: 'warning',
+    title: `有新版本：v${item.version} → v${updateInfo.latest}`,
+  })}`;
+}
+
+/** 来源：市场装的说清是哪个源，内置与手工放入分开说。 */
+function originValue(item) {
+  const origin = item.origin ?? null;
+  if (origin?.source === 'market') {
+    const name = origin.market ? ` · <code>${esc(origin.market)}</code>` : '';
+    return `市场${name}`;
+  }
+  return item.builtin ? '内置' : '手工放入';
+}
+
+/** 多行事实按组返回；空组不渲染，组内空行直接不出（「最近错误」例外，固定出现）。 */
+function factsGroups(item) {
+  const counters = item.counters ?? {};
+  const market = updateInfo?.entry ?? null;
+  const identity = [
+    ['名称', `${esc(item.name || item.id)}<div class="meta"><code>${esc(item.id)}</code></div>`],
+    ['版本', versionValue(item)],
+    ['来源', originValue(item)],
+  ];
+  if (market?.author) identity.push(['作者', esc(market.author)]);
+  const published = market?.publishedAt ? fmtStamp(market.publishedAt) : '';
+  if (published) identity.push(['发布时间', `<code>${esc(published)}</code>`]);
+
+  const compat = [['状态', pluginStatusTag(item.status)]];
+  const platforms = item.platforms ?? [];
+  compat.push(['平台', platforms.length && !platforms.includes('all') ? tagsOf(platforms) : '<span class="meta">所有平台</span>']);
+  compat.push(['桥接版本', item.coreVersion ? `<code>${esc(item.coreVersion)}</code>` : '<span class="meta">所有桥接版本</span>']);
+  if (item.apiVersion !== null && item.apiVersion !== undefined) {
+    compat.push(['API 版本', `<code>${esc(String(item.apiVersion))}</code>`]);
+  }
+
+  const ability = [];
+  if ((item.permissions ?? []).length) ability.push(['权限', tagsOf(item.permissions)]);
+  if ((item.hooks ?? []).length) ability.push(['钩子', tagsOf(item.hooks)]);
+  if ((item.commands ?? []).length) ability.push(['命令', tagsOf(item.commands)]);
+  if ((item.actions ?? []).length) ability.push(['动作', tagsOf(item.actions)]);
+  const transports = item.transports ?? [];
+  const agents = item.agentProviders ?? [];
+  if (transports.length || agents.length) {
+    ability.push(['传输 / Agent', [
+      transports.length ? `传输 ${tagsOf(transports)}` : '',
+      agents.length ? `Agent ${tagsOf(agents)}` : '',
+    ].filter(Boolean).join('　')]);
+  }
+  const blocks = item.blocks ?? [];
+  if (blocks.length) {
+    ability.push(['注入块', `${blocks.length} 个块 · 本轮 ${injectedChars(item)} 字`]);
+  }
+
+  const runtime = [];
+  const loadedAt = fmtStamp(item.updatedAt);
+  if (loadedAt) runtime.push(['加载于', `<code>${esc(loadedAt)}</code>`]);
+  const fileAt = fmtStamp(item.fileUpdatedAt);
+  if (fileAt) runtime.push(['文件修改于', `<code>${esc(fileAt)}</code>`]);
+  // 加载错误与钩子错误分开说：前者是清单/入口读不出来，后者是跑起来之后才出的。
+  const loadError = item.error ? `<span class="meta err" title="${esc(item.error)}">${esc(item.error)}</span>` : '';
+  const hookError = counters.lastErrorAt
+    ? `<div class="meta">钩子失败 · ${esc(fmtStamp(counters.lastErrorAt))}</div>`
+    : '';
+  runtime.push(['最近错误', loadError || hookError ? `${loadError}${hookError}` : '<span class="meta">没有记录</span>']);
+  runtime.push({
     label: '入口',
     value: `<code>${esc(item.source?.dir || '—')}</code><div class="meta"><code>${esc(item.source?.main || '—')}</code></div>`,
     wide: true,
   });
-  return rows;
+
+  return [
+    { title: '标识', rows: identity },
+    { title: '兼容', rows: compat },
+    { title: '能力', rows: ability },
+    { title: '运行与位置', rows: runtime },
+  ].filter((group) => group.rows.length);
 }
 
 /** 审计正文：一行一条，字段按 key=value 摊平（时间与事件名放在最前）。 */
@@ -143,9 +247,13 @@ function blocksSectionHtml(item) {
 
 function overviewHtml(item) {
   return [
-    detailSectionHtml({ title: '调用统计', body: countersCardsHtml(item) }),
+    detailSectionHtml({
+      title: '调用统计',
+      note: '计数是本次启动以来的进程内值：重启桥接后归零，不做持久化。',
+      body: countersCardsHtml(item),
+    }),
     blocksSectionHtml(item),
-    detailSectionHtml({ title: '基本信息', body: keyValueHtml({ rows: factsRows(item) }) }),
+    detailSectionHtml({ title: '基本信息', body: keyValueHtml({ groups: factsGroups(item) }) }),
   ].join('');
 }
 

@@ -332,9 +332,10 @@ tileHtml({ id, title, icon, badges, meta, description, tags, facts, error, actio
 | 全局配置›权限条目 | `GET /api/config/permission`（`options` 条目清单 + `default`） | `POST /api/config/permission` | 选项就是执行体权限目录（`permissionPresets.catalog()`）给的条目名，桥接不自建等级表；写口径只有 `default` 一项，没有总开关、没有限时授权。目录不可用时保留原值并标「目录不可用」，不静默清空 |
 | 插件页（已安装 / 市场） | 已安装与源清单 `GET /api/plugins`（含 `market.indexes`、`market.active` 与 `market.tools`）；市场条目 `GET /api/plugins/market?source=`；条目详情 `GET /api/plugins/market/detail?source=&name=` | `POST /api/plugins/<id>/<enable\|disable\|reload>`、`DELETE /api/plugins/<id>`、`GET\|POST /api/plugins/market/indexes`、`POST /api/plugins/reload`、`PATCH /api/plugins/settings`（运行设置与 `market.tools`）、`POST /api/plugins/market/install {url}`、`GET\|POST /api/plugins/<id>/update` | 「已安装 / 市场」是**同一张卡里的两个页内标签**（`tabsHtml` + `initTabs`），不写 hash——`market` 与插件 id 同名，会撞 `#plugins/<id>` 子路由。两个标签共用一条工具栏与同一套卡片墙：已安装 = 刷新 + 状态筛选 + 搜索 + 计数 + 「插件设置」「全部重载」，市场 = 刷新索引 + 搜索 + 分类 + 排序 + 计数 + 「索引源」「通过链接安装」；**分类与排序只用索引里真实出现过的值**，源里没有分类就整个下拉不出现，不写死枚举。两者都用 `.tile-list` 排卡片，超过一页才出 `.pager`（复用 `pagerHtml`）。运行设置与安装通道不占卡片：两者都进「插件设置」弹窗，形制与会话详情弹窗一致。插件只有一种二级页 `#plugins/<id>`，已安装卡片与市场条目进的是同一个：市场来源的条目在详情头多一行「市场：<源> · <版本>」与安装 / 更新按钮，其余版面完全一致。已安装卡片的版本标签在有新版时变金色并带 ↑，只作提示、不可点击（悬停文案与市场卡片一致：`有新版本：v<已装> → v<最新>`）；详情页在有新版时页头多一个主色「更新」按钮（不显示版本号）。状态动作分色：启用绿、停用黄，列表卡片与详情页同一套 |
 
-三条落地细节：
+四条落地细节：
 
 - **一次取全**：会话详情不复述平台声明面，`/agent` 只为「在新平台上重开」取 `instanceForeign`；平台清单与二级页共用一份注册表快照，切标签不重拉。
+- **插件详情概览两段**：上面是计数卡（钩子调用 / 调用失败 / 本轮注入，有更新检查结果时多一张版本卡），每张卡的副文案给「最近」时分，分区注脚写明计数是本次启动以来的进程内值、重启归零；下面是「基本信息」四组——标识（名称 / 版本 + 金色箭头 / 来源 / 作者 / 发布时间）、兼容（状态 / 平台 / 桥接版本 / API 版本）、能力（权限 / 钩子 / 命令 / 动作 / 传输与 Agent / 注入块）、运行与位置（加载于 / 文件修改于 / 最近错误 / 入口）。「加载于」与「文件修改于」是 `updatedAt` 与 `fileUpdatedAt` 两个字段，**不再用会随每次加载刷新的「最近变更」**；注入块同时给块数与本轮注入字数（只算该插件自己的块）。
 - **写口只有一个**：会话的两项运行参数（预设开关 / 权限条目）只走 `PATCH /api/sessions/<key>/profile`，默认 Agent 平台只走 `POST /api/config/runtime`（不混进平台配置），全局权限条目只走 `POST /api/config/permission`，行为只走 `PUT /api/platforms/<id>/behavior`（会话页只读）。同一个值出现第二个写口就是缺陷。
 - **失败写在块内**：写后回读不一致、写口拒绝（409）都在块内联报错，不弹全局 toast、不静默改回。
 

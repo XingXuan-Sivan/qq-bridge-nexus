@@ -545,7 +545,8 @@ export function createMarket({
   async function checkUpdate(id) {
     const result = await resolveUpdate(id);
     const { entry, origin, ...rest } = result;
-    return rest;
+    // 概览要展示作者与发布时间，重下一次详情请求不值当；readme 是详情页才用的大字段，不往这里带。
+    return entry ? { ...rest, entry: publicEntry(entry) } : rest;
   }
 
   async function update(id) {

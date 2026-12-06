@@ -1327,6 +1327,23 @@ export async function createPluginKernel({ rootDir, builtinRoot = null, stateDir
     };
   }
 
+  /** 文件修改时间：清单与入口取较大者，只用于「文件修改于」；读不到就是 null。 */
+  function fileStampOf(entry) {
+    const dir = path.join(entry.builtin && builtinDir ? builtinDir : rootDir, entry.id);
+    const files = [path.join(dir, 'plugin.json')];
+    const main = entry.manifest?.files?.main;
+    if (main) files.push(path.join(dir, main));
+    let latest = 0;
+    for (const file of files) {
+      try {
+        latest = Math.max(latest, fs.statSync(file).mtimeMs);
+      } catch {
+        // 清单在、入口不在是加载错误，不在这里重复报。
+      }
+    }
+    return latest > 0 ? new Date(latest).toISOString() : null;
+  }
+
   /** 单插件详情：manifest、权限、钩子、计数、审计尾部。 */
   function detail(id) {
     const entry = entryById.get(id);
@@ -1336,6 +1353,7 @@ export async function createPluginKernel({ rootDir, builtinRoot = null, stateDir
       manifest: entry.manifest,
       permissions: entry.manifest?.permissions ?? [],
       apiVersion: entry.manifest?.apiVersion ?? null,
+      fileUpdatedAt: fileStampOf(entry),
       config: entry.config,
       configSchema: entry.manifest?.configSchema ?? null,
       source: {

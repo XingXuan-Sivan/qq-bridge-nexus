@@ -394,7 +394,12 @@ try {
     assert.equal(await page.locator('[data-plugin-tab="overview"].is-active').count(), 1, '默认落在概览');
     assert.equal(await page.locator('[data-plugins-view="detail"] .detail-panel').count(), 1, '插件详情整页是一张大卡');
     assert.equal(await page.locator('[data-plugins-view="detail"] .detail-panel > .detail-head').count(), 1, '页头也在这张卡里');
-    assert.equal(await page.locator('[data-plugin-panel-body] .detail-panel-card--metric').count(), 3, '调用统计是三张小卡');
+    // 统计卡至少三张（钩子调用 / 调用失败 / 本轮注入），有市场更新检查时再多一张版本卡。
+    assert.ok(await page.locator('[data-plugin-panel-body] .detail-panel-card--metric').count() >= 3, '调用统计至少三张小卡');
+    // 基本信息按组摊开：加载时间与文件时间来自两个字段，不能混成一句「最近变更」。
+    const overviewText = await page.locator('[data-plugin-panel-body]').innerText();
+    assert.ok(overviewText.includes('加载于'), '基本信息要区分「加载于」');
+    assert.ok(!overviewText.includes('最近变更'), '不能再用会误导的「最近变更」');
     await page.click('[data-plugin-tab="config"]');
     await page.waitForSelector('[data-plugins-view="detail"]:not([hidden]) #cfg__baseUrl', { timeout: 5000 });
     assert.equal(await page.locator('#cfg__baseUrl').inputValue(), 'http://127.0.0.1:3110');

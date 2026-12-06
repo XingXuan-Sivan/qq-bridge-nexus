@@ -99,7 +99,7 @@
 | --- | --- |
 | `src/plugins/config.mjs` | `MARKET_SPECS`：`indexes`（数组、≤8、`https` 必需）与 `tools.{search,install}`；`defaultConfig()` 给默认源与开关；`normalizeConfig` 校验 |
 | `src/plugins/market.mjs`（新） | 索引拉取与缓存、条目校验、链接归一、安装与更新检查；不 import `bridge.js`，依赖从参数注入 |
-| `src/plugins/kernel.mjs` | `doInstall` 接受 `origin` 并合并进 `origin.json`；新增 `checkUpdate` / `doUpdate` |
+| `src/plugins/kernel.mjs` | `doInstall` 接受 `origin` 并合并进 `origin.json`；新增 `checkUpdate` / `doUpdate`（`checkUpdate` 的返回值附带 `entry`——去掉 `readme` 的索引条目，详情页的版本卡与作者/发布时间直接用它，不再单独打一次市场详情接口） |
 | `src/bridge.js` | 六条路由，排在插件 id 路由之前；AI 工具挂到已有工具面 |
 | `config.example.json` | `plugins.market` 段 |
 | `public/console/pages/plugins/page.js` | 清单视图外包 `tabsHtml`，两个面板共用工具栏 |

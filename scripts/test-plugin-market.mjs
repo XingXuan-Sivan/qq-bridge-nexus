@@ -258,36 +258,33 @@ test('更新检查（M9）：非市场来源、有新版本、已是最新', asy
     installedOf: () => ({ version: '0.9.0', enabled: true }),
     originOf: () => origin,
   });
-  assert.deepEqual(await behind.market.checkUpdate('alpha'), {
-    ok: true,
-    status: 'available',
-    current: '0.9.0',
-    latest: '1.0.0',
-  });
+  const behindResult = await behind.market.checkUpdate('alpha');
+  assert.equal(behindResult.status, 'available');
+  assert.equal(behindResult.current, '0.9.0');
+  assert.equal(behindResult.latest, '1.0.0');
+  assert.equal(behindResult.entry?.name, 'alpha', '检查结果附带市场条目，供详情页取作者与发布时间');
 
   const ahead = makeMarket({
     body,
     installedOf: () => ({ version: '1.0.0', enabled: true }),
     originOf: () => origin,
   });
-  assert.deepEqual(await ahead.market.checkUpdate('alpha'), {
-    ok: true,
-    status: 'latest',
-    current: '1.0.0',
-    latest: '1.0.0',
-  });
+  const aheadResult = await ahead.market.checkUpdate('alpha');
+  assert.equal(aheadResult.status, 'latest');
+  assert.equal(aheadResult.current, '1.0.0');
+  assert.equal(aheadResult.latest, '1.0.0');
+  assert.equal(aheadResult.entry?.name, 'alpha');
 });
 
 test('更新检查（M10）：没有 origin 的手工插件按 id 在已配置的源里认领', async () => {
   const body = indexBody([entry('alpha', { version: '1.0.0' })]);
 
   const adopted = makeMarket({ body, installedOf: () => ({ version: '0.9.0', enabled: true }) });
-  assert.deepEqual(await adopted.market.checkUpdate('alpha'), {
-    ok: true,
-    status: 'available',
-    current: '0.9.0',
-    latest: '1.0.0',
-  });
+  const adoptedResult = await adopted.market.checkUpdate('alpha');
+  assert.equal(adoptedResult.status, 'available');
+  assert.equal(adoptedResult.current, '0.9.0');
+  assert.equal(adoptedResult.latest, '1.0.0');
+  assert.equal(adoptedResult.entry?.name, 'alpha');
 
   const stranger = makeMarket({
     body: indexBody([entry('beta')]),

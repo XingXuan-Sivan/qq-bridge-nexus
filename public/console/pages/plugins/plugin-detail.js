@@ -188,6 +188,49 @@ function factsRows(item) {
   return rows;
 }
 
+/** 审计正文：一行一条，字段按 key=value 摊平（时间与事件名放在最前）。 */
+function auditText(item) {
+  const audit = Array.isArray(item.audit) ? item.audit.slice(-12) : [];
+  if (!audit.length) return '暂无审计记录';
+  return audit.map((entry) => {
+    const fields = Object.entries(entry)
+      .filter(([key]) => key !== 'ts' && key !== 'event')
+      .map(([key, value]) => `${key}=${typeof value === 'string' ? value : JSON.stringify(value)}`)
+      .join(' ');
+    return `${entry.ts || ''} ${entry.event || ''} ${fields}`.trimEnd();
+  }).join('\n');
+}
+
+/** 注入块：块名就是标签、容器就是层级，这里给插件自己注册的那几块的基本信息。 */
+function blocksSectionHtml(item) {
+  const blocks = Array.isArray(item.promptBlocks) ? item.promptBlocks : [];
+  if (!blocks.length) {
+    return detailSectionHtml({ title: '注入块', note: '这个插件没有注册注入块。', body: '' });
+  }
+  const rows = blocks.map((block) => [
+    `<code>${esc(block.id)}</code><div class="meta">${esc(block.label || '')}</div>`,
+    `<span class="tag">${esc(block.tag || '')}</span>`,
+    block.into ? `<span class="tag">${esc(block.into)}</span>` : '<span class="meta">顶层</span>',
+    `<span class="meta">${esc(String(block.priority ?? '—'))}</span>`,
+    `<span class="meta">${esc((block.profiles ?? ['wake']).join(' / '))}</span>`,
+    `<span class="meta">${esc(Number(block.maxChars) > 0 ? String(block.maxChars) : '跟随默认')}</span>`,
+    `<span class="meta">${esc(block.lastError ? '出错' : String(Number(block.lastChars) || 0))}</span>`,
+  ]);
+  return detailSectionHtml({
+    title: '注入块',
+    note: '块名就是标签、容器就是层级：多个块合进同一容器时各包一层，单独一块时直接落在容器里。',
+    body: tableHtml([
+      { label: '块', width: '220' },
+      { label: '标签', width: '140' },
+      { label: '容器', width: '140' },
+      { label: '优先级', width: '90' },
+      { label: '档案', width: '160' },
+      { label: '字符上限', width: '110' },
+      { label: '本轮' },
+    ], rows),
+  });
+}
+
 function overviewHtml(item) {
   return [
     detailSectionHtml({

@@ -136,113 +136,56 @@ function originValue(item) {
   return item.builtin ? '内置' : '手工放入';
 }
 
-/** 多行事实按组返回；空组不渲染，组内空行直接不出（「最近错误」例外，固定出现）。 */
-function factsGroups(item) {
+/** 只读事实：一条一条列，不分组——组标题在窄栏里只会增加噪音。 */
+function factsRows(item) {
   const counters = item.counters ?? {};
   const market = updateInfo?.entry ?? null;
-  const identity = [
+  const rows = [
     ['名称', `${esc(item.name || item.id)}<div class="meta"><code>${esc(item.id)}</code></div>`],
     ['版本', versionValue(item)],
     ['来源', originValue(item)],
   ];
-  if (market?.author) identity.push(['作者', esc(market.author)]);
+  if (market?.author) rows.push(['作者', esc(market.author)]);
   const published = market?.publishedAt ? fmtStamp(market.publishedAt) : '';
-  if (published) identity.push(['发布时间', `<code>${esc(published)}</code>`]);
-
-  const compat = [['状态', pluginStatusTag(item.status)]];
+  if (published) rows.push(['发布时间', `<code>${esc(published)}</code>`]);
+  rows.push(['状态', pluginStatusTag(item.status)]);
   const platforms = item.platforms ?? [];
-  compat.push(['平台', platforms.length && !platforms.includes('all') ? tagsOf(platforms) : '<span class="meta">所有平台</span>']);
-  compat.push(['桥接版本', item.coreVersion ? `<code>${esc(item.coreVersion)}</code>` : '<span class="meta">所有桥接版本</span>']);
+  rows.push(['平台', platforms.length && !platforms.includes('all') ? tagsOf(platforms) : '<span class="meta">所有平台</span>']);
+  rows.push(['桥接版本', item.coreVersion ? `<code>${esc(item.coreVersion)}</code>` : '<span class="meta">所有桥接版本</span>']);
   if (item.apiVersion !== null && item.apiVersion !== undefined) {
-    compat.push(['API 版本', `<code>${esc(String(item.apiVersion))}</code>`]);
+    rows.push(['API 版本', `<code>${esc(String(item.apiVersion))}</code>`]);
   }
-
-  const ability = [];
-  if ((item.permissions ?? []).length) ability.push(['权限', tagsOf(item.permissions)]);
-  if ((item.hooks ?? []).length) ability.push(['钩子', tagsOf(item.hooks)]);
-  if ((item.commands ?? []).length) ability.push(['命令', tagsOf(item.commands)]);
-  if ((item.actions ?? []).length) ability.push(['动作', tagsOf(item.actions)]);
+  if ((item.permissions ?? []).length) rows.push(['权限', tagsOf(item.permissions)]);
+  if ((item.hooks ?? []).length) rows.push(['钩子', tagsOf(item.hooks)]);
+  if ((item.commands ?? []).length) rows.push(['命令', tagsOf(item.commands)]);
+  if ((item.actions ?? []).length) rows.push(['动作', tagsOf(item.actions)]);
   const transports = item.transports ?? [];
   const agents = item.agentProviders ?? [];
   if (transports.length || agents.length) {
-    ability.push(['传输 / Agent', [
+    rows.push(['传输 / Agent', [
       transports.length ? `传输 ${tagsOf(transports)}` : '',
       agents.length ? `Agent ${tagsOf(agents)}` : '',
     ].filter(Boolean).join('　')]);
   }
   const blocks = item.blocks ?? [];
-  if (blocks.length) {
-    ability.push(['注入块', `${blocks.length} 个块 · 本轮 ${injectedChars(item)} 字`]);
-  }
-
-  const runtime = [];
+  if (blocks.length) rows.push(['注入块', `${blocks.length} 个块 · 本轮 ${injectedChars(item)} 字`]);
   const loadedAt = fmtStamp(item.updatedAt);
-  if (loadedAt) runtime.push(['加载于', `<code>${esc(loadedAt)}</code>`]);
+  if (loadedAt) rows.push(['加载于', `<code>${esc(loadedAt)}</code>`]);
   const fileAt = fmtStamp(item.fileUpdatedAt);
-  if (fileAt) runtime.push(['文件修改于', `<code>${esc(fileAt)}</code>`]);
+  if (fileAt) rows.push(['文件修改于', `<code>${esc(fileAt)}</code>`]);
   // 加载错误与钩子错误分开说：前者是清单/入口读不出来，后者是跑起来之后才出的。
   const loadError = item.error ? `<span class="meta err" title="${esc(item.error)}">${esc(item.error)}</span>` : '';
   const hookError = counters.lastErrorAt
     ? `<div class="meta">钩子失败 · ${esc(fmtStamp(counters.lastErrorAt))}</div>`
     : '';
-  runtime.push(['最近错误', loadError || hookError ? `${loadError}${hookError}` : '<span class="meta">没有记录</span>']);
-  runtime.push({
+  rows.push(['最近错误', loadError || hookError ? `${loadError}${hookError}` : '<span class="meta">没有记录</span>']);
+  // 入口是一串路径：独占一整行，不跟别的键值挤在半栏里。
+  rows.push({
     label: '入口',
     value: `<code>${esc(item.source?.dir || '—')}</code><div class="meta"><code>${esc(item.source?.main || '—')}</code></div>`,
     wide: true,
   });
-
-  return [
-    { title: '标识', rows: identity },
-    { title: '兼容', rows: compat },
-    { title: '能力', rows: ability },
-    { title: '运行与位置', rows: runtime },
-  ].filter((group) => group.rows.length);
-}
-
-/** 审计正文：一行一条，字段按 key=value 摊平（时间与事件名放在最前）。 */
-function auditText(item) {
-  const audit = Array.isArray(item.audit) ? item.audit.slice(-12) : [];
-  if (!audit.length) return '暂无审计记录';
-  return audit.map((entry) => {
-    const fields = Object.entries(entry)
-      .filter(([key]) => key !== 'ts' && key !== 'event')
-      .map(([key, value]) => `${key}=${typeof value === 'string' ? value : JSON.stringify(value)}`)
-      .join(' ');
-    return `${entry.ts || ''} ${entry.event || ''} ${fields}`.trimEnd();
-  }).join('\n');
-}
-
-// ── 三个标签的正文 ──────────────────────────────────────────────────────────
-
-/** 注入块：块名就是标签、容器就是层级，这里给插件自己注册的那几块的基本信息。 */
-function blocksSectionHtml(item) {
-  const blocks = Array.isArray(item.promptBlocks) ? item.promptBlocks : [];
-  if (!blocks.length) {
-    return detailSectionHtml({ title: '注入块', note: '这个插件没有注册注入块。', body: '' });
-  }
-  const rows = blocks.map((block) => [
-    `<code>${esc(block.id)}</code><div class="meta">${esc(block.label || '')}</div>`,
-    `<span class="tag">${esc(block.tag || '')}</span>`,
-    block.into ? `<span class="tag">${esc(block.into)}</span>` : '<span class="meta">顶层</span>',
-    `<span class="meta">${esc(String(block.priority ?? '—'))}</span>`,
-    `<span class="meta">${esc((block.profiles ?? ['wake']).join(' / '))}</span>`,
-    `<span class="meta">${esc(Number(block.maxChars) > 0 ? String(block.maxChars) : '跟随默认')}</span>`,
-    `<span class="meta">${esc(block.lastError ? '出错' : String(Number(block.lastChars) || 0))}</span>`,
-  ]);
-  return detailSectionHtml({
-    title: '注入块',
-    note: '块名就是标签、容器就是层级：多个块合进同一容器时各包一层，单独一块时直接落在容器里。',
-    body: tableHtml([
-      { label: '块', width: '220' },
-      { label: '标签', width: '140' },
-      { label: '容器', width: '140' },
-      { label: '优先级', width: '90' },
-      { label: '档案', width: '160' },
-      { label: '字符上限', width: '110' },
-      { label: '本轮' },
-    ], rows),
-  });
+  return rows;
 }
 
 function overviewHtml(item) {
@@ -253,7 +196,7 @@ function overviewHtml(item) {
       body: countersCardsHtml(item),
     }),
     blocksSectionHtml(item),
-    detailSectionHtml({ title: '基本信息', body: keyValueHtml({ groups: factsGroups(item) }) }),
+    detailSectionHtml({ title: '基本信息', body: keyValueHtml({ rows: factsRows(item) }) }),
   ].join('');
 }
 

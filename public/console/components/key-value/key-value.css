@@ -41,19 +41,3 @@
 .kv-grid dd .meta {
   margin-top:2px
 }
-
-
-/* 分组：小标题 + 独立的键值网格；组间距比网格内行距大一档，读起来仍是同一块事实。 */
-.kv-groups {
-  display:flex;
-  flex-direction:column;
-  gap:18px
-}
-
-.kv-group__title {
-  margin:0 0 10px;
-  font-size:12px;
-  font-weight:600;
-  color:var(--muted);
-  letter-spacing:.02em
-}

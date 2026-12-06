@@ -267,10 +267,11 @@
 
 | 文档 | 说明 | 更新 |
 | --- | --- | --- |
+| [插件详情页：概览信息架构](<design/PLUGIN_DETAIL_PAGE.md>) | 插件详情页是给用户看的：这个人装了什么、能做什么、从哪来、新不新。 | 2026-12-06 |
 | [阶段②：把记忆与黑话从内核剥离为插件](<design/PLUGIN_EXTRACTION.md>) | 0.5.0 路线第二段。 | 2026-12-05 |
 | [阶段② 实施规格：记忆与黑话插件化](<design/PLUGIN_EXTRACTION_SPEC.md>) | 本规格是实施时的唯一判据：实现与本文不一致时，先改文档再改码。 | 2026-12-05 |
 | [阶段② 任务清单与偏差记录](<design/PLUGIN_EXTRACTION_TASKS.md>) | 每批独立提交，改完一批再开下一批；每批的「验收」全部通过才算完成。 | 2026-12-04 |
-| [插件市场](<design/PLUGIN_MARKET.md>) | 设计过程稿：解释 spec/PLUGIN_MARKET.md 那份契约为什么这么定。 | 2026-12-04 |
+| [插件市场](<design/PLUGIN_MARKET.md>) | 设计过程稿：解释 spec/PLUGIN_MARKET.md 那份契约为什么这么定。 | 2026-12-06 |
 | [插件市场：任务清单](<design/PLUGIN_MARKET_TASKS.md>) | 排期与验收口径。 | 2026-12-05 |
 | [插件系统重构](<design/PLUGIN_SYSTEM_REFACTOR.md>) | 把插件包定死成一份 v2 契约——清单四个包内文件指针、一张权限表、一条目录标准、一份数据落点——让 0.5.0 的后续两步只写插件、只加数据，不再回头改内… | 2026-12-05 |
 | [插件系统 v2 实施规格](<design/PLUGIN_SYSTEM_SPEC.md>) | 定位：把 PLUGIN_SYSTEM_REFACTOR.md 的决策翻译成可以直接照着写代码的契约。 | 2026-12-05 |

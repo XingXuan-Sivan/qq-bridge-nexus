@@ -16,13 +16,11 @@ import { iconHtml } from '../../components/icon/icon.js';
 import { keyValueHtml } from '../../components/key-value/key-value.js';
 import { renderMarkdown } from '../../components/markdown/markdown.js';
 import { tag } from '../../components/tag/tag.js';
-import { tableHtml } from '../../components/table/table.js';
 import { mountPluginFrame } from '../../js/plugin-frame.js';
 import { tabsHtml } from '../../components/tabs/tabs.js';
 import { bindSwitches, inlineActions, renderFields } from '../../components/form/form.js';
 import { readSchemaPatch, schemaFields } from '../../components/form/schema.js';
 import { confirmBox } from '../../components/message-box/message-box.js';
-import { pluginStatusTag } from './fields.js';
 
 const BACK_LABEL = '返回插件清单';
 const CONFIG_MOUNT = '<div id="pluginConfigMount"></div>';
@@ -141,20 +139,15 @@ function factsRows(item) {
   const counters = item.counters ?? {};
   const market = updateInfo?.entry ?? null;
   const rows = [
-    ['名称', `${esc(item.name || item.id)}<div class="meta"><code>${esc(item.id)}</code></div>`],
     ['版本', versionValue(item)],
     ['来源', originValue(item)],
   ];
   if (market?.author) rows.push(['作者', esc(market.author)]);
   const published = market?.publishedAt ? fmtStamp(market.publishedAt) : '';
   if (published) rows.push(['发布时间', `<code>${esc(published)}</code>`]);
-  rows.push(['状态', pluginStatusTag(item.status)]);
   const platforms = item.platforms ?? [];
   rows.push(['平台', platforms.length && !platforms.includes('all') ? tagsOf(platforms) : '<span class="meta">所有平台</span>']);
   rows.push(['桥接版本', item.coreVersion ? `<code>${esc(item.coreVersion)}</code>` : '<span class="meta">所有桥接版本</span>']);
-  if (item.apiVersion !== null && item.apiVersion !== undefined) {
-    rows.push(['API 版本', `<code>${esc(String(item.apiVersion))}</code>`]);
-  }
   if ((item.permissions ?? []).length) rows.push(['权限', tagsOf(item.permissions)]);
   if ((item.hooks ?? []).length) rows.push(['钩子', tagsOf(item.hooks)]);
   if ((item.commands ?? []).length) rows.push(['命令', tagsOf(item.commands)]);
@@ -167,24 +160,15 @@ function factsRows(item) {
       agents.length ? `Agent ${tagsOf(agents)}` : '',
     ].filter(Boolean).join('　')]);
   }
-  const blocks = item.blocks ?? [];
-  if (blocks.length) rows.push(['注入块', `${blocks.length} 个块 · 本轮 ${injectedChars(item)} 字`]);
-  const loadedAt = fmtStamp(item.updatedAt);
-  if (loadedAt) rows.push(['加载于', `<code>${esc(loadedAt)}</code>`]);
-  const fileAt = fmtStamp(item.fileUpdatedAt);
-  if (fileAt) rows.push(['文件修改于', `<code>${esc(fileAt)}</code>`]);
-  // 加载错误与钩子错误分开说：前者是清单/入口读不出来，后者是跑起来之后才出的。
+  // 注入块：只回答「它往提示词里放了什么」，块名就是标签；容器/优先级/字数留给「注入块」页。
+  const blocks = (item.blocks ?? []).map(String);
+  if (blocks.length) rows.push(['注入块', tagsOf(blocks)]);
+  // 出错才占一行：正常情况下「没有记录」这种信息对用户没有价值。
   const loadError = item.error ? `<span class="meta err" title="${esc(item.error)}">${esc(item.error)}</span>` : '';
   const hookError = counters.lastErrorAt
     ? `<div class="meta">钩子失败 · ${esc(fmtStamp(counters.lastErrorAt))}</div>`
     : '';
-  rows.push(['最近错误', loadError || hookError ? `${loadError}${hookError}` : '<span class="meta">没有记录</span>']);
-  // 入口是一串路径：独占一整行，不跟别的键值挤在半栏里。
-  rows.push({
-    label: '入口',
-    value: `<code>${esc(item.source?.dir || '—')}</code><div class="meta"><code>${esc(item.source?.main || '—')}</code></div>`,
-    wide: true,
-  });
+  if (loadError || hookError) rows.push(['最近错误', `${loadError}${hookError}`]);
   return rows;
 }
 
@@ -201,45 +185,16 @@ function auditText(item) {
   }).join('\n');
 }
 
-/** 注入块：块名就是标签、容器就是层级，这里给插件自己注册的那几块的基本信息。 */
-function blocksSectionHtml(item) {
-  const blocks = Array.isArray(item.promptBlocks) ? item.promptBlocks : [];
-  if (!blocks.length) {
-    return detailSectionHtml({ title: '注入块', note: '这个插件没有注册注入块。', body: '' });
-  }
-  const rows = blocks.map((block) => [
-    `<code>${esc(block.id)}</code><div class="meta">${esc(block.label || '')}</div>`,
-    `<span class="tag">${esc(block.tag || '')}</span>`,
-    block.into ? `<span class="tag">${esc(block.into)}</span>` : '<span class="meta">顶层</span>',
-    `<span class="meta">${esc(String(block.priority ?? '—'))}</span>`,
-    `<span class="meta">${esc((block.profiles ?? ['wake']).join(' / '))}</span>`,
-    `<span class="meta">${esc(Number(block.maxChars) > 0 ? String(block.maxChars) : '跟随默认')}</span>`,
-    `<span class="meta">${esc(block.lastError ? '出错' : String(Number(block.lastChars) || 0))}</span>`,
-  ]);
-  return detailSectionHtml({
-    title: '注入块',
-    note: '块名就是标签、容器就是层级：多个块合进同一容器时各包一层，单独一块时直接落在容器里。',
-    body: tableHtml([
-      { label: '块', width: '220' },
-      { label: '标签', width: '140' },
-      { label: '容器', width: '140' },
-      { label: '优先级', width: '90' },
-      { label: '档案', width: '160' },
-      { label: '字符上限', width: '110' },
-      { label: '本轮' },
-    ], rows),
-  });
-}
+
 
 function overviewHtml(item) {
   return [
+    detailSectionHtml({ title: '基本信息', body: keyValueHtml({ rows: factsRows(item) }) }),
     detailSectionHtml({
       title: '调用统计',
       note: '计数是本次启动以来的进程内值：重启桥接后归零，不做持久化。',
       body: countersCardsHtml(item),
     }),
-    blocksSectionHtml(item),
-    detailSectionHtml({ title: '基本信息', body: keyValueHtml({ rows: factsRows(item) }) }),
   ].join('');
 }
 

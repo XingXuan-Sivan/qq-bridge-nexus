@@ -177,7 +177,7 @@ import { coreNodeDefinitions } from '../src/runtime/prompt-core-defs.mjs';
 import { CORE_BLOCK_NODE_MAP } from '../src/runtime/prompt-core-map.mjs';
 import { buildPromptTree } from '../src/runtime/prompt-tree.mjs';
 import { assemblePrompt } from '../src/runtime/prompt-assemble.mjs';
-import { PROMPT_TAGS, TAG_ATTR_VALUES, PROMPT_PROFILES as PROMPT_BLOCK_PROFILES } from '../src/runtime/prompt-vocab.mjs';
+import { PROMPT_TAGS, TAG_ATTR_VALUES, PROMPT_PROFILES as PROMPT_BLOCK_PROFILES, NODE_ID_RE } from '../src/runtime/prompt-vocab.mjs';
 import { checkContract } from '../src/runtime/prompt-contract.mjs';
 // 唤醒提示词台账：bridge 直接 import，夹具按同名补回。
 import { createPromptBudgetLog, PROMPT_TOTAL_WARN_CHARS } from '../src/prompt-budget.mjs';
@@ -791,6 +791,7 @@ export async function bridgeHarness({ config = {}, savedState, files = {}, globa
     resolveConnectionUpdate,
 createPromptRegistry,
 coreNodeDefinitions,
+NODE_ID_RE,
 CORE_BLOCK_NODE_MAP,
 buildPromptTree,
 assemblePrompt,

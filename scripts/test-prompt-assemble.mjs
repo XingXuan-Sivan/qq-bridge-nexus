@@ -104,6 +104,22 @@ test('custom：full 与 omit 由节点决定，afterDeliver 只在提交后调�
   assert.equal(after, 1, 'omit 不触发 afterDeliver');
 });
 
+test('插件节点进插件区，按 pluginId 排序且在 snapshot 与 resources 之间', () => {
+  const registry = createPromptRegistry();
+  registry.register({ id: 'identity', render: () => '身份' }, 'core');
+  registry.register({ id: 'snapshot', render: () => '快照' }, 'core');
+  registry.register({ id: 'resources', render: () => '资源' }, 'core');
+  for (const id of ['soulkit', 'memory-notes', 'slang']) {
+    registry.register({ id, render: () => id }, `plugin:${id}`);
+  }
+  const tree = buildPromptTree({ nodes: registry.list(), profiles: ['wake'] });
+  const result = assemblePrompt({ tree });
+  const order = ['<snapshot>', '<memory-notes>', '<slang>', '<soulkit>', '<resources>']
+    .map((tag) => result.text.indexOf(tag));
+  assert.ok(order.every((index) => index >= 0), '三个插件标签都必须出现');
+  assert.deepEqual([...order].sort((a, b) => a - b), order, '插件区按 pluginId 排序');
+});
+
 test('required 空节点仍保留空节并告警', () => {
   const registry = createPromptRegistry();
   registry.register({ id: 'safety', required: true, render: () => '' }, 'core');

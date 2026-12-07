@@ -208,7 +208,7 @@ import { coreNodeDefinitions } from './runtime/prompt-core-defs.mjs';
 import { CORE_BLOCK_NODE_MAP } from './runtime/prompt-core-map.mjs';
 import { buildPromptTree } from './runtime/prompt-tree.mjs';
 import { assemblePrompt } from './runtime/prompt-assemble.mjs';
-import { PROMPT_TAGS, TAG_ATTR_VALUES, PROMPT_PROFILES as PROMPT_BLOCK_PROFILES } from './runtime/prompt-vocab.mjs';
+import { PROMPT_TAGS, TAG_ATTR_VALUES, PROMPT_PROFILES as PROMPT_BLOCK_PROFILES, NODE_ID_RE } from './runtime/prompt-vocab.mjs';
 import { assembleParts } from './runtime/prompt-assembly.mjs';
 import { checkContract } from './runtime/prompt-contract.mjs';
 // 命令注册表（docs/spec/COMMAND_REGISTRY.md）：内置命令收进唯一真源，插件命令后续走同一张表。
@@ -2506,6 +2506,13 @@ let mediaSweepTimer = null;
     }
     // 非块来源的三段：它们由装配前的手推产生，仍要作为节点出现在树里。
     for (const def of [
+      {
+        id: 'persona', label: '人格卡已更新', parent: null, order: 30,
+        when: { profiles: ['wake'] },
+        delivery: { fold: 'custom' },
+        deliver: ({ text }) => (String(text ?? '').trim() ? 'full' : 'omit'),
+        render: (ctx) => ctx?.roleRefreshText || '',
+      },
       {
         id: 'actions', label: '动作', parent: null, order: 100,
         when: { profiles: ['wake'] },
@@ -6315,7 +6322,7 @@ function pluginSessionKey(entry) {
             if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new Error('config.json 格式错误');
             const merged = { ...(raw.promptBlocks && typeof raw.promptBlocks === 'object' ? raw.promptBlocks : {}) };
             for (const [id, value] of Object.entries(incoming)) {
-              if (!PROMPT_BLOCK_ID_RE.test(id)) continue;
+              if (!NODE_ID_RE.test(id)) continue;
               if (!value || typeof value !== 'object' || Array.isArray(value)) continue;
               const next = { ...(merged[id] ?? {}) };
               if (typeof value.enabled === 'boolean') next.enabled = value.enabled;
@@ -14130,7 +14137,7 @@ function pluginSessionKey(entry) {
     // 以前是无条件记账：只要指纹算得出来就记，于是「块被关掉 / 渲染失败 / 会话刚重建
     // 取不到 sid」这些情况会变成「没投卡却记成已读」，之后永远不再补投 —— 这正是
     // 「重建会话/切人格之后不重新投卡」的另一半原因。
-    const roleDelivered = assembled.report.nodes.some((node) => node.id === 'notice.persona-refresh' && node.status === 'full');
+    const roleDelivered = assembled.report.nodes.some((node) => node.id === 'persona' && node.status === 'full');
     if (roleFpAtBuild && roleDelivered) roleRefresh.markSeen(key, sessionId, roleFpAtBuild);
     if (opts.wakeReason) { tokenMiss.clearNotice(key); backfillNotices.delete(key); }
     // 续期只「沿用」回合开始时的折叠判定：不推进台账，否则一个段里十几次续谈会把

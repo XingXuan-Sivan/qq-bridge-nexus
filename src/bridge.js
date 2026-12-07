@@ -205,6 +205,7 @@ import { createMarket } from './plugins/market.mjs';
 // 内置段落的块化（P4 第一批）：与插件块共用同一套注册表语义，但用自己的预算，避免改变现有 prompt 长度。
 import { createPromptRegistry } from './runtime/prompt-nodes.mjs';
 import { coreNodeDefinitions } from './runtime/prompt-core-defs.mjs';
+import { promptTreeDocument, validatePromptPatch } from './runtime/prompt-api.mjs';
 import { CORE_BLOCK_NODE_MAP } from './runtime/prompt-core-map.mjs';
 import { buildPromptTree } from './runtime/prompt-tree.mjs';
 import { assemblePrompt } from './runtime/prompt-assemble.mjs';
@@ -6299,6 +6300,72 @@ function pluginSessionKey(entry) {
         if (req.method === 'POST' && url.pathname === '/api/system/update') {
           const result = systemUpdater.apply();
           sendJson(result, result.ok ? 200 : (result.status ?? 400));
+          return;
+        }
+        // 提示词结构：树、预览、配置。旧 /api/prompt-blocks 仅在页面迁移前保留。
+        if (req.method === 'GET' && url.pathname === '/api/prompt/tree') {
+          const profile = PROMPT_BLOCK_PROFILES.includes(url.searchParams.get('profile'))
+            ? url.searchParams.get('profile')
+            : 'wake';
+          sendJson({
+            ok: true,
+            ...promptTreeDocument({
+              nodes: promptNodeRegistry.list(),
+              enabled: promptEnabledMap(),
+              config: cfg.prompt,
+              profile,
+            }),
+          });
+          return;
+        }
+        if (req.method === 'GET' && url.pathname === '/api/prompt/preview') {
+          try {
+            const key = String(url.searchParams.get('key') ?? '').trim();
+            if (!key) throw new Error('请先选择一个会话');
+            const profile = PROMPT_BLOCK_PROFILES.includes(url.searchParams.get('profile'))
+              ? url.searchParams.get('profile')
+              : 'wake';
+            const reason = String(url.searchParams.get('reason') ?? 'atMention').trim() || 'atMention';
+            sendJson({ ok: true, ...promptPreview(key, profile, reason) });
+          } catch (error) {
+            sendJson({ ok: false, error: error?.message ?? String(error) }, 400);
+          }
+          return;
+        }
+        if (req.method === 'PATCH' && url.pathname === '/api/prompt/config') {
+          try {
+            const body = await readBody();
+            const tree = promptTreeDocument({
+              nodes: promptNodeRegistry.list(),
+              enabled: promptEnabledMap(),
+              config: cfg.prompt,
+            });
+            const patch = validatePromptPatch(body, tree);
+            const next = normalizePromptConfig({ ...cfg.prompt, ...patch });
+            for (const change of patch.changes ?? []) next.nodes[change.id] = { enabled: change.enabled };
+            cfg.prompt = next;
+            applyPromptConfig(cfg);
+            registerCoreBlocks();
+            const file = path.join(ROOT, 'config.json');
+            const raw = readJsonSafe(file, {}, true);
+            const saved = { ...raw, prompt: cfg.prompt };
+            delete saved.promptBlocks;
+            delete saved.promptDelivery;
+            delete saved.behaviorPrompt;
+            saved.limits = { ...(raw.limits ?? {}) };
+            delete saved.limits.promptBlocks;
+            atomicWriteJson(file, saved);
+            sendJson({
+              ok: true,
+              ...promptTreeDocument({
+                nodes: promptNodeRegistry.list(),
+                enabled: promptEnabledMap(),
+                config: cfg.prompt,
+              }),
+            });
+          } catch (error) {
+            sendJson({ ok: false, error: error?.message ?? String(error) }, 422);
+          }
           return;
         }
         // 注入块：读配置、投递策略、最近一次唤醒体量与 24h 统计（写配置走同路径的 PATCH）。

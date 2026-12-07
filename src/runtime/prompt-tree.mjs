@@ -29,8 +29,8 @@ function isPluginOwner(owner) {
 
 function whenMatches(node, profiles, reasons) {
   if (!node.when) return true;
-  if (!node.when.profiles.some((p) => profiles.includes(p))) return false;
-  if (!node.when.reasons.length) return true;
+  if (!(node.when.profiles ?? []).some((p) => profiles.includes(p))) return false;
+  if (!(node.when.reasons ?? []).length) return true;
   const value = String(reasons[0] ?? '');
   return node.when.reasons.some((r) => value === r || value.startsWith(`${r}:`));
 }
@@ -141,6 +141,9 @@ export function buildPromptTree({ nodes, enabled = {}, profiles = ['wake'], reas
     node.children = node.children.filter((child) => prune(child, false));
     const own = node.available;
     const hasChildren = node.children.length > 0;
+    // 合成组没有自己的 when/正文，它的存在只由可见子节点决定；不能因为组本身
+    // 不匹配 profile 就把整棵子树标成 timing。
+    if (node.synthetic && hasChildren) node.available = true;
     if (node.synthetic && !hasChildren) return false;
     if (!own && !hasChildren && !isRoot) return false;
     return own || hasChildren;
@@ -170,7 +173,14 @@ export function buildPromptTree({ nodes, enabled = {}, profiles = ['wake'], reas
       tags.add(node.tag);
     }
     node.hasChildren = node.children.length > 0;
-    node.switchable = depth <= 2 && node.owner !== 'persona';
+    const pluginTop = typeof node.owner === 'string' && node.owner.startsWith('plugin:') && depth === 1;
+    const platformLine = typeof node.owner === 'string' && node.owner.startsWith('platform:');
+    node.switches = node.owner === 'persona'
+      || (node.owner === 'core' && depth <= 2)
+      || (platformLine && (depth === 1 || (depth === 2 && (node.parent === 'mechanics' || node.parent === 'style'))))
+      || pluginTop;
+    node.blocked = node.owner === 'core' && depth > 1 && enabled.persona === false ? 'persona-off' : '';
+    node.switchable = node.switches && !node.blocked;
     flat.push(node);
     node.children.sort(compareNodes);
     for (const child of node.children) walk(child, depth + 1, node.effectiveEnabled);

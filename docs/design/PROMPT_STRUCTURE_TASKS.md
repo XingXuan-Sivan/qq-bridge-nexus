@@ -11,11 +11,11 @@
 | T1 | 注册表与建树 | T0 | Done |
 | T2 | 装配、投递与提交 | T1 | Done |
 | T3 | 核心节点迁移 | T1、T2 | Done |
-| T4 | 配置迁移与校验 | T1、T2 | Pending |
+| T4 | 配置迁移与校验 | T1、T2 | Done |
 | T5 | 内置插件迁移 | T1、T2、T4 | Done |
 | T6 | soulkit 迁移（两处） | T1、T2、T4 | Done |
 | T7 | 平台契约与资产节点 | T1、T2 | Pending |
-| T8 | HTTP 接口与预览 | T2、T3、T4 | Pending |
+| T8 | HTTP 接口与预览 | T2、T3、T4 | In progress |
 | T9 | 表格组件树模式 | T8 | Pending |
 | T10 | 控制台页面 | T8、T9 | Pending |
 | T11 | 台账重置与清理 | T2 | Pending |

@@ -120,6 +120,14 @@ test('插件节点进插件区，按 pluginId 排序且在 snapshot 与 resource
   assert.deepEqual([...order].sort((a, b) => a - b), order, '插件区按 pluginId 排序');
 });
 
+test('插件节点进插件区，正文里出现自己的顶层标签', () => {
+  const tree = makeTree((registry) => {
+    registry.register({ id: 'memory-notes', parent: null, label: '记忆', render: () => '记住的偏好', when: { profiles: ['wake'] } }, 'plugin:memory');
+  });
+  const result = assemblePrompt({ tree, sessionId: 's1', key: 'k1' });
+  assert.match(result.text, /<memory-notes>\n记住的偏好\n<\/memory-notes>/);
+});
+
 test('required 空节点仍保留空节并告警', () => {
   const registry = createPromptRegistry();
   registry.register({ id: 'safety', required: true, render: () => '' }, 'core');

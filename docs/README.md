@@ -241,8 +241,13 @@
 | 文档 | 说明 | 更新 |
 | --- | --- | --- |
 | [注入块布局设计：标签即目录](<design/PROMPT_BLOCK_LAYOUT.md>) | 一句话：注入块里的 <tag> 不是装饰，它就是目录与标题——人和模型扫一眼标签就知道注入了什么、各自什么用途、来自谁。 | 2026-12-05 |
-| [提示词体系重构 · 执行计划](<design/PROMPT_STRUCTURE_PLAN.md>) | 设计：PROMPT_STRUCTURE.md　规格：PROMPT_STRUCTURE_SPEC.md | 2026-12-01 |
-| [提示词体系 · 实施规格](<design/PROMPT_STRUCTURE_SPEC.md>) | 上游：PROMPT_STRUCTURE.md（设计与理由）。 | 2026-12-01 |
+| [提示词结构改造：改动前基线](<design/PROMPT_STRUCTURE_BASELINE.md>) | config.json 含运行配置，备份只留在本机忽略目录，不提交、不外发。 | 2026-12-08 |
+| [提示词结构偏差记录](<design/PROMPT_STRUCTURE_DEVIATIONS.md>) | 用途：只记录实现与 PROMPT_STRUCTURE_IMPLEMENTATION_SPEC.md 不一致的地方；设计口径的选择（例如取消 <memory>… | 2026-12-08 |
+| [提示词结构实施规范](<design/PROMPT_STRUCTURE_IMPLEMENTATION_SPEC.md>) | PromptReport.nodes[]：{ id, label, source, section, tag, depth, anchor, order, … | 2026-12-08 |
+| [提示词结构：统一节点模型](<design/PROMPT_STRUCTURE_NODES.md>) | 把注入块与提示词标签合并成同一套「提示词结构」：一个节点类型、一棵树、一次装配；核心、平台、插件、人格只是同一模型的不同来源。 | 2026-12-08 |
+| [提示词体系重构 · 执行计划](<design/PROMPT_STRUCTURE_PLAN.md>) | 设计：PROMPT_STRUCTURE.md　规格：PROMPT_STRUCTURE_SPEC.md | 2026-12-08 |
+| [提示词体系 · 实施规格](<design/PROMPT_STRUCTURE_SPEC.md>) | 上游：PROMPT_STRUCTURE.md（设计与理由）。 | 2026-12-08 |
+| [提示词结构任务清单](<design/PROMPT_STRUCTURE_TASKS.md>) | 依据：PROMPT_STRUCTURE_NODES.md（设计定稿）与 PROMPT_STRUCTURE_IMPLEMENTATION_SPEC.md（实施… | 2026-12-08 |
 
 ### 控制台
 

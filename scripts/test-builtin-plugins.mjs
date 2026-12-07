@@ -9,7 +9,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createPluginKernel } from '../src/plugins/kernel.mjs';
-import { createPromptBlockRegistry } from '../src/plugins/prompt-blocks.mjs';
+import { createPromptRegistry } from '../src/runtime/prompt-nodes.mjs';
 
 const ROOT = path.resolve(fileURLToPath(new URL('..', import.meta.url)));
 
@@ -25,7 +25,7 @@ async function boot() {
   const root = makeRoot();
   const file = path.join(root, 'config.json');
   const read = () => JSON.parse(fs.readFileSync(file, 'utf8'));
-  const promptBlocks = createPromptBlockRegistry();
+  const promptNodes = createPromptRegistry();
   const kernel = await createPluginKernel({
     rootDir: path.join(root, 'plugins'),
     builtinRoot: path.join(ROOT, 'builtin-plugins'),
@@ -33,10 +33,18 @@ async function boot() {
     log: () => {},
     config: read().plugins,
     saveConfig: (next) => fs.writeFileSync(file, JSON.stringify({ ...read(), plugins: next }, null, 2), 'utf8'),
-    deps: { promptBlocks, askAgent: async () => ({ text: '[]' }) },
+    deps: { promptRegistry: promptNodes, askAgent: async () => ({ text: '[]' }) },
   });
   await kernel.init();
-  return { kernel, promptBlocks };
+  return { kernel, promptNodes };
+}
+
+function renderContext(promptNodes, ctx) {
+  return promptNodes.list()
+    .filter((node) => Array.isArray(node.when?.profiles) && node.when.profiles.includes('context'))
+    .map((node) => node.render(ctx))
+    .filter((text) => typeof text === 'string' && text.trim())
+    .join('\n');
 }
 
 test('内置插件：memory 与 slang 都从 builtin-plugins 载入并注册能力', async () => {
@@ -49,7 +57,7 @@ test('内置插件：memory 与 slang 都从 builtin-plugins 载入并注册能�
     assert.equal(item.builtin, true, `${id} 应标记为内置`);
   }
   const memory = kernel.detail('memory');
-  assert.deepEqual(memory.blocks, ['memory']);
+  assert.deepEqual(memory.blocks, ['memory-notes']);
   assert.deepEqual(memory.manifest.actions.ops.map((op) => op.op), [
     'memory_recall', 'memory_note', 'memory_append', 'memory_query', 'memory_remove', 'memory_clear',
   ]);
@@ -61,7 +69,7 @@ test('内置插件：memory 与 slang 都从 builtin-plugins 载入并注册能�
 });
 
 test('记忆插件：写入一条话题后能渲染进提示词，状态接口可读', async () => {
-  const { kernel, promptBlocks } = await boot();
+  const { kernel, promptNodes } = await boot();
   const key = 'qq:group:1047096216';
   const added = await kernel.handleConsoleRoute('memory', 'POST', '/entries', {
     body: { key, category: 'topic', content: '周四上线新的插件市场' },
@@ -69,8 +77,7 @@ test('记忆插件：写入一条话题后能渲染进提示词，状态接口�
   assert.equal(added.status, 200, JSON.stringify(added.json));
   assert.equal(added.json.ok, true);
 
-  const { parts } = promptBlocks.renderProfileSync('context', { key });
-  const text = parts.map((part) => part.text).join('\n');
+  const text = renderContext(promptNodes, { key });
   assert.match(text, /插件市场/, '话题应被注入');
 
   const state = await kernel.handleConsoleRoute('memory', 'GET', '/state', {});
@@ -80,31 +87,28 @@ test('记忆插件：写入一条话题后能渲染进提示词，状态接口�
 });
 
 test('黑话插件：手工新增已确认词条后进入提示词；词条可删', async () => {
-  const { kernel, promptBlocks } = await boot();
+  const { kernel, promptNodes } = await boot();
   const created = await kernel.handleConsoleRoute('slang', 'POST', '/entries', {
     body: { content: '赛博菩萨', meaning: '热心帮人调试设备的人', status: 'confirmed' },
   });
   assert.equal(created.status, 200, JSON.stringify(created.json));
   const id = created.json.entry.id;
 
-  const { parts } = promptBlocks.renderProfileSync('context', {});
-  const text = parts.map((part) => part.text).join('\n');
+  const text = renderContext(promptNodes, {});
   assert.match(text, /群聊黑话表/);
   assert.match(text, /赛博菩萨/);
 
   const removed = await kernel.handleConsoleRoute('slang', 'POST', '/entries/delete', { body: { id } });
   assert.equal(removed.status, 200, JSON.stringify(removed.json));
-  const { parts: after } = promptBlocks.renderProfileSync('context', {});
-  assert.equal(after.map((part) => part.text).join('\n').includes('赛博菩萨'), false);
+  assert.equal(renderContext(promptNodes, {}).includes('赛博菩萨'), false);
   await kernel.shutdown();
 });
 
 test('黑话插件：候选不会进提示词（只有已确认且有释义才注入）', async () => {
-  const { kernel, promptBlocks } = await boot();
+  const { kernel, promptNodes } = await boot();
   await kernel.handleConsoleRoute('slang', 'POST', '/entries', {
     body: { content: '蹲一手', status: 'candidate' },
   });
-  const { parts } = promptBlocks.renderProfileSync('context', {});
-  assert.equal(parts.map((part) => part.text).join('\n').includes('蹲一手'), false);
+  assert.equal(renderContext(promptNodes, {}).includes('蹲一手'), false);
   await kernel.shutdown();
 });

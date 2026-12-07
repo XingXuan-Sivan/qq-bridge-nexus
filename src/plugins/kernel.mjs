@@ -13,7 +13,7 @@ import { applyPluginConfig } from './config-schema.mjs';
 import { normalizeConfig, LIMIT_SPECS } from './config.mjs';
 import { createAuditLog } from './audit.mjs';
 import { createPersonaRegistry } from './persona.mjs';
-import { createPromptBlockRegistry } from './prompt-blocks.mjs';
+import { createPromptRegistry } from '../runtime/prompt-nodes.mjs';
 import { createHostApi } from './host-api.mjs';
 import { registerPluginGroup, unregisterPlugin as unregisterPluginActions } from '../actions/registry.mjs';
 import { stageFromDirectory, stageFromZip, discardStaging, moveDirToTrash } from './install.mjs';
@@ -166,12 +166,16 @@ export async function createPluginKernel({ rootDir, builtinRoot = null, stateDir
     staleMaxMs: config.persona.cache.staleMaxMs,
     now: deps.now,
   });
-  // 具名注入块：与宿主共用同一个注册表。插件的新增块与内核块因此享有同一套类别顺序、
-  // 同一套「已读未读」判断和同一个预览出口；各自建表会让两边看见不同的提示词。
-  const promptBlockRegistry = deps.promptBlocks ?? createPromptBlockRegistry({
-    log: logLine,
-    maxTotalChars: config.limits.maxPromptAppendChars,
-  });
+  // 节点注册表：插件节点与内核节点共用一份。kernel 只通过四个方法接触它，
+  // 这样插件 API 从「块」切到「节点」时，激活/卸载/状态不需要重写两遍。
+  const promptNodeRegistry = deps.promptRegistry ?? createPromptRegistry({ log: logLine });
+  const ownerOf = (pluginId) => (typeof pluginId === 'string' && pluginId.startsWith('plugin:') ? pluginId : `plugin:${pluginId}`);
+  const promptBlockRegistry = {
+    register: (definition, pluginId) => Boolean(promptNodeRegistry.register(definition, ownerOf(pluginId))),
+    list: () => promptNodeRegistry.list(),
+    status: () => promptNodeRegistry.status(),
+    unregisterPlugin: (pluginId) => promptNodeRegistry.unregisterOwner(ownerOf(pluginId)),
+  };
   // 定时任务类型：id → { id, label, description, validate, run, pluginId }。
   // 只允许插件注册；同一 id 先到先得，重复注册记日志并忽略，避免两个插件抢同一个类型。
   const taskTypeIndex = new Map();
@@ -521,8 +525,6 @@ export async function createPluginKernel({ rootDir, builtinRoot = null, stateDir
     }
     entry.commands = [];
     entry.blocks = [];
-    entry.decorations = [];
-    entry.overrides = [];
     entry.memories = [];
     entry.taskTypes = [];
     entry.transports = [];
@@ -580,7 +582,7 @@ export async function createPluginKernel({ rootDir, builtinRoot = null, stateDir
       return { ok: false, error: '入口必须导出 activate(ctx)', manifest };
     }
 
-    const pending = { hooks: [], personas: [], commands: [], blocks: [], decorations: [], overrides: [], taskTypes: [], memories: [], adapters: [], transports: [], agentProviders: [], consoleRoutes: [], actions: [] };
+    const pending = { hooks: [], personas: [], commands: [], blocks: [], taskTypes: [], memories: [], adapters: [], transports: [], agentProviders: [], consoleRoutes: [], actions: [] };
     const ctx = createHostApi({
       id: dirName,
       version: manifest.version,
@@ -591,26 +593,7 @@ export async function createPluginKernel({ rootDir, builtinRoot = null, stateDir
       deps: {
         registerPersona: (provider, pluginId) => pending.personas.push({ provider, pluginId }),
         registerPromptBlock: (definition, pluginId) => {
-          // 模板优先：声明了 template 就用文件正文，没有才用代码里的 render()。
-          let prepared = definition;
-          if (definition && typeof definition.template === 'string') {
-            try {
-              const text = fs.readFileSync(path.join(pluginDir, definition.template), 'utf8');
-              prepared = { ...definition, render: () => text.trim() };
-            } catch (error) {
-              logLine(`⚠️ [plugins] ${pluginId} 读取块模板 ${definition.template} 失败：${error?.message ?? error}`);
-              return false;
-            }
-          }
-          pending.blocks.push({ definition: prepared, pluginId });
-          return true;
-        },
-        registerPromptDecorate: (definition, pluginId) => {
-          pending.decorations.push({ definition, pluginId });
-          return true;
-        },
-        registerPromptOverride: (definition, pluginId) => {
-          pending.overrides.push({ definition, pluginId });
+          pending.blocks.push({ definition, pluginId });
           return true;
         },
         unregisterPersona: (pluginId) => persona.unregister(pluginId),
@@ -689,38 +672,15 @@ export async function createPluginKernel({ rootDir, builtinRoot = null, stateDir
       }
     }
 
-    const declared = manifest.prompt ?? { blocks: [], decorates: [], overrides: [] };
+    const declared = manifest.prompt ?? { blocks: [] };
     const problems = [];
-    const known = new Set(promptBlockRegistry.list().map((item) => item.id));
     const declaredBlocks = new Set((declared.blocks ?? []).map((item) => item.id));
     const registeredBlocks = new Set(pending.blocks.map((item) => item.definition?.id));
     for (const id of declaredBlocks) {
-      if (!registeredBlocks.has(id)) problems.push(`声明了块 ${id} 但没注册`);
+      if (!registeredBlocks.has(id)) problems.push(`声明了节点 ${id} 但没注册`);
     }
     for (const id of registeredBlocks) {
-      if (!declaredBlocks.has(id)) problems.push(`注册了未声明的块 ${id}`);
-    }
-    const targetKey = (target) => (target?.block ? target.block : `tag:${target?.tag}`);
-    const declaredDecorations = new Set((declared.decorates ?? []).map((item) => targetKey(item.target)));
-    const registeredDecorations = new Set(pending.decorations.map((item) => targetKey(item.definition?.target)));
-    for (const key of declaredDecorations) {
-      if (!registeredDecorations.has(key)) problems.push(`声明了修饰 ${key} 但没注册`);
-    }
-    for (const key of registeredDecorations) {
-      if (!declaredDecorations.has(key)) problems.push(`注册了未声明的修饰 ${key}`);
-    }
-    const declaredOverrides = new Set((declared.overrides ?? []).map((item) => item.target?.block));
-    const registeredOverrides = new Set(pending.overrides.map((item) => item.definition?.target?.block));
-    for (const id of declaredOverrides) {
-      if (!registeredOverrides.has(id)) problems.push(`声明了覆盖 ${id} 但没注册`);
-    }
-    for (const id of registeredOverrides) {
-      if (!declaredOverrides.has(id)) problems.push(`注册了未声明的覆盖 ${id}`);
-    }
-    // 目标块必须在装配前就存在：修饰/覆盖一个不存在的块是静默无效，必须当错误。
-    for (const item of [...pending.decorations, ...pending.overrides]) {
-      const id = item.definition?.target?.block;
-      if (id && !known.has(id)) problems.push(`找不到要改的块 ${id}`);
+      if (!declaredBlocks.has(id)) problems.push(`注册了未声明的节点 ${id}`);
     }
     if (problems.length) {
       return { ok: false, error: `插件提示词声明与实际注册不一致：${problems.join('；')}`, manifest };
@@ -750,7 +710,7 @@ export async function createPluginKernel({ rootDir, builtinRoot = null, stateDir
       }
     }
 
-    return { ok: true, status: 'active', builtin, dir: pluginDir, manifest, hooks: pending.hooks, personas: pending.personas, commands: pending.commands, blocks: pending.blocks, decorations: pending.decorations, overrides: pending.overrides, taskTypes: pending.taskTypes, memories: pending.memories, adapters: pending.adapters, transports: pending.transports, agentProviders: pending.agentProviders, consoleRoutes: pending.consoleRoutes, actions: pending.actions, dispose };
+    return { ok: true, status: 'active', builtin, dir: pluginDir, manifest, hooks: pending.hooks, personas: pending.personas, commands: pending.commands, blocks: pending.blocks, taskTypes: pending.taskTypes, memories: pending.memories, adapters: pending.adapters, transports: pending.transports, agentProviders: pending.agentProviders, consoleRoutes: pending.consoleRoutes, actions: pending.actions, dispose };
   }
 
   /** 提交实例：替换元数据、挂钩子、注册 provider。调用前必须已经 dispose 旧实例。 */
@@ -812,25 +772,7 @@ export async function createPluginKernel({ rootDir, builtinRoot = null, stateDir
         try {
           if (promptBlockRegistry.register(definition, pluginId)) entry.blocks.push(definition.id);
         } catch (error) {
-          logLine(`⚠️ [plugins] ${entry.id} 注册注入块 ${definition?.id ?? '?'} 失败：${error?.message ?? error}`);
-        }
-      }
-      for (const { definition, pluginId } of desc.decorations ?? []) {
-        try {
-          if (promptBlockRegistry.decorate(definition, pluginId)) {
-            entry.decorations.push(definition.target?.block ?? definition.target?.tag ?? '?');
-          }
-        } catch (error) {
-          logLine(`⚠️ [plugins] ${entry.id} 注册注入块修饰失败：${error?.message ?? error}`);
-        }
-      }
-      for (const { definition, pluginId } of desc.overrides ?? []) {
-        try {
-          if (promptBlockRegistry.override(definition, pluginId)) {
-            entry.overrides.push(definition.target?.block ?? '?');
-          }
-        } catch (error) {
-          logLine(`⚠️ [plugins] ${entry.id} 注册注入块覆盖失败：${error?.message ?? error}`);
+          logLine(`⚠️ [plugins] ${entry.id} 注册提示词节点 ${definition?.id ?? '?'} 失败：${error?.message ?? error}`);
         }
       }
       for (const { definition, pluginId } of desc.taskTypes ?? []) {

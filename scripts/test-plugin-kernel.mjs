@@ -18,7 +18,7 @@ import { compareVersion, satisfiesRange } from '../src/plugins/version.mjs';
 import { normalizeConfig, defaultConfig } from '../src/plugins/config.mjs';
 import { createAuditLog } from '../src/plugins/audit.mjs';
 import { createPluginKernel, pluginIdFromPath } from '../src/plugins/kernel.mjs';
-import { createPromptBlockRegistry } from '../src/plugins/prompt-blocks.mjs';
+import { createPromptRegistry } from '../src/runtime/prompt-nodes.mjs';
 import { pluginGroupsOf, resetPluginGroups } from '../src/actions/registry.mjs';
 import { transportRegistry } from '../src/user-side/user-platform.mjs';
 import { getTransport, listTransports, resetTransports } from '../src/user-side/transport.mjs';
@@ -71,7 +71,7 @@ function manifest(overrides = {}) {
     id: 'demo',
     name: 'Demo',
     version: '1.0.0',
-    apiVersion: 2,
+    apiVersion: 3,
     files: { main: 'index.mjs' },
     permissions: ['state:store', 'persona:provide'],
     hooks: ['onInbound', 'onAfterSend', 'onShutdown'],
@@ -427,122 +427,85 @@ export function activate(ctx) {
   }
 });
 
-test('注入块：声明与注册一致，按类别与优先级渲染，超预算只裁插件块', async () => {
+test('插件节点：声明与注册一致，停用后注销', async () => {
   const { root, pluginsDir, stateDir } = makeTempRoot();
-  configStore(root).save({ limits: { maxPromptAppendChars: 10 } });
-  const registry = createPromptBlockRegistry({ log: () => {}, maxTotalChars: 10 });
-  const blockIndex = `
+  const registry = createPromptRegistry({ log: () => {} });
+  const index = `
 export function activate(ctx) {
-  ctx.prompt.registerBlock({ id: 'demo-alpha', tag: 'demo-alpha', priority: 10, maxChars: 5, render: () => 'AAA。AA' });
-  ctx.prompt.registerBlock({ id: 'demo-beta', tag: 'demo-beta', priority: 20, render: () => 'BBBBB' });
-  ctx.prompt.registerBlock({ id: 'demo-gamma', tag: 'demo-gamma', priority: 30, render: () => 'CCCCCC' });
-  ctx.prompt.registerBlock({ id: 'demo-boom', tag: 'demo-boom', priority: 40, render: () => { throw new Error('nope'); } });
+  ctx.prompt.register({ id: 'demo-alpha', label: 'alpha', render: () => 'AAA' });
+  ctx.prompt.register({ id: 'demo-beta', label: 'beta', render: () => 'BBB' });
   return {};
 }
 `;
-  const prompt = {
-    blocks: [
-      { id: 'demo-alpha', tag: 'demo-alpha', priority: 10, maxChars: 5 },
-      { id: 'demo-beta', tag: 'demo-beta', priority: 20, maxChars: 200 },
-      { id: 'demo-gamma', tag: 'demo-gamma', priority: 30, maxChars: 200 },
-      { id: 'demo-boom', tag: 'demo-boom', priority: 40, maxChars: 200 },
-    ],
-  };
-  writePlugin(pluginsDir, 'blocktap', blockIndex, { permissions: ['prompt:provide'], hooks: [], prompt });
-  const kernel = await startKernel(root, { deps: { promptBlocks: registry } });
+  writePlugin(pluginsDir, 'nodetap', index, {
+    permissions: ['prompt:provide'],
+    hooks: [],
+    prompt: { blocks: [{ id: 'demo-alpha', label: 'alpha' }, { id: 'demo-beta', label: 'beta' }] },
+  });
+  const kernel = await startKernel(root, { deps: { promptRegistry: registry } });
   await kernel.init();
   try {
-    const entry = kernel.status().plugins.find((item) => item.id === 'blocktap');
-    assert.deepEqual(entry.blocks, ['demo-alpha', 'demo-beta', 'demo-gamma', 'demo-boom']);
-    assert.equal(kernel.status().promptBlocks.total, 4);
+    const entry = kernel.status().plugins.find((item) => item.id === 'nodetap');
+    assert.equal(entry.status, 'active', entry.error);
+    assert.deepEqual(entry.blocks, ['demo-alpha', 'demo-beta']);
+    assert.deepEqual(registry.list().map((item) => item.id), ['demo-alpha', 'demo-beta']);
 
-    const rendered = await registry.render({ key: 'group:1' });
-    assert.deepEqual(rendered.parts.map((part) => part.text), ['AAA。', 'BBBBB'], '先排类别与优先级，再按段落边界逐块限额');
-    assert.equal(rendered.chars, 9);
-    const byId = Object.fromEntries(rendered.blocks.map((item) => [item.id, item.status]));
-    assert.equal(byId['demo-alpha'], 'truncated');
-    assert.equal(byId['demo-beta'], 'injected');
-    assert.equal(byId['demo-gamma'], 'budget', '超总预算时从后往前丢插件块，不截半句');
-    assert.equal(byId['demo-boom'], 'error', '单块抛错不影响其它块');
+    assert.equal((await kernel.disable('nodetap')).ok, true);
+    assert.deepEqual(registry.list(), [], '停用后节点必须从注册表消失');
 
-    assert.equal((await kernel.disable('blocktap')).ok, true);
-    assert.deepEqual((await registry.render({ key: 'group:1' })).parts, [], '停用后旧块必须消失');
-    assert.equal(kernel.status().promptBlocks.total, 0);
-
-    assert.equal((await kernel.enable('blocktap')).ok, true);
-    assert.equal((await registry.render({ key: 'group:1' })).chars, 9, '启用后恢复');
+    assert.equal((await kernel.enable('nodetap')).ok, true);
+    assert.deepEqual(registry.list().map((item) => item.id), ['demo-alpha', 'demo-beta']);
   } finally {
     await kernel.shutdown();
     fs.rmSync(root, { recursive: true, force: true });
   }
 });
 
-test('注入块：声明与注册对不上、改不存在的块，都会被拒绝加载', async () => {
-  const { root, pluginsDir, stateDir } = makeTempRoot();
-  const registry = createPromptBlockRegistry({ log: () => {} });
+test('插件节点：声明与注册对不上会被拒绝加载', async () => {
+  const { root, pluginsDir } = makeTempRoot();
+  const registry = createPromptRegistry({ log: () => {} });
   const undeclared = `
 export function activate(ctx) {
-  ctx.prompt.registerBlock({ id: 'demo-x', tag: 'demo-x', maxChars: 20, render: () => 'x' });
+  ctx.prompt.register({ id: 'demo-x', label: 'x', render: () => 'x' });
   return {};
 }
 `;
   writePlugin(pluginsDir, 'nodecl', undeclared, { permissions: ['prompt:provide'], hooks: [], prompt: { blocks: [] } });
-  const ghost = `
-export function activate(ctx) {
-  ctx.prompt.decorate({ target: { block: 'core-missing' }, order: 200, after: '补一句' });
-  return {};
-}
-`;
-  writePlugin(pluginsDir, 'ghost', ghost, {
-    permissions: ['prompt:provide'],
-    hooks: [],
-    prompt: { decorates: [{ target: { block: 'core-missing' }, order: 200, after: '补一句' }] },
-  });
-  const kernel = await startKernel(root, { deps: { promptBlocks: registry } });
+  const kernel = await startKernel(root, { deps: { promptRegistry: registry } });
   await kernel.init();
   try {
-    const byId = Object.fromEntries(kernel.status().plugins.map((item) => [item.id, item]));
-    assert.equal(byId.nodecl.status, 'invalid');
-    assert.match(byId.nodecl.error, /未声明/);
-    assert.equal(byId.ghost.status, 'invalid');
-    assert.match(byId.ghost.error, /找不到要改的块/);
-    assert.equal(kernel.status().promptBlocks.total, 0);
+    const entry = kernel.status().plugins.find((item) => item.id === 'nodecl');
+    assert.equal(entry.status, 'invalid');
+    assert.match(entry.error, /未声明/);
+    assert.equal(registry.list().length, 0);
   } finally {
     await kernel.shutdown();
     fs.rmSync(root, { recursive: true, force: true });
   }
 });
 
-test('注入块：修饰与覆盖作用于已有块，插件停用后回到内核原文', async () => {
-  const { root, pluginsDir, stateDir } = makeTempRoot();
-  const registry = createPromptBlockRegistry({ log: () => {} });
-  registry.register({ id: 'core-style', tag: 'style', render: () => '原味' }, 'core');
+test('插件节点：decorate / override 入口已删除', async () => {
+  const { root, pluginsDir } = makeTempRoot();
+  const registry = createPromptRegistry({ log: () => {} });
   const index = `
 export function activate(ctx) {
-  ctx.prompt.override({ target: { block: 'core-style' }, render: () => '被覆盖' });
-  ctx.prompt.decorate({ target: { block: 'core-style' }, order: 200, after: '（插件补一句）' });
+  if (typeof ctx.prompt.decorate !== 'undefined' || typeof ctx.prompt.override !== 'undefined') {
+    throw new Error('旧入口仍然存在');
+  }
+  ctx.prompt.register({ id: 'demo-only', label: 'only', render: () => 'ok' });
   return {};
 }
 `;
-  writePlugin(pluginsDir, 'decorator', index, {
+  writePlugin(pluginsDir, 'nodead', index, {
     permissions: ['prompt:provide'],
     hooks: [],
-    prompt: {
-      overrides: [{ target: { block: 'core-style' } }],
-      decorates: [{ target: { block: 'core-style' }, order: 200, after: '（插件补一句）' }],
-    },
+    prompt: { blocks: [{ id: 'demo-only', label: 'only' }] },
   });
-  const kernel = await startKernel(root, { deps: { promptBlocks: registry } });
+  const kernel = await startKernel(root, { deps: { promptRegistry: registry } });
   await kernel.init();
   try {
-    const text = () => registry.renderProfileSync('wake', {}).parts[0]?.text;
-    assert.equal(text(), '被覆盖\n（插件补一句）', '先覆盖再修饰，修饰拿得到覆盖结果');
-    assert.deepEqual(kernel.status().promptBlocks.replacements, [{ block: 'core-style', pluginId: 'decorator', disable: false }]);
-    assert.equal(kernel.status().plugins[0].decorations.length, 1);
-
-    assert.equal((await kernel.disable('decorator')).ok, true);
-    assert.equal(text(), '原味', '停用插件后内核块必须回到原文');
-    assert.deepEqual(kernel.status().promptBlocks.replacements, []);
+    assert.equal(kernel.detail('nodead').status, 'active');
+    assert.deepEqual(registry.list().map((item) => item.id), ['demo-only']);
   } finally {
     await kernel.shutdown();
     fs.rmSync(root, { recursive: true, force: true });
@@ -1384,20 +1347,20 @@ test('唤醒前加工（X1）：链接管记忆文本，超时插件不拖住主
   }
 });
 
-test('提示词注册表（X1）：与核心共用时插件块才有渲染出口', async () => {
+test('提示词注册表（X1）：插件节点进同一份注册表', async () => {
   const { root, pluginsDir } = makeTempRoot();
-  const shared = createPromptBlockRegistry({ log: () => {} });
+  const shared = createPromptRegistry({ log: () => {} });
   writePlugin(pluginsDir, 'demo', `
 export function activate(ctx) {
-  ctx.prompt.registerBlock({ id: 'demo-note', tag: 'demo-note', into: 'memory', priority: 150, maxChars: 40, render: () => '来自插件' });
+  ctx.prompt.register({ id: 'demo-note', label: 'note', render: () => '来自插件' });
   return {};
 }
-`, { permissions: ['prompt:provide'], hooks: [], prompt: { blocks: [{ id: 'demo-note', tag: 'demo-note', into: 'memory', priority: 150, maxChars: 40 }] } });
-  const kernel = await startKernel(root, { deps: { promptBlocks: shared } });
+`, { permissions: ['prompt:provide'], hooks: [], prompt: { blocks: [{ id: 'demo-note', label: 'note' }] } });
+  const kernel = await startKernel(root, { deps: { promptRegistry: shared } });
   try {
     await kernel.init();
     assert.equal(kernel.detail('demo').status, 'active');
-    assert.deepEqual(shared.list().map((item) => item.id), ['demo-note'], '插件块必须进核心注册表');
+    assert.deepEqual(shared.list().map((item) => item.id), ['demo-note'], '插件节点必须进核心注册表');
   } finally {
     await kernel.shutdown();
     fs.rmSync(root, { recursive: true, force: true });

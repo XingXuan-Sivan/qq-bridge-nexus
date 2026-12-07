@@ -120,12 +120,9 @@ export function createHostApi({ id, version, permissions, config, stateDir, log,
   }
 
   if (granted.has('prompt:provide')) {
-    // 三个动作都先进 staging，activate 成功后才生效：块要能被控制台关掉，
-    // 修饰与覆盖要能随插件停用一起撤销（否则内核块会一直挂着已卸载插件的改动）。
+    // 节点先进 staging，activate 成功后才生效；停用/卸载由内核按 owner 批量注销。
     ctx.prompt = {
-      registerBlock: (definition) => deps.registerPromptBlock(definition, id),
-      decorate: (definition) => deps.registerPromptDecorate(definition, id),
-      override: (definition) => deps.registerPromptOverride(definition, id),
+      register: (definition) => deps.registerPromptBlock(definition, id),
     };
   }
 

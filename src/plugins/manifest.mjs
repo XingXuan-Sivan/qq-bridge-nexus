@@ -5,11 +5,10 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { normalizeConfigSchema } from './config-schema.mjs';
-import { TAG_NAME_RE, isPromptTag } from '../runtime/prompt-vocab.mjs';
-import { PROMPT_BLOCK_ID_RE, PROMPT_BLOCK_PROFILES, PROMPT_BLOCK_TIMINGS } from './prompt-blocks.mjs';
+import { NODE_ID_RE, PROMPT_PROFILES } from '../runtime/prompt-vocab.mjs';
 import { VERSION_RE, parseRange } from './version.mjs';
 
-export const API_VERSION = 2;
+export const API_VERSION = 3;
 
 // 权限名一律 <域>:<动作>；代码里只认这 15 个字符串，没有别名表。
 export const KNOWN_PERMISSIONS = Object.freeze([
@@ -89,83 +88,39 @@ function normalizePromptSection(raw, fail) {
   }
 
   for (const key of Object.keys(raw)) {
-    if (!['blocks', 'decorates', 'overrides'].includes(key)) fail(`prompt 不支持 ${key}`);
+    if (key !== 'blocks') fail(`prompt.${key} 已移除；只允许 prompt.blocks`);
   }
 
-  const blocks = [];
-  const decorates = [];
-  const overrides = [];
-
-  const seenBlockIds = new Set();
-  for (const [index, item] of (Array.isArray(raw.blocks) ? raw.blocks : []).entries()) {
-    const at = `prompt.blocks[${index}]`;
-    if (!item || typeof item !== 'object') { fail(`${at} 必须是对象`); continue; }
-    if (typeof item.id !== 'string' || !PROMPT_BLOCK_ID_RE.test(item.id)) {
-      fail(`${at}.id 必须是 2–40 位小写字母/数字/连字符，且以字母开头`);
-    } else if (seenBlockIds.has(item.id)) {
-      fail(`${at}.id "${item.id}" 重复声明`);
-    } else {
-      seenBlockIds.add(item.id);
-    }
-    const ownTag = typeof item.tag === 'string' && item.tag ? item.tag : item.id;
-    if (typeof item.tag === 'string' && !TAG_NAME_RE.test(item.tag)) fail(`${at}.tag 必须是 2–40 位小写标签名`);
-    if (isPromptTag(ownTag)) fail(`${at}.tag 不能占用系统标签 ${ownTag}`);
-    if (item.into !== undefined) {
-      if (typeof item.into !== 'string' || !TAG_NAME_RE.test(item.into)) fail(`${at}.into 必须是 2–40 位小写标签名`);
-      else if (item.into === ownTag) fail(`${at}.into 不能和标签同名`);
-    }
-    if (item.priority !== undefined && !Number.isFinite(item.priority)) fail(`${at}.priority 必须是数字`);
-    if (item.profiles !== undefined && (!Array.isArray(item.profiles) || item.profiles.some((p) => !PROMPT_BLOCK_PROFILES.includes(p)))) {
-      fail(`${at}.profiles 只能是 ${PROMPT_BLOCK_PROFILES.join(' / ')} 的子集`);
-    }
-    if (item.timing !== undefined && !PROMPT_BLOCK_TIMINGS.includes(item.timing)) fail(`${at}.timing 只能是 ${PROMPT_BLOCK_TIMINGS.join(' / ')}`);
-    if (!Number.isInteger(item.maxChars) || item.maxChars < 1 || item.maxChars > PROMPT_BLOCK_MAX_CHARS_LIMIT) {
-      fail(`${at}.maxChars 必填，且是 1–${PROMPT_BLOCK_MAX_CHARS_LIMIT} 的整数`);
-    }
-    if (item.template !== undefined && (typeof item.template !== 'string' || !/\.md$/i.test(item.template) || path.isAbsolute(item.template) || item.template.split(/[\\/]+/).includes('..'))) {
-      fail(`${at}.template 必须是插件目录内的 .md 相对路径`);
-    }
-    blocks.push(Object.freeze({ ...item }));
-  }
   if (raw.blocks !== undefined && !Array.isArray(raw.blocks)) fail('prompt.blocks 必须是数组');
-
-  const seenDecorations = new Set();
-  for (const [index, item] of (Array.isArray(raw.decorates) ? raw.decorates : []).entries()) {
-    const at = `prompt.decorates[${index}]`;
-    if (!item || typeof item !== 'object') { fail(`${at} 必须是对象`); continue; }
-    const target = item.target;
-    if (!target || typeof target !== 'object') { fail(`${at}.target 必须是对象`); continue; }
-    const hasBlock = typeof target.block === 'string' && target.block;
-    const hasTag = typeof target.tag === 'string' && target.tag;
-    if (Boolean(hasBlock) === Boolean(hasTag)) { fail(`${at}.target 要写明 { block } 或 { tag } 之一`); continue; }
-    if (hasBlock && !PROMPT_BLOCK_ID_RE.test(target.block)) fail(`${at}.target.block 非法`);
-    if (hasTag && !TAG_NAME_RE.test(target.tag)) fail(`${at}.target.tag 必须是 2–40 位小写标签名`);
-    if (item.order !== undefined && !Number.isFinite(item.order)) fail(`${at}.order 必须是数字`);
-    for (const key of ['before', 'after']) {
-      if (item[key] !== undefined && typeof item[key] !== 'string') fail(`${at}.${key} 必须是字符串`);
+  const seen = new Set();
+  const blocks = [];
+  for (const [index, item] of (raw.blocks ?? []).entries()) {
+    const at = `prompt.blocks[${index}]`;
+    if (!item || typeof item !== 'object' || Array.isArray(item)) { fail(`${at} 必须是对象`); continue; }
+    for (const key of Object.keys(item)) {
+      if (!['id', 'label', 'when'].includes(key)) fail(`${at}.${key} 已移除；只允许 id / label / when`);
     }
-    if (item.before === undefined && item.after === undefined) fail(`${at} 至少要声明 before 或 after`);
-    const key = hasBlock ? target.block : `tag:${target.tag}`;
-    if (seenDecorations.has(key)) fail(`${at} 对 ${key} 重复声明`);
-    seenDecorations.add(key);
-    decorates.push(Object.freeze({ ...item, target: target.tag ? { tag: target.tag } : { block: target.block } }));
-  }
-  if (raw.decorates !== undefined && !Array.isArray(raw.decorates)) fail('prompt.decorates 必须是数组');
-
-  for (const [index, item] of (Array.isArray(raw.overrides) ? raw.overrides : []).entries()) {
-    const at = `prompt.overrides[${index}]`;
-    if (!item || typeof item !== 'object') { fail(`${at} 必须是对象`); continue; }
-    if (!item.target || typeof item.target !== 'object' || typeof item.target.block !== 'string') {
-      fail(`${at}.target 只支持 { block }`);
-      continue;
+    if (typeof item.id !== 'string' || !NODE_ID_RE.test(item.id) || item.id.includes('.')) {
+      fail(`${at}.id 只能是单段“小写字母开头、可带连字符”的节点 id`);
     }
-    if (!PROMPT_BLOCK_ID_RE.test(item.target.block)) fail(`${at}.target.block 非法`);
-    if (item.disable !== undefined && typeof item.disable !== 'boolean') fail(`${at}.disable 必须是布尔`);
-    overrides.push(Object.freeze({ ...item }));
+    if (seen.has(item.id)) fail(`${at}.id "${item.id}" 重复声明`);
+    seen.add(item.id);
+    const label = item.label === undefined ? item.id : item.label;
+    if (typeof label !== 'string' || !label.trim()) fail(`${at}.label 必须是非空字符串`);
+    const when = item.when === undefined ? { profiles: ['wake'], reasons: [] } : item.when;
+    if (!when || typeof when !== 'object' || Array.isArray(when)) { fail(`${at}.when 必须是对象`); continue; }
+    const profiles = when.profiles === undefined ? ['wake'] : when.profiles;
+    if (!Array.isArray(profiles) || !profiles.length || profiles.some((p) => !PROMPT_PROFILES.includes(p))) {
+      fail(`${at}.when.profiles 只能是 ${PROMPT_PROFILES.join(' / ')} 的非空子集`);
+    }
+    const reasons = when.reasons === undefined ? [] : when.reasons;
+    if (!Array.isArray(reasons) || reasons.some((r) => typeof r !== 'string' || !r.trim())) {
+      fail(`${at}.when.reasons 必须是字符串数组`);
+    }
+    blocks.push(Object.freeze({ id: item.id, label, when: { profiles: [...profiles], reasons: [...reasons] } }));
   }
-  if (raw.overrides !== undefined && !Array.isArray(raw.overrides)) fail('prompt.overrides 必须是数组');
 
-  return Object.freeze({ blocks: Object.freeze(blocks), decorates: Object.freeze(decorates), overrides: Object.freeze(overrides) });
+  return Object.freeze({ blocks: Object.freeze(blocks), decorates: Object.freeze([]), overrides: Object.freeze([]) });
 }
 
 // id 同时是目录名与审计里的标识，限制得窄一点：避免大小写不敏感文件系统上的歧义。

@@ -181,14 +181,10 @@ export async function activate(ctx) {
     queue(() => runExtraction(key));
   }
 
-  ctx.prompt.registerBlock({
+  ctx.prompt.register({
     id: 'slang',
     label: '群聊黑话',
-    // 黑话有自己的名字，自己就是一层目录：不和记忆混在一个容器里，看起来也不像记忆。
-    tag: 'slang',
-    timing: 'on-change',
-    priority: 110,
-    profiles: ['context'],
+    when: { profiles: ['context'] },
     render: () => (config.enabled ? buildSlangContext(entries, config.injectMax) : '')
   });
 

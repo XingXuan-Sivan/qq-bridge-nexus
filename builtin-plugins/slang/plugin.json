@@ -2,7 +2,7 @@
   "id": "slang",
   "name": "黑话词库",
   "version": "0.1.0",
-  "apiVersion": 2,
+  "apiVersion": 3,
   "description": "收集群聊黑话、按需向 AI 注入词库，并提供提交与检索工具。",
   "tags": [
     "slang",
@@ -88,13 +88,12 @@
     "blocks": [
       {
         "id": "slang",
-        "tag": "slang",
-        "priority": 110,
-        "timing": "on-change",
-        "profiles": [
-          "context"
-        ],
-        "maxChars": 20000
+        "label": "群聊黑话",
+        "when": {
+          "profiles": [
+            "context"
+          ]
+        }
       }
     ]
   },

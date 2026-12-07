@@ -2,7 +2,7 @@
   "id": "memory",
   "name": "记忆",
   "version": "0.1.0",
-  "apiVersion": 2,
+  "apiVersion": 3,
   "description": "本机轻量记忆：话题、想法、群友印象与长期规则，唤醒时注入提示词，也能被智能体主动读写。",
   "tags": [
     "memory",
@@ -174,15 +174,13 @@
   "prompt": {
     "blocks": [
       {
-        "id": "memory",
-        "tag": "memory-notes",
-        "priority": 210,
-        "profiles": [
-          "context"
-        ],
-        "timing": "on-change",
-        "maxChars": 20000,
-        "into": "memory"
+        "id": "memory-notes",
+        "label": "记忆",
+        "when": {
+          "profiles": [
+            "context"
+          ]
+        }
       }
     ]
   },

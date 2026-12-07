@@ -35,17 +35,10 @@ export async function activate(ctx) {
   const inject = () => ctx.config.inject ?? {};
   const tools = () => ctx.config.tools ?? {};
 
-  ctx.prompt.registerBlock({
-    id: 'memory',
+  ctx.prompt.register({
+    id: 'memory-notes',
     label: '记忆',
-    // 自带一段记忆时用自己的名字，合并进系统的 <memory> 容器：
-    // 只有一家贡献时不叠层，多家贡献时各自包一层，谁写了什么一眼能看出来。
-    tag: 'memory-notes',
-    into: 'memory',
-    timing: 'on-change',
-    priority: 210,
-    profiles: ['context'],
-    maxChars: inject().maxChars ?? 2400,
+    when: { profiles: ['context'] },
     render: ({ key }) => store.digest(key),
   });
 

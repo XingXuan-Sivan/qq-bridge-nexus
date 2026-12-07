@@ -13,7 +13,7 @@
 | T3 | 核心节点迁移 | T1、T2 | Done |
 | T4 | 配置迁移与校验 | T1、T2 | Pending |
 | T5 | 内置插件迁移 | T1、T2、T4 | Done |
-| T6 | soulkit 迁移（两处） | T1、T2、T4 | Pending |
+| T6 | soulkit 迁移（两处） | T1、T2、T4 | Done |
 | T7 | 平台契约与资产节点 | T1、T2 | Pending |
 | T8 | HTTP 接口与预览 | T2、T3、T4 | Pending |
 | T9 | 表格组件树模式 | T8 | Pending |
@@ -88,7 +88,7 @@
 
 完成判据：两个内置插件在 `wake`/`context` 下输出与旧实现语义一致（除去掉 `<memory>` 包裹）；插件停用后节点立即消失；manifest 旧字段报错。
 
-## T6 soulkit 迁移（两处）
+## T6 soulkit 迁移（两处）（已完成）
 
 1. 独立仓库 `qq-bridge-soulkit`：`index.mjs` 注册改为 `register`；`id:'soulkit'` 顶层；删旧字段；`ctx.persona.register` 不动；`plugin.json` `apiVersion:3`、blocks 三字段；版本 0.3.3。
 2. 安装副本 `qq-bridge-nexus/plugins/soulkit`：同一改动；与独立仓库 0.3.3 逐文件核对（忽略构建/本地配置差异）；嵌套仓库提交并记录。

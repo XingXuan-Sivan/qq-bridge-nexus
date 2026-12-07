@@ -59,7 +59,7 @@ test('core-stickers：一个块一个标题；许可常驻，提醒只是多一�
   assert.match(never, /- 收：/);
   assert.equal(never.includes('表情包发送提醒'), false, '概率 0 就不提醒');
 
-  const disabled = await capture({ promptBlocks: { 'core-stickers': { enabled: false } } }, { sticker: { enabled: true, nudgeChance: 1 } }, files);
+  const disabled = await capture({ prompt: { nodes: { 'resources.stickers': { enabled: false }, 'resources.sticker-hint': { enabled: false } } } }, { sticker: { enabled: true, nudgeChance: 1 } }, files);
   assert.equal(markers.some((line) => disabled.includes(line)), false, '关掉后不应再出现表情块');
   assert.ok(disabled.length < always.length, '关掉一块后 prompt 应变短');
 });
@@ -75,7 +75,7 @@ test('core-skills：技能只以「名字 + 一句说明」进提示，关掉后
   assert.match(enabled, /- demo-skill：一段演示用技能说明/, '技能应以单行形式出现');
   assert.doesNotMatch(enabled, /正文很长，不应该整段进提示词/, 'SKILL.md 正文不应被整段注入');
 
-  const disabled = await capture({ promptBlocks: { 'core-skills': { enabled: false } } }, {}, files);
+  const disabled = await capture({ prompt: { nodes: { 'resources.skills': { enabled: false } } } }, {}, files);
   assert.doesNotMatch(disabled, /可用技能（需要时用文件工具读/, '关掉后不应再出现技能段');
   assert.ok(disabled.length < enabled.length, '关掉技能块后 prompt 应变短');
 });

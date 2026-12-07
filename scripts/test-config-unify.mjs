@@ -126,12 +126,15 @@ test('全局配置页：每个分区都写 config.json 顶层段，准入与会�
         promptBlocks: { 'core-persona': { enabled: false, maxChars: 8000 } },
         limits: { total: 18000 },
         delivery: { platform: 'full', behaviorInjection: 'auto', refreshWakes: 20, refreshHours: 8 },
-      }, (c) => c.promptBlocks?.['core-persona']?.enabled === false
-        && c.promptBlocks['core-persona'].maxChars === 8000
-        && c.limits?.promptBlocks?.total === 18000
-        && c.promptDelivery?.platform === 'full'
-        && c.promptDelivery?.refreshWakes === 20
-        && c.behaviorPrompt?.injection === 'auto'],
+      }, (c) => c.prompt?.nodes?.persona?.enabled === false
+        && c.prompt.personaInjectChars === 8000
+        && c.prompt.totalWarn === 18000
+        && c.prompt.refreshWakes === 20
+        && c.prompt.autoFold === true
+        && c.promptBlocks === undefined
+        && c.promptDelivery === undefined
+        && c.behaviorPrompt === undefined
+        && c.limits?.promptBlocks === undefined],
       // 令牌放最后：它换的是后续请求的凭据，这里写回同一个值。
       ['控制台令牌', 'POST', '/api/console/token', { token: 'fixture-console-token' },
         (c) => c.consoleToken === 'fixture-console-token'],

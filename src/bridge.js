@@ -1296,6 +1296,62 @@ function normalizePromptDelivery(raw) {
  * `perBlockDefault` 只对「没有单独配 maxChars 的块」生效：单独配过的块以自己的值为准，
  * 这样改默认值不会悄悄改掉用户已经调好的块。
  */
+
+/**
+ * 提示词配置：全局四项 + 节点开关。
+ *
+ * 旧键（promptBlocks / limits.promptBlocks / promptDelivery / behaviorPrompt）不再读、
+ * 不再写；启动时只认这一段。数值越界一律夹到合法区间，避免一次手滑让告警阈值失效。
+ */
+function normalizePromptConfig(raw) {
+  const out = {
+    totalWarn: PROMPT_TOTAL_WARN_CHARS,
+    autoFold: true,
+    refreshWakes: FOLD_REFRESH_EVERY_WAKES,
+    personaInjectChars: 8000,
+    nodes: {},
+  };
+  const clampInt = (value, min, max, fallback) => {
+    const n = Number(value);
+    if (!Number.isFinite(n)) return fallback;
+    return Math.max(min, Math.min(max, Math.trunc(n)));
+  };
+  out.totalWarn = clampInt(raw?.totalWarn, 1000, 100000, out.totalWarn);
+  out.refreshWakes = clampInt(raw?.refreshWakes, 1, 10000, out.refreshWakes);
+  out.personaInjectChars = clampInt(raw?.personaInjectChars, 1000, 20000, out.personaInjectChars);
+  if (typeof raw?.autoFold === 'boolean') out.autoFold = raw.autoFold;
+  if (raw?.nodes && typeof raw.nodes === 'object' && !Array.isArray(raw.nodes)) {
+    for (const [id, value] of Object.entries(raw.nodes)) {
+      if (!NODE_ID_RE.test(id)) continue;
+      if (!value || typeof value !== 'object' || Array.isArray(value)) continue;
+      if (typeof value.enabled !== 'boolean') continue;
+      out.nodes[id] = { enabled: value.enabled };
+    }
+  }
+  return out;
+}
+
+/** 把旧代码仍在读的派生字段从 target.prompt 推出来；文件里不再保存这些键。 */
+function applyPromptConfig(target) {
+  roleInjectMaxChars = target.prompt.personaInjectChars;
+  roleInjectEnabled = target.prompt.nodes.persona?.enabled !== false;
+  const reverse = Object.fromEntries(Object.entries(CORE_BLOCK_NODE_MAP).map(([blockId, nodeId]) => [nodeId, blockId]));
+  const blocks = {};
+  for (const [nodeId, conf] of Object.entries(target.prompt.nodes)) {
+    const blockId = reverse[nodeId] ?? (nodeId === 'persona' ? PERSONA_BLOCK_ID : nodeId);
+    blocks[blockId] = { ...(typeof conf.enabled === 'boolean' ? { enabled: conf.enabled } : {}) };
+  }
+  target.promptBlocks = blocks;
+  target.limits.promptBlocks = { total: target.prompt.totalWarn, perBlockDefault: 0 };
+  target.promptDelivery = {
+    platform: 'auto',
+    refreshWakes: target.prompt.refreshWakes,
+    refreshHours: FOLD_REFRESH_EVERY_MS / 3600_000,
+  };
+  const styleOff = target.prompt.nodes.style?.enabled === false;
+  target.behaviorPrompt = { injection: styleOff ? 'off' : (target.prompt.autoFold ? 'auto' : 'full') };
+}
+
 function normalizePromptBlockLimits(raw) {
   const out = { total: PROMPT_TOTAL_WARN_CHARS, perBlockDefault: 0 };
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return out;
@@ -1407,8 +1463,8 @@ function loadConfig() {
       interceptNotify: true,
       ...(file.security ?? {})
     },
-    // 内置段落的块化（P4）：按块 id 配 enabled / maxChars。只有显式 false 才关闭，配错一律回落默认。
-    promptBlocks: normalizePromptBlocks(file.promptBlocks),
+    // 提示词结构（P0）：四项全局配置 + 节点开关；旧 promptBlocks 不再读。
+    prompt: normalizePromptConfig(file.prompt),
     // 技能清单（§9.2）：唤醒时注入固定行数的可用技能索引，全文由 AI 需要时自己读。
     skills: normalizeSkills(file.skills),
     platform,
@@ -1513,10 +1569,6 @@ function loadConfig() {
       }
     }
   }
-  cfg.behaviorPrompt = normalizeBehaviorPrompt(file.behaviorPrompt);
-  cfg.promptDelivery = normalizePromptDelivery(file.promptDelivery);
-  roleInjectMaxChars = personaInjectCharsFromBlocks(cfg.promptBlocks);
-  roleInjectEnabled = personaInjectEnabledFromBlocks(cfg.promptBlocks);
   cfg.role = { ...(file.role ?? {}), saveApply: file.role?.saveApply === 'immediate' ? 'immediate' : 'nextWake' };
   roleSaveApplyDefault = cfg.role.saveApply;
 
@@ -1572,8 +1624,9 @@ function loadConfig() {
     initialPromptMaxChars: Number(file.limits?.initialPromptMaxChars ?? cfg.socialV2.initialPromptMaxChars) || 2000,
     // 消息详情与引用解析回给模型的正文上限。够长才读得懂公告/长消息，又不至于把唤醒 prompt 撑爆。
     messageDetailChars: boundedInt(file.limits?.messageDetailChars, 200, 8000, 1200),
-    promptBlocks: normalizePromptBlockLimits(file.limits?.promptBlocks),
+    promptBlocks: { total: cfg.prompt.totalWarn, perBlockDefault: 0 },
   };
+  applyPromptConfig(cfg);
 
   // 运行期参数（空转回收、重启是否清零），与行为/权限都无关。
   cfg.runtime = {
@@ -6316,54 +6369,51 @@ function pluginSessionKey(entry) {
         if (req.method === 'PATCH' && url.pathname === '/api/prompt-blocks') {
           try {
             const body = await readBody();
-            const incoming = body?.promptBlocks && typeof body.promptBlocks === 'object' ? body.promptBlocks : {};
             const file = path.join(ROOT, 'config.json');
             const raw = readJsonSafe(file, {}, true);
             if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new Error('config.json 格式错误');
-            const merged = { ...(raw.promptBlocks && typeof raw.promptBlocks === 'object' ? raw.promptBlocks : {}) };
-            for (const [id, value] of Object.entries(incoming)) {
-              if (!NODE_ID_RE.test(id)) continue;
+            const next = normalizePromptConfig({ ...(raw.prompt ?? {}), ...(body?.prompt ?? {}) });
+            // 旧控制台仍以 core-* 的块 id 提交；这里映射到节点 id，只保留 enabled。
+            for (const [blockId, value] of Object.entries(body?.promptBlocks ?? {})) {
               if (!value || typeof value !== 'object' || Array.isArray(value)) continue;
-              const next = { ...(merged[id] ?? {}) };
-              if (typeof value.enabled === 'boolean') next.enabled = value.enabled;
-              if (value.maxChars === null) delete next.maxChars;
-              else if (value.maxChars !== undefined) next.maxChars = value.maxChars;
-              merged[id] = next;
+              const nodeId = blockId === PERSONA_BLOCK_ID
+                ? 'persona'
+                : (CORE_BLOCK_NODE_MAP[blockId] ?? blockId);
+              if (!NODE_ID_RE.test(nodeId)) continue;
+              if (typeof value.enabled === 'boolean') next.nodes[nodeId] = { enabled: value.enabled };
+              if (blockId === PERSONA_BLOCK_ID && Number.isInteger(Number(value.maxChars))) {
+                next.personaInjectChars = Number(value.maxChars);
+              }
             }
-            const normalized = normalizePromptBlocks(merged);
-            // 人格卡上限也在这份配置里：夹到 1000~20000，并在写盘后立刻作用到截断点。
-            const personaMax = Number(normalized[PERSONA_BLOCK_ID]?.maxChars);
-            if (Number.isInteger(personaMax) && personaMax > 0) {
-              normalized[PERSONA_BLOCK_ID] = { ...normalized[PERSONA_BLOCK_ID], maxChars: applyRoleInjectLimit(personaMax) };
+            if (Number.isInteger(Number(body?.limits?.total))) next.totalWarn = Number(body.limits.total);
+            if (Number.isInteger(Number(body?.limits?.roleInjectMaxChars))) {
+              next.personaInjectChars = Number(body.limits.roleInjectMaxChars);
             }
-            const limits = body?.limits && typeof body.limits === 'object' && !Array.isArray(body.limits)
-              ? normalizePromptBlockLimits({ ...(raw.limits?.promptBlocks ?? {}), ...body.limits })
-              : normalizePromptBlockLimits(raw.limits?.promptBlocks);
-            // 投递策略与长文本台账共用一份配置：机制说明的 auto/full、刷新窗口、语感提示词的注入模式。
-            const delivery = body?.delivery && typeof body.delivery === 'object' && !Array.isArray(body.delivery)
-              ? body.delivery
-              : {};
-            const promptDelivery = normalizePromptDelivery({ ...(raw.promptDelivery ?? {}), ...delivery });
-            const behaviorPrompt = normalizeBehaviorPrompt(
-              delivery.behaviorInjection === undefined
-                ? raw.behaviorPrompt
-                : { ...(raw.behaviorPrompt ?? {}), injection: delivery.behaviorInjection },
-            );
-            cfg.promptBlocks = normalized;
-            roleInjectMaxChars = personaInjectCharsFromBlocks(normalized);
-            roleInjectEnabled = personaInjectEnabledFromBlocks(normalized);
-            cfg.limits.promptBlocks = limits;
-            cfg.promptDelivery = promptDelivery;
-            cfg.behaviorPrompt = behaviorPrompt;
+            if (Number.isInteger(Number(body?.delivery?.refreshWakes))) next.refreshWakes = Number(body.delivery.refreshWakes);
+            if (body?.delivery?.behaviorInjection === 'off') next.nodes.style = { enabled: false };
+            else if (body?.delivery?.behaviorInjection === 'full') {
+              next.autoFold = false;
+              next.nodes.style = { enabled: true };
+            } else if (body?.delivery?.behaviorInjection === 'auto') {
+              next.autoFold = true;
+              next.nodes.style = { enabled: true };
+            }
+            cfg.prompt = normalizePromptConfig(next);
+            applyPromptConfig(cfg);
             registerCoreBlocks();
-            atomicWriteJson(file, {
-              ...raw,
-              promptBlocks: normalized,
-              limits: { ...(raw.limits ?? {}), promptBlocks: limits },
-              promptDelivery,
-              behaviorPrompt,
+            const saved = { ...raw, prompt: cfg.prompt };
+            delete saved.promptBlocks;
+            delete saved.promptDelivery;
+            delete saved.behaviorPrompt;
+            saved.limits = { ...(raw.limits ?? {}) };
+            delete saved.limits.promptBlocks;
+            atomicWriteJson(file, saved);
+            sendJson({
+              ok: true,
+              promptBlocks: cfg.promptBlocks,
+              limits: cfg.limits.promptBlocks,
+              delivery: { ...cfg.promptDelivery, behaviorInjection: cfg.behaviorPrompt.injection },
             });
-            sendJson({ ok: true, promptBlocks: normalized, limits, delivery: { ...promptDelivery, behaviorInjection: behaviorPrompt.injection } });
           } catch (error) {
             sendJson({ ok: false, error: error?.message ?? String(error) }, 400);
           }
@@ -15437,7 +15487,12 @@ function pluginSessionKey(entry) {
       legacy[nodeId] = value.enabled;
       if (nodeId === 'resources.stickers') legacy['resources.sticker-hint'] = value.enabled;
     }
-    return { ...legacy, ...(cfg.prompt?.nodes ?? {}) };
+    // config 里是 { enabled } 对象，树只认布尔；这里一并摊平，避免把对象当 true。
+    const configured = {};
+    for (const [id, value] of Object.entries(cfg.prompt?.nodes ?? {})) {
+      if (typeof value?.enabled === 'boolean') configured[id] = value.enabled;
+    }
+    return { ...legacy, ...configured };
   }
 
   function assembleNodesText({ key, profiles, reasons = [], ctx, bootstrap = false, fold = null }) {

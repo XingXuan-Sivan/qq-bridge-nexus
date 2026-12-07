@@ -208,7 +208,7 @@ test('⑥ 关掉人格卡：不注入、不发「已清除角色」、不排读�
       'roles/测试鱼.md': CARD_A,
       'state/current-role.json': { role: '测试鱼', mode: 'active' },
     },
-    config: { promptBlocks: { 'core-persona': { enabled: false } } },
+    config: { prompt: { nodes: { persona: { enabled: false } } } },
   });
   try {
     h.setMode('reserved2');

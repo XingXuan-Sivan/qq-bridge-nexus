@@ -57,9 +57,8 @@ function normalize(text) {
 const VARIANTS = {
   default: {},
   // 关块：验证块被关掉时不会留下空行或残留分隔符。
-  'blocks-off': { promptBlocks: { 'core-stickers': { enabled: false }, 'core-skills': { enabled: false } } },
+  'blocks-off': { prompt: { nodes: { 'resources.stickers': { enabled: false }, 'resources.sticker-hint': { enabled: false }, 'resources.skills': { enabled: false } } } },
   // 块级上限：验证截断只影响该块。
-  'blocks-clipped': { promptBlocks: { 'core-stickers': { maxChars: 120 } } },
   // 黑话关闭：验证 withSlangContext 摘除后前导段仍一致。
   'slang-off': { slang: { enabled: false } }
 };

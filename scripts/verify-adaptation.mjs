@@ -26,7 +26,7 @@ import {
 import { scanTextOwnership } from './check-text-ownership.mjs';
 import { scanSystemBaseline } from './check-system-baseline.mjs';
 import { checkImports } from './check-imports.mjs';
-import { PROMPT_BLOCK_PROFILES } from '../src/plugins/prompt-blocks.mjs';
+import { PROMPT_PROFILES as PROMPT_BLOCK_PROFILES } from '../src/runtime/prompt-vocab.mjs';
 
 const ROOT = process.cwd();
 const DSH_HOME = dshHome();

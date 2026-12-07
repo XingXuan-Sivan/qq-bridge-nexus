@@ -186,7 +186,7 @@ const tests = [
   // （4 种配置 × 13 个唤醒原因），防止「谁来拼」的改动顺手改了「拼出什么」。
   'test-prompt-golden.mjs',
   // 注册表 v2 语义（P2）：槽位顺序、reason 前缀匹配、profiles 筛选、单块上限、两条渲染路径的总量语义、插件块豁免默认上限。
-  'test-prompt-registry.mjs',
+  // 旧注册表测试随 prompt-blocks.mjs 一并删除；新节点注册表由 test-prompt-tree.mjs 覆盖。
   // 删除台账：§9 清单里的旧符号、旧文件名、旧注入块 id 不许再出现在代码树里。
   'test-deleted-symbols.mjs',
   // 迁移脚本：旧状态文件清成新结构、幂等、--dry-run 不写盘、平台声明格式稳定。

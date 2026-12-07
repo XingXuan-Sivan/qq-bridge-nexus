@@ -19,19 +19,20 @@ function normalizeCustomPlan(value, nodeId) {
  */
 export function planForNode({ node, text, fold, config, sessionId, key, forceFull = false }) {
   const mode = node.delivery?.mode ?? 'inject';
-  if (mode === 'pull') return { mode: 'omit', fp: '', source: 'auto' };
-  if (!text) return { mode: 'omit', fp: '', source: 'auto' };
+  if (mode === 'pull') return { mode: 'omit', fp: '', source: 'auto', fold: 'auto' };
+  if (!text) return { mode: 'omit', fp: '', source: 'auto', fold: 'auto' };
 
   const policy = node.delivery?.fold ?? 'full';
-  if (policy === 'full') return { mode: 'full', fp: '', source: 'full' };
+  if (policy === 'full') return { mode: 'full', fp: '', source: 'full', fold: 'full' };
   if (policy === 'custom') {
     const value = node.deliver?.({ key, sessionId, node, text, forceFull });
     const plan = normalizeCustomPlan(value, node.id);
-    return { ...plan, source: 'custom' };
+    return { ...plan, node, source: 'custom', fold: 'custom' };
   }
+  if (!fold?.decide) return { mode: 'full', fp: '', source: 'full', fold: 'full' };
   if (policy !== 'auto') fail(`节点 ${node.id} 的 fold 非法：${policy}`, 'PROMPT_DELIVERY_INVALID');
 
-  if (forceFull || config?.autoFold === false) return { mode: 'full', fp: '', source: 'auto' };
+  if (forceFull || config?.autoFold === false) return { mode: 'full', fp: '', source: 'auto', fold: 'auto' };
   const decision = fold.decide({
     key,
     sessionId,
@@ -40,7 +41,7 @@ export function planForNode({ node, text, fold, config, sessionId, key, forceFul
     refreshWakes: config?.refreshWakes,
     refreshHours: FOLD_REFRESH_HOURS,
   });
-  return { mode: decision.mode, fp: decision.fp, source: 'auto' };
+  return { mode: decision.mode, fp: decision.fp, source: 'auto', fold: 'auto' };
 }
 
 /**

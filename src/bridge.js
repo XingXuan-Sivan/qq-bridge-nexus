@@ -203,8 +203,12 @@ import { createBridgeExtensions, redactCredentials, memberEventFromNotice, proce
 import { createPluginKernel } from './plugins/kernel.mjs';
 import { createMarket } from './plugins/market.mjs';
 // 内置段落的块化（P4 第一批）：与插件块共用同一套注册表语义，但用自己的预算，避免改变现有 prompt 长度。
-import { createPromptBlockRegistry, PROMPT_BLOCK_PROFILES } from './plugins/prompt-blocks.mjs';
-import { PROMPT_TAGS, TAG_ATTR_VALUES } from './runtime/prompt-vocab.mjs';
+import { createPromptRegistry } from './runtime/prompt-nodes.mjs';
+import { coreNodeDefinitions } from './runtime/prompt-core-defs.mjs';
+import { CORE_BLOCK_NODE_MAP } from './runtime/prompt-core-map.mjs';
+import { buildPromptTree } from './runtime/prompt-tree.mjs';
+import { assemblePrompt } from './runtime/prompt-assemble.mjs';
+import { PROMPT_TAGS, TAG_ATTR_VALUES, PROMPT_PROFILES as PROMPT_BLOCK_PROFILES } from './runtime/prompt-vocab.mjs';
 import { assembleParts } from './runtime/prompt-assembly.mjs';
 import { checkContract } from './runtime/prompt-contract.mjs';
 // 命令注册表（docs/spec/COMMAND_REGISTRY.md）：内置命令收进唯一真源，插件命令后续走同一张表。
@@ -2193,7 +2197,7 @@ let mediaSweepTimer = null;
   // 内置段落的块化（贴纸 + 记忆摘要等）。
   // 与插件块共用 createPromptBlockRegistry 的排序/限额/错误隔离语义，但用自己的注册表：
   // 内置段落的总量只观测不裁（见 src/prompt-budget.mjs），插件追加段另有自己的总预算。
-  const corePromptBlocks = createPromptBlockRegistry({ log });
+  const promptNodeRegistry = createPromptRegistry({ log });
   // 核心文案的模板：启动时读一次、之后只渲染。模板写错变量名会在这一步抛出来，
   // 而不是等到某次唤醒变成一段空白（见 src/runtime/prompt-texts/registry.mjs）。
   const promptTexts = createPromptTexts({ log });
@@ -2314,9 +2318,10 @@ let mediaSweepTimer = null;
   //   这样同一份 ctx 既用于真实投递，也能给控制台的预览复用；
   // - 关闭一个块 = 它那段整段消失，不会留下空行（拼接前会跳过空块）。
   const registerCoreBlocks = () => {
-    corePromptBlocks.unregisterPlugin('core');
+    promptNodeRegistry.unregisterOwner('core');
+    const legacyDefs = [];
     const registerCoreBlock = (definition) => {
-      corePromptBlocks.register(definition, 'core');
+      legacyDefs.push(definition);
     };
 
     // —— 前情提要（head）：这次唤醒之前发生、只该出现一次的事 ——
@@ -2492,7 +2497,38 @@ let mediaSweepTimer = null;
       render: (ctx) => ctx.nowText || ''
     });
 
-    corePromptBlocks.setOverrides(cfg.promptBlocks, { perBlockDefault: cfg.limits?.promptBlocks?.perBlockDefault ?? 0 });
+    for (const def of coreNodeDefinitions(legacyDefs)) {
+      try {
+        promptNodeRegistry.register(def, 'core');
+      } catch (error) {
+        log(`⚠️ [prompt] 节点 ${def?.id ?? '?'} 注册失败：${error?.message ?? error}`);
+      }
+    }
+    // 非块来源的三段：它们由装配前的手推产生，仍要作为节点出现在树里。
+    for (const def of [
+      {
+        id: 'actions', label: '动作', parent: null, order: 100,
+        when: { profiles: ['wake'] },
+        render: () => '',
+        sectionAttrs: (ctx) => ({ mode: ctx?.promptVars?.['act.mode'] ?? 'full' }),
+      },
+      {
+        id: 'snapshot.media', label: '媒体段', parent: 'snapshot', order: 1000,
+        when: { profiles: ['wake'] },
+        render: (ctx) => ctx?.mediaLines || '',
+      },
+      {
+        id: 'notice.scheduling', label: '调度交代', parent: 'notice', order: 500,
+        when: { profiles: ['wake'] },
+        render: (ctx) => ctx?.schedulingText || '',
+      },
+    ]) {
+      try {
+        promptNodeRegistry.register(def, 'core');
+      } catch (error) {
+        log(`⚠️ [prompt] 补充节点 ${def.id} 注册失败：${error?.message ?? error}`);
+      }
+    }
   };
   registerCoreBlocks();
   // 内置平台（QQ）的后端配置来源：每次发送现取，config 热改后不必重启。
@@ -2552,7 +2588,7 @@ let mediaSweepTimer = null;
         transportRegistry,
         agentRegistry: agentProviderRegistry,
         // 插件注入块与核心块共用同一张表，否则注册了也没有渲染出口。
-        promptBlocks: corePromptBlocks,
+        promptRegistry: promptNodeRegistry,
         // 插件 Agent 工具进同一张动作表：工具面、提示词、控制台三处都从它派生。
         actionRegistry: { registerPluginGroup: registerPluginActionGroup, unregisterPlugin: unregisterPluginActions },
         // 插件出站只给中立段；准入、段校验、降级、onOutbound 都在 sendAction 里。
@@ -3237,14 +3273,6 @@ function pluginSessionKey(entry) {
     };
   }
 
-  // 唤醒正文的前导段（context）：当前时间。它也是注入块（context 档案），
-  // 这样「提示词由哪些段组成」只有一张表，控制台能逐块关掉/限额。
-  // 块读 ctx 里的 nowText 与 key：context 档案上的记忆类块按会话取缓存，缺 key 就永远是空串。
-  function contextParts(key) {
-    const now = new Date();
-    const nowText = nowLine(now.toLocaleString('zh-CN', { hour12: false }), Intl.DateTimeFormat().resolvedOptions().timeZone);
-    return corePromptBlocks.renderProfileSync('context', { nowText, key }).parts;
-  }
 
   {
     const passive = state.defaults?.passive ?? { mode: 'deny', entries: [] };
@@ -6167,7 +6195,7 @@ function pluginSessionKey(entry) {
         // 插件状态只读视图：只回 id/name/version/status/hooks 等公开字段，不含插件配置。
         if (req.method === 'GET' && url.pathname === '/api/plugins') {
           const pluginStatus = plugins ? plugins.status() : { enabled: false, plugins: [] };
-          const coreStatus = corePromptBlocks.status();
+          const coreStatus = promptBlocksStatus();
           // 注入块统一清单：core 与插件贡献的块都在这里（owner 区分），控制台据此渲染
           // 「全部已注册块」表格；关闭的块仍然在列（enabled=false），不会被隐藏。
           sendJson({
@@ -6215,7 +6243,7 @@ function pluginSessionKey(entry) {
         }
         // 注入块：读配置、投递策略、最近一次唤醒体量与 24h 统计（写配置走同路径的 PATCH）。
         if (req.method === 'GET' && url.pathname === '/api/prompt-blocks') {
-          const status = corePromptBlocks.status();
+          const status = promptBlocksStatus();
           const policy = promptDeliveryPolicy();
           // 人格卡不经过注册表（它由唤醒流程直接拼进提示词），但它的开关、上限和块级配置同源，
           // 所以在这里补一行「虚拟块」，让控制台用同一张表管它。
@@ -13936,10 +13964,11 @@ function pluginSessionKey(entry) {
     let wakeSnapshot;
     let roleFpAtBuild = null;
     let blockPlan = null;
-    let wakeRender = null;
-    const wakeParts = [];
+    let assembled = null;
+    let schedulingNotice = '';
     // 唤醒上下文留着：消息快照块要用同一份模板变量，重新算一遍会与提示词里的那一次不一致。
     let wakeCtx = null;
+    let continuityText = '';
     let snapshotChars = 0;
     if (opts.wakeReason) {
       if (wakeBlocked()) {
@@ -13979,40 +14008,57 @@ function pluginSessionKey(entry) {
         // 声明了 continuity 的块自然跟着出现，没声明的照旧只在唤醒里出现。
         const cont = continuityPromptV2(key, opts.continuity);
         wakeSnapshot = cont.snapshot;
-        wakeRender = corePromptBlocks.renderProfileSync('continuity', { ...wakeCtx, continuityText: cont.text });
-      } else {
-        wakeRender = corePromptBlocks.renderProfileSync('wake', wakeCtx);
+        continuityText = cont.text;
       }
-      wakeParts.push(...wakeRender.parts);
       // 管理员托付在这次最终构建里已经写进提示词，取走，避免下次唤醒重复交代。
       ownerRelayStore.take(key);
       scheduledNotes.take(key);
       if (!opts.continuity) {
         wakeSnapshot = buildWakeSnapshotV2(key, { tier: opts.wakeReason ? tierOf(opts.wakeReason) : 'direct' });
         if (wakeSnapshot) {
-          // 消息快照正文由 core-snapshot 生成，位置与限额仍归它自己。
-          const snapshotBlock = corePromptBlocks.renderBlockSync('core-snapshot', { snapshot: wakeSnapshot, promptVars: wakeCtx?.promptVars });
-          if (snapshotBlock.text) {
-            wakeParts.push({ tag: 'snapshot', text: snapshotBlock.text, priority: 900, contributors: [{ id: 'core-snapshot', owner: 'core' }] });
-            snapshotChars = snapshotBlock.text.length;
-          }
+          const snapshotText = wakeSnapshotBlock(wakeSnapshot, wakeCtx?.promptVars);
+          snapshotChars = snapshotText ? snapshotText.length : 0;
         }
         // 调度交代：溢出条数与「本轮合并了几次机会」。它只描述调度本身的账，归 <notice>。
-        const schedulingNotice = schedulingNoticeV2(wakeState, wakeCtx?.promptVars);
-        if (schedulingNotice) {
-          wakeParts.push({ tag: 'notice', text: schedulingNotice.trimEnd(), priority: 500, contributors: [{ id: 'core-scheduling', owner: 'core' }] });
-        }
+        schedulingNotice = schedulingNoticeV2(wakeState, wakeCtx?.promptVars) ?? '';
+
       }
-      wakeParts.push(...contextParts(key));
     }
     const mediaRefs = Array.isArray(opts.media) && opts.media.length > 0 ? opts.media : wakeMediaRefs(key, wakeSnapshot);
     const media = await mediaPartsFor(key, mediaRefs, { directed: !isGroupKey(key) || isDirectReason(opts.wakeReason) });
     // 地址行在前（东西在哪），未投递说明在后（为什么没给）。
     const mediaLines = [...(media.lines ?? []), media.hintText].filter(Boolean).join('\n');
-    if (mediaLines) {
-      wakeParts.push({ tag: 'snapshot', text: mediaLines, priority: 1000, contributors: [{ id: 'core-media', owner: 'core' }] });
-    }
-    promptText = assembleParts(wakeParts).text;
+
+    assembled = assemblePrompt({
+      tree: buildPromptTree({
+        nodes: promptNodeRegistry.list(),
+        enabled: promptEnabledMap(),
+        profiles: opts.continuity ? ['continuity'] : ['wake', 'context'],
+        reasons: opts.wakeReason ? [opts.wakeReason] : [],
+      }),
+      ctx: {
+        ...(wakeCtx ?? {}),
+        continuityText,
+        snapshot: wakeSnapshot,
+        schedulingText: schedulingNotice,
+        mediaLines,
+        nowText: nowLine(
+          new Date().toLocaleString('zh-CN', { hour12: false }),
+          Intl.DateTimeFormat().resolvedOptions().timeZone,
+        ),
+      },
+      config: {
+        totalWarn: cfg.prompt?.totalWarn ?? PROMPT_TOTAL_WARN_CHARS,
+        autoFold: cfg.prompt?.autoFold ?? true,
+        refreshWakes: cfg.prompt?.refreshWakes ?? 30,
+      },
+      fold: foldLedger,
+      key,
+      sessionId,
+      bootstrap: opts.wakeReason === 'bootstrap',
+    });
+    promptText = assembled.text;
+    snapshotChars = assembled.report.nodes.find((node) => node.id === 'snapshot.messages')?.chars ?? snapshotChars;
     let modelText = promptText;
     let content = [{ type: 'text', text: modelText }, ...media.parts];
     // 媒体解析成功后再标记退场，避免解析异常时残留退场标记。
@@ -14084,8 +14130,7 @@ function pluginSessionKey(entry) {
     // 以前是无条件记账：只要指纹算得出来就记，于是「块被关掉 / 渲染失败 / 会话刚重建
     // 取不到 sid」这些情况会变成「没投卡却记成已读」，之后永远不再补投 —— 这正是
     // 「重建会话/切人格之后不重新投卡」的另一半原因。
-    const roleBlock = wakeRender?.blocks?.find((block) => block.id === 'core-persona-refresh') ?? null;
-    const roleDelivered = roleBlock?.status === 'injected' || roleBlock?.status === 'truncated';
+    const roleDelivered = assembled.report.nodes.some((node) => node.id === 'notice.persona-refresh' && node.status === 'full');
     if (roleFpAtBuild && roleDelivered) roleRefresh.markSeen(key, sessionId, roleFpAtBuild);
     if (opts.wakeReason) { tokenMiss.clearNotice(key); backfillNotices.delete(key); }
     // 续期只「沿用」回合开始时的折叠判定：不推进台账，否则一个段里十几次续谈会把
@@ -14096,8 +14141,8 @@ function pluginSessionKey(entry) {
         .map(([nodeId, plan]) => ({ nodeId, mode: plan.mode, fp: plan.fp }));
       if (plans.length) foldLedger.markRendered({ key, sessionId, plans });
     }
-    if (wakeRender && !opts.continuity) {
-      noteWakeBudget({ key, sessionId, reason: opts.wakeReason, render: wakeRender, snapshotChars, totalChars: modelText.length, blockPlan });
+    if (!opts.continuity) {
+      noteWakeBudget({ key, sessionId, reason: opts.wakeReason, render: { blocks: assembled.report.nodes }, snapshotChars, totalChars: modelText.length, blockPlan });
     }
     if (wakeSnapshot && isCurrentSession(key, sessionId)
         && socialV2.conversations.get(canonicalV2Key(key)) === wakeState
@@ -15358,41 +15403,93 @@ function pluginSessionKey(entry) {
     };
   }
 
-  function buildWakePromptV2Core(key, reason, blockPlan = null) {
-    return assembleParts(corePromptBlocks.renderProfileSync('wake', wakePromptCtx(key, reason, blockPlan)).parts).text;
+  function promptBlocksStatus() {
+    const blocks = promptNodeRegistry.list().map((node) => ({
+      id: node.id,
+      label: node.label ?? node.id,
+      tag: node.tag,
+      owner: node.owner,
+      parent: node.parent ?? null,
+      order: node.order ?? null,
+      section: node.section ?? 'inline',
+      profiles: node.when?.profiles ?? [],
+      reasons: node.when?.reasons ?? [],
+      enabled: node.enabled !== false,
+      maxChars: null,
+    }));
+    return { maxTotalChars: null, renders: 0, injected: 0, skipped: 0, blocks };
   }
 
-  /**
-   * 预览用投递计划：走真实判定（只读，不动台账），但正文一律给全量，
-   * 好让人在控制台看到完整拼装结果。本来就该不投的块（`tool` 通道、空文本）保持不投。
-   */
-  function previewBlockPlan(key) {
-    const sessionId = sessions.get(key);
-    const full = (plan) => (plan.delivery === 'omit' ? plan : { ...plan, full: true, delivery: 'full' });
-    return {
-      sticker: { full: true },
-      mechanics: full(platformPromptDecide(key, sessionId)),
-      style: full(stylePromptDecide(key, sessionId)),
-    };
+  // P0 过渡：旧 config 还写在 promptBlocks 里，新装配只认 prompt.nodes。等 T4 迁移完
+  // 这段映射就可以删；它只做键名转换，不改变「默认开」的语义。
+  function promptEnabledMap() {
+    const legacy = {};
+    for (const [id, value] of Object.entries(cfg.promptBlocks ?? {})) {
+      const nodeId = CORE_BLOCK_NODE_MAP[id] ?? id;
+      if (typeof value?.enabled !== 'boolean') continue;
+      legacy[nodeId] = value.enabled;
+      if (nodeId === 'resources.stickers') legacy['resources.sticker-hint'] = value.enabled;
+    }
+    return { ...legacy, ...(cfg.prompt?.nodes ?? {}) };
+  }
+
+  function assembleNodesText({ key, profiles, reasons = [], ctx, bootstrap = false, fold = null }) {
+    const tree = buildPromptTree({
+      nodes: promptNodeRegistry.list(),
+      enabled: promptEnabledMap(),
+      profiles,
+      reasons,
+    });
+    return assemblePrompt({
+      tree,
+      ctx,
+      config: {
+        totalWarn: cfg.prompt?.totalWarn ?? PROMPT_TOTAL_WARN_CHARS,
+        autoFold: cfg.prompt?.autoFold ?? true,
+        refreshWakes: cfg.prompt?.refreshWakes ?? 30,
+      },
+      fold,
+      key,
+      sessionId: sessions.get(key),
+      bootstrap,
+    });
+  }
+
+  function buildWakePromptV2Core(key, reason, blockPlan = null) {
+    return assembleNodesText({
+      key,
+      profiles: ['wake', 'context'],
+      reasons: reason ? [reason] : [],
+      ctx: wakePromptCtx(key, reason, blockPlan),
+      bootstrap: reason === 'bootstrap',
+      fold: foldLedger,
+    }).text;
   }
 
   /**
    * 注入块页的「按某个会话、某个原因预览」：走真实 ctx 与真实拼装，但**只读**——
-   * 不取走托付/定时说明、不记账、不排队。拼装不受总量影响（总量只告警）。
+   * 不取走托付/定时说明、不记账、不排队；折叠一律给全文，好让人看到完整拼装。
    */
   function promptPreview(key, profile, reason) {
-    const wakeCtx = wakePromptCtx(key, reason, previewBlockPlan(key));
-    let ctx;
+    const wakeCtx = wakePromptCtx(key, reason, null);
+    let ctx = wakeCtx;
+    let profiles = ['wake', 'context'];
     if (profile === 'context') {
       ctx = { nowText: nowLine(new Date().toLocaleString('zh-CN', { hour12: false }), Intl.DateTimeFormat().resolvedOptions().timeZone), key };
+      profiles = ['context'];
     } else if (profile === 'continuity') {
-      // 续期正文也是块；预览用空窗口，只关心「哪些块会跟着出现」。
       ctx = { ...wakeCtx, continuityText: continuityPromptV2(key, { lastLine: '', exchanges: 0 }).text };
-    } else {
-      ctx = wakeCtx;
+      profiles = ['continuity'];
     }
-    const result = corePromptBlocks.renderProfileSync(profile, ctx);
-    return { profile, reason, key, text: assembleParts(result.parts).text, chars: result.chars, blocks: result.blocks };
+    const assembled = assembleNodesText({ key, profiles, reasons: reason ? [reason] : [], ctx });
+    return {
+      profile,
+      reason,
+      key,
+      text: assembled.text,
+      chars: assembled.report.totalChars,
+      blocks: assembled.report.nodes,
+    };
   }
 
   /**

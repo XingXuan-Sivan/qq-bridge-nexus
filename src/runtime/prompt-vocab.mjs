@@ -11,9 +11,9 @@ export const PROMPT_TAGS = Object.freeze([
   'mechanics',
   'style',
   'situation',
-  'memory',
-  'resources',
+  'people',
   'snapshot',
+  'resources',
   'actions',
 ]);
 

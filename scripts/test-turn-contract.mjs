@@ -251,15 +251,16 @@ test('deferred 钳制：超过睡眠租约上限的承诺被截断', async () =>
 });
 
 test('提醒档位不存在：注册表只认 wake / context / continuity，reminder 注册被拒且渲染为空', async () => {
-  const { PROMPT_BLOCK_PROFILES, createPromptBlockRegistry } = await import('../src/plugins/prompt-blocks.mjs');
-  assert.deepEqual(PROMPT_BLOCK_PROFILES, ['wake', 'context', 'continuity']);
-  const logs = [];
-  const registry = createPromptBlockRegistry({ log: (line) => logs.push(line) });
-  const ok = registry.register({ id: 'legacy-reminder', render: () => '不该出现的提醒', profiles: ['reminder'] }, 'core');
-  assert.equal(ok, false, 'reminder 档位必须注册不进来');
-  assert.match(logs.join('\n'), /profiles 只能是 wake \/ context \/ continuity 的子集/);
-  assert.equal(registry.renderProfileSync('reminder', {}).parts.length, 0);
-  assert.equal(registry.renderProfileSync('reminder', {}).blocks.length, 0);
+  const { PROMPT_PROFILES } = await import('../src/runtime/prompt-vocab.mjs');
+  const { createPromptRegistry } = await import('../src/runtime/prompt-nodes.mjs');
+  assert.deepEqual(PROMPT_PROFILES, ['wake', 'context', 'continuity']);
+  const registry = createPromptRegistry({ log: () => {} });
+  assert.throws(
+    () => registry.register({ id: 'notice.legacy-reminder', parent: 'notice', render: () => '不该出现的提醒', when: { profiles: ['reminder'] } }, 'core'),
+    /profiles/,
+    'reminder 档位必须注册不进来',
+  );
+  assert.equal(registry.list().length, 0);
 });
 
 test('预览接口不认 reminder 档位：未知档位一律回落成 wake', async () => {

@@ -3868,7 +3868,7 @@ function pluginSessionKey(entry) {
     const text = platformPromptFor(key);
     if (!text) return { mode: 'omit', fp: '', channel };
     if (promptDeliveryPolicy().platform === 'full') return { mode: 'full', fp: '', channel };
-    const decided = foldLedger.decide(key, sessionId, 'mechanics', text);
+    const decided = foldLedger.decide({ key, sessionId, nodeId: 'mechanics', text });
     return forceFull ? { ...decided, mode: 'full', channel } : { ...decided, channel };
   }
 
@@ -3996,7 +3996,7 @@ function pluginSessionKey(entry) {
     const mode = behaviorPromptInjection();
     if (!text || mode === 'off') return { mode: 'omit', fp: '' };
     if (mode === 'full') return { mode: 'full', fp: '' };
-    const decided = foldLedger.decide(key, sessionId, 'style', text);
+    const decided = foldLedger.decide({ key, sessionId, nodeId: 'style', text });
     return forceFull ? { ...decided, mode: 'full' } : decided;
   }
 
@@ -13965,7 +13965,7 @@ function pluginSessionKey(entry) {
       // 「通道 + 投递策略」约束，判定在各自的 decide 里。
       const bootstrap = opts.wakeReason === 'bootstrap';
       const planFor = (name, text) => {
-        const decided = foldLedger.decide(key, sessionId, name, text);
+        const decided = foldLedger.decide({ key, sessionId, nodeId: name, text });
         return bootstrap && decided.mode !== 'omit' ? { ...decided, mode: 'full' } : decided;
       };
       blockPlan = {
@@ -14090,7 +14090,12 @@ function pluginSessionKey(entry) {
     if (opts.wakeReason) { tokenMiss.clearNotice(key); backfillNotices.delete(key); }
     // 续期只「沿用」回合开始时的折叠判定：不推进台账，否则一个段里十几次续谈会把
     // 引用行反复撑成全文，折叠就失去意义了。
-    if (blockPlan && !opts.continuity) foldLedger.markRendered(key, sessionId, blockPlan);
+    if (blockPlan && !opts.continuity) {
+      const plans = Object.entries(blockPlan)
+        .filter(([, plan]) => plan && plan.mode && plan.mode !== 'omit')
+        .map(([nodeId, plan]) => ({ nodeId, mode: plan.mode, fp: plan.fp }));
+      if (plans.length) foldLedger.markRendered({ key, sessionId, plans });
+    }
     if (wakeRender && !opts.continuity) {
       noteWakeBudget({ key, sessionId, reason: opts.wakeReason, render: wakeRender, snapshotChars, totalChars: modelText.length, blockPlan });
     }

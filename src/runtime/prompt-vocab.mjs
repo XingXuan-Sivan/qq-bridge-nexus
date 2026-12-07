@@ -17,6 +17,47 @@ export const PROMPT_TAGS = Object.freeze([
   'actions',
 ]);
 
+// 新模型的固定顶层位次（P0）：`persona` 不进正文，但占住保留名与位次。
+export const PROMPT_ANCHORS = Object.freeze([
+  'notice',
+  'identity',
+  'persona',
+  'safety',
+  'mechanics',
+  'style',
+  'situation',
+  'people',
+  'snapshot',
+  'resources',
+  'actions',
+]);
+
+export const NODE_ID_RE = /^[a-z][a-z0-9-]{0,39}(\.[a-z0-9][a-z0-9-]{0,38})*$/;
+export const PROMPT_PROFILES = Object.freeze(['wake', 'context', 'continuity']);
+export const DELIVERY_CHANNELS = Object.freeze(['context', 'tool', 'system', 'preset']);
+export const DELIVERY_MODES = Object.freeze(['inject', 'pull']);
+export const FOLD_POLICIES = Object.freeze(['auto', 'full', 'custom']);
+export const NODE_SECTIONS = Object.freeze(['section', 'inline', 'preset']);
+
+const BAND_BY_ANCHOR = Object.freeze({
+  notice: 'event',
+  identity: 'static',
+  persona: 'static',
+  safety: 'static',
+  mechanics: 'static',
+  style: 'static',
+  situation: 'scene',
+  people: 'memory',
+  snapshot: 'snapshot',
+  resources: 'tool',
+  actions: 'action',
+});
+
+export function bandOfNode(id) {
+  const anchor = String(id).split('.')[0];
+  return BAND_BY_ANCHOR[anchor] ?? 'plugin';
+}
+
 // 外层包裹。它是装配器自己的框，不在 PROMPT_TAGS 里，也不可被插件装饰。
 export const OUTER_TAG = 'bridge-context';
 
@@ -31,7 +72,7 @@ export const TAG_ATTR_VALUES = Object.freeze({ collapsed: ['1'], truncated: ['1'
 export const TAG_NAME_RE = /^[a-z][a-z0-9-]{1,39}$/;
 
 const PROMPT_TAG_SET = new Set(PROMPT_TAGS);
-const RESERVED_SET = new Set([...PROMPT_TAGS, OUTER_TAG, ...DELIVERY_TAGS]);
+const RESERVED_SET = new Set([...PROMPT_TAGS, ...PROMPT_ANCHORS, OUTER_TAG, ...DELIVERY_TAGS]);
 
 export function isPromptTag(name) {
   return PROMPT_TAG_SET.has(name);

@@ -20,7 +20,7 @@ const schema = () => ({
 });
 
 const manifest = (extra = {}) => ({
-  id: 'demo', name: '演示', version: '1.0.0', apiVersion: 2, files: { main: 'index.mjs' },
+  id: 'demo', name: '演示', version: '1.0.0', apiVersion: 3, files: { main: 'index.mjs' },
   permissions: [], hooks: [], description: '', ...extra,
 });
 

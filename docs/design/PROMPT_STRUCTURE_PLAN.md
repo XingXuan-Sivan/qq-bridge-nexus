@@ -1,6 +1,7 @@
 # 提示词体系重构 · 执行计划
 
 > 状态：✅ 已完成（2026-11-30）｜B0–B8 全部批次已实施并提交：`6e7f019`（轮一：B0+B1+B2+B2b）/ `ac082e0`（轮二：B3+B4）/ `bab1599`（B5）/ `dab359f`（B6）/ `a450852`（B7）/ 末笔（B8：门禁收口与文档）／收尾追加 T41–T43：行为指标台账与审计脚本
+> **历史记录：B0–B8 的已完成批次，不再是当前提示词结构的实施依据；当前设计与实施见 [`PROMPT_STRUCTURE_NODES.md`](./PROMPT_STRUCTURE_NODES.md) 与 [`PROMPT_STRUCTURE_IMPLEMENTATION_SPEC.md`](./PROMPT_STRUCTURE_IMPLEMENTATION_SPEC.md)。**
 > 设计：[`PROMPT_STRUCTURE.md`](../spec/PROMPT_STRUCTURE.md)　规格：[`PROMPT_STRUCTURE_SPEC.md`](./PROMPT_STRUCTURE_SPEC.md)
 
 这份文件有两个用途，缺一不可：

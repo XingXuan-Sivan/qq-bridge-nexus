@@ -1,6 +1,7 @@
 # 提示词体系 · 实施规格（SPEC）
 
 > 状态：📐 实施规格（2026-11-30），未动代码。
+> **历史稿（2026-12-08）：已被 [`PROMPT_STRUCTURE_NODES.md`](./PROMPT_STRUCTURE_NODES.md) 与 [`PROMPT_STRUCTURE_IMPLEMENTATION_SPEC.md`](./PROMPT_STRUCTURE_IMPLEMENTATION_SPEC.md) 取代，不再作为实现依据；P0 落地时移入 `docs/archive/`。**
 > 上游：[`PROMPT_STRUCTURE.md`](../spec/PROMPT_STRUCTURE.md)（设计与理由）。
 > 执行计划：[`PROMPT_STRUCTURE_PLAN.md`](./PROMPT_STRUCTURE_PLAN.md)（任务清单与偏差记录）。
 

@@ -14,9 +14,9 @@ test('PROMPT_TAGS 是 11 个唯一小写标签，顺序即装配顺序', () => {
     'mechanics',
     'style',
     'situation',
-    'memory',
-    'resources',
+    'people',
     'snapshot',
+    'resources',
     'actions',
   ]);
   for (const tag of PROMPT_TAGS) assert.ok(TAG_NAME_RE.test(tag), tag);

@@ -119,7 +119,7 @@ test('prefix 通道：仿真会话首轮带一次平台机制说明，重建会�
     assert.ok(plan.fp, '有指纹才记台账，不然下次还会重复给');
     assert.equal(h.platformPromptTextFor(PRIVATE, plan), first);
 
-    h.foldLedger.markRendered(PRIVATE, sessionId, { mechanics: plan });
+    h.foldLedger.markRendered({ key: PRIVATE, sessionId, plans: [{ nodeId: 'mechanics', mode: plan.mode, fp: plan.fp }] });
     const later = h.platformPromptDecide(PRIVATE, sessionId);
     assert.equal(later.mode, 'ref', 'prefix 通道：首轮已进历史，之后给一行引用');
     assert.equal(h.platformPromptTextFor(PRIVATE, later), FOLD_TEXT);

@@ -98,7 +98,7 @@ function writePlugin(pluginsDir, id, indexSource, overrides = {}) {
     id,
     name: id,
     version: '1.0.0',
-    apiVersion: 2,
+    apiVersion: 3,
     files: { main: 'index.mjs' },
     ...overrides,
   }, null, 2));

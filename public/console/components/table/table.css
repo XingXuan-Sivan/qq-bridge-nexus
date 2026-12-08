@@ -305,8 +305,8 @@
 .data-table--tree tr[data-depth="4"] .tree-cell { padding-left: 54px; }
 .data-table--tree .tree-toggle {
   flex: none;
-  width: 20px;
-  height: 20px;
+  width: 16px;
+  height: 16px;
   padding: 0;
   border: 0;
   border-radius: 0;
@@ -318,14 +318,35 @@
   appearance: none;
   -webkit-appearance: none;
 }
+/* 与 .table-wrap .caret 同一套：16×16、两根 6×1.6 短杆；收起朝右，展开朝下。 */
 .data-table--tree .tree-caret {
-  display: block;
-  transform: rotate(0deg);
-  transition: transform 0.12s ease;
+  position: relative;
+  flex: none;
+  width: 16px;
+  height: 16px;
+  transform: rotate(-90deg);
+  transition: transform 0.18s ease;
 }
-.data-table--tree .tree-toggle[aria-expanded="true"] .tree-caret { transform: rotate(90deg); }
+.data-table--tree .tree-caret::before,
+.data-table--tree .tree-caret::after {
+  content: '';
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 6px;
+  height: 1.6px;
+  margin-top: 1.3px;
+  border-radius: 1px;
+  background: var(--muted);
+  transform-origin: 0 50%;
+}
+.data-table--tree .tree-caret::before { transform: rotate(-135deg); }
+.data-table--tree .tree-caret::after { transform: rotate(-45deg); }
+.data-table--tree .tree-toggle[aria-expanded="true"] .tree-caret { transform: rotate(0deg); }
 .data-table--tree .tree-toggle:hover { color: var(--text); background: none; }
+.data-table--tree .tree-toggle:hover .tree-caret::before,
+.data-table--tree .tree-toggle:hover .tree-caret::after { background: currentColor; }
 .data-table--tree .tree-toggle:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
-.data-table--tree .tree-spacer { flex: none; width: 22px; }
+.data-table--tree .tree-spacer { flex: none; width: 16px; }
 .data-table--tree .tree-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .data-table--tree tr[hidden] { display: none; }

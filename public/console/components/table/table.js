@@ -68,7 +68,7 @@ export function tableHtml(columns, rows, tree = null) {
       const parent = depth > 1 ? ` data-tree-parent="${esc(row.parentId ?? '')}"` : '';
       const indent = '<span class="tree-indent" aria-hidden="true"></span>';
       const toggle = hasChildren
-        ? `<button type="button" class="tree-toggle" data-tree-toggle aria-expanded="${depth <= expandDepth ? 'true' : 'false'}" aria-label="${depth <= expandDepth ? '折叠' : '展开'}"><svg class="tree-caret" viewBox="0 0 16 16" width="20" height="20" aria-hidden="true"><path d="M5 3.5 11 8l-6 4.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></button>`
+        ? `<button type="button" class="tree-toggle" data-tree-toggle aria-expanded="${depth <= expandDepth ? 'true' : 'false'}" aria-label="${depth <= expandDepth ? '折叠' : '展开'}"><span class="tree-caret" aria-hidden="true"></span></button>`
         : '<span class="tree-spacer" aria-hidden="true"></span>';
       const first = cells[0] ?? '';
       const cellHtml = cells.map((cell, index) => `<td>${index === 0 ? `<div class="tree-cell">${indent}${toggle}<span class="tree-label">${cell}</span></div>` : cell}</td>`).join('');
@@ -363,9 +363,17 @@ function setupTreeTable(table, hooks = {}) {
     } else {
       for (const row of rows) visible.add(row);
     }
+    const isExpanded = (row) => row.querySelector('[data-tree-toggle]')?.getAttribute('aria-expanded') === 'true';
+    const ancestorsOpen = (row) => {
+      let cursor = byId.get(row.dataset.treeParent);
+      while (cursor) {
+        if (!isExpanded(cursor)) return false;
+        cursor = byId.get(cursor.dataset.treeParent);
+      }
+      return true;
+    };
     for (const row of rows) {
-      const parentHidden = row.dataset.treeParent && byId.get(row.dataset.treeParent)?.hidden;
-      row.hidden = !visible.has(row) || Boolean(parentHidden);
+      row.hidden = !visible.has(row) || !ancestorsOpen(row);
     }
     const count = rows.filter((row) => !row.hidden).length;
     if (emptyBox) emptyBox.hidden = count > 0;

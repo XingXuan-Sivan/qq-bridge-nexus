@@ -68,7 +68,7 @@ export function tableHtml(columns, rows, tree = null) {
       const parent = depth > 1 ? ` data-tree-parent="${esc(row.parentId ?? '')}"` : '';
       const indent = '<span class="tree-indent" aria-hidden="true"></span>';
       const toggle = hasChildren
-        ? `<button type="button" class="tree-toggle" data-tree-toggle aria-expanded="${depth <= expandDepth ? 'true' : 'false'}" aria-label="${depth <= expandDepth ? '折叠' : '展开'}"></button>`
+        ? `<button type="button" class="tree-toggle" data-tree-toggle aria-expanded="${depth <= expandDepth ? 'true' : 'false'}" aria-label="${depth <= expandDepth ? '折叠' : '展开'}"><svg class="tree-caret" viewBox="0 0 16 16" width="20" height="20" aria-hidden="true"><path d="M5 3.5 11 8l-6 4.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></button>`
         : '<span class="tree-spacer" aria-hidden="true"></span>';
       const first = cells[0] ?? '';
       const cellHtml = cells.map((cell, index) => `<td>${index === 0 ? `<div class="tree-cell">${indent}${toggle}<span class="tree-label">${cell}</span></div>` : cell}</td>`).join('');

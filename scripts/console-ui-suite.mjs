@@ -1743,6 +1743,21 @@ try {
     await page.waitForSelector('[data-node-enabled="notice.backfill"]', { state: 'visible' });
     assert.equal(await page.locator('[data-node-enabled="notice.backfill"]').isDisabled(), true, '上级关闭后子项禁用');
     assert.equal(await page.locator('[data-node-enabled="notice.backfill"]').getAttribute('aria-checked'), 'true', '子项保留自身值');
+    // 展开后箭头必须同步朝下，且叶子图标没有按钮底色/边框。
+    await page.waitForTimeout(180);
+    const caret = page.locator('tr[data-id="notice"] .tree-caret');
+    assert.equal(await caret.evaluate((el) => el.getBoundingClientRect().width), 20, '箭头不应缩成小字');
+    const transform = await caret.evaluate((el) => getComputedStyle(el).transform);
+    const matrix = /matrix\(([^)]+)\)/.exec(transform)?.[1].split(',').map(Number) ?? [];
+    assert.ok(Math.abs(matrix[0] ?? 0) < 0.05 && Math.abs((matrix[1] ?? 0) - 1) < 0.05, `展开后箭头应旋转 90°，实际 ${transform}`);
+    const toggleBg = await page.locator('tr[data-id="notice"] .tree-toggle').evaluate((el) => getComputedStyle(el).backgroundColor);
+    assert.equal(toggleBg, 'rgba(0, 0, 0, 0)', '箭头不应画出按钮底色');
+    // 再点一次：子行收起，箭头转回朝右。
+    await page.click('tr[data-id="notice"] .tree-toggle');
+    await page.waitForTimeout(180);
+    assert.equal(await page.locator('tr[data-id="notice.backfill"]').isVisible(), false, '收起后子行隐藏');
+    const collapsed = /matrix\(([^)]+)\)/.exec(await caret.evaluate((el) => getComputedStyle(el).transform))?.[1].split(',').map(Number) ?? [];
+    assert.ok(Math.abs((collapsed[0] ?? 0) - 1) < 0.05 && Math.abs(collapsed[1] ?? 0) < 0.05, '收起后箭头应朝右');
     // 回合筛选：一个节点可属于多个回合，选中任一回合都应留下它。
     await page.selectOption('#pbProfileFilter', 'context');
     await page.waitForTimeout(150);

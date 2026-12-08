@@ -2,14 +2,14 @@
   "format": 1,
   "title": "QQ Bridge 插件市场",
   "description": "QQ Bridge 的插件目录：人格、记忆、工具与桥接能力，一次装好就能用。",
-  "updatedAt": "2026-12-08T19:52:54.165Z",
+  "updatedAt": "2026-12-08T20:22:24.173Z",
   "plugins": [
     {
       "name": "soulkit",
       "title": "soulkit 人格与记忆",
       "description": "把 soulkit 的人格卡接成桥接的人格来源，并把检索到的记忆注入唤醒、把会话写回 soulkit。",
-      "version": "0.3.5",
-      "download": "https://github.com/XingXuan-Sivan/qq-bridge-soulkit/releases/download/v0.3.5/soulkit-0.3.5.zip",
+      "version": "0.3.6",
+      "download": "https://github.com/XingXuan-Sivan/qq-bridge-soulkit/releases/download/v0.3.6/soulkit-0.3.6.zip",
       "category": "人格",
       "tags": [
         "soulkit",
@@ -21,7 +21,7 @@
       },
       "stars": 0,
       "downloads": 0,
-      "publishedAt": "2026-12-08T19:52:43.000Z"
+      "publishedAt": "2026-12-08T20:22:20.000Z"
     }
   ]
 }

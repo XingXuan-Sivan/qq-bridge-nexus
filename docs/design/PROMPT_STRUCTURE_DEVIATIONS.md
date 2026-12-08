@@ -40,6 +40,9 @@
 | R7 | `docs/README.md` 有他人未提交改动 | 基线时已存在 | T12 先读再改，不覆盖 | T12 |
 | R8 | 设计稿 §1/§13 保留了旧模型的历史叙述 | 设计稿是决策记录，不是运行契约；spec 已前向 | 不在代码/控制台引用旧概念；§1 只作现状对照 | T12 文档同批复核 |
 | R9 | T3 只切核心会丢插件正文 | 已在同一批完成：bridge 与 kernel/插件共用 `promptNodeRegistry`，memory/slang/soulkit 全部 `register` | 同批切换 + 三个插件迁移 + 150/150 门禁 | 已关闭（2026-12-08 合并后） |
+| R10 | `test-outbox-say.mjs` 的「replyTo 与 mention 只挂在第一条上」失败 | 基线（8e977ac）同样失败；与本批次无调用关系 | 作为已知基线缺陷单独处理，不阻塞提示词结构合入 | 单独修复后关闭 |
+| R11 | 旧 `/api/prompt-blocks` GET/PATCH 与 `/api/prompt-preview` 仍保留 | 新树接口与页面已上线；旧路由仅剩兼容 | T12 文档同批删除旧路由与页面调用；删除前先跑 console UI | T12 |
+| R12 | `/api/roles` 的人格上限仍从旧 `promptBlocks` 读取的兼容分支已删，但 `limits.personaInjectChars` 不再被读取 | 统一走 `prompt.personaInjectChars`；外部 JSON 若仍写 `limits` 会被忽略 | 启动配置校验对 `limits.personaInjectChars` 报错（T4 已做） | T4 验收 |
 
 ## 设计口径基线（已批准，不是偏差）
 

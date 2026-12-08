@@ -4550,8 +4550,19 @@ function pluginSessionKey(entry) {
 
   // ── 不常变的大块只在变化时完整注入（逻辑在 src/runtime/prompt-fold.mjs）：表情包策略、
   // 平台机制、语感提示词 ────── 台账只记指纹 / 唤醒次数，不存正文。
+  // 旧台账（按块名）与新键不兼容：不迁移，启动时删掉重建，避免把旧指纹当成新节点的历史。
+  const promptStructureFile = path.join(STATE_DIR, 'prompt-structure.json');
+  const legacyPromptFoldFile = path.join(STATE_DIR, 'prompt-block-state.json');
+  try {
+    if (fs.existsSync(legacyPromptFoldFile)) {
+      fs.unlinkSync(legacyPromptFoldFile);
+      log('提示词折叠台账：旧格式已重置（节点 id 变更，不迁移）');
+    }
+  } catch (error) {
+    log(`⚠️ 旧折叠台账清理失败：${error?.message ?? error}`);
+  }
   const foldLedger = createFoldLedger({
-    file: path.join(STATE_DIR, 'prompt-block-state.json'),
+    file: promptStructureFile,
     refresh: () => {
       const policy = promptDeliveryPolicy();
       return { every: policy.refreshWakes, ms: policy.refreshHours * 3600_000 };

@@ -65,7 +65,7 @@
 | 文档 | 说明 | 更新 |
 | --- | --- | --- |
 | [提示词注入分层](<spec/PROMPT_BUDGET.md>) | 会话内复用判据、块级上限、按块记账与控制台读口。 | 2026-12-07 |
-| [提示词结构与渲染](<spec/PROMPT_STRUCTURE.md>) | 一句话：把「提示词」从一个七处手拼、五种载体、三套投递策略、两处折叠互相不知道对方存在的状态，收成一张词表、一个装配器、一份契约；分块统一用超文本标签（<t… | 2026-12-07 |
+| [提示词结构契约](<spec/PROMPT_STRUCTURE.md>) | — | 2026-12-08 |
 
 ### 权限
 
@@ -172,7 +172,7 @@
 | [DSH_DEPLOYMENT.md —— 给部署 agent 的完整部署说明](<guides/DSH_DEPLOYMENT.md>) | 约定：每一步都写明「在哪个目录执行 / 前置条件 / 预期结果」。 | 2026-12-06 |
 | [DSH 端安装说明](<guides/DSH_SETUP.md>) | qq-bridge 仓库本身包含桥接、控制台和插件，但 DSH 端的一份 agent preset（bridge）以及 MCP 挂载 不在仓库根目录，需要通… | 2026-12-01 |
 | [发布前隐私检查](<guides/PRIVACY.md>) | 这个项目在一台真实机器上运行过，工作树里天然散落着真实 QQ 号、群号、本机绝对路径、 | 2026-11-13 |
-| [注入块规范](<guides/PROMPT_BLOCKS.md>) | 设计依据：../design/PROMPT_BLOCK_LAYOUT.md。 | 2026-12-07 |
+| [注入块规范](<guides/PROMPT_BLOCKS.md>) | 已归档（2026-12-08）：注入块与标签已合并为「提示词结构」。 | 2026-12-08 |
 | [定时任务](<guides/SCHEDULER.md>) | 按时区和规则到点发消息，或者到点叫 AI 来说。 | 2026-12-01 |
 | [安全基线与威胁模型](<guides/SECURITY_BASELINE.md>) | 本文把项目里已经实现的安全边界、已知的残余风险、以及每次发布必须回归的 | 2026-12-06 |
 | [定时静默](<guides/SILENCE.md>) | 运行总览 →「静默开关」卡片里的「定时静默」：按时间段自动让 AI 停下来，用来避开高峰价、省 token。 | 2026-12-01 |
@@ -240,10 +240,10 @@
 
 | 文档 | 说明 | 更新 |
 | --- | --- | --- |
-| [注入块布局设计：标签即目录](<design/PROMPT_BLOCK_LAYOUT.md>) | 一句话：注入块里的 <tag> 不是装饰，它就是目录与标题——人和模型扫一眼标签就知道注入了什么、各自什么用途、来自谁。 | 2026-12-05 |
+| [注入块布局设计：标签即目录](<design/PROMPT_BLOCK_LAYOUT.md>) | 已归档（2026-12-08）：本文的「标签即目录」方案已被 PROMPT_STRUCTURE_NODES.md 与 docs/spec/PROMPT_ST… | 2026-12-08 |
 | [提示词结构改造：改动前基线](<design/PROMPT_STRUCTURE_BASELINE.md>) | config.json 含运行配置，备份只留在本机忽略目录，不提交、不外发。 | 2026-12-08 |
 | [提示词结构偏差记录](<design/PROMPT_STRUCTURE_DEVIATIONS.md>) | 用途：只记录实现与 PROMPT_STRUCTURE_IMPLEMENTATION_SPEC.md 不一致的地方；设计口径的选择（例如取消 <memory>… | 2026-12-08 |
-| [提示词结构实施规范](<design/PROMPT_STRUCTURE_IMPLEMENTATION_SPEC.md>) | PromptReport.nodes[]：{ id, label, source, section, tag, depth, anchor, order, … | 2026-12-08 |
+| [提示词结构实施规范](<design/PROMPT_STRUCTURE_IMPLEMENTATION_SPEC.md>) | 2026-12-08 修订：人格注入上限改为全局配置 prompt.personaInjectChars（默认 8000，1000–20000），不再是内部… | 2026-12-08 |
 | [提示词结构：统一节点模型](<design/PROMPT_STRUCTURE_NODES.md>) | 把注入块与提示词标签合并成同一套「提示词结构」：一个节点类型、一棵树、一次装配；核心、平台、插件、人格只是同一模型的不同来源。 | 2026-12-08 |
 | [提示词体系重构 · 执行计划](<design/PROMPT_STRUCTURE_PLAN.md>) | 设计：PROMPT_STRUCTURE.md　规格：PROMPT_STRUCTURE_SPEC.md | 2026-12-08 |
 | [提示词体系 · 实施规格](<design/PROMPT_STRUCTURE_SPEC.md>) | 上游：PROMPT_STRUCTURE.md（设计与理由）。 | 2026-12-08 |

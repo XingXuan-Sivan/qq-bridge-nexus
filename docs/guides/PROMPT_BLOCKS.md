@@ -1,5 +1,7 @@
 # 注入块规范
 
+> **已归档（2026-12-08）**：注入块与标签已合并为「提示词结构」。现行契约见 [`docs/spec/PROMPT_STRUCTURE.md`](../spec/PROMPT_STRUCTURE.md)，用法见 [`PROMPT_STRUCTURE_NODES.md`](../design/PROMPT_STRUCTURE_NODES.md)。
+
 > 设计依据：[`../design/PROMPT_BLOCK_LAYOUT.md`](../design/PROMPT_BLOCK_LAYOUT.md)。本文讲**怎么用**，那份讲**为什么**与算法。
 
 注入块里的 `<tag>` 和 HTML 标签是一个东西：**它既是结构，也是标题**。人和模型扫一眼标签，就该知道这块是什么、归谁、能不能再往下读。所以每个块都必须有名字，名字即标签，同名同层合并，块内可以再套块。

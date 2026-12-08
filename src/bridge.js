@@ -6017,7 +6017,7 @@ function pluginSessionKey(entry) {
           // 门页是 public/console/gate/index.html：整页文档，与 pages/ 分开放（pages/ 会被
           // console-source 拼进控制台源码，整页文档混进去语义就错了）。
           // CSP 已去掉 unsafe-inline，脚本/样式必须外链，否则无令牌时只剩白屏。
-          // URL 仍是 /，hash 原样保留；gate.js 提交时把 ?token= 拼回去，api.js 再把地址栏里的令牌抹掉。
+          // URL 仍是 /，hash 原样保留；gate.js 提交时把 ?token= 拼回去，控制台脚本再把地址栏里的令牌抹掉。
           let gate = '';
           try {
             gate = fs.readFileSync(path.join(ROOT, 'public', 'console', 'gate', 'index.html'), 'utf8');

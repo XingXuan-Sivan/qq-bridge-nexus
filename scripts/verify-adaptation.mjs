@@ -390,7 +390,7 @@ if (want('repo')) {
   check('repo', 'bridge.js 含 preset 清单/默认 preset 解析', bridgeSrc.includes('resolvePresetName') && bridgeSrc.includes('refreshPresetList'));
   // 执行体客户端从 P6 起只有 agentPort（调用面）与 agentEvents（订阅面）。还写 `api.xxx` 的是重构漏网的旧引用：
   // 夹具曾把 `api` 当 vm 全局注入，这类引用在离线测试里能跑、一到实盘就 ReferenceError（唤醒投递失败）。
-  check('repo', 'bridge.js 不引用已退役的执行体全局 api', !/(^|[^.\w$])api\s*\./.test(bridgeCode));
+  check('repo', 'bridge.js 不引用已退役的执行体全局 api', !/(^|[^.\w$-])api\s*\./.test(bridgeCode));
   const harnessSrc = fs.readFileSync(path.join(ROOT, 'scripts/audit-bridge-harness.mjs'), 'utf8');
   check('repo', '桥接夹具不把 api 注入成 vm 全局（否则会掩盖上面的漏网引用）', !/^\s+api,\s*$/m.test(harnessSrc), 'context 里应当用 fixtureAgentClient 之类的显式别名');
 

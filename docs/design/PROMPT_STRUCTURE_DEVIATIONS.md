@@ -31,18 +31,19 @@
 
 | ID | 事项 | 现状 | 处理 | 复查点 |
 | --- | --- | --- | --- | --- |
-| R1 | 安装副本 soulkit 是 0.3.0，独立仓库是 0.3.2 | 两处均已到 0.3.3 / API 3；独立仓库 `e92a709`，安装副本已同步 | 已关闭（2026-12-08） | T6 |
-| R2 | 人格注入上限已配置化 | 2026-12-08 按 m01586 改为 `prompt.personaInjectChars`（默认 8000，1000–20000），不再是内部常量 | 已定方案；配置/接口/控制台/迁移同批落地 | T3/T4/T10 完成即关闭 |
-| R3 | 预览接口 `previewBlockPlan` 用 `plan.delivery/full`，与实际 `mode` 不一致 | 旧实现可能预览不到全文 | T8 改为直接调用 `assemblePrompt({commit:false})`，删旧路径 | T8 验收「预览=真机」 |
-| R4 | `PROMPT_TAGS` 仍按旧骨架序含 `memory` | 设计稿已改 `people` 与锚点序 | T1 改词表；T3 注册对齐 | T1/T3 测试 |
-| R5 | 旧台账 `state/prompt-block-state.json` 键是 `平台:类型:id` 的资产段 | 新键为 `key/sessionId/nodeId`，文件名改 `state/prompt-structure.json` | T11 不迁移、重建，启动记一次日志 | T11 |
+| R1 | 安装副本 soulkit 是 0.3.0，独立仓库是 0.3.2 | 两处均到 0.3.4 / API 3；优先注入 soulkit 成品 `text`，不再重排 `facts`、不再截断；独立仓库 `a5fe23f`，安装副本 `3d74e5b` | 已关闭（2026-12-08） | T6 |
+| R2 | 人格注入上限已配置化 | 2026-12-08 按 m01586 改为 `prompt.personaInjectChars`（默认 8000，1000–20000），不再是内部常量 | 已关闭（2026-12-08） | T3/T4/T10 |
+| R3 | 预览接口 `previewBlockPlan` 用 `plan.delivery/full`，与实际 `mode` 不一致 | 旧实现可能预览不到全文 | 已关闭（2026-12-08）：T8 改 `assemblePrompt({commit:false})`，旧路径删除 | T8 |
+| R4 | `PROMPT_TAGS` 仍按旧骨架序含 `memory` | 设计稿已改 `people` 与锚点序 | 已关闭（2026-12-08）：T1 改词表、T3 注册对齐 | T1/T3 |
+| R5 | 旧台账 `state/prompt-block-state.json` 键是 `平台:类型:id` 的资产段 | 新键为 `key/sessionId/nodeId`，文件名改 `state/prompt-structure.json` | 已关闭（2026-12-08）：T11 重建，旧文件不迁移，启动记一次日志 | T11 |
 | R6 | 三个基线 tag 只在本地，未推送 | 回退只在这台机器可用 | 基线清单写明；如需要远端备份，另推 tag 或打 bundle | T0 复查 |
 | R7 | `docs/README.md` 有他人未提交改动 | 基线时已存在 | T12 先读再改，不覆盖 | T12 |
 | R8 | 设计稿 §1/§13 保留了旧模型的历史叙述 | 设计稿是决策记录，不是运行契约；spec 已前向 | 不在代码/控制台引用旧概念；§1 只作现状对照 | T12 文档同批复核 |
 | R9 | T3 只切核心会丢插件正文 | 已在同一批完成：bridge 与 kernel/插件共用 `promptNodeRegistry`，memory/slang/soulkit 全部 `register` | 同批切换 + 三个插件迁移 + 150/150 门禁 | 已关闭（2026-12-08 合并后） |
 | R10 | `test-outbox-say.mjs` 的「replyTo 与 mention 只挂在第一条上」失败 | 基线（8e977ac）同样失败；与本批次无调用关系 | 作为已知基线缺陷单独处理，不阻塞提示词结构合入 | 单独修复后关闭 |
-| R11 | 旧 `/api/prompt-blocks` GET/PATCH 与 `/api/prompt-preview` 仍保留 | 新树接口与页面已上线；旧路由仅剩兼容 | T12 文档同批删除旧路由与页面调用；删除前先跑 console UI | T12 |
-| R12 | `/api/roles` 的人格上限仍从旧 `promptBlocks` 读取的兼容分支已删，但 `limits.personaInjectChars` 不再被读取 | 统一走 `prompt.personaInjectChars`；外部 JSON 若仍写 `limits` 会被忽略 | 启动配置校验对 `limits.personaInjectChars` 报错（T4 已做） | T4 验收 |
+| R11 | 旧 `/api/prompt-blocks` GET/PATCH 与 `/api/prompt-preview` 仍保留 | 旧路由与页面调用已删除，只保留新树接口 | 已关闭（2026-12-08）：同批删除并跑 console UI | T12 |
+| R12 | `/api/roles` 的人格上限仍从旧 `promptBlocks` 读取的兼容分支已删，但 `limits.personaInjectChars` 不再被读取 | 统一走 `prompt.personaInjectChars`；外部 JSON 若仍写 `limits` 会被忽略 | 已关闭（2026-12-08）：启动配置校验对 `limits.personaInjectChars` 报错（T4） | T4 |
+| R13 | T13 回退演练未执行 | 修改版已实际运行一段时间，用户明确接受不做恢复演练；基线 tag、备份与清单继续保留 | 接受（2026-12-08，m05639/m05641）：T13 判据改为「回退材料可用且用户接受不做」 | T13 |
 
 ## 设计口径基线（已批准，不是偏差）
 

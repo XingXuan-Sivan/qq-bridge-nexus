@@ -20,7 +20,7 @@
 | T10 | 控制台页面 | T8、T9 | Done |
 | T11 | 台账重置与清理 | T2 | Done |
 | T12 | 文档同批 | T3–T10 | Done |
-| T13 | 验收与回退演练 | T3–T12 | Partial |
+| T13 | 验收与回退材料确认 | T3–T12 | Done |
 
 ## T0 基线与回退清单
 
@@ -90,13 +90,13 @@
 
 ## T6 soulkit 迁移（两处）（已完成）
 
-1. 独立仓库 `qq-bridge-soulkit`：`index.mjs` 注册改为 `register`；`id:'soulkit'` 顶层；删旧字段；`ctx.persona.register` 不动；`plugin.json` `apiVersion:3`、blocks 三字段；版本 0.3.3。
-2. 安装副本 `qq-bridge-nexus/plugins/soulkit`：同一改动；与独立仓库 0.3.3 逐文件核对（忽略构建/本地配置差异）；嵌套仓库提交并记录。
-3. 两处 `render` 内容、截断、`profiles:['context']` 不变；`maxChars:2000` 删除后由插件自身 `injectMax` 控制。
-4. 验证：禁用记忆 provider / soulkit 不可达时，不阻塞唤醒；启用时 `<soulkit>` 出现在插件区。
-5. 在 `PROMPT_STRUCTURE_BASELINE.md` 记录 0.3.3 的新提交。
+1. 独立仓库 `qq-bridge-soulkit`：`index.mjs` 注册改为 `register`；`id:'soulkit'` 顶层；删旧字段；`ctx.persona.register` 不动；`plugin.json` `apiVersion:3`、blocks 三字段；版本 0.3.4。
+2. 安装副本 `qq-bridge-nexus/plugins/soulkit`：同一改动；与独立仓库 0.3.4 逐文件核对（忽略构建/本地配置差异）；嵌套仓库提交 `3d74e5b`。
+3. `render` 优先返回 soulkit 的成品 `payload.text`（兼容 `payload.block.text`），不再从 `facts` 重排、不再按 `injectMax` 截断；真实 recall 文本应原样进入 `<soulkit>`。
+4. 验证：禁用记忆 provider / soulkit 不可达时，不阻塞唤醒；启用时 `<soulkit>` 出现在插件区，内容为 soulkit 成品全文。
+5. 在 `PROMPT_STRUCTURE_BASELINE.md` 记录 0.3.4 的新提交（独立 `a5fe23f`、安装副本 `3d74e5b`）。
 
-完成判据：两处 `plugin.json` 与注册一致；soulkit 独立安装到干净目录后能被 nexus 加载；`ctx.persona` 仍生效；无 `registerBlock` 残留。
+完成判据：两处 `plugin.json` 与注册一致；soulkit 独立安装到干净目录后能被 nexus 加载；`ctx.persona` 仍生效；无 `registerBlock` 残留；真实 recall 的成品 `text` 原样进入 `<soulkit>`，无重排标题、无截断。
 
 ## T7 平台契约与资产节点
 
@@ -157,16 +157,24 @@
 
 完成判据：`docs:check` 通过；旧 spec 已归档；设计/实施/spec 三者无互相矛盾。
 
-## T13 验收与回退演练
+## T13 验收与回退材料确认
 
 1. 跑全部 `node scripts/test-prompt-*.mjs`、`test-core-prompt-blocks.mjs`、`test-platform-prompt.mjs`、`test-manifest-prompt.mjs`、`test-agent-token-guard.mjs`。
-2. `node scripts/verify.mjs`、`node scripts/verify-adaptation.mjs`。
+2. `npm run test:audit`、`npm run verify:repo`。
 3. golden 13 变体逐字节；新 people/plugins fixture 逐段核对。
 4. 真机：唤醒、续接、上下文各一次；压缩后一次；soulkit 开/关各一次。
-5. 回退演练：按基线清单恢复三处代码与配置，确认旧版可启动；再恢复新版本。
+5. 回退演练：用户已明确接受不做（R13）；只确认基线 tag、备份与清单可用，不执行恢复。
 6. 把结果写入偏差记录（未达标项不得写 Done）。
 
-完成判据：全部门禁绿；golden 零 diff；真机折叠/人格/插件行为符合 spec；回退演练成功；偏差记录无未关闭的阻塞项。
+完成判据：全部门禁绿（`test-outbox-say` 的基线缺陷 R10 除外）；golden 零 diff；真机主路径已由实际运行覆盖；soulkit 0.3.4 全文注入已代码核对，真实 recall 作为上线观察项；回退材料可用且用户接受不做演练；偏差记录无未关闭的阻塞项。
+
+完成记录（2026-12-08）：
+
+- `npm run test:audit`：174/175，唯一失败 `test-outbox-say.mjs`（R10，基线 `8e977ac` 同样失败）。
+- `npm run verify:repo`：114/114。
+- 提示词门禁 150/150；console UI 58/58；golden 13 变体逐字节。
+- 真机主路径（唤醒、续接、上下文、折叠、插件）由用户实际运行覆盖；soulkit 0.3.4 的成品 `text` 注入已代码核对，真实 recall 作为上线观察项。
+- 回退材料（三个 tag、备份、清单）确认存在；按 R13 用户接受不做恢复演练。
 
 ## 收尾检查
 

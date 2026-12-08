@@ -9,7 +9,7 @@ import { api } from '../../js/api.js';
 import { esc, showConsoleToast } from '../../js/ui.js';
 import { onPageRefresh } from '../../js/router.js';
 import { cardHtml } from '../../components/card/card.js';
-import { tileHtml, fitTiles } from '../../components/tile/tile.js';
+import { tileHtml } from '../../components/tile/tile.js';
 
 const model = { items: [], providers: [], providerErrors: {}, default: null, limits: null };
 let roleFilter = 'all';
@@ -58,13 +58,11 @@ function actionsHtml(item) {
   const deleteTitle = canDelete ? '删除这张人格卡'
     : (item.source === 'local' ? '内置人格不能删除，可点「重置」恢复出厂' : `${item.provider ?? '外部服务'} 还没有实现删除`);
   return `
-    <div class="tile-actions">
       <button class="btn small" type="button" data-act="edit" data-uid="${esc(item.uid)}">编辑</button>
       <button class="btn small" type="button" data-act="default" data-uid="${esc(item.uid)}"${item.default ? ' disabled title="当前就是默认人格"' : ''}>设为默认</button>
       ${item.source === 'provider' ? `<button class="btn small" type="button" data-act="save-as" data-uid="${esc(item.uid)}">另存为内部</button>` : ''}
       ${item.resettable ? `<button class="btn small" type="button" data-act="restore" data-uid="${esc(item.uid)}">重置</button>` : ''}
-      <button class="btn small danger" type="button" data-act="delete" data-uid="${esc(item.uid)}"${canDelete ? '' : ' disabled'} title="${esc(deleteTitle)}">删除</button>
-    </div>`;
+      <button class="btn small danger" type="button" data-act="delete" data-uid="${esc(item.uid)}"${canDelete ? '' : ' disabled'} title="${esc(deleteTitle)}">删除</button>`;
 }
 
 function roleCardHtml(item) {
@@ -72,8 +70,9 @@ function roleCardHtml(item) {
   const excerpt = item.excerpt || '正文暂不可用。';
   return tileHtml({
     id: item.uid,
+    className: 'tile--persona',
     body: `
-      <button class="tile-body" type="button" data-open="1" data-uid="${esc(item.uid)}">
+      <button class="tile-body" type="button" data-uid="${esc(item.uid)}">
         <div class="tile-head"><strong>${esc(item.name)}</strong>${badgesHtml(item)}</div>
       </button>
       <div class="meta tile-desc" data-tile-desc>${esc(`${chars} 字符 · ${excerpt}`)}</div>`,
@@ -98,7 +97,6 @@ function renderRoleList() {
     return;
   }
   host.innerHTML = items.map(roleCardHtml).join('');
-  fitTiles(host);
 }
 
 async function refresh() {
@@ -362,26 +360,26 @@ function renderToolbar() {
 function bind() {
   const root = document.getElementById('roleList');
   root?.addEventListener('click', (e) => {
-    const body = e.target.closest('[data-open]');
-    if (body) {
-      const item = model.items.find((entry) => entry.uid === body.dataset.uid) ?? null;
-      void openEditor(item);
+    const button = e.target.closest('[data-act]');
+    if (button) {
+      const uid = button.dataset.uid;
+      const item = model.items.find((entry) => entry.uid === uid) ?? null;
+      switch (button.dataset.act) {
+        case 'edit': void openEditor(item); break;
+        case 'default': void setDefault(uid); break;
+        case 'restore': void restoreDefault(uid); break;
+        case 'save-as':
+          void openEditor(item).then(() => { if (editor) editor.saveAsBtn.hidden = false; });
+          break;
+        case 'delete': void deleteCard(uid); break;
+        default: break;
+      }
       return;
     }
-    const button = e.target.closest('[data-act]');
-    if (!button) return;
-    const uid = button.dataset.uid;
-    const item = model.items.find((entry) => entry.uid === uid) ?? null;
-    switch (button.dataset.act) {
-      case 'edit': void openEditor(item); break;
-      case 'default': void setDefault(uid); break;
-      case 'restore': void restoreDefault(uid); break;
-      case 'save-as':
-        void openEditor(item).then(() => { if (editor) editor.saveAsBtn.hidden = false; });
-        break;
-      case 'delete': void deleteCard(uid); break;
-      default: break;
-    }
+    const tile = e.target.closest('.tile--persona[data-tile-id]');
+    if (!tile) return;
+    const item = model.items.find((entry) => entry.uid === tile.dataset.tileId) ?? null;
+    void openEditor(item);
   });
   const toolbar = document.getElementById('roleToolbar');
   toolbar?.addEventListener('input', (e) => {

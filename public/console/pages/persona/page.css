@@ -4,10 +4,11 @@
 #roleList .tile {
   display: flex;
   flex-direction: column;
+  cursor: pointer;
 }
 #roleList .tile-body {
   display: block;
-  flex: 1;
+  flex: none;
   width: 100%;
   height: auto;
   padding: 0;

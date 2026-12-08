@@ -96,8 +96,8 @@ function rowHtml(row) {
     cells: [
       nodeCell(row),
       enabledCell(row),
-      typeCell(row),
       `<span class="meta">${esc(sourceLabel(row))}</span>`,
+      typeCell(row),
       profilesCell(row),
       deliveryCell(row),
     ],
@@ -124,11 +124,11 @@ function tableMarkup() {
   if (!rows.length) return '<div class="meta">还没有注册任何提示词节点。</div>';
   return dataTableHtml({
     columns: [
-      { label: '节点', width: '42%' },
+      { label: '节点', width: '36%' },
       { label: '启用', width: '8%' },
-      { label: '类型', width: '8%' },
-      { label: '来源', width: '14%' },
-      { label: '回合', width: '16%' },
+      { label: '来源', width: '20%' },
+      { label: '类型', width: '12%' },
+      { label: '回合', width: '12%' },
       { label: '投递', width: '12%' },
     ],
     rows,

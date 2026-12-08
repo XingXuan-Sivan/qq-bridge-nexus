@@ -76,14 +76,6 @@ function fmtClock(iso) {
   return new Date(ms).toLocaleTimeString('zh-CN', { hour12: false }).slice(0, 5);
 }
 
-/** 本轮注入字数：只算这个插件注册的块，别的插件与内核块不算进来。 */
-function injectedChars(item) {
-  const ids = new Set(item.blocks ?? []);
-  return (item.promptBlocks ?? [])
-    .filter((block) => ids.has(block.id))
-    .reduce((sum, block) => sum + (Number(block.lastChars) || 0), 0);
-}
-
 /** 四张一眼卡：版本、作者、下载量、星标。缺数据写 —，卡片位置不因缺数据而增减。 */
 function marketCardsHtml(item) {
   const market = entry ?? updateInfo?.entry ?? null;
@@ -121,11 +113,6 @@ function opsCardsHtml(item) {
       title: '热重载',
       value: String(Number(counters.reloads) || 0),
       hint: '开发时重载才累加',
-    },
-    {
-      title: '本轮注入',
-      value: String(injectedChars(item)),
-      hint: `${(item.blocks ?? []).length} 个块`,
     },
   ]);
 }
@@ -168,7 +155,6 @@ function factsRows(item) {
   const platforms = item.platforms ?? [];
   const transports = item.transports ?? [];
   const agents = item.agentProviders ?? [];
-  const blocks = (item.blocks ?? []).map(String);
   const scope = transports.length || agents.length
     ? [
       transports.length ? `传输 ${tagsOf(transports)}` : '',
@@ -186,7 +172,6 @@ function factsRows(item) {
     ['桥接版本', item.coreVersion ? `<code>${esc(item.coreVersion)}</code>` : '<span class="meta">所有桥接版本</span>'],
     ['API 版本', item.apiVersion != null ? `<code>${esc(String(item.apiVersion))}</code>` : dash],
     ['传输 / Agent', scope],
-    ['注入块', tagsOf(blocks)],
   ];
 }
 
@@ -532,8 +517,7 @@ async function load(id) {
     if (!data?.plugin) throw new Error('插件不存在');
     plugin = data.plugin;
     updateInfo = update?.status === 'available' ? update : null;
-    // 提示词结构已按节点统一管理；插件页不再单独拉旧块表，字数统计回到节点页。
-    plugin.promptBlocks = [];
+    // 提示词结构已按节点统一管理；插件详情不再展示旧块表或注入字数。
     paint(plugin);
   } catch (error) {
     if (mine !== loadToken || !root) return;

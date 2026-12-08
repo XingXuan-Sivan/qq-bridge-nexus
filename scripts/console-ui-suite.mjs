@@ -1706,6 +1706,20 @@ try {
     await navigate('prompt-blocks');
     await page.waitForFunction(() => !!document.querySelector('[data-node-enabled="mechanics"]'), null, { timeout: 8000 });
     assert.ok(await page.locator('#pbTable tbody tr').count() >= 4, '树表应至少铺出顶层与子节点');
+    const headers = (await page.locator('#pbTable thead th').allInnerTexts()).map((text) => text.trim());
+    assert.deepEqual(headers, ['节点', '启用', '来源', '类型', '回合', '投递'], '列顺序：来源在类型之前');
+    const widthRatios = await page.locator('#pbTable thead th').evaluateAll((nodes) => {
+      const widths = nodes.map((node) => node.getBoundingClientRect().width);
+      const total = widths.reduce((sum, width) => sum + width, 0);
+      return widths.map((width) => width / total);
+    });
+    const near = (actual, expected) => Math.abs(actual - expected) < 0.02;
+    assert.ok(near(widthRatios[0], 0.36), `节点列约占 36%，实际 ${widthRatios[0]}`);
+    assert.ok(near(widthRatios[1], 0.08), `启用列约占 8%，实际 ${widthRatios[1]}`);
+    assert.ok(near(widthRatios[2], 0.20), `来源列约占 20%，实际 ${widthRatios[2]}`);
+    for (const index of [3, 4, 5]) {
+      assert.ok(near(widthRatios[index], 0.12), `第 ${index + 1} 列约占 12%，实际 ${widthRatios[index]}`);
+    }
     const summary = await page.locator('#pbSummaryRow').textContent();
     assert.match(summary, /告警阈值 20000 字/, '概览要有总量告警阈值');
     assert.match(summary, /人格上限 8000 字/, '概览要有人格注入上限');

@@ -138,7 +138,7 @@ function versionBadge(plugin) {
   });
 }
 
-/** 平台与桥接版本：权限、命令、注入块都在详情页看，卡片上只留这两句。 */
+/** 平台与桥接版本：权限、命令、提示词节点都在详情页看，卡片上只留这两句。 */
 function factsOf(plugin) {
   const platforms = plugin.platforms || [];
   // all 与「没写」一样表示全平台：这两种情况都说「所有平台」，别写成「支持 1 个平台」。

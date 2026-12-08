@@ -664,6 +664,22 @@ function fixtureSessionAgent(state, key) {
   };
 }
 
+function fixturePromptTree(state) {
+  const enabled = (id, fallback = true) => (state.promptEnabled[id] === undefined ? fallback : Boolean(state.promptEnabled[id]));
+  const nodes = [
+    { id: 'notice', parent: null, depth: 1, anchor: 'notice', order: 0, label: '前情提要', tag: 'notice', section: 'section', source: 'core', profiles: ['wake'], reasons: [], fold: 'full', required: false, enabled: enabled('notice'), switchable: true, switchReason: '', hasChildren: true },
+    { id: 'notice.backfill', parent: 'notice', depth: 2, anchor: 'notice', order: 10, label: '补看消息', tag: 'notice', section: 'inline', source: 'core', profiles: ['wake'], reasons: [], fold: 'full', required: false, enabled: enabled('notice.backfill'), switchable: true, switchReason: '', hasChildren: false },
+    { id: 'persona', parent: null, depth: 1, anchor: 'persona', order: 0, label: '人格卡', tag: '', section: 'preset', source: 'persona', profiles: ['wake'], reasons: [], fold: 'custom', required: false, enabled: enabled('persona'), switchable: true, switchReason: '', hasChildren: false },
+    { id: 'mechanics', parent: null, depth: 1, anchor: 'mechanics', order: 0, label: '平台机制说明', tag: 'mechanics', section: 'section', source: 'platform:qq', profiles: ['wake'], reasons: [], fold: 'auto', required: false, enabled: enabled('mechanics'), switchable: true, switchReason: '', hasChildren: false },
+    { id: 'memory-notes', parent: null, depth: 1, anchor: 'plugin-zone', order: 0, label: '记忆笔记', tag: 'memory-notes', section: 'section', source: 'plugin:memory', profiles: ['wake', 'context'], reasons: [], fold: 'full', required: false, enabled: enabled('memory-notes'), switchable: true, switchReason: '', hasChildren: false },
+  ];
+  return {
+    profile: 'wake', totalWarn: 20000, personaInjectChars: 8000, autoFold: true, refreshWakes: 30,
+    stats: { total: nodes.length, switchable: nodes.filter((n) => n.switchable).length, disabled: nodes.filter((n) => !n.enabled).length, plugins: 1, required: 0, chars: 2880 },
+    nodes,
+  };
+}
+
 export function makeFixtureState() {
   return {
     mode: 'reserved2', role: '小鲸鱼', roleMode: 'active', paused: false,
@@ -682,6 +698,7 @@ export function makeFixtureState() {
     roles: ['小鲸鱼', '温柔助手', '技术伙伴'],
     // 按会话设置人格（假群号）：null = 不挂卡
     roleByKey: { 'qq:group:123456789': '技术伙伴', 'qq:group:987654321': null },
+    promptEnabled: {},
     roleKnownKeys: ['qq:group:123456789', 'qq:group:987654321', 'qq:group:555666777', 'qq:private:10001'],
     roleContents: {
       小鲸鱼: '# 小鲸鱼\n\n- 性格：好奇、爱接梗，遇到不懂的会直接问\n- 说话风格：简短，偶尔用 emoji',
@@ -1094,6 +1111,23 @@ export async function startConsoleFixture({ port = 0, original = false, htmlPath
         },
         audit: [{ ts: '2026-11-09T04:00:01.000Z', event: 'config', plugin: 'demo-plugin' }],
       };
+      if (path === '/api/prompt/tree' && method === 'GET') return json(fixturePromptTree(state));
+      if (path === '/api/prompt/preview' && method === 'GET') {
+        return json({ ok: true, key: url.searchParams.get('key') || '', profile: url.searchParams.get('profile') || 'wake',
+          chars: 2880, text: '<bridge-context>\n<identity>\n会话令牌：<TOKEN>\n</identity>\n</bridge-context>',
+          report: { nodes: [{ id: 'notice', tag: 'notice', status: 'empty', chars: 0 }, { id: 'mechanics', tag: 'mechanics', status: 'full', chars: 88 }] } });
+      }
+      if (path === '/api/prompt/config' && method === 'PATCH') {
+        const tree = fixturePromptTree(state);
+        for (const change of body.changes || []) {
+          const node = tree.nodes.find((row) => row.id === change.id);
+          if (node) { node.enabled = Boolean(change.enabled); state.promptEnabled[node.id] = node.enabled; }
+        }
+        for (const key of ['totalWarn', 'personaInjectChars', 'refreshWakes', 'autoFold']) {
+          if (body[key] !== undefined) tree[key] = body[key];
+        }
+        return json({ ok: true, ...tree });
+      }
       // 市场路由必须排在插件 id 正则之前：market 也匹配插件 id 的形状。
       if (path.startsWith('/api/plugins/market')) {
         const installedOf = (name) => (name === demoPlugin.id ? { version: demoPlugin.version, status: demoPlugin.status } : null);
@@ -1132,12 +1166,14 @@ export async function startConsoleFixture({ port = 0, original = false, htmlPath
         }
         return json({ ok: false, error: 'Unimplemented fixture route: ' + method + ' ' + path }, 404);
       }
-      const pluginMatch = path.match(/^\/api\/plugins\/([a-z][a-z0-9-]+)(?:\/(config|test|enable|disable|reload))?$/);
+      const pluginMatch = path.match(/^\/api\/plugins\/([a-z][a-z0-9-]+)(?:\/(config|test|enable|disable|reload|update|uninstall))?$/);
       if (pluginMatch) {
         const [, pluginId, suffix] = pluginMatch;
         if (pluginId !== 'demo-plugin') return json({ ok: false, error: '插件不存在' }, 404);
         if (method === 'GET' && !suffix) return json({ ok: true, plugin: demoPlugin });
         if (method === 'PATCH' && suffix === 'config') return json({ ok: true, config: body?.config ?? {}, reloaded: true });
+        if (method === 'GET' && suffix === 'update') return json({ ok: true, update: null });
+        if (method === 'POST' && suffix === 'uninstall') return json({ ok: true, id: pluginId });
         if (method === 'POST' && suffix === 'test') return json({ ok: true, valid: true, config: body?.config ?? {} });
         // 启停与重载回同一张摘要；状态跟着 action 变，页头按钮才看得出变化。
         if (method === 'POST' && ['enable', 'disable', 'reload'].includes(suffix)) {

@@ -1074,7 +1074,7 @@ try {
     await page.evaluate(() => { location.hash = '#plugins/demo-plugin'; });
     await page.waitForSelector('[data-plugins-view="detail"]:not([hidden]) .detail-head-actions', { timeout: 5000 });
     assert.deepEqual(await page.$$eval('[data-plugin-state]', (nodes) => nodes.map((node) => node.dataset.pluginState)),
-      ['disable', 'reload', 'uninstall'], '页头三颗按钮：停用 / 重载 / 卸载');
+      ['reload', 'disable', 'uninstall'], '页头三颗按钮：重载 / 停用 / 卸载');
     assert.match(await page.getAttribute('[data-plugin-state="uninstall"]', 'class'), /\bdanger\b/, '卸载用红边危险按钮');
     await page.click('[data-plugin-state="disable"]');
     await page.waitForSelector('[data-plugin-state="enable"]', { timeout: 5000 });
@@ -1601,7 +1601,7 @@ try {
     await calmPage.waitForFunction(() => document.getElementById('statusText')?.textContent !== '正在连接…');
     const motion = await calmPage.evaluate(() => ({
       decor: getComputedStyle(document.querySelector('.bg-decor'), '::before').animationName,
-      page: getComputedStyle(document.querySelector('#mainContent > .grid')).animationName,
+      page: getComputedStyle(document.querySelector('#mainContent > section[data-page]:not([hidden])')).animationName,
       transition: getComputedStyle(document.querySelector('button')).transitionDuration,
     }));
     assert.equal(motion.decor, 'none', '背景动效应在 reduced-motion 下关闭');
@@ -1702,93 +1702,35 @@ try {
   });
 
 
-  if (!original) await test('人格提示词：上限在注入块页管理，全局配置只留生效方式', async () => {
-    await navigate('config');
-    await page.locator('[data-config-section="runtime"]').click();
-    assert.equal(await page.locator('#personaInjectMax').count(), 0, '注入上限已移到注入块页，全局配置不应再有输入框');
-    const hint = await page.locator('[data-field-wrap="personaSaveApply"]').textContent();
-    assert.match(hint, /注入块/, '全局配置要说明上限改去哪管');
-    await page.locator('input[name="personaSaveApply"][value="immediate"]').check();
-    const body = await saveBarWrite('/api/roles/limit');
-    assert.equal(body.saveApply, 'immediate');
-    assert.equal(body.maxInjectChars, undefined, '全局配置不再提交上限');
-    await page.waitForFunction(() => /已保存/.test(document.getElementById('actionDockResults')?.textContent || ''));
-    await page.locator('input[name="personaSaveApply"][value="nextWake"]').check();
-    await saveBarWrite('/api/roles/limit');
-
-    // 注入块页：人格卡作为虚拟块，开关与上限都在这里。
+  if (!original) await test('提示词结构：树形表、开关与全局字段', async () => {
     await navigate('prompt-blocks');
-    await page.waitForFunction(() => !!document.querySelector('[data-block-max="core-persona"]'), null, { timeout: 8000 });
-    assert.equal(await page.locator('[data-block-enabled="core-persona"]').count(), 1, '人格卡也要能给开关');
-    // 注入块表要能按槽位 / 来源筛选；人格卡虚拟块单独成一类。
-    assert.equal(await page.locator('#pbTable [data-filter="tag"]').count(), 1, '应有类别筛选');
-    assert.equal(await page.locator('#pbTable [data-filter="source"]').count(), 1, '应有来源筛选');
-    await page.selectOption('#pbTable [data-filter="source"]', 'persona');
-    await page.waitForTimeout(150);
-    assert.equal(await page.locator('#pbTable tbody tr:not([hidden])').count(), 1, '来源=人格卡应只剩一行');
-    assert.equal(await page.locator('[data-block-max="core-persona"]').count(), 1);
-    await page.selectOption('#pbTable [data-filter="source"]', '');
-    await page.waitForTimeout(150);
-    assert.match(await page.locator('#pbSummaryRow').textContent(), /人格卡注入上限/);
-    // 汇总行：告警阈值与 24h 体量、投递方式；表格「本轮实际」带投递方式标签。
+    await page.waitForFunction(() => !!document.querySelector('[data-node-enabled="mechanics"]'), null, { timeout: 8000 });
+    assert.ok(await page.locator('#pbTable tbody tr').count() >= 4, '树表应至少铺出顶层与子节点');
     const summary = await page.locator('#pbSummaryRow').textContent();
-    assert.match(summary, /告警阈值 20000 字/, '总量是告警阈值，不是硬预算');
-    assert.match(summary, /近 24 小时：9 次/, '要显示台账窗口统计');
-    assert.match(summary, /core-mechanics 均 88 字 · 引用 78%/, '要显示平台机制说明的全文/引用比例');
-    const platformRow = await page.locator('#pbTable tbody tr').filter({ hasText: 'core-mechanics' }).textContent();
-    assert.match(platformRow, /88/, '本轮实际要取台账里的实投字数');
-    assert.match(platformRow, /引用/, '投递方式 ref 要标在行里');
-    assert.match(await page.locator('#pbTable tbody tr').filter({ hasText: 'core-style' }).textContent(), /全文/);
-    const input = page.locator('[data-block-max="core-persona"]');
-    const previous = await input.inputValue();
-    // 保存后 load() 会重绘表格：等这次 GET 回来，否则下一次点击会落在旧的 DOM 上。
-    const saveBlocks = async () => {
-      const [req] = await Promise.all([
-        page.waitForRequest((r) => r.url().includes('/api/prompt-blocks') && r.method() !== 'GET'),
-        page.waitForResponse((r) => r.url().endsWith('/api/prompt-blocks') && r.request().method() === 'GET'),
-        page.evaluate(() => document.getElementById('pbSave').click()),
-      ]);
-      await page.waitForTimeout(200);
-      return req.postDataJSON();
-    };
-    // 表格可能正在重绘：直接写 DOM 再触发 change，避免 Playwright 的可见性等待。
-    await input.evaluate((el, next) => {
-      el.value = next;
-      el.dispatchEvent(new Event('input', { bubbles: true }));
-      el.dispatchEvent(new Event('change', { bubbles: true }));
-    }, '9000');
-    const saved = await saveBlocks();
-    assert.equal(saved.promptBlocks['core-persona'].maxChars, 9000, '上限应写进 core-persona 块');
-    assert.equal(saved.limits.total, 20000, '告警阈值要随保存带上');
-    assert.equal(saved.delivery.platform, 'auto');
-
-    // 投递策略：改成每轮全文后，保存载荷与回读都要跟着变。
-    await page.selectOption('#pbDeliveryPlatform', 'full');
-    const switched = await saveBlocks();
-    assert.equal(switched.delivery.platform, 'full', '投递策略应写进 delivery');
-    await page.waitForFunction(() => document.getElementById('pbDeliveryPlatform')?.value === 'full');
-    await page.selectOption('#pbDeliveryPlatform', 'auto');
-    await saveBlocks();
-    await page.waitForFunction(() => document.getElementById('pbDeliveryPlatform')?.value === 'auto');
-
-    // 关掉人格卡：载荷带 enabled:false，摘要卡片直接提示「已关闭」。
-    await page.locator('[data-block-enabled="core-persona"]').click();
-    const off = await saveBlocks();
-    assert.equal(off.promptBlocks['core-persona'].enabled, false, '关掉人格卡要写进 enabled');
-    await page.waitForFunction(() => /人格卡已关闭/.test(document.getElementById('pbSummaryRow')?.textContent || ''), null, { timeout: 5000 });
-    assert.match(await page.locator('#pbTable tbody tr[data-filter-source="persona"]').textContent(), /已关闭/, '关闭态直接标在行里');
-
-    // 开回来并还原上限，别把关闭状态和测试值留给后面的用例。
-    await page.locator('[data-block-enabled="core-persona"]').click();
-    await page.locator('[data-block-max="core-persona"]').evaluate((el, next) => {
-      el.value = next;
-      el.dispatchEvent(new Event('input', { bubbles: true }));
-      el.dispatchEvent(new Event('change', { bubbles: true }));
-    }, previous);
-    const back = await saveBlocks();
-    assert.equal(back.promptBlocks['core-persona'].enabled, true, '开关能改回去');
-    await page.waitForFunction(() => !/人格卡已关闭/.test(document.getElementById('pbSummaryRow')?.textContent || ''), null, { timeout: 5000 });
+    assert.match(summary, /告警阈值 20000 字/, '概览要有总量告警阈值');
+    assert.match(summary, /人格上限 8000 字/, '概览要有人格注入上限');
+    assert.equal(await page.locator('#pbPersonaInjectChars').count(), 1, '人格上限是全局字段');
+    // 开关保存：用顶层 mechanics，避免依赖树展开；保存一次 PATCH，载荷只带变化项。
+    const before = await page.locator('[data-node-enabled="mechanics"]').getAttribute('aria-checked');
+    await page.locator('[data-node-enabled="mechanics"]').click();
+    assert.notEqual(await page.locator('[data-node-enabled="mechanics"]').getAttribute('aria-checked'), before, '开关要切换');
+    const [req] = await Promise.all([
+      page.waitForRequest((r) => r.url().endsWith('/api/prompt/config') && r.method() === 'PATCH'),
+      page.evaluate(() => document.getElementById('pbSave').click()),
+    ]);
+    const body = req.postDataJSON();
+    assert.ok(body.changes.some((c) => c.id === 'mechanics' && c.enabled === (before !== 'true')), '保存要带节点开关');
+    assert.equal(body.personaInjectChars, 8000);
+    assert.equal(body.autoFold, true);
+    await page.waitForTimeout(300);
+    // 组闸门：关掉 notice 后展开，子项控件禁用，但自身值保留。
+    await page.locator('[data-node-enabled="notice"]').click();
+    await page.locator('tr[data-id="notice"] .tree-toggle').click();
+    await page.waitForSelector('[data-node-enabled="notice.backfill"]', { state: 'visible' });
+    assert.equal(await page.locator('[data-node-enabled="notice.backfill"]').isDisabled(), true, '上级关闭后子项禁用');
+    assert.equal(await page.locator('[data-node-enabled="notice.backfill"]').getAttribute('aria-checked'), 'true', '子项保留自身值');
   });
+
 
   if (!original) await test('平台模型卡：提供方 / 模型 / 思考强度取自平台目录，第三方先确认再写', async () => {
     await openPlatform('agent:dsh');

@@ -1,69 +1,43 @@
-// 注入块页的字段规格：全部走 renderFields，页面只提供宿主。
-// 表格与预览输出是动态内容，用 custom 字段挂一个空壳，由 page.js 填。
+// 提示词结构页的字段规格：全部走 renderFields，页面只提供宿主。
+// 表格与预览输出是动态内容，用 custom 字段挂空壳，由 page.js 填。
 
 export const PROMPT_BLOCK_FIELDS = {
   summary: [
     { name: 'pbSummary', type: 'custom', span: 2, html: '<div class="row" id="pbSummaryRow"><span class="meta">加载中…</span></div>' },
   ],
-  limits: [
+  globals: [
     {
-      name: 'pbTotalLimit',
+      name: 'pbTotalWarn',
       type: 'number',
       label: '总量告警阈值',
       unit: '字',
-      hint: '整段唤醒提示词超过它就写一条告警日志（同一会话每小时最多一条），不裁任何块；0 = 不告警。',
-      value: 0,
+      hint: '整段提示词超过它就写告警日志，不裁任何节点；0 = 不告警。',
+      value: 20000,
     },
     {
-      name: 'pbBlockLimit',
+      name: 'pbPersonaInjectChars',
       type: 'number',
-      label: '单块默认上限',
+      label: '人格卡注入上限',
       unit: '字',
-      hint: '只对「没有单独配过上限」的内置块生效；0 = 不限。',
-      value: 0,
-    },
-    { name: 'pbSaveMsg', type: 'custom', span: 2, html: '<div class="meta" id="pbSaveMsg" role="status"></div>' },
-  ],
-  delivery: [
-    {
-      name: 'pbDeliveryPlatform',
-      type: 'select',
-      label: '平台机制说明投递',
-      options: [
-        { value: 'auto', label: '按会话复用（auto）' },
-        { value: 'full', label: '每轮全量（full）' },
-      ],
-      value: 'auto',
-      hint: 'auto：第一次给全文，之后每次唤醒只给一行引用与取用方式；full：每轮都给全文，不再复用。',
+      hint: '人格卡由 provider 在树外提供，这是唯一的注入长度上限；1000–20000。',
+      value: 8000,
     },
     {
-      name: 'pbDeliveryBehavior',
-      type: 'select',
-      label: '行为提示词注入',
-      options: [
-        { value: 'auto', label: '按会话复用（auto）' },
-        { value: 'full', label: '每轮全量（full）' },
-        { value: 'off', label: '不注入（off）' },
-      ],
-      value: 'auto',
-      hint: '与平台机制说明同一套复用规则；off 后行为约束完全不出现在提示词里。',
-    },
-    {
-      name: 'pbDeliveryRefreshWakes',
+      name: 'pbRefreshWakes',
       type: 'number',
-      label: '强刷窗口（唤醒次数）',
-      unit: '次',
-      hint: '距上次全文投递超过这么多次唤醒，下一次强制给全文。',
+      label: '强制全文窗口',
+      unit: '次唤醒',
+      hint: '自动折叠的节点距上次全文超过这么多次唤醒后，下一次强制给全文。',
       value: 30,
     },
     {
-      name: 'pbDeliveryRefreshHours',
-      type: 'number',
-      label: '强刷窗口（小时）',
-      unit: '小时',
-      hint: '距上次全文投递超过这么多小时，下一次强制给全文；两个窗口谁先到算谁。',
-      value: 12,
+      name: 'pbAutoFold',
+      type: 'switch',
+      label: '自动折叠',
+      hint: '关闭后只影响标了「自动折叠」的节点；人格刷新等自定义投递仍按自己的判定。',
+      checked: true,
     },
+    { name: 'pbSaveMsg', type: 'custom', span: 2, html: '<div class="meta" id="pbSaveMsg" role="status"></div>' },
   ],
   table: [
     { name: 'pbTableHost', type: 'custom', span: 2, html: '<div id="pbTable" class="u-mt-8-grid"><span class="meta">加载中…</span></div>' },

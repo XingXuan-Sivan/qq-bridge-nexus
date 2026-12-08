@@ -15,9 +15,9 @@
 | T5 | 内置插件迁移 | T1、T2、T4 | Done |
 | T6 | soulkit 迁移（两处） | T1、T2、T4 | Done |
 | T7 | 平台契约与资产节点 | T1、T2 | Pending |
-| T8 | HTTP 接口与预览 | T2、T3、T4 | In progress |
-| T9 | 表格组件树模式 | T8 | Pending |
-| T10 | 控制台页面 | T8、T9 | Pending |
+| T8 | HTTP 接口与预览 | T2、T3、T4 | Done |
+| T9 | 表格组件树模式 | T8 | Done |
+| T10 | 控制台页面 | T8、T9 | Done |
 | T11 | 台账重置与清理 | T2 | Pending |
 | T12 | 文档同批 | T3–T10 | Pending |
 | T13 | 验收与回退演练 | T3–T12 | Pending |

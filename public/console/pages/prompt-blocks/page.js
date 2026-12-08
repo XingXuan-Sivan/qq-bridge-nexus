@@ -57,11 +57,16 @@ function summaryHtml() {
 }
 
 function nodeCell(row) {
-  const section = row.section === 'preset' ? '<span class="tag tag--info">预设</span>'
-    : row.section === 'inline' ? '<span class="tag">内联</span>' : '<span class="tag">节</span>';
   const lock = row.required ? '<span class="tag tag--warning" title="契约要求出现，不可关闭">必填</span>' : '';
-  return `<span class="pb-node-name">${esc(row.label || row.id)}</span> <code>${esc(row.id)}</code> ${section}${lock}
-    <div class="meta">${esc(row.tag || '')}${row.switchReason === 'plugin-internal' ? ' · 由插件管理' : ''}</div>`;
+  const managed = row.switchReason === 'plugin-internal' ? ' · 由插件管理' : '';
+  return `<span class="pb-node-name">${esc(row.label || row.id)}</span> ${lock}
+    <div class="meta"><code>${esc(row.id)}</code>${managed}</div>`;
+}
+
+function typeCell(row) {
+  if (row.section === 'preset') return '<span class="tag tag--info">预设</span>';
+  if (row.section === 'inline') return '<span class="tag">内联</span>';
+  return '<span class="tag">节</span>';
 }
 
 function enabledCell(row) {
@@ -75,10 +80,9 @@ function profilesCell(row) {
   return (row.profiles ?? ['wake']).map((profile) => `<span class="tag">${esc(PROFILE_LABEL[profile] || profile)}</span>`).join('');
 }
 
-function structureCell(row) {
-  const where = row.parent ? `父内 #${Number(row.order) || 0}` : (row.anchor || '插件区');
+function deliveryCell(row) {
   const fold = FOLD_LABEL[row.fold] || row.fold || '全量';
-  return `<span class="meta">${esc(where)}</span> <span class="tag">${esc(fold)}</span>`;
+  return `<span class="tag">${esc(fold)}</span>`;
 }
 
 function rowHtml(row) {
@@ -92,9 +96,10 @@ function rowHtml(row) {
     cells: [
       nodeCell(row),
       enabledCell(row),
+      typeCell(row),
       `<span class="meta">${esc(sourceLabel(row))}</span>`,
       profilesCell(row),
-      structureCell(row),
+      deliveryCell(row),
     ],
   };
 }
@@ -119,15 +124,17 @@ function tableMarkup() {
   if (!rows.length) return '<div class="meta">还没有注册任何提示词节点。</div>';
   return dataTableHtml({
     columns: [
-      { label: '节点', width: '340' },
+      { label: '节点' },
       { label: '启用', width: '82' },
-      { label: '来源', width: '110' },
-      { label: '回合', width: '180' },
-      { label: '结构 / 投递' },
+      { label: '类型', width: '92' },
+      { label: '来源' },
+      { label: '回合' },
+      { label: '投递' },
     ],
     rows,
     tree: { expandDepth: 0 },
     pager: false,
+    fit: true,
     search: { placeholder: '搜索节点名 / id' },
     refresh: { label: '重新读取' },
     filters: [

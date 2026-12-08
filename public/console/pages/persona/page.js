@@ -9,7 +9,7 @@ import { api } from '../../js/api.js';
 import { esc, showConsoleToast } from '../../js/ui.js';
 import { onPageRefresh } from '../../js/router.js';
 import { cardHtml } from '../../components/card/card.js';
-import { tileHtml } from '../../components/tile/tile.js';
+import { tileHtml, fitTiles } from '../../components/tile/tile.js';
 
 const model = { items: [], providers: [], providerErrors: {}, default: null, limits: null };
 let roleFilter = 'all';
@@ -68,16 +68,15 @@ function actionsHtml(item) {
 }
 
 function roleCardHtml(item) {
-  const sub = item.source === 'local'
-    ? `${item.chars ?? 0} 字符`
-    : `${item.chars ?? '—'} 字符 · ${esc(item.description || '外部人格卡')}`;
+  const chars = item.chars ?? '—';
+  const excerpt = item.excerpt || '正文暂不可用。';
   return tileHtml({
     id: item.uid,
     body: `
       <button class="tile-body" type="button" data-open="1" data-uid="${esc(item.uid)}">
         <div class="tile-head"><strong>${esc(item.name)}</strong>${badgesHtml(item)}</div>
-        <small>${sub}</small>
-      </button>`,
+      </button>
+      <div class="meta tile-desc" data-tile-desc>${esc(`${chars} 字符 · ${excerpt}`)}</div>`,
     actions: actionsHtml(item),
   });
 }
@@ -99,6 +98,7 @@ function renderRoleList() {
     return;
   }
   host.innerHTML = items.map(roleCardHtml).join('');
+  fitTiles(host);
 }
 
 async function refresh() {

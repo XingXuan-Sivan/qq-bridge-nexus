@@ -1086,6 +1086,10 @@ function personaCacheFile(providerId, id) {
   return path.join(PERSONA_CACHE_DIR, String(providerId), `${encodeURIComponent(String(id))}.json`);
 }
 
+function flattenPersonaText(value) {
+  return String(value ?? '').replace(/^\uFEFF/, '').replace(/\s+/g, ' ').trim();
+}
+
 function readPersonaCardCache(providerId, id) {
   try {
     const data = readJsonSafe(personaCacheFile(providerId, id), null);
@@ -6526,14 +6530,17 @@ function pluginSessionKey(entry) {
           const items = listRoles().map((name) => {
             let chars = 0;
             let updatedAt = null;
+            let excerpt = '';
             try {
               const file = roleFilePath(name);
-              chars = fs.readFileSync(file, 'utf8').replace(/^\uFEFF/, '').trim().length;
+              const text = fs.readFileSync(file, 'utf8').replace(/^\uFEFF/, '').trim();
+              chars = text.length;
               updatedAt = fs.statSync(file).mtimeMs;
+              excerpt = flattenPersonaText(text).slice(0, 400);
             } catch {}
             return {
               uid: `local:${name}`, source: 'local', provider: null, id: name, name,
-              chars, updatedAt, default: def === name,
+              chars, excerpt, updatedAt, default: def === name,
               builtin: builtin.has(name), deletable: !builtin.has(name), resettable: builtin.has(name),
             };
           });
@@ -6549,11 +6556,17 @@ function pluginSessionKey(entry) {
                 const id = String(card?.id ?? card?.name ?? '').trim();
                 if (!id) continue;
                 const uid = `${entry.id}:${id}`;
+                let excerpt = flattenPersonaText(card?.excerpt ?? card?.text ?? '');
+                // 列表契约只保证 id/name/chars；正文要就按卡补读，读不到就留空由页面占位。
+                if (!excerpt && typeof provider?.read === 'function') {
+                  try { excerpt = flattenPersonaText((await provider.read(id))?.text ?? ''); } catch {}
+                }
                 items.push({
                   uid, source: 'provider', provider: entry.id, id,
                   name: String(card?.name ?? id),
                   description: String(card?.description ?? ''),
                   chars: Number.isFinite(card?.chars) ? card.chars : null,
+                  excerpt: excerpt.slice(0, 400),
                   updatedAt: Number.isFinite(card?.updatedAt) ? card.updatedAt : null,
                   default: def === uid,
                   cached: Boolean(readPersonaCardCache(entry.id, id)),
@@ -6573,6 +6586,7 @@ function pluginSessionKey(entry) {
                   name: String(cached.name ?? cached.id),
                   description: String(cached.description ?? ''),
                   chars: String(cached.text).length,
+                  excerpt: flattenPersonaText(cached.text ?? '').slice(0, 400),
                   updatedAt: cached.updatedAt ?? null,
                   default: def === uid, cached: true, stale: true,
                   capabilities: entry.capabilities,

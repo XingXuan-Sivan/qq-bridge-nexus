@@ -885,6 +885,14 @@ try {
 
   await test('Role creation, selection, clearing and silent-mode contracts', async () => {
     await navigate('persona');
+    const sampleCard = page.locator('#roleList .tile').filter({ hasText: '星苒' }).first();
+    await sampleCard.waitFor({ timeout: 5000 });
+    const sampleDesc = await sampleCard.locator('.tile-desc').innerText();
+    assert.match(sampleDesc, /^\d+ 字符 · /, '人格卡介绍应以「字符数 · 提示词摘要」开头');
+    assert.ok(!sampleDesc.includes('来自') && !sampleDesc.includes('仅绑定'), '人格卡介绍不应再带来源说明');
+    assert.equal(await sampleCard.locator('.tile-head small').count(), 0, '来源信息不再挤在标题行下');
+    const descBox = await sampleCard.locator('.tile-desc').evaluate((node) => ({ height: node.clientHeight, line: Number.parseFloat(getComputedStyle(node).lineHeight) || 0 }));
+    assert.ok(descBox.line > 0 && descBox.height <= descBox.line * 2 + 2, '人格卡介绍最多两行');
     // 新建人格走弹窗：人格名 + 提示词编辑器（弹窗关闭后列表里出现新卡）。
     await page.locator('#roleNew').click();
     await page.waitForSelector('#personaEditor.open', { timeout: 5000 });

@@ -939,7 +939,9 @@ export async function createPluginKernel({ rootDir, builtinRoot = null, stateDir
       try {
         names = fs.readdirSync(root, { withFileTypes: true })
           // 隐藏目录一律不扫：暂存在 state/_staging，这里剩下的都是真插件。
-          .filter((dirent) => dirent.isDirectory() && !dirent.name.startsWith('.'))
+          // 目录联接/符号链接也算目录：Windows 上 Dirent.isDirectory() 对联接返回 false，
+          // 只认 isDirectory 会把「用联接指回源码仓库」的插件整个漏掉。
+          .filter((dirent) => (dirent.isDirectory() || dirent.isSymbolicLink()) && !dirent.name.startsWith('.'))
           .map((dirent) => dirent.name)
           .sort();
       } catch (error) {

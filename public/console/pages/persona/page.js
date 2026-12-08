@@ -9,7 +9,6 @@ import { api } from '../../js/api.js';
 import { esc, showConsoleToast } from '../../js/ui.js';
 import { onPageRefresh } from '../../js/router.js';
 import { cardHtml } from '../../components/card/card.js';
-import { alertHtml, hydrateAlerts } from '../../components/alert/alert.js';
 import { tileHtml } from '../../components/tile/tile.js';
 
 const model = { items: [], providers: [], providerErrors: {}, default: null, limits: null };
@@ -102,19 +101,6 @@ function renderRoleList() {
   host.innerHTML = items.map(roleCardHtml).join('');
 }
 
-function renderStatus() {
-  const active = model.items.find((item) => item.default);
-  const roleText = document.getElementById('roleText');
-  const modeText = document.getElementById('roleModeText');
-  if (roleText) roleText.textContent = active ? active.name : '未设置';
-  if (modeText) {
-    modeText.textContent = active
-      ? (active.source === 'local' ? '内部人格' : `${active.provider}${active.stale ? ' · 缓存' : ' · 在线'}`)
-      : '跟随仿真提示词';
-    modeText.className = active && active.source !== 'local' && !active.stale ? 'tag tag--success' : (active?.stale ? 'tag tag--danger' : 'tag tag--info');
-  }
-}
-
 async function refresh() {
   try {
     const data = await api('/api/personas');
@@ -123,7 +109,6 @@ async function refresh() {
     model.providerErrors = data.providerErrors ?? {};
     model.default = data.default ?? null;
     renderRoleList();
-    renderStatus();
   } catch (error) {
     const host = listEl();
     if (host) host.innerHTML = `<div class="empty-state">人格列表加载失败：${esc(error?.message ?? error)}</div>`;
@@ -420,23 +405,6 @@ function bind() {
 // 人格卡墙（#roleList）与工具栏（#roleToolbar）仍是 body 里的挂载点，由 renderToolbar() 填充。
 const PERSONA_CARDS = [
   {
-    title: '人格与角色',
-    description: '当前人格：<b id="roleText">-</b> <span class="tag tag--info" id="roleModeText">读取中…</span>',
-    body: alertHtml({
-      id: 'persona-layer-note',
-      type: 'info',
-      boxed: true,
-      title: '两层提示词的分工',
-      closable: true,
-      persist: 'session',
-      html: `<ol>
-        <li><b>仿真提示词</b>（预设内置）：AI 怎么调工具、怎么参与群聊 —— <i>行为与协议</i>。</li>
-        <li><b>人格提示词</b>（本页编辑）：AI 是谁、什么性格、怎么说话 —— <i>人设与语气</i>。</li>
-      </ol>
-      <p>每条消息发给 AI 时，按 <code>仿真提示词 → 人格提示词 → 本轮消息</code> 的顺序拼装。人格层保存即生效；仿真层需重启 DSH。</p>`,
-    }),
-  },
-  {
     title: '人格列表',
     body: '<div id="roleToolbar"></div><div id="roleList" class="tile-list">加载中…</div>',
   },
@@ -446,8 +414,6 @@ function renderCards() {
   const host = document.getElementById('personaCards');
   if (!host) return;
   host.innerHTML = PERSONA_CARDS.map((card) => cardHtml(card)).join('');
-  // 说明条由 Alert 组件渲染：关闭按钮与「本次会话已关闭」由组件自己绑定。
-  hydrateAlerts(host);
 }
 
 export function init() {

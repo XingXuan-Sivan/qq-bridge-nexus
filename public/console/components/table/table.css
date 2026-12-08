@@ -292,3 +292,37 @@
 .table-wrap .field-hint {
   margin: 0;
 }
+
+/* 树形表：缩进与展开箭头只影响第一列，其余列仍按表格对齐。 */
+.data-table--tree .tree-cell {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.data-table--tree tr[data-depth="2"] .tree-cell { padding-left: 18px; }
+.data-table--tree tr[data-depth="3"] .tree-cell { padding-left: 36px; }
+.data-table--tree tr[data-depth="4"] .tree-cell { padding-left: 54px; }
+.data-table--tree .tree-toggle {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+}
+.data-table--tree .tree-toggle::before {
+  content: "▸";
+  display: block;
+  font-size: 12px;
+  line-height: 18px;
+  transition: transform 0.12s ease;
+}
+.data-table--tree .tree-toggle[aria-expanded="true"]::before { transform: rotate(90deg); }
+.data-table--tree .tree-toggle:hover { background: var(--surface-2, rgba(127, 127, 127, 0.12)); }
+.data-table--tree .tree-spacer { flex: none; width: 18px; }
+.data-table--tree .tree-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.data-table--tree tr[hidden] { display: none; }

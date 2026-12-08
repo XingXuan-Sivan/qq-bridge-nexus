@@ -49,19 +49,37 @@ function colgroupHtml(columns) {
 
 /**
  * @param {Array<{label:string, width?:number|string, select?:boolean, selectAttrs?:object}>} columns
- * @param {Array<Array<string>>} rows 单元格已是 HTML 片段，调用方自己 esc
+ * @param {Array<Array<string>|{cells:Array<string>, attrs?:object, id?:string, children?:Array, hasChildren?:boolean}>} rows 单元格已是 HTML 片段，调用方自己 esc
+ * @param {{rowKey?:string, expandDepth?:number, indent?:number}} [tree] 传入即按树渲染；不传时保持原平表行为
  */
-export function tableHtml(columns, rows) {
+export function tableHtml(columns, rows, tree = null) {
   const head = `<thead><tr>${columns.map((column) => `<th${column.select ? ' class="table-select"' : ''}>${column.select ? selectHeadCell(column) : esc(column.label)}</th>`).join('')}</tr></thead>`;
   // 行可以只给单元格数组，也可以给 `{ cells, attrs }`：attrs 落到 <tr> 上，
   // 供工具栏的筛选器按 data-filter-<id> 读取（例如会话页按平台 / 类型筛）。
-  const body = rows.map((row) => {
+  const expandDepth = Math.max(0, Number(tree?.expandDepth) || 0);
+  const rowHtml = (row, depth) => {
     const cells = Array.isArray(row) ? row : row.cells;
     const attrs = Array.isArray(row) ? '' : Object.entries(row.attrs || {})
       .map(([name, value]) => ` ${esc(name)}="${esc(String(value))}"`).join('');
+    if (tree) {
+      const id = String(row.id ?? '');
+      const children = Array.isArray(row.children) ? row.children : [];
+      const hasChildren = row.hasChildren ?? children.length > 0;
+      const parent = depth > 1 ? ` data-tree-parent="${esc(row.parentId ?? '')}"` : '';
+      const indent = '<span class="tree-indent" aria-hidden="true"></span>';
+      const toggle = hasChildren
+        ? `<button type="button" class="tree-toggle" data-tree-toggle aria-expanded="${depth <= expandDepth ? 'true' : 'false'}" aria-label="${depth <= expandDepth ? '折叠' : '展开'}"></button>`
+        : '<span class="tree-spacer" aria-hidden="true"></span>';
+      const first = cells[0] ?? '';
+      const cellHtml = cells.map((cell, index) => `<td>${index === 0 ? `<div class="tree-cell">${indent}${toggle}<span class="tree-label">${cell}</span></div>` : cell}</td>`).join('');
+      const own = `<tr data-tree-row data-id="${esc(id)}" data-depth="${depth}"${parent}${attrs}${depth > expandDepth + 1 ? ' hidden' : ''}>${cellHtml}</tr>`;
+      return own + children.map((child) => rowHtml({ ...child, parentId: id }, depth + 1)).join('');
+    }
     return `<tr${attrs}>${cells.map((cell) => `<td>${cell}</td>`).join('')}</tr>`;
-  }).join('');
-  return `<table${columns.some((column) => column.select) ? ' data-select' : ''}>${colgroupHtml(columns)}${head}<tbody>${body}</tbody></table>`;
+  };
+  const body = rows.map((row) => rowHtml(row, 1)).join('');
+  const treeAttrs = tree ? ` data-tree data-tree-expand-depth="${expandDepth}"` : '';
+  return `<table${columns.some((column) => column.select) ? ' data-select' : ''}${treeAttrs}>${colgroupHtml(columns)}${head}<tbody>${body}</tbody></table>`;
 }
 
 /**
@@ -234,9 +252,10 @@ export function dataTableHtml({
   fit = false,
   select = null,
   toolbarExtra = '',
+  tree = null,
 }) {
   const toolbar = tableToolbarHtml({ refresh, filters, search, meta, actions, extra: toolbarExtra });
-  const footer = pager
+  const footer = pager && !tree
     ? `<div class="table-footer" data-table-footer>
     <span class="table-footer-summary" data-table-summary></span>
     <nav class="pager" data-pager role="navigation" aria-label="分页"></nav>
@@ -249,9 +268,9 @@ export function dataTableHtml({
   const allColumns = select
     ? [{ label: select.label || '全选', width: select.width || '60px', select: true, selectAttrs: select.attrs || {} }, ...columns]
     : columns;
-  return `<div class="data-table${fit ? ' data-table--fit' : ''}" data-table data-page-size="${esc(String(pageSize))}" data-empty="${esc(empty)}">
+  return `<div class="data-table${fit ? ' data-table--fit' : ''}${tree ? ' data-table--tree' : ''}" data-table${tree ? ' data-tree' : ''} data-page-size="${esc(String(pageSize))}" data-empty="${esc(empty)}">
   ${toolbar}
-  <div class="table-wrap">${tableHtml(allColumns, rows)}<div class="table-empty" data-table-empty hidden>${esc(empty)}</div></div>
+  <div class="table-wrap">${tableHtml(allColumns, rows, tree)}<div class="table-empty" data-table-empty hidden>${esc(empty)}</div></div>
   ${footer}
 </div>`;
 }
@@ -265,7 +284,95 @@ export function dataTableHtml({
  * @param {{onRefresh?:(table:HTMLElement)=>void}} [hooks]
  */
 export function initDataTables(root = document, hooks = {}) {
-  root.querySelectorAll('[data-table]:not([data-ready])').forEach((table) => setupDataTable(table, hooks));
+  root.querySelectorAll('[data-table]:not([data-ready])').forEach((table) => {
+    if (table.querySelector('table[data-tree]')) setupTreeTable(table, hooks);
+    else setupDataTable(table, hooks);
+  });
+}
+
+function setupTreeTable(table, hooks = {}) {
+  const tbody = table.querySelector('table[data-tree] tbody');
+  if (!tbody) return;
+  table.dataset.ready = '1';
+  const rows = [...tbody.querySelectorAll('tr[data-tree-row]')];
+  const byId = new Map(rows.map((row) => [row.dataset.id, row]));
+  const childrenOf = (row) => rows.filter((item) => item.dataset.treeParent === row.dataset.id);
+  const emptyBox = table.querySelector('[data-table-empty]');
+  const searchInput = table.querySelector('[data-table-search]');
+  const filterEls = [...table.querySelectorAll('[data-filter]')];
+  const meta = table.querySelector('[data-table-meta]');
+  const summary = table.querySelector('[data-table-summary]');
+
+  function setExpanded(row, open) {
+    const button = row.querySelector('[data-tree-toggle]');
+    button?.setAttribute('aria-expanded', open ? 'true' : 'false');
+    button?.setAttribute('aria-label', open ? '折叠' : '展开');
+    for (const child of childrenOf(row)) {
+      child.hidden = !open;
+      if (!open) setExpanded(child, false);
+    }
+  }
+
+  tbody.addEventListener('click', (event) => {
+    const button = event.target.closest?.('[data-tree-toggle]');
+    if (!button) return;
+    const row = button.closest('tr[data-tree-row]');
+    if (!row) return;
+    const open = button.getAttribute('aria-expanded') !== 'true';
+    if (open && !childrenOf(row).length) {
+      // 懒加载：页面在 hooks 里插入子行后自己再调 initDataTables。
+      hooks.onTreeLoad?.(row, () => setExpanded(row, true));
+      button.setAttribute('aria-expanded', 'true');
+      return;
+    }
+    setExpanded(row, open);
+  });
+
+  const matches = (row) => {
+    const keyword = searchInput?.value.trim().toLowerCase() || '';
+    if (keyword && !row.textContent.toLowerCase().includes(keyword)) return false;
+    return filterEls.every((el) => {
+      const wanted = el.value;
+      if (!wanted || wanted === 'all') return true;
+      const own = row.getAttribute(`data-filter-${el.dataset.filter}`);
+      return own === null ? true : own === wanted;
+    });
+  };
+
+  function applyFilter() {
+    const active = Boolean(searchInput?.value.trim()) || filterEls.some((el) => el.value && el.value !== 'all');
+    const visible = new Set();
+    if (active) {
+      for (const row of rows) {
+        if (!matches(row)) continue;
+        let cursor = row;
+        while (cursor) {
+          visible.add(cursor);
+          cursor = byId.get(cursor.dataset.treeParent);
+        }
+      }
+      for (const row of rows) {
+        if (visible.has(row)) {
+          const parent = byId.get(row.dataset.treeParent);
+          if (parent) setExpanded(parent, true);
+        }
+      }
+    } else {
+      for (const row of rows) visible.add(row);
+    }
+    for (const row of rows) {
+      const parentHidden = row.dataset.treeParent && byId.get(row.dataset.treeParent)?.hidden;
+      row.hidden = !visible.has(row) || Boolean(parentHidden);
+    }
+    const count = rows.filter((row) => !row.hidden).length;
+    if (emptyBox) emptyBox.hidden = count > 0;
+    if (summary) summary.textContent = `共 ${count} 个节点`;
+    if (meta && !meta.hasAttribute('data-table-meta-fixed')) meta.textContent = `共 ${count} 个节点`;
+  }
+
+  searchInput?.addEventListener('input', applyFilter);
+  filterEls.forEach((el) => el.addEventListener('change', applyFilter));
+  applyFilter();
 }
 
 function setupDataTable(table, hooks) {

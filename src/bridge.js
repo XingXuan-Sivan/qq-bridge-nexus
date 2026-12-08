@@ -210,7 +210,6 @@ import { CORE_BLOCK_NODE_MAP } from './runtime/prompt-core-map.mjs';
 import { buildPromptTree } from './runtime/prompt-tree.mjs';
 import { assemblePrompt } from './runtime/prompt-assemble.mjs';
 import { PROMPT_TAGS, TAG_ATTR_VALUES, PROMPT_PROFILES as PROMPT_BLOCK_PROFILES, NODE_ID_RE } from './runtime/prompt-vocab.mjs';
-import { assembleParts } from './runtime/prompt-assembly.mjs';
 import { checkContract } from './runtime/prompt-contract.mjs';
 // 命令注册表（docs/spec/COMMAND_REGISTRY.md）：内置命令收进唯一真源，插件命令后续走同一张表。
 import { createCommandRegistry } from './commands/registry.mjs';

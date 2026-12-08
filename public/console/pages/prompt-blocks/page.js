@@ -124,12 +124,12 @@ function tableMarkup() {
   if (!rows.length) return '<div class="meta">还没有注册任何提示词节点。</div>';
   return dataTableHtml({
     columns: [
-      { label: '节点' },
-      { label: '启用', width: '82' },
-      { label: '类型', width: '92' },
-      { label: '来源' },
-      { label: '回合' },
-      { label: '投递' },
+      { label: '节点', width: '42%' },
+      { label: '启用', width: '8%' },
+      { label: '类型', width: '8%' },
+      { label: '来源', width: '14%' },
+      { label: '回合', width: '16%' },
+      { label: '投递', width: '12%' },
     ],
     rows,
     tree: { expandDepth: 0 },
@@ -147,6 +147,18 @@ function tableMarkup() {
           { value: 'persona', label: '人格' },
           { value: 'platform', label: '平台' },
           { value: 'plugin', label: '插件' },
+        ],
+      },
+      {
+        id: 'profile',
+        domId: 'pbProfileFilter',
+        label: '回合',
+        multi: true,
+        options: [
+          { value: '', label: '全部回合' },
+          { value: 'wake', label: '唤醒' },
+          { value: 'context', label: '前置上下文' },
+          { value: 'continuity', label: '段内续谈' },
         ],
       },
     ],

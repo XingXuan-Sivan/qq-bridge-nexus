@@ -175,7 +175,8 @@ export function pagerHtml(page, pages) {
  *
  * @param {object} [options]
  * @param {boolean} [options.refresh] 渲染「刷新」按钮（点击回调由页面接 `[data-table-refresh]`）
- * @param {Array<{id?:string,label:string,options:Array<{value:string,label:string}>,value?:string}>} [options.filters]
+ * @param {Array<{id?:string,domId?:string,label:string,options:Array<{value:string,label:string}>,value?:string,multi?:boolean}>} [options.filters]
+ *   `multi` 表示行上的 `data-filter-<id>` 以空格分隔多个值，匹配任意一个即通过（例如一个节点属于多个回合）。
  * @param {{placeholder?:string,id?:string,value?:string}} [options.search]
  * @param {string} [options.meta] 右侧统计文案
  * @param {string} [options.metaId] 统计文案的 id（需要动态改文案时用）
@@ -186,7 +187,7 @@ export function pagerHtml(page, pages) {
 export function tableToolbarHtml({ refresh = false, filters = [], search = null, meta = '', metaId = '', actions = '', extra = '', sideLeading = '' } = {}) {
   const hasToolbar = Boolean(search || refresh || filters.length || meta || actions || extra || sideLeading);
   if (!hasToolbar) return '';
-  const filterHtml = filters.map((filter) => `<select class="table-filter"${filter.domId ? ` id="${esc(filter.domId)}"` : ''} data-filter="${esc(filter.id || filter.label)}" aria-label="${esc(filter.label)}">`
+  const filterHtml = filters.map((filter) => `<select class="table-filter"${filter.domId ? ` id="${esc(filter.domId)}"` : ''} data-filter="${esc(filter.id || filter.label)}"${filter.multi ? ' data-filter-multi="1"' : ''} aria-label="${esc(filter.label)}">`
     + filter.options.map((option) => `<option value="${esc(option.value)}"${String(option.value) === String(filter.value ?? '') ? ' selected' : ''}>${esc(option.label)}</option>`).join('')
     + '</select>').join('');
   const searchHtml = search
@@ -335,7 +336,9 @@ function setupTreeTable(table, hooks = {}) {
       const wanted = el.value;
       if (!wanted || wanted === 'all') return true;
       const own = row.getAttribute(`data-filter-${el.dataset.filter}`);
-      return own === null ? true : own === wanted;
+      if (own === null) return true;
+      if (el.dataset.filterMulti) return own.split(/\s+/).includes(wanted);
+      return own === wanted;
     });
   };
 
@@ -425,7 +428,9 @@ function setupDataTable(table, hooks) {
       const wanted = state.filters[el.dataset.filter];
       if (!wanted || wanted === 'all') return true;
       const own = row.getAttribute(`data-filter-${el.dataset.filter}`);
-      return own === null ? true : own === wanted;
+      if (own === null) return true;
+      if (el.dataset.filterMulti) return own.split(/\s+/).includes(wanted);
+      return own === wanted;
     });
   };
 

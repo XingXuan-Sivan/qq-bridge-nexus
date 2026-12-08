@@ -1729,6 +1729,12 @@ try {
     await page.waitForSelector('[data-node-enabled="notice.backfill"]', { state: 'visible' });
     assert.equal(await page.locator('[data-node-enabled="notice.backfill"]').isDisabled(), true, '上级关闭后子项禁用');
     assert.equal(await page.locator('[data-node-enabled="notice.backfill"]').getAttribute('aria-checked'), 'true', '子项保留自身值');
+    // 回合筛选：一个节点可属于多个回合，选中任一回合都应留下它。
+    await page.selectOption('#pbProfileFilter', 'context');
+    await page.waitForTimeout(150);
+    assert.equal(await page.locator('tr[data-id="memory-notes"]').isVisible(), true, '命中任一回合的节点应保留');
+    assert.equal(await page.locator('tr[data-id="notice.backfill"]').isVisible(), false, '不匹配的节点应隐藏');
+    await page.selectOption('#pbProfileFilter', '');
   });
 
 

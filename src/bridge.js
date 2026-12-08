@@ -6302,7 +6302,7 @@ function pluginSessionKey(entry) {
           sendJson(result, result.ok ? 200 : (result.status ?? 400));
           return;
         }
-        // 提示词结构：树、预览、配置。旧 /api/prompt-blocks 仅在页面迁移前保留。
+        // 提示词结构：树、预览、配置。
         if (req.method === 'GET' && url.pathname === '/api/prompt/tree') {
           const profile = PROMPT_BLOCK_PROFILES.includes(url.searchParams.get('profile'))
             ? url.searchParams.get('profile')
@@ -6365,124 +6365,6 @@ function pluginSessionKey(entry) {
             });
           } catch (error) {
             sendJson({ ok: false, error: error?.message ?? String(error) }, 422);
-          }
-          return;
-        }
-        // 注入块：读配置、投递策略、最近一次唤醒体量与 24h 统计（写配置走同路径的 PATCH）。
-        if (req.method === 'GET' && url.pathname === '/api/prompt-blocks') {
-          const status = promptBlocksStatus();
-          const policy = promptDeliveryPolicy();
-          // 人格卡不经过注册表（它由唤醒流程直接拼进提示词），但它的开关、上限和块级配置同源，
-          // 所以在这里补一行「虚拟块」，让控制台用同一张表管它。
-          const personaLimit = Number(cfg.promptBlocks[PERSONA_BLOCK_ID]?.maxChars);
-          const personaLimitValue = Number.isInteger(personaLimit) && personaLimit > 0 ? personaLimit : null;
-          sendJson({
-            ok: true,
-            profiles: PROMPT_BLOCK_PROFILES,
-            tags: PROMPT_TAGS,
-            limits: {
-              ...cfg.limits.promptBlocks,
-              roleInjectMaxChars: roleInjectMaxChars,
-            },
-            delivery: {
-              platform: policy.platform,
-              refreshWakes: policy.refreshWakes,
-              refreshHours: policy.refreshHours,
-              behaviorInjection: behaviorPromptInjection(),
-            },
-            lastWake: promptBudget.last(),
-            blocks: [
-              ...status.blocks,
-              {
-                id: PERSONA_BLOCK_ID,
-                label: '人格卡（人格提示词正文）',
-                owner: 'core',
-                pluginId: 'core',
-                tag: 'persona',
-                timing: 'every-wake',
-                profiles: ['wake'],
-                enabled: roleInjectEnabled,
-                maxChars: personaLimitValue,
-                lastChars: 0,
-                calls: 0,
-                reasons: ['persona'],
-                synthetic: true,
-              },
-            ],
-            stats: {
-              renders: status.renders,
-              injected: status.injected,
-              skipped: status.skipped,
-              budget: promptBudget.stats({ threshold: promptBlockWarnThreshold() }),
-            },
-          });
-          return;
-        }
-        if (req.method === 'POST' && url.pathname === '/api/prompt-preview') {
-          try {
-            const body = await readBody();
-            const profile = PROMPT_BLOCK_PROFILES.includes(body?.profile) ? body.profile : 'wake';
-            const key = typeof body?.key === 'string' ? body.key.trim() : '';
-            if (!key) throw new Error('请先选择一个会话');
-            const reason = typeof body?.reason === 'string' && body.reason.trim() ? body.reason.trim() : 'atMention';
-            sendJson({ ok: true, ...promptPreview(key, profile, reason) });
-          } catch (error) {
-            sendJson({ ok: false, error: error?.message ?? String(error) }, 400);
-          }
-          return;
-        }
-        // 注入块设置（写 config.json）：块开关/单块上限、总量告警阈值、投递策略。
-        // 与插件配置分开存，独立校验、独立原子写。
-        if (req.method === 'PATCH' && url.pathname === '/api/prompt-blocks') {
-          try {
-            const body = await readBody();
-            const file = path.join(ROOT, 'config.json');
-            const raw = readJsonSafe(file, {}, true);
-            if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new Error('config.json 格式错误');
-            const next = normalizePromptConfig({ ...(raw.prompt ?? {}), ...(body?.prompt ?? {}) });
-            // 旧控制台仍以 core-* 的块 id 提交；这里映射到节点 id，只保留 enabled。
-            for (const [blockId, value] of Object.entries(body?.promptBlocks ?? {})) {
-              if (!value || typeof value !== 'object' || Array.isArray(value)) continue;
-              const nodeId = blockId === PERSONA_BLOCK_ID
-                ? 'persona'
-                : (CORE_BLOCK_NODE_MAP[blockId] ?? blockId);
-              if (!NODE_ID_RE.test(nodeId)) continue;
-              if (typeof value.enabled === 'boolean') next.nodes[nodeId] = { enabled: value.enabled };
-              if (blockId === PERSONA_BLOCK_ID && Number.isInteger(Number(value.maxChars))) {
-                next.personaInjectChars = Number(value.maxChars);
-              }
-            }
-            if (Number.isInteger(Number(body?.limits?.total))) next.totalWarn = Number(body.limits.total);
-            if (Number.isInteger(Number(body?.limits?.roleInjectMaxChars))) {
-              next.personaInjectChars = Number(body.limits.roleInjectMaxChars);
-            }
-            if (Number.isInteger(Number(body?.delivery?.refreshWakes))) next.refreshWakes = Number(body.delivery.refreshWakes);
-            if (body?.delivery?.behaviorInjection === 'off') next.nodes.style = { enabled: false };
-            else if (body?.delivery?.behaviorInjection === 'full') {
-              next.autoFold = false;
-              next.nodes.style = { enabled: true };
-            } else if (body?.delivery?.behaviorInjection === 'auto') {
-              next.autoFold = true;
-              next.nodes.style = { enabled: true };
-            }
-            cfg.prompt = normalizePromptConfig(next);
-            applyPromptConfig(cfg);
-            registerCoreBlocks();
-            const saved = { ...raw, prompt: cfg.prompt };
-            delete saved.promptBlocks;
-            delete saved.promptDelivery;
-            delete saved.behaviorPrompt;
-            saved.limits = { ...(raw.limits ?? {}) };
-            delete saved.limits.promptBlocks;
-            atomicWriteJson(file, saved);
-            sendJson({
-              ok: true,
-              promptBlocks: cfg.promptBlocks,
-              limits: cfg.limits.promptBlocks,
-              delivery: { ...cfg.promptDelivery, behaviorInjection: cfg.behaviorPrompt.injection },
-            });
-          } catch (error) {
-            sendJson({ ok: false, error: error?.message ?? String(error) }, 400);
           }
           return;
         }

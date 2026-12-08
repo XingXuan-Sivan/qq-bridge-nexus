@@ -210,13 +210,32 @@ async function withBridge(run) {
     req.on('error', reject);
     req.end(JSON.stringify(body));
   });
+  const get = (route) => new Promise((resolve, reject) => {
+    const req = http.request({
+      hostname: '127.0.0.1',
+      port,
+      path: route,
+      method: 'GET',
+      headers: { 'x-console-token': 'fixture-console-token' },
+    }, (res) => {
+      let data = '';
+      res.setEncoding('utf8');
+      res.on('data', (chunk) => { data += chunk; });
+      res.on('end', () => {
+        try { resolve({ status: res.statusCode, json: JSON.parse(data) }); }
+        catch (error) { reject(error); }
+      });
+    });
+    req.on('error', reject);
+    req.end();
+  });
   const finishDeferred = async (until) => {
     assert.equal(h.openBridgeTurn(KEY).terminal ?? 'open', 'open', '回合应处于进行中');
     const res = await post('/api/turn/finish', { key: KEY, terminal: 'deferred', until });
     assert.equal(res.status, 200, JSON.stringify(res.json));
     return res.json;
   };
-  try { await run({ h, finishDeferred, post }); }
+  try { await run({ h, finishDeferred, post, get }); }
   finally { await new Promise((resolve) => server.close(resolve)); await h.close(); }
 }
 
@@ -264,8 +283,8 @@ test('提醒档位不存在：注册表只认 wake / context / continuity，remi
 });
 
 test('预览接口不认 reminder 档位：未知档位一律回落成 wake', async () => {
-  await withBridge(async ({ post }) => {
-    const res = await post('/api/prompt-preview', { key: KEY, profile: 'reminder', reason: 'atMention' }, { agentToken: false });
+  await withBridge(async ({ get }) => {
+    const res = await get(`/api/prompt/preview?key=${encodeURIComponent(KEY)}&profile=reminder&reason=atMention`);
     assert.equal(res.status, 200, JSON.stringify(res.json));
     assert.equal(res.json.profile, 'wake', '未知档位必须回落，不能渲染出提醒稿');
     assert.ok(res.json.blocks.length > 0, '唤醒档位应有块');

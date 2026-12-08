@@ -122,10 +122,12 @@ test('全局配置页：每个分区都写 config.json 顶层段，准入与会�
         enabled: true, timezone: 'Asia/Shanghai',
         ranges: [{ name: '夜间', enabled: true, start: '23:00', end: '07:00', days: 'every', weekdays: [], skipHolidays: false }],
       }, (c) => c.silence?.schedule?.enabled === true && c.silence.schedule.ranges.length === 1],
-      ['注入块', 'PATCH', '/api/prompt-blocks', {
-        promptBlocks: { 'core-persona': { enabled: false, maxChars: 8000 } },
-        limits: { total: 18000 },
-        delivery: { platform: 'full', behaviorInjection: 'auto', refreshWakes: 20, refreshHours: 8 },
+      ['提示词结构', 'PATCH', '/api/prompt/config', {
+        totalWarn: 18000,
+        autoFold: true,
+        refreshWakes: 20,
+        personaInjectChars: 8000,
+        changes: [{ id: 'persona', enabled: false }],
       }, (c) => c.prompt?.nodes?.persona?.enabled === false
         && c.prompt.personaInjectChars === 8000
         && c.prompt.totalWarn === 18000

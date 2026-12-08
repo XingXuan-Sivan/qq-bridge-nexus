@@ -1726,66 +1726,6 @@ export async function startConsoleFixture({ port = 0, original = false, htmlPath
             settings: { watch: false, filters: { inbound: false }, limits: { hookTimeoutMs: 2000, maxPromptAppendChars: 4000 }, install: { enabled: true } },
             market: { indexes: state.market.indexes, active: state.market.active, tools: { search: true, install: false } },
           });
-          case '/api/prompt-blocks': return json({
-            ok: true,
-            profiles: ['wake', 'context'],
-            slots: ['head', 'identity', 'behavior', 'resources', 'situation', 'action', 'tail'],
-            limits: { total: 20000, perBlockDefault: 0, roleInjectMaxChars: 6000 },
-            delivery: { platform: state.promptDeliveryPlatform, refreshWakes: 30, refreshHours: 12, behaviorInjection: state.behaviorInjection },
-            lastWake: {
-              at: Date.parse(timestamp),
-              k: 'wake',
-              key: 'qq:group:123456789',
-              reason: 'atMention',
-              sessionId: 'sess-demo',
-              total: 4380,
-              blocks: [
-                { id: 'core-mechanics', owner: 'core', tag: 'mechanics', status: 'injected', mode: 'ref', chars: 88 },
-                { id: 'core-style', owner: 'core', tag: 'style', status: 'injected', mode: 'full', chars: 3371 },
-              ],
-            },
-            stats: {
-              renders: 12,
-              injected: 40,
-              skipped: 0,
-              budget: {
-                windowHours: 24,
-                samples: 9,
-                avgChars: 1380,
-                maxChars: 4380,
-                overThreshold: 0,
-                // 台账按块聚合：每块出现几次、平均多少字、全文/引用各几次。
-                blocks: [
-                  { id: 'core-mechanics', owner: 'core', tag: 'mechanics', samples: 9, avgChars: 88, maxChars: 120, full: 2, ref: 7, omit: 0, fullRate: 2 / 9 },
-                  { id: 'core-style', owner: 'core', tag: 'style', samples: 9, avgChars: 2041, maxChars: 2100, full: 9, ref: 0, omit: 0, fullRate: 1 },
-                ],
-              },
-            },
-            blocks: [
-              { id: 'core-role', pluginId: 'core', owner: 'core', label: '当前角色', priority: 100, tag: 'identity', timing: 'every-wake', reasons: [], profiles: ['wake'], enabled: true, maxChars: null, calls: 12, failures: 0, lastError: null, lastRunAt: Date.parse(timestamp), lastChars: 220, lastStatus: 'injected' },
-              { id: 'core-identity', pluginId: 'core', owner: 'core', label: '你的身份', priority: 110, tag: 'identity', timing: 'every-wake', reasons: [], profiles: ['wake'], enabled: true, maxChars: null, calls: 12, failures: 0, lastError: null, lastRunAt: Date.parse(timestamp), lastChars: 180, lastStatus: 'injected' },
-              { id: 'core-mechanics', pluginId: 'core', owner: 'core', label: '平台提示词', priority: 145, tag: 'mechanics', timing: 'every-wake', reasons: [], profiles: ['wake'], enabled: true, maxChars: null, calls: 12, failures: 0, lastError: null, lastRunAt: Date.parse(timestamp), lastChars: 88, lastStatus: 'injected' },
-              { id: 'core-style', pluginId: 'core', owner: 'core', label: '行为提示词', priority: 148, tag: 'style', timing: 'every-wake', reasons: [], profiles: ['wake'], enabled: true, maxChars: null, calls: 12, failures: 0, lastError: null, lastRunAt: Date.parse(timestamp), lastChars: 2041, lastStatus: 'injected' },
-              { id: 'core-stickers', pluginId: 'core', owner: 'core', label: '表情包策略', priority: 170, tag: 'resources', timing: 'every-wake', reasons: [], profiles: ['wake'], enabled: false, maxChars: 1200, calls: 8, failures: 0, lastError: null, lastRunAt: Date.parse(timestamp), lastChars: 0, lastStatus: 'off' },
-              { id: 'core-turn', pluginId: 'core', owner: 'core', label: '本回合怎么收尾', priority: 90, tag: 'actions', timing: 'every-wake', reasons: [], profiles: ['wake'], enabled: true, maxChars: null, calls: 12, failures: 0, lastError: null, lastRunAt: Date.parse(timestamp), lastChars: 227, lastStatus: 'injected' },
-              { id: 'core-actions', pluginId: 'core', owner: 'core', label: '可用动作', priority: 95, tag: 'actions', timing: 'every-wake', reasons: [], profiles: ['wake'], enabled: true, maxChars: null, calls: 12, failures: 0, lastError: null, lastRunAt: Date.parse(timestamp), lastChars: 340, lastStatus: 'injected' },
-              { id: 'core-outbox', pluginId: 'core', owner: 'core', label: '怎么说话', priority: 150, tag: 'actions', timing: 'every-wake', reasons: [], profiles: ['wake'], enabled: true, maxChars: null, calls: 12, failures: 0, lastError: null, lastRunAt: Date.parse(timestamp), lastChars: 170, lastStatus: 'injected' },
-              // 人格卡不经过注册表，由 /api/prompt-blocks 追加成虚拟块：开关与上限都在这里管。
-              { id: 'core-persona', pluginId: 'core', owner: 'core', label: '人格卡（人格提示词正文）', priority: 0, tag: 'persona', timing: 'every-wake', reasons: ['persona'], profiles: ['wake'], enabled: state.personaEnabled !== false, maxChars: 6000, calls: 0, lastChars: 0, lastError: null, lastRunAt: null, lastStatus: state.personaEnabled !== false ? 'injected' : 'off', synthetic: true },
-            ],
-          });
-          case '/api/prompt-preview': return json({
-            ok: true,
-            profile: 'wake',
-            reason: 'atMention',
-            key: 'qq:group:123456789',
-            chars: 812,
-            text: '当前角色：演示角色（完整角色卡请调用 qq_get_prompt 查看）\n\n你在 QQ 上。\n\n此刻状态：未读 1 条。',
-            blocks: [
-              { id: 'core-role', tag: 'identity', status: 'injected', chars: 220, text: '当前角色：演示角色' },
-              { id: 'core-identity', tag: 'identity', status: 'injected', chars: 180, text: '你在 QQ 上。' },
-            ],
-          });
           case '/api/commands': return json({
             ok: true,
             bridge: { builtin: [{ id: 'reset', name: '/reset', aliases: ['/new'], scope: 'all', permission: 'owner', group: '会话', description: '重置会话' }], plugin: [] },
@@ -2173,19 +2113,6 @@ export async function startConsoleFixture({ port = 0, original = false, htmlPath
             return json({ ok: true, id, default: state.workspaces.default });
           }
         }
-                        if (method === 'PATCH' && path === '/api/prompt-blocks') {
-          const personaMax = Number(body.promptBlocks?.['core-persona']?.maxChars);
-          if (personaMax >= 1000) state.roleInjectMax = personaMax;
-          if (typeof body.promptBlocks?.['core-persona']?.enabled === 'boolean') state.personaEnabled = body.promptBlocks['core-persona'].enabled;
-          if (body.delivery?.platform) state.promptDeliveryPlatform = body.delivery.platform;
-          if (body.delivery?.behaviorInjection) state.behaviorInjection = body.delivery.behaviorInjection;
-          return json({
-            ok: true,
-            promptBlocks: body.promptBlocks ?? {},
-            limits: { total: body.limits?.total ?? 0, perBlockDefault: body.limits?.perBlockDefault ?? 0, roleInjectMaxChars: state.roleInjectMax },
-            delivery: { platform: state.promptDeliveryPlatform, refreshWakes: body.delivery?.refreshWakes ?? 30, refreshHours: body.delivery?.refreshHours ?? 12, behaviorInjection: state.behaviorInjection },
-          });
-        }
         return json({ ok: false, error: 'not found' }, 404);
       }
       if (method === 'POST') {
@@ -2239,8 +2166,6 @@ export async function startConsoleFixture({ port = 0, original = false, htmlPath
             requests.push({ method, path, body });
             return json({ ok: true, installed: ['demo-repo'] });
           }
-          case '/api/prompt-preview':
-            return json({ ok: true, profile: body.profile || 'wake', reason: body.reason || 'atMention', key: body.key || 'qq:group:123456789', chars: 812, text: '【当前角色】演示角色（完整角色卡请调用 qq_get_prompt 查看）\n\n【你的身份】离线预览。', blocks: [{ id: 'core-role', tag: 'identity', status: 'injected', chars: 220, text: '【当前角色】演示角色' }] });
           case '/api/compact/config': {
             if (!['early', 'agent'].includes(body.mode)) return json({ ok: false, error: '压缩方式只能是「提前压缩」或「交给 Agent 平台」' }, 400);
             const blank = body.thresholdWan === undefined || body.thresholdWan === null || body.thresholdWan === '';

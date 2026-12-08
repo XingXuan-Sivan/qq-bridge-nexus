@@ -524,17 +524,16 @@ async function load(id) {
     body: detailHeadHtml({ title: id, meta: '读取中…', backLabel: BACK_LABEL }),
   });
   try {
-    const [data, prompt, update] = await Promise.all([
+    const [data, update] = await Promise.all([
       api(`/api/plugins/${encodeURIComponent(id)}`),
-      api('/api/prompt-blocks').catch(() => null),
       api(`/api/plugins/${encodeURIComponent(id)}/update`).catch(() => null),
     ]);
     if (mine !== loadToken || !root) return;
     if (!data?.plugin) throw new Error('插件不存在');
     plugin = data.plugin;
     updateInfo = update?.status === 'available' ? update : null;
-    // 注入块是跨插件的公共注册表，这里只取这个插件自己注册的那几块。
-    plugin.promptBlocks = (Array.isArray(prompt?.blocks) ? prompt.blocks : []).filter((block) => block.pluginId === plugin.id);
+    // 提示词结构已按节点统一管理；插件页不再单独拉旧块表，字数统计回到节点页。
+    plugin.promptBlocks = [];
     paint(plugin);
   } catch (error) {
     if (mine !== loadToken || !root) return;

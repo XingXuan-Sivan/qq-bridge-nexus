@@ -2496,10 +2496,6 @@ let mediaSweepTimer = null;
       render: (ctx) => ctx.wakeText || ''
     });
     registerCoreBlock({
-      id: 'core-people', label: '在场人物', tag: 'memory', priority: 220, maxChars: CORE_PEOPLE_MAX_CHARS,
-      render: (ctx) => ctx.peopleText || ''
-    });
-    registerCoreBlock({
       id: 'core-participation', label: '参与度', tag: 'situation', priority: 230, maxChars: CORE_PARTICIPATION_MAX_CHARS,
       render: (ctx) => ctx.participationText || ''
     });
@@ -10832,49 +10828,7 @@ function pluginSessionKey(entry) {
           sendJson({ ok: r.ok, error: r.error ?? null });
           return;
         }
-        if (req.method === 'GET' && url.pathname === '/api/people') {
-          const personId = url.searchParams.get('userId');
-          if (personId) {
-            const p = ext.people.getPerson(personId);
-            if (!p) { sendJson({ ok: false, error: '人物库里没有这个人' }, 404); return; }
-            sendJson({ ok: true, person: p });
-            return;
-          }
-          const list = ext.people.listPeople({ conversationId: url.searchParams.get('conversationId') ?? url.searchParams.get('groupId') ?? null, query: url.searchParams.get('q') || '', limit: Number(url.searchParams.get('limit')) || 100 });
-          // 会话列表同时给新名和旧名：“groups”是 0.1.x 控制台/脚本读的字段，留一版别名。
-          sendJson({ ok: true, stats: ext.people.stats(), people: list.map((p) => {
-            const conversations = Object.fromEntries(Object.entries(p.conversations).map(([cid, x]) => [cid, { card: x.card, status: x.status }]));
-            return { qq: p.qq, nickname: p.nickname, acquaintance: p.acquaintance, lastSeenAt: p.lastSeenAt, conversations, groups: conversations, notes: p.notes.length };
-          }), legacyReview: ext.people.data.legacyReview ?? [] });
-          return;
-        }
-        if (req.method === 'POST' && url.pathname.startsWith('/api/people/')) {
-          const body = await readBody();
-          const action = url.pathname.slice('/api/people/'.length);
-          const qq = ext.normalizeQQ(body.qq);
-          try {
-            if (action === 'reconcile') {
-              const r = await reconcileConversationMembers({ force: true });
-              sendJson({ ok: true, results: r });
-              return;
-            }
-            if (!qq) { sendJson({ ok: false, error: 'qq 必须是 QQ 号' }, 400); return; }
-            let result;
-            if (action === 'update') result = ext.people.updatePerson(qq, body.patch ?? {});
-            else if (action === 'delete') result = ext.people.deletePerson(qq);
-            else if (action === 'note') result = ext.people.addNote(qq, { text: body.text, scope: body.scope || 'global', origin: 'admin', certainty: 'explicit', pinned: body.pinned === true });
-            else if (action === 'note-edit') result = ext.people.editNote(qq, body.noteId, body.text);
-            else if (action === 'note-delete') result = ext.people.deleteNote(qq, body.noteId);
-            else if (action === 'review') result = ext.people.reviewNote(qq, body.noteId, body.approve === true);
-            else { sendJson({ ok: false, error: `未知操作 ${action}` }, 404); return; }
-            ext.audit.append('person.console', { action, qq });
-            sendJson({ ok: true, result });
-          } catch (error) {
-            sendJson({ ok: false, error: error?.message ?? String(error) }, error?.statusCode ?? 400);
-          }
-          return;
-        }
-﻿        if (req.method === 'POST' && url.pathname === '/api/authorize/read') {
+        if (req.method === 'POST' && url.pathname === '/api/authorize/read') {
           const body = await readBody();
           const key = apiKey(body.key);
           const token = agentTokenOf(req);
@@ -15432,7 +15386,6 @@ function pluginSessionKey(entry) {
       initialPromptText: reason === 'bootstrap' ? formatInitialPromptV2(key) : '',
       stickerStableText: stickerStableRenderedV2(key, blockPlan?.sticker),
       stickerLiveText: stickerLiveTextV2(key),
-      peopleText: ext.peopleBlockFor(key, presentIds),
       participants: [...new Set(presentIds.map((id) => String(id)).filter(Boolean))],
       sessionKey: key,
       participationText: formatParticipationV2(st),
@@ -16434,8 +16387,6 @@ function pluginSessionKey(entry) {
     audit: ext.audit,
     approvals: ext.approvals,
     statusText: ext.statusText,
-    whoisText: ext.whoisText,
-    reviewText: ext.reviewText,
     onPanic: (reason) => panicAllSessions(reason),
     say: sayToGroup,
     scheduler,
@@ -16494,7 +16445,12 @@ function pluginSessionKey(entry) {
     },
     log,
   };
-  for (const definition of createBuiltinCommands(builtinCommandDeps)) commandRegistry.register(definition);
+  const peopleCommandPaths = new Set(['whois', 'people', 'person', 'note', 'note-del', 'share', 'review']);
+  const peoplePluginOn = cfg.plugins?.plugins?.people?.enabled === true;
+  for (const definition of createBuiltinCommands(builtinCommandDeps)) {
+    if (peoplePluginOn && peopleCommandPaths.has(definition.path?.[0])) continue;
+    commandRegistry.register(definition);
+  }
 
   // ── 入站在途对齐 ────────────────────────────────────────────────
   // 一条消息从收到到「记进未读」之间隔着几次等待：引用原文最远等 REPLY_INGEST_WAIT_MS，
@@ -16646,6 +16602,7 @@ function pluginSessionKey(entry) {
       key,
       kind,
       userId: senderId,
+      sender: event?.sender ?? null,
       groupId: kind === 'group' ? String(id) : null,
       text: plainContent,
       at: Date.now(),
@@ -16681,10 +16638,7 @@ function pluginSessionKey(entry) {
     }
     const roleState = readRoleState();
 
-    // v0.3.0 人物库：以对方 id 记录「看到此人发言」（群名片/昵称只是附带字段）。
-    {
-      ext.observeMessage({ kind, id: String(id), event, directedAtSelf: quoteTargetIsSelf || atSelf || kind === 'private' });
-    }
+    // 人物库由 people 插件在 onInbound 里记录。
 
     // 补收的消息到这里为止只做记录类的事：命令、审批、挂起提问的回答、角色切换一律不处理
     if (backfill && (plainContent.startsWith('/') || /进入角色扮演|退出角色扮演|切换角色|设置角色|改角色|换角色|关闭角色扮演|开启角色扮演/.test(plainContent))) return;
@@ -16832,7 +16786,8 @@ function pluginSessionKey(entry) {
   async function handleNoticeEvent(event) {
     const noticeType = event.notice?.type;
     if (noticeType === 'poke') return handlePokeNotice(event);
-    if (noticeType === 'recall' || (noticeType && noticeType.startsWith('member.'))) return handleMemberNotice(event);
+    if (noticeType === 'recall') return handleMemberNotice(event);
+    if (noticeType && noticeType.startsWith('member.')) return undefined;
     // reaction：本平台不声明这个动作，进管线只为留下审计，不当作错误。
     return undefined;
   }
@@ -17503,7 +17458,20 @@ function pluginSessionKey(entry) {
               : '';
           } catch {}
           const platformEvent = platformEventOfNotice(event, { platform, sessionKey });
-          if (platformEvent) await plugins?.notify?.('onPlatformEvent', { event: platformEvent });
+          const effects = platformEvent ? await plugins?.notify?.('onPlatformEvent', { event: platformEvent }) : [];
+          if (platformEvent && Array.isArray(effects) && sessionKey) {
+            for (const entry of effects) {
+              const value = entry?.value;
+              const list = Array.isArray(value) ? value : [value];
+              for (const effect of list) {
+                if (!effect || typeof effect !== 'object') continue;
+                if (effect.streamText) {
+                  appendSocialV2Notice(sessionKey, { text: String(effect.streamText), userId: String(event.notice?.target?.id ?? '') });
+                }
+                if (effect.wake && !socialV2.paused) scheduleWakeV2(sessionKey, effect.wakeReason || 'memberEvent');
+              }
+            }
+          }
           return handleNoticeEvent(event);
         }
         return handleIncoming(address.conversation.type, address.conversation.id, event, cfg, { address });
@@ -17635,8 +17603,6 @@ function pluginSessionKey(entry) {
     // 连接成功后顺手确认一下 token 是否已跟当前账号对齐；不一致就写回 config.json，
     // 让 MCP 工具（另一个进程）也能拿到正确的 token。
     void syncTokenToFile();
-    // v0.3.0：成员名单对账（首次部署建档 / 补记断线期间漏掉的入群退群；只记录不唤醒）。
-    setTimeout(() => { void reconcileConversationMembers().catch((error) => log(`成员对账异常：${error?.message ?? error}`)); }, 5000);
   });
 
   /**

@@ -20,9 +20,9 @@ export async function activate(ctx) {
   store.migrateFromCore();
 
   ctx.prompt.register({
-    id: 'people',
+    id: 'people.presence',
+    parent: 'people',
     label: '在场人物',
-    section: true,
     when: { profiles: ['wake'] },
     render: ({ participants, sessionKey }) => renderPeople(store, { participants, sessionKey, config: ctx.config }),
   });

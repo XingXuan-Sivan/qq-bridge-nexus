@@ -73,11 +73,13 @@ test('apiVersion 必须是 3', () => {
   assert.match(errorsOf(out), /apiVersion 必须是 3/);
 });
 
-test('块 id：单段、小写、不能带点', () => {
-  for (const id of ['Demo', 'demo_note', 'demo.note', '-demo', '']) {
+test('块 id：小写、可带点，不能带下划线', () => {
+  for (const id of ['Demo', 'demo_note', '-demo', '']) {
     const out = check({ prompt: { blocks: [{ id }] } });
     assert.equal(out.ok, false, id);
   }
+  const nested = check({ prompt: { blocks: [{ id: 'demo.note' }] } });
+  assert.equal(nested.ok, true, errorsOf(nested));
 });
 
 test('重复块 id：拒绝', () => {

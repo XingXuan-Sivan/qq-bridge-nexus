@@ -70,7 +70,7 @@ test('启用后：命令写读、提示词节点与工具共用同一份人物�
   assert.match(after, /王哥/);
 
   assert.equal(prompt.length, 1);
-  assert.equal(prompt[0].section, true);
+  assert.equal(prompt[0].parent, 'people');
   assert.equal(prompt[0].render({ participants: ['10001'] }).includes('王哥'), true);
   assert.equal(prompt[0].render({ participants: ['99999'] }), '');
 

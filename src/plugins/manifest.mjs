@@ -103,8 +103,8 @@ function normalizePromptSection(raw, fail) {
     for (const key of Object.keys(item)) {
       if (!['id', 'label', 'when'].includes(key)) fail(`${at}.${key} 已移除；只允许 id / label / when`);
     }
-    if (typeof item.id !== 'string' || !NODE_ID_RE.test(item.id) || item.id.includes('.')) {
-      fail(`${at}.id 只能是单段“小写字母开头、可带连字符”的节点 id`);
+    if (typeof item.id !== 'string' || !NODE_ID_RE.test(item.id)) {
+      fail(`${at}.id 必须是合法节点 id（小写字母开头，可带连字符与点）`);
     }
     if (seen.has(item.id)) fail(`${at}.id "${item.id}" 重复声明`);
     seen.add(item.id);

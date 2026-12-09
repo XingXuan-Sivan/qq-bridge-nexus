@@ -23,7 +23,7 @@
   ],
   "hooks": ["onInbound", "onPlatformEvent"],
   "prompt": {
-    "blocks": [{ "id": "people", "label": "在场人物", "when": { "profiles": ["wake"] } }]
+    "blocks": [{ "id": "people.presence", "label": "在场人物", "when": { "profiles": ["wake"] } }]
   },
   "actions": {
     "key": "get_member",

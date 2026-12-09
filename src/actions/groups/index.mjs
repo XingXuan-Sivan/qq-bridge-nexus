@@ -5,7 +5,6 @@ import inboxSnapshot from './inbox_snapshot.mjs';
 import presence from './presence.mjs';
 import say from './say.mjs';
 import turnFinish from './turn_finish.mjs';
-import getMember from './get_member.mjs';
 import admin from './admin.mjs';
 
-export default [inboxSnapshot, presence, say, turnFinish, getMember, admin];
+export default [inboxSnapshot, presence, say, turnFinish, admin];

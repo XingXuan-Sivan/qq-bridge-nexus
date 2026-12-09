@@ -13,6 +13,7 @@ export function registerActions(ctx, store) {
     ops: [
       {
         op: 'get_active_members',
+        requires: ['getActiveMembers'],
         label: '最近活跃成员',
         summary: '按最近出现时间列人物库成员。',
         params: { query: z.string().max(40).optional() },
@@ -24,6 +25,7 @@ export function registerActions(ctx, store) {
       },
       {
         op: 'get_person',
+        requires: ['personProfile'],
         label: '看人物档案',
         summary: '按平台用户 id 取称呼、程度与备注。',
         params: { userId: z.string().min(1).max(32) },
@@ -36,6 +38,7 @@ export function registerActions(ctx, store) {
       },
       {
         op: 'note_person',
+        requires: ['personProfile'],
         label: '记一笔',
         summary: '给某个人物加一条公开备注。',
         params: { userId: z.string().min(1).max(32), text: z.string().min(1).max(120) },

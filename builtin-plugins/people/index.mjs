@@ -24,6 +24,13 @@ export async function activate(ctx) {
   store.migrateFromCore();
 
   ctx.prompt.register({
+    id: 'people',
+    parent: null,
+    label: '在场人物',
+    when: { profiles: ['wake'] },
+  });
+
+  ctx.prompt.register({
     id: 'people.presence',
     parent: 'people',
     label: '在场人物',

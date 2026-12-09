@@ -9,6 +9,7 @@
 >
 > 第四次修订（本轮）：人格注入上限从内部常量改为全局配置 `prompt.personaInjectChars`（默认 8000，1000–20000）；它不是节点级上限，链路见 §2.9、§6、§8、§9。
 > 2026-12-08 增补：插件 API 升到 3，三个插件（memory / slang / soulkit）同批迁移（§7.1）；取消核心 `<memory>` 组，`people` 升顶层（§4.1）。
+> 2026-12-10 P4 修订：`people` 不再由核心注册，改由 people 插件在插件区注册顶层 `people` 与 `people.presence`；核心锚点列表删除 `people`，`PROMPT_TAGS` 只剩 10 个。本文 §4/附录里 `people` 的旧位次以本次修订为准。
 > 本文合并并取代四份旧口径：`docs/spec/PROMPT_STRUCTURE.md`（设计）、
 > `docs/design/PROMPT_STRUCTURE_SPEC.md`（实施）、`docs/design/PROMPT_BLOCK_LAYOUT.md`（标签即目录）、
 > `docs/guides/PROMPT_BLOCKS.md`（用法）。落地时按 §11 改写/归档，不在本文提前改现行 spec。
@@ -20,14 +21,14 @@
 - **一个单位：节点。** 注册、排序、开关、折叠、记账、控制台全部按节点算；不存在「块 + 标签 + 资产节」三种单位。
 - **节点与标签分离（B 方案）。** 节点是注册与记账的单位，`section` 决定它是否在提示词里出标签：
   顶层节点恒出标签；有子节点的节点恒出标签；其余叶子默认**内联**（只出正文，不套标签），确需按名指代时才显式 `section: true`。
-  于是 P0 的正文标签只出现在顶层：**10 个出标签的框架顶层节点各一节，插件顶层节点各一节**（当前 3 个）；人格走预设通道，不出标签。标签总数不是 53 个。
+  于是 P0 的正文标签只出现在顶层：**9 个出标签的框架顶层节点各一节，插件顶层节点各一节**（当前 4 个）；人格走预设通道，不出标签。标签总数不是 53 个。
 - **排序分两层，都不靠人工数字。** 顶层位置由**固定锚点序列**决定；`order` 只在同一父节点内起作用。插件一律进**插件区**（`snapshot` 之后、`resources` 之前，按 `pluginId`），插件不分配、也不接受任何数字 order。
 - **来源只影响归属，不影响读序。** `source` / `band` 只进 `status()`、台账与控制台，**不进正文**。
 - **所有权封闭。** 一个来源只在自己的子树里组织内容：删除 `into`、`decorate`、`override`，跨来源只有「并列」与「挂到框架锚点」（append），没有「插入」。
 - **预算只有全局告警。** 没有节点级上限，没有总量裁剪：节点 `render` 产多少投多少；装配后总量超过 `prompt.totalWarn` 只写告警，不删任何内容（§2.6）。
 - **投递与折叠统一。** 每个节点声明 `fold: auto | full | custom`：`auto` 进系统台账（指纹不变且未到强刷窗口 → 一行引用）；`full` 永远全文；`custom` 由节点自己判定，返回 `full/ref/omit`，系统只负责执行。全局 `prompt.autoFold` 只作用于 `auto` 节点，不改变 `custom` 的策略（§2.5）。
 - **缓存域不构成顺序约束**（§2.8）：ACP 是追加式会话，本轮提示词作为新的一条 user message 追加，正文内部节点顺序不影响前缀缓存。不引入 `volatile` / 稳定域字段。
-- **阶段：** P0 模型落地（33 个 P0 节点、10 个出标签的顶层节点 + 插件节、正文零 diff）+ 投递统一；P1 平台节节点化、pull 目录、控制台树形页（启停 + 四个全局配置）；P2 结构 lint、批量启停、详情与边缘能力。
+- **阶段：** P0 模型落地（32 个 P0 节点、9 个出标签的顶层节点 + 插件节、正文零 diff）+ 投递统一；P1 平台节节点化、pull 目录、控制台树形页（启停 + 四个全局配置）；P2 结构 lint、批量启停、详情与边缘能力。
 
 ---
 
@@ -124,19 +125,19 @@
 
 **标签唯一性**：顶层 `tag` 全局唯一；子节点只要求**同一父节点下**的节标签唯一（不同父下的同名标签互不影响，例如平台 `style.stickers` 与 `resources.stickers`）。内联节点不产出标签，不参与唯一性检查。
 
-**保留名**：P0 的 11 个名字（`memory` 已换成 `people`；`notice` / `identity` / `persona` / `safety` / `mechanics` / `style` / `situation` / `people` / `resources` / `snapshot` / `actions`）与根名 `bridge-context` 仍是保留名，只有对应 owner 能注册：核心拥有除 `mechanics` / `style` / `persona` 之外的顶层名，平台拥有 `mechanics` / `style`，人格拥有 `persona`；插件只能用自己的名字，不能占用任何保留名。`PROMPT_TAGS` 原来承担的骨架序与 `required` 分别交给锚点与节点 `required`，词表文件只剩「保留名 + 属性取值」两件事。
+**保留名**：P0 的 10 个名字（`notice` / `identity` / `persona` / `safety` / `mechanics` / `style` / `situation` / `snapshot` / `resources` / `actions`）与根名 `bridge-context` 是保留名，只有对应 owner 能注册：核心拥有 `notice` / `identity` / `safety` / `situation` / `snapshot` / `resources` / `actions`，平台拥有 `mechanics` / `style`，人格拥有 `persona`。`people` 不再由核心保留，由 people 插件在插件区注册；插件仍不能占用上述保留名。`PROMPT_TAGS` 原来承担的骨架序与 `required` 分别交给锚点与节点 `required`，词表文件只剩「保留名 + 属性取值」两件事。
 
 ### 2.3 树、顺序与所有权
 
 - 根是文档元素 `<bridge-context>`，**根不是可管理的节点**（固定标签、没有开关键）；外层名字本期不改。
 - **顶层位次由固定锚点序列决定**，不由任何节点声明，也不接受数字：
 
-  `notice → identity → persona → safety → mechanics → style → situation → people → snapshot → 插件区 → resources → actions`
+  `notice → identity → persona → safety → mechanics → style → situation → snapshot → 插件区 → resources → actions`
 
   锚点是框架常量：核心节点按 `id` 落进自己的锚点（`notice.*` → `notice`，`safety` → 安全位），平台 `mechanics` / `style` 各占一格，`persona` 走预设通道但保留位次，插件顶层节点一律进**插件区**。锚点不能新增、删除或改序；要加新的顶层段，改框架代码，不在配置或插件里做。
 - **`order` 只在同一父节点内生效**，稀疏整数；框架节点缺省 100、插件子节点缺省 1000，同值按 `source`、`id`。它不再是全局可耗尽的资源，也不再需要人工协调：同一父节点的一批子节点由同一个 owner 定义，数量可控。顶层节点即使写了 `order` 也被忽略（框架节点）；插件顶层不得声明（注册直接拒绝）。
 - **插件区**：位于 `snapshot` 之后、`resources` 之前。区内默认按 `pluginId` 字典序；插件可用 `after: '<另一插件 id>'` 声明相对先后（链式解析，断链/同值按 `pluginId` 回落，成环保留默认序并告警）；同一插件再按节点 `id`；插件数量不设上限，永远不因「位置排不下」丢节点。
-- **可选挂载（append）**：插件顶层节点可以 `parent: '<核心锚点 id>'`，挂到框架锚点的子树里（如 `parent:'situation'`）；位置在该锚点自有子节点之后，按 `pluginId`、`id` 排序。只开放内容段 `situation` / `snapshot` / `resources`；`notice` / `identity` / `safety` / `people` / `actions` 是核心契约或单义段，不开放挂载；不能挂平台锚点（`mechanics`/`style`）、`persona` 或别的插件；不能改变核心子节点之间的顺序。未解析的 `parent` → 回落插件区 + 控制台 `layout` 警告，节点保留。
+- **可选挂载（append）**：插件顶层节点可以 `parent: '<核心锚点 id>'`，挂到框架锚点的子树里（如 `parent:'situation'`）；位置在该锚点自有子节点之后，按 `pluginId`、`id` 排序。只开放内容段 `situation` / `snapshot` / `resources`；`notice` / `identity` / `safety` / `actions` 是核心契约或单义段，不开放挂载；不能挂平台锚点（`mechanics`/`style`）、`persona` 或别的插件；不能改变核心子节点之间的顺序。未解析的 `parent` → 回落插件区 + 控制台 `layout` 警告，节点保留。
 - **多平台命名空间**：平台来源注册为 `platform:<id>`，一次装配只投影当前会话的那一个平台；平台内 `id` 局部唯一，标签按**投影**检查唯一性，不按全局并集。两个平台都写 `mechanics` 不冲突，因为同一时刻只出现一个；正文标签相同（都是 `<mechanics>`），因为对模型是同一个位置。
 - 深度上限 3（根不计）：`mechanics.platform-shape` 是 2；插件顶层是 1，最多再带两层子节点。超过注册报错。
 
@@ -292,7 +293,7 @@ delivery: {
 2. **取树**：核心骨架 + 当前平台命名空间（`platform:<id>`）+ 全局插件节点 + 人格节点 + 配置覆盖（`enabled`）。
 3. **`when` 过滤**：档案不在集合 → 本轮不出；`reasons` 不匹配 → 本轮不出。
 4. **结构校验**：父存在且同 owner（合法 append 除外）、无环、深度 ≤3、`id` 与同父 `tag` 在投影内唯一、插件顶层未声明 `order`；冲突在加载期已经处理，装配阶段只剩断言。
-5. **渲染全文**：顶层按锚点序列（`notice → identity → persona → safety → mechanics → style → situation → people → snapshot → 插件区 → resources → actions`），同父按 `order`、同值按 `source`/`id`；`pull` 节点跳过正文、登记目录项；`channel=preset` 节点跳过渲染、交给执行体通道，但保留在注册树与控制台里并照常统计。
+5. **渲染全文**：顶层按锚点序列（`notice → identity → persona → safety → mechanics → style → situation → snapshot → 插件区 → resources → actions`），同父按 `order`、同值按 `source`/`id`；`pull` 节点跳过正文、登记目录项；`channel=preset` 节点跳过渲染、交给执行体通道，但保留在注册树与控制台里并照常统计。
 6. **投递决策**：空串 → `omit`；`fold=full` → `full`；`fold=auto` → 系统台账（`autoFold=false` 时强制 `full`，否则按指纹/`refreshWakes`/12 小时判定）；`fold=custom` → 调节点的 `deliver(ctx, text)`。`ref` 由系统替换成 `FOLD_TEXT`，不让生产者拼引用；`omit` 直接不投。
 7. **包装 + 输出**：按 `section` 递归拼 `<tag …>`，内联节点只拼正文；根为 `<bridge-context>`；同时产出 `report`（`full/ref/omit/pull/preset/off/timing/error/conflict` + 字数 + 总量）。
 8. **记账**：投递成功后才提交——系统对 `auto` 节点 `markRendered`，`custom` 节点调 `afterDeliver`；随后比较 `totalWarn`，超了写告警。异常时什么已读都不提交。
@@ -303,9 +304,9 @@ delivery: {
 
 ## 4. 节点目录
 
-### 4.1 核心：26 个块 → 28 个节点
+### 4.1 核心：26 个块 → 27 个节点
 
-核心来源只注册自己的节点；`mechanics`/`style` 不再由核心声明（它们是平台自己的东西，见 §5）。两处节点拆分：`core-actions` 拆成 `actions`（节，只产出 `mode`）与 `actions.list`（清单正文）；`core-stickers` 拆成稳定部分 `resources.stickers`（`fold:auto`）与实时提醒 `resources.sticker-hint`（`fold:full`），这样折叠只作用于稳定段，实时提醒不被陪绑。`core-persona` 是纯配置块、不产节点（人格由 preset 注册 `persona`）；`notice.scheduling`、`snapshot.messages`、`snapshot.media` 三处手推部件也在这里归位。**`<memory>` 组取消**：`core-people` 升为顶层 `people`，插件记忆行各自进插件区；不再保留只剩一个孩子的记忆容器。结果就是下表 28 个 P0 核心节点（另有一行 P1 的 `catalog`）。
+核心来源只注册自己的节点；`mechanics`/`style` 不再由核心声明（它们是平台自己的东西，见 §5）。两处节点拆分：`core-actions` 拆成 `actions`（节，只产出 `mode`）与 `actions.list`（清单正文）；`core-stickers` 拆成稳定部分 `resources.stickers`（`fold:auto`）与实时提醒 `resources.sticker-hint`（`fold:full`），这样折叠只作用于稳定段，实时提醒不被陪绑。`core-persona` 是纯配置块、不产节点（人格由 preset 注册 `persona`）；`notice.scheduling`、`snapshot.messages`、`snapshot.media` 三处手推部件也在这里归位。**`<memory>` 组取消**：`people` 由 people 插件在插件区注册，核心不再注册人物节点；插件记忆行各自进插件区；不再保留只剩一个孩子的记忆容器。结果就是下表 27 个 P0 核心节点（另有一行 P1 的 `catalog`）。
 
 | 现 id | 现 tag | 现 priority | 新路径 | 新 tag | 备注 |
 | --- | --- | --- | --- | --- | --- |
@@ -326,7 +327,6 @@ delivery: {
 | `core-wake-info` | situation | 200 | `situation.wake` | `wake` | 内联 |
 | `core-participation` | situation | 230 | `situation.participation` | `participation` | 内联 |
 | `core-sticker-nudge` | situation | 240 | `situation.sticker-nudge` | `sticker-nudge` | 内联；wake+continuity |
-| `core-people` | memory | 220 | `people` | `people` | 顶层叶；随记忆组取消升为顶层 |
 | `core-skills` | resources | 160 | `resources.skills` | `skills` | 内联 |
 | `core-stickers`（稳定） | resources | 170 | `resources.stickers` | `stickers` | 内联；wake+continuity；`fold:auto` |
 | `core-stickers`（实时） | resources | 171 | `resources.sticker-hint` | `sticker-hint` | 内联；wake+continuity；`fold:full` |
@@ -339,13 +339,13 @@ delivery: {
 | `core-outbox` | actions | 150 | `actions.outbox` | `outbox` | 内联 |
 | `core-now` | situation | 100 | `situation.now` | `now` | 内联；仅 context 档案 |
 
-顶层**位次**（不是数字）：`notice → identity → persona → safety → mechanics（平台）→ style（平台）→ situation → people → snapshot → 插件区 → resources → actions`。
+顶层**位次**（不是数字）：`notice → identity → persona → safety → mechanics（平台）→ style（平台）→ situation → snapshot → 插件区 → resources → actions`。
 
 表内 `现 priority` 只做新旧对照；目标 `order` 与旧值一致（事件类节点保持 10/20/30/100/110 的稀疏序列），不重新编号。
 
-`actions` 是唯一显式注册的组节点（它需要 `sectionAttrs` 产出 `mode`）；`notice` / `identity` / `situation` / `snapshot` / `resources` 五个组由注册表按路径自动建立，不单独注册。`memory` 组取消后，`people` 与插件记忆行都是顶层节点，不再有「记忆容器」这一层。
+`actions` 是唯一显式注册的组节点（它需要 `sectionAttrs` 产出 `mode`）；`notice` / `identity` / `situation` / `snapshot` / `resources` 五个组由注册表按路径自动建立，不单独注册。`memory` 组取消后，`people` 由 people 插件注册为插件区顶层节点，插件记忆行也都是顶层节点，不再有「记忆容器」这一层。
 
-`snapshot` 放在 `people` 之后、插件区之前：`people` 是长期材料，`snapshot` 是本轮材料；插件区（记忆类插件）在材料之后、能力之前；能力带只留 `resources` / `actions`。这个位次是锚点常量，不接受节点自选。
+`snapshot` 放在 `situation` 之后、插件区之前：情境是本轮判断，快照是本轮材料；插件区在材料之后、能力之前；能力带只留 `resources` / `actions`。这个位次是锚点常量，不接受节点自选。
 
 拆节点后直接解决的四个老问题：每个节点能单独开关；`attrs` 不再串台；稳定段可以自动折叠、实时提醒保持全文，不再「要么整块折叠、要么整块全文」；开关粒度与语义一致（关「表情包」不再连带关提醒）。
 
@@ -372,11 +372,10 @@ delivery: {
 | 5 | `mechanics` | 平台机制说明（平台资产） | 平台习惯，按平台投影 |
 | 6 | `style` | 平台语感（平台资产） | 同上 |
 | 7 | `situation` | 积极性、状态、唤醒、表情提醒、时间 | 本轮才成立的事实 |
-| 8 | `people` | 在场人物（核心记忆） | 长期材料；不再是组，直接顶层 |
-| 9 | `snapshot` | 消息快照、媒体 | 本轮材料 |
-| 10 | 插件区 | 插件顶层节点（记忆类、工具类） | 材料之后、能力之前；按 `pluginId`，不设上限 |
-| 11 | `resources` | 技能、表情资源、pull 目录 | 最后读「这轮有什么可用」 |
-| 12 | `actions` | 动作清单、回合、发件箱 | 以「能做什么」收尾 |
+| 8 | `snapshot` | 消息快照、媒体 | 本轮材料 |
+| 9 | 插件区 | 插件顶层节点（人物、记忆、工具） | 材料之后、能力之前；按 `pluginId`，不设上限 |
+| 10 | `resources` | 技能、表情资源、pull 目录 | 最后读「这轮有什么可用」 |
+| 11 | `actions` | 动作清单、回合、发件箱 | 以「能做什么」收尾 |
 
 锚点表就是读序本身：**事件 → 指令 → 平台 → 情境 → 材料 → 能力**。一条硬规则：顶层位置只由锚点决定，任何节点（包括框架自己）都不通过数字插队；插件要么进插件区，要么挂到锚点内部（append），没有第三种。
 
@@ -471,7 +470,7 @@ ctx.prompt.register({
 - **投递策略也是注册期校验的一部分**：`fold` 越界、`custom` 缺 `deliver`、非 `custom` 却带 `deliver`/`afterDeliver` → 该插件整棵子树不加载并报错（插件错误隔离，不影响核心与其他插件）。
 
 - **插件顶层节点一律进插件区**（`snapshot` 之后、`resources` 之前），按 `pluginId` 字典序；插件不声明、也不接受 `order`。区内可用 `after` 声明排在另一插件之后；断链/成环回落 `pluginId` 序并告警。不设数量上限，永不因「位置排不下」丢节点。
-- **可选挂载**：`parent` 只能指向内容锚点 `situation` / `snapshot` / `resources`；挂载发生在锚点自有子节点之后，按 `pluginId`、`id` 排序。不能挂 `notice`/`identity`/`safety`/`people`/`actions`、平台锚点（`mechanics`/`style`）、`persona` 或别的插件；不能改核心子节点之间的顺序。未解析的 `parent` → 回落插件区 + `layout` 警告。
+- **可选挂载**：`parent` 只能指向内容锚点 `situation` / `snapshot` / `resources`；挂载发生在锚点自有子节点之后，按 `pluginId`、`id` 排序。不能挂 `notice`/`identity`/`safety`/`actions`、平台锚点（`mechanics`/`style`）、`persona` 或别的插件；不能改核心子节点之间的顺序。未解析的 `parent` → 回落插件区 + `layout` 警告。
 - 插件可以注册顶层节点，也可以在**自己的**节点下建子树；子节点的 `order` 缺省 1000，同值按 `id`，不需要人工协调。
 - 约束与核心完全一样：`id` 唯一、父存在且同 owner（合法挂载除外）、深度 ≤3、`source` 由内核填。`tag` 由 `id` 末段派生；顶层 `tag` 不得与保留名冲突，也不得与已投影的顶层标签重复。
 - 卸载插件 = 摘掉它注册的整棵子树 + 配置里这些 `id` 的行（`enabled` 行随节点消失，允许残留，启动时忽略并清理）。
@@ -616,7 +615,7 @@ GET  /api/prompt/preview?key=…&profile=…
 范围：
 
 - 节点注册表（`prompt-nodes.mjs`）+ 建树/校验（`prompt-tree.mjs`）+ 一次装配（`prompt-assemble.mjs`），所有权封闭；
-- P0：33 个 P0 节点（核心 28，含显式注册的 `actions` 节；另有人格 1、平台 2、插件 2）+ 5 个自动组节点 = 38 个树行，加根 39；P1 再加 `catalog` 与平台节节点，行数另算。`notice.scheduling` 与 `snapshot.messages` / `snapshot.media` 三处手推已计入核心；
+- P0：33 个 P0 节点（核心 27，含显式注册的 `actions` 节；另有人格 1、平台 2、插件 3）+ 5 个自动组节点 = 38 个树行，加根 39；P1 再加 `catalog` 与平台节节点，行数另算。`notice.scheduling` 与 `snapshot.messages` / `snapshot.media` 三处手推已计入核心；
 - 顶层锚点序列 + 插件区；`section` 三规则；`when` 合并（删 `timing`）；
 - 删节点级上限与总量裁剪（`fit`/`perBlockDefault`/`total` 裁剪），只留 `totalWarn` 告警；
 - **统一投递**：`fold: auto|full|custom`；`auto` 走系统台账（键改为节点 `id`）；`custom` 提供 `deliver` / `afterDeliver`；全局 `autoFold` 与 `refreshWakes`；表情包拆 `resources.stickers`（auto）/ `resources.sticker-hint`（full）；人格刷新改 `custom`；
@@ -624,7 +623,7 @@ GET  /api/prompt/preview?key=…&profile=…
 - `config.json` 同批改键；旧键（含 `promptDelivery`、`limits.promptBlocks`）启动报错；按块台账改节点 `id`；
 - 人格从合成行改为 `persona` 节点（preset 通道，正文不出现）；
 - 平台 `mechanics`/`style` 顶层归 `platform:<id>`（节仍在正文里，`fold:auto`）；
-- 内置与外部插件改为顶层：`memory-notes` / `slang` / `soulkit`（插件区）；`memory` 组取消，`people` 升顶层。
+- 内置与外部插件改为顶层：`memory-notes` / `slang` / `soulkit`（插件区）；`memory` 组取消，`people` 由 people 插件注册到插件区。
 
 不做：平台节节点化（P1）、pull 目录与 `delivery.mode`（P1）、控制台树形页（P1）、结构 lint 与批量启停（P2）。
 
@@ -632,7 +631,7 @@ GET  /api/prompt/preview?key=…&profile=…
 
 - `node scripts/test-prompt-*.mjs` 全绿；`test-core-prompt-blocks.mjs`、`test-platform-prompt.mjs`、`test-manifest-prompt.mjs`、`test-agent-token-guard.mjs` 全绿；
 - `node scripts/verify.mjs` 与 `node scripts/verify-adaptation.mjs` 全绿；
-- **原有 golden 仍逐字节相同**：`scripts/fixtures/wake-prompt-golden.json`（2,880 字）不含 `<memory>` / `<people>` 与插件内容，P0 后正文不变。`people` 升顶层、去掉 `<memory>` 包裹的输出另建 fixture（有在场人物 + 三个插件启用），逐段核对，差异只允许「`<memory>` 包裹消失、`people` 位次 8、插件行移到插件区」。表情包拆分在稳定段/实时段都为空时不产生正文差异，非空时按段核对；
+- **原有 golden 仍逐字节相同**：`scripts/fixtures/wake-prompt-golden.json`（2,880 字）不含 `<memory>` / `<people>` 与插件内容，P0 后正文不变。`people` 由插件注册到插件区的输出另建 fixture（有在场人物 + 三个插件启用），逐段核对，差异只允许「`<memory>` 包裹消失、`people` 进插件区、插件行按 `pluginId` 排序」。表情包拆分在稳定段/实时段都为空时不产生正文差异，非空时按段核对；
 - **折叠行为与今天一致**：`mechanics` / `style` / `resources.stickers` 在指纹不变、未到强刷窗口时出引用；正文变化、达到 `refreshWakes`、超过 12 小时或台账失效时出全文；`autoFold=false` 只把这些 `auto` 节点转全文，`notice.persona-refresh` 仍按版本判定（未变化时 `omit`，不被强制成每轮全文）；`prompt.refreshWakes` 改小后下一次即生效；
 - **表情包拆分不改变正文**：稳定段与实时提醒仍按原顺序、原空行连接；关 `resources.stickers` 不影响 `sticker-hint`，关 `sticker-hint` 不影响稳定段；
 - 新 fixture 覆盖三处归位：有快照 + 媒体 + 调度交代的会话，逐段人工比对，差异只允许「节点顺序按锚点/`order` 归位」；
@@ -745,7 +744,7 @@ GET  /api/prompt/preview?key=…&profile=…
 | 顶层数字 `order`（10–99） | **固定锚点序列** | 有限值域装不下无限插件；撞车只能丢内容（§2.3、§4.3） |
 | 插件默认 `order=95`，可自选 | **插件区，按 `pluginId`，不声明 order** | 同上；插件永远有位置，不需要人工规范数值（§7） |
 | 折叠下沉到 P2、按块资产名记台账 | **P0 统一投递模型**：`auto/full/custom` + 系统台账（键=节点 `id`）+ `autoFold`/`refreshWakes`；人格仍走 `role-refresh` 自定义判定 | 折叠是平台职责，应与其他投递同层；表情包拆稳定/实时才能只折稳定段（§2.5、§4.1） |
-| `<memory>` 组包裹 `people` 与插件记忆 | **取消 memory 组**：`people` 升顶层，插件记忆行进插件区 | 容器只剩一个孩子时没有结构收益；移除后 people 与插件并列，少一层嵌套、少一个标签（§4.1、§7） |
+| `<memory>` 组包裹 `people` 与插件记忆 | **取消 memory 组**：`people` 由插件注册到插件区，插件记忆行进插件区 | 容器只剩一个孩子时没有结构收益；移除后 people 与插件并列，少一层嵌套、少一个标签（§4.1、§7） |
 
 ### 13.3 待拍板项（2026-12-08 已按推荐拍板）
 
@@ -775,7 +774,7 @@ GET  /api/prompt/preview?key=…&profile=…
 
 这棵树是 P0 后代码里**应该存在的全部节点**，不是示意。缩进即父子；`·` 后只写偏离默认的标记（回合=唤醒、`channel=context`、`mode=inject`、`fold=auto|custom`）。`[节]` = 出标签；未标注 = 内联。位次由顶层锚点决定，不进正文；插件区不是节点，不产生标签。
 
-树里 5 个自动组节点（`notice` / `identity` / `situation` / `snapshot` / `resources`）由注册表按路径自动建立；`actions` 是显式注册的组节点，计入核心 28。P0 一共 33 个 P0 节点（核心 28 + 人格 1 + 平台 2 + 插件 2），加 5 个自动组 = 38 行，再加根 39；下图把 P1 才注册的 `catalog` 也画了出来。
+树里 5 个自动组节点（`notice` / `identity` / `situation` / `snapshot` / `resources`）由注册表按路径自动建立；`actions` 是显式注册的组节点，计入核心 27。P0 一共 33 个 P0 节点（核心 27 + 人格 1 + 平台 2 + 插件 3），加 5 个自动组 = 38 行，再加根 39；下图把 P1 才注册的 `catalog` 也画了出来。
 
 ```
 <bridge-context>                          根（固定标签，不可关）
@@ -803,37 +802,37 @@ GET  /api/prompt/preview?key=…&profile=…
 │  ├─ wake                     内联        200
 │  ├─ participation            内联        230
 │  └─ sticker-nudge            内联        唤醒+续接 · 240
-├─ <people>                     [节]       核心 · 8 · 顶层叶（原 memory 组取消）
-├─ <snapshot>                   [节]       核心 · 9
+├─ <snapshot>                   [节]       核心 · 8
 │  ├─ messages                 内联        900
 │  └─ media                    内联        1000
-├─ ┈ 插件区 ┈                              10 · 按 pluginId，无上限
+├─ ┈ 插件区 ┈                              9 · 按 pluginId，无上限
+│  ├─ <people>                  [节]       插件 people
 │  ├─ <memory-notes>            [节]       插件 memory
 │  ├─ <slang>                   [节]       插件 slang
 │  └─ <soulkit>                 [节]       插件 soulkit
-├─ <resources>                  [节]       核心 · 11
+├─ <resources>                  [节]       核心 · 10
 │  ├─ skills                   内联        160
 │  ├─ stickers                 内联        唤醒+续接 · 170 · fold:auto
 │  ├─ sticker-hint             内联        唤醒+续接 · 171 · fold:full
 │  └─ catalog                  内联        P1 · pull 目录 · 180
-└─ <actions>                    [节]       核心 · 12 · 属性 mode
+└─ <actions>                    [节]       核心 · 11 · 属性 mode
    ├─ turn                     内联        90
    ├─ list                     内联        95
    └─ outbox                   内联        150
 ```
 
-读这棵树要带上的四条（编号 `1–12` 是顶层位次，不是 `order` 值；节点后的数字才是同父 `order`）：
+读这棵树要带上的四条（编号 `1–11` 是顶层位次，不是 `order` 值；节点后的数字才是同父 `order`）：
 
-1. **12 个顶层位次** = 11 个框架节点（`notice` → `actions`，含 `persona`）+ 插件区；其中 10 个框架节点出标签（`persona` 走执行体预设、不出标签），插件区节点各出标签（当前 3 个）。
+1. **11 个顶层位次** = 10 个框架节点（`notice` → `actions`，含 `persona`）+ 插件区；其中 9 个框架节点出标签（`persona` 走执行体预设、不出标签），插件区节点各出标签（当前 4 个）。
 2. **`core-persona-refresh` 归 `notice`**：它是「人格卡更新了」的通知，不是卡本身；顶层 `persona` 只代表卡。
-3. **`<people>` 是顶层叶**，不再有 `<memory>` 组；插件要贴近某段内容，只能进插件区（snapshot 之后）或挂到 `situation` / `snapshot` / `resources`（append）；`people` 不承载插件——它只放在场人物。
+3. **`<people>` 是插件区顶层节点**，不是核心节点，也没有 `<memory>` 组；插件要贴近某段内容，只能进插件区（snapshot 之后）或挂到 `situation` / `snapshot` / `resources`（append）。
 4. **P1 的树会多一层**：`mechanics`/`style` 下出现 `platform-shape` 等节节点（`section:true`），`resources` 下出现 `catalog`；P0 这些位置还是正文/未产出（`catalog` 节点 P1 才注册）。
 
 ---
 
 ## 附录 B：真实会话的渲染树（P0 验收基线）
 
-样本是仓库的逐字节基线 `scripts/fixtures/wake-prompt-golden.json`（会话 `qq:group:1047096216`，原因 `bootstrap`，2,880 字）。同一段正文（正文省略为 `…`）在 P0 模型下的树：
+样本是仓库的逐字节基线 `scripts/fixtures/wake-prompt-golden.json`（会话 `qq:group:1000000007`，原因 `bootstrap`，2,880 字）。同一段正文（正文省略为 `…`）在 P0 模型下的树：
 
 ```
 <bridge-context>

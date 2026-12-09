@@ -254,7 +254,7 @@ export function oneBotToUnified(raw) {
   const senderId = String(raw?.sender?.user_id ?? raw?.user_id ?? '').trim();
   const selfId = idText(raw?.self_id);
   const seq = idText(raw?.message_seq);
-  // 三个名字各有用处：name 是「该叫这个人什么」，card 与 nickname 进人物库。
+  // 三个名字各有用处：name 是「该叫这个人什么」，card 与 nickname 进人物插件。
   const card = String(raw?.sender?.card ?? '').trim();
   const nickname = String(raw?.sender?.nickname ?? '').trim();
   const role = String(raw?.sender?.role ?? '').trim().toLowerCase();

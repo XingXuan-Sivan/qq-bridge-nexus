@@ -19,7 +19,7 @@
 //   config/   账号、OneBot 实例配置（onebot_<QQ号>.json）、runtime.json、WebUI 密码与证书
 //   data/     按 QQ 号分的运行数据
 //   logs/     日志（迁移时可选）
-// AI 的记忆、人物库、会话在桥接的 state/ 与 DSH 的 .dsh 里，聊天记录在 QQ 客户端里 —— 都与 SnowLuma 版本无关。
+// AI 的记忆、人物资料、会话在桥接的 state/ 与 DSH 的 .dsh 里，聊天记录在 QQ 客户端里 —— 都与 SnowLuma 版本无关。
 
 import fs from 'node:fs';
 import path from 'node:path';

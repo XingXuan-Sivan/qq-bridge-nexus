@@ -6,16 +6,16 @@ import { PROMPT_ANCHORS } from '../src/runtime/prompt-vocab.mjs';
 
 const byId = new Map(CORE_NODES.map((node) => [node.id, node]));
 
-test('核心目录：28 个节点、id 唯一、无 core- 旧 id', () => {
-  assert.equal(CORE_NODES.length, 28);
-  assert.equal(new Set(CORE_NODE_IDS).size, 28);
+test('核心目录：27 个节点、id 唯一、无 core- 旧 id', () => {
+  assert.equal(CORE_NODES.length, 27);
+  assert.equal(new Set(CORE_NODE_IDS).size, 27);
   assert.equal(CORE_NODES.some((node) => node.id.startsWith('core-')), false);
 });
 
 test('核心目录：父节点存在且不跨来源；顶层只占锚点名或 people/actions', () => {
   for (const node of CORE_NODES) {
     if (node.parent === null) {
-      assert.ok(PROMPT_ANCHORS.includes(node.id) || node.id === 'people' || node.id === 'actions', node.id);
+      assert.ok(PROMPT_ANCHORS.includes(node.id) || node.id === 'actions', node.id);
       continue;
     }
     assert.ok(byId.has(node.parent) || PROMPT_ANCHORS.includes(node.parent), `${node.id} 的父 ${node.parent}`);
@@ -62,7 +62,6 @@ test('核心目录：快照/表情包/人格三处拆分与投递策略', () => 
   assert.equal(byId.get('notice.persona-refresh').fold, 'custom');
   assert.equal(byId.get('snapshot.messages').order, 900);
   assert.equal(byId.get('snapshot.media').order, 1000);
-  assert.equal(byId.get('people').parent, null);
   assert.equal(byId.get('persona'), undefined);
 });
 

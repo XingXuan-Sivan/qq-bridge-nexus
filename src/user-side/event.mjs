@@ -69,7 +69,7 @@ export const SENDER_ROLES = Object.freeze(['owner', 'admin', 'member']);
  * 消息发送者：`{ id, name }` 之外再带群名片、昵称与角色。
  *
  * `name` 是适配器挑好的「该叫这个人什么」；`card` / `nickname` 各自保留，因为
- * 人物库要分别记两项（群名片会改，昵称不会），而下游既有逻辑用的是两者之一。
+ * 平台身份要分别记两项（群名片会改，昵称不会），而下游既有逻辑用的是两者之一。
  */
 function senderOf(value, errors) {
   const base = personOf(value, 'sender', errors);

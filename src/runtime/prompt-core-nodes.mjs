@@ -31,9 +31,6 @@ export const CORE_NODES = Object.freeze([
   { id: 'situation.participation', parent: 'situation', order: 230, label: '在场', profiles: ['wake'], fold: 'full' },
   { id: 'situation.sticker-nudge', parent: 'situation', order: 240, label: '表情包提醒', profiles: ['wake', 'continuity'], fold: 'full' },
 
-  // —— <people>（原 <memory> 唯一孩子，升顶层）——
-  { id: 'people', parent: null, order: 100, label: '在场人物', profiles: ['wake'], fold: 'full' },
-
   // —— <snapshot> ——
   { id: 'snapshot.messages', parent: 'snapshot', order: 900, label: '消息快照', profiles: ['wake'], fold: 'full' },
   { id: 'snapshot.media', parent: 'snapshot', order: 1000, label: '媒体', profiles: ['wake'], fold: 'full' },

@@ -8,7 +8,7 @@ function makeRegistry() {
 }
 
 function registerCoreNodes(registry) {
-  const anchors = ['notice', 'identity', 'safety', 'mechanics', 'style', 'situation', 'people', 'snapshot', 'resources', 'actions'];
+  const anchors = ['notice', 'identity', 'safety', 'mechanics', 'style', 'situation', 'snapshot', 'resources', 'actions'];
   for (const id of anchors) registry.register({ id, render: () => `body-${id}` }, 'core');
   registry.register({ id: 'persona', delivery: { channel: 'preset', mode: 'inject', fold: 'full' } }, 'core');
   registry.register({ id: 'notice.scheduling', parent: 'notice', order: 10, render: () => 'scheduling' }, 'core');
@@ -27,7 +27,7 @@ test('顶层按锚点序，插件区在 snapshot 与 resources 之间', () => {
   const tree = buildPromptTree({ nodes: registry.list(), profiles: ['wake'] });
   const ids = tree.roots.map((node) => node.id);
   assert.deepEqual(ids, [
-    'notice', 'identity', 'persona', 'safety', 'mechanics', 'style', 'situation', 'people', 'snapshot',
+    'notice', 'identity', 'persona', 'safety', 'mechanics', 'style', 'situation', 'snapshot',
     'memory-notes', 'soulkit', 'resources', 'actions',
   ]);
   assert.equal(tree.byId.get('memory-notes').source, 'plugin:memory');

@@ -199,6 +199,7 @@ import { planDispatch } from './scheduling/dispatcher.mjs';
 // 0.2.0：社交模型的容器词汇统一叫「会话」（conversation）；入站协议字段 `group_id`、会话 key 的
 // `<平台>:<类型>:<id>` 段、关系状态值 member/left 属协议/文法面，保持不变。
 import { createBridgeExtensions, redactCredentials, memberEventFromNotice, processMemberEvent, checkCrossConversation, queryPresence, queryActivity, permissionCommandSucceeded, createReconnectWatchdog, describeAgentError, agentErrorUserText, isConfigError, ownerRelayConfig, validateOwnerRelay, createOwnerRelayLimiter, createOwnerRelayStore, ownerRelayPromptBlock, ownerRelayResultText, ownerRelayNoticeText, validateOwnerConversationAccess, peekView } from './bridge-extensions.js';
+import { platformEventOfNotice } from './platforms/events.mjs';
 // 插件内核：只提供四个稳定钩子与人格 provider 注册表，具体能力全部在 plugins/<id>/（docs/spec/PLUGIN_KERNEL.md）。
 import { createPluginKernel } from './plugins/kernel.mjs';
 import { createMarket } from './plugins/market.mjs';
@@ -2634,6 +2635,53 @@ let mediaSweepTimer = null;
     return String(vars.platform || platformProfileOf(id)?.label || '当前平台').trim();
   }
 
+  // 插件宿主的只读平台视图：当前启用的用户平台 id；插件自己守 platforms 清单。
+  function pluginPlatformIds() {
+    const ids = userInstances(cfg.platforms).filter((item) => item.enabled).map((item) => item.id);
+    return [...new Set(ids.length ? ids : [activeUserPlatformId()])];
+  }
+
+  // 插件名录：只认群会话；失败返回空数组，错误留在桥接日志，不打断插件。
+  async function pluginMembersList(sessionKey) {
+    const parsed = parseKey(String(sessionKey ?? ''));
+    if (!parsed || parsed.shape !== 'group') return [];
+    try {
+      const { members } = await callPrimitive('member.list', {
+        conversation: { type: parsed.type, id: parsed.id },
+      });
+      return (members ?? []).map((member) => ({
+        id: String(member.id ?? ''),
+        displayName: String(member.card || member.nickname || member.id || ''),
+        card: String(member.card ?? ''),
+        role: String(member.role ?? 'member'),
+      })).filter((member) => member.id);
+    } catch (error) {
+      log(`⚠️ 插件读取成员名录失败（${parsed.key}）：${error?.message ?? error}`);
+      return [];
+    }
+  }
+
+  const pluginWakeCoalesce = new Map();
+  async function pluginWakeRequest(request = {}) {
+    const sessionKey = String(request.sessionKey ?? '').trim();
+    const reason = String(request.reason ?? '').trim();
+    const text = String(request.text ?? '');
+    if (!parseKey(sessionKey) || !sessions.has(sessionKey)) return { ok: false, coalesced: false, error: 'unknown_session' };
+    if (!reason || reason.length > 80) return { ok: false, coalesced: false, error: 'invalid_reason' };
+    if (text.length > 500) return { ok: false, coalesced: false, error: 'text_too_long' };
+    const slot = `${sessionKey}\u0000${reason}`;
+    const now = Date.now();
+    if (now - Number(pluginWakeCoalesce.get(slot) ?? 0) < 30_000) return { ok: true, coalesced: true };
+    pluginWakeCoalesce.set(slot, now);
+    try {
+      scheduleWakeV2(sessionKey, reason);
+      return { ok: true, coalesced: false };
+    } catch (error) {
+      log(`⚠️ 插件请求唤醒失败（${sessionKey} / ${reason}）：${error?.message ?? error}`);
+      return { ok: false, coalesced: false, error: 'schedule_failed' };
+    }
+  }
+
   try {
     plugins = await createPluginKernel({
       rootDir: path.join(ROOT, 'plugins'),
@@ -2654,6 +2702,9 @@ let mediaSweepTimer = null;
         // 插件出站只给中立段；准入、段校验、降级、onOutbound 都在 sendAction 里。
         sendMessage: (key, segments, opts) => sendPluginMessage(key, segments, opts),
         hasSession: (key) => sessions.has(key),
+        listMembers: (key) => pluginMembersList(key),
+        requestWake: (request) => pluginWakeRequest(request),
+        platforms: () => pluginPlatformIds(),
         fetch: globalThis.fetch,
         // 插件内核的 Agent 能力：内部会话开在桥接自己的工作区，不外发、不映射 QQ。
         askAgent: (request) => askPluginAgent(request),
@@ -15382,6 +15433,7 @@ function pluginSessionKey(entry) {
       stickerStableText: stickerStableRenderedV2(key, blockPlan?.sticker),
       stickerLiveText: stickerLiveTextV2(key),
       peopleText: ext.peopleBlockFor(key, presentIds),
+      participants: [...new Set(presentIds.map((id) => String(id)).filter(Boolean))],
       participationText: formatParticipationV2(st),
       statusText: statusLine(statusBits.join('；')),
       wakeText: wakeLine(wcTime, wcTriggers.length ? wcTriggers.join('/') : ''),
@@ -15440,7 +15492,7 @@ function pluginSessionKey(entry) {
     });
     return assemblePrompt({
       tree,
-      ctx,
+      ctx: { ...ctx, participants: Array.isArray(ctx?.participants) ? ctx.participants : [] },
       config: {
         totalWarn: cfg.prompt?.totalWarn ?? PROMPT_TOTAL_WARN_CHARS,
         autoFold: cfg.prompt?.autoFold ?? true,
@@ -16606,6 +16658,7 @@ function pluginSessionKey(entry) {
           key,
           kind,
           userId: senderId,
+          sender: event?.sender ?? null,
           groupId: kind === 'group' ? String(id) : null,
           text: plainContent,
           textContent,
@@ -17438,8 +17491,20 @@ function pluginSessionKey(entry) {
       },
       // 唤醒：通知类事件按类型落到对应的业务动作；消息带着统一事件进正文处理。
       // 地址随 payload 一起下去，handleIncoming 用它开地址上下文。
-      deliver({ event, address }) {
-        if (event.kind === 'notice') return handleNoticeEvent(event);
+      async deliver({ event, address }) {
+        if (event.kind === 'notice') {
+          const conversation = event.conversation ?? address?.conversation ?? {};
+          const platform = String(event.platform ?? address?.platform ?? '');
+          let sessionKey = '';
+          try {
+            sessionKey = platform && conversation.type && conversation.id != null
+              ? formatKey(platform, conversation.type, conversation.id, event.account ?? address?.account ?? '')
+              : '';
+          } catch {}
+          const platformEvent = platformEventOfNotice(event, { platform, sessionKey });
+          if (platformEvent) await plugins?.notify?.('onPlatformEvent', { event: platformEvent });
+          return handleNoticeEvent(event);
+        }
         return handleIncoming(address.conversation.type, address.conversation.id, event, cfg, { address });
       },
       // 请求类事件：不是「哪个会话里说了什么」，而是「有人要求一件要人点头的事」。

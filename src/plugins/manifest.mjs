@@ -10,13 +10,16 @@ import { VERSION_RE, parseRange } from './version.mjs';
 
 export const API_VERSION = 3;
 
-// 权限名一律 <域>:<动作>；代码里只认这 15 个字符串，没有别名表。
+// 权限名一律 <域>:<动作>；代码里只认这些字符串，没有别名表。
 export const KNOWN_PERMISSIONS = Object.freeze([
   'state:store',
   'http:request',
   'message:send',
   'command:register',
   'inbound:filter',
+  'events:observe',
+  'member:read',
+  'wake:request',
   'prompt:provide',
   'persona:provide',
   'task:provide',
@@ -31,7 +34,7 @@ export const KNOWN_PERMISSIONS = Object.freeze([
 // 钩子只做「通知与改造」；往提示词里加内容一律走 prompt 段（块 / 修饰 / 覆盖），
 // 因为只有那三样能被单独关掉、单独限额、随卸载撤销。`onBeforeWake` 只该返回加工后的
 // 记忆文本（插件自己的检索、缓存、超时都在里面），不改变块的结构。
-export const KNOWN_HOOKS = Object.freeze(['onInbound', 'onBeforeWake', 'onReplyDecorate', 'onAfterSend', 'onOutbound', 'onShutdown']);
+export const KNOWN_HOOKS = Object.freeze(['onInbound', 'onPlatformEvent', 'onBeforeWake', 'onReplyDecorate', 'onAfterSend', 'onOutbound', 'onShutdown']);
 
 // 插件的提示词声明能写多少字。上限是「一块」的量级，不是整份提示词。
 export const PROMPT_BLOCK_MAX_CHARS_LIMIT = 20000;
@@ -377,6 +380,9 @@ export function validateManifest(raw, dirName, dir) {
   } else {
     for (const hook of hooks) {
       if (!KNOWN_HOOKS.includes(hook)) fail(`未知钩子：${hook}`);
+    }
+    if (hooks.includes('onPlatformEvent') && !permissions.includes('events:observe')) {
+      fail('声明了 onPlatformEvent 钩子，但没有申请 events:observe 权限');
     }
   }
 

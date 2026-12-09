@@ -146,6 +146,7 @@ const tests = [
   'test-pace.mjs',
   // 新平台开箱即用：只有基本信息的档案也能推出 preset 与开口方式，调度键写错不崩。
   'test-platform-minimal.mjs',
+  'test-platform-events.mjs',
   // 平台详情两页：触发面（存在 scheduling 段）挂在行为页、按能力/事件门控；两包值一起校验一起写。
   'test-platform-pages.mjs',
   // v1 校准：老形态的数值与形状（15–30 分钟一段、10–30 秒回看、15% 跳过、forward 直发）。

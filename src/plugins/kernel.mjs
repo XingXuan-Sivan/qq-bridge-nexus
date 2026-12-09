@@ -637,6 +637,9 @@ export async function createPluginKernel({ rootDir, builtinRoot = null, stateDir
         sendToQQ: deps.sendToQQ,
         sendMessage: deps.sendMessage,
         hasSession: deps.hasSession,
+        listMembers: deps.listMembers,
+        requestWake: deps.requestWake,
+        platforms: deps.platforms,
         fetch: deps.fetch,
         now: deps.now,
         random: deps.random,
@@ -1157,8 +1160,8 @@ export async function createPluginKernel({ rootDir, builtinRoot = null, stateDir
 
   /** 观察型钩子：不等待、不向主链抛错。 */
   function notify(hookName, payload) {
-    if (!(hookIndex.get(hookName)?.length)) return;
-    void callHook(hookName, payload).catch(() => {});
+    if (!(hookIndex.get(hookName)?.length)) return undefined;
+    return callHook(hookName, payload).catch(() => {});
   }
 
   function personaResolve(key) {

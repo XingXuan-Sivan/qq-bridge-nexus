@@ -86,6 +86,39 @@ export function createHostApi({ id, version, permissions, config, stateDir, log,
     };
   }
 
+  if (granted.has('member:read')) {
+    // 名录只读：会话 key 由核心解释，插件拿不到平台 id 的解析规则。
+    ctx.members = {
+      list: async (sessionKey) => {
+        try {
+          return await deps.listMembers?.(String(sessionKey ?? '')) ?? [];
+        } catch {
+          return [];
+        }
+      },
+    };
+  }
+
+  if (granted.has('wake:request')) {
+    // 唤醒请求由核心校验、合并后交给调度器；插件不接触内部调度函数。
+    ctx.wake = {
+      request: async (request) => {
+        try {
+          return await deps.requestWake?.(request) ?? { ok: false, coalesced: false };
+        } catch {
+          return { ok: false, coalesced: false };
+        }
+      },
+    };
+  }
+
+  // 当前激活的用户平台 id；插件用 `platforms` 清单守卫自己的激活范围。
+  try {
+    ctx.platforms = Object.freeze([...(deps.platforms?.() ?? [])]);
+  } catch {
+    ctx.platforms = Object.freeze([]);
+  }
+
   if (granted.has('persona:provide')) {
     ctx.persona = {
       register: (provider) => deps.registerPersona(provider, id),

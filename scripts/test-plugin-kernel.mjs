@@ -19,6 +19,7 @@ import { normalizeConfig, defaultConfig } from '../src/plugins/config.mjs';
 import { createAuditLog } from '../src/plugins/audit.mjs';
 import { createPluginKernel, pluginIdFromPath } from '../src/plugins/kernel.mjs';
 import { createPromptRegistry } from '../src/runtime/prompt-nodes.mjs';
+import { createHostApi } from '../src/plugins/host-api.mjs';
 import { pluginGroupsOf, resetPluginGroups } from '../src/actions/registry.mjs';
 import { transportRegistry } from '../src/user-side/user-platform.mjs';
 import { getTransport, listTransports, resetTransports } from '../src/user-side/transport.mjs';
@@ -155,8 +156,52 @@ test('清单校验：id 必须等于目录名，权限与钩子必须在白名�
   const badHook = validateManifest(manifest({ hooks: ['onEverything'] }), 'demo', dir);
   assert.equal(badHook.ok, false);
 
+  const hookWithoutPermission = validateManifest(manifest({ hooks: ['onPlatformEvent'] }), 'demo', dir);
+  assert.equal(hookWithoutPermission.ok, false);
+  assert.match(hookWithoutPermission.errors.join('；'), /events:observe/);
+
+  const eventHook = validateManifest(manifest({
+    hooks: ['onPlatformEvent'],
+    permissions: ['state:store', 'events:observe'],
+  }), 'demo', dir);
+  assert.equal(eventHook.ok, true, eventHook.errors.join('；'));
+
   const badVersion = validateManifest(manifest({ version: '1.0' }), 'demo', dir);
   assert.equal(badVersion.ok, false);
+});
+
+test('宿主：成员、唤醒与平台上下文按权限暴露', async () => {
+  const calls = [];
+  const ctx = createHostApi({
+    id: 'demo',
+    version: '1.0.0',
+    permissions: ['member:read', 'wake:request'],
+    config: {},
+    stateDir: os.tmpdir(),
+    log: () => {},
+    deps: {
+      listMembers: async (key) => {
+        calls.push(['members', key]);
+        return [{ id: '10001', displayName: '星苒', card: '', role: 'member' }];
+      },
+      requestWake: async (request) => {
+        calls.push(['wake', request.reason]);
+        return { ok: true, coalesced: false };
+      },
+      platforms: () => ['qq'],
+    },
+  });
+  assert.deepEqual(ctx.platforms, ['qq']);
+  assert.deepEqual(await ctx.members.list('qq:group:1'), [{ id: '10001', displayName: '星苒', card: '', role: 'member' }]);
+  assert.deepEqual(await ctx.wake.request({ sessionKey: 'qq:group:1', reason: 'people.backflow', text: '' }), { ok: true, coalesced: false });
+  assert.deepEqual(calls, [['members', 'qq:group:1'], ['wake', 'people.backflow']]);
+
+  const bare = createHostApi({
+    id: 'bare', version: '1.0.0', permissions: [], config: {}, stateDir: os.tmpdir(), log: () => {}, deps: {},
+  });
+  assert.deepEqual(bare.platforms, []);
+  assert.equal(bare.members, undefined);
+  assert.equal(bare.wake, undefined);
 });
 
 test('清单校验：入口路径不允许跳出插件目录', () => {

@@ -32,7 +32,7 @@
 
 | 脚本 | 失败 | 归类 |
 | --- | --- | --- |
-| `scripts/test-audit-bridge.mjs` | 测试配置里 `scheduling.trigger.events.idle` 非法，桥接打印告警 | 测试夹具问题，非产品失败 |
+| `scripts/test-audit-bridge.mjs` | 测试配置里 `scheduling.trigger.events.idle` 非法，桥接打印告警；`/api/platforms/registry/agent/dsh/models` 在夹具里返回 500 | 夹具/基线既有问题，非产品失败 |
 | `scripts/test-dsh-model.mjs` | `summarizePlatformActivity is not defined` | 沙箱夹具未注入 `src/platforms/activity.mjs` 的导出，非产品失败 |
 | `scripts/test-outbox-say.mjs` | `replyTo 与 mention 只挂在第一条上` 断言失败 | 已知偶发，基线不修 |
 

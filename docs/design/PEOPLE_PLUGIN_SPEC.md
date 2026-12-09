@@ -43,6 +43,8 @@
   - `session.connected`（某会话连接/恢复）
   - `session.disconnected`
 
+> P0 实现状态：`member.joined/left/updated` 已由桥接的通知归一化接入；`session.connected/disconnected` 需要平台的会话连接生命周期，当前核心只有入站消息与通知，没有可复用的连接/断开事件，P0 不伪造，随 P1 的平台事件层补。
+
 载荷：
 
 ```js

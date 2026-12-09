@@ -198,7 +198,7 @@ import { planDispatch } from './scheduling/dispatcher.mjs';
 // 业务规则全部在 src/social/* 与 src/admin/*，这里只接线。
 // 0.2.0：社交模型的容器词汇统一叫「会话」（conversation）；入站协议字段 `group_id`、会话 key 的
 // `<平台>:<类型>:<id>` 段、关系状态值 member/left 属协议/文法面，保持不变。
-import { createBridgeExtensions, redactCredentials, memberEventFromNotice, processMemberEvent, checkCrossConversation, queryPresence, queryActivity, permissionCommandSucceeded, createReconnectWatchdog, describeAgentError, agentErrorUserText, isConfigError, ownerRelayConfig, validateOwnerRelay, createOwnerRelayLimiter, createOwnerRelayStore, ownerRelayPromptBlock, ownerRelayResultText, ownerRelayNoticeText, validateOwnerConversationAccess, peekView } from './bridge-extensions.js';
+import { createBridgeExtensions, redactCredentials, memberEventFromNotice, checkCrossConversation, queryPresence, queryActivity, permissionCommandSucceeded, createReconnectWatchdog, describeAgentError, agentErrorUserText, isConfigError, ownerRelayConfig, validateOwnerRelay, createOwnerRelayLimiter, createOwnerRelayStore, ownerRelayPromptBlock, ownerRelayResultText, ownerRelayNoticeText, validateOwnerConversationAccess, peekView } from './bridge-extensions.js';
 import { platformEventOfNotice } from './platforms/events.mjs';
 // 插件内核：只提供四个稳定钩子与人格 provider 注册表，具体能力全部在 plugins/<id>/（docs/spec/PLUGIN_KERNEL.md）。
 import { createPluginKernel } from './plugins/kernel.mjs';
@@ -10651,48 +10651,6 @@ function pluginSessionKey(entry) {
           return;
         }
         // ── v0.3.0 AI 工具：人物档案（以 QQ 号为键，按可见范围过滤）──────────────
-        if (req.method === 'POST' && (url.pathname === '/api/socialV2/person' || url.pathname === '/api/socialV2/person-note')) {
-          const body = await readBody();
-          const key = apiKey(body.key);
-          const agentToken = req.headers['x-agent-token'];
-          if (!agentToken || !agentTokenOk(key, agentToken)) { sendJson({ ok: false, error: 'agent token 无效或缺失' }, 403); return; }
-          if (!v2SessionAllowed(key)) { sendJson({ ok: false, error: '会话不在当前模式允许范围内' }, 403); return; }
-          if (!v2ToolEnabled('personProfile')) { sendJson({ ok: false, error: '工具未启用：get_member（op=get_person） / get_member（op=note_person）' }, 403); return; }
-          if (!ext.continuityEnabled()) { sendJson({ ok: false, error: '人物档案功能未启用（continuity.enabled=false）' }, 403); return; }
-          const userId = ext.normalizeQQ(body.userId);
-          if (!userId) { sendJson({ ok: false, error: 'userId 必须是 QQ 号（身份只认 QQ 号，不接受名字）' }, 400); return; }
-          const gm = parseKey(key);
-          const gmId = gm?.shape === 'group' ? String(gm.id) : null;
-          if (gmId && !ext.conversationRecordable(gmId)) { sendJson({ ok: false, error: '本会话设置为不记录人物（continuity.conversations.<会话>.recordable=false，旧键 groups 仍可读）' }, 403); return; }
-          if (url.pathname === '/api/socialV2/person') {
-            const view = ext.personViewFor(key, userId);
-            sendJson({ ok: true, key, userId, known: !!view, person: view, note: view ? '只包含当前会话可见的内容；同名不同号是不同的人' : '人物库里还没有这个 QQ 号' });
-            return;
-          }
-          // person-note：只能写到当前会话的作用域；share=true 只是「申请」跨群共享，需管理员批准。
-          const content = String(body.content ?? '').trim();
-          if (!content) { sendJson({ ok: false, error: 'content 不能为空' }, 400); return; }
-          if (SENSITIVE_RE.test(content)) { sendJson({ ok: false, error: '内容疑似含路径/凭据，拒绝记录' }, 400); return; }
-          // 私聊会话只能给「对方本人」记私聊记忆；不能在 A 的私聊里给 B 写档案。
-          if (isPrivateKey(key) && key !== keyOfShape('direct', userId)) { sendJson({ ok: false, error: '私聊里只能记录与对方本人有关的记忆' }, 403); return; }
-          // 群会话：对象必须是本群见过的人（防止凭空给任意 QQ 号建档/投毒）。
-          if (gmId && !ext.people.getPerson(userId)?.conversations?.[gmId]) { sendJson({ ok: false, error: '这个 QQ 号没有在本会话出现过，不能记录' }, 403); return; }
-          try {
-            const note = ext.people.addNote(userId, {
-              text: redactKnownTokensOnly(content),
-              scope: key,
-              source: ['witnessed', 'backread', 'hearsay', 'inferred'].includes(body.source) ? body.source : 'witnessed',
-              certainty: body.certainty === 'explicit' ? 'explicit' : 'impression',
-              origin: 'ai',
-              share: body.share === true && isGroupKey(key),
-              reportedBy: body.reportedBy ?? null,
-            });
-            sendJson({ ok: true, key, userId, note: { id: note.id, text: note.text, scope: note.scope, shareStatus: note.shareStatus }, hint: note.shareStatus === 'pending' ? '已提交跨群共享申请，管理员批准前只在本会话可见' : '只在本会话可见' });
-          } catch (error) {
-            sendJson({ ok: false, error: error?.message ?? String(error) }, error?.statusCode ?? 400);
-          }
-          return;
-        }
         // ── v0.3.0 AI 工具：跨会话受控查询（默认关闭；只返回统计/成员关系，不返回内容）──
         // 路径与工具名（/cross-group、admin（op=cross_group_query））是 0.1.x 的公开面，不改；
         // 请求/响应字段从 0.2.0 起叫 targetConversationId，旧名 targetGroupId 仍然接受并回显一次。
@@ -16786,7 +16744,7 @@ function pluginSessionKey(entry) {
   async function handleNoticeEvent(event) {
     const noticeType = event.notice?.type;
     if (noticeType === 'poke') return handlePokeNotice(event);
-    if (noticeType === 'recall') return handleMemberNotice(event);
+    if (noticeType === 'recall') return;
     if (noticeType && noticeType.startsWith('member.')) return undefined;
     // reaction：本平台不声明这个动作，进管线只为留下审计，不当作错误。
     return undefined;

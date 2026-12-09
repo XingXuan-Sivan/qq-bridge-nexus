@@ -73,12 +73,11 @@
         "title": "退群事件",
         "properties": { "wake": { "type": "boolean", "title": "退群时唤醒", "default": false } }
       },
-      "whois": {
-        "type": "object",
-        "title": "whois 命令",
-        "properties": {
-          "showPrivateNotes": { "type": "boolean", "title": "显示私密备注", "default": false }
-        }
+      "showPrivateNotes": {
+        "type": "boolean",
+        "title": "显示私密备注",
+        "description": "打开后 /whois 会显示 private 备注；默认关闭，避免把别人看不见的备注发到群里。",
+        "default": false
       },
       "pruneListedAfterDays": { "type": "integer", "title": "清理只见过N天的人", "description": "0 = 不清理；只清无备注、无称呼、无会话名片的 listed 记录。", "default": 0, "minimum": 0, "maximum": 3650 },
       "crossGroupTargets": {
@@ -91,7 +90,7 @@
   },
   "ui": {
     "menus": [
-      { "label": "人物", "group": "chat", "order": 8200, "icon": "◍" }
+      { "label": "人物", "group": "chat", "order": 8200, "icon": "◔" }
     ]
   }
 }

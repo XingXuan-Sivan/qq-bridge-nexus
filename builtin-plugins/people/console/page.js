@@ -54,21 +54,13 @@ function renderCards() {
           <span class="tag">备注 ${Number(stats.notes) || 0}</span>
           <span class="tag">会话 ${Number(stats.conversations) || 0}</span>
           <span class="tag">待审 ${pending}</span>
-        </div>
-        <div class="form-actions"><span class="form-actions-status" id="peopleOverviewMsg"></span><button class="btn" type="button" id="peopleRefreshAll">刷新</button></div>`,
+        </div>`,
     }),
     cardHtml({
       id: 'peopleListCard',
       title: '人物',
       description: '按最近出现时间排序；点「查看」打开详情与备注。',
       body: `
-        <div class="row u-gap-6 u-mb-6">
-          <select id="peopleLevel" class="people-level">
-            <option value="">全部关系</option>
-            ${LEVELS.map((item) => `<option value="${item.value}">${item.label}</option>`).join('')}
-          </select>
-          <button class="btn" type="button" id="peopleRefresh">刷新</button>
-        </div>
         <div id="peopleTable"></div>`,
     }),
     pending > 0
@@ -80,13 +72,6 @@ function renderCards() {
       })
       : '',
   ].join('');
-  el('peopleLevel').value = state.level;
-  el('peopleLevel').addEventListener('change', () => {
-    state.level = el('peopleLevel').value;
-    void loadPeople();
-  });
-  el('peopleRefresh').addEventListener('click', () => { void loadPeople(); void loadOverview(); });
-  el('peopleRefreshAll').addEventListener('click', () => { void loadOverview(); void loadPeople(); });
   renderPeopleTable();
   if (pending > 0) renderPendingTable();
 }
@@ -94,14 +79,17 @@ function renderCards() {
 function renderPeopleTable() {
   const host = el('peopleTable');
   if (!host) return;
-  const rows = state.people.map((person) => [
-    `<div class="people-person"><strong>${esc(person.preferredName || person.alias || person.displayName || person.id)}</strong><span class="meta">${esc(person.displayName || '—')} · ${esc(person.id)}</span></div>`,
-    esc(LEVEL_LABEL[person.level] ?? person.level ?? '—'),
-    fmtAt(person.lastSeenAt),
-    String(Number(person.notes) || 0),
-    String(Number(person.conversations) || 0),
-    `<button class="btn" type="button" data-people-open="${esc(person.id)}">查看</button>`,
-  ]);
+  const rows = state.people.map((person) => ({
+    cells: [
+      `<div class="people-person"><strong>${esc(person.preferredName || person.alias || person.displayName || person.id)}</strong><span class="meta">${esc(person.displayName || '—')} · ${esc(person.id)}</span></div>`,
+      esc(LEVEL_LABEL[person.level] ?? person.level ?? '—'),
+      fmtAt(person.lastSeenAt),
+      String(Number(person.notes) || 0),
+      String(Number(person.conversations) || 0),
+      `<button class="btn" type="button" data-people-open="${esc(person.id)}">查看</button>`,
+    ],
+    attrs: { 'data-filter-level': person.level || 'listed' },
+  }));
   host.innerHTML = dataTableHtml({
     columns: [
       { label: '人物' },
@@ -114,10 +102,19 @@ function renderPeopleTable() {
     rows,
     empty: '还没有记录到人物；等有人在本会话发言，或让智能体查一次成员。',
     search: { placeholder: '搜索名字 / QQ' },
+    refresh: true,
+    filters: [{
+      id: 'level',
+      label: '关系',
+      value: state.level,
+      options: [{ value: '', label: '全部关系' }, ...LEVELS],
+    }],
     pageSize: 10,
     meta: `共 ${rows.length} 人`,
   });
-  initDataTables(host);
+  initDataTables(host, { onRefresh: () => { void loadPeople(); void loadOverview(); } });
+  const level = host.querySelector('[data-filter="level"]');
+  if (level) level.addEventListener('change', () => { state.level = level.value; void loadPeople(); });
   host.querySelectorAll('[data-people-open]').forEach((node) => {
     node.addEventListener('click', () => void openPerson(node.dataset.peopleOpen));
   });

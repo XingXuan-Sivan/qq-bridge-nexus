@@ -38,7 +38,7 @@ export function registerCommands(ctx, store) {
     handler: ({ arg }) => {
       const person = store.getPerson(splitArg(arg).first);
       if (!person) return { text: '人物库里没有这个人。' };
-      const showPrivate = config().whois?.showPrivateNotes === true;
+      const showPrivate = config().showPrivateNotes === true;
       const notes = (person.notes ?? []).filter((note) => showPrivate || note.shareStatus !== 'private');
       return {
         text: [

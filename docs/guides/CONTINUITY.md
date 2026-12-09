@@ -6,7 +6,7 @@
 > `builtin-plugins/people/commands.mjs`（命令）· `builtin-plugins/people/actions.mjs`（工具）·
 > `builtin-plugins/people/index.mjs`（事件、注入、迁移）。离线测试：`scripts/test-people-plugin.mjs`、`scripts/test-people-migrate.mjs`。
 >
-> 配置在 `plugins.plugins.people.config`，由插件页的配置表单读写；下文 `continuity.*` 键名只用于说明语义，**不再是核心顶层配置**。旧库迁移见 `scripts/migrate-people-to-plugin.mjs`。
+> 配置在 `plugins.plugins.people.config`，由插件页的配置表单读写；下文 `continuity.*` 键名只用于说明语义，**不再是核心顶层配置**。旧核心人物库不再自动迁移；需要时由用户按插件字段人工转入。
 >
 > **词汇**：社交模型的容器统一叫「会话」（conversation）。**不改**的是协议与文法面：OneBot 的 `group_id` /
 > `group_increase` / `send_group_msg`、会话 key 的 `qq:group:<id>` 段、关系状态值 `member|left`、
@@ -141,9 +141,7 @@ AI 收到的唤醒提示只描述行为规则（不强制欢迎），具体人�
 
 ## 8. 旧数据迁移
 
-上游 v0.2.0 的二代记忆 `memberImpressions` 与旧核心人物库不再由核心自动迁移。启用插件后运行
-`node scripts/migrate-people-to-plugin.mjs`（先 `--dry-run`）迁入旧 `people.json`；同名多号等无法唯一对应的情况保留在插件的 `legacyReview`，用 `/review` 查看，**不猜**。
-旧字段原样保留（可回滚）。
+上游 v0.2.0 的二代记忆 `memberImpressions` 与旧核心人物库不再由核心自动迁移，也不提供迁移脚本。旧 `people.json` 原样保留、不读取；启用插件后从空库开始，需要的历史人物请按插件字段人工补录（`/person name`、`/note add` 或控制台）。
 
 ## 9. 存储可靠性
 

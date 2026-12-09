@@ -56,7 +56,7 @@ export function registerConsoleRoutes(ctx, store) {
         config: {
           inject: ctx.config?.inject ?? {},
           sharePolicy: ctx.config?.sharePolicy ?? 'identity',
-          showPrivateNotes: ctx.config?.whois?.showPrivateNotes === true,
+          showPrivateNotes: ctx.config?.showPrivateNotes === true,
         },
       },
     }),

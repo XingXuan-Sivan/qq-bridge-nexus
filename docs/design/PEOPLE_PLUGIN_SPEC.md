@@ -1,6 +1,6 @@
 # 人物库插件化：接口与实施规格
 
-> 状态：已拍板（2026-12-09）。决议：A 方案（插件区）、插件 id `people`、P3 页面、配置走 `configSchema`、`whois.showPrivateNotes` 在插件恢复。
+> 状态：已拍板（2026-12-09）。决议：A 方案（插件区）、插件 id `people`、P3 页面、配置走 `configSchema`、`showPrivateNotes` 在插件顶层配置恢复。
 > 总方案见 [`PEOPLE_PLUGIN_PLAN.md`](PEOPLE_PLUGIN_PLAN.md)；本文是编码契约。
 
 ## 1. 边界
@@ -13,7 +13,7 @@
 - `/whois`、`/people`、`/review`、`/person *`、`/note *`、`/share *`；
 - `get_member` 工具；
 - 人物/会话覆盖的插件路由与 P3 页面；
-- `whois.showPrivateNotes`。
+- `showPrivateNotes`（插件顶层配置）。
 
 **核心拥有**
 
@@ -221,12 +221,7 @@ builtin-plugins/people/
         "type": "object",
         "properties": { "wake": { "type": "boolean", "default": false } }
       },
-      "whois": {
-        "type": "object",
-        "properties": {
-          "showPrivateNotes": { "type": "boolean", "default": false }
-        }
-      }
+      "showPrivateNotes": { "type": "boolean", "default": false }
     }
   }
 }
@@ -338,7 +333,7 @@ A 方案：核心删除 `people` 锚点，插件顶层节点落插件区。
 
 | 路径 | 权限 | 说明 |
 | --- | --- | --- |
-| `['whois']` | admin | `<QQ>`，`whois.showPrivateNotes` 决定是否带私密备注 |
+| `['whois']` | admin | `<QQ>`，`showPrivateNotes` 决定是否带私密备注 |
 | `['people']` | admin | 列表/搜索 |
 | `['review']` | admin | 待审共享 |
 | `['person','name']` | admin | 改名 |
@@ -383,7 +378,7 @@ GET    /plugin-api/people/stats
 
 ### 8.1 配置
 
-全局配置全部走 `configSchema` 自动表单：注入开关/人数/字数、共享策略、连接对账、入群/退群唤醒、`whois.showPrivateNotes`。**不建“设置页”**，也不在自定义页重复这些字段。
+全局配置全部走 `configSchema` 自动表单：注入开关/人数/字数、共享策略、连接对账、入群/退群唤醒、`showPrivateNotes`。**不建“设置页”**，也不在自定义页重复这些字段。
 
 ### 8.2 自定义页（P3）
 
@@ -433,7 +428,7 @@ GET    /plugin-api/people/stats
 - 观察/对账/备注/共享/删除/去重/统计；
 - `store` 迁移、主文件损坏回落、设置读写；
 - `render` 只取 `participants`、sharePolicy、maxPeople/maxChars、空态；
-- 命令/工具/路由行为对齐旧版（含 `whois.showPrivateNotes` 开/关）。
+- 命令/工具/路由行为对齐旧版（含 `showPrivateNotes` 开/关）。
 
 ### 10.2 宿主契约
 

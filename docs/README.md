@@ -71,7 +71,7 @@
 
 | 文档 | 说明 | 更新 |
 | --- | --- | --- |
-| [审批与请求：统一链路设计](<spec/PERMISSION_APPROVALS.md>) | 本文是「审批 / 请求」子系统的权威设计文档。 | 2026-12-01 |
+| [审批与请求：统一链路设计](<spec/PERMISSION_APPROVALS.md>) | 本文是「审批 / 请求」子系统的权威设计文档。 | 2026-12-09 |
 | [权限边界方案](<spec/PERMISSION_BOUNDARY.md>) | §5 的三个方向（P/A/B）已被 WORKSPACE_MODEL.md 整体取代——它们都以「一会话一目录」为前提，而该前提被否决。 | 2026-12-01 |
 | [身份、权限与审批模型](<spec/PERMISSION_IDENTITY_APPROVAL.md>) | 本文定义「谁在说话」「他能让执行体做什么」「越界时谁批准」三条链路的目标形态、现状缺陷与改动清单。 | 2026-12-01 |
 | [预设与权限模型](<spec/PERMISSION_PRESET_MODEL.md>) | — | 2026-12-01 |
@@ -164,7 +164,7 @@
 | --- | --- | --- |
 | [新增用户平台](<guides/ADD_USER_PLATFORM.md>) | 对称于 Agent 侧（profiles/agent-platforms/<id>/ + src/agent-side/）。 | 2026-12-01 |
 | [管理命令与审批通道](<guides/ADMIN_CHANNEL.md>) | 代码：src/commands/admin.mjs（管理命令声明）· src/commands/{registry,gate,help}.mjs（注册表、闸… | 2026-12-09 |
-| [配置说明](<guides/CONFIGURATION.md>) | 0.4.2 口径：行为预设层已整层删除（档案列表、克隆、usedBy、备份目录、条目级 defaultBehavior 都不存在了）。 | 2026-12-07 |
+| [配置说明](<guides/CONFIGURATION.md>) | 0.4.2 口径：行为预设层已整层删除（档案列表、克隆、usedBy、备份目录、条目级 defaultBehavior 都不存在了）。 | 2026-12-09 |
 | [控制台离线预览与回归测试](<guides/CONSOLE-UI-TESTING.md>) | 这些脚本只读取控制台 HTML，使用内存中的演示数据模拟 API。 | 2026-12-07 |
 | [人际连续性：跨群认人、人物记忆、入群感知、跨群协作](<guides/CONTINUITY.md>) | 代码：src/social/people.js（人物库）· src/social/memory-policy.js（可见性过滤）· | 2026-12-01 |
 | [控制中心（v0.4.0）：一个网页管理桥接、接口平台与 SnowLuma](<guides/CONTROL_CENTER.md>) | 页面布局已更新（v1.0.0 起）：顶部有两个大标签「桥接」「接口平台」，切换只改变显示，不会启动、停止或重连任何模块； | 2026-12-06 |
@@ -272,6 +272,7 @@
 
 | 文档 | 说明 | 更新 |
 | --- | --- | --- |
+| [人物库从核心剥离：方案与分阶段计划](<design/PEOPLE_PLUGIN_PLAN.md>) | 前置：admin 块的审批预览上限已迁到 approvals.previewMaxChars（提交 7036d96），与本文的剥离方案无关。 | 2026-12-09 |
 | [插件详情页：概览与「仓库」属性](<design/PLUGIN_DETAIL_PAGE.md>) | 插件详情页是给用户看的：这个人装了什么、能做什么、值不值得留。 | 2026-12-08 |
 | [阶段②：把记忆与黑话从内核剥离为插件](<design/PLUGIN_EXTRACTION.md>) | 0.5.0 路线第二段。 | 2026-12-05 |
 | [阶段② 实施规格：记忆与黑话插件化](<design/PLUGIN_EXTRACTION_SPEC.md>) | 本规格是实施时的唯一判据：实现与本文不一致时，先改文档再改码。 | 2026-12-05 |

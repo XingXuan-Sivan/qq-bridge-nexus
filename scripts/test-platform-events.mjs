@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { platformEventOfNotice } from '../src/platforms/events.mjs';
+import { platformEventOfNotice, sessionEventOfStatus } from '../src/platforms/events.mjs';
 
 const base = {
   kind: 'notice',
@@ -42,4 +42,19 @@ test('非成员通知与缺字段不产生事件', () => {
   assert.equal(platformEventOfNotice(poke, { platform: 'qq', sessionKey: 'qq:group:1' }), null);
   assert.equal(platformEventOfNotice(base, {}), null);
   assert.equal(platformEventOfNotice({ ...base, kind: 'message' }, { platform: 'qq', sessionKey: 'qq:group:1' }), null);
+});
+
+test('连接状态映射成无会话的 session 事件', () => {
+  const connected = sessionEventOfStatus('qq', '10000', 'open', '已连接=true');
+  assert.equal(connected.type, 'session.connected');
+  assert.equal(connected.platform, 'qq');
+  assert.equal(connected.sessionKey, '');
+  assert.equal(connected.account, '10000');
+  assert.deepEqual(connected.data, { state: 'open', detail: '已连接=true' });
+
+  const disconnected = sessionEventOfStatus('qq', null, 'error', 'network');
+  assert.equal(disconnected.type, 'session.disconnected');
+  assert.equal(disconnected.account, null);
+  assert.equal(sessionEventOfStatus('qq', null, 'connecting'), null);
+  assert.equal(sessionEventOfStatus('', null, 'open'), null);
 });

@@ -189,11 +189,11 @@ P3 页面只放：
 
 ## 9. 阶段
 
-- **P0 宿主**：§5 六个接口 + 契约测试；核心行为不变。已实现并提交 `714dba7`；`onPlatformEvent` 的成员事件已接，`session.connected/disconnected` 仍待补（核心没有会话连接生命周期）。
+- **P0 宿主**：§5 六个接口 + 契约测试；核心行为不变。已实现并提交 `714dba7`；`onPlatformEvent` 的成员事件与 `session.connected/disconnected` 均已接，后者由平台 `onStatus` 归一，不含会话。
 - **P1 插件骨架**：包/清单/状态/迁移/命令/工具；默认关闭。已落 `builtin-plugins/people`（清单、状态、提示词节点、`/people` `/whois` `/note add` `/person *`、`get_member`）；默认关闭由插件配置 `enabled` 控制。路由/页面留 P3。
 - **P2 切流量（已完成）**：数据迁移脚本、插件启用、核心删除人物接线；命令/工具/注入对等。迁移工具 `scripts/migrate-people-to-plugin.mjs`（`--dry-run` / `--enable`，写前备份）；本机旧库不存在，未迁真实数据。
 - **P3 页面（已完成）**：概览、人物表、详情、备注、待审共享与会话覆盖，复用控制台组件；契约测试 `scripts/test-people-console.mjs` 3 条。
-- **P4 清尾（已完成）**：核心 `people` 锚点删除，people 插件在插件区注册顶层 `people`/`people.presence`；`src/` 对 `people`/`whois`/`get_member`/`getActiveMembers`/`人物库` 零命中；全量审计除三项基线失败外全绿。真实平台 E2E 仍缺环境。
+- **P4 清尾（已完成）**：核心 `people` 锚点删除，people 插件在插件区注册顶层 `people`/`people.presence`；`src/` 对 `people`/`whois`/`get_member`/`getActiveMembers`/`人物库` 零命中；全量审计除三项基线失败外全绿。`session.connected/disconnected` 已补；真实平台 E2E 仍缺环境。
 
 ## 10. 数据迁移
 

@@ -199,7 +199,7 @@ import { planDispatch } from './scheduling/dispatcher.mjs';
 // 0.2.0：社交模型的容器词汇统一叫「会话」（conversation）；入站协议字段 `group_id`、会话 key 的
 // `<平台>:<类型>:<id>` 段、关系状态值 member/left 属协议/文法面，保持不变。
 import { createBridgeExtensions, redactCredentials, checkCrossConversation, queryActivity, permissionCommandSucceeded, createReconnectWatchdog, describeAgentError, agentErrorUserText, isConfigError, ownerRelayConfig, validateOwnerRelay, createOwnerRelayLimiter, createOwnerRelayStore, ownerRelayPromptBlock, ownerRelayResultText, ownerRelayNoticeText, validateOwnerConversationAccess, peekView } from './bridge-extensions.js';
-import { platformEventOfNotice } from './platforms/events.mjs';
+import { platformEventOfNotice, sessionEventOfStatus } from './platforms/events.mjs';
 // 插件内核：只提供四个稳定钩子与人格 provider 注册表，具体能力全部在 plugins/<id>/（docs/spec/PLUGIN_KERNEL.md）。
 import { createPluginKernel } from './plugins/kernel.mjs';
 import { createMarket } from './plugins/market.mjs';
@@ -17364,6 +17364,11 @@ function pluginSessionKey(entry) {
         onEvent: (event) => inbound.emit(event),
         onStatus: ({ state, detail }) => {
           noteInbound(id, state, detail ?? '');
+          const sessionEvent = sessionEventOfStatus(id, instance.account, state, detail);
+          if (sessionEvent) {
+            void Promise.resolve(plugins?.notify?.('onPlatformEvent', { event: sessionEvent }))
+              .catch((error) => log(`[plugins] ${sessionEvent.type} 未处理：${error?.message ?? error}`));
+          }
           if (state === 'open') log(`入站已接管（${id}）：消息走统一管线（校验 → 准入 → 会话映射 → 唤醒）`);
           else log(`入站连接（${id}）：${state}${detail ? `（${detail}）` : ''}`);
         },
@@ -17375,6 +17380,10 @@ function pluginSessionKey(entry) {
       inboundHandles.push(handle);
     } catch (error) {
       noteInbound(id, 'error', error?.message ?? String(error));
+      const sessionEvent = sessionEventOfStatus(id, instance.account, 'error', error?.message ?? String(error));
+      if (sessionEvent) {
+        void Promise.resolve(plugins?.notify?.('onPlatformEvent', { event: sessionEvent })).catch(() => {});
+      }
       // 入站起不来不等于不能用：出站、命令、定时任务都还在，只是收不到新消息。
       log(`⚠️ 入站未能启动（${id}）：${error?.message ?? error}`);
     }

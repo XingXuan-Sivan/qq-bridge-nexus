@@ -29,3 +29,24 @@ export function platformEventOfNotice(event, { platform = '', sessionKey = '' } 
     },
   };
 }
+
+const CONNECTED_STATES = new Set(['open']);
+const DISCONNECTED_STATES = new Set(['error', 'close', 'closed', 'offline', 'disconnected']);
+
+// 平台适配件只报告连接状态，不持有会话；这里生成无会话的 session.* 事件。
+// 插件据此知道「平台通不通」，会话级在场变化仍归 member.*。
+export function sessionEventOfStatus(platform, account, state, detail = '') {
+  const name = String(state ?? '');
+  const type = CONNECTED_STATES.has(name)
+    ? 'session.connected'
+    : (DISCONNECTED_STATES.has(name) ? 'session.disconnected' : '');
+  if (!type || !platform) return null;
+  return {
+    type,
+    platform: String(platform),
+    sessionKey: '',
+    account: account == null ? null : String(account),
+    at: Date.now(),
+    data: { state: name, detail: String(detail ?? '') },
+  };
+}

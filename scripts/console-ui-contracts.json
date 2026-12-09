@@ -1,5 +1,12 @@
 [
   {
+    "method": "POST",
+    "path": "/api/commands/remind",
+    "body": {
+      "enabled": true
+    }
+  },
+  {
     "method": "PATCH",
     "path": "/api/extensions/mcp/test-ext",
     "body": {

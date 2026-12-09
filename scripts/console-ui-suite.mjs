@@ -241,6 +241,32 @@ try {
     await hydrate('config');
   });
 
+  await test('Commands page renders paths as a tree and writes switches back to the registry', async () => {
+    await navigate('commands');
+    await page.waitForSelector('[data-command-tree] tr[data-tree-row]', { timeout: 5000 });
+    const rows = await page.locator('[data-command-tree] tr[data-tree-row]').evaluateAll((nodes) => nodes.map((n) => ({ id: n.dataset.id, depth: Number(n.dataset.depth), hidden: n.hidden })));
+    assert.ok(rows.some((r) => r.id === 'remind.add' && r.depth === 2), '子命令按路径缩进到第二层');
+    const daily = rows.find((r) => r.id === 'remind.add.daily');
+    assert.ok(daily && daily.depth === 3 && daily.hidden, '默认展开一级，孙级收起');
+    // 组关闭后，子命令的权限与开关都不可单独改。
+    assert.equal(await page.locator('[data-command-tree] tr[data-id="remind.add.daily"] [data-command-permission]').isDisabled(), true, '组关闭时子命令权限不可改');
+    assert.equal(await page.locator('[data-command-tree] tr[data-id="remind.add.daily"] [data-command-enabled]').isDisabled(), true, '组关闭时子命令开关不可点');
+    assert.match(await page.locator('[data-command-tree] .table-toolbar').innerText(), /命令 6 条 · 指令组 4 个 · 已关闭 3 条/);
+    // 搜索按命令文本过滤，祖先组跟着留下（先测过滤，避免与随后的重绘抢时序）。
+    await page.fill('[data-command-tree] [data-table-search]', 'note add');
+    await page.waitForTimeout(300);
+    const visible = await page.locator('[data-command-tree] tr[data-tree-row]:not([hidden])').evaluateAll((nodes) => nodes.map((n) => n.dataset.id));
+    assert.ok(visible.includes('note.add'), '命中的命令留在表里');
+    assert.equal(visible.includes('person'), false, '未命中的命令被过滤掉');
+    await page.fill('[data-command-tree] [data-table-search]', '');
+    await page.waitForTimeout(200);
+    // 整组开关照常可点，回写注册表。
+    await page.locator('[data-command-tree] tr[data-id="remind"] [data-command-enabled]').click();
+    await page.waitForTimeout(400);
+    const saved = fixture.requests.filter((r) => r.method === 'POST' && r.path === '/api/commands/remind').at(-1)?.body;
+    assert.equal(saved?.enabled, true, '整组开关回写 enabled');
+  });
+
   await test('MCP page merges the tool reference and shows the real tool inventory', async () => {
     await navigate('mcp');
     // 主从布局：左栏是 server 列表，右栏是选中 server 的详情与工具清单。

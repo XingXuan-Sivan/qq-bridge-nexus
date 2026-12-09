@@ -1728,8 +1728,33 @@ export async function startConsoleFixture({ port = 0, original = false, htmlPath
           });
           case '/api/commands': return json({
             ok: true,
-            bridge: { builtin: [{ id: 'reset', name: '/reset', aliases: ['/new'], scope: 'all', permission: 'owner', group: '会话', description: '重置会话' }], plugin: [] },
-            dsh: [{ name: '/compact', note: '桥接在上下文压缩时调用，由 DSH 执行' }],
+            groups: [
+              {
+                id: 'note', path: ['note'], name: 'note', command: '/note', type: 'group', help: '全局便签', source: 'bridge', enabled: true, effectiveEnabled: true, overridden: false,
+                children: [
+                  { id: 'note.add', parentId: 'note', path: ['note', 'add'], name: 'add', command: '/note add', type: 'command', help: '记一条全局便签', args: '<内容>', scope: 'all', permission: 'all', defaultPermission: 'all', capabilities: [], source: 'bridge', enabled: true, effectiveEnabled: true, overridden: false },
+                  { id: 'note.list', parentId: 'note', path: ['note', 'list'], name: 'list', command: '/note list', type: 'command', help: '列出便签', args: '', scope: 'all', permission: 'owner', defaultPermission: 'owner', capabilities: [], source: 'bridge', enabled: false, effectiveEnabled: false, overridden: true },
+                ],
+              },
+              {
+                id: 'person', path: ['person'], name: 'person', command: '/person', type: 'group', help: '人物档案', source: 'bridge', enabled: true, effectiveEnabled: true, overridden: false,
+                children: [
+                  { id: 'person.name', parentId: 'person', path: ['person', 'name'], name: 'name', command: '/person name', type: 'command', help: '设置常用称呼', args: '<QQ> <称呼>', scope: 'all', permission: 'owner', defaultPermission: 'owner', capabilities: [], source: 'bridge', enabled: true, effectiveEnabled: true, overridden: false },
+                  { id: 'person.alias', parentId: 'person', path: ['person', 'alias'], name: 'alias', command: '/person alias', type: 'command', help: '追加别名', args: '<QQ> <别名>', scope: 'all', permission: 'owner', defaultPermission: 'owner', capabilities: [], source: 'bridge', enabled: true, effectiveEnabled: true, overridden: false },
+                ],
+              },
+              {
+                id: 'remind', path: ['remind'], name: 'remind', command: '/remind', type: 'group', help: '定时任务', source: 'bridge', enabled: false, effectiveEnabled: false, overridden: true,
+                children: [
+                  { id: 'remind.add', parentId: 'remind', path: ['remind', 'add'], name: 'add', command: '/remind add', type: 'group', help: '新建任务', source: 'bridge', enabled: true, effectiveEnabled: false, overridden: false,
+                    children: [
+                      { id: 'remind.add.daily', parentId: 'remind.add', path: ['remind', 'add', 'daily'], name: 'daily', command: '/remind add daily', type: 'command', help: '每天提醒', args: '<06:00> <内容>', scope: 'all', permission: 'owner', defaultPermission: 'owner', capabilities: [], source: 'bridge', enabled: true, effectiveEnabled: false, overridden: false },
+                    ] },
+                ],
+              },
+              { id: 'demo:hello', path: ['hello'], name: 'hello', command: '/hello', type: 'command', help: '插件命令测试', args: '', scope: 'all', permission: 'owner', defaultPermission: 'owner', capabilities: [], source: 'plugin', pluginId: 'demo', enabled: true, effectiveEnabled: true, overridden: false },
+            ],
+            stats: { commands: 6, groups: 4, disabled: 3 },
           });
           case '/api/extensions/skills': return json({
             ok: true,
@@ -2127,6 +2152,11 @@ export async function startConsoleFixture({ port = 0, original = false, htmlPath
             return json({ ok: true, id, complete: true, missing: [], answers });
           }
           return json({ ok: true, id, decision: body?.decision });
+        }
+        const commandPatch = /^\/api\/commands\/(.+)$/.exec(path);
+        if (commandPatch) {
+          // 非 GET 请求已经在上面统一记过一条，这里不再补推。
+          return json({ ok: true, id: decodeURIComponent(commandPatch[1]), ...body });
         }
         switch (path) {
           case '/api/workspaces': {

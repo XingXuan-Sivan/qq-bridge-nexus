@@ -68,7 +68,6 @@ import { createPricingStore } from './pricing/store.mjs';
 import { withBuiltin } from './pricing/builtins.mjs';
 import { createScheduler } from './scheduler/engine.js';
 import { buildSkipNotice } from './scheduler/skip-notice.js';
-import { parseRemindCommand, REMIND_HELP, formatTaskList } from './scheduler/commands.js';
 import { createScheduledNoteStore, scheduledPromptBlock } from './scheduler/notes.js';
 import { describeInstant } from './scheduler/time.js';
 import { createSilenceSchedule, peakPresetRanges, describeRange, DIRECT_PASS_MS } from './silence-schedule.js';
@@ -4431,6 +4430,7 @@ function pluginSessionKey(entry) {
   const commandGate = createCommandGate({
     registry: commandRegistry,
     adminEnabled: () => ext.adminEnabled(),
+    audit: ext.audit,
   });
   // ── 定时任务（逻辑在 src/scheduler/，这里只接线：校验目标、怎么发） ──────────────────
   const scheduledNotes = createScheduledNoteStore();
@@ -5038,33 +5038,6 @@ function pluginSessionKey(entry) {
       void sendOwnerDirect(`⏰ 桥接没运行期间错过了 ${missed.length} 个定时任务（超过补发时间，没有补发）：\n${lines.join('\n')}`);
     }
     scheduler.start();
-  }
-  /** 管理员私聊命令 /remind：桥接直接处理。返回要回复的文字；不是 /remind 返回 null。 */
-  async function handleRemindCommand(text) {
-    const cmd = parseRemindCommand(text, { now: Date.now(), tz: scheduler.snapshot().settings.timezone });
-    if (!cmd) return null;
-    if (cmd.error) return `⚠️ ${cmd.error}`;
-    const owner = schedulerOwnerKey();
-    try {
-      switch (cmd.action) {
-        case 'help': return REMIND_HELP;
-        case 'list': return formatTaskList(scheduler.listTasks());
-        case 'add': {
-          const t = scheduler.createTask({ ...cmd.task, targets: [owner] }, { source: 'owner-command' });
-          return `✅ 已登记 #${t.id}：${t.scheduleText} → ${t.kind === 'ai' ? '叫 AI：' + t.instruction : (t.kind === 'text' ? '文字：' + t.text : '插件任务：' + (t.kindLabel || t.kind))}${t.nextRunText ? `\n下次：${t.nextRunText}` : ''}\n发 /remind del ${t.id} 可删除。`;
-        }
-        case 'delete': { const t = scheduler.deleteTask(cmd.id, { source: 'owner-command' }); return `🗑 已删除 #${t.id}「${t.name}」`; }
-        case 'enable': { const t = scheduler.setEnabled(cmd.id, true, { source: 'owner-command' }); return `▶️ 已启用 #${t.id}「${t.name}」${t.nextRunText ? `，下次 ${t.nextRunText}` : ''}`; }
-        case 'disable': { const t = scheduler.setEnabled(cmd.id, false, { source: 'owner-command' }); return `⏸ 已暂停 #${t.id}「${t.name}」`; }
-        case 'run': {
-          const r = await scheduler.runNow(cmd.id, { source: 'owner-command' });
-          return `🧪 已试发 #${cmd.id}：${r.outcomes.map((o) => `${o.target} ${o.status}${o.reason ? `（${o.reason}）` : ''}`).join('；')}`;
-        }
-        default: return REMIND_HELP;
-      }
-    } catch (error) {
-      return `⚠️ ${error?.message ?? error}`;
-    }
   }
 
 
@@ -6830,7 +6803,7 @@ function pluginSessionKey(entry) {
           return;
         }
         if (req.method === 'GET' && url.pathname === '/api/commands') {
-          // 桥接命令注册表；页面可以逐条改权限与启用状态（存在 config.json 的 commands 里）。
+          // 桥接命令注册表；页面可以逐条改权限与开关（存在 config.json 的 commands 里）。
           sendJson(buildCommandsPayload(commandRegistry));
           return;
         }
@@ -6848,7 +6821,9 @@ function pluginSessionKey(entry) {
             audit('command.update', { id, permission: entry?.permission, enabled: entry?.enabled });
             sendJson({ ok: true, command: entry });
           } catch (error) {
-            sendJson({ ok: false, error: error?.message || '保存命令设置失败' }, 400);
+            // unknown：命令不存在；locked：所属组已关闭；invalid：这项设置不能改（如组行的权限）。
+            const status = error?.code === 'unknown' ? 404 : (error?.code === 'locked' ? 409 : 400);
+            sendJson({ ok: false, error: error?.message || '保存命令设置失败' }, status);
           }
           return;
         }
@@ -16391,16 +16366,26 @@ function pluginSessionKey(entry) {
     return resetSessionImpl(key, options);
   }
 
-  // 内置命令的「壳」在 src/commands/builtin.mjs（元数据 / 参数解析 / 回执文案），
-  // 这里只把它碰不到的东西注入进去：会话重置、白名单判定、角色状态读写。
+  // 内置命令的「壳」在 src/commands/（元数据 / 参数解析 / 回执文案），
+  // 这里只把它碰不到的东西注入进去：会话重置、白名单判定、角色状态读写、管理面状态。
   const builtinCommandDeps = {
-    // 内置命令的回执由桥接自己发，不属于模型产出：走操作者通道，不受回合许可限制。
-    send: (key, ...args) => withOperatorSend(key, () => sendToQQ(key, ...args)),
+    // 帮助文本由注册表派生：树形、只列当前身份可用的命令。
+    help: (ctx) => commandGate.describe(ctx),
     session: {
       current: (key) => sessions.get(key) ?? null,
       reset: resetSession,
     },
-    acl: { allowed: (key) => canEverRun(key, state) },
+    people: ext.people,
+    audit: ext.audit,
+    approvals: ext.approvals,
+    statusText: ext.statusText,
+    whoisText: ext.whoisText,
+    reviewText: ext.reviewText,
+    onPanic: (reason) => panicAllSessions(reason),
+    say: sayToGroup,
+    scheduler,
+    ownerKey: schedulerOwnerKey,
+    tz: () => scheduler.snapshot().settings.timezone,
     role: {
       read: readRoleState,
       writeFull: writeRoleStateFull,
@@ -16536,36 +16521,17 @@ function pluginSessionKey(entry) {
     const atSelf = event.self?.id != null && segments.some((s) => s?.type === 'mention' && String(s.data?.target) === String(event.self.id));
     if (backfill && seenMsgIds.has(key, incomingId)) return;
     seenMsgIds.add(key, incomingId);
-    // ── 管理通道：owner 与管理员私聊，在**任何**准入判断之前拦截 ──────────
-    // 只认本人私聊（私聊对象与发送者一致）。这里处理的消息绝不交给模型：
-    // 审批回复与管理命令。群里的同类命令在下面被拒绝。
-    // 身份只解析一次：往后的管理通道、命令闸门、注册表都读这一个 actor。
-    // 群里也按发送者判：管理命令与审批回复不区分会话类型。
+    // ── 审批回复：在**任何**准入判断之前拦截 ────────────────────────────
+    // 「通过 #12」不是斜杠命令，走不到命令闸门；这里只拦这一种，其余管理命令统一由
+    // src/commands/gate.mjs 按注册表判定。身份只解析一次，往后的闸门与注册表都读它。
     const actor = actorOfSender(senderId);
     const isOwner = actor.role === 'owner';
     if (!backfill && kind === 'private' && ext.adminEnabled() && actor.role !== 'user'
         && senderId === String(id)) {
       const ownerText = String(event.message?.text ?? '').trim();
-      if (ownerText) {
-        if (await tryHandleApprovalReply(key, ownerText, actor)) { rememberAdminMessageId(incomingId); return; }
-        // /remind 定时任务命令：桥接直接处理，不交给模型；只对 owner 开放。
-        const remindReply = actor.role === 'owner' ? await handleRemindCommand(ownerText) : null;
-        if (remindReply != null) {
-          rememberAdminMessageId(incomingId);
-          appendActivity(`${key} 管理通道定时任务命令：${ownerText.slice(0, 40)}`);
-          await sendOwnerDirect(remindReply);
-          return;
-        }
-        const r = await ext.handleOwnerText(ownerText, { say: sayToGroup, actor });
-        if (r.handled) {
-          rememberAdminMessageId(incomingId);
-          appendActivity(`${key} 管理通道命令已由桥接处理：${ownerText.replace(/\d{6}$/, '******').slice(0, 40)}`);
-          if (r.reply) {
-            if (actor.role === 'owner') await sendOwnerDirect(r.reply);
-            else await sendToQQ(key, r.reply);
-          }
-          return;
-        }
+      if (ownerText && await tryHandleApprovalReply(key, ownerText, actor)) {
+        rememberAdminMessageId(incomingId);
+        return;
       }
     }
     if (!canEverRun(key, state)) {

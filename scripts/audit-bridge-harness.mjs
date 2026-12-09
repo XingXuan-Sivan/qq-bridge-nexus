@@ -20,7 +20,6 @@ import * as dshModel from '../src/dsh-model.js';
 import * as quoteForward from '../src/quote-forward.js';
 import * as roleCard from '../src/role-card.js';
 import { createScheduler } from '../src/scheduler/engine.js';
-import { parseRemindCommand, REMIND_HELP, formatTaskList } from '../src/scheduler/commands.js';
 import { createScheduledNoteStore, scheduledPromptBlock, scheduledDirectPrompt } from '../src/scheduler/notes.js';
 import { buildSkipNotice } from '../src/scheduler/skip-notice.js';
 import { describeInstant } from '../src/scheduler/time.js';
@@ -513,7 +512,7 @@ export async function bridgeHarness({ config = {}, savedState, files = {}, globa
     mediaPartsFor, mediaCapabilityState, mediaCapabilityKey, noteImagesUnsupported, deliverPromptNow,
     resolveReplyInfo, seenForwardIds, forwardRawCache,
     reconcileSessionPolicies, recordSentMessagesV2,
-    scheduler, scheduledNotes, handleRemindCommand, silence, scheduledSilenceFor, silenceTick, shouldBlockSilentReply,
+    scheduler, scheduledNotes, silence, scheduledSilenceFor, silenceTick, shouldBlockSilentReply,
     roleRefresh, currentRoleFingerprintV2, roleRefreshBlockV2, refreshRoleNowV2, currentRoleHintV2, currentRoleHint, roleNameForKey, readRoleState,
     writeRoleStateFull,
     learnerWaiters,
@@ -698,7 +697,7 @@ export async function bridgeHarness({ config = {}, savedState, files = {}, globa
     activeStickerBehavior,
     ...httpAccessLib, ...httpStaticLib,
     ...modelPrices, ...dshModel, ...quoteForward, ...roleCard, ...tokenLedger,
-    createScheduler, createWakeScheduler: wakeSchedulerModule.createScheduler, parseRemindCommand, REMIND_HELP, formatTaskList, createScheduledNoteStore, scheduledPromptBlock, scheduledDirectPrompt, buildSkipNotice, describeInstant, createSilenceSchedule, peakPresetRanges, describeRange, DIRECT_PASS_MS, ...roleRefreshLib, ...stickerDescribeLib, ...webImageLib, ...tokenGuardLib, ...promptFoldLib, ...autoCompactLib, ...defaultRolesLib, ...backfillLib, ...rolePerKeyLib, ...manualSilenceLib, ...voiceLib, ...stateAcl, ...bridgeExt,
+    createScheduler, createWakeScheduler: wakeSchedulerModule.createScheduler, createScheduledNoteStore, scheduledPromptBlock, scheduledDirectPrompt, buildSkipNotice, describeInstant, createSilenceSchedule, peakPresetRanges, describeRange, DIRECT_PASS_MS, ...roleRefreshLib, ...stickerDescribeLib, ...webImageLib, ...tokenGuardLib, ...promptFoldLib, ...autoCompactLib, ...defaultRolesLib, ...backfillLib, ...rolePerKeyLib, ...manualSilenceLib, ...voiceLib, ...stateAcl, ...bridgeExt,
     // 插件内核与人格解析在 VM 里桩掉：这个夹具只验证 bridge.js 的接线与主链，不加载真插件、不连 soulkit。
     // 命令注册表用真实现（纯内存、无 IO），命令迁移后的行为才能在 VM 里验证。
     createPersonaResolver,

@@ -394,8 +394,7 @@ test('插件命令（P3b）：注册的命令可派发，停用后按 pluginId �
   const commandIndex = `
 export function activate(ctx) {
   ctx.commands.register({
-    name: '/hello',
-    aliases: ['/hi'],
+    path: ['hello'],
     scope: 'all',
     permission: 'all',
     help: '插件命令测试',
@@ -411,7 +410,7 @@ export function activate(ctx) {
     const entry = kernel.status().plugins.find((item) => item.id === 'cmdtap');
     assert.deepEqual(entry.commands, ['/hello']);
 
-    const hit = await registry.dispatch('/hi 世界', { key: 'group:1', kind: 'group' });
+    const hit = await registry.dispatch('/hello 世界', { key: 'group:1', kind: 'group' });
     assert.equal(hit.handled, true);
     assert.equal(hit.result.echoed, '世界');
 

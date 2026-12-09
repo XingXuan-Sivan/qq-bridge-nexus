@@ -122,7 +122,7 @@
 
 | 文档 | 说明 | 更新 |
 | --- | --- | --- |
-| [命令注册表](<spec/COMMAND_REGISTRY.md>) | 桥接侧命令的统一真源。 | 2026-12-01 |
+| [命令系统](<spec/COMMAND_REGISTRY.md>) | 桥接侧每条命令只在一处声明：注册即可列出、可判定权限、可启用停用。 | 2026-12-09 |
 
 ### 接口
 
@@ -140,7 +140,7 @@
 
 | 文档 | 说明 | 更新 |
 | --- | --- | --- |
-| [仓库目录地图](<spec/FOLDER_MAP.md>) | 一句话说明每个顶层目录干什么、scripts/ 里的命名约定是什么、哪些脚本像是过期的一次性产物。 | 2026-12-07 |
+| [仓库目录地图](<spec/FOLDER_MAP.md>) | 一句话说明每个顶层目录干什么、scripts/ 里的命名约定是什么、哪些脚本像是过期的一次性产物。 | 2026-12-09 |
 
 ### 开发
 
@@ -154,7 +154,7 @@
 | --- | --- | --- |
 | [控制台：结构、组件与门禁](<spec/CONSOLE.md>) | 改 public/console/ 前先读本文。 | 2026-12-07 |
 | [桥接插件内核](<spec/PLUGIN_KERNEL.md>) | 插件是跑在桥接进程里的 .mjs 模块，只能通过 ctx 触碰桥接，不能访问 MCP、DSH 或 src/ 里的内部对象。 | 2026-12-07 |
-| [插件市场契约](<spec/PLUGIN_MARKET.md>) | 插件市场是「索引 + 安装」两件事：索引是一份静态 JSON，任何第三方都能自己生成、自己托管；控制台只负责把某个源的索引读出来给人看，并把选中的条目装成本… | 2026-12-06 |
+| [插件市场契约](<spec/PLUGIN_MARKET.md>) | 插件市场是「索引 + 安装」两件事：索引是一份静态 JSON，任何第三方都能自己生成、自己托管；控制台只负责把某个源的索引读出来给人看，并把选中的条目装成本… | 2026-12-09 |
 | [配置模型：三条轴与存储分层](<spec/PROFILES_MODEL.md>) | 文中的字段名与文件路径都可在仓库里核对，语义争议以代码为准。 | 2026-12-07 |
 | [提问：并入请求总线](<spec/QUESTIONS.md>) | 本文是「提问」子系统的规格，已按 §11 落地（2026-11-29）。 | 2026-12-01 |
 
@@ -163,13 +163,13 @@
 | 文档 | 说明 | 更新 |
 | --- | --- | --- |
 | [新增用户平台](<guides/ADD_USER_PLATFORM.md>) | 对称于 Agent 侧（profiles/agent-platforms/<id>/ + src/agent-side/）。 | 2026-12-01 |
-| [owner 私聊管理通道](<guides/ADMIN_CHANNEL.md>) | 代码：src/admin/owner-commands.js（命令解析与 /admin 帮助文本）· src/admin/admins.mjs（owner … | 2026-12-01 |
+| [owner 私聊管理通道](<guides/ADMIN_CHANNEL.md>) | 代码：src/commands/admin.mjs（管理命令声明）· src/commands/{registry,gate,help}.mjs（注册表、闸… | 2026-12-09 |
 | [配置说明](<guides/CONFIGURATION.md>) | 0.4.2 口径：行为预设层已整层删除（档案列表、克隆、usedBy、备份目录、条目级 defaultBehavior 都不存在了）。 | 2026-12-07 |
 | [控制台离线预览与回归测试](<guides/CONSOLE-UI-TESTING.md>) | 这些脚本只读取控制台 HTML，使用内存中的演示数据模拟 API。 | 2026-12-07 |
 | [人际连续性：跨群认人、人物记忆、入群感知、跨群协作](<guides/CONTINUITY.md>) | 代码：src/social/people.js（人物库）· src/social/memory-policy.js（可见性过滤）· | 2026-12-01 |
 | [控制中心（v0.4.0）：一个网页管理桥接、接口平台与 SnowLuma](<guides/CONTROL_CENTER.md>) | 页面布局已更新（v1.0.0 起）：顶部有两个大标签「桥接」「接口平台」，切换只改变显示，不会启动、停止或重连任何模块； | 2026-12-06 |
 | [DSH 0.2.0 适配改动记录](<guides/DSH_020_ADAPTATION.md>) | 现象 / 为什么必须改 / 证据 / 怎么验证。 | 2026-12-01 |
-| [DSH_DEPLOYMENT.md —— 给部署 agent 的完整部署说明](<guides/DSH_DEPLOYMENT.md>) | 约定：每一步都写明「在哪个目录执行 / 前置条件 / 预期结果」。 | 2026-12-06 |
+| [DSH_DEPLOYMENT.md —— 给部署 agent 的完整部署说明](<guides/DSH_DEPLOYMENT.md>) | 约定：每一步都写明「在哪个目录执行 / 前置条件 / 预期结果」。 | 2026-12-09 |
 | [DSH 端安装说明](<guides/DSH_SETUP.md>) | qq-bridge 仓库本身包含桥接、控制台和插件，但 DSH 端的一份 agent preset（bridge）以及 MCP 挂载 不在仓库根目录，需要通… | 2026-12-01 |
 | [发布前隐私检查](<guides/PRIVACY.md>) | 这个项目在一台真实机器上运行过，工作树里天然散落着真实 QQ 号、群号、本机绝对路径、 | 2026-11-13 |
 | [注入块规范](<guides/PROMPT_BLOCKS.md>) | 已归档（2026-12-08）：注入块与标签已合并为「提示词结构」。 | 2026-12-08 |
@@ -224,7 +224,7 @@
 | 文档 | 说明 | 更新 |
 | --- | --- | --- |
 | [消息链路基线](<design/MESSAGE_LINK_BASELINE.md>) | 改造前把要对比的数固定下来。 | 2026-12-01 |
-| [提示词变更对照清单](<design/MESSAGE_LINK_PROMPT_DIFF.md>) | 所有「现状」数据来自真实渲染（POST /api/prompt-preview，qq:private:2897715886 / wake / bootstr… | 2026-12-01 |
+| [提示词变更对照清单](<design/MESSAGE_LINK_PROMPT_DIFF.md>) | 所有「现状」数据来自真实渲染（POST /api/prompt-preview，qq:private:1000000002 / wake / bootstr… | 2026-12-01 |
 | [消息链路重构设计](<design/MESSAGE_LINK_REWORK.md>) | v0.1 → v0.2 的变化：新增 §4.6 核心/模型边界、§4.7 约束归属、§4.8 提示词变量化、§9 需求闭环矩阵、§11 复核结论；修正 v0… | 2026-12-01 |
 | [消息链路重构：任务清单与偏差记录](<design/MESSAGE_LINK_TASKS.md>) | 本文只管两件事：这一批做什么、什么算做完；实施时偏离了 spec 的每一处，都要先登记再合并。 | 2026-12-01 |
 
@@ -272,7 +272,7 @@
 
 | 文档 | 说明 | 更新 |
 | --- | --- | --- |
-| [插件详情页：概览与「仓库」属性](<design/PLUGIN_DETAIL_PAGE.md>) | 插件详情页是给用户看的：这个人装了什么、能做什么、值不值得留。 | 2026-12-06 |
+| [插件详情页：概览与「仓库」属性](<design/PLUGIN_DETAIL_PAGE.md>) | 插件详情页是给用户看的：这个人装了什么、能做什么、值不值得留。 | 2026-12-08 |
 | [阶段②：把记忆与黑话从内核剥离为插件](<design/PLUGIN_EXTRACTION.md>) | 0.5.0 路线第二段。 | 2026-12-05 |
 | [阶段② 实施规格：记忆与黑话插件化](<design/PLUGIN_EXTRACTION_SPEC.md>) | 本规格是实施时的唯一判据：实现与本文不一致时，先改文档再改码。 | 2026-12-05 |
 | [阶段② 任务清单与偏差记录](<design/PLUGIN_EXTRACTION_TASKS.md>) | 每批独立提交，改完一批再开下一批；每批的「验收」全部通过才算完成。 | 2026-12-04 |

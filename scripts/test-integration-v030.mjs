@@ -100,23 +100,23 @@ await test('管理员私聊 /perm 同样生效；群友发 /perm 被拒', { conf
 
   await h.handleIncoming('group', GROUP, groupMsg(MALLORY, '路人', '/perm full'), h.cfg);
   await settle();
-  assert.ok(sentTo(h, 'group', GROUP).some((t) => t.includes('管理命令仅管理员可用')), '群友不能改权限');
+  assert.ok(sentTo(h, 'group', GROUP).some((t) => t.includes('这条命令仅管理员可用')), '群友不能改权限');
   assert.notEqual(h.state.profiles[`qq:group:${GROUP}`]?.permission, 'full', '群会话级别没被改');
 });
 
-// 未命中任何命令的 / 文本：不进注册表、不回「管理命令仅管理员可用」，当普通聊天记进消息流。
+// 未命中任何命令的 / 文本：不进注册表、不回拒绝文案，当普通聊天记进消息流。
 // 这是群友打游戏指令（/help、/give …）时最常见的情况。
 await test('群友发未命中的 / 文本：不拦截、无回执，当聊天进消息流', { config: { allow: { private: [String(OWNER), String(MALLORY)], groups: [String(GROUP)] } } }, async (h) => {
   h.setMode('reserved2');
   const key = `qq:group:${GROUP}`;
   const sentBefore = sentTo(h, 'group', GROUP).length;
   const streamBefore = h.getSocialV2State(key).recentMessages.length;
-  for (const text of ['/help', '/', '/about']) {
+  for (const text of ['/give', '/', '/about']) {
     await h.handleIncoming('group', GROUP, groupMsg(MALLORY, '路人', text), h.cfg);
   }
   await settle();
   assert.equal(sentTo(h, 'group', GROUP).length, sentBefore, '一条回执都不该发');
-  assert.doesNotMatch(sentTo(h, 'group', GROUP).join('\n'), /管理命令仅管理员可用/);
+  assert.doesNotMatch(sentTo(h, 'group', GROUP).join('\n'), /仅管理员可用|仅所有者可用|权限不足/);
   assert.equal(h.getSocialV2State(key).recentMessages.length, streamBefore + 3, '三条都当聊天记进消息流');
 });
 
@@ -131,7 +131,7 @@ await test('群里的管理员（config.admins）能执行管理员命令，群�
   await h.handleIncoming('group', GROUP, groupMsg(MALLORY, '路人', '/perm show'), h.cfg);
   await settle();
   assert.equal(sentTo(h, 'group', GROUP).length, before + 1, '群友只收到一句解释');
-  assert.match(sentTo(h, 'group', GROUP).at(-1), /管理命令仅管理员可用/);
+  assert.match(sentTo(h, 'group', GROUP).at(-1), /这条命令仅管理员可用/);
 });
 
 await test('/panic：全部会话（含显式设过高档的）降为只读并记审计', { config: { permission: { panic: 'read-only' } } }, async (h) => {
@@ -473,7 +473,7 @@ await test('跨会话查询默认关闭；授权后只返回统计；人物库�
 await test('owner 管理通道人物命令：/whois /person name /person forget；/say 代发并标注受托', async (h) => {
   h.setMode('reserved2');
   await h.handleIncoming('group', GROUP, groupMsg(ALICE, 'Alice', 'hi'), h.cfg);
-  await h.handleIncoming('private', OWNER, ownerPm(`/person ${ALICE} name 阿爱`), h.cfg);
+  await h.handleIncoming('private', OWNER, ownerPm(`/person name ${ALICE} 阿爱`), h.cfg);
   await h.handleIncoming('private', OWNER, ownerPm(`/whois ${ALICE}`), h.cfg);
   await settle();
   assert.match(lastOwnerText(h), /跨会话称呼：阿爱/);
@@ -481,7 +481,7 @@ await test('owner 管理通道人物命令：/whois /person name /person forget�
   await settle();
   assert.ok(sentTo(h, 'group', GROUP).includes('大家晚上好'));
   assert.ok(h.getSocialV2State(`qq:group:${GROUP}`).recentMessages.some((m) => m.isSelf && m.text.includes('受管理员之托')));
-  await h.handleIncoming('private', OWNER, ownerPm(`/person ${ALICE} forget`), h.cfg);
+  await h.handleIncoming('private', OWNER, ownerPm(`/person forget ${ALICE}`), h.cfg);
   await settle();
   assert.equal(h.ext.people.getPerson(ALICE), null);
   await h.handleIncoming('private', OWNER, ownerPm('/say 31415926 越界'), h.cfg);

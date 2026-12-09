@@ -22,7 +22,6 @@ import { createAuditLog } from './admin/audit-log.js';
 import { createApprovalBus, describeToolArgs } from './admin/approvals.mjs';
 import { approvalTypeList } from './admin/approval-types.mjs';
 import { questionNumbering } from './admin/question-reply.mjs';
-import { parseOwnerCommand, ADMIN_HELP } from './admin/owner-commands.js';
 // 副作用：确保内置 Agent 平台已注册（权限条目校验要用平台的实现）。
 import './agent-side/builtin.mjs';
 
@@ -32,10 +31,6 @@ export { checkCrossConversation, queryPresence, queryActivity } from './social/c
 export { permissionCommandSucceeded } from './agent-side/runtime-registry.mjs';
 export { createReconnectWatchdog } from './lib/ws-watchdog.mjs';
 export { describeAgentError, agentErrorUserText, isConfigError } from './lib/agent-errors.mjs';
-/** 斜杠命令守卫：不做自然语言识别，只判断「这是不是管理/特权命令」。 */
-export function parseOwnerCommandForGuard(text) {
-  return parseOwnerCommand(text);
-}
 
 // 只抹掉「凭据赋值」形态（给 owner 看审批参数时用：路径要保留，否则就是盲批）。实现在 src/lib/redact.mjs（控制中心也用）。
 export { redactCredentials } from './lib/redact.mjs';
@@ -429,111 +424,6 @@ export function createBridgeExtensions({ cfg, stateDir, log, onPanic, onApproval
     return lines.length ? lines.slice(0, 30).join('\n') : '没有待审核的条目。';
   }
 
-  /**
-   * owner 私聊管理命令的执行。由 bridge 在消息交给模型之前调用。
-   * @param {string} text
-   * @param {object} ctx
-   * @param {(groupId:string, text:string)=>Promise<string>} ctx.say   代为发言（bridge 负责白名单与发送）
-   * @returns {Promise<{handled:boolean, reply?:string}>}
-   */
-  async function handleOwnerText(text, { say, actor } = {}) {
-    if (!adminEnabled()) return { handled: false };
-    const cmd = parseOwnerCommand(text);
-    if (!cmd) return { handled: false };
-    const role = actor?.role ?? 'owner';
-    const isOwner = role === 'owner';
-    const can = (cap) => (actor && typeof actor.can === 'function' ? actor.can(cap) : true);
-    const reply = (r) => ({ handled: true, reply: r });
-    // 管理员只开放三类：查状态/帮助、审批（有 approve 权限）、审计。紧急关闭只对 owner 开放。
-    const adminAllowed = new Set(['status', 'help', 'approvals', 'audit', 'error', 'blocked-slash']);
-    if (!isOwner && !adminAllowed.has(cmd.type)) {
-      return reply('这条命令只对 owner 开放；管理员可用 /status、/approvals、/audit。会话权限用 /perm。');
-    }
-    if (!isOwner && cmd.type === 'approvals' && !can('approve')) {
-      return reply('你没有审批权限（approve）。');
-    }
-    try {
-      switch (cmd.type) {
-        case 'panic': {
-          const r = await onPanic?.('panic');
-          if (!r) return reply('当前不支持紧急关闭。');
-          return reply(r.ok ? '' : `紧急关闭失败：${r.error}（请直接停止桥接进程）`);
-        }
-        case 'status':
-          return reply(statusText());
-        case 'help':
-          return reply(ADMIN_HELP);
-        case 'error':
-          return reply(cmd.text);
-        case 'blocked-slash':
-          audit.append('slash.blocked', { name: cmd.name });
-          return reply(`「/${cmd.name}」会影响权限、工具或运行状态，已由桥接拦截，不会转交执行体。会话权限请用 /perm（发 /admin 查看命令）。`);
-        case 'approvals': {
-          const list = approvals.list({ state: 'pending' });
-          return reply(list.length ? list.map((e) => `#${e.id} ${e.key} 工具 ${e.toolName}（${Math.max(0, Math.round((e.expiresAt - now()) / 1000))} 秒后超时）`).join('\n') : '没有待审批。');
-        }
-        case 'audit': {
-          const rows = audit.tail(Math.min(50, cmd.count));
-          const v = audit.verify();
-          return reply([`审计哈希链：${v.ok ? '完整' : `第 ${v.brokenAt} 行起不一致（可能被改动）`}`, ...rows.map((r) => `${r.time?.slice(5, 16) ?? ''} ${r.event} ${r.source ?? r.origin ?? ''} ${r.key ?? ''}`.replace(/\s+/g, ' ').trim())].join('\n'));
-        }
-        case 'whois':
-          return reply(whoisText(cmd.userId));
-        case 'people': {
-          const list = people.listPeople({ query: cmd.query, limit: 20 });
-          return reply(list.length ? list.map((p) => `${p.qq} ${p.nickname || ''} [${Object.entries(p.conversations).map(([cid, entry]) => `${cid}:${entry.card || '—'}`).join(' ')}] ${p.acquaintance}`).join('\n') : '没有匹配的人物。');
-        }
-        case 'person-name':
-          people.updatePerson(cmd.userId, { preferredName: cmd.name });
-          audit.append('person.updated', { userId: cmd.userId, field: 'preferredName' });
-          return reply(`已设置用户 ${cmd.userId} 的跨会话称呼为「${cmd.name.slice(0, 30)}」。`);
-        case 'person-acq':
-          people.updatePerson(cmd.userId, { acquaintance: cmd.level });
-          audit.append('person.updated', { userId: cmd.userId, field: 'acquaintance' });
-          return reply(`已设置 QQ ${cmd.userId} 的认识程度为 ${cmd.level}。`);
-        case 'person-pref':
-          people.updatePerson(cmd.userId, { preferences: { [cmd.key]: cmd.value } });
-          audit.append('person.updated', { userId: cmd.userId, field: `preferences.${cmd.key}` });
-          return reply(`已记录：QQ ${cmd.userId} 对「${cmd.key}」${cmd.value === 'avoid' ? '不喜欢' : '可以'}。`);
-        case 'person-alias':
-          people.updatePerson(cmd.userId, { addAlias: cmd.alias });
-          audit.append('person.updated', { userId: cmd.userId, field: 'aliases' });
-          return reply(`已把 QQ ${cmd.alias} 记为 QQ ${cmd.userId} 的小号（只是管理员标注，不会合并两份档案）。`);
-        case 'person-forget': {
-          const ok = people.deletePerson(cmd.userId);
-          audit.append('person.deleted', { userId: cmd.userId, ok });
-          return reply(ok ? `已彻底删除 QQ ${cmd.userId} 的全部记录。` : `人物库里没有 QQ ${cmd.userId}。`);
-        }
-        case 'note-global': {
-          const n = people.addNote(cmd.userId, { text: cmd.text, scope: 'global', origin: 'admin', certainty: 'explicit', pinned: true });
-          audit.append('person.note_added', { userId: cmd.userId, noteId: n.id, scope: 'global' });
-          return reply(`已添加全局记忆 [${n.id}]（仅在 sharePolicy=shared 的群里可见）。`);
-        }
-        case 'note-del': {
-          const ok = people.deleteNote(cmd.userId, cmd.noteId);
-          audit.append('person.note_deleted', { userId: cmd.userId, noteId: cmd.noteId, ok });
-          return reply(ok ? '已删除。' : '没有这条记忆。');
-        }
-        case 'share-review': {
-          const n = people.reviewNote(cmd.userId, cmd.noteId, cmd.approve);
-          audit.append('person.share_reviewed', { userId: cmd.userId, noteId: cmd.noteId, approve: cmd.approve, ok: !!n });
-          return reply(n ? `已${cmd.approve ? '批准' : '驳回'}共享 [${n.id}]。` : '没有这条记忆。');
-        }
-        case 'review':
-          return reply(reviewText());
-        case 'say': {
-          if (typeof say !== 'function') return reply('当前不支持代为发言。');
-          const r = await say(cmd.groupId, cmd.text);
-          audit.append('owner.say', { groupId: cmd.groupId, chars: cmd.text.length, result: r });
-          return reply(r);
-        }
-        default:
-          return { handled: false };
-      }
-    } catch (error) {
-      return reply(`命令执行失败：${error?.message ?? error}`);
-    }
-  }
 
   return {
     people,
@@ -553,9 +443,9 @@ export function createBridgeExtensions({ cfg, stateDir, log, onPanic, onApproval
     clearApprovalHistory,
     approvalTypes,
     approvalTimeoutMs,
-    handleOwnerText,
     statusText,
     whoisText,
+    reviewText,
     normalizeQQ,
     normalizeConversationId,
   };

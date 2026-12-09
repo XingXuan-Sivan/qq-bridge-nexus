@@ -1,118 +1,297 @@
-# 命令注册表（P3a / P3b / P7 第二步）
+# 命令系统
 
-桥接侧命令的统一真源。目标不是「所有能执行的东西都归这里管」——DSH 的会话命令与 agent 工具不由桥接执行，硬做开关只会骗人。这里只解决三件事：**能列出、能判定权限、能让插件注册**。
+桥接侧每条命令只在一处声明：注册即可列出、可判定权限、可启用停用。命令的层级由路径表达，控制台与文本帮助都从同一份注册表渲染，不存在第二份清单。
 
-## 1. 两个来源，能力不同
+## 1. 范围
 
-| 来源 | 例子 | 谁执行 | 桥接能做什么 |
+本文规定桥接自身命令的声明方式、匹配与判定流程、控制台覆盖与页面渲染。
+
+不属于命令系统的事：
+
+- 执行体自己的会话命令（上下文压缩、权限模式切换这类）：由执行体解释与执行，桥接不枚举、不代理、不猜全集。
+- agent 工具：那是动作面，权限在能力配置里管。
+- 准入（白名单、管理员名单、审批队列）：在消息入口完成，命令系统只消费已经解析好的身份。
+
+## 2. 分层
+
+| 层 | 组成 | 职责 | 依赖约束 |
 | --- | --- | --- | --- |
-| 桥接命令 | `/role`、`/reset`、`/status`、`/remind` | 桥接 | 列出、启停（按插件）、改权限、生成帮助 |
-| DSH 会话命令 | `/compact`、`/permission` | DSH | 只能展示「桥接调用过的」，不能枚举全集 |
+| 内核 | `src/commands/registry.mjs`、`gate.mjs`、`help.mjs` | 声明校验、路径匹配、判定与覆盖读写、唯一入口与拒绝文案、文本帮助 | 不 import 平台实现，只依赖节点结构与注入的 `actor` |
+| 功能模块 | `src/commands/builtin.mjs`、`admin.mjs`、`remind.mjs` | 各条命令的实现与回执 | 业务能力全部由 `deps` 注入 |
+| 平台 | `src/bridge.js`、`bridge-extensions.js`、`src/scheduler/` | 解析身份与会话类型、编排「审批 → 闸门 → 模型」、提供发送/审计/排期能力 | 可以依赖内核，反向不行 |
+| 控制台 | `public/console/pages/commands/`、`components/table/` | 渲染注册表、写覆盖 | 只消费 `/api/commands` |
 
-管理行为页把两者放在同一张表里，但**来源列必须可见**，状态列语义分开：桥接命令显示启用/停用，DSH 命令显示「由 DSH 管理」。Agent 侧的工具清单不在这张表里：那是动作面，去平台配置的能力页看。
+三条例行：内核不出现平台名词（渠道名、群号、执行体名）；功能模块不 import 组装根；页面不自己拼命令清单。
 
-## 2. 数据模型
+## 3. 节点
+
+### 3.1 声明
 
 ```js
-{
-  id: 'role',                    // 稳定 id，等于主名去掉斜杠
-  name: '/role',                 // 主名，必须带 /
-  aliases: ['/角色'],            // 可选
-  scope: 'all',                  // all | private | group
-  permission: 'owner',           // all | admin | owner（admin = owner + config.admins）
-  help: '查看或切换本会话的人格卡',
-  group: '人格',                 // 页面分组
-  source: 'bridge',              // bridge | dsh | tool
-  pluginId: null,                // 内置为 null；插件命令为插件 id
-  migrated: true,                // false = 仅元数据，仍走旧 if 链
-  handler: async (ctx) => {},    // 可选；缺省表示未迁移
-}
+registry.register({
+  path: ['person', 'name'],
+  args: '<QQ> <称呼>',
+  help: '设置某个 QQ 的跨会话称呼',
+  permission: 'owner',
+  scope: 'private',
+  handler: async ({ arg, scopeKey, actor }) => {
+    // 自己回话；返回值不参与渲染
+  },
+});
 ```
 
-## 3. 匹配与分发
+| 字段 | 类型 | 必填 | 说明 |
+| --- | --- | --- | --- |
+| `path` | `string[]` | 是 | 1–4 段，段文法 `[a-z][a-z0-9_-]{0,23}` |
+| `help` | `string` | 命令必填 | 一句话说明；组节点可省略，省略时按子命令数生成 |
+| `args` | `string` | 否 | 参数占位，只用于文本帮助与页面描述 |
+| `permission` | `'all' \| 'admin' \| 'owner'` | 否 | 默认 `all` |
+| `scope` | `'all' \| 'group' \| 'private'` | 否 | 默认 `all` |
+| `capabilities` | `string[]` | 否 | 需要 `actor.can()` 全部通过，默认空 |
+| `handler` | `function` | 否 | 组节点可省略；省略时该组只提供子树帮助 |
 
-- 只认前缀形态：`text === name` 或 `text.startsWith(name + ' ')`；参数为剩余部分。
-- 同一段文本按 **最长主名** 命中（`/role` 不会抢 `/rolelist` 这类更长的命令）。
-- 命中顺序：内置 → 插件（按 pluginId 字典序）；冲突在注册时告警，**先注册者保留**，不静默覆盖。
-- 判定入口只有一个：`src/commands/gate.mjs` 的 `route(text, ctx)`，返回三种出口——
-  - `{action:'done'}`：命中注册表且有权，handler 已执行（自己回话）；
-  - `{action:'reply', text}`：命中但无权限 / scope 不符 / 已在控制台关闭，或撞上管理通道命令与特权斜杠命令；
-  - `{action:'chat'}`：**未命中任何命令**，`/` 文本当普通聊天继续下沉（DSH 自己的斜杠命令原样执行，如 `/model`）。
-  `/help`、`/`、`/give …` 这类没人注册的文本走第三条，不再回「管理命令仅管理员可用」。
-- 身份只解析一次：bridge 在消息入口按**发送者**算出 `actor = { role: 'owner'|'admin'|'user' }`（群里也按发送者，不看会话 key——群是容器不是人），闸门与注册表都只读 `actor.role`，没有第二个「是不是 owner」的判据。
-- 管理通道命令（`/status` `/whois` `/say …`，见 `src/bridge-extensions.js`）只在本人私聊里由桥接执行；`PRIVILEGED_SLASH`（`/permission` `/sandbox` `/yolo` `/model` …）任何地方都不透传给执行体。
-- 迁移期：命中但 `migrated:false` 的条目返回 `{ handled:false }`，继续走旧 if 链；迁一个删一个，旧链不长期保留。P7 第二步之后五条内置命令全部 `migrated:true`，`migrated:false` 只为将来自愿只登记元数据的条目保留。
-- 不做正则匹配、不做自然语言触发（`/` 前缀是刻意的边界）。
+handler 固定收到 `text`、`arg`、`commandName` 三个字段；其余上下文由入口原样透传，内核不解释它们。
 
-## 4. 权限
+### 3.2 派生
 
-| permission | 谁能用 | 行为 |
-| --- | --- | --- |
-| `all` | 所有人 | 白名单内任何账号都能用（含群友）；这是「命令系统对所有人开放」的唯一档位 |
-| `admin` | owner 与 `config.admins` 里的管理员 | 身份来自 `actorForAddress()`，群里也按发送者解析，群里的管理员同样生效 |
-| `owner` | 仅 owner | 只认 `actor.role === 'owner'`；`config.admins` 不算 |
+| 派生项 | 规则 |
+| --- | --- |
+| `id` | `path.join('.')` |
+| `name` | `'/' + path.join(' ')` |
+| `type` | 存在更深的已注册路径 → `group`，否则 `command` |
+| 组节点 | 由子路径自动产生；显式注册时只用来补 `help` 与可选的 `handler` |
 
-插件命令默认 `owner`，要 `all` 必须在 manifest 里显式声明，避免插件悄悄对群开放。控制台「扩展 → 管理行为」的权限列可以把任一条改成「所有人 / 管理员 / 所有者」，改的是 `config.commands` 覆盖，不写回命令源码。
+组节点的权限与作用域不参与判定；它的启停参与判定，按级联方式作用于整棵子树。
 
-内置五条目前是 `/reset`(admin)、`/role`(admin)、`/perm`(admin)、`/silent`(owner)、`/active`(owner)——没有 `all` 档；想让群友用某条，先在控制台把它改成「所有人」。
+### 3.3 路径约定
 
-## 5. 接口
+- 一条命令只有一个写法。要换叫法就改路径，不在别处补第二种输入形式。
+- 段一律小写 ASCII，显示与匹配共用同一份路径，不做大小写变体。
+- 组与命令共用命名空间：`/remind` 是组，`/remind list` 是它下面的一条命令。
+- 组必须真的是前缀：注册 `person.name` 而不注册 `person`，`/person` 依然是可用入口（由组节点兜底）。
+
+## 4. 注册
+
+| 场景 | 行为 |
+| --- | --- |
+| 内置命令 | 启动时注册。路径冲突直接抛错、进程退出——配置错误要在启动时暴露，而不是等到有人发命令 |
+| 插件命令 | 插件激活时注册。单条冲突只记日志并跳过该条，不影响同一插件的其它命令 |
+| 注销 | 内置只注册一次；插件卸载或停用时按 `pluginId` 批量注销，插件自己不清理 |
+
+同一路径只允许一个来源。内置先注册，插件撞上内置即为冲突；插件之间先注册者保留，后来者被拒绝并告警。
+
+## 5. 匹配
+
+`gate.route(text, ctx)` 是斜杠文本的唯一判定入口，只有它决定「执行 / 回执 / 当聊天」。
+
+- 归一：`text.trim()` 后必须以 `/` 开头，否则直接当聊天。
+- 对齐：把文本按空白切成词，从最多 4 段开始向下尝试，取**最长的已注册路径**。段必须整词相等——`/remindadd` 不命中 `/remind`。
+- 参数：命中路径之后的剩余原文为 `arg`，去掉分隔空白，保留内部的空格与换行。
+- 大小写：按 ASCII 小写比较，`/RESET` 等价 `/reset`。
+- 命中组且组有 `handler`：把 `arg` 交给它，由它决定是执行还是回提示。
+- 命中组且组无 `handler`：直接回该组的子树帮助。
+- 未命中任何节点：`{ action: 'chat' }`，`/` 开头的文本继续当普通聊天下沉。
+
+```js
+// 三种出口
+{ action: 'done' }              // handler 已执行（回执由 handler 自己发）
+{ action: 'reply', text }       // 拒绝，或组的自动子树帮助
+{ action: 'chat' }              // 未命中，交回消息管道
+```
+
+## 6. 判定
+
+判定顺序固定，先失败先返回，不叠加：
+
+1. **启用状态**：自身或路径上任一祖先组被关闭 → 拒绝，对外只有一种说法。
+2. **作用域**：`scope` 与当前会话类型不符 → 拒绝。`all` 恒通过。
+3. **权限**：`all` 恒通过；`admin` 要求 `actor.role` 为 `owner` 或 `admin`；`owner` 只认 `owner`。
+4. **能力**：`capabilities` 里每一项都要 `actor.can(cap)` 通过。
+
+关组不抹掉子项的设置：组内命令各自的开关与权限原样保留，重新开组即回到原来的状态。
+
+身份只解析一次：消息入口按**发送者**算出 `actor = { role, can(cap) }`，命令系统只读它，不读配置里的管理员名单，也没有第二个「是不是 owner」的判据。会话类型同理，由入口给出，闸门不解析 key 的形状。
+
+拒绝文案集中在一处，handler 不重复写：
+
+| 拒绝原因 | 文案 |
+| --- | --- |
+| `disabled` | 这条命令已在控制台关闭。 |
+| `scope` | 这条命令不适用于当前会话类型。 |
+| `permission` | 这条命令仅管理员可用。 / 这条命令仅所有者可用。 |
+| `capability` | 缺少执行这条命令所需的能力（`<cap>`）。 |
+
+文案只说结果，不解释它为什么被关：是整组关的还是单条关的、由谁关的，都不出现在回执里。
+
+执行契约：
+
+- handler 负责回执；闸门只关心它是否已处理，不看返回值。
+- handler 抛错：记日志，回「命令执行失败：<message>」，文本**不**落到模型。
+- 判定不通过时 handler 不执行，也就没有副作用（审计、写库都不会发生）。
+
+## 7. 覆盖
+
+控制台改的是覆盖，不是命令源码：
+
+```json
+{ "commands": { "person.name": { "permission": "admin" }, "remind": { "enabled": false } } }
+```
+
+- 键是节点 `id`，值只写与声明不同的字段；等于默认值的字段在落盘时去掉。
+- 组与命令都可覆盖 `enabled`；`permission` 只对命令生效，组没有可调的权限。
+- 关组是级联关闭：组内所有命令暂时不可用，子项自己的开关原样保留，重新开组即恢复；关闭期间组内设置只读。
+- 加载时未知 id 只记日志并忽略，不猜测、不迁移。
+- 由子路径自动产生的组同样可以覆盖，`id` 就是组的路径，不必为了能关它去补一次显式注册。
+- 写入顺序：先改内存覆盖并立即生效，再落盘；落盘失败回滚内存并返回错误，避免「界面上改了、重启后又变回去」。
+
+## 8. 接口
 
 `GET /api/commands`（控制台令牌）：
 
 ```json
 {
   "ok": true,
-  "bridge": { "builtin": [ /* CommandEntry 去掉 handler */ ], "plugin": [] },
-  "dsh": [ { "name": "/compact", "note": "桥接调用过，由 DSH 执行" } ]
+  "commands": [
+    {
+      "id": "person",
+      "path": ["person"],
+      "name": "/person",
+      "type": "group",
+      "help": "人物档案管理",
+      "enabled": true,
+      "children": [
+        {
+          "id": "person.name",
+          "path": ["person", "name"],
+          "name": "/person name",
+          "type": "command",
+          "help": "设置某个 QQ 的跨会话称呼",
+          "args": "<QQ> <称呼>",
+          "permission": "owner",
+          "defaultPermission": "owner",
+          "capabilities": [],
+          "enabled": true,
+          "source": "builtin",
+          "pluginId": null
+        }
+      ]
+    }
+  ],
+  "stats": { "total": 42, "groups": 6, "commands": 36, "disabled": 0 }
 }
 ```
 
-## 6. 页面
+- 返回树，结构与页面要渲染的层级一一对应，页面不再自己聚合分组。
+- 组节点携带 `children`、`help` 与自身 `enabled`，不带 `permission`；`stats` 是全局汇总，`disabled` 按实际不可用计（含被组关掉的），不随筛选变化。
+- 组行与命令行都带 `enabled`；子行是否被祖先组锁住，由页面沿树推出，接口不重复下发。
+- 节点按 `path` 字典序排列，接口与页面用同一个顺序。
+- `handler` 不出现在响应里；`source` 取 `builtin` / `plugin`。
 
-控制台 nav 新增一级「扩展」，四个 tab：**插件 / 技能 / MCP / 管理行为**。
+`POST /api/commands/:id`，body 为 `{ "permission"?: "all"|"admin"|"owner", "enabled"?: boolean }`：
 
-管理行为页是一张按 `group` 自动分组的表格（P3d 起）：
+- 组节点只接受 `enabled`；给它传 `permission` 视为非法。
+- 祖先组被关闭时，对组内任何节点的写入返回 `409`：整组锁死，先开组再改。
+- 200 返回更新后的节点；400 表示值非法；404 表示 id 不存在。
+- 写成功记一条 `command.update` 审计，含 id、字段与前后值。
 
-- 表头列：指令 / 类型 / 所属 / 描述 / 权限 / 状态 / 操作；组行显示组名与条数，点一下折叠或展开，首组默认展开。
-- 组名来自条目 `group`：内置命令按注册时写的「会话」「人格」分组，插件命令归到「插件 &lt;id&gt;」，没有 `group` 的落到「其他」——层级是派生出来的，页面不维护第二份分组表。
-- 类型列区分「注册表」（已迁移进注册表）与「旧链」；状态列内置显示「常开」、插件显示「随插件」，不做单条启停。
-- 三个筛选同时生效：来源（全部/内置/插件）、权限（全部/owner/admin/所有成员）、关键词（匹配 name、help、别名）；计数随筛选更新，无结果显示空态。
-- 插件命令的操作列给「详情」，跳到插件面板；内置命令是「—」。分页不做（桥接命令量级在几十条）。
+## 9. 文本帮助
 
+帮助文案由注册表渲染，不手写第二份清单：
 
-## 7. 明确不做
+- `/admin`：整棵树。
+- 组节点被裸调用（如 `/remind`、`/person`）：该组的子树。
+- 内容按调用者的权限与启停状态过滤：看不到自己用不了的命令，也看不到已经关闭的命令。
 
-- 单条内置命令的运行时禁用：会让帮助、文档与 owner 习惯失真；要停就停整个插件。
-- 枚举 DSH 全部会话命令：没有接口，列出来就是编造。
-- 在桥接侧启停 agent 工具：执行方在 DSH，改配置通常要重启。
-- 命令自然语言触发：与「不打断群聊」的边界冲突。
+```
+命令（6 组 / 36 条）
 
-## 8. 插件命令（P3b，已实现 2026-11-03）
+/perm
+  /perm set <条目名>         修改本会话的权限条目
+/person
+  /person name <QQ> <称呼>   设置某个 QQ 的跨会话称呼
+  /person level <QQ> <熟悉度> 设置熟悉度
+```
 
-- `ctx.commands.register({ id?, name, aliases?, scope?, permission?, help?, handler })`，需要清单申请 `commands` 权限；未申请时 `ctx.commands` 为 `undefined`。
-- 插件命令 `source:'plugin'`、`pluginId` 由内核代填；`id` 未写时用 `<pluginId>:<name>` 兜底。
-- 注册在 `commit`（activate 成功）时才进注册表：activate 抛错、清单不合法、重载失败都不会留下半截命令。
-- 卸载 / 停用 / 重载时内核按 `pluginId` 批量注销，插件不需要自己清理；`detail` 与 `/api/commands` 都能看到 `commands` 列表。
-- 冲突规则不变：内置永远优先；插件之间先注册者保留，失败的一条只告警、不覆盖，也不阻断其它命令。
-- 未做：manifest 里静态声明 `commands` 以便启动前校验冲突（运行时冲突已经有告警，静态声明留到有第二个插件时再评估）。
+一行一条：`name` + 空格 + `args`，再跟一句说明；组行不写参数，子命令缩进两格。排序与接口一致。
 
-## 9. 代码位置（P7 第二步、第三步，2026-11-05）
+## 10. 控制台页面
 
-`bridge.js` 从 14745 行降到 14694 行，命令与会话重置拆成四个文件，职责不重叠：
+页面结构沿用控制台既有卡片与表格：
+
+```html
+<div class="page">
+  <section class="card">
+    <h2>命令</h2>
+    <div class="meta">桥接命令按注册表展示；组可以整组启停，命令可以单独调整<strong>权限</strong>与<strong>启用状态</strong>。</div>
+    <div id="commandsTable"></div>
+  </section>
+</div>
+```
+
+表格用 `dataTableHtml({ rows, tree: { expandDepth: 1 }, ... })`，工具栏（刷新 / 来源 / 权限 / 搜索 / 统计）由组件渲染，页面不手写控件与样式。
+
+| 列 | 宽度 | 组行 | 命令行 |
+| --- | --- | --- | --- |
+| 指令 | 260 | `/person` | `/person name`，树形缩进由组件负责 |
+| 类型 | 96 | 指令组(6) | 指令 |
+| 来源 | 120 | 子节点来源标签 | 内置 / 插件 `<id>` |
+| 描述 | 自适应 | 组说明 | `help`，并附「仅私聊」这类作用域标签 |
+| 权限 | 120 | — | 下拉，改完立即保存 |
+| 启用 | 96 | 开关，旁边是子项启用比例（如 `5/7`） | 开关，改完立即保存 |
+
+- 工具条统计：`共 42 条命令 · 6 个指令组 · 36 条可执行 · 0 条已停用`。
+- 组行开关级联整组；旁边那枚比例只数子项自己的开关，两者分开表达，不会出现「组关了、看不出子项设置」。
+- 组被关时子行灰化，开关置为只读：要改先开组，避免关了整组还逐条改里面的设置。
+- 筛选与搜索由表格组件在已渲染的行上完成：来源支持一行多个来源值（组行同时属于内置与插件时，两种筛选都能命中），权限筛选中组行不参与。
+- 保存后就地更新该行的控件状态，不整表重绘；重绘只发生在手动刷新，且保留展开状态。
+- 不自动轮询：这是一张管理表，改动由人发起，自动重绘只会打断正在进行的操作。
+- 空态两种：读到空列表与读取失败，都复用组件自带的空态区域。
+
+## 11. 插件命令
+
+插件与内置共用同一套声明，没有第二套 `ctx.commands` 形状：
+
+```js
+ctx.commands.register({ path: ['greet'], help: '打个招呼', handler });
+```
+
+- `id` 为 `<pluginId>:<path.join('.')>`；`source: 'plugin'`、`pluginId` 由内核代填。
+- `permission` 默认 `owner`：对群里开放必须显式写成 `all`，避免插件悄悄对所有人开放。
+- `scope` 默认 `all`，与内置命令一致。
+- 注册发生在插件提交（activate 成功）之后：激活失败、清单不合法都不会留下半截命令。
+- 冲突、注销、重载规则见 §4；插件不能覆盖内置命令的路径，也不能覆盖别的插件的路径。
+
+## 12. 代码位置
 
 | 文件 | 职责 | 依赖 |
 | --- | --- | --- |
-| `src/commands/registry.mjs` | 注册表本体：校验、匹配、分发、权限/scope、冲突与注销 | 无（纯内存） |
-| `src/commands/gate.mjs` | 斜杠命令的**唯一判定入口**：命中执行 / 拒绝回执 / 当聊天三条出口；管理通道命令与特权斜杠命令在这里拦截 | 注册表 + `adminEnabled()`，无 IO |
-| `src/commands/builtin.mjs` | 五条内置命令的壳（`/reset` `/role` `/silent` `/active` `/perm`）+ 文案 | 由 `deps` 注入 `send`/`session`/`acl`/`role`/`log`；`role` 面是 `resolve`/`refresh`/`withKeyFor`/`writeFull`/`nameFor`/`sourceFor`/`setGlobalMode` |
-| `src/commands/payload.mjs` | `GET /api/commands` 的响应组装（bridge 内置/插件 + DSH 命令） | 只读注册表，不碰会话 |
-| `src/session/reset.mjs` | `/reset` 的清理序列：删挂账 → 清内存态 → 落盘 → 停 DSH → 归档 → 回执 | 由 `deps` 注入约 30 项状态与 `api`/`withTimeout` |
+| `src/commands/registry.mjs` | 声明校验、路径派生、匹配、判定、覆盖读写、注销 | 纯内存 |
+| `src/commands/gate.mjs` | 唯一判定入口：执行 / 回执 / 当聊天的三条出口与拒绝文案 | 注册表（不读配置、不判平台开关） |
+| `src/commands/help.mjs` | 文本帮助：整树与子树，按调用者权限过滤 | 只读注册表 |
+| `src/commands/builtin.mjs` | 会话内基础命令：`/reset` `/role` `/silent` `/active` `/perm` | `deps` 注入 send/session/acl/role/log |
+| `src/commands/admin.mjs` | 管理命令：`/status` `/panic` `/approvals` `/audit` `/admin` `/whois` `/people` `/person …` `/note …` `/share …` `/review` `/say` | `deps` 注入 people/audit/approvals/say/log |
+| `src/commands/remind.mjs` | 定时任务命令：`/remind …`，排期文法也在这里 | `deps` 注入 scheduler |
+| `src/commands/payload.mjs` | `GET /api/commands` 的响应组装与统计 | 只读注册表 |
+| `public/console/pages/commands/page.{html,js}` | 表格渲染与覆盖保存 | 表格组件 + `api` |
 
-- 入口不变：`package.json` 的 `start` 仍是 `node src/bridge.js`，`bridge.js` 保留为组装根（建注册表、拼 `builtinCommandDeps`、注册、挂 `/api/commands`；`resetSession` 在这里惰性拼 `createSessionResetter` 的 deps）。
-- `/reset` 的清理序列在 `src/session/reset.mjs`（P7 第三步）：`deps` 显式登记每个要清的桶，新增缓存必须同步登记，漏了测试会红。`bridge.js` 只剩「把状态交给它」的登记段。
-- **重置会忘掉「已读人格卡」**（`forgetRoleSeen`）：重置等于新上下文，不清这条记录的话下次唤醒不会再注入角色卡。`resetSession(key, { notify })` 的 `notify:false` 供控制台用（只清状态、不往群里发回执），QQ 的 `/reset` 走默认值发回执。
-- **`/role` 的依赖是 `resolve` + `refresh`，不再是 `sanitize` + `exists`**：`resolve` 与「全局默认人格下拉」同一个解析入口（本地 `roles/*.md` 与外部 `provider:id` 都认），`refresh(key)` 按 `config.role.saveApply` 决定「下次唤醒 / 立即」生效。这样命令与界面不会各写一套、也不会出现「切了但没重新注入」。
-- `resetSession` 依赖 `sessionEpoch` 自增，`bridge.js` 有 9 处使用它，所以通过 `bumpEpoch` 回调传入，模块不直接改这个变量。
-- `deps` 是刻意的窄口：内置命令拿不到 `cfg`、`stateDir`、`sessions` Map，只能通过注入的能力做事——这样单测可以直接给假实现，不需要起桥接进程。
-- 回归：`scripts/test-command-registry.mjs` 15 条（注册表匹配/权限/冲突 + 内置命令/payload，含 `/role` 切外部人格与换卡后触发重新注入）、`scripts/test-command-gate.mjs` 11 条（三条出口、权限只认 `actor.role`、遗留 `isOwner` 不能提权、特权斜杠与管理通道拦截）、`scripts/test-session-reset.mjs` 5 条（no-session、全桶清理含 `forgetRoleSeen`、顺序、`notify:false` 不发群回执、停止失败容忍）、`scripts/test-audit-bridge.mjs` 全 PASS（含「console reset drops the session policy and stops the retired DSH session」）、`scripts/test-integration-v030.mjs` 23/23（含「群友发未命中的 / 文本不拦截」「群里的管理员能执行 admin 档命令」）。
+组装根只做三件事：建注册表、拼 `deps`、注册内置与功能模块。命令实现不持有状态以外的引用。
+
+## 13. 测试
+
+| 层次 | 覆盖点 |
+| --- | --- |
+| 单元 | 路径匹配（最长前缀、整词边界、大小写、组兜底）、判定顺序（启停 → 作用域 → 权限 → 能力）、覆盖（默认值裁剪、未知 id、落盘失败回滚、组关闭时拒绝子节点写入）、帮助渲染与权限过滤、payload 结构 |
+| 端到端 | 每条命令在「owner 私聊 / 管理员私聊 / 陌生私聊 / 群」四种场景下的期望结果；群里发私聊专属命令必须被拒且不落到模型；被关闭的命令不执行但同组其它命令照常；组关闭后整组不可用、子项设置不动、开组即恢复 |
+| 控制台 | 页面使用 `dataTableHtml` + 树形行；树形 payload 快照；页面不出现 `groupedTableHtml` |
+
+回归脚本沿用 `scripts/test-command-registry.mjs`、`scripts/test-command-gate.mjs`、`scripts/test-plugin-kernel.mjs`、`scripts/test-console-static.mjs`，并接入 `test:audit` / `test:plugin` / `test:console-ui` 门禁。
+
+## 14. 演进
+
+- **加一条命令**：在对应模块 `register({ path, help, permission, scope, handler })`。列表、帮助、接口、页面自动跟上，没有需要同步修改的地方。
+- **加一个组**：注册更深的路径即可；需要组说明或组兜底行为时，再单独注册组节点。
+- **插件注册命令**：同一个 schema，见 §11。
+- **新增判定维度**：在 §6 的判定链末尾追加，并同步扩展 payload 与页面列——判定只在注册表里实现一次。
+- **调整文案**：只改 gate 与 help 两处，handler 里不出现权限类回执。
+
+文档随实现同步：本文件定义契约，`docs/README.md` 的索引、`RULES.md` 的权限分级与操作手册、`docs/spec/PLUGIN_KERNEL.md` 的 `ctx.commands` 段、`CHANGELOG.md` 的对应条目都在同一批改动里更新。

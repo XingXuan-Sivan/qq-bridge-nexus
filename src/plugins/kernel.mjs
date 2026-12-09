@@ -747,13 +747,15 @@ export async function createPluginKernel({ rootDir, builtinRoot = null, stateDir
       for (const { definition, pluginId } of desc.commands ?? []) {
         try {
           // 插件不强制写 id：用 pluginId:name 兜底，既唯一又能在审计里看出归属。
+          const path = Array.isArray(definition.path) ? definition.path : [];
+          if (!path.length) throw new Error('命令声明缺少 path');
           const registered = deps.commandRegistry?.register?.({
             ...definition,
-            id: definition.id ?? `${pluginId}:${definition.name}`,
+            id: definition.id ?? `${pluginId}:${path.join('.')}`,
             source: 'plugin',
             pluginId,
           });
-          if (registered) entry.commands.push(definition.name);
+          if (registered) entry.commands.push(`/${path.join(' ')}`);
         } catch (error) {
           logLine(`⚠️ [plugins] ${entry.id} 注册命令 ${definition?.name ?? '?'} 失败：${error?.message ?? error}`);
         }

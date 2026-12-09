@@ -1,85 +1,81 @@
-// 斜杠命令的唯一判定入口。
+// 命令闸门：注册表判定之后，只剩「回复什么」这一层文案。
 //
-// 一条 / 文本只有三种结局，全在这里定：
-//
-//   输入：命令文本 + 已解析的 actor（owner / admin / user）+ 会话形状
-//   输出：{ action: 'done' }        命令已执行（handler 自己回话）
-//         { action: 'reply' }       拒绝或拦截，附一句给用户的话
-//         { action: 'chat' }        未命中任何命令 —— 当普通聊天文本继续往下走
-//
-// 判定顺序（顺序本身就是规则）：
-//   1. 注册表命中 → 按条目申报的 permission（all/admin/owner）与 scope 判定；
-//   2. 未命中，但属于管理通道命令或特权斜杠命令 → 拦下，绝不转交执行体；
-//   3. 其余 → chat。
-//
-// 权限只有一条链路：actor.role。bridge 在消息入口解析一次（src/admin/admins.mjs），
-// 这里与注册表都只看它，不再出现第二个「是不是 owner」的判据。
+// 判定（权限、能力、会话类型、关闭状态）全部在 registry.judge 里；这里不查配置、不认识
+// 具体命令，文案按「每种拒绝原因一句」统一：权限看档位，能力带上缺的那一项。
 
-import { parseOwnerCommand } from '../admin/owner-commands.js';
+import { renderHelp } from './help.mjs';
 
-const PERMISSION_TEXT = '管理命令仅管理员可用。';
-const SCOPE_TEXT = '这条命令不适用于当前会话类型。';
-const DISABLED_TEXT = '这条命令已在控制台关闭。';
-const PRIVATE_ONLY_TEXT = '管理命令只能在与机器人的私聊里使用。';
+const TEXTS = Object.freeze({
+  disabled: '这条命令已在控制台关闭。',
+  scope: '这条命令不适用于当前会话类型。',
+  channel: '管理通道未启用。',
+  admin: '这条命令仅管理员可用。',
+  owner: '这条命令仅所有者可用。',
+  capability: (cap) => `缺少执行这条命令所需的能力（${cap}）。`,
+  failed: '命令执行失败：',
+});
 
-/**
- * @param {object} options
- * @param {{ dispatch: (text:string, ctx:object)=>Promise<object> }} options.registry
- * @param {() => boolean} [options.adminEnabled] 管理通道（config.admin.enabled）是否开启
- */
-export function createCommandGate({ registry, adminEnabled = () => true }) {
-  const adminChannelOpen = () => {
-    try {
-      return adminEnabled() !== false;
-    } catch {
-      return false;
-    }
-  };
+/** 会改变权限/沙箱/预设/运行状态的斜杠命令：桥接接管或拒绝，**绝不**透传给执行体。 */
+export const PRIVILEGED_SLASH = new Set([
+  'permission', 'permissions', 'sandbox', 'approval', 'preset', 'presets',
+  'agent', 'yolo', 'mode', 'level', 'plan', 'goal', 'model', 'export',
+]);
 
-  function denyText(reason) {
-    if (reason === 'scope') return SCOPE_TEXT;
-    if (reason === 'disabled') return DISABLED_TEXT;
-    return PERMISSION_TEXT;
+/** 特权斜杠在群里只说「去私聊」，在私聊才把它当成管理命令。 */
+export function blockedSlashNotice(kind) {
+  return kind === 'group'
+    ? '这条命令由控制台管理，不会把它转交给执行体；需要时请在与机器人的私聊里使用。'
+    : '这条命令由控制台管理，不会把它转交给执行体。';
+}
+
+export function createCommandGate({ registry, adminEnabled = true, audit = null }) {
+  const channelOpen = () => (typeof adminEnabled === 'function' ? adminEnabled() : adminEnabled !== false);
+
+  /** 整棵树（只含当前身份可用的命令），给 `/help` 与命令注册表的单条帮助用。 */
+  function describe(ctx = {}) {
+    const { title, lines } = renderHelp(registry.list(), { ctx });
+    return [title, ...lines].join('\n') || title;
   }
 
-  /**
-   * 管理通道命令（/status、/whois、/say …）与特权斜杠命令（/permission、/sandbox …）。
-   * 两类都不进执行体：前者由 bridge-extensions 在私聊里执行，后者一律拦截。
-   */
-  function adminCommandText(cmd, ctx) {
-    if (cmd.type === 'blocked-slash') {
-      const tail = ctx.shape === 'group' ? '；管理命令请在与机器人的私聊里使用。' : '。';
-      return `「/${cmd.name}」会影响权限、工具或运行状态，桥接不会把它转交给执行体${tail}`;
-    }
-    if (ctx.shape === 'group') return PRIVATE_ONLY_TEXT;
-    if (!adminChannelOpen()) return '管理通道未启用（config.json 的 admin.enabled=false），模式/权限类命令已拦截。';
-    return PERMISSION_TEXT;
-  }
-
-  /**
-   * @param {string} text 用户原文
-   * @param {{key:string, kind:string, id:string, shape:string|null, actor:object, cfg?:object}} ctx
-   *   `actor` 由入口统一解析，是唯一的权限判据。
-   */
   async function route(text, ctx = {}) {
-    const raw = String(text ?? '').trim();
-    if (!raw.startsWith('/')) return { action: 'chat' };
-
-    const dispatched = await registry.dispatch(raw, ctx);
-    if (dispatched.handled) {
-      if (!dispatched.denied) return { action: 'done', commandId: dispatched.matchedId };
-      return {
-        action: 'reply',
-        text: denyText(dispatched.reason),
-        reason: dispatched.reason,
-        commandId: dispatched.matchedId,
-      };
+    // 管理通道关闭时，有权也不行；这一步在落库/执行前拦，交给注册表判就晚了。
+    const hit = registry.match(text);
+    if (hit && !channelOpen() && registry.effectivePermission(hit.node.id) !== 'all') {
+      return { action: 'reply', text: TEXTS.channel, matchedId: hit.node.id };
     }
-
-    const adminCmd = parseOwnerCommand(raw);
-    if (adminCmd) return { action: 'reply', text: adminCommandText(adminCmd, ctx), reason: adminCmd.type };
-    return { action: 'chat' };
+    const answer = await registry.dispatch(text, ctx);
+    if (!answer.handled) {
+      // 注册表不认的斜杠：特权命令在这里被拦下，其余照旧交给执行体。
+      const name = /^\/([a-z][a-z0-9_-]*)/i.exec(String(text ?? '').trim())?.[1]?.toLowerCase();
+      if (name && PRIVILEGED_SLASH.has(name)) {
+        audit?.append?.('slash.blocked', { name });
+        return { action: 'reply', text: blockedSlashNotice(ctx.kind) };
+      }
+      return { action: 'chat' };
+    }
+    if (answer.denied) {
+      if (answer.reason === 'scope') return { action: 'reply', text: TEXTS.scope, matchedId: answer.matchedId };
+      if (answer.reason === 'capability') {
+        return { action: 'reply', text: TEXTS.capability(answer.cap ?? '?'), matchedId: answer.matchedId };
+      }
+      if (answer.reason === 'permission') {
+        // 档位决定文案：管理员档与所有者档各一句，群里私聊一致（判定只看身份，不看会话类型）。
+        const tier = registry.effectivePermission(answer.matchedId);
+        return { action: 'reply', text: tier === 'owner' ? TEXTS.owner : TEXTS.admin, matchedId: answer.matchedId };
+      }
+      return { action: 'reply', text: TEXTS.disabled, matchedId: answer.matchedId };
+    }
+    if (answer.group) {
+      const { title, lines } = renderHelp(registry.list(), { rootId: answer.group, ctx });
+      return { action: 'reply', text: [title, ...lines].join('\n'), matchedId: answer.matchedId };
+    }
+    if (answer.error) return { action: 'reply', text: `${TEXTS.failed}${answer.error?.message ?? answer.error}`, matchedId: answer.matchedId };
+    const result = answer.result;
+    if (result === false) return { action: 'chat' };
+    const reply = typeof result === 'string' ? result : result?.text;
+    // 没有回执也算处理完：命令已经执行过，不能再让这条消息落到模型。
+    return reply ? { action: 'reply', text: reply, matchedId: answer.matchedId } : { action: 'done', matchedId: answer.matchedId };
   }
 
-  return { route };
+  return { route, describe };
 }

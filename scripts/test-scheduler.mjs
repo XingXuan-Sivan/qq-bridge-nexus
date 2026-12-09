@@ -16,7 +16,7 @@ import http from 'node:http';
 import { zonedParts, zonedToUtc, dateKey, describeInstant, utcOffsetLabel } from '../src/scheduler/time.js';
 import { normalizeSchedule, nextOccurrence, previewOccurrences, minutesForDay, describeSchedule, parseCron } from '../src/scheduler/schedule.js';
 import { createScheduler, normalizeSettings, inQuietHours, DEFAULT_LIMITS } from '../src/scheduler/engine.js';
-import { parseRemindCommand, formatTaskList } from '../src/scheduler/commands.js';
+import { createRemindCommands } from '../src/commands/remind.mjs';
 import { createScheduledNoteStore, scheduledPromptBlock } from '../src/scheduler/notes.js';
 import { bridgeHarness } from './audit-bridge-harness.mjs';
 import { consoleSourcePaths, readConsoleSource } from './console-source.mjs';
@@ -199,19 +199,46 @@ test('③ 引擎：执行、错过、限额、免打扰、满次停用、持久�
   assert.equal(sch.catchUpOnStart().length, 1);
 });
 
-test('④ /remind 命令解析', () => {
-  const ctx = { now: at('2026-10-21T08:00:00Z'), tz: BJ };
-  assert.deepEqual(parseRemindCommand('/remind', ctx), { action: 'help' });
-  assert.deepEqual(parseRemindCommand('/remind list', ctx), { action: 'list' });
-  assert.deepEqual(parseRemindCommand('/remind del 3', ctx), { action: 'delete', id: 3 });
-  assert.deepEqual(parseRemindCommand('/remind add daily 06:00,22:00 早上好', ctx).task, { name: '早上好', schedule: { type: 'daily', times: ['06:00', '22:00'] }, kind: 'text', text: '早上好' });
-  assert.deepEqual(parseRemindCommand('/remind add in 2h 喝水', ctx).task.schedule, { type: 'once', date: '2026-10-21', time: '18:00' }, '「2 小时后」按北京时间换算');
-  const r = parseRemindCommand('/remind add random 3 09:00-22:00 ai 随便聊一句', ctx).task;
-  assert.equal(r.kind, 'ai'); assert.equal(r.instruction, '随便聊一句'); assert.equal(r.schedule.count, 3);
-  assert.match(parseRemindCommand('/remind add weekly 8 08:00 x', ctx).error, /1=周一/);
-  assert.match(parseRemindCommand('/remind add daily 06:00', ctx).error, /内容/);
-  assert.equal(parseRemindCommand('普通消息', ctx), null);
-  assert.match(formatTaskList([]), /还没有定时任务/);
+test('④ /remind 命令', async () => {
+  const created = [];
+  const fake = {
+    listTasks: () => [],
+    createTask: (task) => {
+      created.push(task);
+      return { id: created.length, name: task.name, scheduleText: '排期文本', nextRunText: '下次文本', ...task };
+    },
+    deleteTask: (id) => ({ id, name: '喝水' }),
+    setEnabled: (id) => ({ id, name: '喝水', nextRunText: '下次文本' }),
+    runNow: async (id) => ({ outcomes: [{ target: 'qq:private:1', status: 'sent' }] }),
+  };
+  const commands = createRemindCommands({ scheduler: fake, ownerKey: () => 'qq:private:1', tz: () => BJ, now: () => at('2026-10-21T08:00:00Z') });
+  const run = async (path, arg) => {
+    const command = commands.find((item) => item.path.join(' ') === path);
+    assert.ok(command?.handler, `${path} 应有 handler`);
+    return command.handler({ arg, text: `/${path} ${arg ?? ''}`.trim() });
+  };
+
+  assert.match((await run('remind list')).text, /还没有定时任务/);
+  assert.match((await run('remind del', '3')).text, /已删除 #3/);
+  assert.match((await run('remind del', 'x')).text, /要写任务编号/);
+
+  await run('remind add daily', '06:00,22:00 早上好');
+  assert.deepEqual(created.at(-1).schedule, { type: 'daily', times: ['06:00', '22:00'] });
+  assert.equal(created.at(-1).kind, 'text');
+  assert.equal(created.at(-1).targets[0], 'qq:private:1');
+
+  await run('remind add in', '2h 喝水');
+  assert.deepEqual(created.at(-1).schedule, { type: 'once', date: '2026-10-21', time: '18:00' }, '「2 小时后」按北京时间换算');
+
+  await run('remind add random', '3 09:00-22:00 ai 随便聊一句');
+  assert.equal(created.at(-1).kind, 'ai');
+  assert.equal(created.at(-1).instruction, '随便聊一句');
+  assert.equal(created.at(-1).schedule.count, 3);
+
+  assert.match((await run('remind add weekly', '8 08:00 x')).text, /用法：/);
+  assert.match((await run('remind add daily', '06:00')).text, /要发的内容/);
+  assert.equal(commands.find((item) => item.path.join(' ') === 'remind add').handler, undefined, 'remind add 是纯组节点');
+
   const notes = createScheduledNoteStore();
   notes.add('k', { taskId: 1, name: 'n', instruction: '发个表情包', whenText: 'x' });
   assert.match(scheduledPromptBlock(notes.peek('k')), /定时任务[\s\S]*发个表情包/);

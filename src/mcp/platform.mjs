@@ -55,8 +55,6 @@ async function status() {
   }
 }
 
-reportDeclaredIssues({ platform: platformId, cfg });
-
 const server = new McpServer({ name: platformId || 'platform', version: productVersion() });
 
 server.tool(
@@ -78,6 +76,9 @@ function declaredWithPreset(platform) {
   };
 }
 
-registerTools(server, toolSpecs(resolve({ platform: platformId, cfg, declared: declaredWithPreset(platformId) })));
+const declared = declaredWithPreset(platformId);
+reportDeclaredIssues({ platform: platformId, cfg, declared });
+
+registerTools(server, toolSpecs(resolve({ platform: platformId, cfg, declared })));
 
 await server.connect(new StdioServerTransport());

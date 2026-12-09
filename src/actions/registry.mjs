@@ -242,11 +242,11 @@ export function reactionsOf(platformId, declared = null) {
  * 加载期体检：动作要的能力位平台没声明，逐条报到 stderr，同一份缺失只报一次。
  * 这是「声明了却没出现」唯一的自动提示——否则只能翻日志或看控制台。
  */
-export function reportDeclaredIssues({ platform: platformId, cfg = {} } = {}) {
+export function reportDeclaredIssues({ platform: platformId, cfg = {}, declared = null } = {}) {
   const id = String(platformId ?? '').trim();
   if (!id) return [];
   const issues = [];
-  for (const group of resolve({ platform: id, cfg }).groups) {
+  for (const group of resolve({ platform: id, cfg, declared }).groups) {
     for (const op of group.ops) {
       if (op.state !== 'unsupported') continue;
       const flag = op.requires.find((item) => op.why.includes(item));

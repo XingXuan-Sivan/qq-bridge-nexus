@@ -1,8 +1,10 @@
 // 动作注册表：组顺序、能力位状态、提示词三档投影与工具投影都从同一份声明派生。
 import assert from 'node:assert/strict';
 import '../src/user-side/adapters/qq/actions.mjs';
-import { registerGroup, resolve } from '../src/actions/registry.mjs';
+import { registerGroup, resolve, reportDeclaredIssues } from '../src/actions/registry.mjs';
 import { promptProjection, toolSpecs } from '../src/actions/project.mjs';
+import { readPlatformActions } from '../src/platforms/index.mjs';
+import { PLATFORMS_ROOT } from '../src/profiles/paths.mjs';
 
 const QQ = () => resolve({ platform: 'qq', cfg: {} });
 
@@ -236,6 +238,16 @@ test('平台组重名会被拒绝', () => {
     /平台 qq 的动作组 poke 声明了两次/,
     '同平台重复 key 必须抛错',
   );
+});
+
+test('自检使用派生声明，presence 不再误报', () => {
+  const declared = readPlatformActions({ root: PLATFORMS_ROOT, id: 'qq' });
+  const derived = {
+    ...declared,
+    supports: [...declared.supports, { id: 'presence', label: '在场' }],
+    flags: new Set([...declared.flags, 'presence']),
+  };
+  assert.deepEqual(reportDeclaredIssues({ platform: 'qq', cfg: {}, declared: derived }), []);
 });
 
 console.log(`actions registry: ${tests - failures}/${tests} passed`);

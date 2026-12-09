@@ -24,7 +24,7 @@ export async function activate(ctx) {
     label: '在场人物',
     section: true,
     when: { profiles: ['wake'] },
-    render: ({ participants }) => renderPeople(store, { participants, config: ctx.config }),
+    render: ({ participants, sessionKey }) => renderPeople(store, { participants, sessionKey, config: ctx.config }),
   });
 
   registerCommands(ctx, store);

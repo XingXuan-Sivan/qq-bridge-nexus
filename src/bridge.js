@@ -15434,6 +15434,7 @@ function pluginSessionKey(entry) {
       stickerLiveText: stickerLiveTextV2(key),
       peopleText: ext.peopleBlockFor(key, presentIds),
       participants: [...new Set(presentIds.map((id) => String(id)).filter(Boolean))],
+      sessionKey: key,
       participationText: formatParticipationV2(st),
       statusText: statusLine(statusBits.join('；')),
       wakeText: wakeLine(wcTime, wcTriggers.length ? wcTriggers.join('/') : ''),

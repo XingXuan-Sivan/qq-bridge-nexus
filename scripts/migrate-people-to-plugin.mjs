@@ -65,13 +65,14 @@ console.log(`已写插件状态；旧库备份 ${backupLegacy ?? '（无）'}${b
 if (args.has('--enable')) {
   const cfg = readJson(configFile);
   cfg.plugins = cfg.plugins && typeof cfg.plugins === 'object' ? cfg.plugins : {};
-  cfg.plugins.people = {
-    ...(cfg.plugins.people ?? {}),
+  cfg.plugins.plugins = cfg.plugins.plugins && typeof cfg.plugins.plugins === 'object' ? cfg.plugins.plugins : {};
+  cfg.plugins.plugins.people = {
+    ...(cfg.plugins.plugins.people ?? {}),
     enabled: true,
-    config: { ...(cfg.plugins.people?.config ?? {}), enabled: true },
+    config: { ...(cfg.plugins.plugins.people?.config ?? {}), enabled: true },
   };
   const configBackup = backup(configFile);
   writeJsonAtomic(configFile, cfg);
-  console.log(`已在 config.json 启用 plugins.people（备份 ${configBackup ?? '（无）'}）`);
+  console.log(`已在 config.json 启用 plugins.plugins.people（备份 ${configBackup ?? '（无）'}）`);
 }
 console.log('下一步：重启桥接，确认插件人物页/命令；确认无误后再删核心人物接线。');

@@ -125,7 +125,7 @@ await test('媒体只回 mediaPending 句柄，随后按段投递', async ({ h, 
   assert.equal(image.data.url, 'https://public.invalid/a.png');
 });
 
-await test('replyTo 与 mention 只挂在第一条上', async ({ st, post, sent }) => {
+await test('replyTo 与 mention 同时给时引用优先，@ 被静默丢弃', async ({ st, post, sent }) => {
   // 用本地 seq 引用（而不是裸 message id）：桥接会把它映射到真实 id，且不必等待上游慢查询。
   st.recentMessages = [...(st.recentMessages ?? []), { seq: 7, messageId: '9001', sender: '群友', text: '被引用的原话' }];
   const res = await post('/api/outbox/say', {
@@ -137,7 +137,7 @@ await test('replyTo 与 mention 只挂在第一条上', async ({ st, post, sent 
   await waitFor(() => sent.filter(isSend).length >= 2, { label: '两条消息投出去' });
   const [first, second] = sent.filter(isSend);
   assert.ok(first.body.message.some((seg) => seg.type === 'reply' && String(seg.data.id) === '9001'), '第一条带引用');
-  assert.ok(first.body.message.some((seg) => seg.type === 'at' && String(seg.data.qq) === '789'), '第一条带 @');
+  assert.ok(!first.body.message.some((seg) => seg.type === 'at'), '引用与 @ 二选一，@ 被丢弃');
   assert.ok(!second.body.message.some((seg) => seg.type === 'reply' || seg.type === 'at'), '第二条不再重复引用/@');
 });
 

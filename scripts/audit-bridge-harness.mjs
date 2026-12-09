@@ -160,6 +160,7 @@ import { INHERIT_PERMISSION, normalizePermissionConfig, normalizeSessionPermissi
 import { createAdapterRegistry } from '../src/platforms/adapter-registry.mjs';
 
 import { summarizeAccessConfig } from '../src/session/access.mjs';
+import { summarizePlatformActivity } from '../src/platforms/activity.mjs';
 import { migrateSessionProfiles } from '../src/session/migrate.mjs';
 // 多管理员（P3）：bridge 直接 import，夹具按同名补回。
 import { actorForAddress, addressKey, normalizeOwner, normalizeAdmins } from '../src/admin/admins.mjs';
@@ -745,6 +746,7 @@ export async function bridgeHarness({ config = {}, savedState, files = {}, globa
     withBuiltin,
     createAdapterRegistry,
     summarizeAccessConfig,
+    summarizePlatformActivity,
     migrateSessionProfiles,
     actorForAddress,
     identityOf,

@@ -40,7 +40,13 @@ export async function onPlatformEvent(event) {
   if (!store) return;
   const id = event?.member?.id;
   if (!id) return;
-  if (event.type === 'member.joined' || event.type === 'member.updated') {
-    store.updatePerson(id, { displayName: event.member.displayName || event.member.card || '' });
+  const result = store.recordMemberEvent(event);
+  if (!result) return;
+  const name = event.member.displayName || event.member.card || event.member.id;
+  if (event.type === 'member.joined' && result.isNew) {
+    return { streamText: `[加入] ${name}（${event.member.id}）加入了本会话` };
+  }
+  if (event.type === 'member.left') {
+    return { streamText: `[离开] ${name}（${event.member.id}）离开了本会话` };
   }
 }

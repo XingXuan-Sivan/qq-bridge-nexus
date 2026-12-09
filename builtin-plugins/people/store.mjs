@@ -153,6 +153,38 @@ export function createPeopleStore(ctx) {
       save();
       return person;
     },
+    recordMemberEvent(event = {}) {
+      const id = String(event.member?.id ?? '').trim();
+      const sessionKey = String(event.sessionKey ?? '').trim();
+      if (!id || !sessionKey) return null;
+      const person = ensure(id);
+      if (!person) return null;
+      const at = Number.isFinite(Number(event.at)) ? Number(event.at) : Date.now();
+      const card = cleanDisplayName(event.member?.card || event.member?.displayName || '');
+      if (card) person.displayName = card;
+      if (Number.isFinite(at)) person.lastSeenAt = at;
+      person.conversations = person.conversations ?? {};
+      const before = person.conversations[sessionKey] ?? null;
+      const conversation = before ?? { status: 'member', card: '', cardHistory: [], joinedAt: at };
+      conversation.lastSeenAt = at;
+      if (card && card !== conversation.card) {
+        if (conversation.card) conversation.cardHistory = [...new Set([...(conversation.cardHistory ?? []), conversation.card])].slice(-5);
+        conversation.card = card;
+      }
+      if (event.type === 'member.joined') {
+        conversation.status = 'member';
+        conversation.joinedAt = at;
+        if (person.level === 'observed' && !person.firstSeenAt) person.level = 'listed';
+        if (!person.firstSeenAt) person.firstSeenAt = at;
+      } else if (event.type === 'member.left') {
+        conversation.status = 'left';
+        conversation.leftAt = at;
+      }
+      person.conversations[sessionKey] = conversation;
+      dirty = true;
+      save();
+      return { person, conversation, isNew: !before || before.status !== 'member' };
+    },
     addNote(id, text, {
       visibility = 'public', scope = 'global', source = 'witnessed', certainty = 'impression',
       origin = 'ai', share = false, pinned = false, reportedBy = null,

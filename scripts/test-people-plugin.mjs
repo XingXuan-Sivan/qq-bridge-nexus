@@ -79,6 +79,24 @@ test('启用后：命令写读、提示词节点与工具共用同一份人物�
   assert.equal(actions[0].ops.find((op) => op.op === 'get_person').run({ userId: '10001' }).ok, true);
 });
 
+test('平台成员事件写入会话关系并给出流文本', async () => {
+  const { ctx, files } = fakeContext();
+  await activate(ctx);
+  const joined = await onPlatformEvent({
+    type: 'member.joined', sessionKey: 'group:123', at: 1000,
+    member: { id: '10001', displayName: '小王', card: '小王' },
+  });
+  assert.match(joined.streamText, /加入/);
+  const left = await onPlatformEvent({
+    type: 'member.left', sessionKey: 'group:123', at: 2000,
+    member: { id: '10001', displayName: '小王' },
+  });
+  assert.match(left.streamText, /离开/);
+  const data = files.get('people');
+  assert.equal(data.people['10001'].conversations['group:123'].status, 'left');
+  assert.equal(data.people['10001'].conversations['group:123'].card, '小王');
+});
+
 test('非 QQ 平台不注册，也不写状态', async () => {
   const { ctx, prompt, commands, files } = fakeContext({ platforms: ['telegram'] });
   await activate(ctx);

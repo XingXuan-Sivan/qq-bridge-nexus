@@ -64,10 +64,14 @@ test('启用后：命令写读、提示词节点与工具共用同一份人物�
   const note = byPath('note add').handler({ arg: '10001 喜欢猫' });
   assert.match(note.text, /喜欢猫/);
   assert.match(byPath('whois').handler({ arg: '10001' }).text, /小王/);
+  byPath('person prefer').handler({ arg: '10001 王哥' });
+  byPath('person alias').handler({ arg: '10001 老王' });
+  const after = byPath('whois').handler({ arg: '10001' }).text;
+  assert.match(after, /王哥/);
 
   assert.equal(prompt.length, 1);
   assert.equal(prompt[0].section, true);
-  assert.equal(prompt[0].render({ participants: ['10001'] }).includes('小王'), true);
+  assert.equal(prompt[0].render({ participants: ['10001'] }).includes('王哥'), true);
   assert.equal(prompt[0].render({ participants: ['99999'] }), '');
 
   assert.equal(actions.length, 1);

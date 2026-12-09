@@ -2,7 +2,19 @@
 // P1 只提供可用的读/写原语；从 state/social/people.json 的迁移在 P2 由核心一次性完成。
 import { cleanDisplayName } from './people-util.mjs';
 
-const EMPTY = () => ({ version: 2, people: {}, conversations: {}, legacyReview: [] });
+const EMPTY = () => ({ version: 2, people: {}, conversations: {}, legacyReview: [], migrations: {}, noteSeq: 0 });
+
+const GROUP_RE = /^group:([1-9]\d{0,11})$/;
+const PRIVATE_RE = /^private:([1-9]\d{0,11})$/;
+
+function conversationOfScope(scope) {
+  const text = String(scope ?? '');
+  const group = GROUP_RE.exec(text);
+  if (group) return { type: 'group', id: group[1] };
+  const direct = PRIVATE_RE.exec(text);
+  if (direct) return { type: 'direct', id: direct[1] };
+  return null;
+}
 
 function normalizeData(raw) {
   if (!raw || typeof raw !== 'object') return EMPTY();
@@ -14,6 +26,44 @@ function normalizeData(raw) {
     people: raw.people,
     conversations: raw.conversations && typeof raw.conversations === 'object' ? raw.conversations : {},
     legacyReview: Array.isArray(raw.legacyReview) ? raw.legacyReview : [],
+    migrations: raw.migrations && typeof raw.migrations === 'object' ? raw.migrations : {},
+    noteSeq: Number(raw.noteSeq) || 0,
+  };
+}
+
+/**
+ * 核心 v2 人物库 → 插件 v2 人物库。
+ * 只搬字段，不改语义：qq 仍是主键，notes 仍按 scope 存；scope 同时落一份
+ * conversationId，方便 P3 页面按会话筛选。
+ */
+export function migrateLegacyPeople(raw) {
+  if (!raw || typeof raw !== 'object' || Number(raw.version) !== 2 || !raw.people) {
+    throw new Error('旧人物库不是 version=2 结构');
+  }
+  const people = {};
+  for (const [qq, person] of Object.entries(raw.people)) {
+    if (!person || typeof person !== 'object') continue;
+    const notes = (Array.isArray(person.notes) ? person.notes : []).map((note) => ({
+      ...note,
+      conversationId: note.conversationId ?? conversationOfScope(note.scope),
+    }));
+    people[qq] = {
+      ...person,
+      qq,
+      displayName: person.displayName ?? person.nickname ?? '',
+      alias: person.alias ?? person.aliases?.[0] ?? '',
+      preferredName: person.preferredName?.value ?? person.preferredName ?? '',
+      level: person.level ?? person.acquaintance ?? 'observed',
+      notes,
+    };
+  }
+  return {
+    version: 2,
+    people,
+    conversations: raw.conversations ?? {},
+    legacyReview: raw.legacyReview ?? [],
+    migrations: raw.migrations ?? {},
+    noteSeq: Number(raw.noteSeq) || 0,
   };
 }
 
@@ -54,10 +104,13 @@ export function createPeopleStore(ctx) {
   }
 
   return {
-    // P1 不迁移：P2 由核心把 state/social/people.json 写进本插件目录后再启用。
-    migrateFromCore() {
-      log('people: P1 骨架不迁移旧库；P2 切换时由核心迁移');
-      return { migrated: false, reason: 'P2' };
+    // P2：核心在切换时把旧库原文交给插件，插件只做一次结构搬迁。
+    migrateFromCore(raw) {
+      if (!raw) return { migrated: false, reason: 'no-legacy' };
+      data = normalizeData(migrateLegacyPeople(raw));
+      dirty = true;
+      save();
+      return { migrated: true, ...this.stats() };
     },
     stats() {
       const people = Object.values(data.people);
@@ -87,25 +140,43 @@ export function createPeopleStore(ctx) {
       if (patch.displayName !== undefined) person.displayName = cleanDisplayName(patch.displayName);
       if (patch.alias !== undefined) person.alias = cleanDisplayName(patch.alias);
       if (patch.preferredName !== undefined) person.preferredName = cleanDisplayName(patch.preferredName);
+      if (patch.preferred !== undefined) person.preferredName = cleanDisplayName(patch.preferred);
+      if (Array.isArray(patch.aliases)) {
+        person.aliases = [...new Set([...(person.aliases ?? []), ...patch.aliases.map((item) => cleanDisplayName(item)).filter(Boolean)])];
+        person.alias = person.aliases[0] ?? person.alias;
+      }
+      if (patch.preferences && typeof patch.preferences === 'object') {
+        person.preferences = { ...(person.preferences ?? {}), ...patch.preferences };
+      }
       if (['listed', 'observed', 'talked', 'familiar'].includes(patch.level)) person.level = patch.level;
       dirty = true;
       save();
       return person;
     },
-    addNote(id, text, { visibility = 'public', scope = 'global' } = {}) {
+    addNote(id, text, {
+      visibility = 'public', scope = 'global', source = 'witnessed', certainty = 'impression',
+      origin = 'ai', share = false, pinned = false, reportedBy = null,
+    } = {}) {
       const person = ensure(id);
       if (!person) return null;
+      const clean = String(text ?? '').trim().slice(0, 120);
+      if (!clean) return null;
       const note = {
-        id: `n${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`,
-        text: String(text ?? '').trim().slice(0, 120),
+        id: `n${++data.noteSeq}`,
+        text: clean,
         visibility,
         scope,
+        shareStatus: scope === 'global' ? 'approved' : (share ? 'pending' : 'local'),
+        source,
+        certainty,
+        origin,
+        pinned: !!pinned,
+        reportedBy: reportedBy ? String(reportedBy) : null,
+        conversationId: conversationOfScope(scope),
         createdAt: Date.now(),
-        shareStatus: visibility === 'private' ? 'private' : 'approved',
+        updatedAt: Date.now(),
       };
-      if (!note.text) return null;
       person.notes.push(note);
-      person.notes = person.notes.slice(-30);
       dirty = true;
       save();
       return note;

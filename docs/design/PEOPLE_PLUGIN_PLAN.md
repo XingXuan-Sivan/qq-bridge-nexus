@@ -191,7 +191,7 @@ P3 页面只放：
 
 - **P0 宿主**：§5 六个接口 + 契约测试；核心行为不变。已实现并提交 `714dba7`；`session.connected/disconnected` 因核心没有会话连接生命周期，随 P1 的平台事件层补，`onPlatformEvent` 的成员事件已接。
 - **P1 插件骨架**：包/清单/状态/迁移/命令/工具/路由；默认关闭。已落 `builtin-plugins/people`（清单、状态、提示词节点、`/people` `/whois` `/note add` `/person name|level`、`get_member`）；默认关闭由插件配置 `enabled` 控制。旧库迁移与完整命令对等留在 P2，P1 启用后是空库；路由/页面 P3。
-- **P2 切流量**：数据迁移、启用插件、核心删除人物接线；命令/工具/注入对等。
+- **P2 切流量**：数据迁移、启用插件、核心删除人物接线；命令/工具/注入对等。迁移工具 `scripts/migrate-people-to-plugin.mjs`（`--dry-run` / `--enable`，写前备份）已落；插件只接迁移后的 v2 状态。
 - **P3 页面**：人物/会话覆盖页面。
 - **P4 清尾**：删核心文件、配置、文档、旧测试；grep 零命中。
 

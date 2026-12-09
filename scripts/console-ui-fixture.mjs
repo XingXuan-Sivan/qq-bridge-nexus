@@ -1995,7 +1995,7 @@ export async function startConsoleFixture({ port = 0, original = false, htmlPath
             { id: 'system-request', label: '系统请求', timeout: 'expire' },
             { id: 'question', label: '提问', timeout: 'expire' },
           ] });
-          case '/api/requests/settings': return json({ ok: true, settings: { notify: true, targets: ['requester', 'owner', 'admins'], timeoutMin: 5, keepRecords: 200, questionTimeoutMin: 5 } });
+          case '/api/requests/settings': return json({ ok: true, settings: { notify: true, targets: ['requester', 'owner', 'admins'], timeoutMin: 5, keepRecords: 200, previewMaxChars: 600, questionTimeoutMin: 5 } });
           case '/api/social': return json({ config: state.social, states: state.socialStates, pendingSummaries: { 'qq:group:123456789': 2 } });
           case '/api/socialV2/config': return json({ ok: true, config: state.v2 });
           case '/api/socialV2/activity': return json({ ok: true, paused: state.paused });
@@ -2384,7 +2384,7 @@ export async function startConsoleFixture({ port = 0, original = false, htmlPath
           case '/api/sessions/reset-all': state.sessions = []; return json({ ok: true, archivedCount: 3 });
           // 请求记录与设置：清空只影响已处理记录，设置写回同一份 approvals 段。
           case '/api/requests/clear': return json({ ok: true, removed: 1 });
-          case '/api/requests/settings': return json({ ok: true, settings: { notify: body.notify !== false, targets: body.targets, timeoutMin: body.timeoutMin, keepRecords: 200, questionTimeoutMin: body.questionTimeoutMin } });
+          case '/api/requests/settings': return json({ ok: true, settings: { notify: body.notify !== false, targets: body.targets, timeoutMin: body.timeoutMin, keepRecords: 200, previewMaxChars: body.previewMaxChars, questionTimeoutMin: body.questionTimeoutMin } });
           case '/api/session/reset': state.sessions = state.sessions.filter(x => x.key !== body.key); return json({ ok: true });
           // 改名是对端标题与档案显示名的同一个写口。
           case '/api/session/rename': {

@@ -883,8 +883,13 @@ async function saveRequestSettings() {
     .map((el) => el.value);
   const timeoutMin = Number(document.getElementById('requestTimeoutMin')?.value);
   const questionTimeoutMin = Number(document.getElementById('questionTimeoutMin')?.value);
+  const previewMaxChars = Number(document.getElementById('requestPreviewMaxChars')?.value);
   if (!targets.length) { showConsoleToast('审批发送对象至少要选一项', 'danger'); return; }
   if (!Number.isFinite(timeoutMin) || timeoutMin < 1) { showConsoleToast('审批超时至少 1 分钟', 'danger'); return; }
+  if (!Number.isInteger(previewMaxChars) || previewMaxChars < 80 || previewMaxChars > 4000) {
+    showConsoleToast('参数预览上限要在 80 到 4000 字之间', 'danger');
+    return;
+  }
   if (!Number.isFinite(questionTimeoutMin) || questionTimeoutMin < 1 || questionTimeoutMin > 1440) {
     showConsoleToast('提问超时要在 1 到 1440 分钟之间', 'danger');
     return;
@@ -893,7 +898,7 @@ async function saveRequestSettings() {
   if (save) save.disabled = true;
   try {
     const r = await api('/api/requests/settings', 'POST', {
-      notify: getSwitch(document.getElementById('requestNotify')), targets, timeoutMin, questionTimeoutMin,
+      notify: getSwitch(document.getElementById('requestNotify')), targets, timeoutMin, questionTimeoutMin, previewMaxChars,
     });
     if (!r.ok) throw new Error(r.error || '保存失败');
     showConsoleToast('请求设置已保存', 'success');

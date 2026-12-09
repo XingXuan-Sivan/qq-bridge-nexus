@@ -1595,13 +1595,7 @@ function loadConfig() {
     log(`⚠️ continuity.sharePolicy「${cfg.continuity.sharePolicy}」非法，已按 identity 处理`);
     cfg.continuity.sharePolicy = 'identity';
   }
-  // 审批展示：参数裁剪长度与私聊备注展示。
-  const { enabled: _legacyAdminEnabled, ...adminRest } = file.admin ?? {};
-  cfg.admin = {
-    approvalArgsMaxChars: 600,
-    showPrivateNotes: false,
-    ...adminRest,
-  };
+  // 审批展示：参数裁剪长度；`admin` 块已随全局管理通道一起移除。
   // 跨会话协作：默认关闭；链接是有向的、按能力授权（见 src/social/cross-conversation.js）。
   cfg.crossGroup = { enabled: false, links: [], ...(file.crossGroup ?? {}) };
 
@@ -2098,7 +2092,7 @@ function approvalStateLabel(state) {
 
 /** 审批通知对象：谁被通知到，谁就能决定（docs/spec/PERMISSION_APPROVALS.md §3.3）。 */
 const APPROVAL_TARGETS = ['requester', 'owner', 'admins'];
-const APPROVALS_DEFAULTS = { notify: true, targets: APPROVAL_TARGETS.slice(), timeoutMin: 5, keepRecords: 200 };
+const APPROVALS_DEFAULTS = { notify: true, targets: APPROVAL_TARGETS.slice(), timeoutMin: 5, keepRecords: 200, previewMaxChars: 600 };
 
 /**
  * 审批配置：`notify` 只管「推不推送」，`targets` 决定收件人（同时决定谁有权决定）。
@@ -2111,11 +2105,13 @@ function normalizeApprovalsConfig(raw) {
     : [];
   const timeoutMin = Number(src.timeoutMin);
   const keepRecords = Number(src.keepRecords);
+  const previewMaxChars = Number(src.previewMaxChars);
   return {
     notify: src.notify !== false,
     targets: targets.length ? targets : APPROVALS_DEFAULTS.targets.slice(),
     timeoutMin: Number.isFinite(timeoutMin) && timeoutMin >= 1 ? Math.round(timeoutMin) : APPROVALS_DEFAULTS.timeoutMin,
     keepRecords: Number.isSafeInteger(keepRecords) && keepRecords > 0 ? keepRecords : APPROVALS_DEFAULTS.keepRecords,
+    previewMaxChars: Number.isSafeInteger(previewMaxChars) && previewMaxChars >= 80 && previewMaxChars <= 4000 ? previewMaxChars : APPROVALS_DEFAULTS.previewMaxChars,
   };
 }
 
@@ -8360,6 +8356,13 @@ function pluginSessionKey(entry) {
           if (incoming.timeoutMin !== undefined) {
             const minutes = Number(incoming.timeoutMin);
             if (!Number.isFinite(minutes) || minutes < 1) { sendJson({ ok: false, error: '审批超时至少 1 分钟' }, 400); return; }
+          }
+          if (incoming.previewMaxChars !== undefined) {
+            const chars = Number(incoming.previewMaxChars);
+            if (!Number.isInteger(chars) || chars < 80 || chars > 4000) {
+              sendJson({ ok: false, error: '参数预览上限要在 80 到 4000 字之间' }, 400);
+              return;
+            }
           }
           if (incoming.questionTimeoutMin !== undefined) {
             const minutes = Number(incoming.questionTimeoutMin);

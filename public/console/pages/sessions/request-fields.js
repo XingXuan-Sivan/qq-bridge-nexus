@@ -14,7 +14,7 @@ export const REQUEST_TARGET_OPTIONS = [
 ];
 
 /**
- * @param {{notify?:boolean, targets?:string[], timeoutMin?:number, questionTimeoutMin?:number}} settings
+ * @param {{notify?:boolean, targets?:string[], timeoutMin?:number, questionTimeoutMin?:number, previewMaxChars?:number}} settings
  * @returns {object[]} 交给 renderFields 的字段规格
  */
 export function requestSettingsFields(settings = {}) {
@@ -30,6 +30,11 @@ export function requestSettingsFields(settings = {}) {
       type: 'number', name: 'questionTimeoutMin', label: '提问超时', unit: '分钟', min: 1, max: 1440,
       value: settings.questionTimeoutMin ?? 5, span: 2,
       hint: '到点没答完就当作没人回答，执行体收到空答案。',
+    },
+    {
+      type: 'number', name: 'requestPreviewMaxChars', label: '参数预览上限', unit: '字', min: 80, max: 4000,
+      value: settings.previewMaxChars ?? 600, span: 2,
+      hint: '审批通知里工具参数最多展示多少字；只影响展示，不影响执行与审批结果。',
     },
   ];
 }

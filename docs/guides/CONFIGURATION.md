@@ -110,15 +110,6 @@ Agent 侧可以同时存多条平台的配置：`agents` 里每条都有自己�
 
 > `config.example.json` 里的 `groups` 用的是**示例群号 10001 / 20002**，部署时请删除或改成真实群号。
 
-## `admin` —— 审批展示
-
-| 字段 | 默认 | 说明 |
-| --- | --- | --- |
-| `showPrivateNotes` | `false` | 管理命令 `/whois` 是否显示私聊来源记忆的原文（默认只显示条数） |
-| `approvalArgsMaxChars` | `600` | 审批消息里参数展示的字数上限 |
-
-owner 与管理员名单（`owner` / `admins`）的字段与命令可用范围见 [ADMIN_CHANNEL.md](ADMIN_CHANNEL.md)；管理员条目的 `caps` 决定他能做什么（`approve` / `sessions` / `scheduler` / `memory`），没有「通知」这一维。
-
 ## `approvals` —— 审批通知与记录
 
 | 字段 | 默认 | 说明 |
@@ -127,8 +118,11 @@ owner 与管理员名单（`owner` / `admins`）的字段与命令可用范围�
 | `targets` | `["requester","owner","admins"]` | 通知对象，同时决定谁能在 QQ 里直接批复：`requester` 发起审批的会话、`owner` 所有者私聊、`admins` 具 `approve` 能力位的管理员私聊 |
 | `timeoutMin` | `5` | 等待分钟数（下限 1）；工具审批到点自动拒绝，系统请求到点只标「已忽略」 |
 | `keepRecords` | `200` | 终态记录保留条数；超出后旧记录从 `state/admin/requests.jsonl` 里滚掉 |
+| `previewMaxChars` | `600` | 审批通知里参数预览的最大字符数（80–4000），只影响展示，不影响执行 |
 
 缺省整段即用默认值；控制台「会话与审批」页的「请求设置」读写的就是这一段。
+
+owner 与管理员名单（`owner` / `admins`）的字段与命令可用范围见 [ADMIN_CHANNEL.md](ADMIN_CHANNEL.md)；管理员条目的 `caps` 决定他能做什么（`approve` / `sessions` / `scheduler` / `memory`），没有「通知」这一维。
 
 提问超时不在这一段：顶层 `questionTimeoutMs`（毫秒，默认 `300000`），控制台「请求设置 → 提问超时（分钟）」写的就是它。提问与审批共用同一套条目、通知与记录，类型分别是 `question` 与 `agent-operation` / `system-request`。
 

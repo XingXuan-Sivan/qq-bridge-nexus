@@ -80,7 +80,7 @@
 5 分钟内不回复自动拒绝，只放行本次操作。
 ```
 
-非发起会话收到的通知会多一行 `会话：qq:group:1234`（只写会话 key，不写「群 / 私聊」——平台不止 QQ）。参数按凭据脱敏并截断到 `admin.approvalArgsMaxChars`（默认 600），桥接没收到参数时明写「参数：（桥接没有收到这次调用的参数，无法展示具体命令）」。
+非发起会话收到的通知会多一行 `会话：qq:group:1234`（只写会话 key，不写「群 / 私聊」——平台不止 QQ）。参数按凭据脱敏并截断到 `approvals.previewMaxChars`（默认 600），桥接没收到参数时明写「参数：（桥接没有收到这次调用的参数，无法展示具体命令）」。
 
 平台发起的请求（`system-request`）文案不同：首行是 `🔐 审批 #7：系统请求「好友申请」`，带 `详情：`，末行是 `5 分钟内不回复视为忽略（不会自动拒绝）。`——请求本身在平台侧还有有效期，忽略不等于拒绝。
 
@@ -137,6 +137,5 @@
 
 | 键 | 默认 | 说明 |
 | --- | --- | --- |
-| `admin.approvalArgsMaxChars` | `600` | 审批通知里参数的最大字符数 |
-| `admin.showPrivateNotes` | `false` | `/whois` 是否显示私聊来源的记忆 |
+| `approvals.previewMaxChars` | `600` | 审批通知里参数的最大字符数（80–4000） |
 | `admins[]` | `[]` | `{ platform, account, id, name, caps, notify, exemptPassive }`；`caps` 取 `approve` / `sessions` / `scheduler` / `memory` |

@@ -317,7 +317,7 @@ export function createBridgeExtensions({ cfg, stateDir, log, onPanic, onApproval
     } else {
       if (entry.reason) lines.push(`理由：${redact(entry.reason).slice(0, 300)}`);
       if (entry.argsKnown) {
-        const shown = describeToolArgs(entry.args, { redact, maxChars: Number(cfg.admin?.approvalArgsMaxChars) || 600 });
+        const shown = describeToolArgs(entry.args, { redact, maxChars: Number(cfg.approvals?.previewMaxChars) || 600 });
         lines.push(shown ? `参数：\n${shown}` : '参数：（桥接没有收到这次调用的参数，无法展示具体命令）');
       } else {
         lines.push('参数：（桥接没有收到这次调用的参数，无法展示具体命令）');
@@ -399,13 +399,12 @@ export function createBridgeExtensions({ cfg, stateDir, log, onPanic, onApproval
       lines.push(`· 会话 ${cid}：${entry.status === 'member' ? '在' : '已离开'}，显示名「${entry.card || '—'}」，发言 ${entry.messageCount} 条${entry.cardHistory?.length > 1 ? `，曾用 ${entry.cardHistory.slice(0, -1).map((h) => h.value).join('/')}` : ''}`);
     }
     if (p.private) lines.push(`· 私聊：${p.private.messageCount} 条`);
-    const showPrivate = cfg.admin?.showPrivateNotes === true;
     for (const n of p.notes) {
-      if (isPrivateKey(n.scope) && !showPrivate) continue;
+      if (isPrivateKey(n.scope)) continue;
       lines.push(`  [${n.id}] ${n.scope}${n.shareStatus === 'pending' ? '（申请共享）' : n.shareStatus === 'approved' && n.scope !== 'global' ? '（已共享）' : ''}：${n.text}`);
     }
     const privateCount = p.notes.filter((n) => isPrivateKey(n.scope)).length;
-    if (privateCount && !showPrivate) lines.push(`  （另有 ${privateCount} 条私聊来源的记忆，默认不在管理通道显示；控制台可查看）`);
+    if (privateCount) lines.push(`  （另有 ${privateCount} 条私聊来源的记忆，默认不在管理通道显示；控制台可查看）`);
     if (Object.keys(p.preferences).length) lines.push(`互动偏好：${Object.entries(p.preferences).map(([k, v]) => `${k}=${v}`).join('，')}`);
     if (p.aliases.length) lines.push(`管理员关联的小号：${p.aliases.join('、')}`);
     return lines.join('\n');

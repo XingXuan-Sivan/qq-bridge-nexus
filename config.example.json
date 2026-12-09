@@ -30,7 +30,8 @@
       "admins"
     ],
     "timeoutMin": 5,
-    "keepRecords": 200
+    "keepRecords": 200,
+    "previewMaxChars": 600
   },
   "crossGroup": {
     "enabled": false,

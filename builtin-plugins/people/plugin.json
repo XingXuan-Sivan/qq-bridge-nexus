@@ -8,7 +8,8 @@
   "files": {
     "main": "index.mjs",
     "icon": "icon.svg",
-    "detail": "GUIDE.md"
+    "detail": "GUIDE.md",
+    "console": "console/index.html"
   },
   "platforms": ["qq"],
   "permissions": [
@@ -19,7 +20,8 @@
     "wake:request",
     "prompt:provide",
     "command:register",
-    "action:register"
+    "action:register",
+    "console:page"
   ],
   "hooks": ["onInbound", "onPlatformEvent"],
   "prompt": {
@@ -83,5 +85,10 @@
         "default": []
       }
     }
+  },
+  "ui": {
+    "menus": [
+      { "label": "人物", "group": "chat", "order": 8200, "icon": "◍" }
+    ]
   }
 }

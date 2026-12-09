@@ -123,6 +123,7 @@ const tests = [
   'test-plugin-config-schema.mjs',
   // 内置插件（memory / slang）从 builtin-plugins 真实装载：能力注册、写一条、渲染一次、读回来。
   'test-builtin-plugins.mjs',
+  'test-people-console.mjs',
   'test-people-plugin.mjs',
   // 人格三层解析：会话覆盖 → provider → 全局本地卡，off 硬覆盖，缺卡时继续往下落。
   'test-persona-resolve.mjs',

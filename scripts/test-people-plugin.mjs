@@ -32,11 +32,12 @@ function fakeContext({ enabled = true, platforms = ['qq'] } = {}) {
   return { ctx, prompt, commands, actions, files };
 }
 
-test('清单通过 v3 校验，且不带控制台页', () => {
+test('清单通过 v3 校验，并带控制台页', () => {
   const raw = JSON.parse(fs.readFileSync(path.join(pluginDir, 'plugin.json'), 'utf8'));
   const result = validateManifest(raw, 'people', pluginDir);
   assert.equal(result.ok, true, JSON.stringify(result.errors));
-  assert.equal(result.manifest.files.console, undefined);
+  assert.equal(result.manifest.files.console, 'console/index.html');
+  assert.equal(result.manifest.ui.menus.length, 1);
   assert.equal(result.manifest.configSchema.properties.enabled.default, false);
 });
 

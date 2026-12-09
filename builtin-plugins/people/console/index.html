@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>人物</title>
+  <script src="/console/js/theme-boot.js"></script>
+  <link rel="stylesheet" href="/console/css/tokens.css">
+  <link rel="stylesheet" href="/console/css/base.css">
+  <link rel="stylesheet" href="/console/css/layout.css">
+  <link rel="stylesheet" href="/console/css/grid.css">
+  <link rel="stylesheet" href="/console/css/utilities.css">
+  <link rel="stylesheet" href="/console/components/card/card.css">
+  <link rel="stylesheet" href="/console/components/tag/tag.css">
+  <link rel="stylesheet" href="/console/components/alert/alert.css">
+  <link rel="stylesheet" href="/console/components/message/message.css">
+  <link rel="stylesheet" href="/console/components/message-box/message-box.css">
+  <link rel="stylesheet" href="/console/components/modal/modal.css">
+  <link rel="stylesheet" href="/console/components/form/form.css">
+  <link rel="stylesheet" href="/console/components/search-box/search-box.css">
+  <link rel="stylesheet" href="/console/components/select/select.css">
+  <link rel="stylesheet" href="/console/components/table/table.css">
+  <link rel="stylesheet" href="/console/components/detail-panel/detail-panel.css">
+  <link rel="stylesheet" href="./page.css">
+</head>
+<body class="console-embed">
+  <div class="page" data-page="people">
+    <div id="peopleCards" class="stack-page"></div>
+  </div>
+
+  <div class="modal-overlay" id="peopleDetailModal" aria-hidden="true">
+    <div class="modal modal--wide" data-modal-panel role="dialog" aria-modal="true" aria-labelledby="peopleDetailTitle" tabindex="-1">
+      <header class="modal-head">
+        <h3 id="peopleDetailTitle">人物</h3>
+        <button class="modal-close" type="button" data-modal-close aria-label="关闭">×</button>
+      </header>
+      <div class="modal-body">
+        <div id="peopleDetailForm"></div>
+        <div class="form-actions">
+          <span class="form-actions-status" id="peopleDetailMsg"></span>
+          <button class="btn danger" type="button" id="peopleDelete">删除人物</button>
+          <button class="btn primary" type="button" id="peopleSave">保存资料</button>
+        </div>
+        <div class="detail-section">
+          <h4>备注</h4>
+          <div id="peopleNotesTable"></div>
+          <div id="peopleNoteForm" class="u-mt-6"></div>
+          <div class="form-actions">
+            <span class="form-actions-status" id="peopleNoteMsg"></span>
+            <button class="btn" type="button" id="peopleNoteAdd">加一条备注</button>
+          </div>
+        </div>
+        <div class="detail-section">
+          <h4>会话</h4>
+          <div id="peopleConversations"></div>
+        </div>
+      </div>
+      <footer class="modal-foot">
+        <span class="modal-status" id="peopleModalMsg"></span>
+        <button class="btn" type="button" data-modal-close>关闭</button>
+      </footer>
+    </div>
+  </div>
+
+  <script type="module" src="./page.js"></script>
+</body>
+</html>

@@ -114,9 +114,13 @@ export function createPeopleStore(ctx) {
     },
     stats() {
       const people = Object.values(data.people);
+      const conversations = new Set();
+      for (const person of people) {
+        for (const key of Object.keys(person.conversations ?? {})) conversations.add(key);
+      }
       return {
         people: people.length,
-        conversations: Object.keys(data.conversations).length,
+        conversations: conversations.size,
         notes: people.reduce((sum, person) => sum + (person.notes?.length ?? 0), 0),
       };
     },

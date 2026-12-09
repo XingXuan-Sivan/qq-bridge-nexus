@@ -4,6 +4,7 @@ import { createPeopleStore } from './store.mjs';
 import { renderPeople } from './render.mjs';
 import { registerCommands } from './commands.mjs';
 import { registerActions } from './actions.mjs';
+import { registerConsoleRoutes } from './routes.mjs';
 
 let store = null;
 let pluginCtx = null;
@@ -32,6 +33,7 @@ export async function activate(ctx) {
 
   registerCommands(ctx, store);
   registerActions(ctx, store);
+  registerConsoleRoutes(ctx, store);
   return { hooks: { onInbound, onPlatformEvent } };
 }
 

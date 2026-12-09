@@ -1595,12 +1595,12 @@ function loadConfig() {
     log(`⚠️ continuity.sharePolicy「${cfg.continuity.sharePolicy}」非法，已按 identity 处理`);
     cfg.continuity.sharePolicy = 'identity';
   }
-  // owner 管理通道：默认开启（只有 owner 私聊可用）；审批参数的裁剪长度与私聊备注展示。
+  // 审批展示：参数裁剪长度与私聊备注展示。
+  const { enabled: _legacyAdminEnabled, ...adminRest } = file.admin ?? {};
   cfg.admin = {
-    enabled: true,
     approvalArgsMaxChars: 600,
     showPrivateNotes: false,
-    ...(file.admin ?? {}),
+    ...adminRest,
   };
   // 跨会话协作：默认关闭；链接是有向的、按能力授权（见 src/social/cross-conversation.js）。
   cfg.crossGroup = { enabled: false, links: [], ...(file.crossGroup ?? {}) };
@@ -4429,7 +4429,6 @@ function pluginSessionKey(entry) {
   // 未命中的 / 文本当普通聊天继续。bridge 不再自己判「是不是 owner」。
   const commandGate = createCommandGate({
     registry: commandRegistry,
-    adminEnabled: () => ext.adminEnabled(),
     audit: ext.audit,
   });
   // ── 定时任务（逻辑在 src/scheduler/，这里只接线：校验目标、怎么发） ──────────────────
@@ -16526,7 +16525,7 @@ function pluginSessionKey(entry) {
     // src/commands/gate.mjs 按注册表判定。身份只解析一次，往后的闸门与注册表都读它。
     const actor = actorOfSender(senderId);
     const isOwner = actor.role === 'owner';
-    if (!backfill && kind === 'private' && ext.adminEnabled() && actor.role !== 'user'
+    if (!backfill && kind === 'private' && actor.role !== 'user'
         && senderId === String(id)) {
       const ownerText = String(event.message?.text ?? '').trim();
       if (ownerText && await tryHandleApprovalReply(key, ownerText, actor)) {
@@ -17422,7 +17421,7 @@ function pluginSessionKey(entry) {
         if (!type) return false;
         const key = formatKey(origin.platform, type, convId, origin.account);
         if (shapeOfType(type) === 'direct' && String(event.sender?.id ?? '') === String(convId)
-            && ext.adminEnabled() && actorForKey(key)?.role !== 'user') return true;
+            && actorForKey(key)?.role !== 'user') return true;
         if (canEverRun(key, state)) return true;
         // 措辞与收口前保持一致：排障时还是搜这句话。
         log(`忽略未授权会话 ${key}（来自 ${event.sender?.id ?? ''}）`);

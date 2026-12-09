@@ -224,8 +224,6 @@ export function createBridgeExtensions({ cfg, stateDir, log, onPanic, onApproval
   const continuity = () => cfg.continuity ?? {};
   const continuityEnabled = () => cfg.continuity?.enabled !== false;
   const ownerAddress = () => cfg.owner ?? null;
-  // 管理通道只看有没有 owner（地址模型下不再要求 QQ 号码形态）。
-  const adminEnabled = () => cfg.admin?.enabled !== false && !!ownerAddress();
   const isOwnerPrivateKey = (k) => {
     const owner = ownerAddress();
     if (!owner) return false;
@@ -431,7 +429,6 @@ export function createBridgeExtensions({ cfg, stateDir, log, onPanic, onApproval
     approvals,
     continuity,
     continuityEnabled,
-    adminEnabled,
     isOwnerPrivateKey,
     conversationRecordable,
     observeMessage,

@@ -24,6 +24,11 @@ function schedulerAt(file, extra = {}) {
   });
 }
 
+test('管理命令没有全局通道开关：example 不提供 admin.enabled', () => {
+  const example = JSON.parse(fs.readFileSync(new URL('../config.example.json', import.meta.url), 'utf8'));
+  assert.equal(example.admin?.enabled, undefined);
+});
+
 test('定时任务：设置走 config（onSettingsChange），状态文件不再写 settings；首次读旧文件会迁移', () => {
   const dir = tmpDir();
   const file = path.join(dir, 'scheduler.json');

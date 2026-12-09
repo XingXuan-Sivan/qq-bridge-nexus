@@ -14,7 +14,7 @@ const GROUP = { key: 'qq:group:456', kind: 'group', id: '456', shape: 'group', a
 const DIRECT = { key: 'qq:private:1', kind: 'private', id: '1', shape: 'direct', actor: { role: 'user', can: () => false } };
 const as = (role, extra = {}) => ({ ...DIRECT, actor: { role, can: () => role !== 'user', ...extra } });
 
-function makeGate({ adminEnabled = () => true } = {}) {
+function makeGate() {
   const registry = createCommandRegistry({ log: () => {} });
   const calls = [];
   const blocked = [];
@@ -29,7 +29,7 @@ function makeGate({ adminEnabled = () => true } = {}) {
   registry.register({ path: ['remind'], help: '定时任务' });
   registry.register({ path: ['remind', 'list'], help: '列出全部定时任务', handler: async () => { calls.push('/remind list'); } });
   registry.register({ path: ['remind', 'add'], help: '新建任务', permission: 'owner', handler: async () => { calls.push('/remind add'); } });
-  const gate = createCommandGate({ registry, adminEnabled, audit: { append: (type, detail) => blocked.push([type, detail]) } });
+  const gate = createCommandGate({ registry, audit: { append: (type, detail) => blocked.push([type, detail]) } });
   const route = (text, ctx = GROUP) => gate.route(text, ctx);
   return { registry, gate, route, calls, blocked };
 }
@@ -157,11 +157,14 @@ test('特权斜杠：不进执行体，群里提示去私聊，私聊只说明�
   assert.ok(PRIVILEGED_SLASH.has('sandbox'));
 });
 
-test('管理通道关闭：有权也不行，群里与私聊都回「未启用」', async () => {
-  const closed = makeGate({ adminEnabled: () => false });
-  assert.equal((await closed.route('/reset', as('owner'))).text, '管理通道未启用。');
-  assert.equal((await closed.route('/reset')).text, '管理通道未启用。');
-  assert.equal((await closed.route('/ping')).action, 'done', 'permission=all 的命令不受管理通道影响');
+test('权限只由注册表判定：owner/admin 通过，普通用户被拒', async () => {
+  const { route } = makeGate();
+  assert.equal((await route('/reset', as('owner'))).action, 'done');
+  assert.equal((await route('/reset', as('admin'))).action, 'done');
+  assert.equal((await route('/reset')).text, '这条命令仅管理员可用。');
+  assert.equal((await route('/role', as('owner'))).action, 'done');
+  assert.equal((await route('/role', as('admin'))).text, '这条命令仅所有者可用。');
+  assert.equal((await route('/ping')).action, 'done', 'permission=all 的命令不受身份影响');
 });
 
 test('describe：整棵树，按身份过滤，不列不可用的命令', async () => {

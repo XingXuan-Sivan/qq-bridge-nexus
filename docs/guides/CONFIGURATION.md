@@ -110,12 +110,11 @@ Agent 侧可以同时存多条平台的配置：`agents` 里每条都有自己�
 
 > `config.example.json` 里的 `groups` 用的是**示例群号 10001 / 20002**，部署时请删除或改成真实群号。
 
-## `admin` —— owner 私聊管理通道
+## `admin` —— 审批展示
 
 | 字段 | 默认 | 说明 |
 | --- | --- | --- |
-| `enabled` | `true` | 关闭后 owner 私聊不再处理管理命令；特权斜杠命令仍被拦截，不会透传 |
-| `showPrivateNotes` | `false` | 管理通道 `/whois` 是否显示私聊来源记忆的原文（默认只显示条数） |
+| `showPrivateNotes` | `false` | 管理命令 `/whois` 是否显示私聊来源记忆的原文（默认只显示条数） |
 | `approvalArgsMaxChars` | `600` | 审批消息里参数展示的字数上限 |
 
 owner 与管理员名单（`owner` / `admins`）的字段与命令可用范围见 [ADMIN_CHANNEL.md](ADMIN_CHANNEL.md)；管理员条目的 `caps` 决定他能做什么（`approve` / `sessions` / `scheduler` / `memory`），没有「通知」这一维。

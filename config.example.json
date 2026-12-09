@@ -22,9 +22,6 @@
   "continuity": {
     "enabled": false
   },
-  "admin": {
-    "enabled": false
-  },
   "approvals": {
     "notify": true,
     "targets": [

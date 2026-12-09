@@ -8,7 +8,6 @@ import { renderHelp } from './help.mjs';
 const TEXTS = Object.freeze({
   disabled: '这条命令已在控制台关闭。',
   scope: '这条命令不适用于当前会话类型。',
-  channel: '管理通道未启用。',
   admin: '这条命令仅管理员可用。',
   owner: '这条命令仅所有者可用。',
   capability: (cap) => `缺少执行这条命令所需的能力（${cap}）。`,
@@ -28,9 +27,7 @@ export function blockedSlashNotice(kind) {
     : '这条命令由控制台管理，不会把它转交给执行体。';
 }
 
-export function createCommandGate({ registry, adminEnabled = true, audit = null }) {
-  const channelOpen = () => (typeof adminEnabled === 'function' ? adminEnabled() : adminEnabled !== false);
-
+export function createCommandGate({ registry, audit = null }) {
   /** 整棵树（只含当前身份可用的命令），给 `/help` 与命令注册表的单条帮助用。 */
   function describe(ctx = {}) {
     const { title, lines } = renderHelp(registry.list(), { ctx });
@@ -38,11 +35,6 @@ export function createCommandGate({ registry, adminEnabled = true, audit = null 
   }
 
   async function route(text, ctx = {}) {
-    // 管理通道关闭时，有权也不行；这一步在落库/执行前拦，交给注册表判就晚了。
-    const hit = registry.match(text);
-    if (hit && !channelOpen() && registry.effectivePermission(hit.node.id) !== 'all') {
-      return { action: 'reply', text: TEXTS.channel, matchedId: hit.node.id };
-    }
     const answer = await registry.dispatch(text, ctx);
     if (!answer.handled) {
       // 注册表不认的斜杠：特权命令在这里被拦下，其余照旧交给执行体。

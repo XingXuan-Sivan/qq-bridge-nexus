@@ -13,7 +13,7 @@
 
 ### 1.2 先于模型处理
 
-命令与审批回复在**任何准入判断之前**被拦下（`src/bridge.js:16820` 起），处理过的消息不进入会话；其 id 记进 `adminHiddenMessageIds`，之后引用这条消息、或让模型调 `get_message_detail`，都读不回。`config.admin.enabled` 为 `false` 时整条通道关闭（默认 `true`，见 `src/bridge.js:1771`）。
+命令与审批回复在**任何准入判断之前**被拦下（`src/bridge.js:16820` 起），处理过的消息不进入会话；其 id 记进 `adminHiddenMessageIds`，之后引用这条消息、或让模型调 `get_message_detail`，都读不回。命令只由注册表的权限档判定，审批回复只由 `canDecide` 判定，不存在整条通道的总开关。
 
 ### 1.3 特权斜杠不透传
 
@@ -137,7 +137,6 @@
 
 | 键 | 默认 | 说明 |
 | --- | --- | --- |
-| `admin.enabled` | `true` | 关掉后管理命令与审批回复都不处理 |
 | `admin.approvalArgsMaxChars` | `600` | 审批通知里参数的最大字符数 |
 | `admin.showPrivateNotes` | `false` | `/whois` 是否显示私聊来源的记忆 |
 | `admins[]` | `[]` | `{ platform, account, id, name, caps, notify, exemptPassive }`；`caps` 取 `approve` / `sessions` / `scheduler` / `memory` |

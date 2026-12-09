@@ -275,7 +275,6 @@ open -e config.json
 | --- | --- | --- |
 | `continuity.sharePolicy` | `identity` | 跨群只共享「是同一个人 + 管理员设定的称呼」；`none` 不共享；`shared` 再共享管理员批准的记忆 |
 | `continuity.groups` | 模板里有两个**示例群号**（10001/20002） | **请删掉示例条目**，或改成用户真实群号的 `label`/`sharePolicy` |
-| `admin.enabled` | `true` | owner 私聊管理通道 |
 | `permission.default` | `workspace-write` | 新建会话的全局默认权限条目名；目录里没有这个名字时回落目录默认，控制台标「已回落」 |
 | `crossGroup.enabled` | `false` | 跨群查询，默认关闭；模板里的 `links` 只是示例 |
 | `consoleToken` | `""` | 留空 = 首次启动自动生成并写入 `state/console-token` |

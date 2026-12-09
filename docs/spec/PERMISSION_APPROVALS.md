@@ -123,7 +123,7 @@ targets(entry) = unique(
 ```js
 settledBy: {
   by: { kind: 'qq' | 'console' | 'execution-body' | 'timeout' | 'system',
-        address: 'qq:private:2897715886', name: 'SR_2897', role: 'owner' },
+        address: 'qq:private:1000000002', name: 'SR_2897', role: 'owner' },
   decision, at
 }
 ```
@@ -143,7 +143,7 @@ settledBy: {
 | `src/admin/approvals.mjs` | `open()` 接受 `type/origin/platform/account/title/detail/respond`；新增 `request()` 便捷入口（供系统请求）；`settle()` 写新的 `settledBy.by`；新增 `settleExpired` 对 `timeout:'reject'` 的类型走拒绝、对 `'expire'` 只标记；新增 `onSettle(entry, state, ctx)` 钩子（记录 + 广播 + 回调 `respond`）；新增 `history(limit)` 与 `clearHistory()`；`drain()` 同步落盘。 |
 | `src/admin/approval-types.mjs`（新） | 类型登记表：`registerApprovalType`、`approvalTypeOf(id)`、内置三种类型（含 `question`）。控制台通过 `GET /api/requests/types` 拿到标签，**不在前端写死中文**。 |
 | `src/admin/approval-reply.mjs` | 解析升级：`通过 #1，#3` / `拒绝 #2,#6` / `通过 all` / 单条裸词。返回 `{decision, ids: number[] | 'all'} | null`。逗号收中英文；`all` 只认英文小写（与现有词表风格一致）。 |
-| `src/bridge-extensions.js` | `renderApprovalRequest(entry, { targetKey, timeoutMin, adminEnabled })`：多一行 `会话：<key>`（仅当 `targetKey !== entry.key`）、文案按 §7 定稿、类型标签从登记表取。总线实例化改为 `timeoutMs` 由 `cfg.approvals.timeoutMin` 推导，并在 `onSettle` 里做广播与记录。 |
+| `src/bridge-extensions.js` | `renderApprovalRequest(entry, { targetKey, timeoutMin, redactAll, auditKey })`：多一行 `会话：<key>`（仅当 `targetKey !== entry.key`）、文案按 §7 定稿、类型标签从登记表取。总线实例化改为 `timeoutMs` 由 `cfg.approvals.timeoutMin` 推导，并在 `onSettle` 里做广播与记录。 |
 | `src/bridge.js` | ① `tryHandleApprovalReply(key, text, actor)` 改用 `canDecide`，删除 `entry.key !== key` 的拦截；多条/`all` 按 §8 处理；② 决定后广播给其余通知对象；③ 新增 `GET /api/requests?state=&limit=`（含审批者的记录查询）、`POST /api/requests/clear`、`GET /api/requests/types`（类型标签）、`GET/POST /api/requests/settings`（读写 `config.approvals`，走 `saveConfigSection`，见 `src/bridge.js:867-873`）；`GET /api/pending` 保持不变（提问 + 挂起审批的合并视图，概览页角标在用）；④ 新配置段默认值写进 `readConfig`（`src/bridge.js:1300-1345` 附近）。 |
 | `src/user-side/inbound.mjs` | 系统车道：`kind === 'request'`（以及将来的 `meta`）不进会话车道，不要求 conversation；交给一个新的 `deliverSystem(event)`。会话车道行为不变。 |
 | `src/bridge.js`（系统车道接收） | `deliverSystem` 里把 `request` 交给平台适配层注册的处理器（QQ 的那一个见 §5），处理器用 `ext.approvals.request(...)` 建条目。核心不认识 `request.friend` 这类字面量。 |
@@ -217,7 +217,7 @@ QQ 侧不再单独有「自动同意好友/入群」开关；它等价于「`app
 - 决定后的广播（发给除决定者外的其余通知对象）：
 
 ```
-审批 #17：SR_2897 已通过（qq:private:2897715886）。只放行这一次操作。
+审批 #17：SR_2897 已通过（qq:private:1000000002）。只放行这一次操作。
 审批 #18：SR_2897 已忽略（超时）。请求仍在平台侧等待处理。
 ```
 
@@ -252,7 +252,7 @@ QQ 侧不再单独有「自动同意好友/入群」开关；它等价于「`app
 ```
 
 - 缺省即上面这份（`src/bridge.js` 的 `readConfig` 补默认）。
-- `admins[].notify` 删除；`admin.enabled` 只管管理命令通道，与审批无关（现状已经如此，需在文档里写清，避免再次混淆）。
+- `admins[]` 没有 `notify` 字段；管理命令只看注册表权限档，审批回复只看 `canDecide`，没有全局通道开关。
 
 ## 10. 测试与验收
 

@@ -115,15 +115,14 @@ export default {
       op: 'cross_group_query',
       label: '跨群查询',
       summary: '受控的跨群查询',
-      description: '默认关闭，需管理员在配置里授权「本群 → 目标群」的链接。presence：某个 用户 id是不是目标群成员；activity：目标群最近的热闹程度（只有条数/人数，没有任何聊天内容）。查不到内容是正常的，不要试图打听别的群聊了什么。',
+      description: '默认关闭，需管理员在配置里授权「本群 → 目标群」的链接。activity：目标群最近的热闹程度（只有条数/人数，没有任何聊天内容）。查不到内容是正常的，不要试图打听别的群聊了什么。',
       requires: ['crossGroup'],
       params: {
         targetGroupId: z.string().describe('目标群号'),
-        capability: z.enum(['presence', 'activity']).describe('查询类型'),
-        userId: z.string().optional().describe('presence 时要查的 用户 id')
+        capability: z.literal('activity').describe('查询类型'),
       },
-      run: async ({ key, token, targetGroupId, capability, userId }) =>
-        post('/api/socialV2/cross-group', { key, targetGroupId, capability, userId }, token, '跨群查询失败')
+      run: async ({ key, token, targetGroupId, capability }) =>
+        post('/api/socialV2/cross-group', { key, targetGroupId, capability }, token, '跨群查询失败')
     },
     {
       op: 'schedule_create',

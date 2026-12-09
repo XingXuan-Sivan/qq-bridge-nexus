@@ -108,10 +108,8 @@ const tests = [
   'test-snowluma-upstream-health.mjs',
   // ── v0.3.0 新功能（全部离线，假数据）────────────────────────────────────────
   // 人际连续性：QQ 号认人、改名、入群分类/去重、首次部署对账、可见范围过滤、跨群协作、存储可靠性。
-  'test-continuity.mjs',
   // 接线：真实 bridge.js + 假 DSH/OneBot —— /perm 与 /panic、非 owner 无法提权、
   // 对端权限档钉住与 fail-closed、审批编号绑定参数、入群唤醒、AI 工具的会话边界。
-  'test-integration-v030.mjs',
   // 审批总线状态机与「看得见也管得动」的控制台决定通道（问题 3、4）。
   'test-approval-bus.mjs', 'test-console-approvals.mjs',
   // 审批回复解析（裸词 / 多编号 / all）与通知文案、终态记录、平台动作失败要退回挂起。

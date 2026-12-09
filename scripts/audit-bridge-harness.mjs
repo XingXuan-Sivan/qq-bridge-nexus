@@ -556,7 +556,7 @@ export async function bridgeHarness({ config = {}, savedState, files = {}, globa
     // 提示注入四条：通道解析、每轮投递判定（平台机制说明 / 语感提示词）、档案写入。
     // 投递路径（deliverPrompt / ensureSession）在切片点之外，测试用它们直接钉语义。
     platformPromptDecide, platformPromptTextFor, stylePromptDecide, stylePromptTextFor, ensureSessionProfile,
-    ext, handleNoticeEvent, handleMemberNotice, reconcileConversationMembers, sendOwnerDirect, tryHandleApprovalReply, looksLikeAdminChannelText,
+    ext, handleNoticeEvent, sendOwnerDirect, tryHandleApprovalReply, looksLikeAdminChannelText,
     voiceCfg, voiceLibrary, resolveVoicePathForV2, resolveVoicePathForOperator,
     voiceBudgetCheck, sendVoiceV2, sendVoiceForV2, assertOutboundAuditOk,
     // 出站现在是队列入账：句柄先回、投递在后台。测试要断言「已经发出去」必须先排空队列，

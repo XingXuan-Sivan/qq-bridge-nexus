@@ -173,7 +173,7 @@ export function buildPromptTree({ nodes, enabled = {}, profiles = ['wake'], reas
       tags.add(node.tag);
     }
     node.hasChildren = node.children.length > 0;
-    const pluginTop = typeof node.owner === 'string' && node.owner.startsWith('plugin:') && depth === 1;
+    const pluginTop = typeof node.owner === 'string' && node.owner.startsWith('plugin:') && depth === 1 && !node.synthetic;
     const platformLine = typeof node.owner === 'string' && node.owner.startsWith('platform:');
     node.switches = node.owner === 'persona'
       || (node.owner === 'core' && depth <= 2)

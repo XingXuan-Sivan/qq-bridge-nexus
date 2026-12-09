@@ -16,9 +16,8 @@
 
 import { isGroupKey, parseKey } from '../session/key.mjs';
 import { resolveAccess } from '../session/access.mjs';
-import { conversationRecordable } from './conversation-config.js';
 
-export const CROSS_CONVERSATION_CAPABILITIES = ['presence', 'activity'];
+export const CROSS_CONVERSATION_CAPABILITIES = ['activity'];
 
 function str(v) { return String(v ?? '').trim(); }
 
@@ -41,7 +40,6 @@ export function checkCrossConversation(cfg, fromKey, toConversationId, capabilit
   // 两端都要在准入名单的允许范围内：名单是唯一事实来源，查的是目标会话的被动准入。
   const allowed = (id) => Boolean(state) && resolveAccess('passive', `${platform}:group:${id}`, state) === 'allow';
   if (!allowed(from) || !allowed(to)) return { ok: false, reason: '两端会话都必须在准入名单内' };
-  if (!conversationRecordable(cfg?.continuity, to)) return { ok: false, reason: '目标会话不允许被记录/查询' };
   const links = Array.isArray(cg.links) ? cg.links : [];
   const link = links.find((l) => str(l?.from) === from && str(l?.to) === to);
   if (!link) return { ok: false, reason: `没有从会话 ${from} 到会话 ${to} 的授权链接` };
@@ -51,14 +49,6 @@ export function checkCrossConversation(cfg, fromKey, toConversationId, capabilit
 }
 
 /** presence：只回答「是否成员」，不回答名片/记忆。人物库不认识的人一律 unknown。 */
-export function queryPresence(people, toConversationId, userId) {
-  const p = people.getPerson(userId);
-  if (!p) return { known: false, member: 'unknown' };
-  const entry = p.conversations?.[str(toConversationId)];
-  if (!entry) return { known: true, member: 'unknown' };
-  return { known: true, member: entry.status === 'member' ? 'yes' : 'no' };
-}
-
 /** activity：统计目标会话的二代消息流，不返回任何文本或名字。 */
 export function queryActivity(targetState, now = Date.now()) {
   const msgs = Array.isArray(targetState?.recentMessages) ? targetState.recentMessages.filter((m) => m && !m.isSelf) : [];

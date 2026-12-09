@@ -89,26 +89,9 @@ Agent 侧可以同时存多条平台的配置：`agents` 里每条都有自己�
 - 没有真实来源 IP 可用（穿透后全是 `127.0.0.1`，`X-Forwarded-For` 可伪造），所以限流按全局计数，不按 IP。
 - 部署步骤、风险清单与两种典型拓扑见 `docs/_internal/CONSOLE_PUBLIC_ACCESS_PLAN.md`。
 
-## `continuity` —— 人际连续性
+## `continuity` —— 已移除
 
-| 字段 | 默认 | 说明 |
-| --- | --- | --- |
-| `enabled` | `true` | 总开关。关闭后不记录人物、不处理成员事件、不注入【在场人物】 |
-| `sharePolicy` | `"identity"` | `none` / `identity` / `shared`，见 [CONTINUITY.md](CONTINUITY.md) §4；非法值按 identity 处理 |
-| `injectPeople` | `true` | 是否在二代唤醒提示词里注入【在场人物】 |
-| `injectMaxPeople` | `8` | 每次最多注入几个人 |
-| `injectMaxChars` | `1500` | 【在场人物】小节的字数上限（成本护栏） |
-| `reconcileOnConnect` | `true` | 连上 SnowLuma 后拉成员名单对账（首次部署建档 / 补记漏掉的入退群） |
-| `joinEvents.wake` | `true` | 入群事件是否唤醒二代会话 |
-| `joinEvents.wakeOn` | `["stranger","knownElsewhere","returning"]` | 哪些入群分类会唤醒 |
-| `leaveEvents.wake` | `false` | 退群事件是否唤醒 |
-| `dedupeWindowMs` | `600000` | 入/退群事件去重窗口 |
-| `pruneListedAfterDays` | `0`（关） | 保留策略：删除这么多天未出现、无记忆、未被管理员设定的 `listed` 记录 |
-| `groups.<群号>.label` | `""` | 群标签。在 `identity`/`shared` 策略下，别的群里会显示「也在『标签』见过」；不设则只显示「另外 N 个群」 |
-| `groups.<群号>.sharePolicy` | 继承 | 只能比全局更严 |
-| `groups.<群号>.recordable` | `true` | `false`：该群不写人物库、不被其它群看见、AI 不能在该群记人 |
-
-> `config.example.json` 里的 `groups` 用的是**示例群号 10001 / 20002**，部署时请删除或改成真实群号。
+人物库已迁入内置插件 `people`。核心不再读取 `continuity`；人物库的开关、共享策略、注入、入群/退群与对账配置都在 `plugins.plugins.people.config`，由插件页的配置表单读写。字段语义见 [CONTINUITY.md](CONTINUITY.md)。
 
 ## `approvals` —— 审批通知与记录
 
@@ -381,7 +364,7 @@ AI **收藏**群友的表情、**发送**收藏表情时，桥接会先自己下
 | 文件 | 内容 |
 | --- | --- |
 | `state/workspaces.json` | 工作区登记表（默认项与三类工作区），见上一节 |
-| `state/social/people.json`（+ `backups/`） | 人物库 |
+| `state/plugins/people/people.json`（+ `backups/`） | 人物库（插件） |
 | `state/admin/audit.jsonl`（滚动 `.1`~`.5`） | 管理审计（哈希链） |
 | `state/admin/approval-seq.json` | 审批编号游标（编号跨重启不复用） |
 | `state/admin/requests.jsonl` | 请求（审批 / 提问）终态记录：编号、会话、类型、标题、详情、结论、应答者、时间；挂起项不落盘 |

@@ -134,6 +134,17 @@ export function createPeopleStore(ctx) {
     getPerson(id) {
       return data.people[String(id ?? '').trim()] ?? null;
     },
+    presenceOf(id, groupId) {
+      const person = data.people[String(id ?? '').trim()];
+      const target = String(groupId ?? '').trim();
+      if (!person || !target) return null;
+      for (const [sessionKey, conversation] of Object.entries(person.conversations ?? {})) {
+        if (sessionKey === `qq:group:${target}` || sessionKey.endsWith(`:group:${target}`)) {
+          return { status: conversation.status ?? 'unknown', lastSeenAt: conversation.lastSeenAt ?? null };
+        }
+      }
+      return null;
+    },
     updatePerson(id, patch = {}) {
       const person = ensure(id);
       if (!person) return null;
@@ -269,6 +280,24 @@ export function createPeopleStore(ctx) {
       }
       dirty = true;
       if (dirty) save();
+    },
+    // 保留策略：只清「只在名单里见过」、没有备注/称呼/偏好/会话名片的记录。
+    pruneListed(days = 0, now = Date.now()) {
+      const maxAge = Number(days) * 86400000;
+      if (!(maxAge > 0)) return 0;
+      let removed = 0;
+      for (const [id, person] of Object.entries(data.people)) {
+        if (person.level !== 'listed') continue;
+        if (person.notes?.length || person.preferredName || person.alias || person.preferences) continue;
+        const conversations = Object.values(person.conversations ?? {});
+        if (conversations.some((conversation) => conversation?.card || conversation?.cardHistory?.length)) continue;
+        const seenAt = Number(person.lastSeenAt ?? person.firstSeenAt ?? 0);
+        if (!seenAt || now - seenAt < maxAge) continue;
+        delete data.people[id];
+        removed += 1;
+      }
+      if (removed) { dirty = true; save(); }
+      return removed;
     },
     flush: save,
     get data() { return data; },

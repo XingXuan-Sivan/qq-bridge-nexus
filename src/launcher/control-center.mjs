@@ -670,7 +670,6 @@ export async function startControlCenter({ open = true, port: portOverride = nul
     '  panic                      紧急关闭：全部会话降为只读',
     '  approvals                  查看待审批',
     '  audit [条数]               最近的管理审计记录',
-    '  reconcile                  立刻重新对账群成员名单',
     '  bridge start|stop|restart  启停桥接',
     '  platform start|stop|restart  启停接口平台',
     '  snowluma start|stop        启停 SnowLuma',
@@ -706,11 +705,6 @@ export async function startControlCenter({ open = true, port: portOverride = nul
         const r = await bridgeApi(`/api/admin/audit?limit=${n}`).catch((e) => ({ entries: [], error: e.message }));
         say(r.error ? r.error : [`哈希链：${r.chain?.ok ? '完整' : '不一致'}`, ...r.entries.map((x) => `${x.time} ${x.event} ${x.source ?? ''}`)].join('\n'));
         return { ok: true };
-      }
-      case 'reconcile': {
-        const r = await bridgeApi('/api/people/reconcile', { method: 'POST', body: {} }).catch((e) => ({ ok: false, error: e.message }));
-        say(r.ok ? `对账完成：${JSON.stringify(r.results)}` : `失败：${r.error}`);
-        return { ok: !!r.ok };
       }
       case 'bridge': {
         if (a1 === 'start') { const r = bridge.start(); return r; }

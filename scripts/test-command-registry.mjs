@@ -221,8 +221,6 @@ function makeBuiltinHarness(overrides = {}) {
     audit: { append: () => {}, tail: () => [] },
     approvals: { list: () => [] },
     statusText: () => '状态行',
-    whoisText: () => '档案',
-    reviewText: () => '待审',
     onPanic: async () => ({ ok: true }),
     say: async () => '已发送',
     scheduler: {
@@ -243,10 +241,10 @@ test('内置命令：核心六条 + 管理命令 + 定时任务都在注册表�
   const { registry } = makeBuiltinHarness();
   const ids = registry.list().map((item) => item.id);
   for (const id of ['help', 'reset', 'role', 'silent', 'active', 'perm']) assert.ok(ids.includes(id), `缺 ${id}`);
-  for (const id of ['status', 'approvals', 'audit', 'panic', 'whois', 'people', 'person.name', 'note.add', 'share.approve', 'remind.add.daily']) {
+  for (const id of ['status', 'approvals', 'audit', 'panic', 'remind.add.daily']) {
     assert.ok(ids.includes(id), `缺 ${id}`);
   }
-  assert.equal(registry.list().filter((item) => item.type === 'group').length, 5, 'note / person / remind / remind.add / share 五个组');
+  assert.equal(registry.list().filter((item) => item.type === 'group').length, 2, 'remind / remind.add 两个组');
   assert.ok(registry.list().every((item) => item.source === 'bridge'));
 });
 
@@ -288,5 +286,4 @@ test('/remind add daily：写进调度器并回执；参数不对只回这一条
 test('/help 与组入口：都渲染注册表里的树，不手写清单', async () => {
   const { run } = makeBuiltinHarness();
   assert.equal((await run('/help')).result.text, '帮助文本');
-  assert.equal((await run('/person')).group, 'person', '组入口交给闸门渲染子树');
 });

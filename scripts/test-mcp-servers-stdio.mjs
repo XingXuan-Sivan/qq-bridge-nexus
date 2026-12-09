@@ -22,7 +22,7 @@ const MARKET_TOOLS = {
 };
 const PLATFORM_TOOLS = [
   'status', 'inbox_snapshot', 'say', 'turn_finish',
-  'get_member', 'presence', 'admin',
+  'presence', 'admin',
   'poke', 'sticker',
 ];
 
@@ -84,7 +84,7 @@ await test('platform 工具面跟随当前平台，inbox_snapshot 参数完整',
     const snapshot = tools.find((tool) => tool.name === 'inbox_snapshot');
     assert.ok(snapshot, '缺少 inbox_snapshot 工具');
     const props = snapshot.inputSchema?.properties ?? {};
-    assert.deepEqual(props.op?.enum, ['snapshot', 'wait'], 'inbox_snapshot 的 op 枚举应为 snapshot/wait');
+    assert.deepEqual(props.op?.enum, ['snapshot'], 'inbox_snapshot 只暴露快照 op；等待已由 presence 接管');
     assert.ok(props.key, 'inbox_snapshot 缺少 key 参数');
     assert.ok(props.token, 'inbox_snapshot 缺少 token 参数');
   });

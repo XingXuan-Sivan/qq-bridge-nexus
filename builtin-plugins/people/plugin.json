@@ -29,9 +29,10 @@
     "key": "get_member",
     "label": "群成员",
     "ops": [
-      { "op": "get_active_members", "label": "最近活跃成员", "description": "最近在会话里出现的成员。" },
-      { "op": "get_person", "label": "看人物档案", "description": "按平台用户 id 取称呼、关系与备注。" },
-      { "op": "note_person", "label": "记一笔", "description": "给某个人物加一条备注。" }
+      { "op": "get_active_members", "label": "最近活跃成员", "description": "最近在会话里出现的成员。", "requires": ["getActiveMembers"] },
+      { "op": "cross_group_presence", "label": "跨群在场", "description": "在插件配置允许的目标群里查某人是否还在群里。", "requires": ["getActiveMembers"] },
+      { "op": "get_person", "label": "看人物档案", "description": "按平台用户 id 取称呼、关系与备注。", "requires": ["personProfile"] },
+      { "op": "note_person", "label": "记一笔", "description": "给某个人物加一条备注。", "requires": ["personProfile"] }
     ]
   },
   "configSchema": {
@@ -73,6 +74,13 @@
         "properties": {
           "showPrivateNotes": { "type": "boolean", "title": "显示私密备注", "default": false }
         }
+      },
+      "pruneListedAfterDays": { "type": "integer", "title": "清理只见过N天的人", "description": "0 = 不清理；只清无备注、无称呼、无会话名片的 listed 记录。", "default": 0, "minimum": 0, "maximum": 3650 },
+      "crossGroupTargets": {
+        "type": "array",
+        "title": "跨群在场查询白名单",
+        "items": { "type": "string" },
+        "default": []
       }
     }
   }

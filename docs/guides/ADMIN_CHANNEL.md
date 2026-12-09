@@ -27,29 +27,17 @@
 
 | 命令 | 权限 | 作用 |
 | --- | --- | --- |
-| `/status` | admin | 待审批数量、人物库统计、审计链状态 |
+| `/status` | admin | 待审批数量、审计链状态 |
 | `/approvals` | admin | 待审批明细：`#编号 会话 工具` + 剩余超时秒数（另需 `approve` 能力位） |
 | `/audit [条数]` | admin | 审计链是否完整 + 最近若干条（默认 10，显示上限 50） |
 | `/panic` | owner | 把所有会话降到执行体权限目录里最严的条目，见 §五 |
-| `/whois <QQ>` | admin | 某人的档案：称呼、认识程度、各会话名片、记忆条数 |
-| `/people [关键词]` | admin | 人物列表，最多 20 条 |
-| `/review` | admin | 待审核汇总：共享申请、旧记忆待确认 |
 | `/say <群号> <内容>` | owner | 以机器人身份往指定群发一句话（受白名单与频率限制） |
-| `/person name <QQ> <称呼>` | admin | 改跨会话称呼 |
-| `/person level <QQ> <等级>` | admin | 改认识程度 |
-| `/person prefer <QQ> <偏好> <ok\|avoid>` | admin | 记互动偏好 |
-| `/person alias <QQ> <小号QQ>` | admin | 把另一个 QQ 记为此人的小号（只做标注） |
-| `/person forget <QQ>` | owner | 删除某人的全部记录 |
-| `/note add <QQ> <内容>` | admin | 添加一条全局记忆（只在 `sharePolicy=shared` 的群可见） |
-| `/note del <QQ> <编号>` | owner | 删除某人的第 `编号` 条记忆 |
-| `/share approve <QQ> <编号>` | owner | 批准某条记忆的跨群共享申请 |
-| `/share reject <QQ> <编号>` | owner | 驳回某条记忆的跨群共享申请 |
 
 定时任务也在这张表里：`/remind list`、`/remind del|on|off|run <编号>`、`/remind add daily|workdays|weekly|monthly|once|in|random …`，任务默认发给 owner 私聊；每一档的参数语法见对应条目的说明。
 
-只打组名（`/person`、`/note`、`/share`、`/remind`、`/remind add`）会列出这一组可用的命令，不必背下全部参数。
+只打组名（`/remind`、`/remind add`）会列出这一组可用的命令，不必背下全部参数。
 
-管理员能用的是上表标 `admin` 的那几条：只读诊断（`/status` `/audit` `/whois` `/people` `/review`）、审批（`/approvals`）、会话操作（`/reset` `/role` `/perm`）、可逆的档案维护（`/person name|level|prefer|alias`、`/note add`）。标 `owner` 的命令对管理员回「这条命令仅所有者可用。」，`admin` 档命令对普通群友回「这条命令仅管理员可用。」——群里私聊一样，判定只看身份。
+人物库命令已随人物库迁入 `people` 插件（`/whois`、`/people`、`/person *`、`/note *`、`/share *`、`/review`），不在这张核心表里；插件启用后按插件自己的命令声明工作。管理员能用的是上表标 `admin` 的那几条：只读诊断（`/status` `/audit`）、审批（`/approvals`）、会话操作（`/reset` `/role` `/perm`）。标 `owner` 的命令对管理员回「这条命令仅所有者可用。」，`admin` 档命令对普通群友回「这条命令仅管理员可用。」——群里私聊一样，判定只看身份。
 
 ### 2.2 内置斜杠命令
 

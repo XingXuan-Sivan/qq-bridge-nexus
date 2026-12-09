@@ -19,7 +19,6 @@ export const CORE_BLOCK_NODE_MAP = Object.freeze({
   'core-continuity': 'notice.continuity',
   'core-state': 'situation.state',
   'core-wake-info': 'situation.wake',
-  'core-people': 'people',
   'core-participation': 'situation.participation',
   'core-turn': 'actions.turn',
   'core-actions': 'actions.list',

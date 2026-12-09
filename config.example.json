@@ -19,9 +19,6 @@
   "security": {
     "interceptNotify": true
   },
-  "continuity": {
-    "enabled": false
-  },
   "approvals": {
     "notify": true,
     "targets": [

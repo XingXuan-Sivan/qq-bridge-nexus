@@ -15,9 +15,6 @@
 import fs from 'node:fs';
 import { idOfKey, isGroupKey, isPrivateKey, key as buildKey, sameSession } from './session/key.mjs';
 import path from 'node:path';
-import { createPeopleRegistry, normalizeQQ, normalizeConversationId } from './social/people.js';
-import { buildPersonView, renderPeopleBlock } from './social/memory-policy.js';
-import { conversationRecordable as conversationRecordableIn } from './social/conversation-config.js';
 import { createAuditLog } from './admin/audit-log.js';
 import { createApprovalBus, describeToolArgs } from './admin/approvals.mjs';
 import { approvalTypeList } from './admin/approval-types.mjs';
@@ -26,8 +23,7 @@ import { questionNumbering } from './admin/question-reply.mjs';
 import './agent-side/builtin.mjs';
 
 // bridge.js 只 import 这一个模块（测试夹具按名字注入绑定，入口越少越不容易漂移）。
-export { memberEventFromNotice, processMemberEvent } from './social/conversation-events.js';
-export { checkCrossConversation, queryPresence, queryActivity } from './social/cross-conversation.js';
+export { checkCrossConversation, queryActivity } from './social/cross-conversation.js';
 export { permissionCommandSucceeded } from './agent-side/runtime-registry.mjs';
 export { createReconnectWatchdog } from './lib/ws-watchdog.mjs';
 export { describeAgentError, agentErrorUserText, isConfigError } from './lib/agent-errors.mjs';
@@ -57,13 +53,6 @@ function fmt(t) {
  */
 export function createBridgeExtensions({ cfg, stateDir, log, onPanic, onApprovalTimeout, onApprovalSettled, whoFor = null, now = Date.now }) {
   const logLine = (m) => log(m);
-  const people = createPeopleRegistry({
-    file: path.join(stateDir, 'social', 'people.json'),
-    log: logLine,
-    now,
-    dedupeWindowMs: Number(cfg.continuity?.dedupeWindowMs) || 10 * 60 * 1000,
-  });
-  try { people.load(); } catch (error) { log(`⚠️ 人物库加载失败：${error?.message ?? error}（本次运行不记录人物）`); }
   const audit = createAuditLog({ file: path.join(stateDir, 'admin', 'audit.jsonl'), log: logLine, now });
   // 审批编号跨重启不复用：游标单独落盘（一个整数，不需要与其它管理状态同文件）。
   const approvalSeqFile = path.join(stateDir, 'admin', 'approval-seq.json');
@@ -221,8 +210,6 @@ export function createBridgeExtensions({ cfg, stateDir, log, onPanic, onApproval
   });
   approvals.loadHistory(readRequestRecords());
 
-  const continuity = () => cfg.continuity ?? {};
-  const continuityEnabled = () => cfg.continuity?.enabled !== false;
   const ownerAddress = () => cfg.owner ?? null;
   const isOwnerPrivateKey = (k) => {
     const owner = ownerAddress();
@@ -230,79 +217,6 @@ export function createBridgeExtensions({ cfg, stateDir, log, onPanic, onApproval
     return sameSession(k, buildKey('private', owner.id, { platform: owner.platform, account: owner.account }));
   };
 
-  // 配置里的会话级规则（`continuity.conversations`，旧键 `groups` 仍可读）—— 双读只在
-  // social/conversation-config.js 里实现一次，这里只是把配置对象绑进去。
-  function conversationRecordable(conversationId) {
-    return conversationRecordableIn(cfg.continuity, conversationId);
-  }
-
-  /** 消息入口调用：记录「看到此人发言」。返回 people.observeMessage 的结果或 null。 */
-  function observeMessage({ kind, id, event, directedAtSelf }) {
-    if (!continuityEnabled()) return null;
-    if (kind === 'group' && !conversationRecordable(id)) return null;
-    try {
-      return people.observeMessage({
-        kind,
-        conversationId: kind === 'group' ? id : null,
-        userId: event?.sender?.id,
-        card: kind === 'group' ? (event?.sender?.card ?? '') : '',
-        nickname: event?.sender?.nickname ?? '',
-        directedAtSelf: !!directedAtSelf,
-      });
-    } catch (error) {
-      log(`人物库记录失败：${error?.message ?? error}`);
-      return null;
-    }
-  }
-
-  /** 唤醒提示词的「在场人物」小节（按需注入：只含本轮消息里出现的人）。 */
-  function peopleBlockFor(key, userIds) {
-    if (!continuityEnabled() || cfg.continuity?.injectPeople === false) return '';
-    const m = isGroupKey(key) ? [key, String(idOfKey(key))] : null;
-    if (m && !conversationRecordable(m[1])) return '';
-    const seen = new Set();
-    const persons = [];
-    for (const uid of userIds) {
-      const qq = normalizeQQ(uid);
-      if (!qq || seen.has(qq)) continue;
-      seen.add(qq);
-      const p = people.getPerson(qq);
-      if (p) persons.push(p);
-    }
-    return renderPeopleBlock(persons, key, continuity(), {
-      maxPeople: Number(cfg.continuity?.injectMaxPeople) || 8,
-      maxChars: Number(cfg.continuity?.injectMaxChars) || 1500,
-      now: now(),
-      whoOf: whoFor,
-    });
-  }
-
-  /** AI 工具用：当前会话可见的某人视图（已按可见性过滤）。 */
-  function personViewFor(key, userId) {
-    const p = people.getPerson(userId);
-    if (!p) return null;
-    const m = isGroupKey(key) ? [key, String(idOfKey(key))] : null;
-    if (m && !conversationRecordable(m[1])) return null;
-    const v = buildPersonView(p, key, continuity(), { now: now(), maxNotes: 10 });
-    if (!v) return null;
-    const { text, ...rest } = v;
-    return rest;
-  }
-
-  /**
-   * 审批通知文案（docs/spec/PERMISSION_APPROVALS.md §7 定稿）。
-   *
-   * 只有「收件会话 ≠ 发起会话」时才多一行 `会话：<key>`——通知扇出到了 owner 与管理员的私聊，
-   * 对方需要知道这条审批属于哪个会话；那一行只放会话 key，不写「群」「私聊」，
-   * 因为系统支持多平台接入，这两个词分不清平台。
-   *
-   * @param {object} entry
-   * @param {object} opts
-   * @param {string} [opts.targetKey]   收件会话 key
-   * @param {boolean} [opts.auditKey]   该会话是否在审计范围内
-   * @param {(s:string)=>string} [opts.redactAll]
-   * @param {number} [opts.timeoutMin]  超时分钟数（缺省按条目自己算）
-   */
   function renderApprovalRequest(entry, { targetKey = null, auditKey = false, redactAll, timeoutMin } = {}) {
     const redact = auditKey ? redactAll : redactCredentials;
     const lines = [];
@@ -382,57 +296,16 @@ export function createBridgeExtensions({ cfg, stateDir, log, onPanic, onApproval
     const lines = [];
     lines.push(appr.length ? `待审批：${appr.map((a) => `#${a.id} ${a.toolName}`).join('、')}` : '待审批：无');
     lines.push(`审批编号已用到 #${approvals.lastId}`);
-    const s = people.stats();
-    lines.push(`人物库：${s.people} 人 / ${s.notes} 条记忆 / 待审核共享 ${s.pendingShare} / 迁移待确认 ${s.legacyReview}`);
     const v = audit.verify();
     lines.push(`审计哈希链：${v.ok ? '完整' : `第 ${v.brokenAt} 行起不一致`}`);
     lines.push('会话权限逐会话设置：/perm show 看当前会话，/perm <级别> 修改。');
     return lines.join('\n');
   }
 
-  function whoisText(userId) {
-    const p = people.getPerson(userId);
-    if (!p) return `人物库里没有 ${userId}。`;
-    const lines = [`用户 ${p.qq}${p.nickname ? `（昵称 ${p.nickname}）` : ''}`, `认识程度：${p.acquaintance}${p.acquaintanceSetBy === 'admin' ? '（管理员设定）' : ''}；首次见到 ${fmt(p.firstSeenAt)}；最近 ${fmt(p.lastSeenAt)}`];
-    if (p.preferredName) lines.push(`跨会话称呼：${p.preferredName.value}`);
-    for (const [cid, entry] of Object.entries(p.conversations)) {
-      lines.push(`· 会话 ${cid}：${entry.status === 'member' ? '在' : '已离开'}，显示名「${entry.card || '—'}」，发言 ${entry.messageCount} 条${entry.cardHistory?.length > 1 ? `，曾用 ${entry.cardHistory.slice(0, -1).map((h) => h.value).join('/')}` : ''}`);
-    }
-    if (p.private) lines.push(`· 私聊：${p.private.messageCount} 条`);
-    for (const n of p.notes) {
-      if (isPrivateKey(n.scope)) continue;
-      lines.push(`  [${n.id}] ${n.scope}${n.shareStatus === 'pending' ? '（申请共享）' : n.shareStatus === 'approved' && n.scope !== 'global' ? '（已共享）' : ''}：${n.text}`);
-    }
-    const privateCount = p.notes.filter((n) => isPrivateKey(n.scope)).length;
-    if (privateCount) lines.push(`  （另有 ${privateCount} 条私聊来源的记忆，默认不在管理通道显示；控制台可查看）`);
-    if (Object.keys(p.preferences).length) lines.push(`互动偏好：${Object.entries(p.preferences).map(([k, v]) => `${k}=${v}`).join('，')}`);
-    if (p.aliases.length) lines.push(`管理员关联的小号：${p.aliases.join('、')}`);
-    return lines.join('\n');
-  }
-
-  function reviewText() {
-    const lines = [];
-    for (const p of Object.values(people.data.people)) {
-      for (const n of p.notes) if (n.shareStatus === 'pending') lines.push(`共享申请：用户 ${p.qq} [${n.id}] ${n.scope}：${n.text}  → /share approve ${p.qq} ${n.id}`);
-    }
-    for (const r of (people.data.legacyReview ?? []).slice(-10)) {
-      lines.push(`旧记忆待确认：${r.scope} 名字「${r.name}」（${r.reason}${r.candidates?.length ? `，候选 ${r.candidates.join('/')}` : ''}）：${(r.traits ?? []).join('、')}`);
-    }
-    return lines.length ? lines.slice(0, 30).join('\n') : '没有待审核的条目。';
-  }
-
-
   return {
-    people,
     audit,
     approvals,
-    continuity,
-    continuityEnabled,
     isOwnerPrivateKey,
-    conversationRecordable,
-    observeMessage,
-    peopleBlockFor,
-    personViewFor,
     renderApprovalRequest,
     renderQuestionPrompt,
     approvalHistory,
@@ -440,10 +313,6 @@ export function createBridgeExtensions({ cfg, stateDir, log, onPanic, onApproval
     approvalTypes,
     approvalTimeoutMs,
     statusText,
-    whoisText,
-    reviewText,
-    normalizeQQ,
-    normalizeConversationId,
   };
 }
 export { validateOwnerConversationAccess, peekView } from './social/owner-access.js';

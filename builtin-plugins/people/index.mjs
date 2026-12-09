@@ -6,6 +6,8 @@ import { registerCommands } from './commands.mjs';
 import { registerActions } from './actions.mjs';
 
 let store = null;
+let pluginCtx = null;
+let lastPruneAt = 0;
 
 export async function activate(ctx) {
   if (ctx.config?.enabled !== true) {
@@ -17,6 +19,7 @@ export async function activate(ctx) {
     return;
   }
   store = createPeopleStore(ctx);
+  pluginCtx = ctx;
   store.migrateFromCore();
 
   ctx.prompt.register({
@@ -29,11 +32,18 @@ export async function activate(ctx) {
 
   registerCommands(ctx, store);
   registerActions(ctx, store);
+  return { hooks: { onInbound, onPlatformEvent } };
 }
 
 export async function onInbound(payload) {
   if (!store) return;
   store.observeMessage({ sender: payload?.sender, sessionKey: payload?.key });
+  const days = Number(pluginCtx?.config?.pruneListedAfterDays) || 0;
+  if (days > 0 && Date.now() - lastPruneAt > 3600000) {
+    lastPruneAt = Date.now();
+    const removed = store.pruneListed(days);
+    if (removed) pluginCtx.log(`people：按保留策略清理 ${removed} 条只见过、无记录的人物`);
+  }
 }
 
 export async function onPlatformEvent(event) {

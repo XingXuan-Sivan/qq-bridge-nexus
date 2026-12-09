@@ -13,7 +13,7 @@ export function registerActions(ctx, store) {
     ops: [
       {
         op: 'get_active_members',
-        requires: ['getActiveMembers'],
+        requires: [],
         label: '最近活跃成员',
         summary: '按最近出现时间列人物库成员。',
         params: { query: z.string().max(40).optional() },
@@ -24,8 +24,26 @@ export function registerActions(ctx, store) {
         },
       },
       {
+        op: 'cross_group_presence',
+        requires: [],
+        label: '跨群在场查询',
+        summary: '在插件配置允许的目标群里查询某人的成员状态。',
+        params: {
+          targetGroupId: z.string().regex(/^[1-9]\d{0,11}$/).describe('目标群号'),
+          userId: z.string().regex(/^[1-9]\d{0,11}$/).describe('要查的平台用户 id'),
+        },
+        run: ({ targetGroupId, userId }) => {
+          const allowed = new Set((ctx.config?.crossGroupTargets ?? []).map(String));
+          if (!allowed.has(String(targetGroupId))) return { ok: false, error: '目标群不在插件的跨群白名单里' };
+          const presence = store.presenceOf(userId, targetGroupId);
+          if (!presence) return { ok: true, text: `没有 ${userId} 在群 ${targetGroupId} 的记录。` };
+          const state = presence.status === 'member' ? '在群里' : '已不在群里';
+          return { ok: true, text: `${userId} 在群 ${targetGroupId}：${state}` };
+        },
+      },
+      {
         op: 'get_person',
-        requires: ['personProfile'],
+        requires: [],
         label: '看人物档案',
         summary: '按平台用户 id 取称呼、程度与备注。',
         params: { userId: z.string().min(1).max(32) },
@@ -38,7 +56,7 @@ export function registerActions(ctx, store) {
       },
       {
         op: 'note_person',
-        requires: ['personProfile'],
+        requires: [],
         label: '记一笔',
         summary: '给某个人物加一条公开备注。',
         params: { userId: z.string().min(1).max(32), text: z.string().min(1).max(120) },

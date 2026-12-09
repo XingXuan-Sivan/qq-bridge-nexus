@@ -198,7 +198,7 @@ import { planDispatch } from './scheduling/dispatcher.mjs';
 // 业务规则全部在 src/social/* 与 src/admin/*，这里只接线。
 // 0.2.0：社交模型的容器词汇统一叫「会话」（conversation）；入站协议字段 `group_id`、会话 key 的
 // `<平台>:<类型>:<id>` 段、关系状态值 member/left 属协议/文法面，保持不变。
-import { createBridgeExtensions, redactCredentials, memberEventFromNotice, checkCrossConversation, queryPresence, queryActivity, permissionCommandSucceeded, createReconnectWatchdog, describeAgentError, agentErrorUserText, isConfigError, ownerRelayConfig, validateOwnerRelay, createOwnerRelayLimiter, createOwnerRelayStore, ownerRelayPromptBlock, ownerRelayResultText, ownerRelayNoticeText, validateOwnerConversationAccess, peekView } from './bridge-extensions.js';
+import { createBridgeExtensions, redactCredentials, checkCrossConversation, queryActivity, permissionCommandSucceeded, createReconnectWatchdog, describeAgentError, agentErrorUserText, isConfigError, ownerRelayConfig, validateOwnerRelay, createOwnerRelayLimiter, createOwnerRelayStore, ownerRelayPromptBlock, ownerRelayResultText, ownerRelayNoticeText, validateOwnerConversationAccess, peekView } from './bridge-extensions.js';
 import { platformEventOfNotice } from './platforms/events.mjs';
 // 插件内核：只提供四个稳定钩子与人格 provider 注册表，具体能力全部在 plugins/<id>/（docs/spec/PLUGIN_KERNEL.md）。
 import { createPluginKernel } from './plugins/kernel.mjs';
@@ -1577,25 +1577,6 @@ function loadConfig() {
   cfg.role = { ...(file.role ?? {}), saveApply: file.role?.saveApply === 'immediate' ? 'immediate' : 'nextWake' };
   roleSaveApplyDefault = cfg.role.saveApply;
 
-  // ── v0.3.0 新配置段（字段说明见 docs/guides/CONFIGURATION.md）──────────────────
-  // 人际连续性：默认开启，共享策略默认「仅共享基础身份」（identity）。
-  cfg.continuity = {
-    enabled: true,
-    sharePolicy: 'identity',
-    injectPeople: true,
-    injectMaxPeople: 8,
-    injectMaxChars: 1500,
-    reconcileOnConnect: true,
-    joinEvents: { wake: true, wakeOn: ['stranger', 'knownElsewhere', 'returning'], ...(file.continuity?.joinEvents ?? {}) },
-    leaveEvents: { wake: false, ...(file.continuity?.leaveEvents ?? {}) },
-    groups: {},
-    ...(file.continuity ?? {}),
-  };
-  if (cfg.continuity.joinEvents !== undefined && file.continuity?.joinEvents) cfg.continuity.joinEvents = { wake: true, wakeOn: ['stranger', 'knownElsewhere', 'returning'], ...file.continuity.joinEvents };
-  if (!['none', 'identity', 'shared'].includes(cfg.continuity.sharePolicy)) {
-    log(`⚠️ continuity.sharePolicy「${cfg.continuity.sharePolicy}」非法，已按 identity 处理`);
-    cfg.continuity.sharePolicy = 'identity';
-  }
   // 审批展示：参数裁剪长度；`admin` 块已随全局管理通道一起移除。
   // 跨会话协作：默认关闭；链接是有向的、按能力授权（见 src/social/cross-conversation.js）。
   cfg.crossGroup = { enabled: false, links: [], ...(file.crossGroup ?? {}) };
@@ -10668,9 +10649,7 @@ function pluginSessionKey(entry) {
           if (!check.ok) { sendJson({ ok: false, error: check.reason }, 403); return; }
           const echo = { targetConversationId: target, targetGroupId: target };
           if (capability === 'presence') {
-            const userId = ext.normalizeQQ(body.userId);
-            if (!userId) { sendJson({ ok: false, error: 'presence 需要 userId（QQ 号）' }, 400); return; }
-            sendJson({ ok: true, capability, ...echo, userId, ...queryPresence(ext.people, target, userId) });
+            sendJson({ ok: false, error: 'presence 已迁移到 people 插件（get_member / cross_group_presence）' }, 410);
             return;
           }
           sendJson({ ok: true, capability, ...echo, ...queryActivity(socialV2.conversations.get(keyOfShape('group', target)) ?? null) });
@@ -10758,7 +10737,6 @@ function pluginSessionKey(entry) {
             ok: true,
             approvals: ext.approvals.list().map((e) => ({ id: e.id, key: e.key, toolName: e.toolName, state: e.state, argsKnown: e.argsKnown, expiresAt: e.expiresAt })),
             permissionCatalog,
-            people: ext.people.stats(),
             auditChain: ext.audit.verify(),
             text: ext.statusText(),
           });
@@ -10776,7 +10754,6 @@ function pluginSessionKey(entry) {
           setTimeout(() => {
             try { saveState(); } catch {}
             try { saveSocialV2State(); } catch {}
-            try { ext.people.flush(); } catch {}
             process.exit(0);
           }, 200);
           return;
@@ -13523,18 +13500,7 @@ function pluginSessionKey(entry) {
   // 旧配置 → state/sessions/ 目录的一次性迁移（提交点后删旧源；失败则拒绝启动）。
   runSessionDirectoryMigration();
 
-  // v0.3.0 保留策略（默认关闭）：continuity.pruneListedAfterDays > 0 时，定期删除长期未出现、
-  // 且没有任何记忆/管理员设定的「只在名单里见过」的人物记录。
-  {
-    const days = Number(cfg.continuity?.pruneListedAfterDays) || 0;
-    if (days > 0) {
-      const t = setInterval(() => {
-        const n = ext.people.pruneIdle(days * 86400000);
-        if (n) log(`人物库保留策略：清理 ${n} 条长期未出现的名单记录`);
-      }, 6 * 3600 * 1000);
-      t.unref?.();
-    }
-  }
+  // 人物库保留策略已随人物库迁到 people 插件（插件自行按配置清理）。
 
   // 权限条目漂移巡检：桥接钉下的条目被外部（执行体界面等）改掉 → 发现后按档案钉回去；
   // 钉不回去（执行体拒绝/回执不符）就把全平台会话降为最严条目，绝不让执行体带着更宽的档继续跑。
@@ -16341,7 +16307,6 @@ function pluginSessionKey(entry) {
       current: (key) => sessions.get(key) ?? null,
       reset: resetSession,
     },
-    people: ext.people,
     audit: ext.audit,
     approvals: ext.approvals,
     statusText: ext.statusText,
@@ -16803,74 +16768,6 @@ function pluginSessionKey(entry) {
     if (st.unread.length > unreadLimit) st.unread.splice(0, st.unread.length - unreadLimit);
     saveSocialV2State();
     return msg;
-  }
-
-  async function fetchMemberInfo(conversationId, userId) {
-    // 没有这个动作就是真的做不到，交给对账逻辑当「查不到」处理。
-    if (!supportsPrimitive('member.get')) return null;
-    const query = callPrimitive('member.get', { conversation: { type: 'group', id: String(conversationId) }, userId: String(userId) });
-    const { member } = await withTimeout(query, 8000, '查询群成员资料');
-    // 查不到时适配器返回空名片/空昵称（不是错误），空串按「无名片」处理。
-    if (!member) return null;
-    return { card: String(member.card ?? ''), nickname: String(member.nickname ?? '') };
-  }
-
-  async function handleMemberNotice(event) {
-    if (!ext.continuityEnabled()) return null;
-    const ev = memberEventFromNotice(event);
-    if (!ev) return null;
-    const key = keyOfShape('group', ev.conversationId);
-    const r = await processMemberEvent(ev, {
-      people: ext.people,
-      continuity: ext.continuity(),
-      conversationAllowed: (cid) => canEverRun(keyOfShape('group', String(cid)), state),
-      fetchMember: fetchMemberInfo,
-      log,
-    });
-    if (!r.handled) return r;
-    if (ev.kind === 'join' || ev.kind === 'leave' || ev.kind === 'card') { groupMemberNameCache.delete(`${ev.conversationId}:${ev.userId}`); groupMemberIdsCache.delete(ev.conversationId); }
-    if (r.streamText) appendActivity(`${key} ${r.streamText}`);
-    if (!r.streamText || !canEverRun(key, state)) return r;
-    appendSocialV2Notice(key, { text: r.streamText, userId: ev.userId });
-    if (r.wake && !socialV2.paused && cfg.socialV2?.enabled !== false) {
-      const st = getSocialV2State(key);
-      if (!st.bootstrapSent) {
-        st.bootstrapSent = true;
-        saveSocialV2State();
-        scheduleWakeV2(key, 'bootstrap');
-      } else {
-        scheduleWakeV2(key, r.wakeReason);
-      }
-    }
-    return r;
-  }
-
-  // 成员名单对账：首次部署把现有成员标成 listed（不当新人）；之后补记断线期间漏掉的入群/退群（不唤醒）。
-  const memberReconcileAt = new Map();
-  async function reconcileConversationMembers({ force = false } = {}) {
-    if (!ext.continuityEnabled() || cfg.continuity?.reconcileOnConnect === false) return [];
-    if (!supportsPrimitive('member.list')) return [];
-    const out = [];
-    let selfId = null;
-    try { selfId = (await bot.getLoginInfo())?.user_id ?? null; } catch {}
-    for (const cid of accessIds('passive', 'group')) {
-      if (!ext.conversationRecordable(cid)) continue;
-      const last = memberReconcileAt.get(cid) ?? 0;
-      if (!force && Date.now() - last < 10 * 60 * 1000) continue;
-      memberReconcileAt.set(cid, Date.now());
-      try {
-        const { members } = await withTimeout(callPrimitive('member.list', { conversation: { type: 'group', id: String(cid) } }), 15000, '拉取群成员名单');
-        const r = ext.people.reconcileConversation(cid, members, { selfId });
-        if (r) {
-          out.push(r);
-          log(`会话 ${cid} 成员对账：${r.baseline ? '首次建档' : '增量'}，共 ${r.total} 人${r.baseline ? '（全部标为 listed，不当新人）' : `，补记入群 ${r.missedJoins} / 退群 ${r.missedLeaves}`}`);
-        }
-      } catch (error) {
-        log(`会话 ${cid} 成员对账失败（下次连接时重试）：${error?.message ?? error}`);
-        memberReconcileAt.delete(cid);
-      }
-    }
-    return out;
   }
 
   // DSH 事件流 → QQ

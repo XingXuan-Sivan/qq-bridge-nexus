@@ -1,0 +1,79 @@
+{
+  "id": "people",
+  "name": "人物",
+  "version": "0.1.0",
+  "apiVersion": 3,
+  "description": "跨群、跨时间记得同一个人：称呼、关系、备注与在场人物注入。仅 QQ。",
+  "tags": ["people", "builtin", "qq"],
+  "files": {
+    "main": "index.mjs",
+    "icon": "icon.svg",
+    "detail": "GUIDE.md"
+  },
+  "platforms": ["qq"],
+  "permissions": [
+    "state:store",
+    "inbound:filter",
+    "events:observe",
+    "member:read",
+    "wake:request",
+    "prompt:provide",
+    "command:register",
+    "action:register"
+  ],
+  "hooks": ["onInbound", "onPlatformEvent"],
+  "prompt": {
+    "blocks": [{ "id": "people", "label": "在场人物", "when": { "profiles": ["wake"] } }]
+  },
+  "actions": {
+    "key": "get_member",
+    "label": "群成员",
+    "ops": [
+      { "op": "get_active_members", "label": "最近活跃成员", "description": "最近在会话里出现的成员。" },
+      { "op": "get_person", "label": "看人物档案", "description": "按平台用户 id 取称呼、关系与备注。" },
+      { "op": "note_person", "label": "记一笔", "description": "给某个人物加一条备注。" }
+    ]
+  },
+  "configSchema": {
+    "type": "object",
+    "properties": {
+      "enabled": { "type": "boolean", "title": "启用人物插件", "default": false },
+      "inject": {
+        "type": "object",
+        "title": "在场人物注入",
+        "properties": {
+          "enabled": { "type": "boolean", "title": "注入在场人物", "default": true },
+          "maxPeople": { "type": "integer", "title": "最多人数", "default": 8, "minimum": 1, "maximum": 30 },
+          "maxChars": { "type": "integer", "title": "注入上限（字）", "default": 1500, "minimum": 200, "maximum": 6000 }
+        }
+      },
+      "sharePolicy": { "type": "string", "title": "共享策略", "default": "identity", "enum": ["none", "identity", "shared"] },
+      "reconcileOnConnect": { "type": "boolean", "title": "连接时对账", "default": true },
+      "joinEvents": {
+        "type": "object",
+        "title": "入群事件",
+        "properties": {
+          "wake": { "type": "boolean", "title": "入群时唤醒", "default": true },
+          "wakeOn": {
+            "type": "array",
+            "title": "哪些入群值得唤醒",
+            "items": { "type": "string", "enum": ["stranger", "knownElsewhere", "returning"] },
+            "default": ["stranger", "knownElsewhere", "returning"]
+          }
+        }
+      },
+      "leaveEvents": {
+        "type": "object",
+        "title": "退群事件",
+        "properties": { "wake": { "type": "boolean", "title": "退群时唤醒", "default": false } }
+      },
+      "whois": {
+        "type": "object",
+        "title": "whois 命令",
+        "properties": {
+          "showPrivateNotes": { "type": "boolean", "title": "显示私密备注", "default": false }
+        }
+      }
+    }
+  }
+}

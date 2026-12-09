@@ -56,7 +56,8 @@ test('启用后：命令写读、提示词节点与工具共用同一份人物�
 
   const byPath = (pathParts) => commands.find((command) => command.path.join(' ') === pathParts);
   assert.deepEqual(commands.map((command) => command.path.join(' ')).sort(), [
-    'note add', 'people', 'person level', 'person name', 'whois',
+    'note add', 'note del', 'people', 'person alias', 'person forget', 'person level',
+    'person name', 'person prefer', 'review', 'share approve', 'share reject', 'whois',
   ]);
   const person = byPath('person name').handler({ arg: '10001 小王' });
   assert.match(person.text, /小王/);

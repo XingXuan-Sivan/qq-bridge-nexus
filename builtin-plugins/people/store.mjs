@@ -120,6 +120,38 @@ export function createPeopleStore(ctx) {
       save();
       return true;
     },
+    deletePerson(id) {
+      const qq = String(id ?? '').trim();
+      if (!data.people[qq]) return false;
+      delete data.people[qq];
+      dirty = true;
+      save();
+      return true;
+    },
+    findNote(noteId) {
+      for (const person of Object.values(data.people)) {
+        const note = (person.notes ?? []).find((item) => item.id === noteId);
+        if (note) return { person, note };
+      }
+      return null;
+    },
+    reviewNote(noteId, approve) {
+      const hit = this.findNote(noteId);
+      if (!hit) return null;
+      hit.note.shareStatus = approve ? 'approved' : 'rejected';
+      dirty = true;
+      save();
+      return hit.note;
+    },
+    pendingNotes() {
+      const out = [];
+      for (const person of Object.values(data.people)) {
+        for (const note of person.notes ?? []) {
+          if (note.shareStatus === 'pending') out.push({ person, note });
+        }
+      }
+      return out;
+    },
     // 供事件钩子调用；P1 只记录最近出现，不做对账/唤醒。
     observeMessage({ sender, sessionKey } = {}) {
       const id = sender?.id;

@@ -78,6 +78,74 @@ export function registerCommands(ctx, store) {
   });
 
   ctx.commands.register({
+    path: ['person', 'prefer'],
+    help: '这个人喜欢被怎么称呼 / 什么语气',
+    args: '<用户 id> <偏好文字>',
+    permission: 'admin',
+    handler: ({ arg }) => {
+      const { first, rest } = splitArg(arg);
+      if (!first || !rest) return { text: '用法：/person prefer <用户 id> <偏好文字>' };
+      const person = store.updatePerson(first, { preferred: rest });
+      return { text: person ? `记下了：对 ${person.qq} 用「${person.preferred}」。` : '没找到这个人。' };
+    },
+  });
+
+  ctx.commands.register({
+    path: ['person', 'alias'],
+    help: '设置称呼别名',
+    args: '<用户 id> <别名>',
+    permission: 'admin',
+    handler: ({ arg }) => {
+      const { first, rest } = splitArg(arg);
+      if (!first || !rest) return { text: '用法：/person alias <用户 id> <别名>' };
+      const person = store.updatePerson(first, { aliases: [rest] });
+      return { text: person ? `${person.qq} 的别名：${person.aliases.join('、')}` : '没找到这个人。' };
+    },
+  });
+
+  ctx.commands.register({
+    path: ['person', 'forget'],
+    help: '彻底忘掉这个人',
+    args: '<用户 id>',
+    permission: 'admin',
+    handler: ({ arg }) => ({ text: store.deletePerson(arg) ? '已忘掉。' : '没找到这个人。' }),
+  });
+
+  ctx.commands.register({
+    path: ['note', 'del'],
+    help: '删除一条笔记',
+    args: '<用户 id> <笔记 id>',
+    permission: 'admin',
+    handler: ({ arg }) => {
+      const { first, rest } = splitArg(arg);
+      if (!first || !rest) return { text: '用法：/note del <用户 id> <笔记 id>' };
+      return { text: store.deleteNote(first, rest) ? '笔记已删。' : '没找到这条笔记。' };
+    },
+  });
+
+  ctx.commands.register({
+    path: ['review'],
+    help: '待共享审核的笔记',
+    args: '',
+    permission: 'admin',
+    handler: () => {
+      const pending = store.pendingNotes();
+      if (!pending.length) return { text: '没有待审核的笔记。' };
+      return { text: pending.map(({ person, note }) => `${note.id}｜${person.displayName || person.qq}｜${note.text}`).join('\n') };
+    },
+  });
+
+  for (const [verb, approve] of [['approve', true], ['reject', false]]) {
+    ctx.commands.register({
+      path: ['share', verb],
+      help: approve ? '通过一条共享笔记' : '拒绝一条共享笔记',
+      args: '<笔记 id>',
+      permission: 'admin',
+      handler: ({ arg }) => ({ text: store.reviewNote(arg, approve) ? (approve ? '已通过。' : '已拒绝。') : '没找到这条笔记。' }),
+    });
+  }
+
+  ctx.commands.register({
     path: ['person', 'level'],
     help: '设置认识程度（listed/observed/talked/familiar）',
     args: '<用户 id> <程度>',

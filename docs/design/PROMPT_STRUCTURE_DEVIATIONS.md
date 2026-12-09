@@ -40,7 +40,7 @@
 | R7 | `docs/README.md` 有他人未提交改动 | 基线时已存在 | T12 先读再改，不覆盖 | T12 |
 | R8 | 设计稿 §1/§13 保留了旧模型的历史叙述 | 设计稿是决策记录，不是运行契约；spec 已前向 | 不在代码/控制台引用旧概念；§1 只作现状对照 | T12 文档同批复核 |
 | R9 | T3 只切核心会丢插件正文 | 已在同一批完成：bridge 与 kernel/插件共用 `promptNodeRegistry`，memory/slang/soulkit 全部 `register` | 同批切换 + 三个插件迁移 + 150/150 门禁 | 已关闭（2026-12-08 合并后） |
-| R10 | `test-outbox-say.mjs` 的「replyTo 与 mention 只挂在第一条上」失败 | 基线（8e977ac）同样失败；与本批次无调用关系 | 作为已知基线缺陷单独处理，不阻塞提示词结构合入 | 单独修复后关闭 |
+| R10 | `test-outbox-say.mjs` 的「replyTo 与 mention 只挂在第一条上」失败 | 基线（8e977ac）同样失败；与本批次无调用关系 | 作为已知基线缺陷单独处理，不阻塞提示词结构合入 | 已修复（4db49f8：引用优先契约） |
 | R11 | 旧 `/api/prompt-blocks` GET/PATCH 与 `/api/prompt-preview` 仍保留 | 旧路由与页面调用已删除，只保留新树接口 | 已关闭（2026-12-08）：同批删除并跑 console UI | T12 |
 | R12 | `/api/roles` 的人格上限仍从旧 `promptBlocks` 读取的兼容分支已删，但 `limits.personaInjectChars` 不再被读取 | 统一走 `prompt.personaInjectChars`；外部 JSON 若仍写 `limits` 会被忽略 | 已关闭（2026-12-08）：启动配置校验对 `limits.personaInjectChars` 报错（T4） | T4 |
 | R13 | T13 回退演练未执行 | 修改版已实际运行一段时间，用户明确接受不做恢复演练；基线 tag、备份与清单继续保留 | 接受（2026-12-08，m05639/m05641）：T13 判据改为「回退材料可用且用户接受不做」 | T13 |

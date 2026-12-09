@@ -31,7 +31,7 @@
 
 | 编号 | 失败项 | 现象 | 已确认与本次改动无关 |
 |---|---|---|---|
-| R-1 | `scripts/test-outbox-say.mjs` | `FAIL replyTo 与 mention 只挂在第一条上`，8/9 | 已用干净 `HEAD` 副本复跑，同样 8/9 |
+| R-1 | `scripts/test-outbox-say.mjs` | `FAIL replyTo 与 mention 只挂在第一条上`，8/9 | 已用干净 `HEAD` 副本复跑，同样 8/9；已修复（4db49f8：引用优先契约） |
 | R-2 | `scripts/test-scheduling-config.mjs` | `R1：声明了 send 工具的平台默认落到 social-v2` | 该脚本只读 `src/scheduling/config.mjs` 与 `src/platforms/index.mjs`，不涉及在场改动；基线即红 |
 
 ## 4. 观测基线
@@ -40,7 +40,7 @@
 |---|---|---|
 | `state/tool-calls.jsonl` 覆盖 | 12-03 19:35 → 12-05 19:37 | 两份文件合计，2000 行滚动 |
 | `mcp__qq__inbox_snapshot` 调用 | 51 次 | 同上 |
-| 其中 `op=wait` | **10 次**（12-04 1 次、12-05 9 次） | 按会话：私聊 `qq:private:2897715886` 6 次、群 `qq:group:903621673` 4 次 |
+| 其中 `op=wait` | **10 次**（12-04 1 次、12-05 9 次） | 按会话：私聊 `qq:private:1000000002` 6 次、群 `qq:group:100000006` 4 次 |
 | `state/scheduling.jsonl` 含 `presence` 的行 | 0 | 当前无任何在场事件 |
 | `state/turn-log.jsonl` | 3860 行 | 11-24 起 |
 | 会话页「模式」列 | 存在 | `public/console/pages/sessions/page.js:327` 列定义、`:57-60` 渲染、`:30-36` 标签表 |

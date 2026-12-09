@@ -36,6 +36,8 @@
 | `scripts/test-dsh-model.mjs` | `summarizePlatformActivity is not defined` | 沙箱夹具未注入 `src/platforms/activity.mjs` 的导出，非产品失败 |
 | `scripts/test-outbox-say.mjs` | `replyTo 与 mention 只挂在第一条上` 断言失败 | 已知偶发，基线不修 |
 
+2026-12-10 后续：以上三项均已修复（`4db49f8`：补平台活动夹具、引用优先契约），全量审计 177/177。
+
 说明：`test-dsh-model` 的失败来自测试夹具剥 import 后没有补 `summarizePlatformActivity`；真实桥接已从 `src/platforms/activity.mjs` 导入。基线阶段不修这三个，避免把无关改动混进人物库迁移。
 
 ## 数据备份

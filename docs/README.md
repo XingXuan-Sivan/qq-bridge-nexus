@@ -272,8 +272,8 @@
 
 | 文档 | 说明 | 更新 |
 | --- | --- | --- |
-| [人物库从核心剥离：方案与分阶段计划](<design/PEOPLE_PLUGIN_PLAN.md>) | 具体接口、包清单、命令/工具/路由、页面结构、删除清单与验收见 PEOPLE_PLUGIN_SPEC.md。 | 2026-12-09 |
-| [人物库插件化：具体实施方案](<design/PEOPLE_PLUGIN_SPEC.md>) | 规范依据：PLUGIN_SYSTEM_SPEC.md（当前代码 API 3）、PLUGIN_EXTRACTION_SPEC.md §2.6、PROMPT_S… | 2026-12-09 |
+| [人物库从核心剥离：方案](<design/PEOPLE_PLUGIN_PLAN.md>) | 决议：提示词 A 方案（删核心 people 锚点，插件落插件区）；插件 id people；人物页 P3；配置项全部走插件 configSchema 自动… | 2026-12-10 |
+| [人物库插件化：接口与实施规格](<design/PEOPLE_PLUGIN_SPEC.md>) | 总方案见 PEOPLE_PLUGIN_PLAN.md；本文是编码契约。 | 2026-12-10 |
 | [插件详情页：概览与「仓库」属性](<design/PLUGIN_DETAIL_PAGE.md>) | 插件详情页是给用户看的：这个人装了什么、能做什么、值不值得留。 | 2026-12-08 |
 | [阶段②：把记忆与黑话从内核剥离为插件](<design/PLUGIN_EXTRACTION.md>) | 0.5.0 路线第二段。 | 2026-12-05 |
 | [阶段② 实施规格：记忆与黑话插件化](<design/PLUGIN_EXTRACTION_SPEC.md>) | 本规格是实施时的唯一判据：实现与本文不一致时，先改文档再改码。 | 2026-12-05 |

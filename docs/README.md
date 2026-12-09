@@ -163,7 +163,7 @@
 | 文档 | 说明 | 更新 |
 | --- | --- | --- |
 | [新增用户平台](<guides/ADD_USER_PLATFORM.md>) | 对称于 Agent 侧（profiles/agent-platforms/<id>/ + src/agent-side/）。 | 2026-12-01 |
-| [owner 私聊管理通道](<guides/ADMIN_CHANNEL.md>) | 代码：src/commands/admin.mjs（管理命令声明）· src/commands/{registry,gate,help}.mjs（注册表、闸… | 2026-12-09 |
+| [管理命令与审批通道](<guides/ADMIN_CHANNEL.md>) | 代码：src/commands/admin.mjs（管理命令声明）· src/commands/{registry,gate,help}.mjs（注册表、闸… | 2026-12-09 |
 | [配置说明](<guides/CONFIGURATION.md>) | 0.4.2 口径：行为预设层已整层删除（档案列表、克隆、usedBy、备份目录、条目级 defaultBehavior 都不存在了）。 | 2026-12-07 |
 | [控制台离线预览与回归测试](<guides/CONSOLE-UI-TESTING.md>) | 这些脚本只读取控制台 HTML，使用内存中的演示数据模拟 API。 | 2026-12-07 |
 | [人际连续性：跨群认人、人物记忆、入群感知、跨群协作](<guides/CONTINUITY.md>) | 代码：src/social/people.js（人物库）· src/social/memory-policy.js（可见性过滤）· | 2026-12-01 |

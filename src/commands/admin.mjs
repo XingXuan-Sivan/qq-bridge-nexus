@@ -70,7 +70,7 @@ export function createAdminCommands({ people, audit, approvals, statusText, whoi
     path: ['whois'],
     help: '看某个 QQ 的人物档案',
     args: '<QQ>',
-    permission: 'owner',
+    permission: 'admin',
     handler: ({ arg }) => {
       const qq = String(arg ?? '').trim();
       if (!QQ_RE.test(qq)) return use('用法：/whois <QQ>');
@@ -82,7 +82,7 @@ export function createAdminCommands({ people, audit, approvals, statusText, whoi
     path: ['people'],
     help: '列出人物档案（可按关键词过滤）',
     args: '[关键词]',
-    permission: 'owner',
+    permission: 'admin',
     handler: ({ arg }) => {
       const list = people.listPeople({ query: String(arg ?? '').trim(), limit: 20 });
       if (!list.length) return use('没有匹配的人物。');
@@ -90,7 +90,7 @@ export function createAdminCommands({ people, audit, approvals, statusText, whoi
     },
   });
 
-  commands.push({ path: ['review'], help: '看 AI 提交的跨群共享申请', permission: 'owner', handler: () => ({ text: reviewText() }) });
+  commands.push({ path: ['review'], help: '看 AI 提交的跨群共享申请', permission: 'admin', handler: () => ({ text: reviewText() }) });
 
   commands.push({ path: ['say'], help: '以机器人身份在白名单群原话发言', args: '<群号> <内容>', permission: 'owner', handler: async ({ arg }) => {
     const raw = String(arg ?? '');
@@ -108,7 +108,7 @@ export function createAdminCommands({ people, audit, approvals, statusText, whoi
     path: ['person', 'name'],
     help: '设置跨会话称呼',
     args: '<QQ> <称呼>',
-    permission: 'owner',
+    permission: 'admin',
     handler: ({ arg }) => {
       const match = /^(\d{1,12})\s+([\s\S]+)$/.exec(String(arg ?? ''));
       if (!match) return use('用法：/person name <QQ> <称呼>');
@@ -121,7 +121,7 @@ export function createAdminCommands({ people, audit, approvals, statusText, whoi
     path: ['person', 'level'],
     help: `设置认识程度（${LEVELS.join('/')}）`,
     args: '<QQ> <等级>',
-    permission: 'owner',
+    permission: 'admin',
     handler: ({ arg }) => {
       const [qq, level] = String(arg ?? '').trim().split(/\s+/);
       if (!QQ_RE.test(qq ?? '') || !LEVELS.includes(level)) return use(`用法：/person level <QQ> <${LEVELS.join('|')}>`);
@@ -134,7 +134,7 @@ export function createAdminCommands({ people, audit, approvals, statusText, whoi
     path: ['person', 'prefer'],
     help: `记录偏好（${PREF_KEYS.join('/')} + ok/avoid）`,
     args: '<QQ> <偏好> <ok|avoid>',
-    permission: 'owner',
+    permission: 'admin',
     handler: ({ arg }) => {
       const [qq, key, value] = String(arg ?? '').trim().split(/\s+/);
       if (!QQ_RE.test(qq ?? '') || !PREF_KEYS.includes(key) || !['ok', 'avoid'].includes(value)) {
@@ -149,7 +149,7 @@ export function createAdminCommands({ people, audit, approvals, statusText, whoi
     path: ['person', 'alias'],
     help: '把另一个 QQ 记为此人的小号（只做标注）',
     args: '<QQ> <小号QQ>',
-    permission: 'owner',
+    permission: 'admin',
     handler: ({ arg }) => {
       const [qq, alias] = String(arg ?? '').trim().split(/\s+/);
       if (!QQ_RE.test(qq ?? '') || !QQ_RE.test(alias ?? '')) return use('用法：/person alias <QQ> <小号QQ>');
@@ -177,7 +177,7 @@ export function createAdminCommands({ people, audit, approvals, statusText, whoi
     path: ['note', 'add'],
     help: '写一条跨群共享的全局记忆',
     args: '<QQ> <内容>',
-    permission: 'owner',
+    permission: 'admin',
     handler: ({ arg }) => {
       const match = /^(\d{1,12})\s+([\s\S]+)$/.exec(String(arg ?? ''));
       if (!match) return use('用法：/note add <QQ> <内容>');

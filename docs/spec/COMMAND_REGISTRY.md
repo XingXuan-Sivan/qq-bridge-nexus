@@ -198,21 +198,21 @@ handler 固定收到 `text`、`arg`、`commandName` 三个字段；其余上下�
 
 帮助文案由注册表渲染，不手写第二份清单：
 
-- `/admin`：整棵树。
-- 组节点被裸调用（如 `/remind`、`/person`）：该组的子树。
+- `/help`：整棵树，标题是「可用命令」。
+- 组节点被裸调用（如 `/remind`、`/person`、`/remind add`）：该组的子树，标题是「组名　说明」。
 - 内容按调用者的权限与启停状态过滤：看不到自己用不了的命令，也看不到已经关闭的命令。
 
 ```
-命令（6 组 / 36 条）
+可用命令
 
-/perm
-  /perm set <条目名>         修改本会话的权限条目
+/help
+/perm　查看或切换本会话的权限条目
 /person
-  /person name <QQ> <称呼>   设置某个 QQ 的跨会话称呼
-  /person level <QQ> <熟悉度> 设置熟悉度
+  name <QQ> <称呼>　设置某个 QQ 的跨会话称呼
+  level <QQ> <等级>　设置认识程度
 ```
 
-一行一条：`name` + 空格 + `args`，再跟一句说明；组行不写参数，子命令缩进两格。排序与接口一致。
+一行一条：缩进表达层级，顶层带 `/`；命令行是「末段名 + 参数 + 说明」，组行只写名字与说明。顺序与接口一致。
 
 ## 10. 控制台页面
 
@@ -269,7 +269,7 @@ ctx.commands.register({ path: ['greet'], help: '打个招呼', handler });
 | `src/commands/gate.mjs` | 唯一判定入口：执行 / 回执 / 当聊天的三条出口与拒绝文案 | 注册表（不读配置、不判平台开关） |
 | `src/commands/help.mjs` | 文本帮助：整树与子树，按调用者权限过滤 | 只读注册表 |
 | `src/commands/builtin.mjs` | 会话内基础命令：`/reset` `/role` `/silent` `/active` `/perm` | `deps` 注入 send/session/acl/role/log |
-| `src/commands/admin.mjs` | 管理命令：`/status` `/panic` `/approvals` `/audit` `/admin` `/whois` `/people` `/person …` `/note …` `/share …` `/review` `/say` | `deps` 注入 people/audit/approvals/say/log |
+| `src/commands/admin.mjs` | 管理命令：`/status` `/approvals` `/audit` `/whois` `/people` `/review` `/person …` `/note …` `/share …` `/say` `/panic` | `deps` 注入 people/audit/approvals/say/log |
 | `src/commands/remind.mjs` | 定时任务命令：`/remind …`，排期文法也在这里 | `deps` 注入 scheduler |
 | `src/commands/payload.mjs` | `GET /api/commands` 的响应组装与统计 | 只读注册表 |
 | `public/console/pages/commands/page.{html,js}` | 表格渲染与覆盖保存 | 表格组件 + `api` |

@@ -127,6 +127,7 @@ import { framesTransformer } from './media/transformers/frames.mjs';
 import { transcribeTransformer } from './media/transformers/transcribe.mjs';
 import { textifyTransformer } from './media/transformers/textify.mjs';
 import { findRegistryPlatform, platformRegistrySnapshot, vetPlatformConfig } from './platforms/registry.mjs';
+import { summarizePlatformActivity } from './platforms/activity.mjs';
 // 平台清单与提示词变量都来自平台目录（C2b）：profiles/platforms/<id>/platform.yml 是唯一源，
 // src/ 里不再有内置平台清单，插件只能经 adapter:provide 注册一份「描述」。
 import { behaviorFieldSpecs, capabilityAllows, capabilityIssues, listAgentPlatformDirs, listPlatforms, readPlatformActions, readPlatformBehavior, readPlatformConversationTypes, readPlatformScheduling, readPlatformSegments, readAgentPlatformTools, readAgentPlatformSurface, restorePlatformBehavior, writePlatformBehavior, writePlatformScheduling } from './platforms/index.mjs';
@@ -5311,26 +5312,11 @@ function pluginSessionKey(entry) {
   /**
    * 每个用户平台此刻承载多少会话、最近一次入站消息是什么时候。
    *
-   * 只数运行时会话状态（`state.conversations`）：控制台要回答的是「这台桥接现在管着哪些会话」，
+   * 只数运行时会话状态（`socialV2.conversations`）：控制台要回答的是「这台桥接现在管着哪些会话」，
    * 不是「磁盘上留了几个文件」。会话按用户平台组织，所以这里不产出 Agent 侧的数字。
    */
-  function platformActivity({ now = Date.now() } = {}) {
-    const WEEK_MS = 7 * 24 * 60 * 60 * 1000;
-    const conversations = state.conversations && typeof state.conversations === 'object' ? state.conversations : {};
-    const out = {};
-    for (const [rawKey, conv] of Object.entries(conversations)) {
-      const parsed = parseKey(rawKey);
-      if (!parsed) continue;
-      const bucket = out[parsed.platform] ?? { sessions: 0, activeSessions: 0, lastActivityAt: null };
-      bucket.sessions += 1;
-      const lastAt = Number(conv?.lastIncomingAt) || 0;
-      if (lastAt > 0) {
-        if (now - lastAt <= WEEK_MS) bucket.activeSessions += 1;
-        if (!bucket.lastActivityAt || lastAt > bucket.lastActivityAt) bucket.lastActivityAt = lastAt;
-      }
-      out[parsed.platform] = bucket;
-    }
-    return out;
+  function platformActivity() {
+    return summarizePlatformActivity(socialV2.conversations);
   }
 
   const currentPlatformRegistry = () => platformRegistrySnapshot({

@@ -284,7 +284,7 @@ function buildUserEntries({ profilePlatforms, runtime, config, inbound = {}, act
       },
       // 运行事实：这一侧此刻承载着多少会话、最近一次入站消息是什么时候。
       // 只有用户平台有「会话」这个概念（会话按用户平台组织），Agent 侧恒为 null。
-      facts: factsOf(activity[id]),
+      facts: factsOf(activity[id] ?? { sessions: 0 }),
     });
   }
 
@@ -319,7 +319,7 @@ function buildUserEntries({ profilePlatforms, runtime, config, inbound = {}, act
       configSchema: null,
       config: {},
       assets: { prompt: { active: false, hasDefault: false }, actions: null },
-      facts: factsOf(activity[id]),
+      facts: factsOf(activity[id] ?? { sessions: 0 }),
     });
   }
 

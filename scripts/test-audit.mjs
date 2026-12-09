@@ -313,6 +313,8 @@ const tests = [
   // C1 平台统一注册表：四源合一 + 诊断码（profile_only / inbound_unsupported /
   // active_unregistered / id_conflict / config_invalid）。界面只读这一个端点。
   'test-platform-registry.mjs',
+  // 运行事实：运行时会话表按平台聚合（承载 / 7 天活跃 / 最近入站），不读磁盘档案。
+  'test-platform-activity.mjs',
   // C2 平台配置：只认当前形状（旧形状当场报错，没有迁移层）、写散键按白名单归位、扁平投影。
   'test-platform-config.mjs',
   // C2 启动期激活：platforms.active 必须真的落到运行期，两侧 fail-closed。

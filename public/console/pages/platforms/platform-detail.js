@@ -253,7 +253,6 @@ function diagnosticsSectionHtml(item) {
  */
 function overviewHtml(item) {
   return [
-    stateSectionHtml(item),
     detailSectionHtml({
       title: '运行事实',
       note: item.side === 'user'
@@ -261,6 +260,7 @@ function overviewHtml(item) {
         : '执行体模块来自 <code>tools.yml</code>；能力条目由执行体自证。',
       body: factsCardsHtml(item),
     }),
+    stateSectionHtml(item),
     diagnosticsSectionHtml(item),
   ].join('');
 }

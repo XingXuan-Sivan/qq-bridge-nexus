@@ -647,12 +647,12 @@ try {
     assert.equal(await page.locator('[data-platform-tab="overview"].is-active').count(), 1, '默认落在概览');
     assert.equal(await page.locator('[data-platform-tab="advanced"]').count(), 0, '不再有「高级」标签');
 
-    // 概览：整页一张大卡（页头与标签条也在卡里），卡内按「运行状态 / 运行事实」两段排。
+    // 概览：整页一张大卡（页头与标签条也在卡里），卡内按「运行事实 / 运行状态」两段排。
     assert.equal(await page.locator('[data-platform-view="detail"] .detail-panel').count(), 1, '整页是一张大卡');
     assert.equal(await page.locator('[data-platform-view="detail"] .detail-panel > .detail-head').count(), 1, '页头就在这张卡里，卡外不留裸露底色');
     assert.equal(await page.locator('[data-platform-view="detail"] .detail-panel > .tabs').count(), 1, '标签条也在卡里');
     assert.deepEqual((await page.$$eval('[data-platform-panel-body] .detail-section-head h2', (nodes) => nodes.map((node) => node.textContent.trim()))).slice(0, 2),
-      ['运行状态', '运行事实'], '概览按两段排，不再一段一张卡');
+      ['运行事实', '运行状态'], '运行事实在前，运行状态在后');
     // 运行事实是这一侧此刻在扛什么：承载会话 / 最近活动 / 平台工具。磁盘上「有没有 mechanics.md」
     // 与「行为按不按平台配置」都不再单独占卡 —— 前者只有用户平台成立，后者是标签页名字的复述。
     const factCards = await page.$$eval('[data-platform-panel-body] .detail-panel-card--metric', (nodes) => nodes.map((node) => ({

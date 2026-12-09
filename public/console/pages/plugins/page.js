@@ -35,6 +35,10 @@ const FILTER_LABELS = { active: '启用', disabled: '停用', updated: '有更�
 let marketEntry = null;
 // 插件 id → 市场里的新版本号：只有从市场装过、且源里有更新时才有条目。
 let pluginUpdates = new Map();
+// 更新信息只是角标：失败或过期都不该挡住已安装列表，五分钟内复用上一次结果。
+let pluginUpdatesAt = 0;
+let pluginUpdatesFlight = null;
+const PLUGIN_UPDATES_TTL_MS = 5 * 60 * 1000;
 let pluginsTabs = null;
 
 // 卡片外壳统一由 card 组件生成（page.html 只留 #pluginsHost 宿主）。
@@ -190,18 +194,28 @@ function pluginCardHtml(plugin) {
   });
 }
 
-/** 更新信息随清单一起取：市场索引里有的插件才可能有新版本，与安装来源无关。 */
-async function loadUpdates(plugins) {
-  pluginUpdates = new Map();
+/** 更新信息随清单一起取，但只做角标：失败不挡列表，成功一次缓存五分钟。 */
+async function loadUpdates(plugins, { force = false } = {}) {
   if (!plugins.length) return;
-  try {
-    const listing = await api('/api/plugins/market');
-    for (const item of listing?.entries ?? []) {
-      if (item.updateAvailable && item.version) pluginUpdates.set(item.name, item.version);
+  if (!force && pluginUpdatesAt && Date.now() - pluginUpdatesAt < PLUGIN_UPDATES_TTL_MS) return;
+  if (pluginUpdatesFlight) return pluginUpdatesFlight;
+  pluginUpdatesFlight = (async () => {
+    try {
+      const listing = await api('/api/plugins/market');
+      const next = new Map();
+      for (const item of listing?.entries ?? []) {
+        if (item.updateAvailable && item.version) next.set(item.name, item.version);
+      }
+      pluginUpdates = next;
+      pluginUpdatesAt = Date.now();
+    } catch {
+      // 没有配置索引源或索引暂时不可达：卡片照常显示当前版本，下次刷新再补。
+      pluginUpdatesAt = Date.now();
+    } finally {
+      pluginUpdatesFlight = null;
     }
-  } catch {
-    // 没有配置索引源时本来就没有更新信息：卡片照常显示当前版本。
-  }
+  })();
+  await pluginUpdatesFlight;
 }
 
 /** 一条插件是否过当前筛选：状态筛选与搜索词是「与」的关系。 */
@@ -242,8 +256,11 @@ async function refreshPlugins() {
     const plugins = Array.isArray(data?.plugins) ? data.plugins : [];
     meta.textContent = `共 ${plugins.length} 个插件`;
     loadedPlugins = plugins;
-    await loadUpdates(plugins);
+    // 先画已安装列表：市场索引慢或不可达时，用户仍然能立刻看到插件。
     renderList();
+    void loadUpdates(plugins).then(() => {
+      if (loadedPlugins === plugins) renderList();
+    });
   } catch (error) {
     meta.textContent = '';
     loadedPlugins = [];

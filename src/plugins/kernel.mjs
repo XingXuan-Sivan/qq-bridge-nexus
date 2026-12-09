@@ -1288,6 +1288,12 @@ export async function createPluginKernel({ rootDir, builtinRoot = null, stateDir
     return latest > 0 ? new Date(latest).toISOString() : null;
   }
 
+  /** 只读注册表摘要：市场列表只需要版本与启停，不读审计尾部。 */
+  function summary(id) {
+    const entry = entryById.get(String(id ?? ''));
+    return entry ? summarize(entry) : null;
+  }
+
   /** 单插件详情：manifest、权限、钩子、计数、审计尾部。 */
   function detail(id) {
     const entry = entryById.get(id);
@@ -1515,6 +1521,7 @@ export async function createPluginKernel({ rootDir, builtinRoot = null, stateDir
     validateTaskType,
     runTaskType,
     status,
+    summary,
     detail,
     readDetail,
     readAsset,

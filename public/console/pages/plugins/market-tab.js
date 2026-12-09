@@ -298,7 +298,7 @@ function renderList() {
       : `匹配 ${list.length} / ${entries.length} 个插件`;
   }
   const stale = info?.stale
-    ? alertHtml({ id: 'pluginMarketStale', type: 'warn', boxed: true, title: '源暂时不可达', description: '下面显示的是上一次缓存的索引。' })
+    ? alertHtml({ id: 'pluginMarketStale', type: 'info', boxed: true, title: '正在后台更新索引', description: '下面先显示上一次缓存的索引；更新完成后刷新即可看到最新结果。' })
     : '';
   const listHtml = pageItems.length
     ? `<div class="tile-list">${pageItems.map(entryCardHtml).join('')}</div>`

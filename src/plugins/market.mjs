@@ -2,7 +2,7 @@
 //
 // 市场没有服务端：索引是一份静态 JSON，格式是公开契约（§2），任何按它写对的 HTTPS JSON 都是一个源。
 // 本模块只做四件事：
-//   1. 按配置里的源取索引，校验后缓存（内存 10 分钟 + 磁盘兜底）；
+//   1. 按配置里的源取索引，校验后缓存（内存 10 分钟；磁盘缓存过期时先给旧数据再后台刷新）；
 //   2. 把条目整理成控制台直接可用的形状（列表剔除 readme、附已安装版本）；
 //   3. 把「链接安装」的四种写法归一成一个下载地址；
 //   4. 用内核的安装入口落盘，校验、替换、回滚与审计都复用内核，这里不另写一套。
@@ -14,8 +14,11 @@ import { VERSION_RE, compareVersion, parseRange, satisfiesRange } from './versio
 
 const INDEX_MAX_BYTES = 1024 * 1024;
 const DOWNLOAD_MAX_BYTES = 5 * 1024 * 1024;
-const FETCH_TIMEOUT_MS = 60 * 1000;
+const FETCH_TIMEOUT_MS = 10 * 1000;
+const DOWNLOAD_TIMEOUT_MS = 60 * 1000;
 const MEMORY_TTL_MS = 10 * 60 * 1000;
+// 后台刷新失败后别把旧索引钉满十分钟：一分钟后再试，期间继续先给旧数据。
+const STALE_RETRY_MS = 60 * 1000;
 const MAX_ENTRIES = 2000;
 const MAX_TAGS = 8;
 const MAX_PLATFORMS = 8;
@@ -31,6 +34,7 @@ export const MARKET_LIMITS = Object.freeze({
   indexMaxBytes: INDEX_MAX_BYTES,
   downloadMaxBytes: DOWNLOAD_MAX_BYTES,
   fetchTimeoutMs: FETCH_TIMEOUT_MS,
+  downloadTimeoutMs: DOWNLOAD_TIMEOUT_MS,
   memoryTtlMs: MEMORY_TTL_MS,
   maxEntries: MAX_ENTRIES,
 });
@@ -240,7 +244,9 @@ function indexCacheFile(stateDir, url) {
 function readDiskCache(stateDir, url) {
   try {
     const raw = JSON.parse(fs.readFileSync(indexCacheFile(stateDir, url), 'utf8'));
-    return isPlainObject(raw?.index) ? raw.index : null;
+    if (!isPlainObject(raw?.index)) return null;
+    const fetchedAt = Date.parse(raw.fetchedAt);
+    return { index: raw.index, fetchedAt: Number.isFinite(fetchedAt) ? fetchedAt : 0 };
   } catch {
     return null;
   }
@@ -281,6 +287,7 @@ export function createMarket({
   log = () => {},
 }) {
   const memory = new Map();
+  const flights = new Map();
 
   function marketConfig() {
     const config = getConfig?.() ?? {};
@@ -300,13 +307,13 @@ export function createMarket({
     return found;
   }
 
-  async function fetchText(url, accept) {
+  async function fetchText(url, accept, timeoutMs = FETCH_TIMEOUT_MS) {
     if (typeof fetch !== 'function') throw marketError('source-unreachable', '当前环境没有 fetch', 502);
     let response;
     try {
       response = await fetch(url, {
         redirect: 'follow',
-        signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
+        signal: AbortSignal.timeout(timeoutMs),
         headers: { accept },
       });
     } catch (error) {
@@ -317,28 +324,66 @@ export function createMarket({
     return response;
   }
 
+  async function fetchIndex(url) {
+    const response = await fetchText(url, 'application/json');
+    const body = await response.text();
+    if (Buffer.byteLength(body, 'utf8') > INDEX_MAX_BYTES) {
+      throw marketError('too-large', `索引超过 ${Math.round(INDEX_MAX_BYTES / 1024)}KB`, 422);
+    }
+    const index = parseIndex(body, { source: url });
+    memory.set(url, { at: Date.now(), index, stale: false });
+    writeDiskCache(stateDir, url, index);
+    return index;
+  }
+
+  /** 同一个源同时只允许一次网络刷新：冷启动、并发请求和后台刷新共用这一次结果。 */
+  function refreshInBackground(url) {
+    if (flights.has(url)) return;
+    const flight = fetchIndex(url)
+      .catch((error) => log(`[plugins] 后台刷新索引失败：${url}：${error?.message ?? error}`))
+      .finally(() => flights.delete(url));
+    flights.set(url, flight);
+  }
+
   async function loadIndex(url, { refresh = false } = {}) {
     const cached = memory.get(url);
     if (!refresh && cached && Date.now() - cached.at < MEMORY_TTL_MS) {
-      return { index: cached.index, stale: false };
+      return { index: cached.index, stale: cached.stale === true };
+    }
+    // 进程重启后磁盘缓存可能还很新：直接当内存缓存用，不再先打一次网络。
+    if (!refresh) {
+      const disk = readDiskCache(stateDir, url);
+      if (disk) {
+        const fresh = disk.fetchedAt > 0 && Date.now() - disk.fetchedAt < MEMORY_TTL_MS;
+        memory.set(url, {
+          at: fresh ? disk.fetchedAt : Date.now() - MEMORY_TTL_MS + STALE_RETRY_MS,
+          index: disk.index,
+          stale: !fresh,
+        });
+        if (fresh) return { index: disk.index, stale: false };
+        // 过期缓存先给人看，网络在后台补；补到了下一次读取就是新的。
+        refreshInBackground(url);
+        return { index: disk.index, stale: true };
+      }
     }
     try {
-      const response = await fetchText(url, 'application/json');
-      const body = await response.text();
-      if (Buffer.byteLength(body, 'utf8') > INDEX_MAX_BYTES) {
-        throw marketError('too-large', `索引超过 ${Math.round(INDEX_MAX_BYTES / 1024)}KB`, 422);
+      let flight = flights.get(url);
+      if (!flight) {
+        flight = fetchIndex(url).finally(() => flights.delete(url));
+        flights.set(url, flight);
       }
-      const index = parseIndex(body, { source: url });
-      memory.set(url, { at: Date.now(), index });
-      writeDiskCache(stateDir, url, index);
-      return { index, stale: false };
+      return { index: await flight, stale: false };
     } catch (error) {
       if (error?.code === 'invalid-index' || error?.code === 'too-large') throw error;
       const disk = readDiskCache(stateDir, url);
       if (disk) {
         log(`[plugins] 索引源不可达，使用磁盘缓存：${url}`);
-        memory.set(url, { at: Date.now(), index: disk });
-        return { index: disk, stale: true };
+        memory.set(url, {
+          at: Date.now() - MEMORY_TTL_MS + STALE_RETRY_MS,
+          index: disk.index,
+          stale: true,
+        });
+        return { index: disk.index, stale: true };
       }
       throw error?.code ? error : marketError('source-unreachable', `索引源不可达：${error?.message ?? error}`, 502);
     }
@@ -348,7 +393,7 @@ export function createMarket({
     if (!isAllowedUrl(url)) throw marketError('download-failed', '下载地址必须是 https', 400);
     let response;
     try {
-      response = await fetchText(url, 'application/zip,application/octet-stream');
+      response = await fetchText(url, 'application/zip,application/octet-stream', DOWNLOAD_TIMEOUT_MS);
     } catch (error) {
       throw marketError('download-failed', error?.message ?? '下载失败', 502);
     }

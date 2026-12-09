@@ -2677,8 +2677,8 @@ let mediaSweepTimer = null;
       coreVersion: BRIDGE_VERSION,
       fetch: globalThis.fetch,
       installedOf: (id) => {
-        const detail = plugins?.detail(id);
-        return detail ? { version: detail.version ?? null, enabled: detail.enabled !== false } : null;
+        const item = plugins?.summary?.(id) ?? plugins?.detail?.(id);
+        return item ? { version: item.version ?? null, enabled: item.enabled !== false } : null;
       },
       originOf: (id) => plugins?.origin(id) ?? null,
       install: (options) => plugins.install(options),

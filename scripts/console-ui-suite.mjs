@@ -382,6 +382,25 @@ try {
     );
   });
 
+  await test('Plugin list renders before the slow market index returns', async () => {
+    let release;
+    const gate = new Promise((resolve) => { release = resolve; });
+    const marketRoute = '**/api/plugins/market*';
+    await page.route(marketRoute, async (route) => {
+      await gate;
+      try { await route.continue(); } catch { /* 用例结束时路由可能已被撤销 */ }
+    });
+    try {
+      const started = Date.now();
+      await navigate('plugins');
+      await page.waitForSelector('#pluginsList [data-tile-id="demo-plugin"]', { timeout: 1500 });
+      assert.ok(Date.now() - started < 1500, '市场索引被拖住时插件列表仍要先出现');
+    } finally {
+      release();
+      await page.unroute(marketRoute);
+    }
+  });
+
   await test('Plugin detail renders its configSchema form and posts a draft test', async () => {
     await navigate('plugins');
     await page.waitForSelector('#pluginsList [data-tile-id="demo-plugin"]');

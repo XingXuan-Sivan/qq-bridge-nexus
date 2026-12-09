@@ -12,7 +12,6 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-
 import { createMarket, parseIndex, resolveDownloadUrl } from '../src/plugins/market.mjs';
 import { compareVersion } from '../src/plugins/version.mjs';
 
@@ -75,6 +74,15 @@ function makeMarket({ stateDir, body, fetch, coreVersion, installedOf, originOf,
     log: () => {},
   });
   return { market, calls, installs, stateDir };
+}
+
+/** 把磁盘缓存改成很旧：用来测过期后先返回旧数据、再后台刷新。 */
+function ageDiskCache(stateDir, fetchedAt = '2020-01-01T00:00:00.000Z') {
+  const dir = path.join(stateDir, 'plugins', 'market');
+  const file = path.join(dir, fs.readdirSync(dir).find((name) => name.endsWith('.json')));
+  const raw = JSON.parse(fs.readFileSync(file, 'utf8'));
+  raw.fetchedAt = fetchedAt;
+  fs.writeFileSync(file, `${JSON.stringify(raw, null, 2)}\n`);
 }
 
 test('索引解析（M1）：条目按名排序，readme 保留给详情', () => {
@@ -177,6 +185,7 @@ test('列表（M6）：源不可达时回退磁盘缓存并标 stale', async () 
   const stateDir = fs.mkdtempSync(path.join(os.tmpdir(), 'market-'));
   const online = makeMarket({ stateDir, body: indexBody([entry('alpha')]) });
   await online.market.list({});
+  ageDiskCache(stateDir);
 
   const offline = createMarket({
     stateDir,
@@ -306,4 +315,85 @@ test('更新检查（M10）：没有 origin 的手工插件按 id 在已配置�
     remote: SOURCE,
     market: 'alpha',
   });
+});
+
+test('列表（M11）：磁盘缓存还新时进程重启不先打网络', async () => {
+  const stateDir = fs.mkdtempSync(path.join(os.tmpdir(), 'market-'));
+  await makeMarket({ stateDir }).market.list({});
+
+  let calls = 0;
+  const restarted = createMarket({
+    stateDir,
+    getConfig: () => ({ market: { indexes: [{ url: SOURCE, title: '示例源' }], tools: { search: true, install: false } } }),
+    coreVersion: '0.5.0',
+    fetch: async () => { calls += 1; throw new Error('不该走网络'); },
+    installedOf: () => null,
+    originOf: () => null,
+    install: async () => ({ ok: true }),
+    uninstall: async () => ({ ok: true }),
+    log: () => {},
+  });
+  const data = await restarted.list({});
+  assert.equal(calls, 0, '磁盘缓存未过期时直接返回');
+  assert.equal(data.stale, false);
+  assert.equal(data.total, 2);
+});
+
+test('列表（M12）：并发冷启动共用同一次索引请求', async () => {
+  const stateDir = fs.mkdtempSync(path.join(os.tmpdir(), 'market-'));
+  const calls = [];
+  const body = indexBody([entry('alpha')]);
+  const market = createMarket({
+    stateDir,
+    getConfig: () => ({ market: { indexes: [{ url: SOURCE, title: '示例源' }], tools: { search: true, install: false } } }),
+    coreVersion: '0.5.0',
+    fetch: async (url) => {
+      calls.push(url);
+      await new Promise((resolve) => setTimeout(resolve, 30));
+      return { ok: true, url, status: 200, text: async () => body };
+    },
+    installedOf: () => null,
+    originOf: () => null,
+    install: async () => ({ ok: true }),
+    uninstall: async () => ({ ok: true }),
+    log: () => {},
+  });
+  const [left, right] = await Promise.all([market.list({}), market.list({})]);
+  assert.equal(calls.length, 1, '并发请求只发一次索引');
+  assert.equal(left.total, 1);
+  assert.equal(right.total, 1);
+});
+
+test('列表（M13）：磁盘缓存过期时先返回旧数据，后台刷新后下一次拿到新索引', async () => {
+  const stateDir = fs.mkdtempSync(path.join(os.tmpdir(), 'market-'));
+  await makeMarket({ stateDir, body: indexBody([entry('alpha')]) }).market.list({});
+  ageDiskCache(stateDir);
+
+  const freshBody = indexBody([entry('alpha'), entry('beta')]);
+  let calls = 0;
+  const market = createMarket({
+    stateDir,
+    getConfig: () => ({ market: { indexes: [{ url: SOURCE, title: '示例源' }], tools: { search: true, install: false } } }),
+    coreVersion: '0.5.0',
+    fetch: async (url) => {
+      calls += 1;
+      await new Promise((resolve) => setTimeout(resolve, 80));
+      return { ok: true, url, status: 200, text: async () => freshBody };
+    },
+    installedOf: () => null,
+    originOf: () => null,
+    install: async () => ({ ok: true }),
+    uninstall: async () => ({ ok: true }),
+    log: () => {},
+  });
+  const stale = await market.list({});
+  assert.equal(stale.stale, true, '过期缓存先返回');
+  assert.equal(stale.total, 1, '旧索引只有一条');
+  const stillStale = await market.list({});
+  assert.equal(stillStale.stale, true, '后台没补完之前一直标记为 stale');
+  await new Promise((resolve) => setTimeout(resolve, 200));
+  const updated = await market.list({});
+  assert.equal(updated.stale, false);
+  assert.equal(updated.total, 2, '后台刷新写回内存后拿到新索引');
+  assert.equal(calls, 1, '过期后的追问不重复发起网络请求');
 });

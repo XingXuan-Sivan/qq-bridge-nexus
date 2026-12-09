@@ -116,6 +116,7 @@ GET /api/plugins/market?source=<url>&refresh=1
 
 - `source` 省略时用生效源 `plugins.market.active`，生效源不在清单里时退回第一条；不在配置里的 `source` 判 `invalid-source`（400）。
 - `refresh=1` 跳过缓存直接重抓，失败时回退到磁盘缓存并令 `stale:true`。
+- 内存缓存过期但磁盘有缓存时，先返回磁盘索引并令 `stale:true`，后台异步刷新；刷新完成后下一次请求拿到新索引。索引网络超时 10s，安装包下载仍为 60s。
 - 返回该源的**全部**条目，不做筛选与分页——索引本身受 2000 条上限约束，一次取回后由控制台做搜索、分类、排序、分页，交互才不依赖每次请求。
 - 每条附带 `installed`（已安装为 `{version, status}`，未安装为 `null`）与 `updateAvailable`（布尔，由后端比较版本得出）。列表不返回 `readme`。
 
@@ -209,7 +210,7 @@ POST /api/plugins/:id/update → { ok, id, from, to }
 ## 9. 安全
 
 - 只请求配置里的源与条目里的 `download`；不跟随重定向到非 `https` 目标。
-- 索引缓存 `state/plugins/market/<sha1(url)>.json`，内存 10 分钟后过期，磁盘缓存无期限但只在网络失败时使用；同一 URL 的并发请求合并成一次。
+- 索引缓存 `state/plugins/market/<sha1(url)>.json`：内存 10 分钟；进程重启后磁盘缓存未过期也直接使用；磁盘缓存过期时先返回旧索引、后台刷新（stale-while-revalidate），网络失败才整份回退磁盘。同一 URL 的并发请求合并成一次。
 - 下载先落临时文件、校验通过才解包；解包拒绝绝对路径、`..`、符号链接与超过 500 个文件（与 zip 安装同一道上限）。
 - 控制台渲染 `readme` 走 `components/markdown`，不允许 HTML 直出。
 

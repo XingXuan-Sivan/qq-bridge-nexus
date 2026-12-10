@@ -112,21 +112,33 @@ export function foldedHistoryNotice({ count, shown, snapshot, since, lines, rest
   );
 }
 
+/**
+ * 时间感：现在几点、最新一条多久以前、该怎么接。
+ * 没有这条信息，模型会把十分钟前的旧账当成正在发生的对话来接。
+ */
+export function snapshotTimeSense({ clock, ago, hint }) {
+  return fill(
+    'core.snapshot.time',
+    '时间感：现在 {{clock}}，最新一条消息是 {{ago}} 前。{{hint}}',
+    { clock, ago, hint }
+  );
+}
+
 /** 快照正文没内联、只报条数与水位时的那段话；since 是读取起点。 */
-export function snapshotUnreadNotice(folded, { unreadCount, snapshot, since, tail }) {
+export function snapshotUnreadNotice(folded, { unreadCount, snapshot, since, tail, time = '' }) {
   return `${folded}${fill(
     'core.snapshot.unread',
-    '未读 {{unread}} 条本次未内联；partial=true 时用 {{snapshot}}(since={{since}}) 读取。{{tail}}',
-    { unread: unreadCount, snapshot, since, tail }
+    '{{time}}\n未读 {{unread}} 条本次未内联；partial=true 时用 {{snapshot}}(since={{since}}) 读取。{{tail}}',
+    { time, unread: unreadCount, snapshot, since, tail }
   )}`;
 }
 
 /** 快照带正文时的那段话；payload 是序列化后的消息对象。 */
-export function snapshotNotice(folded, { brief, payload, snapshot, tail }) {
+export function snapshotNotice(folded, { brief, payload, snapshot, tail, time = '' }) {
   return `${folded}${fill(
     'core.snapshot',
-    '{{brief}}\n{{payload}}\n以上消息已提供，无需重复查询；partial=true 时用 {{snapshot}}(since=readThroughSeq) 继续读取。先处理当前消息。{{tail}}',
-    { brief, payload, snapshot, tail }
+    '{{brief}}\n{{time}}\n{{payload}}\n以上消息已提供，无需重复查询；partial=true 时用 {{snapshot}}(since=readThroughSeq) 继续读取。先处理当前消息；收尾只确认你处理到的 readThroughSeq，没处理完的留到下一轮。{{tail}}',
+    { brief, time, payload, snapshot, tail }
   )}`;
 }
 

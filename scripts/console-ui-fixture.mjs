@@ -801,7 +801,7 @@ export function makeFixtureState() {
     platformScheduling: {
       qq: { preset: 'social-v2', config: structuredClone(SCHEDULING_PRESET_VALUES['social-v2']) },
     },
-    inject: { wakeMessageLimit: 12, wakeRecentLimit: 4, wakeMaxChars: 6000, inlineWakeMessages: true },
+    inject: { wakeMessageLimit: 12, wakeRecentLimit: 4, wakeMaxChars: 6000, unreadLimit: 30, staleChatMinutes: 10, staleSilentMinutes: 120, inlineWakeMessages: true },
   media: {
     defaults: { strategy: 'auto', budget: { maxItems: 3, maxBytes: 8000000, maxPixels: 4000000 } },
     kinds: { image: { strategy: 'auto' }, video: { strategy: 'hint', maxFrames: 6 }, file: { strategy: 'path' } },

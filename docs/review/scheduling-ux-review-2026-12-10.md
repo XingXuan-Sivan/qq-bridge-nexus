@@ -216,6 +216,36 @@
 
 ---
 
+## 11. 积压消费：窗口滞后与时间感（2026-12-10 补）
+
+### 11.1 现象（真实时间线）
+
+`qq:group:100000006`，2026-12-10 19:32Z 起连续来消息。19:37:30 的 backlog 唤醒给的是 1216–1235（20 条上限，最旧优先），而「我奶奶很会做披萨饼」在 1240（19:37:24 到）；这一轮 19:38:17 就以 `readThroughSeq=1235` 收尾。19:42:30 再次唤醒，19:43:21 才回披萨那句——滞后 6 分钟，此时群里已经在说「妈妈抱抱我」。
+
+### 11.2 与 main 的差异
+
+| 维度 | main（reserved2） | nexus（改造前） |
+|---|---|---|
+| 内联条数 | `wakeMessageLimit` 12，可调 1–100 | 20，可调 0–100 |
+| 窗口取向 | `slice(0, maxUnread)` 最旧优先 + `partial` 续读 | 同左，但没教续读位置 |
+| 时间感 | `newestAgo` + 三档（<10 分钟实时 / <120 分钟降语气 / 超过当旧账不回） | **无** |
+| 续读文案 | `afterSeq=readThroughSeq` 续读 + 收尾只确认处理过的水位 | 「先处理当前消息」，没有水位口径 |
+| 缓冲上限 | `unreadLimit` 30 | 仅配置文件，UI 不可见；`wakeMessageLimit` 上限 100 大于缓冲 |
+
+### 11.3 已落地（P1–P4）
+
+- **P1 时间感**：快照带 `timeSense`——现在几点、最新一条多久以前、按 `staleChatMinutes` / `staleSilentMinutes` 三档给建议；超过沉默档加「旧账」警告。
+- **P2 续读**：`partial` 文案改为「用 act.snapshot(since=readThroughSeq) 续读；先处理当前消息，收尾只确认处理过的 readThroughSeq」。
+- **P3 窗口**：取**最新** `maxUnread` 条；更早的未读折成一行摘要随快照给出，保证水位继续推进。
+- **P4 配置**：「消息注入」新增未读缓冲上限与两档时间感；保存时校验 `wakeMessageLimit ≤ unreadLimit`、`staleSilentMinutes ≥ staleChatMinutes`。
+- `wakeMessageLimit` 默认保持 20（main 为 12）：nexus 没有 in-turn wait 兜底，条数多一点更稳。
+
+### 11.4 验证
+
+`test-message-inject` 3/3（新增两条跨字段校验）、`test-token-economy` 29/29（窗口取向改写的断言）、`test-inbox-snapshot` 5/5、`test-console-ui` 60/60。
+
+---
+
 ## 附录：与代码层文档的对应
 
 | 本文结论 | 代码层条目 |

@@ -10,7 +10,7 @@ import { bridgeHarness } from './audit-bridge-harness.mjs';
 
 const GROUP = 'qq:group:456';
 const CONSOLE = { 'x-console-token': 'fixture-console-token' };
-const DEFAULTS = { wakeMessageLimit: 20, wakeRecentLimit: 4, fullTextMessages: 6, wakeMaxChars: 6000, inlineWakeMessages: true };
+const DEFAULTS = { wakeMessageLimit: 20, wakeRecentLimit: 4, fullTextMessages: 6, wakeMaxChars: 6000, unreadLimit: 30, staleChatMinutes: 10, staleSilentMinutes: 120, inlineWakeMessages: true };
 
 function call(port, pathname, { method = 'GET', headers = {}, body } = {}) {
   return new Promise((resolve, reject) => {
@@ -51,6 +51,12 @@ test('① 消息注入端点：默认值、越界拒绝、保存后立即生效'
       { ...DEFAULTS, fullTextMessages: -1 },
       { ...DEFAULTS, wakeMaxChars: 100 },
       { ...DEFAULTS, wakeMaxChars: 20001 },
+      { ...DEFAULTS, unreadLimit: 0 },
+      { ...DEFAULTS, unreadLimit: 101 },
+      { ...DEFAULTS, staleChatMinutes: 0 },
+      { ...DEFAULTS, staleChatMinutes: 601 },
+      { ...DEFAULTS, staleSilentMinutes: 4 },
+      { ...DEFAULTS, staleSilentMinutes: 2881 },
     ]) {
       const r = await call(port, '/api/config/message-inject', { method: 'POST', body: bad });
       assert.equal(r.status, 400, JSON.stringify(bad));
@@ -58,9 +64,17 @@ test('① 消息注入端点：默认值、越界拒绝、保存后立即生效'
       assert.match(r.json.error, /之间/, r.json.error);
     }
 
+    // 两条跨字段约束：缓冲比内联条数还小取不到；沉默档早于聊天档会让两档规则打架。
+    const tooWide = await call(port, '/api/config/message-inject', { method: 'POST', body: { ...DEFAULTS, wakeMessageLimit: 40, unreadLimit: 30 } });
+    assert.equal(tooWide.status, 400);
+    assert.match(tooWide.json.error, /不能大于 unreadLimit/);
+    const inverted = await call(port, '/api/config/message-inject', { method: 'POST', body: { ...DEFAULTS, staleChatMinutes: 60, staleSilentMinutes: 30 } });
+    assert.equal(inverted.status, 400);
+    assert.match(inverted.json.error, /不能小于 staleChatMinutes/);
+
     const saved = await call(port, '/api/config/message-inject', { method: 'POST', body: { wakeMessageLimit: 0, wakeRecentLimit: 0, wakeMaxChars: 1200, inlineWakeMessages: false } });
     assert.equal(saved.status, 200, saved.body);
-    assert.deepEqual(saved.json.inject, { wakeMessageLimit: 0, wakeRecentLimit: 0, fullTextMessages: 6, wakeMaxChars: 1200, inlineWakeMessages: false }, '没带 fullTextMessages 的旧表单要保留现值');
+    assert.deepEqual(saved.json.inject, { wakeMessageLimit: 0, wakeRecentLimit: 0, fullTextMessages: 6, wakeMaxChars: 1200, unreadLimit: 30, staleChatMinutes: 10, staleSilentMinutes: 120, inlineWakeMessages: false }, '没带新键的旧表单要保留现值');
     assert.deepEqual(h.cfg.socialV2.context.wakeMessageLimit, 0, '本进程配置同步更新');
     assert.equal((await call(port, '/api/config/message-inject')).json.inject.wakeMaxChars, 1200, '再读是保存后的值');
 
@@ -75,14 +89,16 @@ test('② 快照按配置裁剪：0 条只报水位、关掉内联整块不出�
     for (const text of ['一', '二', '三']) h.appendSocialV2Message(GROUP, { id: '1001', name: '阿蓝' }, text, text, false, null);
 
     const full = h.buildWakeSnapshotV2(GROUP);
-    assert.equal(full.messages.length, 3, '默认 12 条足够装下三条未读');
+    assert.equal(full.messages.length, 3, '默认 20 条足够装下三条未读');
     assert.equal(full.unreadCount, 3);
+    assert.match(full.timeSense, /时间感：现在 \d\d:\d\d，最新一条消息是 \d+ 秒 前/, '快照带时间感');
 
     h.cfg.socialV2.context.wakeMessageLimit = 2;
     const capped = h.buildWakeSnapshotV2(GROUP);
-    assert.equal(capped.messages.length, 2);
-    assert.equal(capped.partial, true, '还有没内联的，模型要自己继续读');
-    assert.equal(capped.unreadCount, 3);
+    assert.equal(capped.messages.length, 3, '窗口只取最新两条；更早的一条折成一行摘要，水位才能继续走');
+    assert.equal(capped.messages.at(-1).text, '三', '窗口取最新而不是最旧');
+    assert.equal(capped.partial, false, '给过的都已计入水位');
+    assert.equal(capped.readThroughSeq, 3, '水位推到最新一条');
 
     h.cfg.socialV2.context.wakeMessageLimit = 0;
     const bare = h.buildWakeSnapshotV2(GROUP);

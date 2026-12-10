@@ -552,3 +552,39 @@ main 的四个概率修饰因子（`pendingThoughts×1.4`、30 分钟内说过×
 | `test-scheduler` | 7/7 |
 | `test-scheduling-engine` | 32/32 |
 | `test-heat` / `test-steer` | 11/11、5/5 |
+
+---
+
+## 附录 I · 注入窗口与时间感（2026-12-10 深夜）
+
+### I1 缺陷（三处，均经真实台账确认）
+
+- **窗口取最旧**：`buildWakeSnapshotV2` 用 `slice(0, maxUnread)`，预算不足时 `break` 丢掉的是**最新**几条；控制台 hint 却写「按最近的优先保留」。
+- **没有时间感**：快照不带「最新一条多久以前」，模型把十分钟前的旧账当实时对话接。
+- **续读没有落点**：`partial` 只写「先处理当前消息」，不说续读起点与收尾水位；`unreadLimit` 只在 `config.json`，UI 不可见，且 `wakeMessageLimit` 上限 100 大于缓冲 30。
+
+### I2 改动
+
+| 位置 | 改动 |
+|---|---|
+| `src/bridge.js` `buildWakeSnapshotV2` | 窗口取最新 `maxUnread` 条；更早未读折成一行摘要先给，`readThroughSeq` 因此继续推进 |
+| `src/bridge.js` `wakeTimeSenseV2` | 新增时间感：几点、最新一条多久以前、`staleChatMinutes`/`staleSilentMinutes` 三档提示，超沉默档加「旧账」警告 |
+| `src/runtime/prompt-texts/notices/core.mjs` | 新增 `core.snapshot.time`；`snapshotNotice` 改为 main 口径的续读与水位约定 |
+| `/api/config/message-inject` + `wakeInjectSettings` + `WAKE_INJECT_BOUNDS` | 新增 `unreadLimit` / `staleChatMinutes` / `staleSilentMinutes`；两条跨字段校验 |
+| `public/console/pages/config/inject-section.js` | 新增三个字段；修正 `wakeMaxChars` 与 `wakeMessageLimit` 的说明 |
+
+### I3 语义取舍
+
+- 没有改成「直接丢最旧」：`readThroughSeq` 只推进「真正给过模型」的 seq，直接丢会让水位永远卡住。折成一行摘要是同时保住水位与预算的唯一做法。
+- 预算连摘要都放不下时 `break`，水位停在那里——宁可下一轮再看，也不假装已处理。
+- `wakeMessageLimit` 默认保持 20（main 为 12）：nexus 没有 in-turn wait 兜底。
+
+### I4 验证
+
+| 检查 | 结果 |
+|---|---|
+| `test-message-inject` | 3/3（新增缓冲/时间感越界与两条跨字段校验） |
+| `test-token-economy` | 29/29 |
+| `test-inbox-snapshot` | 5/5 |
+| `test-console-ui` | 60/60 |
+| `verify:repo` / `verify:imports` / `verify:prompt-contract` | 114/0、123 文件 414 导入、通过 |

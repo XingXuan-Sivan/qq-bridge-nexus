@@ -86,7 +86,7 @@ import { createPromptTexts } from './runtime/prompt-texts/registry.mjs';
 import {
   consoleReminder, foldedHistoryNotice, identityLine, initialPromptNotice,
   midTurnInjection, nowLine, participationLine, proactivityLine, roleLine, schedulingMergedNotice,
-  schedulingOverflowNotice, snapshotNotice, snapshotUnreadNotice, statusLine, tokenLine, wakeLine,
+  schedulingOverflowNotice, snapshotNotice, snapshotTimeSense, snapshotUnreadNotice, statusLine, tokenLine, wakeLine,
 } from './runtime/prompt-texts/notices/core.mjs';
 import { createPromptBudgetLog, PROMPT_TOTAL_WARN_CHARS } from './prompt-budget.mjs';
 import { PLATFORMS_ROOT, AGENT_PLATFORMS_ROOT } from './profiles/paths.mjs';
@@ -2161,6 +2161,11 @@ const WAKE_INJECT_BOUNDS = {
   // 最后几条给全文：0 表示全部只给摘要（旧行为），上限不超过窗口本身。
   fullTextMessages: [0, 20],
   wakeMaxChars: [500, 20000],
+  // 未读缓冲上限：超过就丢最旧，所以唤醒条数再大也没有意义，保存时按它校验。
+  unreadLimit: [1, 100],
+  // 时间感两档：最新的消息多久以前算「不是实时」、多久以前算「旧账」。
+  staleChatMinutes: [1, 600],
+  staleSilentMinutes: [5, 2880],
 };
 // 入站连接的停止函数（C3：`main()` 里赋值）。放在模块级是因为 `finishExit()` /
 // `shutdownThenExit()` 在 `main()` 外面：退出时要把订阅先摘掉，否则插件收尾期间
@@ -8804,14 +8809,26 @@ function pluginSessionKey(entry) {
           let inject;
           try {
             const current = wakeInjectSettings();
+            // 老控制台提交时不带新键：保持现值，而不是回退默认。
+            const optional = (name) => (body[name] === undefined ? current[name] : readInt(name));
             inject = {
               wakeMessageLimit: readInt('wakeMessageLimit'),
               wakeRecentLimit: readInt('wakeRecentLimit'),
               wakeMaxChars: readInt('wakeMaxChars'),
-              // 新字段：老控制台提交时不带这个键，保持现值而不是回退默认。
-              fullTextMessages: body.fullTextMessages === undefined ? current.fullTextMessages : readInt('fullTextMessages'),
+              fullTextMessages: optional('fullTextMessages'),
+              unreadLimit: optional('unreadLimit'),
+              staleChatMinutes: optional('staleChatMinutes'),
+              staleSilentMinutes: optional('staleSilentMinutes'),
               inlineWakeMessages: body.inlineWakeMessages !== false,
             };
+            // 两档时间感必须有序：沉默档早于聊天档，两档规则会互相打架。
+            if (inject.staleSilentMinutes < inject.staleChatMinutes) {
+              throw new Error('staleSilentMinutes 不能小于 staleChatMinutes');
+            }
+            // 缓冲只有 unreadLimit 条，唤醒条数再大也取不到：保存时就拦住。
+            if (inject.wakeMessageLimit > inject.unreadLimit) {
+              throw new Error(`wakeMessageLimit 不能大于 unreadLimit（${inject.unreadLimit}）`);
+            }
           } catch (error) {
             sendJson({ ok: false, error: error.message }, 400);
             return;
@@ -8821,7 +8838,7 @@ function pluginSessionKey(entry) {
           file.socialV2 = { ...(file.socialV2 ?? {}), context: { ...(file.socialV2?.context ?? {}), ...inject } };
           atomicWriteJson(configFile, file);
           cfg.socialV2 = { ...(cfg.socialV2 ?? {}), context: { ...(cfg.socialV2?.context ?? {}), ...inject } };
-          log(`控制台：消息注入已更新（${inject.wakeMessageLimit} 条 / 全文 ${inject.fullTextMessages} 条 / 近期 ${inject.wakeRecentLimit} / ${inject.wakeMaxChars} 字 / 内联${inject.inlineWakeMessages ? '开' : '关'}）`);
+          log(`控制台：消息注入已更新（${inject.wakeMessageLimit} 条 / 全文 ${inject.fullTextMessages} 条 / 近期 ${inject.wakeRecentLimit} / ${inject.wakeMaxChars} 字 / 缓冲 ${inject.unreadLimit} / 时间感 ${inject.staleChatMinutes}–${inject.staleSilentMinutes} 分 / 内联${inject.inlineWakeMessages ? '开' : '关'}）`);
           sendJson({ ok: true, inject });
           return;
         }
@@ -14890,13 +14907,40 @@ function pluginSessionKey(entry) {
       // 最后 6 条永远给全文：摘要只用在更早的消息上，否则整场都像只听到半句话。
       fullTextMessages: pick('fullTextMessages', 6),
       wakeMaxChars: pick('wakeMaxChars', 6000),
+      unreadLimit: pick('unreadLimit', 30),
+      // 与 main 的 socialV2.wake.staleChatMinutes/staleSilentMinutes 同口径。
+      staleChatMinutes: pick('staleChatMinutes', 10),
+      staleSilentMinutes: pick('staleSilentMinutes', 120),
       inlineWakeMessages: context.inlineWakeMessages !== false,
     };
   }
 
+  /**
+   * 时间感一句话：最新消息多久以前，决定模型用实时语气还是当旧账。
+   * 阈值与 main 的 `socialV2.wake.staleChatMinutes/staleSilentMinutes` 同口径。
+   */
+  function wakeTimeSenseV2(agoMs, settings = {}) {
+    if (!Number.isFinite(agoMs)) return '';
+    const clockDate = new Date();
+    const clock = `${String(clockDate.getHours()).padStart(2, '0')}:${String(clockDate.getMinutes()).padStart(2, '0')}`;
+    const chatMs = Math.max(1, Number(settings.staleChatMinutes) || 10) * 60000;
+    const silentMs = Math.max(chatMs, (Number(settings.staleSilentMinutes) || 120) * 60000);
+    const hint = agoMs < chatMs
+      ? '这串是刚发生的，按实时对话接。'
+      : agoMs < silentMs
+        ? '已经隔了一段时间，别用「刚」这类实时语气，先确认话题还在不在。'
+        : '⚠️ 本次属于「旧账」：不要用秒回语气，也不要把别人的旧话题当现在的事接；拿不准就只回一句，或者直接收尾。';
+    return snapshotTimeSense({ clock, ago: agoText(agoMs), hint });
+  }
+
+  function agoText(ms) {
+    if (ms < 60000) return `${Math.max(1, Math.round(ms / 1000))} 秒`;
+    if (ms < 3600000) return `${Math.round(ms / 60000)} 分钟`;
+    return `${(ms / 3600000).toFixed(1)} 小时`;
+  }
+
   // 一行摘要：只留「谁、说了什么开头」，其余交给 snapshot(since=…) 现取。
-  const SNAPSHOT_BRIEF_CHARS = 60;
-  function briefModelMessage(msg) {
+  const SNAPSHOT_BRIEF_CHARS = 60;  function briefModelMessage(msg) {
     const compact = compactModelMessage(msg);
     const clip = (text) => {
       const value = String(text ?? '');
@@ -14968,6 +15012,10 @@ function pluginSessionKey(entry) {
     // 详略不再由档位一刀切：无论环境还是直接唤醒，**最后几条都给全文**，
     // 更早的才用一行摘要。档位只决定「给几条全文」（直接唤醒全给）。
     const fullText = bounded('fullTextMessages', settings.fullTextMessages);
+    // 时间感：最新一条多久以前。模型据此决定用实时语气还是当旧账处理。
+    const newest = st.unread[st.unread.length - 1] ?? (st.recentMessages?.length ? st.recentMessages[st.recentMessages.length - 1] : null);
+    const newestAt = Number(newest?.time);
+    const timeSense = wakeTimeSenseV2(Number.isFinite(newestAt) && newestAt > 0 ? Date.now() - newestAt : null, settings);
     if (maxUnread === 0) return {
       messages: [],
       recent: [],
@@ -14976,8 +15024,10 @@ function pluginSessionKey(entry) {
       readThroughSeq: readThroughSeqV2(st),
       partial: st.unread.length > 0,
       brief: false,
+      timeSense,
+      newestAt: Number.isFinite(newestAt) ? newestAt : null,
     };
-    const packet = { messages: [], recent: [], unreadCount: st.unread.length, includedUnreadCount: 0, readThroughSeq: readThroughSeqV2(st), partial: st.unread.length > 0, brief: false };
+    const packet = { messages: [], recent: [], unreadCount: st.unread.length, includedUnreadCount: 0, readThroughSeq: readThroughSeqV2(st), partial: st.unread.length > 0, brief: false, timeSense, newestAt: Number.isFinite(newestAt) ? newestAt : null };
     const tryAdd = (field, msg, brief) => {
       const previousThrough = packet.readThroughSeq;
       packet[field].push(brief ? briefModelMessage(msg) : compactModelMessage(msg));
@@ -14993,8 +15043,13 @@ function pluginSessionKey(entry) {
       return false;
     };
     // 快照开关在函数入口已经判过：能走到这里就说明可以注入。
-    // 先给最早未读（预算截断必须让位给没看过的消息），再补最近历史。
-    const window = st.unread.slice(0, maxUnread);
+    // 窗口取**最新**的 maxUnread 条：模型最该看见的是刚到的消息，而不是草稿箱里最旧的一叠。
+    // 更早的未读不能直接丢——readThroughSeq 只推进「真正给过模型」的 seq，
+    // 所以它们折成一行摘要先给：既不占全文预算，又能让水位继续往前走。
+    const windowStart = Math.max(0, st.unread.length - maxUnread);
+    const window = st.unread.slice(windowStart);
+    const skipped = st.unread.slice(0, windowStart);
+    for (const msg of skipped) if (!tryAdd('messages', msg, true)) break;
     const fullFrom = tier === 'direct' ? 0 : Math.max(0, window.length - fullText);
     for (let i = 0; i < window.length; i += 1) {
       // 末尾 `fullText` 条给全文（`fullFrom` 之后的都是），更早的只给一行。
@@ -15180,12 +15235,12 @@ function pluginSessionKey(entry) {
       : '';
     // 只报条数与水位：正文内联被关掉时，模型按需自己取。
     if (snapshot.messages.length === 0 && (snapshot.recent?.length ?? 0) === 0) {
-      return snapshotUnreadNotice(folded, { unreadCount: snapshot.unreadCount, snapshot: snapshotName, since: snapshot.readThroughSeq, tail: readTail });
+      return snapshotUnreadNotice(folded, { unreadCount: snapshot.unreadCount, snapshot: snapshotName, since: snapshot.readThroughSeq, tail: readTail, time: snapshot.timeSense });
     }
     // 更早的消息只给一行：说清「这部分是摘要」，并给出取全文的入口。
     const briefHint = snapshot.brief ? `较早的消息只给开头一行，最近几条是全文；要完整内容用 ${snapshotName}(since=${snapshot.readThroughSeq}) 读。` : '';
     const payload = JSON.stringify({ messages: snapshot.messages, recent: snapshot.recent, unreadCount: snapshot.unreadCount, includedUnreadCount: snapshot.includedUnreadCount, readThroughSeq: snapshot.readThroughSeq, partial: snapshot.partial });
-    return snapshotNotice(folded, { brief: briefHint, payload, snapshot: snapshotName, tail: readTail });
+    return snapshotNotice(folded, { brief: briefHint, payload, snapshot: snapshotName, tail: readTail, time: snapshot.timeSense });
   }
 
   /**

@@ -208,17 +208,22 @@ await test('closing honors the inbox capability: without it the cursor is never 
   assert.deepEqual(seqs(st.unread), []);
 });
 
-await test('building a budgeted snapshot preserves whole oldest messages without granting a receipt', async ({ h, st, request, append }) => {
+await test('budgeted snapshot takes the newest window and folds the rest into one-line summaries', async ({ h, st, request, append }) => {
   h.cfg.socialV2.context.wakeMessageLimit = 2;
   h.cfg.socialV2.context.wakeRecentLimit = 0;
   append('first'); append('second'); append('third');
   const snapshot = h.buildWakeSnapshotV2(KEY);
-  assert.deepEqual(seqs(snapshot.messages), [1, 2]);
-  assert.equal(snapshot.includedUnreadCount, 2);
+  // 窗口取最新两条（second/third 给全文），更早的 first 折成一行摘要：
+  // 它仍然算「给过模型」，所以水位能继续推进，不会永远停在 1。
+  assert.deepEqual(seqs(snapshot.messages), [1, 2, 3]);
+  assert.equal(snapshot.messages[0].text.startsWith('first'), true);
+  assert.equal(snapshot.messages[2].text, 'third');
+  assert.equal(snapshot.includedUnreadCount, 3);
   assert.equal(snapshot.unreadCount, 3);
-  assert.equal(snapshot.partial, true);
-  assert.equal(snapshot.readThroughSeq, 2);
+  assert.equal(snapshot.partial, false);
+  assert.equal(snapshot.readThroughSeq, 3);
   assert.ok(JSON.stringify(snapshot).length <= h.cfg.socialV2.context.wakeMaxChars);
+  // 水位虽然到了 3，收尾仍只能确认「给过并处理过」的部分：给过 2 但没处理完时不许拿 3 冒领。
   assert.equal((await request('mark-read', { body: { throughSeq: 2 } })).status, 400);
   assert.deepEqual(seqs(st.unread), [1, 2, 3]);
 });

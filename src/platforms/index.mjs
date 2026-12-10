@@ -357,7 +357,13 @@ export function readPlatformScheduling({ root, id } = {}) {
     const events = Array.isArray(meta.events)
       ? meta.events.map((item) => String(item ?? '').trim().toLowerCase()).filter(Boolean)
       : [];
-    const canSend = declared.includes('send');
+    // 工具表里标了 `risk: send` 的工具同样算声明了发送能力：两处都没有才按「只能文本直发」降级（R1）。
+    const toolRisks = (() => {
+      const doc = readYaml(toolsFile);
+      const list = Array.isArray(doc?.tools) ? doc.tools : [];
+      return list.map((item) => String(item?.risk ?? '').trim().toLowerCase()).filter(Boolean);
+    })();
+    const canSend = declared.includes('send') || toolRisks.includes('send');
     // 档案里显式写的 preset 优先（config 侧保证），这里只给「没写时」的建议值。
     const result = resolveSchedulingConfig(raw, { preset: canSend ? undefined : 'social-v1', source: `平台「${platformId}」的 scheduling` });
     result.capabilities = declared;

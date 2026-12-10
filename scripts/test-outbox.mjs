@@ -121,13 +121,18 @@ test('失败走 onFailure 回灌，且不影响其它会话', async () => {
   assert.equal(stats.perKey['qq:group:good'].done, 1);
 });
 
-test('分条规划：换行分条、超长按句读切、半句合并（默认关）、条间按字数计时', () => {
-  const policy = { maxMessageChars: 10, gapMs: { min: 100, max: 1100 } };
+test('分条规划：换行分条、超长按句读切、半句合并（默认关）、条间按三种节奏计时', () => {
+  const policy = { maxMessageChars: 10, gapMs: { min: 100, max: 1100 }, longGapProbability: 0 };
   const plan = planOutboundMessages(['第一行\n第二行'], policy, { random: () => 0 });
   assert.deepEqual(plan.items.map((row) => row.text), ['第一行', '第二行']);
   assert.equal(plan.items[0].delayMs, 0);
-  // 上一条 3 个字：100 + 3×10，抖动按 random()=0 不加（抖动只加不减）
-  assert.equal(plan.items[1].delayMs, 130);
+  assert.equal(plan.items[1].delayMs, 0, '随机落在连发那侧就不停顿');
+  // 0.9 落在普通停顿那侧：100 + 1000 × 0.9。
+  const paused = planOutboundMessages(['第一行\n第二行'], policy, { random: () => 0.9 });
+  assert.equal(paused.items[1].delayMs, 1000);
+  // 长间隔：5–10 秒，随机 0 取到下限。
+  const longGap = planOutboundMessages(['第一行\n第二行'], { ...policy, longGapProbability: 1 }, { random: () => 0 });
+  assert.equal(longGap.items[1].delayMs, 5000);
 
   const long = planOutboundMessages(['一'.repeat(25)], policy, { random: () => 0 });
   assert.deepEqual(long.items.map((row) => row.text.length), [10, 10, 5]);

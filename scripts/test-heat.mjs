@@ -2,9 +2,8 @@
 // 纯单元测试，不启动桥接、不读时钟（`now` 显式传入）。
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { heatOf, heatCount, effectivePolicy, bucketTierOf, shouldInjectAmbient, DEFAULT_HEAT, HEAT_TIERS } from '../src/scheduling/heat.mjs';
+import { heatOf, heatCount, effectivePolicy, bucketTierOf, DEFAULT_HEAT, HEAT_TIERS } from '../src/scheduling/heat.mjs';
 import { resolveSchedulingPolicy, DEFAULT_POLICY } from '../src/scheduling/policy.mjs';
-import { planDispatch } from '../src/scheduling/dispatcher.mjs';
 import { takeToken } from '../src/scheduling/pacing.mjs';
 
 const NOW = Date.parse('2026-11-25T14:00:00Z');
@@ -99,41 +98,6 @@ test('每小时上限换算：配 0 表示不限速（容量无限、回填即�
   assert.equal(hot.pacing.ambient.capacity, Infinity);
 });
 
-test('调度吃热度：热档把 ambient 合批窗压到 2 秒，并把档位带回结果', () => {
-  const policy = resolveSchedulingPolicy({});
-  const batch = { firstAt: NOW, prevAt: NOW };
-  const input = {
-    key: 'qq:group:1',
-    now: NOW,
-    state: { busy: false, deferred: null },
-    policy,
-    inbox: { directed: false, pending: 1, batchFrom: 1, batchTo: 1 },
-    batch,
-    heat: { tier: 'hot', count: 6 },
-  };
-  const hot = planDispatch(input);
-  assert.equal(hot.queuedBecause, 'batch');
-  assert.equal(hot.waitMs, 2000, '热档 ambient 安静窗 2 秒');
-  assert.equal(hot.heat.tier, 'hot');
-
-  const warm = planDispatch({ ...input, heat: { tier: 'warm', count: 2 } });
-  assert.equal(warm.waitMs, policy.batching.ambient.quietMs, '温档用默认 4 秒');
-});
-
-test('不传热度时行为与改造前一致', () => {
-  const policy = resolveSchedulingPolicy({});
-  const plan = planDispatch({
-    key: 'qq:group:1',
-    now: NOW,
-    state: { busy: false, deferred: null },
-    policy,
-    inbox: { directed: false, pending: 1, batchFrom: 1, batchTo: 1 },
-    batch: { firstAt: NOW, prevAt: NOW },
-  });
-  assert.equal(plan.waitMs, policy.batching.ambient.quietMs);
-  assert.equal(plan.heat, null);
-});
-
 test('扣哪个桶：clock 里自己找话说的算 ambient，恢复类不算', () => {
   // 只按档位记账会把「自己想说」绕过限流：这些必须落 ambient。
   for (const reason of ['followup', 'idle', 'silenceEnded', 'probe']) {
@@ -164,11 +128,4 @@ test('clock 抢话也会被打空拦截：桶空后不再放行', () => {
   assert.equal(take('followup', 'clock', NOW).allowed, true, '还有 1 个额度时放行');
   assert.equal(take('idle', 'clock', NOW).allowed, false, '额度用完后，clock 抢话同样被挡');
   assert.equal(take('timeout', 'clock', NOW).allowed, true, 'timeout 不扣桶，永远放行');
-});
-test('回合内注入只认热档：冷群不打断', () => {
-  const policy = resolveSchedulingPolicy({});
-  assert.equal(shouldInjectAmbient({ tier: 'hot', count: 8 }, policy), true, '热档注');
-  assert.equal(shouldInjectAmbient({ tier: 'warm', count: 3 }, policy), false, '温档不注');
-  assert.equal(shouldInjectAmbient({ tier: 'idle', count: 0 }, policy), false, '冷档不注');
-  assert.equal(shouldInjectAmbient(null, policy), false, '没有热度信息时不注');
 });

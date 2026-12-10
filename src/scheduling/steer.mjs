@@ -5,9 +5,8 @@
 /**
  * 决定这一枪要不要插进在途回合。
  * @param {object} args
- * @param {object} args.steer     平台调度的 steer 配置 {gapMs, graceMs, maxPerTurn}
+ * @param {object} args.steer     平台调度的 steer 配置 {gapMs, maxPerTurn}
  * @param {object} args.state     调度器维护的会话状态（只用 steerCount / steerAt）
- * @param {object} args.turn      回合信息（openedAt / terminal，可选）
  * @param {string} args.tier      'direct' | 'ambient'
  * @param {string} args.reason    唤醒原因
  * @param {number} args.now       当前毫秒
@@ -25,11 +24,6 @@ export function steerDecision({ steer = {}, state = {}, turn = null, tier, reaso
   const lastAt = Number(state.steerAt) || 0;
   // 已经插过一次才需要看间隔：第一次不受限（steerAt 可能是 0，别把它当成「刚插过」）。
   if (gapMs > 0 && count > 0 && now - lastAt < gapMs) return { ok: false, because: 'gap' };
-
-  // 回合快结束的时候插话没有意义：它会在下一个 step 之前就收尾，消息反而丢了。
-  const graceMs = Math.max(0, Math.trunc(Number(steer.graceMs) || 0));
-  const endsAt = Number(turn?.endsAt) || 0;
-  if (graceMs > 0 && endsAt > 0 && endsAt - now <= graceMs) return { ok: false, because: 'grace' };
 
   return { ok: true, because: 'direct' };
 }

@@ -68,7 +68,6 @@ export const SCHEDULING_SCHEMA = Object.freeze({
   'pacing.replyDelayMs': { type: 'range', min: 0, max: 600000 },
 
   'steer.gapMs': { type: 'ms', min: 0, max: 600000 },
-  'steer.graceMs': { type: 'ms', min: 0, max: 600000 },
   'steer.maxPerTurn': { type: 'count', min: 0, max: 20 },
 
 
@@ -83,7 +82,7 @@ export const SCHEDULING_SCHEMA = Object.freeze({
   'delivery.longGapProbability': { type: 'probability' },
 
   'turn.maxMs': { type: 'ms', min: 1000, max: 3600000 },
-  // 「稍后再说」的窗口：从前是行为段的 deferred 三键，现在与回合时长同属调度段。
+  // 「稍后再说」的窗口与回合时长同属调度段。
   'turn.deferred.enabled': { type: 'boolean' },
 });
 
@@ -97,14 +96,14 @@ export const SCHEDULING_GROUPS = Object.freeze([
   { id: 'budget', title: '额度', hint: '每小时的唤醒上限（0 = 不限），以及账号级的每分钟/每小时发言上限。' },
   { id: 'spin', title: '冷场与试探', hint: '刚聊完的试探：多久试一次、试几次；长时间没人时的主动开话题。' },
   { id: 'pacing', title: '节奏', hint: '回复前的等待、两次开口之间的冷却、对积压的选择性沉默。' },
-  { id: 'steer', title: '插话', hint: '回合进行中又来了消息：怎么追加、最多插几次。' },
+  { id: 'steer', title: '中途插入', hint: '它正在跑回合时又来了消息：怎么并进去、最多插几次。' },
   { id: 'delivery', title: '发送形态', hint: '分条还是整段、要不要引用、条间间隔与单条长度。' },
   { id: 'turn', title: '回合', hint: '单回合时长上限，以及「稍后再说」的窗口。' },
 ]);
 
 /**
  * 字段的中文名与一句提醒：控制台不自己编文案，`schedulingFieldSpecs()` 直接取这一份。
- * 分组成员不在这里写（按路径前缀归组，`interrupt` 归「插话」）。
+ * 分组成员不在这里写，按路径前缀归组。
  */
 export const SCHEDULING_FIELDS = Object.freeze({
   'trigger.events.private': { label: '私聊必回' },
@@ -150,9 +149,8 @@ export const SCHEDULING_FIELDS = Object.freeze({
   'pacing.cooldownMs': { label: '两次开口的最小间隔' },
   'pacing.replyDelayMs': { label: '回复前等待' },
 
-  'steer.gapMs': { label: '插话最小间隔' },
-  'steer.graceMs': { label: '收尾宽限' },
-  'steer.maxPerTurn': { label: '单回合最多插几次', hint: '0 = 不插话。' },
+  'steer.gapMs': { label: '两条插入之间的最小间隔' },
+  'steer.maxPerTurn': { label: '消息中途插入上限', hint: '它正在跑回合时，新消息最多插进去几条；0 = 一律等回合结束。' },
 
   'delivery.mode': { label: '发送方式', hint: 'tool 调工具发；forward 走平台转发。' },
   'delivery.allowQuote': { label: '允许引用', hint: '关掉后模型给了 replyTo 也会被丢掉。' },
@@ -239,7 +237,7 @@ export const SCHEDULING_PRESET_VALUES = Object.freeze({
       proactive: { afterMs: 1800000, probability: 0.2, cooldownMs: 5400000 }
     },
     pacing: { skipProbability: 0.15, cooldownMs: 0, replyDelayMs: { min: 2000, max: 8000 } },
-    steer: { gapMs: 800, graceMs: 60000, maxPerTurn: 0 },
+    steer: { gapMs: 800, maxPerTurn: 0 },
     delivery: { mode: 'forward', allowQuote: false, noQuoteInPrivate: true, gapMs: { min: 1000, max: 3000 }, maxMessageChars: 500, mergeHalves: false, maxMessagesPerReply: 8, longGapProbability: 0.1 },
     turn: { maxMs: 60000, deferred: { enabled: true } },
   }),
@@ -262,8 +260,8 @@ export const SCHEDULING_PRESET_VALUES = Object.freeze({
       proactive: { afterMs: 900000, probability: 0.3, cooldownMs: 5400000 }
     },
     pacing: { skipProbability: 0, cooldownMs: 0, replyDelayMs: { min: 1200, max: 3000 } },
-    steer: { gapMs: 800, graceMs: 60000, maxPerTurn: 3 },
-    delivery: { mode: 'tool', allowQuote: true, noQuoteInPrivate: true, gapMs: { min: 800, max: 6000 }, maxMessageChars: 500, mergeHalves: false, maxMessagesPerReply: 8, longGapProbability: 0.2 },
+    steer: { gapMs: 800, maxPerTurn: 3 },
+    delivery: { mode: 'tool', allowQuote: true, noQuoteInPrivate: true, gapMs: { min: 1000, max: 3000 }, maxMessageChars: 500, mergeHalves: false, maxMessagesPerReply: 8, longGapProbability: 0.2 },
     turn: { maxMs: 600000, deferred: { enabled: true } },
   }),
 });
@@ -406,14 +404,13 @@ export function resolveSchedulingConfig(raw = {}, { preset, source = '平台档�
 /**
  * 调度配置 → 引擎策略（dispatcher / pace / heat 读的那一份）。
  *
- * 只翻译当前引擎真的会读的字段；`presence` / `observe` / `steer` / `delivery` / `turn`
- * 原样带出，等对应机制接上再读，避免「写进去却悄悄不生效」。
+ * 只翻译当前引擎真的会读的字段；`presence` / `steer` / `delivery` / `turn`
+ * 原样带出，由调度器与投递口按需读取。
  */
 export function toEnginePolicy(config) {
   const cfg = config ?? DEFAULT_SCHEDULING;
   const perHour = cfg.budget?.wakesPerHour ?? DEFAULT_SCHEDULING.budget.wakesPerHour;
   return {
-    adaptiveDebounce: true,
     batching: {
       // 被人直接找上门不攒批：延迟只会让「在吗」变成「人呢」。
       direct: { quietMs: 0, maxWaitMs: 0 },
@@ -439,7 +436,6 @@ export function toEnginePolicy(config) {
     presence: cfg.presence,
     spin: cfg.spin,
     steer: cfg.steer,
-    interrupt: cfg.interrupt,
     delivery: cfg.delivery,
     turn: cfg.turn,
     skipProbability: cfg.pacing.skipProbability,
@@ -515,10 +511,9 @@ export function schedulingPatchFromFlat(values = {}) {
   return patch;
 }
 
-/** 字段归哪一组：`interrupt` 归「插话」，其余按路径首段。 */
+/** 字段归哪一组：按路径首段。 */
 function groupOf(path) {
-  const head = path.split('.')[0];
-  return head === 'interrupt' ? 'steer' : head;
+  return path.split('.')[0];
 }
 
 function groupPageOf(group) {

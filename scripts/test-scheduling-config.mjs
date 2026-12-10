@@ -125,7 +125,7 @@ test('平台档案整个缺失时退回内核默认', () => {
 
 test('引擎策略只翻译当前会被读的字段，未接上的机制原样带出', () => {
   const policy = toEnginePolicy(resolveSchedulingConfig({}).config);
-  assert.equal(policy.adaptiveDebounce, true);
+  assert.equal(policy.batching.ambient.quietMs, 4000);
   assert.deepEqual(policy.batching.direct, { quietMs: 0, maxWaitMs: 0 });
   assert.deepEqual(policy.batching.ambient, { quietMs: 4000, maxWaitMs: 8000 });
   assert.equal(policy.presence.observeMs, 300000);
@@ -189,10 +189,10 @@ test('发言上限与延后回话也在调度段：预设值落位、可选 0、
   assert.deepEqual(policy.turn.deferred, { enabled: true });
 });
 
-test('扁平往返与档位判定：49 个叶子、改一个就是自定义、差异只留改过的', () => {
+test('扁平往返与档位判定：48 个叶子、改一个就是自定义、差异只留改过的', () => {
   const v2 = resolveSchedulingConfig({}).config;
   const flat = schedulingToFlat(v2);
-  assert.equal(Object.keys(flat).length, 49);
+  assert.equal(Object.keys(flat).length, 48);
   assert.equal(flat['budget.sendPerMinute'], 8);
   assert.equal(flat['turn.deferred.enabled'], true);
   assert.deepEqual(flat['presence.runMs'], { min: 1800000, max: 1800000 }, '区间是一整块，不拆成 min/max 键');

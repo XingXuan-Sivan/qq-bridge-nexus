@@ -648,12 +648,6 @@ export function createScheduler(deps) {
       return st.state;
     }
     // silent / failed / timeout：退场
-    if (terminal === 'silent' && policy.presence?.holdOnSilent && !carried) {
-      endRun(st, 'silent');
-      enter(st, 'held', { holdUntil: now() + sampleHold(policy) });
-      note(key, { kind: 'hold', silent: true, statePath: st.statePath });
-      return st.state;
-    }
     endRun(st, `turn:${terminal}`);
     enter(st, 'suspended', { observeUntil: 0, holdUntil: 0 });
     note(key, { kind: 'turn_end', terminal, statePath: st.statePath });

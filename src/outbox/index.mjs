@@ -38,6 +38,11 @@ function clamp(value, min, max) {
   return Math.min(Math.max(value, min), max);
 }
 
+// 条间节奏：六成消息连发，四成停 min–max；另有长间隔的条会拉到 5–10 秒。
+const SPLIT_CONTINUOUS_PROBABILITY = 0.6;
+const LONG_GAP_MIN_MS = 5000;
+const LONG_GAP_MAX_MS = 10000;
+
 /**
  * 判断后一条是不是前一条被拆开的后半句。
  *
@@ -109,15 +114,21 @@ export function planOutboundMessages(messages, sendPolicy = {}, { random = Math.
   const gapRange = policy.gapMs ?? {};
   const minGapMs = Math.max(0, Math.round(Number(gapRange.min) || 0));
   const maxGapMs = Math.max(minGapMs, Math.round(Number(gapRange.max) || 0));
+  const longGapProbability = Math.min(1, Math.max(0, Number(policy.longGapProbability) || 0));
 
   const items = merged.map((item, index) => {
     const chars = [...item.text].length;
     let delayMs = 0;
     if (index > 0) {
-      // 间隔只由「上一条多长」和一次随机决定：长句后面多等一会儿，短句接得快。
-      // 0.6/0.4 的比重是手感：字数解释大部分间隔，剩下的留给随机，否则节奏像节拍器。
-      const weight = Math.min(1, chars / 60) * 0.6 + random() * 0.4;
-      delayMs = Math.round(minGapMs + (maxGapMs - minGapMs) * weight);
+      // 三种节奏，和 main 的 send-burst 一致：长间隔（打字打一半去看别的）、
+      // 连发（一口气说完）、普通停顿（1–3 秒）。
+      if (longGapProbability > 0 && random() < longGapProbability) {
+        delayMs = LONG_GAP_MIN_MS + Math.round((LONG_GAP_MAX_MS - LONG_GAP_MIN_MS) * random());
+      } else if (random() < SPLIT_CONTINUOUS_PROBABILITY) {
+        delayMs = 0;
+      } else {
+        delayMs = minGapMs + Math.round((maxGapMs - minGapMs) * random());
+      }
     }
     return { text: item.text, chars, delayMs };
   });

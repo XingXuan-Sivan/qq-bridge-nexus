@@ -189,9 +189,8 @@ import { createTokenLedger } from './token-ledger.js';
 import { createTurnLog } from './observability/turn-log.mjs';
 import { createTurnArchive } from './observability/turn-archive.mjs';
 import { createInbox } from './inbox/index.mjs';
-import { createTurns, parseUntil, DEFERRED_MAX_MS } from './turn/index.mjs';
+import { createTurns, parseUntil, DEFERRED_MIN_MS, DEFERRED_MAX_MS } from './turn/index.mjs';
 import { createOutbox, planOutboundMessages } from './outbox/index.mjs';
-import { planDispatch } from './scheduling/dispatcher.mjs';
 // 表情库的读写、匹配、动作执行全在平台行为里（QQ: src/user-side/adapters/qq/sticker/behavior.mjs）；
 // 核心只在出站、动作、提示词、控制台四处按声明取用。
 // v0.3.0：人际连续性（人物库/成员事件/跨会话协作）与 owner 管理通道（模式切换/权限分级/审批增强）。
@@ -230,7 +229,7 @@ import { tierOf, semanticWakeReason } from './scheduling/policy.mjs';
 import { toEnginePolicy, schedulingToFlat, schedulingFieldSpecs, presetOfScheduling, SCHEDULING_PRESET_CHOICES, SCHEDULING_PRESETS, SCHEDULING_PRESET_VALUES, behaviorSchedulingSpecs, behaviorSchedulingValues, schedulingPatchFromFlat, resolveSchedulingConfig, quoteAllowedFor, quoteDropReasonFor } from './scheduling/config.mjs';
 import { createScheduler as createWakeScheduler } from './scheduling/scheduler.mjs';
 import { decideSend, sendClassOfWakeReason } from './scheduling/send-limit.mjs';
-import { heatOf, effectivePolicy, bucketTierOf, shouldInjectAmbient } from './scheduling/heat.mjs';
+import { heatOf, effectivePolicy, bucketTierOf } from './scheduling/heat.mjs';
 // 多管理员名单与能力判定（纯函数；owner 独占项不放进 ADMIN_CAPS）。
 import { actorForAddress, addressKey, normalizeAdmins, normalizeOwner } from './admin/admins.mjs';
 // 会话档案目录与「损坏后不覆盖」不变量（SESSION_SUBSYSTEM.md §3），见模块头。
@@ -9635,9 +9634,20 @@ function pluginSessionKey(entry) {
             }
           }
           const delivery = schedulingPolicyV2().delivery;
-          const sendPolicy = { maxMessageChars: delivery.maxMessageChars, gapMs: delivery.gapMs, mergeHalves: delivery.mergeHalves };
+          const sendPolicy = {
+            maxMessageChars: delivery.maxMessageChars,
+            gapMs: delivery.gapMs,
+            mergeHalves: delivery.mergeHalves,
+            longGapProbability: delivery.longGapProbability
+          };
           // 分条/合并先于限频：合并会改变真正发出的条数，额度必须按最终条数占。
           const planned = planOutboundMessages(texts, sendPolicy);
+          // 一次回复的条数上限：让它自己合并，而不是悄悄砍掉后半段。
+          const maxPerReply = Math.max(0, Math.round(Number(delivery.maxMessagesPerReply) || 0));
+          if (maxPerReply > 0 && planned.items.length > maxPerReply) {
+            sendJson({ ok: false, error: `一次最多发 ${maxPerReply} 条，当前 ${planned.items.length} 条；请合并后再发` }, 400);
+            return;
+          }
           for (const item of planned.items) {
             if (SENSITIVE_RE.test(item.text)) {
               sendJson({ ok: false, error: '消息含敏感信息，已阻止发送' }, 403);
@@ -15512,6 +15522,18 @@ function pluginSessionKey(entry) {
         return;
       }
     }
+    // 在场窗口里被叫醒：记一条归因，事后才回答得了「这次是窗口等到的，还是别的唤醒源」。
+    const presenceWindow = activePresenceV2(key);
+    if (presenceWindow) {
+      noteSchedulingEvent('presence_wake', {
+        key,
+        reason,
+        purpose: presenceWindow.purpose,
+        windowMs: presenceWindow.windowMs,
+        quietMs: presenceWindow.quietMs,
+        waitedMs: Math.max(0, now - (Number(presenceWindow.requestedAt) || now)),
+      });
+    }
     if (st.lastIncomingAt > 0) {
       const trace = takeWakeTrace(key);
       noteSchedulingEvent('deliver', {
@@ -15678,14 +15700,19 @@ function pluginSessionKey(entry) {
         after: idleAfter,
         cooldown: idleCooldown > 0 ? idleCooldown : idleAfter,
         retryAfter: Math.max(0, Math.round(Number(idle.retryAfterMs) || 0)),
-        maxProbes: Math.max(0, Math.round(Number(idle.maxProbes) || 0))
+        maxProbes: Math.max(0, Math.round(Number(idle.maxProbes) || 0)),
+        probability: idle.probability
       };
     }
     const proactive = spin.proactive ?? {};
     const proactiveAfter = Math.max(0, Math.round(Number(proactive.afterMs) || 0));
     if (proactiveAfter > 0) {
       const proactiveCooldown = Math.max(0, Math.round(Number(proactive.cooldownMs) || 0));
-      plan.proactive = { after: proactiveAfter, cooldown: proactiveCooldown > 0 ? proactiveCooldown : proactiveAfter };
+      plan.proactive = {
+        after: proactiveAfter,
+        cooldown: proactiveCooldown > 0 ? proactiveCooldown : proactiveAfter,
+        probability: proactive.probability
+      };
     }
     return plan.idle || plan.proactive ? plan : null;
   }
@@ -15709,6 +15736,26 @@ function pluginSessionKey(entry) {
     }
   }
 
+  /**
+   * 冷场唤醒的闸门：会话在睡眠租约里时，冷场/主动开话题不该把它叫醒。
+   * 睡眠是「现在别找我」的承诺，只有真实来电（@ / 私聊 / 关键词）能穿透。
+   */
+  function sleepLeaseBlocksSpinV2(st, at = Date.now()) {
+    const lease = st?.wakeConfig;
+    if (!lease) return false;
+    if (lease.infinite === true) return true;
+    return Number(lease.sleepUntil) > at;
+  }
+
+  /** 冷场两阶段的概率：配置里给了就按概率掷，没给或写坏就照旧每窗都试。 */
+  function rollSpinV2(probability) {
+    const p = Number(probability);
+    if (!Number.isFinite(p)) return true;
+    if (p <= 0) return false;
+    if (p >= 1) return true;
+    return Math.random() < p;
+  }
+
   /** 重新压一次冷场计时；`delayMs` 缺省取两阶段里最近的那个阈值。 */
   function armSpinTimer(key, delayMs) {
     const plan = spinPlanOf();
@@ -15725,8 +15772,12 @@ function pluginSessionKey(entry) {
       st.spinTimer = null;
       const quiet = Date.now() - (Number(st.lastIncomingAt) || 0);
       if (plan.idle && st.spinIdleDone !== true && quiet >= plan.idle.after) {
-        if (canStartUnprompted(key, state)) scheduleWakeV2(key, 'idle');
-        st.spinProbes = spinProbesOf(st) + 1;
+        // 睡眠租约里这次机会不算「试过了」：醒来之后还该有冷场开话题的可能。
+        const sleeping = sleepLeaseBlocksSpinV2(st);
+        if (!sleeping && rollSpinV2(plan.idle.probability) && canStartUnprompted(key, state)) {
+          scheduleWakeV2(key, 'idle');
+        }
+        if (!sleeping) st.spinProbes = spinProbesOf(st) + 1;
         const exhausted = st.spinProbes > plan.idle.maxProbes;
         if (exhausted) {
           st.spinIdleDone = true;
@@ -15737,7 +15788,9 @@ function pluginSessionKey(entry) {
         return;
       }
       if (plan.proactive && quiet >= plan.proactive.after) {
-        if (canStartUnprompted(key, state)) scheduleWakeV2(key, 'proactive');
+        if (!sleepLeaseBlocksSpinV2(st) && rollSpinV2(plan.proactive.probability) && canStartUnprompted(key, state)) {
+          scheduleWakeV2(key, 'proactive');
+        }
         armSpinTimer(key, plan.proactive.cooldown);
         return;
       }

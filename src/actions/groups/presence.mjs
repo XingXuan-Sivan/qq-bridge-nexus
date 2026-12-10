@@ -10,14 +10,14 @@ export default {
     {
       op: 'request',
       label: '在场',
-      summary: '申请在场（立刻返回，不占住回合）',
+      summary: '申请在场（立刻返回，不占住回合）：reply 等对方接话，observe 收尾前再听一段。',
       requires: ['inbox', 'presence'],
       params: {
         purpose: z.enum(['reply', 'observe']).describe('reply=等对方接话；observe=收尾前观察'),
         quietMs: z.number().int().min(0).max(600000).optional()
-          .describe('从最后一条来信算起，安静够久才算等到；省略时取平台预设'),
+          .describe('从最后一条来信算起，安静够久才算等到；默认 10 秒'),
         windowMs: z.number().int().min(1000).max(3600000).optional()
-          .describe('窗口最长活多久；省略时 observe 取观察窗、reply 取预设的在场上限')
+          .describe('窗口最长活多久；observe 默认观察窗，reply 默认在场上限')
       },
       run: async ({ key, token, purpose, quietMs, windowMs }) => {
         try {

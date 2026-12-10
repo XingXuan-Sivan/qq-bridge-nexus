@@ -208,7 +208,6 @@ import * as schedulingBatching from '../src/scheduling/batching.mjs';
 import * as schedulingPacing from '../src/scheduling/pacing.mjs';
 import * as schedulingCursor from '../src/scheduling/cursor.mjs';
 import * as schedulingPolicy from '../src/scheduling/policy.mjs';
-import * as schedulingDispatcher from '../src/scheduling/dispatcher.mjs';
 import * as schedulingHeat from '../src/scheduling/heat.mjs';
 import * as wakeSchedulerModule from '../src/scheduling/scheduler.mjs';
 import * as schedulingSendLimit from '../src/scheduling/send-limit.mjs';
@@ -650,7 +649,6 @@ export async function bridgeHarness({ config = {}, savedState, files = {}, globa
     ...schedulingSendLimit,
     ...schedulingCursor,
     ...schedulingPolicy,
-    ...schedulingDispatcher,
     ...schedulingHeat,
     ...platformPromptLib,
     listAgentPlatformDirs, listPlatforms, loadPlatform, readPlatformActions, readAgentPlatformTools, readAgentPlatformSurface, capabilityIssues,

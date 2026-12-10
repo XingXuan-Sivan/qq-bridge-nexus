@@ -19,6 +19,9 @@ export const TURN_SETTLED_TERMINALS = Object.freeze(['replied', 'silent', 'defer
 /** 单个回合的硬上限：超过就结账，避免一个回合挂死整条链路。过程本身不再设第二个窗口。 */
 export const TURN_MAX_MS = 300_000;
 
+/** 延后唤醒的窗口：秒级空转没有意义，太远的承诺也不该被当真。 */
+export const DEFERRED_MIN_MS = 60_000;
+
 /** 延后唤醒的上限：超过这个时间的 until 一律钳断，防止模型开出不合理的远期承诺。 */
 export const DEFERRED_MAX_MS = 600_000;
 

@@ -263,7 +263,6 @@
         "pacing.skipProbability": 0,
         "pacing.cooldownMs": 0,
         "steer.gapMs": 800,
-        "steer.graceMs": 60000,
         "steer.maxPerTurn": 3,
         "delivery.mode": "tool",
         "delivery.maxMessageChars": 500,
@@ -285,8 +284,8 @@
           "max": 3000
         },
         "delivery.gapMs": {
-          "min": 800,
-          "max": 6000
+          "min": 1000,
+          "max": 3000
         }
       }
     }
@@ -318,7 +317,6 @@
         "pacing.skipProbability": 0,
         "pacing.cooldownMs": 0,
         "steer.gapMs": 800,
-        "steer.graceMs": 60000,
         "steer.maxPerTurn": 3,
         "delivery.mode": "tool",
         "delivery.maxMessageChars": 500,
@@ -340,8 +338,8 @@
           "max": 3000
         },
         "delivery.gapMs": {
-          "min": 800,
-          "max": 6000
+          "min": 1000,
+          "max": 3000
         }
       }
     }

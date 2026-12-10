@@ -32,33 +32,8 @@ test('非直接档不插话（tier）', () => {
   assert.equal(d.because, 'tier');
 });
 
-test('关掉 steer（maxPerTurn 0 或 interrupt=off 落到同一处）时不插话', () => {
+test('关掉 steer（maxPerTurn 0）时不插话', () => {
   const d = steerDecision({ steer: { gapMs: 0, maxPerTurn: 0 }, state: {}, tier: 'direct', reason: 'atMention', now: NOW });
   assert.equal(d.ok, false);
   assert.equal(d.because, 'disabled');
-});
-
-test('回合快结束（grace 内）时不再插话，避免消息落在已收尾的回合里', () => {
-  const d = steerDecision({
-    steer: { gapMs: 0, maxPerTurn: 3, graceMs: 5_000 },
-    state: {},
-    turn: { endsAt: NOW + 2_000 },
-    tier: 'direct',
-    reason: 'atMention',
-    now: NOW,
-  });
-  assert.equal(d.ok, false);
-  assert.equal(d.because, 'grace');
-});
-
-test('距回合结束还早时不受 grace 影响', () => {
-  const d = steerDecision({
-    steer: { gapMs: 0, maxPerTurn: 3, graceMs: 5_000 },
-    state: {},
-    turn: { endsAt: NOW + 60_000 },
-    tier: 'direct',
-    reason: 'atMention',
-    now: NOW,
-  });
-  assert.equal(d.ok, true);
 });

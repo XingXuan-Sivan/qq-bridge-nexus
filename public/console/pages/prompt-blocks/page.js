@@ -40,22 +40,6 @@ function sourceLabel(row) {
   return source || '—';
 }
 
-function summaryHtml() {
-  const stats = payload?.stats ?? {};
-  const tags = [
-    `<span class="tag">${Number(stats.total) || 0} 个节点</span>`,
-    `<span class="tag">可启停 ${Number(stats.switchable) || 0}</span>`,
-    `<span class="tag${Number(stats.disabled) ? ' tag--warning' : ''}">已关闭 ${Number(stats.disabled) || 0}</span>`,
-    `<span class="tag">插件 ${Number(stats.plugins) || 0}</span>`,
-    `<span class="tag">告警阈值 ${Number(payload?.totalWarn) || 0} 字</span>`,
-    `<span class="tag">人格上限 ${Number(payload?.personaInjectChars) || 0} 字</span>`,
-    `<span class="tag">${payload?.autoFold ? '自动折叠开' : '自动折叠关'}</span>`,
-    `<span class="tag">强刷 ${Number(payload?.refreshWakes) || 0} 次</span>`,
-  ];
-  if (Number(stats.required)) tags.push(`<span class="tag">必填 ${Number(stats.required)}</span>`);
-  return tags.join('');
-}
-
 function nodeCell(row) {
   const lock = row.required ? '<span class="tag tag--warning" title="契约要求出现，不可关闭">必填</span>' : '';
   const managed = row.switchReason === 'plugin-internal' ? ' · 由插件管理' : '';
@@ -168,11 +152,6 @@ function tableMarkup() {
   });
 }
 
-function renderSummary() {
-  const host = el('pbSummaryRow');
-  if (host) host.innerHTML = summaryHtml();
-}
-
 function renderGlobals() {
   const set = (id, value) => {
     const node = el(id);
@@ -244,7 +223,6 @@ async function load() {
     const [tree, sessionData] = await Promise.all([api('/api/prompt/tree'), api('/api/sessions')]);
     payload = tree;
     sessions = Array.isArray(sessionData?.sessions) ? sessionData.sessions : [];
-    renderSummary();
     renderGlobals();
     renderTable();
     fillSessionOptions();
@@ -277,7 +255,6 @@ async function save() {
     const result = await api('/api/prompt/config', 'PATCH', collectPatch());
     if (result?.ok === false) throw new Error(result?.error || '保存失败');
     payload = result;
-    renderSummary();
     renderGlobals();
     renderTable();
     if (msg) msg.textContent = `已保存 ${new Date().toLocaleTimeString('zh-CN', { hour12: false })}`;
@@ -342,11 +319,6 @@ function renderCards() {
   if (!host) return;
   host.innerHTML = [
     cardHtml({
-      title: '提示词结构',
-      description: '每次唤醒的提示词由这些节点按固定锚点顺序拼成，节点之间统一空一行。关掉一个节点，当轮就不带它；组节点关闭后整棵子树保留自己的开关值但不生效。',
-      body: '<div data-prompt-blocks-fields="summary"></div>',
-    }),
-    cardHtml({
       title: '节点与全局设置',
       description: '表格按真实渲染顺序排列。只有第二级及以上的可管理节点能启停；必填节点与插件内部节点只读。改完点「保存修改」，下一轮唤醒生效。',
       body: `<div data-prompt-blocks-fields="globals"></div>
@@ -362,7 +334,6 @@ function renderCards() {
 }
 
 function renderAll() {
-  renderFields(hostFor('summary'), PROMPT_BLOCK_FIELDS.summary, { columns: 2 });
   renderFields(hostFor('globals'), PROMPT_BLOCK_FIELDS.globals, { columns: 2 });
   renderFields(hostFor('table'), PROMPT_BLOCK_FIELDS.table, { columns: 2 });
   renderFields(hostFor('preview'), PROMPT_BLOCK_FIELDS.preview, { columns: 2 });

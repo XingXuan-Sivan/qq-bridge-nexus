@@ -2,9 +2,6 @@
 // 表格与预览输出是动态内容，用 custom 字段挂空壳，由 page.js 填。
 
 export const PROMPT_BLOCK_FIELDS = {
-  summary: [
-    { name: 'pbSummary', type: 'custom', span: 2, html: '<div class="row" id="pbSummaryRow"><span class="meta">加载中…</span></div>' },
-  ],
   globals: [
     {
       name: 'pbTotalWarn',

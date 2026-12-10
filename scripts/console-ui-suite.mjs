@@ -1793,9 +1793,7 @@ try {
     const expandedWidth = await nodeWidth();
     assert.ok(Math.abs(expandedWidth - collapsedWidth) <= 6, `子树没超过默认宽度时不加宽：${collapsedWidth} → ${expandedWidth}`);
     await page.locator('#pbTable tr[data-tree-row] [data-tree-toggle]').first().click();
-    const summary = await page.locator('#pbSummaryRow').textContent();
-    assert.match(summary, /告警阈值 20000 字/, '概览要有总量告警阈值');
-    assert.match(summary, /人格上限 8000 字/, '概览要有人格注入上限');
+    assert.equal(await page.locator('#pbSummaryRow').count(), 0, '概览卡已移除，页面不再有统计条');
     assert.equal(await page.locator('#pbPersonaInjectChars').count(), 1, '人格上限是全局字段');
     // 开关保存：用顶层 mechanics，避免依赖树展开；保存一次 PATCH，载荷只带变化项。
     const before = await page.locator('[data-node-enabled="mechanics"]').getAttribute('aria-checked');

@@ -38,7 +38,7 @@
 
 **A. 群里有人 @ 它**
 - main：先等 10 秒确认对方说完（`purpose=reply, quietMs=10000`），再开口；如果对方还在补字，静默重算。
-- nexus：4 秒合批窗一到就开回合（`batch.quietMs=4000`），不会等「对方说完」。急，但不算错——除非上一回合还在跑。
+- nexus：攒批窗最长 8 秒（`batch.quietMs=8000`，已对齐 main 的 `batchWindowMs=8000`），窗一到就开回合，不额外等「对方说完」。
 
 **B. 对方说「你知道…」明显没说完**
 - main：`wait(messages, 60–120s)`，等下文。
@@ -58,7 +58,7 @@
 
 **F. 群里冷场十分钟**
 - main：30–90 分钟抽一次，概率 0.3，还有「刚说过话×0.5、深夜×0.3」等修饰。
-- nexus：15 分钟固定触发一次主动唤醒，90 分钟冷却；预设里的 `spin.proactive.probability=0.3` **代码从来没读过**（全仓只有 schema 和中文标签引用它）。它比 main 更「到点必冒泡」，也更机械。
+- nexus（2026-12-10 晚已对齐）：安静 15 分钟后开始判定，判定间隔 30–90 分钟随机，`probability=0.3` 只掷**一次**骰。和 main 的差别只剩四个概率修饰因子（刚说过话×0.5、深夜×0.3、自己刷屏×0.3、pendingThoughts×1.4）没有移植。
 
 ---
 
@@ -73,7 +73,7 @@
 | 睡前观察 | 5 分钟强制 | 同上 + 403 闸门 | 无窗时闸门不触发 | 「沉睡前观察」不存在 |
 | 稍后再说 | —（main 没有） | 允许「稍后再说」+ 单回合上限 | 有，但下限被钉在 **5 分钟** | 想 1 分钟后回来看 → 实际 5 分钟 |
 | 潜水 | wakeConfig 自管 | 睡眠租约 | 只安排「睡醒」；唤醒路径 0 处检查它，投递还会清掉 `sleepUntil` | 说了晚安仍会被冷场试探叫醒 |
-| 主动冒泡 | 30–90min，p=0.3，带修饰 | 安静多久后可主动开话题 / 概率 / 冷却 | 15min，p 未读取，90min 冷却 | 更频繁、更机械 |
+| 主动冒泡 | 30–90min，p=0.3，带修饰 | 安静多久后可主动开话题 / 概率 / 冷却 | 15min 起判，30–90min，p=0.3（单次掷骰） | 频率已对齐；修饰因子未移植 |
 | 分条 | 1–3s，1/5 概率 5–10s | 分条间隔 / 长间隔概率 | 800–6000ms，长间隔概率无消费者 | 停顿感弱，更像「一口气倒完」 |
 | 忙时 | 挂起 20 条，回合结束补发；15 分钟租约（缺陷） | — | queue+piggyback，20 秒租约，abort | nexus 明显更好，**不要照搬 main 的 15 分钟租约** |
 
@@ -84,7 +84,7 @@
 1. **在场窗口没人教**（影响最大）。`presence` 工具的存在、参数、使用时机，提示词里一个字都没有。模型不知道可以「声明在场」，于是永远走 `turn_finish(silent)` → 退场 → 定时器回来。
 2. **潜水设置不拦主动唤醒**。`wakeConfig` 只影响睡眠定时器，不影响冷场试探/主动开话题；`bridge.js` 唤醒区间的 41 处引用没有一处是闸门，且投递成功会清空 `sleepUntil`。用户视角就是「说晚安没用」。
 3. **deferred 地板 5 分钟**。「稍后再说」的表达力被压成一个固定节拍（日志里能看到 305–310 秒一次的连续回落）。
-4. **主动冒泡不读概率**。`spin.proactive.probability` 是死配置；实际行为是「冷场 15 分钟必定排一次」。
+4. **主动冒泡概率曾不读**（已修）。修复前 `spin.proactive.probability` 是死配置，而且冷场计时器与节奏判定各掷一次骰（0.3²≈0.09，期望约 16.7 小时才开口一次）；现在只掷一次、判定间隔 30–90 分钟。
 5. **分条/长间隔参数漂移**。`delivery.longGapProbability`、`delivery.maxMessagesPerReply` 没有消费者；`gapMs` 的上限 6000 也和 main 的 10000 不一致。
 
 ---
@@ -125,8 +125,8 @@
 
 ### 5.4 冒泡与分条对齐 main
 
-- `spin.proactive.probability` 真正参与决策：到点先掷骰，未命中则按 `cooldown` 重排。
-- `afterMs` 1500000（25 分钟）起，冷却保持 90 分钟，到点先按 0.3 掷骰、未命中按冷却重排；保留「刚说过话/深夜」修饰（`heat` 已有热度和凌晨系数可复用）。
+- `spin.proactive.probability` 真正参与决策：判定只掷一次（`paceVerdict`），未命中由冷场计时器按抖动间隔重排。
+- `afterMs` 保持 900000（安静 15 分钟起判），`cooldownMs` 均值 3600000、实际 30–90 分钟随机；main 的四个概率修饰因子（刚说过话、深夜、自己刷屏、pendingThoughts）暂未移植。
 - 分条：`delivery.gapMs` 收到 1000–3000，`longGapProbability=0.2` 接上（1/5 概率 5–10 秒），`maxMessagesPerReply=8` 接到实际发送循环。
 
 ### 5.5 可观测
@@ -141,7 +141,7 @@
 | 分组 | 界面项 | 代码键 | 现在 | 建议 | 改完的体感 |
 |---|---|---|---|---|---|
 | 触发面 | 任何消息都算 | `trigger.events.anyMessage` | 二代 false | 不动 | 二代只在被叫到时醒 |
-| 攒批 | 攒批静默窗 | `batch.quietMs` | 4000 | 6000–8000 | 回得没那么急 |
+| 攒批 | 攒批静默窗 | `batch.quietMs` | 8000 | 8000（已对齐） | 回得没那么急 |
 | 攒批 | 攒批最长等待 | `batch.maxWaitMs` | 8000 | 8000 | 不动 |
 | 在场 | 在场时长 | `presence.runMs` | 30min | 不动 | — |
 | 在场 | 说完话后的观察窗 | `presence.observeMs` | 300s | 300s（睡前/默认），模型可按场景传 60–120s | 回复后真的再听一会儿 |
@@ -151,9 +151,9 @@
 | 冷场 | 安静多久后可试探 | `spin.idle.afterMs` | 二代 0（关） | 0 | 二代不试探 |
 | 冷场 | 试探概率 | `spin.idle.probability` | 0.25（一代） | 接上（现在是死键，全仓 0 读者） | 一代不再「到点必探」 |
 | 冷场 | 最多追加几次 | `spin.idle.maxProbes` | 1 | 1 | 不动 |
-| 节奏 | 安静多久后可主动开话题 | `spin.proactive.afterMs` | 15min | 25min | 少一点「定时冒泡」 |
-| 节奏 | 开话题概率 | `spin.proactive.probability` | 0.3（未读） | 接上 0.3 | 更像「想起你才说话」 |
-| 节奏 | 开话题冷却 | `spin.proactive.cooldownMs` | 90min | 90min | 不动 |
+| 节奏 | 安静多久后可主动开话题 | `spin.proactive.afterMs` | 15min | 保持 15min | 对齐 main 的起判阈值 |
+| 节奏 | 开话题概率 | `spin.proactive.probability` | 0.3（已接上） | 保持 0.3 | 单次掷骰，不再平方 |
+| 节奏 | 开话题判定间隔 | `spin.proactive.cooldownMs` | 90min | 60min 均值（实际 30–90） | 对齐 main 的判定区间 |
 | 节奏 | 回复前等待 | `pacing.replyDelayMs` | 1.2–3s | 不动 | 打字感已有 |
 | 中途插入 | 消息中途插入上限 | `steer.maxPerTurn` | 3 | 3（删死参数 `graceMs`） | 它跑回合时最多被打断 3 次，之后排队 |
 | 发送 | 分条间隔 | `delivery.gapMs` | 800–6000 | 1000–3000（长间隔另算） | 更像一条条打出来 |
@@ -189,7 +189,7 @@
 | # | 事项 | 决定 | 依据 |
 |---|---|---|---|
 | 1 | 合批窗口 | `batch.quietMs` 4000 → 8000，`maxWaitMs` 保持 8000 | 对齐 main 的 `batchWindowMs=8000`；接受首答慢 4 秒 |
-| 2 | 主动冒泡 | `spin.proactive.afterMs` 900000 → 1500000（25 分钟），`probability` 接上 0.3，冷却保持 90 分钟 | 对齐 main 的 30–90 分钟抽 + p=0.3；比「15 分钟必冒一次」少 |
+| 2 | 主动冒泡 | `afterMs` 保持 900000；`probability` 接上 0.3 且只掷一次（删掉调度器里的重复掷骰）；`cooldownMs` 5400000 → 3600000 均值，实际 0.5–1.5 倍随机 | 对齐 main 的 15 分钟起判、30–90 分钟判定、p=0.3；用户 2026-12-10 明确「实际频率应当和 main 的一致」 |
 | 3 | 提示词 | 改 `turn.md` + `presence.mjs`（运行时真源），同步 `docs/_internal/prompts/` 四份本地快照（3 份整段 + `agent-chat.agent.cordis.yml` 的 allow 名单） | 快照不入库、代码 0 引用；同步只为防止旧文本被再次抄用 |
 | 4 | 界面命名 | 分组「插话」→「中途插入」；字段「单回合最多插几次」→「消息中途插入上限」；提示「它正在跑回合时，新消息最多插进去几条；超出就等回合结束。」 | 「插话」会被读成主动插话，实际是被动接收；详见 §6 |
 | 5 | `steer` 死参数 | 删除 `steer.graceMs`（`steer.mjs:31-32` 要求 `turn.endsAt>0`，`bridge.js` 从不传）；`maxPerTurn=3` 保留 | main 全文 0 处 `steer`/`maxPerTurn`，该限制是 nexus 独有且合理 |
@@ -204,7 +204,7 @@
 | `presence` 从未被调用 | `state/scheduling.jsonl` 搜 `presence_open/armed/close` | **0** 命中 |
 | `via=presence` 回合为 0 | `state/turn-log.jsonl` 搜 `"via":"presence"` | **0**；`terminal=deferred` 67 |
 | 在场率约 1% | `state/presence.jsonl` 21094 条采样 | idle 19986 / suspended 706 / delaying 181 / observing 165 / busy 56（在场 = 221 ≈ 1.0%） |
-| 主动概率是死键 | 排除 `config.mjs` 后全仓搜 `spin.proactive.probability` | **0** 读者 |
+| 主动概率曾是死键 | 排除 `config.mjs` 后全仓搜 `spin.proactive.probability` | 修复前 **0** 读者；2026-12-10 晚已由 `paceVerdict` 读取 |
 | `DEFERRED_MIN_MS` 未定义 | 全仓搜 `DEFERRED_MIN_MS` | 仅 1 处引用（`bridge.js:9317`），无定义 |
 | 分条两个参数无消费者 | 全仓搜 `longGapProbability`、`maxMessagesPerReply` | 各 **0** 读者 |
 | 潜水不拦主动唤醒 | `bridge.js:12500-15850` 逐行看 41 处 `wakeConfig` | 全是租约读写/展示/恢复定时器；`15280` 注释「睡眠租约不再参与」；`15535-15540` 投递清空 `sleepUntil` |

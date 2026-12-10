@@ -42,7 +42,7 @@
 
 | 键 | 类型 | 归属 | social-v2 | social-v1 |
 | --- | --- | --- | --- | --- |
-| `batch.quietMs` | ms | 核心 | 4000 | 0 |
+| `batch.quietMs` | ms | 核心 | 8000 | 0 |
 | `batch.maxWaitMs` | ms | 核心 | 8000 | 0 |
 
 ### 2.2 节奏（pacing）
@@ -81,7 +81,7 @@
 | `spin.idle.maxProbes` | count | 核心 | 0 | 1 | 最多追加几次（0 = 试一次就退） |
 | `spin.proactive.afterMs` | ms | 核心 | 900000 | 1800000 | 长时间没人时主动开话题的阈值 |
 | `spin.proactive.probability` | 0–1 | 核心 | 0.3 | 0.2 | 开话题概率 |
-| `spin.proactive.cooldownMs` | ms | 核心 | 5400000 | 5400000 | 两次开话题之间的最短间隔 |
+| `spin.proactive.cooldownMs` | ms | 核心 | 3600000 | 5400000 | 判定间隔的均值（实际 0.5–1.5 倍随机；二代即 30–90 分钟） |
 
 ### 2.6 引导（steer）
 

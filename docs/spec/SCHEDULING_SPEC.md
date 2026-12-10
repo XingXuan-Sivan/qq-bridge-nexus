@@ -98,7 +98,8 @@
 | busy | 回合结束无发言 | suspended | — | `turn_end` |
 | observing | inbound(任意) | observing | 段内直送：注入（有上限），延长观察；注入不进去记 `runPending`，等 `checkMs` 回看开增量回合 | `inject` / `run_check` |
 | busy | 唤醒被提前放弃（`abort`） | observing（在段内）或 idle / delaying | 段内：`runPending += 1`、`runCheckAt` 顺延后回观察；段外：按 `retryAt` 排下一枪，否则退回 idle | `abort` |
-| observing | 观察到期 | held | 起保持定时器 | `hold` |
+| busy | 准入拒绝（`abort{deny:true}`） | suspended | **收段退场**：`run_end('turn:<code>')` + `turn_end(terminal:'denied')`，不重试；下一条真实入站再起段 | `abort` |
+| observing | 观察到期 | suspended | 收段（`run_end`），等下一条入站 | `hold_end` |
 | observing | 模型调用 `turn_finish(silent)` | suspended | 立即退场 | `turn_end` |
 | held | inbound(ambient) | held | 更新待办，不唤醒 | `defer` |
 | held | inbound(direct) | delaying | 0 延迟 | `plan` |
@@ -113,7 +114,7 @@
 - I3：`observing` / `held` 不消耗唤醒预算（它们不新建回合）。
 - I4：预算只在 `opening` 成功时扣，且只扣「开口」不扣「在场」。
 - I5：状态机可被完整重放：给定事件序列 + 配置，状态轨迹确定（随机性来自显式 `rng` 注入）。
-- I6：一旦 `opening` 答应了开回合（`openTurn` 回 ok），这次唤醒最终必须落到两种收口之一——`turn_start` 之后有回合收尾，或 `abort` 把状态机拉回可继续的状态。不允许「台账里记了 `open`、状态永远停在 `busy`」。所有投递前的提前返回（手动/定时静默、准入拒绝、节奏拦截、会话重置、投递失败）都要 `abort`。
+- I6：一旦 `opening` 答应了开回合（`openTurn` 回 ok），这次唤醒最终必须落到两种收口之一——`turn_start` 之后有回合收尾，或 `abort` 把状态机拉回可继续的状态。不允许「台账里记了 `open`、状态永远停在 `busy`」。所有投递前的提前返回（手动/定时静默、准入拒绝、节奏拦截、会话重置、投递失败）都要 `abort`。**准入拒绝例外**：它是判定而不是瞬时故障，走 `abort{deny:true}` 直接收段退场——按可重试故障处理，只会在同一个结论上重试到 `runCapAt`（实测私聊 1000000010 连问 31 次、占 30 分钟）。
 - I7：**`busy` 必须有回合接着。** 进入 `busy` 只有两条正路：自己开成了（`opened.ok`）或消息塞进了一只真在跑的回合（`inject` 成功）。「想开一枪但外面还忙」（`opened.busy`）不是 `busy`——那是「它忙它的，我排我的」，一律落 `delaying` 退避重试（1s 起、翻倍、30s 封顶），保证任何时刻该会话都有一只定时器接着。另外 `busy` 自带 20 秒租约：到点用 `alive()` 探一次，回合不在了就按 `stale_busy` 收回。这两条是「收尾重开」那条死循环的根治，而不是在早退路径上再补一个 `abort`（D-021）。
 
 ## 3. 八个机制
@@ -267,7 +268,7 @@ scheduling:
     sleepMs: {min: 300000, max: 7200000}
     noActionLimit: 3       # 连续几次叫醒都没动作就重置回默认租约
   batch:
-    quietMs: 4000          # 群里安静多久再开口
+    quietMs: 8000          # 群里安静多久再开口
     maxWaitMs: 8000        # 最长攒多久（距第一条）
   presence:
     runMs: {min: 1800000, max: 1800000}   # 一段对话最长多久
@@ -277,9 +278,9 @@ scheduling:
   budget:
     wakesPerHour: {idle: 4, warm: 8, hot: 12}  # 三档按 heat 选，0=不限
   spin:
-    afterMs: 1800000       # 安静多久后可以考虑主动冒泡
-    probability: 0.2       # 每次判定的成功概率
-    cooldownMs: 5400000    # 两次主动冒泡的最小间隔
+    afterMs: 900000        # 安静多久后开始判定主动冒泡
+    probability: 0.3       # 每次判定的成功概率；判定只掷一次（在 pace 里）
+    cooldownMs: 3600000    # 判定间隔的均值，实际在 0.5–1.5 倍之间随机；闸门与重排归冷场计时器
   pacing:
     skipProbability: 0     # 已合批但决定不说（选择性沉默）
     cooldownMs: 0          # 说完话后的冷却，期间群里的闲话不跟；0 = 不设
@@ -308,12 +309,12 @@ scheduling:
 | `trigger.events.backlog` / `silenceEnded` / `idle` | 关 / 关 / 关 | 开 / 开 / 关 |
 | `trigger.events.nameMention/question/poke` | 关 | 开 |
 | `wake.infinite` / `wake.sleepMs` / `wake.noActionLimit` | true / 300000–7200000 / 3 | 同左 |
-| `batch.quietMs` / `maxWaitMs` | 0 / 15000（活跃期 10–30s 检查间隔取中位） | 4000 / 8000（v2 `batchWindowMs` 8000） |
+| `batch.quietMs` / `maxWaitMs` | 0 / 15000（活跃期 10–30s 检查间隔取中位） | 8000 / 8000（v2 `batchWindowMs` 8000） |
 | `presence.runMs` | 15–30min | 30min |
 | `presence.quietMs` / `requestMs` | 0 / 0（不提供在场窗口） | 10s / 5min |
 | `presence.observeMs` | 0 | 300000（观察窗默认上限） |
 | `budget.wakesPerHour` | 0/0/0（不限） | 4 / 8 / 12 |
-| `spin.afterMs` / `probability` / `cooldownMs` | 360000 / 0.25 / 1800000（冷场 6min 试探；v1 另有 30min 主动开话题，合并进 spin） | 1800000 / 0.2 / 5400000 |
+| `spin.afterMs` / `probability` / `cooldownMs` | 360000 / 0.25 / 1800000（冷场 6min 试探；v1 另有 30min 主动开话题，合并进 spin） | 900000 / 0.3 / 3600000（判定间隔均值 30–90min） |
 | `pacing.skipProbability` | 0.15（60s 内刚说过话则 0，`skipProbability`） | 0 |
 | `pacing.cooldownMs` | 0（一代没有冷却，靠 10–30s 检查间隔） | 0 |
 | `steer.gapMs` / `steer.maxPerTurn` | — / — | 800 / 3 |

@@ -187,6 +187,7 @@ deliverWakeV2InAddress  ← 闸门 B（同样的静默/角色卡再判一次）
 **S9 `spin.*.probability` 从未被读**
 
 - schema 有 `spin.idle.probability`、`spin.proactive.probability`（`config.mjs:58,63`，UI 标签"试探概率/开话题概率"），`spinPlanOf`/`armSpinTimer` 只读 `afterMs/cooldownMs/retryAfterMs/maxProbes`（`15696-15730`），`probability` 全仓仅 schema/文案命中。
+- 现状（2026-12-10 深夜修）：概率已接上，且只在 `paceVerdict` 掷一次；`armSpinTimer` 不再掷骰（见附录 H）。
 - 影响：管理员在控制台调概率，行为零变化；这类"哑开关"比没有更伤信任。
 - 建议：要么在到点时按概率抽样（并补 `retryAfterMs` 语义），要么从 schema 与 UI 删除。
 
@@ -392,7 +393,7 @@ open(plan) -> { accepted: true, receipt }         // 唯一准入点
 | `presence.holdOnSilent` | — | **schema 不存在**，代码有（死分支） |
 | `budget.wakesPerHour` | `config.toEnginePolicy` → `heat` / `pacing` | 生效（三档→单值，语义丢失） |
 | `spin.idle.probability` | — | **无读者**（S21） |
-| `spin.proactive.probability` | — | **无读者**（S21，复核确认 0 命中） |
+| `spin.proactive.probability` | — | 修复前无读者（S21）；现由 `paceVerdict` 读取（附录 H） |
 | `steer.graceMs` | `steer.mjs:31-32` 需 `turn.endsAt`，从未传入 | **无读者**（S26，死参数） |
 | `pacing.replyDelayMs` | `pace.replyDelayOf` | 生效 |
 | `delivery.gapMs/maxMessageChars/mergeHalves/maxMessagesPerReply` | `bridge.js:9638`、`11041`、发送层 | 生效 |
@@ -432,7 +433,7 @@ open(plan) -> { accepted: true, receipt }         // 唯一准入点
 | `presence_open/close/armed`（`state/scheduling.jsonl`） | 0 |
 | `"via":"presence"`（`state/turn-log.jsonl`） | 0；`terminal=deferred` 67 |
 | `state/presence.jsonl` 状态分布（21094 条） | idle 19986 / suspended 706 / delaying 181 / observing 165 / busy 56 |
-| `spin.proactive.probability` 读者（排除 config.mjs） | 0 |
+| `spin.proactive.probability` 读者（排除 config.mjs） | 0（修复前；现 1 处，在 `paceVerdict`） |
 | `DEFERRED_MIN_MS` 出现次数 | 1（`bridge.js:9317`，无定义） |
 | `longGapProbability` / `maxMessagesPerReply` 读者 | 0 / 0 |
 | `wakeConfig` 在 `bridge.js:12500-15850` | 41 处，全为租约读写，无闸门 |
@@ -449,7 +450,7 @@ open(plan) -> { accepted: true, receipt }         // 唯一准入点
 | 延后回话下限 | `src/turn/index.mjs` 定义 `DEFERRED_MIN_MS = 60_000` 并导出；`bridge.js` 导入，`turn_finish(deferred)` 的窗口夹在 1–10 分钟 | S3 |
 | 在场归因 | `deliverWakeV2InAddress` 在有活动窗口时写 `presence_wake`（`key/reason/purpose/windowMs/quietMs/waitedMs`） | S12 的最小闭环 |
 | 冷场闸门 | `bridge.js` `sleepLeaseBlocksSpinV2`：`wake.infinite` 或 `sleepUntil > now` 时，`spin.idle` 与 `spin.proactive` 都不唤醒；睡眠期不消耗 `maxProbes` | S9/S27 的主动源部分 |
-| 冷场概率 | `spinPlanOf` 带出 `probability`，`rollSpinV2` 在到点后按概率决定是否唤醒 | S21 |
+| 冷场概率 | 概率接上后收归一处：`paceVerdict` 掷一次骰，`armSpinTimer` 不再掷（附录 H） | S21 |
 | 分条节奏 | `planOutboundMessages`：六成连发、四成停 `gapMs`；`longGapProbability` 命中时停 5–10 秒；v2 预设 `gapMs` 对齐 1000–3000 | S25 的分条部分 |
 | 条数上限 | 发送口按 `maxMessagesPerReply` 拦截，超量返回 400 让模型合并 | S25 |
 | 中途插入命名 | 删 `steer.graceMs`（死参数）；分组改「中途插入」、上限改「消息中途插入上限」；`interrupt` 映射与策略字段一并删除 | S26 |
@@ -479,3 +480,75 @@ open(plan) -> { accepted: true, receipt }         // 唯一准入点
 | `node scripts/check-prompt-texts.mjs` | 通过（turn 模板渲染 259 字 ≤ 260） |
 | `node scripts/test-audit.mjs` | 176/176 全过（含 `test-prompt-golden` 基线重录） |
 | `npm run docs:index:check` | 通过（新增 review 文档已入索引） |
+
+## 附录 G · 追加修复（2026-12-10 夜）
+
+背景：用户先要求「修复发现的问题」，随后说明第 4 条（冷场主动开口）需要进一步说明。本轮只修 1–3，**proactive 的 `afterMs`/跳冷概率保持原样**，等用户补充后再动。
+
+### G1 准入拒绝 = 结论，不是故障
+
+- `src/scheduling/scheduler.mjs` 的 `abort(key, { reason, retryAt, deny })` 新增 `deny`：
+  `deny:true` → `endRun('turn:<code>')`、清 `pending/carry`、`suspended`、`turn_end(terminal:'denied')`，**不重试**；默认路径不变（`pace`/`session_reset`/`deliver_failed` 仍可重试）。
+- `src/bridge.js` 准入拒绝处改为 `abortWake(turn.code, undefined, { deny: true })`，日志补「本段收口」。
+- 台账面：`open → turn_start → abort(deny) → run_end → turn_end(denied)` 现在能配平，`run_end.endReason` 记 `turn:denied_*`。
+- 现场依据：私聊 `1000000010` 在 `10:14:25Z–10:40:39Z` 连续 31 次 `continuity` 准入拒绝（`DENY_CODES.directed`），`run 42` 从 `10:13:55Z` 挂到 `10:43:55Z`，期间 `open/turn_start` 各 32 条、`turn_end` 0 条。
+
+### G2 observe 窗口跨 `deferred` 保留
+
+- `turn_finish(deferred)` 只关 `purpose=reply` 窗口；`purpose=observe` 保留到 `deadlineAt`，由 `presenceSampleTimer` 到期按 `timeout` 收。
+- 依据：`100000006` 的 observe 窗口在 `run_end(deferred)` 两秒后被 `closePresenceV2('deferred')` 关掉，`presence_wake` 无从产生，`via=presence` 长期为 0——「退场前再听一段」等于没听。
+- 存量一致性：`reply` 窗口仍随 `deferred` 关闭（`test-presence` 的 reply 用例保持绿）。
+
+### G3 规格回写
+
+- `docs/spec/SCHEDULING_SPEC.md` §2.2：增 `busy + deny → suspended` 行；修正 `observing 到期 → held` 为 `suspended`；I6 写明「准入拒绝是判定，不是瞬时故障」。
+- `docs/spec/PRESENCE_WINDOW_SPEC.md` §6.1/§6.2/§6.3/§7：到期扫描改为实际的 `presenceSampleTimer`（60s）；`deferred` 关窗只对 `reply` 生效，`observe` 保留并说明原因。
+
+### 增量验证
+
+| 检查 | 结果 |
+|---|---|
+| `node scripts/test-scheduling-engine.mjs` | 32/32（新增 2 条 deny 用例：段内收口、段外不钉住） |
+| `node scripts/test-presence.mjs` | 6/6（新增 observe 跨 deferred 用例） |
+| `test-turn-contract / test-admission` | 16/16、7/7 |
+| `test-scheduling-config / test-scheduler / test-heat / test-steer / test-pace` | 全绿 |
+| `test-silence-schedule / test-session-proactive` | 4/4、6/6 |
+| `node scripts/test-audit.mjs` | 176/176（88s） |
+| `npm run verify:repo` | 114 通过 / 0 失败 |
+| `npm run verify:imports` | 123 文件 / 414 导入通过 |
+| `npm run verify:prompt-contract` | 通过 |
+| `npm run docs:index:check` | 重新生成后通过 |
+
+## 附录 H · 冷场主动频率对齐 main（2026-12-10 深夜）
+
+背景：用户定「冷场主动属主动行为，应与其他主动行为一样由白名单统一管理」（m01761），随后定「实际频率应当和 main 的一致」（m01780）。
+
+### H1 修复前为什么几乎不开口
+
+- 冷场计时器（`armSpinTimer`）先 `rollSpinV2(0.3)`，命中才 `scheduleWakeV2('proactive')`；投递后 `paceVerdict` 又按 `spin.proactive.probability` 掷一次 → 0.3² = 0.09。
+- 判定间隔固定 90 分钟（`cooldownMs 5400000`），且 `pace_idle` 回 `retryAt = now + 90min`，`bridge.js:13878` 照此排一枪 `followup` → 每轮都开出一个 20 秒后被 `stale_busy` 收掉的孤儿回合。台账 `1000000011`：`plan:34 deliver:14 pace:14 abort:20 open:14 turn_start:14 turn_end:4`。
+- 有效频率 ≈ 90min / 0.09 ≈ 16.7h；main 是 15min 起判、30–90min 一次、p=0.3，期望 ≈ 3.3h。
+
+### H2 改动
+
+| 位置 | 改动 |
+|---|---|
+| `src/session/pace.mjs` | `pace_idle` 不再返回 `retryAt`（排期归冷场计时器），掷骰仍只在此处 |
+| `src/bridge.js` `armSpinTimer` | proactive 分支删掉 `rollSpinV2`；重排改为 `cooldown × (0.5 + random())` |
+| `src/bridge.js` 投递口 | `followup` 仅在 `retryAt > now` 时排，消除 0ms 孤儿回合 |
+| `src/scheduling/config.mjs` | v2 预设 `spin.proactive.cooldownMs` 5400000 → 3600000（抖动后 30–90min）；标签改「开话题判定间隔」 |
+| `scripts/test-pace.mjs` | 判定四改为断言不返回 `retryAt` |
+
+### H3 仍未对齐
+
+main 的四个概率修饰因子（`pendingThoughts×1.4`、30 分钟内说过×0.5、23:00–08:00×0.3、1 小时内自己刷屏×0.3）nexus 没有；nexus 夜间另有睡眠租约抑制，部分抵消但不能替代。等实跑一轮再看是否移植。
+
+### H4 验证
+
+| 检查 | 结果 |
+|---|---|
+| `test-pace` | 10/10 |
+| `test-scheduling-config` | 21/21 |
+| `test-scheduler` | 7/7 |
+| `test-scheduling-engine` | 32/32 |
+| `test-heat` / `test-steer` | 11/11、5/5 |

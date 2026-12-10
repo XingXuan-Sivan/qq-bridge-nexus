@@ -45,6 +45,7 @@ presence: {
   wallClock: number,     // 实际挂钟上限（deadlineAt 被 runMs 截断时记原值，供排障）
   closedAt: number,
   closeReason: '' | 'timeout' | 'cancel' | 'replied' | 'deferred' | 'replaced',
+  // 'deferred' 只出现在 reply 窗口；observe 窗口跨 deferred 保留（见 §6.3）
   renews: number         // 同一窗口被 request 覆盖的次数，上限 2
 } | null
 ```
@@ -205,7 +206,7 @@ noticePresenceInboundV2(key, at);   // 有未关闭窗口：lastInboundAt = at�
 
 ### 6.2 到期与关窗
 
-- 不新增 `setInterval`：复用 wake scheduler 既有的定时器 tick（`state.timers` 那一族），每 tick 扫一次「有窗口且 `now >= deadlineAt`」的会话，关窗并记 `presence_close{reason:'timeout'}`。
+- 不新增 `setInterval`：由 `presenceSampleTimer`（`src/bridge.js`，60 秒一次）顺带扫「有窗口且 `now >= deadlineAt`」的会话，关窗并记 `presence_close{reason:'timeout'}`；它同时负责写 `presence.jsonl` 快照与 `satisfiedAt`。
 - `runUntil` 存在时，`deadlineAt = min(requestedAt + windowMs, runUntil)`；被截断时 `wallClock` 记原值。
 
 ### 6.3 关闭点
@@ -215,7 +216,7 @@ noticePresenceInboundV2(key, at);   // 有未关闭窗口：lastInboundAt = at�
 | `deadlineAt` 到 | `timeout` |
 | `presence.cancel` | `cancel` |
 | `turn_finish(replied)` | `replied` |
-| `turn_finish(deferred)` | `deferred` |
+| `turn_finish(deferred)` | `deferred`（仅 `purpose=reply`；`observe` 保留窗口，见 §7） |
 | 再次 `request` 覆盖 | `replaced` |
 
 ## 7. 闸门（`/api/turn/finish`）
@@ -228,7 +229,8 @@ noticePresenceInboundV2(key, at);   // 有未关闭窗口：lastInboundAt = at�
 | `silent` | 已满足 / 无窗口 | 放行；满足则关窗（`replied` 除外，见下） |
 | `silent` | `purpose=reply` | 放行，关窗（`reason:'timeout'` 之外记 `silent`→用 `timeout` 不合适，统一记 `reason:'cancel'`？见下注） |
 | `replied` | 任意 | 放行；若窗口是 `observe`，清 `satisfiedAt`（重新观察），不关窗 |
-| `deferred` | 任意 | 放行，关窗 `reason:'deferred'` |
+| `deferred` | `purpose=reply` | 放行，关窗 `reason:'deferred'` |
+| `deferred` | `purpose=observe` | 放行，**不关窗**：「观察完再退场」与「稍后再说」不矛盾，回来时人还在场；到期由 `presenceSampleTimer` 按 `timeout` 收 |
 
 注：`silent` 且窗口 `purpose=reply` 时按 `cancel` 关窗并记 `presence_close{reason:'cancel'}`，`hint` 不出现——reply 窗口本来就不拦退场。
 

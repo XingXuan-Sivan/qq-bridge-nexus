@@ -72,12 +72,12 @@ nexus 不用"模型在回合里等"，用"回合在记账上开着"来实现同�
 | `trigger.events.atMention / keyword` | true / true | true / true |
 | `trigger.events.nameMention / question / poke` | true / true / true | false / false / true |
 | `trigger.events.backlog / silenceEnded` | true / true | false / false |
-| `batch.quietMs / maxWaitMs` | 4000 / 8000 | 0 / 0 |
+| `batch.quietMs / maxWaitMs` | 8000 / 8000 | 0 / 0 |
 | `presence.runMs` | {1800000, 1800000} | {900000, 1800000} |
 | `presence.observeMs` | 300000 | 0 |
 | `presence.quietMs` / `requestMs` | 10000 / 300000 | 0 / 0 |
 | `pacing.skipProbability` | 0 | 0.15 |
-| `spin.afterMs / probability / cooldownMs` | 1800000 / 0.2 / 5400000 | 360000 / 0.25 / 1800000 |
+| `spin.afterMs / probability / cooldownMs` | 900000 / 0.3 / 3600000 | 360000 / 0.25 / 1800000 |
 | `budget.wakesPerHour` | 12 | 0（不限） |
 | `delivery.mode` | tool | forward |
 | `delivery.allowQuote` / `noQuoteInPrivate` | true / true | false / true |

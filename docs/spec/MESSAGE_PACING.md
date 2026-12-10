@@ -124,7 +124,7 @@ window    = round(max(0, min(remaining, quiet - (now - last))))
 | 档 | 安静窗口 | 上限 |
 | --- | --- | --- |
 | `direct` | 0 | 0（被直接找上门不等窗口，`toEnginePolicy` 写死） |
-| `ambient` | `batch.quietMs`（v2 预设 4000） | `batch.maxWaitMs`（v2 预设 8000） |
+| `ambient` | `batch.quietMs`（v2 预设 8000） | `batch.maxWaitMs`（v2 预设 8000） |
 
 `effectivePolicy()` 会按会话热度覆盖 ambient 那一组：`hot` 收成 2000 / 4000，`idle` 把安静窗放到 8000、上限不变（见 §6.3）。热度只影响「多快叫它」与「多久能叫一次」，不改变谁能叫醒它。
 
@@ -201,7 +201,7 @@ ambient 这一档的量由 `budget.wakesPerHour` 一个数决定：回填间隔 
 
 `followup` 是节奏闸门 hold 之后补的那一枪：`paceVerdict` 判 `hold` 时接线先 `abortWake` 让调度器收回这一枪，再按 `pace.retryAt` 调 `scheduleWakeV2(key,'followup',{ delayMs })`。它和 `resume` 一样是时钟类，不耗预算，也不参与合批。
 
-冷场与主动开话题由桥接的 `planSpinV2` 排、由 `rollSpinV2` 掷：`spin.idle.{afterMs,probability,cooldownMs,retryAfterMs,maxProbes}` 管「刚聊完的试探」，`spin.proactive.{afterMs,probability,cooldownMs}` 管「长时间没人时主动开话题」，`probability` 决定到点后是否真的唤醒。会话处在睡眠租约（`wake.sleepUntil` 或 `wake.infinite`）时这两类都不排；真实来电（@ / 私聊 / 关键词，由触发面决定）照常叫醒。
+冷场与主动开话题由桥接的冷场计时器排期（`afterMs` 到点才排一枪，重排间隔为 `cooldownMs` 均值的 0.5–1.5 倍随机），是否真的开口由 `paceVerdict` 按 `probability` 掷**一次**骰决定：`spin.idle.{afterMs,probability,cooldownMs,retryAfterMs,maxProbes}` 管「刚聊完的试探」，`spin.proactive.{afterMs,probability,cooldownMs}` 管「长时间没人时主动开话题」。会话处在睡眠租约（`wake.sleepUntil` 或 `wake.infinite`）时这两类都不排；真实来电（@ / 私聊 / 关键词，由触发面决定）照常叫醒。
 
 ## 8 回合契约与 `turn_finish`
 
@@ -251,7 +251,7 @@ ambient 这一档的量由 `budget.wakesPerHour` 一个数决定：回填间隔 
 
 | 键 | 默认（social-v2） | 作用 | 边界 |
 | --- | --- | --- | --- |
-| `batch.quietMs` | `4000` | ambient 安静窗口（距最后一条） | 被 `batch.maxWaitMs` 压住 |
+| `batch.quietMs` | `8000` | ambient 安静窗口（距最后一条） | 被 `batch.maxWaitMs` 压住 |
 | `batch.maxWaitMs` | `8000` | ambient 窗口上限（距批首） | > 0 |
 | `presence.quietMs` | `10000` | 在场申请里「最后一条来信后静多久才叫醒」的缺省 | 0 = 立刻 |
 | `budget.wakesPerHour` | `12` | 每小时最多被叫醒几次，换算成 ambient 桶的回填间隔 | 0 = 不限 |

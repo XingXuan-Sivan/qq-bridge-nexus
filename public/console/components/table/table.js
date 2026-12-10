@@ -38,9 +38,12 @@ export function selectCellHtml({ value, checked = false, disabled = false, label
 /**
  * 列宽用 `<colgroup><col width="…">` 表达：width 是 HTML 表现属性，不受 CSP 对 style 的拦截；
  * 没写宽度的列由 table-layout:fixed 均分剩余宽度。多选列缺省 44（只容纳一个复选框）。
+ * 树形表是例外：首列不写宽度，改由 table.css 的 auto 布局按当前展开出来的内容自动收窄/变宽。
  */
-function colgroupHtml(columns) {
-  const cells = columns.map((column) => {
+function colgroupHtml(columns, tree = null) {
+  const cells = columns.map((column, index) => {
+    // 树形表首列不写进 colgroup：声明宽度由 tableHtml 写成 data-tree-width，初始化时转成单元格 min-width。
+    if (tree && index === 0) return '<col>';
     const width = column.width ?? (column.select ? 60 : '');
     return `<col${width === '' ? '' : ` width="${String(width).replace('px', '')}"`}>`;
   }).join('');
@@ -78,8 +81,11 @@ export function tableHtml(columns, rows, tree = null) {
     return `<tr${attrs}>${cells.map((cell) => `<td>${cell}</td>`).join('')}</tr>`;
   };
   const body = rows.map((row) => rowHtml(row, 1)).join('');
-  const treeAttrs = tree ? ` data-tree data-tree-expand-depth="${expandDepth}"` : '';
-  return `<table${columns.some((column) => column.select) ? ' data-select' : ''}${treeAttrs}>${colgroupHtml(columns)}${head}<tbody>${body}</tbody></table>`;
+  // 树表把首列的声明宽度带出来：它是默认宽度（min-width），展开出更长的路径时列宽自增。
+  const treeAttrs = tree
+    ? ` data-tree data-tree-expand-depth="${expandDepth}" data-tree-width="${esc(String(columns[0]?.width ?? ''))}"`
+    : '';
+  return `<table${columns.some((column) => column.select) ? ' data-select' : ''}${treeAttrs}>${colgroupHtml(columns, tree)}${head}<tbody>${body}</tbody></table>`;
 }
 
 /**
@@ -303,6 +309,17 @@ function setupTreeTable(table, hooks = {}) {
   const filterEls = [...table.querySelectorAll('[data-filter]')];
   const meta = table.querySelector('[data-table-meta]');
   const summary = table.querySelector('[data-table-summary]');
+
+  // 首列默认宽度：页面在 `columns[0].width` 里声明（建议 px；不写就按内容自适应）。
+  // 只写成 min-width，所以展开出更长的路径时列宽会自己变宽，收起后又回到默认值。
+  const treeTable = table.querySelector('table[data-tree]');
+  const widthHint = treeTable?.dataset.treeWidth || '';
+  if (widthHint) {
+    const size = /^\d+(?:\.\d+)?$/.test(widthHint) ? `${widthHint}px` : widthHint;
+    for (const cell of treeTable.querySelectorAll('thead th:first-child, tbody tr > td:first-child')) {
+      cell.style.minWidth = size;
+    }
+  }
 
   function setExpanded(row, open) {
     const button = row.querySelector('[data-tree-toggle]');

@@ -1,2 +1,5 @@
-/* 命令页的样式全部来自公共组件（表格、标签、字段开关、工具条），这里没有私有规则。
-   一旦出现只属于本页的样式，写在这个文件里，不要回流到公共样式。 */
+/* 树行首列带 16px 的展开按钮，按基线对齐时文字会显得偏上；这里按垂直居中排，其余全部复用组件样式。 */
+#section-commands .data-table th,
+#section-commands .data-table td {
+  vertical-align: middle;
+}

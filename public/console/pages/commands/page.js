@@ -11,7 +11,7 @@ const PERMISSION_LABEL = { all: '所有人', admin: '管理员', owner: '所有�
 const PERMISSION_FILTER = { all: 'everyone', admin: 'admin', owner: 'owner' };
 
 const COLUMNS = [
-  { label: '指令', width: '26%' },
+  { label: '命令', width: '260px' },
   { label: '类型', width: '88px' },
   { label: '来源', width: '150px' },
   { label: '描述' },
@@ -25,7 +25,7 @@ const FILTERS = [
     label: '来源',
     options: [
       { value: 'all', label: '全部来源' },
-      { value: 'bridge', label: '内置' },
+      { value: 'bridge', label: '核心' },
       { value: 'plugin', label: '插件' },
     ],
   },
@@ -63,14 +63,14 @@ function permissionCell(entry, locked) {
 function enabledCell(entry, locked) {
   const on = entry.effectiveEnabled !== false;
   const disabled = locked ? ' disabled' : '';
-  const hint = locked ? ' title="所属指令组已关闭"' : '';
+  const hint = locked ? ' title="所属命令组已关闭"' : '';
   return `<button type="button" class="field-switch" role="switch" data-command-enabled="${esc(entry.id)}" aria-checked="${on}" aria-label="启用 ${esc(entry.command)}"${disabled}${hint}><span class="field-switch-track" aria-hidden="true"></span><span>${on ? '开' : '关'}</span></button>`;
 }
 
 function sourceCell(entry) {
   return entry.source === 'plugin'
     ? `<span class="tag tag--primary">插件 ${esc(entry.pluginId || '')}</span>`
-    : '<span class="tag tag--info">内置</span>';
+    : '<span class="tag tag--info">核心</span>';
 }
 
 function rowOf(entry, locked) {
@@ -86,7 +86,7 @@ function rowOf(entry, locked) {
     attrs,
     cells: [
       `<code>${esc(entry.command)}</code>${args}`,
-      entry.type === 'group' ? '<span class="tag">指令组</span>' : '<span class="tag tag--info">指令</span>',
+      entry.type === 'group' ? '<span class="tag">命令组</span>' : '<span class="tag tag--info">命令</span>',
       sourceCell(entry),
       esc(entry.help || '（没有说明）'),
       permissionCell(entry, locked),
@@ -122,7 +122,7 @@ async function refresh() {
       search: { placeholder: '搜索命令或说明…' },
       refresh: true,
       filters: FILTERS,
-      meta: `命令 ${stats.commands ?? 0} 条 · 指令组 ${stats.groups ?? 0} 个 · 已关闭 ${stats.disabled ?? 0} 条`,
+      meta: `命令 ${stats.commands ?? 0} 条 · 命令组 ${stats.groups ?? 0} 个 · 已关闭 ${stats.disabled ?? 0} 条`,
       empty: '没有匹配的命令，换个筛选或关键词试试。',
     });
     initDataTables(host, { onRefresh: () => { refresh().catch(() => {}); } });

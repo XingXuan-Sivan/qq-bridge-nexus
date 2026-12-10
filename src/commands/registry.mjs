@@ -273,14 +273,14 @@ export function createCommandRegistry({ log = () => {} } = {}) {
       throw error;
     }
     if (!force && ancestorsOf(node.id).some((ancestor) => overrideOf(ancestor.id).enabled === false)) {
-      const error = new Error('所属指令组已关闭，先开启整组再改这里');
+      const error = new Error('所属命令组已关闭，先开启整组再改这里');
       error.code = 'locked';
       throw error;
     }
     const current = { ...overrideOf(node.id) };
     if ('permission' in patch) {
       if (!node.handler) {
-        const error = new Error('指令组没有可调整的权限');
+        const error = new Error('命令组没有可调整的权限');
         error.code = 'invalid';
         throw error;
       }

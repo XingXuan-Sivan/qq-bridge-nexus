@@ -293,6 +293,18 @@
   margin: 0;
 }
 
+/* 树形表首列：页面声明的首列宽度是默认值（table.js 把它写成单元格 min-width），
+   展开出更长的路径时列宽自动加长，收起子树后回到默认值；不声明就按内容自适应。
+   隐藏行是 display:none，不参与自动布局；其余列的声明宽度照旧生效。 */
+.data-table--tree .table-wrap table {
+  table-layout: auto;
+}
+.data-table--tree .table-wrap th:first-child,
+.data-table--tree .table-wrap td:first-child {
+  width: 1%;
+  white-space: nowrap;
+}
+
 /* 树形表：缩进与展开箭头只影响第一列，其余列仍按表格对齐。 */
 .data-table--tree .tree-cell {
   display: flex;

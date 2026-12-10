@@ -251,7 +251,17 @@ try {
     // 组关闭后，子命令的权限与开关都不可单独改。
     assert.equal(await page.locator('[data-command-tree] tr[data-id="remind.add.daily"] [data-command-permission]').isDisabled(), true, '组关闭时子命令权限不可改');
     assert.equal(await page.locator('[data-command-tree] tr[data-id="remind.add.daily"] [data-command-enabled]').isDisabled(), true, '组关闭时子命令开关不可点');
-    assert.match(await page.locator('[data-command-tree] .table-toolbar').innerText(), /命令 6 条 · 指令组 4 个 · 已关闭 3 条/);
+    assert.match(await page.locator('[data-command-tree] .table-toolbar').innerText(), /命令 6 条 · 命令组 4 个 · 已关闭 3 条/);
+    // 首列默认宽度取页面声明（260px）；展开更深的路径后自动加宽，收起回到默认值。
+    const treeWidth = () => page.locator('[data-command-tree] thead th').first().evaluate((node) => node.getBoundingClientRect().width);
+    const defaultWidth = await treeWidth();
+    assert.ok(Math.abs(defaultWidth - 260) <= 6, `命令列默认宽度 260px，实际 ${defaultWidth}px`);
+    await page.locator('[data-command-tree] tr[data-id="remind.add"] [data-tree-toggle]').click();
+    await page.waitForTimeout(200);
+    const grownWidth = await treeWidth();
+    assert.ok(grownWidth > defaultWidth + 10, `展开更深的路径后命令列加宽：${defaultWidth} → ${grownWidth}`);
+    await page.locator('[data-command-tree] tr[data-id="remind.add"] [data-tree-toggle]').click();
+    await page.waitForTimeout(200);
     // 搜索按命令文本过滤，祖先组跟着留下（先测过滤，避免与随后的重绘抢时序）。
     await page.fill('[data-command-tree] [data-table-search]', 'note add');
     await page.waitForTimeout(300);
@@ -1775,18 +1785,14 @@ try {
     assert.ok(await page.locator('#pbTable tbody tr').count() >= 4, '树表应至少铺出顶层与子节点');
     const headers = (await page.locator('#pbTable thead th').allInnerTexts()).map((text) => text.trim());
     assert.deepEqual(headers, ['节点', '启用', '来源', '类型', '回合', '投递'], '列顺序：来源在类型之前');
-    const widthRatios = await page.locator('#pbTable thead th').evaluateAll((nodes) => {
-      const widths = nodes.map((node) => node.getBoundingClientRect().width);
-      const total = widths.reduce((sum, width) => sum + width, 0);
-      return widths.map((width) => width / total);
-    });
-    const near = (actual, expected) => Math.abs(actual - expected) < 0.02;
-    assert.ok(near(widthRatios[0], 0.36), `节点列约占 36%，实际 ${widthRatios[0]}`);
-    assert.ok(near(widthRatios[1], 0.08), `启用列约占 8%，实际 ${widthRatios[1]}`);
-    assert.ok(near(widthRatios[2], 0.20), `来源列约占 20%，实际 ${widthRatios[2]}`);
-    for (const index of [3, 4, 5]) {
-      assert.ok(near(widthRatios[index], 0.12), `第 ${index + 1} 列约占 12%，实际 ${widthRatios[index]}`);
-    }
+    const nodeWidth = () => page.locator('#pbTable thead th').first().evaluate((node) => node.getBoundingClientRect().width);
+    const collapsedWidth = await nodeWidth();
+    assert.ok(Math.abs(collapsedWidth - 240) <= 6, `节点列取页面声明的默认宽度 240px，实际 ${collapsedWidth}px`);
+    await page.locator('#pbTable tr[data-tree-row] [data-tree-toggle]').first().click();
+    await page.waitForTimeout(150);
+    const expandedWidth = await nodeWidth();
+    assert.ok(Math.abs(expandedWidth - collapsedWidth) <= 6, `子树没超过默认宽度时不加宽：${collapsedWidth} → ${expandedWidth}`);
+    await page.locator('#pbTable tr[data-tree-row] [data-tree-toggle]').first().click();
     const summary = await page.locator('#pbSummaryRow').textContent();
     assert.match(summary, /告警阈值 20000 字/, '概览要有总量告警阈值');
     assert.match(summary, /人格上限 8000 字/, '概览要有人格注入上限');

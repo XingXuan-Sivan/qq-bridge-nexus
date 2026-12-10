@@ -9,7 +9,7 @@
 
 - **一张表管所有命令**：命令改为路径式声明（`path: ['person', 'name']`，最多四段），注册表按段建树、按最长路径匹配；命令文本由路径派生（`/person name`），不再有 `aliases` 与 `group` 字段，手写帮助清单也一并删除。
 - **管理命令并入同一张表并按风险重新分档**：只读诊断与可逆的档案维护（`/status`、`/approvals`、`/audit`、`/whois`、`/people`、`/review`、`/person name|level|prefer|alias`、`/note add`）为 `admin` 档，管理员在群里和私聊都能用；动全局、对外发言、删数据与批跨群共享（`/panic`、`/say`、`/person forget`、`/note del`、`/share …`、`/remind …`）留给 `owner`。判定统一在 `src/commands/gate.mjs`；`src/admin/owner-commands.js` 与 `src/scheduler/commands.js` 两个手写解析器删除。定时任务改为 `/remind add daily …`、`/remind del <编号>` 这样的路径形态。
-- **控制台命令页换成树形表格**：复用 `dataTableHtml` 的树行，列是命令 / 类型 / 来源 / 描述 / 权限 / 启用；组节点可整组开关并级联到子命令，组关闭后子命令显示「所属指令组已关闭」且不可单独编辑；搜索、来源、权限、状态四个筛选叠加，计数在工具条上。
+- **控制台命令页换成树形表格**：复用 `dataTableHtml` 的树行，列是命令 / 类型 / 来源 / 描述 / 权限 / 启用；组节点可整组开关并级联到子命令，组关闭后子命令显示「所属命令组已关闭」且不可单独编辑；搜索、来源、权限、状态四个筛选叠加，计数在工具条上。
 - **帮助由注册表生成**：`/help` 列出全部可见命令，只打组名（如 `/person`）只列这一组；插件命令也走同一套路径（`ctx.commands.register({ path: ['hello'] })`）。
 
 ### 控制台布局

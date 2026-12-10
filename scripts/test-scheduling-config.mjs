@@ -125,9 +125,9 @@ test('平台档案整个缺失时退回内核默认', () => {
 
 test('引擎策略只翻译当前会被读的字段，未接上的机制原样带出', () => {
   const policy = toEnginePolicy(resolveSchedulingConfig({}).config);
-  assert.equal(policy.batching.ambient.quietMs, 4000);
+  assert.equal(policy.batching.ambient.quietMs, 8000);
   assert.deepEqual(policy.batching.direct, { quietMs: 0, maxWaitMs: 0 });
-  assert.deepEqual(policy.batching.ambient, { quietMs: 4000, maxWaitMs: 8000 });
+  assert.deepEqual(policy.batching.ambient, { quietMs: 8000, maxWaitMs: 8000 });
   assert.equal(policy.presence.observeMs, 300000);
   assert.equal(policy.steer.maxPerTurn, 3);
   assert.equal(policy.turn.maxMs, 600000);
@@ -231,7 +231,7 @@ test('调度页字段声明：九组卡片（触发面搬去行为页）、字�
   assert.equal(byName.get('presence.runMs.min').unit, '毫秒');
   assert.equal(byName.get('presence.runMs.min').presetValue, 1800000);
   assert.equal(byName.get('batch.quietMs').value, 2500);
-  assert.equal(byName.get('batch.quietMs').presetValue, 4000);
+  assert.equal(byName.get('batch.quietMs').presetValue, 8000);
   assert.equal(byName.get('batch.quietMs').changed, true);
   assert.equal(byName.get('batch.maxWaitMs').changed, false);
   // 枚举 / 开关 / 数组各有各的控件。

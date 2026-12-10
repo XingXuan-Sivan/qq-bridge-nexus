@@ -581,6 +581,44 @@ test('abort：给了 retryAt 就按点再排一枪，而不是立刻重试', () 
   assert.equal(opens.length, opened + 1);
 });
 
+test('deny：准入拒绝收段退场，不再等到 runCapAt 空转', () => {
+  const { scheduler, clock, events, opens } = harness();
+  const key = 'qq:group:40';
+  scheduler.inbound(key, { tier: 'direct', reason: 'private' });
+  scheduler.finished(key, { terminal: 'replied' });
+  const runId = scheduler.stateOf(key).runId;
+  assert.ok(runId > 0, '发言之后应该在段里');
+  const opened = opens.length;
+
+  // 准入给了结论：这批消息不构成开口理由。调度器要收段，而不是 30 秒后再问一遍。
+  scheduler.abort(key, { reason: 'denied_directed', deny: true });
+  const st = scheduler.stateOf(key);
+  assert.equal(st.state, 'suspended');
+  assert.equal(st.runId, 0, 'deny 之后段必须收掉');
+  assert.ok(events.some((e) => e.kind === 'run_end' && e.runId === runId && e.endReason === 'turn:denied_directed'));
+  assert.ok(events.some((e) => e.kind === 'turn_end' && e.terminal === 'denied'));
+
+  clock.advance(35 * 60_000);
+  assert.equal(opens.length, opened, 'deny 之后不许自己再开回合');
+
+  scheduler.inbound(key, { tier: 'direct', reason: 'private' });
+  clock.advance(1_000);
+  assert.equal(opens.length, opened + 1, '下一条真实消息照常起段');
+});
+
+test('deny：不在段里时也只退场，不钉住会话', () => {
+  const { scheduler, clock, opens } = harness();
+  const key = 'qq:group:41';
+  scheduler.inbound(key, { tier: 'ambient', reason: 'backlog' });
+  scheduler.abort(key, { reason: 'denied_passive', deny: true });
+  assert.equal(scheduler.stateOf(key).state, 'suspended');
+
+  const opened = opens.length;
+  scheduler.inbound(key, { tier: 'ambient', reason: 'backlog' });
+  clock.advance(9_000);
+  assert.equal(opens.length, opened + 1);
+});
+
 test('重试不重复扣预算：同一枪只付一次钱', () => {
   const h = harness({}, { openTurn: () => ({ ok: false, busy: true }) });
   const key = 'qq:group:30';

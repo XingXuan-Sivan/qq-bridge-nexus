@@ -86,12 +86,12 @@ test('判定三：选择性沉默 → 越热闹越容易少说，刚说过话就
   assert.equal(speak(paceVerdict({ policy, st: paceOf({}), reason: 'silenceEnded', now: NOW, rng: () => 0 })), true);
 });
 
-test('判定四：冷场主动开口 → 按 spin.probability 冒泡，没冒就隔 spin.cooldownMs 再来', () => {
+test('判定四：冷场主动开口 → 只看 spin.probability，排期交给冷场计时器（不回 retryAt）', () => {
   const policy = policyOf({ spin: { idle: { probability: 0, cooldownMs: 1000 } } });
   const verdict = paceVerdict({ policy, st: paceOf({}), reason: 'idle', now: NOW, rng: () => 0 });
   assert.equal(verdict.action, 'hold');
   assert.equal(verdict.code, PACE_CODES.idle);
-  assert.equal(verdict.retryAt, NOW + 1000, '复查时刻 = now + spin.idle.cooldownMs');
+  assert.equal(verdict.retryAt, undefined, '不排复查：重排由 bridge 的冷场计时器负责');
   // 概率为 1 → 每次都开口。
   assert.equal(speak(paceVerdict({ policy: policyOf({ spin: { idle: { probability: 1, cooldownMs: 1000 } } }), st: paceOf({}), reason: 'idle', now: NOW, rng: () => 0.99 })), true);
   // 只对 idle 生效：闲话不受影响。

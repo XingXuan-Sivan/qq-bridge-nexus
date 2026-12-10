@@ -43,7 +43,13 @@ async function test(name, opts, run) {
     }
     return { ok: true, status: 200, json: async () => ({ status: 'ok', retcode: 0, data: { message_id: 9001 } }) };
   };
-  const h = await bridgeHarness({ globals: { fetch: fetchStub }, ...(opts.behavior ? { behavior: opts.behavior } : {}), ...(opts.scheduling ? { scheduling: opts.scheduling } : {}) });
+  // 分条长间隔是概率性的（`longGapProbability`）；这组用例只验顺序与句柄，
+  // 关掉长间隔，免得 5–10 秒的停顿把 `waitFor` 和夹具生存期拖过去。
+  const scheduling = {
+    ...(opts.scheduling ?? {}),
+    delivery: { longGapProbability: 0, ...(opts.scheduling?.delivery ?? {}) },
+  };
+  const h = await bridgeHarness({ globals: { fetch: fetchStub }, ...(opts.behavior ? { behavior: opts.behavior } : {}), scheduling });
   // 发送工具只对 Agent 会话开放；写接口还要一张本轮许可（checkSend 的闸门）。
   h.state.profiles[KEY].agentPreset = 'agent-default';
   assert.equal(h.openTurn(KEY, { operator: true }).ok, true, '先签一张本轮许可');

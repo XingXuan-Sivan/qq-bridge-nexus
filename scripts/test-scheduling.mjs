@@ -1,4 +1,4 @@
-﻿// 调度内核（src/scheduling/）的回归：合批、预算、收尾判据、策略解析、溢出交代。
+// 调度内核（src/scheduling/）的回归：合批、预算、收尾判据、策略解析、溢出交代。
 //
 // 前四组是纯函数（无 IO、无时钟依赖），第五组走夹具验证桥接侧的接线：
 // 「合批窗口真的排上了定时器」「direct 打空真的照常投递」「积压真的会触达」「溢出真的被交代」。
@@ -144,7 +144,7 @@ await test('溢出：多次裁剪合并成一个区间，读水位越过末条�
 await test('策略：空配置落到内核默认预设，覆盖值只改自己', () => {
   const fallback = resolveSchedulingPolicy({}, { preset: 'social-v2' });
   assert.deepEqual(fallback.batching.direct, { quietMs: 0, maxWaitMs: 0 }, '点名不攒批');
-  assert.deepEqual(fallback.batching.ambient, { quietMs: 4000, maxWaitMs: 8000 });
+  assert.deepEqual(fallback.batching.ambient, { quietMs: 8000, maxWaitMs: 8000 });
   assert.equal(fallback.pacing.ambient.capacity, 6);
   const tuned = resolveSchedulingPolicy({ batch: { quietMs: 1000, maxWaitMs: 2000 } });
   assert.deepEqual(tuned.batching.ambient, { quietMs: 1000, maxWaitMs: 2000 });

@@ -141,6 +141,21 @@ await test('reply 窗口不拦 silent 收尾，并随收尾关窗', async () => 
   });
 });
 
+await test('observe 窗口跨 deferred 保留：退场再回来还在场', async () => {
+  await withHarness(async ({ h, st, server }) => {
+    h.openBridgeTurn(KEY, { reason: 'atMention' });
+    const opened = await post(server, '/api/presence/request', { key: KEY, purpose: 'observe', quietMs: 60000 }, { token: st.agentToken });
+    assert.equal(opened.status, 200);
+    // 「观察完再退场」与「稍后再说」不矛盾：observe 窗口留着，deferred 回来时人还在场。
+    const done = await post(server, '/api/turn/finish', { key: KEY, terminal: 'deferred', until: 'after:5m' }, { token: st.agentToken });
+    assert.equal(done.status, 200, JSON.stringify(done.json));
+    const sessions = await get(server, '/api/sessions');
+    const entry = entryOf(sessions.json);
+    assert.ok(entry.presence, 'observe 窗口不应该跟着 deferred 关掉');
+    assert.equal(entry.presence.purpose, 'observe');
+  });
+});
+
 await test('续窗有上限：连着申请第四次被拒', async () => {
   await withHarness(async ({ st, server }) => {
     const statuses = [];

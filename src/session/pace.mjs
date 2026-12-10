@@ -100,14 +100,13 @@ export function paceVerdict({ key, policy, st, reason, operator = false, now = D
     }
   }
 
-  // 4 冷场：试探与主动开话题各按自己阶段的概率决定这次要不要冒泡，
-  //   没冒就隔对应阶段的冷却再看。
+  // 4 冷场：要不要冒泡只看这一处（调度器那边不再掷骰），不中就交给冷场计时器
+  //   按 `spin.*.cooldownMs` 的抖动间隔重排；这里不回 retryAt，避免同一枪被排两次。
   const stage = reason === 'idle' ? idleStage : (reason === 'proactive' ? proactiveStage : null);
   if (stage) {
     const speakProbability = Math.max(0, Math.min(1, Number(stage.probability) || 0));
     if (speakProbability <= 0 || rng() >= speakProbability) {
-      const retryMs = Math.max(0, Math.round(Number(stage.cooldownMs) || 0));
-      return { action: 'hold', code: PACE_CODES.idle, retryAt: now + retryMs };
+      return { action: 'hold', code: PACE_CODES.idle };
     }
   }
 

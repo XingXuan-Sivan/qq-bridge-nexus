@@ -143,7 +143,7 @@ export const SCHEDULING_FIELDS = Object.freeze({
   'spin.idle.maxProbes': { label: '最多追加几次', hint: '0 表示试探一次就退。' },
   'spin.proactive.afterMs': { label: '安静多久后可主动开话题' },
   'spin.proactive.probability': { label: '开话题概率' },
-  'spin.proactive.cooldownMs': { label: '开话题冷却', hint: '两次主动开话题之间的最短间隔。' },
+  'spin.proactive.cooldownMs': { label: '开话题判定间隔', hint: '两次判定之间的平均间隔；实际在 0.5–1.5 倍之间随机（默认 30–90 分钟）。' },
 
   'pacing.skipProbability': { label: '选择性沉默概率', hint: '积压越多越容易先不说话。' },
   'pacing.cooldownMs': { label: '两次开口的最小间隔' },
@@ -251,13 +251,14 @@ export const SCHEDULING_PRESET_VALUES = Object.freeze({
       },
     },
     wake: { infinite: true, sleepMs: { min: 300000, max: 7200000 }, noActionLimit: 3 },
-    batch: { quietMs: 4000, maxWaitMs: 8000 },
+    batch: { quietMs: 8000, maxWaitMs: 8000 },
     // 说完话只留观察窗：窗内还在场，窗过了就退场，普通消息照常按触发面叫醒。
     presence: { runMs: { min: 1800000, max: 1800000 }, observeMs: 300000, quietMs: 10000, requestMs: 300000 },
     budget: { wakesPerHour: 12, sendPerMinute: 8, proactivePerHour: 12 },
     spin: {
       idle: { afterMs: 0, probability: 0, cooldownMs: 0, retryAfterMs: 0, maxProbes: 0 },
-      proactive: { afterMs: 900000, probability: 0.3, cooldownMs: 5400000 }
+      // 判定间隔 30–90 分钟：cooldownMs 是均值，冷场计时器按 0.5–1.5 倍抖动。
+      proactive: { afterMs: 900000, probability: 0.3, cooldownMs: 3600000 }
     },
     pacing: { skipProbability: 0, cooldownMs: 0, replyDelayMs: { min: 1200, max: 3000 } },
     steer: { gapMs: 800, maxPerTurn: 3 },

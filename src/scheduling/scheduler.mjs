@@ -665,11 +665,25 @@ export function createScheduler(deps) {
    *
    * 这里把状态收回来：段还在就回段里等（`runPending` 记着，下一次回看或下一条消息再试）；
    * 不在段里就按 `retryAt` 排一枪，没给时间就退回 idle，让下一条消息正常起段。
+   *
+   * `deny:true` 的那一类（准入拒绝）例外：结论已经定了，重试只会重复同一个结论。
+   * 收段、清待办、退场，等下一条真实入站；既不留空转，也不把会话钉在 `busy`。
    */
-  function abort(key, { reason, retryAt } = {}) {
+  function abort(key, { reason, retryAt, deny = false } = {}) {
     const st = stateOf(key);
     const at = Math.max(0, Math.trunc(Number(retryAt) || 0));
-    note(key, { kind: 'abort', reason: reason ?? st.reason, retryAt: at, statePath: st.statePath });
+    note(key, { kind: 'abort', reason: reason ?? st.reason, deny: deny || undefined, retryAt: at, statePath: st.statePath });
+    if (deny) {
+      // 外部给的是**结论**而不是故障：这一批消息不构成开口理由（准入拒绝最典型）。
+      // 重试只会把同一个结论再走一遍——收段退场，等下一条真实入站再起段。
+      // 与 `scope: 'turn:...'` 的 run_end 配对，保证每次 open/turn_start 都有收口。
+      endRun(st, `turn:${reason ?? 'denied'}`);
+      st.pending = 0;
+      clearCarry(st);
+      enter(st, 'suspended', { windowUntil: 0, observeUntil: 0, holdUntil: 0, deferred: null });
+      note(key, { kind: 'turn_end', terminal: 'denied', statePath: st.statePath });
+      return st.state;
+    }
     if (inRun(st)) {
       st.runPending = Math.max(1, Math.trunc(Number(st.runPending) || 0));
       st.reason = 'continuity';

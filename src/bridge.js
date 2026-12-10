@@ -9322,15 +9322,17 @@ function pluginSessionKey(entry) {
           const record = turns.finish(key, { terminal, readThroughSeq, until, onEvent: body.onEvent ?? null });
           if (!record) { sendJson({ ok: false, error: '当前没有进行中的回合' }, 409); return; }
           {
-            // 窗口跟着收尾走：说了话就结束 reply 窗口（observe 继续观察，只把满足标记清零）；
-            // 沉默与稍后再说都关窗——留着窗口却不打算再说话，等于挂一个永远不会兑现的承诺。
+            // 窗口跟着收尾走：说了话就结束 reply 窗口（observe 继续观察，只把满足标记清零）。
+            // silent 关窗；deferred 只关 reply——「退场前再听一段」和「稍后回来」不矛盾，
+            // observe 窗口留着，等 deferred 回来时人还在场；窗口到期由 presenceSampleTimer 收。
             const win = activePresenceV2(key);
             if (win) {
               if (terminal === 'replied') {
                 if (win.purpose === 'observe') win.satisfiedAt = 0;
                 else closePresenceV2(key, 'replied');
-              } else if (terminal === 'deferred') closePresenceV2(key, 'deferred');
-              else closePresenceV2(key, 'cancel');
+              } else if (terminal === 'deferred') {
+                if (win.purpose !== 'observe') closePresenceV2(key, 'deferred');
+              } else closePresenceV2(key, 'cancel');
             }
           }
           if (readThroughSeq !== null) acknowledgeMessagesV2(st, readThroughSeq);
@@ -13820,10 +13822,10 @@ function pluginSessionKey(entry) {
     };
     // 这一枪如果已经记过账（调度器置了 busy、写了 open/turn_start），提前放弃时要让它收回去；
     // 否则会话会永远停在「回合进行中」，之后的消息只能记 defer，群里看起来就是「不 @ 它就不理」。
-    const abortWake = (reason, retryAt) => {
+    const abortWake = (reason, retryAt, { deny = false } = {}) => {
       if (!opts.wakeReason) return;
       try {
-        wakeScheduler.abort(key, { reason, retryAt });
+        wakeScheduler.abort(key, { reason, retryAt, deny });
       } catch (error) {
         log(`[wake] 中止唤醒失败 ${key}: ${error?.message ?? error}`);
       }
@@ -13849,8 +13851,9 @@ function pluginSessionKey(entry) {
       operator: opts.operator === true,
     });
     if (!turn.ok) {
-      log(`[admission] 拒绝本轮 ${key}（${opts.wakeReason ?? 'deliver'}）：${turn.code}`);
-      abortWake(turn.code);
+      // 准入拒绝是判定，不是瞬时故障：交给调度器收段退场，别让它 30 秒后再问一遍同一个问题。
+      log(`[admission] 拒绝本轮 ${key}（${opts.wakeReason ?? 'deliver'}）：${turn.code}；本段收口`);
+      abortWake(turn.code, undefined, { deny: true });
       return opts.wakeReason ? skipWake() : { ok: false, error: turn.code };
     }
     // 节奏：只把「说」降级成「先别说」，不改准入结论。
@@ -13872,7 +13875,10 @@ function pluginSessionKey(entry) {
       // 先让调度器收回这一枪（回段里等 / 按 retryAt 再排），再排 followup：
       // 否则调度器以为回合还开着，followup 回来只会记一条 defer because='busy'。
       abortWake(pace.code, pace.retryAt);
-      scheduleWakeV2(key, 'followup', { delayMs: Math.max(0, Number(pace.retryAt || 0) - Date.now()) });
+      // 只有带复查时刻的拦截（冷却/试探间隔）才补一枪 followup；`pace_idle` 把排期
+      // 交给冷场计时器，0ms 的 followup 会立刻开出一个孤儿回合、20 秒后又被判忙收掉。
+      const followAt = Number(pace.retryAt || 0);
+      if (followAt > Date.now()) scheduleWakeV2(key, 'followup', { delayMs: followAt - Date.now() });
       return opts.wakeReason ? skipWake() : { ok: false, error: pace.code };
     }
     let sessionId;
@@ -15788,10 +15794,13 @@ function pluginSessionKey(entry) {
         return;
       }
       if (plan.proactive && quiet >= plan.proactive.after) {
-        if (!sleepLeaseBlocksSpinV2(st) && rollSpinV2(plan.proactive.probability) && canStartUnprompted(key, state)) {
+        // 掷骰只在 pace 判定里做一次（这里再掷一次等于把概率平方）。
+        if (!sleepLeaseBlocksSpinV2(st) && canStartUnprompted(key, state)) {
           scheduleWakeV2(key, 'proactive');
         }
-        armSpinTimer(key, plan.proactive.cooldown);
+        // 判定间隔对齐主仓库的 30–90 分钟：`cooldownMs` 是均值，实际在 0.5–1.5 倍之间随机。
+        const mean = Math.max(60000, Number(plan.proactive.cooldown) || 0);
+        armSpinTimer(key, mean * (0.5 + Math.random()));
         return;
       }
       armSpinTimer(key);

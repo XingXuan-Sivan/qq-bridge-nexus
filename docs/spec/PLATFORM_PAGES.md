@@ -57,11 +57,10 @@
 
 | 键 | 类型 | 归属 | v2 | v1 | 说明 |
 | --- | --- | --- | --- | --- | --- |
-| `presence.runMs` | range | 核心 | {300000,300000} | {900000,1800000} | 一段最长活多久（新增） |
-| `presence.checkMs` | ms | 核心 | 30000 | {10000,30000} | 段内回看节奏（新增） |
-| `presence.maxExchanges` | count | 核心 | 12 | 12 | 一段最多交接几次（新增） |
+| `presence.runMs` | range | 核心 | {1800000,1800000} | {900000,1800000} | 一段最长活多久 |
 | `presence.observeMs` | ms | 核心 | 300000 | 0 | 段内静默多久结账 |
-| `presence.waitMs` | ms | 核心 | 45000 | 45000 | `inbox_snapshot(op=wait)` 上限 |
+| `presence.quietMs` | ms | 核心 | 10000 | 0 | 在场窗口的缺省静默：最后一条来信后静这么久才叫醒 |
+| `presence.requestMs` | ms | 核心 | 300000 | 0 | 一次在场窗口的上限；0 = 该平台不提供 `qq_presence` |
 
 ### 2.4 预算（budget）
 
@@ -89,19 +88,18 @@
 | 键 | 类型 | 归属 | v2 | v1 | 说明 |
 | --- | --- | --- | --- | --- | --- |
 | `steer.gapMs` | ms | 核心 | 800 | 800 | 两条引导最小间隔 |
-| `steer.graceMs` | ms | 核心 | 60000 | 60000 | 回合快结束不再插 |
-| `steer.maxPerTurn` | count | 核心 | 3 | 0 | 一回合最多插几次 |
+| `steer.maxPerTurn` | count | 核心 | 3 | 0 | 一回合最多插几次（0 = 一律等回合结束） |
 
 ### 2.7 投递（delivery）
 
 | 键 | 类型 | 归属 | v2 | v1 | 说明 |
 | --- | --- | --- | --- | --- | --- |
 | `delivery.mode` | enum | 核心（`tool` 需 `send`） | tool | forward | 调工具 / 文本直发（预设直接决定） |
-| `delivery.gapMs` | range | 核心 | {800,6000} | {1000,3000} | 连发间隔 |
+| `delivery.gapMs` | range | 核心 | {1000,3000} | {1000,3000} | 条间停顿区间 |
 | `delivery.maxMessageChars` | count | 核心 | 500 | 500 | 单条上限 |
 | `delivery.mergeHalves` | boolean | 核心 | false | false | 半句合并 |
-| `delivery.maxMessagesPerReply` | count | 核心 | 8 | 8 | 一条回复最多拆几条（0=不限） |
-| `delivery.longGapProbability` | 0–1 | 核心 | 0.2 | 0.1 | 偶尔停顿更久的概率（间隔仍由 `gapMs` 决定） |
+| `delivery.maxMessagesPerReply` | count | 核心 | 8 | 8 | 一条回复最多拆几条；超了直接 400 并提示合并（0=不限） |
+| `delivery.longGapProbability` | 0–1 | 核心 | 0.2 | 0.1 | 条间改用长停顿的概率（长停顿固定 5–10 秒） |
 
 ### 2.8 回合（turn）
 
@@ -248,7 +246,7 @@ behaviorFields:
 | `budget.sendPerMinute / proactivePerHour` | 调度 | 核心 | 控制台只在这一页改；全局配置页不再有「发言上限」卡，拦截计数显示在本页「额度」卡里 |
 | `delivery.maxMessagesPerReply / longGapProbability` | 调度 | 核心 | 补回 v2 连发节奏（间隔复用 `gapMs`，不设第二套） |
 | `pacing.replyDelayMs` | 调度 | 核心 | 从行为段迁入 |
-| `presence.runMs / checkMs / maxExchanges` | 调度 | 核心 | 新增（在场连续性旋钮） |
+| `presence.runMs / observeMs / quietMs / requestMs` | 调度 | 核心 | 在场窗口四键（`qq_presence`） |
 | `turn.deferred.*` | 调度 | 核心 | 已从行为段迁入（P2）：`turn.deferred.{enabled,minQuietMs,maxQuietMs}` |
 | `delivery.mode` | 调度 | 核心（需 `send`） | 从行为段迁入 |
 | `trigger.events.memberJoin` | 行为 | 能力门控 | 补回 v2 入群问候 |

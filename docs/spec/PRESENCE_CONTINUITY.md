@@ -2,6 +2,8 @@
 
 > **状态：已落地（2026-11-27，P3 批次）。** 调度器段状态、段内立即投递、`checkMs` 静默回看、`runMs`/`maxExchanges` 结账、增量提示词（`continuity.md`）与 `presence.jsonl` 段字段都已进代码；观测口径见 §5、§7。
 >
+> 2026-12-10 起在场窗口由 `qq_presence` 承载（`presence.{runMs,observeMs,quietMs,requestMs}`），本文的 `checkMs`/`maxExchanges` 描述属 2026-11-27 批次历史；现行口径见 `PRESENCE_WINDOW_SPEC.md`。
+>
 > 设计稿。基准是 social-v2 的**实际时序**：什么时候被叫起来、什么时候算"还在听"、什么时候算"看过了"、什么时候退场。
 > 机制可以换（v2 靠回合内阻塞等待，nexus 不阻塞），但这四段的观感要一样；同一套调度换一组配置，要能变回 social-v1 的形态。
 
@@ -44,21 +46,22 @@ nexus 不用"模型在回合里等"，用"回合在记账上开着"来实现同�
 | direct 首条 | ≤1.2s | 私聊/@ 是最需要"立刻"的场合 |
 | 群聊触发 | 4–8s 合批，不再放大 | 10–30s 会让回复明显变慢（已否决） |
 | 段内增量 | ≤2s | 段内是"接着聊"，不能再走一次合批 |
-| 段最长寿命 | `presence.runMs`，默认 300s（v2 观察窗） | 超过就该退场，避免一段挂一整天 |
-| 段内交互上限 | 12 次 | 防模型在段里空转 |
+| 段最长寿命 | `presence.runMs`（v2 = 1800000） | 超过就该退场，避免一段挂一整天 |
+| 在场窗口上限 | `presence.requestMs`（v2 = 300000），到期写一条 `presence_wake` | 窗口不占回合，到点才叫醒 |
 | 回合硬顶 | `turn.maxMs` 600s | 段的寿命不得超过它 |
 
 ## 4. 配置：一套调度，两种形态
 
-### 4.1 新增配置项（3 项）
+### 4.1 在场配置项（4 项）
 
 | 键 | 类型 | 含义 |
 | --- | --- | --- |
 | `presence.runMs` | range | 一段的硬上限；到点无论有没有人说话都结账 |
-| `presence.checkMs` | range | 段内「回看」节奏；`{0,0}` 表示不主动回看（v1 形态用轮询值） |
-| `presence.maxExchanges` | count | 一段内最多交接几次，到点结账 |
+| `presence.observeMs` | ms | 段内静默多久算结束（v2 = 300000） |
+| `presence.quietMs` | ms | 在场窗口的缺省静默：最后一条来信之后静这么久才叫醒（v2 = 10000） |
+| `presence.requestMs` | ms | 一次在场窗口的上限（v2 = 300000）；0 = 该预设不提供在场，`qq_presence` 能力位不出现 |
 
-`presence.observeMs` 的含义是**段内静默多久算结束**（与 v2 的观察窗一致），v2 = 300000；`presence.runMs` 是硬顶，v2 = 1800000（v2 本身没有段上限，这里只是防止一段挂一整天）。`presence.holdMs` 已删除：v2 没有静默保持期，留着就是第二套在场语义。
+窗口本身不占回合：模型用 `qq_presence(op=request, purpose=reply|observe, quietMs, windowMs)` 声明在场、`op=cancel` 撤回；窗口到期才叫醒它，并在 `scheduling.jsonl` 写一条 `presence_wake`。窗口状态每分钟采样一次，落在 `presence.jsonl`。`presence.runMs` 是段硬顶，v2 = 1800000。
 
 ### 4.2 两档预设（同一套机制）
 
@@ -71,15 +74,14 @@ nexus 不用"模型在回合里等"，用"回合在记账上开着"来实现同�
 | `trigger.events.backlog / silenceEnded` | true / true | false / false |
 | `batch.quietMs / maxWaitMs` | 4000 / 8000 | 0 / 0 |
 | `presence.runMs` | {1800000, 1800000} | {900000, 1800000} |
-| `presence.checkMs` | {30000, 30000} | {10000, 30000} |
 | `presence.observeMs` | 300000 | 0 |
-| `presence.maxExchanges` | 12 | 12 |
+| `presence.quietMs` / `requestMs` | 10000 / 300000 | 0 / 0 |
 | `pacing.skipProbability` | 0 | 0.15 |
 | `spin.afterMs / probability / cooldownMs` | 1800000 / 0.2 / 5400000 | 360000 / 0.25 / 1800000 |
 | `budget.wakesPerHour` | 12 | 0（不限） |
 | `delivery.mode` | tool | forward |
 | `delivery.allowQuote` / `noQuoteInPrivate` | true / true | false / true |
-| `steer.{gapMs,graceMs,maxPerTurn}` | 800 / 60000 / 3 | 800 / 60000 / 0 |
+| `steer.{gapMs,maxPerTurn}` | 800 / 3 | 800 / 0 |
 | `turn.maxMs` | 600000 | 1800000 |
 
 两档的差别只有四条主线：**被叫起来的稀疏度**（v1 每条消息 10% 概率进段）、**段有多长**（v2 五分钟观察窗，v1 十五到三十分钟活跃期）、**段内节奏**（v2 立刻接，v1 十到三十秒轮询）、**怎么说话**（v2 调工具，v1 文本直发）。
@@ -90,8 +92,8 @@ v1 的「冷场试探」是 `spin.idle`；v1 的「主动开口」是 `spin.proa
 
 - `scheduler` 增加段字段：`runId/runStartAt/runCapAt/runExchanges/runCheckAt/runCheckMs/runPending/runEndReason/lastLine`（`runId=0` 表示不在段里）；`finished(replied)` 不再直接结账，而是留在 `observing`（段开着）。
 - 段内新消息：`inbound()` 在 `observing` 状态下**立即**投递（不走合批窗口）；能注入就注入（`runPending += 1`），注入不进去（没有在途回合）就立刻开一个 `reason='continuity'` 的回合，**不吃合批窗口、不扣唤醒预算**。
-- `checkMs` 到点：**静默回看**——先顺延下一次回看点，`runPending > 0` 才开增量回合；没有待办就只记一条 `run_check{open:false}` 继续等。不为了"看一眼"花一次唤醒。
-- 段内交接上限与寿命：`runExchanges > maxExchanges` 或 `runCapAt` 到点即结账（`maxExchanges`/`runMs`）；`observeMs` 到点结账 `silent`。
+- 回看点（`RUN_CHECK_MS`，30 秒一次）到点：**静默回看**——先顺延下一次回看点，`runPending > 0` 才开增量回合；没有待办就只记一条 `run_check{open:false}` 继续等。不为了"看一眼"花一次唤醒。
+- 段的寿命：`runCapAt`（`presence.runMs`）到点即结账；`observeMs` 到点结账 `silent`。
 - 结账：写 `turn-log` 的 `runId/runExchanges/continuity/runEndReason`，台账记 `run_start` / `run_end` 一对。
 - 提示词：段首用完整 `turn.md` + 快照；段内增量用 `continuity.md`（上一句 + 这段时间的新消息 + 第几次交接），不再重复规则、角色、机制。
 - 可观测：`presence.jsonl` 每行带段字段；`replay-scheduling.mjs --runs` 统计段数、交接次数、时长与结束原因。

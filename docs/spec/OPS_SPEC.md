@@ -16,7 +16,7 @@
 | --- | --- | --- | --- |
 | `state/*.log` 纯文本 | `bridge.log`（`src/bridge.js:336`）、`qq-activity.log` | 桥接进程内 | `createCappedLogger(file, maxLines)`（`src/bridge.js:1741`）按**行数**封顶：活动 500 行、桥接 2000 行 |
 | `state/logs/*.log` 按天分文件 | `platform-20261130.log`、`bridge-20261130.log`、`snowluma-20261130.log`、`service-soulkit-20261130.log` | `src/launcher/managed-process*.mjs`、`src/launcher/control-center.mjs` | 每天一个新文件，无总量上限 |
-| `state/*.jsonl` 台账 | `turn-log`、`turn-archive`、`prompt-budget`、`token-usage`、`tool-calls`、`scheduling`、`presence`、`outbound`、`outbox-failures`、`plugin-audit`、`dispatcher-shadow` | 各模块 | 行数封顶（2000 / 5000 / 40000 不等），`turn-archive` 按字节 8 MB |
+| `state/*.jsonl` 台账 | `turn-log`、`turn-archive`、`prompt-budget`、`token-usage`、`tool-calls`、`scheduling`、`presence`、`outbound`、`outbox-failures`、`plugin-audit` | 各模块 | 行数封顶（2000 / 5000 / 40000 不等），`turn-archive` 按字节 8 MB |
 
 由此带来四个具体问题：
 
@@ -70,7 +70,7 @@ POST /api/ops/action   { action: 'rotate' | 'clean-state' | 'reconnect', dryRun:
 
 ```js
 { at: 1795972903494, source: 'turn', level: 'info', code: 'turn.settle',
-  key: 'qq:group:1047096216', turnId: 'a2599ab0-…', text: 'replied 3 条 / 步数 4 / 提示词 3325 字' }
+  key: 'qq:group:1000000007', turnId: 'a2599ab0-…', text: 'replied 3 条 / 步数 4 / 提示词 3325 字' }
 ```
 
 - `at` 毫秒时间戳；`source` 取 `bridge` / `activity` / `platform` / `session` / `inbox` / `outbox` / `scheduler` / `plugin` / `memory` / `prompt` / `console` / `turn`；`level` 取 `debug` / `info` / `warn` / `error`；`code` 是点分小写（`prompt.fold`、`inbox.hydrate`、`turn.settle`），用于过滤与统计；`key` / `turnId` 可能为 `null`。

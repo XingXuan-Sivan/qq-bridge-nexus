@@ -75,9 +75,9 @@ export function effectivePolicy(policy, heatTier) { ... }
 
 即 `maxWakesPerHour = {idle:4, warm:8, hot:12}` **由现有令牌桶实现**：容量 3（允许短时连醒 3 次），补充速度 = 上限/小时。桶逻辑不变，只是换了一组参数；另有一条配套（偏差 D-002）：`clock` 档里 `followup`/`idle`/`silenceEnded`/`probe` 这几种「系统自己想开口」的唤醒也按 ambient 桶算，否则它们借时钟身份绕过上限，实测 41 次非 direct 投递里 17 次都是 clock。
 
-### 2.3 `src/scheduling/dispatcher.mjs`
+### 2.3 `src/scheduling/scheduler.mjs`
 
-`planDispatch()` 签名不变（仍吃 `policy`），调用方传入 `effectivePolicy(...)`；返回值增加 `heat: tier`，落台账用。
+状态机不自己算热度：`policy` 每次现取，拿到的已是 `effectivePolicy(...)` 的结果；`heat` 档位随 `deliver` 台账落盘，用来回答「为什么这条隔了这么久才叫」。窗口与桶都从这一份策略里读，同一次唤醒不会算出两个档位。
 
 ### 2.4 `src/session/pace.mjs`
 
@@ -85,18 +85,11 @@ export function effectivePolicy(policy, heatTier) { ... }
 
 ### 2.5 `src/bridge.js` · 投递口（约 `:16440-16480`）
 
-- 计算 `const heat = heatOf(st, { policy })`，`const policy = effectivePolicy(schedulingPolicyV2(), heat.tier)`；两处（`planDispatch` 入参与 `paceVerdict` 入参）共用同一份，避免同一次唤醒算出两个档位。
+- 计算 `const heat = heatOf(st, { policy })`，`const policy = effectivePolicy(schedulingPolicyV2(), heat.tier)`；`paceVerdict` 与台账共用这一份，避免同一次唤醒算出两个档位。
 - `noteSchedulingEvent('deliver', { ..., heat: heat.tier })`。
-- 注入条件（`:16471-16476`）：
+- 注入条件：只有 `tier === 'direct'` 的入站能插进在途回合（`steerDecision` 对 `tier !== 'direct'` 直接拒），ambient 一律等回合结束再开新回合；热度不参与这条判定。
 
-```js
-const injectAmbient = heat.tier === 'hot' && policy.heat.injectAmbient;   // P1
-if (DIRECT_WAKE_REASONS.has(busyBase) || busyBase === 'keyword' || injectAmbient) {
-  void injectMidTurnV2(key, reason, st).catch(...);
-}
-```
-
-`injectMidTurnV2` 本身不改：仍受 `MID_TURN_INJECT_GAP_MS`（3s）与 `MID_TURN_MAX_LINES`（5）约束，失败照旧落 `pendingWakeReasons` 兜底。
+`injectMidTurnV2` 本身不改：仍受 `MID_TURN_INJECT_GAP_MS`（3s）与 `MID_TURN_MAX_LINES`（5）约束，注入失败由调度器按指数退避重排。
 
 ### 2.6 `src/bridge.js` · 快照（`buildWakeSnapshotV2`，约 `:15573`）
 
@@ -234,7 +227,7 @@ sticker:
 | 文件 | 覆盖 |
 |---|---|
 | `scripts/test-heat.mjs`（新） | `heatOf` 三档、窗口边界、去重、`spokeRecently` 影响、`effectivePolicy` 覆盖表 |
-| `scripts/test-dispatcher.mjs`（改） | 热档 20s 静默 / 2s 安静窗 / 4s 最大等待；令牌桶按热度换参数后仍按上限放行 |
+| `scripts/test-scheduling-engine.mjs`（改） | 热档 20s 静默 / 2s 安静窗 / 4s 最大等待；令牌桶按热度换参数后仍按上限放行 |
 | `scripts/test-turn-contract.mjs`（改） | 热档注入 ambient 分支；非热不注入 |
 | `scripts/test-inbox-snapshot.mjs`（改/新） | 20 条窗口、后 6 条全文、`wakeMaxChars` 截断优先级（未读 > 最近 > 摘要） |
 | `scripts/test-stickers.mjs`（改） | 随机注入不含用量、意图解析四级打分、别名写入上限 5、未命中报错文案 |

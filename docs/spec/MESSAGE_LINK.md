@@ -73,7 +73,7 @@
 ### 3.3 回合
 
 ```jsonc
-{ "turnId": "m3x-1a2b", "key": "qq:group:903621673", "sessionId": "session-…",
+{ "turnId": "m3x-1a2b", "key": "qq:group:100000006", "sessionId": "session-…",
   "reason": "direct", "tier": "direct",
   "startedAt": 1795488853924, "endedAt": 1795488860321,
   "terminal": "replied",       // replied | silent | deferred | failed | unknown
@@ -123,8 +123,8 @@ B0 落地的字段到 `promptChars` 为止；`outboxMs` 在 B6 加（Outbox 存�
 | 模块 | 文件 | 职责 | 关键导出 |
 |---|---|---|---|
 | Inbox | `src/inbox/index.mjs` | 事件真源与游标 | `append` / `listSince` / `digest` / `cursor` / `advanceTo` / `stats` |
-| Dispatcher | `src/scheduling/dispatcher.mjs` | 何时唤醒、合批、预算、档位 | `plan` / `planBatch` |
-| 策略 | `src/scheduling/policy.mjs`（改） | 参数解析（新增 quiet 自适应、删 wait 相关） | `resolveSchedulingPolicy` / `batchLimits` |
+| 调度器 | `src/scheduling/scheduler.mjs` | 何时唤醒、合批、预算、档位、插入当前回合 | `createScheduler` / `windowDelay` / `steerDecision` |
+| 策略 | `src/scheduling/policy.mjs` | 参数解析与档位分类 | `resolveSchedulingConfig` / `tierOf` / `batchLimits` |
 | 合批 | `src/scheduling/batching.mjs`（改） | 两级窗口 | `batchDelayMs`（增 `resetOnAppend`） |
 | 预算 | `src/scheduling/pacing.mjs`（保留） | 双桶令牌 | `takeToken` / `refundToken` |
 | 游标分类 | `src/scheduling/cursor.mjs`（改） | 三态语义更新 | `classifyPendingWake` |
@@ -146,26 +146,26 @@ stats(): Array<{key: string, count: number, bytes: number}>
 
 约束：`listSince` 的第二参数早于 `deliveredSeq` 时**钳制**到 `deliveredSeq`（同一段不重复展示）；单次返回 ≤ `limit`（默认 50）条，超出给 digest 指针。
 
-### 4.2 Dispatcher
+### 4.2 调度器（scheduler）
 
 ```ts
-plan(input: {
-  key: string, now: number,
-  state: { busy: boolean, paused: boolean, silenced: boolean, deferred: Deferred | null, lastIncomingAt: number },
-  policy: Policy,                                // 只读能力位与参数
-  inbox: {pending: number, directed: boolean, lastAt: number, batchFrom: number, batchTo: number},
-}): {
-  action: 'wake' | 'defer',
-  tier: 'direct' | 'ambient',
-  dueAt: number,
-  reason: 'direct' | 'ambient' | 'resume' | 'followup' | 'probe',
-  batch: {from: number, to: number, count: number},
-  queuedBecause?: 'paused' | 'silenced' | 'busy' | 'batch',
-  waitMs: number
+createScheduler({ policy: (key) => Policy, ledger, takeBudget, openTurn, inject, alive, now?, rng?, setTimeout?, clearTimeout? }): {
+  inbound(key, {tier, reason, priority, seq, at, firstAt}): void   // 入站：按状态分派
+  retry(key, {at, reason, tier}): void                        // 到点重排
+  abort(key, {reason, retryAt}): void                         // 收回这一枪（节奏闸门 hold 用）
+  spoke(key, {at?, line?}): void                              // 开口成功
+  finished(key, {terminal, until?}): void                     // 回合收敛
+  sleep(key, {untilAt}): void                                 // 睡眠租约
+  suspend(key, {because}): void                               // 主动退场
+  forget(key): void                                           // 清态
+  snapshot(key): State                                        // 含 state：idle|delaying|opening|busy|observing|held|suspended
+  dispose(): void
 }
 ```
 
-决策顺序（固定，纯函数，可单测）：暂停 → 静默 → 回合在跑（`busy` → `defer` + `queuedBecause:'busy'`）→ 有 deferred 未到期（`directed` 则穿透）→ 合批窗口未到（`queuedBecause:'batch'`）→ 唤醒。预算不在这里判：投递口才扣令牌，ambient 打空降级为搭车（`queuedBecause:'ambient-budget'`），direct 打空照投并记 `directOverflow`。
+一个会话任一时刻只有一个状态、一只定时器。`inbound` 按状态分派：`idle` / `suspended` 算窗口后进 `opening` 或 `delaying`；`delaying` 等窗口（可升档或提前到期）；`busy` 走 `steerDecision`（能插就注入，插不进就等回合结束）；`observing` 段内注入或开增量回合；`held` 里 direct 立刻开、ambient 等到期。`opening` 才是真开回合：`takeBudget` → `openTurn`，被拒时按 `denyCode` 记账并把到期推到 `retryAt`。
+
+窗口（`windowDelay`）、预算换算（`pacing.mjs`）、触发分类（`policy.mjs` / `heat.mjs`）仍是纯函数，状态机只做分派；回归分别在 `scripts/test-scheduling-engine.mjs` 与 `scripts/test-scheduling.mjs`。
 
 ### 4.3 Turn
 
@@ -353,7 +353,7 @@ stats(): {chains: number, queued: number, failed: number}
 | 类型 | 脚本 | 覆盖 |
 |---|---|---|
 | 单元 | `test-inbox.mjs` | seq、digest、容量、重启不回退 |
-| 单元 | `test-dispatcher.mjs` | 决策表：忙/预算/合批/deferred/穿透 |
+| 单元 | `test-scheduling-engine.mjs` / `test-scheduling.mjs` | 状态机：忙/预算/合批/held；纯函数：窗口、桶、游标 |
 | 单元 | `test-turn-contract.mjs` | 三种终态、turn/end 丢失、deferred 取消 |
 | 单元 | `test-outbox.mjs` | 分链、顺序、重试幂等、失败隔离 |
 | 契约 | `test-agent-port-tck.mjs`（既有） | 端口契约不被破坏 |

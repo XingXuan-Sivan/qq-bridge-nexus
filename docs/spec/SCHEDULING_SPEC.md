@@ -152,6 +152,8 @@ budget.take(conversation, now) -> {ok, bucket, remaining, refillAt}
 
 ### M4 在场（presence）
 
+> 2026-12-09 起本节的在场机制由 `PRESENCE_WINDOW_SPEC.md` 取代：模型侧用 `qq_presence` 开窗口，`presence.*` 只保留 `runMs/observeMs/quietMs/requestMs`；`checkMs` 由内核常量 `RUN_CHECK_MS`（30s）固定，`maxExchanges`/`waitMs` 不存在。下面保留原设计推演，供理解动机。
+
 ```js
 presence.plan(state, behavior) -> {runMs, checkMs, maxExchanges, waitMs, observeMs}
 ```
@@ -189,10 +191,9 @@ steerDecision({steer, state, turn, tier, reason, now}) -> {ok, because}
 1. 状态 `busy`；
 2. 事件 `tier === 'direct'`（@ / 私聊 / 引用 / 关键词）；
 3. 本回合 steer 次数 < `steer.maxPerTurn`（默认 3）；
-4. 距上次 steer ≥ `steer.gapMs`（默认 800ms）；
-5. 距回合结束 > `steer.graceMs`（默认 60s；刚插完就收尾等于把消息丢掉）。
+4. 距上次 steer ≥ `steer.gapMs`（默认 800ms）；`steer.maxPerTurn` 为 0 时一律不插，等回合结束。
 
-拒绝原因可观测：`disabled` / `tier` / `limit` / `gap` / `grace`。
+拒绝原因可观测：`disabled` / `tier` / `limit` / `gap`。
 
 动作：拼一条引导消息（谁在等、几条、`wake.directed` 提示）→ `agentPort.prompt(sessionId,{content})` → `turns.touch(key)` → 台账 `steer`。**不取消回合、不新建回合、不扣预算**（只让当前回合多走一步）。排队原因照旧保留；回合结束时若仍未被接住，直接开新回合（跳过合批窗口）。
 
@@ -227,7 +228,7 @@ settle.apply(turn, {terminal, until, onEvent}, state) -> next
 | 机制 | 现状位置 | 处置 |
 | --- | --- | --- |
 | 触发分类 | `src/scheduling/policy.mjs` `DIRECT_WAKE_REASONS` + `heat.mjs` `CLOCK_SPEAK_REASONS` | 合并为 `trigger.mjs` 一张表 |
-| 合批 | `src/scheduling/batching.mjs` + `bridge.js:16446 scheduleWakeV2` 的窗口计算 | 窗口计算下沉 `dispatcher`，`scheduleWakeV2` 只做 `scheduler.note()` |
+| 合批 | `src/scheduling/scheduler.mjs` 的 `windowDelay` + `bridge.js:15874 scheduleWakeV2` 的分流 | 窗口只在 `windowDelay` 算，`scheduleWakeV2` 只管丢弃 / 重排 / 交棒给 `scheduler.inbound` |
 | 预算 | `bridge.js:16035 sendWakePromptV2` 内扣桶 + `heat.mjs` `bucketTierOf` | 移入 `scheduler.opening`，投递口只读结果 |
 | 在场 | `src/session/pace.mjs:94`（只对 backlog） | 通用化，并提到状态机 `held` |
 | 观察 | `bridge.js:16211 scheduleFollowupV2`（新开回合） | 改为 `observing` + 注入；followup 降级为兜底 |
@@ -270,10 +271,9 @@ scheduling:
     maxWaitMs: 8000        # 最长攒多久（距第一条）
   presence:
     runMs: {min: 1800000, max: 1800000}   # 一段对话最长多久
-    checkMs: {min: 30000, max: 30000}     # 段内回看间隔
-    maxExchanges: 12                      # 段内最多来回几次
-    waitMs: 45000             # 期间每注入一条，观察窗延长多久
-    observeMs: 300000         # 发言后必须留在回合内的下限（v2 preSleepWait 的不阻塞版）
+    observeMs: 300000         # 发言后观察窗上限（qq_presence observe 的默认窗口）
+    quietMs: 10000            # 在场窗口缺省静默：最后一条来信后静这么久才叫醒
+    requestMs: 300000         # 一次在场窗口的上限；0 = 该平台不提供 qq_presence
   budget:
     wakesPerHour: {idle: 4, warm: 8, hot: 12}  # 三档按 heat 选，0=不限
   spin:
@@ -285,10 +285,7 @@ scheduling:
     cooldownMs: 0          # 说完话后的冷却，期间群里的闲话不跟；0 = 不设
   steer:
     gapMs: 800             # 两次引导的最小间隔
-    graceMs: 60000         # 引导后仍无回应才考虑升级（默认不升级）
-    maxPerTurn: 3
-  interrupt:
-    mode: steer            # steer（默认，只引导）| preempt（超时抢占，风险高）| off
+    maxPerTurn: 3          # 一次回合最多插几条；0 = 一律等回合结束
   delivery:
     mode: tool             # tool（模型调发送工具）| forward（文本直发，一代语义）
     allowQuote: true
@@ -312,9 +309,9 @@ scheduling:
 | `trigger.events.nameMention/question/poke` | 关 | 开 |
 | `wake.infinite` / `wake.sleepMs` / `wake.noActionLimit` | true / 300000–7200000 / 3 | 同左 |
 | `batch.quietMs` / `maxWaitMs` | 0 / 15000（活跃期 10–30s 检查间隔取中位） | 4000 / 8000（v2 `batchWindowMs` 8000） |
-| `presence.runMs` / `checkMs` / `maxExchanges` | 15–30min / 10–30s / 12 | 30min / 30s / 12 |
-| `presence.waitMs` | 0 | 45000 |
-| `presence.observeMs` | 0 | 300000（v2 `preSleepWaitMs`，改注入不阻塞） |
+| `presence.runMs` | 15–30min | 30min |
+| `presence.quietMs` / `requestMs` | 0 / 0（不提供在场窗口） | 10s / 5min |
+| `presence.observeMs` | 0 | 300000（观察窗默认上限） |
 | `budget.wakesPerHour` | 0/0/0（不限） | 4 / 8 / 12 |
 | `spin.afterMs` / `probability` / `cooldownMs` | 360000 / 0.25 / 1800000（冷场 6min 试探；v1 另有 30min 主动开话题，合并进 spin） | 1800000 / 0.2 / 5400000 |
 | `pacing.skipProbability` | 0.15（60s 内刚说过话则 0，`skipProbability`） | 0 |
@@ -375,7 +372,7 @@ B1 只换配置面，运行时行为保持等值。哪些键已经会被读、�
 | --- | --- |
 | `trigger.*`、`batch.*`、`budget.wakesPerHour` | 立即生效（触发判定、合批窗口、热档预算换算） |
 | `spin.*`、`pacing.skipProbability` / `cooldownMs`、`delivery.*` | 立即生效（冷场开口、选择性沉默与冷却、引用与分条间隔） |
-| `presence.*`、`steer.*`、`interrupt.*`、`delivery.mode`、`turn.maxMs` | 只进 schema 与 `/api/scheduling/state`，引擎暂不读；B3/B4 接上机制后生效 |
+| `presence.*`、`steer.*`、`delivery.mode`、`turn.maxMs` | 立即生效（在场窗口由 `qq_presence` 开、慢轨判 `steerDecision`、投递口按 `delivery.mode` 选工具或文本直发） |
 
 三处刻意的行为变化：
 1. `batching.direct` 固定 `{quietMs: 0, maxWaitMs: 0}`——被人直接找上门不再攒批。原来的 1.2s/3s 只会让「在吗」变成「人呢」。
@@ -430,10 +427,9 @@ conversationTypes: { group: group, private: direct }
 
 | 变量 | 含义 | 何时出现 |
 | --- | --- | --- |
-| `wake.line` | 本次唤醒的一句话原因（替代现状的 reason 原值） | 每次回合 |
-| `wake.interrupted` | 上一回合被引导/抢占的说明 | steer 后下一回合，或 via=interrupted 时 |
-| `presence.observeMs` | 「听完这一轮的观察窗有多长」（毫秒，B3 已接） | 每次回合 |
-| `act.wait` | 回合内等待动作的调用形态（B3 已接，`inbox_snapshot(op="wait")`） | 每次回合 |
+| `wake.reason` | 本次唤醒的一句话原因 | 每次回合 |
+| `presence.observeMs` | 「听完这一轮的观察窗有多长」（毫秒） | 每次回合 |
+| `act.presence` | 在场动作的调用形态（`qq_presence`，`op=request/cancel`） | 每次回合 |
 | `wake.steered` | 这一轮已经被塞进来的消息条数（>0 才说「有人在等」） | steer 过的回合 |
 
 必须登记进 `src/runtime/prompt-texts/registry.mjs` 的 `KNOWN_VARIABLES`；未登记的变量在渲染时报错（现状是静默留空）。
@@ -486,14 +482,14 @@ conversationTypes: { group: group, private: direct }
 | 风险 | 影响 | 缓解 |
 | --- | --- | --- |
 | `observing` 拉长回合，token 反升 | 中 | 观察窗内注入只给增量（不重发快照）；`turn.maxMs` 硬顶；A4 守住 110% |
-| 引导撞上超长工具 | 模型要等工具返回才看到消息，延迟=工具时长（最长 120s） | 提示词说明「有新消息待处理」；`steer.graceMs` 后可选升级为 preempt |
+| 引导撞上超长工具 | 模型要等工具返回才看到消息，延迟=工具时长（最长 120s） | 提示词说明「有新消息待处理」；超出的部分由 `turn.maxMs` 收尾，下一段再补 |
 | 同批替换漏改调用点 | 旧键报错或参数静默不生效 | §5.4 的 9 个名字 grep 门禁 + `test-scheduling-config.mjs` 反向用例（写旧键必须被拒）+ 冷启动用真实 `platform.yml` 跑一遍 |
 | preset 语义被平台档案污染 | 中 | §6 规定平台档案不得定义调度语义，CI 校验 |
 | 在场覆盖率指标被刷（开回合不发言） | 低 | 与「发言回合占比」「条数」联合判定 |
 
 ---
 
-**已确认**：M6 采用 steer 引导（不强行打断）；在场用一个「段」表达（`presence.runMs` 硬顶、`observeMs` 段内静默、`checkMs` 回看），不再有 `holdMs` 静默保持期；`turn.maxMs` 对齐 v2 取 600s；预设只要两档 `social-v1` / `social-v2`（默认 `social-v2`），不再保留 nexus-like/astrbot-like 命名；默认档位按 R1 能力派生（无 `send` → `social-v1`，有 `send` → `social-v2`），并在能力表新增 `send` 位。
+**已确认**：M6 采用 steer 引导（不强行打断）；在场用一个「段」表达（`presence.runMs` 硬顶、`observeMs` 段内静默、内核固定 30s 回看），不再有 `holdMs` 静默保持期；`turn.maxMs` 对齐 v2 取 600s；预设只要两档 `social-v1` / `social-v2`（默认 `social-v2`），不再保留 nexus-like/astrbot-like 命名；默认档位按 R1 派生：平台声明 `capabilities: [send]`，或 `tools.yml` 里有工具标了 `risk: send`，都落到 `social-v2`；两处都没有才用 `social-v1`（`src/platforms/index.mjs` 的 `readPlatformScheduling`）。
 
 **待确认**：无。下一步只在用户点头后开 B1。
 

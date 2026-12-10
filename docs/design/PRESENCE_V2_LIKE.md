@@ -21,11 +21,11 @@
 | 维度 | social-v2（qq-bridge-main） | nexus 现在 | 后果 |
 | --- | --- | --- | --- |
 | 一次回合多长 | 墙钟几分钟到十几分钟（`wait_for_messages` 最多等 300s，可连续多次） | 墙钟 p50 4.8s / p90 9.2s，硬上限 300s（`TURN_MAX_MS`） | v2 的「在场」发生在回合里；nexus 的回合一开就结束，人还没反应过来它已经走了 |
-| 谁决定下一次醒来 | 模型自己：收尾时调 `qq_set_wake_config`（睡眠时长 + 触发条件 + 合批窗口），或 `qq_mark_read` 表示看过不接 | 调度器：`planDispatch` 六步决策 + 热度三档 + 双桶令牌 | v2 是模型自己排班，nexus 是系统排班；系统只能按条数和时间算，算不出「这句话是不是在等我」 |
-| 在场怎么表达 | 回合内边听边回；说话前强制等够 300s 观察窗 | 发言后 30s 排一次 `followup` 新回合；`presenceWindowMs` 默认 0–0 | nexus 的「在场」只是「隔 30 秒再叫一次」，没有连续在场 |
+| 谁决定下一次醒来 | 模型自己：收尾时调 `qq_set_wake_config`（睡眠时长 + 触发条件 + 合批窗口），或 `qq_mark_read` 表示看过不接 | 调度器状态机（`idle`/`delaying`/`opening`/`busy`/`observing`/`held`）+ 两档预算桶 + 睡眠租约；模型用 `qq_presence` 申明在场窗口 | v2 是模型自己排班；nexus 由系统按合批窗口与概率排班，模型只能用在场窗口表达「我在等」 |
+| 在场怎么表达 | 回合内边听边回；说话前强制等够 300s 观察窗 | 模型说话后用 `qq_presence(op=request, purpose=reply\|observe, quietMs, windowMs)` 开一个在场窗口（v2 缺省 `quietMs` 10s、窗口上限 300s），窗口不阻塞回合，到期才叫醒 | nexus 的在场靠显式窗口 + 段内注入，不靠长回合 |
 | 发言后有没有回看 | 有，`replyCheck` 唤醒明说「回来检查是否有人回复」 | 有 `followup`，但提示词只说「被叫醒不等于必须说话」 | 回看存在，但模型不知道自己是在回看，容易当成又一次独立唤醒 |
 | 冷场时怎么办 | `proactiveCheck` 时钟唤醒 + 提示「群里安静了一段时间，可以主动开话题」 | `probeAfterMs` 6 分钟 + `silenceEnded`；`wake.idle` 默认关 | 冷场基本没人管；`probability` 0.05 又让随机唤醒几乎不发生 |
-| 正在干活时有人找 | 回合被 wait 占着，新消息只能排队等这一轮结束 | 同样排队（`isConversationBusyV2` → `pendingWakeReasons`），实测最长排了 **345.7 秒** | 两代都有这个毛病；nexus 因为回合短，感知上略好，但没有「让位」机制 |
+| 正在干活时有人找 | 回合被 wait 占着，新消息只能排队等这一轮结束 | direct 档能插进在途回合（`steer`：一回合最多 3 条、间隔 800ms），ambient 仍要等这一轮结束（`isConversationBusyV2`），实测最长排了 **345.7 秒** | 两代都有这个毛病；nexus 有 `steer` 让位，但只对直接找上门的消息 |
 | 一小时叫几次 | 实测 4.4 次 | 实测 21.2 次（基线日）/ 13.5 次（近 30h） | 3–5 倍。这是 token 与观感差异的主因 |
 | 一次说几条 | p50 2 / p90 8 | p50 1 / p90 2 | nexus 像「冒个泡」，接不上话 |
 | 唤醒到开口 | p50 28.6s | p50 4.4s | nexus 更快，但快不等于在场 |

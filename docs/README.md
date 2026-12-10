@@ -28,7 +28,7 @@
 | --- | --- | --- |
 | [Agent 平台适配层](<spec/PLATFORM_AGENT_EVOLUTION.md>) | P2「中立 Agent IR」—— 已移交，不再单独实施（见下方“P2 已移交”）。 | 2026-12-02 |
 | [用户侧 / Agent 侧平台解耦规格](<spec/PLATFORM_DECOUPLING.md>) | 1. 用户侧支持多平台同时在线。 | 2026-12-05 |
-| [平台详情页：调度机制与行为表现](<spec/PLATFORM_PAGES.md>) | 本文给两页的完整配置项清单，逐项标注归属（通用 / 能力门控 / 平台），并说明每项归到哪一页、为什么。 | 2026-12-07 |
+| [平台详情页：调度机制与行为表现](<spec/PLATFORM_PAGES.md>) | 本文给两页的完整配置项清单，逐项标注归属（通用 / 能力门控 / 平台），并说明每项归到哪一页、为什么。 | 2026-12-10 |
 
 ### 会话
 
@@ -41,24 +41,24 @@
 
 | 文档 | 说明 | 更新 |
 | --- | --- | --- |
-| [在场连续性](<spec/PRESENCE_CONTINUITY.md>) | — | 2026-12-06 |
+| [在场连续性](<spec/PRESENCE_CONTINUITY.md>) | — | 2026-12-10 |
 | [在场与语感：参与感、拟人感的设计](<spec/PRESENCE_MODEL.md>) | 问题：同一条消息进来，为什么 social-v2 像「群友」、AstrBot 像「应答机」、现在的链路像「偶尔冒一句的人机」？ | 2026-12-07 |
-| [在场模型 · 实现规格](<spec/PRESENCE_SPEC.md>) | 约束（用户明示）：不留技术债与兼容层、旧方案同批删除、注释不写历史、核心保持平台中立、文档与代码同批更新。 | 2026-12-01 |
+| [在场模型 · 实现规格](<spec/PRESENCE_SPEC.md>) | 约束（用户明示）：不留技术债与兼容层、旧方案同批删除、注释不写历史、核心保持平台中立、文档与代码同批更新。 | 2026-12-10 |
 | [在场窗口 · 实现规格](<spec/PRESENCE_WINDOW_SPEC.md>) | 一句话：把「等消息」从「模型挂住回合」改成「模型声明一次在场意图，核心持有窗口、来信时叫醒，没观察完不许静默退场」。 | 2026-12-06 |
 
 ### 消息
 
 | 文档 | 说明 | 更新 |
 | --- | --- | --- |
-| [消息链路重构 Spec](<spec/MESSAGE_LINK.md>) | 三份文档分工：MESSAGE_LINK_REWORK.md 讲为什么改（取证、缺陷、架构、验收口径）；MESSAGE_LINK_PROMPT_DIFF.md… | 2026-12-01 |
-| [消息调度](<spec/MESSAGE_PACING.md>) | — | 2026-12-06 |
+| [消息链路重构 Spec](<spec/MESSAGE_LINK.md>) | 三份文档分工：MESSAGE_LINK_REWORK.md 讲为什么改（取证、缺陷、架构、验收口径）；MESSAGE_LINK_PROMPT_DIFF.md… | 2026-12-10 |
+| [消息调度](<spec/MESSAGE_PACING.md>) | — | 2026-12-10 |
 | [消息可见性：图片、卡片与合并转发](<spec/MESSAGE_VISIBILITY.md>) | 本文定义"消息从平台进来，到模型看见"这条链路的目标形态，覆盖图片、表情、卡片、小程序、合并转发（含多层级嵌套）。 | 2026-12-01 |
 
 ### 调度
 
 | 文档 | 说明 | 更新 |
 | --- | --- | --- |
-| [SCHEDULING_SPEC — 调度内核规格](<spec/SCHEDULING_SPEC.md>) | 上游：SCHEDULING_AUDIT.md（问题清点）、PRESENCE_V2_LIKE.md（QQ 目标态）。 | 2026-12-06 |
+| [SCHEDULING_SPEC — 调度内核规格](<spec/SCHEDULING_SPEC.md>) | 上游：SCHEDULING_AUDIT.md（问题清点）、PRESENCE_V2_LIKE.md（QQ 目标态）。 | 2026-12-10 |
 
 ### 提示词
 
@@ -110,7 +110,7 @@
 
 | 文档 | 说明 | 更新 |
 | --- | --- | --- |
-| [调试与运维：日志、读口与运维动作](<spec/OPS_SPEC.md>) | 本文只说「做成什么样、为什么这样」；任务拆分、依赖与判据见 OPS_TASKS.md。 | 2026-12-01 |
+| [调试与运维：日志、读口与运维动作](<spec/OPS_SPEC.md>) | 本文只说「做成什么样、为什么这样」；任务拆分、依赖与判据见 OPS_TASKS.md。 | 2026-12-10 |
 
 ### 扩展
 
@@ -140,7 +140,7 @@
 
 | 文档 | 说明 | 更新 |
 | --- | --- | --- |
-| [仓库目录地图](<spec/FOLDER_MAP.md>) | 一句话说明每个顶层目录干什么、scripts/ 里的命名约定是什么、哪些脚本像是过期的一次性产物。 | 2026-12-09 |
+| [仓库目录地图](<spec/FOLDER_MAP.md>) | 一句话说明每个顶层目录干什么、scripts/ 里的命名约定是什么、哪些脚本像是过期的一次性产物。 | 2026-12-10 |
 
 ### 开发
 
@@ -163,13 +163,13 @@
 | 文档 | 说明 | 更新 |
 | --- | --- | --- |
 | [新增用户平台](<guides/ADD_USER_PLATFORM.md>) | 对称于 Agent 侧（profiles/agent-platforms/<id>/ + src/agent-side/）。 | 2026-12-01 |
-| [管理命令与审批通道](<guides/ADMIN_CHANNEL.md>) | 代码：src/commands/admin.mjs（管理命令声明）· src/commands/{registry,gate,help}.mjs（注册表、闸… | 2026-12-09 |
-| [配置说明](<guides/CONFIGURATION.md>) | 0.4.2 口径：行为预设层已整层删除（档案列表、克隆、usedBy、备份目录、条目级 defaultBehavior 都不存在了）。 | 2026-12-09 |
+| [管理命令与审批通道](<guides/ADMIN_CHANNEL.md>) | 代码：src/commands/admin.mjs（管理命令声明）· src/commands/{registry,gate,help}.mjs（注册表、闸… | 2026-12-10 |
+| [配置说明](<guides/CONFIGURATION.md>) | 0.4.2 口径：行为预设层已整层删除（档案列表、克隆、usedBy、备份目录、条目级 defaultBehavior 都不存在了）。 | 2026-12-10 |
 | [控制台离线预览与回归测试](<guides/CONSOLE-UI-TESTING.md>) | 这些脚本只读取控制台 HTML，使用内存中的演示数据模拟 API。 | 2026-12-07 |
-| [人际连续性：跨群认人、人物记忆、入群感知、跨群协作](<guides/CONTINUITY.md>) | 代码：src/social/people.js（人物库）· src/social/memory-policy.js（可见性过滤）· | 2026-12-01 |
+| [人际连续性：跨群认人、人物记忆、入群感知、跨群协作](<guides/CONTINUITY.md>) | 位置：人物库已从核心迁入内置插件 builtin-plugins/people/；核心不再有 src/social/people.js、continuity… | 2026-12-10 |
 | [控制中心（v0.4.0）：一个网页管理桥接、接口平台与 SnowLuma](<guides/CONTROL_CENTER.md>) | 页面布局已更新（v1.0.0 起）：顶部有两个大标签「桥接」「接口平台」，切换只改变显示，不会启动、停止或重连任何模块； | 2026-12-06 |
 | [DSH 0.2.0 适配改动记录](<guides/DSH_020_ADAPTATION.md>) | 现象 / 为什么必须改 / 证据 / 怎么验证。 | 2026-12-01 |
-| [DSH_DEPLOYMENT.md —— 给部署 agent 的完整部署说明](<guides/DSH_DEPLOYMENT.md>) | 约定：每一步都写明「在哪个目录执行 / 前置条件 / 预期结果」。 | 2026-12-09 |
+| [DSH_DEPLOYMENT.md —— 给部署 agent 的完整部署说明](<guides/DSH_DEPLOYMENT.md>) | 约定：每一步都写明「在哪个目录执行 / 前置条件 / 预期结果」。 | 2026-12-10 |
 | [DSH 端安装说明](<guides/DSH_SETUP.md>) | qq-bridge 仓库本身包含桥接、控制台和插件，但 DSH 端的一份 agent preset（bridge）以及 MCP 挂载 不在仓库根目录，需要通… | 2026-12-01 |
 | [发布前隐私检查](<guides/PRIVACY.md>) | 这个项目在一台真实机器上运行过，工作树里天然散落着真实 QQ 号、群号、本机绝对路径、 | 2026-11-13 |
 | [注入块规范](<guides/PROMPT_BLOCKS.md>) | 已归档（2026-12-08）：注入块与标签已合并为「提示词结构」。 | 2026-12-08 |
@@ -215,8 +215,8 @@
 | [在场模型改造：基线](<design/PRESENCE_BASELINE.md>) | 这份文件固定的是动手前的实测数字。 | 2026-12-01 |
 | [复核：在场连续性与平台两页](<design/PRESENCE_PAGES_REVIEW.md>) | 复核对象：PRESENCE_CONTINUITY.md（下称 C）与 PLATFORM_PAGES_SPEC.md（下称 P）。 | 2026-12-06 |
 | [在场模型 · 任务清单与偏差记录](<design/PRESENCE_TASKS.md>) | 用法：一次只做一批，做完就把状态改成 已验；任何偏离规格的改动都先登记到 §3 再合并。 | 2026-12-01 |
-| [回到 v2 的手感：调度对照、social-v2 默认值与机制补充](<design/PRESENCE_V2_LIKE.md>) | 1. social-v2 和现在的 nexus 在「什么时候开口」上到底差在哪，为什么 nexus 的群聊表现更差、token 反而更高。 | 2026-12-06 |
-| [在场窗口 · 实施前基线](<design/PRESENCE_WINDOW_BASELINE.md>) | 记录开始实施时的仓库状态与观测数据。 | 2026-12-06 |
+| [回到 v2 的手感：调度对照、social-v2 默认值与机制补充](<design/PRESENCE_V2_LIKE.md>) | 1. social-v2 和现在的 nexus 在「什么时候开口」上到底差在哪，为什么 nexus 的群聊表现更差、token 反而更高。 | 2026-12-10 |
+| [在场窗口 · 实施前基线](<design/PRESENCE_WINDOW_BASELINE.md>) | 记录开始实施时的仓库状态与观测数据。 | 2026-12-10 |
 | [在场窗口 · 任务清单与偏差记录](<design/PRESENCE_WINDOW_TASKS.md>) | 规格 docs/spec/PRESENCE_WINDOW_SPEC.md；方案 docs/_internal/PRESENCE_PLAN.md；实施前基线 … | 2026-12-06 |
 
 ### 消息
@@ -233,7 +233,7 @@
 | 文档 | 说明 | 更新 |
 | --- | --- | --- |
 | [调度系统评估：nexus 与 v2 的机制对比，以及「机制 / 策略」分离的简化方案](<design/SCHEDULING_AUDIT.md>) | 审计对象：rework/message-link@3b3e558 的调度链路（入站 → 唤醒 → 回合 → 投递）。 | 2026-12-06 |
-| [调度配置面复核：触发器去了哪、还差什么、从哪改](<design/SCHEDULING_CONFIG_AUDIT.md>) | 目标态与机制契约以 SCHEDULING_SPEC.md 为准；分批实施与偏差记录在 SCHEDULING_TASKS.md。 | 2026-12-06 |
+| [调度配置面复核：触发器去了哪、还差什么、从哪改](<design/SCHEDULING_CONFIG_AUDIT.md>) | 目标态与机制契约以 SCHEDULING_SPEC.md 为准；分批实施与偏差记录在 SCHEDULING_TASKS.md。 | 2026-12-10 |
 | [SCHEDULING_TASKS — 分批实施计划与偏差记录](<design/SCHEDULING_TASKS.md>) | 原则：批次粗、验收硬、偏差留痕。 | 2026-12-06 |
 
 ### 提示词
@@ -242,9 +242,9 @@
 | --- | --- | --- |
 | [注入块布局设计：标签即目录](<design/PROMPT_BLOCK_LAYOUT.md>) | 已归档（2026-12-08）：本文的「标签即目录」方案已被 PROMPT_STRUCTURE_NODES.md 与 docs/spec/PROMPT_ST… | 2026-12-08 |
 | [提示词结构改造：改动前基线](<design/PROMPT_STRUCTURE_BASELINE.md>) | config.json 含运行配置，备份只留在本机忽略目录，不提交、不外发。 | 2026-12-08 |
-| [提示词结构偏差记录](<design/PROMPT_STRUCTURE_DEVIATIONS.md>) | 用途：只记录实现与 PROMPT_STRUCTURE_IMPLEMENTATION_SPEC.md 不一致的地方；设计口径的选择（例如取消 <memory>… | 2026-12-08 |
+| [提示词结构偏差记录](<design/PROMPT_STRUCTURE_DEVIATIONS.md>) | 用途：只记录实现与 PROMPT_STRUCTURE_IMPLEMENTATION_SPEC.md 不一致的地方；设计口径的选择（例如取消 <memory>… | 2026-12-10 |
 | [提示词结构实施规范](<design/PROMPT_STRUCTURE_IMPLEMENTATION_SPEC.md>) | 2026-12-08 修订：人格注入上限改为全局配置 prompt.personaInjectChars（默认 8000，1000–20000），不再是内部… | 2026-12-08 |
-| [提示词结构：统一节点模型](<design/PROMPT_STRUCTURE_NODES.md>) | 把注入块与提示词标签合并成同一套「提示词结构」：一个节点类型、一棵树、一次装配；核心、平台、插件、人格只是同一模型的不同来源。 | 2026-12-08 |
+| [提示词结构：统一节点模型](<design/PROMPT_STRUCTURE_NODES.md>) | 把注入块与提示词标签合并成同一套「提示词结构」：一个节点类型、一棵树、一次装配；核心、平台、插件、人格只是同一模型的不同来源。 | 2026-12-10 |
 | [提示词体系重构 · 执行计划](<design/PROMPT_STRUCTURE_PLAN.md>) | 设计：PROMPT_STRUCTURE.md　规格：PROMPT_STRUCTURE_SPEC.md | 2026-12-08 |
 | [提示词体系 · 实施规格](<design/PROMPT_STRUCTURE_SPEC.md>) | 上游：PROMPT_STRUCTURE.md（设计与理由）。 | 2026-12-08 |
 | [提示词结构任务清单](<design/PROMPT_STRUCTURE_TASKS.md>) | 依据：PROMPT_STRUCTURE_NODES.md（设计定稿）与 PROMPT_STRUCTURE_IMPLEMENTATION_SPEC.md（实施… | 2026-12-08 |
@@ -272,6 +272,7 @@
 
 | 文档 | 说明 | 更新 |
 | --- | --- | --- |
+| [人物库插件化：改动前基线](<design/PEOPLE_PLUGIN_BASELINE.md>) | 命令：npm run test:audit（jobs=4，175 个脚本） | 2026-12-10 |
 | [人物库从核心剥离：方案](<design/PEOPLE_PLUGIN_PLAN.md>) | 决议：提示词 A 方案（删核心 people 锚点，插件落插件区）；插件 id people；人物页 P3；配置项全部走插件 configSchema 自动… | 2026-12-10 |
 | [人物库插件化：接口与实施规格](<design/PEOPLE_PLUGIN_SPEC.md>) | 总方案见 PEOPLE_PLUGIN_PLAN.md；本文是编码契约。 | 2026-12-10 |
 | [插件详情页：概览与「仓库」属性](<design/PLUGIN_DETAIL_PAGE.md>) | 插件详情页是给用户看的：这个人装了什么、能做什么、值不值得留。 | 2026-12-08 |

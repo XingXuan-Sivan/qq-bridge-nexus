@@ -42,16 +42,17 @@
 | 睡眠租约 | `wake.sleepMs` | 300000–7200000 | 300000–7200000 |
 | 睡眠租约 | `wake.noActionLimit` | 3 | 3 |
 | 合批 | `batch.quietMs` / `batch.maxWaitMs` | 0 / 15000 | 4000 / 8000 |
-| 在场 | `presence.runMs` / `checkMs` / `maxExchanges` / `waitMs` / `observeMs` | 15–30min / 10–30s / 12 / 0 / 0 | 30min / 30s / 12 / 45s / 300s |
-| 在场 | `presence.waitMs` | 0 | 45000 |
-| 在场 | `presence.observeMs` | 0 | 300000 |
-| 预算 | `budget.wakesPerHour.{idle,warm,hot}` | 0/0/0 | 4/8/12 |
-| 冷场 | `spin.{afterMs,probability,cooldownMs}` | 6min / 0.25 / 30min | 30min / 0.2 / 90min |
+| 在场 | `presence.runMs` | 15–30min | 30min |
+| 在场 | `presence.observeMs` / `quietMs` / `requestMs` | 0 / 0 / 0 | 300000 / 10000 / 300000 |
+| 预算 | `budget.wakesPerHour` / `sendPerMinute` / `proactivePerHour` | 0 / 8 / 0 | 12 / 8 / 12 |
+| 冷场 | `spin.idle.{afterMs,probability,cooldownMs,retryAfterMs,maxProbes}` | 6min / 0.25 / 30min / 2min / 1 | 0 / 0 / 0 / 0 / 0 |
+| 冷场 | `spin.proactive.{afterMs,probability,cooldownMs}` | 30min / 0.2 / 90min | 15min / 0.3 / 90min |
 | 沉默 | `pacing.skipProbability` / `pacing.cooldownMs` | 0.15 / 0 | 0 / 0 |
-| 引导 | `steer.{gapMs,graceMs,maxPerTurn}` | 800 / 60000 / 0 | 800 / 60000 / 3 |
+| 引导 | `steer.{gapMs,maxPerTurn}` | 800 / 0 | 800 / 3 |
 | 投递 | `delivery.mode` | `forward` | `tool` |
 | 投递 | `delivery.allowQuote` / `noQuoteInPrivate` | false / true | true / true |
-| 投递 | `delivery.gapMs` | `{1000,3000}` | `{800,6000}` |
+| 投递 | `delivery.gapMs` | `{1000,3000}` | `{1000,3000}` |
+| 投递 | `delivery.maxMessagesPerReply` / `longGapProbability` | 8 / 0.1 | 8 / 0.2 |
 | 投递 | `delivery.maxMessageChars` | 500 | 500 |
 | 投递 | `delivery.mergeHalves` | false | false |
 | 回合 | `turn.maxMs` | 60000 | 600000 |
@@ -100,7 +101,7 @@
 | 旧键 | 原默认 | 影响 | 建议 |
 | --- | --- | --- | --- |
 | `behavior.send.burstEnabled` / `burstMaxMessages` / `burstIntervalMs` | true / 8 / 1000–3000 | 连发条数与间隔只剩 `delivery.gapMs`，没有「一次最多几条」 | 加回 `delivery.burst.*` |
-| `behavior.send.longGapProbability` / `longGapMinMs` / `longGapMaxMs` | 0.2 / 5000 / 10000 | 失去「偶尔故意隔久一点」的手感 | 加回 `delivery.longGap.*` |
+| `behavior.send.longGapProbability` / `longGapMinMs` / `longGapMaxMs` | 0.2 / 5000 / 10000 | 概率已由 `delivery.longGapProbability` 承接，长间隔本身固定 5–10 秒 | 不需要再加键 |
 | `behavior.suppress.idleSkipProbability` | 1（内核兜底 0） | 「冷场时看过不说话」与「主动开口」是两个方向，现在只剩后者（`spin.probability`） | 加回 `pacing.idleSkipProbability` |
 | v1 `social.mustReplyKeywords`（14 个） | deepseek / 小鲸鱼 / … | 点名必回不再有硬名单，只能靠 @ 或准入 | 加回 `trigger.forceReply.keywords` |
 | v1 `social.activeDuration*` / `activeCheck*` / `idleRetryWaitMs` | 900–1800s / 10–30s / 120s | v1 的「活跃期到点退场」状态机整体不存在，`social-v1` 只是参数近似 | 不加回（机制已由状态机取代），需要在文档里写明近似关系 |
@@ -139,12 +140,10 @@
 | `delivery.burst.enabled` | boolean | false | `outbox.planOutboundMessages` 的一次发送条数上限 |
 | `delivery.burst.maxMessages` | count 1–20 | 8 | 同上 |
 | `delivery.burst.intervalMs` | range | `{1000,3000}` | 同一次发送内相邻两条的间隔 |
-| `delivery.longGap.probability` | probability | 0 | 相邻条之间插入长间隔的概率 |
-| `delivery.longGap.ms` | range | `{5000,10000}` | 长间隔区间 |
 | `pacing.idleSkipProbability` | probability | v1 0.15 / v2 1 | 冷场时「看过不说」的概率，独立于 `spin.probability` |
 | `trigger.forceReply.keywords` | stringArray | `[]` | 命中即开回合，不参与概率与预算 |
 
-- 默认取「与现状等值」：`burst.enabled=false`、`longGap.probability=0`、`idleSkip` 维持现有冷场行为、`forceReply` 空表。加回字段不等于改行为。
+- 默认取「与现状等值」：`burst.enabled=false`、`idleSkip` 维持现有冷场行为、`forceReply` 空表。加回字段不等于改行为。长间隔不在 C3 范围：`delivery.longGapProbability` 已在 schema 里（v2 0.2 / v1 0.1），长度固定 5–10 秒。
 - 验收：`test-outbox.mjs` 补 burst/longGap 用例；`test-pace.mjs` 补 idleSkip 与 spin 的正交性；`test-scheduling-config.mjs` 补字段校验。
 
 ### C4 潜水 / 活跃（P1）

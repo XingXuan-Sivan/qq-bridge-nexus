@@ -33,10 +33,8 @@ export const PLUGIN_SETTINGS_SECTIONS = [
     title: '运行',
     description: '启用状态写回 config.json 的 plugins 段，重启后保持；改动对下一次唤醒生效。',
     fields: [
-      { type: 'switch', name: 'pluginFilterInbound', label: '入站过滤', hint: '打开后，申请了 inbound:filter 的插件可以丢弃或改写消息，改完立即生效。' },
       { type: 'switch', name: 'pluginWatch', label: '文件监听自动重载', hint: '只影响开发时的自动重载，不影响线上发送。' },
       { type: 'number', name: 'pluginHookTimeout', label: '钩子超时', unit: 'ms', min: 100, max: 10000, step: 100, hint: '插件钩子单次执行的上限；留空表示不改。' },
-      { type: 'number', name: 'pluginAppendLimit', label: '插件注入上限', unit: '字符', min: 0, max: 20000, step: 100, hint: '插件往 prompt 追加内容的总长度上限；留空表示不改。' },
       { type: 'switch', name: 'pluginInstallEnabled', label: '允许安装', hint: '关掉后市场里也装不了新插件，已经装好的不受影响。' },
     ],
   },

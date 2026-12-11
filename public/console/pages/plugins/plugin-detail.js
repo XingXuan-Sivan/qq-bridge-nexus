@@ -110,6 +110,11 @@ function opsCardsHtml(item) {
       hint: counters.lastErrorAt ? `最近 ${fmtClock(counters.lastErrorAt)}` : '',
     },
     {
+      title: '事件丢弃',
+      value: String(Number(counters.observeDropped) || 0),
+      hint: '队列满时丢掉最旧的事件',
+    },
+    {
       title: '热重载',
       value: String(Number(counters.reloads) || 0),
       hint: '开发时重载才累加',

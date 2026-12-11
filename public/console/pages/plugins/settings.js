@@ -19,13 +19,11 @@ function fill(node, data) {
     const el = node.querySelector('#' + id);
     if (el && el !== document.activeElement) el.value = value ?? '';
   };
-  fillSwitch('pluginFilterInbound', data?.filters?.inbound === true);
   fillSwitch('pluginWatch', data?.watch === true);
   fillSwitch('pluginInstallEnabled', data?.install?.enabled !== false);
   fillSwitch('pluginMarketSearch', data?.market?.tools?.search !== false);
   fillSwitch('pluginMarketInstall', data?.market?.tools?.install === true);
   fillInput('pluginHookTimeout', data?.limits?.hookTimeoutMs);
-  fillInput('pluginAppendLimit', data?.limits?.maxPromptAppendChars);
 }
 
 async function save(node) {
@@ -35,7 +33,6 @@ async function save(node) {
   if (msg) msg.textContent = '保存中…';
   if (saveButton) saveButton.disabled = true;
   const patch = {
-    filters: { inbound: getSwitch(node.querySelector('#pluginFilterInbound')) },
     watch: getSwitch(node.querySelector('#pluginWatch')),
     install: { enabled: getSwitch(node.querySelector('#pluginInstallEnabled')) },
     market: {
@@ -47,10 +44,8 @@ async function save(node) {
   };
   // 空输入不发：内核把 0 当越界并拒绝整份保存，留空应该表示「不改」。
   const timeoutRaw = read('pluginHookTimeout');
-  const appendRaw = read('pluginAppendLimit');
   patch.limits = {};
   if (timeoutRaw !== '') patch.limits.hookTimeoutMs = Number(timeoutRaw);
-  if (appendRaw !== '') patch.limits.maxPromptAppendChars = Number(appendRaw);
   try {
     const data = await api('/api/plugins/settings', 'PATCH', patch);
     if (msg) msg.textContent = data?.restartRequired ? '已保存，部分设置需重启后生效' : '已保存，立即生效';

@@ -1,7 +1,7 @@
 # 人物库插件化：接口与实施规格
 
-> 状态：已拍板（2026-12-09）。决议：A 方案（插件区）、插件 id `people`、P3 页面、配置走 `configSchema`、`showPrivateNotes` 在插件顶层配置恢复。
-> 总方案见 [`PEOPLE_PLUGIN_PLAN.md`](PEOPLE_PLUGIN_PLAN.md)；本文是编码契约。
+> 状态：已落地（设计记录）。本文保留当时的接口设计；钩子名、清单版本、事件封套与 `ctx` 表面以 `docs/spec/PLUGIN_KERNEL.md` 为准，不再作为编码依据。
+> 总方案见 [`PEOPLE_PLUGIN_PLAN.md`](PEOPLE_PLUGIN_PLAN.md)；本文是当时的编码契约。
 
 ## 1. 边界
 

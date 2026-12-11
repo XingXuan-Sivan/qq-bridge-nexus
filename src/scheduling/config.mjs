@@ -25,6 +25,7 @@ export const SCHEDULING_SCHEMA = Object.freeze({
   'trigger.events.anyMessage': { type: 'boolean' },
   'trigger.events.backlog': { type: 'boolean' },
   'trigger.events.silenceEnded': { type: 'boolean' },
+  'trigger.events.member': { type: 'boolean' },
   'trigger.events.probability': { type: 'probability' },
   'trigger.events.speakerIds': { type: 'idArray' },
   'trigger.events.keywords': { type: 'stringArray' },
@@ -116,6 +117,7 @@ export const SCHEDULING_FIELDS = Object.freeze({
   'trigger.events.anyMessage': { label: '任何消息都算', hint: '仿真一代：群里每句话都可能开一次回合。' },
   'trigger.events.backlog': { label: '积压时补看' },
   'trigger.events.silenceEnded': { label: '冷场结束时' },
+  'trigger.events.member': { label: '成员变动', hint: '有人入群/退群/改名片时写一句到会话流。' },
   'trigger.events.probability': { label: '额外触发概率', hint: '0 = 只看上面这些事件。' },
   'trigger.events.speakerIds': { label: '只认这些人的消息', hint: 'QQ 号，一行一个；空 = 所有人。' },
   'trigger.events.keywords': { label: '触发关键词', hint: '一行一个。' },
@@ -184,6 +186,7 @@ const FIELD_GATES = Object.freeze({
   'trigger.events.atMention': { capability: 'at' },
   'trigger.events.quote': { capability: 'quote' },
   'trigger.events.poke': { event: 'poke' },
+  'trigger.events.member': { event: 'memberJoin' },
   'delivery.allowQuote': { capability: 'quote' },
   'delivery.noQuoteInPrivate': { capability: 'quote' },
 });
@@ -224,7 +227,7 @@ export const SCHEDULING_PRESET_VALUES = Object.freeze({
       events: {
         private: true, atMention: true, quote: true, nameMention: false,
         question: false, keyword: true, poke: false, anyMessage: true,
-        backlog: false, silenceEnded: false,
+        backlog: false, silenceEnded: false, member: true,
         probability: 0.1, speakerIds: [], keywords: ['机器人', '小助手', 'ai', 'bot'],
       },
     },
@@ -246,7 +249,7 @@ export const SCHEDULING_PRESET_VALUES = Object.freeze({
       events: {
         private: true, atMention: true, quote: true, nameMention: true,
         question: true, keyword: true, poke: true, anyMessage: false,
-        backlog: true, silenceEnded: true,
+        backlog: true, silenceEnded: true, member: true,
         probability: 0, speakerIds: [], keywords: ['机器人', '小助手', 'ai', 'bot'],
       },
     },

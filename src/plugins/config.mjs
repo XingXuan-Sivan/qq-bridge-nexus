@@ -1,4 +1,4 @@
-// 插件配置的默认值与边界校验（docs/spec/PLUGIN_KERNEL.md §7）。
+// 插件配置的默认值与边界校验（docs/spec/PLUGIN_KERNEL.md §5）。
 //
 // 配置只有一份：`config.json > plugins`。本模块不读文件、不写文件，只做两件事：
 //   1. 把任意输入规范成内核可用的形状；
@@ -9,7 +9,10 @@ import { PLUGIN_ID_RE } from './manifest.mjs';
 const LIMIT_SPECS = Object.freeze({
   hookTimeoutMs: { min: 100, max: 10000, def: 2000 },
   maxPlugins: { min: 1, max: 128, def: 32 },
-  maxPromptAppendChars: { min: 0, max: 20000, def: 4000 },
+  // 事件订阅是排队投递的：积压到这个数量就丢最旧的事件并记账，不让一个卡住的插件把内存拉穿。
+  observeQueue: { min: 8, max: 1024, def: 256 },
+  // 一次唤醒里所有节点 prepare 共用的总预算；超出的节点按「本轮没有数据」渲染。
+  prepareBudgetMs: { min: 100, max: 5000, def: 700 },
 });
 export { LIMIT_SPECS };
 
@@ -60,7 +63,8 @@ export function defaultConfig() {
     limits: {
       hookTimeoutMs: LIMIT_SPECS.hookTimeoutMs.def,
       maxPlugins: LIMIT_SPECS.maxPlugins.def,
-      maxPromptAppendChars: LIMIT_SPECS.maxPromptAppendChars.def,
+      observeQueue: LIMIT_SPECS.observeQueue.def,
+      prepareBudgetMs: LIMIT_SPECS.prepareBudgetMs.def,
     },
     audit: {
       enabled: true,
@@ -80,10 +84,6 @@ export function defaultConfig() {
     install: {
       enabled: true,
       maxBytes: INSTALL_SPECS.maxBytes.def,
-    },
-    // 入站过滤默认关：打开后插件才能丢消息或改文字，默认行为保持逐字节不变（P4 入站过滤链）。
-    filters: {
-      inbound: false,
     },
     // 市场索引源：第一个是默认源。分类由索引作者填的自由文本决定，内核不认识任何分类取值。
     // tools.install 默认关：安装会往磁盘写可执行代码，交给用户显式打开。
@@ -210,12 +210,6 @@ export function normalizeConfig(raw) {
   if (raw.watch !== undefined) {
     if (typeof raw.watch === 'boolean') config.watch = raw.watch;
     else warnings.push('watch 必须是布尔值，已按 false 处理');
-  }
-
-  const rawFilters = isPlainObject(raw.filters) ? raw.filters : {};
-  if (rawFilters.inbound !== undefined) {
-    if (typeof rawFilters.inbound === 'boolean') config.filters.inbound = rawFilters.inbound;
-    else warnings.push('filters.inbound 必须是布尔值，已按 false 处理');
   }
 
   if (raw.market !== undefined && !isPlainObject(raw.market)) {

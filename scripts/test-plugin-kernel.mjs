@@ -19,10 +19,27 @@ import { normalizeConfig, defaultConfig } from '../src/plugins/config.mjs';
 import { createAuditLog } from '../src/plugins/audit.mjs';
 import { createPluginKernel, pluginIdFromPath } from '../src/plugins/kernel.mjs';
 import { createPromptRegistry } from '../src/runtime/prompt-nodes.mjs';
+import { buildPromptTree } from '../src/runtime/prompt-tree.mjs';
 import { createHostApi } from '../src/plugins/host-api.mjs';
+import { buildMessageReceived } from '../src/plugins/event-envelope.mjs';
 import { pluginGroupsOf, resetPluginGroups } from '../src/actions/registry.mjs';
 import { transportRegistry } from '../src/user-side/user-platform.mjs';
 import { getTransport, listTransports, resetTransports } from '../src/user-side/transport.mjs';
+
+const ADDRESS = { platform: 'qq', account: 'main', conversation: { type: 'group', id: '1' } };
+
+/** 入站消息封套：生产方（bridge）构造的就是这一形状。 */
+function messageEnvelope({ text = 'x', messageId = 'm-1', sessionKey = 'qq:group:1' } = {}) {
+  return buildMessageReceived({
+    address: ADDRESS,
+    sessionKey,
+    messageId,
+    source: 'live',
+    author: { id: '7', name: '星苒' },
+    text,
+    segments: [{ type: 'text', data: { text } }],
+  });
+}
 
 const DEMO_INDEX = `
 export function activate(ctx) {
@@ -38,8 +55,7 @@ export function activate(ctx) {
   });
   return {
     hooks: {
-      onInbound: (payload) => { ctx.state.write('inbound', { key: payload.key, text: payload.text }); },
-      onAfterSend: (payload) => { ctx.state.write('sent', payload); },
+      onEvent: (event) => { ctx.state.write('inbound', { key: event.sessionKey, text: event.data.text }); },
       onShutdown: () => { ctx.state.write('shutdown', { ok: true }); },
     },
     dispose: () => { ctx.state.write('disposed', { ok: true }); },
@@ -51,7 +67,7 @@ const SLOW_INDEX = `
 export function activate() {
   return {
     hooks: {
-      onInbound: () => new Promise(() => {}),
+      onEvent: () => new Promise(() => {}),
     },
   };
 }
@@ -61,24 +77,30 @@ const UNDECLARED_INDEX = `
 export function activate() {
   return {
     hooks: {
-      onInbound: () => {},
+      onEvent: () => {},
     },
   };
 }
 `;
 
 function manifest(overrides = {}) {
-  return {
+  const merged = {
     id: 'demo',
     name: 'Demo',
     version: '1.0.0',
-    apiVersion: 3,
+    apiVersion: 4,
     files: { main: 'index.mjs' },
-    permissions: ['state:store', 'persona:provide'],
-    hooks: ['onInbound', 'onAfterSend', 'onShutdown'],
+    permissions: ['state:store', 'persona:provide', 'events:observe'],
+    hooks: ['onEvent', 'onShutdown'],
     description: '测试插件',
     ...overrides,
   };
+  // 钩子与订阅成对：onEvent 必须列 events，events 又必须申请 events:observe。
+  if (merged.events === undefined && merged.hooks.includes('onEvent') && merged.permissions.includes('events:observe')) {
+    merged.events = ['message.received'];
+  }
+  if (merged.events === undefined) merged.hooks = merged.hooks.filter((hook) => hook !== 'onEvent');
+  return merged;
 }
 
 /** 清单校验要 stat 文件，所以校验用的目录得先真实存在。 */
@@ -156,15 +178,21 @@ test('清单校验：id 必须等于目录名，权限与钩子必须在白名�
   const badHook = validateManifest(manifest({ hooks: ['onEverything'] }), 'demo', dir);
   assert.equal(badHook.ok, false);
 
-  const hookWithoutPermission = validateManifest(manifest({ hooks: ['onPlatformEvent'] }), 'demo', dir);
+  const hookWithoutPermission = validateManifest(manifest({ hooks: ['onInboundFilter'] }), 'demo', dir);
   assert.equal(hookWithoutPermission.ok, false);
-  assert.match(hookWithoutPermission.errors.join('；'), /events:observe/);
+  assert.match(hookWithoutPermission.errors.join('；'), /inbound:filter/);
 
-  const eventHook = validateManifest(manifest({
-    hooks: ['onPlatformEvent'],
-    permissions: ['state:store', 'events:observe'],
+  const filterHook = validateManifest(manifest({
+    hooks: ['onInboundFilter'],
+    permissions: ['state:store', 'inbound:filter'],
   }), 'demo', dir);
-  assert.equal(eventHook.ok, true, eventHook.errors.join('；'));
+  assert.equal(filterHook.ok, true, filterHook.errors.join('；'));
+
+  const transformHook = validateManifest(manifest({
+    hooks: ['onOutboundTransform'],
+    permissions: ['state:store', 'outbound:transform'],
+  }), 'demo', dir);
+  assert.equal(transformHook.ok, true, transformHook.errors.join('；'));
 
   const badVersion = validateManifest(manifest({ version: '1.0' }), 'demo', dir);
   assert.equal(badVersion.ok, false);
@@ -215,14 +243,14 @@ test('配置：缺省即默认值，越界只回落而不是报错', () => {
   assert.deepEqual(defaults.config, defaultConfig());
 
   const { config, warnings } = normalizeConfig({
-    limits: { hookTimeoutMs: 1, maxPlugins: 999, maxPromptAppendChars: -5 },
+    limits: { hookTimeoutMs: 1, maxPlugins: 999, observeQueue: 99999 },
     audit: { keep: 99 },
     plugins: { demo: { enabled: false, config: { a: 1 } }, 'Bad_Id': {} },
   });
   assert.equal('dir' in config, false, '插件目录不再可配置，固定为仓库根下的 plugins/');
   assert.equal(config.limits.hookTimeoutMs, 2000);
   assert.equal(config.limits.maxPlugins, 32);
-  assert.equal(config.limits.maxPromptAppendChars, 4000);
+  assert.equal(config.limits.observeQueue, 256);
   assert.equal(config.audit.keep, 3);
   assert.equal(config.plugins.demo.enabled, false);
   assert.deepEqual(config.plugins.demo.config, { a: 1 });
@@ -261,7 +289,7 @@ test('内核：加载/禁用/坏清单的状态与人格 provider', async () => 
   const status = kernel.status();
   const byId = Object.fromEntries(status.plugins.map((entry) => [entry.id, entry]));
   assert.equal(byId.demo.status, 'active');
-  assert.deepEqual(byId.demo.hooks.sort(), ['onAfterSend', 'onInbound', 'onShutdown']);
+  assert.deepEqual(byId.demo.hooks.sort(), ['onEvent', 'onShutdown']);
   assert.equal(byId.off.status, 'disabled');
   assert.equal(byId.bad.status, 'invalid');
   assert.match(byId.bad.error, /id/);
@@ -277,8 +305,7 @@ test('内核：加载/禁用/坏清单的状态与人格 provider', async () => 
   assert.equal(kernel.status().persona.plugin, 'demo');
   assert.equal(kernel.status().persona.cards, 1);
 
-  kernel.notify('onInbound', { key: 'qq:group:123', text: '你好' });
-  await sleep(120);
+  await kernel.emitEvent(messageEnvelope({ text: '你好', sessionKey: 'qq:group:123' }));
   const inbound = JSON.parse(fs.readFileSync(path.join(stateDir, 'plugins', 'demo', 'inbound.json'), 'utf8'));
   assert.deepEqual(inbound, { key: 'qq:group:123', text: '你好' });
 
@@ -294,18 +321,18 @@ test('内核：加载/禁用/坏清单的状态与人格 provider', async () => 
   fs.rmSync(root, { recursive: true, force: true });
 });
 
-test('内核：钩子超时被隔离，且不阻塞 notify 调用方', async () => {
+test('内核：钩子超时被隔离，且不阻塞事件生产方', async () => {
   const { root, pluginsDir, stateDir } = makeTempRoot();
-  writePlugin(pluginsDir, 'slow', SLOW_INDEX, { permissions: [], hooks: ['onInbound'] });
+  writePlugin(pluginsDir, 'slow', SLOW_INDEX, { permissions: ['events:observe'], hooks: ['onEvent'] });
   configStore(root).save({ limits: { hookTimeoutMs: 120 } });
 
   const kernel = await startKernel(root);
   await kernel.init();
   const startedAt = Date.now();
-  kernel.notify('onInbound', { text: 'x' });
-  assert.ok(Date.now() - startedAt < 50, 'notify 必须是即发即忘');
+  const dispatched = kernel.emitEvent(messageEnvelope({ text: 'x' }));
+  assert.ok(Date.now() - startedAt < 50, 'emitEvent 必须即发即忘');
 
-  await sleep(400);
+  await dispatched;
   const entry = kernel.status().plugins.find((plugin) => plugin.id === 'slow');
   assert.equal(entry.counters.hookErrors, 1);
   assert.match(entry.error, /超时/);
@@ -333,7 +360,7 @@ const NEXT_INDEX = `
 export function activate(ctx) {
   return {
     hooks: {
-      onInbound: (payload) => { ctx.state.write('inbound', { key: payload.key, text: 'v2:' + payload.text }); },
+      onEvent: (event) => { ctx.state.write('inbound', { key: event.sessionKey, text: 'v2:' + event.data.text }); },
     },
     dispose: () => { ctx.state.write('disposed', { ok: true }); },
   };
@@ -356,7 +383,7 @@ test('管理动作：disable / enable / reload / detail，重载失败保留旧�
 
   const detail = kernel.detail('demo');
   assert.equal(detail.manifest.id, 'demo');
-  assert.deepEqual([...detail.permissions].sort(), ['persona:provide', 'state:store']);
+  assert.deepEqual([...detail.permissions].sort(), ['events:observe', 'persona:provide', 'state:store']);
   assert.ok(Array.isArray(detail.audit));
   assert.equal(kernel.detail('missing'), null);
 
@@ -364,8 +391,7 @@ test('管理动作：disable / enable / reload / detail，重载失败保留旧�
   assert.equal((await kernel.disable('demo')).ok, true);
   assert.equal(kernel.status().plugins.find((p) => p.id === 'demo').status, 'disabled');
   assert.equal(configStore(root).plugins().plugins.demo.enabled, false, '停用会写回 config.json（重启后仍停用）');
-  kernel.notify('onInbound', { key: 'g', text: 'disabled' });
-  await sleep(80);
+  await kernel.emitEvent(messageEnvelope({ text: 'disabled' }));
   assert.equal(fs.existsSync(stateFile('inbound')), false);
   assert.equal(kernel.personaResolve('qq:group:123'), null);
 
@@ -381,9 +407,8 @@ test('管理动作：disable / enable / reload / detail，重载失败保留旧�
   const reloaded = await kernel.reload('demo');
   assert.equal(reloaded.ok, true);
   assert.equal(reloaded.plugin.version, '1.1.0');
-  kernel.notify('onInbound', { key: 'g', text: 'hello' });
-  await sleep(120);
-  assert.deepEqual(JSON.parse(fs.readFileSync(stateFile('inbound'), 'utf8')), { key: 'g', text: 'v2:hello' });
+  await kernel.emitEvent(messageEnvelope({ text: 'hello' }));
+  assert.deepEqual(JSON.parse(fs.readFileSync(stateFile('inbound'), 'utf8')), { key: 'qq:group:1', text: 'v2:hello' });
 
   // 重载失败：旧实例继续跑，错误可见
   await sleep(20);
@@ -394,9 +419,8 @@ test('管理动作：disable / enable / reload / detail，重载失败保留旧�
   const entry = kernel.status().plugins.find((p) => p.id === 'demo');
   assert.equal(entry.status, 'active');
   assert.match(entry.error, /boom/);
-  kernel.notify('onInbound', { key: 'g', text: 'still' });
-  await sleep(120);
-  assert.deepEqual(JSON.parse(fs.readFileSync(stateFile('inbound'), 'utf8')), { key: 'g', text: 'v2:still' });
+  await kernel.emitEvent(messageEnvelope({ text: 'still' }));
+  assert.deepEqual(JSON.parse(fs.readFileSync(stateFile('inbound'), 'utf8')), { key: 'qq:group:1', text: 'v2:still' });
 
   // 不存在的插件
   assert.equal((await kernel.reload('nope')).ok, false);
@@ -587,7 +611,7 @@ test('文件监听（P2c）：开启后 watching 为真，改入口文件会在 
 
 const DECORATE_A = `
 export function activate() {
-  return { hooks: { onReplyDecorate: ({ text }) => ({ text: text + ' 🐳' }) } };
+  return { hooks: { onOutboundTransform: ({ segments }) => ({ segments: [...segments, { type: 'text', data: { text: '🐳' } }] }) } };
 }
 `;
 
@@ -595,7 +619,14 @@ const DECORATE_B = `
 export function activate() {
   return {
     hooks: {
-      onReplyDecorate: ({ text }) => (text.includes('删掉我') ? { drop: true } : text.toUpperCase()),
+      onOutboundTransform: ({ segments }) => (segments.some((segment) => segment.data?.text === '删掉我')
+        ? { drop: true }
+        : {
+            segments: segments.map((segment) => ({
+              ...segment,
+              data: { ...segment.data, text: String(segment.data?.text ?? '').toUpperCase() },
+            })),
+          }),
     },
   };
 }
@@ -603,35 +634,148 @@ export function activate() {
 
 const DECORATE_BOOM = `
 export function activate() {
-  return { hooks: { onReplyDecorate: () => { throw new Error('decorate boom'); } } };
+  return { hooks: { onOutboundTransform: () => { throw new Error('decorate boom'); } } };
 }
 `;
 
-test('出站装饰：链式改写、drop 取消、抛错保留上一步结果', async () => {
+const DECORATE_BAD = `
+export function activate() {
+  // image 缺 file/url：非法段。内核应忽略这一步并保留上一步的结果。
+  return { hooks: { onOutboundTransform: () => [{ type: 'image', data: {} }] } };
+}
+`;
+
+test('出站改造：链式改段、drop 取消、抛错保留上一步结果', async () => {
   const { root, pluginsDir, stateDir } = makeTempRoot();
-  const hooks = { permissions: [], hooks: ['onReplyDecorate'] };
+  const hooks = { permissions: ['outbound:transform'], hooks: ['onOutboundTransform'] };
   writePlugin(pluginsDir, 'deco-a', DECORATE_A, hooks);
   writePlugin(pluginsDir, 'deco-b', DECORATE_B, hooks);
   writePlugin(pluginsDir, 'deco-boom', DECORATE_BOOM, hooks);
+  writePlugin(pluginsDir, 'deco-bad', DECORATE_BAD, hooks);
   const kernel = await startKernel(root);
   await kernel.init();
   try {
-    // 按 id 顺序链式执行：a 追加 → b 大写 → boom 抛错但不回滚前面的结果。
-    const chained = await kernel.decorateReply({ key: 'group:1', text: 'hi', partIndex: 0, totalParts: 1 });
+    // 按 id 顺序链式执行：a 追加一段 → b 大写 → boom 抛错但不回滚前面的结果。
+    const chained = await kernel.dispatchOutboundTransform({
+      sessionKey: 'qq:group:1',
+      address: ADDRESS,
+      segments: [{ type: 'text', data: { text: 'hi' } }],
+      part: null,
+      origin: 'reply',
+    });
     assert.equal(chained.dropped, false);
-    assert.equal(chained.text, 'HI 🐳');
+    assert.deepEqual(chained.segments.map((segment) => segment.data.text), ['HI', '🐳']);
     assert.equal(chained.changedBy, 'deco-b');
     const boom = kernel.status().plugins.find((entry) => entry.id === 'deco-boom');
     assert.equal(boom.counters.hookErrors, 1);
 
-    const dropped = await kernel.decorateReply({ key: 'group:1', text: '请删掉我', partIndex: 0, totalParts: 1 });
+    // 非法段被忽略并留审计：一个插件写错不能把整条消息废掉。
+    const auditText = fs.readFileSync(path.join(stateDir, 'plugins', 'audit.jsonl'), 'utf8');
+    assert.match(auditText, /"outbound-denied"/);
+
+    const dropped = await kernel.dispatchOutboundTransform({
+      sessionKey: 'qq:group:1',
+      address: ADDRESS,
+      segments: [{ type: 'text', data: { text: '删掉我' } }],
+      part: null,
+      origin: 'reply',
+    });
     assert.equal(dropped.dropped, true);
 
-    // 停用中间那个：装饰链只剩 a，说明链是按实时 active 集合走的。
-    kernel.disable('deco-b');
-    const onlyA = await kernel.decorateReply({ key: 'group:1', text: 'hi', partIndex: 0, totalParts: 1 });
-    assert.equal(onlyA.text, 'hi 🐳');
+    // 进来就不合法的段：直接抛错，不把半截消息交给平台。
+    await assert.rejects(
+      kernel.dispatchOutboundTransform({
+        sessionKey: 'qq:group:1',
+        address: ADDRESS,
+        segments: [{ type: 'image', data: {} }],
+        part: null,
+        origin: 'reply',
+      }),
+      /出站消息段不合法/,
+    );
+
+    // 停用中间那个：链只剩 a，说明链是按实时 active 集合走的。
+    await kernel.disable('deco-b');
+    const onlyA = await kernel.dispatchOutboundTransform({
+      sessionKey: 'qq:group:1',
+      address: ADDRESS,
+      segments: [{ type: 'text', data: { text: 'hi' } }],
+      part: null,
+      origin: 'reply',
+    });
+    assert.deepEqual(onlyA.segments.map((segment) => segment.data.text), ['hi', '🐳']);
     assert.equal(onlyA.changedBy, 'deco-a');
+  } finally {
+    await kernel.shutdown();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+const ORDER_A = `
+export function activate() {
+  return { hooks: { onOutboundTransform: ({ segments }) => segments.map((segment) => ({ ...segment, data: { ...segment.data, text: segment.data.text + 'a' } })) } };
+}
+`;
+
+const ORDER_B = `
+export function activate() {
+  return { hooks: { onOutboundTransform: ({ segments }) => segments.map((segment) => ({ ...segment, data: { ...segment.data, text: segment.data.text + 'b' } })) } };
+}
+`;
+
+test('出站改造：链序按插件 id 固定，重载不会把插件挪到链尾', async () => {
+  const { root, pluginsDir } = makeTempRoot();
+  const hooks = { permissions: ['outbound:transform'], hooks: ['onOutboundTransform'] };
+  writePlugin(pluginsDir, 'ord-a', ORDER_A, hooks);
+  writePlugin(pluginsDir, 'ord-b', ORDER_B, hooks);
+  const kernel = await startKernel(root);
+  await kernel.init();
+  try {
+    const text = async () => (await kernel.dispatchOutboundTransform({
+      sessionKey: 'qq:group:1',
+      segments: [{ type: 'text', data: { text: 'x' } }],
+      part: null,
+      origin: 'reply',
+    })).segments[0].data.text;
+    assert.equal(await text(), 'xab');
+    // 重载会把钩子重新登记到索引末尾：链序必须仍是 id 序，不能变成 xba。
+    assert.equal((await kernel.reload('ord-a')).ok, true);
+    assert.equal(await text(), 'xab');
+    assert.equal((await kernel.reload('ord-b')).ok, true);
+    assert.equal(await text(), 'xab');
+  } finally {
+    await kernel.shutdown();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+const PAYLOAD_PROBE = `
+export function activate(ctx) {
+  return {
+    hooks: {
+      onOutboundTransform: ({ sessionKey, address, part, origin }) => {
+        ctx.state.write('seen', { sessionKey, address, part, origin });
+      },
+    },
+  };
+}
+`;
+
+test('出站改造：插件拿到的载荷就是桥接发出去的那一份', async () => {
+  const { root, pluginsDir, stateDir } = makeTempRoot();
+  writePlugin(pluginsDir, 'probe', PAYLOAD_PROBE, { permissions: ['outbound:transform', 'state:store'], hooks: ['onOutboundTransform'] });
+  const kernel = await startKernel(root);
+  await kernel.init();
+  try {
+    await kernel.dispatchOutboundTransform({
+      sessionKey: 'qq:group:1',
+      address: ADDRESS,
+      segments: [{ type: 'text', data: { text: 'x' } }],
+      part: { index: 2, total: 3 },
+      origin: 'task',
+    });
+    const seen = JSON.parse(fs.readFileSync(path.join(stateDir, 'plugins', 'probe', 'seen.json'), 'utf8'));
+    assert.deepEqual(seen, { sessionKey: 'qq:group:1', address: ADDRESS, part: { index: 2, total: 3 }, origin: 'task' });
   } finally {
     await kernel.shutdown();
     fs.rmSync(root, { recursive: true, force: true });
@@ -640,57 +784,47 @@ test('出站装饰：链式改写、drop 取消、抛错保留上一步结果', 
 
 const FILTER_DROP = `
 export function activate() {
-  return { hooks: { onInbound: ({ text }) => (text.includes('广告') ? { drop: true } : undefined) } };
+  return { hooks: { onInboundFilter: ({ text }) => (text.includes('广告') ? { drop: true } : undefined) } };
 }
 `;
 
 const FILTER_REWRITE = `
 export function activate() {
-  return { hooks: { onInbound: ({ text }) => (text.includes('坏词') ? { text: text.replace('坏词', '***') } : undefined) } };
+  return { hooks: { onInboundFilter: ({ text }) => (text.includes('坏词') ? { text: text.replace('坏词', '***') } : undefined) } };
 }
 `;
 
 const FILTER_NOPERM = `
 export function activate() {
-  return { hooks: { onInbound: ({ text }) => (text.includes('敏感词') ? { text: text.replace('敏感词', '***') } : undefined) } };
+  return { hooks: { onInboundFilter: ({ text }) => (text.includes('敏感词') ? { text: text.replace('敏感词', '***') } : undefined) } };
 }
 `;
 
-test('入站过滤：默认关不生效、开关打开后可丢可改、无权限动作被忽略', async () => {
-  const { root, pluginsDir, stateDir } = makeTempRoot();
-  const withPerm = { permissions: ['inbound:filter'], hooks: ['onInbound'] };
+test('入站过滤：有权限可丢可改，没权限的清单不合法也不参与', async () => {
+  const { root, pluginsDir } = makeTempRoot();
+  const withPerm = { permissions: ['inbound:filter'], hooks: ['onInboundFilter'] };
   writePlugin(pluginsDir, 'filter-drop', FILTER_DROP, withPerm);
   writePlugin(pluginsDir, 'filter-rewrite', FILTER_REWRITE, withPerm);
-  writePlugin(pluginsDir, 'filter-noperm', FILTER_NOPERM, { permissions: [], hooks: ['onInbound'] });
+  writePlugin(pluginsDir, 'filter-noperm', FILTER_NOPERM, { permissions: [], hooks: ['onInboundFilter'] });
   const kernel = await startKernel(root);
   await kernel.init();
   try {
-    // 默认 filters.inbound=false：钩子不参与过滤，返回值原样。
-    const off = await kernel.filterInbound({ key: 'group:1', text: '这是广告' });
-    assert.equal(off.dropped, false);
-    assert.equal(off.text, null);
-  } finally {
-    await kernel.shutdown();
-  }
+    assert.equal(kernel.detail('filter-noperm').status, 'invalid');
 
-  configStore(root).save({ filters: { inbound: true } });
-  const kernel2 = await startKernel(root);
-  await kernel2.init();
-  try {
-    const dropped = await kernel2.filterInbound({ key: 'group:1', text: '这是广告' });
+    const dropped = await kernel.dispatchInboundFilter(messageEnvelope({ text: '这是广告' }));
     assert.equal(dropped.dropped, true);
     assert.equal(dropped.changedBy, 'filter-drop');
 
-    const rewritten = await kernel2.filterInbound({ key: 'group:1', text: '这句有坏词' });
+    const rewritten = await kernel.dispatchInboundFilter(messageEnvelope({ text: '这句有坏词' }));
     assert.equal(rewritten.dropped, false);
     assert.equal(rewritten.text, '这句有***');
     assert.equal(rewritten.changedBy, 'filter-rewrite');
 
     // filter-noperm 没有 inbound:filter：它想改的文字必须被忽略，原文继续。
-    const plain = await kernel2.filterInbound({ key: 'group:1', text: '含敏感词的消息' });
+    const plain = await kernel.dispatchInboundFilter(messageEnvelope({ text: '含敏感词的消息' }));
     assert.equal(plain.text, null);
   } finally {
-    await kernel2.shutdown();
+    await kernel.shutdown();
     fs.rmSync(root, { recursive: true, force: true });
   }
 });
@@ -709,7 +843,6 @@ test('设置接口：白名单字段校验、写回 config.json 的 plugins 段�
 
     const ok = await kernel.updateSettings({
       watch: true,
-      filters: { inbound: true },
       limits: { hookTimeoutMs: 1500 },
     });
     assert.equal(ok.ok, true);
@@ -717,7 +850,6 @@ test('设置接口：白名单字段校验、写回 config.json 的 plugins 段�
     assert.equal(ok.restartRequired, false);
     const file = configStore(root).plugins();
     assert.equal(file.watch, true);
-    assert.equal(file.filters.inbound, true);
     assert.equal(file.limits.hookTimeoutMs, 1500);
     assert.deepEqual(file.plugins, {}, 'settings 不再写插件条目');
     assert.equal(kernel.status().watch, true);
@@ -852,77 +984,6 @@ test('插件平台（B6）：transport:provide 注册、create(config) 产物、
   }
 });
 
-const OUTBOUND_APPEND = `
-export function activate() {
-  return {
-    hooks: {
-      onOutbound: ({ segments }) => ({ segments: [...segments, { type: 'text', data: { text: '尾巴' } }] }),
-    },
-  };
-}
-`;
-
-const OUTBOUND_DROP = `
-export function activate() {
-  return {
-    hooks: {
-      onOutbound: ({ segments }) =>
-        segments.some((segment) => segment.type === 'text' && segment.data.text.includes('删'))
-          ? { drop: true }
-          : undefined,
-    },
-  };
-}
-`;
-
-const OUTBOUND_BAD = `
-export function activate() {
-  return {
-    hooks: {
-      // image 缺 file/url：非法段。内核应忽略这一步并保留上一步的结果。
-      onOutbound: () => [{ type: 'image', data: {} }],
-    },
-  };
-}
-`;
-
-test('出站改造（B6）：onOutbound 链式改段、drop 丢弃、非法段被忽略且留审计', async () => {
-  const { root, pluginsDir, stateDir } = makeTempRoot();
-  // 按 id 字典序执行：ob-a 追加 → ob-b 判丢 → ob-bad 给出非法段。
-  const hooks = { permissions: [], hooks: ['onOutbound'] };
-  writePlugin(pluginsDir, 'ob-a', OUTBOUND_APPEND, hooks);
-  writePlugin(pluginsDir, 'ob-b', OUTBOUND_DROP, hooks);
-  writePlugin(pluginsDir, 'ob-bad', OUTBOUND_BAD, hooks);
-  const kernel = await startKernel(root);
-  await kernel.init();
-  try {
-    const normal = await kernel.decorateOutbound({
-      key: 'group:1',
-      address: { platform: 'qq', conversation: { type: 'group', id: '1' } },
-      segments: [{ type: 'text', data: { text: 'hi' } }],
-    });
-    assert.equal(normal.dropped, false);
-    assert.deepEqual(normal.segments.map((segment) => segment.data.text), ['hi', '尾巴']);
-    assert.equal(normal.changedBy, 'ob-a', 'ob-bad 的非法段不回退 ob-a 的结果');
-
-    const dropped = await kernel.decorateOutbound({ key: 'group:1', segments: [{ type: 'text', data: { text: '删掉我' } }] });
-    assert.equal(dropped.dropped, true);
-    assert.equal(dropped.changedBy, 'ob-b');
-
-    const auditText = fs.readFileSync(path.join(stateDir, 'plugins', 'audit.jsonl'), 'utf8');
-    assert.match(auditText, /"outbound-denied"/);
-
-    // 入站段不合法：直接抛错，不把半截消息交给平台。
-    await assert.rejects(
-      kernel.decorateOutbound({ key: 'group:1', segments: [{ type: 'image', data: {} }] }),
-      /出站消息段不合法/,
-    );
-  } finally {
-    await kernel.shutdown();
-    fs.rmSync(root, { recursive: true, force: true });
-  }
-});
-
 const PANEL_INDEX = `
 export function activate(ctx) {
   ctx.console.route({
@@ -938,9 +999,10 @@ const MESSAGE_INDEX = `
 export function activate(ctx) {
   return {
     hooks: {
-      onInbound: async () => {
+      onEvent: async () => {
         ctx.state.write('probe', { hasQq: 'qq' in ctx, kind: typeof ctx.message?.send });
-        ctx.state.write('sent', { id: await ctx.message.send('group:1', 'hello') });
+        // 插件故意自报别的来源与分片位置：宿主必须按自己的口径定型，不能照抄。
+        ctx.state.write('sent', { id: await ctx.message.send('group:1', 'hello', { origin: 'console', timeoutMs: 3000, part: { index: 9, total: 9 } }) });
       },
     },
   };
@@ -949,7 +1011,7 @@ export function activate(ctx) {
 
 test('发送权限：申请 message:send 才拿到 ctx.message，且没有其它出站入口', async () => {
   const { root, pluginsDir, stateDir } = makeTempRoot();
-  writePlugin(pluginsDir, 'sender', MESSAGE_INDEX, { permissions: ['state:store', 'message:send'], hooks: ['onInbound'] });
+  writePlugin(pluginsDir, 'sender', MESSAGE_INDEX, { permissions: ['state:store', 'message:send', 'events:observe'], hooks: ['onEvent'] });
   const logs = [];
   const calls = [];
   const kernel = await startKernel(root, {
@@ -964,10 +1026,9 @@ test('发送权限：申请 message:send 才拿到 ctx.message，且没有其它
   });
   await kernel.init();
   try {
-    assert.deepEqual(kernel.detail('sender').permissions, ['state:store', 'message:send']);
+    assert.deepEqual(kernel.detail('sender').permissions, ['state:store', 'message:send', 'events:observe']);
 
-    kernel.notify('onInbound', { key: 'group:1', text: 'x' });
-    await sleep(150);
+    await kernel.emitEvent(messageEnvelope());
     const probe = JSON.parse(fs.readFileSync(path.join(stateDir, 'plugins', 'sender', 'probe.json'), 'utf8'));
     assert.deepEqual(probe, { hasQq: false, kind: 'function' });
 
@@ -976,6 +1037,9 @@ test('发送权限：申请 message:send 才拿到 ctx.message，且没有其它
     assert.equal(calls.length, 1);
     assert.equal(calls[0].key, 'group:1');
     assert.deepEqual(calls[0].segments, [{ type: 'text', data: { text: 'hello' } }], '字符串被包成文本段');
+    assert.equal(calls[0].opts.origin, 'plugin', '插件发送的来源由宿主定型，插件不能冒充');
+    assert.equal(calls[0].opts.timeoutMs, 3000, 'timeoutMs 是插件唯一能给的选项');
+    assert.equal(calls[0].opts.part, undefined, '分片位置由宿主决定，插件给的不生效');
   } finally {
     await kernel.shutdown();
     fs.rmSync(root, { recursive: true, force: true });
@@ -986,6 +1050,7 @@ test('files 指针：图标读成 data URL，说明、页面与菜单进摘要',
   const { root, pluginsDir } = makeTempRoot();
   const dir = writePlugin(pluginsDir, 'panel', PANEL_INDEX, {
     permissions: ['console:page'],
+    hooks: [],
     files: { main: 'index.mjs', icon: 'icon.svg', detail: 'GUIDE.md', console: 'PANEL.html' },
     tags: ['ui', 'demo'],
     ui: { menus: [{ label: '演示面板', group: 'ext', order: 10 }] },
@@ -1013,7 +1078,7 @@ test('files 指针：图标读成 data URL，说明、页面与菜单进摘要',
 
 test('插件页面接口：注册后能调通，方法不符 405，未注册与停用后都是 404', async () => {
   const { root, pluginsDir } = makeTempRoot();
-  writePlugin(pluginsDir, 'panel', PANEL_INDEX, { permissions: ['console:page'] });
+  writePlugin(pluginsDir, 'panel', PANEL_INDEX, { permissions: ['console:page'], hooks: [] });
   const kernel = await startKernel(root);
   try {
     await kernel.init();
@@ -1357,35 +1422,124 @@ export function activate(ctx) {
   }
 });
 
-const WAKE_INDEX = `
-export function activate() {
-  return { hooks: { onBeforeWake: ({ text }) => (text ? text + '|demo' : 'demo') } };
+const PREPARE_INDEX = `
+export function activate(ctx) {
+  ctx.prompt.register({
+    id: 'demo-note',
+    label: 'note',
+    prepare: async () => ({ text: 'ready' }),
+    render: (renderCtx) => renderCtx.prepared['demo-note']?.text ?? '',
+  });
+  return {};
 }
 `;
 
-const WAKE_SLOW = `
-export function activate() {
-  return { hooks: { onBeforeWake: async () => { await new Promise((r) => setTimeout(r, 300)); return 'late'; } } };
+const PREPARE_SLOW = `
+export function activate(ctx) {
+  ctx.prompt.register({
+    id: 'slow-note',
+    label: 'slow',
+    prepare: () => new Promise((resolve) => setTimeout(() => resolve({ text: 'late' }), 300)),
+    render: (renderCtx) => renderCtx.prepared['slow-note']?.text ?? '',
+  });
+  return {};
 }
 `;
 
-test('唤醒前加工（X1）：链接管记忆文本，超时插件不拖住主链', async () => {
+test('唤醒取数（X1）：节点并发取数，超出预算的节点这一轮没有数据', async () => {
   const { root, pluginsDir } = makeTempRoot();
-  writePlugin(pluginsDir, 'demo', WAKE_INDEX, { permissions: [], hooks: ['onBeforeWake'] });
-  writePlugin(pluginsDir, 'slow', WAKE_SLOW, { permissions: [], hooks: ['onBeforeWake'] });
-  const kernel = await startKernel(root, { config: { limits: { hookTimeoutMs: 100 } } });
+  writePlugin(pluginsDir, 'demo', PREPARE_INDEX, {
+    permissions: ['prompt:provide'],
+    hooks: [],
+    prompt: { blocks: [{ id: 'demo-note', label: 'note' }] },
+  });
+  writePlugin(pluginsDir, 'slow', PREPARE_SLOW, {
+    permissions: ['prompt:provide'],
+    hooks: [],
+    prompt: { blocks: [{ id: 'slow-note', label: 'slow' }] },
+  });
+  const kernel = await startKernel(root, { config: { limits: { prepareBudgetMs: 120 } } });
   try {
     await kernel.init();
     assert.equal(kernel.detail('demo').status, 'active');
     assert.equal(kernel.detail('slow').status, 'active');
-    // slow 也会被调用，但超时后保留上一步结果；排序不确定，所以只断言 demo 的结果一定在。
-    const result = await kernel.beforeWake({ key: 'group:1', text: 'base' });
-    assert.equal(result.text.includes('demo'), true, result.text);
-    assert.equal(result.text.startsWith('base'), true);
-    assert.equal(result.text.includes('late'), false);
+
+    const tree = buildPromptTree({ nodes: kernel.status().promptBlocks });
+    const result = await kernel.preparePrompt({ tree, sessionKey: 'qq:group:1', reason: 'message' });
+    assert.deepEqual(result.prepared['demo-note'], { text: 'ready' });
+    assert.equal('slow-note' in result.prepared, false, '超预算的节点不能带半截数据进装配');
+    assert.equal(result.timedOut, true);
+    assert.equal(result.warnings.some((item) => item.code === 'prepare-timeout' && item.id === 'slow-note'), true);
+
     const audit = fs.readFileSync(path.join(root, 'state', 'plugins', 'audit.jsonl'), 'utf8');
-    assert.match(audit, /onBeforeWake/);
+    assert.match(audit, /prepare-timeout/);
   } finally {
+    await kernel.shutdown();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('事件投递：一次派发只到一次，封套与 data 都是冻结的', async () => {
+  const { root, pluginsDir } = makeTempRoot();
+  globalThis.__pluginEvents = [];
+  writePlugin(pluginsDir, 'demo', `
+export function activate() {
+  return { hooks: { onEvent: (event) => { globalThis.__pluginEvents.push(event); } } };
+}
+`, { permissions: ['events:observe'], hooks: ['onEvent'], events: ['message.received'] });
+  const kernel = await startKernel(root);
+  try {
+    await kernel.init();
+    assert.equal(kernel.detail('demo').status, 'active');
+    const envelope = messageEnvelope({ text: '冻结我' });
+    await kernel.emitEvent(envelope);
+
+    const seen = globalThis.__pluginEvents;
+    assert.equal(seen.length, 1, '一次派发只投一次');
+    assert.equal(seen[0], envelope, '订阅者拿到的是同一个封套对象');
+    assert.equal(Object.isFrozen(seen[0]), true);
+    assert.equal(Object.isFrozen(seen[0].data), true);
+    assert.equal(Object.isFrozen(seen[0].address), true);
+    assert.equal(kernel.detail('demo').counters.hookCalls, 1);
+  } finally {
+    delete globalThis.__pluginEvents;
+    await kernel.shutdown();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('事件投递：队列积压丢最旧，计数与审计都留痕', async () => {
+  const { root, pluginsDir } = makeTempRoot();
+  const seen = [];
+  globalThis.__pluginSeen = seen;
+  writePlugin(pluginsDir, 'demo', `
+export function activate() {
+  return {
+    hooks: {
+      onEvent: async (event) => {
+        globalThis.__pluginSeen.push(event.data.messageId);
+        await new Promise((resolve) => setTimeout(resolve, 5));
+      },
+    },
+  };
+}
+`, { permissions: ['events:observe'], hooks: ['onEvent'], events: ['message.received'] });
+  const kernel = await startKernel(root, { config: { limits: { observeQueue: 8 } } });
+  try {
+    await kernel.init();
+    const dispatched = [];
+    for (let i = 0; i < 30; i += 1) dispatched.push(kernel.emitEvent(messageEnvelope({ messageId: `m-${i}` })));
+    await Promise.all(dispatched);
+
+    const counters = kernel.detail('demo').counters;
+    assert.ok(counters.observeDropped > 0, '积压必须被记账');
+    assert.ok(seen.length < 30, `积压后执行次数应少于投递次数，实际 ${seen.length}`);
+    // 丢的是最旧的：最后一条一定处理过，最早那批不会全部漏光。
+    assert.equal(seen.at(-1), 'm-29');
+    const audit = fs.readFileSync(path.join(root, 'state', 'plugins', 'audit.jsonl'), 'utf8');
+    assert.match(audit, /observe-dropped/);
+  } finally {
+    delete globalThis.__pluginSeen;
     await kernel.shutdown();
     fs.rmSync(root, { recursive: true, force: true });
   }

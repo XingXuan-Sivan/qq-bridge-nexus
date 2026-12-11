@@ -198,7 +198,7 @@ import { createOutbox, planOutboundMessages } from './outbox/index.mjs';
 // 0.2.0：社交模型的容器词汇统一叫「会话」（conversation）；入站协议字段 `group_id`、会话 key 的
 // `<平台>:<类型>:<id>` 段、关系状态值 member/left 属协议/文法面，保持不变。
 import { createBridgeExtensions, redactCredentials, checkCrossConversation, queryActivity, permissionCommandSucceeded, createReconnectWatchdog, describeAgentError, agentErrorUserText, isConfigError, ownerRelayConfig, validateOwnerRelay, createOwnerRelayLimiter, createOwnerRelayStore, ownerRelayPromptBlock, ownerRelayResultText, ownerRelayNoticeText, validateOwnerConversationAccess, peekView } from './bridge-extensions.js';
-import { platformEventOfNotice, sessionEventOfStatus } from './platforms/events.mjs';
+import { memberEventOfNotice, connectionEventOfStatus } from './platforms/events.mjs';
 // 插件内核：只提供四个稳定钩子与人格 provider 注册表，具体能力全部在 plugins/<id>/（docs/spec/PLUGIN_KERNEL.md）。
 import { createPluginKernel } from './plugins/kernel.mjs';
 import { createMarket } from './plugins/market.mjs';
@@ -209,6 +209,8 @@ import { promptTreeDocument, validatePromptPatch } from './runtime/prompt-api.mj
 import { CORE_BLOCK_NODE_MAP } from './runtime/prompt-core-map.mjs';
 import { buildPromptTree } from './runtime/prompt-tree.mjs';
 import { assemblePrompt } from './runtime/prompt-assemble.mjs';
+// 插件事件封套：入站消息、投递回执、成员变化、连接状态都走同一套外层结构。
+import { buildMessageDelivery, buildMessageReceived } from './plugins/event-envelope.mjs';
 import { PROMPT_TAGS, TAG_ATTR_VALUES, PROMPT_PROFILES as PROMPT_BLOCK_PROFILES, NODE_ID_RE } from './runtime/prompt-vocab.mjs';
 import { checkContract } from './runtime/prompt-contract.mjs';
 // 命令注册表（docs/spec/COMMAND_REGISTRY.md）：内置命令收进唯一真源，插件命令后续走同一张表。
@@ -259,7 +261,7 @@ import { createSecretStore } from './extensions/secrets.mjs';
 import { createMcpRuntime } from './extensions/mcp-runtime.mjs';
 import { createExtensionHub } from './extensions/hub.mjs';
 import { ensureHubToken, hubTokenMatches } from './extensions/hub-token.mjs';
-import { accountOfConfig, configureKeys, defaultAddress, directTypeOf, formatKey, groupTypeOf, key as buildKey, kindOfKey, parseKey, idOfKey, isGroupKey, isPrivateKey, platformOfKey, shapeOfKey, shapeOfType, withAddress } from './session/key.mjs';
+import { accountOfConfig, configureKeys, currentAddress, defaultAddress, directTypeOf, formatKey, groupTypeOf, key as buildKey, kindOfKey, parseKey, idOfKey, isGroupKey, isPrivateKey, platformOfKey, shapeOfKey, shapeOfType, withAddress } from './session/key.mjs';
 import { bumpGeneration, canEverRun, canStartUnprompted, checkSend, classifyDirect, currentGrant, describeGrant, isOwnerKey, markTurnOpen, matchKeywordTrigger, openTurn, releaseTurn, setOwnerKey } from './session/admission.mjs';
 // 平台配置（`platforms` 段）：唯一真源。形状校验与派生视图都在这里，见 docs/design/PLATFORM_UNIFICATION.md §八。
 import { AGENT_ENDPOINT_KEYS, CONFIG_VERSION, USER_TRANSPORT_KEYS, flatPlatformEntry, flatPlatforms, patchPlatformConfig, resolveConfig, platformViews, platformsForWrite, readPlatforms, setActivePlatform, userInstances } from './config/platforms.mjs';
@@ -315,32 +317,104 @@ const BRIDGE_VERSION = productVersion();
 let plugins = null;
 let market = null;
 
+let deliveryAttemptSeq = 0;
+
+function nextAttemptId() {
+  deliveryAttemptSeq += 1;
+  return `att-${Date.now().toString(36)}-${deliveryAttemptSeq}`;
+}
+
 /**
- * 统一出站（B6）：会话 key + 中立段 → 插件 onOutbound → 降级 → 平台实现。
+ * 一次物理发送的结局。`null` 表示根本没试（被插件或策略拦下），不产生回执。
+ * `unknown` 是「发出去了但不知道对方收没收到」，超时与断线属于这类。
+ */
+function deliveryStatusOf(error) {
+  const code = String(error?.code ?? '');
+  if (code === 'outbound_dropped' || code === 'outbound_blocked') return null;
+  if (code === 'outbound_unknown' || code === 'ETIMEDOUT' || code === 'TIMEOUT' || error?.uncertain === true) return 'unknown';
+  return 'failed';
+}
+
+/** 把封套交给订阅了该事件的插件；生产链不等待，也不受它影响。 */
+function emitPluginEvent(envelope) {
+  if (!plugins) return;
+  void plugins.emitEvent(envelope);
+}
+
+/** 把回执交给订阅了 message.delivery 的插件；出站链不等待，也不受它影响。 */
+function emitDelivery(input) {
+  if (!plugins) return;
+  try {
+    emitPluginEvent(buildMessageDelivery(input));
+  } catch (error) {
+    log(`⚠️ 投递回执成形失败：${error?.message ?? error}`);
+  }
+}
+
+/**
+ * 统一出站：会话 key + 中立段 → 插件 onOutboundTransform → 降级 → 平台实现。
+ *
+ * 这是唯一会把消息发出去的地方：三段文本、系统通知、管理通道、插件发送、控制台测试
+ * 全部走这里，于是「收到了什么回执」「有没有被改造」对每一条出站消息都成立。
  *
  * 顺序不能反：插件改的是中立段，降级必须看到插件改后的结果；而插件拿不到
- * 「已降级」的段，才能保证它无法用「改造」的名义绕过能力声明（§5.3）。
+ * 「已降级」的段，才能保证它无法用「改造」的名义绕过能力声明。
  *
  * @param {string} key            会话 key（platform[@account]:type:id）
- * @param {unknown[]} segments    中立段（兼容 OneBot 历史写法 at / record）
- * @param {{timeoutMs?: number}} [opts]
+ * @param {unknown[]} segments    中立段
+ * @param {{timeoutMs?: number, origin?: string, part?: object|null, beforeDispatch?: Function}} [opts]
+ *        `origin` 说明这条消息从哪来（reply / notice / plugin / console / task）；
+ *        `part` 是分片位置 `{ index, total }`；`beforeDispatch` 在改造完成后、发出前跑，
+ *        抛错或返回 false 都表示不发（例如安全审计再挡一次）。
  * @returns {Promise<{messageId: string|null, raw: any, degraded: unknown[]}>}
  */
 async function sendAction(key, segments, opts = {}) {
   const parsed = parseKey(key);
   if (!parsed) throw new Error(`无法解析会话 key：${key}`);
   const address = { platform: parsed.platform, account: parsed.account, conversation: { type: parsed.type, id: parsed.id } };
+  const origin = opts.origin ?? 'reply';
   let outbound = segments;
   if (plugins) {
-    const decorated = await plugins.decorateOutbound({ key, address, segments });
-    if (decorated?.dropped) {
+    const transformed = await plugins.dispatchOutboundTransform({
+      sessionKey: key,
+      address,
+      segments,
+      part: opts.part ?? null,
+      origin,
+    });
+    if (transformed?.dropped) {
       const error = new Error('出站消息被插件丢弃');
       error.code = 'outbound_dropped';
       throw error;
     }
-    if (Array.isArray(decorated?.segments)) outbound = decorated.segments;
+    if (Array.isArray(transformed?.segments)) outbound = transformed.segments;
   }
-  return dispatchSend(address, outbound, opts);
+  if (typeof opts.beforeDispatch === 'function') {
+    const verdict = await opts.beforeDispatch(outbound);
+    if (verdict === false) {
+      const error = new Error('出站消息被策略拦下');
+      error.code = 'outbound_blocked';
+      throw error;
+    }
+  }
+  const attemptId = nextAttemptId();
+  try {
+    const result = await dispatchSend(address, outbound, opts);
+    emitDelivery({
+      address, sessionKey: key, attemptId, origin, status: 'accepted',
+      messageId: result?.messageId ?? null, segments: outbound,
+    });
+    return result;
+  } catch (error) {
+    const status = deliveryStatusOf(error);
+    if (status) {
+      emitDelivery({
+        address, sessionKey: key, attemptId, origin, status, segments: outbound,
+        error: { code: String(error?.code ?? 'outbound_failed'), message: String(error?.message ?? error) },
+      });
+    }
+    throw error;
+  }
 }
 const ROLE_STATE_FILE = path.join(STATE_DIR, 'current-role.json');
 // 插件内核的 Agent 会话（ctx.agent）：按插件 + 用途分桶，只存 sessionId 与 preset。
@@ -2680,7 +2754,7 @@ let mediaSweepTimer = null;
         promptRegistry: promptNodeRegistry,
         // 插件 Agent 工具进同一张动作表：工具面、提示词、控制台三处都从它派生。
         actionRegistry: { registerPluginGroup: registerPluginActionGroup, unregisterPlugin: unregisterPluginActions },
-        // 插件出站只给中立段；准入、段校验、降级、onOutbound 都在 sendAction 里。
+        // 插件出站只给中立段；准入、段校验、降级、onOutboundTransform 都在 sendAction 里。
         sendMessage: (key, segments, opts) => sendPluginMessage(key, segments, opts),
         hasSession: (key) => sessions.has(key),
         listMembers: (key) => pluginMembersList(key),
@@ -4504,7 +4578,7 @@ function pluginSessionKey(entry) {
         await sendOwnerDirect(task.text);
       } else {
         if (!canEverRun(target, state)) return { status: 'skipped', reason: '目标会话不在白名单（会话详情 → 准入）' };
-        await sendToQQ(target, task.text);
+        await sendToQQ(target, task.text, { origin: 'task' });
         if (!lastSendSucceeded(target)) return { status: 'failed', reason: 'QQ 发送失败' };
       }
       if (socialV2.conversations.has(target)) recordSentMessagesV2(target, [`（定时任务）${task.text}`]);
@@ -8713,8 +8787,7 @@ function pluginSessionKey(entry) {
           const key = apiKey(body.key);
           const message = String(body.message ?? '').trim();
           if (!key) { sendJson({ ok: false, error: '会话标识不能为空' }, 400); return; }
-          const target = parseKey(key);
-          if (!target) {
+          if (!parseKey(key)) {
             sendJson({ ok: false, error: `会话标识不合法：「${key}」，期望 <平台>:<类型>:<id>，例如 qq:group:123456789` }, 400);
             return;
           }
@@ -8722,9 +8795,9 @@ function pluginSessionKey(entry) {
           if (SENSITIVE_RE.test(message)) { sendJson({ ok: false, error: '消息含敏感信息，已阻止发送' }, 403); return; }
           if (!canEverRun(key, state)) { sendJson({ ok: false, error: `会话 ${key} 未授权被动行为（会话详情 → 准入）` }, 403); return; }
           try {
-            const result = await callPrimitive('message.send', {
-              conversation: { type: target.type, id: target.id },
-              text: redactKnownTokensOnly(message),
+            const result = await sendAction(key, [{ type: 'text', data: { text: redactKnownTokensOnly(message) } }], {
+              origin: 'console',
+              timeoutMs: SEND_TIMEOUT_MS,
             });
             log(`控制台：测试发送 ${key} 成功`);
             sendJson({ ok: true, key, message_id: result?.messageId ?? null });
@@ -11391,13 +11464,9 @@ function pluginSessionKey(entry) {
   function sendToQQ(key, msg, opts = {}) {
     const assertSendAllowed = captureSendGuard(key);
     const safeMsg = redactKnownTokensOnly(msg);
-    // key 现在是 `<platform>:<kind>:<id>`，不能再用 split(':') 取前两段。
-    const target = parseKey(key);
-    const kind = target?.type ?? '';
-    const id = target?.id ?? null;
     const parts = splitForPlatform(safeMsg);
-    // 只有模型回复（decorate）算「回合的第一句」：确认语、提醒、系统通知不等待。
-    const waitMs = opts.decorate ? replyDelayOnce(key) : 0;
+    // 只有模型回复（reply）算「回合的第一句」：确认语、提醒、系统通知不等待。
+    const waitMs = opts.reply ? replyDelayOnce(key) : 0;
     lastSendFailed.delete(key);
     const steps = parts.map((part, index) => ({
       kind: 'text',
@@ -11405,30 +11474,29 @@ function pluginSessionKey(entry) {
       run: async () => {
         try {
           assertSendAllowed();
-          let outgoing = part;
-          // 出站装饰只作用于模型回复（auditAndSend 显式传 decorate），确认语/系统通知不受影响。
-          if (opts.decorate && plugins) {
-            try {
-              const decorated = await plugins.decorateReply({ key, text: part, partIndex: index, totalParts: parts.length });
-              if (decorated?.dropped) return;
-              if (typeof decorated?.text === 'string') outgoing = decorated.text;
-              // 装饰后的文本可能引入敏感内容：按原审计口径再挡一次，不能借装饰绕过。
-              if (outgoing !== part && shouldAuditKey(key) && SENSITIVE_RE.test(outgoing)) {
-                log(`⚠️ 装饰后的回复被安全策略拦截 (${key})`);
-                return;
-              }
-            } catch (error) {
-              log(`⚠️ 出站装饰失败，按原文发送：${error?.message ?? error}`);
-            }
-          }
-          if (!outgoing) return;
-          await withTimeout(callPrimitive('message.send', { conversation: { type: kind, id }, text: outgoing }), SEND_TIMEOUT_MS, `发送 ${kind}:${id}`);
-          // 插件只能看到实际发出去的那一段（已做令牌脱敏；平台侧的转义在适配器内），用于落盘/统计类插件。
-          plugins?.notify('onAfterSend', { key, text: outgoing, ok: true });
+          if (!part) return;
+          await sendAction(key, [{ type: 'text', data: { text: part } }], {
+            timeoutMs: SEND_TIMEOUT_MS,
+            origin: opts.origin ?? 'reply',
+            part: { index, total: parts.length },
+            // 改造后的文本可能引入敏感内容：真被改过才按原审计口径再挡一次，
+            // 不能借改造绕过；没被改过的原文由各自的调用方负责审，重审只会误伤桥接自产的提示。
+            beforeDispatch: (segments) => {
+              if (!shouldAuditKey(key)) return true;
+              const outgoing = segments
+                .filter((segment) => segment?.type === 'text')
+                .map((segment) => String(segment?.data?.text ?? ''))
+                .join('\n');
+              if (outgoing === part) return true;
+              if (!SENSITIVE_RE.test(outgoing)) return true;
+              log(`⚠️ 插件改造后的回复被安全策略拦截 (${key})`);
+              return false;
+            },
+          });
         } catch (error) {
+          if (error?.code === 'outbound_blocked' || error?.code === 'outbound_dropped') return;
           lastSendFailed.set(key, true);
           log(`QQ 发送失败 (${key}):`, error?.message ?? error);
-          plugins?.notify('onAfterSend', { key, text: part, ok: false, error: String(error?.message ?? error) });
         }
       },
     }));
@@ -11445,15 +11513,14 @@ function pluginSessionKey(entry) {
    */
   /**
    * 系统通知：桥接自己生成的短句，发给审批收件人这类「配置里定好的对象」（结果广播、超时、
-   * 平台动作失败回退）。与模型回复的区别是不吃「本轮通行证」——决定常常发生在回合之外
-   * （控制台点击、超时、另一条消息路径），那时没有任何回合许可可用。仍然脱敏、逐段发送。
+   * 平台动作失败回退）。与模型回复的区别是不吃「本轮通行证」——决定常常发生在回合之外。
    */
   async function sendNoticeTo(key, msg) {
     const target = parseKey(key);
     if (!target?.id || !msg) return;
     for (const part of splitForPlatform(redactKnownTokensOnly(String(msg)))) {
       try {
-        await withTimeout(callPrimitive('message.send', { conversation: { type: target.type, id: target.id }, text: part }), SEND_TIMEOUT_MS, `通知 ${target.type}:${target.id}`);
+        await sendAction(key, [{ type: 'text', data: { text: part } }], { timeoutMs: SEND_TIMEOUT_MS, origin: 'notice' });
       } catch (error) {
         log(`系统通知发送失败 (${key}):`, error?.message ?? error);
       }
@@ -11461,20 +11528,27 @@ function pluginSessionKey(entry) {
   }
 
   function sendOwnerDirect(msg) {
-    const owner = cfg.owner;
-    if (!owner || !msg) return Promise.resolve();
+    if (!bridgeCfg?.owner || !msg) return Promise.resolve();
+    let ownerKey = null;
+    try {
+      ownerKey = ownerPrivateKey();
+    } catch (error) {
+      log(`⚠️ 管理通道地址不可用：${error?.message ?? error}`);
+      return Promise.resolve();
+    }
+    if (!ownerKey) return Promise.resolve();
     const parts = splitForPlatform(redactKnownTokensOnly(String(msg)));
     const steps = parts.map((part) => ({
       kind: 'text',
       run: async () => {
         try {
-          await withTimeout(callPrimitive('message.send', { conversation: { type: 'private', id: String(owner.id) }, text: part }), SEND_TIMEOUT_MS, `发送 owner:${owner.id}`);
+          await sendAction(ownerKey, [{ type: 'text', data: { text: part } }], { timeoutMs: SEND_TIMEOUT_MS, origin: 'notice' });
         } catch (error) {
           log(`管理通道发送失败 (owner):`, error?.message ?? error);
         }
       },
     }));
-    return outbox.enqueue(`qq:private:${owner.id}`, steps).catch(() => {});
+    return outbox.enqueue(ownerKey, steps).catch(() => {});
   }
 
   /** 上一批发往该会话的消息是否全部成功。 */
@@ -11488,7 +11562,7 @@ function pluginSessionKey(entry) {
    *
    * 入参从 (kind, id) 改成 key（B7）：`buildKey(kind, id)` 会用**当前默认平台**重建 key，
    * 于是「另一个平台的同号会话」会落到「当前默认平台的同号会话」—— 多平台并存时这是静默串号。
-   * 地址只在这里拼一次，下游（插件 onOutbound / 能力降级 / 适配器）只认 key。
+   * 地址只在这里拼一次，下游（插件 onOutboundTransform / 能力降级 / 适配器）只认 key。
    */
   async function sendTextByKey(key, message, replyToMessageId, atUserId = null) {
     const segments = [];
@@ -12284,7 +12358,7 @@ function pluginSessionKey(entry) {
   }
 
   // 统一出站消息：先完整文本审计，再发送。返回是否真的发出。
-  // 模型回复传 { decorate: true }，允许插件在发送前改写/取消（系统通知不装饰）。
+  // 模型回复传 { reply: true }，决定它算不算「回合的第一句」（系统通知不算）。
   async function auditAndSend(key, text, opts = {}) {
     const hasKnownToken = [...KNOWN_AGENT_TOKENS].some((t) => t && String(text ?? '').includes(t));
     if (shouldAuditKey(key) && (SENSITIVE_RE.test(text) || hasKnownToken)) {
@@ -12301,7 +12375,7 @@ function pluginSessionKey(entry) {
 
   // 插件出站（ctx.message.send）的入口：
   // 先过与 sendToQQ 同一套准入（模式/白名单/发送守卫）与敏感信息拦截，再由 sendAction
-  // 做段校验、能力降级与 onOutbound。插件因此**拿不到**绕过准入的发送通道。
+  // 做段校验、能力降级与 onOutboundTransform。插件因此**拿不到**绕过准入的发送通道。
   async function sendPluginMessage(key, segments, opts = {}) {
     captureSendGuard(key)();
     const textual = (Array.isArray(segments) ? segments : [])
@@ -13984,15 +14058,23 @@ function pluginSessionKey(entry) {
     // 地址行在前（东西在哪），未投递说明在后（为什么没给）。
     const mediaLines = [...(media.lines ?? []), media.hintText].filter(Boolean).join('\n');
 
+    // 树只建一次：取数与装配读的是同一批节点，避免两次构建在插件重载时错位。
+    const promptTree = buildPromptTree({
+      nodes: promptNodeRegistry.list(),
+      enabled: promptEnabledMap(),
+      profiles: opts.continuity ? ['continuity'] : ['wake', 'context'],
+      reasons: opts.wakeReason ? [opts.wakeReason] : [],
+    });
+    // 取数在装配之前：查库、走网络这类慢活落在这里，装配本身保持同步纯函数。
+    // 预算与取消由内核统一给，拿不到数据的节点这一轮少一段，不影响整次唤醒。
+    const prepared = plugins
+      ? (await plugins.preparePrompt({ tree: promptTree, sessionKey: key, reason: opts.wakeReason ?? null })).prepared
+      : {};
     assembled = assemblePrompt({
-      tree: buildPromptTree({
-        nodes: promptNodeRegistry.list(),
-        enabled: promptEnabledMap(),
-        profiles: opts.continuity ? ['continuity'] : ['wake', 'context'],
-        reasons: opts.wakeReason ? [opts.wakeReason] : [],
-      }),
+      tree: promptTree,
       ctx: {
         ...(wakeCtx ?? {}),
+        prepared,
         continuityText,
         snapshot: wakeSnapshot,
         schedulingText: schedulingNotice,
@@ -14108,7 +14190,7 @@ function pluginSessionKey(entry) {
     }
     if (accepted.commandText && !opts.silent) {
       if (opts.farewell) social.exitingSessions.delete(sessionId);
-      await auditAndSend(key, mdToPlain(accepted.commandText), { decorate: true });
+      await auditAndSend(key, mdToPlain(accepted.commandText), { reply: true });
     } else if (accepted.commandText && opts.silent && opts.farewell) {
       social.exitingSessions.delete(sessionId);
     }
@@ -15441,7 +15523,8 @@ function pluginSessionKey(entry) {
     });
     return assemblePrompt({
       tree,
-      ctx: { ...ctx, participants: Array.isArray(ctx?.participants) ? ctx.participants : [] },
+      // 静态拼装不走取数：预览、控制台展示读到的 prepared 恒为空对象，节点自行降级。
+      ctx: { prepared: {}, ...ctx, participants: Array.isArray(ctx?.participants) ? ctx.participants : [] },
       config: {
         totalWarn: cfg.prompt?.totalWarn ?? PROMPT_TOTAL_WARN_CHARS,
         autoFold: cfg.prompt?.autoFold ?? true,
@@ -16636,41 +16719,38 @@ function pluginSessionKey(entry) {
     // 因此必须先解析 quoteTargetIsSelf 再做空文本过滤，避免“只引用不附文”被漏掉。
     const quoteTargetIsSelf = await isQuoteTargetSelf(segments, kind, id, event.self?.id, resolveReply);
     if (!canEverRun(key, state)) return;
-    if (!plainContent && !quoteTargetIsSelf) return;
-    // 插件钩子：只观察已经通过模式与空文本过滤的消息文本（不含引用原文），补收消息带 backfill 标记。
-    plugins?.notify('onInbound', {
-      key,
-      kind,
-      userId: senderId,
-      sender: event?.sender ?? null,
-      groupId: kind === 'group' ? String(id) : null,
-      text: plainContent,
-      at: Date.now(),
-      backfill: Boolean(backfill),
+    // 纯图片/语音/文件也是内容：占位文本由段拼出，正文为空不代表这条消息不存在。
+    const hasBody = Boolean(plainContent) || quoteTargetIsSelf || textContent.trim() !== '';
+    if (!hasBody) return;
+    // 插件看到的是同一种东西：一个成形的事件封套。
+    // 记进会话流之前先让插件判断这条消息该不该存在（入站过滤），派发则在记账之后。
+    const address = currentAddress() ?? { platform: platformOfKey(key), account: '' };
+    const buildInbound = (text) => buildMessageReceived({
+      address: { ...address, conversation: { type: kind, id } },
+      sessionKey: key,
+      messageId: messageRef || null,
+      source: backfill ? 'history' : 'live',
+      occurredAt: event.timeSource === 'platform' ? event.time : (Number.isFinite(backfill?.timeMs) ? backfill.timeMs : null),
+      author: { id: senderId, name: displaySenderName(event), role: event.sender?.role ?? null },
+      text,
+      atSelf,
+      quoteTargetIsSelf,
+      segments,
     });
-    // 插件入站过滤：默认 filters.inbound=false，关着时这一步是空操作；只观察的插件不受影响。
-    // 只有申请了 inbound:filter 的插件能返回 { drop } / { text }，见 docs/spec/PLUGIN_KERNEL.md §6.2。
+    let inboundEvent = buildInbound(textContent);
     if (plugins) {
       try {
-        const filtered = await plugins.filterInbound({
-          key,
-          kind,
-          userId: senderId,
-          sender: event?.sender ?? null,
-          groupId: kind === 'group' ? String(id) : null,
-          text: plainContent,
-          textContent,
-          at: Date.now(),
-          backfill: Boolean(backfill),
-        });
+        const filtered = await plugins.dispatchInboundFilter(inboundEvent, { text: plainContent });
         if (filtered?.dropped) {
           appendActivity(`${key} 入站消息被插件忽略：${filtered.changedBy ?? 'filter'}`);
           log(`入站消息被插件 ${filtered.changedBy ?? 'filter'} 丢弃：${key}`);
           return;
         }
         if (typeof filtered?.text === 'string' && filtered.text !== plainContent) {
+          // 改写后的正文同时用于指向判断与入库：两份文本必须说同一件事。
           plainContent = filtered.text;
           textContent = filtered.text;
+          inboundEvent = buildInbound(textContent);
         }
       } catch (error) {
         log(`⚠️ 入站过滤失败，已按原文继续：${error?.message ?? error}`);
@@ -16678,7 +16758,17 @@ function pluginSessionKey(entry) {
     }
     const roleState = readRoleState();
 
-    // 人物库由 people 插件在 onInbound 里记录。
+    // 入站唯一的观察点：落记录与派发 `message.received` 必须同进同退 ——
+    // 没被记账的消息（命令、审批、静默不记录）在插件看来也就不存在。
+    const commitInbound = (extra = {}) => {
+      appendSocialV2Message(
+        key, displaySenderName(event), textContent, plainContent, quoteTargetIsSelf,
+        event.message?.id ?? null, mediaList, senderId || null,
+        mergeForwardIds(extractForwardIds(segments), quotedForwardIds),
+        { ...(kind === 'group' && event.sender?.role ? { groupRole: event.sender.role } : {}), ...extra },
+      );
+      emitPluginEvent(inboundEvent);
+    };
 
     // 补收的消息到这里为止只做记录类的事：命令、审批、挂起提问的回答、角色切换一律不处理
     if (backfill && (plainContent.startsWith('/') || /进入角色扮演|退出角色扮演|切换角色|设置角色|改角色|换角色|关闭角色扮演|开启角色扮演/.test(plainContent))) return;
@@ -16697,8 +16787,7 @@ function pluginSessionKey(entry) {
           log(`${silenceReason(sw)}，${key} 被直接找了，放行 ${Math.round(DIRECT_PASS_MS / 60_000)} 分钟`);
         } else {
           if (silence.config().options.recordMessages) {
-            const sender = displaySenderName(event);
-            appendSocialV2Message(key, sender, textContent, plainContent, quoteTargetIsSelf, event.message?.id ?? null, mediaList, senderId || null, mergeForwardIds(extractForwardIds(segments), quotedForwardIds), kind === 'group' && event.sender?.role ? { groupRole: event.sender.role } : {});
+            commitInbound();
             if (directed) getSocialV2State(key).silenceMissedDirect = true;
           }
           appendActivity(`${key}（${silenceReason(sw)}）${isOwner ? '管理员' : '群友 ' + senderId}：${textContent.slice(0, 80)}`);
@@ -16713,8 +16802,7 @@ function pluginSessionKey(entry) {
       if (!silenceAllowsStage(roleState.silent, 'passive', audience)) {
         const directed = kind === 'private' || quoteTargetIsSelf || atSelf;
         if (roleState.silent.recordMessages !== false) {
-          const sender = displaySenderName(event);
-          appendSocialV2Message(key, sender, textContent, plainContent, quoteTargetIsSelf, event.message?.id ?? null, mediaList, senderId || null, mergeForwardIds(extractForwardIds(segments), quotedForwardIds), kind === 'group' && event.sender?.role ? { groupRole: event.sender.role } : {});
+          commitInbound();
         }
         if (directed) getSocialV2State(key).manualSilenceMissedDirect = true;
         appendActivity(`${key}（手动静默）${isOwner ? '管理员' : '群友 ' + senderId}：${textContent.slice(0, 80)}`);
@@ -16760,13 +16848,12 @@ function pluginSessionKey(entry) {
         plainContent,
         triggers: { keywords: triggerEventsV2().keywords },
       });
-      appendSocialV2Message(key, sender, textContent, plainContent, quoteTargetIsSelf, event.message?.id ?? null, mediaList, senderId || null, mergeForwardIds(extractForwardIds(segments), quotedForwardIds), { ...(backfill ? { time: backfill.timeMs, backfill: true } : {}), ...(kind === 'group' && event.sender?.role ? { groupRole: event.sender.role } : {}), ...(direct ? { direct } : {}) });
+      commitInbound({ ...(backfill ? { time: backfill.timeMs, backfill: true } : {}), ...(direct ? { direct } : {}) });
       if (backfill?.tooOld) {
         appendActivity(`${key} 补收（太旧，只记下不唤醒）：${textContent.slice(0, 80)}`);
         noteWakeDropped(key, 'backfill-too-old', { reason: 'backfill' });
         return;
       }
-      // 群聊消息进入投递流程后，插件内核的 onInbound 钩子会看到它。
       noteConversationActivity(key);
       if (socialV2.paused) {
         appendActivity(`${key} AI 已暂停，消息仅入库不唤醒：${textContent.slice(0, 80)}`);
@@ -16821,14 +16908,10 @@ function pluginSessionKey(entry) {
   }
 
   // ── 通知类事件（统一事件 kind=notice）─────────────────────────────────────
-  // 六种通知到这里都已经过校验、准入与会话映射：准入判据只有入站管线里的那一份，
-  // 这里不再重复判范围，也不再看任何平台字段。
+  // 到这里都已经过校验、准入与会话映射：准入判据只有入站管线里的那一份，
+  // 这里不再重复判范围，也不再看任何平台字段。成员变化已在派发前处理过。
   async function handleNoticeEvent(event) {
-    const noticeType = event.notice?.type;
-    if (noticeType === 'poke') return handlePokeNotice(event);
-    if (noticeType === 'recall') return;
-    if (noticeType && noticeType.startsWith('member.')) return undefined;
-    // reaction：本平台不声明这个动作，进管线只为留下审计，不当作错误。
+    if (event.notice?.type === 'poke') return handlePokeNotice(event);
     return undefined;
   }
 
@@ -16866,8 +16949,8 @@ function pluginSessionKey(entry) {
     }
   }
 
-  // ── v0.3.0 群成员事件（入群/退群/改名片/撤回）────────────────────────────────
-  // 二代消息流里插入一条 [入群]/[退群] 事件（与拍一拍同一套写法），让 AI 自己决定要不要回应。
+  // ── 群成员事件（入群/退群/改名片）─────────────────────────────────────
+  // 成员变化在二代消息流里就是一句可读的事实，与拍一拍同一套写法，让 AI 自己决定要不要回应。
   function appendSocialV2Notice(key, { text: noticeText, userId = null }) {
     const st = getSocialV2State(key);
     const recentLimit = Number(cfg.socialV2?.context?.recentLimit) || 100;
@@ -16885,6 +16968,17 @@ function pluginSessionKey(entry) {
     if (st.unread.length > unreadLimit) st.unread.splice(0, st.unread.length - unreadLimit);
     saveSocialV2State();
     return msg;
+  }
+
+  /** 成员事实在会话流里的一句话：从事件本身得出，不掺插件意见。 */
+  function memberFactText(envelope) {
+    const member = envelope.data.member ?? {};
+    const id = String(member.id ?? '');
+    const name = String(member.name ?? '');
+    const who = name && name !== id ? `${name}（${id}）` : id;
+    if (envelope.type === 'member.joined') return `[加入] ${who} 加入了本会话`;
+    if (envelope.type === 'member.left') return `[离开] ${who} 离开了本会话`;
+    return member.card ? `[改名] ${who} 的群名片改为 ${member.card}` : `[资料] ${who} 修改了资料`;
   }
 
   // DSH 事件流 → QQ
@@ -17423,26 +17517,21 @@ function pluginSessionKey(entry) {
         if (event.kind === 'notice') {
           const conversation = event.conversation ?? address?.conversation ?? {};
           const platform = String(event.platform ?? address?.platform ?? '');
+          const account = String(event.account ?? address?.account ?? '');
           let sessionKey = '';
-          try {
-            sessionKey = platform && conversation.type && conversation.id != null
-              ? formatKey(platform, conversation.type, conversation.id, event.account ?? address?.account ?? '')
-              : '';
-          } catch {}
-          const platformEvent = platformEventOfNotice(event, { platform, sessionKey });
-          const effects = platformEvent ? await plugins?.notify?.('onPlatformEvent', { event: platformEvent }) : [];
-          if (platformEvent && Array.isArray(effects) && sessionKey) {
-            for (const entry of effects) {
-              const value = entry?.value;
-              const list = Array.isArray(value) ? value : [value];
-              for (const effect of list) {
-                if (!effect || typeof effect !== 'object') continue;
-                if (effect.streamText) {
-                  appendSocialV2Notice(sessionKey, { text: String(effect.streamText), userId: String(event.notice?.target?.id ?? '') });
-                }
-                if (effect.wake && !socialV2.paused) scheduleWakeV2(sessionKey, effect.wakeReason || 'memberEvent');
-              }
+          if (platform && conversation.type && conversation.id != null) {
+            try { sessionKey = formatKey(platform, conversation.type, conversation.id, account); } catch { sessionKey = ''; }
+          }
+          const envelope = memberEventOfNotice(event, {
+            address: { platform, account, conversation: conversation.type && conversation.id != null ? { type: conversation.type, id: conversation.id } : null },
+            sessionKey,
+          });
+          if (envelope) {
+            // 事实入流由宿主政策决定，插件不参与措辞。
+            if (triggerEventsV2().member === true) {
+              appendSocialV2Notice(sessionKey, { text: memberFactText(envelope), userId: envelope.data.member.id });
             }
+            emitPluginEvent(envelope);
           }
           return handleNoticeEvent(event);
         }
@@ -17481,11 +17570,8 @@ function pluginSessionKey(entry) {
         onEvent: (event) => inbound.emit(event),
         onStatus: ({ state, detail }) => {
           noteInbound(id, state, detail ?? '');
-          const sessionEvent = sessionEventOfStatus(id, instance.account, state, detail);
-          if (sessionEvent) {
-            void Promise.resolve(plugins?.notify?.('onPlatformEvent', { event: sessionEvent }))
-              .catch((error) => log(`[plugins] ${sessionEvent.type} 未处理：${error?.message ?? error}`));
-          }
+          const envelope = connectionEventOfStatus(id, instance.account, state, detail);
+          if (envelope) emitPluginEvent(envelope);
           if (state === 'open') log(`入站已接管（${id}）：消息走统一管线（校验 → 准入 → 会话映射 → 唤醒）`);
           else log(`入站连接（${id}）：${state}${detail ? `（${detail}）` : ''}`);
         },
@@ -17497,10 +17583,8 @@ function pluginSessionKey(entry) {
       inboundHandles.push(handle);
     } catch (error) {
       noteInbound(id, 'error', error?.message ?? String(error));
-      const sessionEvent = sessionEventOfStatus(id, instance.account, 'error', error?.message ?? String(error));
-      if (sessionEvent) {
-        void Promise.resolve(plugins?.notify?.('onPlatformEvent', { event: sessionEvent })).catch(() => {});
-      }
+      const envelope = connectionEventOfStatus(id, instance.account, 'error', error?.message ?? String(error));
+      if (envelope) emitPluginEvent(envelope);
       // 入站起不来不等于不能用：出站、命令、定时任务都还在，只是收不到新消息。
       log(`⚠️ 入站未能启动（${id}）：${error?.message ?? error}`);
     }

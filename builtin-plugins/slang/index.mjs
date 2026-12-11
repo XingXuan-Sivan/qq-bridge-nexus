@@ -476,9 +476,10 @@ export async function activate(ctx) {
 
   return {
     hooks: {
-      onInbound: ({ key, userId, text, backfill }) => {
-        if (backfill) return;
-        feed(key, userId, text);
+      onEvent: (event) => {
+        // 历史补收不学习：那些话不是当下在说的。
+        if (event?.type !== 'message.received' || event.data.source === 'history') return;
+        feed(event.sessionKey, event.data.author?.id, event.data.text);
       }
     },
     dispose: () => {

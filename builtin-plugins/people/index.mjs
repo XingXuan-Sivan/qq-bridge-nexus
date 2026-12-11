@@ -1,5 +1,4 @@
-// 人物插件 P1 骨架：默认关闭（config.enabled），启用后提供提示词节点、命令与工具。
-// 旧 state/social/people.json 的迁移与核心人物接线删除在 P2，本阶段不改核心行为。
+// 人物插件：提供提示词节点、命令、工具与控制台页；事件只用来记账，不参与措辞。
 import { createPeopleStore } from './store.mjs';
 import { renderPeople } from './render.mjs';
 import { registerCommands } from './commands.mjs';
@@ -41,31 +40,44 @@ export async function activate(ctx) {
   registerCommands(ctx, store);
   registerActions(ctx, store);
   registerConsoleRoutes(ctx, store);
-  return { hooks: { onInbound, onPlatformEvent } };
+  return { hooks: { onEvent } };
 }
 
-export async function onInbound(payload) {
-  if (!store) return;
-  store.observeMessage({ sender: payload?.sender, sessionKey: payload?.key });
-  const days = Number(pluginCtx?.config?.pruneListedAfterDays) || 0;
-  if (days > 0 && Date.now() - lastPruneAt > 3600000) {
-    lastPruneAt = Date.now();
-    const removed = store.pruneListed(days);
-    if (removed) pluginCtx.log(`people：按保留策略清理 ${removed} 条只见过、无记录的人物`);
+export function onEvent(event) {
+  if (!store || !event) return;
+  if (event.type === 'message.received') {
+    store.observeMessage({ sender: event.data.author, sessionKey: event.sessionKey });
+    const days = Number(pluginCtx?.config?.pruneListedAfterDays) || 0;
+    if (days > 0 && Date.now() - lastPruneAt > 3600000) {
+      lastPruneAt = Date.now();
+      const removed = store.pruneListed(days);
+      if (removed) pluginCtx.log(`people：按保留策略清理 ${removed} 条只见过、无记录的人物`);
+    }
+    return;
+  }
+  if (event.type.startsWith('member.')) observeMember(event);
+}
+
+function observeMember(event) {
+  const member = event.data.member;
+  if (!member?.id) return;
+  const result = store.recordMemberEvent({
+    type: event.type,
+    sessionKey: event.sessionKey,
+    at: Date.parse(event.observedAt),
+    member: { id: member.id, displayName: member.name, card: member.card },
+  });
+  if (!result || !event.sessionKey) return;
+  const config = pluginCtx?.config ?? {};
+  if (event.type === 'member.joined') {
+    const wakeOn = Array.isArray(config.joinEvents?.wakeOn) ? config.joinEvents.wakeOn : [];
+    if (config.joinEvents?.wake === true && wakeOn.includes(result.category)) requestWake(event.sessionKey);
+  } else if (event.type === 'member.left' && config.leaveEvents?.wake === true) {
+    requestWake(event.sessionKey);
   }
 }
 
-export async function onPlatformEvent(event) {
-  if (!store) return;
-  const id = event?.member?.id;
-  if (!id) return;
-  const result = store.recordMemberEvent(event);
-  if (!result) return;
-  const name = event.member.displayName || event.member.card || event.member.id;
-  if (event.type === 'member.joined' && result.isNew) {
-    return { streamText: `[加入] ${name}（${event.member.id}）加入了本会话` };
-  }
-  if (event.type === 'member.left') {
-    return { streamText: `[离开] ${name}（${event.member.id}）离开了本会话` };
-  }
+function requestWake(sessionKey) {
+  // 事实由宿主写进会话流；是否打断模型由插件决定，两者不互相代替。
+  Promise.resolve(pluginCtx?.wake?.request?.({ sessionKey, reason: 'memberEvent' })).catch(() => {});
 }

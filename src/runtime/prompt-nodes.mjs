@@ -1,12 +1,11 @@
-// 提示词节点注册表（P0）。
+// 提示词节点注册表。
 //
 // 一个节点就是一个可注册、可排序、可开关、可折叠、可记账的单位。
 // 归属由调用方按来源填写，插件/平台不能自报；树形结构由 prompt-tree 负责。
 //
-// 与旧的 prompt-blocks 的差别：
-//   - 没有 tag / priority / timing / into / maxChars / decorate / override；
-//   - parent + order 表达层次与同级顺序，顶层位次由锚点决定；
-//   - 折叠策略是节点声明（auto/full/custom），台账与强刷由投递层统一执行。
+// 两种时机：`prepare` 在唤醒开始时异步跑（取数、查库、走网络），有总预算、可取消；
+// `render` 在装配时同步跑，只拼接 `ctx.prepared` 里已经拿到的结果。
+// `auto/full/custom` 是折叠策略，声明在节点上，台账与强刷由投递层统一执行。
 
 import {
   PROMPT_ANCHORS,
@@ -84,6 +83,7 @@ export function createPromptRegistry({ log = () => {} } = {}) {
     if (definition.order !== undefined && (!Number.isInteger(definition.order) || definition.order < 1 || definition.order > 10000)) fail('order 必须是 1–10000 的整数');
     if (definition.label !== undefined && (typeof definition.label !== 'string' || !definition.label.trim())) fail('label 必须是非空字符串');
     if (definition.render !== undefined && typeof definition.render !== 'function') fail('render 必须是函数');
+    if (definition.prepare !== undefined && typeof definition.prepare !== 'function') fail('prepare 必须是函数');
     if (definition.sectionAttrs !== undefined && typeof definition.sectionAttrs !== 'function') fail('sectionAttrs 必须是函数');
     if (definition.deliver !== undefined && typeof definition.deliver !== 'function') fail('deliver 必须是函数');
     if (definition.afterDeliver !== undefined && typeof definition.afterDeliver !== 'function') fail('afterDeliver 必须是函数');
@@ -135,6 +135,7 @@ export function createPromptRegistry({ log = () => {} } = {}) {
       when: meta.when,
       delivery: meta.delivery,
       render: definition.render ?? (() => ''),
+      prepare: definition.prepare ?? null,
       sectionAttrs: definition.sectionAttrs,
       deliver: definition.deliver,
       afterDeliver: definition.afterDeliver,

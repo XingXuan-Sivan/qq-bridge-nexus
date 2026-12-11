@@ -13,13 +13,13 @@
 
 ## 收集与学习
 
-`onInbound` 把每个会话的消息攒进内存窗口（`backfill` 的历史消息不算）。窗口达到 `extractMinMessages` 且距上次提取超过 `extractCooldownMs` 时，插件向内核申请一次 Agent 学习会话，让模型从这一批消息里挑出疑似黑话，写回候选。
+`onEvent` 订阅 `message.received`，把每个会话的实时消息攒进内存窗口（`data.source === "history"` 的补收不算）。窗口达到 `extractMinMessages` 且距上次提取超过 `extractCooldownMs` 时，插件向内核申请一次 Agent 学习会话，让模型从这一批消息里挑出疑似黑话，写回候选。
 
 候选的 `count` 落在 `inferenceThresholds` 上（默认 `2 / 4 / 8`）且 `autoResearch` 打开时，会再让 Agent 联网确认这个词的意思、用法和出处，把 `meaning` / `usage` / `example` 补全。两条链路都走 `ctx.agent.ask`，插件自己不建会话、不碰 DSH 配置。
 
 ## 注入
 
-声明了提示词块 `slang`：标签 `memory`、优先级 `110`、只在 `context` 场景、按变更触发。只注入**已确认且有释义**的词条，按出现次数排序，默认 8 条，上限由 `injectMax` 控制。
+声明了顶层提示词节点 `slang`，只在 `context` 场景渲染。只注入**已确认且有释义**的词条，按出现次数排序，默认 8 条，上限由 `injectMax` 控制。
 
 ## 智能体工具
 
@@ -49,4 +49,4 @@
 
 ## 权限
 
-`state:store`、`prompt:provide`、`action:register`、`console:page`、`agent:ask`。
+`state:store`、`events:observe`、`prompt:provide`、`action:register`、`console:page`、`agent:ask`。

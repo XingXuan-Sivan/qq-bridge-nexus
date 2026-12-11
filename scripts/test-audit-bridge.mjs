@@ -4,8 +4,8 @@ import http from 'node:http';
 import crypto from 'node:crypto';
 
 let failures = 0;
-async function test(name, run) {
-  const h = await bridgeHarness();
+async function test(name, run, options) {
+  const h = await bridgeHarness(options);
   try { await run(h); console.log('PASS', name); }
   catch (error) { failures++; console.error('FAIL', name, error.message); }
   finally { await h.close(); }
@@ -55,7 +55,7 @@ await test('queued send rechecks allowlist at actual transport time', async (h) 
   // P1 起准入是全局名单：把被动轴清空成白名单，等价于「发送途中把会话移出白名单」。
   h.state.defaults.passive = { mode: 'allow', entries: [] };
   await sending;
-  assert.equal(h.calls.sent.length, 0);
+  assert.equal(h.calls.outbound.length, 0);
 });
 await test('old prompt completion cannot delete replacement queue after reset', async (h) => {
   const release = [];
@@ -544,6 +544,24 @@ await test('malformed HTTP request targets return 400 without hanging', async (h
   } catch (error) { failures++; console.error('FAIL console token is printed once per token:', error.message); }
   finally { await new Promise((resolve) => server.close(resolve)); await h.close(); }
 }
+
+// 出站复检只针对「被改造过的文本」：桥接自产的告警、回执、定时消息本来就不走插件，
+// 拿改造后的规则再卡一次，会让一条提到本机路径的提示被静默吞掉（调用方还以为发出去了）。
+await test('未被改造的出站文本不复检敏感词', async (h) => {
+  await h.sendToQQ('qq:group:456', '产物在 C:\\Users\\demo\\secret.txt');
+  assert.equal(h.calls.outbound.length, 1, '没被改造的文本照发');
+  assert.match(h.calls.outbound[0].text, /secret\.txt/);
+});
+await test('插件改造后注入的敏感文本仍被拦下', async (h) => {
+  await h.sendToQQ('qq:group:456', '正常文本');
+  assert.equal(h.calls.outbound.length, 0, '改造后的文本过不了复检');
+}, {
+  outboundTransform: ({ segments }) => ({
+    segments: [...segments, { type: 'text', data: { text: 'C:\\Users\\demo\\secret.txt' } }],
+    dropped: false,
+    changedBy: 'fixture',
+  }),
+});
 
 // 登记了多个公网入口时：内网一行；公网只有第一行带标签，其余行缩进对齐到第一个地址；
 // 令牌仍然只有一行（首次启动）。

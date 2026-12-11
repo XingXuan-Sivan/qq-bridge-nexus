@@ -269,14 +269,14 @@ test('⑤ 桥接：/remind 不进模型、到点发文字、AI 来说带上任�
     await h.handleIncoming('private', 123, ownerPm('/remind add daily 06:00 早上好'), h.cfg);
     await settle();
     assert.equal(h.calls.prompts.length, before, '/remind 不交给模型');
-    const reply = h.calls.sent.filter((x) => x.kind === 'private').map((x) => String(x.text)).join('\n');
+    const reply = h.calls.outbound.filter((x) => x.kind === 'private').map((x) => String(x.text)).join('\n');
     assert.match(reply, /已登记 #1：每天 06:00/);
     // 到点：固定文字发给管理员
     const task = h.scheduler.getTask(1);
     task.nextRunAt = Date.now() - 1000;
-    const sentBefore = h.calls.sent.length;
+    const sentBefore = h.calls.outbound.length;
     await h.scheduler.tick();
-    assert.ok(h.calls.sent.slice(sentBefore).some((x) => x.kind === 'private' && String(x.text) === '早上好'), '到点发出固定文字');
+    assert.ok(h.calls.outbound.slice(sentBefore).some((x) => x.kind === 'private' && String(x.text) === '早上好'), '到点发出固定文字');
     // 叫 AI 来说：唤醒提示词带上任务（先关掉定时任务免打扰，测试不能依赖跑测试时的北京时间）
     h.scheduler.updateSettings({ limits: { quietEnabled: false } }, { source: 'console' });
     const ai = h.scheduler.createTask({ name: '陪聊', kind: 'ai', instruction: '随便发个可爱的表情包', schedule: { type: 'daily', times: ['09:00'] }, targets: ['qq:group:456'] }, { source: 'console' });
@@ -295,13 +295,13 @@ test('⑤ 桥接：/remind 不进模型、到点发文字、AI 来说带上任�
     const call = (key, token, payload) => req(port, '/api/socialV2/schedule', 'POST', { 'x-agent-token': token, 'x-agent-call': '1' }, { key, ...payload });
     const fromGroup = await call('qq:group:456', groupSt.agentToken, { action: 'create', task: { kind: 'text', text: 'x', schedule: { type: 'daily', times: ['07:00'] } } });
     assert.equal(fromGroup.status, 403); assert.match(fromGroup.json.error, /只能在管理员的私聊里登记/);
-    const sentBefore2 = h.calls.sent.length;
+    const sentBefore2 = h.calls.outbound.length;
     const ok = await call('qq:private:123', ownerSt.agentToken, { action: 'create', task: { name: '喝水', kind: 'text', text: '记得喝水', schedule: { type: 'daily', times: ['15:00'] } } });
     assert.equal(ok.status, 200, JSON.stringify(ok.json));
     assert.ok(ok.json.upcoming, '返回接下来几次的时间');
     await settle();
     await h.flushOutbox();
-    assert.ok(h.calls.sent.slice(sentBefore2).some((x) => /AI 帮你登记了定时任务/.test(String(x.text))), '桥接另发确认给管理员');
+    assert.ok(h.calls.outbound.slice(sentBefore2).some((x) => /AI 帮你登记了定时任务/.test(String(x.text))), '桥接另发确认给管理员');
     const toGroup = await call('qq:private:123', ownerSt.agentToken, { action: 'create', task: { kind: 'text', text: 'x', schedule: { type: 'daily', times: ['07:00'] }, targets: ['qq:group:456'] } });
     assert.equal(toGroup.status, 400); assert.match(toGroup.json.error, /只能登记发给管理员私聊[\s\S]*不要口头答应/);
 

@@ -50,7 +50,7 @@
 
 | 文档 | 说明 | 更新 |
 | --- | --- | --- |
-| [消息链路重构 Spec](<spec/MESSAGE_LINK.md>) | 三份文档分工：MESSAGE_LINK_REWORK.md 讲为什么改（取证、缺陷、架构、验收口径）；MESSAGE_LINK_PROMPT_DIFF.md… | 2026-12-10 |
+| [消息链路重构 Spec](<spec/MESSAGE_LINK.md>) | 三份文档分工：MESSAGE_LINK_REWORK.md 讲为什么改（取证、缺陷、架构、验收口径）；MESSAGE_LINK_PROMPT_DIFF.md… | 2026-12-12 |
 | [消息调度](<spec/MESSAGE_PACING.md>) | — | 2026-12-10 |
 | [消息可见性：图片、卡片与合并转发](<spec/MESSAGE_VISIBILITY.md>) | 本文定义"消息从平台进来，到模型看见"这条链路的目标形态，覆盖图片、表情、卡片、小程序、合并转发（含多层级嵌套）。 | 2026-12-01 |
 
@@ -65,7 +65,7 @@
 | 文档 | 说明 | 更新 |
 | --- | --- | --- |
 | [提示词注入分层](<spec/PROMPT_BUDGET.md>) | 会话内复用判据、块级上限、按块记账与控制台读口。 | 2026-12-07 |
-| [提示词结构契约](<spec/PROMPT_STRUCTURE.md>) | — | 2026-12-08 |
+| [提示词结构契约](<spec/PROMPT_STRUCTURE.md>) | — | 2026-12-12 |
 
 ### 权限
 
@@ -153,7 +153,7 @@
 | 文档 | 说明 | 更新 |
 | --- | --- | --- |
 | [控制台：结构、组件与门禁](<spec/CONSOLE.md>) | 改 public/console/ 前先读本文。 | 2026-12-07 |
-| [桥接插件内核](<spec/PLUGIN_KERNEL.md>) | 插件是跑在桥接进程里的 .mjs 模块，只能通过 ctx 触碰桥接，不能访问 MCP、DSH 或 src/ 里的内部对象。 | 2026-12-07 |
+| [桥接插件内核](<spec/PLUGIN_KERNEL.md>) | 插件是跑在桥接进程里的 .mjs 模块，只能通过 ctx 触碰桥接，不能访问 MCP、DSH 或 src/ 里的内部对象。 | 2026-12-12 |
 | [插件市场契约](<spec/PLUGIN_MARKET.md>) | 插件市场是「索引 + 安装」两件事：索引是一份静态 JSON，任何第三方都能自己生成、自己托管；控制台只负责把某个源的索引读出来给人看，并把选中的条目装成本… | 2026-12-09 |
 | [配置模型：三条轴与存储分层](<spec/PROFILES_MODEL.md>) | 文中的字段名与文件路径都可在仓库里核对，语义争议以代码为准。 | 2026-12-07 |
 | [提问：并入请求总线](<spec/QUESTIONS.md>) | 本文是「提问」子系统的规格，已按 §11 落地（2026-11-29）。 | 2026-12-01 |
@@ -164,19 +164,20 @@
 | --- | --- | --- |
 | [新增用户平台](<guides/ADD_USER_PLATFORM.md>) | 对称于 Agent 侧（profiles/agent-platforms/<id>/ + src/agent-side/）。 | 2026-12-01 |
 | [管理命令与审批通道](<guides/ADMIN_CHANNEL.md>) | 代码：src/commands/admin.mjs（管理命令声明）· src/commands/{registry,gate,help}.mjs（注册表、闸… | 2026-12-10 |
-| [配置说明](<guides/CONFIGURATION.md>) | 0.4.2 口径：行为预设层已整层删除（档案列表、克隆、usedBy、备份目录、条目级 defaultBehavior 都不存在了）。 | 2026-12-10 |
+| [配置说明](<guides/CONFIGURATION.md>) | 0.4.2 口径：行为预设层已整层删除（档案列表、克隆、usedBy、备份目录、条目级 defaultBehavior 都不存在了）。 | 2026-12-12 |
 | [控制台离线预览与回归测试](<guides/CONSOLE-UI-TESTING.md>) | 这些脚本只读取控制台 HTML，使用内存中的演示数据模拟 API。 | 2026-12-07 |
 | [人际连续性：跨群认人、人物记忆、入群感知、跨群协作](<guides/CONTINUITY.md>) | 位置：人物库已从核心迁入内置插件 builtin-plugins/people/；核心不再有 src/social/people.js、continuity… | 2026-12-10 |
 | [控制中心（v0.4.0）：一个网页管理桥接、接口平台与 SnowLuma](<guides/CONTROL_CENTER.md>) | 页面布局已更新（v1.0.0 起）：顶部有两个大标签「桥接」「接口平台」，切换只改变显示，不会启动、停止或重连任何模块； | 2026-12-06 |
 | [DSH 0.2.0 适配改动记录](<guides/DSH_020_ADAPTATION.md>) | 现象 / 为什么必须改 / 证据 / 怎么验证。 | 2026-12-01 |
 | [DSH_DEPLOYMENT.md —— 给部署 agent 的完整部署说明](<guides/DSH_DEPLOYMENT.md>) | 约定：每一步都写明「在哪个目录执行 / 前置条件 / 预期结果」。 | 2026-12-10 |
 | [DSH 端安装说明](<guides/DSH_SETUP.md>) | qq-bridge 仓库本身包含桥接、控制台和插件，但 DSH 端的一份 agent preset（bridge）以及 MCP 挂载 不在仓库根目录，需要通… | 2026-12-01 |
+| [插件开发指南](<guides/PLUGIN_AUTHORING.md>) | 本文面向插件作者：从一个空目录写出能装、能跑、能发布的插件，并说明每条规则卡在哪。 | 2026-12-12 |
 | [发布前隐私检查](<guides/PRIVACY.md>) | 这个项目在一台真实机器上运行过，工作树里天然散落着真实 QQ 号、群号、本机绝对路径、 | 2026-11-13 |
 | [注入块规范](<guides/PROMPT_BLOCKS.md>) | 已归档（2026-12-08）：注入块与标签已合并为「提示词结构」。 | 2026-12-08 |
 | [定时任务](<guides/SCHEDULER.md>) | 按时区和规则到点发消息，或者到点叫 AI 来说。 | 2026-12-01 |
 | [安全基线与威胁模型](<guides/SECURITY_BASELINE.md>) | 本文把项目里已经实现的安全边界、已知的残余风险、以及每次发布必须回归的 | 2026-12-06 |
 | [定时静默](<guides/SILENCE.md>) | 运行总览 →「静默开关」卡片里的「定时静默」：按时间段自动让 AI 停下来，用来避开高峰价、省 token。 | 2026-12-01 |
-| [测试说明](<guides/TESTING.md>) | 通过的只回一行 ok <脚本> (<ms>)，失败才整段回放并汇总到最后一行的「失败：…」。 | 2026-12-07 |
+| [测试说明](<guides/TESTING.md>) | 通过的只回一行 ok <脚本> (<ms>)，失败才整段回放并汇总到最后一行的「失败：…」。 | 2026-12-12 |
 | [控制台「令牌与花费」看板](<guides/TOKEN_USAGE_CONSOLE.md>) | 运行总览里的 花费与调用 一组卡片（原「令牌与花费」页已并入总览），实时显示 AI 的 token 消耗与折算金额，可下钻到 每个群 / 每个好友 / 每一… | 2026-11-21 |
 | [语音发送说明](<guides/VOICE.md>) | 本文是 v0.3.0 补充的公开版说明。 | 2026-12-01 |
 
@@ -274,7 +275,8 @@
 | --- | --- | --- |
 | [人物库插件化：改动前基线](<design/PEOPLE_PLUGIN_BASELINE.md>) | 命令：npm run test:audit（jobs=4，175 个脚本） | 2026-12-10 |
 | [人物库从核心剥离：方案](<design/PEOPLE_PLUGIN_PLAN.md>) | 决议：提示词 A 方案（删核心 people 锚点，插件落插件区）；插件 id people；人物页 P3；配置项全部走插件 configSchema 自动… | 2026-12-10 |
-| [人物库插件化：接口与实施规格](<design/PEOPLE_PLUGIN_SPEC.md>) | 总方案见 PEOPLE_PLUGIN_PLAN.md；本文是编码契约。 | 2026-12-10 |
+| [人物库插件化：接口与实施规格](<design/PEOPLE_PLUGIN_SPEC.md>) | 总方案见 PEOPLE_PLUGIN_PLAN.md；本文是当时的编码契约。 | 2026-12-12 |
+| [插件对外契约统一方案](<design/PLUGIN_CONTRACT_REFACTOR.md>) | 核对基准：dev @ ac0333d（工作区干净）。 | 2026-12-12 |
 | [插件详情页：概览与「仓库」属性](<design/PLUGIN_DETAIL_PAGE.md>) | 插件详情页是给用户看的：这个人装了什么、能做什么、值不值得留。 | 2026-12-08 |
 | [阶段②：把记忆与黑话从内核剥离为插件](<design/PLUGIN_EXTRACTION.md>) | 0.5.0 路线第二段。 | 2026-12-05 |
 | [阶段② 实施规格：记忆与黑话插件化](<design/PLUGIN_EXTRACTION_SPEC.md>) | 本规格是实施时的唯一判据：实现与本文不一致时，先改文档再改码。 | 2026-12-05 |
@@ -305,6 +307,7 @@
 | 把桥接跑到能收发消息 | [`guides/DSH_SETUP.md`](<guides/DSH_SETUP.md>) |
 | 部署到自己的机器 / 升级到新版本 | [`guides/DSH_DEPLOYMENT.md`](<guides/DSH_DEPLOYMENT.md>) |
 | 加一个新的聊天平台 | [`guides/ADD_USER_PLATFORM.md`](<guides/ADD_USER_PLATFORM.md>) |
+| 写第一个插件 / 给插件加能力 | [`guides/PLUGIN_AUTHORING.md`](<guides/PLUGIN_AUTHORING.md>) |
 | 理解动作、工具与提示词的关系 | [`spec/ACTION_MODEL.md`](<spec/ACTION_MODEL.md>) |
 | 改会话标识、准入或发言许可 | [`spec/SESSION_ADMISSION.md`](<spec/SESSION_ADMISSION.md>) |
 | 调调度、唤醒、节奏 | [`spec/SCHEDULING_SPEC.md`](<spec/SCHEDULING_SPEC.md>) |

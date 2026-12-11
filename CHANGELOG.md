@@ -28,6 +28,17 @@
 - **插件页宿主容器改为零布局**：`body.console-embed` 只做外壳复位（块流、零内外边距、无 gap），不再给插件页套系统栅格；插件是否使用 `.page`/`.stack-page` 完全由插件自己决定。
 - **修复黑话词库与 soulkit 页面**：黑话根节点丢失 `id` 导致脚本中断，改为查 `.page`；soulkit 的 `<main class="page">` 改为 `<div class="page">`，不再吃到系统 `main` 的内边距与滚动。
 
+### 插件契约（破坏性变更）
+
+- **四个钩子 + 事件订阅**：钩子收敛为 `onEvent`、`onInboundFilter`、`onOutboundTransform`、`onShutdown`，清单 `apiVersion: 4`、18 项权限。`events` 声明即订阅（无通配），与 `onEvent` 钩子、`events:observe` 权限互为条件；往提示词里加内容只能注册 `prompt.blocks` 节点。
+- **事件是闭集**：`message.received`、`message.delivery`、`member.joined/left/updated`、`connection.opened/closed` 七类；封套深冻结共享，`eventId` 分 `evt-`（可跨实时/补收/重启对齐）与 `obs-`（本次观测序号），段按白名单投影，平台原始报文、本机路径与凭据不会进来。每个插件一条有界队列，满了丢最旧并记 `observe-dropped`。
+- **出站只有一条链**：三段文本、系统通知、管理通道、插件发送与控制台测试全部走 `sendAction` —— 先跑插件改造，再降级、发送，每次物理尝试产生 `message.delivery` 回执（`accepted`/`failed`/`unknown`）。
+- **唤醒取数改为节点 `prepare`**：一次唤醒并发跑树上所有 `prepare`，总预算 `plugins.limits.prepareBudgetMs`（默认 700 ms）；超时或抛错只让这一轮少一段数据，审计记 `prepare-timeout` / `prepare-error`。
+- **`ctx` 收敛**：`ctx.http.request` 恒返回 `{ ok, status, headers, body, json, error }`（错误码闭集 `blocked_url`/`network`/`timeout`/`aborted`/`redirect`/`too_large`/`invalid_json`）；新增 `ctx.members`、`ctx.wake`、`ctx.platforms`。
+- **配置收敛**：删除 `plugins.filters.inbound` 与 `plugins.limits.maxPromptAppendChars`（控制台「插件注入上限」一并移除，它已不控制任何行为）；插件设置只剩文件监听、钩子超时、安装开关与市场工具开关。
+- **自带插件迁移到 `onEvent`**：人物订阅 `message.received` 与三类成员事件，黑话词库订阅 `message.received`（补收的历史消息不参与学习），记忆保持纯节点注册。
+- **新增《插件开发指南》**：`docs/guides/PLUGIN_AUTHORING.md` 用一个能跑的最小插件串起清单、钩子、事件、提示词节点、命令、出站、状态、页面、调试与发布，并附常见坑与提交前自检；文档索引的「想找什么」也指向它。
+
 ### 控制台访问
 
 - **地址按入口解析**：新增 `addressFor(hostHeader, { boundPort, access })`，「打开控制台」不再读全局公网地址，而是看当前请求从哪进来——本机进就给本机地址，经公网域名进才给公网地址。删除 `access.publicUrl` 与 `access.public`：它们是「本地打开被自动送进已失效隧道」的根因。

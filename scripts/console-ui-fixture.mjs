@@ -1723,7 +1723,7 @@ export async function startConsoleFixture({ port = 0, original = false, htmlPath
             persona: { plugin: null },
             coreBlocks: { blocks: [], catalog: [] },
             taskTypes: [],
-            settings: { watch: false, filters: { inbound: false }, limits: { hookTimeoutMs: 2000, maxPromptAppendChars: 4000 }, install: { enabled: true } },
+            settings: { watch: false, limits: { hookTimeoutMs: 2000, observeQueue: 256, prepareBudgetMs: 700 }, install: { enabled: true } },
             market: { indexes: state.market.indexes, active: state.market.active, tools: { search: true, install: false } },
           });
           case '/api/commands': return json({

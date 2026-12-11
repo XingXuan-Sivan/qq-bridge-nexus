@@ -1,6 +1,7 @@
 # 桥接插件内核（现行契约）
 
 > 插件是跑在桥接进程里的 `.mjs` 模块，只能通过 `ctx` 触碰桥接，不能访问 MCP、DSH 或 `src/` 里的内部对象。
+> 动手写插件的分步教程见 [`docs/guides/PLUGIN_AUTHORING.md`](../guides/PLUGIN_AUTHORING.md)；契约冲突时以本文为准。
 > 设计过程见 `docs/design/PLUGIN_SYSTEM_REFACTOR.md`，实现细节见 `docs/design/PLUGIN_SYSTEM_SPEC.md`；两者与本文冲突时，以本文（代码契约）为准。
 > 内核文件都在 `src/plugins/`；测试入口 `npm run test:plugin`。
 
@@ -8,7 +9,7 @@
 
 | 路径 | 是什么 | 谁改动 |
 | --- | --- | --- |
-| `builtin-plugins/<id>/` | 系统自带插件（随仓库分发、不可卸载）：现有 `memory`（记忆）与 `slang`（黑话词库） | 开发者，跟着代码走 |
+| `builtin-plugins/<id>/` | 系统自带插件（随仓库分发、不可卸载）：`memory`（记忆）、`people`（人物）、`slang`（黑话词库） | 开发者，跟着代码走 |
 | `plugins/<id>/` | 安装的插件（`plugins/` 本身不入库，卸载进 `state/_trash/`） | 控制台安装/卸载，或手动放目录 |
 | `src/plugins/` | 内核实现，不是插件 | 内核开发者 |
 | `state/plugins/<id>/` | 插件的运行数据（`ctx.state`、来源清单 `origin.json`） | 内核 |
@@ -31,14 +32,14 @@ builtin-plugins/<id>/          # 或 plugins/<id>/
 
 图标（`files.icon`、侧栏菜单与控制台里的图标）统一由 `public/console/components/icon/` 渲染：`iconHtml()` 按 `{glyph}|{svg}|{src}|{font}` 四种来源产出标记，尺寸只有 `xs/sm/md/lg` 四档（18/24/32/36），控件里不写死像素。svg 走**内联渲染**——控制台把 data URL 解码成 svg 文本塞进页面（`<img>` 承载不了 `currentColor`，所以不用 `<img>`），因此插件图标要按 `currentColor` 画（`stroke`/`fill` 用 `currentColor`），深浅主题才各自可见；固定深色的图标在暗色主题下会糊进背景。png/jpg/webp 按原色显示、不随主题变化。图标字形与内建图形（时钟、日历、垃圾桶等）都登记在同一个组件里，页面不再各自内联一份 `<svg>`。
 
-## 3 清单（`plugin.json`，`apiVersion: 2`）
+## 3 清单（`plugin.json`，`apiVersion: 4`）
 
 ```json
 {
   "id": "soulkit",
   "name": "soulkit",
   "version": "1.0.0",
-  "apiVersion": 2,
+  "apiVersion": 4,
   "description": "从 soulkit 读取人格正文。",
   "tags": ["soulkit", "persona", "memory"],
   "platforms": ["qq", "telegram"],
@@ -58,7 +59,7 @@ builtin-plugins/<id>/          # 或 plugins/<id>/
 | `id` | `^[a-z][a-z0-9-]{1,39}$`，必须等于目录名 |
 | `name` / `description` | 非空；`name` ≤60、`description` ≤200 |
 | `version` | 严格 `x.y.z`（不允许预发布后缀） |
-| `apiVersion` | 必须是 `2` |
+| `apiVersion` | 必须是 `4` |
 | `tags` | 0–8 个，每个 1–24 字；分类不写进包，留给市场索引 |
 | `platforms` | 0–8 个平台 id（`^[a-z][a-z0-9_-]{0,31}$`），与 `src/platforms/` 下的通道同名；不写表示所有平台 |
 | `coreVersion` | 桥接版本区间：逗号分隔的且（如 `>=0.5.0,<1.0.0`），单段可省略比较符表示等于；不写表示所有版本 |
@@ -66,69 +67,153 @@ builtin-plugins/<id>/          # 或 plugins/<id>/
 | `files.icon` | `.svg/.png/.jpg/.jpeg/.webp`，≤32 KiB |
 | `files.detail` | `.md/.markdown`，≤256 KiB |
 | `files.console` | `.html`，声明了就要申请 `console:page` |
-| `permissions` | 表见 §4，只认 15 个字符串 |
-| `hooks` | 只认 `onInbound`、`onReplyDecorate`、`onAfterSend`、`onOutbound`、`onBeforeWake`、`onShutdown` |
+| `permissions` | 表见 §4，只认 18 个字符串 |
+| `hooks` | 只认 `onEvent`、`onInboundFilter`、`onOutboundTransform`、`onShutdown` |
+| `events` | 0–7 个事件类型（见 §6），无通配；声明即订阅 |
 | `configSchema` | `type: "object"` + 标量或一层嵌套对象属性；类型只有 string/number/integer/boolean/array/enum/object |
 | `actions` | 可选动作组：`{ key, label, ops[] }`；`key` 是 `^[a-z][a-z0-9_]{1,31}$` 且全局唯一，`ops` 1–20 个且不重复；声明即要求 `action:register`，必须与 `ctx.actions.register` 的注册一模一样 |
+| `prompt` | 只有 `blocks`：每项 `{ id, label, when }`，必须与 `ctx.prompt.register` 注册的节点 id 一一对应，且声明 `prompt:provide` |
 | `ui.menus` | 声明了就要有 `files.console` + `console:page`；`group` ∈ `admin`/`chat`/`ext`，`order` 0–9999，`label` 1–12 字，≤4 条；`icon` 是字形（≤4 码元，缺省 `◈`）或包内 `.svg` 相对路径（≤32 KiB） |
-| `prompt` | `blocks`/`decorates`/`overrides`，必须与 `ctx.prompt` 的实际注册一一对应 |
 
-未知顶层键、未知权限、`apiVersion` 不是 2、`files` 指向不存在的文件，都让该插件成为 `invalid`：其它插件照常运行，控制台显示原因。
+钩子、事件与权限的联动是硬校验，写了一半的配置不会被静默容忍：
 
-## 4 权限（15 项，代码里只认这些字符串）
+- `onEvent` ⇔ `events` 非空，且申请 `events:observe`；
+- `onInboundFilter` → `inbound:filter`；
+- `onOutboundTransform` → `outbound:transform`；
+- `prompt.blocks` → `prompt:provide`；
+- `files.console` / `ui.menus` → `console:page`。
+
+未知顶层键、未知权限、`apiVersion` 不是 4、`files` 指向不存在的文件、声明与注册对不上，都让该插件成为 `invalid`：其它插件照常运行，控制台显示原因。
+
+## 4 权限（18 项，代码里只认这些字符串）
 
 | 权限 | 换来的 `ctx` 能力 |
 | --- | --- |
 | `state:store` | `ctx.state`（`state/plugins/<id>/<name>.json`） |
-| `http:request` | `ctx.http.requestJson` |
+| `http:request` | `ctx.http.request` |
 | `message:send` | `ctx.message.send` |
 | `command:register` | `ctx.commands.register` |
-| `inbound:filter` | `onInbound` 允许 `{ drop }` / `{ text }`（替换上限 4000 字） |
-| `prompt:provide` | `ctx.prompt.registerBlock/decorate/override` |
-| `persona:provide` | `ctx.persona.register` |
+| `inbound:filter` | `onInboundFilter` 允许 `{ drop }` / `{ text }`（替换上限 4000 字） |
+| `outbound:transform` | `onOutboundTransform` 允许返回段数组 / `{ segments }` / `{ drop: true }` |
+| `events:observe` | 按清单 `events` 订阅，`onEvent` 收到事件封套 |
+| `member:read` | `ctx.members.list` |
+| `wake:request` | `ctx.wake.request` |
+| `prompt:provide` | `ctx.prompt.register` |
+| `persona:provide` | `ctx.persona.register/unregister` |
 | `task:provide` | `ctx.scheduler.registerTaskType` |
-| `adapter:provide` | `ctx.adapters.register` |
-| `transport:provide` | `ctx.transport.register` |
-| `agent:provide` | `ctx.agentPlatforms.register` |
+| `adapter:provide` | `ctx.adapters.register/unregister` |
+| `transport:provide` | `ctx.transport.register/unregister` |
+| `agent:provide` | `ctx.agentPlatforms.register/list` |
 | `agent:ask` | `ctx.agent.ask/session/info`（桥接的 Agent 调用，见 §9） |
 | `action:register` | `ctx.actions.register`（Agent 工具，见 §9） |
 | `console:page` | `ctx.console.route` + `files.console` + `ui.menus` |
 
+`ctx.platforms` 不需要权限：它是当前启用的用户平台 id 列表（冻结数组），插件用它守卫自己的激活范围。
+
 没申请的权限，对应属性**根本不存在**（越权调用是 `TypeError`，不是静默失败）。
 
-## 5 生命周期
+## 5 生命周期与配置
 
 1. 读 `config.json > plugins`（唯一配置源）。
 2. 依次扫 `builtin-plugins/`、`plugins/`，同 id 时内置优先，超 `limits.maxPlugins` 截断。
-3. 校验清单 → `import(main? v=mtime)` → `activate(ctx)` → 收集钩子/路由 → `commit` 为 `active`。
+3. 校验清单 → `import(main? v=mtime)` → `activate(ctx)` → 收集钩子/路由 → 核对声明与注册 → `commit` 为 `active`。
 4. 运行期 `enable`/`disable`/`reload` 由内核串行执行；`reload` 先建新实例，成功才拆旧实例。
-5. `shutdown`：`onShutdown` → dispose（2 s 上限）→ 逐项注销（命令、注入块、记忆 provider、任务类型、适配器、transport、Agent provider、页面路由）。
+5. `shutdown`：`onShutdown` → dispose（2 s 上限）→ 逐项注销（命令、提示词节点、人格 provider、任务类型、适配器、transport、Agent provider、页面路由）。
 
 状态只可能是 `active` / `disabled` / `invalid` / `failed` / `conflict` 之一；`invalid` 与 `failed` 不会自动重试。
 
-## 6 钩子
+配置项：
 
-| 钩子 | 触发点 | 能不能改消息 |
+| 字段 | 默认 | 说明 |
 | --- | --- | --- |
-| `onInbound` | 收到消息、交给 Agent 之前 | 仅 `inbound:filter`：`{ drop: true }` 或 `{ text }` |
-| `onReplyDecorate` | 回复发出去之前 | 是：返回字符串或 `{ text }`，`{ drop: true }` 停止发送 |
-| `onAfterSend` | 发送完成 | 否（只读） |
-| `onOutbound` | 出站段降级之前 | 是：返回段数组或 `{ segments }`，段会过 `normalizeSegments` |
-| `onBeforeWake` | 唤醒前、人格正文注入之后 | 是：返回字符串或 `{ text }`；链式，`text` 为空表示不注入；结果截到 20000 字 |
-| `onShutdown` | 内核关机 | 否 |
+| `enabled` | `true` | 内核总开关；关掉后所有插件停用 |
+| `watch` | `false` | 开发用文件监听：只重载变更的那个插件，500 ms 内的连发合并成一次 |
+| `limits.hookTimeoutMs` | `2000` | 单次钩子/页面接口执行上限（100–10000） |
+| `limits.maxPlugins` | `32` | 加载上限（1–128） |
+| `limits.observeQueue` | `256` | 每个插件的事件队列长度（8–1024）；满了丢最旧的一条并记 `observe-dropped` |
+| `limits.prepareBudgetMs` | `700` | 一次唤醒内所有节点 `prepare` 共用的总预算（100–5000）；超出的节点这一轮没有数据 |
+| `audit.enabled` / `audit.maxBytes` / `audit.keep` | `true` / 5 MB / 3 | 插件审计日志 |
+| `install.enabled` / `install.maxBytes` | `true` / 5 MB | 安装入口与包大小上限 |
+| `persona.providers` | `[]` | 外部人格源白名单；空数组表示所有注册成功的 provider 都可用 |
+| `persona.cache.ttlMs` / `minRefreshGapMs` / `staleMaxMs` | 5 min / 30 s / 24 h | 人格缓存策略，属于内核而非单个 provider |
+| `market.indexes` / `active` / `tools` | 一条默认源 / 第一条 / `search` 开、`install` 关 | 索引源与 AI 工具开关，字段见 `CONFIGURATION.md` |
+| `plugins.<id>` | — | 每个插件的启停与 `configSchema` 配置；字段内核不解释，原样交给插件 |
 
-链式钩子按插件 id 字典序执行，上一步的返回值是下一步的输入；单次超时 `limits.hookTimeoutMs`，超时记审计并继续主链。
+## 6 事件与钩子
+
+### 6.1 事件
+
+事件类型是闭集（`EVENT_TYPES`），新增类型是加法，不做前缀通配。封套形如：
+
+```json
+{
+  "version": 1,
+  "type": "message.received",
+  "eventId": "evt-1a2b3c4d5e6f7788",
+  "sessionKey": "qq:private:123",
+  "address": { "platform": "qq", "account": "", "conversation": { "type": "private", "id": "123" } },
+  "observedAt": "2026-12-12T03:04:05.000Z",
+  "data": {}
+}
+```
+
+| 类型 | 产生时机 | `sessionKey` | `data` |
+| --- | --- | --- | --- |
+| `message.received` | 一条消息记账之后（实时或补收） | 会话 key | `{ source: "live"｜"history", stable, messageId, occurredAt, author: { id, name, role }, text, atSelf, quoteTargetIsSelf, segments }` |
+| `message.delivery` | 一次物理发送尝试有结果 | 会话 key | `{ attemptId, status: "accepted"｜"failed"｜"unknown", origin: "reply"｜"notice"｜"plugin"｜"console"｜"task", messageId, segments, error }` |
+| `member.joined` / `member.left` / `member.updated` | 平台成员事件 | 群会话 key | `{ member: { id, name, card }, actor, memberId }` |
+| `connection.opened` / `connection.closed` | 用户平台链路的连接与断开 | `null` | `{ reason }` |
+
+- 封套深冻结，所有订阅者共享同一个对象。
+- `eventId`：能从平台事实推出稳定身份时是 `evt-<sha1 前 16 位>`（实时、补收、重启后同一条消息得到同一个 id）；否则是本次观测序号 `obs-<n>`。前缀本身就是「这个 id 能不能跨实时/补收/重启对齐」的答案。
+- `observedAt` 是宿主看到它的时间；`data.occurredAt` 只认平台给的时间，没有就是 `null`。
+- `segments` 经投影白名单：文本只留 `text`，`mention` 留 `target`，`reply` 留 `messageId`，`forward` 留 `id`，`file` 留 `name`，其它媒体只留 `duration`/`size`/`width`/`height`/`seconds`。平台原始报文、本机路径、凭据不会进来。
+- `accepted` 是「平台网关收下了」，不是「对方读了」；超时这类无法确认结果的失败是 `unknown`；被策略丢弃、排队中、根本没尝试的步骤不产生回执。
+
+投递规则：
+
+- 订阅 = 清单 `events` 里列出类型 + `events:observe` + `onEvent` 钩子，三者缺一即 `invalid`。
+- 每个插件一条有界队列，按到达顺序串行处理；积压超过 `limits.observeQueue` 时丢**最旧**的一条并记 `observe-dropped` —— 观测者要的是最近的现场，静默丢弃会让插件以为这段时间没人说话。
+- 重载或停用之后，旧实例队列里剩下的事件不再执行（按代际丢弃）。
+- 生产链不等待 `onEvent`；插件慢或抛错只影响它自己。
+
+### 6.2 钩子（四个）
+
+| 钩子 | 触发点 | 能做什么 |
+| --- | --- | --- |
+| `onEvent(event)` | 有订阅的事件到达 | 只读（封套已冻结） |
+| `onInboundFilter({ event, text })` | 消息交给 Agent 之前 | 仅 `inbound:filter`：返回 `{ drop: true }` 丢弃整条；或返回 `{ text }` 改正文（≤4000 字） |
+| `onOutboundTransform({ sessionKey, address, segments, part, origin })` | 所有出站消息降级之前 | 仅 `outbound:transform`：返回段数组或 `{ segments }`；返回 `false` 或 `{ drop: true }` 丢弃这条消息 |
+| `onShutdown()` | 内核关机 | 收尾，2 s 上限 |
+
+- `onInboundFilter` 与 `onOutboundTransform` 按插件 id 字典序链式执行，后一个看到前一个的结果。
+- 单次执行上限 `limits.hookTimeoutMs`；超时记 `timeout`、抛错记 `error`，然后继续主链：入站保留上一步文本，出站保留上一步段。
+- 返回形状不认识就忽略 —— 改造失败不能让消息发不出去。
+- 钩子不能往提示词里加内容：那件事只能通过 `prompt` 段注册节点，节点能被单独关掉、单独限额、随卸载撤销，钩子做不到这三点。
 
 ## 7 `ctx`
 
-- 身份与环境：`ctx.id` / `ctx.version` / `ctx.log` / `ctx.config`（深冻结）/ `ctx.now` / `ctx.random`。
-- 内容面：`ctx.prompt`、`ctx.persona`、`ctx.memory`、`ctx.commands`、`ctx.scheduler`、`ctx.adapters`、`ctx.transport`、`ctx.agentPlatforms`、`ctx.actions`、`ctx.agent`。
-- 插件提示词块进的是宿主同一个注册表（`deps.promptBlocks`）：控制台「注入块」页能看到、唤醒时才会真的渲染。
-- 块归属：插件自有内容注册自己的块，**标签名默认是块 id**（显式写 `tag` 时必须合法且不能占用系统标签）；需要归到某个系统类别时声明 `into`（例如真正的长期记忆补注 `into: 'memory'`）。装配按标签分层：同一容器里多个来源各自包一层，单独一节不会多套壳；块内还可以再嵌套子块，子块同样用标签包住，没声明的标签在装配时判为不合规。**不要为了省事把插件私有数据塞进系统类别**——那会稀释该类别本来的语义，模型读到的是掺了某插件专属数据的通用段落；判断标准是「别的主语也会产出同类内容」，不是「放在这里比较方便」。
-- 出站：`ctx.message.send(key, payload, options)` —— `payload` 只接受字符串、单个段或段数组；准入、段校验、降级、`onOutbound` 在内核里做完才发出去。
-- 网络：`ctx.http.requestJson(url, options)` —— 只允许 http(s)，拒链路本地与云元数据地址，超时 200–10000 ms，响应体上限 256 KiB，`304` 返回 `{ status: 304, etag, json: null }`。
-- 页面接口：`ctx.console.route({ method, path, handler })` —— `path` 以 `/` 开头，挂在 `/plugin-api/<id><path>`；`handler({ query, body, headers })` 返回 `{ json }` / `{ text }` / `{ status }`。
-- 状态：`ctx.state.read(name)` / `ctx.state.write(name, value)`，落 `state/plugins/<id>/<name>.json`。
+- 身份与环境：`ctx.id` / `ctx.version` / `ctx.log` / `ctx.config`（深冻结）/ `ctx.now()` / `ctx.random()` / `ctx.platforms`（当前启用的用户平台 id，冻结数组）。
+- 状态：`ctx.state.read(name)` / `ctx.state.write(name, value)`，落 `state/plugins/<id>/<name>.json`，写入先落临时文件再原子改名。
+- 名录：`ctx.members.list(sessionKey)` —— 只认群会话，返回 `[{ id, displayName, card, role }]`；读不到就是空数组，错误留在桥接日志。
+- 唤醒：`ctx.wake.request({ sessionKey, reason, text })` → `{ ok, coalesced, error? }`。`reason` ≤80 字、`text` ≤500 字；同一会话的同一个 `reason` 30 秒内合并为一次。
+- 内容面：`ctx.prompt`、`ctx.persona`、`ctx.commands`、`ctx.scheduler`、`ctx.adapters`、`ctx.transport`、`ctx.agentPlatforms`、`ctx.actions`、`ctx.agent`。
+- 提示词节点：`ctx.prompt.register(definition)` 注册的是宿主同一个节点注册表里的一项，控制台能看到、唤醒时才会真的渲染。节点字段：`id`、`label`、`parent`、`order`、`when: { profiles, reasons }`、`delivery: { channel, mode, fold }`、`section`、`render`、`prepare`。
+  - `prepare({ sessionKey, reason, trigger, budgetMs, signal })` 在唤醒开始时并发跑，返回值放进 `ctx.prepared[node.id]`；超出 `limits.prepareBudgetMs`、抛错或被取消的节点，这一轮没有数据。
+  - `render(ctx)` 在装配时同步跑，只读 `ctx.prepared` 与装配上下文，返回字符串。
+  - 插件顶层节点不写 `order`（位次由插件区决定）；不能占用保留名；一个节点归谁由内核按来源填写，插件不能自报。
+- 出站：`ctx.message.send(key, payload, options)` —— `payload` 只接受字符串、单个段或段数组；段校验、能力降级、`onOutboundTransform` 在内核里做完才发出去，返回 `messageId` 或 `null`。`options` 只认 `timeoutMs`；回执里的 `origin` 由宿主固定为 `plugin`、分片位置由宿主给 —— 插件不能自报这两项。
+- 网络：`ctx.http.request(url, options)` 永远返回同一个结果对象，插件不必在「拿到了响应」与「抛了异常」之间分两条路走：
+
+  ```
+  { ok, status, headers: { etag, location }, body, json, error: { code, message } | null }
+  ```
+
+  - 只有 2xx 且未发生解析失败时 `ok` 为真；传输层失败时 `status` 是 `0`。
+  - `error.code` 闭集：`blocked_url`（网址非法，或指向链路本地/元数据地址）、`network`（DNS/连接/TLS 失败，或读到一半断开）、`timeout`、`aborted`（调用方取消）、`redirect`（跟随跳转时落到不允许的地址，或超过跳转上限）、`too_large`（响应体超过 `maxBytes`，边读边限）、`invalid_json`（声明了 `json: true` 但正文不是合法 JSON）。
+  - `timeoutMs` 200–30000（默认 5000）；`maxBytes` 1 KiB–2 MiB（默认 256 KiB）。
+  - `redirect` 默认 `'manual'`：不跟跳转，3xx 与 `location` 原样返回；传 `'follow'` 时每次跳转都重新过地址校验，最多 3 跳。
+- 页面接口：`ctx.console.route({ method, path, handler })` —— `method` ∈ `GET`/`POST`/`PATCH`/`DELETE`，`path` 以 `/` 开头且不含 `..` 或 `?`，挂在 `/plugin-api/<id><path>`；`handler({ query, body, headers })` 返回 `{ json }` / `{ text }` / `{ status }`，响应体上限 256 KiB。
 
 ## 8 控制台
 
@@ -137,7 +222,7 @@ builtin-plugins/<id>/          # 或 plugins/<id>/
 - 包内资源：`GET /api/plugins/:id/asset?path=<相对路径>`，只发白名单扩展名。
 - 插件页面：`/console-ext/<id>/<files.console>`，插件接口 `/plugin-api/<id>/*`。
 - 管理：`PATCH /api/plugins/:id/config`、`POST /api/plugins/:id/{enable,disable,reload,test}`、`DELETE /api/plugins/:id`、`GET|POST /api/plugins/:id/update`、`PATCH /api/plugins/settings`；全部要控制台令牌，不在智能体令牌白名单里。
-- 市场：`GET /api/plugins/market`、`GET /api/plugins/market/detail`、`POST /api/plugins/market/{install,refresh}`、`GET|POST /api/plugins/market/indexes`；同样要控制台令牌。安装只有「按索引或地址取 zip」一条通道，不再有上传安装包或指定本地路径的入口。
+- 市场：`GET /api/plugins/market`、`GET /api/plugins/market/detail`、`POST /api/plugins/market/{install,refresh}`、`GET|POST /api/plugins/market/indexes`；同样要控制台令牌。安装只有「按索引或地址取 zip」一条通道。
 
 插件声明了 `ui.menus` 时，控制台会把它注册成**一个独立页面**：地址是 `#<插件 id>`，侧栏在对应分组多一个入口，面包屑取菜单的 `group`。侧栏只有一份数据源 `public/console/js/nav.js` 的 `BUILTIN_NAV`：系统项与插件项用同一个 `renderNav` 渲染、同一个 `navItemHtml` 结构、同一个 `order` 轴（系统项 10/20/…，插件项取 `ui.menus[].order`，缺省排在同组系统项之后），所以图标字号、选中态颜色、aria 属性不会两套。运行时注册在 `public/console/js/router.js` 的 `registerConsolePage(id, meta, hydrate)`：section 由路由器建进 `#mainContent`（单栏页面模型，见 `docs/spec/CONSOLE.md` §3.2），内容由 `app.js` 的 hydrate 塞入 iframe。插件被禁用、卸载或撤掉 `files.console` 时，页面与入口一起注销；当前正停在这个页面上会退回插件清单。
 
@@ -147,7 +232,7 @@ builtin-plugins/<id>/          # 或 plugins/<id>/
 
 弹窗按系统约定挂载：遮罩节点写在插件页 HTML 里，但 `openModal()` 打开时把它搬到**控制台文档的 `body`**（同源 iframe，`modal.js` 里做），关闭时搬回原文档。这样遮罩与内置页一样铺满整个窗口，而不是只盖住 iframe；样式由控制台已加载的 `modal.css` / `form.css` 提供，插件不需要自己写一套。Esc 键在父文档与 iframe 文档两边都监听。
 
-插件页面是独立文档，**是否使用系统布局由插件自己决定**：页面按自己的需要 link 控制台的 css、import 控制台的组件，自建 class 与就近 `style`（不得重定义 `--` 变量或复制既有组件的样式）。控制台只保证宿主 iframe 撑满内容区、不叠加卡片或内边距；页面文档的 `body` 带 `console-embed` 类，它只做外壳复位——块流、零内外边距、无 gap，并清掉控制台的侧栏/顶栏网格——**不提供任何页面布局、不要求任何类名**。想沿用系统页面模型的插件，自己给根加 `.page`、页内堆叠区加 `.stack-page`（见 `docs/spec/CONSOLE.md` §3.2）；不想用就完全自己写，系统不检查插件页 DOM。旧的 `.page-stack` / `.span-all` 已随单栏页面模型移除，不再提供。
+插件页面是独立文档，**是否使用系统布局由插件自己决定**：页面按自己的需要 link 控制台的 css、import 控制台的组件，自建 class 与就近 `style`（不得重定义 `--` 变量或复制既有组件的样式）。控制台只保证宿主 iframe 撑满内容区、不叠加卡片或内边距；页面文档的 `body` 带 `console-embed` 类，它只做外壳复位——块流、零内外边距、无 gap，并清掉控制台的侧栏/顶栏网格——**不提供任何页面布局、不要求任何类名**。想沿用系统页面模型的插件，自己给根加 `.page`、页内堆叠区加 `.stack-page`（见 `docs/spec/CONSOLE.md` §3.2）；不想用就完全自己写，系统不检查插件页 DOM。
 
 ## 9 通用能力：Agent 工具与 Agent 调用
 
@@ -157,7 +242,7 @@ builtin-plugins/<id>/          # 或 plugins/<id>/
 
 | API | 说明 |
 | --- | --- |
-| `ask(text, { label, timeoutMs })` | 一次性问答，返回 `{ text }`；文本 ≤12000 字，超时默认 120000 ms |
+| `ask(text, { label, timeoutMs, preset })` | 一次性问答，返回 `{ text }`；文本 ≤12000 字，超时 1000–300000 ms（默认 120000） |
 | `session({ label, preset })` | 多轮会话，返回 `{ sessionId, preset, workspace, prompt(text), close() }`；`sessionId` 只读（诊断用） |
 | `info(key)` | 只查该会话当前绑定的信息，不建会话 |
 
@@ -174,12 +259,18 @@ builtin-plugins/<id>/          # 或 plugins/<id>/
 
 ## 11 审计
 
-`state/plugins/audit.jsonl`，事件闭集：`activate`、`error`、`timeout`、`deactivate`、`enable`、`disable`、`enable-failed`、`reload`、`reload-failed`、`install`、`uninstall`、`inbound-denied`、`outbound-denied`、`console-denied`、`action-denied`、`agent-ask`。5 MB 轮转、保留 3 份。
+`state/plugins/audit.jsonl`，事件闭集：
+
+- 生命周期与配置：`activate`、`deactivate`、`disable`、`enable`、`enable-failed`、`reload`、`reload-failed`、`config`。
+- 安装与卸载：`install`、`install-failed`、`uninstall`、`uninstall-failed`。
+- 运行期：`error`、`timeout`、`inbound-denied`、`outbound-denied`、`observe-dropped`、`prepare-error`、`prepare-timeout`、`action-denied`、`transport-denied`、`agent-provider-denied`、`agent-ask`。
+
+5 MB 轮转、保留 3 份。
 
 ## 12 验收与回归
 
-`npm run test:plugin` 覆盖：清单与提示词声明（`test-manifest-prompt`）、内核装配与钩子（`test-plugin-kernel`）、市场索引解析与按地址安装（`test-plugin-market`）、配置表单（`test-plugin-config-schema`）、出站接管（`test-transport-plugin`）、Agent provider（`test-agent-provider`）、两个内置插件。索引生成器另有 `scripts/test-market-index.mjs`。全量回归见 `npm run test:audit`。
+`npm run test:plugin` 覆盖：清单与提示词声明（`test-manifest-prompt`）、内核装配与钩子（`test-plugin-kernel`）、事件契约（`test-plugin-event-contract`）、契约 IO（`test-plugin-contract-io`）、市场索引解析与按地址安装（`test-plugin-market`）、配置表单（`test-plugin-config-schema`）、出站接管（`test-transport-plugin`）、Agent provider（`test-agent-provider`）、三个内置插件（`test-builtin-plugins`）与人物插件（`test-people-plugin`）。索引生成器另有 `scripts/test-market-index.mjs`。全量回归见 `npm run test:audit`。
 
 ## 13 明确不做
 
-插件级权限之外的沙箱、插件安装 npm 依赖、多 provider 竞争、任意事件总线、插件自建导航分组或注入任意 HTML。
+插件级权限之外的沙箱、插件安装 npm 依赖、多 provider 竞争、订阅闭集之外的事件、插件自建导航分组或注入任意 HTML。

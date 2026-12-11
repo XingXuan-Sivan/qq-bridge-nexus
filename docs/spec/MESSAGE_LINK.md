@@ -493,6 +493,8 @@ stats(): {chains: number, queued: number, failed: number}
 
 ## 附录 A：现状坐标索引（改造插入点）
 
+> 定位以每行引用的符号/代码片段为准（搜那一段就能找到当前位置）；行号只是写这份索引时的提示，`src/**` 一改就会漂。
+
 ### A.1 入站
 
 | 位置 | 现在做什么 | 目标 |
@@ -564,7 +566,7 @@ stats(): {chains: number, queued: number, failed: number}
 |---|---|---|
 | 重复 messageId | `src/bridge.js:16919-16920` | `seenMsgIds` |
 | 空正文且非引用自己 | `:17001` | — |
-| 插件过滤 `{drop}` | `:17014-17038` | `plugins.filterInbound` |
+| 插件过滤 `{drop}` | `src/bridge.js:16741` | `plugins.dispatchInboundFilter` |
 | 定时静默不唤醒 | `:17074-17092` | `silenceMissedDirect` |
 | 手动静默 | `:17095-17107`、`:16281-16288`、`:15944-15950`、`:15957-15964` | `manualSilenceMissedDirect` |
 | 全局暂停 | `:17172-17175` | `socialV2.paused` |

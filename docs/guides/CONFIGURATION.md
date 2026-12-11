@@ -139,23 +139,21 @@ owner 与管理员名单（`owner` / `admins`）的字段与命令可用范围�
 
 压缩只把较早的历史换成摘要，桥接自己的记忆（群规则、话题、印象）不受影响；压缩后下一次唤醒会重新完整给表情块和角色卡。
 
-## 提示词投递与体量观测（`promptDelivery` / `behaviorPrompt` / `limits.promptBlocks`）
+## 提示词结构（`prompt`）
 
 平台话术与行为约束不再每轮全量重发：同会话第一次给全文，之后只给一行引用。
 口径与验收指标见 [PROMPT_BUDGET.md](../spec/PROMPT_BUDGET.md)，控制台入口是「注入块」页。
 
 | 字段 | 默认 | 说明 |
 | --- | --- | --- |
-| `promptDelivery.platform` | `"auto"` | `auto` = 每会话只发一次全文，之后给引用；`full` = 每轮全量（不再复用） |
-| `promptDelivery.refreshWakes` | `30` | 同一会话满这么多次唤醒后强制重新给一次全文（防止早先那次被对端压缩掉） |
-| `promptDelivery.refreshHours` | `12` | 同上，按小时计；两个条件任一满足就重发 |
-| `behaviorPrompt.injection` | `"auto"` | 行为提示词的注入方式：`auto` / `full` / `off`（`off` 后完全不出现在提示词里） |
-| `limits.promptBlocks.total` | `20000` | 唤醒提示词总量的**告警阈值**（字），不是硬预算：超过只写一条告警日志（同会话每小时最多一条），不裁任何块；`0` = 不告警 |
-| `limits.promptBlocks.perBlockDefault` | `0` | 没有单独配上限的内置块的默认字符上限；`0` = 不兜底。单块超出按字符截断；只有总量栅栏（`maxPromptAppendChars`）才会整块跳过 |
+| `prompt.totalWarn` | `20000` | 装配后提示词总量的**告警阈值**（1000–100000 字）：超过只写日志与台账，不裁任何节点 |
+| `prompt.autoFold` | `true` | 自动折叠总开关；关掉后每轮都给全文 |
+| `prompt.refreshWakes` | `30` | 同一会话满这么多次唤醒后强制重新给一次全文（1–10000） |
+| `prompt.personaInjectChars` | `8000` | 人格卡注入总量上限（1000–20000）；人格卡由树外 provider 提供，不是节点属性 |
+| `prompt.nodes.<id>.enabled` | `true` | 唯一的节点配置，只接受 `enabled`；节点 id 与结构见 [PROMPT_STRUCTURE.md](../spec/PROMPT_STRUCTURE.md) |
 
-- 单块上限也可以按块 id 写在 `promptBlocks.<id>.maxChars`（`null` = 不限）。插件块默认不限，由实现自己决定各段预算。
-- `limits.maxPromptAppendChars` 只管插件追加段的总量栅栏（整块跳过），与唤醒提示词无关。
-- 两个状态文件：`state/prompt-block-state.json`（会话 + 内容指纹，只存指纹不存正文）、`state/prompt-budget.jsonl`（一行一唤醒的字符数与投递方式，4MB 轮转）。删掉前者等于让所有会话重新收一次全文。
+- 两个状态文件：`state/prompt-structure.json`（会话 + 节点指纹与唤醒计数，只存指纹不存正文）、`state/prompt-budget.jsonl`（一行一唤醒的字符数与投递方式，4MB 轮转）。删掉前者等于让所有会话重新收一次全文。
+- 插件不能改这些值：它们只管内置节点的开关与体量观测，插件自己的内容走各自注册的节点。
 
 ## 定时任务与定时静默
 

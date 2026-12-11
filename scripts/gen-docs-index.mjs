@@ -150,6 +150,7 @@ function render() {
     ['把桥接跑到能收发消息', 'guides/DSH_SETUP.md'],
     ['部署到自己的机器 / 升级到新版本', 'guides/DSH_DEPLOYMENT.md'],
     ['加一个新的聊天平台', 'guides/ADD_USER_PLATFORM.md'],
+    ['写第一个插件 / 给插件加能力', 'guides/PLUGIN_AUTHORING.md'],
     ['理解动作、工具与提示词的关系', 'spec/ACTION_MODEL.md'],
     ['改会话标识、准入或发言许可', 'spec/SESSION_ADMISSION.md'],
     ['调调度、唤醒、节奏', 'spec/SCHEDULING_SPEC.md'],

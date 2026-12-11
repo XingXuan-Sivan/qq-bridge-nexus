@@ -286,7 +286,7 @@ test('④ QQ 命令 /role 只改当前会话', async () => {
       post_type: 'message', message_type: 'group', group_id: 456, user_id: user, self_id: SELF, message_id: mid += 1, time: Math.floor(Date.now() / 1000),
       message: [{ type: 'text', data: { text: t } }], raw_message: t, sender: { user_id: user, card: '某人', nickname: '某人' },
     }, h.cfg);
-    const lastReply = () => String(h.calls.sent.filter((x) => x.kind === 'group').at(-1)?.text ?? '');
+    const lastReply = () => String(h.calls.outbound.filter((x) => x.kind === 'group').at(-1)?.text ?? '');
 
     await say(123, '/role 乙鱼');
     await settle();

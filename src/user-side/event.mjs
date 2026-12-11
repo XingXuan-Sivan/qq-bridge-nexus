@@ -307,13 +307,19 @@ export function validateUnifiedEvent(raw, origin = {}) {
 
   if (errors.length) return { ok: false, errors, event: null };
 
+  // 平台给了发生时间就用它，否则取内核时钟。下游要区分这两种来源：
+  // 「平台说这条发生在 X」和「我们在 X 才看到它」对补收、去重、排序是不同的意思。
+  const platformTime = Number(raw.time);
+  const hasPlatformTime = Number.isFinite(platformTime) && platformTime > 0;
+
   return {
     ok: true,
     errors: [],
     event: {
       v: 1,
       id: text(raw.id, 64) || nextEventId(),
-      time: Number.isFinite(Number(raw.time)) && Number(raw.time) > 0 ? Number(raw.time) : Date.now(),
+      time: hasPlatformTime ? platformTime : Date.now(),
+      timeSource: hasPlatformTime ? 'platform' : 'host',
       // 来源一律取内核的判定：插件写的 platform/account 到这里已被丢弃。
       platform,
       account,

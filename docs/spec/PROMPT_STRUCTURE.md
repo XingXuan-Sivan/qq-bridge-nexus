@@ -22,6 +22,7 @@
 | `section` | 否 | `null` 自动：顶层恒节、有子节点恒节、叶子默认内联；`true/false` 显式。 |
 | `source` | 是 | 来源；由注册时 owner 推导，不接受伪造。 |
 | `label` | 是 | 控制台显示名。 |
+| `prepare` | 否 | `({ sessionKey, reason, trigger, budgetMs, signal }) => any`；唤醒开始时与其他节点并发跑，共用一个总预算；结果进 `ctx.prepared[id]`，超预算或抛错按本轮无数据。 |
 | `render` | 否 | `(ctx) => string \| {text, attrs?}`；`preset`/`pull` 可省略。 |
 | `deliver` | 否 | `custom` 时返回 `'full' \| 'ref' \| 'omit'`；非 `custom` 出现即报错。 |
 | `afterDeliver` | 否 | `custom` 投递成功后提交状态；非 `custom` 出现即报错。 |
@@ -29,7 +30,7 @@
 | `delivery` | 否 | `{ channel?: 'auto'\|'system'\|'tool'\|'inject', mode?: 'full'\|'pull', fold?: 'auto'\|'full'\|'custom' }`。 |
 | `required` | 否 | 契约保留节点；注册时校验。 |
 
-不存在的字段：`tag` 声明、`priority`、`timing`、`maxChars`、`into`、`decorate`、`override`、`enabledDefault`、`settings`。出现即注册失败。
+节点注册只认上表字段；表外的键出现即注册失败。
 
 ## 3. 树、位次与所有权
 
@@ -42,7 +43,7 @@ notice → identity → persona → safety → mechanics → style → situation
 
 - 顶层顺序由锚点序列决定；`order` 只在同一父节点内生效。插件不分配顶层数字，统一进 `snapshot` 与 `resources` 之间的插件区，按 `pluginId` 排序；`after` 只能指向锚点或另一插件，未解析回落插件区并告警。
 - 节点必有归属：核心顶层节点即锚点；平台拥有自己的 `mechanics`/`style`；人格为 `preset`；插件顶层进插件区，或挂核心锚点 append（不能挂平台锚点/人格/其他插件）。
-- 跨来源只能「并列」或「挂到锚点」，没有 `into` 的插入语义。
+- 跨来源只能「并列」或「挂到锚点」，没有插进其他来源子树的语义。
 - `tag` 由路径决定：顶层节点 = `id`；子节点取祖先中 `section:true` 的最后一个；同层同名同 owner 才合并。节点 `id` 投影内唯一，跨来源重复直接报错。
 - 约束：深度 ≤ 3；`parent` 必须存在且同 owner（合法挂载除外）；成环/超深/重复 `id`/重复顶层 `tag` 由建树报错。
 - `required` 集合：`identity`、`safety`、`actions`；缺失在装配报告里记 `contract.missing`，不静默。
@@ -103,13 +104,14 @@ notice → identity → persona → safety → mechanics → style → situation
 
 平台资产由 `platform.yml` 的 `prompt.assets` 声明，不在 `config` 重复；`mechanics`/`style` 作为平台顶层节点，只写 `enabled`。
 
-## 8. 插件 API 3
+## 8. 插件 API 4
 
-- `plugin.json` `apiVersion: 3`；`prompt.blocks` 只允许 `{ id, label, when }`，`tag/into/priority/timing/maxChars` 出现即拒绝加载该插件。
-- `ctx.prompt.register(definition)` 取代 `registerBlock`；声明/注册集合必须完全一致；少注册/多注册都报错。
+- `plugin.json` `apiVersion: 4`；`prompt.blocks` 只允许 `{ id, label, when }`。
+- `ctx.prompt.register(definition)` 注册节点；清单声明与运行时注册按 id 完全一致，少注册/多注册都报错。
+- 节点可取数也可以只渲染：声明了 `prepare` 的节点，`render` 只读 `ctx.prepared[id]`（同步纯函数），取数在唤醒开始时由宿主并发跑完，总预算为 `plugins.limits.prepareBudgetMs`。
 - `owner` 由宿主机按插件 id 填 `plugin:<id>`；插件不能伪造 `source`。
 - 冲突（重复 `id`、顶层 `tag`、非法 `parent`）只让该插件整棵子树不加载，核心与其他插件不受影响；核心冲突启动失败。
-- `decorates` / `overrides` 删除；需要调整别人的内容，只能在自己的子树里注册，或挂锚点 append。
+- 需要调整别人的内容，只能在自己的子树里注册，或挂锚点 append。
 
 ## 9. 控制面
 
@@ -130,4 +132,3 @@ GET   /api/prompt/preview?key=…&profile=… → { text, report, chars }
 - 标签：顶层 10 个框架节点出标签，插件顶层各一节；标签数不预设为 53。
 - 没有节点级上限、没有 `fit`/总量裁剪、没有因排序丢节点。
 - 人格 provider（`ctx.persona`）与提示词结构解耦：`persona.enabled` 只控注入开关，`personaInjectChars` 只控长度。
-- 旧配置键（`promptBlocks`/`limits.promptBlocks`/`promptDelivery`/`behaviorPrompt`/`prompt.nodes.*.maxChars`）启动报错，不做双读。

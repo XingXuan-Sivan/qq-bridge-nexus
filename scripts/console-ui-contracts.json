@@ -176,6 +176,7 @@
         "trigger.events.anyMessage": false,
         "trigger.events.backlog": true,
         "trigger.events.silenceEnded": true,
+        "trigger.events.member": true,
         "trigger.events.probability": 0,
         "trigger.events.speakerIds": [],
         "trigger.events.keywords": [
@@ -213,6 +214,7 @@
         "trigger.events.anyMessage": false,
         "trigger.events.backlog": true,
         "trigger.events.silenceEnded": true,
+        "trigger.events.member": true,
         "trigger.events.probability": 0,
         "trigger.events.speakerIds": [],
         "trigger.events.keywords": [

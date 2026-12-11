@@ -63,14 +63,15 @@ test('内置插件：memory 与 slang 都从 builtin-plugins 载入并注册能�
   ]);
   const slang = kernel.detail('slang');
   assert.deepEqual(slang.blocks, ['slang']);
-  assert.ok(slang.hooks.includes('onInbound'), 'slang 需要 onInbound 才能收集消息');
+  assert.ok(slang.hooks.includes('onEvent'), 'slang 需要 onEvent 才能收集消息');
+  assert.deepEqual([...slang.manifest.events], ['message.received']);
   assert.deepEqual(slang.manifest.actions.ops.map((op) => op.op), ['slang_query', 'slang_submit']);
   await kernel.shutdown();
 });
 
 test('记忆插件：写入一条话题后能渲染进提示词，状态接口可读', async () => {
   const { kernel, promptNodes } = await boot();
-  const key = 'qq:group:1047096216';
+  const key = 'qq:group:1000000007';
   const added = await kernel.handleConsoleRoute('memory', 'POST', '/entries', {
     body: { key, category: 'topic', content: '周四上线新的插件市场' },
   });

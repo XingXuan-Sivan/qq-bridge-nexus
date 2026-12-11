@@ -4,8 +4,9 @@
 
 ## 状态
 
-- P1 骨架：插件可加载、可启停；状态、提示词节点、`/people` `/whois` `/note add` `/person level`、`get_member` 工具已就位。
-- 旧 `state/social/people.json` 的迁移和核心人物接线的删除在 P2；P1 启用后是空库，不会与核心人物库同时写。
+- 插件提供人物状态、提示词节点、`/people` `/whois` `/note add` `/person level`、`get_member` 工具与控制台页；事件只用来记账，不参与措辞。
+- 默认 _关闭_；打开后仅在 `ctx.platforms` 包含 `qq` 时激活，没有启用的 QQ 用户实例就不加载。
+- 首次启用时从核心人物库一次性迁移，之后只读写自己的状态；不会与核心人物库同时写。
 - 配置页由 `configSchema` 自动渲染；启用开关是 `config.enabled`（默认 `false`），不是系统插件总开关。
 
 ## 启用
@@ -25,4 +26,4 @@
 
 ## 数据
 
-`state/plugins/people/people.json`，结构沿用核心人物库的 `version / people / conversations`；`settings.json` 在 P2 迁移后启用。
+`state/plugins/people/people.json`（`ctx.state` 名 `people`），结构 `version / people / conversations / noteSeq`；首次启用时从核心人物库一次性迁移。

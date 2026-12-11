@@ -57,7 +57,8 @@ node scripts/test-audit.mjs --list                # 看清单
 | `scripts/test-prompt-blocks.mjs` | 不常变的大块只在变化时注入：第一次完整、没变一行、内容 / 会话变化与满 N 次 / M 小时 / forget 后重新完整、持久化不存内容；端到端群规则每次都在、引导唤醒总完整；两轮唤醒的 `mode` 与 `chars` 进体量台账、读口统计与台账一致 |
 | `scripts/test-prompt-budget.mjs` | 体量台账 `state/prompt-budget.jsonl`：窗口内统计（样本数 / 均值 / 峰值 / 超阈值 / 全文率）、窗口外与阈值为 0、坏行忽略、跨文件轮转保留上一份、空文件回落 |
 | `scripts/test-platform-prompt.mjs` | 平台档案两段（常驻 / 按需）、出厂副本与生效文件一致、硬规则常驻；语感块的注入块（`core-style`）在 `test-console-ui` 的块表断言里钉住 |
-| `scripts/test-prompt-registry.mjs` | 注入块注册表：id / priority / slot / profiles / timing 校验、按块覆盖与 `perBlockDefault` 兜底、唤醒路径不做总量裁剪、插件追加段按 `maxPromptAppendChars` 整块跳过 |
+| `scripts/test-prompt-tree.mjs` | 提示词树的建树规则：顶层锚点序与插件区位置、前缀自动成组、`when` 过滤、插件只能 append 到锚点、插件顶层不得声明 `order`、重复 `id` / 跨来源 `parent` 报错、深度上限与顶层 `tag` 唯一 |
+| `scripts/test-prompt-api.mjs` | 控制面 DTO 与补丁校验：节点 / 父级 / 统计 / 生效状态、`required` 与插件内部不可启停、未知或越界补丁整批拒绕 |
 | `scripts/test-prompt-golden.mjs` | 唤醒提示词逐字节金标：同一份夹具与原因，注入块搬迁前后文本必须完全一致 |
 | `scripts/test-core-prompt-blocks.mjs` | 内置段落块化端到端：关掉 `core-snapshot` 后唤醒提示词里不再出现本轮快照、`maxChars` 收紧不乱码也不截半句 |
 | `scripts/test-prompt-compose.mjs` | 平台提示词渲染：占位符替换与变量白名单，产物与 `render.yml` 源文件逐字一致 |

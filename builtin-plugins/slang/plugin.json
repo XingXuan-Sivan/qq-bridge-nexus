@@ -2,7 +2,7 @@
   "id": "slang",
   "name": "黑话词库",
   "version": "0.1.0",
-  "apiVersion": 3,
+  "apiVersion": 4,
   "description": "收集群聊黑话、按需向 AI 注入词库，并提供提交与检索工具。",
   "tags": [
     "slang",
@@ -16,13 +16,17 @@
   },
   "permissions": [
     "state:store",
+    "events:observe",
     "prompt:provide",
     "action:register",
     "console:page",
     "agent:ask"
   ],
   "hooks": [
-    "onInbound"
+    "onEvent"
+  ],
+  "events": [
+    "message.received"
   ],
   "configSchema": {
     "type": "object",

@@ -93,8 +93,7 @@
     "watch": true,
     "limits": {
       "hookTimeoutMs": 2000,
-      "maxPlugins": 32,
-      "maxPromptAppendChars": 4000
+      "maxPlugins": 32
     },
     "audit": {
       "enabled": true,
@@ -104,9 +103,6 @@
     "install": {
       "enabled": true,
       "maxBytes": 5242880
-    },
-    "filters": {
-      "inbound": false
     },
     "persona": {
       "providers": [],

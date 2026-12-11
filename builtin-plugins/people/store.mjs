@@ -172,6 +172,10 @@ export function createPeopleStore(ctx) {
       const id = String(event.member?.id ?? '').trim();
       const sessionKey = String(event.sessionKey ?? '').trim();
       if (!id || !sessionKey) return null;
+      // 分类必须在建档之前算：ensure 之后就看不出「以前没见过」了。
+      const existed = Boolean(data.people[id]);
+      const elsewhere = existed && Object.entries(data.people[id].conversations ?? {})
+        .some(([key, item]) => key !== sessionKey && item?.status === 'member');
       const person = ensure(id);
       if (!person) return null;
       const at = Number.isFinite(Number(event.at)) ? Number(event.at) : Date.now();
@@ -180,6 +184,14 @@ export function createPeopleStore(ctx) {
       if (Number.isFinite(at)) person.lastSeenAt = at;
       person.conversations = person.conversations ?? {};
       const before = person.conversations[sessionKey] ?? null;
+      // 入群分类：没见过 / 退过又回来 / 在别的会话里已经是成员。
+      const category = !existed
+        ? 'stranger'
+        : before?.status === 'left'
+          ? 'returning'
+          : elsewhere
+            ? 'knownElsewhere'
+            : 'known';
       const conversation = before ?? { status: 'member', card: '', cardHistory: [], joinedAt: at };
       conversation.lastSeenAt = at;
       if (card && card !== conversation.card) {
@@ -198,7 +210,7 @@ export function createPeopleStore(ctx) {
       person.conversations[sessionKey] = conversation;
       dirty = true;
       save();
-      return { person, conversation, isNew: !before || before.status !== 'member' };
+      return { person, conversation, isNew: !before || before.status !== 'member', category };
     },
     addNote(id, text, {
       visibility = 'public', scope = 'global', source = 'witnessed', certainty = 'impression',
@@ -270,13 +282,13 @@ export function createPeopleStore(ctx) {
       }
       return out;
     },
-    // 供事件钩子调用；P1 只记录最近出现，不做对账/唤醒。
+    // 供事件观察调用：发送者用的是事件封套里的 author（id + name）。
     observeMessage({ sender, sessionKey } = {}) {
       const id = sender?.id;
       const person = ensure(id);
       if (!person) return;
       person.lastSeenAt = Date.now();
-      if (sender?.displayName) person.displayName = cleanDisplayName(sender.displayName);
+      if (sender?.name) person.displayName = cleanDisplayName(sender.name);
       const conversation = String(sessionKey ?? '');
       if (conversation) {
         person.conversations = person.conversations ?? {};

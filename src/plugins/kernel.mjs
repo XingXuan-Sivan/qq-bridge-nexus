@@ -8,16 +8,17 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { validateManifest, resolvePackageFile, KNOWN_HOOKS, PLUGIN_ID_RE, PROMPT_BLOCK_MAX_CHARS_LIMIT } from './manifest.mjs';
+import { validateManifest, resolvePackageFile, KNOWN_HOOKS, PLUGIN_ID_RE } from './manifest.mjs';
 import { applyPluginConfig } from './config-schema.mjs';
 import { normalizeConfig, LIMIT_SPECS } from './config.mjs';
 import { createAuditLog } from './audit.mjs';
 import { createPersonaRegistry } from './persona.mjs';
 import { createPromptRegistry } from '../runtime/prompt-nodes.mjs';
+import { preparePrompt as runPreparePrompt } from '../runtime/prompt-prepare.mjs';
 import { createHostApi } from './host-api.mjs';
 import { registerPluginGroup, unregisterPlugin as unregisterPluginActions } from '../actions/registry.mjs';
 import { stageFromDirectory, stageFromZip, discardStaging, moveDirToTrash } from './install.mjs';
-// 段形状校验用中立段模块：插件 onOutbound 返回的段必须过同一道校验，
+// 段形状校验用中立段模块：插件 onOutboundTransform 返回的段必须过同一道校验，
 // 否则插件可以用「改造出站」的名义把发不出去的段塞给适配器。
 import { normalizeSegments } from '../user-side/segments.mjs';
 
@@ -248,6 +249,10 @@ export async function createPluginKernel({ rootDir, builtinRoot = null, stateDir
       status: 'invalid',
       error: null,
       manifest: null,
+      // 每次 commit 递增：已排队的事件靠它判定「这一条还属于当前实例吗」。
+      generation: previous?.generation ?? 0,
+      eventQueue: [],
+      eventRunning: false,
       hooks: [],
       commands: [],
       dispose: null,
@@ -256,11 +261,12 @@ export async function createPluginKernel({ rootDir, builtinRoot = null, stateDir
       consoleRoutes: [],
       icon: null,
       actions: [],
-      config: config.plugins[id]?.config ?? {},
+      config: isPlainObject(config.plugins[id]?.config) ? config.plugins[id].config : {},
       updatedAt: null,
       stats: {
         hookCalls: 0,
         hookErrors: 0,
+        observeDropped: 0,
         lastHookAt: null,
         lastErrorAt: null,
         reloads: 0,
@@ -268,6 +274,20 @@ export async function createPluginKernel({ rootDir, builtinRoot = null, stateDir
       },
     };
     return entry;
+  }
+
+  /**
+   * 插件配置的唯一出口：填默认值 + 按 schema 校验 + 冻结。
+   *
+   * `activate` 拿到的配、`transport.create` 拿到的配、控制台看到的配，必须是同一个值 ——
+   * 否则「清单里写的默认值」只在某人手动保存过一次之后才存在。
+   */
+  function appliedConfigOf(manifest, raw) {
+    const source = isPlainObject(raw) ? raw : {};
+    const applied = applyPluginConfig(manifest?.configSchema ?? null, source);
+    if (applied.ok) return applied.value;
+    logLine(`⚠️ [plugins] ${manifest?.id ?? '?'} 的配置不合法（${applied.errors.join('；')}），按原值使用`);
+    return source;
   }
 
   function indexEntry(entry) {
@@ -587,7 +607,7 @@ export async function createPluginKernel({ rootDir, builtinRoot = null, stateDir
       id: dirName,
       version: manifest.version,
       permissions: manifest.permissions,
-      config: config.plugins[dirName]?.config ?? {},
+      config: appliedConfigOf(manifest, config.plugins[dirName]?.config),
       stateDir,
       log: logLine,
       deps: {
@@ -634,7 +654,6 @@ export async function createPluginKernel({ rootDir, builtinRoot = null, stateDir
           return true;
         },
         listAgentPlatforms: () => deps.agentRegistry?.list?.() ?? [],
-        sendToQQ: deps.sendToQQ,
         sendMessage: deps.sendMessage,
         hasSession: deps.hasSession,
         listMembers: deps.listMembers,
@@ -724,11 +743,13 @@ export async function createPluginKernel({ rootDir, builtinRoot = null, stateDir
     entry.builtin = desc.builtin === true;
     entry.status = desc.status;
     entry.error = null;
+    entry.generation += 1;
+    entry.manifest = desc.manifest;
+    entry.events = [...(desc.manifest?.events ?? [])];
+    entry.config = appliedConfigOf(entry.manifest, config.plugins[entry.id]?.config);
     entry.hooks = [];
     entry.commands = [];
     entry.blocks = [];
-    entry.decorations = [];
-    entry.overrides = [];
     entry.memories = [];
     entry.taskTypes = [];
     entry.adapters = [];
@@ -797,7 +818,7 @@ export async function createPluginKernel({ rootDir, builtinRoot = null, stateDir
         // 配置（控制台可改），而 activate 阶段拿到的还是启动时的快照。
         let instance = null;
         try {
-          instance = typeof definition?.create === 'function' ? definition.create(config.plugins[pluginId]?.config ?? {}) : null;
+          instance = typeof definition?.create === 'function' ? definition.create(appliedConfigOf(desc.manifest, config.plugins[pluginId]?.config)) : null;
         } catch (error) {
           logLine(`⚠️ [plugins] ${pluginId} 创建平台 ${definition?.id ?? '?'} 失败：${error?.message ?? error}`);
           continue;
@@ -874,10 +895,9 @@ export async function createPluginKernel({ rootDir, builtinRoot = null, stateDir
       status: entry.status,
       error: entry.error,
       hooks: [...entry.hooks],
+      events: [...(entry.events ?? [])],
       commands: [...entry.commands],
       blocks: [...(entry.blocks ?? [])],
-      decorations: [...(entry.decorations ?? [])],
-      overrides: [...(entry.overrides ?? [])],
       taskTypes: [...(entry.taskTypes ?? [])],
       actions: [...(entry.actions ?? [])],
       transports: [...(entry.transports ?? [])],
@@ -1015,11 +1035,20 @@ export async function createPluginKernel({ rootDir, builtinRoot = null, stateDir
     }
   }
 
+  /**
+   * 链式钩子的快照，按插件 id 字典序。
+   *
+   * 顺序是可观察语义：后一个看到前一个的结果。按 id 排就不受加载顺序与重载时机影响 ——
+   * 重新注册会把条目追加到索引末尾，若照着索引遍历，改一个文件就能让插件换个位置。
+   * 同时快照一份，管理动作在分发过程中改索引也不会漏调或重调。
+   */
+  function hookSnapshot(hookName) {
+    return [...(hookIndex.get(hookName) ?? [])].sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+  }
+
   async function callHook(hookName, payload) {
-    // 快照：管理动作可能在分发过程中改 hookIndex，直接遍历会漏掉或重复调用。
-    const list = [...(hookIndex.get(hookName) ?? [])];
     const results = [];
-    for (const { id, handler } of list) {
+    for (const { id, handler } of hookSnapshot(hookName)) {
       const result = await invokeHook(hookName, id, handler, payload);
       if (result.ok && result.value !== undefined) results.push({ id, value: result.value });
     }
@@ -1027,105 +1056,102 @@ export async function createPluginKernel({ rootDir, builtinRoot = null, stateDir
   }
 
   /**
-   * 唤醒前的记忆加工：`onBeforeWake` 只处理注入什么，不处理放在哪。
-   * 链式执行，后一个插件拿到前一个改过的文本；抛错/超时保留上一步的结果。
-   * 返回 `{ text, changedBy }`，`text` 为空表示这段不注入了。
+   * 事件投递：把一个已成形的封套交给订阅了该类型的插件。
+   *
+   * 每个插件一条有界队列，按到达顺序串行处理：插件自己的两次调用不会交叉，也不会
+   * 因为某一次慢而让后续事件乱序。队列满时丢**最旧**的一条并记账 —— 观测者要的是
+   * 最近的现场，静默丢弃会让插件以为「这段时间没人说话」。
+   *
+   * 返回的 Promise 只用于测试与关停，生产方不等待它。
    */
-  async function beforeWake(payload) {
-    const list = [...(hookIndex.get('onBeforeWake') ?? [])];
-    let text = typeof payload?.text === 'string' ? payload.text : '';
-    let changedBy = null;
-    for (const { id, handler } of list) {
-      const result = await invokeHook('onBeforeWake', id, handler, { ...payload, text });
-      if (!result.ok || result.value === undefined || result.value === null) continue;
-      const value = result.value;
-      if (typeof value === 'string') {
-        if (value !== text) { text = value; changedBy = id; }
-        continue;
-      }
-      if (typeof value === 'object' && typeof value.text === 'string' && value.text !== text) {
-        text = value.text;
-        changedBy = id;
-      }
-    }
-    return { text: String(text ?? '').slice(0, PROMPT_BLOCK_MAX_CHARS_LIMIT), changedBy };
-  }
-
-  /**
-   * 出站装饰：按注册顺序链式执行，后一个插件拿到前一个改过的文本。
-   * 任何一步抛错/超时都保留上一步的结果（最差是原文）——装饰失败绝不能让消息发不出去。
-   * 返回值 { text, dropped, changedBy }；`dropped` 表示这一段不发了。
-   */
-  async function decorateReply(payload) {
-    const list = [...(hookIndex.get('onReplyDecorate') ?? [])];
-    let text = String(payload?.text ?? '');
-    let dropped = false;
-    let changedBy = null;
-    for (const { id, handler } of list) {
-      const result = await invokeHook('onReplyDecorate', id, handler, { ...payload, text });
-      if (!result.ok || result.value === undefined || result.value === null) continue;
-      const value = result.value;
-      if (typeof value === 'string') {
-        if (value !== text) { text = value; changedBy = id; }
-        continue;
-      }
-      if (typeof value !== 'object') continue;
-      if (value.drop === true) { dropped = true; changedBy = id; break; }
-      if (typeof value.text === 'string' && value.text !== text) { text = value.text; changedBy = id; }
-    }
-    return { text, dropped, changedBy };
-  }
-
-  /**
-   * 入站过滤：`{ drop:true }` 丢掉整条消息，`{ text }` 替换正文。
-   * 只有申请了 `inbound:filter` 的插件允许返回这两种动作；只观察的插件不受影响。
-   * `filters.inbound` 默认 false —— 关着时完全不调用钩子，行为与没有插件时一致。
-   */
-  async function filterInbound(payload) {
-    if (!config.filters?.inbound) return { dropped: false, text: null, changedBy: null };
-    const list = [...(hookIndex.get('onInbound') ?? [])];
-    let text = typeof payload?.text === 'string' ? payload.text : '';
-    let changedBy = null;
-    for (const { id, handler } of list) {
+  function emitEvent(envelope) {
+    const targets = [];
+    for (const { id, handler } of [...(hookIndex.get('onEvent') ?? [])]) {
       const entry = entryById.get(id);
-      const permissions = entry?.manifest?.permissions ?? [];
-      const allowed = Array.isArray(permissions) && permissions.includes('inbound:filter');
-      const result = await invokeHook('onInbound', id, handler, { ...payload, text });
+      if (!entry || entry.status !== 'active') continue;
+      if (!(entry.manifest?.events ?? []).includes(envelope?.type)) continue;
+      targets.push({ entry, id, handler });
+    }
+    if (!targets.length) return Promise.resolve();
+    return Promise.all(targets.map(({ entry, id, handler }) => enqueueEvent(entry, id, handler, envelope)));
+  }
+
+  function enqueueEvent(entry, id, handler, envelope) {
+    const limit = config.limits.observeQueue;
+    if (entry.eventQueue.length >= limit) {
+      const dropped = entry.eventQueue.shift();
+      entry.stats.observeDropped += 1;
+      audit.append('observe-dropped', { plugin: id, type: dropped?.type ?? null, queued: entry.eventQueue.length });
+      // 被丢掉的那一项也要把生产方的 wait 解开，否则 emitEvent 的 Promise 永远悬着。
+      dropped?.resolve?.();
+    }
+    const generation = entry.generation;
+    return new Promise((resolve) => {
+      entry.eventQueue.push({
+        type: envelope.type,
+        generation,
+        run: async () => {
+          // 重载/停用之后，旧实例排队中的事件不再生效。
+          if (entry.status !== 'active' || entry.generation !== generation) return;
+          await invokeHook('onEvent', id, handler, envelope);
+        },
+        resolve,
+      });
+      drainEvents(entry);
+    });
+  }
+
+  function drainEvents(entry) {
+    if (entry.eventRunning) return;
+    const next = entry.eventQueue.shift();
+    if (!next) return;
+    entry.eventRunning = true;
+    Promise.resolve()
+      .then(next.run)
+      .catch(() => {})
+      .finally(() => {
+        entry.eventRunning = false;
+        next.resolve();
+        drainEvents(entry);
+      });
+  }
+
+  /**
+   * 入站过滤：插件在这里决定「这条消息还算不算数、正文要不要改」。
+   *
+   * 链式执行，后一个拿到前一个改过的文本；抛错/超时保留上一步结果。`drop` 立即结束
+   * 整条链 —— 已经被判定丢掉的消息没有再加工的语义。
+   */
+  async function dispatchInboundFilter(envelope, { text } = {}) {
+    const list = hookSnapshot('onInboundFilter');
+    let body = typeof text === 'string' ? text : String(envelope?.data?.text ?? '');
+    let changedBy = null;
+    for (const { id, handler } of list) {
+      const result = await invokeHook('onInboundFilter', id, handler, { event: envelope, text: body });
       if (!result.ok || result.value === undefined || result.value === null) continue;
       const value = result.value;
       if (typeof value !== 'object') continue;
-      const wantsDrop = value.drop === true;
-      const wantsText = typeof value.text === 'string' && value.text !== text;
-      if (!wantsDrop && !wantsText) continue;
-      if (!allowed) {
-        audit.append('inbound-denied', { plugin: id, reason: '缺少 inbound:filter 权限' });
-        logLine(`⚠️ [plugins] ${id} 返回了入站过滤动作，但未申请 inbound:filter，已忽略`);
-        continue;
-      }
-      if (wantsText && value.text.length > INBOUND_TEXT_MAX) {
+      if (value.drop === true) return { dropped: true, text: body, changedBy: id };
+      if (typeof value.text !== 'string' || value.text === body) continue;
+      if (value.text.length > INBOUND_TEXT_MAX) {
         audit.append('inbound-denied', { plugin: id, reason: `替换文本超过 ${INBOUND_TEXT_MAX} 字` });
         logLine(`⚠️ [plugins] ${id} 的入站替换文本超过 ${INBOUND_TEXT_MAX} 字，已忽略`);
         continue;
       }
-      if (wantsDrop) return { dropped: true, text, changedBy: id };
-      text = value.text;
+      body = value.text;
       changedBy = id;
     }
-    return { dropped: false, text: changedBy ? text : null, changedBy };
+    return { dropped: false, text: changedBy ? body : null, changedBy };
   }
 
   /**
-   * 出站改造：在降级与发送之前，让插件按注册顺序改中立段。
+   * 出站改造：在降级与发送之前，让插件按插件 id 字典序改中立段。
    *
-   * 与 onReplyDecorate 的区别：那边只能改**文本**，这边能改**段**（比如把图片换成本地
-   * 缓存地址）。两者都不能绕过能力判断 —— 返回的段会在这里重新过一遍形状校验，
-   * 而降级与发送在内核完成（见 src/user-side/outbound.mjs）。
-   *
-   * 返回值 `{ segments, dropped, changedBy }`；`dropped` 表示这条不发。
+   * 返回的段在这里重新过一遍形状校验，降级与发送随后在内核完成（见 src/user-side/outbound.mjs）。
    * 插件抛错/超时/返回非法段一律忽略并保留上一步结果 —— 改造失败不能让消息发不出去。
    */
-  async function decorateOutbound(payload) {
-    const list = [...(hookIndex.get('onOutbound') ?? [])];
+  async function dispatchOutboundTransform(payload) {
+    const list = hookSnapshot('onOutboundTransform');
     let segments;
     try {
       segments = normalizeSegments(payload?.segments ?? []);
@@ -1136,9 +1162,7 @@ export async function createPluginKernel({ rootDir, builtinRoot = null, stateDir
 
     let changedBy = null;
     for (const { id, handler } of list) {
-      // onOutbound 不需要额外权限：能返回段就能改，能力边界由降级（内核）与准入把关；
-      // 所以这里不查 manifest.permissions（不像 onInbound 那样要 inbound:filter）。
-      const result = await invokeHook('onOutbound', id, handler, { ...payload, segments });
+      const result = await invokeHook('onOutboundTransform', id, handler, { ...payload, segments });
       if (!result.ok || result.value === undefined || result.value === null) continue;
       const value = result.value;
       if (value === false || (typeof value === 'object' && value.drop === true)) {
@@ -1158,10 +1182,31 @@ export async function createPluginKernel({ rootDir, builtinRoot = null, stateDir
     return { segments, dropped: false, changedBy };
   }
 
-  /** 观察型钩子：不等待、不向主链抛错。 */
-  function notify(hookName, payload) {
-    if (!(hookIndex.get(hookName)?.length)) return undefined;
-    return callHook(hookName, payload).catch(() => {});
+  /**
+   * 唤醒取数：并发跑树上各节点的 prepare，总预算由 `limits.prepareBudgetMs` 给。
+   *
+   * 节点已经从树里筛过（可用、有效启用、适配当前 profile），这里只管「跑、限时、记账」：
+   * 失败的节点只让这一轮少一段数据，不会让整次唤醒失败。
+   */
+  async function preparePrompt({ tree, sessionKey = '', reason = null, trigger = null, budgetMs = null, signal = null } = {}) {
+    const budget = Number(budgetMs) > 0 ? Number(budgetMs) : config.limits.prepareBudgetMs;
+    const result = await runPreparePrompt({
+      tree,
+      sessionKey,
+      reason,
+      trigger,
+      budgetMs: budget,
+      signal,
+      log: (message) => logLine(message),
+    });
+    for (const warning of result.warnings) {
+      audit.append(warning.code === 'prepare-timeout' ? 'prepare-timeout' : 'prepare-error', {
+        node: warning.id,
+        owner: warning.owner,
+        message: warning.message,
+      });
+    }
+    return result;
   }
 
   function personaResolve(key) {
@@ -1259,7 +1304,6 @@ export async function createPluginKernel({ rootDir, builtinRoot = null, stateDir
       builtinDir,
       watch: config.watch,
       watching: Boolean(watcher),
-      filters: { inbound: config.filters.inbound },
       install: { enabled: config.install.enabled, maxBytes: config.install.maxBytes },
       // 市场索引源随状态一起下发：控制台打开插件页就能画源下拉与两个 AI 开关，不必再多一次请求。
       market: {
@@ -1509,11 +1553,10 @@ export async function createPluginKernel({ rootDir, builtinRoot = null, stateDir
 
   return {
     init,
-    notify,
-    decorateReply,
-    decorateOutbound,
-    beforeWake,
-    filterInbound,
+    emitEvent,
+    dispatchInboundFilter,
+    dispatchOutboundTransform,
+    preparePrompt,
     personaResolve,
     personaProvider,
     personaProviders,
@@ -1613,9 +1656,9 @@ export async function createPluginKernel({ rootDir, builtinRoot = null, stateDir
     },
 
     /**
-     * 控制台改配置：只接受白名单字段（watch / filters.inbound / limits / install.enabled /
-     * persona.providers / market.tools），校验失败整份不落盘。
-     * 生效边界：watch、filters、limits、install 立即生效；persona.providers 在下一次插件重载时生效。
+     * 控制台改内核参数：只接受白名单字段（watch / limits / install.enabled /
+     * persona.providers / market），校验失败整份不落盘。
+     * 生效边界：watch、limits、install 立即生效；persona.providers 在下一次插件重载时生效。
      * 插件启停不从这里走：enable/disable 自己写 plugins.<id>.enabled。
      */
     /**
@@ -1668,7 +1711,6 @@ export async function createPluginKernel({ rootDir, builtinRoot = null, stateDir
       if (!isPlainObject(patch)) return { ok: false, error: '请求体必须是对象' };
       const raw = structuredClone(config);
       if (patch.watch !== undefined) raw.watch = patch.watch;
-      if (isPlainObject(patch.filters) && patch.filters.inbound !== undefined) raw.filters.inbound = patch.filters.inbound;
       if (isPlainObject(patch.limits)) {
         for (const key of Object.keys(LIMIT_SPECS)) {
           if (patch.limits[key] !== undefined) raw.limits[key] = patch.limits[key];

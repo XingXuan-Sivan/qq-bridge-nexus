@@ -5,10 +5,11 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { normalizeConfigSchema } from './config-schema.mjs';
+import { EVENT_TYPES } from './event-envelope.mjs';
 import { NODE_ID_RE, PROMPT_PROFILES } from '../runtime/prompt-vocab.mjs';
 import { VERSION_RE, parseRange } from './version.mjs';
 
-export const API_VERSION = 3;
+export const API_VERSION = 4;
 
 // 权限名一律 <域>:<动作>；代码里只认这些字符串，没有别名表。
 export const KNOWN_PERMISSIONS = Object.freeze([
@@ -17,6 +18,7 @@ export const KNOWN_PERMISSIONS = Object.freeze([
   'message:send',
   'command:register',
   'inbound:filter',
+  'outbound:transform',
   'events:observe',
   'member:read',
   'wake:request',
@@ -31,15 +33,12 @@ export const KNOWN_PERMISSIONS = Object.freeze([
   'console:page',
 ]);
 
-// 钩子只做「通知与改造」；往提示词里加内容一律走 prompt 段（块 / 修饰 / 覆盖），
-// 因为只有那三样能被单独关掉、单独限额、随卸载撤销。`onBeforeWake` 只该返回加工后的
-// 记忆文本（插件自己的检索、缓存、超时都在里面），不改变块的结构。
-export const KNOWN_HOOKS = Object.freeze(['onInbound', 'onPlatformEvent', 'onBeforeWake', 'onReplyDecorate', 'onAfterSend', 'onOutbound', 'onShutdown']);
+// 钩子只有四个：看（onEvent）、改入站（onInboundFilter）、改出站（onOutboundTransform）、
+// 收尾（onShutdown）。往提示词里加内容一律走 prompt 段 —— 那里的节点能被单独关掉、
+// 单独限额、随卸载撤销，钩子做不到这三点。
+export const KNOWN_HOOKS = Object.freeze(['onEvent', 'onInboundFilter', 'onOutboundTransform', 'onShutdown']);
 
-// 插件的提示词声明能写多少字。上限是「一块」的量级，不是整份提示词。
-export const PROMPT_BLOCK_MAX_CHARS_LIMIT = 20000;
-
-const TOP_LEVEL_KEYS = ['id', 'name', 'version', 'apiVersion', 'description', 'tags', 'platforms', 'coreVersion', 'files', 'permissions', 'hooks', 'configSchema', 'prompt', 'actions', 'ui'];
+const TOP_LEVEL_KEYS = ['id', 'name', 'version', 'apiVersion', 'description', 'tags', 'platforms', 'coreVersion', 'files', 'permissions', 'hooks', 'events', 'configSchema', 'prompt', 'actions', 'ui'];
 const FILE_SLOTS = ['main', 'icon', 'detail', 'console'];
 // 动作组/动作名与 `src/actions/registry.mjs` 的约束一致：插件工具在外观与调用方式上
 // 与核心工具没有分别，只是来源不同。
@@ -84,10 +83,10 @@ export function resolvePackageFile(dir, rel) {
  * 与注册的一致性校验在内核里做（那时才知道注册了什么）。
  */
 function normalizePromptSection(raw, fail) {
-  if (raw === undefined) return Object.freeze({ blocks: [], decorates: [], overrides: [] });
+  if (raw === undefined) return Object.freeze({ blocks: Object.freeze([]) });
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
     fail('prompt 必须是对象');
-    return Object.freeze({ blocks: [], decorates: [], overrides: [] });
+    return Object.freeze({ blocks: Object.freeze([]) });
   }
 
   for (const key of Object.keys(raw)) {
@@ -123,7 +122,34 @@ function normalizePromptSection(raw, fail) {
     blocks.push(Object.freeze({ id: item.id, label, when: { profiles: [...profiles], reasons: [...reasons] } }));
   }
 
-  return Object.freeze({ blocks: Object.freeze(blocks), decorates: Object.freeze([]), overrides: Object.freeze([]) });
+  return Object.freeze({ blocks: Object.freeze(blocks) });
+}
+
+/**
+ * `events` 段：订阅哪些事件类型。声明即订阅，没有通配。
+ *
+ * 与 `onEvent` 钩子互为条件：写了钩子就必须列类型，列了类型就必须有钩子 ——
+ * 「装了但不知道该收到什么」和「订阅了但没人处理」都是配置错误，不该静默容忍。
+ */
+function normalizeEvents(raw, hooks, permissions, fail) {
+  const events = [];
+  if (raw !== undefined && !Array.isArray(raw)) {
+    fail('events 必须是数组');
+  } else if (Array.isArray(raw)) {
+    for (const item of raw) {
+      const type = typeof item === 'string' ? item.trim() : '';
+      if (!EVENT_TYPES.includes(type)) {
+        fail(`未知事件类型：${JSON.stringify(item)}（可用：${EVENT_TYPES.join(' / ')}）`);
+        continue;
+      }
+      if (!events.includes(type)) events.push(type);
+    }
+  }
+  // 判「最后有没有类型」而不是「有没有这个字段」：空数组同样是「装了却收不到事件」。
+  if (hooks.includes('onEvent') && events.length === 0) fail('声明了 onEvent 钩子，events 至少要列一个类型');
+  if (events.length && !hooks.includes('onEvent')) fail('events 只有配合 onEvent 钩子才会被订阅');
+  if (events.length && !permissions.includes('events:observe')) fail('events 声明了订阅，但没有申请 events:observe 权限');
+  return events;
 }
 
 // id 同时是目录名与审计里的标识，限制得窄一点：避免大小写不敏感文件系统上的歧义。
@@ -381,14 +407,18 @@ export function validateManifest(raw, dirName, dir) {
     for (const hook of hooks) {
       if (!KNOWN_HOOKS.includes(hook)) fail(`未知钩子：${hook}`);
     }
-    if (hooks.includes('onPlatformEvent') && !permissions.includes('events:observe')) {
-      fail('声明了 onPlatformEvent 钩子，但没有申请 events:observe 权限');
+    if (hooks.includes('onInboundFilter') && !permissions.includes('inbound:filter')) {
+      fail('声明了 onInboundFilter 钩子，但没有申请 inbound:filter 权限');
+    }
+    if (hooks.includes('onOutboundTransform') && !permissions.includes('outbound:transform')) {
+      fail('声明了 onOutboundTransform 钩子，但没有申请 outbound:transform 权限');
     }
   }
+  const events = normalizeEvents(raw.events, hooks, permissions, fail);
 
   const files = normalizeFiles(raw.files, dir, permissions, fail);
   const prompt = normalizePromptSection(raw.prompt, fail);
-  const declaresPrompt = prompt.blocks.length > 0 || prompt.decorates.length > 0 || prompt.overrides.length > 0;
+  const declaresPrompt = prompt.blocks.length > 0;
   if (declaresPrompt && !permissions.includes('prompt:provide')) {
     fail('prompt 段声明了块，但没有申请 prompt:provide 权限');
   }
@@ -417,6 +447,7 @@ export function validateManifest(raw, dirName, dir) {
       files: Object.freeze(files),
       permissions: Object.freeze([...new Set(permissions)]),
       hooks: Object.freeze([...new Set(hooks)]),
+      events: Object.freeze(events),
       configSchema: schemaResult.schema,
       prompt,
       actions,

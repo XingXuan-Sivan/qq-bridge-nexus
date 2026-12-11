@@ -59,6 +59,8 @@ import { createWorkspaceStore } from '../src/workspace/store.mjs';
 import { atomicWriteFile, atomicWriteJsonFile } from '../src/lib/json-store.js';
 // 人格三层解析是纯函数模块（不读盘、不联网），直接用真实现：夹具要验证它读到的本地卡是否正确。
 import { createPersonaResolver } from '../src/persona-resolve.mjs';
+// 插件市场门面：只做索引与链接归一，落盘复用内核；夹具里内核是桩，它照常可构造。
+import { createMarket } from '../src/plugins/market.mjs';
 import { createSkillIndex, SKILL_SOURCES } from '../src/skills/index.mjs';
 // 技能库：bridge 直接 import；夹具剥掉 import 后要补回同名符号。
 import { createSkillStore, validateSkillText } from '../src/extensions/skill-store.mjs';
@@ -76,7 +78,10 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import * as factoryLib from '../src/profiles/factory.mjs';
 import YAML, { parse as parseYaml, stringify as stringifyYaml } from 'yaml';
 import { directTypeOf, formatKey, groupTypeOf, parseKey, platformOfKey, shapeOfKey, shapeOfType } from '../src/session/key.mjs';
-import { accountOfConfig, configureKeys, key as buildKey, defaultAddress, isGroupKey, isPrivateKey, idOfKey, kindOfKey, withAddress } from '../src/session/key.mjs';
+import { accountOfConfig, configureKeys, currentAddress, key as buildKey, defaultAddress, isGroupKey, isPrivateKey, idOfKey, kindOfKey, withAddress } from '../src/session/key.mjs';
+// 插件事件封套与平台归一：bridge 构造事实的两个入口，夹具剥 import 后按同名补回。
+import { buildMessageDelivery, buildMessageReceived } from '../src/plugins/event-envelope.mjs';
+import { connectionEventOfStatus, memberEventOfNotice } from '../src/platforms/events.mjs';
 // 行为四组字段（S-行为）：bridge 直接 import，夹具剥 import 后按同名补回。
 // 会话覆盖 → 平台 behavior 段 → 内核兜底 的合并全在这份纯模块里。
 import { BEHAVIOR_PROMPT_KEY, DEFAULT_BEHAVIOR, behaviorPatchFromFlat, behaviorToFlat, mergeBehavior, normalizeBehavior, normalizeBehaviorOverride } from '../src/session/behavior.mjs';
@@ -98,7 +103,7 @@ import { behaviorFieldSpecs, capabilityAllows, capabilityIssues, listAgentPlatfo
 // 调度配置的默认预设与翻译函数：夹具里平台档案缺省，直接用内核默认。
 import { toEnginePolicy, schedulingToFlat, schedulingFieldSpecs, presetOfScheduling, SCHEDULING_PRESET_CHOICES, SCHEDULING_PRESETS, SCHEDULING_PRESET_VALUES, behaviorSchedulingSpecs, behaviorSchedulingValues, schedulingPatchFromFlat, resolveSchedulingConfig, quoteAllowedFor, quoteDropReasonFor } from '../src/scheduling/config.mjs';
 // 动作注册表（S2）：能力位判定、动作清单与工具表都由它现算，夹具剥 import 后要按同名补回。
-import { resolve as resolveActions, snapshot as actionSnapshot } from '../src/actions/registry.mjs';
+import { resolve as resolveActions, snapshot as actionSnapshot, registerPluginGroup as registerPluginActionGroup, unregisterPlugin as unregisterPluginActions } from '../src/actions/registry.mjs';
 import { promptProjection, toolSpecs } from '../src/actions/project.mjs';
 // 导入适配器即完成 QQ 平台动作组注册（拍一拍 / 表情），与真机启动路径一致。
 import '../src/user-side/adapters/qq/actions.mjs';
@@ -218,7 +223,9 @@ import { validateUnifiedEvent } from '../src/user-side/event.mjs';
 const root = fileURLToPath(new URL('..', import.meta.url));
 export async function bridgeHarness({ config = {}, savedState, files = {}, globals = {}, botRequest = null, behavior = {}, actions = {}, scheduling = {},
   // fetchDelay：按网关动作人为拖慢一条请求（目前只用于 get_msg），构造「入站还在解析」的窗口。
-  fetchDelay = {} } = {}) {
+  fetchDelay = {},
+  // outboundTransform：夹具默认没有插件，出站改造原样返回；要测「被改造后的段」时注入一个。
+  outboundTransform = null } = {}) {
   // 取 realpath：macOS 默认的 /var/folders 是 /private/var/folders 的软链接，而语音库解析会返回 realpath（挡 symlink 逃逸），
   // 不先归一的话「库内路径」断言在真实 Mac 上会因为前缀不同而失败。
   const temp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'qq-audit-bridge-')));
@@ -327,7 +334,23 @@ export async function bridgeHarness({ config = {}, savedState, files = {}, globa
     fs.mkdirSync(path.dirname(target), { recursive: true });
     fs.writeFileSync(target, typeof content === 'string' ? content : JSON.stringify(content));
   }
-  const calls = { created: [], archived: [], sent: [], prompts: [], follows: [], forgets: [], cancelled: [], images: [], faces: [], http: [], commands: [], responds: [], renames: [], selectModels: [] };
+  const calls = { created: [], archived: [], prompts: [], follows: [], forgets: [], cancelled: [], images: [], faces: [], http: [], commands: [], responds: [], renames: [], selectModels: [] };
+  // 「发了什么」的唯一来源就是这条 HTTP 记录：出站链的最后一步永远是适配器的网关调用。
+  // 再存一份"已发送"列表就是第二份事实，它会在某条出站没走这条链时静默失真。
+  Object.defineProperty(calls, 'outbound', {
+    get() {
+      return calls.http
+        .filter((call) => /\/(?:send_private_msg|send_group_msg)$/.test(call.url))
+        .map((call) => ({
+          kind: call.url.endsWith('/send_private_msg') ? 'private' : 'group',
+          id: call.body?.user_id ?? call.body?.group_id ?? null,
+          text: (Array.isArray(call.body?.message) ? call.body.message : [])
+            .filter((segment) => segment?.type === 'text')
+            .map((segment) => String(segment?.data?.text ?? ''))
+            .join('\n'),
+        }));
+    },
+  });
   // 语音发送在桥接里是**直接 fetch 网关**（与文本/表情共用出站链，但要自己带 record 段），
   // 所以这里给 VM 注入一个记录型 fetch：既不让测试真的发 QQ 消息，又能断言发出的段内容。
   const fakeFetch = async (url, init = {}) => {
@@ -426,8 +449,6 @@ export async function bridgeHarness({ config = {}, savedState, files = {}, globa
   };
   const agentRuntime = () => runtimeStub;
   class FakeBot {
-    async sendPrivateMessage(id, text) { calls.sent.push({ kind: 'private', id, text }); }
-    async sendGroupMessage(id, text) { calls.sent.push({ kind: 'group', id, text }); }
     async getImage({ file }) {
       calls.images.push(file);
       // Valid 1 × 1 PNG, supplied entirely in memory by the fixture gateway.
@@ -700,6 +721,7 @@ export async function bridgeHarness({ config = {}, savedState, files = {}, globa
     // 插件内核与人格解析在 VM 里桩掉：这个夹具只验证 bridge.js 的接线与主链，不加载真插件、不连 soulkit。
     // 命令注册表用真实现（纯内存、无 IO），命令迁移后的行为才能在 VM 里验证。
     createPersonaResolver,
+    createMarket,
     createCommandRegistry,
     createCommandGate,
     createBuiltinCommands,
@@ -835,7 +857,14 @@ createExtensionCatalog,
     configureKeys,
     accountOfConfig,
     defaultAddress,
+    currentAddress,
     withAddress,
+    buildMessageDelivery,
+    buildMessageReceived,
+    connectionEventOfStatus,
+    memberEventOfNotice,
+    registerPluginActionGroup,
+    unregisterPluginActions,
     buildKey,
     isGroupKey,
     isPrivateKey,
@@ -843,11 +872,13 @@ createExtensionCatalog,
     kindOfKey,
     createPluginKernel: async () => ({
       init: async () => {},
-      notify: () => {},
-      // B6：出站两道改造钩子的默认行为是「什么都不改」。夹具默认没有插件，
-      // 返回原段才能保证收口前后的报文逐字节一致。
-      decorateOutbound: async ({ segments }) => ({ segments, dropped: false, changedBy: null }),
-      decorateReply: async ({ text }) => ({ text, dropped: false, changedBy: null }),
+      // 观察与改写都是「宿主已经成形的事实」，夹具里没有插件，所以总是什么都不改。
+      emitEvent: async () => {},
+      dispatchInboundFilter: async () => ({ dropped: false, text: null, changedBy: null }),
+      dispatchOutboundTransform: async (payload) => (typeof outboundTransform === 'function'
+        ? outboundTransform(payload)
+        : { segments: payload.segments, dropped: false, changedBy: null }),
+      preparePrompt: async () => ({ prepared: {}, warnings: [], timedOut: false }),
       personaResolve: () => null,
       personaWarm: async () => null,
       // 默认没有任何插件任务类型：bridge 的调度器适配层要能容忍这一点。

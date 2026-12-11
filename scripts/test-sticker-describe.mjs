@@ -162,7 +162,7 @@ test('② 端到端：启动 → 专用会话看图 → 写进本地表情库；
     assert.equal(after.json.undescribed, 0);
     assert.equal(after.json.last.ok, true);
     assert.match(after.json.last.text, /补好 7 张，其中 2 张偏凶或带粗口/);
-    assert.equal(h.calls.sent.length, 0, '没有往 QQ 发任何东西');
+    assert.equal(h.calls.outbound.length, 0, '没有往 QQ 发任何东西');
   });
 });
 

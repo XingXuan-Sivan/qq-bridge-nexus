@@ -2,7 +2,7 @@
   "id": "people",
   "name": "人物",
   "version": "0.1.0",
-  "apiVersion": 3,
+  "apiVersion": 4,
   "description": "跨群、跨时间记得同一个人：称呼、关系、备注与在场人物注入。仅 QQ。",
   "tags": ["people", "builtin", "qq"],
   "files": {
@@ -14,7 +14,6 @@
   "platforms": ["qq"],
   "permissions": [
     "state:store",
-    "inbound:filter",
     "events:observe",
     "member:read",
     "wake:request",
@@ -23,7 +22,8 @@
     "action:register",
     "console:page"
   ],
-  "hooks": ["onInbound", "onPlatformEvent"],
+  "hooks": ["onEvent"],
+  "events": ["message.received", "member.joined", "member.left", "member.updated"],
   "prompt": {
     "blocks": [
       { "id": "people", "label": "在场人物", "when": { "profiles": ["wake"] } },

@@ -17,7 +17,7 @@ const base = (extra = {}) => ({
   id: 'demo',
   name: '演示插件',
   version: '1.0.0',
-  apiVersion: 3,
+  apiVersion: 4,
   description: '',
   files: { main: 'index.mjs' },
   permissions: ['prompt:provide'],
@@ -67,10 +67,10 @@ test('声明块却没申请 prompt:provide：装不起来', () => {
   assert.match(errorsOf(out), /prompt:provide/);
 });
 
-test('apiVersion 必须是 3', () => {
-  const out = check({ apiVersion: 2 });
+test('apiVersion 必须是 4', () => {
+  const out = check({ apiVersion: 3 });
   assert.equal(out.ok, false);
-  assert.match(errorsOf(out), /apiVersion 必须是 3/);
+  assert.match(errorsOf(out), /apiVersion 必须是 4/);
 });
 
 test('块 id：小写、可带点，不能带下划线', () => {

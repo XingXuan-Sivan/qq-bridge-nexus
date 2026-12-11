@@ -44,6 +44,7 @@
 - 可用性两档：有缓存副本（`state/persona-cache/<provider>/<id>.json`）→ 注入它并标 `stale`；没有 → `none`。
 - 插件被停用、卸载或加载失败（包括按旧契约写的实现）都算「不在册」，与外部服务暂时离线走同一条降级路径。
 - 告警在读路径上做，按「同一张卡 + 同一原因」去重：首次一行，之后每 10 分钟最多一行，并带出被合并的次数；原因变化（provider 未注册 → provider 没给卡 → 本地文件缺失）立即再记一行。
+- **人格页目录的来源**：已注册 provider 的 `list()` ∪ `state/persona-cache/` 下有缓存目录的 provider。插件停用、卸载或加载失败时，用过的外部卡仍会列出（`stale` + `unavailable`），可以看正文、设为默认、另存为内部人格；编辑、改名、删除只对有能力的 provider 开放。
 
 ## 3. provider 契约（`persona-provider/1`）
 
@@ -107,10 +108,15 @@ ctx.persona.register({
 | `deliverPromptNow(key)` | 唤醒时先 `personaWarm(key)`：异步、有超时、失败只记日志，不挡消息 |
 | `/role` 与「按会话设置人格」 | 仍写 `state/current-role.json`（L1/L3）；`off` 对 provider 生效 |
 | 控制台「人格来源」 | `GET /api/persona/sources`，只读，返回 `source/name/stale`，不含正文 |
+| 人格页目录 | `GET /api/personas`：内部卡 + 各 provider 目录 + 缓存副本；`unavailable` 表示 provider 不在册，`capabilities` 为空 |
+| 人格页单卡正文 | `GET /api/personas/card?uid=`：内部卡读 `roles/`；外部卡在线读 provider 并刷缓存，离线回缓存副本（`stale`、`editable: false`） |
+| 人格页写口 | `POST /api/personas/create\|update\|delete\|refresh\|default\|rename`；内部卡的改名/删除与 `/api/roles/*` 共用同一条路径（跟随 `config.json` 默认与会话绑定） |
 
 ## 6. 控制台
 
-- 「人格与角色 → 人格来源（只读）」：每个会话一行，显示来源层、人格名、是否在用过期卡。
+- 「人格与角色」页：内部卡与各 provider 的目录合成一面卡片墙；外部卡用 `provider:id` 作 uid，名字只用于显示。provider 不在册时列出缓存副本（标「缓存」「插件未加载」）。
+- 编辑弹窗的「人格名」是否可改由来源决定：内部卡（非内置）改名会重命名文件并跟随所有引用；外部卡需要 provider 声明 `rename`；内置卡与只有缓存副本的外部卡只读，并说明可行出路（复制成新卡 / 另存为内部人格）。
+- 「人格来源（只读）」：每个会话一行，显示来源层、人格名、是否在用过期卡。
 - 15 秒随人格页一起刷新；改动入口仍然只有「当前启用的人格」和「按会话设置人格」两处。
 - 「桥接插件」页显示 provider 的 id/契约/能力与缓存状态（`/api/plugins` 的 `persona` 字段）。
 
@@ -126,38 +132,29 @@ ctx.persona.register({
 
 - `scripts/test-persona-resolve.mjs`：L1 优先、`off` 硬覆盖、缺卡回落、L3 回落、`none`、`stale` 透传、缓存副本只提示一次（冷却与合并次数）、原因变化立即再提示、`warm` 委托。
 - `scripts/test-persona-registry.mjs`：连续失败只告警一次、成功重置、失败条目不冒充缓存。
+- `scripts/test-persona-catalog.mjs`：目录 = 注册表 ∪ 缓存副本、单卡正文在线/离线两路、缓存卡可设为默认、内部改名跟随默认与会话绑定、外部改名走 `rename(id, nextName)` 且无能力时 501。
 - `scripts/test-plugin-kernel.mjs`：注册表的 `warm` 前后行为、指纹格式、`status().persona`。
 - 手测：`GET /api/persona/sources` 与控制台只读页；把 soulkit 停掉后旧卡继续用、超过 24h 回落本地卡（`state/persona-cache.json` 可手工改 `fetchedAt` 验证）。
 
-## 9. 可选扩展：角色卡列表与编辑（P5，能力可选）
+## 9. 目录面：列表、正文、编辑、改名（能力可选）
 
-`persona-provider/1` 的必选面仍是 `get`。控制台要「像本地人格一样」列出与编辑外部卡，provider 可再实现以下**可选**方法；没实现就只读缓存，不影响注入。
+`persona-provider/1` 的必选面仍是 `get`；控制台「人格与角色」页要像内部卡一样列出与编辑外部卡，provider 可再实现以下**可选**方法。能力位（`capabilities`）决定页面给不给入口，方法不实现时整条链路只读缓存副本。
 
-```js
-list()                                  // → [{ name, slug, description, overlay, systemAppend, updatedAt }]
-getByName(name)                         // → 同 list 单项；用于编辑弹窗
-save({ name, description?, overlay?, systemAppend? })  // → 更新后的单项
-create({ name, from? })                 // → 新建（from = 复制来源）
-rename({ name, nextName })              // → 改名
-card(name)                              // → { name, text, chars }，合成完整人格卡
-```
-
-桥接侧对应的只读/写入接口：
-
-| 用途 | 接口 |
-| --- | --- |
-| 列表（含缓存降级） | `GET /api/persona/external` |
-| 合成卡正文 | `POST /api/persona/external/card` |
-| 读取编辑字段 | `POST /api/persona/external/detail` |
-| 保存覆盖/追加 | `POST /api/persona/external/save` |
-| 新建 / 改名 | `POST /api/persona/external/create`、`POST /api/persona/external/rename` |
-| 另存为内部人格 | `POST /api/persona/external/save-as-role` |
+| 能力位 | 方法 | 返回 / 语义 |
+| --- | --- | --- |
+| `listable` | `list()` | `[{ id, name, chars?, excerpt?, updatedAt? }]`；`id` 是身份，`name` 只是显示名 |
+| `catalog` | `read(id)` | `{ id, name, text, chars? }`；取不到就抛错（桥接回缓存副本） |
+| `update` | `update(id, { text })` | 更新后的卡；只改正文 |
+| `rename` | `rename(id, nextName)` | `{ id, name }`；**只改显示名，`id` 不变** |
+| `create` | `create({ id?, name, text })` | 新卡（`id` 缺省由 provider 生成） |
+| `remove` | `remove(id)` | 删除 |
 
 约定：
 
-- 桥接把可编辑面收窄到「世界覆盖（overlay）」与「角色追加（systemAppend）」；soul 与角色本体归 provider，避免两边各写一份。
-- 卡正文缓存到 `state/persona-external.json`；provider 不可达时列表标 `stale`、仍可另存为内部人格。
-- 不提供删除：外部服务的角色可能被记忆/绑定引用，删除留给 provider 自己的管理面。
+- **卡名 ≠ 身份**：`id` 是 `provider:id` 引用与 `state/persona-cache/<provider>/<id>.json` 文件名里的那一段。改名只改显示名；换 `id` 等于换一张卡，会断掉 `config.json` 的 `role.default` 与会话绑定里的引用。
+- **目录不依赖注册表**：provider 未注册或没有 `list()` 时，人格页列出 `state/persona-cache/` 里的缓存副本（只读、标 `stale`），不会让列表突然空掉。
+- **缓存只是副本**：缓存不等于「另存为内部人格」。另存为内部仍走 `POST /api/persona/external/save-as-role`。
+- 遗留的 `/api/persona/external/*`（按名字的 `list/getByName/save/create/rename/card`）只为兼容 soulkit 时代的实现保留；页面已不再用 `/api/persona/external/card` 读正文（改走 `/api/personas/card`），新 provider 请按上面的目录面接入。
 
 ### 2026-11-11（D5）外部服务是第一来源
 

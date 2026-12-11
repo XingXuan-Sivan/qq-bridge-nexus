@@ -418,6 +418,8 @@ await test('malformed HTTP request targets return 400 without hanging', async (h
       ['GET', '/api/roles'], ['GET', '/api/roles/content?name=x'], ['GET', '/api/roles?x=1'],
       ['POST', '/api/roles/create'], ['POST', '/api/roles/update'],
       ['POST', '/api/roles/rename'], ['POST', '/api/roles/delete'],
+      // 人格目录的写口：改名与单卡正文同样属于控制台管理面。
+      ['POST', '/api/personas/rename'], ['GET', '/api/personas/card?uid=local:x'],
       ['GET', '/api/platforms/registry/agent/dsh/models'], ['PATCH', '/api/platforms/registry/agent/dsh/config'],
       ['GET', '/api/platforms/registry'],
       ['GET', '/api/whitelist'], ['POST', '/api/whitelist'], ['POST', '/api/restart'],

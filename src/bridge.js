@@ -1147,6 +1147,8 @@ function saveActiveUserPlatform(id) {
 // 缓存只是注入用的副本，不等于「另存为内部人格」。
 const PERSONA_CACHE_DIR = path.join(ROOT, 'state', 'persona-cache');
 const PERSONA_REF_RE = /^([a-z0-9][a-z0-9-]{0,31}):(.+)$/;
+// 与 PERSONA_REF_RE 的第一段同形：目录名就是 provider id，别处要单独校验时用这条。
+const PERSONA_PROVIDER_ID_RE = /^[a-z0-9][a-z0-9-]{0,31}$/;
 
 /** `provider:id` 只做语法解析：provider 在不在册是「能不能刷新」的问题，不是引用合法性问题。 */
 function parsePersonaRef(raw) {
@@ -1223,6 +1225,21 @@ function listPersonaCardCaches(providerId) {
   return files.map((file) => {
     try { return readJsonSafe(path.join(dir, file), null); } catch { return null; }
   }).filter((item) => item && typeof item.text === 'string');
+}
+
+/**
+ * 磁盘上有缓存副本的 provider id。
+ * 目录枚举不能只依赖注册表：插件被停用/卸载/加载失败后，用过的卡仍要能列出来（只读、可另存为内部）。
+ */
+function listPersonaCacheProviders() {
+  try {
+    return fs.readdirSync(PERSONA_CACHE_DIR, { withFileTypes: true })
+      .filter((entry) => entry.isDirectory() && PERSONA_PROVIDER_ID_RE.test(entry.name))
+      .map((entry) => entry.name)
+      .sort();
+  } catch {
+    return [];
+  }
 }
 
 /** 读一张外部卡的正文（list/get 两种 provider 都兼容），并顺手刷新缓存。 */
@@ -1312,6 +1329,37 @@ function writeRoleStateFull(next) {
   atomicWriteJson(ROLE_STATE_FILE, serializeRoleState({ role: normalized.role, mode: normalized.mode, silent: null, byKey: {} }));
   applyRoleAssignmentsToProfiles(normalized.byKey);
   saveState();
+}
+/**
+ * 内部人格改名：换文件，并让所有引用跟着换。
+ *
+ * 卡名只是显示名与文件名，`id` 才是身份；但 `config.json` 的 `role.default` 和会话档案里的
+ * `persona.name` 记的都是**名字**，所以改名要同时改这两处事实源，否则改完默认人格会变成「未设置」、
+ * 单独指定过这张卡的会话会变成「不挂卡」。
+ * @returns {{renamed:boolean, currentFollowed:boolean, keysFollowed:string[]}}
+ */
+function renameLocalRole(from, to) {
+  if (from === to) return { renamed: false, currentFollowed: false, keysFollowed: [] };
+  if (!fs.existsSync(roleFilePath(from))) throw Object.assign(new Error(`人格「${from}」不存在`), { status: 404 });
+  if (fs.existsSync(roleFilePath(to))) throw Object.assign(new Error(`人格「${to}」已存在`), { status: 400 });
+  const wasDefault = configDefaultRoleName() === from;
+  fs.renameSync(roleFilePath(from), roleFilePath(to));
+  if (wasDefault) setConfigDefaultRole(to);
+  // readRoleState 的 role 已被 config 覆盖成新名字，所以这里只关心会话绑定。
+  const rn = renameRoleEverywhere(readRoleState(), from, to);
+  // 老版本把全局人格写在 state/current-role.json 的 role 上：它也得跟着改，否则重启后会回退到旧名字。
+  if (rn.globalChanged || rn.changedKeys.length) writeRoleStateFull(rn.state);
+  return { renamed: true, currentFollowed: wasDefault, keysFollowed: rn.changedKeys };
+}
+/** 删除内部人格：删文件、清默认人格、单独指定它的会话改成「不挂卡」。 */
+function deleteLocalRole(name) {
+  if (!fs.existsSync(roleFilePath(name))) throw Object.assign(new Error(`人格「${name}」不存在`), { status: 404 });
+  const wasDefault = configDefaultRoleName() === name;
+  fs.rmSync(roleFilePath(name));
+  if (wasDefault) setConfigDefaultRole(null);
+  const rm = removeRoleEverywhere(readRoleState(), name);
+  if (rm.globalCleared || rm.changedKeys.length) writeRoleStateFull(rm.state);
+  return { clearedCurrent: wasDefault || rm.globalCleared, keysCleared: rm.changedKeys };
 }
 /** 把 `byKey`（null=off、名字=card）写回会话档案；未出现的 key 表示跟随全局。 */
 function applyRoleAssignmentsToProfiles(byKey = {}) {
@@ -6607,11 +6655,19 @@ function pluginSessionKey(entry) {
           const roleState = readRoleState();
           const def = roleState.role ?? null;
           const builtin = new Set(defaultRoleStatus({ rolesDir: ROLES_DIR }).map((item) => item.name));
-          const entries = (plugins?.personaProviders?.() ?? []).map((entry) => ({
+          // 目录 = 注册表 ∪ 有缓存副本的 provider。后者连 `capabilities` 都不存在：它只能列出
+          // 已用过的缓存卡（只读），否则插件一停用，人格页就只剩本地卡，看起来像卡全丢了。
+          const registered = new Map((plugins?.personaProviders?.() ?? []).map((entry) => [entry.id, entry]));
+          const entries = [...registered.values()].map((entry) => ({
             id: entry.id,
             plugin: entry.plugin,
             capabilities: { ...entry.capabilities },
+            registered: true,
           }));
+          for (const providerId of listPersonaCacheProviders()) {
+            if (registered.has(providerId)) continue;
+            entries.push({ id: providerId, plugin: null, capabilities: {}, registered: false });
+          }
           const items = listRoles().map((name) => {
             let chars = 0;
             let updatedAt = null;
@@ -6634,7 +6690,9 @@ function pluginSessionKey(entry) {
             const provider = plugins?.personaProviderById?.(entry.id) ?? null;
             let listed = false;
             try {
-              if (typeof provider?.list !== 'function') throw new Error('该插件不支持列出人格卡');
+              // 不在册与「不支持列表」走同一个兜底（列缓存副本），但原因要分开报给页面。
+              if (!provider) throw new Error(`provider ${entry.id} 未注册（插件未安装、已停用或加载失败），只列出缓存副本`);
+              if (typeof provider.list !== 'function') throw new Error('该插件不支持列出人格卡');
               const cards = await provider.list();
               listed = true;
               for (const card of cards ?? []) {
@@ -6656,6 +6714,7 @@ function pluginSessionKey(entry) {
                   default: def === uid,
                   cached: Boolean(readPersonaCardCache(entry.id, id)),
                   stale: false,
+                  unavailable: false,
                   capabilities: entry.capabilities,
                 });
               }
@@ -6674,7 +6733,8 @@ function pluginSessionKey(entry) {
                   excerpt: flattenPersonaText(cached.text ?? '').slice(0, 400),
                   updatedAt: cached.updatedAt ?? null,
                   default: def === uid, cached: true, stale: true,
-                  capabilities: entry.capabilities,
+                  unavailable: !provider,
+                  capabilities: provider ? entry.capabilities : {},
                 });
               }
             }
@@ -6695,13 +6755,28 @@ function pluginSessionKey(entry) {
             sendJson({ ok: true, default: name, message: `已设为默认人格「${name}」` });
             return;
           }
-          const ref = personaRef(uid);
+          const ref = parsePersonaRef(uid);
           if (!ref) { sendJson({ ok: false, error: `未知的人格：${uid}` }, 400); return; }
-          setConfigDefaultRole(`${ref.providerId}:${ref.id}`);
+          const canonical = `${ref.providerId}:${ref.id}`;
+          const provider = plugins?.personaProviderById?.(ref.providerId) ?? null;
+          // 设默认只写引用（config.role.default），不要求 provider 此刻在线：
+          // 插件停用后仍应当能用缓存副本继续注入，只是刷新不了。
+          if (!provider && !readPersonaCardCache(ref.providerId, ref.id)) {
+            sendJson({ ok: false, error: `外部人格「${uid}」不可用：provider ${ref.providerId} 未注册，也没有缓存副本` }, 404);
+            return;
+          }
+          setConfigDefaultRole(canonical);
           // 设为默认即「被使用」：立刻刷一次缓存，断线时也能继续注入。
-          refreshPersonaCardCache(ref.providerId, ref.id, ref.provider)
-            .catch((error) => log(`⚠️ 刷新外部人格缓存失败（${uid}）：${error?.message ?? error}`));
-          sendJson({ ok: true, default: `${ref.providerId}:${ref.id}`, message: '已设为默认人格（外部卡）' });
+          if (provider) {
+            refreshPersonaCardCache(ref.providerId, ref.id, provider)
+              .catch((error) => log(`⚠️ 刷新外部人格缓存失败（${uid}）：${error?.message ?? error}`));
+          }
+          sendJson({
+            ok: true,
+            default: canonical,
+            cached: !provider,
+            message: provider ? '已设为默认人格（外部卡）' : '已设为默认人格（provider 未注册，注入时用缓存副本）',
+          });
           return;
         }
         if (req.method === 'POST' && url.pathname === '/api/personas/update') {
@@ -6766,10 +6841,12 @@ function pluginSessionKey(entry) {
             try { clean = validateRoleName(name); } catch (error) { sendJson({ ok: false, error: error?.message ?? String(error) }, 400); return; }
             const builtin = defaultRoleStatus({ rolesDir: ROLES_DIR }).some((item) => item.name === clean);
             if (builtin) { sendJson({ ok: false, error: `「${clean}」是内置人格，不能删除（可重置）` }, 400); return; }
-            if (!fs.existsSync(roleFilePath(clean))) { sendJson({ ok: false, error: `人格「${clean}」不存在` }, 404); return; }
-            if (configDefaultRoleName() === clean) setConfigDefaultRole(null);
-            fs.unlinkSync(roleFilePath(clean));
-            sendJson({ ok: true, message: `已删除「${clean}」` });
+            try {
+              const removed = deleteLocalRole(clean);
+              sendJson({ ok: true, ...removed, message: `已删除「${clean}」` });
+            } catch (error) {
+              sendJson({ ok: false, error: String(error?.message ?? error) }, error?.status ?? 500);
+            }
             return;
           }
           const ref = personaRef(uid);
@@ -6795,6 +6872,103 @@ function pluginSessionKey(entry) {
             sendJson({ ok: true, card: { id: ref.id, name: card.name, chars: card.text.length }, message: '已刷新缓存' });
           } catch (error) {
             sendJson({ ok: false, error: String(error?.message ?? error) }, 502);
+          }
+          return;
+        }
+        // 单张卡的正文：编辑弹窗只靠这一个接口，不再区分内部/外部、也不按名字查。
+        // provider 在线时顺手刷缓存；取不到就回缓存副本并标 stale（看得见、改不了），不直接报错。
+        if (req.method === 'GET' && url.pathname === '/api/personas/card') {
+          const uid = String(url.searchParams.get('uid') ?? '').trim();
+          if (!uid) { sendJson({ ok: false, error: '缺少 uid' }, 400); return; }
+          if (uid.startsWith('local:')) {
+            const name = uid.slice('local:'.length);
+            try { validateRoleName(name); } catch (error) { sendJson({ ok: false, error: String(error?.message ?? error) }, 400); return; }
+            if (!fs.existsSync(roleFilePath(name))) { sendJson({ ok: false, error: `人格「${name}」不存在` }, 404); return; }
+            const text = readRoleContent(name).replace(/^\uFEFF/, '');
+            sendJson({
+              ok: true, uid, source: 'local', provider: null, id: name, name, text,
+              chars: text.trim().length, stale: false, editable: true,
+            });
+            return;
+          }
+          const ref = parsePersonaRef(uid);
+          if (!ref) { sendJson({ ok: false, error: `未知的人格：${uid}` }, 400); return; }
+          const provider = plugins?.personaProviderById?.(ref.providerId) ?? null;
+          let fetchError = null;
+          if (provider) {
+            try {
+              const card = await refreshPersonaCardCache(ref.providerId, ref.id, provider);
+              sendJson({
+                ok: true, uid, source: 'provider', provider: ref.providerId, id: ref.id,
+                name: String(card.name ?? ref.id), text: card.text, chars: card.text.trim().length,
+                stale: false, editable: typeof provider.update === 'function',
+              });
+              return;
+            } catch (error) {
+              fetchError = error;
+            }
+          }
+          const cached = readPersonaCardCache(ref.providerId, ref.id);
+          if (!cached?.text) {
+            const reason = fetchError ? String(fetchError?.message ?? fetchError)
+              : `provider ${ref.providerId} 未注册（插件未安装、已停用或加载失败），也没有缓存副本`;
+            sendJson({ ok: false, error: `外部人格「${uid}」不可用：${reason}` }, 404);
+            return;
+          }
+          const text = String(cached.text);
+          sendJson({
+            ok: true, uid, source: 'provider', provider: ref.providerId, id: ref.id,
+            name: String(cached.name ?? ref.id), text, chars: text.trim().length,
+            stale: true, editable: false,
+            error: fetchError ? String(fetchError?.message ?? fetchError)
+              : `provider ${ref.providerId} 未注册（插件未安装、已停用或加载失败）`,
+          });
+          return;
+        }
+        // 改名：卡名只是显示名，身份靠 uid。内部卡改文件名并跟随所有引用；外部卡交给 provider，
+        // id 不变（契约是 `rename(id, nextName)`）。没有 rename 能力时给出可行出路，而不是静默失败。
+        if (req.method === 'POST' && url.pathname === '/api/personas/rename') {
+          let body = {};
+          try { body = await readBody(); } catch (error) { sendJson({ ok: false, error: error?.message ?? String(error) }, 400); return; }
+          const uid = String(body?.uid ?? '').trim();
+          const name = String(body?.name ?? '').trim();
+          if (!uid) { sendJson({ ok: false, error: '缺少 uid' }, 400); return; }
+          if (uid.startsWith('local:')) {
+            let from; let to;
+            try { from = validateRoleName(uid.slice('local:'.length)); to = validateRoleName(name); }
+            catch (error) { sendJson({ ok: false, error: String(error?.message ?? error) }, 400); return; }
+            // 内置卡的文件名就是它的身份（重置按名字找发布包里的原版），改名会让「重置」失效。
+            if (defaultRoleStatus({ rolesDir: ROLES_DIR }).some((item) => item.name === from)) {
+              sendJson({ ok: false, error: `「${from}」是内置人格，名字用于「重置」定位原版内容，不能改名（可另存为新的内部人格）` }, 400);
+              return;
+            }
+            try {
+              const renamed = renameLocalRole(from, to);
+              log(`控制台：人格重命名「${from}」→「${to}」${renamed.currentFollowed ? '（默认人格已跟随）' : ''}${renamed.keysFollowed.length ? `（${renamed.keysFollowed.length} 个会话单独用它，已跟随）` : ''}`);
+              sendJson({ ok: true, uid: `local:${to}`, name: to, ...renamed, message: `已改名为「${to}」` });
+            } catch (error) {
+              sendJson({ ok: false, error: String(error?.message ?? error) }, error?.status ?? 500);
+            }
+            return;
+          }
+          const ref = parsePersonaRef(uid);
+          if (!ref) { sendJson({ ok: false, error: `未知的人格：${uid}` }, 400); return; }
+          const provider = plugins?.personaProviderById?.(ref.providerId) ?? null;
+          const noRename = '该插件不支持改名；可以「另存为内部人格」另起一张本地卡，再用它当默认/按会话设置';
+          if (!provider) { sendJson({ ok: false, error: `provider ${ref.providerId} 未注册（插件未安装、已停用或加载失败）；${noRename}` }, 501); return; }
+          if (!provider.capabilities?.rename || typeof provider.rename !== 'function') {
+            sendJson({ ok: false, error: noRename }, 501);
+            return;
+          }
+          if (!name) { sendJson({ ok: false, error: '人格名不能为空' }, 400); return; }
+          try {
+            const card = await provider.rename(ref.id, name);
+            // 缓存只是副本：名字变了就跟着改，正文等人下次刷新；不保留就会在离线时显示旧名。
+            const cached = readPersonaCardCache(ref.providerId, ref.id) ?? {};
+            writePersonaCardCache(ref.providerId, ref.id, { ...cached, ...(card ?? {}), name });
+            sendJson({ ok: true, uid, name, id: ref.id, renamed: true, message: `已改名为「${name}」` });
+          } catch (error) {
+            sendJson({ ok: false, error: String(error?.message ?? error) }, error?.status ?? 502);
           }
           return;
         }
@@ -7932,30 +8106,26 @@ function pluginSessionKey(entry) {
           let from; let to;
           try { from = validateRoleName(body.from); to = validateRoleName(body.to); }
           catch (error) { sendJson({ ok: false, error: error.message }, 400); return; }
-          if (from === to) { sendJson({ ok: true, role: to, renamed: false }); return; }
-          if (!fs.existsSync(roleFilePath(from))) { sendJson({ ok: false, error: `人格「${from}」不存在` }, 404); return; }
-          if (fs.existsSync(roleFilePath(to))) { sendJson({ ok: false, error: `人格「${to}」已存在` }, 400); return; }
-          fs.renameSync(roleFilePath(from), roleFilePath(to));
-          // 全局和单独指定了它的会话都跟着改名
-          const rn = renameRoleEverywhere(readRoleState(), from, to);
-          const switched = rn.globalChanged;
-          if (switched || rn.changedKeys.length) writeRoleStateFull(rn.state);
-          log(`控制台：人格重命名「${from}」→「${to}」${switched ? '（当前启用中，已跟随切换）' : ''}${rn.changedKeys.length ? `（${rn.changedKeys.length} 个会话单独用它，已跟随）` : ''}`);
-          sendJson({ ok: true, role: to, renamed: true, currentFollowed: switched, keysFollowed: rn.changedKeys });
+          try {
+            const renamed = renameLocalRole(from, to);
+            log(`控制台：人格重命名「${from}」→「${to}」${renamed.currentFollowed ? '（当前启用中，已跟随切换）' : ''}${renamed.keysFollowed.length ? `（${renamed.keysFollowed.length} 个会话单独用它，已跟随）` : ''}`);
+            sendJson({ ok: true, role: to, ...renamed });
+          } catch (error) {
+            sendJson({ ok: false, error: String(error?.message ?? error) }, error?.status ?? 500);
+          }
           return;
         }
         if (req.method === 'POST' && url.pathname === '/api/roles/delete') {
           const body = await readBody();
           let name;
           try { name = validateRoleName(body.name); } catch (error) { sendJson({ ok: false, error: error.message }, 400); return; }
-          if (!fs.existsSync(roleFilePath(name))) { sendJson({ ok: false, error: `人格「${name}」不存在` }, 404); return; }
-          fs.rmSync(roleFilePath(name));
-          // 全局用它的清空；单独指定它的会话改成「不挂卡」（不会突然换成全局那张别的卡）
-          const rm = removeRoleEverywhere(readRoleState(), name);
-          const cleared = rm.globalCleared;
-          if (cleared || rm.changedKeys.length) writeRoleStateFull(rm.state);
-          log(`控制台：删除人格「${name}」${cleared ? '（该人格正在启用，已同时清除当前人格）' : ''}${rm.changedKeys.length ? `（${rm.changedKeys.length} 个会话单独用它，已改成不挂卡）` : ''}`);
-          sendJson({ ok: true, deleted: name, clearedCurrent: cleared, keysCleared: rm.changedKeys });
+          try {
+            const removed = deleteLocalRole(name);
+            log(`控制台：删除人格「${name}」${removed.clearedCurrent ? '（该人格正在启用，已同时清除当前人格）' : ''}${removed.keysCleared.length ? `（${removed.keysCleared.length} 个会话单独用它，已改成不挂卡）` : ''}`);
+            sendJson({ ok: true, deleted: name, ...removed });
+          } catch (error) {
+            sendJson({ ok: false, error: String(error?.message ?? error) }, error?.status ?? 500);
+          }
           return;
         }
 

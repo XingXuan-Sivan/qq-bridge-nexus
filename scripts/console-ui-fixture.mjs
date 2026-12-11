@@ -1879,7 +1879,7 @@ export async function startConsoleFixture({ port = 0, original = false, htmlPath
                 builtin: false,
                 deletable: false,
                 resettable: false,
-                capabilities: { create: true, update: true, rename: false, remove: false },
+                capabilities: { create: true, update: true, rename: true, remove: false },
                 cached: true,
                 stale: Boolean(card.stale),
               });
@@ -1891,10 +1891,26 @@ export async function startConsoleFixture({ port = 0, original = false, htmlPath
               providers: [{
                 id: 'soulkit',
                 online: true,
-                capabilities: { catalog: true, create: true, update: true, rename: false, remove: false },
+                capabilities: { catalog: true, create: true, update: true, rename: true, remove: false },
               }],
               providerErrors: {},
             });
+          }
+          case '/api/personas/card': {
+            const uid = url.searchParams.get('uid') ?? '';
+            if (uid.startsWith('local:')) {
+              const name = uid.slice('local:'.length);
+              const text = state.roleContents[name];
+              if (!text) return json({ ok: false, error: `人格「${name}」不存在` }, 404);
+              return json({ ok: true, uid, source: 'local', provider: null, id: name, name, text, chars: text.length, stale: false, editable: true });
+            }
+            const id = uid.slice(uid.indexOf(':') + 1);
+            for (const [name, card] of Object.entries(state.externalPersonas)) {
+              if ((card.slug ?? name) !== id) continue;
+              const text = card.text ?? `# ${name}\n\n${card.overlay || ''}\n${card.systemAppend || ''}`.trim();
+              return json({ ok: true, uid, source: 'provider', provider: 'soulkit', id, name, text, chars: text.length, stale: Boolean(card.stale), editable: !card.stale });
+            }
+            return json({ ok: false, error: `外部人格「${uid}」不可用` }, 404);
           }
           case '/api/config/role-default': return json({
             ok: true,
@@ -2255,6 +2271,32 @@ export async function startConsoleFixture({ port = 0, original = false, htmlPath
             const text = String(body.text ?? `# ${as}\n\n- 从外部人格另存。`);
             state.roleContents[as] = text;
             return json({ ok: true, name: as, chars: text.length, message: `已另存为「${as}」` });
+          }
+          case '/api/personas/rename': {
+            const uid = String(body.uid ?? '');
+            const name = String(body.name ?? '').trim();
+            if (!name) return json({ ok: false, error: '人格名不能为空' }, 400);
+            if (uid.startsWith('local:')) {
+              const from = uid.slice('local:'.length);
+              if (!state.roles.includes(from)) return json({ ok: false, error: `人格「${from}」不存在` }, 404);
+              if (state.roles.includes(name)) return json({ ok: false, error: `人格「${name}」已存在` }, 400);
+              state.roles[state.roles.indexOf(from)] = name;
+              state.roleContents[name] = state.roleContents[from] ?? '';
+              delete state.roleContents[from];
+              for (const key of Object.keys(state.roleByKey)) {
+                if (state.roleByKey[key] === from) state.roleByKey[key] = name;
+              }
+              if (state.role === from) state.role = name;
+              return json({ ok: true, uid: `local:${name}`, name, renamed: true, currentFollowed: state.role === name, keysFollowed: [] });
+            }
+            const id = uid.slice(uid.indexOf(':') + 1);
+            for (const [cardName, card] of Object.entries(state.externalPersonas)) {
+              if ((card.slug ?? cardName) !== id) continue;
+              delete state.externalPersonas[cardName];
+              state.externalPersonas[name] = { ...card, slug: id };
+              return json({ ok: true, uid, name, id, renamed: true });
+            }
+            return json({ ok: false, error: `外部人格「${uid}」不可用` }, 404);
           }
           case '/api/personas/default': {
             const uid = String(body.uid ?? '');

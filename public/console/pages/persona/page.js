@@ -49,6 +49,7 @@ function badgesHtml(item) {
     ? '<span class="tag">内部</span>'
     : `<span class="tag tag--primary">外部 · ${esc(item.provider)}</span>`);
   if (item.stale) badges.push('<span class="tag tag--danger">缓存</span>');
+  if (item.unavailable) badges.push('<span class="tag">插件未加载</span>');
   return badges.join('');
 }
 
@@ -56,13 +57,31 @@ function actionsHtml(item) {
   const caps = item.capabilities ?? {};
   const canDelete = item.source === 'local' ? Boolean(item.deletable) : Boolean(caps.remove);
   const deleteTitle = canDelete ? '删除这张人格卡'
-    : (item.source === 'local' ? '内置人格不能删除，可点「重置」恢复出厂' : `${item.provider ?? '外部服务'} 还没有实现删除`);
+    : (item.source === 'local' ? '内置人格不能删除，可点「重置」恢复出厂'
+      : (item.unavailable ? `外部服务 ${item.provider ?? ''} 未加载，只有缓存副本，不能删除`
+        : `${item.provider ?? '外部服务'} 还没有实现删除`));
   return `
       <button class="btn small" type="button" data-act="edit" data-uid="${esc(item.uid)}">编辑</button>
       <button class="btn small" type="button" data-act="default" data-uid="${esc(item.uid)}"${item.default ? ' disabled title="当前就是默认人格"' : ''}>设为默认</button>
       ${item.source === 'provider' ? `<button class="btn small" type="button" data-act="save-as" data-uid="${esc(item.uid)}">另存为内部</button>` : ''}
       ${item.resettable ? `<button class="btn small" type="button" data-act="restore" data-uid="${esc(item.uid)}">重置</button>` : ''}
       <button class="btn small danger" type="button" data-act="delete" data-uid="${esc(item.uid)}"${canDelete ? '' : ' disabled'} title="${esc(deleteTitle)}">删除</button>`;
+}
+
+function canRenameItem(item) {
+  if (!item) return true;
+  // 卡名只是显示名，身份靠 uid：内部卡改文件名、外部卡交给 provider。
+  // 内置卡的名字用于「重置」定位发布包里的原版内容；只有缓存副本的外部卡没有可写回的地方。
+  if (item.source === 'local') return !item.builtin;
+  return Boolean(item.capabilities?.rename) && !item.unavailable;
+}
+
+function renameHint(item) {
+  if (!item) return '内部人格名：中文 / 字母 / 数字 / 横线，保存后写入 roles/。';
+  if (canRenameItem(item)) return '改的是卡名，不是身份：保存后默认人格与单独指定这张卡的会话会一起跟过来。';
+  if (item.source === 'local') return '内置人格的名字用来「重置」定位原版内容，不能改名；需要新名字可另存为一张新卡。';
+  if (item.unavailable) return `外部服务 ${item.provider ?? ''} 未加载，这张只有缓存副本，不能改名；可「另存为内部人格」再改。`;
+  return `${item.provider ?? '外部服务'} 还没有实现改名；可「另存为内部人格」再改。`;
 }
 
 function roleCardHtml(item) {
@@ -85,12 +104,13 @@ function renderRoleList() {
   if (!host) return;
   const items = visibleItems();
   const hint = document.getElementById('roleListHint');
-  const externalDown = Object.entries(model.providerErrors ?? {})
-    .map(([id, error]) => `${id}：${error}`).join('；');
+  // 未加载的 provider 只报 id（卡片上已有「插件未加载」标签）；完整原因放悬停，不撑爆工具条。
+  const down = Object.entries(model.providerErrors ?? {});
   if (hint) {
     const active = model.items.find((item) => item.default || item.uid === model.default);
     hint.textContent = `共 ${model.items.length} 张 · 当前默认：${active?.name ?? '未设置'}`
-      + (externalDown ? ` · 外部服务异常（${externalDown}）` : '');
+      + (down.length ? ` · 外部服务异常：${down.map(([id]) => id).join('、')}` : '');
+    hint.title = down.map(([id, error]) => `${id}：${error}`).join('；');
   }
   if (!items.length) {
     host.innerHTML = '<div class="empty-state">没有符合条件的人格卡。外部服务离线时，只有「用过的缓存卡」会显示出来。</div>';
@@ -194,41 +214,34 @@ async function openEditor(item) {
   ensureEditor();
   editing = { mode: item ? 'edit' : 'create', item: item ?? null };
   const isProvider = item?.source === 'provider';
+  const canRename = canRenameItem(item);
   editor.title.textContent = item ? (isProvider ? '编辑外部人格' : '编辑人格') : '新建人格';
   editor.msg.textContent = '';
   editor.msg.className = 'status-badge';
   editor.name.value = item ? item.name : '';
-  editor.name.readOnly = Boolean(item);
+  editor.name.readOnly = !canRename;
   editor.nameBlock.hidden = false;
   editor.deleteBtn.hidden = !item;
   editor.saveAsBtn.hidden = !isProvider;
   editor.saveAsBlock.hidden = !isProvider;
   editor.saveAsName.value = isProvider ? `${item.name}-内部` : '';
   editor.saveBtn.disabled = false;
-  editor.nameNote.textContent = item
-    ? (isProvider ? `来自外部服务 ${item.provider}；人格名由插件管理，改名请到插件侧操作。` : '内部人格：改名会同时重命名 roles/ 里的文件。')
-    : '内部人格名：中文 / 字母 / 数字 / 横线，保存后写入 roles/。';
+  editor.nameNote.textContent = renameHint(item);
   setEditorText('');
-  if (item?.source === 'local') {
-    editor.text.readOnly = false;
-    codeHandle?.setReadOnly?.(false);
+  if (item) {
     try {
-      const r = await api('/api/roles/content?name=' + encodeURIComponent(item.id));
-      setEditorText(r.content ?? '');
-    } catch (error) {
-      editor.msg.textContent = `读取失败：${error?.message ?? error}`;
-    }
-  } else if (item) {
-    try {
-      const r = await api('/api/persona/external/card', 'POST', { name: item.id });
+      const r = await api('/api/personas/card?uid=' + encodeURIComponent(item.uid));
       setEditorText(r.text ?? '');
-      if (r.stale) editor.msg.textContent = '外部服务离线，显示的是缓存副本';
-      const caps = item.capabilities ?? {};
-      editor.text.readOnly = !caps.update;
-      codeHandle?.setReadOnly?.(!caps.update);
-      editor.saveBtn.disabled = !caps.update;
+      // 正文能不能改由后端说了算：外部卡取不到服务时只有缓存副本，可读不可写。
+      const editable = Boolean(r.editable);
+      editor.text.readOnly = !editable;
+      codeHandle?.setReadOnly?.(!editable);
+      editor.saveBtn.disabled = !editable;
+      if (r.stale) editor.msg.textContent = `外部服务离线，显示的是缓存副本${r.error ? `（${r.error}）` : ''}`;
     } catch (error) {
       editor.msg.textContent = `读取失败：${error?.message ?? error}`;
+      editor.text.readOnly = true;
+      codeHandle?.setReadOnly?.(true);
       editor.saveBtn.disabled = true;
     }
   }
@@ -239,18 +252,27 @@ async function saveEditor() {
   if (busy) return;
   const text = String(editor.text.value ?? '').trim();
   if (!text) { editor.msg.textContent = '提示词不能为空'; return; }
+  const name = String(editor.name.value ?? '').trim();
+  if (!name) { editor.msg.textContent = '请填写人格名'; return; }
   busy = true;
   editor.saveBtn.disabled = true;
   try {
     if (editing.mode === 'create') {
-      const name = String(editor.name.value ?? '').trim();
-      if (!name) { editor.msg.textContent = '请填写人格名'; return; }
       await api('/api/roles/create', 'POST', { name, content: text });
       showConsoleToast(`已新建人格「${name}」`, 'success');
-    } else if (editing.item.source === 'local') {
-      await api('/api/roles/update', 'POST', { name: editing.item.id, content: text });
     } else {
-      await api('/api/personas/update', 'POST', { uid: editing.item.uid, text });
+      const item = editing.item;
+      let uid = item.uid;
+      let saved = item.name;
+      // 改名先行：正文接口按 uid 定位，内部卡改名后 uid 也跟着变。
+      if (name !== item.name && !editor.name.readOnly) {
+        const r = await api('/api/personas/rename', 'POST', { uid: item.uid, name });
+        uid = r.uid ?? uid;
+        saved = r.name ?? name;
+      }
+      if (item.source === 'local') await api('/api/roles/update', 'POST', { name: saved, content: text });
+      else await api('/api/personas/update', 'POST', { uid, text });
+      if (saved !== item.name) showConsoleToast(`已改名为「${saved}」`, 'success');
     }
     closeModal(editor.overlay);
     await refresh();

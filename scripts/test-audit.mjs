@@ -129,6 +129,8 @@ const tests = [
   'test-persona-resolve.mjs',
   // 人格注册表：连续失败只告警一次、失败条目不冒充缓存（缓存兜底与降级的前提）。
   'test-persona-registry.mjs',
+  // 人格目录与改名：目录 = 注册表 ∪ 缓存副本、单卡正文接口、卡名≠uid（内部跟随引用/外部交给 provider）。
+  'test-persona-catalog.mjs',
   // 命令注册表（P3a）：最长匹配、别名、元数据回退、权限/scope、冲突保留先注册者。
   'test-command-registry.mjs',
   // 命令闸门（权限唯一入口）：命中按 actor.role 判权、未命中的 / 文本当聊天、特权斜杠与

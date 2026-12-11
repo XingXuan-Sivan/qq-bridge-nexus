@@ -1694,13 +1694,14 @@ try {
       null,
       { timeout: 8000 },
     );
-    const card = page.locator('#roleList .tile').filter({ hasText: '星苒' }).first();
+    // 按 uid 定位：卡名（星苒 / 星苒内部）会重叠，uid 不会。
+    const card = page.locator('#roleList .tile[data-tile-id="soulkit:星苒"]');
     assert.match(await card.textContent(), /外部 · soulkit/);
     await card.locator('[data-act="edit"]').click();
     await page.waitForSelector('#personaEditor.open', { timeout: 5000 });
     await page.waitForFunction(() => (document.getElementById('personaText')?.value || '').length > 0);
-    // 外部卡的人名归插件管理：只读，只能改提示词。
-    assert.equal(await page.locator('#personaName').evaluate((el) => el.readOnly), true);
+    // 外部服务声明了 rename：卡名可改，但身份（uid）不变。
+    assert.equal(await page.locator('#personaName').evaluate((el) => el.readOnly), false);
     await page.locator('#personaSaveAsBlock').waitFor({ state: 'visible' });
     await page.locator('#personaEditor .cm-content').first().click();
     await page.keyboard.press('Control+A');
@@ -1720,7 +1721,7 @@ try {
       null,
       { timeout: 8000 },
     );
-    await page.locator('#roleList .tile').filter({ hasText: '星苒' }).first().locator('[data-act="edit"]').click();
+    await page.locator('#roleList .tile[data-tile-id="soulkit:星苒"]').locator('[data-act="edit"]').click();
     await page.waitForSelector('#personaEditor.open', { timeout: 5000 });
     await page.locator('#personaSaveAsName').fill('星苒内部');
     const [saveAsRequest, saveAsResponse] = await Promise.all([
@@ -1732,6 +1733,24 @@ try {
     assert.equal(JSON.parse(saveAsRequest.postData() || '{}').as, '星苒内部');
     await page.waitForFunction(
       () => [...document.querySelectorAll('#roleList .tile strong')].some((el) => el.textContent === '星苒内部'),
+      null,
+      { timeout: 8000 },
+    );
+    // 改名：先调 /api/personas/rename（卡名），再写正文；uid 还是 provider 侧那张卡。
+    await page.locator('#roleList .tile[data-tile-id="soulkit:星苒"]').locator('[data-act="edit"]').click();
+    await page.waitForSelector('#personaEditor.open', { timeout: 5000 });
+    await page.locator('#personaName').fill('星苒二号');
+    const [renameRequest, renameResponse] = await Promise.all([
+      page.waitForRequest(r => new URL(r.url()).pathname === '/api/personas/rename' && r.method() === 'POST'),
+      page.waitForResponse(r => new URL(r.url()).pathname === '/api/personas/rename' && r.request().method() === 'POST'),
+      page.locator('#personaSave').click(),
+    ]);
+    assert.equal(renameResponse.status(), 200);
+    const renameBody = JSON.parse(renameRequest.postData() || '{}');
+    assert.equal(renameBody.uid, 'soulkit:星苒', '改名不改身份');
+    assert.equal(renameBody.name, '星苒二号');
+    await page.waitForFunction(
+      () => [...document.querySelectorAll('#roleList .tile strong')].some((el) => el.textContent === '星苒二号'),
       null,
       { timeout: 8000 },
     );

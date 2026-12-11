@@ -228,6 +228,9 @@ ctx.prompt.register({
 
 规则与边界：
 
+- `trigger` 是「这一轮被什么叫起来的」：消息驱动时给一条投影（`{ kind, seq, messageId, occurredAt, author: { id, name }, text, directed, quoteTargetIsSelf, media }`，与 `message.received` 的 `data` 同源、整份冻结），时钟类唤醒（`timeout`/`idle`/`followup`）给 `null`。一条入站只交给一次唤醒，没新消息的下一轮不会重放上一条。
+- `signal` 会在会话被重置或退役时取消：收到就把自己手里的请求停掉，别再拿结果去做后续动作。
+
 - `prepare` 共用一次唤醒的总预算 `plugins.limits.prepareBudgetMs`（默认 700 ms），超出、抛错或被取消的节点这一轮没有数据；**这是正常降级，不是错误**。
 - `when.profiles` 取 `wake`（唤醒）/ `context`（上下文前导）/ `continuity`（续接）的非空子集，默认 `wake`；`when.reasons` 与它是「且」。
 - 插件**顶层节点不能声明 `order`**——顶层位次由插件区决定，插件之间按 `id` 排序。
@@ -400,7 +403,7 @@ ctx.actions.register({
 | 钩子没生效，日志说「未在清单声明的钩子」 | 代码返回了钩子但清单没写 | `hooks` 里补上，并申请对应权限 |
 | `events` 写了但启动失败 | 缺 `onEvent` 或 `events:observe` | 三者必须同时具备 |
 | 用到 `ctx.state` 报 `TypeError` | 没申请 `state:store` | 权限补上；未申请的属性根本不存在 |
-| `prepare` 里的数据时有时无 | 总预算 700 ms 用满，或抛错/被取消 | 降级要能接受；把慢活挪出 `prepare` 或减少请求 |
+| `prepare` 里的数据时有时无 | 总预算 700 ms 用满，或抛错/被取消 | 降级要能接受；把慢活挪出 `prepare` 或减少请求；`trigger` 只描述触发消息，不拿它当整段会话历史 |
 | `ctx.message.send` 抛「未知会话」 | key 不是宿主认识的会话 | 用 `event.sessionKey` 或命令 handler 的 `key` |
 | 改了代码没变化 | ESM import 缓存 + 没重载 | 开 `plugins.watch`，或手动重载 |
 | 控制台页面被裁掉一截 / 出现双滚动条 | 页面自己写了固定高度或内层滚动容器 | 页面高度由内容决定，滚动交给内容区 |

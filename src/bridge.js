@@ -2110,6 +2110,69 @@ function takeWakeTrace(key) {
   return prev;
 }
 
+// 触发消息：提示词节点的取数阶段（`prepare`）要知道「这一轮是谁、说了什么」。
+// 只描述一条已经记账的入站消息，字段与 `message.received` 的 data 同源（不带段与平台报文）。
+const pendingWakeTriggers = new Map();
+
+function triggerOfMessage(msg) {
+  if (!msg) return null;
+  const media = Array.isArray(msg.media) ? msg.media : [];
+  return Object.freeze({
+    kind: msg.kind === 'poke' ? 'reaction' : 'message',
+    seq: Number(msg.seq) || 0,
+    messageId: msg.messageId != null ? String(msg.messageId) : null,
+    occurredAt: Number(msg.time) > 0 ? new Date(Number(msg.time)).toISOString() : null,
+    author: Object.freeze({ id: String(msg.userId ?? msg.senderId ?? ''), name: String(msg.sender ?? '') }),
+    text: String(msg.text ?? ''),
+    // 与 `message.received` 的 `directed` 同义：私聊 / @ / 引用自己 / 关键词都算直接找来。
+    directed: Boolean(msg.direct),
+    quoteTargetIsSelf: msg.quoteTargetIsSelf === true,
+    // 媒体只给「是什么、多大」：地址是此刻的事实，要取数走媒体接口。
+    media: Object.freeze(media.map((item) => Object.freeze({
+      kind: String(item?.kind ?? 'image'),
+      ...(item?.summary ? { summary: String(item.summary) } : {}),
+    }))),
+    ...(Array.isArray(msg.forwardIds) && msg.forwardIds.length ? { forwardCount: msg.forwardIds.length } : {}),
+    ...(msg.backfill ? { backfill: true } : {}),
+  });
+}
+
+/** 记账顺手留一条：同一会话后到的覆盖先到的，合批时给的是最近一条。 */
+function noteWakeTrigger(key, msg) {
+  const trigger = triggerOfMessage(msg);
+  if (trigger) pendingWakeTriggers.set(key, trigger);
+}
+
+/** 取走即清：一次唤醒只消费一条，没有新消息的下一次唤醒是 null。 */
+function takeWakeTrigger(key) {
+  const trigger = pendingWakeTriggers.get(key) || null;
+  pendingWakeTriggers.delete(key);
+  return trigger;
+}
+
+// 取数阶段的外部取消：会话被重置或退役时，这一枪的上下文已经不在了，
+// 节点里挂着的请求随之结束，而不是白等满整段预算。
+const wakePrepareAborts = new Map();
+
+// 不是「被某条入站消息叫起来」的唤醒（除时钟档之外）：主动冒泡是看安静时长决定的，
+// 管理员托付带的是另一段正文。这两类宁可给 null，也不拿上一条旧消息充数。
+const NO_TRIGGER_WAKE_REASONS = new Set(['proactive', 'ownerRelay']);
+
+function wakeCarriesTrigger(reason) {
+  if (!reason) return false;
+  const base = String(reason).split(':')[0];
+  return tierOf(base) !== 'clock' && !NO_TRIGGER_WAKE_REASONS.has(base);
+}
+
+function abortWakePrepare(key, why) {
+  const controller = wakePrepareAborts.get(key);
+  if (!controller) return;
+  wakePrepareAborts.delete(key);
+  try {
+    controller.abort(why);
+  } catch {}
+}
+
 function log(...args) {
   let line;
   try {
@@ -5333,6 +5396,8 @@ function pluginSessionKey(entry) {
     feedbackTimes.delete(key);
     wakeConfigUpdatedKeys.delete(key);
     markReadCalledKeys.delete(key);
+    // 还没交给取数阶段的那条触发消息也跟着会话作废：新上下文不该继承旧事。
+    pendingWakeTriggers.delete(key);
     // 节奏记账跟着会话一起清：退役 / 重置后的新会话不该继承旧的 cooldown 与在场窗口。
     const paceHost = socialV2.conversations.get(canonicalV2Key(key) ?? key) ?? socialV2.conversations.get(key);
     if (paceHost) resetPace(paceHost);
@@ -5342,6 +5407,8 @@ function pluginSessionKey(entry) {
   }
 
   function retireSession(key, { foreign = false } = {}) {
+    // 这个 key 的会话上下文已经作废：正在取数的节点拿到的数据不再属于任何人，连请求一起停。
+    abortWakePrepare(key, 'session_retired');
     const sessionId = sessions.get(key);
     sessions.unbind(key);
     forgetDshHealth(key);
@@ -14262,9 +14329,30 @@ function pluginSessionKey(entry) {
     });
     // 取数在装配之前：查库、走网络这类慢活落在这里，装配本身保持同步纯函数。
     // 预算与取消由内核统一给，拿不到数据的节点这一轮少一段，不影响整次唤醒。
-    const prepared = plugins
-      ? (await plugins.preparePrompt({ tree: promptTree, sessionKey: key, reason: opts.wakeReason ?? null })).prepared
-      : {};
+    // 触发消息只在消息驱动的唤醒里给：时钟唤醒（timeout/idle/followup 等）没有触发消息，
+    // 宁可给 null 也不拿上一条旧消息充数。
+    const trigger = wakeCarriesTrigger(opts.wakeReason)
+      ? (opts.trigger ?? takeWakeTrigger(key))
+      : null;
+    // 重试同一枪（会话重置等）时 trigger 跟着 opts 走，不会因为已消费而丢失。
+    if (trigger && opts.wakeReason) opts.trigger = trigger;
+    let prepared = {};
+    if (plugins) {
+      // 外部取消：会话在取数期间被重置或退役时，节点里挂着的请求一起结束。
+      const prepareAbort = new AbortController();
+      wakePrepareAborts.set(key, prepareAbort);
+      try {
+        prepared = (await plugins.preparePrompt({
+          tree: promptTree,
+          sessionKey: key,
+          reason: opts.wakeReason ?? null,
+          trigger,
+          signal: prepareAbort.signal,
+        })).prepared;
+      } finally {
+        if (wakePrepareAborts.get(key) === prepareAbort) wakePrepareAborts.delete(key);
+      }
+    }
     assembled = assemblePrompt({
       tree: promptTree,
       ctx: {
@@ -14903,6 +14991,7 @@ function pluginSessionKey(entry) {
     if (st.recentMessages.length > recentLimit) st.recentMessages.splice(0, st.recentMessages.length - recentLimit);
     st.unread.push(msg);
     trimUnreadV2(key, st, unreadLimit);
+    noteWakeTrigger(key, msg);
     try {
       inboxLog.append(key, inboxEventOfMessage(msg));
       noticePresenceInboundV2(key);
@@ -14950,6 +15039,7 @@ function pluginSessionKey(entry) {
     if (st.recentMessages.length > recentLimit) st.recentMessages.splice(0, st.recentMessages.length - recentLimit);
     st.unread.push(msg);
     trimUnreadV2(key, st, unreadLimit);
+    noteWakeTrigger(key, msg);
     try {
       inboxLog.append(key, inboxEventOfMessage(msg));
       noticePresenceInboundV2(key);
@@ -16644,6 +16734,8 @@ function pluginSessionKey(entry) {
    * @param {{ notify?: boolean }} [options] notify=false 只清状态，不往群里发回执。
    */
   async function resetSession(key, options) {
+    // 重置 = 新上下文：正在取数的节点如果不停，它拿到的数据会落进一个已经不存在的回合。
+    abortWakePrepare(key, 'session_reset');
     // 事件订阅按 sessionId 记在连接层（不在清理序列里）：映射删掉后就再也认不出它，
     // 不退订的话每次重连都会为一个已归档的会话重开 follow 流并重放整份快照。
     const subscribed = sessions.get(key);

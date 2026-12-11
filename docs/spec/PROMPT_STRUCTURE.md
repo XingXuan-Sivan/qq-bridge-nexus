@@ -32,6 +32,27 @@
 
 节点注册只认上表字段；表外的键出现即注册失败。
 
+### 取数阶段的 `trigger`
+
+`trigger` 是「叫起这一轮的入站事实」的投影，字段与 `message.received` 的 `data` 同源；整个对象（含 `author`、`media` 里的元素）冻结：
+
+| 字段 | 语义 |
+| --- | --- |
+| `kind` | `message`（消息）或 `reaction`（拍一拍） |
+| `seq` | 记入会话流水后的序号，同一会话内递增 |
+| `messageId` | 平台消息 id；没有 id 的来源为 `null` |
+| `occurredAt` | 平台时间（ISO）；缺失为 `null` |
+| `author` | `{ id, name }` |
+| `text` | 平台归一后的正文（@ 等标记保留在正文里） |
+| `directed` | 是否直接找来：私聊 / @ / 引用自己 / 关键词 |
+| `quoteTargetIsSelf` | 引用的那条是不是自己 |
+| `media` | `[{ kind, summary? }]`：只给类型与摘要，不给地址 |
+| `forwardCount` | 合并转发的条数（有才出现） |
+| `backfill` | `true` 表示补收的历史消息（有才出现） |
+
+- 时钟类唤醒（`timeout`、`idle`、`followup` 等档位为 `clock` 的原因）没有触发消息，给 `null`；不拿上一条旧消息顶替。
+- 一条入站只交给一次唤醒：消息驱动的唤醒取走后即清空，期间没有新消息的下一枪是 `null`；两次唤醒之间来了新消息，给的是最近一条。
+
 ## 3. 树、位次与所有权
 
 顶层位次固定为：
@@ -108,7 +129,7 @@ notice → identity → persona → safety → mechanics → style → situation
 
 - `plugin.json` `apiVersion: 4`；`prompt.blocks` 只允许 `{ id, label, when }`。
 - `ctx.prompt.register(definition)` 注册节点；清单声明与运行时注册按 id 完全一致，少注册/多注册都报错。
-- 节点可取数也可以只渲染：声明了 `prepare` 的节点，`render` 只读 `ctx.prepared[id]`（同步纯函数），取数在唤醒开始时由宿主并发跑完，总预算为 `plugins.limits.prepareBudgetMs`。
+- 节点可取数也可以只渲染：声明了 `prepare` 的节点，`render` 只读 `ctx.prepared[id]`（同步纯函数），取数在唤醒开始时由宿主并发跑完，总预算为 `plugins.limits.prepareBudgetMs`。`trigger` 的字段见 §2；`signal` 在会话被重置或退役时取消。
 - `owner` 由宿主机按插件 id 填 `plugin:<id>`；插件不能伪造 `source`。
 - 冲突（重复 `id`、顶层 `tag`、非法 `parent`）只让该插件整棵子树不加载，核心与其他插件不受影响；核心冲突启动失败。
 - 需要调整别人的内容，只能在自己的子树里注册，或挂锚点 append。

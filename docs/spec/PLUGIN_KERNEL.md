@@ -199,7 +199,7 @@ builtin-plugins/<id>/          # 或 plugins/<id>/
 - 唤醒：`ctx.wake.request({ sessionKey, reason, text })` → `{ ok, coalesced, error? }`。`reason` ≤80 字、`text` ≤500 字；同一会话的同一个 `reason` 30 秒内合并为一次。
 - 内容面：`ctx.prompt`、`ctx.persona`、`ctx.commands`、`ctx.scheduler`、`ctx.adapters`、`ctx.transport`、`ctx.agentPlatforms`、`ctx.actions`、`ctx.agent`。
 - 提示词节点：`ctx.prompt.register(definition)` 注册的是宿主同一个节点注册表里的一项，控制台能看到、唤醒时才会真的渲染。节点字段：`id`、`label`、`parent`、`order`、`when: { profiles, reasons }`、`delivery: { channel, mode, fold }`、`section`、`render`、`prepare`。
-  - `prepare({ sessionKey, reason, trigger, budgetMs, signal })` 在唤醒开始时并发跑，返回值放进 `ctx.prepared[node.id]`；超出 `limits.prepareBudgetMs`、抛错或被取消的节点，这一轮没有数据。
+  - `prepare({ sessionKey, reason, trigger, budgetMs, signal })` 在唤醒开始时并发跑，返回值放进 `ctx.prepared[node.id]`；超出 `limits.prepareBudgetMs`、抛错或被取消的节点，这一轮没有数据。`trigger` 是叫起这一轮的入站投影（字段见 `PROMPT_STRUCTURE.md` §2），时钟类唤醒为 `null`；`signal` 在会话被重置或退役时取消。
   - `render(ctx)` 在装配时同步跑，只读 `ctx.prepared` 与装配上下文，返回字符串。
   - 插件顶层节点不写 `order`（位次由插件区决定）；不能占用保留名；一个节点归谁由内核按来源填写，插件不能自报。
 - 出站：`ctx.message.send(key, payload, options)` —— `payload` 只接受字符串、单个段或段数组；段校验、能力降级、`onOutboundTransform` 在内核里做完才发出去，返回 `messageId` 或 `null`。`options` 只认 `timeoutMs`；回执里的 `origin` 由宿主固定为 `plugin`、分片位置由宿主给 —— 插件不能自报这两项。

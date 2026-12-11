@@ -628,7 +628,9 @@ export async function bridgeHarness({ config = {}, savedState, files = {}, globa
 `);
   const timers = new Set();
   const context = vm.createContext({
-    fs, fsp, os, path, http, crypto, fileURLToPath, URL, Buffer, AbortSignal, AsyncLocalStorage,
+    // AbortController / AbortSignal 都是 Node 的全局：VM 只补了后者，
+    // 取数阶段的外部取消就会在夹具里抛 ReferenceError，而真机照常。
+    fs, fsp, os, path, http, crypto, fileURLToPath, URL, Buffer, AbortController, AbortSignal, AsyncLocalStorage,
     // bridge.js 的 `import YAML from 'yaml'` 在 VM 里被剥掉，必须按同名补回：
     // 行为档案、平台声明面的读写全走这个默认导出。
     YAML,

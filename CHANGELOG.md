@@ -34,6 +34,7 @@
 - **事件是闭集**：`message.received`、`message.delivery`、`member.joined/left/updated`、`connection.opened/closed` 七类；封套深冻结共享，`eventId` 分 `evt-`（可跨实时/补收/重启对齐）与 `obs-`（本次观测序号），段按白名单投影，平台原始报文、本机路径与凭据不会进来。每个插件一条有界队列，满了丢最旧并记 `observe-dropped`。
 - **出站只有一条链**：三段文本、系统通知、管理通道、插件发送与控制台测试全部走 `sendAction` —— 先跑插件改造，再降级、发送，每次物理尝试产生 `message.delivery` 回执（`accepted`/`failed`/`unknown`）。
 - **唤醒取数改为节点 `prepare`**：一次唤醒并发跑树上所有 `prepare`，总预算 `plugins.limits.prepareBudgetMs`（默认 700 ms）；超时或抛错只让这一轮少一段数据，审计记 `prepare-timeout` / `prepare-error`。
+- **取数阶段拿到触发消息，也能被外部叫停**：`prepare` 的 `trigger` 不再是空值——消息驱动的唤醒给一条与 `message.received` 同源的冻结投影（`kind`、`seq`、`messageId`、`occurredAt`、`author`、`text`、`directed`、`quoteTargetIsSelf`、`media`；合并转发与补收另带 `forwardCount` / `backfill`），时钟类唤醒（`timeout`、`idle`、`followup`）给 `null`，一条入站只消费一次；`signal` 在会话重置或退役时取消，节点不必等满整段预算。
 - **`ctx` 收敛**：`ctx.http.request` 恒返回 `{ ok, status, headers, body, json, error }`（错误码闭集 `blocked_url`/`network`/`timeout`/`aborted`/`redirect`/`too_large`/`invalid_json`）；新增 `ctx.members`、`ctx.wake`、`ctx.platforms`。
 - **配置收敛**：删除 `plugins.filters.inbound` 与 `plugins.limits.maxPromptAppendChars`（控制台「插件注入上限」一并移除，它已不控制任何行为）；插件设置只剩文件监听、钩子超时、安装开关与市场工具开关。
 - **自带插件迁移到 `onEvent`**：人物订阅 `message.received` 与三类成员事件，黑话词库订阅 `message.received`（补收的历史消息不参与学习），记忆保持纯节点注册。

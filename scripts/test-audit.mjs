@@ -131,6 +131,9 @@ const tests = [
   'test-persona-registry.mjs',
   // 人格目录与改名：目录 = 注册表 ∪ 缓存副本、单卡正文接口、卡名≠uid（内部跟随引用/外部交给 provider）。
   'test-persona-catalog.mjs',
+  // 取数阶段的触发消息：消息驱动的唤醒把入站投影交给 prepare，时钟唤醒给 null，
+  // 一次唤醒只消费一条；取数期间会话退役时取消信号立即生效（真内核端到端一遍）。
+  'test-prompt-trigger.mjs',
   // 命令注册表（P3a）：最长匹配、别名、元数据回退、权限/scope、冲突保留先注册者。
   'test-command-registry.mjs',
   // 命令闸门（权限唯一入口）：命中按 actor.role 判权、未命中的 / 文本当聊天、特权斜杠与

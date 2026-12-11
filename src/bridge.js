@@ -924,13 +924,15 @@ function readRoleState() {
   const silent = manualSilent ?? base.silent;
   return { ...base, role: configDefaultRoleName() ?? base.role ?? null, mode: silent ? 'silent' : 'active', silent, byKey };
 }
-/** config.json 的 role.default：名字不合法或人格文件不存在时视为未设置。 */
+/** config.json 的 role.default：本地名字要求文件存在，`provider:id` 只校验引用格式。 */
 function configDefaultRoleName() {
   const raw = bridgeCfg?.role?.default;
   if (typeof raw !== 'string' || !raw.trim()) return null;
   // 外部卡是 `provider:id`：冒号会被本地卡清洗规则吃掉，必须先按引用解析。
+  // 引用合法性不随 provider 在不在册变化——插件这次没加载成功，配置值也不该变成「未设置」，
+  // 否则会静默回退到 state/current-role.json 里的另一张卡，role.default 就不是唯一事实源了。
   if (raw.includes(':')) {
-    const ref = personaRef(raw);
+    const ref = parsePersonaRef(raw);
     return ref ? `${ref.providerId}:${ref.id}` : null;
   }
   const name = sanitizeRoleName(raw);
@@ -1146,14 +1148,36 @@ function saveActiveUserPlatform(id) {
 const PERSONA_CACHE_DIR = path.join(ROOT, 'state', 'persona-cache');
 const PERSONA_REF_RE = /^([a-z0-9][a-z0-9-]{0,31}):(.+)$/;
 
-/** 把 `provider:id` 解析成 provider 引用；provider 未注册或格式不对返回 null。 */
-function personaRef(raw) {
+/** `provider:id` 只做语法解析：provider 在不在册是「能不能刷新」的问题，不是引用合法性问题。 */
+function parsePersonaRef(raw) {
   const match = PERSONA_REF_RE.exec(String(raw ?? '').trim());
   if (!match) return null;
-  const provider = plugins?.personaProviderById?.(match[1]) ?? null;
   const id = match[2].trim();
-  if (!provider || !id) return null;
-  return { providerId: match[1], id, provider };
+  if (!id) return null;
+  return { providerId: match[1], id };
+}
+
+/** 需要动 provider（列表、编辑、删除、刷新）时用这个：provider 必须已注册。 */
+function personaRef(raw) {
+  const ref = parsePersonaRef(raw);
+  if (!ref) return null;
+  const provider = plugins?.personaProviderById?.(ref.providerId) ?? null;
+  return provider ? { ...ref, provider } : null;
+}
+
+/**
+ * 这张人格引用为什么没生效 / 为什么只能用缓存（只给告警文案用，不参与判定）。
+ * 三种原因对应三种处置：装或启用插件、让 provider 给出这张卡、补本地人格文件。
+ */
+function explainRoleRef(name) {
+  const ref = parsePersonaRef(name);
+  if (!ref) return { code: 'local-missing', miss: '本地人格文件不存在' };
+  const providerId = ref.providerId;
+  if (!plugins?.personaProviderById?.(providerId)) {
+    const why = `provider ${providerId} 未注册（插件未安装、已停用或加载失败）`;
+    return { code: 'provider-missing', miss: `${why}，也没有缓存副本`, degraded: why };
+  }
+  return { code: 'provider-empty', miss: `provider ${providerId} 没有给出这张卡，也没有缓存副本` };
 }
 
 function personaCacheFile(providerId, id) {
@@ -2798,6 +2822,7 @@ let mediaSweepTimer = null;
     roleSourceFor: (key) => roleSourceFor(readRoleState(), key),
     roleNameFor: (key) => roleNameFor(readRoleState(), key),
     roleCardFor,
+    explainRole: explainRoleRef,
     globalRoleName: () => readRoleState().role ?? null,
     log,
   });
@@ -14289,16 +14314,20 @@ function pluginSessionKey(entry) {
   // 给 persona-resolve 用的卡：本地卡要过二代的过滤与示例改写；
   // `provider:id` 读磁盘缓存（合成是同步的，在线刷新放在后台/列表时做）。
   function roleCardFor(name) {
-    const ref = personaRef(name);
+    const ref = parsePersonaRef(name);
     if (ref) {
+      // 缓存是注入用的副本：provider 不在册时它仍然可用（插件没装、加载失败、服务离线都算），
+      // 只是不能再刷新，所以标 stale 并把原因带出去，让解析层提示一次而不是每轮重试。
       const cached = readPersonaCardCache(ref.providerId, ref.id);
       if (!cached?.text) return null;
       const text = String(cached.text);
+      const registered = Boolean(plugins?.personaProviderById?.(ref.providerId));
       return {
         text,
         fingerprint: roleFingerprint(cached.name || ref.id, text),
         name: cached.name || ref.id,
-        stale: Boolean(cached.stale),
+        stale: Boolean(cached.stale) || !registered,
+        degraded: registered ? null : 'provider-missing',
       };
     }
     const raw = roleRawByName(name);

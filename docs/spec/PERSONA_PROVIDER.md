@@ -1,6 +1,6 @@
 # 人格 provider：三层解析、缓存与降级
 
-> 状态：v1.2.0 已实现。入口在 `src/persona-resolve.mjs`（优先级）、`src/plugins/persona.mjs`（缓存与降级）；参考实现是安装插件 `plugins/soulkit/`（人格卡 + 检索记忆 + 会话写回合并为一个插件，不入库，按需安装）。
+> 状态：v1.2.0 已实现。入口在 `src/persona-resolve.mjs`（优先级）、`src/plugins/persona.mjs`（缓存与降级）；参考实现是安装插件 `plugins/soulkit/`（人格卡 + 检索记忆 + 会话写回合并为一个插件，不入库，按需安装）。provider 插件除了满足 `persona-provider/1`，还要满足 `PLUGIN_KERNEL.md` 的清单与钩子——两套版本线都对了才会被激活。
 
 ## 0. 一句话
 
@@ -27,13 +27,23 @@
 解析规则（`src/persona-resolve.mjs`）：
 
 1. `byKey[key] === null` → `off`，到此为止（provider 不参与）。
-2. `byKey[key]` 是名字且本地卡存在 → 用它。
-3. 名字存在但本地卡不存在 → 记一行告警，继续往下（不因为一张删掉的卡让会话失去人格）。
-4. provider 有缓存卡 → 用它（带 `stale` 标记）。
-5. 全局 `role` 且本地卡存在 → 用它。
-6. 都没有 → `none`（桥接按「没有角色卡」处理）。
+2. provider 有该会话的卡（缓存）→ 用它（带 `stale` 标记）。
+3. 会话指定的名字能取到正文（本地卡，或 `provider:id` 的缓存副本）→ 用它。
+4. 全局 `role` 能取到正文 → 用它。
+5. 都没有 → `none`（按「没有角色卡」处理），并记一行带原因的告警。
 
-每条解析结果都带 `source`（`session` / `provider` / `global` / `off` / `none`），控制台「人格来源」页展示的就是这个字段。
+「能取到正文」对本地卡是 `roles/<名字>.md` 存在，对 `provider:id` 是缓存副本存在——与 provider 此刻在不在册无关（见 §2.1）。
+
+每条解析结果都带 `source`（`session` / `provider` / `global` / `off` / `none`），控制台「人格来源」页展示的就是这个字段；外部卡走缓存副本时另带 `stale: true`。
+
+### 2.1 provider 不在册时
+
+`provider:id` 的**引用合法性**与**可用性**是两件事：
+
+- 引用只校验格式（`providerId` + `id`）。`config.json` 的 `role.default` 不会因为插件这次没加载成功就变成「未设置」——否则会静默回退到 `state/current-role.json` 里的另一张卡，`role.default` 也就不再是唯一事实源。
+- 可用性两档：有缓存副本（`state/persona-cache/<provider>/<id>.json`）→ 注入它并标 `stale`；没有 → `none`。
+- 插件被停用、卸载或加载失败（包括按旧契约写的实现）都算「不在册」，与外部服务暂时离线走同一条降级路径。
+- 告警在读路径上做，按「同一张卡 + 同一原因」去重：首次一行，之后每 10 分钟最多一行，并带出被合并的次数；原因变化（provider 未注册 → provider 没给卡 → 本地文件缺失）立即再记一行。
 
 ## 3. provider 契约（`persona-provider/1`）
 
@@ -82,6 +92,7 @@ ctx.persona.register({
 - **降级**：`ttlMs` 过后进入 degraded（页面可见），仍用旧卡；`staleMaxMs` 后不再用。
 - **持久化**：`state/persona-cache.json`（`version: 1`，最多 200 条，按 `fetchedAt` LRU 裁剪，原子写）。重启后第一句话就能用上旧卡，不需要等第一次网络请求。
 - **超时**：注册表给 provider 的 `get` 一个预算（默认 1200ms），超时按失败处理，不阻塞唤醒。
+- **失败计数**：失败也在内存里留痕（没有旧卡时同样记），所以「人格卡刷新失败」每个会话只出现一次，成功即重置；失败条目既不落盘，也不计入 `status().keys`/`cards`。
 
 ## 5. 与桥接的接线
 
@@ -90,6 +101,8 @@ ctx.persona.register({
 | `currentRoleHintV2(key)` | 解析结果的正文；provider 卡原样 trim，本地卡过 `sanitizeRoleTextV2`（一代指令行过滤、示例空格改写），再按 `promptBlocks['core-persona'].maxChars`（默认 8000，1000~20000）截断 |
 | `currentRoleName(key)` | 解析结果的 `name`；`buildWakePromptV2Core`、`buildWakeReminderPromptV2`、`admin`（`op=get_prompt`）都用它 |
 | `currentRoleFingerprintV2(key)` | 同一张卡的指纹；没卡时也返回稳定值，避免每次唤醒重复注入「角色卡已更新」 |
+| `roleCardFor(name)` | 本地卡读 `roles/`，`provider:id` 读 `state/persona-cache/`；provider 不在册时仍返回缓存副本，并标 `stale: true` |
+| `configDefaultRoleName()` | 本地名字要求文件存在；`provider:id` 只校验引用格式，不随 provider 在册与否变化 |
 | `roleRefreshBlockV2(key)` | 名字改用 `currentRoleName`，不再读 `roleNameForKey` |
 | `deliverPromptNow(key)` | 唤醒时先 `personaWarm(key)`：异步、有超时、失败只记日志，不挡消息 |
 | `/role` 与「按会话设置人格」 | 仍写 `state/current-role.json`（L1/L3）；`off` 对 provider 生效 |
@@ -111,7 +124,8 @@ ctx.persona.register({
 
 ## 8. 验收
 
-- `scripts/test-persona-resolve.mjs`：L1 优先、`off` 硬覆盖、缺卡回落、L3 回落、`none`、`stale` 透传、`warm` 委托。
+- `scripts/test-persona-resolve.mjs`：L1 优先、`off` 硬覆盖、缺卡回落、L3 回落、`none`、`stale` 透传、缓存副本只提示一次（冷却与合并次数）、原因变化立即再提示、`warm` 委托。
+- `scripts/test-persona-registry.mjs`：连续失败只告警一次、成功重置、失败条目不冒充缓存。
 - `scripts/test-plugin-kernel.mjs`：注册表的 `warm` 前后行为、指纹格式、`status().persona`。
 - 手测：`GET /api/persona/sources` 与控制台只读页；把 soulkit 停掉后旧卡继续用、超过 24h 回落本地卡（`state/persona-cache.json` 可手工改 `fetchedAt` 验证）。
 

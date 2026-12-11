@@ -143,7 +143,11 @@ export function createPersonaRegistry({
         const sorted = [...entries.entries()].sort((a, b) => a[1].fetchedAt - b[1].fetchedAt);
         for (const [key] of sorted.slice(0, entries.size - limit)) entries.delete(key);
       }
-      const payload = { version: CACHE_VERSION, provider: active?.provider.id ?? null, entries: Object.fromEntries(entries) };
+      // 落盘的只有「真缓存」（card / none）：失败计数是内存态，重启后第一次失败重新告警一次即可。
+      const persisted = Object.fromEntries(
+        [...entries].filter(([, entry]) => entry.state === 'card' || entry.state === 'none'),
+      );
+      const payload = { version: CACHE_VERSION, provider: active?.provider.id ?? null, entries: persisted };
       fs.mkdirSync(path.dirname(stateFile), { recursive: true });
       const temporary = `${stateFile}.tmp-${process.pid}-${Date.now()}`;
       fs.writeFileSync(temporary, JSON.stringify(payload));
@@ -226,9 +230,11 @@ export function createPersonaRegistry({
         }
         throw new Error(`provider 返回未知状态: ${result.status}`);
       } catch (error) {
-        const failures = (entries.get(conversation)?.failures ?? 0) + 1;
         const previous = entries.get(conversation);
-        if (previous) entries.set(conversation, { ...previous, failures });
+        const failures = (previous?.failures ?? 0) + 1;
+        // 失败也要留痕：没有旧卡时就地为这个会话记一条，否则每次预热的 failures 都是 1，
+        // 「人格卡刷新失败」会跟着唤醒次数刷。有旧卡时保留旧卡，只加计数。
+        entries.set(conversation, previous ? { ...previous, failures } : { state: 'error', fetchedAt: 0, failures });
         lastError = String(error?.message ?? error);
         lastErrorAt = new Date(now()).toISOString();
         // 只在第一次失败时告警：连续失败时每次唤醒刷一行日志没有信息量。
@@ -330,18 +336,22 @@ export function createPersonaRegistry({
   function status() {
     load();
     const nowMs = now();
+    let keys = 0;
     let cards = 0;
     let stale = 0;
     let failures = 0;
     for (const entry of entries.values()) {
       failures += entry.failures ?? 0;
+      // 失败条目只是内存里的计数，不算缓存：它既不能被 resolve 命中，也不会落盘。
+      if (entry.state !== 'card' && entry.state !== 'none') continue;
+      keys += 1;
       if (entry.state !== 'card') continue;
       cards += 1;
       if (nowMs - entry.fetchedAt > degradeAfter) stale += 1;
     }
     return {
       provider: describe(),
-      keys: entries.size,
+      keys,
       cards,
       stale,
       degraded: stale > 0 || Boolean(lastError),

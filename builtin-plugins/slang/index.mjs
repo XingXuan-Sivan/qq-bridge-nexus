@@ -2,7 +2,6 @@
 // 同时给智能体两个工具（查词、提交候选）。
 //
 // 学习与研究靠内核的 ctx.agent：插件不自己建会话，也不碰 DSH 的配置。
-import { z } from 'zod';
 import {
   SLANG_STATUS,
   SLANG_MAX_ENTRIES,
@@ -188,6 +187,7 @@ export async function activate(ctx) {
     render: () => (config.enabled ? buildSlangContext(entries, config.injectMax) : '')
   });
 
+  const z = ctx.actions.schema;
   ctx.actions.register({
     key: 'slang_tools',
     label: '黑话',
@@ -227,7 +227,7 @@ export async function activate(ctx) {
           content: z.string().describe('要提交的陌生词或梗（最多 50 字）'),
           context: z.string().optional().describe('你是在什么语境或哪条消息里看到的')
         },
-        run: async ({ key, content, context }) => {
+        run: async ({ content, context }, { sessionKey: key }) => {
           const word = String(content ?? '').trim().slice(0, 50);
           if (!word) return { content: [{ type: 'text', text: '提交失败：黑话内容不能为空。' }], isError: true };
           const times = (submitTimes.get(key) ?? []).filter((at) => Date.now() - at < SUBMIT_WINDOW_MS);

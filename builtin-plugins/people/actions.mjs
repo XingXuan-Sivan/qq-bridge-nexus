@@ -1,4 +1,6 @@
-import { z } from 'zod';
+function reply(text, isError = false) {
+  return { content: [{ type: 'text', text }], isError };
+}
 
 function personText(person) {
   const name = person.preferredName || person.alias || person.displayName || '（未命名）';
@@ -6,6 +8,7 @@ function personText(person) {
 }
 
 export function registerActions(ctx, store) {
+  const z = ctx.actions.schema;
   ctx.actions.register({
     key: 'get_member',
     label: '群成员',
@@ -19,8 +22,8 @@ export function registerActions(ctx, store) {
         params: { query: z.string().max(40).optional() },
         run: ({ query }) => {
           const list = store.list(query ?? '').slice(0, 20);
-          if (!list.length) return { ok: true, text: '人物库里还没有成员。' };
-          return { ok: true, text: list.map(personText).join('\n') };
+          if (!list.length) return reply('人物库里还没有成员。');
+          return reply(list.map(personText).join('\n'));
         },
       },
       {
@@ -34,11 +37,11 @@ export function registerActions(ctx, store) {
         },
         run: ({ targetGroupId, userId }) => {
           const allowed = new Set((ctx.config?.crossGroupTargets ?? []).map(String));
-          if (!allowed.has(String(targetGroupId))) return { ok: false, error: '目标群不在插件的跨群白名单里' };
+          if (!allowed.has(String(targetGroupId))) return reply('目标群不在插件的跨群白名单里', true);
           const presence = store.presenceOf(userId, targetGroupId);
-          if (!presence) return { ok: true, text: `没有 ${userId} 在群 ${targetGroupId} 的记录。` };
+          if (!presence) return reply(`没有 ${userId} 在群 ${targetGroupId} 的记录。`);
           const state = presence.status === 'member' ? '在群里' : '已不在群里';
-          return { ok: true, text: `${userId} 在群 ${targetGroupId}：${state}` };
+          return reply(`${userId} 在群 ${targetGroupId}：${state}`);
         },
       },
       {
@@ -49,9 +52,9 @@ export function registerActions(ctx, store) {
         params: { userId: z.string().min(1).max(32) },
         run: ({ userId }) => {
           const person = store.getPerson(userId);
-          if (!person) return { ok: false, error: '人物库里没有这个人。' };
+          if (!person) return reply('人物库里没有这个人。', true);
           const notes = (person.notes ?? []).filter((note) => note.shareStatus !== 'private');
-          return { ok: true, text: [personText(person), notes.length ? notes.map((n) => `- ${n.text}`).join('\n') : '备注：无'].join('\n') };
+          return reply([personText(person), notes.length ? notes.map((n) => `- ${n.text}`).join('\n') : '备注：无'].join('\n'));
         },
       },
       {
@@ -62,7 +65,7 @@ export function registerActions(ctx, store) {
         params: { userId: z.string().min(1).max(32), text: z.string().min(1).max(120) },
         run: ({ userId, text }) => {
           const note = store.addNote(userId, text, { visibility: 'public' });
-          return note ? { ok: true, text: `已记下：${note.text}` } : { ok: false, error: '没找到这个人，或备注为空。' };
+          return note ? reply(`已记下：${note.text}`) : reply('没找到这个人，或备注为空。', true);
         },
       },
     ],

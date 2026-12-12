@@ -104,6 +104,7 @@ import { behaviorFieldSpecs, capabilityAllows, capabilityIssues, listAgentPlatfo
 import { toEnginePolicy, schedulingToFlat, schedulingFieldSpecs, presetOfScheduling, SCHEDULING_PRESET_CHOICES, SCHEDULING_PRESETS, SCHEDULING_PRESET_VALUES, behaviorSchedulingSpecs, behaviorSchedulingValues, schedulingPatchFromFlat, resolveSchedulingConfig, quoteAllowedFor, quoteDropReasonFor } from '../src/scheduling/config.mjs';
 // 动作注册表（S2）：能力位判定、动作清单与工具表都由它现算，夹具剥 import 后要按同名补回。
 import { resolve as resolveActions, snapshot as actionSnapshot, registerPluginGroup as registerPluginActionGroup, unregisterPlugin as unregisterPluginActions } from '../src/actions/registry.mjs';
+import { createPluginRpc, handlePluginRpc } from '../src/actions/plugin-rpc.mjs';
 import { promptProjection, toolSpecs } from '../src/actions/project.mjs';
 // 导入适配器即完成 QQ 平台动作组注册（拍一拍 / 表情），与真机启动路径一致。
 import '../src/user-side/adapters/qq/actions.mjs';
@@ -544,7 +545,7 @@ export async function bridgeHarness({ config = {}, savedState, files = {}, globa
     get stickerDescribeJob() { return activeStickerBehavior()?.describeJob ?? { running: false }; },
     emojiCdnCandidates, getImageDimensions, acceptImageBuffer, MAX_MEDIA_BYTES, bot,
     mediaRuntime,
-    isConversationBusyV2, v2TurnStartAt, turnLeaseNoted, TURN_BUSY_LEASE_MS,
+    isConversationBusyV2, toolCallNames, v2TurnStartAt, turnLeaseNoted, TURN_BUSY_LEASE_MS,
     selfIdentityTextV2,
     getMode() { return defaultMode(); },
     setSelfIdentity(display, id) {
@@ -677,7 +678,7 @@ export async function bridgeHarness({ config = {}, savedState, files = {}, globa
     listAgentPlatformDirs, listPlatforms, loadPlatform, readPlatformActions, readAgentPlatformTools, readAgentPlatformSurface, capabilityIssues,
     // 动作注册表与投影（S2）：resolve 给出各动作组的 state / why，snapshot 给控制台形状，
     // toolSpecs 与 promptProjection 分别给工具表和提示词投影。
-    resolveActions, actionSnapshot, promptProjection, toolSpecs,
+    resolveActions, actionSnapshot, promptProjection, toolSpecs, createPluginRpc, handlePluginRpc,
     // 平台配置（C2）：形状校验、读归一与派生视图都是纯函数，用真实现。
     AGENT_ENDPOINT_KEYS, CONFIG_VERSION, USER_TRANSPORT_KEYS, flatPlatformEntry, flatPlatforms, patchPlatformConfig, platformViews, platformsForWrite, readPlatforms, resolveConfig, setActivePlatform, userInstances,
     // `platforms.active` 的落地要真注册表；VM 里没有装配内置平台，桩掉。

@@ -57,11 +57,13 @@ test('内置插件：memory 与 slang 都从 builtin-plugins 载入并注册能�
     assert.equal(item.builtin, true, `${id} 应标记为内置`);
   }
   const memory = kernel.detail('memory');
+  assert.deepEqual(memory.actions, [], '声明保留身份字段的动作组必须被拒绝');
   assert.deepEqual(memory.blocks, ['memory-notes']);
   assert.deepEqual(memory.manifest.actions.ops.map((op) => op.op), [
     'memory_recall', 'memory_note', 'memory_append', 'memory_query', 'memory_remove', 'memory_clear',
   ]);
   const slang = kernel.detail('slang');
+  assert.deepEqual(slang.actions, ['slang_tools']);
   assert.deepEqual(slang.blocks, ['slang']);
   assert.ok(slang.hooks.includes('onEvent'), 'slang 需要 onEvent 才能收集消息');
   assert.deepEqual([...slang.manifest.events], ['message.received']);

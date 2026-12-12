@@ -3,6 +3,7 @@
 // 权限在这里收口：没申请的权限，ctx 上**根本不存在**对应属性。
 // 这样插件越权时是 `TypeError`，而不是「调用成功但被内核忽略」——后者会让插件作者
 // 以为能力可用，直到线上才发现没生效。
+import { z } from '../actions/schema.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 
@@ -183,6 +184,8 @@ export function createHostApi({ id, version, permissions, config, stateDir, log,
     // Agent 工具：插件声明一组动作，内核校验它与清单 `actions` 段一致后登记进动作表，
     // 于是它和其它工具一样出现在提示词、`/api/actions` 快照与控制台「命令」页里。
     ctx.actions = {
+      schema: z,
+      trustedInvocation: true,
       register: (definition) => deps.registerPluginActions?.(definition, id),
     };
   }

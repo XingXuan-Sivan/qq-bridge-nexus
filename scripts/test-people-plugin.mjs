@@ -1,3 +1,4 @@
+import { z } from '../src/actions/schema.mjs';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import fs from 'node:fs';
@@ -36,7 +37,7 @@ function fakeContext({ enabled = true, platforms = ['qq'], config = {} } = {}) {
     },
     prompt: { register: (definition) => prompt.push(definition) },
     commands: { register: (definition) => { commands.push(definition); return true; } },
-    actions: { register: (definition) => actions.push(definition) },
+    actions: { schema: z, register: (definition) => actions.push(definition) },
     files,
   };
   return { ctx, prompt, commands, actions, files, wakes };
@@ -111,7 +112,7 @@ test('启用后：命令写读、提示词节点与工具共用同一份人物�
 
   assert.equal(actions.length, 1);
   assert.equal(actions[0].key, 'get_member');
-  assert.equal(actions[0].ops.find((op) => op.op === 'get_person').run({ userId: '10001' }).ok, true);
+  assert.equal(actions[0].ops.find((op) => op.op === 'get_person').run({ userId: '10001' }).isError, false);
 });
 
 test('消息事件：作者用封套投影的 author（id + name），不返回任何值', async () => {

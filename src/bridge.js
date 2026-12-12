@@ -141,6 +141,7 @@ import {
   pickPermission,
   resolvePermission,
 } from './session/permission.mjs';
+import { createPluginRpc, handlePluginRpc } from './actions/plugin-rpc.mjs';
 import { resolve as resolveActions, snapshot as actionSnapshot, registerPluginGroup as registerPluginActionGroup, unregisterPlugin as unregisterPluginActions } from './actions/registry.mjs';
 import { promptProjection, toolSpecs } from './actions/project.mjs';
 
@@ -5966,6 +5967,15 @@ function pluginSessionKey(entry) {
     };
     // 二代会话工具必须仍命中当前模式的白名单/准入；避免白名单移除后旧 agentToken 继续读状态。
     const v2SessionAllowed = (k) => canEverRun(k, state);
+    const pluginRpc = createPluginRpc({
+      resolve: (key) => actionResolved(key ? platformIdOf(key) : activeUserPlatform()),
+      sessionFor: (id) => {
+        const key = reverse.get(id);
+        return key && cfg.socialV2?.enabled !== false && isCurrentSession(key, id)
+          && v2TurnStartAt.has(id) ? key : null;
+      },
+      toolFor: (id, call) => toolCallNames.get(id)?.get(call),
+    });
     const server = http.createServer(async (req, res) => {
       let url;
       try { url = new URL(req.url ?? '/', `http://127.0.0.1:${port}`); }
@@ -6295,6 +6305,7 @@ function pluginSessionKey(entry) {
         }
         if (!hasToken) {
           const tokenlessAgentAllowed = url.pathname === '/api/status'
+            || url.pathname === '/api/actions/plugins' // 由活跃执行调用绑定会话
             || url.pathname.startsWith('/api/send/')
             || url.pathname.startsWith('/api/images/');
           if (!tokenlessAgentAllowed) {
@@ -7422,6 +7433,11 @@ function pluginSessionKey(entry) {
           } catch (error) {
             sendJson({ ok: false, error: error?.message ?? '读取调度配置失败' }, 500);
           }
+          return;
+        }
+        if (url.pathname === '/api/actions/plugins') {
+          await handlePluginRpc({ req, res, readBody, sendJson, pluginRpc,
+            authorized: tokenEq(req.headers['x-console-token'], consoleToken) });
           return;
         }
         // 动作体检：控制台「动作」页读这一份，与提示词里的动作清单、MCP 工具面同源。

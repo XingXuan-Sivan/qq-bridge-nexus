@@ -9,6 +9,7 @@
 // 「名字」这一件事：声明了就是有，没声明就是没有；`defaultOff` 由平台自己关。
 import { readPlatformActions } from '../platforms/index.mjs';
 import { PLATFORMS_ROOT } from '../profiles/paths.mjs';
+import { z } from './schema.mjs';
 import groups from './groups/index.mjs';
 
 const GROUP_KEY_RE = /^[a-z][a-z0-9_]{1,31}$/;
@@ -48,6 +49,15 @@ function normalizeGroup(raw, source, index) {
     }
     const params = item.params ?? {};
     if (typeof params !== 'object' || Array.isArray(params)) invalid(`动作 ${key}.${op} 的 params 必须是对象（${where}）`);
+    if (source === 'plugin') {
+      for (const [field, schema] of Object.entries(params)) {
+        if (['op', 'key', 'token', 'sessionKey', 'callId', 'signal', '__proto__', 'constructor', 'prototype'].includes(field)) {
+          invalid(`插件动作 ${key}.${op} 不能声明保留字段 ${field}`);
+        }
+        if (!(schema instanceof z.ZodType)) invalid(`插件动作参数 ${field} 必须使用 ctx.actions.schema`);
+      }
+      z.toJSONSchema(z.strictObject(params), { io: 'input' });
+    }
     const handle = source === 'platform' ? item.call : item.run;
     if (typeof handle !== 'function') {
       invalid(`动作 ${key}.${op} 缺少 ${source === 'platform' ? 'call' : 'run'} 函数（${where}）`);
@@ -96,6 +106,9 @@ export function registerGroup(platformId, raw) {
   if (!id) invalid('平台动作组必须声明平台 id');
   const group = normalizeGroup(raw, 'platform', 0);
   if (core.has(group.key)) invalid(`平台动作组 ${group.key} 与核心组重名（${group.file}）`);
+  for (const table of plugin.values()) {
+    if (table.has(group.key)) invalid(`平台动作组 ${group.key} 与插件组重名`);
+  }
   const table = platform.get(id) ?? new Map();
   if (table.has(group.key)) invalid(`平台 ${id} 的动作组 ${group.key} 声明了两次（${group.file}）`);
   table.set(group.key, group);
@@ -118,6 +131,9 @@ export function registerPluginGroup(pluginId, raw) {
   if (!id) invalid('插件动作组必须声明插件 id');
   const group = normalizeGroup(raw, 'plugin', plugin.size);
   if (core.has(group.key)) invalid(`插件动作组 ${group.key} 与核心组重名（${group.file}）`);
+  for (const table of platform.values()) {
+    if (table.has(group.key)) invalid(`插件动作组 ${group.key} 与平台组重名`);
+  }
   for (const [owner, table] of plugin) {
     if (table.has(group.key)) invalid(`插件动作组 ${group.key} 与插件 ${owner} 重名（${group.file}）`);
   }

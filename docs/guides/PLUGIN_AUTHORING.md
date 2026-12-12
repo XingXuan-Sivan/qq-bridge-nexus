@@ -325,7 +325,7 @@ const messageId = await ctx.message.send('qq:group:456', '提醒：今天还没�
 ```
 
 ```js
-import { z } from 'zod';
+const z = ctx.actions.schema;
 
 ctx.actions.register({
   key: 'note_tools',
@@ -336,15 +336,19 @@ ctx.actions.register({
       op: 'note_read',
       label: '读签名',
       requires: [],
-      params: { key: z.string().optional().describe('要给哪个会话读，省略即当前会话') },
-      run: async ({ key }) => ({ content: [{ type: 'text', text: signs[key]?.text ?? '还没有签名。' }] }),
+      params: { limit: z.number().int().positive().optional() },
+      run: async ({ limit = 120 }, { sessionKey }) => ({
+        content: [{ type: 'text', text: (signs[sessionKey]?.text ?? '还没有签名。').slice(0, limit) }],
+      }),
     },
   ],
 });
 ```
 
 - 一个插件最多一个组；`key` 全局唯一，冲突只拒绝该组（写 `action-denied` 审计），插件其余部分照常跑。
-- op 的 `params` 用项目同一份 zod 实例；`run(params + { key })` 返回工具结果 `{ content, isError? }`。
+- API v4 的 `ctx.actions.schema` 提供宿主 Zod。参数必须能投影成 JSON Schema。每个 op 独立严格校验，保留字段 `op/key/token/sessionKey/callId/signal` 不得在 params 里声明。返回非空文本块数组 `{ content: [{ type: 'text', text }], isError?: boolean }`。
+- `ctx.actions.trustedInvocation` 表示宿主提供独立的执行上下文。`run(args, { sessionKey, callId, signal })` 的第二个参数只读。用 sessionKey 定位会话，用 callId 去重，向异步调用透传 signal。取消不保证撤销已提交的写入。
+- DSH 注入预设通过 `nexus__<组名>` 注册原生工具，15 秒刷新目录。桥接只允许本机已认证执行体访问 `/api/actions/plugins`，执行时复核活跃会话、在途工具名和调用 ID。独立 stdio MCP 不传执行身份，不提供插件工具。其他执行体适配器须提供等价的可信调用来源。
 - `requires` 引用平台 `platform.yml` 声明的能力位：平台没声明，这个工具在该平台上就不可用。
 - 声明的工具与核心工具一样进提示词、`/api/actions` 快照与控制台。
 

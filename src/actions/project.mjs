@@ -8,6 +8,8 @@ import { SESSION_FIELDS } from './schema.mjs';
 import { runDeclaredAction } from './execute.mjs';
 import { publicView } from './registry.mjs';
 
+export const pluginToolName = (key) => `nexus__${key}`;
+
 function promptOps(group) {
   return group.ops.filter((op) => op.state === 'on' && op.listed !== false);
 }
@@ -64,7 +66,8 @@ export function toolSpecs(resolved) {
     const ops = group.ops.filter((op) => op.state === 'on');
     if (!ops.length) continue;
     specs.push({
-      name: group.key,
+      source: group.source,
+      name: group.source === 'plugin' ? pluginToolName(group.key) : group.key,
       title: group.label,
       description: describeGroup(group),
       ops: ops.map((op) => ({
@@ -83,6 +86,8 @@ export function toolSpecs(resolved) {
  */
 export function registerTools(server, specs) {
   for (const spec of specs) {
+    // 独立 stdio 没有可信执行身份，插件工具只由带执行上下文的 Agent 适配器注册。
+    if (spec.source === 'plugin') continue;
     const catalogue = spec.ops
       .map((op) => `· ${op.op}（${op.label}）— ${op.description || op.summary}`)
       .join('\n');
@@ -136,16 +141,17 @@ export function promptProjection(resolved, mode = 'full') {
     return first?.summary || first?.description || group.summary;
   };
 
+  const displayName = (group) => group.source === 'plugin' ? pluginToolName(group.key) : group.key;
   const lineOf = (group) => {
     const ops = promptOps(group);
     const names = ops.length > 1 ? ` · ${ops.map((op) => op.op).join(' / ')}` : '';
-    return `${group.key}：${summaryOf(group)}${names}`;
+    return `${displayName(group)}：${summaryOf(group)}${names}`;
   };
 
   const list = mode === 'names'
-    ? available.map((group) => group.key).join(' / ')
+    ? available.map(displayName).join(' / ')
     : mode === 'groups'
-      ? available.map((group) => `${group.key}：${summaryOf(group)}`).join('\n')
+      ? available.map((group) => `${displayName(group)}：${summaryOf(group)}`).join('\n')
       : available.map(lineOf).join('\n');
 
   return {

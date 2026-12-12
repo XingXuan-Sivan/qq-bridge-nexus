@@ -36,6 +36,8 @@ rows:
   - id: tool-todo
     module: '@deepseek-ai/dsh-tool-todo'
     config: { allowParallelInProgress: true }
+  - id: nexus-plugin-actions
+    module: qq-agent-presets/plugin-actions.mjs
   - id: qq-tool-restrict
     module: qq-agent-presets/qq-tool-restrict.mjs
   - id: qq-approval-gate

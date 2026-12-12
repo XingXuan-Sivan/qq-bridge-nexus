@@ -25,7 +25,7 @@ export function getConfig() {
   }
 }
 
-function agentApiBase() {
+export function agentApiBase() {
   const port = Number(getConfig().consolePort) || 3100;
   return `http://127.0.0.1:${port}`;
 }

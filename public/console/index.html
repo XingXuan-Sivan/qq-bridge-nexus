@@ -47,6 +47,15 @@
 <body>
   <div class="bg-decor" aria-hidden="true"></div>
   <a class="skip-link" href="#mainContent">跳到主要内容</a>
+  <!-- 顶栏是外壳第一行（搜索 / 主题 / 刷新）。窄屏要靠它排在导航之前，所以 DOM 里也放在侧栏前面。 -->
+  <header class="topbar">
+    <div class="topbar-left">
+      <button class="btn btn-plain nav-toggle" id="sidebarToggle" type="button" data-sidebar-toggle aria-controls="mainNav" aria-expanded="true" aria-label="折叠侧栏" title="折叠侧栏"><span aria-hidden="true">☰</span></button>
+      <div class="breadcrumb"><a class="crumb-link" href="#overview">管理</a><span class="crumb-sep" aria-hidden="true">/</span><span class="crumb-current" aria-current="page">运行总览</span></div>
+    </div>
+    <!-- 全局搜索只有这一份：原来在页面标题旁，各页各写了一份，现在收回顶栏。 -->
+    <div class="topbar-actions"><div class="search-wrap"><label class="sr-only" for="consoleSearch">搜索功能或参数</label><input id="consoleSearch" type="search" class="search-box" placeholder="搜索功能或参数…" autocomplete="off" aria-controls="searchResults" aria-expanded="false"><div id="searchResults" class="search-results" hidden></div></div><button id="themeToggle" class="btn btn-plain icon-button" type="button" aria-label="切换深色模式" aria-pressed="false" title="切换深色 / 浅色主题">☾</button><button id="refreshConsole" class="btn btn-plain icon-button" type="button" aria-label="刷新控制台状态" title="刷新状态">↻</button></div>
+  </header>
   <aside class="sidebar" aria-label="控制台导航">
     <a href="#overview" class="brand"><span class="brand-mark" aria-hidden="true">q<span>↗</span></span><span>QQ Bridge<small>桥接控制台</small></span></a>
     <!-- 侧栏项由 js/nav.js 在拿到插件列表后渲染：系统页与插件页同一套结构。 -->
@@ -59,14 +68,6 @@
     </div>
   </aside>
   <div class="workspace">
-    <header class="topbar">
-      <div class="topbar-left">
-        <button class="btn btn-plain nav-toggle" id="sidebarToggle" type="button" data-sidebar-toggle aria-controls="mainNav" aria-expanded="true" aria-label="折叠侧栏" title="折叠侧栏"><span aria-hidden="true">☰</span></button>
-        <div class="breadcrumb"><a class="crumb-link" href="#overview">管理</a><span class="crumb-sep" aria-hidden="true">/</span><span class="crumb-current" aria-current="page">运行总览</span></div>
-      </div>
-      <!-- 全局搜索只有这一份：原来在页面标题旁，各页各写了一份，现在收回顶栏。 -->
-      <div class="topbar-actions"><div class="search-wrap"><label class="sr-only" for="consoleSearch">搜索功能或参数</label><input id="consoleSearch" type="search" class="search-box" placeholder="搜索功能或参数…" autocomplete="off" aria-controls="searchResults" aria-expanded="false"><div id="searchResults" class="search-results" hidden></div></div><button id="themeToggle" class="btn btn-plain icon-button" type="button" aria-label="切换深色模式" aria-pressed="false" title="切换深色 / 浅色主题">☾</button><button id="refreshConsole" class="btn btn-plain icon-button" type="button" aria-label="刷新控制台状态" title="刷新状态">↻</button></div>
-    </header>
     <main id="mainContent" tabindex="-1">
       <div class="page-heading"><div><div class="eyebrow">QQ BRIDGE / CONSOLE</div><h1 id="pageTitle">让每一次连接，都自然发生。</h1><p id="pageDescription">掌握桥接状态，轻松管理你的 QQ 智能伙伴。</p></div></div>
       <div id="connectionAlert" class="connection-alert" role="alert" hidden></div>

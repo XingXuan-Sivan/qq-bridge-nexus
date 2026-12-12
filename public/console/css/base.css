@@ -90,6 +90,32 @@ summary:focus-visible {
 [hidden] {
   display:none!important
 }
+
+/* ── 折叠动效（公共口径）──────────────────────────────────────────────
+   所有 <details> 折叠卡片 / 折叠组的展开与收起都走这一条：::details-content
+   让内容盒的 block-size 从 0 过渡到 auto，组件只写自己的外观，不再各写一套高度动画；
+   content-visibility 用 allow-discrete 延迟切换，收起时内容才不会先消失再收框。
+   表格（树表 / 分组表）的行高由单元格内容撑开，走同一档时长但换一套做法：
+   components/collapse/collapse.js 的 foldTable() + components/table/table.css 的 .fold-clip。 */
+@supports (interpolate-size:allow-keywords) and selector(::details-content) {
+  details::details-content {
+    interpolate-size:allow-keywords;
+    block-size:0;
+    overflow:hidden;
+    transition:block-size var(--fold-dur) var(--fold-ease),content-visibility var(--fold-dur);
+    transition-behavior:allow-discrete
+  }
+
+  details[open]::details-content {
+    block-size:auto
+  }
+}
+
+@media(prefers-reduced-motion:reduce) {
+  details::details-content {
+    transition:none
+  }
+}
 a {
   color:var(--accent);
   text-decoration:none

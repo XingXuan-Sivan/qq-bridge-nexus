@@ -1,4 +1,5 @@
-/* 折叠组：<details class="settings-group"> 的标题、箭头、展开记忆与内部行距。 */
+/* 折叠组：<details class="settings-group"> 的标题、箭头、展开记忆与内部行距。
+   展开 / 收起的高度动画不在这里：所有 <details> 共用 css/base.css 的 details::details-content 那一条。 */
 
 .settings-group {
   border:1px solid var(--card-border);
@@ -123,7 +124,7 @@
   border-right:1.6px solid var(--muted-soft);
   border-bottom:1.6px solid var(--muted-soft);
   transform:rotate(45deg);
-  transition:transform .22s ease
+  transition:transform var(--fold-dur) var(--fold-ease)
 }
 
 .settings-group[open] summary::after {

@@ -14,14 +14,16 @@
 /* 侧栏内部（品牌 / 导航 / 底部状态）与折叠状态、折叠动画都在 components/sidebar/sidebar.css。 */
 .workspace {
   grid-column:2;
-  grid-row:1 / span 2;
+  grid-row:2;
   display:grid;
-  grid-template-rows:var(--topbar-h) minmax(0,1fr);
+  grid-template-rows:minmax(0,1fr);
   min-width:0;
   min-height:0;
   overflow:hidden
 }
 .topbar {
+  grid-column:2;
+  grid-row:1;
   z-index:15;
   border-bottom:1px solid var(--card-border);
   background:var(--topbar-bg);
@@ -339,7 +341,8 @@ main > section[data-page] {
 @media(max-width:760px) {
   body {
     grid-template-columns:minmax(0,1fr);
-    grid-template-rows:auto minmax(0,1fr)
+    /* 窄屏三行：顶栏（搜索 / 主题）在上，导航横条居中，内容在下。 */
+    grid-template-rows:var(--topbar-h) auto minmax(0,1fr)
   }
 }
 
@@ -347,9 +350,9 @@ main > section[data-page] {
   .sidebar {
     position:static;
     grid-column:1;
-    grid-row:1;
+    grid-row:2;
     height:auto;
-    padding:18px 16px 8px;
+    padding:8px 16px;
     border-right:0;
     border-bottom:1px solid var(--card-border);
     overflow:visible;
@@ -360,12 +363,14 @@ main > section[data-page] {
 @media(max-width:760px) {
   .workspace {
     grid-column:1;
-    grid-row:2
+    grid-row:3
   }
 }
 
 @media(max-width:760px) {
   .topbar {
+    grid-column:1;
+    grid-row:1;
     padding:0 14px
   }
 }
@@ -414,10 +419,20 @@ main > section[data-page] {
   }
 }
 
-/* 窄屏：面包屑让位给搜索框（页面标题就在下面的页头里，不必再占一条）。 */
+/* 窄屏：顶栏只剩搜索与两个图标按钮（面包屑与折叠按钮在窄屏不出现）。
+   .topbar-left 整块隐掉，否则 justify-content:space-between 会把左边留成一大段空白。 */
 @media(max-width:760px) {
   .breadcrumb {
     display:none
+  }
+
+  .topbar-left {
+    display:none
+  }
+
+  .topbar-actions {
+    flex:1;
+    min-width:0
   }
 
   .search-wrap {

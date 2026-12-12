@@ -182,6 +182,13 @@
   --bp-md:900px;
   --bp-lg:1180px;
   --bp-xl:1500px;
+
+  /* ── 折叠动效（公共口径）────────────────────────────────────────────
+     折叠卡片 / 折叠组、折叠表与树表共用同一档时长与缓动：
+     CSS 侧见 base.css 的 details::details-content，表格行由
+     components/collapse/collapse.js 的 foldTable() 用同一组值过渡。 */
+  --fold-dur:.16s;
+  --fold-ease:cubic-bezier(.4,0,.2,1);
   color-scheme:light
 }
 

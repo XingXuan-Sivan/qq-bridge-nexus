@@ -6,6 +6,7 @@
 // 分页口径：**只隐藏行，不重建 DOM**（`<tr hidden>`）。这样表单里的 checkbox 始终在
 // 文档里，翻页不会丢取值；折叠行、勾选态、行内事件也不用重新绑定。
 import { esc } from '../../js/ui.js';
+import { foldTable } from '../collapse/collapse.js';
 
 const PAGE_SIZES = [10, 20, 50];
 
@@ -117,11 +118,19 @@ export function initGroupedTables(root = document) {
   if (!root) return () => {};
   const toggle = (row) => {
     const open = !row.classList.contains('open');
-    row.classList.toggle('open', open);
-    row.setAttribute('aria-expanded', open ? 'true' : 'false');
     const key = row.dataset.group;
-    root.querySelectorAll('tr.group-child').forEach((child) => {
-      if (child.dataset.group === key) child.hidden = !open;
+    const wrap = row.closest('.table-wrap');
+    const live = [...(wrap?.querySelectorAll('tr.group-child') || [])]
+      .filter((child) => child.dataset.group === key);
+    // 行高由表格排版决定，行内高度动画交给折叠组件的公共口径（与树表、<details> 同一档时长）。
+    foldTable(wrap, {
+      open,
+      rows: live,
+      apply: (value) => { for (const child of live) child.hidden = !value; },
+      mark: (value) => {
+        row.classList.toggle('open', value);
+        row.setAttribute('aria-expanded', value ? 'true' : 'false');
+      },
     });
   };
   const onClick = (event) => {
@@ -321,14 +330,34 @@ function setupTreeTable(table, hooks = {}) {
     }
   }
 
-  function setExpanded(row, open) {
+  // 渲染状态（aria / 箭头）与行显隐拆开：箭头在点击那一刻就转，行的显出则交给折叠动画的收尾。
+  function markExpanded(row, open) {
     const button = row.querySelector('[data-tree-toggle]');
     button?.setAttribute('aria-expanded', open ? 'true' : 'false');
     button?.setAttribute('aria-label', open ? '折叠' : '展开');
+    if (!open) for (const child of childrenOf(row)) markExpanded(child, false);
+  }
+
+  function showBranch(row, open) {
     for (const child of childrenOf(row)) {
       child.hidden = !open;
-      if (!open) setExpanded(child, false);
+      if (!open) showBranch(child, false);
     }
+  }
+
+  function setExpanded(row, open) {
+    markExpanded(row, open);
+    showBranch(row, open);
+  }
+
+  /** 参与这次折叠动画的行：展开只有下面一层（更深的层级收起时就不在），收起是整棵子树。 */
+  function branchRows(row, deep) {
+    const out = [];
+    for (const child of childrenOf(row)) {
+      out.push(child);
+      if (deep) out.push(...branchRows(child, true));
+    }
+    return out;
   }
 
   tbody.addEventListener('click', (event) => {
@@ -343,7 +372,13 @@ function setupTreeTable(table, hooks = {}) {
       button.setAttribute('aria-expanded', 'true');
       return;
     }
-    setExpanded(row, open);
+    // 与分组表共用同一条折叠动画：单元格内容包 .fold-clip 后过渡高度，行高随内容逐行长出来。
+    foldTable(row.closest('.table-wrap'), {
+      open,
+      rows: branchRows(row, !open),
+      apply: (value) => showBranch(row, value),
+      mark: (value) => markExpanded(row, value),
+    });
   });
 
   const matches = (row) => {

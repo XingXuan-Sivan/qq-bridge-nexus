@@ -19,7 +19,7 @@
 
 | 位置 | 作用 |
 | --- | --- |
-| `public/console/index.html` | 唯一入口：侧栏（底部是连接状态、版本号与新版本标签）、顶栏（折叠按钮 + 面包屑 + 全局搜索 + 主题 / 刷新两个无边框图标按钮）、各页 `<section>` 占位、弹窗（含「新版本」更新弹窗） |
+| `public/console/index.html` | 唯一入口：侧栏（底部是连接状态、版本号与新版本标签）、顶栏（折叠按钮 + 面包屑 + 全局搜索 + 主题 / 刷新两个无边框图标按钮，是 `<body>` 的直接子元素，窄屏排在导航之前）、各页 `<section>` 占位、弹窗（含「新版本」更新弹窗） |
 | `public/console/js/app.js` | 启动：加载页面片段、初始化路由、绑定全局交互 |
 | `public/console/js/router.js` | `consolePages` 路由表、`hydratePage()`（按需 fetch `pages/<name>/page.html` 与 `page.css`）、`parsePageHash()` / `onPageRoute()`（页面子路由）、hash 恢复、`onPageRefresh` |
 | `public/console/js/api.js` | 所有 `/api/*` 调用与错误归一 |
@@ -152,6 +152,22 @@ hydrateCollapses(root)   // 恢复 persist 的展开状态（幂等）
 输出 `<details class="settings-group"><summary>…</summary><div class="settings-content">…</div></details>`。页面级「默认展开第一组 + 按页面记忆」由 `components/groups/groups.js` 的 `initGroups(host,{pageId})` 负责，**不要**再叠一层 persist。
 
 `plain: true` 加 `.is-plain`：去掉外框与底色，只留一行可点的小标题。用于**卡片内部的分类分组**（平台清单的两个分类）与**详情页的只读附注段**（原始声明）——这两种位置再套一张卡就会变成卡中卡。
+
+**折叠动画是公共口径，不在各组件里各写一套**：
+
+- 折叠卡片 / 折叠组（所有 `<details>`）：`css/base.css` 的 `details::details-content` 把内容盒 `block-size` 从 `0` 过渡到 `auto`，`content-visibility` 用 `allow-discrete` 延迟切换；组件只写外观。
+- 折叠表与树表：行高由单元格内容撑开、`<tr>` 自己过渡不了。`components/collapse/collapse.js` 的 `foldTable()` 在点击时把参与折叠的每个单元格内容包进 `.fold-clip`，由 `components/table/table.css` 过渡「内容高度（`height: 0 ↔ auto`）+ 单元格上下内边距」——行高随内容连续变化，子行是逐行长出来的，下方的行（包括页面上跟随的卡片）跟着连续移动，不会再「子行瞬间跳出、只有底部空框在收」。
+- 组件只提供 `apply`（真正的行显隐）与 `mark`（箭头/`aria-expanded` 立刻生效），动画与收尾时机都由 `foldTable` 统一管。
+- 时长与缓动只来自 `tokens.css` 的 `--fold-dur` / `--fold-ease`；`prefers-reduced-motion: reduce`、浏览器不支持 `interpolate-size: allow-keywords`、或一次折叠超过 80 行（逐行重排会卡）时直接切换，不跑动画、也不留 `.fold-clip` 包装。
+
+```js
+foldTable(tableWrap, {
+  open,
+  rows,                                  // 参与动画的行（展开给下面一层，收起给整棵子树）
+  apply: (value) => { /* 真正的行显隐 */ },
+  mark: (value) => { /* 箭头 / aria 立刻更新 */ },
+})
+```
 
 ### 4.3 标签 `tag`
 

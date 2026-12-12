@@ -45,7 +45,8 @@
 }
 
 /* 分组可折叠表格（groupedTableHtml + initGroupedTables）：
-   组头是整行 colspan 的一行，可点/可回车；子行用 hidden 属性显隐（base.css 兜底 display:none）。 */
+   组头是整行 colspan 的一行，可点/可回车；子行用 hidden 属性显隐（base.css 兜底 display:none）。
+   展开/收起的行高动画见下方「可折叠行的行内动画」。 */
 .table-wrap tr.group-row {
   cursor: pointer;
   user-select: none;
@@ -73,7 +74,7 @@
   width: 16px;
   height: 16px;
   margin-left: auto;
-  transition: transform 0.18s ease;
+  transition: transform var(--fold-dur) var(--fold-ease);
 }
 .table-wrap .caret::before,
 .table-wrap .caret::after {
@@ -107,6 +108,37 @@
 }
 .table-wrap tr.group-child td:first-child {
   padding-left: 28px;
+}
+
+/* ---------- 可折叠行的行内动画（分组表子行 / 树表子行） ----------
+   行高由单元格内容撑开，`<tr>` 自己过渡不了；所以 components/collapse 的 foldTable()
+   在折叠前把每个单元格的内容包进 .fold-clip，由这里过渡「内容高度 + 单元格内边距」：
+   .is-folding 是整段动画（裁掉超出内容），.is-folded 是收起态（内容高度 0），
+   撤掉 .is-folded 就长回自然高度。内边距用行内样式写到 0（页面常按 #id 加 td 内边距，
+   类选择器盖不住）。时长与缓动只取 tokens.css 的 --fold-dur / --fold-ease。 */
+.table-wrap tr.fold-row td,
+.table-wrap tr.fold-row td > .fold-clip {
+  transition:
+    height var(--fold-dur) var(--fold-ease),
+    padding-top var(--fold-dur) var(--fold-ease),
+    padding-bottom var(--fold-dur) var(--fold-ease);
+}
+.table-wrap tr.fold-row td > .fold-clip {
+  /* 让 height: 0 ↔ auto 可以插值（Chrome 129+）；不支持时 foldTable 直接切换，不留半截动画。 */
+  interpolate-size: allow-keywords;
+}
+/* 只在动画期间裁切：静态时保持可溢出，展开后里面的开关/按钮焦点环不会被切掉。 */
+.table-wrap.is-folding tr.fold-row td > .fold-clip {
+  overflow: hidden;
+}
+.table-wrap.is-folded tr.fold-row td > .fold-clip {
+  height: 0;
+}
+@media (prefers-reduced-motion: reduce) {
+  .table-wrap tr.fold-row td,
+  .table-wrap tr.fold-row td > .fold-clip {
+    transition: none;
+  }
 }
 
 /* ---------- 完整表格（dataTableHtml）：工具栏 + 表体 + 分页 ----------
@@ -337,7 +369,7 @@
   width: 16px;
   height: 16px;
   transform: rotate(-90deg);
-  transition: transform 0.18s ease;
+  transition: transform var(--fold-dur) var(--fold-ease);
 }
 .data-table--tree .tree-caret::before,
 .data-table--tree .tree-caret::after {

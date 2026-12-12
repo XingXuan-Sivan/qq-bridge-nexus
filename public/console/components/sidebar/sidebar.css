@@ -306,17 +306,9 @@
     display:none
   }
 
+  /* 标题行（品牌与副标题）在窄屏自动隐藏：导航已经横排，品牌再占一行只会把内容挤下去 */
   .brand {
-    padding:0 4px 14px;
-    font-size:20px
-  }
-
-  .brand small {
-    font-size:10px
-  }
-
-  .brand-mark {
-    font-size:30px
+    display:none
   }
 
   .nav-item {

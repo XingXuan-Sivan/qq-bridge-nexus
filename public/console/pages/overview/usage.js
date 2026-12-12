@@ -825,7 +825,8 @@ function renderUsageRecent(r) {
 // 价目表只在「全局配置 › 行为与模型」的最后一张卡里维护；这里只把结果画在摘要下面那句说明的
 // 第一个分句（#usageMsg）：默认模型有价 → 「每 3 秒自动同步」；没有 → 变灰，提示去补一条。
 function paintPricingStatus(msg, pricing) {
-  if (!pricing || pricing.priced) { setMsg(msg, '每 3 秒自动同步', 'ok'); return; }
+  // 同步说明是摘要下面那句话的第一个分句，和后半段共用一样的灰色（只有缺价/失败才变色）。
+  if (!pricing || pricing.priced) { setMsg(msg, '每 3 秒自动同步'); return; }
   setMsg(msg, pricing.model
     ? `价目表未匹配默认模型「${pricing.model}」 · 点「价目表」补一条`
     : '还没选默认模型 · 点「价目表」配置价目', 'info');
@@ -961,8 +962,8 @@ export function init() {
     const msg = document.getElementById('usageMsg');
     try {
       const r = await api('/api/tokens/reset', 'POST', {});
-      msg.textContent = r.ok ? '✅ 账本已清空' : ('❌ ' + (r.error || '失败'));
-      msg.className = r.ok ? 'form-actions-status ok' : 'form-actions-status err';
+      if (r.ok) setMsg(msg, '✅ 账本已清空');
+      else setMsg(msg, '❌ ' + (r.error || '失败'), 'err');
     } catch (error) {
       setMsg(msg, '❌ ' + (error?.message || '失败'), 'err');
     }

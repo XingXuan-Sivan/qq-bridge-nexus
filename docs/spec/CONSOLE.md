@@ -19,7 +19,7 @@
 
 | 位置 | 作用 |
 | --- | --- |
-| `public/console/index.html` | 唯一入口：侧栏、顶栏、全局搜索、各页 `<section>` 占位、弹窗 |
+| `public/console/index.html` | 唯一入口：侧栏（底部是连接状态、版本号与新版本标签）、顶栏（折叠按钮 + 面包屑 + 全局搜索 + 主题 / 刷新两个无边框图标按钮）、各页 `<section>` 占位、弹窗（含「新版本」更新弹窗） |
 | `public/console/js/app.js` | 启动：加载页面片段、初始化路由、绑定全局交互 |
 | `public/console/js/router.js` | `consolePages` 路由表、`hydratePage()`（按需 fetch `pages/<name>/page.html` 与 `page.css`）、`parsePageHash()` / `onPageRoute()`（页面子路由）、hash 恢复、`onPageRefresh` |
 | `public/console/js/api.js` | 所有 `/api/*` 调用与错误归一 |
@@ -53,7 +53,7 @@ public/console/
 
 1. **一个组件一个目录**，`<name>.js` + `<name>.css` 同住，方便连样式一起搬；样式跟着组件走，不汇到公共文件里。
 2. **js 只导出工厂与绑定函数**：`xxxHtml(opts)` 返回 HTML 字符串、`bindXxx(root, opts)` 负责事件；不导出全局副作用、不在 import 时执行 DOM 操作。
-3. **css 自包含**：组件 css 只写自己的类名（`.searchbox`、`.modal`…），**不写标签选择器、不做全局重置**；颜色/圆角一律取 `var(--…)` 令牌。
+3. **css 自包含**：组件 css 只写自己的类名（`.searchbox`、`.modal`…），**不写标签选择器、不做全局重置**；颜色/圆角一律取 `var(--…)` 令牌。唯一例外是 `components/sidebar/sidebar.css`：折叠动画靠 `<html data-sidebar>` 上的属性选择器改外壳 `<body>` 的栅格列宽，因为被折叠的正是 `body` 的栅格，没有任何组件自己的类能表达它。
 4. **外观不许依赖标签属性**：不要用 `input[type=text]` 这种靠属性命中的规则当组件外观来源——漏写 `type` 就会退回浏览器默认样式。
 5. **页面专属组件先留在页内**：只服务一个页面、短期不会复用的，写在 `pages/<name>/page.js`；等第二个使用者出现再上提到 `components/`。
 6. **样式只在两处**：全局层（`css/`）与组件层（`components/*/*.css`）。页面 `page.css` 只写该页独有的布局微调。
@@ -234,7 +234,8 @@ tileHtml({ id, title, icon, badges, meta, description, tags, facts, error, actio
 | `detail-head` | `detailHeadHtml({ title, code, meta, badges, backLabel })` | 二级页页头：返回按钮（`data-detail-back`，点击由页面的事件委托接住）+ 标题 + 可选的 `code` 次级标识 + 一行说明 + 右侧徽标。`title` / `code` / `backLabel` 由组件转义，`meta` 与 `badges` 是已渲染的片段（调用方转义）。样式 `components/detail-head/detail-head.css` 写 `grid-column: 1 / -1`，直接放进 `display:contents` 的二级页外壳即可；现在它放在 `detail-panel` 大卡里，那条网格声明在卡内不再生效（卡不是网格容器）；平台详情与插件详情共用 |
 | `key-value` | `keyValueHtml({ rows, columns })` | 键值网格：把两三列、行数又少的「属性 / 值」表格摊成「两对一行」（`columns` 可 1–3）。值可以是 HTML 片段（标签、代码、补充说明），调用方转义；一行放不下就只开一对（`columns: 1`），长值给 row 加 `wide` 独占整行。**短属性优先用它，不要用 `dataTableHtml`**——两列表格会一屏只放十行、剩下都是留白，还给人「这是可排序数据集」的错觉 |
 | `detail-panel` | `detailPanelHtml({ body })` / `detailSectionHtml({ title, note, actions, body })` / `detailCardHtml({ title, note, value, text, hint, actions, body })` / `detailCardsHtml(cards, { wide })` | 详情页版面：**整页就是一张大卡**，页头、结论句、标签条与面板都在卡里；卡内按分区排，分区之间靠分隔线分层；分区里的短内容用带边框小卡（`.detail-panel-card`），给 `value` 就是「标签 / 数值 / 脚注」的数字卡，`wide` 用于药丸清单或带表单的一组。大卡里再挂 `cardHtml` 的组件（平台、行为档案）会被统一降成小卡外观。**详情页不要再用多张 `.card` 平铺，也不要把页头留在卡外** |
-| `search-box` | `searchBoxHtml({ id, placeholder, value, label, className })` / `bindSearchBox(input, onQuery, { onEnter })` | 固定产出 `type="search"` + `class="search-box"`，宽度用 `input.search-box--w240` 而不是工具类 |
+| `sidebar` | `initSidebar({ scope, root, toggle })` → `{ state, set, toggle }` | 侧栏外壳（`.sidebar` 与 `<body>` 的栅格）留在 `css/layout.css`，内部结构与折叠动画都在 `components/sidebar/sidebar.css`。折叠状态写在 `<html data-sidebar="expanded\|collapsed">`；初值由**非 module 的 `js/sidebar-boot.js`** 在样式表之前先写（与 `theme-boot.js` 同理，否则首屏会先按展开画一遍再收起），`initSidebar()` 只在之后接管。折叠是**迷你态**而不是消失：栅格收到 `64px`（动画就是 `grid-template-columns` 的 `.26s` 过渡，`prefers-reduced-motion` 时关掉），品牌只留图形、`.nav-label` 换成分隔线、`.nav-text` 收起、`.nav-count` 变成图标右上角小角标、底部只留连接状态的圆点，**导航图标仍可点、仍能切页**，所以折叠态不挂 `inert` / `aria-hidden`；按钮同步 `aria-expanded` / `aria-label`（折叠侧栏 / 展开侧栏），localStorage 键 `qq-console-sidebar`；≤760px 折叠不生效（窄屏走顶部横条，并隐藏底部状态 / 版本那一行）。折叠按钮 `.nav-toggle` 与顶栏主题、刷新按钮同一档：`.btn.btn-plain` + 无边框（`css/base.css` + `css/layout.css` 的 `.icon-button`），页面不写自己的折叠逻辑 |
+| `search-box` | `searchBoxHtml({ id, placeholder, value, label, className })` / `bindSearchBox(input, onQuery, { onEnter })` | 固定产出 `type="search"` + `class="search-box"`，宽度用 `input.search-box--w240` 而不是工具类。现在**只有顶栏一份**（`#consoleSearch`），页面里不再放搜索框 |
 | `modal` | 三段式弹窗 | 被 `message-box` 复用 |
 | `form` | 见 [CONSOLE_FORMS.md](./CONSOLE_FORMS.md) | 表单控件工厂与 `createForm()` |
 
@@ -244,9 +245,11 @@ tileHtml({ id, title, icon, badges, meta, description, tags, facts, error, actio
 
 **根因**：页面里的搜索框写成 `<input class="u-maxw-240 search-box">`，**没有 `type` 属性**；而输入框基础外观规则当时是 `input[type=text],input[type=search],…`。`[type]` 不匹配 → 整条规则不生效 → 只剩浏览器默认描边。
 
-**做法**：组件固定产出 `type="search"`；`input.search-box` 自包含声明背景/描边/圆角/内距/字号与 Safari 原生装饰；全局层不再写搜索框外观；静态断言锁住「`input.search-box` 是唯一定义处、5 个页面搜索框都带 `type="search"`」。
+**做法**：组件固定产出 `type="search"`；`input.search-box` 自包含声明背景/描边/圆角/内距/字号与 Safari 原生装饰；全局层不再写搜索框外观；静态断言锁住「`input.search-box` 是唯一定义处、`#consoleSearch` 带 `type="search"`」。
 
-**判据**：1440 宽下三页与右上角的搜索框在描边、圆角、高度、字号上一致；`node scripts/test-console-static.mjs` 通过；把 `type` 或 class 删掉时断言能红。
+**现状**：原来 `.page-heading` 里那个搜索框会随每页重复出现，现已删掉，全局搜索只剩顶栏一份（`#consoleSearch` + `#searchResults`，`positionConsoleSearch()` 用 `position:fixed` 定位结果面板）；表格自己的本地筛选（`tableToolbarHtml` 的 `search`）仍留在工具栏里，与全局导航搜索是两件事。
+
+**判据**：1440 宽下顶栏搜索框在描边、圆角、高度、字号上只有一份定义；`node scripts/test-console-static.mjs` 通过；把 `type` 或 class 删掉时断言能红。
 
 ---
 
@@ -276,7 +279,7 @@ tileHtml({ id, title, icon, badges, meta, description, tags, facts, error, actio
 
 | 门禁 | 覆盖什么 |
 | --- | --- |
-| `node scripts/test-console-static.mjs` | 结构约定：页面必须用 `tableHtml`、不许手写 `className='meta ok\|err'`、组件导出齐全、`input.search-box` 唯一定义、页面搜索框带 `type`；市场面板不许出现分类枚举表、分页必须复用 `pagerHtml` |
+| `node scripts/test-console-static.mjs` | 结构约定：页面必须用 `tableHtml`、不许手写 `className='meta ok\|err'`、组件导出齐全、`input.search-box` 唯一定义在顶栏且带 `type`、页面里不得再出现搜索框；市场面板不许出现分类枚举表、分页必须复用 `pagerHtml` |
 | `PLAYWRIGHT_MODULE=playwright-core npm run test:console-ui` | 浏览器回归：点得动、请求发得出、29 条写载荷契约基线、几何与分页、移动端无横向溢出 |
 | `npm run test:audit` | 全量脚本回归（提交前必跑） |
 | 截图 | 视觉一致性：`sessions` / `platforms` / `persona` / `overview` 三档（1440 / 1180 / 760） |

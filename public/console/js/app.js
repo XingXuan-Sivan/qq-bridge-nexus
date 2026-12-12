@@ -4,12 +4,16 @@ import { api, bootstrapConsoleToken } from './api.js';
 import { showConsoleToast, applyPageA11y, fmtAgoMs, esc } from './ui.js';
 import { consolePages, getCurrentPage, initRouter, refreshConsolePageGroups, refreshCurrentPage, registerConsolePage, setConsolePage, setSearchCloser, unregisterConsolePage } from './router.js';
 import { mountPluginFrame } from './plugin-frame.js';
+import { initReleaseNotes } from './release.js';
 import { observeIcons } from '../components/icon/icon.js';
+import { initSidebar } from '../components/sidebar/sidebar.js';
 import { renderNav } from './nav.js';
 import { setMsg } from '../components/message/message.js';
 import { loadPlatforms, listPlatforms, platformsLoaded } from './registry.js';
 
 bootstrapConsoleToken();
+// 侧栏折叠（状态、持久化、动画都在组件里）：骨架里有 .sidebar 与折叠按钮就会生效。
+initSidebar();
 // 插件图标：把 [data-icon-src] 占位内联成 svg，让 currentColor 生效（暗色主题可见）。
 observeIcons();
 // 平台注册表（B7 / C7）预热：页面渲染不等网络，先把两侧平台的平台名、会话类型与上限拉回本地。
@@ -137,6 +141,9 @@ function updateOverview(status) {
     connection.textContent = `${agentLabel} ${agent.ready ? '已连接' : '未连接'}`;
     connection.className = 'status-badge ' + (agent.ready ? 'online' : 'offline');
   }
+  // 侧栏底部的版本号：只认 /api/status 的 version（package.json 是唯一来源），不在前端写死。
+  const versionEl = document.getElementById('sidebarVersion');
+  if (versionEl && status.version) versionEl.textContent = 'v' + String(status.version);
   const agentEl = document.getElementById('metricAgent');
   if (agentEl) {
     agentEl.textContent = agentLabel;
@@ -146,8 +153,6 @@ function updateOverview(status) {
   if (agentHint) agentHint.textContent = connectModeText(agent) + ' · ' + (agent.ready ? '已连接' : '未连接');
   renderUserPlatformMetric();
   renderUpstreamHealth(status.snowluma);
-  const access = document.getElementById('accessSummary');
-  if (access) access.textContent = '所有者 ' + (status.owner?.id ?? '未设置') + ' · ' + (status.allowGroups || []).length + ' 个白名单群 · ' + (status.allowPrivate || []).length + ' 位白名单好友';
   const updated = document.getElementById('lastUpdated');
   if (updated) updated.textContent = '状态同步于 ' + new Date().toLocaleTimeString('zh-CN', { hour12: false });
   const alert = document.getElementById('connectionAlert');
@@ -187,6 +192,9 @@ document.getElementById('refreshConsole').addEventListener('click', async functi
 });
 
 applyPageA11y();
+
+// 「新版本」标签与更新弹窗：只有外壳，与当前页无关，不用等路由。
+void initReleaseNotes();
 
 const searchInput = document.getElementById('consoleSearch');
 const searchResults = document.getElementById('searchResults');

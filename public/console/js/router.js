@@ -330,12 +330,15 @@ export function parsePageHash(hash) {
 function restoreInitialPage() {
   // 旧书签（#reference、#behavior）先归一，再按现行页面表判定，不当成无效页面。
   const route = parsePageHash(location.hash);
+  // 下面 replaceState 会把 hash 改写成合法值，所以「进来时带没带 hash」要先记下来，
+  // 否则冷启动（无 hash）也会误报「没有这个页面」。
+  const hadHash = location.hash.length > 1;
   const storedPage = readStoredPage();
   const initialPage = route.page || (Object.hasOwn(consolePages, storedPage ?? '') ? storedPage : 'overview');
   const initialHash = hashOf(initialPage, route.sub, route.tab);
   setConsolePage(initialPage, { updateHash: false, sub: route.sub, tab: route.tab });
   if (location.hash !== initialHash) history.replaceState({}, '', initialHash);
-  if (location.hash.length > 1 && !route.page) showConsoleToast('没有这个页面，已回到上次停留的位置');
+  if (hadHash && !route.page) showConsoleToast('没有这个页面，已回到上次停留的位置');
 }
 
 /** 绑定导航、hash、popstate 与首屏恢复；入口脚本在所有页面模块加载后调一次。 */

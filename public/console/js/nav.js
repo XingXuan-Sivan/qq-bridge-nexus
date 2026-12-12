@@ -33,7 +33,9 @@ export const BUILTIN_NAV = [
   { view: 'commands', group: 'ext', label: '命令', icon: '⌥', order: 40 },
 ];
 
-/** 一个导航项：结构对系统项与插件项完全一致，图标位走 icon 组件。 */
+/** 一个导航项：结构对系统项与插件项完全一致，图标位走 icon 组件。
+ *  文字单独包一层 .nav-text：侧栏折叠成迷你态时只收起文字、图标仍在（见 sidebar.css）。
+ *  title / aria-label 给折叠后只剩图标的那一项留一个可读的提示。 */
 function navItemHtml(item) {
   const iconSource = item.svg ? { svg: item.svg } : { glyph: item.icon || '◈' };
   const iconClass = ['nav-icon', item.iconClass].filter(Boolean).join(' ');
@@ -43,7 +45,7 @@ function navItemHtml(item) {
     item.pluginId ? `data-plugin-nav="${esc(item.pluginId)}"` : '',
   ].filter(Boolean).join(' ');
   const count = item.countId ? `<span class="nav-count" id="${esc(item.countId)}" hidden></span>` : '';
-  return `<button type="button" class="nav-item" ${attrs}>${iconHtml({ icon: iconSource, size: 'xs', className: iconClass })}${esc(item.label)}${count}</button>`;
+  return `<button type="button" class="nav-item" ${attrs} title="${esc(item.label)}" aria-label="${esc(item.label)}">${iconHtml({ icon: iconSource, size: 'xs', className: iconClass })}<span class="nav-text">${esc(item.label)}</span>${count}</button>`;
 }
 
 /**

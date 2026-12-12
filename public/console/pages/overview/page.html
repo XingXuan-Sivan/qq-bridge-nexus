@@ -6,12 +6,11 @@
 <div id="section-usage" class="stack-page">
 <section id="section-usage-summary" class="overview-summary overview-summary--spend">
   <div class="overview-metric-grid" data-usage-fields="summary"></div>
-  <!-- 接入两个以上平台时由 usage.js 填内容并取消隐藏：同一组指标按平台拆开看。 -->
-  <p class="meta">累计总量取 <code>tokenUsage</code> 投影，逐轮明细由 <code>assistant/message</code> 折算；金额按当前 Agent 平台的价目折算（价目表在「全局配置 › 行为与模型」里维护），区分高峰 / 空闲。</p>
+  <!-- 接入两个以上平台时由 usage.js 填内容并取消隐藏：同一组指标按平台拆开看。
+       自动同步的说明并进这一行（原来跟在按钮后面），句子的后半段仍是金额口径。 -->
+  <p class="meta"><span id="usageMsg">读取中…</span>；金额按当前 Agent 平台的价目折算（价目表在「全局配置 › 行为与模型」里维护），区分高峰 / 空闲。</p>
   <div class="row" data-usage-fields="actions"></div>
 </section>
-
-<p class="overview-footnote" id="accessSummary">正在读取全局准入…</p>
 
 <!-- 卡片外壳由 page.js 的 renderCards() 用 components/card/card.js 生成，这里只留宿主。 -->
 <div id="overviewCards" class="stack-page"></div>

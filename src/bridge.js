@@ -111,8 +111,9 @@ import { INBOUND_DROP, createInboundPipeline } from './user-side/inbound.mjs';
 import { cardText } from './user-side/segments.mjs';
 import { parseApprovalReply } from './admin/approval-reply.mjs';
 import { isAnswerWord, parseQuestionReply, questionNumbering, resolveAnswer } from './admin/question-reply.mjs';
-import { productVersion } from './lib/pkg-version.mjs';
+import { productRepository, productVersion } from './lib/pkg-version.mjs';
 import { createSystemUpdater } from './lib/system-update.mjs';
+import { createReleaseFeed } from './lib/release-feed.mjs';
 // 媒体管线（M2）：配置形状、缓存与注册表都是核心能力，平台只提供取数实现。
 import { budgetOf, normalizeMediaConfig, validateMediaConfig } from './media/config.mjs';
 import { createArtifactStore, ensureMediaRoots } from './media/artifact.mjs';
@@ -965,6 +966,13 @@ const systemUpdater = createSystemUpdater({
       return { ok: false, stdout: String(error?.stdout ?? ''), error: String(error?.stderr || error?.message || error).trim() };
     }
   },
+});
+
+// 系统新版本：只回答「远端最新 Release 是哪个版本、正文是什么」，给侧栏的版本号与更新弹窗用。
+// 判据与缓存都在 src/lib/release-feed.mjs；地址只认 package.json 的 repository。
+const releaseFeed = createReleaseFeed({
+  repo: productRepository(),
+  currentVersion: productVersion,
 });
 
 /**
@@ -6514,6 +6522,12 @@ function pluginSessionKey(entry) {
         if (req.method === 'POST' && url.pathname === '/api/system/update') {
           const result = systemUpdater.apply();
           sendJson(result, result.ok ? 200 : (result.status ?? 400));
+          return;
+        }
+        // 系统新版本：读 GitHub 最新 Release 的版本号与正文（markdown），供侧栏「新版本」与更新弹窗。
+        // 带缓存，不随控制台轮询打 GitHub；?refresh=1 跳过缓存。
+        if (req.method === 'GET' && url.pathname === '/api/system/release') {
+          sendJson(await releaseFeed.read({ refresh: url.searchParams.get('refresh') === '1' }));
           return;
         }
         // 提示词结构：树、预览、配置。

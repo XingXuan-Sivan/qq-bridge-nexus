@@ -65,3 +65,14 @@
 .tag:hover {
   transform:translateY(-1px)
 }
+
+/* 可点击标签（tag(text, { as: 'button' })）：颜色与尺寸全部沿用 .tag 系列，
+   这里只把 button 的字体基线拉回来（不跟 base.css 的控件标尺走），并给一个悬停提示。 */
+button.tag {
+  font-size:10px;
+  line-height:1.4
+}
+
+button.tag:hover {
+  border-color:var(--accent-border-soft)
+}

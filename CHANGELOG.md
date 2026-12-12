@@ -19,6 +19,11 @@
 - **修复全局配置页孤儿声明**：`public/console/pages/config/page.css` 里一段没有选择器的 `flex/width` 残片会被 CSS 解析器并入下一条规则，吞掉 `.config-layout`，导致宽屏下配置页只剩单列；删除残片并让 `.config-layout` 恢复单列纵向排列。
 - **注入块页表格不再撑破页面**：`u-mt-8-grid` 的隐式 `auto` 列按表格最小内容宽度撑开，改为 `minmax(0,1fr)`，表格在卡片内滚动，页面没有横向溢出。
 - **插件页与总览页去掉遗留的 `grid-column` 兜底**：`[data-plugins-panel]`、`#section-usage` 等宿主改为正常纵向容器，`display:contents` 不再出现在组件与页面里。
+- **顶栏接管全局搜索与状态**：各页重复的搜索框删除，全局搜索只剩顶栏 `#consoleSearch` 一份；连接状态（平台名取自 `/api/status`，不写死）移到侧栏底部替换「本地控制台」，主题 / 刷新改为与折叠按钮同款的无边框按钮并固定宽度，不再被搜索框挤扁；顶栏左右内边距从 40px 收到 24px。
+- **侧栏可折叠为迷你图标条**：折叠不是消失，而是收到 64px 只留图标（仍可点图标切页）；分组标题换成分隔线、导航计数变成图标右上角角标、底部只留连接圆点，折叠态不挂 `inert`。状态写 `<html data-sidebar>`，初值由 `js/sidebar-boot.js` 在样式表之前写（首屏不闪），动画是外壳 `grid-template-columns` 的 `.26s` 过渡；移动端侧栏底部状态 / 版本行自动隐藏。
+- **侧栏显示系统版本，有新版本时可看 Release 说明**：版本号读系统实际版本；有新版本时旁边挂 tag 组件的「新版本」标签，点开用 markdown 组件展示 GitHub 最新 Release，底栏「关闭 / 更新」走 `POST /api/system/update`（新增 `GET /api/system/release` 与 `src/lib/release-feed.mjs`）。
+- **运行总览去掉所有者脚注行**：摘要说明改为「每 3 秒自动同步；金额按当前 Agent 平台的价目折算（…），区分高峰 / 空闲」，不再单独显示所有者 / 白名单数量。
+- **修复冷启动误报「没有这个页面」**：路由恢复时先记下进页时带没带 hash，再归一地址，不再把无 hash 的冷启动当成旧地址。
 
 ### 插件
 

@@ -242,6 +242,8 @@ const tests = [
   'test-market-index.mjs',
   // 系统更新：只做安全快进，脏工作区/本地提交/远端不可达都拒绝（假 git，不碰真仓库）。
   'test-system-update.mjs',
+  // 系统新版本：GitHub 最新 Release 的仓库解析、版本判定与 TTL 缓存（假 fetch，不打网络）。
+  'test-release-feed.mjs',
   // preset 源与 bundle patch 不漂移（v0.3.0 起多了 readonly，一并钉住）。
   'test-agent-preset-patches.mjs',
   // v0.4.0 控制中心：目录识别、数据迁移、鉴权、子进程管理、固定命令集与 L6（只由用户点击启停 SnowLuma）。

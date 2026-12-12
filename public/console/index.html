@@ -8,11 +8,13 @@
 <title>QQ 桥接控制台</title>
 <link rel="icon" href="/console/img/favicon.svg" type="image/svg+xml">
 <script src="/console/js/theme-boot.js"></script>
+<script src="/console/js/sidebar-boot.js"></script>
 <link rel="stylesheet" href="/console/css/tokens.css">
 <link rel="stylesheet" href="/console/css/base.css">
 <link rel="stylesheet" href="/console/css/layout.css">
 <link rel="stylesheet" href="/console/css/grid.css">
 <!-- 组件自带样式：与 js 同住在 components/<name>/，顺序在通用样式之后、page.css 之前。 -->
+<link rel="stylesheet" href="/console/components/sidebar/sidebar.css">
 <link rel="stylesheet" href="/console/components/card/card.css">
 <link rel="stylesheet" href="/console/components/collapse/collapse.css">
 <link rel="stylesheet" href="/console/components/tag/tag.css">
@@ -49,17 +51,24 @@
     <a href="#overview" class="brand"><span class="brand-mark" aria-hidden="true">q<span>↗</span></span><span>QQ Bridge<small>DeepSeek Harness 控制台</small></span></a>
     <!-- 侧栏项由 js/nav.js 在拿到插件列表后渲染：系统页与插件页同一套结构。 -->
     <nav id="mainNav"></nav>
-    <div class="sidebar-bottom"><span class="local-dot"></span>本地控制台<small>QQ ↔ DeepSeek Harness</small></div>
+    <!-- 底部两行：当前 Agent 平台的连接状态（平台名来自 /api/status，不写死）与系统版本号。
+         有新版本时 js/release.js 在版本号右侧挂一个 tag 组件做的「新版本」标签。 -->
+    <div class="sidebar-bottom">
+      <span class="status-badge" id="statusText" role="status">正在连接…</span>
+      <span class="sidebar-version"><span class="sidebar-version-text" id="sidebarVersion">版本读取中…</span><span id="sidebarUpdateHost"></span></span>
+    </div>
   </aside>
   <div class="workspace">
     <header class="topbar">
-      <div class="breadcrumb"><a class="crumb-link" href="#overview">管理</a><span class="crumb-sep" aria-hidden="true">/</span><span class="crumb-current" aria-current="page">运行总览</span></div>
-      <div class="topbar-actions"><span class="status-badge" id="statusText" role="status">正在连接…</span><button id="themeToggle" class="icon-button" type="button" aria-label="切换深色模式" aria-pressed="false" title="切换深色 / 浅色主题">☾</button><button id="refreshConsole" class="icon-button" aria-label="刷新控制台状态" title="刷新状态">↻</button></div>
+      <div class="topbar-left">
+        <button class="btn btn-plain nav-toggle" id="sidebarToggle" type="button" data-sidebar-toggle aria-controls="mainNav" aria-expanded="true" aria-label="折叠侧栏" title="折叠侧栏"><span aria-hidden="true">☰</span></button>
+        <div class="breadcrumb"><a class="crumb-link" href="#overview">管理</a><span class="crumb-sep" aria-hidden="true">/</span><span class="crumb-current" aria-current="page">运行总览</span></div>
+      </div>
+      <!-- 全局搜索只有这一份：原来在页面标题旁，各页各写了一份，现在收回顶栏。 -->
+      <div class="topbar-actions"><div class="search-wrap"><label class="sr-only" for="consoleSearch">搜索功能或参数</label><input id="consoleSearch" type="search" class="search-box" placeholder="搜索功能或参数…" autocomplete="off" aria-controls="searchResults" aria-expanded="false"><div id="searchResults" class="search-results" hidden></div></div><button id="themeToggle" class="btn btn-plain icon-button" type="button" aria-label="切换深色模式" aria-pressed="false" title="切换深色 / 浅色主题">☾</button><button id="refreshConsole" class="btn btn-plain icon-button" type="button" aria-label="刷新控制台状态" title="刷新状态">↻</button></div>
     </header>
     <main id="mainContent" tabindex="-1">
-      <div class="page-heading"><div><div class="eyebrow">QQ BRIDGE / CONSOLE</div><h1 id="pageTitle">让每一次连接，都自然发生。</h1><p id="pageDescription">掌握桥接状态，轻松管理你的 QQ 智能伙伴。</p></div>
-        <div class="search-wrap"><label class="sr-only" for="consoleSearch">搜索功能或参数</label><input id="consoleSearch" type="search" class="search-box" placeholder="搜索功能或参数…" autocomplete="off" aria-controls="searchResults" aria-expanded="false"><div id="searchResults" class="search-results" hidden></div></div>
-      </div>
+      <div class="page-heading"><div><div class="eyebrow">QQ BRIDGE / CONSOLE</div><h1 id="pageTitle">让每一次连接，都自然发生。</h1><p id="pageDescription">掌握桥接状态，轻松管理你的 QQ 智能伙伴。</p></div></div>
       <div id="connectionAlert" class="connection-alert" role="alert" hidden></div>
       <!-- 页面宿主：section 只是内容容器，页面自身的布局放在 pages/<id>/page.html 的 .page 根里。 -->
 <section id="section-overview" data-page="overview"><!-- 片段：pages/overview/page.html（摘要指标 / 活动日志） --></section>
@@ -186,6 +195,26 @@
           <span class="modal-status" id="schedEditorMsg"></span>
           <button class="btn" type="button" id="schedCancel">取消</button>
           <button class="btn primary" type="button" id="schedSave">保存任务</button>
+        </footer>
+      </div>
+    </div>
+
+    <!-- 新版本更新弹窗：新版正文（markdown）来自 GitHub 最新 Release，由 js/release.js 渲染。
+         弹窗结构、标签、正文渲染都用内置组件（modal / tag / markdown）。 -->
+    <div class="modal-overlay" id="releaseOverlay" aria-hidden="true">
+      <div class="modal modal--wide" data-modal-panel role="dialog" aria-modal="true" aria-labelledby="releaseTitle" tabindex="-1">
+        <header class="modal-head">
+          <h3 id="releaseTitle">新版本</h3>
+          <button class="modal-close" type="button" data-modal-close aria-label="关闭">×</button>
+        </header>
+        <div class="modal-body">
+          <p class="meta" id="releaseMeta"></p>
+          <div id="releaseNotes"></div>
+        </div>
+        <footer class="modal-foot">
+          <span class="modal-status" id="releaseMsg"></span>
+          <button class="btn" type="button" id="releaseClose">关闭</button>
+          <button class="btn primary" type="button" id="releaseApply">更新</button>
         </footer>
       </div>
     </div>

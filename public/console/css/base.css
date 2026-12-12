@@ -559,6 +559,20 @@ tr:last-child td {
   background: var(--danger);
 }
 
+/* 无边框按钮：嵌在顶栏 / 工具栏里的轻量动作（例如折叠侧栏）用这一档。
+   与 .btn-icon 的区别是中性色——悬停不变红，红只是删除这类危险动作的语义。 */
+.btn-plain {
+  border-color: transparent;
+  background: transparent;
+  color: var(--icon);
+}
+
+.btn-plain:hover:not(:disabled),
+.btn-plain:focus-visible {
+  background: var(--surface-hover);
+  color: var(--text-strong);
+}
+
 /* ================= 动效 ================= */
 button,
 .nav-item,

@@ -38,7 +38,7 @@ import * as manualSilenceLib from '../src/manual-silence.mjs';
 import { parseApprovalReply } from '../src/admin/approval-reply.mjs';
 // 提问的回答解析：bridge.js 顶层只引这四个纯函数，夹具剥 import 后按同名补回。
 import { isAnswerWord, parseQuestionReply, questionNumbering, resolveAnswer } from '../src/admin/question-reply.mjs';
-import { productVersion } from '../src/lib/pkg-version.mjs';
+import { productVersion, productRepository } from '../src/lib/pkg-version.mjs';
 import { createSystemUpdater } from '../src/lib/system-update.mjs';
 import { createArtifactStore, ensureMediaRoots } from '../src/media/artifact.mjs';
 import { budgetOf, normalizeMediaConfig, validateMediaConfig } from '../src/media/config.mjs';
@@ -774,7 +774,10 @@ export async function bridgeHarness({ config = {}, savedState, files = {}, globa
     identityOf,
     whoOf,
     productVersion,
+    productRepository,
     createSystemUpdater,
+    // 新版本提示：夹具不真打 GitHub（接口形状与缓存见 scripts/test-release-feed.mjs），只给一个空结果。
+    createReleaseFeed: () => ({ repo: null, read: async () => ({ ok: false, error: 'fixture' }) }),
     createMediaRegistry,
     createArtifactStore,
   ensureMediaRoots,

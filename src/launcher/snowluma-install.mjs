@@ -24,6 +24,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { pickDialog } from './pick-dialog.mjs';
+import { compareVersions } from '../lib/version.mjs';
 
 export const SNOWLUMA_RELEASES_API = 'https://api.github.com/repos/SnowLuma/SnowLuma/releases/latest';
 export const SNOWLUMA_RELEASES_PAGE = 'https://github.com/SnowLuma/SnowLuma/releases';
@@ -31,17 +32,6 @@ export const USER_DATA_DIRS = ['config', 'data'];
 
 function readJson(file) {
   try { return JSON.parse(fs.readFileSync(file, 'utf8').replace(/^\uFEFF/, '')); } catch { return null; }
-}
-
-/** 比较 1.14.22 这样的版本号；返回 -1 / 0 / 1。 */
-export function compareVersions(a, b) {
-  const pa = String(a ?? '').replace(/^v/i, '').split(/[.-]/).map((x) => Number.parseInt(x, 10) || 0);
-  const pb = String(b ?? '').replace(/^v/i, '').split(/[.-]/).map((x) => Number.parseInt(x, 10) || 0);
-  for (let i = 0; i < Math.max(pa.length, pb.length); i += 1) {
-    const d = (pa[i] ?? 0) - (pb[i] ?? 0);
-    if (d) return d > 0 ? 1 : -1;
-  }
-  return 0;
 }
 
 /** 本机对应的 SnowLuma 发行包目标名（win-x64 / linux-x64 / linux-arm64）；没有对应发行包的系统返回 null。 */

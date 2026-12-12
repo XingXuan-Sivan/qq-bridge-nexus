@@ -1522,7 +1522,7 @@ export async function startConsoleFixture({ port = 0, original = false, htmlPath
           case '/api/status': {
             const allowed = state.access.passive.entries;
             const ids = (kind) => allowed.filter((key) => key.includes(`:${kind}:`)).map((key) => key.split(':').pop());
-            return json({ ok: true, agent: { id: 'dsh', label: 'DeepSeek Harness', mode: 'http', ready: true }, platform: 'qq', snowluma: { connected: true, good: true, lastPacketAgoMs: 12000 }, mode: state.mode, role: state.role, roleMode: state.roleMode, owner: state.whitelist.owner, allowGroups: ids('group'), allowPrivate: ids('private'), activity: '[08:30:00] 演示桥接已连接\n[08:30:12] qq:group:123456789 · 已处理一条消息\n[08:30:20] 二代社交助手正在运行\n以上均为离线模拟数据。' });
+            return json({ ok: true, version: '0.0.1', agent: { id: 'dsh', label: 'DeepSeek Harness', mode: 'http', ready: true }, platform: 'qq', snowluma: { connected: true, good: true, lastPacketAgoMs: 12000 }, mode: state.mode, role: state.role, roleMode: state.roleMode, owner: state.whitelist.owner, allowGroups: ids('group'), allowPrivate: ids('private'), activity: '[08:30:00] 演示桥接已连接\n[08:30:12] qq:group:123456789 · 已处理一条消息\n[08:30:20] 二代社交助手正在运行\n以上均为离线模拟数据。' });
           }
           // 动作面只读接口：平台声明、分组与每个 op 的可用性都由注册表算好。
           case '/api/actions':
@@ -1715,6 +1715,19 @@ export async function startConsoleFixture({ port = 0, original = false, htmlPath
           // 否则 Playwright 的「没有未知 API / JS 错误」检查会被 404 打穿（真实桥接里它们都在）。
           case '/api/system/update':
             return json({ ok: true, current: '0.0.1', latest: '0.0.1', canUpdate: false, reason: 'no-remote', reasonText: '没有配置远端仓库' });
+          // 侧栏的「新版本」标签与更新弹窗：给一份带 markdown 正文的最新 Release。
+          case '/api/system/release':
+            return json({
+              ok: true,
+              current: '0.0.1',
+              latest: '0.0.2',
+              hasUpdate: true,
+              name: 'v0.0.2',
+              notes: '## 更新内容\n\n- 侧栏可以折叠了\n- 搜索框收回顶栏\n\n> 演示数据，不会真的更新。',
+              url: 'https://github.com/XingXuan-Sivan/qq-bridge-nexus/releases/tag/v0.0.2',
+              publishedAt: '2026-12-01T00:00:00Z',
+              checkedAt: '2026-12-13T00:00:00Z',
+            });
           case '/api/plugins': return json({
             ok: true,
             enabled: true,

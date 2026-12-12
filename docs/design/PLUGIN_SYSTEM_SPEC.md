@@ -245,6 +245,7 @@ createPluginKernel({
 | POST | `/api/plugins/:id/test` | 不变 |
 | PATCH | `/api/plugins/settings` | 不变（但落盘改 `config.json`） |
 | GET/POST | `/api/system/update` | 见 §8 |
+| GET | `/api/system/release` | GitHub 仓库最新 Release（`?refresh=1` 跳过缓存），见 §8.1 |
 
 `/plugin-api/<id>/<path>` 与 `/console-ext/<id>/<path>` 不走 `/api/` 前缀，分别在鉴权之后/之前处理：
 
@@ -358,6 +359,20 @@ createPluginKernel({
 
 - 不 `npm install`、不重启进程、不碰 `node_modules` 与 `state/`、不写迁移脚本。
 - 控制台入口：全局配置页「版本与更新」卡片（检查/更新两个按钮 + 结果提示）；`canUpdate=false` 时更新按钮禁用并显示 `reasonText`。
+
+### 8.1 新版本提示（GitHub Release）
+
+`GET /api/system/release`（可选 `?refresh=1` 跳过缓存）→
+
+```json
+{ "ok": true, "current": "0.5.0", "latest": "0.5.1", "hasUpdate": true, "name": "v0.5.1", "notes": "## …", "url": "https://github.com/…", "publishedAt": "2026-01-01T00:00:00Z", "checkedAt": 1767225600000 }
+```
+
+- 仓库地址只认 `package.json` 的 `repository` 字段（`parseGithubRepo()` 支持 `https://` 与 `git@` 两种写法），不在代码里另写一份 owner/repo。
+- 拉 `https://api.github.com/repos/<owner>/<repo>/releases/latest`，带 `accept: application/vnd.github+json` 与 `user-agent`，超时 `AbortSignal.timeout`；`notes` 是 Release 正文（截断 20000 字）。
+- `hasUpdate` 比 semver（`src/lib/version.mjs` 的 `compareVersions`，与 SnowLuma 安装共用同一份）：`latest` 比本地新才算。
+- 缓存：成功 10 分钟、失败 60 秒；并发请求共用一次 inflight；失败返回 `{ ok: false, error }` 并照常带 `current`，控制台不显示标签也不报错。
+- 控制台：侧栏底部版本号右侧的「新版本」标签（`tag` 组件的 `as: 'button'`）→ 点开 `modal`，弹窗正文用 `renderMarkdown()`（与插件介绍页同一组件），底栏「关闭」/「更新」；「更新」调 `POST /api/system/update`，成功后提示重启并撤掉标签。
 
 ## 9 控制台
 

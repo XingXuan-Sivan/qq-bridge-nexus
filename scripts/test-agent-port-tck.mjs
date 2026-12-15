@@ -10,6 +10,29 @@
 //
 // 不需要网络也不需要子进程：两家的「平台事件 → 归一事件」都是纯函数。
 import assert from 'node:assert/strict';
+
+test('DSH 压缩只在匹配的成功回执后通知一次，快照不重放历史失效', () => {
+  const plane = createDshEventPlane({ getClient: () => null, approvals: new Map() });
+  const start = { type: 'tool/call', data: { name: 'compress', callId: 'c' } };
+  const end = { type: 'tool/result', data: { message: { source: { callId: 'c' } } } };
+  const kinds = (id, ev) => plane.sessionEvents(id, ev).map(v => v.kind);
+  const compact = { type: 'compaction/end', data: { compactionId: 'one' } };
+  assert.deepEqual(kinds('a', { type: 'compaction/end', data: { error: 'failed' } }), []);
+  kinds('a', start);
+  assert.deepEqual(kinds('a', compact), ['compaction']);
+  assert.deepEqual(kinds('a', end), ['tool']);
+  kinds('a', start);
+  assert.deepEqual(kinds('b', end), ['tool']);
+  assert.deepEqual(kinds('a', end), ['tool', 'compaction']);
+  assert.deepEqual(kinds('a', end), ['tool']);
+  kinds('a', start);
+  const error = structuredClone(end);
+  error.data.message.isError = true;
+  assert.deepEqual(kinds('a', error), ['tool']);
+  assert.deepEqual(plane.snapshotEvent('a', { records: [start, end] }).records.map(v => v.kind), ['tool', 'tool']);
+  plane.snapshotEvent('a', { records: [start] });
+  assert.deepEqual(kinds('a', end), ['tool', 'compaction']);
+});
 import test from 'node:test';
 
 import { AGENT_EVENT_KINDS, normalizePermissionRef } from '../src/agent-side/port.mjs';

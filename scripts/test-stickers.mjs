@@ -161,7 +161,7 @@ console.log('## 表情单气泡约束');
 {
   const resolved = resolveActions({ platform: 'qq', cfg: {} });
   const send = resolved.groups.find((group) => group.key === 'say').ops.find((op) => op.op === 'send');
-  ok(Object.keys(send.params).join(',') === 'messages,replyTo,mention,media,reactions', 'say 只收 messages 字符串或数组，没有单条 message 参数');
+  ok(Object.keys(send.params).join(',') === 'finish,readThroughSeq,messages,replyTo,mention,media,reactions', 'say 只收 messages 字符串或数组，没有单条 message 参数');
   ok(!String(send.params.messages.description ?? '').includes('表情'), 'say 描述不把表情写进正文（发表情是单独的动作）');
   ok(String(send.params.reactions.description ?? '').includes('平台声明的反应'), 'say 的 reactions 种类来自平台声明');
 }

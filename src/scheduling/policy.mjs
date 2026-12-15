@@ -87,7 +87,7 @@ export function matchesPresence(win, signal) {
 }
 
 /** 入站只做一次决定。策略不知道平台消息结构、模型会话和具体的计时器。 */
-export function planInbound({ policy, signal, inSegment, busy, currentSpeaker, replyFollow, presence, lastAmbientAt, now, random }) {
+export function planInbound({ policy, signal, inSegment, busy, currentSpeaker, replyFollow, presence, lastAmbientAt, silentStreak = 0, now, random }) {
   const reason = signalReason(policy.trigger.events, signal, inSegment, random);
   const direct = reason && tierOf(reason) === 'direct';
   const relevant = presence && matchesPresence(presence, signal);
@@ -107,8 +107,11 @@ export function planInbound({ policy, signal, inSegment, busy, currentSpeaker, r
   const why = direct ? reason : follow ? 'replyFollow' : target ? 'supplement' : reason || 'ambient';
   const plan = { reason: why, tier: tierOf(why), attention: Boolean(busy && (direct || target)), relevant: Boolean(relevant) };
   // 普通回看限频是旁听，不在到期时重放旧消息。保留当前人的接话与明确邀请。
+  const threshold = policy.presence.listenAfter;
+  const backoff = inSegment && threshold > 0 && silentStreak >= threshold
+    ? (silentStreak >= threshold * 2 ? 4 : 2) : 1;
   if (!direct && !target && !named && !policy.trigger.events.anyMessage &&
-      lastAmbientAt != null && now - lastAmbientAt < policy.pacing.ambientIntervalMs) {
+      lastAmbientAt != null && now - lastAmbientAt < policy.pacing.ambientIntervalMs * backoff) {
     return { action: 'buffer' };
   }
   if (relevant && presence.purpose === 'reply') {

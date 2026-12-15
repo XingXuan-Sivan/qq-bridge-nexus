@@ -8,13 +8,13 @@
 // - 读到的时机：AI 自己调用 admin（op=get_prompt） 成功；或者桥接把新卡写进唤醒提示并被 DSH 接受。
 // - 指纹对不上（换了人格、改了内容、清除了人格）或会话换了：下一次唤醒把新卡全文放在提示最前面。
 // - 控制台切换时选「立即」：桥接对还没读到新卡的会话各安排一次唤醒（roleRefresh），不用等下一条消息。
-// 只记会话 ID 和指纹，不存卡片内容。
+// 只保存会话、指纹、受理次数和单步输入基准，不存卡片内容。
 
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { parseKey } from './session/key.mjs';
-import { roleRefreshClearedText, roleRefreshUpdatedText } from './runtime/prompt-texts/notices/identity.mjs';
+import { roleReminderText, roleRefreshClearedText, roleRefreshUpdatedText } from './runtime/prompt-texts/notices/identity.mjs';
 
 /** 切换人格时的生效方式。 */
 export const ROLE_APPLY_MODES = ['nextWake', 'immediate'];
@@ -45,6 +45,13 @@ export function buildRoleRefreshBlock({ name = null, hint = '' } = {}) {
   ].join('\n');
 }
 
+export function buildRoleReinforcement(name, hint) {
+  return name && hint ? [roleReminderText(name), String(hint).trim()].join('\n\n') : '';
+}
+
+const REMIND_TURNS = 5;
+const FULL_TURNS = 20;
+const FULL_INPUT_DELTA = 12_000;
 function normalizeEntries(raw) {
   const out = {};
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return out;
@@ -53,7 +60,9 @@ function normalizeEntries(raw) {
     const sessionId = String(v.sessionId ?? '');
     const fp = String(v.fp ?? '');
     if (!sessionId || !/^[0-9a-f]{16}$/.test(fp)) continue;
-    out[key] = { sessionId, fp, at: Number(v.at) || 0 };
+    out[key] = { sessionId, fp, at: Number(v.at) || 0,
+      turns: Number.isSafeInteger(v.turns) && v.turns > 0 ? v.turns : 0,
+      baseInput: Number(v.baseInput) > 0 ? Number(v.baseInput) : 0 };
   }
   return out;
 }
@@ -86,12 +95,26 @@ export function createRoleRefreshTracker({ file, now = Date.now, onError = () =>
       const rec = entries[key];
       return !rec || rec.sessionId !== String(sessionId) || rec.fp !== fp;
     },
-    /** 记下：这个会话已经读到这一版卡。 */
-    markSeen(key, sessionId, fp) {
-      if (!parseKey(String(key)) || !sessionId || !/^[0-9a-f]{16}$/.test(String(fp))) return;
+    // 只把已受理的独立投递计入节奏。基准用单步上下文长度，避免重复累计缓存。
+    deliveryPlan(key, sessionId, fp, input, name) {
       const rec = entries[key];
-      if (rec && rec.sessionId === String(sessionId) && rec.fp === fp) return;
-      entries[key] = { sessionId: String(sessionId), fp, at: now() };
+      if (!name || !rec || this.needsRefresh(key, sessionId, fp)) return {};
+      const step = (rec.turns || 0) + 1;
+      const growth = rec.baseInput && input > 0 ? input - rec.baseInput : 0;
+      if (step >= FULL_TURNS || growth >= FULL_INPUT_DELTA) return { full: true };
+      return step % REMIND_TURNS === 0 ? { reminder: roleReminderText(name) } : {};
+    },
+    advance(key, sessionId, fp, input) {
+      if (!sessionId || this.needsRefresh(key, sessionId, fp)) return;
+      const rec = entries[key];
+      rec.turns = (rec.turns || 0) + 1;
+      if (!rec.baseInput && input > 0) rec.baseInput = input;
+      save();
+    },
+    /** 记下：这个会话已经读到这一版卡。 */
+    markSeen(key, sessionId, fp, input = 0) {
+      if (!parseKey(String(key)) || !sessionId || !/^[0-9a-f]{16}$/.test(String(fp))) return;
+      entries[key] = { sessionId: String(sessionId), fp, at: now(), turns: 0, baseInput: input };
       save();
     },
     /**

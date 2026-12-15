@@ -15,12 +15,12 @@
 {{ wake.last_line }}
 <!-- /if -->
 <!-- if:wake.has_messages -->
-新增 {{ wake.unread_count }} 条{{ wake.exchange_note }}：
+新增 {{ wake.unread_count }} 条：
 {{ wake.messages }}
 <!-- /if -->
 <!-- if:wake.no_messages -->
 期间没有新消息。
 <!-- /if -->
 <!-- if:act.finish -->
-无需接话时 {{ act.finish_name }}(terminal="silent")。
+最后一次发言可带 finish=true。无需接话时 {{ act.finish_name }}(terminal="silent")。
 <!-- /if -->

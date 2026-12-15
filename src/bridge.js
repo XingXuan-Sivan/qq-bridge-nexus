@@ -75,7 +75,7 @@ import { createSilenceSchedule, peakPresetRanges, describeRange, DIRECT_PASS_MS 
 import { normalizeRoleState, serializeRoleState, roleNameFor, roleSourceFor, withRoleForKey, renameRoleEverywhere, removeRoleEverywhere, roleInUse, roleAssignments, resolveRoleFile, canonicalConversationKey } from './role-per-key.js';
 import { normalizeManualSilence, normalizeManualSilencePolicy, manualSilenceOfState, manualSilenceStageForReason, silenceAllowsStage, silenceAllowsSend, manualSilenceSummary, audienceRole } from './manual-silence.mjs';
 import { normalizeBackfillConfig, createUpstreamGapTracker, createSeenMessageIds, selectBackfill, describeDuration, backfillNoticeBlock } from './backfill.js';
-import { createRoleRefreshTracker, roleFingerprint, buildRoleRefreshBlock, normalizeApplyMode } from './role-refresh.js';
+import { createRoleRefreshTracker, roleFingerprint, buildRoleRefreshBlock, buildRoleReinforcement, normalizeApplyMode } from './role-refresh.js';
 import { cleanImageQuery, searchBingImages, imageCandidatesText, createImageCandidateStore, createImageHourlyLimiter, IMAGE_SEARCH_PER_HOUR, IMAGE_SEND_PER_HOUR, IMAGE_PREVIEW_MAX_BYTES, IMAGE_SEND_MAX_BYTES } from './web-image.js';
 import { findNearToken, nearTokenError, tokenNoticeBlock, createTokenMissTracker } from './agent-token-guard.js';
 import { createFoldLedger, FOLD_TEXT, FOLD_REFRESH_EVERY_WAKES, FOLD_REFRESH_EVERY_MS } from './runtime/prompt-fold.mjs';
@@ -143,7 +143,7 @@ import {
   resolvePermission,
 } from './session/permission.mjs';
 import { createPluginRpc, handlePluginRpc } from './actions/plugin-rpc.mjs';
-import { resolve as resolveActions, snapshot as actionSnapshot, registerPluginGroup as registerPluginActionGroup, unregisterPlugin as unregisterPluginActions } from './actions/registry.mjs';
+import { withPresencePolicy, resolve as resolveActions, snapshot as actionSnapshot, registerPluginGroup as registerPluginActionGroup, unregisterPlugin as unregisterPluginActions } from './actions/registry.mjs';
 import { promptProjection, toolSpecs } from './actions/project.mjs';
 
 // 动作注册表是动作的唯一事实来源：提示词清单、工具面、端点闸门、控制台快照都问它。
@@ -153,19 +153,11 @@ function actionDeclared(platform = activeUserPlatform()) {
 
 function actionResolved(platform = activeUserPlatform()) {
   const base = actionDeclared(platform);
-  // 在场能力位由调度预设派生：预设把 requestMs 设成 0 的平台看不到这个工具。
-  // 能力位只有「平台声明」与「预设派生」两种来源，不额外开开关。
-  let requestMs = 0;
+  let presence;
   try {
-    requestMs = Number(readPlatformScheduling({ root: PLATFORMS_ROOT, id: platform })?.config?.presence?.requestMs) || 0;
-  } catch { requestMs = 0; }
-  const declared = requestMs > 0
-    ? {
-        ...base,
-        supports: [...base.supports, { id: 'presence', label: '在场' }],
-        flags: new Set([...base.flags, 'presence'])
-      }
-    : base;
+    presence = readPlatformScheduling({ root: PLATFORMS_ROOT, id: platform })?.config?.presence;
+  } catch { /* 无有效预设时不提供在场相关参数 */ }
+  const declared = withPresencePolicy(base, presence);
   return resolveActions({ platform, cfg: bridgeCfg ?? {}, declared });
 }
 
@@ -267,7 +259,7 @@ import { createMcpRuntime } from './extensions/mcp-runtime.mjs';
 import { createExtensionHub } from './extensions/hub.mjs';
 import { ensureHubToken, hubTokenMatches } from './extensions/hub-token.mjs';
 import { accountOfConfig, configureKeys, currentAddress, defaultAddress, directTypeOf, formatKey, groupTypeOf, key as buildKey, kindOfKey, parseKey, idOfKey, isGroupKey, isPrivateKey, platformOfKey, shapeOfKey, shapeOfType, withAddress } from './session/key.mjs';
-import { allowsInitiative, bumpGeneration, canEverRun, checkSend, classifyDirect, currentGrant, describeGrant, isOwnerKey, markTurnOpen, matchKeywordTrigger, openTurn, releaseTurn, setOwnerKey } from './session/admission.mjs';
+import { allowsInitiative, commandReceiptGuard, bumpGeneration, canEverRun, checkSend, classifyDirect, currentGrant, describeGrant, isOwnerKey, markTurnOpen, matchKeywordTrigger, openTurn, releaseTurn, setOwnerKey } from './session/admission.mjs';
 // 平台配置（`platforms` 段）：唯一真源。形状校验与派生视图都在这里，见 docs/design/PLATFORM_UNIFICATION.md §八。
 import { AGENT_ENDPOINT_KEYS, CONFIG_VERSION, USER_TRANSPORT_KEYS, flatPlatformEntry, flatPlatforms, patchPlatformConfig, resolveConfig, platformViews, platformsForWrite, readPlatforms, setActivePlatform, userInstances } from './config/platforms.mjs';
 // `platforms.active` 的落地（启动期切换运行期平台，两侧 fail-closed）。
@@ -3951,7 +3943,7 @@ function pluginSessionKey(entry) {
    *   `prefix` 不给空：首轮那份全文只是普通历史，平台压缩会把它整段换掉，空投等于
    *   「规则看起来在、其实已经没了」——省下的 4,000 字远不够模型多走一步的代价。
    *
-   * `forceFull` 只给引导唤醒用：不看台账、一律给全文，但照常带回指纹，让下一轮立即能用引用。
+   * `forceFull` 用于引导和上下文恢复：不看台账、一律给全文，但照常带回指纹，让下一轮立即能用引用。
    * 返回的 plan 同时决定本轮正文（`delivery`）与要不要记账（`track`）。
    */
   function platformPromptDecide(key, sessionId, { forceFull = false } = {}) {
@@ -4081,7 +4073,7 @@ function pluginSessionKey(entry) {
   /**
    * 语感提示词这次怎么投：`off` 不投；`full` 每轮全量；`auto` 交给台账按会话复用。
    * 软约束整段消失会让长会话退回客服腔，所以内容没变时也给一行引用，不给空。
-   * `forceFull` 只给引导唤醒用，语义与平台机制说明一致。
+   * `forceFull` 用于引导和上下文恢复，语义与平台机制说明一致。
    */
   function stylePromptDecide(key, sessionId, { forceFull = false } = {}) {
     const text = stylePromptFull(key);
@@ -4671,6 +4663,7 @@ function pluginSessionKey(entry) {
    * 回合契约（逻辑在 src/turn/index.mjs）：一个会话同一时刻只有一个回合，
    * 结账时必须给出一个去向。收尾和许可回收统一走 onSettle。
    */
+  const inboxWaiters = new Map();
   const turns = createTurns({
     onSettle: (turn) => settleTurnV2(turn),
     onError: (e) => log(`⚠️ 回合收敛回调失败：${e?.message ?? e}`),
@@ -4685,6 +4678,7 @@ function pluginSessionKey(entry) {
   function settleTurnV2(turn) {
     if (!turn) return;
     const { key, sessionId } = turn;
+    inboxWaiters.get(key)?.();
     const via = turn.via;
     const settledRow = turnLog.finish(sessionId, {
       terminal: turn.terminal,
@@ -4725,7 +4719,7 @@ function pluginSessionKey(entry) {
     pendingWakeKeys.delete(key);
     const settledState = socialV2.conversations.get(key);
     if (settledState) settledState.attentionSeq = 0;
-    wakeScheduler.finished(key, { terminal: turn.terminal, until: turn.deferred?.untilAt });
+    wakeScheduler.finished(key, { terminal: turn.terminal, until: turn.deferred?.untilAt, leave: turn.leave });
     releaseTurnWhenDrained(key, turn.grantId);
   }
 
@@ -4798,7 +4792,9 @@ function pluginSessionKey(entry) {
   }
 
   /** 会话历史被替换（压缩 / 重置）后，提示词台账必须整体失效。 */
+  const restoreContexts = new Map();
   function clearPromptLedgers(key) {
+    restoreContexts.set(key, Symbol());
     promptHistory.forget(key);
     foldLedger.forget(key);
     const current = socialV2.conversations.get(key);
@@ -4817,6 +4813,7 @@ function pluginSessionKey(entry) {
   function noteCompaction(key, source, detail = '') {
     if (!key) return;
     clearPromptLedgers(key);
+    sessionLastInput.delete(sessions.get(key));
     const who = source === 'agent' ? '平台侧通知' : '桥接请求';
     log(`[compact] ${key} 的上下文已压缩（${who}）${detail ? `：${detail}` : ''}；提示词台账已失效，下次唤醒重新完整注入`);
   }
@@ -4828,7 +4825,7 @@ function pluginSessionKey(entry) {
   function noteAgentCompactionEvent(event) {
     if (event?.kind !== 'compaction') return false;
     // `in_progress` 还不算数：压缩没完成时历史仍是旧的，此时清台账会多发一遍全文。
-    if (event.status === 'in_progress') return true;
+    if (event.status !== 'completed') return true;
     noteCompaction(reverse.get(event.sessionId), 'agent', event.compactionId ? `compaction=${event.compactionId}` : '');
     return true;
   }
@@ -5161,10 +5158,12 @@ function pluginSessionKey(entry) {
     // 按 key 记账的内存态在**有映射和无映射时都要清**：一条被移出白名单、
     // 但从未成功建过会话的 key 同样会留下限流时间戳与失败标记。
     forgetConversationCaches(key);
+    restoreContexts.delete(key);
     if (!sessionId) return;
     reverse.delete(sessionId);
     collectors.delete(sessionId);
     sessionModels.delete(sessionId);
+    sessionLastInput.delete(sessionId);
     modelAppliedSessions.delete(sessionId);
     sendToolSucceededSessions.delete(sessionId);
     pendingSendToolCalls.delete(sessionId);
@@ -8713,64 +8712,10 @@ function pluginSessionKey(entry) {
           if (!req.headers['x-agent-token']) { sendJson({ ok: false, error: '申请在场必须携带 agent token' }, 403); return; }
           if (!agentTokenOk(key, req.headers['x-agent-token'])) { sendJson({ ok: false, error: agentTokenMismatchMessage(key, req.headers['x-agent-token']) }, 403); return; }
           if (!v2SessionAllowed(key)) { sendJson({ ok: false, code: 'unauthorized', error: '目标不在当前模式允许范围内' }, 403); return; }
-          if (!v2ToolEnabled('presence')) { sendJson({ ok: false, code: 'preset_disabled', error: '这个平台的调度预设没有开放在场' }, 403); return; }
           if (!parseKey(key)) { sendJson({ ok: false, code: 'bad_key', error: 'key 格式应为 <平台>:<类型>:<id>' }, 400); return; }
-          const purpose = String(body.purpose ?? 'reply').trim();
-          if (purpose !== 'reply' && purpose !== 'observe') {
-            sendJson({ ok: false, code: 'bad_purpose', error: 'purpose 只能是 reply 或 observe' }, 400);
-            return;
-          }
-          const policy = schedulingPolicyV2().presence ?? {};
-          const st = getSocialV2State(key);
-          const nowMs = Date.now();
-          const prev = activePresenceV2(key);
-          if (prev && Number(prev.renews) >= 2) {
-            sendJson({ ok: false, code: 'presence_renew_exhausted', error: '这个窗口已经续过两次，先取消再申请' }, 409);
-            return;
-          }
-          if (['actorId', 'replyTo'].some(field => body[field] !== undefined &&
-              (typeof body[field] !== 'string' || !body[field].trim() || body[field].length > 160))) {
-            sendJson({ ok: false, code: 'bad_target', error: '目标必须是非空标识，最多 160 个字符' }, 400);
-            return;
-          }
-          const askedQuiet = Number(body.quietMs);
-          const quietMs = Math.min(600000, Math.max(0, Number.isFinite(askedQuiet) ? askedQuiet : Number(policy.quietMs) || 0));
-          const defaultWindow = purpose === 'observe' ? Number(policy.observeMs) || 0 : Number(policy.requestMs) || 0;
-          const askedWindow = Number(body.windowMs);
-          const windowMs = Math.min(policy.requestMs, Math.max(1000,
-            Number.isFinite(askedWindow) ? askedWindow : defaultWindow || policy.requestMs));
-          // 窗口不能活过当前这一段：段内结账后不该还有「在场」的残留。
-          let runCap = 0;
-          try { runCap = Number(wakeScheduler.stateOf(key).runCapAt) || 0; } catch { runCap = 0; }
-          const wallClock = nowMs + windowMs;
-          const deadlineAt = runCap > nowMs ? Math.min(wallClock, runCap) : wallClock;
-          if (prev) closePresenceV2(key, 'replaced', nowMs);
-          const win = {
-            id: `pres-${crypto.randomBytes(6).toString('hex')}`,
-            purpose,
-            requestedAt: nowMs,
-            quietMs,
-            windowMs,
-            deadlineAt,
-            lastInboundAt: nowMs,
-            actorId: body.actorId?.trim() || '',
-            replyTo: body.replyTo?.trim() || '',
-            closedAt: 0,
-            closeReason: '',
-            renews: prev ? Number(prev.renews || 0) + 1 : 0,
-          };
-          st.presence = win;
-          saveSocialV2State();
-          noteSchedulingEvent('presence_open', { key, purpose, quietMs, windowMs, presenceId: win.id, renews: win.renews });
-          sendJson({
-            ok: true,
-            presenceId: win.id,
-            purpose,
-            quietMs,
-            windowMs,
-            deadlineAt,
-            quietRemainingMs: presenceQuietRemainingV2(win, nowMs),
-          });
+          const plan = planPresenceV2(key, body);
+          if (plan.error) { sendJson({ ok: false, ...plan }, plan.status); return; }
+          sendJson(plan.commit());
           return;
         }
         if (req.method === 'POST' && url.pathname === '/api/presence/cancel') {
@@ -8805,7 +8750,43 @@ function pluginSessionKey(entry) {
           const st = getSocialV2State(key);
           const cursor = inboxLog.cursor(key);
           const from = since === null ? Number(cursor.deliveredSeq) || 0 : since;
-          const { events, truncated } = inboxLog.listSince(key, from, { limit, respectCursor: true });
+          const waitMs = body.waitMs ?? 0;
+          if (!Number.isInteger(waitMs) || waitMs < 0 || waitMs > 5000) {
+            sendJson({ ok: false, error: 'waitMs 应为 0 至 5000 毫秒的整数' }, 400);
+            return;
+          }
+          const read = () => inboxLog.listSince(key, from, { limit, respectCursor: true });
+          let { events, truncated } = read();
+          if (waitMs && !truncated && !events.some(e => body.onlyNew !== true || !st.modelSeenSeqs.has(e.seq))) {
+            const cap = schedulingPolicyV2(key).presence?.shortWaitMs;
+            if (!cap || !v2ToolEnabled('presence')) {
+              sendJson({ ok: false, error: '当前调度没有开放短等' }, 403);
+              return;
+            }
+            if (!turns.reserveWait(key)) {
+              sendJson({ ok: false, error: '短等需要进行中的回合，每轮仅一次' }, 409);
+              return;
+            }
+            const current = turns.currentCheck(key);
+            await new Promise(resolve => {
+              const done = () => {
+                clearTimeout(timer);
+                res.off('close', done);
+                if (inboxWaiters.get(key) === done) inboxWaiters.delete(key);
+                resolve();
+              };
+              const timer = setTimeout(done, Math.min(cap, waitMs));
+              inboxWaiters.set(key, done);
+              res.once('close', done);
+            });
+            if (res.destroyed) return;
+            if (!current() || !agentTokenOk(key, req.headers['x-agent-token']) ||
+                !v2SessionAllowed(key) || !v2ToolEnabled('inbox')) {
+              sendJson({ ok: false, error: '等待期间回合已结束或权限已变更' }, 409);
+              return;
+            }
+            ({ events, truncated } = read());
+          }
           // 已交付给模型的事件不再重复投递：下一轮无人给 since 时从 delivered 游标接着读，
           // 被截断时按本次返回的最后一条推进（否则重读会一直卡在同一段）。
           if (events.length) {
@@ -8907,24 +8888,14 @@ function pluginSessionKey(entry) {
           if (!req.headers['x-agent-token']) { sendJson({ ok: false, error: '收尾必须携带 agent token' }, 403); return; }
           if (!agentTokenOk(key, req.headers['x-agent-token'])) { sendJson({ ok: false, error: agentTokenMismatchMessage(key, req.headers['x-agent-token']) }, 403); return; }
           if (!v2SessionAllowed(key)) { sendJson({ ok: false, error: '目标不在当前模式允许范围内' }, 403); return; }
-          if (!v2ToolEnabled('turnFinish')) { sendJson({ ok: false, error: '工具未启用：turn_finish（op=finish）' }, 403); return; }
           let terminal = String(body.terminal ?? '').trim();
           if (!['replied', 'silent', 'deferred'].includes(terminal)) {
             sendJson({ ok: false, error: 'terminal 必须是 replied（说了话）、silent（看过不说）或 deferred（稍后再说）' }, 400);
             return;
           }
           const st = getSocialV2State(key);
-          // 在场意图独立于回合。收尾立即返回，后续来信由调度器接管。
-          // readThroughSeq 只认已经展示给模型的连续水位；不传就不推进，不替模型猜。
-          let readThroughSeq = null;
-          if (body.readThroughSeq !== undefined && body.readThroughSeq !== null) {
-            try {
-              readThroughSeq = requestedReadThroughSeqV2(st, { throughSeq: body.readThroughSeq }, !!req.headers['x-agent-token']);
-            } catch (error) {
-              sendJson({ ok: false, error: error?.message ?? String(error) }, error?.statusCode ?? 400);
-              return;
-            }
-          }
+          const plan = planFinishV2(key, st, body);
+          if (plan.error) { sendJson({ ok: false, ...plan }, plan.status); return; }
           // 推迟时长受当前平台调度段的 turn.deferred 约束：平台没开 deferred 就不许开，
           // 开了也要落进睡眠租约的 [min, max]，否则模型能凭一句 until 绕过节奏配置。
           const deferredPolicy = turnDeferredV2();
@@ -8943,21 +8914,7 @@ function pluginSessionKey(entry) {
               }
             }
           }
-          const record = turns.finish(key, { terminal, readThroughSeq, until, onEvent: body.onEvent ?? null });
-          if (!record) { sendJson({ ok: false, error: '当前没有进行中的回合' }, 409); return; }
-          if (readThroughSeq !== null) acknowledgeMessagesV2(st, readThroughSeq);
-          st.lastActionAt = Date.now();
-          st.wakeConfig.noActionCount = 0;
-          ensureWakeableV2(st, { key });
-          saveSocialV2State();
-          log(`[turn] ${key} 回合收尾：${record.terminal}${record.deferred ? `（延后 ${Math.max(0, Math.round((record.deferred.untilAt - Date.now()) / 1000))} 秒）` : ''}`);
-          sendJson({
-            ok: true,
-            key,
-            terminal: record.terminal,
-            readThroughSeq: readThroughSeqV2(st),
-            deferred: record.deferred ? { untilAt: record.deferred.untilAt, onEvent: record.deferred.onEvent } : null
-          });
+          sendJson(completeTurnV2(key, st, plan, terminal, until, body.onEvent));
           return;
         }
         if (req.method === 'POST' && url.pathname === '/api/socialV2/wake-config') {
@@ -9269,6 +9226,17 @@ function pluginSessionKey(entry) {
           if (planned.merges.length) noteSplitMergesV2(key, planned.merges);
           const st = getSocialV2State(key);
           const now = Date.now();
+          const finish = body.finish === true;
+          if (!finish && (body.presence !== undefined || body.readThroughSeq !== undefined)) {
+            sendJson({ ok: false, error: '在场意图与已读水位需要同时指定 finish=true' }, 400);
+            return;
+          }
+          const isCurrent = finish && turns.currentCheck(key);
+          const initialSeq = st.lastUnreadSeq;
+          if (finish) {
+            const plan = planFinishV2(key, st, { ...body, terminal: 'replied' });
+            if (plan.error) { sendJson({ ok: false, ...plan }, plan.status); return; }
+          }
           let quotedInfo = null;
           let actualReplyToMessageId = droppedQuote ? undefined : replyToMessageId;
           if (actualReplyToMessageId !== undefined && actualReplyToMessageId !== null && String(actualReplyToMessageId).trim() !== '') {
@@ -9282,6 +9250,7 @@ function pluginSessionKey(entry) {
             noteOutboundQuote(key, 'kept');
           }
           if (needsReviewV2(key, st)) return requestReviewV2(sendJson);
+          if (finish && !isCurrent()) { sendJson({ ok: false, error: '回合已结束' }, 409); return; }
           // 引用与 @ 二选一：同时给时保留引用、静默丢弃 @。
           const effectiveAtUserId = quotedInfo && atUserId ? null : atUserId;
           const handle = `out_${now.toString(36)}_${crypto.randomBytes(4).toString('hex')}`;
@@ -9348,11 +9317,12 @@ function pluginSessionKey(entry) {
               },
             });
           }
-          // 先回句柄：投递（尤其媒体内联/上传）在后台进行，回合不必等它。
+          // 默认先回句柄。显式合并收尾时，只有全部投递成功才能结账。
           // 计划文本用于回合指标。续谈只看后台投递成功的文字。
           turnReplyTexts.set(key, planned.items.map((item) => item.text).filter((text) => typeof text === 'string'));
           const rememberReply = wakeScheduler.captureReply(key, currentGrant(key)?.id);
-          outbox.say(key, { steps }, {
+          const leaveEpoch = wakeScheduler.stateOf(key).leaveEpoch;
+          const options = {
             handle,
             guard: captureSendGuard(key),
             plan: {
@@ -9375,12 +9345,40 @@ function pluginSessionKey(entry) {
               saveSocialV2State();
               log(`[outbox] ${key} 句柄 ${handle} 投递完成：文本 ${planned.items.length} 条、媒体 ${media ? 1 : 0} 个、动作 ${reactions.length} 个`);
               appendActivity(`${key} [outbox] 句柄 ${handle} 投递完成`);
-              if (planned.items.length || media) {
+              if ((planned.items.length || media) && (!finish || isCurrent()) &&
+                  wakeScheduler.stateOf(key).leaveEpoch === leaveEpoch) {
                 wakeScheduler.spoke(key);
               }
             },
-          });
-          sendJson({ ok: true, key, handle, queued: true, messages: planned.items.map((item) => item.text), mediaPending: Boolean(media), quote: quoteStatus, ...(quotedInfo ? { quoted: quotedInfo } : {}) });
+          };
+          const receipt = { ok: true, key, handle, messages: options.plan.messages, quote: quoteStatus, ...(quotedInfo ? { quoted: quotedInfo } : {}) };
+          if (!finish) {
+            outbox.say(key, { steps }, options);
+            sendJson({ ...receipt, queued: true, mediaPending: Boolean(media) });
+            return;
+          }
+          try {
+            await outbox.enqueue(key, steps, options);
+          } catch (error) {
+            const sent = error.sent?.length ?? 0;
+            sendJson({ ok: false, handle, finished: false, sent, error: `已发出 ${sent}/${steps.length} 步，剩余投递失败。请勿重发成功的部分。` }, 502);
+            return;
+          }
+          const delivered = { ...receipt, queued: false, mediaPending: false };
+          if (!isCurrent() || !agentTokenOk(key, req.headers['x-agent-token']) || !v2SessionAllowed(key)) {
+            sendJson({ ...delivered, finished: false, code: 'turn_changed' });
+            return;
+          }
+          if (needsReviewV2(key, st) || st.lastUnreadSeq !== initialSeq) {
+            sendJson({ ...delivered, finished: false, code: 'new_input' });
+            return;
+          }
+          const plan = planFinishV2(key, st, { ...body, terminal: 'replied' });
+          if (plan.error) {
+            sendJson({ ...delivered, finished: false, code: plan.code ?? 'finish_rejected', reason: plan.error });
+            return;
+          }
+          sendJson({ ...delivered, ...completeTurnV2(key, st, plan, 'replied'), finished: true });
           return;
         }
 
@@ -10927,7 +10925,10 @@ function pluginSessionKey(entry) {
   }
 
   function sendToQQ(key, msg, opts = {}) {
-    const assertSendAllowed = captureSendGuard(key);
+    return enqueueReply(key, msg, opts, captureSendGuard(key));
+  }
+
+  function enqueueReply(key, msg, opts, assertSendAllowed) {
     const safeMsg = redactKnownTokensOnly(msg);
     const parts = splitForPlatform(safeMsg);
     // 只有模型回复（reply）算「回合的第一句」：确认语、提醒、系统通知不等待。
@@ -10938,7 +10939,7 @@ function pluginSessionKey(entry) {
       delayMs: index === 0 ? Math.max(0, Number(waitMs) || 0) : 0,
       run: async () => {
         try {
-          assertSendAllowed();
+          assertSendAllowed(key);
           if (!part) return;
           await sendAction(key, [{ type: 'text', data: { text: part } }], {
             timeoutMs: SEND_TIMEOUT_MS,
@@ -10947,6 +10948,7 @@ function pluginSessionKey(entry) {
             // 改造后的文本可能引入敏感内容：真被改过才按原审计口径再挡一次，
             // 不能借改造绕过；没被改过的原文由各自的调用方负责审，重审只会误伤桥接自产的提示。
             beforeDispatch: (segments) => {
+              assertSendAllowed(key);
               if (!shouldAuditKey(key)) return true;
               const outgoing = segments
                 .filter((segment) => segment?.type === 'text')
@@ -12205,6 +12207,110 @@ function pluginSessionKey(entry) {
   // ── 在场窗口 ────────────────────────────────────────────────
   // 真相只有一份：会话状态上的 `presence`。窗口不占住回合，也不新开投递通道；
   // 来信按目标和截止时间排队。工具和回合都不需要等待窗口关闭。
+  function planPresenceV2(key, body, allowLeave = false) {
+    if (!v2ToolEnabled('presence') || !v2ToolEnabled('inbox')) {
+      return { status: 403, code: 'preset_disabled', error: '这个平台的调度预设没有开放在场' };
+    }
+    if (!body || typeof body !== 'object' || Array.isArray(body) || (allowLeave && !body.purpose)) {
+      return { status: 400, code: 'bad_purpose', error: '请指定在场意图' };
+    }
+    if (allowLeave && body.purpose === 'leave') {
+      return { leave: true, commit: () => closePresenceV2(key, 'leave') };
+    }
+    const purpose = String(body.purpose ?? 'reply').trim();
+    if (purpose !== 'reply' && purpose !== 'observe') {
+      return { status: 400, code: 'bad_purpose', error: 'purpose 只能是 reply 或 observe' };
+    }
+    const policy = schedulingPolicyV2(key).presence ?? {};
+    const st = getSocialV2State(key);
+    const nowMs = Date.now();
+    const prev = activePresenceV2(key);
+    if (prev && Number(prev.renews) >= 2) {
+      return { status: 409, code: 'presence_renew_exhausted', error: '这个窗口已经续过两次，先取消再申请' };
+    }
+    if (['actorId', 'replyTo'].some(field => body[field] !== undefined &&
+        (typeof body[field] !== 'string' || !body[field].trim() || body[field].length > 160))) {
+      return { status: 400, code: 'bad_target', error: '目标必须是非空标识，最多 160 个字符' };
+    }
+    const askedQuiet = Number(body.quietMs);
+    const quietMs = Math.min(600000, Math.max(0, Number.isFinite(askedQuiet) ? askedQuiet : Number(policy.quietMs) || 0));
+    const defaultWindow = purpose === 'observe' ? Number(policy.observeMs) || 0 : Number(policy.requestMs) || 0;
+    const askedWindow = Number(body.windowMs);
+    const windowMs = Math.min(policy.requestMs, Math.max(1000,
+      Number.isFinite(askedWindow) ? askedWindow : defaultWindow || policy.requestMs));
+    // 窗口不能活过当前这一段：段内结账后不该还有「在场」的残留。
+    let runCap = 0;
+    try { runCap = Number(wakeScheduler.stateOf(key).runCapAt) || 0; } catch { runCap = 0; }
+    const wallClock = nowMs + windowMs;
+    const deadlineAt = runCap > nowMs ? Math.min(wallClock, runCap) : wallClock;
+    return { commit() {
+      if (prev) closePresenceV2(key, 'replaced', nowMs);
+      const win = {
+        id: `pres-${crypto.randomBytes(6).toString('hex')}`,
+        purpose,
+        requestedAt: nowMs,
+        quietMs,
+        windowMs,
+        deadlineAt,
+        lastInboundAt: nowMs,
+        actorId: body.actorId?.trim() || '',
+        replyTo: body.replyTo?.trim() || '',
+        closedAt: 0,
+        closeReason: '',
+        renews: prev ? Number(prev.renews || 0) + 1 : 0,
+      };
+      st.presence = win;
+      saveSocialV2State();
+      noteSchedulingEvent('presence_open', { key, purpose, quietMs, windowMs, presenceId: win.id, renews: win.renews });
+      return {
+        ok: true,
+        presenceId: win.id,
+        purpose,
+        quietMs,
+        windowMs,
+        deadlineAt,
+        quietRemainingMs: presenceQuietRemainingV2(win, nowMs),
+      };
+      } };
+  }
+
+  // 发送前先校验，等异步操作完成后再按当前回合、水位和窗口重新校验。
+  function planFinishV2(key, st, body) {
+    if (!v2ToolEnabled('turnFinish')) return { status: 403, error: '工具未启用：turn_finish（op=finish）' };
+    if (!turns.get(key)) return { status: 409, error: '当前没有进行中的回合' };
+    const presence = body.presence === undefined ? null : planPresenceV2(key, body.presence, true);
+    if (presence?.error) return presence;
+    if (presence && body.terminal === 'deferred') return { status: 400, error: '延后唤醒与在场意图请只选一种' };
+    let readThroughSeq = null;
+    if (body.readThroughSeq != null) {
+      try {
+        readThroughSeq = requestedReadThroughSeqV2(st, { throughSeq: body.readThroughSeq }, true);
+      } catch (error) {
+        return { status: error?.statusCode ?? 400, error: error?.message ?? String(error) };
+      }
+    }
+    return { readThroughSeq, presence };
+  }
+
+  function completeTurnV2(key, st, plan, terminal, until = null, onEvent = null) {
+    const { readThroughSeq, presence } = plan;
+    presence?.commit();
+    const record = turns.finish(key, { terminal, readThroughSeq, until, onEvent, leave: presence?.leave });
+    if (readThroughSeq !== null) acknowledgeMessagesV2(st, readThroughSeq);
+    st.lastActionAt = Date.now();
+    st.wakeConfig.noActionCount = 0;
+    ensureWakeableV2(st, { key });
+    saveSocialV2State();
+    log(`[turn] ${key} 回合收尾：${record.terminal}${record.deferred ? `（延后 ${Math.max(0, Math.round((record.deferred.untilAt - Date.now()) / 1000))} 秒）` : ''}`);
+    return {
+      ok: true,
+      key,
+      terminal: record.terminal,
+      readThroughSeq: readThroughSeqV2(st),
+      deferred: record.deferred ? { untilAt: record.deferred.untilAt, onEvent: record.deferred.onEvent } : null
+    };
+  }
+
   function activePresenceV2(key) {
     const win = socialV2.conversations.get(key)?.presence ?? null;
     if (!win || win.closedAt || Date.now() >= win.deadlineAt) return null;
@@ -12232,7 +12338,7 @@ function pluginSessionKey(entry) {
     if (!win || win.closedAt) return false;
     win.closedAt = at;
     win.closeReason = reason;
-    wakeScheduler.releaseQuiet(key);
+    if (reason !== 'leave') wakeScheduler.releaseQuiet(key);
     noteSchedulingEvent('presence_close', { key, reason, presenceId: win.id });
     saveSocialV2State();
     return true;
@@ -12264,6 +12370,7 @@ function pluginSessionKey(entry) {
           runStartAt: snap.runStartAt ?? 0,
           runCapAt: snap.runCapAt ?? 0,
           runExchanges: snap.runExchanges ?? 0,
+          silentStreak: snap.silentStreak ?? 0,
           runPending: snap.runPending ?? 0,
           runEndReason: snap.runEndReason ?? '',
         })}\n`);
@@ -12350,7 +12457,7 @@ function pluginSessionKey(entry) {
     // 段内续话：不重新领预算，投递时换成「已发消息 + 新消息」的小提示词。
     const continuity = plan.continuity === true
       ? { directed: plan.tier === 'direct', replyFollow: plan.triggerReason === 'replyFollow',
-          lastLine: wakeScheduler.stateOf(key).lastLine ?? '', exchanges: wakeScheduler.stateOf(key).runExchanges ?? 0 }
+          lastLine: wakeScheduler.stateOf(key).lastLine ?? '' }
       : null;
     void deliverWakeV2(key, reason, continuity ? { continuity } : {}).catch((error) => {
       log(`[wake] 唤醒投递失败 ${key}: ${error?.message ?? error}`);
@@ -13442,6 +13549,9 @@ function pluginSessionKey(entry) {
     let wakeToken;
     let wakeSnapshot;
     let roleFpAtBuild = null;
+    let refresh = null;
+    const restoration = restoreContexts.get(key);
+    const inputAtBuild = sessionLastInput.get(sessionId) || 0;
     let blockPlan = null;
     let assembled = null;
     let schedulingNotice = '';
@@ -13467,19 +13577,34 @@ function pluginSessionKey(entry) {
       // 但仍带回指纹去记账，下一轮立刻能用引用。平台机制与语感提示词另受
       // 「通道 + 投递策略」约束，判定在各自的 decide 里。
       const bootstrap = opts.wakeReason === 'bootstrap';
+      refresh = roleRefresh.deliveryPlan(key, sessionId, roleFpAtBuild, inputAtBuild,
+        roleInjectEnabled ? currentRoleName(key) : null);
+      const restore = Boolean(restoration || refresh.full);
+      const refreshNodes = new Set();
+      if (restore) {
+        refreshNodes.add('style');
+        refreshNodes.add('mechanics');
+      }
+      if (roleInjectEnabled && (refresh.full || refresh.reminder || roleRefresh.needsRefresh(key, sessionId, roleFpAtBuild))) {
+        refreshNodes.add('persona');
+      }
       const planFor = (name, text) => {
         const decided = foldLedger.decide({ key, sessionId, nodeId: name, text });
         return bootstrap && decided.mode !== 'omit' ? { ...decided, mode: 'full' } : decided;
       };
       blockPlan = {
         sticker: planFor(behaviorBlockId('stable'), stickerStableTextV2(key)),
-        mechanics: platformPromptDecide(key, sessionId, { forceFull: bootstrap }),
-        style: stylePromptDecide(key, sessionId, { forceFull: bootstrap }),
+        mechanics: platformPromptDecide(key, sessionId, { forceFull: bootstrap || restore }),
+        style: stylePromptDecide(key, sessionId, { forceFull: bootstrap || restore }),
       };
       wakeCtx = wakePromptCtx(key, opts.wakeReason, blockPlan);
+      wakeCtx.refreshNodes = refreshNodes;
+      if (refresh.reminder) wakeCtx.roleRefreshText = refresh.reminder;
+      if (refresh.full && !wakeCtx.roleRefreshText) {
+        wakeCtx.roleRefreshText = buildRoleReinforcement(currentRoleName(key), currentRoleHintV2(key));
+      }
       if (opts.continuity) {
-        // 段内增量：不给完整快照，也不重复规则——只带「上一句 + 这段时间的新消息」。
-        // 声明了 continuity 的块自然跟着出现，没声明的照旧只在唤醒里出现。
+        // 段内增量沿用续谈档案，仅在需要恢复上下文时补充指定规则。
         const cont = continuityPromptV2(key, opts.continuity);
         wakeSnapshot = cont.snapshot;
         continuityText = cont.text;
@@ -13562,7 +13687,8 @@ function pluginSessionKey(entry) {
       return { ok: false, error: `${d.code}: ${d.detail}` };
     }
     if (!isCurrentSession(key, sessionId)) throw new Error('模型受理时会话已切换');
-    assembled.commit();
+    const historyIntact = restoration === restoreContexts.get(key);
+    if (historyIntact) assembled.commit();
     markDshHealth(key, sessionId, 'online');
     markTurnOpen(key, turn.grant.id);
     pendingWakeKeys.delete(key);
@@ -13597,19 +13723,27 @@ function pluginSessionKey(entry) {
     // 取不到 sid」这些情况会变成「没投卡却记成已读」，之后永远不再补投 —— 这正是
     // 「重建会话/切人格之后不重新投卡」的另一半原因。
     const roleDelivered = assembled.report.nodes.some((node) => node.id === 'persona' && node.status === 'full');
-    if (roleFpAtBuild && roleDelivered) roleRefresh.markSeen(key, sessionId, roleFpAtBuild);
+    if (historyIntact && refresh) {
+      if (restoration) restoreContexts.delete(key);
+      if (roleDelivered && !refresh.reminder) {
+        roleRefresh.markSeen(key, sessionId, roleFpAtBuild, inputAtBuild);
+      } else if (roleInjectEnabled) {
+        roleRefresh.advance(key, sessionId, roleFpAtBuild, inputAtBuild);
+      }
+    }
     if (opts.wakeReason) { tokenMiss.clearNotice(key); backfillNotices.delete(key); }
-    // 续期只「沿用」回合开始时的折叠判定：不推进台账，否则一个段里十几次续谈会把
-    // 引用行反复撑成全文，折叠就失去意义了。
-    if (blockPlan && !opts.continuity) {
+    // 续谈只提交本轮确实恢复的长块，不能消费其余节点的折叠额度。
+    if (historyIntact && blockPlan) {
       const plans = Object.entries(blockPlan)
-        .filter(([, plan]) => plan && plan.mode && plan.mode !== 'omit')
+        .filter(([id, plan]) => plan && plan.mode && plan.mode !== 'omit' &&
+          (!opts.continuity || (wakeCtx.refreshNodes.has(id) &&
+            assembled.report.nodes.some(node => node.id === id && node.status === 'full'))))
         .map(([nodeId, plan]) => ({ nodeId, mode: plan.mode, fp: plan.fp }));
       if (plans.length) foldLedger.markRendered({ key, sessionId, plans });
     }
     noteWakeBudget({ key, sessionId, reason: opts.wakeReason, kind: opts.continuity ? 'continuity' : 'wake',
       nodes: assembled.report.nodes, outcomes, totalChars: modelText.length, blockPlan });
-    if (wakeSnapshot && isCurrentSession(key, sessionId)
+    if (historyIntact && wakeSnapshot && isCurrentSession(key, sessionId)
         && socialV2.conversations.get(canonicalV2Key(key)) === wakeState
         && wakeState.agentToken === wakeToken) {
       // Acceptance grants visibility, never acknowledgement. New arrivals and
@@ -14116,6 +14250,7 @@ function pluginSessionKey(entry) {
     }
     try {
       inboxLog.append(key, inboxEventOfMessage(msg));
+      inboxWaiters.get(key)?.();
     } catch (error) {
       log(`⚠️ 入站事件流写入失败（不影响收消息）：${String(error?.message ?? error)}`);
     }
@@ -14166,6 +14301,7 @@ function pluginSessionKey(entry) {
     noteWakeTrigger(key, msg);
     try {
       inboxLog.append(key, inboxEventOfMessage(msg));
+      inboxWaiters.get(key)?.();
     } catch (error) {
       log(`⚠️ 入站事件流写入失败（不影响收消息）：${String(error?.message ?? error)}`);
     }
@@ -14316,6 +14452,7 @@ function pluginSessionKey(entry) {
       policy: schedulingPolicyV2(key), signal, inSegment, now, presence, currentSpeaker: st.currentSpeaker,
       replyFollow: wakeScheduler.isReplyFollow(key, signal.senderId),
       lastAmbientAt: st.lastAmbientAt,
+      silentStreak: inSegment ? wakeScheduler.stateOf(key).silentStreak : 0,
       busy: Boolean(turns.get(key) || pendingWakeKeys.has(key)),
     });
     if (plan.action === 'buffer') return;
@@ -14468,7 +14605,7 @@ function pluginSessionKey(entry) {
    * token 花第二遍。这里只回答模型此刻真正需要的两件事：我上一句说到哪了、
    * 刚刚又来了什么。动作名仍按平台能力现算，避免写死工具名。
    */
-  function continuityPromptV2(key, { lastLine = '', exchanges = 0, directed = false } = {}) {
+  function continuityPromptV2(key, { lastLine = '', directed = false } = {}) {
     const st = getSocialV2State(key);
     const settings = wakeInjectSettings();
     const limit = Math.max(1, Math.trunc(Number(settings.wakeMessageLimit) || 20));
@@ -14496,8 +14633,6 @@ function pluginSessionKey(entry) {
         ...(window.length < fresh.length ? { note: `只列最近 ${window.length} 条` } : {}),
       }),
       'wake.unread_count': String(messages.length),
-      'wake.exchanges': String(exchanges),
-      'wake.exchange_note': exchanges > 1 ? `（第 ${exchanges} 次交接）` : '',
     });
     return {
       text,
@@ -14606,7 +14741,7 @@ function pluginSessionKey(entry) {
   /**
    * 这次唤醒要不要带「角色卡已更新」块；要的话返回块文字，否则 ''。
    *
-   * 统一口径：人格卡的全文只有这一个入口——按「会话 + 卡片指纹」判断还没读到这一版就整段给。
+   * 按「会话 + 卡片指纹」判断新版本是否已读。长对话的定期提醒另由投递计划决定。
    * 不区分唤醒原因：新建（引导）/ 重置 / 重建 / 压缩后都是「新上下文」，都该从头读一遍卡，
    * 以前只靠引导唤醒里的 admin（op=get_prompt） 兜底，一旦 AI 没调就整场没有卡。
    */
@@ -14786,6 +14921,7 @@ function pluginSessionKey(entry) {
       'act.finish_name': nameOf('turn_finish'),
       'act.snapshot': nameOf('inbox_snapshot'),
       'act.presence': opName('presence', 'request'),
+      'act.short_wait': Boolean(projected.byKey.get('inbox_snapshot')?.ops.some(op => op.params?.waitMs)),
       'presence.observeMs': String(Math.max(0, Math.round(Number(schedulingPolicyV2().presence?.observeMs) || 0))),
       // 清单按档给（full / groups / names），档位由对端工具面决定，见 actionsMode()。
       'act.list': projected.list,
@@ -14963,7 +15099,7 @@ function pluginSessionKey(entry) {
       ctx = { nowText: nowLine(new Date().toLocaleString('zh-CN', { hour12: false }), Intl.DateTimeFormat().resolvedOptions().timeZone), key };
       profiles = ['context'];
     } else if (profile === 'continuity') {
-      ctx = { ...wakeCtx, continuityText: continuityPromptV2(key, { lastLine: '', exchanges: 0 }).text };
+      ctx = { ...wakeCtx, continuityText: continuityPromptV2(key, { lastLine: '' }).text };
       profiles = ['continuity'];
     }
     const assembled = assembleNodesText({ key, profiles, reasons: reason ? [reason] : [], ctx });
@@ -15304,7 +15440,10 @@ function pluginSessionKey(entry) {
 
   async function assembleDeliveryV2({ key, sessionId, reason, trigger, incremental, ctx }) {
     const tree = buildPromptTree({
-      nodes: promptNodeRegistry.list(), enabled: promptEnabledMap(),
+      // 增量回合只额外选择本次需恢复的核心节点，保持其他插件原有的投递范围。
+      nodes: promptNodeRegistry.list().map(node => incremental && ctx.refreshNodes?.has(node.id)
+        ? { ...node, when: { ...node.when, profiles: ['continuity'] } } : node),
+      enabled: promptEnabledMap(),
       profiles: incremental ? ['continuity'] : ['wake', 'context'], reasons: reason ? [reason] : [],
     });
     const role = roleCatalog?.resolve(key) ?? null;
@@ -15917,7 +16056,12 @@ function pluginSessionKey(entry) {
       sourceFor: roleSourceFor,
       resolve: resolvePersonaTarget,
       // 换卡后的生效时机与默认人格下拉一致（config.role.saveApply），不再「存了但没重注入」。
-      refresh: (key) => applyRoleChange(roleSaveApplyDefault, [key]),
+      refresh: (key) => {
+        const result = applyRoleChange(roleSaveApplyDefault, [key]);
+        const sid = sessions.get(key);
+        if (sid && !isCurrentSession(key, sid)) retireSession(key);
+        return result;
+      },
       setGlobalMode: (mode) => {
         if (mode === 'silent' || mode === 'active') {
           setManualSilenceMode(mode);
@@ -16219,11 +16363,19 @@ function pluginSessionKey(entry) {
     //     （DSH 自己的斜杠命令原样执行，如 /model）；
     //   · 管理通道命令与特权斜杠命令（/permission /sandbox /yolo …）任何地方都不透传给执行体。
     if (plainContent.startsWith('/') && behaviorOf(key).delivery.commands !== false) {
-      const decision = await commandGate.route(plainContent, {
-        key, kind, id, cfg, actor, shape: shapeOfType(kind),
+      const ctx = { key, kind, id, cfg, actor, shape: shapeOfType(kind) };
+      const node = commandRegistry.match(plainContent)?.node;
+      const denied = node && commandRegistry.judge(node, ctx);
+      const guard = commandReceiptGuard(key, () => {
+        const current = actorOfSender(senderId);
+        if (current.role !== actor.role || behaviorOf(key).delivery.commands === false) return false;
+        if (!node) return true; // 闸门本身的固定提示
+        return commandRegistry.get(node.id) === node &&
+          commandRegistry.judge(node, { ...ctx, actor: current })?.reason === denied?.reason;
       });
+      const decision = await commandGate.route(plainContent, ctx);
       if (decision.action === 'reply') {
-        await withOperatorSend(key, () => sendToQQ(key, decision.text));
+        await enqueueReply(key, decision.text, {}, guard);
         return;
       }
       if (decision.action === 'done') return;

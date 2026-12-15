@@ -1,12 +1,27 @@
 // 动作注册表：组顺序、能力位状态、提示词三档投影与工具投影都从同一份声明派生。
 import assert from 'node:assert/strict';
 import '../src/user-side/adapters/qq/actions.mjs';
-import { registerGroup, resolve, reportDeclaredIssues } from '../src/actions/registry.mjs';
+import { registerGroup, resolve, reportDeclaredIssues, withPresencePolicy } from '../src/actions/registry.mjs';
 import { promptProjection, toolSpecs } from '../src/actions/project.mjs';
 import { readPlatformActions } from '../src/platforms/index.mjs';
 import { PLATFORMS_ROOT } from '../src/profiles/paths.mjs';
 
 const QQ = () => resolve({ platform: 'qq', cfg: {} });
+
+{
+  const fields = (flags, presence) => {
+    const declared = withPresencePolicy({ flags: new Set(flags), defaultOff: new Set(), supports: [], reactions: [] }, presence);
+    const specs = toolSpecs(resolve({ platform: 'qq', declared }));
+    return key => specs.find(s => s.name === key).ops[0].params;
+  };
+  const basic = fields(['say', 'inbox']);
+  assert.ok(!basic('say').finish && !basic('inbox_snapshot').waitMs);
+  const enabled = fields(['say', 'inbox', 'turnFinish'], { requestMs: 30000, shortWaitMs: 1500 });
+  assert.ok(enabled('say').finish && enabled('say').presence && enabled('inbox_snapshot').waitMs);
+  assert.ok(enabled('turn_finish').presence);
+  const disabled = fields(['say', 'inbox', 'turnFinish'], { requestMs: 30000, shortWaitMs: 0 });
+  assert.ok(disabled('say').presence && !disabled('inbox_snapshot').waitMs);
+}
 
 const NAMES = 'inbox_snapshot / say / turn_finish / admin / poke / sticker';
 const GROUPS = [

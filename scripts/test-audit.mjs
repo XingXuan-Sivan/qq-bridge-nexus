@@ -210,7 +210,7 @@ const tests = [
   // 直通运行期（P5）：预设轴三态、前缀话术通道、权限代改的回读与漂移、会话详情两个端点。
   'test-passthrough-plan.mjs',
   // 动作注册表：组顺序、能力位状态、提示词三档投影与工具投影都从同一份声明派生。
-  'test-actions-registry.mjs',
+  'test-actions-registry.mjs', 'test-plugin-actions.mjs',
   'test-permission.mjs',
   // 工作区清单的 HTTP 面：增删改、默认项、会话绑定与 409/403。
   'test-workspace-api.mjs',

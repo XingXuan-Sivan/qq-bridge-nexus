@@ -81,6 +81,41 @@ async function test(name, opts, run) {
   finally { await new Promise((resolve) => server.close(resolve)); await h.close(); }
 }
 
+await test('显式收尾只在平台确认之后，参数不合法时不能先发送', async ({ h, st, post, sent }) => {
+  h.openBridgeTurn(KEY);
+  const send = extra => post('/api/outbox/say', { key: KEY, messages: '收到啦', finish: true, ...extra });
+  assert.equal((await send({ presence: { purpose: 'wrong' } })).status, 400);
+  assert.equal(sent.filter(isSend).length, 0);
+  const res = await send({ presence: { purpose: 'observe' } });
+  assert.equal(res.json.finished, true, JSON.stringify(res.json));
+  assert.equal(res.json.queued, false);
+  assert.equal(sent.filter(isSend).length, 1);
+  assert.equal(h.turns.get(KEY), null);
+  assert.equal(st.presence.purpose, 'observe');
+  assert.equal((await send()).status, 403, '完成收尾后原许可失效');
+  assert.equal(sent.filter(isSend).length, 1);
+});
+
+await test('部分发送失败不收尾，不承诺在场', { failAfter: 1 }, async ({ h, st, post }) => {
+  h.openBridgeTurn(KEY);
+  const res = await post('/api/outbox/say', { key: KEY, messages: ['第一句说完了', '我想起来还有一件事'], finish: true, presence: { purpose: 'reply' } });
+  assert.equal(res.json.sent, 1, JSON.stringify(res.json));
+  assert.equal(res.json.finished, false);
+  assert.ok(h.turns.get(KEY));
+  assert.ok(!st.presence);
+});
+
+await test('发送期间收到新消息，通知模型仍待处理，已发消息不重发', { slowMs: 300 }, async ({ h, st, post }) => {
+  h.openBridgeTurn(KEY);
+  const pending = post('/api/outbox/say', { key: KEY, messages: '好', finish: true });
+  await sleep(100);
+  st.lastUnreadSeq = (st.lastUnreadSeq || 0) + 1;
+  const result = await pending;
+  assert.equal(result.json.code, 'new_input');
+  assert.equal(result.json.finished, false);
+  assert.ok(h.turns.get(KEY));
+});
+
 await test('句柄先回，分条消息在后台按顺序投递', { slowMs: 120 }, async ({ h, post, completed, sent }) => {
   const res = await post('/api/outbox/say', { key: KEY, messages: ['第一句', '第二句'] });
   assert.equal(res.status, 200, JSON.stringify(res.json));

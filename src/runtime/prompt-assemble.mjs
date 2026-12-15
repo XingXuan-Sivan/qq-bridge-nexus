@@ -135,11 +135,12 @@ export function assemblePrompt({ tree, history = null, config = {}, fold, key = 
 
     // 只对上下文资料去重。必要规则、当前来信与自定义投递节点保留自身语义。
     const reusable = node.owner?.startsWith('plugin:') || node.delivery?.fold === 'auto';
-    if (own && reusable && !node.required && !node.deliver && history?.unchanged(node, own)) {
+    const refresh = ctx.refreshNodes?.has(node.id);
+    if (!refresh && own && reusable && !node.required && !node.deliver && history?.unchanged(node, own)) {
       reportNodes.push({ ...base, status: 'unchanged', chars: 0, reason: 'same-content' });
       return { body: '', status: 'unchanged' };
     }
-    const plan = planForNode({ node, text: own, fold, config, sessionId, key, forceFull: forceFull || bootstrap });
+    const plan = planForNode({ node, text: own, fold, config, sessionId, key, forceFull: forceFull || bootstrap || refresh });
     const status = !own ? 'empty' : plan.mode;
     if (plan.mode === 'omit' || !own) {
       if (node.required) warnings.push({ id: node.id, code: 'required-empty' });

@@ -37,8 +37,30 @@ export function definition(tool, invoke, lifetime) {
   };
 }
 
+// 仅在桥接确认本轮已经结账、后置检查接受原结果时结束模型循环。
+// DSH 在校验输出值时记录 concludeTurn，所以交还相同的原值，不替换展示文本。
+export async function concludeBridgeTurn(exec, result, next) {
+  const decision = await next();
+  if (decision.kind !== 'accept' || 'content' in decision || 'value' in decision ||
+      exec.parent || exec.signal?.aborted || typeof exec.concludeTurn !== 'function' || result.isError) return decision;
+  const args = exec.arguments;
+  const finish = exec.name === 'mcp__qq__turn_finish' && args?.op === 'finish';
+  const send = exec.name === 'mcp__qq__say' && args?.op === 'send' && args.finish === true;
+  if ((!finish && !send) || !args.key) return decision;
+  const content = result.value?.content;
+  if (content?.length !== 1 || content[0]?.type !== 'text') return decision;
+  let data;
+  try { data = JSON.parse(content[0].text); } catch { return decision; }
+  if (data?.ok !== true || data.key !== args.key ||
+      !['silent', 'replied', 'deferred'].includes(data.terminal) ||
+      (send && (data.finished !== true || data.queued !== false || data.terminal !== 'replied'))) return decision;
+  exec.concludeTurn();
+  return { ...decision, value: result.value };
+}
+
 // 预设可早于桥接启动。重连和热更新只替换发生变化的组，卸载时取消在途调用。
 export async function apply(ctx) {
+  ctx.on('tools/post-execute', concludeBridgeTurn);
   await mount(ctx, createClient(agentApiBase, agentHeaders));
 }
 

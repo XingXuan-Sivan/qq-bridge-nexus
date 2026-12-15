@@ -99,12 +99,12 @@ import { loadSessionState, saveSessionState } from '../src/session/store.mjs';
 // 会话档案目录（P1）：bridge 直接 import，夹具剥 import 后按同名补回。
 import { applyPatch, createProfile, createSessionDirectoryWriter, loadSessionDirectory, normalizeProfile } from '../src/session/directory.mjs';
 import { createAccessConfig, normalizeAccessConfig, normalizeAccessEntries, resolveAccess, resolveAccessSummary } from '../src/session/access.mjs';
-import { bumpGeneration, canEverRun, canStartUnprompted, checkSend, classifyDirect, currentGrant, describeGrant, isOwnerKey, markTurnOpen, matchKeywordTrigger, openTurn, releaseTurn, resetAdmission, setOwnerKey } from '../src/session/admission.mjs';
+import { commandReceiptGuard, bumpGeneration, canEverRun, canStartUnprompted, checkSend, classifyDirect, currentGrant, describeGrant, isOwnerKey, markTurnOpen, matchKeywordTrigger, openTurn, releaseTurn, resetAdmission, setOwnerKey } from '../src/session/admission.mjs';
 import { behaviorFieldSpecs, capabilityAllows, capabilityIssues, listAgentPlatformDirs, listPlatforms, loadPlatform, readPlatformActions, readPlatformBehavior, readPlatformConversationTypes, readPlatformScheduling, readPlatformSegments, readAgentPlatformTools, readAgentPlatformSurface, restorePlatformBehavior, writePlatformBehavior, writePlatformScheduling } from '../src/platforms/index.mjs';
 // 调度配置的默认预设与翻译函数：夹具里平台档案缺省，直接用内核默认。
 import { toEnginePolicy, schedulingToFlat, schedulingFieldSpecs, presetOfScheduling, SCHEDULING_PRESET_CHOICES, SCHEDULING_PRESETS, SCHEDULING_PRESET_VALUES, behaviorSchedulingSpecs, behaviorSchedulingValues, schedulingPatchFromFlat, resolveSchedulingConfig, quoteAllowedFor, quoteDropReasonFor } from '../src/scheduling/config.mjs';
 // 动作注册表（S2）：能力位判定、动作清单与工具表都由它现算，夹具剥 import 后要按同名补回。
-import { resolve as resolveActions, snapshot as actionSnapshot, registerPluginGroup as registerPluginActionGroup, unregisterPlugin as unregisterPluginActions } from '../src/actions/registry.mjs';
+import { withPresencePolicy, resolve as resolveActions, snapshot as actionSnapshot, registerPluginGroup as registerPluginActionGroup, unregisterPlugin as unregisterPluginActions } from '../src/actions/registry.mjs';
 import { createPluginRpc, handlePluginRpc } from '../src/actions/plugin-rpc.mjs';
 import { promptProjection, toolSpecs } from '../src/actions/project.mjs';
 // 导入适配器即完成 QQ 平台动作组注册（拍一拍 / 表情），与真机启动路径一致。
@@ -572,6 +572,7 @@ export async function bridgeHarness({ config = {}, savedState, files = {}, globa
     openTurn: (k, extra = {}) => openTurn({ key: k, snapshot: state, ...extra }),
     // 许可（admission）与回合（turns）是两本账：收尾语义的用例要先把回合那本开起来。
     openBridgeTurn: (k, extra = {}) => turns.open(k, extra),
+    commandReceiptGuard,
     checkSend,
     currentGrant,
     releaseTurn,
@@ -686,7 +687,7 @@ export async function bridgeHarness({ config = {}, savedState, files = {}, globa
     listAgentPlatformDirs, listPlatforms, loadPlatform, readPlatformActions, readAgentPlatformTools, readAgentPlatformSurface, capabilityIssues,
     // 动作注册表与投影（S2）：resolve 给出各动作组的 state / why，snapshot 给控制台形状，
     // toolSpecs 与 promptProjection 分别给工具表和提示词投影。
-    resolveActions, actionSnapshot, promptProjection, toolSpecs, createPluginRpc, handlePluginRpc,
+    withPresencePolicy, resolveActions, actionSnapshot, promptProjection, toolSpecs, createPluginRpc, handlePluginRpc,
     // 平台配置（C2）：形状校验、读归一与派生视图都是纯函数，用真实现。
     AGENT_ENDPOINT_KEYS, CONFIG_VERSION, USER_TRANSPORT_KEYS, flatPlatformEntry, flatPlatforms, patchPlatformConfig, platformViews, platformsForWrite, readPlatforms, resolveConfig, setActivePlatform, userInstances,
     // `platforms.active` 的落地要真注册表；VM 里没有装配内置平台，桩掉。
@@ -760,6 +761,7 @@ export async function bridgeHarness({ config = {}, savedState, files = {}, globa
     markTurnOpen,
     describeGrant,
     resetAdmission,
+    commandReceiptGuard,
     checkSend,
     currentGrant,
     releaseTurn,

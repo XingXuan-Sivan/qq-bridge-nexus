@@ -225,6 +225,9 @@ test('段内回合已结束：ambient 也立刻续一段，不吃合批窗口', 
   assert.equal(opens[1].continuity, true, '增量回合要标记成续段，好换小提示词');
   assert.equal(scheduler.stateOf(key).runExchanges, 2);
   assert.ok(events.some((e) => e.kind === 'continuity_open' && e.exchanges === 2));
+  scheduler.spoke(key);
+  scheduler.spoke(key);
+  assert.equal(scheduler.stateOf(key).runExchanges, 2, '多次发言不重复计算回合');
   clock.advance(10);
 });
 
@@ -655,6 +658,26 @@ const second = resolveSchedulingPolicy({ preset: 'social-v2' });
 const target = { tier: 'direct', reason: 'supplement' };
 const incoming = (policy, signal = {}, options = {}) => planInbound({
   policy, signal: { shape: 'group', senderId: 'speaker-a', ...signal }, now: 100, random: () => 0.9, ...options,
+});
+
+test('旁听降频只影响普通回看，接话、点名和显式全收照常', () => {
+  const opts = { now: 75000, lastAmbientAt: 0, inSegment: true, silentStreak: 2 };
+  assert.equal(incoming(second, {}, opts).action, 'buffer');
+  assert.equal(incoming(second, {}, { ...opts, silentStreak: 1 }).action, 'wait');
+  assert.equal(incoming(second, {}, { ...opts, now: 121000 }).action, 'wait');
+  assert.equal(incoming(second, {}, { ...opts, silentStreak: 4, now: 121000 }).action, 'buffer');
+  assert.equal(incoming(second, {}, { ...opts, silentStreak: 40, now: 241000 }).action, 'wait');
+  assert.equal(incoming(second, {}, { ...opts, replyFollow: true }).reason, 'replyFollow');
+  assert.equal(incoming(second, { atSelf: true }, opts).tier, 'direct');
+  assert.notEqual(incoming(resolveSchedulingPolicy({ trigger: { events: { anyMessage: true } } }), {}, opts).action, 'buffer');
+  const { scheduler } = harness(second);
+  scheduler.spoke('room');
+  scheduler.finished('room', { terminal: 'silent' });
+  assert.equal(scheduler.stateOf('room').silentStreak, 1);
+  scheduler.spoke('room');
+  assert.equal(scheduler.stateOf('room').silentStreak, 0);
+  scheduler.finished('room', { terminal: 'replied', leave: true });
+  assert.equal(scheduler.stateOf('room').runId, 0);
 });
 
 test('两代分别入场，点名和引用不被普通消息开关覆盖', () => {

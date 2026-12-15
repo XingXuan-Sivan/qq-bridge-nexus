@@ -215,6 +215,19 @@ export function checkSend(grant, target, now = Date.now()) {
   return { ok: true, grant };
 }
 
+// 仅允许将已处理命令的结果原路返回，不能借用、签发或替换模型回合的许可。
+// 保留准入代际、有效期及调用方提供的实时权限检查，凭据只存在于本次回执闭包。
+export function commandReceiptGuard(key, authorized, now = Date.now()) {
+  const destination = canonical(key);
+  const epoch = generation;
+  return (target, at = Date.now()) => {
+    if (!destination || canonical(target) !== destination || epoch !== generation ||
+        at > now + GRANT_TTL_MS || !authorized()) {
+      throw new Error('命令回执已取消：目标、权限或会话准入已变化');
+    }
+  };
+}
+
 /** 当前这一轮的许可（没有返回 null） */
 export function currentGrant(key) {
   const session = canonical(key);

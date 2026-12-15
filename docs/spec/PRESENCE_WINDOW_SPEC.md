@@ -37,6 +37,25 @@
 - 进行中可用 `inbox_snapshot` 的 `op=snapshot` 主动查看。`onlyNew=true` 过滤已展示内容，`truncated=true` 时应继续分页，即使过滤后本页为空。`readThroughSeq` 可随收尾提交。查看本身不等于确认已读。
 - 文本发送收到 `409 new_input` 表示发送尚未执行。先查看补充，结合最新意图重新决定。具体执行体是否支持打断长工具调用由其能力决定。
 
+## 短等与收尾
+
+`inbox_snapshot(op=snapshot, onlyNew=true, waitMs=1500)` 在本页没有可展示的增量且无需翻页时等待新入站。实际等待受 `presence.shortWaitMs` 限制。同一活动回合只有一次等待额度。入站、超时、连接关闭或回合结束均释放等待。返回前再次检查原回合与授权。普通快照继续立即返回。
+
+`turn_finish` 可附带 `presence` 对象，字段与申请接口相同。设置 `purpose=leave` 可结束当前段并取消窗口，保留排队的直接邀请。省略该对象会保留原窗口。显式意图与 `deferred` 互斥。
+
+`say(op=send, finish=true)` 可携带同样的意图和已展示的 `readThroughSeq`。默认发送仍在入队时返回句柄。选择一并收尾后，先检查参数和许可，再等全部发送步骤成功，最后复核回合、授权和新入站。
+
+| 返回结果 | 调用方处理 |
+| --- | --- |
+| `finished=true` | 已发送并收尾，结束本轮 |
+| `queued=false` 且 `finished=false` | 内容已经发出。检查原因，有新入站时读增量，避免重发 |
+| `409 new_input` | 发送尚未开始，先读新消息 |
+| 部分失败 | 按 `sent` 核对已完成的步骤，回合和已读水位保持原状 |
+
+DSH 适配器只对顶层工具已被接受且与当前会话匹配的成功结账回执请求结束生成。拒绝、替换、排队和投递失败均保留正常工具循环。其他执行体继续按各自能力处理终态。
+
+段内交接数 `runExchanges` 从 1 开始，每次受理独立续谈加 1。同轮多条发言、回执和收尾都不累加。采样中的 `silentStreak` 记录当前段连续旁听的次数。
+
 ## 核验
 
 `GET /api/sessions` 的 `presence` 显示当前有效窗口或 null。`state/scheduling.jsonl` 记录 `presence_open`、`presence_armed`、`presence_wake` 和 `presence_close`。窗口有效期间的其他触发也会记录 `presence_wake`，判断原因时结合 `reason`、静默排期和投递记录。

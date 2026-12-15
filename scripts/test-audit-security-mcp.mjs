@@ -134,13 +134,15 @@ test('platform server 的工具只来自 src/actions，没有任何数据库/she
   // 自己只注册一个只读探活工具；其余全部由动作声明投影出来。
   const ownTools = [...platform.matchAll(/server\.tool\(\s*'([a-z_]+)'/g)].map((match) => match[1]);
   assert.deepEqual(ownTools, ['status'], `platform.mjs 只允许自己注册 status，实际 ${ownTools.join(', ')}`);
+  assert.match(platform, /return withPresencePolicy\(declared, readPlatformScheduling\(/,
+    '工具进程与桥接应共用同一个在场能力投影');
   assert.match(platform, /const declared = declaredWithPreset\(platformId\);/,
     '能力声明必须先按平台预设派生');
   assert.match(platform, /reportDeclaredIssues\(\{ platform: platformId, cfg, declared \}\)/,
     '启动自检必须使用派生后的声明');
   assert.match(platform, /registerTools\(server, toolSpecs\(resolve\(\{ platform: platformId, cfg, declared \}\)\)\)/,
     '工具面必须来自注册表投影');
-  assert.match(platform, /import \{ reportDeclaredIssues, resolve \} from '\.\.\/actions\/registry\.mjs';/);
+  assert.match(platform, /import \{ reportDeclaredIssues, resolve, withPresencePolicy \} from '\.\.\/actions\/registry\.mjs';/);
   assert.match(platform, /import \{ registerTools, toolSpecs \} from '\.\.\/actions\/project\.mjs';/);
   assert.doesNotMatch(platform, /sqlite|better-sqlite|node:sqlite/i, '平台 server 不得直连数据库');
   assert.doesNotMatch(platform, /shell|powershell|bash -c/i, '平台 server 不得有 shell 能力');

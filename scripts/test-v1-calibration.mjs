@@ -97,7 +97,7 @@ test('v1 预设与契约表一致', () => {
   // 合批：v1 不等静默窗，直接开。
   assert.deepEqual(V1.batch, { directMs: 0, quietMs: 0, maxWaitMs: 0 });
   // 在场：一段 15–30 分钟、段内回看 10 到 30 秒、observeMs=0 表示「不按静默结账」、v1 不提供在场窗口。
-  assert.deepEqual(V1.presence, { followMs: 0, joinMs: 0, reviewMs: { min: 10000, max: 30000 }, runMs: { min: 900000, max: 1800000 }, observeMs: 0, quietMs: 0, requestMs: 0 });
+  assert.deepEqual(V1.presence, { followMs: 0, joinMs: 0, listenAfter: 0, shortWaitMs: 0, reviewMs: { min: 10000, max: 30000 }, runMs: { min: 900000, max: 1800000 }, observeMs: 0, quietMs: 0, requestMs: 0 });
   // 跳过与冷却：v1 有 15% 跳过，没有冷却。
   assert.deepEqual(V1.pacing, { hotCooldownMs: 15000, ambientIntervalMs: 0, skipProbability: 0.15, cooldownMs: 0, replyDelayMs: { min: 2000, max: 8000 } });
   // 预算：v1 没有唤醒预算（0 = 不限），账号发送减速阈值每分钟 8 条。

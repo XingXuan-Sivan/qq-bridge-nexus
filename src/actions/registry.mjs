@@ -71,6 +71,7 @@ function normalizeGroup(raw, source, index) {
       summary: String(item.summary ?? '').trim(),
       description: String(item.description ?? '').trim(),
       requires: [...new Set(item.requires)],
+      paramRequires: source === 'core' ? item.paramRequires : undefined,
       params,
       run: source === 'platform' ? null : item.run,
       call: source === 'platform' ? item.call : null,
@@ -195,6 +196,22 @@ function stateOf(op, declared, cfg) {
   return { state: 'on', why: '' };
 }
 
+// 桥接与独立工具进程共用同一份预设投影。短等只影响参数，不单独注册动作。
+export function withPresencePolicy(base, presence) {
+  if (!(presence?.requestMs > 0)) return base;
+  return {
+    ...base,
+    supports: [...base.supports, { id: 'presence', label: '在场' }],
+    flags: new Set([...base.flags, 'presence', ...(presence.shortWaitMs > 0 ? ['shortWait'] : [])]),
+  };
+}
+
+function resolveParams(op, declared) {
+  if (!op.paramRequires) return op.params;
+  return Object.fromEntries(Object.entries(op.params).filter(([name]) =>
+    (op.paramRequires[name] ?? []).every(flag => declared.flags.has(flag) && !declared.defaultOff.has(flag))));
+}
+
 /**
  * 当前平台的动作全表（内部形状，含 params/run/call）。
  * `state` 只有 on/off/unsupported；快照、工具、提示词都是它的投影。
@@ -207,7 +224,7 @@ export function resolve({ platform: platformId, cfg = {}, declared: given = null
   const declared = given ?? declaredActions(id);
   const rows = groupsOf(id).map((group) => ({
     ...group,
-    ops: group.ops.map((op) => ({ ...op, ...stateOf(op, declared, cfg) }))
+    ops: group.ops.map((op) => ({ ...op, params: resolveParams(op, declared), ...stateOf(op, declared, cfg) }))
   }));
   return {
     platform: id,

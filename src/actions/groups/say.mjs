@@ -2,6 +2,7 @@
 //
 // `reactions` 是平台声明的反应种类：核心只知道「有多少种、叫什么」，不知道哪一种对应
 // 平台上的什么动作——那句话由 `actions.reactions` 的标签拼出来。
+import { presenceIntent } from './presence.mjs';
 import { z } from '../schema.mjs';
 import { agentApi, serializeModelData } from '../execute.mjs';
 
@@ -24,7 +25,14 @@ export default {
       label: '发消息',
       summary: '发文本/媒体/引用/@，返回发送句柄',
       requires: ['say'],
+      paramRequires: {
+        finish: ['turnFinish'], readThroughSeq: ['turnFinish', 'inbox'],
+        presence: ['turnFinish', 'inbox', 'presence'],
+      },
       params: {
+        finish: z.boolean().optional().describe('本轮最后一次发言可同时收尾。若返回 finished=false，已发内容不要重发'),
+        readThroughSeq: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER).optional().describe('同时收尾时确认已展示的连续水位'),
+        presence: presenceIntent,
         messages: z.union([z.string(), z.array(z.string()).min(1)])
           .describe('要分条说的话：字符串=一条，数组=多条；每条要读起来完整'),
         replyTo: z.union([z.number(), z.string()]).optional().describe('要引用/回复的消息 id（非零整数，可为负数）'),
@@ -32,7 +40,7 @@ export default {
         media: media.optional().describe('媒体段：type + path 或 url，可选 name；表情不走这里'),
         reactions: z.array(z.string()).max(3).optional().describe('顺手动作，形如 <种类>:<参数>；种类见本平台声明的反应')
       },
-      run: async ({ key, token, messages, replyTo, mention, media, reactions }) => {
+      run: async ({ key, token, messages, replyTo, mention, media, reactions, finish, readThroughSeq, presence }) => {
         if (!messages && !media && !reactions?.length) {
           const names = ['messages', 'media', 'reactions'];
           return { content: [{ type: 'text', text: `say 需要至少一种内容：${names.join('、')}` }], isError: true };
@@ -40,7 +48,7 @@ export default {
         try {
           const data = await agentApi('/api/outbox/say', {
             method: 'POST',
-            body: JSON.stringify({ key, messages, replyTo, mention, media, reactions }),
+            body: JSON.stringify({ key, messages, replyTo, mention, media, reactions, finish, readThroughSeq, presence }),
             headers: { 'x-agent-token': token },
             timeoutMs: 300000
           });

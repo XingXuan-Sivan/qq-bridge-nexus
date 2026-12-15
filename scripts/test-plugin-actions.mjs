@@ -1,11 +1,35 @@
 import { bridgeHarness } from './audit-bridge-harness.mjs';
 import { once } from 'node:events';
-import { createClient, mount } from '../artifacts/dsh/qq-agent-presets/plugin-actions.mjs';
+import { createClient, mount, concludeBridgeTurn } from '../artifacts/dsh/qq-agent-presets/plugin-actions.mjs';
 import assert from 'node:assert/strict';
 import { z } from '../src/actions/schema.mjs';
 import { registerPluginGroup, unregisterPlugin, resolve } from '../src/actions/registry.mjs';
 import { pluginCatalog, dispatchPluginAction } from '../src/actions/plugin-tools.mjs';
 import { registerTools, toolSpecs } from '../src/actions/project.mjs';
+
+// DSH 的结束信号不能来自失败、被替换的结果、别的会话或子工具。
+{
+  let ended = 0;
+  const key = 'fixture:room:1';
+  const receipt = { ok: true, key, terminal: 'replied', finished: true, queued: false };
+  const check = (args = {}, data = receipt, decision = { kind: 'accept' }, failed = false) =>
+    concludeBridgeTurn({
+      name: 'mcp__qq__say', arguments: { op: 'send', finish: true, key },
+      concludeTurn() { ended++; }, ...args,
+    }, { isError: failed, value: { content: [{ type: 'text', text: JSON.stringify(data) }] } }, async () => decision);
+  assert.ok((await check()).value);
+  assert.ok((await check({ name: 'mcp__qq__turn_finish', arguments: { key, op: 'finish' } }, { ok: true, key, terminal: 'silent' })).value);
+  await check({ parent: {} });
+  await check({ name: 'mcp__qq__other' });
+  await check({ arguments: { op: 'send', key } });
+  await check({}, { ...receipt, key: 'other' });
+  await check({}, { ...receipt, finished: false });
+  await check({}, { ...receipt, queued: true });
+  await check({}, receipt, { kind: 'block' });
+  await check({}, receipt, { kind: 'accept', content: [] });
+  await check({}, receipt, undefined, true);
+  assert.equal(ended, 2);
+}
 
 const declared = { supports: [], defaultOff: new Set(), flags: new Set(), reactions: [] };
 const snapshot = () => resolve({ platform: 'journal', declared });

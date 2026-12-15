@@ -296,18 +296,27 @@ test('④ QQ 命令 /role 只改当前会话', async () => {
     }, h.cfg);
     const lastReply = () => String(h.calls.outbound.filter((x) => x.kind === 'group').at(-1)?.text ?? '');
 
+    const original = await h.ensureSession(GROUP);
+    assert.ok(h.openTurn(GROUP, { operator: true }).ok);
+    const stale = h.captureSendGuard(GROUP);
+    assert.doesNotThrow(stale, '换卡前旧回合的出站许可有效');
     await say(123, '/role 乙鱼');
     await settle();
     assert.equal(readRoleFile(h).byKey[GROUP], '乙鱼', '本群换卡');
     assert.equal(readRoleFile(h).role, '甲鱼', '全局不动');
     assert.match(lastReply(), /本会话已切换角色：乙鱼/);
 
+    assert.throws(stale, /已取消/, '旧角色的出站仍失效');
+    const next = await h.ensureSession(GROUP);
+    assert.notEqual(next, original);
     await say(123, '/role');
     await settle();
     assert.match(lastReply(), /本会话单独用「乙鱼」/);
 
     await say(123, '/role off');
     await settle();
+    assert.match(lastReply(), /已关闭本会话的角色卡/);
+    await h.ensureSession(GROUP);
     assert.equal(readRoleFile(h).byKey[GROUP], null, '本群不挂卡');
     assert.equal(h.roleNameForKey(OWNER), '甲鱼', '私聊不受影响');
 
@@ -318,6 +327,7 @@ test('④ QQ 命令 /role 只改当前会话', async () => {
 
     await say(123, '/role default');
     await settle();
+    assert.match(lastReply(), /已回到全局默认/);
     assert.equal(readRoleFile(h).byKey, undefined, '回到全局默认');
 
     // 不是管理员：/role 不生效

@@ -226,6 +226,50 @@ await test('长任务中同一人补充，发旧答前要求先看新消息，�
   });
 });
 
+await test('短等一次，新入站提前返回，结束回合立即中断旧等待', async () => {
+  await withHarness(async ({ h, st, server }) => {
+    st.bootstrapSent = true;
+    const token = st.agentToken;
+    const wait = (waitMs = 3000) => post(server, '/api/inbox/snapshot', { key: KEY, waitMs, onlyNew: true }, { token });
+    assert.equal((await wait(5001)).status, 400);
+    assert.ok(h.openTurn(KEY, { operator: true }).ok);
+    h.openBridgeTurn(KEY, { reason: 'atMention' });
+    const waiting = wait();
+    await new Promise(resolve => setTimeout(resolve, 100));
+    assert.equal((await wait(1)).status, 409);
+    await h.handleIncoming('group', GROUP, {
+      self_id: 999999, user_id: 111, group_id: GROUP, message_id: 9233, sender: { nickname: '访客' },
+      message: [{ type: 'text', data: { text: '还有半句' } }], raw_message: '还有半句',
+    }, h.cfg);
+    const reply = await waiting;
+    assert.match(JSON.stringify(reply.json.messages), /还有半句/);
+    assert.equal((await wait(1)).status, 409);
+    h.openBridgeTurn(KEY, { reason: 'atMention' });
+    const interrupted = wait();
+    await new Promise(resolve => setTimeout(resolve, 100));
+    h.openBridgeTurn(KEY, { reason: 'atMention' });
+    assert.equal((await interrupted).status, 409);
+    assert.equal((await wait(1)).status, 200);
+  });
+});
+
+await test('收尾同时申请在场或主动离段，拒绝无效意图不结账', async () => {
+  await withHarness(async ({ h, st, server }) => {
+    h.openBridgeTurn(KEY);
+    const finish = (purpose, terminal = 'replied') => post(server, '/api/turn/finish', {
+      key: KEY, terminal, presence: { purpose, actorId: 'guest' },
+    }, { token: st.agentToken });
+    assert.equal((await finish('unknown')).status, 400);
+    assert.equal((await finish('observe', 'deferred')).status, 400);
+    assert.equal((await finish('reply')).status, 200);
+    assert.equal(st.presence.actorId, 'guest');
+    h.openBridgeTurn(KEY);
+    assert.equal((await finish('leave')).status, 200);
+    assert.equal(st.presence.closeReason, 'leave');
+    assert.equal(h.wakeScheduler.stateOf(KEY).runId, 0);
+  });
+});
+
 if (failures > 0) {
   console.error(`presence: ${tests - failures}/${tests} passed`);
   process.exitCode = 1;

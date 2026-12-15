@@ -87,6 +87,51 @@ async function withHarness(run) {
 
 const lastPromptFor = (h, sid) => promptText(h.calls.prompts.filter((p) => p.sessionId === sid).at(-1));
 
+test('续谈只在第 5 轮轻提醒，增长或压缩后恢复完整人格，预览不消耗计数', async () => {
+  await withHarness(async (h) => {
+    const sid = await h.ensureSession(GROUP_KEY);
+    const fp = h.currentRoleFingerprintV2(GROUP_KEY);
+    const plan = input => h.roleRefresh.deliveryPlan(GROUP_KEY, sid, fp, input, '测试鱼');
+    h.roleRefresh.markSeen(GROUP_KEY, sid, fp, 1000);
+    for (let i = 0; i < 4; i++) {
+      assert.deepEqual(plan(1000), {});
+      h.roleRefresh.advance(GROUP_KEY, sid, fp, 1000);
+    }
+    assert.match(plan(1000).reminder, /测试鱼/);
+    assert.equal(plan(13000).full, true);
+    assert.match(plan(1000).reminder, /测试鱼/);
+    h.noteAgentCompactionEvent({ kind: 'compaction', sessionId: sid, status: 'failed' });
+    assert.equal(h.roleRefresh.needsRefresh(GROUP_KEY, sid, fp), false);
+    h.noteAgentCompactionEvent({ kind: 'compaction', sessionId: sid, status: 'in_progress' });
+    assert.equal(h.roleRefresh.needsRefresh(GROUP_KEY, sid, fp), false);
+    h.noteAgentCompactionEvent({ kind: 'compaction', sessionId: sid, status: 'completed' });
+    assert.equal(h.roleRefresh.needsRefresh(GROUP_KEY, sid, fp), true);
+    await h.deliverPrompt(GROUP_KEY, '', { wakeReason: 'continuity', continuity: { directed: true, lastLine: '正在聊' } });
+    const sent = lastPromptFor(h, sid);
+    assert.ok(sent.includes(CARD_A), '续谈先恢复完整人格');
+    assert.match(sent, /正在聊/);
+    assert.match(sent, /<style[ >]/, '续谈补回行为提示词');
+    assert.match(sent, /<mechanics[ >]/, '续谈补回平台规则');
+    assert.doesNotMatch(sent, /次交接/);
+    assert.equal(h.roleRefresh.needsRefresh(GROUP_KEY, sid, fp), false);
+  });
+});
+
+test('连续受理只在第 5、10、15 轮提醒角色，第 20 轮恢复全文，随后重新计数', async () => {
+  await withHarness(async (h) => {
+    const sid = await h.ensureSession(GROUP_KEY);
+    await h.deliverPrompt(GROUP_KEY, '', { wakeReason: 'bootstrap' });
+    for (let i = 1; i <= 21; i++) {
+      await h.deliverPrompt(GROUP_KEY, '', { wakeReason: 'continuity', continuity: { directed: false, lastLine: '聊聊' } });
+      const text = lastPromptFor(h, sid);
+      assert.equal(text.includes('当前角色是「测试鱼」'), i % 5 === 0, '轻提醒 ' + i);
+      assert.equal(text.includes(CARD_A), i === 20, '人格全文 ' + i);
+      assert.equal(text.includes('<style'), i === 20, '行为全文 ' + i);
+      assert.equal(text.includes('<mechanics'), i === 20, '平台说明 ' + i);
+    }
+  });
+});
+
 test('② 换卡后下一次唤醒带新卡，投递后记下、不再重复；引导唤醒也带', async () => {
   await withHarness(async (h) => {
     const sid = await h.ensureSession(GROUP_KEY);

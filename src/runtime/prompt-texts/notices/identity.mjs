@@ -36,6 +36,11 @@ export function tokenNoticeRepeatText() {
   );
 }
 
+/** 长对话中只引用当前配置，避免编造人格摘要或暗示发生了换卡。 */
+export function roleReminderText(name) {
+  return fill('identity.roleReminder', '当前角色是「{{name}}」。沿用已有的人设、语气和聊天节奏，按上下文决定是否接话。', { name });
+}
+
 /** 角色卡被清除后写在唤醒提示最前面的块。 */
 export function roleRefreshClearedText() {
   return fill(

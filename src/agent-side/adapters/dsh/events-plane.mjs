@@ -57,6 +57,8 @@ export function createDshEventPlane({ getClient, approvals }) {
    * DSH 用 `llm/retry-started` 单独宣告「这一步又请求了一次」，用量样本本身不带序号。
    * 轴在**翻译期**消费掉，归一用量记录里只留结果 `retry` —— 账本不该认识平台的宣告事件。
    */
+  // 只有 DSH 知道 compress 对应历史替换。结果帧只带 callId，按会话匹配成功的调用。
+  const compressions = new Map();
   const retryAxis = new Map(); // sessionId -> { turn, step, retry, seq }
 
   /** 一条用量样本需要的全部字段（`turn/step` 缺失时返回 null：无从归属，记账会让实数失真）。 */
@@ -105,6 +107,7 @@ export function createDshEventPlane({ getClient, approvals }) {
     const turn = event.data?.turn;
     switch (event.type) {
       case 'turn/start':
+        compressions.delete(sessionId);
         return [{ kind: 'turn-start', sessionId, turn }];
 
       case 'assistant/chunk':
@@ -127,6 +130,7 @@ export function createDshEventPlane({ getClient, approvals }) {
       }
 
       case 'turn/end':
+        compressions.delete(sessionId);
         return [{
           kind: 'turn-end',
           sessionId,
@@ -136,7 +140,18 @@ export function createDshEventPlane({ getClient, approvals }) {
             : { kind: 'completed' },
         }];
 
+      case 'compaction/end':
+        // 原生生命周期优先，同一次工具结束不重复通知。失败的压缩不改变历史。
+        compressions.delete(sessionId);
+        if (!event.data || event.data.error !== undefined) return [];
+        return [{ kind: 'compaction', sessionId, trigger: 'agent', status: 'completed',
+          compactionId: clean(event.data.compactionId) }];
+
       case 'tool/call':
+        if (event.data?.name === 'compress' && event.data.callId != null) {
+          if (!compressions.has(sessionId)) compressions.set(sessionId, new Set());
+          compressions.get(sessionId).add(event.data.callId);
+        }
         return [{
           kind: 'tool',
           sessionId,
@@ -151,7 +166,9 @@ export function createDshEventPlane({ getClient, approvals }) {
         const message = event.data?.message ?? {};
         const block = message.content?.[0];
         const failed = message.isError === true || block?.isError === true;
-        return [{
+        const callId = message.source?.callId;
+        const compressed = compressions.get(sessionId)?.delete(callId);
+        const result = [{
           kind: 'tool',
           sessionId,
           turn,
@@ -160,6 +177,10 @@ export function createDshEventPlane({ getClient, approvals }) {
           ok: !failed,
           error: failed ? clean(block?.text ?? block?.error ?? message.error) : '',
         }];
+        if (compressed && !failed) result.push({
+          kind: 'compaction', sessionId, trigger: 'agent', status: 'completed', compactionId: String(callId),
+        });
+        return result;
       }
 
       case 'model/selection':
@@ -193,10 +214,12 @@ export function createDshEventPlane({ getClient, approvals }) {
     const selection = values.modelSelection?.lastUsed ?? values.modelSelection?.pending ?? null;
     const tokenUsage = values.tokenUsage;
     const records = [];
+    compressions.delete(sessionId);
     // 记录按 seq 升序回放：重试轴与「进行中的回合」都依赖真实顺序。
     for (const entry of Array.isArray(snapshot.records) ? snapshot.records : []) {
       const wire = entry?.type === 'event' ? entry.event : entry;
-      records.push(...sessionEvents(sessionId, wire));
+      // 回放只恢复尚未完成的调用，历史压缩不能令已恢复的提示再次失效。
+      records.push(...sessionEvents(sessionId, wire).filter(item => item.kind !== 'compaction'));
     }
     return {
       kind: 'snapshot',
@@ -295,7 +318,11 @@ export function createDshEventPlane({ getClient, approvals }) {
   return {
     mux,
     follow: (sessionId) => getClient().events.follow(sessionId),
-    forget: (sessionId) => getClient().events.forget(sessionId),
+    forget(sessionId) {
+      compressions.delete(sessionId);
+      retryAxis.delete(sessionId);
+      return getClient().events.forget(sessionId);
+    },
     sessionEvents,
     snapshotEvent,
     requestEvent,

@@ -65,6 +65,8 @@ function emptyState(key) {
     runStartAt: 0,
     runCapAt: 0,
     runExchanges: 0,
+    silentStreak: 0,
+    leaveEpoch: 0,
     runCheckAt: 0,
     runCheckMs: 0,
     runPending: 0,
@@ -172,6 +174,7 @@ export function createScheduler(deps) {
     st.runStartAt = 0;
     st.runCapAt = 0;
     st.runExchanges = 0;
+    st.silentStreak = 0;
     st.runCheckAt = 0;
     st.runCheckMs = 0;
     st.runPending = 0;
@@ -534,6 +537,7 @@ export function createScheduler(deps) {
     // 宿主可在 openTurn 内同步判定冷却或拒绝。不能用迟到的 busy 覆盖已收回的状态。
     if (st.state !== 'opening') return;
     if (opened?.ok) {
+      if (st.tier === DIRECT_TIER) st.silentStreak = 0;
       st.steerCount = 0;
       st.steerAt = 0;
       st.pending = 0;
@@ -693,6 +697,7 @@ export function createScheduler(deps) {
   /** 回合内已经说了话：记在段上，进入在场。 */
   function spoke(key, { at = now(), line } = {}) {
     const st = stateOf(key);
+    st.silentStreak = 0;
     const policy = policyOf(key) ?? {};
     const why = runOver(st, policy, at);
     if (why) {
@@ -705,7 +710,7 @@ export function createScheduler(deps) {
     if (!inRun(st)) {
       startRun(st, policy, at);
     } else {
-      st.runExchanges += 1;
+      // 段内开轮已计数；分条发送、回执和收尾只更新观察时间。
       st.runCheckAt = st.runCheckMs ? at + st.runCheckMs : 0;
       if (st.runCapAt && st.runCheckAt > st.runCapAt) st.runCheckAt = st.runCapAt;
     }
@@ -727,7 +732,7 @@ export function createScheduler(deps) {
   }
 
   /** 回合收尾。terminal: replied | silent | deferred | failed | timeout */
-  function finished(key, { terminal, until } = {}) {
+  function finished(key, { terminal, until, leave = false } = {}) {
     const st = stateOf(key);
     const policy = policyOf(key) ?? {};
     recoverDelivery(st);
@@ -761,7 +766,18 @@ export function createScheduler(deps) {
       fireOpening(st);
       return true;
     };
+    if (leave) {
+      st.leaveEpoch += 1;
+      if (st.waiting?.event.tier !== DIRECT_TIER) st.waiting = null;
+      endRun(st, 'leave');
+      st.pending = 0;
+      clearCarry(st);
+      enter(st, 'suspended', { observeUntil: 0, holdUntil: 0, busyCheckAt: 0 });
+      if (carriedTier === DIRECT_TIER) reopenIfCarried();
+      return st.state;
+    }
     if (terminal === 'replied') {
+      st.silentStreak = 0;
       if (st.state === 'observing') {
         reopenIfCarried();
         return st.state;
@@ -779,7 +795,8 @@ export function createScheduler(deps) {
     // 没接这一句时保留原本的剩余观察时间。不能因旁听而续期。
     if (terminal === 'silent' && inRun(st) && !runOver(st, policy, now()) && st.observeUntil > now()) {
       enter(st, 'observing', { holdUntil: 0, busyCheckAt: 0 });
-      note(key, { kind: 'listen', runId: st.runId, until: st.observeUntil });
+      st.silentStreak += 1;
+      note(key, { kind: 'listen', runId: st.runId, until: st.observeUntil, silentStreak: st.silentStreak });
       reopenIfCarried();
       return st.state;
     }
@@ -920,6 +937,7 @@ export function createScheduler(deps) {
       followUntil: st.followUntil ?? 0,
       runCapAt: st.runCapAt ?? 0,
       runExchanges: st.runExchanges ?? 0,
+      silentStreak: st.silentStreak,
       runCheckAt: st.runCheckAt ?? 0,
       runCheckMs: st.runCheckMs ?? 0,
       runPending: st.runPending ?? 0,

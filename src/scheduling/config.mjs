@@ -47,6 +47,8 @@ export const SCHEDULING_SCHEMA = Object.freeze({
 
   // 一段的寿命：runMs 是硬顶，observeMs 是「段内静默多久结账」。
   'presence.followMs': { type: 'ms', min: 0, max: 600000 },
+  'presence.listenAfter': { type: 'count', min: 0, max: 20 },
+  'presence.shortWaitMs': { type: 'ms', min: 0, max: 5000 },
   'presence.joinMs': { type: 'ms', min: 0, max: 60000 },
   'presence.reviewMs': { type: 'range', min: 0, max: 600000 },
   'presence.runMs': { type: 'range', min: 0, max: 86400000 },
@@ -155,6 +157,8 @@ export const SCHEDULING_FIELDS = Object.freeze({
   'batch.maxWaitMs': { label: '攒批最长等待', hint: '从第一条算起，超过这个时间不再等。' },
 
   'presence.followMs': { label: '原发言人接话窗', hint: '回复后，原发言人无需再次点名，可优先接续一批消息。角色再次发言才重新计时。0 仅按普通回看处理。' },
+  'presence.listenAfter': { label: '连续旁听降频阈值', hint: '连续几轮没有发言后，普通群聊的回看间隔加倍，最高四倍。点名和接话照常响应。填 0 关闭。' },
+  'presence.shortWaitMs': { label: '回合内短等上限', hint: '每轮最多等一次新消息，最长 5 秒。填 0 关闭。' },
   'presence.joinMs': { label: '续句静默窗', hint: '给连发的补充留出时间，最长等到攒批上限。新点名可提前介入。' },
   'presence.reviewMs': { label: '段内普通消息回看间隔', hint: '在场时按这个随机间隔集中查看普通消息，均为 0 时立即处理。直接找你的消息优先。' },
   'presence.runMs': { label: '在场时长', hint: '一段最多能聊多久，到点结账退场。' },
@@ -274,7 +278,7 @@ export const SCHEDULING_PRESET_VALUES = Object.freeze({
     },
     wake: { infinite: true, pauseSpin: true, sleepMs: { min: 300000, max: 7200000 }, noActionLimit: 3 },
     batch: { directMs: 0, quietMs: 0, maxWaitMs: 0 },
-    presence: { followMs: 0, joinMs: 0, reviewMs: { min: 10000, max: 30000 }, runMs: { min: 900000, max: 1800000 }, observeMs: 0, quietMs: 0, requestMs: 0 },
+    presence: { followMs: 0, joinMs: 0, listenAfter: 0, shortWaitMs: 0, reviewMs: { min: 10000, max: 30000 }, runMs: { min: 900000, max: 1800000 }, observeMs: 0, quietMs: 0, requestMs: 0 },
     budget: { sendDelayCapMs: DEFAULT_SEND_DELAY_CAP_MS, wakesPerHour: 0, sendPerMinute: 8 },
     spin: {
       idle: { enabled: true, afterMs: 360000, probability: 0.25, cooldownMs: 1800000, retryAfterMs: 120000, maxProbes: 1 },
@@ -299,7 +303,7 @@ export const SCHEDULING_PRESET_VALUES = Object.freeze({
     wake: { infinite: true, pauseSpin: true, sleepMs: { min: 300000, max: 7200000 }, noActionLimit: 3 },
     batch: { directMs: 8000, quietMs: 8000, maxWaitMs: 8000 },
     // 回复后优先听原发言人的下一批补充，其他来信共享有限的观察窗。
-    presence: { followMs: 60000, joinMs: 2500, reviewMs: { min: 0, max: 0 }, runMs: { min: 1800000, max: 1800000 }, observeMs: 300000, quietMs: 10000, requestMs: 300000 },
+    presence: { followMs: 60000, joinMs: 2500, listenAfter: 2, shortWaitMs: 5000, reviewMs: { min: 0, max: 0 }, runMs: { min: 1800000, max: 1800000 }, observeMs: 300000, quietMs: 10000, requestMs: 300000 },
     budget: { sendDelayCapMs: DEFAULT_SEND_DELAY_CAP_MS, wakesPerHour: 12, sendPerMinute: 8 },
     spin: {
       idle: { enabled: true, afterMs: 360000, probability: 0.25, cooldownMs: 1800000, retryAfterMs: 120000, maxProbes: 0 },

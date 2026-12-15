@@ -60,6 +60,14 @@ export function createTurns({
 } = {}) {
   /** key -> 在途回合 */
   const active = new Map();
+  const waited = new WeakSet();
+  // 等待资格绑定回合对象，重开同一个会话也不会复用旧额度。
+  function reserveWait(key) {
+    const turn = active.get(key);
+    if (!turn || waited.has(turn)) return false;
+    waited.add(turn);
+    return true;
+  }
 
   function report(error) {
     if (typeof onError === 'function') {
@@ -71,7 +79,7 @@ export function createTurns({
     }
   }
 
-  function settle(key, { terminal, via, readThroughSeq = null, deferred = null } = {}) {
+  function settle(key, { terminal, via, readThroughSeq = null, deferred = null, leave = false } = {}) {
     const turn = active.get(key);
     if (!turn) return null;
     active.delete(key);
@@ -83,6 +91,7 @@ export function createTurns({
       tier: turn.tier,
       terminal: terminalOf(terminal),
       via,
+      ...(leave ? { leave: true } : {}),
       openedAt: turn.openedAt,
       endedAt: now(),
       steps: 0,
@@ -140,7 +149,7 @@ export function createTurns({
    * 模型显式收尾。`until` 写得能解释才记成延后，否则按「说不清」处理：
    * 收尾本身仍然生效，但不给它开一个远期唤醒。
    */
-  function finish(key, { terminal = 'silent', readThroughSeq = null, until = null, onEvent = null } = {}) {
+  function finish(key, { terminal = 'silent', readThroughSeq = null, until = null, onEvent = null, leave = false } = {}) {
     const turn = active.get(key);
     if (!turn) return null;
     const wanted = terminalOf(terminal);
@@ -156,7 +165,7 @@ export function createTurns({
         deferred: { delayMs: ms, untilAt: now() + ms, onEvent: onEvent === 'directed' ? 'directed' : 'any' },
       });
     }
-    return settle(key, { terminal: TURN_SETTLED_TERMINALS.includes(wanted) ? wanted : 'silent', via: 'explicit', readThroughSeq });
+    return settle(key, { terminal: TURN_SETTLED_TERMINALS.includes(wanted) ? wanted : 'silent', via: 'explicit', readThroughSeq, leave });
   }
 
   /** 收到 turn/end：模型这一轮已经结束了，按「说了话」收尾（真正说没说话由调用方判定）。 */
@@ -182,5 +191,5 @@ export function createTurns({
     return () => Boolean(turn && active.get(key) === turn);
   }
 
-  return { currentCheck, open, bind, touch, finish, settleByEvent, settle, get, dispose, activeCount: () => active.size };
+  return { currentCheck, reserveWait, open, bind, touch, finish, settleByEvent, settle, get, dispose, activeCount: () => active.size };
 }

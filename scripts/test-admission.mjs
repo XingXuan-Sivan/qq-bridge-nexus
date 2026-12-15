@@ -2,6 +2,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  bumpGeneration,
+  commandReceiptGuard,
   BASIS_TTL_MS,
   DIRECT_KINDS,
   GRANT_TTL_MS,
@@ -31,6 +33,26 @@ const snapshot = (passive, proactive) => ({ version: 2, passive, proactive, prof
 
 const bothDeny = () => snapshot(allow(), allow());
 const activeOnly = () => snapshot(allow(), allow(KEY));
+
+test('回执只回原地址，独立于 Agent，撤权、换代或过期后拒发', () => {
+  resetAdmission();
+  let allowed = true;
+  const guard = commandReceiptGuard(KEY, () => allowed, 10);
+  assert.equal(currentGrant(KEY), null);
+  const active = openTurn({ key: KEY, operator: true }).grant;
+  guard(KEY, 12);
+  assert.throws(() => guard(OWNER, 12));
+  assert.throws(() => guard(KEY, 11 + GRANT_TTL_MS));
+  assert.equal(currentGrant(KEY), active);
+  releaseTurn(KEY);
+  guard(KEY, 20);
+  allowed = false;
+  assert.throws(() => guard(KEY, 30));
+  allowed = true;
+  bumpGeneration();
+  assert.throws(() => guard(KEY, 40));
+  resetAdmission();
+});
 
 function stateWithUnread(items) {
   return { lastUnreadSeq: items.length, lastReadThroughSeq: 0, modelSeenSeqs: [], unread: items };

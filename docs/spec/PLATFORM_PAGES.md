@@ -67,21 +67,30 @@
 | 键 | 类型 | 归属 | v2 | v1 | 说明 |
 | --- | --- | --- | --- | --- | --- |
 | `budget.wakesPerHour` | count | 核心 | 12 | 0 | 每小时最多被主动叫醒几次（0 = 不限） |
-| `budget.sendPerMinute` | count | 核心 | 8 | 8 | 账号级突发上限：每分钟最多几批 |
-| `budget.proactivePerHour` | count | 核心 | 12 | 0 | 自己开口的上限：每小时最多几批（被动回复不计） |
+| `budget.sendPerMinute` | count | 核心 | 8 | 8 | 按平台统计最近一分钟发送条数，接近阈值时逐级减速 |
+| `budget.sendDelayCapMs` | ms | 核心 | 5000 | 5000 | 自适应减速间隔上限，填 0 关闭 |
 
 ### 2.5 冷场与主动（spin）
 
 | 键 | 类型 | 归属 | v2 | v1 | 说明 |
 | --- | --- | --- | --- | --- | --- |
-| `spin.idle.afterMs` | ms | 核心 | 0 | 360000 | 有人在场时的冷场试探：安静多久试一次（0 = 关） |
-| `spin.idle.probability` | 0–1 | 核心 | 0 | 0.25 | 试探概率 |
-| `spin.idle.cooldownMs` | ms | 核心 | 0 | 1800000 | 试探次数用完后两次之间的最短间隔 |
-| `spin.idle.retryAfterMs` | ms | 核心 | 0 | 120000 | 试探没被接住后多久再试 |
+| `spin.idle.enabled` | boolean | 核心 | true | true | 开启冷场试探 |
+| `spin.idle.afterMs` | ms | 核心 | 360000 | 360000 | 参与对话后安静多久才试探，0 关闭 |
+| `spin.idle.probability` | 0–1 | 核心 | 0.25 | 0.25 | 试探概率 |
+| `spin.idle.cooldownMs` | ms | 核心 | 1800000 | 1800000 | 上次发出试探后到下一轮首探的最短间隔 |
+| `spin.idle.retryAfterMs` | ms | 核心 | 120000 | 120000 | 试探没被接住后多久再试 |
 | `spin.idle.maxProbes` | count | 核心 | 0 | 1 | 最多追加几次（0 = 试一次就退） |
+| `spin.proactive.enabled` | boolean | 核心 | true | true | 开启主动开话题 |
 | `spin.proactive.afterMs` | ms | 核心 | 900000 | 1800000 | 长时间没人时主动开话题的阈值 |
 | `spin.proactive.probability` | 0–1 | 核心 | 0.3 | 0.2 | 开话题概率 |
-| `spin.proactive.cooldownMs` | ms | 核心 | 3600000 | 5400000 | 判定间隔的均值（实际 0.5–1.5 倍随机；二代即 30–90 分钟） |
+| `spin.proactive.intervalMs` | range | 核心 | {1800000,5400000} | {2700000,5400000} | 每次随机检查间隔 |
+| `spin.proactive.unansweredMs` | ms | 核心 | 7200000 | 同左 | 主动开话题后无人回应的冷却 |
+| `spin.dynamic.enabled` | boolean | 核心 | true | 同左 | 按发言和时段降低开话题概率 |
+| `spin.dynamic.recentMs` / `recentFactor` | ms / 0–1 | 核心 | 1800000 / 0.5 | 同左 | 最近发过言的时间窗口和系数 |
+| `spin.dynamic.nightStart` / `nightEnd` / `nightFactor` | 小时 / 小时 / 0–1 | 核心 | 23 / 8 / 0.3 | 同左 | 本地时钟，含开始、不含结束，同值关闭 |
+| `spin.dynamic.hourlyCount` / `frequentFactor` | count / 0–1 | 核心 | 5 / 0.3 | 同左 | 近一小时发送条数达到阈值后的系数 |
+
+面板将这三组中的时长换算为分钟。旧字段 `spin.proactive.cooldownMs` 仍可读取，按均值的 0.5–1.5 倍换算为随机区间。新旧字段同时存在时使用新区间。
 
 ### 2.6 引导（steer）
 
@@ -105,7 +114,6 @@
 
 | 键 | 类型 | 归属 | v2 | v1 | 说明 |
 | --- | --- | --- | --- | --- | --- |
-| `turn.maxMs` | ms | 核心 | 600000 | 1800000 | 单回合硬顶 |
 | `turn.deferred.enabled` | boolean | 核心 | true | true | 允许模型自排下次唤醒（从行为段迁入） |
 | `turn.deferred.minQuietMs / maxQuietMs` | ms | 核心 | 60000 / 600000 | 同左 | 同上 |
 
@@ -130,6 +138,7 @@
 
 | 键 | 类型 | 归属 | v2 | v1 | 说明 |
 | --- | --- | --- | --- | --- | --- |
+| `wake.pauseSpin` | boolean | 核心 | true | true | 有限潜水期间暂停冷场试探和主动开话题 |
 | `wake.infinite` | boolean | 核心 | true | true | 无限期潜水 |
 | `wake.sleepMs` | range | 核心 | {300000,7200000} | 同左 | 一次潜水时长范围 |
 | `wake.noActionLimit` | count | 核心 | 3 | 3 | 连续几次没动就重置 |
@@ -193,7 +202,7 @@
 | `sticker.sampleEveryWakes` | count（1–30） | 能力门控 | 同上 | 每几轮换一批参考；到点或收藏条数变了，表情块重新完整出现一次 |
 
 > **落地（2026-11-27，P4b + 表情重做；2026-11-29 参考并进折叠块）**：核心只保留上面四个键，全部要 `sticker` 能力（`FIELD_REQUIRES`）；
-> 表情发送没有专属次数上限：和普通消息共用调度段的 `budget.sendPerMinute` / `budget.proactivePerHour`；
+> 表情发送没有专属次数上限：和普通消息共用调度段的 `budget.sendPerMinute` / `budget.sendDelayCapMs`；
 > 能力清单为空的老档案一律放行，渲染与保存读同一张表，所以「看不到的字段也存不进去」。
 > 收藏开关、收藏限速、单张体积是**这个账号的收藏夹规矩**，不进内核——
 > 由平台在 `behaviorFields:` 里声明（QQ 的三个：`stickerCollectEnabled`、`stickerCollectPerHour`、
@@ -254,7 +263,7 @@ behaviorFields:
 | 项 | 归页 | 归属 | 性质 |
 | --- | --- | --- | --- |
 | 注入与上下文九项 | —— | 注入块系统 | 已移交注入块系统统一管理，平台页只读摘要 |
-| `budget.sendPerMinute / proactivePerHour` | 调度 | 核心 | 控制台只在这一页改；全局配置页不再有「发言上限」卡，拦截计数显示在本页「额度」卡里 |
+| `budget.sendPerMinute / sendDelayCapMs` | 调度 | 核心 | 在本页「额度」卡调整发送节奏，查看实际减速记录 |
 | `delivery.maxMessagesPerReply / longGapProbability` | 调度 | 核心 | 补回 v2 连发节奏（间隔复用 `gapMs`，不设第二套） |
 | `pacing.replyDelayMs` | 调度 | 核心 | 从行为段迁入 |
 | `presence.runMs / observeMs / quietMs / requestMs` | 调度 | 核心 | 在场窗口四键（`qq_presence`） |

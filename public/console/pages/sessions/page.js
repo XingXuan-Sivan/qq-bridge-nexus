@@ -65,9 +65,8 @@ function personaCell(entry) {
   const p = entry.persona || {};
   if (!p.source || p.source === 'none') return '<span class="meta">未挂卡</span>';
   const name = p.name ? esc(p.name) : '<span class="meta">（未命名）</span>';
-  const source = p.source === 'provider' ? '<span class="tag tag--primary">provider</span>' : '<span class="tag">全局卡</span>';
-  const stale = p.stale ? '<span class="tag tag--danger">缓存</span>' : '';
-  return `<div class="persona-name">${name}</div><div class="session-tags">${source}${stale}</div>`;
+  const source = p.source === 'session' ? '会话指定' : '全局卡';
+  return `<div class="persona-name">${name}</div><div class="session-tags"><span class="tag">${source}</span></div>`;
 }
 
 function whenText(ts) {
@@ -477,7 +476,7 @@ function renderWorkspaces() {
     rows,
     pageSize: 20,
     refresh: true,
-    actions: '<button class="btn primary small" type="button" id="workspaceNew">新建工作区</button>',
+    actions: '<button class="btn primary" type="button" id="workspaceNew">新建工作区</button>',
     empty: '还没有登记工作区。',
   });
   initDataTables(box, { onRefresh: refreshWorkspaces });
@@ -1022,59 +1021,16 @@ async function ensureDetailCatalog() {
   return detailCatalog;
 }
 
-/**
- * 会话详情「人格」下拉的数据源：与全局配置同一份 /api/personas（本地卡 + 外部 provider 卡）。
- *
- * 不做模块级缓存：人格页新建/改名/删除角色卡后回到这里必须立刻看到，
- * 以前拿到一次就永不失效，只能刷新页面才有新卡。
- */
-let detailPersonas = null;
+let detailPersonas = [];
 async function ensurePersonaCatalog() {
-  try {
-    const r = await api('/api/personas');
-    detailPersonas = Array.isArray(r?.items) ? r.items : [];
-  } catch {
-    // 读取失败沿用上一次结果，别让下拉突然空掉；从没读到过就是空数组。
-    detailPersonas ??= [];
-  }
+  detailPersonas = (await api('/api/roles')).roles ?? [];
   return detailPersonas;
 }
 
-/** 人格卡在会话里的存储值：本地卡写名字，外部卡写 `provider:id`。 */
-function personaUidOf(item) {
-  if (!item) return '';
-  if (item.uid) return String(item.uid);
-  if (item.source === 'local') return `local:${item.name}`;
-  return `${item.provider}:${item.id}`;
-}
-
-/**
- * 人格卡下拉的选项：本地卡与外部卡分组交给 select 字段的 `group` 支持；
- * 旧档案里只存外部卡名字时，按名字唯一匹配回 `provider:id`，保存一次就迁移成引用。
- */
 function personaSelectOptions(current) {
-  const items = Array.isArray(detailPersonas) ? detailPersonas : [];
-  let currentUid = current
-    ? (String(current).includes(':') ? String(current) : `local:${current}`)
-    : '';
-  if (currentUid && !items.some((item) => personaUidOf(item) === currentUid)) {
-    const byName = items.filter((item) => item.source !== 'local' && item.name === current);
-    if (byName.length === 1) currentUid = personaUidOf(byName[0]);
-  }
-  const groups = new Map();
-  for (const item of items) {
-    const group = item.source === 'local' ? '本地人格' : `外部人格 · ${item.provider || 'provider'}`;
-    if (!groups.has(group)) groups.set(group, []);
-    const label = `${item.name || item.id}${item.stale ? '（缓存）' : ''}`;
-    groups.get(group).push({ value: personaUidOf(item), label });
-  }
-  if (currentUid && !items.some((item) => personaUidOf(item) === currentUid)) {
-    groups.set('当前值', [{ value: currentUid, label: currentUid }]);
-  }
-  return {
-    uid: currentUid,
-    options: [...groups].map(([group, options]) => ({ group, options })),
-  };
+  const options = detailPersonas.map((name) => ({ value: name, label: name }));
+  if (current && !detailPersonas.includes(current)) options.push({ value: current, label: current + '（缺失）' });
+  return { uid: current || '', options: [{ group: '人格卡', options }] };
 }
 
 function detailModelOptions(providerId) {
@@ -1156,12 +1112,10 @@ function renderDetail(data) {
       ${card('运行', '预设决定装哪份 Agent 预设；行为决定它怎么说话（平台默认 + 会话覆盖）；权限条目由执行体解释（沙箱与审批），桥接只负责把名字下发。预设与权限默认跟随全局。', ['run'])}
       ${card('人格与提示', '人格决定它用谁的语气；初始提示词只在 AI 第一次进入这个会话时读一次。', ['persona', 'prompt'])}
       ${card('唤醒与准入', '上面是本会话的唤醒条件；下面是准入——勾选改的是全局名单，管理命令和审批不受这里影响。', ['wakeAccess'])}
-      ${collapseHtml({
-        id: 'session-links',
-        title: '关联（定时任务）',
-        body: '<p class="meta">还有什么挂在这个会话上；跳转都在这里。</p>'
-          + '<div class="detail-readonly u-mt-12" id="detailTasks"><span class="meta">读取中…</span></div>'
-          + '<div class="detail-actions"><button class="btn small" type="button" data-detail-nav="scheduler">去定时任务</button></div>',
+      ${cardHtml({
+        title: '定时任务', variant: 'surface', headLevel: 4,
+        actions: '<button class="btn small" type="button" data-detail-nav="scheduler">管理定时任务</button>',
+        body: '<div id="detailTasks"><span class="meta">读取中…</span></div>',
       })}
       ${collapseHtml({
         id: 'session-danger',
@@ -1323,13 +1277,19 @@ async function loadDetailTasks(key) {
   if (!box) return;
   try {
     const r = await api('/api/scheduler');
-    const tasks = (r?.tasks || []).filter((t) => Array.isArray(t.targets) && t.targets.includes(key));
-    if (!tasks.length) { box.innerHTML = '<span class="meta">没有指向这个会话的定时任务</span>'; return; }
-    box.innerHTML = tasks.slice(0, 10).map((t) => `<div class="u-mt-2">`
-      + `<span class="tag${t.enabled === false ? '' : ' tag--success'}">${t.enabled === false ? '暂停' : '启用'}</span> `
-      + `<strong>${esc(t.name || t.id || '未命名')}</strong> `
-      + `<span class="meta">${esc(t.scheduleText || '')}${t.nextRunText ? ' · 下次 ' + esc(t.nextRunText) : ''}</span>`
-      + `</div>`).join('');
+    if (!Array.isArray(r?.tasks)) throw new Error('定时任务读取失败');
+    const tasks = r.tasks.filter(t => Array.isArray(t.targets) && t.targets.includes(key));
+    if (!tasks.length) { box.innerHTML = '<span class="meta">本会话暂无定时任务</span>'; return; }
+    box.innerHTML = dataTableHtml({
+      columns: ['任务', '状态', '时间', '下次执行'].map(label => ({ label })),
+      rows: tasks.map(t => [
+        esc(t.name || t.id || '未命名'),
+        t.pendingConfirm ? tag('待确认', { type: 'warning' }) : t.enabled ? tag('启用', { type: 'success' }) : tag('暂停'),
+        esc(t.scheduleText || '—'), esc(t.nextRunText || '—'),
+      ]),
+      fit: true, pageSize: 10, pager: tasks.length > 10,
+    });
+    initDataTables(box);
   } catch {
     box.innerHTML = '<span class="meta">定时任务读取失败</span>';
   }
@@ -1431,9 +1391,7 @@ function buildDetailPatch() {
   if (JSON.stringify(model) !== JSON.stringify(cachedModel)) patch.model = model;
 
   const personaMode = document.getElementById('detailPersonaMode')?.value || 'inherit';
-  const personaUid = String(document.getElementById('detailPersonaName')?.value ?? '').trim();
-  // 本地卡存名字，外部卡存 `provider:id`；后端两种情况都能解析。
-  const personaName = personaUid.startsWith('local:') ? personaUid.slice('local:'.length) : personaUid;
+  const personaName = String(document.getElementById('detailPersonaName')?.value ?? '').trim();
   if (personaMode === 'card' && !personaName) throw new Error('指定人格卡时需要在「人格卡」里选一张');
   if (personaMode !== (data.persona?.mode || 'inherit') || personaName !== (data.persona?.name || '')) {
     // 服务端把「name 非空」视为切到 card；继承/关闭只发 mode，由服务端把 name 清空。
@@ -1478,10 +1436,6 @@ async function saveDetailAll() {
       // 目录不可用这类「存下来了但没校验」的提示不由服务端报错，得原样转给用户。
       if (Array.isArray(r.warnings)) warnings = r.warnings;
       if (r.sessionRetired) warnings = [...warnings, '工作区已切换：旧会话已退役，下一条消息在新目录重建'];
-      // 换绑失败不算保存失败（档案已经落盘），但用户得知道模型这次拿到的还是旧卡。
-      if (r.personaSync?.synced === 'failed') {
-        warnings = [...warnings, `人格没有同步到人格服务（${r.personaSync.error}），这条会话仍会用旧卡`];
-      }
     }
     detailDirty = false;
     await refreshSessions();
@@ -1590,7 +1544,6 @@ export function mountGlobalAccess(host) {
 const SESSIONS_CARDS = [
   {
     title: '会话与审批',
-    description: '「会话映射」是桥接当前握着的全部会话：只显示平台侧身份与状态，改名会写回执行体侧栏标题；单独指定人格、仿真模式等配置不在这一页改。「请求与审批」里审批可以直接通过或拒绝，提问既能在这一页作答，也能在会话里用「答 #N」回答。「工作区」登记会话可用的目录，换根只影响之后新建的会话。',
     body: '<div data-sessions-fields="tabs"></div>'
       + '<div data-sessions-panel="sessions">'
       + '<div data-sessions-fields="sessionsPanel"></div>'

@@ -1,3 +1,4 @@
+import { invalidatePlugins, pluginListing } from '../../js/plugin-data.js';
 // 「插件设置」弹窗：运行设置与市场工具开关。
 //
 // 这三件事原来挤在清单页的两张折叠卡里，页面因此又长又杂；现在统一收进一个弹窗，
@@ -48,6 +49,8 @@ async function save(node) {
   if (timeoutRaw !== '') patch.limits.hookTimeoutMs = Number(timeoutRaw);
   try {
     const data = await api('/api/plugins/settings', 'PATCH', patch);
+    if (!data?.ok) throw new Error(data?.error || '设置未保存');
+    invalidatePlugins();
     if (msg) msg.textContent = data?.restartRequired ? '已保存，部分设置需重启后生效' : '已保存，立即生效';
     showConsoleToast('插件设置已保存');
   } catch (error) {
@@ -86,5 +89,5 @@ export function openPluginSettings() {
   });
   node.querySelector('#pluginSettingsSave').addEventListener('click', () => { save(node).catch(() => {}); });
   openModal(node);
-  api('/api/plugins').then((data) => fill(node, data)).catch(() => {});
+  pluginListing().then((data) => fill(node, data)).catch(() => {});
 }

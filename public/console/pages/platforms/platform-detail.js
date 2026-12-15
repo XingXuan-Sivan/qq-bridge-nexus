@@ -27,7 +27,7 @@ import { detailHeadHtml } from '../../components/detail-head/detail-head.js';
 import { detailCardsHtml, detailPanelHtml, detailSectionHtml } from '../../components/detail-panel/detail-panel.js';
 import { keyValueHtml } from '../../components/key-value/key-value.js';
 import { dataTableHtml, initDataTables } from '../../components/table/table.js';
-import { tabsHtml } from '../../components/tabs/tabs.js';
+import { initTabs, tabsHtml } from '../../components/tabs/tabs.js';
 import { bindSwitches, getSwitch, inlineActions, renderFields } from '../../components/form/form.js';
 import { hasSchemaFields, readSchemaPatch, schemaFields } from '../../components/form/schema.js';
 import { mountPromptCard } from '../../components/prompt-card/prompt-card.js';
@@ -57,10 +57,10 @@ let root = null; // 详情根节点（[data-platform-view="detail"]）
 let entry = null; // 当前平台条目（注册表快照里的一份）
 let tab = 'connect';
 let onChanged = null; // 写成功后的刷新回调（由 page.js 提供：重拉注册表并重画）
-let onTab = null; // 切标签：由 page.js 把 sub/tab 写进地址栏
+let detailTabs = null; // 切标签：由 page.js 把 sub/tab 写进地址栏
 let onBack = null; // 返回清单：由 page.js 切回 #platforms
-let promptCard = null; // 平台机制说明卡，只属于「行为表现」
-let behaviorPanel = null; // 行为面板，只属于「行为表现」
+// 同一详情内复用已挂载的编辑面板。切走时保留 DOM 和正在进行的加载。
+const editorPanels = new Map();
 
 /** 标签：两侧共前三页，用户平台多「调度机制」与「行为表现」两页。 */
 const TABS_COMMON = Object.freeze([
@@ -566,7 +566,7 @@ async function mountMechanics(item) {
   const doc = resp?.prompt ?? resp;
   if (!resp?.ok || !doc) throw new Error(resp?.error || '读取平台机制说明失败');
   renderNote(doc);
-  promptCard = mountPromptCard(host, {
+  const promptCard = mountPromptCard(host, {
     title: '平台机制说明',
     hint: '只写平台事实：这个地方是什么样、怎么认人、内容有哪些形态、平台上有什么限制。每节用语义标签围出（如 <platform-shape>、<identity-rule>、<content-shapes>），必填项见下面的结构条；只有 <resident> 层进唤醒提示。占位符 {platform}、{displayName}、{owner} 由适配器渲染。保存写入 mechanics.md，下一轮唤醒生效。',
     value: doc.text ?? '',
@@ -610,7 +610,7 @@ function mountScheduling(item) {
 function mountBehaviors(item) {
   const host = root?.querySelector('#platformBehaviorsHost');
   if (!host) return;
-  behaviorPanel = mountBehaviorPanel(host, { platformId: item.id });
+  const behaviorPanel = mountBehaviorPanel(host, { platformId: item.id });
   void behaviorPanel.load().catch((error) => {
     host.innerHTML = `<p class="meta err">读取平台行为失败：${esc(error?.message ?? error)}</p>`;
   });
@@ -764,17 +764,14 @@ function shell(item) {
     </div>`;
 }
 
-/** 面板切换时先拆掉上一个面板的组件实例：提示词卡与行为面板都持有模块级状态。 */
-function resetPanels() {
-  promptCard = null;
-  behaviorPanel = null;
-}
-
 function paintPanel() {
   const host = root?.querySelector('[data-platform-panel-body]');
   if (!host || !entry) return;
-  resetPanels();
-  host.innerHTML = '';
+  const cached = editorPanels.get(tab);
+  if (cached) {
+    host.replaceChildren(...cached);
+    return;
+  }
   if (tab === 'overview') {
     host.innerHTML = overviewHtml(entry);
   } else if (tab === 'config') {
@@ -789,12 +786,13 @@ function paintPanel() {
     mountScheduling(entry);
   } else if (tab === 'behavior') {
     host.innerHTML = behaviorPageHtml();
+    const card = host.querySelector('#platformPromptCard');
     void mountMechanics(entry).catch((error) => {
-      const card = root?.querySelector('#platformPromptCard');
       if (card) card.innerHTML = `<p class="meta err">读取平台机制说明失败：${esc(error?.message ?? error)}</p>`;
     });
     mountBehaviors(entry);
   }
+  if (tab === 'scheduling' || tab === 'behavior') editorPanels.set(tab, [...host.childNodes]);
   // 面板里的表格一律交给表格组件（工具栏 / 分页 / 筛选都在组件里）。
   initDataTables(host);
 }
@@ -810,36 +808,42 @@ export function mountPlatformDetail(target, item, options = {}) {
   root = target;
   entry = item;
   onChanged = options.onChanged ?? null;
-  onTab = options.onTab ?? null;
   onBack = options.onBack ?? null;
   // 标签来自路由（深链里带着它）：没给或不认识就回概览。
   tab = tabsOf(item).some((entryTab) => entryTab.id === options.tab) ? options.tab : 'overview';
-  resetPanels();
+  editorPanels.clear();
   root.innerHTML = shell(item);
-  root.addEventListener('click', onTabClick);
+  detailTabs = initTabs(root.querySelector('.tabs'), {
+    attr: 'data-platform-tab', panels: root, panelAttr: 'data-platform-panel-body',
+    panelOf: () => '',
+    onChange: next => {
+      selectPlatformTab(next);
+      options.onTab?.(next);
+    },
+  });
   root.addEventListener('click', onActionClick);
   paintPanel();
 }
 
-function onTabClick(event) {
-  const button = event.target instanceof Element ? event.target.closest('[data-platform-tab]') : null;
-  if (!button) return;
-  const next = button.dataset.platformTab;
-  if (!next || next === tab) return;
-  // 标签是路由的一部分（深链与前进/后退都靠它）：交给页面写进地址栏，再按新路由重挂。
-  onTab?.(next);
+// 直接点击和浏览器前进 / 后退共用面板，保留标签焦点与外层卡片。
+export function selectPlatformTab(next) {
+  if (!entry || !detailTabs) return;
+  const key = tabsOf(entry).some(item => item.id === next) ? next : 'overview';
+  if (detailTabs.current() !== key) detailTabs.select(key, { emit: false });
+  if (key === tab) return;
+  tab = key;
+  paintPanel();
 }
 
 /** 拆掉详情（换平台 / 回清单时调）：清掉组件状态与委托监听。 */
 export function unmountPlatformDetail() {
   if (!root) return;
-  root.removeEventListener('click', onTabClick);
   root.removeEventListener('click', onActionClick);
-  resetPanels();
+  editorPanels.clear();
   root.innerHTML = '';
   root = null;
   entry = null;
   onChanged = null;
-  onTab = null;
+  detailTabs = null;
   onBack = null;
 }

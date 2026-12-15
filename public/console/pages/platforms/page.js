@@ -16,8 +16,8 @@ import { collapseHtml } from '../../components/collapse/collapse.js';
 import { tag } from '../../components/tag/tag.js';
 import { tileHtml } from '../../components/tile/tile.js';
 import { dataTableHtml, initDataTables, tableToolbarHtml } from '../../components/table/table.js';
-import { diagnosticsOf, inboundStateLabel, inboundStateTone, loadPlatforms, registryMeta } from '../../js/registry.js';
-import { mountPlatformDetail, unmountPlatformDetail } from './platform-detail.js';
+import { diagnosticsOf, inboundStateLabel, inboundStateTone, loadPlatforms, platformsLoaded, registryMeta } from '../../js/registry.js';
+import { mountPlatformDetail, selectPlatformTab, unmountPlatformDetail } from './platform-detail.js';
 
 const SIDE_ORDER = ['user', 'agent'];
 const SIDE_LABEL = { user: '用户平台', agent: 'Agent 平台' };
@@ -260,6 +260,15 @@ function showDetail(meta, item, tab) {
  *   同一个平台同一标签也重挂面板，否则只更新清单（避免切标签时重复拉资产）。
  */
 function paint({ sub = '', tab = '', force = false } = {}) {
+  if (!force && sub && sub === detailKey && sub === route.sub) {
+    route = { sub, tab };
+    selectPlatformTab(tab);
+    return;
+  }
+  if (sub && !platformsLoaded()) {
+    route = { sub, tab };
+    return;
+  }
   const meta = registryMeta();
   paintList(meta);
   const item = findPlatform(meta, sub);
@@ -275,15 +284,16 @@ function paint({ sub = '', tab = '', force = false } = {}) {
   setView('detail');
   const key = keyOf(item);
   const nextTab = String(tab ?? '');
-  if (!force && detailKey === key && route.sub === key && route.tab === nextTab) return;
   route = { sub: key, tab: nextTab };
   detailKey = key;
   showDetail(meta, item, nextTab);
 }
 
 async function refresh({ force = true } = {}) {
+  const current = route;
   await loadPlatforms({ force });
-  paint({ ...route, force: true });
+  // 清单请求返回时可能已经进入了别的详情，不能覆盖新面板。
+  paint({ ...route, force: force && current === route });
 }
 
 // ── 事件与入口 ──────────────────────────────────────────────────────────────
@@ -355,9 +365,9 @@ export function init() {
   host.addEventListener('keydown', onKey);
   host.addEventListener('input', onSearchInput);
   host.addEventListener('toggle', onToggle, true);
-  onPageRefresh('platforms', () => void refresh());
+  onPageRefresh('platforms', () => void refresh(), { onSamePage: false });
   onPageRoute('platforms', ({ sub, tab }) => paint({ sub, tab }));
-  // 首屏先用启动时预热的快照，不把页面挂在网络上；再强制拉一次拿最新的装配结果。
-  paint();
-  void refresh();
+  // 首屏复用启动时的注册表请求，深链等快照就绪后再解析。
+  if (platformsLoaded()) paint();
+  else void refresh({ force: false });
 }

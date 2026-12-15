@@ -397,3 +397,88 @@ test('列表（M13）：磁盘缓存过期时先返回旧数据，后台刷新�
   assert.equal(updated.total, 2, '后台刷新写回内存后拿到新索引');
   assert.equal(calls, 1, '过期后的追问不重复发起网络请求');
 });
+
+test('过期快照立即返回，后台、跟进和手动刷新共享同一次失败，恢复后可立即重试', async () => {
+  const stateDir = fs.mkdtempSync(path.join(os.tmpdir(), 'market-'));
+  await makeMarket({ stateDir }).market.list();
+  ageDiskCache(stateDir);
+  let calls = 0;
+  let release;
+  const gate = new Promise(resolve => { release = resolve; });
+  const { market } = makeMarket({ stateDir, fetch: async () => {
+    calls++;
+    await gate;
+    return new Response(calls === 1 ? 'invalid' : indexBody([entry('gamma')]));
+  } });
+  const first = await market.list();
+  assert.ok(first.stale && first.refreshing);
+  assert.equal(first.total, 2);
+  const wait = market.list({ wait: true });
+  const manual = market.list({ refresh: true });
+  release();
+  for (const result of await Promise.all([wait, manual, market.list({ wait: true })])) {
+    assert.ok(result.stale && !result.refreshing && result.recheckMs > 0);
+    assert.deepEqual(result.entries, first.entries);
+  }
+  assert.equal((await market.list()).refreshing, false);
+  assert.equal(calls, 1);
+  assert.equal((await market.list({ refresh: true })).entries[0].name, 'gamma');
+  assert.equal(calls, 2);
+});
+
+test('磁盘快照保存两种条件请求头，304 续期后读内存无额外网络请求', async () => {
+  const stateDir = fs.mkdtempSync(path.join(os.tmpdir(), 'market-'));
+  const modified = 'Thu, 03 Dec 2026 12:00:00 GMT';
+  await makeMarket({ stateDir, fetch: async () => new Response(indexBody([entry('alpha')]), {
+    headers: { etag: '"one"', 'last-modified': modified },
+  }) }).market.list();
+  ageDiskCache(stateDir);
+  let count = 0;
+  const { market } = makeMarket({ stateDir, fetch: async (_, { headers }) => {
+    count++;
+    assert.equal(headers['If-None-Match'], '"one"');
+    assert.equal(headers['If-Modified-Since'], modified);
+    return new Response(null, { status: 304 });
+  } });
+  assert.equal((await market.list({ wait: true })).stale, false);
+  assert.equal((await market.list()).entries[0].name, 'alpha');
+  assert.equal(count, 1);
+  const fresh = makeMarket({ stateDir });
+  assert.equal((await fresh.market.list()).total, 1);
+  assert.equal(fresh.calls.length, 0);
+});
+
+test('冷启动失败有退避，手动刷新可提前重试', async () => {
+  let attempts = 0;
+  const { market } = makeMarket({ fetch: async () => {
+    if (++attempts === 1) throw new Error('offline');
+    return new Response(indexBody([]));
+  } });
+  await assert.rejects(market.list(), /offline/);
+  await assert.rejects(market.list(), /offline/);
+  assert.equal(attempts, 1);
+  assert.equal((await market.list({ refresh: true })).total, 0);
+  assert.equal(attempts, 2);
+});
+
+test('并发检查多个来源时限制并行数、按配置顺序选版本', async () => {
+  const indexes = Array.from({ length: 6 }, (_, i) => ({ url: `https://example.com/${i}.json` }));
+  let busy = 0, peak = 0, count = 0;
+  const market = createMarket({
+    stateDir: fs.mkdtempSync(path.join(os.tmpdir(), 'market-')),
+    getConfig: () => ({ market: { indexes } }),
+    installedOf: () => ({ version: '1.0.0' }),
+    fetch: async url => {
+      count++;
+      peak = Math.max(peak, ++busy);
+      const first = url === indexes[0].url;
+      await new Promise(resolve => setTimeout(resolve, first ? 20 : 1));
+      busy--;
+      return new Response(indexBody([entry('alpha', { version: first ? '2.0.0' : '3.0.0' })]));
+    },
+  });
+  const checks = await Promise.all([market.checkUpdate('alpha'), market.checkUpdate('alpha')]);
+  assert.equal(peak, 3);
+  assert.equal(count, indexes.length);
+  assert.deepEqual(checks.map(result => result.latest), ['2.0.0', '2.0.0']);
+});

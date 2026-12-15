@@ -1,10 +1,12 @@
 # 人际连续性：跨群认人、人物记忆、入群感知、跨群协作（插件版）
 
-> **位置**：人物库已从核心迁入内置插件 `builtin-plugins/people/`；核心不再有 `src/social/people.js`、`continuity.*` 配置或 `core-people` 注入节点。
+> **历史文档**　以下内容仅记录退役前的行为。旧插件代码保存在源码仓库的 `retired-plugins/`，不随发布包分发。当前配置见 [Soulkit 记忆](../../builtin-plugins/soulkit-memory/GUIDE.md)。
+
+> **位置**：人物库已从核心迁入内置插件 `retired-plugins/people/`；核心不再有 `src/social/people.js`、`continuity.*` 配置或 `core-people` 注入节点。
 >
-> 代码：`builtin-plugins/people/store.mjs`（状态）· `builtin-plugins/people/memory.mjs`（可见性/提示词）·
-> `builtin-plugins/people/commands.mjs`（命令）· `builtin-plugins/people/actions.mjs`（工具）·
-> `builtin-plugins/people/index.mjs`（事件、注入、迁移）。离线测试：`scripts/test-people-plugin.mjs`、`scripts/test-people-migrate.mjs`。
+> 代码：`retired-plugins/people/store.mjs`（状态）· `retired-plugins/people/memory.mjs`（可见性/提示词）·
+> `retired-plugins/people/commands.mjs`（命令）· `retired-plugins/people/actions.mjs`（工具）·
+> `retired-plugins/people/index.mjs`（事件、注入、迁移）。离线测试：`scripts/test-people-plugin.mjs`、`scripts/test-people-migrate.mjs`。
 >
 > 配置在 `plugins.plugins.people.config`，由插件页的配置表单读写；下文 `continuity.*` 键名只用于说明语义，**不再是核心顶层配置**。旧核心人物库不再自动迁移；需要时由用户按插件字段人工转入。
 >
@@ -87,7 +89,7 @@
 两个会话之间生效的是两边较严的一档。
 `recordable: false` 的会话不写人物库、不出现在其他会话的视图里，其记录即使被批准过也不外流。
 
-**可见性在注入时由程序执行**：所有给模型的人物信息都经过 `builtin-plugins/people/memory.mjs` 的 `noteVisibleIn()` / `buildPersonView()`；
+**可见性在注入时由程序执行**：所有给模型的人物信息都经过 `retired-plugins/people/memory.mjs` 的 `noteVisibleIn()` / `buildPersonView()`；
 唤醒提示词的【在场人物】小节只包含本轮消息里出现的发言者（最多 8 人 / 1500 字，可配置）。
 
 **冲突处理**：本会话显示名 > 管理员设定的跨会话称呼 > QQ 昵称；本会话记录排在跨会话记录之前并告诉模型「本会话记录为准」；

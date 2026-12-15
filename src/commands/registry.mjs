@@ -39,7 +39,7 @@ export function createCommandRegistry({ log = () => {} } = {}) {
   /** @type {Map<string, string>} 路径键 → id；匹配与冲突检测都走它。 */
   const paths = new Map();
   // 控制台的逐条调整（权限 / 启用）按 id 存；注册元数据本身不可变。
-  const overrides = new Map();
+  let overrides = new Map();
 
   const idOf = (path) => path.join('.');
   const keyOf = (path) => path.join(' ');
@@ -265,7 +265,7 @@ export function createCommandRegistry({ log = () => {} } = {}) {
     return list().find((item) => item.id === id) ?? null;
   }
 
-  function setOverride(id, patch = {}, { force = false } = {}) {
+  function stageOverride(target, id, patch, force) {
     const node = nodes.get(String(id ?? ''));
     if (!node) {
       const error = new Error(`没有这条命令：${id}`);
@@ -277,7 +277,7 @@ export function createCommandRegistry({ log = () => {} } = {}) {
       error.code = 'locked';
       throw error;
     }
-    const current = { ...overrideOf(node.id) };
+    const current = { ...target.get(node.id) };
     if ('permission' in patch) {
       if (!node.handler) {
         const error = new Error('命令组没有可调整的权限');
@@ -296,9 +296,39 @@ export function createCommandRegistry({ log = () => {} } = {}) {
       if (patch.enabled == null || patch.enabled === true) delete current.enabled;
       else current.enabled = false;
     }
-    if (Object.keys(current).length) overrides.set(node.id, current);
-    else overrides.delete(node.id);
-    return viewOf(node.id);
+    if (Object.keys(current).length) target.set(node.id, current);
+    else target.delete(node.id);
+  }
+
+  function setOverride(id, patch = {}, { force = false } = {}) {
+    stageOverride(overrides, id, patch, force);
+    return viewOf(id);
+  }
+
+  // 同步持久化成功后一次替换，校验与写盘失败都保留旧的运行态。
+  function saveOverrides(changes, persist) {
+    if (!Array.isArray(changes) || !changes.length) throw new Error('没有要保存的修改');
+    const draft = new Map(overrides);
+    const seen = new Set();
+    for (const change of changes) {
+      if (typeof change?.id !== 'string' || !change.id || seen.has(change.id)) throw new Error('命令 ID 缺失或重复');
+      const { id, ...patch } = change;
+      if (!Object.keys(patch).length || Object.keys(patch).some(key => !['permission', 'enabled'].includes(key))
+        || ('enabled' in patch && typeof patch.enabled !== 'boolean')
+        || ('permission' in patch && !COMMAND_PERMISSIONS.includes(patch.permission))) {
+        throw new Error(`命令 ${id} 的设置无效`);
+      }
+      seen.add(id);
+      stageOverride(draft, id, patch, true);
+    }
+    // 本批可以先开启父组再编辑子项，也可先修改子项再关闭父组。始终关闭的祖先仍锁定子项。
+    for (const id of seen) {
+      if (ancestorsOf(id).some(a => overrides.get(a.id)?.enabled === false && draft.get(a.id)?.enabled === false)) {
+        throw Object.assign(new Error('所属命令组已关闭，先开启整组再改这里'), { code: 'locked' });
+      }
+    }
+    persist(Object.fromEntries(draft));
+    overrides = draft;
   }
 
   /** 启动时套用 config.json 里存的覆盖；未知 id 只记日志。 */
@@ -368,6 +398,7 @@ export function createCommandRegistry({ log = () => {} } = {}) {
     unregister,
     unregisterPlugin,
     setOverride,
+    saveOverrides,
     loadOverrides,
     overrideSnapshot,
     get size() { return nodes.size; },

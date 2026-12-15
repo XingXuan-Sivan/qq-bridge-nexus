@@ -3,8 +3,8 @@
 ## 本项目
 
 qq-bridge-nexus 是 [Derpyu520/qq-bridge](https://github.com/Derpyu520/qq-bridge)（MIT 许可，
-Copyright (c) 2026 Derpyu520 and qq-bridge / QSH contributors）的二次开发版本，基线为上游 `v0.2.0-r3`
-（源码包 `qq-bridge-0.2.0-r3.zip`，与上游 `main` 分支一致）。
+Copyright (c) 2026 Derpyu520 and qq-bridge / QSH contributors）的全面重构项目，起步于上游 `v0.2.0-r3`
+（源码包 `qq-bridge-0.2.0-r3.zip`），现独立维护。
 
 - 上游的全部代码、文档与资源仍按上游 [LICENSE](LICENSE)（MIT）授权；本仓库保留上游的版权声明与 LICENSE 全文。
 - 本仓库自 `cd3b267` 起的重构部分（即 `v0.1.0` 发布基线）同样以 MIT 许可发布。新增与重写的主要目录为 `src/`、

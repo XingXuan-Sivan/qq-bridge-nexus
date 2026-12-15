@@ -12,13 +12,13 @@ import { esc, fmtDateTime, showConsoleToast } from '../../js/ui.js';
 import { api, apiBlob } from '../../js/api.js';
 import { detailHeadHtml } from '../../components/detail-head/detail-head.js';
 import { detailCardsHtml, detailPanelHtml, detailSectionHtml } from '../../components/detail-panel/detail-panel.js';
-import { iconHtml } from '../../components/icon/icon.js';
+import { tileIconHtml } from '../../components/tile/tile.js';
 import { alertHtml } from '../../components/alert/alert.js';
 import { keyValueHtml } from '../../components/key-value/key-value.js';
 import { renderMarkdown } from '../../components/markdown/markdown.js';
 import { tag } from '../../components/tag/tag.js';
 import { mountPluginFrame } from '../../js/plugin-frame.js';
-import { tabsHtml } from '../../components/tabs/tabs.js';
+import { initTabs, tabsHtml } from '../../components/tabs/tabs.js';
 import { bindSwitches, inlineActions, renderFields } from '../../components/form/form.js';
 import { readSchemaPatch, schemaFields } from '../../components/form/schema.js';
 import { confirmBox } from '../../components/message-box/message-box.js';
@@ -46,6 +46,8 @@ function tabsFor(item) {
 }
 
 let root = null; // 详情视图容器（page.js 的 [data-plugins-view="detail"]）
+let mountedId = '';
+let detailTabs = null;
 let plugin = null; // 当前插件（/api/plugins/<id> 的 plugin）
 let schema = null; // 它的 configSchema；没有就只展示原始配置
 let tab = 'overview'; // 当前标签（路由的一部分）
@@ -278,20 +280,13 @@ function auditHtml(item) {
 }
 
 function paintPanel() {
-  const host = root?.querySelector('[data-plugin-panel-body]');
-  const card = root?.querySelector('[data-plugin-panel-card]');
-  const surface = root?.querySelector('[data-plugin-frame-host]');
-  if (!host || !card || !surface || !plugin) return;
+  const host = root?.querySelector(`[data-plugin-section="${tab}"]`);
+  if (!host || !plugin || host.childElementCount) return;
   const isConsole = tab === 'console';
-  // 只有真正加载插件页时，第二张卡才让位给 iframe；停用时提示仍放在卡片里，和概览等标签同一形态。
   const showFrame = isConsole && plugin.status === 'active';
-  card.hidden = showFrame;
-  surface.hidden = !showFrame;
-  host.innerHTML = '';
-  surface.innerHTML = '';
   if (showFrame) {
-    surface.innerHTML = consoleFrameHtml(plugin);
-    const frame = surface.querySelector('iframe.ext-frame');
+    host.innerHTML = consoleFrameHtml(plugin);
+    const frame = host.querySelector('iframe.ext-frame');
     if (frame) mountPluginFrame(frame);
     return;
   }
@@ -332,17 +327,17 @@ async function mountDoc(item) {
     return;
   }
   await renderMarkdown(host, data.markdown, {
-    onResolveImage: (src) => assetUrl(item.id, src),
+    onResolveImage: (src) => assetUrl(item.id, src, mine),
   });
 }
 
 const assetUrls = new Set();
 
 /** 相对路径 → `/api/plugins/<id>/asset?path=` 的 blob URL；取不到就返回 null，图会被去掉。 */
-async function assetUrl(id, src) {
+async function assetUrl(id, src, mine) {
   try {
     const blob = await apiBlob(`/api/plugins/${encodeURIComponent(id)}/asset?path=${encodeURIComponent(src)}`);
-    if (!blob) return null;
+    if (!blob || mine !== loadToken) return null;
     const url = URL.createObjectURL(blob);
     assetUrls.add(url);
     return url;
@@ -357,11 +352,15 @@ function releaseAssetUrls() {
 }
 
 /** 页头的状态动作条：与清单卡片同一组动作；内置插件是只读的，不给卸载。 */
-function stateActionsHtml(item) {
+function updateButtonHtml() {
   // 有新版时它排在最前：这是「这次进来值得做的事」，启停与重载是日常维护。
-  const update = updateInfo?.status === 'available'
+  return updateInfo?.status === 'available'
     ? '<button class="btn small primary" type="button" data-plugin-state="update" title="装上市场里的新版本">更新</button>'
     : '';
+}
+
+function stateActionsHtml(item) {
+  const update = updateButtonHtml();
   const toggle = item.status === 'active'
     ? '<button class="btn small disable" type="button" data-plugin-state="disable">停用</button>'
     : '<button class="btn small enable" type="button" data-plugin-state="enable">启用</button>';
@@ -371,6 +370,7 @@ function stateActionsHtml(item) {
 }
 
 function shellHtml(item) {
+  const frame = item.status === 'active' && tabsFor(item).some(t => t.id === 'console');
   // 一张卡装完：页头、标签条与当前标签的正文都在同一张卡里。
   // 「界面」标签的正文由插件自己的页面直接铺在内容区（见 paintPanel）。
   return `
@@ -380,16 +380,19 @@ function shellHtml(item) {
     body: `${detailHeadHtml({
       title: item.name || item.id,
       code: item.id,
-      icon: iconHtml({ icon: item.icon ? { svg: item.icon } : { glyph: item.name || item.id }, size: 'lg', chip: true }),
+      icon: tileIconHtml(item.icon ? { src: item.icon } : null, item.name || item.id),
       meta: esc(item.description || '这个插件没有写说明。'),
       // 状态与版本已经在「基本信息」里，页头不再重复一份徽标。
       actions: stateActionsHtml(item),
       backLabel: BACK_LABEL,
     })}
       ${tabsHtml({ compact: true, active: tab, attr: 'data-plugin-tab', label: '插件详情分段', items: tabsFor(item) })}
-      <div class="detail-body" data-plugin-panel-card data-plugin-panel-body></div>`,
+      <div data-plugin-panel-card data-plugin-panel-body>
+        ${tabsFor(item).filter(t => !frame || t.id !== 'console').map(({ id }) =>
+    `<div data-plugin-section="${id}" class="detail-body"${tab === id ? '' : ' hidden'}></div>`).join('')}
+      </div>`,
   })}
-      <div class="plugin-surface" data-plugin-frame-host hidden></div>
+      ${frame ? `<div class="plugin-surface" data-plugin-frame-host data-plugin-section="console"${tab === 'console' ? '' : ' hidden'}></div>` : ''}
     </div>`;
 }
 
@@ -407,6 +410,16 @@ function mountConfig(item) {
   }
   renderFields(host, schemaFields(schema, item.config ?? {}), { columns: 1 });
   bindSwitches(host);
+  for (const [key, field] of Object.entries(schema.properties)) {
+    const rule = field.visibleWhen;
+    if (!rule) continue;
+    const group = host.querySelector(`[data-field-wrap="cfg__${key}"]`);
+    const control = host.querySelector(`[data-field="cfg__${rule.field}"]`);
+    if (!control || !group) continue;
+    const update = () => { group.hidden = control.value !== rule.value; };
+    control.addEventListener('change', update);
+    update();
+  }
   host.insertAdjacentHTML('beforeend', inlineActions({
     items: [
       { id: 'pluginConfigSave', label: '保存配置', variant: 'primary' },
@@ -424,6 +437,8 @@ function setStatus(id, text) {
 
 async function saveConfig(testOnly) {
   if (!plugin || !schema) return;
+  const mine = loadToken;
+  const changed = onChanged;
   let patch;
   try {
     patch = readSchemaPatch(schema, root?.querySelector('#pluginConfigMount'));
@@ -437,10 +452,12 @@ async function saveConfig(testOnly) {
       ? await api(`/api/plugins/${encodeURIComponent(plugin.id)}/test`, 'POST', { config: patch })
       : await api(`/api/plugins/${encodeURIComponent(plugin.id)}/config`, 'PATCH', { config: patch });
     if (!data?.ok) throw new Error(data?.error || '未知错误');
+    if (!testOnly) changed?.();
+    if (mine !== loadToken) return;
     setStatus('pluginConfigMsg', testOnly ? '配置校验通过' : (data.warning || '已保存并重载'));
     showConsoleToast(testOnly ? '配置校验通过' : `${plugin.id} 配置已保存`);
-    if (!testOnly) onChanged?.();
   } catch (error) {
+    if (mine !== loadToken) return;
     setStatus('pluginConfigMsg', `${testOnly ? '测试' : '保存'}失败：${error?.message || '未知错误'}`);
   }
 }
@@ -451,6 +468,8 @@ async function saveConfig(testOnly) {
  */
 async function runStateAction(action, button) {
   if (!plugin) return;
+  const mine = loadToken;
+  const changed = onChanged;
   const id = plugin.id;
   const label = STATE_LABELS[action] || action;
   if (action === 'uninstall' && !(await confirmBox({ message: `卸载 ${id}？目录会移到 state/_trash，不会硬删。`, danger: true, confirmText: '卸载' }))) return;
@@ -469,7 +488,8 @@ async function runStateAction(action, button) {
     showConsoleToast(`${id} ${label}失败：${error?.message || '未知错误'}`, 'danger');
     return;
   }
-  onChanged?.();
+  changed?.();
+  if (mine !== loadToken) return;
   // 卸载后详情没有对象了，退回清单；更新换了实例，重拉一份详情；其余动作就地重画。
   if (action === 'uninstall') { onBack?.(); return; }
   if (action === 'update') { await load(id); return; }
@@ -485,13 +505,6 @@ async function runStateAction(action, button) {
 function onClick(event) {
   if (!(event.target instanceof Element)) return;
   if (event.target.closest('[data-detail-back]')) { onBack?.(); return; }
-  const tabButton = event.target.closest('[data-plugin-tab]');
-  if (tabButton) {
-    const next = tabButton.dataset.pluginTab;
-    // 标签是路由的一部分（深链与前进 / 后退都靠它）：交给页面写进地址栏，再按新路由重挂。
-    if (next && next !== tab) onTab?.(next);
-    return;
-  }
   const stateButton = event.target.closest('[data-plugin-state]');
   if (stateButton) { void runStateAction(stateButton.dataset.pluginState, stateButton); return; }
   if (event.target.closest('[data-market-install]')) { void installFromMarket(event.target.closest('[data-market-install]')); return; }
@@ -503,27 +516,39 @@ function paint(item) {
   if (!root) return;
   // 标签可能是深链带来的：这个插件没有说明时，「说明」要退回概览。
   if (!tabsFor(item).some((entry) => entry.id === tab)) tab = 'overview';
+  releaseAssetUrls();
   root.innerHTML = shellHtml(item);
+  detailTabs = initTabs(root.querySelector('.tabs'), {
+    attr: 'data-plugin-tab', panels: root, panelAttr: 'data-plugin-section',
+    onChange: (next) => onTab?.(next),
+  });
   paintPanel();
 }
 
 async function load(id) {
   if (marketSource) return loadMarket(id);
+  detailTabs = null;
+  updateInfo = null;
   const mine = ++loadToken;
   root.innerHTML = detailPanelHtml({
     body: detailHeadHtml({ title: id, meta: '读取中…', backLabel: BACK_LABEL }),
   });
   try {
-    const [data, update] = await Promise.all([
-      api(`/api/plugins/${encodeURIComponent(id)}`),
-      api(`/api/plugins/${encodeURIComponent(id)}/update`).catch(() => null),
-    ]);
+    const data = await api(`/api/plugins/${encodeURIComponent(id)}`);
     if (mine !== loadToken || !root) return;
     if (!data?.plugin) throw new Error('插件不存在');
     plugin = data.plugin;
-    updateInfo = update?.status === 'available' ? update : null;
-    // 提示词结构已按节点统一管理；插件详情不再展示旧块表或注入字数。
     paint(plugin);
+    // 更新检查可能访问多个远端索引，只补市场信息，保留已挂载的表单和页头。
+    void api(`/api/plugins/${encodeURIComponent(id)}/update`).then((update) => {
+      if (mine !== loadToken || !root || !['available', 'latest'].includes(update?.status)) return;
+      updateInfo = update;
+      const overview = root.querySelector('[data-plugin-section="overview"]');
+      if (overview?.childElementCount) overview.innerHTML = overviewHtml(plugin);
+      if (update.status === 'available') {
+        root.querySelector('.detail-head-actions').insertAdjacentHTML('afterbegin', updateButtonHtml());
+      }
+    }).catch(() => {});
   } catch (error) {
     if (mine !== loadToken || !root) return;
     plugin = null;
@@ -544,9 +569,19 @@ async function load(id) {
  *   onChanged 写成功后的清单刷新
  */
 export function mountPluginDetail(target, id, options = {}) {
+  if (root && root === target && mountedId === id && !marketSource) {
+    tab = String(options.tab || 'overview');
+    if (detailTabs) {
+      if (!tabsFor(plugin).some(item => item.id === tab)) tab = 'overview';
+      if (detailTabs.current() !== tab) detailTabs.select(tab, { emit: false });
+      paintPanel();
+    }
+    return;
+  }
   unmountPluginDetail();
   if (!target || !id) return;
   root = target;
+  mountedId = id;
   onBack = options.onBack ?? null;
   onTab = options.onTab ?? null;
   onChanged = options.onChanged ?? null;
@@ -565,6 +600,8 @@ export function unmountPluginDetail() {
   root.removeEventListener('click', onClick);
   root.innerHTML = '';
   root = null;
+  mountedId = '';
+  detailTabs = null;
   plugin = null;
   schema = null;
   tab = 'overview';
@@ -598,7 +635,7 @@ function marketShellHtml(item) {
     body: detailHeadHtml({
       title: item.title || item.name,
       code: item.name,
-      icon: iconHtml({ icon: item.icon ? { src: item.icon } : { glyph: item.name }, size: 'lg', chip: true }),
+      icon: tileIconHtml(item.icon ? { src: item.icon } : null, item.title || item.name),
       meta: esc(item.description || '这个条目没有写说明。'),
       badges: [tag(`v${item.version}`, { type: 'primary' })],
       actions: '<button class="btn small primary" type="button" data-market-install>安装</button>',
@@ -648,14 +685,18 @@ async function loadMarket(name) {
 async function installFromMarket(button) {
   if (!entry || !marketSource) return;
   const name = entry.name;
+  const mine = loadToken;
+  const changed = onChanged;
   if (button) button.disabled = true;
   try {
     const data = await api('/api/plugins/market/install', 'POST', { source: marketSource, name });
+    if (!data?.ok) throw new Error(data?.error || '安装失败');
     const id = data?.plugin?.id || name;
     showConsoleToast(`已安装 ${id}`);
+    changed?.();
+    if (mine !== loadToken) return;
     marketSource = '';
     entry = null;
-    onChanged?.();
     await load(id);
   } catch (error) {
     if (button) button.disabled = false;

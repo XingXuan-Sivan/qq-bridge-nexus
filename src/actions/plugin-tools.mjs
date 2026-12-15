@@ -36,7 +36,7 @@ export async function dispatchPluginAction(resolved, name, input, invocation) {
   const action = group?.ops.find((item) => item.op === input?.op && item.state === 'on');
   if (!action) throw new Error('动作不可用');
   const { op, ...args } = z.strictObject({ op: z.literal(action.op), ...action.params }).parse(input);
-  const result = await action.run(args, Object.freeze({ sessionKey, callId, signal }));
+  const result = await action.run(args, Object.freeze({ sessionKey, callId, signal, ...('role' in invocation ? { role: invocation.role } : {}) }));
   signal.throwIfAborted();
   return resultSchema.parse(result);
 }

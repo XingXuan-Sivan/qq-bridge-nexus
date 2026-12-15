@@ -8,14 +8,14 @@
 import { resolveSchedulingConfig, toEnginePolicy, DEFAULT_SCHEDULING } from './config.mjs';
 
 /** 明确冲 bot 来的原因：被别的唤醒挤掉就是事故，单独走 direct 档。 */
-const DIRECT_WAKE_REASONS = new Set(['private', 'atMention', 'ownerRelay', 'speaker']);
+const DIRECT_WAKE_REASONS = new Set(['replyFollow', 'private', 'atMention', 'quote', 'supplement', 'ownerRelay', 'speaker']);
 
 /**
  * 时钟类原因：它们属于「到点了」而不是「有信号了」。
  * 不消耗预算 —— timeout 被预算拦住会让会话停在「潜水已到期 + 没有任何定时器」的静默态，
  * 比省一次唤醒严重得多。
  */
-const CLOCK_WAKE_REASONS = new Set(['timeout', 'resume', 'followup', 'idle', 'scheduled', 'admin', 'silenceEnded', 'roleRefresh', 'bootstrap']);
+const CLOCK_WAKE_REASONS = new Set(['timeout', 'resume', 'followup', 'idle', 'proactive', 'scheduled', 'admin', 'silenceEnded', 'roleRefresh', 'bootstrap']);
 
 /**
  * 唤醒原因 → 档位。原因可能带子类型（`keyword:小鲸鱼`、`speaker:昵称`），只取冒号前的基名。
@@ -64,4 +64,61 @@ export function semanticWakeReason(reason) {
   if (base === 'followup') return 'followup';
   if (base === 'resume') return 'resume';
   return 'ambient';
+}
+
+/** 只消费适配器投影的会话形态、指向性和发言人。概率只控制段外入场。 */
+export function signalReason(events, signal, inSegment, random = Math.random) {
+  if (events.private && signal.shape === 'direct') return 'private';
+  if (events.atMention && signal.atSelf) return 'atMention';
+  if (events.quote && signal.quoteTargetIsSelf) return 'quote';
+  if (events.nameMention && signal.named) return 'nameMention';
+  if (events.keyword && signal.keyword) return `keyword:${signal.keyword}`;
+  if (events.question && signal.question) return 'question';
+  if (events.speakerIds?.some(id => String(id) === signal.senderId)) return `speaker:${signal.senderId}`;
+  if (events.anyMessage) return 'anyMessage';
+  if (!inSegment && events.probability > 0 && random() < events.probability) return 'probability';
+  return null;
+}
+
+/** 发言人与回复目标同时指定时必须同时满足，外部活动不刷新静默时钟。 */
+export function matchesPresence(win, signal) {
+  return (!win.actorId || win.actorId === signal.senderId)
+    && (!win.replyTo || win.replyTo === signal.replyTo);
+}
+
+/** 入站只做一次决定。策略不知道平台消息结构、模型会话和具体的计时器。 */
+export function planInbound({ policy, signal, inSegment, busy, currentSpeaker, replyFollow, presence, lastAmbientAt, now, random }) {
+  const reason = signalReason(policy.trigger.events, signal, inSegment, random);
+  const direct = reason && tierOf(reason) === 'direct';
+  const relevant = presence && matchesPresence(presence, signal);
+  if (presence && !relevant && !direct) return { action: 'buffer' };
+  const selected = Boolean(relevant && (presence.actorId || presence.replyTo));
+  const focused = selected || (relevant && presence.purpose === 'reply');
+  // 明确在和别人说话时不抢答。点名、主动等待的目标和显式全收仍按原意处理。
+  const named = reason === 'nameMention';
+  if (policy.trigger.ignoreOtherTargets && signal.addressedElsewhere && !direct && !selected && !named && !policy.trigger.events.anyMessage) {
+    return { action: 'buffer' };
+  }
+  const same = signal.senderId && signal.senderId === currentSpeaker && (busy || inSegment);
+  // 只有角色实际接过话的那个人能优先接续一批。旁人的闲聊不会接管这个窗口。
+  const follow = Boolean(inSegment && !presence && !signal.addressedElsewhere && !signal.backfill &&
+    signal.shape !== 'direct' && replyFollow && !direct);
+  const target = focused || (same && busy) || follow;
+  const why = direct ? reason : follow ? 'replyFollow' : target ? 'supplement' : reason || 'ambient';
+  const plan = { reason: why, tier: tierOf(why), attention: Boolean(busy && (direct || target)), relevant: Boolean(relevant) };
+  // 普通回看限频是旁听，不在到期时重放旧消息。保留当前人的接话与明确邀请。
+  if (!direct && !target && !named && !policy.trigger.events.anyMessage &&
+      lastAmbientAt != null && now - lastAmbientAt < policy.pacing.ambientIntervalMs) {
+    return { action: 'buffer' };
+  }
+  if (relevant && presence.purpose === 'reply') {
+    return { ...plan, action: 'wait', until: Math.min(presence.deadlineAt, now + presence.quietMs) };
+  }
+  // 段外首轮交给合批。段内普通续句等短暂停顿，连续来信也有硬截止。
+  if (!presence && policy.presence.joinMs && (follow || (inSegment && !reason) ||
+      (same && (!reason || reason === 'private')))) {
+    return { ...plan, action: 'wait', until: now + policy.presence.joinMs, maxWaitMs: policy.batching.ambient.maxWaitMs || policy.presence.joinMs };
+  }
+  if (reason || inSegment || relevant) return { ...plan, action: 'deliver', immediate: Boolean(follow || relevant || (direct && (inSegment || busy))) };
+  return { action: policy.backlog.enabled ? 'backlog' : 'buffer' };
 }

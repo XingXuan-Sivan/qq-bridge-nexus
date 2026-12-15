@@ -148,6 +148,7 @@ export function planOutboundMessages(messages, sendPolicy = {}, { random = Math.
  * @param {(ms: number) => Promise<void>} [options.sleep]
  * @param {(key: string) => string} [options.platformOf]
  * @param {(platform: string) => number} [options.minGapMsOf] 平台级最小发送间隔
+ * @param {Function} [options.planSend] 返回本次还需等待的时间和实际开始时的回调
  * @param {() => string} [options.newHandle]
  * @param {() => number} [options.random]
  * @param {(platform: string) => boolean} [options.typingOf] 平台能力位：有没有「正在输入」
@@ -162,6 +163,7 @@ export function createOutbox({
   sleep = defaultSleep,
   platformOf = platformOfKey,
   minGapMsOf = () => 0,
+  planSend = null,
   newHandle = defaultHandle,
   random = Math.random,
   typingOf = null,
@@ -202,12 +204,18 @@ export function createOutbox({
    * 代价是同一平台可能同时有两个调用在路上 —— 跨会话本来就没有顺序承诺，
    * 会话内的先后仍由会话链逐条 await 保证。
    */
-  function physical(platform, task) {
+  function physical(platform, task, key, guard) {
     const previous = platforms.get(platform) ?? Promise.resolve();
     const gate = previous.then(async () => {
-      const wait = (nextSendAt.get(platform) ?? 0) - now();
+      const at = now();
+      // 只有内容发送参与自适应减速。指示器只遵守平台原有最小间隔。
+      const plan = key ? planSend?.(platform, key, at) : null;
+      const wait = Math.max((nextSendAt.get(platform) ?? 0) - at, plan?.waitMs ?? 0);
       if (wait > 0) await sleep(wait);
-      nextSendAt.set(platform, now() + Math.max(0, Number(minGapMsOf(platform)) || 0));
+      guard?.();
+      const started = now();
+      plan?.started(started);
+      nextSendAt.set(platform, started + Math.max(0, Number(minGapMsOf(platform)) || 0));
     });
     const run = gate.then(() => task());
     platforms.set(platform, gate.then(() => {}, () => {}));
@@ -249,7 +257,7 @@ export function createOutbox({
             atUserId: step?.atUserId ?? opts.atUserId,
             timeoutMs: step?.timeoutMs ?? opts.timeoutMs,
             audit: step?.audit ?? opts.audit,
-          })));
+          })), key, opts.guard);
         sent.push({ kind: step?.kind ?? 'send', messageId: result?.messageId ?? null, result });
       }
       outcome = { ok: true, handle, sent };

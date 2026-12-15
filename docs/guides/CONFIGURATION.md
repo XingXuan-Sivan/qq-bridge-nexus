@@ -91,7 +91,14 @@ Agent 侧可以同时存多条平台的配置：`agents` 里每条都有自己�
 
 ## `continuity` —— 已移除
 
-人物库已迁入内置插件 `people`。核心不再读取 `continuity`；人物库的开关、共享策略、注入、入群/退群与对账配置都在 `plugins.plugins.people.config`，由插件页的配置表单读写。字段语义见 [CONTINUITY.md](CONTINUITY.md)。
+旧人物、旧记忆的本机数据保留，升级不会自动导入。
+
+## 内置插件
+
+- [Soulkit 记忆](../../builtin-plugins/soulkit-memory/GUIDE.md) 默认启用。内置服务随插件启动，默认开启采集、预取和主动记忆工具。只有使用已关联角色的会话才接入记忆。外部服务设置见 `plugins.plugins.soulkit-memory.config`。
+- [黑话词库](../../builtin-plugins/slang/GUIDE.md) 默认关闭。需要时在「插件 → 已安装」启用。
+
+每个插件的开关保存在 `plugins.plugins.<id>.enabled`。已保存的开关优先于默认值。
 
 ## `approvals` —— 审批通知与记录
 
@@ -371,8 +378,7 @@ AI **收藏**群友的表情、**发送**收藏表情时，桥接会先自己下
 | `state/sticker-describe-session.json` | 一键补表情说明用的专用会话 ID 与 preset；删掉会在下次使用时重建 |
 | `state/prompt-block-state.json` |各会话上次完整拿到的表情块 / 平台话术 / 行为提示词指纹（只存指纹，不存正文）；删掉只会让下一次唤醒重新完整给 |
 | `state/prompt-budget.jsonl` | 唤醒提示词体量台账：一行一唤醒，记各段字符数与投递方式（`full` / `ref` / `omit`），4MB 轮转；控制台「注入块」页的统计行从这里读，可以随时删 |
-| `state/role-backups/` |「恢复默认人格」时，改过的那份角色卡先备份到这里（每个人格最多 10 份，0600）；可以随时删 |
 | `state/upstream-seen.json` |最后一次收到 QQ 事件包的时间（每分钟最多写一次），桥接停过之后用来发现断档、补收错过的消息；可以随时删 |
-| `state/current-role.json` | 当前人格与手动静默：`{ role, mode }`；可选的 `byKey` 按会话单独设置人格卡，值为人格名、外部引用 `provider:id`（如 `soulkit:saren`）或 `null`（这个会话不挂卡），不在里面的会话用全局 `role`。读的时候人格值与会话 key 都重新校验（本地名与 `provider:id` 走 `safeRoleValue`）；建议在控制台「人格与角色 → 按会话设置人格」或 QQ 里 `/role` 改 |
+| `state/current-role.json` | 全局人格与静默状态。普通卡存于 `roles/`，会话覆盖见 `state/sessions/`。控制台或 `/role` 可指定一张卡、明确关闭或跟随默认。 |
 | `state/role-seen.json` |每个会话读到的角色卡版本（只存会话 ID 与指纹，不存内容）；删掉只会让各会话下一次唤醒再收到一次当前角色卡；**重置会话（`/reset`、`/new` 或控制台按钮）与自动压缩都会忘掉该记录**，所以重置之后的下一次唤醒会重新注入一次整张卡，而不是让新上下文裸奔；0600 |
-| `state/persona-cache/<provider>/<id>.json` | 外部人格 provider 的卡片正文缓存（本地卡不建此文件）；provider 离线时沿用旧缓存，新版正文在下一次刷新时覆盖；可随时删，代价是离线期间可能取不到卡 |
+| `state/role-refs.json` | 普通卡名称、文件标识与稳定引用。无人格正文。详见 [人格卡管理](../spec/PERSONA_PROVIDER.md)。 |

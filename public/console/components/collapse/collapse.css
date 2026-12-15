@@ -27,7 +27,6 @@
 
 .settings-group[open] summary {
   border-bottom:1px solid var(--card-border);
-  background:var(--surface-open);
   border-radius:11px 11px 0 0
 }
 
@@ -131,9 +130,7 @@
   transform:rotate(-135deg)
 }
 
-.settings-group[open] summary {
-  background:var(--surface-open)
-}
+
 
 /* 非卡片折叠（collapseHtml 的 plain）：去掉外框与底色，只留一行可点的小标题。
    用在卡片内部的分类分组，以及详情页的附注段（原始声明这类）。 */

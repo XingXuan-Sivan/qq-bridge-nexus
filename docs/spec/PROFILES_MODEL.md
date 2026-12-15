@@ -183,7 +183,7 @@ artifacts/                        # 各 Agent 平台的产物根（目录名 = a
 按「没有自定义字段」继续跑，不清空整个平台的语感配置（细节见 `docs/spec/PLATFORM_PAGES.md` §3.4b）。
 
 **时间与节拍不属于行为段**：什么消息能叫起回合（`trigger.*`）、首条延迟与冷却（`pacing.*`）、冷场试探（`spin.*`）、
-在场连续性（`presence.*`）、回合上限与延后回话（`turn.*`）、出站分条与规模（`delivery.*`）、唤醒预算与发言上限（`budget.*`）都在平台调度的
+在场连续性（`presence.*`）、回合上限与延后回话（`turn.*`）、出站分条与规模（`delivery.*`）、唤醒预算与发送节奏（`budget.*`）都在平台调度的
 `scheduling` 段（键表见 `docs/spec/PLATFORM_PAGES.md` §2，实现见 `src/scheduling/config.mjs`）。改语感只动 `behavior`，
 改节拍只动 `scheduling`，两边不重叠。
 延后回话现在是 `scheduling.turn.deferred`：默认 `enabled: true` / `minQuietMs: 0` / `maxQuietMs: 600000`；QQ 平台把它收紧成 60000 / 600000。

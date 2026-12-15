@@ -1,85 +1,36 @@
-// 发言额度的纯逻辑：窗口裁剪、三道闸、以及「接近上限时变慢」的减速带。
-//
-// 放在这里而不是桥接里，是为了让判定可以脱离进程单测——桥接只负责取窗口、
-// 调 decideSend、必要时 sleep，以及把命中记下来。
-//
-// 口径：
-//   · 一批算一格：一次发送调用（可能拆成几条气泡、带媒体、带顺手动作）只占一格；
-//   · 突发上限对所有人都生效，单位是「批/分钟」，按平台账号计（多会话共享）；
-//   · 主动开口（ambient/idle/proactive 这类没人找它的回合）另有一小时上限；
-//   · 被动回复（私聊/@/引用/backlog/continuity/手动发送）没有小时上限，只受突发与兜底约束。
-
-/** 兜底：任何情况下都不允许超过这个量。正常聊天碰不到，只在失控循环时生效。 */
-export const SEND_CEILING_PER_HOUR = 240;
-
-/** 自己决定开口的唤醒理由。其余（私聊/@/引用/backlog/continuity/手动发送）都算被动回复。 */
-const PROACTIVE_WAKE_REASONS = new Set(['ambient', 'idle', 'proactive', 'spin']);
-
-/** 唤醒理由 → 这一批的类别。没理由（手动接口）按被动算：宁可少拦，不误伤。 */
-export function sendClassOfWakeReason(reason) {
-  return PROACTIVE_WAKE_REASONS.has(String(reason ?? '')) ? 'proactive' : 'reactive';
-}
-
-/**
- * 减速台阶：最近 60 秒已经发了这么多批，就在这一批之前多等一会儿。
- * 从高到低排列，取第一个命中的。
- */
-export const SEND_GAP_STEPS = Object.freeze([
-  Object.freeze({ at: 6, extraMs: 2000 }),
-  Object.freeze({ at: 3, extraMs: 1000 }),
-]);
-
+// 仅按平台最近一分钟的实际发送起点调整间隔。
+export const DEFAULT_SEND_DELAY_CAP_MS = 5000;
 const MINUTE_MS = 60_000;
-const HOUR_MS = 3_600_000;
 
-function finiteCount(value) {
-  const n = Math.round(Number(value) || 0);
-  return n > 0 ? n : 0;
+// 默认每分钟 8 条时，近一分钟已发 3 条至少隔 1 秒、6 条隔 2 秒。
+// 优先利用已经过去的时间。多个会话共享平台的间隔，不累加打字时间。
+export function sendGapMs(count, { sendPerMinute = 0, sendDelayCapMs = DEFAULT_SEND_DELAY_CAP_MS } = {}) {
+  if (!(sendPerMinute > 0) || !(sendDelayCapMs > 0)) return 0;
+  let gap = 0;
+  if (count >= sendPerMinute) gap = 3000 + (count - sendPerMinute) * 1000;
+  else if (count >= Math.ceil(sendPerMinute * 0.75)) gap = 2000;
+  else if (count >= Math.ceil(sendPerMinute * 0.375)) gap = 1000;
+  return Math.min(gap, sendDelayCapMs);
 }
 
-/** 丢掉窗口里超过一小时的条目。 */
-export function trimWindow(window, now) {
-  return (Array.isArray(window) ? window : []).filter((item) => now - Number(item?.at ?? 0) < HOUR_MS);
-}
-
-/** 最近 ms 毫秒内的批数（可限定某一类）。 */
-export function countSince(window, now, ms, klass) {
-  return (Array.isArray(window) ? window : []).filter((item) => {
-    if (now - Number(item?.at ?? 0) >= ms) return false;
-    return klass ? item?.klass === klass : true;
-  }).length;
-}
-
-/** 这一批之前该多等多少毫秒。 */
-export function adaptiveGapMs(window, now) {
-  const recent = countSince(window, now, MINUTE_MS);
-  return SEND_GAP_STEPS.find((step) => recent >= step.at)?.extraMs ?? 0;
-}
-
-/**
- * 判定这一批能不能发。
- *
- * @param {{ window?: Array<{at:number, klass:string}>, now: number, klass: string,
- *           limits: { sendPerMinute?: number, proactivePerHour?: number } }} input
- * @returns {{ ok: boolean, code?: 'burst'|'proactive'|'ceiling', minute: number, hour: number, proactiveHour: number, extraGapMs: number }}
- */
-export function decideSend({ window, now, klass, limits } = {}) {
-  const entries = trimWindow(window, now);
-  const minute = countSince(entries, now, MINUTE_MS);
-  const hour = countSince(entries, now, HOUR_MS);
-  const proactiveHour = countSince(entries, now, HOUR_MS, 'proactive');
-  const sendPerMinute = finiteCount(limits?.sendPerMinute);
-  const proactivePerHour = finiteCount(limits?.proactivePerHour);
-  const base = { minute, hour, proactiveHour, extraGapMs: 0 };
-
-  if (sendPerMinute > 0 && minute + 1 > sendPerMinute) {
-    return { ok: false, code: 'burst', ...base };
-  }
-  if (klass === 'proactive' && proactivePerHour > 0 && proactiveHour + 1 > proactivePerHour) {
-    return { ok: false, code: 'proactive', ...base };
-  }
-  if (hour + 1 > SEND_CEILING_PER_HOUR) {
-    return { ok: false, code: 'ceiling', ...base };
-  }
-  return { ok: true, ...base, extraGapMs: adaptiveGapMs(entries, now) };
+/** 由出站队列在平台链上串行调用。只记录开始发送的时间，不保存消息内容。 */
+export function createSendPacer({ limitsOf, onSlowdown }) {
+  const windows = new Map();
+  return (platform, key, now) => {
+    const entries = (windows.get(platform) ?? []).filter(at => now - at < MINUTE_MS);
+    const limits = limitsOf(platform);
+    const gap = sendGapMs(entries.length, limits);
+    const waitMs = Math.max(0, Math.min(gap, (entries.at(-1) ?? now) + gap - now));
+    return {
+      waitMs,
+      started(at) {
+        if (waitMs > 0) onSlowdown?.(key, {
+          at, count: entries.length, waitMs, gap,
+          code: entries.length >= limits.sendPerMinute ? 'burst' : 'density',
+        });
+        entries.push(at);
+        windows.set(platform, entries);
+      },
+    };
+  };
 }

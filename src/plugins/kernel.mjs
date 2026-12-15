@@ -12,7 +12,6 @@ import { validateManifest, resolvePackageFile, KNOWN_HOOKS, PLUGIN_ID_RE } from 
 import { applyPluginConfig } from './config-schema.mjs';
 import { normalizeConfig, LIMIT_SPECS } from './config.mjs';
 import { createAuditLog } from './audit.mjs';
-import { createPersonaRegistry } from './persona.mjs';
 import { createPromptRegistry } from '../runtime/prompt-nodes.mjs';
 import { preparePrompt as runPreparePrompt } from '../runtime/prompt-prepare.mjs';
 import { createHostApi } from './host-api.mjs';
@@ -133,7 +132,7 @@ export async function createPluginKernel({ rootDir, builtinRoot = null, stateDir
   /**
    * 把单个插件的启用状态写回配置（plugins.<id>.enabled）。
    * 启停本身就是配置态：控制台点一次就跨重启生效，不另设「写回配置」的开关。
-   * 已经是目标值时不动文件（缺省 true，所以刚装好的插件停用一次才会出现条目）。
+   * 已经是目标值时不动文件。
    * @returns {{ ok: boolean, changed?: boolean, error?: string }}
    */
   function persistEnabled(id, enabled) {
@@ -158,14 +157,6 @@ export async function createPluginKernel({ rootDir, builtinRoot = null, stateDir
     keep: config.audit.keep,
     enabled: config.audit.enabled,
     log: logLine,
-  });
-  const persona = createPersonaRegistry({
-    log: logLine,
-    stateFile: path.join(stateDir, 'persona-cache.json'),
-    ttlMs: config.persona.cache.ttlMs,
-    minRefreshGapMs: config.persona.cache.minRefreshGapMs,
-    staleMaxMs: config.persona.cache.staleMaxMs,
-    now: deps.now,
   });
   // 节点注册表：插件节点与内核节点共用一份。kernel 只通过四个方法接触它，
   // 这样插件 API 从「块」切到「节点」时，激活/卸载/状态不需要重写两遍。
@@ -303,17 +294,6 @@ export async function createPluginKernel({ rootDir, builtinRoot = null, stateDir
         if (list[i].id === id) list.splice(i, 1);
       }
     }
-  }
-
-  /** 把 persona 注册真正落到注册表（config.json 里 plugins.persona.providers 的白名单也在这里判）。 */
-  function commitPersona(provider, pluginId) {
-    const allowed = config.persona.providers;
-    // 空数组 = 所有注册成功的 provider 都可用；列了 id 就只有列表里的，其余忽略并记日志。
-    if (allowed.length && !allowed.includes(String(provider?.id))) {
-      logLine(`[plugins] ${pluginId} 的人格 provider "${provider?.id}" 未在 config.json 的 plugins.persona.providers 中启用，已忽略`);
-      return;
-    }
-    persona.register(provider, pluginId);
   }
 
   /** 校验并登记一个插件任务类型；返回规范化后的定义，失败返回 null（只记日志不抛，避免拖垮 activate）。 */
@@ -517,7 +497,6 @@ export async function createPluginKernel({ rootDir, builtinRoot = null, stateDir
       }
       entry.dispose = null;
     }
-    persona.unregister(entry.id);
     // 命令与注入块按 pluginId 批量注销：卸载/停用/重载后旧内容不能继续进 prompt。
     deps.commandRegistry?.unregisterPlugin?.(entry.id);
     promptBlockRegistry.unregisterPlugin(entry.id);
@@ -560,8 +539,7 @@ export async function createPluginKernel({ rootDir, builtinRoot = null, stateDir
 
   /**
    * 构建一个新实例：读清单 → 校验 →（未禁用时）import + activate。
-   * 关键点：钩子与 persona 都先收在 `pending` 里，**不碰全局索引**；调用方确认成功后再 commit。
-   * 这样 reload 失败时旧实例原封不动，persona 也不会被半成品 provider 顶掉。
+   * 激活成功后统一提交钩子，失败保留原实例。
    */
   async function buildInstance(dirName, { builtin = false } = {}) {
     const pluginDir = path.join(builtin && builtinDir ? builtinDir : rootDir, dirName);
@@ -575,12 +553,20 @@ export async function createPluginKernel({ rootDir, builtinRoot = null, stateDir
     }
 
     const checked = validateManifest(raw, dirName, pluginDir);
+    if (!checked.ok && config.plugins[dirName]?.enabled === false) {
+      // Disabled packages may predate the current contract. Never load or grant their declarations.
+      return { ok: true, status: 'disabled', builtin, dir: pluginDir, manifest: { id: dirName, name: dirName,
+        version: '', permissions: [], events: [] }, hooks: [], dispose: null };
+    }
     if (!checked.ok) return { ok: false, error: checked.errors.join('；') };
     const manifest = checked.manifest;
 
-    // 启用状态只有一份：配置里的 plugins.<id>.enabled（启停动作会先把它写回去）。
+    // 内置插件可选择默认关闭。只补齐内存中的缺省值，配置里已有的开关始终优先。
+    if (builtin && !manifest.enabledByDefault && config.plugins[dirName]?.enabled === undefined) {
+      config.plugins[dirName] = { enabled: false, config: config.plugins[dirName]?.config ?? {} };
+    }
     if (config.plugins[dirName]?.enabled === false) {
-      return { ok: true, status: 'disabled', builtin, dir: pluginDir, manifest, hooks: [], personas: [], memories: [], dispose: null };
+      return { ok: true, status: 'disabled', builtin, dir: pluginDir, manifest, hooks: [], memories: [], dispose: null };
     }
 
     const mainPath = resolvePackageFile(pluginDir, manifest.files.main)?.abs;
@@ -602,7 +588,7 @@ export async function createPluginKernel({ rootDir, builtinRoot = null, stateDir
       return { ok: false, error: '入口必须导出 activate(ctx)', manifest };
     }
 
-    const pending = { hooks: [], personas: [], commands: [], blocks: [], taskTypes: [], memories: [], adapters: [], transports: [], agentProviders: [], consoleRoutes: [], actions: [] };
+    const pending = { hooks: [], commands: [], blocks: [], taskTypes: [], memories: [], adapters: [], transports: [], agentProviders: [], consoleRoutes: [], actions: [] };
     const ctx = createHostApi({
       id: dirName,
       version: manifest.version,
@@ -611,12 +597,11 @@ export async function createPluginKernel({ rootDir, builtinRoot = null, stateDir
       stateDir,
       log: logLine,
       deps: {
-        registerPersona: (provider, pluginId) => pending.personas.push({ provider, pluginId }),
+        roles: deps.roles,
         registerPromptBlock: (definition, pluginId) => {
           pending.blocks.push({ definition, pluginId });
           return true;
         },
-        unregisterPersona: (pluginId) => persona.unregister(pluginId),
         registerTaskType: (definition, pluginId) => {
           pending.taskTypes.push({ definition, pluginId });
           return true;
@@ -732,7 +717,7 @@ export async function createPluginKernel({ rootDir, builtinRoot = null, stateDir
       }
     }
 
-    return { ok: true, status: 'active', builtin, dir: pluginDir, manifest, hooks: pending.hooks, personas: pending.personas, commands: pending.commands, blocks: pending.blocks, taskTypes: pending.taskTypes, memories: pending.memories, adapters: pending.adapters, transports: pending.transports, agentProviders: pending.agentProviders, consoleRoutes: pending.consoleRoutes, actions: pending.actions, dispose };
+    return { ok: true, status: 'active', builtin, dir: pluginDir, manifest, hooks: pending.hooks, commands: pending.commands, blocks: pending.blocks, taskTypes: pending.taskTypes, memories: pending.memories, adapters: pending.adapters, transports: pending.transports, agentProviders: pending.agentProviders, consoleRoutes: pending.consoleRoutes, actions: pending.actions, dispose };
   }
 
   /** 提交实例：替换元数据、挂钩子、注册 provider。调用前必须已经 dispose 旧实例。 */
@@ -767,7 +752,6 @@ export async function createPluginKernel({ rootDir, builtinRoot = null, stateDir
         hookIndex.get(name).push({ id: entry.id, handler });
         entry.hooks.push(name);
       }
-      for (const { provider, pluginId } of desc.personas) commitPersona(provider, pluginId);
       for (const { definition, pluginId } of desc.commands ?? []) {
         try {
           // 插件不强制写 id：用 pluginId:name 兜底，既唯一又能在审计里看出归属。
@@ -1188,13 +1172,13 @@ export async function createPluginKernel({ rootDir, builtinRoot = null, stateDir
    * 节点已经从树里筛过（可用、有效启用、适配当前 profile），这里只管「跑、限时、记账」：
    * 失败的节点只让这一轮少一段数据，不会让整次唤醒失败。
    */
-  async function preparePrompt({ tree, sessionKey = '', reason = null, trigger = null, budgetMs = null, signal = null } = {}) {
+  async function preparePrompt({ tree, sessionKey = '', reason = null, trigger = null, role = null, budgetMs = null, signal = null } = {}) {
     const budget = Number(budgetMs) > 0 ? Number(budgetMs) : config.limits.prepareBudgetMs;
     const result = await runPreparePrompt({
       tree,
       sessionKey,
       reason,
-      trigger,
+      trigger, role,
       budgetMs: budget,
       signal,
       log: (message) => logLine(message),
@@ -1207,42 +1191,6 @@ export async function createPluginKernel({ rootDir, builtinRoot = null, stateDir
       });
     }
     return result;
-  }
-
-  function personaResolve(key) {
-    return persona.resolve(key);
-  }
-
-  /** 当前人格 provider 的只读引用（控制台「外部人格」列表/编辑用；可能为 null）。 */
-  function personaProvider() {
-    return persona.provider();
-  }
-
-  /** 并列的目录 provider（控制台统一人格列表用）。 */
-  function personaProviders() {
-    return persona.providers();
-  }
-
-  function personaProviderById(id) {
-    return persona.providerById(id);
-  }
-
-  /** 唤醒时把人格卡刷新一次（异步、有超时、失败保留旧缓存）。 */
-  function personaWarm(key, options) {
-    return persona.warm(key, options);
-  }
-
-  /**
-   * 换绑：把 provider 侧的「本会话用哪张卡」改成 id（控制台保存会话人格时同步用）。
-   * 解析顺序是 provider 优先于会话级选择，所以只改档案不改绑定的话，控制台看起来「切了没反应」。
-   */
-  function personaBind(key, options) {
-    return persona.bind(key, options);
-  }
-
-  /** 解绑：会话改成本地卡或不再挂卡时用，避免 provider 的旧卡继续压回控制台的选择。 */
-  function personaUnbind(key) {
-    return persona.unbind(key);
   }
 
   /** 已注册的插件任务类型（控制台建任务时用）。 */
@@ -1282,22 +1230,23 @@ export async function createPluginKernel({ rootDir, builtinRoot = null, stateDir
     return entry.run(task, { ...context, log: logLine });
   }
 
+  // 展示关联只取自已启用插件，不在普通卡或宿主状态中另存来源。
+  async function roleLinks() {
+    const active = entries.filter((entry) => entry.status === 'active'
+      && entry.manifest?.permissions?.includes('roles:read') && entry.consoleRoutes.includes('GET /role-links'));
+    const groups = await Promise.all(active.map(async (entry) => {
+      const { status, json } = await handleConsoleRoute(entry.id, 'GET', '/role-links');
+      if (status !== 200 || !Array.isArray(json?.links)) return [];
+      const writable = entry.manifest.permissions.includes('roles:write') && entry.consoleRoutes.includes('POST /role-sync');
+      return json.links.filter((link) => typeof link?.ref === 'string' && link.ref).map((link) => ({
+        plugin: entry.id, ref: link.ref, label: String(json.label || entry.name).trim().slice(0, 32),
+        sync: writable && link.sync === true, changed: link.changed === true,
+      }));
+    }));
+    return groups.flat();
+  }
+
   function status() {
-    const personaStatus = persona.status();
-    // 没有 provider 时 persona 直接为 null：否则控制台会看到一个只有缓存统计、没有 id 的「半个人格来源」。
-    const personaInfo = personaStatus.provider
-      ? {
-          ...personaStatus.provider,
-          keys: personaStatus.keys,
-          cards: personaStatus.cards,
-          stale: personaStatus.stale,
-          degraded: personaStatus.degraded,
-          lastError: personaStatus.lastError,
-          lastErrorAt: personaStatus.lastErrorAt,
-          lastRefreshAt: personaStatus.lastRefreshAt,
-          failures: personaStatus.failures,
-        }
-      : null;
     return {
       enabled: config.enabled,
       dir: rootDir,
@@ -1312,8 +1261,6 @@ export async function createPluginKernel({ rootDir, builtinRoot = null, stateDir
       },
       limits: { ...config.limits },
       audit: { enabled: config.audit.enabled, file: path.relative(path.dirname(rootDir), auditFile), maxBytes: config.audit.maxBytes, keep: config.audit.keep },
-      // provider 的基本信息平铺在 persona 下（控制台不用再往下挖一层），但不再保留一份嵌套副本。
-      persona: personaInfo,
       promptBlocks: promptBlockRegistry.status(),
       taskTypes: taskTypes(),
       plugins: entries.map(summarize),
@@ -1557,13 +1504,6 @@ export async function createPluginKernel({ rootDir, builtinRoot = null, stateDir
     dispatchInboundFilter,
     dispatchOutboundTransform,
     preparePrompt,
-    personaResolve,
-    personaProvider,
-    personaProviders,
-    personaProviderById,
-    personaWarm,
-    personaBind,
-    personaUnbind,
     taskTypes,
     hasTaskType,
     validateTaskType,
@@ -1575,6 +1515,7 @@ export async function createPluginKernel({ rootDir, builtinRoot = null, stateDir
     readAsset,
     /** 插件页面接口：桥接把 /plugin-api/<id><path> 转进来。 */
     handleConsoleRoute,
+    roleLinks,
     shutdown,
 
     /** 重载单个插件：新实例构建成功才替换旧的；失败时旧实例继续跑。 */
@@ -1657,8 +1598,7 @@ export async function createPluginKernel({ rootDir, builtinRoot = null, stateDir
 
     /**
      * 控制台改内核参数：只接受白名单字段（watch / limits / install.enabled /
-     * persona.providers / market），校验失败整份不落盘。
-     * 生效边界：watch、limits、install 立即生效；persona.providers 在下一次插件重载时生效。
+     * market），校验失败整份不落盘。
      * 插件启停不从这里走：enable/disable 自己写 plugins.<id>.enabled。
      */
     /**
@@ -1717,7 +1657,6 @@ export async function createPluginKernel({ rootDir, builtinRoot = null, stateDir
         }
       }
       if (isPlainObject(patch.install) && patch.install.enabled !== undefined) raw.install.enabled = patch.install.enabled;
-      if (isPlainObject(patch.persona) && patch.persona.providers !== undefined) raw.persona.providers = patch.persona.providers;
       if (isPlainObject(patch.market)) {
         if (Array.isArray(patch.market.indexes)) raw.market.indexes = patch.market.indexes;
         if (typeof patch.market.active === 'string') raw.market.active = patch.market.active;
@@ -1742,7 +1681,7 @@ export async function createPluginKernel({ rootDir, builtinRoot = null, stateDir
         if (config.watch) startWatching();
         else stopWatching();
       }
-      const restartRequired = Boolean(patch.persona);
+      const restartRequired = false;
       audit.append('settings', { detail: Object.keys(patch).join(',') });
       return { ok: true, config: structuredClone(config), restartRequired, warnings: [] };
     },

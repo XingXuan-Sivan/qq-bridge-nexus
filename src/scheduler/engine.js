@@ -270,8 +270,23 @@ export function createScheduler({ file, settings: externalSettings = null, onSet
         defaults: DEFAULT_SETTINGS,
         tasks: data.tasks.map(summarize),
         history: data.history.slice(-100).reverse(),
+        historyTotal: data.history.length,
+        limitRanges: LIMIT_RANGES,
         today: counter(),
       };
+    },
+    clearHistory({ source }) {
+      if (source !== 'console') throw new Error('只能在控制台清除执行记录');
+      if (!writable) throw new Error('定时任务数据只读，无法清除执行记录');
+      const previous = data.history;
+      if (!previous.length) return 0;
+      data.history = [];
+      try { save(); } catch (error) {
+        data.history = previous;
+        throw error;
+      }
+      audit('scheduler.history_cleared', { source, count: previous.length });
+      return previous.length;
     },
     getTask: (id) => data.tasks.find((t) => t.id === Number(id)) ?? null,
     listTasks: ({ forAi = false } = {}) => data.tasks

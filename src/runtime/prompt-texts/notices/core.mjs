@@ -163,7 +163,7 @@ export function wakeLine(time, triggers) {
 export function midTurnInjection({ count, lines }) {
   return fill(
     'core.midTurn',
-    '回合进行中新消息：你手上的事还没做完，下面这 {{count}} 条是刚到的，不用为此重新开始，也不用再交代一遍去向：手上这件事做完、该收尾时照常收尾。要不要回由你判断——要回就用发消息动作插一句，不必等这轮结束；不回就继续手上的事。\n{{lines}}',
+    '回合进行中，新增 {{count}} 条。留意改口，按需接话，手头任务继续。\n{{lines}}',
     { count, lines }
   );
 }

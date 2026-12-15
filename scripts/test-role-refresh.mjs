@@ -195,6 +195,8 @@ test('④ 接口：qq_get_prompt 记为已读；/api/role 下次唤醒 / 立即'
       assert.equal(h.wakeScheduler.stateOf(st.key).reason, 'roleRefresh');
       h.wakeScheduler.forget(st.key);
 
+      const nextSession = await h.ensureSession(GROUP_KEY);
+      assert.notEqual(nextSession, gsid, '换角必须隔离旧会话');
       const back = await call(port, '/api/role', { method: 'POST', body: { role: '测试鱼', apply: 'immediate' } });
       assert.equal(back.json.refresh.woke, 1, '切回上一张卡：会话最近收到的还是另一张，仍算没读到');
     } finally { await new Promise((r) => server.close(r)); }

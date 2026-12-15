@@ -67,18 +67,18 @@ test('turn-end 丢了：同一会话再开一轮时，上一轮按 unknown/super
   assert.equal(h.rows()[1].terminal, 'silent', '终态值原样落盘');
 });
 
-test('开启就超过租约上限的回合会被 sweep 成 timeout/lease', (t) => {
-  const h = tmpLog({ openTimeoutMs: 60_000 });
+test('其他会话开账不会把长任务记成超时', (t) => {
+  const h = tmpLog();
   t.after(h.cleanup);
-  h.log.start({ key: 'qq:group:1', sessionId: 's1', reason: 'atMention', tier: 'direct', promptChars: 1 });
-  h.advance(21 * 60_000);
-  // 没有新回合也没有 turn-end：下一次开账时的 sweep 负责结账。
-  h.log.start({ key: 'qq:group:1', sessionId: 's2', reason: 'atMention', tier: 'direct', promptChars: 1 });
-  const rows = h.rows();
-  assert.equal(rows.length, 1);
-  assert.equal(rows[0].sessionId, 's1');
-  assert.equal(rows[0].terminal, 'timeout');
-  assert.equal(rows[0].via, 'lease');
+  const id = h.log.start({ key: 'a', sessionId: 's1' });
+  h.advance(6 * 3600000);
+  h.log.start({ key: 'b', sessionId: 's2' });
+  assert.equal(h.log.turnIdOf('s1'), id);
+  assert.deepEqual(h.rows(), []);
+  h.log.noteStep('s1');
+  h.log.finish('s1', { terminal: 'replied', via: 'turn/end' });
+  assert.equal(h.rows()[0].steps, 1);
+  assert.equal(h.rows()[0].terminal, 'replied');
 });
 
 test('没收尾就没有行；缺 sessionId/key 时不开账', (t) => {

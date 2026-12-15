@@ -16,17 +16,16 @@ import { parseAccessEntry, resolveAccess } from './access.mjs';
 /** 直接依据：只有这几种入站算「有人直接找它」 */
 export const DIRECT_KINDS = Object.freeze(['private', 'at', 'quote', 'keyword']);
 
-/** 许可最长存活时间 */
+/** 尚未被执行体受理的临时许可有效期 */
 export const GRANT_TTL_MS = 20 * 60_000;
 /** 「有人找过」的依据有效期：太久以前的入站不再作为开口理由 */
 export const BASIS_TTL_MS = 30 * 60_000;
-/** 单回合硬上限：防止异常回合留下永久有效的许可 */
-export const MAX_TURN_MS = 30 * 60_000;
 
 export const DENY_CODES = Object.freeze({
   behavior: 'denied_behavior',
   silent: 'denied_silent',
   both: 'denied_both',
+  initiative: 'denied_initiative',
   directed: 'denied_directed',
   invalid: 'denied_invalid_key',
   noGrant: 'no_grant',
@@ -128,6 +127,11 @@ export function canStartUnprompted(key, snapshot) {
   return resolveAccess('proactive', session, snapshot) === 'allow';
 }
 
+export function allowsInitiative(key, snapshot) {
+  const session = canonical(key);
+  return !!session && resolveAccess('passive', session, snapshot) === 'allow' && canStartUnprompted(session, snapshot);
+}
+
 function issue(session, axis, basis, now, ttl) {
   const grant = {
     id: (seq += 1),
@@ -155,6 +159,7 @@ export function openTurn({
   snapshot = null,
   readThrough = 0,
   operator = false,
+  unprompted = false,
   silent = false,
   blocked = false,
   now = Date.now(),
@@ -165,15 +170,17 @@ export function openTurn({
   if (!session) return { ok: false, code: DENY_CODES.invalid };
   if (blocked === true) return { ok: false, code: DENY_CODES.behavior };
   if (silent === true) return { ok: false, code: DENY_CODES.silent };
-  if (operator === true) {
+  if (operator === true && !unprompted) {
     const activeGrant = grants.get(session);
-    if (activeGrant && activeGrant.generation === generation && now <= activeGrant.issuedAt + activeGrant.ttl) {
+    if (activeGrant && activeGrant.generation === generation && (activeGrant.turnOpen || now <= activeGrant.issuedAt + activeGrant.ttl)) {
       return { ok: true, grant: activeGrant, reused: true };
     }
     return { ok: true, grant: issue(session, 'operator', null, now, ttl) };
   }
   const passive = resolveAccess('passive', session, snapshot) === 'allow';
   const proactive = resolveAccess('proactive', session, snapshot) === 'allow';
+  // 无来信的机会不能借用遗留的未读指向，且被动关闭时也不接管会话。
+  if (unprompted && (!passive || !proactive)) return { ok: false, code: DENY_CODES.initiative };
   if (!passive && !proactive) return { ok: false, code: DENY_CODES.both };
   if (proactive) return { ok: true, grant: issue(session, 'active', null, now, ttl) };
   const basis = pendingDirectedBasis(st, readThrough, now, basisTtl);
@@ -181,7 +188,7 @@ export function openTurn({
   return { ok: false, code: DENY_CODES.directed };
 }
 
-/** 标记这一轮正在进行：TTL 不再适用（改用 MAX_TURN_MS 兜底回收） */
+/** 标记这一轮正在进行：许可随回合收尾、换代或会话重置失效 */
 export function markTurnOpen(key, grantId) {
   const session = canonical(key);
   const activeGrant = session ? grants.get(session) : null;
@@ -201,9 +208,7 @@ export function checkSend(grant, target, now = Date.now()) {
   if (grant.generation !== generation) return { ok: false, code: DENY_CODES.superseded };
   const activeGrant = grants.get(grant.key);
   if (!activeGrant || activeGrant.id !== grant.id) return { ok: false, code: DENY_CODES.superseded };
-  if (grant.turnOpen === true) {
-    if (now > grant.issuedAt + MAX_TURN_MS) return { ok: false, code: DENY_CODES.expired };
-  } else if (now > grant.issuedAt + grant.ttl) {
+  if (!grant.turnOpen && now > grant.issuedAt + grant.ttl) {
     return { ok: false, code: DENY_CODES.expired };
   }
   if (destination && destination !== grant.key) return { ok: false, code: DENY_CODES.target };

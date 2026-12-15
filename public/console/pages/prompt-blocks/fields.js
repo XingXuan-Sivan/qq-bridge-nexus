@@ -2,39 +2,40 @@
 // 表格与预览输出是动态内容，用 custom 字段挂空壳，由 page.js 填。
 
 export const PROMPT_BLOCK_FIELDS = {
-  globals: [
+  limits: [
     {
       name: 'pbTotalWarn',
-      type: 'number',
+      type: 'number', min: 1000, max: 100000, required: true,
       label: '总量告警阈值',
       unit: '字',
-      hint: '整段提示词超过它就写告警日志，不裁任何节点；0 = 不告警。',
+      hint: '超出时仅告警。范围 1000–100000 字。',
       value: 20000,
     },
     {
       name: 'pbPersonaInjectChars',
-      type: 'number',
+      type: 'number', min: 1000, max: 20000, required: true,
       label: '人格卡注入上限',
       unit: '字',
-      hint: '人格卡由 provider 在树外提供，这是唯一的注入长度上限；1000–20000。',
+      hint: '每次最多带入的人格卡字数，范围 1000–20000 字。',
       value: 8000,
     },
+  ],
+  folding: [
     {
       name: 'pbRefreshWakes',
-      type: 'number',
+      type: 'number', min: 1, max: 10000, required: true,
       label: '强制全文窗口',
       unit: '次唤醒',
-      hint: '自动折叠的节点距上次全文超过这么多次唤醒后，下一次强制给全文。',
+      hint: '达到设定次数后，下一次唤醒重新带入全文。',
       value: 30,
     },
     {
       name: 'pbAutoFold',
       type: 'switch',
       label: '自动折叠',
-      hint: '关闭后只影响标了「自动折叠」的节点；人格刷新等自定义投递仍按自己的判定。',
+      hint: '仅作用于自动折叠节点，自定义投递规则保持不变。',
       checked: true,
     },
-    { name: 'pbSaveMsg', type: 'custom', span: 2, html: '<div class="meta" id="pbSaveMsg" role="status"></div>' },
   ],
   table: [
     { name: 'pbTableHost', type: 'custom', span: 2, html: '<div id="pbTable" class="u-mt-8-grid"><span class="meta">加载中…</span></div>' },
@@ -48,7 +49,7 @@ export const PROMPT_BLOCK_FIELDS = {
       options: [
         { value: 'wake', label: '唤醒（wake）' },
         { value: 'context', label: '前置上下文（context）' },
-        { value: 'continuity', label: '段内续谈（continuity）' },
+        { value: 'continuity', label: '段内续谈与回合内追加（continuity）' },
       ],
       value: 'wake',
     },

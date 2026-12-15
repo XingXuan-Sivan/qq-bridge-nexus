@@ -97,7 +97,9 @@ const pageRefreshers = new Map();
 let searchCloser = () => {};
 
 export function getCurrentPage() { return currentConsolePage; }
-export function onPageRefresh(page, fn) { pageRefreshers.set(page, fn); }
+export function onPageRefresh(page, fn, { onSamePage = true } = {}) {
+  pageRefreshers.set(page, { fn, onSamePage });
+}
 
 // 「切页前」拦截：页面有未保存修改时自己弹确认，返回 false 取消本次切页。
 // 只做同步判断——异步确认（如「保存并离开」）由页面在弹窗回调里再调一次 setConsolePage。
@@ -107,7 +109,7 @@ export function setPageLeaveGuard(fn) { pageLeaveGuard = typeof fn === 'function
 
 // 全局刷新按钮只知道自己被点了，不知道当前页该怎么刷：让页面注册的 refresher 去刷。
 export function refreshCurrentPage() {
-  const fn = pageRefreshers.get(getCurrentPage());
+  const fn = pageRefreshers.get(getCurrentPage())?.fn;
   return typeof fn === 'function' ? fn() : undefined;
 }
 export function setSearchCloser(fn) { searchCloser = typeof fn === 'function' ? fn : () => {}; }
@@ -278,8 +280,10 @@ export function setConsolePage(page, { updateHash = true, focus = false, target 
   if (updateHash && location.hash !== hashOf(page, currentSub, currentTab)) history.pushState({}, '', hashOf(page, currentSub, currentTab));
   searchCloser();
   // 页面自己的刷新节奏（语音库按需探测、人格页重读、插件/技能/MCP 重新拉取等）都由页面注册。
-  const refreshPage = pageRefreshers.get(page);
-  if (refreshPage) setTimeout(() => { try { refreshPage(); } catch { /* 页面自己的错误自己记 */ } }, 0);
+  const refresher = pageRefreshers.get(page);
+  if (refresher && (page !== previousPage || refresher.onSamePage)) {
+    setTimeout(() => { try { refresher.fn(); } catch { /* 页面自己的错误自己记 */ } }, 0);
+  }
   if (focus) {
     document.getElementById('mainContent').focus({ preventScroll: true });
     const targetId = target || 'mainContent';

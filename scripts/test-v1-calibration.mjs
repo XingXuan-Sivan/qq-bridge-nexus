@@ -1,7 +1,7 @@
 // social-v1 校准：确认老形态的两件事「数值对得上」「跑起来还是那个形状」。
 //
 // v1 不是「把 v2 的参数调小」，而是另一套形态：
-//   · 触发面：任何消息都开回合（`everyMessage` + `anyMessage`），不做合批等待；
+//   · 触发面：普通消息按概率入场，不做合批等待；
 //   · 在场：一段 15–30 分钟，段内每 10–30 秒回看一次，回看不到人就不开回合；
 //   · 跳过：15% 的群聊消息故意不看（`pacing.skipProbability`）；
 //   · 送达：文本直接转发（`delivery.mode: forward`），模型不调发送工具。
@@ -89,23 +89,24 @@ function engine({ injectOk = true, openTurn } = {}) {
 }
 
 test('v1 预设与契约表一致', () => {
-  // 触发面：任何消息都算，不做概率抽样拦截（0.1 是「名字/关键词以外」的兜底抽样，仍保留）。
-  assert.equal(V1.trigger.events.anyMessage, true);
+  // 触发面：直接指向优先，其余普通消息按 10% 抽样。
+  assert.equal(V1.trigger.events.anyMessage, false);
   assert.equal(V1.trigger.events.backlog, false);
   assert.equal(V1.trigger.events.silenceEnded, false);
   assert.equal(V1.trigger.events.probability, 0.1);
   // 合批：v1 不等静默窗，直接开。
-  assert.deepEqual(V1.batch, { quietMs: 0, maxWaitMs: 15000 });
-  // 在场：一段 15–30 分钟、段内回看固定 30 秒、observeMs=0 表示「不按静默结账」、v1 不提供在场窗口。
-  assert.deepEqual(V1.presence, { runMs: { min: 900000, max: 1800000 }, observeMs: 0, quietMs: 0, requestMs: 0 });
+  assert.deepEqual(V1.batch, { directMs: 0, quietMs: 0, maxWaitMs: 0 });
+  // 在场：一段 15–30 分钟、段内回看 10 到 30 秒、observeMs=0 表示「不按静默结账」、v1 不提供在场窗口。
+  assert.deepEqual(V1.presence, { followMs: 0, joinMs: 0, reviewMs: { min: 10000, max: 30000 }, runMs: { min: 900000, max: 1800000 }, observeMs: 0, quietMs: 0, requestMs: 0 });
   // 跳过与冷却：v1 有 15% 跳过，没有冷却。
-  assert.deepEqual(V1.pacing, { skipProbability: 0.15, cooldownMs: 0, replyDelayMs: { min: 2000, max: 8000 } });
-  // 预算：v1 没有唤醒预算（0 = 不限），发言上限 8/分钟、60/小时。
-  assert.deepEqual(V1.budget, { wakesPerHour: 0, sendPerMinute: 8, proactivePerHour: 0 });
+  assert.deepEqual(V1.pacing, { hotCooldownMs: 15000, ambientIntervalMs: 0, skipProbability: 0.15, cooldownMs: 0, replyDelayMs: { min: 2000, max: 8000 } });
+  // 预算：v1 没有唤醒预算（0 = 不限），账号发送减速阈值每分钟 8 条。
+  assert.deepEqual(V1.budget, { sendDelayCapMs: 5000, wakesPerHour: 0, sendPerMinute: 8 });
   // 冷场试探：6 分钟起、25% 概率、冷却 30 分钟。
   assert.deepEqual(V1.spin, {
-    idle: { afterMs: 360000, probability: 0.25, cooldownMs: 1800000, retryAfterMs: 120000, maxProbes: 1 },
-    proactive: { afterMs: 1800000, probability: 0.2, cooldownMs: 5400000 }
+    idle: { enabled: true, afterMs: 360000, probability: 0.25, cooldownMs: 1800000, retryAfterMs: 120000, maxProbes: 1 },
+    proactive: { enabled: true, afterMs: 1800000, probability: 0.2, intervalMs: { min: 2700000, max: 5400000 }, unansweredMs: 7200000 },
+    dynamic: { enabled: true, recentMs: 1800000, recentFactor: 0.5, nightStart: 23, nightEnd: 8, nightFactor: 0.3, hourlyCount: 5, frequentFactor: 0.3 }
   });
   // 插话：v1 不引导、不打断。
   assert.equal(V1.steer.maxPerTurn, 0);
@@ -115,7 +116,7 @@ test('v1 预设与契约表一致', () => {
     mergeHalves: false, maxMessagesPerReply: 8, longGapProbability: 0.1,
   });
   // 回合上限 60 秒；「稍后再说」只留开关，时长上下界走睡眠租约。
-  assert.equal(V1.turn.maxMs, 60000);
+  assert.equal('maxMs' in V1.turn, false);
   assert.deepEqual(V1.turn.deferred, { enabled: true });
 
   // 解析后的引擎策略必须把「形态」带出来，而不是只把数搬过去。
@@ -150,18 +151,7 @@ test('v1 的段不按静默结账，只按 runMs 硬顶', () => {
 });
 
 test('v1 的 checkMs：回看不到待办就不开回合，有待办下一拍再开', () => {
-  let busyOnce = false;
-  const { scheduler, clock, events, opens } = engine({
-    injectOk: false,
-    // 段里注入失败会立刻试开一次；这里让它「忙」，于是落到待办、等 checkMs 回看。
-    openTurn: () => {
-      if (!busyOnce && opens.length >= 1) {
-        busyOnce = true;
-        return { ok: false, busy: true };
-      }
-      return null;
-    },
-  });
+  const { scheduler, clock, events, opens } = engine({ injectOk: false });
   const key = 'qq:group:v1-check';
   scheduler.inbound(key, { tier: 'direct', reason: 'atMention' });
   scheduler.spoke(key, { at: clock.now(), line: '收到' });
@@ -175,7 +165,7 @@ test('v1 的 checkMs：回看不到待办就不开回合，有待办下一拍再
 
   // 段里有新消息、注入不进去、立刻试开又忙 ⇒ 记成待办，等下一拍回看再开。
   scheduler.inbound(key, { tier: 'ambient', reason: 'backlog' });
-  assert.equal(scheduler.stateOf(key).state, 'observing', '开不成先回在场态');
+  assert.equal(scheduler.stateOf(key).state, 'observing', '回看前保持在场');
   assert.equal(scheduler.stateOf(key).runPending, 1);
 
   clock.advance(scheduler.stateOf(key).runCheckAt - clock.now());

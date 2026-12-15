@@ -5,13 +5,12 @@ import { esc } from '/console/js/ui.js';
 // 插件页没有路由层：页名固定，刷新回调不注册（页面自己在 init 里拉一次）。
 const getCurrentPage = () => 'slang';
 const onPageRefresh = () => {};
-import { closeModal, openModal, wireModal } from '/console/components/modal/modal.js';
+import { closeModal, openModal, wireModal, modalHtml } from '/console/components/modal/modal.js';
 import { dataTableHtml, initDataTables, selectCellHtml } from '/console/components/table/table.js';
 import { bindSwitches, getSwitch, renderFields, setSwitch } from '/console/components/form/form.js';
 import { SLANG_FIELDS } from './fields.js';
 import { alertBox, confirmBox } from '/console/components/message-box/message-box.js';
 import { cardHtml } from '/console/components/card/card.js';
-import { collapseHtml } from '/console/components/collapse/collapse.js';
 import { initTabs } from '/console/components/tabs/tabs.js';
 
 let slangEntriesCache = [];
@@ -205,7 +204,7 @@ function renderSlangPanel() {
     select: { label: '选择', width: 60 },
     search: { placeholder: tab === 'rejected' ? '搜索词条 / 拒绝原因' : '搜索词条 / 含义 / 用法 / 示例 / 来源' },
     refresh: true,
-    actions: '<button class="btn" id="slangAddOpen" type="button">手动添加</button>',
+    actions: '<button class="btn" data-slang-config type="button">黑话配置</button><button class="btn" data-slang-add type="button">手动添加</button>',
     empty: slangEmptyText(tab, status),
   });
   initDataTables(host, { onRefresh: () => { void refreshSlang(); } });
@@ -291,6 +290,7 @@ async function refreshSlang() {
     let total = 0;
     for (let guard = 0; guard < 50; guard += 1) {
       const r = await api(`/plugin-api/slang/state?offset=${offset}`);
+      if (!offset && r.config) slangConfigCache = r.config;
       total = Number(r.total ?? 0);
       const chunk = r.entries || [];
       if (!chunk.length) break;
@@ -367,22 +367,23 @@ function readSlangModalPayload() {
 
 let slangConfigCache = {};
 
+let configDialog;
+const setting = id => configDialog.querySelector('#' + id);
 function loadSlangConfig() {
-  api('/plugin-api/slang/state').then((r) => {
-    const c = r.config || {};
-    slangConfigCache = c;
-    setSwitch(document.getElementById('slangEnabled'), c.enabled !== false);
-    document.getElementById('slangExtractMin').value = c.extractMinMessages ?? 10;
-    document.getElementById('slangCooldown').value = c.extractCooldownMs ?? 300000;
-    document.getElementById('slangThresholds').value = (c.inferenceThresholds || [2, 4, 8]).join(', ');
-    document.getElementById('slangInjectMax').value = c.injectMax ?? 8;
-    setSwitch(document.getElementById('slangAutoResearch'), c.autoResearch !== false);
-  }).catch(() => {});
+  return api('/plugin-api/slang/state').then((r) => {
+    if (!r.config) throw new Error('无法读取黑话配置');
+    const c = slangConfigCache = r.config;
+    setSwitch(setting('slangEnabled'), c.enabled !== false);
+    setting('slangExtractMin').value = c.extractMinMessages ?? 10;
+    setting('slangCooldown').value = c.extractCooldownMs ?? 300000;
+    setting('slangThresholds').value = (c.inferenceThresholds || [2, 4, 8]).join(', ');
+    setting('slangInjectMax').value = c.injectMax ?? 8;
+    setSwitch(setting('slangAutoResearch'), c.autoResearch !== false);
+  });
 }
 
 // ── 卡片外壳 ────────────────────────────────────────────────────────────────
-// 词库卡由 components/card 的 cardHtml 生成；page.html 只剩两个宿主，
-// 中间的「黑话配置」折叠分组不是卡片，仍留在 HTML 里。
+// 词库使用卡片，配置弹窗与新增、编辑共用系统弹窗组件。
 // 卡的 body 里保留原来的分栏挂载点：[data-slang-fields] 由 init() 填规格，
 // #slangPanel* 与 #slang*List 是表格的挂载点，setSlangTab/refreshSlang 按 id 取。
 // 页面标题与说明由控制台标题区给（插件名 + 清单 description），页面里不再重复一张介绍卡。
@@ -406,14 +407,26 @@ const SLANG_LIBRARY_CARD = {
 };
 
 function renderCards() {
-  const config = document.getElementById('slangConfigPanel');
-  if (config) {
-    config.innerHTML = collapseHtml({
-      id: 'slang-config',
-      title: '黑话配置',
-      body: '<div data-slang-fields="config"></div>',
-    });
-  }
+  document.body.insertAdjacentHTML('beforeend', modalHtml({
+    id:'slangConfigPanel', title:'黑话配置', wide:true,
+    body:'<div id="slangConfigFields"></div>',
+    footer:'<span class="modal-status" id="slangConfigMsg"></span><button class="btn" data-modal-close>取消</button><button class="btn primary" id="slangConfigSave">保存</button>',
+  }));
+  configDialog = document.getElementById('slangConfigPanel');
+  renderFields(setting('slangConfigFields'), SLANG_FIELDS.config.fields, { columns: 2 });
+  bindSwitches(configDialog);
+  wireModal(configDialog, { onBeforeClose: () => !setting('slangConfigSave').disabled });
+  document.addEventListener('click', async event => {
+    const button = event.target.closest('[data-slang-config]');
+    if (!button || button.disabled) return;
+    button.disabled = true;
+    try {
+      await loadSlangConfig();
+      setting('slangConfigMsg').textContent = '';
+      openModal(configDialog);
+    } catch { setSlangMsg('读取黑话配置失败，请重试。', false); }
+    finally { button.disabled = false; }
+  });
   const library = document.getElementById('slangLibraryCards');
   if (library) library.innerHTML = cardHtml(SLANG_LIBRARY_CARD);
 }
@@ -534,7 +547,7 @@ export function init() {
   const addOverlay = document.getElementById('slangAddOverlay');
   document.addEventListener('click', (event) => {
     const target = event.target instanceof Element ? event.target : null;
-    if (!target?.closest('#slangAddOpen')) return;
+    if (!target?.closest('[data-slang-add]')) return;
     for (const id of ['slangContent', 'slangMeaning', 'slangUsage', 'slangExample']) document.getElementById(id).value = '';
     openModal(addOverlay);
     document.getElementById('slangContent').focus();
@@ -564,22 +577,28 @@ export function init() {
     const r = await api('/plugin-api/slang/learn/research', 'POST', {});
     setSlangMsg(r.ok ? ('✅ 已触发研究 ' + r.count + ' 条') : ('❌ ' + (r.error || '失败')), r.ok);
   });
-  document.getElementById('slangConfigSave').addEventListener('click', async () => {
+  setting('slangConfigSave').addEventListener('click', async () => {
+    const save = setting('slangConfigSave');
+    save.disabled = true;
     const r = await api('/api/plugins/slang/config', 'PATCH', {
       config: {
-      enabled: getSwitch(document.getElementById('slangEnabled')),
-      extractMinMessages: Number(document.getElementById('slangExtractMin').value) || 10,
-      extractCooldownMs: Number(document.getElementById('slangCooldown').value) || 300000,
-      inferenceThresholds: document.getElementById('slangThresholds').value.split(/[,，\s]+/).map(Number).filter(Boolean),
-      injectMax: Number(document.getElementById('slangInjectMax').value) || 8,
-      autoResearch: getSwitch(document.getElementById('slangAutoResearch')),
+      enabled: getSwitch(setting('slangEnabled')),
+      extractMinMessages: Number(setting('slangExtractMin').value) || 10,
+      extractCooldownMs: Number(setting('slangCooldown').value) || 300000,
+      inferenceThresholds: setting('slangThresholds').value.split(/[,，\s]+/).map(Number).filter(Boolean),
+      injectMax: Number(setting('slangInjectMax').value) || 8,
+      autoResearch: getSwitch(setting('slangAutoResearch')),
       maxEntries: slangConfigCache.maxEntries ?? 2000,
       },
-    });
-    const msg = document.getElementById('slangConfigMsg');
+    }).catch(error => ({ok:false, error:error.message})).finally(() => { save.disabled = false; });
+    const msg = setting('slangConfigMsg');
     msg.textContent = r.ok ? '✅ 已保存' : ('❌ ' + (r.error || '失败'));
     msg.className = r.ok ? 'form-actions-status ok' : 'form-actions-status err';
-    if (r.ok) loadSlangConfig();
+    if (r.ok) {
+      closeModal(configDialog);
+      setSlangMsg('黑话配置已保存', true);
+      void refreshSlang();
+    }
   });
 
   // 编辑/确认弹窗：DOM 在 index.html，启动即存在；init 只跑一次。
@@ -619,7 +638,6 @@ export function init() {
     if (!document.hidden) void refreshSlang();
   });
   refreshSlang();
-  loadSlangConfig();
 }
 
 // 插件页就是这一张页面：模块加载即初始化（系统页面由路由器调 init，这里没有路由器）。

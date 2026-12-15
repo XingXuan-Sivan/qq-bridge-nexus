@@ -7,10 +7,11 @@ const PROFILES = ['wake', 'continuity', 'context'];
  * 控制台用的管理视图：一次返回整棵树，不只返回当前档位可见的节点。
  * `switchable` 直接用建树算出的结果，页面不重复实现「深度/来源/必填」策略。
  */
-export function promptTreeDocument({ nodes, enabled = {}, config = {}, profile = 'wake' }) {
+export function promptTreeDocument({ nodes, enabled = {}, config = {}, stats = [], profile = 'wake' }) {
   const reasons = [...new Set(nodes.flatMap((node) => (Array.isArray(node.when?.reasons) ? node.when.reasons : [])))];
   const tree = buildPromptTree({ nodes, enabled, profiles: PROFILES, reasons });
   const byId = tree.byId;
+  const deliveries = new Map(stats.map((item) => [item.id, item.deliveries]));
   const rows = tree.flat.map((node) => {
     let root = node;
     while (root.parent && byId.get(root.parent)) root = byId.get(root.parent);
@@ -35,6 +36,8 @@ export function promptTreeDocument({ nodes, enabled = {}, config = {}, profile =
       tag: node.tag,
       section: node.sectionTag,
       source: node.owner,
+      dynamic: typeof node.prepare === 'function',
+      deliveries: deliveries.get(node.id) ?? {},
       profiles: node.when?.profiles ?? ['wake'],
       reasons: node.when?.reasons ?? [],
       fold: node.delivery?.fold ?? 'full',

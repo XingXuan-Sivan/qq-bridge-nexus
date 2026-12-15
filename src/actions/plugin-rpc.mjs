@@ -11,7 +11,7 @@ const request = z.strictObject({
 });
 
 // 仅接受已认证的本机执行体。事件流与 HTTP 独立到达，短暂等待同一次调用的开始事件。
-export function createPluginRpc({ resolve, sessionFor, toolFor }) {
+export function createPluginRpc({ resolve, sessionFor, toolFor, roleFor }) {
   return {
     list: () => pluginCatalog(resolve()),
     async invoke(body, signal) {
@@ -28,6 +28,7 @@ export function createPluginRpc({ resolve, sessionFor, toolFor }) {
       try {
         const result = await dispatchPluginAction(resolve(key), name, args, {
           sessionKey: key,
+          ...(roleFor ? { role: roleFor(key) } : {}),
           callId: createHash('sha256').update(JSON.stringify([sessionId, callId])).digest('hex'),
           signal: AbortSignal.any([signal, revoked.signal]),
         });

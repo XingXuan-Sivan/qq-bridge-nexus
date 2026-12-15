@@ -55,6 +55,7 @@ function sourceTag(server) {
 }
 
 function statusTag(server) {
+  if (server.status === 'loading') return tag('读取中');
   if (server.status === 'error') return tag('读取失败', { type: 'danger' });
   if (isOnline(server)) return tag('在线', { type: 'success' });
   if (server.status === 'disabled') return tag('已停用');
@@ -82,16 +83,21 @@ function visibleServers() {
     if (MCP_STATE.source !== 'all' && (server.source === 'external' ? 'external' : 'builtin') !== MCP_STATE.source) return false;
     if (MCP_STATE.status === 'running' && !isOnline(server)) return false;
     if (MCP_STATE.status === 'error' && server.status !== 'error') return false;
-    if (MCP_STATE.status === 'stopped' && (isOnline(server) || server.status === 'error')) return false;
+    if (MCP_STATE.status === 'stopped' && (isOnline(server) || server.status === 'error' || server.status === 'loading')) return false;
     if (q && !serverHaystack(server).includes(q)) return false;
     return true;
   });
 }
 
-function toolbarMarkup(servers, summary) {
+function toolbarInfo(servers, summary) {
   const toolCount = Number(summary.tools) || servers.reduce((sum, server) => sum + (Number(server.toolCount) || (server.tools ?? []).length), 0);
   const errors = Number(summary.errors) || servers.filter((server) => server.status === 'error').length;
   const warning = errors ? tag(`${errors} 个读取失败`, { type: 'danger', title: '部分 server 连接失败；打开详情可查看原因' }) : '';
+  const tools = servers.some(s => s.status === 'loading') ? '正在读取工具…' : `${toolCount} 个工具`;
+  return { meta: `${servers.length} 个 server · ${tools} · ${MCP_STATE.skills} 个技能`, warning };
+}
+
+function toolbarMarkup({ meta, warning }) {
   return tableToolbarHtml({
     refresh: true,
     filters: [
@@ -120,10 +126,10 @@ function toolbarMarkup(servers, summary) {
       },
     ],
     search: { id: 'mcpServerSearch', placeholder: '搜索服务器、工具、说明…', value: MCP_STATE.query },
-    meta: `${servers.length} 个 server · ${toolCount} 个工具 · ${MCP_STATE.skills} 个技能`,
+    meta,
     metaId: 'mcpSummary',
     sideLeading: '<button class="btn primary" type="button" data-mcp-new>新增 MCP</button>',
-    actions: warning,
+    actions: `<span id="mcpWarning" ${warning ? '' : 'hidden'}>${warning}</span>`,
   });
 }
 
@@ -135,7 +141,7 @@ function propertyRows(server) {
     ['ID', `<code>${esc(server.id)}</code>`],
     ['来源', sourceTag(server)],
     ['状态', statusTag(server)],
-    ['工具数', `${count} 个`],
+    ['工具数', server.status === 'loading' ? '读取中…' : `${count} 个`],
   ];
   if (server.transport) rows.push(['连接方式', esc(TRANSPORT_LABEL[server.transport] ?? server.transport)]);
   if (server.file) rows.push(['清单文件', `<code>${esc(server.file)}</code>`]);
@@ -193,8 +199,8 @@ function detailMarkup(server) {
         })),
         pageSize: 10,
         search: { placeholder: '筛选工具名或说明…' },
-        meta: `共 ${tools.length} 个工具`,
-        empty: tools.length ? '没有匹配的工具。' : '没有注册工具。',
+        meta: server.status === 'loading' ? '' : `共 ${tools.length} 个工具`,
+        empty: server.status === 'loading' ? '正在读取工具…' : tools.length ? '没有匹配的工具。' : '没有注册工具。',
       }),
     }),
   ].join('');
@@ -213,7 +219,7 @@ function paintList() {
     const badges = `${sourceTag(server)}${statusTag(server)}`;
     const count = Number(server.toolCount) || (server.tools ?? []).length;
     // 一行摘要只留「怎么连 + 有多少工具」：清单文件这类长字段挪到详情页的属性表。
-    const meta = [TRANSPORT_LABEL[server.transport] ?? '', `${count} 个工具`].filter(Boolean).join(' · ');
+    const meta = [TRANSPORT_LABEL[server.transport] ?? '', server.status === 'loading' ? '' : `${count} 个工具`].filter(Boolean).join(' · ');
     const item = splitItemHtml({
       key: server.id,
       title: server.name || server.id,
@@ -249,6 +255,8 @@ function render(data) {
   const host = document.getElementById('mcpList');
   if (!host) return;
   const servers = Array.isArray(data.mcp) ? data.mcp : [];
+  const previous = MCP_STATE.servers.find(item => item.id === MCP_STATE.selected);
+  const changed = JSON.stringify(servers) !== JSON.stringify(MCP_STATE.servers);
   MCP_STATE.servers = servers;
   MCP_STATE.summary = data.summary ?? {};
   MCP_STATE.skills = Number(MCP_STATE.summary.skills) || (Array.isArray(data.skills) ? data.skills.length : 0);
@@ -257,10 +265,23 @@ function render(data) {
     MCP_STATE.toolQuery = '';
   }
   // 工具栏是左栏的一部分：筛选与搜索只作用于这份清单，统计与新增也跟在这里。
+  const info = toolbarInfo(servers, MCP_STATE.summary);
+  if (host.querySelector('#mcpSplit')) {
+    const summary = host.querySelector('#mcpSummary');
+    if (summary.textContent !== info.meta) summary.textContent = info.meta;
+    if (!changed) return;
+    const warning = host.querySelector('#mcpWarning');
+    warning.innerHTML = info.warning;
+    warning.hidden = !info.warning;
+    paintList();
+    const current = servers.find(item => item.id === MCP_STATE.selected);
+    if (JSON.stringify(previous) !== JSON.stringify(current)) paintDetail();
+    return;
+  }
   host.innerHTML = splitViewHtml({
     id: 'mcpSplit',
     listLabel: 'MCP 服务器',
-    toolbar: toolbarMarkup(servers, MCP_STATE.summary),
+    toolbar: toolbarMarkup(info),
     empty: '从左侧选一个 server 查看工具清单',
   });
   paintList();
@@ -268,15 +289,43 @@ function render(data) {
   initSplitView(document.getElementById('mcpSplit'), { onSelect: selectServer });
 }
 
-async function refreshMcp(force = false) {
+let activeRead = null;
+let lastLoaded = 0;
+
+async function refreshMcp(mode = 'auto') {
   const list = document.getElementById('mcpList');
   if (!list) return;
-  if (!list.innerHTML.trim()) list.innerHTML = '<div class="meta">读取中…</div>';
+  if (mode === 'auto' && (activeRead || Date.now() - lastLoaded < 10_000)) return;
+  if (mode === 'force' && activeRead?.mode === 'force') return;
+  // 写入后的读取优先级更高，迟到的旧响应不能撤销刚刚保存的状态。
+  const request = activeRead = { mode };
+  const first = !list.querySelector('#mcpSplit');
+  if (first) list.innerHTML = '<div class="meta">读取中…</div>';
+  list.setAttribute('aria-busy', 'true');
   try {
-    const data = await api(`/api/extensions${force ? '?refresh=1' : ''}`);
+    const query = mode === 'force' ? '?refresh=1' : first || mode === 'write' ? '?preview=1' : '';
+    const data = await api('/api/extensions' + query);
+    if (activeRead !== request) return;
     render(data);
+    if (data.pending) {
+      const complete = await api('/api/extensions');
+      if (activeRead !== request) return;
+      render(complete);
+    }
+    lastLoaded = Date.now();
   } catch (error) {
-    list.innerHTML = `<div class="field-warn">读取失败：${esc(error.message)}</div>`;
+    if (activeRead !== request) return;
+    lastLoaded = 0;
+    if (list.querySelector('#mcpSplit')) {
+      showConsoleToast(`读取 MCP 清单失败：${error.message}`, 'danger');
+      render({ mcp: MCP_STATE.servers.map(s => s.status === 'loading'
+        ? { ...s, status: 'error', error: error.message } : s), summary: MCP_STATE.summary });
+    } else list.innerHTML = `<div class="field-warn">读取失败：${esc(error.message)}</div>`;
+  } finally {
+    if (activeRead === request) {
+      activeRead = null;
+      list.removeAttribute('aria-busy');
+    }
   }
 }
 
@@ -488,7 +537,7 @@ async function handleAction(action, id) {
       const data = await api(`/api/extensions/mcp/${encodeURIComponent(id)}`, 'DELETE');
       if (data.ok === false) throw new Error(data.error || '删除失败');
       showConsoleToast('已删除', 'success');
-      refreshMcp(false).catch(() => {});
+      void refreshMcp('write');
     }
   } catch (error) {
     showConsoleToast(`操作失败：${error.message}`, 'danger');
@@ -510,7 +559,7 @@ async function toggleServer(id, button) {
   } catch (error) {
     showConsoleToast(`操作失败：${error.message}`, 'danger');
   }
-  refreshMcp(false).catch(() => {});
+  void refreshMcp('write');
 }
 
 function bindEditor() {
@@ -571,7 +620,7 @@ function bindEditor() {
       if (data.ok === false) throw new Error(data.error || '保存失败');
       closeModal(layer);
       showConsoleToast('已保存', 'success');
-      refreshMcp(false).catch(() => {});
+      void refreshMcp('write');
     } catch (error) {
       msg.textContent = `❌ ${error.message}`;
     }
@@ -592,7 +641,7 @@ export function init() {
       return;
     }
     if (target.closest('[data-mcp-refresh]') || target.closest('[data-table-refresh]')) {
-      refreshMcp(true).catch(() => {});
+      void refreshMcp('force');
       return;
     }
     const toggle = target.closest('[data-mcp-toggle]');
@@ -622,7 +671,7 @@ export function init() {
     if (target.id === 'mcpFilterSource') { MCP_STATE.source = target.value; paintList(); }
     else if (target.id === 'mcpFilterStatus') { MCP_STATE.status = target.value; paintList(); }
   });
-  onPageRefresh('mcp', () => { refreshMcp(false).catch(() => {}); });
-  setInterval(() => { if (getCurrentPage() === 'mcp' && !document.hidden) refreshMcp(false).catch(() => {}); }, 30_000);
-  refreshMcp(false).catch(() => {});
+  onPageRefresh('mcp', () => void refreshMcp());
+  setInterval(() => { if (getCurrentPage() === 'mcp' && !document.hidden) void refreshMcp(); }, 30_000);
+  void refreshMcp();
 }

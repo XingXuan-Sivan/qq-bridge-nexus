@@ -64,11 +64,12 @@ node scripts/test-audit.mjs --list                # 看清单
 | `scripts/test-prompt-compose.mjs` | 平台提示词渲染：占位符替换与变量白名单，产物与 `render.yml` 源文件逐字一致 |
 | `scripts/test-platform-prompt.mjs` | `mechanics.md` 分段解析与取用：唤醒只带常驻段、`deliveredPromptText` / `promptSectionText` 按段给出原文 |
 | `scripts/test-auto-compact.mjs` | 自动压缩：配置规范化、阈值与冷却、超阈值空闲后执行 /compact 并让关键内容下次重新完整给、忙 / 未超 / 非二代 / 关闭时不压、手动接口只给控制台；控制台改压缩方式（提前压缩填几万 / 交给 DSH，校验 5～80 万、写进 config.json、马上按新阈值判断、AI 改不了） |
-| `scripts/test-default-roles.mjs` | 恢复默认人格：发布包自带的原版卡合法、状态（在 / 被删 / 改过）、被删放回、改过先备份再恢复、本来就是原版不动、备份最多 10 份、不是默认人格拒绝；端到端（恢复当前人格按生效方式处理、不自动切换人格、AI 调不了） |
+| `scripts/test-role-management.mjs` | 隔离环境验证示例卡和用户卡的摘要、修改、删除与删除后的列表 |
 | `scripts/test-role-per-key.mjs` | 按会话设置人格卡：老状态文件不变、byKey 命中 / 未命中 / null 三种回落、非法 key 与别名、路径穿越拒绝（含 `provider:id` 形式的非法引用）、改名 / 删除跟随；各会话注入自己的卡（二代【当前角色】、一代角色提示、qq_get_prompt）；只给卡变了的会话安排读卡唤醒；控制台接口与 AI 调不了；`/role` 只改当前会话、群友发的不生效 |
 | `scripts/test-dsh-auth-hint.mjs` | DSH 401 诊断提示：识别 401；凭据缺失 / 对不上两种说法与发现另一个有凭据的目录；用户目录显示成 ~、不输出密钥；10 分钟限频与恢复后重置；bridge 接线（从没就绪过也提示、「事件流 0 帧」在 401 时不再说成协议不匹配）；诊断与限频归连接层（`adapters/dsh/auth-hint.mjs`） |
 | `scripts/test-backfill.mjs` | 断线补收：断档检测（含桥接重启后读回）、消息 ID 去重、命令类识别、挑选（时间窗 / 自己发的 / 收过的 / 太旧 / 上限）；端到端（补收进未读带原始时间与标记、有 @ 排唤醒、唤醒提示说明是补收的且送达后清掉、不执行补收到的命令只提醒管理员、重复补收不重复、太旧不唤醒、非二代不补）；启动后第一个事件包自动触发；拉历史失败时记下没补上的时间、重试、下次从更早的时间补 |
-| `scripts/test-send-limit-console.mjs` | 发言上限：超过每分钟突发上限 AI 收到「等几秒再发」的说明、平台调度页的「额度」是唯一可改处（改完马上生效）；拦截统计只出现在平台调度接口与「额度」卡里，全局配置页不再有这张卡 |
+| `scripts/test-send-limit.mjs` | 跨会话连发、分条计数、间隔抵扣、分钟恢复与许可复核 |
+| `scripts/test-send-limit-console.mjs` | 验证减速统计和面板热更新，连续提交 246 批仍按序送达 |
 | `scripts/test-agent-preset-patches.mjs` | 渲染结果与 bundle patch 不漂移（同一份 `render.yml` → `renderPreset()` → 产物）；预设源里不得再出现 `rows` / `preset` / `tools` 段 |
 
 原版测试在本仓库里做过的调整（都是让测试不依赖开发机环境，没有放宽断言）：

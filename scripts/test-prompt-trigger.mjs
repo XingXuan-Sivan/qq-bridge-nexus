@@ -7,6 +7,7 @@
 //
 // ①②③④ 用记录桩内核（测的是桥接有没有把东西递下去），⑤ 用真内核 + 夹具插件。
 import test from 'node:test';
+import { createPromptHistory } from '../src/runtime/prompt-assemble.mjs';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -17,8 +18,8 @@ import { createPluginKernel } from '../src/plugins/kernel.mjs';
 const KEY = 'qq:group:456';
 // 触发面只留「被 @ / 积压」，合批窗口开 1 秒：测试用显式唤醒，不等窗口。
 const QUIET = {
-  trigger: { events: { atMention: true, keywords: [], backlog: true } },
-  batch: { quietMs: 1000, maxWaitMs: 1000 },
+  trigger: { events: { atMention: true, keywords: [], backlog: true, probability: 0 } },
+  batch: { directMs: 0, quietMs: 1000, maxWaitMs: 1000 },
 };
 
 const groupEvent = (messageId, text, user = 123) => ({
@@ -58,17 +59,12 @@ function recordingKernel(seen, { gate = null } = {}) {
       if (gate) await gate;
       return { prepared: {}, warnings: [], timedOut: false };
     },
-    personaResolve: () => null,
-    personaWarm: async () => null,
     taskTypes: () => [],
     hasTaskType: () => false,
     validateTaskType: () => null,
     runTaskType: async () => ({ status: 'sent' }),
     status: () => ({ enabled: true, plugins: [] }),
     shutdown: async () => {},
-    personaProviders: () => [],
-    personaProviderById: () => null,
-    personaProvider: () => null,
   });
 }
 
@@ -87,7 +83,7 @@ async function withBridge(options, run) {
 test('① 消息驱动的唤醒把触发消息交给取数阶段', async () => {
   const seen = [];
   await withBridge({ globals: { createPluginKernel: recordingKernel(seen) } }, async (h) => {
-    // 被 @ 是直接档：不攒批，立刻开回合，走的就是生产里那条路。
+    // 本用例将直接合批设为 0，单独核对触发消息。
     await h.handleIncoming('group', '456', atEvent(7201, '帮我看下这个'), h.cfg);
     await waitFor(() => seen.length >= 1, { label: '取数阶段被调用' });
 
@@ -135,6 +131,11 @@ test('② 时钟与主动唤醒没有触发消息：给 null，也不碰上一�
     h.turns.settle(KEY, { terminal: 'silent', via: 'explicit' });
     await h.deliverWakeV2(KEY, 'backlog');
     assert.equal(seen[2].trigger?.messageId, '7301', '没被时钟 / 主动唤醒取走');
+    h.turns.settle(KEY, { terminal: 'silent', via: 'explicit' });
+    await h.handleIncoming('group', '456', groupEvent(7302, '还有一件事'), h.cfg);
+    await h.deliverWakeV2(KEY, 'continuity', { continuity: { lastLine: '在呢', exchanges: 1 } });
+    const last = fs.readFileSync(path.join(h.temp, 'state', 'prompt-budget.jsonl'), 'utf8').trim().split('\n').at(-1);
+    assert.equal(JSON.parse(last).k, 'continuity');
   });
 });
 
@@ -187,7 +188,7 @@ const PROBE_MANIFEST = {
   description: '把取数阶段拿到的触发消息记下来',
   files: { main: 'index.mjs' },
   permissions: ['prompt:provide'],
-  prompt: { blocks: [{ id: 'trigprobe', label: '触发探针', when: { profiles: ['wake'] } }] },
+  prompt: { blocks: [{ id: 'trigprobe', label: '触发探针', when: { profiles: ['wake', 'continuity'] } }] },
 };
 
 const PROBE_INDEX = `
@@ -195,7 +196,7 @@ export function activate(ctx) {
   ctx.prompt.register({
     id: 'trigprobe',
     label: '触发探针',
-    when: { profiles: ['wake'] },
+    when: { profiles: ['wake', 'continuity'] },
     prepare({ sessionKey, reason, trigger, budgetMs, signal }) {
       globalThis.__NEXUS_TRIGGER_SEEN__ ??= [];
       globalThis.__NEXUS_TRIGGER_SEEN__.push({
@@ -210,7 +211,7 @@ export function activate(ctx) {
           directed: trigger.directed,
         } : null,
       });
-      return 'probe-data';
+      return globalThis.__NEXUS_TRIGGER_GATE__ ?? (trigger?.messageId === '7601' ? 'probe-start' : 'probe-data');
     },
     render: (c) => String(c?.prepared?.trigprobe ?? ''),
   });
@@ -242,9 +243,124 @@ test('⑤ 端到端：真内核里的插件节点收到同一份触发消息', a
       const { text: probeText, ...probeRest } = got.trigger;
       assert.match(probeText, /端到端问一句$/);
       assert.deepEqual(probeRest, { messageId: '7601', author: '123', directed: true });
+
+      // 用独立插件验证在途追加走公共的续谈节点。
+      await waitFor(() => h.turns.get(KEY) && h.calls.prompts.length, { label: '在途回合' });
+      const state = h.getSocialV2State(KEY);
+      await h.handleIncoming('group', '456', groupEvent(7602, '追加一句'), h.cfg);
+      const sent = await h.injectMidTurnV2(KEY, 'continuity', state);
+      assert.equal(sent, true);
+      const mid = globalThis.__NEXUS_TRIGGER_SEEN__.at(-1);
+      assert.equal(mid.trigger?.messageId, '7602');
+      assert.equal(mid.reason, 'continuity');
+      const text = JSON.stringify(h.calls.prompts.at(-1));
+      assert.match(text, /追加一句/);
+      assert.match(text, /<trigprobe>/);
+      assert.equal(text.match(/<trigprobe>/g).length, 1);
+      assert.doesNotMatch(text, /<identity>|<snapshot>/);
+
+      const readRows = () => fs.readFileSync(path.join(h.temp, 'state', 'prompt-budget.jsonl'), 'utf8')
+        .trim().split('\n').map(line => JSON.parse(line));
+      const rows = readRows();
+      assert.deepEqual(rows.map(row => row.k), ['wake', 'midturn']);
+      const injected = rows.at(-1).blocks.find(block => block.id === 'trigprobe');
+      assert.equal(injected.owner, 'plugin:trigprobe');
+      assert.equal(injected.mode, 'full');
+      assert.doesNotMatch(JSON.stringify(rows), /probe-data|追加一句/);
+
+      await h.handleIncoming('group', '456', groupEvent(7610, '同一份资料'), h.cfg);
+      assert.equal(await h.injectMidTurnV2(KEY, 'continuity', state), true);
+      const delta = JSON.stringify(h.calls.prompts.at(-1));
+      assert.match(delta, /同一份资料/);
+      assert.doesNotMatch(delta, /<trigprobe>|追加一句|端到端问一句/);
+      assert.equal(readRows().at(-1).blocks.find(b => b.id === 'trigprobe').status, 'unchanged');
+      assert.equal(await h.injectMidTurnV2(KEY, 'continuity', state), false);
+      h.noteCompaction(KEY, 'agent');
+      await h.handleIncoming('group', '456', groupEvent(7611, '压缩后再看'), h.cfg);
+      assert.equal(await h.injectMidTurnV2(KEY, 'continuity', state), true);
+      assert.match(JSON.stringify(h.calls.prompts.at(-1)), /<trigprobe>/);
+      await h.handleIncoming('group', '456', groupEvent(7603, '这次取数期间退役'), h.cfg);
+      let release;
+      globalThis.__NEXUS_TRIGGER_GATE__ = new Promise((resolve) => { release = resolve; });
+      const before = h.calls.prompts.length;
+      const pending = h.injectMidTurnV2(KEY, 'continuity', state);
+      await waitFor(() => globalThis.__NEXUS_TRIGGER_SEEN__.at(-1).trigger?.messageId === '7603');
+      assert.equal(await h.injectMidTurnV2(KEY, 'continuity', state), false);
+      h.retireSession(KEY);
+      release('过期提示');
+      assert.equal(await pending, false);
+      assert.equal(readRows().length, rows.length + 2);
+      assert.equal(h.calls.prompts.length, before, '取数结束后不能向已退役会话追加提示');
     });
   } finally {
+    delete globalThis.__NEXUS_TRIGGER_GATE__;
     delete globalThis.__NEXUS_TRIGGER_SEEN__;
     fs.rmSync(root, { recursive: true, force: true });
   }
+});
+
+test('增量投递以受理的作用域和渲染器为准，迟到回执不能恢复旧角色资料', () => {
+  const history = createPromptHistory();
+  const node = { id: 'probe', render: () => 'same' };
+  const begin = scope => history.begin('room', scope, true);
+  const first = begin('role-a');
+  assert.equal(first.unchanged(node, 'same'), false);
+  assert.equal(begin('role-a').unchanged(node, 'same'), false);
+  first.commit();
+  assert.equal(begin('role-a').unchanged(node, 'same'), true);
+  assert.equal(begin('role-a').unchanged(node, 'changed'), false);
+  assert.equal(begin('role-a').unchanged({ ...node, render: () => 'same' }, 'same'), false);
+  const late = begin('role-a');
+  const next = begin('role-b');
+  assert.equal(next.unchanged(node, 'same'), false);
+  next.commit();
+  late.commit();
+  assert.equal(begin('role-b').unchanged(node, 'same'), true);
+  assert.equal(begin('role-a').unchanged(node, 'same'), false);
+});
+
+test('点名合批期间的旁人闲聊不能把插件召回目标换成旁人，沉默不记为发言', async () => {
+  const seen = [];
+  await withBridge({
+    globals: { createPluginKernel: recordingKernel(seen) },
+    scheduling: { ...QUIET, batch: { directMs: 500 } },
+  }, async h => {
+    await h.handleIncoming('group', '456', atEvent(8201, '周末计划有变化吗'), h.cfg);
+    await h.handleIncoming('group', '456', groupEvent(8202, '下午还有个会', 456), h.cfg);
+    await waitFor(() => h.calls.prompts.length > 0);
+    assert.equal(seen[0].trigger.author.id, '123');
+    assert.equal(seen[0].trigger.messageId, '8201');
+    assert.equal(h.getSocialV2State(KEY).pace?.lastSpokeAt ?? 0, 0);
+    h.recordSentMessagesV2(KEY, ['我看看']);
+    assert.ok(h.getSocialV2State(KEY).pace.lastSpokeAt > 0);
+  });
+});
+
+test('群内实际发言后，无点名的同一人补充可触发一次增量，保留原作者', async () => {
+  const seen = [];
+  await withBridge({
+    globals: { createPluginKernel: recordingKernel(seen) },
+    scheduling: { ...QUIET, presence: { joinMs: 60, followMs: 60000 } },
+  }, async h => {
+    const room = h.getSocialV2State(KEY);
+    await h.handleIncoming('group', '456', atEvent(8300, '这周末有空吗'), h.cfg);
+    await waitFor(() => h.calls.prompts.length === 1 && h.turns.get(KEY));
+    assert.equal(room.currentSpeaker, '123');
+    h.recordSentMessagesV2(KEY, ['周末可以']);
+    h.turns.finish(KEY, { terminal: 'replied' });
+    const until = h.wakeScheduler.stateOf(KEY).observeUntil;
+    room.lastAmbientAt = Date.now();
+    assert.ok(h.wakeScheduler.isReplyFollow(KEY, '123'));
+    await h.handleIncoming('group', '456', groupEvent(8301, '那改成周日下午吧'), h.cfg);
+    await h.handleIncoming('group', '456', groupEvent(8302, '有人打球吗', 456), h.cfg);
+    await waitFor(() => h.calls.prompts.length === 2 && h.turns.get(KEY));
+    assert.equal(seen[1].trigger.author.id, '123');
+    assert.equal(seen[1].trigger.messageId, '8301');
+    assert.equal(h.wakeScheduler.isReplyFollow(KEY, '123'), false);
+    h.turns.finish(KEY, { terminal: 'silent' });
+    assert.equal(h.wakeScheduler.stateOf(KEY).state, 'observing');
+    assert.equal(h.wakeScheduler.stateOf(KEY).observeUntil, until);
+    assert.ok(room.lastAmbientAt, '让原发言人接话不能同时放开其他闲聊的回看间隔');
+    assert.equal(h.calls.prompts.length, 2);
+  });
 });

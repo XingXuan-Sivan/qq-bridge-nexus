@@ -338,27 +338,19 @@ createPluginKernel({
 
 ## 8 系统更新
 
-`GET /api/system/update` →
+`GET /api/system/update` 读取跟踪分支的状态。示例中的 `target` 表示 Git 返回的完整提交 ID。
 
 ```json
-{ "current": "0.5.0", "latest": "0.5.1", "notes": "…", "canUpdate": true, "reason": null, "reasonText": null }
+{ "current": "0.5.0", "latest": "0.5.1", "ref": "origin/dev", "target": "0123456789abcdef0123456789abcdef01234567", "notes": "…", "canUpdate": true, "reason": null, "reasonText": null }
 ```
 
-`canUpdate=false` 的 `reason` 闭集：`not-git`（无 `.git`）、`dirty`（已跟踪文件有改动）、`no-remote`（无 `origin` 或 fetch 失败）；`reasonText` 是同一原因的人话（如「仓库有未提交的改动，先提交或暂存」），由服务端给，控制台直接显示。`latest` 取 `origin` 分支 tip 的 `package.json` 版本（`git show <remote>/<branch>:package.json`），只作展示；**有没有更新只看 `git rev-list --count HEAD..<remote>/<branch>` 是否大于 0**，不比 semver 大小、也不比版本号是否相等——本地领先远端时不提示更新；`notes` 是 `git log --oneline --max-count=20 HEAD..<remote>/<branch>`。
-
-`POST /api/system/update` 序列（任一失败即中止）：
-
-```
-1. git rev-parse --is-inside-work-tree        → 否则 400 not-git
-2. git status --porcelain --untracked-files=no → 有输出 → 400 dirty
-3. git fetch --prune origin                    → 失败 502 '拉取失败：…'
-4. git merge --ff-only <remote>/<branch>       → 非快进 409 '本地有提交，不能快进更新'
-5. 重新读 package.json 版本
-6. 返回 { ok, updated, from, to, restartRequired }
-```
-
-- 不 `npm install`、不重启进程、不碰 `node_modules` 与 `state/`、不写迁移脚本。
-- 控制台入口：全局配置页「版本与更新」卡片（检查/更新两个按钮 + 结果提示）；`canUpdate=false` 时更新按钮禁用并显示 `reasonText`。
+- Git 操作异步执行，并发检查共用同一次读取。工作区有已跟踪改动时直接返回 `dirty`，不访问远端。其他阻止原因包括 `not-git`、`no-remote`、`unavailable` 和 `diverged`。无新提交时 `canUpdate=false` 且 `reason=null`。
+- 版本号取自目标提交中的 `package.json`。判断能否更新以远端有新提交且本地可以快进为准。`notes` 列出最多 20 条提交摘要。
+- 全局配置的「更新」和侧栏「有更新」打开同一个弹窗。弹窗分别标明 GitHub 发布说明和实际跟踪分支，检查通过后才启用「确认更新」。
+- 点击确认时，`POST /api/system/update` 传入 `{ "target": "<检查返回的提交 ID>" }`。服务端重新检查工作区和跟踪分支，目标变化或已有更新进行中返回 409。通过后对核实的提交执行 `git merge --ff-only`。
+- 成功响应包含 `ok`、`updated`、`from`、`to` 和 `restartRequired`。同版本有新提交时快进成功也需重启。更新不安装依赖。
+- 更新确认框可选择 `restart: true`，默认关闭。快进成功后才安排重启，返回 `restartScheduled` 与旧进程号。页面核对 `/api/status` 的 `bridgePid`，未确认时保留检查提示。未更新、更新失败或未选择重启时保留当前进程。
+- 更新与运维页共用桥接重启流程。控制中心通过退出码 75 识别显式重启，独立于崩溃恢复开关。`start.bat` 由启动循环拉起。直接运行 Node 时先加载新的桥接进程，通过 IPC 确认就绪，旧进程保存状态并退出后新进程取得单实例锁。新入口无法加载时保留原进程。
 
 ### 8.1 新版本提示（GitHub Release）
 
@@ -372,7 +364,7 @@ createPluginKernel({
 - 拉 `https://api.github.com/repos/<owner>/<repo>/releases/latest`，带 `accept: application/vnd.github+json` 与 `user-agent`，超时 `AbortSignal.timeout`；`notes` 是 Release 正文（截断 20000 字）。
 - `hasUpdate` 比 semver（`src/lib/version.mjs` 的 `compareVersions`，与 SnowLuma 安装共用同一份）：`latest` 比本地新才算。
 - 缓存：成功 10 分钟、失败 60 秒；并发请求共用一次 inflight；失败返回 `{ ok: false, error }` 并照常带 `current`，控制台不显示标签也不报错。
-- 控制台：侧栏底部版本号右侧的「新版本」标签（`tag` 组件的 `as: 'button'`）→ 点开 `modal`，弹窗正文用 `renderMarkdown()`（与插件介绍页同一组件），底栏「关闭」/「更新」；「更新」调 `POST /api/system/update`，成功后提示重启并撤掉标签。
+- 侧栏使用 `tag` 组件显示「有更新」。弹窗用 `renderMarkdown()` 展示发布说明，实际更新目标以 `GET /api/system/update` 为准。命中发布信息缓存时仍重新比较本地版本。
 
 ## 9 控制台
 

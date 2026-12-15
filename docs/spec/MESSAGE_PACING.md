@@ -24,7 +24,7 @@
 | 显式回执 | 模型主动调用 `turn_finish` 表态；唯一能让回合立刻结束的强信号 |
 | 搭车 | ambient 预算打空后不丢弃，等有额度时带着原由重新排队 |
 | 延后回话 | `turn_finish(terminal=deferred, until=…)`，到点由定时器以 `resume` 唤醒 |
-| 收敛 | 回合到终态的路径，共三级：显式表态 → `turn/end` → 无活动/超时 |
+| 收敛 | 回合到终态的路径，共三级：显式表态、执行体结束、重连核对 |
 
 ## 2 四层与归属
 
@@ -39,34 +39,22 @@
 
 ## 3 一次唤醒的完整链路
 
-`scheduleWakeV2(key, reason, promptOpts)` 是唯一入口，它只做分流，判定交给调度器：
+[调度规格](SCHEDULING_SPEC.md)描述完整决策顺序。[整体流程图](../guides/SCHEDULING_CONVERSATION.md)给出两代体验对照。
 
-| # | 判定 | 结果 | 代码 |
-| --- | --- | --- | --- |
-| 1 | `socialV2.enabled === false`，或 `socialV2.paused` | 丢弃并记 `drop`（`because` = `disabled` / `paused`），不进调度器 | `src/bridge.js:15874` |
-| 2 | `promptOpts.delayMs > 0`（预算回填、退避） | `wakeScheduler.retry(key, { at, reason, tier })`：到点重排，不占合批窗口 | 同上 |
-| 3 | 其余 | `wakeScheduler.inbound(key, { tier, reason, priority, immediate })` | 同上 |
-| 4 | 开回合前的准入 | `openTurn` 回调依次查 `socialV2.enabled` / `paused`、手动静默、定时静默、`roleRefresh` 去重、`isConversationBusyV2`；不通过就退预算并按 `denyCode` 记账 | `src/bridge.js:12754` |
-| 5 | 投递 | 准入通过后 `deliverWakeV2` 组装提示词并投递，沿用 `opening` 时预扣的那笔预算 | `src/bridge.js:12799` |
-
-`immediate` 只来自运营与定时触发：它让这一枪跳过合批窗口直接开。其余一律先进状态机，由 §4 的状态分派决定「立刻开 / 等窗口 / 插进当前回合 / 等它说完」。
-
-调度器只拿到这些：`policy`（每次现取平台调度段）、`ledger`（台账）、`takeBudget`、`openTurn`、`alive`（忙的定义只有 `isConversationBusyV2` 一份）、`inject`（往在途回合塞消息）。它不读静默配置、不自己挂定时器细节，判定结果以 `openTurn` 的 `{ ok, busy, denyCode }` 回到状态机。
-
-状态与迁移由 `scripts/test-scheduling-engine.mjs` 覆盖；合批公式、预算桶、游标这些纯函数由 `scripts/test-scheduling.mjs` 覆盖。改接线顺序时先看这两份。
-
-**段内入站不吃合批窗口**：会话已经在「发言之后那一段」里（`inSegmentV2`：`runId > 0` 且状态 `observing` / `busy`）时，普通消息直接交给 `src/scheduling/scheduler.mjs`，由段内注入或内核 30 秒回看（`RUN_CHECK_MS`）开增量回合处理，不再重新等窗口（见 `docs/spec/SCHEDULING_SPEC.md` I6 与 D-020）。
+1. `observeInboundV2` 把规范化消息交给 `planInbound`。未触发时缓冲或计入积压。需要等待补充时通过 `waitForQuiet` 排定截止。释放前 `stillPending` 核对这一条是否已经展示。
+2. `scheduleWakeV2` 处理即时事件和指定退避。`wakeScheduler.inbound` 统一接收就绪事件。运营、定时与已满足静默的事件可以跳过段外合批。
+3. `openTurnForWakeV2` 负责准入、暂停、静默和忙碌核对。投递成功后提交节点指纹和实际展示的消息。追加失败、回合结束、压缩或换角时必须重新核对上下文。
 
 ## 4 决策：会话调度状态机
 
-一个会话任一时刻只处于一个状态、只有一个到期时间，`inbound` 按状态分派，没有第二套判定：
+一个会话有一个主状态。静默截止与状态的到期点共同参与最早到期调度。
 
 | 当前状态 | 收到入站时怎么办 | 台账 |
 | --- | --- | --- |
 | `idle` / `suspended` | 算窗口（§5）：为 0 就进 `opening` 立刻开；否则进 `delaying` 等窗口 | `plan { dueAt }` |
 | `delaying` | 新事件能升档（direct 压 ambient）或把到期提前，就重排；否则只记等待 | `plan { upgrade }` / `defer { because: 'batch' }` |
-| `busy` | `steerDecision` 判能不能插进当前回合：能就注入，不能就等回合结束 | `steer` / `defer { because: 'busy' }` |
-| `observing` | 段内直接注入；注入不进就立刻开增量回合 | `inject { continuity }` |
+| `busy` | 按 `steerDecision` 尝试追加，未受理的直接来信可在工具返回时复核或由收尾补投 | `steer` / `defer { because: 'busy' }` |
+| `observing` | 按配置集中回看，或在消息就绪后尝试追加或开增量回合 | `inject { continuity }` |
 | `held` | direct 立刻开；ambient 等 hold 到期 | `defer { because: 'held' }` |
 
 `opening` 才是真开回合：领预算（`takeBudget`）→ 开回合（`openTurn`）。开不出来时：
@@ -89,7 +77,7 @@
 
 | 语义 | 来自哪些原因 | 模型该做的那件事 |
 | --- | --- | --- |
-| `direct` | `private` / `atMention` / `nameMention` / `question` / `poke` / `speaker` / `ownerRelay` | 有人在等它，认真回 |
+| `direct` | `private` / `atMention` / `quote` / `supplement` / `speaker` / `ownerRelay` | 有人在等它，认真回 |
 | `followup` | `followup` | 刚说完话，回头看一眼要不要补 |
 | `resume` | `resume` | 它自己约的「稍后再看」到点了 |
 | `ambient` | 其余（积压、搭车、时钟、成员变化…） | 环境热闹，看情况参与 |
@@ -117,13 +105,13 @@ window    = round(max(0, min(remaining, quiet - (now - last))))
 - `firstAt` 缺省取 `now`，`last` 缺省取 `now`（没有更新的入站时按当前时刻算）。
 - 两个计时器同时跑：`quietMs` 从最后一条入站算起（追加重置），`maxWaitMs` 从批首算起（绝对上限），谁先到听谁的 —— 热闹群不会被无限续期。
 - `quiet` 被 `maxWaitMs` 压住，配置写反（`quietMs > maxWaitMs`）不会让窗口超出上限。
-- `immediate`（运营 / 定时触发）直接返回 0，不进窗口。
+- `immediate`（运营、定时或已满足静默的事件）直接返回 0，不进窗口。
 
 窗口参数两档各一组，读 `policy.batching[tier]`：
 
 | 档 | 安静窗口 | 上限 |
 | --- | --- | --- |
-| `direct` | 0 | 0（被直接找上门不等窗口，`toEnginePolicy` 写死） |
+| `direct` | `batch.directMs` | 与直接档静默窗相同，二代首轮默认 8000 |
 | `ambient` | `batch.quietMs`（v2 预设 8000） | `batch.maxWaitMs`（v2 预设 8000） |
 
 `effectivePolicy()` 会按会话热度覆盖 ambient 那一组：`hot` 收成 2000 / 4000，`idle` 把安静窗放到 8000、上限不变（见 §6.3）。热度只影响「多快叫它」与「多久能叫一次」，不改变谁能叫醒它。
@@ -138,7 +126,7 @@ window    = round(max(0, min(remaining, quiet - (now - last))))
 
 | 档 | 集合 | 成员 | 合批窗口 | 耗预算 |
 | --- | --- | --- | --- | --- |
-| `direct` | `DIRECT_WAKE_REASONS` | `private` `atMention` `ownerRelay` `speaker` | direct 组 | 是（direct 桶） |
+| `direct` | `DIRECT_WAKE_REASONS` | `private` `atMention` `quote` `supplement` `ownerRelay` `speaker` | direct 组 | 是（direct 桶） |
 | `clock` | `CLOCK_WAKE_REASONS` | `timeout` `resume` `followup` `idle` `scheduled` `admin` `silenceEnded` `roleRefresh` `bootstrap` | 按 ambient 组 | 否 |
 | `ambient` | 其余（含 `poke`、未登记原因） | — | ambient 组 | 是（ambient 桶） |
 
@@ -199,9 +187,9 @@ ambient 这一档的量由 `budget.wakesPerHour` 一个数决定：回填间隔 
 
 `onEvent`：`directed`（只让被点名的消息提前打断）/ `any`（任何新消息都提前）。
 
-`followup` 是节奏闸门 hold 之后补的那一枪：`paceVerdict` 判 `hold` 时接线先 `abortWake` 让调度器收回这一枪，再按 `pace.retryAt` 调 `scheduleWakeV2(key,'followup',{ delayMs })`。它和 `resume` 一样是时钟类，不耗预算，也不参与合批。
+`followup` 是节奏闸门 hold 之后补的那一枪：`paceVerdict` 判 `hold` 时接线先 `abortWake` 让调度器收回这一枪，再按 `pace.retryAt` 调 `scheduleWakeV2(key,'followup',{ delayMs })`。它按普通唤醒预算限速。冷场试探和主动开话题被拦截时不会额外排 followup。
 
-冷场与主动开话题由桥接的冷场计时器排期（`afterMs` 到点才排一枪，重排间隔为 `cooldownMs` 均值的 0.5–1.5 倍随机），是否真的开口由 `paceVerdict` 按 `probability` 掷**一次**骰决定：`spin.idle.{afterMs,probability,cooldownMs,retryAfterMs,maxProbes}` 管「刚聊完的试探」，`spin.proactive.{afterMs,probability,cooldownMs}` 管「长时间没人时主动开话题」。会话处在睡眠租约（`wake.sleepUntil` 或 `wake.infinite`）时这两类都不排；真实来电（@ / 私聊 / 关键词，由触发面决定）照常叫醒。
+冷场试探和主动开话题分别按 `spin.idle` 与 `spin.proactive` 排期。两者都走普通唤醒预算，由 `paceVerdict` 做一次概率判断。只有开话题应用 `spin.dynamic` 的降频系数。无限潜水只取消到期回看，有限潜水默认暂停两者。两项名单必须同时允许，未读点名无法代替主动权限。详见[调度配置](SCHEDULING_SPEC.md#管理面板)。
 
 ## 8 回合契约与 `turn_finish`
 
@@ -213,13 +201,12 @@ ambient 这一档的量由 `budget.wakesPerHour` 一个数决定：回填间隔 
 | --- | --- | --- |
 | 1 | 模型显式调 `turn_finish` | `explicit` |
 | 2 | 收到 `turn/end` 事件 | `turn/end` |
-| 3 | 到上限 | `deadline`（超时） |
+| 3 | 重连确认同一回合已结束 | `snapshot` |
 
-同会话开新回合时，旧回合按 `unknown` + `via:'superseded'` 结掉；进程退出按 `unknown` + `via:'shutdown'`。两条超时：
+同会话开新回合时，旧回合按 `unknown` + `via:'superseded'` 结掉；进程退出按 `unknown` + `via:'shutdown'`。任务持续时间没有上限。以下时间只控制延后唤醒。
 
 | 常量 | 值 | 含义 |
 | --- | --- | --- |
-| `TURN_MAX_MS` | 300 000 | 单回合硬上限（从 `openedAt` 起算，不重置）；过程里不再有第二个静默窗口 |
 | `DEFERRED_MIN_MS` / `DEFERRED_MAX_MS` | 60 000 / 600 000 | `until` 的绝对上下界；接线再按 `wake.sleepMs` 的租约夹一次（§7） |
 
 终态取值：`replied` `silent` `deferred` `failed` `timeout` `unknown`。前三个是「已表态」，后三个是异常收敛。
@@ -243,7 +230,7 @@ ambient 这一档的量由 `budget.wakesPerHour` 一个数决定：回填间隔 
 
 ### 8.3 没有表态时
 
-回合超时收敛为 `timeout`（`via:'deadline'`）或无活动收敛（`via:'lease'`）。这两种情况不会吞掉未读：未读还在缓冲里，下一次唤醒会把它们重新算进 `inbox.pending`。模型既没发消息也没调 `turn_finish` 时，台账里只会多一行 `unknown`/`timeout`，不会被当成「说过了」。
+执行中的任务持续保留在途状态。重连时只确认同一回合的结束信号，未读内容仍按实际水位续投。
 
 ## 9 参数表
 
@@ -252,23 +239,25 @@ ambient 这一档的量由 `budget.wakesPerHour` 一个数决定：回填间隔 
 | 键 | 默认（social-v2） | 作用 | 边界 |
 | --- | --- | --- | --- |
 | `batch.quietMs` | `8000` | ambient 安静窗口（距最后一条） | 被 `batch.maxWaitMs` 压住 |
-| `batch.maxWaitMs` | `8000` | ambient 窗口上限（距批首） | > 0 |
+| `batch.maxWaitMs` | `8000` | ambient 窗口上限（距批首） | 0 关闭合批 |
+| `presence.joinMs` | `2500` | 连续补充自最后一条计时 | 0 关闭，最长见调度规格 |
+| `presence.reviewMs` | `0 / 0` | 段内普通来信集中回看的随机间隔 | 0 / 0 直接处理就绪消息 |
 | `presence.quietMs` | `10000` | 在场申请里「最后一条来信后静多久才叫醒」的缺省 | 0 = 立刻 |
 | `budget.wakesPerHour` | `12` | 每小时最多被叫醒几次，换算成 ambient 桶的回填间隔 | 0 = 不限 |
-| `budget.sendPerMinute` | `8` | 每分钟最多发几批 | 0 = 不限 |
-| `budget.proactivePerHour` | `12` | 自己开口那类发送的小时上限 | 0 = 不限 |
+| `budget.sendPerMinute` | `8` | 同一平台最近 60 秒的发送减速阈值，按条计 | 0 关闭 |
+| `budget.sendDelayCapMs` | `5000` | 自适应减速间隔上限，毫秒 | 0 关闭 |
 | `pacing.cooldownMs` | `0` | 两次开口的最小间隔 | 毫秒 |
 | `pacing.replyDelayMs` | `{1200, 3000}` | 回复前等待 | 毫秒区间 |
 | `pacing.skipProbability` | `0` | 积压越多越容易先不说话 | 概率 |
 | `steer.gapMs` | `800` | 两条插入之间的最小间隔 | 毫秒 |
 | `steer.maxPerTurn` | `3` | 一次回合最多插几条 | 0 = 一律等回合结束 |
 
-`direct` 档的窗口与预算桶是派生值，不单独配置：窗口恒 0 / 0，桶容量 3、回填 20 秒（`src/scheduling/config.mjs` 的 `toEnginePolicy`）。
+直接档首轮窗口由 `batch.directMs` 单独控制。直接档预算桶容量 3、回填 20 秒，用于记录超额。普通回看间隔与实际发言冷却分别配置，详见[调度规格](SCHEDULING_SPEC.md)。
 
 不在这张表里的两项：
 
 - `scheduling.turn.deferred { enabled }` 属于平台调度（回合组），见 `docs/spec/PROFILES_MODEL.md`；延后回话的时长上下界不单独配置，沿用 `wake.sleepMs` 与 §7 的内核常量。
-- 回合的三个超时是内核常量（`src/turn/index.mjs`），没有配置面。
+- 桥接不限制已受理回合的执行时长。
 
 ## 10 台账与三条运维命令
 
@@ -286,7 +275,7 @@ ambient 这一档的量由 `budget.wakesPerHour` 一个数决定：回填间隔 
 
 `deliver` 的派生字段是排障主入口：`latencyMs = now - lastIncomingAt`（首条入站到开口）、`heat`（这一枪按哪一档热度算）、`queuedBecause`（`batch-window` / `retry` / `busy-batch` / `busy-busy` / `busy-held` / `defer` / `ambient-budget`，没排队就是 `null`）、`queueMs`（在队列里待了多久）、`batchSize`（这一次投递合了几条）。
 
-在场窗口兑现时写 `presence_wake`（`key` `reason` `purpose` `windowMs` `quietMs` `waitedMs`）——它是「这次是被在场窗等到的」唯一凭证。
+在场期间的唤醒会记录 `presence_wake`。核对目标回复时还要结合 `presence_armed`、唤醒原因和实际受理结果。
 
 ### 10.2 三条命令
 
@@ -320,7 +309,7 @@ ambient 这一档的量由 `budget.wakesPerHour` 一个数决定：回填间隔 
 - `piggyback` 连续成串 → 回合迟迟不收尾、插不进也开不出，先查回合收敛而不是调度。
 - `directOverflow` 非 0 → 不是限流信号，是异常熔断信号：先查为什么 direct 唤醒这么密。
 - `terminal='silent'` 突增 → 平台行为 `wake` 组或语感提示词的问题，不是调度的问题。
-- `terminal='unknown'` / `via='deadline'` 突增 → 模型不表态，查 `turn_finish` 是否被工具开关挡住。
+- `terminal='unknown'` 突增时核对重连、会话重置和执行体的结束事件。
 
 ## 12 维护约定
 
@@ -330,7 +319,7 @@ ambient 这一档的量由 `budget.wakesPerHour` 一个数决定：回填间隔 
 | 预算规则 | `src/scheduling/pacing.mjs` | `scripts/test-scheduling.mjs`、本文 §6 |
 | 新增唤醒原因 | `src/scheduling/policy.mjs` 的两张集合 + `src/scheduling/heat.mjs` 的 `bucketTierOf` | 本文 §6.1 的表、`docs/spec/MESSAGE_LINK.md` 的原因表 |
 | 新增台账字段 | `src/bridge.js` 的 `noteSchedulingEvent` 调用点 | 本文 §10.1、`scripts/measure-message-link.mjs` |
-| 回合超时 | `src/turn/index.mjs` 三个常量 | `scripts/test-turn-contract.mjs`、`scripts/test-turn-log.mjs`、本文 §8 |
+| 回合生命周期 | `src/turn/index.mjs` | `scripts/test-turn-contract.mjs`、`scripts/test-turn-log.mjs`、本文 §8 |
 
 三条硬约定：
 

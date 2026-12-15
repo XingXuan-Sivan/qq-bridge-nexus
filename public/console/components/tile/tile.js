@@ -1,6 +1,6 @@
 // 插件 / 人格 / 平台列表共用的小卡片（tile）：图标 + 标题 + 状态标签 + 补充行 + 介绍 + 标签行 + 事实行 + 错误 + 操作行。
 // 样式沿用 .tile / .tile-head / .tile-tags / .tile-desc（都在 components/tile/tile.css），
-// 图标位统一走 components/icon 组件（36px 带框图标块，与平台卡一致）。
+// 图标位统一走 components/icon 组件（卡片与详情页头共用带框图标块）。
 
 import { iconHtml as iconComponentHtml } from '../icon/icon.js';
 import { tag } from '../tag/tag.js';
@@ -9,7 +9,8 @@ const TEXT_ESCAPES = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'
 const esc = (value) => String(value ?? '').replace(/[&<>"']/g, (c) => TEXT_ESCAPES[c]);
 const ICON_TONES = new Set(['accent', 'ok', 'warn', 'danger']);
 
-function iconHtml(icon, title) {
+export function tileIconHtml(icon, title) {
+  if (icon === false) return '';
   const tone = ICON_TONES.has(icon?.tone) ? icon.tone : '';
   return iconComponentHtml({
     icon: icon?.src ? { svg: icon.src } : { glyph: icon?.glyph },
@@ -23,7 +24,7 @@ function iconHtml(icon, title) {
 /**
  * @param {{
  *   id?: string, title: string,
- *   icon?: { glyph?: string, src?: string, tone?: 'accent'|'ok'|'warn'|'danger' },
+ *   icon?: false | { glyph?: string, src?: string, tone?: 'accent'|'ok'|'warn'|'danger' },
  *   badges?: string[], meta?: string, description?: string,
  *   tags?: string[], facts?: Array<string | { text: string, title?: string }>, error?: string, actions?: string,
  *   interactive?: boolean, className?: string
@@ -62,7 +63,7 @@ export function tileHtml({
     .map((name) => tag(name, { attrs: { 'data-tile-tag': '' } }))
     .join('');
   const inner = body || `
-    <div class="tile-head">${iconHtml(icon, title)}<div class="tile-head-body"><div class="tile-title-row"><strong title="${esc(title)}">${esc(title)}</strong>${badgeHtml}</div>${meta ? `<div class="tile-meta">${esc(meta)}</div>` : ''}</div></div>
+    <div class="tile-head">${tileIconHtml(icon, title)}<div class="tile-head-body"><div class="tile-title-row"><strong title="${esc(title)}">${esc(title)}</strong>${badgeHtml}</div>${meta ? `<div class="tile-meta">${esc(meta)}</div>` : ''}</div></div>
     ${description ? `<div class="meta tile-desc" data-tile-desc>${esc(description)}</div>` : ''}
     ${tagHtml ? `<div class="row tile-tags" data-tile-tags>${tagHtml}</div>` : ''}
     ${factsHtml ? `<div class="row tile-tags" data-tile-facts>${factsHtml}</div>` : ''}`;

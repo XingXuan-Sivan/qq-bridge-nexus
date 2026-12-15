@@ -1,6 +1,8 @@
 # 记忆（内置插件）
 
-状态：0.5.0 阶段② 已实现。记忆不再是核心子系统——内核里没有记忆概念，能力由内置插件 `builtin-plugins/memory/` 提供，走的是插件内核的公共能力（注入块、动作、控制台路由、状态存储）。
+> **历史文档**　以下内容仅记录退役前的行为。旧插件代码保存在源码仓库的 `retired-plugins/`，不随发布包分发。当前配置见 [Soulkit 记忆](../../builtin-plugins/soulkit-memory/GUIDE.md)。
+
+状态：0.5.0 阶段② 已实现。记忆不再是核心子系统——内核里没有记忆概念，能力由内置插件 `retired-plugins/memory/` 提供，走的是插件内核的公共能力（注入块、动作、控制台路由、状态存储）。
 
 相关：`PLUGIN_KERNEL.md`（清单、权限、注入块、动作）、`PLUGIN_EXTRACTION.md`（阶段② 的范围与决策）、`FOLDER_MAP.md`（目录）。
 
@@ -19,7 +21,7 @@
 
 ## 2. 插件形态
 
-`builtin-plugins/memory/`：`plugin.json`、`index.mjs`、`store.mjs`、`GUIDE.md`、`icon.svg`、`console/{index.html,page.css,page.js}`。
+`retired-plugins/memory/`：`plugin.json`、`index.mjs`、`store.mjs`、`GUIDE.md`、`icon.svg`、`console/{index.html,page.css,page.js}`。
 
 - **权限**：`state:store`（数据）、`prompt:provide`（注入块）、`action:register`（工具）、`console:page`（页面与接口）。
 - **注入块**：`id: memory`、`tag: memory`、`priority: 210`、`profiles: ['context']`、`timing: on-change`、`maxChars: config.inject.maxChars ?? 2400`；`render({ key })` 同步返回当前会话的记忆段，取不到就返回空串（不抛、不 await）。
@@ -53,7 +55,7 @@
 ## 5. 停用与卸载
 
 - 停用：块、动作、页面入口一起消失；数据留在 `state/plugins/memory/store.json`。
-- 卸载：内置插件不可卸载（内核拒绝）。要换实现就替换 `builtin-plugins/memory/` 目录。
+- 卸载：内置插件不可卸载（内核拒绝）。要换实现就替换 `retired-plugins/memory/` 目录。
 - 记忆插件的块与其它块一样受 `config.json.promptBlocks.memory.{enabled,maxChars}` 覆盖。
 
 ## 6. 验收

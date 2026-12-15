@@ -43,16 +43,6 @@ function messageEnvelope({ text = 'x', messageId = 'm-1', sessionKey = 'qq:group
 
 const DEMO_INDEX = `
 export function activate(ctx) {
-  ctx.persona.register({
-    id: 'demo-persona',
-    contract: 'persona-provider/1',
-    capabilities: { perSession: true, conditional: false, listable: false },
-    async get(key) {
-      return key === 'qq:group:123'
-        ? { status: 'card', card: { name: '星苒', text: '这是人格卡正文' } }
-        : { status: 'none', reason: 'unbound' };
-    },
-  });
   return {
     hooks: {
       onEvent: (event) => { ctx.state.write('inbound', { key: event.sessionKey, text: event.data.text }); },
@@ -90,7 +80,7 @@ function manifest(overrides = {}) {
     version: '1.0.0',
     apiVersion: 4,
     files: { main: 'index.mjs' },
-    permissions: ['state:store', 'persona:provide', 'events:observe'],
+    permissions: ['state:store', 'events:observe'],
     hooks: ['onEvent', 'onShutdown'],
     description: '测试插件',
     ...overrides,
@@ -294,17 +284,6 @@ test('内核：加载/禁用/坏清单的状态与人格 provider', async () => 
   assert.equal(byId.bad.status, 'invalid');
   assert.match(byId.bad.error, /id/);
 
-  // 注册表不再同步 resolve：先 warm 拿卡，再同步读缓存（bridge 的注入点只做后者）。
-  assert.equal(kernel.personaResolve('qq:group:123'), null);
-  const card = await kernel.personaWarm('qq:group:123');
-  assert.equal(card.name, '星苒');
-  assert.match(card.fingerprint, /^[0-9a-f]{16}$/);
-  assert.equal(kernel.personaResolve('qq:group:123').text, '这是人格卡正文');
-  assert.equal(await kernel.personaWarm('qq:group:999'), null);
-  assert.equal(kernel.personaResolve('qq:group:999'), null);
-  assert.equal(kernel.status().persona.plugin, 'demo');
-  assert.equal(kernel.status().persona.cards, 1);
-
   await kernel.emitEvent(messageEnvelope({ text: '你好', sessionKey: 'qq:group:123' }));
   const inbound = JSON.parse(fs.readFileSync(path.join(stateDir, 'plugins', 'demo', 'inbound.json'), 'utf8'));
   assert.deepEqual(inbound, { key: 'qq:group:123', text: '你好' });
@@ -383,7 +362,7 @@ test('管理动作：disable / enable / reload / detail，重载失败保留旧�
 
   const detail = kernel.detail('demo');
   assert.equal(detail.manifest.id, 'demo');
-  assert.deepEqual([...detail.permissions].sort(), ['events:observe', 'persona:provide', 'state:store']);
+  assert.deepEqual([...detail.permissions].sort(), ['events:observe', 'state:store']);
   assert.ok(Array.isArray(detail.audit));
   assert.equal(kernel.detail('missing'), null);
 
@@ -393,7 +372,6 @@ test('管理动作：disable / enable / reload / detail，重载失败保留旧�
   assert.equal(configStore(root).plugins().plugins.demo.enabled, false, '停用会写回 config.json（重启后仍停用）');
   await kernel.emitEvent(messageEnvelope({ text: 'disabled' }));
   assert.equal(fs.existsSync(stateFile('inbound')), false);
-  assert.equal(kernel.personaResolve('qq:group:123'), null);
 
   // 启用：从磁盘重新加载，同样写回 config.json
   assert.equal((await kernel.enable('demo')).ok, true);
@@ -846,7 +824,6 @@ test('设置接口：白名单字段校验、写回 config.json 的 plugins 段�
       limits: { hookTimeoutMs: 1500 },
     });
     assert.equal(ok.ok, true);
-    // 插件启停不从这里走：只有 persona.providers 会要求重载。
     assert.equal(ok.restartRequired, false);
     const file = configStore(root).plugins();
     assert.equal(file.watch, true);

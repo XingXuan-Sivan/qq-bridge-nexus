@@ -1,9 +1,18 @@
 [
   {
     "method": "POST",
-    "path": "/api/commands/remind",
+    "path": "/api/commands",
     "body": {
-      "enabled": true
+      "changes": [
+        {
+          "id": "remind",
+          "enabled": true
+        },
+        {
+          "id": "note.add",
+          "permission": "admin"
+        }
+      ]
     }
   },
   {
@@ -174,10 +183,12 @@
         "trigger.events.keyword": true,
         "trigger.events.poke": true,
         "trigger.events.anyMessage": false,
-        "trigger.events.backlog": true,
+        "trigger.ignoreOtherTargets": true,
+        "trigger.backlogCount": 3,
+        "trigger.events.backlog": false,
         "trigger.events.silenceEnded": true,
         "trigger.events.member": true,
-        "trigger.events.probability": 0,
+        "trigger.events.probability": 0.05,
         "trigger.events.speakerIds": [],
         "trigger.events.keywords": [
           "机器人",
@@ -212,10 +223,12 @@
         "trigger.events.keyword": true,
         "trigger.events.poke": true,
         "trigger.events.anyMessage": false,
-        "trigger.events.backlog": true,
+        "trigger.ignoreOtherTargets": true,
+        "trigger.backlogCount": 3,
+        "trigger.events.backlog": false,
         "trigger.events.silenceEnded": true,
         "trigger.events.member": true,
-        "trigger.events.probability": 0,
+        "trigger.events.probability": 0.05,
         "trigger.events.speakerIds": [],
         "trigger.events.keywords": [
           "机器人",
@@ -244,25 +257,41 @@
     "body": {
       "preset": "social-v2",
       "values": {
+        "wake.pauseSpin": true,
         "wake.infinite": true,
         "wake.noActionLimit": 3,
+        "batch.directMs": 8000,
         "batch.quietMs": 2500,
         "batch.maxWaitMs": 8000,
+        "presence.followMs": 60000,
+        "presence.joinMs": 2500,
         "presence.observeMs": 300000,
         "presence.quietMs": 10000,
         "presence.requestMs": 300000,
         "budget.wakesPerHour": 12,
+        "budget.sendDelayCapMs": 5000,
         "budget.sendPerMinute": 8,
-        "budget.proactivePerHour": 12,
-        "spin.idle.afterMs": 0,
-        "spin.idle.probability": 0,
-        "spin.idle.cooldownMs": 0,
-        "spin.idle.retryAfterMs": 0,
+        "spin.idle.enabled": true,
+        "spin.idle.afterMs": 360000,
+        "spin.idle.probability": 0.25,
+        "spin.idle.cooldownMs": 1800000,
+        "spin.idle.retryAfterMs": 120000,
         "spin.idle.maxProbes": 0,
+        "spin.proactive.enabled": true,
         "spin.proactive.afterMs": 900000,
         "spin.proactive.probability": 0.3,
-        "spin.proactive.cooldownMs": 3600000,
+        "spin.proactive.unansweredMs": 7200000,
+        "spin.dynamic.enabled": true,
+        "spin.dynamic.recentMs": 1800000,
+        "spin.dynamic.recentFactor": 0.5,
+        "spin.dynamic.nightStart": 23,
+        "spin.dynamic.nightEnd": 8,
+        "spin.dynamic.nightFactor": 0.3,
+        "spin.dynamic.hourlyCount": 5,
+        "spin.dynamic.frequentFactor": 0.3,
         "pacing.skipProbability": 0,
+        "pacing.ambientIntervalMs": 60000,
+        "pacing.hotCooldownMs": 15000,
         "pacing.cooldownMs": 0,
         "steer.gapMs": 800,
         "steer.maxPerTurn": 3,
@@ -271,15 +300,22 @@
         "delivery.mergeHalves": false,
         "delivery.maxMessagesPerReply": 8,
         "delivery.longGapProbability": 0.2,
-        "turn.maxMs": 600000,
         "turn.deferred.enabled": true,
         "wake.sleepMs": {
           "min": 300000,
           "max": 7200000
         },
+        "presence.reviewMs": {
+          "min": 0,
+          "max": 0
+        },
         "presence.runMs": {
           "min": 1800000,
           "max": 1800000
+        },
+        "spin.proactive.intervalMs": {
+          "min": 2100000,
+          "max": 5400000
         },
         "pacing.replyDelayMs": {
           "min": 1200,
@@ -298,25 +334,41 @@
     "body": {
       "preset": "social-v2",
       "values": {
+        "wake.pauseSpin": true,
         "wake.infinite": true,
         "wake.noActionLimit": 3,
+        "batch.directMs": 8000,
         "batch.quietMs": 2500,
         "batch.maxWaitMs": 8000,
+        "presence.followMs": 60000,
+        "presence.joinMs": 2500,
         "presence.observeMs": 300000,
         "presence.quietMs": 10000,
         "presence.requestMs": 300000,
         "budget.wakesPerHour": 12,
+        "budget.sendDelayCapMs": 5000,
         "budget.sendPerMinute": 8,
-        "budget.proactivePerHour": 12,
-        "spin.idle.afterMs": 0,
-        "spin.idle.probability": 0,
-        "spin.idle.cooldownMs": 0,
-        "spin.idle.retryAfterMs": 0,
+        "spin.idle.enabled": true,
+        "spin.idle.afterMs": 360000,
+        "spin.idle.probability": 0.25,
+        "spin.idle.cooldownMs": 1800000,
+        "spin.idle.retryAfterMs": 120000,
         "spin.idle.maxProbes": 0,
+        "spin.proactive.enabled": true,
         "spin.proactive.afterMs": 900000,
         "spin.proactive.probability": 0.3,
-        "spin.proactive.cooldownMs": 3600000,
+        "spin.proactive.unansweredMs": 7200000,
+        "spin.dynamic.enabled": true,
+        "spin.dynamic.recentMs": 1800000,
+        "spin.dynamic.recentFactor": 0.5,
+        "spin.dynamic.nightStart": 23,
+        "spin.dynamic.nightEnd": 8,
+        "spin.dynamic.nightFactor": 0.3,
+        "spin.dynamic.hourlyCount": 5,
+        "spin.dynamic.frequentFactor": 0.3,
         "pacing.skipProbability": 0,
+        "pacing.ambientIntervalMs": 60000,
+        "pacing.hotCooldownMs": 15000,
         "pacing.cooldownMs": 0,
         "steer.gapMs": 800,
         "steer.maxPerTurn": 3,
@@ -325,15 +377,22 @@
         "delivery.mergeHalves": false,
         "delivery.maxMessagesPerReply": 8,
         "delivery.longGapProbability": 0.2,
-        "turn.maxMs": 600000,
         "turn.deferred.enabled": true,
         "wake.sleepMs": {
           "min": 300000,
           "max": 7200000
         },
+        "presence.reviewMs": {
+          "min": 0,
+          "max": 0
+        },
         "presence.runMs": {
           "min": 1800000,
           "max": 1800000
+        },
+        "spin.proactive.intervalMs": {
+          "min": 2100000,
+          "max": 5400000
         },
         "pacing.replyDelayMs": {
           "min": 1200,
@@ -409,6 +468,14 @@
   },
   {
     "method": "POST",
+    "path": "/plugin-api/book/role-sync",
+    "body": {
+      "ref": "ref-温柔助手",
+      "revision": "r1"
+    }
+  },
+  {
+    "method": "POST",
     "path": "/api/roles/create",
     "body": {
       "name": "契约测试角色",
@@ -417,9 +484,9 @@
   },
   {
     "method": "POST",
-    "path": "/api/personas/default",
+    "path": "/api/config/role-default",
     "body": {
-      "uid": "local:契约测试角色"
+      "value": "契约测试角色"
     }
   },
   {

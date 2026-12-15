@@ -30,7 +30,7 @@ test('最小档案：不写调度也能跑，默认落到仿真一代（文本�
   assert.deepEqual(capabilities, []);
   assert.equal(config.delivery.mode, 'forward');
   assert.equal(config.delivery.mergeHalves, false);
-  assert.equal(config.trigger.events.anyMessage, true);
+  assert.equal(config.trigger.events.anyMessage, false);
 });
 
 test('声明了发送能力：默认落到仿真二代（模型调工具开口）', () => {

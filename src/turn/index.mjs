@@ -5,19 +5,12 @@
  *   replied  —— 说了话（由发送自动补齐，不必显式声明）
  *   silent   —— 看过了，决定不说
  *   deferred —— 现在不说，但要在某个时刻被重新叫起来
- * 说不清去向的回合由这里兜底收敛：只有总时长上限一条线，超过就按超时结账，
- * 并如实记成 timeout/unknown，不假装它正常结束。过程里「工具跑了多久、想了几分钟」
- * 都不做二次判断——中途截断会让模型正在做的事变得不可预期。
- *
- * 时间与定时器都由调用方注入，模块本身不碰全局时钟，测试才能一步一步推。
+ * 只依据回合事件或会话生命周期收尾，耗时和沉默都不代表任务结束。
  */
 
 export const TURN_TERMINALS = Object.freeze(['replied', 'silent', 'deferred', 'failed', 'timeout', 'unknown']);
 
 export const TURN_SETTLED_TERMINALS = Object.freeze(['replied', 'silent', 'deferred']);
-
-/** 单个回合的硬上限：超过就结账，避免一个回合挂死整条链路。过程本身不再设第二个窗口。 */
-export const TURN_MAX_MS = 300_000;
 
 /** 延后唤醒的窗口：秒级空转没有意义，太远的承诺也不该被当真。 */
 export const DEFERRED_MIN_MS = 60_000;
@@ -52,27 +45,15 @@ function terminalOf(value) {
   return TURN_TERMINALS.includes(value) ? value : 'unknown';
 }
 
-/** 配置项既可以是数字，也可以是「现取」的函数；取不到有效值就用兜底。 */
-function resolveMs(value, fallback) {
-  const raw = typeof value === 'function' ? Number(value()) : Number(value);
-  return Number.isFinite(raw) && raw > 0 ? raw : fallback;
-}
-
 /**
  * @param {object} options
  * @param {() => number} [options.now]
- * @param {Function} [options.setTimeout]
- * @param {Function} [options.clearTimeout]
- * @param {number | (() => number)} [options.maxMs] 单回合硬上限；给函数则每次开账现取（平台调度段可热改）
  * @param {number} [options.deferredMaxMs]
  * @param {(turn: object) => void} [options.onSettle] 回合结账回调（把去向告诉调用方）
  * @param {(error: unknown) => void} [options.onError]
  */
 export function createTurns({
   now = () => Date.now(),
-  setTimeout: setTimer = (fn, ms) => setTimeout(fn, ms),
-  clearTimeout: clearTimer = (handle) => clearTimeout(handle),
-  maxMs = TURN_MAX_MS,
   deferredMaxMs = DEFERRED_MAX_MS,
   onSettle = null,
   onError = null,
@@ -90,21 +71,14 @@ export function createTurns({
     }
   }
 
-  function disarm(turn) {
-    if (turn.deadlineTimer) {
-      clearTimer(turn.deadlineTimer);
-      turn.deadlineTimer = null;
-    }
-  }
-
   function settle(key, { terminal, via, readThroughSeq = null, deferred = null } = {}) {
     const turn = active.get(key);
     if (!turn) return null;
-    disarm(turn);
     active.delete(key);
     const record = {
       key,
       sessionId: turn.sessionId,
+      grantId: turn.grantId,
       reason: turn.reason,
       tier: turn.tier,
       terminal: terminalOf(terminal),
@@ -125,25 +99,14 @@ export function createTurns({
     return record;
   }
 
-  function arm(turn) {
-    const remaining = Math.max(1000, turn.deadlineAt - now());
-    turn.deadlineTimer = setTimer(() => {
-      settle(turn.key, { terminal: 'timeout', via: 'deadline' });
-    }, remaining);
-    turn.deadlineTimer?.unref?.();
-  }
-
   /**
    * 开账。同一会话若还有未结账的回合，先把它按「去向不明」结掉：宁可承认上一个回合没交代清楚，
    * 也不能让两个回合同时改同一份状态。
    */
-  function open(key, { sessionId = null, reason = '', tier = '' } = {}) {
+  function open(key, { sessionId = null, reason = '', tier = '', agentTurn = null, grantId = null } = {}) {
     if (!key) return null;
     if (active.has(key)) settle(key, { terminal: 'unknown', via: 'superseded' });
     const openedAt = now();
-    // 上限允许是函数：平台调度段的 `turn.maxMs` 可以在运行时改，下一次开账就要按新值算，
-    // 不能等到重启进程才生效。
-    const cap = typeof maxMs === 'function' ? Number(maxMs()) : Number(maxMs);
     const turn = {
       key,
       sessionId,
@@ -151,18 +114,21 @@ export function createTurns({
       tier,
       openedAt,
       lastActivityAt: openedAt,
-      deadlineAt: openedAt + Math.max(1000, Number.isFinite(cap) && cap > 0 ? cap : TURN_MAX_MS),
-      deadlineTimer: null,
+      agentTurn,
+      grantId,
     };
     active.set(key, turn);
-    arm(turn);
     return turn;
   }
 
-  /**
-   * 记一笔「这个回合刚刚有动静」。只更新台账里的最后活动时间；
-   * 收尾只看总时长，不再因为「安静了一会儿」就结算。
-   */
+  // 受理和执行体开始事件分属两条链路。已绑定的回合不能被迟到的旧编号替换。
+  function bind(key, sessionId, agentTurn) {
+    const turn = active.get(key);
+    if (!turn || turn.sessionId !== sessionId || agentTurn == null) return false;
+    turn.agentTurn ??= agentTurn;
+    return turn.agentTurn === agentTurn;
+  }
+
   function touch(key) {
     const turn = active.get(key);
     if (!turn) return false;
@@ -201,20 +167,7 @@ export function createTurns({
   function get(key) {
     const turn = active.get(key);
     if (!turn) return null;
-    return { ...turn, deadlineTimer: undefined };
-  }
-
-  function sweep() {
-    const at = now();
-    const cap = resolveMs(maxMs, TURN_MAX_MS);
-    const expired = [];
-    for (const [key, turn] of active) {
-      if (at - turn.openedAt >= cap) {
-        const record = settle(key, { terminal: 'timeout', via: 'deadline' });
-        if (record) expired.push(record);
-      }
-    }
-    return expired;
+    return { ...turn };
   }
 
   function dispose() {
@@ -223,5 +176,11 @@ export function createTurns({
     }
   }
 
-  return { open, touch, finish, settleByEvent, settle, get, sweep, dispose, activeCount: () => active.size };
+  // 即使同一毫秒内收尾再打开，也能判定异步操作是否仍属于原回合。
+  function currentCheck(key) {
+    const turn = active.get(key);
+    return () => Boolean(turn && active.get(key) === turn);
+  }
+
+  return { currentCheck, open, bind, touch, finish, settleByEvent, settle, get, dispose, activeCount: () => active.size };
 }

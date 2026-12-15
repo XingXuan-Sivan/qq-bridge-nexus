@@ -4,22 +4,18 @@ import { esc, showConsoleToast } from '../../js/ui.js';
 import { onPageRefresh } from '../../js/router.js';
 import { cardHtml } from '../../components/card/card.js';
 import { tzOptionsHtml, tzSet } from '../../js/timezone.js';
-import { bindSwitches, fieldRowHtml, getSwitch, renderFields, setSwitch } from '../../components/form/form.js';
+import { bindSwitches, fieldRowHtml, getSwitch, setSwitch } from '../../components/form/form.js';
 import { initDateFields } from '../../components/date/date.js';
 import { initTimeFields, timeFieldHtml } from '../../components/time/time.js';
 import { closeModal, modalHtml, openModal, wireModal } from '../../components/modal/modal.js';
 import { checkCellHtml, dataTableHtml, initDataTables, selectCellHtml } from '../../components/table/table.js';
-import { SCHED_FIELDS } from './fields.js';
+import { settingsDialog } from '../../components/modal/settings.js';
+import { SCHED_LIMIT_FIELDS, SCHED_SECTIONS } from './fields.js';
 import { alertBox, confirmBox } from '../../components/message-box/message-box.js';
 import { builtinIconHtml } from '../../components/icon/icon.js';
 
 // ── 定时任务 ────────────────────────────────────────────────────────────────
 // 规则的计算、限额、到点执行都在桥接（src/scheduler/）；这里只负责编辑和展示。
-const SCHED_LIMIT_FIELDS = [
-  ['maxTasks', '同时任务上限', '个'], ['perTaskPerDay', '单任务每天最多', '次'], ['totalPerDay', '全部每天最多', '条'],
-  ['perGroupPerDay', '每个群每天最多', '条'], ['maxTargets', '单任务最多对象', '个'], ['minIntervalMin', '两次最小间隔', '分钟'],
-  ['missedGraceMin', '错过多久内补发', '分钟'], ['jitterMin', '固定时间随机偏移', '± 分钟'], ['maxTextChars', '文字最长', '字'], ['maxInstructionChars', 'AI 说明最长', '字'],
-];
 const SCHED_WEEK = ['', '一', '二', '三', '四', '五', '六', '日'];
 const SCHED_STATUS = { sent: ['已发送', 'tag tag--success'], partial: ['部分发送', 'tag tag--primary'], skipped: ['已跳过', 'tag tag--primary'], failed: ['失败', 'tag tag--danger'], missed: ['错过', 'tag'], finished: ['已结束', 'tag'], invalid: ['规则无效', 'tag tag--danger'] };
 
@@ -40,64 +36,76 @@ function schedMsg(id, text, ok) {
   el.className = ok == null ? base : `${base} ${ok ? 'ok' : 'err'}`;
 }
 
-// 卡片外壳统一由 card 组件生成（page.html 只留 #schedulerCards 宿主）。
-// 标题原样保留为 <h3>（cardHtml 只产出 h2），所以放在 body 顶部，字号仍由 .card h3 决定。
 function renderCards() {
-  const host = schedEl('schedulerCards');
-  if (!host) return;
-  host.innerHTML = [
+  schedEl('schedulerCards').innerHTML = [
     cardHtml({
-      body: `<h3>定时任务</h3>
-  <div class="meta">总开关和安全限制只能在这里或管理员命令里改，AI 改不了。时间一律按任务的时区计算，和这台电脑的时区无关。</div>
-
-  <div class="form-inline-bar u-mt-10">
-    <div class="form-inline-fields" data-sched-fields="header" data-sched-layout="inline"></div>
-    <div class="form-inline-tail">
-      <span class="tag tag--info" id="schedStatePill">—</span>
-      <div data-sched-fields="headerActions"></div>
-    </div>
-  </div>`,
+      title: '任务列表',
+      description: '任务按各自的时区执行。也可以在管理员私聊中用 <code>/remind</code> 管理。',
+      body: '<div id="schedList" class="data-slot"></div>',
     }),
-    cardHtml({
-      body: `<h3>谁可以登记</h3>
-  <div class="meta">AI 只能在下面允许的范围里登记任务；登记后先暂停，需要你确认。</div>
-  <div data-sched-fields="policy" data-sched-columns="1"></div>`,
-    }),
-    cardHtml({
-      body: `<h3>安全限制</h3>
-  <div class="meta">每个账号最多能挂多少任务、多久跑一次，防止失控；免打扰只拦定时任务发往群的消息。</div>
-  <div data-sched-fields="limits"></div>
-  <div data-sched-fields="limitsActions"></div>`,
-    }),
-    cardHtml({
-      body: `<h3>任务列表</h3>
-  <div data-sched-fields="taskList"></div>`,
-    }),
-    cardHtml({
-      body: `<h3>执行记录</h3>
-  <div class="meta">最近 100 条；管理员私聊里也可以用 <code>/remind</code> 管理。在二代仿真里也可以直接跟 AI 说「每天六点给我发个早安」，AI 登记后桥接会另发一条确认给你。</div>
-  <div data-sched-fields="history"></div>`,
-    }),
+    cardHtml({ title: '执行记录', body: '<div id="schedHistory" class="data-slot"></div>' }),
   ].join('');
 }
 
-/** 把 fields.js 的规格渲染进每个 `<div data-sched-fields="…">`。init() 里第一件事。 */
-function renderSchedFieldGroups() {
-  document.querySelectorAll('[data-sched-fields]').forEach((host) => {
-    const spec = SCHED_FIELDS[host.dataset.schedFields];
-    if (!spec) return;
-    renderFields(host, spec.fields, { columns: Number(host.dataset.schedColumns) || 2, layout: host.dataset.schedLayout || 'grid' });
-  });
+function fillLimits(limits) {
+  for (const [key] of SCHED_LIMIT_FIELDS) {
+    const field = schedEl('schedLim_' + key);
+    field.value = limits[key];
+    const range = schedState.limitRanges?.[key];
+    if (range) [field.min, field.max] = range;
+  }
+  setSwitch(schedEl('schedQuietEnabled'), limits.quietEnabled);
+  schedEl('schedQuietStart').value = limits.quietStart;
+  schedEl('schedQuietEnd').value = limits.quietEnd;
 }
 
-async function refreshScheduler() {
+function fillSettings(node) {
+  const settings = schedState.settings;
+  setSwitch(schedEl('schedEnabled'), settings.enabled);
+  setSwitch(schedEl('schedAllowAiPrivate'), settings.allowAiPrivate);
+  setSwitch(schedEl('schedAllowAiGroup'), settings.allowAiGroup);
+  fillLimits(settings.limits);
+  initTimeFields(node);
+}
+
+async function saveSettings() {
+  const limits = Object.fromEntries(SCHED_LIMIT_FIELDS.map(([key]) => [key, schedEl('schedLim_' + key).valueAsNumber]));
+  limits.quietEnabled = getSwitch(schedEl('schedQuietEnabled'));
+  limits.quietStart = schedEl('schedQuietStart').value.trim();
+  limits.quietEnd = schedEl('schedQuietEnd').value.trim();
+  if (![limits.quietStart, limits.quietEnd].every(t => /^(?:[01]\d|2[0-3]):[0-5]\d$/.test(t))) {
+    throw new Error('请填写有效的免打扰时间，如 22:00');
+  }
+  const data = await api('/api/scheduler/settings', 'POST', {
+    enabled: getSwitch(schedEl('schedEnabled')),
+    allowAiPrivate: getSwitch(schedEl('schedAllowAiPrivate')),
+    allowAiGroup: getSwitch(schedEl('schedAllowAiGroup')),
+    limits,
+  });
+  if (!data?.ok) throw new Error(data?.error || '保存失败');
+  schedState.settings = data.settings;
+  await refreshScheduler();
+}
+
+let readId = 0;
+async function refreshScheduler(historyOnly = false) {
+  const mine = ++readId;
   try {
     const r = await api('/api/scheduler');
-    if (!r.ok) { schedEl('schedList').innerHTML = `<div class="meta">读取失败：${esc(r.error || '')}</div>`; return; }
-    schedState = r;
-    renderScheduler();
+    if (mine !== readId) return;
+    if (!r?.ok) throw new Error(r?.error || '读取失败');
+    if (historyOnly && schedState) {
+      schedState.history = r.history;
+      schedState.historyTotal = r.historyTotal;
+    } else {
+      schedState = r;
+      renderScheduler();
+    }
+    renderHistory(r);
   } catch (error) {
-    schedEl('schedList').innerHTML = `<div class="meta">读取失败：${esc(error?.message ?? error)}</div>`;
+    if (mine !== readId) return;
+    if (schedState) showConsoleToast(error.message, 'danger');
+    else schedEl('schedList').innerHTML = `<div class="meta err">读取失败：${esc(error.message)}</div>`;
   }
 }
 
@@ -105,16 +113,7 @@ function renderScheduler() {
   const r = schedState;
   if (!r) return;
   const st = r.settings;
-  setSwitch(schedEl('schedEnabled'), st.enabled);
-  setSwitch(schedEl('schedAllowAiPrivate'), st.allowAiPrivate);
-  setSwitch(schedEl('schedAllowAiGroup'), st.allowAiGroup);
-  const pill = schedEl('schedStatePill');
-  pill.textContent = st.enabled ? (r.writable === false ? '只读（数据文件读取失败）' : '运行中') : '已关闭';
-  pill.className = st.enabled && r.writable !== false ? 'tag tag--success' : 'tag tag--danger';
-  schedEl('schedLimits').innerHTML = SCHED_LIMIT_FIELDS.map(([k, label, unit]) => `<div><label for="schedLim_${k}">${esc(label)}（${esc(unit)}）</label><input type="number" id="schedLim_${k}" min="0" value="${esc(st.limits[k])}" title="默认 ${esc(r.defaults?.limits?.[k] ?? '')}"></div>`).join('');
-  setSwitch(schedEl('schedQuietEnabled'), st.limits.quietEnabled);
-  schedEl('schedQuietStart').value = st.limits.quietStart;
-  schedEl('schedQuietEnd').value = st.limits.quietEnd;
+  const state = r.writable === false ? '只读' : st.enabled ? '运行中' : '已关闭';
   renderSchedPluginKinds();
   const targetLabel = (k) => (r.targets.find((t) => t.key === k)?.label) || k;
   const taskRows = r.tasks.map((t) => {
@@ -136,31 +135,12 @@ function renderScheduler() {
     rows: taskRows,
     search: { placeholder: '搜索任务名或内容…' },
     refresh: true,
-    meta: `${r.tasks.length} / ${st.limits.maxTasks}`,
-    actions: '<button class="btn primary small" type="button" id="schedNew">＋ 新建任务</button>',
-    empty: '还没有定时任务。点「＋ 新建任务」，或者在管理员私聊里发 /remind 看用法。',
+    meta: `${state} · ${r.tasks.length} / ${st.limits.maxTasks} 个任务`,
+    actions: '<button class="btn" type="button" id="schedConfigure">任务配置</button>'
+      + '<button class="btn primary" type="button" id="schedNew">新建任务</button>',
+    empty: '还没有定时任务。点击「新建任务」开始。',
   });
   initDataTables(schedEl('schedList'), { onRefresh: () => refreshScheduler() });
-  const historyRows = r.history.map((h) => {
-    const [label, cls] = SCHED_STATUS[h.status] || [h.status, 'tag'];
-    const when = new Date(h.at).toLocaleString('zh-CN', { hour12: false, timeZone: st.timezone });
-    return [
-      esc(when),
-      `<span class="${cls}">${esc(label)}</span>`,
-      `#${esc(h.taskId)} ${esc(h.name || '')}${h.manual ? '（试发）' : ''}`,
-      h.target ? esc(targetLabel(h.target)) : '<span class="meta">—</span>',
-      h.reason ? `<span class="meta">${esc(h.reason)}</span>` : '<span class="meta">—</span>',
-    ];
-  });
-  schedEl('schedHistory').innerHTML = historyRows.length
-    ? dataTableHtml({
-      columns: [{ label: '时间', width: 190 }, { label: '状态', width: 110 }, { label: '任务', width: 240 }, { label: '目标', width: 160 }, { label: '说明' }],
-      rows: historyRows,
-      pageSize: 10,
-      empty: '暂无执行记录。',
-    })
-    : '<div class="meta">暂无执行记录。</div>';
-  if (historyRows.length) initDataTables(schedEl('schedHistory'));
   schedEl('schedList').querySelectorAll('[data-sched-toggle]').forEach((cb) => cb.addEventListener('change', async () => {
     const res = await api(`/api/scheduler/tasks/${cb.dataset.schedToggle}/${cb.checked ? 'enable' : 'disable'}`, 'POST', {});
     if (!res.ok) await alertBox({ message: res.error || '操作失败', type: 'danger' });
@@ -184,6 +164,53 @@ function renderScheduler() {
     if (!res.ok) await alertBox({ message: res.error || '删除失败', type: 'danger' });
     refreshScheduler();
   }));
+}
+
+function renderHistory(r) {
+  const st = r.settings;
+  const targetLabel = key => r.targets.find(t => t.key === key)?.label || key;
+  const historyRows = r.history.map((h) => {
+    const [label, cls] = SCHED_STATUS[h.status] || [h.status, 'tag'];
+    const when = new Date(h.at).toLocaleString('zh-CN', { hour12: false, timeZone: st.timezone });
+    return [
+      esc(when),
+      `<span class="${cls}">${esc(label)}</span>`,
+      `#${esc(h.taskId)} ${esc(h.name || '')}${h.manual ? '（试发）' : ''}`,
+      h.target ? esc(targetLabel(h.target)) : '<span class="meta">—</span>',
+      h.reason ? `<span class="meta">${esc(h.reason)}</span>` : '<span class="meta">—</span>',
+    ];
+  });
+  const count = r.historyTotal;
+  const host = schedEl('schedHistory');
+  host.innerHTML = dataTableHtml({
+    columns: [{ label: '时间', width: 190 }, { label: '状态', width: 110 }, { label: '任务', width: 240 }, { label: '目标', width: 160 }, { label: '说明' }],
+    rows: historyRows,
+    refresh: true,
+    meta: count > historyRows.length ? `显示最近 ${historyRows.length} 条，共 ${count} 条` : `共 ${count} 条`,
+    actions: `<button class="btn danger" type="button" id="schedClearHistory"${!count || !r.writable ? ' disabled' : ''}>清除记录</button>`,
+    pageSize: 10,
+    empty: '暂无执行记录。',
+  });
+  initDataTables(host, { onRefresh: () => refreshScheduler(true) });
+  schedEl('schedClearHistory').addEventListener('click', async ({ currentTarget: button }) => {
+    if (!await confirmBox({
+      title: '清除执行记录', danger: true, confirmText: '清除记录',
+      message: `清除全部执行记录（当前共 ${count} 条）？清除后无法恢复。任务、上次执行状态和今日计数会保留。`,
+    })) return;
+    button.disabled = true;
+    try {
+      const result = await api('/api/scheduler/history', 'DELETE');
+      if (!result?.ok) throw new Error(result?.error || '清除失败');
+      readId++;
+      schedState.history = [];
+      schedState.historyTotal = 0;
+      renderHistory(schedState);
+      showConsoleToast(`已清除 ${result.cleared} 条执行记录`);
+    } catch (error) {
+      button.disabled = false;
+      showConsoleToast(error.message, 'danger');
+    }
+  });
 }
 
 function schedFieldsHtml(type, s = {}) {
@@ -450,9 +477,14 @@ function schedPreview() {
 export function init() {
   // 先拼卡片外壳，再按规格把控件渲染出来，后面所有 schedEl(id) 才取得到节点。
   renderCards();
-  renderSchedFieldGroups();
-  // 开关是 <button role="switch">，点击委托必须显式绑；不绑就点不动（form.js 只在 createForm 里绑）。
-  bindSwitches(document.getElementById('section-scheduler'));
+  const configure = settingsDialog({
+    id: 'schedSettings', title: '任务配置', sections: SCHED_SECTIONS,
+    fill: fillSettings, save: saveSettings, reset: () => fillLimits(schedState.defaults.limits),
+  });
+  schedEl('schedList').addEventListener('click', event => {
+    if (event.target.closest('#schedConfigure')) configure();
+    if (event.target.closest('#schedNew')) openSchedEditor(null);
+  });
   bindSwitches(schedEditorOverlay());
   // Esc / 点遮罩关闭时清掉编辑态，避免下次「新建」带着上一个任务的 id 走 PATCH。
   wireModal(schedEditorOverlay(), { onClose: () => { schedEditingId = null; } });
@@ -471,10 +503,6 @@ schedEl('schedEditor').addEventListener('change', (e) => {
   if (e.target.id === 'schedPluginKind') schedSyncKindUi();
   if (e.target.id !== 'schedContent' && e.target.id !== 'schedName') schedPreview();
 });
-// 「＋ 新建任务」在表格工具栏里，随每次渲染重建，所以用委托。
-schedEl('schedList').addEventListener('click', (event) => {
-  if (event.target instanceof Element && event.target.closest('#schedNew')) openSchedEditor(null);
-});
 schedEl('schedCancel').addEventListener('click', () => { closeModal(schedEditorOverlay()); schedEditingId = null; });
 schedEl('schedSave').addEventListener('click', async () => {
   const payload = schedPayload();
@@ -488,32 +516,6 @@ schedEl('schedSave').addEventListener('click', async () => {
   schedEditingId = null;
   showConsoleToast(`定时任务 #${r.task.id} 已保存${r.task.nextRunText ? '，下次 ' + r.task.nextRunText : ''}`);  refreshScheduler();
 });
-schedEl('schedSettingsSave').addEventListener('click', async () => {
-  const r = await api('/api/scheduler/settings', 'POST', {
-    enabled: getSwitch(schedEl('schedEnabled')),
-    allowAiPrivate: getSwitch(schedEl('schedAllowAiPrivate')),
-    allowAiGroup: getSwitch(schedEl('schedAllowAiGroup')),
-  });
-  schedMsg('schedSettingsMsg', r.ok ? '✅ 已保存' : '❌ ' + (r.error || '保存失败'), r.ok);
-  if (r.ok) refreshScheduler();
-});
-schedEl('schedLimitsSave').addEventListener('click', async () => {
-  const limits = {};
-  for (const [k] of SCHED_LIMIT_FIELDS) { const v = schedEl('schedLim_' + k).value; if (v !== '') limits[k] = Number(v); }
-  limits.quietEnabled = getSwitch(schedEl('schedQuietEnabled'));
-  limits.quietStart = schedEl('schedQuietStart').value.trim() || '00:00';
-  limits.quietEnd = schedEl('schedQuietEnd').value.trim() || '07:00';
-  const r = await api('/api/scheduler/settings', 'POST', { limits });
-  schedMsg('schedLimitsMsg', r.ok ? '✅ 已保存（超出范围的值已自动收敛）' : '❌ ' + (r.error || '保存失败'), r.ok);
-  if (r.ok) refreshScheduler();
-});
-schedEl('schedLimitsReset').addEventListener('click', async () => {
-  if (!(await confirmBox({ message: '把安全限制恢复成默认值？', confirmText: '恢复默认' }))) return;
-  const r = await api('/api/scheduler/settings', 'POST', { limits: schedState?.defaults?.limits || {} });
-  schedMsg('schedLimitsMsg', r.ok ? '✅ 已恢复默认' : '❌ ' + (r.error || '失败'), r.ok);
-  if (r.ok) refreshScheduler();
-});
-
   // 直接打开 #scheduler 时，片段注入完成前路由器可能已经触发过一次 refresh。
   onPageRefresh('scheduler', () => setTimeout(() => refreshScheduler(), 0));
   setTimeout(() => refreshScheduler(), 0);

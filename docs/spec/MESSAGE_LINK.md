@@ -77,7 +77,7 @@
   "reason": "direct", "tier": "direct",
   "startedAt": 1795488853924, "endedAt": 1795488860321,
   "terminal": "replied",       // replied | silent | deferred | failed | unknown
-  "via": "turn/end",           // explicit | turn/end | lease | superseded
+  "via": "turn/end",           // explicit | turn/end | snapshot | retired | shutdown | superseded
   "steps": 2, "toolCalls": 3, "promptChars": 5340, "outboxMs": 412 }
 ```
 
@@ -163,7 +163,7 @@ createScheduler({ policy: (key) => Policy, ledger, takeBudget, openTurn, inject,
 }
 ```
 
-一个会话任一时刻只有一个状态、一只定时器。`inbound` 按状态分派：`idle` / `suspended` 算窗口后进 `opening` 或 `delaying`；`delaying` 等窗口（可升档或提前到期）；`busy` 走 `steerDecision`（能插就注入，插不进就等回合结束）；`observing` 段内注入或开增量回合；`held` 里 direct 立刻开、ambient 等到期。`opening` 才是真开回合：`takeBudget` → `openTurn`，被拒时按 `denyCode` 记账并把到期推到 `retryAt`。
+每个会话拥有一个主状态，静默截止和执行任务的到期点独立，由核心统一计时。普通唤醒、段内续谈与在途追加共用取数和装配链。消息处理顺序及回执约束见[调度规格](SCHEDULING_SPEC.md)。
 
 窗口（`windowDelay`）、预算换算（`pacing.mjs`）、触发分类（`policy.mjs` / `heat.mjs`）仍是纯函数，状态机只做分派；回归分别在 `scripts/test-scheduling-engine.mjs` 与 `scripts/test-scheduling.mjs`。
 
@@ -172,8 +172,7 @@ createScheduler({ policy: (key) => Policy, ledger, takeBudget, openTurn, inject,
 ```ts
 open(key, {reason, tier, snapshotSeq}): Turn
 finish(turn, {terminal: 'silent'|'deferred'|'failed', readThroughSeq?, until?, onEvent?}): void
-settle(turn, via: 'turn/end'|'timeout'): void   // 已交付过消息 → replied；否则 unknown
-sweep(now): void                                 // 定时收敛超时会话
+settle(turn, via: 'turn/end'|'snapshot'|'retired'|'superseded'|'shutdown'): void   // 已交付过消息 → replied；否则 unknown
 ```
 
 ### 4.4 Outbox
@@ -239,11 +238,12 @@ stats(): {chains: number, queued: number, failed: number}
 
 | 路径 | 触发 | 结果 |
 |---|---|---|
-| ① 显式 | `turn_finish` | 按声明执行（silent / deferred / failed），推进 `readThroughSeq` |
-| ② 回合结束 | 观测 `turn/end` | 已交付 → `replied`；未交付 → `unknown`（不推进游标，按 direct 再唤醒一次，限一次） |
-| ③ 无活动/超时 | 空闲 45s（有工具在飞时 120s），或总时长 > 300s | 同 ②，并记 `turn/timeout` |
+| ① 显式 | `turn_finish` | 记录表态并推进已读水位 |
+| ② 回合结束 | 执行体发出结束事件 | 按实际结果记录发言、沉默或失败 |
+| ③ 重连核对 | 快照确认同一会话、同一编号的回合已结束 | 关闭旧回合，不重放历史回复 |
+| ④ 会话作废 | 重置、退役或关闭 | 释放旧回合，不触发续谈 |
 
-③ 的两档窗口是刻意的：一条 `pwsh` 跑一两分钟、一次大文件上传、一次慢查询都属于正常回合，用同一个 45 秒窗口去卡会把「工具还在跑」误判成「回合死了」，模型随后交回的去向就会撞上「没有在途回合」（409），这一轮说的话也白说。工具起止事件（`tool/start` 置位、`tool/end` 清位）负责在 45s / 120s 之间切换，硬上限 300s 不受影响。
+执行时长不参与收尾判定，详见[回合生命周期](../guides/SCHEDULING_CONVERSATION.md#回合如何结束)。
 
 ### 5.4 deferred
 
@@ -251,7 +251,7 @@ stats(): {chains: number, queued: number, failed: number}
 
 ### 5.5 崩溃与重启
 
-- Inbox 是唯一真源：重启后从 `deliveredSeq` 续投；未完成回合按 `unknown` 收敛（`via:'timeout'`）。
+- Inbox 是唯一真源：重启后从 `deliveredSeq` 续投；重连后按执行体快照核对在途回合。
 - `deferred` 不落独立文件：定时器在内存（`st.deferredWake`），重启后按未读重判；结局记在 `turn-log` 的 `terminal:'deferred'`。
 
 ### 5.6 并发与限流
@@ -267,7 +267,7 @@ stats(): {chains: number, queued: number, failed: number}
 - 频次 3 秒一次、一次最多 5 条（再多让模型自己看快照）；
 - 注入只是「提前看见」，原有排队原因照旧保留：模型没接住时，回合结束后的三态判定会再兜一次，不丢消息；
 - 注入成功写 `scheduling.jsonl` 的 `kind:'inject'`（`ok`/`count`），失败也写一行（`ok:false` + `error`），不静默；
-- 注入会让本回合的静默窗口重新计时（`turns.touch`），但硬上限不变。
+- 注入更新活动时间，不参与回合收尾判定。
 
 ### 5.7 回合占用与出站许可
 
@@ -275,8 +275,7 @@ stats(): {chains: number, queued: number, failed: number}
 显式收尾与 `turn/end` 会撤许可，但**撤之前要等这个会话的出站队列排空**（`outbox.whenIdle()`）：
 分条投递是后台跑的（句柄先还给模型，条间 0.8–6 秒），回合往往在最后一条之前就收尾了；
 立刻撤会让第 2 条起在 `captureSendGuard` 处拿 `no_grant`，整条方案失败、只剩第一句。
-`inactivity`/`deadline` 这两种兜底超时**不撤**：超时说明这一轮没有活动，不等于平台那一轮已经结束。
-残留许可由平台 `turn-end`（同样等队列排空）或准入自己的 TTL 收走。
+未受理的许可受 TTL 约束。受理后的许可在回合结束、会话重置或换代时回收。
 
 ## 6. 提示词规格（块表）
 

@@ -3,6 +3,7 @@
   "name": "黑话词库",
   "version": "0.1.0",
   "apiVersion": 4,
+  "enabledByDefault": false,
   "description": "收集群聊黑话、按需向 AI 注入词库，并提供提交与检索工具。",
   "tags": [
     "slang",

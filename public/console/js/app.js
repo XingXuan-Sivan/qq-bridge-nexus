@@ -1,5 +1,6 @@
 // 页面入口：装配各个模块，再启动首屏。所有「能力」都在 ./api.js、./ui.js、./router.js 里，
 // 这个文件只负责把数据、页面、事件接起来。
+import { pluginListing } from './plugin-data.js';
 import { api, bootstrapConsoleToken } from './api.js';
 import { showConsoleToast, applyPageA11y, fmtAgoMs, esc } from './ui.js';
 import { consolePages, getCurrentPage, initRouter, refreshConsolePageGroups, refreshCurrentPage, registerConsolePage, setConsolePage, setSearchCloser, unregisterConsolePage } from './router.js';
@@ -366,7 +367,7 @@ function renderNavWith(plugins) {
 async function syncPlugins() {
   let plugins = [];
   try {
-    const result = await api('/api/plugins');
+    const result = await pluginListing();
     plugins = Array.isArray(result.plugins) ? result.plugins : [];
   } catch {
     return; // 插件接口不可用时保留上一次的入口，不打扰用户
@@ -400,7 +401,10 @@ async function syncPlugins() {
 // 所以首屏顺序是「先同步插件、再接管路由」；之后靠页面切换即时同步，30 秒兜底。
 await syncPlugins();
 initRouter();
-document.addEventListener('console:page-change', () => { void syncPlugins(); });
+document.addEventListener('console:page-change', ({ detail }) => {
+  if (detail?.page === 'plugins' && detail.from === 'plugins' && detail.sub === detail.fromSub) return;
+  void syncPlugins();
+});
 // 插件启停/安装/卸载后由插件页广播：侧栏入口与插件页面立刻重建，不等下一次路由切换或 30 秒兜底。
 document.addEventListener('console:plugins-changed', () => { void syncPlugins(); });
-setInterval(() => { void syncPlugins(); }, 30000);
+setInterval(() => { if (!document.hidden) void syncPlugins(); }, 30000);

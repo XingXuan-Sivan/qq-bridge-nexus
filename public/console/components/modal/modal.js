@@ -115,7 +115,8 @@ export function wireModal(overlay, { onClose = null, onBeforeClose = null, close
     overlay.addEventListener('click', (event) => { if (event.target === overlay) close(); });
   }
   overlay.addEventListener('click', (event) => {
-    const hit = event.target instanceof Element ? event.target.closest('[data-modal-close]') : null;
+    // 插件弹窗移入父文档后，动态生成的按钮可能属于另一个 window。
+    const hit = event.target?.closest?.('[data-modal-close]');
     if (hit && overlay.contains(hit)) close();
   });
   if (closeOnEscape) {

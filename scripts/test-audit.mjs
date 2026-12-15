@@ -28,7 +28,7 @@ const tests = [
   // 出站分链（会话链保序 + 平台链限速 + 失败回灌）与回合契约（deferred 钳制）。
   'test-outbox.mjs', 'test-turn-contract.mjs',
   'test-role-card.mjs',
-  // 体检修复回归：无令牌智能体调用面、send-burst 失败回滚、唤醒限频重试、
+  // 体检修复回归：无令牌智能体调用面、发送失败记账、唤醒限频重试、
   // 定时器类暂存唤醒补发、collector 生命周期、owner 覆盖语义、预设名校验、
   // wake triggers 白名单、memory-update 边界、wait 租约归一化、md/黑话/表情/账本；
   // 本轮新增：/api/send/* 失败路径的作用域错误（R15）、reserved2 落库丢表情识别字段（R16）。
@@ -39,8 +39,8 @@ const tests = [
   // 会话调度状态机（src/scheduling/scheduler.mjs）：七态迁移、合批窗口、引导与注入、
   // 预算拒绝、单定时器不变式。
   'test-scheduling-engine.mjs',
-  // 段内入站（B）与单回合硬顶（A2）的桥接侧回归：段内普通群消息直接交给调度器，
-  // 不再攒到 backlog.wakeAfter；turn.maxMs 读平台调度段，改设置下次开账就生效。
+  // 段内入站与回合生命周期的桥接侧回归：段内普通群消息直接交给调度器，
+  // 不再攒到 backlog.wakeAfter；重连按回合编号核对结束事件。
   'test-segment-inbound.mjs',
   // 图片/表情链路（动图/表情包字段、CDN 优先与 emoji_id 兜底）+ 联网搜索
   // （DSH 同一路 DeepSeek 搜索、Bing RSS 兜底、凭据优先级与端点安全；
@@ -121,15 +121,11 @@ const tests = [
   // 插件内核与配置 schema：清单校验、默认值/边界、无 schema 兼容。
   'test-plugin-kernel.mjs',
   'test-plugin-config-schema.mjs',
-  // 内置插件（memory / slang）从 builtin-plugins 真实装载：能力注册、写一条、渲染一次、读回来。
+  // 内置插件（soulkit-memory / slang）从 builtin-plugins 真实装载：能力注册、写一条、渲染一次、读回来。
   'test-builtin-plugins.mjs',
-  'test-people-console.mjs',
-  'test-people-plugin.mjs',
-  // 人格三层解析：会话覆盖 → provider → 全局本地卡，off 硬覆盖，缺卡时继续往下落。
+  // 普通人格选择与会话隔离。
   'test-persona-resolve.mjs',
-  // 人格注册表：连续失败只告警一次、失败条目不冒充缓存（缓存兜底与降级的前提）。
-  'test-persona-registry.mjs',
-  // 人格目录与改名：目录 = 注册表 ∪ 缓存副本、单卡正文接口、卡名≠uid（内部跟随引用/外部交给 provider）。
+  // 普通人格引用、修订与并发冲突。
   'test-persona-catalog.mjs',
   // 取数阶段的触发消息：消息驱动的唤醒把入站投影交给 prepare，时钟唤醒给 null，
   // 一次唤醒只消费一条；取数期间会话退役时取消信号立即生效（真内核端到端一遍）。
@@ -280,8 +276,8 @@ const tests = [
   'test-sticker-describe.mjs',
   'test-web-image.mjs',
   'test-auto-compact.mjs',
-  'test-default-roles.mjs',
-  'test-send-limit-console.mjs',
+  'test-role-management.mjs',
+  'test-scheduling-config.mjs', 'test-send-limit.mjs', 'test-send-limit-console.mjs',
   'test-message-inject.mjs',
   'test-backfill.mjs',
   'test-role-per-key.mjs',

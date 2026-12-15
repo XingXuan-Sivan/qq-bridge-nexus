@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { planInbound, resolveSchedulingPolicy } from '../src/scheduling/policy.mjs';
 import { createScheduler } from '../src/scheduling/scheduler.mjs';
 
 /** 手动时钟：只有 advance() 才推进，定时器按到期顺序回调。 */
@@ -48,6 +49,7 @@ function harness(overrides = {}, { injectOk = true, openTurn } = {}) {
     now: clock.now,
     rng: () => 0,
     policy: () => policy,
+    speaker: () => 'speaker-a',
     ledger: (e) => events.push(e),
     openTurn: (key, plan) => {
       if (openTurn) {
@@ -226,7 +228,7 @@ test('段内回合已结束：ambient 也立刻续一段，不吃合批窗口', 
   clock.advance(10);
 });
 
-test('静默从最近一次活动算：最后一个人说话后 observeMs 才结账', () => {
+test('旁人聊天不续期，观察窗从自己发言起算', () => {
   const { scheduler, clock, events } = harness();
   const key = 'qq:group:10';
   scheduler.inbound(key, { tier: 'direct', reason: 'private' });
@@ -236,11 +238,9 @@ test('静默从最近一次活动算：最后一个人说话后 observeMs 才结
   scheduler.inbound(key, { tier: 'ambient', reason: 'backlog' });
   assert.ok(events.some((e) => e.kind === 'inject' && e.ok));
 
-  // 静默从最近一次活动（20000）算，45000 之后才结账。
-  clock.advance(25001);
-  assert.equal(scheduler.stateOf(key).state, 'observing', '刚说过话，不该提前退场');
-
-  clock.advance(20000);
+  clock.advance(24999);
+  assert.equal(scheduler.stateOf(key).state, 'observing');
+  clock.advance(1);
   assert.equal(scheduler.stateOf(key).state, 'suspended');
   assert.ok(events.some((e) => e.kind === 'run_end' && e.endReason === 'silent'));
   assert.ok(events.some((e) => e.kind === 'hold_end' && e.because === 'silent'));
@@ -647,4 +647,241 @@ test('重试不虚增待办：一条消息始终只算一条', () => {
   assert.equal(h.scheduler.stateOf(key).pending, 1, '重试不该把一条消息记成两条');
   h.clock.advance(2_100);
   assert.equal(h.scheduler.stateOf(key).pending, 1, '重试多少次都还是一条');
+});
+
+
+const first = resolveSchedulingPolicy({ preset: 'social-v1' });
+const second = resolveSchedulingPolicy({ preset: 'social-v2' });
+const target = { tier: 'direct', reason: 'supplement' };
+const incoming = (policy, signal = {}, options = {}) => planInbound({
+  policy, signal: { shape: 'group', senderId: 'speaker-a', ...signal }, now: 100, random: () => 0.9, ...options,
+});
+
+test('两代分别入场，点名和引用不被普通消息开关覆盖', () => {
+  assert.equal(incoming(first).action, 'buffer');
+  assert.equal(incoming(first, {}, { random: () => 0.09 }).reason, 'probability');
+  assert.equal(incoming(first, {}, { inSegment: true, random: () => 0 }).reason, 'ambient');
+  assert.equal(incoming(second).action, 'buffer');
+  assert.equal(incoming(second, {}, { random: () => 0.049 }).reason, 'probability');
+  for (const policy of [first, second]) {
+    for (const signal of [{ atSelf: true }, { shape: 'direct' }, { quoteTargetIsSelf: true }]) {
+      const plan = incoming(policy, signal);
+      assert.equal(plan.action, 'deliver');
+      assert.equal(plan.tier, 'direct');
+    }
+  }
+  const all = resolveSchedulingPolicy({ trigger: { events: { anyMessage: true } } });
+  assert.equal(incoming(all, { atSelf: true }).reason, 'atMention');
+});
+
+test('二代连续补充从末条计时，连发有上限，不挤占任务状态', () => {
+  const { scheduler, clock, opens, injections } = harness(second);
+  scheduler.inbound('k', target);
+  const add = () => {
+    const plan = incoming(second, {}, { currentSpeaker: 'speaker-a', busy: true, now: clock.now() });
+    assert.equal(plan.reason, 'supplement');
+    scheduler.waitForQuiet('k', plan, plan.until, plan.maxWaitMs);
+    assert.equal(scheduler.stateOf('k').state, 'busy');
+    assert.equal(clock.pending(), 1);
+  };
+  add();
+  clock.advance(2000);
+  add();
+  clock.advance(2499);
+  assert.equal(injections.length, 0);
+  clock.advance(1);
+  assert.equal(injections.length, 1);
+  assert.equal(opens.length, 1);
+  for (let i = 0; i < 4; i++) { add(); clock.advance(2000); }
+  assert.equal(injections.length, 2);
+  assert.equal(scheduler.stateOf('k').quietUntil, 0);
+});
+
+test('二代等待目标，其他人不延长，单独的点名可介入', () => {
+  const opts = { presence: { purpose: 'reply', actorId: 'speaker-a', replyTo: 'story', quietMs: 10000, deadlineAt: 8000 } };
+  assert.equal(incoming(second, { replyTo: 'else' }, opts).action, 'buffer');
+  assert.equal(incoming(second, { senderId: 'B', replyTo: 'story' }, opts).action, 'buffer');
+  assert.equal(incoming(second, { senderId: 'B', atSelf: true }, opts).tier, 'direct');
+  assert.equal(incoming(second, { replyTo: 'story' }, opts).until, 8000);
+  const { scheduler, clock, opens } = harness(second);
+  scheduler.inbound('k', target);
+  scheduler.waitForQuiet('k', target, 8000);
+  scheduler.finished('k', { terminal: 'silent' });
+  clock.advance(7999);
+  assert.equal(opens.length, 1);
+  clock.advance(1);
+  assert.equal(opens.length, 2);
+  scheduler.waitForQuiet('k', target, 10000);
+  scheduler.forget('k');
+  clock.advance(3000);
+  assert.equal(opens.length, 2);
+});
+
+test('异步追加拒绝不计额度，工具结束可重试，收尾时仍拒绝则补投', async () => {
+  const { scheduler, opens } = harness(second, { injectOk: Promise.resolve(false) });
+  scheduler.inbound('k', target);
+  scheduler.inbound('k', target);
+  assert.equal(scheduler.stateOf('k').awaitingReceipt, true);
+  await Promise.resolve();
+  assert.equal(scheduler.stateOf('k').steered, 0);
+  assert.equal(scheduler.stateOf('k').pending, 1);
+  scheduler.checkpoint('k');
+  assert.equal(scheduler.stateOf('k').awaitingReceipt, true);
+  await Promise.resolve();
+  scheduler.finished('k', { terminal: 'silent' });
+  assert.equal(opens.length, 2);
+  assert.equal(opens[1].tier, 'direct');
+});
+
+test('迟到追加回执不可污染下一回合，第二条来信仍需处理', async () => {
+  let accept;
+  const { scheduler, opens } = harness(second, { injectOk: new Promise(resolve => { accept = resolve; }) });
+  scheduler.inbound('k', target);
+  scheduler.inbound('k', target);
+  scheduler.inbound('k', target);
+  assert.equal(scheduler.stateOf('k').pending, 1);
+  scheduler.finished('k', { terminal: 'silent' });
+  assert.equal(opens.length, 2);
+  accept(true);
+  await Promise.resolve();
+  assert.equal(scheduler.stateOf('k').steered, 0);
+  assert.equal(scheduler.stateOf('k').pending, 0);
+});
+
+test('关闭段外合批后，段内连续补充仍有硬截止', () => {
+  const policy = resolveSchedulingPolicy({ batch: { quietMs: 0, maxWaitMs: 0 } });
+  const { scheduler, clock, opens } = harness(policy);
+  const add = () => {
+    const plan = incoming(policy, {}, { inSegment: true, now: clock.now() });
+    scheduler.waitForQuiet('k', plan, plan.until, plan.maxWaitMs);
+  };
+  add();
+  clock.advance(2000);
+  add();
+  clock.advance(500);
+  assert.equal(opens.length, 1);
+});
+
+test('与 main 默认入场条件回放对照，普通消息只按概率入场，明确找我不漏', () => {
+  for (const [policy, probability] of [[first, 0.1], [second, 0.05]]) {
+    let calls = 0;
+    for (let i = 0; i < 100; i++) {
+      const random = () => (i + 0.5) / 100;
+      const plan = incoming(policy, {}, { random });
+      assert.equal(plan.action, random() < probability ? 'deliver' : 'buffer');
+      if (plan.action === 'deliver') calls++;
+    }
+    assert.equal(calls, 100 * probability);
+    for (const signal of [{ atSelf: true }, { quoteTargetIsSelf: true }, { shape: 'direct' }]) {
+      assert.equal(incoming(policy, signal, { lastAmbientAt: 1 }).tier, 'direct');
+    }
+  }
+});
+
+test('二代首轮合批从首条算，后来的点名升级原因且不推迟，段内不重复等首轮', () => {
+  const { scheduler, clock, opens } = harness(second);
+  scheduler.inbound('room', { tier: 'ambient', reason: 'probability' });
+  clock.advance(5500);
+  scheduler.inbound('room', { tier: 'direct', reason: 'atMention' });
+  clock.advance(2499);
+  assert.equal(opens.length, 0);
+  clock.advance(1);
+  assert.equal(opens.length, 1);
+  assert.equal(opens[0].reason, 'atMention');
+  assert.equal(incoming(second, { atSelf: true }, { inSegment: true }).immediate, true);
+});
+
+test('群友彼此提问只旁听，普通回看间隔可调，明确点名与目标补充不受影响', () => {
+  const opts = { inSegment: true, lastAmbientAt: 100, now: 50000 };
+  assert.equal(incoming(second, { question: true, addressedElsewhere: true }, { inSegment: true }).action, 'buffer');
+  assert.equal(incoming(second, {}, opts).action, 'buffer');
+  assert.equal(incoming(second, {}, { ...opts, now: 60100 }).action, 'wait');
+  assert.equal(incoming(second, { atSelf: true }, opts).tier, 'direct');
+  assert.equal(incoming(second, {}, { ...opts, currentSpeaker: 'speaker-a', busy: true }).attention, true);
+  const tuned = resolveSchedulingPolicy({ pacing: { ambientIntervalMs: 0 } });
+  assert.equal(incoming(tuned, {}, opts).action, 'wait');
+});
+
+test('一代入站接线保留随机批看，二代尊重指定他人与配置开关', () => {
+  const { scheduler, injections, clock, opens } = harness(first);
+  scheduler.inbound('room', { tier: 'direct', reason: 'atMention' });
+  scheduler.spoke('room');
+  scheduler.inbound('room', incoming(first, {}, { inSegment: true }));
+  assert.equal(injections.length, 0);
+  assert.equal(opens.length, 1);
+  clock.advance(10000);
+  assert.equal(opens.length, 2);
+  const chat = { addressedElsewhere: true, question: true };
+  const explicit = { inSegment: true, presence: { purpose: 'reply', quietMs: 1000, deadlineAt: 3000 } };
+  assert.equal(incoming(second, chat, explicit).action, 'buffer');
+  const custom = resolveSchedulingPolicy({ trigger: { ignoreOtherTargets: false } });
+  assert.equal(incoming(custom, chat, explicit).action, 'wait');
+});
+
+test('二代：接话优先合批，旁人不顶替，沉默不续期，超过静默窗自然离场', () => {
+  const { clock, scheduler, opens } = harness(second, { injectOk: false });
+  scheduler.spoke('g');
+  scheduler.finished('g', { terminal: 'replied' });
+  const run = () => scheduler.stateOf('g');
+  const deadline = run().observeUntil;
+  const plan = (signal = {}) => incoming(second, signal, { now: clock.now(), inSegment: true,
+    lastAmbientAt: 0, replyFollow: scheduler.isReplyFollow('g', signal.senderId ?? 'speaker-a') });
+  assert.equal(run().followUntil, 60000);
+  assert.equal(plan({ addressedElsewhere: true }).action, 'buffer');
+  assert.equal(plan({ senderId: 'speaker-b' }).action, 'buffer');
+  assert.equal(plan({ backfill: true }).action, 'buffer');
+  for (const seq of [1,2]) {
+    clock.advance(1100);
+    const p = plan();
+    assert.equal(p.reason, 'replyFollow');
+    scheduler.waitForQuiet('g', { ...p, seq }, p.until, p.maxWaitMs);
+  }
+  scheduler.waitForQuiet('g', { tier: 'ambient', seq: 3 }, clock.now()+2900, 8000);
+  assert.equal(run().quietUntil, 4700);
+  clock.advance(2499);
+  assert.equal(opens.length, 0);
+  clock.advance(1);
+  assert.equal(opens.length, 1);
+  assert.equal(opens[0].tier, 'direct');
+  assert.ok(opens[0].continuity);
+  scheduler.finished('g', { terminal: 'silent' });
+  assert.equal(run().state, 'observing');
+  assert.equal(plan().action, 'buffer');
+  assert.equal(run().observeUntil, deadline);
+  clock.advance(deadline-clock.now());
+  assert.equal(run().state, 'suspended');
+  assert.equal(opens.length, 1);
+});
+
+test('一代在活跃期批看，看到一次闲聊不接仍会看下一批，空档不调用模型', () => {
+  const { scheduler, clock, opens } = harness(first, { injectOk: false });
+  scheduler.spoke('g');
+  const run = () => scheduler.stateOf('g');
+  assert.equal(run().followUntil, 0);
+  for (const count of [1,2]) {
+    for (let i=0; i<12; i++) scheduler.inbound('g', incoming(first, {}, { inSegment: true }));
+    clock.advance(run().runCheckAt - clock.now());
+    assert.equal(opens.length, count);
+    scheduler.finished('g', { terminal: 'silent' });
+    assert.equal(run().state, 'observing');
+  }
+  clock.advance(40000);
+  assert.equal(opens.length, 2);
+});
+
+test('同步冷却收回开轮后不留下假 busy，按剩余冷却续谈一次', () => {
+  let held = true;
+  const { scheduler, clock, opens } = harness(second, { injectOk: false, openTurn(key) {
+    if (held) {
+      held = false;
+      scheduler.abort(key, { reason: 'pace_cooldown', retryAt: clock.now()+3000 });
+      return { ok: true };
+    }
+  } });
+  scheduler.spoke('g');
+  scheduler.inbound('g', { tier:'ambient', reason:'ambient' });
+  assert.equal(scheduler.stateOf('g').state, 'observing');
+  clock.advance(3000);
+  assert.equal(opens.length, 1);
+  assert.ok(opens[0].continuity);
 });

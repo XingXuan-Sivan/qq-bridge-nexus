@@ -85,13 +85,13 @@ console.log('## JS 语法');
 
 console.log('## 人格列表：工具栏 + 行内操作（P3）');
 ok(/id="roleToolbar"/.test(html), '列表卡顶部挂了工具栏宿主');
-ok(/tableToolbarHtml\(/.test(html) && /id: 'roleSearch'/.test(html) && /id: 'roleFilter'/.test(html) && /id="roleNew"/.test(html), '工具栏由表格组件生成（搜索 / 筛选 / 新建）');
-ok(/data-act="default"/.test(html) && /data-act="restore"/.test(html) && /data-act="delete"/.test(html), '行内操作：设为默认 / 重置 / 删除');
+ok(/tableToolbarHtml\(/.test(html) && /id: 'roleSearch'/.test(html) && /id="roleNew"/.test(html), '人格工具栏提供搜索和新建');
+ok(['edit', 'default', 'sync', 'delete'].every(name => html.includes("button('" + name + "'")), '行内操作：编辑 / 设为默认 / 同步 / 删除');
 ok(/function renderRoleList\(\)/.test(html), 'renderRoleList 已定义');
-ok(/roleFilter === 'local'/.test(html) && /roleFilter === 'provider'/.test(html) && /roleFilter === 'cached'/.test(html), '筛选区分内部 / 外部 / 缓存');
+ok(!html.includes('personaSaveAs') && !html.includes('roleFilter'), '人格卡只有一套编辑入口');
 ok(/roleQuery = e\.target\.value/.test(html), '搜索输入实时过滤');
 ok(!/id="roleInput"/.test(html) && !/roleSuggest/.test(html), '旧的人格切换输入框与候选下拉已移除');
-ok(!/roleDefaultsList/.test(html), '「恢复默认人格」独立面板已移除（并入列表行）');
+ok(!/roleDefaultsList/.test(html) && !html.includes("button('restore'"), '人格列表统一使用普通卡操作，不再提供出厂还原');
 
 console.log('## 语音图形界面的音量控件');
 if (!hasVoiceTool()) {
@@ -366,7 +366,7 @@ console.log('## S6：平台详情按三问三标签（结论由接口下发）')
   ok(!/platformToolAllowedAt|declaredToolFlags/.test(sessionsJs), '页面不重复判定工具可用性');
   ok(!fs.existsSync(path.join(ROOT, 'src', 'session', 'tools.mjs')), '会话工具求交模块已删除');
 }
-console.log('## S7：会话详情三张常驻卡与 /profile 读口收口');
+console.log('## S7：会话详情四张常驻卡与 /profile 读口收口');
 {
   const sessionsJs = fs.readFileSync(path.join(ROOT, 'public', 'console', 'pages', 'sessions', 'page.js'), 'utf8');
   // 结论行与「行为」只读行都已删除：四条值各自在卡里，行为入口只在平台页。
@@ -377,7 +377,7 @@ console.log('## S7：会话详情三张常驻卡与 /profile 读口收口');
     '人格 + 提示合成一张卡，唤醒 + 准入共用一张表单栅格');
   ok(!/detailDisplayName/.test(sessionsJs), '显示名不再有表单字段（改走列表行的重命名弹窗）');
   ok(/data-rename-key/.test(sessionsJs) && /\/api\/session\/rename/.test(sessionsJs), '列表行提供唯一的改名入口');
-  ok(/collapseHtml\(\{[\s\S]{0,200}?id: 'session-links'/.test(sessionsJs), '关联（记忆 · 定时任务）降级成折叠卡');
+  ok(/title: '定时任务', variant: 'surface'/.test(sessionsJs) && !sessionsJs.includes('session-links'), '定时任务单独使用普通卡片');
   ok(/collapseHtml\(\{[\s\S]{0,200}?id: 'session-danger'[\s\S]{0,120}?className: 'detail-danger'/.test(sessionsJs),
     '危险操作默认收起，并带自己的样式钩子');
   ok(/agentHealthTag\(data\.health/.test(sessionsJs) && /agentHealthTag\(entry\.health, entry\.sessionId\)/.test(sessionsJs)
@@ -856,7 +856,7 @@ ok(/export function initTimeFields/.test(timeJs), '时间字段组件导出 init
 ok(/initTimeFields/.test(routerJs), '路由器启动时调 initTimeFields');
 ok(html.includes('/console/components/time/time.css'), 'index.html 引入 time.css');
 ok(
-  schedFieldsJs.includes('id="schedQuietStart"') && schedFieldsJs.includes('data-time-native="schedQuietStart"') && schedFieldsJs.includes('class="field-unit">～'),
+  schedFieldsJs.includes("timeFieldHtml({ id: 'schedQuietStart'") && schedFieldsJs.includes("timeFieldHtml({ id: 'schedQuietEnd'") && schedFieldsJs.includes('class="field-unit">～'),
   '免打扰合并为「时间段 起始 ～ 结束」一行（时间字段组件）',
 );
 
@@ -871,7 +871,7 @@ for (const page of consolePageDirs(ROOT)) {
 ok(rowHacks.length === 0, `页面样式不覆盖 .field-row/.field-control 布局（${rowHacks.length} 处：${rowHacks.slice(0, 2).join(' | ')}）`);
 
 // 页面里用到的类名必须有样式定义；3 个历史遗留（未见任何 CSS/JS 使用）先进白名单，迁移该页时删掉。
-const LEGACY_UNDEFINED_CLASSES = new Set(['dsh-model-row', 'u-overflow-auto', 'role-defaults']);
+const LEGACY_UNDEFINED_CLASSES = new Set(['dsh-model-row', 'u-overflow-auto']);
 const cssFilesAll = [...['tokens', 'base', 'layout', 'grid', 'utilities'].map((name) => path.join(cssDir, `${name}.css`))];
 for (const name of fs.readdirSync(componentDir)) {
   const file = path.join(componentDir, name, `${name}.css`);

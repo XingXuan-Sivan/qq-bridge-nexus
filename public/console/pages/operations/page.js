@@ -1,6 +1,7 @@
 // 调试与运维页：测试发送、桥接控制、后台控制端引导。
 // 结构照搬迁移前 index.html 的 #section-test-send / #section-maintenance / #section-notify；
 // 片段由路由器注入后再调 init()，这里直接绑定按钮。
+import { waitForRestart } from '../../js/release.js';
 import { api } from '../../js/api.js';
 import { renderFields } from '../../components/form/form.js';
 import { alertBox, confirmBox } from '../../components/message-box/message-box.js';
@@ -62,8 +63,19 @@ export function init() {
 
   document.getElementById('restartBtn').addEventListener('click', async () => {
     if (!(await confirmBox({ message: '确定重启桥接？', danger: true, confirmText: '重启' }))) return;
-    const r = await api('/api/restart', 'POST', {});
-    document.getElementById('restartMsg').textContent = r.message || '正在重启…';
+    const msg = document.getElementById('restartMsg');
+    const button = document.getElementById('restartBtn');
+    button.disabled = true;
+    try {
+      const r = await api('/api/restart', 'POST', {});
+      if (!r?.restartScheduled) throw new Error(r?.error || '未能启动重启流程');
+      msg.textContent = '正在重启…';
+      msg.textContent = await waitForRestart(r.bridgePid) ? '桥接已重启' : '尚未确认重启，请检查桥接状态';
+    } catch (error) {
+      msg.textContent = error.message;
+    } finally {
+      button.disabled = false;
+    }
   });
 
   // 紧急关闭：与重启同组（都是破坏性动作），行为与原来一致：二次确认 → 回到 L0 → 刷新状态。

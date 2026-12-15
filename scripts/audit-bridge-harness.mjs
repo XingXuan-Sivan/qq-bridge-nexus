@@ -30,7 +30,6 @@ import * as webImageLib from '../src/web-image.js';
 import * as tokenGuardLib from '../src/agent-token-guard.js';
 import * as promptFoldLib from '../src/runtime/prompt-fold.mjs';
 import * as autoCompactLib from '../src/auto-compact.js';
-import * as defaultRolesLib from '../src/default-roles.js';
 import * as backfillLib from '../src/backfill.js';
 import * as rolePerKeyLib from '../src/role-per-key.js';
 // 手动静默是 bridge.js 的新 import；夹具剥掉 import 后要补回同名函数。
@@ -39,6 +38,7 @@ import { parseApprovalReply } from '../src/admin/approval-reply.mjs';
 // 提问的回答解析：bridge.js 顶层只引这四个纯函数，夹具剥 import 后按同名补回。
 import { isAnswerWord, parseQuestionReply, questionNumbering, resolveAnswer } from '../src/admin/question-reply.mjs';
 import { productVersion, productRepository } from '../src/lib/pkg-version.mjs';
+import { restartMode, RESTART_EXIT } from '../src/lib/bridge-restart.mjs';
 import { createSystemUpdater } from '../src/lib/system-update.mjs';
 import { createArtifactStore, ensureMediaRoots } from '../src/media/artifact.mjs';
 import { budgetOf, normalizeMediaConfig, validateMediaConfig } from '../src/media/config.mjs';
@@ -58,6 +58,7 @@ import { normalizeWorkspace, resolveWorkspace, workspaceKindLabel } from '../src
 import { createWorkspaceStore } from '../src/workspace/store.mjs';
 import { atomicWriteFile, atomicWriteJsonFile } from '../src/lib/json-store.js';
 // 人格三层解析是纯函数模块（不读盘、不联网），直接用真实现：夹具要验证它读到的本地卡是否正确。
+import { createRoleCatalog } from '../src/role-catalog.mjs';
 import { createPersonaResolver } from '../src/persona-resolve.mjs';
 // 插件市场门面：只做索引与链接归一，落盘复用内核；夹具里内核是桩，它照常可构造。
 import { createMarket } from '../src/plugins/market.mjs';
@@ -182,7 +183,7 @@ import { createPromptRegistry } from '../src/runtime/prompt-nodes.mjs';
 import { coreNodeDefinitions } from '../src/runtime/prompt-core-defs.mjs';
 import { CORE_BLOCK_NODE_MAP } from '../src/runtime/prompt-core-map.mjs';
 import { buildPromptTree } from '../src/runtime/prompt-tree.mjs';
-import { assemblePrompt } from '../src/runtime/prompt-assemble.mjs';
+import { assemblePrompt, createPromptHistory } from '../src/runtime/prompt-assemble.mjs';
 import { PROMPT_TAGS, TAG_ATTR_VALUES, PROMPT_PROFILES as PROMPT_BLOCK_PROFILES, NODE_ID_RE } from '../src/runtime/prompt-vocab.mjs';
 import { promptTreeDocument, validatePromptPatch } from '../src/runtime/prompt-api.mjs';
 import { checkContract } from '../src/runtime/prompt-contract.mjs';
@@ -215,6 +216,8 @@ import * as schedulingPacing from '../src/scheduling/pacing.mjs';
 import * as schedulingCursor from '../src/scheduling/cursor.mjs';
 import * as schedulingPolicy from '../src/scheduling/policy.mjs';
 import * as schedulingHeat from '../src/scheduling/heat.mjs';
+import * as spinLogic from '../src/scheduling/spin.mjs';
+import { allowsInitiative } from '../src/session/admission.mjs';
 import * as wakeSchedulerModule from '../src/scheduling/scheduler.mjs';
 import * as schedulingSendLimit from '../src/scheduling/send-limit.mjs';
 // 入站报文 → 统一事件：夹具按 OneBot 报文写用例，翻译与校验走的就是适配器与管线的同一套实现。
@@ -222,7 +225,7 @@ import { oneBotToUnified } from '../src/user-side/adapters/qq/inbound.mjs';
 import { validateUnifiedEvent } from '../src/user-side/event.mjs';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
-export async function bridgeHarness({ config = {}, savedState, files = {}, globals = {}, botRequest = null, behavior = {}, actions = {}, scheduling = {},
+export async function bridgeHarness({ config = {}, savedState, files = {}, globals = {}, botRequest = null, behavior = {}, actions = {}, scheduling = {}, schedulingPreset,
   // fetchDelay：按网关动作人为拖慢一条请求（目前只用于 get_msg），构造「入站还在解析」的窗口。
   fetchDelay = {},
   // outboundTransform：夹具默认没有插件，出站改造原样返回；要测「被改造后的段」时注入一个。
@@ -299,7 +302,7 @@ export async function bridgeHarness({ config = {}, savedState, files = {}, globa
   try { const cfgRaw = JSON.parse(fs.readFileSync(path.join(temp, 'config.json'), 'utf8')); delete cfgRaw.allow; fs.writeFileSync(path.join(temp, 'config.json'), JSON.stringify(cfgRaw)); } catch {}
   // 四层模型（profiles/）整份复制：平台、Agent 平台、运行方案、行为档案都在这里，
   // 只复制单个文件会让平台话术、工具表或方案列表缺项，测试就会读到空目录。
-  fs.cpSync(path.join(root, 'profiles'), path.join(temp, 'profiles'), { recursive: true });
+  await fs.promises.cp(path.join(root, 'profiles'), path.join(temp, 'profiles'), { recursive: true });
   // 行为：测试传入的 patch 合并进平台声明的 behavior 段（四组字段 + prompt 文件名）。
   if (behavior && typeof behavior === 'object' && Object.keys(behavior).length) {
     const file = path.join(temp, 'profiles/platforms/qq/platform.yml');
@@ -307,7 +310,11 @@ export async function bridgeHarness({ config = {}, savedState, files = {}, globa
     doc.behavior = merge(doc.behavior ?? {}, behavior);
     fs.writeFileSync(file, stringifyYaml(doc));
   }
-  // 调度：测试传入的 patch 合并进平台声明的 scheduling 段；不传就用档案里的 preset。
+  // 固定基准时只重写临时档案的调度段，保留其余平台声明及提示词格式。
+  if (schedulingPreset) {
+    writePlatformScheduling({ root: path.join(temp, 'profiles', 'platforms'), id: 'qq', preset: schedulingPreset, values: {} });
+  }
+  // 调度覆盖应用在选定的预设或原档案上。
   if (scheduling && typeof scheduling === 'object' && Object.keys(scheduling).length) {
     const file = path.join(temp, 'profiles/platforms/qq/platform.yml');
     const doc = parseYaml(fs.readFileSync(file, 'utf8'));
@@ -522,12 +529,12 @@ export async function bridgeHarness({ config = {}, savedState, files = {}, globa
       const result = await callStickerAct('sticker', 'collect_sticker', { messageId: messageRef, ...options }, { key });
       return { ...(result?.data ?? {}), ok: result?.ok, text: result?.text };
     }, handleIncoming, startConsoleServer, cfg: bridgeCfg, state, api: fixtureAgentClient, promptQueues,
-    getSocialV2State, appendSocialV2Message, recordSentMessagesV2,
+    getSocialV2State, processPromptQueue, appendSocialV2Message, recordSentMessagesV2,
     inboxLog,
-    turns,
+    turns, injectMidTurnV2,
     buildWakePromptV2, buildWakeSnapshotV2, deliverWakeV2, scheduleWakeV2, socialV2, pendingWakeKeys, wakeScheduler,
-    trackTurnEvent,
-    collectors, setupSleepTimerV2,
+    trackTurnEvent, rebuildInFlightCollector, markTurnOpen,
+    collectors, userInbound, schedulingPolicyV2, setupSleepTimerV2, armSpinTimer, sleepLeaseBlocksSpinV2, rescheduleWakeTimersAfterAccessChange, captureSendGuard,
     getInitialPrompt, setInitialPrompt, loadInitialPrompts, formatInitialPromptV2,
     initialPrompts, initialPromptMaxChars,
     segmentsToText, fetchOneBotImage, fetchMediaData,
@@ -539,7 +546,7 @@ export async function bridgeHarness({ config = {}, savedState, files = {}, globa
     writeRoleStateFull,
     learnerWaiters,
     tokenMiss, rotateAgentTokenV2, foldLedger, stickerBlockTextV2,
-    sessionLastInput, maybeAutoCompact, compactConversation, compactAttemptAt, recordSessionUsage, noteCompaction, noteAgentCompactionEvent, noteSendLimitedV2, sendLimitStatsOf, runBackfill, scheduleBackfill, backfillNotices, seenMsgIds, backfillUnfinished, upstreamGap, noteUpstreamPacket,
+    sessionLastInput, maybeAutoCompact, compactConversation, compactAttemptAt, recordSessionUsage, noteCompaction, noteAgentCompactionEvent, sendLimitStatsOf, runBackfill, scheduleBackfill, backfillNotices, seenMsgIds, backfillUnfinished, upstreamGap, noteUpstreamPacket,
     getStickerDescriberSessionId() { return stickerDescriberSessionId; },
     getStickerEntries() { return activeStickerBehavior()?.entries?.() ?? []; },
     get stickerDescribeJob() { return activeStickerBehavior()?.describeJob ?? { running: false }; },
@@ -589,7 +596,7 @@ export async function bridgeHarness({ config = {}, savedState, files = {}, globa
     setMode(value) {
       // 「什么消息能叫起回合」与「等多久才回」都归平台调度段；行为段只剩表达（回执 / 命令 / 表情 / 延后）。
       const patch = value === 'reserved'
-        ? { scheduling: { trigger: { events: { probability: 0.1, idle: true } } } }
+        ? { scheduling: { trigger: { events: { probability: 0.1 } } } }
         : value === 'chat'
           ? {
             scheduling: { trigger: { events: { anyMessage: true, probability: 0 } }, delivery: { mode: 'forward' } },
@@ -657,7 +664,7 @@ export async function bridgeHarness({ config = {}, savedState, files = {}, globa
     schedulingToFlat, schedulingFieldSpecs, presetOfScheduling, SCHEDULING_PRESET_CHOICES, SCHEDULING_PRESETS, SCHEDULING_PRESET_VALUES, behaviorSchedulingSpecs, behaviorSchedulingValues, schedulingPatchFromFlat, resolveSchedulingConfig, quoteAllowedFor, quoteDropReasonFor,
     writePlatformScheduling,
     // 节奏闸门（S-节奏）：七条判定与记账，纯函数。
-    noteSpoken, paceVerdict, resetPace, isDirectReason,
+    spinLogic, allowsInitiative, noteSpoken, paceVerdict, resetPace, isDirectReason,
     AGENT_PLATFORMS_ROOT: path.join(temp, 'profiles', 'agent-platforms'),
     SCHEMAS_ROOT: path.join(temp, 'profiles', 'schemas'),
     activeAgentPlatformId,
@@ -672,6 +679,7 @@ export async function bridgeHarness({ config = {}, savedState, files = {}, globa
     ...schedulingPacing,
     ...schedulingSendLimit,
     ...schedulingCursor,
+    createPromptHistory,
     ...schedulingPolicy,
     ...schedulingHeat,
     ...platformPromptLib,
@@ -720,10 +728,10 @@ export async function bridgeHarness({ config = {}, savedState, files = {}, globa
     activeStickerBehavior,
     ...httpAccessLib, ...httpStaticLib,
     ...modelPrices, ...dshModel, ...quoteForward, ...roleCard, ...tokenLedger,
-    createScheduler, createWakeScheduler: wakeSchedulerModule.createScheduler, createScheduledNoteStore, scheduledPromptBlock, scheduledDirectPrompt, buildSkipNotice, describeInstant, createSilenceSchedule, peakPresetRanges, describeRange, DIRECT_PASS_MS, ...roleRefreshLib, ...stickerDescribeLib, ...webImageLib, ...tokenGuardLib, ...promptFoldLib, ...autoCompactLib, ...defaultRolesLib, ...backfillLib, ...rolePerKeyLib, ...manualSilenceLib, ...voiceLib, ...stateAcl, ...bridgeExt,
+    createScheduler, createWakeScheduler: wakeSchedulerModule.createScheduler, createScheduledNoteStore, scheduledPromptBlock, scheduledDirectPrompt, buildSkipNotice, describeInstant, createSilenceSchedule, peakPresetRanges, describeRange, DIRECT_PASS_MS, ...roleRefreshLib, ...stickerDescribeLib, ...webImageLib, ...tokenGuardLib, ...promptFoldLib, ...autoCompactLib, ...backfillLib, ...rolePerKeyLib, ...manualSilenceLib, ...voiceLib, ...stateAcl, ...bridgeExt,
     // 插件内核与人格解析在 VM 里桩掉：这个夹具只验证 bridge.js 的接线与主链，不加载真插件、不连 soulkit。
     // 命令注册表用真实现（纯内存、无 IO），命令迁移后的行为才能在 VM 里验证。
-    createPersonaResolver,
+    createPersonaResolver, createRoleCatalog,
     createMarket,
     createCommandRegistry,
     createCommandGate,
@@ -776,7 +784,7 @@ export async function bridgeHarness({ config = {}, savedState, files = {}, globa
     whoOf,
     productVersion,
     productRepository,
-    createSystemUpdater,
+    createSystemUpdater, restartMode, RESTART_EXIT, waitForPredecessor: async () => {},
     // 新版本提示：夹具不真打 GitHub（接口形状与缓存见 scripts/test-release-feed.mjs），只给一个空结果。
     createReleaseFeed: () => ({ repo: null, read: async () => ({ ok: false, error: 'fixture' }) }),
     createMediaRegistry,
@@ -885,14 +893,12 @@ createExtensionCatalog,
         ? outboundTransform(payload)
         : { segments: payload.segments, dropped: false, changedBy: null }),
       preparePrompt: async () => ({ prepared: {}, warnings: [], timedOut: false }),
-      personaResolve: () => null,
-      personaWarm: async () => null,
       // 默认没有任何插件任务类型：bridge 的调度器适配层要能容忍这一点。
       taskTypes: () => [],
       hasTaskType: () => false,
       validateTaskType: () => null,
       runTaskType: async () => ({ status: 'sent' }),
-      status: () => ({ enabled: true, plugins: [], persona: { id: null } }),
+      status: () => ({ enabled: true, plugins: [] }),
       shutdown: async () => {},
     }),
     // ACL 收紧会 spawn icacls 去改**真实**文件系统；测试不该做这件事（同理见下面的

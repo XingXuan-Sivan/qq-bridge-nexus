@@ -310,6 +310,9 @@ test('⑤ 桥接：/remind 不进模型、到点发文字、AI 来说带上任�
     assert.equal(list.status, 200); assert.ok(list.json.tasks.length >= 3); assert.ok(list.json.targets.some((t) => t.kind === 'owner'));
     const asAgent = await req(port, '/api/scheduler/settings', 'POST', { 'x-agent-token': ownerSt.agentToken }, { enabled: false });
     assert.equal(asAgent.status, 403, '定时任务的控制台接口拒绝 agent token');
+    const cleared = await req(port, '/api/scheduler/history', 'DELETE', { 'content-length': '2' }, {});
+    assert.equal(cleared.status, 200, JSON.stringify(cleared.json));
+    assert.equal((await req(port, '/api/scheduler')).json.historyTotal, 0);
     const created = await req(port, '/api/scheduler/tasks', 'POST', {}, { name: '群公告', kind: 'text', text: '周末愉快', schedule: { type: 'weekly', weekdays: [5], times: ['18:00'] }, targets: ['qq:group:456'] });
     assert.equal(created.status, 200, JSON.stringify(created.json));
     const badTarget = await req(port, '/api/scheduler/tasks', 'POST', {}, { kind: 'text', text: 'x', schedule: { type: 'daily', times: ['09:00'] }, targets: ['qq:group:999999'] });
@@ -340,7 +343,7 @@ test('⑥ 控制台：「聊天行为」组里人格与角色下面有定时任�
   assert.match(html, /<section id="section-scheduler" data-page="scheduler"/);
   // 控件已搬进 fields.js：静态 HTML 里只留占位 div，id 由 renderFields 在运行时生成。
   // 所以这里认「模板里的 id」或「字段规格里的 name」两种写法（同 test-v2-initial-prompt 的 occurrences 思路）。
-  for (const id of ['schedEnabled', 'schedAllowAiPrivate', 'schedAllowAiGroup', 'schedLimits', 'schedList', 'schedEditor', 'schedType', 'schedTargets', 'schedPreview', 'schedHistory', 'schedPluginKindRow', 'schedPluginKind', 'schedPayloadJson']) {
+  for (const id of ['schedEnabled', 'schedAllowAiPrivate', 'schedAllowAiGroup', 'schedQuietStart', 'schedList', 'schedEditor', 'schedType', 'schedTargets', 'schedPreview', 'schedHistory', 'schedPluginKindRow', 'schedPluginKind', 'schedPayloadJson']) {
     assert.ok(html.includes(`id="${id}"`) || html.includes(`name: '${id}'`) || html.includes(`id: '${id}'`), `${id} 出现在模板或字段规格中`);
   }
   // 全局配置已经有 config.timezone，定时任务页不再暴露第二份默认时区。
@@ -418,4 +421,27 @@ test('⑦ 插件任务类型：payload 校验、写盘、重建后仍在，未�
     () => missing.createTask({ kind: 'pig-latin', payload: { text: 'x' }, schedule: { type: 'daily', times: ['06:00'] }, targets: ['qq:group:456'] }, { source: 'console' }),
     /未知任务类型/,
   );
+});
+
+test('清除全部执行记录保留任务和计数，重启后仍然有效，读坏的文件不可覆盖', () => {
+  const file = path.join(tmpDir(), 'scheduler.json');
+  const nowRef = { t: at('2026-10-21T21:00:00Z') };
+  const { sch } = engine({ file, nowRef });
+  sch.createTask({ kind: 'text', text: 'hello', schedule: { type: 'daily', times: ['06:00'] }, targets: ['qq:private:123'] }, { source: 'console' });
+  const data = JSON.parse(fs.readFileSync(file, 'utf8'));
+  data.history = Array.from({ length: 137 }, (_, i) => ({ at: nowRef.t - i, taskId: 1 }));
+  data.counters = { '2026-10-22': { total: 12, groups: {}, tasks: {} } };
+  fs.writeFileSync(file, JSON.stringify(data));
+  sch.load();
+  assert.equal(sch.snapshot().history.length, 100);
+  assert.equal(sch.snapshot().historyTotal, 137);
+  assert.equal(sch.clearHistory({ source: 'console' }), 137);
+  assert.deepEqual(JSON.parse(fs.readFileSync(file, 'utf8')), { ...data, history: [] });
+  sch.load();
+  assert.equal(sch.snapshot().historyTotal, 0);
+  assert.equal(sch.snapshot().tasks.length, 1);
+  fs.writeFileSync(file, 'invalid');
+  sch.load();
+  assert.throws(() => sch.clearHistory({ source: 'console' }), /只读/);
+  assert.equal(fs.readFileSync(file, 'utf8'), 'invalid');
 });

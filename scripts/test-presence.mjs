@@ -1,4 +1,4 @@
-// 在场窗口：申请 / 取消 / 收尾闸门 / 续窗上限 / 令牌门。
+// 在场窗口：申请 / 取消 / 非阻塞收尾 / 续窗上限 / 令牌门。
 import assert from 'node:assert/strict';
 import http from 'node:http';
 import { bridgeHarness } from './audit-bridge-harness.mjs';
@@ -69,6 +69,7 @@ async function withHarness(run) {
     await run({ h, st, server });
   } finally {
     await new Promise((resolve) => server.close(resolve));
+    await h.close();
   }
 }
 
@@ -90,10 +91,11 @@ async function test(name, run) {
 
 await test('reply 窗口：申请后会话可见，取消即关窗', async () => {
   await withHarness(async ({ st, server }) => {
-    const opened = await post(server, '/api/presence/request', { key: KEY, purpose: 'reply', quietMs: 1000 }, { token: st.agentToken });
+    const opened = await post(server, '/api/presence/request', { key: KEY, purpose: 'reply', quietMs: 1000, windowMs: 3600000 }, { token: st.agentToken });
     assert.equal(opened.status, 200, JSON.stringify(opened.json));
     assert.equal(opened.json.ok, true);
     assert.equal(opened.json.purpose, 'reply');
+    assert.equal(opened.json.windowMs, 300000);
     assert.ok(String(opened.json.presenceId).startsWith('pres-'));
 
     const sessions = await get(server, '/api/sessions');
@@ -111,7 +113,7 @@ await test('reply 窗口：申请后会话可见，取消即关窗', async () =>
   });
 });
 
-await test('observe 闸门只拦一次：第一次 403 带剩余毫秒，第二次放行', async () => {
+await test('observe 允许立即收尾，订阅继续生效', async () => {
   await withHarness(async ({ h, st, server }) => {
     h.openBridgeTurn(KEY, { reason: 'atMention' });
     const opened = await post(server, '/api/presence/request', { key: KEY, purpose: 'observe', quietMs: 60000 }, { token: st.agentToken });
@@ -119,25 +121,19 @@ await test('observe 闸门只拦一次：第一次 403 带剩余毫秒，第二�
     assert.equal(opened.json.purpose, 'observe');
 
     const first = await post(server, '/api/turn/finish', { key: KEY, terminal: 'silent' }, { token: st.agentToken });
-    assert.equal(first.status, 403);
-    assert.equal(first.json.code, 'presence_observe_pending');
-    assert.ok(first.json.quietRemainingMs > 0);
-    assert.ok(String(first.json.hint || '').length > 0);
-
-    const second = await post(server, '/api/turn/finish', { key: KEY, terminal: 'silent' }, { token: st.agentToken });
-    assert.equal(second.status, 200);
-    assert.equal(second.json.ok, true);
+    assert.equal(first.status, 200);
+    assert.equal(entryOf((await get(server, '/api/sessions')).json).presence.purpose, 'observe');
   });
 });
 
-await test('reply 窗口不拦 silent 收尾，并随收尾关窗', async () => {
+await test('reply 窗口不拦 silent 收尾，收尾后保持监听', async () => {
   await withHarness(async ({ h, st, server }) => {
     h.openBridgeTurn(KEY, { reason: 'atMention' });
     await post(server, '/api/presence/request', { key: KEY, purpose: 'reply', quietMs: 60000 }, { token: st.agentToken });
     const done = await post(server, '/api/turn/finish', { key: KEY, terminal: 'silent' }, { token: st.agentToken });
     assert.equal(done.status, 200);
     const sessions = await get(server, '/api/sessions');
-    assert.equal(entryOf(sessions.json).presence, null);
+    assert.equal(entryOf(sessions.json).presence.purpose, 'reply');
   });
 });
 
@@ -176,6 +172,57 @@ await test('缺 agent token 不给申请', async () => {
     const rejected = await post(server, '/api/presence/request', { key: KEY, purpose: 'reply' });
     assert.equal(rejected.status, 403);
     assert.match(String(rejected.json.error), /agent token/);
+  });
+});
+
+await test('按目标人收集补充，无关闲聊不推迟，收尾后只投递一次', async () => {
+  await withHarness(async ({ h, st, server }) => {
+    st.bootstrapSent = true;
+    const token = st.agentToken;
+    const invalid = await post(server, '/api/presence/request', { key: KEY, purpose: 'reply', actorId: [] }, { token });
+    assert.equal(invalid.status, 400);
+    const opened = await post(server, '/api/presence/request', { key: KEY, purpose: 'reply', actorId: '111',
+      quietMs: 500, windowMs: 5000 }, { token });
+    assert.equal(opened.status, 200);
+    const send = (user_id, message_id, text) => h.handleIncoming('group', GROUP, {
+      self_id: 999999, user_id, group_id: GROUP, message_id, sender: { nickname: '访客' },
+      message: [{ type: 'text', data: { text } }], raw_message: text,
+    }, h.cfg);
+    await send(111, 9191, '我想换工作');
+    const due = h.wakeScheduler.stateOf(KEY).quietUntil;
+    assert.ok(due > 0);
+    await send(222, 9192, '旁边的话题');
+    assert.equal(h.wakeScheduler.stateOf(KEY).quietUntil, due);
+    await send(111, 9193, '先别给建议');
+    const deadline = Date.now() + 4000;
+    while (!h.calls.prompts.length && Date.now() < deadline) await new Promise(resolve => setTimeout(resolve, 20));
+    assert.equal(h.calls.prompts.length, 1);
+    assert.match(JSON.stringify(h.calls.prompts[0]), /先别给建议/);
+  });
+});
+
+await test('长任务中同一人补充，发旧答前要求先看新消息，查看后不重复追加', async () => {
+  await withHarness(async ({ h, st, server }) => {
+    st.bootstrapSent = true;
+    const token = st.agentToken;
+    assert.ok(h.openTurn(KEY, { operator: true }).ok);
+    h.openBridgeTurn(KEY, { reason: 'atMention' });
+    st.currentSpeaker = '111';
+    const send = async (id, text) => h.handleIncoming('group', GROUP, {
+      self_id: 999999, user_id: 111, group_id: GROUP, message_id: id, sender: { nickname: '访客' },
+      message: [{ type: 'text', data: { text } }], raw_message: text,
+    }, h.cfg);
+    await send(9201, '第一条已经展示');
+    st.modelSeenSeqs.add(st.lastUnreadSeq);
+    await send(9202, '等下，换成周五');
+    const stale = await post(server, '/api/outbox/say', { key: KEY, messages: ['按周四安排'] }, { token });
+    assert.equal(stale.json.code, 'new_input', JSON.stringify(stale.json));
+    const delta = await post(server, '/api/inbox/snapshot', { key: KEY, onlyNew: true }, { token });
+    assert.equal(delta.json.messages.length, 1);
+    assert.match(JSON.stringify(delta.json.messages), /换成周五/);
+    h.wakeScheduler.releaseQuiet(KEY);
+    assert.equal(h.calls.prompts.length, 0);
+    assert.equal(st.unread.length, 2, '展示不代表已读');
   });
 });
 

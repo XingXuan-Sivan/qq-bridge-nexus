@@ -1,16 +1,16 @@
-import { z } from '../src/actions/schema.mjs';
+import { z } from '../../src/actions/schema.mjs';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { validateManifest } from '../src/plugins/manifest.mjs';
-import { buildMemberEvent, buildMessageReceived } from '../src/plugins/event-envelope.mjs';
-import { activate, onEvent } from '../builtin-plugins/people/index.mjs';
+import { validateManifest } from '../../src/plugins/manifest.mjs';
+import { buildMemberEvent, buildMessageReceived } from '../../src/plugins/event-envelope.mjs';
+import { activate, onEvent } from '../people/index.mjs';
 
-const root = fileURLToPath(new URL('..', import.meta.url));
-const pluginDir = path.join(root, 'builtin-plugins', 'people');
+const root = fileURLToPath(new URL('../..', import.meta.url));
+const pluginDir = path.join(root, 'retired-plugins', 'people');
 const ADDRESS = { platform: 'qq', account: 'main', conversation: { type: 'group', id: '123456789' } };
 const SESSION = 'qq:group:123456789';
 

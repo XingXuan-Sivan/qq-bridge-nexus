@@ -17,7 +17,7 @@ await test('behavior is hot-read (changing it keeps the session); the session mo
   const before = await h.ensureSession('qq:private:123');
   assert.equal(h.calls.created.at(-1).agentPreset, 'bridge');
   h.setMode('reserved');
-  assert.equal(h.triggerEventsOf('qq:private:123').backlog, true, '平台调度段改完立刻生效（热读）');
+  assert.equal(h.triggerEventsOf('qq:private:123').probability, 0.1, '平台调度段改完立刻生效（热读）');
   assert.equal(await h.ensureSession('qq:private:123'), before, '改行为不退役会话');
 
   h.state.profiles['qq:private:123'] = { ...(h.state.profiles['qq:private:123'] ?? {}), model: { provider: 'fixture', model: 'model-a' } };
@@ -413,13 +413,20 @@ await test('malformed HTTP request targets return 400 without hanging', async (h
       request.end(body === undefined ? undefined : JSON.stringify(body));
     });
     const adminOnly = { 'x-console-token': 'fixture-console-token' };
+    const payload = JSON.parse((await call('/api/commands', 'GET', adminOnly)).body);
+    const entry = payload.groups.find(item => item.enabled);
+    assert.ok(entry);
+    const update = await call('/api/commands', 'POST', adminOnly, { changes: [{ id: entry.id, enabled: false }] });
+    assert.equal(update.status, 200, update.body);
+    const saved = JSON.parse((await call('/api/commands', 'GET', adminOnly)).body);
+    assert.equal(saved.groups.find(item => item.id === entry.id).enabled, false);
     const asAgent = { ...adminOnly, 'x-agent-token': 'fixture-agent-token' };
     const mustDeny = [
       ['GET', '/api/roles'], ['GET', '/api/roles/content?name=x'], ['GET', '/api/roles?x=1'],
       ['POST', '/api/roles/create'], ['POST', '/api/roles/update'],
       ['POST', '/api/roles/rename'], ['POST', '/api/roles/delete'],
       // 人格目录的写口：改名与单卡正文同样属于控制台管理面。
-      ['POST', '/api/personas/rename'], ['GET', '/api/personas/card?uid=local:x'],
+      ['POST', '/api/roles/rename'], ['GET', '/api/roles/content?name=x'],
       ['GET', '/api/platforms/registry/agent/dsh/models'], ['PATCH', '/api/platforms/registry/agent/dsh/config'],
       ['GET', '/api/platforms/registry'],
       ['GET', '/api/whitelist'], ['POST', '/api/whitelist'], ['POST', '/api/restart'],

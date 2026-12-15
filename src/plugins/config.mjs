@@ -21,13 +21,6 @@ const AUDIT_SPECS = Object.freeze({
   keep: { min: 1, max: 10, def: 3 },
 });
 
-// provider 只决定「用哪个外部人格源」；TTL/间隔/旧卡上限是缓存策略，属于内核，不属于单个 provider。
-const PERSONA_SPECS = Object.freeze({
-  ttlMs: { min: 60 * 1000, max: 60 * 60 * 1000, def: 5 * 60 * 1000 },
-  minRefreshGapMs: { min: 5 * 1000, max: 5 * 60 * 1000, def: 30 * 1000 },
-  staleMaxMs: { min: 60 * 60 * 1000, max: 7 * 24 * 60 * 60 * 1000, def: 24 * 60 * 60 * 1000 },
-});
-
 // 安装即执行代码，所以这是唯一一个「默认关掉也能接受」的开关；默认开着是为了本地开发顺手。
 const INSTALL_SPECS = Object.freeze({
   maxBytes: { min: 1024 * 1024, max: 50 * 1024 * 1024, def: 5 * 1024 * 1024 },
@@ -70,15 +63,6 @@ export function defaultConfig() {
       enabled: true,
       maxBytes: AUDIT_SPECS.maxBytes.def,
       keep: AUDIT_SPECS.keep.def,
-    },
-    // 外部人格源白名单：空数组 = 所有注册成功的 provider 都可用；列了 id 就只有列表里的（其余注册被内核忽略）。
-    persona: {
-      providers: [],
-      cache: {
-        ttlMs: PERSONA_SPECS.ttlMs.def,
-        minRefreshGapMs: PERSONA_SPECS.minRefreshGapMs.def,
-        staleMaxMs: PERSONA_SPECS.staleMaxMs.def,
-      },
     },
     // 安装/卸载是「往桥接里放代码」的管理入口：只对控制台令牌开放，每次操作写审计。
     install: {
@@ -166,38 +150,19 @@ export function normalizeConfig(raw) {
           continue;
         }
         if (entry.enabled !== undefined && typeof entry.enabled !== 'boolean') {
-          warnings.push(`plugins.${id}.enabled 必须是布尔值，已按 true 处理`);
+          warnings.push(`plugins.${id}.enabled 必须是布尔值，已按默认值处理`);
         }
         if (entry.config !== undefined && !isPlainObject(entry.config)) {
           warnings.push(`plugins.${id}.config 必须是对象，已忽略该项`);
           continue;
         }
         config.plugins[id] = {
-          enabled: entry.enabled === undefined ? true : entry.enabled !== false,
+          // 缺省时等读取内置插件清单后再决定，避免只填 config 就误启用插件。
+          ...(typeof entry.enabled === 'boolean' ? { enabled: entry.enabled } : {}),
           config: structuredClone(entry.config ?? {}),
         };
       }
     }
-  }
-
-  const rawPersona = isPlainObject(raw.persona) ? raw.persona : {};
-  if (rawPersona.providers !== undefined) {
-    if (!Array.isArray(rawPersona.providers)) {
-      warnings.push('persona.providers 必须是数组，已忽略');
-    } else {
-      for (const item of rawPersona.providers) {
-        if (typeof item !== 'string' || !item.trim()) {
-          warnings.push(`persona.providers 里的 ${JSON.stringify(item)} 不是非空字符串，已忽略`);
-          continue;
-        }
-        const id = item.trim();
-        if (!config.persona.providers.includes(id)) config.persona.providers.push(id);
-      }
-    }
-  }
-  const rawCache = isPlainObject(rawPersona.cache) ? rawPersona.cache : {};
-  for (const [key, spec] of Object.entries(PERSONA_SPECS)) {
-    config.persona.cache[key] = clampInteger(rawCache[key], spec, `persona.cache.${key}`, warnings);
   }
 
   const rawInstall = isPlainObject(raw.install) ? raw.install : {};

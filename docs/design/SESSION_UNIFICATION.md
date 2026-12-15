@@ -10,7 +10,7 @@
 
 | 位置 | 第二份实现 | 后果 |
 | --- | --- | --- |
-| 身份 | `parseKey()` 同时接受 `qq:group:1` 与 `group:1`（`src/session/key.mjs:50,154-163`），另有 `TYPE_ALIAS` 把 `private/chat/dm` 归到 `direct` | 同一会话在 `state/` 里出现两条：`private:2897715886` 与 `qq:private:2897715886`；`qq:private:x` 与 `qq:direct:x` 也各存一份 |
+| 身份 | `parseKey()` 同时接受 `qq:group:1` 与 `group:1`（`src/session/key.mjs:50,154-163`），另有 `TYPE_ALIAS` 把 `private/chat/dm` 归到 `direct` | 同一会话在 `state/` 里出现两条：`private:1000000002` 与 `qq:private:1000000002`；`qq:private:x` 与 `qq:direct:x` 也各存一份 |
 | 入站 | chat 自建队列 + `agentPort.prompt`（`:17363-17411`）；v1 状态机 + 轮询（`:14170-14887`）；v2 唤醒管道 | 三条路三种准入前判断 |
 | 节奏 | v1 的 `skipProbability` / `activeDeadline` / `probeDeadline`；v2 的潜水/活跃两态与预算 | 同一件事（现在该不该说）没有统一表达 |
 | 平台 | 核心层写着 `qq`：`bridge.js:1820,7201,7227` 用 `PLATFORMS_ROOT/qq`；`:11550` 用 `^qq:group:` 校验；`:3183` 直接拼 OneBot 段；`admins.mjs:161,196,208` 字段名叫 `qq` | 换平台要在核心层改代码，而不是加一份声明 |
@@ -91,7 +91,7 @@
 - `id`：不透明字符串，1–128 字符，不含路径分隔符与空白（它同时是目录名和 JSON 主键）。
 - 大小写敏感；纯数字 id 去前导零。
 
-例：`qq:group:1073929920`、`qq:private:2897715886`、`tg:private:42`（`private` 是 Telegram 自己声明的类型名，形状同为 `direct`）。
+例：`qq:group:1000000008`、`qq:private:1000000002`、`tg:private:42`（`private` 是 Telegram 自己声明的类型名，形状同为 `direct`）。
 
 ### 4.2 规则
 
@@ -108,7 +108,7 @@
 | `state/roles.json` 的 `byKey`（4 处）、`state/scheduler.json` | 改写为规范 key |
 | `state/slang.json` 的 `evidence[].key`（631 处） | 改写为 `qq:...`；依据是这些记录全部由 QQ 入站写入，补平台是事实修正 |
 | `state/sessions/**` | `behavior` 退化为可选覆盖段（当前全是 `inherit`，等价于空覆盖，无需改） |
-| `state/session-runtime.json`（原 `social-v2.json`） | 文件改名；会话键规范化；合并重复条目（曾出现 `private:X` 与 `qq:private:X` 两条）；删掉脏键（如 id 少一位的空壳 `qq:private:289715886`） |
+| `state/session-runtime.json`（原 `social-v2.json`） | 文件改名；会话键规范化；合并重复条目（曾出现 `private:X` 与 `qq:private:X` 两条）；删掉脏键（如 id 少一位的空壳 `qq:private:100000009`） |
 | `state/persona-cache.json`、`state/feedback.json` | 顶层与 `entries` 里的裸 key 改写为规范 key |
 | `state/behavior-backups/` | 整目录删除：它是预设层的备份，随预设层一起消失 |
 | `state/mode.json`、`state/runtime.json` | 孤儿文件（`src/` 内无读取方），删除 |
@@ -147,7 +147,6 @@ sticker:                    # 表情包
 # 送达方式（`delivery.mode`）都在 `scheduling:` 段，不在这一块。
 
 # 延后回话（`turn.deferred.{enabled,minQuietMs,maxQuietMs}`）也在 `scheduling:` 段：
-# 它是回合预算的一部分，和 `turn.maxMs` 放在一起。
 ```
 
 `bootstrap`（会话首轮开场）与操作者通道（定时任务、控制台手动唤醒、`/say`）不受这组开关控制，它们走 operator 轴；行为配置只决定「用户消息能引起什么」。
@@ -174,7 +173,6 @@ platform.yml 的 behavior 段（平台默认）
 | 首条延迟 | `pacing.replyDelayMs {2000,8000}` | `{1200,3000}` |
 | 选择性沉默 | `pacing.skipProbability 0.15` | `0` |
 | 长时间冷场 | `trigger.events.idle true`、`spin {afterMs 360000, probability 0.25, cooldownMs 1800000}` | `idle false`、`spin {1800000, 0.2, 5400000}` |
-| 回合上限 | `turn.maxMs 60000` | `600000` |
 | 送达方式 | `delivery.mode forward`（最终文字自动发） | `tool`（只认发送工具） |
 
 两档的完整取值就是 `src/scheduling/config.mjs` 的 `SCHEDULING_PRESET_VALUES`，文档里的表只是摘要；想复刻哪一档，写 `preset: social-v1|social-v2`，再按需覆盖单键。
@@ -359,7 +357,7 @@ deliverPromptNow:
 | `state/` 大面积重写写坏 | 先整体复制到 `state.backup-<日期>/`（临时，验证后删），再重写 |
 | `qq:direct:*` 等历史 key 失效 | 属于本次目标；重写前先跑扫描清单并存到临时文件，核对条数 |
 | 删 v1 后「在场参与」手感差异 | 由 `pace` 的在场窗口与选择性沉默覆盖；手感参数写在该平台的 `behavior` 段里，可现场调 |
-| 慢回合（长工具链）里许可被 TTL 提前作废 | `turnOpen` 期间不看 TTL；`MAX_TURN_MS = 30min` 兜底回收孤儿许可，见 §12 L3.1 |
+| 慢回合（长工具链）里许可被 TTL 提前作废 | `turnOpen` 期间不看 TTL；回合结束、重置或换代时撤销许可 |
 | `bridge.js` 大改回归 | 每完成一步跑 `node --check` + 关键套件；全量在合并前一次性跑 |
 | 平台声明改动影响第三方连接器 | 契约 §4 变更写进 `interface-platform/docs/CONTRACT.md`，并在 CHANGELOG 写明 |
 
@@ -372,7 +370,7 @@ deliverPromptNow:
 - **L1 签发唯一**：只在 `deliverPromptNow` 里调用 `openTurn()`；签发前先过 `behaviorBlocks`（行为层阻断）与手动静默。许可形状 `{ id, key, axis, basis, issuedAt, ttl, generation }`。
 - **L2 校验唯一**：只在 `sendAllowed()`（内部 `checkSend()`）里校验，对每一次实际出站独立校验，不缓存结果、不在别处补判。
 - **L3 生命周期**：
-  1. 受理成功即签发；许可带 `turnOpen` 标记，回合进行中不受 TTL 约束（TTL 只约束「没有回合挂着」的许可）；另有 `MAX_TURN_MS = 30min` 兜底，超时视为回合已死、直接作废，避免崩溃留下孤儿许可。
+  1. 受理成功即签发；许可带 `turnOpen` 标记，回合进行中不受 TTL 约束（TTL 只约束「没有回合挂着」的许可）；重连时只依据同一回合的结束记录收尾。
   2. 回合结束（mux 的 `ended`、模型显式收尾）→ **等这个会话的出站队列排空再释放**：分条投递是后台跑的（句柄先回，条间 0.8–6 秒），立刻撤许可会让第 2 条起被判 `no_grant`、整条方案失败。实现是 `releaseTurnWhenDrained(key)`（`outbox.whenIdle()` → `releaseTurn(key, grantId)`），只按 grant id 释放，排队期间被新回合顶掉就什么都不做。
   3. 投递未开始（`result.ok === false`、抛错、被 `pace` hold）→ 立即释放，不留空许可。
   4. 名单变更（`bumpGeneration`）→ 立刻作废所有在途许可，后续出站一律 `superseded`，不中途换判据。
@@ -387,17 +385,18 @@ deliverPromptNow:
 
 ### 13.1 三级收敛
 
-一轮的终点只有三种说法：模型自己表态（`POST /api/turn/finish`）、回合结束事件（`turn/end`）、或到总时长上限。收敛顺序是「显式 → 事件 → 兜底」，先到者生效：
+桥接按实际事件收尾。执行体在工具调用或审批期间可以持续运行。
 
 | 级别 | 触发 | `via` | `terminal` | 说明 |
 | --- | --- | --- | --- | --- |
 | 1 | `POST /api/turn/finish` | `explicit` | 由模型给 | 唯一强信号；没有在途回合时 409 |
 | 2 | 适配器回执 `turn/end` | `turn/end` | `silent` | 适配器报的结束，不是模型表态 |
-| 3 | `TURN_MAX_MS`（300000）到点 | `deadline` | `timeout` | 防长工具链把回合挂死；过程中不再按静默时长二次截断 |
+| 3 | 重连确认同一回合已结束 | `snapshot` | `unknown` 或 `failed` | 只收尾，不重发快照里的历史回复 |
 | — | 同会话开了新回合 | `superseded` | `unknown` | 旧回合作废，不推进游标 |
-| — | 进程退出 | `superseded` | `unknown` | 同上 |
+| — | 会话重置或退役 | `retired` | `unknown` | 旧许可失效 |
+| — | 正常退出 | `shutdown` | `unknown` | 结束本地记账 |
 
-`terminal` 全集是 `replied` / `silent` / `deferred` / `failed` / `timeout` / `unknown`；只有前三个算「有交代」。`via` 全集是 `explicit` / `turn/end` / `lease` / `superseded`。
+`terminal` 全集是 `replied` / `silent` / `deferred` / `failed` / `timeout` / `unknown`；只有前三个算「有交代」。`via` 记录上表中实际发生的收尾来源。
 
 ### 13.2 `POST /api/turn/finish`
 

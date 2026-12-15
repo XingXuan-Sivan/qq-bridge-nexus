@@ -6,7 +6,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { bridgeHarness } from './audit-bridge-harness.mjs';
 
-const KEY = 'qq:group:1047096216';
+const KEY = 'qq:group:1000000007';
 
 async function capture(config, behavior = {}, files = {}) {
   const bridge = await bridgeHarness({
@@ -80,6 +80,34 @@ test('core-skills：技能只以「名字 + 一句说明」进提示，关掉后
   assert.ok(disabled.length < enabled.length, '关掉技能块后 prompt 应变短');
 });
 
+for (const [key, kinds, directed, expected] of [
+  ['qq:private:123', ['poke'], false, '对方拍了拍你'],
+  ['qq:private:123', ['poke', 'message'], false, '对方是在补充'],
+  ['qq:private:123', ['message'], true, '对方是在补充'],
+  ['qq:group:456', ['message'], true, '不必等对方再次点名'],
+  ['qq:group:456', ['poke'], false, '先看大家在跟谁说话'],
+]) {
+  test('续谈按会话和实际消息选文案 ' + [key, kinds, directed].join(' '), async () => {
+    const h = await bridgeHarness({ savedState: { sessions: {}, socialV2: { conversations: {} } } });
+    h.setReady(true);
+    try {
+      h.getSocialV2State(key).unread = kinds.map((kind, i) => ({
+        seq: i + 1, sender: '小林', userId: '123', kind, text: kind === 'poke' ? '拍了拍你' : '后来呢',
+      }));
+      const out = await h.deliverPromptNow(key, '', {
+        wakeReason: 'poke', continuity: { lastLine: '看过了\n你觉得呢', exchanges: 2, directed },
+      });
+      assert.equal(out.ok, true);
+      const text = h.calls.prompts.at(-1).content.map(part => part.text).join('\n');
+      assert.ok(text.includes(expected), expected);
+      if (key.includes('private')) assert.doesNotMatch(text, /先看大家|再次点名/);
+      assert.match(text, /你刚才发出的消息.*\n- 看过了\n- 你觉得呢/);
+    } finally {
+      await h.close();
+    }
+  });
+}
+
 // 段内续期：不再是另写一段话术，正文与唤醒共用同一条块渲染链路。
 // 判据：正文块在；声明过 continuity 的表情块跟着出现且照常掷提醒；只声明 wake 的块不重复出现。
 test('core-continuity：续期走同一条块渲染，声明 continuity 的块跟着出现', async () => {
@@ -95,7 +123,7 @@ test('core-continuity：续期走同一条块渲染，声明 continuity 的块�
     const out = await bridge.deliverPromptNow(WAKE_KEY, '', { wakeReason: 'poke', continuity: { lastLine: '刚说到那家店', exchanges: 2 } });
     assert.equal(out.ok, true, JSON.stringify(out));
     const text = (bridge.calls.prompts.at(-1)?.content ?? []).map((part) => String(part?.text ?? '')).join('\n');
-    assert.match(text, /（接着上面那段说。）/, '续期正文要跟着出现');
+    assert.match(text, /先看大家在跟谁说话/, '续期正文要跟着出现');
     assert.match(text, /收藏里有 1 个表情/, '声明了 continuity 的表情块跟着出现');
     assert.ok(text.includes('表情包发送提醒：不要一直不发表情包'), '续期照常掷提醒');
     assert.doesNotMatch(text, /会话令牌：/, '只声明 wake 的块不跟着出现');

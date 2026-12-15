@@ -143,12 +143,12 @@ await test('溢出：多次裁剪合并成一个区间，读水位越过末条�
 // ── 4. 策略解析：默认值、覆盖、档位归属 ─────────────────────────────────────
 await test('策略：空配置落到内核默认预设，覆盖值只改自己', () => {
   const fallback = resolveSchedulingPolicy({}, { preset: 'social-v2' });
-  assert.deepEqual(fallback.batching.direct, { quietMs: 0, maxWaitMs: 0 }, '点名不攒批');
+  assert.deepEqual(fallback.batching.direct, { quietMs: 8000, maxWaitMs: 8000 }, '二代点名首轮短合批');
   assert.deepEqual(fallback.batching.ambient, { quietMs: 8000, maxWaitMs: 8000 });
   assert.equal(fallback.pacing.ambient.capacity, 6);
   const tuned = resolveSchedulingPolicy({ batch: { quietMs: 1000, maxWaitMs: 2000 } });
   assert.deepEqual(tuned.batching.ambient, { quietMs: 1000, maxWaitMs: 2000 });
-  assert.deepEqual(tuned.batching.direct, { quietMs: 0, maxWaitMs: 0 }, '直接档不随环境档变化');
+  assert.deepEqual(tuned.batching.direct, { quietMs: 8000, maxWaitMs: 8000 }, '直接档不随环境档变化');
 });
 
 await test('策略：档位归属 —— 点名走 direct，时钟不耗预算，其余 ambient', () => {
@@ -170,7 +170,7 @@ await test('策略：档位归属 —— 点名走 direct，时钟不耗预算�
 await test('策略：clock 与 ambient 共用同一套合批窗口', () => {
   const policy = resolveSchedulingPolicy({ batch: { quietMs: 1000, maxWaitMs: 2000 } });
   assert.deepEqual(batchLimits(policy, 'clock'), batchLimits(policy, 'ambient'));
-  assert.deepEqual(batchLimits(policy, 'direct'), { quietMs: 0, maxWaitMs: 0 });
+  assert.deepEqual(batchLimits(policy, 'direct'), { quietMs: 8000, maxWaitMs: 8000 });
 });
 
 // ── 5. 桥接侧接线 ──────────────────────────────────────────────────────────
@@ -181,10 +181,10 @@ await test('策略：clock 与 ambient 共用同一套合批窗口', () => {
 const QUIET = {
   trigger: {
     events: {
-      atMention: true, keywords: [], backlog: true,
+      atMention: true, keywords: [], backlog: true, probability: 0,
     },
   },
-  batch: { quietMs: 1000, maxWaitMs: 1000 },
+  batch: { directMs: 0, quietMs: 1000, maxWaitMs: 1000 },
 };
 
 const groupEvent = (messageId, text) => ({
@@ -248,16 +248,19 @@ await test('接线：回合在跑时有人找它，消息直接注进这一轮�
     const before = h.calls.prompts.length;
     // 回合在跑 = 会话被占住（生产里由 pendingWakeKeys 表示）
     h.pendingWakeKeys.add('qq:group:456');
+    await h.handleIncoming('group', '456', groupEvent(7202, '补充一下条件'), h.cfg);
     h.scheduleWakeV2('qq:group:456', 'atMention');
-    await new Promise((resolve) => setTimeout(resolve, 60));
+    const deadline = Date.now() + 3000;
+    while (h.calls.prompts.length === before && Date.now() < deadline) await new Promise(resolve => setTimeout(resolve, 20));
 
     const fresh = h.calls.prompts.slice(before);
     const injected = fresh.filter((params) => JSON.stringify(params).includes('回合进行中'));
     assert.equal(injected.length, 1, '回合在跑时 @ 它，应该把消息注进当前回合');
-    assert.ok(JSON.stringify(injected[0]).includes('在吗，帮我看个东西'), '注入内容要带上那条消息');
+    assert.ok(JSON.stringify(injected[0]).includes('补充一下条件'));
+    assert.ok(!JSON.stringify(injected[0]).includes('在吗，帮我看个东西'), '首轮已递交的消息不能重复追加');
     const rows = fs.readFileSync(path.join(h.temp, 'state', 'scheduling.jsonl'), 'utf8')
       .split('\n').filter(Boolean).map((line) => JSON.parse(line));
-    assert.equal(rows.filter((row) => row.kind === 'inject' && row.ok === true).length, 1, '注入成功要留一行台账');
+    assert.equal(rows.filter((row) => row.kind === 'steer' && row.ok === true).length, 1, '注入成功要留一行台账');
     assert.equal(rows.filter((row) => row.kind === 'queue').length, 1, '排队原因仍要保留兜底，注入只是提前看见');
   } finally { await h.close(); }
 });

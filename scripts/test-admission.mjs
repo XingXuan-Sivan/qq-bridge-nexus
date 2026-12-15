@@ -5,7 +5,6 @@ import {
   BASIS_TTL_MS,
   DIRECT_KINDS,
   GRANT_TTL_MS,
-  MAX_TURN_MS,
   canEverRun,
   canStartUnprompted,
   checkSend,
@@ -145,7 +144,11 @@ test('⑥ 出站校验：无许可 / 换代 / 过期 / 越界 / 非法标识', (
   // 开回合之后不受 TTL 限制，直到收尾。
   markTurnOpen(KEY, grant.id);
   assert.equal(checkSend(grant, KEY, grant.issuedAt + GRANT_TTL_MS + 1).ok, true);
-  assert.equal(checkSend(grant, KEY, grant.issuedAt + MAX_TURN_MS + 1).code, 'expired', '孤儿许可要有上限');
+  const later = grant.issuedAt + 6 * 3600000;
+  assert.ok(checkSend(grant, KEY, later).ok);
+  assert.equal(openTurn({ key: KEY, operator: true, snapshot: activeOnly(), now: later }).grant.id, grant.id);
+  releaseTurn(KEY, grant.id);
+  assert.equal(checkSend(grant, KEY, later).ok, false);
 
   resetAdmission();
   setOwnerKey(OWNER);

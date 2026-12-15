@@ -5,25 +5,21 @@
 //   · scheduling.jsonl：按叫醒决策记「为什么叫、等了多久」；
 //   · 本账：按回合记「叫醒之后发生了什么」——结束信号从哪来、用了多少步、调了几次工具。
 //
-// 结束信号三级收敛里的「谁收的尾」靠 `via` 区分（见 docs/spec/MESSAGE_LINK.md §5.3）：
-// 显式终态（`/api/turn/finish`）/ 平台 turn-end / 租约超时 / 被下一次投递顶掉。
+// 收尾由回合契约传入，台账只记录事实，不自行判定超时。
 
 import fs from 'node:fs';
 import path from 'node:path';
 
 /** 单个台账文件的上限，超过就轮转到 `<file>.1`（只留一份旧文件）。 */
 export const TURN_LOG_MAX_BYTES = 8 * 1024 * 1024;
-/** 未收尾的回合最多记这么久；超过按超时结账，防止进程长期运行后无穷堆积。 */
-export const TURN_OPEN_TIMEOUT_MS = 15 * 60 * 1000;
 
-const VIA_VALUES = new Set(['turn/end', 'explicit', 'lease', 'superseded']);
+const VIA_VALUES = new Set(['turn/end', 'explicit', 'snapshot', 'retired', 'shutdown', 'superseded']);
 
 /**
  * @param {{
  *   file: string,
  *   now?: () => number,
  *   maxBytes?: number,
- *   openTimeoutMs?: number,
  *   onError?: (error: Error) => void,
  * }} opts
  */
@@ -31,7 +27,6 @@ export function createTurnLog({
   file,
   now = () => Date.now(),
   maxBytes = TURN_LOG_MAX_BYTES,
-  openTimeoutMs = TURN_OPEN_TIMEOUT_MS,
   onError = () => {},
 } = {}) {
   const previous = `${file}.1`;
@@ -81,14 +76,6 @@ export function createTurnLog({
     return append(row);
   }
 
-  function sweep(at = now()) {
-    for (const [sessionId, record] of open) {
-      if (at - record.startedAt < openTimeoutMs) continue;
-      open.delete(sessionId);
-      settle(record, { terminal: 'timeout', via: 'lease', endedAt: at });
-    }
-  }
-
   /**
    * 开一个回合。同一会话已有未收尾的回合时先按 `unknown` 结掉 —— 那是上一轮的
    * turn-end 丢了（重连快照没带上），不结掉就会把两轮的步数算在一起。
@@ -96,7 +83,6 @@ export function createTurnLog({
   function start({ key, sessionId, reason, tier, promptChars, runId, runExchanges, continuity }) {
     if (!sessionId || !key) return null;
     const at = now();
-    sweep(at);
     const prev = open.get(sessionId);
     if (prev) {
       open.delete(sessionId);
@@ -146,5 +132,5 @@ export function createTurnLog({
     return open.size;
   }
 
-  return { start, finish, noteStep, noteToolCall, turnIdOf, sweep, size };
+  return { start, finish, noteStep, noteToolCall, turnIdOf, size };
 }

@@ -22,7 +22,7 @@
 | `section` | 否 | `null` 自动：顶层恒节、有子节点恒节、叶子默认内联；`true/false` 显式。 |
 | `source` | 是 | 来源；由注册时 owner 推导，不接受伪造。 |
 | `label` | 是 | 控制台显示名。 |
-| `prepare` | 否 | `({ sessionKey, reason, trigger, budgetMs, signal }) => any`；唤醒开始时与其他节点并发跑，共用一个总预算；结果进 `ctx.prepared[id]`，超预算或抛错按本轮无数据。 |
+| `prepare` | 否 | `({ sessionKey, reason, trigger, role?, budgetMs, signal, report }) => any`；各档案在投递前并发取数，共用一个总预算；结果进 `ctx.prepared[id]`，超预算或抛错按本轮无数据。 |
 | `render` | 否 | `(ctx) => string \| {text, attrs?}`；`preset`/`pull` 可省略。 |
 | `deliver` | 否 | `custom` 时返回 `'full' \| 'ref' \| 'omit'`；非 `custom` 出现即报错。 |
 | `afterDeliver` | 否 | `custom` 投递成功后提交状态；非 `custom` 出现即报错。 |
@@ -51,7 +51,7 @@
 | `backfill` | `true` 表示补收的历史消息（有才出现） |
 
 - 时钟类唤醒（`timeout`、`idle`、`followup` 等档位为 `clock` 的原因）没有触发消息，给 `null`；不拿上一条旧消息顶替。
-- 一条入站只交给一次唤醒：消息驱动的唤醒取走后即清空，期间没有新消息的下一枪是 `null`；两次唤醒之间来了新消息，给的是最近一条。
+- 一条入站只交给一次唤醒：消息驱动的唤醒取走后即清空，期间没有新消息的下一枪是 `null`；通常取最近一条。直接来信合批期间若另一人插话，优先保留直接触发者，其他消息仍在快照中。
 
 ## 3. 树、位次与所有权
 
@@ -78,19 +78,15 @@ notice → identity → persona → safety → mechanics → style → situation
 
 ## 5. 装配
 
-`assemblePrompt({ registry, config, key, sessionId, profiles, reasons, ctx, fold, commit })` 是纯函数：
-
-1. 收集可用节点，建树并校验；
-2. 按 `when` 过滤；
-3. 按树序渲染（父节点先渲染自身的正文，子节点随后）；
-4. 对每个非空节点做投递决策；
-5. `ref` 统一替换为「和上次一样，没有变化。」；
-6. 按 `section` 包装，返回 `text`、`report`、`nodes`；
-7. 发送成功后调用 `commit()`：系统对 `auto` 节点 `markRendered`，`custom` 节点调 `afterDeliver`；预览传 `commit:false`，不写台账。
+`buildPromptTree` 选取本次档案的节点，取数后调用 `assemblePrompt({ tree, history, config, key, sessionId, ctx, fold, bootstrap, forceFull })`。装配器按树序渲染，计算投递计划并包装标签。返回 `text`、`report` 和 `commit()`，其中 `report.nodes` 是本轮明细。宿主受理成功才提交，预览不调用 `commit()`。
 
 正文分隔由装配器统一补 `\n\n`；节点不拼空行。空节点整段消失，不留空行。没有节点级长度上限、没有总量裁剪、没有按排序丢弃节点。
 
 ## 6. 投递与折叠
+
+普通唤醒选择 `wake` 和 `context`，段内新回合与在途追加共用 `continuity`。插件一次注册即可声明多个档案，取数阶段可以读取同一份角色和触发消息投影。计时器唤醒没有触发消息。`report` 可报告取数结果。
+
+增量投递先核对会话、执行体上下文、人格版本、权限及节点渲染器。插件资料和自动折叠的叶节点与上次成功交付的正文相同时，报告标记 `unchanged`，字数为零。当前消息、必需节点和自定义投递逻辑保留。压缩和会话退役会清除增量记录。`empty` 表示无内容，排障时应与 `unchanged` 分开。其余节点接着执行以下折叠规则。
 
 - `fold` 三态：
   - `full`：每轮全文，不记账；
@@ -129,7 +125,7 @@ notice → identity → persona → safety → mechanics → style → situation
 
 - `plugin.json` `apiVersion: 4`；`prompt.blocks` 只允许 `{ id, label, when }`。
 - `ctx.prompt.register(definition)` 注册节点；清单声明与运行时注册按 id 完全一致，少注册/多注册都报错。
-- 节点可取数也可以只渲染：声明了 `prepare` 的节点，`render` 只读 `ctx.prepared[id]`（同步纯函数），取数在唤醒开始时由宿主并发跑完，总预算为 `plugins.limits.prepareBudgetMs`。`trigger` 的字段见 §2；`signal` 在会话被重置或退役时取消。
+- 节点可取数也可以只渲染：声明了 `prepare` 的节点，`render` 只读 `ctx.prepared[id]`（同步纯函数），取数在每次投递前由宿主并发完成，总预算为 `plugins.limits.prepareBudgetMs`。`trigger` 的字段见 §2；`signal` 在会话被重置或退役时取消。
 - `owner` 由宿主机按插件 id 填 `plugin:<id>`；插件不能伪造 `source`。
 - 冲突（重复 `id`、顶层 `tag`、非法 `parent`）只让该插件整棵子树不加载，核心与其他插件不受影响；核心冲突启动失败。
 - 需要调整别人的内容，只能在自己的子树里注册，或挂锚点 append。
@@ -139,7 +135,7 @@ notice → identity → persona → safety → mechanics → style → situation
 ```text
 GET   /api/prompt/tree?profile=wake    → { profile, totalWarn, autoFold, refreshWakes, personaInjectChars, stats, nodes }
 PATCH /api/prompt/config               → { totalWarn?, autoFold?, refreshWakes?, personaInjectChars?, changes?: [{ id, enabled }] }
-GET   /api/prompt/preview?key=…&profile=… → { text, report, chars }
+GET   /api/prompt/preview?key=…&profile=… → { text, blocks, chars }
 ```
 
 - 节点 DTO 含 `id/parent/depth/source/label/tag/section/profiles/reasons/anchor/order/fold/required/enabled/switchable/switchReason/hasChildren`，不含本轮统计。

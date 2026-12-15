@@ -72,14 +72,14 @@ test('③ 唤醒原因不再决定准入：没有分类表，也没有两轴函�
     assert.equal(new RegExp(`\\b${symbol}\\b`).test(BRIDGE), false, `bridge.js 里不应再有 ${symbol}`);
   }
   // 原因仍然被计算，但只用于观测与投递内容，不进准入。
-  // 触发面来自平台调度的 trigger.events（wakeOf(st, event)）；冷场只有一条链（trigger.events.idle
+  // 触发面来自平台调度的 trigger.events（signalReason）；冷场只有一条链（trigger.events.idle
   // + 调度器的 spin）：主动机会定时器连同配置一起删掉，别再长回来。
   for (const symbol of ['scheduleProactiveCheckV2', 'cancelProactiveCheckV2', 'proactiveTimer', 'socialV2\\.proactive', 'proactiveCheck']) {
     assert.equal(new RegExp(symbol).test(BRIDGE), false, `bridge.js 里不该再有 ${symbol}`);
   }
   assert.match(BRIDGE, /scheduleWakeV2\(key, 'idle'\)/, '冷场唤醒走 idle');
   assert.match(BRIDGE, /function rescheduleWakeTimersAfterAccessChange\(/, '准入变化只重排唤醒定时器');
-  assert.match(BRIDGE, /function wakeOf\(st, event\) \{/);
+  assert.match(BRIDGE, /const plan = planInbound\(\{/);
   assert.match(BRIDGE, /function triggerEventsV2\(\) \{/, '触发面只从平台调度读一处');
 });
 
@@ -148,4 +148,201 @@ test('⑥ 真实投递：关掉主动后无人点名的唤醒不开回合，直�
   } finally {
     await h.close();
   }
+});
+
+test('无限潜水不封锁主动机会，有限租约按 ISO 到期时间判断', async () => {
+  const h = await bridgeHarness();
+  try {
+    const st = h.getSocialV2State('qq:group:456');
+    const now = Date.now();
+    assert.equal(h.sleepLeaseBlocksSpinV2(st, now), false);
+    st.wakeConfig = { infinite: false, sleepUntil: new Date(now + 1000).toISOString() };
+    assert.equal(h.sleepLeaseBlocksSpinV2(st, now), true);
+    assert.equal(h.sleepLeaseBlocksSpinV2(st, now + 1000), false);
+  } finally { await h.close(); }
+});
+
+test('主动关闭后，定时唤醒不能借用未读点名或沿用撤权前的发送许可', async () => {
+  const h = await bridgeHarness();
+  const key = 'qq:group:456';
+  try {
+    h.setMode('reserved2');
+    h.state.defaults.proactive = { mode: 'deny', entries: [] };
+    const st = h.getSocialV2State(key);
+    h.appendSocialV2Message(key, '甲', '在吗', '在吗', false, 1, [], '123', [], { direct: 'at', time: Date.now() });
+    assert.equal(h.openTurn(key, {}).ok, true);
+    const guard = h.captureSendGuard(key);
+    guard();
+    h.state.defaults.proactive = { mode: 'allow', entries: [] };
+    h.rescheduleWakeTimersAfterAccessChange();
+    assert.ok(!st.spinTimer);
+    assert.throws(guard);
+    await h.deliverWakeV2(key, 'timeout');
+    assert.equal(h.calls.prompts.length, 0);
+    await h.deliverWakeV2(key, 'atMention');
+    assert.equal(h.calls.prompts.length, 1);
+    assert.throws(guard, '新一轮许可不能被旧队列借用');
+  } finally { await h.close(); }
+});
+
+import * as spinLogic from '../src/scheduling/spin.mjs';
+import { resolveSchedulingConfig } from '../src/scheduling/config.mjs';
+import { createScheduler as createWakeScheduler } from '../src/scheduling/scheduler.mjs';
+import { bucketTierOf } from '../src/scheduling/heat.mjs';
+import { tierOf } from '../src/scheduling/policy.mjs';
+import { paceVerdict } from '../src/session/pace.mjs';
+
+test('两只时钟独立，只有实际发言才记无人回应冷却，来信不重抽间隔', () => {
+  const { spin } = resolveSchedulingConfig().config;
+  const now = new Date(2026, 4, 1, 12).getTime();
+  const clock = spinLogic.startClock(spin, now, () => 0.5);
+  const st = { lastIncomingAt: now, spinClock: clock };
+  assert.equal(clock.probe, 0);
+  assert.equal(clock.check, now + 3600000);
+  spinLogic.spoken(st, spin.idle, now, 'atMention');
+  assert.equal(clock.probe, now + 360000);
+  spinLogic.incoming(clock, spin.idle, now + 1000);
+  assert.equal(clock.probe, now + 361000);
+  assert.equal(clock.check, now + 3600000);
+  assert.equal(spinLogic.due(st, spin, clock.probe), 'idle');
+  spinLogic.spoken(st, spin.idle, now + 362000, 'idle');
+  assert.equal(clock.probe, 0, '默认不追问');
+  assert.equal(spinLogic.due(st, spin, clock.check, () => 0), 'proactive');
+  const sent = clock.check;
+  assert.equal(spinLogic.due(st, spin, sent, () => 0), 'proactive', '上次只是检查');
+  spinLogic.spoken(st, spin.idle, sent, 'proactive');
+  assert.equal(spinLogic.due(st, spin, clock.check, () => 0), undefined);
+  st.lastIncomingAt = clock.check - 1000;
+  assert.equal(spinLogic.due(st, spin, clock.check, () => 0), undefined);
+  assert.equal(spinLogic.due(st, spin, clock.check, () => 0), 'proactive');
+  assert.equal(spinLogic.startClock({ ...spin, proactive: { ...spin.proactive, enabled: false } }, now).check, 0);
+});
+
+test('夜间和近期、频繁发言系数只作用于开话题，概率只判一次', () => {
+  const { spin } = resolveSchedulingConfig().config;
+  for (const [hour, night] of [[23, true], [0, true], [7, true], [8, false], [22, false]]) {
+    const now = new Date(2026, 4, 1, hour).getTime();
+    const st = { lastAiReplyAt: now - 1, sentTimes: Array(5).fill(now - 1000) };
+    const expected = 0.3 * 0.5 * (night ? 0.3 : 1) * 0.3;
+    assert.equal(spinLogic.probability(spin, 'proactive', st, now), expected);
+    assert.equal(spinLogic.probability(spin, 'idle', st, now), 0.25);
+    let rolls = 0;
+    const pass = paceVerdict({ st, now, policy: { spin }, reason: 'proactive', rng: () => { rolls++; return expected - 0.001; } });
+    assert.equal(pass.action, 'speak');
+    assert.equal(rolls, 1);
+  }
+});
+
+test('检查与首探同时到期只选首探，追加只跟在实际发言后，来信取消追加', () => {
+  const { spin } = resolveSchedulingConfig({ preset: 'social-v1' }).config;
+  const now = Date.now();
+  const st = { lastIncomingAt: now, spinClock: spinLogic.startClock(spin, now) };
+  spinLogic.spoken(st, spin.idle, now, 'private');
+  const clock = st.spinClock;
+  clock.check = clock.probe;
+  const at = clock.check;
+  assert.equal(spinLogic.due(st, spin, at), 'idle');
+  assert.ok(clock.check > at);
+  assert.equal(clock.probe, 0);
+  spinLogic.spoken(st, spin.idle, at, 'idle');
+  assert.equal(clock.probe, at + 120000);
+  spinLogic.incoming(clock, spin.idle, at + 1);
+  assert.equal(clock.probe, 0);
+});
+
+test('主动机会耗普通预算，额度不足时不补跑', () => {
+  const key = 'fixture:room:1';
+  const engine = createWakeScheduler({ takeBudget: () => ({ ok: false, retryAt: Date.now() + 5000 }) });
+  try {
+    for (const reason of ['idle', 'proactive']) {
+      assert.equal(bucketTierOf(reason, tierOf(reason)), 'ambient');
+      engine.inbound(key, { reason, immediate: true });
+      assert.equal(engine.stateOf(key).state, 'idle');
+    }
+  } finally { engine.dispose(); }
+});
+
+test('真实计时回放：无限潜水可开话题，离线、忙碌、有限潜水及任一名单关闭时跳过', async () => {
+  const h = await bridgeHarness({ scheduling: { spin: { proactive: { probability: 1 }, dynamic: { enabled: false } } } });
+  const key = 'qq:group:456';
+  const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
+  try {
+    const st = h.getSocialV2State(key);
+    await pause(15);
+    async function expire() {
+      st.spinClock.check = Date.now();
+      h.armSpinTimer(key);
+      for (let i = 0; i < 100 && st.spinClock.check <= Date.now(); i++) await pause(5);
+      assert.ok(st.spinClock.check > Date.now());
+    }
+    h.setReady(false);
+    await expire();
+    h.setReady(true);
+    h.userInbound.set('qq', { state: 'closed' });
+    await expire();
+    h.userInbound.set('qq', { state: 'open' });
+    h.pendingWakeKeys.add(key);
+    await expire();
+    h.pendingWakeKeys.delete(key);
+    st.wakeConfig.infinite = false;
+    st.wakeConfig.sleepUntil = new Date(Date.now() + 60000).toISOString();
+    h.setupSleepTimerV2(key);
+    await expire();
+    assert.equal(h.calls.prompts.length, 0);
+    for (const axis of ['passive', 'proactive']) {
+      const prior = h.state.defaults[axis];
+      h.state.defaults[axis] = { mode: 'allow', entries: [] };
+      h.rescheduleWakeTimersAfterAccessChange();
+      assert.ok(!st.spinTimer && !h.wakeScheduler.stateOf(key).dueAt);
+      h.state.defaults[axis] = prior;
+      h.rescheduleWakeTimersAfterAccessChange();
+      assert.ok(st.spinClock.check >= Date.now() + 1799000);
+    }
+    st.wakeConfig.infinite = true;
+    h.setupSleepTimerV2(key);
+    await expire();
+    for (let i = 0; i < 100 && !h.calls.prompts.length; i++) await pause(10);
+    assert.equal(h.calls.prompts.length, 1);
+    assert.equal(st.lastWakeReason, 'proactive');
+    h.recordSentMessagesV2(key, ['模拟发出']);
+    assert.ok(st.lastProactiveAt);
+    assert.equal(st.spinClock.probe, 0);
+  } finally { await h.close(); }
+});
+
+test('非默认平台的主动策略来自自己的档案', async () => {
+  const h = await bridgeHarness({ files: {
+    'profiles/platforms/example/platform.yml': 'scheduling:\n  preset: social-v2\n  spin:\n    proactive:\n      enabled: false\n',
+  } });
+  const { configureKeys } = await import('../src/session/key.mjs');
+  const types = { group: 'group', private: 'direct' };
+  try {
+    configureKeys({ platform: 'qq', types, platforms: { example: { room: 'group' } } });
+    assert.equal(h.schedulingPolicyV2('example:room:123').spin.proactive.enabled, false);
+    assert.equal(h.schedulingPolicyV2('qq:group:456').spin.proactive.enabled, true);
+  } finally {
+    configureKeys({ platform: 'qq', types });
+    await h.close();
+  }
+});
+
+test('排队期间撤权再放开也不投旧请求，保留之后的正常点名', async () => {
+  const h = await bridgeHarness();
+  const key = 'qq:group:456';
+  try {
+    h.getSocialV2State(key);
+    const queue = { running: true, queue: [] };
+    h.promptQueues.set(key, queue);
+    const done = h.deliverPrompt(key, '', { wakeReason: 'timeout' });
+    h.state.defaults.proactive = { mode: 'allow', entries: [] };
+    h.rescheduleWakeTimersAfterAccessChange();
+    h.state.defaults.proactive = { mode: 'allow', entries: [key] };
+    h.rescheduleWakeTimersAfterAccessChange();
+    queue.running = false;
+    await h.processPromptQueue(key);
+    assert.equal((await done).skipped, true);
+    assert.equal(h.calls.prompts.length, 0);
+    await h.deliverWakeV2(key, 'atMention');
+    assert.equal(h.calls.prompts.length, 1);
+  } finally { await h.close(); }
 });

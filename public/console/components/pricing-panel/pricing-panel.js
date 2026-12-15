@@ -87,8 +87,8 @@ export function mountPricingPanel(host, { onSaved } = {}) {
       <span class="meta">平台</span><span class="tag" data-pricing-agent>—</span>
       <span class="meta">默认模型</span><code data-pricing-model>—</code>
       <span data-pricing-source></span>
+      <span class="meta" data-pricing-status role="status"></span>
     </div>
-    <p class="meta" data-pricing-status role="status"></p>
     <p class="meta" data-pricing-policy></p>
     <p class="meta" data-pricing-gap hidden></p>
     <div data-pricing-table></div>
@@ -283,31 +283,24 @@ export function mountPricingPanel(host, { onSaved } = {}) {
   function statusFor() {
     if (!view) return ['价目表读取中…', 'info'];
     if (!view.model) {
-      return ['还没有默认模型：先在「模型与思考强度」里选一个，价目表跟着它匹配。', 'info'];
+      return ['请先选择默认模型。', 'info'];
     }
     if (view.match?.priced) {
-      const tier = view.match.tierLabel ? ` · 现在${view.match.tierLabel}` : '';
-      return [`已匹配「${view.match.label || view.model}」的价目${tier}`, 'ok'];
+      return [view.match.tierLabel ? `当前为${view.match.tierLabel}` : '已匹配价目', 'ok'];
     }
-    return [`价目表里没有「${view.model}」：在下面这一行填好单价并保存，历史花费会按新表重算。`, 'err'];
+    return [`价目表里没有「${view.model}」`, 'err'];
   }
 
   function policyText() {
-    const policy = view?.policy;
-    if (!policy) return '这个 Agent 平台没有任何价目口径：单价只能在这里补，补完才有峰谷之分。';
-    const peak = policy.windows?.length
-      ? `${weekdaysText(policy.weekdays)} ${hoursText(policy.windows)} ×${policy.multiplier}`
-      : '全天同价';
-    const holiday = policy.holidayCount ? ` · 法定节假日 ${policy.holidayCount} 天不计高峰` : '';
-    return `表里是空闲价；平台申报的高峰口径：${peak}${holiday}。`
-      + '每个模型可以在「操作」里单独改高峰时段、星期与倍数，保存后进本机覆盖层。';
+    if (!view?.policy) return '平台未提供默认价目，可在此补录。';
+    return '表中为非高峰单价，可按模型编辑高峰时段和倍数。修改仅在本机生效。';
   }
 
   function gapText() {
     const gaps = (view?.coverage ?? []).filter((item) => !item.priced);
     if (!gaps.length) return '';
-    const names = gaps.map((item) => item.label || item.model).join('、');
-    return `账本里还有 ${gaps.length} 个模型没有价目（${names}）：token 都记着，补上单价后金额立即重算。`;
+    const names = gaps.slice(0, 3).map(item => item.label || item.model).join('、') + (gaps.length > 3 ? '…' : '');
+    return `${gaps.length} 个模型待补价（${names}），保存后重算历史费用。`;
   }
 
   function paintTable() {
@@ -333,9 +326,9 @@ export function mountPricingPanel(host, { onSaved } = {}) {
       meta: `${base.length} 个模型 · ${unitText(view?.table?.unit ?? 1e6)}`,
       actions: inlineActions({
         items: [
-          { id: 'pricingAdd', label: '添加模型', small: true, attrs: { 'data-price-action': 'add' } },
-          { id: 'pricingSave', label: '保存覆盖', variant: 'primary', small: true, attrs: { 'data-price-action': 'save' } },
-          { id: 'pricingReset', label: '还原默认价目', variant: 'danger', small: true, attrs: { 'data-price-action': 'reset' } },
+          { id: 'pricingAdd', label: '添加模型', attrs: { 'data-price-action': 'add' } },
+          { id: 'pricingSave', label: '保存覆盖', variant: 'primary', attrs: { 'data-price-action': 'save' } },
+          { id: 'pricingReset', label: '还原默认价目', variant: 'danger', attrs: { 'data-price-action': 'reset' } },
         ],
         status: SAVE_MSG_ID,
       }),

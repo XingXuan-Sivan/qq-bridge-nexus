@@ -35,6 +35,12 @@ function normalizeProperty(path, raw, errors) {
     return null;
   }
   const property = { type };
+  if (raw.visibleWhen !== undefined) {
+    const rule = raw.visibleWhen;
+    if (isPlainObject(rule) && typeof rule.field === 'string' && KEY_RE.test(rule.field) && typeof rule.value === 'string') {
+      property.visibleWhen = { field: rule.field, value: rule.value };
+    } else fail(errors, path, 'visibleWhen 需要字段名和匹配值');
+  }
   if (typeof raw.title === 'string' && raw.title.trim()) property.title = raw.title.trim().slice(0, 80);
   if (typeof raw.description === 'string' && raw.description.trim()) property.description = raw.description.trim().slice(0, 300);
   if (raw.default !== undefined) {

@@ -1,7 +1,7 @@
 // 人物插件控制台路由：只测契约（路径、参数、字段），不碰真实插件状态。
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { registerConsoleRoutes } from '../builtin-plugins/people/routes.mjs';
+import { registerConsoleRoutes } from '../people/routes.mjs';
 
 function fixture() {
   const person = {

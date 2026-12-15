@@ -108,3 +108,9 @@ _probe/
 # 平台话术的出厂副本（运行时生成）
 config/platform/.factory/
 .commitmsg*
+
+# 运行期间由用户或插件创建的人格卡仅保留在本机。内置卡已由 Git 跟踪。
+/roles/*.md
+!/roles/README.md
+!/roles/小鲸鱼.md
+!/roles/傲娇助手.md

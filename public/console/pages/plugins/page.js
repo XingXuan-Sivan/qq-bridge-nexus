@@ -3,6 +3,7 @@
 // 清单只放摘要与插件动作（配置 / 启停 / 重载 / 卸载）：点「配置」直接落详情页的配置标签，
 // 点卡片进概览。路由：#plugins 是清单，#plugins/<id>[/<tab>] 是某个插件的详情。两个视图都常驻本页 DOM，
 // 切子段只切显隐 —— 来回切不会丢掉清单的滚动位置。设置与安装都在别处：设置进弹窗，安装走市场。
+import { invalidatePlugins, marketIndex, pluginListing } from '../../js/plugin-data.js';
 import { api } from '../../js/api.js';
 import { esc, showConsoleToast } from '../../js/ui.js';
 import { getCurrentPage, onPageRefresh, onPageRoute, setConsolePage } from '../../js/router.js';
@@ -16,11 +17,11 @@ import { mountPluginDetail, unmountPluginDetail } from './plugin-detail.js';
 import { openPluginSettings } from './settings.js';
 import { bindSearchBox } from '../../components/search-box/search-box.js';
 import { initTabs, tabsHtml } from '../../components/tabs/tabs.js';
-import { activate as activateMarket, mount as mountMarket, unmount as unmountMarket } from './market-tab.js';
+import { activate as activateMarket, mount as mountMarket } from './market-tab.js';
 
 const ACTION_LABELS = { enable: '启用', disable: '停用', uninstall: '卸载' };
 
-// 当前画出来的子路由；空表示在清单页。详情只在换插件 / 换标签时重挂：重画会丢掉表单草稿与状态位。
+// 当前画出来的子路由；空表示在清单页。详情只在换插件时重挂：重画会丢掉表单草稿与状态位。
 let routeSub = '';
 let routeTab = '';
 
@@ -35,10 +36,8 @@ const FILTER_LABELS = { active: '启用', disabled: '停用', updated: '有更�
 let marketEntry = null;
 // 插件 id → 市场里的新版本号：只有从市场装过、且源里有更新时才有条目。
 let pluginUpdates = new Map();
-// 更新信息只是角标：失败或过期都不该挡住已安装列表，五分钟内复用上一次结果。
-let pluginUpdatesAt = 0;
-let pluginUpdatesFlight = null;
-const PLUGIN_UPDATES_TTL_MS = 5 * 60 * 1000;
+let updateSource = '';
+let listMarkup = null;
 let pluginsTabs = null;
 
 // 卡片外壳统一由 card 组件生成（page.html 只留 #pluginsHost 宿主）。
@@ -132,12 +131,13 @@ function paint({ sub = '', tab = '' } = {}) {
   });
 }
 
-/** 版本标签：有更新时变金并带上箭头，点它就升级。 */
+/** 版本标签：有更新时变金并带上箭头，升级在详情页操作。 */
 function versionBadge(plugin) {
   const latest = pluginUpdates.get(plugin.id);
-  if (!latest) return tag(`v${plugin.version || '—'}`, { type: 'primary' });
+  const attrs = { 'data-version-of': plugin.id };
+  if (!latest) return tag(`v${plugin.version || '—'}`, { type: 'primary', attrs });
   return tag(`↑ v${latest}`, {
-    type: 'warning',
+    type: 'warning', attrs,
     title: `有新版本：v${plugin.version || '—'} → v${latest}`,
   });
 }
@@ -194,28 +194,25 @@ function pluginCardHtml(plugin) {
   });
 }
 
-/** 更新信息随清单一起取，但只做角标：失败不挡列表，成功一次缓存五分钟。 */
-async function loadUpdates(plugins, { force = false } = {}) {
-  if (!plugins.length) return;
-  if (!force && pluginUpdatesAt && Date.now() - pluginUpdatesAt < PLUGIN_UPDATES_TTL_MS) return;
-  if (pluginUpdatesFlight) return pluginUpdatesFlight;
-  pluginUpdatesFlight = (async () => {
-    try {
-      const listing = await api('/api/plugins/market');
-      const next = new Map();
-      for (const item of listing?.entries ?? []) {
-        if (item.updateAvailable && item.version) next.set(item.name, item.version);
-      }
-      pluginUpdates = next;
-      pluginUpdatesAt = Date.now();
-    } catch {
-      // 没有配置索引源或索引暂时不可达：卡片照常显示当前版本，下次刷新再补。
-      pluginUpdatesAt = Date.now();
-    } finally {
-      pluginUpdatesFlight = null;
-    }
-  })();
-  await pluginUpdatesFlight;
+function applyUpdates(snapshot) {
+  if (snapshot.source !== updateSource) return;
+  const next = new Map();
+  for (const item of snapshot.entries) {
+    if (item.updateAvailable && item.version) next.set(item.name, item.version);
+  }
+  if (next.size === pluginUpdates.size && [...next].every(([id, version]) => pluginUpdates.get(id) === version)) return;
+  const previous = pluginUpdates;
+  pluginUpdates = next;
+  if (statusFilter === 'updated') return renderList();
+  // 版本变化只替换徽标，保留卡片焦点、已测量的文案和正在操作的按钮。
+  const list = document.getElementById('pluginsList');
+  if (!list || !listMarkup) return;
+  for (const plugin of loadedPlugins) {
+    if (previous.get(plugin.id) === next.get(plugin.id)) continue;
+    const badge = list.querySelector(`[data-version-of="${CSS.escape(plugin.id)}"]`);
+    if (badge) badge.outerHTML = versionBadge(plugin);
+  }
+  listMarkup = loadedPlugins.filter(matchesView).map(pluginCardHtml).join('');
 }
 
 /** 一条插件是否过当前筛选：状态筛选与搜索词是「与」的关系。 */
@@ -231,46 +228,52 @@ function renderList() {
   const list = document.getElementById('pluginsList');
   if (!list) return;
   if (!loadedPlugins.length) {
+    listMarkup = null;
     list.innerHTML = '<div class="meta">没有发现插件。把插件目录放进 <code>plugins/&lt;id&gt;/</code> 后重启桥接，或在下面安装。</div>';
     return;
   }
   const matched = loadedPlugins.filter(matchesView);
   if (!matched.length) {
+    listMarkup = null;
     const reason = searchQuery
       ? `没有匹配「${esc(searchQuery)}」的插件`
       : `没有${FILTER_LABELS[statusFilter] ?? ''}的插件`;
     list.innerHTML = `<div class="meta">${reason}。</div>`;
     return;
   }
-  list.innerHTML = matched.map(pluginCardHtml).join('');
+  const markup = matched.map(pluginCardHtml).join('');
+  if (markup === listMarkup) return;
+  listMarkup = markup;
+  list.innerHTML = markup;
   // 描述两行、标签一行都靠实测宽度收：渲染完再量一次。
   fitTiles(list);
 }
 
-async function refreshPlugins() {
+async function refreshPlugins({ force = false } = {}) {
   const meta = document.getElementById('pluginsMeta');
   const list = document.getElementById('pluginsList');
   if (!meta || !list) return;
   try {
-    const data = await api('/api/plugins');
-    const plugins = Array.isArray(data?.plugins) ? data.plugins : [];
-    meta.textContent = `共 ${plugins.length} 个插件`;
-    loadedPlugins = plugins;
-    // 先画已安装列表：市场索引慢或不可达时，用户仍然能立刻看到插件。
+    const data = await pluginListing({ force });
+    const active = data.market?.active || data.market?.indexes?.[0]?.url || '';
+    if (updateSource !== active) pluginUpdates.clear();
+    updateSource = active;
+    loadedPlugins = data.plugins;
+    meta.textContent = `共 ${loadedPlugins.length} 个插件`;
     renderList();
-    void loadUpdates(plugins).then(() => {
-      if (loadedPlugins === plugins) renderList();
-    });
+    if (force) showConsoleToast('插件状态已刷新');
+    if (loadedPlugins.length) void marketIndex(active, applyUpdates).catch(() => {});
+    if (pluginsTabs?.current() === 'market') activateMarket();
   } catch (error) {
-    meta.textContent = '';
-    loadedPlugins = [];
-    list.innerHTML = `<div class="meta err">读取失败：${esc(error?.message || '未知错误')}</div>`;
+    const message = `读取失败：${error?.message || '未知错误'}`;
+    if (force) showConsoleToast(message, 'danger');
+    if (!loadedPlugins.length) list.innerHTML = `<div class="meta err">${esc(message)}</div>`;
   }
 }
 
-/** 插件集合变了：清单要重拉，侧栏的插件入口与页面注册也要跟着重建（不等下一次路由切换）。 */
 function notifyPluginsChanged() {
-  refreshPlugins().catch(() => {});
+  invalidatePlugins();
+  void refreshPlugins();
   document.dispatchEvent(new CustomEvent('console:plugins-changed'));
 }
 
@@ -337,6 +340,7 @@ export function init() {
   // 已安装 / 市场是两个面板：切面板只切显隐，市场的筛选与滚动位置都留着。
   const listView = host.querySelector('[data-plugins-view="list"]');
   mountMarket(listView.querySelector('[data-plugins-panel="market"]'), {
+    onIndex: applyUpdates,
     onOpen: (id) => { openPlugin(id); },
     onOpenEntry: (name, source) => { openMarketEntry(name, source); },
     onChanged: () => { notifyPluginsChanged(); },
@@ -349,7 +353,6 @@ export function init() {
     onChange: (id) => { if (id === 'market') activateMarket(); },
   });
   pluginsTabs.restore();
-  if (pluginsTabs.current() === 'market') activateMarket();
   bindSearchBox(document.getElementById('pluginSearch'), (value) => {
     searchQuery = String(value || '').trim().toLowerCase();
     renderList();
@@ -365,15 +368,17 @@ export function init() {
   // 事件委托挂在宿主上：清单每次刷新都重建，监听只绑一次。
   host.addEventListener('click', onClick);
   host.addEventListener('keydown', onKey);
-  document.getElementById('pluginsRefresh').addEventListener('click', () => {
-    refreshPlugins();
-    showConsoleToast('插件状态已刷新');
+  document.getElementById('pluginsRefresh').addEventListener('click', async (event) => {
+    const button = event.currentTarget;
+    button.disabled = true;
+    try { await refreshPlugins({ force: true }); } finally { button.disabled = false; }
   });
   document.getElementById('pluginsReloadAll').addEventListener('click', async (event) => {
     const button = event.currentTarget;
     button.disabled = true;
     try {
       const data = await api('/api/plugins/reload', 'POST');
+      if (!Array.isArray(data?.results)) throw new Error(data?.error || '重载失败');
       const failed = (data?.results || []).filter((item) => !item.ok);
       showConsoleToast(failed.length ? `重载完成，${failed.length} 个失败` : '全部插件已重载', failed.length ? 'warning' : 'success');
     } catch (error) {
@@ -381,11 +386,15 @@ export function init() {
     } finally {
       button.disabled = false;
     }
-    refreshPlugins().catch(() => {});
+    notifyPluginsChanged();
   });
   document.getElementById('pluginsSettings').addEventListener('click', () => { openPluginSettings(); });
-  onPageRefresh('plugins', () => { refreshPlugins().catch(() => {}); });
+  function refreshVisible() {
+    if (getCurrentPage() === 'plugins' && !routeSub && !document.hidden) void refreshPlugins();
+  }
+  onPageRefresh('plugins', refreshVisible);
   onPageRoute('plugins', ({ sub, tab }) => paint({ sub, tab }));
-  setInterval(() => { if (getCurrentPage() === 'plugins' && !document.hidden) refreshPlugins().catch(() => {}); }, 15_000);
-  refreshPlugins().catch(() => {});
+  setInterval(refreshVisible, 30_000);
+  document.addEventListener('visibilitychange', refreshVisible);
+  refreshVisible();
 }

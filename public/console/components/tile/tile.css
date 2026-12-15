@@ -158,4 +158,4 @@
 }
 
 /* 人格卡的介绍与操作行上下都留 14px（.tile 的 6px 间距 + 8px），与介绍上方对齐。 */
-.tile--persona .tile-actions { padding-top:8px; margin-top:0 }
+.tile--persona .tile-actions { padding-top:8px }

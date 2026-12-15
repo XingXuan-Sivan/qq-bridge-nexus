@@ -15,7 +15,7 @@ export function createExtensionCatalog({ skillIndex, mcpInventory, extraMcp = nu
   if (!skillIndex || typeof skillIndex.list !== 'function') throw new Error('createExtensionCatalog 需要 skillIndex.list');
   if (!mcpInventory || typeof mcpInventory.snapshot !== 'function') throw new Error('createExtensionCatalog 需要 mcpInventory.snapshot');
 
-  async function snapshot({ refresh = false } = {}) {
+  async function snapshot({ refresh = false, preview = false } = {}) {
     const skills = skillIndex.list({ includeInactive: true }).map((entry) => ({
       id: String(entry?.id ?? entry?.name ?? ''),
       name: String(entry?.name ?? entry?.id ?? ''),
@@ -26,14 +26,14 @@ export function createExtensionCatalog({ skillIndex, mcpInventory, extraMcp = nu
       active: entry?.active !== false,
     })).filter((entry) => entry.id);
 
-    const inventory = await mcpInventory.snapshot({ refresh });
+    const inventory = await mcpInventory.snapshot(preview ? { refresh, preview } : { refresh });
     const builtin = (inventory?.servers ?? []).map((server) => ({
       id: String(server?.id ?? server?.name ?? ''),
       name: String(server?.name ?? server?.id ?? ''),
       source: 'builtin',
       file: String(server?.file ?? ''),
       note: String(server?.note ?? ''),
-      status: server?.status === 'error' ? 'error' : 'online',
+      status: server?.status === 'loading' ? 'loading' : server?.status === 'error' ? 'error' : 'online',
       error: server?.error ? String(server.error) : '',
       toolCount: Number(server?.toolCount) || 0,
       tools: Array.isArray(server?.tools)
@@ -76,6 +76,7 @@ export function createExtensionCatalog({ skillIndex, mcpInventory, extraMcp = nu
     return {
       version: 2,
       generatedAt: now(),
+      ...(inventory?.pending ? { pending: true } : {}),
       scannedAt: Number(inventory?.at) > 0 ? Number(inventory.at) : null,
       skills,
       mcp,

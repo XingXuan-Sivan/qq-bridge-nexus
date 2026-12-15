@@ -671,10 +671,11 @@ function fixturePromptTree(state) {
     { id: 'notice.backfill', parent: 'notice', depth: 2, anchor: 'notice', order: 10, label: '补看消息', tag: 'notice', section: 'inline', source: 'core', profiles: ['wake'], reasons: [], fold: 'full', required: false, enabled: enabled('notice.backfill'), switchable: true, switchReason: '', hasChildren: false },
     { id: 'persona', parent: null, depth: 1, anchor: 'persona', order: 0, label: '人格卡', tag: '', section: 'preset', source: 'persona', profiles: ['wake'], reasons: [], fold: 'custom', required: false, enabled: enabled('persona'), switchable: true, switchReason: '', hasChildren: false },
     { id: 'mechanics', parent: null, depth: 1, anchor: 'mechanics', order: 0, label: '平台机制说明', tag: 'mechanics', section: 'section', source: 'platform:qq', profiles: ['wake'], reasons: [], fold: 'auto', required: false, enabled: enabled('mechanics'), switchable: true, switchReason: '', hasChildren: false },
-    { id: 'memory-notes', parent: null, depth: 1, anchor: 'plugin-zone', order: 0, label: '记忆笔记', tag: 'memory-notes', section: 'section', source: 'plugin:memory', profiles: ['wake', 'context'], reasons: [], fold: 'full', required: false, enabled: enabled('memory-notes'), switchable: true, switchReason: '', hasChildren: false },
+    { id: 'soulkit-memory', parent: null, depth: 1, anchor: 'plugin-zone', order: 0, label: 'Soulkit 记忆', tag: 'soulkit-memory', section: 'section', source: 'plugin:soulkit-memory', profiles: ['wake', 'continuity'], dynamic: true,
+      deliveries: { midturn: { attempts: 2, included: 1, last: { at: Date.now(), status: 'no-match', chars: 0 } } }, reasons: [], fold: 'full', required: false, enabled: enabled('soulkit-memory'), switchable: true, switchReason: '', hasChildren: false },
   ];
   return {
-    profile: 'wake', totalWarn: 20000, personaInjectChars: 8000, autoFold: true, refreshWakes: 30,
+    profile: 'wake', totalWarn: 20000, personaInjectChars: 8000, autoFold: true, refreshWakes: 30, ...state.promptGlobals,
     stats: { total: nodes.length, switchable: nodes.filter((n) => n.switchable).length, disabled: nodes.filter((n) => !n.enabled).length, plugins: 1, required: 0, chars: 2880 },
     nodes,
   };
@@ -698,17 +699,12 @@ export function makeFixtureState() {
     roles: ['小鲸鱼', '温柔助手', '技术伙伴'],
     // 按会话设置人格（假群号）：null = 不挂卡
     roleByKey: { 'qq:group:123456789': '技术伙伴', 'qq:group:987654321': null },
-    promptEnabled: {},
+    promptEnabled: {}, promptGlobals: {},
     roleKnownKeys: ['qq:group:123456789', 'qq:group:987654321', 'qq:group:555666777', 'qq:private:10001'],
     roleContents: {
       小鲸鱼: '# 小鲸鱼\n\n- 性格：好奇、爱接梗，遇到不懂的会直接问\n- 说话风格：简短，偶尔用 emoji',
       温柔助手: '# 温柔助手\n\n- 性格：温和、有耐心\n- 说话风格：先共情再回答',
-      技术伙伴: '# 技术伙伴\n\n- 性格：直接、爱讲原理\n- 说话风格：先给结论再解释',
-    },
-    // 外部人格（soulkit provider 的角色卡）；桥接按 name 代理读取与写入。
-    externalPersonas: {
-      星苒: { slug: '星苒', description: '群里的主角色', overlay: '雨夜的北京，窗没关。', systemAppend: '说话别太长。' },
-      备用角色: { slug: '备用角色', description: '备用设定', overlay: '', systemAppend: '' },
+      技术伙伴: '先给结论再解释。',
     },
     roleInjectMax: 6000,
     // 人格卡虚拟块的开关（promptBlocks['core-persona'].enabled）。
@@ -934,6 +930,7 @@ async function handleFixtureScheduler(req, method, path, json, requests) {
         { key: 'qq:group:100003', label: '群 100003', kind: 'group' },
       ] });
     }
+    if (method === 'DELETE' && sub === '/history') { json({ ok: true, cleared: sch.clearHistory({ source: 'console' }) }); return; }
     if (method === 'POST' && sub === '/settings') return json({ ok: true, settings: sch.updateSettings(body, { source: 'console' }) });
     if (method === 'POST' && sub === '/preview') return json({ ok: true, ...sch.preview(body, 5) });
     if (method === 'POST' && sub === '/tasks') return json({ ok: true, task: sch.createTask(body, { source: 'console' }) });
@@ -1076,7 +1073,7 @@ export async function startConsoleFixture({ port = 0, original = false, htmlPath
         state.pricingDefaultModel = String(control.defaultModel || '').trim() || PRICING_DEFAULT_MODEL;
         return json({ ok: true, defaultModel: state.pricingDefaultModel });
       }
-      if (!path.startsWith('/api/')) return json({ ok: false, error: 'Offline fixture route not found' }, 404);
+      if (!path.startsWith('/api/') && path !== '/plugin-api/book/role-sync') return json({ ok: false, error: 'Offline fixture route not found' }, 404);
       // 定时任务：直接用真实的调度引擎（临时数据文件 + 假发送），预览里看到的规则计算与真实一致
       if (path === '/api/scheduler' || path.startsWith('/api/scheduler/')) return handleFixtureScheduler(req, method, path, json, requests);
       if (path === '/api/silence') return handleFixtureSilence(req, method, json, requests, state);
@@ -1115,7 +1112,7 @@ export async function startConsoleFixture({ port = 0, original = false, htmlPath
       if (path === '/api/prompt/preview' && method === 'GET') {
         return json({ ok: true, key: url.searchParams.get('key') || '', profile: url.searchParams.get('profile') || 'wake',
           chars: 2880, text: '<bridge-context>\n<identity>\n会话令牌：<TOKEN>\n</identity>\n</bridge-context>',
-          report: { nodes: [{ id: 'notice', tag: 'notice', status: 'empty', chars: 0 }, { id: 'mechanics', tag: 'mechanics', status: 'full', chars: 88 }] } });
+          blocks: [{ id: 'soulkit-memory', tag: 'soulkit-memory', status: 'empty', chars: 0 }, { id: 'mechanics', tag: 'mechanics', status: 'full', chars: 88 }] });
       }
       if (path === '/api/prompt/config' && method === 'PATCH') {
         const tree = fixturePromptTree(state);
@@ -1124,7 +1121,7 @@ export async function startConsoleFixture({ port = 0, original = false, htmlPath
           if (node) { node.enabled = Boolean(change.enabled); state.promptEnabled[node.id] = node.enabled; }
         }
         for (const key of ['totalWarn', 'personaInjectChars', 'refreshWakes', 'autoFold']) {
-          if (body[key] !== undefined) tree[key] = body[key];
+          if (body[key] !== undefined) state.promptGlobals[key] = tree[key] = body[key];
         }
         return json({ ok: true, ...tree });
       }
@@ -1733,13 +1730,12 @@ export async function startConsoleFixture({ port = 0, original = false, htmlPath
             enabled: true,
             dir: 'plugins',
             plugins: [demoPlugin],
-            persona: { plugin: null },
             coreBlocks: { blocks: [], catalog: [] },
             taskTypes: [],
             settings: { watch: false, limits: { hookTimeoutMs: 2000, observeQueue: 256, prepareBudgetMs: 700 }, install: { enabled: true } },
             market: { indexes: state.market.indexes, active: state.market.active, tools: { search: true, install: false } },
           });
-          case '/api/commands': return json({
+          case '/api/commands': return json(state.commands ??= {
             ok: true,
             groups: [
               {
@@ -1767,7 +1763,7 @@ export async function startConsoleFixture({ port = 0, original = false, htmlPath
               },
               { id: 'demo:hello', path: ['hello'], name: 'hello', command: '/hello', type: 'command', help: '插件命令测试', args: '', scope: 'all', permission: 'owner', defaultPermission: 'owner', capabilities: [], source: 'plugin', pluginId: 'demo', enabled: true, effectiveEnabled: true, overridden: false },
             ],
-            stats: { commands: 6, groups: 4, disabled: 3 },
+            stats: { commands: 6, groups: 4, disabled: 2 },
           });
           case '/api/extensions/skills': return json({
             ok: true,
@@ -1838,101 +1834,15 @@ export async function startConsoleFixture({ port = 0, original = false, htmlPath
             }],
             summary: { servers: 3, online: state.mcpEnabled['test-ext'] === false ? 2 : 3, errors: 0, tools: state.mcpEnabled['test-ext'] === false ? 16 : 17, skills: 1 },
           });
-          case '/api/persona/sources': return json({ ok: true, provider: null, rows: [] });
-          case '/api/persona/external': return json({
-            ok: true,
-            provider: 'soulkit',
-            listable: true,
-            stale: false,
-            error: null,
-            capabilities: { perSession: true, conditional: true, listable: true },
-            cards: Object.entries(state.externalPersonas).map(([name, card]) => ({
-              name,
-              slug: card.slug,
-              description: card.description,
-              systemAppendChars: card.systemAppend.length,
-              overlayChars: card.overlay.length,
-              updatedAt: Date.parse(timestamp),
-              hasText: true,
-              stale: false,
-            })),
-          });
-          case '/api/personas': {
-            const builtin = new Set(['小鲸鱼', '傲娇助手']);
-            const items = state.roles.map((name) => ({
-              uid: `local:${name}`,
-              source: 'local',
-              id: name,
-              name,
-              description: '',
-              chars: (state.roleContents[name] ?? '').length,
-              excerpt: (state.roleContents[name] ?? '').replace(/\s+/g, ' ').trim().slice(0, 400),
-              updatedAt: Date.parse(timestamp),
-              default: state.role === name,
-              builtin: builtin.has(name),
-              deletable: !builtin.has(name),
-              resettable: builtin.has(name),
-              capabilities: { create: true, update: true, rename: true, remove: true },
-              cached: true,
-              stale: false,
-            }));
-            for (const [name, card] of Object.entries(state.externalPersonas)) {
-              const text = card.text ?? `# ${name}\n\n${card.overlay || ''}\n${card.systemAppend || ''}`.trim();
-              items.push({
-                uid: `soulkit:${card.slug ?? name}`,
-                source: 'provider',
-                provider: 'soulkit',
-                id: card.slug ?? name,
-                name,
-                description: card.description,
-                chars: text.length,
-                excerpt: text.replace(/\s+/g, ' ').trim().slice(0, 400),
-                updatedAt: Date.parse(timestamp),
-                default: state.role === name,
-                builtin: false,
-                deletable: false,
-                resettable: false,
-                capabilities: { create: true, update: true, rename: true, remove: false },
-                cached: true,
-                stale: Boolean(card.stale),
-              });
-            }
-            return json({
-              ok: true,
-              default: items.find((item) => item.default)?.uid ?? null,
-              items,
-              providers: [{
-                id: 'soulkit',
-                online: true,
-                capabilities: { catalog: true, create: true, update: true, rename: true, remove: false },
-              }],
-              providerErrors: {},
-            });
-          }
-          case '/api/personas/card': {
-            const uid = url.searchParams.get('uid') ?? '';
-            if (uid.startsWith('local:')) {
-              const name = uid.slice('local:'.length);
-              const text = state.roleContents[name];
-              if (!text) return json({ ok: false, error: `人格「${name}」不存在` }, 404);
-              return json({ ok: true, uid, source: 'local', provider: null, id: name, name, text, chars: text.length, stale: false, editable: true });
-            }
-            const id = uid.slice(uid.indexOf(':') + 1);
-            for (const [name, card] of Object.entries(state.externalPersonas)) {
-              if ((card.slug ?? name) !== id) continue;
-              const text = card.text ?? `# ${name}\n\n${card.overlay || ''}\n${card.systemAppend || ''}`.trim();
-              return json({ ok: true, uid, source: 'provider', provider: 'soulkit', id, name, text, chars: text.length, stale: Boolean(card.stale), editable: !card.stale });
-            }
-            return json({ ok: false, error: `外部人格「${uid}」不可用` }, 404);
-          }
           case '/api/config/role-default': return json({
             ok: true,
             value: state.role ?? null,
             options: state.roles.slice(),
-            external: Object.keys(state.externalPersonas ?? {}).filter((name) => !state.roles.includes(name)),
           });
           case '/api/roles': return json({
-            roles: state.roles.slice(),
+            roles: state.roles.slice(), cards: state.roles.map((name) => ({ name, ref: 'ref-' + name, revision: 'r1' })),
+            links: url.searchParams.get('links') === '1'
+              ? [{ plugin: 'book', ref: 'ref-温柔助手', label: '读书会', sync: true, changed: false }] : [],
             summaries: state.roles.map((name) => {
               const content = state.roleContents[name] ?? '';
               const stats = roleCharStats(content);
@@ -1943,7 +1853,7 @@ export async function startConsoleFixture({ port = 0, original = false, htmlPath
                 chars: content.length,
                 lines: content.split('\n').length,
                 mtime: Date.parse(timestamp),
-                excerpt: content.split('\n').find((line) => line.trim() && !line.trim().startsWith('#')) ?? '',
+                excerpt: content.replace(/\s+/g, ' ').trim().slice(0, 400),
                 injectedV1: Math.min(stats.v1, injectMax),
                 injectedV2: Math.min(stats.v2, injectMax),
                 charsV1: stats.v1,
@@ -2063,7 +1973,6 @@ export async function startConsoleFixture({ port = 0, original = false, htmlPath
             hint: '用 qq_send_voice 传 name 即可把其中一个当语音发出去',
           });
           case '/api/compact/config': return json({ ok: true, ...state.compact, cooldownMinutes: 120, idleDelayMs: 20000, approxTokens: FIXTURE_DSH_DECLARED.compact.approxTokens, min: 50000, sessions: [{ key: 'qq:group:10001', inputTokens: 680000, lastAttemptAt: null }, { key: 'qq:group:10002', inputTokens: 120000, lastAttemptAt: null }] });
-          case '/api/roles/defaults': return json({ ok: true, current: '小鲸鱼', defaults: [{ name: '傲娇助手', exists: !!state.restoredTsundere, modified: false }, { name: '小鲸鱼', exists: true, modified: !state.restoredWhale }] });
           case '/api/platforms/qq/stickers/describe': return json({ ok: true, total: 21, undescribed: state.stickerDescribed ? 0 : 10, running: false, progress: { done: 0, total: 0 }, last: state.stickerDescribed ? { ok: true, text: '补好 10 张，其中 2 张偏凶或带粗口，已标「慎用」，所有表情都有说明了' } : null, blocker: '', model: 'deepseek-flash', max: 20 });
           // state/ 的 ACL 收紧结果：用离线示例值演示「未收紧」的告警条（Windows 上未提权时的真实情况）
           // 命令本身必须来自 `src/state-acl.mjs`，不能在这里另抄一份：这里曾经抄的是
@@ -2182,10 +2091,15 @@ export async function startConsoleFixture({ port = 0, original = false, htmlPath
           }
           return json({ ok: true, id, decision: body?.decision });
         }
-        const commandPatch = /^\/api\/commands\/(.+)$/.exec(path);
-        if (commandPatch) {
-          // 非 GET 请求已经在上面统一记过一条，这里不再补推。
-          return json({ ok: true, id: decodeURIComponent(commandPatch[1]), ...body });
+        if (path === '/api/commands') {
+          const patches = new Map(body.changes.map(change => [change.id, change]));
+          function apply(entry, enabled) {
+            Object.assign(entry, patches.get(entry.id));
+            entry.effectiveEnabled = enabled && entry.enabled;
+            for (const child of entry.children || []) apply(child, entry.effectiveEnabled);
+          }
+          for (const group of state.commands.groups) apply(group, true);
+          return json(state.commands);
         }
         switch (path) {
           case '/api/workspaces': {
@@ -2234,6 +2148,8 @@ export async function startConsoleFixture({ port = 0, original = false, htmlPath
             state.compact = { mode: body.mode, thresholdTokens: body.mode === 'early' ? (blank ? 300000 : Math.round(Number(body.thresholdWan) * 10000)) : state.compact.thresholdTokens };
             return json({ ok: true, ...state.compact, approxTokens: FIXTURE_DSH_DECLARED.compact.approxTokens });
           }
+          case '/plugin-api/book/role-sync':
+            return json({ ok: body.ref === 'ref-温柔助手' && body.revision === 'r1', status: 'current' });
           case '/api/roles/assign': {
             // 统一会话文法：平台不可省略（真实 bridge 的 resolveSendTarget 同口径）。
             if (!/^[a-z][a-z0-9-]{0,15}:(group|private):[1-9]\d*$/.test(String(body.key ?? ''))) return json({ ok: false, error: '会话格式应为 qq:group:群号 或 qq:private:QQ号' }, 400);
@@ -2245,121 +2161,11 @@ export async function startConsoleFixture({ port = 0, original = false, htmlPath
             const role = has ? state.roleByKey[body.key] : state.role;
             return json({ ok: true, key: body.key, use: body.use, role, source: !has ? 'global' : role === null ? 'off' : 'key', refresh: body.apply === 'immediate' ? { apply: 'immediate', mode: 'reserved2', woke: 1, pending: 0 } : { apply: 'nextWake', mode: 'reserved2', woke: 0, pending: 1 } });
           }
-          case '/api/roles/restore-default':
-            if (body.name === '小鲸鱼') { state.restoredWhale = true; return json({ ok: true, name: '小鲸鱼', created: false, unchanged: false, backup: '小鲸鱼-20261026-090000.md', refresh: { apply: body.apply || 'nextWake', woke: [], pending: 2 } }); }
-            state.restoredTsundere = true; return json({ ok: true, name: body.name, created: true, unchanged: false, backup: null, refresh: { apply: body.apply || 'nextWake', notActive: true } });
           case '/api/platforms/qq/stickers/describe': state.stickerDescribed = true; return json({ ok: true, started: true, total: 21, undescribed: 10, running: true, progress: { done: 0, total: 10 }, last: null, blocker: '', model: 'deepseek-flash', max: 20 });
-          case '/api/persona/external/card': {
-            const card = state.externalPersonas[body.name];
-            if (!card) return json({ ok: false, error: '角色卡不存在' }, 404);
-            const text = `【人格卡：${body.name}｜${'a1b2c3d4e5'}】\n${card.overlay}\n${body.name} 的 soul\n${card.systemAppend}`;
-            return json({ ok: true, name: body.name, text, chars: text.length });
-          }
-          case '/api/persona/external/detail': {
-            const card = state.externalPersonas[body.name];
-            if (!card) return json({ ok: false, error: '角色卡不存在' }, 404);
-            return json({ ok: true, stale: false, character: { name: body.name, slug: card.slug, description: card.description, overlay: card.overlay, systemAppend: card.systemAppend } });
-          }
-          case '/api/persona/external/save': {
-            const card = state.externalPersonas[body.name];
-            if (!card) return json({ ok: false, error: '角色卡不存在' }, 404);
-            if (typeof body.description === 'string') card.description = body.description;
-            if (typeof body.overlay === 'string') card.overlay = body.overlay;
-            if (typeof body.systemAppend === 'string') card.systemAppend = body.systemAppend;
-            return json({ ok: true, name: body.name, message: '已保存' });
-          }
-          case '/api/persona/external/rename': {
-            const card = state.externalPersonas[body.name];
-            if (!card) return json({ ok: false, error: '角色卡不存在' }, 404);
-            const next = String(body.nextName ?? '').trim();
-            if (!next) return json({ ok: false, error: '新名字为空' }, 400);
-            delete state.externalPersonas[body.name];
-            state.externalPersonas[next] = { ...card, slug: next };
-            return json({ ok: true, name: next });
-          }
-          case '/api/persona/external/save-as-role': {
-            const as = String(body.as ?? '').trim();
-            if (!as) return json({ ok: false, error: '缺少内部人格名' }, 400);
-            if (!state.roles.includes(as)) state.roles.push(as);
-            const text = String(body.text ?? `# ${as}\n\n- 从外部人格另存。`);
-            state.roleContents[as] = text;
-            return json({ ok: true, name: as, chars: text.length, message: `已另存为「${as}」` });
-          }
-          case '/api/personas/rename': {
-            const uid = String(body.uid ?? '');
-            const name = String(body.name ?? '').trim();
-            if (!name) return json({ ok: false, error: '人格名不能为空' }, 400);
-            if (uid.startsWith('local:')) {
-              const from = uid.slice('local:'.length);
-              if (!state.roles.includes(from)) return json({ ok: false, error: `人格「${from}」不存在` }, 404);
-              if (state.roles.includes(name)) return json({ ok: false, error: `人格「${name}」已存在` }, 400);
-              state.roles[state.roles.indexOf(from)] = name;
-              state.roleContents[name] = state.roleContents[from] ?? '';
-              delete state.roleContents[from];
-              for (const key of Object.keys(state.roleByKey)) {
-                if (state.roleByKey[key] === from) state.roleByKey[key] = name;
-              }
-              if (state.role === from) state.role = name;
-              return json({ ok: true, uid: `local:${name}`, name, renamed: true, currentFollowed: state.role === name, keysFollowed: [] });
-            }
-            const id = uid.slice(uid.indexOf(':') + 1);
-            for (const [cardName, card] of Object.entries(state.externalPersonas)) {
-              if ((card.slug ?? cardName) !== id) continue;
-              delete state.externalPersonas[cardName];
-              state.externalPersonas[name] = { ...card, slug: id };
-              return json({ ok: true, uid, name, id, renamed: true });
-            }
-            return json({ ok: false, error: `外部人格「${uid}」不可用` }, 404);
-          }
-          case '/api/personas/default': {
-            const uid = String(body.uid ?? '');
-            if (uid.startsWith('local:')) state.role = uid.slice('local:'.length);
-            return json({ ok: true, value: state.role });
-          }
-          case '/api/personas/update': {
-            const uid = String(body.uid ?? '');
-            const text = String(body.text ?? '');
-            if (uid.startsWith('local:')) state.roleContents[uid.slice('local:'.length)] = text;
-            else if (uid.startsWith('soulkit:')) {
-              const id = uid.slice('soulkit:'.length);
-              for (const [name, card] of Object.entries(state.externalPersonas)) {
-                if ((card.slug ?? name) === id) card.text = text;
-              }
-            }
-            return json({ ok: true });
-          }
-          case '/api/personas/delete': {
-            const uid = String(body.uid ?? '');
-            if (uid.startsWith('local:')) {
-              const name = uid.slice('local:'.length);
-              const at = state.roles.indexOf(name);
-              if (at >= 0) state.roles.splice(at, 1);
-              delete state.roleContents[name];
-              if (state.role === name) state.role = null;
-            } else if (uid.startsWith('soulkit:')) {
-              const id = uid.slice('soulkit:'.length);
-              for (const [name, card] of Object.entries(state.externalPersonas)) {
-                if ((card.slug ?? name) === id) delete state.externalPersonas[name];
-              }
-            }
-            return json({ ok: true });
-          }
-          case '/api/personas/create': {
-            const name = String(body.name ?? '').trim();
-            if (!name) return json({ ok: false, error: '缺少人格名' }, 400);
-            if (!state.roles.includes(name)) state.roles.push(name);
-            state.roleContents[name] = String(body.text ?? '');
-            return json({ ok: true, uid: `local:${name}`, name });
-          }
           case '/api/config/role-default': {
             const value = typeof body.value === 'string' ? body.value.trim() : '';
             if (value && !state.roles.includes(value)) {
-              // 外部人格：桥接会先另存为内部人格再设为默认，这里用同样的语义。
-              if (!state.externalPersonas || !state.externalPersonas[value]) {
-                return json({ ok: false, error: `人格「${value}」不存在` }, 400);
-              }
-              state.roles.push(value);
-              state.roleContents[value] = `【人格卡：${value}】\n（fixture 另存）`;
+              return json({ ok: false, error: '人格不存在' }, 400);
             }
             state.role = value || null;
             return json({ ok: true, value: state.role, message: value ? `已设为「${value}」，下一条消息生效` : '已清空默认人格' });

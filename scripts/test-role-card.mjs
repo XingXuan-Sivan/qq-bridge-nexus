@@ -1,7 +1,6 @@
 // 人格卡按仿真模式取用（src/role-card.js）的离线单测。
-// 保证：模式标记能被正确识别与剥离、未标记的老卡片行为不变、真实人格卡可用。
+// 保证：模式标记能被正确识别与剥离、未标记的老卡片行为不变、可使用自定义卡。
 import assert from 'node:assert/strict';
-import fs from 'node:fs';
 import { test } from 'node:test';
 import { parseRoleSections, roleCharStats, roleSectionReport, selectRoleText } from '../src/role-card.js';
 
@@ -93,17 +92,8 @@ test('统计与小节报告可用于控制台预览', () => {
   assert.equal(common.injected, true);
 });
 
-test('真实人格卡可用，且筛选不丢公共内容', () => {
-  const file = new URL('../roles/小鲸鱼.md', import.meta.url);
-  const raw = fs.readFileSync(file, 'utf8');
-  const v2 = selectRoleText(raw, 'v2');
-  const v1 = selectRoleText(raw, 'v1');
-  assert.ok(v2.length > 0 && v1.length > 0);
-  // 人设部分两种模式都必须保留
-  for (const text of [v1, v2]) {
-    assert.match(text, /小鲸鱼/);
-    assert.match(text, /AI 味|去 AI 味/);
-  }
-  // 二代注入的文本里不应再出现一代的分条机制
-  assert.doesNotMatch(v2, /空格分隔（例如|\[SILENT\]/);
+test('用户可改名或删除示例卡，模式筛选只依赖传入的正文', () => {
+  const raw = '## 我的偏好\n听完再回答。\n' + CARD;
+  for (const mode of ['v1', 'v2']) assert.match(selectRoleText(raw, mode), /听完再回答/);
+  assert.doesNotMatch(selectRoleText(raw, 'v2'), /空格分隔|\[SILENT\]/);
 });

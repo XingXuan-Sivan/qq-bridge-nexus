@@ -9,7 +9,7 @@
 
 | 路径 | 是什么 | 谁改动 |
 | --- | --- | --- |
-| `builtin-plugins/<id>/` | 系统自带插件（随仓库分发、不可卸载）：`memory`（记忆）、`people`（人物）、`slang`（黑话词库） | 开发者，跟着代码走 |
+| `builtin-plugins/<id>/` | 系统自带插件（随仓库分发、不可卸载）：`soulkit-memory`（Soulkit 记忆）、`slang`（黑话词库） | 开发者，跟着代码走 |
 | `plugins/<id>/` | 安装的插件（`plugins/` 本身不入库，卸载进 `state/_trash/`） | 控制台安装/卸载，或手动放目录 |
 | `src/plugins/` | 内核实现，不是插件 | 内核开发者 |
 | `state/plugins/<id>/` | 插件的运行数据（`ctx.state`、来源清单 `origin.json`） | 内核 |
@@ -45,7 +45,7 @@ builtin-plugins/<id>/          # 或 plugins/<id>/
   "platforms": ["qq", "telegram"],
   "coreVersion": ">=0.5.0,<1.0.0",
   "files": { "main": "index.mjs", "icon": "icon.svg", "detail": "GUIDE.md", "console": "console/index.html" },
-  "permissions": ["persona:provide", "http:request", "console:page"],
+  "permissions": ["roles:read", "http:request", "console:page"],
   "hooks": ["onShutdown"],
   "configSchema": { "type": "object", "properties": {} },
   "ui": { "menus": [{ "label": "人格", "group": "chat", "order": 8000, "icon": "☺" }] }
@@ -60,6 +60,7 @@ builtin-plugins/<id>/          # 或 plugins/<id>/
 | `name` / `description` | 非空；`name` ≤60、`description` ≤200 |
 | `version` | 严格 `x.y.z`（不允许预发布后缀） |
 | `apiVersion` | 必须是 `4` |
+| `enabledByDefault` | 可选布尔值，默认 `true`。仅内置插件在未设置 `plugins.plugins.<id>.enabled` 时使用。仅配置插件参数不会改变开关，控制台保存的启停选择优先。 |
 | `tags` | 0–8 个，每个 1–24 字；分类不写进包，留给市场索引 |
 | `platforms` | 0–8 个平台 id（`^[a-z][a-z0-9_-]{0,31}$`），与 `src/platforms/` 下的通道同名；不写表示所有平台 |
 | `coreVersion` | 桥接版本区间：逗号分隔的且（如 `>=0.5.0,<1.0.0`），单段可省略比较符表示等于；不写表示所有版本 |
@@ -99,7 +100,10 @@ builtin-plugins/<id>/          # 或 plugins/<id>/
 | `member:read` | `ctx.members.list` |
 | `wake:request` | `ctx.wake.request` |
 | `prompt:provide` | `ctx.prompt.register` |
-| `persona:provide` | `ctx.persona.register/unregister` |
+| `roles:read` | `ctx.roles.list/read/resolve` |
+| `roles:write` | `ctx.roles.create/update/rename` |
+| `roles:delete` | `ctx.roles.delete` |
+| `roles:assign` | `ctx.roles.assign` |
 | `task:provide` | `ctx.scheduler.registerTaskType` |
 | `adapter:provide` | `ctx.adapters.register/unregister` |
 | `transport:provide` | `ctx.transport.register/unregister` |
@@ -118,7 +122,7 @@ builtin-plugins/<id>/          # 或 plugins/<id>/
 2. 依次扫 `builtin-plugins/`、`plugins/`，同 id 时内置优先，超 `limits.maxPlugins` 截断。
 3. 校验清单 → `import(main? v=mtime)` → `activate(ctx)` → 收集钩子/路由 → 核对声明与注册 → `commit` 为 `active`。
 4. 运行期 `enable`/`disable`/`reload` 由内核串行执行；`reload` 先建新实例，成功才拆旧实例。
-5. `shutdown`：`onShutdown` → dispose（2 s 上限）→ 逐项注销（命令、提示词节点、人格 provider、任务类型、适配器、transport、Agent provider、页面路由）。
+5. `shutdown`：`onShutdown` → dispose（2 s 上限）→ 逐项注销（命令、提示词节点、任务类型、适配器、transport、Agent provider、页面路由）。
 
 状态只可能是 `active` / `disabled` / `invalid` / `failed` / `conflict` 之一；`invalid` 与 `failed` 不会自动重试。
 
@@ -134,8 +138,6 @@ builtin-plugins/<id>/          # 或 plugins/<id>/
 | `limits.prepareBudgetMs` | `700` | 一次唤醒内所有节点 `prepare` 共用的总预算（100–5000）；超出的节点这一轮没有数据 |
 | `audit.enabled` / `audit.maxBytes` / `audit.keep` | `true` / 5 MB / 3 | 插件审计日志 |
 | `install.enabled` / `install.maxBytes` | `true` / 5 MB | 安装入口与包大小上限 |
-| `persona.providers` | `[]` | 外部人格源白名单；空数组表示所有注册成功的 provider 都可用 |
-| `persona.cache.ttlMs` / `minRefreshGapMs` / `staleMaxMs` | 5 min / 30 s / 24 h | 人格缓存策略，属于内核而非单个 provider |
 | `market.indexes` / `active` / `tools` | 一条默认源 / 第一条 / `search` 开、`install` 关 | 索引源与 AI 工具开关，字段见 `CONFIGURATION.md` |
 | `plugins.<id>` | — | 每个插件的启停与 `configSchema` 配置；字段内核不解释，原样交给插件 |
 
@@ -197,9 +199,12 @@ builtin-plugins/<id>/          # 或 plugins/<id>/
 - 状态：`ctx.state.read(name)` / `ctx.state.write(name, value)`，落 `state/plugins/<id>/<name>.json`，写入先落临时文件再原子改名。
 - 名录：`ctx.members.list(sessionKey)` —— 只认群会话，返回 `[{ id, displayName, card, role }]`；读不到就是空数组，错误留在桥接日志。
 - 唤醒：`ctx.wake.request({ sessionKey, reason, text })` → `{ ok, coalesced, error? }`。`reason` ≤80 字、`text` ≤500 字；同一会话的同一个 `reason` 30 秒内合并为一次。
-- 内容面：`ctx.prompt`、`ctx.persona`、`ctx.commands`、`ctx.scheduler`、`ctx.adapters`、`ctx.transport`、`ctx.agentPlatforms`、`ctx.actions`、`ctx.agent`。
-- 提示词节点：`ctx.prompt.register(definition)` 注册的是宿主同一个节点注册表里的一项，控制台能看到、唤醒时才会真的渲染。节点字段：`id`、`label`、`parent`、`order`、`when: { profiles, reasons }`、`delivery: { channel, mode, fold }`、`section`、`render`、`prepare`。
-  - `prepare({ sessionKey, reason, trigger, budgetMs, signal })` 在唤醒开始时并发跑，返回值放进 `ctx.prepared[node.id]`；超出 `limits.prepareBudgetMs`、抛错或被取消的节点，这一轮没有数据。`trigger` 是叫起这一轮的入站投影（字段见 `PROMPT_STRUCTURE.md` §2），时钟类唤醒为 `null`；`signal` 在会话被重置或退役时取消。
+- 内容面：`ctx.prompt`、`ctx.roles`、`ctx.commands`、`ctx.scheduler`、`ctx.adapters`、`ctx.transport`、`ctx.agentPlatforms`、`ctx.actions`、`ctx.agent`。
+- 提示词节点：`ctx.prompt.register(definition)` 注册的是宿主同一个节点注册表里的一项，控制台显示注册结果，实际投递按 `when.profiles` 选择。节点字段：`id`、`label`、`parent`、`order`、`when: { profiles, reasons }`、`delivery: { channel, mode, fold }`、`section`、`render`、`prepare`。
+  - `prepare({ sessionKey, reason, trigger, role, budgetMs, signal, report })` 在本次投递前并发跑，返回值放进 `ctx.prepared[node.id]`；超出 `limits.prepareBudgetMs`、抛错或被取消的节点，这一轮没有数据。`trigger` 是叫起这一轮的入站投影（字段见 `PROMPT_STRUCTURE.md` §2），时钟类唤醒为 `null`；`signal` 在会话被重置或退役时取消。
+  - 节点可在空结果时调用 `report?.(code)`，只接收 `no-trigger`、`no-match`、`unbound`、`disabled`、`unavailable`、`timeout`。有正文时按实际渲染记账。`continuity` 同时覆盖段内续谈和回合内追加，后者仅在统计中称为 `midturn`。来源表按已受理的投递统计，排除不适用时机。预览返回 `blocks`，不调用 `prepare`，也不写台账。
+  - 需要参与段内续谈的插件，在清单 `prompt.blocks` 与 `ctx.prompt.register` 中同时声明 `when: { profiles: ['wake', 'continuity'] }`。只在续谈时使用可仅填 `continuity`。段内新回合、向在途回合追加消息都使用 `continuity`。`reason` 可能仍是本次入站的具体原因，避免只匹配名为 `continuity` 的原因。新消息提供当轮 `trigger` 和已生效的人格 `role`。缺少合适的材料时返回空串，标签由宿主统一包装。
+  - 在途追加沿用会话、角色变更校验及限时。退役或换角期间取回的结果不投递，后到的消息不会被先前的取数消费。续谈示例见 `scripts/test-prompt-trigger.mjs`。
   - `render(ctx)` 在装配时同步跑，只读 `ctx.prepared` 与装配上下文，返回字符串。
   - 插件顶层节点不写 `order`（位次由插件区决定）；不能占用保留名；一个节点归谁由内核按来源填写，插件不能自报。
 - 出站：`ctx.message.send(key, payload, options)` —— `payload` 只接受字符串、单个段或段数组；段校验、能力降级、`onOutboundTransform` 在内核里做完才发出去，返回 `messageId` 或 `null`。`options` 只认 `timeoutMs`；回执里的 `origin` 由宿主固定为 `plugin`、分片位置由宿主给 —— 插件不能自报这两项。
@@ -269,8 +274,14 @@ builtin-plugins/<id>/          # 或 plugins/<id>/
 
 ## 12 验收与回归
 
-`npm run test:plugin` 覆盖：清单与提示词声明（`test-manifest-prompt`）、内核装配与钩子（`test-plugin-kernel`）、事件契约（`test-plugin-event-contract`）、契约 IO（`test-plugin-contract-io`）、市场索引解析与按地址安装（`test-plugin-market`）、配置表单（`test-plugin-config-schema`）、出站接管（`test-transport-plugin`）、Agent provider（`test-agent-provider`）、三个内置插件（`test-builtin-plugins`）与人物插件（`test-people-plugin`）。索引生成器另有 `scripts/test-market-index.mjs`。全量回归见 `npm run test:audit`。
+`npm run test:plugin` 覆盖：清单与提示词声明（`test-manifest-prompt`）、内核装配与钩子（`test-plugin-kernel`）、事件契约（`test-plugin-event-contract`）、契约 IO（`test-plugin-contract-io`）、市场索引解析与按地址安装（`test-plugin-market`）、配置表单（`test-plugin-config-schema`）、出站接管（`test-transport-plugin`）、Agent provider（`test-agent-provider`）、内置插件（`test-builtin-plugins`）与段内触发（`test-prompt-trigger`）。索引生成器另有 `scripts/test-market-index.mjs`。全量回归见 `npm run test:audit`。
 
 ## 13 明确不做
 
 插件级权限之外的沙箱、插件安装 npm 依赖、多 provider 竞争、订阅闭集之外的事件、插件自建导航分组或注入任意 HTML。
+
+### 普通人格卡的来源展示与同步
+
+启用的插件可通过 `ctx.console.route` 注册 `GET /role-links`，需要 `roles:read` 与 `console:page`。返回 `{ json: { label, links: [{ ref, sync, changed }] } }`。只声明自己已关联的普通卡，`ref` 为宿主稳定引用，`changed` 表示本地卡相对上次同步发生变化。列表通过 `GET /api/roles?links=1` 获取当前关联，宿主附加真实插件 ID。没有唯一关联时不提供同步入口。宿主不保存来源正文或本地卡之外的副本。
+
+具备 `roles:write` 的插件可注册 `POST /role-sync`。控制台只发送所选卡的 `{ ref, revision }`，插件必须再次检查关联与本地修订，且只更新这一张。成功返回 `{ json: { ok: true, status: 'current' } }` 或 `updated`，冲突返回 409 和 `{ ok: false, error }`。写入仍走普通卡接口。

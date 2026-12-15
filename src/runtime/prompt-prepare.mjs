@@ -27,21 +27,23 @@ function collectPreparedNodes(tree) {
  * @param {number} [input.budgetMs]      本轮总预算
  * @param {AbortSignal|null} [input.signal] 外部取消（会话切走、请求结束）
  * @param {(message: string) => void} [input.log]
- * @returns {Promise<{ prepared: object, warnings: object[], timedOut: boolean }>}
+ * @returns {Promise<{ prepared: object, outcomes: object, warnings: object[], timedOut: boolean }>}
  */
 export async function preparePrompt({
   tree,
   sessionKey = '',
   reason = null,
   trigger = null,
+  role = null,
   budgetMs = 700,
   signal = null,
   log = () => {},
 } = {}) {
   const nodes = collectPreparedNodes(tree);
   const prepared = {};
+  const outcomes = {};
   const warnings = [];
-  if (!nodes.length) return { prepared, warnings, timedOut: false };
+  if (!nodes.length) return { prepared, outcomes, warnings, timedOut: false };
 
   const controller = new AbortController();
   const onAbort = () => controller.abort(signal?.reason ?? undefined);
@@ -55,10 +57,19 @@ export async function preparePrompt({
   const settled = new Set();
   const tasks = nodes.map((node) => (async () => {
     try {
-      const value = await node.prepare({ sessionKey, reason, trigger, budgetMs, signal: controller.signal });
+      // 只接受固定状态码。节点的正文、查询和异常内容不进入投递统计。
+      const report = (code) => {
+        if (!controller.signal.aborted && !settled.has(node.id) &&
+            ['no-trigger', 'no-match', 'unbound', 'disabled', 'unavailable', 'timeout'].includes(code)) {
+          outcomes[node.id] = code;
+        }
+      };
+      const value = await node.prepare({ sessionKey, reason, trigger, ...(role !== null ? { role } : {}),
+        budgetMs, signal: controller.signal, report });
       if (value !== undefined && !controller.signal.aborted) prepared[node.id] = value;
     } catch (error) {
       if (controller.signal.aborted) return;
+      outcomes[node.id] = 'error';
       warnings.push({ id: node.id, owner: node.owner ?? null, code: 'prepare-error', message: String(error?.message ?? error) });
     } finally {
       // 被 abort 打断的不算跑完：它确实没交数据，按超时报。
@@ -82,9 +93,10 @@ export async function preparePrompt({
   if (timedOut) {
     for (const node of nodes) {
       if (settled.has(node.id)) continue;
+      outcomes[node.id] = 'timeout';
       warnings.push({ id: node.id, owner: node.owner ?? null, code: 'prepare-timeout', message: `超出本轮 ${budgetMs}ms 预算` });
     }
     log(`[plugins] 提示词取数超出本轮 ${budgetMs}ms 预算，缺数据的节点按无数据处理`);
   }
-  return { prepared: { ...prepared }, warnings, timedOut };
+  return { prepared: { ...prepared }, outcomes: { ...outcomes }, warnings, timedOut };
 }

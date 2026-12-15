@@ -55,8 +55,11 @@ export const KNOWN_VARIABLES = Object.freeze([
   'wake.reason',
   'wake.batch',
   'wake.directed',
+  'wake.ambient',
+  'wake.private',
+  'wake.private_poke',
   'wake.steered',
-  // 段内增量：上一句、这段时间的新消息、这是第几次交接。
+  // 段内增量：已发消息、这段时间的新消息、这是第几次交接。
   'wake.last_line',
   'wake.has_messages',
   'wake.no_messages',

@@ -17,7 +17,7 @@ export const HEAT_TIERS = ['idle', 'warm', 'hot'];
  * 其余 clock（`timeout`/`resume`/`bootstrap`/`roleRefresh`/`admin`）是恢复与系统事件 ——
  * 被预算拦住的 timeout 会让会话停在「到期且没有定时器」的死态，不能计。
  */
-export const CLOCK_SPEAK_REASONS = Object.freeze(['followup', 'idle', 'silenceEnded', 'probe']);
+export const CLOCK_SPEAK_REASONS = Object.freeze(['followup', 'idle', 'proactive', 'silenceEnded', 'probe']);
 
 /**
  * 这次唤醒该扣哪个桶：`direct` / `ambient` / `null`（不扣）。

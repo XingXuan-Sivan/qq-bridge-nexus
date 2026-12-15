@@ -52,7 +52,7 @@
 | 会话令牌防外发 | `redactKnownTokensOnly()` + `onebotSend()` | 所有已知 agent token 在发送前脱敏；文本里若仍出现已知令牌则**直接抛错不发** |
 | CQ 注入 | `onebotSend()` | 出站文本一律包成 `{type:'text'}` 段并做 `[CQ:` → `[CQ：` 转义，杜绝 CQ 码注入 |
 | @ 限制 | `onebotSend()` | `atUserId` 只接受正整数，禁止 `@all` |
-| 发送限流 | 平台调度 `budget.sendPerMinute / proactivePerHour` / `voice.*` / 平台行为 `sticker.collect*` | 每分钟突发上限 + 主动开口每小时上限；按「发送批」计数、账号级窗口，超限拒绝并按最近一分钟的密集度追加间隔；限速是账号级保护，不进行为层 |
+| 发送限流 | 平台调度 `budget.sendPerMinute / sendDelayCapMs` / `voice.*` / 平台行为 `sticker.collect*` | 按平台最近 60 秒发送密度调整间隔，达到分钟阈值后仍按序发送。工具循环由 Agent 管理，部署时核对执行体的调用限制 |
 
 ### 4. 控制台（本机最高权限入口）
 

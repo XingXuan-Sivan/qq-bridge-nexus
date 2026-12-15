@@ -1,8 +1,9 @@
 // 插件页的「市场」面板：源清单 → 当前源的索引 → 本地筛选 / 排序 / 分页 → 卡片墙。
 //
 // 索引一次整份取回（服务端上限 2000 条），搜索、分类与排序都在本地做：换关键词不该再打一次网络，
-// 而源不可达时服务端会把上一次的缓存发回来（`stale`），这里只负责把这件事讲清楚。
+// 而源不可达时服务端会把上一次的缓存发回来（`stale`），刷新完成后就地替换。
 // 卡片、工具栏、分页、提示条、弹窗全部走既有组件；本文件不拼样式，也不定义新的类名。
+import { marketIndex, pluginListing } from '../../js/plugin-data.js';
 import { api } from '../../js/api.js';
 import { esc, showConsoleToast } from '../../js/ui.js';
 import { alertHtml } from '../../components/alert/alert.js';
@@ -22,7 +23,9 @@ const LINK_MODAL = 'pluginMarketLink';
 const LINK_FIELDS = 'pluginMarketLinkFields';
 
 let host = null;
-let loaded = false;
+let generation = 0;
+let toolbarKey = '';
+let bodyMarkup = '';
 let sources = []; // 配置里的源：[{ url, title }]
 let source = ''; // 正在浏览的源 url
 let activeSource = ''; // 配置里生效的源 url（弹窗里点选的也是它）
@@ -43,6 +46,7 @@ export function mount(target, options = {}) {
     onOpen: options.onOpen ?? null,
     onOpenEntry: options.onOpenEntry ?? null,
     onChanged: options.onChanged ?? null,
+    onIndex: options.onIndex ?? null,
   };
   if (!host.dataset.marketMounted) {
     host.dataset.marketMounted = '1';
@@ -66,7 +70,9 @@ export function unmount() {
   host.innerHTML = '';
   delete host.dataset.marketMounted;
   host = null;
-  loaded = false;
+  generation++;
+  toolbarKey = bodyMarkup = '';
+  clearTimeout(searchTimer);
   sources = [];
   source = '';
   entries = [];
@@ -78,9 +84,9 @@ export function unmount() {
   view.page = 1;
 }
 
-/** 标签切到市场时调：第一次进来才拉数据，之后保留用户的筛选状态。 */
+/** 标签切到市场时调：先复用已有快照，保留用户的筛选状态。 */
 export function activate() {
-  if (!loaded) void reload();
+  void reload();
 }
 
 function slot(name) {
@@ -90,21 +96,28 @@ function slot(name) {
 function notice({ type = 'info', title = '', description = '' } = {}) {
   const body = slot('body');
   if (!body) return;
+  bodyMarkup = '';
   body.innerHTML = alertHtml({ id: 'pluginMarketNotice', type, title, description, boxed: true });
 }
 
 async function reload({ refresh = false } = {}) {
-  // 注册表是幂等的：读过就用缓存，没读过才会真发一次请求。
-  await loadPlatforms();
-  knownPlatforms = new Set(listPlatforms('user').map((item) => item.id));
+  const mine = ++generation;
+  void loadPlatforms().then(() => {
+    if (!host || mine !== generation) return;
+    const ids = listPlatforms('user').map(item => item.id);
+    if (knownPlatforms.size === ids.length && ids.every(id => knownPlatforms.has(id))) return;
+    knownPlatforms = new Set(ids);
+    if (info?.source === source) renderList();
+  });
   const toolbar = slot('toolbar');
   if (toolbar && !toolbar.childElementCount) toolbar.innerHTML = tableToolbarHtml({ refresh: { label: '刷新索引' }, meta: '读取索引…' });
   try {
-    const listing = await api('/api/plugins');
+    const listing = await pluginListing();
+    if (!host || mine !== generation) return;
     sources = Array.isArray(listing?.market?.indexes) ? listing.market.indexes : [];
     activeSource = String(listing?.market?.active ?? '');
     if (!sources.length) {
-      loaded = true;
+      source = '';
       entries = [];
       info = null;
       categories = [];
@@ -117,27 +130,45 @@ async function reload({ refresh = false } = {}) {
       return;
     }
     // 生效源由配置决定：没选过就跟着 active 走，active 失效才退回第一条。
+    if (!sources.some(item => item.url === activeSource)) activeSource = '';
     if (!source || !sources.some((item) => item.url === source)) source = activeSource || sources[0].url;
-    const query = new URLSearchParams({ source });
-    if (refresh) query.set('refresh', '1');
-    const data = await api(`/api/plugins/market?${query.toString()}`);
-    loaded = true;
-    info = data;
-    entries = Array.isArray(data?.entries) ? data.entries : [];
-    categories = distinctCategories(entries);
-    renderToolbar();
-    renderList();
+    if (info?.source !== source) {
+      info = null;
+      entries = [];
+      categories = [];
+      bodyMarkup = '';
+      slot('body').replaceChildren();
+      renderToolbar();
+      document.getElementById('marketMeta').textContent = '读取索引…';
+    }
+    const result = await marketIndex(source, data => {
+      if (!host || mine !== generation || data.source !== source) return;
+      handlers.onIndex?.(data);
+      if (info === data) return;
+      info = data;
+      entries = data.entries;
+      categories = distinctCategories(entries);
+      if (!categories.includes(view.category)) view.category = '';
+      if (!sortOptions(entries).some(option => option.value === view.sort)) view.sort = 'name';
+      renderToolbar();
+      renderList();
+    }, { refresh });
+    if (!refresh || mine !== generation || !result) return;
+    if (result.stale) showConsoleToast('刷新失败，已保留上次索引', 'warning');
+    else showConsoleToast('索引已刷新');
   } catch (error) {
-    loaded = true;
-    notice({
-      type: 'danger',
-      title: '源不可达',
-      description: `拉不到 ${source || '这个源'} 的索引：${error?.message || '未知错误'}`,
-    });
+    if (!host || mine !== generation) return;
+    const message = `索引读取失败：${error?.message || '未知错误'}`;
+    if (info) {
+      if (refresh) showConsoleToast(message, 'danger');
+      return;
+    }
+    renderToolbar();
+    document.getElementById('marketMeta').textContent = '';
+    notice({ type: 'danger', title: '源不可达', description: message });
   }
 }
 
-/** 分类由索引自己决定：出现过才算，次数多的排前面；没有任何分类就不渲染这一格。 */
 function distinctCategories(list) {
   const counts = new Map();
   for (const entry of list) {
@@ -187,14 +218,24 @@ function renderToolbar() {
     value: view.sort,
     options: sortOptions(entries),
   });
+  const key = JSON.stringify([source, filters.map(f => f.options), Boolean(entries.length)]);
+  if (key === toolbarKey) return;
+  toolbarKey = key;
+  const search = toolbar.querySelector('#marketSearch');
+  const focused = search && search === document.activeElement;
   toolbar.innerHTML = tableToolbarHtml({
     refresh: { label: '刷新索引' },
     filters,
-    search: entries.length ? { id: 'marketSearch', placeholder: '搜索名称、作者或标签…', value: view.query } : undefined,
+    search: entries.length ? { id: 'marketSearch', placeholder: '搜索名称、作者或标签…', value: search?.value ?? view.query } : undefined,
     meta: '共 0 个插件',
     metaId: 'marketMeta',
     actions: '<button class="btn" type="button" data-market-sources>索引源</button><button class="btn primary" type="button" data-market-link>通过链接安装</button>',
   });
+  if (focused && entries.length) {
+    const input = toolbar.querySelector('#marketSearch');
+    input.focus({ preventScroll: true });
+    input.setSelectionRange(search.selectionStart, search.selectionEnd);
+  }
 }
 
 function matches(entry) {
@@ -286,7 +327,7 @@ function entryCardHtml(entry) {
 function renderList() {
   const body = slot('body');
   const meta = document.getElementById('marketMeta');
-  if (!body) return;
+  if (!body || !info || info.source !== source) return;
   const list = sorted(entries.filter(matches));
   const pages = Math.max(1, Math.ceil(list.length / PAGE_SIZE));
   view.page = Math.min(Math.max(1, view.page), pages);
@@ -297,16 +338,16 @@ function renderList() {
       ? `共 ${entries.length} 个插件`
       : `匹配 ${list.length} / ${entries.length} 个插件`;
   }
-  const stale = info?.stale
-    ? alertHtml({ id: 'pluginMarketStale', type: 'info', boxed: true, title: '正在后台更新索引', description: '下面先显示上一次缓存的索引；更新完成后刷新即可看到最新结果。' })
-    : '';
   const listHtml = pageItems.length
     ? `<div class="tile-list">${pageItems.map(entryCardHtml).join('')}</div>`
     : `<div class="meta">${entries.length ? '这个源里没有匹配的插件。' : '这个源里还没有插件。'}</div>`;
   const pagerHtmlBlock = pages > 1
     ? `<div class="table-footer"><nav class="pager" role="navigation" aria-label="市场分页">${pagerHtml(view.page, pages)}</nav></div>`
     : '';
-  body.innerHTML = stale + listHtml + pagerHtmlBlock;
+  const markup = listHtml + pagerHtmlBlock;
+  if (markup === bodyMarkup) return;
+  bodyMarkup = markup;
+  body.innerHTML = markup;
   // 介绍两行、标签一行都靠实测宽度收：渲染完再量一次。
   fitTiles(body);
 }
@@ -317,6 +358,7 @@ async function installEntry(name, button) {
   if (button) button.disabled = true;
   try {
     const data = await api('/api/plugins/market/install', 'POST', { source, name });
+    if (!data?.ok) throw new Error(data?.error || '安装失败');
     showConsoleToast(`已安装 ${data?.plugin?.id || name}`, 'success');
     handlers.onChanged?.();
   } catch (error) {
@@ -324,13 +366,13 @@ async function installEntry(name, button) {
   } finally {
     if (button) button.disabled = false;
   }
-  await reload();
 }
 
 async function updateEntry(name, button) {
   if (button) button.disabled = true;
   try {
     const data = await api(`/api/plugins/${encodeURIComponent(name)}/update`, 'POST');
+    if (!data?.ok) throw new Error(data?.error || '更新失败');
     showConsoleToast(`已更新 ${name} 到 ${data?.version || '最新版本'}`, 'success');
     handlers.onChanged?.();
   } catch (error) {
@@ -338,7 +380,6 @@ async function updateEntry(name, button) {
   } finally {
     if (button) button.disabled = false;
   }
-  await reload();
 }
 
 /** 通过链接安装：一个地址输入 + 确定，地址归一成 zip 直链由服务端做。 */
@@ -382,6 +423,7 @@ async function submitLink(button) {
   if (msg) msg.textContent = '安装中…';
   try {
     const data = await api('/api/plugins/market/install', 'POST', { url });
+    if (!data?.ok) throw new Error(data?.error || '安装失败');
     if (msg) msg.textContent = `已安装 ${data?.plugin?.id || ''}@${data?.plugin?.version || '?'}`;
     showConsoleToast(`已安装 ${data?.plugin?.id || url}`, 'success');
     handlers.onChanged?.();
@@ -391,7 +433,6 @@ async function submitLink(button) {
   } finally {
     if (button) button.disabled = false;
   }
-  await reload();
 }
 
 function closeLink() {
@@ -412,7 +453,12 @@ function onClick(event) {
   if (event.target.closest('[data-market-link-submit]')) { void submitLink(event.target.closest('[data-market-link-submit]')); return; }
   if (event.target.closest('[data-market-link]')) { openLinkInstall(); return; }
   if (event.target.closest('[data-market-sources]')) { openSources(); return; }
-  if (event.target.closest('[data-table-refresh]')) { void reload({ refresh: true }); return; }
+  const refresh = event.target.closest('[data-table-refresh]');
+  if (refresh) {
+    refresh.disabled = true;
+    void reload({ refresh: true }).finally(() => { refresh.disabled = false; });
+    return;
+  }
   const pagerButton = event.target.closest('[data-pager-page]');
   if (pagerButton && !pagerButton.disabled) {
     view.page = Number(pagerButton.dataset.pagerPage) || 1;
@@ -444,6 +490,10 @@ function onChange(event) {
   if (!(event.target instanceof Element)) return;
   if (event.target.matches('#marketSourceFilter')) {
     source = event.target.value;
+    // 切源期间不能拿上一份卡片向新源发安装请求。
+    slot('body').replaceChildren();
+    bodyMarkup = '';
+    info = null;
     view.page = 1;
     void reload();
     return;
@@ -527,18 +577,24 @@ async function saveSources(node) {
   setMsg('正在保存…');
   try {
     const data = await api('/api/plugins/market/indexes', 'POST', { indexes: draftSources, active: draftActive });
+    if (!data?.ok) throw new Error(data?.error || '保存失败');
     sources = Array.isArray(data?.indexes) ? data.indexes : [];
     activeSource = String(data?.active ?? '');
-    source = activeSource;
-    view.page = 1;
+    if (source !== activeSource) {
+      generation++;
+      source = activeSource;
+      info = null;
+      bodyMarkup = '';
+      slot('body').replaceChildren();
+      view.page = 1;
+    }
+    handlers.onChanged?.();
     const unreadable = Array.isArray(data?.unreadable) ? data.unreadable : [];
     if (unreadable.length) {
       setMsg('已保存；这几条索引读不出来：' + unreadable.join('、'));
-      await reload({ refresh: true });
       return;
     }
     closeModal(node);
-    await reload({ refresh: true });
   } catch (error) {
     setMsg('保存失败：' + (error?.message || '未知错误'));
   }

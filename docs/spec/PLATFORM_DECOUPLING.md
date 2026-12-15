@@ -299,7 +299,7 @@ export function describe() { return { label, modelLabel, permissionLevels }; }
 ### 5.1 权限与钩子
 
 ```js
-KNOWN_PERMISSIONS: ['state:store','persona:provide','prompt:provide',
+KNOWN_PERMISSIONS: ['state:store','roles:read','prompt:provide',
   'task:provide','message:send','http:request','command:register','inbound:filter',
   'adapter:provide',                         // 声明能力/提示词变量
   'agent:provide',                           // 提供 Agent provider

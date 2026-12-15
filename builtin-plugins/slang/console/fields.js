@@ -1,5 +1,5 @@
 ﻿// 黑话词库页的字段规格。
-// - config：黑话系统参数，折叠在 settings-group 里；
+// - config：黑话系统参数，由工具栏打开配置弹窗；
 // - add：手动添加词条的表单，宿主在 index.html 的 #slangAddOverlay 弹窗里；
 // - tabs / bar*：分栏切换与三个分栏的批量操作条，用 html 原样注入（它们不是字段，是工具栏）。
 // 约定：字段用 name（renderFields 拿它当控件 id），动作项用 id/label/variant。
@@ -86,12 +86,6 @@ export const SLANG_FIELDS = {
         type: 'switch',
         label: '自动联网研究',
         hint: '候选达到阈值时自动送研究，不用手动点「研究全部候选」。',
-      },
-      {
-        type: 'action',
-        id: 'slangConfigActions',
-        items: [{ id: 'slangConfigSave', label: '保存黑话参数', variant: 'primary' }],
-        status: 'slangConfigMsg',
       },
     ],
   },

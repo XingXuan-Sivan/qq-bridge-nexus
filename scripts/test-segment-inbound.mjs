@@ -1,4 +1,4 @@
-// 段内普通消息要送到调度器（不再攒到 3 条）；turn.maxMs 要按平台调度段热生效。
+// 段内普通消息要送到调度器（不再攒到 3 条）。
 // 走真实桥接初始化 + 夹具网关，不碰生产进程与凭据。
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -90,17 +90,35 @@ await test('段内普通消息直达调度器，不再攒到 3 条', async () =>
   }
 });
 
-await test('turn.maxMs 按平台调度段生效，不用重启进程', async () => {
-  const h = await bridgeHarness({ scheduling: { turn: { maxMs: 123_000 } } });
+await test('断线期间的同一回合结束才释放占用，旧快照不影响长任务，退役撤销发送许可', async () => {
+  const h = await bridgeHarness();
   try {
     h.setMode('reserved2');
-    h.turns.open(KEY, { reason: 'direct' });
-    const turn = h.turns.get(KEY);
-    assert.ok(turn, '回合应该开出来了');
-    assert.equal(turn.deadlineAt - turn.openedAt, 123_000, '硬顶要读调度段，而不是写死的 300 秒');
-  } finally {
-    await h.close();
-  }
+    await h.ensureSession(KEY);
+    const sessionId = h.sessions.get(KEY);
+    const begin = turn => {
+      const { grant } = h.openTurn(KEY, { operator: true });
+      h.markTurnOpen(KEY, grant.id);
+      h.turns.open(KEY, { sessionId, grantId: grant.id });
+      h.trackTurnEvent(sessionId, { kind: 'turn-start', sessionId, turn });
+      return grant;
+    };
+    const grant = begin(3);
+    const snapshot = turn => h.rebuildInFlightCollector({ sessionId, records: [
+      { kind: 'turn-start', turn }, { kind: 'turn-end', turn, reason: { kind: 'completed' } },
+    ] });
+    snapshot(2);
+    assert.equal(h.turns.get(KEY).agentTurn, 3);
+    snapshot(3);
+    await h.flushOutbox();
+    assert.equal(h.turns.get(KEY), null);
+    assert.equal(h.checkSend(grant, KEY).ok, false);
+    assert.equal(h.calls.outbound.length, 0);
+    const current = begin(4);
+    h.retireSession(KEY);
+    assert.equal(h.turns.get(KEY), null);
+    assert.equal(h.checkSend(current, KEY).ok, false);
+  } finally { await h.close(); }
 });
 
 if (failures > 0) {

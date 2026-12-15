@@ -70,14 +70,20 @@ function listFiles() {
   return { source: '目录遍历（未检测到 git）', files: files.filter((f) => !FORBIDDEN.some((re) => re.test(f))) };
 }
 
-const { source, files } = listFiles();
+// 只给新安装分发两张示例卡。运行目录内的其他人格属于用户。
+const starterRoles = ['roles/小鲸鱼.md', 'roles/傲娇助手.md'];
+const { source, files: candidates } = listFiles();
+const files = candidates.filter((f) => !f.startsWith('retired-plugins/')
+  && (!f.startsWith('roles/') || f === 'roles/README.md' || starterRoles.includes(f)));
 const bad = files.filter((f) => FORBIDDEN.some((re) => re.test(f)));
 if (bad.length) {
   console.error(`❌ 打包清单里有不应发布的文件（请从 git 里移除或加入 .gitignore）：\n  ${bad.join('\n  ')}`);
   process.exit(1);
 }
-for (const must of ['package.json', 'package-lock.json', 'src/bridge.js', 'config.example.json', 'README.md', 'LICENSE', 'NOTICE.md', 'CHANGELOG.md', 'docs/guides/DSH_DEPLOYMENT.md', 'start.bat', 'scripts/setup-dsh.mjs', 'scripts/test-audit.mjs', 'control-center-hidden.vbs', 'scripts/build-mac-app.mjs', 'interface-platform/package.json', 'interface-platform/src/index.mjs', 'assets/default-roles/小鲸鱼.md']) {
-  if (!files.includes(must)) { console.error(`❌ 打包清单缺少必需文件：${must}`); process.exit(1); }
+for (const must of ['package.json', 'package-lock.json', 'src/bridge.js', 'config.example.json', 'README.md', 'LICENSE', 'NOTICE.md', 'CHANGELOG.md', 'docs/guides/DSH_DEPLOYMENT.md', 'start.bat', 'scripts/setup-dsh.mjs', 'scripts/test-audit.mjs', 'control-center-hidden.vbs', 'scripts/build-mac-app.mjs', 'interface-platform/package.json', 'interface-platform/src/index.mjs',
+  ...['plugin.json', 'index.mjs', 'roles.html', 'graph.js', 'icon.svg', 'GUIDE.md', 'embedded.mjs', 'runtime-lock.json', 'soulkit.pyz'].map((name) => 'builtin-plugins/soulkit-memory/' + name),
+  ...starterRoles]) {
+  if (!files.includes(must) || !fs.existsSync(path.join(root, must))) { console.error(`❌ 打包清单缺少必需文件：${must}`); process.exit(1); }
 }
 
 // 用自己的 ZIP 实现打包（scripts/zip-utf8.mjs）：文件名一律带 UTF-8 标志，Windows 解压中文文件名不再乱码；

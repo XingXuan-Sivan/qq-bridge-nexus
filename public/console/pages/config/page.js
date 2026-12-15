@@ -22,7 +22,7 @@ import { initMessageInjectSection, loadMessageInject, messageInjectSection } fro
 import { initMediaSection, loadMedia, mediaSection } from './media-section.js';
 import { mountCompact, compactSection } from './compact.js';
 import { cardHtml } from '../../components/card/card.js';
-import { confirmBox } from '../../components/message-box/message-box.js';
+import { bindUpdateCard } from '../../js/release.js';
 import { mountAgentModel } from '../../components/agent-model/agent-model.js';
 import { mountPricingPanel } from '../../components/pricing-panel/pricing-panel.js';
 import { builtinIconHtml } from '../../components/icon/icon.js';
@@ -296,31 +296,12 @@ async function loadPersonaSettings() {
 async function loadRoleDefault() {
   const select = $('roleDefaultSelect');
   if (!select) return;
-  const [cfg, catalog] = await Promise.all([
-    api('/api/config/role-default'),
-    api('/api/personas').catch(() => null),
-  ]);
-  const current = cfg?.value ?? '';
-  const items = Array.isArray(catalog?.items) ? catalog.items : [];
-  // 统一目录里本地卡的 uid 是 local:<名字>，写回 role.default 只写名字；
-  // 外部卡写 provider:id，注入时读缓存。这样默认人格可以直接选外部卡。
-  const valueOf = (item) => (item.source === 'local' ? item.id : item.uid);
-  const locals = items.filter((item) => item.source === 'local');
-  const providers = items.filter((item) => item.source !== 'local');
-  const options = locals.length
-    ? locals.map((item) => ({ value: valueOf(item), label: item.name }))
-    : (cfg?.options ?? []).map((name) => ({ value: name, label: name }));
-  const externals = providers.length
-    ? providers.map((item) => ({ value: valueOf(item), label: `${item.name}（外部 · ${item.provider}）` }))
-    : (cfg?.external ?? []).map((name) => ({ value: name, label: `${name}（外部）` }));
+  const cfg = await api('/api/config/role-default');
+  const current = cfg.value ?? '';
+  const options = cfg.options ?? [];
   select.innerHTML = '<option value="">不挂人格卡</option>'
-    + options.map((item) => `<option value="${esc(item.value)}">${esc(item.label)}</option>`).join('')
-    + (externals.length
-      ? '<optgroup label="外部人格">'
-        + externals.map((item) => `<option value="${esc(item.value)}">${esc(item.label)}</option>`).join('')
-        + '</optgroup>'
-      : '');
-  if (current && ![...options, ...externals].some((item) => item.value === current)) {
+    + options.map((name) => `<option value="${esc(name)}">${esc(name)}</option>`).join('');
+  if (current && !options.includes(current)) {
     select.insertAdjacentHTML('beforeend', `<option value="${esc(current)}">${esc(current)}</option>`);
   }
   select.value = current;
@@ -332,10 +313,7 @@ const roleDefaultSection = {
   read: () => ({ value: $('roleDefaultSelect')?.value ?? '' }),
   save: async (value) => {
     const next = String(value?.value ?? '').trim();
-    // 外部卡走统一目录接口（带 provider:id），本地卡仍走原来的 role-default。
-    const r = next.includes(':')
-      ? await api('/api/personas/default', 'POST', { uid: next })
-      : await api('/api/config/role-default', 'POST', { value: next });
+    const r = await api('/api/config/role-default', 'POST', { value: next });
     if (!r?.ok) return { ok: false, message: r?.error || '保存失败' };
     await loadRoleDefault();
     return { ok: true, message: r.message || '已保存，下一条消息生效' };
@@ -569,22 +547,15 @@ const CONFIG_CARDS = {
       id: 'section-pricing',
       title: '价目表',
       note: '内置官方价 → 平台申报 → 本机覆盖',
-      description: '跟随全局配置里的默认模型：模型换了价目表就跟着换，不在这里选平台或模型。'
-        + '表里是空闲时段单价；高峰时段、星期与倍数按行走「操作 › 编辑高峰」改，'
-        + '写进本机覆盖层，不动平台申报。',
       body: '<div data-config-pricing></div>',
     },
     {
       id: 'section-update',
       title: '版本与更新',
-      note: '更新只换代码，不动 state/',
-      description: '系统版本只有一个来源：仓库根目录 <code>package.json</code>。'
-        + '「检查更新」看远端跟踪分支 tip 的版本，「更新」只做一次安全快进——'
-        + '有未提交的已跟踪改动、或本地有提交时会被直接拒绝；不装依赖、不碰 <code>state/</code>。'
-        + '更新完需要重启桥接，正在跑的那个进程不会自己换代码。',
-      body: '<div id="systemUpdateBox"><div class="meta" id="systemUpdateMsg">还没检查过。</div></div>'
-        + '<div class="row row-actions"><button class="btn small" type="button" id="systemUpdateCheck">检查更新</button>'
-        + '<button class="btn small primary" type="button" id="systemUpdateApply" disabled>更新</button></div>',
+      description: '更新前可查看变更，更新后需重启桥接。',
+      body: '<div class="meta" id="systemUpdateMsg" role="status">尚未检查</div>'
+        + '<div class="row u-mt-10"><button class="btn" type="button" id="systemUpdateCheck">检查更新</button>'
+        + '<button class="btn primary" type="button" id="systemUpdateApply">更新</button></div>',
     },
   ],
   configSecurityCards: [
@@ -633,58 +604,6 @@ const CONFIG_CARDS = {
     },
   ],
 };
-
-// ── 版本与更新 ──────────────────────────────────────────────────────────────
-// 只用一个接口：GET 读状态、POST 做一次安全快进；结果都写回卡片里那一行提示。
-let systemUpdateInfo = null;
-
-async function checkSystemUpdate() {
-  const msg = $('systemUpdateMsg');
-  const apply = $('systemUpdateApply');
-  if (msg) msg.textContent = '正在检查…';
-  if (apply) apply.disabled = true;
-  try {
-    const data = await api('/api/system/update');
-    systemUpdateInfo = data;
-    if (msg) {
-      if (data.canUpdate) msg.innerHTML = `当前 <b>${esc(data.current)}</b>，远端 <b>${esc(data.latest)}</b>；更新后要重启桥接。`;
-      else if (data.reason) msg.textContent = data.reasonText || '暂时不能更新';
-      else msg.textContent = `当前 ${data.current}，已经是最新版本。`;
-    }
-    if (apply) apply.disabled = data.canUpdate !== true;
-  } catch (error) {
-    if (msg) msg.textContent = `检查失败：${error?.message || '未知错误'}`;
-  }
-}
-
-async function applySystemUpdate() {
-  const msg = $('systemUpdateMsg');
-  const apply = $('systemUpdateApply');
-  if (!systemUpdateInfo?.canUpdate) {
-    if (msg) msg.textContent = '先检查更新，确认有远端新版本再更新。';
-    return;
-  }
-  const go = await confirmBox({
-    message: `更新到 ${systemUpdateInfo.latest}？会做一次 git 快进，完成后需要重启桥接。`,
-    confirmText: '更新',
-  });
-  if (!go) return;
-  if (apply) apply.disabled = true;
-  if (msg) msg.textContent = '正在更新…';
-  try {
-    const data = await api('/api/system/update', 'POST', {});
-    if (!data?.ok) throw new Error(data?.error || '更新失败');
-    const text = data.updated ? `已从 ${data.from} 更新到 ${data.to}，重启桥接后生效。` : '已经是最新版本，不需要更新。';
-    if (msg) msg.textContent = text;
-    showConsoleToast(data.updated ? `已更新到 ${data.to}` : '已是最新版本', 'success');
-  } catch (error) {
-    const text = `更新失败：${error?.message || '未知错误'}`;
-    if (msg) msg.textContent = text;
-    showConsoleToast(text, 'danger');
-  } finally {
-    await checkSystemUpdate();
-  }
-}
 
 function renderCards() {
   for (const [hostId, cards] of Object.entries(CONFIG_CARDS)) {
@@ -870,10 +789,7 @@ export function init() {
   }, 0);
   onPageRefresh('config', refreshOverviewPage);
   refreshOverviewPage();
-  // 版本与更新：进页面先查一次，按钮各自绑一次（卡片每次 renderCards 才重建，这里只跑一遍）。
-  $('systemUpdateCheck')?.addEventListener('click', () => { checkSystemUpdate().catch(() => {}); });
-  $('systemUpdateApply')?.addEventListener('click', () => { applySystemUpdate().catch(() => {}); });
-  void checkSystemUpdate();
+  bindUpdateCard();
 
   // 静默状态每分钟对一次表；只在本页可见时发请求（与 sessions 页的约定一致）。
   setInterval(() => { if (getCurrentPage() === 'config') refreshSilence(); }, 60_000);

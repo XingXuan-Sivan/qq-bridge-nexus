@@ -9,91 +9,84 @@ export const UPDATE_REASON_TEXT = {
   'no-remote': '拉不到远端分支（没有 origin 或网络不通）',
 };
 
-const FETCH_TIMEOUT_MS = 60_000;
-const MERGE_TIMEOUT_MS = 60_000;
+const GIT_TIMEOUT_MS = 60_000;
 
-/**
- * @param {{
- *   root: string,
- *   version: () => string,
- *   git: (args: string[], options?: { timeoutMs?: number }) => { ok: boolean, stdout: string, error?: string },
- * }} deps
- *   root 用于给 git 定工作目录；version 每次现读（合并后要拿到新版本号）；git 的失败只回 ok=false。
- */
+// 检查共享在途请求。确认提交时重新核对工作区和跟踪分支，始终只合并预览过的提交。
 export function createSystemUpdater({ root, version, git }) {
-  /** 远端跟踪分支（origin/xxx）；没有上游时退回 origin/<当前分支>，detached HEAD 返回空。 */
-  function upstreamRef() {
-    const upstream = git(['rev-parse', '--abbrev-ref', '--symbolic-full-name', '@{u}']);
+  let checking;
+  let applying;
+
+  async function upstreamRef() {
+    const upstream = await git(['rev-parse', '--abbrev-ref', '--symbolic-full-name', '@{u}']);
     if (upstream.ok && upstream.stdout.trim()) return upstream.stdout.trim();
-    const branch = git(['rev-parse', '--abbrev-ref', 'HEAD']);
+    const branch = await git(['rev-parse', '--abbrev-ref', 'HEAD']);
     const name = branch.ok ? branch.stdout.trim() : '';
     return name && name !== 'HEAD' ? `origin/${name}` : '';
   }
 
-  function latestVersion(ref) {
-    const show = git(['show', `${ref}:package.json`]);
-    if (!show.ok) return null;
-    try {
-      return String(JSON.parse(show.stdout.replace(/^\uFEFF/, '')).version ?? '') || null;
-    } catch {
-      return null;
-    }
+  async function inspect() {
+    const base = { current: version(), latest: null, notes: '', canUpdate: false, reason: null, reasonText: null };
+    const stop = (reason, reasonText = UPDATE_REASON_TEXT[reason]) => ({ ...base, reason, reasonText });
+    const inside = await git(['rev-parse', '--is-inside-work-tree']);
+    if (!inside.ok || inside.stdout.trim() !== 'true') return stop('not-git');
+    const porcelain = await git(['status', '--porcelain', '--untracked-files=no']);
+    if (!porcelain.ok) return stop('unavailable', '无法检查工作区，请稍后重试');
+    if (porcelain.stdout.trim()) return stop('dirty');
+    const ref = await upstreamRef();
+    if (!ref || !ref.includes('/')) return stop('no-remote');
+    const remote = ref.split('/')[0];
+    const fetched = await git(['fetch', '--prune', '--', remote], { timeoutMs: GIT_TIMEOUT_MS });
+    if (!fetched.ok) return stop('no-remote', '拉取失败：' + (fetched.error || UPDATE_REASON_TEXT['no-remote']));
+    const tip = await git(['rev-parse', '--verify', `${ref}^{commit}`]);
+    if (!tip.ok) return stop('no-remote');
+    const target = tip.stdout.trim();
+    const show = await git(['show', `${target}:package.json`]);
+    if (!show.ok) return stop('no-remote');
+    try { base.latest = String(JSON.parse(show.stdout.replace(/^\uFEFF/, '')).version || ''); }
+    catch { return stop('no-remote'); }
+    if (!base.latest) return stop('no-remote');
+    base.ref = ref;
+    base.target = target;
+    const ahead = await git(['rev-list', '--count', `HEAD..${target}`]);
+    if (!ahead.ok || !/^\d+$/.test(ahead.stdout.trim())) return stop('unavailable', '无法比较本地与远端提交');
+    if (Number(ahead.stdout) === 0) return { ...base, reasonText: '已经是最新版本' };
+    const ancestor = await git(['merge-base', '--is-ancestor', 'HEAD', target]);
+    if (!ancestor.ok) return stop('diverged', '本地与远端已分叉，无法快进更新');
+    const log = await git(['log', '--oneline', '--max-count=20', `HEAD..${target}`]);
+    return { ...base, notes: log.ok ? log.stdout.trim() : '', canUpdate: true };
   }
 
-  /** 只读状态：current / latest / notes / canUpdate / reason / reasonText。 */
-  function status() {
-    const current = version();
-    const base = { current, latest: null, notes: '', canUpdate: false, reason: null, reasonText: null };
-    const inside = git(['rev-parse', '--is-inside-work-tree']);
-    if (!inside.ok || inside.stdout.trim() !== 'true') {
-      return { ...base, reason: 'not-git', reasonText: UPDATE_REASON_TEXT['not-git'] };
-    }
-    const porcelain = git(['status', '--porcelain', '--untracked-files=no']);
-    const dirty = porcelain.ok && porcelain.stdout.trim() !== '';
-    const ref = upstreamRef();
-    if (!ref) {
-      const reason = dirty ? 'dirty' : 'no-remote';
-      return { ...base, reason, reasonText: UPDATE_REASON_TEXT[reason] };
-    }
-    if (!git(['fetch', '--prune', 'origin'], { timeoutMs: FETCH_TIMEOUT_MS }).ok) {
-      const reason = dirty ? 'dirty' : 'no-remote';
-      return { ...base, reason, reasonText: UPDATE_REASON_TEXT[reason] };
-    }
-    const latest = latestVersion(ref);
-    const log = git(['log', '--oneline', '--max-count=20', `HEAD..${ref}`]);
-    const notes = log.ok ? log.stdout.trim() : '';
-    if (dirty) return { ...base, latest, notes, reason: 'dirty', reasonText: UPDATE_REASON_TEXT.dirty };
-    if (!latest) return { ...base, notes, reason: 'no-remote', reasonText: UPDATE_REASON_TEXT['no-remote'] };
-    // 有无更新只看「远端分支上有没有本地没有的提交」，不比较版本号大小：
-    // 本地领先远端时不提示更新（否则按钮会把已经更新的仓库往旧版本拉）。
-    const ahead = git(['rev-list', '--count', `HEAD..${ref}`]);
-    const canUpdate = ahead.ok && Number(ahead.stdout.trim()) > 0;
-    return { ...base, latest, notes, canUpdate, reasonText: canUpdate ? null : '已经是最新版本' };
+  async function status() {
+    if (applying) await applying;
+    if (!checking) checking = inspect().finally(() => { checking = null; });
+    return checking;
   }
 
-  /** 执行一次安全快进；失败带 status（400 客户端可改、409 本地有提交、502 远端问题）。 */
-  function apply() {
-    const from = version();
-    const inside = git(['rev-parse', '--is-inside-work-tree']);
-    if (!inside.ok || inside.stdout.trim() !== 'true') {
-      return { ok: false, status: 400, error: UPDATE_REASON_TEXT['not-git'] };
+  async function merge(expected) {
+    if (checking) await checking;
+    const info = await inspect();
+    if (info.reason) {
+      const code = info.reason === 'no-remote' ? 502 : info.reason === 'diverged' ? 409 : 400;
+      return { ok: false, status: code, error: info.reasonText };
     }
-    const porcelain = git(['status', '--porcelain', '--untracked-files=no']);
-    if (porcelain.ok && porcelain.stdout.trim() !== '') {
-      return { ok: false, status: 400, error: UPDATE_REASON_TEXT.dirty };
-    }
-    const ref = upstreamRef();
-    if (!ref) return { ok: false, status: 400, error: UPDATE_REASON_TEXT['no-remote'] };
-    const fetched = git(['fetch', '--prune', 'origin'], { timeoutMs: FETCH_TIMEOUT_MS });
-    if (!fetched.ok) return { ok: false, status: 502, error: `拉取失败：${fetched.error || '未知错误'}` };
-    const merged = git(['merge', '--ff-only', ref], { timeoutMs: MERGE_TIMEOUT_MS });
+    if (!expected || expected !== info.target) return { ok: false, status: 409, error: '更新目标已变化，请重新检查并确认' };
+    const from = info.current;
+    if (!info.canUpdate) return { ok: true, updated: false, from, to: from, restartRequired: false };
+    // fetch 期间用户可能继续编辑，合并前再确认一次。
+    const clean = await git(['status', '--porcelain', '--untracked-files=no']);
+    if (!clean.ok || clean.stdout.trim()) return { ok: false, status: 409, error: UPDATE_REASON_TEXT.dirty };
+    const merged = await git(['merge', '--ff-only', info.target], { timeoutMs: GIT_TIMEOUT_MS });
     if (!merged.ok) {
       const blocked = /not possible to fast-forward|diverging|需要合并/i.test(merged.error || '');
       return { ok: false, status: 409, error: blocked ? '本地有提交，不能快进更新' : `合并失败：${merged.error || '未知错误'}` };
     }
-    const to = version();
-    return { ok: true, updated: to !== from, from, to, restartRequired: to !== from };
+    return { ok: true, updated: true, from, to: version(), restartRequired: true };
   }
 
+  async function apply(expected) {
+    if (applying) return { ok: false, status: 409, error: '已有更新正在进行' };
+    applying = merge(expected).finally(() => { applying = null; });
+    return applying;
+  }
   return { root, status, apply };
 }

@@ -287,3 +287,25 @@ test('/help 与组入口：都渲染注册表里的树，不手写清单', async
   const { run } = makeBuiltinHarness();
   assert.equal((await run('/help')).result.text, '帮助文本');
 });
+
+test('命令批量修改按组校验，一次落盘，出错时保留原设置', () => {
+  const { registry } = makeRegistry();
+  registry.register({ path: ['task'], help: '任务' });
+  registry.register({ path: ['task', 'list'], help: '列表', permission: 'owner', handler: async () => 'ok' });
+  registry.setOverride('task', { enabled: false });
+  const before = registry.overrideSnapshot();
+  const child = { id: 'task.list', permission: 'admin' };
+  const parent = { id: 'task', enabled: true };
+  let writes = 0;
+  const persist = () => { writes++; };
+  assert.throws(() => registry.saveOverrides([child], persist), { code: 'locked' });
+  for (const bad of [{ id: 'missing', enabled: true }, child, { id: 'task.list', enabled: 'false' }]) {
+    assert.throws(() => registry.saveOverrides([parent, child, bad], persist));
+  }
+  assert.equal(writes, 0);
+  assert.throws(() => registry.saveOverrides([child, parent], () => { throw new Error('disk'); }), /disk/);
+  assert.deepEqual(registry.overrideSnapshot(), before);
+  registry.saveOverrides([child, parent], persist);
+  assert.equal(writes, 1);
+  assert.deepEqual(registry.overrideSnapshot(), { 'task.list': { permission: 'admin' } });
+});

@@ -110,13 +110,15 @@ POST /api/plugins/market/indexes { indexes: [{url, title?}], active? }
 ### 5.2 列表
 
 ```
-GET /api/plugins/market?source=<url>&refresh=1
-→ { ok, source, title, description, updatedAt, total, dropped, entries, stale }
+GET /api/plugins/market?source=<url>[&refresh=1|&wait=1]
+→ { ok, source, title, description, updatedAt, total, dropped, entries, stale, refreshing, fetchedAt, recheckMs }
 ```
 
 - `source` 省略时用生效源 `plugins.market.active`，生效源不在清单里时退回第一条；不在配置里的 `source` 判 `invalid-source`（400）。
-- `refresh=1` 跳过缓存直接重抓，失败时回退到磁盘缓存并令 `stale:true`。
-- 内存缓存过期但磁盘有缓存时，先返回磁盘索引并令 `stale:true`，后台异步刷新；刷新完成后下一次请求拿到新索引。索引网络超时 10s，安装包下载仍为 60s。
+- 普通读取优先使用最近一次校验通过的快照。快照过期时立即返回旧条目，`stale` 表示数据过期或上次刷新失败，`refreshing` 表示已有刷新任务。两者可以独立出现。
+- `wait=1` 等待当前刷新完成，已有新鲜结果或处于失败退避期时直接返回。`refresh=1` 用于手动刷新，跳过有效期和退避，同一来源仍共用在途请求。刷新失败时保留旧快照，首次读取无缓存才返回错误。
+- `fetchedAt` 是最后一次成功校验的时间，`recheckMs` 是距离下次检查的毫秒数。索引网络超时为 10 秒，安装包下载超时为 60 秒。
+- 控制台先呈现本地插件，版本徽标与市场列表共用按来源存放的索引。`refreshing` 为真时跟进一次 `wait=1`，新数据就绪后就地更新。切换来源会隔离旧响应。搜索、分类和分页仅在本地计算。手动刷新失败时提示结果并保留可用卡片。
 - 返回该源的**全部**条目，不做筛选与分页——索引本身受 2000 条上限约束，一次取回后由控制台做搜索、分类、排序、分页，交互才不依赖每次请求。
 - 每条附带 `installed`（已安装为 `{version, status}`，未安装为 `null`）与 `updateAvailable`（布尔，由后端比较版本得出）。列表不返回 `readme`。
 
@@ -146,10 +148,10 @@ POST /api/plugins/market/install { url, source?, name? }
 
 ```
 POST /api/plugins/market/refresh { source }
-→ { ok, source, fetchedAt }
+→ { ok, source, fetchedAt, stale, refreshing, recheckMs }
 ```
 
-仅清缓存并重抓，不返回条目。用于「刷新」按钮。
+强制重新校验并返回缓存状态，保留可用快照。需要同时获取条目时使用列表接口的 `refresh=1`。
 
 ### 5.6 更新检查与执行
 
@@ -210,7 +212,7 @@ POST /api/plugins/:id/update → { ok, id, from, to }
 ## 9. 安全
 
 - 只请求配置里的源与条目里的 `download`；不跟随重定向到非 `https` 目标。
-- 索引缓存 `state/plugins/market/<sha1(url)>.json`：内存 10 分钟；进程重启后磁盘缓存未过期也直接使用；磁盘缓存过期时先返回旧索引、后台刷新（stale-while-revalidate），网络失败才整份回退磁盘。同一 URL 的并发请求合并成一次。
+- 索引缓存 `state/plugins/market/<sha1(url)>.json` 有效期为 10 分钟，重启后仍可用。按源保存 ETag 和 Last-Modified，收到 304 时沿用内容并续期。校验通过后原子写盘。首次失败后等待 1 分钟，连续失败时等待时间翻倍，最长 10 分钟。索引请求同时最多 3 个，多源检查按配置顺序选取匹配结果。
 - 下载先落临时文件、校验通过才解包；解包拒绝绝对路径、`..`、符号链接与超过 500 个文件（与 zip 安装同一道上限）。
 - 控制台渲染 `readme` 走 `components/markdown`，不允许 HTML 直出。
 

@@ -126,9 +126,13 @@ export function createMcpInventory({
     return results;
   }
 
-  async function snapshot({ refresh = false } = {}) {
-    if (refresh) cache = null;
-    if (cache && now() - cache.at < ttlMs) return cache;
+  async function snapshot({ refresh = false, preview = false } = {}) {
+    if (!refresh && !inflight && cache && now() - cache.at < ttlMs) return cache;
+    // 首屏不等待 stdio 启动。后续普通请求与并发刷新共用一次扫描。
+    if (preview && !refresh) {
+      const servers = cache?.servers ?? list.map(server => ({ ...server, status: 'loading' }));
+      return { pending: true, at: cache?.at ?? null, servers };
+    }
     if (inflight) return inflight;
     inflight = scan()
       .then((rows) => {

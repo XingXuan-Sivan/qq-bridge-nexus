@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+  <g stroke-opacity=".76" fill="var(--accent, currentColor)" fill-opacity=".09">
+    <path d="M19.4 8.8A9.5 9.5 0 1 0 23.8 14"/>
+    <path d="M5.9 17.2C.8 24.7 7 25.1 17.2 19.6S31 8.7 26.3 9.9" fill="none" stroke="var(--accent, currentColor)"/>
+  </g>
+  <path d="M24 3.5Q24.7 7.3 28.5 8Q24.7 8.7 24 12.5Q23.3 8.7 19.5 8Q23.3 7.3 24 3.5Z" stroke="none" fill="var(--accent, currentColor)"/>
+</svg>

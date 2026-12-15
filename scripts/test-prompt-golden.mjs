@@ -16,7 +16,7 @@ import { bridgeHarness } from './audit-bridge-harness.mjs';
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const FIXTURE = path.join(HERE, 'fixtures', 'wake-prompt-golden.json');
 const CAPTURE = process.argv.includes('--capture');
-const KEY = 'qq:group:1047096216';
+const KEY = 'qq:group:1000000007';
 
 // 覆盖 buildWakePromptV2Core 的每一个 reason 分支，外加默认尾巴。
 const REASONS = [
@@ -67,6 +67,8 @@ async function captureVariant(config) {
   const bridge = await bridgeHarness({
     // 基线取的是「没配平台默认行为」的会话：行为档案不挂，行为提示词段不进唤醒提示。
     // 夹具默认给平台配了默认行为，这里显式清空，保持与基线同一个输入。
+    // 基线使用二代默认的触发面，避免本机在控制台打开积压补看后改变输入。
+    schedulingPreset: 'social-v2',
     config: { socialV2: { enabled: true }, snowluma: { defaultBehavior: '' }, ...config },
     savedState: { sessions: {}, socialV2: { conversations: {} } }
   });

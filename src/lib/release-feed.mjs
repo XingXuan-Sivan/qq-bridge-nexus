@@ -91,7 +91,11 @@ export function createReleaseFeed({
   /** 读最新发布；`refresh=true` 跳过缓存。同一时刻只发一次请求。 */
   async function read({ refresh = false } = {}) {
     const stamp = now();
-    if (!refresh && cached && stamp - cached.at < (cached.value.ok ? ttlMs : failTtlMs)) return cached.value;
+    if (!refresh && cached && stamp - cached.at < (cached.value.ok ? ttlMs : failTtlMs)) {
+      const cur = current();
+      const { latest } = cached.value;
+      return { ...cached.value, current: cur, hasUpdate: !!cur && !!latest && compareVersions(latest, cur) > 0 };
+    }
     if (inflight) return inflight;
     inflight = fetchLatest()
       .then((value) => { cached = { at: now(), value }; return value; })

@@ -48,7 +48,6 @@ nexus 不用"模型在回合里等"，用"回合在记账上开着"来实现同�
 | 段内增量 | ≤2s | 段内是"接着聊"，不能再走一次合批 |
 | 段最长寿命 | `presence.runMs`（v2 = 1800000） | 超过就该退场，避免一段挂一整天 |
 | 在场窗口上限 | `presence.requestMs`（v2 = 300000），到期写一条 `presence_wake` | 窗口不占回合，到点才叫醒 |
-| 回合硬顶 | `turn.maxMs` 600s | 段的寿命不得超过它 |
 
 ## 4. 配置：一套调度，两种形态
 
@@ -61,7 +60,7 @@ nexus 不用"模型在回合里等"，用"回合在记账上开着"来实现同�
 | `presence.quietMs` | ms | 在场窗口的缺省静默：最后一条来信之后静这么久才叫醒（v2 = 10000） |
 | `presence.requestMs` | ms | 一次在场窗口的上限（v2 = 300000）；0 = 该预设不提供在场，`qq_presence` 能力位不出现 |
 
-窗口本身不占回合：模型用 `qq_presence(op=request, purpose=reply|observe, quietMs, windowMs)` 声明在场、`op=cancel` 撤回；窗口到期才叫醒它，并在 `scheduling.jsonl` 写一条 `presence_wake`。窗口状态每分钟采样一次，落在 `presence.jsonl`。`presence.runMs` 是段硬顶，v2 = 1800000。
+观察段到期不会中断在途任务。窗口本身不占回合：模型用 `qq_presence(op=request, purpose=reply|observe, quietMs, windowMs)` 声明在场、`op=cancel` 撤回；窗口到期才叫醒它，并在 `scheduling.jsonl` 写一条 `presence_wake`。窗口状态每分钟采样一次，落在 `presence.jsonl`。`presence.runMs` 是段硬顶，v2 = 1800000。
 
 ### 4.2 两档预设（同一套机制）
 
@@ -82,7 +81,6 @@ nexus 不用"模型在回合里等"，用"回合在记账上开着"来实现同�
 | `delivery.mode` | tool | forward |
 | `delivery.allowQuote` / `noQuoteInPrivate` | true / true | false / true |
 | `steer.{gapMs,maxPerTurn}` | 800 / 3 | 800 / 0 |
-| `turn.maxMs` | 600000 | 1800000 |
 
 两档的差别只有四条主线：**被叫起来的稀疏度**（v1 每条消息 10% 概率进段）、**段有多长**（v2 五分钟观察窗，v1 十五到三十分钟活跃期）、**段内节奏**（v2 立刻接，v1 十到三十秒轮询）、**怎么说话**（v2 调工具，v1 文本直发）。
 

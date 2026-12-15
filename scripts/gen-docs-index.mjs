@@ -153,14 +153,15 @@ function render() {
     ['写第一个插件 / 给插件加能力', 'guides/PLUGIN_AUTHORING.md'],
     ['理解动作、工具与提示词的关系', 'spec/ACTION_MODEL.md'],
     ['改会话标识、准入或发言许可', 'spec/SESSION_ADMISSION.md'],
-    ['调调度、唤醒、节奏', 'spec/SCHEDULING_SPEC.md'],
+    ['调度、唤醒、节奏', 'spec/SCHEDULING_SPEC.md'],
+    ['阅读整体调度流程图与两代体验对照', 'guides/SCHEDULING_CONVERSATION.md'],
     ['改提示词的分层与投递', 'spec/PROMPT_BUDGET.md'],
     ['改控制台的页面或表单', 'spec/CONSOLE.md'],
     ['加 MCP server、技能或插件', 'spec/EXTENSION_PLATFORM.md'],
     ['看某个版本改了什么', 'release/'],
     ['看某次改造当初为什么这么设计', 'design/'],
   ];
-  for (const [need, where] of SEEK) parts.push(`| ${need} | [\`${where}\`](<${where}>) |`);
+  for (const [need, where] of SEEK) if (fs.existsSync(path.join(DOCS, where))) parts.push(`| ${need} | [\`${where}\`](<${where}>) |`);
   parts.push('');
   return `${parts.join('\n')}`;
 }

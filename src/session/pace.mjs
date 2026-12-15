@@ -4,6 +4,8 @@
 // 也不读名单——名单与 operator 轴属于许可层。随机源可注入，测试不靠概率。
 // 所有时间参数都来自调度段（`policy`，见 src/scheduling/config.mjs）；行为段不参与判定。
 
+import { probability } from '../scheduling/spin.mjs';
+
 export const PACE_CODES = Object.freeze({
   cooldown: 'pace_cooldown',
   skip: 'pace_skip',
@@ -67,13 +69,13 @@ function ensurePace(st) {
  * 返回 `{ action: 'speak' }` 或 `{ action: 'hold', code, retryAt? }`；`hold` 时调用方负责
  * 释放许可、不启动回合。`retryAt` 取对应闸门的到期时刻，没有明确到期时刻就不给。
  */
-export function paceVerdict({ key, policy, st, reason, operator = false, now = Date.now(), rng = Math.random, cooldownFloorMs = 0 } = {}) {
+export function paceVerdict({ key, policy, st, reason, directed = false, operator = false, now = Date.now(), rng = Math.random, cooldownFloorMs = 0 } = {}) {
   const pace = paceStateOf(st);
   const scheduling = policy ?? {};
   const spin = scheduling.spin ?? {};
   const idleStage = spin.idle ?? {};
   const proactiveStage = spin.proactive ?? {};
-  const direct = directOf(reason);
+  const direct = directed || directOf(reason);
   // 1 直接档与操作者通道永不被节奏拦。
   if (direct || operator) return { action: 'speak' };
 
@@ -101,10 +103,10 @@ export function paceVerdict({ key, policy, st, reason, operator = false, now = D
   }
 
   // 4 冷场：要不要冒泡只看这一处（调度器那边不再掷骰），不中就交给冷场计时器
-  //   按 `spin.*.cooldownMs` 的抖动间隔重排；这里不回 retryAt，避免同一枪被排两次。
+  //   按各自的时钟重排；这里不回 retryAt，避免同一枪被排两次。
   const stage = reason === 'idle' ? idleStage : (reason === 'proactive' ? proactiveStage : null);
   if (stage) {
-    const speakProbability = Math.max(0, Math.min(1, Number(stage.probability) || 0));
+    const speakProbability = probability(spin, reason, st, now);
     if (speakProbability <= 0 || rng() >= speakProbability) {
       return { action: 'hold', code: PACE_CODES.idle };
     }

@@ -23,7 +23,7 @@ export const KNOWN_PERMISSIONS = Object.freeze([
   'member:read',
   'wake:request',
   'prompt:provide',
-  'persona:provide',
+  'roles:read', 'roles:write', 'roles:delete', 'roles:assign',
   'task:provide',
   'adapter:provide',
   'transport:provide',
@@ -38,7 +38,7 @@ export const KNOWN_PERMISSIONS = Object.freeze([
 // 单独限额、随卸载撤销，钩子做不到这三点。
 export const KNOWN_HOOKS = Object.freeze(['onEvent', 'onInboundFilter', 'onOutboundTransform', 'onShutdown']);
 
-const TOP_LEVEL_KEYS = ['id', 'name', 'version', 'apiVersion', 'description', 'tags', 'platforms', 'coreVersion', 'files', 'permissions', 'hooks', 'events', 'configSchema', 'prompt', 'actions', 'ui'];
+const TOP_LEVEL_KEYS = ['id', 'name', 'version', 'apiVersion', 'enabledByDefault', 'description', 'tags', 'platforms', 'coreVersion', 'files', 'permissions', 'hooks', 'events', 'configSchema', 'prompt', 'actions', 'ui'];
 const FILE_SLOTS = ['main', 'icon', 'detail', 'console'];
 // 动作组/动作名与 `src/actions/registry.mjs` 的约束一致：插件工具在外观与调用方式上
 // 与核心工具没有分别，只是来源不同。
@@ -339,6 +339,8 @@ export function validateManifest(raw, dirName, dir) {
 
   if (raw.apiVersion !== API_VERSION) fail(`apiVersion 必须是 ${API_VERSION}（当前 ${raw.apiVersion}）`);
 
+  if (raw.enabledByDefault !== undefined && typeof raw.enabledByDefault !== 'boolean') fail('enabledByDefault 必须是布尔值');
+
   const name = typeof raw.name === 'string' ? raw.name.trim() : '';
   if (!name || name.length > 60) fail('name 不能为空且不超过 60 字');
 
@@ -440,6 +442,7 @@ export function validateManifest(raw, dirName, dir) {
       name,
       version,
       apiVersion: API_VERSION,
+      enabledByDefault: raw.enabledByDefault !== false,
       description,
       tags: Object.freeze(tags),
       platforms: Object.freeze(platforms),

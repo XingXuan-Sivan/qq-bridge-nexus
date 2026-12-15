@@ -45,16 +45,12 @@
     "maxResults": 8,
     "timeoutMs": 35000
   },
-  "promptBlocks": {
-    "core-stickers": {
-      "enabled": true
-    },
-    "core-skills": {
-      "enabled": true
-    },
-    "core-persona": {
-      "maxChars": 6000
-    }
+  "prompt": {
+    "totalWarn": 20000,
+    "autoFold": true,
+    "refreshWakes": 30,
+    "personaInjectChars": 8000,
+    "nodes": {}
   },
   "admins": [],
   "compact": {
@@ -82,10 +78,6 @@
     "maxCount": 5
   },
   "limits": {
-    "send": {
-      "maxSendPerMinute": 10,
-      "maxSendPerHour": 120
-    },
     "initialPromptMaxChars": 2000
   },
   "plugins": {
@@ -104,14 +96,6 @@
       "enabled": true,
       "maxBytes": 5242880
     },
-    "persona": {
-      "providers": [],
-      "cache": {
-        "ttlMs": 300000,
-        "minRefreshGapMs": 30000,
-        "staleMaxMs": 86400000
-      }
-    },
     "market": {
       "indexes": [
         {
@@ -124,7 +108,10 @@
         "install": false
       }
     },
-    "plugins": {}
+    "plugins": {
+      "soulkit-memory": { "enabled": true },
+      "slang": { "enabled": false }
+    }
   },
   "scheduler": {
     "enabled": true,

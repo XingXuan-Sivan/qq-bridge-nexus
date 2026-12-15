@@ -61,7 +61,8 @@ export function initTabs(container, { attr = 'data-tab', panelAttr = '', panels 
     return active ? idOf(active) : '';
   }
 
-  function paint(id) {
+  function paint(id, animate) {
+    const motion = animate && current() !== id && !window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     for (const button of buttons()) {
       const on = idOf(button) === id;
       button.classList.toggle('is-active', on);
@@ -71,7 +72,13 @@ export function initTabs(container, { attr = 'data-tab', panelAttr = '', panels 
     if (panelSelector) {
       const key = panelKey(id);
       for (const panel of panelHost.querySelectorAll(panelSelector)) {
-        panel.hidden = panel.getAttribute(panelAttr) !== key;
+        const show = panel.getAttribute(panelAttr) === key;
+        // 共用内容区的标签也会替换正文，按选中项变化播放一次。
+        panel.hidden = !show;
+        if (motion && show) {
+          panel.animate?.([{ opacity: 0.68, transform: 'translateY(3px)' }, { opacity: 1, transform: 'none' }],
+            { duration: 160, easing: 'ease-out' });
+        }
       }
     }
   }
@@ -81,9 +88,9 @@ export function initTabs(container, { attr = 'data-tab', panelAttr = '', panels 
     try { localStorage.setItem(persist, id); } catch { /* 隐私模式下不可用 */ }
   }
 
-  function select(id, { emit = true } = {}) {
+  function select(id, { emit = true, animate = true } = {}) {
     if (!buttons().some((button) => idOf(button) === id)) return;
-    paint(id);
+    paint(id, animate);
     remember(id);
     if (emit) onChange?.(id);
   }
@@ -94,7 +101,7 @@ export function initTabs(container, { attr = 'data-tab', panelAttr = '', panels 
       try { saved = localStorage.getItem(persist) ?? ''; } catch { saved = ''; }
     }
     const target = saved && buttons().some((button) => idOf(button) === saved) ? saved : current();
-    if (target) select(target, { emit });
+    if (target) select(target, { emit, animate: false });
   }
 
   function setCount(id, value) {

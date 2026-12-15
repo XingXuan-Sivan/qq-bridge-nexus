@@ -7,6 +7,7 @@
 //   3. 把「链接安装」的四种写法归一成一个下载地址；
 //   4. 用内核的安装入口落盘，校验、替换、回滚与审计都复用内核，这里不另写一套。
 import fs from 'node:fs';
+import { atomicWriteJsonFile } from '../lib/json-store.js';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { extractZip } from './zip.mjs';
@@ -50,10 +51,6 @@ function text(value) {
 /** 按字符（而非 UTF-16 码元）计长度，中文按一个字算。 */
 function charLength(value) {
   return [...value].length;
-}
-
-function isoNow() {
-  return new Date().toISOString();
 }
 
 /** 市场错误统一带 code 与 HTTP 状态，控制台直接照抄响应体。 */
@@ -244,21 +241,11 @@ function indexCacheFile(stateDir, url) {
 function readDiskCache(stateDir, url) {
   try {
     const raw = JSON.parse(fs.readFileSync(indexCacheFile(stateDir, url), 'utf8'));
-    if (!isPlainObject(raw?.index)) return null;
-    const fetchedAt = Date.parse(raw.fetchedAt);
-    return { index: raw.index, fetchedAt: Number.isFinite(fetchedAt) ? fetchedAt : 0 };
+    if (raw?.url !== url || !Array.isArray(raw.index?.entries)
+        || !raw.index.entries.every(entry => isPlainObject(entry) && typeof entry.name === 'string')) return null;
+    return { index: raw.index, at: Date.parse(raw.fetchedAt) || 0, etag: text(raw.etag), modified: text(raw.modified) };
   } catch {
     return null;
-  }
-}
-
-function writeDiskCache(stateDir, url, index) {
-  const file = indexCacheFile(stateDir, url);
-  try {
-    fs.mkdirSync(path.dirname(file), { recursive: true });
-    fs.writeFileSync(file, `${JSON.stringify({ url, fetchedAt: isoNow(), index }, null, 2)}\n`);
-  } catch {
-    // 缓存写不进去不影响这次结果；下一次重新拉。
   }
 }
 
@@ -288,6 +275,19 @@ export function createMarket({
 }) {
   const memory = new Map();
   const flights = new Map();
+  const failures = new Map();
+  // 标题探测和多源版本检查共用并发上限，同一个源只占一个位置。
+  const waiting = [];
+  let running = 0;
+  async function scheduled(task) {
+    if (running >= 3) await new Promise(resolve => waiting.push(resolve));
+    else running++;
+    try { return await task(); }
+    finally {
+      if (waiting.length) waiting.shift()();
+      else running--;
+    }
+  }
 
   function marketConfig() {
     const config = getConfig?.() ?? {};
@@ -307,85 +307,97 @@ export function createMarket({
     return found;
   }
 
-  async function fetchText(url, accept, timeoutMs = FETCH_TIMEOUT_MS) {
+  async function fetchText(url, accept, timeoutMs = FETCH_TIMEOUT_MS, headers = {}) {
     if (typeof fetch !== 'function') throw marketError('source-unreachable', '当前环境没有 fetch', 502);
     let response;
     try {
       response = await fetch(url, {
         redirect: 'follow',
         signal: AbortSignal.timeout(timeoutMs),
-        headers: { accept },
+        headers: { accept, ...headers },
       });
     } catch (error) {
       throw marketError('source-unreachable', `请求失败：${error?.message ?? error}`, 502);
     }
-    if (!response.ok) throw marketError('source-unreachable', `索引源返回 HTTP ${response.status}`, 502);
+    if (!response.ok && !(response.status === 304 && Object.keys(headers).length)) throw marketError('source-unreachable', `索引源返回 HTTP ${response.status}`, 502);
     if (!isAllowedUrl(response.url || url)) throw marketError('source-unreachable', '索引被重定向到非 https 地址', 502);
     return response;
   }
 
-  async function fetchIndex(url) {
-    const response = await fetchText(url, 'application/json');
-    const body = await response.text();
-    if (Buffer.byteLength(body, 'utf8') > INDEX_MAX_BYTES) {
-      throw marketError('too-large', `索引超过 ${Math.round(INDEX_MAX_BYTES / 1024)}KB`, 422);
-    }
-    const index = parseIndex(body, { source: url });
-    memory.set(url, { at: Date.now(), index, stale: false });
-    writeDiskCache(stateDir, url, index);
-    return index;
-  }
-
-  /** 同一个源同时只允许一次网络刷新：冷启动、并发请求和后台刷新共用这一次结果。 */
-  function refreshInBackground(url) {
-    if (flights.has(url)) return;
-    const flight = fetchIndex(url)
-      .catch((error) => log(`[plugins] 后台刷新索引失败：${url}：${error?.message ?? error}`))
-      .finally(() => flights.delete(url));
-    flights.set(url, flight);
-  }
-
-  async function loadIndex(url, { refresh = false } = {}) {
-    const cached = memory.get(url);
-    if (!refresh && cached && Date.now() - cached.at < MEMORY_TTL_MS) {
-      return { index: cached.index, stale: cached.stale === true };
-    }
-    // 进程重启后磁盘缓存可能还很新：直接当内存缓存用，不再先打一次网络。
-    if (!refresh) {
-      const disk = readDiskCache(stateDir, url);
-      if (disk) {
-        const fresh = disk.fetchedAt > 0 && Date.now() - disk.fetchedAt < MEMORY_TTL_MS;
-        memory.set(url, {
-          at: fresh ? disk.fetchedAt : Date.now() - MEMORY_TTL_MS + STALE_RETRY_MS,
-          index: disk.index,
-          stale: !fresh,
-        });
-        if (fresh) return { index: disk.index, stale: false };
-        // 过期缓存先给人看，网络在后台补；补到了下一次读取就是新的。
-        refreshInBackground(url);
-        return { index: disk.index, stale: true };
+  async function fetchIndex(url, cached) {
+    const headers = {};
+    if (cached?.etag) headers['If-None-Match'] = cached.etag;
+    if (cached?.modified) headers['If-Modified-Since'] = cached.modified;
+    const response = await fetchText(url, 'application/json', FETCH_TIMEOUT_MS, headers);
+    const unchanged = response.status === 304;
+    let index = cached?.index;
+    if (!unchanged) {
+      const body = await response.text();
+      if (Buffer.byteLength(body, 'utf8') > INDEX_MAX_BYTES) {
+        throw marketError('too-large', '索引超过 ' + Math.round(INDEX_MAX_BYTES / 1024) + 'KB', 422);
       }
+      index = parseIndex(body, { source: url });
+    }
+    const at = Date.now();
+    const etag = response.headers?.get('etag') || (unchanged ? cached.etag : '');
+    const modified = response.headers?.get('last-modified') || (unchanged ? cached.modified : '');
+    const next = { index, at, etag, modified };
+    memory.set(url, next);
+    failures.delete(url);
+    try {
+      atomicWriteJsonFile(indexCacheFile(stateDir, url), { url, fetchedAt: new Date(at).toISOString(), index, etag, modified });
+    } catch (error) {
+      log('[plugins] 索引缓存写入失败：' + error.message);
+    }
+    return next;
+  }
+
+  function revalidate(url, cached) {
+    if (flights.has(url)) return flights.get(url);
+    const flight = scheduled(() => fetchIndex(url, cached)).catch(error => {
+      const delay = Math.min(MEMORY_TTL_MS, (failures.get(url)?.delay || STALE_RETRY_MS / 2) * 2);
+      const cause = error?.status ? error : marketError('source-unreachable', error.message, 502);
+      failures.set(url, { cause, delay, retryAt: Date.now() + delay });
+      log('[plugins] 索引刷新失败：' + cause.message);
+      throw cause;
+    }).finally(() => flights.delete(url));
+    flights.set(url, flight);
+    return flight;
+  }
+
+  function snapshot(url, cached) {
+    const retryAt = failures.get(url)?.retryAt;
+    const expires = cached.at + MEMORY_TTL_MS;
+    return {
+      index: cached.index, fetchedAt: new Date(cached.at).toISOString(),
+      stale: Boolean(retryAt) || Date.now() >= expires,
+      refreshing: flights.has(url),
+      recheckMs: Math.max(0, (retryAt || expires) - Date.now()),
+    };
+  }
+
+  async function loadIndex(url, { refresh = false, wait = false } = {}) {
+    const cached = memory.get(url) ?? readDiskCache(stateDir, url);
+    if (cached) memory.set(url, cached);
+    const failure = failures.get(url);
+    if (!refresh && !flights.has(url)) {
+      if (failure && failure.retryAt > Date.now()) {
+        if (!cached) throw failure.cause;
+        return snapshot(url, cached);
+      }
+      if (cached && !failure && Date.now() - cached.at < MEMORY_TTL_MS) return snapshot(url, cached);
+    }
+    const flight = revalidate(url, cached);
+    if (cached && !refresh && !wait) {
+      // 只在这个后台调用处消费异常。手动刷新等待同一份原始 Promise。
+      void flight.catch(() => {});
+      return snapshot(url, cached);
     }
     try {
-      let flight = flights.get(url);
-      if (!flight) {
-        flight = fetchIndex(url).finally(() => flights.delete(url));
-        flights.set(url, flight);
-      }
-      return { index: await flight, stale: false };
+      return snapshot(url, await flight);
     } catch (error) {
-      if (error?.code === 'invalid-index' || error?.code === 'too-large') throw error;
-      const disk = readDiskCache(stateDir, url);
-      if (disk) {
-        log(`[plugins] 索引源不可达，使用磁盘缓存：${url}`);
-        memory.set(url, {
-          at: Date.now() - MEMORY_TTL_MS + STALE_RETRY_MS,
-          index: disk.index,
-          stale: true,
-        });
-        return { index: disk.index, stale: true };
-      }
-      throw error?.code ? error : marketError('source-unreachable', `索引源不可达：${error?.message ?? error}`, 502);
+      if (!cached) throw error;
+      return snapshot(url, cached);
     }
   }
 
@@ -499,9 +511,9 @@ export function createMarket({
     return { version: found.version ?? null, status: found.enabled === false ? 'disabled' : 'enabled' };
   }
 
-  async function list({ source = '', refresh = false } = {}) {
+  async function list({ source = '', refresh = false, wait = false } = {}) {
     const resolved = resolveSource(source);
-    const { index, stale } = await loadIndex(resolved.url, { refresh });
+    const { index, ...cache } = await loadIndex(resolved.url, { refresh, wait });
     const entries = index.entries.map((entry) => {
       const installed = installedState(entry.name);
       return {
@@ -520,7 +532,7 @@ export function createMarket({
       total: entries.length,
       dropped: index.dropped,
       entries,
-      stale,
+      ...cache,
     };
   }
 
@@ -534,9 +546,8 @@ export function createMarket({
 
   async function refresh({ source = '' } = {}) {
     const resolved = resolveSource(source);
-    memory.delete(resolved.url);
-    await loadIndex(resolved.url, { refresh: true });
-    return { ok: true, source: resolved.url, fetchedAt: isoNow() };
+    const { index, ...cache } = await loadIndex(resolved.url, { refresh: true });
+    return { ok: true, source: resolved.url, ...cache };
   }
 
   /** 只有「从市场装、且源还在配置里」的插件才可能拿到新版本；手工放进 plugins/ 的按 id 认领。 */
@@ -558,15 +569,13 @@ export function createMarket({
     if (!sources.length) {
       return { ok: true, status: 'unavailable', current: current.version, reason: 'no-remote' };
     }
+    // 并发探测，结果仍按配置顺序认领，慢源不能改变安装来源。
+    const results = await Promise.allSettled(sources.map(source => loadIndex(source.remote, { wait: true })));
     let unreachable = false;
-    for (const source of sources) {
-      let index;
-      try {
-        ({ index } = await loadIndex(source.remote));
-      } catch {
-        unreachable = true;
-        continue;
-      }
+    for (const [i, result] of results.entries()) {
+      if (result.status === 'rejected') { unreachable = true; continue; }
+      const { index } = result.value;
+      const source = sources[i];
       const entry = index.entries.find((item) => item.name === source.market);
       if (!entry) continue;
       const available = compareVersion(entry.version, current.version) > 0;
@@ -614,7 +623,7 @@ export function createMarket({
    */
   async function describeSource(rawUrl) {
     const url = normalizeUrl(rawUrl);
-    const { index } = await loadIndex(url, { refresh: true });
+    const { index } = await loadIndex(url, { wait: true });
     return { url, title: text(index.title) };
   }
 

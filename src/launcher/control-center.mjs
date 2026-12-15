@@ -26,6 +26,7 @@ import net from 'node:net';
 import crypto from 'node:crypto';
 import { execFile } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { RESTART_EXIT } from '../lib/bridge-restart.mjs';
 import { createManagedProcess } from './managed-process.mjs';
 import { inspectSnowLumaDir, snowlumaLaunchSpec, checkSnowLumaUpdate, migrateSnowLumaData, pickFolderDialog, migrationWarning, SNOWLUMA_RELEASES_PAGE } from './snowluma-install.mjs';
 import { redactCredentials, redactKnown } from '../lib/redact.mjs';
@@ -290,13 +291,14 @@ export async function startControlCenter({ open = true, port: portOverride = nul
 
   const bridge = createManagedProcess({
     name: 'bridge',
+    requestedRestartCode: RESTART_EXIT,
     logDir: LOG_DIR,
     redact,
     resolveLaunch: () => {
       const cfg = bridgeConfig();
       if (!cfg.valid) return { error: cfg.error };
       if (!fs.existsSync(path.join(ROOT, 'node_modules'))) return { error: '还没有安装依赖：请在项目目录运行 npm ci' };
-      return { command: process.execPath, args: [bridgeEntry ?? path.join(ROOT, 'src', 'bridge.js')], cwd: ROOT, display: 'node src/bridge.js' };
+      return { command: process.execPath, args: [bridgeEntry ?? path.join(ROOT, 'src', 'bridge.js')], cwd: ROOT, env: { NEXUS_BRIDGE_SUPERVISOR: 'control' }, display: 'node src/bridge.js' };
     },
     // 退出码 2 = 已有另一个桥接实例（锁文件），1 且无配置 = 配置问题：重启也没用。
     shouldRestart: ({ code }) => code !== 0 && code !== 2 && bridgeConfig().valid,

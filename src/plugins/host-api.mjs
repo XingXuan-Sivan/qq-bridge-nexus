@@ -101,7 +101,7 @@ async function readBody(response, { maxBytes, controller }) {
  * @param {object} options.config
  * @param {string} options.stateDir      桥接的 state 根目录
  * @param {(message: string) => void} options.log
- * @param {object} options.deps          { registerPersona, unregisterPersona, registerPluginCommand, sendMessage, hasSession, fetch, registerConsoleRoute, consoleBasePath, registerPluginActions, askAgent, agentSession, agentInfo, now, random }
+ * @param {object} options.deps          { roles, registerPluginCommand, sendMessage, hasSession, fetch, registerConsoleRoute, consoleBasePath, registerPluginActions, askAgent, agentSession, agentInfo, now, random }
  */
 export function createHostApi({ id, version, permissions, config, stateDir, log, deps }) {
   const granted = new Set(permissions);
@@ -119,6 +119,7 @@ export function createHostApi({ id, version, permissions, config, stateDir, log,
 
   if (granted.has('state:store')) {
     ctx.state = {
+      directory: path.resolve(pluginStateDir),
       read(name) {
         if (!STATE_NAME_RE.test(String(name))) throw new Error(`非法状态名: ${name}`);
         const file = path.join(pluginStateDir, `${name}.json`);
@@ -173,11 +174,15 @@ export function createHostApi({ id, version, permissions, config, stateDir, log,
     ctx.platforms = Object.freeze([]);
   }
 
-  if (granted.has('persona:provide')) {
-    ctx.persona = {
-      register: (provider) => deps.registerPersona(provider, id),
-      unregister: () => deps.unregisterPersona(id),
-    };
+  if (deps.roles) {
+    const roles = {};
+    for (const [permission, methods] of Object.entries({
+      'roles:read': ['list', 'read', 'resolve'], 'roles:write': ['create', 'update', 'rename'],
+      'roles:delete': ['delete'], 'roles:assign': ['assign'],
+    })) {
+      if (granted.has(permission)) for (const method of methods) roles[method] = deps.roles[method];
+    }
+    if (Object.keys(roles).length) ctx.roles = Object.freeze(roles);
   }
 
   if (granted.has('action:register')) {

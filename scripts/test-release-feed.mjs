@@ -95,17 +95,19 @@ test('没有仓库地址或网络炸了：ok=false，带一句原因', async () 
 
 test('成功结果按 TTL 缓存：轮询不打 GitHub，refresh 强制重读', async () => {
   let clock = 0;
+  let current = '0.5.0';
   const spy = counting(async () => releaseResponse({ tag_name: 'v0.6.0', body: '说明' }));
   const feed = createReleaseFeed({
     repo: 'https://github.com/o/r',
-    currentVersion: '0.5.0',
+    currentVersion: () => current,
     fetchImpl: spy.fetch,
     ttlMs: 1000,
     now: () => clock,
   });
   await feed.read();
   clock = 500;
-  await feed.read();
+  current = '0.6.0';
+  assert.equal((await feed.read()).hasUpdate, false, '更新后缓存里的发布说明不能重新点亮标签');
   assert.equal(spy.count(), 1, 'TTL 内不再请求');
   clock = 1001;
   await feed.read();

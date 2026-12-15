@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { commitPlans, FOLD_TEXT, planForNode } from './prompt-delivery.mjs';
 import { fail } from './prompt-nodes.mjs';
 
@@ -18,11 +19,36 @@ function sectionOpen(node, ctx) {
   return `<${node.tag}${attrsText(node, ctx)}>`;
 }
 
+// 一份模型上下文只留最近受理的节点指纹。预览与失败投递不修改历史。
+export function createPromptHistory() {
+  const sessions = new Map();
+  function begin(key, scope, incremental) {
+    if (!sessions.has(key)) sessions.set(key, { nodes: new Map() });
+    const before = sessions.get(key);
+    const prior = incremental && before?.scope === scope ? before.nodes : new Map();
+    const nodes = new Map(prior);
+    return {
+      unchanged(node, text) {
+        const digest = createHash('sha256').update(text).digest('hex');
+        const prev = prior.get(node.id);
+        nodes.set(node.id, { digest, render: new WeakRef(node.render) });
+        return prev?.digest === digest && prev.render.deref() === node.render;
+      },
+      valid: () => sessions.get(key) === before,
+      commit() {
+        for (const [id, record] of nodes) if (!record.render.deref()) nodes.delete(id);
+        if (sessions.get(key) === before) sessions.set(key, { scope, nodes });
+      },
+    };
+  }
+  return { begin, forget: key => sessions.delete(key) };
+}
+
 /**
  * 纯装配：渲染、计划、包装、报告；不写台账。
  * @param {{ tree, config?, fold?, key?, sessionId?, ctx?, bootstrap?, forceFull? }} input
  */
-export function assemblePrompt({ tree, config = {}, fold, key = '', sessionId = '', ctx = {}, bootstrap = false, forceFull = false }) {
+export function assemblePrompt({ tree, history = null, config = {}, fold, key = '', sessionId = '', ctx = {}, bootstrap = false, forceFull = false }) {
   if (!tree || !Array.isArray(tree.roots) || tree.roots.length === 0) {
     fail('提示词树为空，拒绝发送空提示词', 'PROMPT_EMPTY');
   }
@@ -107,6 +133,12 @@ export function assemblePrompt({ tree, config = {}, fold, key = '', sessionId = 
       return { body: wrapped, status: 'empty' };
     }
 
+    // 只对上下文资料去重。必要规则、当前来信与自定义投递节点保留自身语义。
+    const reusable = node.owner?.startsWith('plugin:') || node.delivery?.fold === 'auto';
+    if (own && reusable && !node.required && !node.deliver && history?.unchanged(node, own)) {
+      reportNodes.push({ ...base, status: 'unchanged', chars: 0, reason: 'same-content' });
+      return { body: '', status: 'unchanged' };
+    }
     const plan = planForNode({ node, text: own, fold, config, sessionId, key, forceFull: forceFull || bootstrap });
     const status = !own ? 'empty' : plan.mode;
     if (plan.mode === 'omit' || !own) {
@@ -151,6 +183,7 @@ export function assemblePrompt({ tree, config = {}, fold, key = '', sessionId = 
     commit() {
       if (committed) return;
       committed = true;
+      history?.commit();
       commitPlans({ fold, key, sessionId, plans, ctx });
     },
   };

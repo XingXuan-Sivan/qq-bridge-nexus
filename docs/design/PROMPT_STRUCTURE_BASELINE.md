@@ -12,9 +12,9 @@
 
 | 对象 | 路径 | 分支 | commit | tag | 备注 |
 |---|---|---|---|---|---|
-| nexus | `C:\Users\starl\Desktop\1_Tool\AstrBot\qq-bridge-nexus` | `dev`（领先 `origin/dev` 32） | `8e977ac3f295534398fbbac40dbba182ee59f7a2` | `baseline/pre-prompt-structure-2026-12-08` | 工作区另有 `docs/README.md` 他人改动、本设计文档未跟踪；均不在基线内 |
-| soulkit 源码 | `C:\Users\starl\Desktop\1_Tool\AstrBot\qq-bridge-soulkit` | `main` | `5df8b9d9e628928ea09c4bae5888e408aea4c3fa` | 同名 | `plugin.json` version 0.3.2 |
-| soulkit 安装副本 | `C:\Users\starl\Desktop\1_Tool\AstrBot\qq-bridge-nexus\plugins\soulkit` | `main`（无 remote） | `485a575b15980cbb50953bf421da439c4941d84a` | 同名（副本内 git） | `plugin.json` version 0.3.0；被 nexus `.gitignore:16` 的 `/plugins/` 忽略 |
+| nexus | `<workspace>/qq-bridge-nexus` | `dev`（领先 `origin/dev` 32） | `8e977ac3f295534398fbbac40dbba182ee59f7a2` | `baseline/pre-prompt-structure-2026-12-08` | 工作区另有 `docs/README.md` 他人改动、本设计文档未跟踪；均不在基线内 |
+| soulkit 源码 | `<workspace>/qq-bridge-soulkit` | `main` | `5df8b9d9e628928ea09c4bae5888e408aea4c3fa` | 同名 | `plugin.json` version 0.3.2 |
+| soulkit 安装副本 | `<workspace>/qq-bridge-nexus/plugins/soulkit` | `main`（无 remote） | `485a575b15980cbb50953bf421da439c4941d84a` | 同名（副本内 git） | `plugin.json` version 0.3.0；被 nexus `.gitignore:16` 的 `/plugins/` 忽略 |
 
 安装副本文件指纹（sha256）：
 

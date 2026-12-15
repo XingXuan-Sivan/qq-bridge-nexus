@@ -83,7 +83,7 @@
     <section id="section-mcp" data-page="mcp"></section>
     <section id="section-commands" data-page="commands"></section>
 <section id="section-scheduler" data-page="scheduler">
-      <!-- 片段：pages/scheduler/page.html（进入该页时注入；多卡片：总开关 / 谁可以登记 / 安全限制 / 任务列表 / 执行记录） -->
+      <!-- 片段：pages/scheduler/page.html（进入该页时注入；任务列表 / 执行记录，任务配置从工具栏打开） -->
     </section>
 <section id="section-operations" data-page="operations"><!-- 片段：pages/operations/page.html（三张卡片：测试发送 / 桥接控制 / 后台控制端引导） --></section>
       <footer class="page-footer"><span>QQ Bridge · 连接日常，保持自主</span><span id="lastUpdated">等待首次同步</span></footer>
@@ -210,12 +210,14 @@
         </header>
         <div class="modal-body">
           <p class="meta" id="releaseMeta"></p>
+          <p id="releaseTarget" role="status"></p>
+          <div id="releaseRestartField" hidden></div>
           <div id="releaseNotes"></div>
         </div>
         <footer class="modal-foot">
           <span class="modal-status" id="releaseMsg"></span>
           <button class="btn" type="button" id="releaseClose">关闭</button>
-          <button class="btn primary" type="button" id="releaseApply">更新</button>
+          <button class="btn primary" type="button" id="releaseApply" disabled>确认更新</button>
         </footer>
       </div>
     </div>

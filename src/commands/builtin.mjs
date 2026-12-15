@@ -16,7 +16,7 @@ import { createRemindCommands } from './remind.mjs';
  *     nameFor: (state:object, key:string) => string|null,
  *     sourceFor: (state:object, key:string) => string,
  *     setGlobalMode: (mode:'silent'|'active') => void,
- *     resolve: (raw:string) => Promise<{ok:true,uid:string,label:string,source:'local'|'provider'}|{ok:false,error:string,candidates?:string[]}>,
+ *     resolve: (raw:string) => Promise<{ok:true,uid:string,label:string,source:'local'}|{ok:false,error:string,candidates?:string[]}>,
  *     refresh?: (key:string) => unknown,
  *   },
  *   permission?: {
@@ -74,7 +74,7 @@ export function createBuiltinCommands(deps) {
     role.writeFull(role.withKeyFor(state, key, 'role', target.uid));
     role.refresh?.(key);
     log(`管理员命令：${key} 切换角色为 ${target.uid}`);
-    return { text: `本会话已切换角色：${target.label || target.uid}${target.source === 'provider' ? '（外部人格）' : ''}，只影响这里（${globalText}）。` };
+    return { text: `本会话已切换角色：${target.label || target.uid}，只影响这里（${globalText}）。` };
   }
 
   async function commandPermission({ key, arg }) {

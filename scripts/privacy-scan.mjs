@@ -87,9 +87,9 @@ function loadRules() {
 /** 收集候选文件：git 已跟踪 + 未跟踪但未被 ignore 的。git 不可用时退化为目录遍历。 */
 function listFiles() {
   const git = (a) => {
-    const res = spawnSync('git', a, { cwd: ROOT, encoding: 'utf8', timeout: 60000 });
+    const res = spawnSync('git', [...a, '-z'], { cwd: ROOT, encoding: 'utf8', timeout: 60000 });
     if (res.error || res.status !== 0) return null;
-    return (res.stdout ?? '').split('\n').map((s) => s.trim()).filter(Boolean);
+    return (res.stdout ?? '').split('\0').filter(Boolean);
   };
   const tracked = git(['ls-files']);
   if (tracked) {
@@ -219,7 +219,9 @@ for (const rel of files) {
   // ② 内容级：一个文件里同一规则最多报 3 处（带行号），方便直接定位；不要把整文件刷屏。
   for (const rule of rules.deny) {
     let re;
-    try { re = new RegExp(rule.pattern, rule.flags ?? 'g'); }
+    // exec 需要全局匹配才能前进，否则首个被忽略的样例会挡住后续真命中。
+    const flags = rule.flags ?? '';
+    try { re = new RegExp(rule.pattern, flags.includes('g') ? flags : flags + 'g'); }
     catch (error) { console.error(`[privacy-scan] 规则「${rule.name}」正则非法：${error.message}`); continue; }
     re.lastIndex = 0;
     let m;
@@ -233,7 +235,7 @@ for (const rel of files) {
       attempts += 1;
       const value = m[0];
       if (m.index === re.lastIndex) re.lastIndex += 1; // 空匹配保护
-      if (isNoise(value, rule)) continue;
+      if (isNoise(value, rule) || isExample(normalized, value, rule)) continue;
       hits += 1;
       const line = text.slice(0, m.index).split('\n').length;
       findings.push({ kind: 'content', rule: rule.name, file: normalized, line, masked: mask(value) });
@@ -254,6 +256,21 @@ for (const rel of files) {
  *   - 连字符/点号分隔的小写长串：文件名/包名/路径片段（`bridge.js.bak-20260821-1722-currentRoleHint`）。
  * 真凭据是**混合大小写 + 数字**的高熵串，因此下面要求"同时含小写与大写与数字"。
  */
+// 只排除已核对的示例、标识符和变量读取，文件中其余匹配仍需检查。
+function isExample(file, value, rule) {
+  if (!DEFAULT_RULES.deny.includes(rule)) return false;
+  switch (file) {
+    case 'docs/spec/OPS_SPEC.md': return value === String.raw`C:\Users\<名字>`;
+    case 'docs/spec/EXTENSION_PLATFORM.md': return value === 'secret:github-token' || value === 'secret:example-token';
+    case 'public/console/pages/mcp/page.js': return value === 'secret:authorization';
+    case 'public/console/components/form/form.js': return value === 'password: passwordField';
+    case 'public/console/components/code-editor/vendor/codemirror.js': return value === 'cm-completionListIncompleteBottom';
+    case 'builtin-plugins/soulkit-memory/index.mjs': return value === 'secret = ctx.state.read';
+    case 'scripts/dsh-auth-suite.mjs': return value === 'secret = readBrowserSessionSecret';
+    default: return false;
+  }
+}
+
 function isNoise(value, rule) {
   if (rule.requireNonHex && /^[0-9a-f]+$/i.test(value)) return true;
   if (/^[A-Z0-9_]+$/.test(value)) return true;                       // 环境变量名/常量

@@ -1,0 +1,72 @@
+{
+  "id": "soulkit-memory",
+  "name": "Soulkit 记忆",
+  "version": "0.8.0",
+  "ui": {"menus": [{"label": "记忆", "group": "chat", "order": 25, "icon": "◈"}]},
+  "apiVersion": 4,
+  "description": "让角色记住聊过的人和事。按角色查阅和整理记忆卡、编辑人设，在图谱中查看关联。",
+  "tags": ["memory", "builtin"],
+  "files": {"main": "index.mjs", "detail": "GUIDE.md", "console": "roles.html", "icon": "icon.svg"},
+  "permissions": ["state:store", "http:request", "prompt:provide", "events:observe", "action:register", "roles:read", "roles:write", "console:page"],
+  "hooks": ["onEvent", "onShutdown"],
+  "events": ["message.received", "message.delivery"],
+  "prompt": {"blocks": [{"id": "soulkit-memory", "label": "Soulkit 记忆", "when": {"profiles": ["wake", "continuity"]}}]},
+  "actions": {
+    "key": "soulkit_memory", "label": "Soulkit 记忆",
+    "ops": [
+      {"op": "memory_search", "label": "搜索记忆", "description": "查找当前角色可见的记忆。", "requires": []},
+      {"op": "memory_read", "label": "读记忆及原话", "description": "展开记忆卡和库内原话。", "requires": []},
+      {"op": "memory_write", "label": "记下或更新", "description": "提交有证据的记忆或查操作状态。", "requires": []}
+    ]
+  },
+  "configSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "serviceMode": {"type":"enum", "title":"记忆服务", "enum":["自动选择","内置服务","外部服务"], "default":"自动选择", "description":"默认随 Nexus 自动启动。已有外部连接继续使用原服务，选择外部服务可调整连接设置。"},
+      "baseUrl": {"visibleWhen":{"field":"serviceMode","value":"外部服务"},"type": "string", "title": "Soulkit 服务地址", "default": "http://127.0.0.1:8765"},
+      "instance": {"visibleWhen":{"field":"serviceMode","value":"外部服务"},"type": "string", "title": "来源实例", "default": "nexus-local"},
+      "tokenEnv": {"visibleWhen":{"field":"serviceMode","value":"外部服务"},"type": "string", "title": "令牌环境变量名", "default": "SOULKIT_NEXUS_TOKEN"},
+      "tokenFromState": {"visibleWhen":{"field":"serviceMode","value":"外部服务"},"type": "boolean", "title": "从插件私有状态读取令牌", "default": false},
+      "retainActorIdentity": {"type": "boolean", "title": "保留平台账号和显示名", "description": "开启后向 Soulkit 发送平台、作者账号、昵称及提及对象账号，便于跨会话识别人物。", "default": false},
+      "captureEnabled": {"type": "boolean", "title": "启用消息与回执采集", "default": true},
+      "recallEnabled": {"type": "boolean", "title": "启用记忆预取", "default": true},
+      "toolsEnabled": {"type": "boolean", "title": "启用主动记忆读写", "description": "需要支持工具调用的聊天平台。", "default": true},
+      "roleCards": {"visibleWhen":{"field":"serviceMode","value":"外部服务"},
+        "type": "array", "title": "角色与人格卡", "maxItems": 100, "default": [],
+        "description": "同步会覆盖目标正文，目标删除后会重建。关联已有卡须填写引用。关闭同步可保留身份映射。",
+        "items": {
+          "type": "object", "additionalProperties": false, "required": ["role", "name"],
+          "properties": {
+            "role": {"type": "string", "title": "Soulkit 角色"},
+            "name": {"type": "string", "title": "新建目标名称"},
+            "ref": {"type": "string", "title": "已有普通卡引用"},
+            "bindingId": {"type": "string", "title": "人格读取绑定"},
+            "sync": {"type": "boolean", "title": "同步人格正文", "default": false}
+          }
+        }
+      },
+      "bindings": {"visibleWhen":{"field":"serviceMode","value":"外部服务"},
+        "type": "array", "title": "会话绑定", "maxItems": 500,
+        "items": {
+          "type": "object", "additionalProperties": false, "required": ["key"],
+          "properties": {
+            "key": {"type": "string", "title": "Nexus 会话键", "description": "填写 * 可匹配其余实际接入的会话，需要服务端动态来源和人格映射。"},
+            "role": {"type": "string", "title": "限定角色（留空跟随当轮人格）"},
+            "scope": {"type": "string", "title": "首版 Soulkit 范围"},
+            "bindingId": {"type": "string", "title": "新版来源绑定"},
+            "instance": {"type": "string", "title": "新版来源实例（可覆盖顶层实例）"},
+            "legacyScope": {"type": "string", "title": "读取旧采集队列时使用的范围"}
+          }
+        },
+        "default": []
+      },
+      "redactLiterals": {"visibleWhen":{"field":"serviceMode","value":"外部服务"},"type": "array", "title": "本地额外屏蔽词", "items": {"type": "string"}, "maxItems": 64, "default": []},
+      "flushIntervalMs": {"type": "integer", "title": "写回尝试间隔", "minimum": 200, "maximum": 60000, "default": 1000},
+      "timeoutMs": {"type": "integer", "title": "采集与提示请求超时（毫秒）", "minimum": 200, "maximum": 1500, "default": 800},
+      "toolTimeoutMs": {"type": "integer", "title": "主动记忆工具超时（毫秒）", "minimum": 500, "maximum": 10000, "default": 4000},
+      "contextBudget": {"type": "integer", "title": "记忆字符数上限", "minimum": 100, "maximum": 2000, "default": 800},
+      "contextTtlMs": {"visibleWhen":{"field":"serviceMode","value":"外部服务"},"type": "integer", "title": "旧版话题有效期（已弃用）", "description": "仅用于读取旧配置，召回跟随本轮触发消息。", "minimum": 200, "maximum": 30000}
+    }
+  }
+}

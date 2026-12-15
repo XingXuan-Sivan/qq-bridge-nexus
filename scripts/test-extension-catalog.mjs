@@ -85,3 +85,41 @@ test('inventory 并发 snapshot 只扫描一次', async () => {
   assert.equal(scans, 1);
   assert.deepEqual(a, b);
 });
+
+test('MCP 首屏不等待扫描，过期或刷新中仍可预览上一份工具清单', async () => {
+  let now = 10;
+  let scans = 0;
+  let release;
+  const blocked = new Promise(resolve => { release = resolve; });
+  const inventory = createMcpInventory({
+    root: 'C:/repo', now: () => now, ttlMs: 100,
+    servers: [{ id: 'builtin' }],
+    readServer: async () => {
+      scans++;
+      await blocked;
+      return { tools: [{ name: 'tool' + scans }], toolCount: 1 };
+    },
+  });
+  const catalog = createExtensionCatalog({
+    skillIndex: { list: () => [] }, mcpInventory: inventory, extraMcp: [{ id: 'external' }],
+  });
+  const preview = () => catalog.snapshot({ preview: true });
+  const first = await preview();
+  assert.equal(scans, 0);
+  assert.equal(first.pending, true);
+  assert.deepEqual(first.mcp.map(s => s.status), ['loading', 'online']);
+  assert.equal(first.summary.online, 1);
+  const full = catalog.snapshot();
+  const forced = catalog.snapshot({ refresh: true });
+  assert.equal((await preview()).pending, true);
+  release();
+  await Promise.all([full, forced]);
+  assert.equal(scans, 1);
+  assert.ok(!(await preview()).pending);
+  now += 101;
+  const stale = await preview();
+  assert.equal(stale.pending, true);
+  assert.equal(stale.mcp[0].tools[0].name, 'tool1');
+  assert.equal(scans, 1);
+  assert.equal((await catalog.snapshot()).mcp[0].tools[0].name, 'tool2');
+});

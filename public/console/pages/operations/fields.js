@@ -45,7 +45,7 @@ export const OPERATIONS_FIELDS = {
         name: 'maintenanceNote',
         type: 'custom',
         span: 2,
-        html: '<div class="meta">由守护窗口启动时，重启后 5 秒自动恢复；「清空所有会话」在「会话与审批」页的表格工具栏。紧急关闭会立即回到 L0 群友模式，并停止进行中的高权限会话（不可撤销）。</div>',
+        html: '<div class="meta">重启会中断当前任务。「清空所有会话」在「会话与审批」页的表格工具栏。紧急关闭会立即回到 L0 群友模式，并停止进行中的高权限会话（不可撤销）。</div>',
       },
     ],
   },

@@ -37,7 +37,7 @@ async function test(name, opts, run) {
     if (opts.slowMs) await sleep(opts.slowMs);
     completed.push(String(url));
     sent.push({ url: String(url), body });
-    if (opts.failFetch) return { ok: false, status: 500, json: async () => ({ status: 'failed', retcode: 100, wording: 'gateway down' }) };
+    if (opts.failFetch || (opts.failAfter != null && sent.filter(isSend).length > opts.failAfter)) return { ok: false, status: 500, json: async () => ({ status: 'failed', retcode: 100, wording: 'gateway down' }) };
     if (String(url).endsWith('/get_msg')) {
       return { ok: true, status: 200, json: async () => ({ status: 'ok', retcode: 0, data: { message_id: 9001, message: [{ type: 'text', data: { text: '被引用的原话' } }] } }) };
     }
@@ -114,6 +114,47 @@ await test('回合结束时还有分条在后台：许可等队列排空才撤�
     ? fs.readFileSync(ledger, 'utf8').trim().split('\n').filter(Boolean).map((line) => JSON.parse(line))
     : [];
   assert.equal(rows.length, 0, `不该有投递失败：${JSON.stringify(rows.slice(-1))}`);
+});
+
+await test('续谈按实际投递顺序保留同轮多批文字，媒体不覆盖，下一轮另起', async ({ h, post }) => {
+  const say = async body => {
+    const res = await post('/api/outbox/say', { key: KEY, ...body });
+    assert.equal(res.status, 200, JSON.stringify(res.json));
+    await h.flushOutbox();
+  };
+  h.openBridgeTurn(KEY);
+  await say({ messages: ['第一句', '第二句'] });
+  await say({ messages: ['还有呢'] });
+  const legacy = await post('/api/send/group', { key: KEY, message: '再补一句' });
+  assert.equal(legacy.status, 200, JSON.stringify(legacy.json));
+  await say({ media: { type: 'image', url: 'https://public.invalid/a.png' } });
+  assert.equal(h.wakeScheduler.stateOf(KEY).lastLine, '第一句\n第二句\n还有呢\n再补一句');
+  h.turns.settle(KEY, { terminal: 'replied', via: 'explicit' });
+  await waitFor(() => !h.currentGrant(KEY));
+  assert.ok(h.openTurn(KEY, { operator: true }).ok);
+  await say({ messages: ['新回合'] });
+  assert.equal(h.wakeScheduler.stateOf(KEY).lastLine, '新回合');
+  await say({ messages: ['😀'.repeat(89), '最后一句'] });
+  const tail = h.wakeScheduler.stateOf(KEY).lastLine;
+  assert.ok(tail.length <= 160 && tail.endsWith('\n最后一句') && !tail.includes('新回合'));
+  assert.equal(Buffer.from(tail).toString(), tail);
+});
+
+await test('部分失败只记成功文字，不改变整批失败的在场状态', { failAfter: 1 }, async ({ h, post }) => {
+  const res = await post('/api/outbox/say', { key: KEY, messages: ['送到了', '未送达'] });
+  assert.equal(res.status, 200);
+  await h.flushOutbox();
+  const snap = h.wakeScheduler.stateOf(KEY);
+  assert.equal(snap.lastLine, '送到了');
+  assert.equal(snap.runExchanges, 0);
+});
+
+await test('会话重置后不继承仍在投递的旧回复', { slowMs: 120 }, async ({ h, post }) => {
+  const res = await post('/api/outbox/say', { key: KEY, messages: ['旧会话'] });
+  assert.equal(res.status, 200);
+  h.retireSession(KEY);
+  await h.flushOutbox();
+  assert.equal(h.wakeScheduler.stateOf(KEY).lastLine, '');
 });
 
 await test('媒体只回 mediaPending 句柄，随后按段投递', async ({ h, post, sent }) => {

@@ -1,6 +1,7 @@
 // 提示词结构页：读 /api/prompt/tree，改节点开关与四个全局字段，按会话预览。
 //
 // 约定：表格只用 table 组件产出，字段只用 renderFields；页面不自拼工具栏、分页与空态。
+import { settingsDialog } from '../../components/modal/settings.js';
 import { api } from '../../js/api.js';
 import { esc, showConsoleToast } from '../../js/ui.js';
 import { dataTableHtml, initDataTables, tableHtml } from '../../components/table/table.js';
@@ -10,9 +11,12 @@ import { cardHtml } from '../../components/card/card.js';
 import { PROMPT_BLOCK_FIELDS } from './fields.js';
 
 const SOURCE_LABEL = { core: '核心', persona: '人格', platform: '平台', plugin: '插件' };
-const PROFILE_LABEL = { wake: '唤醒', context: '前置上下文', continuity: '段内续谈' };
+const PROFILE_LABEL = { wake: '唤醒', context: '前置上下文', continuity: '段内续谈', midturn: '回合内追加' };
 const FOLD_LABEL = { auto: '自动折叠', full: '全量', custom: '自定义' };
 const STATUS_LABEL = {
+  unchanged: ['内容未变'], 'no-trigger': ['无有效触发'], 'no-match': ['未匹配'], unbound: ['未绑定'],
+  disabled: ['已停用'], unavailable: ['服务不可用'], timeout: ['超时'],
+  injected: ['已带入'], truncated: ['已截断'], skipped: ['跳过'],
   full: ['全文', 'tag tag--success'],
   ref: ['引用', 'tag tag--info'],
   omit: ['不带', 'tag'],
@@ -44,7 +48,7 @@ function nodeCell(row) {
   const lock = row.required ? '<span class="tag tag--warning" title="契约要求出现，不可关闭">必填</span>' : '';
   const managed = row.switchReason === 'plugin-internal' ? ' · 由插件管理' : '';
   return `<span class="pb-node-name">${esc(row.label || row.id)}</span> ${lock}
-    <div class="meta"><code>${esc(row.id)}</code>${managed}</div>`;
+    <div class="meta"><code>${esc(row.id)}</code>${managed}${row.dynamic ? ' · 动态取数' : ''}</div>`;
 }
 
 function typeCell(row) {
@@ -60,8 +64,24 @@ function enabledCell(row) {
     <span class="field-switch-track"></span><span>${row.enabled ? '开' : '关'}</span></button>`;
 }
 
+function pathsOf(row) {
+  const profiles = row.profiles ?? ['wake'];
+  return profiles.includes('continuity') ? [...profiles, 'midturn'] : profiles;
+}
+
+function recentCell(row) {
+  return pathsOf(row).map((path) => {
+    const counts = row.deliveries?.[path];
+    if (!counts?.last) return '';
+    const { at, status, chars } = counts.last;
+    const tip = `${new Date(at).toLocaleString()} · ${Number(chars)} 字`;
+    return `<div class="meta" title="${esc(tip)}">${esc(PROFILE_LABEL[path] || path)} ${Number(counts.included)}/${Number(counts.attempts)} · ${esc(STATUS_LABEL[status]?.[0] || status)}</div>`;
+  }).join('') || '<span class="meta">暂无记录</span>';
+}
+
 function profilesCell(row) {
-  return (row.profiles ?? ['wake']).map((profile) => `<span class="tag">${esc(PROFILE_LABEL[profile] || profile)}</span>`).join('');
+  const tags = pathsOf(row).map((profile) => `<span class="tag">${esc(PROFILE_LABEL[profile] || profile)}</span>`).join('');
+  return tags ? `<span class="pb-profiles">${tags}</span>` : '';
 }
 
 function deliveryCell(row) {
@@ -72,7 +92,7 @@ function deliveryCell(row) {
 function rowHtml(row) {
   const attrs = {
     'data-filter-source': String(row.source || '').split(':')[0],
-    'data-filter-profile': (row.profiles ?? ['wake']).join(' '),
+    'data-filter-profile': pathsOf(row).join(' '),
   };
   return {
     id: row.id,
@@ -84,6 +104,7 @@ function rowHtml(row) {
       typeCell(row),
       profilesCell(row),
       deliveryCell(row),
+      recentCell(row),
     ],
   };
 }
@@ -105,15 +126,15 @@ function buildRows() {
 
 function tableMarkup() {
   const rows = buildRows();
-  if (!rows.length) return '<div class="meta">还没有注册任何提示词节点。</div>';
   return dataTableHtml({
     columns: [
       { label: '节点', width: '240px' },
       { label: '启用', width: '8%' },
-      { label: '来源', width: '20%' },
-      { label: '类型', width: '12%' },
-      { label: '回合', width: '12%' },
-      { label: '投递', width: '12%' },
+      { label: '来源', width: '14%' },
+      { label: '类型', width: '7%' },
+      { label: '回合', width: '15%' },
+      { label: '投递', width: '9%' },
+      { label: '近 24 小时 · 最近状态', width: '21%' },
     ],
     rows,
     tree: { expandDepth: 0 },
@@ -143,11 +164,13 @@ function tableMarkup() {
           { value: 'wake', label: '唤醒' },
           { value: 'context', label: '前置上下文' },
           { value: 'continuity', label: '段内续谈' },
+          { value: 'midturn', label: '回合内追加' },
         ],
       },
     ],
     meta: `共 ${Number(payload?.stats?.total) || 0} 个节点`,
-    actions: '<button class="btn primary" type="button" id="pbSave">保存修改</button>',
+    actions: '<button class="btn" type="button" id="pbConfigure">提示词配置</button>'
+      + '<button class="btn primary" type="button" id="pbSave">保存修改</button>',
     empty: '没有匹配的节点。',
   });
 }
@@ -221,9 +244,9 @@ function bindGates(host) {
 async function load() {
   try {
     const [tree, sessionData] = await Promise.all([api('/api/prompt/tree'), api('/api/sessions')]);
+    if (!Array.isArray(tree?.nodes)) throw new Error(tree?.error || '节点不可用');
     payload = tree;
     sessions = Array.isArray(sessionData?.sessions) ? sessionData.sessions : [];
-    renderGlobals();
     renderTable();
     fillSessionOptions();
   } catch (error) {
@@ -239,37 +262,46 @@ function collectPatch() {
     const now = getSwitch(button);
     if (initial.has(id) && initial.get(id) !== now) {changes.push({ id, enabled: now });}
   });
-  return {
-    totalWarn: Number(el('pbTotalWarn')?.value || 0) || 0,
-    personaInjectChars: Number(el('pbPersonaInjectChars')?.value || 0) || 0,
-    refreshWakes: Number(el('pbRefreshWakes')?.value || 0) || 0,
-    autoFold: el('pbAutoFold') ? getSwitch(el('pbAutoFold')) : true,
-    changes,
-  };
+  return { changes };
+}
+
+async function saveGlobals() {
+  const result = await api('/api/prompt/config', 'PATCH', {
+    totalWarn: el('pbTotalWarn').valueAsNumber,
+    personaInjectChars: el('pbPersonaInjectChars').valueAsNumber,
+    refreshWakes: el('pbRefreshWakes').valueAsNumber,
+    autoFold: getSwitch(el('pbAutoFold')),
+  });
+  if (!result?.ok) throw new Error(result?.error || '保存失败');
+  // 保留表格上的节点草稿、筛选和展开状态。
+  payload = result;
 }
 
 async function save() {
-  const msg = el('pbSaveMsg');
-  if (msg) msg.textContent = '保存中…';
+  const button = el('pbSave');
+  button.disabled = true;
   try {
     const result = await api('/api/prompt/config', 'PATCH', collectPatch());
-    if (result?.ok === false) throw new Error(result?.error || '保存失败');
+    if (!result?.ok) throw new Error(result?.error || '保存失败');
     payload = result;
-    renderGlobals();
     renderTable();
-    if (msg) msg.textContent = `已保存 ${new Date().toLocaleTimeString('zh-CN', { hour12: false })}`;
-    showConsoleToast('提示词结构已保存');
+    showConsoleToast('提示词节点已保存');
   } catch (error) {
-    if (msg) msg.textContent = `保存失败：${error?.message || '未知错误'}`;
+    showConsoleToast(`保存失败：${error?.message || '未知错误'}`, 'danger');
+  } finally {
+    button.disabled = false;
   }
 }
 
 function previewNodesTable(nodes) {
   if (!Array.isArray(nodes) || !nodes.length) return '';
+  const dynamic = new Set(payload?.nodes?.filter(row => row.dynamic).map(row => row.id));
   const rows = nodes.map((node) => [
     `<code>${esc(node.id)}</code>`,
     `<span class="tag">${esc(node.tag || '')}</span>`,
-    `<span class="${(STATUS_LABEL[node.status] || ['', 'tag'])[1]}">${esc((STATUS_LABEL[node.status] || [node.status || ''])[0])}</span>`,
+    dynamic.has(node.id) && node.status === 'empty'
+      ? '<span class="tag">未执行动态取数</span>'
+      : `<span class="${(STATUS_LABEL[node.status] || ['', 'tag'])[1]}">${esc((STATUS_LABEL[node.status] || [node.status || ''])[0])}</span>`,
     `<span class="meta">${Number(node.chars) || 0}</span>`,
   ]);
   return `<div class="u-mt-12">${tableHtml([
@@ -303,7 +335,7 @@ async function preview() {
     if (msg) msg.textContent = `已生成：${chars} 字`;
     body.innerHTML = `<div class="row"><span class="tag">${esc(PROFILE_LABEL[result.profile] || result.profile || profile)}</span><span class="tag">${chars} 字</span><span class="tag">阈值 ${threshold > 0 ? esc(`${threshold} 字`) : '不告警'}</span>${tone}<span class="tag">${esc(result.key || key)}</span></div>
       <pre class="code-area pb-preview-text">${esc(result.text || '')}</pre>
-      ${previewNodesTable(result.report?.nodes)}`;
+      ${previewNodesTable(result.blocks)}`;
   } catch (error) {
     if (msg) msg.textContent = `生成失败：${error?.message || '未知错误'}`;
     body.innerHTML = `<div class="meta err">${esc(error?.message || '未知错误')}</div>`;
@@ -319,14 +351,13 @@ function renderCards() {
   if (!host) return;
   host.innerHTML = [
     cardHtml({
-      title: '节点与全局设置',
-      description: '表格按真实渲染顺序排列。只有第二级及以上的可管理节点能启停；必填节点与插件内部节点只读。改完点「保存修改」，下一轮唤醒生效。',
-      body: `<div data-prompt-blocks-fields="globals"></div>
-      <div data-prompt-blocks-fields="table"></div>`,
+      title: '提示词节点',
+      description: '按渲染顺序排列。右栏显示近 24 小时的带入次数、参与次数和最近状态。',
+      body: '<div data-prompt-blocks-fields="table"></div>',
     }),
     cardHtml({
       title: '按会话预览',
-      description: '用真实会话拼一遍完整提示词，只读：不会取走托付与定时说明，也不记账。',
+      description: '静态预览不会执行动态取数，也不会记账。记忆等动态内容请在上表核对实际投递。',
       body: `<div data-prompt-blocks-fields="preview"></div>
       <div data-prompt-blocks-fields="previewOut"></div>`,
     }),
@@ -334,7 +365,6 @@ function renderCards() {
 }
 
 function renderAll() {
-  renderFields(hostFor('globals'), PROMPT_BLOCK_FIELDS.globals, { columns: 2 });
   renderFields(hostFor('table'), PROMPT_BLOCK_FIELDS.table, { columns: 2 });
   renderFields(hostFor('preview'), PROMPT_BLOCK_FIELDS.preview, { columns: 2 });
   renderFields(hostFor('previewOut'), PROMPT_BLOCK_FIELDS.previewOut, { columns: 2 });
@@ -343,11 +373,20 @@ function renderAll() {
 export function init() {
   renderCards();
   renderAll();
+  const configure = settingsDialog({
+    id: 'pbSettings', title: '提示词配置',
+    sections: [
+      { title: '长度与告警', fields: PROMPT_BLOCK_FIELDS.limits },
+      { title: '折叠与刷新', fields: PROMPT_BLOCK_FIELDS.folding },
+    ],
+    fill: renderGlobals, save: saveGlobals,
+  });
   const host = hostFor('table');
   if (host) {
     bindSwitches(host);
     bindGates(host);
     host.addEventListener('click', (event) => {
+      if (event.target.closest('#pbConfigure')) configure();
       if (event.target.closest('#pbSave')) { void save(); }
     });
   }

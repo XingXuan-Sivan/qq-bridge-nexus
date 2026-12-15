@@ -14,17 +14,19 @@
 
 ## 清单格式
 
+默认源暂时没有外部插件。Soulkit 记忆和黑话词库随 Nexus 分发，在「已安装」中管理。下面是格式示例，提交时请换成实际插件和仓库。
+
 ```json
 {
   "format": 1,
   "plugins": [
     {
-      "name": "soulkit",
-      "repo": "XingXuan-Sivan/qq-bridge-soulkit",
-      "title": "soulkit 人格与记忆",
-      "description": "把 soulkit 的人格卡接成桥接的人格来源，并把检索到的记忆注入唤醒、把会话写回 soulkit。",
-      "category": "人格",
-      "tags": ["soulkit", "人格", "记忆"]
+      "name": "reading-list",
+      "repo": "example/reading-list",
+      "title": "共读书单",
+      "description": "记录每个读书群的书单和阅读进度。",
+      "category": "工具",
+      "tags": ["阅读", "群聊"]
     }
   ]
 }

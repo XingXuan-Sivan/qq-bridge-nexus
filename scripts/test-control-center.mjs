@@ -10,6 +10,8 @@ import net from 'node:net';
 import { fileURLToPath } from 'node:url';
 import { inspectSnowLumaDir, migrateSnowLumaData, checkSnowLumaUpdate, snowlumaLaunchSpec, migrationWarning, snowlumaDataSummary } from '../src/launcher/snowluma-install.mjs';
 import { compareVersions } from '../src/lib/version.mjs';
+import { once } from 'node:events';
+import { prepareSuccessor, RESTART_EXIT, restartMode } from '../src/lib/bridge-restart.mjs';
 import { createManagedProcess } from '../src/launcher/managed-process.mjs';
 import { startControlCenter } from '../src/launcher/control-center.mjs';
 import { CONFIG_VERSION } from '../src/config/platforms.mjs';
@@ -113,6 +115,56 @@ test('检查更新：只读 GitHub 的 latest release，给出该下载的完整
   assert.equal(r.updateAvailable, true);
   assert.equal(r.latest, '1.15.0');
   assert.equal(r.suggestedAsset, 'SnowLuma-v1.15.0-win-x64.zip', '推荐完整版而不是 Lite');
+});
+
+test('独立启动的桥接在旧进程释放 IPC 后才接管，入口加载失败保留旧进程', async () => {
+  assert.equal(restartMode({ parent: 123 }), 'standalone');
+  assert.equal(restartMode({ supervisor: 'batch' }), 'managed');
+  assert.equal(restartMode({ supervisor: 'control' }), 'managed');
+  assert.equal(restartMode({ parent: 42, lock: { pid: 42 }, settings: { autoRestartBridge: true } }), 'managed');
+  const d = tmp();
+  const entry = path.join(d, 'next.mjs');
+  const next = path.join(d, 'active');
+  try {
+    await assert.rejects(prepareSuccessor(entry, d));
+    const lib = new URL('../src/lib/bridge-restart.mjs', import.meta.url).href;
+    fs.writeFileSync(entry, `import { waitForPredecessor } from ${JSON.stringify(lib)};
+      import fs from 'node:fs';
+      await waitForPredecessor();
+      fs.writeFileSync('active', String(process.pid));`);
+    const child = await prepareSuccessor(entry, d);
+    const done = once(child, 'exit');
+    assert.equal(fs.existsSync(next), false);
+    child.disconnect();
+    assert.equal((await done)[0], 0);
+    assert.equal(Number(fs.readFileSync(next)), child.pid);
+  } finally {
+    fs.rmSync(d, { recursive: true, force: true });
+  }
+});
+
+test('托管进程显式重启不依赖故障恢复开关，不增加崩溃计数', async () => {
+  const d = tmp();
+  const entry = path.join(d, 'managed.mjs');
+  let starts = 0;
+  fs.writeFileSync(entry, 'if (process.argv[2] === "1") process.exit(' + RESTART_EXIT + '); setInterval(() => {}, 500);');
+  const service = createManagedProcess({
+    name: 'bridge', requestedRestartCode: RESTART_EXIT,
+    resolveLaunch: () => ({ command: process.execPath, args: [entry, String(++starts)], cwd: d }),
+  });
+  try {
+    service.setAutoRestart(false);
+    const first = service.start();
+    assert.equal(first.ok, true);
+    for (let i = 0; i < 80 && starts < 2; i++) await sleep(50);
+    assert.equal(starts, 2);
+    assert.ok(service.running);
+    assert.notEqual(service.snapshot().pid, first.pid);
+    assert.equal(service.snapshot().restarts, 0);
+  } finally {
+    await service.stop();
+    fs.rmSync(d, { recursive: true, force: true });
+  }
 });
 
 test('子进程管理：捕获输出、脱敏、按需自动重启、停止', async () => {

@@ -5,112 +5,47 @@
 
 ## 0.5.0 —— 未发布
 
-### 命令系统
+相对 0.4.3，本版重构插件接口、提示词装配、命令管理和会话调度，引入随插件启动的 Soulkit 记忆服务。首次安装和升级请先看[版本说明](docs/release/RELEASE_NOTES_v0.5.0.md)。
 
-- **一张表管所有命令**：命令改为路径式声明（`path: ['person', 'name']`，最多四段），注册表按段建树、按最长路径匹配；命令文本由路径派生（`/person name`），不再有 `aliases` 与 `group` 字段，手写帮助清单也一并删除。
-- **管理命令并入同一张表并按风险重新分档**：只读诊断与可逆的档案维护（`/status`、`/approvals`、`/audit`、`/whois`、`/people`、`/review`、`/person name|level|prefer|alias`、`/note add`）为 `admin` 档，管理员在群里和私聊都能用；动全局、对外发言、删数据与批跨群共享（`/panic`、`/say`、`/person forget`、`/note del`、`/share …`、`/remind …`）留给 `owner`。判定统一在 `src/commands/gate.mjs`；`src/admin/owner-commands.js` 与 `src/scheduler/commands.js` 两个手写解析器删除。定时任务改为 `/remind add daily …`、`/remind del <编号>` 这样的路径形态。
-- **控制台命令页换成树形表格**：复用 `dataTableHtml` 的树行，列是命令 / 类型 / 来源 / 描述 / 权限 / 启用；组节点可整组开关并级联到子命令，组关闭后子命令显示「所属命令组已关闭」且不可单独编辑；搜索、来源、权限、状态四个筛选叠加，计数在工具条上。
-- **帮助由注册表生成**：`/help` 列出全部可见命令，只打组名（如 `/person`）只列这一组；插件命令也走同一套路径（`ctx.commands.register({ path: ['hello'] })`）。
+### 升级注意事项
 
-### 控制台布局
+- 插件只接受 `apiVersion: 4`。第三方插件需要更新清单、权限和事件订阅。旧 `people`、`memory` 已退役，不随发行包分发。默认市场移除已退役的旧 Soulkit 下载项。旧 `soulkit` 与随包的 `soulkit-memory` 是不同插件，旧库不会自动转换。请先备份角色、插件状态和外部数据。
+- 提示词设置统一读写 `prompt` 下的 `totalWarn`、`autoFold`、`refreshWakes`、`personaInjectChars` 和 `nodes`。原 `promptBlocks`、`limits.promptBlocks`、`promptDelivery` 和 `behaviorPrompt` 不再生效。请在「提示词结构」复核节点开关。
+- 取消全局管理通道开关，管理命令按风险区分所有者和管理员权限。审批参数预览长度移至 `approvals.previewMaxChars`。反向代理请用 `access.publicHosts` 和 `access.publicScheme` 替代旧公网地址设置。
+- 平台能力 `inboxSnapshot` 改为 `inbox`，快照接口移除回合内等待。发言节流改在平台调度配置，旧 `limits.send` 不再生效。升级后请核对主动和被动准入、发言节奏以及自定义平台档案。
 
-- **页面不再依赖外壳两列网格**：删除 `main` 的网格列与 `.page-stack`（`display:contents`）/`.span-all` 占位约定；`main > section[data-page]` 只负责挂载，页面根统一为 `.page`，页内纵向区块用 `.stack-page`。卡片不再需要占位类，宿主自己负责 22px 间距；`scripts/test-console-static.mjs` 会拦掉旧类名与页面根栅格。
-- **详情页骨架不再穿透父层**：`.detail-view` 由 `display:contents` 改为纵向 flex（22px 间距），页头 `.detail-head`、标签条与 `.detail-panel` 都在卡片内正常排版，不再依赖页面根网格。
-- **修复全局配置页孤儿声明**：`public/console/pages/config/page.css` 里一段没有选择器的 `flex/width` 残片会被 CSS 解析器并入下一条规则，吞掉 `.config-layout`，导致宽屏下配置页只剩单列；删除残片并让 `.config-layout` 恢复单列纵向排列。
-- **注入块页表格不再撑破页面**：`u-mt-8-grid` 的隐式 `auto` 列按表格最小内容宽度撑开，改为 `minmax(0,1fr)`，表格在卡片内滚动，页面没有横向溢出。
-- **插件页与总览页去掉遗留的 `grid-column` 兜底**：`[data-plugins-panel]`、`#section-usage` 等宿主改为正常纵向容器，`display:contents` 不再出现在组件与页面里。
-- **顶栏接管全局搜索与状态**：各页重复的搜索框删除，全局搜索只剩顶栏 `#consoleSearch` 一份；连接状态（平台名取自 `/api/status`，不写死）移到侧栏底部替换「本地控制台」，主题 / 刷新改为与折叠按钮同款的无边框按钮并固定宽度，不再被搜索框挤扁；顶栏左右内边距从 40px 收到 24px。
-- **侧栏可折叠为迷你图标条**：折叠不是消失，而是收到 64px 只留图标（仍可点图标切页）；分组标题换成分隔线、导航计数变成图标右上角角标、底部只留连接圆点，折叠态不挂 `inert`。状态写 `<html data-sidebar>`，初值由 `js/sidebar-boot.js` 在样式表之前写（首屏不闪），动画是外壳 `grid-template-columns` 的 `.26s` 过渡；移动端隐藏侧栏底部状态 / 版本行与品牌标题行，副标题改为「桥接控制台」，顶栏（搜索 / 主题 / 刷新）改排到导航之前并占满整行。
-- **侧栏显示系统版本，有新版本时可看 Release 说明**：版本号读系统实际版本；有新版本时旁边挂 tag 组件的「新版本」标签，点开用 markdown 组件展示 GitHub 最新 Release，底栏「关闭 / 更新」走 `POST /api/system/update`（新增 `GET /api/system/release` 与 `src/lib/release-feed.mjs`）。
-- **运行总览去掉所有者脚注行**：摘要说明改为「每 3 秒自动同步；金额按当前 Agent 平台的价目折算（…），区分高峰 / 空闲」，不再单独显示所有者 / 白名单数量；同步说明与后半句同一档灰色，不再单独上绿色。
-- **折叠动效收成公共口径**：折叠卡片 / 折叠组由 `base.css` 的 `details::details-content` 做 `block-size` 过渡；折叠表与树表改由 `components/collapse` 的 `foldTable()` 把子行单元格内容包进 `.fold-clip`，过渡「内容高度（`height: 0 ↔ auto`）+ 单元格上下内边距」，行高随内容连续变化——子行是逐行长出来的，下方的行与跟随的卡片连续移动，不再是「子行瞬间跳出、只有底部空框在收」。时长与缓动只来自 `--fold-dur` / `--fold-ease`，组件不各写一套；箭头 / `aria-expanded` 在点击那一下立即更新，`prefers-reduced-motion` 下直接切换。
-- **修复冷启动误报「没有这个页面」**：路由恢复时先记下进页时带没带 hash，再归一地址，不再把无 hash 的冷启动当成旧地址。
+### 插件系统和市场
 
-### 插件
+- 插件可声明适用平台和核心版本，注册独立侧栏页面、命令、提示词节点、动作和 AI 工具。配置归入主配置，运行数据按插件隔离在 `state/plugins/<id>/`。启停和卸载会同步更新菜单与页面。
+- 市场支持切换索引源、从链接安装、同名替换、记录来源、检查更新和就地升级。索引过期先返回缓存，后台刷新。已安装列表可按状态筛选，详情提供 Markdown 说明、配置、界面及审计。
+- API 4 保留 `onEvent`、`onInboundFilter`、`onOutboundTransform`、`onShutdown`。事件按需订阅，覆盖消息接收、投递、成员加入、变更、离开和连接开关。宿主按权限提供上下文，事件队列有界。出站统一经过转换与平台发送流程。
+- `ctx.http.request` 返回统一结果，新增成员、唤醒和平台接口。移除 `plugins.filters.inbound`、`plugins.limits.maxPromptAppendChars`。详见[插件开发指南](docs/guides/PLUGIN_AUTHORING.md)。
 
-- **「界面」入口按 `files.console` 判定，未启用时置灰**：没声明页面的插件不出现「界面」；声明了但停用的插件，卡片按钮保留并置灰，详情页「界面」标签常驻、提示落在标签页卡片里且不另给启动按钮（启用走页头），不再隐藏入口或点开空 iframe。
-- **启停即时同步侧栏与页面**：插件启停/卸载后派发 `console:plugins-changed`，控制台重跑 `syncPlugins()`，侧栏菜单与插件页面不用手动刷新。
-- **带界面的插件迁移到单栏页面模型**：`builtin-plugins/memory`、`builtin-plugins/slang`、`plugins/soulkit` 的 `console/` 由 `.page-stack` 改为 `.page` 根 + `.stack-page`；`layout.css` 不再保留旧骨架类，静态测试护栏禁止 `page-stack`/`span-all` 回归。
-- **插件页宿主容器改为零布局**：`body.console-embed` 只做外壳复位（块流、零内外边距、无 gap），不再给插件页套系统栅格；插件是否使用 `.page`/`.stack-page` 完全由插件自己决定。
-- **修复黑话词库与 soulkit 页面**：黑话根节点丢失 `id` 导致脚本中断，改为查 `.page`；soulkit 的 `<main class="page">` 改为 `<div class="page">`，不再吃到系统 `main` 的内边距与滚动。
+### 记忆、人格与黑话
 
-### 插件契约（破坏性变更）
+- 「Soulkit 记忆」默认启用，支持内置与外部服务。内置模式同时支持前台和托管启动，运行包随插件分发，数据独立保存。支持采集、召回、按需查写记忆与角色同步，管理授权和聊天工具权限分离。
+- 「角色管理」可创建角色库、自动关联 Nexus 人格卡、编辑显示名和人设。整库删除须确认，保留 Nexus 人格卡。人格管理使用稳定引用，改名后更新已分配的会话。发行包只附「小鲸鱼」和「傲娇助手」两张示例人格。
+- 「记忆库」支持搜索、筛选、Markdown 预览与编辑，修改和删除会维护卡片关联。「记忆图谱」提供缩放、拖动、搜索、全屏、力参数调整和按需读取正文的浮窗。
+- 「黑话词库」从核心移入插件，默认关闭，启用后提供独立提示词节点。候选词显示出处、用法和研究进度，支持批量操作。修复刷新重置分页和弹窗关闭问题。
 
-- **四个钩子 + 事件订阅**：钩子收敛为 `onEvent`、`onInboundFilter`、`onOutboundTransform`、`onShutdown`，清单 `apiVersion: 4`、18 项权限。`events` 声明即订阅（无通配），与 `onEvent` 钩子、`events:observe` 权限互为条件；往提示词里加内容只能注册 `prompt.blocks` 节点。
-- **事件是闭集**：`message.received`、`message.delivery`、`member.joined/left/updated`、`connection.opened/closed` 七类；封套深冻结共享，`eventId` 分 `evt-`（可跨实时/补收/重启对齐）与 `obs-`（本次观测序号），段按白名单投影，平台原始报文、本机路径与凭据不会进来。每个插件一条有界队列，满了丢最旧并记 `observe-dropped`。
-- **出站只有一条链**：三段文本、系统通知、管理通道、插件发送与控制台测试全部走 `sendAction` —— 先跑插件改造，再降级、发送，每次物理尝试产生 `message.delivery` 回执（`accepted`/`failed`/`unknown`）。
-- **唤醒取数改为节点 `prepare`**：一次唤醒并发跑树上所有 `prepare`，总预算 `plugins.limits.prepareBudgetMs`（默认 700 ms）；超时或抛错只让这一轮少一段数据，审计记 `prepare-timeout` / `prepare-error`。
-- **取数阶段拿到触发消息，也能被外部叫停**：`prepare` 的 `trigger` 不再是空值——消息驱动的唤醒给一条与 `message.received` 同源的冻结投影（`kind`、`seq`、`messageId`、`occurredAt`、`author`、`text`、`directed`、`quoteTargetIsSelf`、`media`；合并转发与补收另带 `forwardCount` / `backfill`），时钟类唤醒（`timeout`、`idle`、`followup`）给 `null`，一条入站只消费一次；`signal` 在会话重置或退役时取消，节点不必等满整段预算。
-- **`ctx` 收敛**：`ctx.http.request` 恒返回 `{ ok, status, headers, body, json, error }`（错误码闭集 `blocked_url`/`network`/`timeout`/`aborted`/`redirect`/`too_large`/`invalid_json`）；新增 `ctx.members`、`ctx.wake`、`ctx.platforms`。
-- **配置收敛**：删除 `plugins.filters.inbound` 与 `plugins.limits.maxPromptAppendChars`（控制台「插件注入上限」一并移除，它已不控制任何行为）；插件设置只剩文件监听、钩子超时、安装开关与市场工具开关。
-- **自带插件迁移到 `onEvent`**：人物订阅 `message.received` 与三类成员事件，黑话词库订阅 `message.received`（补收的历史消息不参与学习），记忆保持纯节点注册。
-- **新增《插件开发指南》**：`docs/guides/PLUGIN_AUTHORING.md` 用一个能跑的最小插件串起清单、钩子、事件、提示词节点、命令、出站、状态、页面、调试与发布，并附常见坑与提交前自检；文档索引的「想找什么」也指向它。
+### 提示词、命令与会话
 
-### 人格解析
+- 核心和插件使用同一棵提示词树，控制台支持按来源和回合筛选、预览、批量保存开关、查看近 24 小时投递结果。动态节点 `prepare` 可获取触发消息、并发取数和响应取消，超时或失败跳过相应节点。
+- 内置、管理和插件命令统一按路径注册，最多四段，优先匹配最长路径。`/help` 根据权限生成可见命令。控制台改用树形表格，集中保存多项改动，修复保存时 `audit is not defined` 的报错。
+- 会话映射、请求与审批、工作区分别显示说明。会话详情整合唤醒、准入、在场状态与定时任务，插件使用的 Agent 会话也能在管理界面识别。
 
-- **引用合法性与可用性分开**：`role.default` 与按会话人格里的 `provider:id` 只校验引用格式，不再随 provider 在不在册漂移；插件没装、被停用或加载失败时，配置值仍是它本身，不会静默回退到 `state/current-role.json` 里的另一张卡。
-- **缓存是兜底而不是附赠**：`provider:id` 的正文直接读 `state/persona-cache/<provider>/<id>.json`，不再以 provider 已注册为前提——外部服务没接上时仍注入上次的卡，标 `stale`，控制台「人格来源」可见。
-- **告警按状态转变**：解析在读路径上（每条唤醒、控制台每 3 秒的会话清单都会调），同一张卡、同一个原因只在首次或 10 分钟冷却到期时记一行，并带「过去 X 分钟内另有 N 次」；原因变化立即再记一行。日志不再随轮询次数增长，也没有被整体关掉。
-- **注册表失败计数补齐**：provider 抛错但没有旧卡时也记失败次数，「人格卡刷新失败」每个会话只出现一次，成功即重置；失败条目不落盘、不计入缓存条目数。
-- **人格页目录不再被注册表挡住**：目录 = 已注册 provider ∪ `state/persona-cache/` 下有缓存的 provider；插件停用或加载失败时，用过的外部卡仍会列出（标「缓存」「插件未加载」），可以看正文、设为默认、另存为内部人格，只是不能编辑与改名。
-- **卡名可以改，id 才是身份**：新增 `GET /api/personas/card`（按 uid 读单张正文，离线回缓存副本）与 `POST /api/personas/rename`。内部卡改名会同时重命名 `roles/` 文件、`config.json` 的 `role.default` 与会话档案里的 `persona.name`；外部卡走 provider 的 `rename(id, nextName)`，uid 不变。内置卡与只有缓存副本的外部卡不给改名入口（前者「重置」按名字定位原版，后者没有可写回的地方）。
-- **删除与改名同步默认人格**：`/api/roles/rename|delete` 与 `/api/personas/*` 共用同一条路径；删掉默认人格会清空 `config.json` 的 `role.default`，不再留下指向已删文件的引用，单独指定过它的会话也会改成「不挂卡」。
+### 群聊调度与投递
 
-### 控制台访问
+- 引入 `presence.request` 和 `presence.cancel`。短时在场、静默合批和观察窗口接替回合内等待，保留唤醒后连续对话的机会。忙碌期间记录最强待办，取消一轮后仍可重试未处理的来信，并记录排队原因与时长。
+- 区分刚参与后的冷场试探和独立的随机开话题。可调整间隔、静默条件、概率、冷却和无人回应后的等待。夜间、最近开口及频繁发言会降低主动概率。排队、生成和发送阶段复核准入，撤销许可后旧任务不能继续主动发送。
+- 发言按账号每分钟实际发送的消息数减速，可限制等待时长。唤醒预算独立计算，取消按小时硬截断的发送配额。补齐最近消息和时间信息，保留模型自行决定分段的空间。QQ 回复避免对同一对象重复引用和 @。详见[调度规范](docs/spec/SCHEDULING_SPEC.md)。
 
-- **地址按入口解析**：新增 `addressFor(hostHeader, { boundPort, access })`，「打开控制台」不再读全局公网地址，而是看当前请求从哪进来——本机进就给本机地址，经公网域名进才给公网地址。删除 `access.publicUrl` 与 `access.public`：它们是「本地打开被自动送进已失效隧道」的根因。
-- **回环不看端口**：`127.0.0.1` / `localhost` / `[::1]` 带任何端口都算本机（本地反代、端口转发、`localhost:3111` 都是正常用法）；写请求的 Origin 仍卡死绑定端口——cookie 不按端口隔离。
-- **令牌只有两个来源**：页面用 `?token=` 换 HttpOnly cookie，脚本 / MCP 用 `x-console-token` 头。删除浏览器端的 localStorage 令牌、`?reauth=1` 与强制门页分支，401 统一回门页；插件页由此不再需要自己带令牌。
-- **启动日志给地址**：启动时打一整块——`WebUI 地址：` 标题一行，下面每个入口一行、缩进一个制表符（`内网：http://…`，登记了公网入口才有 `公网：https://…`，几个入口列几行）；整块是一次输出，`log()` 因此改为保留换行（只归一 CRLF），不再把多行压成一行。地址里不带令牌；令牌另起一行——首次给完整值并说明存放位置（`控制台令牌：<token>（保存在 state/console-token）`），之后只说存放位置（`控制台令牌：保存在 state/console-token`）。换令牌会当成首次再给一次。控制中心日志页显示前会抹掉凭据，那里看不到令牌原文。
-- **控制中心启动同一形状**：它自己的启动输出也只打地址块（`内网：` / `公网：`），令牌同样另起一行（`state/control-center-token`，首次给完整值），删掉原来那行「访问边界：仅本机回环（…）+ 公网登记 …（未登记的 Host 一律拒绝）」的说明。
+### 控制台与运维
 
-### 发言限额（破坏性变更）
-
-- **批是唯一计数单位**：一次发送调用算一批——拆成几条气泡、带不带媒体与动作，都只占一格；窗口按平台账号算，多个会话共享同一份计数。
-- **被动回复不设小时上限**：被 @ / 引用 / 私聊叫到时只受每分钟突发上限（`budget.sendPerMinute`，默认 8 批）约束；只有自己开口（ambient / 冷场 / 主动开话题）才走每小时上限（`budget.proactivePerHour`，v2 12 次、v1 0）。
-- **自适应减速取代硬拒**：最近一分钟已发 3 批，本批多等 1 秒；已发 6 批，多等 2 秒。急停交给每分钟上限——连续自言自语不会把被动回复一起扣住。
-- **账号级统计**：被拦次数落到 `state/send-limit-hits.json`（24 小时滚动），重启后仍可查看；控制台「平台详情 → 调度机制 → 额度」显示「最近 24 小时被拦 N 次（M 个会话；最近一次 …）」。
-- **配置键**：`budget.wakesPerHour` 由三档对象改为单值（v2 12、v1 0 = 不限），删除 `budget.sendPerHour`，新增 `budget.proactivePerHour`。旧档案写 `budget.sendPerHour` 或 `wakesPerHour.idle/warm/hot` 会被校验拒绝。
-- **控制台**：全局配置页删掉「发言上限」卡；拦截统计移到平台调度页的「额度」卡。
-### 在场窗口（破坏性变更）
-
-- **删掉回合内等待**：`inbox_snapshot` 的 `wait` 动作、`/api/inbox/snapshot` 的 `op=wait` 与 `waited` 字段、`inboxWaiters` / `waitForInboxEventsV2` 全部删除。模型不能再把回合挂住等消息。
-- **改为「请求 + 判定」**：新增核心动作组 `presence`（`request` / `cancel`）。模型申请一个窗口就返回；核心按窗口判断何时把它叫回来，`turn_finish` 在 `silent` 时若观察窗还没满足，返回一次 `presence_observe_pending`（带剩余静默毫秒与提示），第二次放行。
-- **能力位 `inboxSnapshot` → `inbox`**：平台档案要声明 `inbox`；启动自检对「会收消息却没声明 `inbox`」与「仍写旧名 `inboxSnapshot`」各报一条 error，旧名不再生效。
-- **预设字段**：新增 `presence.quietMs`（回复前短静默）与 `presence.requestMs`（窗口上限）；删除 `presence.waitMs`、`presence.checkMs`、`presence.maxExchanges`（段内回看固定 30 秒）。
-- **控制台**：会话页删「模式」列（类型已由会话列的私聊/群聊标签承载），会话行加在场 badge（在场 / 观察 + 剩余时间）。
-- **冷场拆成两段**：`spin.idle`（刚聊完的试探，没被接住时按 `retryAfterMs` 再探 `maxProbes` 次）与 `spin.proactive`（长时间没人时主动开话题），各有自己的概率与冷却。v1 补齐了参考实现里的「失败后 2 分钟再探」和主动开话题；v2 不再让一个 `spin` 兼两职，`spin.idle` 关闭、只保留 `spin.proactive`。
-- **校准（v2）**：每分钟突发 8 批、主动开口 12 次/小时；`wakesPerHour` 12；冷场主动开口 15 分钟、概率 0.3。
-- 删除两个从未有消费点的调度键（触发模式、打断模式）。
-- **`trigger.events.idle` 折叠进 `spin.idle.afterMs`**：行为页不再有「冷场」开关，冷场由 `spin.idle` 自己的 `afterMs` 决定。v1 的冷场试探此前被这个开关挡着，现在才真正生效。旧档案若还写 `trigger.events.idle` 会被校验拒绝。
-- **`turn.deferred` 只留 `enabled`**：延后回话的时长上下界不再单独配置，改用 `wake.sleepMs` 那一对；旧档案写了 `minQuietMs` / `maxQuietMs` 会被校验拒绝。
-
-### 会话调度
-
-- **「忙」的定义收敛到一处**：调度器 `alive` 回调改用 `isConversationBusyV2`（覆盖待投递、prompt 队列、回合契约与 90 秒幽灵租约）。此前只看回合契约，「已记账、还没建回合」的窗口被判空闲，20 秒后触发一次 `stale_busy` 重开，同一会话出现两个在途回合。
-- **直接消息不再被稀释**：`pending` 计数改为记住最强的那条待办（`carryTier` / `carryReason`）。回合结束续段、预算拒绝、abort 重试都会把 direct 的 @ / 引用 / 私聊原样带到下一枪，不再一律退化成 ambient。
-- **abort 不再连坐**：进入 idle 前若仍有待办，按最强的那条安排重试。
-- **归因字段接通**：`queuedBecause` / `queueMs` 从此有真实写入点（合批窗口、busy 挂起、retry），此前结构性恒为 `null`。
-- 删除 `steer.mjs` 里 `STEER_REASONS.includes(reason) ? 'direct' : 'direct'` 的同值三目与未使用的导出。
-
-### 日志
-
-- **一行只有一个时间**：控制中心收子进程输出时，时间优先取日志自带的（NDJSON 的 `time` > 行首 `HH:MM:SS`），都没有才用采集时刻；命中行首时钟的行把那段从正文剥掉，不再出现「前缀一个时间、正文又一个时间」。
-- 落盘统一为 `[ISO时间] 正文`，stderr 加 ` [ERR]`、控制中心自身事件加 ` [控制中心]`；「日志」页的时间列用记录的 `time`（事件时间），不再另算。
-- 删除没人读的 `QQ_BRIDGE_SUPERVISED` 环境变量（托管启动时注入，桥接从不读取）。
-- 桥接的「AI 内部输出」不再截到 80 字（原来正好断在半句话上，且没有省略号）；活动流摘要仍保留 80 字预览。
-- **制表符按真实终端渲染**：日志行的正文独立成块，制表位从正文开头算起、每 8 列一个（`tab-size: 8`）。此前正文与时间挤在同一行盒里，`\t` 只能蹭到时间之后几像素的制表位，看起来像一个空格。
-
-### 插件页
-
-- **已安装列表也提示更新**：金色版本标签（`↑ v<新版本>`）不再要求插件带市场来源——只要市场索引里有同名条目就会显示。标签只作提示、不可点击，悬停文案与市场卡片一致（`有新版本：vA → vB`），升级在详情页。此前按 `origin` 判断，手工放进 `plugins/` 的插件永远看不到更新。
-- **详情页可更新**：页头在版本不是最新时多一个「更新」按钮（主色，不带版本号——版本在金色标签上），更新完就地重拉详情；接口与市场列表用的是同一个 `POST /api/plugins/<id>/update`。
-- **没有来源的手工插件按 id 认领**：`resolveUpdate` 在插件没有 `origin` 时，会在已配置的索引里按插件 id 找同名条目，找到即视为可更新并把来源补成市场来源；从 zip 安装（有 `origin` 但不是市场）的仍不参与更新。
-- **状态按钮分色**：启用为绿色、停用为黄色，列表卡片与详情页同一套；只改颜色，尺寸与形态沿用 `.btn.small`。
-- **清单可按状态筛选**：工具栏多一个下拉（全部 / 启用 / 停用 / 有更新），本地筛选、不额外请求，和搜索词是「与」的关系。
-- **重载只留在详情页**：卡片上的「重载」删掉（整页仍可「全部重载」），详情页页头顺序改为「更新 → 重载 → 启停 → 卸载」。
-- **详情概览按「安装前 / 安装后」重排**：概览只放安装前就存在的信息——「市场信息」四张卡（版本 / 作者 / 下载量 / 星标，位置固定、缺数据写 `—`）+ 一张基本信息表（版本、作者、发布时间、仓库、分类、标签、平台、桥接版本、API 版本、传输与 Agent、注入块，**每条都显示、没有值写 `—`**）；装上之后才有的事实全部进「审计」页：来源（`市场 · <索引名>` / `内置` / `未知`，原来的「手工放入」措辞删掉——没有来源证据就是未知）、加载于、文件修改于、入口、权限、钩子、命令、动作、钩子调用/调用失败/热重载/本轮注入四张计数卡、最近错误（没有也写「没有记录」）与最近 12 条审计记录。
-- **主页与仓库合并成「仓库」**：不再新增清单字段；详情页的「仓库」行取市场条目的 `repository.url`，为空则回落作者填的 `homepage`（索引里这一项的定义改为「作者主页或仓库地址，二选一」），显示 `owner/repo`、点击在新窗口打开。没有值的属性一律显示 `—`，不再整行隐藏。
+- 顶栏集中搜索与连接状态，侧栏支持折叠和版本提示。改进窄屏表格、弹窗、Markdown 编辑、标签切换和折叠动效。修复冷启动路由误报和平台配置切换时的重复加载。
+- 运行总览改进平台用量与费用展示，支持清除执行记录。MCP 清单先展示已有数据，再刷新服务和工具信息，减少首次等待。
+- 按访问入口生成控制台地址。浏览器用 HttpOnly Cookie 维持登录，脚本可用 `x-console-token`。控制中心日志去重时间戳，统一换行和制表符展示，完整保留 AI 内部输出。
+- 源码安装按远端提交检查更新。本地有已跟踪改动或无法安全快进时拒绝更新。更新后支持托管和独立运行两种方式重启桥接，不自动安装依赖。
 
 ## 0.4.3 —— 2026-12-01
 

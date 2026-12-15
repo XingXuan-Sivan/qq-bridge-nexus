@@ -52,9 +52,10 @@ export function killTree(pid) {
  * @param {(line:string)=>string} [o.redact]
  * @param {(exit:{code:number|null,signal:string|null})=>boolean} [o.shouldRestart]  返回 true 才自动重启
  * @param {() => Promise<boolean>} [o.gracefulStop]  优雅停止（返回 true 表示已请求退出）
+ * @param {number} [o.requestedRestartCode] 显式重启的退出码，不计入异常重试
  * @param {() => number} [o.now]
  */
-export function createManagedProcess({ name, resolveLaunch, maxLines = 3000, logDir = null, redact = (s) => s, shouldRestart = () => false, gracefulStop = null, now = Date.now }) {
+export function createManagedProcess({ name, resolveLaunch, maxLines = 3000, logDir = null, redact = (s) => s, shouldRestart = () => false, requestedRestartCode, gracefulStop = null, now = Date.now }) {
   let child = null;
   let seq = 0;
   const lines = []; // { seq, time, receivedAt, clock, stream, text }
@@ -145,7 +146,10 @@ export function createManagedProcess({ name, resolveLaunch, maxLines = 3000, log
       child = null;
       lastExit = { code, signal, at: now() };
       note(`已退出（退出码 ${code ?? '无'}${signal ? `，信号 ${signal}` : ''}）`);
-      if (!stopping && autoRestart && shouldRestart({ code, signal })) {
+      if (!stopping && Number.isInteger(requestedRestartCode) && code === requestedRestartCode) {
+        note('收到重启请求，正在重新启动');
+        start();
+      } else if (!stopping && autoRestart && shouldRestart({ code, signal })) {
         restarts += 1;
         const delay = Math.min(60_000, 5_000 * Math.min(6, restarts));
         note(`${Math.round(delay / 1000)} 秒后自动重启（第 ${restarts} 次）`);

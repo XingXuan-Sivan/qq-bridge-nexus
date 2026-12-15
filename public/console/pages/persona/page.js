@@ -1,5 +1,4 @@
-// 人格与角色页：内部卡（roles/*.md）与外部 provider 卡合成一面卡片墙；
-// 编辑走弹窗（人格名 + 提示词编辑器），注入上限与生效方式在「全局配置 › 人格与行为」。
+// 手动和插件管理的人格卡共用同一套编辑器。
 import { tableToolbarHtml } from '../../components/table/table.js';
 import { modalHtml, openModal, closeModal, wireModal } from '../../components/modal/modal.js';
 import { renderFields } from '../../components/form/form.js';
@@ -9,11 +8,13 @@ import { api } from '../../js/api.js';
 import { esc, showConsoleToast } from '../../js/ui.js';
 import { onPageRefresh } from '../../js/router.js';
 import { cardHtml } from '../../components/card/card.js';
+import { tag } from '../../components/tag/tag.js';
 import { tileHtml } from '../../components/tile/tile.js';
 
-const model = { items: [], providers: [], providerErrors: {}, default: null, limits: null };
-let roleFilter = 'all';
+const model = { items: [], default: null };
 let roleQuery = '';
+let roleSource = '';
+const baseSources = [{ value: '', label: '全部来源' }, { value: 'local', label: '本地' }];
 let editing = null; // { mode:'create'|'edit', item }
 let editor = null; // { overlay, title, name, note, text, msg, deleteBtn, saveAsBtn, saveBtn }
 let codeHandle = null;
@@ -21,81 +22,56 @@ let busy = false;
 
 const listEl = () => document.getElementById('roleList');
 
-function applyValue() {
-  const picked = document.querySelector('input[name="roleSaveApply"]:checked');
-  return picked?.value === 'immediate' ? 'immediate' : 'nextWake';
+function refreshSources() {
+  const select = document.getElementById('roleSourceFilter');
+  if (!select) return;
+  const plugins = new Map();
+  for (const item of model.items) {
+    for (const link of item.sources) plugins.set(link.plugin, link.label || link.plugin);
+  }
+  const options = [...baseSources];
+  for (const [id, label] of [...plugins].sort((a, b) => a[1].localeCompare(b[1], 'zh-Hans-CN'))) {
+    const duplicate = options.some(option => option.label === label)
+      || [...plugins].some(([other, name]) => id !== other && name === label);
+    options.push({ value: 'plugin:' + id, label: duplicate ? label + '（' + id + '）' : label });
+  }
+  if (!options.some(option => option.value === roleSource)) roleSource = '';
+  select.replaceChildren(...options.map(({ label, value }) => new Option(label, value)));
+  select.value = roleSource;
 }
 
 function visibleItems() {
   const q = roleQuery.trim().toLowerCase();
-  const items = model.items.filter((item) => {
-    if (roleFilter === 'local' && item.source !== 'local') return false;
-    if (roleFilter === 'provider' && item.source !== 'provider') return false;
-    if (roleFilter === 'cached' && !item.stale) return false;
-    if (!q) return true;
-    return `${item.name} ${item.description ?? ''} ${item.provider ?? ''}`.toLowerCase().includes(q);
-  });
-  // 排序：默认卡置顶，其次内部卡，再外部在线卡，最后离线的缓存卡；同组按名字排。
-  const rank = (item) => (item.default ? 0 : item.stale ? 3 : item.source === 'local' ? 1 : 2);
-  return items.sort((a, b) => rank(a) - rank(b)
-    || String(a.name).localeCompare(String(b.name), 'zh-Hans-CN'));
-}
-
-function badgesHtml(item) {
-  // 与插件卡保持同一套标签：.pill / .tag tag--success / .tag tag--primary / .tag tag--danger
-  const badges = [];
-  if (item.default) badges.push('<span class="tag tag--success">默认</span>');
-  badges.push(item.source === 'local'
-    ? '<span class="tag">内部</span>'
-    : `<span class="tag tag--primary">外部 · ${esc(item.provider)}</span>`);
-  if (item.stale) badges.push('<span class="tag tag--danger">缓存</span>');
-  if (item.unavailable) badges.push('<span class="tag">插件未加载</span>');
-  return badges.join('');
+  return model.items.filter((item) => {
+    if (roleSource === 'local' && item.sources.length) return false;
+    if (roleSource.startsWith('plugin:') && !item.sources.some(link => 'plugin:' + link.plugin === roleSource)) return false;
+    return !q || [item.name, item.excerpt, ...item.sources.map(link => link.label)]
+      .some((value) => value?.toLowerCase().includes(q));
+  })
+    .sort((a, b) => Number(b.name === model.default) - Number(a.name === model.default)
+      || a.name.localeCompare(b.name, 'zh-Hans-CN'));
 }
 
 function actionsHtml(item) {
-  const caps = item.capabilities ?? {};
-  const canDelete = item.source === 'local' ? Boolean(item.deletable) : Boolean(caps.remove);
-  const deleteTitle = canDelete ? '删除这张人格卡'
-    : (item.source === 'local' ? '内置人格不能删除，可点「重置」恢复出厂'
-      : (item.unavailable ? `外部服务 ${item.provider ?? ''} 未加载，只有缓存副本，不能删除`
-        : `${item.provider ?? '外部服务'} 还没有实现删除`));
-  return `
-      <button class="btn small" type="button" data-act="edit" data-uid="${esc(item.uid)}">编辑</button>
-      <button class="btn small" type="button" data-act="default" data-uid="${esc(item.uid)}"${item.default ? ' disabled title="当前就是默认人格"' : ''}>设为默认</button>
-      ${item.source === 'provider' ? `<button class="btn small" type="button" data-act="save-as" data-uid="${esc(item.uid)}">另存为内部</button>` : ''}
-      ${item.resettable ? `<button class="btn small" type="button" data-act="restore" data-uid="${esc(item.uid)}">重置</button>` : ''}
-      <button class="btn small danger" type="button" data-act="delete" data-uid="${esc(item.uid)}"${canDelete ? '' : ' disabled'} title="${esc(deleteTitle)}">删除</button>`;
-}
-
-function canRenameItem(item) {
-  if (!item) return true;
-  // 卡名只是显示名，身份靠 uid：内部卡改文件名、外部卡交给 provider。
-  // 内置卡的名字用于「重置」定位发布包里的原版内容；只有缓存副本的外部卡没有可写回的地方。
-  if (item.source === 'local') return !item.builtin;
-  return Boolean(item.capabilities?.rename) && !item.unavailable;
-}
-
-function renameHint(item) {
-  if (!item) return '内部人格名：中文 / 字母 / 数字 / 横线，保存后写入 roles/。';
-  if (canRenameItem(item)) return '改的是卡名，不是身份：保存后默认人格与单独指定这张卡的会话会一起跟过来。';
-  if (item.source === 'local') return '内置人格的名字用来「重置」定位原版内容，不能改名；需要新名字可另存为一张新卡。';
-  if (item.unavailable) return `外部服务 ${item.provider ?? ''} 未加载，这张只有缓存副本，不能改名；可「另存为内部人格」再改。`;
-  return `${item.provider ?? '外部服务'} 还没有实现改名；可「另存为内部人格」再改。`;
+  const button = (act, text) => `<button class="btn small${act === 'delete' ? ' danger' : ''}" type="button" data-act="${act}" data-uid="${esc(item.uid)}">${text}</button>`;
+  return button('edit', '编辑') + (item.name === model.default ? '' : button('default', '设为默认'))
+    + (item.syncSource ? button('sync', '同步') : '')
+    + button('delete', '删除');
 }
 
 function roleCardHtml(item) {
-  const chars = item.chars ?? '—';
-  const excerpt = item.excerpt || '正文暂不可用。';
   return tileHtml({
     id: item.uid,
-    className: 'tile--persona',
-    body: `
-      <button class="tile-body" type="button" data-uid="${esc(item.uid)}">
-        <div class="tile-head"><strong>${esc(item.name)}</strong>${badgesHtml(item)}</div>
-      </button>
-      <div class="meta tile-desc" data-tile-desc>${esc(`${chars} 字符 · ${excerpt}`)}</div>`,
+    title: item.name,
+    icon: false,
+    badges: [
+      item.name === model.default && tag('默认', { type: 'success' }),
+      ...item.sources.map(link => tag(link.label || link.plugin, { type: 'primary', title: '来源 · ' + (link.label || link.plugin) })),
+    ],
+    description: `${item.chars ?? '—'} 字符 · ${item.excerpt || '正文暂不可用。'}`,
     actions: actionsHtml(item),
+    interactive: true,
+    className: 'tile--persona',
   });
 }
 
@@ -104,28 +80,38 @@ function renderRoleList() {
   if (!host) return;
   const items = visibleItems();
   const hint = document.getElementById('roleListHint');
-  // 未加载的 provider 只报 id（卡片上已有「插件未加载」标签）；完整原因放悬停，不撑爆工具条。
-  const down = Object.entries(model.providerErrors ?? {});
-  if (hint) {
-    const active = model.items.find((item) => item.default || item.uid === model.default);
-    hint.textContent = `共 ${model.items.length} 张 · 当前默认：${active?.name ?? '未设置'}`
-      + (down.length ? ` · 外部服务异常：${down.map(([id]) => id).join('、')}` : '');
-    hint.title = down.map(([id, error]) => `${id}：${error}`).join('；');
-  }
+  const count = roleSource || roleQuery.trim() ? '匹配 ' + items.length + ' / ' + model.items.length : '共 ' + model.items.length;
+  if (hint) hint.textContent = count + ' 张 · 当前默认 ' + (model.default || '未设置');
   if (!items.length) {
-    host.innerHTML = '<div class="empty-state">没有符合条件的人格卡。外部服务离线时，只有「用过的缓存卡」会显示出来。</div>';
+    host.innerHTML = '<div class="empty-state">没有符合条件的人格卡。</div>';
     return;
   }
   host.innerHTML = items.map(roleCardHtml).join('');
 }
 
+async function roleApi(path, method, body) {
+  const result = await api(path, method, body);
+  if (result.error || result.ok === false) throw new Error(result.error || '人格操作失败');
+  return result;
+}
+
 async function refresh() {
   try {
-    const data = await api('/api/personas');
-    model.items = data.items ?? [];
-    model.providers = data.providers ?? [];
-    model.providerErrors = data.providerErrors ?? {};
-    model.default = data.default ?? null;
+    const data = await api('/api/roles?links=1');
+    const cards = new Map(data.cards.map((c) => [c.name, c]));
+    model.items = data.summaries.map((item) => {
+      const card = cards.get(item.name);
+      const links = card?.ref ? (data.links ?? []).filter((link) => link.ref === card.ref) : [];
+      const sources = [...new Map(links.map(link => [link.plugin, link])).values()];
+      return {
+        ...item, uid: item.name, ref: card?.ref, revision: card?.revision,
+        sources,
+        // 多个来源都能筛到此卡，只有来源唯一时才提供同步操作。
+        syncSource: links.length === 1 && links[0].sync ? links[0] : null,
+      };
+    });
+    model.default = data.current;
+    refreshSources();
     renderRoleList();
   } catch (error) {
     const host = listEl();
@@ -146,7 +132,6 @@ function ensureEditor() {
       <span class="status-badge" id="personaEditMsg"></span>
       <span class="grow"></span>
       <button class="btn danger" id="personaDelete" type="button" hidden>删除</button>
-      <button class="btn" id="personaSaveAs" type="button" hidden>另存为内部</button>
       <button class="btn" id="personaCancel" type="button">取消</button>
       <button class="btn primary" id="personaSave" type="button">保存</button>`,
   });
@@ -167,22 +152,17 @@ function ensureEditor() {
       label: '人格提示词',
       className: 'field-block--stacked',
       html: '<textarea class="code-editor-field" id="personaText" rows="16"></textarea>',
-      hint: '这一段会拼在仿真提示词之后，决定「AI 是谁、怎么说话」。保存即生效。',
-    },
-    {
-      type: 'text',
-      name: 'personaSaveAsName',
-      label: '另存为内部人格',
-      maxlength: 40,
-      hint: '点下面「另存为内部」时写入 roles/<名字>.md；同名文件会先备份。',
+      hint: '定义人格的身份与说话方式，保存后生效。',
     },
   ], { columns: 1 });
   // 兼容既有测试与外部脚本：保留原来的块级 id（组件用 data-field-wrap 标记外层）。
-  overlay.querySelector('[data-field-wrap="personaName"]')?.setAttribute('id', 'personaNameBlock');
-  overlay.querySelector('[data-field-wrap="personaSaveAsName"]')?.setAttribute('id', 'personaSaveAsBlock');
+  const nameBlock = overlay.querySelector('[data-field-wrap="personaName"]');
+  nameBlock.id = 'personaNameBlock';
+  nameBlock.classList.add('field-block--stacked');
+  nameBlock.querySelector('.field-req')?.remove();
   wireModal(overlay, { onClose: () => { editing = null; } });
   const textarea = overlay.querySelector('#personaText');
-  codeHandle = attachTextareaEditor(textarea, { language: 'text', height: '380px' });
+  codeHandle = attachTextareaEditor(textarea, { language: 'text', height: 'min(46vh, 460px)' });
   editor = {
     overlay,
     title: overlay.querySelector('.modal-head h3'),
@@ -191,16 +171,12 @@ function ensureEditor() {
     nameNote: overlay.querySelector('#personaName-hint'),
     text: textarea,
     msg: overlay.querySelector('#personaEditMsg'),
-    saveAsBlock: overlay.querySelector('#personaSaveAsBlock'),
-    saveAsName: overlay.querySelector('#personaSaveAsName'),
     deleteBtn: overlay.querySelector('#personaDelete'),
-    saveAsBtn: overlay.querySelector('#personaSaveAs'),
     saveBtn: overlay.querySelector('#personaSave'),
   };
   overlay.querySelector('#personaCancel').addEventListener('click', () => closeModal(overlay));
   overlay.querySelector('#personaSave').addEventListener('click', () => { void saveEditor(); });
   overlay.querySelector('#personaDelete').addEventListener('click', () => { void deleteCurrent(); });
-  overlay.querySelector('#personaSaveAs').addEventListener('click', () => { void saveAsInternal(); });
   return editor;
 }
 
@@ -213,31 +189,22 @@ function setEditorText(text) {
 async function openEditor(item) {
   ensureEditor();
   editing = { mode: item ? 'edit' : 'create', item: item ?? null };
-  const isProvider = item?.source === 'provider';
-  const canRename = canRenameItem(item);
-  editor.title.textContent = item ? (isProvider ? '编辑外部人格' : '编辑人格') : '新建人格';
+  editor.title.textContent = item ? '编辑人格' : '新建人格';
   editor.msg.textContent = '';
   editor.msg.className = 'status-badge';
   editor.name.value = item ? item.name : '';
-  editor.name.readOnly = !canRename;
+  editor.name.readOnly = false;
   editor.nameBlock.hidden = false;
   editor.deleteBtn.hidden = !item;
-  editor.saveAsBtn.hidden = !isProvider;
-  editor.saveAsBlock.hidden = !isProvider;
-  editor.saveAsName.value = isProvider ? `${item.name}-内部` : '';
+  editor.text.readOnly = false;
+  codeHandle?.setReadOnly?.(false);
   editor.saveBtn.disabled = false;
-  editor.nameNote.textContent = renameHint(item);
+  editor.nameNote.textContent = item ? '改名后已分配的会话会跟随更新。' : '支持中文、字母、数字和横线。';
   setEditorText('');
   if (item) {
     try {
-      const r = await api('/api/personas/card?uid=' + encodeURIComponent(item.uid));
-      setEditorText(r.text ?? '');
-      // 正文能不能改由后端说了算：外部卡取不到服务时只有缓存副本，可读不可写。
-      const editable = Boolean(r.editable);
-      editor.text.readOnly = !editable;
-      codeHandle?.setReadOnly?.(!editable);
-      editor.saveBtn.disabled = !editable;
-      if (r.stale) editor.msg.textContent = `外部服务离线，显示的是缓存副本${r.error ? `（${r.error}）` : ''}`;
+      const r = await roleApi('/api/roles/content?name=' + encodeURIComponent(item.name));
+      setEditorText(r.content ?? '');
     } catch (error) {
       editor.msg.textContent = `读取失败：${error?.message ?? error}`;
       editor.text.readOnly = true;
@@ -258,21 +225,17 @@ async function saveEditor() {
   editor.saveBtn.disabled = true;
   try {
     if (editing.mode === 'create') {
-      await api('/api/roles/create', 'POST', { name, content: text });
+      await roleApi('/api/roles/create', 'POST', { name, content: text });
       showConsoleToast(`已新建人格「${name}」`, 'success');
     } else {
       const item = editing.item;
-      let uid = item.uid;
-      let saved = item.name;
-      // 改名先行：正文接口按 uid 定位，内部卡改名后 uid 也跟着变。
-      if (name !== item.name && !editor.name.readOnly) {
-        const r = await api('/api/personas/rename', 'POST', { uid: item.uid, name });
-        uid = r.uid ?? uid;
-        saved = r.name ?? name;
+      let revision = item.revision;
+      if (name !== item.name) {
+        const result = await roleApi('/api/roles/rename', 'POST', { from: item.name, to: name, revision });
+        revision = result.revision;
+        Object.assign(item, { name, revision });
       }
-      if (item.source === 'local') await api('/api/roles/update', 'POST', { name: saved, content: text });
-      else await api('/api/personas/update', 'POST', { uid, text });
-      if (saved !== item.name) showConsoleToast(`已改名为「${saved}」`, 'success');
+      await roleApi('/api/roles/update', 'POST', { name, content: text, revision });
     }
     closeModal(editor.overlay);
     await refresh();
@@ -284,31 +247,17 @@ async function saveEditor() {
   }
 }
 
-async function saveAsInternal() {
-  if (!editing?.item) return;
-  const as = String(editor.saveAsName.value ?? '').trim();
-  if (!as) { editor.msg.textContent = '请填写内部人格名'; return; }
-  try {
-    const r = await api('/api/persona/external/save-as-role', 'POST', {
-      name: editing.item.id,
-      as,
-      text: String(editor.text.value ?? ''),
-    });
-    showConsoleToast(`已另存为内部人格「${r.name}」`, 'success');
-    closeModal(editor.overlay);
-    await refresh();
-  } catch (error) {
-    editor.msg.textContent = String(error?.message ?? error);
-  }
+function confirmDelete(item) {
+  const note = item.syncSource ? `与 ${item.syncSource.label} 的自动同步仍开启，下一次同步可能重建此卡。` : '此操作不可撤销。';
+  return confirmBox({ message: `确定删除人格「${item.name}」？${note}`, danger: true, confirmText: '删除' });
 }
 
 async function deleteCurrent() {
   if (!editing?.item) return;
   const item = editing.item;
-  if (!(await confirmBox({ message: `确定删除人格「${item.name}」？此操作不可撤销。`, danger: true, confirmText: '删除' }))) return;
+  if (!(await confirmDelete(item))) return;
   try {
-    if (item.source === 'local') await api('/api/roles/delete', 'POST', { name: item.id });
-    else await api('/api/personas/delete', 'POST', { uid: item.uid });
+    await roleApi('/api/roles/delete', 'POST', { name: item.name, revision: item.revision });
     showConsoleToast(`已删除「${item.name}」`, 'success');
     closeModal(editor.overlay);
     await refresh();
@@ -318,35 +267,44 @@ async function deleteCurrent() {
 }
 
 // ── 卡片操作 ────────────────────────────────────────────────────────────────
+async function syncCard(item, button) {
+  if (!item?.syncSource || button.disabled) return;
+  const { plugin, label, changed } = item.syncSource;
+  if (changed && !(await confirmBox({
+    message: `「${item.name}」有本地修改。用 ${label} 的设定覆盖当前内容？`, confirmText: '同步',
+  }))) return;
+  button.disabled = true;
+  button.textContent = '同步中…';
+  try {
+    const result = await api(`/plugin-api/${encodeURIComponent(plugin)}/role-sync`, 'POST',
+      { ref: item.ref, revision: item.revision });
+    if (!result.ok) throw new Error(result.error || '请刷新列表后重试');
+    showConsoleToast(result.status === 'current' ? `「${item.name}」已是最新` : `已同步「${item.name}」`, 'success');
+  } catch (error) {
+    showConsoleToast(`同步失败：${error?.message ?? error}`, 'danger');
+  } finally {
+    button.disabled = false;
+    button.textContent = '同步';
+    await refresh();
+  }
+}
+
 async function setDefault(uid) {
   try {
-    await api('/api/personas/default', 'POST', { uid });
+    const result = await api('/api/config/role-default', 'POST', { value: uid });
+    if (result.error) throw new Error(result.error);
     await refresh();
   } catch (error) {
     showConsoleToast(`设置默认人格失败：${error?.message ?? error}`, 'danger');
   }
 }
 
-async function restoreDefault(uid) {
-  const item = model.items.find((entry) => entry.uid === uid);
-  if (!item) return;
-  if (!(await confirmBox({ message: `把「${item.name}」恢复成出厂内容？当前内容会先备份。`, confirmText: '恢复默认' }))) return;
-  try {
-    const r = await api('/api/roles/restore-default', 'POST', { name: item.id });
-    showConsoleToast(r.unchanged ? `「${item.name}」已是出厂内容` : `已重置「${item.name}」`);
-    await refresh();
-  } catch (error) {
-    showConsoleToast(`重置失败：${error?.message ?? error}`, 'danger');
-  }
-}
-
 async function deleteCard(uid) {
   const item = model.items.find((entry) => entry.uid === uid);
   if (!item) return;
-  if (!(await confirmBox({ message: `确定删除人格「${item.name}」？此操作不可撤销。`, danger: true, confirmText: '删除' }))) return;
+  if (!(await confirmDelete(item))) return;
   try {
-    if (item.source === 'local') await api('/api/roles/delete', 'POST', { name: item.id });
-    else await api('/api/personas/delete', 'POST', { uid });
+    await roleApi('/api/roles/delete', 'POST', { name: item.name, revision: item.revision });
     showConsoleToast(`已删除「${item.name}」`, 'success');
     await refresh();
   } catch (error) {
@@ -360,18 +318,7 @@ function renderToolbar() {
   if (!host) return;
   host.innerHTML = tableToolbarHtml({
     refresh: true,
-    filters: [{
-      id: 'roleFilter',
-      domId: 'roleFilter',
-      label: '按来源筛选',
-      value: roleFilter,
-      options: [
-        { value: 'all', label: '全部人格' },
-        { value: 'local', label: '内部人格' },
-        { value: 'provider', label: '外部人格' },
-        { value: 'cached', label: '仅缓存' },
-      ],
-    }],
+    filters: [{ id: 'source', domId: 'roleSourceFilter', label: '按来源筛选', options: baseSources }],
     search: { id: 'roleSearch', placeholder: '搜索人格名或说明…', value: roleQuery },
     meta: '共 0 张',
     metaId: 'roleListHint',
@@ -381,6 +328,11 @@ function renderToolbar() {
 
 function bind() {
   const root = document.getElementById('roleList');
+  root?.addEventListener('keydown', (e) => {
+    if (!e.target.matches('.tile[data-tile-id]') || !['Enter', ' '].includes(e.key)) return;
+    e.preventDefault();
+    e.target.click();
+  });
   root?.addEventListener('click', (e) => {
     const button = e.target.closest('[data-act]');
     if (button) {
@@ -389,10 +341,7 @@ function bind() {
       switch (button.dataset.act) {
         case 'edit': void openEditor(item); break;
         case 'default': void setDefault(uid); break;
-        case 'restore': void restoreDefault(uid); break;
-        case 'save-as':
-          void openEditor(item).then(() => { if (editor) editor.saveAsBtn.hidden = false; });
-          break;
+        case 'sync': void syncCard(item, button); break;
         case 'delete': void deleteCard(uid); break;
         default: break;
       }
@@ -404,14 +353,14 @@ function bind() {
     void openEditor(item);
   });
   const toolbar = document.getElementById('roleToolbar');
+  toolbar?.addEventListener('change', (e) => {
+    if (!e.target.matches('#roleSourceFilter')) return;
+    roleSource = e.target.value;
+    renderRoleList();
+  });
   toolbar?.addEventListener('input', (e) => {
     if (!e.target.closest('#roleSearch')) return;
     roleQuery = e.target.value;
-    renderRoleList();
-  });
-  toolbar?.addEventListener('change', (e) => {
-    if (!e.target.closest('#roleFilter')) return;
-    roleFilter = e.target.value;
     renderRoleList();
   });
   toolbar?.addEventListener('click', (e) => {

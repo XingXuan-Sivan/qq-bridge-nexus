@@ -10,47 +10,13 @@ import YAML from 'yaml';
 import { createTurns, parseUntil } from '../src/turn/index.mjs';
 import { bridgeHarness } from './audit-bridge-harness.mjs';
 
-function fakeClock(start = 0) {
-  let now = start;
-  let seq = 0;
-  const timers = new Map();
-  return {
-    now: () => now,
-    setTimeout: (fn, ms) => {
-      const id = ++seq;
-      timers.set(id, { at: now + Math.max(0, ms), fn });
-      return id;
-    },
-    clearTimeout: (id) => timers.delete(id),
-    /** 推进时钟，按到期顺序执行（同刻按创建顺序）。 */
-    advance(ms) {
-      const target = now + ms;
-      for (;;) {
-        let next = null;
-        for (const [id, timer] of timers) {
-          if (timer.at > target) continue;
-          if (!next || timer.at < next.timer.at || (timer.at === next.timer.at && id < next.id)) next = { id, timer };
-        }
-        if (!next) break;
-        timers.delete(next.id);
-        now = next.timer.at;
-        next.timer.fn();
-      }
-      now = target;
-    },
-    pending: () => timers.size,
-  };
-}
-
-function harness(opts = {}) {
-  const clock = fakeClock();
+function harness() {
+  let at = 0;
+  const clock = { now: () => at, advance: ms => { at += ms; } };
   const settled = [];
   const turns = createTurns({
     now: clock.now,
-    setTimeout: clock.setTimeout,
-    clearTimeout: clock.clearTimeout,
     onSettle: (turn) => settled.push(turn),
-    ...opts,
   });
   return { turns, clock, settled };
 }
@@ -104,29 +70,18 @@ test('同一会话再开一次：上一个按「去向不明」结账，不并�
   assert.equal(h.turns.activeCount(), 1, '新的那个还在');
 });
 
-test('只有总时长一条线：过程中安静多久都不收尾，touch 也不延长寿命', () => {
+test('长任务在安静、连续调用工具时都保持在途，按实际结束时间收尾', () => {
   const h = harness();
-  h.turns.open('k', {});
-  h.clock.advance(200_000);
-  assert.equal(h.settled.length, 0, '没有静默窗口，安静再久也不收尾');
-  h.turns.touch('k');
-  h.clock.advance(99_000);
+  h.turns.open('k', { sessionId: 's1' });
+  h.clock.advance(7200000);
+  assert.equal(h.turns.touch('k'), true);
+  h.clock.advance(7200000);
   assert.equal(h.settled.length, 0);
-  h.clock.advance(1_500);
-  assert.equal(h.settled.length, 1);
-  assert.equal(h.settled[0].terminal, 'timeout');
-  assert.equal(h.settled[0].via, 'deadline');
-});
-
-test('总上限与活动无关：到点就结账，记成 deadline 超时', () => {
-  const h = harness();  h.turns.open('k', {});
-  for (let i = 0; i < 20; i += 1) {
-    h.clock.advance(20_000);
-    h.turns.touch('k');
-  }
-  const timeout = h.settled.find((turn) => turn.via === 'deadline');
-  assert.ok(timeout, '超过总数上限要有 deadline 收尾');
-  assert.equal(timeout.terminal, 'timeout');
+  assert.equal(h.turns.bind('k', 's1', 12), true);
+  assert.equal(h.turns.bind('k', 's1', 11), false);
+  assert.equal(h.turns.bind('k', 'old', 12), false);
+  h.turns.finish('k', { terminal: 'replied' });
+  assert.equal(h.settled[0].endedAt, 14400000);
 });
 
 test('turn/end 到达即收尾，不等静默计时', () => {
@@ -136,13 +91,6 @@ test('turn/end 到达即收尾，不等静默计时', () => {
   h.turns.settleByEvent('k', { terminal: 'replied', readThroughSeq: 9 });
   assert.equal(h.settled[0].via, 'turn/end');
   assert.equal(h.settled[0].endedAt, 3_000);
-});
-
-test('关掉之后不再有计时器残留', () => {
-  const h = harness();
-  h.turns.open('k', {});
-  h.turns.finish('k', { terminal: 'silent' });
-  assert.equal(h.clock.pending(), 0, '结账要清掉静默与上限两个计时器');
 });
 
 test('parseUntil：只认「等多久」，超上限钳断，写不清楚返回 null', () => {
@@ -301,26 +249,4 @@ test('平台关掉 deferred 后，until 一律降级成 silent', async () => {
     assert.equal(res.terminal, 'silent', '关掉 deferred 就不许再开');
     assert.equal(res.deferred, null);
   });
-});
-
-test('maxMs 给函数时每次开账现取：调度段改了上限，下一回合立刻按新值', () => {
-  // 平台调度段是热改的，回合上限不能只在进程启动时读一次。
-  let cap = 60_000;
-  const h = harness({ maxMs: () => cap });
-
-  h.turns.open('k', { sessionId: 's1', reason: 'direct' });
-  h.clock.advance(59_000);
-  assert.equal(h.settled.length, 0);
-  h.clock.advance(2_000);
-  assert.equal(h.settled.length, 1);
-  assert.equal(h.settled[0].via, 'deadline');
-  assert.equal(h.settled[0].terminal, 'timeout');
-
-  cap = 300_000;
-  h.turns.open('k', { sessionId: 's1', reason: 'direct' });
-  h.clock.advance(120_000);
-  assert.equal(h.settled.length, 1, '新上限是 5 分钟，过 2 分钟不该结账');
-  h.clock.advance(200_000);
-  assert.equal(h.settled.length, 2);
-  assert.equal(h.settled[1].via, 'deadline');
 });

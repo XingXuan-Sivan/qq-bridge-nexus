@@ -125,6 +125,39 @@ try {
       throw new Error(`页面 ${view} 未就绪：${error.message}${detail}`);
     }
   }
+  if (!original) await test('MCP 首屏在扫描完成前可用，补齐工具保留搜索焦点', async () => {
+    let finish;
+    const gate = new Promise(resolve => { finish = resolve; });
+    const reads = [];
+    const match = fixture.url + '/api/extensions*';
+    const intercept = async route => {
+      const url = new URL(route.request().url());
+      if (url.pathname !== '/api/extensions') return route.fallback();
+      reads.push(url.search);
+      if (url.searchParams.has('preview')) {
+        return route.fulfill({ json: { ok: true, pending: true, mcp: [
+          { id: 'bridge', name: 'Bridge', source: 'builtin', status: 'loading' },
+          { id: 'test-ext', name: 'External', source: 'external', status: 'online' },
+        ] } });
+      }
+      await gate;
+      return route.fallback();
+    };
+    await page.route(match, intercept);
+    try {
+      await hydrate('mcp');
+      await page.waitForSelector('#mcpSplit [data-mcp-toggle="test-ext"]');
+      assert.match(await page.locator('#mcpSummary').innerText(), /正在读取工具/);
+      await page.locator('#mcpServerSearch').focus();
+      finish();
+      await page.waitForFunction(() => document.querySelector('#mcpSummary')?.textContent.includes('17 个工具'));
+      assert.equal(await page.evaluate(() => document.activeElement.id), 'mcpServerSearch');
+      assert.deepEqual(reads, ['?preview=1', '']);
+    } finally {
+      finish();
+      await page.unroute(match, intercept);
+    }
+  });
   for (const view of allPages) await hydrate(view);
   await hydrate('overview');
   // 片段化之后，「某个 id 属于哪一页」不能在元素不存在时反查（reveal 的老写法会直接超时）。
@@ -251,7 +284,7 @@ try {
     // 组关闭后，子命令的权限与开关都不可单独改。
     assert.equal(await page.locator('[data-command-tree] tr[data-id="remind.add.daily"] [data-command-permission]').isDisabled(), true, '组关闭时子命令权限不可改');
     assert.equal(await page.locator('[data-command-tree] tr[data-id="remind.add.daily"] [data-command-enabled]').isDisabled(), true, '组关闭时子命令开关不可点');
-    assert.match(await page.locator('[data-command-tree] .table-toolbar').innerText(), /命令 6 条 · 命令组 4 个 · 已关闭 3 条/);
+    assert.match(await page.locator('[data-command-tree] .table-toolbar').innerText(), /命令 6 条 · 命令组 4 个 · 已关闭 2 条/);
     // 首列默认宽度取页面声明（260px）；展开更深的路径后自动加宽，收起回到默认值。
     const treeWidth = () => page.locator('[data-command-tree] thead th').first().evaluate((node) => node.getBoundingClientRect().width);
     const defaultWidth = await treeWidth();
@@ -270,11 +303,18 @@ try {
     assert.equal(visible.includes('person'), false, '未命中的命令被过滤掉');
     await page.fill('[data-command-tree] [data-table-search]', '');
     await page.waitForTimeout(200);
-    // 整组开关照常可点，回写注册表。
-    await page.locator('[data-command-tree] tr[data-id="remind"] [data-command-enabled]').click();
-    await page.waitForTimeout(400);
-    const saved = fixture.requests.filter((r) => r.method === 'POST' && r.path === '/api/commands/remind').at(-1)?.body;
-    assert.equal(saved?.enabled, true, '整组开关回写 enabled');
+    const writes = () => fixture.requests.filter(r => r.method === 'POST' && r.path.startsWith('/api/commands'));
+    const save = page.locator('#commandsSave');
+    assert.ok(await save.isDisabled());
+    await page.click('[data-command-enabled="remind"]');
+    assert.ok(await page.isEnabled('[data-command-permission="remind.add.daily"]'));
+    await page.selectOption('[data-command-permission="note.add"]', 'admin');
+    assert.equal(writes().length, 0);
+    await save.click();
+    await page.waitForSelector('#commandsSave:disabled');
+    assert.equal(writes().length, 1);
+    assert.deepEqual(writes()[0].body.changes, [{ id: 'remind', enabled: true }, { id: 'note.add', permission: 'admin' }]);
+    assert.equal(await page.inputValue('[data-command-permission="note.add"]'), 'admin');
   });
 
   await test('MCP page merges the tool reference and shows the real tool inventory', async () => {
@@ -440,6 +480,9 @@ try {
   await test('Plugin detail renders its configSchema form and posts a draft test', async () => {
     await navigate('plugins');
     await page.waitForSelector('#pluginsList [data-tile-id="demo-plugin"]');
+    const tileIcon = page.locator('#pluginsList [data-tile-id="demo-plugin"] .tile-head > .icon');
+    assert.equal(await tileIcon.textContent(), '演', '未提供图标时只显示插件名首字');
+    const iconMarkup = await tileIcon.evaluate(el => el.outerHTML);
     // 插件详情是二级页：整卡可点，地址栏落到 #plugins/<id>。
     await page.click('#pluginsList [data-tile-id="demo-plugin"]');
     await page.waitForFunction(() => location.hash === '#plugins/demo-plugin');
@@ -449,6 +492,8 @@ try {
     assert.equal(await page.locator('[data-plugin-tab="overview"].is-active').count(), 1, '默认落在概览');
     assert.equal(await page.locator('[data-plugins-view="detail"] .detail-panel').count(), 1, '插件详情整页是一张大卡');
     assert.equal(await page.locator('[data-plugins-view="detail"] .detail-panel > .detail-head').count(), 1, '页头也在这张卡里');
+    const detailIcon = page.locator('[data-plugins-view="detail"] .detail-head-title > .icon');
+    assert.equal(await detailIcon.evaluate(el => el.outerHTML), iconMarkup, '插件详情和清单共用图标尺寸、结构及首字回退');
     // 概览固定四张市场卡（版本 / 作者 / 下载量 / 星标）：缺数据也占位，不消失。
     assert.equal(await page.locator('[data-plugin-panel-body] .detail-panel-card--metric').count(), 4, '概览固定四张小卡');
     const overviewText = await page.locator('[data-plugin-panel-body]').innerText();
@@ -474,6 +519,26 @@ try {
     assert.equal(await page.locator('#cfg__timeoutMs').inputValue(), '1200');
     assert.equal(await page.locator('#pluginConfigTest').count(), 1, '配置区应有测试按钮');
     assert.equal(await page.locator('#pluginPersistMount').count(), 0, '配置页不再有单独「启用状态」区块');
+    const head = await page.locator('[data-plugin-detail] .detail-head').elementHandle();
+    const draft = await page.locator('#cfg__baseUrl').elementHandle();
+    const loads = [];
+    const record = request => {
+      if (/\/api\/plugins\/demo-plugin(\/update)?$/.test(request.url())) loads.push(request.url());
+    };
+    page.on('request', record);
+    try {
+      await draft.fill('http://localhost:9876');
+      await page.press('[data-plugin-tab="config"]', 'ArrowRight');
+      await page.waitForSelector('[data-plugin-tab="audit"].is-active');
+      await page.click('[data-plugin-tab="config"]');
+      await page.waitForSelector('#cfg__baseUrl');
+      assert.ok(await head.evaluate(node => node.isConnected), '切标签保留页头');
+      assert.equal(await draft.inputValue(), 'http://localhost:9876');
+      assert.deepEqual(loads, [], '同一个插件的标签切换不重读详情或更新接口');
+      await draft.fill('http://127.0.0.1:3110');
+    } finally {
+      page.off('request', record);
+    }
     await page.click('#pluginConfigTest');
     await page.waitForTimeout(250);
     const recorded = await (await fetch(`${fixture.url}/__fixture/requests`)).json();
@@ -588,7 +653,9 @@ try {
     assert.equal(await page.locator('#runtimeDefaultSelect').count(), 0, '全局配置不再有默认行为下拉');
 
     await openPlatform('user:qq');
+    const tabBar = await page.locator('[data-platform-tab="config"]').first().elementHandle();
     await page.click('[data-platform-tab="config"]');
+    assert.ok(await tabBar.evaluate(el => el.isConnected), '平台详情切换保留标签栏');
     await page.waitForSelector('#platformConfigSave', { timeout: 5000 });
     assert.equal(await page.locator('#platformDefaultBehavior').count(), 0, '条目上不再有默认行为下拉');
 
@@ -635,6 +702,13 @@ try {
 
   await test('Platform detail opens the scheduling page with a preset select and per-field diffs', async () => {
     await openPlatform('user:qq');
+    const reads = [];
+    const count = request => {
+      const path = new URL(request.url()).pathname;
+      if (request.method() === 'GET' && ['/api/platforms/registry', '/api/platforms/qq/scheduling',
+        '/api/platforms/qq/behavior', '/api/platform/prompts/qq'].includes(path)) reads.push(path);
+    };
+    page.on('request', count);
     await page.click('[data-platform-tab="scheduling"]');
     await page.waitForSelector('#platformSchedulingHost #schedForm', { timeout: 5000 });
     // 面板先读接口再建表单：等预设下拉真的画出来，避免抓到「读取平台调度…」占位。
@@ -645,14 +719,31 @@ try {
     assert.deepEqual(options, ['social-v2', 'social-v1'], '下拉只列可选档位；自定义由后端按当前值算出，不进选项');
     assert.match((await page.textContent('#schedEffective')).trim(), /当前生效：/, '生效档位来自后端');
     // 字段集来自后端 spec：预算组就在里面（发言上限只有这一处能改）。
-    assert.equal(await page.locator('#schedForm [data-field="budget.sendPerMinute"]').count(), 1, '预算组渲染出发言上限');
+    assert.equal(await page.locator('#schedForm [data-field="budget.sendPerMinute"]').count(), 1, '预算组渲染出发送减速阈值');
+    const spinSections = page.locator('#schedForm details.settings-group').filter({ has: page.locator('[data-field^="spin."]') });
+    assert.equal(await spinSections.count(), 3);
+    await spinSections.nth(1).locator('summary').click();
+    const interval = page.locator('#schedForm [data-field="spin.proactive.intervalMs.min"]');
+    assert.equal(await interval.inputValue(), '30');
+    await interval.fill('35');
     // 改一个字段 → 页面标未保存，保存时整表扁平值 + 当前档位一起提交。
     await page.locator('#schedForm [data-field="batch.quietMs"]').fill('2500');
-    await page.waitForTimeout(200);
+    await page.click('[data-platform-tab="behavior"]');
+    await page.waitForSelector('#behaviorForm');
+    await page.locator('#behaviorForm [data-field="nudgeChance"]').fill('0.27');
+    await page.click('[data-platform-tab="scheduling"]');
+    await page.click('[data-platform-tab="behavior"]');
+    assert.equal(await page.inputValue('#behaviorForm [data-field="nudgeChance"]'), '0.27');
+    await page.click('[data-platform-tab="scheduling"]');
+    assert.equal(await page.inputValue('#schedForm [data-field="batch.quietMs"]'), '2500');
+    page.off('request', count);
+    assert.deepEqual(reads.sort(), ['/api/platform/prompts/qq', '/api/platforms/qq/behavior', '/api/platforms/qq/scheduling']);
     assert.match((await page.textContent('#schedEffective')).trim(), /未保存|自定义/, '改了值就标未保存');
     await page.locator('#schedForm [data-action="submit"]').click({ force: true });
     await page.waitForTimeout(500);
     const saved = fixture.requests.filter((r) => r.method === 'PUT' && r.path === '/api/platforms/qq/scheduling').at(-1)?.body;
+    assert.deepEqual(saved?.values?.['spin.proactive.intervalMs'], { min: 2100000, max: 5400000 });
+    assert.equal(saved?.values?.['spin.idle.maxProbes'], 0);
     assert.equal(saved?.values?.['batch.quietMs'], 2500, '保存提交扁平值（键是 dotted 路径）');
     assert.equal(saved?.preset, 'social-v2', '保存带上当前预设');
   });
@@ -856,20 +947,21 @@ try {
     await page.locator('#sessionDetailOverlay [data-modal-close]').first().click();
   });
 
-  await test('Session detail is three cards with a run conclusion and folded danger', async () => {
+  await test('Session detail is four cards with a run conclusion and folded danger', async () => {
     await navigate('sessions');
     await page.waitForSelector('#sessionList [data-manage-key="qq:group:123456789"]');
     await page.click('#sessionList [data-manage-key="qq:group:123456789"]');
     await page.waitForSelector('#detailAgentPreset');
     // 常驻卡是卡片组件的 surface 变体，标题在 .card-head 里（h4，弹窗标题已占 h3）。
     assert.deepEqual(await page.$$eval('#sessionDetailBody .session-detail-grid > .card--surface > .card-head > h4', (nodes) => nodes.map((node) => node.textContent.trim())),
-      ['运行', '人格与提示', '唤醒与准入'], '详情只剩三张常驻卡 + 两张折叠卡');
+      ['运行', '人格与提示', '唤醒与准入', '定时任务'], '定时任务与其他常驻卡共用组件');
     assert.equal(await page.locator('#detailDisplayName').count(), 0, '显示名不再有表单字段');
-    const links = page.locator('#sessionDetailBody details[data-collapse-id="session-links"]');
+    await page.waitForSelector('#detailTasks .table-wrap');
+    assert.ok(await page.locator('#detailTasks .table-wrap').evaluate(el => el.scrollWidth <= el.clientWidth));
+    assert.equal(await page.locator('#sessionDetailBody .card--surface:has(#detailTasks) [data-detail-nav="scheduler"]').count(), 1);
+    assert.equal(await page.locator('[data-sessions-panel] p.meta:visible').count(), 1);
     const danger = page.locator('#sessionDetailBody details[data-collapse-id="session-danger"]');
-    assert.equal(await links.count(), 1, '关联是一张折叠卡');
     assert.equal(await danger.count(), 1, '危险操作是一张折叠卡');
-    assert.equal(await links.getAttribute('open'), null, '关联默认收起');
     assert.equal(await danger.getAttribute('open'), null, '危险操作默认收起');
     // 执行体与工具面的正文不在会话里复述：正文只在「平台 › 该 Agent 平台 › 能力」。
     assert.equal(await page.locator('#sessionDetailBody [data-detail-form="agent"]').count(), 0, '详情不再挂执行体只读卡');
@@ -940,7 +1032,7 @@ try {
 
   await test('Role creation, selection, clearing and silent-mode contracts', async () => {
     await navigate('persona');
-    const sampleCard = page.locator('#roleList .tile').filter({ hasText: '星苒' }).first();
+    const sampleCard = page.locator('#roleList .tile').filter({ hasText: '小鲸鱼' }).first();
     await sampleCard.waitFor({ timeout: 5000 });
     const sampleDesc = await sampleCard.locator('.tile-desc').innerText();
     assert.match(sampleDesc, /^\d+ 字符 · /, '人格卡介绍应以「字符数 · 提示词摘要」开头');
@@ -950,15 +1042,35 @@ try {
     const descBox = await sampleCard.locator('.tile-desc').evaluate((node) => ({ height: node.clientHeight, line: Number.parseFloat(getComputedStyle(node).lineHeight) || 0 }));
     assert.ok(descBox.line > 0 && descBox.height <= descBox.line * 2 + 2, '人格卡介绍最多两行');
     const gaps = await sampleCard.evaluate((card) => {
-      const head = card.querySelector('.tile-body').getBoundingClientRect();
+      const head = card.querySelector('.tile-head').getBoundingClientRect();
       const desc = card.querySelector('.tile-desc').getBoundingClientRect();
       const actions = card.querySelector('.tile-actions .btn').getBoundingClientRect();
       return { top: desc.top - head.bottom, bottom: actions.top - desc.bottom };
     });
     assert.ok(Math.abs(gaps.top - gaps.bottom) <= 1.5, `介绍上下间距应一致：${gaps.top}/${gaps.bottom}`);
+    assert.match(sampleDesc, /性格.*说话风格/, '摘要应继续展示下一段，换行合并为空格');
+    const linked = page.locator('#roleList [data-tile-id="温柔助手"]');
+    assert.equal(await linked.locator('.tile-title-row .tag').innerText(), '读书会');
+    assert.equal(await sampleCard.locator('[data-act="sync"]').count(), 0);
+    assert.equal(await sampleCard.locator('.btn.small.danger[data-act="delete"]').count(), 1);
+    assert.equal(await page.locator('#roleList [data-act="delete"]:not(.danger)').count(), 0);
+    assert.equal(await page.locator('#roleList [data-act="restore"]').count(), 0);
+    const [syncRequest] = await Promise.all([
+      page.waitForRequest(r => new URL(r.url()).pathname === '/plugin-api/book/role-sync'),
+      linked.locator('[data-act="sync"]').click(),
+    ]);
+    assert.deepEqual(syncRequest.postDataJSON(), { ref: 'ref-温柔助手', revision: 'r1' });
+    const bottoms = await page.locator('#roleList .tile').evaluateAll(cards => cards.map(card => {
+      const actions = card.querySelector('.tile-actions');
+      return card.getBoundingClientRect().bottom - actions.getBoundingClientRect().bottom;
+    }));
+    assert.ok(Math.max(...bottoms) - Math.min(...bottoms) < 1, '各卡按钮行都应贴底');
     const localCard = page.locator('#roleList .tile').filter({ hasText: '小鲸鱼' }).first();
     await localCard.locator('.tile-desc').click();
     await page.waitForSelector('#personaEditor.open', { timeout: 5000 });
+    assert.equal(await page.locator('#personaNameBlock .field-req').count(), 0);
+    assert.ok(await page.$eval('#personaName', input => input.required &&
+      input.getBoundingClientRect().top >= input.labels[0].getBoundingClientRect().bottom));
     assert.equal(await page.locator('#personaName').inputValue(), '小鲸鱼', '点卡片介绍也应打开对应人格');
     await page.locator('#personaCancel').click();
     await page.waitForSelector('#personaEditor.open', { state: 'detached', timeout: 5000 });
@@ -976,16 +1088,16 @@ try {
     assert.equal(createResponse.status(), 200);
     // 生效方式已搬到「全局配置 › 人格提示词」：保存人格卡不再自带 apply，由后端取全局默认。
     assert.deepEqual(JSON.parse(createRequest.postData() || '{}'), { name: '契约测试角色', content: '温柔、有耐心，回答简洁。' });
-    // 设为默认：卡片墙的「设为默认」写统一目录的 /api/personas/default（本地卡 = local:<名字>）。
     const [defaultRequest] = await Promise.all([
-      page.waitForRequest(r => new URL(r.url()).pathname === '/api/personas/default' && r.method() === 'POST'),
+      page.waitForRequest(r => new URL(r.url()).pathname === '/api/config/role-default' && r.method() === 'POST'),
       page.locator('#roleList .tile').filter({ hasText: '契约测试角色' }).locator('[data-act="default"]').click(),
     ]);
-    assert.deepEqual(JSON.parse(defaultRequest.postData() || '{}'), { uid: 'local:契约测试角色' });
+    assert.deepEqual(JSON.parse(defaultRequest.postData() || '{}'), { value: '契约测试角色' });
+    await page.waitForFunction(() => document.querySelector('#roleList .tile strong')?.textContent === '契约测试角色');
     // 清除默认人格走全局配置页的下拉（空选项 = 不挂人格卡）。
     await navigate('config');
     const roleOptions = await page.$$eval('#roleDefaultSelect option', (els) => els.map((el) => el.textContent));
-    assert.ok(roleOptions.some((text) => text.includes('（外部')), '默认人格下拉应列出外部人格');
+    assert.ok(roleOptions.includes('契约测试角色'), '默认人格下拉应列出普通人格');
     await page.selectOption('#roleDefaultSelect', '');
     assert.deepEqual(await saveBarWrite('/api/config/role-default'), { value: '' });
     // 手动静默按钮在总览页；这里只校验表单契约与按钮可用，实际写请求由后端测试覆盖。
@@ -1128,6 +1240,107 @@ try {
   } else await test('All submitted payloads exactly match the pre-redesign console baseline', async () => {
     const expected = JSON.parse(await readFile(baselinePath, 'utf8'));
     assert.deepEqual(fixture.requests, expected);
+  });
+
+  await test('Market shows stale entries immediately, follows refresh once and preserves results on failure', async () => {
+    const probe = await context.newPage();
+    probe.setDefaultTimeout(5000);
+    const modes = [];
+    let release;
+    const gate = new Promise(resolve => { release = resolve; });
+    try {
+      await probe.route('**/api/plugins/market?*', async route => {
+        const params = new URL(route.request().url()).searchParams;
+        const mode = params.has('wait') ? 'wait' : params.has('refresh') ? 'refresh' : 'read';
+        modes.push(mode);
+        if (mode === 'wait') await gate;
+        if (mode === 'refresh') return route.fulfill({ json: { ok: false, error: 'offline' } });
+        const stale = mode === 'read';
+        const source = params.get('source');
+        const entry = { name: 'shared-test', title: stale ? '上次索引' : '新版索引', version: '1.0.0' };
+        await route.fulfill({ json: { ok: true, source, stale, refreshing: stale, entries: [entry] } });
+      });
+      await probe.goto(fixture.url + '/#plugins');
+      await probe.click('[data-plugins-tab="market"]');
+      const tile = probe.locator('[data-plugins-panel="market"] [data-tile-id="shared-test"]');
+      await tile.waitFor();
+      assert.match(await tile.innerText(), /上次索引/);
+      assert.equal(await probe.locator('#pluginMarketStale').count(), 0);
+      await probe.fill('#marketSearch', 'shared');
+      release();
+      await probe.waitForSelector('[data-plugins-panel="market"] .tile:has-text("新版索引")');
+      const refresh = probe.locator('[data-plugins-panel="market"] [data-table-refresh]');
+      await refresh.click();
+      await probe.waitForSelector('[data-plugins-panel="market"] [data-table-refresh]:enabled');
+      assert.match(await tile.innerText(), /新版索引/);
+      assert.equal(await probe.inputValue('#marketSearch'), 'shared');
+      assert.deepEqual(modes, ['read', 'wait', 'refresh']);
+    } finally {
+      release();
+      await probe.close();
+    }
+  });
+
+  await test('Late responses from a previous market cannot replace the selected source', async () => {
+    const probe = await context.newPage();
+    probe.setDefaultTimeout(5000);
+    let release;
+    const gate = new Promise(resolve => { release = resolve; });
+    try {
+      await probe.route('**/api/plugins/market?*', async route => {
+        const source = new URL(route.request().url()).searchParams.get('source');
+        const slow = source.includes('/third/');
+        if (slow) await gate;
+        const name = slow ? 'late-plugin' : 'first-plugin';
+        await route.fulfill({ json: { ok: true, source, entries: [{ name, version: '1.0.0' }] } });
+      });
+      await probe.goto(fixture.url + '/#plugins');
+      await probe.click('[data-plugins-tab="market"]');
+      await probe.waitForSelector('[data-market-install="first-plugin"]');
+      const source = probe.locator('#marketSourceFilter');
+      const first = await source.inputValue();
+      const pending = probe.waitForRequest(r => new URL(r.url()).searchParams.get('source')?.includes('/third/'));
+      await source.selectOption({ label: '第三方索引' });
+      await pending;
+      assert.equal(await probe.locator('[data-market-install="first-plugin"]').count(), 0);
+      await source.selectOption(first);
+      await probe.waitForSelector('[data-market-install="first-plugin"]');
+      const done = probe.waitForResponse(r => new URL(r.url()).searchParams.get('source')?.includes('/third/'));
+      release();
+      await (await done).finished();
+      await probe.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+      assert.equal(await source.inputValue(), first);
+      assert.ok(await probe.locator('[data-market-install="first-plugin"]').isVisible());
+      assert.equal(await probe.locator('[data-market-install="late-plugin"]').count(), 0);
+    } finally {
+      release();
+      await probe.close();
+    }
+  });
+
+  await test('Persona source filter combines with search and survives refresh', async () => {
+    await navigate('persona');
+    const filter = page.locator('#roleSourceFilter');
+    const names = () => page.locator('#roleList .tile strong').allTextContents();
+    await page.waitForSelector('#roleSourceFilter option[value="plugin:book"]', { state: 'attached' });
+    assert.deepEqual(await filter.locator('option').allTextContents(), ['全部来源', '本地', '读书会']);
+    const all = await names();
+    await filter.selectOption({ label: '读书会' });
+    assert.deepEqual(await names(), ['温柔助手']);
+    await page.fill('#roleSearch', '小鲸鱼');
+    assert.deepEqual(await names(), []);
+    assert.match(await page.innerText('#roleListHint'), /匹配 0 \/ /);
+    await filter.selectOption('local');
+    assert.deepEqual(await names(), ['小鲸鱼']);
+    await page.fill('#roleSearch', '');
+    await Promise.all([
+      page.waitForResponse(r => new URL(r.url()).pathname === '/api/roles'),
+      page.click('#roleToolbar [data-table-refresh]'),
+    ]);
+    assert.equal(await filter.inputValue(), 'local');
+    assert.deepEqual(await names(), all.filter(name => name !== '温柔助手'));
+    await filter.selectOption('');
+    assert.deepEqual(await names(), all);
   });
 
   // 插件详情是子路由：深链直接落到 #plugins/<id>，前进/后退跟得上。
@@ -1351,12 +1564,12 @@ try {
     assert.equal(await page.locator(`${card} [data-pricing-scope]`).count(), 0, '不再有平台 / 模型的手动切换');
 
     // 默认模型命中申报价：结论行、来源与峰谷口径都只读展示。
-    assert.match(await page.textContent(`${card} [data-pricing-status]`), /已匹配「DeepSeek-V4\.1-Flash」的价目/);
+    assert.match(await page.textContent(`${card} [data-pricing-status]`), /当前为|已匹配价目/);
     assert.match(await page.textContent(`${card} [data-pricing-source]`), /平台申报/);
     const flashRow = `${card} [data-price-row="deepseek-flash"]`;
     assert.equal(await page.inputValue(`${flashRow} [data-price-key="output"]`), '4', '输入框回填申报的输出价');
     assert.match(await page.textContent(flashRow), /工作日 09:00–12:00、14:00–18:00 ×2/, '峰谷列只展示口径');
-    assert.match(await page.textContent(`${card} [data-pricing-policy]`), /平台申报的高峰口径.*「操作」里单独改/, '口径提示写明可以按模型覆盖');
+    assert.match(await page.textContent(`${card} [data-pricing-policy]`), /非高峰单价.*按模型编辑高峰/, '口径提示写明可以按模型覆盖');
 
     // 账本里出现过、表里没有的模型：单独一行，并说清楚已经记了多少 token。
     const gapRow = `${card} [data-price-row="deepseek-chat-0715"]`;
@@ -1687,74 +1900,7 @@ try {
     await calm.close();
   });
 
-  if (!original) await test('外部人格：读取提示词 → 编辑保存 → 另存为内部人格', async () => {
-    await navigate('persona');
-    await page.waitForFunction(
-      () => [...document.querySelectorAll('#roleList .tile')].some((el) => el.textContent.includes('星苒')),
-      null,
-      { timeout: 8000 },
-    );
-    // 按 uid 定位：卡名（星苒 / 星苒内部）会重叠，uid 不会。
-    const card = page.locator('#roleList .tile[data-tile-id="soulkit:星苒"]');
-    assert.match(await card.textContent(), /外部 · soulkit/);
-    await card.locator('[data-act="edit"]').click();
-    await page.waitForSelector('#personaEditor.open', { timeout: 5000 });
-    await page.waitForFunction(() => (document.getElementById('personaText')?.value || '').length > 0);
-    // 外部服务声明了 rename：卡名可改，但身份（uid）不变。
-    assert.equal(await page.locator('#personaName').evaluate((el) => el.readOnly), false);
-    await page.locator('#personaSaveAsBlock').waitFor({ state: 'visible' });
-    await page.locator('#personaEditor .cm-content').first().click();
-    await page.keyboard.press('Control+A');
-    await page.keyboard.type('雨停了，天台上风很大。');
-    const [updateRequest, updateResponse] = await Promise.all([
-      page.waitForRequest(r => new URL(r.url()).pathname === '/api/personas/update' && r.method() === 'POST'),
-      page.waitForResponse(r => new URL(r.url()).pathname === '/api/personas/update' && r.request().method() === 'POST'),
-      page.locator('#personaSave').click(),
-    ]);
-    assert.equal(updateResponse.status(), 200);
-    const updateBody = JSON.parse(updateRequest.postData() || '{}');
-    assert.equal(updateBody.uid, 'soulkit:星苒');
-    assert.match(updateBody.text, /雨停了/);
-    // 另存为内部：名字来自弹窗字段（默认「星苒-内部」）。
-    await page.waitForFunction(
-      () => [...document.querySelectorAll('#roleList .tile')].some((el) => el.textContent.includes('星苒')),
-      null,
-      { timeout: 8000 },
-    );
-    await page.locator('#roleList .tile[data-tile-id="soulkit:星苒"]').locator('[data-act="edit"]').click();
-    await page.waitForSelector('#personaEditor.open', { timeout: 5000 });
-    await page.locator('#personaSaveAsName').fill('星苒内部');
-    const [saveAsRequest, saveAsResponse] = await Promise.all([
-      page.waitForRequest(r => new URL(r.url()).pathname === '/api/persona/external/save-as-role'),
-      page.waitForResponse(r => new URL(r.url()).pathname === '/api/persona/external/save-as-role'),
-      page.locator('#personaSaveAs').click(),
-    ]);
-    assert.equal(saveAsResponse.status(), 200);
-    assert.equal(JSON.parse(saveAsRequest.postData() || '{}').as, '星苒内部');
-    await page.waitForFunction(
-      () => [...document.querySelectorAll('#roleList .tile strong')].some((el) => el.textContent === '星苒内部'),
-      null,
-      { timeout: 8000 },
-    );
-    // 改名：先调 /api/personas/rename（卡名），再写正文；uid 还是 provider 侧那张卡。
-    await page.locator('#roleList .tile[data-tile-id="soulkit:星苒"]').locator('[data-act="edit"]').click();
-    await page.waitForSelector('#personaEditor.open', { timeout: 5000 });
-    await page.locator('#personaName').fill('星苒二号');
-    const [renameRequest, renameResponse] = await Promise.all([
-      page.waitForRequest(r => new URL(r.url()).pathname === '/api/personas/rename' && r.method() === 'POST'),
-      page.waitForResponse(r => new URL(r.url()).pathname === '/api/personas/rename' && r.request().method() === 'POST'),
-      page.locator('#personaSave').click(),
-    ]);
-    assert.equal(renameResponse.status(), 200);
-    const renameBody = JSON.parse(renameRequest.postData() || '{}');
-    assert.equal(renameBody.uid, 'soulkit:星苒', '改名不改身份');
-    assert.equal(renameBody.name, '星苒二号');
-    await page.waitForFunction(
-      () => [...document.querySelectorAll('#roleList .tile strong')].some((el) => el.textContent === '星苒二号'),
-      null,
-      { timeout: 8000 },
-    );
-  });
+
 
   if (!original) await test('人格管理：新建 → 载入编辑 → 保存修改 → 删除', async () => {
     await navigate('persona');
@@ -1798,12 +1944,392 @@ try {
   });
 
 
+  if (!original) await test('任务配置统一保存，执行记录独立刷新、取消和清除', async () => {
+    const tab = await context.newPage();
+    tab.setDefaultTimeout(5000);
+    try {
+      await tab.goto(fixture.url + '/#scheduler');
+      await tab.waitForSelector('#schedConfigure');
+      assert.ok(await tab.isHidden('#schedEnabled'));
+      assert.equal(await tab.locator('#schedList .table-toolbar #schedNew.btn.primary:not(.small)').count(), 1);
+      await tab.click('#schedConfigure');
+      assert.equal(await tab.locator('#schedSettings .time-field [data-time-native]').count(), 2);
+      await tab.fill('#schedLim_maxTasks', '32');
+      await tab.keyboard.press('Escape');
+      await tab.click('#schedConfigure');
+      assert.equal(await tab.inputValue('#schedLim_maxTasks'), '20');
+      await tab.fill('#schedLim_maxTasks', '31');
+      await tab.click('#schedAllowAiGroup');
+      const [save] = await Promise.all([
+        tab.waitForRequest(r => r.url().endsWith('/api/scheduler/settings')),
+        tab.click('#schedSettingsSave'),
+      ]);
+      assert.equal(save.postDataJSON().limits.maxTasks, 31);
+      assert.equal(save.postDataJSON().allowAiGroup, true);
+      await tab.waitForSelector('#schedSettings', { state: 'hidden' });
+      await tab.click('#schedConfigure');
+      assert.equal(await tab.inputValue('#schedLim_maxTasks'), '31');
+      await tab.click('#schedSettings [data-settings-reset]');
+      assert.equal(await tab.inputValue('#schedLim_maxTasks'), '20');
+      await tab.click('#schedAllowAiGroup');
+      await tab.click('#schedSettingsSave');
+      await tab.waitForSelector('#schedSettings', { state: 'hidden' });
+      const run = await fetch(fixture.url + '/api/scheduler/tasks/1/run', { method: 'POST', body: '{}' });
+      assert.equal((await run.json()).ok, true);
+      await tab.fill('#schedList [data-table-search]', '早安');
+      await tab.click('#schedHistory [data-table-refresh]');
+      await tab.waitForSelector('#schedClearHistory:enabled');
+      await tab.click('#schedClearHistory');
+      await tab.click('[data-box-cancel]');
+      await tab.click('#schedClearHistory');
+      await tab.click('[data-box-confirm]');
+      await tab.waitForSelector('#schedClearHistory:disabled');
+      assert.equal(await tab.inputValue('#schedList [data-table-search]'), '早安');
+      assert.ok(await tab.isVisible('#schedHistory [data-table-refresh]'));
+      const snapshot = await (await fetch(fixture.url + '/api/scheduler')).json();
+      assert.equal(snapshot.historyTotal, 0);
+      assert.equal(snapshot.tasks.length, 3);
+    } finally { await tab.close(); }
+  });
+
+  if (!original) await test('黑话工具栏配置可取消、重开和保存', async () => {
+    const tab = await context.newPage();
+    tab.setDefaultTimeout(5000);
+    try {
+      for (const file of ['index.html','page.js','page.css','fields.js']) {
+        await tab.route('**/slang/' + file, route => route.fulfill({path:join(here,'../builtin-plugins/slang/console',file)}));
+      }
+      await tab.route('**/plugin-api/slang/state*', route => route.fulfill({json:{
+        total:0, entries:[], config:{enabled:true,extractMinMessages:10,maxEntries:1200},
+      }}));
+      let saved;
+      await tab.route('**/api/plugins/slang/config', route => {
+        saved = route.request().postDataJSON().config;
+        return route.fulfill({json:{ok:true}});
+      });
+      await tab.goto(fixture.url + '/slang/index.html');
+      const config = tab.locator('.table-toolbar [data-slang-config]:visible').first();
+      await config.click();
+      await tab.fill('#slangExtractMin','20');
+      await tab.click('#slangConfigPanel button:has-text("取消")');
+      assert.equal(saved, undefined);
+      await config.click();
+      assert.equal(await tab.inputValue('#slangExtractMin'), '10');
+      await tab.fill('#slangExtractMin','15');
+      await tab.click('#slangConfigSave');
+      await tab.waitForSelector('#slangConfigPanel',{state:'hidden'});
+      assert.equal(saved.extractMinMessages,15);
+      assert.equal(saved.maxEntries,1200);
+    } finally { await tab.close(); }
+  });
+
+  if (!original) await test('Soulkit 密集图谱缩放时标题渐显，四边留白', async () => {
+    const tab = await context.newPage();
+    try {
+      tab.setDefaultTimeout(5000);
+      // 先静态排布，再恢复动画。直接记录 Canvas 绘制，避免依赖字体截图或固定帧率。
+      await tab.emulateMedia({ reducedMotion: 'reduce' });
+      for (const file of ['roles.html', 'graph.js']) {
+        await tab.route('**/' + file, route => route.fulfill({path: join(here, '../builtin-plugins/soulkit-memory', file)}));
+      }
+      const role = 'role01';
+      await tab.route('**/plugin-api/soulkit-memory/roles', route => route.fulfill({ json: {
+        mappings:[{role, name:'角色', status:'current'}],
+      } }));
+      const nodes = Array.from({length:218}, (_,i) => ({
+        type:'memory', title:i + ' 这是一条比较长的记忆标题', ref:i.toString(16).padStart(64,'0'),
+      }));
+      const edges = nodes.slice(1).map((_,i) => ({source:i+1, target:Math.floor(i/7)}));
+      await tab.route('**/plugin-api/soulkit-memory/graph', route => route.fulfill({json:{role,nodes,edges,folder:'vault/role01',counts:{memory:nodes.length}}}));
+      await tab.goto(fixture.url + '/roles.html');
+      await tab.click('[data-tab=graph]');
+      await tab.waitForSelector('#scene canvas');
+      await tab.evaluate(async () => {
+        for (let i=0; i<3; i++) await new Promise(requestAnimationFrame);
+      });
+      await tab.emulateMedia({ reducedMotion: 'no-preference' });
+      const result = await tab.locator('#scene canvas').evaluate(async canvas => {
+        const ctx = canvas.getContext('2d');
+        const { clearRect, fillText } = ctx;
+        let previous = new Map(), current = new Map(), inset = Infinity, jump = 0, drawn = 0;
+        ctx.clearRect = function (...args) {
+          previous = current; current = new Map();
+          clearRect.apply(this,args);
+        };
+        ctx.fillText = function (title,x,y,...rest) {
+          const half = this.measureText(title).width/2;
+          const gap = Math.min(x-half,canvas.clientWidth-x-half,y,canvas.clientHeight-y-parseFloat(this.font));
+          inset = Math.min(inset,gap);
+          if (gap > 50) jump = Math.max(jump, this.globalAlpha - (previous.get(title) || 0));
+          current.set(title,this.globalAlpha);
+          drawn++;
+          fillText.call(this,title,x,y,...rest);
+        };
+        for (const action of ['in','out']) {
+          for (let i=0; i<6; i++) document.querySelector('[data-'+action+']').click();
+          for (let i=0; i<35; i++) await new Promise(requestAnimationFrame);
+        }
+        return { drawn, inset, jump };
+      });
+      assert.ok(result.drawn > 10, '放大后实际绘制标题');
+      assert.ok(result.inset >= 10, '标题四边最小间距 ' + result.inset);
+      assert.ok(result.jump < .4, '标题不应在一帧内突然亮起 ' + result.jump);
+    } finally { await tab.close(); }
+  });
+
+  if (!original) await test('Soulkit 记忆库、角色管理及图谱共用 Markdown，删改前确认范围', async () => {
+    const tab = await context.newPage();
+    tab.setDefaultTimeout(5000);
+    let syncs = 0;
+    try {
+      const { consoleCsp, PLUGIN_PAGE_CSP } = await import('../src/http/security.mjs');
+      const body = await readFile(join(here, '../builtin-plugins/soulkit-memory/roles.html'), 'utf8');
+      await tab.route('**/roles.html', route => route.fulfill({ body, contentType: 'text/html; charset=utf-8', headers:{'content-security-policy':PLUGIN_PAGE_CSP} }));
+      await tab.route('**/plugin-api/soulkit-memory/roles', route => route.fulfill({ json: {
+        canCreate:true, cards: [{ name: '<本地>', ref: 'test-ref' }],
+        mappings: [{ name: '角色', role: 'role01', sync: true, status: syncs ? 'current' : 'changed' }],
+      } }));
+      const graph = await readFile(join(here, '../builtin-plugins/soulkit-memory/graph.js'), 'utf8');
+      await tab.route('**/graph.js', route => route.fulfill({ body: graph, contentType: 'text/javascript' }));
+      let reads = 0, content = '原话 **周四**';
+      const ops = [];
+      await tab.route('**/plugin-api/soulkit-memory/library', route => {
+        const body = route.request().postDataJSON();
+        ops.push(body);
+        if (body.action === 'edit') content = body.content;
+        return route.fulfill({json:{role:body.role, editable:true, persona_revision:'r1', content:'## 测试人设',
+          display_name:'角色', confirmation:'check', cards:2, sources:3, removed:1, affected:2}});
+      });
+      await tab.route('**/plugin-api/soulkit-memory/graph', route => {
+        const { role, node } = route.request().postDataJSON();
+        if (node) {
+          reads++;
+          return route.fulfill({ json: { role, ref:node, card:{ body:node === 'a'.repeat(64) ? content : '## 小舟的画像' } } });
+        }
+        return route.fulfill({ json: { role, folder: 'data/vault/' + role,
+          nodes: [{ type: 'event', title: '周四一起读书', ref:'a'.repeat(64) },
+            { type: 'person', title: '<小舟>', ref:'b'.repeat(64) }],
+          edges: [{ source: 0, target: 1, rel: 'about' }], counts: { event: 1, person: 1 } } });
+      });
+      await tab.route('**/plugin-api/soulkit-memory/sync', route => {
+        syncs++;
+        return route.fulfill({ json: { results: [] } });
+      });
+      await tab.goto(fixture.url + '/roles.html');
+      await tab.waitForSelector('#folder:has-text("role01")');
+      assert.equal(reads, 0);
+      assert.equal(await tab.locator('[data-tab=connection]').count(), 0);
+      await tab.selectOption('#overview select[data-filter=kind]', 'event');
+      assert.equal(await tab.locator('#overview [data-card]:visible').count(), 1);
+      await tab.click('#overview [data-card="0"]');
+      await tab.waitForSelector('#memoryDialog .markdown-body strong:has-text("周四")');
+      assert.equal(await tab.locator('#overview .table-toolbar-main #owner').count(), 1);
+      assert.equal(await tab.locator('#overview #folder').count(), 0);
+      await tab.click('#memoryDialog [data-card="1"]');
+      await tab.waitForSelector('#memoryDialog .markdown-body h2:has-text("小舟的画像")');
+      await tab.click('#locate');
+      await tab.waitForSelector('#scene #reader .markdown-body h2:has-text("小舟的画像")');
+      assert.equal(reads, 3);
+      await tab.click('#reader [data-close]');
+      await tab.click('[data-tab=roles]');
+      await tab.waitForSelector('.card .data-table .tag:has-text("本地已编辑")');
+      let created;
+      await tab.route('**/plugin-api/soulkit-memory/create', route => {
+        created = route.request().postDataJSON();
+        return route.fulfill({json:{role:'role01',syncStatus:'created'}});
+      });
+      await tab.click('#newRole');
+      await tab.fill('#memoryDialog [data-title]', '新角色');
+      await tab.click('#memoryDialog .cm-content');
+      await tab.keyboard.insertText('一起读书');
+      await tab.click('#memoryDialog [data-save]');
+      await tab.waitForSelector('#memoryDialog',{state:'hidden'});
+      assert.deepEqual(created,{name:'新角色',content:'一起读书'});
+      await tab.click('[data-tab=graph]');
+      await tab.waitForSelector('#graph canvas');
+      await tab.click('[data-options]');
+      await tab.waitForSelector('#appearance');
+      await tab.click('#appearance summary:has-text("力度")');
+      await tab.fill('#appearance [data-repulsion]', '15');
+      await tab.click('#appearance [data-defaults]');
+      assert.equal(await tab.inputValue('#appearance [data-repulsion]'), '10');
+      await tab.click('[data-options]');
+      assert.ok(await tab.locator('#graph canvas').evaluate(el => el.clientHeight === el.closest('#scene').clientHeight));
+      await tab.waitForSelector('[data-count]:has-text("2 个节点 · 1 条连线")');
+      await tab.fill('#graph input[type=search]', '小舟');
+      await tab.press('#graph input[type=search]', 'Enter');
+      await tab.waitForSelector('[data-detail]:has-text("<小舟>")');
+      await tab.waitForSelector('#scene #reader .body:has-text("小舟的画像")');
+      await tab.click('[data-fit]');
+
+      assert.equal(await tab.locator('#graph button:has-text("删除")').count(), 0);
+      await tab.click('#refresh');
+      await tab.click('[data-tab=roles]');
+      await tab.waitForSelector('#sync:enabled');
+      assert.equal(syncs, 0);
+      await tab.click('#sync');
+      await tab.waitForSelector('.card .tag:has-text("与上次同步一致")');
+      assert.equal(syncs, 1);
+      assert.equal(await tab.locator('#refs').count(), 0);
+      assert.deepEqual(await tab.locator('#library [data-tab]').allTextContents(), ['记忆库','角色管理','记忆图谱']);
+      await tab.click('[data-persona="0"]');
+      await tab.click('#memoryDialog [data-toggle]');
+      await tab.waitForSelector('#memoryDialog .markdown-body h2:has-text("测试人设")');
+      await tab.fill('#memoryDialog [data-title]', '新的名字');
+      await tab.click('#memoryDialog [data-save]');
+      await tab.waitForSelector('#memoryDialog.open', {state:'hidden'});
+      assert.equal(ops.at(-1).name, '新的名字');
+      await tab.click('[data-drop="0"]');
+      await tab.waitForSelector('.message-box-text:has-text("Nexus 人格卡")');
+      await tab.click('[data-box-cancel]');
+      assert.equal(ops.at(-1).action, 'preview_library');
+      await tab.click('[data-open="0"]');
+      await tab.click('[data-edit="0"]');
+      await tab.fill('#memoryDialog [data-title]', '编辑后');
+      await tab.click('#memoryDialog [data-save]');
+      await tab.waitForSelector('#memoryDialog.open', {state:'hidden'});
+      assert.equal(ops.at(-1).title, '编辑后');
+      await tab.click('[data-delete="0"]');
+      await tab.click('[data-box-confirm]');
+      await tab.waitForSelector('#folder:has-text("role01")');
+      assert.equal(ops.at(-1).confirmation, 'check');
+      await tab.click('[data-tab=roles]');
+      assert.ok(await tab.locator('#roleCards .table-wrap').evaluateAll(els => els.every(el => el.scrollWidth <= el.clientWidth)));
+      await tab.setViewportSize({ width: 370, height: 720 });
+      assert.ok(await tab.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+      await tab.click('[data-tab=graph]');
+      await tab.waitForSelector('#scene canvas');
+      assert.ok(await tab.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+      // 嵌入时编辑器位于主文档。按宿主实际策略加载，以免行号和正文退化成两个上下堆叠的块。
+      content = Array.from({length:140}, (_, i) => `第 ${i + 1} 行，一起读书。`).join('\n');
+      await tab.route(fixture.url + '/', async route => {
+        const response = await route.fetch();
+        const nonce = 'editor-test-page';
+        const html = (await response.text()).replace(/name="csp-nonce" content="[^"]*"/, `name="csp-nonce" content="${nonce}"`);
+        await route.fulfill({response, body:html, headers:{...response.headers(), 'content-security-policy':consoleCsp(nonce)}});
+      });
+      await tab.goto(fixture.url + '/#plugins');
+      await tab.evaluate(() => {
+        const frame = document.createElement('iframe');
+        frame.src = '/roles.html';
+        document.body.prepend(frame);
+      });
+      const child = tab.frameLocator('iframe[src="/roles.html"]');
+      await child.locator('[data-edit="0"]').evaluate(button => button.click());
+      await tab.click('#memoryDialog.open .modal-foot [data-modal-close]');
+      await tab.waitForSelector('#memoryDialog.open', {state:'detached'});
+      assert.equal(ops.at(-1).action, 'delete');
+      await child.locator('[data-edit="0"]').evaluate(button => button.click());
+      const dialog = tab.locator('#memoryDialog.open');
+      const lines = dialog.locator('.cm-content .cm-line');
+      await lines.first().waitFor();
+      assert.ok(await dialog.locator('.cm-scroller').evaluate(scroller => {
+        const top = selector => scroller.querySelector(selector).getBoundingClientRect().top;
+        return Math.abs(top('.cm-content') - top('.cm-gutters')) < 2 && scroller.scrollHeight > scroller.clientHeight;
+      }), '正文与行号并排，长文可在编辑区内滚动');
+      await lines.first().click();
+      await tab.keyboard.press('Control+Home');
+      await tab.keyboard.insertText('**开头**');
+      await tab.keyboard.press('Control+End');
+      await tab.keyboard.insertText('编辑末行');
+      await dialog.locator('[data-toggle]').click();
+      await dialog.locator('.markdown-body strong:has-text("开头")').waitFor();
+      await dialog.locator('[data-toggle]').click();
+      const expected = '**开头**' + content + '编辑末行';
+      await dialog.locator('[data-save]').click();
+      await dialog.waitFor({state:'detached'});
+      assert.equal(ops.at(-1).content, expected);
+      await child.locator('[data-card="0"]').evaluate(button => button.click());
+      await dialog.locator('.markdown-body:has-text("编辑末行")').waitFor();
+      await dialog.locator('[data-start]').click();
+      await lines.first().waitFor();
+      assert.ok((await lines.first().textContent()).startsWith('**开头**'));
+      await dialog.locator('[data-modal-close]').first().click();
+    } finally { await tab.close(); }
+  });
+
+  if (!original) await test('标签切换覆盖共用面板，尊重减少动态效果设置', async () => {
+    const tab = await context.newPage();
+    try {
+      await tab.goto(fixture.url + '/#sessions');
+      for (const reducedMotion of ['no-preference', 'reduce']) {
+        await tab.emulateMedia({ reducedMotion });
+        const result = await tab.evaluate(async () => {
+          const { tabsHtml, initTabs } = await import('/console/components/tabs/tabs.js');
+          const host = document.createElement('div');
+          document.body.append(host);
+          host.innerHTML = tabsHtml({ items: [{ id: 'a', label: 'A' }, { id: 'b', label: 'B' }], active: 'a' })
+            + '<div data-slot="same">content</div>';
+          const panel = host.querySelector('[data-slot]');
+          const tabs = initTabs(host, { panels: host, panelAttr: 'data-slot', panelOf: () => 'same' });
+          tabs.select('b');
+          tabs.select('b');
+          const animations = panel.getAnimations().length;
+          host.remove();
+          return animations;
+        });
+        assert.equal(result, reducedMotion === 'reduce' ? 0 : 1);
+      }
+    } finally { await tab.close(); }
+  });
+
+  if (!original) await test('两个更新入口只预览，确认后只提交一次所见目标', async () => {
+    const tab = await context.newPage();
+    tab.setDefaultTimeout(5000);
+    const writes = [];
+    let allowed = false;
+    try {
+      await tab.route('**/api/system/update', async route => {
+        if (route.request().method() === 'POST') {
+          writes.push(route.request().postDataJSON());
+          return route.fulfill({ json: { ok: true, updated: true, to: '0.0.2',
+            restartScheduled: writes.at(-1).restart === true, bridgePid: 12 } });
+        }
+        return route.fulfill({ json: { current: '0.0.1', latest: '0.0.2', canUpdate: allowed, canRestart: true,
+          target: 'a'.repeat(40), ref: 'origin/dev', notes: 'abcdef 修订', reasonText: allowed ? null : '本地有改动' } });
+      });
+      await tab.goto(fixture.url + '/#config');
+      await tab.click('[data-config-section="runtime"]');
+      await tab.click('#sidebarUpdate');
+      await tab.waitForSelector('#releaseTarget:has-text("本地有改动")');
+      assert.ok(await tab.isDisabled('#releaseApply'));
+      await tab.click('#releaseClose');
+      allowed = true;
+      await tab.click('#systemUpdateApply');
+      await tab.waitForSelector('#releaseOverlay.open #releaseApply:enabled');
+      assert.match(await tab.innerText('#releaseNotes'), /abcdef/);
+      await tab.click('#releaseClose');
+      await tab.click('#sidebarUpdate');
+      await tab.waitForSelector('#releaseOverlay.open #releaseApply:enabled');
+      assert.equal(writes.length, 0);
+      await tab.click('#releaseApply');
+      await tab.waitForSelector('#releaseTarget:has-text("重启桥接后生效")');
+      assert.deepEqual(writes, [{ target: 'a'.repeat(40) }]);
+      assert.equal(await tab.locator('#sidebarUpdate').count(), 0);
+      await tab.click('#releaseClose');
+      await tab.click('#systemUpdateCheck');
+      await tab.click('#systemUpdateApply');
+      await tab.waitForSelector('#releaseRestart:visible');
+      assert.equal(await tab.getAttribute('#releaseRestart', 'aria-checked'), 'false');
+      await tab.click('#releaseRestart');
+      await tab.route('**/api/status', route => route.fulfill({ json: { bridgePid: 13 } }));
+      await tab.click('#releaseApply');
+      await tab.waitForSelector('#releaseTarget:has-text("桥接已重启")');
+      assert.deepEqual(writes[1], { target: 'a'.repeat(40), restart: true });
+    } finally { await tab.close(); }
+  });
+
   if (!original) await test('提示词结构：树形表、开关与全局字段', async () => {
     await navigate('prompt-blocks');
     await page.waitForFunction(() => !!document.querySelector('[data-node-enabled="mechanics"]'), null, { timeout: 8000 });
     assert.ok(await page.locator('#pbTable tbody tr').count() >= 4, '树表应至少铺出顶层与子节点');
     const headers = (await page.locator('#pbTable thead th').allInnerTexts()).map((text) => text.trim());
-    assert.deepEqual(headers, ['节点', '启用', '来源', '类型', '回合', '投递'], '列顺序：来源在类型之前');
+    assert.deepEqual(headers, ['节点', '启用', '来源', '类型', '回合', '投递', '近 24 小时 · 最近状态'], '列顺序：来源在类型之前');
+    const spacing = await page.locator('#pbTable .pb-profiles:has(.tag + .tag)').first().evaluate(el => {
+      const css = getComputedStyle(el);
+      return [css.flexWrap, parseFloat(css.columnGap), parseFloat(css.rowGap)];
+    });
+    assert.deepEqual(spacing, ['wrap', 6, 4]);
     const nodeWidth = () => page.locator('#pbTable thead th').first().evaluate((node) => node.getBoundingClientRect().width);
     const collapsedWidth = await nodeWidth();
     assert.ok(Math.abs(collapsedWidth - 240) <= 6, `节点列取页面声明的默认宽度 240px，实际 ${collapsedWidth}px`);
@@ -1818,14 +2344,24 @@ try {
     const before = await page.locator('[data-node-enabled="mechanics"]').getAttribute('aria-checked');
     await page.locator('[data-node-enabled="mechanics"]').click();
     assert.notEqual(await page.locator('[data-node-enabled="mechanics"]').getAttribute('aria-checked'), before, '开关要切换');
+    assert.ok(await page.isHidden('#pbPersonaInjectChars'));
+    await page.click('#pbConfigure');
+    await page.fill('#pbPersonaInjectChars', '9200');
+    await page.click('#pbAutoFold');
+    const [globals] = await Promise.all([
+      page.waitForRequest(r => r.url().endsWith('/api/prompt/config') && r.method() === 'PATCH'),
+      page.click('#pbSettingsSave'),
+    ]);
+    await page.waitForSelector('#pbSettings', { state: 'hidden' });
+    assert.deepEqual(globals.postDataJSON(), { totalWarn: 20000, refreshWakes: 30, personaInjectChars: 9200, autoFold: false });
+    assert.notEqual(await page.locator('[data-node-enabled="mechanics"]').getAttribute('aria-checked'), before);
     const [req] = await Promise.all([
       page.waitForRequest((r) => r.url().endsWith('/api/prompt/config') && r.method() === 'PATCH'),
       page.evaluate(() => document.getElementById('pbSave').click()),
     ]);
     const body = req.postDataJSON();
     assert.ok(body.changes.some((c) => c.id === 'mechanics' && c.enabled === (before !== 'true')), '保存要带节点开关');
-    assert.equal(body.personaInjectChars, 8000);
-    assert.equal(body.autoFold, true);
+    assert.deepEqual(Object.keys(body), ['changes']);
     await page.waitForTimeout(300);
     // 组闸门：关掉 notice 后展开，子项控件禁用，但自身值保留。
     // 初始收起：子行不可见、箭头朝右；展开后箭头转下，这是 setExpanded 与筛选共用的状态。
@@ -1856,7 +2392,15 @@ try {
     // 回合筛选：一个节点可属于多个回合，选中任一回合都应留下它。
     await page.selectOption('#pbProfileFilter', 'context');
     await page.waitForTimeout(150);
-    assert.equal(await page.locator('tr[data-id="memory-notes"]').isVisible(), true, '命中任一回合的节点应保留');
+    const memory = page.locator('tr[data-id="soulkit-memory"]');
+    assert.equal(await memory.isVisible(), false);
+    for (const profile of ['wake', 'continuity', 'midturn']) {
+      await page.selectOption('#pbProfileFilter', profile);
+      await memory.waitFor({ state: 'visible', timeout: 2000 });
+    }
+    assert.match(await memory.innerText(), /回合内追加 1\/2 · 未匹配/);
+    await page.click('#pbPreviewGo');
+    await page.locator('#pbPreviewBody').getByText('未执行动态取数').waitFor({ timeout: 3000 });
     assert.equal(await page.locator('tr[data-id="notice.backfill"]').isVisible(), false, '不匹配的节点应隐藏');
     await page.selectOption('#pbProfileFilter', '');
   });

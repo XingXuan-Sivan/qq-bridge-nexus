@@ -4,7 +4,7 @@
   "version": "0.1.0",
   "apiVersion": 4,
   "enabledByDefault": true,
-  "description": "为视频提取画面、字幕和音轨，检查语音时长、调整发送音量。自动检测并准备本机处理工具。",
+  "description": "为视频提取画面、字幕和音轨，检查语音时长、调整发送音量。自动检测本机工具，缺少时可在插件界面安装。",
   "tags": ["media", "builtin"],
   "files": {"main": "index.mjs", "detail": "GUIDE.md", "console": "console/index.html", "icon": "icon.svg"},
   "permissions": ["state:store", "http:request", "media:provide", "console:page"],
@@ -14,7 +14,7 @@
     "properties": {
       "mode": {"type":"enum","title":"工具来源","enum":["自动选择","插件托管","系统环境","指定路径"],"default":"自动选择","description":"自动选择会依次检查指定路径、已安装的托管工具和系统环境。指定路径或系统环境模式不会下载。"},
       "toolPath": {"type":"string","title":"本机工具目录","default":"","description":"填写包含 FFmpeg 和 FFprobe 的目录绝对路径。自动选择时可留空。"},
-      "autoDownload": {"type":"boolean","title":"缺少工具时自动下载","default":true,"description":"仅自动选择和插件托管模式生效。下载完成前仍可使用原件引用和原生投递。"},
+      "autoDownload": {"type":"boolean","title":"缺少工具时自动下载","default":false,"description":"仅自动选择和插件托管模式生效。手动卸载后会暂停自动下载，直至再次安装。"},
       "frameCount": {"type":"integer","title":"视频抽帧数量","minimum":1,"maximum":12,"default":6},
       "frameWidth": {"type":"integer","title":"画面最长边（像素）","minimum":480,"maximum":2560,"default":1280},
       "volume": {"type":"integer","title":"发送音量（%）","minimum":10,"maximum":400,"default":100,"description":"100 保持原音量。启用响度归一后按目标响度处理。"},

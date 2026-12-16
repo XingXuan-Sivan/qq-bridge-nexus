@@ -321,7 +321,11 @@ export function initMediaSection() {
     <div id="mediaFields"></div>
     <h3>按类型指定策略</h3><div id="mediaKinds"></div>
   </section>
-  <section class="card"><h2>原件与处理器</h2><div id="mediaProcessing"></div></section>
+  <section class="card">
+    <h2>原件与处理器</h2>
+    <p class="meta">视频抽帧、音轨提取和语音试听需要 FFmpeg 与 FFprobe。默认只检测本机工具，缺少时可前往<a href="#plugins/media-av/console">音视频处理</a>安装或管理。原件引用和原生投递不受影响。</p>
+    <div id="mediaProcessing"></div>
+  </section>
   <section class="card"><h2>媒体组件</h2><div id="mediaComponents"></div></section>
   <section class="card"><h2>最近处理</h2><div id="mediaTrace"></div></section>
   <section class="card"><h2>音频素材</h2>

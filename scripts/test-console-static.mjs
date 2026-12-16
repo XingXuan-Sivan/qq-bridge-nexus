@@ -97,7 +97,9 @@ for (const id of ['mediaProcessing', 'mediaComponents', 'mediaTrace', 'mediaPlay
   ok(mediaPage.split(`id="${id}"`).length === 2, `媒体控件 ${id} 唯一`);
 }
 const avDir = path.join(ROOT, 'builtin-plugins', 'media-av');
+ok(mediaPage.includes('href="#plugins/media-av/console"'), '媒体处理提供托管工具管理入口');
 const avConfig = JSON.parse(fs.readFileSync(path.join(avDir, 'plugin.json'), 'utf8')).configSchema.properties;
+ok(avConfig.autoDownload.default === false, '默认只检测本机工具');
 ok(avConfig.volume.minimum === 10 && avConfig.volume.maximum === 400 && avConfig.volume.default === 100,
   '音视频插件可调整音量为 10% 到 400%');
 ok(!/audioVolume|mediaFfmpeg|frameCount|frameWidth/.test(mediaPage), '工具参数只由音视频插件管理');

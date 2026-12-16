@@ -63,6 +63,11 @@ test('内置插件：发行模板启用记忆、关闭黑话，手动切换后�
     assert.equal(first.registry.hasTransformer('media-av.frames'), true);
     const state = await first.kernel.handleConsoleRoute('media-av', 'GET', '/state');
     assert.equal(state.json.ok, true);
+    assert.equal(typeof state.json.installed, 'boolean');
+    assert.equal(state.json.received, 0);
+    assert.equal((await first.kernel.handleConsoleRoute('media-av', 'GET', '/uninstall')).status, 405);
+    assert.equal((await first.kernel.handleConsoleRoute('media-av', 'GET', '/install')).status, 405);
+    assert.equal((await first.kernel.handleConsoleRoute('media-av', 'GET', '/cancel')).status, 405);
     assert.equal((await first.kernel.disable('media-av')).ok, true);
     assert.equal(first.registry.hasTransformer('media-av.frames'), false);
     assert.equal(first.registry.describeAll().processors.length, 0);

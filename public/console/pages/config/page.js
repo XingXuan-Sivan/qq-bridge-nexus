@@ -17,7 +17,6 @@ import { CONFIG_FIELDS } from './fields.js';
 import { loadPlatforms, registryMeta } from '../../js/registry.js';
 import { init as initAccessPage, loadSecurity, securitySection, tokenSection } from './access-section.js';
 import { globalAccessSection, mountGlobalAccess, refreshGlobalAccess, saveGlobalAccess } from '../sessions/page.js';
-import { initVoiceSection } from './voice-section.js';
 import { initMediaSection, loadMedia, mediaSection } from './media-section.js';
 import { mountCompact, compactSection } from './compact.js';
 import { cardHtml } from '../../components/card/card.js';
@@ -498,9 +497,6 @@ const CONFIG_TABS = [
   { id: 'media', label: '媒体处理' },
 ];
 const CONFIG_TAB_KEY = 'qq-console:tab:config';
-try {
-  if (localStorage.getItem(CONFIG_TAB_KEY) === 'voice') localStorage.setItem(CONFIG_TAB_KEY, 'media');
-} catch {}
 let configTabs = null;
 
 function onConfigTab(name) {
@@ -680,7 +676,6 @@ export function init() {
     return false;
   });
   // 准入：复用会话页的全局名单组件（上面已挂载）
-  initVoiceSection();
   initMediaSection();
   // 上下文压缩：从运行总览搬来，跟运行与模型放同一分区。
   compactPanel = mountCompact(document.querySelector('[data-config-compact]'));

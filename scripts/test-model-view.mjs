@@ -60,7 +60,7 @@ test('local media keep only the message handle, kind and caption', () => {
   assert.equal(compact.hasForward, true);
 });
 
-test('forwarded nodes keep their otherwise unresolvable references', () => {
+test('forwarded nodes expose retrievable ids without source URLs', () => {
   const message = {
     index: 1, messageId: 'forward-node-id', messageSeq: 21,
     text: '转发图片', nestedForwardIds: ['nested-id'],
@@ -69,10 +69,11 @@ test('forwarded nodes keep their otherwise unresolvable references', () => {
       { kind: 'image', ref: { url: 'https://example.invalid/2', file: 'different-file-id' } }
     ]
   };
+  message.media.forEach((item, i) => { item.mediaId = 'opaque-' + i; });
   const compact = compactModelMessage(message);
   assert.deepEqual(compact.nestedForwardIds, ['nested-id']);
-  assert.equal(compact.media[0].ref.url, message.media[0].ref.url);
-  assert.deepEqual(compact.media[1], message.media[1]);
+  assert.deepEqual(compact.media, message.media.map(({ kind, mediaId }, i) => ({ kind, mediaId, index: i + 1 })));
+  assert.doesNotMatch(JSON.stringify(compact), /example\.invalid|different-file-id/);
 });
 
 test('identity projects to who/groupRank; raw flags never reach the model', () => {
@@ -191,7 +192,7 @@ test('MCP validates/forwards read watermarks and turn finishing against an isola
     // 工具面 = 核心组 + 平台自带的只读探活 status；组内动作走 op。
     // 拍一拍/表情包是**平台动作组**，由平台适配器在桥接进程里登记，独立的平台 MCP server 不含它们。
     assert.deepEqual(listed.tools.map((tool) => tool.name).sort(),
-      ['admin', 'inbox_snapshot', 'poke', 'presence', 'say', 'status', 'sticker', 'turn_finish']);
+      ['admin', 'inbox_snapshot', 'media', 'poke', 'presence', 'say', 'status', 'sticker', 'turn_finish']);
     const readSchema = listed.tools.find((tool) => tool.name === 'inbox_snapshot').inputSchema;
     assert.deepEqual(readSchema.properties.op.enum, ['snapshot']);
     assert.equal(readSchema.properties.since.type, 'integer');

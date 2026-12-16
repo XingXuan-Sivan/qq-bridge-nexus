@@ -54,7 +54,7 @@ test('文件不存在时报可操作的错误', async () => {
   const h = await bridgeHarness();
   await assert.rejects(
     () => h.normalizeOutboundSegments(GROUP, [{ type: 'image', data: { file: 'outbox/missing.png' } }]),
-    (error) => error.code === 'file_not_found' && /media_save/.test(error.message),
+    (error) => error.code === 'file_not_found' && /media save/.test(error.message),
   );
 });
 
@@ -65,18 +65,17 @@ test('工作区外的绝对路径被拒绝', async () => {
   try {
     await assert.rejects(
       () => h.normalizeOutboundSegments(GROUP, [{ type: 'file', data: { file: outside } }]),
-      (error) => error.code === 'workspace_escape' && /media_save/.test(error.message),
+      (error) => error.code === 'workspace_escape' && /media save/.test(error.message),
     );
   } finally {
     fs.rmSync(outside, { force: true });
   }
 });
 
-test('语音临时文件尚未落盘时放行（由处理链校验）', async () => {
+test('语音与其他媒体一样拒绝不存在的文件', async () => {
   const h = await bridgeHarness();
-  const { prepared } = await h.normalizeOutboundSegments(GROUP, [{ type: 'voice', data: { file: 'outbox/not-yet.mp3' } }]);
-  assert.equal(prepared[0].type, 'voice');
-  assert.equal(prepared[0].data.file, 'outbox/not-yet.mp3');
+  await assert.rejects(h.normalizeOutboundSegments(GROUP, [{ type: 'voice', data: { file: 'outbox/not-yet.mp3' } }]),
+    error => error.code === 'file_not_found');
 });
 
 test('段数超过 media.outbound.maxItems 时拒绝', async () => {

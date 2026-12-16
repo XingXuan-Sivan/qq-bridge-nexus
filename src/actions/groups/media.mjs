@@ -14,7 +14,15 @@ async function invoke({ key, token, ...args }) {
 
 export default {
   key: 'media', order: 115, summary: '按当前会话的 mediaId 查看或取回附件原件。',
-  ops: Object.entries({ inspect: '查看附件属性', open: '打开原件的首段', read: '按字节分段读取原件', save: '将原件另存到工作区' })
+  ops: [
+    { op: 'catalog', label: '可用媒体', summary: '按 mediaId 取回附件、处理或生成媒体', requires: ['inbox'], params: {},
+      run: args => invoke({ ...args, op: 'catalog' }) },
+    { op: 'library', label: '音频素材', summary: '查看可用音频', requires: ['inbox', 'sendVoice'], params: {},
+      run: args => invoke({ ...args, op: 'library' }) },
+    { op: 'generate', label: '生成媒体', summary: '生成资源并返回 id，发送另用 say', requires: ['inbox', 'say'],
+      params: { generator: z.string().describe('catalog 中已授权的生成器'), text: z.string().min(1).max(4000) },
+      run: args => invoke({ ...args, op: 'generate' }) },
+    ...Object.entries({ process: '按配置处理原件', inspect: '查看附件属性', open: '打开原件的首段', read: '按字节分段读取原件', save: '将原件另存到工作区' })
     .map(([op, label]) => ({
       op, label, summary: label, requires: ['inbox'],
       params: {
@@ -26,4 +34,5 @@ export default {
       },
       run: args => invoke({ ...args, op }),
     })),
+  ],
 };

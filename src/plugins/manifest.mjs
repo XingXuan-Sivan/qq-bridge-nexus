@@ -25,6 +25,7 @@ export const KNOWN_PERMISSIONS = Object.freeze([
   'prompt:provide',
   'roles:read', 'roles:write', 'roles:delete', 'roles:assign',
   'task:provide',
+  'media:provide',
   'adapter:provide',
   'transport:provide',
   'agent:provide',

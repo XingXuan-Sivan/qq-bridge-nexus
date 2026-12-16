@@ -72,13 +72,14 @@ const tests = [
   // 价目表本机覆盖层（state/pricing/<agent>.yml）：只存差异、整段替换、新增模型必须能算钱
   'test-pricing.mjs',
   // 语音发送（纯函数 + 端点存在性；真发语音只在 --live 或 CLI 里做）
-  'test-voice.mjs',
+  'test-media-original.mjs',
+  'test-media-video.mjs',
+  'test-media-operations.mjs',
   // 音量：参数校验 + 真的调用 ffmpeg 调音量 + 自算 RMS 验证增益
   'test-voice-volume.mjs',
   // 边界：并发/异常输入/上传限额/越权（纯函数段 + 可选的 live 段）
   'test-voice-edge.mjs',
   // 语音图形界面（参数解析/鉴权/路径穿越/文件名净化；live 段需普通终端）
-  'test-voice-gui.mjs',
   // 控制台静态契约（跑不了 Playwright 的环境下的替代回归）
   'test-console-static.mjs',
   'test-console-page-css.mjs',
@@ -89,7 +90,6 @@ const tests = [
   // HTTP 边界（docs/spec/HTTP_BOUNDARY.md）：静态资源穿越/符号链接/扩展名白名单，未启用与未知端点 404
   'test-http-boundary.mjs',
   // 语音系统整体结构检查（入口/依赖/端点/开关/文档一致性）
-  'test-voice-system.mjs',
   // SnowLuma 账号/token 自发现（换 QQ 账号后 token 会变，写死的工具会 401）
   'test-snowluma-conn.mjs',
   // 启动器与编码（乱码根因：.cmd 里的非 ASCII 会被 cmd 按 ANSI 解码）

@@ -799,15 +799,16 @@ export function makeFixtureState() {
     },
   media: {
     defaults: { strategy: 'auto', budget: { maxItems: 3, maxBytes: 8000000, maxPixels: 4000000 } },
-    kinds: { image: { strategy: 'auto' }, video: { strategy: 'hint', maxFrames: 6 }, file: { strategy: 'path' } },
+    kinds: { image: { strategy: 'auto' }, video: { strategy: 'auto' }, file: { strategy: 'address' } },
     transformers: {},
     resolvers: { qq: { timeoutMs: 15000, maxBytes: 8000000 } },
-    cache: { days: 3 },
+    storage: { days: 3 },
   },
   mediaComponents: {
     kinds: [{ id: 'image', describe: '图片', known: true }, { id: 'video', describe: '视频', known: true }, { id: 'file', describe: '文件', known: true }],
     resolvers: [{ id: 'qq', kinds: ['image', 'video', 'file'], available: true }],
     transformers: [],
+    generators: [{ id: 'demo', kinds: ['audio'], available: true }],
     renderers: [{ agent: 'dsh', kinds: ['image'], available: true, limits: {} }],
   },
   mediaStorage: { count: 0, bytes: 0, byKind: {} },
@@ -1406,7 +1407,7 @@ export async function startConsoleFixture({ port = 0, original = false, htmlPath
             ok: true,
             media: state.media,
             components: state.mediaComponents,
-            strategies: { image: ['auto', 'direct', 'path', 'hint'], video: ['auto', 'path', 'hint'], file: ['auto', 'path', 'hint'] },
+            strategies: { image: ['auto', 'direct', 'address'], video: ['auto', 'extract', 'address'], audio: ['auto', 'transcribe', 'address'], file: ['auto', 'textify', 'address'] },
             storage: state.mediaStorage,
           });
         }
@@ -1789,9 +1790,6 @@ export async function startConsoleFixture({ port = 0, original = false, htmlPath
               tools: [
                 { name: 'web_search', description: '只读联网搜索' },
                 { name: 'web_fetch', description: '抓取网页正文' },
-                { name: 'media_inspect', description: '查看媒体元数据' },
-                { name: 'media_read', description: '读回媒体内容' },
-                { name: 'media_save', description: '把媒体保存到会话目录' },
                 { name: 'ext_list', description: '列出会话可见的扩展' },
                 { name: 'ext_describe', description: '查看扩展的工具与参数' },
                 { name: 'ext_call', description: '调用一个已授权的扩展工具' },
@@ -1952,18 +1950,7 @@ export async function startConsoleFixture({ port = 0, original = false, htmlPath
             });
           }
           // 语音库（离线示例：不含任何真实音频路径）
-          case '/api/voice/list':
-          case '/api/socialV2/voices': return json({
-            ok: true,
-            key: url.searchParams.get('key') || 'qq:group:123456789',
-            count: 2,
-            voices: [
-              { name: '演示-问候.mp3', ok: true, bytes: 20480, detail: '2秒 · 20.0 KB · mp3 · 24.0kHz · 单声道', seconds: 2 },
-              { name: '演示-太长.wav', ok: false, bytes: 99999999, error: '时长 12分00秒 超过上限 5分00秒' },
-            ],
-            limits: { maxSeconds: 300, maxBytes: 20971520, maxPerMinute: 2, maxPerHour: 10 },
-            hint: '用 qq_send_voice 传 name 即可把其中一个当语音发出去',
-          });
+          case '/api/config/media/library': return json({ ok: true, items: [] });
           case '/api/compact/config': return json({ ok: true, ...state.compact, cooldownMinutes: 120, idleDelayMs: 20000, approxTokens: FIXTURE_DSH_DECLARED.compact.approxTokens, min: 50000, sessions: [{ key: 'qq:group:10001', inputTokens: 680000, lastAttemptAt: null }, { key: 'qq:group:10002', inputTokens: 120000, lastAttemptAt: null }] });
           case '/api/platforms/qq/stickers/describe': return json({ ok: true, total: 21, undescribed: state.stickerDescribed ? 0 : 10, running: false, progress: { done: 0, total: 0 }, last: state.stickerDescribed ? { ok: true, text: '补好 10 张，其中 2 张偏凶或带粗口，已标「慎用」，所有表情都有说明了' } : null, blocker: '', model: 'deepseek-flash', max: 20 });
           // state/ 的 ACL 收紧结果：用离线示例值演示「未收紧」的告警条（Windows 上未提权时的真实情况）
@@ -2229,9 +2216,6 @@ export async function startConsoleFixture({ port = 0, original = false, htmlPath
           case '/api/console/token': return json({ ok: true, token: body.token || 'offline-demo-token-123456', generated: !body.token });
           case '/api/test-send': return json({ ok: true, message_id: 'mock-message-001' });
           // 语音试发（操作者通道）：离线只回执，不产生任何真实 QQ 消息
-          case '/api/voice/send': return json(body.dryRun
-            ? { ok: true, dryRun: true, target: body.target, file: body.file, detail: '2秒 · 20.0 KB · mp3 · 24.0kHz · 单声道', verified: false }
-            : { ok: true, target: body.target, file: body.file, detail: '2秒 · 20.0 KB · mp3', messageId: 9001, verified: true, limits: { maxSeconds: 300, maxBytes: 20971520, maxPerMinute: 2, maxPerHour: 10 } });
           case '/api/console/notify-ai': return json({ ok: true, sessionId: 'mock-dsh-session' });
           case '/api/restart': return json({ ok: true, message: '离线预览：已模拟重启，实际服务未改变。' });
           case '/api/sessions/reset-all': state.sessions = []; return json({ ok: true, archivedCount: 3 });

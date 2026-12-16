@@ -1,5 +1,5 @@
 /**
- * 媒体组件注册表：四个注册点，一处决定「这个 kind 能用哪些策略」。
+ * 媒体组件注册表：统一决定「这个 kind 能用哪些策略」。
  *
  * 注册点是**扩展面**——新增 Agent 平台只注册 renderer，新增用户平台只注册 resolver，
  * 新增模态只需 `registerKind` 加一个 resolver。核心不认识任何具体组件。
@@ -66,6 +66,7 @@ export function createMediaRegistry(seed = {}) {
   const locators = [];
   const transformers = [];
   const renderers = [];
+  const generators = [];
 
   const probes = new WeakMap();
   function enabled(entry, refresh = false) {
@@ -83,12 +84,53 @@ export function createMediaRegistry(seed = {}) {
   }
 
   async function probe({ refresh = false, kinds: requested } = {}) {
-    const pool = [...locators, ...resolvers, ...renderers, ...transformers];
+    const pool = [...locators, ...resolvers, ...renderers, ...transformers, ...generators];
     await Promise.all(pool.filter(entry => !requested || requested.some(kind => matches(entry, kind)))
       .map(entry => {
         enabled(entry, refresh);
         return probes.get(entry)?.pending;
       }));
+  }
+
+  function registerGenerator({ id, kinds: declared, available, run }) {
+    id = asId(id, 'Generator');
+    if (typeof run !== 'function' || generators.some(item => item.id === id)) throw new Error('无效或重复的生成器');
+    const entry = { id, kinds: asKinds(declared), available: available ?? (() => true), run };
+    generators.push(entry);
+    return () => {
+      const index = generators.indexOf(entry);
+      if (index >= 0) generators.splice(index, 1);
+    };
+  }
+
+  function install(owner, definitions) {
+    const lifecycle = new AbortController();
+    const undo = [];
+    const remove = () => {
+      lifecycle.abort();
+      while (undo.length) undo.pop()();
+    };
+    try {
+      for (const { type, definition } of definitions) {
+        const registration = { kind: registerKind, locator: registerLocator, resolver: registerResolver,
+          transformer: registerTransformer, renderer: registerRenderer, generator: registerGenerator }[type];
+        if (!registration || !/^[a-z0-9_-]+$/.test(definition.id)) throw new Error('无效的媒体组件');
+        const entry = { ...definition, id: owner + '.' + definition.id };
+        for (const field of ['run', 'resolve', 'locate', 'render']) {
+          if (typeof definition[field] !== 'function') continue;
+          entry[field] = async (...args) => {
+            const ctx = args.at(-1);
+            const signal = ctx?.signal ? AbortSignal.any([ctx.signal, lifecycle.signal]) : lifecycle.signal;
+            signal.throwIfAborted();
+            const result = await definition[field](...args.slice(0, -1), { ...ctx, signal });
+            signal.throwIfAborted();
+            return result;
+          };
+        }
+        undo.push(registration(entry));
+      }
+    } catch (error) { remove(); throw error; }
+    return remove;
   }
 
   function registerKind({ id, describe, schema } = {}) {
@@ -98,8 +140,9 @@ export function createMediaRegistry(seed = {}) {
     return () => kinds.delete(key);
   }
 
-  function registerResolver({ id, kinds: declared, platform, available, resolve } = {}) {
+  function registerResolver({ id, kinds: declared, platform, available, resolve, priority = 0 } = {}) {
     const entry = {
+      priority: Number(priority) || 0,
       id: asId(id, 'Resolver'), platform,
       kinds: asKinds(declared),
       available: typeof available === 'function' ? available : () => true,
@@ -108,6 +151,7 @@ export function createMediaRegistry(seed = {}) {
     if (typeof resolve !== 'function') throw new Error('registerResolver: resolve 必须是函数');
     if (resolvers.some((r) => r.id === entry.id)) throw new Error(`registerResolver: "${entry.id}" 已经注册过`);
     resolvers.push(entry);
+    resolvers.sort((a, b) => b.priority - a.priority);
     return () => {
       const at = resolvers.indexOf(entry);
       if (at >= 0) resolvers.splice(at, 1);
@@ -120,8 +164,9 @@ export function createMediaRegistry(seed = {}) {
    * 这是「原处引用」的扩展点：平台能给出的本地缓存路径、工作区里的文件，都由它回答；
    * 返回 `{ path }` 或 `null`，路径是否可用由调用方再校验一次。
    */
-  function registerLocator({ id, kinds: declared, platform, available, locate } = {}) {
+  function registerLocator({ id, kinds: declared, platform, available, locate, priority = 0 } = {}) {
     const entry = {
+      priority: Number(priority) || 0,
       id: asId(id, 'Locator'), platform,
       kinds: asKinds(declared),
       available: typeof available === 'function' ? available : () => true,
@@ -130,17 +175,19 @@ export function createMediaRegistry(seed = {}) {
     if (typeof locate !== 'function') throw new Error('registerLocator: locate 必须是函数');
     if (locators.some((r) => r.id === entry.id)) throw new Error(`registerLocator: "${entry.id}" 已经注册过`);
     locators.push(entry);
+    locators.sort((a, b) => b.priority - a.priority);
     return () => {
       const at = locators.indexOf(entry);
       if (at >= 0) locators.splice(at, 1);
     };
   }
 
-  function registerTransformer({ id, kinds: declared, strategy, fileInput = false, produces = 'text', available, run } = {}) {
+  function registerTransformer({ id, kinds: declared, strategy, fileInput = false, produces = 'text', available, run, priority = 0 } = {}) {
     if (produces !== 'text' && produces !== 'image') {
       throw new Error('registerTransformer: produces 只能是 text 或 image');
     }
     const entry = {
+      priority: Number(priority) || 0,
       id: asId(id, 'Transformer'),
       kinds: asKinds(declared),
       fileInput,
@@ -152,15 +199,17 @@ export function createMediaRegistry(seed = {}) {
     if (typeof run !== 'function') throw new Error('registerTransformer: run 必须是函数');
     if (transformers.some((t) => t.id === entry.id)) throw new Error(`registerTransformer: "${entry.id}" 已经注册过`);
     transformers.push(entry);
+    transformers.sort((a, b) => b.priority - a.priority);
     return () => {
       const at = transformers.indexOf(entry);
       if (at >= 0) transformers.splice(at, 1);
     };
   }
 
-  function registerRenderer({ agent, kinds: declared, modalities, available, render, limits } = {}) {
+  function registerRenderer({ agent, kinds: declared, modalities, available, render, limits, priority = 0 } = {}) {
     const entryKinds = asKinds(declared);
     const entry = {
+      priority: Number(priority) || 0,
       agent: asId(agent, 'Renderer.agent'),
       kinds: entryKinds,
       modalities: asModalities(modalities, entryKinds),
@@ -169,10 +218,11 @@ export function createMediaRegistry(seed = {}) {
       limits: limits ?? null,
     };
     if (typeof render !== 'function') throw new Error('registerRenderer: render 必须是函数');
-    if (renderers.some((r) => r.agent === entry.agent && r.kinds.join() === entry.kinds.join())) {
+    if (renderers.some((r) => r.agent === entry.agent && r.priority === entry.priority && r.kinds.join() === entry.kinds.join())) {
       throw new Error(`registerRenderer: "${entry.agent}" 的这组 kinds 已经注册过`);
     }
     renderers.push(entry);
+    renderers.sort((a, b) => b.priority - a.priority);
     return () => {
       const at = renderers.indexOf(entry);
       if (at >= 0) renderers.splice(at, 1);
@@ -187,6 +237,7 @@ export function createMediaRegistry(seed = {}) {
   registerKind({ id: 'file', describe: () => '文件' });
   registerKind({ id: 'card', describe: () => '卡片' });
 
+  for (const entry of seed.generators ?? []) registerGenerator(entry);
   for (const entry of seed.kinds ?? []) registerKind(entry);
   for (const entry of seed.resolvers ?? []) registerResolver(entry);
   for (const entry of seed.locators ?? []) registerLocator(entry);
@@ -301,6 +352,7 @@ export function createMediaRegistry(seed = {}) {
   /** 控制台「已注册组件」清单。 */
   function describeAll() {
     return {
+      generators: generators.map(entry => ({ id: entry.id, kinds: entry.kinds, available: enabled(entry) })),
       kinds: [...kinds.values()].map((entry) => ({ id: entry.id, describe: entry.describe(), known: true, modality: modalityOf(entry.id) })),
       resolvers: resolvers.map((entry) => ({ id: entry.id, kinds: entry.kinds, available: enabled(entry) })),
       locators: locators.map((entry) => ({ id: entry.id, kinds: entry.kinds, available: enabled(entry) })),
@@ -310,7 +362,8 @@ export function createMediaRegistry(seed = {}) {
   }
 
   return {
-    probe,
+    probe, install, registerGenerator,
+    generatorFor: id => generators.find(entry => entry.id === id && enabled(entry)),
     registerKind,
     registerResolver,
     registerLocator,

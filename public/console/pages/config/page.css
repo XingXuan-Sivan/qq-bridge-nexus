@@ -72,18 +72,6 @@
   min-height: 34px;
 }
 
-/* 语音库：可选文件的列表，不占满整行。 */
-.voice-list {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
-  gap: 4px 12px;
-  margin-top: 10px;
-  padding: 10px 12px;
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  background: var(--surface-sunken);
-}
-.voice-item { display: flex; gap: 8px; align-items: center; padding: 3px 0; font-size: 13px; }
 @media (max-width: 900px) {
   /* 窄屏标签横向滚动，不折行挤成两排。 */
   #configTabs { overflow-x: auto; scrollbar-width: none; }
@@ -97,4 +85,3 @@
   line-height: 1.7;
   margin: 0;
 }
-

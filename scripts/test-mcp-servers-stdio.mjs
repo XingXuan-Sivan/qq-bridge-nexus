@@ -11,8 +11,7 @@ const CONFIG = JSON.parse(fs.readFileSync(path.join(ROOT, 'config.json'), 'utf8'
 const ACTIVE_PLATFORM = CONFIG.platforms.active.user;
 
 const BRIDGE_TOOLS = [
-  'web_search', 'web_fetch', 'media_inspect', 'media_read',
-  'media_save', 'ext_list', 'ext_describe', 'ext_call',
+  'web_search', 'web_fetch', 'ext_list', 'ext_describe', 'ext_call',
   'plugin_market', 'plugin_install',
 ];
 // 插件市场那一对受 plugins.market.tools 控制：关掉就不出现在工具面，所以期望集合按 config 收窄。
@@ -21,7 +20,7 @@ const MARKET_TOOLS = {
   plugin_install: CONFIG.plugins?.market?.tools?.install === true,
 };
 const PLATFORM_TOOLS = [
-  'status', 'inbox_snapshot', 'say', 'turn_finish',
+  'status', 'inbox_snapshot', 'media', 'say', 'turn_finish',
   'presence', 'admin',
   'poke', 'sticker',
 ];

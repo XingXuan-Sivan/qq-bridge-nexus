@@ -55,7 +55,7 @@ test('① 行为页拿到触发面：能力与事件都声明了，四个门控�
     const sched = (await call(port, '/api/platforms/qq/scheduling')).json;
     assert.equal(sched.ok, true);
     assert.equal(fieldNames(sched.spec).some((name) => String(name).startsWith('trigger.')), false, '调度页没有触发面');
-    assert.equal(sched.spec.filter((item) => item.type === 'section').length, 11, '调度页十一组卡片');
+    assert.equal(sched.spec.filter((item) => item.type === 'section').length, 12, '调度页十二组卡片');
     assert.deepEqual(sched.spec.filter(item => item.collapsed).map(item => item.name),
       ['section.spin.idle', 'section.spin.proactive', 'section.spin.dynamic']);
 

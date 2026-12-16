@@ -185,6 +185,10 @@ export function createHostApi({ id, version, permissions, config, stateDir, log,
     if (Object.keys(roles).length) ctx.roles = Object.freeze(roles);
   }
 
+  if (granted.has('media:provide') && deps.registerMedia) {
+    ctx.media = Object.freeze(Object.fromEntries(['kind', 'resolver', 'locator', 'transformer', 'renderer', 'generator']
+      .map(type => [type, definition => deps.registerMedia(type, definition)])));
+  }
   if (granted.has('action:register')) {
     // Agent 工具：插件声明一组动作，内核校验它与清单 `actions` 段一致后登记进动作表，
     // 于是它和其它工具一样出现在提示词、`/api/actions` 快照与控制台「命令」页里。

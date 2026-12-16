@@ -1,7 +1,7 @@
 // 核心 MCP server（stdio）。由 DSH 的 MCP 客户端 spawn。
 //
 // 这里只放**与具体聊天平台无关**的通用工具：联网（web_search / web_fetch）、媒体工件
-// （media_inspect / media_read / media_save）、扩展 Hub（ext_list / ext_describe / ext_call）、
+// （media）、扩展 Hub（ext_list / ext_describe / ext_call）、
 // 插件市场（plugin_market 只读浏览 / plugin_install 装与卸）。
 // 平台相关的工具在 `src/mcp/platform.mjs`：server 按「一条生命周期 + 一份凭据」切，
 // 不按功能分类——凭据能用在哪、进程活多久，才是一个 server 的边界。
@@ -185,60 +185,6 @@ server.tool(
 );
 
 // ── 媒体工件：只碰工件，发媒体不走这里 ────────────────────────────────────
-// 发媒体一律用 say 的 media 参数（句柄先回、上传在后台），所以这里没有「发送」工具。
-// 定位会话的操作用 conversation 参数（会话 key），与唤醒提示里的会话 key 同名。
-server.tool(
-  'media_inspect',
-  '查看一份媒体的元数据：类型、mime、字节数、来源消息、已有派生件。传工件 id 或提示里给出的本地路径之一。',
-  {
-    id: z.string().optional().describe('工件 id（m_ 开头，来自提示里的工件标记）'),
-    path: z.string().optional().describe('提示里给出的本地路径（绝对路径，须在工件库/平台目录/会话工作区内）'),
-    conversation: z.string().optional().describe('会话 key；按路径查工作区内的文件时传，用于确定工作区根'),
-  },
-  async ({ id, path: filePath, conversation }) => {
-    if (!id && !filePath) throw new Error('需要 id 或 path');
-    const query = new URLSearchParams();
-    if (id) query.set('id', id);
-    if (filePath) query.set('path', filePath);
-    if (conversation) query.set('conversation', conversation);
-    return textResult(await call('GET', `/api/media/info?${query.toString()}`));
-  }
-);
-
-server.tool(
-  'media_read',
-  '读回媒体的字节：文本类给 text，图片/音视频给 base64。传工件 id 或本地路径之一；可以用 name 指定派生件（如 transcript.txt、frame-01.jpg）。',
-  {
-    id: z.string().optional().describe('工件 id'),
-    path: z.string().optional().describe('本地路径（绝对路径，须在允许范围内）'),
-    name: z.string().optional().describe('派生件文件名；省略时读原始工件'),
-    conversation: z.string().optional().describe('会话 key；按路径读工作区内的文件时传'),
-  },
-  async ({ id, path: filePath, name, conversation }) => {
-    if (!id && !filePath) throw new Error('需要 id 或 path');
-    const query = new URLSearchParams();
-    if (id) query.set('id', id);
-    if (filePath) query.set('path', filePath);
-    if (name) query.set('name', name);
-    if (conversation) query.set('conversation', conversation);
-    return textResult(await call('GET', `/api/media/read?${query.toString()}`));
-  }
-);
-
-server.tool(
-  'media_save',
-  '把一个工件保存到指定会话工作区的 outbox/ 目录，返回可在外发时引用的路径。',
-  {
-    id: z.string().describe('工件 id'),
-    name: z.string().optional().describe('保存成什么文件名；省略时沿用工件原名'),
-    conversation: z.string().describe('会话 key，形如 <平台>:<类型>:<id>；与唤醒提示里的会话 key 一致'),
-  },
-  async ({ id, name, conversation }) => textResult(await call('POST', '/api/media/save', { id, name, conversation }))
-);
-
-// ── 扩展 Hub：只持 Hub 凭据，不拿控制台全权 ──────────────────────────────
-// 真正的授权、连接和调用都在 bridge（读会话令牌 → 预设策略 → runtime）；
-// 本进程不直接读 extensions/ 或 secrets。
 server.tool(
   'ext_list',
   '列出当前会话可见的扩展（外部 MCP server 与技能）。需要把唤醒提示中的会话令牌作为 token 传入。',

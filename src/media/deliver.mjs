@@ -91,6 +91,10 @@ export async function deliverMedia({
       stats.trace.push(trace);
     }
   }
+  for (const item of [...plan.addresses, ...plan.hints, ...plan.dropped]) {
+    stats.trace.push({ id: refs[item.index - 1].mediaId, kind: item.kind, strategy: 'address',
+      index: item.index, status: item.reason || item.note || 'reference', ms: 0 });
+  }
   const hintText = renderMediaHints([...plan.hints, ...plan.dropped]);
   return { parts, lines, hintText, inlineItems: plan.inline, stats };
 }

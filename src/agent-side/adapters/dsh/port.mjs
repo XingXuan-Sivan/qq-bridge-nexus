@@ -124,6 +124,7 @@ export function createDshPort({ client, instance = 'dsh', approvals = new Map() 
   };
 
   return {
+    inputModalities: () => ['text', 'image'],
     // ── 核心（任何平台都必须有）────────────────────────────────────────────
 
     /**

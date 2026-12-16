@@ -55,6 +55,8 @@ import { capabilityOf, mediaInjectionPolicy, renderMediaArtifact, renderMediaHin
 import { materialize } from '../src/media/materialize.mjs';
 import { resolveAddress } from '../src/media/address.mjs';
 import { bindMedia, publicMedia, accessOriginal, readBounded } from '../src/media/resources.mjs';
+import { executeMedia, outputResource, outputSegment } from '../src/media/operations.mjs';
+import { migrateAudio, libraryEntries, libraryResource, createAudioQuota, audioBytes } from '../src/media/audio.mjs';
 import { deliverMedia } from '../src/media/deliver.mjs';
 import { normalizeWorkspace, resolveWorkspace, workspaceKindLabel } from '../src/workspace/model.mjs';
 import { createWorkspaceStore } from '../src/workspace/store.mjs';
@@ -201,7 +203,6 @@ import * as tokenLedger from '../src/token-ledger.js';
 // 目录由 bridge 自己拼（ROOT 在 VM 里已指向 temp），所以这里用真实现即可。
 import { createPricingStore } from '../src/pricing/store.mjs';
 import { withBuiltin } from '../src/pricing/builtins.mjs';
-import * as voiceLib from '../src/send-voice-lib.js';
 import * as stateAcl from '../src/state-acl.mjs';
 import * as bridgeExt from '../src/bridge-extensions.js';
 import { SECURITY_HEADERS } from '../src/http/security.mjs';
@@ -492,7 +493,7 @@ export async function bridgeHarness({ config = {}, savedState, files = {}, globa
   let source = fs.readFileSync(path.join(root, 'src/bridge.js'), 'utf8');
   // 去掉顶层 import（VM 里靠 context 注入提供这些绑定）。
   // 必须按行处理：这些 import 有**多行**写法，用单行正则（/^import[\s\S]*?;/gm）会在
-  // 第一个分号处停下，把紧跟其后的正常代码一起删掉（曾把 `cfg.socialV2.voice = {…}`
+  // 第一个分号处停下，把紧跟其后的正常代码一起删掉（曾把 `cfg.socialV2 = {…}`
   // 整段吞掉，导致语音相关断言在虚拟环境里悄悄失真）。
   source = source.split(/\r?\n/).reduce((acc, line) => {
     if (acc.droppingImport) {
@@ -591,8 +592,7 @@ export async function bridgeHarness({ config = {}, savedState, files = {}, globa
     // 投递路径（deliverPrompt / ensureSession）在切片点之外，测试用它们直接钉语义。
     platformPromptDecide, platformPromptTextFor, stylePromptDecide, stylePromptTextFor, ensureSessionProfile,
     ext, handleNoticeEvent, sendOwnerDirect, tryHandleApprovalReply, looksLikeAdminChannelText,
-    voiceCfg, voiceLibrary, resolveVoicePathForV2, resolveVoicePathForOperator,
-    voiceBudgetCheck, sendVoiceV2, sendVoiceForV2, assertOutboundAuditOk,
+    resourceDependencies, canUseAudio, prepareAudio, assertOutboundAuditOk,
     // 出站现在是队列入账：句柄先回、投递在后台。测试要断言「已经发出去」必须先排空队列，
     // 否则只是抢在微任务前面看一个空数组。
     flushOutbox: () => outbox.flush(),
@@ -714,7 +714,7 @@ export async function bridgeHarness({ config = {}, savedState, files = {}, globa
     // 锁文件探测用（bridge.js 顶层的 consolePortInUse）；
     // 固定桩掉：测试不应该真去 netstat 宿主机。
     execFileSync: () => '',
-    // process 桩要带 env：voice-core / bridge 会读 process.env.FFMPEG_PATH、FFPROBE_PATH 等。
+    // process 桩要带 env：媒体处理与桥接 会读 process.env.FFMPEG_PATH、FFPROBE_PATH 等。
     // 之前只给 pid/platform/kill/exit，导致 `process.env.FFMPEG_PATH` 直接抛 TypeError。
     process: { pid: process.pid, platform: process.platform, kill: process.kill, env: {}, exit: (code) => { throw new Error('unexpected exit ' + code); } },
     setTimeout: (fn, ms) => { const timer = setTimeout(fn, ms); timers.add(timer); return timer; },
@@ -733,7 +733,7 @@ export async function bridgeHarness({ config = {}, savedState, files = {}, globa
     activeStickerBehavior,
     ...httpAccessLib, ...httpStaticLib,
     ...modelPrices, ...dshModel, ...quoteForward, ...roleCard, ...tokenLedger,
-    createScheduler, createWakeScheduler: wakeSchedulerModule.createScheduler, createScheduledNoteStore, scheduledPromptBlock, scheduledDirectPrompt, buildSkipNotice, describeInstant, createSilenceSchedule, peakPresetRanges, describeRange, DIRECT_PASS_MS, ...roleRefreshLib, ...stickerDescribeLib, ...webImageLib, ...tokenGuardLib, ...promptFoldLib, ...autoCompactLib, ...backfillLib, ...rolePerKeyLib, ...manualSilenceLib, ...voiceLib, ...stateAcl, ...bridgeExt,
+    createScheduler, createWakeScheduler: wakeSchedulerModule.createScheduler, createScheduledNoteStore, scheduledPromptBlock, scheduledDirectPrompt, buildSkipNotice, describeInstant, createSilenceSchedule, peakPresetRanges, describeRange, DIRECT_PASS_MS, ...roleRefreshLib, ...stickerDescribeLib, ...webImageLib, ...tokenGuardLib, ...promptFoldLib, ...autoCompactLib, ...backfillLib, ...rolePerKeyLib, ...manualSilenceLib, ...stateAcl, ...bridgeExt,
     // 插件内核与人格解析在 VM 里桩掉：这个夹具只验证 bridge.js 的接线与主链，不加载真插件、不连 soulkit。
     // 命令注册表用真实现（纯内存、无 IO），命令迁移后的行为才能在 VM 里验证。
     createPersonaResolver, createRoleCatalog,
@@ -814,6 +814,8 @@ export async function bridgeHarness({ config = {}, savedState, files = {}, globa
   withoutModality,
   materialize,
   bindMedia, publicMedia, accessOriginal, readBounded,
+  executeMedia, outputResource, outputSegment,
+  migrateAudio, libraryEntries, libraryResource, createAudioQuota, audioBytes,
   resolveAddress,
   deliverMedia,
     resolveWorkspace,

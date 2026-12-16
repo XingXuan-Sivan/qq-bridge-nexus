@@ -1,3 +1,4 @@
+import { audioDefaults } from './audio.mjs';
 // 媒体管线的配置形状：默认值、归一化、校验。
 //
 // 一条消息里的媒体最终怎么处理，由「模态（kind）× 策略（strategy）× 预算」决定；
@@ -29,6 +30,8 @@ export function defaultMediaConfig() {
   return {
     defaults: { strategy: 'auto', budget: { ...DEFAULT_BUDGET } },
     kinds: {},
+    generators: [],
+    audio: { ...audioDefaults },
     transformers: {},
     resolvers: {},
     source: { maxBytes: 64 * 1024 * 1024, timeoutMs: 30000 },
@@ -78,6 +81,7 @@ export function normalizeMediaConfig(raw) {
       },
     },
     kinds: {},
+    generators: Array.isArray(source.generators) ? [...new Set(source.generators.filter(v => typeof v === 'string'))] : [],
     transformers: stringMap(source.transformers),
     resolvers: stringMap(source.resolvers),
     source: {
@@ -101,6 +105,14 @@ export function normalizeMediaConfig(raw) {
     },
   };
 
+  config.audio = {
+    enabled: source.audio?.enabled === true,
+    dir: typeof source.audio?.dir === 'string' && source.audio.dir.trim() ? source.audio.dir.trim() : audioDefaults.dir,
+    defaultVolume: Math.min(4, Math.max(0.1, Number(source.audio?.defaultVolume) || 1)),
+  };
+  for (const field of ['maxBytes', 'maxSeconds', 'maxPerMinute', 'maxPerHour']) {
+    config.audio[field] = clampInt(source.audio?.[field], [0, Number.MAX_SAFE_INTEGER], audioDefaults[field]);
+  }
   if (isPlainObject(source.kinds)) {
     for (const [kind, entry] of Object.entries(source.kinds)) {
       if (!isPlainObject(entry)) continue;

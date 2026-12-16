@@ -36,7 +36,6 @@ import { identityOf, whoOf } from './session/identity.mjs';
 import { hasFactory, readFactoryText } from './profiles/factory.mjs';
 import { compactModelMessage } from './model-view.js';
 import { safeFetch, safeFetchBytes, safeFetchBuffer, looksLikeImageBuffer } from './safe-fetch.js';
-import { AUDIO_EXTS, cleanupTemp, describeAudio, formatBytes, formatDuration, inspectAudio, listAudioFiles, parseTargetKey, processAudioVolume, resolveAudioProcessing, resolveAudioSource, safeJoinLibrary } from './send-voice-lib.js';
 import { discoverSnowLumaConnection, persistSnowLumaEndpoint, persistToken } from './snowluma-conn.js';
 // 上游适配（P7 第四步）：SnowLuma 接收链路的健康判定与兜底探测都在模块里。
 import { createSnowlumaHealth } from './upstream/snowluma-health.mjs';
@@ -122,6 +121,8 @@ import { createArtifactStore, ensureMediaRoots } from './media/artifact.mjs';
 import { createMediaRegistry } from './media/registry.mjs';
 import { httpResolver } from './media/resolvers/http.mjs';
 import { bindMedia, publicMedia, accessOriginal, readBounded } from './media/resources.mjs';
+import { executeMedia, outputResource, outputSegment } from './media/operations.mjs';
+import { migrateAudio, libraryEntries, libraryResource, createAudioQuota, audioBytes } from './media/audio.mjs';
 import { deliverMedia } from './media/deliver.mjs';
 import { capabilityOf, renderMediaUnsupported, withoutModality } from './media/policy.mjs';
 import { imageRenderer, audioRenderer } from './media/renderers/native.mjs';
@@ -708,7 +709,7 @@ function isSilentMarker(text) {
 // 桥接应跳过该回合的自动转发，避免「工具发一条 + 自动转发一条」的重复。
 // 发送落在 say 组，由 op 区分载体；拍一拍/表情不算「已发出文本」，但语音与网图是内容。
 const SEND_TOOL_NAME = 'mcp__snowluma__say';
-const SEND_TOOL_OPS = new Set(['send', 'send_voice', 'send_web_image']);
+const SEND_TOOL_OPS = new Set(['send', 'send_web_image']);
 function isSendToolName(name, args) {
   return String(name ?? '') === SEND_TOOL_NAME && SEND_TOOL_OPS.has(String(args?.op ?? ''));
 }
@@ -1303,7 +1304,12 @@ function loadConfig() {
   const p = path.join(ROOT, 'config.json');
   // 形状不对就在启动时报出来：平台配置只认 `platforms` 段，缺了就补，不做就地改写。
   migrateMessageInjection({ root: PLATFORMS_ROOT, configFile: p });
-  const file = resolveConfig(readJsonSafe(p, null, true));
+  const raw = readJsonSafe(p, null, true);
+  if (migrateAudio(raw)) {
+    fs.copyFileSync(p, p + '.audio-' + Date.now() + '.bak', fs.constants.COPYFILE_EXCL);
+    atomicWriteJson(p, raw);
+  }
+  const file = resolveConfig(raw);
   const platforms = readPlatforms(file);
   const views = platformViews(platforms);
   const platform = normalizePlatform(views.platform);
@@ -1403,32 +1409,6 @@ function loadConfig() {
     }
   };
 
-  // socialV2.voice：语音发送（把准备好的音频文件当 QQ 语音发出去）。
-  // dir 为相对仓库根目录的语音库路径；AI 的 say（op=send_voice） 默认只能从这个目录取文件，
-  // 绝对路径需要显式开 allowAbsolutePath（默认关，避免 prompt injection 读到任意本地文件）。
-  //
-  // 默认**关闭**（enabled/sendVoice 均为 false）：语音是"开口说话"的强表达，且需要你先准备好
-  // 语音库内容。没放音频就让 AI 发语音只会得到一串错误。把音频放进 audio/ 后，
-  // 在控制台「二代仿真 → 语音库与语音发送」里打开开关即可。
-  cfg.socialV2.voice = {
-    enabled: false,
-    dir: 'audio',
-    maxSeconds: 300,
-    maxBytes: 20 * 1024 * 1024,
-    maxPerMinute: 2,
-    maxPerHour: 10,
-    allowAbsolutePath: false,
-    // 音量：默认倍数（1 = 原样）+ 智能音量档位 + ffmpeg 位置（空 = 走 PATH）。
-    // SnowLuma 的 record 段没有增益字段，所以音量必须在本地先调好再发。
-    defaultVolume: 1,
-    loudness: 'normal',
-    ffmpegPath: '',
-    autoReadback: true,
-    ...(cfg.socialV2?.voice ?? {})
-  };
-
-  // socialV2.initialPromptMaxChars：会话「初始提示词」的字数上限。config.json 是用户可编辑的，
-  // 手工写进字符串/负数/超大值时要收敛到安全区间，否则要么保存接口永远报"过长"，要么等于没上限。
   {
     const raw = Number(cfg.socialV2?.initialPromptMaxChars);
     cfg.socialV2.initialPromptMaxChars = Number.isFinite(raw) && raw > 0
@@ -1487,7 +1467,6 @@ function loadConfig() {
   // 动作开关只有一条门：平台在 platform.yml 里声明能力位，动作自己声明需要哪个。
   // 部署策略（语音、表情包这类）由动作的 enabled(cfg) 判，没有第二份开关表。
   cfg.compact = normalizeCompactConfig(file.compact);
-  cfg.voice = { ...cfg.socialV2.voice, ...(file.voice ?? {}) };
   cfg.media = normalizeMediaConfig(file.media);
   // 合并转发的一次读取预算：深度、每层条数、每条字数、全树总字数。
   // 与 media 一样只在这里定义一次，端点只消费；不再有“固定预览几个”的隐藏常数。
@@ -1519,7 +1498,6 @@ function loadConfig() {
   const defaultSocialV2 = {
     ...runtimeV2,
     compact: cfg.compact,
-    voice: cfg.voice,
     initialPromptMaxChars: cfg.limits.initialPromptMaxChars,
   };
   cfg.socialV2 = defaultSocialV2;
@@ -2160,6 +2138,7 @@ async function main() {
   for (const issue of capabilityIssues(actionDeclared())) log(`⚠️ 平台「${activeUserPlatform()}」${issue}`);
   // 媒体管线的运行时（注册表 + 落盘缓存）在第一次用到时装配：那时 OneBot 客户端已建好。
   let mediaRuntimeState = null;
+  const mediaHistory = [];
 // 工件库的周期清理：只在启动与保存配置时 sweep 会让「长期不重启」的机器一直涨。
 let mediaSweepTimer = null;
   // owner 私聊是范围层的永久豁免对象（运维通道）：配置写坏时它仍要能收到告警。
@@ -2631,6 +2610,7 @@ let mediaSweepTimer = null;
       saveConfig: (next) => saveConfigSection('plugins', next),
       deps: {
         roles: roleCatalog,
+        mediaRegistry: () => mediaRuntime().registry,
         commandRegistry,
         adapterRegistry,
         transportRegistry,
@@ -2782,360 +2762,29 @@ let mediaSweepTimer = null;
     return behavior.act(op, args, { key, group });
   }
 
-  // ── 语音发送（把准备好的音频当 QQ 语音条发出） ──────────────────────────────
-  //
-  // 链路：本地音频文件 → SnowLuma 的 record 段 → 网关自带 SILK 编码 → QQ 语音条。
-  // 网关侧事实（v1.14.9 源码确认）：record 段的 file 接受本地路径 / file:// / http(s):// / base64://，
-  // 非 SILK 的音频由网关的 native ffmpeg addon 自动转成 NT SILK，所以这里不做预转码。
-  //
-  // 两条通道，闸门不同（与 /api/send/* 的既有分层一致）：
-  //   - agent=true ：QQ 群里的 AI 调用。必须带有效 agent token，且只能发它自己那个会话。
-  //   - agent=false：操作者（CLI / 控制台，凭 consoleToken）。跳过会话/模式闸门，
-  //                  但仍强制白名单 + 语音限流 + 敏感词审计。
-  // 语音发送时间戳（scopeKey → number[]）：与文本发送分开计数，语音额度独立。
-  const voiceSendTimes = new Map();
-
-  /**
-   * 出站语音的内容审计：与文本一致，凡是「疑似敏感信息 / 含会话令牌」的**文件名**
-   * 都不允许外发（语音的音频内容本身无法审计，但文件名同样会泄露路径与项目信息）。
-   */
   function assertOutboundAuditOk(key, subject) {
     const text = String(subject ?? '');
     const hasKnownToken = [...KNOWN_AGENT_TOKENS].some((t) => t && text.includes(t));
     if (shouldAuditKey(key) && (SENSITIVE_RE.test(text) || hasKnownToken)) {
-      log(`⚠️ 语音发送被安全策略拦截 (${key})：${hasKnownToken ? '文件名含会话令牌' : '文件名疑似含敏感信息'}`);
-      appendActivity(`${key} [voice] 发送被拦截（文件名疑似敏感信息${hasKnownToken ? '/会话令牌' : ''}）`);
-      throw new Error('音频文件名疑似包含敏感信息（路径/凭据/会话令牌），已阻止发送；请重命名后再发');
+      log(`⚠️ 附件发送被安全策略拦截 (${key})：${hasKnownToken ? '文件名含会话令牌' : '文件名疑似含敏感信息'}`);
+      appendActivity(`${key} [media] 发送被拦截（文件名疑似敏感信息${hasKnownToken ? '/会话令牌' : ''}）`);
+      throw new Error('附件文件名疑似包含敏感信息（路径/凭据/会话令牌），已阻止发送；请重命名后再发');
     }
   }
 
-  function voiceCfg() {
-    const v = cfg.socialV2?.voice ?? {};
-    return {
-      enabled: v.enabled !== false,
-      dir: path.resolve(ROOT, String(v.dir ?? 'audio')),
-      maxSeconds: Number(v.maxSeconds) > 0 ? Number(v.maxSeconds) : 300,
-      maxBytes: Number(v.maxBytes) > 0 ? Number(v.maxBytes) : 20 * 1024 * 1024,
-      maxPerMinute: Number(v.maxPerMinute) >= 0 ? Number(v.maxPerMinute) : 2,
-      maxPerHour: Number(v.maxPerHour) >= 0 ? Number(v.maxPerHour) : 10,
-      allowAbsolutePath: v.allowAbsolutePath === true,
-      defaultVolume: Number(v.defaultVolume) > 0 ? Number(v.defaultVolume) : 1,
-      loudness: v.loudness || 'normal',
-      ffmpegPath: process.env.FFMPEG_PATH || v.ffmpegPath || null,
-      autoReadback: v.autoReadback !== false
-    };
-  }
+  const withAudioQuota = createAudioQuota();
+  const canUseAudio = () => cfg.media.audio.enabled && v2ToolEnabled('sendVoice');
+  const audioDir = () => path.resolve(ROOT, cfg.media.audio.dir);
+  const audioLibrary = key => libraryEntries(key, audioDir());
+  const audioResource = (key, id) => libraryResource(key, id, audioDir(), cfg.media.audio.maxBytes);
 
-  function voiceLibrary() {
-    const dir = voiceCfg().dir;
-    const files = listAudioFiles(dir);
-    return files.map((f) => {
-      let stat = null;
-      try { stat = fs.statSync(f); } catch {}
-      return { name: path.relative(dir, f).split(path.sep).join('/'), bytes: stat?.size ?? 0, mtimeMs: stat?.mtimeMs ?? 0 };
-    });
-  }
-
-  /**
-   * 把「AI 给的语音引用」解析成可发送的本地绝对路径。
-   *
-   * 安全边界：**AI 只能从语音库目录里取文件**（防 prompt injection 拿任意本地文件当语音外发）。
-   *
-   * 历史坑（已修）：这里曾经在 `socialV2.voice.allowAbsolutePath: true` 时直接把 AI 给的
-   * 绝对路径交给 resolveAudioSource 解析，于是「AI 传 C:\Users\x\Music\任意.mp3」
-   * 就能把本机任意音频（< 20 MB）发到群里 —— 而 inspectAudio 对「没有音频流」或
-   * ffprobe 不可用的情况是放行的，等于把开关变成了任意文件外发通道。
-   * 现在即使开了这个开关，也要求绝对路径**必须落在语音库目录之内**；
-   * 真要从库外发文件请走操作者通道（resolveVoicePathForOperator / CLI）。
-   */
-  function voicePathInsideLibrary(vc, absPath) {
-    const rel = path.relative(vc.dir, absPath);
-    if (!rel || rel.startsWith('..') || path.isAbsolute(rel)) return null;
-    if (!fs.existsSync(absPath) || !fs.statSync(absPath).isFile()) return null;
-    return safeJoinLibrary(vc.dir, rel);
-  }
-
-  function resolveVoicePathForV2(input) {
-    const vc = voiceCfg();
-    const raw = String(input ?? '').trim();
-    if (!raw) throw new Error('缺少音频：给语音库里的文件名（可用 say（op=list_voices） 查看）');
-    if (/^(base64:\/\/|data:|https?:\/\/)/i.test(raw)) {
-      throw new Error('语音只接受语音库里的本地文件；不接受 base64://、data: 或 http(s):// 来源');
-    }
-    const isAbs = path.isAbsolute(raw) || /^file:\/\//i.test(raw) || raw.startsWith('~');
-
-    let resolved = null;
-    if (isAbs) {
-      const r = resolveAudioSource(raw, {});
-      const confined = r.path ? voicePathInsideLibrary(vc, r.path) : null;
-      if (confined) {
-        resolved = { path: confined, via: `${r.via}+library-confined` };
-      } else {
-        // 只报目录名，不报绝对路径：这条消息会经 MCP 工具错误回给模型，
-        // 而模型面对的是不可信的群聊内容（prompt injection 可能诱导它复述本机路径）。
-        throw new Error(`语音只能从语音库取文件（语音库目录：${path.basename(vc.dir)}）；即使是绝对路径也必须位于语音库之内（socialV2.voice.allowAbsolutePath 已不再放宽 AI 通道）。请把音频放进语音库，或用操作者通道（CLI / 控制台）发送库外文件。`);
-      }
-    } else {
-      // ⚠️ 安全关键：相对路径**只能**在语音库内解析。
-      //
-      // 不能直接丢给 resolveAudioSource —— 它会**先用 process.cwd() 解析相对路径**
-      // （voice-core.js 的 cwd 分支），于是 AI 传 `..\..\某个\本机文件.mp3` 就能读库外文件，
-      // 把 allowAbsolutePath=false 这个闸门整个绕过去（实测可复现）。
-      // 相对路径一律先过 safeJoinLibrary（含 realpath 复核，挡 symlink 逃逸）。
-      const joined = safeJoinLibrary(vc.dir, raw);
-      if (joined && fs.existsSync(joined) && fs.statSync(joined).isFile()) {
-        resolved = { path: joined, via: 'voice-dir-safe' };
-      } else {
-        // 允许省略扩展名：逐个补常见扩展名再在库内试一次（仍然不越出语音库）
-        if (!path.extname(raw)) {
-          for (const ext of AUDIO_EXTS) {
-            const cand = safeJoinLibrary(vc.dir, `${raw}${ext}`);
-            if (cand && fs.existsSync(cand) && fs.statSync(cand).isFile()) {
-              resolved = { path: cand, via: 'voice-dir-safe+ext' };
-              break;
-            }
-          }
-        }
-        if (!resolved) {
-          // 库内没找到：检查是不是"想读库外文件"（这条错误要说清楚，避免误以为是名字写错）
-          const looksLikeEscape = /(^|[\\/])\.\.([\\/]|$)/.test(raw) || path.isAbsolute(raw);
-          if (looksLikeEscape) {
-            throw new Error('语音只能从语音库取文件：路径里出现了「..」或绝对路径，已拒绝（防止读到库外的本机文件）');
-          }
-        }
-      }
-    }
-
-    if (resolved) return { path: resolved.path, via: resolved.via, resolvedFrom: raw };
-
-    // 模糊提示：只列库内文件（绝不回显库外路径）
-    const library = voiceLibrary();
-    const hint = library.length
-      ? `语音库里现有：${library.slice(0, 12).map((x) => x.name).join('、')}${library.length > 12 ? ` 等 ${library.length} 个` : ''}`
-      : `语音库（${path.basename(vc.dir)}）目前是空的，先把音频文件放进去`;
-    // 按 basename 去扩展名做近似匹配（只用于提示）
-    const want = path.basename(raw).toLowerCase();
-    const wantNoExt = want.replace(/\.[^.]+$/, '');
-    const fuzzyHits = library
-      .filter((x) => {
-        const base = path.basename(x.name).toLowerCase();
-        return base === want || base.replace(/\.[^.]+$/, '') === wantNoExt;
-      })
-      .map((x) => x.name);
-    const fuzzy = fuzzyHits.length ? `；近似匹配：${fuzzyHits.join('、')}` : '';
-    throw new Error(`语音库里找不到「${raw}」${fuzzy}。${hint}`);
-  }
-
-  /**
-   * 操作者通道（CLI）的路径解析：允许绝对路径（操作者本来就能读本机文件），
-   * 相对路径先按「语音库」解析，再按当前工作目录解析 —— 这样两种直觉写法都成立。
-   * base64/http 来源仍然禁止：语音应来自本地文件，别让 CLI 变成任意 URL 的外发口子。
-   */
-  function resolveVoicePathForOperator(input) {
-    const vc = voiceCfg();
-    const raw = String(input ?? '').trim();
-    if (!raw) throw new Error('缺少音频路径');
-    if (/^(base64:\/\/|data:|https?:\/\/)/i.test(raw)) {
-      throw new Error('语音只接受本地文件；不接受 base64://、data: 或 http(s):// 来源');
-    }
-    const r = resolveAudioSource(raw, { voiceDir: vc.dir });
-    if (r.path) return { path: r.path, via: r.via, resolvedFrom: raw };
-    const fuzzy = r.candidates?.length ? `；语音库近似匹配：${r.candidates.map((c) => path.basename(c.path)).join('、')}` : '';
-    throw new Error(`找不到音频「${raw}」${fuzzy}`);
-  }
-
-  /**
-   * 语音发送限流：与文本发送分开计数，避免语音吃掉聊天额度（也避免聊天把语音额度耗光）。
-   *
-   * 只**检查**不占额度：额度在真正发出去之后才由 voiceBudgetCommit 记账 ——
-   * 这样参数错、被审计拦截、网关失败都不会白白吃掉配额（否则连失败几次就被假 429 卡住）。
-   */
-  function voiceBudgetCheck(scopeKey, cfgV) {
-    const now = Date.now();
-    const bucket = voiceSendTimes.get(scopeKey) ?? [];
-    const inMinute = bucket.filter((t) => now - t < 60000);
-    const inHour = bucket.filter((t) => now - t < 3600000);
-    if (cfgV.maxPerMinute > 0 && inMinute.length + 1 > cfgV.maxPerMinute) {
-      throw new Error(`语音发送频率超限（每分钟最多 ${cfgV.maxPerMinute} 条），请稍后再试`);
-    }
-    if (cfgV.maxPerHour > 0 && inHour.length + 1 > cfgV.maxPerHour) {
-      throw new Error(`语音发送频率超限（每小时最多 ${cfgV.maxPerHour} 条），请稍后再试`);
-    }
-  }
-
-  /** 语音真正发出后记账（顺带裁掉超过 1 小时的旧时间戳，避免数组无界增长）。 */
-  function voiceBudgetCommit(scopeKey, at = Date.now()) {
-    const bucket = (voiceSendTimes.get(scopeKey) ?? []).filter((t) => at - t < 3600000);
-    bucket.push(at);
-    voiceSendTimes.set(scopeKey, bucket);
-  }
-
-  /**
-   * 底层发送：把音频作为 record 段交给 SnowLuma。
-   * guard=true（agent 通道）时，发送前必须通过 captureSendGuard —— 会话/模式/白名单任一变
-   * 就放弃发送；guard=false（操作者通道）时不套会话闸门（操作者可能不在任何会话里）。
-   *
-   * audio 可传音量设置 { volume, normalize, loudness }：SnowLuma 的 record 段没有增益字段，
-   * 所以音量必须在本地用 ffmpeg 调好再发（临时文件发完即删）。
-   */
-  async function sendVoiceV2(key, filePath, { guard = false, audit = true, audio = null } = {}) {
-    const vc = voiceCfg();
-    // 注意：这里**不检查** vc.enabled —— 那是「AI 能不能发语音」的开关，判定放在
-    // AI 路由（/api/socialV2/send-voice）与 sendVoiceForV2 里。底层只管发，
-    // 否则"默认不启用"会连操作者通道（CLI / 控制台面板 / 图形界面）一起封死。
-    if (audit) assertOutboundAuditOk(key, `[语音:${path.basename(filePath)}]`);
-    let info;
-    try {
-      info = await inspectAudio(filePath, { maxBytes: vc.maxBytes, maxSeconds: vc.maxSeconds });
-    } catch (error) {
-      throw new Error(`音频检查失败：${error?.message ?? error}`);
-    }
-    if (!info.ok) throw new Error(`音频不可发送：${info.error}`);
-
-    // 音量处理（默认原样 → 不产生临时文件）
-    let processed;
-    try {
-      processed = await processAudioVolume(filePath, {
-        volume: audio?.volume ?? vc.defaultVolume,
-        normalize: audio?.normalize === true,
-        loudness: audio?.loudness ?? vc.loudness,
-        ffmpegPath: vc.ffmpegPath
-      });
-    } catch (error) {
-      throw new Error(`音量处理失败：${error?.message ?? error}`);
-    }
-    const sendPath = processed.path;
-
-    const assertSendAllowed = guard ? captureSendGuard(key) : null;
-    try {
-      // 语音条比图片大、要过一次 SILK 转码，给 60s 预算；顺序由会话链保证。
-      const sent = await outbox.sendSegments(key, [{ type: 'voice', data: { file: sendPath } }], {
-        timeoutMs: 60000,
-        audit: false,
-        guard: assertSendAllowed,
-      });
-      const data = sent?.raw;
-      return {
-        messageId: data?.message_id ?? null,
-        bytes: info.size,
-        duration: info.duration ?? null,
-        codec: info.codec ?? '',
-        warnings: info.warnings ?? [],
-        detail: describeAudio(info),
-        // 音量处理信息：mode='original' 表示没动过（没产生临时文件）
-        audioProcessing: processed.detail,
-        volume: processed.volume,
-        loudness: processed.loudness,
-        audioMode: processed.mode
-      };
-    } finally {
-      // 音量处理产物是一次性的：发完（或失败）就删，别把 temp 撑大
-      cleanupTemp(sendPath, processed.converted);
-    }
-  }
-
-  /** 把「我发了条语音」写进二代会话的 recentMessages，让 AI 自己知道刚发过什么。 */
-  function recordVoiceSentV2(key, sent, label) {
-    const st = getSocialV2State(key);
-    const display = label || `[语音 ${sent.detail}]`;
-    const entry = {
-      messageId: sent.messageId ? String(sent.messageId) : null,
-      sender: '我',
-      text: truncateText(display, 200),
-      plain: truncateText(display, 200),
-      quoteTargetIsSelf: false,
-      isOwner: true,
-      ownerLabel: '我',
-      isSelf: true,
-      at: Date.now()
-    };
-    st.recentMessages.push(entry);
-    if (st.recentMessages.length > 200) st.recentMessages = st.recentMessages.slice(-200);
-    markSpokenV2(key, st, entry.at);
-    st.lastActionAt = entry.at;
-    st.wakeConfig.noActionCount = 0;
-    saveSocialV2State();
-  }
-
-  /**
-   * 发完语音后的**落地验证**：把这条消息从网关读回来，确认它真的带着 record 段。
-   *
-   * 为什么不用 fetch_ptt_text 做这件事：那个动作依赖 QQ 侧的语音转写结果，
-   * 而**自己发出去的**语音根本不会产生转写（实测 retcode=100「消息中不包含语音」）。
-   * 想让 AI 确认「语音真的发出去了」，唯一可靠的证据是 get_msg 回读到的 record 段。
-   * 返回 { confirmed, file, duration } 或 null（读不回来不影响"已发送"这个事实）。
-   */
-  async function verifyVoiceMessageSent(messageId) {
-    if (!messageId) return null;
-    try {
-      const httpUrl = String(cfg.userPlatform?.httpUrl || 'http://127.0.0.1:3000').replace(/\/+$/, '');
-      const res = await fetch(`${httpUrl}/get_msg`, {
-        method: 'POST',
-        headers: {
-          'content-type': 'application/json',
-          ...(cfg.userPlatform?.accessToken ? { authorization: `Bearer ${cfg.userPlatform.accessToken}` } : {})
-        },
-        body: JSON.stringify({ message_id: Number(messageId) }),
-        signal: AbortSignal.timeout(30000)
-      });
-      const body = await res.json().catch(() => ({}));
-      if (!res.ok || body.status !== 'ok' || body.retcode !== 0) return null;
-      const segments = Array.isArray(body.data?.message) ? body.data.message : [];
-      const record = segments.find((s) => s?.type === 'record');
-      if (!record) return null;
-      // 注意：只回报「确认成功 + 时长」，**不回传 file/url**。
-      // 私聊消息里 get_msg 会把源文件路径塞进 url（如 D:\...\audio\xxx.mp3），
-      // 回给 AI 就等于把本机路径写进模型上下文（也会被敏感信息审计拦）。
-      return {
-        confirmed: true,
-        duration: record.data?.duration != null ? Number(record.data.duration) : null
-      };
-    } catch (error) {
-      log(`[voice] 发送后回读校验失败（不影响已发送）：${error?.message ?? error}`);
-      return null;
-    }
-  }
-
-  /**
-   * AI 通道入口：解析引用 → 限流 → 发送 → 记账 → 回读校验。
-   * 返回 { messageId, detail, verified, readback }。
-   */
-  async function sendVoiceForV2(key, voiceRef, { label = '', verify = null, readback = false, audio = null } = {}) {
-    const vc = voiceCfg();
-    if (!vc.enabled) throw new Error('语音功能已关闭（socialV2.voice.enabled=false）');
-    const resolved = resolveVoicePathForV2(voiceRef);
-    // 音量参数校验前置（AI 传错时给出可读错误，而不是让 ffmpeg 报奇怪的错）
-    if (audio) resolveAudioProcessing({ volume: audio.volume ?? vc.defaultVolume, normalize: audio.normalize === true, loudness: audio.loudness ?? vc.loudness });
-    voiceBudgetCheck(key, vc);
-    const sent = await sendVoiceV2(key, resolved.path, { guard: true, audit: true, audio });
-    voiceBudgetCommit(key);
-    recordVoiceSentV2(key, sent, label);
-    log(`[voice] ${key} 已发送语音 ${path.basename(resolved.path)} (${sent.detail}, messageId=${sent.messageId ?? '?'})`);
-    appendActivity(`${key} [voice] 发送语音 ${path.basename(resolved.path)} (${sent.detail})`);
-    let readbackText = null;
-    const wantReadback = readback === true;
-    if (wantReadback && sent.messageId) {
-      try {
-        const httpUrl = String(cfg.userPlatform?.httpUrl || 'http://127.0.0.1:3000').replace(/\/+$/, '');
-        const res = await fetch(`${httpUrl}/fetch_ptt_text`, {
-          method: 'POST',
-          headers: {
-            'content-type': 'application/json',
-            ...(cfg.userPlatform?.accessToken ? { authorization: `Bearer ${cfg.userPlatform.accessToken}` } : {})
-          },
-          body: JSON.stringify({ message_id: String(sent.messageId) }),
-          signal: AbortSignal.timeout(30000)
-        });
-        const body = await res.json().catch(() => ({}));
-        if (res.ok && body.status === 'ok' && body.retcode === 0) readbackText = body.data?.text ?? '';
-      } catch (error) {
-        log(`[voice] 语音转写回读失败（不影响已发送）：${error?.message ?? error}`);
-      }
-    }
-    // 默认做「回读到 record 段」的落地校验；转写按需（自己发的语音通常没有转写）。
-    const wantVerify = verify === true || (verify !== false && vc.autoReadback);
-    const verification = wantVerify ? await verifyVoiceMessageSent(sent.messageId) : null;
-    return { ...sent, key, file: resolved.path, via: resolved.via, verification, readback: readbackText };
+  async function prepareAudio(key, data) {
+    const inline = data.file.startsWith('base64://');
+    const file = inline ? null : resolveOutboundPath(key, 'voice', data.file);
+    const name = data.name || (file && path.basename(file)) || 'audio';
+    assertOutboundAuditOk(key, name);
+    const bytes = inline ? Buffer.from(data.file.slice(9), 'base64') : await readBounded(file, cfg.media.audio.maxBytes);
+    data.file = 'base64://' + (await audioBytes(bytes, name, cfg.media)).toString('base64');
   }
 
   // ── 搜图并发送（逻辑在 src/web-image.js；管理员私聊专用，动作 say.send_web_image 默认关闭）──────────
@@ -3335,14 +2984,6 @@ function pluginSessionKey(entry) {
   if (!cfg.owner) {
     log('⚠️  未配置 owner（所有者地址）：审批/管理命令/封闭 agent 模式将全部不可用。请在 config.json 或控制台「访问与安全」页填写 owner 的会话地址');
   }
-  if (cfg.socialV2?.voice?.allowAbsolutePath === true) {
-    // 该开关曾经允许 AI 发送语音库之外的任意本机音频文件（prompt injection 可用来外发文件）。
-    // 现在无论开关如何，AI 通道都只接受语音库内的文件；这里提示它已经不再放宽边界。
-    log('ℹ️  socialV2.voice.allowAbsolutePath=true 已不再放宽 AI 通道：AI 发的语音始终只允许来自语音库（库外文件请用语音工具/CLI 发送）');
-  }
-
-  // 连接层：地址留空时由执行体自己识别（HTTP 执行体按候选端口 + 进程监听端口，
-  // stdio 执行体没有地址）。`agentEvents` 是事件流订阅面，`agentPort` 是调用面。
   const runtime = agentRuntime();
   {
     const ep = await runtime.prepareEndpoint(cfg.agentPlatform);
@@ -4601,6 +4242,16 @@ function pluginSessionKey(entry) {
 
   /** 入站事件里会被当成媒体的 body 类型（与 `src/media/types.mjs` 的 kind 对齐）。 */
   const forwardedMedia = new Map();
+
+  function resourceDependencies(key) {
+    const { registry, store } = mediaRuntime();
+    const deps = { key, registry, store, platform: platformOfKey(key), config: cfg.media,
+      lookup: id => mediaById(key, id), signal: AbortSignal.timeout(cfg.media.source.timeoutMs),
+      library: () => canUseAudio() ? audioLibrary(key) : [],
+      audio: id => canUseAudio() ? audioResource(key, id) : null,
+    };
+    return { ...deps, find: id => outputResource(id, deps) };
+  }
 
   function mediaById(key, id) {
     const st = socialV2.conversations.get(key);
@@ -6109,7 +5760,7 @@ function pluginSessionKey(entry) {
           return;
         }
         // 暂停二代 AI 时，所有带 agent token 的 v2 工具调用一律拒绝
-        if (socialV2.paused && req.headers['x-agent-token'] && (url.pathname.startsWith('/api/socialV2/') || url.pathname.startsWith('/api/send/') || url.pathname.startsWith('/api/images/') || url.pathname.startsWith('/api/media/') || url.pathname.startsWith('/api/presence/'))) {
+        if (socialV2.paused && req.headers['x-agent-token'] && (url.pathname === '/api/inbox/media' || url.pathname.startsWith('/api/socialV2/') || url.pathname.startsWith('/api/send/') || url.pathname.startsWith('/api/images/') || url.pathname.startsWith('/api/media/') || url.pathname.startsWith('/api/presence/'))) {
           sendJson({ ok: false, error: 'AI 已暂停，当前不允许执行 v2 工具' }, 403);
           return;
         }
@@ -8360,18 +8011,33 @@ function pluginSessionKey(entry) {
           return;
         }
         // ── 全局配置：媒体管线（config.media；策略、预算、组件与存储） ───────────
+        if (req.method === 'GET' && url.pathname === '/api/config/media/library') {
+          const id = url.searchParams.get('id');
+          if (!id) { sendJson({ ok: true, items: audioLibrary('console') }); return; }
+          const resource = await audioResource('console', id);
+          if (!resource) { sendJson({ ok: false, error: '素材不可用' }, 404); return; }
+          const audio = await audioBytes(resource.payload, resource.name, cfg.media);
+          sendJson({ ok: true, data: audio.toString('base64') });
+          return;
+        }
         if (req.method === 'GET' && url.pathname === '/api/config/media') {
           const { registry, store } = mediaRuntime();
           await registry.probe({ refresh: url.searchParams.has('refresh') });
           const components = registry.describeAll();
           const strategies = {};
           for (const kind of registry.kinds()) strategies[kind] = registry.registeredStrategies(kind);
-          sendJson({ ok: true, media: cfg.media, components, strategies, storage: await store.stats() });
+          sendJson({ ok: true, media: mediaSettingsView(), components, strategies, storage: await store.stats(),
+            agent: agentRuntimeId(), trace: mediaHistory, inputs: agentPort.inputModalities() });
           return;
         }
         if (req.method === 'POST' && url.pathname === '/api/config/media') {
           const body = await readBody();
           const { registry } = mediaRuntime();
+          const whisper = body.media?.transformers?.whisper;
+          const stored = cfg.media.transformers.whisper;
+          if (whisper && stored && whisper.endpoint === stored.endpoint && !Object.hasOwn(whisper, 'apiKey') && stored.apiKey) {
+            whisper.apiKey = stored.apiKey;
+          }
           const result = validateMediaConfig(body.media, { registry });
           if (!result.ok) {
             sendJson({ ok: false, errors: result.errors }, 400);
@@ -8389,7 +8055,7 @@ function pluginSessionKey(entry) {
             maxBytes: cfg.media.storage.maxBytes,
           }).catch(() => {});
           log(`控制台：媒体配置已更新（默认策略 ${cfg.media.defaults.strategy}，预算 ${cfg.media.defaults.budget.maxItems} 项 / ${Math.round(cfg.media.defaults.budget.maxBytes / 1024)}KB / ${cfg.media.defaults.budget.maxPixels} 像素，存储 ${cfg.media.storage.days} 天 / ${Math.round(cfg.media.storage.maxBytes / 1024 / 1024)}MB）`);
-          sendJson({ ok: true, media: cfg.media });
+          sendJson({ ok: true, media: mediaSettingsView() });
           return;
         }
         if (req.method === 'POST' && url.pathname === '/api/media/clear') {
@@ -8597,14 +8263,6 @@ function pluginSessionKey(entry) {
               total: stickerBehavior()?.entries?.().length ?? 0,
               block: stickerBlockTextV2(key),
             },
-            // 语音库摘要：让 AI 一开始就知道有哪些语音可发（真发之前用 say（op=list_voices） 看详情）。
-            voices: cfg.socialV2?.voice?.enabled === false ? { enabled: false } : {
-              enabled: true,
-              total: voiceLibrary().length,
-              names: voiceLibrary().slice(0, 12).map((v) => v.name),
-              maxSeconds: voiceCfg().maxSeconds,
-              hint: '可用 say（op=list_voices） 查看语音库，再用 say（op=send_voice） 把其中一个当语音发出去'
-            }
           });
           return;
         }
@@ -8645,9 +8303,11 @@ function pluginSessionKey(entry) {
               key, registry: mediaRuntime().registry, config: cfg.media,
               workspace: () => workspaceFor(key).root,
               authorize: () => { if (!permitted()) throw new Error('会话权限已变化'); },
-              signal: AbortSignal.timeout(30000),
+              signal: AbortSignal.timeout(cfg.media.source.timeoutMs),
             };
-            const result = await accessOriginal(mediaById(key, id), { ...body, id }, deps);
+            if (body.op === 'generate' && !v2ToolEnabled('say')) throw new Error('生成未启用');
+            const result = await executeMedia({ ...body, id }, { ...deps, ...resourceDependencies(key) });
+            ext.audit.append('media.operation', { key, op: body.op, ok: result.ok });
             deps.authorize();
             sendJson(result, result.ok ? 200 : 404);
           } catch (error) {
@@ -9107,13 +8767,23 @@ function pluginSessionKey(entry) {
           let mediaType = null;
           let mediaSource = null;
           if (media) {
-            mediaType = String(media.type ?? '').trim();
-            mediaSource = String(media.path ?? media.url ?? '').trim();
+            mediaType = String(media.as ?? media.type ?? '').trim();
+            mediaSource = String(media.id ?? media.path ?? media.url ?? '').trim();
             if (!['image', 'voice', 'video', 'file'].includes(mediaType)) {
               sendJson({ ok: false, error: 'media.type 必须是 image、voice、video 或 file' }, 400);
               return;
             }
-            if (!mediaSource) { sendJson({ ok: false, error: 'media 需要 path 或 url' }, 400); return; }
+            if ([media.id, media.path, media.url].filter(Boolean).length !== 1 || !mediaSource ||
+                (media.path && /^(?:data|base64|https?):/i.test(media.path)) ||
+                (media.url && !/^https?:\/\//i.test(media.url))) {
+              sendJson({ ok: false, error: '请选择一个媒体引用、工作区文件或网络链接' }, 400);
+              return;
+            }
+            if (media.id && !v2ToolEnabled('inbox')) { sendJson({ ok: false, error: '附件读取未启用' }, 403); return; }
+            if (mediaType === 'voice' && (!canUseAudio() || media.url)) {
+              sendJson({ ok: false, error: '语音发送未启用或来源不受支持' }, 403);
+              return;
+            }
           }
           for (const reaction of reactions) {
             const at = reaction.indexOf(':');
@@ -9191,19 +8861,27 @@ function pluginSessionKey(entry) {
             audit: false,
           }));
           if (media) {
-            const data = mediaSource.startsWith('http://') || mediaSource.startsWith('https://')
-              ? { url: mediaSource }
-              : { file: mediaSource };
-            const name = String(media.name ?? '').trim();
-            if (name) data.name = name;
+            const check = () => {
+              if (!agentTokenOk(key, req.headers['x-agent-token']) || !v2SessionAllowed(key) || !sendAllowed(key) ||
+                  !v2ToolEnabled('say') || (media.id && !v2ToolEnabled('inbox')) || (mediaType === 'voice' && !canUseAudio())) {
+                throw new Error('会话或媒体权限已变化');
+              }
+            };
             steps.push({
               kind: 'media',
-              // 归一/内联（读文件、base64）只拖这个会话，不占平台的发送窗口。
-              prepare: () => prepareOutboundSegments(key, [{ type: mediaType, data }], {
-                replyToMessageId: actualReplyToMessageId,
-                atUserId: effectiveAtUserId,
-              }),
-              run: ({ prepared }) => sendPreparedSegments(key, prepared, { timeoutMs: 60000 }),
+              prepare: async () => {
+                check();
+                const segment = await outputSegment(media, resourceDependencies(key));
+                if (segment.data.name) assertOutboundAuditOk(key, segment.data.name);
+                if (mediaType === 'voice') await prepareAudio(key, segment.data);
+                check();
+                return prepareOutboundSegments(key, [segment], { replyToMessageId: actualReplyToMessageId, atUserId: effectiveAtUserId });
+              },
+              run: async ({ prepared }) => {
+                check();
+                if (mediaType === 'voice') return withAudioQuota(key, cfg.media.audio, () => sendPreparedSegments(key, prepared, { timeoutMs: 60000 }));
+                return sendPreparedSegments(key, prepared, { timeoutMs: 60000 });
+              },
             });
           }
           for (const reaction of reactions) {
@@ -9517,231 +9195,6 @@ function pluginSessionKey(entry) {
           }
           return;
         }
-        if (req.method === 'POST' && (url.pathname === '/api/voice/send' || url.pathname === '/api/send/voice')) {
-          const body = await readBody();
-          const agentToken = String(req.headers['x-agent-token'] ?? '').trim();
-          const voice = voiceCfg();
-          // 注意：这里是**操作者通道**（CLI / 控制台面板 / 图形界面），由控制台令牌鉴权。
-          // socialV2.voice.enabled 是「AI 能不能发语音」的总闸，不该连你手动试发一起关掉——
-          // 否则"默认不启用"会变成"谁都发不了"，连放音频试一下都做不到。
-          // AI 通道的开关在 /api/socialV2/send-voice 里单独判定。
-          // /api/send/voice 是 AI 工具入口：带 agent token 时一律按 agent 规则走，
-          // 避免 AI 借用操作者通道绕过「只能发自己会话」的限制。
-          if (url.pathname === '/api/send/voice' && agentToken) {
-            sendJson({
-              ok: false,
-              error: 'AI 请改用 /api/socialV2/send-voice（带 key + token）'
-            }, 403);
-            return;
-          }
-          const key = String(body.target ?? body.key ?? '').trim();
-          const parsedTarget = parseTargetKey(key);
-          if (!parsedTarget) { sendJson({ ok: false, error: 'target 格式应为 <平台>:<类型>:<id>，例如 qq:group:123456789' }, 400); return; }
-          if (!sendAllowed(key)) {
-            sendJson({
-              ok: false,
-              error: `目标 ${key} 未授权（会话详情 → 准入，或全局准入的被动/主动名单）`
-            }, 403);
-            return;
-          }
-          let resolved;
-          try {
-            resolved = resolveVoicePathForOperator(body.file ?? body.path ?? '');
-          } catch (error) {
-            sendJson({ ok: false, error: error?.message ?? String(error) }, 400);
-            return;
-          }
-          // 音量参数先校验（写错了当场告诉你，不要等到发的时候才炸）
-          try {
-            resolveAudioProcessing({
-              volume: body.volume ?? voice.defaultVolume,
-              normalize: body.normalize === true,
-              loudness: body.loudness ?? voice.loudness
-            });
-          } catch (error) {
-            sendJson({ ok: false, error: error.message }, 400);
-            return;
-          }
-          const probe = await inspectAudio(resolved.path, { maxBytes: voice.maxBytes, maxSeconds: voice.maxSeconds });
-          if (!probe.ok) { sendJson({ ok: false, error: probe.error }, 400); return; }
-          const preview = {
-            key,
-            file: resolved.path,
-            via: resolved.via,
-            bytes: probe.size,
-            duration: probe.duration,
-            codec: probe.codec,
-            detail: describeAudio(probe),
-            warnings: probe.warnings ?? [],
-            limits: { maxSeconds: voice.maxSeconds, maxBytes: voice.maxBytes, maxPerMinute: voice.maxPerMinute, maxPerHour: voice.maxPerHour }
-          };
-          if (body.dryRun === true) { sendJson({ ok: true, dryRun: true, ...preview }); return; }
-          const now = Date.now();
-          try {
-            voiceBudgetCheck('operator:cli', voice);
-            const sent = await sendVoiceV2(key, resolved.path, {
-              guard: false,
-              audit: true,
-              audio: {
-                volume: body.volume ?? voice.defaultVolume,
-                normalize: body.normalize === true,
-                loudness: body.loudness ?? voice.loudness
-              }
-            });
-            voiceBudgetCommit('operator:cli', now);
-            log(`[voice] (操作者) ${key} 已发送语音 ${path.basename(resolved.path)} (${sent.detail}${sent.audioMode === 'original' ? '' : '，' + sent.audioProcessing}, messageId=${sent.messageId ?? '?'})`);
-            appendActivity(`${key} [voice] (操作者) 发送语音 ${path.basename(resolved.path)} (${sent.detail})`);
-            // CLI 默认要落地校验（--verify 之外也能给出可信证据）；readback 仅在做"收到的语音"实验时用。
-            const verification = body.verify === false ? null : await verifyVoiceMessageSent(sent.messageId);
-            let readbackText = null;
-            if (body.readback === true && sent.messageId) {
-              try {
-                const httpUrl = String(cfg.userPlatform?.httpUrl || 'http://127.0.0.1:3000').replace(/\/+$/, '');
-                const res = await fetch(`${httpUrl}/fetch_ptt_text`, {
-                  method: 'POST',
-                  headers: {
-                    'content-type': 'application/json',
-                    ...(cfg.userPlatform?.accessToken ? { authorization: `Bearer ${cfg.userPlatform.accessToken}` } : {})
-                  },
-                  body: JSON.stringify({ message_id: String(sent.messageId) }),
-                  signal: AbortSignal.timeout(30000)
-                });
-                const rb = await res.json().catch(() => ({}));
-                if (res.ok && rb.status === 'ok' && rb.retcode === 0) readbackText = rb.data?.text ?? '';
-              } catch (error) {
-                log(`[voice] 转写回读失败：${error?.message ?? error}`);
-              }
-            }
-            sendJson({
-              ok: true,
-              ...preview,
-              messageId: sent.messageId,
-              verified: verification?.confirmed === true,
-              readback: readbackText,
-              audioProcessing: sent.audioProcessing,
-              volume: sent.volume,
-              loudness: sent.loudness
-            });
-          } catch (error) {
-            sendJson({ ok: false, error: error?.message ?? String(error) }, 500);
-          }
-          return;
-        }
-
-        // ── 语音发送（AI 通道：agent token，只能发自己那个会话） ────────────
-        if (req.method === 'POST' && url.pathname === '/api/socialV2/send-voice') {
-          const body = await readBody();
-          const token = agentTokenOf(req);
-          const key = apiKey(body.key ?? body.target);
-          const voice = voiceCfg();
-          if (!voice.enabled) { sendJson({ ok: false, error: '语音功能已关闭' }, 403); return; }
-          if (!key) { sendJson({ ok: false, error: 'key 不能为空（格式 <平台>:<类型>:<id>，例如 qq:private:123456789）' }, 400); return; }
-          if (!token) { sendJson({ ok: false, error: '发送必须携带 agent token' }, 403); return; }
-          if (!agentTokenOk(key, token)) { sendJson({ ok: false, error: agentTokenMismatchMessage(key, token) }, 403); return; }
-          if (!v2ToolEnabled('sendVoice')) { sendJson({ ok: false, error: '工具未启用：say（op=send_voice）' }, 403); return; }
-          if (!v2SessionAllowed(key)) { sendJson({ ok: false, error: '目标不在当前模式允许范围内' }, 403); return; }
-          if (shouldBlockSilentReply(key)) { sendJson({ ok: false, error: '静默模式已开启，当前不允许发送' }, 403); return; }
-          const keyMatch = parseKey(key);
-          if (!keyMatch) { sendJson({ ok: false, error: 'key 格式应为 <平台>:<类型>:<id>，例如 qq:group:123456789' }, 400); return; }
-          const kind = keyMatch.type;
-          const id = Number(keyMatch.id);
-          if (!Number.isFinite(id) || id <= 0 || !sendAllowed(key)) {
-            sendJson({ ok: false, error: '目标不在当前模式允许范围内' }, 403);
-            return;
-          }
-          // 只要名字（解析）不要内容（预览）：dry-run 也必须经过与真发相同的解析与校验。
-          let resolved;
-          try {
-            resolved = resolveVoicePathForV2(body.voice ?? body.file ?? '');
-          } catch (error) {
-            sendJson({ ok: false, error: error?.message ?? String(error) }, 400);
-            return;
-          }
-          try {
-            voiceBudgetCheck(key, voice);
-            if (body.dryRun === true) {
-              const probe = await inspectAudio(resolved.path, { maxBytes: voice.maxBytes, maxSeconds: voice.maxSeconds });
-              if (!probe.ok) { sendJson({ ok: false, error: probe.error }, 400); return; }
-              sendJson({ ok: true, dryRun: true, key, file: resolved.path, detail: describeAudio(probe) });
-              return;
-            }
-            const sent = await sendVoiceForV2(key, body.voice ?? body.file, {
-              label: body.label ? String(body.label).slice(0, 100) : '',
-              verify: body.verify,
-              readback: body.readback === true,
-              // AI 也可以调音量（默认走 config 的 defaultVolume）
-              audio: (body.volume !== undefined || body.normalize === true || body.loudness !== undefined)
-                ? { volume: body.volume, normalize: body.normalize === true, loudness: body.loudness }
-                : null
-            });
-            sendJson({
-              ok: true,
-              key,
-              messageId: sent.messageId,
-              file: path.basename(sent.file),
-              detail: sent.detail,
-              audioProcessing: sent.audioProcessing,
-              // verified=true 表示已用 get_msg 回读到这条消息的 record 段（"真的发出去了"的硬证据）
-              verified: sent.verification?.confirmed === true,
-              readback: sent.readback,
-              warnings: sent.warnings
-            });
-          } catch (error) {
-            // 额度只在真正发出后才记账（voiceBudgetCommit），所以失败路径无需回滚。
-            sendJson({ ok: false, error: error?.message ?? String(error) }, 500);
-          }
-          return;
-        }
-
-        // 语音库列表。两条通道共用：
-        //   - 带 agent token（AI 的 say（op=list_voices））→ 必须带 key，校验会话白名单/工具开关；
-        //   - 不带 agent token（控制台调试面板 / CLI）→ 只需控制台令牌，不需要 key。
-        // 返回一律只有文件名/大小/时长，**不含绝对路径**（AI 侧防路径外泄，控制台侧由试发接口解析）。
-        if (req.method === 'GET' && (url.pathname === '/api/socialV2/voices' || url.pathname === '/api/voice/list')) {
-          const key = apiKey(url.searchParams.get('key'));
-          const voice = voiceCfg();
-          const agentCall = Boolean(req.headers['x-agent-token']);
-          // 与发送接口同样的分层：voice.enabled 只关 AI 通道；操作者（控制台面板）仍可列语音库。
-          if (agentCall && !voice.enabled) { sendJson({ ok: false, error: '语音功能已关闭' }, 403); return; }
-          if (agentCall && !key) { sendJson({ ok: false, error: 'key 不能为空' }, 400); return; }
-          if (agentCall && !agentTokenOk(key, req.headers['x-agent-token'])) { sendJson({ ok: false, error: 'agent token 无效' }, 403); return; }
-          if (agentCall && !v2SessionAllowed(key)) { sendJson({ ok: false, error: '目标不在当前模式允许范围内' }, 403); return; }
-          if (agentCall && !v2ToolEnabled('sendVoice')) { sendJson({ ok: false, error: '工具未启用：say（op=send_voice）' }, 403); return; }
-          const wantProbe = url.searchParams.get('probe') !== '0';
-          try {
-            const files = listAudioFiles(voice.dir);
-            const items = [];
-            for (const f of files.slice(0, 100)) {
-              const entry = { name: path.relative(voice.dir, f).split(path.sep).join('/') };
-              if (wantProbe) {
-                const info = await inspectAudio(f, { maxBytes: voice.maxBytes, maxSeconds: voice.maxSeconds });
-                entry.ok = info.ok;
-                entry.bytes = info.size;
-                entry.detail = info.ok ? describeAudio(info) : null;
-                entry.seconds = info.duration ?? null;
-                if (!info.ok) entry.error = info.error;
-              }
-              items.push(entry);
-            }
-            sendJson({
-              ok: true,
-              key: key || null,
-              dir: agentCall ? undefined : voice.dir,
-              count: items.length,
-              voices: items,
-              limits: { maxSeconds: voice.maxSeconds, maxBytes: voice.maxBytes, maxPerMinute: voice.maxPerMinute, maxPerHour: voice.maxPerHour },
-              // ⚠️ 提示语里也不能出现绝对路径：AI 通道下同样要脱敏（dir 字段已经抑制了，
-              // 但这里的模板字符串曾无条件插值 voice.dir —— 等于从旁边的字段又漏出去一次）。
-              hint: items.length
-                ? '用 say（op=send_voice） 传 name 即可把其中一个当语音发出去'
-                : (agentCall ? '语音库为空：请让管理员先把音频放进语音库' : `语音库为空：把音频文件放进 ${voice.dir} 后重试`)
-            });
-          } catch (error) {
-            sendJson({ ok: false, error: `读取语音库失败：${error?.message ?? error}` }, 500);
-          }
-          return;
-        }
-
         if (req.method === 'POST' && url.pathname === '/api/socialV2/check-send') {
           const body = await readBody();
           const key = apiKey(body.key);
@@ -10332,6 +9785,7 @@ function pluginSessionKey(entry) {
         // 入站工件（state/media/inbound）是内容寻址的只读副本；派生件（derived）可随时重建。
         // 保存只落到当前会话工作区的 outbox/，发送与文本共用 deliverSegments 的同一条出口。
         if (url.pathname.startsWith('/api/media/')) {
+          if (req.headers['x-agent-token']) { sendJson({ ok: false, error: '仅限管理面板' }, 403); return; }
           // 控制台令牌由上面的集中校验负责；这里只解析「操作哪个会话」。
           // 媒体工具由 MCP 进程自己持有控制台令牌，模型不再接触任何凭据。
           const mediaBody = req.method === 'POST' ? await readBody() : null;
@@ -11149,13 +10603,13 @@ function pluginSessionKey(entry) {
     const root = workspaceFor(key).root;
     const candidate = path.isAbsolute(file) ? file : path.resolve(root, file);
     if (!fs.existsSync(candidate)) {
-      const error = new Error(`文件不存在：${candidate}。请传 media_save 返回的绝对路径，或当前会话工作区内的相对路径`);
+      const error = new Error(`文件不存在：${candidate}。请传 media save 返回的绝对路径，或当前会话工作区内的相对路径`);
       error.code = 'file_not_found';
       throw error;
     }
-    const resolved = allowedRootsForSegment(key, type).map((base) => withinRoot(base, candidate)).find(Boolean);
+    const resolved = withinRoot(root, candidate);
     if (!resolved) {
-      const error = new Error(`只能发当前会话工作区里的文件：${candidate}（用 media_save 先落到 outbox/）`);
+      const error = new Error(`只能发当前会话工作区里的文件：${candidate}（用 media save 先落到 outbox/）`);
       error.code = 'workspace_escape';
       throw error;
     }
@@ -11172,18 +10626,6 @@ function pluginSessionKey(entry) {
     return '';
   }
 
-  function allowedRootsForSegment(key, type) {
-    const roots = [workspaceFor(key).root];
-    // 语音库是桥接自己的目录（cfg.voice.dir），不属于任何会话工作区。
-    if (type === 'voice' || type === 'record') {
-      const voiceDir = voiceCfg?.().dir;
-      if (voiceDir) roots.push(voiceDir);
-    }
-    return roots;
-  }
-
-  // 图片类在出站前内联成 base64：不依赖网关能否访问本机文件系统，换平台也成立。
-  // 视频/文件通常很大，保留绝对路径；语音库/临时文件同理。
   const INLINE_OUTBOUND_TYPES = new Set(['image', 'sticker']);
 
   /**
@@ -11202,16 +10644,16 @@ function pluginSessionKey(entry) {
       const type = String(segment.type ?? '');
       if (!OUTBOUND_SEGMENT_TYPES.has(type)) throw new Error(`不支持的消息段：${type || '(空)'}`);
       const data = { ...(segment.data ?? {}) };
+      if (typeof data.file === 'string' && data.file.startsWith('base64://')) {
+        totalBytes += Buffer.byteLength(data.file.slice(9), 'base64');
+      }
       const file = localFileOfSegment({ type, data });
       if (file) {
         // 语音会先经过音量处理产生临时文件；处理链自己保证过存在与时长，这里只做目录约束。
-        if (!fs.existsSync(path.isAbsolute(file) ? file : path.resolve(workspaceFor(key).root, file))
-          && (type === 'voice' || type === 'record')) {
-          return { type, data };
-        }
         const resolved = resolveOutboundPath(key, type, file);
         const size = (await fsp.stat(resolved)).size;
         totalBytes += size;
+        if (totalBytes > limits.maxBytes) throw new Error('附件总大小超过上限');
         if (INLINE_OUTBOUND_TYPES.has(type)) {
           data.file = `base64://${(await fsp.readFile(resolved)).toString('base64')}`;
           // 内联之后不再保留外部地址，避免网关优先取 url 而绕开内联。
@@ -11623,16 +11065,17 @@ function pluginSessionKey(entry) {
     return { parts: result.parts, lines: result.lines, hintText: result.hintText, inline: result.inlineItems };
   }
 
-  /** 媒体去向台账：一条唤醒一行，只记计数，不记内容。 */
+  function mediaSettingsView() {
+    const media = JSON.parse(JSON.stringify(cfg.media));
+    if (media.transformers.whisper) delete media.transformers.whisper.apiKey;
+    return media;
+  }
+
   function noteMediaUsage(key, stats) {
-    if (!stats || !stats.items) return;
-    try {
-      const dir = path.join(STATE_DIR, 'media');
-      fs.mkdirSync(dir, { recursive: true });
-      fs.appendFileSync(path.join(dir, 'usage.jsonl'), `${JSON.stringify({ at: new Date().toISOString(), key, ...stats })}\n`);
-    } catch {
-      // 台账写不进去不影响投递
-    }
+    if (!stats?.items) return;
+    const at = new Date().toISOString();
+    mediaHistory.unshift(...stats.trace.map(row => ({ ...row, at, platform: platformOfKey(key) })));
+    mediaHistory.length = Math.min(100, mediaHistory.length);
   }
 
   function findMessageMedia(key, ref) {
@@ -16895,7 +16338,10 @@ function pluginSessionKey(entry) {
         httpResolver({ fetchBuffer: (url, maxBytes) => safeFetchBytes(url, maxBytes) }),
       ],
       locators: platformMedia.locators,
-      renderers: [imageRenderer(agentRuntimeId()), ...(agentPort.inputModalities().includes('audio') ? [audioRenderer(agentRuntimeId())] : [])],
+      renderers: [
+        { ...imageRenderer('*'), available: () => agentPort.inputModalities().includes('image') },
+        { ...audioRenderer('*'), available: () => agentPort.inputModalities().includes('audio') },
+      ],
     });
     const dir = path.join(STATE_DIR, 'media');
     ensureMediaRoots(dir);

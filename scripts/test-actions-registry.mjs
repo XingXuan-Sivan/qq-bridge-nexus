@@ -23,9 +23,10 @@ const QQ = () => resolve({ platform: 'qq', cfg: {} });
   assert.ok(disabled('say').presence && !disabled('inbox_snapshot').waitMs);
 }
 
-const NAMES = 'inbox_snapshot / say / turn_finish / admin / poke / sticker';
+const NAMES = 'inbox_snapshot / media / say / turn_finish / admin / poke / sticker';
 const GROUPS = [
   'inbox_snapshot：读 since 之后的入站事件与已读水位',
+  'media：按 mediaId 取回附件、处理或生成媒体',
   'say：发文本/媒体/引用/@，返回发送句柄',
   'turn_finish：交代去向（说了/不说/稍后说）',
   'admin：读当前规则正文',
@@ -34,6 +35,7 @@ const GROUPS = [
 ];
 const FULL = [
   'inbox_snapshot：读 since 之后的入站事件与已读水位',
+  'media：按 mediaId 取回附件、处理或生成媒体 · catalog / generate / process / inspect / open / read / save',
   'say：发文本/媒体/引用/@，返回发送句柄',
   'turn_finish：交代去向（说了/不说/稍后说）',
   'admin：读当前规则正文 · get_prompt / report_feedback / get_self_image / cross_group_query / schedule_create / schedule_list / schedule_update / schedule_delete',
@@ -70,22 +72,22 @@ function test(name, run) {
   }
 }
 
-test('qq 解析出 8 组，核心 6 组共 23 个 op，反应面为 poke/sticker', () => {
+test('qq 解析出 8 组，核心 6 组共 26 个 op，反应面为 poke/sticker', () => {
   const resolved = QQ();
-  assert.equal(resolved.groups.length, 7, `组数应为 7，实际 ${resolved.groups.length}`);
+  assert.equal(resolved.groups.length, 8, `组数应为 8，实际 ${resolved.groups.length}`);
   const core = resolved.groups.filter((group) => group.source === 'core');
   const platform = resolved.groups.filter((group) => group.source === 'platform');
-  assert.equal(core.length, 5, '核心组应为 5 个');
+  assert.equal(core.length, 6, '核心组应为 6 个');
   assert.equal(platform.length, 2, '平台组应为 2 个');
   assert.deepEqual(
     core.map((group) => [group.key, group.ops.length]),
     [
-      ['inbox_snapshot', 1], ['say', 6], ['turn_finish', 1], ['presence', 2], ['admin', 10],
+      ['inbox_snapshot', 1], ['media', 8], ['say', 4], ['turn_finish', 1], ['presence', 2], ['admin', 10],
     ],
     '核心组 op 数不符合声明',
   );
   const total = core.reduce((sum, group) => sum + group.ops.length, 0);
-  assert.equal(total, 20, `核心 op 总数应为 20，实际 ${total}`);
+  assert.equal(total, 26, `核心 op 总数应为 26，实际 ${total}`);
   assert.deepEqual(resolved.reactions, ['poke', 'sticker'], '反应面应为 poke/sticker');
 });
 
@@ -93,12 +95,12 @@ test('组顺序按 order 升序排列', () => {
   const resolved = QQ();
   assert.deepEqual(
     resolved.groups.map((group) => group.order),
-    [110, 120, 130, 150, 170, 200, 210],
+    [110, 115, 120, 130, 150, 170, 200, 210],
     '组 order 序列不符合声明',
   );
   const keys = resolved.groups.map((group) => group.key);
   assert.deepEqual(keys, [
-    'inbox_snapshot', 'say', 'turn_finish',
+    'inbox_snapshot', 'media', 'say', 'turn_finish',
     'presence', 'admin', 'poke', 'sticker',
   ], '组顺序必须与 order 一致');
 });
@@ -110,24 +112,19 @@ test('未声明能力位为 unsupported，defaultOff 为 off', () => {
   assert.match(probe.ops[0].why, /平台未声明/, 'unsupported 原因必须说明平台未声明');
   assert.match(probe.ops[0].why, /ghostFlag/, 'unsupported 原因必须带上能力位名字');
 
-  const voice = QQ().groups.find((group) => group.key === 'say')
-    .ops.find((op) => op.op === 'send_voice');
-  assert.ok(voice, 'say 组缺少 send_voice');
-  assert.equal(voice.state, 'off', 'defaultOff 的动作必须是 off');
-  assert.match(voice.why, /默认关闭/, 'off 原因必须说明默认关闭');
-  assert.match(voice.why, /sendVoice/, 'off 原因必须带上能力位名字');
+  assert.ok(!QQ().groups.find(group => group.key === 'say').ops.some(op => op.op.includes('voice')));
 });
 
 test('promptProjection 三档输出与黄金字符串逐字相等', () => {
   const resolved = QQ();
   const names = promptProjection(resolved, 'names');
   assert.equal(names.list, NAMES, 'names 投影不一致');
-  assert.equal(names.list.split(' / ').length, 6, 'names 必须是组名以 / 连接');
+  assert.equal(names.list.split(' / ').length, 7, 'names 必须是组名以 / 连接');
 
   const groups = promptProjection(resolved, 'groups');
   assert.equal(groups.list, GROUPS.join('\n'), 'groups 投影不一致');
   const groupLines = groups.list.split('\n');
-  assert.equal(groupLines.length, 6, 'groups 每行一个组');
+  assert.equal(groupLines.length, 7, 'groups 每行一个组');
   const visibleGroups = resolved.groups.filter((group) => group.ops.some((op) => op.state !== 'unsupported' && op.state !== 'off'));
   groupLines.forEach((line, index) => {
     assert.ok(line.startsWith(`${visibleGroups[index].key}：`), `groups 第 ${index + 1} 行必须以组名和全角冒号开头`);
@@ -157,7 +154,7 @@ test('toolSpecs 只保留有可见 op 的组，并裁掉不可用 op', () => {
   const specs = toolSpecs(resolved);
   assert.deepEqual(
     specs.map((spec) => spec.name),
-    ['inbox_snapshot', 'say', 'turn_finish', 'admin', 'poke', 'sticker'],
+    ['inbox_snapshot', 'media', 'say', 'turn_finish', 'admin', 'poke', 'sticker'],
     'toolSpecs 组集合不一致',
   );
   for (const spec of specs) {

@@ -39,6 +39,8 @@ const VALID = {
   kinds: { image: { strategy: 'auto' }, video: { strategy: 'hint' } },
   transformers: {},
   resolvers: { qq: { timeoutMs: 12000, maxBytes: 4000000 } },
+  generators: [],
+  audio: { enabled: false, dir: 'audio', defaultVolume: 1, maxBytes: 20971520, maxSeconds: 300, maxPerMinute: 2, maxPerHour: 10 },
   source: { maxBytes: 67108864, timeoutMs: 30000 },
   storage: { days: 7, maxBytes: 536870912 },
   derive: { frames: { count: 6, width: 1280 }, ffmpegPath: '' },

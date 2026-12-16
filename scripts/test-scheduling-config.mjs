@@ -225,14 +225,14 @@ test('扁平往返与档位判定：覆盖全部配置项、改一个就是自�
   assert.deepEqual(schedulingPresetDiff(tweaked, 'social-v2'), { budget: { sendPerMinute: 3 } });
 });
 
-test('调度页字段声明：十一组卡片（触发面搬去行为页）、字段带中文标签与预设值，区间拆成两格', () => {
+test('调度页字段声明：十二组卡片（触发面搬去行为页）、字段带中文标签与预设值，区间拆成两格', () => {
   const config = resolveSchedulingConfig({ batch: { quietMs: 2500 } }).config;
   const spec = schedulingFieldSpecs(config, { preset: 'social-v2' });
   const sections = spec.filter((item) => item.type === 'section');
-  assert.equal(sections.length, 11);
+  assert.equal(sections.length, 12);
   assert.deepEqual(sections.map((item) => item.name), [
     'section.wake', 'section.batch', 'section.presence', 'section.budget',
-    'section.spin.idle', 'section.spin.proactive', 'section.spin.dynamic', 'section.pacing', 'section.steer', 'section.delivery', 'section.turn',
+    'section.spin.idle', 'section.spin.proactive', 'section.spin.dynamic', 'section.pacing', 'section.steer', 'section.delivery', 'section.turn', 'section.messageInjection',
   ]);
   for (const section of sections) assert.equal(section.card, true, '每组是一张卡');
   assert.equal(spec.some((item) => String(item.name ?? '').startsWith('trigger.')), false, '触发面不在调度页');

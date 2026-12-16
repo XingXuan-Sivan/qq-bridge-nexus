@@ -40,6 +40,10 @@ export async function readBounded(file, limit, signal) {
 export async function original(ref, { registry, config, signal, ...deps }) {
   const maxBytes = config?.source?.maxBytes ?? 64 * 1024 * 1024;
   signal?.throwIfAborted();
+  if (ref.payload) {
+    if (ref.payload.length > maxBytes) return { reason: '超过取件上限' };
+    return { bytes: ref.payload, mime: ref.mime };
+  }
   const address = await resolveAddress(ref, { registry, exists: deps.exists });
   if (address.type === 'local' && deps.fileInput) {
     const stat = await fs.stat(address.path).catch(() => null);

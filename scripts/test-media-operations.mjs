@@ -1,0 +1,68 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import os from 'node:os';
+import path from 'node:path';
+import fs from 'node:fs';
+import { createMediaRegistry } from '../src/media/registry.mjs';
+import { createArtifactStore, ensureMediaRoots } from '../src/media/artifact.mjs';
+import { executeMedia, outputResource, outputSegment } from '../src/media/operations.mjs';
+import { migrateAudio, libraryEntries, libraryResource, createAudioQuota } from '../src/media/audio.mjs';
+import { normalizeMediaConfig } from '../src/media/config.mjs';
+import { createHostApi } from '../src/plugins/host-api.mjs';
+
+test('媒体注册需要权限，插件卸载撤销覆盖并中止在途调用', async () => {
+  const pending = [];
+  const options = { id: 'sample', stateDir: '.', deps: { registerMedia: (type, definition) => pending.push({ type, definition }) } };
+  assert.equal(createHostApi({ ...options, permissions: [] }).media, undefined);
+  const { media } = createHostApi({ ...options, permissions: ['media:provide'] });
+  const registry = createMediaRegistry({ transformers: [{ id: 'native', strategy: 'extract', kinds: ['video'], run() {} }] });
+  media.transformer({ id: 'cover', priority: 2, strategy: 'extract', kinds: ['video'],
+    run: ({ signal }) => new Promise(resolve => signal.addEventListener('abort', resolve)) });
+  const dispose = registry.install('sample', pending);
+  const processor = registry.transformerFor('video', 'extract');
+  assert.equal(processor.id, 'sample.cover');
+  const result = processor.run({});
+  dispose();
+  await assert.rejects(result, { name: 'AbortError' });
+  assert.equal(registry.transformerFor('video', 'extract').id, 'native');
+});
+
+test('生成需授权，资源只能由原会话显式发送', async t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'media-output-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  await ensureMediaRoots(dir);
+  const store = createArtifactStore({ dir });
+  const registry = createMediaRegistry();
+  registry.install('sample', [{ type: 'generator', definition: { id: 'tts', kinds: ['audio'],
+    run: ({ text }) => ({ kind: 'audio', name: 'a.wav', mime: 'audio/wav', bytes: Buffer.from(text) }) } }]);
+  const deps = { key: 'test:room:x', store, registry, config: normalizeMediaConfig({}), authorize() {} };
+  deps.find = id => outputResource(id, deps);
+  const request = { op: 'generate', generator: 'sample.tts', text: '晚安' };
+  await assert.rejects(executeMedia(request, deps), /未授权/);
+  deps.config.generators.push('sample.tts');
+  const { id } = await executeMedia(request, deps);
+  assert.equal(await outputResource(id, { ...deps, key: 'test:room:y' }), null);
+  assert.equal((await executeMedia({ op: 'inspect', id }, deps)).name, 'a.wav');
+  const segment = await outputSegment({ id, as: 'voice' }, deps);
+  assert.equal(segment.type, 'voice');
+  assert.equal(segment.data.file, 'base64://' + Buffer.from('晚安').toString('base64'));
+  await assert.rejects(outputSegment({ id, as: 'image' }, deps), /不匹配/);
+});
+
+test('素材目录只读接入，迁移不会放开绝对路径，额度失败回滚', async t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'media-audio-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const file = { socialV2: { voice: { enabled: false, dir, allowAbsolutePath: true, maxPerMinute: 1 } } };
+  assert.equal(migrateAudio(file), true);
+  assert.equal(migrateAudio(file), false);
+  assert.equal(file.media.audio.dir, dir);
+  assert.equal(file.media.audio.allowAbsolutePath, undefined);
+  fs.writeFileSync(path.join(dir, 'a.mp3'), '123');
+  const [entry] = libraryEntries('one', dir);
+  assert.equal(await libraryResource('two', entry.id, dir, 100), null);
+  assert.equal((await libraryResource('one', entry.id, dir, 100)).payload.toString(), '123');
+  const quota = createAudioQuota();
+  await assert.rejects(quota('one', file.media.audio, async () => { throw new Error('失败'); }));
+  await quota('one', file.media.audio, async () => true);
+  await assert.rejects(quota('one', file.media.audio, async () => true), /频繁/);
+});

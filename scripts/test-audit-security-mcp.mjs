@@ -45,8 +45,7 @@ const MARKET_TOOLS = (() => {
 // bridge：与平台无关的通用工具。平台 server：核心 7 组 + 平台动作组 + 只读探活 status
 // （拍一拍/表情包是平台动作组，平台 server 起来时先装用户平台侧注册表再读动作表）。
 const BRIDGE_TOOLS = [
-  'ext_call', 'ext_describe', 'ext_list', 'media_inspect',
-  'media_read', 'media_save', 'plugin_install', 'plugin_market',
+  'ext_call', 'ext_describe', 'ext_list', 'plugin_install', 'plugin_market',
   'web_fetch', 'web_search',
 ];
 const PLATFORM_TOOLS = ['status', ...groupsOf('qq').map((group) => group.key)].sort();
@@ -194,7 +193,7 @@ test('platform.yml 的能力位与动作声明互相覆盖（没有永远 unsupp
   }
 });
 
-test('bridge 工具面：10 个通用工具（插件安装那一对要会话令牌），与 stdio 冒烟脚本同一份清单', async () => {
+test('bridge 工具面：7 个通用工具（插件安装那一对要会话令牌），与 stdio 冒烟脚本同一份清单', async () => {
   await withServer('src/mcp/bridge.mjs', async (client) => {
     const { tools } = await client.listTools();
     const names = tools.map((tool) => tool.name).sort();

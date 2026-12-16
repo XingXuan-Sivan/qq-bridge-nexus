@@ -1,7 +1,7 @@
-// 全局配置 → 扩展功能：媒体处理（/api/config/media）。
-// 这里只编辑「策略、预算、缓存」与查看已注册组件；真正的取数/投递组件由平台与执行体注册。
 import { api } from '../../js/api.js';
-import { renderFields } from '../../components/form/form.js';
+import { confirmBox } from '../../components/message-box/message-box.js';
+import { dataTableHtml, initDataTables } from '../../components/table/table.js';
+import { getSwitch, renderFields } from '../../components/form/form.js';
 import { showConsoleToast, esc } from '../../js/ui.js';
 
 const STRATEGY_LABELS = {
@@ -11,8 +11,8 @@ const STRATEGY_LABELS = {
   extract: '抽帧 / 提取内容',
   textify: '按文本读取',
   list: '只列条目',
-  address: '给出地址（路径 / 链接）',
-  hint: '只给提示，由模型自己取',
+  address: '仅引用原件',
+  hint: '仅提示',
 };
 
 const KIND_LABELS = {
@@ -54,7 +54,7 @@ function defaultsFields(media) {
     {
       type: 'number',
       name: 'maxItems',
-      label: '单条消息最多处理几项',
+      label: '单轮最多处理几项',
       value: budget.maxItems ?? 3,
       min: BUDGET_BOUNDS.maxItems.min,
       max: BUDGET_BOUNDS.maxItems.max,
@@ -63,7 +63,7 @@ function defaultsFields(media) {
     {
       type: 'number',
       name: 'maxBytes',
-      label: '单项字节上限',
+      label: '单轮投递字节上限',
       value: budget.maxBytes ?? 8000000,
       min: BUDGET_BOUNDS.maxBytes.min,
       max: BUDGET_BOUNDS.maxBytes.max,
@@ -126,53 +126,105 @@ function defaultsFields(media) {
 function kindField(kind, media) {
   const label = KIND_LABELS[kind] ?? kind;
   const available = strategies[kind] ?? ['auto', 'address', 'hint'];
-  const options = available.map((value) => ({ value, label: STRATEGY_LABELS[value] ?? value }));
-  const chosen = media?.kinds?.[kind]?.strategy ?? 'auto';
+  const options = [{ value: '', label: '跟随默认' }, ...available.map((value) => ({ value, label: STRATEGY_LABELS[value] ?? value }))];
+  const chosen = media?.kinds?.[kind]?.strategy ?? '';
   return { type: 'select', name: `kind-${kind}`, label, options, value: chosen };
 }
 
-function componentLines() {
-  if (!components) return '<p class="meta">还没有读到组件清单。</p>';
+function displayTable(id, columns, rows, empty, refresh) {
+  const host = document.getElementById(id);
+  host.innerHTML = dataTableHtml({
+    columns: columns.map(label => ({ label })), rows: rows.map(cells => ({ cells })), fit: true,
+    refresh: Boolean(refresh), empty, meta: '共 ' + rows.length + ' 项',
+  });
+  initDataTables(host, { onRefresh: refresh });
+}
+
+function diagnostics(result) {
   const rows = [];
-  for (const item of components.resolvers ?? []) {
-    rows.push(`<li>取数 <code>${esc(item.id)}</code>：${item.available ? '可用' : '当前不可用'}（${esc((item.kinds ?? []).join(' / '))}）</li>`);
+  for (const [key, label] of Object.entries({ locators: '定位', resolvers: '取件', transformers: '处理', renderers: '投递', generators: '生成' })) {
+    for (const item of result.components?.[key] ?? []) {
+      const kinds = (item.kinds ?? []).map(k => KIND_LABELS[k] ?? (k === '*' ? '全部' : k)).join('、');
+      const enabled = item.available ? '<span class="tag tag--success">可用</span>' : '<span class="tag">不可用</span>';
+      rows.push([label, esc(item.id ?? result.agent ?? item.agent), esc(kinds), enabled]);
+    }
   }
-  for (const item of components.transformers ?? []) {
-    rows.push(`<li>处理 <code>${esc(item.id)}</code>（${esc(item.strategy)}）：${item.available ? '可用' : '当前不可用'}</li>`);
-  }
-  for (const item of components.renderers ?? []) {
-    rows.push(`<li>投递 <code>${esc(item.agent)}</code>：${item.available ? '可用' : '当前不可用'}（${esc((item.kinds ?? []).join(' / '))}）</li>`);
-  }
-  return rows.length ? `<ul class="meta">${rows.join('')}</ul>` : '<p class="meta">平台与执行体都还没有注册取数或投递组件。</p>';
+  displayTable('mediaComponents', ['环节', '组件', '媒体类型', '状态'], rows, '未注册媒体组件', () => loadMedia(true));
+  const labels = { direct: '直投', processed: '处理完成', reference: '仅引用', source_failed: '取件失败', failed: '处理失败',
+    timeout: '超时或取消', items: '超出项数', pixels: '超出像素', bytes: '超出体积', group: '未点名', strategy: '仅提示', unavailable: '组件不可用' };
+  displayTable('mediaTrace', ['时间', '来源', '类型', '方式', '结果', '耗时'], (result.trace ?? []).map(row => [
+    esc(new Date(row.at).toLocaleString()), esc(row.platform), esc(KIND_LABELS[row.kind] ?? row.kind),
+    esc(STRATEGY_LABELS[row.strategy] ?? row.strategy), esc(labels[row.status] ?? row.status), esc(row.ms + ' ms'),
+  ]), '暂无处理记录', () => loadMedia(true));
+}
+
+async function loadLibrary() {
+  try {
+    const result = await api('/api/config/media/library');
+    if (!result.ok) throw new Error(result.error);
+    displayTable('mediaLibrary', ['素材名', '大小', '操作'], result.items.map(item => [
+      esc(item.name), (item.bytes / 1024).toFixed(1) + ' KB',
+      `<button type="button" class="btn small" data-play-media="${esc(item.id)}">试听</button>`,
+    ]), '素材目录中没有可用音频', loadLibrary);
+  } catch (error) { showConsoleToast(error.message, 'danger'); }
+}
+
+function processorFields() {
+  const audio = current.audio ?? {};
+  const speech = current.transformers?.whisper ?? {};
+  const num = (name, label, value, min, max, unit) => ({ name, type: 'number', label, value, min, max, unit, integer: true });
+  return [
+    num('sourceBytes', '单个原件读取上限', current.source?.maxBytes ?? 67108864, 65536, 268435456, 'B'),
+    num('mediaTimeout', '单轮处理时限', current.source?.timeoutMs ?? 30000, 1000, 120000, '毫秒'),
+    { type: 'section', label: '视频与语音' },
+    { name: 'mediaFfmpeg', type: 'text', label: 'FFmpeg 路径', value: current.derive?.ffmpegPath ?? '', span: 2,
+      hint: '留空使用系统路径。FFprobe 需和 FFmpeg 位于同一目录。' },
+    num('frameCount', '抽帧数量', current.derive?.frames?.count ?? 6, 1, 12, '帧'),
+    num('frameWidth', '画面最长边', current.derive?.frames?.width ?? 1280, 480, 2560, 'px'),
+    { name: 'speechUrl', type: 'text', label: '转写服务地址', value: speech.endpoint ?? '', span: 2,
+      hint: '留空关闭。启用后会把语音和视频音轨交给此服务，可能产生费用。' },
+    { name: 'speechModel', type: 'text', label: '转写模型', value: speech.model ?? '', placeholder: 'whisper-1' },
+    { name: 'speechKey', type: 'password', label: '转写密钥', hint: '留空沿用同一地址的密钥。更换地址需重新填写。' },
+    { type: 'section', label: '发送与生成' },
+    { type: 'switch', name: 'audioEnabled', label: '允许发送语音', checked: audio.enabled === true, hint: '还需开启目标平台的发语音权限。' },
+    { type: 'text', name: 'audioDir', label: '只读素材目录', value: audio.dir ?? 'audio' },
+    num('audioSeconds', '单条语音时长', audio.maxSeconds ?? 300, 1, 3600, '秒'),
+    num('audioVolume', '音量', Math.round((audio.defaultVolume ?? 1) * 100), 10, 400, '%'),
+    num('audioMinute', '每分钟语音上限', audio.maxPerMinute ?? 2, 0, 100, '条'),
+    num('audioHour', '每小时语音上限', audio.maxPerHour ?? 10, 0, 1000, '条'),
+    ...(components?.generators ?? []).map(g => ({ type: 'switch', name: 'generator-' + g.id,
+      label: '允许生成 · ' + g.id, checked: current.generators?.includes(g.id) })),
+  ];
 }
 
 function renderAll() {
+  renderFields(document.getElementById('mediaProcessing'), processorFields(), { columns: 2 });
   const fields = document.getElementById('mediaFields');
   if (fields) renderFields(fields, defaultsFields(current), { columns: 2 });
 
   const kinds = document.getElementById('mediaKinds');
   if (kinds) {
     const known = new Set([...(components?.kinds ?? []).map((item) => item.id), ...Object.keys(current?.kinds ?? {})]);
-    const fields = [...known].filter((kind) => kind !== 'face' && kind !== 'sticker').map((kind) => kindField(kind, current));
+    const fields = [...known].map((kind) => kindField(kind, current));
     if (fields.length) renderFields(kinds, fields, { columns: 2 });
     else kinds.innerHTML = '<p class="meta">还没有可配置的媒体类型。</p>';
   }
-
-  const list = document.getElementById('mediaComponents');
-  if (list) list.innerHTML = componentLines();
 
   const stats = document.getElementById('mediaStorageStats');
   if (stats) stats.textContent = '正在读取工件统计…';
 }
 
-async function loadMedia() {
+async function loadMedia(refresh = false) {
   try {
-    const result = await api('/api/config/media');
+    const result = await api('/api/config/media' + (refresh ? '?refresh=1' : ''));
     if (result.ok === false) throw new Error(result.error || '读取失败');
-    current = result.media ?? null;
-    strategies = result.strategies ?? {};
-    components = result.components ?? null;
-    renderAll();
+    if (!refresh || !current) {
+      current = result.media ?? null;
+      strategies = result.strategies ?? {};
+      components = result.components ?? null;
+      renderAll();
+    }
+    diagnostics(result);
     const stats = document.getElementById('mediaStorageStats');
     if (stats) {
       const count = result.storage?.count ?? 0;
@@ -187,6 +239,7 @@ async function loadMedia() {
         : '存储目前是空的。';
     }
   } catch (error) {
+    if (current) return showConsoleToast(error.message, 'danger');
     const host = document.getElementById('mediaFields');
     if (host) host.innerHTML = `<p class="meta err">读取失败：${esc(error?.message ?? error)}</p>`;
   }
@@ -198,7 +251,11 @@ function readKinds() {
   for (const kind of Object.keys(strategies)) {
     const el = document.getElementById(`kind-${kind}`);
     if (!el) continue;
-    kinds[kind] = { ...(kinds[kind] ?? {}), strategy: el.value };
+    const item = { ...kinds[kind] };
+    if (el.value) item.strategy = el.value;
+    else delete item.strategy;
+    if (Object.keys(item).length) kinds[kind] = item;
+    else delete kinds[kind];
   }
   return kinds;
 }
@@ -216,7 +273,14 @@ export const mediaSection = {
       },
     },
     kinds: readKinds(),
-    transformers: current?.transformers ?? {},
+    source: { maxBytes: numberValue('sourceBytes'), timeoutMs: numberValue('mediaTimeout') },
+    derive: { ffmpegPath: textValue('mediaFfmpeg'), frames: { count: numberValue('frameCount'), width: numberValue('frameWidth') } },
+    audio: { ...current?.audio, enabled: getSwitch(document.getElementById('audioEnabled')), dir: textValue('audioDir'),
+      maxSeconds: numberValue('audioSeconds'), maxPerMinute: numberValue('audioMinute'), maxPerHour: numberValue('audioHour'),
+      defaultVolume: numberValue('audioVolume') / 100 },
+    generators: (components?.generators ?? []).filter(g => getSwitch(document.getElementById('generator-' + g.id))).map(g => g.id),
+    transformers: { ...current?.transformers, whisper: { ...current?.transformers?.whisper, endpoint: textValue('speechUrl'),
+      model: textValue('speechModel'), ...(textValue('speechKey') ? { apiKey: textValue('speechKey') } : {}) } },
     resolvers: current?.resolvers ?? {},
     storage: {
       days: numberValue('storageDays'),
@@ -234,6 +298,8 @@ export const mediaSection = {
       return { ok: false, message: first ? `${first.path}：${first.message}` : (result.error || '保存失败') };
     }
     current = result.media ?? value;
+    document.getElementById('speechKey').value = '';
+    void loadMedia(true);
     return { ok: true, message: '已保存' };
   },
 };
@@ -242,31 +308,46 @@ export function initMediaSection() {
   const host = document.getElementById('mediaPanel');
   if (!host) return;
   host.innerHTML = `<section class="card">
-    <h2>媒体处理</h2>
-    <p class="meta">图片、语音、视频这些模态要不要送进模型、怎么送，都由这张表决定。策略、预算与缓存只影响桥接侧的处理，模型本身能不能看图由执行体的模型决定。</p>
+    <h2>接收与投递</h2>
+    <p class="meta">所有附件都保留原件引用。自动处理会根据模型能力选择直投、抽帧或转写。选择「仅引用」可关闭自动取件。</p>
     <div id="mediaFields"></div>
-    <h3>按类型指定策略</h3>
-    <div id="mediaKinds"></div>
-    <h3>已注册组件</h3>
-    <div id="mediaComponents"></div>
-    <h3>存储与出站</h3>
-    <p class="meta" id="mediaStorageStats">正在读取工件统计…</p>
-    <p><button type="button" class="btn small" id="mediaRefetch">重新探测组件</button>
-      <button type="button" class="btn small danger" id="mediaClearCache">清空工件</button></p>
+    <h3>按类型指定策略</h3><div id="mediaKinds"></div>
+  </section>
+  <section class="card"><h2>原件与处理器</h2><div id="mediaProcessing"></div></section>
+  <section class="card"><h2>媒体组件</h2><div id="mediaComponents"></div></section>
+  <section class="card"><h2>最近处理</h2><div id="mediaTrace"></div></section>
+  <section class="card"><h2>音频素材</h2>
+    <button type="button" class="btn" id="mediaLoadLibrary">查看素材</button>
+    <audio controls hidden id="mediaPlayer"></audio><div id="mediaLibrary"></div>
+  </section>
+  <section class="card"><h2>本地存储</h2>
+    <p class="meta" id="mediaStorageStats">正在读取存储用量…</p>
+    <button type="button" class="btn danger" id="mediaClearCache">清空工件</button>
   </section>`;
-
-  host.querySelector('#mediaRefetch')?.addEventListener('click', () => void loadMedia());
+  host.querySelector('#mediaLoadLibrary').addEventListener('click', loadLibrary);
+  host.querySelector('#mediaLibrary').addEventListener('click', async event => {
+    const id = event.target.closest('[data-play-media]')?.dataset.playMedia;
+    if (!id) return;
+    try {
+      const result = await api('/api/config/media/library?id=' + encodeURIComponent(id));
+      if (!result.data) throw new Error(result.error || '音频不可用');
+      const audio = host.querySelector('#mediaPlayer');
+      audio.src = 'data:audio/mpeg;base64,' + result.data;
+      audio.hidden = false;
+      await audio.play();
+    } catch (error) { showConsoleToast(error.message, 'danger'); }
+  });
   host.querySelector('#mediaClearCache')?.addEventListener('click', async () => {
     try {
+      if (!await confirmBox({ message: '清空所有已生成的媒体工件及派生文件？原平台文件、素材库和工作区文件会保留。', danger: true, confirmText: '清空' })) return;
       const result = await api('/api/media/clear', 'POST', {});
       if (result.ok === false) throw new Error(result.error || '清除失败');
       showConsoleToast(`已清空 ${result.removed ?? 0} 项工件`, 'success');
-      await loadMedia();
+      await loadMedia(true);
     } catch (error) {
       showConsoleToast(`清除失败：${error?.message ?? error}`, 'danger');
     }
   });
-  void loadMedia();
 }
 
 export { loadMedia };

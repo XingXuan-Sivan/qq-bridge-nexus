@@ -1,3 +1,4 @@
+import { download } from './download.mjs';
 import { createHash, randomUUID } from 'node:crypto';
 import { createReadStream, createWriteStream, readFileSync } from 'node:fs';
 import fs from 'node:fs/promises';
@@ -35,19 +36,23 @@ async function digest(file, signal) {
   return hash.digest('hex');
 }
 
-export async function verifyArchive(stream, file, spec, signal, progress) {
-  const hash = createHash('sha256');
+async function copyArchive(stream, file, spec, signal, progress) {
   let size = 0;
   await pipeline(stream, async function* (chunks) {
     for await (const part of chunks) {
       size += part.length;
       if (size > spec.size) throw new Error('安装包超过预期大小');
       progress?.(size, spec.size);
-      hash.update(part);
       yield part;
     }
   }, createWriteStream(file, { flags: 'wx' }), { signal });
-  if (size !== spec.size || hash.digest('hex') !== spec.sha256) throw new Error('安装包校验失败，请重新准备');
+}
+
+export async function verifyArchive(file, spec, signal) {
+  const { size } = await fs.stat(file);
+  if (size !== spec.size || await digest(file, signal) !== spec.sha256) {
+    throw new Error('安装包校验失败，请重新下载安装包。');
+  }
 }
 
 const isReleaseId = id => typeof id === 'string' && /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(id);
@@ -100,33 +105,9 @@ async function readActive(root, signal) {
   return tools;
 }
 
-async function download(file, parent, request, progress, idleMs) {
-  const idle = new AbortController();
-  const signal = AbortSignal.any([parent, idle.signal]);
-  let timer;
-  function reset() {
-    clearTimeout(timer);
-    timer = setTimeout(() => idle.abort(), idleMs);
-  }
-  try {
-    reset();
-    const response = await request(build.url, { signal });
-    if (!response.ok) throw new Error('下载失败 HTTP ' + response.status);
-    await verifyArchive(response.body, file, build, signal, (received, total) => {
-      reset();
-      progress?.(received, total);
-    });
-  } catch (error) {
-    if (idle.signal.aborted) throw new Error('下载长时间没有进展，请检查网络后重试或离线安装。');
-    throw error;
-  } finally {
-    clearTimeout(timer);
-  }
-}
-
-export async function install(root, parent, { archive, request = fetch, progress, idleMs = 30000 } = {}) {
+export async function install(root, parent, { archive, progress, report, request, idleMs, mirror } = {}) {
   if (!build) throw new Error('当前系统请使用本机工具');
-  const signal = AbortSignal.any([parent, AbortSignal.timeout(15 * 60_000)]);
+  const signal = AbortSignal.any([parent, AbortSignal.timeout(2 * 60 * 60_000)]);
   await fs.mkdir(root, { recursive: true });
   root = path.resolve(root);
   await managedDirectory(root);
@@ -136,8 +117,11 @@ export async function install(root, parent, { archive, request = fetch, progress
   let committed = false;
   try {
     const file = path.join(tmp, 'package');
-    if (archive) await verifyArchive(createReadStream(archive), file, build, signal, progress);
-    else await download(file, signal, request, progress, idleMs);
+    if (archive) await copyArchive(createReadStream(archive), file, build, signal, progress);
+    else await download(file, build, signal, { request, idleMs, mirror, progress, report });
+    report?.('校验安装包');
+    await verifyArchive(file, build, signal);
+    report?.('解压工具');
     const prefix = path.basename(build.url).replace(/\.(zip|tar\.xz)$/, '') + '/bin/';
     const tar = process.platform === 'win32' ? path.join(process.env.SystemRoot, 'System32', 'tar.exe') : 'tar';
     await exec(tar, ['-xf', file, ...names.map(name => prefix + name + suffix)],
@@ -149,6 +133,7 @@ export async function install(root, parent, { archive, request = fetch, progress
       hashes[name] = await digest(tools[name], signal);
       await fs.chmod(tools[name], 0o755);
     }
+    report?.('验证音视频功能');
     const version = await checkPair(tools, signal);
     const pointer = path.join(root, 'active.json');
     const old = await fs.readFile(pointer, 'utf8').then(JSON.parse).catch(() => null);
@@ -218,6 +203,7 @@ export function createRuntime(directory, config, { check = checkPair, prepare = 
     throw reason ?? new Error('没有可用的工具');
   }
   const canInstall = !!build && ['managed', 'auto'].includes(mode);
+  let startedAt, retries, lastIssue, mirror, result;
   async function run(requested) {
     await refreshInstalled();
     if (requested === 'uninstall') {
@@ -225,6 +211,7 @@ export function createRuntime(directory, config, { check = checkPair, prepare = 
       await uninstall(root);
       installed = false;
       active = null;
+      result = '卸载成功';
       active = await detect();
       return;
     }
@@ -236,22 +223,34 @@ export function createRuntime(directory, config, { check = checkPair, prepare = 
     }
     signal.throwIfAborted();
     if (!canInstall) throw new Error('当前模式或系统不支持托管安装');
-    transfer = new AbortController();
+    transfer ??= new AbortController();
     action = 'install';
     phase = '连接下载源';
     active = await prepare(root, AbortSignal.any([signal, transfer.signal]), {
-      progress: (size, total) => {
+      mirror,
+      report: (stage, count, issue) => {
+        phase = stage;
+        if (count != null) retries = count;
+        if (issue) lastIssue = issue;
+      },
+      progress: size => {
         received = size;
-        phase = size === total ? '校验与自检中' : '下载中';
+        phase = '下载中';
       },
     });
     installed = true;
+    result = '安装成功';
   }
-  function start(requested = 'detect') {
+  function start(requested = 'detect', useMirror = false) {
     if (pending) return pending;
     signal.throwIfAborted();
     action = requested;
-    phase = '检测中';
+    if (action === 'install') transfer = new AbortController();
+    startedAt = Date.now();
+    retries = 0;
+    mirror = action === 'install' && useMirror === true;
+    result = lastIssue = '';
+    phase = action === 'install' ? '准备安装' : '检测中';
     error = '';
     received = 0;
     pending = run(requested).catch(async e => {
@@ -259,9 +258,10 @@ export function createRuntime(directory, config, { check = checkPair, prepare = 
         await refreshInstalled();
         active = await detect().catch(() => null);
       }
-      if (transfer?.signal.aborted) error = '已取消安装';
+      result = action === 'install' ? '安装失败' : action === 'uninstall' ? '卸载失败' : '检测失败';
+      if (transfer?.signal.aborted) result = error = '已取消安装';
+      else if (e.code === 'ENOSPC') error = '磁盘空间不足，请释放空间后重试。';
       else if (e.name === 'AbortError' || e.name === 'TimeoutError') error = '安装超时，请重试或离线安装。';
-      else if (e.message === 'fetch failed' || e.message === 'terminated') error = '工具包下载中断，请检查网络后重试，也可使用本机工具。';
       else error = String(e.message).slice(0, 280);
     }).finally(() => {
       pending = null;
@@ -275,7 +275,8 @@ export function createRuntime(directory, config, { check = checkPair, prepare = 
     start,
     cancel() { transfer?.abort(); },
     tools: () => action === 'uninstall' ? null : active?.tools,
-    status: () => ({ platform, mode, phase, action, received, installed, busy: !!pending, error, canInstall, size: build?.size,
+    status: () => ({ platform, mode, phase, action, received, installed,
+      startedAt, elapsedMs: pending ? Date.now() - startedAt : 0, retries, lastIssue, mirror, result, busy: !!pending, error, canInstall, size: build?.size,
       source: active?.source, version: active?.version, ready: !!active && action !== 'uninstall' }),
     async dispose() { controller.abort(); await pending; active = null; },
   };

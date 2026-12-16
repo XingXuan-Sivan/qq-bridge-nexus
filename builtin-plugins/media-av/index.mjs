@@ -34,10 +34,10 @@ export function activate(ctx) {
     return status();
   } });
   for (const action of ['detect', 'install', 'uninstall']) {
-    ctx.console.route({ method: 'POST', path: '/' + action, handler: () => {
+    ctx.console.route({ method: 'POST', path: '/' + action, handler: ({ body }) => {
       if (runtime.status().busy) return status();
       if (action === 'uninstall' && running) return { status: 409, json: { ok: false, error: '正在处理媒体，请稍后再卸载' } };
-      runtime.start(action);
+      runtime.start(action, body?.mirror === true);
       return status();
     } });
   }

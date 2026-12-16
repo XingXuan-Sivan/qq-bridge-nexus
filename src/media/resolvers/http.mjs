@@ -9,7 +9,7 @@
  * @param {(url: string, maxBytes?: number) => Promise<{buffer: Buffer, mime?: string}>} deps.fetchBuffer
  * @param {string[]} [deps.kinds]
  */
-export function httpResolver({ fetchBuffer, kinds = ['image', 'sticker', 'video', 'audio', 'file'] } = {}) {
+export function httpResolver({ fetchBuffer, kinds = ['*'] } = {}) {
   if (typeof fetchBuffer !== 'function') throw new Error('httpResolver: 需要 fetchBuffer');
   return {
     id: 'http',

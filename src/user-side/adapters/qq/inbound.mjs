@@ -16,7 +16,7 @@
 // 入站是事实记录，宁可少一笔，也不能丢一条。
 
 import { normalizeSegment } from '../../segments.mjs';
-import { mediaRefFromSegment } from '../../../media/types.mjs';
+import { mediaRefFromSegment } from './media-ref.mjs';
 import { oneBotClient } from './connection.mjs';
 
 /** OneBot 段类型 → 中立段的草稿。没收录的类型走占位文本。 */

@@ -25,6 +25,7 @@ function sniffImageMime(buffer) {
 
 /** 引用里能定位这条媒体的最小信息，用于「同一引用只下载一次」。 */
 export function refKeyOf(mediaRef) {
+  if (mediaRef?.mediaId) return mediaRef.mediaId;
   const ref = mediaRef?.ref ?? {};
   const parts = ['kind', mediaRef?.kind ?? ''];
   for (const key of ['id', 'fileId', 'path', 'file', 'url', 'stickerId', 'faceId', 'emojiId']) {
@@ -72,7 +73,7 @@ export async function materialize(mediaRef, { registry, store, config = {}, orig
   const refKey = refKeyOf(mediaRef);
 
   // ② refs：同一个引用命中已有工件就不再下载。
-  if (store?.refGet) {
+  if (!address && store?.refGet) {
     try {
       const id = await store.refGet(refKey);
       if (id) {
@@ -115,11 +116,11 @@ export async function materialize(mediaRef, { registry, store, config = {}, orig
       const local = await readFile(address.path);
       if (Buffer.isBuffer(local) && local.length) fetched = { bytes: local, mime: mediaRef.mime ?? '' };
     } catch (error) {
-      return empty(`读取本地文件失败：${error?.message ?? error}`);
+      signal?.throwIfAborted();
     }
   }
   if (!fetched) {
-    const resolver = registry?.resolverFor?.(mediaRef.kind) ?? null;
+    const resolver = registry?.resolverFor?.(mediaRef.kind, mediaRef.scope?.platform ?? mediaRef.origin) ?? null;
     if (!resolver) return empty(`没有能取「${mediaRef.kind}」的解析器`);
     try {
       fetched = await resolver.resolve(mediaRef, { config, signal });
@@ -142,7 +143,7 @@ export async function materialize(mediaRef, { registry, store, config = {}, orig
   if (mime.startsWith('image/') || mediaRef.kind === 'image' || mediaRef.kind === 'sticker' || mediaRef.kind === 'face') {
     const sniffed = sniffImageMime(bytes);
     if (!sniffed) return empty('取到的字节不是可识别的图片格式');
-    mime = mime || sniffed;
+    mime = sniffed;
     dims = readDims(bytes);
     if (dims && maxPixels && dims.width * dims.height > maxPixels) {
       return empty(`像素超限（${dims.width}x${dims.height}）`);
@@ -153,7 +154,7 @@ export async function materialize(mediaRef, { registry, store, config = {}, orig
   const width = dims?.width ?? mediaRef.width;
   const height = dims?.height ?? mediaRef.height;
   let saved = null;
-  if (store?.put) {
+  if (store?.put && address?.type !== 'local') {
     try {
       saved = await store.put({
         kind: mediaRef.kind,

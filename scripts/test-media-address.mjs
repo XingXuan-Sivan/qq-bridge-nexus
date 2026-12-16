@@ -17,7 +17,7 @@ function tempStore() {
   return { dir, store: createArtifactStore({ dir, maxBytes: 4 * 1024 * 1024 }) };
 }
 
-test('① 工件优先：同一引用第二次进来不再联网', async () => {
+test('同一引用优先使用平台本地原件', async () => {
   const { dir, store } = tempStore();
   const saved = await store.put({ kind: 'image', mime: 'image/png', bytes: Buffer.from('png'), name: '' });
   const ref = { kind: 'image', ref: { url: 'https://public.invalid/a.png' } };
@@ -28,10 +28,8 @@ test('① 工件优先：同一引用第二次进来不再联网', async () => {
   registry.registerLocator({ id: 'x', kinds: ['image'], locate: () => { locatorCalls += 1; return { path: 'C:/nope.png' }; } });
 
   const address = await resolveAddress(ref, { registry, store, exists: () => true });
-  assert.equal(address.type, 'artifact');
-  assert.equal(address.id, saved.id);
-  assert.equal(address.path, saved.path);
-  assert.equal(locatorCalls, 0, '有工件就不该再问平台');
+  assert.equal(address.type, 'local');
+  assert.equal(locatorCalls, 1);
   fs.rmSync(dir, { recursive: true, force: true });
 });
 

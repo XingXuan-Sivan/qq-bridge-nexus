@@ -74,9 +74,9 @@ export function createMediaRegistry(seed = {}) {
     return () => kinds.delete(key);
   }
 
-  function registerResolver({ id, kinds: declared, available, resolve } = {}) {
+  function registerResolver({ id, kinds: declared, platform, available, resolve } = {}) {
     const entry = {
-      id: asId(id, 'Resolver'),
+      id: asId(id, 'Resolver'), platform,
       kinds: asKinds(declared),
       available: typeof available === 'function' ? available : () => true,
       resolve,
@@ -96,9 +96,9 @@ export function createMediaRegistry(seed = {}) {
    * 这是「原处引用」的扩展点：平台能给出的本地缓存路径、工作区里的文件，都由它回答；
    * 返回 `{ path }` 或 `null`，路径是否可用由调用方再校验一次。
    */
-  function registerLocator({ id, kinds: declared, available, locate } = {}) {
+  function registerLocator({ id, kinds: declared, platform, available, locate } = {}) {
     const entry = {
-      id: asId(id, 'Locator'),
+      id: asId(id, 'Locator'), platform,
       kinds: asKinds(declared),
       available: typeof available === 'function' ? available : () => true,
       locate,
@@ -174,13 +174,13 @@ export function createMediaRegistry(seed = {}) {
   }
 
   /** 唯一能取这个 kind 的 resolver；没有返回 null。 */
-  function resolverFor(kind) {
-    return resolvers.find((entry) => matches(entry, kind) && entry.available()) ?? null;
+  function resolverFor(kind, platform) {
+    return resolvers.find((entry) => matches(entry, kind) && (!entry.platform || !platform || entry.platform === platform) && entry.available()) ?? null;
   }
 
   /** 能定位这个 kind 本地路径的 locator（按注册顺序取第一个可用项）；没有返回 null。 */
-  function locatorFor(kind) {
-    return locators.find((entry) => matches(entry, kind) && entry.available()) ?? null;
+  function locatorFor(kind, platform) {
+    return locators.find((entry) => matches(entry, kind) && (!entry.platform || !platform || entry.platform === platform) && entry.available()) ?? null;
   }
 
   /** 这个 kind 可用的 transformer（按注册顺序，已过滤不可用项）。 */

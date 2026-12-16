@@ -54,6 +54,7 @@ import { deriveMedia } from '../src/media/derive.mjs';
 import { capabilityOf, mediaInjectionPolicy, renderMediaArtifact, renderMediaHints, renderMediaFailure, renderMediaAddress, renderMediaText, renderMediaUnsupported, withoutModality } from '../src/media/policy.mjs';
 import { materialize } from '../src/media/materialize.mjs';
 import { resolveAddress } from '../src/media/address.mjs';
+import { bindMedia, publicMedia, accessOriginal, readBounded } from '../src/media/resources.mjs';
 import { deliverMedia } from '../src/media/deliver.mjs';
 import { normalizeWorkspace, resolveWorkspace, workspaceKindLabel } from '../src/workspace/model.mjs';
 import { createWorkspaceStore } from '../src/workspace/store.mjs';
@@ -812,6 +813,7 @@ export async function bridgeHarness({ config = {}, savedState, files = {}, globa
   renderMediaUnsupported,
   withoutModality,
   materialize,
+  bindMedia, publicMedia, accessOriginal, readBounded,
   resolveAddress,
   deliverMedia,
     resolveWorkspace,

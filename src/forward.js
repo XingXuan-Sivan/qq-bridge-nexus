@@ -8,7 +8,7 @@
 // - 只格式化，不访问网络；调用方负责“id 必须来自当前会话已见消息”的校验
 
 import { truncateText } from './md-to-plain.js';
-import { mediaRefFromSegment } from './media/types.mjs';
+import { mediaRefFromSegment } from './user-side/adapters/qq/media-ref.mjs';
 
 export function sanitizeForwardId(value) {
   const s = String(value ?? '').trim();

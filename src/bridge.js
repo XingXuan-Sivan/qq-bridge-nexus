@@ -35,7 +35,7 @@ import { isDirectReason, noteSpoken, paceVerdict, replyDelayOf, resetPace } from
 import { identityOf, whoOf } from './session/identity.mjs';
 import { hasFactory, readFactoryText } from './profiles/factory.mjs';
 import { compactModelMessage } from './model-view.js';
-import { safeFetch, safeFetchBuffer, looksLikeImageBuffer } from './safe-fetch.js';
+import { safeFetch, safeFetchBytes, safeFetchBuffer, looksLikeImageBuffer } from './safe-fetch.js';
 import { AUDIO_EXTS, cleanupTemp, describeAudio, formatBytes, formatDuration, inspectAudio, listAudioFiles, parseTargetKey, processAudioVolume, resolveAudioProcessing, resolveAudioSource, safeJoinLibrary } from './send-voice-lib.js';
 import { discoverSnowLumaConnection, persistSnowLumaEndpoint, persistToken } from './snowluma-conn.js';
 // 上游适配（P7 第四步）：SnowLuma 接收链路的健康判定与兜底探测都在模块里。
@@ -121,8 +121,8 @@ import { budgetOf, normalizeMediaConfig, validateMediaConfig } from './media/con
 import { createArtifactStore, ensureMediaRoots } from './media/artifact.mjs';
 import { createMediaRegistry } from './media/registry.mjs';
 import { httpResolver } from './media/resolvers/http.mjs';
+import { bindMedia, publicMedia, accessOriginal, readBounded } from './media/resources.mjs';
 import { deliverMedia } from './media/deliver.mjs';
-import { resolveAddress } from './media/address.mjs';
 import { capabilityOf, renderMediaUnsupported, withoutModality } from './media/policy.mjs';
 import { dshImageRenderer } from './media/renderers/dsh.mjs';
 import { framesTransformer } from './media/transformers/frames.mjs';
@@ -4580,16 +4580,8 @@ function pluginSessionKey(entry) {
     if (text) body.push({ type: 'text', text });
     for (const ref of Array.isArray(msg.media) ? msg.media : []) {
       const kind = String(ref?.kind ?? 'image');
-      const type = ['image', 'voice', 'video', 'file', 'sticker'].includes(kind) ? kind : 'file';
-      body.push({
-        type,
-        ...(ref?.url ? { url: ref.url } : {}),
-        // 平台侧的本地线索也带上：读快照时据此给出「文件在哪」，而不是只剩一句「有图」。
-        ...(ref?.file ? { file: String(ref.file) } : {}),
-        ...(ref?.path ? { path: String(ref.path) } : {}),
-        ...(ref?.summary ? { summary: ref.summary } : {}),
-        ...(ref?.name ? { name: ref.name } : {}),
-      });
+      const type = ['image', 'face', 'audio', 'video', 'file', 'sticker'].includes(kind) ? kind : 'file';
+      body.push({ type, ...publicMedia(ref), size: ref.bytes });
     }
     if (Array.isArray(msg.forwardIds) && msg.forwardIds.length) {
       body.push({ type: 'forward', count: msg.forwardIds.length });
@@ -4598,7 +4590,7 @@ function pluginSessionKey(entry) {
       kind: msg.kind === 'poke' ? 'reaction' : 'message',
       at: Number(msg.time) || Date.now(),
       actor: { id: String(msg.userId ?? msg.sender ?? ''), ...(msg.sender ? { name: String(msg.sender) } : {}) },
-      body,
+      body, sources: msg.media,
       ...(msg.seq ? { seq: msg.seq } : {}),
       ...(msg.quoteTargetIsSelf ? { mentions: ['self'] } : {}),
       ...(msg.direct === true ? { directed: true } : {}),
@@ -4608,41 +4600,19 @@ function pluginSessionKey(entry) {
   }
 
   /** 入站事件里会被当成媒体的 body 类型（与 `src/media/types.mjs` 的 kind 对齐）。 */
-  const MEDIA_BODY_TYPES = new Set(['image', 'sticker', 'face', 'video', 'audio', 'voice', 'file']);
+  const forwardedMedia = new Map();
 
-  /**
-   * 读快照时补地址：每条媒体给出「现在能怎么拿到」（工件 id / 本地路径 / 链接）。
-   *
-   * 只在响应里补，不落盘：地址是**此刻**的事实，存下来第二天就是过期谎言。
-   */
-  async function withMediaAddresses(events) {
-    const list = Array.isArray(events) ? events : [];
-    if (!list.length) return list;
-    if (!list.some((event) => (event?.body ?? []).some((item) => MEDIA_BODY_TYPES.has(item?.type)))) return list;
-    const { registry, store } = mediaRuntime();
-    return Promise.all(list.map(async (event) => {
-      const body = Array.isArray(event?.body) ? event.body : [];
-      if (!body.some((item) => MEDIA_BODY_TYPES.has(item?.type))) return event;
-      const next = await Promise.all(body.map(async (item) => {
-        if (!MEDIA_BODY_TYPES.has(item?.type)) return item;
-        try {
-          const kind = item.type === 'voice' ? 'audio' : item.type;
-          const address = await resolveAddress(
-            { kind, ref: { url: item.url, file: item.file, path: item.path, name: item.name } },
-            { registry, store, exists: (file) => fs.existsSync(file) },
-          );
-          return { ...item, address };
-        } catch (error) {
-          return { ...item, address: { type: 'none', reason: `解析地址失败：${error?.message ?? error}` } };
-        }
-      }));
-      return { ...event, body: next };
-    }));
+  function mediaById(key, id) {
+    const st = socialV2.conversations.get(key);
+    for (const msg of [...(st?.recentMessages ?? []), ...(st?.unread ?? [])]) {
+      const ref = msg.media?.find(item => item.mediaId === id);
+      if (ref) return ref;
+    }
+    const found = forwardedMedia.get(id);
+    if (found?.scope.conversation === key) return found;
+    return inboxLog.findMedia(key, id);
   }
-  /**
-   * 回合契约（逻辑在 src/turn/index.mjs）：一个会话同一时刻只有一个回合，
-   * 结账时必须给出一个去向。收尾和许可回收统一走 onSettle。
-   */
+
   const inboxWaiters = new Map();
   const turns = createTurns({
     onSettle: (turn) => settleTurnV2(turn),
@@ -8661,6 +8631,29 @@ function pluginSessionKey(entry) {
           sendJson({ ok: true, closed });
           return;
         }
+        if (req.method === 'POST' && url.pathname === '/api/inbox/media') {
+          const body = await readBody();
+          const key = apiKey(body.key);
+          const token = req.headers['x-agent-token'];
+          const permitted = () => key && token && agentTokenOk(key, token) && v2SessionAllowed(key) && v2ToolEnabled('inbox');
+          if (!permitted()) { sendJson({ ok: false, error: '无权访问当前会话附件' }, 403); return; }
+          try {
+            const id = String(body.id ?? '');
+            const deps = {
+              key, registry: mediaRuntime().registry, config: cfg.media,
+              workspace: () => workspaceFor(key).root,
+              authorize: () => { if (!permitted()) throw new Error('会话权限已变化'); },
+              signal: AbortSignal.timeout(30000),
+            };
+            const result = await accessOriginal(mediaById(key, id), { ...body, id }, deps);
+            deps.authorize();
+            sendJson(result, result.ok ? 200 : 404);
+          } catch (error) {
+            sendJson({ ok: false, error: error.code === 'EEXIST' ? '文件已存在，未覆盖' : '附件操作未完成，请检查权限、原件及参数' }, 400);
+          }
+          return;
+        }
+
         if (req.method === 'POST' && url.pathname === '/api/inbox/snapshot') {
           const body = await readBody();
           const key = apiKey(body.key);
@@ -8729,7 +8722,7 @@ function pluginSessionKey(entry) {
           // 模型原样传回去就能推进已读；inbox 自己的 read 游标由回合收尾（settleTurnV2）推进。
           const visible = body.onlyNew === true ? events.filter(event => !st.modelSeenSeqs.has(event.seq)) : events;
           const readThroughSeq = noteModelMessagesV2(st, visible);
-          sendJson({ ok: true, key, messages: await withMediaAddresses(visible), readThroughSeq, truncated });
+          sendJson({ ok: true, key, messages: visible, readThroughSeq, truncated });
           return;
         }
         if (req.method === 'GET' && url.pathname === '/api/socialV2/unread') {
@@ -10110,24 +10103,6 @@ function pluginSessionKey(entry) {
             }
             log(`合并转发查询失败 ${key} ${id}: ${error?.message ?? error}`);
             sendJson({ ok: false, error: `合并转发查询失败：${error?.message ?? error}` }, 500);
-          }
-          return;
-        }
-        if (req.method === 'POST' && url.pathname === '/api/socialV2/forward-media') {
-          const body = await readBody();
-          const key = apiKey(body.key);
-          const media = Array.isArray(body.media) ? body.media : [];
-          if (!key) { sendJson({ ok: false, error: 'key 不能为空' }, 400); return; }
-          if (req.headers['x-agent-token'] && !agentTokenOk(key, req.headers['x-agent-token'])) { sendJson({ ok: false, error: 'agent token 无效' }, 403); return; }
-          if (req.headers['x-agent-token'] && !v2SessionAllowed(key)) { sendJson({ ok: false, error: '目标不在当前模式允许范围内' }, 403); return; }
-          if (req.headers['x-agent-token'] && !v2ToolEnabled('inbox')) { sendJson({ ok: false, error: '工具未启用：inbox_snapshot（op=snapshot）' }, 403); return; }
-          if (!media.length) { sendJson({ ok: true, key, media: [], images: [] }); return; }
-          try {
-            const images = await fetchMediaData(media, key);
-            sendJson({ ok: true, key, media, images });
-          } catch (error) {
-            log(`转发媒体读取失败 ${key}:`, error?.message ?? error);
-            sendJson({ ok: false, error: `转发媒体读取失败：${error?.message ?? error}` }, 500);
           }
           return;
         }
@@ -12026,7 +12001,14 @@ function pluginSessionKey(entry) {
       remainingChars: budget.remaining,
     });
     budget.remaining = formatted.remainingChars;
-    for (const m of formatted.messages || []) rememberForwardIds(key, m.nestedForwardIds);
+    for (const [index, m] of (formatted.messages ?? []).entries()) {
+      rememberForwardIds(key, m.nestedForwardIds);
+      if (!m.media?.length) continue;
+      const refs = bindMedia(m.media, { platform: platformOfKey(key), conversation: key, messageId: ['forward', id, index].join(':') });
+      for (const ref of refs) forwardedMedia.set(ref.mediaId, ref);
+      while (forwardedMedia.size > 2000) forwardedMedia.delete(forwardedMedia.keys().next().value);
+      m.media = refs.map(publicMedia);
+    }
     if (level >= cfg.forward.maxDepth) return { ...formatted, level };
     for (const m of formatted.messages || []) {
       const ids = (Array.isArray(m.nestedForwardIds) ? m.nestedForwardIds : []).slice(0, cfg.forward.maxMessages);
@@ -14164,6 +14146,9 @@ function pluginSessionKey(entry) {
       time: Number.isFinite(extra.time) ? extra.time : Date.now(),
       ...(extra.backfill ? { backfill: true } : {})
     };
+    msg.media = bindMedia(mediaRefs, {
+      platform: platformOfKey(key), account: extra.account, conversation: key, messageId, seq: msg.seq,
+    });
     st.lastUnreadSeq = msg.seq;
     if (!msg.backfill) {
       st.lastIncomingAt = Date.now();
@@ -14220,6 +14205,9 @@ function pluginSessionKey(entry) {
       poke: { targetId: targetId != null ? String(targetId) : null, targetIsSelf: !!targetIsSelf, groupId: groupId != null ? String(groupId) : null },
       time: Date.now()
     };
+    msg.media = bindMedia(mediaRefs, {
+      platform: platformOfKey(key), account: extra.account, conversation: key, messageId, seq: msg.seq,
+    });
     st.lastUnreadSeq = msg.seq;
     if (!msg.backfill) {
       st.lastIncomingAt = Date.now();
@@ -16162,7 +16150,7 @@ function pluginSessionKey(entry) {
     const quoteTargetIsSelf = await isQuoteTargetSelf(segments, kind, id, event.self?.id, resolveReply);
     if (!canEverRun(key, state)) return;
     // 纯图片/语音/文件也是内容：占位文本由段拼出，正文为空不代表这条消息不存在。
-    const hasBody = Boolean(plainContent) || quoteTargetIsSelf || textContent.trim() !== '';
+    const hasBody = mediaList.length > 0 || Boolean(plainContent) || quoteTargetIsSelf || textContent.trim() !== '';
     if (!hasBody) return;
     // 插件看到的是同一种东西：一个成形的事件封套。
     // 记进会话流之前先让插件判断这条消息该不该存在（入站过滤），派发则在记账之后。
@@ -16208,7 +16196,7 @@ function pluginSessionKey(entry) {
         key, displaySenderName(event), textContent, plainContent, quoteTargetIsSelf,
         event.message?.id ?? null, mediaList, senderId || null,
         mergeForwardIds(extractForwardIds(segments), quotedForwardIds),
-        { ...(kind === 'group' && event.sender?.role ? { groupRole: event.sender.role } : {}), ...extra },
+        { account: event.account, ...(kind === 'group' && event.sender?.role ? { groupRole: event.sender.role } : {}), ...extra },
       );
       emitPluginEvent({ ...inboundEvent, role: receivedRole });
     };
@@ -16852,13 +16840,14 @@ function pluginSessionKey(entry) {
     // 平台自己申报「这份媒体怎么取、本机有没有现成字节」；核心只收 resolver/locator。
     const platformMedia = userPlatformMediaSeeds({
       getImage: (args) => bot.getImage(args),
-      fetchBuffer: (url, maxBytes) => safeFetchBuffer(url, maxBytes),
+      request: (action, params) => bot.request(action, params),
+      fetchBuffer: (url, maxBytes) => safeFetchBytes(url, maxBytes),
       isSafePath: (file) => isSafeLocalMediaPath(file),
       exists: (file) => fs.existsSync(file),
-      readLocalFile: (file) => {
+      readLocalFile: async (file, maxBytes) => {
         try {
           if (!isSafeLocalMediaPath(file) || !fs.existsSync(file)) return null;
-          return { bytes: fs.readFileSync(file) };
+          return { bytes: await readBounded(file, maxBytes) };
         } catch {
           return null;
         }
@@ -16875,7 +16864,7 @@ function pluginSessionKey(entry) {
       resolvers: [
         ...platformMedia.resolvers,
         // 通用的 http 取数不属于任何平台：引用里给了链接、又不是平台私有域名时才用它。
-        httpResolver({ fetchBuffer: (url, maxBytes) => safeFetchBuffer(url, maxBytes) }),
+        httpResolver({ fetchBuffer: (url, maxBytes) => safeFetchBytes(url, maxBytes) }),
       ],
       locators: platformMedia.locators,
       renderers: [dshImageRenderer()],

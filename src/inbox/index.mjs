@@ -21,14 +21,14 @@ export const INBOX_DEFAULT_LIMIT = 50;
 /** 事件种类。`edit` / `recall` 是状态变更，不单独唤醒；`notice` 是桥接写给模型看的出站失败回执。 */
 export const INBOX_KINDS = ['message', 'edit', 'recall', 'reaction', 'presence', 'member', 'digest', 'notice'];
 /** body 段种类（语义段，不是平台消息链）。 */
-export const INBOX_SEGMENT_TYPES = ['text', 'image', 'voice', 'video', 'file', 'sticker', 'forward', 'json', 'notice'];
+export const INBOX_SEGMENT_TYPES = ['text', 'image', 'face', 'audio', 'voice', 'video', 'file', 'sticker', 'forward', 'json', 'notice'];
 
 const DIGEST_FILE = 'digests.jsonl';
 const CURSOR_FILE = 'cursor.json';
 const DAY_FILE_RE = /^events-(\d{4}-\d{2}-\d{2})(?:-(\d+))?\.jsonl$/;
 
 function dirOfKey(rootDir, key) {
-  // `qq:group:903621673` → `<root>/qq/group/903621673`：钥匙本身就是天然分片。
+  // `qq:group:100000006` → `<root>/qq/group/100000006`：钥匙本身就是天然分片。
   const parts = String(key ?? '').split(':').filter(Boolean);
   if (!parts.length) throw new Error('inbox: key 不能为空');
   const safe = parts.map((part) => part.replace(/[^A-Za-z0-9._-]/g, '_'));
@@ -74,7 +74,7 @@ function normalizeSegment(segment) {
   if (!INBOX_SEGMENT_TYPES.includes(type)) return null;
   const out = { type };
   if (typeof segment.text === 'string') out.text = segment.text;
-  for (const field of ['url', 'name', 'size', 'mime', 'width', 'height', 'durationMs', 'count', 'summary']) {
+  for (const field of ['mediaId', 'kind', 'name', 'size', 'mime', 'width', 'height', 'durationMs', 'count', 'summary']) {
     if (segment[field] !== undefined && segment[field] !== null) out[field] = segment[field];
   }
   return out;
@@ -243,8 +243,10 @@ export function createInbox({
     const event = normalizeInboxEvent(raw, { seq, at });
     if (!event) return null;
     const file = activeDayFile(entry, at);
-    appendLine(file, event);
-    const bytes = Buffer.byteLength(`${JSON.stringify(event)}\n`);
+    // 私有来源与消息同寿命，读事件时只返回公开元数据。
+    const record = raw.sources?.length ? { ...event, sources: raw.sources } : event;
+    appendLine(file, record);
+    const bytes = Buffer.byteLength(`${JSON.stringify(record)}\n`);
     entry.seq = event.seq;
     entry.count += 1;
     entry.bytes += bytes;
@@ -276,7 +278,8 @@ export function createInbox({
       for (const row of readLines(day.file)) {
         if (row.seq <= floor) continue;
         if (out.length >= cap) break;
-        out.push(row);
+        const { sources, ...event } = row;
+        out.push(event);
       }
       if (out.length >= cap) break;
     }
@@ -373,5 +376,16 @@ export function createInbox({
     return rows.sort((left, right) => right.bytes - left.bytes);
   }
 
-  return { append, listSince, digest, cursor, advanceTo, stats, dir: root };
+  function findMedia(key, mediaId) {
+    if (!/^m_[a-f0-9]{32}$/.test(mediaId)) return null;
+    for (const day of load(key).days.slice().reverse()) {
+      for (const row of readLines(day.file).reverse()) {
+        const ref = row.sources?.find(item => item.mediaId === mediaId && item.scope?.conversation === key);
+        if (ref) return ref;
+      }
+    }
+    return null;
+  }
+
+  return { append, findMedia, listSince, digest, cursor, advanceTo, stats, dir: root };
 }

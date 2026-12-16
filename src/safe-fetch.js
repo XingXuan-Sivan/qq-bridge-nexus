@@ -223,7 +223,7 @@ function attemptOnce(url, address, limit, binary, budgetMs) {
         headers: {
           host: url.host,
           'user-agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0 Safari/537.36',
-          accept: binary ? 'image/*,*/*;q=0.8' : 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+          accept: binary ? '*/*' : 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
           'accept-language': 'zh-CN,zh;q=0.9',
         },
         servername: url.protocol === 'https:' && !net.isIP(hostname) ? hostname : undefined,
@@ -270,7 +270,7 @@ function attemptOnce(url, address, limit, binary, budgetMs) {
         });
         res.on('end', () => {
           if (settled) return;
-          if (binary) done({ statusCode, buffer: Buffer.concat(chunks) });
+          if (binary) done({ statusCode, mime: String(res.headers['content-type'] ?? '').split(';')[0], buffer: Buffer.concat(chunks) });
           else {
             appendText(decoder.end());
             done({ statusCode, body: chunks.join(''), truncated: false });
@@ -361,7 +361,7 @@ export function looksLikeImageBuffer(buf) {
 }
 
 /** 抓取图片字节并返回 Buffer（带 SSRF 防护，且校验确实为图片）。 */
-export async function safeFetchBuffer(urlString, maxBytes = 8 * 1024 * 1024) {
+export async function safeFetchBytes(urlString, maxBytes = 8 * 1024 * 1024) {
   validateLimit(maxBytes, 'maxBytes');
   const MAX_REDIRECTS = 5;
   let { url, addresses } = await validateFetchUrl(urlString);
@@ -374,12 +374,15 @@ export async function safeFetchBuffer(urlString, maxBytes = 8 * 1024 * 1024) {
       continue;
     }
     if (result.statusCode < 200 || result.statusCode >= 300) {
-      throw new Error(`图片抓取失败：HTTP ${result.statusCode}`);
+      throw new Error(`媒体抓取失败：HTTP ${result.statusCode}`);
     }
-    if (!looksLikeImageBuffer(result.buffer)) {
-      throw new Error(`抓取内容不是有效图片（PNG/JPEG/GIF/WebP）`);
-    }
-    return { url: url.toString(), statusCode: result.statusCode, buffer: result.buffer };
+    return { url: url.toString(), statusCode: result.statusCode, buffer: result.buffer, mime: result.mime };
   }
   throw new Error('重定向次数过多，已停止');
+}
+
+export async function safeFetchBuffer(urlString, maxBytes) {
+  const result = await safeFetchBytes(urlString, maxBytes);
+  if (!looksLikeImageBuffer(result.buffer)) throw new Error('抓取内容不是有效图片（PNG/JPEG/GIF/WebP）');
+  return result;
 }

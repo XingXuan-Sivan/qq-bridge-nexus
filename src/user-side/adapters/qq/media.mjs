@@ -55,7 +55,7 @@ function base64Of(value) {
  * @param {(url: string, maxBytes?: number) => Promise<{buffer: Buffer}>} deps.fetchBuffer  受控抓取
  * @param {(file: string) => {bytes: Buffer}|null} [deps.readLocalFile]
  */
-export function qqResolver({ getImage, fetchBuffer, readLocalFile } = {}) {
+export function qqResolver({ getImage, request, fetchBuffer, readLocalFile } = {}) {
   if (typeof getImage !== 'function' || typeof fetchBuffer !== 'function') {
     throw new Error('qqResolver: 需要 getImage 与 fetchBuffer');
   }
@@ -83,7 +83,7 @@ export function qqResolver({ getImage, fetchBuffer, readLocalFile } = {}) {
       return { reason: `get_image：${error?.message ?? error}` };
     }
     const obj = info && typeof info === 'object' ? info : {};
-    const base64 = base64Of(obj.data) || base64Of(obj.base64) || base64Of(obj.file);
+    const base64 = base64Of(obj.data) || base64Of(obj.base64) || (/^(base64:|data:)/.test(obj.file) ? base64Of(obj.file) : '');
     if (base64) {
       if (base64.length * 3 / 4 > maxBytes) return { reason: 'get_image 返回的图片超过大小上限' };
       return { bytes: Buffer.from(base64, 'base64') };
@@ -96,13 +96,13 @@ export function qqResolver({ getImage, fetchBuffer, readLocalFile } = {}) {
         return { reason: `get_image 的 url：${error?.message ?? error}` };
       }
     }
-    const local = typeof readLocalFile === 'function' && typeof obj.file === 'string' ? readLocalFile(obj.file) : null;
+    const local = typeof readLocalFile === 'function' && typeof obj.file === 'string' ? await readLocalFile(obj.file, maxBytes) : null;
     if (local?.bytes?.length) return { bytes: local.bytes };
     return { reason: 'get_image 没有给出可用内容' };
   }
 
   return {
-    id: 'qq',
+    id: 'qq', platform: 'qq',
     kinds: ['image', 'sticker', 'face', 'video', 'audio', 'file'],
     available: () => true,
     async resolve(mediaRef, { config = {} } = {}) {
@@ -115,6 +115,30 @@ export function qqResolver({ getImage, fetchBuffer, readLocalFile } = {}) {
         const s = String(raw ?? '').trim();
         if (/^https?:\/\//i.test(s) && !urls.includes(s)) urls.push(s);
       };
+      if (['video', 'audio', 'file'].includes(mediaRef.kind)) {
+        const fileId = String(ref.fileId ?? ref.id ?? ref.file ?? '');
+        if (request && fileId && fileId.length <= 512 && !/[\\/\x00-\x1f]/.test(fileId)) {
+          const group = /^qq:group:(\d+)$/.exec(mediaRef.scope?.conversation ?? '');
+          const actions = [['get_file', { file_id: fileId }]];
+          if (group) actions.push(['get_group_file_url', { group_id: Number(group[1]), file_id: fileId }]);
+          if (mediaRef.kind === 'audio') actions.push(['get_record', { file: fileId, out_format: 'wav' }]);
+          for (const [action, params] of actions) {
+            try {
+              const response = await request(action, params);
+              const info = response?.data ?? response;
+              const local = info?.file ?? info?.file_path;
+              if (local && path.isAbsolute(String(local))) {
+                const result = await readLocalFile?.(local, maxBytes);
+                if (result?.bytes?.length) return result;
+              }
+              push(info?.url);
+              if (urls.length) break;
+            } catch { /* 继续检查当前附件的其他来源 */ }
+          }
+        }
+        push(ref.url);
+        return urls.length ? fromUrl(urls, maxBytes) : { reason: '平台没有可读取的原件' };
+      }
       push(ref.url);
       if (isSticker) for (const candidate of emojiCdnCandidates(emojiId)) push(candidate);
 
@@ -139,7 +163,7 @@ export function qqResolver({ getImage, fetchBuffer, readLocalFile } = {}) {
  */
 export function qqLocator({ isSafePath, exists } = {}) {
   return {
-    id: 'qq-local',
+    id: 'qq-local', platform: 'qq',
     kinds: ['image', 'sticker', 'face', 'video', 'audio', 'file'],
     available: () => true,
     locate(mediaRef) {
@@ -157,9 +181,9 @@ export function qqLocator({ isSafePath, exists } = {}) {
 }
 
 /** 平台装配点用：一次给出本平台的取数与定位组件。 */
-export function qqMediaSeeds({ getImage, fetchBuffer, readLocalFile, isSafePath, exists } = {}) {
+export function qqMediaSeeds({ getImage, request, fetchBuffer, readLocalFile, isSafePath, exists } = {}) {
   return {
-    resolvers: [qqResolver({ getImage, fetchBuffer, readLocalFile })],
+    resolvers: [qqResolver({ getImage, request, fetchBuffer, readLocalFile })],
     locators: [qqLocator({ isSafePath, exists })],
   };
 }

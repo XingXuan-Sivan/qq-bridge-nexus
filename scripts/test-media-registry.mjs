@@ -1,7 +1,8 @@
+import { mediaRefFromSegment } from '../src/user-side/adapters/qq/media-ref.mjs';
 // #3 媒体载体与注册表：开放词表、四个注册点、策略收敛，以及 MediaRef 的段归一化。
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { KNOWN_MEDIA_KINDS, hasReference, makeMediaRef, mediaRefFromSegment } from '../src/media/types.mjs';
+import { KNOWN_MEDIA_KINDS, hasReference, makeMediaRef } from '../src/media/types.mjs';
 import { createMediaRegistry } from '../src/media/registry.mjs';
 
 function plainRegistry() {

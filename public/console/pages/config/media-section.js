@@ -149,7 +149,7 @@ function displayTable(id, columns, rows, empty, refresh) {
 
 function diagnostics(result) {
   const rows = [];
-  for (const [key, label] of Object.entries({ locators: '定位', resolvers: '取件', transformers: '处理', renderers: '投递', generators: '生成' })) {
+  for (const [key, label] of Object.entries({ locators: '定位', resolvers: '取件', transformers: '转换', processors: '加工', renderers: '投递', generators: '生成' })) {
     for (const item of result.components?.[key] ?? []) {
       const kinds = (item.kinds ?? []).map(k => KIND_LABELS[k] ?? (k === '*' ? '全部' : k)).join('、');
       const enabled = item.available ? '<span class="tag tag--success">可用</span>' : '<span class="tag">不可用</span>';
@@ -183,11 +183,7 @@ function processorFields() {
   return [
     num('sourceBytes', '单个原件读取上限', current.source?.maxBytes ?? 67108864, 65536, 268435456, 'B'),
     num('mediaTimeout', '单轮处理时限', current.source?.timeoutMs ?? 30000, 1000, 120000, '毫秒'),
-    { type: 'section', label: '视频与语音' },
-    { name: 'mediaFfmpeg', type: 'text', label: 'FFmpeg 路径', value: current.derive?.ffmpegPath ?? '', span: 2,
-      hint: '留空使用系统路径。FFprobe 需和 FFmpeg 位于同一目录。' },
-    num('frameCount', '抽帧数量', current.derive?.frames?.count ?? 6, 1, 12, '帧'),
-    num('frameWidth', '画面最长边', current.derive?.frames?.width ?? 1280, 480, 2560, 'px'),
+    { type: 'section', label: '语音转写' },
     { name: 'speechUrl', type: 'text', label: '转写服务地址', value: speech.endpoint ?? '', span: 2,
       hint: '留空关闭。启用后会把语音和视频音轨交给此服务，可能产生费用。' },
     { name: 'speechModel', type: 'text', label: '转写模型', value: speech.model ?? '', placeholder: 'whisper-1' },
@@ -196,7 +192,6 @@ function processorFields() {
     { type: 'switch', name: 'audioEnabled', label: '允许发送语音', checked: audio.enabled === true, hint: '还需开启目标平台的发语音权限。' },
     { type: 'text', name: 'audioDir', label: '只读素材目录', value: audio.dir ?? 'audio' },
     num('audioSeconds', '单条语音时长', audio.maxSeconds ?? 300, 1, 3600, '秒'),
-    num('audioVolume', '音量', Math.round((audio.defaultVolume ?? 1) * 100), 10, 400, '%'),
     num('audioMinute', '每分钟语音上限', audio.maxPerMinute ?? 2, 0, 100, '条'),
     num('audioHour', '每小时语音上限', audio.maxPerHour ?? 10, 0, 1000, '条'),
     ...(components?.generators ?? []).map(g => ({ type: 'switch', name: 'generator-' + g.id,
@@ -286,10 +281,8 @@ export const mediaSection = {
     },
     kinds: readKinds(),
     source: { maxBytes: numberValue('sourceBytes'), timeoutMs: numberValue('mediaTimeout') },
-    derive: { ffmpegPath: textValue('mediaFfmpeg'), frames: { count: numberValue('frameCount'), width: numberValue('frameWidth') } },
     audio: { ...current?.audio, enabled: getSwitch(document.getElementById('audioEnabled')), dir: textValue('audioDir'),
-      maxSeconds: numberValue('audioSeconds'), maxPerMinute: numberValue('audioMinute'), maxPerHour: numberValue('audioHour'),
-      defaultVolume: numberValue('audioVolume') / 100 },
+      maxSeconds: numberValue('audioSeconds'), maxPerMinute: numberValue('audioMinute'), maxPerHour: numberValue('audioHour') },
     generators: [
       ...(current?.generators ?? []).filter(id => !components?.generators?.some(g => g.id === id)),
       ...(components?.generators ?? []).filter(g => getSwitch(document.getElementById('generator-' + g.id))).map(g => g.id),

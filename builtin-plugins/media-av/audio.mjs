@@ -4,19 +4,11 @@ import path from 'node:path';
 import { promisify } from 'node:util';
 import { execFile, spawn } from 'node:child_process';
 
-export const AUDIO_EXTS = [
-  '.mp3', '.wav', '.ogg', '.oga', '.opus', '.m4a', '.aac', '.flac',
-  '.amr', '.silk', '.slk', '.wma', '.spx'
-];
-
+export const audioFlags = ['-protocol_whitelist', 'file,pipe', '-format_whitelist', 'mp3,wav,ogg,mov,aac,flac,amr,asf,matroska,webm,opus'];
 const SILK_EXTS = new Set(['.silk', '.slk']);
 
 export const DEFAULT_MAX_BYTES = 20 * 1024 * 1024;
 export const DEFAULT_MAX_SECONDS = 300;
-
-export function isAudioFile(file) {
-  return AUDIO_EXTS.includes(path.extname(String(file)).toLowerCase());
-}
 
 export function formatBytes(n) {
   const v = Number(n) || 0;
@@ -32,34 +24,13 @@ export function formatDuration(seconds) {
   return m > 0 ? `${m}分${String(r).padStart(2, '0')}秒` : `${r}秒`;
 }
 
-export function listAudioFiles(dir, { maxDepth = 4 } = {}) {
-  const out = [];
-  const walk = (cur, depth) => {
-    if (depth > maxDepth) return;
-    let entries = [];
-    try {
-      entries = fs.readdirSync(cur, { withFileTypes: true });
-    } catch {
-      return;
-    }
-    for (const e of entries) {
-      if (e.name.startsWith('.')) continue;
-      const full = path.join(cur, e.name);
-      if (e.isDirectory()) walk(full, depth + 1);
-      else if (e.isFile() && isAudioFile(e.name)) out.push(full);
-    }
-  };
-  walk(path.resolve(dir), 0);
-  return out.sort((a, b) => a.localeCompare(b, 'zh-Hans-CN'));
-}
-
-export async function probeAudio(file, { ffprobePath = process.env.FFPROBE_PATH || 'ffprobe', timeoutMs = 10000 } = {}) {
+export async function probeAudio(file, { ffprobePath = process.env.FFPROBE_PATH || 'ffprobe', timeoutMs = 10000, signal } = {}) {
   try {
     const { stdout: raw } = await promisify(execFile)(ffprobePath, [
-      '-v', 'error', '-protocol_whitelist', 'file,pipe',
+      '-v', 'error', ...audioFlags,
       '-show_entries', 'format=duration,format_name:stream=codec_name,codec_type,sample_rate,channels',
       '-of', 'json', file,
-    ], { timeout: timeoutMs, windowsHide: true });
+    ], { timeout: timeoutMs, windowsHide: true, signal });
     const j = JSON.parse(raw);
     const streams = Array.isArray(j.streams) ? j.streams : [];
     const audio = streams.find((s) => s.codec_type === 'audio');
@@ -79,6 +50,7 @@ export async function probeAudio(file, { ffprobePath = process.env.FFPROBE_PATH 
 export async function inspectAudio(file, {
   maxBytes = DEFAULT_MAX_BYTES,
   maxSeconds = DEFAULT_MAX_SECONDS,
+  signal,
   ffprobePath = process.env.FFPROBE_PATH || 'ffprobe'
 } = {}) {
   const warnings = [];
@@ -87,21 +59,14 @@ export async function inspectAudio(file, {
   if (!st.isFile()) return { ok: false, error: '不是文件（目录？）' };
   if (st.size === 0) return { ok: false, error: '文件为空' };
   if (st.size > maxBytes) return { ok: false, size: st.size, error: `文件过大（${formatBytes(st.size)} > 上限 ${formatBytes(maxBytes)}）` };
-  if (!isAudioFile(file)) warnings.push(`扩展名 ${path.extname(file) || '(无)'} 不在常见音频列表内，将交给网关自行识别`);
 
-  if (SILK_EXTS.has(path.extname(file).toLowerCase())) {
-    return { ok: true, size: st.size, duration: null, codec: 'silk', formatName: 'silk', warnings };
-  }
-  const p = await probeAudio(file, { ffprobePath });
-  if (!p.ok) {
-    warnings.push(`无法探测时长（${p.reason}）：将不做时长校验，直接交给网关`);
-    return { ok: true, size: st.size, duration: null, codec: '', formatName: '', warnings };
-  }
+  if (SILK_EXTS.has(path.extname(file).toLowerCase())) return { ok: false, error: '无法核验 SILK 时长，请转换为 WAV' };
+  const p = await probeAudio(file, { ffprobePath, signal });
+  if (!p.ok || !p.codec || !(p.duration > 0)) return { ok: false, error: '音频格式或时长无法确认' };
   if (p.duration > maxSeconds) {
     return { ok: false, size: st.size, duration: p.duration, codec: p.codec, error: `时长 ${formatDuration(p.duration)} 超过上限 ${formatDuration(maxSeconds)}` };
   }
   if (p.duration > 60) warnings.push(`时长 ${formatDuration(p.duration)} 较长`);
-  if (!p.codec) warnings.push('没找到音频流，网关转码可能失败');
   return {
     ok: true, size: st.size, duration: p.duration, codec: p.codec,
     formatName: p.formatName, sampleRate: p.sampleRate, channels: p.channels, warnings
@@ -114,7 +79,6 @@ export const LOUDNESS_TARGETS = { quiet: -20, normal: -16, loud: -13 };
 
 export function resolveAudioProcessing({ volume = 1, normalize = false, loudness = 'normal' } = {}) {
   if (normalize === true) {
-
     if (typeof loudness === 'number') {
       if (!Number.isFinite(loudness) || loudness < -40 || loudness > -5) {
         throw new Error(`目标响度需在 -40 ~ -5 LUFS 之间，收到 ${loudness}`);
@@ -135,23 +99,14 @@ export function resolveAudioProcessing({ volume = 1, normalize = false, loudness
   return { volume: v, loudness: null, loudnessKey: null };
 }
 
-export function resolveFfmpeg({ ffmpegPath = null, envVar = 'FFMPEG_PATH' } = {}) {
-  const candidates = [ffmpegPath, process.env[envVar]].filter(Boolean);
-  for (const c of candidates) {
-    try {
-      if (fs.statSync(c).isFile()) return c;
-    } catch {}
-  }
-
-  return 'ffmpeg';
-}
-
 export async function processAudioVolume(file, {
   volume = 1,
   normalize = false,
   loudness = 'normal',
   tmpDir = null,
-  ffmpegPath = null,
+  ffmpegPath = process.env.FFMPEG_PATH || 'ffmpeg',
+  signal,
+  maxBytes = DEFAULT_MAX_BYTES,
   timeoutMs = 120000
 } = {}) {
 
@@ -161,7 +116,7 @@ export async function processAudioVolume(file, {
     return { path: file, converted: false, applied: false, volume: 1, loudness: null, mode: 'original', detail: '原始音量' };
   }
 
-  const ffmpeg = resolveFfmpeg({ ffmpegPath });
+  const ffmpeg = ffmpegPath;
   const dir = tmpDir
     ? path.resolve(tmpDir)
     : path.join(os.tmpdir(), 'voice-processed');
@@ -174,12 +129,12 @@ export async function processAudioVolume(file, {
   const filters = plan.loudness !== null
     ? [`loudnorm=I=${plan.loudness}:TP=-1.5:LRA=11`]
     : [`volume=${plan.volume}`];
-  const args = ['-hide_banner', '-loglevel', 'error', '-nostdin', '-y', '-i', file, '-af', filters.join(','), '-ac', '1'];
+  const args = ['-hide_banner', '-loglevel', 'error', '-nostdin', '-y', ...audioFlags, '-i', file, '-fs', String(maxBytes), '-af', filters.join(','), '-ac', '1'];
 
   const run = target => new Promise((resolve) => {
     let child;
     try {
-      child = spawn(ffmpeg, [...args, target], { windowsHide: true, stdio: 'ignore' });
+      child = spawn(ffmpeg, [...args, target], { windowsHide: true, stdio: 'ignore', signal });
     } catch (error) {
       resolve({ code: -1, error: `ffmpeg 启动失败：${error?.message ?? error}` });
       return;
@@ -187,7 +142,7 @@ export async function processAudioVolume(file, {
     const timer = setTimeout(() => { try { child.kill(); } catch {} resolve({ code: -2, error: 'ffmpeg 超时' }); }, timeoutMs);
     child.on('error', (e) => {
       clearTimeout(timer);
-      resolve({ code: -1, error: e.code === 'ENOENT' ? '找不到 ffmpeg（请设置 FFMPEG_PATH 或在 config.json 里指定 media.derive.ffmpegPath）' : `ffmpeg 不可用：${e.message}` });
+      resolve({ code: -1, error: e.code === 'ENOENT' ? '找不到 ffmpeg，请重新检测音视频工具' : `ffmpeg 不可用：${e.message}` });
     });
     child.on('close', (code) => { clearTimeout(timer); resolve({ code }); });
   });
@@ -209,7 +164,6 @@ export async function processAudioVolume(file, {
 
   const detail = plan.loudness !== null
     ? `智能音量（响度归一 ${plan.loudness} LUFS）`
-
     : (plan.volume > 1
       ? `音量提升至 ${Math.round(plan.volume * 100)}%`
       : `音量压低至 ${Math.round(plan.volume * 100)}%`);
@@ -228,4 +182,26 @@ export async function processAudioVolume(file, {
 export function cleanupTemp(file, isTemp) {
   if (!isTemp) return;
   try { fs.unlinkSync(file); } catch {}
+}
+
+export async function prepareAudio({ bytes, name, maxBytes, maxSeconds, signal }, tools, config) {
+  const dir = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'nexus-audio-'));
+  try {
+    const ext = path.extname(name ?? '').match(/^\.[a-z0-9]{1,8}$/i)?.[0] ?? '.bin';
+    const source = path.join(dir, 'audio' + ext);
+    await fs.promises.writeFile(source, bytes, { signal });
+    const limits = { maxBytes, maxSeconds, ffprobePath: tools.ffprobe, signal };
+    const info = await inspectAudio(source, limits);
+    if (!info.ok) throw new Error(info.error);
+    const result = await processAudioVolume(source, {
+      volume: (config.volume ?? 100) / 100, normalize: config.normalize, loudness: config.loudness,
+      tmpDir: dir, ffmpegPath: tools.ffmpeg, maxBytes, signal, timeoutMs: 30000,
+    });
+    if (!result.converted) return { bytes, duration: info.duration };
+    const output = await inspectAudio(result.path, limits);
+    if (!output.ok || output.size >= maxBytes || output.duration + 0.1 < info.duration) throw new Error('处理后音频超出限制或不完整');
+    return { bytes: await fs.promises.readFile(result.path, { signal }), duration: output.duration };
+  } finally {
+    await fs.promises.rm(dir, { recursive: true, force: true });
+  }
 }

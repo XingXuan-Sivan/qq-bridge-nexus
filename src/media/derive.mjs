@@ -16,6 +16,7 @@ export async function deriveMedia(artifact, {
   store,
   config = {},
   preferred = [],
+  selection = {},
   materialized,
   signal,
 } = {}) {
@@ -41,7 +42,7 @@ export async function deriveMedia(artifact, {
     const next = index + 1 < chain.length ? () => downstream ??= run(index + 1) : undefined;
     const result = await current.run({
       artifact, materialized, name: artifact?.meta?.name ?? '',
-      config: config?.[current.id] ?? {}, transcribe, signal, next,
+      config: config?.[current.id] ?? {}, selection, transcribe, signal, next,
     });
     return result;
   };

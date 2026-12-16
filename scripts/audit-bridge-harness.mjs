@@ -48,7 +48,6 @@ import { httpResolver } from '../src/media/resolvers/http.mjs';
 import { qqResolver } from '../src/user-side/adapters/qq/media.mjs';
 import { imageRenderer, audioRenderer } from '../src/media/renderers/native.mjs';
 import { transcribeTransformer } from '../src/media/transformers/transcribe.mjs';
-import { framesTransformer } from '../src/media/transformers/frames.mjs';
 import { textifyTransformer } from '../src/media/transformers/textify.mjs';
 import { deriveMedia } from '../src/media/derive.mjs';
 import { capabilityOf, mediaInjectionPolicy, renderMediaArtifact, renderMediaHints, renderMediaFailure, renderMediaAddress, renderMediaText, renderMediaUnsupported, withoutModality } from '../src/media/policy.mjs';
@@ -56,7 +55,8 @@ import { materialize } from '../src/media/materialize.mjs';
 import { resolveAddress } from '../src/media/address.mjs';
 import { bindMedia, publicMedia, original, readBounded } from '../src/media/resources.mjs';
 import { executeMedia, outputResource, outputSegment } from '../src/media/operations.mjs';
-import { migrateAudio, libraryEntries, libraryResource, createAudioQuota, audioBytes } from '../src/media/audio.mjs';
+import { migrateMedia } from '../src/media/migrate.mjs';
+import { libraryEntries, libraryResource, createAudioQuota, audioBytes } from '../src/media/audio.mjs';
 import { getImageDimensions, sniffMime } from '../src/media/materialize.mjs';
 import { deliverMedia } from '../src/media/deliver.mjs';
 import { normalizeWorkspace, resolveWorkspace, workspaceKindLabel } from '../src/workspace/model.mjs';
@@ -801,7 +801,6 @@ export async function bridgeHarness({ config = {}, savedState, files = {}, globa
     httpResolver,
   imageRenderer, audioRenderer,
   transcribeTransformer,
-  framesTransformer,
   textifyTransformer,
   deriveMedia,
   capabilityOf,
@@ -816,7 +815,7 @@ export async function bridgeHarness({ config = {}, savedState, files = {}, globa
   materialize,
   bindMedia, publicMedia, original, readBounded,
   executeMedia, outputResource, outputSegment,
-  migrateAudio, libraryEntries, libraryResource, createAudioQuota, audioBytes,
+  migrateMedia, libraryEntries, libraryResource, createAudioQuota, audioBytes,
   resolveAddress,
   getImageDimensions, sniffMime, deliverMedia,
     resolveWorkspace,

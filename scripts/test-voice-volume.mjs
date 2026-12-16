@@ -11,7 +11,7 @@ import { fileURLToPath } from 'node:url';
 import {
   LOUDNESS_TARGETS, VOLUME_MAX, VOLUME_MIN,
   cleanupTemp, probeAudio, processAudioVolume, resolveAudioProcessing
-} from '../src/media/audio-processing.mjs';
+} from '../builtin-plugins/media-av/audio.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 let pass = 0;

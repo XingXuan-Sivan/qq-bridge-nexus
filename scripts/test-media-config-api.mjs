@@ -40,10 +40,9 @@ const VALID = {
   transformers: {},
   resolvers: { qq: { timeoutMs: 12000, maxBytes: 4000000 } },
   generators: [],
-  audio: { enabled: false, dir: 'audio', defaultVolume: 1, maxBytes: 20971520, maxSeconds: 300, maxPerMinute: 2, maxPerHour: 10 },
+  audio: { enabled: false, dir: 'audio', maxBytes: 20971520, maxSeconds: 300, maxPerMinute: 2, maxPerHour: 10 },
   source: { maxBytes: 67108864, timeoutMs: 30000 },
   storage: { days: 7, maxBytes: 536870912 },
-  derive: { frames: { count: 6, width: 1280 }, ffmpegPath: '' },
   outbound: { maxBytes: 26214400, maxItems: 4 },
 };
 
@@ -83,7 +82,6 @@ test('② 写端点：合法配置落盘并生效，未注册组件与越界值�
       [{ ...VALID, kinds: { image: { strategy: 'transcribe' } } }, /不支持策略「transcribe」/],
       [{ ...VALID, transformers: { whisper: { endpoint: 'file:///tmp/private' } } }, /HTTP/],
       [{ ...VALID, audio: { maxSeconds: 0 } }, /1–3600/],
-      [{ ...VALID, audio: { defaultVolume: 9 } }, /音量/],
       [{ ...VALID, storage: { days: 31 } }, /1–30/],
       [{ ...VALID, defaults: { strategy: 'auto', budget: { maxItems: 21, maxBytes: 4000000, maxPixels: 2000000 } } }, /0–20/],
       [{ ...VALID, defaults: { strategy: 'auto', budget: { maxItems: 4, maxBytes: 1024, maxPixels: 2000000 } } }, /65536–67108864/],

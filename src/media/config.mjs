@@ -22,7 +22,6 @@ export const MEDIA_OUTBOUND_BOUNDS = {
   maxBytes: [1024 * 1024, 64 * 1024 * 1024],
   maxItems: [1, 10],
 };
-export const MEDIA_DERIVE_FRAME_BOUNDS = { count: [1, 12], width: [480, 2560] };
 
 const AUDIO_BOUNDS = {
   maxBytes: [65536, 64 * 1024 * 1024], maxSeconds: [1, 3600],
@@ -31,7 +30,6 @@ const AUDIO_BOUNDS = {
 
 const DEFAULT_BUDGET = { maxItems: 3, maxBytes: 8_000_000, maxPixels: 4_000_000 };
 const DEFAULT_STORAGE = { days: 3, maxBytes: 512 * 1024 * 1024 };
-const DEFAULT_DERIVE = { frames: { count: 6, width: 1280 }, ffmpegPath: '' };
 const DEFAULT_OUTBOUND = { maxBytes: 25 * 1024 * 1024, maxItems: 4 };
 
 export function defaultMediaConfig() {
@@ -44,7 +42,6 @@ export function defaultMediaConfig() {
     resolvers: {},
     source: { maxBytes: 64 * 1024 * 1024, timeoutMs: 30000 },
     storage: { ...DEFAULT_STORAGE },
-    derive: { frames: { ...DEFAULT_DERIVE.frames }, ffmpegPath: '' },
     outbound: { ...DEFAULT_OUTBOUND },
   };
 }
@@ -100,13 +97,6 @@ export function normalizeMediaConfig(raw) {
       days: clampInt(source.storage?.days, MEDIA_STORAGE_DAYS_BOUNDS, DEFAULT_STORAGE.days),
       maxBytes: clampInt(source.storage?.maxBytes, MEDIA_STORAGE_BYTES_BOUNDS, DEFAULT_STORAGE.maxBytes),
     },
-    derive: {
-      frames: {
-        count: clampInt(source.derive?.frames?.count, MEDIA_DERIVE_FRAME_BOUNDS.count, DEFAULT_DERIVE.frames.count),
-        width: clampInt(source.derive?.frames?.width, MEDIA_DERIVE_FRAME_BOUNDS.width, DEFAULT_DERIVE.frames.width),
-      },
-      ffmpegPath: typeof source.derive?.ffmpegPath === 'string' ? source.derive.ffmpegPath.trim() : '',
-    },
     outbound: {
       maxBytes: clampInt(source.outbound?.maxBytes, MEDIA_OUTBOUND_BOUNDS.maxBytes, DEFAULT_OUTBOUND.maxBytes),
       maxItems: clampInt(source.outbound?.maxItems, MEDIA_OUTBOUND_BOUNDS.maxItems, DEFAULT_OUTBOUND.maxItems),
@@ -116,7 +106,6 @@ export function normalizeMediaConfig(raw) {
   config.audio = {
     enabled: source.audio?.enabled === true,
     dir: typeof source.audio?.dir === 'string' && source.audio.dir.trim() ? source.audio.dir.trim() : audioDefaults.dir,
-    defaultVolume: Math.min(4, Math.max(0.1, Number(source.audio?.defaultVolume) || 1)),
   };
   for (const [field, bounds] of Object.entries(AUDIO_BOUNDS)) {
     config.audio[field] = clampInt(source.audio?.[field], bounds, audioDefaults[field]);
@@ -170,10 +159,6 @@ export function validateMediaConfig(raw, { registry = null } = {}) {
   for (const [field, bounds] of Object.entries(AUDIO_BOUNDS)) {
     checkInt(source.audio?.[field], bounds, 'media.audio.' + field, '');
   }
-  const volume = source.audio?.defaultVolume;
-  if (volume !== undefined && !(Number(volume) >= 0.1 && Number(volume) <= 4)) {
-    errors.push({ path: 'media.audio.defaultVolume', message: '音量必须在 0.1–4 之间' });
-  }
   const endpoint = source.transformers?.whisper?.endpoint;
   if (endpoint) {
     try {
@@ -187,8 +172,6 @@ export function validateMediaConfig(raw, { registry = null } = {}) {
   checkInt(source.source?.timeoutMs, [1000, 120000], 'media.source.timeoutMs', '毫秒');
   checkInt(source.storage?.days, MEDIA_STORAGE_DAYS_BOUNDS, 'media.storage.days', '（天）');
   checkInt(source.storage?.maxBytes, MEDIA_STORAGE_BYTES_BOUNDS, 'media.storage.maxBytes', '');
-  checkInt(source.derive?.frames?.count, MEDIA_DERIVE_FRAME_BOUNDS.count, 'media.derive.frames.count', '');
-  checkInt(source.derive?.frames?.width, MEDIA_DERIVE_FRAME_BOUNDS.width, 'media.derive.frames.width', '');
   checkInt(source.outbound?.maxBytes, MEDIA_OUTBOUND_BOUNDS.maxBytes, 'media.outbound.maxBytes', '');
   checkInt(source.outbound?.maxItems, MEDIA_OUTBOUND_BOUNDS.maxItems, 'media.outbound.maxItems', '');
 

@@ -1,3 +1,4 @@
+import { prepareAudio } from '../builtin-plugins/media-av/audio.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -19,6 +20,9 @@ test('只读音频素材通过控制台试听，返回真实格式和处理后�
     assert.equal(result.status, 0, result.stderr?.toString());
     const bytes = fs.readFileSync(source);
     h.cfg.media.audio.dir = dir;
+    const settings = {};
+    h.mediaRuntime().registry.registerProcessor({ id: 'fixture', operation: 'audio.prepare', kinds: ['audio'],
+      run: input => prepareAudio(input, { ffmpeg, ffprobe }, settings) });
     h.setMode('reserved2');
     const server = h.startConsoleServer();
     if (!server.listening) await new Promise(resolve => server.once('listening', resolve));
@@ -34,7 +38,7 @@ test('只读音频素材通过控制台试听，返回真实格式和处理后�
       const preview = await get(items[0].id);
       assert.equal(preview.mime, 'audio/wav');
       assert.deepEqual(Buffer.from(preview.data, 'base64'), bytes);
-      h.cfg.media.audio.defaultVolume = 0.5;
+      settings.volume = 50;
       const quieter = Buffer.from((await get(items[0].id)).data, 'base64');
       const peak = buf => {
         let maximum = 0;

@@ -65,7 +65,6 @@
       "budget": { "maxItems": 3, "maxBytes": 8000000, "maxPixels": 4000000 }
     },
     "source": { "maxBytes": 67108864, "timeoutMs": 30000 },
-    "derive": { "frames": { "count": 6, "width": 1280 }, "ffmpegPath": "" },
     "audio": { "enabled": false, "dir": "audio" },
     "generators": [],
     "outbound": { "maxBytes": 26214400, "maxItems": 4 },
@@ -104,6 +103,7 @@
     },
     "plugins": {
       "soulkit-memory": { "enabled": true },
+      "media-av": { "enabled": true },
       "slang": { "enabled": false }
     }
   },

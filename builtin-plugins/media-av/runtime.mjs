@@ -125,7 +125,7 @@ export function createRuntime(directory, config, { check = checkPair, prepare = 
   const root = path.join(directory, 'runtime');
   const controller = new AbortController();
   const { signal } = controller;
-  const mode = config.mode ?? 'auto';
+  const mode = ({ '自动选择': 'auto', '插件托管': 'managed', '系统环境': 'system', '指定路径': 'custom' })[config.mode] ?? config.mode ?? 'auto';
   let active, pending, phase = '待检测', error = '';
   async function detect() {
     const custom = config.toolPath?.trim();

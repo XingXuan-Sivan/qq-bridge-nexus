@@ -7,7 +7,8 @@ import { deriveMedia } from '../src/media/derive.mjs';
 import { createMediaRegistry } from '../src/media/registry.mjs';
 import { createArtifactStore, ensureMediaRoots } from '../src/media/artifact.mjs';
 import { executeMedia, outputResource, outputSegment } from '../src/media/operations.mjs';
-import { migrateAudio, libraryEntries, libraryResource, createAudioQuota } from '../src/media/audio.mjs';
+import { migrateMedia } from '../src/media/migrate.mjs';
+import { libraryEntries, libraryResource, createAudioQuota } from '../src/media/audio.mjs';
 import { normalizeMediaConfig } from '../src/media/config.mjs';
 import { createHostApi } from '../src/plugins/host-api.mjs';
 
@@ -54,8 +55,8 @@ test('素材目录只读接入，迁移不会放开绝对路径，额度失败�
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'media-audio-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const file = { socialV2: { voice: { enabled: false, dir, allowAbsolutePath: true, maxPerMinute: 1 } } };
-  assert.equal(migrateAudio(file), true);
-  assert.equal(migrateAudio(file), false);
+  assert.equal(migrateMedia(file), true);
+  assert.equal(migrateMedia(file), false);
   assert.equal(file.media.audio.dir, dir);
   assert.equal(file.media.audio.allowAbsolutePath, undefined);
   fs.writeFileSync(path.join(dir, 'a.mp3'), '123');
@@ -94,4 +95,17 @@ test('首次按 ID 转发图片类附件会等待异步取件组件，无需启�
   assert.equal(segment.type, 'image');
   assert.match(segment.data.file, /^base64:\/\/R0lG/);
   assert.equal(probes, 0);
+});
+
+test('迁移媒体参数只执行一次，保留插件已有设置及停用选择', () => {
+  const config = { volume: 60 };
+  const file = { plugins: { plugins: { 'media-av': { enabled: false, config } } },
+    media: { audio: { defaultVolume: 1.5 }, kinds: { video: { transformers: ['other.x', 'ffmpeg'] } },
+      derive: { frames: { count: 8, width: 1024 }, ffmpegPath: '/bin/ffmpeg' } } };
+  assert.equal(migrateMedia(file), true);
+  assert.equal(migrateMedia(file), false);
+  assert.equal(file.plugins.plugins['media-av'].enabled, false);
+  assert.deepEqual(config, { volume: 60, frameCount: 8, frameWidth: 1024, toolPath: '/bin/ffmpeg' });
+  assert.deepEqual(file.media.kinds.video.transformers, ['other.x', 'media-av.frames']);
+  assert.ok(!('derive' in file.media) && !('defaultVolume' in file.media.audio));
 });

@@ -807,7 +807,8 @@ export function makeFixtureState() {
   mediaComponents: {
     kinds: [{ id: 'image', describe: '图片', known: true }, { id: 'video', describe: '视频', known: true }, { id: 'file', describe: '文件', known: true }],
     resolvers: [{ id: 'qq', kinds: ['image', 'video', 'file'], available: true }],
-    transformers: [],
+    transformers: [{ id: 'media-av.frames', strategy: 'extract', produces: 'image', kinds: ['video'], available: true }],
+    processors: [{ id: 'media-av.audio', operation: 'audio.prepare', kinds: ['audio'], available: true }],
     generators: [{ id: 'demo', kinds: ['audio'], available: true }],
     renderers: [{ agent: 'dsh', kinds: ['image'], available: true, limits: {} }],
   },

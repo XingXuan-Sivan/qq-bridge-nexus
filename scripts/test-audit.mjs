@@ -48,6 +48,8 @@ const tests = [
   'test-media-search.mjs',
   // 媒体载体与物化（MediaRef 归一、注册表策略、缓存与限额）+ 配置端点与缓存清理
   'test-media-registry.mjs',
+  'test-media-processors.mjs',
+  'test-media-av-runtime.mjs',
   'test-media-materialize.mjs',
   'test-media-config.mjs',
   'test-media-artifact.mjs',

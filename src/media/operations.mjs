@@ -49,10 +49,11 @@ export async function executeMedia(request, deps) {
   const materialized = await original(ref, { ...deps, fileInput: processor.fileInput });
   if (!materialized.bytes && !materialized.path) throw new Error('原件不可用');
   const output = await deriveMedia({ id, meta: publicMedia(ref) }, { registry, preferred, strategy, materialized, signal,
-    config: { ...config.transformers, ffmpeg: { ...config.derive.frames, atMs, startMs, endMs }, audioTransformers: config.kinds.audio?.transformers,
+    selection: { atMs, startMs, endMs },
+    config: { ...config.transformers, audioTransformers: config.kinds.audio?.transformers,
       audioEnabled: ['auto', 'transcribe'].includes(strategyOf(config, 'audio')) } });
   const images = [];
-  for (const image of output.images.slice(0, config.derive.frames.count)) {
+  for (const image of output.images.slice(0, 12)) {
     images.push({ ...await saveOutput({ ...image, kind: 'image' }, deps), atMs: image.atMs });
   }
   if (!output.text && !images.length) return { ok: false, error: '没有可用的处理结果，请检查时间范围和组件状态' };

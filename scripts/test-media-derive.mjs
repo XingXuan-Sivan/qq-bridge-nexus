@@ -6,7 +6,7 @@ import path from 'node:path';
 import test from 'node:test';
 
 import { ensureMediaRoots, createArtifactStore } from '../src/media/artifact.mjs';
-import { framesTransformer } from '../src/media/transformers/frames.mjs';
+import { framesTransformer } from '../builtin-plugins/media-av/frames.mjs';
 import { deriveMedia } from '../src/media/derive.mjs';
 
 const JPEG = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46, 0x00, 0x01]);
@@ -52,7 +52,7 @@ test('抽帧：一次探测和一次解码产出 6 张，临时文件随处理�
   const store = await tempStore();
   const saved = await seedVideo(store);
   const { exec, calls } = fakeExec();
-  const frames = framesTransformer({ ffmpegPath: () => 'ffmpeg', exec });
+  const frames = framesTransformer({ tools: () => ({ ffmpeg: 'ffmpeg', ffprobe: 'ffprobe' }), exec });
 
   const result = await frames.run({
     artifact: saved,
@@ -77,7 +77,7 @@ test('抽帧：探测失败返回原因', async () => {
   const saved = await seedVideo(store, 0);
   let attempts = 0;
   const frames = framesTransformer({
-    ffmpegPath: () => 'ffmpeg',
+    tools: () => ({ ffmpeg: 'ffmpeg', ffprobe: 'ffprobe' }),
     exec: async () => { attempts += 1; throw new Error('boom'); },
   });
   const result = await frames.run({
@@ -90,12 +90,8 @@ test('抽帧：探测失败返回原因', async () => {
   assert.match(result.error, /抽帧失败/);
 });
 
-test('抽帧：没配路径时探测 PATH，找不到就不可用', async () => {
-  const missing = framesTransformer({ detect: async () => false });
-  assert.equal(await missing.available(), false);
-
-  const configured = framesTransformer({ ffmpegPath: () => 'C:/tools/ffmpeg.exe', detect: async () => { throw new Error('路径不存在'); } });
-  assert.equal(await configured.available(), false);
+test('工具尚未就绪时不参与抽帧', () => {
+  assert.equal(framesTransformer({ tools: () => null }).available(), false);
 });
 
 test('deriveMedia：图片派生写进 derived，并回可投递的路径与字节', async () => {

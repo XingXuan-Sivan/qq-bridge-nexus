@@ -122,12 +122,12 @@ import { createMediaRegistry } from './media/registry.mjs';
 import { httpResolver } from './media/resolvers/http.mjs';
 import { bindMedia, publicMedia, original, readBounded } from './media/resources.mjs';
 import { executeMedia, outputResource, outputSegment } from './media/operations.mjs';
-import { migrateAudio, libraryEntries, libraryResource, createAudioQuota, audioBytes } from './media/audio.mjs';
+import { migrateMedia } from './media/migrate.mjs';
+import { libraryEntries, libraryResource, createAudioQuota, audioBytes } from './media/audio.mjs';
 import { getImageDimensions, sniffMime } from './media/materialize.mjs';
 import { deliverMedia } from './media/deliver.mjs';
 import { capabilityOf, renderMediaUnsupported, withoutModality } from './media/policy.mjs';
 import { imageRenderer, audioRenderer } from './media/renderers/native.mjs';
-import { framesTransformer } from './media/transformers/frames.mjs';
 import { transcribeTransformer } from './media/transformers/transcribe.mjs';
 import { textifyTransformer } from './media/transformers/textify.mjs';
 import { findRegistryPlatform, platformRegistrySnapshot, vetPlatformConfig } from './platforms/registry.mjs';
@@ -1306,8 +1306,8 @@ function loadConfig() {
   // 形状不对就在启动时报出来：平台配置只认 `platforms` 段，缺了就补，不做就地改写。
   migrateMessageInjection({ root: PLATFORMS_ROOT, configFile: p });
   const raw = readJsonSafe(p, null, true);
-  if (migrateAudio(raw)) {
-    fs.copyFileSync(p, p + '.audio-' + Date.now() + '.bak', fs.constants.COPYFILE_EXCL);
+  if (migrateMedia(raw)) {
+    fs.copyFileSync(p, p + '.media-' + Date.now() + '.bak', fs.constants.COPYFILE_EXCL);
     atomicWriteJson(p, raw);
   }
   const file = resolveConfig(raw);
@@ -2782,7 +2782,7 @@ let mediaSweepTimer = null;
     const name = data.name || (file && path.basename(file)) || 'audio';
     assertOutboundAuditOk(key, name);
     const bytes = inline ? Buffer.from(data.file.slice(9), 'base64') : await readBounded(file, cfg.media.audio.maxBytes);
-    data.file = 'base64://' + (await audioBytes(bytes, name, cfg.media)).toString('base64');
+    data.file = 'base64://' + (await audioBytes(bytes, name, cfg.media, mediaRuntime().registry)).toString('base64');
   }
 
   // ── 搜图并发送（逻辑在 src/web-image.js；管理员私聊专用，动作 say.send_web_image 默认关闭）──────────
@@ -8012,7 +8012,7 @@ function pluginSessionKey(entry) {
           if (!id) { sendJson({ ok: true, items: audioLibrary('console') }); return; }
           const resource = await audioResource('console', id);
           if (!resource) { sendJson({ ok: false, error: '素材不可用' }, 404); return; }
-          const audio = await audioBytes(resource.payload, resource.name, cfg.media);
+          const audio = await audioBytes(resource.payload, resource.name, cfg.media, mediaRuntime().registry);
           sendJson({ ok: true, mime: sniffMime(audio, 'audio/mpeg'), data: audio.toString('base64') });
           return;
         }
@@ -10602,13 +10602,6 @@ function pluginSessionKey(entry) {
         }
       },
       preferredOf: (kind) => cfg.media?.kinds?.[kind]?.transformers ?? [],
-      deriveConfig: {
-        ffmpeg: {
-          count: cfg.media?.derive?.frames?.count,
-          width: cfg.media?.derive?.frames?.width,
-        },
-        whisper: cfg.media?.transformers?.whisper ?? {},
-      },
     });
     const trace = noteMediaUsage(key, result.stats);
     return { trace, capabilityKey, parts: result.parts, lines: result.lines, hintText: result.hintText, inline: result.inlineItems };
@@ -15858,7 +15851,6 @@ function pluginSessionKey(entry) {
       transformers: [
         // 端点留空时不注册：配置里写 transcribe 会在保存阶段被拒，而不是「配了但没人干活」。
         transcribeTransformer({ settings: () => cfg.media?.transformers?.whisper ?? {} }),
-        framesTransformer({ ffmpegPath: () => cfg.media?.derive?.ffmpegPath ?? '' }),
         // 文本类文件不需要外部工具：编码与体积判准就直接读成文字。
         textifyTransformer({ maxChars: () => cfg.media?.transformers?.textify?.maxChars }),
       ],

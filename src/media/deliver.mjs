@@ -5,7 +5,7 @@ import { kindName, mediaInjectionPolicy, renderMediaHints, renderMediaText } fro
 
 export async function deliverMedia({
   refs = [], chatKind, directed, config, capability, registry, agent, origin = {},
-  readFile, exists, preferredOf = () => [], deriveConfig = {}, signal,
+  readFile, exists, preferredOf = () => [], signal,
 } = {}) {
   const parts = [];
   const imageIndexes = new Set();
@@ -71,7 +71,7 @@ export async function deliverMedia({
       }
       const derived = await deriveMedia({ id: ref.mediaId, meta: { ...publicMedia(ref), kind } }, {
         strategy, registry, preferred: preferredOf(kind), materialized: source, signal,
-        config: { ...config?.transformers, ...deriveConfig, audioTransformers: preferredOf('audio'),
+        config: { ...config?.transformers, audioTransformers: preferredOf('audio'),
           audioEnabled: ['auto', 'transcribe'].includes(strategyOf(config, 'audio')) },
       });
       signal.throwIfAborted();
@@ -87,7 +87,7 @@ export async function deliverMedia({
       }
       const stamps = [];
       if (capability.modalities?.has('image')) {
-        for (const img of derived.images.slice(0, config?.derive?.frames?.count ?? 6)) {
+        for (const img of derived.images.slice(0, 12)) {
           if (await append({ ...item, kind: 'image' }, img)) stamps.push(img.atMs);
         }
       }

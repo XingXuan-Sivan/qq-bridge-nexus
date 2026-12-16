@@ -96,7 +96,13 @@ const mediaPage = fs.readFileSync(path.join(ROOT, 'public', 'console', 'pages', 
 for (const id of ['mediaProcessing', 'mediaComponents', 'mediaTrace', 'mediaPlayer', 'mediaLibrary']) {
   ok(mediaPage.split(`id="${id}"`).length === 2, `媒体控件 ${id} 唯一`);
 }
-ok(/num\('audioVolume'.*10, 400/.test(mediaPage), '音量可调整为 10% 到 400%');
+const avDir = path.join(ROOT, 'builtin-plugins', 'media-av');
+const avConfig = JSON.parse(fs.readFileSync(path.join(avDir, 'plugin.json'), 'utf8')).configSchema.properties;
+ok(avConfig.volume.minimum === 10 && avConfig.volume.maximum === 400 && avConfig.volume.default === 100,
+  '音视频插件可调整音量为 10% 到 400%');
+ok(!/audioVolume|mediaFfmpeg|frameCount|frameWidth/.test(mediaPage), '工具参数只由音视频插件管理');
+const avPage = fs.readFileSync(path.join(avDir, 'console', 'page.js'), 'utf8');
+ok(['cardHtml(', 'dataTableHtml(', 'confirmBox('].every(part => avPage.includes(part)), '音视频页复用系统卡片、表格及确认弹窗');
 ok(mediaPage.includes('/api/config/media/library?id=') && mediaPage.includes('audio.play()'), '试听使用媒体库返回的处理结果');
 
 console.log('## fixture mock 覆盖');

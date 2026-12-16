@@ -1,4 +1,4 @@
-// 内置插件的装载与基本行为：soulkit-memory 与 slang 必须能从 builtin-plugins 载入、
+// 内置插件的装载与基本行为：记忆、音视频与黑话插件 必须能从 builtin-plugins 载入、
 // 注册各自的能力，并且真的能跑（写一条、渲染一次、读回来）。
 //
 // 这里走真实内核 + 真实插件代码，不 mock 插件实现；只在 Agent 与网络边界上给桩。
@@ -8,6 +8,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { createMediaRegistry } from '../src/media/registry.mjs';
 import { createPluginKernel } from '../src/plugins/kernel.mjs';
 import { createPromptRegistry } from '../src/runtime/prompt-nodes.mjs';
 
@@ -25,17 +26,22 @@ async function boot(root = makeRoot()) {
   const file = path.join(root, 'config.json');
   const read = () => JSON.parse(fs.readFileSync(file, 'utf8'));
   const promptNodes = createPromptRegistry();
+  const registry = createMediaRegistry();
+  const config = read().plugins;
+  config.plugins ??= {};
+  const av = config.plugins['media-av'] ??= {};
+  av.config = { ...av.config, autoDownload: false };
   const kernel = await createPluginKernel({
     rootDir: path.join(root, 'plugins'),
     builtinRoot: path.join(ROOT, 'builtin-plugins'),
     stateDir: path.join(root, 'state'),
     log: () => {},
-    config: read().plugins,
+    config,
     saveConfig: (next) => fs.writeFileSync(file, JSON.stringify({ ...read(), plugins: next }, null, 2), 'utf8'),
-    deps: { promptRegistry: promptNodes, askAgent: async () => ({ text: '[]' }) },
+    deps: { mediaRegistry: () => registry, promptRegistry: promptNodes, askAgent: async () => ({ text: '[]' }) },
   });
   await kernel.init();
-  return { kernel, promptNodes };
+  return { kernel, promptNodes, registry };
 }
 
 function renderContext(promptNodes, ctx) {
@@ -53,6 +59,13 @@ test('内置插件：发行模板启用记忆、关闭黑话，手动切换后�
   try {
     assert.equal(first.kernel.detail('soulkit-memory').status, 'active');
     assert.equal(first.kernel.detail('slang').status, 'disabled');
+    assert.equal(first.kernel.detail('media-av').status, 'active', first.kernel.detail('media-av').error);
+    assert.equal(first.registry.hasTransformer('media-av.frames'), true);
+    const state = await first.kernel.handleConsoleRoute('media-av', 'GET', '/state');
+    assert.equal(state.json.ok, true);
+    assert.equal((await first.kernel.disable('media-av')).ok, true);
+    assert.equal(first.registry.hasTransformer('media-av.frames'), false);
+    assert.equal(first.registry.describeAll().processors.length, 0);
     assert.equal((await first.kernel.enable('slang')).ok, true);
     assert.equal((await first.kernel.disable('soulkit-memory')).ok, true);
   } finally {

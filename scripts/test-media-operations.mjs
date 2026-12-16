@@ -81,3 +81,17 @@ test('增强处理器只调用一次下游，指定实现时不进入未选链�
   assert.equal((await run([])).text, '11');
   assert.equal((await run(['plain'])).text, '2');
 });
+
+test('首次按 ID 转发图片类附件会等待异步取件组件，无需启动无关处理器', async () => {
+  const registry = createMediaRegistry();
+  let probes = 0;
+  registry.registerResolver({ id: 'album', kinds: ['sticker'], available: async () => true,
+    resolve: () => ({ bytes: Buffer.from('47494638396101000100800000000000ffffff21f90401000000002c00000000010001000002024401003b', 'hex'), mime: 'image/gif' }) });
+  registry.registerTransformer({ id: 'unused', kinds: ['sticker'], strategy: 'textify', available: () => { probes++; return true; }, run() {} });
+  const segment = await outputSegment({ as: 'image', id: 'test' }, {
+    registry, config: normalizeMediaConfig({}), find: async () => ({ kind: 'sticker', ref: { file: 'album-item.gif' } }),
+  });
+  assert.equal(segment.type, 'image');
+  assert.match(segment.data.file, /^base64:\/\/R0lG/);
+  assert.equal(probes, 0);
+});

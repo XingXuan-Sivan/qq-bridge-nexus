@@ -94,8 +94,8 @@ export function createMediaRegistry(seed = {}) {
     return false;
   }
 
-  async function probe({ refresh = false, kinds: requested } = {}) {
-    const pool = [...locators, ...resolvers, ...renderers, ...transformers, ...generators];
+  async function probe({ refresh = false, kinds: requested, sourceOnly = false } = {}) {
+    const pool = sourceOnly ? [...locators, ...resolvers] : [...locators, ...resolvers, ...renderers, ...transformers, ...generators];
     await Promise.all(pool.filter(entry => !requested || requested.some(kind => matches(entry, kind)))
       .map(entry => {
         enabled(entry, refresh);

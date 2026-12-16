@@ -63,7 +63,7 @@ async function withHarness(botRequest, run, { tempDir } = {}) {
   const h = await bridgeHarness({
     botRequest,
     config: { platforms: { users: { qq: { transport: { stickerTempDir: tempDir ?? '' } } } } },
-    globals: { safeFetchBuffer: async () => ({ buffer: GIF }) },
+    globals: { safeFetchBytes: async url => { assert.equal(url, 'https://public.invalid/a.gif'); return { buffer: GIF }; } },
   });
   try {
     h.startOnce();

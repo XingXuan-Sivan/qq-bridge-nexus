@@ -44,6 +44,8 @@ export async function original(ref, { registry, config, signal, ...deps }) {
     if (ref.payload.length > maxBytes) return { reason: '超过取件上限' };
     return { bytes: ref.payload, mime: ref.mime };
   }
+  await registry?.probe?.({ kinds: [ref.kind], sourceOnly: true });
+  signal?.throwIfAborted();
   const address = await resolveAddress(ref, { registry, exists: deps.exists, signal });
   if (address.type === 'local' && deps.fileInput) {
     const stat = await fs.stat(address.path).catch(() => null);

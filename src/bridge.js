@@ -8295,16 +8295,20 @@ function pluginSessionKey(entry) {
           if (!permitted()) { sendJson({ ok: false, error: '无权访问当前会话附件' }, 403); return; }
           try {
             const id = String(body.id ?? '');
+            const controller = new AbortController();
+            res.once('close', () => controller.abort());
+            const resources = resourceDependencies(key);
             const deps = {
-              key, registry: mediaRuntime().registry, config: cfg.media,
+              ...resources, signal: AbortSignal.any([controller.signal, resources.signal]),
               workspace: () => workspaceFor(key).root,
-              authorize: () => { if (!permitted()) throw new Error('会话权限已变化'); },
-              signal: AbortSignal.timeout(cfg.media.source.timeoutMs),
+              authorize: () => {
+                if (!permitted() || (body.op === 'generate' && !v2ToolEnabled('say'))) throw new Error('会话权限已变化');
+                if (/^m_[a-f0-9]{32}$/.test(id) && !mediaById(key, id)) throw new Error('原件引用已失效');
+              },
             };
-            if (body.op === 'generate' && !v2ToolEnabled('say')) throw new Error('生成未启用');
-            const result = await executeMedia({ ...body, id }, { ...deps, ...resourceDependencies(key) });
+            const result = await executeMedia({ ...body, id }, deps);
             ext.audit.append('media.operation', { key, op: body.op, ok: result.ok });
-            deps.authorize();
+            if (result.ok) deps.authorize();
             sendJson(result, result.ok ? 200 : 404);
           } catch (error) {
             sendJson({ ok: false, error: error.code === 'EEXIST' ? '文件已存在，未覆盖' : '附件操作未完成，请检查权限、原件及参数' }, 400);
@@ -8859,6 +8863,7 @@ function pluginSessionKey(entry) {
           if (media) {
             const check = () => {
               if (!agentTokenOk(key, req.headers['x-agent-token']) || !v2SessionAllowed(key) || !sendAllowed(key) ||
+                  (/^m_[a-f0-9]{32}$/.test(media.id) && !mediaById(key, media.id)) ||
                   !v2ToolEnabled('say') || (media.id && !v2ToolEnabled('inbox')) || (mediaType === 'voice' && !canUseAudio())) {
                 throw new Error('会话或媒体权限已变化');
               }
@@ -8927,7 +8932,7 @@ function pluginSessionKey(entry) {
             guard: captureSendGuard(key),
             plan: {
               messages: planned.items.map((item) => item.text),
-              media: media ? { type: mediaType, source: mediaSource } : null,
+              media: media ? { type: mediaType, source: media.id ?? (media.url ? 'url' : 'workspace') } : null,
               reactions,
             },
             onSettled: (outcome) => {

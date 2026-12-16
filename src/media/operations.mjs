@@ -79,7 +79,8 @@ export async function outputSegment(media, deps) {
   if (media.id) {
     const ref = await deps.find(media.id);
     if (!ref) throw new Error('资源已过期或不属于当前会话');
-    if (type !== 'file' && type !== (ref.kind === 'audio' ? 'voice' : ref.kind)) throw new Error('资源类型与发送形式不匹配');
+    const modality = deps.registry.modalityOf(ref.kind);
+    if (type !== 'file' && type !== (modality === 'audio' ? 'voice' : modality)) throw new Error('资源类型与发送形式不匹配');
     const source = await original(ref, deps);
     if (!source.bytes?.length || source.bytes.length > deps.config.outbound.maxBytes) throw new Error('原件不可用或超出发送预算');
     file = 'base64://' + source.bytes.toString('base64');

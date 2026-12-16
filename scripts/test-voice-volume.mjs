@@ -6,7 +6,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import {
   LOUDNESS_TARGETS, VOLUME_MAX, VOLUME_MIN,
@@ -109,10 +109,14 @@ console.log('## 原样不加处理');
 {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'vol-src-'));
   const src = path.join(tmp, 'tone.wav');
-  const r = await ffmpeg(['-hide_banner', '-loglevel', 'error', '-y', '-f', 'lavfi', '-i', 'sine=frequency=440:duration=1', '-ac', '1', '-ar', '24000', src]);
-  if (r.code !== 0) {
-    console.log(`  ⏭  跳过：本环境无法运行 ffmpeg（${r.error ?? r.code}）`);
+  const r = spawnSync(process.env.FFMPEG_PATH || 'ffmpeg', ['-hide_banner', '-loglevel', 'error',
+    '-f', 'lavfi', '-i', 'sine=frequency=440:duration=1', '-ac', '1', '-ar', '24000', '-f', 'wav', 'pipe:1'],
+  { windowsHide: true, timeout: 10000 });
+  if (r.error?.code === 'ENOENT') {
+    console.log('  跳过：本环境未安装 ffmpeg');
   } else {
+    if (r.status !== 0) throw new Error('生成测试音频失败');
+    fs.writeFileSync(src, r.stdout);
     const same = await processAudioVolume(src, { volume: 1 });
     ok(same.converted === false && same.path === src, 'volume=1 直接复用原文件（不转码）');
     ok(same.mode === 'original', 'mode=original');

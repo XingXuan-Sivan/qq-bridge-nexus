@@ -16,9 +16,10 @@ test('只读音频素材通过控制台试听，返回真实格式和处理后�
   const source = path.join(dir, 'tone.wav');
   try {
     fs.mkdirSync(dir, { recursive: true });
-    const result = run(ffmpeg, ['-nostdin', '-v', 'error', '-f', 'lavfi', '-i', 'sine=frequency=440:duration=0.5', source]);
+    const result = run(ffmpeg, ['-nostdin', '-v', 'error', '-f', 'lavfi', '-i', 'sine=frequency=440:duration=0.5', '-f', 'wav', 'pipe:1']);
     assert.equal(result.status, 0, result.stderr?.toString());
-    const bytes = fs.readFileSync(source);
+    const bytes = result.stdout;
+    fs.writeFileSync(source, bytes);
     h.cfg.media.audio.dir = dir;
     const settings = {};
     h.mediaRuntime().registry.registerProcessor({ id: 'fixture', operation: 'audio.prepare', kinds: ['audio'],

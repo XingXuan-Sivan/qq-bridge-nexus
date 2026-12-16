@@ -1,8 +1,9 @@
+import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
-import { execFile, spawn } from 'node:child_process';
+import { execFile } from 'node:child_process';
 
 export const audioFlags = ['-protocol_whitelist', 'file,pipe', '-format_whitelist', 'mp3,wav,ogg,mov,aac,flac,amr,asf,matroska,webm,opus'];
 const SILK_EXTS = new Set(['.silk', '.slk']);
@@ -116,51 +117,40 @@ export async function processAudioVolume(file, {
     return { path: file, converted: false, applied: false, volume: 1, loudness: null, mode: 'original', detail: '原始音量' };
   }
 
-  const ffmpeg = ffmpegPath;
-  const dir = tmpDir
-    ? path.resolve(tmpDir)
-    : path.join(os.tmpdir(), 'voice-processed');
-  fs.mkdirSync(dir, { recursive: true });
-
-  const ext = path.extname(file);
-
-  let outPath = path.join(dir, `vol-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}${ext || '.wav'}`);
-
-  const filters = plan.loudness !== null
-    ? [`loudnorm=I=${plan.loudness}:TP=-1.5:LRA=11`]
-    : [`volume=${plan.volume}`];
-  const args = ['-hide_banner', '-loglevel', 'error', '-nostdin', '-y', ...audioFlags, '-i', file, '-fs', String(maxBytes), '-af', filters.join(','), '-ac', '1'];
-
-  const run = target => new Promise((resolve) => {
-    let child;
+  const dir = tmpDir ? path.resolve(tmpDir) : path.join(os.tmpdir(), 'voice-processed');
+  await fs.promises.mkdir(dir, { recursive: true });
+  const ext = path.extname(file).toLowerCase();
+  const formats = { '.mp3': 'mp3', '.ogg': 'ogg', '.opus': 'opus', '.flac': 'flac', '.aac': 'adts',
+    '.m4a': 'ipod', '.wma': 'asf', '.webm': 'webm' };
+  const filter = plan.loudness !== null
+    ? 'loudnorm=I=' + plan.loudness + ':TP=-1.5:LRA=11'
+    : 'volume=' + plan.volume;
+  // 编码器只输出受限的字节流。由宿主写入独占临时文件，再用 FFprobe 复核时长。
+  const encode = format => promisify(execFile)(ffmpegPath, [
+    '-nostdin', '-v', 'error', ...audioFlags, '-i', file, '-map', '0:a:0', '-map_metadata', '-1',
+    '-af', filter, '-ac', '1', '-fs', String(maxBytes),
+    ...(format === 'ipod' ? ['-movflags', 'frag_keyframe+empty_moov'] : []),
+    '-f', format, 'pipe:1',
+  ], { windowsHide: true, encoding: 'buffer', signal, timeout: timeoutMs, maxBuffer: maxBytes });
+  let suffix = formats[ext] ? ext : '.wav';
+  let bytes;
+  try {
     try {
-      child = spawn(ffmpeg, [...args, target], { windowsHide: true, stdio: 'ignore', signal });
+      bytes = (await encode(formats[ext] || 'wav')).stdout;
     } catch (error) {
-      resolve({ code: -1, error: `ffmpeg 启动失败：${error?.message ?? error}` });
-      return;
+      if (!formats[ext] || typeof error.code !== 'number' || error.killed || signal?.aborted) throw error;
+      suffix = '.wav';
+      bytes = (await encode('wav')).stdout;
     }
-    const timer = setTimeout(() => { try { child.kill(); } catch {} resolve({ code: -2, error: 'ffmpeg 超时' }); }, timeoutMs);
-    child.on('error', (e) => {
-      clearTimeout(timer);
-      resolve({ code: -1, error: e.code === 'ENOENT' ? '找不到 ffmpeg，请重新检测音视频工具' : `ffmpeg 不可用：${e.message}` });
-    });
-    child.on('close', (code) => { clearTimeout(timer); resolve({ code }); });
-  });
-
-  let res = await run(outPath);
-  if (!res.error && (res.code !== 0 || !fs.existsSync(outPath)) && ext && ext.toLowerCase() !== '.wav') {
-    outPath = outPath.replace(/\.[^.]+$/, '.wav');
-    res = await run(outPath);
+  } catch (error) {
+    signal?.throwIfAborted();
+    if (error.code === 'ENOENT') throw new Error('找不到 ffmpeg，请重新检测音视频工具');
+    if (error.code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER') throw new Error('音量处理结果过大');
+    throw new Error(error.killed ? 'ffmpeg 超时' : 'ffmpeg 音量处理失败');
   }
-  if (res.error) throw new Error(res.error);
-  if (res.code !== 0 || !fs.existsSync(outPath)) {
-    throw new Error(`ffmpeg 音量处理失败（退出码 ${res.code}）`);
-  }
-  const st = fs.statSync(outPath);
-  if (st.size === 0) {
-    try { fs.unlinkSync(outPath); } catch {}
-    throw new Error('ffmpeg 输出为空文件（源音频可能损坏）');
-  }
+  if (!bytes.length || bytes.length >= maxBytes) throw new Error('音量处理结果为空或超过上限');
+  const outPath = path.join(dir, 'vol-' + randomUUID() + suffix);
+  await fs.promises.writeFile(outPath, bytes, { signal, flag: 'wx', mode: 0o600 });
 
   const detail = plan.loudness !== null
     ? `智能音量（响度归一 ${plan.loudness} LUFS）`
@@ -175,7 +165,7 @@ export async function processAudioVolume(file, {
     loudness: plan.loudness,
     mode: plan.loudness !== null ? 'loudnorm' : 'volume',
     detail,
-    bytes: st.size
+    bytes: bytes.length
   };
 }
 

@@ -1,25 +1,13 @@
-// DSH 回合错误的分类与展示（v0.4.1）。
-//
-// 背景（部署实测）：DSH 缺模型凭据时报 `llm-deepseek: no API key for provider route "deepseek-official" …
-// code "MISSING_CREDENTIAL"`。原来的出错分支只把错误发到 QQ、不写日志，而且错误文本里含 credential 一词，
-// 被 SENSITIVE_RE 整条替换成「（含敏感信息，已隐藏）」—— 部署者完全看不到原因。
-//
-// 现在：
-//   · 错误码（MISSING_CREDENTIAL / INVALID_CREDENTIAL / HTTP 状态等）本身不含秘密，总是可以展示和记录；
-//   · 日志写「错误码 + 脱敏后的前 200 字」（只抹掉凭据赋值、令牌与本机路径，保留能定位问题的文字）；
-//   · 群聊等需要审计的会话只显示错误码和一句通俗说明，不显示原文；
-//   · 配置类错误（缺凭据、余额不足）由调用方私聊提醒 owner（带限频）。
-
 import { redactCredentials, redactKnown } from './redact.mjs';
 
 const PATH_RE = /((?<![A-Za-z0-9])[A-Za-z]:[\\/][^\s"'<>|]+|\\\\[^\\\s"'<>|]+\\[^\s"'<>|]+|(?<![A-Za-z0-9])(?:\/home\/|\/Users\/|\/root\/)[^\s"'<>|]*)/g;
 
 const KINDS = [
-  { kind: 'credential', re: /MISSING_CREDENTIAL|INVALID_CREDENTIAL|no api key|api key (?:is )?(?:invalid|missing)|unauthori[sz]ed|\b401\b/i, hint: 'DSH 没有可用的模型凭据：请在 DSH 设置里填写 DeepSeek API Key 或登录 DeepSeek 账号，并确认 config.json 里当前 Agent 平台的 provider 与之对应（API Key = deepseek-official，账号登录 = deepseek-account）' },
-  { kind: 'quota', re: /insufficient|balance|quota|\b402\b|余额/i, hint: '模型账户余额不足或额度用完：请到 DeepSeek 平台充值或检查额度' },
-  { kind: 'rate', re: /rate.?limit|too many requests|\b429\b/i, hint: '模型接口限流：稍后会自动恢复；频繁出现时可降低唤醒频率' },
-  { kind: 'model', re: /model.{0,40}(?:not found|unknown|unavailable)|MODEL_NOT_FOUND/i, hint: '模型不可用：检查 config.json 里当前 Agent 平台的 model 是否在 DSH 的模型列表里' },
-  { kind: 'network', re: /ECONNREFUSED|ENOTFOUND|ETIMEDOUT|network|fetch failed|socket hang up|timeout/i, hint: '连接模型服务失败：检查网络或代理' },
+  { kind: 'credential', re: /MISSING_CREDENTIAL|INVALID_CREDENTIAL|no api key|invalid[_ ]api[_ ]key|api key (?:is )?(?:invalid|missing)/i, hint: '请检查执行体配置中的 API Key 或登录状态' },
+  { kind: 'quota', re: /insufficient[_ ](?:balance|quota|credits?|funds)|billing_hard_limit_reached|余额不足|账户欠费|额度(?:已)?用尽/i, hint: '请检查模型账户余额和额度' },
+  { kind: 'rate', re: /rate.?limit|too many requests|\b429\b|HTTP_429/i, hint: '模型服务限流，将自动重试' },
+  { kind: 'model', re: /model[_ ](?:not[_ ]found|access[_ ]denied)|no access to model|模型不存在/i, hint: '请检查模型名称和访问权限' },
+  { kind: 'network', re: /ECONNREFUSED|ECONNRESET|ENOTFOUND|ETIMEDOUT|network error|fetch failed|socket hang up|timed? ?out|timeout|HTTP_50[0234]/i, hint: '请检查执行体或模型服务的连接' },
 ];
 
 /** 从错误对象里取一个不含秘密的错误码。 */
@@ -44,25 +32,16 @@ export function agentErrorCode(error) {
 export function describeAgentError(error, { secrets = [] } = {}) {
   const code = agentErrorCode(error);
   const raw = String(error?.message ?? (typeof error === 'string' ? error : '') ?? '');
-  const match = KINDS.find((k) => k.re.test(`${code} ${raw}`));
+  const match = KINDS.find(k => k.re.test(code)) ?? KINDS.find(k => k.re.test(raw));
+  const after = error?.retryAfter ?? error?.headers?.['retry-after'] ?? error?.details?.retryAfter;
+  const ms = Number(error?.retryAfterMs) || (Number.isFinite(Number(after)) ? Number(after) * 1000 : Date.parse(after) - Date.now());
+  const retryAfterMs = Number.isFinite(ms) ? Math.max(0, ms) : 0;
   const detail = redactKnown(redactCredentials(raw), secrets).replace(PATH_RE, '<路径>').replace(/\s+/g, ' ').trim().slice(0, 200);
   return {
-    code,
+    code, retryAfterMs,
     kind: match?.kind ?? 'other',
     hint: match?.hint ?? null,
     detail,
     logText: `[${code}] ${detail || '（无错误信息）'}`,
   };
-}
-
-/** 给 QQ 看的一句话。audited=true（群聊、非 owner 会话）时不带原文。 */
-export function agentErrorUserText(d, { audited }) {
-  const head = `⚠️ AI 处理出错（错误码 ${d.code}）`;
-  if (audited) return `${head}，已记录，管理员会处理。`;
-  return `${head}${d.hint ? `：${d.hint}` : ''}${d.detail ? `\n详情：${d.detail}` : ''}`;
-}
-
-/** 是否属于需要提醒 owner 去改配置的错误。 */
-export function isConfigError(d) {
-  return d.kind === 'credential' || d.kind === 'quota' || d.kind === 'model';
 }

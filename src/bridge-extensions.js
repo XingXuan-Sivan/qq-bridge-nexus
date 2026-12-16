@@ -26,7 +26,7 @@ import './agent-side/builtin.mjs';
 export { checkCrossConversation, queryActivity } from './social/cross-conversation.js';
 export { permissionCommandSucceeded } from './agent-side/runtime-registry.mjs';
 export { createReconnectWatchdog } from './lib/ws-watchdog.mjs';
-export { describeAgentError, agentErrorUserText, isConfigError } from './lib/agent-errors.mjs';
+export { describeAgentError } from './lib/agent-errors.mjs';
 
 // 只抹掉「凭据赋值」形态（给 owner 看审批参数时用：路径要保留，否则就是盲批）。实现在 src/lib/redact.mjs（控制中心也用）。
 export { redactCredentials } from './lib/redact.mjs';

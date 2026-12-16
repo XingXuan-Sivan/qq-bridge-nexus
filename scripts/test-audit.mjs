@@ -249,6 +249,7 @@ const tests = [
   // v0.4.1 部署反馈：握手只发 error 的自愈 + 连接看门狗；DSH 回合错误可定位且不外泄；DSH 端口自动识别。
   'test-snowluma-reconnect.mjs',
   'test-agent-errors.mjs',
+  'test-model-health.mjs',
   'test-dsh-endpoint.mjs',
   // v0.4.2 管理员私聊托付群会话（方案 C）：只有 owner 私聊能托付白名单群，交给群会话自己发言，会话隔离不变。
   'test-owner-relay.mjs',

@@ -22,16 +22,14 @@ import { unwrap } from './client.mjs';
 // 工作区缓存：同一根目录复用同一个执行体工作区（键是根目录，核心不认识 workspaceId）。
 const workspaceCache = new Map();
 
-/**
- * 把 `{code, message}` 或裸字符串归一成中立错误形状。
- * 内核侧（agentErrorCode / isSessionNotFoundError / describeAgentError）只读这两个字段，
- * 因此必须保证它们是字符串而不是 DSH 的 error 对象本身。
- */
 function normalizeAgentError(error) {
   if (!error) return null;
   if (typeof error === 'string') return { code: '', message: error };
   const code = String(error.code ?? '');
-  return { code, message: String(error.message ?? code ?? '') };
+  const retryAfter = error.retryAfter ?? error.headers?.['retry-after'] ?? error.details?.retryAfter;
+  return { code, message: String(error.message ?? code ?? ''),
+    ...(retryAfter != null ? { retryAfter } : {}),
+    ...(error.retryAfterMs != null ? { retryAfterMs: error.retryAfterMs } : {}) };
 }
 
 /**

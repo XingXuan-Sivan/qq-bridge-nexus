@@ -196,7 +196,9 @@ import { createOutbox, planOutboundMessages } from './outbox/index.mjs';
 // 业务规则全部在 src/social/* 与 src/admin/*，这里只接线。
 // 0.2.0：社交模型的容器词汇统一叫「会话」（conversation）；入站协议字段 `group_id`、会话 key 的
 // `<平台>:<类型>:<id>` 段、关系状态值 member/left 属协议/文法面，保持不变。
-import { createBridgeExtensions, redactCredentials, checkCrossConversation, queryActivity, permissionCommandSucceeded, createReconnectWatchdog, describeAgentError, agentErrorUserText, isConfigError, ownerRelayConfig, validateOwnerRelay, createOwnerRelayLimiter, createOwnerRelayStore, ownerRelayPromptBlock, ownerRelayResultText, ownerRelayNoticeText, validateOwnerConversationAccess, peekView } from './bridge-extensions.js';
+import { createModelHealth, modelRoute, modelPolicy } from './lib/model-health.mjs';
+import { createModelDispatch } from './lib/model-dispatch.mjs';
+import { createBridgeExtensions, redactCredentials, checkCrossConversation, queryActivity, permissionCommandSucceeded, createReconnectWatchdog, describeAgentError, ownerRelayConfig, validateOwnerRelay, createOwnerRelayLimiter, createOwnerRelayStore, ownerRelayPromptBlock, ownerRelayResultText, ownerRelayNoticeText, validateOwnerConversationAccess, peekView } from './bridge-extensions.js';
 import { memberEventOfNotice, connectionEventOfStatus } from './platforms/events.mjs';
 // 插件内核：只提供通用扩展点和普通人格卡接口，具体能力全部在 plugins/<id>/（docs/spec/PLUGIN_KERNEL.md）。
 import { createPluginKernel } from './plugins/kernel.mjs';
@@ -2130,6 +2132,7 @@ function isOwnerAuthor(id) {
   }).role === 'owner';
 }
 
+let disposeModelDispatch;
 async function main() {
   await waitForPredecessor();
   const cfg = loadConfig();
@@ -2719,7 +2722,7 @@ let mediaSweepTimer = null;
         },
         sendPrompt: async (content) => {
           const sessionId = await ensureStickerDescriberSession();
-          const prompted = await agentPort.prompt(sessionId, { content });
+          const prompted = await modelDispatch.submit(sessionId, content);
           if (!prompted?.ok) throw new Error(`看图请求被拒：${prompted?.error?.code ?? ''}: ${prompted?.error?.message ?? ''}`);
           return await waitLearnerTurn(sessionId, 240000);
         },
@@ -2939,7 +2942,7 @@ function pluginSessionKey(entry) {
   }
 
   async function promptPluginAgentSession(sessionId, text, timeoutMs = 120000) {
-    const accepted = await agentPort.prompt(sessionId, { content: [{ type: 'text', text }] });
+    const accepted = await modelDispatch.submit(sessionId, [{ type: 'text', text }]);
     if (!accepted.ok) throw new Error(`Agent 调用被拒：${accepted.error?.code}: ${accepted.error?.message}`);
     return waitLearnerTurn(sessionId, Math.max(1000, Number(timeoutMs) || 120000));
   }
@@ -3026,6 +3029,32 @@ function pluginSessionKey(entry) {
     const m = profileModelOf(key);
     return m ? `${m.provider}/${m.model}` : currentModelLabel();
   };
+  const healthFile = path.join(STATE_DIR, 'model-health.json');
+  function routeFor(key) {
+    const selected = (key && profileModelOf(key)) || cfg.agentPlatform || {};
+    return modelRoute({ instance: agentRuntimeId(), provider: selected.provider, model: selected.model });
+  }
+  const modelHealth = createModelHealth({
+    read: () => fs.existsSync(healthFile) ? JSON.parse(fs.readFileSync(healthFile, 'utf8')) : null,
+    write: value => atomicWriteJson(healthFile, value),
+    event: (name, detail) => log('[model.' + name + ']', JSON.stringify(detail)),
+    notify: message => sendOwnerDirect(message),
+  });
+  function modelAllowed(key, direct, injection = false) {
+    const route = routeFor(key);
+    if (modelHealth.allowed(route, { key, direct, injection })) return true;
+    if (direct && isPrivateKey(key) && !ext.isOwnerPrivateKey(key) && modelHealth.privateNotice(route, key)) {
+      void sendToQQ(key, '暂时无法回复，请稍后再试。').catch(() => {});
+    }
+    return false;
+  }
+  const modelDispatch = createModelDispatch({
+    health: modelHealth, route: routeFor, prompt: (sid, request) => agentPort.prompt(sid, request),
+    onError: (key, d, incidentId) => {
+      if (!incidentId) log('[model.request.failed]', d.code, d.kind);
+    },
+  });
+  disposeModelDispatch = modelDispatch.close;
   const collectors = new Map(); // sessionId -> turn collector
   const sendToolSucceededSessions = new Set(); // sessionId：当前 turn 内 MCP 发送类工具至少成功一次
   const v2TurnStartAt = new Map(); // sessionId -> timestamp：唤醒回合开始时间，用于判断是否“无行动”
@@ -3215,6 +3244,7 @@ function pluginSessionKey(entry) {
     const active = key && turns.get(key);
     if (active?.sessionId === event.sessionId && active.agentTurn != null) {
       const end = records.find(e => e.kind === 'turn-end' && e.turn === active.agentTurn);
+      if (end) modelDispatch.observe(event.sessionId, end, true);
       if (end) turns.settle(key, { terminal: end.reason?.kind === 'error' ? 'failed' : 'unknown', via: 'snapshot' });
     }
     const open = new Set();
@@ -5807,6 +5837,29 @@ function pluginSessionKey(entry) {
             return;
           }
           serveConsolePage(res, resolved, crypto.randomBytes(16).toString('base64'));
+          return;
+        }
+        if (url.pathname.startsWith('/api/ops/incidents')) {
+          if (req.headers['x-agent-token'] || req.headers['x-agent-call'] !== undefined) {
+            sendJson({ ok: false, error: '仅控制台可用' }, 403);
+            return;
+          }
+          const match = /^\/api\/ops\/incidents\/([a-f0-9-]+)\/allow-next$/.exec(url.pathname);
+          if (match && req.method === 'POST') {
+            ext.audit.append('model.allow_next', { id: match[1] });
+            if (!modelHealth.allowNext(match[1])) {
+              sendJson({ ok: false, error: '当前不能提前验证，请刷新故障状态' }, 409);
+              return;
+            }
+          } else if (url.pathname === '/api/ops/incidents/policy' && req.method === 'POST') {
+            const policy = modelPolicy(await readBody());
+            ext.audit.append('model.policy', policy);
+            modelHealth.configure(policy);
+          } else if (req.method !== 'GET' || url.pathname !== '/api/ops/incidents') {
+            sendJson({ ok: false, error: '无此操作' }, 404);
+            return;
+          }
+          sendJson({ ok: true, ...modelHealth.status() });
           return;
         }
         if (req.method === 'GET' && url.pathname === '/api/status') {
@@ -10209,7 +10262,7 @@ function pluginSessionKey(entry) {
   }
 
   function sendOwnerDirect(msg) {
-    if (!bridgeCfg?.owner || !msg) return Promise.resolve();
+    if (!bridgeCfg?.owner || !msg) return Promise.resolve(false);
     let ownerKey = null;
     try {
       ownerKey = ownerPrivateKey();
@@ -10217,7 +10270,8 @@ function pluginSessionKey(entry) {
       log(`⚠️ 管理通道地址不可用：${error?.message ?? error}`);
       return Promise.resolve();
     }
-    if (!ownerKey) return Promise.resolve();
+    if (!ownerKey) return Promise.resolve(false);
+    let sent = true;
     const parts = splitForPlatform(redactKnownTokensOnly(String(msg)));
     const steps = parts.map((part) => ({
       kind: 'text',
@@ -10225,11 +10279,12 @@ function pluginSessionKey(entry) {
         try {
           await sendAction(ownerKey, [{ type: 'text', data: { text: part } }], { timeoutMs: SEND_TIMEOUT_MS, origin: 'notice' });
         } catch (error) {
+          sent = false;
           log(`管理通道发送失败 (owner):`, error?.message ?? error);
         }
       },
     }));
-    return outbox.enqueue(ownerKey, steps).catch(() => {});
+    return outbox.enqueue(ownerKey, steps).then(() => sent, () => false);
   }
 
   /** 上一批发往该会话的消息是否全部成功。 */
@@ -11246,6 +11301,7 @@ function pluginSessionKey(entry) {
 
   /** 预算：只在真要开口时扣。直桶打空仍放行（异常熔断），环境桶打空给回填时刻。 */
   function takeWakeBudgetV2(key, tier, info = {}) {
+    if (!modelAllowed(key, tier === 'direct')) return { ok: false, bucket: 'model-paused' };
     const bucketTier = bucketTierOf(info.reason ?? '', tier);
     if (!bucketTier) return { ok: true, bucket: null };
     const st = getSocialV2State(key);
@@ -12350,6 +12406,11 @@ function pluginSessionKey(entry) {
       abortWake('wake_blocked');
       return skipWake();
     }
+    const direct = Boolean(opts.continuity?.directed || tierOf(opts.wakeReason) === 'direct');
+    if (!modelAllowed(key, direct)) {
+      abortWake('model-paused', undefined, { deny: true });
+      return { ok: false, error: 'MODEL_PAUSED' };
+    }
     if (!agentReady) {
       if (spinLogic.needsInitiative(opts.wakeReason)) {
         abortWake('offline');
@@ -12534,7 +12595,7 @@ function pluginSessionKey(entry) {
         return skipWake();
       }
       try {
-        accepted = await agentPort.prompt(sessionId, { content });
+        accepted = await modelDispatch.submit(sessionId, content, { key, direct });
       } catch (error) {
         if (opts.farewell) social.exitingSessions.delete(sessionId);
         if (!isSessionNotFoundError(error) || healAttempted || !allowSessionHeal(key)) throw error;
@@ -12559,7 +12620,8 @@ function pluginSessionKey(entry) {
         content = withoutImageParts(content, media);
         continue;
       }
-      const d = await reportAgentError(key, accepted.error, '消息未被接受', { silent: !!opts.silent });
+      abortWake('model-rejected', undefined, { deny: true });
+      const d = describeAgentError(accepted.error, { secrets: [...KNOWN_AGENT_TOKENS] });
       return { ok: false, error: `${d.code}: ${d.detail}` };
     }
     if (!isCurrentSession(key, sessionId)) throw new Error('模型受理时会话已切换');
@@ -14032,6 +14094,11 @@ function pluginSessionKey(entry) {
     const heat = bucketTier === 'direct' ? null : heatOf(st, { policy, now });
     const pacingPolicy = heat ? effectivePolicy(policy, heat.tier) : policy;
     // 开口前由调度器扣过的预算：沿用那一笔，不重复扣。
+    if (!modelAllowed(key, continuity?.directed || tier === 'direct')) {
+      refundWakeBudgetV2(key);
+      wakeScheduler.abort(key, { reason: 'model-paused', deny: true });
+      return;
+    }
     const preTaken = st.wakeBudget ?? null;
     st.wakeBudget = null;
     let budgetTier = preTaken?.tier ?? null;
@@ -14358,6 +14425,7 @@ function pluginSessionKey(entry) {
 
   // 在途追加只认本回合的实际受理回执。失败交给调度器重试或在收尾时补投。
   async function injectMidTurnV2(key, reason, st) {
+    if (!modelAllowed(key, false, true)) return false;
     const sameTurn = turns.currentCheck(key);
     const sessionId = sessions.get(key);
     if (!sameTurn() || !sessionId || midTurnSending.has(key) || wakePrepareAborts.has(key)) return false;
@@ -14380,11 +14448,11 @@ function pluginSessionKey(entry) {
       if (!current()) return false;
       if (batch.every(msg => st.modelSeenSeqs.has(msg.seq))) return false;
       const content = [{ type: 'text', text }, ...media.parts];
-      let accepted = await agentPort.prompt(sessionId, { content });
+      let accepted = await modelDispatch.submit(sessionId, content, { key, injection: true });
       if (!accepted?.ok && accepted?.error?.code === 'MODEL_DOES_NOT_SUPPORT_IMAGES' &&
           current() && content.some(part => part.type === 'image')) {
         noteImagesUnsupported(media.capabilityKey, accepted.error.code);
-        accepted = await agentPort.prompt(sessionId, { content: withoutImageParts(content, media) });
+        accepted = await modelDispatch.submit(sessionId, withoutImageParts(content, media), { key, injection: true });
       }
       if (!accepted?.ok) {
         noteSchedulingEvent('inject', { key, reason, ok: false, error: String(accepted?.error?.code ?? '') });
@@ -14499,21 +14567,6 @@ function pluginSessionKey(entry) {
    * @returns {Promise<boolean>} 是否已作为审批回复处理（处理了就不再交给模型）
    */
   // v0.4.1：DSH 错误统一处理 —— 写日志、QQ 里带错误码；缺凭据/余额不足/模型不可用时私聊提醒 owner（同一错误码 30 分钟一次）。
-  const agentErrorNotifiedAt = new Map();
-  async function reportAgentError(key, error, label, { silent = false } = {}) {
-    const d = describeAgentError(error, { secrets: [...KNOWN_AGENT_TOKENS] });
-    log(`⚠️ ${label} (${key}) ${d.logText}${d.hint ? ` —— ${d.hint}` : ''}`);
-    appendActivity(`${key} ${label}：${d.code}`);
-    if (!silent) await sendToQQ(key, agentErrorUserText(d, { audited: shouldAuditKey(key) }));
-    if (isConfigError(d) && !ext.isOwnerPrivateKey(key)) {
-      const last = agentErrorNotifiedAt.get(d.code) ?? 0;
-      if (Date.now() - last > 30 * 60 * 1000) {
-        agentErrorNotifiedAt.set(d.code, Date.now());
-        void sendOwnerDirect(`🚨 AI 无法正常回复（${key}，错误码 ${d.code}）：${d.hint}`);
-      }
-    }
-    return d;
-  }
 
   // 审批决定的唯一收口：校验会话 → 落定状态 → 回执执行体；回执失败时回滚，让 owner 可以重试。
   async function decideApproval(id, { decision, by = null, source = '' }) {
@@ -15441,6 +15494,7 @@ function pluginSessionKey(entry) {
           }
           // Token 记账放在最前面：无论会话是否仍属当前模式/是否学习会话，
           // 花掉的钱都是真的，都必须入账（归属由 resolveKey 决定）。
+          if (event.kind === 'turn-start' || event.kind === 'turn-end') modelDispatch.observe(event.sessionId, event);
           recordSessionUsage(event);
           // 用量与平台通知只影响记账与日志，不参与 QQ 投递。
           if (event.kind === 'usage') continue;
@@ -15580,7 +15634,7 @@ function pluginSessionKey(entry) {
               // 则累计 noActionCount；达到阈值后自动重置唤醒配置，避免 AI 卡死。
               const silentQueueNow = social.silentTurns.get(event.sessionId) ?? [];
               const isSilentTurn = silentQueueNow.length > 0;
-              if (key && !isSilentTurn) {
+              if (key && !isSilentTurn && ended.reason.kind === 'completed') {
                 const st = getSocialV2State(key);
                 const turnStart = v2TurnStartAt.get(event.sessionId) ?? 0;
                 const sendToolHit = sendToolSucceededSessions.has(event.sessionId);
@@ -15668,8 +15722,7 @@ function pluginSessionKey(entry) {
                   recordSentMessagesV2(key, [plain]);
                 }
               } else if (ended.reason.kind === 'error') {
-                // v0.4.1：写日志（错误码 + 脱敏详情），QQ 里带错误码；配置类错误私聊提醒 owner（见 reportAgentError）。
-                await reportAgentError(key, ended.reason.error, '回合出错');
+                continue;
               } else if (ended.reason.kind === 'aborted') {
                 log(`⏹️ 回合被中止 (${key})`);
                 await sendToQQ(key, '⏹️ 已停止');
@@ -16248,6 +16301,7 @@ function finishExit(code) {
   process.exit(code);
 }
 function shutdownThenExit(code) {
+  disposeModelDispatch?.();
   // 先摘入站订阅（同步触发，不等它关完）：之后到来的消息不再进管线，
   // 插件可以安全地 dispose。连接本身随进程退出一起消失。
   try { void inboundStop?.(); } catch {}

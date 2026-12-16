@@ -27,24 +27,28 @@ export async function deriveMedia(artifact, {
   const transformer = registry?.transformerFor?.(kind, strategy, preferred) ?? null;
   if (!transformer) return empty(`没有可用的「${strategy}」处理器`);
 
+  const chain = registry.transformerChain?.(kind, strategy, preferred) ?? [transformer];
   const speech = registry.transformerFor('audio', 'transcribe', config.audioTransformers);
   const transcribe = speech && config.audioEnabled ? async input => {
     const result = await speech.run({ name: 'speech.wav', materialized: input, config: config[speech.id] ?? {}, signal });
     if (!result?.text) throw new Error('没有转写结果');
     return result.text;
   } : null;
+  const run = async index => {
+    signal?.throwIfAborted();
+    const current = chain[index];
+    let downstream;
+    const next = index + 1 < chain.length ? () => downstream ??= run(index + 1) : undefined;
+    const result = await current.run({
+      artifact, materialized, name: artifact?.meta?.name ?? '',
+      config: config?.[current.id] ?? {}, transcribe, signal, next,
+    });
+    return result;
+  };
   let result;
   try {
-    result = await transformer.run({
-      artifact,
-      materialized,
-      store,
-      // 文件类处理器要靠文件名判类型（扩展名比 mime 可信）。
-      name: artifact?.meta?.name ?? '',
-      config: config?.[transformer.id] ?? {},
-      transcribe,
-      signal,
-    });
+    result = await run(0);
+    signal?.throwIfAborted();
   } catch (error) {
     return empty(`派生失败：${error?.message ?? error}`);
   }

@@ -34,21 +34,29 @@ export async function executeMedia(request, deps) {
   if (op !== 'process') return accessOriginal(ref, request, deps);
   if (!ref || ref.scope.conversation !== key) throw new Error('附件不可见');
   await registry.probe();
+  const { atMs, startMs, endMs } = request;
+  const positions = [atMs, startMs, endMs].filter(n => n != null);
+  if (positions.length && (ref.kind !== 'video' || positions.some(n => !Number.isSafeInteger(n) || n < 0) ||
+      (atMs != null && positions.length !== 1) || endMs <= (startMs ?? 0))) {
+    throw new Error('请指定有效的视频时间点或区间');
+  }
   const selected = strategyOf(config, ref.kind);
-  const strategy = selected === 'auto' ? registry.transformersFor(ref.kind)[0]?.strategy : selected;
   const preferred = config.kinds[ref.kind]?.transformers;
+  const strategy = ['auto', 'address', 'direct', 'hint'].includes(selected)
+    ? registry.transformersFor(ref.kind).find(t => !preferred?.length || preferred.includes(t.id))?.strategy : selected;
   const processor = registry.transformerFor(ref.kind, strategy, preferred);
   if (!processor) throw new Error('没有获准使用的处理器');
   const materialized = await original(ref, { ...deps, fileInput: processor.fileInput });
   if (!materialized.bytes && !materialized.path) throw new Error('原件不可用');
-  const output = await deriveMedia({ id, meta: ref }, { registry, preferred, strategy, materialized, signal,
-    config: { ...config.transformers, ffmpeg: config.derive.frames, audioTransformers: config.kinds.audio?.transformers,
+  const output = await deriveMedia({ id, meta: publicMedia(ref) }, { registry, preferred, strategy, materialized, signal,
+    config: { ...config.transformers, ffmpeg: { ...config.derive.frames, atMs, startMs, endMs }, audioTransformers: config.kinds.audio?.transformers,
       audioEnabled: ['auto', 'transcribe'].includes(strategyOf(config, 'audio')) } });
   const images = [];
   for (const image of output.images.slice(0, config.derive.frames.count)) {
     images.push({ ...await saveOutput({ ...image, kind: 'image' }, deps), atMs: image.atMs });
   }
-  return { ok: Boolean(output.text || images.length), text: output.text.slice(0, 16000), images,
+  if (!output.text && !images.length) return { ok: false, error: '没有可用的处理结果，请检查时间范围和组件状态' };
+  return { ok: true, text: output.text.slice(0, 16000), images,
     ...(output.reason ? { note: '部分处理未完成' } : {}) };
 }
 

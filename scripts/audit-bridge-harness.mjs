@@ -57,6 +57,7 @@ import { resolveAddress } from '../src/media/address.mjs';
 import { bindMedia, publicMedia, original, readBounded } from '../src/media/resources.mjs';
 import { executeMedia, outputResource, outputSegment } from '../src/media/operations.mjs';
 import { migrateAudio, libraryEntries, libraryResource, createAudioQuota, audioBytes } from '../src/media/audio.mjs';
+import { getImageDimensions } from '../src/media/materialize.mjs';
 import { deliverMedia } from '../src/media/deliver.mjs';
 import { normalizeWorkspace, resolveWorkspace, workspaceKindLabel } from '../src/workspace/model.mjs';
 import { createWorkspaceStore } from '../src/workspace/store.mjs';
@@ -817,7 +818,7 @@ export async function bridgeHarness({ config = {}, savedState, files = {}, globa
   executeMedia, outputResource, outputSegment,
   migrateAudio, libraryEntries, libraryResource, createAudioQuota, audioBytes,
   resolveAddress,
-  deliverMedia,
+  getImageDimensions, deliverMedia,
     resolveWorkspace,
     normalizeWorkspace,
     workspaceKindLabel,

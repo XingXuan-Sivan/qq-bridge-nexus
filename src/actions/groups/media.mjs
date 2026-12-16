@@ -27,6 +27,11 @@ export default {
       op, label, summary: label, requires: ['inbox'],
       params: {
         id: z.string().describe('消息中的 mediaId'),
+        ...(op === 'process' ? {
+          atMs: z.number().int().nonnegative().optional().describe('仅取视频指定毫秒处的画面，不能与区间同时使用'),
+          startMs: z.number().int().nonnegative().optional().describe('视频区间起点（毫秒）'),
+          endMs: z.number().int().positive().optional().describe('视频区间终点（毫秒）'),
+        } : {}),
         ...(op === 'read' ? {
           offset: z.number().int().nonnegative().optional().describe('从上次结果给出的 next 继续'),
           limit: z.number().int().min(1).max(262144).optional(),

@@ -73,14 +73,14 @@ export function describeAddress(address) {
  * @param {number} [deps.now]
  * @returns {Promise<object>} 地址对象
  */
-export async function resolveAddress(mediaRef, { registry, store, exists, now = Date.now() } = {}) {
+export async function resolveAddress(mediaRef, { registry, store, exists, now = Date.now(), signal } = {}) {
   if (!mediaRef || typeof mediaRef !== 'object') return noAddress('这条媒体没有元数据');
 
-  // ① 已有工件：内容寻址且我们自己管生命周期，最稳。
+  // 由来源对应的定位器校验本地路径。
   const locator = registry?.locatorFor?.(mediaRef.kind, mediaRef.scope?.platform ?? mediaRef.origin) ?? null;
   if (locator) {
     try {
-      const found = await locator.locate(mediaRef);
+      const found = await locator.locate(mediaRef, { signal });
       const filePath = typeof found === 'string' ? found : found?.path;
       if (filePath && (typeof exists !== 'function' || (await exists(filePath)))) {
         return localAddress(filePath, { via: locator.id });

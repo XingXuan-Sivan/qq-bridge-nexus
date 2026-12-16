@@ -123,6 +123,7 @@ import { httpResolver } from './media/resolvers/http.mjs';
 import { bindMedia, publicMedia, original, readBounded } from './media/resources.mjs';
 import { executeMedia, outputResource, outputSegment } from './media/operations.mjs';
 import { migrateAudio, libraryEntries, libraryResource, createAudioQuota, audioBytes } from './media/audio.mjs';
+import { getImageDimensions } from './media/materialize.mjs';
 import { deliverMedia } from './media/deliver.mjs';
 import { capabilityOf, renderMediaUnsupported, withoutModality } from './media/policy.mjs';
 import { imageRenderer, audioRenderer } from './media/renderers/native.mjs';
@@ -10277,56 +10278,6 @@ function pluginSessionKey(entry) {
     return fallback;
   }
 
-  // 解析常见图片宽高（PNG/JPEG/GIF；WebP 暂不解析返回 null）。
-  // 用于限制“图片炸弹”的解码像素量。
-  function getImageDimensions(buf) {
-    if (!buf || buf.length < 24) return null;
-    try {
-      if (buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4e && buf[3] === 0x47) {
-        return { width: buf.readUInt32BE(16), height: buf.readUInt32BE(20) };
-      }
-      if (buf.toString('ascii', 0, 6) === 'GIF87a' || buf.toString('ascii', 0, 6) === 'GIF89a') {
-        return { width: buf.readUInt16LE(6), height: buf.readUInt16LE(8) };
-      }
-      if (buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) {
-        let offset = 2;
-        while (offset + 9 < buf.length) {
-          if (buf[offset] !== 0xff) { offset += 1; continue; }
-          const marker = buf[offset + 1];
-          if (marker === 0xd8 || marker === 0xd9 || (marker >= 0xd0 && marker <= 0xd7)) { offset += 2; continue; }
-          const len = buf.readUInt16BE(offset + 2);
-          if (len < 2) return null;
-          // SOF0-SOF15（排除 DHT C4、DAC CC、DNL DC、DRI DD）
-          if (marker >= 0xc0 && marker <= 0xcf && ![0xc4, 0xc8, 0xcc].includes(marker)) {
-            return { height: buf.readUInt16BE(offset + 5), width: buf.readUInt16BE(offset + 7) };
-          }
-          offset += 2 + len;
-        }
-      }
-      // WebP：解析 VP8X / VP8L / VP8 三种容器，避免“图片炸弹”绕过像素上限。
-      if (buf.toString('ascii', 0, 4) === 'RIFF' && buf.toString('ascii', 8, 12) === 'WEBP') {
-        const fourcc = buf.toString('ascii', 12, 16);
-        if (fourcc === 'VP8X' && buf.length >= 30) {
-          const width = 1 + buf[24] + (buf[25] << 8) + (buf[26] << 16);
-          const height = 1 + buf[27] + (buf[28] << 8) + (buf[29] << 16);
-          return { width, height };
-        }
-        if (fourcc === 'VP8L' && buf.length >= 25) {
-          const bits = [buf[21], buf[22], buf[23], buf[24]];
-          const width = 1 + (((bits[1] & 0x3f) << 8) | bits[0]);
-          const height = 1 + (((bits[3] & 0x0f) << 10) | (bits[2] << 2) | ((bits[1] & 0xc0) >> 6));
-          return { width, height };
-        }
-        if (fourcc === 'VP8 ' && buf.length >= 30) {
-          const width = buf.readUInt16LE(26) & 0x3fff;
-          const height = buf.readUInt16LE(28) & 0x3fff;
-          return { width, height };
-        }
-      }
-    } catch {}
-    return null;
-  }
-
   const MAX_MEDIA_BYTES = budgetOf(cfg.media).maxBytes;
   const MAX_MEDIA_PIXELS = budgetOf(cfg.media).maxPixels;
 
@@ -10376,7 +10327,7 @@ function pluginSessionKey(entry) {
     const root = workspaceFor(key).root;
     const candidate = path.isAbsolute(file) ? file : path.resolve(root, file);
     if (!fs.existsSync(candidate)) {
-      const error = new Error(`文件不存在：${candidate}。请传 media save 返回的绝对路径，或当前会话工作区内的相对路径`);
+      const error = new Error(`文件不存在：${candidate}。请传 media save 返回的路径，或当前会话工作区内的相对路径`);
       error.code = 'file_not_found';
       throw error;
     }
@@ -10422,7 +10373,6 @@ function pluginSessionKey(entry) {
       }
       const file = localFileOfSegment({ type, data });
       if (file) {
-        // 语音会先经过音量处理产生临时文件；处理链自己保证过存在与时长，这里只做目录约束。
         const resolved = resolveOutboundPath(key, type, file);
         const size = (await fsp.stat(resolved)).size;
         totalBytes += size;
@@ -10577,7 +10527,9 @@ function pluginSessionKey(entry) {
       if (!msg?.hasMedia && !msg?.media?.length) continue;
       const source = [...st.unread, ...st.recentMessages].find(entry => entry.seq === msg.seq);
       const items = source?.media ?? (msg.media ?? []).map(item => mediaById(key, item.mediaId)).filter(Boolean);
-      for (const ref of items) {
+      const limit = budgetOf(cfg.media).maxItems;
+      const group = limit && items.length > limit ? [items.at(-1), ...items.slice(0, -1)] : items;
+      for (const ref of group) {
         if (seen.has(ref.mediaId)) continue;
         seen.add(ref.mediaId);
         refs.push(ref);
@@ -15862,7 +15814,7 @@ function pluginSessionKey(entry) {
     const platformMedia = userPlatformMediaSeeds({
       getImage: (args) => bot.getImage(args),
       request: (action, params) => bot.request(action, params),
-      fetchBuffer: (url, maxBytes) => safeFetchBytes(url, maxBytes),
+      fetchBuffer: safeFetchBytes,
       isSafePath: (file) => isSafeLocalMediaPath(file),
       exists: (file) => fs.existsSync(file),
       readLocalFile: async (file, maxBytes) => {
@@ -15885,7 +15837,7 @@ function pluginSessionKey(entry) {
       resolvers: [
         ...platformMedia.resolvers,
         // 通用的 http 取数不属于任何平台：引用里给了链接、又不是平台私有域名时才用它。
-        httpResolver({ fetchBuffer: (url, maxBytes) => safeFetchBytes(url, maxBytes) }),
+        httpResolver({ fetchBuffer: safeFetchBytes }),
       ],
       locators: platformMedia.locators,
       renderers: [

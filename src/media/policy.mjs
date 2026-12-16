@@ -47,7 +47,7 @@ const REASON_TEXT = {
  *
  * 返回 `{ kinds: Set<string>, strategies: Map<kind, string[]>, limits: { maxItems, maxBytes, maxPixels } }`。
  */
-export function capabilityOf(registry, agent = 'dsh') {
+export function capabilityOf(registry, agent = '*') {
   const kinds = new Set();
   const strategies = new Map();
   const modalities = new Set();

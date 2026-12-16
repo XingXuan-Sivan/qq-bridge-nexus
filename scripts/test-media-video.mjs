@@ -42,4 +42,10 @@ test('带音轨视频在缺少时长元数据时仍能投递画面和转写', as
   const images = result.parts.filter(p => p.type === 'image');
   assert.equal(images.length, 6);
   assert.ok(new Set(images.map(p => p.data)).size >= 4);
+  const run = config => frames.run({ materialized: { bytes }, config });
+  const at = await run({ atMs: 1500 });
+  assert.deepEqual(at.images?.map(frame => frame.atMs), [1500]);
+  const range = await run({ startMs: 500, endMs: 2000, count: 2 });
+  assert.deepEqual(range.images?.map(frame => frame.atMs), [875, 1625]);
+  assert.match((await run({ atMs: 12000 })).error, /时间范围/);
 });

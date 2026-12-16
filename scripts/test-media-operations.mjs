@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import os from 'node:os';
 import path from 'node:path';
 import fs from 'node:fs';
+import { deriveMedia } from '../src/media/derive.mjs';
 import { createMediaRegistry } from '../src/media/registry.mjs';
 import { createArtifactStore, ensureMediaRoots } from '../src/media/artifact.mjs';
 import { executeMedia, outputResource, outputSegment } from '../src/media/operations.mjs';
@@ -65,4 +66,18 @@ test('素材目录只读接入，迁移不会放开绝对路径，额度失败�
   await assert.rejects(quota('one', file.media.audio, async () => { throw new Error('失败'); }));
   await quota('one', file.media.audio, async () => true);
   await assert.rejects(quota('one', file.media.audio, async () => true), /频繁/);
+});
+
+test('增强处理器只调用一次下游，指定实现时不进入未选链路', async () => {
+  let calls = 0;
+  const registry = createMediaRegistry({ transformers: [
+    { id: 'plain', kinds: ['file'], strategy: 'textify', run: () => ({ text: String(++calls) }) },
+  ] });
+  registry.install('note', [{ type: 'transformer', definition: {
+    id: 'extra', kinds: ['file'], strategy: 'textify', priority: 2,
+    async run({ next }) { return { text: (await next()).text + (await next()).text }; },
+  } }]);
+  const run = preferred => deriveMedia({ id: 'item', meta: { kind: 'file' } }, { strategy: 'textify', registry, preferred });
+  assert.equal((await run([])).text, '11');
+  assert.equal((await run(['plain'])).text, '2');
 });

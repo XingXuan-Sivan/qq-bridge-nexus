@@ -62,7 +62,8 @@ test('② 执行体说不收图：记进 state、同一轮改投纯文本占位�
       h.calls.prompts.push(params);
       return { result: { ok: true, value: {} } };
     };
-    const out = await h.deliverPromptNow(KEY, '看图', { media: [imageRef()], wakeReason: 'reply' });
+    h.appendSocialV2Message(KEY, 'user', '看图', '看图', false, '321', [imageRef()], '123');
+    const out = await h.deliverPromptNow(KEY, '看图', { wakeReason: 'reply' });
     assert.equal(out.ok, true, JSON.stringify(out));
     assert.equal(attempts, 2, '必须只重投一次');
 

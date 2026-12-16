@@ -5,6 +5,15 @@
  * 新增模态只需 `registerKind` 加一个 resolver。核心不认识任何具体组件。
  */
 
+function bounded(task, signal) {
+  signal.throwIfAborted();
+  return new Promise((resolve, reject) => {
+    const abort = () => reject(signal.reason);
+    signal.addEventListener('abort', abort, { once: true });
+    Promise.resolve(task).then(resolve, reject).finally(() => signal.removeEventListener('abort', abort));
+  });
+}
+
 const ANY_KIND = '*';
 
 /** kind → 模态。渲染器按模态声明能力，避免「能收图」被误读成「能收视频」。 */
@@ -77,7 +86,7 @@ export function createMediaRegistry(seed = {}) {
       if (typeof value?.then !== 'function') return Boolean(value);
       const state = { ok: false, pending: null, until: 0 };
       probes.set(entry, state);
-      state.pending = Promise.resolve(value).then(ok => { state.ok = Boolean(ok); }, () => { state.ok = false; })
+      state.pending = bounded(value, AbortSignal.timeout(4000)).then(ok => { state.ok = Boolean(ok); }, () => { state.ok = false; })
         .finally(() => { state.pending = null; state.until = Date.now() + 60000; });
     } catch { return false; }
     return false;
@@ -122,7 +131,7 @@ export function createMediaRegistry(seed = {}) {
             const ctx = args.at(-1);
             const signal = ctx?.signal ? AbortSignal.any([ctx.signal, lifecycle.signal]) : lifecycle.signal;
             signal.throwIfAborted();
-            const result = await definition[field](...args.slice(0, -1), { ...ctx, signal });
+            const result = await bounded(definition[field](...args.slice(0, -1), { ...ctx, signal }), signal);
             signal.throwIfAborted();
             return result;
           };
@@ -151,7 +160,7 @@ export function createMediaRegistry(seed = {}) {
     if (typeof resolve !== 'function') throw new Error('registerResolver: resolve 必须是函数');
     if (resolvers.some((r) => r.id === entry.id)) throw new Error(`registerResolver: "${entry.id}" 已经注册过`);
     resolvers.push(entry);
-    resolvers.sort((a, b) => b.priority - a.priority);
+    resolvers.sort((a, b) => b.priority - a.priority || String(a.id ?? a.agent).localeCompare(String(b.id ?? b.agent)));
     return () => {
       const at = resolvers.indexOf(entry);
       if (at >= 0) resolvers.splice(at, 1);
@@ -175,7 +184,7 @@ export function createMediaRegistry(seed = {}) {
     if (typeof locate !== 'function') throw new Error('registerLocator: locate 必须是函数');
     if (locators.some((r) => r.id === entry.id)) throw new Error(`registerLocator: "${entry.id}" 已经注册过`);
     locators.push(entry);
-    locators.sort((a, b) => b.priority - a.priority);
+    locators.sort((a, b) => b.priority - a.priority || String(a.id ?? a.agent).localeCompare(String(b.id ?? b.agent)));
     return () => {
       const at = locators.indexOf(entry);
       if (at >= 0) locators.splice(at, 1);
@@ -199,7 +208,7 @@ export function createMediaRegistry(seed = {}) {
     if (typeof run !== 'function') throw new Error('registerTransformer: run 必须是函数');
     if (transformers.some((t) => t.id === entry.id)) throw new Error(`registerTransformer: "${entry.id}" 已经注册过`);
     transformers.push(entry);
-    transformers.sort((a, b) => b.priority - a.priority);
+    transformers.sort((a, b) => b.priority - a.priority || String(a.id ?? a.agent).localeCompare(String(b.id ?? b.agent)));
     return () => {
       const at = transformers.indexOf(entry);
       if (at >= 0) transformers.splice(at, 1);
@@ -222,7 +231,7 @@ export function createMediaRegistry(seed = {}) {
       throw new Error(`registerRenderer: "${entry.agent}" 的这组 kinds 已经注册过`);
     }
     renderers.push(entry);
-    renderers.sort((a, b) => b.priority - a.priority);
+    renderers.sort((a, b) => b.priority - a.priority || String(a.id ?? a.agent).localeCompare(String(b.id ?? b.agent)));
     return () => {
       const at = renderers.indexOf(entry);
       if (at >= 0) renderers.splice(at, 1);
@@ -285,15 +294,15 @@ export function createMediaRegistry(seed = {}) {
    * 用户点名的那几个按顺序优先；点了名但一个都不可用时返回 null（调用方据此说明原因），
    * 不会悄悄换成用户没选的组件。
    */
-  function transformerFor(kind, strategy, preferred = []) {
+  function transformerChain(kind, strategy, preferred = []) {
     const pool = transformers.filter((entry) => matches(entry, kind) && entry.strategy === strategy && enabled(entry));
     const wanted = Array.isArray(preferred) ? preferred.filter((id) => typeof id === 'string' && id !== '') : [];
-    if (wanted.length === 0) return pool[0] ?? null;
-    for (const id of wanted) {
-      const hit = pool.find((entry) => entry.id === id);
-      if (hit) return hit;
-    }
-    return null;
+    if (!wanted.length) return pool;
+    return [...new Set(wanted)].map(id => pool.find(entry => entry.id === id)).filter(Boolean);
+  }
+
+  function transformerFor(kind, strategy, preferred = []) {
+    return transformerChain(kind, strategy, preferred)[0] ?? null;
   }
 
   /**
@@ -376,6 +385,7 @@ export function createMediaRegistry(seed = {}) {
     locatorFor,
     transformersFor,
     transformerFor,
+    transformerChain,
     rendererFor,
     strategiesFor,
     registeredStrategies,

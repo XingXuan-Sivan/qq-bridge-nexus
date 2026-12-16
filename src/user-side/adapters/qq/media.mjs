@@ -60,11 +60,12 @@ export function qqResolver({ getImage, request, fetchBuffer, readLocalFile } = {
     throw new Error('qqResolver: 需要 getImage 与 fetchBuffer');
   }
 
-  async function fromUrl(urls, maxBytes) {
+  async function fromUrl(urls, maxBytes, signal) {
     const failures = [];
     for (const url of urls) {
+      signal?.throwIfAborted();
       try {
-        const fetched = await fetchBuffer(url, maxBytes);
+        const fetched = await fetchBuffer(url, maxBytes, signal);
         if (fetched?.buffer?.length) return { bytes: fetched.buffer, mime: fetched.mime };
         failures.push(`${url}：没有字节`);
       } catch (error) {
@@ -74,7 +75,7 @@ export function qqResolver({ getImage, request, fetchBuffer, readLocalFile } = {
     return { reason: failures.slice(0, 2).join(' | ') };
   }
 
-  async function fromGetImage(file, maxBytes) {
+  async function fromGetImage(file, maxBytes, signal) {
     if (!isSafeImageFileRef(file)) return { reason: '缓存文件名不安全，未交给 get_image' };
     let info;
     try {
@@ -88,16 +89,18 @@ export function qqResolver({ getImage, request, fetchBuffer, readLocalFile } = {
       if (base64.length * 3 / 4 > maxBytes) return { reason: 'get_image 返回的图片超过大小上限' };
       return { bytes: Buffer.from(base64, 'base64') };
     }
+    if (typeof readLocalFile === 'function' && typeof obj.file === 'string' && path.isAbsolute(obj.file)) {
+      const local = await readLocalFile(obj.file, maxBytes);
+      if (local?.bytes?.length) return local;
+    }
     if (obj.url) {
       try {
-        const fetched = await fetchBuffer(String(obj.url), maxBytes);
+        const fetched = await fetchBuffer(String(obj.url), maxBytes, signal);
         if (fetched?.buffer?.length) return { bytes: fetched.buffer, mime: fetched.mime };
       } catch (error) {
         return { reason: `get_image 的 url：${error?.message ?? error}` };
       }
     }
-    const local = typeof readLocalFile === 'function' && typeof obj.file === 'string' ? await readLocalFile(obj.file, maxBytes) : null;
-    if (local?.bytes?.length) return { bytes: local.bytes };
     return { reason: 'get_image 没有给出可用内容' };
   }
 
@@ -105,7 +108,7 @@ export function qqResolver({ getImage, request, fetchBuffer, readLocalFile } = {
     id: 'qq', platform: 'qq',
     kinds: ['image', 'sticker', 'face', 'video', 'audio', 'file'],
     available: () => true,
-    async resolve(mediaRef, { config = {} } = {}) {
+    async resolve(mediaRef, { config = {}, signal } = {}) {
       const maxBytes = Number(config.maxBytes) > 0 ? Number(config.maxBytes) : 8 * 1024 * 1024;
       const ref = mediaRef?.ref ?? {};
       const emojiId = String(ref.stickerId || ref.emojiId || emojiIdFromFileName(ref.file) || '');
@@ -123,6 +126,7 @@ export function qqResolver({ getImage, request, fetchBuffer, readLocalFile } = {
           if (group) actions.push(['get_group_file_url', { group_id: Number(group[1]), file_id: fileId }]);
           if (mediaRef.kind === 'audio') actions.push(['get_record', { file: fileId, out_format: 'wav' }]);
           for (const [action, params] of actions) {
+            signal?.throwIfAborted();
             try {
               const response = await request(action, params);
               const info = response?.data ?? response;
@@ -139,21 +143,21 @@ export function qqResolver({ getImage, request, fetchBuffer, readLocalFile } = {
           }
         }
         push(ref.url);
-        return urls.length ? fromUrl(urls, maxBytes) : { reason: '平台没有可读取的原件' };
+        return urls.length ? fromUrl(urls, maxBytes, signal) : { reason: '平台没有可读取的原件' };
       }
       push(ref.url);
       if (isSticker) for (const candidate of emojiCdnCandidates(emojiId)) push(candidate);
 
       // 表情优先走 URL：市场表情在网关缓存里必然没有，先试直取能省一次失败往返。
       if (isSticker) {
-        const viaUrl = urls.length ? await fromUrl(urls, maxBytes) : { reason: '' };
+        const viaUrl = urls.length ? await fromUrl(urls, maxBytes, signal) : { reason: '' };
         if (viaUrl.bytes) return viaUrl;
-        const viaImage = ref.file ? await fromGetImage(ref.file, maxBytes) : { reason: '没有 file 可交给 get_image' };
+        const viaImage = ref.file ? await fromGetImage(ref.file, maxBytes, signal) : { reason: '没有 file 可交给 get_image' };
         return viaImage.bytes ? viaImage : { reason: [viaUrl.reason, viaImage.reason].filter(Boolean).join(' | ') };
       }
-      const viaImage = ref.file ? await fromGetImage(ref.file, maxBytes) : { reason: '' };
+      const viaImage = ref.file ? await fromGetImage(ref.file, maxBytes, signal) : { reason: '' };
       if (viaImage.bytes) return viaImage;
-      const viaUrl = urls.length ? await fromUrl(urls, maxBytes) : { reason: '没有可用的 url' };
+      const viaUrl = urls.length ? await fromUrl(urls, maxBytes, signal) : { reason: '没有可用的 url' };
       return viaUrl.bytes ? viaUrl : { reason: [viaImage.reason, viaUrl.reason].filter(Boolean).join(' | ') };
     },
   };

@@ -1,5 +1,5 @@
 import { deriveMedia } from './derive.mjs';
-import { bindMedia, original } from './resources.mjs';
+import { bindMedia, original, publicMedia } from './resources.mjs';
 import { budgetOf, strategyOf } from './config.mjs';
 import { kindName, mediaInjectionPolicy, renderMediaHints, renderMediaText } from './policy.mjs';
 
@@ -25,19 +25,21 @@ export async function deliverMedia({
   const append = async (item, material) => {
     const renderer = registry.rendererFor(item.kind, agent);
     if (!renderer || !material.bytes || material.bytes.length > left) return false;
-    const part = await renderer.render(item, { ...material, base64: material.bytes.toString('base64') });
+    const part = await renderer.render({ ...item, ref: publicMedia(item.ref) }, { ...material, signal, base64: material.bytes.toString('base64') });
     if (!part) return false;
     left -= material.bytes.length;
     parts.push(part);
     return true;
   };
   for (const item of automatic) {
-    const { ref, kind, index, strategy } = item;
+    const { ref, kind, index } = item;
+    let { strategy } = item;
     const start = Date.now();
     const trace = { id: ref.mediaId, kind, strategy: strategy ?? 'direct', index, status: 'reference' };
     const note = reason => { lines[index - 1] += ' ' + reason; };
     try {
       const processor = strategy && registry.transformerFor(kind, strategy, preferredOf(kind));
+      if (strategy && !processor) { note('指定处理器不可用'); trace.status = 'unavailable'; continue; }
       const source = await original(ref, { registry, config, signal, readFile, exists,
         maxPixels: Math.min(budget.maxPixels, capability?.limits?.maxPixels ?? Infinity),
         fileInput: processor?.fileInput });
@@ -51,10 +53,17 @@ export async function deliverMedia({
           trace.status = 'direct';
           stats.direct++;
           note('已附原件');
-        } else note('格式或投递预算不允许直投');
-        continue;
+          continue;
+        }
+        if (strategyOf(config, kind) === 'auto') {
+          const preferred = preferredOf(kind);
+          const pool = registry.transformersFor(kind);
+          strategy = preferred.length ? preferred.map(id => pool.find(t => t.id === id)).find(Boolean)?.strategy : pool[0]?.strategy;
+        }
+        if (!strategy) { note('格式或投递预算不允许直投'); continue; }
+        trace.strategy = strategy;
       }
-      const derived = await deriveMedia({ id: ref.mediaId, meta: { ...ref, kind } }, {
+      const derived = await deriveMedia({ id: ref.mediaId, meta: { ...publicMedia(ref), kind } }, {
         strategy, registry, preferred: preferredOf(kind), materialized: source, signal,
         config: { ...config?.transformers, ...deriveConfig, audioTransformers: preferredOf('audio'),
           audioEnabled: ['auto', 'transcribe'].includes(strategyOf(config, 'audio')) },
@@ -64,9 +73,10 @@ export async function deliverMedia({
       if (derived.text && left > 0) {
         let text = derived.text.slice(0, Math.min(16000, left));
         while (Buffer.byteLength(text) > left) text = text.slice(0, Math.floor(text.length * 0.8));
-        if (text) {
-          left -= Buffer.byteLength(text);
-          parts.push({ type: 'text', text: renderMediaText(item, text) });
+        const rendered = renderMediaText(item, text);
+        if (text && Buffer.byteLength(rendered) <= left) {
+          left -= Buffer.byteLength(rendered);
+          parts.push({ type: 'text', text: rendered });
         }
       }
       const stamps = [];

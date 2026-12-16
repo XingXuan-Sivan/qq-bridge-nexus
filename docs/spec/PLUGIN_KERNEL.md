@@ -9,7 +9,7 @@
 
 | 路径 | 是什么 | 谁改动 |
 | --- | --- | --- |
-| `builtin-plugins/<id>/` | 系统自带插件（随仓库分发、不可卸载）：`soulkit-memory`（Soulkit 记忆）、`slang`（黑话词库） | 开发者，跟着代码走 |
+| `builtin-plugins/<id>/` | 系统自带插件（随仓库分发、不可卸载）：`soulkit-memory`（Soulkit 记忆）、`media-av`（音视频处理）、`slang`（黑话词库） | 开发者，跟着代码走 |
 | `plugins/<id>/` | 安装的插件（`plugins/` 本身不入库，卸载进 `state/_trash/`） | 控制台安装/卸载，或手动放目录 |
 | `src/plugins/` | 内核实现，不是插件 | 内核开发者 |
 | `state/plugins/<id>/` | 插件的运行数据（`ctx.state`、来源清单 `origin.json`） | 内核 |
@@ -100,7 +100,7 @@ builtin-plugins/<id>/          # 或 plugins/<id>/
 | `member:read` | `ctx.members.list` |
 | `wake:request` | `ctx.wake.request` |
 | `prompt:provide` | `ctx.prompt.register` |
-| `media:provide` | `ctx.media.kind/locator/resolver/transformer/renderer/generator`，见[媒体组件](../guides/PLUGIN_AUTHORING.md#媒体组件)。生成器还需管理员显式授权 |
+| `media:provide` | `ctx.media.kind/locator/resolver/transformer/processor/renderer/generator`，见[媒体组件](../guides/PLUGIN_AUTHORING.md#媒体组件)。生成器还需管理员显式授权 |
 | `roles:read` | `ctx.roles.list/read/resolve` |
 | `roles:write` | `ctx.roles.create/update/rename` |
 | `roles:delete` | `ctx.roles.delete` |

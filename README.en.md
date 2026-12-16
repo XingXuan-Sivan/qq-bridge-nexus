@@ -71,7 +71,7 @@ A plugin can be as small as a chat command or as large as a standalone applicati
 | Prompt nodes | Retrieve context for the current message when it is needed |
 | Settings, storage and pages | Keep separate state and provide forms, editors or a full interactive interface |
 
-The plugin manager shows permissions, support information, documentation and audit records. It supports enabling, reloading, updating and uninstalling plugins. The marketplace accepts custom indexes and direct installation links. New installations enable **Soulkit Memory** by default and leave the **slang dictionary** off. The default index currently has no additional third-party listings. Only install code you trust.
+The plugin manager shows permissions, support information, documentation and audit records. It supports enabling, reloading, updating and uninstalling plugins. The marketplace accepts custom indexes and direct installation links. New installations enable **Soulkit Memory** and **Audio & Video Processing** by default and leave the **slang dictionary** off. The default index currently has no additional third-party listings. Only install code you trust.
 
 ## What changed from qq-bridge?
 
@@ -204,7 +204,7 @@ Open the [control center](http://127.0.0.1:3099/), start the bridge, then open t
 
 **How do I restrict replies to mentions?** Disable unsolicited messages first. Then review ordinary message sampling, backlog checks and other triggers in the behavior settings. Disabling proactive openers still allows follow-ups.
 
-**What about voice?** AI voice sending is off by default. When enabled, it can send clips from your audio library. The standalone `voice-gui.mjs` and `voice-cli.mjs` utilities belong to a separate project.
+**What about video and voice?** The [audio and video plugin](builtin-plugins/media-av/GUIDE.md) extracts frames, subtitles and audio. It looks for FFmpeg and FFprobe locally and can download a verified build on Windows and Linux (x64 and ARM64). Other systems can use a local installation. Transcription requires a configured provider. Voice sending is off by default.
 
 **Does everything stay local?** Configuration, conversation state and built-in vaults live locally by default. Remote models, services and plugins can process content sent to them. Keep credentials and runtime data private.
 

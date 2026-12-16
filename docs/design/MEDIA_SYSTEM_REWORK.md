@@ -59,7 +59,7 @@
 ### 2.3 视频和语音在哪些环节中断
 
 1. [QQ 解析器](../../src/user-side/adapters/qq/media.mjs) 对多种文件共用图片查询和 URL 获取。桥接给它和 [HTTP 解析器](../../src/media/resolvers/http.mjs) 注入了同一个 [仅接受图片的下载函数](../../src/safe-fetch.js)。普通视频、音频和 PDF 走该远程分支时会在取得字节阶段被拒绝。已有本地路径走不同分支。
-2. [注册表](../../src/media/registry.mjs) 同步判断可用性，[抽帧器](../../src/media/transformers/frames.mjs) 却异步探测依赖。模拟探测结果为不可用时，策略列表仍包含抽帧。指定程序路径也不能证明程序可以运行。
+2. [注册表](../../src/media/registry.mjs) 同步判断可用性，[抽帧器](../../builtin-plugins/media-av/frames.mjs) 却异步探测依赖。模拟探测结果为不可用时，策略列表仍包含抽帧。指定程序路径也不能证明程序可以运行。
 3. 视频引用没有传入时长，处理前缺少探测。时长未知时只取第 0 秒。当前需整件读入、写入工件库、再写临时源文件，并逐帧启动 FFmpeg。原件还受模型输入字节预算限制。
 4. [转写器](../../src/media/transformers/transcribe.mjs) 需要有效端点，只接收音频。[派生模块](../../src/media/derive.mjs) 依赖已落盘的工件，文本结果优先返回，难以同时交付画面、对白和字幕。
 5. [现有抽帧测试](../../scripts/test-media-derive.mjs) 使用预设时长和模拟进程，[投递测试](../../scripts/test-media-delivery.mjs) 检查地址行存在。这些测试可保留，但验收还要实际打开对应文件，并用真实视频验证最终输入。

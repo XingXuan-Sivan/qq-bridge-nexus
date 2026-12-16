@@ -1,3 +1,4 @@
+import { emojiCdnCandidates } from '../src/user-side/adapters/qq/media.mjs';
 // 全项目体检后的「已确认缺陷」回归：每条都钉住一个真实故障形态，
 // 防止以后有人在不知情的情况下改回去。
 //
@@ -313,7 +314,7 @@ await test('R15 /api/send/* 失败时向调用方返回网关原因', async () =
 
 // ── R16. reserved2 存储层不得丢表情识别字段 ─────────────────────────────────
 // appendSocialV2Message 是 v2 唯一的消息落库入口；qq_get_message_images 又从这里的
-// media 取字段（findMessageMedia → fetchOneBotImage）。丢了 stickerId/subType，
+// media 取字段（fetchImageResource）。丢了 stickerId/subType，
 // isSticker 判定为假 ⇒ 市场/收藏表情先走必然失败的 get_image，stickerId→CDN 的兜底
 // 整条失效；丢了 summary，模型只看到「[图片1]」；kind 被拍平还会让 mface 被当成普通图片。
 // （摘要的换行/控制字符清洗在统一事件层 `src/user-side/event.mjs`，见 test-inbound-body-fields。）
@@ -342,8 +343,8 @@ await test('R16 appendSocialV2Message 原样保留 MediaRef（不再二次拼装
     assert.equal(stored.media[2].kind, 'face');
     assert.equal(stored.media[2].ref.faceId, '178');
     assert.equal(stored.media[3].ref.stickerId, 'abcabcabcabcabcabcabcabcabcabcab', '没有 url/file 的收藏表情也要留');
-    // 兜底地址仍然能从落库后的 ref 推出来（这是 fetchOneBotImage 的实际输入）。
-    assert.match(String(h.emojiCdnCandidates(stored.media[0].ref.stickerId)[0] ?? ''), /gxh\.vip\.qq\.com/, '落库字段应足以推出 CDN 兜底地址');
+    // 兜底地址仍然能从落库后的 ref 推出来（这是 fetchImageResource 的实际输入）。
+    assert.match(String(emojiCdnCandidates(stored.media[0].ref.stickerId)[0] ?? ''), /gxh\.vip\.qq\.com/, '落库字段应足以推出 CDN 兜底地址');
   } finally { await h.close(); }
 });
 

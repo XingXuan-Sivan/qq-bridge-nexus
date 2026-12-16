@@ -279,9 +279,20 @@ await test('a compact image handle still resolves after unread outlives the rece
   assert.equal(snapshot.messages[0].media[0].index, 1);
   assert.equal(snapshot.messages[0].media[0].ref, undefined);
   // 按需图片工具对所有会话开放（凭 agent token 鉴权），不再要求「Agent 会话」这一层。
-  const fetched = await request('/api/images/message', { query: '&messageId=1' });
+  const id = snapshot.messages[0].media[0].mediaId;
+  assert.match(id, /^m_[a-f0-9]{32}$/);
+  const body = { id, op: 'open' };
+  const fetchItem = (options = {}) => request('/api/inbox/media', { body, ...options });
+  assert.equal((await fetchItem({ admin: true })).status, 403);
+  assert.equal((await fetchItem({ token: 'invalid' })).status, 403);
+  const fetched = await fetchItem();
   assert.equal(fetched.status, 200, JSON.stringify(fetched.data));
+  assert.equal(Buffer.from(fetched.data.data, 'base64').subarray(1, 4).toString(), 'PNG');
   assert.deepEqual(h.calls.images, ['fixture-kept-image']);
+  await h.handleNoticeEvent({ conversation: { type: 'group', id: KEY.split(':').at(-1) },
+    notice: { type: 'recall', ref: { messageId: '900719925474099312345' } } });
+  assert.equal((await fetchItem()).status, 404);
+  assert.equal(st.unread[0].hasMedia, false);
 });
 
 await test('busy and rate-limited wake attempts leave unread state untouched', async ({ h, st, append }) => {

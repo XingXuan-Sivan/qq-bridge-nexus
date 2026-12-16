@@ -1,3 +1,4 @@
+import { emojiCdnCandidates } from '../src/user-side/adapters/qq/media.mjs';
 // 图片/表情链路 + 联网搜索的离线回归。
 //
 // 背景（真实故障，见 2026-10-17 的会话日志）：
@@ -9,7 +10,7 @@
 //   3. 搜索以前是抓 Bing HTML（结果空/噪声大、部分 query 直接退化）；现在优先复用
 //      DSH 同一路 DeepSeek 联网搜索，Bing RSS 仅作兜底。
 //
-// 本文件不访问网络：CDN 下载用注入的 safeFetchBuffer 桩，搜索只测纯函数与参数校验。
+// 本文件不访问网络：CDN 下载用注入的 safeFetchBytes 桩，搜索只测纯函数与参数校验。
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -107,16 +108,16 @@ await test('入站媒体清单保留表情包字段（image / mface / face）', 
 });
 
 // ── 表情包下载：CDN 优先、emoji_id 兜底、普通图片仍走 get_image ──────────────
-await test('fetchOneBotImage 表情优先 CDN，普通图片优先 get_image', async () => {
+await test('fetchImageResource 表情优先 CDN，普通图片优先 get_image', async () => {
   const fetched = [];
   const h = await bridgeHarness({
     globals: {
-      safeFetchBuffer: async (url) => { fetched.push(String(url)); return { buffer: GIF, mimeType: 'image/gif' }; }
+      safeFetchBytes: async (url) => { fetched.push(String(url)); return { buffer: GIF, mimeType: 'image/gif' }; }
     }
   });
   try {
     // ① 表情（有 url）：不调用 get_image，直接抓 CDN
-    const sticker = await h.fetchOneBotImage({
+    const sticker = await h.fetchImageResource({
       kind: 'sticker',
       ref: { url: 'https://gxh.vip.qq.com/club/item/parcel/item/f9/f96bf2d2d93c3530d5eb148f55206fb1/raw300.gif' }
     });
@@ -126,7 +127,7 @@ await test('fetchOneBotImage 表情优先 CDN，普通图片优先 get_image', a
     assert.equal(h.calls.images.length, 0, '表情有 URL 时不应先问网关 get_image（市场表情必然 not found）');
 
     // ② 表情（没有 url，只有 stickerId）：按 id 推 CDN 地址兜底
-    const byId = await h.fetchOneBotImage({
+    const byId = await h.fetchImageResource({
       kind: 'image',
       subType: '0',
       ref: { stickerId: 'f96bf2d2d93c3530d5eb148f55206fb1', file: 'f9-f96bf2d2d93c3530d5eb148f55206fb1.gif' }
@@ -139,7 +140,7 @@ await test('fetchOneBotImage 表情优先 CDN，普通图片优先 get_image', a
     );
 
     // ②b 连 emoji_id 都没有、只有文件名：从 `<前两位>-<32 位 hex>.gif` 还原
-    const byFile = await h.fetchOneBotImage({
+    const byFile = await h.fetchImageResource({
       kind: 'image',
       subType: '0',
       ref: { file: 'f9-f96bf2d2d93c3530d5eb148f55206fb1.gif' }
@@ -153,7 +154,7 @@ await test('fetchOneBotImage 表情优先 CDN，普通图片优先 get_image', a
 
     // ③ 普通图片（有 file）：get_image 优先，不走 CDN
     const before = fetched.length;
-    const image = await h.fetchOneBotImage({ kind: 'image', ref: { file: 'abc.jpg' } });
+    const image = await h.fetchImageResource({ kind: 'image', ref: { file: 'abc.jpg' } });
     assert.ok(image?.buffer?.length);
     assert.deepEqual(h.calls.images, ['abc.jpg']);
     assert.equal(fetched.length, before, '普通图片不应额外抓 URL');
@@ -164,30 +165,30 @@ await test('fetchOneBotImage 表情优先 CDN，普通图片优先 get_image', a
 // 实测（macOS NapCat，引用一条合并转发里的普通图片，sub_type=0、文件名 "<32 位 HEX>.jpg"）：
 // 旧的文件名匹配把它当成了表情 → 先拼一个必然 404 的表情 CDN 地址、日志错标「表情获取失败」。
 // 现在只认 kind=sticker（mface）、emoji_id 字段、sub_type=1，或「两位前缀-32 位 hex」的市场表情文件名。
-await test('fetchOneBotImage：32 位哈希文件名的普通图片按图片处理，不拼表情 CDN', async () => {
+await test('fetchImageResource：32 位哈希文件名的普通图片按图片处理，不拼表情 CDN', async () => {
   const fetched = [];
   const GIF = Buffer.from('R0lGODlhAQABAAAAACw=', 'base64');
   const h = await bridgeHarness({
-    globals: { safeFetchBuffer: async (url) => { fetched.push(String(url)); return { buffer: GIF, mimeType: 'image/gif' }; } }
+    globals: { safeFetchBytes: async (url) => { fetched.push(String(url)); return { buffer: GIF, mimeType: 'image/gif' }; } }
   });
   const HASH = '35D63246B220EB45F444A564D52032F6';
   const cdn = (id) => `https://gxh.vip.qq.com/club/item/parcel/item/${id.slice(0, 2)}/${id}/raw300.gif`;
   try {
     // ① 普通图片（哈希文件名、带链接）：先问网关 get_image，不去抓表情 CDN
-    const img = await h.fetchOneBotImage({ kind: 'image', subType: '0', ref: { file: `${HASH}.jpg`, url: 'https://gchat.qpic.invalid/download?fileid=x' } });
+    const img = await h.fetchImageResource({ kind: 'image', subType: '0', ref: { file: `${HASH}.jpg`, url: 'https://gchat.qpic.invalid/download?fileid=x' } });
     assert.ok(img?.buffer?.length, '图片取到了');
     assert.deepEqual(h.calls.images, [`${HASH}.jpg`], '普通图片优先 get_image');
     assert.equal(fetched.length, 0, '没去抓任何 URL');
 
     // ② get_image 失败时只试消息里给的链接，不再拼表情 CDN 地址
     h.bot.getImage = async () => { throw new Error('fixture: downloadRichMedia timeout'); };
-    await h.fetchOneBotImage({ kind: 'image', ref: { file: `${HASH.toLowerCase()}.png`, url: 'https://gchat.qpic.invalid/download?fileid=y' } });
+    await h.fetchImageResource({ kind: 'image', ref: { file: `${HASH.toLowerCase()}.png`, url: 'https://gchat.qpic.invalid/download?fileid=y' } });
     assert.deepEqual(fetched, ['https://gchat.qpic.invalid/download?fileid=y'], '只抓消息自带的链接');
     assert.ok(!fetched.some((u) => u.includes('gxh.vip.qq.com')), '不拼表情 CDN');
 
     // ③ 前缀和 id 对不上的文件名不算表情
     fetched.length = 0;
-    await h.fetchOneBotImage({ kind: 'image', ref: { file: `ab-${'f96bf2d2d93c3530d5eb148f55206fb1'}.gif` } });
+    await h.fetchImageResource({ kind: 'image', ref: { file: `ab-${'f96bf2d2d93c3530d5eb148f55206fb1'}.gif` } });
     assert.ok(!fetched.some((u) => u.includes('gxh.vip.qq.com')), '前缀不匹配的不当成表情');
 
     // ④ 真表情：sub_type=1 / stickerId / mface / 「前缀-id」文件名，仍然先走 CDN
@@ -199,7 +200,7 @@ await test('fetchOneBotImage：32 位哈希文件名的普通图片按图片处�
       { kind: 'image', subType: '0', ref: { file: `f9-${ID}.gif` } },
     ]) {
       fetched.length = 0;
-      const got = await h.fetchOneBotImage(media);
+      const got = await h.fetchImageResource(media);
       assert.ok(got?.buffer?.length, `表情取到：${JSON.stringify(media)}`);
       assert.ok(fetched.length >= 1, `表情先走 URL / CDN：${JSON.stringify(media)}`);
     }
@@ -210,39 +211,29 @@ await test('fetchOneBotImage：32 位哈希文件名的普通图片按图片处�
 await test('emojiCdnCandidates 只接受十六进制 id（防任意 URL 拼接）', async () => {
   const h = await bridgeHarness();
   try {
-    const valid = h.emojiCdnCandidates('f96bf2d2d93c3530d5eb148f55206fb1');
+    const valid = emojiCdnCandidates('f96bf2d2d93c3530d5eb148f55206fb1');
     assert.equal(valid.length, 1);
     assert.equal(valid[0], 'https://gxh.vip.qq.com/club/item/parcel/item/f9/f96bf2d2d93c3530d5eb148f55206fb1/raw300.gif');
     for (const bad of ['', 'abc', '../../etc/passwd', 'f96bf2d2d93c3530d5eb148f55206fb1/../../x', '中文', null]) {
-      assert.equal(h.emojiCdnCandidates(bad).length, 0, `非法 emoji_id 不得拼 URL：${bad}`);
+      assert.equal(emojiCdnCandidates(bad).length, 0, `非法 emoji_id 不得拼 URL：${bad}`);
     }
   } finally { await h.close(); }
 });
 
-await test('fetchMediaData 标注表情/图片，并保留 summary 与 stickerId', async () => {
-  const h = await bridgeHarness({
-    globals: {
-      safeFetchBuffer: async (url) => {
-        if (String(url).includes('gxh.vip.qq.com')) return { buffer: GIF, mimeType: 'image/gif' };
-        throw new Error('网络不可用');
-      }
-    }
-  });
+await test('表情按素材取回，图片获取失败不产生伪造数据', async () => {
+  const h = await bridgeHarness({ globals: {
+    safeFetchBytes: async url => {
+      if (String(url).includes('gxh.vip.qq.com')) return { buffer: GIF, mime: 'image/gif' };
+      throw new Error('网络不可用');
+    },
+  } });
   try {
-    const out = await h.fetchMediaData([
-      { kind: 'sticker', ref: { stickerId: 'f96bf2d2d93c3530d5eb148f55206fb1' }, summary: '[给你糖吃]' }
-    ]);
-    assert.equal(out.length, 1);
-    assert.equal(out[0].kind, 'sticker');
-    assert.equal(out[0].summary, '[给你糖吃]');
-    assert.equal(out[0].stickerId, 'f96bf2d2d93c3530d5eb148f55206fb1');
-    assert.ok(out[0].data?.length, '应带 base64 图片数据');
-    assert.equal(out[0].text, '');
-
+    const out = await h.fetchImageResource({ kind: 'sticker', ref: { stickerId: 'f96bf2d2d93c3530d5eb148f55206fb1' }, summary: '[给你糖吃]' });
+    assert.deepEqual(out.buffer, GIF);
     h.bot.getImage = async () => { throw new Error('image not found in cache'); };
-    const failed = await h.fetchMediaData([{ kind: 'image', ref: { file: 'abc.jpg', url: 'https://multimedia.nt.qq.com.cn/x' } }]);
-    assert.equal(failed[0].kind, 'image');
-    assert.match(String(failed[0].text), /图片获取失败/, '失败必须明确标注为图片');
+    const failed = await h.fetchImageResource({ kind: 'image', ref: { file: 'abc.jpg', url: 'https://multimedia.nt.qq.com.cn/x' } });
+    assert.equal(failed.buffer, undefined);
+    assert.equal(failed.text, '图片不可用');
   } finally { await h.close(); }
 });
 

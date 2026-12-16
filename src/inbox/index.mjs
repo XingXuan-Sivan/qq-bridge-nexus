@@ -180,6 +180,7 @@ export function createInbox({
     } catch {
       entry.cursor = null;
     }
+    entry.revoked = new Set(readLines(path.join(keyDir, 'revoked-media.jsonl')).map(item => item.message));
     state.set(key, entry);
     return entry;
   }
@@ -279,6 +280,10 @@ export function createInbox({
         if (row.seq <= floor) continue;
         if (out.length >= cap) break;
         const { sources, ...event } = row;
+        if (sources?.length && entry.revoked.size) {
+          const blocked = new Set(sources.filter(ref => revoked(key, ref.scope.message)).map(ref => ref.mediaId));
+          event.body = event.body.filter(part => !blocked.has(part.mediaId));
+        }
         out.push(event);
       }
       if (out.length >= cap) break;
@@ -376,16 +381,27 @@ export function createInbox({
     return rows.sort((left, right) => right.bytes - left.bytes);
   }
 
+  function revoked(key, message) {
+    return load(key).revoked.has(String(message));
+  }
+
+  function revoke(key, message) {
+    const entry = load(key);
+    if (!message || revoked(key, message)) return;
+    entry.revoked.add(String(message));
+    appendLine(path.join(entry.dir, 'revoked-media.jsonl'), { message: String(message) });
+  }
+
   function findMedia(key, mediaId) {
     if (!/^m_[a-f0-9]{32}$/.test(mediaId)) return null;
     for (const day of load(key).days.slice().reverse()) {
       for (const row of readLines(day.file).reverse()) {
         const ref = row.sources?.find(item => item.mediaId === mediaId && item.scope?.conversation === key);
-        if (ref) return ref;
+        if (ref) return revoked(key, ref.scope.message) ? null : ref;
       }
     }
     return null;
   }
 
-  return { append, findMedia, listSince, digest, cursor, advanceTo, stats, dir: root };
+  return { append, revoked, revoke, findMedia, listSince, digest, cursor, advanceTo, stats, dir: root };
 }

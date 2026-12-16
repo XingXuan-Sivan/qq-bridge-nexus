@@ -54,7 +54,6 @@ function makeHarness(overrides = {}) {
     social,
     socialV2: { conversations: new Map([[KEY, { turns: 1 }]]) },
     wake,
-    mediaStore: new Map([[KEY, []]]),
     seenForwardIds: new Set([KEY]),
     clearSocialV2Timers: (key) => calls.push(`clearSocialV2Timers:${key}`),
     forgetAgentToken: (key) => calls.push(`forgetAgentToken:${key}`),
@@ -107,7 +106,6 @@ test('全量清理：所有按键/按旧 sessionId 记账的桶都被清空', as
   // 队列桶（queued / queuedHintAt）随 v1 提示词队列删除：单管道只剩 promptQueues，
   // 由 forgetConversationCaches 一并清（见 src/session/reset.mjs:90-92 的注释）。
   assert.equal(h.deps.sessionPromises.has(KEY), false);
-  assert.equal(h.deps.mediaStore.has(KEY), false);
   assert.equal(h.deps.seenForwardIds.has(KEY), false);
   assert.equal(h.deps.socialV2.conversations.has(KEY), false);
 

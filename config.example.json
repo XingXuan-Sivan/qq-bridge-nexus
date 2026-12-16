@@ -59,23 +59,17 @@
     "cooldownMinutes": 120,
     "idleDelayMs": 20000
   },
-  "voice": {
-    "enabled": false,
-    "dir": "audio",
-    "maxSeconds": 300,
-    "maxBytes": 20971520,
-    "maxPerMinute": 2,
-    "maxPerHour": 10,
-    "allowAbsolutePath": false,
-    "defaultVolume": 1,
-    "loudness": "normal",
-    "ffmpegPath": "",
-    "autoReadback": true
-  },
   "media": {
-    "maxBytes": 8388608,
-    "maxPixels": 64000000,
-    "maxCount": 5
+    "defaults": {
+      "strategy": "auto",
+      "budget": { "maxItems": 3, "maxBytes": 8000000, "maxPixels": 4000000 }
+    },
+    "source": { "maxBytes": 67108864, "timeoutMs": 30000 },
+    "derive": { "frames": { "count": 6, "width": 1280 }, "ffmpegPath": "" },
+    "audio": { "enabled": false, "dir": "audio" },
+    "generators": [],
+    "outbound": { "maxBytes": 26214400, "maxItems": 4 },
+    "storage": { "days": 3, "maxBytes": 536870912 }
   },
   "limits": {
     "initialPromptMaxChars": 2000

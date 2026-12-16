@@ -18,6 +18,8 @@ test('重启后按会话找回同名附件，来源不随快照流出，保存�
   const refs = bindMedia([item, item], scope);
   const id = refs[0].mediaId;
   assert.notEqual(id, refs[1].mediaId);
+  const [quote] = bindMedia([{ ...item, quoted: { message: '100', index: 1 } }], { ...scope, messageId: '101' });
+  assert.equal(quote.mediaId, id);
   assert.notEqual(id, bindMedia([item], { ...scope, account: 'b' })[0].mediaId);
   createInbox({ dir }).append(key, {
     actor: { id: 'x' }, body: refs.map(r => ({ type: 'file', ...publicMedia(r) })), sources: refs,
@@ -49,4 +51,8 @@ test('重启后按会话找回同名附件，来源不随快照流出，保存�
   const saved = await accessOriginal(ref, { op: 'save', id }, deps);
   assert.equal(fs.readFileSync(path.join(dir, saved.path), 'utf8'), '12345');
   await assert.rejects(accessOriginal(ref, { op: 'save', id }, deps), { code: 'EEXIST' });
+  inbox.revoke(key, '100');
+  const reloaded = createInbox({ dir });
+  assert.equal(reloaded.findMedia(key, id), null);
+  assert.ok(!JSON.stringify(reloaded.listSince(key, 0)).includes(id));
 });

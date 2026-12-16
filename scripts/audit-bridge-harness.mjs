@@ -54,7 +54,7 @@ import { deriveMedia } from '../src/media/derive.mjs';
 import { capabilityOf, mediaInjectionPolicy, renderMediaArtifact, renderMediaHints, renderMediaFailure, renderMediaAddress, renderMediaText, renderMediaUnsupported, withoutModality } from '../src/media/policy.mjs';
 import { materialize } from '../src/media/materialize.mjs';
 import { resolveAddress } from '../src/media/address.mjs';
-import { bindMedia, publicMedia, accessOriginal, readBounded } from '../src/media/resources.mjs';
+import { bindMedia, publicMedia, original, readBounded } from '../src/media/resources.mjs';
 import { executeMedia, outputResource, outputSegment } from '../src/media/operations.mjs';
 import { migrateAudio, libraryEntries, libraryResource, createAudioQuota, audioBytes } from '../src/media/audio.mjs';
 import { deliverMedia } from '../src/media/deliver.mjs';
@@ -540,7 +540,7 @@ export async function bridgeHarness({ config = {}, savedState, files = {}, globa
     collectors, userInbound, schedulingPolicyV2, setupSleepTimerV2, armSpinTimer, sleepLeaseBlocksSpinV2, rescheduleWakeTimersAfterAccessChange, captureSendGuard,
     getInitialPrompt, setInitialPrompt, loadInitialPrompts, formatInitialPromptV2,
     initialPrompts, initialPromptMaxChars,
-    segmentsToText, fetchOneBotImage, fetchMediaData,
+    segmentsToText, fetchImageResource,
     mediaPartsFor, mediaCapabilityState, mediaCapabilityKey, noteImagesUnsupported, deliverPromptNow,
     resolveReplyInfo, seenForwardIds, forwardRawCache,
     reconcileSessionPolicies, recordSentMessagesV2,
@@ -553,7 +553,7 @@ export async function bridgeHarness({ config = {}, savedState, files = {}, globa
     getStickerDescriberSessionId() { return stickerDescriberSessionId; },
     getStickerEntries() { return activeStickerBehavior()?.entries?.() ?? []; },
     get stickerDescribeJob() { return activeStickerBehavior()?.describeJob ?? { running: false }; },
-    emojiCdnCandidates, getImageDimensions, acceptImageBuffer, MAX_MEDIA_BYTES, bot,
+    getImageDimensions, acceptImageBuffer, MAX_MEDIA_BYTES, bot,
     mediaRuntime,
     isConversationBusyV2, toolCallNames, v2TurnStartAt, turnLeaseNoted, TURN_BUSY_LEASE_MS,
     selfIdentityTextV2,
@@ -813,7 +813,7 @@ export async function bridgeHarness({ config = {}, savedState, files = {}, globa
   renderMediaUnsupported,
   withoutModality,
   materialize,
-  bindMedia, publicMedia, accessOriginal, readBounded,
+  bindMedia, publicMedia, original, readBounded,
   executeMedia, outputResource, outputSegment,
   migrateAudio, libraryEntries, libraryResource, createAudioQuota, audioBytes,
   resolveAddress,

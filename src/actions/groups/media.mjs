@@ -4,7 +4,7 @@ import { agentApi, serializeModelData } from '../execute.mjs';
 async function invoke({ key, token, ...args }) {
   try {
     const data = await agentApi('/api/inbox/media', {
-      method: 'POST', body: JSON.stringify({ ...args, key }), headers: { 'x-agent-token': token },
+      method: 'POST', timeoutMs: 125000, body: JSON.stringify({ ...args, key }), headers: { 'x-agent-token': token },
     });
     return { content: [{ type: 'text', text: serializeModelData(data) }], isError: !data.ok };
   } catch (error) {

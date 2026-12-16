@@ -376,6 +376,16 @@ export function noticeToUnified(raw) {
     };
   }
 
+  if (noticeType === 'friend_recall') {
+    const peer = idText(raw.user_id);
+    const messageId = idText(raw.message_id);
+    if (!peer || !messageId) return null;
+    return {
+      kind: 'notice', type: 'notice.recall', conversation: { type: 'private', id: peer },
+      actor: { id: peer, name: '' }, notice: { type: 'recall', ref: { messageId } },
+      ...timeOf(raw), ext: { qq: raw },
+    };
+  }
   const groupId = idText(raw.group_id);
   const memberId = idText(raw.user_id);
   if (!groupId || !memberId) return null;

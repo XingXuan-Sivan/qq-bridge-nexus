@@ -120,7 +120,7 @@ import { budgetOf, normalizeMediaConfig, validateMediaConfig } from './media/con
 import { createArtifactStore, ensureMediaRoots } from './media/artifact.mjs';
 import { createMediaRegistry } from './media/registry.mjs';
 import { httpResolver } from './media/resolvers/http.mjs';
-import { bindMedia, publicMedia, accessOriginal, readBounded } from './media/resources.mjs';
+import { bindMedia, publicMedia, original, readBounded } from './media/resources.mjs';
 import { executeMedia, outputResource, outputSegment } from './media/operations.mjs';
 import { migrateAudio, libraryEntries, libraryResource, createAudioQuota, audioBytes } from './media/audio.mjs';
 import { deliverMedia } from './media/deliver.mjs';
@@ -2685,10 +2685,7 @@ let mediaSweepTimer = null;
       stateDir: STATE_DIR,
       callPrimitive,
       fetchImage: async (url, { maxBytes = MAX_MEDIA_BYTES } = {}) => ({ buffer: (await safeFetchBuffer(url, maxBytes)).buffer }),
-      fetchMedia: async (media, { maxBytes = MAX_MEDIA_BYTES } = {}) => ({
-        buffer: (media?.kind === 'face' ? await fetchFaceMedia(media, { maxBytes }) : await fetchOneBotImage(media, { maxBytes })).buffer,
-        mimeType: media?.mimeType ?? ''
-      }),
+      fetchMedia: fetchImageResource,
       mimeOf: (buffer, url = '') => mimeFromBuffer(buffer) || mimeFromUrl(url),
       behaviorOf,
       platformBehavior: () => platformBehaviorById(),
@@ -4240,7 +4237,6 @@ function pluginSessionKey(entry) {
     return event;
   }
 
-  /** 入站事件里会被当成媒体的 body 类型（与 `src/media/types.mjs` 的 kind 对齐）。 */
   const forwardedMedia = new Map();
 
   function resourceDependencies(key) {
@@ -4257,7 +4253,7 @@ function pluginSessionKey(entry) {
     const st = socialV2.conversations.get(key);
     for (const msg of [...(st?.recentMessages ?? []), ...(st?.unread ?? [])]) {
       const ref = msg.media?.find(item => item.mediaId === id);
-      if (ref) return ref;
+      if (ref) return inboxLog.revoked(key, ref.scope.message) ? null : ref;
     }
     const found = forwardedMedia.get(id);
     if (found?.scope.conversation === key) return found;
@@ -4726,6 +4722,7 @@ function pluginSessionKey(entry) {
    * 限流时间戳会一直留在内存里。所有撤销会话映射的路径都必须调用这里。
    */
   function forgetConversationCaches(key) {
+    for (const [id, ref] of forwardedMedia) if (ref.scope.conversation === key) forwardedMedia.delete(id);
     turns.settle(key, { terminal: 'unknown', via: 'retired' });
     if (currentGrant(key)?.turnOpen) releaseTurn(key);
     lastSendFailed.delete(key);
@@ -5650,7 +5647,7 @@ function pluginSessionKey(entry) {
       // 但「没带令牌」的智能体调用不能一律拒绝：会话令牌只在对话环境的唤醒提示里下发，
       // 跑在完整工具面上的会话本来就没有令牌，而 say（op=send）
       // 这类工具必须在那里可用。这些端点各自按命令权限分级判定
-      // （/api/send/* 看会话等级；/api/images/* 强制要令牌；/api/status 对智能体调用只回最小
+      // （/api/send/* 看会话等级；/api/status 对智能体调用只回最小
       // 对象），所以这里把「无令牌智能体调用」限制到非对话环境会话面；整个 /api/socialV2/
       // 前缀一概不放——那里的 token 校验全是 `if (x-agent-token && …)`，放进来就等于退化成
       // 管理端全权（confused deputy）。
@@ -5676,8 +5673,7 @@ function pluginSessionKey(entry) {
         if (!hasToken) {
           const tokenlessAgentAllowed = url.pathname === '/api/status'
             || url.pathname === '/api/actions/plugins' // 由活跃执行调用绑定会话
-            || url.pathname.startsWith('/api/send/')
-            || url.pathname.startsWith('/api/images/');
+            || url.pathname.startsWith('/api/send/');
           if (!tokenlessAgentAllowed) {
             sendJson({ ok: false, error: '未授权：该接口的智能体调用必须携带有效的会话令牌' }, 403);
             return;
@@ -5760,12 +5756,12 @@ function pluginSessionKey(entry) {
           return;
         }
         // 暂停二代 AI 时，所有带 agent token 的 v2 工具调用一律拒绝
-        if (socialV2.paused && req.headers['x-agent-token'] && (url.pathname === '/api/inbox/media' || url.pathname.startsWith('/api/socialV2/') || url.pathname.startsWith('/api/send/') || url.pathname.startsWith('/api/images/') || url.pathname.startsWith('/api/media/') || url.pathname.startsWith('/api/presence/'))) {
+        if (socialV2.paused && req.headers['x-agent-token'] && (url.pathname === '/api/inbox/media' || url.pathname.startsWith('/api/socialV2/') || url.pathname.startsWith('/api/send/') || url.pathname.startsWith('/api/presence/'))) {
           sendJson({ ok: false, error: 'AI 已暂停，当前不允许执行 v2 工具' }, 403);
           return;
         }
         // 二代模式总开关：关闭后 agent token 调用的 v2 工具全部拒绝（控制台仍可管理）
-        if (cfg.socialV2?.enabled === false && req.headers['x-agent-token'] && (url.pathname.startsWith('/api/socialV2/') || url.pathname.startsWith('/api/send/') || url.pathname.startsWith('/api/images/') || url.pathname.startsWith('/api/media/') || url.pathname.startsWith('/api/inbox/') || url.pathname.startsWith('/api/outbox/') || url.pathname.startsWith('/api/turn/') || url.pathname.startsWith('/api/presence/'))) {
+        if (cfg.socialV2?.enabled === false && req.headers['x-agent-token'] && (url.pathname.startsWith('/api/socialV2/') || url.pathname.startsWith('/api/send/') || url.pathname.startsWith('/api/inbox/') || url.pathname.startsWith('/api/outbox/') || url.pathname.startsWith('/api/turn/') || url.pathname.startsWith('/api/presence/'))) {
           sendJson({ ok: false, error: '二代模式已关闭，当前不允许执行 v2 工具' }, 403);
           return;
         }
@@ -5789,7 +5785,6 @@ function pluginSessionKey(entry) {
           const agentAllowed = url.pathname === '/api/status'
             || url.pathname.startsWith('/api/socialV2/')
             || url.pathname.startsWith('/api/send/')
-            || url.pathname.startsWith('/api/images/')
             || url.pathname.startsWith('/api/inbox/')
             || url.pathname.startsWith('/api/outbox/')
             || url.pathname.startsWith('/api/turn/')
@@ -9740,163 +9735,6 @@ function pluginSessionKey(entry) {
           return;
         }
         // ── 图片/表情查询端点（模型面已无对应工具，保留给控制台） ────────────
-        if (req.method === 'GET' && url.pathname === '/api/images/message') {
-          const key = apiKey(url.searchParams.get('key'));
-          const messageId = String(url.searchParams.get('messageId') ?? '').trim();
-          const agentToken = String(req.headers['x-agent-token'] ?? '').trim();
-          const keyMatch = parseKey(key);
-          if (!keyMatch) { sendJson({ ok: false, error: 'key 格式应为 <平台>:<类型>:<id>，例如 qq:group:123456789' }, 400); return; }
-          if (!messageId) { sendJson({ ok: false, error: 'messageId 不能为空' }, 400); return; }
-          if (!agentToken) {
-            sendJson({ ok: false, error: '读取图片必须携带 agent token' }, 403);
-            return;
-          }
-          if (agentToken && !agentTokenOk(key, agentToken)) {
-            sendJson({ ok: false, error: 'agent token 无效' }, 403);
-            return;
-          }
-          const kind = keyMatch.type;
-          const id = Number(keyMatch.id);
-          if (!Number.isFinite(id) || id <= 0 || !canEverRun(key, state)) {
-            sendJson({ ok: false, error: '不在准入范围内' }, 403);
-            return;
-          }
-          // 服务端开关 = tools.yml 的平台工具声明；令牌只决定是否绑定到某个对话环境会话。
-          if (!v2ToolEnabled('inbox')) {
-            sendJson({ ok: false, error: '工具未启用：inbox_snapshot（op=snapshot）' }, 403);
-            return;
-          }
-          const media = findMessageMedia(key, messageId);
-          if (!media.length) {
-            sendJson({ ok: true, messageId, media: [], images: [], note: '该消息没有可读取的图片/表情元数据' });
-            return;
-          }
-          try {
-            const images = await fetchMediaData(media, key);
-            sendJson({ ok: true, messageId, media, images });
-          } catch (error) {
-            log(`图片查询失败 ${key} ${messageId}: ${error?.message ?? error}`);
-            sendJson({ ok: false, error: `图片查询失败：${error?.message ?? error}` }, 500);
-          }
-          return;
-        }
-
-        // ── 媒体工件：看、读、存、发 ─────────────────────────────────────────
-        // 入站工件（state/media/inbound）是内容寻址的只读副本；派生件（derived）可随时重建。
-        // 保存只落到当前会话工作区的 outbox/，发送与文本共用 deliverSegments 的同一条出口。
-        if (url.pathname.startsWith('/api/media/')) {
-          if (req.headers['x-agent-token']) { sendJson({ ok: false, error: '仅限管理面板' }, 403); return; }
-          // 控制台令牌由上面的集中校验负责；这里只解析「操作哪个会话」。
-          // 媒体工具由 MCP 进程自己持有控制台令牌，模型不再接触任何凭据。
-          const mediaBody = req.method === 'POST' ? await readBody() : null;
-          const rawConversation = String(mediaBody?.conversation ?? url.searchParams.get('conversation') ?? '').trim();
-          const parsedConversation = rawConversation ? parseKey(rawConversation) : null;
-          const sessionKey = parsedConversation ? parsedConversation.key : '';
-          if (rawConversation && !sessionKey) {
-            sendJson({ ok: false, error: `会话 key 格式无效：${rawConversation}` }, 400);
-            return;
-          }
-          const { store } = mediaRuntime();
-          if (req.method === 'GET' && url.pathname === '/api/media/info') {
-            const id = String(url.searchParams.get('id') ?? '').trim();
-            const wantedPath = String(url.searchParams.get('path') ?? '').trim();
-            // 地址也能查：提示里给出的本地路径 / 工件路径都应当能直接 inspect，不必先换成 id。
-            if (wantedPath) {
-              if (!mediaPathAllowed(wantedPath, sessionKey)) { sendJson({ ok: false, error: '路径不在允许范围' }, 403); return; }
-              let stat;
-              try { stat = await fsp.stat(wantedPath); } catch { sendJson({ ok: false, error: '文件不存在' }, 404); return; }
-              if (!stat.isFile()) { sendJson({ ok: false, error: '不是普通文件' }, 400); return; }
-              sendJson({
-                ok: true,
-                artifact: {
-                  path: path.resolve(wantedPath),
-                  name: path.basename(wantedPath),
-                  mime: mimeFromPath(wantedPath),
-                  bytes: stat.size,
-                  derived: [],
-                },
-              });
-              return;
-            }
-            const artifact = id ? await store.get(id) : null;
-            if (!artifact) { sendJson({ ok: false, error: '工件不存在' }, 404); return; }
-            sendJson({ ok: true, artifact: { id: artifact.id, ...artifact.meta, path: artifact.path, derived: await store.listDerived(artifact.id) } });
-            return;
-          }
-          if (req.method === 'GET' && url.pathname === '/api/media/read') {
-            const id = String(url.searchParams.get('id') ?? '').trim();
-            const name = String(url.searchParams.get('name') ?? '').trim();
-            const wantedPath = String(url.searchParams.get('path') ?? '').trim();
-            if (wantedPath) {
-              if (!mediaPathAllowed(wantedPath, sessionKey)) { sendJson({ ok: false, error: '路径不在允许范围' }, 403); return; }
-              let stat;
-              try { stat = await fsp.stat(wantedPath); } catch { sendJson({ ok: false, error: '文件不存在' }, 404); return; }
-              if (!stat.isFile()) { sendJson({ ok: false, error: '不是普通文件' }, 400); return; }
-              if (stat.size > 32 * 1024 * 1024) { sendJson({ ok: false, error: '文件超过 32MB，请用路径自行处理' }, 413); return; }
-              const bytes = await fsp.readFile(wantedPath);
-              const mime = mimeFromPath(wantedPath);
-              const textual = String(mime).startsWith('text/') || /json|xml|javascript|x-sh|yaml/i.test(mime);
-              sendJson({
-                ok: true,
-                path: path.resolve(wantedPath),
-                name: path.basename(wantedPath),
-                mime,
-                bytes: bytes.length,
-                ...(textual ? { text: bytes.toString('utf8') } : { base64: bytes.toString('base64') }),
-              });
-              return;
-            }
-            const artifact = id ? await store.get(id) : null;
-            if (!artifact) { sendJson({ ok: false, error: '工件不存在' }, 404); return; }
-            let bytes = artifact.bytes;
-            let mime = artifact.meta?.mime ?? '';
-            let filePath = artifact.path;
-            if (name) {
-              const derivedDir = store.derivedDir(id);
-              filePath = path.join(derivedDir, name);
-              if (!fs.existsSync(filePath)) { sendJson({ ok: false, error: `派生件不存在：${name}` }, 404); return; }
-              bytes = fs.readFileSync(filePath);
-              mime = path.extname(name).toLowerCase() === '.txt' ? 'text/plain; charset=utf-8' : mime;
-            }
-            const textual = String(mime).startsWith('text/') || /json|xml|javascript|x-sh|yaml/i.test(mime);
-            sendJson({
-              ok: true,
-              id,
-              name: name || artifact.meta?.name || '',
-              path: filePath,
-              mime,
-              bytes: bytes.length,
-              ...(textual ? { text: bytes.toString('utf8') } : { base64: bytes.toString('base64') }),
-            });
-            return;
-          }
-          if (req.method === 'POST' && url.pathname === '/api/media/save') {
-            if (!sessionKey) { sendJson({ ok: false, error: '缺少 conversation：请传会话 key（如 qq:group:123456）' }, 400); return; }
-            const id = String(mediaBody.id ?? '').trim();
-            const wanted = String(mediaBody.name ?? '').trim();
-            const artifact = id ? await store.get(id) : null;
-            if (!artifact) { sendJson({ ok: false, error: '工件不存在' }, 404); return; }
-            const name = path.basename(wanted || artifact.meta?.name || `${id}.bin`);
-            if (!name || name === '.' || name === '..') { sendJson({ ok: false, error: '文件名不合法' }, 400); return; }
-            const outboxDir = path.join(workspaceFor(sessionKey).root, 'outbox');
-            fs.mkdirSync(outboxDir, { recursive: true });
-            const target = path.join(outboxDir, name);
-            fs.writeFileSync(target, artifact.bytes);
-            const stated = `工件 ${id} 已保存到 ${path.relative(workspaceFor(sessionKey).root, target)}`;
-            ext.audit.append('media.save', { key: sessionKey, id, name });
-            sendJson({ ok: true, id, name, path: target, message: stated });
-            return;
-          }
-          if (req.method === 'POST' && url.pathname === '/api/media/send') {
-            // 媒体同步上传已删除：一律走 say 的 media 参数（句柄先回、投递在后台）。
-            sendJson({ ok: false, error: '该端点已移除：请用 say 的 media 参数' }, 404);
-            return;
-          }
-          sendJson({ ok: false, error: '不支持的媒体操作' }, 404);
-          return;
-        }
-
-        // ── 统一发送端点（MCP 旧发送工具也走这里） ───────────────────────────
         if (req.method === 'POST' && (url.pathname === '/api/send/group' || url.pathname === '/api/send/private' || url.pathname === '/api/send/reply')) {
           const body = await readBody();
           const token = agentTokenOf(req);
@@ -10138,7 +9976,7 @@ function pluginSessionKey(entry) {
           }
           sessionPromises.clear();
           drainAllPromptQueues('工作区已清空');
-          messageMediaStore.clear();
+          forwardedMedia.clear();
           seenForwardIds.clear();
           social.silentTurns.clear();
           social.exitingSessions.clear();
@@ -10489,73 +10327,8 @@ function pluginSessionKey(entry) {
     return null;
   }
 
-  function base64FromMaybe(value) {
-    if (typeof value !== 'string') return null;
-    const s = value.trim();
-    if (!s) return null;
-    if (s.startsWith('base64://')) return s.slice('base64://'.length).replace(/\s/g, '');
-    if (s.startsWith('data:image/')) {
-      const idx = s.indexOf(',');
-      if (idx >= 0) return s.slice(idx + 1).replace(/\s/g, '');
-    }
-    // 纯 base64（允许少量空白）
-    if (/^[A-Za-z0-9+/=\s]+$/.test(s)) return s.replace(/\s/g, '');
-    return null;
-  }
-
-  // 媒体上限：预算只有一份来源（config.json 的 media.defaults.budget，见 media/config.mjs），
-  // 这里把它抬成运行期常量供取图链路使用。
-  //   maxBytes  —— 单条消息里图片/表情的总字节上限；太大让 base64 常驻内存（×1.33）。
-  //   maxPixels —— 单张图解码像素上限（防图片炸弹）。
-  //   maxItems  —— 单条消息最多处理几张/几个媒体。
-  const mediaBudget = budgetOf(cfg.media);
-  const MAX_MEDIA_BYTES = mediaBudget.maxBytes; // 单条消息图片总字节上限
-  const MAX_MEDIA_COUNT = mediaBudget.maxItems;
-  const MAX_MEDIA_PIXELS = mediaBudget.maxPixels; // 单张图片像素上限，防止“图片炸弹”解码拖垮 DSH
-  const MAX_MEDIA_STORE_PER_KEY = 500; // 每个会话最多缓存多少条消息的媒体元数据，防止无限增长
-
-  /**
-   * 模型侧按**路径**读媒体时的允许根：工件库、平台缓存目录、当前会话工作区。
-   *
-   * 与出站的白名单不是一回事：出站只允许会话工作区（防止把桥接自己的文件发出去），
-   * 而这里要读回「提示里给出的地址」——工件在 `state/media`，本地附件在平台目录，
-   * 用户自己放进工作区的文件在工作区。三者之外的路径一律拒。
-   */
-  function mediaPathAllowed(filePath, sessionKey = '') {
-    try {
-      const real = fs.realpathSync(String(filePath));
-      const roots = [path.join(STATE_DIR, 'media')];
-      if (cfg.userPlatform?.homeDir) roots.push(String(cfg.userPlatform.homeDir));
-      if (sessionKey) {
-        try { roots.push(workspaceFor(sessionKey).root); } catch {}
-      }
-      return roots.some((root) => {
-        try {
-          const realRoot = fs.realpathSync(root);
-          return real === realRoot || real.startsWith(realRoot + path.sep);
-        } catch {
-          return false;
-        }
-      });
-    } catch {
-      return false;
-    }
-  }
-
-  const MIME_BY_EXT = {
-    '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif',
-    '.webp': 'image/webp', '.bmp': 'image/bmp', '.pdf': 'application/pdf',
-    '.mp4': 'video/mp4', '.mov': 'video/quicktime', '.webm': 'video/webm',
-    '.mp3': 'audio/mpeg', '.wav': 'audio/wav', '.ogg': 'audio/ogg', '.amr': 'audio/amr',
-    '.txt': 'text/plain; charset=utf-8', '.md': 'text/markdown; charset=utf-8',
-    '.json': 'application/json', '.csv': 'text/csv; charset=utf-8',
-    '.html': 'text/html; charset=utf-8', '.xml': 'application/xml',
-    '.zip': 'application/zip', '.docx': 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
-  };
-
-  function mimeFromPath(filePath) {
-    return MIME_BY_EXT[path.extname(String(filePath)).toLowerCase()] ?? 'application/octet-stream';
-  }
+  const MAX_MEDIA_BYTES = budgetOf(cfg.media).maxBytes;
+  const MAX_MEDIA_PIXELS = budgetOf(cfg.media).maxPixels;
 
   function isSafeLocalMediaPath(filePath) {
     try {
@@ -10738,39 +10511,6 @@ function pluginSessionKey(entry) {
     log(`[outbox] ${key} 合并被拆开的半句 ${merges.length} 处：${merges.map((m) => `${m.prev}＋${m.next}`).join(' / ')}`);
   }
 
-  // OneBot 图片 file 字段只应接受简单缓存文件名；拒绝路径、URL、盘符、协议前缀等，
-  // 防止把任意本地路径/内网 URL 交给网关 get_image 造成 SSRF/任意文件读取。
-  function isProbablySafeImageFileRef(file) {
-    const s = String(file ?? '').trim();
-    if (!s || s.length > 512) return false;
-    if (/[\u0000-\u001f\u007f]/.test(s)) return false;
-    if (/[\\/]/.test(s)) return false;
-    if (/^[a-zA-Z]:/.test(s)) return false;
-    if (/^(file|https?|base64|data):/i.test(s)) return false;
-    if (s.includes('..')) return false;
-    return /^[\w.+=@-]+$/.test(s);
-  }
-
-  // QQ 表情包 CDN 的地址可以只靠 emoji_id 推出来（实测形态：
-  // https://gxh.vip.qq.com/club/item/parcel/item/<id 前两位>/<id>/raw300.gif）。
-  // 市场表情不在网关缓存里（get_image 返回 image not found in cache），url 又可能缺失，
-  // 这条兜底能救回这一类；只接受纯十六进制 id，绝不把任意字符串拼进 URL。
-  function emojiCdnCandidates(emojiId) {
-    const id = String(emojiId ?? '').trim();
-    if (!/^[0-9a-f]{16,64}$/i.test(id)) return [];
-    return [`https://gxh.vip.qq.com/club/item/parcel/item/${id.slice(0, 2)}/${id}/raw300.gif`];
-  }
-
-  // 有些网关不带 emoji_id，但 file 名里就嵌着它（实测市场表情是 "f9-<32 位 hex>.gif"：前缀 = id 的前两位）。
-  // ⚠️ 只认这种「两位前缀-32 位 hex」的写法。普通 QQ 图片的文件名本身就是 32 位哈希（"<32 位 HEX>.jpg"），
-  // 以前的宽松匹配会把它们当成表情：先去拼一个必然 404 的表情 CDN 地址，日志里也错标成「表情」。
-  function emojiIdFromFileName(file) {
-    const match = /(?:^|[\\/])([0-9a-f]{2})-([0-9a-f]{32})\.(?:gif|png|jpe?g|webp)$/i.exec(String(file ?? '').trim());
-    if (!match || match[1].toLowerCase() !== match[2].slice(0, 2).toLowerCase()) return '';
-    return match[2];
-  }
-
-  /** 校验一张图片字节：格式、大小（调用方已限）、像素上限；不通过返回 null。 */
   function acceptImageBuffer(buf, label = '图片') {
     if (!buf || !buf.length) return null;
     if (!looksLikeImageBuffer(buf)) {
@@ -10786,183 +10526,14 @@ function pluginSessionKey(entry) {
   }
 
   // maxBytes：默认取媒体预算的单条上限（cfg.media.defaults.budget.maxBytes）；收藏表情时传 behavior.sticker.maxBytes。
-  async function fetchOneBotImage(media, { maxBytes = MAX_MEDIA_BYTES } = {}) {
-    // 表情包（市场/收藏表情）优先走 CDN：get_image 对市场表情必然失败
-    // （SnowLuma 缓存里没有该文件），先试 URL 能省一次失败往返，也更可靠。
-    // 只有真的是表情才按表情处理：kind=sticker（mface 市场表情）、带 emoji_id（字段或「前缀-id」文件名）、sub_type=1。
-    // 文件名是 32 位哈希的普通图片不算（见 emojiIdFromFileName）。
-    const ref = media.ref && typeof media.ref === 'object' ? media.ref : {};
-    const emojiId = String(ref.stickerId || emojiIdFromFileName(ref.file) || '');
-    const isSticker = media.kind === 'sticker' || !!emojiId || String(media.subType || '') === '1';
-    const label = isSticker ? '表情' : '图片';
-    const failures = [];
-    const urls = [];
-    const pushUrl = (raw) => {
-      const s = String(raw ?? '').trim();
-      if (!/^https?:\/\//i.test(s) || urls.includes(s)) return;
-      urls.push(s);
-    };
-    pushUrl(ref.url);
-    for (const candidate of emojiCdnCandidates(emojiId)) pushUrl(candidate);
-
-    const tryUrls = async () => {
-      for (const url of urls) {
-        try {
-          const fetched = await safeFetchBuffer(url, maxBytes);
-          const accepted = acceptImageBuffer(fetched.buffer, `${label} URL `);
-          if (accepted) return { ...accepted, mimeType: accepted.mimeType || mimeFromUrl(url) };
-          failures.push(`${url} 不是有效图片`);
-        } catch (error) {
-          failures.push(`${url}: ${error?.message ?? error}`);
-        }
-      }
-      return null;
-    };
-    // 只有 file 是安全缓存文件名时才允许交给网关（防任意路径/内网 URL 注入）。
-    const tryGetImage = async () => {
-      if (!(media.kind === 'image' || media.kind === 'sticker')) return null;
-      if (!ref.file || !isProbablySafeImageFileRef(ref.file)) return null;
-      try {
-        const info = await bot.getImage({ file: String(ref.file) });
-        const obj = info && typeof info === 'object' ? info : {};
-        const base64 = base64FromMaybe(obj.data) || base64FromMaybe(obj.base64) || base64FromMaybe(obj.file);
-        if (base64) {
-          // 粗略估计 base64 解码后大小，超限直接拒绝，避免超大字符串撑爆内存
-          if (base64.length * 3 / 4 <= maxBytes) {
-            const accepted = acceptImageBuffer(Buffer.from(base64, 'base64'), 'get_image 返回的图片');
-            if (accepted) return accepted;
-          } else {
-            log(`get_image 返回的图片 base64 超限，已跳过（${Math.round(base64.length * 3 / 4 / 1024)}KB）`);
-          }
-        }
-        if (obj.url) {
-          try {
-            const fetched = await safeFetchBuffer(String(obj.url), maxBytes);
-            const accepted = acceptImageBuffer(fetched.buffer, 'get_image URL 图片');
-            if (accepted) return { ...accepted, mimeType: accepted.mimeType || mimeFromUrl(obj.url) };
-          } catch (error) {
-            failures.push(`get_image url: ${error?.message ?? error}`);
-          }
-        }
-        if (typeof obj.file === 'string' && !obj.file.startsWith('base64://') && fs.existsSync(obj.file) && isSafeLocalMediaPath(obj.file)) {
-          const stat = fs.statSync(obj.file);
-          if (stat.size > maxBytes) {
-            log(`本地图片文件超限，已跳过（${Math.round(stat.size / 1024)}KB）`);
-          } else {
-            const accepted = acceptImageBuffer(fs.readFileSync(obj.file), '本地图片');
-            if (accepted) return accepted;
-          }
-        }
-      } catch (error) {
-        failures.push(`get_image: ${error?.message ?? error}`);
-      }
-      return null;
-    };
-
-    const result = isSticker
-      ? (await tryUrls()) ?? (await tryGetImage())
-      : (await tryGetImage()) ?? (await tryUrls());
-    if (result) return result;
-    if (failures.length) {
-      log(`[media] ${label}获取失败（${failures.length} 次尝试）：${failures.slice(0, 3).join(' | ')}`);
-    }
-    return null;
+  async function fetchImageResource(media, { maxBytes = budgetOf(cfg.media).maxBytes } = {}) {
+    const { registry } = mediaRuntime();
+    const item = await original({ ...media, origin: media.origin ?? activeUserPlatformId() }, {
+      registry, config: { source: { maxBytes: Math.min(maxBytes, cfg.media.source.maxBytes) } },
+      maxPixels: budgetOf(cfg.media).maxPixels, signal: AbortSignal.timeout(cfg.media.source.timeoutMs),
+    });
+    return acceptImageBuffer(item.bytes) ?? { text: media.summary ?? '图片不可用' };
   }
-
-  async function fetchFaceMedia(media, { maxBytes = MAX_MEDIA_BYTES } = {}) {
-    const faceIdText = String(media.ref?.faceId ?? '');
-    const faceId = Number(faceIdText);
-    // 系统小表情（face 段）：只有数字 id 才有对应实体；拿不到时至少保留 summary 文案。
-    const fallbackText = media.summary ? `[表情:${media.summary}]` : `[表情#${faceIdText}]`;
-    if (!Number.isInteger(faceId)) return { text: fallbackText };
-    try {
-      const face = await bot.fetchFaceEntity(faceId);
-      if (face && typeof face === 'object') {
-        const desc = face.q_des || (Array.isArray(face.emoji_name_alias) && face.emoji_name_alias[0]) || '';
-        if (face.url) {
-          try {
-            const fetched = await safeFetchBuffer(String(face.url), maxBytes);
-            const accepted = acceptImageBuffer(fetched.buffer, '表情图片');
-            if (accepted) return { ...accepted, mimeType: accepted.mimeType || mimeFromUrl(face.url), text: desc ? `[表情:${desc}]` : '' };
-          } catch (error) {
-            log(`表情图片抓取失败: ${error?.message ?? error}`);
-          }
-        }
-        return { text: desc ? `[表情:${desc}]` : fallbackText };
-      }
-    } catch (error) {
-      log(`fetchFaceEntity 失败: ${error?.message ?? error}`);
-    }
-    return { text: fallbackText };
-  }
-
-  async function fetchMediaData(mediaList, key = null) {
-    const out = [];
-    let index = 0;
-    let totalBytes = 0;
-    for (const media of Array.isArray(mediaList) ? mediaList : []) {
-      index += 1;
-      if (index > MAX_MEDIA_COUNT) {
-        out.push({ index, kind: media?.kind === 'face' ? 'face' : (media?.kind === 'sticker' ? 'sticker' : 'image'), text: `（超过单条上限 ${MAX_MEDIA_COUNT}，已跳过）` });
-        continue;
-      }
-      if (!media || typeof media !== 'object') continue;
-      if (media.kind === 'face') {
-        const face = await fetchFaceMedia(media);
-        const faceIdText = media.ref?.faceId ? String(media.ref.faceId) : undefined;
-        if (face.buffer) {
-          if (totalBytes + face.buffer.length > MAX_MEDIA_BYTES) {
-            out.push({ index, kind: 'face', faceId: faceIdText, text: '（图片总大小超限，已跳过）' });
-            continue;
-          }
-          totalBytes += face.buffer.length;
-          out.push({
-            index,
-            kind: 'face',
-            faceId: faceIdText,
-            mimeType: face.mimeType || 'image/png',
-            data: face.buffer.toString('base64'),
-            text: face.text || ''
-          });
-        } else {
-          out.push({ index, kind: 'face', faceId: faceIdText, text: face.text || `[表情#${faceIdText ?? ''}]` });
-        }
-      } else {
-        const img = await fetchOneBotImage(media);
-        const kind = media.kind === 'sticker' ? 'sticker' : 'image';
-        const noun = kind === 'sticker' ? '表情' : '图片';
-        const mref = media.ref && typeof media.ref === 'object' ? media.ref : {};
-        const base = {
-          index,
-          kind,
-          ...(mref.file ? { file: String(mref.file) } : {}),
-          ...(mref.url ? { url: String(mref.url) } : {}),
-          ...(mref.stickerId ? { stickerId: String(mref.stickerId) } : {}),
-          ...(media.summary ? { summary: String(media.summary) } : {}),
-          ...(media.subType ? { subType: String(media.subType) } : {})
-        };
-        if (img?.buffer) {
-          if (totalBytes + img.buffer.length > MAX_MEDIA_BYTES) {
-            out.push({ ...base, text: `（${noun}总大小超限，已跳过）` });
-            continue;
-          }
-          totalBytes += img.buffer.length;
-          out.push({
-            ...base,
-            mimeType: img.mimeType || 'image/jpeg',
-            data: img.buffer.toString('base64'),
-            text: ''
-          });
-        } else {
-          out.push({ ...base, text: `（${noun}获取失败）` });
-        }
-      }
-    }
-    return out;
-  }
-
-  // ── 媒体投递：策略 → 物化 → 执行体原生 part ────────────────────────────
-  // 能力与预算都在策略里定；这里只做「策略说直投的那些」的 I/O，失败一律变成占位文字。
 
   function mediaCapabilityState() {
     try {
@@ -11005,7 +10576,7 @@ function pluginSessionKey(entry) {
     for (const msg of window) {
       if (!msg?.hasMedia && !msg?.media?.length) continue;
       const source = [...st.unread, ...st.recentMessages].find(entry => entry.seq === msg.seq);
-      const items = source?.media ?? findMessageMedia(key, msg.messageId ?? msg.seq);
+      const items = source?.media ?? (msg.media ?? []).map(item => mediaById(key, item.mediaId)).filter(Boolean);
       for (const ref of items) {
         if (seen.has(ref.mediaId)) continue;
         seen.add(ref.mediaId);
@@ -11077,38 +10648,6 @@ function pluginSessionKey(entry) {
     mediaHistory.unshift(...stats.trace.map(row => ({ ...row, at, platform: platformOfKey(key) })));
     mediaHistory.length = Math.min(100, mediaHistory.length);
   }
-
-  function findMessageMedia(key, ref) {
-    const refStr = String(ref ?? '').trim();
-    if (!refStr) return [];
-    // 消息对象上直接带 media（只在会话状态确实存在时读，避免顺手建出影子状态）
-    if (socialV2.conversations.has(key)) {
-      try {
-        const st = getSocialV2State(key);
-        if (st) {
-          // Unread can outlive the recent window. Compact model views retain
-          // handles instead of transport URLs, so both buffers must resolve.
-          for (const messages of [st.recentMessages, st.unread]) {
-            const found = (Array.isArray(messages) ? messages : []).find((m) => m && (String(m.messageId || '') === refStr || String(m.seq || '') === refStr));
-            if (found && Array.isArray(found.media) && found.media.length) return found.media;
-          }
-        }
-      } catch {}
-    }
-    // 一代/普通模式：messageMediaStore
-    const byRef = messageMediaStore.get(key);
-    if (byRef) {
-      const hit = byRef.get(refStr);
-      if (Array.isArray(hit)) return hit;
-      // 兼容按 seq 查找（messageMediaStore 只存 messageId 时，尝试遍历所有值）
-      for (const [storedRef, media] of byRef) {
-        if (String(storedRef) === refStr && Array.isArray(media)) return media;
-      }
-    }
-    return [];
-  }
-
-  // 条间节奏已经移到 outbox（内容驱动：字数 × 速率 + 抖动），这里只保留逐条投递。
 
   function sendMessagesV2(key, messages, delays, replyToMessageId, atUserId = null) {
     const assertSendAllowed = captureSendGuard(key);
@@ -11436,9 +10975,6 @@ function pluginSessionKey(entry) {
     paused: false, // 控制台可暂停整个二代 AI 活动（停止唤醒/等待）
   };
 
-  // 一代/普通模式的图片/表情元数据存储：key -> Map<messageId/seq, media[]>
-  // 二代模式则直接存在 socialV2 会话的 recentMessages/unread 消息对象上。
-  const messageMediaStore = new Map();
   // 二代会话见过的 forward id（有界，避免 recentMessages 滚动淘汰后无法读取刚见过的转发）
   const seenForwardIds = new Map(); // key -> Set<string>
   // 合并转发内容的慢取缓存：同一个 id 只取一次，30 分钟内直接复用。
@@ -11454,7 +10990,7 @@ function pluginSessionKey(entry) {
    * 只在这一层决定「要不要继续往下取」与「还剩多少字」；取不到（还在加载 / 超时）就在该节点
    * 标注原因而不是让整棵树失败——转发内容本来就可能缺层。
    */
-  async function readForwardTree(key, id, { level = 1, budget, seen = new Set() } = {}) {
+  async function readForwardTree(key, id, { level = 1, budget, seen = new Set(), root = id } = {}) {
     const waitMs = level === 1 ? FORWARD_MAIN_WAIT_MS : FORWARD_NESTED_WAIT_MS;
     const data = await forwardRawCache.get(id, { waitMs });
     const formatted = formatForwardResponse(data, {
@@ -11467,7 +11003,7 @@ function pluginSessionKey(entry) {
       rememberForwardIds(key, m.nestedForwardIds);
       if (!m.media?.length) continue;
       const refs = bindMedia(m.media, { platform: platformOfKey(key), conversation: key, messageId: ['forward', id, index].join(':') });
-      for (const ref of refs) forwardedMedia.set(ref.mediaId, ref);
+      for (const ref of refs) forwardedMedia.set(ref.mediaId, { ...ref, root });
       while (forwardedMedia.size > 2000) forwardedMedia.delete(forwardedMedia.keys().next().value);
       m.media = refs.map(publicMedia);
     }
@@ -11480,7 +11016,7 @@ function pluginSessionKey(entry) {
         if (budget.remaining <= 0) return { id: fid, error: '本次读取的字符预算已用完，可单独查这个 id' };
         seen.add(fid);
         try {
-          return { id: fid, ...(await readForwardTree(key, fid, { level: level + 1, budget, seen })) };
+          return { id: fid, ...(await readForwardTree(key, fid, { level: level + 1, budget, seen, root })) };
         } catch (error) {
           if (error?.code === 'still-loading') return { id: fid, loading: true, error: '嵌套转发还在加载，稍后会自动带出内容' };
           log(`嵌套转发展开失败 ${key} ${fid}:`, error?.message ?? error);
@@ -12169,6 +11705,16 @@ function pluginSessionKey(entry) {
           // 仍使用默认唤醒配置的会话，在重启加载时同步到当前推荐/默认参数。
           refreshDefaultWakeConfigV2(st);
           rememberAgentToken(key, st.agentToken);
+          for (const msg of [...st.recentMessages, ...st.unread]) {
+            if (!msg.media?.length) continue;
+            const refs = msg.media.every(item => item.mediaId && item.scope?.conversation === key)
+              ? msg.media : bindMedia(msg.media, { platform: platformOfKey(key), conversation: key, messageId: msg.messageId, seq: msg.seq });
+            msg.media = refs.filter(ref => !inboxLog.revoked(key, ref.scope.message));
+            msg.hasMedia = msg.media.length > 0;
+          }
+          for (const ref of val.forwardedMedia ?? []) {
+            if (ref?.scope?.conversation === key && ref.mediaId) forwardedMedia.set(ref.mediaId, ref);
+          }
           socialV2.conversations.set(key, st);
           // 重启后从已持久化的消息与 seenForwardIds 字段重建“本会话见过的 forward id”
           {
@@ -12243,6 +11789,7 @@ function pluginSessionKey(entry) {
           lastUnreadSeq: st.lastUnreadSeq || 0,
           lastReadThroughSeq: st.lastReadThroughSeq || 0,
           pace: st.pace && typeof st.pace === 'object' ? st.pace : null,
+          forwardedMedia: [...forwardedMedia.values()].filter(ref => ref.scope.conversation === key),
           seenForwardIds: Array.from(seenForwardIds.get(key) || []).slice(-1000)
         };
       }
@@ -13003,7 +12550,7 @@ function pluginSessionKey(entry) {
     // 重试同一枪（会话重置等）时 trigger 跟着 opts 走，不会因为已消费而丢失。
     if (trigger && opts.wakeReason) opts.trigger = trigger;
     if (wakeState) wakeState.currentSpeaker = trigger?.author?.id ?? '';
-    const mediaRefs = Array.isArray(opts.media) && opts.media.length > 0 ? opts.media : wakeMediaRefs(key, wakeSnapshot);
+    const mediaRefs = wakeMediaRefs(key, wakeSnapshot);
     const media = await mediaPartsFor(key, mediaRefs, { directed: !isGroupKey(key) || isDirectReason(opts.wakeReason) || !!(opts.continuity?.directed || opts.continuity?.replyFollow) });
     // 地址行在前（东西在哪），未投递说明在后（为什么没给）。
     const mediaLines = [...(media.lines ?? []), media.hintText].filter(Boolean).join('\n');
@@ -13435,15 +12982,11 @@ function pluginSessionKey(entry) {
     const hit = replyInfoCache.get(cacheKey);
     if (hit && Date.now() - hit.ts < (hit.info ? REPLY_INFO_TTL_MS : REPLY_NEGATIVE_TTL_MS)) return hit.info;
     try {
-      const numericId = Number(messageId);
-      if (!Number.isSafeInteger(numericId)) {
-        log(`引用消息 id 超出安全整数范围，拒绝解析: ${messageId}`);
-        replyInfoCache.set(cacheKey, { info: null, ts: Date.now() });
-        return null;
-      }
+      const refId = String(messageId ?? '').trim();
+      if (!refId || refId.length > 256) return null;
       let message;
       try {
-        message = await replyRawCache.get(String(numericId), { waitMs });
+        message = await replyRawCache.get(refId, { waitMs });
       } catch (error) {
         if (error?.code === 'still-loading') return { pending: true, messageId: String(messageId) };
         throw error;
@@ -13480,7 +13023,8 @@ function pluginSessionKey(entry) {
         sender: String(sender ?? ''),
         text: String(text ?? '').slice(0, maxChars),
         userId: message.sender?.id != null ? String(message.sender.id) : null,
-        forwardIds
+        forwardIds,
+        media: message.message?.media ?? [],
       };
       replyInfoCache.set(cacheKey, { info, ts: Date.now() });
       return info;
@@ -13667,9 +13211,6 @@ function pluginSessionKey(entry) {
       poke: { targetId: targetId != null ? String(targetId) : null, targetIsSelf: !!targetIsSelf, groupId: groupId != null ? String(groupId) : null },
       time: Date.now()
     };
-    msg.media = bindMedia(mediaRefs, {
-      platform: platformOfKey(key), account: extra.account, conversation: key, messageId, seq: msg.seq,
-    });
     st.lastUnreadSeq = msg.seq;
     if (!msg.backfill) {
       st.lastIncomingAt = Date.now();
@@ -14978,7 +14519,7 @@ function pluginSessionKey(entry) {
     pendingWakeKeys.clear();
     wakeConfigUpdatedKeys.clear();
     markReadCalledKeys.clear();
-    messageMediaStore.clear();
+    forwardedMedia.clear();
   }
 
   function drainPromptQueue(key, errorMsg) {
@@ -15369,7 +14910,6 @@ function pluginSessionKey(entry) {
         updated: wakeConfigUpdatedKeys,
         markRead: markReadCalledKeys,
       },
-      mediaStore: messageMediaStore,
       seenForwardIds,
       clearSocialV2Timers,
       forgetAgentToken,
@@ -15582,10 +15122,16 @@ function pluginSessionKey(entry) {
     // 顺手收集被引用消息里的合并转发 id，登记到这条消息上（AI 能直接打开）。
     const replyMemo = new Map();
     const quotedForwardIds = [];
+    const quotedMedia = [];
     const resolveReply = (messageId) => {
       const k = String(messageId);
       if (!replyMemo.has(k)) {
         replyMemo.set(k, resolveReplyInfo(kind, id, k, event.self?.id, { waitMs: REPLY_INGEST_WAIT_MS }).then((info) => {
+          if (info?.media?.length && !inboxLog.revoked(key, k)) {
+            for (const [index, item] of info.media.entries()) {
+              quotedMedia.push({ ...item, quoted: { message: k, index: index + 1 } });
+            }
+          }
           for (const fid of info?.forwardIds ?? []) if (!quotedForwardIds.includes(fid)) quotedForwardIds.push(fid);
           return info;
         }));
@@ -15598,24 +15144,8 @@ function pluginSessionKey(entry) {
     // 插件入站过滤可以把正文换掉（见下面 filtered.text），所以这两份都是可写变量。
     let textContent = await segmentsToText(segments, { resolveAtName, resolveReply });
     let plainContent = String(event.message?.text ?? '');
-    const mediaList = Array.isArray(event.message?.media) ? event.message.media : [];
+    const mediaList = [...(event.message?.media ?? []), ...quotedMedia];
     const messageRef = String(event.message?.id ?? event.message?.seq ?? '');
-    const seqRef = event.message?.seq != null ? String(event.message.seq) : '';
-    const refsToStore = [...new Set([messageRef, seqRef].filter(Boolean))];
-    if (refsToStore.length > 0 && mediaList.length > 0) {
-      let mediaByRef = messageMediaStore.get(key);
-      if (!mediaByRef) {
-        mediaByRef = new Map();
-        messageMediaStore.set(key, mediaByRef);
-      }
-      for (const ref of refsToStore) mediaByRef.set(ref, mediaList);
-      // 防止无限增长：超过上限时删除最旧一条（Map 保持插入序）
-      while (mediaByRef.size > MAX_MEDIA_STORE_PER_KEY) {
-        const oldestKey = mediaByRef.keys().next().value;
-        if (oldestKey === undefined) break;
-        mediaByRef.delete(oldestKey);
-      }
-    }
     // 引用对象是机器人自己时，视为直接对 AI 说（即使当前文字没有 @/关键词）。
     // 因此必须先解析 quoteTargetIsSelf 再做空文本过滤，避免“只引用不附文”被漏掉。
     const quoteTargetIsSelf = await isQuoteTargetSelf(segments, kind, id, event.self?.id, resolveReply);
@@ -15805,6 +15335,26 @@ function pluginSessionKey(entry) {
   // 这里不再重复判范围，也不再看任何平台字段。成员变化已在派发前处理过。
   async function handleNoticeEvent(event) {
     if (event.notice?.type === 'poke') return handlePokeNotice(event);
+    if (event.notice?.type === 'recall' && event.notice.ref?.messageId != null) {
+      const { type, id } = event.conversation;
+      const key = convKey(type, id);
+      const message = String(event.notice.ref.messageId);
+      inboxLog.revoke(key, message);
+      const st = socialV2.conversations.get(key);
+      const recalled = [...(st?.recentMessages ?? []), ...(st?.unread ?? [])].find(msg => String(msg.messageId) === message);
+      for (const fid of recalled?.forwardIds ?? []) {
+        seenForwardIds.get(key)?.delete(fid);
+        for (const [id, ref] of forwardedMedia) {
+          if (ref.scope.conversation === key && ref.root === fid) forwardedMedia.delete(id);
+        }
+      }
+      for (const msg of [...(st?.recentMessages ?? []), ...(st?.unread ?? [])]) {
+        if (String(msg.messageId) === message) { msg.forwardIds = []; msg.hasForward = false; }
+        if (!msg.media?.length) continue;
+        msg.media = msg.media.filter(ref => ref.scope.message !== message && String(msg.messageId) !== message);
+        msg.hasMedia = msg.media.length > 0;
+      }
+    }
     return undefined;
   }
 

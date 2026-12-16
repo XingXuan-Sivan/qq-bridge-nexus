@@ -6,7 +6,7 @@ import { materialize } from './materialize.mjs';
 
 export function bindMedia(items, { platform, account = '', conversation, messageId, seq }) {
   return items.map((item, index) => {
-    const scope = { platform, account, conversation, message: String(messageId || 'seq:' + seq), index: index + 1 };
+    const scope = { platform, account, conversation, message: String(item.quoted?.message ?? messageId ?? 'seq:' + seq), index: item.quoted?.index ?? index + 1 };
     const fingerprint = JSON.stringify([scope, item.kind, item.ref, item.bytes, item.name]);
     const mediaId = 'm_' + createHash('sha256').update(fingerprint).digest('hex').slice(0, 32);
     return { ...item, origin: platform, scope, mediaId };

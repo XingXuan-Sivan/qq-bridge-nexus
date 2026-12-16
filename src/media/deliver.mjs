@@ -1,4 +1,4 @@
-import { deriveMedia } from './derive.mjs';
+import { deriveMedia, deriveConfig } from './derive.mjs';
 import { bindMedia, original, publicMedia } from './resources.mjs';
 import { budgetOf, strategyOf } from './config.mjs';
 import { kindName, mediaInjectionPolicy, renderMediaHints, renderMediaText } from './policy.mjs';
@@ -71,8 +71,7 @@ export async function deliverMedia({
       }
       const derived = await deriveMedia({ id: ref.mediaId, meta: { ...publicMedia(ref), kind } }, {
         strategy, registry, preferred: preferredOf(kind), materialized: source, signal,
-        config: { ...config?.transformers, audioTransformers: preferredOf('audio'),
-          audioEnabled: ['auto', 'transcribe'].includes(strategyOf(config, 'audio')) },
+        config: deriveConfig(config, preferredOf('audio')),
       });
       signal.throwIfAborted();
       const begin = parts.length;

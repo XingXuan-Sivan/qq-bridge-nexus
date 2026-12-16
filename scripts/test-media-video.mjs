@@ -1,3 +1,7 @@
+import { executeMedia, outputResource } from '../src/media/operations.mjs';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import { converters } from '../builtin-plugins/media-av/convert.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -56,6 +60,26 @@ test('带音轨视频在缺少时长元数据时仍能投递画面和转写', as
   assert.equal(images.length, 6);
   assert.ok(new Set(images.map(p => p.data)).size >= 4);
   settings.frameCount = 2;
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'video-agent-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  fs.writeFileSync(path.join(root, 'movie.mp4'), bytes);
+  let hit;
+  const agent = { key: 'test:room:1', registry, config: normalizeMediaConfig({}), imageInput: true,
+    workspace: () => root, authorize() {}, store: {
+      put: ({ bytes, ...meta }) => { hit = { meta, bytes }; return { id: 'm_0123456789abcdef' }; },
+      get: () => hit,
+    } };
+  agent.find = id => outputResource(id, agent);
+  const invoke = (op, params) => executeMedia({ op, path: 'movie.mp4', ...params }, agent);
+  const metadata = await invoke('inspect');
+  assert.equal(metadata.width, 320);
+  assert.equal(metadata.height, 240);
+  assert.ok(metadata.durationMs >= 2900 && metadata.hasAudio);
+  const sample = await invoke('process', { atMs: 1000 });
+  assert.equal(sample.images[0].atMs, 1000);
+  const frame = await executeMedia({ op: 'open', id: sample.images[0].id }, agent);
+  assert.equal(frame.encoding, 'image');
+  assert.match((await invoke('process', { atMs: 12000 })).error, /时间范围/);
   const run = selection => frames.run({ materialized: { bytes }, selection });
   const at = await run({ atMs: 1500 });
   assert.deepEqual(at.images?.map(frame => frame.atMs), [1500]);

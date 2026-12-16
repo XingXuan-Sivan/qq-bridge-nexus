@@ -20,7 +20,7 @@ export function activate(ctx) {
     finally { running--; }
   };
   const frames = framesTransformer({ tools: runtime.tools, settings: ctx.config });
-  ctx.media.transformer({ ...frames, run: limited(frames.run) });
+  ctx.media.transformer({ ...frames, inspect: limited(frames.inspect), run: limited(frames.run) });
   const processors = [
     { id: 'audio', operation: 'audio.prepare', kinds: ['audio'], run: prepareAudio },
     ...converters(),

@@ -2,6 +2,8 @@
 // fixture-only QQ/DSH peers, and no production process or credentials.
 import assert from 'node:assert/strict';
 import http from 'node:http';
+import fs from 'node:fs';
+import path from 'node:path';
 import { bridgeHarness } from './audit-bridge-harness.mjs';
 
 const KEY = 'qq:group:456';
@@ -285,6 +287,8 @@ await test('a compact image handle still resolves after unread outlives the rece
   const fetchItem = (options = {}) => request('/api/inbox/media', { body, ...options });
   assert.equal((await fetchItem({ admin: true })).status, 403);
   assert.equal((await fetchItem({ token: 'invalid' })).status, 403);
+  const located = await fetchItem({ body: { op: 'inspect', messageId: '900719925474099312345', index: 1 } });
+  assert.equal(located.data.mediaId, id);
   const fetched = await fetchItem();
   assert.equal(fetched.status, 200, JSON.stringify(fetched.data));
   assert.equal(Buffer.from(fetched.data.data, 'base64').subarray(1, 4).toString(), 'PNG');
@@ -293,6 +297,20 @@ await test('a compact image handle still resolves after unread outlives the rece
     notice: { type: 'recall', ref: { messageId: '900719925474099312345' } } });
   assert.equal((await fetchItem()).status, 404);
   assert.equal(st.unread[0].hasMedia, false);
+});
+
+await test('media handles agent workspace input only after conversation authorization', async ({ h, request }) => {
+  const file = 'agent-sample.txt';
+  fs.writeFileSync(path.join(h.workspaceFor(KEY).root, file), 'workspace sample');
+  const body = { op: 'process', path: file };
+  const send = (options = {}) => request('/api/inbox/media', { body, ...options });
+  assert.equal((await send({ admin: true })).status, 403);
+  assert.equal((await send({ token: 'invalid' })).status, 403);
+  assert.equal((await send({ body: { ...body, id: 'fake' } })).status, 400);
+  assert.equal((await send({ body: { ...body, path: '../sample.txt' } })).status, 400);
+  const result = await send();
+  assert.equal(result.status, 200, JSON.stringify(result.data));
+  assert.equal(result.data.text, 'workspace sample');
 });
 
 await test('busy and rate-limited wake attempts leave unread state untouched', async ({ h, st, append }) => {

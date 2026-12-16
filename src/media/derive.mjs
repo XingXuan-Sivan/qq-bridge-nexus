@@ -1,13 +1,9 @@
-/**
- * 派生：把一份工件加工成可以直接投递的形态。
- *
- * 两种产物：
- *   - `text`：转写结果（音频、以及未来能抽文本的组件）；
- *   - `images`：抽帧、封面（视频、动画表情）。
- *
- * 派生件写进 `derived/<id>/`，与入站工件共享生命周期；这里只负责调度与落盘，
- * 具体怎么抽由注册表里的 transformer 决定。
- */
+import { strategyOf } from './config.mjs';
+
+export function deriveConfig(config, audioTransformers = config?.kinds?.audio?.transformers) {
+  return { ...config?.transformers, audioTransformers,
+    audioEnabled: ['auto', 'transcribe'].includes(strategyOf(config, 'audio')) };
+}
 
 /** @param {object} artifact `{ id, meta }` */
 export async function deriveMedia(artifact, {
@@ -51,7 +47,8 @@ export async function deriveMedia(artifact, {
     result = await run(0);
     signal?.throwIfAborted();
   } catch (error) {
-    return empty(`派生失败：${error?.message ?? error}`);
+    // 异常仅供内部诊断。调用方只能看到组件主动返回的公开说明。
+    return { ...empty(`派生失败：${error?.message ?? error}`), failed: true };
   }
   if (result?.error) return empty(String(result.error));
 

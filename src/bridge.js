@@ -121,6 +121,7 @@ import { createArtifactStore, ensureMediaRoots } from './media/artifact.mjs';
 import { createMediaRegistry } from './media/registry.mjs';
 import { httpResolver } from './media/resolvers/http.mjs';
 import { bindMedia, publicMedia, original, readBounded } from './media/resources.mjs';
+import { workspaceFile } from './media/inputs.mjs';
 import { executeMedia, outputResource, outputSegment } from './media/operations.mjs';
 import { migrateMedia } from './media/migrate.mjs';
 import { libraryEntries, libraryResource, createAudioQuota, audioBytes } from './media/audio.mjs';
@@ -2778,7 +2779,7 @@ let mediaSweepTimer = null;
 
   async function prepareAudio(key, data) {
     const inline = data.file.startsWith('base64://');
-    const file = inline ? null : resolveOutboundPath(key, 'voice', data.file);
+    const file = inline ? null : resolveOutboundPath(key, data.file);
     const name = data.name || (file && path.basename(file)) || 'audio';
     assertOutboundAuditOk(key, name);
     const bytes = inline ? Buffer.from(data.file.slice(9), 'base64') : await readBounded(file, cfg.media.audio.maxBytes);
@@ -8294,10 +8295,7 @@ function pluginSessionKey(entry) {
           const permitted = () => key && token && agentTokenOk(key, token) && v2SessionAllowed(key) && v2ToolEnabled('inbox');
           if (!permitted()) { sendJson({ ok: false, error: '无权访问当前会话附件' }, 403); return; }
           try {
-            let id = String(body.id ?? '');
-            if (!id && body.op === 'inspect' && body.messageId && Number.isSafeInteger(body.index)) {
-              id = inboxLog.findMedia(key, '', body)?.mediaId ?? '';
-            }
+            let id = body.id;
             const controller = new AbortController();
             res.once('close', () => controller.abort());
             const resources = resourceDependencies(key);
@@ -8305,15 +8303,21 @@ function pluginSessionKey(entry) {
               ...resources, signal: AbortSignal.any([controller.signal, resources.signal]),
               imageInput: agentPort.inputModalities().includes('image') && mediaCapabilityState()[mediaCapabilityKey(key)]?.images !== false,
               workspace: () => workspaceFor(key).root,
+              fetchBuffer: safeFetchBytes,
+              resolveMessage: (messageId, index) => {
+                id = inboxLog.findMedia(key, '', { messageId, index })?.mediaId;
+                return id;
+              },
               authorize: () => {
                 if (!permitted() || (body.op === 'generate' && !v2ToolEnabled('say'))) throw new Error('会话权限已变化');
                 if (/^m_[a-f0-9]{32}$/.test(id) && !mediaById(key, id)) throw new Error('原件引用已失效');
               },
             };
-            const result = await executeMedia({ ...body, id }, deps);
-            ext.audit.append('media.operation', { key, op: body.op, ok: result.ok });
+            const result = await executeMedia(body, deps);
+            ext.audit.append('media.operation', { key, op: body.op, ok: result.ok, stage: result.stage,
+              source: body.path ? 'workspace' : body.url ? 'url' : id ? 'id' : undefined });
             if (result.ok) deps.authorize();
-            sendJson(result, result.ok ? 200 : 404);
+            sendJson(result, result.ok ? 200 : result.stage === 'lookup' ? 404 : 400);
           } catch (error) {
             sendJson({ ok: false, error: error.code === 'EEXIST' ? '文件已存在，未覆盖' : '附件操作未完成，请检查权限、原件及参数' }, 400);
           }
@@ -10332,31 +10336,8 @@ function pluginSessionKey(entry) {
   }
 
   /** 相对路径按当前会话工作区根解析：模型手里通常只有 outbox/ 相对位置。 */
-  function resolveOutboundPath(key, type, file) {
-    const root = workspaceFor(key).root;
-    const candidate = path.isAbsolute(file) ? file : path.resolve(root, file);
-    if (!fs.existsSync(candidate)) {
-      const error = new Error(`文件不存在：${candidate}。请传 media save 返回的路径，或当前会话工作区内的相对路径`);
-      error.code = 'file_not_found';
-      throw error;
-    }
-    const resolved = withinRoot(root, candidate);
-    if (!resolved) {
-      const error = new Error(`只能发当前会话工作区里的文件：${candidate}（用 media save 先落到 outbox/）`);
-      error.code = 'workspace_escape';
-      throw error;
-    }
-    return resolved;
-  }
-
-  function withinRoot(basePath, filePath) {
-    const root = fs.realpathSync(basePath);
-    const real = fs.realpathSync(filePath);
-    const fold = (value) => (process.platform === 'win32' ? value.toLowerCase() : value);
-    const target = fold(real);
-    const base = fold(root);
-    if (target === base || target.startsWith(base + path.sep)) return real;
-    return '';
+  function resolveOutboundPath(key, file) {
+    return workspaceFile(workspaceFor(key).root, file);
   }
 
   const INLINE_OUTBOUND_TYPES = new Set(['image', 'sticker']);
@@ -10382,7 +10363,7 @@ function pluginSessionKey(entry) {
       }
       const file = localFileOfSegment({ type, data });
       if (file) {
-        const resolved = resolveOutboundPath(key, type, file);
+        const resolved = resolveOutboundPath(key, file);
         const size = (await fsp.stat(resolved)).size;
         totalBytes += size;
         if (totalBytes > limits.maxBytes) throw new Error('附件总大小超过上限');
@@ -13317,7 +13298,7 @@ function pluginSessionKey(entry) {
     return obj;
   }
 
-  function sanitizeToolArgs(args) {
+  function sanitizeToolArgs(args, toolName = '') {
     if (args === undefined || args === null) return null;
     let parsed = args;
     // DSH 的 tool/call arguments 经常是 JSON 字符串（甚至双层转义），逐层解析后再递归脱敏，避免 token 明文落盘。
@@ -13332,6 +13313,7 @@ function pluginSessionKey(entry) {
       }
     }
     const safe = redactSensitive(parsed);
+    if (/(?:^|__|\.)media$/.test(toolName) && typeof safe?.url === 'string') safe.url = '[文件直链]';
     let text;
     try { text = JSON.stringify(safe); } catch { text = String(safe); }
     if (text.length > 2000) text = truncateText(text, 2000) + '…(truncated)';
@@ -15516,7 +15498,7 @@ function pluginSessionKey(entry) {
               if (event.phase === 'start') {
                 const toolName = String(event.name ?? '');
                 const callId = event.callId;
-                const args = sanitizeToolArgs(event.args);
+                const args = sanitizeToolArgs(event.args, toolName);
                 appendToolLog({ type: 'call', time: new Date().toISOString(), key, sessionId: event.sessionId, tool: toolName, args });
                 // 一次工具调用记一次：只看开始事件，结束事件不会重复计数。
                 turnLog.noteToolCall(event.sessionId);

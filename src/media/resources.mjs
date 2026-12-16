@@ -90,15 +90,20 @@ export async function accessOriginal(ref, request, deps) {
     await fs.writeFile(file, data, { flag: 'wx', mode: 0o600 });
     return { ...result, path: path.relative(root, file) };
   }
-  if (op === 'open' && deps.imageInput && data.length <= deps.config.defaults.budget.maxBytes) {
-    const mime = sniffImageMime(data);
-    const size = mime && getImageDimensions(data);
-    if (size && size.width * size.height <= deps.config.defaults.budget.maxPixels) {
-      return { ...result, mime, encoding: 'image', data: data.toString('base64') };
-    }
+  if (op === 'open') {
+    const image = imageContent(data, deps);
+    if (image) return { ...result, ...image };
   }
   const offset = Number(request.offset ?? 0);
   if (!Number.isSafeInteger(offset) || offset < 0 || offset >= data.length) throw new Error('偏移量超出原件范围');
   const end = Math.min(data.length, offset + Math.min(262144, Math.max(1, Math.trunc(request.limit) || 65536)));
   return { ...result, offset, next: end < data.length ? end : null, encoding: 'base64', data: data.toString('base64', offset, end) };
+}
+
+export function imageContent(data, { imageInput, config }) {
+  if (!imageInput || data.length > config.defaults.budget.maxBytes) return null;
+  const mime = sniffImageMime(data);
+  const size = mime && getImageDimensions(data);
+  if (!size || size.width * size.height > config.defaults.budget.maxPixels) return null;
+  return { mime, encoding: 'image', data: data.toString('base64') };
 }

@@ -176,7 +176,7 @@ export function createMediaRegistry(seed = {}) {
           throw new Error('请指定处理策略，自定义策略使用 插件名.策略名');
         }
         const entry = { ...definition, id: owner + '.' + definition.id };
-        for (const field of ['run', 'resolve', 'locate', 'render']) {
+        for (const field of ['run', 'inspect', 'resolve', 'locate', 'render']) {
           if (typeof definition[field] !== 'function') continue;
           entry[field] = async (...args) => {
             const ctx = args.at(-1);
@@ -246,7 +246,7 @@ export function createMediaRegistry(seed = {}) {
     };
   }
 
-  function registerTransformer({ id, kinds: declared, strategy, fileInput = false, produces = 'text', available, run, priority = 0 } = {}) {
+  function registerTransformer({ id, kinds: declared, strategy, fileInput = false, inspect, produces = 'text', available, run, priority = 0 } = {}) {
     if (produces !== 'text' && produces !== 'image') {
       throw new Error('registerTransformer: produces 只能是 text 或 image');
     }
@@ -255,6 +255,7 @@ export function createMediaRegistry(seed = {}) {
       id: asId(id, 'Transformer'),
       kinds: asKinds(declared),
       fileInput,
+      inspect: typeof inspect === 'function' ? inspect : undefined,
       strategy: asId(strategy, 'Transformer 的 strategy'),
       produces,
       available: typeof available === 'function' ? available : () => true,

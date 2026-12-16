@@ -33,24 +33,48 @@ function failure(error, step) {
 }
 
 export function framesTransformer({ tools, settings = {}, exec = execute }) {
+  async function withVideo({ materialized, signal }, consume) {
+    if (!materialized?.bytes?.length && !materialized?.path) return { error: '没有取到视频' };
+    const { ffmpeg, ffprobe } = tools();
+    const options = { ...commandOptions, signal };
+    let dir;
+    try {
+      let source = materialized.path;
+      if (!source) {
+        dir = await fs.mkdtemp(path.join(os.tmpdir(), 'nexus-frames-'));
+        source = path.join(dir, 'source');
+        await fs.writeFile(source, materialized.bytes, { signal });
+      }
+      const { stdout } = await exec(ffprobe, [...inputFlags, '-show_entries',
+        'format=duration:stream=codec_type,codec_name,duration,width,height', '-of', 'json', source], options);
+      const info = JSON.parse(stdout);
+      const video = info.streams?.find(s => s.codec_type === 'video');
+      if (!video) return { error: '原件没有视频轨道' };
+      const seconds = Number(video.duration) || Number(info.format?.duration);
+      return await consume({ ffmpeg, source, options, info, video, seconds });
+    } catch (error) {
+      signal?.throwIfAborted();
+      return { error: failure(error, '视频探测') };
+    } finally {
+      if (dir) await fs.rm(dir, { recursive: true, force: true });
+    }
+  }
+
   return {
     id: 'frames', kinds: ['video'], strategy: 'extract', produces: 'image', fileInput: true,
     available: () => !!tools(),
-    async run({ materialized, selection = {}, signal, transcribe } = {}) {
-      const { ffmpeg, ffprobe } = tools();
-      if (!materialized?.bytes?.length && !materialized?.path) return { error: '没有取到视频' };
+    inspect(input) {
+      return withVideo(input, ({ info, video, seconds }) => ({
+        width: video.width, height: video.height, codec: video.codec_name,
+        durationMs: seconds > 0 ? Math.round(seconds * 1000) : undefined,
+        hasAudio: info.streams.some(s => s.codec_type === 'audio'),
+        hasSubtitles: info.streams.some(s => s.codec_type === 'subtitle'),
+      }));
+    },
+    run({ materialized, selection = {}, signal, transcribe } = {}) {
       const count = clamp(settings.frameCount, 1, 12, 6);
       const width = clamp(settings.frameWidth, 480, 2560, 1280);
-      const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'nexus-frames-'));
-      const options = { ...commandOptions, signal };
-      try {
-        const source = materialized.path ?? path.join(dir, 'source');
-        if (!materialized.path) await fs.writeFile(source, materialized.bytes, { signal });
-        const { stdout } = await exec(ffprobe, [...inputFlags, '-show_entries', 'format=duration:stream=codec_type,codec_name,duration,width,height', '-of', 'json', source], options);
-        const info = JSON.parse(stdout);
-        const video = info.streams?.find(s => s.codec_type === 'video');
-        if (!video) return { error: '原件没有视频轨道' };
-        const seconds = Number(video.duration) || Number(info.format?.duration);
+      return withVideo({ materialized, signal }, async ({ ffmpeg, source, options, info, seconds }) => {
         const single = selection.atMs != null;
         const start = (selection.atMs ?? selection.startMs ?? 0) / 1000;
         const end = single ? null : selection.endMs != null ? selection.endMs / 1000 : seconds;
@@ -103,12 +127,7 @@ export function framesTransformer({ tools, settings = {}, exec = execute }) {
         }
         signal?.throwIfAborted();
         return result.images.length || result.text ? result : { error: result.warnings.join('，') || '抽帧未得到画面' };
-      } catch (error) {
-        signal?.throwIfAborted();
-        return { error: failure(error, '视频探测') };
-      } finally {
-        await fs.rm(dir, { recursive: true, force: true });
-      }
+      });
     },
   };
 }

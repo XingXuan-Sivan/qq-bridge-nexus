@@ -1,3 +1,4 @@
+import { safeFetchBytes } from '../src/safe-fetch.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import os from 'node:os';
@@ -108,4 +109,116 @@ test('迁移媒体参数只执行一次，保留插件已有设置及停用选�
   assert.deepEqual(config, { volume: 60, frameCount: 8, frameWidth: 1024, toolPath: '/bin/ffmpeg' });
   assert.deepEqual(file.media.kinds.video.transformers, ['other.x', 'media-av.frames']);
   assert.ok(!('derive' in file.media) && !('defaultVolume' in file.media.audio));
+});
+
+function mediaDeps(overrides = {}) {
+  return { key: 'demo:room:1', registry: createMediaRegistry(), config: normalizeMediaConfig({}),
+    authorize() {}, find: async () => null, ...overrides };
+}
+
+test('主动处理只接收一个明确目标，消息定位仍限定当前会话', async () => {
+  const ref = { kind: 'file', mediaId: 'ok', scope: { conversation: 'demo:room:1', message: '7', index: 1 } };
+  const deps = mediaDeps({ resolveMessage: () => ref.mediaId, find: async () => ref });
+  for (const request of [{}, { id: 'ok', path: 'f' }, { path: 'f', url: 'https://example.org' },
+    { id: 'ok', messageId: '7', index: 1 }, { messageId: '7' }, { id: 'ok', kind: 'video' }]) {
+    assert.equal((await executeMedia({ op: 'inspect', ...request }, deps)).stage, 'input');
+  }
+  const item = await executeMedia({ op: 'inspect', messageId: '7', index: 1 }, deps);
+  assert.equal(item.mediaId, 'ok');
+  assert.equal((await executeMedia({ op: 'process', id: 'ok' }, { ...deps, key: 'other' })).stage, 'lookup');
+  for (const op of ['open', 'read', 'save']) {
+    assert.equal((await executeMedia({ op, path: 'f' }, deps)).stage, 'input');
+  }
+});
+
+test('工作区内原处取件，按配置选择处理器，越界和超限在执行前拒绝', async t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'agent-media-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const root = path.join(dir, 'work');
+  fs.mkdirSync(root);
+  const file = path.join(root, 'sample');
+  fs.writeFileSync(file, '0000ftypmp42');
+  fs.writeFileSync(path.join(dir, 'outside'), 'private');
+  fs.symlinkSync(dir, path.join(root, 'other'), 'junction');
+  const deps = mediaDeps({ workspace: () => root });
+  deps.registry.registerTransformer({ id: 'skip', strategy: 'extract', kinds: ['video'], run: () => assert.fail() });
+  deps.registry.registerTransformer({ id: 'custom', strategy: 'demo.notes', kinds: ['video'], fileInput: true,
+    inspect: () => ({ durationMs: 2000, secret: 'hidden' }),
+    run: ({ materialized, selection }) => {
+      assert.equal(materialized.path, fs.realpathSync(file));
+      assert.equal(materialized.bytes, undefined);
+      return { text: '画面 ' + selection.atMs };
+    } });
+  deps.config.kinds.video = { transformers: ['custom', 'skip'] };
+  const catalog = await executeMedia({ op: 'catalog' }, deps);
+  assert.equal(catalog.processing.find(x => x.kind === 'video').strategy, 'demo.notes');
+  const item = await executeMedia({ op: 'inspect', path: 'sample' }, deps);
+  assert.equal(item.durationMs, 2000);
+  assert.equal(item.secret, undefined);
+  assert.equal(item.mediaId, undefined);
+  const processFile = args => executeMedia({ op: 'process', path: file, ...args }, deps);
+  assert.equal((await processFile({ atMs: 0 })).text, '画面 0');
+  assert.equal((await processFile({ atMs: 0, endMs: 5 })).stage, 'input');
+  for (const path of ['../outside', 'other/outside', '.']) {
+    assert.equal((await processFile({ path })).stage, 'source');
+  }
+  deps.config.source.maxBytes = 5;
+  assert.match((await processFile({})).error, /上限/);
+});
+
+test('文件直链使用受限取件，网页、私网和敏感查询参数不进入插件或返回值', async () => {
+  const url = 'https://example.org/shared?token=secret';
+  const deps = mediaDeps({ signal: AbortSignal.timeout(5000), fetchBuffer: safeFetchBytes });
+  assert.equal((await executeMedia({ op: 'inspect', url: 'http://127.0.0.1/x' }, deps)).stage, 'source');
+  let reads = 0;
+  let body = '<!doctype html><html>secret';
+  deps.fetchBuffer = async (raw, limit, signal) => {
+    assert.equal(raw, url);
+    assert.equal(limit, deps.config.source.maxBytes);
+    assert.equal(signal, deps.signal);
+    reads++;
+    return { buffer: Buffer.from(body), mime: 'application/octet-stream', url: raw };
+  };
+  const processLink = () => executeMedia({ op: 'process', url }, deps);
+  assert.match((await processLink()).error, /网页/);
+  body = '0000ftypmp42';
+  deps.registry.registerTransformer({ id: 'sample', strategy: 'extract', kinds: ['video'],
+    run: ({ artifact, materialized }) => ({ text: JSON.stringify(artifact) + materialized.bytes.toString() }) });
+  const result = await processLink();
+  assert.ok(result.ok);
+  assert.match(result.text, /ftyp/);
+  assert.doesNotMatch(result.text, /secret|example.org/);
+  assert.equal(reads, 2);
+  deps.fetchBuffer = async () => { throw new Error('HTTP 403 ' + url); };
+  const error = (await processLink()).error;
+  assert.match(error, /403/);
+  assert.doesNotMatch(error, /secret/);
+});
+
+test('处理工作区以外来源的图片也遵守收图能力和像素预算', async () => {
+  const buffer = Buffer.from('47494638396101000100800000000000ffffff21f90401000000002c00000000010001000002024401003b', 'hex');
+  const deps = mediaDeps({ fetchBuffer: async () => ({ buffer }), imageInput: true });
+  const request = { op: 'process', url: 'https://example.org/image' };
+  assert.equal((await executeMedia(request, deps)).encoding, 'image');
+  assert.equal((await executeMedia(request, { ...deps, imageInput: false })).stage, 'strategy');
+  deps.config.defaults.budget.maxPixels = 0;
+  assert.equal((await executeMedia(request, deps)).stage, 'process');
+});
+
+test('插件注册的类型可按需处理，权限失效、中止和组件异常都不会泄露原件', async () => {
+  const request = { op: 'process', url: 'https://example.org/doc', kind: 'demo.note' };
+  const deps = mediaDeps({ fetchBuffer: async () => ({ buffer: Buffer.from('private') }) });
+  const dispose = deps.registry.install('demo', [
+    { type: 'kind', definition: { id: 'note' } },
+    { type: 'transformer', definition: { id: 'summary', kinds: ['demo.note'], strategy: 'demo.summary',
+      run: () => { throw new Error('private'); } } },
+  ]);
+  assert.equal((await executeMedia(request, deps)).stage, 'process');
+  assert.doesNotMatch(JSON.stringify(await executeMedia(request, deps)), /private/);
+  let valid = true;
+  await assert.rejects(executeMedia(request, { ...deps, authorize() { if (!valid) throw new Error('expired'); },
+    fetchBuffer: async () => { valid = false; return { buffer: Buffer.from('private') }; } }), /expired/);
+  assert.equal((await executeMedia(request, { ...deps, signal: AbortSignal.abort() })).stage, 'timeout');
+  dispose();
+  assert.equal((await executeMedia(request, deps)).stage, 'input');
 });

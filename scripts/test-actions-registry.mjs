@@ -26,7 +26,7 @@ const QQ = () => resolve({ platform: 'qq', cfg: {} });
 const NAMES = 'inbox_snapshot / media / say / turn_finish / admin / poke / sticker';
 const GROUPS = [
   'inbox_snapshot：读 since 之后的入站事件与已读水位',
-  'media：按 mediaId 取回附件、处理或生成媒体',
+  'media：取回、处理或生成媒体。遇到分享页，自行获取目标文件后用 process 处理工作区 path 或文件直链 url',
   'say：发文本/媒体/引用/@，返回发送句柄',
   'turn_finish：交代去向（说了/不说/稍后说）',
   'admin：读当前规则正文',
@@ -35,7 +35,7 @@ const GROUPS = [
 ];
 const FULL = [
   'inbox_snapshot：读 since 之后的入站事件与已读水位',
-  'media：按 mediaId 取回附件、处理或生成媒体 · catalog / generate / process / inspect / open / read / save',
+  'media：取回、处理或生成媒体。遇到分享页，自行获取目标文件后用 process 处理工作区 path 或文件直链 url · catalog / generate / process / inspect / open / read / save',
   'say：发文本/媒体/引用/@，返回发送句柄',
   'turn_finish：交代去向（说了/不说/稍后说）',
   'admin：读当前规则正文 · get_prompt / report_feedback / get_self_image / cross_group_query / schedule_create / schedule_list / schedule_update / schedule_delete',
@@ -157,6 +157,12 @@ test('toolSpecs 只保留有可见 op 的组，并裁掉不可用 op', () => {
     ['inbox_snapshot', 'media', 'say', 'turn_finish', 'admin', 'poke', 'sticker'],
     'toolSpecs 组集合不一致',
   );
+  const media = specs.find(spec => spec.name === 'media');
+  for (const op of media.ops.filter(item => ['process', 'inspect'].includes(item.op))) {
+    assert.ok(op.params.path && op.params.url && op.params.kind);
+    assert.ok(!op.required.includes('id'));
+  }
+  assert.ok(media.ops.find(item => item.op === 'open').required.includes('id'));
   for (const spec of specs) {
     assert.ok(spec.ops.length > 0, `${spec.name} 不应出现空工具`);
     for (const op of spec.ops) assert.equal(op.state, 'on', `${spec.name}.${op.op} 不可用却进了工具面`);

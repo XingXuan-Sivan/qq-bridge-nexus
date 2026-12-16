@@ -54,6 +54,7 @@ import { capabilityOf, mediaInjectionPolicy, renderMediaArtifact, renderMediaHin
 import { materialize } from '../src/media/materialize.mjs';
 import { resolveAddress } from '../src/media/address.mjs';
 import { bindMedia, publicMedia, original, readBounded } from '../src/media/resources.mjs';
+import { workspaceFile } from '../src/media/inputs.mjs';
 import { executeMedia, outputResource, outputSegment } from '../src/media/operations.mjs';
 import { migrateMedia } from '../src/media/migrate.mjs';
 import { libraryEntries, libraryResource, createAudioQuota, audioBytes } from '../src/media/audio.mjs';
@@ -814,7 +815,7 @@ export async function bridgeHarness({ config = {}, savedState, files = {}, globa
   withoutModality,
   materialize,
   bindMedia, publicMedia, original, readBounded,
-  executeMedia, outputResource, outputSegment,
+  workspaceFile, executeMedia, outputResource, outputSegment,
   migrateMedia, libraryEntries, libraryResource, createAudioQuota, audioBytes,
   resolveAddress,
   getImageDimensions, sniffMime, deliverMedia,

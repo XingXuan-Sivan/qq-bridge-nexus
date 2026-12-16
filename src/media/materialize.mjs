@@ -79,14 +79,24 @@ export function getImageDimensions(buf) {
 
 
 
-export function sniffMime(bytes, fallback) {
+export function sniffMime(bytes, fallback = '') {
   const image = sniffImageMime(bytes);
   if (image) return image;
   if (bytes.toString('ascii', 0, 4) === 'RIFF' && bytes.toString('ascii', 8, 12) === 'WAVE') return 'audio/wav';
+  if (bytes.toString('ascii', 0, 4) === 'RIFF' && bytes.toString('ascii', 8, 12) === 'AVI ') return 'video/x-msvideo';
+  if (bytes.toString('ascii', 0, 3) === 'FLV') return 'video/x-flv';
+  if (bytes.length >= 4 && bytes.readUInt32BE() === 0x1a45dfa3) {
+    if (fallback.startsWith('audio/')) return fallback;
+    return bytes.subarray(0, 128).includes('webm') ? 'video/webm' : 'video/x-matroska';
+  }
   if (bytes.toString('ascii', 0, 4) === 'fLaC') return 'audio/flac';
   if (bytes.toString('ascii', 0, 4) === 'OggS') return 'audio/ogg';
   if (bytes.toString('ascii', 0, 3) === 'ID3') return 'audio/mpeg';
-  if (bytes.toString('ascii', 4, 8) === 'ftyp') return fallback.startsWith('audio/') ? 'audio/mp4' : 'video/mp4';
+  if (bytes.toString('ascii', 4, 8) === 'ftyp') {
+    const brand = bytes.toString('ascii', 8, 12);
+    if (['avif', 'avis', 'heic', 'heix', 'mif1'].includes(brand)) return brand.startsWith('avi') ? 'image/avif' : 'image/heif';
+    return fallback.startsWith('audio/') || brand === 'M4A ' ? 'audio/mp4' : 'video/mp4';
+  }
   return fallback;
 }
 

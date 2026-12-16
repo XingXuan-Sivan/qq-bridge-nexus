@@ -1,3 +1,4 @@
+import { framesTransformer } from './frames.mjs';
 import { download } from './download.mjs';
 import { createHash, randomUUID } from 'node:crypto';
 import { createReadStream, createWriteStream, readFileSync } from 'node:fs';
@@ -22,10 +23,19 @@ export async function checkPair(tools, signal) {
     if (!v) throw new Error('无法识别 ' + name);
     return v;
   }));
-  await exec(tools.ffmpeg, ['-nostdin', '-v', 'error', '-f', 'lavfi', '-i', 'color=size=32x32',
-    '-frames:v', '1', '-vf', 'scale=16:16', '-f', 'mjpeg', 'pipe:1'], { ...options, signal, encoding: 'buffer' });
-  await exec(tools.ffmpeg, ['-nostdin', '-v', 'error', '-f', 'lavfi', '-i', 'sine=duration=0.1',
-    '-af', 'volume=0.5', '-f', 'wav', 'pipe:1'], { ...options, signal, encoding: 'buffer' });
+  const { stdout: bytes } = await exec(tools.ffmpeg, ['-nostdin', '-v', 'error',
+    '-f', 'lavfi', '-i', 'color=size=64x64:rate=10', '-f', 'lavfi', '-i', 'sine=duration=1',
+    '-t', '1', '-c:v', 'mpeg4', '-c:a', 'aac', '-movflags', 'frag_keyframe+empty_moov', '-f', 'mp4', 'pipe:1'],
+  { ...options, signal, encoding: 'buffer' });
+  const frames = framesTransformer({ tools: () => tools, settings: { frameCount: 2, frameWidth: 480 } });
+  let audioOk = false;
+  const result = await frames.run({ materialized: { bytes }, signal, transcribe: ({ bytes }) => {
+    audioOk = bytes.length > 44 && bytes.toString('ascii', 0, 4) === 'RIFF';
+    return '';
+  } });
+  if (result.images?.length !== 2 || !audioOk) {
+    throw new Error('音视频自检未通过，' + (result.error || result.warnings?.join('，') || '未能抽取画面和音轨'));
+  }
   return [...new Set(versions)].join(' / ');
 }
 

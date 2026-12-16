@@ -9,7 +9,7 @@ import { ensureMediaRoots, createArtifactStore } from '../src/media/artifact.mjs
 import { framesTransformer } from '../builtin-plugins/media-av/frames.mjs';
 import { deriveMedia } from '../src/media/derive.mjs';
 
-const JPEG = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46, 0x00, 0x01]);
+const JPEG = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46, 0x00, 0x01, 0xff, 0xd9]);
 
 async function tempStore(options = {}) {
   const dir = await fsp.mkdtemp(path.join(os.tmpdir(), 'nexus-media-derive-'));
@@ -36,14 +36,15 @@ async function exists(target) {
   }
 }
 
-/** 假 ffmpeg：把输出路径（最后一个参数）写成一张 JPEG。 */
+/** 假 ffmpeg：从标准输出返回连续的 JPEG。 */
 function fakeExec() {
   const calls = [];
   const exec = async (file, args) => {
     calls.push({ file, args });
     const target = args[args.length - 1];
     if (file.includes('ffprobe')) return { stdout: JSON.stringify({ streams: [{ codec_type: 'video', duration: 24 }] }) };
-    for (let n = 1; n <= 6; n++) await fsp.writeFile(target.replace('%02d', '0' + n), JPEG);
+    assert.equal(target, 'pipe:1');
+    return { stdout: Buffer.concat(Array(6).fill(JPEG)) };
   };
   return { exec, calls };
 }
@@ -87,7 +88,7 @@ test('抽帧：探测失败返回原因', async () => {
     store,
   });
   assert.equal(attempts, 1, '探测失败无需开始解码');
-  assert.match(result.error, /抽帧失败/);
+  assert.match(result.error, /视频探测失败/);
 });
 
 test('工具尚未就绪时不参与抽帧', () => {
@@ -147,4 +148,16 @@ test('deriveMedia：没有处理器、处理器报错、没有产出都回原因
     store,
   });
   assert.match(nothing.reason, /没有产出/);
+});
+
+test('抽帧管道拒绝残缺画面，权限错误不泄露临时路径', async () => {
+  const probe = JSON.stringify({ streams: [{ codec_type: 'video', duration: 10 }] });
+  const run = output => framesTransformer({
+    tools: () => ({ ffmpeg: 'ffmpeg', ffprobe: 'ffprobe' }),
+    exec: async file => file === 'ffprobe' ? { stdout: probe } : output(),
+  }).run({ materialized: { path: '/unused.mp4' }, selection: { atMs: 3000 } });
+  assert.match((await run(() => ({ stdout: JPEG.subarray(0, -1) }))).error, /抽帧失败/);
+  const denied = await run(() => { throw Object.assign(new Error('private'), { stderr: 'private: Permission denied' }); });
+  assert.match(denied.error, /权限/);
+  assert.doesNotMatch(denied.error, /private/);
 });

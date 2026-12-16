@@ -79,8 +79,6 @@ async function refresh() {
   try {
     const s = await api('/api/status');
     updateOverview(s);
-    const activityEl = document.getElementById('activity');
-    if (activityEl) activityEl.textContent = s.activity || '（空）';
   } catch (e) {
     const status = document.getElementById('statusText');
     if (status) status.textContent = '连接中断 · 请检查桥接服务';

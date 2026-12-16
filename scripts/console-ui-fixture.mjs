@@ -7,7 +7,10 @@ import { fileURLToPath } from 'node:url';
 import { roleCharStats, roleSectionReport } from '../src/role-card.js';
 import { pickBucketMs } from '../src/token-ledger.js';
 import { manualDirCommand } from '../src/state-acl.mjs';
-import { mkdtempSync } from 'node:fs';
+import { createLogStore } from '../src/observability/log-store.mjs';
+import { operations } from '../src/observability/log-channel.mjs';
+import { handleLogRequest } from '../src/observability/log-http.mjs';
+import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join as joinPath } from 'node:path';
 import { createScheduler } from '../src/scheduler/engine.js';
@@ -825,10 +828,6 @@ export function makeFixtureState() {
     // state/ 的 ACL 是否已收紧。离线演示默认给「未收紧」，这样告警条在预览里可见
     // （真实场景：Windows 上未以管理员身份运行桥接时就是这个状态）。
     hardenStateDir: false,
-    toolLog: [
-      { time: timestamp, key: 'qq:group:123456789', tool: 'inbox_snapshot', type: 'call', args: JSON.stringify({ op: 'snapshot', key: 'qq:group:123456789', limit: 20 }) },
-      { time: timestamp, key: 'qq:group:123456789', tool: 'inbox_snapshot', type: 'result', ok: true },
-    ],
     feedback: [{ time: timestamp, level: 'info', message: '这是离线演示反馈。' }],
   };
 }
@@ -1034,6 +1033,12 @@ export async function startConsoleFixture({ port = 0, original = false, htmlPath
   };
   const requests = [];
   const unknownRequests = [];
+  const logsRoot = mkdtempSync(joinPath(tmpdir(),'qqb-fixture-logs-'));
+  const logs = createLogStore({root:logsRoot,output:()=>true});
+  const run = logs.run('nexus');
+  run.append({level:'INFO',event:'demo',message:'演示桥接已连接'});
+  const request = operations(logs,true);
+  const health = {ok:true,incidents:[],policy:{initialMinutes:5,earlySeconds:60,notifyOwner:true,notifyPrivate:false}};
   const server = http.createServer(async (req, res) => {
     const url = new URL(req.url, 'http://127.0.0.1');
     const path = url.pathname;
@@ -1084,9 +1089,14 @@ export async function startConsoleFixture({ port = 0, original = false, htmlPath
         const chunks = [];
         for await (const chunk of req) chunks.push(chunk);
         body = JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}');
+        if (path.startsWith('/api/ops/logs/')) return handleLogRequest({
+          req,res,pathname:path,body,request, audit:{failures:0,append(){}},send:(code,data)=>json(data,code),
+        });
+        if (path==='/api/ops/incidents/policy') {health.policy=body;return json(health);}
         requests.push({ method, path, body });
         if (logWrites) console.log(`[mock write] ${method} ${path} ${JSON.stringify(body)}`);
       }
+      if (path==='/api/ops/incidents') return json(health);
       const demoPlugin = {
         id: 'demo-plugin', name: '演示插件', version: '0.1.0', status: 'active',
         description: '离线预览用的假插件，不加载任何代码。',
@@ -1513,7 +1523,7 @@ export async function startConsoleFixture({ port = 0, original = false, htmlPath
           case '/api/status': {
             const allowed = state.access.passive.entries;
             const ids = (kind) => allowed.filter((key) => key.includes(`:${kind}:`)).map((key) => key.split(':').pop());
-            return json({ ok: true, version: '0.0.1', agent: { id: 'dsh', label: 'DeepSeek Harness', mode: 'http', ready: true }, platform: 'qq', snowluma: { connected: true, good: true, lastPacketAgoMs: 12000 }, mode: state.mode, role: state.role, roleMode: state.roleMode, owner: state.whitelist.owner, allowGroups: ids('group'), allowPrivate: ids('private'), activity: '[08:30:00] 演示桥接已连接\n[08:30:12] qq:group:123456789 · 已处理一条消息\n[08:30:20] 二代社交助手正在运行\n以上均为离线模拟数据。' });
+            return json({ ok: true, version: '0.0.1', agent: { id: 'dsh', label: 'DeepSeek Harness', mode: 'http', ready: true }, platform: 'qq', snowluma: { connected: true, good: true, lastPacketAgoMs: 12000 }, mode: state.mode, role: state.role, roleMode: state.roleMode, owner: state.whitelist.owner, allowGroups: ids('group'), allowPrivate: ids('private') });
           }
           // 动作面只读接口：平台声明、分组与每个 op 的可用性都由注册表算好。
           case '/api/actions':
@@ -1929,7 +1939,6 @@ export async function startConsoleFixture({ port = 0, original = false, htmlPath
           case '/api/social': return json({ config: state.social, states: state.socialStates, pendingSummaries: { 'qq:group:123456789': 2 } });
           case '/api/socialV2/config': return json({ ok: true, config: state.v2 });
           case '/api/socialV2/activity': return json({ ok: true, paused: state.paused });
-          case '/api/socialV2/tool-log': return json({ ok: true, entries: state.toolLog });
           case '/api/socialV2/feedback': return json({ ok: true, entries: state.feedback });
           case '/api/socialV2/state': return json({ ok: true, key: url.searchParams.get('key'), wakeConfig: { infinite: false, sleepUntil: '2026-09-20T09:00:00.000Z', wakeCount: 4 }, wakeSafety: { guaranteed: true }, unreadCount: 2, lastWakeReason: 'atMention' });
           case '/api/socialV2/states': return json({ ok: true, conversations: state.sessions.map(x => ({ key: x.key, phase: 'diving', unreadCount: 2 })) });
@@ -2195,7 +2204,6 @@ export async function startConsoleFixture({ port = 0, original = false, htmlPath
           case '/api/social/state': state.socialStates[body.key] = { phase: body.phase }; return json({ ok: true });
           case '/api/socialV2/config': state.v2 = body; return json({ ok: true });
           case '/api/socialV2/activity': state.paused = body.paused; return json({ ok: true });
-          case '/api/socialV2/tool-log/clear': state.toolLog = []; return json({ ok: true });
           case '/api/socialV2/feedback-clear': state.feedback = []; return json({ ok: true });
           case '/api/socialV2/reset': return json({ ok: true });
           case '/api/socialV2/initial-prompt': {
@@ -2249,7 +2257,11 @@ export async function startConsoleFixture({ port = 0, original = false, htmlPath
     }
   });
   await new Promise((resolveListen, reject) => { server.once('error', reject); server.listen(port, '127.0.0.1', resolveListen); });
-  return { server, state, requests, unknownRequests, url: `http://127.0.0.1:${server.address().port}`, close: () => new Promise(resolveClose => server.close(resolveClose)) };
+  return { server, state, requests, unknownRequests, url: `http://127.0.0.1:${server.address().port}`, run, close: async () => {
+    await new Promise(resolveClose => {server.close(resolveClose);server.closeAllConnections();});
+    await logs.close();
+    rmSync(logsRoot,{recursive:true,force:true});
+  } };
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

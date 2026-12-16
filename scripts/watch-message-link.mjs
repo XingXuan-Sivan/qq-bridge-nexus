@@ -145,7 +145,7 @@ const stepsStat = stat(turnsUsage.map((row) => row.steps));
 
 // ── 提示词成本 ──────────────────────────────────────────────────────────────
 // ── 在场采样 ────────────────────────────────────────────────────────────────
-// presence.jsonl 每分钟每会话一行：state 不是 idle/suspended 就算「在场」。
+// presence 事件 每分钟每会话一行：state 不是 idle/suspended 就算「在场」。
 const presenceRows = readEvents(path.join(STATE_DIR,'logs'), 'presence').filter((row) => atOf(row) >= since);
 const presenceByKey = new Map();
 for (const row of presenceRows) {

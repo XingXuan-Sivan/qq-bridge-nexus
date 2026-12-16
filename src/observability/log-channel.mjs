@@ -6,7 +6,7 @@ export function operations(store, nexusOnly = false) {
     const source = nexusOnly ? 'nexus' : body.source;
     switch (op) {
       case 'query': return store.query({ ...body, source });
-      case 'storage': return { sources: store.storage(source) };
+      case 'storage': return { sources: store.storage(source), ...store.space() };
       case 'policy': return { policy: store.setPolicy(source, body.policy) };
       case 'preview': case 'confirm':
         if (op === 'confirm' && !body.token) throw Error('请先预览');
@@ -22,8 +22,9 @@ export function collectProcess(proc, store, source, { bridge = false, onDisconne
   const readers = [];
   for (const channel of ['stdout','stderr']) {
     const reader = createLineReader((raw, flags) => {
-      if (run.policy.capture || source === 'nexus') run.append({ ...parseLine(raw,run.policy.parser),
-        component: channel, channel, event: 'process.output', attributes: flags });
+      if (!run.policy.capture && source !== 'nexus') return;
+      const { context, ...line } = parseLine(raw,run.policy.parser);
+      run.append({ ...line, component:channel, channel, event:'process.output', attributes:{ ...context, ...flags } });
     }, { encoding: run.policy.encoding });
     readers.push(reader);
     proc[channel].on('data',reader.feed);

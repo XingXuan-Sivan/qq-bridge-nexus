@@ -264,6 +264,19 @@ try {
     await page.waitForTimeout(3300);
     assert.equal(await page.locator('#compactWan').inputValue(), '7', 'compactWan lost its draft');
     await navigate('operations');
+    if (!original) {
+      await page.waitForSelector('#opsReader .log-entry');
+      await page.click('#opsReader [data-act=pause]');
+      fixture.run.append({level:'WARN',message:'离线订阅测试'});
+      await page.waitForFunction(()=>document.querySelector('#opsReader [data-act=bottom]')?.textContent.includes('新增'));
+      await page.click('#opsReader [data-act=bottom]');
+      assert.match(await page.locator('#opsReader .log-stream').innerText(),/离线订阅测试/);
+      await page.click('#opsTabs [data-tab=storage]');
+      await page.waitForFunction(()=>document.querySelector('#opsManager .log-stat')?.textContent.includes('state/logs/nexus'));
+      await page.click('#opsTabs [data-tab=health]');
+      await page.waitForSelector('#initialMinutes');
+      await page.click('#opsTabs [data-tab=actions]');
+    }
     await page.waitForSelector('#tsMsg', { state: 'visible', timeout: 10000 });
     await fill('tsMsg', '未发送的测试消息');
     await page.waitForTimeout(3300);
@@ -1225,6 +1238,7 @@ try {
   });
 
   await test('Test message and AI notification reach only the mock endpoints', async () => {
+    if (!original) { await navigate('operations'); await page.click('#opsTabs [data-tab=actions]'); }
     await fill('tsKey', 'qq:group:123456789');
     await fill('tsMsg', '离线测试，不会发往 QQ。');
     assert.deepEqual(await clickWrite('#tsSend', '/api/test-send'), { key: 'qq:group:123456789', message: '离线测试，不会发往 QQ。' });

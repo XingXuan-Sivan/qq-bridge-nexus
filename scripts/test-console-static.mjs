@@ -127,7 +127,7 @@ ok(!/id="breadcrumbPage"/.test(html), '旧的纯文本面包屑 id 已移除');
 ok(/function positionConsoleSearch\(\)/.test(html) && /document\.body\.appendChild\(searchResults\)/.test(html), '搜索候选挂到 body（脱离 page-heading 层叠上下文）');
 ok(/\.search-results \{[\s\S]{0,240}?position:fixed/.test(html), '搜索候选改为 fixed 定位');
 
-console.log('## 页面片段（运行总览 / 技能 / MCP / 管理行为 / 访问 / 二代仿真 / 一代仿真 / 定时任务 / 用量与花费 / 人格与角色 / 调试与运维 / 会话与审批）');
+console.log('## 页面片段（运行总览 / 技能 / MCP / 管理行为 / 访问 / 二代仿真 / 一代仿真 / 定时任务 / 用量与花费 / 人格与角色 / 日志与运维 / 会话与审批）');
 const pageDirs = consolePageDirs(ROOT);
 const pilotIds = ['plugins', 'skills', 'mcp', 'commands', 'config', 'scheduler', 'persona', 'operations', 'sessions', 'overview', 'prompt-blocks', 'platforms'];
 for (const id of pilotIds) {

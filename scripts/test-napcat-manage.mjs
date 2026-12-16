@@ -218,7 +218,7 @@ function extractFn(html, name) {
 function fakeDom() {
   class Node { constructor(tag) { this.tagName = tag; this.children = []; this.className = ''; this.textContent = ''; } append(...k) { this.children.push(...k); } appendChild(k) { this.children.push(k); return k; } replaceChildren(...k) { this.children = k.flatMap((x) => (x?.frag ? x.children : [x])); } }
   const ids = {
-    napTerm: Object.assign(new Node('div'), { offsetParent: {}, scrollTop: 0, scrollHeight: 0 }),
+    napTerm: Object.assign(new Node('div'), { offsetParent: {}, scrollTop: 0, scrollHeight: 0, addEventListener() {}, contains() {return false;} }),
     napFilter: { value: '', addEventListener() {} },
     napErrors: { checked: false, addEventListener() {} },
     napPause: { checked: false },
@@ -243,12 +243,12 @@ test('NapCat 日志：二维码以小图条目插入；新图来了旧图标成�
     $: (id) => dom.ids[id],
     el: (tag, props = {}, ...kids) => { const e = dom.document.createElement(tag); Object.assign(e, props); for (const k of kids) e.append(k); return e; },
     authFailed: false,
-    api: async () => ({ lines: [{ seq: 1, time: 1, stream: 'stdout', text: '请扫描二维码' }], lastSeq: 1 }),
+    getSelection:()=>null,
   };
   const { default: vm } = await import('node:vm');
   vm.runInNewContext(`${extractFn(html, 'makeLog')}\nthis.napLog = makeLog('napcat', 'napTerm', { filterId: 'napFilter', errorsId: 'napErrors', pauseId: 'napPause' });`, ctx);
   const log = ctx.napLog;
-  await log.poll();
+  log.receive([{source:'napcat',time:1,channel:'stdout',message:'请扫描二维码',level:'UNKNOWN',attributes:{}}],true);
   const rows = () => dom.ids.napTerm.children;
   log.addImage({ key: 100, src: 'data:image/png;base64,AAAA', text: '已生成登录二维码' });
   assert.equal(rows().length, 2);

@@ -34,6 +34,7 @@
   <button class="bigtab" role="tab" id="tab-services" aria-controls="panel-services" aria-selected="false" tabindex="-1">
     <span class="dot" id="tabServicesDot"></span>服务 <span class="st" id="tabServicesSt">—</span>
   </button>
+  <button class="bigtab" role="tab" id="tab-logs" aria-controls="panel-logs" aria-selected="false" tabindex="-1">日志</button>
 </nav>
 <div id="banners"></div>
 
@@ -384,6 +385,10 @@
       </section>
     </div>
   </section>
+  <section class="tabpanel" id="panel-logs" role="tabpanel" aria-labelledby="tab-logs" hidden>
+    <section class="card"><div class="card-head"><h2>运行日志</h2></div><div id="ccViewer"></div></section>
+    <section class="card"><div class="card-head"><h2>日志管理</h2></div><div id="ccStorage"></div></section>
+  </section>
 </main>
 
 <footer id="statusBar">
@@ -403,6 +408,6 @@
 </dialog>
 <div id="toast" aria-live="polite"></div>
 
-<script src="/control-center/app.js"></script>
+<script type="module" src="/control-center/app.js"></script>
 </body>
 </html>

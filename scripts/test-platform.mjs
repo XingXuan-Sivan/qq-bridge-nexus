@@ -222,7 +222,7 @@ test('③ 桥接 viaPlatform：自愈只认平台端点，不扫描 SnowLuma 目
   }
 });
 
-test('④ 控制中心页面契约：两个顶部大标签、切换不发请求、令牌不进 localStorage、SnowLuma 启停仍只在用户点击', () => {
+test('④ 控制中心页面契约：日志独立标签、标签组件不管理网络、令牌不进 localStorage、SnowLuma 启停仍只在用户点击', () => {
   const html = fs.readFileSync(path.join(root, 'public', 'control-center', 'index.html'), 'utf8') + '\n' + fs.readFileSync(path.join(root, 'public', 'control-center', 'app.js'), 'utf8');
   assert.match(html, /role="tablist" aria-label="模块"/);
   assert.match(html, /id="tab-bridge"[^>]*aria-controls="panel-bridge"/);
@@ -233,7 +233,9 @@ test('④ 控制中心页面契约：两个顶部大标签、切换不发请求�
   const tabsFn = html.slice(html.indexOf('function makeTabs'), html.indexOf('// ── 日志视图'));
   assert.ok(tabsFn.length > 100);
   assert.ok(!/api\(|fetch\(|setInterval|new WebSocket|EventSource/.test(tabsFn), '标签切换不发请求、不建连接、不加定时器');
-  assert.equal((html.match(/setInterval\(/g) ?? []).length, 2, '全页只有两组轮询定时器');
+  assert.match(html,/id="tab-logs"[^>]*aria-controls="panel-logs"/);
+  assert.equal((html.match(/setInterval\(/g) ?? []).length, 1, '只轮询状态，日志统一订阅');
+  assert.match(html,/client\.follow\(/);
   assert.ok(!/localStorage\.setItem\([^)]*[Tt]oken/.test(html) && !/pref\.set\([^)]*[Tt]oken/.test(html), '令牌不进 localStorage');
   assert.match(html, /sessionStorage\.setItem\('ccToken'/);
   assert.match(html, /尚未提供/, '未实现的平台标注「尚未提供」');

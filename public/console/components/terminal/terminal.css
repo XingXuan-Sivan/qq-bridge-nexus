@@ -90,3 +90,39 @@
   margin-top: 12px;
   min-height: 200px;
 }
+
+.log-desk { display: grid; gap: 14px; min-width: 0; grid-template-columns: minmax(0,1fr); }
+.log-desk:fullscreen { background: var(--surface); padding: 20px; grid-template-rows: auto auto 1fr auto; overflow: auto; }
+.log-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; min-width: 0; margin: 0; }
+.log-actions label, .log-options label { display: flex; align-items: center; gap: 8px; min-width: 0; color: var(--muted); font-size: 13px; white-space: nowrap; }
+.log-actions input, .log-actions select, .log-options input, .log-options select { width: auto; max-width: 100%; min-width: 0; }
+.log-actions input[type=search] { flex: 1 1 180px; }
+.log-actions select { max-width: 260px; }
+.log-actions button { white-space: nowrap; }
+.log-state, .log-space { margin-left: auto; }
+.log-state, .log-note, .log-space, .log-stat { font-size: 13px; color: var(--muted); overflow-wrap: anywhere; line-height: 1.9; }
+.log-note:empty { display: none; }
+.log-options, .log-filter { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(260px,100%),1fr)); gap: 16px; border: 0; margin: 0; padding: 0; min-width: 0; }
+.log-filter { flex-basis: 100%; padding: 12px 0; }
+.log-options label, .log-filter label { align-items: flex-start; flex-direction: column; }
+.log-options label:has([type=checkbox]) { align-items: center; flex-direction: row; }
+.log-options input:not([type=checkbox]), .log-options select, .log-filter input, .log-filter select { width: 100%; }
+.log-options > div { grid-column: 1/-1; }
+.log-desk [hidden] { display: none; }
+.log-area { display: flex; gap: 12px; min-width: 0; height: clamp(330px,56vh,900px); }
+.log-desk:fullscreen .log-area { height: auto; min-height: 240px; }
+.log-stream { min-width: 0; overflow-anchor: none; font-size: 13px; }
+.log-stream.is-nowrap { white-space: pre; }
+.log-stream:empty::before { content: '暂无匹配的记录'; color: var(--term-fg-dim); }
+.log-entry { padding: 3px 0; cursor: pointer; width: fit-content; min-width: 100%; }
+.log-entry:hover, .log-entry:focus-visible { background: color-mix(in srgb,var(--accent) 14%, transparent); }
+.log-entry.is-error, .log-entry.is-fatal { color: var(--term-err); }
+.log-entry.is-warn { color: var(--term-warn); }
+.log-info { flex: 0 0 36%; min-width: 0; overflow: auto; padding: 8px 12px; }
+.log-info pre { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 12px; }
+.log-info > div:last-child button { display: block; text-align: left; width: 100%; margin-top: 6px; overflow-wrap: anywhere; white-space: normal; height: auto; }
+@media (max-width: 760px) {
+  .log-area { flex-direction: column; height: auto; }
+  .log-stream { flex: none; height: 55vh; }
+  .log-info { flex: none; max-height: 42vh; }
+}

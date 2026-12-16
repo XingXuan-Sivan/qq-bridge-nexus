@@ -68,6 +68,7 @@ setRoot(DEFAULT_ROOT);
 // 不复制、不参数化路径。控制中心不启动桥接也能独立读到（文件在磁盘上）。
 const SHARED_FILES = new Map([
   ['/shared/tokens.css', { file: path.join(DEFAULT_ROOT, 'public', 'console', 'css', 'tokens.css'), type: 'text/css; charset=utf-8' }],
+  ['/shared/log-reader.js', { file:path.join(DEFAULT_ROOT,'public','console','components','terminal','log-reader.js'), type:'text/javascript; charset=utf-8' }],
   ['/shared/terminal.css', { file: path.join(DEFAULT_ROOT, 'public', 'console', 'components', 'terminal', 'terminal.css'), type: 'text/css; charset=utf-8' }],
   ['/shared/theme-boot.js', { file: path.join(DEFAULT_ROOT, 'public', 'console', 'js', 'theme-boot.js'), type: 'text/javascript; charset=utf-8' }],
 ]);
@@ -282,6 +283,7 @@ export async function startControlCenter({ open = true, port: portOverride = nul
     return redactCredentials(redactKnown(line,secrets));
   };
   const store = createLogStore({ root:LOG_DIR, control:true, redact,
+    registered:()=> (settings.services ?? []).map(s => s.builtin ? (s.id === 'bridge' ? 'nexus' : s.id) : 'service-'+s.id),
     activeBridge:()=>bridge.running, output:onLog ? row=>{ onLog(row.message); return true; } : terminalWriter() });
   const self = store.run('control-center');
   const audit = createAuditLog({ file:path.join(LOG_DIR,'audit','control-center','audit.jsonl') });

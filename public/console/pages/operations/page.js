@@ -1,9 +1,10 @@
-// 调试与运维页：测试发送、桥接控制、后台控制端引导。
-// 结构照搬迁移前 index.html 的 #section-test-send / #section-maintenance / #section-notify；
-// 片段由路由器注入后再调 init()，这里直接绑定按钮。
+import { getCurrentPage } from '../../js/router.js';
+import { tabsHtml, initTabs } from '../../components/tabs/tabs.js';
+import { logClient, logViewer, storageManager } from '../../components/terminal/log-reader.js';
+import { modelPanel } from './health.js';
 import { waitForRestart } from '../../js/release.js';
 import { api } from '../../js/api.js';
-import { renderFields } from '../../components/form/form.js';
+import { inlineActions, renderFields } from '../../components/form/form.js';
 import { alertBox, confirmBox } from '../../components/message-box/message-box.js';
 import { OPERATIONS_FIELDS } from './fields.js';
 import { cardHtml } from '../../components/card/card.js';
@@ -11,12 +12,6 @@ import { cardHtml } from '../../components/card/card.js';
 // 卡片外壳由 components/card 的 cardHtml 生成，page.html 只留 #operationsCards 宿主；
 // 卡片里的 [data-operations-fields] 挂载点交给 renderOperationsFieldGroups() 渲染。
 const OPERATIONS_CARDS = [
-  {
-    id: 'section-activity',
-    title: '活动日志（最近 100 条）',
-    note: '每 3 秒自动同步',
-    body: '<div data-operations-fields="activity"></div>',
-  },
   {
     id: 'section-test-send',
     title: '测试发送',
@@ -51,6 +46,7 @@ function renderOperationsFieldGroups() {
 export function init() {
   renderCards();
   renderOperationsFieldGroups();
+  initLogs();
   document.getElementById('tsSend').addEventListener('click', async () => {
     const r = await api('/api/test-send', 'POST', {
       key: document.getElementById('tsKey').value.trim(),
@@ -100,4 +96,37 @@ export function init() {
     msg.textContent = r.ok ? ('✅ 已投递到 DSH：' + r.sessionId) : ('❌ ' + (r.error || '失败'));
     msg.className = r.ok ? 'form-actions-status ok' : 'form-actions-status err';
   });
+}
+
+function initLogs() {
+  const byId = id => document.getElementById(id);
+  const items = [
+    {id:'logs',label:'运行日志'}, {id:'health',label:'服务故障'},
+    {id:'storage',label:'日志管理'}, {id:'actions',label:'运维操作'},
+  ];
+  byId('opsTabs').innerHTML = tabsHtml({items,label:'日志与运维'});
+  byId('opsLogs').innerHTML = cardHtml({body:'<div id="opsReader"></div>'});
+  byId('opsStorage').innerHTML = cardHtml({title:'运行日志存储',body:'<div id="opsManager"></div>'});
+  const client = logClient();
+  const confirm = (title,message,confirmText)=>confirmBox({title,message,confirmText,danger:true});
+  byId('opsBanner').innerHTML = inlineActions({items:[{id:'opsSummary',className:'ops-summary',label:'查看故障'}]});
+  const panel = modelPanel(byId('opsHealth'),byId('opsBanner'));
+  const reader = logViewer(byId('opsReader'),{client,confirm,incident:id=>{
+    tabs.select('health');
+    panel.focus(id);
+  }});
+  const manager = storageManager(byId('opsManager'),{client,confirm});
+  const tabs = initTabs(byId('opsTabs'),{panelAttr:'data-ops-panel',onChange:update});
+  byId('opsSummary').onclick = ()=>tabs.select('health');
+  function update() {
+    reader.leave();
+    manager.leave();
+    panel.stop();
+    if (getCurrentPage()!=='operations') return;
+    panel.start();
+    if (tabs.current()==='logs') reader.open();
+    if (tabs.current()==='storage') void manager.open();
+  }
+  document.addEventListener('console:page-change',update);
+  update();
 }

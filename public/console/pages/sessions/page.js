@@ -356,7 +356,7 @@ function renderSessions() {
   clearButton?.addEventListener('click', async () => {
     const confirmed = await confirmBox({
       title: '清空所有会话',
-      message: '将归档全部会话、清除所有上下文映射、清空活动日志。此操作不可撤销。',
+      message: '将归档全部会话、清除所有上下文映射，运行日志不受影响。此操作不可撤销。',
       confirmText: '清空',
       danger: true,
     });

@@ -30,11 +30,12 @@ function parseLevel(value) {
 }
 
 export function parseLine(raw, mode = 'auto') {
-  let time, level, message = raw;
+  let time, level, context, message = raw;
   if (mode !== 'text' && raw.trimStart().startsWith('{')) {
     try {
       const data = JSON.parse(raw);
       level = parseLevel(data.level ?? data.severity);
+      context = { scope:data.scope, instance:data.instance, account:data.account };
       const t = data.time ?? data.timestamp;
       if (typeof t === 'number' && t > 1e11 || typeof t === 'string' && /(?:Z|[+-]\d\d:?\d\d)$/.test(t)) {
         const date = new Date(t);
@@ -60,7 +61,7 @@ export function parseLine(raw, mode = 'auto') {
     }
     level = parseLevel(/^(?:\d\d:\d\d:\d\d(?:\.\d+)?\s+)?\[?(TRACE|DEBUG|INFO|WARN(?:ING)?|ERR(?:OR)?|FATAL)\b/i.exec(message)?.[1]);
   }
-  return { raw, message, time, level: level ?? 'UNKNOWN' };
+  return { raw, message, time, level: level ?? 'UNKNOWN', context };
 }
 
 // 每条流独立维护解码器。CR 用于进度覆盖，CRLF 是普通换行。

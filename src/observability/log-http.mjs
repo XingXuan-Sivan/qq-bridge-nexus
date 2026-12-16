@@ -20,8 +20,8 @@ export async function handleLogRequest({ req, res, pathname, body = {}, request,
     return send(404,{ ok:false,error:'无此日志操作' });
   }
   const owner = createHash('sha256').update(String(req.headers['x-control-token'] || req.headers.cookie || req.headers.authorization || '')).digest('hex');
-  const { source, runId, component, level, channel, event, search, start, end, terminal } = body;
-  const filter = { source, runId, component, level, channel, event, search, start, end, terminal };
+  const { source, runId, component, level, channel, event, search, start, end, terminal, platform, plugin, key, turnId } = body;
+  const filter = { source, runId, component, level, channel, event, search, start, end, terminal, platform, plugin, key, turnId };
   try {
     if (['policy','cleanup/confirm','export'].includes(op)) requireAudit(audit, 'logs.'+op, { source, until:body.until });
     if (op === 'query') {
@@ -57,7 +57,7 @@ export async function handleLogRequest({ req, res, pathname, body = {}, request,
       if (res.destroyed) break;
       cursor = page.cursor;
       const chunk = page.rows.length || page.gap ? 'id: '+ (cursor || '') + '\ndata: '+
-        JSON.stringify({ rows:page.rows.map(wire), gap:page.gap })+'\n\n' : ': heartbeat\n\n';
+        JSON.stringify({ rows:page.rows.map(wire), gap:page.gap })+'\n\n' : 'id: '+ (cursor || '') + '\n: heartbeat\n\n';
       if (!res.write(chunk)) await once(res,'drain',{ signal:AbortSignal.timeout(10000) });
       if (!page.more) await wait(900);
     }

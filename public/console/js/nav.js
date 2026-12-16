@@ -23,7 +23,7 @@ export const BUILTIN_NAV = [
   { view: 'sessions', group: 'admin', label: '会话与审批', icon: '☷', order: 20, countId: 'pendingCount' },
   { view: 'config', group: 'admin', label: '全局配置', icon: '⚙', order: 30 },
   { view: 'platforms', group: 'admin', label: '平台配置', icon: '▣', order: 40 },
-  { view: 'operations', group: 'admin', label: '调试与运维', icon: '⌘', order: 50 },
+  { view: 'operations', group: 'admin', label: '日志与运维', icon: '⌘', order: 50 },
   { view: 'prompt-blocks', group: 'chat', label: '提示词结构', icon: '❖', order: 10 },
   { view: 'persona', group: 'chat', label: '人格与角色', icon: '♥', order: 20, iconClass: 'nav-icon-persona' },
   { view: 'scheduler', group: 'chat', label: '定时任务', icon: '◷', order: 30 },

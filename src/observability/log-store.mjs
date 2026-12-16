@@ -88,6 +88,9 @@ export function matches(row, q) {
   return (!q.source || row.source === q.source) && (!q.runId || row.runId === q.runId) &&
     (!q.level || row.level === q.level) && (!q.channel || row.channel === q.channel) &&
     (!q.component || row.component === q.component) && (!q.event || row.event === q.event) &&
+    (!q.platform || row.attributes.platform === q.platform || row.attributes.platformId === q.platform) &&
+    (!q.plugin || row.attributes.pluginId === q.plugin || row.attributes.plugin === q.plugin) &&
+    (!q.key || row.attributes.key === q.key) && (!q.turnId || String(row.attributes.turnId) === String(q.turnId)) &&
     (!q.start || row.ts >= q.start) && (!q.end || row.ts <= q.end) &&
     (!q.terminal || row.printed || row.raw !== undefined) &&
     (!q.search || JSON.stringify(row).toLowerCase().includes(String(q.search).toLowerCase().slice(0,256)));
@@ -95,13 +98,13 @@ export function matches(row, q) {
 
 // 每次运行独占一个目录，按批串行追加。索引只在封段后发布。
 export function createLogStore({ root, now = Date.now, output, redact = clean, control = false,
-  segmentBytes = 16 * MB, activeBridge = () => false }) {
-  const streams = new Map(), policies = new Map(), previews = new Map(), readers = new Set();
+  segmentBytes = 16 * MB, registered = () => [], activeBridge = () => false }) {
+  const streams = new Map(), policies = new Map(), previews = new Map(), readers = new Map();
   const events = new EventEmitter();
   events.setMaxListeners(100);
   const tail = [];
   let activeQueries = 0, tailBytes = 0, lastTick = 0, tick = 0;
-  const sources = () => control ? [...new Set(['control-center', 'nexus', ...streams.keys(),
+  const sources = () => control ? [...new Set(['control-center', 'nexus', ...streams.keys(), ...registered().filter(id=>safeId.test(id)),
     ...dirs(path.join(root, 'services'), safeId)])] : ['nexus'];
   function check(source, write = false) {
     if (!sources().includes(source)) throw Error('无权访问此来源');
@@ -253,7 +256,7 @@ export function createLogStore({ root, now = Date.now, output, redact = clean, c
           if (q.start && item.mtime < q.start) continue;
           if (scanned > 64*MB) { gap = true; break; }
           if (item.bytes > 32*MB) { gap = true; continue; }
-          readers.add(item.file);
+          readers.set(item.file, (readers.get(item.file) || 0) + 1);
           try {
             const content = await fs.promises.readFile(item.file,'utf8');
             scanned += item.bytes;
@@ -265,21 +268,26 @@ export function createLogStore({ root, now = Date.now, output, redact = clean, c
               } catch { gap = true; }
             }
           } catch { gap = true; }
-          finally { readers.delete(item.file); }
+          finally {
+            const remaining = readers.get(item.file)-1;
+            if (remaining) readers.set(item.file,remaining);
+            else readers.delete(item.file);
+          }
           if (!q.after && rows.size > limit && ids.length === 1) break;
         }
       }
       const all = [...rows.values()].sort((a,b)=>a.cursor.localeCompare(b.cursor));
       const result = q.after ? all.slice(0,limit) : all.slice(-limit);
       return { rows: result, before: result[0]?.cursor, cursor: q.after ? (all.length > limit ? result.at(-1)?.cursor : checkpoint ?? result.at(-1)?.cursor ?? q.after) :
-        checkpoint ?? result.at(-1)?.cursor ?? (now() + ':000000000:'), more: all.length >= limit, gap };
+        checkpoint ?? result.at(-1)?.cursor ?? (now() + ':000000000:'), more: all.length > limit || (!q.after && all.length === limit), gap };
     } finally { activeQueries--; }
   }
   function storage(source) {
     return list(source).map(id => {
       const files = logSegments(root,id);
       const state = streams.get(id)?.state;
-      return { source:id, policy: policy(id), active: state, writable: id !== 'nexus' || !control || activeBridge(),
+      const runs = [...new Set([state?.runId, ...files.map(x=>x.runId)].filter(Boolean))].slice(0,200);
+      return { source:id, runs, policy: policy(id), active: state, writable: id !== 'nexus' || !control || activeBridge(),
         bytes: files.reduce((sum,x)=>sum+x.bytes,0), segments: files.length,
         incomplete: files.filter(x=>!x.sealed && x.runId !== state?.runId).length, oldest: files.at(-1)?.mtime };
     });
@@ -343,5 +351,11 @@ export function createLogStore({ root, now = Date.now, output, redact = clean, c
     events.removeAllListeners();
     await Promise.all([...streams.values()].map(x=>x.close()));
   }
-  return { run, sources, query, storage, policy, setPolicy, cleanup, rotate, close, events };
+  function space() {
+    try {
+      const s = fs.statfsSync(root);
+      return { free:s.bavail*s.bsize };
+    } catch { return { free:null }; }
+  }
+  return { run, sources, query, storage, space, policy, setPolicy, cleanup, rotate, close, events };
 }

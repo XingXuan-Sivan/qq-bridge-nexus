@@ -1,5 +1,4 @@
-// 调试与运维：测试发送 / 桥接控制 / 后台控制端引导。
-// 控件全部由规格生成，页面只留卡片与宿主；id 与迁移前保持一致（脚本与文档仍按这些 id 引用）。
+// 日志与运维的操作表单。
 
 // 目标只填完整会话标识：平台、类型、账号的写法由后端一套文法解释，
 // 控制台不再自己拼 kind + ':' + id（拼出来的裸 key 会被判非法，新平台也得跟着改前端）。
@@ -7,9 +6,6 @@ const TARGET_INPUT = (id) => `<input class="control-grow" type="text" id="${id}"
   placeholder="qq:group:123456789" spellcheck="false" autocomplete="off">`;
 
 export const OPERATIONS_FIELDS = {
-  activity: {
-    fields: [{ name: 'operationsActivity', type: 'custom', span: 2, html: '<pre id="activity" class="activity-log">（空）</pre>' }],
-  },
   testSend: {
     fields: [
       {

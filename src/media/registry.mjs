@@ -78,6 +78,7 @@ export function createMediaRegistry(seed = {}) {
   const transformers = [];
   const renderers = [];
   const generators = [];
+  const processors = [];
 
   const probes = new WeakMap();
   function enabled(entry, refresh = false) {
@@ -95,7 +96,7 @@ export function createMediaRegistry(seed = {}) {
   }
 
   async function probe({ refresh = false, kinds: requested, sourceOnly = false } = {}) {
-    const pool = sourceOnly ? [...locators, ...resolvers] : [...locators, ...resolvers, ...renderers, ...transformers, ...generators];
+    const pool = sourceOnly ? [...locators, ...resolvers] : [...locators, ...resolvers, ...renderers, ...transformers, ...generators, ...processors];
     await Promise.all(pool.filter(entry => !requested || requested.some(kind => matches(entry, kind)))
       .map(entry => {
         enabled(entry, refresh);
@@ -114,6 +115,43 @@ export function createMediaRegistry(seed = {}) {
     };
   }
 
+  // 仅对调用方提供的字节工作，无法自行读取会话附件或指定文件路径。
+  function registerProcessor({ id, operation, kinds: declared, available, priority, run }) {
+    id = asId(id, 'Processor');
+    if (typeof run !== 'function' || processors.some(item => item.id === id)) throw new Error('无效或重复的处理器');
+    const entry = { id, operation: asId(operation, 'Operation'), kinds: asKinds(declared),
+      available: available ?? (() => true), priority: Number(priority) || 0, run };
+    processors.push(entry);
+    processors.sort((a, b) => b.priority - a.priority || a.id.localeCompare(b.id));
+    return () => {
+      const at = processors.indexOf(entry);
+      if (at >= 0) processors.splice(at, 1);
+    };
+  }
+
+  async function processBytes(operation, input, { signal, maxBytes = 64 * 1024 * 1024, timeoutMs = 30000 } = {}) {
+    const limit = Math.min(maxBytes, 64 * 1024 * 1024);
+    if (!Number.isSafeInteger(limit) || !Buffer.isBuffer(input?.bytes) || !input.bytes.length || input.bytes.length > limit) {
+      throw new Error('媒体输入大小超出限制');
+    }
+    const deadline = AbortSignal.timeout(Math.min(timeoutMs, 120000));
+    signal = signal ? AbortSignal.any([signal, deadline]) : deadline;
+    const pool = processors.filter(p => p.operation === operation && matches(p, input.kind) && enabled(p));
+    const run = async index => {
+      signal.throwIfAborted();
+      const current = pool[index];
+      if (!current) throw new Error('没有可用的媒体处理器 ' + operation);
+      let pending;
+      const next = index + 1 < pool.length ? () => pending ??= run(index + 1) : undefined;
+      const result = await bounded(current.run({ ...input, maxBytes: limit, signal, next }), signal);
+      if (!Buffer.isBuffer(result?.bytes) || !result.bytes.length || result.bytes.length > limit) {
+        throw new Error('媒体处理结果为空或超出限制');
+      }
+      return result;
+    };
+    return run(0);
+  }
+
   function install(owner, definitions) {
     const lifecycle = new AbortController();
     const undo = [];
@@ -124,7 +162,7 @@ export function createMediaRegistry(seed = {}) {
     try {
       for (const { type, definition } of definitions) {
         const registration = { kind: registerKind, locator: registerLocator, resolver: registerResolver,
-          transformer: registerTransformer, renderer: registerRenderer, generator: registerGenerator }[type];
+          processor: registerProcessor, transformer: registerTransformer, renderer: registerRenderer, generator: registerGenerator }[type];
         if (!registration || !/^[a-z0-9_-]+$/.test(definition.id)) throw new Error('无效的媒体组件');
         if (type === 'transformer' && (!isMediaStrategy(definition.strategy)
           || ['auto', 'direct', 'hint', 'address'].includes(definition.strategy))) {
@@ -137,7 +175,11 @@ export function createMediaRegistry(seed = {}) {
             const ctx = args.at(-1);
             const signal = ctx?.signal ? AbortSignal.any([ctx.signal, lifecycle.signal]) : lifecycle.signal;
             signal.throwIfAborted();
-            const result = await bounded(definition[field](...args.slice(0, -1), { ...ctx, signal }), signal);
+            const input = { ...ctx, signal };
+            if (field === 'run' && type !== 'processor') {
+              input.process = (operation, data) => processBytes(operation, data, { signal });
+            }
+            const result = await bounded(definition[field](...args.slice(0, -1), input), signal);
             signal.throwIfAborted();
             return result;
           };
@@ -367,6 +409,7 @@ export function createMediaRegistry(seed = {}) {
   /** 控制台「已注册组件」清单。 */
   function describeAll() {
     return {
+      processors: processors.map(entry => ({ id: entry.id, operation: entry.operation, kinds: entry.kinds, available: enabled(entry) })),
       generators: generators.map(entry => ({ id: entry.id, kinds: entry.kinds, available: enabled(entry) })),
       kinds: [...kinds.values()].map((entry) => ({ id: entry.id, describe: entry.describe(), known: true, modality: modalityOf(entry.id) })),
       resolvers: resolvers.map((entry) => ({ id: entry.id, kinds: entry.kinds, available: enabled(entry) })),
@@ -377,7 +420,7 @@ export function createMediaRegistry(seed = {}) {
   }
 
   return {
-    probe, install, registerGenerator,
+    probe, install, registerGenerator, registerProcessor, processBytes,
     generatorFor: id => generators.find(entry => entry.id === id && enabled(entry)),
     registerKind,
     registerResolver,

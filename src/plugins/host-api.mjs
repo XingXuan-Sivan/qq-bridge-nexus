@@ -186,7 +186,7 @@ export function createHostApi({ id, version, permissions, config, stateDir, log,
   }
 
   if (granted.has('media:provide') && deps.registerMedia) {
-    ctx.media = Object.freeze(Object.fromEntries(['kind', 'resolver', 'locator', 'transformer', 'renderer', 'generator']
+    ctx.media = Object.freeze(Object.fromEntries(['kind', 'resolver', 'locator', 'transformer', 'renderer', 'generator', 'processor']
       .map(type => [type, definition => deps.registerMedia(type, definition)])));
   }
   if (granted.has('action:register')) {

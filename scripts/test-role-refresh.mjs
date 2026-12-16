@@ -109,6 +109,8 @@ test('续谈只在第 5 轮轻提醒，增长或压缩后恢复完整人格，�
     await h.deliverPrompt(GROUP_KEY, '', { wakeReason: 'continuity', continuity: { directed: true, lastLine: '正在聊' } });
     const sent = lastPromptFor(h, sid);
     assert.ok(sent.includes(CARD_A), '续谈先恢复完整人格');
+    assert.match(sent, /<persona>\n你仍然是「测试鱼」/);
+    assert.doesNotMatch(sent, /角色卡已更新|管理员更新|旧版角色卡作废|换卡/);
     assert.match(sent, /正在聊/);
     assert.match(sent, /<style[ >]/, '续谈补回行为提示词');
     assert.match(sent, /<mechanics[ >]/, '续谈补回平台规则');
@@ -126,9 +128,53 @@ test('连续受理只在第 5、10、15 轮提醒角色，第 20 轮恢复全文
       const text = lastPromptFor(h, sid);
       assert.equal(text.includes('当前角色是「测试鱼」'), i % 5 === 0, '轻提醒 ' + i);
       assert.equal(text.includes(CARD_A), i === 20, '人格全文 ' + i);
+      assert.doesNotMatch(text, /你仍然是「测试鱼」|角色卡已更新/);
       assert.equal(text.includes('<style'), i === 20, '行为全文 ' + i);
       assert.equal(text.includes('<mechanics'), i === 20, '平台说明 ' + i);
     }
+  });
+});
+
+test('压缩恢复在重启后仍可识别，预览不消耗，普通唤醒受理一次后停止', async () => {
+  await withHarness(async (h) => {
+    const sid = await h.ensureSession(GROUP_KEY);
+    const fp = h.currentRoleFingerprintV2(GROUP_KEY);
+    h.roleRefresh.markSeen(GROUP_KEY, sid, fp);
+    h.noteCompaction(GROUP_KEY, 'request');
+    const reloaded = createRoleRefreshTracker({ file: path.join(h.temp, 'state', 'role-seen.json') });
+    assert.equal(reloaded.refreshReason(GROUP_KEY, sid, fp), 'restore');
+    assert.equal(reloaded.deliveryPlan(GROUP_KEY, sid, fp, 100, '测试鱼').full, true);
+    assert.equal(reloaded.refreshReason(GROUP_KEY, 'other', fp), 'update');
+    const preview = h.buildWakePromptV2(GROUP_KEY, 'atMention');
+    assert.match(preview, /你仍然是「测试鱼」/);
+    await h.deliverPrompt(GROUP_KEY, '', { wakeReason: 'atMention' });
+    const text = lastPromptFor(h, sid);
+    assert.match(text, /你仍然是「测试鱼」/);
+    assert.equal(text.split(CARD_A).length, 2);
+    assert.doesNotMatch(text, /角色卡已更新/);
+    assert.equal(h.roleRefreshBlockV2(GROUP_KEY), '');
+    h.noteCompaction(GROUP_KEY, 'request', '', 'retired-session');
+    assert.equal(h.roleRefreshBlockV2(GROUP_KEY), '', '旧会话迟到的压缩回执不影响当前角色');
+  });
+});
+
+test('压缩前后发生的真实改卡、换卡和清空优先于恢复提示', async () => {
+  await withHarness(async (h) => {
+    const sid = await h.ensureSession(GROUP_KEY);
+    h.roleRefresh.markSeen(GROUP_KEY, sid, h.currentRoleFingerprintV2(GROUP_KEY));
+    fs.writeFileSync(path.join(h.temp, 'roles/测试鱼.md'), CARD_B);
+    h.noteCompaction(GROUP_KEY, 'agent');
+    assert.match(h.roleRefreshBlockV2(GROUP_KEY), /管理员更新了你的角色卡[\s\S]*说话软软的/);
+    const setRole = role => fs.writeFileSync(path.join(h.temp, 'state/current-role.json'), JSON.stringify({ role, mode: 'active' }));
+    setRole('测试鱼-2');
+    h.noteCompaction(GROUP_KEY, 'request');
+    assert.match(h.roleRefreshBlockV2(GROUP_KEY), /管理员更新了你的角色卡（当前角色：测试鱼-2）/);
+    setRole(null);
+    assert.match(h.roleRefreshBlockV2(GROUP_KEY), /管理员清除了当前角色/);
+    h.roleRefresh.markSeen(GROUP_KEY, sid, h.currentRoleFingerprintV2(GROUP_KEY));
+    h.noteCompaction(GROUP_KEY, 'agent');
+    assert.match(h.roleRefreshBlockV2(GROUP_KEY), /当前会话未设置角色卡/);
+    assert.doesNotMatch(h.roleRefreshBlockV2(GROUP_KEY), /管理员|清除|换卡/);
   });
 });
 
@@ -260,12 +306,14 @@ test('⑥ 关掉人格卡：不注入、不发「已清除角色」、不排读�
   try {
     h.setMode('reserved2');
     await h.ensureSession(GROUP_KEY);
+    h.noteCompaction(GROUP_KEY, 'agent');
     assert.equal(h.currentRoleHint(), '', '一代取卡口不给卡');
     assert.equal(h.currentRoleHintV2(), '', '二代取卡口不给卡');
     assert.equal(h.roleRefreshBlockV2(), '', '不推新卡');
     const wake = h.buildWakePromptV2(GROUP_KEY, 'atMention');
     assert.ok(!wake.includes(CARD_A), '唤醒提示词里没有人格正文');
     assert.ok(!wake.includes('角色卡已更新：'), '也不发「已清除角色」');
+    assert.doesNotMatch(wake, /你仍然是|当前会话未设置角色卡/);
     assert.ok(!wake.includes('当前角色：'), '不再提示去读卡');
     assert.equal(h.refreshRoleNowV2().skipped, 'personaOff', '不排读卡唤醒');
 

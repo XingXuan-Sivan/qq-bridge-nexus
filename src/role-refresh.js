@@ -8,13 +8,13 @@
 // - 读到的时机：AI 自己调用 admin（op=get_prompt） 成功；或者桥接把新卡写进唤醒提示并被 DSH 接受。
 // - 指纹对不上（换了人格、改了内容、清除了人格）或会话换了：下一次唤醒把新卡全文放在提示最前面。
 // - 控制台切换时选「立即」：桥接对还没读到新卡的会话各安排一次唤醒（roleRefresh），不用等下一条消息。
-// 只保存会话、指纹、受理次数和单步输入基准，不存卡片内容。
+// 压缩时保留上次受理的指纹，标记待恢复，不存卡片内容。
 
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { parseKey } from './session/key.mjs';
-import { roleReminderText, roleRefreshClearedText, roleRefreshUpdatedText } from './runtime/prompt-texts/notices/identity.mjs';
+import { roleReminderText, roleRestoreText, roleRefreshClearedText, roleRefreshUpdatedText } from './runtime/prompt-texts/notices/identity.mjs';
 
 /** 切换人格时的生效方式。 */
 export const ROLE_APPLY_MODES = ['nextWake', 'immediate'];
@@ -28,12 +28,12 @@ export function roleFingerprint(name, hint) {
   return crypto.createHash('sha256').update(`${String(name ?? '')}\n${String(hint ?? '')}`).digest('hex').slice(0, 16);
 }
 
-/**
- * 唤醒提示最前面的「角色卡已更新」块。
- * @param {{ name?: string|null, hint?: string }} opts
- */
-export function buildRoleRefreshBlock({ name = null, hint = '' } = {}) {
+/** 只有压缩前后的卡片相同时才使用恢复文案。 */
+export function buildRoleRefreshBlock({ name = null, hint = '', reason = 'update' } = {}) {
   const card = String(hint ?? '').trim();
+  if (reason === 'restore') {
+    return card ? [roleRestoreText(name), card].join('\n\n') : roleRestoreText(null);
+  }
   if (!card) {
     return roleRefreshClearedText();
   }
@@ -61,6 +61,7 @@ function normalizeEntries(raw) {
     const fp = String(v.fp ?? '');
     if (!sessionId || !/^[0-9a-f]{16}$/.test(fp)) continue;
     out[key] = { sessionId, fp, at: Number(v.at) || 0,
+      ...(v.restorePending === true ? { restorePending: true } : {}),
       turns: Number.isSafeInteger(v.turns) && v.turns > 0 ? v.turns : 0,
       baseInput: Number(v.baseInput) > 0 ? Number(v.baseInput) : 0 };
   }
@@ -88,17 +89,32 @@ export function createRoleRefreshTracker({ file, now = Date.now, onError = () =>
       onError(error);
     }
   }
+  function refreshReason(key, sessionId, fp) {
+    if (!sessionId) return null;
+    const rec = entries[key];
+    if (!rec || rec.sessionId !== String(sessionId) || rec.fp !== fp) return 'update';
+    return rec.restorePending ? 'restore' : null;
+  }
   return {
-    /** 这个会话还没读到这一版卡（没有记录 / 会话换了 / 指纹变了）。 */
+    refreshReason,
     needsRefresh(key, sessionId, fp) {
-      if (!sessionId) return false;
+      return refreshReason(key, sessionId, fp) !== null;
+    },
+    // 重复的压缩通知不能把尚未投递的改动当成已读。无历史时以压缩当时的版本为准。
+    markCompacted(key, sessionId, fp) {
+      if (!parseKey(String(key)) || !sessionId || !/^[0-9a-f]{16}$/.test(fp)) return;
       const rec = entries[key];
-      return !rec || rec.sessionId !== String(sessionId) || rec.fp !== fp;
+      const previous = rec?.sessionId === String(sessionId) ? rec : { sessionId: String(sessionId), fp, at: 0 };
+      entries[key] = { ...previous, restorePending: true, turns: 0, baseInput: 0 };
+      save();
     },
     // 只把已受理的独立投递计入节奏。基准用单步上下文长度，避免重复累计缓存。
     deliveryPlan(key, sessionId, fp, input, name) {
       const rec = entries[key];
-      if (!name || !rec || this.needsRefresh(key, sessionId, fp)) return {};
+      if (!name || !rec) return {};
+      const reason = refreshReason(key, sessionId, fp);
+      if (reason === 'restore') return { full: true };
+      if (reason) return {};
       const step = (rec.turns || 0) + 1;
       const growth = rec.baseInput && input > 0 ? input - rec.baseInput : 0;
       if (step >= FULL_TURNS || growth >= FULL_INPUT_DELTA) return { full: true };
@@ -127,7 +143,7 @@ export function createRoleRefreshTracker({ file, now = Date.now, onError = () =>
         .filter(([key, sid]) => this.needsRefresh(key, sid, fpOf(key)))
         .map(([key]) => key);
     },
-    /** 会话上下文被压缩后：下次唤醒重新完整给一次角色卡（原来那份可能被压进摘要里了）。 */
+    /** 重置会话或删除档案时丢弃旧版本和恢复标记。 */
     forget(key) { if (entries[key]) { delete entries[key]; save(); } },
     get(key) { return entries[key] ? { ...entries[key] } : null; },
     size: () => Object.keys(entries).length,

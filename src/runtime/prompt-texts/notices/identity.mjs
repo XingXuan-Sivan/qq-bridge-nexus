@@ -41,6 +41,13 @@ export function roleReminderText(name) {
   return fill('identity.roleReminder', '当前角色是「{{name}}」。沿用已有的人设、语气和聊天节奏，按上下文决定是否接话。', { name });
 }
 
+/** 压缩只改变对话历史，保留当前身份和聊天节奏。 */
+export function roleRestoreText(name) {
+  return name
+    ? fill('identity.roleRestore', '你仍然是「{{name}}」。沿用下方的人设、语气和聊天节奏，结合前文判断是否接话。', { name })
+    : '当前会话未设置角色卡。沿用本会话的行为规则，结合前文判断是否接话。';
+}
+
 /** 角色卡被清除后写在唤醒提示最前面的块。 */
 export function roleRefreshClearedText() {
   return fill(

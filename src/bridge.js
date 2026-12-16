@@ -4799,7 +4799,6 @@ function pluginSessionKey(entry) {
     foldLedger.forget(key);
     const current = socialV2.conversations.get(key);
     if (current) current.modelSeenSeqs = new Set();
-    roleRefresh.forget(key);
   }
 
   /**
@@ -4810,10 +4809,11 @@ function pluginSessionKey(entry) {
    * - `agent`：适配器把平台的压缩通知翻成 `compaction` 事件（例如 ACP 的 `compaction_update`）。
    * 两个入口各清一半会让台账与历史对不上，所以不允许调用方直接调 `forget`。
    */
-  function noteCompaction(key, source, detail = '') {
-    if (!key) return;
+  function noteCompaction(key, source, detail = '', sessionId = sessions.get(key)) {
+    if (!key || !sessionId || sessions.get(key) !== sessionId) return;
     clearPromptLedgers(key);
-    sessionLastInput.delete(sessions.get(key));
+    roleRefresh.markCompacted(key, sessionId, currentRoleFingerprintV2(key));
+    sessionLastInput.delete(sessionId);
     const who = source === 'agent' ? '平台侧通知' : '桥接请求';
     log(`[compact] ${key} 的上下文已压缩（${who}）${detail ? `：${detail}` : ''}；提示词台账已失效，下次唤醒重新完整注入`);
   }
@@ -4826,7 +4826,7 @@ function pluginSessionKey(entry) {
     if (event?.kind !== 'compaction') return false;
     // `in_progress` 还不算数：压缩没完成时历史仍是旧的，此时清台账会多发一遍全文。
     if (event.status !== 'completed') return true;
-    noteCompaction(reverse.get(event.sessionId), 'agent', event.compactionId ? `compaction=${event.compactionId}` : '');
+    noteCompaction(reverse.get(event.sessionId), 'agent', event.compactionId ? `compaction=${event.compactionId}` : '', event.sessionId);
     return true;
   }
 
@@ -4843,7 +4843,7 @@ function pluginSessionKey(entry) {
       const compacted = await withTimeout(agentPort.compactSession(sessionId), 300000, 'compactSession');
       const text = compacted.text;
       if (!compacted.ok) return { ok: false, error: text || compacted.kind };
-      noteCompaction(key, 'request', `${reason}${text ? ` ${text.slice(0, 120)}` : ''}`);
+      noteCompaction(key, 'request', `${reason}${text ? ` ${text.slice(0, 120)}` : ''}`, sessionId);
       appendActivity(`${key} [compact] 压缩上下文（${reason}）`);
       return { ok: true, text };
     } catch (error) {
@@ -14738,19 +14738,14 @@ function pluginSessionKey(entry) {
     return resolved.fingerprint ?? roleFingerprint(resolved.name, currentRoleHintV2(key));
   }
 
-  /**
-   * 这次唤醒要不要带「角色卡已更新」块；要的话返回块文字，否则 ''。
-   *
-   * 按「会话 + 卡片指纹」判断新版本是否已读。长对话的定期提醒另由投递计划决定。
-   * 不区分唤醒原因：新建（引导）/ 重置 / 重建 / 压缩后都是「新上下文」，都该从头读一遍卡，
-   * 以前只靠引导唤醒里的 admin（op=get_prompt） 兜底，一旦 AI 没调就整场没有卡。
-   */
+  /** 根据会话和卡片版本区分压缩恢复与换卡。长对话的定期提醒由投递计划决定。 */
   function roleRefreshBlockV2(key) {
     // 人格卡关掉时不推卡，也不发「已清除角色」这类文案（那不是关闭开关的意思）。
     if (!roleInjectEnabled) return '';
     const sid = sessions.get(key);
-    if (!sid || !roleRefresh.needsRefresh(key, sid, currentRoleFingerprintV2(key))) return '';
-    return buildRoleRefreshBlock({ name: currentRoleName(key), hint: currentRoleHintV2(key) });
+    if (!sid) return '';
+    const reason = roleRefresh.refreshReason(key, sid, currentRoleFingerprintV2(key));
+    return reason ? buildRoleRefreshBlock({ reason, name: currentRoleName(key), hint: currentRoleHintV2(key) }) : '';
   }
 
   /**
@@ -16014,7 +16009,10 @@ function pluginSessionKey(entry) {
       forgetAgentToken,
       forgetConversationCaches,
       // 人格卡「读到哪一版」的记录：重置 = 新上下文，下次唤醒要把卡重新整段给一遍。
-      forgetRoleSeen: (key) => { clearPromptLedgers(key); },
+      forgetRoleSeen: (key) => {
+        clearPromptLedgers(key);
+        roleRefresh.forget(key);
+      },
       saveSocialV2State,
       saveState,
       send: (key, ...args) => withOperatorSend(key, () => sendToQQ(key, ...args)),

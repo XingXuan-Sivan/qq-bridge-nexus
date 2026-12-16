@@ -59,4 +59,4 @@
 
 - 先查「平台配置 → 调度机制 → 消息注入」判断消息是否在本轮。再查「全局配置 → 媒体处理 → 最近处理」，区分仅引用、超额、取件失败、组件不可用、超时和模型拒收。页面显示进程内最近 100 条自动处理记录。
 - 用「媒体组件」检查当前执行体支持的输入与组件状态。探测通过仅代表依赖可用，外部服务的凭据和实际响应仍可能失败。
-- 核心回归见 `scripts/test-media-original.mjs`、`test-media-delivery.mjs`、`test-media-video.mjs` 和 `test-media-operations.mjs`。真实视频用例需要 FFmpeg 与 FFprobe，使用临时生成的视频和模拟转写服务。
+- 运行 `npm run test:media` 检查媒体链路。核心回归见 `scripts/test-media-original.mjs`、`test-media-delivery.mjs`、`test-media-video.mjs` 和 `test-media-operations.mjs`。真实视频用例需要 FFmpeg 与 FFprobe，使用临时生成的视频和模拟转写服务。

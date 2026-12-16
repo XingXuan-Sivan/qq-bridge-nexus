@@ -347,7 +347,7 @@ export function initMediaSection() {
       const result = await api('/api/config/media/library?id=' + encodeURIComponent(id));
       if (!result.data) throw new Error(result.error || '音频不可用');
       const audio = host.querySelector('#mediaPlayer');
-      audio.src = 'data:audio/mpeg;base64,' + result.data;
+      audio.src = 'data:' + result.mime + ';base64,' + result.data;
       audio.hidden = false;
       await audio.play();
     } catch (error) { showConsoleToast(error.message, 'danger'); }

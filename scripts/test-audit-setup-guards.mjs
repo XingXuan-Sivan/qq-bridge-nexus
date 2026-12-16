@@ -62,7 +62,7 @@ function guardOf() {
   assert.ok(restricted.includes('dev_install_package'), 'restrict 里要屏蔽宿主注入器族');
   assert.ok(restricted.includes('subagent'), 'restrict 里要屏蔽跨会话/编排工具');
   for (const name of ['ask_user_question', 'todo_write', 'read', 'write', 'edit', 'bash', 'pwsh',
-    'create_worktree', 'mcp__qq__turn_finish', 'mcp__bridge__media_inspect']) {
+    'create_worktree', 'mcp__qq__turn_finish', 'mcp__qq__media']) {
     assert.equal(call(name), undefined, `守卫不得替执行体判定 ${name}`);
   }
   console.log('guard: the executor owns the capability boundary; the bridge keeps only its own rules');

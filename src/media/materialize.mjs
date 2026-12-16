@@ -1,13 +1,4 @@
-/**
- * 物化：把一条 MediaRef 变成可以投递的工件。
- *
- * 顺序固定 `probe → refs → resolve → normalize → store → encode`，任一步失败都返回带原因的
- * `reason`。**不允许静默丢弃**：失败也要能让上游生成占位文案。
- *
- * 字节只落一次：`store.put()` 之后，同一份内容（sha256 相同）永远复用同一个工件 id；
- * 同一个远程引用（`refKeyOf`）也记在 `refs.json` 里，第二次直接命中，不再重新下载。
- */
-
+// 在内存中取得原件并校验文件类型和预算。仅调用方显式提供存储时写入工件。
 const IMAGE_MAGIC = [
   { mime: 'image/png', bytes: [0x89, 0x50, 0x4e, 0x47] },
   { mime: 'image/jpeg', bytes: [0xff, 0xd8, 0xff] },
@@ -88,10 +79,11 @@ export function getImageDimensions(buf) {
 
 
 
-function sniffMime(bytes, fallback) {
+export function sniffMime(bytes, fallback) {
   const image = sniffImageMime(bytes);
   if (image) return image;
   if (bytes.toString('ascii', 0, 4) === 'RIFF' && bytes.toString('ascii', 8, 12) === 'WAVE') return 'audio/wav';
+  if (bytes.toString('ascii', 0, 4) === 'fLaC') return 'audio/flac';
   if (bytes.toString('ascii', 0, 4) === 'OggS') return 'audio/ogg';
   if (bytes.toString('ascii', 0, 3) === 'ID3') return 'audio/mpeg';
   if (bytes.toString('ascii', 4, 8) === 'ftyp') return fallback.startsWith('audio/') ? 'audio/mp4' : 'video/mp4';

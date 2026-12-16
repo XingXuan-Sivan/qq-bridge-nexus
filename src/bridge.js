@@ -123,7 +123,7 @@ import { httpResolver } from './media/resolvers/http.mjs';
 import { bindMedia, publicMedia, original, readBounded } from './media/resources.mjs';
 import { executeMedia, outputResource, outputSegment } from './media/operations.mjs';
 import { migrateAudio, libraryEntries, libraryResource, createAudioQuota, audioBytes } from './media/audio.mjs';
-import { getImageDimensions } from './media/materialize.mjs';
+import { getImageDimensions, sniffMime } from './media/materialize.mjs';
 import { deliverMedia } from './media/deliver.mjs';
 import { capabilityOf, renderMediaUnsupported, withoutModality } from './media/policy.mjs';
 import { imageRenderer, audioRenderer } from './media/renderers/native.mjs';
@@ -8013,7 +8013,7 @@ function pluginSessionKey(entry) {
           const resource = await audioResource('console', id);
           if (!resource) { sendJson({ ok: false, error: '素材不可用' }, 404); return; }
           const audio = await audioBytes(resource.payload, resource.name, cfg.media);
-          sendJson({ ok: true, data: audio.toString('base64') });
+          sendJson({ ok: true, mime: sniffMime(audio, 'audio/mpeg'), data: audio.toString('base64') });
           return;
         }
         if (req.method === 'GET' && url.pathname === '/api/config/media') {

@@ -57,7 +57,7 @@ import { resolveAddress } from '../src/media/address.mjs';
 import { bindMedia, publicMedia, original, readBounded } from '../src/media/resources.mjs';
 import { executeMedia, outputResource, outputSegment } from '../src/media/operations.mjs';
 import { migrateAudio, libraryEntries, libraryResource, createAudioQuota, audioBytes } from '../src/media/audio.mjs';
-import { getImageDimensions } from '../src/media/materialize.mjs';
+import { getImageDimensions, sniffMime } from '../src/media/materialize.mjs';
 import { deliverMedia } from '../src/media/deliver.mjs';
 import { normalizeWorkspace, resolveWorkspace, workspaceKindLabel } from '../src/workspace/model.mjs';
 import { createWorkspaceStore } from '../src/workspace/store.mjs';
@@ -818,7 +818,7 @@ export async function bridgeHarness({ config = {}, savedState, files = {}, globa
   executeMedia, outputResource, outputSegment,
   migrateAudio, libraryEntries, libraryResource, createAudioQuota, audioBytes,
   resolveAddress,
-  getImageDimensions, deliverMedia,
+  getImageDimensions, sniffMime, deliverMedia,
     resolveWorkspace,
     normalizeWorkspace,
     workspaceKindLabel,
@@ -911,26 +911,8 @@ createExtensionCatalog,
       status: () => ({ enabled: true, plugins: [] }),
       shutdown: async () => {},
     }),
-    // ACL 收紧会 spawn icacls 去改**真实**文件系统；测试不该做这件事（同理见下面的
-    // cleanupTemp / processAudioVolume 桩）。桩成成功，让 hardenStateDirAcl 走正常分支。
+    // 禁止测试调用系统命令修改真实目录权限。
     hardenDir: () => ({ ok: true, detail: 'stub' }),
-    // 音量靠 ffmpeg；测试环境不该真跑 ffmpeg（也不该在沙箱里 spawn）。
-    // 默认桩成"按倍数记账但不转码"，调用方可用 globals 覆盖来断言真实行为。
-    processAudioVolume: async (file, { volume = 1, normalize = false, loudness = 'normal' } = {}) => {
-      const v = Number(volume);
-      const changed = normalize === true || Math.abs(v - 1) > 1e-9;
-      return {
-        path: changed ? `${file}.vol` : file,
-        converted: changed,
-        applied: changed,
-        volume: normalize ? 1 : v,
-        loudness: normalize ? -16 : null,
-        mode: normalize ? 'loudnorm' : (changed ? 'volume' : 'original'),
-        detail: normalize ? `智能音量（响度归一 ${loudness === 'loud' ? -13 : loudness === 'quiet' ? -20 : -16} LUFS）`
-          : (changed ? `音量 ${Math.round(v * 100)}%` : '原始音量')
-      };
-    },
-    cleanupTemp: () => {},
     ...globals,
   });
   // Execute the pure model view in the bridge realm. Its plain-object checks

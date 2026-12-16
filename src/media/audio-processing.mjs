@@ -4,7 +4,6 @@ import path from 'node:path';
 import { promisify } from 'node:util';
 import { execFile, spawn } from 'node:child_process';
 
-
 export const AUDIO_EXTS = [
   '.mp3', '.wav', '.ogg', '.oga', '.opus', '.m4a', '.aac', '.flac',
   '.amr', '.silk', '.slk', '.wma', '.spx'
@@ -116,7 +115,6 @@ export const LOUDNESS_TARGETS = { quiet: -20, normal: -16, loud: -13 };
 export function resolveAudioProcessing({ volume = 1, normalize = false, loudness = 'normal' } = {}) {
   if (normalize === true) {
 
-
     if (typeof loudness === 'number') {
       if (!Number.isFinite(loudness) || loudness < -40 || loudness > -5) {
         throw new Error(`目标响度需在 -40 ~ -5 LUFS 之间，收到 ${loudness}`);
@@ -171,19 +169,17 @@ export async function processAudioVolume(file, {
 
   const ext = path.extname(file);
 
-
-
   let outPath = path.join(dir, `vol-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}${ext || '.wav'}`);
 
   const filters = plan.loudness !== null
     ? [`loudnorm=I=${plan.loudness}:TP=-1.5:LRA=11`]
     : [`volume=${plan.volume}`];
-  const args = ['-hide_banner', '-loglevel', 'error', '-y', '-i', file, '-af', filters.join(','), '-ac', '1', outPath];
+  const args = ['-hide_banner', '-loglevel', 'error', '-nostdin', '-y', '-i', file, '-af', filters.join(','), '-ac', '1'];
 
-  const run = () => new Promise((resolve) => {
+  const run = target => new Promise((resolve) => {
     let child;
     try {
-      child = spawn(ffmpeg, args, { windowsHide: true, stdio: 'ignore' });
+      child = spawn(ffmpeg, [...args, target], { windowsHide: true, stdio: 'ignore' });
     } catch (error) {
       resolve({ code: -1, error: `ffmpeg 启动失败：${error?.message ?? error}` });
       return;
@@ -196,26 +192,11 @@ export async function processAudioVolume(file, {
     child.on('close', (code) => { clearTimeout(timer); resolve({ code }); });
   });
 
-  let res = await run();
-
-  if ((res.error || res.code !== 0 || !fs.existsSync(outPath)) && ext && ext.toLowerCase() !== '.wav') {
-    const wavPath = outPath.replace(/\.[^.]+$/, '.wav');
-    const wavArgs = ['-hide_banner', '-loglevel', 'error', '-y', '-i', file, '-af', filters.join(','), '-ac', '1', wavPath];
-    res = await new Promise((resolve) => {
-      let child;
-      try {
-        child = spawn(ffmpeg, wavArgs, { windowsHide: true, stdio: 'ignore' });
-      } catch (error) {
-        resolve({ code: -1, error: `ffmpeg 启动失败：${error?.message ?? error}` });
-        return;
-      }
-      const timer = setTimeout(() => { try { child.kill(); } catch {} resolve({ code: -2, error: 'ffmpeg 超时' }); }, timeoutMs);
-      child.on('error', (e) => { clearTimeout(timer); resolve({ code: -1, error: `ffmpeg 不可用：${e.message}` }); });
-      child.on('close', (code) => { clearTimeout(timer); resolve({ code }); });
-    });
-    if (!res.error && res.code === 0 && fs.existsSync(wavPath)) outPath = wavPath;
+  let res = await run(outPath);
+  if (!res.error && (res.code !== 0 || !fs.existsSync(outPath)) && ext && ext.toLowerCase() !== '.wav') {
+    outPath = outPath.replace(/\.[^.]+$/, '.wav');
+    res = await run(outPath);
   }
-
   if (res.error) throw new Error(res.error);
   if (res.code !== 0 || !fs.existsSync(outPath)) {
     throw new Error(`ffmpeg 音量处理失败（退出码 ${res.code}）`);
@@ -228,8 +209,6 @@ export async function processAudioVolume(file, {
 
   const detail = plan.loudness !== null
     ? `智能音量（响度归一 ${plan.loudness} LUFS）`
-
-
 
     : (plan.volume > 1
       ? `音量提升至 ${Math.round(plan.volume * 100)}%`

@@ -4,8 +4,6 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-// 独立发语音工具在仓库上一级（不在本仓库里）：位置解析与"不在时怎么跳过"走共享口径。
-import { hasVoiceTool, skipVoiceTool, voiceToolPath } from './voice-tool-locator.mjs';
 
 import { consolePageDirs, readConsoleSource } from './console-source.mjs';
 
@@ -93,27 +91,13 @@ ok(/roleQuery = e\.target\.value/.test(html), '搜索输入实时过滤');
 ok(!/id="roleInput"/.test(html) && !/roleSuggest/.test(html), '旧的人格切换输入框与候选下拉已移除');
 ok(!/roleDefaultsList/.test(html) && !html.includes("button('restore'"), '人格列表统一使用普通卡操作，不再提供出厂还原');
 
-console.log('## 语音图形界面的音量控件');
-if (!hasVoiceTool()) {
-  // 这一整段查的是独立工具自己的页面（voice.html），仓库里没有它。
-  skipVoiceTool('voice.html 的音量控件断言（volRange/volLabel/volReset/normBox/loudnessSel/previewBtn、滑块范围、事件绑定、前端 JS 可解析）');
-} else {
-  const voice = fs.readFileSync(voiceToolPath('public', 'voice.html'), 'utf8');
-  const ids = [...voice.matchAll(/\sid="([A-Za-z0-9_-]+)"/g)].map((m) => m[1]);
-  const dups = [...new Set(ids.filter((v, i) => ids.indexOf(v) !== i))];
-  ok(dups.length === 0, 'voice.html ID 唯一', dups.length ? `重复：${dups.join(', ')}` : `共 ${ids.length} 个`);
-  for (const id of ['volRange', 'volLabel', 'volReset', 'normBox', 'loudnessSel', 'previewBtn']) {
-    ok(ids.includes(id), `音量控件 ${id}`);
-  }
-  ok(/id="volRange"[^>]*min="10"[^>]*max="400"/.test(voice), '滑块范围 10%~400%');
-  ok(/volRange'\)\.addEventListener\('input'/.test(voice), '滑块 input 事件已绑定');
-  ok(/previewBtn'\)\.addEventListener/.test(voice), '试听按钮已绑定');
-  ok(/api\/preview/.test(voice), '试听调 /api/preview（听处理后的效果）');
-  ok(/body\.normalize = true/.test(voice) && /body\.volume = volValue\(\)/.test(voice), '发送时带上音量设置');
-  const scripts = [...voice.matchAll(/<script>([\s\S]*?)<\/script>/g)].map((m) => m[1]);
-  try { new Function(scripts[0]); ok(true, 'voice.html 前端 JS 可解析'); }
-  catch (e) { ok(false, 'voice.html 前端 JS 可解析', e.message); }
+console.log('## 媒体处理与试听');
+const mediaPage = fs.readFileSync(path.join(ROOT, 'public', 'console', 'pages', 'config', 'media-section.js'), 'utf8');
+for (const id of ['mediaProcessing', 'mediaComponents', 'mediaTrace', 'mediaPlayer', 'mediaLibrary']) {
+  ok(mediaPage.split(`id="${id}"`).length === 2, `媒体控件 ${id} 唯一`);
 }
+ok(/num\('audioVolume'.*10, 400/.test(mediaPage), '音量可调整为 10% 到 400%');
+ok(mediaPage.includes('/api/config/media/library?id=') && mediaPage.includes('audio.play()'), '试听使用媒体库返回的处理结果');
 
 console.log('## fixture mock 覆盖');
 const fixture = fs.readFileSync(path.join(ROOT, 'scripts', 'console-ui-fixture.mjs'), 'utf8');

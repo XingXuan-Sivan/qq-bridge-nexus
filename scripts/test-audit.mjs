@@ -71,15 +71,15 @@ const tests = [
   'test-token-usage.mjs', 'test-hardening.mjs',
   // 价目表本机覆盖层（state/pricing/<agent>.yml）：只存差异、整段替换、新增模型必须能算钱
   'test-pricing.mjs',
-  // 语音发送（纯函数 + 端点存在性；真发语音只在 --live 或 CLI 里做）
+  // 原件读取、处理、插件注册与生成。
   'test-media-original.mjs',
   'test-media-video.mjs',
   'test-media-operations.mjs',
   // 音量：参数校验 + 真的调用 ffmpeg 调音量 + 自算 RMS 验证增益
   'test-voice-volume.mjs',
-  // 边界：并发/异常输入/上传限额/越权（纯函数段 + 可选的 live 段）
+  // 音频库边界、格式和本地试听。
   'test-voice-edge.mjs',
-  // 语音图形界面（参数解析/鉴权/路径穿越/文件名净化；live 段需普通终端）
+  'test-media-preview.mjs',
   // 控制台静态契约（跑不了 Playwright 的环境下的替代回归）
   'test-console-static.mjs',
   'test-console-page-css.mjs',

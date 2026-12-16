@@ -453,6 +453,8 @@ ctx.media.transformer({
 - `kind` 声明媒体类型和显示名。插件内使用短 ID，宿主加上插件 ID 前缀。例如插件 `notes` 的 `caption` 在控制台显示为 `notes.caption`。
 - `locator` 只定位原处可读的文件，`resolver` 负责在需要时取得字节。平台专属实现声明 `platform` 并校验自己的路径和来源。仅返回获准使用的路径。
 - `transformer` 接收 `materialized.bytes` 或在声明 `fileInput: true` 后接收可用的 `materialized.path`。返回 `text` 或 `images`。图片项包含 `bytes` 和 `mime`，时间点可放入 `atMs`。可复用 `textify`、`extract`、`transcribe` 等策略，也可声明形如 `notes.summary` 的自定义策略。
+- Agent 通过 `media.process` 提交工作区文件或直链时，宿主先完成取件和类型判断，仍按相同的优先级、配置和 `next()` 链调用 `transformer`。来源地址不会传给处理器。临时输入的 `artifact.id` 只标记本次调用。声明 `fileInput: true` 的组件也要支持字节输入，且不得修改原件。
+- `transformer` 可实现 `inspect({ artifact, materialized, name, config, signal })`。对 Agent 主动提供的文件，宿主调用所选处理器的探测函数，仅返回 `durationMs`、`width`、`height`、`codec`、`hasAudio`、`hasSubtitles` 中可用的属性。可向调用者公开的错误写入 `error`，部分成功时在 `run` 的 `warnings` 中说明缺失内容。不要包含命令行、凭据或本机路径。
 - `processor` 注册命名操作。声明 `id`、`operation`、`kinds`、可选优先级和 `run({ bytes, kind, maxBytes, signal, next })`。返回非空 Buffer 字段 `bytes` 和操作约定的元数据。仅处理调用方提供的字节，按操作、类型和优先级选择。处理器可用 `next()` 依次增强同一操作。
 - `renderer` 指定 `agent`、`kinds` 和支持的 `modalities`。只在目标协议有相应输入能力时返回原生内容块。
 - `generator` 声明可生成的 `kinds`，从 `run({ text, signal })` 返回 `{ kind, name, mime, bytes }`，其中 `bytes` 是非空 Buffer。管理员在「媒体处理」授权后，Agent 才能调用。发送仍需要单独通过 `say`。

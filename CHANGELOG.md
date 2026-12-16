@@ -23,6 +23,11 @@
 - API 4 保留 `onEvent`、`onInboundFilter`、`onOutboundTransform`、`onShutdown`。事件按需订阅，覆盖消息接收、投递、成员加入、变更、离开和连接开关。宿主按权限提供上下文，事件队列有界。出站统一经过转换与平台发送流程。
 - `ctx.http.request` 返回统一结果，新增成员、唤醒和平台接口。移除 `plugins.filters.inbound`、`plugins.limits.maxPromptAppendChars`。详见[插件开发指南](docs/guides/PLUGIN_AUTHORING.md)。
 
+### 媒体处理
+
+- Agent 取得目标文件后，可按会话附件 ID、工作区文件路径或公开直链调用同一套媒体处理器。支持查询可用能力、探测视频信息、按时间点或区间抽帧，再打开返回的图片。分享页由 Agent 使用自己的工具获取资源。
+- 修复部分 Windows 环境中 FFmpeg 无法写出抽帧图片、音轨及调音结果的问题。工具自检会生成短视频，实际探测并提取画面。
+
 ### 记忆、人格与黑话
 
 - 「Soulkit 记忆」默认启用，支持内置与外部服务。内置模式同时支持前台和托管启动，运行包随插件分发，数据独立保存。支持采集、召回、按需查写记忆与角色同步，管理授权和聊天工具权限分离。

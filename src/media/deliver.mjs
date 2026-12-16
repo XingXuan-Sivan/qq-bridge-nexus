@@ -8,6 +8,7 @@ export async function deliverMedia({
   readFile, exists, preferredOf = () => [], deriveConfig = {}, signal,
 } = {}) {
   const parts = [];
+  const imageIndexes = new Set();
   const stats = { items: refs.length, direct: 0, transform: 0, address: 0, none: 0, trace: [] };
   const bound = bindMedia(refs, origin);
   refs = refs.map((ref, i) => ref.mediaId ? ref : bound[i]);
@@ -28,6 +29,7 @@ export async function deliverMedia({
     const part = await renderer.render({ ...item, ref: publicMedia(item.ref) }, { ...material, signal, base64: material.bytes.toString('base64') });
     if (!part) return false;
     left -= material.bytes.length;
+    if (part.type === 'image') imageIndexes.add(item.index);
     parts.push(part);
     return true;
   };
@@ -97,6 +99,7 @@ export async function deliverMedia({
       note(signal.aborted ? '处理已中止' : '处理失败');
     } finally {
       if (!['direct', 'processed'].includes(trace.status)) stats.none++;
+      if (imageIndexes.has(index)) trace.image = true;
       trace.ms = Date.now() - start;
       stats.trace.push(trace);
     }

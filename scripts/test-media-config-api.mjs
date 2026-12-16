@@ -81,6 +81,9 @@ test('② 写端点：合法配置落盘并生效，未注册组件与越界值�
       [{ ...VALID, resolvers: { nope: {} } }, /没有注册名为「nope」/],
       [{ ...VALID, kinds: { image: { strategy: 'auto' }, video: { strategy: 'direct' } } }, /不支持策略「direct」/],
       [{ ...VALID, kinds: { image: { strategy: 'transcribe' } } }, /不支持策略「transcribe」/],
+      [{ ...VALID, transformers: { whisper: { endpoint: 'file:///tmp/private' } } }, /HTTP/],
+      [{ ...VALID, audio: { maxSeconds: 0 } }, /1–3600/],
+      [{ ...VALID, audio: { defaultVolume: 9 } }, /音量/],
       [{ ...VALID, storage: { days: 31 } }, /1–30/],
       [{ ...VALID, defaults: { strategy: 'auto', budget: { maxItems: 21, maxBytes: 4000000, maxPixels: 2000000 } } }, /0–20/],
       [{ ...VALID, defaults: { strategy: 'auto', budget: { maxItems: 4, maxBytes: 1024, maxPixels: 2000000 } } }, /65536–67108864/],
@@ -111,5 +114,25 @@ test('③ 缓存端点：按模态清与全清都返回删除条数', async () =
     const all = await call(port, '/api/media/clear', { method: 'POST', body: {} });
     assert.equal(all.json.removed, 1);
     assert.equal((await store.stats()).count, 0);
+  });
+});
+
+test('转写密钥不回显，只在服务地址保持一致时沿用', async () => {
+  await withConsole({}, async (h, port) => {
+    const url = '/api/config/media';
+    const secret = 'test-speech-key';
+    const save = async whisper => {
+      const media = { ...VALID, transformers: { whisper } };
+      const result = await call(port, url, { method: 'POST', body: { media } });
+      assert.equal(result.json.ok, true);
+      assert.ok(!JSON.stringify(result.json).includes(secret));
+    };
+    const endpoint = 'https://speech.invalid/transcribe';
+    await save({ endpoint, apiKey: secret });
+    assert.ok(!JSON.stringify((await call(port, url)).json).includes(secret));
+    await save({ endpoint, model: 'local' });
+    assert.equal(h.cfg.media.transformers.whisper.apiKey, secret);
+    await save({ endpoint: 'https://other.invalid/transcribe' });
+    assert.equal(h.cfg.media.transformers.whisper.apiKey, undefined);
   });
 });

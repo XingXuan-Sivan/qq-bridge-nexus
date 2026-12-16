@@ -10494,18 +10494,29 @@ function pluginSessionKey(entry) {
     }
   }
 
-  function mediaCapabilityKey() {
-    const options = cfg.agentPlatform ?? {};
+  function mediaCapabilityKey(key) {
+    const options = sessionModels.get(sessions.get(key)) ?? profileModelOf(key) ?? cfg.agentPlatform ?? {};
     return JSON.stringify([agentRuntimeId(), agentPort.id, options.provider, options.model, agentPort.inputModalities()]);
   }
 
   /** 执行体明确说了不支持图片：记下来，下次直接改投占位。 */
-  function withoutImageParts(parts) {
-    return [...parts.filter(part => part.type !== 'image'), { type: 'text', text: '当前模型拒绝了图片输入。画面未投递，原件引用与文本仍可用。' }];
+  function withoutImageParts(parts, media) {
+    const retry = parts.filter(part => part.type !== 'image');
+    for (const row of media.trace ?? []) {
+      if (!row.image) continue;
+      row.status = 'rejected';
+      const label = media.lines[row.index - 1];
+      const revised = label.replace(/已附(?:原件| \d+ 帧(?:（[^）]*）)?)/u, '画面未投递');
+      for (let i = 0; i < retry.length; i++) {
+        const part = retry[i];
+        if (part.type === 'text' && part.text?.includes(label)) retry[i] = { ...part, text: part.text.replace(label, revised) };
+      }
+    }
+    retry.push({ type: 'text', text: '当前模型拒绝了图片输入。画面未投递，原件引用与文本仍可用。' });
+    return retry;
   }
 
-  function noteImagesUnsupported(reason = '') {
-    const key = mediaCapabilityKey();
+  function noteImagesUnsupported(key, reason = '') {
     try {
       const state = mediaCapabilityState();
       state[key] = { images: false, at: new Date().toISOString(), reason: String(reason).slice(0, 200) };
@@ -10553,7 +10564,8 @@ function pluginSessionKey(entry) {
     for (const modality of base.modalities) {
       if (inputs.length && !inputs.includes(modality)) base = withoutModality(base, modality, registry.modalityOf);
     }
-    const recorded = mediaCapabilityState()[mediaCapabilityKey()];
+    const capabilityKey = mediaCapabilityKey(key);
+    const recorded = mediaCapabilityState()[capabilityKey];
     // 学到「这个模型不收图」时只摘掉 image 模态的直投，地址与处理仍然可用。
     const capability = recorded?.images === false
       ? withoutModality(base, 'image', (kind) => registry.modalityOf(kind))
@@ -10584,8 +10596,8 @@ function pluginSessionKey(entry) {
         whisper: cfg.media?.transformers?.whisper ?? {},
       },
     });
-    noteMediaUsage(key, result.stats);
-    return { parts: result.parts, lines: result.lines, hintText: result.hintText, inline: result.inlineItems };
+    const trace = noteMediaUsage(key, result.stats);
+    return { trace, capabilityKey, parts: result.parts, lines: result.lines, hintText: result.hintText, inline: result.inlineItems };
   }
 
   function mediaSettingsView() {
@@ -10597,8 +10609,10 @@ function pluginSessionKey(entry) {
   function noteMediaUsage(key, stats) {
     if (!stats?.items) return;
     const at = new Date().toISOString();
-    mediaHistory.unshift(...stats.trace.map(row => ({ ...row, at, platform: platformOfKey(key) })));
+    const rows = stats.trace.map(row => ({ ...row, at, platform: platformOfKey(key) }));
+    mediaHistory.unshift(...rows);
     mediaHistory.length = Math.min(100, mediaHistory.length);
+    return rows;
   }
 
   function sendMessagesV2(key, messages, delays, replyToMessageId, atUserId = null) {
@@ -12553,8 +12567,8 @@ function pluginSessionKey(entry) {
       // 只重投一次，避免在不收图的模型上反复触发。
       if (accepted.error?.code === 'MODEL_DOES_NOT_SUPPORT_IMAGES' && !mediaLearned && content.some(part => part.type === 'image')) {
         mediaLearned = true;
-        noteImagesUnsupported(accepted.error.code);
-        content = withoutImageParts(content);
+        noteImagesUnsupported(media.capabilityKey, accepted.error.code);
+        content = withoutImageParts(content, media);
         continue;
       }
       const d = await reportAgentError(key, accepted.error, '消息未被接受', { silent: !!opts.silent });
@@ -14380,8 +14394,8 @@ function pluginSessionKey(entry) {
       let accepted = await agentPort.prompt(sessionId, { content });
       if (!accepted?.ok && accepted?.error?.code === 'MODEL_DOES_NOT_SUPPORT_IMAGES' &&
           current() && content.some(part => part.type === 'image')) {
-        noteImagesUnsupported(accepted.error.code);
-        accepted = await agentPort.prompt(sessionId, { content: withoutImageParts(content) });
+        noteImagesUnsupported(media.capabilityKey, accepted.error.code);
+        accepted = await agentPort.prompt(sessionId, { content: withoutImageParts(content, media) });
       }
       if (!accepted?.ok) {
         noteSchedulingEvent('inject', { key, reason, ok: false, error: String(accepted?.error?.code ?? '') });

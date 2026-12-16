@@ -128,7 +128,14 @@ function kindField(kind, media) {
   const available = strategies[kind] ?? ['auto', 'address', 'hint'];
   const options = [{ value: '', label: '跟随默认' }, ...available.map((value) => ({ value, label: STRATEGY_LABELS[value] ?? value }))];
   const chosen = media?.kinds?.[kind]?.strategy ?? '';
-  return { type: 'select', name: `kind-${kind}`, label, options, value: chosen };
+  const fields = [{ type: 'select', name: `kind-${kind}`, label, options, value: chosen }];
+  const processors = (components?.transformers ?? []).filter(t => t.kinds.includes(kind) || t.kinds.includes('*'));
+  const preferred = media?.kinds?.[kind]?.transformers?.[0];
+  if (processors.length > 1 || preferred) {
+    fields.push({ type: 'select', name: 'processor-' + kind, label: label + '首选处理器', value: preferred ?? '',
+      options: [{ value: '', label: '按组件优先级' }, ...processors.map(t => ({ value: t.id, label: t.id + ' · ' + (STRATEGY_LABELS[t.strategy] ?? t.strategy) }))] });
+  }
+  return fields;
 }
 
 function displayTable(id, columns, rows, empty, refresh) {
@@ -150,7 +157,7 @@ function diagnostics(result) {
     }
   }
   displayTable('mediaComponents', ['环节', '组件', '媒体类型', '状态'], rows, '未注册媒体组件', () => loadMedia(true));
-  const labels = { direct: '直投', processed: '处理完成', reference: '仅引用', source_failed: '取件失败', failed: '处理失败',
+  const labels = { rejected: '模型拒收画面', direct: '直投', processed: '处理完成', reference: '仅引用', source_failed: '取件失败', failed: '处理失败',
     timeout: '超时或取消', items: '超出项数', pixels: '超出像素', bytes: '超出体积', group: '未点名', strategy: '仅提示', unavailable: '组件不可用' };
   displayTable('mediaTrace', ['时间', '来源', '类型', '方式', '结果', '耗时'], (result.trace ?? []).map(row => [
     esc(new Date(row.at).toLocaleString()), esc(row.platform), esc(KIND_LABELS[row.kind] ?? row.kind),
@@ -205,7 +212,7 @@ function renderAll() {
   const kinds = document.getElementById('mediaKinds');
   if (kinds) {
     const known = new Set([...(components?.kinds ?? []).map((item) => item.id), ...Object.keys(current?.kinds ?? {})]);
-    const fields = [...known].map((kind) => kindField(kind, current));
+    const fields = [...known].flatMap((kind) => kindField(kind, current));
     if (fields.length) renderFields(kinds, fields, { columns: 2 });
     else kinds.innerHTML = '<p class="meta">还没有可配置的媒体类型。</p>';
   }
@@ -214,9 +221,9 @@ function renderAll() {
   if (stats) stats.textContent = '正在读取工件统计…';
 }
 
-async function loadMedia(refresh = false) {
+async function loadMedia(refresh = false, forceProbe = refresh) {
   try {
-    const result = await api('/api/config/media' + (refresh ? '?refresh=1' : ''));
+    const result = await api('/api/config/media' + (forceProbe ? '?refresh=1' : ''));
     if (result.ok === false) throw new Error(result.error || '读取失败');
     if (!refresh || !current) {
       current = result.media ?? null;
@@ -254,6 +261,11 @@ function readKinds() {
     const item = { ...kinds[kind] };
     if (el.value) item.strategy = el.value;
     else delete item.strategy;
+    const processor = document.getElementById('processor-' + kind);
+    if (processor && processor.value !== item.transformers?.[0]) {
+      if (processor.value) item.transformers = [processor.value];
+      else delete item.transformers;
+    }
     if (Object.keys(item).length) kinds[kind] = item;
     else delete kinds[kind];
   }
@@ -278,7 +290,10 @@ export const mediaSection = {
     audio: { ...current?.audio, enabled: getSwitch(document.getElementById('audioEnabled')), dir: textValue('audioDir'),
       maxSeconds: numberValue('audioSeconds'), maxPerMinute: numberValue('audioMinute'), maxPerHour: numberValue('audioHour'),
       defaultVolume: numberValue('audioVolume') / 100 },
-    generators: (components?.generators ?? []).filter(g => getSwitch(document.getElementById('generator-' + g.id))).map(g => g.id),
+    generators: [
+      ...(current?.generators ?? []).filter(id => !components?.generators?.some(g => g.id === id)),
+      ...(components?.generators ?? []).filter(g => getSwitch(document.getElementById('generator-' + g.id))).map(g => g.id),
+    ],
     transformers: { ...current?.transformers, whisper: { ...current?.transformers?.whisper, endpoint: textValue('speechUrl'),
       model: textValue('speechModel'), ...(textValue('speechKey') ? { apiKey: textValue('speechKey') } : {}) } },
     resolvers: current?.resolvers ?? {},
@@ -299,7 +314,7 @@ export const mediaSection = {
     }
     current = result.media ?? value;
     document.getElementById('speechKey').value = '';
-    void loadMedia(true);
+    void loadMedia(true, false);
     return { ok: true, message: '已保存' };
   },
 };
@@ -343,7 +358,7 @@ export function initMediaSection() {
       const result = await api('/api/media/clear', 'POST', {});
       if (result.ok === false) throw new Error(result.error || '清除失败');
       showConsoleToast(`已清空 ${result.removed ?? 0} 项工件`, 'success');
-      await loadMedia(true);
+      await loadMedia(true, false);
     } catch (error) {
       showConsoleToast(`清除失败：${error?.message ?? error}`, 'danger');
     }

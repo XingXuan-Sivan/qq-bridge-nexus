@@ -7,6 +7,9 @@ import { audioDefaults } from './audio.mjs';
 
 export const MEDIA_STRATEGIES = ['auto', 'direct', 'transcribe', 'extract', 'textify', 'list', 'address', 'hint'];
 
+export const isMediaStrategy = value => MEDIA_STRATEGIES.includes(value)
+  || /^[a-z0-9_-]{1,64}\.[a-z0-9_-]{1,64}$/.test(value);
+
 export const MEDIA_BUDGET_BOUNDS = {
   maxItems: [0, 20],
   maxBytes: [64 * 1024, 64 * 1024 * 1024],
@@ -20,6 +23,11 @@ export const MEDIA_OUTBOUND_BOUNDS = {
   maxItems: [1, 10],
 };
 export const MEDIA_DERIVE_FRAME_BOUNDS = { count: [1, 12], width: [480, 2560] };
+
+const AUDIO_BOUNDS = {
+  maxBytes: [65536, 64 * 1024 * 1024], maxSeconds: [1, 3600],
+  maxPerMinute: [0, 100], maxPerHour: [0, 1000],
+};
 
 const DEFAULT_BUDGET = { maxItems: 3, maxBytes: 8_000_000, maxPixels: 4_000_000 };
 const DEFAULT_STORAGE = { days: 3, maxBytes: 512 * 1024 * 1024 };
@@ -110,14 +118,14 @@ export function normalizeMediaConfig(raw) {
     dir: typeof source.audio?.dir === 'string' && source.audio.dir.trim() ? source.audio.dir.trim() : audioDefaults.dir,
     defaultVolume: Math.min(4, Math.max(0.1, Number(source.audio?.defaultVolume) || 1)),
   };
-  for (const field of ['maxBytes', 'maxSeconds', 'maxPerMinute', 'maxPerHour']) {
-    config.audio[field] = clampInt(source.audio?.[field], [0, Number.MAX_SAFE_INTEGER], audioDefaults[field]);
+  for (const [field, bounds] of Object.entries(AUDIO_BOUNDS)) {
+    config.audio[field] = clampInt(source.audio?.[field], bounds, audioDefaults[field]);
   }
   if (isPlainObject(source.kinds)) {
     for (const [kind, entry] of Object.entries(source.kinds)) {
       if (!isPlainObject(entry)) continue;
       const item = {};
-      if (MEDIA_STRATEGIES.includes(entry.strategy) || /^[a-z][a-z0-9_-]{0,63}\.[a-z0-9_-]{1,64}$/.test(entry.strategy)) item.strategy = entry.strategy;
+      if (isMediaStrategy(entry.strategy)) item.strategy = entry.strategy;
       if (Array.isArray(entry.transformers)) {
         item.transformers = entry.transformers.filter((id) => typeof id === 'string' && id !== '');
       }
@@ -159,6 +167,22 @@ export function validateMediaConfig(raw, { registry = null } = {}) {
       errors.push({ path, message: `必须是 ${min}–${max} 之间的整数${unit}` });
     }
   };
+  for (const [field, bounds] of Object.entries(AUDIO_BOUNDS)) {
+    checkInt(source.audio?.[field], bounds, 'media.audio.' + field, '');
+  }
+  const volume = source.audio?.defaultVolume;
+  if (volume !== undefined && !(Number(volume) >= 0.1 && Number(volume) <= 4)) {
+    errors.push({ path: 'media.audio.defaultVolume', message: '音量必须在 0.1–4 之间' });
+  }
+  const endpoint = source.transformers?.whisper?.endpoint;
+  if (endpoint) {
+    try {
+      const url = new URL(endpoint);
+      if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password) throw new Error();
+    } catch {
+      errors.push({ path: 'media.transformers.whisper.endpoint', message: '请填写不含账号和密码的 HTTP 或 HTTPS 地址' });
+    }
+  }
   checkInt(source.source?.maxBytes, [65536, 256 * 1024 * 1024], 'media.source.maxBytes', '');
   checkInt(source.source?.timeoutMs, [1000, 120000], 'media.source.timeoutMs', '毫秒');
   checkInt(source.storage?.days, MEDIA_STORAGE_DAYS_BOUNDS, 'media.storage.days', '（天）');

@@ -68,7 +68,9 @@ test('② 执行体说不收图：记进 state、同一轮改投纯文本占位�
     assert.equal(attempts, 2, '必须只重投一次');
 
     const state = h.mediaCapabilityState();
-    const key = h.mediaCapabilityKey();
+    const key = h.mediaCapabilityKey(KEY);
+    assert.doesNotMatch(JSON.stringify(h.calls.prompts.at(-1)), /已附原件/);
+    assert.match(JSON.stringify(h.calls.prompts.at(-1)), /画面未投递/);
     assert.equal(state[key].images, false);
     const file = path.join(h.temp, 'state', 'media-capability.json');
     assert.equal(JSON.parse(fs.readFileSync(file, 'utf8'))[key].images, false);
@@ -78,6 +80,12 @@ test('② 执行体说不收图：记进 state、同一轮改投纯文本占位�
     assert.equal(next.parts.length, 0, '不再塞图片块');
     assert.equal(next.lines.length, 1, '改给地址行，让模型自己决定要不要读');
     assert.match(next.lines[0], /m_[a-f0-9]{32}/);
+    const another = 'qq:private:9243';
+    h.state.profiles ??= {};
+    h.state.profiles[another] = { model: { provider: 'test', model: 'vision' } };
+    assert.notEqual(h.mediaCapabilityKey(another), key);
+    const vision = await h.mediaPartsFor(another, [imageRef()], { directed: true });
+    assert.equal(vision.parts[0].type, 'image');
   } finally {
     await h.close();
   }

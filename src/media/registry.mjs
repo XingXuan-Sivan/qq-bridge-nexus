@@ -1,3 +1,5 @@
+import { isMediaStrategy } from './config.mjs';
+
 /**
  * 媒体组件注册表：统一决定「这个 kind 能用哪些策略」。
  *
@@ -124,6 +126,10 @@ export function createMediaRegistry(seed = {}) {
         const registration = { kind: registerKind, locator: registerLocator, resolver: registerResolver,
           transformer: registerTransformer, renderer: registerRenderer, generator: registerGenerator }[type];
         if (!registration || !/^[a-z0-9_-]+$/.test(definition.id)) throw new Error('无效的媒体组件');
+        if (type === 'transformer' && (!isMediaStrategy(definition.strategy)
+          || ['auto', 'direct', 'hint', 'address'].includes(definition.strategy))) {
+          throw new Error('请指定处理策略，自定义策略使用 插件名.策略名');
+        }
         const entry = { ...definition, id: owner + '.' + definition.id };
         for (const field of ['run', 'resolve', 'locate', 'render']) {
           if (typeof definition[field] !== 'function') continue;

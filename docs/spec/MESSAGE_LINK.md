@@ -335,7 +335,7 @@ stats(): {chains: number, queued: number, failed: number}
 | 4 | wait / mark_read / set_wake_config 的口头契约 | `src/mcp-snowluma-safe.js` 工具描述、`src/tools/catalog.mjs` |
 | 5 | `conversation_state` 的 `mark_read` / `set_wake_config` op | 同上 |
 | 6 | 全局 `sendChain` 单链 | `src/bridge.js` 出站 |
-| 7 | `/api/media/send` 同步上传 | `src/bridge.js` + `src/mcp-media.js` |
+| 7 | `media` 按需读取或生成，`say` 统一排队发送 | `src/actions/groups/media.mjs`、`src/media/operations.mjs` |
 | 8 | `pendingWakeKeys` / `busyReasonV2` 忙等语义 | `src/bridge.js` 唤醒入口 |
 | 9 | `overflow` 的「丢唤醒 + 让模型补读」分支 | `src/scheduling/cursor.mjs`、`src/bridge.js` 快照 |
 | 10 | 详情页 60s 轮询触发的 `/permission` 注入 | `src/bridge.js` 会话详情 payload、`src/agent-side/adapters/dsh/port.mjs` |
@@ -478,8 +478,7 @@ stats(): {chains: number, queued: number, failed: number}
 | 位置 | 现状 | 目标 |
 |---|---|---|
 | `scripts/test-platform-prompt.mjs:15,40-67` | 读 `prompt.md`；断言 7 个 boot 标题、`section=ondemand` 出现在 boot（`:57`）、`prompt.default.md === prompt.md`（`:67`） | 去掉 boot 断言，改断 resident + ondemand；保留副本逐字一致 |
-| `scripts/test-voice-system.mjs:177-179` | 读 `prompt.md`，断言含 `op=send_voice` / `op=list_voices` | 工具用法移核心后，改断言「平台侧不出现 op=」 |
-| `scripts/test-voice.mjs:208-212` | 同上 | 同上 |
+| `scripts/test-media-operations.mjs` | 媒体操作与出站权限 | 验证授权、生成与发送相互独立 |
 | `scripts/test-passthrough-plan.mjs:19` | 夹具写 `prompt.md` | 夹具换 `mechanics.md` |
 | `scripts/test-platform-registry.mjs:52` | 断言 `qq.assets.prompt.active` | 不变（读 yml） |
 | `scripts/check-profiles.mjs:74-87,89-107`（`:103`） | 校验 `behavior.prompt` 文件存在、`prompt.active/default` 存在且 `parsePlatformPrompt().segmented === true` | 段数改 2；新增 `mechanics.md` / `style.md` 存在性 |

@@ -427,3 +427,35 @@ ctx.actions.register({
 - [ ] 页面（如果有）不自建布局外壳、图标用 `currentColor`、接口做了分页或瘦身
 - [ ] 控制台里状态 `active`，`/help` 能看到命令，提示词预览能看到节点
 - [ ] 跑过 `npm run test:plugin`，并确认没有把内部对象或凭据写进日志与状态
+
+## 媒体组件
+
+需要在插件清单的权限中声明 `media:provide`。在激活函数中通过 `ctx.media` 注册实现。注册在激活成功后生效，注册失败会撤销同批改动。停用或重载时，宿主撤销实现并中止在途调用。请把 `signal` 传给网络请求、文件操作和子进程。
+
+下面的增强器复用现有文本抽取结果，为非空文本加上文件名。
+
+```js
+ctx.media.transformer({
+  id: 'caption',
+  kinds: ['file'],
+  strategy: 'textify',
+  priority: 10,
+  produces: 'text',
+  async run({ name, next, signal }) {
+    const result = await next?.()
+    signal.throwIfAborted()
+    if (!result?.text) return result ?? { error: '没有可用的正文' }
+    return { ...result, text: [name, result.text].filter(Boolean).join('\n') }
+  }
+})
+```
+
+- `kind` 声明媒体类型和显示名。插件内使用短 ID，宿主加上插件 ID 前缀。例如插件 `notes` 的 `caption` 在控制台显示为 `notes.caption`。
+- `locator` 只定位原处可读的文件，`resolver` 负责在需要时取得字节。平台专属实现声明 `platform` 并校验自己的路径和来源。仅返回获准使用的路径。
+- `transformer` 接收 `materialized.bytes` 或在声明 `fileInput: true` 后接收可用的 `materialized.path`。返回 `text` 或 `images`。图片项包含 `bytes` 和 `mime`，时间点可放入 `atMs`。可复用 `textify`、`extract`、`transcribe` 等策略，也可声明形如 `notes.summary` 的自定义策略。
+- `renderer` 指定 `agent`、`kinds` 和支持的 `modalities`。只在目标协议有相应输入能力时返回原生内容块。
+- `generator` 声明可生成的 `kinds`，从 `run({ text, signal })` 返回 `{ kind, name, mime, bytes }`，其中 `bytes` 是非空 Buffer。管理员在「媒体处理」授权后，Agent 才能调用。发送仍需要单独通过 `say`。
+
+同策略的处理器按优先级从高到低选择。省略 `next()` 可直接替换处理过程。主动调用会执行下一项，同一调用期间重复请求只计算一次。管理员指定实现列表时，请把增强器和需要的下游实现一起列入。
+
+`available()` 可以同步或异步返回可用状态。请保持轻量，不发送消息，不读取实际会话内容。组件能接触原件，应仅安装可信来源的插件，避免把文件、含签名的链接或密钥写进日志。完整流程见[媒体收发与原件引用](../spec/MEDIA_IO_MODEL.md)。

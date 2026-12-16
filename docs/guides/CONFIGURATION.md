@@ -205,7 +205,7 @@ owner 与管理员名单（`owner` / `admins`）的字段与命令可用范围�
 AI **收藏**群友的表情、**发送**收藏表情时，桥接会先自己下载并校验图片（DNS 固定、逐跳校验、限制大小），再以 base64 交给网关；超过这个上限就拒绝。
 
 - 写在 `profiles/platforms/<平台>/platform.yml` 的 `behavior.sticker.maxBytes`，也可以由单个会话覆盖；取值范围 256KB ～ 40MB，超出按边界钳制。上界是给传输留的余量：base64 会膨胀约 1/3，40MB 编码后约 54MB，仍在接口平台单条消息 64MB 的上限内。
-- **不影响媒体管线**：把聊天图片 / 表情图交给模型看（含 `qq_get_sticker_image`）用的是另一组配置 `media.defaults.budget`（单条字节上限默认 8MB、像素上限默认 4MP、单条消息最多 3 项），可在「全局配置 → 媒体处理」里改。
+- **不影响媒体管线**：把聊天图片 / 表情图交给模型看（含 `qq_get_sticker_image`）用的是另一组配置 `media.defaults.budget`（自动处理默认每轮 8,000,000 字节、最多 3 项，单图 4,000,000 像素），可在「全局配置 → 媒体处理」里改。
 - 直连 SnowLuma（不经接口平台）时，SnowLuma 自身对单条消息的大小限制没有实测过；遇到发送失败可以先调小这个值。
 
 ## `platforms.users.<平台>.transport.stickerTempDir` —— NapCat 收藏表情用的临时目录（默认留空）
@@ -213,28 +213,29 @@ AI **收藏**群友的表情、**发送**收藏表情时，桥接会先自己下
 只在网关是 NapCat 时用到：NapCat 的 `add_custom_face` 只接受本地文件路径，桥接会把已校验的表情字节写成一个随机名、权限 0600 的临时文件交给它，调用结束立即删除。
 留空时：macOS 用 QQ 沙盒容器里的 `~/Library/Containers/com.tencent.qq/Data/tmp`（App Store 版 QQ 读不到系统临时目录），其它系统用系统临时目录。SnowLuma 不用这个目录。
 
-## `media` —— 图片 / 语音 / 视频怎么送进模型
+## `media`
 
-媒体管线的策略、预算、缓存与组件参数。控制台「全局配置 › 媒体处理」改的就是这一段。
+「全局配置 → 媒体处理」控制如何取文件、给模型看什么以及允许发出哪些媒体。「平台配置 → 调度机制 → 消息注入」决定一轮中有哪些消息，详见[平台设置](../spec/PLATFORM_PAGES.md)。
 
-```jsonc
-{
-  "media": {
-    "defaults": { "strategy": "auto", "budget": { "maxItems": 3, "maxBytes": 8000000, "maxPixels": 4000000 } },
-    "kinds": { "image": { "strategy": "auto" }, "video": { "strategy": "hint", "maxFrames": 6 }, "file": { "strategy": "path" } },
-    "transformers": {},
-    "resolvers": { "qq": { "timeoutMs": 15000, "maxBytes": 8000000 } },
-    "cache": { "days": 3 }
-  }
-}
-```
+| 配置 | 默认值 | 用途 |
+| --- | --- | --- |
+| `defaults.strategy` | `auto` | 优先按执行体能力直投，再选择可用处理器。没有合适实现时保留原件引用 |
+| `defaults.budget` | 3 项、8,000,000 字节、4,000,000 像素 | 控制单轮自动处理数量、内容字节及单图像素。数量设为 0 时仍可按 ID 请求原件 |
+| `kinds` | 跟随默认 | 每类可选策略及实现。自动、直投、转写、抽帧、读文本、仅引用和提示的可用性随组件变化 |
+| `source` | 64 MiB、30 秒 | 单个原件允许读取的体积及等待期限 |
+| `derive.frames` | 6 帧、宽度 1280 | 视频抽帧数量为 1–12，宽度为 480–2560 像素 |
+| `derive.ffmpegPath` | 留空 | FFmpeg 可执行文件路径。FFprobe 应同目录可用，留空时使用运行环境的工具 |
+| `transformers.whisper` | 未启用 | 可配置转写地址、模型和密钥。外部服务会收到语音或视频音轨，可能产生费用 |
+| `audio` | 发送关闭 | 只读素材目录、语音时长、音量和频率。还需目标平台授予发语音权限 |
+| `generators` | 空列表 | 显式允许的生成器 ID。注册插件后由管理员选择 |
+| `storage` | 3 天、512 MiB | 生成结果和派生工件的保留时间及容量 |
+| `outbound` | 25 MiB、4 项 | 出站附件的体积和数量限制，平台还可能另有限制 |
 
-- `defaults.strategy`：没有单独指定的模态走这一条。可选 `auto` / `direct` / `transcribe` / `extract` / `textify` / `list` / `address` / `hint`：`direct` 要有模型真能收的投递组件，`transcribe`（语音转写）、`extract`（视频抽帧）要有可用处理器，`textify`（按文本读）与 `list`（只列条目）不需要外部工具，`address` 只给路径或链接让模型自己取。没注册过的策略在保存时就被拒绝，不会留成永远不生效的死配置。
-- `defaults.budget`：`maxItems` 0～20 项、`maxBytes` 64KB～64MB、`maxPixels` 1 万～2 亿像素。超出的媒体不进模型，改成带原因的占位文字。
-- `kinds.<模态>`：按模态覆盖策略。模态是开放词表（内置 image/sticker/face/video/audio/file/card），插件新增的模态不认识也照收，落回 `defaults`。
-- `transformers` / `resolvers`：按 id 放组件参数。id 必须是真的注册过，否则保存时拒绝。
-- **语音转写**：内置 `whisper` 组件在 `transformers.whisper.endpoint` 非空时立即可用（OpenAI 兼容的 `/audio/transcriptions`，`multipart/form-data`，回 `{ "text": "..." }`）；端点留空时 `transcribe` 策略不可选，语音落回提示。转写结果是 `[语音 1：<文本>]`，失败是 `[语音 1：<原因>]`。
-- `storage.days` / `storage.maxBytes`：工件库保留天数（1～30，默认 3）与总量上限（默认 512MB）。工件按内容寻址存在 `state/media/`，同一份内容只占一份空间；超期或超量按最旧优先淘汰，每小时跑一次，启动与保存配置时也各跑一次。
+按类型指定处理器时，`kinds.<类型>.transformers` 是有序的实现列表。空列表按组件优先级选择。设置了列表后，只使用指定的实现。组件不可用时可以通过「媒体组件」刷新检测，刷新会保留编辑中的配置。
+
+界面中的「最近处理」可区分模型拒收、取件失败、超额和仅引用。普通入站附件优先从来源读取。平台删除文件或链接无法刷新时，桥接不能保证找回。要自行处理或长期留存原件，可让 Agent 使用媒体动作保存到当前工作区。
+
+详见[媒体收发与原件引用](../spec/MEDIA_IO_MODEL.md)及[语音与音频](VOICE.md)。
 
 ## `forward` —— 合并转发一次读多少
 

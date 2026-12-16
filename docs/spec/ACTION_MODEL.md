@@ -212,8 +212,8 @@ src/user-side/adapters/<id>/actions.mjs   平台组的声明与 call
 
 | server | 名 | 工具 | 依赖 |
 | --- | --- | --- | --- |
-| 核心 | `bridge` | `web_search`、`web_fetch`、`media_inspect`、`media_read`、`media_save`、`ext_list`、`ext_describe`、`ext_call` | 无平台依赖 |
-| 平台 | 平台 id（如 `qq`） | `status` 加七个动作组 | 平台适配器 |
+| 核心 | `bridge` | `web_search`、`web_fetch`、`ext_list`、`ext_describe`、`ext_call` | 无平台依赖 |
+| 平台 | 平台 id（如 `qq`） | `status` 和授权动作组，包括 `media` 取件、处理与生成和 `say` 发送 | 平台适配器 |
 
 - 新增核心能力往 `bridge` 加工具；新增平台能力往平台组加 op。
 - 平台 server 的 `status` 是只读探活，不需要会话令牌。
@@ -254,7 +254,7 @@ src/user-side/adapters/<id>/actions.mjs   平台组的声明与 call
 | 内容 | 落点 |
 | --- | --- |
 | 声明与判定 | `src/actions/{registry,project,execute,schema}.mjs` |
-| 七个核心组 | `src/actions/groups/*.mjs`（31 个 op） |
+| 核心动作组 | `src/actions/groups/*.mjs`，由注册表按权限投影 |
 | 平台组 | `src/user-side/adapters/qq/actions.mjs`（`poke`、`sticker`，7 个 op） |
 | 能力位声明 | `profiles/platforms/qq/platform.yml` 的 `actions` 段 |
 | 核心 server | `src/mcp/bridge.mjs`（8 个工具） |

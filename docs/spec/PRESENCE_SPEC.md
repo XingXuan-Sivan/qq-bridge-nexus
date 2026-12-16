@@ -198,8 +198,8 @@ sticker:
 | `socialV2.wake.heat.hotCooldownMs` | 15000 | config.json | 无 |
 | `socialV2.wake.heat.maxWakesPerHour` | `{idle:4,warm:8,hot:12}` | config.json | 无 |
 | `socialV2.wake.heat.injectAmbient` | true | config.json | 无 |
-| `socialV2.context.fullTextMessages` | 6 | config.json | 无 |
-| `socialV2.context.wakeMessageLimit` | 20（原 12） | config.json | 有（既有表单） |
+| `scheduling.messageInjection.fullTextMessages` | 6 | 平台调度预设与覆盖 | 消息注入 |
+| `scheduling.messageInjection.wakeMessageLimit` | 20（原 12） | 平台调度预设与覆盖 | 消息注入 |
 | `send.allowQuote` | true | platform.yml | 有（行为面板，需补字段） |
 | `sticker.injectList` | false | platform.yml | 有（同上） |
 

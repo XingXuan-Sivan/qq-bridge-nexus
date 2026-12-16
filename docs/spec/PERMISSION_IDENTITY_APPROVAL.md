@@ -85,7 +85,7 @@ Approval = {
 
 而这个字段已经被模型视图删掉。于是模型手上唯一还能命中"owner"字样的东西就是：自己的 `botRole:"owner"`、群主的 `groupRole:"owner"`。
 
-运行记录里的现场（`state/session-runtime.json`，会话 `qq:group:1134778904`）：群主 `3311955545` 的 `groupRole` 是 `"owner"`，`botRole` 是 `{"role":"user"}`；他说话后 bot 回「主人你笑得也太开心了」，他反驳「我不是你主人」，bot 改口「那人家叫错了」。
+运行记录里的现场（`state/session-runtime.json`，会话 `qq:group:1000000012`）：群主 `1000000013` 的 `groupRole` 是 `"owner"`，`botRole` 是 `{"role":"user"}`；他说话后 bot 回「主人你笑得也太开心了」，他反驳「我不是你主人」，bot 改口「那人家叫错了」。
 
 次级缺陷：
 
@@ -218,7 +218,7 @@ QQ 适配器：OneBot 事件 → who + groupRank
 - `wakeRecentLimit` 已允许 `0`；两者同时为 0 时同上，不出现 `messages`/`recent` 数组。
 - `inlineWakeMessages=false` 与条数 0 的区别：前者整块不出现（工具仍可用），后者保留这一行状态，模型才知道从哪个 `seq` 接着读。
 - 这条状态行不与别处重复：`since` 只在动作 schema（`src/actions/groups/inbox_snapshot.mjs`）里作为参数说明出现，提示词里讲"接着读"的只有本块。同类先例是 `src/bridge.js:12791` 的 `【调度说明】`（消息被缓冲上限挤出时给一行状态）。
-- 这一段属于**核心**，与具体平台无关：条数、字符预算、是否注入都读 `socialV2.context`，平台适配器只负责把段转成文本与媒体引用。控制台在「扩展功能」页仅提供全局默认值。
+- 消息条数、字符预算和注入开关由调度核心读取当前平台的 `scheduling.messageInjection`。平台适配器负责解析消息段。设置入口为「平台配置 → 调度机制 → 消息注入」。
 
 ### 3.2 执行期判定（核心 + DSH 适配器）
 

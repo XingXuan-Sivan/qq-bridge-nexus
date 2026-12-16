@@ -68,7 +68,7 @@ builtin-plugins/<id>/          # 或 plugins/<id>/
 | `files.icon` | `.svg/.png/.jpg/.jpeg/.webp`，≤32 KiB |
 | `files.detail` | `.md/.markdown`，≤256 KiB |
 | `files.console` | `.html`，声明了就要申请 `console:page` |
-| `permissions` | 表见 §4，只认 18 个字符串 |
+| `permissions` | 可用权限见 §4 |
 | `hooks` | 只认 `onEvent`、`onInboundFilter`、`onOutboundTransform`、`onShutdown` |
 | `events` | 0–7 个事件类型（见 §6），无通配；声明即订阅 |
 | `configSchema` | `type: "object"` + 标量或一层嵌套对象属性；类型只有 string/number/integer/boolean/array/enum/object |
@@ -86,7 +86,7 @@ builtin-plugins/<id>/          # 或 plugins/<id>/
 
 未知顶层键、未知权限、`apiVersion` 不是 4、`files` 指向不存在的文件、声明与注册对不上，都让该插件成为 `invalid`：其它插件照常运行，控制台显示原因。
 
-## 4 权限（18 项，代码里只认这些字符串）
+## 4 权限
 
 | 权限 | 换来的 `ctx` 能力 |
 | --- | --- |
@@ -100,6 +100,7 @@ builtin-plugins/<id>/          # 或 plugins/<id>/
 | `member:read` | `ctx.members.list` |
 | `wake:request` | `ctx.wake.request` |
 | `prompt:provide` | `ctx.prompt.register` |
+| `media:provide` | `ctx.media.kind/locator/resolver/transformer/renderer/generator`，见[媒体组件](../guides/PLUGIN_AUTHORING.md#媒体组件)。生成器还需管理员显式授权 |
 | `roles:read` | `ctx.roles.list/read/resolve` |
 | `roles:write` | `ctx.roles.create/update/rename` |
 | `roles:delete` | `ctx.roles.delete` |

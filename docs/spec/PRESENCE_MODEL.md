@@ -191,9 +191,9 @@
 
 | 键 | 改前 | 改后 | 说明 |
 |---|---|---|---|
-| `socialV2.context.wakeMessageLimit` | 12 | **20** | 快照最多几条（窗口拉大，配合「后 6 条全文」） |
-| `socialV2.context.wakeMaxChars` | 6000 | 6000（不变） | 快照总字数预算 |
-| `socialV2.context.fullTextMessages` | — | **6** | 新增：最后 6 条永远全文（不再按档位截 60 字） |
+| `scheduling.messageInjection.wakeMessageLimit` | 12 | **20** | 快照最多几条（窗口拉大，配合「后 6 条全文」） |
+| `scheduling.messageInjection.wakeMaxChars` | 6000 | 6000（不变） | 快照总字数预算 |
+| `scheduling.messageInjection.fullTextMessages` | — | **6** | 新增：最后 6 条永远全文（不再按档位截 60 字） |
 
 ### 5.4 提示词（`style.md`，随平台档案发布）
 

@@ -331,7 +331,7 @@ span.time-field
 3. 卡片标题右侧的动作（新建、刷新）放进 `.card-head`，不要单独占一行。
 4. 只有本来就有保存语义的页面才加保存按钮；没有保存语义的页面不要为了统一硬塞。
 5. 折叠分组用 `<details class="settings-group">`，分组记忆由 `initGroups(root, { pageId })` 统一处理：首次只展开第一组，之后按 `localStorage['dsh.console.groups.<pageId>']` 恢复。路由在 `module.init()` 之后调用它（分组可能是 init 里渲染的）。
-6. 页面级 CSS 只允许写「这一页独有的装饰」（如 `.sched-limits` 的格宽、`.voice-list` 的行距），**不许覆盖 `.field-row` / `.field-control` / `.field-block` 的布局**——静态检查会拦。
+6. 页面级 CSS 只允许写「这一页独有的装饰」（如 `.sched-limits` 的格宽），**不许覆盖 `.field-row` / `.field-control` / `.field-block` 的布局**——静态检查会拦。
 
 ### 列表页：卡片网格清单 + 二级详情页（2026-11-16 落地，`platforms` 与 `plugins` 为样板）
 

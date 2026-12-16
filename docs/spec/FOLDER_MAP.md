@@ -17,14 +17,14 @@ qq-bridge-nexus/             ← 仓库根 = 项目根（QQ ↔ DSH 桥接）
 └── <下列目录>
 ```
 
-> 「发语音」独立工具 `voice-tool/` 与本仓库**平级**、不属于本仓库，发布后 clone 不会带上它（见第五节）。
 
 仓库内部：
 
 | 目录 | 作用 | 能不能删/动 |
 | --- | --- | --- |
-| `src/` | **桥接内核**：主程序、DSH 客户端、MCP server、表情/语音共享库，以及 `session/` `scheduling/` `inbox/` `turn/` `outbox/` `observability/` `runtime/` `config/` `platforms/` 等按职责拆出的模块（C2b 删掉 `runtime/adapters.mjs` 后，`runtime/` 只剩平台话术渲染 `prompt-compose.mjs`） | 不能动。`bridge.js` 是主程序（约 1.8 万行，仍待拆分）；`voice-core.js` 与 `snowluma-conn.js` 是**独立工具也在用的单一实现**（后者被仓库外 `voice-tool/` 按固定路径引用，**不得移动或改名**）。**目录里只应有 `.js` / `.mjs`**（新拆出的模块用 `.mjs`，老文件仍是 `.js`）：曾经的 `bridge.js.bak-*` 会污染全局搜索并看起来像 module，2026-09-20 已移出（见下） |
-| `src/mcp/` | **两个 MCP server**：`bridge.mjs`——核心 server，server 名 `bridge`，工具 `web_search` / `web_fetch` / `media_inspect` / `media_read` / `media_save` / `ext_list` / `ext_describe` / `ext_call`；`platform.mjs`——平台 server，server 名 = 平台 id（如 `qq`），5 个核心动作组（`inbox_snapshot` / `say` / `turn_finish` / `get_member` / `admin`）+ 平台动作组（`poke` / `sticker`）+ 只读 `status` | 工具与分组来自 `src/actions/`，这里只做 MCP 包装；改完跑 `npm run test:mcp-servers`（两个 server 的 stdio 往返） |
+| `src/` | 桥接内核和各端口实现 | `bridge.js` 组装运行时。用户平台各自处理协议和文件来源 |
+| `src/media/` | 原件引用、取件、处理、投递、生成与存储 | 统一契约见[媒体收发与原件引用](MEDIA_IO_MODEL.md) |
+| `src/mcp/` | `bridge.mjs` 提供检索、抓取和扩展调用。`platform.mjs` 按当前平台投影会话动作，其中 `media` 负责取件和生成，`say` 负责发送 | 定义在 `src/actions/`，运行 `npm run test:mcp-servers` 验证两个服务 |
 | `src/platforms/` `src/config/` | **平台统一 C1/C2 新增**：`platforms/registry.mjs`——两侧平台的唯一注册表快照（用户侧 + Agent 侧同源，连同 `diagnostics`：有没有配置目录 / 有没有实现 / 能不能收 / 哪里不一致），`GET /api/platforms/registry` 只经它；`platforms/activate.mjs`——`platforms.active.*` 真的生效（按注册表切当前平台）；`platforms/adapter-registry.mjs`——插件**声明面**注册通道（`vars` / `configSchema` 从平台目录取，内核没有内置清单）；`config/platforms.mjs`——配置 v4（`transport` / `options` 分段、条目级 `enabled` / `transport` / `options`，没有任何默认行为字段、`configVersion` 只作写盘戳，读侧只校验形状不迁移） | 新增/切换平台不改这里：注册表读 `profiles/`，平台自己声明。改这里跑 `test-platform-registry` / `test-platform-config` / `test-platform-activate` / `test-platform-adapter-registry`；`verify:repo` 钉「全仓不得有第二份平台清单」 |
 | `src/agent-side/` | **0.2.0 新增（平台解耦 B4 / B5）**：`runtime-registry.mjs`——Agent 平台注册表（中立、零平台名、同步、未注册即抛错）；`builtin.mjs`——**唯一**允许写具体平台目录的装配点（把 `profiles/agent-platforms/<id>/adapters/runtime.mjs` 的声明面与 `src/agent-side/adapters/<id>/` 的协议面拼成 `protocol` 再注册）；`port.mjs`——**C5 新增**：`AgentPort` 契约（中立动词 + 能力位闸门，未声明的调用抛 `capability_unsupported` 而不是 TypeError）与归一事件 kind 表；`agent-client.mjs`——**中立门面**，`bridge.js` / `self-test.js` / `launcher` 只从这里取 `AgentApiClient` / `createAgentPort` / `discoverLaunchToken` / `resolveAgentHome` / `resolveAgentBaseUrl` / `createAgentHealth`；`adapters/dsh/`——DSH 的 RPC 客户端、地址发现（`endpoint.mjs`）、探活（`health.mjs`）、**C5 新增** `AgentPort` 实现（`port.mjs`，唯一允许出现 `session/*` 等平台方法名的位置）；`adapters/acp/`——**C6 新增**的第二实现：`client.mjs`（stdio + NDJSON + JSON-RPC 双向分发）、`events.mjs`（归一事件映射）、`port.mjs`（`AgentPort` 实现）；`metadata.mjs`——控制台「Agent 平台」元数据（`agentPlatformMetadata`，走注册表而不经门面，平台未装载协议时也能列出清单与空态） | 新增 Agent 平台时只加 `src/agent-side/adapters/<id>/` 一行 import 到 `builtin.mjs`；内核不得直连 `adapters/`（`test-platform-adapters` 钉），也不得绕过 port 直接调平台 RPC（`bridge.js` / `self-test.js` 的 55 处调用面已全走 `AgentPort`，只剩端点切换 `api.setBaseUrl` 与事件流订阅 `api.events.*`，两条都由 `verify:repo` 钉），地址发现在**测试夹具**里必须离线桩掉（真实现会扫本机进程） |
 | `src/user-side/` | **0.2.0 新增（平台解耦 B5 / B6）**：`runtime-registry.mjs`——**内置**用户平台注册表（与 Agent 侧同构：中立、同步、未注册即抛错）；`builtin.mjs`——唯一装配点（现只有 `adapters/qq`）；`user-platform.mjs`——中立门面（`buildSendCall` / `sendAction` / `previewSegments` / `describeBackend` / `readBackendInfo` / `supportsUserCapability` / `userPlatformLimits` / `transportRegistry` / `configureUserPlatformInbound` / `startUserPlatformInbound`，全转发函数以便运行期切平台）；`segments.mjs`——11 种中立消息段与 `degradeSegments`（能力降级唯一实现）；`outbound.mjs`——`sendAction`（先降级再选实现）；`transport.mjs`——**插件**平台注册表（带 owner、可批量注销、内置 id 冲突拒绝）；`event.mjs`——`validateUnifiedEvent`（补全 `platform`/`account`，防插件伪造）；`inbound.mjs`——`createInboundPipeline`（**收消息唯一入口**：`raw → 校验 → 准入 → 会话映射 → 唤醒`，四步顺序写死、永不抛错）与 `INBOUND_DROP`；`metadata.mjs`——控制台元数据的唯一拼装处（`userPlatformMetadata` / `userPlatformDescriptor` / `resolveSendTarget`，`/api/platforms/registry` 与 `/api/send/*` 都只经它，页面不再写死平台名）；`prompt.mjs`——平台提示词的读写与渲染；`sticker.mjs`——表情库的**中立门面**（`loadStickerStore` / `buildStickerContext` / `resolveStickerIntent` / `applyStickerNote` / `collectPolicyOf` / `describeLimits` 等全部转发给当前用户平台的 `sticker` 实现，缺实现直接抛错）；`adapters/qq/`——OneBot 动作名与参数构造（`onebot.mjs`）、入站订阅与报文翻译（`inbound.mjs`，平台 `connect()` 的来源）、报文映射（`segments.mjs`）、HTTP 发送与 426 提示（`transport.mjs`）、后端称呼（`qq-backend-label.js`，文件名与导出名是 0.1.x 公开契约，不得改名）、表情库（`sticker/library.mjs` 库与选图、`sticker/describe.mjs` 一键补说明、`sticker/index.mjs` 汇总）；`adapters/qq/sticker-collect.js`——收藏的 NapCat 细节（临时文件回退、按 md5 回查、写备注） | 新增用户平台（微信 / B 站等）时加 `src/user-side/adapters/<id>/` + `builtin.mjs` 一行；`bridge.js` 只经门面（`verify:repo` 与 `test-platform-adapters` 双向钉）；段类型/降级表只能改 `segments.mjs`，改后跑 `test-unified-segments` 与 `test-transport-plugin` |
@@ -56,7 +56,7 @@ qq-bridge-nexus/             ← 仓库根 = 项目根（QQ ↔ DSH 桥接）
 | `public/` | 浏览器静态资源：`console/`（桥接自带控制台）下分 `index.html`（骨架）、`css/`（设计令牌 `tokens.css` + 全局层 `base.css`/`layout.css`/`grid.css` + 工具类 `utilities.css`）、`components/<name>/`（组件与它的 `<name>.css` 同住）、`pages/<id>/`（页面自包含目录：`page.html` 片段 + `page.css` 私有样式 + `page.js` 页面模块，`init()` 由路由器调用）、`js/`（公用模块：`app.js` 装配 + `api/ui/router/timezone` + `registry.js` 平台注册表查询与中文标签表）、`img/favicon.svg`；另有 `control-center/`（v0.4.0 控制中心：`index.html` + `app.css` + `app.js`，见 `guides/CONTROL_CENTER.md`） | 页面/样式/逻辑分文件维护，静态资源由 `src/http/static.mjs` 统一守卫；新增或搬迁页面要同步 `scripts/console-source.mjs` 与 `scripts/test-console-static.mjs`；页面里不要再写内联 `style`，需要新的宽度/间距就加到 `utilities.css` |
 | `roles/` | 人格卡（`小鲸鱼.md` / `傲娇助手.md` / `README.md`）：控制台「人格与角色」页可编辑，保存即生效（二代仿真里是下一次唤醒或选「立即」时生效） | 用户内容，别乱动 |
 | `assets/` | 仓库用图片等资源（`deepseek娘.png`；`project-intro.mp4` 已改为 Release 附件、不入库） | 别加体积大的二进制 |
-| `audio/` | **语音库**（用户的真实音频）。桥接的 AI 语音工具只能发这里的文件；独立 `voice-tool` 默认也指向这里 | **用户文件，绝不删除/移动** |
+| `audio/` | 默认只读音频素材库，实际位置由 `media.audio.dir` 指定 | 用户文件，不随媒体工件清理 |
 | `state/` | **运行时数据**（会话映射、模式、角色、日志、锁、令牌）；消息链路的台账也在这里：`state/inbox/`（事件流）、`state/turn-log.jsonl`（回合）、`state/split-merges.jsonl`（分条合并）、`state/outbox-failures.jsonl`（出站失败）、`state/scheduling.jsonl`（唤醒/投递）、`state/prompt-budget.jsonl`（按块记账）、`state/turn-archive.jsonl`（回合行为指标）。`.gitignore` 排除；扩展平台的运行态在 `state/extensions/`（hub-token、secrets、logs） | **用户数据，绝不删除/移动** |
 | `docs/` | 全部文档，按用途分子目录（见第三节） | 见第三节 |
 | `node_modules/` `.npm-cache/` | 依赖与 npm 缓存 | 忽略 |
@@ -74,7 +74,7 @@ qq-bridge-nexus/             ← 仓库根 = 项目根（QQ ↔ DSH 桥接）
 | `test-dsh-*.mjs` | **需要活的 DSH**（不在 `test:audit` 里）：`test-dsh-auth.mjs`（鉴权链路）、`test-dsh-inbox-projection.mjs`（会话队列投影解析，离线）、`test-dsh-session-retire.mjs`（退役会话的端到端回归）、`test-dsh-v2-wait.mjs`（preset 工具面） | 保留（改 DSH 契约时必须跑） |
 | `test-audit-*.mjs` | test-audit 的子模块（`test-audit-bridge` / `-protocol` / `-security` / `-setup` 及其 `-helpers`/`-guards`），被上一个直接运行 | 保留 |
 | `test-console-ui.mjs` + `console-ui-*.json` / `console-ui-fixture.mjs` / `fixtures/` | 控制台**离线浏览器回归**与基线（`npm run test:console-ui` / `npm run preview:console`），说明见 [guides/CONSOLE-UI-TESTING.md](../guides/CONSOLE-UI-TESTING.md) | 保留（基线只在后端契约真变时才重录） |
-| `send-*.mjs` | 面向 SnowLuma/QQ 的**真发送**小工具（`send-voice.mjs` 走桥接；`send-test-group.mjs` 发测试群） | 保留，但注意会真的发消息 |
+| `send-*.mjs` | 平台实发工具，如 `send-test-group.mjs` | 会发送真实消息，不在隔离回归中运行 |
 | `setup-*.mjs` | **安装/初始化**：`setup-dsh.mjs` 现在是**兼容薄壳**，转发到 `scripts/install-agent-platform.mjs dsh`（幂等） | 保留（旧文档/快捷方式仍在用） |
 | `build-artifacts.mjs` + `install-agent-platform.mjs` + `agent-platform-adapters.mjs` | **产物链路调度层**（P1）：`agent-platform-adapters.mjs` 负责发现/校验 `profiles/agent-platforms/<id>/adapters/*.mjs`；`build-artifacts.mjs` 跑 `planArtifacts()` 并写盘（`--check` 只比对）；`install-agent-platform.mjs` **先 build 再 install**。三者**刻意不 import `src/`**（只依赖 Node 内置模块），离线夹具只需拷 `scripts/` 子集 + `profiles/` 整棵 | 保留；配套 `npm run build:artifacts` / `verify:artifacts` / `test:artifact-pipeline` |
 | `build-agent-preset-patches.mjs` | **兼容薄壳**：re-export 旧 API（`buildPatches` / `patchFileFor` / `renderPatch`…），实现委托给 DSH build 适配器 | 保留（不改行为）；新代码直接用 `npm run build:artifacts` |
@@ -166,18 +166,3 @@ docs/
 - `scripts/audit-bridge-harness.mjs`、`scripts/dsh-modules.mjs`（被测试/工具引用）
 
 ---
-
-## 五、独立工具 `voice-tool/`（与本仓库平级，不随仓库发布）
-
-| 路径 | 作用 |
-| --- | --- |
-| `voice-tool/voice-cli.mjs` | 命令行：交互菜单 / `send` / `list` / `check` / `remove` / `status` |
-| `voice-tool/voice-gui.mjs` | 图形界面：只监听 127.0.0.1 的本地小服务 + 一次性令牌 + 浏览器 UI |
-| `voice-tool/public/voice.html` | 图形界面前端（拖拽上传、试听、音量、发送、历史） |
-| `voice-tool/发语音.cmd` | 命令行启动器（纯 ASCII，双击即用） |
-| `voice-tool/config.json` | 工具自己的配置（**可选**）。本机显式把 `voice.voiceDir` 指向 `../qq-bridge/audio`，让已有音频继续可见 |
-| `voice-tool/config.example.json` | 配置模板 |
-| `voice-tool/state/` | 运行时：`voice-gui-url.txt`（当前界面地址 + 一次性令牌） |
-
-共享内核**不复制**：工具经 `../qq-bridge/src/voice-core.js` 与 `../qq-bridge/src/snowluma-conn.js`
-引同一份实现（qq-bridge 里的 `src/send-voice-lib.js` 也是转发这同一份）。

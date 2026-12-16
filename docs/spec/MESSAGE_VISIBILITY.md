@@ -1,10 +1,9 @@
 # 消息可见性：图片、卡片与合并转发
 
-> 状态：方案（待评审，未实施）。
+> 本文保留消息段、卡片与转发的设计依据。当前媒体接口与行为以[媒体收发与原件引用](MEDIA_IO_MODEL.md)为准。
 > 本文定义"消息从平台进来，到模型看见"这条链路的目标形态，覆盖图片、表情、卡片、小程序、合并转发（含多层级嵌套）。
 > 段模型的平台无关部分在 `src/user-side/*`，QQ 特有部分在 `src/user-side/adapters/qq/`。本文明确标出哪些是核心、哪些是平台实现。
 > 相关：[PLATFORM_DECOUPLING.md](./PLATFORM_DECOUPLING.md)（中立消息段与降级规则）、[PROMPT_BUDGET.md](./PROMPT_BUDGET.md)（注入预算）。
-> 实施规格：`docs/_internal/MEDIA_PIPELINE_SPEC.md`；任务清单 `docs/_internal/MEDIA_PIPELINE_TASKS.md`；偏差记录 `docs/_internal/MEDIA_PIPELINE_DEVIATIONS.md`。
 
 ---
 
@@ -116,11 +115,11 @@ if (!isAgentSession(key)) {
 
 而 `isAgentSession` = `passthroughOf(key)` = `agentPresetOf(key) === 'agent-default'`（`:4177-4179`、`:4153-4158`）。本机 `config.json` 的 `agentPreset` 是字符串 `"qq-chat"`，被归一化成 `injected`，于是**默认配置下恒为 false**，工具永远 403。更讽刺的是错误文案说的"已自动内联"，正是 2.4 里那条不可达的分支。
 
-图片能力位写在 `profiles/platforms/qq/platform.yml` 的 `actions.supports`；MCP 侧 `src/actions/groups/say.mjs`、`src/actions/groups/admin.mjs` 负责把 `image.data`/`image.mimeType` 变成真正的 `{ type:'image', mimeType, data }` 内容块，图片按能力表直投（§3.2b）。
+图片能力位写在 `profiles/platforms/qq/platform.yml` 的 `actions.supports`；MCP 侧 `src/actions/groups/say.mjs`、`src/actions/groups/admin.mjs` 负责把 `image.data`/`image.mimeType` 变成真正的 `{ type:'image', mimeType, data }` 内容块，图片按能力表直投（§3.2）。
 
 **模型实际看到的**：文本只有 `[图片]`；快照 JSON 里 `media` 的 `file`/`url` 被 `src/model-view.js:23-42 compactMedia` 删掉，只剩 `{kind:'image', index:1}`；`hasMedia: true` 是唯一线索。
 
-模型收不收图不再靠配置声明：桥接把图按能力表投递，被拒时记下错误码（`MODEL_DOES_NOT_SUPPORT_IMAGES`）并改投占位（§3.2b）。
+模型收不收图不再靠配置声明：桥接把图按能力表投递，被拒时记下错误码（`MODEL_DOES_NOT_SUPPORT_IMAGES`）并改投占位（§3.2）。
 
 ### 2.5 卡片：三层全缺
 
@@ -159,146 +158,11 @@ formatForwardResponse(ndata, { maxMessages: 3, maxCharsPerMessage: 120 });      
 2. **渲染与存储分离**：`describeSegments()` 只负责拼模型可见文本；消息记录里存的是段列表本身。
 3. **一条消息一份身份 + 一份段列表**：渲染文本由段列表派生，不再另存一份 `text` 作为唯一真相（`text` 保留为便于检索的派生缓存）。
 
-### 3.2 媒体（核心管线 + 平台取数）
+### 3.2 媒体可见性
 
-四段分层。前三段是**核心**（与平台无关），第四段才由平台各自实现：
+原件引用是消息可见性的一部分。已授权的模型能看到媒体类型、编号及必要元数据。平台私有来源留在桥接内。按需读取、撤回、模型能力协商、预算和故障处理见[媒体收发与原件引用](MEDIA_IO_MODEL.md)。
 
-**① 引用（ref）** —— 消息段里只放引用，不放字节：
-
-```ts
-MediaRef = {
-  kind: 'image' | 'audio' | 'video' | 'file' | 'sticker'
-  origin: string                     // 'qq' / 'telegram' / …
-  ref: { url?, path?, fileId?, raw? } // 平台能拿到什么就填什么
-  mime?, bytes?, width?, height?, durationMs?, name?
-  expiresAt?                          // url 的有效期（拿不到就不填）
-}
-```
-
-**② 物化（materialize）** —— 真要投递前的一次性动作，可失败、可观测：
-
-```
-probe → cache（命中即用） → download(timeout, maxBytes) → normalize(mime / 尺寸) → encode（按执行体能力）
-```
-
-失败必须产出**带原因的占位**（例如「有一张图片，下载失败：403」），不允许静默消失——这是社区里最常见的坑（NoneBot 插件下载失败直接 `continue`，模型连"原本有张图"都不知道）。
-
-**③ 能力（capability）** —— 每个 Agent 平台声明自己能收什么：
-
-```ts
-AgentMediaCapability = {
-  image: { maxBytes, maxPerMessage, maxTotalBytes, maxPixels, mediaTypes }  // 由该平台的 image renderer 声明
-  audio: { native: boolean }   // false ⇒ 必须转写成文本
-  video: { native: boolean }   // false ⇒ 抽帧或只给路径
-  file:  { native: boolean }   // false ⇒ 只给路径
-}
-```
-
-能力**不写死在桥接里**：每个 Agent 平台注册自己的 renderer（§3.2b），能渲染哪些 `kind`、各自限制多少，都由 renderer 声明；没有对应 renderer 的模态自动降级。
-
-执行体侧实证（决定能力表必须分平台）：
-
-| 事实 | 证据 |
-| --- | --- |
-| prompt 内容只有 `text` 与 `image` 两种 part：`{type:'image', mediaType, data(base64), name?}` | `dsh-attachment/src/types.ts:100-107` |
-| 宿主会把 base64 图升格成 durable attachment，调用方无法引用没上传过的附件 | `dsh-attachment/src/types.ts:94-99` |
-| 模型模态只有 `text` / `image`；不支持时报 `MODEL_DOES_NOT_SUPPORT_IMAGES` | `dsh-llm/src/types.ts:238-244`、`dsh-api-session-controller/src/commands.ts:353-357` |
-| 图片限制由部署解析：`maxImageBytes / maxImagesPerMessage / maxMessageImageBytes / maxImagePixels / maxImageDimension / mediaTypes` | `dsh-attachment/src/types.ts:74-82` |
-| **没有音频通道、没有视频通道** | 同上，`PromptContentPart` 无 audio/video 分支 |
-
-因此：**语音必须转写成文本**（或作为文件给路径），**视频必须抽帧成图片**（或只给路径）——这不是策略选择，是执行体契约。
-
-**④ 投递（delivery）** —— 纯函数决定哪些直投、哪些给提示：
-
-```
-mediaInjectionPolicy({ chatKind, session, mediaList, capability, budget })
-  → { inline: MediaRef[], hints: string[], dropped: { ref, reason }[] }
-```
-
-- 默认：**私聊与「@ / 引用 bot」触发的回合**在预算内直投；**群聊**默认只给提示与工具入口（噪音与成本），可按会话覆盖。
-- 模态不支持：图片 → 提示 + `get_message_images` 工具；音频 → 转写文本，无转写能力则明确提示"有语音但听不到"；视频 → 提示（可选抽帧）。
-- 预算三档：单条张数、单轮总字节、会话总预算；超出的进 `dropped` 并转提示，**不静默截断**。
-
-**这套分层带来的平台中立性**：用户平台只负责把原生段填成 `MediaRef`（QQ 用 `url`/`file`/`get_image`，其他平台用自己的字段）；执行体只负责声明能力并接受已物化的结果（DSH 收 base64 image part，ACP 收 image content block）。中间三段是同一份代码，新增平台不需要重写媒体处理。
-
-**参考的既有实现**（调研结论，供对照）：
-
-- AstrBot：组件只存 `file/url/path` 原始引用，由统一 `MediaResolver` 懒加载（`astrbot/core/utils/media_utils.py:657`）；「先归一化（`PreProcessStage`）再整形（`collect_initial_request`）」的两段式与我们①②的分界一致。
-- LangBot：收消息即转 base64 并保留 url，请求前再刷新一次 url（`src/langbot/pkg/platform/image_urls.py`），对会过期的链接更稳，代价是存储膨胀。
-- 共识：统一「段/元素数组 + 媒体只放引用」，失败给原因占位；有分歧的是「媒体处理放在适配器层还是消费层」——我们选**中间层**（物化器），因为桥接同时面对两个平台平面。
-
-### 3.2b 可配置与可扩展：整条链路都是开放的（已定）
-
-**一条硬约束决定了整块设计**：DSH 的 `session.modelCatalog` 返回的 `ModelCatalogModel` 只有 `id / name / description / reasoning / badge`（`dsh-api-session-controller/src/types.ts:111-118`），**不向客户端暴露 `inputModalities`**；宿主只在执行时用 `model.inputModalities` 校验，不支持就报 `MODEL_DOES_NOT_SUPPORT_IMAGES`（`dsh-api-session-controller/src/commands.ts:353-357`）。
-
-因此桥接**无法预先知道**某个模型能不能收图。
-
-**扩展面不是"语音/视频"，而是管线的每一段。** 核心只固定四段与它们之间的数据形状，每段都由注册表填充：
-
-| 段 | 核心职责 | 谁来实现 | 注册点 |
-| --- | --- | --- | --- |
-| `kind` 词表 | `MediaRef.kind` 是开放词表，核心不认识也必须原样透传 | 平台适配器 / 插件可新增模态 | `registerKind({ id, describe, schema })` |
-| `resolve` 取数与物化 | probe → cache → download → 落到本地字节 | 用户平台（QQ 用 url/file/get_image）；插件可加新的取数源 | `registerResolver({ kinds, available, resolve })` |
-| `transform` 处理 | 转写、抽帧、描述、压缩、OCR…产出文本或新字节 | 内置若干，插件扩展 | `registerTransformer({ id, kinds, available, run })` |
-| `render` 投递 | 把已物化结果变成该执行体的原生 part | Agent 平台适配器（DSH 产出 image part，ACP 产出 image block，未知平台产出路径） | `registerRenderer({ agent, kinds, render })` |
-
-`mediaInjectionPolicy()` 只做一件事：按配置与当前能力，把一条 `MediaRef` 排成 **`kind → strategy → resolver/transformer 链 → renderer`**，再交给预算裁剪。
-
-**① 配置（全局配置 → 扩展功能页）—— 按模态 × 按段，都可覆盖**
-
-```jsonc
-{
-  "media": {
-    "defaults": { "strategy": "auto", "budget": { "maxItems": 3, "maxBytes": 8000000, "maxPixels": 4000000 } },
-    "kinds": {
-      "image": { "strategy": "auto" },                                  // auto | direct | hint
-      "audio": { "strategy": "transcribe", "transformers": ["whisper"] },// auto | direct | transcribe | hint
-      "video": { "strategy": "hint",     "transformers": [], "maxFrames": 6 },
-      "file":  { "strategy": "path" }
-    },
-    "transformers": { "whisper": { "endpoint": "", "model": "", "apiKey": "" } },
-    "resolvers":    { "qq": { "timeoutMs": 15000, "maxBytes": 8000000 } },
-    "cache":        { "days": 3 }
-  }
-}
-```
-
-- 未知 `kind`（插件新增的模态）自动落到 `defaults`，不报错、不丢弃；
-- `strategy` 的取值是**该模态可用的策略集合**，由已注册的 renderer/transformer 决定；控制台只列真能用的；
-- `kinds.<kind>.transformers` 是**优先清单**：同一策略有多个实现时按这个顺序挑；点了名的都不可用就按「配置的处理组件当前不可用」提示，不会换成用户没选的组件；
-- `transformers` / `resolvers` 里出现未注册的 id 时，配置保存阶段就拒绝（不留"配了但不生效"的静默失败）。
-
-**工件存储**：物化结果按内容落在 `state/media/inbound/<两位前缀>/m_<sha256 前 16 位>.bin`（同内容只存一份），索引与统计另存 `index.json` / `refs.json` / `stats.json`；派生物在 `state/media/derived/<id>/`。默认保留 **3 天**（`media.storage.days`，范围 1–30）且总量不超过 **512MB**（`media.storage.maxBytes`），超期或超量按最旧优先淘汰，**每小时**跑一次 sweep，启动与保存配置时也各跑一次。控制台「扩展功能」页可看用量，清理走同一套 sweep。
-
-**② 能力自学习（模型能力不可查询，只能试）**
-
-- 首次直投失败且错误码属于 `MODEL_DOES_NOT_SUPPORT_IMAGES` / `UNSUPPORTED_CONTENT` → 把 `(provider, model)` 记为不可收图，本轮改用占位或转写重投；
-- 记录存 `state/media-capability.json`，按 `provider/model` 键；切换模型或用户点「重新探测」时清除；
-- 「看图能力」于是不再是配置项，也不再是硬编码白名单（旧实现见 `src/dsh-model.js:32-35`，只收录两个模型，表外一律当看不见）。
-
-**③ 注册表（核心公开接口，插件与内置实现同一形状）**
-
-```js
-ctx.media.registerKind({ id, describe });
-ctx.media.registerResolver({ kinds, available, resolve });      // → { bytes, mime, meta }
-ctx.media.registerTransformer({ id, kinds, available, run });   // → { text?, bytes?, meta? }
-ctx.media.registerRenderer({ agent, kinds, available, render });// → PromptContentPart[]
-```
-
-- 内置 resolver：`qq`（OneBot `url` / `file` / `get_image`）、`http`（通用下载）。
-- 内置 transformer：`transcribe`（可配端点与密钥）、`frames`（ffmpeg 抽帧，未安装则不注册）、`shrink`（压缩到预算内）、`placeholder`（生成带原因的占位文本）。
-- 内置 renderer：DSH 的 `image-part`（`{type:'image', mediaType, data}`）、通用的 `path`（给本地路径）、`text`（只给文本）。
-- **新增一个 Agent 平台只需注册一个 renderer**；新增一个用户平台只需注册一个 resolver；新增一种模态只需 `registerKind` + 一个 resolver。
-
-**④ 默认策略（已定）**
-
-| 模态 | 私聊 / @ 或引用 bot 的回合 | 群聊 |
-| --- | --- | --- |
-| 图片 | 预算内直投 | 只给提示 + 工具入口 |
-| 语音 | 有转写 transformer 则转写，否则占位 | 同左（转写成本低） |
-| 视频 | 默认占位；配了 `frames` 才抽帧 | 占位 |
-| 文件 | 给路径 + 名称 + 大小 | 同左 |
-| 未知模态 | 走 `defaults.strategy`；至少给一句「有一条 <kind> 消息」 | 同左 |
+「平台配置 → 调度机制 → 消息注入」决定当前回合的消息窗口。展开附件使用「全局配置 → 媒体处理」的策略与预算。附件已给出引用、原件已取回、执行体受理内容和模型正确识别是四种不同结果。
 
 ### 3.3 卡片（核心形状 + 平台解析）
 
@@ -347,13 +211,13 @@ ctx.media.registerRenderer({ agent, kinds, available, render });// → PromptCon
 | --- | --- | --- |
 | C1 | 新增 `src/user-side/segments.mjs` | 段类型开放词表、`isKnownSegment`、`describeSegments`、`card`/`media` 渲染规则；未知段原样透传 |
 | C2 | 段模型消费方 | 去掉"占位即 text"的路径；渲染层统一走 `describeSegments` |
-| C3 | 媒体管线 | 新增 `src/user-side/media.mjs`：`MediaRef` 构造与校验、物化器（probe/cache/download/normalize/encode）、`AgentMediaCapability` 类型与能力表解析；新增 `mediaInjectionPolicy()`（纯函数，可单测）；接入唤醒路径 |
-| C3b | 能力探测 | 不依赖模型目录（`ModelCatalogModel` 不暴露 `inputModalities`）：由直投失败的错误码 `MODEL_DOES_NOT_SUPPORT_IMAGES` / `UNSUPPORTED_CONTENT` 驱动，按 `provider/model` 记入 `state/media-capability.json`，控制台可「重新探测」 |
+| C3 | 媒体管线 | `src/media/` 处理引用、取件、策略与交付，平台适配器管理来源 |
+| C3b | 能力探测 | 按执行体、模型和协议能力记录明确的图片拒收，重试时保留文本与引用 |
 | C4 | 转发整形 | `src/forward.js` 的 `formatForwardResponse` 增加 `maxDepth` 与总预算；`segmentNestedForwardId` 认 `node`；`segmentMedia` 认 `mface` |
 | C5 | 消息存储 | 记录里保留段列表（按上限裁剪），使回查不再依赖平台重取 |
-| C6 | 注册表 | `ctx.media` 的四个注册点（`registerKind` / `registerResolver` / `registerTransformer` / `registerRenderer`）与内置实现；插件走同一接口 |
+| C6 | 注册表 | `ctx.media` 提供类型、定位、取件、处理、投递与生成六个注册点 |
 | C7 | 配置 | `config.media`（defaults / kinds / transformers / resolvers）的 schema、默认值、校验（未注册 id 在保存阶段拒绝）与读写接口 |
-| C8 | 控制台 | 「扩展功能 → 媒体处理」：按模态的策略与预算、已注册 resolver/transformer/renderer 及其可用性与来源、重新探测按钮 |
+| C8 | 控制台 | 「全局配置 → 媒体处理」管理策略、预算、组件、音频素材、近期结果和工件 |
 
 ### 4.2 QQ 平台适配器
 
@@ -387,22 +251,16 @@ ctx.media.registerRenderer({ agent, kinds, available, render });// → PromptCon
 4. **（已实施，M3）** `isAgentSession` 拦截图片工具的 403 已删除。
 5. **（已实施，M4）** `nestedPreviews` 固定 `≤5 / 3 条 / 120 字` 的硬编码：改为 `readForwardTree()` 按 `config.forward` 递归 + 全树共享预算。
 6. **（已实施，M4）** `segmentNestedForwardId` 只认 `forward`：现在 `node` 与 `forward` 同等对待。
-7. **（已实施，M3）「看图能力」整条旧链路**：`src/dsh-model.js` 的 `KNOWN_VISION` 硬编码表、`VISION_SETTINGS` 的 `auto/yes/no` 手选、`knownVision()`、`canSeeImages()`、`normalizeVisionSetting()`，以及 `mediaTextParts()` / `mediaTextEntries()` 的文字占位口径——全部删除，由 §3.2b 的能力自学习与统一占位替代。
+7. **（已实施，M3）「看图能力」整条旧链路**：`src/dsh-model.js` 的 `KNOWN_VISION` 硬编码表、`VISION_SETTINGS` 的 `auto/yes/no` 手选、`knownVision()`、`canSeeImages()`、`normalizeVisionSetting()`，以及 `mediaTextParts()` / `mediaTextEntries()` 的文字占位口径——全部删除，由 §3.2 的能力自学习与统一占位替代。
 8. **（已实施，M3）** 配置项 `platforms.agents.<agent>.options.vision` 删除；控制台「Agent 平台 → 模型 → 看图」控件与 `buildCatalogView()` 里的 `vision` 字段删除。
 
 ---
 
 ## 6. 决策点
 
-### V1 默认投递策略（已定：V1-a）
+### V1 默认投递策略
 
-选定「私聊与「@ / 引用 bot」的回合直投、群聊只给提示 + 工具入口」，落成配置见 §3.2b（`media.image.strategy` 与预算）。曾经考虑过的另两种：全按需（多一次工具往返，模型常不调，等于看不见）、全直投（群聊噪声与成本高，群里的图多数与 bot 无关）。
-
-**配套已定项**：
-
-1. `isAgentSession` 的 403 限制**删除**——它没有安全意义，唯一效果是把功能关掉。
-2. 语音与视频：核心提供「直投 / 转写 / 抽帧 / 占位」四种策略，可配置（全局配置 → 扩展功能页），并可通过插件注册 handler 扩展（§3.2b）。
-3. 「看图能力」配置项整条链路废弃，由能力自学习替代（§3.2b、§5 第 7–8 条）。
+私聊及群聊直接提问按模型能力和预算处理。段内续谈可沿用直接对话信号。旁观群聊和近期历史保留引用，必要时通过 `media` 动作按需读取。
 
 ### V2 卡片解析范围
 

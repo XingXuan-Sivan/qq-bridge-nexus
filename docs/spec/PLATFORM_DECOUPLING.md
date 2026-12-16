@@ -76,7 +76,7 @@
 `key()` 现在是进程级单例（`configureKeys()`，`key.mjs:113-120`）。多平台并存下必须二选一：
 
 - **主流程显式传参**：事件对象带 `platform` / `account`，所有 key 构造从事件派生。
-- **辅助模块走上下文**：`src/social/*`、`scheduler`、`voice-core` 等 15 个 import 了 `session/key.mjs` 的模块，用 `withAddress({ platform, account }, fn)`（AsyncLocalStorage，bridge 已有 `behaviorContext` 先例）包裹。
+- **辅助模块走上下文**：`src/social/*`、`scheduler` 等 import 了 `session/key.mjs` 的模块，用 `withAddress({ platform, account }, fn)`（AsyncLocalStorage，bridge 已有 `behaviorContext` 先例）包裹。
 
 落地规则：
 

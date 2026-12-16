@@ -19,8 +19,20 @@ test('媒体处理器按操作和类型组合，生成器可复用，优先级�
   assert.deepEqual((await registry.processBytes('prepare', input)).bytes, input.bytes);
   remove();
   await assert.rejects(registry.processBytes('prepare', input), /没有/);
-  const stop = install('pending', 1, () => new Promise(() => {}));
+  const started = Promise.withResolvers();
+  const stop = install('pending', 1, () => new Promise(() => started.resolve()));
   const result = registry.processBytes('prepare', input);
+  await started.promise;
   stop();
   await assert.rejects(result, { name: 'AbortError' });
+});
+
+test('等待目标处理器的异步检测，不探测无关组件', async () => {
+  let unrelated = 0;
+  const entry = { id: 'sample', operation: 'decode', kinds: ['file'], available: async () => true, run: ({ bytes }) => ({ bytes }) };
+  const registry = createMediaRegistry({ processors: [entry,
+    { ...entry, operation: 'other', id: 'other', available: () => ++unrelated }] });
+  const result = await registry.processBytes('decode', { kind: 'file', bytes: Buffer.from('ok') });
+  assert.equal(result.bytes.toString(), 'ok');
+  assert.equal(unrelated, 0);
 });

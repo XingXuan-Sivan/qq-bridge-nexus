@@ -22,11 +22,12 @@ function render(state) {
       ['语音发送与试听', '检查时长、调整音量或统一响度'],
       ['插件调用', '生成缩略图、视频预览和标准音频'],
     ].map(([name, purpose]) => ({ cells: [name, purpose, tag] })),
-    fit: true, refresh: true, actions: detect + install,
-    meta: esc([state.platform, state.source].filter(Boolean).join(' · ') + version),
+    fit: true, pager: false, refresh: true, actions: detect + install,
   });
+  const summary = [state.platform, state.source].filter(Boolean).join(' · ') + version;
+  const note = state.error || (state.busy ? '工具正在后台准备，原件引用和原生投递仍可使用。' : '');
   root.innerHTML = cardHtml({ title: '音视频工具', body: table,
-    description: esc(state.error || '') || (state.busy ? '工具正在后台准备，原件引用和原生投递仍可使用。' : '') });
+    description: [summary, note].filter(Boolean).map(esc).join('<br>') });
   initDataTables(root, { onRefresh: () => load() });
   root.querySelector('[data-action="detect"]').onclick = () => load('detect');
   const button = root.querySelector('[data-action="install"]');

@@ -69,6 +69,7 @@ function matches(entry, kind) {
  * @param {Array<object>} [seed.kinds]         [{ id, describe, schema }]
  * @param {Array<object>} [seed.resolvers]     [{ id, kinds, available, resolve }]
  * @param {Array<object>} [seed.transformers]  [{ id, kinds, strategy, available, run }]
+ * @param {Array<object>} [seed.processors]    [{ id, kinds, operation, available, run }]
  * @param {Array<object>} [seed.renderers]     [{ agent, kinds, available, render, limits }]
  */
 export function createMediaRegistry(seed = {}) {
@@ -136,7 +137,13 @@ export function createMediaRegistry(seed = {}) {
     }
     const deadline = AbortSignal.timeout(Math.min(timeoutMs, 120000));
     signal = signal ? AbortSignal.any([signal, deadline]) : deadline;
-    const pool = processors.filter(p => p.operation === operation && matches(p, input.kind) && enabled(p));
+    const candidates = processors.filter(p => p.operation === operation && matches(p, input.kind));
+    const pool = (await bounded(Promise.all(candidates.map(async entry => {
+      const ready = enabled(entry);
+      const probe = probes.get(entry);
+      if (probe?.pending) await probe.pending;
+      return (probe ? probe.ok : ready) && processors.includes(entry) ? entry : null;
+    })), signal)).filter(Boolean);
     const run = async index => {
       signal.throwIfAborted();
       const current = pool[index];
@@ -294,6 +301,7 @@ export function createMediaRegistry(seed = {}) {
   registerKind({ id: 'file', describe: () => '文件' });
   registerKind({ id: 'card', describe: () => '卡片' });
 
+  for (const entry of seed.processors ?? []) registerProcessor(entry);
   for (const entry of seed.generators ?? []) registerGenerator(entry);
   for (const entry of seed.kinds ?? []) registerKind(entry);
   for (const entry of seed.resolvers ?? []) registerResolver(entry);

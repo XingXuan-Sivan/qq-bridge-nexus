@@ -16,3 +16,11 @@
 - 托管包来自 [FFmpeg-Builds](https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/tag/autobuild-2026-11-30-12-45) 的 LGPL 构建。安装时按清单验证完整性，工具保存在插件数据目录的 runtime 下。媒体转换的临时文件用完即清理。
 
 关闭插件后不会再使用本插件抽帧，也无法通过本插件校验和处理待发送语音。发送权限和频率仍由桥接控制。
+
+## 提前准备托管包
+
+在 Nexus 根目录执行以下命令。离线导入和自动下载使用同一份版本与 SHA-256 清单。请在启动前准备，或在准备完毕后去插件界面点击「重新检测」。
+
+- 查看当前系统所需的文件地址、字节数和摘要用 `node scripts/prepare-media-av.mjs --info`。
+- 有网络时可执行 `node scripts/prepare-media-av.mjs --download`。
+- 离线机器可先在另一台电脑下载目标系统对应的原始压缩包，拷贝后执行 `node scripts/prepare-media-av.mjs "压缩包路径"`。无需解压。

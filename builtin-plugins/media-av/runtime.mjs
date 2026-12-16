@@ -35,13 +35,14 @@ async function digest(file, signal) {
   return hash.digest('hex');
 }
 
-export async function verifyArchive(stream, file, spec, signal) {
+export async function verifyArchive(stream, file, spec, signal, progress) {
   const hash = createHash('sha256');
   let size = 0;
   await pipeline(stream, async function* (chunks) {
     for await (const part of chunks) {
       size += part.length;
       if (size > spec.size) throw new Error('安装包超过预期大小');
+      progress?.(Math.floor(size * 100 / spec.size));
       hash.update(part);
       yield part;
     }
@@ -59,10 +60,11 @@ async function readActive(root, signal) {
   return tools;
 }
 
-export async function install(root, parent, { archive, request = fetch } = {}) {
+export async function install(root, parent, { archive, request = fetch, progress } = {}) {
   if (!build) throw new Error('当前系统请使用本机工具');
   const signal = AbortSignal.any([parent, AbortSignal.timeout(15 * 60_000)]);
   await fs.mkdir(root, { recursive: true });
+  root = path.resolve(root);
   const tmp = await fs.mkdtemp(path.join(root, '.install-'));
   const id = randomUUID();
   const dest = path.join(root, id);
@@ -76,7 +78,7 @@ export async function install(root, parent, { archive, request = fetch } = {}) {
       if (!response.ok) throw new Error('下载失败 HTTP ' + response.status);
       stream = response.body;
     }
-    await verifyArchive(stream, file, build, signal);
+    await verifyArchive(stream, file, build, signal, progress);
     const prefix = path.basename(build.url).replace(/\.(zip|tar\.xz)$/, '') + '/bin/';
     const tar = process.platform === 'win32' ? path.join(process.env.SystemRoot, 'System32', 'tar.exe') : 'tar';
     await exec(tar, ['-xf', file, ...names.map(name => prefix + name + suffix)],
@@ -133,10 +135,12 @@ export function createRuntime(directory, config, { check = checkPair, prepare = 
     if (mode === 'custom' || (mode === 'auto' && custom)) {
       candidates.push(['指定路径', async () => {
         if (!custom || !path.isAbsolute(custom)) throw new Error('请填写本机工具目录的绝对路径');
-        return (await fs.stat(custom)).isDirectory() ? pair(custom) : { ...pair(path.dirname(custom)), ffmpeg: custom };
+        if ((await fs.stat(custom)).isDirectory()) return pair(custom);
+        if (path.basename(custom).toLowerCase() !== 'ffmpeg' + suffix) throw new Error('请指定 FFmpeg 工具目录');
+        return pair(path.dirname(custom));
       }]);
     }
-    if (mode !== 'custom') candidates.push(['插件托管', () => readActive(root, signal)]);
+    if (mode === 'auto' || mode === 'managed') candidates.push(['插件托管', () => readActive(root, signal)]);
     if (mode === 'auto' || mode === 'system') candidates.push(['系统环境', system]);
     let reason;
     for (const [source, load] of candidates) {
@@ -146,6 +150,7 @@ export function createRuntime(directory, config, { check = checkPair, prepare = 
         return { source, tools, version: await check(tools, signal) };
       } catch (e) { if (!reason || reason.code === 'ENOENT') reason = e; }
     }
+    if (reason?.code === 'ENOENT') throw new Error('未找到工具，请检查所选目录或准备托管工具');
     throw reason ?? new Error('没有可用的工具');
   }
   const canInstall = !!build && ['managed', 'auto'].includes(mode);
@@ -162,10 +167,16 @@ export function createRuntime(directory, config, { check = checkPair, prepare = 
           if (action !== 'startup' || !canInstall || config.autoDownload === false) throw e;
         }
       }
+      signal.throwIfAborted();
       if (!canInstall) throw new Error('当前模式或系统不支持托管安装');
       phase = '准备中';
-      active = await prepare(root, signal);
-    })().catch(e => { error = e.message.slice(0, 280); }).finally(() => {
+      active = await prepare(root, signal, {
+        progress: percent => { phase = percent < 100 ? '下载中 ' + percent + '%' : '校验与自检中'; },
+      });
+    })().catch(e => {
+      error = e.message === 'fetch failed' || e.message === 'terminated'
+        ? '工具包下载中断，请检查网络后重试，也可使用本机工具。' : String(e.message).slice(0, 280);
+    }).finally(() => {
       pending = null;
       phase = active ? '可用' : '不可用';
     });

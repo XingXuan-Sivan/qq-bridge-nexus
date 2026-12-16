@@ -45,3 +45,21 @@ test('表单组件对未知字段类型必须抛错（上面两条才有效）',
     /未知字段类型 checklist/,
   );
 });
+
+test('折叠表单分组使用标准面板，下一节不落入折叠内容', () => {
+  const host = fakeHost();
+  renderFields(host, [
+    { type: 'section', card: true, collapsed: true, label: '冷场试探', hint: 'A < B' },
+    { type: 'number', name: 'idle' },
+    { type: 'section', card: true, collapsed: true, label: '主动开话题' },
+    { type: 'number', name: 'topic' },
+    { type: 'section', card: true, label: '节奏' },
+    { type: 'number', name: 'pace' },
+  ]);
+  const groups = host.innerHTML.split('</details>');
+  assert.equal(groups.length, 3);
+  assert.match(groups[0], /^<details class="settings-group" data-default-open="closed"><summary>冷场试探<\/summary>/);
+  assert.match(groups[0], /A &lt; B.*id="idle"/s);
+  assert.match(groups[1], /^<details .*主动开话题.*id="topic"/s);
+  assert.match(groups[2], /^<section class="card card--surface".*id="pace"/s);
+});

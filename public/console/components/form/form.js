@@ -2,6 +2,7 @@
 // 设计口径见 docs/spec/CONSOLE_FORMS.md。所有工厂返回 HTML 字符串，与 components/table 的 dataTableHtml 一致；
 // 事件绑定、校验、回填交给 createForm()，页面不再自己读 DOM。
 import { esc } from '../../js/ui.js';
+import { collapseHtml } from '../collapse/collapse.js';
 import { alertHtml } from '../alert/alert.js';
 import { dataTableHtml } from '../table/table.js';
 
@@ -451,6 +452,7 @@ export function renderFields(host, spec, options = {}) {
   const out = [];
   let inSection = false;
   let sectionClose = '</fieldset>';
+  let fold = null;
   let gridOpen = false;
   let count = 0;
   const openGrid = () => { if (!inlineLayout && !gridOpen) { out.push('<div class="cols form-cols">'); gridOpen = true; } };
@@ -458,7 +460,12 @@ export function renderFields(host, spec, options = {}) {
   const closeSection = () => {
     if (!inSection) return;
     closeGrid();
-    out.push(sectionClose);
+    if (fold) {
+      out.push(collapseHtml({ title: fold.title, defaultClosed: true, body: out.splice(fold.start).join('') }));
+      fold = null;
+    } else {
+      out.push(sectionClose);
+    }
     inSection = false;
   };
   const spanClass = (span) => {
@@ -475,10 +482,8 @@ export function renderFields(host, spec, options = {}) {
       // 否则 fieldset 会被塞进栅格当列，整套 section 变成一列窄条。
       closeGrid();
       if (item.card === true && item.collapsed === true) {
-        // 默认收起的卡片：复用全局的 .card.is-group + details.settings-group（social-v2 / 插件页同一套），
-        // 不在这里另写折叠样式；分组卡本身是块级容器，宽度跟随所在页面根。
-        out.push(`<section class="card is-group"><details class="settings-group" data-default-open="closed"><summary>${esc(item.label ?? '')}</summary><div class="settings-content">${item.hint ? `<p class="form-section-hint">${esc(item.hint)}</p>` : ''}`);
-        sectionClose = '</div></details></section>';
+        fold = { start: out.length, title: item.label ?? '' };
+        if (item.hint) out.push(`<p class="form-section-hint">${esc(item.hint)}</p>`);
       } else if (item.card === true) {
         // 卡片式分组直接沿用卡片组件的 surface 变体：边框、圆角、内边距与弹窗里的分组卡同源，
         // 这里不另写 .form-section 的样式。

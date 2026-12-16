@@ -7,13 +7,14 @@
 const TEXT_ESCAPES = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
 const esc = (value) => String(value ?? '').replace(/[&<>"']/g, (c) => TEXT_ESCAPES[c]);
 
-export function collapseHtml({ id = '', title = '', body = '', open = false, persist = false, plain = false, className = '', elementId = '' } = {}) {
+export function collapseHtml({ id = '', title = '', body = '', open = false, persist = false, defaultClosed = false, plain = false, className = '', elementId = '' } = {}) {
   const classes = ['settings-group', plain ? 'is-plain' : '', className].filter(Boolean).join(' ');
   const attrs = [
     `class="${classes}"`,
     elementId ? `id="${esc(elementId)}"` : '',
     id ? `data-collapse-id="${esc(id)}"` : '',
     persist && id ? `data-collapse-persist="${esc(id)}"` : '',
+    defaultClosed ? 'data-default-open="closed"' : '',
     open ? 'open' : '',
   ].filter(Boolean).join(' ');
   return `<details ${attrs}><summary>${esc(title)}</summary><div class="settings-content">${body}</div></details>`;

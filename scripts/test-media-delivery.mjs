@@ -29,7 +29,7 @@ test('① 图片直投成 image part；群聊未点名不直投，但给地址',
 });
 
 test('③ 语音走转写：优先清单生效，结果变成一行文字；没有可用处理器也不静默丢', async () => {
-  const h = await bridgeHarness();
+  const h = await bridgeHarness({ botRequest: async () => ({ data: { base64: Buffer.from('audio').toString('base64') } }) });
   try {
     const { registry } = h.mediaRuntime();
     const audio = () => ({ kind: 'audio', ref: { file: 'v.silk' }, origin: 'qq' });
@@ -76,7 +76,7 @@ test('② 执行体说不收图：记进 state、同一轮改投纯文本占位�
     assert.equal(next.inline.length, 0, '已记为不可收图：不再直投图片');
     assert.equal(next.parts.length, 0, '不再塞图片块');
     assert.equal(next.lines.length, 1, '改给地址行，让模型自己决定要不要读');
-    assert.match(next.lines[0], /工件 m_|本地路径|链接/);
+    assert.match(next.lines[0], /m_[a-f0-9]{32}/);
   } finally {
     await h.close();
   }

@@ -20,13 +20,19 @@ export async function deriveMedia(artifact, {
   signal,
 } = {}) {
   const empty = (reason) => ({ text: '', images: [], reason });
-  if (!artifact?.id || !store) return empty('没有可派生的工件');
+  if (!artifact?.id) return empty('没有可派生的工件');
   if (!strategy) return empty('没有指定派生策略');
 
   const kind = String(artifact.meta?.kind ?? '');
   const transformer = registry?.transformerFor?.(kind, strategy, preferred) ?? null;
   if (!transformer) return empty(`没有可用的「${strategy}」处理器`);
 
+  const speech = registry.transformerFor('audio', 'transcribe', config.audioTransformers);
+  const transcribe = speech && config.audioEnabled ? async input => {
+    const result = await speech.run({ name: 'speech.wav', materialized: input, config: config[speech.id] ?? {}, signal });
+    if (!result?.text) throw new Error('没有转写结果');
+    return result.text;
+  } : null;
   let result;
   try {
     result = await transformer.run({
@@ -36,7 +42,7 @@ export async function deriveMedia(artifact, {
       // 文件类处理器要靠文件名判类型（扩展名比 mime 可信）。
       name: artifact?.meta?.name ?? '',
       config: config?.[transformer.id] ?? {},
-      settings: config,
+      transcribe,
       signal,
     });
   } catch (error) {
@@ -45,24 +51,14 @@ export async function deriveMedia(artifact, {
   if (result?.error) return empty(String(result.error));
 
   // 文本派生：落一份 transcript.txt，提示层只需要文字与工件 id。
-  if (typeof result?.text === 'string' && result.text.trim()) {
-    const text = result.text.trim();
-    try {
-      await store.putDerived(artifact.id, {
-        name: 'transcript.txt',
-        bytes: Buffer.from(text, 'utf8'),
-        mime: 'text/plain',
-      });
-    } catch {
-      // 落盘失败不影响这一轮把文字用掉。
-    }
-    return { text, images: [], reason: '' };
+  const text = typeof result?.text === 'string' ? result.text.trim() : '';
+  if (text && store) {
+    await store.putDerived(artifact.id, { name: 'transcript.txt', bytes: Buffer.from(text), mime: 'text/plain' });
   }
-
-  // 图片派生：逐张写进工件自己的派生目录。
   const images = [];
   for (const image of result?.images ?? []) {
     if (!Buffer.isBuffer(image?.bytes) || image.bytes.length === 0) continue;
+    if (!store) { images.push(image); continue; }
     try {
       const saved = await store.putDerived(artifact.id, {
         name: image.name || `frame-${images.length + 1}.jpg`,
@@ -74,6 +70,6 @@ export async function deriveMedia(artifact, {
       return empty(`派生件保存失败：${error?.message ?? error}`);
     }
   }
-  if (images.length === 0) return empty(result?.reason || '派生没有产出可用内容');
-  return { text: '', images, reason: '' };
+  if (!text && images.length === 0) return empty(result?.reason || '派生没有产出可用内容');
+  return { text, images, reason: result.warnings?.join('，') ?? '' };
 }

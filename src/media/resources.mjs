@@ -41,8 +41,12 @@ export async function original(ref, { registry, config, signal, ...deps }) {
   const maxBytes = config?.source?.maxBytes ?? 64 * 1024 * 1024;
   signal?.throwIfAborted();
   const address = await resolveAddress(ref, { registry, exists: deps.exists });
+  if (address.type === 'local' && deps.fileInput) {
+    const stat = await fs.stat(address.path).catch(() => null);
+    if (stat?.isFile() && stat.size && stat.size <= maxBytes) return { path: address.path, mime: ref.mime };
+  }
   const result = await materialize(ref, {
-    registry, address, signal, origin: ref.scope, config: { maxBytes },
+    registry, address, signal, origin: ref.scope, config: { maxBytes, maxPixels: deps.maxPixels, binaryOnly: true },
     readFile: deps.readFile ?? (file => readBounded(file, maxBytes, signal)),
   });
   signal?.throwIfAborted();

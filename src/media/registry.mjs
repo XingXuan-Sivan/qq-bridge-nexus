@@ -67,6 +67,30 @@ export function createMediaRegistry(seed = {}) {
   const transformers = [];
   const renderers = [];
 
+  const probes = new WeakMap();
+  function enabled(entry, refresh = false) {
+    const previous = probes.get(entry);
+    if (previous && (previous.pending || (!refresh && Date.now() < previous.until))) return previous.ok;
+    try {
+      const value = entry.available();
+      if (typeof value?.then !== 'function') return Boolean(value);
+      const state = { ok: false, pending: null, until: 0 };
+      probes.set(entry, state);
+      state.pending = Promise.resolve(value).then(ok => { state.ok = Boolean(ok); }, () => { state.ok = false; })
+        .finally(() => { state.pending = null; state.until = Date.now() + 60000; });
+    } catch { return false; }
+    return false;
+  }
+
+  async function probe({ refresh = false, kinds: requested } = {}) {
+    const pool = [...locators, ...resolvers, ...renderers, ...transformers];
+    await Promise.all(pool.filter(entry => !requested || requested.some(kind => matches(entry, kind)))
+      .map(entry => {
+        enabled(entry, refresh);
+        return probes.get(entry)?.pending;
+      }));
+  }
+
   function registerKind({ id, describe, schema } = {}) {
     const key = asId(id, 'Kind');
     if (kinds.has(key)) throw new Error(`registerKind: "${key}" 已经注册过`);
@@ -112,13 +136,14 @@ export function createMediaRegistry(seed = {}) {
     };
   }
 
-  function registerTransformer({ id, kinds: declared, strategy, produces = 'text', available, run } = {}) {
+  function registerTransformer({ id, kinds: declared, strategy, fileInput = false, produces = 'text', available, run } = {}) {
     if (produces !== 'text' && produces !== 'image') {
       throw new Error('registerTransformer: produces 只能是 text 或 image');
     }
     const entry = {
       id: asId(id, 'Transformer'),
       kinds: asKinds(declared),
+      fileInput,
       strategy: asId(strategy, 'Transformer 的 strategy'),
       produces,
       available: typeof available === 'function' ? available : () => true,
@@ -175,23 +200,28 @@ export function createMediaRegistry(seed = {}) {
 
   /** 唯一能取这个 kind 的 resolver；没有返回 null。 */
   function resolverFor(kind, platform) {
-    return resolvers.find((entry) => matches(entry, kind) && (!entry.platform || !platform || entry.platform === platform) && entry.available()) ?? null;
+    const fits = entry => matches(entry, kind) && enabled(entry);
+    if (platform) {
+      const scoped = resolvers.find(entry => entry.platform === platform && fits(entry));
+      if (scoped) return scoped;
+    }
+    return resolvers.find(entry => (!entry.platform || !platform) && fits(entry)) ?? null;
   }
 
   /** 能定位这个 kind 本地路径的 locator（按注册顺序取第一个可用项）；没有返回 null。 */
   function locatorFor(kind, platform) {
-    return locators.find((entry) => matches(entry, kind) && (!entry.platform || !platform || entry.platform === platform) && entry.available()) ?? null;
+    return locators.find((entry) => matches(entry, kind) && (!entry.platform || !platform || entry.platform === platform) && enabled(entry)) ?? null;
   }
 
   /** 这个 kind 可用的 transformer（按注册顺序，已过滤不可用项）。 */
   function transformersFor(kind) {
-    return transformers.filter((entry) => matches(entry, kind) && entry.available());
+    return transformers.filter((entry) => matches(entry, kind) && enabled(entry));
   }
 
   /** 某个 Agent 平台能把这个 kind 直接变成原生 part 的 renderer；没有返回 null。 */
   function rendererFor(kind, agent) {
     const modality = modalityOf(kind);
-    const fits = (entry) => matches(entry, kind) && coversModality(entry, modality) && entry.available();
+    const fits = (entry) => matches(entry, kind) && coversModality(entry, modality) && enabled(entry);
     const exact = renderers.find((entry) => entry.agent === agent && fits(entry));
     if (exact) return exact;
     return renderers.find((entry) => entry.agent === ANY_KIND && fits(entry)) ?? null;
@@ -205,7 +235,7 @@ export function createMediaRegistry(seed = {}) {
    * 不会悄悄换成用户没选的组件。
    */
   function transformerFor(kind, strategy, preferred = []) {
-    const pool = transformers.filter((entry) => matches(entry, kind) && entry.strategy === strategy && entry.available());
+    const pool = transformers.filter((entry) => matches(entry, kind) && entry.strategy === strategy && enabled(entry));
     const wanted = Array.isArray(preferred) ? preferred.filter((id) => typeof id === 'string' && id !== '') : [];
     if (wanted.length === 0) return pool[0] ?? null;
     for (const id of wanted) {
@@ -272,14 +302,15 @@ export function createMediaRegistry(seed = {}) {
   function describeAll() {
     return {
       kinds: [...kinds.values()].map((entry) => ({ id: entry.id, describe: entry.describe(), known: true, modality: modalityOf(entry.id) })),
-      resolvers: resolvers.map((entry) => ({ id: entry.id, kinds: entry.kinds, available: !!entry.available() })),
-      locators: locators.map((entry) => ({ id: entry.id, kinds: entry.kinds, available: !!entry.available() })),
-      transformers: transformers.map((entry) => ({ id: entry.id, kinds: entry.kinds, strategy: entry.strategy, produces: entry.produces, available: !!entry.available() })),
-      renderers: renderers.map((entry) => ({ agent: entry.agent, kinds: entry.kinds, modalities: entry.modalities, available: !!entry.available(), limits: entry.limits })),
+      resolvers: resolvers.map((entry) => ({ id: entry.id, kinds: entry.kinds, available: enabled(entry) })),
+      locators: locators.map((entry) => ({ id: entry.id, kinds: entry.kinds, available: enabled(entry) })),
+      transformers: transformers.map((entry) => ({ id: entry.id, kinds: entry.kinds, strategy: entry.strategy, produces: entry.produces, available: enabled(entry) })),
+      renderers: renderers.map((entry) => ({ agent: entry.agent, kinds: entry.kinds, modalities: entry.modalities, available: enabled(entry), limits: entry.limits })),
     };
   }
 
   return {
+    probe,
     registerKind,
     registerResolver,
     registerLocator,

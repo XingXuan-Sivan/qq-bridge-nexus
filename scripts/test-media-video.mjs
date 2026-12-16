@@ -1,0 +1,45 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { createMediaRegistry } from '../src/media/registry.mjs';
+import { framesTransformer } from '../src/media/transformers/frames.mjs';
+import { capabilityOf } from '../src/media/policy.mjs';
+import { imageRenderer } from '../src/media/renderers/native.mjs';
+import { deliverMedia } from '../src/media/deliver.mjs';
+import { normalizeMediaConfig } from '../src/media/config.mjs';
+
+test('不可执行的抽帧程序不会被当成已就绪', async () => {
+  const registry = createMediaRegistry({ transformers: [framesTransformer({ detect: async () => false })] });
+  await registry.probe();
+  assert.ok(!registry.strategiesFor('video').includes('extract'));
+});
+
+test('带音轨视频在缺少时长元数据时仍能投递画面和转写', async t => {
+  const ffmpeg = process.env.FFMPEG_PATH || 'ffmpeg';
+  const frames = framesTransformer({ ffmpegPath: () => ffmpeg });
+  if (!(await frames.available())) return t.skip('需要可执行的 FFmpeg 和 FFprobe');
+  const bytes = execFileSync(ffmpeg, ['-v', 'error', '-f', 'lavfi', '-i', 'testsrc=size=320x240:rate=10',
+    '-f', 'lavfi', '-i', 'sine=frequency=500', '-t', '3', '-c:v', 'mpeg4', '-c:a', 'aac',
+    '-movflags', 'frag_keyframe+empty_moov', '-f', 'mp4', 'pipe:1'], { windowsHide: true });
+  let reads = 0;
+  const registry = createMediaRegistry({
+    resolvers: [{ id: 'sample', kinds: ['video'], resolve: () => { reads++; return { bytes, mime: 'video/mp4' }; } }],
+    transformers: [frames, { id: 'local', kinds: ['audio'], strategy: 'transcribe', run: ({ materialized }) => {
+      assert.equal(materialized.bytes.toString('ascii', 0, 4), 'RIFF');
+      return { text: '测试音轨' };
+    } }],
+    renderers: [imageRenderer('test')],
+  });
+  await registry.probe();
+  const deps = { refs: [{ kind: 'video', ref: { file: 'v.mp4' }, bytes: 16000000 }],
+    registry, capability: capabilityOf(registry, 'test'), agent: 'test' };
+  const only = await deliverMedia({ ...deps, config: normalizeMediaConfig({ defaults: { strategy: 'address' } }) });
+  assert.equal(reads, 0);
+  assert.match(only.lines[0], /m_[a-f0-9]{32}/);
+  const result = await deliverMedia({ ...deps, config: normalizeMediaConfig({}) });
+  assert.equal(reads, 1);
+  assert.ok(result.parts.some(part => part.text?.includes('测试音轨')), JSON.stringify(result.lines));
+  const images = result.parts.filter(p => p.type === 'image');
+  assert.equal(images.length, 6);
+  assert.ok(new Set(images.map(p => p.data)).size >= 4);
+});

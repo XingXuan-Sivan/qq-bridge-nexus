@@ -1,105 +1,75 @@
-/**
- * 视频抽帧：用本机的 ffmpeg 把一段视频均匀采成几张图。
- *
- * 定位是「可选依赖 + 缺失降级」：没装 ffmpeg 就不注册可用性，投递层会退到「给出工件
- * id 与元数据」；装了但抽帧失败也只回原因，不抛异常。
- *
- * `exec`/`detect` 可以注入，测试用假实现验证时序与落盘，不依赖真实 ffmpeg。
- */
-
 import { execFile } from 'node:child_process';
-import fsp from 'node:fs/promises';
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
 import { promisify } from 'node:util';
 
-const execFileAsync = promisify(execFile);
-const FRAME_TIMEOUT_MS = 20_000;
-const DETECT_TIMEOUT_MS = 3_000;
-const EXT_BY_MIME = { 'video/mp4': 'mp4', 'video/webm': 'webm', 'video/quicktime': 'mov' };
+const execute = promisify(execFile);
+const commandOptions = { windowsHide: true, timeout: 20000, maxBuffer: 512 * 1024 };
+const inputFlags = ['-v', 'error', '-protocol_whitelist', 'file,pipe', '-format_whitelist', 'mov,matroska,webm,avi,mpeg,mpegts,flv,asf,ogg,h264,hevc'];
+const clamp = (n, min, max, fallback) => Math.max(min, Math.min(max, Math.round(Number(n) || fallback)));
 
-function clamp(value, min, max, fallback) {
-  const number = Number(value);
-  if (!Number.isFinite(number)) return fallback;
-  return Math.min(max, Math.max(min, Math.round(number)));
-}
-
-async function defaultExec(file, args, options) {
-  await execFileAsync(file, args, options);
-}
-
-async function defaultDetect(file) {
-  await execFileAsync(file, ['-version'], { timeout: DETECT_TIMEOUT_MS, windowsHide: true });
+async function detect(file) {
+  await execute(file, ['-version'], { ...commandOptions, timeout: 3000 });
   return true;
 }
 
-/**
- * @param {object} [options]
- * @param {() => string} [options.ffmpegPath] 每次调用都读配置；空串表示去 PATH 找
- * @param {(file: string, args: string[], options: object) => Promise<void>} [options.exec]
- * @param {(file: string) => Promise<boolean>} [options.detect]
- */
-export function framesTransformer({ ffmpegPath = () => '', exec = defaultExec, detect = defaultDetect } = {}) {
+export function framesTransformer({ ffmpegPath = () => '', exec = execute, detect: check = detect } = {}) {
   const bin = () => String(ffmpegPath() ?? '').trim() || 'ffmpeg';
-  let detected = null;
-
+  const probe = () => path.join(path.dirname(bin()), 'ffprobe' + path.extname(bin()));
   return {
-    id: 'ffmpeg',
-    kinds: ['video'],
-    strategy: 'extract',
-    produces: 'image',
+    id: 'ffmpeg', kinds: ['video'], strategy: 'extract', produces: 'image', fileInput: true,
     async available() {
-      const configured = String(ffmpegPath() ?? '').trim();
-      if (configured) return true;
-      if (detected !== null) return detected;
       try {
-        detected = await detect(bin());
+        return (await Promise.all([check(bin()), check(probe())])).every(Boolean);
       } catch {
-        detected = false;
+        return false;
       }
-      return detected;
     },
-    async run({ artifact, materialized, config = {}, store } = {}) {
-      if (!materialized?.bytes?.length) return { error: materialized?.reason || '没有取到视频字节' };
-      if (!store) return { error: '没有可用的工件存储' };
-
+    async run({ materialized, config = {}, signal, transcribe } = {}) {
+      if (!materialized?.bytes?.length && !materialized?.path) return { error: '没有取到视频' };
       const count = clamp(config.count, 1, 12, 6);
       const width = clamp(config.width, 480, 2560, 1280);
-      const mime = String(materialized.mime || artifact?.meta?.mime || 'video/mp4');
-      const ext = EXT_BY_MIME[mime] ?? 'mp4';
-      const source = store.tmpPath(`frame-src-${artifact?.id ?? 'x'}.${ext}`);
-      const durationMs = Number(artifact?.meta?.durationMs ?? 0);
-
-      const times = durationMs >= 1000
-        ? Array.from({ length: count }, (_, index) => ((index + 0.5) * durationMs) / 1000 / count)
-        : [0];
-      const cleanup = [source];
+      const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'nexus-frames-'));
+      const options = { ...commandOptions, signal };
       try {
-        await fsp.writeFile(source, materialized.bytes);
-        const images = [];
-        for (let index = 0; index < times.length; index += 1) {
-          const output = store.tmpPath(`frame-${artifact?.id ?? 'x'}-${index + 1}.jpg`);
-          cleanup.push(output);
+        const source = materialized.path ?? path.join(dir, 'source');
+        if (!materialized.path) await fs.writeFile(source, materialized.bytes, { signal });
+        const { stdout } = await exec(probe(), [...inputFlags, '-show_entries', 'format=duration:stream=codec_type,duration', '-of', 'json', source], options);
+        const info = JSON.parse(stdout);
+        const video = info.streams?.find(s => s.codec_type === 'video');
+        if (!video) return { error: '原件没有视频轨道' };
+        const seconds = Number(video.duration) || Number(info.format?.duration);
+        const step = seconds > 0 ? seconds / count : 2;
+        const filter = 'fps=1/' + step.toFixed(6) + ':round=up,scale=' + width + ':' + width + ':force_original_aspect_ratio=decrease';
+        const result = { images: [], text: '', warnings: [] };
+        try {
+          await exec(bin(), [...inputFlags, '-nostdin', '-i', source, '-map', '0:v:0', '-frames:v', String(count),
+            '-vf', filter, '-q:v', '3', path.join(dir, 'frame-%02d.jpg')], options);
+          for (const name of (await fs.readdir(dir)).filter(n => /^frame-\d+\.jpg$/.test(n)).sort()) {
+            result.images.push({ name, bytes: await fs.readFile(path.join(dir, name)), mime: 'image/jpeg',
+              atMs: Math.round(step * (result.images.length + 0.5) * 1000) });
+          }
+        } catch {
+          result.warnings.push('抽帧失败');
+        }
+        if (transcribe && info.streams.some(s => s.codec_type === 'audio')) {
           try {
-            await exec(bin(), [
-              '-y',
-              '-ss', times[index].toFixed(3),
-              '-i', source,
-              '-frames:v', '1',
-              '-vf', `scale=${width}:-1`,
-              '-q:v', '3',
-              output,
-            ], { timeout: FRAME_TIMEOUT_MS, windowsHide: true });
-            images.push({ name: `frame-${String(index + 1).padStart(2, '0')}.jpg`, bytes: await fsp.readFile(output), mime: 'image/jpeg' });
-          } catch (error) {
-            // 单帧失败不影响其余帧；一帧都抽不出来时由调用方看是否为空。
-            if (images.length === 0 && index === times.length - 1) {
-              return { error: `抽帧失败：${error?.message ?? error}` };
-            }
+            const wav = path.join(dir, 'speech.wav');
+            await exec(bin(), [...inputFlags, '-nostdin', '-i', source, '-map', '0:a:0', '-t', '300', '-ac', '1', '-ar', '16000', wav], options);
+            result.text = await transcribe({ mime: 'audio/wav', bytes: await fs.readFile(wav) });
+            if (seconds > 300) result.warnings.push('仅转写前五分钟');
+          } catch {
+            result.warnings.push('音轨转写失败');
           }
         }
-        if (images.length === 0) return { error: '抽帧没有产出任何图片' };
-        return { images };
+        signal?.throwIfAborted();
+        return result.images.length || result.text ? result : { error: '抽帧失败，无可用内容' };
+      } catch {
+        signal?.throwIfAborted();
+        return { error: '探测或抽帧失败，请检查视频格式与 FFmpeg 工具' };
       } finally {
-        for (const target of cleanup) await fsp.rm(target, { force: true }).catch(() => {});
+        await fs.rm(dir, { recursive: true, force: true });
       }
     },
   };

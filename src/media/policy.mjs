@@ -90,7 +90,7 @@ export const DELIVERY_LADDER = ['direct', 'transcribe', 'extract', 'textify', 'l
 export function chooseStrategy(configured, available) {
   const list = Array.isArray(available) && available.length ? available : [ADDRESS];
   if (!configured || configured === AUTO) {
-    return { strategy: list.find((name) => DELIVERY_LADDER.includes(name)) ?? ADDRESS, fellBack: false };
+    return { strategy: list[0] ?? ADDRESS, fellBack: false };
   }
   if (list.includes(configured)) return { strategy: configured, fellBack: false };
   const from = Math.max(0, DELIVERY_LADDER.indexOf(configured)) + 1;
@@ -146,6 +146,10 @@ export function mediaInjectionPolicy({ chatKind = 'direct', directed = true, ref
       hint(configured === 'hint' ? 'strategy' : 'unsupported');
       continue;
     }
+    if (strategy === ADDRESS) {
+      addresses.push({ index, kind, ref });
+      continue;
+    }
     if (kept + 1 > maxItems) {
       dropped.push({ index, kind, reason: 'items' });
       continue;
@@ -157,19 +161,18 @@ export function mediaInjectionPolicy({ chatKind = 'direct', directed = true, ref
       continue;
     }
     const itemBytes = Number(ref.bytes);
-    if (strategy !== ADDRESS && itemBytes > 0 && bytes + itemBytes > maxBytes) {
+    if (strategy === DIRECT && itemBytes > 0 && bytes + itemBytes > maxBytes) {
       dropped.push({ index, kind, reason: 'bytes' });
       continue;
     }
     const pixels = Number(ref.width) * Number(ref.height);
-    if (strategy !== ADDRESS && Number.isFinite(pixels) && pixels > maxPixels) {
+    if (strategy === DIRECT && Number.isFinite(pixels) && pixels > maxPixels) {
       dropped.push({ index, kind, reason: 'pixels' });
       continue;
     }
-    if (strategy !== ADDRESS && itemBytes > 0) bytes += itemBytes;
+    if (strategy === DIRECT && itemBytes > 0) bytes += itemBytes;
     kept += 1;
     if (strategy === DIRECT) inline.push({ index, kind, ref });
-    else if (strategy === ADDRESS) addresses.push({ index, kind, ref });
     else transforms.push({ index, kind, ref, strategy });
   }
   return { inline, transforms, addresses, hints, dropped };

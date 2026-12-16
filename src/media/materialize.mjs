@@ -177,7 +177,7 @@ export async function materialize(mediaRef, { registry, store, config = {}, orig
     artifact: saved ? { id: saved.id, meta: saved.meta } : null,
     bytes,
     mime,
-    base64: bytes.toString('base64'),
+    base64: config.binaryOnly ? '' : bytes.toString('base64'),
     reason: '',
   };
 }

@@ -231,6 +231,7 @@ export function createAgentPort({ id, label = '', capabilities = AGENT_PORT_CAPA
   if (typeof capabilities !== 'function') declaredNow();
 
   const port = { id: platformId, label: label || platformId };
+  port.inputModalities = () => impl.inputModalities?.() ?? [];
   // 用 getter 而不是数据属性：能力位是活的，赋值时拿到的快照会立刻过期。
   Object.defineProperty(port, 'capabilities', {
     enumerable: true,

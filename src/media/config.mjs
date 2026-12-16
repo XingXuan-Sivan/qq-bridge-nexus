@@ -31,6 +31,7 @@ export function defaultMediaConfig() {
     kinds: {},
     transformers: {},
     resolvers: {},
+    source: { maxBytes: 64 * 1024 * 1024, timeoutMs: 30000 },
     storage: { ...DEFAULT_STORAGE },
     derive: { frames: { ...DEFAULT_DERIVE.frames }, ffmpegPath: '' },
     outbound: { ...DEFAULT_OUTBOUND },
@@ -79,6 +80,10 @@ export function normalizeMediaConfig(raw) {
     kinds: {},
     transformers: stringMap(source.transformers),
     resolvers: stringMap(source.resolvers),
+    source: {
+      maxBytes: clampInt(source.source?.maxBytes, [65536, 256 * 1024 * 1024], base.source.maxBytes),
+      timeoutMs: clampInt(source.source?.timeoutMs, [1000, 120000], base.source.timeoutMs),
+    },
     storage: {
       days: clampInt(source.storage?.days, MEDIA_STORAGE_DAYS_BOUNDS, DEFAULT_STORAGE.days),
       maxBytes: clampInt(source.storage?.maxBytes, MEDIA_STORAGE_BYTES_BOUNDS, DEFAULT_STORAGE.maxBytes),
@@ -100,7 +105,7 @@ export function normalizeMediaConfig(raw) {
     for (const [kind, entry] of Object.entries(source.kinds)) {
       if (!isPlainObject(entry)) continue;
       const item = {};
-      if (MEDIA_STRATEGIES.includes(entry.strategy)) item.strategy = entry.strategy;
+      if (MEDIA_STRATEGIES.includes(entry.strategy) || /^[a-z][a-z0-9_-]{0,63}\.[a-z0-9_-]{1,64}$/.test(entry.strategy)) item.strategy = entry.strategy;
       if (Array.isArray(entry.transformers)) {
         item.transformers = entry.transformers.filter((id) => typeof id === 'string' && id !== '');
       }
@@ -142,6 +147,8 @@ export function validateMediaConfig(raw, { registry = null } = {}) {
       errors.push({ path, message: `必须是 ${min}–${max} 之间的整数${unit}` });
     }
   };
+  checkInt(source.source?.maxBytes, [65536, 256 * 1024 * 1024], 'media.source.maxBytes', '');
+  checkInt(source.source?.timeoutMs, [1000, 120000], 'media.source.timeoutMs', '毫秒');
   checkInt(source.storage?.days, MEDIA_STORAGE_DAYS_BOUNDS, 'media.storage.days', '（天）');
   checkInt(source.storage?.maxBytes, MEDIA_STORAGE_BYTES_BOUNDS, 'media.storage.maxBytes', '');
   checkInt(source.derive?.frames?.count, MEDIA_DERIVE_FRAME_BOUNDS.count, 'media.derive.frames.count', '');
@@ -188,7 +195,7 @@ export function validateMediaConfig(raw, { registry = null } = {}) {
 /** 某个模态最终用哪条策略：按 `kinds.<kind>.strategy` → `defaults.strategy`。 */
 export function strategyOf(config, kind) {
   const own = config?.kinds?.[kind]?.strategy;
-  return MEDIA_STRATEGIES.includes(own) ? own : config?.defaults?.strategy ?? 'auto';
+  return own || config?.defaults?.strategy || 'auto';
 }
 
 /** 预算归一：调用方拿到的永远是完整数字。 */

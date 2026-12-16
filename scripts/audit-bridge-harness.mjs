@@ -46,7 +46,7 @@ import { budgetOf, normalizeMediaConfig, validateMediaConfig } from '../src/medi
 import { createMediaRegistry } from '../src/media/registry.mjs';
 import { httpResolver } from '../src/media/resolvers/http.mjs';
 import { qqResolver } from '../src/user-side/adapters/qq/media.mjs';
-import { dshImageRenderer } from '../src/media/renderers/dsh.mjs';
+import { imageRenderer, audioRenderer } from '../src/media/renderers/native.mjs';
 import { transcribeTransformer } from '../src/media/transformers/transcribe.mjs';
 import { framesTransformer } from '../src/media/transformers/frames.mjs';
 import { textifyTransformer } from '../src/media/transformers/textify.mjs';
@@ -798,7 +798,7 @@ export async function bridgeHarness({ config = {}, savedState, files = {}, globa
   ensureMediaRoots,
     qqResolver,
     httpResolver,
-  dshImageRenderer,
+  imageRenderer, audioRenderer,
   transcribeTransformer,
   framesTransformer,
   textifyTransformer,

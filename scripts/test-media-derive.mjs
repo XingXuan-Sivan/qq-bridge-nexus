@@ -42,12 +42,13 @@ function fakeExec() {
   const exec = async (file, args) => {
     calls.push({ file, args });
     const target = args[args.length - 1];
-    await fsp.writeFile(target, JPEG);
+    if (file.includes('ffprobe')) return { stdout: JSON.stringify({ streams: [{ codec_type: 'video', duration: 24 }] }) };
+    for (let n = 1; n <= 6; n++) await fsp.writeFile(target.replace('%02d', '0' + n), JPEG);
   };
   return { exec, calls };
 }
 
-test('抽帧：按 ffmpeg 执行次数产出 6 张，命名与落点都在工件自己的目录', async () => {
+test('抽帧：一次探测和一次解码产出 6 张，临时文件随处理结束清除', async () => {
   const store = await tempStore();
   const saved = await seedVideo(store);
   const { exec, calls } = fakeExec();
@@ -64,14 +65,14 @@ test('抽帧：按 ffmpeg 执行次数产出 6 张，命名与落点都在工件
   assert.deepEqual(result.images.map((item) => item.name), [
     'frame-01.jpg', 'frame-02.jpg', 'frame-03.jpg', 'frame-04.jpg', 'frame-05.jpg', 'frame-06.jpg',
   ]);
-  assert.equal(calls.length, 6);
-  assert.ok(calls[0].args.includes('-vf'));
-  assert.ok(calls[0].args.some((arg) => String(arg).startsWith('scale=1280:')));
+  assert.equal(calls.length, 2);
+  assert.ok(calls[1].args.includes('-vf'));
+  assert.ok(calls[1].args.some((arg) => String(arg).includes('scale=1280:')));
   // transformer 只回字节，落盘由 deriveMedia 负责：这里不该有派生目录。
   assert.equal(await exists(store.derivedDir(saved.id)), false);
 });
 
-test('抽帧：时长未知时只抽一帧；单帧失败回原因而不是抛异常', async () => {
+test('抽帧：探测失败返回原因', async () => {
   const store = await tempStore();
   const saved = await seedVideo(store, 0);
   let attempts = 0;
@@ -85,7 +86,7 @@ test('抽帧：时长未知时只抽一帧；单帧失败回原因而不是抛�
     config: { count: 6 },
     store,
   });
-  assert.equal(attempts, 1, '时长未知时只尝试一帧');
+  assert.equal(attempts, 1, '探测失败无需开始解码');
   assert.match(result.error, /抽帧失败/);
 });
 
@@ -93,8 +94,8 @@ test('抽帧：没配路径时探测 PATH，找不到就不可用', async () => 
   const missing = framesTransformer({ detect: async () => false });
   assert.equal(await missing.available(), false);
 
-  const configured = framesTransformer({ ffmpegPath: () => 'C:/tools/ffmpeg.exe', detect: async () => { throw new Error('不该探测'); } });
-  assert.equal(await configured.available(), true);
+  const configured = framesTransformer({ ffmpegPath: () => 'C:/tools/ffmpeg.exe', detect: async () => { throw new Error('路径不存在'); } });
+  assert.equal(await configured.available(), false);
 });
 
 test('deriveMedia：图片派生写进 derived，并回可投递的路径与字节', async () => {

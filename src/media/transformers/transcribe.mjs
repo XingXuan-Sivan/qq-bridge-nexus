@@ -20,7 +20,7 @@ export function transcribeTransformer({ settings, fetchImpl = fetch } = {}) {
     strategy: 'transcribe',
     produces: 'text',
     available: () => Boolean(String(current().endpoint ?? '').trim()),
-    async run({ materialized, name } = {}) {
+    async run({ materialized, name, signal } = {}) {
       const conf = current();
       const endpoint = String(conf.endpoint ?? '').trim();
       if (!endpoint) throw new Error('没有配置转写端点');
@@ -35,7 +35,7 @@ export function transcribeTransformer({ settings, fetchImpl = fetch } = {}) {
       if (key) headers.Authorization = `Bearer ${key}`;
       let response;
       try {
-        response = await fetchImpl(endpoint, { method: 'POST', headers, body: form });
+        response = await fetchImpl(endpoint, { method: 'POST', headers, body: form, signal, redirect: 'error' });
       } catch (error) {
         throw new Error(`转写服务连不上：${error?.message ?? error}`);
       }

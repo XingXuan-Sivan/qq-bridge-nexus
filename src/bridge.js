@@ -124,7 +124,7 @@ import { httpResolver } from './media/resolvers/http.mjs';
 import { bindMedia, publicMedia, accessOriginal, readBounded } from './media/resources.mjs';
 import { deliverMedia } from './media/deliver.mjs';
 import { capabilityOf, renderMediaUnsupported, withoutModality } from './media/policy.mjs';
-import { dshImageRenderer } from './media/renderers/dsh.mjs';
+import { imageRenderer, audioRenderer } from './media/renderers/native.mjs';
 import { framesTransformer } from './media/transformers/frames.mjs';
 import { transcribeTransformer } from './media/transformers/transcribe.mjs';
 import { textifyTransformer } from './media/transformers/textify.mjs';
@@ -8362,6 +8362,7 @@ function pluginSessionKey(entry) {
         // ── 全局配置：媒体管线（config.media；策略、预算、组件与存储） ───────────
         if (req.method === 'GET' && url.pathname === '/api/config/media') {
           const { registry, store } = mediaRuntime();
+          await registry.probe({ refresh: url.searchParams.has('refresh') });
           const components = registry.describeAll();
           const strategies = {};
           for (const kind of registry.kinds()) strategies[kind] = registry.registeredStrategies(kind);
@@ -8381,6 +8382,7 @@ function pluginSessionKey(entry) {
           file.media = result.config;
           atomicWriteJson(configFile, file);
           cfg.media = result.config;
+          await registry.probe({ refresh: true });
           const { store } = mediaRuntime();
           await store.sweep({
             days: cfg.media.storage.days,
@@ -11531,10 +11533,14 @@ function pluginSessionKey(entry) {
 
   function mediaCapabilityKey() {
     const options = cfg.agentPlatform ?? {};
-    return `${options.provider ?? ''}/${options.model ?? ''}`;
+    return JSON.stringify([agentRuntimeId(), agentPort.id, options.provider, options.model, agentPort.inputModalities()]);
   }
 
   /** 执行体明确说了不支持图片：记下来，下次直接改投占位。 */
+  function withoutImageParts(parts) {
+    return [...parts.filter(part => part.type !== 'image'), { type: 'text', text: '当前模型拒绝了图片输入。画面未投递，原件引用与文本仍可用。' }];
+  }
+
   function noteImagesUnsupported(reason = '') {
     const key = mediaCapabilityKey();
     try {
@@ -11551,9 +11557,18 @@ function pluginSessionKey(entry) {
   function wakeMediaRefs(key, snapshot) {
     if (!snapshot) return [];
     const refs = [];
-    for (const msg of [...(snapshot.messages ?? []), ...(snapshot.recent ?? [])]) {
-      if (!msg?.hasMedia) continue;
-      for (const media of findMessageMedia(key, msg.messageId ?? msg.seq)) refs.push(media);
+    const seen = new Set();
+    const st = getSocialV2State(key);
+    const window = [...(snapshot.messages ?? [])].reverse().concat([...(snapshot.recent ?? [])].reverse());
+    for (const msg of window) {
+      if (!msg?.hasMedia && !msg?.media?.length) continue;
+      const source = [...st.unread, ...st.recentMessages].find(entry => entry.seq === msg.seq);
+      const items = source?.media ?? findMessageMedia(key, msg.messageId ?? msg.seq);
+      for (const ref of items) {
+        if (seen.has(ref.mediaId)) continue;
+        seen.add(ref.mediaId);
+        refs.push(ref);
+      }
     }
     return refs;
   }
@@ -11565,8 +11580,14 @@ function pluginSessionKey(entry) {
    */
   async function mediaPartsFor(key, refs, { directed = true } = {}) {
     if (!Array.isArray(refs) || refs.length === 0) return { parts: [], lines: [], hintText: '', inline: [] };
-    const { registry, store } = mediaRuntime();
-    const base = capabilityOf(registry, 'dsh');
+    const { registry } = mediaRuntime();
+    const agent = agentRuntimeId();
+    await registry.probe({ kinds: [...new Set(refs.map(item => item.kind))] });
+    let base = capabilityOf(registry, agent);
+    const inputs = agentPort.inputModalities();
+    for (const modality of base.modalities) {
+      if (inputs.length && !inputs.includes(modality)) base = withoutModality(base, modality, registry.modalityOf);
+    }
     const recorded = mediaCapabilityState()[mediaCapabilityKey()];
     // 学到「这个模型不收图」时只摘掉 image 模态的直投，地址与处理仍然可用。
     const capability = recorded?.images === false
@@ -11579,10 +11600,8 @@ function pluginSessionKey(entry) {
       config: cfg.media,
       capability,
       registry,
-      store,
-      agent: 'dsh',
+      agent,
       origin: { platform: platformOfKey(key), account: '', conversation: key, messageId: '' },
-      readFile: (file) => fsp.readFile(file),
       exists: async (file) => {
         try {
           await fsp.access(file);
@@ -13542,7 +13561,7 @@ function pluginSessionKey(entry) {
     if (trigger && opts.wakeReason) opts.trigger = trigger;
     if (wakeState) wakeState.currentSpeaker = trigger?.author?.id ?? '';
     const mediaRefs = Array.isArray(opts.media) && opts.media.length > 0 ? opts.media : wakeMediaRefs(key, wakeSnapshot);
-    const media = await mediaPartsFor(key, mediaRefs, { directed: !isGroupKey(key) || isDirectReason(opts.wakeReason) });
+    const media = await mediaPartsFor(key, mediaRefs, { directed: !isGroupKey(key) || isDirectReason(opts.wakeReason) || !!(opts.continuity?.directed || opts.continuity?.replyFollow) });
     // 地址行在前（东西在哪），未投递说明在后（为什么没给）。
     const mediaLines = [...(media.lines ?? []), media.hintText].filter(Boolean).join('\n');
 
@@ -13554,7 +13573,8 @@ function pluginSessionKey(entry) {
     assembled = delivery.assembled;
     const { outcomes } = delivery;
     promptText = assembled.text;
-    let modelText = promptText;
+    if (mediaLines && !promptText.includes(mediaLines)) promptText += '\n' + mediaLines;
+    const modelText = promptText;
     let content = [{ type: 'text', text: modelText }, ...media.parts];
     // 媒体解析成功后再标记退场，避免解析异常时残留退场标记。
     if (!isCurrentSession(key, sessionId)) throw new Error('投递前会话已重置或权限已变化');
@@ -13589,11 +13609,10 @@ function pluginSessionKey(entry) {
       }
       // 执行体说不收图：记下来（下次直接投占位），并把这一轮改成纯文本重投一次。
       // 只重投一次，避免在不收图的模型上反复触发。
-      if (accepted.error?.code === 'MODEL_DOES_NOT_SUPPORT_IMAGES' && !mediaLearned && media.inline.length > 0) {
+      if (accepted.error?.code === 'MODEL_DOES_NOT_SUPPORT_IMAGES' && !mediaLearned && content.some(part => part.type === 'image')) {
         mediaLearned = true;
         noteImagesUnsupported(accepted.error.code);
-        const notice = renderMediaUnsupported(media.inline);
-        content = [{ type: 'text', text: notice ? `${modelText}\n\n${notice}` : modelText }];
+        content = withoutImageParts(content);
         continue;
       }
       const d = await reportAgentError(key, accepted.error, '消息未被接受', { silent: !!opts.silent });
@@ -15414,11 +15433,20 @@ function pluginSessionKey(entry) {
     try {
       const { assembled, outcomes } = await assembleDeliveryV2({ key, sessionId, reason, trigger,
         incremental: true, ctx: { continuityText: notice } });
-      const { text } = assembled;
+      const media = await mediaPartsFor(key, wakeMediaRefs(key, { messages: batch }), {
+        directed: !isGroupKey(key) || isDirectReason(reason) || batch.some(message => message.direct),
+      });
+      const text = [assembled.text, ...media.lines, media.hintText].filter(Boolean).join('\n');
       const current = () => isCurrentSession(key, sessionId) && sameTurn();
       if (!current()) return false;
       if (batch.every(msg => st.modelSeenSeqs.has(msg.seq))) return false;
-      const accepted = await agentPort.prompt(sessionId, { content: [{ type: 'text', text }] });
+      const content = [{ type: 'text', text }, ...media.parts];
+      let accepted = await agentPort.prompt(sessionId, { content });
+      if (!accepted?.ok && accepted?.error?.code === 'MODEL_DOES_NOT_SUPPORT_IMAGES' &&
+          current() && content.some(part => part.type === 'image')) {
+        noteImagesUnsupported(accepted.error.code);
+        accepted = await agentPort.prompt(sessionId, { content: withoutImageParts(content) });
+      }
       if (!accepted?.ok) {
         noteSchedulingEvent('inject', { key, reason, ok: false, error: String(accepted?.error?.code ?? '') });
         return false;
@@ -16867,7 +16895,7 @@ function pluginSessionKey(entry) {
         httpResolver({ fetchBuffer: (url, maxBytes) => safeFetchBytes(url, maxBytes) }),
       ],
       locators: platformMedia.locators,
-      renderers: [dshImageRenderer()],
+      renderers: [imageRenderer(agentRuntimeId()), ...(agentPort.inputModalities().includes('audio') ? [audioRenderer(agentRuntimeId())] : [])],
     });
     const dir = path.join(STATE_DIR, 'media');
     ensureMediaRoots(dir);

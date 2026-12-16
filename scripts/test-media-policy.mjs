@@ -4,11 +4,11 @@ import test from 'node:test';
 import { defaultMediaConfig } from '../src/media/config.mjs';
 import { createMediaRegistry } from '../src/media/registry.mjs';
 import { capabilityOf, kindName, mediaInjectionPolicy, renderMediaAddress, renderMediaFailure, renderMediaHints, renderMediaText } from '../src/media/policy.mjs';
-import { dshImageRenderer } from '../src/media/renderers/dsh.mjs';
+import { imageRenderer } from '../src/media/renderers/native.mjs';
 
 function registryWithDsh() {
   const registry = createMediaRegistry();
-  registry.registerRenderer(dshImageRenderer());
+  registry.registerRenderer(imageRenderer('dsh'));
   return registry;
 }
 

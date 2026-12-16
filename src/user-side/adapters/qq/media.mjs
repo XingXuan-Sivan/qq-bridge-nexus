@@ -126,6 +126,8 @@ export function qqResolver({ getImage, request, fetchBuffer, readLocalFile } = {
             try {
               const response = await request(action, params);
               const info = response?.data ?? response;
+              const data = base64Of(info?.base64);
+              if (data && data.length <= Math.ceil(maxBytes / 3) * 4) return { bytes: Buffer.from(data, 'base64') };
               const local = info?.file ?? info?.file_path;
               if (local && path.isAbsolute(String(local))) {
                 const result = await readLocalFile?.(local, maxBytes);

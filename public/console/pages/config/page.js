@@ -18,7 +18,6 @@ import { loadPlatforms, registryMeta } from '../../js/registry.js';
 import { init as initAccessPage, loadSecurity, securitySection, tokenSection } from './access-section.js';
 import { globalAccessSection, mountGlobalAccess, refreshGlobalAccess, saveGlobalAccess } from '../sessions/page.js';
 import { initVoiceSection } from './voice-section.js';
-import { initMessageInjectSection, loadMessageInject, messageInjectSection } from './inject-section.js';
 import { initMediaSection, loadMedia, mediaSection } from './media-section.js';
 import { mountCompact, compactSection } from './compact.js';
 import { cardHtml } from '../../components/card/card.js';
@@ -37,7 +36,7 @@ let pricingPanel = null;
 // 丢弃未保存的修改后，必须把控件恢复成服务端的值——只重置基线的话，用户切回来仍会看到刚才丢弃的编辑。
 // 重读完成后 saveBar.adoptIfPristine() 会用服务端值重拍基线（reset() 已清掉 touched 标记）。
 async function reloadConfigSections() {
-  await Promise.allSettled([loadSecurity(), loadRoleDefault(), loadPersonaSettings(), loadAgentSection(), loadPermission(), loadMessageInject(), loadMedia(), refreshGlobalAccess()]);
+  await Promise.allSettled([loadSecurity(), loadRoleDefault(), loadPersonaSettings(), loadAgentSection(), loadPermission(), loadMedia(), refreshGlobalAccess()]);
   compactPanel?.load();
   void pricingPanel?.load();
   requestStatusRefresh();
@@ -491,14 +490,17 @@ async function saveAgent() {
   }
 }
 
-// 五个水平分区：标签条由 components/tabs 生成，面板在 page.html 里用 [data-config-panel] 声明。
+// 水平分区：标签条由 components/tabs 生成，面板在 page.html 里用 [data-config-panel] 声明。
 const CONFIG_TABS = [
   { id: 'runtime', label: '行为与模型' },
   { id: 'access', label: '准入' },
   { id: 'security', label: '安全' },
-  { id: 'voice', label: '扩展功能' },
+  { id: 'media', label: '媒体处理' },
 ];
 const CONFIG_TAB_KEY = 'qq-console:tab:config';
+try {
+  if (localStorage.getItem(CONFIG_TAB_KEY) === 'voice') localStorage.setItem(CONFIG_TAB_KEY, 'media');
+} catch {}
 let configTabs = null;
 
 function onConfigTab(name) {
@@ -619,7 +621,7 @@ export function init() {
   renderCards();
   // 再把字段规格渲染成 DOM，后面所有 $(id) 才取得到节点。
   renderOverviewFieldGroups();
-  // 五个水平分区：标签条由 components/tabs 生成，切到哪一段记在 localStorage 里。
+  // 水平分区：标签条由 components/tabs 生成，切到哪一段记在 localStorage 里。
   const tabsHost = document.getElementById('configTabs');
   if (tabsHost) {
     tabsHost.innerHTML = tabsHtml({ attr: 'data-config-section', label: '全局配置分区', items: CONFIG_TABS });
@@ -652,7 +654,7 @@ export function init() {
   // 页面级保存：安全、全局准入、默认人格、发言上限、令牌。令牌放最后——它换的是后续请求的凭据。
   saveBar = createSaveDock({
     page: 'config',
-    sections: [securitySection, globalAccessSection, roleDefaultSection, personaSettingsSection, compactSection, permissionSection, messageInjectSection, mediaSection, tokenSection],
+    sections: [securitySection, globalAccessSection, roleDefaultSection, personaSettingsSection, compactSection, permissionSection, mediaSection, tokenSection],
     actions: [{
       id: 'discard',
       label: '撤销未保存的修改',
@@ -677,9 +679,8 @@ export function init() {
     });
     return false;
   });
-  // 准入：复用会话页的全局名单组件（上面已挂载）；拓展功能：语音库调试 + 消息注入
+  // 准入：复用会话页的全局名单组件（上面已挂载）
   initVoiceSection();
-  initMessageInjectSection();
   initMediaSection();
   // 上下文压缩：从运行总览搬来，跟运行与模型放同一分区。
   compactPanel = mountCompact(document.querySelector('[data-config-compact]'));

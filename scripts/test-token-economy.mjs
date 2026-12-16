@@ -20,10 +20,6 @@ async function test(name, run) {
       // 表情块不进提示词：这里断言的是记忆/水位的 token 账，不掺表情清单。
       sticker: { enabled: false },
     },
-    scheduling: {
-      // 延后回话窗口压到最短：这些用例要在同一次 HTTP 调用里观察到「先静默、再收到新消息」。
-      turn: { deferred: { enabled: true, minQuietMs: 100, maxQuietMs: 2000 } },
-    },
   });
   h.cfg.socialV2.wake = { ...h.cfg.socialV2.wake };
   const st = h.getSocialV2State(KEY);
@@ -209,8 +205,8 @@ await test('closing honors the inbox capability: without it the cursor is never 
 });
 
 await test('budgeted snapshot takes the newest window and folds the rest into one-line summaries', async ({ h, st, request, append }) => {
-  h.cfg.socialV2.context.wakeMessageLimit = 2;
-  h.cfg.socialV2.context.wakeRecentLimit = 0;
+  h.injection().wakeMessageLimit = 2;
+  h.injection().wakeRecentLimit = 0;
   append('first'); append('second'); append('third');
   const snapshot = h.buildWakeSnapshotV2(KEY);
   // 窗口取最新两条（second/third 给全文），更早的 first 折成一行摘要：
@@ -222,14 +218,14 @@ await test('budgeted snapshot takes the newest window and folds the rest into on
   assert.equal(snapshot.unreadCount, 3);
   assert.equal(snapshot.partial, false);
   assert.equal(snapshot.readThroughSeq, 3);
-  assert.ok(JSON.stringify(snapshot).length <= h.cfg.socialV2.context.wakeMaxChars);
+  assert.ok(JSON.stringify(snapshot).length <= h.injection().wakeMaxChars);
   // 水位虽然到了 3，收尾仍只能确认「给过并处理过」的部分：给过 2 但没处理完时不许拿 3 冒领。
   assert.equal((await request('mark-read', { body: { throughSeq: 2 } })).status, 400);
   assert.deepEqual(seqs(st.unread), [1, 2, 3]);
 });
 
 await test('oversized first stored unread remains intact and cannot be skipped by the snapshot', async ({ h, st, request, append }) => {
-  h.cfg.socialV2.context.wakeMaxChars = 500;
+  h.injection().wakeMaxChars = 500;
   // Existing bridge storage keeps head/tail excerpts. Distinct long excerpts
   // exceed this snapshot budget and must not be truncated a second time.
   const long = '消息前半部分'.repeat(100) + '消息后半部分'.repeat(100);
@@ -249,7 +245,7 @@ await test('snapshot recent history stays chronological and does not duplicate u
   append('history 1'); append('history 2'); append('history 3');
   await request('mark-read', { body: {} });
   append('current unread');
-  h.cfg.socialV2.context.wakeRecentLimit = 2;
+  h.injection().wakeRecentLimit = 2;
   const snapshot = h.buildWakeSnapshotV2(KEY);
   assert.deepEqual(seqs(snapshot.messages), [4]);
   assert.deepEqual(seqs(snapshot.recent), [2, 3]);
@@ -269,7 +265,7 @@ await test('snapshot feature flag cannot be bypassed through inline recent histo
   assert.deepEqual(seqs(snapshot.recent), [1]);
   assert.equal(snapshot.partial, false);
   assert.equal(snapshot.readThroughSeq, 2);
-  h.cfg.socialV2.context.inlineWakeMessages = false;
+  h.injection().inlineWakeMessages = false;
   assert.equal(h.buildWakeSnapshotV2(KEY), null);
 });
 
@@ -405,9 +401,9 @@ await test('real wake delivery inlines compact messages with exact quote and med
 });
 
 await test('oldest-first unread paging can drain a backlog beyond both recent and response limits', async ({ h, st, request, append }) => {
-  h.cfg.socialV2.context.unreadLimit = 150;
+  h.injection().unreadLimit = 150;
   h.cfg.socialV2.context.recentLimit = 100;
-  h.cfg.socialV2.context.inlineWakeMessages = false;
+  h.injection().inlineWakeMessages = false;
   for (let i = 1; i <= 150; i++) append(`backlog ${i}`);
   const tail = await request('unread', { query: '&limit=100' });
   assert.equal(tail.data.messages[0].seq, 51, 'legacy tail ordering stays unchanged');
@@ -444,9 +440,9 @@ await test('offline queued wakes respect pause and disable at dispatch without e
 });
 
 await test('an evicted unread window cannot drag the acknowledged watermark back to zero', async ({ h, st, request, append }) => {
-  h.cfg.socialV2.context.unreadLimit = 5;
+  h.injection().unreadLimit = 5;
   h.cfg.socialV2.context.recentLimit = 100;
-  h.cfg.socialV2.context.inlineWakeMessages = false;
+  h.injection().inlineWakeMessages = false;
   for (let i = 1; i <= 5; i++) append(`seen ${i}`);
   const read = await request('unread', { query: '&limit=5&afterSeq=0' });
   assert.equal(read.data.readThroughSeq, 5);
@@ -467,8 +463,8 @@ await test('an evicted unread window cannot drag the acknowledged watermark back
 });
 
 await test('a plain query cannot lower the persisted watermark below what was already acknowledged', async ({ h, st, request, append }) => {
-  h.cfg.socialV2.context.unreadLimit = 3;
-  h.cfg.socialV2.context.inlineWakeMessages = false;
+  h.injection().unreadLimit = 3;
+  h.injection().inlineWakeMessages = false;
   for (let i = 1; i <= 3; i++) append(`seen ${i}`);
   const first = await request('unread', { query: '&limit=3&afterSeq=0' });
   assert.equal(first.data.readThroughSeq, 3);
@@ -488,9 +484,9 @@ await test('a plain query cannot lower the persisted watermark below what was al
 });
 
 await test('a displayed page extends the watermark across an eviction gap it can never show again', async ({ h, st, request, append }) => {
-  h.cfg.socialV2.context.unreadLimit = 4;
+  h.injection().unreadLimit = 4;
   h.cfg.socialV2.context.recentLimit = 100;
-  h.cfg.socialV2.context.inlineWakeMessages = false;
+  h.injection().inlineWakeMessages = false;
   for (let i = 1; i <= 2; i++) append(`early ${i}`);
   const early = await request('unread', { query: '&limit=2&afterSeq=0' });
   assert.equal(early.data.readThroughSeq, 2);

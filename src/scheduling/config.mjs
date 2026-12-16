@@ -106,6 +106,14 @@ export const SCHEDULING_SCHEMA = Object.freeze({
   'delivery.longGapProbability': { type: 'probability' },
 
   'turn.deferred.enabled': { type: 'boolean' },
+  'messageInjection.wakeMessageLimit': { type: 'count', min: 0, max: 100 },
+  'messageInjection.unreadLimit': { type: 'count', min: 1, max: 100 },
+  'messageInjection.fullTextMessages': { type: 'count', min: 0, max: 20 },
+  'messageInjection.wakeRecentLimit': { type: 'count', min: 0, max: 20 },
+  'messageInjection.wakeMaxChars': { type: 'count', min: 500, max: 20000 },
+  'messageInjection.staleChatMinutes': { type: 'count', min: 1, max: 600 },
+  'messageInjection.staleSilentMinutes': { type: 'count', min: 5, max: 2880 },
+  'messageInjection.inlineWakeMessages': { type: 'boolean' },
 });
 
 /** 控制台分组：顺序即页面顺序，一次渲染成一张卡。`page` 决定这一组落在哪一页。 */
@@ -115,6 +123,7 @@ export const SCHEDULING_GROUPS = Object.freeze([
   { id: 'wake', title: '睡眠租约', hint: '不说话之后什么时候再来：默认时长、无限潜水的底线、连续无动作的天花板。' },
   { id: 'batch', title: '攒批', hint: '连着几条消息合成一次唤醒的静默窗与最长等待。' },
   { id: 'presence', title: '在场', hint: '控制连发合并、段内回看、观察和自然退场的时间。' },
+  { id: 'messageInjection', title: '消息注入', hint: '设置唤醒和续谈可见的消息范围、未读缓冲与时间感。' },
   { id: 'budget', title: '额度', hint: '唤醒额度只影响普通回看。短时连发会减速，消息仍按序发送。工具调用上限由 Agent 管理。' },
   { id: 'spin.idle', title: '冷场试探', hint: '聊过一轮后，安静一段时间再试着接话。' },
   { id: 'spin.proactive', title: '主动开话题', hint: '独立随机检查。来信只更新安静时长，忙碌或离线时跳过。' },
@@ -209,6 +218,14 @@ export const SCHEDULING_FIELDS = Object.freeze({
   'delivery.longGapProbability': { label: '长间隔概率', hint: '偶尔拉长条间间隔，看起来更像人在打字。' },
 
   'turn.deferred.enabled': { label: '允许「稍后再说」', hint: '关掉就只能当场回或当场沉默。' },
+  'messageInjection.wakeMessageLimit': { label: '内联的未读条数', hint: '0 表示不内联正文，只告诉模型未读条数与读取水位。取的是最新这些条。' },
+  'messageInjection.unreadLimit': { label: '未读缓冲上限', hint: '本地最多留多少条未读；超过丢最旧。内联条数不能大于它。' },
+  'messageInjection.fullTextMessages': { label: '其中末尾给全文的条数', hint: '越靠近现在的消息越该看全：这一段给完整正文，更早的只给一行开头。' },
+  'messageInjection.wakeRecentLimit': { label: '顺带的近期条数', hint: '近期已读消息用于理解上下文；0 表示不带。' },
+  'messageInjection.wakeMaxChars': { label: '内联总字数上限', hint: '超出后先保最新：更早的只留一行摘要，再放不下的折成折叠摘要。' },
+  'messageInjection.staleChatMinutes': { label: '多久算不实时（分钟）', hint: '最新一条超过这个时长，提示词会要求别用「刚」这类实时语气。' },
+  'messageInjection.staleSilentMinutes': { label: '多久算旧账（分钟）', hint: '超过这个时长按旧账处理：默认不回、只收尾。不得小于上一项。' },
+  'messageInjection.inlineWakeMessages': { label: '唤醒时内联消息正文', hint: '关闭后通过收件箱按需读取消息和附件。' },
 });
 
 /**
@@ -265,6 +282,17 @@ const SCHEDULING_VALUE_LABELS = Object.freeze({
  * 两档预设。数值取自 bridge 两代的真实默认值（一代 `social.*`、二代 `socialV2.*`），
  * 不是「调出来的好看值」：换平台时先照抄，跑过真实群再按需覆盖。
  */
+const MESSAGE_INJECTION = Object.freeze({
+  inlineWakeMessages: true,
+  wakeMessageLimit: 20,
+  unreadLimit: 30,
+  fullTextMessages: 6,
+  wakeRecentLimit: 4,
+  wakeMaxChars: 6000,
+  staleChatMinutes: 10,
+  staleSilentMinutes: 120,
+});
+
 export const SCHEDULING_PRESET_VALUES = Object.freeze({
   'social-v1': Object.freeze({
     trigger: {
@@ -279,6 +307,7 @@ export const SCHEDULING_PRESET_VALUES = Object.freeze({
     wake: { infinite: true, pauseSpin: true, sleepMs: { min: 300000, max: 7200000 }, noActionLimit: 3 },
     batch: { directMs: 0, quietMs: 0, maxWaitMs: 0 },
     presence: { followMs: 0, joinMs: 0, listenAfter: 0, shortWaitMs: 0, reviewMs: { min: 10000, max: 30000 }, runMs: { min: 900000, max: 1800000 }, observeMs: 0, quietMs: 0, requestMs: 0 },
+    messageInjection: { ...MESSAGE_INJECTION },
     budget: { sendDelayCapMs: DEFAULT_SEND_DELAY_CAP_MS, wakesPerHour: 0, sendPerMinute: 8 },
     spin: {
       idle: { enabled: true, afterMs: 360000, probability: 0.25, cooldownMs: 1800000, retryAfterMs: 120000, maxProbes: 1 },
@@ -304,6 +333,7 @@ export const SCHEDULING_PRESET_VALUES = Object.freeze({
     batch: { directMs: 8000, quietMs: 8000, maxWaitMs: 8000 },
     // 回复后优先听原发言人的下一批补充，其他来信共享有限的观察窗。
     presence: { followMs: 60000, joinMs: 2500, listenAfter: 2, shortWaitMs: 5000, reviewMs: { min: 0, max: 0 }, runMs: { min: 1800000, max: 1800000 }, observeMs: 300000, quietMs: 10000, requestMs: 300000 },
+    messageInjection: { ...MESSAGE_INJECTION },
     budget: { sendDelayCapMs: DEFAULT_SEND_DELAY_CAP_MS, wakesPerHour: 12, sendPerMinute: 8 },
     spin: {
       idle: { enabled: true, afterMs: 360000, probability: 0.25, cooldownMs: 1800000, retryAfterMs: 120000, maxProbes: 0 },
@@ -429,6 +459,9 @@ function checkValue(path, rule, value, problems) {
   }
   if (typeof value !== 'number' || !Number.isFinite(value)) throw new Error(`「${path}」必须是数字`);
   if (rule.type === 'probability' && (value < 0 || value > 1)) throw new Error(`「${path}」必须在 0~1 之间`);
+  if (path.startsWith('messageInjection.') && (!Number.isInteger(value) || value < rule.min || value > rule.max)) {
+    throw new Error(path + ' 必须是 ' + rule.min + ' 到 ' + rule.max + ' 之间的整数');
+  }
   const clamped = Math.min(rule.max ?? value, Math.max(rule.min ?? value, value));
   if (clamped !== value) problems.push(`${path}=${value} 超出 ${rule.min}~${rule.max}，按 ${clamped} 生效`);
   if (rule.type === 'ms' || rule.type === 'count') return Math.round(clamped);
@@ -462,6 +495,9 @@ export function resolveSchedulingConfig(raw = {}, { preset, source = '平台档�
     }
     assign(config, path, checkValue(path, rule, value, problems));
   }
+  const inject = config.messageInjection;
+  if (inject.wakeMessageLimit > inject.unreadLimit) throw new Error('wakeMessageLimit 不能大于 unreadLimit');
+  if (inject.staleSilentMinutes < inject.staleChatMinutes) throw new Error('staleSilentMinutes 不能小于 staleChatMinutes');
   return { config, preset: chosen, problems };
 }
 
@@ -497,6 +533,7 @@ export function toEnginePolicy(config) {
     },
     trigger: cfg.trigger,
     wake: cfg.wake,
+    messageInjection: cfg.messageInjection,
     budget: cfg.budget,
     presence: cfg.presence,
     spin: cfg.spin,

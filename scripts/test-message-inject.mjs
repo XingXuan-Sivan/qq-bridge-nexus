@@ -1,7 +1,3 @@
-// 唤醒提示词的消息注入规模：「扩展功能 → 消息注入」那张卡背后的端点与快照裁剪。
-//   ① 端点：读回默认值与快照用的是同一份设置；越界与非法值 400；保存后立即生效；
-//   ② 快照：0 条时只报未读条数与水位、关掉内联时整块不出现、上限按配置截断；
-//   ③ 身份判据：全项目只出现在一句话里。
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -37,12 +33,15 @@ async function withConsole(config, fn) {
   }
 }
 
-test('① 消息注入端点：默认值、越界拒绝、保存后立即生效', async () => {
+test('平台调度校验消息注入并保存预设差异', async () => {
   await withConsole({}, async (h, port) => {
-    const read = await call(port, '/api/config/message-inject');
+    const route = '/api/platforms/qq/scheduling';
+    const read = await call(port, route);
     assert.equal(read.status, 200);
-    assert.deepEqual(read.json.inject, DEFAULTS, '读回的是快照同一份默认值');
-
+    assert.deepEqual(h.injection(), DEFAULTS);
+    const save = patch => call(port, route, { method: 'PUT', body: {
+      values: { ...read.json.values, ...Object.fromEntries(Object.entries(patch).map(([k,v]) => ['messageInjection.' + k, v])) },
+    } });
     for (const bad of [
       { ...DEFAULTS, wakeMessageLimit: 101 },
       { ...DEFAULTS, wakeMessageLimit: -1 },
@@ -58,28 +57,26 @@ test('① 消息注入端点：默认值、越界拒绝、保存后立即生效'
       { ...DEFAULTS, staleSilentMinutes: 4 },
       { ...DEFAULTS, staleSilentMinutes: 2881 },
     ]) {
-      const r = await call(port, '/api/config/message-inject', { method: 'POST', body: bad });
+      const r = await save(bad);
       assert.equal(r.status, 400, JSON.stringify(bad));
       assert.equal(r.json.ok, false);
       assert.match(r.json.error, /之间/, r.json.error);
     }
 
     // 两条跨字段约束：缓冲比内联条数还小取不到；沉默档早于聊天档会让两档规则打架。
-    const tooWide = await call(port, '/api/config/message-inject', { method: 'POST', body: { ...DEFAULTS, wakeMessageLimit: 40, unreadLimit: 30 } });
+    const tooWide = await save({ wakeMessageLimit: 40, unreadLimit: 30 });
     assert.equal(tooWide.status, 400);
     assert.match(tooWide.json.error, /不能大于 unreadLimit/);
-    const inverted = await call(port, '/api/config/message-inject', { method: 'POST', body: { ...DEFAULTS, staleChatMinutes: 60, staleSilentMinutes: 30 } });
+    const inverted = await save({ staleChatMinutes: 60, staleSilentMinutes: 30 });
     assert.equal(inverted.status, 400);
     assert.match(inverted.json.error, /不能小于 staleChatMinutes/);
-
-    const saved = await call(port, '/api/config/message-inject', { method: 'POST', body: { wakeMessageLimit: 0, wakeRecentLimit: 0, wakeMaxChars: 1200, inlineWakeMessages: false } });
+    const saved = await save({ wakeMessageLimit: 0, wakeRecentLimit: 0, wakeMaxChars: 1200, inlineWakeMessages: false });
     assert.equal(saved.status, 200, saved.body);
-    assert.deepEqual(saved.json.inject, { wakeMessageLimit: 0, wakeRecentLimit: 0, fullTextMessages: 6, wakeMaxChars: 1200, unreadLimit: 30, staleChatMinutes: 10, staleSilentMinutes: 120, inlineWakeMessages: false }, '没带新键的旧表单要保留现值');
-    assert.deepEqual(h.cfg.socialV2.context.wakeMessageLimit, 0, '本进程配置同步更新');
-    assert.equal((await call(port, '/api/config/message-inject')).json.inject.wakeMaxChars, 1200, '再读是保存后的值');
-
-    const withFull = await call(port, '/api/config/message-inject', { method: 'POST', body: { wakeMessageLimit: 20, wakeRecentLimit: 4, fullTextMessages: 3, wakeMaxChars: 6000, inlineWakeMessages: true } });
-    assert.equal(withFull.json.inject.fullTextMessages, 3, '显式提交时按提交值生效');
+    assert.equal(h.injection().wakeMaxChars, 1200);
+    assert.equal(h.injection().inlineWakeMessages, false);
+    const preview = await call(port, route + '?preset=social-v1');
+    assert.equal(preview.json.values['messageInjection.wakeMessageLimit'], 20);
+    assert.equal(h.injection().wakeMessageLimit, 0);
   });
 });
 
@@ -93,21 +90,22 @@ test('② 快照按配置裁剪：0 条只报水位、关掉内联整块不出�
     assert.equal(full.unreadCount, 3);
     assert.match(full.timeSense, /时间感：现在 \d\d:\d\d，最新一条消息是 \d+ 秒 前/, '快照带时间感');
 
-    h.cfg.socialV2.context.wakeMessageLimit = 2;
+    h.injection().wakeMessageLimit = 2;
     const capped = h.buildWakeSnapshotV2(GROUP);
     assert.equal(capped.messages.length, 3, '窗口只取最新两条；更早的一条折成一行摘要，水位才能继续走');
     assert.equal(capped.messages.at(-1).text, '三', '窗口取最新而不是最旧');
     assert.equal(capped.partial, false, '给过的都已计入水位');
     assert.equal(capped.readThroughSeq, 3, '水位推到最新一条');
 
-    h.cfg.socialV2.context.wakeMessageLimit = 0;
+    h.injection().wakeMessageLimit = 0;
+    assert.equal(h.continuityPromptV2(GROUP).snapshot.messages.length, 0);
     const bare = h.buildWakeSnapshotV2(GROUP);
     assert.equal(bare.messages.length, 0, '不内联正文');
     assert.equal(bare.unreadCount, 3, '条数照报');
     assert.ok(bare.readThroughSeq >= 0, '水位照报');
     assert.equal(bare.partial, true);
 
-    h.cfg.socialV2.context.inlineWakeMessages = false;
+    h.injection().inlineWakeMessages = false;
     assert.equal(h.buildWakeSnapshotV2(GROUP), null, '关掉内联时整块不出现');
   });
 });
@@ -138,4 +136,31 @@ test('③ 身份判据只写在一句话里', async () => {
   } finally {
     await h.close();
   }
+});
+
+test('迁移按用户平台保留覆盖、零值、关闭及独立档位', async t => {
+  const { migrateMessageInjection, readPlatformScheduling } = await import('../src/platforms/index.mjs');
+  const { tmpdir } = await import('node:os');
+  const root = fs.mkdtempSync(tmpdir() + '/inject-test-');
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const configFile = root + '/config.json';
+  fs.writeFileSync(configFile, JSON.stringify({ socialV2: { context: { recentLimit: 88, inlineWakeMessages: false, wakeMessageLimit: 0 } } }));
+  for (const id of ['alpha', 'beta']) {
+    fs.mkdirSync(root + '/' + id);
+    fs.writeFileSync(root + '/' + id + '/platform.yml', id === 'alpha'
+      ? 'scheduling:\n  preset: social-v2\n  messageInjection:\n    wakeMessageLimit: 7\n'
+      : 'name: Beta\n');
+  }
+  const migrate = () => migrateMessageInjection({ root, configFile });
+  migrate();
+  const first = fs.readFileSync(configFile, 'utf8');
+  migrate();
+  assert.equal(first, fs.readFileSync(configFile, 'utf8'));
+  assert.deepEqual(JSON.parse(first).socialV2.context, { recentLimit: 88 });
+  const a = readPlatformScheduling({root, id: 'alpha'});
+  const b = readPlatformScheduling({root, id: 'beta'});
+  assert.equal(a.config.messageInjection.wakeMessageLimit, 7);
+  assert.equal(b.config.messageInjection.wakeMessageLimit, 0);
+  assert.equal(b.preset, 'social-v1');
+  assert.equal(a.config.messageInjection.inlineWakeMessages, false);
 });

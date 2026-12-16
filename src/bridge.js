@@ -1,3 +1,4 @@
+import { migrateMessageInjection } from './platforms/index.mjs';
 // QQ ↔ DeepSeek Harness 桥接主程序。
 //
 // 链路：
@@ -1301,6 +1302,7 @@ function normalizeSkills(raw) {
 function loadConfig() {
   const p = path.join(ROOT, 'config.json');
   // 形状不对就在启动时报出来：平台配置只认 `platforms` 段，缺了就补，不做就地改写。
+  migrateMessageInjection({ root: PLATFORMS_ROOT, configFile: p });
   const file = resolveConfig(readJsonSafe(p, null, true));
   const platforms = readPlatforms(file);
   const views = platformViews(platforms);
@@ -1393,12 +1395,6 @@ function loadConfig() {
       },
       context: {
         recentLimit: 100,
-        unreadLimit: 30,
-        inlineWakeMessages: true,
-        wakeMessageLimit: 20,
-        wakeRecentLimit: 4,
-        fullTextMessages: 6,
-        wakeMaxChars: 6000
       },
       // 操作者在控制台为单个会话预写的「初始提示词」的字数上限（只在首次唤醒时注入一次）。
       // 它不是安全边界，只是防止误粘贴一篇长文把首次唤醒的 prompt 撑爆。
@@ -2118,22 +2114,6 @@ function activeUserPlatform() {
 // 已加载的配置（`main()` 里赋值；sessionKey 等早期函数在调用期读取）
 let bridgeCfg = null;
 
-/**
- * 唤醒提示词「消息注入」规模的可配范围：控制台校验与快照裁剪共用这一份。
- * `wakeMessageLimit` 允许 0（不内联正文，只报未读条数与水位）。
- */
-const WAKE_INJECT_BOUNDS = {
-  wakeMessageLimit: [0, 100],
-  wakeRecentLimit: [0, 20],
-  // 最后几条给全文：0 表示全部只给摘要（旧行为），上限不超过窗口本身。
-  fullTextMessages: [0, 20],
-  wakeMaxChars: [500, 20000],
-  // 未读缓冲上限：超过就丢最旧，所以唤醒条数再大也没有意义，保存时按它校验。
-  unreadLimit: [1, 100],
-  // 时间感两档：最新的消息多久以前算「不是实时」、多久以前算「旧账」。
-  staleChatMinutes: [1, 600],
-  staleSilentMinutes: [5, 2880],
-};
 // 入站连接的停止函数（C3：`main()` 里赋值）。放在模块级是因为 `finishExit()` /
 // `shutdownThenExit()` 在 `main()` 外面：退出时要把订阅先摘掉，否则插件收尾期间
 // 再来一条消息，唤醒会撞上已经 dispose 的插件。
@@ -8409,55 +8389,6 @@ function pluginSessionKey(entry) {
           }
           return;
         }
-        // ── 全局配置：消息注入规模（socialV2.context；只影响唤醒提示词） ─────────
-        if (req.method === 'GET' && url.pathname === '/api/config/message-inject') {
-          sendJson({ ok: true, inject: wakeInjectSettings() });
-          return;
-        }
-        if (req.method === 'POST' && url.pathname === '/api/config/message-inject') {
-          const body = await readBody();
-          const readInt = (name) => {
-            const [min, max] = WAKE_INJECT_BOUNDS[name];
-            const n = Math.round(Number(body[name]));
-            if (!Number.isFinite(n) || n < min || n > max) throw new Error(`${name} 必须是 ${min}–${max} 之间的整数`);
-            return n;
-          };
-          let inject;
-          try {
-            const current = wakeInjectSettings();
-            // 老控制台提交时不带新键：保持现值，而不是回退默认。
-            const optional = (name) => (body[name] === undefined ? current[name] : readInt(name));
-            inject = {
-              wakeMessageLimit: readInt('wakeMessageLimit'),
-              wakeRecentLimit: readInt('wakeRecentLimit'),
-              wakeMaxChars: readInt('wakeMaxChars'),
-              fullTextMessages: optional('fullTextMessages'),
-              unreadLimit: optional('unreadLimit'),
-              staleChatMinutes: optional('staleChatMinutes'),
-              staleSilentMinutes: optional('staleSilentMinutes'),
-              inlineWakeMessages: body.inlineWakeMessages !== false,
-            };
-            // 两档时间感必须有序：沉默档早于聊天档，两档规则会互相打架。
-            if (inject.staleSilentMinutes < inject.staleChatMinutes) {
-              throw new Error('staleSilentMinutes 不能小于 staleChatMinutes');
-            }
-            // 缓冲只有 unreadLimit 条，唤醒条数再大也取不到：保存时就拦住。
-            if (inject.wakeMessageLimit > inject.unreadLimit) {
-              throw new Error(`wakeMessageLimit 不能大于 unreadLimit（${inject.unreadLimit}）`);
-            }
-          } catch (error) {
-            sendJson({ ok: false, error: error.message }, 400);
-            return;
-          }
-          const configFile = path.join(ROOT, 'config.json');
-          const file = readConfigObject(configFile);
-          file.socialV2 = { ...(file.socialV2 ?? {}), context: { ...(file.socialV2?.context ?? {}), ...inject } };
-          atomicWriteJson(configFile, file);
-          cfg.socialV2 = { ...(cfg.socialV2 ?? {}), context: { ...(cfg.socialV2?.context ?? {}), ...inject } };
-          log(`控制台：消息注入已更新（${inject.wakeMessageLimit} 条 / 全文 ${inject.fullTextMessages} 条 / 近期 ${inject.wakeRecentLimit} / ${inject.wakeMaxChars} 字 / 缓冲 ${inject.unreadLimit} / 时间感 ${inject.staleChatMinutes}–${inject.staleSilentMinutes} 分 / 内联${inject.inlineWakeMessages ? '开' : '关'}）`);
-          sendJson({ ok: true, inject });
-          return;
-        }
         // ── 全局配置：媒体管线（config.media；策略、预算、组件与存储） ───────────
         if (req.method === 'GET' && url.pathname === '/api/config/media') {
           const { registry, store } = mediaRuntime();
@@ -14184,7 +14115,7 @@ function pluginSessionKey(entry) {
   function appendSocialV2Message(key, sender, textContent, plainContent, quoteTargetIsSelf, messageId, media = [], userId = null, forwardIds = [], extra = {}) {
     const st = getSocialV2State(key);
     const recentLimit = Number(cfg.socialV2?.context?.recentLimit) || 100;
-    const unreadLimit = Number(cfg.socialV2?.context?.unreadLimit) || 30;
+    const unreadLimit = schedulingPolicyV2(key).messageInjection.unreadLimit;
     // 媒体清单的归一化只发生在入站边界（`src/user-side/event.mjs` 的 `mediaOf`）：
     // 这里存什么就是什么 MediaRef，不再重排字段。图片/表情工具按 `ref` 取数
     // （`emojiId` 决定要不要先走 CDN、`summary` 决定模型看到的占位文案），
@@ -14263,7 +14194,7 @@ function pluginSessionKey(entry) {
   function appendSocialV2Poke(key, { sender, userId, targetId, targetIsSelf, groupId = null, action = '', suffix = '' }) {
     const st = getSocialV2State(key);
     const recentLimit = Number(cfg.socialV2?.context?.recentLimit) || 100;
-    const unreadLimit = Number(cfg.socialV2?.context?.unreadLimit) || 30;
+    const unreadLimit = schedulingPolicyV2(key).messageInjection.unreadLimit;
     const actor = String(sender || userId || '未知');
     const target = targetIsSelf ? '你' : (String(targetId || '未知'));
     const actionText = action ? String(action) : '拍了拍';
@@ -14538,31 +14469,6 @@ function pluginSessionKey(entry) {
   }
 
   /**
-   * 唤醒提示词注入多少消息：GET 接口、快照裁剪与默认值共用这一份。
-   * 数值越界由调用方按 `WAKE_INJECT_BOUNDS` 收口，这里只负责取到配置值。
-   */
-  function wakeInjectSettings() {
-    const context = cfg.socialV2?.context ?? {};
-    const pick = (name, fallback) => {
-      const n = Number(context[name] ?? fallback);
-      return Number.isFinite(n) ? n : fallback;
-    };
-    return {
-      // 窗口 20 条：环境唤醒也要看得见「刚才这一串在聊什么」，不是只看见最后一句。
-      wakeMessageLimit: pick('wakeMessageLimit', 20),
-      wakeRecentLimit: pick('wakeRecentLimit', 4),
-      // 最后 6 条永远给全文：摘要只用在更早的消息上，否则整场都像只听到半句话。
-      fullTextMessages: pick('fullTextMessages', 6),
-      wakeMaxChars: pick('wakeMaxChars', 6000),
-      unreadLimit: pick('unreadLimit', 30),
-      // 与 main 的 socialV2.wake.staleChatMinutes/staleSilentMinutes 同口径。
-      staleChatMinutes: pick('staleChatMinutes', 10),
-      staleSilentMinutes: pick('staleSilentMinutes', 120),
-      inlineWakeMessages: context.inlineWakeMessages !== false,
-    };
-  }
-
-  /**
    * 时间感一句话：最新消息多久以前，决定模型用实时语气还是当旧账。
    * 阈值与 main 的 `socialV2.wake.staleChatMinutes/staleSilentMinutes` 同口径。
    */
@@ -14605,19 +14511,31 @@ function pluginSessionKey(entry) {
    * token 花第二遍。这里只回答模型此刻真正需要的两件事：我上一句说到哪了、
    * 刚刚又来了什么。动作名仍按平台能力现算，避免写死工具名。
    */
+  function injectionWindow(list, settings, limit = settings.wakeMessageLimit) {
+    if (!settings.inlineWakeMessages || !limit || !v2ToolEnabled('inbox')) return [];
+    const messages = [];
+    for (const msg of list.slice(-limit).reverse()) {
+      const item = compactModelMessage(msg);
+      if (JSON.stringify([item, ...messages]).length > settings.wakeMaxChars) {
+        const brief = briefModelMessage(msg);
+        if (JSON.stringify([brief, ...messages]).length > settings.wakeMaxChars) break;
+        messages.unshift(brief);
+      } else messages.unshift(item);
+    }
+    return messages;
+  }
+
   function continuityPromptV2(key, { lastLine = '', directed = false } = {}) {
     const st = getSocialV2State(key);
-    const settings = wakeInjectSettings();
-    const limit = Math.max(1, Math.trunc(Number(settings.wakeMessageLimit) || 20));
+    const settings = schedulingPolicyV2(key).messageInjection;
     const unread = Array.isArray(st.unread) ? st.unread : [];
     const fresh = unseenMessages(st);
-    const window = fresh.slice(-limit);
-    const messages = window.map((msg) => compactModelMessage(msg));
+    const messages = injectionWindow(fresh, settings);
     const readThroughSeq = readThroughSeqV2(st, messages);
     // 文案在 continuity.md 里，动作名按平台能力现算（与唤醒提示同一套变量）。
     // 调度优先级不能代表聊天场景，私聊拍一拍也可能走 ambient。
     const privateChat = isPrivateKey(key);
-    const pokeOnly = privateChat && window.length > 0 && window.every(msg => msg.kind === 'poke');
+    const pokeOnly = privateChat && messages.length > 0 && messages.every(msg => msg.kind === 'poke');
     const text = promptTexts.render('continuity', {
       ...promptVarsV2(key, { reason: 'continuity' }),
       'wake.last_line': String(lastLine ?? '').split('\n').filter(Boolean).map(line => '- ' + line).join('\n'),
@@ -14630,9 +14548,9 @@ function pluginSessionKey(entry) {
       'wake.messages': JSON.stringify({
         messages,
         readThroughSeq,
-        ...(window.length < fresh.length ? { note: `只列最近 ${window.length} 条` } : {}),
+        ...(messages.length < fresh.length ? { note: `只列最近 ${messages.length} 条` } : {}),
       }),
-      'wake.unread_count': String(messages.length),
+      'wake.unread_count': String(fresh.length),
     });
     return {
       text,
@@ -14642,28 +14560,17 @@ function pluginSessionKey(entry) {
         unreadCount: unread.length,
         includedUnreadCount: messages.length,
         readThroughSeq,
-        partial: window.length < fresh.length,
+        partial: messages.length < fresh.length,
         brief: false,
       },
     };
   }
 
   function buildWakeSnapshotV2(key, { tier = 'direct' } = {}) {
-    const context = cfg.socialV2?.context ?? {};
-    if (context.inlineWakeMessages === false || !v2ToolEnabled('inbox')) return null;
+    const settings = schedulingPolicyV2(key).messageInjection;
+    if (!settings.inlineWakeMessages || !v2ToolEnabled('inbox')) return null;
     const st = getSocialV2State(key);
-    const settings = wakeInjectSettings();
-    const bounded = (name, fallback) => {
-      const [min, max] = WAKE_INJECT_BOUNDS[name];
-      const value = Number(context[name] ?? fallback);
-      return Number.isFinite(value) ? Math.min(max, Math.max(min, Math.round(value))) : fallback;
-    };
-    const maxChars = bounded('wakeMaxChars', settings.wakeMaxChars);
-    const maxUnread = bounded('wakeMessageLimit', settings.wakeMessageLimit);
-    const maxRecent = bounded('wakeRecentLimit', settings.wakeRecentLimit);
-    // 详略不再由档位一刀切：无论环境还是直接唤醒，**最后几条都给全文**，
-    // 更早的才用一行摘要。档位只决定「给几条全文」（直接唤醒全给）。
-    const fullText = bounded('fullTextMessages', settings.fullTextMessages);
+    const { wakeMessageLimit: maxUnread, wakeRecentLimit: maxRecent, wakeMaxChars: maxChars, fullTextMessages: fullText } = settings;
     // 时间感：最新一条多久以前。模型据此决定用实时语气还是当旧账处理。
     const newest = st.unread[st.unread.length - 1] ?? (st.recentMessages?.length ? st.recentMessages[st.recentMessages.length - 1] : null);
     const newestAt = Number(newest?.time);
@@ -14704,7 +14611,6 @@ function pluginSessionKey(entry) {
     for (const msg of skipped) if (!tryAdd('messages', msg, true)) break;
     const fullFrom = tier === 'direct' ? 0 : Math.max(0, window.length - fullText);
     for (let i = 0; i < window.length; i += 1) {
-      // 末尾 `fullText` 条给全文（`fullFrom` 之后的都是），更早的只给一行。
       if (!tryAdd('messages', window[i], i < fullFrom)) break;
     }
     if (maxRecent > 0) {
@@ -15509,7 +15415,8 @@ function pluginSessionKey(entry) {
     const sameTurn = turns.currentCheck(key);
     const sessionId = sessions.get(key);
     if (!sameTurn() || !sessionId || midTurnSending.has(key) || wakePrepareAborts.has(key)) return false;
-    const batch = unseenMessages(st).slice(-MID_TURN_MAX_LINES);
+    const settings = schedulingPolicyV2(key).messageInjection;
+    const batch = injectionWindow(unseenMessages(st), settings, Math.min(MID_TURN_MAX_LINES, settings.wakeMessageLimit));
     const lines = midTurnLinesV2(batch);
     if (!lines) return false;
     const count = batch.length;
@@ -16481,7 +16388,7 @@ function pluginSessionKey(entry) {
   function appendSocialV2Notice(key, { text: noticeText, userId = null }) {
     const st = getSocialV2State(key);
     const recentLimit = Number(cfg.socialV2?.context?.recentLimit) || 100;
-    const unreadLimit = Number(cfg.socialV2?.context?.unreadLimit) || 30;
+    const unreadLimit = schedulingPolicyV2(key).messageInjection.unreadLimit;
     const t = String(noticeText).slice(0, 200);
     const msg = {
       seq: (st.lastUnreadSeq || 0) + 1, messageId: null, sender: '系统通知', userId: userId != null ? String(userId) : null,

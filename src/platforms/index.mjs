@@ -9,7 +9,7 @@ import { KERNEL_SHAPES } from '../session/key.mjs';
 import {
   DEFAULT_BEHAVIOR, normalizeBehavior, normalizeBehaviorFields, behaviorFieldSpecs, applyBehaviorPatch,
 } from '../session/behavior.mjs';
-import { resolveSchedulingConfig, DEFAULT_SCHEDULING, SCHEDULING_PRESETS, schedulingPatchFromFlat, schedulingPresetDiff } from '../scheduling/config.mjs';
+import { schedulingToFlat, resolveSchedulingConfig, DEFAULT_SCHEDULING, SCHEDULING_PRESETS, schedulingPatchFromFlat, schedulingPresetDiff } from '../scheduling/config.mjs';
 import { writePlatformStyle } from '../user-side/prompt.mjs';
 
 export { behaviorFieldSpecs };
@@ -493,6 +493,46 @@ export function writePlatformScheduling({ root = PLATFORMS_ROOT, id, preset, val
   }
   writeFileAtomic(file, next.join('\n'));
   return readPlatformScheduling({ root, id: platformId });
+}
+
+// 迁移前解析每一份档案，配置文件最后写入。中断后可用原始设置重新执行。
+export function migrateMessageInjection({ root, configFile }) {
+  if (!fs.existsSync(configFile)) return;
+  const original = fs.readFileSync(configFile, 'utf8');
+  const file = JSON.parse(original.replace(/^\uFEFF/, ''));
+  const context = file?.socialV2?.context;
+  if (!context) return;
+  const keys = Object.keys(DEFAULT_SCHEDULING.messageInjection).filter(k => Object.hasOwn(context, k));
+  if (!keys.length) return;
+  const values = Object.fromEntries(keys.map(k => [k, context[k]]));
+  const plans = listPlatforms({ root }).map(({ id }) => {
+    const target = path.join(root, id, 'platform.yml');
+    const before = fs.readFileSync(target, 'utf8');
+    const raw = YAML.parse(before)?.scheduling ?? {};
+    const { config, preset, problems } = resolveSchedulingConfig({
+      preset: readPlatformScheduling({ root, id }).preset, ...raw, messageInjection: { ...values, ...raw.messageInjection },
+    });
+    if (problems.length) throw new Error(problems.join(' / '));
+    return { id, target, before, config, preset };
+  });
+  if (!plans.length) throw new Error('消息注入迁移找不到用户平台');
+  const changed = [];
+  try {
+    for (const plan of plans) {
+      if (fs.readFileSync(plan.target, 'utf8') !== plan.before) throw new Error('平台档案发生变更');
+      const result = writePlatformScheduling({ root, id: plan.id, preset: plan.preset, values: schedulingToFlat(plan.config) });
+      changed.push(plan);
+      if (result.problems.length || JSON.stringify(result.config.messageInjection) !== JSON.stringify(plan.config.messageInjection)) {
+        throw new Error('平台消息注入校验未通过 ' + plan.id);
+      }
+    }
+    if (fs.readFileSync(configFile, 'utf8') !== original) throw new Error('全局配置发生变更');
+    for (const key of keys) delete context[key];
+    writeFileAtomic(configFile, JSON.stringify(file, null, 2) + '\n');
+  } catch (error) {
+    for (const plan of changed.reverse()) writeFileAtomic(plan.target, plan.before);
+    throw error;
+  }
 }
 
 export function loadPlatform({ root, id } = {}) {  const list = listPlatforms({ root });

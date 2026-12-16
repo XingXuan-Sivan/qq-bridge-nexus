@@ -797,7 +797,6 @@ export function makeFixtureState() {
     platformScheduling: {
       qq: { preset: 'social-v2', config: structuredClone(SCHEDULING_PRESET_VALUES['social-v2']) },
     },
-    inject: { wakeMessageLimit: 12, wakeRecentLimit: 4, wakeMaxChars: 6000, unreadLimit: 30, staleChatMinutes: 10, staleSilentMinutes: 120, inlineWakeMessages: true },
   media: {
     defaults: { strategy: 'auto', budget: { maxItems: 3, maxBytes: 8000000, maxPixels: 4000000 } },
     kinds: { image: { strategy: 'auto' }, video: { strategy: 'hint', maxFrames: 6 }, file: { strategy: 'path' } },
@@ -1400,15 +1399,8 @@ export async function startConsoleFixture({ port = 0, original = false, htmlPath
         }
         return json({ ok: false, error: '不支持的方法' }, 405);
       }
-      if (path === '/api/config/message-inject') {
-        // 注入条数由「扩展功能 → 消息注入」卡片维护；离线预览只回显内存里的那份。
-        if (method === 'GET') return json({ ok: true, inject: state.inject });
-        state.inject = { ...state.inject, ...body };
-        requests.push({ method, path, body });
-        return json({ ok: true, inject: state.inject });
-      }
       if (path === '/api/config/media') {
-        // 媒体处理的策略与预算由「扩展功能 → 媒体处理」卡片维护；离线预览只回显内存里的那份。
+        // 媒体处理的策略与预算由「全局配置 → 媒体处理」卡片维护；离线预览只回显内存里的那份。
         if (method === 'GET') {
           return json({
             ok: true,

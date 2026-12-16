@@ -28,14 +28,14 @@
 | --- | --- | --- |
 | [Agent 平台适配层](<spec/PLATFORM_AGENT_EVOLUTION.md>) | P2「中立 Agent IR」—— 已移交，不再单独实施（见下方“P2 已移交”）。 | 2026-12-02 |
 | [用户侧 / Agent 侧平台解耦规格](<spec/PLATFORM_DECOUPLING.md>) | 1. 用户侧支持多平台同时在线。 | 2026-12-14 |
-| [平台详情页：调度机制与行为表现](<spec/PLATFORM_PAGES.md>) | 本文给两页的完整配置项清单，逐项标注归属（通用 / 能力门控 / 平台），并说明每项归到哪一页、为什么。 | 2026-12-15 |
+| [平台详情页：调度机制与行为表现](<spec/PLATFORM_PAGES.md>) | 本文给两页的完整配置项清单，逐项标注归属（通用 / 能力门控 / 平台），并说明每项归到哪一页、为什么。 | 2026-12-16 |
 
 ### 会话
 
 | 文档 | 说明 | 更新 |
 | --- | --- | --- |
 | [唤醒准入模型：发言许可](<spec/SESSION_ADMISSION.md>) | 本方案的核心主张：准入不再按「唤醒原因」分类，而是**按会话状态签发一次「发言许可」， | 2026-12-01 |
-| [会话子系统](<spec/SESSION_SUBSYSTEM.md>) | 目标：把原先散在 state/sessions.json、state/current-role.json、state/initial-prompts.jso… | 2026-12-15 |
+| [会话子系统](<spec/SESSION_SUBSYSTEM.md>) | 目标：把原先散在 state/sessions.json、state/current-role.json、state/initial-prompts.jso… | 2026-12-16 |
 
 ### 在场
 
@@ -164,7 +164,7 @@
 | --- | --- | --- |
 | [新增用户平台](<guides/ADD_USER_PLATFORM.md>) | 对称于 Agent 侧（profiles/agent-platforms/<id>/ + src/agent-side/）。 | 2026-12-01 |
 | [管理命令与审批通道](<guides/ADMIN_CHANNEL.md>) | 代码：src/commands/admin.mjs（管理命令声明）· src/commands/{registry,gate,help}.mjs（注册表、闸… | 2026-12-10 |
-| [配置说明](<guides/CONFIGURATION.md>) | 0.4.2 口径：行为预设层已整层删除（档案列表、克隆、usedBy、备份目录、条目级 defaultBehavior 都不存在了）。 | 2026-12-15 |
+| [配置说明](<guides/CONFIGURATION.md>) | 0.4.2 口径：行为预设层已整层删除（档案列表、克隆、usedBy、备份目录、条目级 defaultBehavior 都不存在了）。 | 2026-12-16 |
 | [控制台离线预览与回归测试](<guides/CONSOLE-UI-TESTING.md>) | 这些脚本只读取控制台 HTML，使用内存中的演示数据模拟 API。 | 2026-12-07 |
 | [人际连续性：跨群认人、人物记忆、入群感知、跨群协作](<guides/CONTINUITY.md>) | 历史文档　以下内容仅记录退役前的行为。 | 2026-12-15 |
 | [控制中心（v0.4.0）：一个网页管理桥接、接口平台与 SnowLuma](<guides/CONTROL_CENTER.md>) | 页面布局已更新（v1.0.0 起）：顶部有两个大标签「桥接」「接口平台」，切换只改变显示，不会启动、停止或重连任何模块； | 2026-12-06 |

@@ -117,9 +117,9 @@
 | `turn.deferred.enabled` | boolean | 核心 | true | true | 允许模型自排下次唤醒（从行为段迁入） |
 | `turn.deferred.minQuietMs / maxQuietMs` | ms | 核心 | 60000 / 600000 | 同左 | 同上 |
 
-### 2.9 注入与上下文
+### 2.9 消息注入
 
-这一组**不在平台页重复定义**：唤醒快照的条数、全文条数、字符上限、是否内联、历史保留量，以及「未读多久算不实时 / 算旧账」，统一由「全局配置 → 消息注入」管理（服务端 `/api/config/message-inject`，默认值见 `WAKE_INJECT_BOUNDS` 与 `wakeInjectSettings`）。
+每个用户平台的「调度机制」独立维护 `scheduling.messageInjection`。两套预设采用下表初值，切换预设可预览，保存调度只写差异。未读缓冲按消息来源平台裁剪，唤醒与续谈采用同一组窗口、零值和开关规则。自动展开媒体的预算由全局媒体处理控制。
 
 | 键 | 默认 | 范围 | 说明 |
 | --- | --- | --- | --- |
@@ -262,7 +262,6 @@ behaviorFields:
 
 | 项 | 归页 | 归属 | 性质 |
 | --- | --- | --- | --- |
-| 注入与上下文九项 | —— | 注入块系统 | 已移交注入块系统统一管理，平台页只读摘要 |
 | `budget.sendPerMinute / sendDelayCapMs` | 调度 | 核心 | 在本页「额度」卡调整发送节奏，查看实际减速记录 |
 | `delivery.maxMessagesPerReply / longGapProbability` | 调度 | 核心 | 补回 v2 连发节奏（间隔复用 `gapMs`，不设第二套） |
 | `pacing.replyDelayMs` | 调度 | 核心 | 从行为段迁入 |

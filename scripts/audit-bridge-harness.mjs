@@ -1,3 +1,4 @@
+import { migrateMessageInjection } from '../src/platforms/index.mjs';
 // Execute the real bridge initialization/functions against temporary files and fake peers.
 // No production config, QQ connection, DSH process, or persistent home is accessed.
 import fs from 'node:fs';
@@ -565,6 +566,8 @@ export async function bridgeHarness({ config = {}, savedState, files = {}, globa
     profileModelOf, profileModelSignature, modelLabelForKey, ensureChatModel,
     behaviorOf,
     // 触发面（什么消息能叫起回合）现在归平台调度，测试要能热读它。
+    injection: () => schedulingPolicyV2('qq:group:456').messageInjection,
+    continuityPromptV2,
     triggerEventsOf: () => schedulingPolicyV2().trigger.events,
     canEverRun: (k) => canEverRun(k, state),
     canStartUnprompted: (k) => canStartUnprompted(k, state),
@@ -660,7 +663,7 @@ export async function bridgeHarness({ config = {}, savedState, files = {}, globa
     BEHAVIOR_PROMPT_KEY, DEFAULT_BEHAVIOR, behaviorPatchFromFlat, behaviorToFlat, mergeBehavior, normalizeBehavior, normalizeBehaviorOverride,
     behaviorFieldSpecs, readPlatformBehavior, writePlatformBehavior, restorePlatformBehavior, readPlatformSegments,
     // 平台调度档案：夹具的临时 profiles 里是真实 platform.yml，R1 派生与严格校验都走真实现。
-    toEnginePolicy, readPlatformScheduling, capabilityAllows,
+    migrateMessageInjection, toEnginePolicy, readPlatformScheduling, capabilityAllows,
     // 控制台调度页与写盘共用同一套配置函数：扁平往返、档位判定、字段声明都走真实现。
     schedulingToFlat, schedulingFieldSpecs, presetOfScheduling, SCHEDULING_PRESET_CHOICES, SCHEDULING_PRESETS, SCHEDULING_PRESET_VALUES, behaviorSchedulingSpecs, behaviorSchedulingValues, schedulingPatchFromFlat, resolveSchedulingConfig, quoteAllowedFor, quoteDropReasonFor,
     writePlatformScheduling,

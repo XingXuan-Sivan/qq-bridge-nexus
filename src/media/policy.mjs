@@ -123,12 +123,17 @@ export function mediaInjectionPolicy({ chatKind = 'direct', directed = true, ref
   let bytes = 0;
   let kept = 0;
 
-  let index = 0;
-  for (const ref of Array.isArray(refs) ? refs : []) {
-    index += 1;
+  // 先分配名额，仍以原始序号展示和交付。
+  const ordered = (Array.isArray(refs) ? refs : []).map((ref, i) => ({ ref, index: i + 1 }));
+  ordered.sort((a, b) => (b.ref?.deliveryRank ?? 0) - (a.ref?.deliveryRank ?? 0));
+  for (const { ref, index } of ordered) {
     if (!ref || typeof ref !== 'object') continue;
     const kind = String(ref.kind ?? '');
     const hint = (reason) => hints.push({ index, kind, reason });
+    if (ref.referenceOnly) {
+      addresses.push({ index, kind, ref, note: 'history' });
+      continue;
+    }
     const configured = strategyOf(config, kind);
     if (configured === 'hint') {
       hint('strategy');
@@ -175,6 +180,7 @@ export function mediaInjectionPolicy({ chatKind = 'direct', directed = true, ref
     if (strategy === DIRECT) inline.push({ index, kind, ref });
     else transforms.push({ index, kind, ref, strategy });
   }
+  for (const entries of [inline, transforms, addresses, hints, dropped]) entries.sort((a, b) => a.index - b.index);
   return { inline, transforms, addresses, hints, dropped };
 }
 

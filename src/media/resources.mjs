@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { resolveAddress } from './address.mjs';
-import { materialize } from './materialize.mjs';
+import { materialize, sniffImageMime, getImageDimensions } from './materialize.mjs';
 
 export function bindMedia(items, { platform, account = '', conversation, messageId, seq }) {
   return items.map((item, index) => {
@@ -65,7 +65,10 @@ export async function accessOriginal(ref, request, deps) {
     return { ok: false, stage: 'lookup', retryable: false, error: '附件不存在、已过期或不属于当前会话' };
   }
   const meta = publicMedia(ref);
-  if (op === 'inspect') return { ok: true, ...meta };
+  if (op === 'inspect') {
+    const { message, index } = ref.scope;
+    return { ok: true, ...meta, messageId: message, index, strategies: deps.registry?.registeredStrategies(ref.kind) ?? [] };
+  }
   if (!['open', 'read', 'save'].includes(op)) throw new Error('未知的附件操作');
   const item = await original(ref, deps);
   if (!item.bytes) {
@@ -86,6 +89,13 @@ export async function accessOriginal(ref, request, deps) {
     deps.authorize?.();
     await fs.writeFile(file, data, { flag: 'wx', mode: 0o600 });
     return { ...result, path: path.relative(root, file) };
+  }
+  if (op === 'open' && deps.imageInput && data.length <= deps.config.defaults.budget.maxBytes) {
+    const mime = sniffImageMime(data);
+    const size = mime && getImageDimensions(data);
+    if (size && size.width * size.height <= deps.config.defaults.budget.maxPixels) {
+      return { ...result, mime, encoding: 'image', data: data.toString('base64') };
+    }
   }
   const offset = Number(request.offset ?? 0);
   if (!Number.isSafeInteger(offset) || offset < 0 || offset >= data.length) throw new Error('偏移量超出原件范围');

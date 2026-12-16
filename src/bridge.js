@@ -8294,12 +8294,16 @@ function pluginSessionKey(entry) {
           const permitted = () => key && token && agentTokenOk(key, token) && v2SessionAllowed(key) && v2ToolEnabled('inbox');
           if (!permitted()) { sendJson({ ok: false, error: '无权访问当前会话附件' }, 403); return; }
           try {
-            const id = String(body.id ?? '');
+            let id = String(body.id ?? '');
+            if (!id && body.op === 'inspect' && body.messageId && Number.isSafeInteger(body.index)) {
+              id = inboxLog.findMedia(key, '', body)?.mediaId ?? '';
+            }
             const controller = new AbortController();
             res.once('close', () => controller.abort());
             const resources = resourceDependencies(key);
             const deps = {
               ...resources, signal: AbortSignal.any([controller.signal, resources.signal]),
+              imageInput: agentPort.inputModalities().includes('image') && mediaCapabilityState()[mediaCapabilityKey(key)]?.images !== false,
               workspace: () => workspaceFor(key).root,
               authorize: () => {
                 if (!permitted() || (body.op === 'generate' && !v2ToolEnabled('say'))) throw new Error('会话权限已变化');
@@ -10538,19 +10542,24 @@ function pluginSessionKey(entry) {
     const refs = [];
     const seen = new Set();
     const st = getSocialV2State(key);
-    const window = [...(snapshot.messages ?? [])].reverse().concat([...(snapshot.recent ?? [])].reverse());
-    for (const msg of window) {
+    const recent = snapshot.recent ?? [];
+    const unread = snapshot.messages ?? [];
+    const window = [...unread, ...recent];
+    for (const [position, msg] of window.entries()) {
       if (!msg?.hasMedia && !msg?.media?.length) continue;
-      const source = [...st.unread, ...st.recentMessages].find(entry => entry.seq === msg.seq);
+      const source = msg.seq == null ? null : [...st.unread, ...st.recentMessages].find(entry => entry.seq === msg.seq);
       const items = source?.media ?? (msg.media ?? []).map(item => mediaById(key, item.mediaId)).filter(Boolean);
       const limit = budgetOf(cfg.media).maxItems;
-      const group = limit && items.length > limit ? [items.at(-1), ...items.slice(0, -1)] : items;
-      for (const ref of group) {
-        if (seen.has(ref.mediaId)) continue;
+      for (const [i, ref] of items.entries()) {
+        if (seen.has(ref.mediaId) || inboxLog.revoked(key, ref.scope?.message)) continue;
         seen.add(ref.mediaId);
-        refs.push(ref);
+        const priority = ref.quoted ? 2 : msg.direct || source?.direct ? 1 : 0;
+        const last = items.length > limit && i === items.length - 1;
+        refs.push({ ...ref, referenceOnly: position >= unread.length,
+          deliveryRank: (priority * window.length + position) * 2 + Number(last) });
       }
     }
+    refs.sort((a, b) => Number(b.referenceOnly) - Number(a.referenceOnly));
     return refs;
   }
 

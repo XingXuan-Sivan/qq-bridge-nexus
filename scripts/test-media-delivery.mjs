@@ -90,3 +90,18 @@ test('② 执行体说不收图：记进 state、同一轮改投纯文本占位�
     await h.close();
   }
 });
+
+test('历史只留引用，同批附件按优先级选取并保持原序', async () => {
+  const h = await bridgeHarness();
+  try {
+    h.cfg.media.defaults.budget.maxItems = 2;
+    const refs = [{ referenceOnly: true }, { deliveryRank: 2 }, { deliveryRank: 1 }, { deliveryRank: 3 }]
+      .map(flags => ({ ...imageRef(), ...flags }));
+    const { parts, lines } = await h.mediaPartsFor(KEY, refs);
+    assert.equal(parts.length, 2);
+    assert.match(lines[0], /仅引用/);
+    assert.match(lines[1], /已附原件/);
+    assert.doesNotMatch(lines[2], /已附原件/);
+    assert.match(lines[3], /已附原件/);
+  } finally { await h.close(); }
+});

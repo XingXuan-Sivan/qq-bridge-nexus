@@ -392,11 +392,14 @@ export function createInbox({
     appendLine(path.join(entry.dir, 'revoked-media.jsonl'), { message: String(message) });
   }
 
-  function findMedia(key, mediaId) {
-    if (!/^m_[a-f0-9]{32}$/.test(mediaId)) return null;
+  function findMedia(key, mediaId, { messageId, index } = {}) {
+    const byId = /^m_[a-f0-9]{32}$/.test(mediaId);
+    if (!byId && (mediaId || !messageId || !Number.isSafeInteger(index) || index < 1)) return null;
     for (const day of load(key).days.slice().reverse()) {
       for (const row of readLines(day.file).reverse()) {
-        const ref = row.sources?.find(item => item.mediaId === mediaId && item.scope?.conversation === key);
+        const ref = row.sources?.find(item => item.scope?.conversation === key && (byId
+          ? item.mediaId === mediaId
+          : item.scope.message === String(messageId) && item.scope.index === index));
         if (ref) return revoked(key, ref.scope.message) ? null : ref;
       }
     }

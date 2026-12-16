@@ -15,7 +15,11 @@ export async function deliverMedia({
   const plan = mediaInjectionPolicy({ chatKind, directed, refs, config, capability });
   const budget = budgetOf(config);
   let left = Math.min(budget.maxBytes, capability?.limits?.maxBytes ?? Infinity);
-  const lines = refs.map((ref, i) => '[' + kindName(ref.kind) + ' ' + (i + 1) + ' · ' + ref.mediaId + ']');
+  const lines = refs.map((ref, i) => {
+    const { message, index } = ref.scope ?? {};
+    const location = /^[a-zA-Z0-9:._-]{1,96}$/.test(message ?? '') ? ' · 消息 ' + message + ' 附件 ' + index : '';
+    return '[' + kindName(ref.kind) + ' ' + (i + 1) + ' · ' + ref.mediaId + location + ']';
+  });
   for (const item of plan.addresses) {
     stats.address++;
     lines[item.index - 1] += item.note === 'group' ? ' 群聊未点名，仅引用' : ' 仅引用';

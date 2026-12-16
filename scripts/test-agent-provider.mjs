@@ -304,7 +304,7 @@ test('插件内核：agent:provide 注册进同一张表，冲突留审计，停
     assert.deepEqual(registered.capabilities, ['session']);
     assert.equal(typeof registered.createRuntime, 'function', '连接层由内核在切换执行体时再调');
 
-    const auditText = fs.readFileSync(path.join(stateDir, 'plugins', 'audit.jsonl'), 'utf8');
+    const auditText = fs.readFileSync(path.join(stateDir, 'logs', 'audit', 'plugins', 'audit.jsonl'), 'utf8');
     assert.match(auditText, /"agent-provider-denied"/);
     assert.equal(agentPlatform('dsh').owner, 'builtin', '内置平台没有被顶替');
 

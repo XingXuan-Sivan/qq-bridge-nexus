@@ -144,7 +144,7 @@ console.log('## sticker-lib 纯函数');
 console.log('## 配置面');
 {
   // 表情能力整体在平台行为（behavior.sticker）；工具面早就不按单个表情工具开关切了。
-  const bridge = fs.readFileSync(path.join(ROOT, 'src', 'bridge.js'), 'utf8');
+  const bridge = fs.readFileSync(path.join(ROOT, 'src', 'bridge-runtime.js'), 'utf8');
   ok(!/listStickers:\s*(true|false)/.test(bridge), '旧的单工具开关已不在 bridge 默认表里');
   const read = readPlatformBehavior({ root: path.join(ROOT, 'profiles', 'platforms'), id: 'qq' });
   ok(read.behavior.sticker.enabled === true, '平台行为 sticker.enabled=true（默认开启）');
@@ -183,7 +183,7 @@ console.log('## MCP 工具描述存在性');
 
 console.log('## bridge 路由/函数存在性');
 {
-  const bridge = fs.readFileSync(path.join(ROOT, 'src', 'bridge.js'), 'utf8');
+  const bridge = fs.readFileSync(path.join(ROOT, 'src', 'bridge-runtime.js'), 'utf8');
   // 核心只保留声明式挂载与统一动作入口：具体路径与实现都在平台行为里。
   for (const s of ['/api/platforms/', 'declarations?.httpRoutes', '/api/socialV2/act', '/api/outbox/say']) {
     ok(bridge.includes(s), `bridge 包含 ${s}`);

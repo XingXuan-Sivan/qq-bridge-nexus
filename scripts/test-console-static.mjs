@@ -377,7 +377,7 @@ console.log('## S7：会话详情四张常驻卡与 /profile 读口收口');
   ok(!/data-detail-form="agent"/.test(sessionsJs) && !/对端权限|peerPermission|capabilityMatrix/.test(sessionsJs),
     '会话详情不再复述对端权限与能力档：正文在平台的「能力」里');
 
-  const bridgeJs = fs.readFileSync(path.join(ROOT, 'src', 'bridge.js'), 'utf8');
+  const bridgeJs = fs.readFileSync(path.join(ROOT, 'src', 'bridge-runtime.js'), 'utf8');
   ok(/health: getDshHealth\(key, sessionId\)/.test(bridgeJs) && !/dsh: getDshHealth/.test(bridgeJs),
     '/profile 与列表下发 health');
   ok(!/presets: dshPresetIds\.slice\(\)/.test(bridgeJs), '读口不再下发 presets');
@@ -408,7 +408,7 @@ console.log('## S9：模型目录不可用时按声明面兜底');
   ok(/platformModel/.test(detailJs) && !/declaredModelCatalog/.test(detailJs),
     '平台详情不再自带模型卡实现：只给挂载点与 id 前缀');
 
-  const bridgeJs = fs.readFileSync(path.join(ROOT, 'src', 'bridge.js'), 'utf8');
+  const bridgeJs = fs.readFileSync(path.join(ROOT, 'src', 'bridge-runtime.js'), 'utf8');
   ok(/registry, \.\.\.\(warnings\.length \? \{ warnings \} : \{\}\)/.test(bridgeJs),
     '平台配置写口把模型未校验的 warning 随响应下发');
   ok(/\['provider', 'model', 'reasoningEffort'\]\.some\(\(key\) => key in fields\)/.test(bridgeJs),
@@ -884,7 +884,7 @@ for (const page of consolePageDirs(ROOT)) {
 ok(undefinedClasses.length === 0, `页面类名都有样式定义（未定义 ${undefinedClasses.length} 个：${[...new Set(undefinedClasses)].slice(0, 4).join(', ')}）`);
 
 // 插件 Agent 会话：平台登记、key 形状与工作区可见性
-const bridgeSrc = fs.readFileSync(path.join(ROOT, 'src', 'bridge.js'), 'utf8');
+const bridgeSrc = fs.readFileSync(path.join(ROOT, 'src', 'bridge-runtime.js'), 'utf8');
 ok(bridgeSrc.includes("namespaces: { plugin: { direct: 'direct' } }"), '插件 Agent 会话登记为命名空间，不参与多平台判定');
 ok(bridgeSrc.includes('function pluginSessionKey('), '插件 Agent 会话有独立的 key 构造（plugin:direct:<插件>.<用途>）');
 ok(

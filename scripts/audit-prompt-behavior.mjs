@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// 行为审计：读 `state/turn-archive.jsonl`，把「提示词改了之后实际发生了什么」算成几张表。
+// 行为审计：读 `state/logs/traces/turn-archive.jsonl`，把「提示词改了之后实际发生了什么」算成几张表。
 //
 // 只读、离线、不连平台。默认看最近 7 天，`--days 0` 看全部。
 // 判断口径固定在这里，运行期只负责计数——改口径要连历史数据一起重新理解，别偷偷改。
@@ -9,7 +9,7 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
-const DEFAULT_FILE = path.join(ROOT, 'state', 'turn-archive.jsonl');
+const DEFAULT_FILE = path.join(ROOT, 'state', 'logs', 'traces', 'turn-archive.jsonl');
 const LONG_REPLY_CHARS = 80;
 
 function parseArgs(argv) {

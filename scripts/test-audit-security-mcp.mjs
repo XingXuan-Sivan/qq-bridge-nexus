@@ -230,7 +230,7 @@ test('平台工具面：只来自动作声明，且旧的免令牌读工具不�
 // 会话令牌只有一条传递路径：桥接只从 x-agent-token 头读。请求体里的 token 不再参与认证，
 // 唯一允许保留的 body.token 是 rotate-token 的「新令牌」输入（它不是凭据，是要写入的值）。
 test('bridge reads the agent token only from x-agent-token', () => {
-  const source = read('src/bridge.js');
+  const source = read('src/bridge-runtime.js');
   assert.match(source, /const agentTokenOf = \(req\) => String\(req\.headers\?\.\['x-agent-token'\] \?\? ''\)\.trim\(\)/);
   const bodyReads = source.match(/body\.token\b/g) ?? [];
   assert.equal(bodyReads.length, 1, `body.token 只剩 rotate 新令牌那一处，实际 ${bodyReads.length} 处`);

@@ -144,10 +144,7 @@ await test('回合结束时还有分条在后台：许可等队列排空才撤�
 
   await h.flushOutbox();
   await waitFor(() => !h.currentGrant(KEY), { label: '排空之后才撤许可' });
-  const ledger = path.join(h.temp, 'state', 'outbox-failures.jsonl');
-  const rows = fs.existsSync(ledger)
-    ? fs.readFileSync(ledger, 'utf8').trim().split('\n').filter(Boolean).map((line) => JSON.parse(line))
-    : [];
+  const rows = await h.logEvents('outbox-failures');
   assert.equal(rows.length, 0, `不该有投递失败：${JSON.stringify(rows.slice(-1))}`);
 });
 
@@ -234,10 +231,9 @@ await test('允许引用关掉时完全不带引用，并记一条 disabled', { 
   const [first] = sent.filter(isSend);
   assert.ok(!first.body.message.some((seg) => seg.type === 'reply'), '关掉后消息不该带引用段');
 
-  const ledger = path.join(h.temp, 'state', 'outbound.jsonl');
-  await waitFor(() => fs.existsSync(ledger), { label: '引用台账落盘' });
-  const rows = fs.readFileSync(ledger, 'utf8').trim().split('\n').map((line) => JSON.parse(line));
-  assert.ok(rows.some((row) => row.key === KEY && row.quote === 'disabled'), '台账记 disabled');
+  await waitFor(async () => (await h.logEvents('outbound')).length, { label: '引用记录' });
+  const rows = await h.logEvents('outbound');
+  assert.ok(rows.some((row) => row.key === h.logRef(KEY) && row.quote === 'disabled'), '台账记 disabled');
 });
 
 await test('引用开着时正常带引用，并记一条 kept', async ({ h, st, post, sent }) => {
@@ -250,21 +246,19 @@ await test('引用开着时正常带引用，并记一条 kept', async ({ h, st,
   const [first] = sent.filter(isSend);
   assert.ok(first.body.message.some((seg) => seg.type === 'reply' && String(seg.data.id) === '9001'), '带引用段');
 
-  const ledger = path.join(h.temp, 'state', 'outbound.jsonl');
-  await waitFor(() => fs.existsSync(ledger), { label: '引用台账落盘' });
-  const rows = fs.readFileSync(ledger, 'utf8').trim().split('\n').map((line) => JSON.parse(line));
-  assert.ok(rows.some((row) => row.key === KEY && row.quote === 'kept'), '台账记 kept');
+  await waitFor(async () => (await h.logEvents('outbound')).length, { label: '引用记录' });
+  const rows = await h.logEvents('outbound');
+  assert.ok(rows.some((row) => row.key === h.logRef(KEY) && row.quote === 'kept'), '台账记 kept');
 });
 
 await test('投递失败进台账，句柄仍然算已受理', { failFetch: true }, async ({ h, post }) => {  const res = await post('/api/outbox/say', { key: KEY, messages: ['发不出去'] });
   assert.equal(res.status, 200, '失败必须发生在句柄之后');
   const handle = res.json.handle;
-  const ledgerPath = path.join(h.temp, 'state', 'outbox-failures.jsonl');
-  await waitFor(() => fs.existsSync(ledgerPath), { label: '失败台账落盘' });
-  const rows = fs.readFileSync(ledgerPath, 'utf8').trim().split('\n').map((line) => JSON.parse(line));
+  await waitFor(async () => (await h.logEvents('outbox-failures')).length, { label:'失败记录' });
+  const rows = await h.logEvents('outbox-failures');
   assert.equal(rows.length, 1);
   assert.equal(rows[0].handle, handle);
-  assert.equal(rows[0].key, KEY);
+  assert.equal(rows[0].key, h.logRef(KEY));
   assert.equal(rows[0].status, 'failed');
   assert.match(String(rows[0].error), /gateway down|OneBot/i);
 });

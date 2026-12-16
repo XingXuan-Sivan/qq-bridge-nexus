@@ -91,14 +91,14 @@ await test('R2 say 失败不阻塞回合：先回句柄，失败进台账并保�
       assert.match(String(res.json?.handle ?? ''), /^out_[0-9a-z]+_[0-9a-f]+$/, '必须返回发送句柄');
       handle = res.json.handle;
     });
-    const ledgerPath = path.join(h.temp, 'state', 'outbox-failures.jsonl');
-    // 后台投递与到期 tick 抢同一个事件循环：CI 并发跑时给足 5 秒，别把调度延迟当成失败。
-    for (let i = 0; i < 250 && !fs.existsSync(ledgerPath); i += 1) await sleep(20);
-    assert.ok(fs.existsSync(ledgerPath), '投递失败必须写状态/outbox-failures.jsonl，否则错误只剩日志');
-    const rows = fs.readFileSync(ledgerPath, 'utf8').trim().split('\n').map((line) => JSON.parse(line));
+    let rows = [];
+    for (let i=0; i<250 && !rows.length; i++) {
+      rows = await h.logEvents('outbox-failures');
+      if (!rows.length) await sleep(20);
+    }
     assert.equal(rows.length, 1);
     assert.equal(rows[0].handle, handle);
-    assert.equal(rows[0].key, 'qq:group:456');
+    assert.equal(rows[0].key, h.logRef('qq:group:456'));
     assert.equal(rows[0].status, 'failed');
     assert.match(String(rows[0].error ?? ''), /gateway down|OneBot/i, `台账里的错误要可读，实际：${rows[0].error}`);
     assert.ok(!/st is not defined/.test(String(rows[0].error ?? '')), '不得泄露作用域错误');

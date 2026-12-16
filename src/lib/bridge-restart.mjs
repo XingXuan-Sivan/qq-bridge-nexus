@@ -39,6 +39,13 @@ export async function waitForPredecessor() {
   if (process.env.NEXUS_HANDOVER !== '1' || !process.send) return;
   delete process.env.NEXUS_HANDOVER;
   await new Promise((resolve, reject) => {
+    const resume = message => {
+      if (message !== 'bridge-resume') return;
+      process.off('message',resume);
+      process.off('disconnect',resolve);
+      resolve();
+    };
+    process.on('message',resume);
     process.once('disconnect', resolve);
     process.send('bridge-ready', error => { if (error) reject(error); });
   });

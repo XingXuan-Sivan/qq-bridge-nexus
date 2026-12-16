@@ -49,6 +49,15 @@ export function parseLine(raw, mode = 'auto') {
       time = new Date(hit[1]).toISOString();
       message = raw.slice(hit[0].length);
     }
+    const clock = /^(\d\d):(\d\d):(\d\d)\s+(?=\[|TRACE|DEBUG|INFO|WARN|ERROR|FATAL)/.exec(message);
+    if (!time && clock && Number(clock[1]) < 24 && Number(clock[2]) < 60 && Number(clock[3]) < 60) {
+      const received = Date.now(), guess = new Date(received);
+      guess.setHours(+clock[1],+clock[2],+clock[3],0);
+      if (guess.getTime()-received>43200000) guess.setDate(guess.getDate()-1);
+      if (received-guess.getTime()>43200000) guess.setDate(guess.getDate()+1);
+      time = guess.toISOString();
+      message = message.slice(clock[0].length);
+    }
     level = parseLevel(/^(?:\d\d:\d\d:\d\d(?:\.\d+)?\s+)?\[?(TRACE|DEBUG|INFO|WARN(?:ING)?|ERR(?:OR)?|FATAL)\b/i.exec(message)?.[1]);
   }
   return { raw, message, time, level: level ?? 'UNKNOWN' };

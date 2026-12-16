@@ -294,7 +294,7 @@ test('内核：加载/禁用/坏清单的状态与人格 provider', async () => 
   assert.ok(fs.existsSync(path.join(stateDir, 'plugins', 'demo', 'disposed.json')));
   assert.ok(fs.existsSync(path.join(stateDir, 'plugins', 'demo', 'shutdown.json')));
 
-  const auditLines = fs.readFileSync(path.join(stateDir, 'plugins', 'audit.jsonl'), 'utf8').trim().split('\n');
+  const auditLines = fs.readFileSync(path.join(stateDir, 'logs', 'audit', 'plugins', 'audit.jsonl'), 'utf8').trim().split('\n');
   assert.ok(auditLines.some((line) => line.includes('"activate"')));
   assert.ok(auditLines.some((line) => line.includes('"deactivate"')));
   fs.rmSync(root, { recursive: true, force: true });
@@ -315,7 +315,7 @@ test('内核：钩子超时被隔离，且不阻塞事件生产方', async () =>
   const entry = kernel.status().plugins.find((plugin) => plugin.id === 'slow');
   assert.equal(entry.counters.hookErrors, 1);
   assert.match(entry.error, /超时/);
-  const auditText = fs.readFileSync(path.join(stateDir, 'plugins', 'audit.jsonl'), 'utf8');
+  const auditText = fs.readFileSync(path.join(stateDir, 'logs', 'audit', 'plugins', 'audit.jsonl'), 'utf8');
   assert.match(auditText, /"timeout"/);
   await kernel.shutdown();
   fs.rmSync(root, { recursive: true, force: true });
@@ -404,7 +404,7 @@ test('管理动作：disable / enable / reload / detail，重载失败保留旧�
   assert.equal((await kernel.reload('nope')).ok, false);
   assert.equal((await kernel.enable('nope')).ok, false);
 
-  const auditText = fs.readFileSync(path.join(stateDir, 'plugins', 'audit.jsonl'), 'utf8');
+  const auditText = fs.readFileSync(path.join(stateDir, 'logs', 'audit', 'plugins', 'audit.jsonl'), 'utf8');
   assert.match(auditText, /"disable"/);
   assert.match(auditText, /"enable"/);
   assert.match(auditText, /"reload"/);
@@ -648,7 +648,7 @@ test('出站改造：链式改段、drop 取消、抛错保留上一步结果', 
     assert.equal(boom.counters.hookErrors, 1);
 
     // 非法段被忽略并留审计：一个插件写错不能把整条消息废掉。
-    const auditText = fs.readFileSync(path.join(stateDir, 'plugins', 'audit.jsonl'), 'utf8');
+    const auditText = fs.readFileSync(path.join(stateDir, 'logs', 'audit', 'plugins', 'audit.jsonl'), 'utf8');
     assert.match(auditText, /"outbound-denied"/);
 
     const dropped = await kernel.dispatchOutboundTransform({
@@ -943,7 +943,7 @@ test('插件平台（B6）：transport:provide 注册、create(config) 产物、
       'send 从 create() 的产物上取',
     );
 
-    const auditText = fs.readFileSync(path.join(stateDir, 'plugins', 'audit.jsonl'), 'utf8');
+    const auditText = fs.readFileSync(path.join(stateDir, 'logs', 'audit', 'plugins', 'audit.jsonl'), 'utf8');
     assert.match(auditText, /"transport-denied"/);
     assert.equal(listTransports().length, 1, '内置平台 qq 没有被插件顶替');
 
@@ -1383,7 +1383,7 @@ export function activate(ctx) {
     assert.deepEqual(calls, ['第一条', '第二条']);
     assert.equal(maxInFlight, 1, '同一插件的 Agent 调用必须串行');
 
-    const audit = fs.readFileSync(path.join(root, 'state', 'plugins', 'audit.jsonl'), 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line));
+    const audit = fs.readFileSync(path.join(root, 'state', 'logs', 'audit', 'plugins', 'audit.jsonl'), 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line));
     const asks = audit.filter((row) => row.event === 'agent-ask');
     assert.equal(asks.length, 2);
     assert.equal(asks[0].ok, true);
@@ -1448,7 +1448,7 @@ test('唤醒取数（X1）：节点并发取数，超出预算的节点这一轮
     assert.equal(result.timedOut, true);
     assert.equal(result.warnings.some((item) => item.code === 'prepare-timeout' && item.id === 'slow-note'), true);
 
-    const audit = fs.readFileSync(path.join(root, 'state', 'plugins', 'audit.jsonl'), 'utf8');
+    const audit = fs.readFileSync(path.join(root, 'state', 'logs', 'audit', 'plugins', 'audit.jsonl'), 'utf8');
     assert.match(audit, /prepare-timeout/);
   } finally {
     await kernel.shutdown();
@@ -1513,7 +1513,7 @@ export function activate() {
     assert.ok(seen.length < 30, `积压后执行次数应少于投递次数，实际 ${seen.length}`);
     // 丢的是最旧的：最后一条一定处理过，最早那批不会全部漏光。
     assert.equal(seen.at(-1), 'm-29');
-    const audit = fs.readFileSync(path.join(root, 'state', 'plugins', 'audit.jsonl'), 'utf8');
+    const audit = fs.readFileSync(path.join(root, 'state', 'logs', 'audit', 'plugins', 'audit.jsonl'), 'utf8');
     assert.match(audit, /observe-dropped/);
   } finally {
     delete globalThis.__pluginSeen;

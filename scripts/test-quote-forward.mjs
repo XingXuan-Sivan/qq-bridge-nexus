@@ -237,7 +237,7 @@ test('⑤ 接口平台：只给 get_msg / get_forward_msg 放宽超时，发送�
 });
 
 test('⑥ 源码约束：发送引用时「加载中」不算确认归属；收消息用短等待', () => {
-  const src = fs.readFileSync(fileURLToPath(new URL('../src/bridge.js', import.meta.url)), 'utf8');
+  const src = fs.readFileSync(fileURLToPath(new URL('../src/bridge-runtime.js', import.meta.url)), 'utf8');
   const v = src.slice(src.indexOf('async function verifiedReplyInfo('), src.indexOf('async function resolveReplyTargetV2('));
   assert.match(v, /return info\?\.pending \? null : info;/);
   const target = src.slice(src.indexOf('async function resolveReplyTargetV2('), src.indexOf('// 判断当前消息是否“引用/回复了机器人自己”'));

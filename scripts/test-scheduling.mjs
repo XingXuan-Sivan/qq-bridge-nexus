@@ -258,8 +258,7 @@ await test('接线：回合在跑时有人找它，消息直接注进这一轮�
     assert.equal(injected.length, 1, '回合在跑时 @ 它，应该把消息注进当前回合');
     assert.ok(JSON.stringify(injected[0]).includes('补充一下条件'));
     assert.ok(!JSON.stringify(injected[0]).includes('在吗，帮我看个东西'), '首轮已递交的消息不能重复追加');
-    const rows = fs.readFileSync(path.join(h.temp, 'state', 'scheduling.jsonl'), 'utf8')
-      .split('\n').filter(Boolean).map((line) => JSON.parse(line));
+    const rows = await h.logEvents('scheduling');
     assert.equal(rows.filter((row) => row.kind === 'steer' && row.ok === true).length, 1, '注入成功要留一行台账');
     assert.equal(rows.filter((row) => row.kind === 'queue').length, 1, '排队原因仍要保留兜底，注入只是提前看见');
   } finally { await h.close(); }
@@ -369,12 +368,11 @@ await test('接线：被丢掉的唤醒必须在台账里留一行，不能只�
     h.socialV2.paused = true;
     h.scheduleWakeV2('qq:group:456', 'atMention');
     h.socialV2.paused = false;
-    const rows = fs.readFileSync(path.join(h.temp, 'state', 'scheduling.jsonl'), 'utf8')
-      .split('\n').filter(Boolean).map((line) => JSON.parse(line));
+    const rows = await h.logEvents('scheduling');
     const dropped = rows.filter((row) => row.kind === 'drop');
     assert.equal(dropped.length, 1, '暂停期间那次唤醒要留下一条 drop 行');
     assert.equal(dropped[0].because, 'paused');
-    assert.equal(dropped[0].key, 'qq:group:456');
+    assert.equal(dropped[0].key, h.logRef('qq:group:456'));
     assert.equal(dropped[0].reason, 'atMention', '原因要原样记下来，方便回答「那条 @ 去哪了」');
   } finally { await h.close(); }
 
@@ -384,8 +382,7 @@ await test('接线：被丢掉的唤醒必须在台账里留一行，不能只�
     busyH.getSocialV2State('qq:group:456');
     busyH.pendingWakeKeys.add('qq:group:456');
     busyH.scheduleWakeV2('qq:group:456', 'atMention');
-    const rows = fs.readFileSync(path.join(busyH.temp, 'state', 'scheduling.jsonl'), 'utf8')
-      .split('\n').filter(Boolean).map((line) => JSON.parse(line));
+    const rows = await busyH.logEvents('scheduling');
     const queued = rows.filter((row) => row.kind === 'queue');
     assert.equal(queued.length, 1, '回合在跑时要留下一条 queue 行');
     assert.equal(queued[0].because, 'busy');

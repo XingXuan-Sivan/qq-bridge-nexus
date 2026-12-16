@@ -310,10 +310,7 @@ await test('语音发送受素材开关与平台能力双重限制', async h => 
   finally { await new Promise((resolve) => server.close(resolve)); await h.close(); }
 }
 
-// 启动日志：内网、公网各一行，令牌不拼进地址，只在「这个令牌第一次出现」时单独打一行。
-//
-// 令牌行走 log()，所以这里断言它没被 redactSensitiveText 抹成 ***——「令牌」不在凭据
-// 关键字里是对的，一旦将来有人把它加进去，屏幕上就再也抄不到令牌了。
+// 启动信息不能包含登录凭据。
 {
   const lines = [];
   const captureConsole = { log: (...a) => lines.push(a.join(' ')), error: () => {} };
@@ -321,15 +318,17 @@ await test('语音发送受素材开关与平台能力双重限制', async h => 
   const server = h.startConsoleServer();
   try {
     if (!server.listening) await new Promise((resolve) => server.once('listening', resolve));
+    lines.push(...(await h.logRows('runtime')).map(row=>row.message.replaceAll('\\n','\n')));
     const text = lines.join('\n');
     // 地址是「一条记录」：标题行 + 制表符缩进的入口行，来自同一次输出。
     const addressBlocks = lines.filter((line) => line.includes('WebUI 地址：'));
     assert.equal(addressBlocks.length, 1, `地址块只该输出一次，实际 ${addressBlocks.length} 次`);
-    assert.match(addressBlocks[0], /^\d{2}:\d{2}:\d{2} \[bridge\] WebUI 地址：\n\t内网：http:\/\/127\.0\.0\.1:\d+/, '标题行只有时钟与标签，内网行缩进一个制表符');
+    assert.match(addressBlocks[0], /^WebUI 地址：\n\t内网：http:\/\/127\.0\.0\.1:\d+/, '标题行只有时钟与标签，内网行缩进一个制表符');
     assert.equal(lines.filter((line) => line.includes('?token=')).length, 0, '地址里不得带令牌');
-    const tokenLines = lines.filter((line) => line.includes('控制台令牌：'));
+    const tokenLines = lines.filter((line) => line.includes('控制台令牌保存在'));
     assert.equal(tokenLines.length, 1, `首次启动应单独打印一行令牌，实际 ${tokenLines.length} 行`);
-    assert.match(tokenLines[0], /控制台令牌：fixture-console-token（保存在 state\/console-token）$/, '首次给完整令牌并说明存放位置，不能被脱敏成 ***');
+    assert.ok(tokenLines[0].endsWith('state/console-token'));
+    assert.ok(!text.includes('fixture-console-token'));
     console.log('PASS startup log prints one address line and one token line');
   } catch (error) { failures++; console.error('FAIL startup log prints one address line and one token line:', error.message); }
   finally { await new Promise((resolve) => server.close(resolve)); await h.close(); }
@@ -344,11 +343,13 @@ await test('语音发送受素材开关与平台能力双重限制', async h => 
   const server = h.startConsoleServer();
   try {
     if (!server.listening) await new Promise((resolve) => server.once('listening', resolve));
+    lines.push(...(await h.logRows('runtime')).map(row=>row.message.replaceAll('\\n','\n')));
     const text = lines.join('\n');
     assert.match(text, /WebUI 地址：\n\t内网：http:\/\/127\.0\.0\.1:\d+/, '地址块任何时候都要有');
-    const tokenLines = lines.filter((line) => line.includes('控制台令牌：'));
+    const tokenLines = lines.filter((line) => line.includes('控制台令牌保存在'));
     assert.equal(tokenLines.length, 1, `同一令牌第二次启动只说存放位置，实际 ${tokenLines.length} 行`);
-    assert.match(tokenLines[0], /控制台令牌：保存在 state\/console-token$/, '第二次只给路径');
+    assert.ok(tokenLines[0].endsWith('state/console-token'));
+    assert.ok(!text.includes('fixture-console-token'));
     assert.ok(!text.includes('fixture-console-token'), '第二次启动不得再出现令牌原文');
     console.log('PASS console token is printed once per token');
   } catch (error) { failures++; console.error('FAIL console token is printed once per token:', error.message); }
@@ -385,18 +386,19 @@ await test('插件改造后注入的敏感文本仍被拦下', async (h) => {
   const server = h.startConsoleServer();
   try {
     if (!server.listening) await new Promise((resolve) => server.once('listening', resolve));
+    lines.push(...(await h.logRows('runtime')).map(row=>row.message.replaceAll('\\n','\n')));
     const text = lines.join('\n');
     const blocks = lines.filter((line) => line.includes('WebUI 地址：'));
     assert.equal(blocks.length, 1, `地址块只该输出一次，实际 ${blocks.length} 次`);
     const blockRows = blocks[0].split('\n');
-    assert.match(blockRows[0], /^\d{2}:\d{2}:\d{2} \[bridge\] WebUI 地址：$/, '标题行只有时钟与标签，不带地址');
+    assert.match(blockRows[0], /^WebUI 地址：$/, '标题行只有时钟与标签，不带地址');
     assert.match(blockRows[1], /^\t内网：http:\/\/127\.0\.0\.1:\d+$/, '内网行缩进一个制表符');
     const publicRows = blockRows.filter((line) => line.includes('公网：'));
     assert.equal(publicRows.length, 2, `两个公网入口各占一行，实际 ${publicRows.length} 行`);
     assert.ok(publicRows.every((line) => line.startsWith('\t公网：')), '每个公网入口都带标签且缩进一致');
     assert.equal(publicRows.filter((line) => line.includes('https://nexus.example.com:8443')).length, 1, '第一个入口要出现且只出现一次');
     assert.equal(publicRows.filter((line) => line.includes('https://proxy.example.com')).length, 1, '第二个入口要出现且只出现一次');
-    assert.equal(lines.filter((line) => line.includes('控制台令牌：')).length, 1, '多个入口也只打印一行令牌');
+    assert.equal(lines.filter((line) => line.includes('控制台令牌保存在')).length, 1, '多个入口也只打印一行令牌');
     console.log('PASS startup log lists local and public addresses');
   } catch (error) { failures++; console.error('FAIL startup log lists local and public addresses:', error.message); }
   finally { await new Promise((resolve) => server.close(resolve)); await h.close(); }

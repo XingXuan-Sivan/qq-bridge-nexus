@@ -15,7 +15,7 @@ import test from 'node:test';
 import { createMarket, parseIndex, resolveDownloadUrl } from '../src/plugins/market.mjs';
 import { compareVersion } from '../src/plugins/version.mjs';
 
-const BRIDGE_SRC = fs.readFileSync(new URL('../src/bridge.js', import.meta.url), 'utf8');
+const BRIDGE_SRC = fs.readFileSync(new URL('../src/bridge-runtime.js', import.meta.url), 'utf8');
 
 // 索引源写在 config.json 的 plugins 段里；桥接启动时若没把这一段交给内核，内核会按默认单源起来，
 // 下一次写配置还会把用户配的源覆盖掉（重启一次就丢）。

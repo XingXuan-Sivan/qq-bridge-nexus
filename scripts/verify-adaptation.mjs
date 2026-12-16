@@ -378,7 +378,7 @@ if (want('repo')) {
   // 配置 v2：模型类选项在 platforms.agents.<active>.options，经扁平视图读。
   const { agentPlatform } = configViews(cfg);
   check('repo', 'config.json 当前 Agent 平台的 model = deepseek-flash', agentPlatform.model === 'deepseek-flash', `当前 ${agentPlatform.model}`);
-  const bridgeSrc = fs.readFileSync(path.join(ROOT, 'src/bridge.js'), 'utf8');
+  const bridgeSrc = fs.readFileSync(path.join(ROOT, 'src/bridge-runtime.js'), 'utf8');
   const bridgeCode = stripComments(bridgeSrc);
   // P1 起安装逻辑在 DSH 平台适配器里，setup-dsh.mjs 只是转发壳；断言必须盯真实现。
   const installAdapterCode = stripComments(fs.readFileSync(path.join(ROOT, 'profiles/agent-platforms/dsh/adapters/install.mjs'), 'utf8'));

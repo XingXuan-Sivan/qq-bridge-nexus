@@ -196,7 +196,7 @@ test('v1 的送达：forward 文案说清「直接转发、不要汇报」', () 
   assert.match(deliveryNotice(''), /管理员通道/);
 
   // 回合结束的自动转发由调度段的 delivery.mode 决定：非 forward 只记日志，forward 才发出去。
-  const src = fs.readFileSync(new URL('../src/bridge.js', import.meta.url), 'utf8');
+  const src = fs.readFileSync(new URL('../src/bridge-runtime.js', import.meta.url), 'utf8');
   assert.match(src, /if \(deliveryModeV2\(\) !== 'forward'\) \{/, '非 forward 只记内部输出');
   assert.match(src, /await sendToQQ\(key, plain\);/, 'forward 时把最终文本直接发回去');
 });

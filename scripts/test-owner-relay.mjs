@@ -95,7 +95,7 @@ test('提示词与返回文案：标明来源、不让原样转发、不让模�
 });
 
 test('接线：开关默认关闭、工具投影只给可用 op、端点不复用目标会话令牌', () => {
-  const bridge = fs.readFileSync(path.join(ROOT, 'src', 'bridge.js'), 'utf8');
+  const bridge = fs.readFileSync(path.join(ROOT, 'src', 'bridge-runtime.js'), 'utf8');
   const mcp = fs.readFileSync(path.join(ROOT, 'src', 'mcp', 'platform.mjs'), 'utf8');
   const example = JSON.parse(fs.readFileSync(path.join(ROOT, 'config.example.json'), 'utf8'));
   assert.equal(example.tools, undefined, '模板不再有 tools 段（注册面由平台声明推导）');

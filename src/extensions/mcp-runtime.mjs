@@ -1,7 +1,5 @@
-// 外部 MCP 运行时：懒连接、单飞、超时、错误隔离、stderr 环形日志。
+// 外部 MCP 运行时：懒连接、单飞、超时、错误隔离、stderr 采集。
 // 只和外部 server 通信，不读 bridge 内存；授权由 hub 在调用前完成。
-import fs from 'node:fs';
-import path from 'node:path';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
@@ -9,7 +7,6 @@ import { SSEClientTransport } from '@modelcontextprotocol/sdk/client/sse.js';
 
 const INIT_TIMEOUT_MS = 30000;
 const MAX_TIMER_MS = 300000;
-const LOG_MAX_BYTES = 200000;
 
 export class McpRuntimeError extends Error {
   constructor(message, code = 'runtime') {
@@ -117,35 +114,18 @@ function defaultCreateConnection(config, { secretStore, onStderr }) {
 export function createMcpRuntime({
   store,
   secretStore = null,
-  logsDir,
+  record = () => {},
   log = () => {},
   createConnection = defaultCreateConnection,
   now = Date.now,
 } = {}) {
   if (!store) throw new Error('createMcpRuntime: 缺少 store');
-  if (!logsDir) throw new Error('createMcpRuntime: 缺少 logsDir');
-  fs.mkdirSync(logsDir, { recursive: true });
   const states = new Map();
   const starting = new Map();
 
-  function logFile(id) {
-    return path.join(logsDir, `${id}.log`);
-  }
-
   function appendLog(id, line) {
     const text = redact(line).trim();
-    if (!text) return;
-    const file = logFile(id);
-    try {
-      fs.mkdirSync(path.dirname(file), { recursive: true });
-      try {
-        const stat = fs.statSync(file);
-        if (stat.size > LOG_MAX_BYTES) fs.truncateSync(file, 0);
-      } catch {}
-      fs.appendFileSync(file, `${new Date(now()).toISOString()} ${text}\n`, { encoding: 'utf8', mode: 0o600 });
-    } catch (error) {
-      log(`[extensions] 写 MCP 日志失败 ${id}: ${error?.message ?? error}`);
-    }
+    if (text) record(id, text);
   }
 
   function stateOf(id, config) {
@@ -333,20 +313,9 @@ export function createMcpRuntime({
     });
   }
 
-  function logs(id, { limit = 200 } = {}) {
-    const file = logFile(id);
-    try {
-      const text = fs.readFileSync(file, 'utf8');
-      return text.split(/\r?\n/).filter(Boolean).slice(-Math.max(1, Math.min(1000, Number(limit) || 200)));
-    } catch (error) {
-      if (error?.code === 'ENOENT') return [];
-      throw error;
-    }
-  }
-
   async function shutdown() {
     await Promise.all([...states.keys()].map((id) => stop(id)));
   }
 
-  return { start, ensure, listTools, call, test, stop, invalidate, list, logs, shutdown };
+  return { start, ensure, listTools, call, test, stop, invalidate, list, shutdown };
 }

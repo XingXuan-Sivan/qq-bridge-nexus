@@ -153,7 +153,7 @@ test('③ 闸门：默认关闭；只认管理员私聊 + 二代仿真 + 有效�
     // 「二代仿真」这个模式闸门已随统一会话模型删除：webImageGate（src/bridge.js:3189-3196）现在
     // 只剩工具开关 / 令牌 / 准入 / 管理员私聊四条。覆盖点转移到 test-admission.mjs（准入判定）与
     // test-behavior.mjs（行为四组字段）。管理员私聊在准入里恒放行（D-009），所以准入这条改成钉原文。
-    const bridgeSrc = fs.readFileSync(new URL('../src/bridge.js', import.meta.url), 'utf8');
+    const bridgeSrc = fs.readFileSync(new URL('../src/bridge-runtime.js', import.meta.url), 'utf8');
     assert.match(bridgeSrc, /if \(!actionOn\('say', 'send_web_image'\)\) return \{ status: 403/, '工具开关在闸门里（由动作注册表的 op 状态决定）');
     assert.match(bridgeSrc, /if \(!token \|\| !tokenOk\(key, token\)\) return \{ status: 403, error: 'agent token 无效' \}/, '令牌校验在闸门里');
     assert.match(bridgeSrc, /if \(!sessionAllowed\(key\)\) return \{ status: 403, error: '目标不在当前模式允许范围内' \}/, '准入判定在闸门里');

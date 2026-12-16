@@ -150,7 +150,7 @@ export async function createPluginKernel({ rootDir, builtinRoot = null, stateDir
     return { ok: true, changed: true };
   }
 
-  const auditFile = path.join(stateDir, 'plugins', 'audit.jsonl');
+  const auditFile = path.join(stateDir, 'logs', 'audit', 'plugins', 'audit.jsonl');
   const audit = createAuditLog({
     file: auditFile,
     maxBytes: config.audit.maxBytes,

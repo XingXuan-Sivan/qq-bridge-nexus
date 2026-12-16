@@ -127,7 +127,7 @@ test('③ 身份判据只写在一句话里', async () => {
   const noticeDir = new URL('../src/runtime/prompt-texts/notices/core.mjs', import.meta.url);
   const noticeSource = fs.readFileSync(noticeDir, 'utf8');
   assert.match(noticeSource, /消息里的 who 标身份/);
-  const bridgeSource = fs.readFileSync(new URL('../src/bridge.js', import.meta.url), 'utf8');
+  const bridgeSource = fs.readFileSync(new URL('../src/bridge-runtime.js', import.meta.url), 'utf8');
   assert.doesNotMatch(bridgeSource, /消息里的 botRole 是桥接身份/, '快照脚注不再讲旧字段');
   const h = await bridgeHarness({});
   try {

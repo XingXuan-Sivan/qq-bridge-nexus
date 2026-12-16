@@ -57,7 +57,7 @@ test('② 引擎：同一任务同一天只通知一次，skipNoticeDay 随任�
   assert.equal(reloaded.noteSkipNotice(task.id, '2026-11-09'), true, '换一天可以再提醒');
 });
 
-const BRIDGE = fs.readFileSync(new URL('../src/bridge.js', import.meta.url), 'utf8');
+const BRIDGE = fs.readFileSync(new URL('../src/bridge-runtime.js', import.meta.url), 'utf8');
 const ACCESS = fs.readFileSync(new URL('../src/session/access.mjs', import.meta.url), 'utf8');
 const sliceBetween = (from, to) => {
   const start = BRIDGE.indexOf(from);

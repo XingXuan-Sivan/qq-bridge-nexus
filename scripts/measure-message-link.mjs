@@ -13,6 +13,7 @@
 
 import fs from 'node:fs';
 import os from 'node:os';
+import { readEvents } from '../src/observability/log-store.mjs';
 import path from 'node:path';
 import zlib from 'node:zlib';
 import { fileURLToPath } from 'node:url';
@@ -125,7 +126,7 @@ function measureTokens() {
 
 // ── 2. 调度台账：唤醒与投递 ──────────────────────────────────────────────
 function measureScheduling() {
-  const rows = readJsonl(path.join(STATE, 'scheduling.jsonl')).filter((row) => atOf(row.at) >= SINCE);
+  const rows = readEvents(path.join(STATE, 'logs'), 'scheduling').filter((row) => atOf(row.at) >= SINCE);
   const byKind = {};
   const byKindMessages = {};
   const deliverByReason = new Map();
@@ -168,7 +169,7 @@ function measureScheduling() {
 
 // ── 3. 提示词台账：每轮注入的字符量（按块） ──────────────────────────────
 function measurePromptBudget() {
-  const rows = readJsonl(path.join(STATE, 'prompt-budget.jsonl')).filter((row) => atOf(row.at) >= SINCE);
+  const rows = readJsonl(path.join(STATE, 'logs', 'traces', 'prompt-budget.jsonl')).filter((row) => atOf(row.at) >= SINCE);
   const totals = rows.map((row) => Number(row.total ?? 0)).filter((n) => n > 0);
   const modes = {};
   const blockChars = new Map();
@@ -203,7 +204,7 @@ function measurePromptBudget() {
 
 // ── 3b. 回合台账：结束信号、步数、工具次数 ──────────────────────────────
 function measureTurnLog() {
-  const rows = readJsonl(path.join(STATE, 'turn-log.jsonl')).filter((row) => atOf(row.startedAt) >= SINCE);
+  const rows = readJsonl(path.join(STATE, 'logs', 'traces', 'turn-log.jsonl')).filter((row) => atOf(row.startedAt) >= SINCE);
   const terminal = {};
   const via = {};
   const byReason = new Map();

@@ -41,7 +41,7 @@ test('① ZIP：中文文件名带 UTF-8 标志、内容与 CRC 正确、可执�
 });
 
 test('③ 会话重置清掉回合留下的延后唤醒：forgetConversationCaches 连归一后的 key 一起清；重置入口共用一份序列', () => {
-  const src = read('src/bridge.js');
+  const src = read('src/bridge-runtime.js');
   const fc = src.slice(src.indexOf('function forgetConversationCaches(key) {'), src.indexOf('function retireSession(key) {'));
   assert.match(fc, /for \(const target of new Set\(\[key, canonicalV2Key\(key\) \?\? key\]\)\)/);
   assert.match(fc, /wakeScheduler\.forget\(/, '重置要清掉调度器里待定的唤醒');

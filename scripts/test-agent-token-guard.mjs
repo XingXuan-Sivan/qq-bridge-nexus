@@ -113,7 +113,7 @@ test('③ 控制台换令牌只给控制台；二代里不往群里发拦截通�
     const missing = await call(port, '/api/socialV2/rotate-token', { method: 'POST', body: { key: 'qq:group:999' } });
     assert.equal(missing.status, 404);
   });
-  const src = fs.readFileSync(new URL('../src/bridge.js', import.meta.url), 'utf8');
+  const src = fs.readFileSync(new URL('../src/bridge-runtime.js', import.meta.url), 'utf8');
   // 旧「二代仿真（reserved2）一律不发拦截通知」随模式概念删除：单管道之后没有
   // reserved2 / chat 分支。新口径是「只有本来会转发出去的文本才在会话里提示，
   // 内部输出只记日志」，转发与否由平台调度的 delivery.mode 决定

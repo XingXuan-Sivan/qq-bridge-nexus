@@ -134,7 +134,7 @@ test('② 时钟与主动唤醒没有触发消息：给 null，也不碰上一�
     h.turns.settle(KEY, { terminal: 'silent', via: 'explicit' });
     await h.handleIncoming('group', '456', groupEvent(7302, '还有一件事'), h.cfg);
     await h.deliverWakeV2(KEY, 'continuity', { continuity: { lastLine: '在呢', exchanges: 1 } });
-    const last = fs.readFileSync(path.join(h.temp, 'state', 'prompt-budget.jsonl'), 'utf8').trim().split('\n').at(-1);
+    const last = fs.readFileSync(path.join(h.temp, 'state', 'logs', 'traces', 'prompt-budget.jsonl'), 'utf8').trim().split('\n').at(-1);
     assert.equal(JSON.parse(last).k, 'continuity');
   });
 });
@@ -259,7 +259,7 @@ test('⑤ 端到端：真内核里的插件节点收到同一份触发消息', a
       assert.equal(text.match(/<trigprobe>/g).length, 1);
       assert.doesNotMatch(text, /<identity>|<snapshot>/);
 
-      const readRows = () => fs.readFileSync(path.join(h.temp, 'state', 'prompt-budget.jsonl'), 'utf8')
+      const readRows = () => fs.readFileSync(path.join(h.temp, 'state', 'logs', 'traces', 'prompt-budget.jsonl'), 'utf8')
         .trim().split('\n').map(line => JSON.parse(line));
       const rows = readRows();
       assert.deepEqual(rows.map(row => row.k), ['wake', 'midturn']);

@@ -5,7 +5,7 @@
 //
 // 状态文件（都在 state/ 下，随 state ACL 一起收紧，不入库）：
 //   state/social/people.json        人物库（含各会话显示名、成员关系、分层记忆）
-//   state/admin/audit.jsonl         管理审计（哈希链）
+//   state/logs/audit/admin/audit.jsonl         管理审计（哈希链）
 //   state/admin/approval-seq.json   审批编号游标（编号跨重启不复用）
 //
 // 词汇：0.2.0 起社交模型的容器词是「会话」（conversation）。这里是对 bridge 暴露的**唯一门面**，
@@ -53,7 +53,7 @@ function fmt(t) {
  */
 export function createBridgeExtensions({ cfg, stateDir, log, onPanic, onApprovalTimeout, onApprovalSettled, whoFor = null, now = Date.now }) {
   const logLine = (m) => log(m);
-  const audit = createAuditLog({ file: path.join(stateDir, 'admin', 'audit.jsonl'), log: logLine, now });
+  const audit = createAuditLog({ file: path.join(stateDir, 'logs', 'audit', 'admin', 'audit.jsonl'), log: logLine, now });
   // 审批编号跨重启不复用：游标单独落盘（一个整数，不需要与其它管理状态同文件）。
   const approvalSeqFile = path.join(stateDir, 'admin', 'approval-seq.json');
   function readApprovalSeq() {

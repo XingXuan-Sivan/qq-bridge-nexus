@@ -206,6 +206,8 @@ import * as tokenLedger from '../src/token-ledger.js';
 import { createPricingStore } from '../src/pricing/store.mjs';
 import { withBuiltin } from '../src/pricing/builtins.mjs';
 import * as stateAcl from '../src/state-acl.mjs';
+import { createRuntimeLogs, placeRecords, logRef } from '../src/observability/runtime-logs.mjs';
+import { handleLogRequest, requireAudit } from '../src/observability/log-http.mjs';
 import * as modelHealth from '../src/lib/model-health.mjs';
 import { createModelDispatch } from '../src/lib/model-dispatch.mjs';
 import * as bridgeExt from '../src/bridge-extensions.js';
@@ -494,7 +496,7 @@ export async function bridgeHarness({ config = {}, savedState, files = {}, globa
       return { status: 'ok', retcode: 0, data: [{ emoji_id: 'fixture-sticker', url: 'https://public.invalid/sticker' }] };
     }
   }
-  let source = fs.readFileSync(path.join(root, 'src/bridge.js'), 'utf8');
+  let source = fs.readFileSync(path.join(root, 'src/bridge-runtime.js'), 'utf8');
   // 去掉顶层 import（VM 里靠 context 注入提供这些绑定）。
   // 必须按行处理：这些 import 有**多行**写法，用单行正则（/^import[\s\S]*?;/gm）会在
   // 第一个分号处停下，把紧跟其后的正常代码一起删掉（曾把 `cfg.socialV2 = {…}`
@@ -644,6 +646,7 @@ export async function bridgeHarness({ config = {}, savedState, files = {}, globa
   };
 `);
   const timers = new Set();
+  let recorder;
   const context = vm.createContext({
     // AbortController / AbortSignal 都是 Node 的全局：VM 只补了后者，
     // 取数阶段的外部取消就会在夹具里抛 ReferenceError，而真机照常。
@@ -737,7 +740,11 @@ export async function bridgeHarness({ config = {}, savedState, files = {}, globa
     activeStickerBehavior,
     ...httpAccessLib, ...httpStaticLib,
     ...modelPrices, ...dshModel, ...quoteForward, ...roleCard, ...tokenLedger,
-    ...modelHealth, createModelDispatch,
+    ...modelHealth, createModelDispatch, placeRecords, handleLogRequest, requireAudit,
+    createRuntimeLogs: (dir, host) => {
+      recorder = createRuntimeLogs(dir, host);
+      return recorder;
+    },
     createScheduler, createWakeScheduler: wakeSchedulerModule.createScheduler, createScheduledNoteStore, scheduledPromptBlock, scheduledDirectPrompt, buildSkipNotice, describeInstant, createSilenceSchedule, peakPresetRanges, describeRange, DIRECT_PASS_MS, ...roleRefreshLib, ...stickerDescribeLib, ...webImageLib, ...tokenGuardLib, ...promptFoldLib, ...autoCompactLib, ...backfillLib, ...rolePerKeyLib, ...manualSilenceLib, ...stateAcl, ...bridgeExt,
     // 插件内核与人格解析在 VM 里桩掉：这个夹具只验证 bridge.js 的接线与主链，不加载真插件、不连 soulkit。
     // 命令注册表用真实现（纯内存、无 IO），命令迁移后的行为才能在 VM 里验证。
@@ -949,11 +956,17 @@ createExtensionCatalog,
     handleIncoming: handleIncomingRaw,
     calls,
     temp,
+    logRef,
+    async logRows(event) { return (await recorder.request('query',{ event,limit:500 })).rows; },
+    async logEvents(event) {
+      return (await recorder.request('query', { event, limit:500 })).rows.map(row=>row.attributes);
+    },
     agentEvents: eventsPlane,
     agentApprovals: approvals,
     agentPort: agentPortStub,
     async close() {
       for (const timer of timers) clearTimeout(timer);
+      await recorder?.close();
       fs.rmSync(temp, { recursive: true, force: true });
     },
   };

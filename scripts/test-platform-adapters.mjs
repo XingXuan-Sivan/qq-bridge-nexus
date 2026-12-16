@@ -234,13 +234,13 @@ test('共享核心不含平台专属实现（动作组与 MCP 入口都只消费
 });
 
 test('主程序不直接 import 具体平台适配器', () => {
-  for (const rel of ['src/bridge.js', 'src/self-test.js', 'src/bridge-extensions.js']) {
+  for (const rel of ['src/bridge-runtime.js', 'src/self-test.js', 'src/bridge-extensions.js']) {
     const code = fs.readFileSync(path.join(ROOT, rel), 'utf8');
     assert.ok(!/from '\.\/(?:dsh-client|platform\/onebot|platform\/prompt|lib\/qq-backend-label|lib\/dsh-)/.test(code),
       `${rel} 仍引用已搬迁的路径`);
   }
   // 主程序必须经门面（user-platform.mjs / agent-side/runtime.mjs）。
-  for (const rel of ['src/bridge.js', 'src/self-test.js']) {
+  for (const rel of ['src/bridge-runtime.js', 'src/self-test.js']) {
     const code = fs.readFileSync(path.join(ROOT, rel), 'utf8');
     assert.ok(!/from '\.\/(?:user|agent)-side\/adapters\//.test(code),
       `${rel} 必须经门面（user-platform.mjs / agent-side/runtime.mjs），不得直连 adapters/`);

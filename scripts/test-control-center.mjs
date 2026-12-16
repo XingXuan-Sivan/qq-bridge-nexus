@@ -12,6 +12,8 @@ import { inspectSnowLumaDir, migrateSnowLumaData, checkSnowLumaUpdate, snowlumaL
 import { compareVersions } from '../src/lib/version.mjs';
 import { once } from 'node:events';
 import { prepareSuccessor, RESTART_EXIT, restartMode } from '../src/lib/bridge-restart.mjs';
+import { createLogStore } from '../src/observability/log-store.mjs';
+import { startStandalone } from '../src/launcher/standalone.mjs';
 import { createManagedProcess } from '../src/launcher/managed-process.mjs';
 import { startControlCenter } from '../src/launcher/control-center.mjs';
 import { CONFIG_VERSION } from '../src/config/platforms.mjs';
@@ -149,7 +151,7 @@ test('托管进程显式重启不依赖故障恢复开关，不增加崩溃计�
   let starts = 0;
   fs.writeFileSync(entry, 'if (process.argv[2] === "1") process.exit(' + RESTART_EXIT + '); setInterval(() => {}, 500);');
   const service = createManagedProcess({
-    name: 'bridge', requestedRestartCode: RESTART_EXIT,
+    name: 'bridge', store:createLogStore({root:path.join(d,'logs'),control:true}), requestedRestartCode: RESTART_EXIT,
     resolveLaunch: () => ({ command: process.execPath, args: [entry, String(++starts)], cwd: d }),
   });
   try {
@@ -172,8 +174,9 @@ test('子进程管理：捕获输出、脱敏、按需自动重启、停止', as
   const script = path.join(d, 'child.mjs');
   fs.writeFileSync(script, "console.log('hello password=hunter2'); console.error('oops'); setTimeout(() => process.exit(Number(process.env.CODE ?? 0)), 150);");
   let code = '3';
+  const store = createLogStore({ root:path.join(d,'logs'), control:true });
   const p = createManagedProcess({
-    name: 't', logDir: path.join(d, 'logs'),
+    name: 't', store,
     redact: (s) => s.replace(/password=\S+/, 'password=***'),
     resolveLaunch: () => ({ command: process.execPath, args: [script], cwd: d, env: { CODE: code } }),
     shouldRestart: ({ code: c }) => c !== 0,
@@ -181,7 +184,7 @@ test('子进程管理：捕获输出、脱敏、按需自动重启、停止', as
   assert.equal(p.start().ok, true);
   assert.equal(p.start().ok, false, '不重复启动');
   await sleep(700);
-  const lines = p.linesSince(0).map((l) => `${l.stream}:${l.text}`);
+  const lines = (await store.query()).rows.map(l => l.channel+':'+l.message);
   assert.ok(lines.includes('stdout:hello password=***'), lines.join('|'));
   assert.ok(lines.includes('stderr:oops'));
   assert.ok(p.snapshot().restartPending, '非零退出后排队自动重启');
@@ -199,7 +202,7 @@ test('子进程管理：捕获输出、脱敏、按需自动重启、停止', as
   assert.equal(p.running, false);
 });
 
-test('日志时间：一行只有一个时间，自带时间优先，落盘行是 `[ISO] [ERR] 正文`', async () => {
+test('采集保留原行与来源时间，未知级别不能按通道判断', async () => {
   const d = tmp();
   const script = path.join(d, 'clock.mjs');
   fs.writeFileSync(script, [
@@ -209,44 +212,25 @@ test('日志时间：一行只有一个时间，自带时间优先，落盘行�
     "console.log(JSON.stringify({ pl: 1, seq: 1, time: 1796400021381, level: 'warn', msg: '上游连接失败' }));",
     'setInterval(() => {}, 1000);',
   ].join('\n'));
-  const p = createManagedProcess({ name: 'clock', logDir: path.join(d, 'logs'), resolveLaunch: () => ({ command: process.execPath, args: [script], cwd: d }) });
+  const store = createLogStore({ root:path.join(d,'logs'), control:true });
+  const p = createManagedProcess({ name: 'clock', store, resolveLaunch: () => ({ command: process.execPath, args: [script], cwd: d }) });
   assert.equal(p.start().ok, true);
   await sleep(800);
   p.note('启动完成');
-  const rows = p.linesSince(0);
-  const dump = rows.map((l) => `${l.stream}:${l.clock}:${l.text}`).join(' | ');
-
-  // ① 行首时钟被识别：正文剥掉那一段，时间来自日志本身。
-  const bridge = rows.find((l) => l.text === '[bridge] hello');
-  assert.ok(bridge, dump);
-  assert.equal(bridge.clock, 'self');
-  assert.equal(new Date(bridge.time).toTimeString().slice(0, 8), '12:34:56');
-
-  // ② 形状像时间但不是日志头的行，一个字都不许动。
-  const chat = rows.find((l) => l.text === '12:34:56 你好，今天吃什么');
-  assert.ok(chat, dump);
-  assert.equal(chat.clock, 'arrival');
-
-  // ③ NDJSON 自带毫秒时间：时间取它，正文保持整行。
-  const json = rows.find((l) => l.text.startsWith('{"pl":1'));
-  assert.ok(json, dump);
-  assert.equal(json.clock, 'self');
-  assert.equal(json.time, 1796400021381);
-
-  // ④ 落盘：每行一个绝对时间，自带时间的不出现第二个；stderr / system 带标记。
-  const logFile = path.join(d, 'logs', fs.readdirSync(path.join(d, 'logs'))[0]);
-  const written = fs.readFileSync(logFile, 'utf8');
-  const rowsWritten = written.split('\n').filter(Boolean);
-  assert.equal(rowsWritten.filter((line) => line.includes('[bridge] hello')).length, 1, written);
-  assert.match(written, /^\[[^\]]+\] \[bridge\] hello$/m);
-  assert.match(written, /^\[[^\]]+\] 12:34:56 你好，今天吃什么$/m, '未识别的行原样保留，只加前缀');
-  assert.match(written, /^\[[^\]]+\] \[ERR\] \[bridge\] 出错了$/m);
-  assert.match(written, /^\[[^\]]+\] \[控制中心\] 启动完成$/m);
-  assert.match(written, /^\[[^\]]+\] \{"pl":1,"seq":1,"time":1796400021381,"level":"warn","msg":"上游连接失败"\}$/m, 'JSON 行正文不重写');
-  // 落盘里的时间必须只有前缀这一份：正文里不能再出现 HH:MM:SS。
-  const helloLine = written.split('\n').find((line) => line.includes('[bridge] hello'));
-  assert.equal((helloLine.match(/\d{2}:\d{2}:\d{2}/g) || []).length, 1, `只允许前缀里的一个时间：${helloLine}`);
-  await p.stop();
+  try {
+    const {rows} = await store.query({source:'clock'});
+    const item = rows.find(row=>row.message === '[bridge] hello');
+    assert.equal(item.raw,'12:34:56 [bridge] hello');
+    assert.equal(new Date(item.time).toTimeString().slice(0,8),'12:34:56');
+    assert.ok(rows.some(row=>row.message === '12:34:56 你好，今天吃什么'));
+    const json = rows.find(row=>row.message==='上游连接失败');
+    assert.equal(Date.parse(json.time),1796400021381);
+    assert.equal(json.level,'WARN');
+    assert.equal(rows.find(row=>row.channel==='stderr').level,'UNKNOWN');
+  } finally { await p.stop(); await store.close(); }
+  const history = createLogStore({root:path.join(d,'logs'),control:true});
+  assert.equal((await history.query({source:'clock'})).rows.filter(row=>row.raw?.includes('[bridge] hello')).length,1);
+  await history.close();
 });
 
 // ── 控制中心 HTTP（临时项目根目录 + 假桥接）──────────────────────────────────
@@ -349,8 +333,8 @@ test('控制中心：有配置时启动/停止桥接，日志可读', async () =
     const s = await req(port, 'POST', '/api/bridge/start', { body: {}, headers: T });
     assert.equal(s.body.ok, true, JSON.stringify(s.body));
     await sleep(500);
-    const logs = await req(port, 'GET', '/api/logs?source=bridge&after=0', { headers: T });
-    assert.ok(logs.body.lines.some((l) => l.text === 'fake bridge up'), JSON.stringify(logs.body.lines.map((l) => l.text)));
+    const logs = await req(port, 'POST', '/api/ops/logs/query', { headers:T, body:{} });
+    assert.ok(logs.body.rows.some((l) => l.message === 'fake bridge up'), JSON.stringify(logs.body.rows.map((l) => l.message)));
     const stop = await req(port, 'POST', '/api/bridge/stop', { body: {}, headers: T });
     assert.equal(stop.body.ok, true);
     assert.equal(cc.bridge.running, false);
@@ -366,9 +350,9 @@ test('控制中心：命令行是固定命令集，不能执行任意程序', as
     }
     assert.equal(fs.existsSync(marker), false);
     await req(port, 'POST', '/api/command', { body: { text: 'help' }, headers: T });
-    const logs = await req(port, 'GET', '/api/logs?source=bridge&after=0', { headers: T });
-    assert.ok(logs.body.lines.some((l) => l.text.includes('不是系统终端')));
-    assert.ok(logs.body.lines.some((l) => l.text.includes('未知命令')));
+    const logs = await req(port, 'POST', '/api/ops/logs/query', { headers:T, body:{} });
+    assert.ok(logs.body.rows.some((l) => l.message.includes('不是系统终端')));
+    assert.ok(logs.body.rows.some((l) => l.message.includes('未知命令')));
     assert.equal(cc.bridge.running, false);
   });
 });
@@ -408,7 +392,7 @@ test('控制中心：选择目录时同步 config.json 的用户侧平台 homeDi
 test('L6：AI 可达的代码里没有 SnowLuma 进程控制；控制中心不下载/不解压/不自动启动 SnowLuma', () => {
   const read = (p) => fs.readFileSync(path.join(root, p), 'utf8');
   const code = (p) => read(p).split('\n').filter((l) => !/^\s*(\/\/|\*)/.test(l)).join('\n');
-  for (const f of ['src/bridge.js', 'src/mcp/bridge.mjs', 'src/mcp/platform.mjs', 'src/bridge-extensions.js']) {
+  for (const f of ['src/bridge-runtime.js', 'src/mcp/bridge.mjs', 'src/mcp/platform.mjs', 'src/bridge-extensions.js']) {
     const c = code(f);
     for (const bad of ['launcher.bat', 'snowlumaLaunchSpec', 'launcher/', 'start_snowluma', 'stop_snowluma', 'napcatLaunchSpec', 'napcat-launch', '--no-sandbox']) {
       assert.ok(!c.includes(bad), `${f} 不得包含「${bad}」（AI 可达路径不得控制 SnowLuma 进程）`);
@@ -468,7 +452,7 @@ test('桥接控制台 401 门页：public/console/gate/ 整页文档、外链脚
   assert.ok(!/localStorage/.test(js), '门页不保存令牌（浏览器只靠 HttpOnly cookie）');
   assert.ok(!/reauth/.test(js), '没有 reauth 中转（前端不再自带令牌，也就不存在令牌失效循环）');
   assert.match(js, /history\.replaceState/, '失效令牌从地址栏抹掉（hash 保留）');
-  const src = fs.readFileSync(path.join(root, 'src', 'bridge.js'), 'utf8');
+  const src = fs.readFileSync(path.join(root, 'src', 'bridge-runtime.js'), 'utf8');
   assert.ok(!src.includes('<title>需要令牌</title>'), 'bridge.js 不再内联登录页 HTML');
   assert.match(src, /'console', 'gate', 'index\.html'/, '401 读取静态门页');
   assert.match(src, /Set-Cookie/, '鉴权成功后种 cookie（刷新不再回门页）');
@@ -584,8 +568,8 @@ test('控制中心：服务注册表通用化（内置四项自动补齐、自�
     const svc = st.body.services.find((s) => s.id === 'zz-svc');
     assert.equal(svc.running, true);
     assert.ok(svc.pid > 0 && svc.kindLabel === '自定义服务');
-    const logs = await req(port, 'GET', '/api/services/zz-svc/logs', { headers: T });
-    assert.match(logs.body.lines.map((l) => l.text).join('\n'), /svc-hello/);
+    const logs = await req(port, 'POST', '/api/ops/logs/query', { headers:T, body:{source:'service-zz-svc'} });
+    assert.match(logs.body.rows.map((l) => l.message).join('\n'), /svc-hello/);
 
     const stopped = await req(port, 'POST', '/api/services/zz-svc/stop', { headers: T, body: {} });
     assert.equal(stopped.body.ok, true);
@@ -609,22 +593,23 @@ test('控制中心：服务注册表通用化（内置四项自动补齐、自�
   });
 });
 
-test('启动日志：地址块只放地址，令牌单独一行；首次给完整值，之后只给存放位置', async () => {
+test('启动日志：始终只给令牌文件位置', async () => {
   const d = tmp();
   const first = [];
   const cc1 = await startControlCenter({ open: false, port: 0, root: d, installSignalHandlers: false, exitOnShutdown: false, log: (m) => first.push(m) });
   const token = cc1.token;
   await cc1.shutdown('test');
   const firstText = first.join('\n');
-  assert.match(firstText, /^WebUI 地址：\n\t内网：http:\/\/127\.0\.0\.1:\d+$/m, '地址块只有地址行');
+  assert.match(firstText, /^WebUI 地址：\\n\t内网：http:\/\/127\.0\.0\.1:\d+$/m, '地址块只有地址行');
   assert.ok(!firstText.includes('\t令牌：'), '令牌不得混进地址块');
-  assert.ok(firstText.includes(`控制台令牌：${token}（保存在 state/control-center-token）`), '首次给完整令牌并说明位置');
+  assert.ok(firstText.includes('控制台令牌保存在 state/control-center-token'));
+  assert.ok(!firstText.includes(token));
 
   const second = [];
   const cc2 = await startControlCenter({ open: false, port: 0, root: d, installSignalHandlers: false, exitOnShutdown: false, log: (m) => second.push(m) });
   await cc2.shutdown('test');
   const secondText = second.join('\n');
-  assert.ok(secondText.includes('控制台令牌：保存在 state/control-center-token'), '之后只说存放位置');
+  assert.ok(secondText.includes('控制台令牌保存在 state/control-center-token'), '之后只说存放位置');
   assert.ok(!secondText.includes(token), '之后不得再出现令牌原文');
 });
 
@@ -649,4 +634,22 @@ test('不复存在的东西不留残迹：QQ_BRIDGE_SUPERVISED 已从启动链�
     .filter((f) => f !== self)
     .filter((f) => fs.readFileSync(f, 'utf8').includes('QQ_BRIDGE_SUPERVISED'));
   assert.deepEqual(hits, [], `还有文件引用已删除的变量：${hits.join('、')}`);
+});
+
+test('独立入口在业务模块加载前采集双流、IPC 事件及退出尾行', async t => {
+  const dir = tmp();
+  t.after(() => fs.rmSync(dir, {recursive:true,force:true}));
+  const entry = path.join(dir,'fake.mjs');
+  fs.writeFileSync(entry, [
+    "process.stdout.write('独立启动中\\n')",
+    "process.send({kind:'nexus-log',event:{event:'check',message:'业务就绪',level:'INFO'}})",
+    "process.stderr.write('无换行的结尾')",
+  ].join('\n'));
+  assert.equal(await startStandalone({root:dir,entry,output:()=>true}),0);
+  const reader = createLogStore({root:path.join(dir,'state','logs')});
+  const {rows} = await reader.query();
+  for (const msg of ['独立启动中','业务就绪','无换行的结尾']) {
+    assert.equal(rows.filter(row=>row.message===msg).length,1);
+  }
+  await reader.close();
 });

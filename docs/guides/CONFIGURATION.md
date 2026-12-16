@@ -96,7 +96,7 @@ Agent 侧可以同时存多条平台的配置：`agents` 里每条都有自己�
 ## 内置插件
 
 - [Soulkit 记忆](../../builtin-plugins/soulkit-memory/GUIDE.md) 默认启用。内置服务随插件启动，默认开启采集、预取和主动记忆工具。只有使用已关联角色的会话才接入记忆。外部服务设置见 `plugins.plugins.soulkit-memory.config`。
-- [音视频处理](../../builtin-plugins/media-av/GUIDE.md) 默认启用。工具来源、自动下载、抽帧和音量归入 `plugins.plugins.media-av.config`。自动模式依次检测指定路径、托管工具和系统环境。只有自动选择和插件托管两种模式允许下载。
+- [音视频处理](../../builtin-plugins/media-av/GUIDE.md) 默认启用。工具来源、自动下载、抽帧和音量归入 `plugins.plugins.media-av.config`。自动模式依次检测指定路径、托管工具和系统环境。只有「自动选择」和「插件托管」两种模式允许下载。默认只检测本机工具，可从「全局配置 → 媒体处理 → 音视频处理」手动安装。按需打开「缺少工具时自动下载」（`autoDownload`）后，插件会在启动时检查并补齐缺失的工具。手动卸载后暂停自动下载，直到重新安装。
 - [黑话词库](../../builtin-plugins/slang/GUIDE.md) 默认关闭。需要时在「插件 → 已安装」启用。
 
 每个插件的开关保存在 `plugins.plugins.<id>.enabled`。已保存的开关优先于默认值。

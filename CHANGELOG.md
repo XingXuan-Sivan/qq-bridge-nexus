@@ -9,7 +9,7 @@
 
 ### 升级注意事项
 
-- 新增默认启用的[音视频处理插件](builtin-plugins/media-av/GUIDE.md)。首次启动时如需迁移，桥接备份配置，转移 FFmpeg 路径、抽帧参数和音量。没有可用工具时，支持的系统会自动下载经校验的构建。离线部署可预装或关闭自动下载。
+- 新增默认启用的[音视频处理插件](builtin-plugins/media-av/GUIDE.md)。首次启动时如需迁移，桥接备份配置，转移 FFmpeg 路径、抽帧参数和音量。默认只检测本机工具。可从「媒体处理」进入插件界面，按需安装、取消下载、重装或卸载托管工具。
 
 - 插件只接受 `apiVersion: 4`。第三方插件需要更新清单、权限和事件订阅。旧 `people`、`memory` 已退役，不随发行包分发。默认市场移除已退役的旧 Soulkit 下载项。旧 `soulkit` 与随包的 `soulkit-memory` 是不同插件，旧库不会自动转换。请先备份角色、插件状态和外部数据。
 - 提示词设置统一读写 `prompt` 下的 `totalWarn`、`autoFold`、`refreshWakes`、`personaInjectChars` 和 `nodes`。原 `promptBlocks`、`limits.promptBlocks`、`promptDelivery` 和 `behaviorPrompt` 不再生效。请在「提示词结构」复核节点开关。

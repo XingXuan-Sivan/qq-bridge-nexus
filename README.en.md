@@ -204,7 +204,7 @@ Open the [control center](http://127.0.0.1:3099/), start the bridge, then open t
 
 **How do I restrict replies to mentions?** Disable unsolicited messages first. Then review ordinary message sampling, backlog checks and other triggers in the behavior settings. Disabling proactive openers still allows follow-ups.
 
-**What about video and voice?** The [audio and video plugin](builtin-plugins/media-av/GUIDE.md) extracts frames, subtitles and audio. It looks for FFmpeg and FFprobe locally and can download a verified build on Windows and Linux (x64 and ARM64). Other systems can use a local installation. Transcription requires a configured provider. Voice sending is off by default.
+**What about video and voice?** The [audio and video plugin](builtin-plugins/media-av/GUIDE.md) extracts frames, subtitles and audio. By default, it only checks for FFmpeg and FFprobe on your machine. On Windows and Linux (x64 and ARM64), open the plugin from Global Settings → Media Processing to install, reinstall or remove a verified build. Other systems can use a local installation. Transcription requires a configured provider. Voice sending is off by default.
 
 **Does everything stay local?** Configuration, conversation state and built-in vaults live locally by default. Remote models, services and plugins can process content sent to them. Keep credentials and runtime data private.
 

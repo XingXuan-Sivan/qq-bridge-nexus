@@ -1,4 +1,3 @@
-// v0.4.1 回归：DSH 回合错误要能定位（错误码 + 脱敏详情），又不能把秘密发到群里。
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import path from 'node:path';
@@ -24,6 +23,17 @@ test('不把限流、输入错误和模糊消息误判为欠费', () => {
   const d = describeAgentError({ code: 429, message: 'quota', retryAfter: 12 });
   assert.equal(d.kind, 'rate');
   assert.equal(d.retryAfterMs, 12000);
+});
+
+test('明确的计费错误优先于通用 HTTP 状态，并保留服务端等待时间', () => {
+  const nested = describeAgentError({ code: 429, data: { error: { code:'insufficient_quota' } },
+    headers: { 'Retry-After':'250' } });
+  assert.equal(nested.kind, 'quota');
+  assert.equal(nested.retryAfterMs, 250000);
+  assert.equal(describeAgentError({ status:429, message:'Too many requests' }).kind,'rate');
+  assert.equal(describeAgentError({ code:429, message:'insufficient balance' }).kind,'quota');
+  assert.equal(describeAgentError({ code:'RATE_LIMIT_EXCEEDED', message:'insufficient balance' }).kind,'rate');
+  assert.equal(describeAgentError({ code:503, error:{message:'模型不存在'} }).kind,'model');
 });
 
 test('已知会话令牌精确抹掉；各类错误分类', () => {

@@ -43,6 +43,23 @@ test('欠费隔离、并发与提前恢复，无用户内容长期保存', async
   assert.equal(f.notices.length, 2);
 });
 
+test('外层限流含明确欠费时按同一账户暂停，提前验证尊重服务端等待', t => {
+  const f=fixture(t), h=f.start();
+  h.finish(h.begin(route()), failure('Too Many Requests', {
+    status:429, error:{ type:'insufficient_quota' }, headers:{'Retry-After':'120'},
+  }));
+  const incident=h.status().incidents[0];
+  assert.equal(incident.reason,'quota');
+  assert.equal(incident.scope,'account');
+  assert.equal(incident.retryAt, f.now()+300000);
+  f.add(60000);
+  assert.equal(h.allowNext(incident.incidentId),false);
+  assert.equal(h.begin(route('beta'),{direct:true}),null);
+  f.add(60000);
+  h.finish(h.begin(route('beta'),{direct:true}),done);
+  assert.equal(h.status().incidents[0].state,'已恢复');
+});
+
 test('提前失败不推迟常规机会，重启与通知失败不阻塞恢复', t => {
   const f = fixture(t);
   let h = f.start();

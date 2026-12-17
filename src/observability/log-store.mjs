@@ -99,6 +99,23 @@ function recoverInterrupted(root, source) {
   }
 }
 
+// 另一个记录进程写入的分区不在本进程尾队列内。平时只读尾块，跨越尾块时才补读整段。
+async function readSegment(item, after) {
+  const size = 128 * 1024;
+  if (!after || item.bytes <= size) return fs.promises.readFile(item.file,'utf8');
+  const file = await fs.promises.open(item.file,'r');
+  try {
+    const buf = Buffer.allocUnsafe(size);
+    const {bytesRead} = await file.read(buf,0,size,item.bytes-size);
+    const tail = buf.toString('utf8',0,bytesRead).split('\n');
+    tail.shift();
+    try {
+      if (JSON.parse(tail[0]).cursor <= after) return tail.join('\n');
+    } catch { /* 超长行或损坏行交由整段解析处理。 */ }
+    return await file.readFile('utf8');
+  } finally { await file.close(); }
+}
+
 export function readEvents(root, type) {
   const rows = [];
   for (const {file} of logSegments(root, 'nexus').reverse()) {
@@ -231,6 +248,7 @@ export function createLogStore({ root, now = Date.now, output, redact = clean, c
         if (link(file) || (bytes && fs.lstatSync(file).nlink !== 1)) throw Error('不安全的分段');
         await fs.promises.appendFile(file, part.map(i=>i.line).join(''), { mode: 0o600, flag: bytes ? 'a' : 'wx' });
         for (const item of part) {
+          item.file = file;
           if (index.count++ % 128 === 0) index.offsets.push(bytes);
           index.levels ??= {};
           index.levels[item.row.level] = (index.levels[item.row.level] || 0)+1;
@@ -247,7 +265,10 @@ export function createLogStore({ root, now = Date.now, output, redact = clean, c
         file = null;
         bytes = 0;
         index = { count: 0, first: 0, last: 0, offsets: [] };
-      }).finally(() => { queued -= size; });
+      }).finally(() => {
+        queued -= size;
+        for (const item of part) item.line = null;
+      });
       return work;
     }
     const mask = value => clean(redact(String(value)));
@@ -275,10 +296,11 @@ export function createLogStore({ root, now = Date.now, output, redact = clean, c
       }
       const line = JSON.stringify(row) + '\n', size = Buffer.byteLength(line);
       queued += size;
-      batch.push({ row, line, size });
+      const item = { row, line, size };
+      batch.push(item);
       if (batch.length >= 128) flush();
       else scheduled ??= setImmediate(flush);
-      tail.push({ row, size });
+      tail.push(item);
       tailBytes += size;
       while (tail.length > 4000 || tailBytes > 8*MB) tailBytes -= tail.shift().size;
       events.emit('row', row);
@@ -307,17 +329,24 @@ export function createLogStore({ root, now = Date.now, output, redact = clean, c
       const since = q.after ? Number(String(q.after).split(':')[0]) : q.start;
       const until = q.before ? Number(String(q.before).split(':')[0]) : q.end;
       const liveFromTail = q.after && tail.length && q.after >= tail[0].row.cursor;
-      const checkpoint = tail.at(-1)?.row.cursor;
+      const local = tail.at(-1)?.row.cursor;
       const ids = list(q.source);
+      const external = control && !activeBridge() && ids.includes('nexus');
+      let checkpoint = external && ids.length === 1 ? undefined : local;
       const add = row => {
-        if (!ids.includes(row.source) || !row.cursor || !row.id || !row.attributes || typeof row.message!=='string' ||
-            typeof row.level!=='string' || (checkpoint && row.cursor > checkpoint) || (q.before && row.cursor >= q.before) ||
+        if (!ids.includes(row.source) || typeof row.cursor !== 'string' || !row.id || !row.attributes ||
+            typeof row.message!=='string' || typeof row.level!=='string') return;
+        if (!local || (external && row.source === 'nexus')) {
+          if (!checkpoint || row.cursor > checkpoint) checkpoint = row.cursor;
+        } else if (row.cursor > local) return;
+        if ((q.before && row.cursor >= q.before) ||
             (q.after && row.cursor <= q.after) || !matches(row,q)) return;
         rows.set(row.id,row);
       };
       for (const { row } of tail) add(row);
-      if ((!q.after && rows.size<=limit) || (q.after && !liveFromTail)) {
-        const candidates = segments(q.source);
+      const scanAll = q.after ? !liveFromTail : rows.size <= limit;
+      if (scanAll || external) {
+        const candidates = segments(scanAll ? q.source : 'nexus');
         if (q.after) candidates.reverse();
         for (const item of candidates) {
           if (q.runId && q.runId !== item.runId) continue;
@@ -326,8 +355,8 @@ export function createLogStore({ root, now = Date.now, output, redact = clean, c
           if (item.bytes > 32*MB) { gap = true; continue; }
           readers.set(item.file, (readers.get(item.file) || 0) + 1);
           try {
-            const content = await fs.promises.readFile(item.file,'utf8');
-            scanned += item.bytes;
+            const content = await readSegment(item, q.after);
+            scanned += Buffer.byteLength(content);
             for (const line of content.split('\n')) {
               if (!line) continue;
               try {
@@ -351,7 +380,7 @@ export function createLogStore({ root, now = Date.now, output, redact = clean, c
       }
       const all = [...rows.values()].sort((a,b)=>a.cursor.localeCompare(b.cursor));
       const result = q.after ? all.slice(0,limit) : all.slice(-limit);
-      return { rows: result, before: result[0]?.cursor, cursor: q.after ? (all.length > limit ? result.at(-1)?.cursor : checkpoint ?? result.at(-1)?.cursor ?? q.after) :
+      return { rows: result, before: result[0]?.cursor, cursor: q.after ? (all.length > limit ? result.at(-1)?.cursor : checkpoint > q.after ? checkpoint : q.after) :
         checkpoint ?? result.at(-1)?.cursor ?? (now() + ':000000000:'), more: all.length > limit, gap };
     } finally { activeQueries--; }
   }
@@ -400,8 +429,8 @@ export function createLogStore({ root, now = Date.now, output, redact = clean, c
         count++;
         bytes += item.bytes;
         for (let i = tail.length-1; i>=0; i--) {
-          const { row, size } = tail[i];
-          if (row.runId === item.runId && row.ts <= item.mtime) {
+          const { size } = tail[i];
+          if (tail[i].file === item.file) {
             tailBytes -= size;
             tail.splice(i,1);
           }

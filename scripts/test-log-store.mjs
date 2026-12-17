@@ -92,6 +92,55 @@ test('强制退出后保留半行、补建索引并提示缺口，仍在运行�
   assert.ok(fs.readFileSync(item.file,'utf8').endsWith('{"partial":'));
 });
 
+test('控制中心可跟读独立运行的 Nexus，不能修改该分区',async t=>{
+  const {root,store}=fixture(t);
+  const reader=createLogStore({root,control:true,activeBridge:()=>false});
+  t.after(()=>reader.close());
+  const center=reader.run('control-center');
+  center.append({level:'INFO',message:'中心在线'});
+  const run=store.run('nexus');
+  const initial=await reader.query({source:'nexus'});
+  await new Promise(r=>setTimeout(r,10));
+  const first=run.append({level:'INFO',message:'独立运行'});
+  await run.flush();
+  assert.deepEqual((await reader.query({source:'nexus',after:initial.cursor})).rows.map(x=>x.id),[first.id]);
+  const page=await reader.query({});
+  assert.equal(page.rows.at(-1).id,first.id);
+  assert.equal(page.cursor,first.cursor);
+  const second=run.append({level:'WARN',message:'下一个分段'});
+  await run.flush();
+  const more=await reader.query({after:page.cursor});
+  assert.deepEqual(more.rows.map(x=>x.id),[second.id]);
+  assert.equal((await reader.query({after:more.cursor})).rows.length,0);
+  for (let i=0; i<65; i++) run.append({level:'INFO',message:'一'.repeat(500)});
+  await run.flush();
+  const many=await reader.query({after:more.cursor});
+  assert.equal(many.rows.length,65);
+  assert.deepEqual((await reader.query({after:many.rows.at(-2).cursor})).rows.map(x=>x.id),[many.rows.at(-1).id]);
+  assert.throws(()=>reader.cleanup('nexus',Date.now(),'cc'));
+  assert.throws(()=>reader.setPolicy('nexus',{revision:0,days:2}));
+});
+
+test('清理分段只淘汰该段的内存记录，同毫秒的活动段仍可跟读',async t=>{
+  const {root}=fixture(t);
+  let stamp=Date.now()-5000;
+  const store=createLogStore({root,now:()=>stamp,segmentBytes:512});
+  t.after(()=>store.close());
+  const run=store.run('nexus');
+  const first=run.append({level:'INFO',message:'已封段'});
+  await run.flush();
+  const keep=run.append({level:'INFO',message:'活动段'});
+  await run.flush();
+  const until=Date.now()+100;
+  stamp=until;
+  assert.equal((await store.query({})).rows.length,2);
+  assert.equal(logSegments(root,'nexus').filter(x=>x.sealed).length,1);
+  const plan=store.cleanup('nexus',until,'owner');
+  assert.equal(store.cleanup('nexus',until,'owner',plan.token).count,1);
+  assert.equal((await store.query({level:'WARN'})).cursor,keep.cursor);
+  assert.deepEqual((await store.query({after:first.cursor})).rows.map(x=>x.id),[keep.id]);
+});
+
 test('稀疏筛选跨实时游标不丢失，按组件与回合过滤，过期策略不能覆盖新值',async t=>{
   const {store}=fixture(t);
   const run=store.run('nexus');

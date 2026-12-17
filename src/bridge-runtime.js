@@ -9962,7 +9962,7 @@ function pluginSessionKey(entry) {
           v2TurnStartAt.clear();
           toolCallNames.clear();
           saveState();
-          log(`控制台：已清空 QQ 聊天工作区（停止 ${stoppedCount} 个、归档 ${archivedCount} 个会话，映射与活动日志已清空）`);
+          log(`控制台：已清空 QQ 聊天工作区（停止 ${stoppedCount} 个、归档 ${archivedCount} 个会话，映射已清空，运行日志保留）`);
           sendJson({ ok: true, archivedCount, stoppedCount });
           return;
         }
@@ -14374,7 +14374,6 @@ function pluginSessionKey(entry) {
    * 只认真实 QQ 消息里 owner 的回复，且必须在发起审批的同一会话里 —— 模型无法调用这里。
    * @returns {Promise<boolean>} 是否已作为审批回复处理（处理了就不再交给模型）
    */
-  // v0.4.1：DSH 错误统一处理 —— 写日志、QQ 里带错误码；缺凭据/余额不足/模型不可用时私聊提醒 owner（同一错误码 30 分钟一次）。
 
   // 审批决定的唯一收口：校验会话 → 落定状态 → 回执执行体；回执失败时回滚，让 owner 可以重试。
   async function decideApproval(id, { decision, by = null, source = '' }) {

@@ -8,6 +8,7 @@
 //   node scripts/replay-scheduling.mjs --strict       # 有未闭合的 plan 就 exit 1（CI 用）
 //   node scripts/replay-scheduling.mjs --json
 import fs from 'node:fs';
+import { logRef } from '../src/observability/runtime-logs.mjs';
 import { readEvents } from '../src/observability/log-store.mjs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -58,7 +59,8 @@ const inWindow = (row) => {
   if (opt.until && at > opt.until) return false;
   return true;
 };
-const rows = readLedger(opt.ledger).filter((r) => inWindow(r) && (!opt.key || r.key === opt.key));
+const selectedKey = opt.key && opt.ledger===LEDGER && !/^[a-f0-9]{12}$/.test(opt.key) ? logRef(opt.key) : opt.key;
+const rows = readLedger(opt.ledger).filter((r) => inWindow(r) && (!selectedKey || r.key === selectedKey));
 
 const byKey = new Map();
 for (const row of rows) {

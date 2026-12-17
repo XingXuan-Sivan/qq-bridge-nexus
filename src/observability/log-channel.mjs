@@ -105,5 +105,8 @@ export function bridgeLogChannel({ host = process, fallback }) {
   }
   return { append, request, ready: async () => {
     if (host.connected && host.send && !(await request('hello')).runId) throw Error('记录进程握手失败');
-  }, close: () => local?.store.close() };
+  }, async close() {
+    if (host.connected && host.send && inflight) await request('hello');
+    await local?.store.close();
+  } };
 }

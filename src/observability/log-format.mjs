@@ -105,7 +105,7 @@ export function renderLine(row) {
   const tags = ['incidentId','attemptId','turnId','serviceId','count','retryAt']
     .filter(k => row.attributes?.[k] != null).map(k => ' ' + k + '=' + row.attributes[k]).join('');
   return time + ' ' + (row.level === 'UNKNOWN' ? '-----' : row.level.padEnd(5)) +
-    ' [' + row.source + '/' + row.component + '] ' + (row.raw ?? row.message) + tags;
+    ' [' + row.source + '/' + row.component + '] ' + row.message + tags;
 }
 
 export function terminalWriter({ stdout = process.stdout, stderr = process.stderr } = {}) {

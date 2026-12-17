@@ -1,3 +1,4 @@
+import { inventory, archive } from './archive-runtime-logs.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -63,4 +64,64 @@ test('分段、跨重启历史、过滤游标和清理权限', async t => {
   assert.equal(store.cleanup('nexus',until,'admin',action.token).count,action.count);
   assert.throws(()=>store.cleanup('nexus',until,'admin',action.token));
   assert.ok(logSegments(root,'other').length);
+});
+
+test('强制退出后保留半行、补建索引并提示缺口，仍在运行的段受保护', async t=>{
+  const {root,store} = fixture(t);
+  const proc = spawn(process.execPath,['-e',''],{windowsHide:true});
+  await new Promise(resolve=>proc.once('close',resolve));
+  const run = store.run('nexus');
+  run.append({level:'INFO',message:'保留的记录'});
+  await run.flush();
+  const item = logSegments(root,'nexus')[0];
+  const next = createLogStore({root});
+  t.after(()=>next.close());
+  next.run('nexus');
+  assert.equal(logSegments(root,'nexus')[0].sealed,false);
+  await run.close();
+  fs.unlinkSync(item.meta);
+  fs.writeFileSync(path.join(path.dirname(item.file),'writer.pid'),String(proc.pid));
+  fs.appendFileSync(item.file,'{"partial":');
+  const recovered = createLogStore({root});
+  t.after(()=>recovered.close());
+  recovered.run('nexus');
+  assert.equal(logSegments(root,'nexus')[0].sealed,true);
+  const page = await recovered.query();
+  assert.equal(page.gap,true);
+  assert.equal(page.rows[0].message,'保留的记录');
+  assert.ok(fs.readFileSync(item.file,'utf8').endsWith('{"partial":'));
+});
+
+test('稀疏筛选跨实时游标不丢失，按组件与回合过滤，过期策略不能覆盖新值',async t=>{
+  const {store}=fixture(t);
+  const run=store.run('nexus');
+  const first=run.append({level:'WARN',event:'checkpoint'});
+  const q={source:'nexus',after:first.cursor,plugin:'example',turnId:'abc'};
+  for(let i=0;i<5;i++) run.append({level:'INFO',attributes:{turnId:'abc',pluginId:'example',platform:'p'}});
+  const one=await store.query({...q,limit:2});
+  const two=await store.query({...q,after:one.cursor});
+  assert.deepEqual([...one.rows,...two.rows].map(x=>x.seq),[2,3,4,5,6]);
+  assert.equal((await store.query({...q,platform:'other'})).rows.length,0);
+  store.setPolicy('nexus',{revision:0,days:10});
+  assert.throws(()=>store.setPolicy('nexus',{revision:0,days:30}),/刷新/);
+});
+
+test('离线归档只认明确清单，原件不变，不复制私密工具参数和新分区',async t=>{
+  const {root}=fixture(t);
+  fs.mkdirSync(path.join(root,'logs','audit'),{recursive:true});
+  const source='{"tool":"read","args":"凭据","key":"private"}\n{"partial":';
+  fs.writeFileSync(path.join(root,'tool-calls.jsonl'),source);
+  fs.writeFileSync(path.join(root,'logs','custom.log'),'unknown');
+  fs.writeFileSync(path.join(root,'logs','audit','audit.jsonl'),'audit');
+  const plan=inventory(root);
+  assert.equal(plan.files.length,1);
+  assert.deepEqual(plan.skipped,['logs/custom.log']);
+  await assert.rejects(archive(root,'wrong'));
+  const result=await archive(root,plan.fingerprint);
+  assert.equal(result.files[0].invalid,1);
+  assert.equal(result.files[0].lines,2);
+  const output=fs.readFileSync(path.join(root,'logs','archive',plan.fingerprint,result.files[0].output),'utf8');
+  assert.doesNotMatch(output,/凭据|private/);
+  assert.equal(fs.readFileSync(path.join(root,'tool-calls.jsonl'),'utf8'),source);
+  await assert.rejects(archive(root,plan.fingerprint));
 });

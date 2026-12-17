@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict';
 import { bridgeHarness } from './audit-bridge-harness.mjs';
 import http from 'node:http';
-import crypto from 'node:crypto';
 
 let failures = 0;
 async function test(name, run, options) {
@@ -214,6 +213,13 @@ await test('语音发送受素材开关与平台能力双重限制', async h => 
       request.end(body === undefined ? undefined : JSON.stringify(body));
     });
     const adminOnly = { 'x-console-token': 'fixture-console-token' };
+    for (const [url,method,body] of [['/api/ops/logs/storage','POST',{}],['/api/ops/logs/query','POST',{limit:1}],['/api/ops/incidents','GET']]) {
+      const r=await call(url,method,adminOnly,body);
+      assert.equal(r.status,200,url+' '+r.body.slice(0,120));
+      assert.equal(JSON.parse(r.body).ok,true);
+      const denied=await call(url,method,{...adminOnly,'x-agent-token':'fixture-agent-token'},body);
+      assert.equal(denied.status,403);
+    }
     const payload = JSON.parse((await call('/api/commands', 'GET', adminOnly)).body);
     const entry = payload.groups.find(item => item.enabled);
     assert.ok(entry);
@@ -326,7 +332,7 @@ await test('语音发送受素材开关与平台能力双重限制', async h => 
     assert.match(addressBlocks[0], /^WebUI 地址：\n\t内网：http:\/\/127\.0\.0\.1:\d+/, '标题行只有时钟与标签，内网行缩进一个制表符');
     assert.equal(lines.filter((line) => line.includes('?token=')).length, 0, '地址里不得带令牌');
     const tokenLines = lines.filter((line) => line.includes('控制台令牌保存在'));
-    assert.equal(tokenLines.length, 1, `首次启动应单独打印一行令牌，实际 ${tokenLines.length} 行`);
+    assert.equal(tokenLines.length, 1, `首次启动应单独打印一行令牌位置，实际 ${tokenLines.length} 行`);
     assert.ok(tokenLines[0].endsWith('state/console-token'));
     assert.ok(!text.includes('fixture-console-token'));
     console.log('PASS startup log prints one address line and one token line');
@@ -334,12 +340,11 @@ await test('语音发送受素材开关与平台能力双重限制', async h => 
   finally { await new Promise((resolve) => server.close(resolve)); await h.close(); }
 }
 
-// 同一个令牌的下一次启动（标记文件已就位）不再打印令牌，但地址行照旧。
+// 再次启动只报告令牌位置。
 {
-  const fingerprint = crypto.createHash('sha256').update('fixture-console-token').digest('hex').slice(0, 16);
   const lines = [];
   const captureConsole = { log: (...a) => lines.push(a.join(' ')), error: () => {} };
-  const h = await bridgeHarness({ files: { 'state/console-entry-shown': fingerprint }, globals: { console: captureConsole } });
+  const h = await bridgeHarness({ globals: { console: captureConsole } });
   const server = h.startConsoleServer();
   try {
     if (!server.listening) await new Promise((resolve) => server.once('listening', resolve));
@@ -349,10 +354,9 @@ await test('语音发送受素材开关与平台能力双重限制', async h => 
     const tokenLines = lines.filter((line) => line.includes('控制台令牌保存在'));
     assert.equal(tokenLines.length, 1, `同一令牌第二次启动只说存放位置，实际 ${tokenLines.length} 行`);
     assert.ok(tokenLines[0].endsWith('state/console-token'));
-    assert.ok(!text.includes('fixture-console-token'));
     assert.ok(!text.includes('fixture-console-token'), '第二次启动不得再出现令牌原文');
-    console.log('PASS console token is printed once per token');
-  } catch (error) { failures++; console.error('FAIL console token is printed once per token:', error.message); }
+    console.log('PASS console never prints credential values');
+  } catch (error) { failures++; console.error('FAIL console never prints credential values:', error.message); }
   finally { await new Promise((resolve) => server.close(resolve)); await h.close(); }
 }
 

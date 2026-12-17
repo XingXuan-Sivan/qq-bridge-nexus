@@ -33,6 +33,15 @@ function directory(root, source) {
   return path.join(base, source);
 }
 
+function summaryOf(meta) {
+  try {
+    const stat = fs.lstatSync(meta);
+    if (!stat.isFile() || stat.nlink!==1 || stat.size>MB) return;
+    const data = JSON.parse(fs.readFileSync(meta,'utf8'));
+    if (Number.isFinite(data.first) && Number.isFinite(data.last) && data.first<=data.last) return data;
+  } catch { /* 活动段和中断段均缺少可信索引。 */ }
+}
+
 export function logSegments(root, source) {
   const dir = directory(root, source);
   const files = [];
@@ -44,11 +53,50 @@ export function logSegments(root, source) {
       const st = fs.lstatSync(file, { throwIfNoEntry: false });
       if (!st?.isFile() || st.nlink !== 1) continue;
       const meta = file + '.index';
-      const sealed = !link(meta) && fs.existsSync(meta);
-      files.push({ source, runId, file, bytes: st.size, mtime: st.mtimeMs, sealed, meta });
+      const index = summaryOf(meta);
+      const sealed = index?.bytes===st.size;
+      files.push({ source, runId, file, bytes: st.size, mtime: st.mtimeMs, sealed, meta,
+        start:sealed ? index.first : null, end:sealed ? index.last : null });
     }
   }
   return files.sort((a,b) => b.file.localeCompare(a.file));
+}
+
+// 只有本机写入者已退出的运行批次才可修复。原始尾行保留在原段，读取时跳过并报告缺口。
+function recoverInterrupted(root, source) {
+  for (const item of logSegments(root,source)) {
+    if (item.sealed || item.bytes > 32*MB) continue;
+    const marker = path.join(path.dirname(item.file),'writer.pid');
+    try {
+      const stat = fs.lstatSync(marker);
+      if (!stat.isFile() || stat.size>16 || stat.nlink !== 1) continue;
+      const pid = Number(fs.readFileSync(marker,'utf8'));
+      if (!Number.isSafeInteger(pid) || pid <= 0) continue;
+      try { process.kill(pid,0); continue; }
+      catch (e) { if (e.code!=='ESRCH') continue; }
+      const index = { recovered:true, bytes:item.bytes, levels:{}, count:0, lost:0, offsets:[] };
+      let offset = 0;
+      const content = fs.readFileSync(item.file,'utf8');
+      for (const line of content.split('\n')) {
+        if (!line) continue;
+        try {
+          const row = JSON.parse(line);
+          if (row.runId!==item.runId || row.source!==source || !Number.isFinite(row.ts) ||
+              ![...levels,'UNKNOWN'].includes(row.level)) throw Error();
+          if (index.count++ % 128 === 0) index.offsets.push(offset);
+          index.first ??= row.ts;
+          index.last = row.ts;
+          index.levels[row.level] = (index.levels[row.level] || 0)+1;
+        } catch { index.lost++; }
+        offset += Buffer.byteLength(line)+1;
+      }
+      index.first ??= item.mtime;
+      index.last ??= item.mtime;
+      const tmp = item.meta+'.'+randomUUID()+'.tmp';
+      fs.writeFileSync(tmp,JSON.stringify(index),{flag:'wx',mode:0o600});
+      fs.renameSync(tmp,item.meta);
+    } catch { /* 修复失败的段仍受保护，管理页列入未封段统计。 */ }
+  }
 }
 
 export function readEvents(root, type) {
@@ -141,14 +189,24 @@ export function createLogStore({ root, now = Date.now, output, redact = clean, c
   function run(source) {
     if (!safeId.test(source) || (!control && source !== 'nexus')) throw Error('无效日志来源');
     const runId = now() + '-' + randomUUID();
-    const p = policy(source);
-    const state = { runId, source, seq: 0, dropped: 0, missedPrints: 0, error: '', written: 0, lastWrite: 0 };
+    if (control && source==='nexus') policies.delete(source);
+    let warning = '';
+    if (!streams.has(source)) {
+      try { recoverInterrupted(root,source); } catch { warning = '部分历史目录不可读'; }
+    }
+    let p;
+    try { p = policy(source); } catch {
+      p = defaultPolicy(source);
+      policies.set(source,p);
+      warning = '策略读取失败，使用默认设置';
+    }
+    const state = { runId, source, seq: 0, dropped: 0, missedPrints: 0, warning, error: '', written: 0, lastWrite: 0 };
     let file, date, bytes = 0, serial = 0, queued = 0, batch = [], work = Promise.resolve(), scheduled, closed = false;
     let index = { count: 0, first: 0, last: 0, offsets: [] };
     async function seal() {
       if (!file || !bytes) return;
-      const tmp = file + '.index.tmp';
-      await fs.promises.writeFile(tmp, JSON.stringify(index), { mode: 0o600, flag: 'wx' });
+      const tmp = file + '.' + randomUUID()+'.tmp';
+      await fs.promises.writeFile(tmp, JSON.stringify({...index,bytes}), { mode: 0o600, flag: 'wx' });
       await fs.promises.rename(tmp, file + '.index');
       file = null;
       bytes = 0;
@@ -166,13 +224,16 @@ export function createLogStore({ root, now = Date.now, output, redact = clean, c
         if (file && (date !== today || bytes+size > Math.min(segmentBytes,p.capacity*MB))) await seal();
         if (!file) {
           const dir = safeDirectory(path.join(folder(source), runId));
+          if (!serial) fs.writeFileSync(path.join(dir,'writer.pid'),String(process.pid),{flag:'wx',mode:0o600});
           file = path.join(dir, String(++serial).padStart(6,'0') + '.jsonl');
           date = today;
         }
-        if (link(file)) throw Error('不安全的分段');
+        if (link(file) || (bytes && fs.lstatSync(file).nlink !== 1)) throw Error('不安全的分段');
         await fs.promises.appendFile(file, part.map(i=>i.line).join(''), { mode: 0o600, flag: bytes ? 'a' : 'wx' });
         for (const item of part) {
           if (index.count++ % 128 === 0) index.offsets.push(bytes);
+          index.levels ??= {};
+          index.levels[item.row.level] = (index.levels[item.row.level] || 0)+1;
           index.first ||= item.row.ts;
           index.last = item.row.ts;
           bytes += item.size;
@@ -227,6 +288,7 @@ export function createLogStore({ root, now = Date.now, output, redact = clean, c
       closed = true;
       await flush();
       try { await seal(); } catch (error) { state.error = error.code || '封段失败'; }
+      state.closed = true;
     }
     const handle = { append, flush, close, state, policy: p };
     streams.set(source, handle);
@@ -242,18 +304,24 @@ export function createLogStore({ root, now = Date.now, output, redact = clean, c
       const limit = Math.max(1, Math.min(Number(q.limit) || 200, 500));
       const rows = new Map();
       let gap = false, scanned = 0;
+      const since = q.after ? Number(String(q.after).split(':')[0]) : q.start;
+      const until = q.before ? Number(String(q.before).split(':')[0]) : q.end;
+      const liveFromTail = q.after && tail.length && q.after >= tail[0].row.cursor;
       const checkpoint = tail.at(-1)?.row.cursor;
       const ids = list(q.source);
       const add = row => {
-        if (!ids.includes(row.source) || !row.cursor || (q.before && row.cursor >= q.before) ||
+        if (!ids.includes(row.source) || !row.cursor || !row.id || !row.attributes || typeof row.message!=='string' ||
+            typeof row.level!=='string' || (checkpoint && row.cursor > checkpoint) || (q.before && row.cursor >= q.before) ||
             (q.after && row.cursor <= q.after) || !matches(row,q)) return;
         rows.set(row.id,row);
       };
       for (const { row } of tail) add(row);
-      if (rows.size < limit && !(q.after && (!tail.length || q.after >= tail[0].row.cursor))) {
-        for (const item of segments(q.source)) {
+      if ((!q.after && rows.size<=limit) || (q.after && !liveFromTail)) {
+        const candidates = segments(q.source);
+        if (q.after) candidates.reverse();
+        for (const item of candidates) {
           if (q.runId && q.runId !== item.runId) continue;
-          if (q.start && item.mtime < q.start) continue;
+          if ((since && item.end && item.end < since) || (until && item.start && item.start > until)) continue;
           if (scanned > 64*MB) { gap = true; break; }
           if (item.bytes > 32*MB) { gap = true; continue; }
           readers.set(item.file, (readers.get(item.file) || 0) + 1);
@@ -273,13 +341,18 @@ export function createLogStore({ root, now = Date.now, output, redact = clean, c
             if (remaining) readers.set(item.file,remaining);
             else readers.delete(item.file);
           }
-          if (!q.after && rows.size > limit && ids.length === 1) break;
+          if (rows.size > limit && ids.length === 1 && !q.after) break;
+          if (rows.size > limit*3) {
+            const sorted = [...rows.keys()].sort((a,b)=>rows.get(a).cursor.localeCompare(rows.get(b).cursor));
+            const drop = q.after ? sorted.slice(limit+1) : sorted.slice(0,-limit-1);
+            for (const id of drop) rows.delete(id);
+          }
         }
       }
       const all = [...rows.values()].sort((a,b)=>a.cursor.localeCompare(b.cursor));
       const result = q.after ? all.slice(0,limit) : all.slice(-limit);
       return { rows: result, before: result[0]?.cursor, cursor: q.after ? (all.length > limit ? result.at(-1)?.cursor : checkpoint ?? result.at(-1)?.cursor ?? q.after) :
-        checkpoint ?? result.at(-1)?.cursor ?? (now() + ':000000000:'), more: all.length > limit || (!q.after && all.length === limit), gap };
+        checkpoint ?? result.at(-1)?.cursor ?? (now() + ':000000000:'), more: all.length > limit, gap };
     } finally { activeQueries--; }
   }
   function storage(source) {
@@ -289,13 +362,13 @@ export function createLogStore({ root, now = Date.now, output, redact = clean, c
       const runs = [...new Set([state?.runId, ...files.map(x=>x.runId)].filter(Boolean))].slice(0,200);
       return { source:id, runs, policy: policy(id), active: state, writable: id !== 'nexus' || !control || activeBridge(),
         bytes: files.reduce((sum,x)=>sum+x.bytes,0), segments: files.length,
-        incomplete: files.filter(x=>!x.sealed && x.runId !== state?.runId).length, oldest: files.at(-1)?.mtime };
+        incomplete: files.filter(x=>!x.sealed && x.runId !== state?.runId).length, oldest: files.at(-1)?.start ?? files.at(-1)?.mtime };
     });
   }
   function cleanup(source, until, owner, confirm) {
     check(source,true);
     if (!Number.isFinite(until) || until > now()) throw Error('请选择有效截止时间');
-    const files = logSegments(root,source).filter(x=>x.sealed && x.mtime<=until && !readers.has(x.file));
+    const files = logSegments(root,source).filter(x=>x.sealed && x.end<=until && x.mtime<=until && !readers.has(x.file));
     const checksum = digest(JSON.stringify([owner,source,until,files]));
     for (const [id, value] of previews) if (value.expires < now()) previews.delete(id);
     if (!confirm) {
@@ -315,6 +388,15 @@ export function createLogStore({ root, now = Date.now, output, redact = clean, c
       try {
         fs.unlinkSync(item.file);
         fs.unlinkSync(item.meta);
+        const folder = path.dirname(item.file);
+        try {
+          const remaining = fs.readdirSync(folder);
+          if (remaining.length===1 && remaining[0]==='writer.pid' &&
+              ![...streams.values()].some(stream=>stream.state.runId===item.runId && !stream.state.closed)) {
+            fs.unlinkSync(path.join(folder,'writer.pid'));
+            fs.rmdirSync(folder);
+          }
+        } catch { /* 非空目录保留。 */ }
         count++;
         bytes += item.bytes;
         for (let i = tail.length-1; i>=0; i--) {

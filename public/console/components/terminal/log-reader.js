@@ -305,9 +305,10 @@ export function storageManager(host,{client,confirm,control=false}) {
     $('.log-stat').textContent = [
       'state/logs/'+(external?'services/':'')+source+'/',
       size(bytes)+' / '+policy.capacity+' MiB · '+segments+' 段',
-      '最早分段更新于 '+time(oldest), '最近写入 '+time(active?.lastWrite),
+      '最早可查 '+time(oldest), '最近写入 '+time(active?.lastWrite),
       '丢弃 '+(active?.dropped||0)+' 条 · 漏印 '+(active?.missedPrints||0)+' 条',
       incomplete ? '未正常封段 '+incomplete+' 个' : '',
+      active?.warning || '',
       active?.error ? '写入异常，历史可能有缺口 · '+active.error : '',
       !writable ? '当前只读，独立运行时请在 Nexus 管理此分区。':'',
     ].filter(Boolean).join('   ｜   ');

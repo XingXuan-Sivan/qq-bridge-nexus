@@ -2513,6 +2513,7 @@ let mediaSweepTimer = null;
       config: cfg.plugins ?? null,
       saveConfig: (next) => saveConfigSection('plugins', next),
       deps: {
+        pluginLog: (pluginId, message) => runtimeLogs.record('plugin.output', { pluginId }, redactSensitiveText(message), 'INFO', true),
         roles: roleCatalog,
         mediaRegistry: () => mediaRuntime().registry,
         commandRegistry,
@@ -2931,7 +2932,10 @@ function pluginSessionKey(entry) {
   const healthFile = path.join(STATE_DIR, 'model-health.json');
   function routeFor(key) {
     const selected = (key && profileModelOf(key)) || cfg.agentPlatform || {};
-    return modelRoute({ instance: agentRuntimeId(), provider: selected.provider, model: selected.model });
+    return modelRoute({
+      instance: agentRuntimeId(), provider: selected.provider, model: selected.model,
+      credentialRef: selected.credentialRef ?? cfg.agentPlatform?.credentialRef,
+    });
   }
   const modelHealth = createModelHealth({
     read: () => fs.existsSync(healthFile) ? JSON.parse(fs.readFileSync(healthFile, 'utf8')) : null,
@@ -4218,6 +4222,7 @@ function pluginSessionKey(entry) {
       runExchanges: wakeScheduler.stateOf(key).runExchanges,
     });
     if (settledRow) {
+      runtimeLogs.record('turn.settled', { key, sessionId, turnId:settledRow.turnId, terminal:turn.terminal, via }, '回合已结算');
       const replyTexts = turnReplyTexts.get(key) ?? [];
       turnReplyTexts.delete(key);
       const wake = lastWakeBlocks.get(sessionId);
@@ -8889,6 +8894,7 @@ function pluginSessionKey(entry) {
           // 默认先回句柄。显式合并收尾时，只有全部投递成功才能结账。
           // 计划文本用于回合指标。续谈只看后台投递成功的文字。
           turnReplyTexts.set(key, planned.items.map((item) => item.text).filter((text) => typeof text === 'string'));
+          const receiptTurn = turnLog.turnIdOf(turns.get(key)?.sessionId);
           const rememberReply = wakeScheduler.captureReply(key, currentGrant(key)?.id);
           const leaveEpoch = wakeScheduler.stateOf(key).leaveEpoch;
           const options = {
@@ -8900,6 +8906,8 @@ function pluginSessionKey(entry) {
               reactions,
             },
             onSettled: (outcome) => {
+              runtimeLogs.record('delivery.receipt', { key, turnId:receiptTurn, count:outcome.sent.length,
+                planned:steps.length }, '平台投递完成', outcome.sent.length===steps.length ? 'INFO' : 'WARN');
               const textRows = outcome.sent
                 .map((entry, index) => (steps[index]?.kind === 'text'
                   ? { messageId: entry.messageId ?? null, at: Date.now(), text: steps[index].text }
@@ -12515,7 +12523,7 @@ function pluginSessionKey(entry) {
       reason: opts.wakeReason ?? '', tier: opts.wakeReason ? tierOf(opts.wakeReason) : '' });
     // 回合开账：只有真正被受理的投递才有回合。tier 只在唤醒类投递上有意义，
     // 提醒/回复这类内部投递留空，统计时不会混进唤醒档位。
-    turnLog.start({
+    const turnId = turnLog.start({
       key,
       sessionId,
       reason: opts.wakeReason ?? '',
@@ -12525,6 +12533,7 @@ function pluginSessionKey(entry) {
       runExchanges: wakeScheduler.stateOf(key).runExchanges,
       continuity: Boolean(opts.continuity),
     });
+    runtimeLogs.record('turn.accepted', { key, sessionId, turnId, reason:opts.wakeReason }, '模型已受理');
     if (behavior.delivery.ack && opts.wakeReason && !opts.silent && checkSend(turn.grant, key).ok) {
       try { await sendToQQ(key, String(behavior.delivery.ack)); }
       catch (error) { log(`⚠️ 回执发送失败 ${key}：${error?.message ?? error}`); }
@@ -13177,47 +13186,8 @@ function pluginSessionKey(entry) {
   function appendToolLog(entry) {
     if (entry?.key) turns.touch(entry.key);
     const { key, sessionId, tool, time, type, ok } = entry;
-    runtimeLogs.record('tool', { key, sessionId, tool, time, type, ok, turnId:turns.get(key)?.agentTurn },
+    runtimeLogs.record('tool', { key, sessionId, tool, time, type, ok, turnId:turnLog.turnIdOf(sessionId) },
       String(tool || '工具调用'), ok === false ? 'WARN' : 'INFO');
-  }
-
-  const SENSITIVE_ARG_KEYS = new Set(['token', 'authorization', 'password', 'passwd', 'secret', 'apikey', 'api_key', 'accesskey', 'access_key', 'accesstoken', 'access_token', 'cookie', 'session', 'privatekey', 'private_key', 'clientsecret', 'client_secret', 'refreshtoken', 'refresh_token', 'x-agent-token', 'x_agent_token']);
-  function redactSensitive(obj) {
-    if (Array.isArray(obj)) return obj.map(redactSensitive);
-    if (obj && typeof obj === 'object') {
-      // 用无原型对象承接，避免日志脱敏时被 __proto__ 等键触发原型链污染。
-      const out = Object.create(null);
-      for (const [k, v] of Object.entries(obj)) {
-        const key = String(k).toLowerCase();
-        if (key === '__proto__' || key === 'constructor' || key === 'prototype') continue;
-        out[k] = SENSITIVE_ARG_KEYS.has(key) ? '***' : redactSensitive(v);
-      }
-      return out;
-    }
-    if (typeof obj === 'string') return redactSensitiveText(obj);
-    return obj;
-  }
-
-  function sanitizeToolArgs(args, toolName = '') {
-    if (args === undefined || args === null) return null;
-    let parsed = args;
-    // DSH 的 tool/call arguments 经常是 JSON 字符串（甚至双层转义），逐层解析后再递归脱敏，避免 token 明文落盘。
-    for (let i = 0; i < 4; i++) {
-      if (typeof parsed !== 'string') break;
-      try {
-        const next = JSON.parse(parsed);
-        parsed = next;
-        if (typeof next !== 'string') break;
-      } catch {
-        break;
-      }
-    }
-    const safe = redactSensitive(parsed);
-    if (/(?:^|__|\.)media$/.test(toolName) && typeof safe?.url === 'string') safe.url = '[文件直链]';
-    let text;
-    try { text = JSON.stringify(safe); } catch { text = String(safe); }
-    if (text.length > 2000) text = truncateText(text, 2000) + '…(truncated)';
-    return text;
   }
 
   // 准入之后只读规范化信号，调度策略决定缓冲、积压、静默或立即递交。
@@ -15313,6 +15283,7 @@ function pluginSessionKey(entry) {
     return { collector, ended };
   }
 
+  const firstResult = new WeakSet();
   async function pumpMux() {
     // 事件流重连退避：DSH 侧流被立刻关闭时（例如版本不兼容，见 issue #34），
     // 固定 3 秒重连会以每分钟 20 行的速度刷屏，真正有用的错误反而被淹没。
@@ -15386,12 +15357,16 @@ function pluginSessionKey(entry) {
               v2TurnStartAt.set(event.sessionId, Date.now());
               turnLeaseNoted.delete(event.sessionId);
             }
+            const collector = collectors.get(event.sessionId);
+            if (collector && !firstResult.has(collector) && (event.kind==='text' || event.kind==='tool')) {
+              firstResult.add(collector);
+              runtimeLogs.record('turn.first', { key, turnId:turnLog.turnIdOf(event.sessionId), kind:event.kind }, '模型首次输出');
+            }
             if (event.kind === 'tool') {
               if (event.phase === 'start') {
                 const toolName = String(event.name ?? '');
                 const callId = event.callId;
-                const args = sanitizeToolArgs(event.args, toolName);
-                appendToolLog({ type: 'call', time: new Date().toISOString(), key, sessionId: event.sessionId, tool: toolName, args });
+                appendToolLog({ type: 'call', time: new Date().toISOString(), key, sessionId: event.sessionId, tool: toolName });
                 // 一次工具调用记一次：只看开始事件，结束事件不会重复计数。
                 turnLog.noteToolCall(event.sessionId);
                 // 审批请求只带 callId 不带参数，这里先记下原始参数，
@@ -15420,7 +15395,6 @@ function pluginSessionKey(entry) {
                 const callId = event.callId;
                 const toolName = callId != null ? (toolCallNames.get(event.sessionId)?.get(String(callId)) ?? '') : '';
                 const resultError = event.ok === false;
-                const errorText = resultError ? String(event.error ?? '') : '';
                 appendToolLog({
                   type: 'result',
                   time: new Date().toISOString(),
@@ -15428,7 +15402,6 @@ function pluginSessionKey(entry) {
                   sessionId: event.sessionId,
                   tool: toolName,
                   ok: !resultError,
-                  error: errorText ? sanitizeToolArgs(errorText) : null
                 });
                 if (callId != null) {
                   toolCallNames.get(event.sessionId)?.delete(String(callId));
@@ -15803,9 +15776,12 @@ function pluginSessionKey(entry) {
         // 没有会话类型的通知（如某些成员事件）不进消息管线：这里失败关闭，不抛错。
         if (!type) return false;
         const key = formatKey(origin.platform, type, convId, origin.account);
-        if (shapeOfType(type) === 'direct' && String(event.sender?.id ?? '') === String(convId)
-            && actorForKey(key)?.role !== 'user') return true;
-        if (canEverRun(key, state)) return true;
+        const privileged = shapeOfType(type) === 'direct' && String(event.sender?.id ?? '') === String(convId)
+          && actorForKey(key)?.role !== 'user';
+        const admitted = privileged || canEverRun(key, state);
+        runtimeLogs.record('inbound.admission', { key, platform:origin.platform, kind:event.kind, admitted },
+          admitted ? '已通过会话准入' : '未获会话授权');
+        if (admitted) return true;
         // 措辞与收口前保持一致：排障时还是搜这句话。
         log(`忽略未授权会话 ${key}（来自 ${event.sender?.id ?? ''}）`);
         return false;
@@ -16132,9 +16108,12 @@ function pluginSessionKey(entry) {
 
 // 退出前给插件一次收尾机会（dispose/onShutdown），但最多等 2.5 秒：
 // 插件卡住时宁可丢掉审计最后一条，也不能让 Ctrl+C 挂死或让 start.bat 重启循环卡在退出上。
-function finishExit(code) {
+async function finishExit(code) {
   try { disposeTurns?.(); } catch {}
   try { saveState(); } catch {}
+  try {
+    await Promise.race([runtimeLogs.close(),sleep(1000)]);
+  } catch { /* 通道中断也要允许进程退出。 */ }
   releaseLock();
   process.exit(code);
 }

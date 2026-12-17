@@ -597,7 +597,7 @@ export async function createPluginKernel({ rootDir, builtinRoot = null, stateDir
       permissions: manifest.permissions,
       config: appliedConfigOf(manifest, config.plugins[dirName]?.config),
       stateDir,
-      log: logLine,
+      log: deps.pluginLog ? message=>deps.pluginLog(dirName,message) : logLine,
       deps: {
         roles: deps.roles,
         registerMedia: (type, definition) => {

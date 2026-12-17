@@ -15,11 +15,12 @@ const maxExport = 10000;
 // 两个控制台独立鉴权。流使用带会话凭证的 fetch，筛选条件和令牌不进入 URL。
 export async function handleLogRequest({ req, res, pathname, body = {}, request, audit, send }) {
   if (req.headers['x-agent-call'] !== undefined || req.headers['x-agent-token']) return send(403,{ok:false,error:'仅控制台可访问'});
+  if (!body || typeof body !== 'object' || Array.isArray(body)) return send(400,{ok:false,error:'无效日志参数'});
   const op = pathname.slice('/api/ops/logs/'.length);
   if (req.method !== 'POST' || !['query','live','export','storage','policy','cleanup/preview','cleanup/confirm'].includes(op)) {
     return send(404,{ ok:false,error:'无此日志操作' });
   }
-  const owner = createHash('sha256').update(String(req.headers['x-control-token'] || req.headers.cookie || req.headers.authorization || '')).digest('hex');
+  const owner = createHash('sha256').update(String(req.headers['x-control-token'] || req.headers['x-console-token'] || req.headers.cookie || req.headers.authorization || '')).digest('hex');
   const { source, runId, component, level, channel, event, search, start, end, terminal, platform, plugin, key, turnId } = body;
   const filter = { source, runId, component, level, channel, event, search, start, end, terminal, platform, plugin, key, turnId };
   try {

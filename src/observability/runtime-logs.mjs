@@ -15,7 +15,10 @@ export function createRuntimeLogs(state, host = process) {
   } });
   function record(event, fields = {}, message = event, level = 'INFO', echo = false) {
     const attrs = { ...fields };
-    if (attrs.key) attrs.key = logRef(attrs.key);
+    if (attrs.key) {
+      attrs.platform ??= String(attrs.key).split(':')[0];
+      attrs.key = logRef(attrs.key);
+    }
     if (attrs.sessionId) attrs.sessionId = logRef(attrs.sessionId);
     if (attrs.error) attrs.error = String(attrs.error).slice(0,160);
     channel.append({ event, level, component:event.split('.')[0], message, attributes:attrs, echo });

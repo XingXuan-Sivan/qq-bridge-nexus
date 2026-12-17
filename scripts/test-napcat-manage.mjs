@@ -9,6 +9,7 @@ import http from 'node:http';
 import { fileURLToPath } from 'node:url';
 import { pickDialogSpec, pickDialog, normalizePickedPath } from '../src/launcher/pick-dialog.mjs';
 import { compareNapCatVersions, napcatFileVersion, napcatRuntimeVersion, checkNapCatUpdate, validateNapCatSettings, NAPCAT_MAC_INSTALLER_PAGE, napcatQrCandidates, napcatQrStatus, readNapCatQr, napcatLoggedIn } from '../src/launcher/napcat-launch.mjs';
+import { terminalLineHtml } from '../public/console/components/terminal/terminal.js';
 import { startControlCenter } from '../src/launcher/control-center.mjs';
 // 不碰真实 NapCat 目录（macOS 上读 QQ 沙盒容器会弹授权窗并卡住测试）
 process.env.QQ_BRIDGE_NAPCAT_HOME ||= path.join(os.tmpdir(), 'qq-bridge-test-no-napcat');
@@ -221,7 +222,7 @@ function fakeDom() {
     napTerm: Object.assign(new Node('div'), { offsetParent: {}, scrollTop: 0, scrollHeight: 0, addEventListener() {}, contains() {return false;} }),
     napFilter: { value: '', addEventListener() {} },
     napErrors: { checked: false, addEventListener() {} },
-    napPause: { checked: false },
+    napBottom: { hidden: true },
   };
   const document = {
     createElement: (t) => new Node(t),
@@ -239,14 +240,14 @@ test('NapCat 日志：二维码以小图条目插入；新图来了旧图标成�
   const html = fs.readFileSync(path.join(root, 'public', 'control-center', 'index.html'), 'utf8') + '\n' + fs.readFileSync(path.join(root, 'public', 'control-center', 'app.js'), 'utf8');
   const dom = fakeDom();
   const ctx = {
-    document: dom.document, Blob: dom.Blob, URL: dom.URL, Date,
+    document: dom.document, Blob: dom.Blob, URL: dom.URL, Date, terminalLineHtml,
     $: (id) => dom.ids[id],
     el: (tag, props = {}, ...kids) => { const e = dom.document.createElement(tag); Object.assign(e, props); for (const k of kids) e.append(k); return e; },
     authFailed: false,
     getSelection:()=>null,
   };
   const { default: vm } = await import('node:vm');
-  vm.runInNewContext(`${extractFn(html, 'makeLog')}\nthis.napLog = makeLog('napcat', 'napTerm', { filterId: 'napFilter', errorsId: 'napErrors', pauseId: 'napPause' });`, ctx);
+  vm.runInNewContext(`${extractFn(html, 'makeLog')}\nthis.napLog = makeLog('napcat', 'napTerm', { filterId: 'napFilter', errorsId: 'napErrors', bottomId: 'napBottom' });`, ctx);
   const log = ctx.napLog;
   log.receive([{source:'napcat',time:1,channel:'stdout',message:'请扫描二维码',level:'UNKNOWN',attributes:{}}],true);
   const rows = () => dom.ids.napTerm.children;
@@ -268,7 +269,7 @@ test('NapCat 日志：二维码以小图条目插入；新图来了旧图标成�
   assert.equal(log.lines.filter((l) => l.kind === 'img').length, 5, '最多保留 5 张');
   log.clear();
   assert.equal(rows().length, 1, '清屏后图片条目也清掉');
-  assert.equal(rows()[0].className, 'empty');
+  assert.equal(rows()[0].className, 'terminal-empty');
 });
 
 test('页面接线：拿到新二维码时同时更新顶部面板和日志小图，登录后 / 停止后把日志里的图标成过期', () => {

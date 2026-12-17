@@ -1,9 +1,5 @@
-/* 终端 / 日志块（console 与控制中心共用）。
-   两套类名都接受：控制中心老代码用 .term > .l / .t / .tag / .stderr…；
-   console 组件用 .terminal > .terminal-line / .terminal-time / .terminal-tag / .is-*。
-   颜色全部来自 tokens.css 的 --term-*，亮暗主题各自覆盖，组件本身不写死色值。 */
-.terminal,
-.term {
+/* 日志块与命令输入共用控制台主题色。 */
+.terminal {
   flex: 1;
   min-height: 240px;
   overflow: auto;
@@ -21,23 +17,20 @@
 .terminal[data-height="320"] { height: 320px; }
 .terminal[data-height="420"] { height: 420px; }
 .terminal[data-height="480"] { height: 480px; }
-.terminal:focus-visible,
-.term:focus-visible {
+.terminal:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: -2px;
 }
 
-.terminal-line,
-.term .l {
+.terminal-line {
   /* 时间是独立的一列，正文是另一列。正文列因此成为独立的块容器：
      行首的制表符从正文开头算起，而不是从整行开头算起（见下）。 */
   display: flex;
   align-items: baseline;
   min-width: 0;
 }
-.term .l.img { display: block; }
-.terminal-time,
-.term .t {
+.terminal-line.img { display: block; }
+.terminal-time {
   margin-right: 8px;
   color: var(--term-fg-dim);
   user-select: none;
@@ -46,42 +39,34 @@
 /* 正文：块容器 + 保留换行，制表符在这里按 tab-size 展开。
    如果正文只是行内的一个文本节点，\t 会从「时间 + 间距」之后的位置找制表位，
    在等宽字体下只剩几像素——看起来就像一个空格。 */
-.terminal-text,
-.term .msg {
+.terminal-text {
   flex: 1 1 auto;
   min-width: 0;
   white-space: pre-wrap;
   word-break: break-all;
 }
-.terminal-tag,
-.term .tag {
+.terminal-tag {
   margin-right: 6px;
   color: var(--term-tag);
 }
 .terminal-line.stderr,
 .terminal-line.error,
-.terminal-line.err,
-.term .stderr,
-.term .error {
+.terminal-line.err {
   color: var(--term-err);
 }
-.terminal-line.warn,
-.term .warn {
+.terminal-line.warn {
   color: var(--term-warn);
 }
-.terminal-line.system,
-.term .system {
+.terminal-line.system {
   color: var(--term-system);
 }
-.terminal-line.cmd,
-.term .cmd {
+.terminal-line.cmd {
   color: var(--term-cmd);
 }
 .terminal-line.ok {
   color: var(--term-system);
 }
-.terminal-empty,
-.term .empty {
+.terminal-empty {
   color: var(--term-fg-dim);
 }
 
@@ -92,14 +77,12 @@
 }
 
 .log-desk { display: grid; gap: 14px; min-width: 0; grid-template-columns: minmax(0,1fr); }
-.log-desk:fullscreen { background: var(--surface); padding: 20px; grid-template-rows: auto auto 1fr auto; overflow: auto; }
+.log-desk:fullscreen { background: var(--surface); padding: 20px; grid-template-rows: auto 1fr auto auto; overflow: auto; }
 .log-desk [hidden], .log-note:empty { display: none; }
 .log-note { color: var(--muted); overflow-wrap: anywhere; }
 .log-area { display: flex; gap: 12px; min-width: 0; height: clamp(330px,56vh,900px); }
 .log-desk:fullscreen .log-area { height: auto; min-height: 240px; }
 .log-area .terminal { min-width: 0; overflow-anchor: none; }
-.terminal.is-nowrap .terminal-line { width: max-content; min-width: 100%; }
-.terminal.is-nowrap .terminal-text { white-space: pre; }
 .terminal-line[role=button] { padding-block: 2px; cursor: pointer; }
 .terminal-line[role=button]:is(:hover,:focus-visible) { background: color-mix(in srgb,var(--accent) 14%, transparent); }
 .terminal-line[role=button] .terminal-tag { flex: none; min-width: 5ch; }
@@ -111,3 +94,7 @@
   .log-area .terminal { flex: none; height: 55vh; }
   .log-info { flex: none; max-height: 42vh; }
 }
+
+.terminal-command { display: flex; align-items: center; gap: 8px; }
+.terminal-command input { flex: 1; min-width: 0; font-family: var(--font-mono); }
+.log-options { margin-block: 12px; }

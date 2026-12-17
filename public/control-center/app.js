@@ -1,4 +1,5 @@
-import { logClient, logViewer, storageManager } from '/shared/components/terminal/log-reader.js';
+import { terminalLineHtml, renderTerminalLines } from '/shared/components/terminal/terminal.js';
+import { logClient, logViewer } from '/shared/components/terminal/log-reader.js';
 
 (() => {
   // ── 令牌：从地址片段 #t=… 取得（片段不会发给服务器），存进 sessionStorage 后从地址栏抹掉 ──
@@ -107,15 +108,31 @@ import { logClient, logViewer, storageManager } from '/shared/components/termina
     headers:{'x-control-token':token},
     unauthorized:()=>{ sessionStorage.removeItem('ccToken'); showTokenBox('令牌无效或已更换：'); },
   });
-  const desk = {client,confirm:confirmBox,control:true};
-  const viewer = logViewer($('ccViewer'),desk);
-  const manager = storageManager($('ccStorage'),desk);
-  $('panel-logs').addEventListener('cc-hide',()=>{viewer.leave();manager.leave();});
-  $('panel-logs').addEventListener('cc-show',()=>{ if (!authFailed) {viewer.open();void manager.open();} });
+  // 默认阅读器、服务摘要及后台告警共用一条全量订阅。筛选时单独向服务端检索。
+  let reader, snapshot, connection = '连接中';
+  const deskClient = {
+    request:client.request,
+    follow(filter,receive,status) {
+      if (Object.values(filter).some(Boolean)) return client.follow(filter,receive,status);
+      reader = {receive,status};
+      status(connection);
+      if (snapshot) receive(snapshot,true);
+      return ()=>{ reader = null; };
+    },
+  };
+  const viewer = logViewer($('ccViewer'),{ client:deskClient, confirm:confirmBox, control:true, async command(text) {
+    if (/^(bridge|snowluma|napcat|platform)\s+(stop|restart)$|^panic$/i.test(text) &&
+        !await confirmBox('确认命令', '确定执行「'+text+'」？', '执行')) return;
+    const {result} = await api('/api/command', { text });
+    setTimeout(refresh,300);
+    return result;
+  } });
+  $('panel-bridge').addEventListener('cc-hide',viewer.leave);
+  $('panel-bridge').addEventListener('cc-show',()=>{ if (!authFailed) viewer.open(); });
 
   // ── 日志视图 ──
   // 隐藏时保留滚动位置；未显示的模块出错时只累计提示，不抢占当前页面。
-  function makeLog(source, termId, { filterId, errorsId = null, pauseId, levelId = null, scopeId = null, structured = false, onError = null } = {}) {
+  function makeLog(source, termId, { filterId, errorsId = null, bottomId, levelId = null, scopeId = null, structured = false, onError = null } = {}) {
     const lines = []; let after = 0; let base = 0; let savedScroll = null;
     const term = $(termId);
     const levelOf = l=>l.level ?? 'unknown';
@@ -142,36 +159,37 @@ import { logClient, logViewer, storageManager } from '/shared/components/termina
         const txt = l.parsed ? l.parsed.msg : l.text;
         return !q || txt.toLowerCase().includes(q);
       });
-      if (!view.length) frag.appendChild(el('span', { className: 'empty', textContent: q || errs || minLv || scope ? '（没有匹配的日志）' : '（暂无输出）' }));
+      if (!view.length) frag.appendChild(el('span', { className: 'terminal-empty', textContent: q || errs || minLv || scope ? '（没有匹配的日志）' : '（暂无输出）' }));
       for (const l of view.slice(-2500)) {
         if (l.kind === 'img') {
           // 页面自己插入的图片条目（目前只有 NapCat 登录二维码）：小图 + 一行说明；过期后变灰
-          const row = el('span', { className: `l img${l.expired ? ' expired' : ''}` });
-          row.appendChild(el('span', { className: 't', textContent: new Date(l.time).toLocaleTimeString() }));
-          row.appendChild(el('span', { className: 'tag', textContent: '[控制中心]' }));
+          const row = el('span', { className: `terminal-line img${l.expired ? ' expired' : ''}` });
+          row.appendChild(el('span', { className: 'terminal-time', textContent: new Date(l.time).toLocaleTimeString() }));
+          row.appendChild(el('span', { className: 'terminal-tag', textContent: '[控制中心]' }));
           row.appendChild(document.createTextNode(l.expired ? `${l.text}（${l.expired}）` : l.text));
           row.appendChild(el('img', { src: l.src, alt: l.text, width: 132, height: 132 }));
           frag.appendChild(row);
           continue;
         }
         const p = l.parsed;
-        const row = el('span', { className: `l ${levelOf(l)}${l.text.startsWith('> ') ? ' cmd' : ''}` });
-        row.appendChild(el('span', { className: 't', textContent: new Date(l.time).toLocaleTimeString() }));
-        // 正文单独一层：它自己是一个块容器，制表符的制表位从正文开头算，
-        // 而不是从「时间 + 间距」之后的那一小格算（否则 \t 只会前进几像素）。
-        const msg = el('span', { className: 'msg' });
-        if (p) msg.appendChild(el('span', { className: 'tag', textContent: `[${p.instance ?? p.scope}${p.account ? ` ${p.account}` : ''}]` }));
-        msg.appendChild(document.createTextNode(p ? p.msg : l.text));
-        row.appendChild(msg);
-        frag.appendChild(row);
+        const template = document.createElement('template');
+        template.innerHTML = terminalLineHtml({
+          time:new Date(l.time).toLocaleTimeString(),
+          tag:p ? '['+(p.instance ?? p.scope)+(p.account ? ' '+p.account : '')+']' : '',
+          tone:levelOf(l), text:p ? p.msg : l.text,
+        });
+        frag.appendChild(template.content);
       }
       term.replaceChildren(frag);
-      if (!$(pauseId).checked) term.scrollTop = term.scrollHeight;
+      if ($(bottomId).hidden) term.scrollTop = term.scrollHeight;
     };
     term.addEventListener('scroll',()=>{
-      if (visible() && term.scrollHeight>term.clientHeight+term.scrollTop+6) $(pauseId).checked = true;
+      if (!visible()) return;
+      const away = term.scrollHeight > term.clientHeight+term.scrollTop+6;
+      if (!away && !$(bottomId).hidden) { $(bottomId).hidden = true; render(); }
+      else $(bottomId).hidden = !away;
     });
-    $(pauseId).onchange = render;
+    $(bottomId).onclick = ()=>{ $(bottomId).hidden = true; render(); };
     function receive(rows,first) {
       const fresh = rows.filter(row=>row.source===source).map(row=>{
         const level = row.level.toLowerCase();
@@ -183,14 +201,14 @@ import { logClient, logViewer, storageManager } from '/shared/components/termina
         if (lines.length>4000) lines.splice(0,lines.length-4000);
         const n = fresh.filter(isError).length;
         if (!first && n) onError?.(n,fresh);
-        if (!$(pauseId).checked && (getSelection()?.isCollapsed!==false || !term.contains(getSelection()?.anchorNode))) render();
+        if ($(bottomId).hidden && (getSelection()?.isCollapsed!==false || !term.contains(getSelection()?.anchorNode))) render();
       }
     }
     for (const id of [filterId, errorsId, levelId, scopeId].filter(Boolean)) $(id).addEventListener('input', render);
     return {
       receive, render, lines,
       saveScroll() { savedScroll = term.scrollTop; },
-      restoreScroll() { render(); if ($(pauseId).checked && savedScroll !== null) term.scrollTop = savedScroll; },
+      restoreScroll() { render(); if (!$(bottomId).hidden && savedScroll !== null) term.scrollTop = savedScroll; },
       clear() { base = after; for (const l of lines) if (l.kind === 'img') l.cleared = true; render(); },
       // 插入一条图片条目：排在当前最后一行之后（seq 取半格，「清屏」照常生效）；最多保留 5 张
       addImage({ key, src, text }) {
@@ -229,28 +247,25 @@ import { logClient, logViewer, storageManager } from '/shared/components/termina
     $('plLogAlert').hidden = !plLogUnseen; $('plLogAlert').textContent = String(plLogUnseen);
   }
 
-  const bridgeLog = makeLog('nexus', 'bridgeTerm', { filterId: 'bridgeFilter', errorsId: 'bridgeErrors', pauseId: 'bridgePause', onError: (n) => bump('bridge', n) });
-  const snowLog = makeLog('snowluma', 'snowTerm', { filterId: 'snowFilter', errorsId: 'snowErrors', pauseId: 'snowPause', onError: (n) => bump('platform', n) });
-  const napLog = makeLog('napcat', 'napTerm', { filterId: 'napFilter', errorsId: 'napErrors', pauseId: 'napPause' });
+  const snowLog = makeLog('snowluma', 'snowTerm', { filterId: 'snowFilter', errorsId: 'snowErrors', bottomId: 'snowBottom', onError: (n) => bump('platform', n) });
+  const napLog = makeLog('napcat', 'napTerm', { filterId: 'napFilter', errorsId: 'napErrors', bottomId: 'napBottom' });
   $('napClear').onclick = () => napLog.clear();
   $('napDownload').onclick = () => napLog.download();
-  const plLog = makeLog('platform', 'plTerm', { filterId: 'plFilter', pauseId: 'plPause', levelId: 'plLevel', scopeId: 'plScope', structured: true, onError: (n, fresh) => {
+  const plLog = makeLog('platform', 'plTerm', { filterId: 'plFilter', bottomId: 'plBottom', levelId: 'plLevel', scopeId: 'plScope', structured: true, onError: (n, fresh) => {
     const errs = fresh.filter((l) => ['error','fatal'].includes(l.level)).length;
     if (!errs) return;
     bump('platform', errs);
     if (!tabVisible('pview-logs')) { plLogUnseen += errs; renderAlerts(); }
   } });
-  $('bridgeClear').onclick = () => bridgeLog.clear();
   $('snowClear').onclick = () => snowLog.clear();
   $('plClear').onclick = () => plLog.clear();
-  $('bridgeDownload').onclick = () => bridgeLog.download();
   $('snowDownload').onclick = () => snowLog.download();
   $('plDownload').onclick = () => plLog.download();
-  for (const [panel, logs] of [['panel-bridge', [bridgeLog]], ['panel-platform', [snowLog, plLog]], ['pview-logs', [plLog]], ['pview-instances', [snowLog, napLog]]]) {
+  for (const [panel, logs] of [['panel-platform', [snowLog, plLog]], ['pview-logs', [plLog]], ['pview-instances', [snowLog, napLog]]]) {
     $(panel).addEventListener('cc-hide', () => logs.forEach((l) => l.saveScroll()));
     $(panel).addEventListener('cc-show', () => requestAnimationFrame(() => logs.forEach((l) => l.restoreScroll())));
   }
-  mainTabs = makeTabs(['tab-bridge', 'tab-platform', 'tab-services', 'tab-logs'], 'tab', (id) => {
+  mainTabs = makeTabs(['tab-bridge', 'tab-platform', 'tab-services'], 'tab', (id) => {
     const key = { 'tab-bridge': 'bridge', 'tab-platform': 'platform' }[id];
     if (key) { alerts[key] = 0; renderAlerts(); }
 
@@ -674,9 +689,9 @@ import { logClient, logViewer, storageManager } from '/shared/components/termina
     if (term.dataset.source===source && term.scrollHeight-term.scrollTop>term.clientHeight+8) return;
     term.dataset.last = last;
     term.dataset.source = source;
-    term.replaceChildren(...lines.map(row=>el('span',{className:'l '+row.level.toLowerCase(),
-      textContent:new Date(row.time).toLocaleTimeString()+'  '+row.message})));
-    term.scrollTop = term.scrollHeight;
+    renderTerminalLines(term,lines.map(row=>({
+      time:new Date(row.time).toLocaleTimeString(), tone:row.level.toLowerCase(), text:row.message,
+    })));
   }
   $('panel-services').addEventListener('cc-show',()=>{if (S) renderServiceLogs();});
 
@@ -829,21 +844,6 @@ import { logClient, logViewer, storageManager } from '/shared/components/termina
     if (!await confirmBox('退出控制中心', `会先停止由控制中心启动的桥接、接口平台和 SnowLuma（机器人将离线），然后关闭控制中心。不是由控制中心启动的进程不会被停止。${extra}`, '全部退出')) return;
     try { await api('/api/exit', {}); } catch {}
     document.body.innerHTML = '<div class="exit-screen">控制中心已退出，可以关闭这个页面。</div>';
-  };
-
-  // ── 命令行（固定命令集）──
-  const cmdHistory = []; let hi = 0;
-  $('cmdForm').onsubmit = async (e) => {
-    e.preventDefault();
-    const text = $('cmdInput').value.trim(); if (!text) return;
-    cmdHistory.push(text); hi = cmdHistory.length; $('cmdInput').value = '';
-    if (/^(bridge|snowluma|platform)\s+stop$|^panic$/i.test(text) && !await confirmBox('确认命令', `确定执行「${text}」？`, '执行')) return;
-    try { const r = await api('/api/command', { text }); if (r.result?.clear) bridgeLog.clear(); } catch (err) { toast(err.message, 'bad'); }
-    setTimeout(() => { refresh(); }, 300);
-  };
-  $('cmdInput').onkeydown = (e) => {
-    if (e.key === 'ArrowUp' && hi > 0) { hi -= 1; $('cmdInput').value = cmdHistory[hi]; e.preventDefault(); }
-    if (e.key === 'ArrowDown') { hi = Math.min(cmdHistory.length, hi + 1); $('cmdInput').value = cmdHistory[hi] ?? ''; e.preventDefault(); }
   };
 
   // ── 接口平台按钮 ──
@@ -1039,7 +1039,16 @@ import { logClient, logViewer, storageManager } from '/shared/components/termina
   setInterval(refresh, 2500);
   if (!authFailed) {
     const stop = client.follow({limit:500},(page,first)=>{
-      for (const log of [bridgeLog,snowLog,napLog,plLog]) log.receive(page.rows,first);
+      if (first) snapshot = page;
+      else {
+        const rows = snapshot.rows.concat(page.rows);
+        const more = snapshot.more || rows.length > 500;
+        snapshot = {rows:rows.slice(-500),more,gap:snapshot.gap || page.gap};
+        snapshot.before = snapshot.rows[0]?.cursor;
+      }
+      reader?.receive(page,first);
+      if (!first) bump('bridge',page.rows.filter(row=>row.source==='nexus' && ['WARN','ERROR','FATAL'].includes(row.level)).length);
+      for (const log of [snowLog,napLog,plLog]) log.receive(page.rows,first);
       for (const row of page.rows) {
         if (!serviceRows.has(row.source)) serviceRows.set(row.source,[]);
         const entries = serviceRows.get(row.source);
@@ -1047,7 +1056,7 @@ import { logClient, logViewer, storageManager } from '/shared/components/termina
         if (entries.length>800) entries.shift();
       }
       if (S && tabVisible('panel-services')) renderServiceLogs();
-    },status=>{ $('tab-logs').title = status; });
+    },status=>{ connection = status; reader?.status(status); });
     window.addEventListener('pagehide',stop,{once:true});
   }
 })();

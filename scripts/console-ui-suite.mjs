@@ -265,10 +265,11 @@ try {
     assert.equal(await page.locator('#compactWan').inputValue(), '7', 'compactWan lost its draft');
     await navigate('operations');
     if (!original) {
-      assert.deepEqual(await page.locator('#opsTabs [data-tab]').allTextContents(), ['日志管理','运维操作','控制台']);
+      assert.deepEqual(await page.locator('#opsTabs [data-tab]').allTextContents(), ['日志','对话','运维操作']);
+      await page.click('#opsReader [data-act=settings]');
       await page.waitForFunction(()=>document.querySelector('#opsManager .log-stat')?.textContent.includes('state/logs/nexus'));
       assert.ok(await page.locator('#opsManager [role=switch]').isVisible());
-      await page.click('#opsTabs [data-tab=logs]');
+      await page.click('#logSettings .modal-close');
       await page.waitForSelector('#opsReader .terminal .terminal-line .terminal-text');
       const colors = await page.locator('#opsReader .terminal').evaluate(el=>{
         const root = document.documentElement, original = root.getAttribute('data-theme');
@@ -281,10 +282,11 @@ try {
         return backgrounds;
       });
       assert.notEqual(colors[0],colors[1]);
-      await page.click('#opsReader [data-act=pause]');
+      await page.locator('#opsReader .terminal').evaluate(node=>{node.scrollTop=0;});
+      await page.waitForFunction(()=>document.querySelector('#opsReader .terminal')?.textContent.includes('历史记录 0'));
       fixture.run.append({level:'INFO',message:'入站会话测试',event:'inbound.admission',attributes:{key:'mock'}});
       fixture.run.append({level:'WARN',message:'离线订阅测试',event:'turn.accepted',attributes:{key:'mock',turnId:'turn01'}});
-      await page.waitForFunction(()=>document.querySelector('#opsReader [data-act=bottom]')?.textContent.includes('新增'));
+      await page.waitForFunction(()=>document.querySelector('#opsReader [data-act=bottom]')?.textContent.includes('条'));
       await page.click('#opsReader [data-act=bottom]');
       assert.match(await page.locator('#opsReader .terminal').innerText(),/离线订阅测试/);
       await page.locator('#opsReader .terminal-line').filter({hasText:'离线订阅测试'}).click();
@@ -298,10 +300,18 @@ try {
       await page.click('#opsReader [data-act=filters]');
       await page.locator('#opsReader [type=datetime-local]').first().waitFor();
       await page.fill('#log-search','__no_matching_log_record__');
-      await page.selectOption('#log-mode','terminal');
-      await page.waitForFunction(()=>document.querySelector('#opsReader .terminal-empty')?.textContent.includes('结构化'));
+      await page.waitForFunction(()=>document.querySelector('#opsReader .terminal-empty')?.textContent.includes('暂无匹配'));
       await page.click('#opsReader [data-act=reset]');
       await page.waitForSelector('#opsReader .terminal .terminal-line');
+      await page.click('#opsTabs [data-tab=conversations]');
+      await page.click('#conversationList [data-preview]');
+      const preview = page.locator('#conversationPreview');
+      await preview.getByText('<img src=x> 消息 49',{exact:true}).waitFor();
+      assert.equal(await preview.locator('img').count(),0);
+      await preview.locator('.modal-body').evaluate(el=>{ el.scrollTop=0; });
+      await preview.getByText('最早消息').waitFor();
+      assert.equal(await preview.locator('article').count(),51);
+      await preview.locator('.modal-close').click();
       await page.click('#opsTabs [data-tab=actions]');
     }
     await page.waitForSelector('#tsMsg', { state: 'visible', timeout: 10000 });
@@ -1361,6 +1371,7 @@ try {
 
   await test('Persona source filter combines with search and survives refresh', async () => {
     await navigate('persona');
+    await page.waitForFunction(()=>document.querySelector('#roleListHint')?.textContent.includes('当前默认 未设置'));
     const filter = page.locator('#roleSourceFilter');
     const names = () => page.locator('#roleList .tile strong').allTextContents();
     await page.waitForSelector('#roleSourceFilter option[value="plugin:book"]', { state: 'attached' });

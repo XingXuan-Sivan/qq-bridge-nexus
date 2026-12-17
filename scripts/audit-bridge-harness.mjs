@@ -968,7 +968,7 @@ createExtensionCatalog,
       for (const timer of timers) clearTimeout(timer);
       transcripts?.close();
       await recorder?.close();
-      fs.rmSync(temp, { recursive: true, force: true });
+      fs.rmSync(temp, { recursive: true, force: true, maxRetries: 4 });
     },
   };
 }

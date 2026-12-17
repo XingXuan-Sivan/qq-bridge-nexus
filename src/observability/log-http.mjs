@@ -1,7 +1,6 @@
 import { createHash } from 'node:crypto';
 import { once } from 'node:events';
 import { setTimeout as wait } from 'node:timers/promises';
-import { renderLine } from './log-format.mjs';
 
 function requireAudit(audit, action, detail) {
   const before = audit.failures;
@@ -9,7 +8,6 @@ function requireAudit(audit, action, detail) {
   if (before !== audit.failures) throw Error('审计写入失败，操作已取消');
 }
 
-const wire = row => ({ ...row, line: row.printed ? renderLine(row) : row.raw });
 const maxExport = 10000;
 
 // 两个控制台独立鉴权。流使用带会话凭证的 fetch，筛选条件和令牌不进入 URL。
@@ -27,7 +25,7 @@ export async function handleLogRequest({ req, res, pathname, body = {}, request,
     if (['policy','cleanup/confirm','export'].includes(op)) requireAudit(audit, 'logs.'+op, { source, until:body.until });
     if (op === 'query') {
       const result = await request('query',{ ...filter, before:body.before, limit:body.limit });
-      return send(200,{ ok:true,...result, rows:result.rows.map(wire) });
+      return send(200,{ ok:true,...result });
     }
     if (op === 'export') {
       let before = body.before, count = 0;
@@ -58,7 +56,7 @@ export async function handleLogRequest({ req, res, pathname, body = {}, request,
       if (res.destroyed) break;
       cursor = page.cursor;
       const chunk = page.rows.length || page.gap ? 'id: '+ (cursor || '') + '\ndata: '+
-        JSON.stringify({ rows:page.rows.map(wire), gap:page.gap })+'\n\n' : 'id: '+ (cursor || '') + '\n: heartbeat\n\n';
+        JSON.stringify({ rows:page.rows, gap:page.gap })+'\n\n' : 'id: '+ (cursor || '') + '\n: heartbeat\n\n';
       if (!res.write(chunk)) await once(res,'drain',{ signal:AbortSignal.timeout(10000) });
       if (!page.more) await wait(900);
     }

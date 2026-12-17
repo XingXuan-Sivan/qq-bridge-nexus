@@ -1,6 +1,7 @@
 import { getCurrentPage } from '../../js/router.js';
 import { tabsHtml, initTabs } from '../../components/tabs/tabs.js';
-import { logClient, logViewer, storageManager } from '../../components/terminal/log-reader.js';
+import { initConversations } from './conversations.js';
+import { logClient, logViewer } from '../../components/terminal/log-reader.js';
 import { waitForRestart } from '../../js/release.js';
 import { api } from '../../js/api.js';
 import { renderFields } from '../../components/form/form.js';
@@ -100,22 +101,21 @@ export function init() {
 function initLogs() {
   const byId = id => document.getElementById(id);
   const items = [
-    {id:'storage',label:'日志管理'}, {id:'actions',label:'运维操作'}, {id:'logs',label:'控制台'},
+    {id:'logs',label:'日志'}, {id:'conversations',label:'对话'}, {id:'actions',label:'运维操作'},
   ];
   byId('opsTabs').innerHTML = tabsHtml({items,label:'日志与运维'});
   byId('opsLogs').innerHTML = cardHtml({body:'<div id="opsReader"></div>'});
-  byId('opsStorage').innerHTML = cardHtml({title:'运行日志存储',body:'<div id="opsManager"></div>'});
+  const conversations = initConversations(byId('opsConversations'));
   const client = logClient();
   const confirm = (title,message,confirmText)=>confirmBox({title,message,confirmText,danger:true});
   const reader = logViewer(byId('opsReader'),{client,confirm});
-  const manager = storageManager(byId('opsManager'),{client,confirm});
   const tabs = initTabs(byId('opsTabs'),{panelAttr:'data-ops-panel',onChange:update});
   function update() {
     reader.leave();
-    manager.leave();
+    conversations.leave();
     if (getCurrentPage()!=='operations') return;
     if (tabs.current()==='logs') reader.open();
-    if (tabs.current()==='storage') void manager.open();
+    if (tabs.current()==='conversations') void conversations.open();
   }
   document.addEventListener('console:page-change',update);
   update();

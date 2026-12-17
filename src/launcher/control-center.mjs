@@ -69,7 +69,7 @@ setRoot(DEFAULT_ROOT);
 const SHARED_FILES = new Map([
   ['/shared/tokens.css', { file: path.join(DEFAULT_ROOT, 'public', 'console', 'css', 'tokens.css'), type: 'text/css; charset=utf-8' }],
   ...[
-    'components/terminal/log-reader.js', 'components/terminal/terminal.js', 'js/ui.js',
+    'components/modal/modal.js', 'components/modal/modal.css', 'components/terminal/log-reader.js', 'components/terminal/terminal.js', 'js/ui.js',
     'components/message/message.js', 'components/collapse/collapse.js', 'components/alert/alert.js',
     'components/key-value/key-value.js', 'components/form/form.js', 'components/table/table.js',
     'css/grid.css', 'components/form/form.css', 'components/key-value/key-value.css',

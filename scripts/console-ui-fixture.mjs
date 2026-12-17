@@ -1036,6 +1036,7 @@ export async function startConsoleFixture({ port = 0, original = false, htmlPath
   const logsRoot = mkdtempSync(joinPath(tmpdir(),'qqb-fixture-logs-'));
   const logs = createLogStore({root:logsRoot,output:()=>true});
   const run = logs.run('nexus');
+  for (let i=0; i<240; i++) run.append({level:'INFO',event:'demo',message:'历史记录 '+i});
   run.append({level:'INFO',event:'demo',message:'演示桥接已连接'});
   const request = operations(logs,true);
   const server = http.createServer(async (req, res) => {
@@ -1088,6 +1089,15 @@ export async function startConsoleFixture({ port = 0, original = false, htmlPath
         const chunks = [];
         for await (const chunk of req) chunks.push(chunk);
         body = JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}');
+        if (path === '/api/ops/conversations') {
+          const key = 'demo:group:42', at = Date.now();
+          if (!body.key) return json({ok:true,rows:[{key,name:'示例群',platform:'demo',kind:'group',count:51,started:at,updated:at}]});
+          if (body.key !== key) return json({ok:false,error:'会话不匹配'},400);
+          const messages = Array.from({length:body.before ? 1 : 50},(_,i)=>({
+            at, direction:i%2 ? 'out':'in',author:i%2 ? '助手':'示例用户',text:body.before ? '最早消息' : '<img src=x> 消息 '+i,
+          }));
+          return json({ok:true,messages,before:body.before ? null : 2});
+        }
         if (path.startsWith('/api/ops/logs/')) return handleLogRequest({
           req,res,pathname:path,body,request, audit:{failures:0,append(){}},send:(code,data)=>json(data,code),
         });

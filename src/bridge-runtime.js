@@ -346,8 +346,8 @@ function deliveryStatusOf(error) {
 }
 
 /** 把封套交给订阅了该事件的插件；生产链不等待，也不受它影响。 */
-function emitPluginEvent(envelope) {
-  conversations.record(envelope);
+function emitPluginEvent(envelope, messageSegments) {
+  conversations.record(envelope, messageSegments);
   if (!plugins) return;
   void plugins.emitEvent(envelope);
 }
@@ -14960,6 +14960,8 @@ function pluginSessionKey(entry) {
     });
     const receivedRole = roleCatalog?.resolve(key) ?? null;
     let inboundEvent = buildInbound(textContent);
+    // 对话只留本条消息，各类引用不展开为另一条消息的正文。
+    let transcriptSegments = segments;
     if (plugins) {
       try {
         const filtered = await plugins.dispatchInboundFilter(inboundEvent, { text: plainContent });
@@ -14973,6 +14975,7 @@ function pluginSessionKey(entry) {
           plainContent = filtered.text;
           textContent = filtered.text;
           inboundEvent = buildInbound(textContent);
+          transcriptSegments = inboundEvent.data.segments;
         }
       } catch (error) {
         log(`⚠️ 入站过滤失败，已按原文继续：${error?.message ?? error}`);
@@ -14989,7 +14992,7 @@ function pluginSessionKey(entry) {
         mergeForwardIds(extractForwardIds(segments), quotedForwardIds),
         { account: event.account, ...(kind === 'group' && event.sender?.role ? { groupRole: event.sender.role } : {}), ...extra },
       );
-      emitPluginEvent({ ...inboundEvent, role: receivedRole });
+      emitPluginEvent({ ...inboundEvent, role: receivedRole }, transcriptSegments);
     };
 
     // 补收的消息到这里为止只做记录类的事：命令、审批、挂起提问的回答、角色切换一律不处理

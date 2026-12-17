@@ -1,6 +1,4 @@
 // 终端/日志块组件：控制台（MCP 日志、插件日志）与控制中心共用一套外观。
-// 纯展示组件，不轮询、不排序——数据由调用方给；DOM 结构尽量扁，长日志也能扛。
-// 类名同时接受简写（.l/.t/.tag，控制中心在用）与语义名（.terminal-line/…），见 terminal.css。
 import { esc } from '../../js/ui.js';
 
 const TONES = new Set(['err', 'error', 'warn', 'system', 'cmd', 'ok']);
@@ -57,4 +55,38 @@ export function appendTerminalLine(root, line) {
   if (empty) empty.remove();
   root.insertAdjacentHTML('beforeend', terminalLineHtml(line));
   root.scrollTop = root.scrollHeight;
+}
+
+// 由宿主提供命令集、鉴权和二次确认。未绑定的终端保持只读。
+export function bindTerminalCommand(container, execute, onError) {
+  const form = document.createElement('form');
+  form.className = 'terminal-command';
+  form.autocomplete = 'off';
+  form.innerHTML = '<input type="text" aria-label="终端命令" placeholder="输入命令，help 查看可用命令">'+
+    '<button type="submit" class="btn primary">执行</button>';
+  const input = form.querySelector('input');
+  const history = [];
+  let index = 0, draft = '';
+  input.onkeydown = e => {
+    if (e.isComposing || !['ArrowUp','ArrowDown'].includes(e.key)) return;
+    e.preventDefault();
+    if (index === history.length) draft = input.value;
+    index = Math.max(0, Math.min(history.length, index + (e.key === 'ArrowUp' ? -1 : 1)));
+    input.value = history[index] ?? draft;
+  };
+  form.onsubmit = async e => {
+    e.preventDefault();
+    const text = input.value.trim();
+    if (!text || input.readOnly) return;
+    input.readOnly = true;
+    try {
+      if (await execute(text) === false) return;
+      if (history.at(-1) !== text) history.push(text);
+      if (history.length > 100) history.shift();
+      index = history.length;
+      draft = input.value = '';
+    } catch (error) { onError(error); }
+    finally { input.readOnly = false; input.focus({preventScroll:true}); }
+  };
+  container.after(form);
 }

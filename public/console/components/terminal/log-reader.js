@@ -1,6 +1,7 @@
 // 两个宿主只共享阅读和管理交互。凭证、可见分区与危险操作确认由宿主提供。
+import { modalHtml, openModal, wireModal } from '../modal/modal.js';
 import { esc } from '../../js/ui.js';
-import { terminalHtml, terminalLineHtml, renderTerminalLines } from './terminal.js';
+import { bindTerminalCommand, terminalHtml, terminalLineHtml, renderTerminalLines } from './terminal.js';
 import { inlineActions, renderFields, getSwitch, setSwitch, bindSwitches, setSelectOptions } from '../form/form.js';
 import { tableToolbarHtml } from '../table/table.js';
 import { keyValueHtml } from '../key-value/key-value.js';
@@ -96,16 +97,13 @@ const actionItem = (id,label,variant='') => ({label,variant,attrs:{'data-act':id
 const actions = (...items) => inlineActions({items:items.filter(Boolean).map(args=>actionItem(...args))});
 const select = (name,label,values) => ({name,label,type:'select',options:options(values)});
 
-export function logViewer(host,{client, control = false, confirm}) {
+export function logViewer(host,{client, control = false, confirm, command}) {
   const {request,follow} = client;
   const $ = s=>host.querySelector(s);
   const button = name=>$('[data-act="'+name+'"]');
-  const filters = [
-    ...(control ? [select('source','来源',[['','全部来源']])] : []),
-    select('mode','视图',[['','结构化'],['terminal','终端输出']]),
-    select('level','级别',[['','全部级别'],...levels,'UNKNOWN']),
-  ];
   const advanced = [
+    ...(control ? [select('source','来源',[['','全部来源']])] : []),
+    select('level','级别',[['','全部级别'],...levels,'UNKNOWN']),
     select('runId','启动批次',[['','全部']]),
     select('channel','通道',[['','全部'],'stdout','stderr',['event','事件']]),
     {name:'component',label:'组件',type:'text'}, {name:'event',label:'事件名',type:'text'},
@@ -114,22 +112,30 @@ export function logViewer(host,{client, control = false, confirm}) {
   ];
   host.classList.add('log-desk');
   host.innerHTML = '<form>'+tableToolbarHtml({
-    filters:filters.map(field=>({...field,id:field.name,domId:'log-'+field.name})),
     search:{id:'log-search',placeholder:'搜索日志或回合编号'},
-    actions:actions(['filters','更多筛选'],['query','查询','primary'],['reset','重置']),
-  })+'<div class="log-filter" hidden></div></form>'+
-    tableToolbarHtml({
-      extra:actions(['older','更早记录'],['pause','暂停跟随'],['bottom','回到底部'],['clear','清屏'],['copy','复制']),
-      meta:'连接中', metaId:'log-state',
-      actions:actions(['wrap','取消换行'],['smaller','A−'],['larger','A＋'],['screen','全屏'],['download','导出']),
-    })+
+    extra:actions(['filters','筛选']),
+    meta:'连接中', metaId:'log-state',
+    actions:actions(['bottom','回到底部'],['settings','日志设置'],['screen','全屏']),
+  })+'<div class="log-options" hidden><div class="log-filter"></div>'+
+      actions(['reset','重置'],['download','导出'],['query','应用筛选','primary'])+'</div></form>'+
     '<div class="log-area">'+terminalHtml({height:0,label:'日志内容'})+
-    '<aside class="log-info" hidden></aside></div><div role="alert" class="log-note"></div>';
+    '<aside class="log-info" hidden></aside></div><div role="alert" class="log-note"></div>'+
+    modalHtml({id:'logSettings',title:'日志设置',wide:true,body:'<div id="opsManager"></div>'});
   renderFields($('.log-filter'), advanced.map(item=>({...item,name:'log-'+item.name})));
+  const settings = $('#logSettings');
+  const manager = storageManager($('#opsManager'),{client,control,confirm});
+  document.body.append(settings);
+  const closeSettings = wireModal(settings,{onClose:manager.leave});
+  action('settings',async ()=>{
+    if (document.fullscreenElement) await document.exitFullscreen();
+    openModal(settings);
+    await manager.open();
+  });
+  button('bottom').hidden = true;
   const form = $('form'), term = $('.terminal'), info = $('aside'), note = $('.log-note');
-  const f = Object.fromEntries([...filters,...advanced,{name:'search'}].map(({name})=>[name,$('#log-'+name)]));
+  const f = Object.fromEntries([...advanced,{name:'search'}].map(({name})=>[name,$('#log-'+name)]));
   $('#log-state').setAttribute('role','status');
-  let stop, filter, cursor, scope, paused = false, count = 0, font = 13, pending = [], runs = [], generation = 0;
+  let stop, filter, cursor, scope, paused = false, count = 0, loading = false, trimmed = false, debounce, pending = [], runs = [], generation = 0;
   const ids = new Set();
   const error = err=>{ if (err.name!=='AbortError') note.textContent = err.message; };
   function action(id,fn) { button(id).onclick = async () => { try { await fn(); } catch (e) { error(e); } }; }
@@ -149,7 +155,7 @@ export function logViewer(host,{client, control = false, confirm}) {
     const data = Object.fromEntries(Object.entries(f).map(([name,el])=>[name,el.value.trim()]));
     for (const key of ['start','end']) data[key] = data[key] ? Date.parse(data[key]) : undefined;
     if (data.start && data.end && data.start > data.end) throw Error('结束时间不能早于开始时间');
-    return {...data,terminal:data.mode==='terminal'};
+    return data;
   }
   async function inspect(row) {
     const {key,turnId,pluginId} = row.attributes;
@@ -221,7 +227,7 @@ export function logViewer(host,{client, control = false, confirm}) {
     const template = document.createElement('template');
     template.innerHTML = fresh.map(row=>{
       const tone = row.level === 'FATAL' ? 'error' : row.level.toLowerCase();
-      return terminalLineHtml(filter.terminal ? {tone,text:row.line ?? row.message} : {
+      return terminalLineHtml({
         tone,time:time(row.ts),tag:row.level,text:'['+nameOf(row.source)+' / '+row.component+'] '+row.message,
       });
     }).join('');
@@ -229,6 +235,7 @@ export function logViewer(host,{client, control = false, confirm}) {
     Array.from(nodes.children).forEach((node,i)=>{
       const row = fresh[i];
       node.dataset.id = row.id;
+      node.dataset.cursor = row.cursor;
       node.tabIndex = 0;
       node.setAttribute('role','button');
       node.onclick = ()=>{ if (!selected()) inspect(row).catch(error); };
@@ -236,15 +243,18 @@ export function logViewer(host,{client, control = false, confirm}) {
         if (e.key==='Enter' || e.key===' ') { e.preventDefault(); inspect(row).catch(error); }
       };
     });
-    const prior = term.scrollHeight;
+    const anchor = term.firstElementChild;
+    const prior = anchor?.offsetTop;
     if (prepend) term.prepend(nodes);
     else term.append(nodes);
     while (term.childElementCount > 2000) {
       const old = prepend ? term.lastElementChild : term.firstElementChild;
+      if (prepend) trimmed = true;
+      else cursor = old.nextElementSibling.dataset.cursor;
       ids.delete(old.dataset.id);
       old.remove();
     }
-    if (prepend) term.scrollTop += Math.max(0,term.scrollHeight-prior);
+    if (prepend && anchor) term.scrollTop += anchor.offsetTop - prior;
     else if (!paused) term.scrollTop = term.scrollHeight;
   }
   function selected() {
@@ -253,25 +263,27 @@ export function logViewer(host,{client, control = false, confirm}) {
   }
   function pause(value) {
     paused = value;
-    button('pause').textContent = paused ? '继续跟随' : '暂停跟随';
+    button('bottom').hidden = !paused;
     if (!paused) {
-      if (count > pending.length) note.textContent = '积压超过 2000 条，已显示最近记录，可查询历史。';
+      if (trimmed || count > pending.length) { open(); return; }
       render(pending);
       pending = [];
       count = 0;
       term.scrollTop = term.scrollHeight;
     }
-    button('bottom').textContent = count ? '新增 '+count+' 条 ↓' : '回到底部';
+    button('bottom').textContent = count ? '回到底部 · '+count+' 条' : '回到底部';
   }
   function clear(placeholder = '已清屏，等待新记录…') {
     ids.clear();
+    trimmed = false;
+    cursor = null;
     pending = [];
     count = 0;
     renderTerminalLines(term, [], {placeholder});
     info.hidden = true;
     pause(false);
   }
-  function leave() { generation++; stop?.(); scope?.abort(); stop = null; }
+  function leave() { clearTimeout(debounce); closeSettings(); generation++; stop?.(); scope?.abort(); stop = null; }
   function open() {
     let next;
     try { next = readFilter(); } catch (err) { error(err); return; }
@@ -281,17 +293,13 @@ export function logViewer(host,{client, control = false, confirm}) {
     note.textContent = '';
     filter = next;
     cursor = null;
-    button('older').disabled = true;
-    void sources(scope.signal).catch(error);
+    loading = false;
+    if (!$('.log-options').hidden) void sources(scope.signal).catch(error);
     stop = follow(filter,(page,first)=>{
       if (page.gap) note.textContent = '部分日志缺失或达到扫描上限，请缩小时间范围。';
       if (first) {
-        cursor = page.before;
-        button('older').disabled = !page.more;
-        const placeholder = filter.terminal
-          ? '暂无匹配的终端输出。这里只显示实际打印或进程输出的内容，切换到「结构化」可查看完整记录。'
-          : '暂无匹配的记录';
-        renderTerminalLines(term, [], {placeholder});
+        cursor = page.more ? page.before : null;
+        renderTerminalLines(term, [], {placeholder:'暂无匹配的记录'});
       }
       if (!paused && !selected()) render(page.rows);
       else {
@@ -313,33 +321,45 @@ export function logViewer(host,{client, control = false, confirm}) {
     if (e.target===f.source) { f.runId.value = ''; refreshRuns(); }
     if (e.target.matches('select')) form.requestSubmit();
   };
-  term.onscroll = ()=>{ if (!paused && term.scrollTop+term.clientHeight < term.scrollHeight-6) pause(true); };
-  action('filters',()=>{ $('.log-filter').hidden = !$('.log-filter').hidden; });
-  action('older',async ()=>{
-    if (!cursor) return;
+  f.search.oninput = () => {
+    clearTimeout(debounce);
+    debounce = setTimeout(open,300);
+  };
+  async function older() {
+    if (loading || !cursor) return;
+    loading = true;
     const version = generation;
-    button('older').disabled = true;
-    pause(true);
     try {
       const page = await request('query',{ ...filter, before:cursor },scope.signal);
-      if (version!==generation) return;
+      if (version !== generation || !paused) return;
       render(page.rows,true);
-      cursor = page.before;
-      button('older').disabled = !page.more;
-    } catch (e) { if (version===generation) button('older').disabled = false; throw e; }
+      cursor = page.more ? page.before : null;
+    } catch (e) { error(e); }
+    finally { if (version === generation) loading = false; }
+  }
+  term.onscroll = ()=>{
+    if (term.scrollHeight-term.clientHeight-term.scrollTop <= 6) {
+      if (paused && !selected()) pause(false);
+    } else {
+      pause(true);
+      if (term.scrollTop <= 24) void older();
+    }
+  };
+  action('filters',()=>{
+    const options = $('.log-options');
+    options.hidden = !options.hidden;
+    if (!options.hidden) return sources(scope.signal);
   });
   action('reset',()=>{ form.reset(); refreshRuns(); open(); });
-  action('pause',()=>pause(!paused));
   action('bottom',()=>pause(false));
-  action('clear',clear);
-  action('copy',async ()=>{ await navigator.clipboard.writeText(term.innerText); note.textContent = '已复制当前视图'; });
-  action('wrap',()=>{button('wrap').textContent = term.classList.toggle('is-nowrap') ? '自动换行' : '取消换行';});
-  function resize(delta) {
-    font = Math.max(10,Math.min(22,font+delta));
-    term.style.fontSize = font+'px';
-  }
-  action('smaller',()=>resize(-2));
-  action('larger',()=>resize(2));
+  if (command) bindTerminalCommand($('.log-area'), async text=>{
+    const result = await command(text);
+    if (!result) return false;
+    if (result.clear) { clear(); return; }
+    if (Object.values(filter).some(Boolean)) { form.reset(); open(); }
+    else pause(false);
+    if (!result.ok) note.textContent = result.error || '命令执行失败，请查看日志。';
+  },error);
   action('screen',()=>document.fullscreenElement ? document.exitFullscreen() : host.requestFullscreen());
   host.addEventListener('fullscreenchange',()=>{button('screen').textContent = document.fullscreenElement ? '退出全屏':'全屏';});
   action('download',async ()=>{
@@ -352,7 +372,7 @@ export function logViewer(host,{client, control = false, confirm}) {
   return {open,leave};
 }
 
-export function storageManager(host,{client,confirm,control=false}) {
+function storageManager(host,{client,confirm,control=false}) {
   const {request} = client;
   const $ = s=>host.querySelector(s);
   host.classList.add('log-desk');

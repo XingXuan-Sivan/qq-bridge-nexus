@@ -252,8 +252,12 @@ await test('语音发送受素材开关与平台能力双重限制', async h => 
     }
     await h.handleIncoming('group',456,{ post_type:'message',message_type:'group',group_id:456,user_id:11,
       message_id:7755, sender:{nickname:'例子'}, message:[{type:'text',data:{text:'测试对话'}}] },h.cfg);
+    await h.sendToQQ('qq:group:456', '测试回执');
     const transcript = await call('/api/ops/conversations','POST',adminOnly,{key:'qq:group:456'});
     assert.match(transcript.body,/测试对话/);
+    assert.match(transcript.body,/测试回执/);
+    const diagnostics = await call('/api/ops/logs/query','POST',adminOnly,{search:'测试对话'});
+    assert.equal(JSON.parse(diagnostics.body).rows.length,0);
     const payload = JSON.parse((await call('/api/commands', 'GET', adminOnly)).body);
     const entry = payload.groups.find(item => item.enabled);
     assert.ok(entry);

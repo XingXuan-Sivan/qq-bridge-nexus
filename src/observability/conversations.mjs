@@ -1,12 +1,13 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { safeDirectory } from './log-store.mjs';
 import { DatabaseSync } from 'node:sqlite';
 
 const DAY = 86_400_000;
 const labels = { image:'图片', video:'视频', audio:'音频', voice:'语音', file:'文件', reply:'引用', forward:'转发', face:'表情' };
 
 function bodyOf(segments) {
-  return segments.map(({ type, data }) => {
+  return segments.map(({ type, data = {} }) => {
     if (type === 'text') return data.text ?? '';
     if (type === 'mention') return '@' + (data.id || data.target || '成员');
     return '[' + (Object.hasOwn(labels, type) ? labels[type] : '附件') + ']';
@@ -15,12 +16,16 @@ function bodyOf(segments) {
 
 // 只保存消息投影。正文不进入运行日志、终端或导出文件。
 export function createConversations(stateDir, { redact, warn, now = Date.now }) {
-  let db, nextSweep = 0;
+  let db, nextSweep = 0, closed = false;
   function store() {
+    if (closed) throw Error('对话记录已关闭');
     if (!db) {
-      const dir = path.join(stateDir, 'logs', 'conversations');
-      fs.mkdirSync(dir, { recursive:true, mode:0o700 });
-      const conn = new DatabaseSync(path.join(dir, 'messages.sqlite'));
+      const root = safeDirectory(path.join(stateDir, 'logs'));
+      const file = path.join(safeDirectory(path.join(root, 'conversations')), 'messages.sqlite');
+      for (const suffix of ['', '-wal', '-shm', '-journal']) {
+        if (fs.lstatSync(file + suffix, {throwIfNoEntry:false})?.isSymbolicLink()) throw Error('对话文件不能使用链接');
+      }
+      const conn = new DatabaseSync(file);
       try {
         conn.exec(`
           PRAGMA journal_mode=WAL;
@@ -44,12 +49,12 @@ export function createConversations(stateDir, { redact, warn, now = Date.now }) 
     return db;
   }
 
-  function record({ type, sessionKey:key, address, data, role }) {
+  function record({ type, sessionKey:key, address, data, role }, segments) {
     const incoming = type === 'message.received';
-    if (!key || !(incoming ? data.source === 'live' : type === 'message.delivery' && data.status === 'accepted')) return;
+    if (closed || !key || !(incoming ? data.source === 'live' : type === 'message.delivery' && data.status === 'accepted')) return;
     try {
       const author = incoming ? data.author : role;
-      const text = redact(bodyOf(data.segments) || data.text || '');
+      const text = redact(bodyOf(segments ?? data.segments) || data.text || '');
       if (!text) return;
       store().prepare(`INSERT INTO messages(key,platform,kind,ref,at,direction,authorId,author,text)
         VALUES (?,?,?,?,?,?,?,?,?) ON CONFLICT(key,ref) DO NOTHING`).run(
@@ -59,6 +64,7 @@ export function createConversations(stateDir, { redact, warn, now = Date.now }) 
   }
 
   function revoke(key, ref) {
+    if (closed) return;
     try {
       store().prepare('UPDATE messages SET text=NULL, author=NULL, authorId=NULL WHERE key=? AND ref=?').run(key, ref);
     } catch { warn(); }
@@ -80,5 +86,5 @@ export function createConversations(stateDir, { redact, warn, now = Date.now }) 
     return { messages:rows.reverse(), before:more ? rows[0].id : null };
   }
 
-  return { record, revoke, list, read, close() { db?.close(); db = null; } };
+  return { record, revoke, list, read, close() { closed = true; db?.close(); db = null; } };
 }

@@ -222,7 +222,7 @@ test('③ 桥接 viaPlatform：自愈只认平台端点，不扫描 SnowLuma 目
   }
 });
 
-test('④ 控制中心页面契约：日志独立标签、标签组件不管理网络、令牌不进 localStorage、SnowLuma 启停仍只在用户点击', () => {
+test('④ 控制中心页面契约：日志与桥接共用入口、标签组件不管理网络、令牌不进 localStorage、SnowLuma 启停仍只在用户点击', () => {
   const html = fs.readFileSync(path.join(root, 'public', 'control-center', 'index.html'), 'utf8') + '\n' + fs.readFileSync(path.join(root, 'public', 'control-center', 'app.js'), 'utf8');
   assert.match(html, /role="tablist" aria-label="模块"/);
   assert.match(html, /id="tab-bridge"[^>]*aria-controls="panel-bridge"/);
@@ -230,10 +230,14 @@ test('④ 控制中心页面契约：日志独立标签、标签组件不管理�
   for (const v of ['overview', 'instances', 'accounts', 'logs', 'settings']) assert.match(html, new RegExp(`id="ptab-${v}"`), `接口平台子区域 ${v}`);
   // 不再是左右双栏
   assert.ok(!/grid-template-columns:\s*1fr 1fr/.test(html), '不使用左右双栏布局');
-  const tabsFn = html.slice(html.indexOf('function makeTabs'), html.indexOf('// ── 日志视图'));
+  const tabsFn = html.slice(html.indexOf('function makeTabs'), html.indexOf('const client = logClient'));
   assert.ok(tabsFn.length > 100);
   assert.ok(!/api\(|fetch\(|setInterval|new WebSocket|EventSource/.test(tabsFn), '标签切换不发请求、不建连接、不加定时器');
-  assert.match(html,/id="tab-logs"[^>]*aria-controls="panel-logs"/);
+  assert.match(html,/id="tabBridgeDot"><\/span>日志/);
+  assert.equal((html.match(/class="bigtab"/g) ?? []).length, 3);
+  const panel = html.slice(html.indexOf('id="panel-bridge"'),html.indexOf('id="panel-platform"'));
+  assert.match(panel,/id="ccViewer"/);
+  assert.match(panel,/id="bridgeToggle"/);
   assert.equal((html.match(/setInterval\(/g) ?? []).length, 1, '只轮询状态，日志统一订阅');
   assert.match(html,/client\.follow\(/);
   assert.ok(!/localStorage\.setItem\([^)]*[Tt]oken/.test(html) && !/pref\.set\([^)]*[Tt]oken/.test(html), '令牌不进 localStorage');

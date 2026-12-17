@@ -8,6 +8,7 @@
 
 | 命令 | 复核点 |
 | --- | --- |
+| `node scripts/test-conversations.mjs` | 收发、去重、撤回、跨会话隔离、历史访问权限、到期清理与采样筛选 |
 | `node scripts/test-log-store.mjs` | 多字节文本、双流、进度、半行、分段查询、中断补索引、跨进程续读、同毫秒清理、版本冲突与只读归档原件 |
 | `node scripts/test-audit-bridge.mjs` | 同一会话连续三次失败，仍有三次请求、三条脱敏日志和一条用户提示。完成回合后再次失败可提醒。检查 HTTP 权限与审计 |
 | `node scripts/test-control-center.mjs` | 验证独立启动、子进程采集、日志访问与共享终端依赖是否齐备 |

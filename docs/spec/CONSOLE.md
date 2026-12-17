@@ -362,9 +362,9 @@ tileHtml({ id, title, icon, badges, meta, description, tags, facts, error, actio
 
 ### 日志与运维
 
-`operations` 的标签依次为「日志管理」「运维操作」「控制台」。默认在「日志管理」读取当前分区的占用和策略。两端共用 `components/terminal/log-reader.js`，由 `terminalHtml` 和 `terminalLineHtml` 渲染终端，表单、工具栏和状态摘要使用共用组件。桥接与控制中心分别提供鉴权与操作确认。接口见[运维规范](OPS_SPEC.md)。
+`operations` 的标签依次为「日志」「对话」「运维操作」。日志设置通过工具栏按钮打开标准弹窗。两端共用 `components/terminal/log-reader.js`，由 `terminalHtml` 和 `terminalLineHtml` 渲染终端，表单、工具栏和状态摘要使用共用组件。桥接与控制中心分别提供鉴权与操作确认。接口见[运维规范](OPS_SPEC.md)。
 
-进入「控制台」时读最新一页，再用同一组条件和返回的游标订阅。上翻、选中和暂停时保留阅读位置。切换条件或离开页面时取消上一条流。输出和详情按纯文本渲染。清屏、导出、缩短保留期与物理清理的含义和确认分别处理。
+进入「日志」时查询最新一页并按游标订阅。选择文字或向上滚动时保留位置，到顶自动加载，回到底部恢复跟随。控制中心通过 `bindTerminalCommand` 启用命令输入，由宿主执行和确认。桥接使用只读终端。对话列表使用 `dataTableHtml`，预览使用 `transcriptPreview` 和标准弹窗，正文以纯文本展示。
 
 ## 10. 不做的事
 

@@ -101,6 +101,7 @@ builtin-plugins/<id>/          # 或 plugins/<id>/
 | `wake:request` | `ctx.wake.request` |
 | `prompt:provide` | `ctx.prompt.register` |
 | `media:provide` | `ctx.media.kind/locator/resolver/transformer/processor/renderer/generator`，见[媒体组件](../guides/PLUGIN_AUTHORING.md#媒体组件)。生成器还需管理员显式授权 |
+| `conversations:read` | `ctx.conversations.read(key, { before, limit })`，按完整会话标识读取本机对话，含正文 |
 | `roles:read` | `ctx.roles.list/read/resolve` |
 | `roles:write` | `ctx.roles.create/update/rename` |
 | `roles:delete` | `ctx.roles.delete` |
@@ -286,3 +287,9 @@ builtin-plugins/<id>/          # 或 plugins/<id>/
 启用的插件可通过 `ctx.console.route` 注册 `GET /role-links`，需要 `roles:read` 与 `console:page`。返回 `{ json: { label, links: [{ ref, sync, changed }] } }`。只声明自己已关联的普通卡，`ref` 为宿主稳定引用，`changed` 表示本地卡相对上次同步发生变化。列表通过 `GET /api/roles?links=1` 获取当前关联，宿主附加真实插件 ID。没有唯一关联时不提供同步入口。宿主不保存来源正文或本地卡之外的副本。
 
 具备 `roles:write` 的插件可注册 `POST /role-sync`。控制台只发送所选卡的 `{ ref, revision }`，插件必须再次检查关联与本地修订，且只更新这一张。成功返回 `{ json: { ok: true, status: 'current' } }` 或 `updated`，冲突返回 409 和 `{ ok: false, error }`。写入仍走普通卡接口。
+
+## 读取对话记录
+
+仅在需要读取历史正文时声明 `conversations:read`。该权限可读取已知会话标识下的本机对话，授予前应确认插件可信。实时事件订阅和角色权限均不包含它。插件须另行核对当前业务的会话范围和用户授权，不能将任意键查询直接暴露给聊天工具。
+
+`ctx.conversations.read(key, options?)` 同步返回 `{ messages, before }`。默认从最近 50 条开始，每次最多 100 条，页内按记录顺序排列。将 `before` 传入下一次调用获取更早的消息，值为 `null` 时停止。消息含本地序号 `id`、平台标识 `ref`、毫秒时间 `at`、方向 `direction`（`in` 或 `out`）、`authorId`、`author` 和纯文本 `text`。范围与保留期见[对话记录](OPS_SPEC.md#按会话查看对话)。

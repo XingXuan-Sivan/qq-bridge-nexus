@@ -174,6 +174,9 @@ export function createHostApi({ id, version, permissions, config, stateDir, log,
     ctx.platforms = Object.freeze([]);
   }
 
+  if (deps.conversations && granted.has('conversations:read')) {
+    ctx.conversations = Object.freeze({ read: deps.conversations.read });
+  }
   if (deps.roles) {
     const roles = {};
     for (const [permission, methods] of Object.entries({

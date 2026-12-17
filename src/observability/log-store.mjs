@@ -157,7 +157,7 @@ export function matches(row, q) {
     (!q.plugin || row.attributes.pluginId === q.plugin || row.attributes.plugin === q.plugin) &&
     (!q.key || row.attributes.key === q.key) && (!q.turnId || String(row.attributes.turnId) === String(q.turnId)) &&
     (!q.start || row.ts >= q.start) && (!q.end || row.ts <= q.end) &&
-    (!q.terminal || row.printed || row.raw !== undefined) &&
+    (row.event !== 'presence' || q.event === 'presence') &&
     (!q.search || JSON.stringify(row).toLowerCase().includes(String(q.search).toLowerCase().slice(0,256)));
 }
 

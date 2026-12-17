@@ -599,6 +599,7 @@ export async function createPluginKernel({ rootDir, builtinRoot = null, stateDir
       stateDir,
       log: deps.pluginLog ? message=>deps.pluginLog(dirName,message) : logLine,
       deps: {
+        conversations: deps.conversations,
         roles: deps.roles,
         registerMedia: (type, definition) => {
           if (!deps.mediaRegistry) throw new Error('宿主未提供媒体注册表');

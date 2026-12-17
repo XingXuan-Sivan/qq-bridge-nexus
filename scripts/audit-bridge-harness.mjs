@@ -207,6 +207,7 @@ import { createPricingStore } from '../src/pricing/store.mjs';
 import { withBuiltin } from '../src/pricing/builtins.mjs';
 import * as stateAcl from '../src/state-acl.mjs';
 import { createRuntimeLogs, placeRecords, logRef } from '../src/observability/runtime-logs.mjs';
+import { createConversations } from '../src/observability/conversations.mjs';
 import { handleLogRequest } from '../src/observability/log-http.mjs';
 import * as bridgeExt from '../src/bridge-extensions.js';
 import { SECURITY_HEADERS } from '../src/http/security.mjs';
@@ -644,7 +645,7 @@ export async function bridgeHarness({ config = {}, savedState, files = {}, globa
   };
 `);
   const timers = new Set();
-  let recorder;
+  let recorder, transcripts;
   const context = vm.createContext({
     // AbortController / AbortSignal 都是 Node 的全局：VM 只补了后者，
     // 取数阶段的外部取消就会在夹具里抛 ReferenceError，而真机照常。
@@ -739,6 +740,7 @@ export async function bridgeHarness({ config = {}, savedState, files = {}, globa
     ...httpAccessLib, ...httpStaticLib,
     ...modelPrices, ...dshModel, ...quoteForward, ...roleCard, ...tokenLedger,
     placeRecords, handleLogRequest,
+    createConversations: (...args) => (transcripts = createConversations(...args)),
     createRuntimeLogs: (dir, host) => {
       recorder = createRuntimeLogs(dir, host);
       return recorder;
@@ -964,6 +966,7 @@ createExtensionCatalog,
     agentPort: agentPortStub,
     async close() {
       for (const timer of timers) clearTimeout(timer);
+      transcripts?.close();
       await recorder?.close();
       fs.rmSync(temp, { recursive: true, force: true });
     },

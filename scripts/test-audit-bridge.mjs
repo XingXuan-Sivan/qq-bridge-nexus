@@ -243,13 +243,17 @@ await test('语音发送受素材开关与平台能力双重限制', async h => 
       request.end(body === undefined ? undefined : JSON.stringify(body));
     });
     const adminOnly = { 'x-console-token': 'fixture-console-token' };
-    for (const [url,method,body] of [['/api/ops/logs/storage','POST',{}],['/api/ops/logs/query','POST',{limit:1}]]) {
+    for (const [url,method,body] of [['/api/ops/conversations','POST',{}],['/api/ops/logs/storage','POST',{}],['/api/ops/logs/query','POST',{limit:1}]]) {
       const r=await call(url,method,adminOnly,body);
       assert.equal(r.status,200,url+' '+r.body.slice(0,120));
       assert.equal(JSON.parse(r.body).ok,true);
       const denied=await call(url,method,{...adminOnly,'x-agent-token':'fixture-agent-token'},body);
       assert.equal(denied.status,403);
     }
+    await h.handleIncoming('group',456,{ post_type:'message',message_type:'group',group_id:456,user_id:11,
+      message_id:7755, sender:{nickname:'例子'}, message:[{type:'text',data:{text:'测试对话'}}] },h.cfg);
+    const transcript = await call('/api/ops/conversations','POST',adminOnly,{key:'qq:group:456'});
+    assert.match(transcript.body,/测试对话/);
     const payload = JSON.parse((await call('/api/commands', 'GET', adminOnly)).body);
     const entry = payload.groups.find(item => item.enabled);
     assert.ok(entry);

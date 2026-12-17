@@ -197,6 +197,7 @@ import { createOutbox, planOutboundMessages } from './outbox/index.mjs';
 // 0.2.0：社交模型的容器词汇统一叫「会话」（conversation）；入站协议字段 `group_id`、会话 key 的
 // `<平台>:<类型>:<id>` 段、关系状态值 member/left 属协议/文法面，保持不变。
 import { createRuntimeLogs, placeRecords } from './observability/runtime-logs.mjs';
+import { createConversations } from './observability/conversations.mjs';
 import { handleLogRequest } from './observability/log-http.mjs';
 import { createBridgeExtensions, redactCredentials, checkCrossConversation, queryActivity, permissionCommandSucceeded, createReconnectWatchdog, describeAgentError, ownerRelayConfig, validateOwnerRelay, createOwnerRelayLimiter, createOwnerRelayStore, ownerRelayPromptBlock, ownerRelayResultText, ownerRelayNoticeText, validateOwnerConversationAccess, peekView } from './bridge-extensions.js';
 import { memberEventOfNotice, connectionEventOfStatus } from './platforms/events.mjs';
@@ -280,6 +281,10 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, '..');
 const STATE_DIR = path.join(ROOT, 'state');
 const runtimeLogs = createRuntimeLogs(STATE_DIR, process);
+const conversations = createConversations(STATE_DIR, {
+  redact: redactSensitiveText,
+  warn: () => runtimeLogs.record('conversations.write', {}, '对话记录写入失败，请检查存储空间及目录权限', 'WARN', true),
+});
 const STATE_FILE = path.join(STATE_DIR, 'sessions.json');
 // 会话档案目录（SESSION_SUBSYSTEM.md §3）：默认策略 + 每会话一个文件。
 const SESSION_DIR = path.join(STATE_DIR, 'sessions');
@@ -342,13 +347,13 @@ function deliveryStatusOf(error) {
 
 /** 把封套交给订阅了该事件的插件；生产链不等待，也不受它影响。 */
 function emitPluginEvent(envelope) {
+  conversations.record(envelope);
   if (!plugins) return;
   void plugins.emitEvent(envelope);
 }
 
 /** 把回执交给订阅了 message.delivery 的插件；出站链不等待，也不受它影响。 */
 function emitDelivery(input) {
-  if (!plugins) return;
   try {
     emitPluginEvent({ ...buildMessageDelivery(input), role: input.role });
   } catch (error) {
@@ -2511,6 +2516,7 @@ let mediaSweepTimer = null;
       saveConfig: (next) => saveConfigSection('plugins', next),
       deps: {
         pluginLog: (pluginId, message) => runtimeLogs.record('plugin.output', { pluginId }, redactSensitiveText(message), 'INFO', true),
+        conversations,
         roles: roleCatalog,
         mediaRegistry: () => mediaRuntime().registry,
         commandRegistry,
@@ -5727,6 +5733,21 @@ function pluginSessionKey(entry) {
             return;
           }
           serveConsolePage(res, resolved, crypto.randomBytes(16).toString('base64'));
+          return;
+        }
+        if (req.method === 'POST' && url.pathname === '/api/ops/conversations') {
+          if (req.headers['x-agent-token'] !== undefined || req.headers['x-agent-call'] !== undefined) {
+            sendJson({ ok:false, error:'仅限控制台' }, 403);
+            return;
+          }
+          const body = await readBody();
+          if (body.key !== undefined) {
+            if (typeof body.key !== 'string' || !body.key) return sendJson({ ok:false, error:'缺少会话标识' }, 400);
+            sendJson({ ok:true, ...conversations.read(body.key, body) });
+          } else {
+            const rows = conversations.list().map(row => ({ ...row, name:state.profiles?.[row.key]?.displayName ?? '' }));
+            sendJson({ ok:true, rows });
+          }
           return;
         }
         if (url.pathname.startsWith('/api/ops/logs/')) {
@@ -11141,7 +11162,7 @@ function pluginSessionKey(entry) {
           silentStreak: snap.silentStreak ?? 0,
           runPending: snap.runPending ?? 0,
           runEndReason: snap.runEndReason ?? '',
-        });
+        }, '在场采样 · ' + snap.state);
       } catch {}
     }
   }, 60_000);
@@ -15109,6 +15130,7 @@ function pluginSessionKey(entry) {
       const key = convKey(type, id);
       const message = String(event.notice.ref.messageId);
       inboxLog.revoke(key, message);
+      conversations.revoke(key, message);
       const st = socialV2.conversations.get(key);
       const recalled = [...(st?.recentMessages ?? []), ...(st?.unread ?? [])].find(msg => String(msg.messageId) === message);
       for (const fid of recalled?.forwardIds ?? []) {
@@ -16069,6 +16091,7 @@ async function finishExit(code) {
   try { disposeTurns?.(); } catch {}
   try { saveState(); } catch {}
   try {
+    conversations.close();
     await Promise.race([runtimeLogs.close(),sleep(1000)]);
   } catch { /* 通道中断也要允许进程退出。 */ }
   releaseLock();

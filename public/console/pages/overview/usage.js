@@ -695,13 +695,10 @@ function renderUsageConversations(r) {
   box.querySelectorAll('[data-open-session]').forEach((link) => link.addEventListener('click', (ev) => {
     ev.preventDefault();
     const key = link.dataset.openSession;
-    setConsolePage('sessions');
-    setTimeout(() => {
-      const input = document.querySelector('[data-sessions-panel="sessions"] [data-table-search]');
-      if (!input) return;
-      input.value = key;
-      input.dispatchEvent(new Event('input', { bubbles: true }));
-    }, 150);
+    if (setConsolePage('sessions') === false) return;
+    void import('../sessions/page.js').then(({focusSession}) => {
+      if (getCurrentPage() === 'sessions') focusSession(key);
+    });
   }));
 }
 

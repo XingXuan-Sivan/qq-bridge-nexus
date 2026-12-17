@@ -126,30 +126,67 @@ export function logViewer(host,{client, control = false, confirm, incident}) {
     return {...data,terminal:data.mode==='terminal'};
   }
   async function inspect(row) {
+    const {key,turnId,pluginId,incidentId} = row.attributes;
     info.hidden = false;
     info.innerHTML = '<div class="log-actions">'+btn('close','关闭')+btn('context','前后文')+
-      (incident && row.attributes.incidentId ? btn('fault','关联故障') : '')+'</div><h3></h3><pre></pre><div></div>';
+      (key ? btn('session','同一会话') : '')+(turnId ? btn('turn','同一回合') : '')+
+      (incident && incidentId ? btn('fault','关联故障') : '')+
+      '</div><h3></h3><pre></pre><div class="log-actions"></div><div></div>';
+    info.scrollTop = 0;
     info.querySelector('h3').textContent = row.event;
     info.querySelector('pre').textContent = JSON.stringify(row,null,2);
-    action('close',()=>{info.hidden = true;});
-    if (button('fault')) action('fault',()=>incident(row.attributes.incidentId));
-    const {key,turnId} = row.attributes;
     const links = info.lastElementChild;
-    async function timeline(context) {
-      const related = context ? {start:row.ts-15000,end:row.ts+15000} :
-        {key,turnId,start:row.ts-600000,end:row.ts+600000};
+    function jump(label,view,params) {
+      const link = document.createElement('button');
+      link.type = 'button';
+      link.className = 'btn';
+      link.textContent = label;
+      Object.assign(link.dataset,{view,...params});
+      links.previousElementSibling.append(link);
+    }
+    if (!control && turnId) {
+      jump('用量与花费','overview',{target:'usageMsg'});
+      jump('提示词结构','prompt-blocks');
+    }
+    if (!control && pluginId && /^[\w-]+$/.test(pluginId)) jump('插件审计','plugins',{sub:pluginId,pageTab:'audit'});
+    action('close',()=>{info.hidden = true;});
+    if (button('fault')) action('fault',()=>incident(incidentId));
+    let latest = 0;
+    async function timeline(mode) {
+      const version = ++latest;
+      const range = mode === 'context' ? 15000 : 600000;
+      const related = mode === 'turn' ? {key,turnId} :
+        {key:mode === 'session' ? key : undefined,start:row.ts-range,end:row.ts+range};
       const page = await request('query',{source:row.source,runId:row.runId,...related,limit:100},scope.signal);
-      links.textContent = context ? '前后 15 秒' : turnId ? '同一回合' : '同一会话前后 10 分钟';
+      if (version !== latest || !links.isConnected) return;
+      links.textContent = {context:'前后 15 秒',turn:'同一回合',session:'同一会话前后 10 分钟'}[mode];
+      if (page.more || page.gap) links.append(' · 仅显示部分记录');
+      if (mode === 'turn') {
+        const stages = [['turn.accepted','模型受理'],['turn.first','首次输出'],['tool','工具调用'],
+          ['turn.settled','回合结算'],['delivery.receipt','平台回执']];
+        const list = document.createElement('ul');
+        for (const [event,label] of stages) {
+          const item = document.createElement('li');
+          const rows = page.rows.filter(entry=>entry.event === event);
+          const found = rows.length ? time(rows[0].ts)+(rows.length>1?' · '+rows.length+' 条':'') : '本次查询无记录';
+          item.textContent = label+' · '+found;
+          list.append(item);
+        }
+        links.append(list);
+      }
       for (const item of page.rows) {
         const link = document.createElement('button');
+        link.type = 'button';
         link.textContent = time(item.ts)+' · '+item.event+' · '+item.message.slice(0,100);
         link.onclick = ()=>inspect(item).catch(error);
         links.append(link);
       }
-      if (!page.rows.length) links.textContent = '未采集到关联事件或记录已到期';
+      if (!page.rows.length) links.append(' · 未采集到关联事件或记录已到期');
     }
-    action('context',()=>timeline(true));
-    if (key || turnId) await timeline(false);
+    action('context',()=>timeline('context'));
+    if (key) action('session',()=>timeline('session'));
+    if (turnId) action('turn',()=>timeline('turn'));
+    if (key || turnId) await timeline(turnId ? 'turn' : 'session');
   }
   function render(rows,prepend=false) {
     const nodes = document.createDocumentFragment();

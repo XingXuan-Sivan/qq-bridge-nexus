@@ -295,9 +295,25 @@ export async function saveGlobalAccess(msgId = 'accessMsg') {
   return result;
 }
 
+let requestedSession = null;
+
+// 用量页可能在会话片段加载前发起定位。交给列表渲染消费，轮询刷新时沿用当前搜索词。
+export function focusSession(key) {
+  requestedSession = key;
+  activeTab = 'sessions';
+  if (tabs) {
+    tabs.select(activeTab);
+    renderSessions();
+  }
+}
+
 function renderSessions() {
   const box = document.getElementById('sessionList');
   if (!box) return;
+  const previous = box.querySelector('[data-table-search]');
+  const keyword = requestedSession ?? previous?.value ?? '';
+  const focused = requestedSession == null && previous && document.activeElement === previous;
+  requestedSession = null;
   const platforms = platformOptions();
   const rows = sessionsCache.map((entry) => {
     const unread = entry.unread ? `<span class="tag tag--danger">${entry.unread}</span>` : '<span class="meta">0</span>';
@@ -351,6 +367,15 @@ function renderSessions() {
     empty: '还没有会话：全局准入名单里的群或好友发来消息、或被唤醒后，会话会显示在这里。',
   });
   initDataTables(box, { onRefresh: refreshSessions });
+  const input = box.querySelector('[data-table-search]');
+  if (input && keyword) {
+    input.value = keyword;
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+  }
+  if (focused && input) {
+    input.focus({ preventScroll:true });
+    input.setSelectionRange(previous.selectionStart, previous.selectionEnd);
+  }
 
   const clearButton = box.querySelector('#sessionsClearAll');
   clearButton?.addEventListener('click', async () => {

@@ -267,10 +267,19 @@ try {
     if (!original) {
       await page.waitForSelector('#opsReader .log-entry');
       await page.click('#opsReader [data-act=pause]');
-      fixture.run.append({level:'WARN',message:'离线订阅测试'});
+      fixture.run.append({level:'INFO',message:'入站会话测试',event:'inbound.admission',attributes:{key:'mock'}});
+      fixture.run.append({level:'WARN',message:'离线订阅测试',event:'turn.accepted',attributes:{key:'mock',turnId:'turn01'}});
       await page.waitForFunction(()=>document.querySelector('#opsReader [data-act=bottom]')?.textContent.includes('新增'));
       await page.click('#opsReader [data-act=bottom]');
       assert.match(await page.locator('#opsReader .log-stream').innerText(),/离线订阅测试/);
+      await page.locator('#opsReader .log-entry').filter({hasText:'离线订阅测试'}).click();
+      const detail = page.locator('#opsReader .log-info');
+      await detail.locator('li').first().waitFor();
+      assert.match(await detail.innerText(),/平台回执 · 本次查询无记录/);
+      assert.doesNotMatch(await detail.innerText(),/入站会话测试/);
+      await detail.locator('[data-act=session]').click();
+      await detail.locator('button').filter({hasText:'入站会话测试'}).waitFor();
+      await detail.locator('[data-act=close]').click();
       await page.click('#opsTabs [data-tab=storage]');
       await page.waitForFunction(()=>document.querySelector('#opsManager .log-stat')?.textContent.includes('state/logs/nexus'));
       await page.click('#opsTabs [data-tab=health]');
@@ -1474,10 +1483,13 @@ try {
     await page.waitForFunction(
       () => (document.querySelector('[data-sessions-panel="sessions"] [data-table-search]')?.value || '') === 'qq:group:123456789',
     );
+    const beforeRefresh = await page.locator('#sessionList [data-table-search]').elementHandle();
+    await page.click('#sessionList [data-table-refresh]');
+    await page.waitForFunction((el) => !el.isConnected, beforeRefresh);
     assert.equal(
       await page.inputValue('[data-sessions-panel="sessions"] [data-table-search]'),
       'qq:group:123456789',
-      '跳转后应把会话 key 预填进搜索框',
+      '从用量跳转后刷新会话列表时应保留搜索条件',
     );
     await navigate('overview');
     await page.waitForFunction(() => (document.getElementById('usageConversations')?.textContent || '').includes('123456789'));

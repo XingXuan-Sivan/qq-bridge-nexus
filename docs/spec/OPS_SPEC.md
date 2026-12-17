@@ -59,7 +59,7 @@
 
 - 默认打印 INFO 及以上。交互终端用本地日期、毫秒、时区、级别、来源、组件与消息，支持 `NO_COLOR`。重定向默认每行一个 JSON 对象。WARN 及以上走标准错误，可指定单流。业务诊断可只落盘。指定组件的临时调试持续 15 分钟。
 - 托管服务默认采集、不跟随打印。自动识别 JSON 和常见时间、级别前缀，也可选择文本或 JSON 解析。无法确定时保留 UNKNOWN。stderr 仅表示通道。每条流独立增量解码，支持 UTF-8、GB18030、Big5 和 Shift_JIS。合并回车进度，退出时冲洗无换行尾行。
-- 运行事件包含 `inbound.admission`、`scheduling`、`presence`、`turn.accepted`、`turn.first`、`tool`、`turn.settled`、`delivery.receipt`、`outbound`、`split-merges`、`outbox-failures`、`mcp.<id>`、`plugin.output` 和 `model.*`。各阶段使用已有的回合或会话标识，尚未建立回合的事件可能没有 `turnId`。业务事件的 `key` 和 `sessionId` 使用摘要。
+- 运行事件包含 `inbound.admission`、`scheduling`、`presence`、`turn.accepted`、`turn.first`、`tool`、`turn.settled`、`delivery.receipt`、`outbound`、`split-merges`、`outbox-failures`、`mcp.<id>`、`plugin.output` 和 `model.*`。在详情中切换「同一回合」「同一会话」或「前后文」。回合视图按已有标识列出各阶段时间，未记录的阶段不会推断为失败。尚未建立回合的准入和调度从会话视图查找。桥接控制台可从回合跳转到用量、提示词结构，从插件输出进入对应插件审计。业务事件的 `key` 和 `sessionId` 使用摘要。
 - 先移除控制序列并遮蔽已知凭据，再分发到文件、终端和网页。结构化字段剔除正文、请求参数和凭据。进程文本可能仍含私人内容，分享前请复核。二进制输出省略，超长行截断并标记。队列有上限，慢盘、断管或强制结束可能产生缺口，检查丢弃数、错过打印数、最后写入与写入错误。
 
 ## 查询与管理

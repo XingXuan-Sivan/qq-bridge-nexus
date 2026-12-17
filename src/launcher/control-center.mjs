@@ -68,7 +68,16 @@ setRoot(DEFAULT_ROOT);
 // 不复制、不参数化路径。控制中心不启动桥接也能独立读到（文件在磁盘上）。
 const SHARED_FILES = new Map([
   ['/shared/tokens.css', { file: path.join(DEFAULT_ROOT, 'public', 'console', 'css', 'tokens.css'), type: 'text/css; charset=utf-8' }],
-  ['/shared/log-reader.js', { file:path.join(DEFAULT_ROOT,'public','console','components','terminal','log-reader.js'), type:'text/javascript; charset=utf-8' }],
+  ...[
+    'components/terminal/log-reader.js', 'components/terminal/terminal.js', 'js/ui.js',
+    'components/message/message.js', 'components/collapse/collapse.js', 'components/alert/alert.js',
+    'components/key-value/key-value.js', 'components/form/form.js', 'components/table/table.js',
+    'css/grid.css', 'components/form/form.css', 'components/key-value/key-value.css',
+    'components/table/table.css', 'components/search-box/search-box.css',
+  ].map(file => ['/shared/' + file, {
+    file: path.join(DEFAULT_ROOT, 'public', 'console', file),
+    type: file.endsWith('.js') ? 'text/javascript; charset=utf-8' : 'text/css; charset=utf-8',
+  }]),
   ['/shared/terminal.css', { file: path.join(DEFAULT_ROOT, 'public', 'console', 'components', 'terminal', 'terminal.css'), type: 'text/css; charset=utf-8' }],
   ['/shared/theme-boot.js', { file: path.join(DEFAULT_ROOT, 'public', 'console', 'js', 'theme-boot.js'), type: 'text/javascript; charset=utf-8' }],
 ]);

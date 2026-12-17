@@ -1,10 +1,9 @@
 import { getCurrentPage } from '../../js/router.js';
 import { tabsHtml, initTabs } from '../../components/tabs/tabs.js';
 import { logClient, logViewer, storageManager } from '../../components/terminal/log-reader.js';
-import { modelPanel } from './health.js';
 import { waitForRestart } from '../../js/release.js';
 import { api } from '../../js/api.js';
-import { inlineActions, renderFields } from '../../components/form/form.js';
+import { renderFields } from '../../components/form/form.js';
 import { alertBox, confirmBox } from '../../components/message-box/message-box.js';
 import { OPERATIONS_FIELDS } from './fields.js';
 import { cardHtml } from '../../components/card/card.js';
@@ -101,29 +100,20 @@ export function init() {
 function initLogs() {
   const byId = id => document.getElementById(id);
   const items = [
-    {id:'logs',label:'运行日志'}, {id:'health',label:'服务故障'},
-    {id:'storage',label:'日志管理'}, {id:'actions',label:'运维操作'},
+    {id:'storage',label:'日志管理'}, {id:'actions',label:'运维操作'}, {id:'logs',label:'控制台'},
   ];
   byId('opsTabs').innerHTML = tabsHtml({items,label:'日志与运维'});
   byId('opsLogs').innerHTML = cardHtml({body:'<div id="opsReader"></div>'});
   byId('opsStorage').innerHTML = cardHtml({title:'运行日志存储',body:'<div id="opsManager"></div>'});
   const client = logClient();
   const confirm = (title,message,confirmText)=>confirmBox({title,message,confirmText,danger:true});
-  byId('opsBanner').innerHTML = inlineActions({items:[{id:'opsSummary',className:'ops-summary',label:'查看故障'}]});
-  const panel = modelPanel(byId('opsHealth'),byId('opsBanner'));
-  const reader = logViewer(byId('opsReader'),{client,confirm,incident:id=>{
-    tabs.select('health');
-    panel.focus(id);
-  }});
+  const reader = logViewer(byId('opsReader'),{client,confirm});
   const manager = storageManager(byId('opsManager'),{client,confirm});
   const tabs = initTabs(byId('opsTabs'),{panelAttr:'data-ops-panel',onChange:update});
-  byId('opsSummary').onclick = ()=>tabs.select('health');
   function update() {
     reader.leave();
     manager.leave();
-    panel.stop();
     if (getCurrentPage()!=='operations') return;
-    panel.start();
     if (tabs.current()==='logs') reader.open();
     if (tabs.current()==='storage') void manager.open();
   }

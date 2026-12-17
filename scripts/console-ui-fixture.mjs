@@ -1038,7 +1038,6 @@ export async function startConsoleFixture({ port = 0, original = false, htmlPath
   const run = logs.run('nexus');
   run.append({level:'INFO',event:'demo',message:'演示桥接已连接'});
   const request = operations(logs,true);
-  const health = {ok:true,incidents:[],policy:{initialMinutes:5,earlySeconds:60,notifyOwner:true,notifyPrivate:false}};
   const server = http.createServer(async (req, res) => {
     const url = new URL(req.url, 'http://127.0.0.1');
     const path = url.pathname;
@@ -1092,11 +1091,9 @@ export async function startConsoleFixture({ port = 0, original = false, htmlPath
         if (path.startsWith('/api/ops/logs/')) return handleLogRequest({
           req,res,pathname:path,body,request, audit:{failures:0,append(){}},send:(code,data)=>json(data,code),
         });
-        if (path==='/api/ops/incidents/policy') {health.policy=body;return json(health);}
         requests.push({ method, path, body });
         if (logWrites) console.log(`[mock write] ${method} ${path} ${JSON.stringify(body)}`);
       }
-      if (path==='/api/ops/incidents') return json(health);
       const demoPlugin = {
         id: 'demo-plugin', name: '演示插件', version: '0.1.0', status: 'active',
         description: '离线预览用的假插件，不加载任何代码。',

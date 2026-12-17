@@ -1,4 +1,4 @@
-import { logClient, logViewer, storageManager } from '/shared/log-reader.js';
+import { logClient, logViewer, storageManager } from '/shared/components/terminal/log-reader.js';
 
 (() => {
   // ── 令牌：从地址片段 #t=… 取得（片段不会发给服务器），存进 sessionStorage 后从地址栏抹掉 ──

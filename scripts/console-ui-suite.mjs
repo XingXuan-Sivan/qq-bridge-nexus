@@ -265,14 +265,29 @@ try {
     assert.equal(await page.locator('#compactWan').inputValue(), '7', 'compactWan lost its draft');
     await navigate('operations');
     if (!original) {
-      await page.waitForSelector('#opsReader .log-entry');
+      assert.deepEqual(await page.locator('#opsTabs [data-tab]').allTextContents(), ['日志管理','运维操作','控制台']);
+      await page.waitForFunction(()=>document.querySelector('#opsManager .log-stat')?.textContent.includes('state/logs/nexus'));
+      assert.ok(await page.locator('#opsManager [role=switch]').isVisible());
+      await page.click('#opsTabs [data-tab=logs]');
+      await page.waitForSelector('#opsReader .terminal .terminal-line .terminal-text');
+      const colors = await page.locator('#opsReader .terminal').evaluate(el=>{
+        const root = document.documentElement, original = root.getAttribute('data-theme');
+        const backgrounds = ['light','dark'].map(theme=>{
+          root.setAttribute('data-theme',theme);
+          return getComputedStyle(el).backgroundColor;
+        });
+        if (original===null) root.removeAttribute('data-theme');
+        else root.setAttribute('data-theme',original);
+        return backgrounds;
+      });
+      assert.notEqual(colors[0],colors[1]);
       await page.click('#opsReader [data-act=pause]');
       fixture.run.append({level:'INFO',message:'入站会话测试',event:'inbound.admission',attributes:{key:'mock'}});
       fixture.run.append({level:'WARN',message:'离线订阅测试',event:'turn.accepted',attributes:{key:'mock',turnId:'turn01'}});
       await page.waitForFunction(()=>document.querySelector('#opsReader [data-act=bottom]')?.textContent.includes('新增'));
       await page.click('#opsReader [data-act=bottom]');
-      assert.match(await page.locator('#opsReader .log-stream').innerText(),/离线订阅测试/);
-      await page.locator('#opsReader .log-entry').filter({hasText:'离线订阅测试'}).click();
+      assert.match(await page.locator('#opsReader .terminal').innerText(),/离线订阅测试/);
+      await page.locator('#opsReader .terminal-line').filter({hasText:'离线订阅测试'}).click();
       const detail = page.locator('#opsReader .log-info');
       await detail.locator('li').first().waitFor();
       assert.match(await detail.innerText(),/平台回执 · 本次查询无记录/);
@@ -280,10 +295,10 @@ try {
       await detail.locator('[data-act=session]').click();
       await detail.locator('button').filter({hasText:'入站会话测试'}).waitFor();
       await detail.locator('[data-act=close]').click();
-      await page.click('#opsTabs [data-tab=storage]');
-      await page.waitForFunction(()=>document.querySelector('#opsManager .log-stat')?.textContent.includes('state/logs/nexus'));
-      await page.click('#opsTabs [data-tab=health]');
-      await page.waitForSelector('#initialMinutes');
+      await page.click('#opsReader [data-act=filters]');
+      await page.locator('#opsReader [type=datetime-local]').first().waitFor();
+      await page.click('#opsReader [data-act=reset]');
+      await page.waitForSelector('#opsReader .terminal .terminal-line');
       await page.click('#opsTabs [data-tab=actions]');
     }
     await page.waitForSelector('#tsMsg', { state: 'visible', timeout: 10000 });

@@ -1,4 +1,10 @@
 // 两个宿主只共享阅读和管理交互。凭证、可见分区与危险操作确认由宿主提供。
+import { esc } from '../../js/ui.js';
+import { terminalHtml, terminalLineHtml } from './terminal.js';
+import { inlineActions, renderFields, getSwitch, setSwitch, bindSwitches, setSelectOptions } from '../form/form.js';
+import { tableToolbarHtml } from '../table/table.js';
+import { keyValueHtml } from '../key-value/key-value.js';
+
 const endpoint = '/api/ops/logs/';
 const time = value => value ? new Date(value).toLocaleString('zh-CN',{hour12:false}) : '—';
 const size = n => n == null ? '未知' : n < 1024 ? n+' B' : n < 1048576 ?
@@ -22,7 +28,11 @@ export function logClient({ headers = {}, unauthorized = () => location.reload()
     if (res.ok && op === 'live') return res.body;
     if (res.ok && op === 'export') return res.blob();
     const value = await res.json().catch(()=>null);
-    if (!res.ok || !value?.ok) throw Error(value?.error || '无法读取日志 · HTTP '+res.status);
+    if (!res.ok || !value?.ok) {
+      const missing = res.status === 404 ? '日志接口不可用，请确认服务已加载当前版本。' : '';
+      const message = missing || value?.error || '无法读取日志 · HTTP '+res.status;
+      throw Object.assign(Error(message), { status:res.status });
+    }
     return value;
   }
   // 断线续读也带上快照游标。只有一次完整的 SSE 消息交付后才向前移动。
@@ -58,6 +68,10 @@ export function logClient({ headers = {}, unauthorized = () => location.reload()
         }
       } catch (error) {
         if (signal.aborted) return;
+        if (error.status >= 400 && error.status < 500 && ![408,429].includes(error.status)) {
+          status(error.message);
+          return;
+        }
         attempts++;
         status(error.message+'，正在重连');
       }
@@ -70,39 +84,52 @@ export function logClient({ headers = {}, unauthorized = () => location.reload()
   return { request, follow };
 }
 
-const field = (name,label,type='text') => '<label>'+label+'<input type="'+type+'" name="'+name+'"></label>';
-const select = (key,label,values) => '<label>'+label+'<select name="'+key+'">'+values.map(v=>
-  Array.isArray(v) ? '<option value="'+v[0]+'">'+v[1]+'</option>' : '<option>'+v+'</option>').join('')+'</select></label>';
-const btn = (action,title,cls='')=>'<button type="button" class="btn '+cls+'" data-act="'+action+'">'+title+'</button>';
-const pick = (node,values) => {
-  const old = node.value;
-  node.replaceChildren(...values.map(([value,label])=>new Option(label,value)));
-  if (values.some(([value])=>value===old)) node.value = old;
-};
+const options = values => values.map(item => {
+  const [value,label] = Array.isArray(item) ? item : [item,item];
+  return {value,label};
+});
+function pick(node, values) {
+  const next = values.some(([value])=>value===node.value) ? node.value : values[0]?.[0];
+  setSelectOptions(node,options(values),next);
+}
+const actionItem = (id,label,variant='') => ({label,variant,attrs:{'data-act':id}});
+const actions = (...items) => inlineActions({items:items.filter(Boolean).map(args=>actionItem(...args))});
+const select = (name,label,values) => ({name,label,type:'select',options:options(values)});
 
-export function logViewer(host,{client, control = false, confirm, incident}) {
+export function logViewer(host,{client, control = false, confirm}) {
   const {request,follow} = client;
-  host.classList.add('log-desk');
-  host.innerHTML = '<form class="log-actions">'+
-    (control ? select('source','来源',[['','全部来源']]) : '')+
-    select('mode','视图',[['','结构化'],['terminal','终端输出']])+
-    select('level','级别',[['','全部'],...levels,'UNKNOWN'])+
-    '<input type="search" name="search" aria-label="搜索日志" placeholder="搜索日志、回合或故障编号">'+
-    btn('filters','更多筛选')+'<button type="submit" class="btn primary">查询</button>'+btn('reset','重置')+
-    '<div class="log-actions log-filter" hidden>'+select('runId','启动批次',[['','全部']])+
-    select('channel','通道',[['','全部'],'stdout','stderr',['event','事件']])+
-    field('component','组件')+field('event','事件名')+field('platform','平台')+field('plugin','插件')+
-    field('start','从','datetime-local')+field('end','至','datetime-local')+'</div></form>'+
-    '<div class="log-actions">'+btn('older','更早记录')+btn('pause','暂停跟随')+btn('bottom','回到底部')+
-    btn('clear','清屏')+btn('copy','复制')+btn('wrap','取消换行')+btn('smaller','A−')+
-    btn('larger','A＋')+btn('screen','全屏')+btn('download','导出')+
-    '<span class="log-state" role="status"></span></div>'+
-    '<div class="log-area"><div class="terminal log-stream" role="log" tabindex="0" aria-label="日志内容"></div>'+
-    '<aside class="log-info" hidden></aside></div><div role="alert" class="log-note"></div>';
   const $ = s=>host.querySelector(s);
   const button = name=>$('[data-act="'+name+'"]');
-  const form = $('form'), term = $('.log-stream'), info = $('aside'), note = $('.log-note');
-  const f = form.elements;
+  const filters = [
+    ...(control ? [select('source','来源',[['','全部来源']])] : []),
+    select('mode','视图',[['','结构化'],['terminal','终端输出']]),
+    select('level','级别',[['','全部级别'],...levels,'UNKNOWN']),
+  ];
+  const advanced = [
+    select('runId','启动批次',[['','全部']]),
+    select('channel','通道',[['','全部'],'stdout','stderr',['event','事件']]),
+    {name:'component',label:'组件',type:'text'}, {name:'event',label:'事件名',type:'text'},
+    {name:'platform',label:'平台',type:'text'}, {name:'plugin',label:'插件',type:'text'},
+    {name:'start',label:'开始时间',type:'datetime'}, {name:'end',label:'结束时间',type:'datetime'},
+  ];
+  host.classList.add('log-desk');
+  host.innerHTML = '<form>'+tableToolbarHtml({
+    filters:filters.map(field=>({...field,id:field.name,domId:'log-'+field.name})),
+    search:{id:'log-search',placeholder:'搜索日志或回合编号'},
+    actions:actions(['filters','更多筛选'],['query','查询','primary'],['reset','重置']),
+  })+'<div class="log-filter" hidden></div></form>'+
+    tableToolbarHtml({
+      extra:actions(['older','更早记录'],['pause','暂停跟随'],['bottom','回到底部'],['clear','清屏'],['copy','复制']),
+      meta:'连接中', metaId:'log-state',
+      actions:actions(['wrap','取消换行'],['smaller','A−'],['larger','A＋'],['screen','全屏'],['download','导出']),
+    })+
+    '<div class="log-area">'+terminalHtml({height:0,label:'日志内容'})+
+    '<aside class="log-info" hidden></aside></div><div role="alert" class="log-note"></div>';
+  renderFields($('.log-filter'), advanced.map(item=>({...item,name:'log-'+item.name})));
+  const form = $('form'), term = $('.terminal'), info = $('aside'), note = $('.log-note');
+  const f = Object.fromEntries([...filters,...advanced,{name:'search'}].map(({name})=>[name,$('#log-'+name)]));
+  $('#log-state').setAttribute('role','status');
+  term.dataset.empty = '暂无匹配的记录';
   let stop, filter, cursor, scope, paused = false, count = 0, font = 13, pending = [], runs = [], generation = 0;
   const ids = new Set();
   const error = err=>{ if (err.name!=='AbortError') note.textContent = err.message; };
@@ -120,37 +147,31 @@ export function logViewer(host,{client, control = false, confirm, incident}) {
     refreshRuns();
   }
   function readFilter() {
-    const data = Object.fromEntries(new FormData(form));
+    const data = Object.fromEntries(Object.entries(f).map(([name,el])=>[name,el.value.trim()]));
     for (const key of ['start','end']) data[key] = data[key] ? Date.parse(data[key]) : undefined;
     if (data.start && data.end && data.start > data.end) throw Error('结束时间不能早于开始时间');
     return {...data,terminal:data.mode==='terminal'};
   }
   async function inspect(row) {
-    const {key,turnId,pluginId,incidentId} = row.attributes;
+    const {key,turnId,pluginId} = row.attributes;
     info.hidden = false;
-    info.innerHTML = '<div class="log-actions">'+btn('close','关闭')+btn('context','前后文')+
-      (key ? btn('session','同一会话') : '')+(turnId ? btn('turn','同一回合') : '')+
-      (incident && incidentId ? btn('fault','关联故障') : '')+
-      '</div><h3></h3><pre></pre><div class="log-actions"></div><div></div>';
+    info.innerHTML = actions(['close','关闭'],['context','前后文'],
+      key && ['session','同一会话'],turnId && ['turn','同一回合'])+
+      '<h3></h3><pre></pre><div class="log-jumps"></div><div></div>';
     info.scrollTop = 0;
     info.querySelector('h3').textContent = row.event;
     info.querySelector('pre').textContent = JSON.stringify(row,null,2);
     const links = info.lastElementChild;
-    function jump(label,view,params) {
-      const link = document.createElement('button');
-      link.type = 'button';
-      link.className = 'btn';
-      link.textContent = label;
-      Object.assign(link.dataset,{view,...params});
-      links.previousElementSibling.append(link);
-    }
+    const jumps = [];
     if (!control && turnId) {
-      jump('用量与花费','overview',{target:'usageMsg'});
-      jump('提示词结构','prompt-blocks');
+      jumps.push({label:'用量与花费',attrs:{'data-view':'overview','data-target':'usageMsg'}},
+        {label:'提示词结构',attrs:{'data-view':'prompt-blocks'}});
     }
-    if (!control && pluginId && /^[\w-]+$/.test(pluginId)) jump('插件审计','plugins',{sub:pluginId,pageTab:'audit'});
+    if (!control && pluginId && /^[\w-]+$/.test(pluginId)) {
+      jumps.push({label:'插件审计',attrs:{'data-view':'plugins','data-sub':pluginId,'data-page-tab':'audit'}});
+    }
+    if (jumps.length) $('.log-jumps').innerHTML = inlineActions({items:jumps});
     action('close',()=>{info.hidden = true;});
-    if (button('fault')) action('fault',()=>incident(incidentId));
     let latest = 0;
     async function timeline(mode) {
       const version = ++latest;
@@ -174,12 +195,14 @@ export function logViewer(host,{client, control = false, confirm, incident}) {
         }
         links.append(list);
       }
-      for (const item of page.rows) {
-        const link = document.createElement('button');
-        link.type = 'button';
-        link.textContent = time(item.ts)+' · '+item.event+' · '+item.message.slice(0,100);
-        link.onclick = ()=>inspect(item).catch(error);
-        links.append(link);
+      if (page.rows.length) {
+        links.insertAdjacentHTML('beforeend',inlineActions({items:page.rows.map((item,i)=>({
+          label:time(item.ts)+' · '+item.event+' · '+item.message.slice(0,100), attrs:{'data-index':i},
+        }))}));
+        links.onclick = e=>{
+          const item = page.rows[e.target.closest('[data-index]')?.dataset.index];
+          if (item) inspect(item).catch(error);
+        };
       }
       if (!page.rows.length) links.append(' · 未采集到关联事件或记录已到期');
     }
@@ -189,21 +212,29 @@ export function logViewer(host,{client, control = false, confirm, incident}) {
     if (key || turnId) await timeline(turnId ? 'turn' : 'session');
   }
   function render(rows,prepend=false) {
-    const nodes = document.createDocumentFragment();
-    for (const row of rows) {
-      if (ids.has(row.id)) continue;
+    const fresh = rows.filter(row=>{
+      if (ids.has(row.id)) return false;
       ids.add(row.id);
-      const node = document.createElement('div');
-      node.className = 'log-entry is-'+row.level.toLowerCase();
+      return true;
+    });
+    const template = document.createElement('template');
+    template.innerHTML = fresh.map(row=>{
+      const tone = row.level === 'FATAL' ? 'error' : row.level.toLowerCase();
+      return terminalLineHtml(filter.terminal ? {tone,text:row.line ?? row.message} : {
+        tone,time:time(row.ts),tag:row.level,text:'['+nameOf(row.source)+' / '+row.component+'] '+row.message,
+      });
+    }).join('');
+    const nodes = template.content;
+    Array.from(nodes.children).forEach((node,i)=>{
+      const row = fresh[i];
       node.dataset.id = row.id;
       node.tabIndex = 0;
       node.setAttribute('role','button');
       node.onclick = ()=>{ if (!selected()) inspect(row).catch(error); };
-      node.onkeydown = e=>{ if (e.key==='Enter') inspect(row).catch(error); };
-      node.textContent = filter.terminal ? row.line ?? row.message :
-        time(row.ts)+'  '+row.level.padEnd(7)+' ['+nameOf(row.source)+' / '+row.component+'] '+row.message;
-      nodes.append(node);
-    }
+      node.onkeydown = e=>{
+        if (e.key==='Enter' || e.key===' ') { e.preventDefault(); inspect(row).catch(error); }
+      };
+    });
     const prior = term.scrollHeight;
     if (prepend) term.prepend(nodes);
     else term.append(nodes);
@@ -241,7 +272,8 @@ export function logViewer(host,{client, control = false, confirm, incident}) {
   }
   function leave() { generation++; stop?.(); scope?.abort(); stop = null; }
   function open() {
-    const next = readFilter();
+    let next;
+    try { next = readFilter(); } catch (err) { error(err); return; }
     leave();
     scope = new AbortController();
     clear();
@@ -262,9 +294,11 @@ export function logViewer(host,{client, control = false, confirm, incident}) {
         count += page.rows.length;
         pause(true);
       }
-    },message=>{ $('.log-state').textContent = message; });
+    },message=>{ $('#log-state').textContent = message; });
   }
-  form.onsubmit = e=>{ e.preventDefault(); try {open();} catch (err) {error(err);} };
+  form.onsubmit = e=>{ e.preventDefault(); open(); };
+  form.onkeydown = e=>{ if (e.key==='Enter' && e.target.matches('input')) { e.preventDefault(); open(); } };
+  action('query',open);
   form.onchange = e=>{
     if (e.target===f.source) { f.runId.value = ''; refreshRuns(); }
     if (e.target.matches('select')) form.requestSubmit();
@@ -284,7 +318,7 @@ export function logViewer(host,{client, control = false, confirm, incident}) {
       button('older').disabled = !page.more;
     } catch (e) { if (version===generation) button('older').disabled = false; throw e; }
   });
-  action('reset',()=>{ form.reset(); open(); });
+  action('reset',()=>{ form.reset(); refreshRuns(); open(); });
   action('pause',()=>pause(!paused));
   action('bottom',()=>pause(false));
   action('clear',clear);
@@ -310,72 +344,110 @@ export function logViewer(host,{client, control = false, confirm, incident}) {
 
 export function storageManager(host,{client,confirm,control=false}) {
   const {request} = client;
-  host.classList.add('log-desk');
-  host.innerHTML = '<div class="log-actions">'+select('partition','分区',[])+btn('refresh','刷新')+
-    '<span class="log-space"></span></div><div class="log-stat"></div>'+
-    '<form class="log-policy"><fieldset class="log-options">'+
-    select('level','终端级别',levels)+select('format','打印格式',[['auto','自动'],['text','文本'],['jsonl','JSONL']])+
-    field('days','保留天数','number')+field('capacity','容量上限 (MiB)','number')+
-    field('debugComponent','临时调试组件（15 分钟）')+
-    field('singleStream','统一输出到 stdout','checkbox')+
-    (control ? '<div class="log-options log-external">'+
-      select('parser','识别方式',[['auto','自动'],['text','文本'],['json','JSON']])+
-      select('encoding','输出编码（重启生效）',['utf-8','gb18030','big5','shift_jis'])+
-      field('capture','保存双流','checkbox')+field('follow','转发到托管终端','checkbox')+'</div>' : '')+
-    '<div class="log-actions"><button type="submit" class="primary">保存策略</button></div></fieldset></form>'+
-    '<div class="log-actions">'+field('until','清理此时间前的已封段','datetime-local')+btn('preview','预览清理','danger')+
-    '</div><div class="log-note" role="status"></div>';
   const $ = s=>host.querySelector(s);
-  const form = $('form'), f = form.elements, partition = $('[name=partition]'), note = $('.log-note');
+  host.classList.add('log-desk');
+  host.innerHTML = tableToolbarHtml({
+    refresh:true, filters:control ? [{id:'partition',domId:'log-partition',label:'日志分区',options:[]}] : [],
+    meta:'读取中',metaId:'log-space',
+  })+'<div class="log-stat"></div><div role="status" class="log-note"></div>'+
+    '<form class="log-policy"></form><div class="log-cleanup"></div>';
+  const form = $('form'), partition = $('#log-partition'), note = $('.log-note');
+  const policyFields = [
+    select('level','终端级别',levels),
+    select('format','打印格式',[['auto','自动'],['text','文本'],['jsonl','JSONL']]),
+    {name:'days',type:'number',label:'保留天数',min:1,max:365,unit:'天',required:true},
+    {name:'capacity',type:'number',label:'容量上限',min:1,max:8192,unit:'MiB',required:true},
+    {name:'debugComponent',type:'text',label:'临时调试组件',placeholder:'留空关闭，填写后生效 15 分钟',maxlength:64},
+    {name:'singleStream',type:'switch',label:'统一输出到 stdout'},
+  ];
+  const serviceFields = [
+    select('parser','识别方式',[['auto','自动'],['text','文本'],['json','JSON']]),
+    select('encoding','输出编码',['utf-8','gb18030','big5','shift_jis']),
+    {name:'capture',type:'switch',label:'保存标准输出和错误输出'},
+  ];
+  bindSwitches(form);
+  renderFields($('.log-cleanup'),[
+    {type:'section',label:'清理日志',hint:'只清理截止时间前已结束写入的日志。当前写入的日志、追踪和审计均保留。'},
+    {name:'log-until',label:'截止时间',type:'datetime'},
+    {type:'action',items:[actionItem('preview','预览清理','danger')]},
+  ]);
   const preview = $('[data-act=preview]');
-  let entries = [], scope, selected;
+  let entries = [], scope, selected, fields;
   function paint() {
-    selected = entries.find(x=>x.source===partition.value);
-    if (!selected) return;
-    const {source,policy,active,writable,bytes,oldest,segments,incomplete} = selected;
-    $('fieldset').disabled = preview.disabled = !writable;
-    const external = !['control-center','nexus'].includes(source);
-    if (control) {
-      $('.log-external').hidden = source==='control-center';
-      for (const key of ['parser','encoding','capture']) f[key].disabled = !external;
+    selected = partition ? entries.find(x=>x.source===partition.value) : entries[0];
+    form.hidden = $('.log-cleanup').hidden = !selected;
+    if (!selected) {
+      $('.log-stat').textContent = '暂无可用日志分区';
+      return;
     }
-    $('.log-stat').textContent = [
-      'state/logs/'+(external?'services/':'')+source+'/',
-      size(bytes)+' / '+policy.capacity+' MiB · '+segments+' 段',
-      '最早可查 '+time(oldest), '最近写入 '+time(active?.lastWrite),
-      '丢弃 '+(active?.dropped||0)+' 条 · 漏印 '+(active?.missedPrints||0)+' 条',
-      incomplete ? '未正常封段 '+incomplete+' 个' : '',
-      active?.warning || '',
-      active?.error ? '写入异常，历史可能有缺口 · '+active.error : '',
-      !writable ? '当前只读，独立运行时请在 Nexus 管理此分区。':'',
-    ].filter(Boolean).join('   ｜   ');
-    for (const [key,value] of Object.entries(policy)) {
-      if (!f[key]) continue;
-      if (f[key].type==='checkbox') f[key].checked = value;
-      else f[key].value = key==='debugComponent' && policy.debugUntil<Date.now() ? '' : value;
+    const {source,policy,active,writable,bytes,oldest,segments,incomplete} = selected;
+    const external = !['control-center','nexus'].includes(source);
+    const location = 'state/logs/'+(external?'services/':'')+source+'/';
+    $('.log-stat').innerHTML = keyValueHtml({rows:[
+      ['日志目录','<code>'+esc(location)+'</code>'],
+      ['已用空间',size(bytes)+' / '+policy.capacity+' MiB · '+segments+' 段'],
+      ['最早可查',time(oldest)],['最近写入',time(active?.lastWrite)],
+      ['丢弃记录',(active?.dropped||0)+' 条'],['未打印记录',(active?.missedPrints||0)+' 条'],
+      incomplete && ['未正常封段',incomplete+' 个'],
+      active?.warning && {wide:true,label:'提示',value:esc(active.warning)},
+      active?.error && {wide:true,label:'写入异常',value:esc(active.error)},
+      !writable && {wide:true,label:'只读',value:'请在独立运行的 Nexus 中管理此分区。'},
+    ]});
+    fields = [...policyFields];
+    if (control && external) fields.push(...serviceFields);
+    if (control && source!=='control-center') fields.push({name:'follow',type:'switch',label:'转发到托管终端'});
+    renderFields(form,[
+      {type:'section',label:'日志策略',hint:external?'输出编码在下次启动该服务时生效。':''},
+      ...fields.map(field=>({...field,name:'log-policy-'+field.name})),
+      {type:'actions',primary:'保存策略'},
+    ]);
+    $('fieldset').disabled = preview.disabled = !writable;
+    for (const field of fields) {
+      const key = field.name, el = $('#log-policy-'+key);
+      if (field.type==='switch') setSwitch(el, policy[key]);
+      else el.value = key==='debugComponent' && policy.debugUntil<Date.now() ? '' : policy[key];
     }
   }
+  function reset() {
+    selected = null;
+    form.hidden = $('.log-cleanup').hidden = true;
+    $('.log-stat').textContent = '';
+    $('#log-space').textContent = '读取中';
+    if (partition) partition.disabled = true;
+  }
+  reset();
   async function open() {
     scope?.abort();
+    reset();
     scope = new AbortController();
     note.textContent = '';
     try {
-      const {sources,free} = await request('storage',{},scope.signal);
+      const {signal} = scope;
+      const {sources,free} = await request('storage',{},signal);
+      if (signal.aborted) return;
       entries = sources;
-      $('.log-space').textContent = '磁盘可用 '+size(free)+' · 分区合计 '+size(entries.reduce((n,x)=>n+x.bytes,0));
-      pick(partition,entries.map(x=>[x.source,nameOf(x.source)]));
+      $('#log-space').textContent = '磁盘可用 '+size(free)+' · 分区合计 '+size(entries.reduce((n,x)=>n+x.bytes,0));
+      if (partition) {
+        pick(partition,entries.map(x=>[x.source,nameOf(x.source)]));
+        partition.disabled = !entries.length;
+      }
       paint();
-    } catch (e) {if (e.name!=='AbortError') note.textContent = e.message;}
+    } catch (e) {
+      if (e.name!=='AbortError') {
+        $('#log-space').textContent = '读取失败';
+        note.textContent = e.message;
+      }
+    }
   }
-  partition.onchange = ()=>{note.textContent='';paint();};
-  $('[data-act=refresh]').onclick = open;
+  if (partition) partition.onchange = ()=>{note.textContent='';paint();};
+  $('[data-table-refresh]').onclick = open;
   form.onsubmit = async e=>{
     e.preventDefault();
-    if (!selected) return;
+    if (!selected?.writable) return;
     const {source,policy} = selected, patch = { revision:policy.revision };
-    for (const el of form.elements) {
-      if (!el.name || el.disabled || el.closest('[hidden]')) continue;
-      patch[el.name] = el.type==='checkbox'? el.checked : el.type==='number'? Number(el.value) : el.value.trim();
+    for (const {name,type} of fields) {
+      const el = $('#log-policy-'+name);
+      patch[name] = type==='switch' ? getSwitch(el) : type==='number' ? Number(el.value) : el.value.trim();
     }
     try {
       if ((patch.days<policy.days || patch.capacity<policy.capacity) &&
@@ -386,7 +458,8 @@ export function storageManager(host,{client,confirm,control=false}) {
     } catch (e) { note.textContent = e.message; }
   };
   preview.onclick = async ()=>{
-    const until = Date.parse($('[name=until]').value);
+    if (!selected?.writable) return;
+    const until = Date.parse($('#log-until').value);
     if (!until || until>Date.now()) { note.textContent = '请选择不晚于当前时间的截止时间'; return; }
     const source = selected.source;
     try {

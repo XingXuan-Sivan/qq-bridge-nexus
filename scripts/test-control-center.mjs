@@ -300,6 +300,23 @@ test('控制中心：与控制台共用 /shared/tokens.css 与 theme-boot.js（�
     assert.match(css.headers['content-type'], /^text\/css/);
     assert.equal(css.text, fs.readFileSync(path.join(root, 'public', 'console', 'css', 'tokens.css'), 'utf8'));
 
+    const visited = new Set();
+    async function checkModule(pathname) {
+      if (visited.has(pathname)) return;
+      visited.add(pathname);
+      const asset = await req(port, 'GET', pathname);
+      assert.equal(asset.status, 200, pathname);
+      assert.match(asset.headers['content-type'], /javascript/);
+      for (const [,dep] of asset.text.matchAll(/^import .* from ['"](.+?)['"]/gm)) {
+        await checkModule(new URL(dep,'http://localhost'+pathname).pathname);
+      }
+    }
+    await checkModule('/control-center/app.js');
+    assert.ok(visited.has('/shared/components/terminal/terminal.js'));
+    const html = await req(port,'GET','/');
+    for (const [,href] of html.text.matchAll(/href="(\/shared\/[^"]+\.css)"/g)) {
+      assert.equal((await req(port,'GET',href)).status,200,href);
+    }
     const boot = await req(port, 'GET', '/shared/theme-boot.js');
     assert.equal(boot.status, 200);
     assert.match(boot.headers['content-type'], /javascript/);

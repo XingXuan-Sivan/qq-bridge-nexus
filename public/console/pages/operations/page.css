@@ -1,11 +1,1 @@
-#section-operations .ops-summary {
-  white-space: normal;
-  height: auto;
-  text-align: left;
-  color: var(--warn-fg);
-  border-color: currentColor;
-}
-#section-operations #opsBanner[hidden], #section-operations [data-ops-panel][hidden] { display: none; }
-#section-operations .ops-incident { margin-top: 12px; }
-#section-operations .ops-incident summary { cursor: pointer; padding: 8px 0; }
-#section-operations .ops-incident p { color: var(--muted); line-height: 1.8; overflow-wrap: anywhere; }
+#section-operations [data-ops-panel][hidden] { display: none; }

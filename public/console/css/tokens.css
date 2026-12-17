@@ -88,15 +88,15 @@
   --decor-b:#7c5cff0f;
   /* 实心主色/危险色上的文字 */
   --on-solid:#fff;
-  /* 终端面板：两种主题下都是深底，所以在 :root 定义一次、深色块不覆盖 */
-  --term-bg:#0b0e12;
-  --term-fg:#d7dde4;
-  --term-fg-dim:#5f6b77;
-  --term-tag:#9aa7b4;
-  --term-err:#ff8a80;
-  --term-warn:#ffd479;
-  --term-system:#7cc4ff;
-  --term-cmd:#c9a7ff;
+  /* 终端与日志 */
+  --term-bg:var(--surface-sunken);
+  --term-fg:var(--text);
+  --term-fg-dim:var(--muted);
+  --term-tag:var(--code-fg);
+  --term-err:var(--err);
+  --term-warn:var(--warn-fg);
+  --term-system:var(--code-fg);
+  --term-cmd:var(--accent);
   /* 代码编辑器：语法色跟 Monaco 默认主题（vs / vs-dark），容器色跟控制台面板。
      只有 --syntax-* 与编辑器容器相关，勿与已有的 --code-fg（行内 code 前景）混用。 */
   --editor-bg:var(--surface);
@@ -194,6 +194,14 @@
 
 /* 深色主题：只覆盖令牌，不写布局。 */
 [data-theme="dark"] {
+  --term-bg:#0b0e12;
+  --term-fg:#d7dde4;
+  --term-fg-dim:var(--muted);
+  --term-tag:#9aa7b4;
+  --term-err:#ff8a80;
+  --term-warn:#ffd479;
+  --term-system:#7cc4ff;
+  --term-cmd:#c9a7ff;
   --bg:#0d1016;
   --surface:#161b24;
   --surface-subtle:#191f29;

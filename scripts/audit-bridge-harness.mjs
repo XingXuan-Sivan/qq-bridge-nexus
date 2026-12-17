@@ -207,9 +207,7 @@ import { createPricingStore } from '../src/pricing/store.mjs';
 import { withBuiltin } from '../src/pricing/builtins.mjs';
 import * as stateAcl from '../src/state-acl.mjs';
 import { createRuntimeLogs, placeRecords, logRef } from '../src/observability/runtime-logs.mjs';
-import { handleLogRequest, requireAudit } from '../src/observability/log-http.mjs';
-import * as modelHealth from '../src/lib/model-health.mjs';
-import { createModelDispatch } from '../src/lib/model-dispatch.mjs';
+import { handleLogRequest } from '../src/observability/log-http.mjs';
 import * as bridgeExt from '../src/bridge-extensions.js';
 import { SECURITY_HEADERS } from '../src/http/security.mjs';
 // 控制台的准入与静态页：bridge 直接 import，夹具剥 import 后按同名补回。
@@ -542,7 +540,7 @@ export async function bridgeHarness({ config = {}, savedState, files = {}, globa
     inboxLog,
     turns, injectMidTurnV2,
     buildWakePromptV2, buildWakeSnapshotV2, deliverWakeV2, scheduleWakeV2, socialV2, pendingWakeKeys, wakeScheduler,
-    trackTurnEvent, rebuildInFlightCollector, markTurnOpen,
+    trackTurnEvent, noteModelEnd, rebuildInFlightCollector, markTurnOpen,
     collectors, userInbound, schedulingPolicyV2, setupSleepTimerV2, armSpinTimer, sleepLeaseBlocksSpinV2, rescheduleWakeTimersAfterAccessChange, captureSendGuard,
     getInitialPrompt, setInitialPrompt, loadInitialPrompts, formatInitialPromptV2,
     initialPrompts, initialPromptMaxChars,
@@ -740,7 +738,7 @@ export async function bridgeHarness({ config = {}, savedState, files = {}, globa
     activeStickerBehavior,
     ...httpAccessLib, ...httpStaticLib,
     ...modelPrices, ...dshModel, ...quoteForward, ...roleCard, ...tokenLedger,
-    ...modelHealth, createModelDispatch, placeRecords, handleLogRequest, requireAudit,
+    placeRecords, handleLogRequest,
     createRuntimeLogs: (dir, host) => {
       recorder = createRuntimeLogs(dir, host);
       return recorder;

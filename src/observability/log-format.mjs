@@ -102,7 +102,7 @@ export function renderLine(row) {
   const pad = n => String(Math.floor(Math.abs(n))).padStart(2, '0');
   const time = new Date(date.getTime() + offset * 60000).toISOString().slice(0,-1).replace('T', ' ') +
     (offset < 0 ? '-' : '+') + pad(offset / 60) + ':' + pad(offset % 60);
-  const tags = ['incidentId','attemptId','turnId','serviceId','count','retryAt']
+  const tags = ['turnId','serviceId','count']
     .filter(k => row.attributes?.[k] != null).map(k => ' ' + k + '=' + row.attributes[k]).join('');
   return time + ' ' + (row.level === 'UNKNOWN' ? '-----' : row.level.padEnd(5)) +
     ' [' + row.source + '/' + row.component + '] ' + row.message + tags;

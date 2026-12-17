@@ -26,10 +26,7 @@ function normalizeAgentError(error) {
   if (!error) return null;
   if (typeof error === 'string') return { code: '', message: error };
   const code = String(error.code ?? '');
-  const retryAfter = error.retryAfter ?? error.headers?.['retry-after'] ?? error.details?.retryAfter;
-  return { code, message: String(error.message ?? code ?? ''),
-    ...(retryAfter != null ? { retryAfter } : {}),
-    ...(error.retryAfterMs != null ? { retryAfterMs: error.retryAfterMs } : {}) };
+  return { code, message: String(error.message ?? code) };
 }
 
 /**

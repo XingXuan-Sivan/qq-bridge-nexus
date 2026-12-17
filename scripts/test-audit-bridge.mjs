@@ -9,6 +9,36 @@ async function test(name, run, options) {
   catch (error) { failures++; console.error('FAIL', name, error.message); }
   finally { await h.close(); }
 }
+await test('同一会话连续模型失败只提醒一次，每次请求仍照常提交和记日志', async h => {
+  h.setReady(true);
+  const key='qq:private:123';
+  let calls=0;
+  const submit=()=>h.deliverPromptNow(key, '在吗', {wakeReason:'private'});
+  h.api.sessions.prompt=async () => {
+    calls++;
+    return {result:{ok:false,error:{code:'INSUFFICIENT_BALANCE',message:'余额不足 token=privateValue'}}};
+  };
+  for (let i=0;i<3;i++) await submit();
+  assert.equal(calls,3,'不能拦截接下来的正常请求');
+  assert.equal(h.calls.outbound.length,1);
+  assert.equal(String(h.calls.outbound[0].id),'123');
+  assert.doesNotMatch(h.calls.outbound[0].text,/余额|私钥|token|INSUFFICIENT/);
+  const failed=await h.logRows('model.error');
+  assert.equal(failed.length,3);
+  assert.doesNotMatch(JSON.stringify(failed),/privateValue/);
+  h.api.sessions.prompt = async () => ({ result:{ok:true,value:{}} });
+  assert.ok((await submit()).ok);
+  const active = h.turns.get(key);
+  assert.ok(active);
+  await h.noteModelEnd(key,{kind:'error',error:{code:'HTTP_429'}},true);
+  assert.equal(h.calls.outbound.length,1,'仅受理不能算恢复');
+  await h.noteModelEnd(key,{kind:'completed'});
+  await h.noteModelEnd(key,{kind:'error',error:{code:'HTTP_429'}},false);
+  assert.equal(h.calls.outbound.length,1,'后台任务不发聊天提醒');
+  await h.noteModelEnd(key,{kind:'error',error:{code:'HTTP_429'}},true);
+  assert.equal(h.calls.outbound.length,2,'成功后的下一轮失败可以提醒');
+});
+
 await test('behavior is hot-read (changing it keeps the session); the session model is what retires it', async (h) => {
   // 旧的「换平台默认行为（defaultBehavior 档案）旧会话必须退役」随行为档案层删除：
   // 行为四组现在是桥接侧热读策略，不进执行体会话指纹（src/session/policy.mjs 的
@@ -213,7 +243,7 @@ await test('语音发送受素材开关与平台能力双重限制', async h => 
       request.end(body === undefined ? undefined : JSON.stringify(body));
     });
     const adminOnly = { 'x-console-token': 'fixture-console-token' };
-    for (const [url,method,body] of [['/api/ops/logs/storage','POST',{}],['/api/ops/logs/query','POST',{limit:1}],['/api/ops/incidents','GET']]) {
+    for (const [url,method,body] of [['/api/ops/logs/storage','POST',{}],['/api/ops/logs/query','POST',{limit:1}]]) {
       const r=await call(url,method,adminOnly,body);
       assert.equal(r.status,200,url+' '+r.body.slice(0,120));
       assert.equal(JSON.parse(r.body).ok,true);

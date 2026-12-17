@@ -20,16 +20,13 @@ test('不把限流、输入错误和模糊消息误判为欠费', () => {
   for (const message of ['HTTP 403', 'quota', 'model unavailable', 'insufficient context', 'balance']) {
     assert.equal(describeAgentError({ message }).kind, 'other');
   }
-  const d = describeAgentError({ code: 429, message: 'quota', retryAfter: 12 });
+  const d = describeAgentError({ code: 429, message: 'quota' });
   assert.equal(d.kind, 'rate');
-  assert.equal(d.retryAfterMs, 12000);
 });
 
-test('明确的计费错误优先于通用 HTTP 状态，并保留服务端等待时间', () => {
-  const nested = describeAgentError({ code: 429, data: { error: { code:'insufficient_quota' } },
-    headers: { 'Retry-After':'250' } });
+test('明确的计费错误优先于通用 HTTP 状态', () => {
+  const nested = describeAgentError({ code: 429, data: { error: { code:'insufficient_quota' } } });
   assert.equal(nested.kind, 'quota');
-  assert.equal(nested.retryAfterMs, 250000);
   assert.equal(describeAgentError({ status:429, message:'Too many requests' }).kind,'rate');
   assert.equal(describeAgentError({ code:429, message:'insufficient balance' }).kind,'quota');
   assert.equal(describeAgentError({ code:'RATE_LIMIT_EXCEEDED', message:'insufficient balance' }).kind,'rate');

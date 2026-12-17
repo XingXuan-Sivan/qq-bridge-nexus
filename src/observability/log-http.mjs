@@ -3,7 +3,7 @@ import { once } from 'node:events';
 import { setTimeout as wait } from 'node:timers/promises';
 import { renderLine } from './log-format.mjs';
 
-export function requireAudit(audit, action, detail) {
+function requireAudit(audit, action, detail) {
   const before = audit.failures;
   audit.append(action,detail);
   if (before !== audit.failures) throw Error('审计写入失败，操作已取消');

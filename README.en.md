@@ -130,7 +130,7 @@ Capture, retrieval and memory tools are enabled by default in built-in mode. Ord
 | 提示词结构 | Preview prompts and inspect actual delivery for the past 24 hours, including timeouts and unchanged content. |
 | 定时任务 | Schedule a fixed message or ask an agent to work at a particular time. Pause tasks and inspect execution history. |
 | 技能 · MCP · 命令 | Manage external tools and skills. Edit several command permissions in one save. `/help` reflects the caller's access. |
-| 运行总览 · 调试与运维 | Check connectivity, usage, cost estimates and logs. Git installations can check for updates and restart after a safe fast-forward. |
+| 运行总览 · 日志与运维 | Check connectivity, usage, cost estimates and logs. Git installations can check for updates and restart after a safe fast-forward. |
 
 ## Manual installation
 

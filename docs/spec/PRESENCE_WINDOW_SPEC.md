@@ -58,6 +58,6 @@ DSH 适配器只对顶层工具已被接受且与当前会话匹配的成功结�
 
 ## 核验
 
-`GET /api/sessions` 的 `presence` 显示当前有效窗口或 null。`state/scheduling.jsonl` 记录 `presence_open`、`presence_armed`、`presence_wake` 和 `presence_close`。窗口有效期间的其他触发也会记录 `presence_wake`，判断原因时结合 `reason`、静默排期和投递记录。
+`GET /api/sessions` 的 `presence` 显示当前有效窗口或 null。`scheduling` 事件 记录 `presence_open`、`presence_armed`、`presence_wake` 和 `presence_close`。窗口有效期间的其他触发也会记录 `presence_wake`，判断原因时结合 `reason`、静默排期和投递记录。
 
 参见[调度规格](SCHEDULING_SPEC.md)、[整体流程图](../guides/SCHEDULING_CONVERSATION.md)和[隔离验收用例](../../scripts/test-presence.mjs)。

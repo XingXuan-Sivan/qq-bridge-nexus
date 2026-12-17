@@ -1,7 +1,7 @@
 # 管理命令与审批通道
 
 > 状态：✅ 已按 0.4.0 模型修订（2026-11-20）
-> 代码：`src/commands/admin.mjs`（管理命令声明）· `src/commands/{registry,gate,help}.mjs`（注册表、闸门与帮助）· `src/admin/admins.mjs`（owner / 管理员名单与能力位）· `src/admin/approvals.mjs`（审批总线：状态机、编号、决定与作废）· `src/admin/approval-reply.mjs`（人话解析）· `src/admin/audit-log.js`（审计哈希链）· `src/bridge-extensions.js`（执行、回执与通知文案）· `src/bridge.js`（拦截、`/perm`、`/panic`、权限下发、`POST /api/requests/:id/decide`）。
+> 代码：`src/commands/admin.mjs`（管理命令声明）· `src/commands/{registry,gate,help}.mjs`（注册表、闸门与帮助）· `src/admin/admins.mjs`（owner / 管理员名单与能力位）· `src/admin/approvals.mjs`（审批总线：状态机、编号、决定与作废）· `src/admin/approval-reply.mjs`（人话解析）· `src/admin/audit-log.js`（审计哈希链）· `src/bridge-extensions.js`（执行、回执与通知文案）· `src/bridge-runtime.js`（拦截、`/perm`、`/panic`、权限下发、`POST /api/requests/:id/decide`）。
 
 管理命令是 owner 与管理员**绕过模型**操作桥接的入口：由桥接直接执行并回执，消息不进入任何执行体会话。斜杠命令在群里和私聊都能用，判定只看发送者身份；「通过 #7」这类审批回复仍只在私聊里认。
 
@@ -9,11 +9,11 @@
 
 ### 1.1 命令认身份，审批回复认私聊
 
-斜杠命令走命令注册表（`src/commands/gate.mjs`）：**群聊与私聊同一套判定**，只看发送者是不是 owner 或 `config.admins` 里的管理员，不因会话类型降档；某条命令需要更窄的生效场景，由它自己声明 `scope`。「通过 #7」这类审批回复不是斜杠命令、走不到闸门，仍只在私聊里拦，条件是发送者就是会话对象且身份不是普通群友（`src/bridge.js` 的 `actorOfSender` 解析一次身份，审批拦截与命令闸门共用）。身份由地址解析给出：`actorForAddress()` 返回 `{ role: 'owner' | 'admin' | 'user', can(cap) }`（`src/admin/admins.mjs`）；owner 来自 `config.owner`，天然拥有全部能力，不写进 `admins`（写进去会被剔除）。
+斜杠命令走命令注册表（`src/commands/gate.mjs`）：**群聊与私聊同一套判定**，只看发送者是不是 owner 或 `config.admins` 里的管理员，不因会话类型降档；某条命令需要更窄的生效场景，由它自己声明 `scope`。「通过 #7」这类审批回复不是斜杠命令、走不到闸门，仍只在私聊里拦，条件是发送者就是会话对象且身份不是普通群友（`src/bridge-runtime.js` 的 `actorOfSender` 解析一次身份，审批拦截与命令闸门共用）。身份由地址解析给出：`actorForAddress()` 返回 `{ role: 'owner' | 'admin' | 'user', can(cap) }`（`src/admin/admins.mjs`）；owner 来自 `config.owner`，天然拥有全部能力，不写进 `admins`（写进去会被剔除）。
 
 ### 1.2 先于模型处理
 
-命令与审批回复在**任何准入判断之前**被拦下（`src/bridge.js:16820` 起），处理过的消息不进入会话；其 id 记进 `adminHiddenMessageIds`，之后引用这条消息、或让模型调 `get_message_detail`，都读不回。命令只由注册表的权限档判定，审批回复只由 `canDecide` 判定，不存在整条通道的总开关。
+命令与审批回复在**任何准入判断之前**被拦下（`src/bridge-runtime.js` 起），处理过的消息不进入会话；其 id 记进 `adminHiddenMessageIds`，之后引用这条消息、或让模型调 `get_message_detail`，都读不回。命令只由注册表的权限档判定，审批回复只由 `canDecide` 判定，不存在整条通道的总开关。
 
 ### 1.3 特权斜杠不透传
 
@@ -95,7 +95,7 @@
 
 ### 4.1 查看
 
-`/perm`（或 `/perm show`）回三行（`src/bridge.js:16701`），其中「可选」直接来自执行体的权限目录（`permissionPresets.catalog()`），桥接不维护等级：
+`/perm`（或 `/perm show`）回三行（`src/bridge-runtime.js`），其中「可选」直接来自执行体的权限目录（`permissionPresets.catalog()`），桥接不维护等级：
 
 ```text
 本会话权限：完全访问（单独设置）
@@ -113,11 +113,11 @@
 
 ## 五、紧急关闭
 
-`/panic`（owner）与控制台 `POST /api/admin/panic`（`reason='console'`）走同一个函数（`src/bridge.js:4630`），一次做三件事：把 `config.permission.default` 改成目录里最严的条目（有 `read-only` 就用它，否则 `workspace-write`，再否则目录第一条）；把**每份会话档案**的 `permission` 都写成该条目，先前选过更高条的也会被按住；对正在跑的会话逐个重新下发。审计记 `panic`（`{ reason, permission, sessions }`）。它只收紧权限，不停止进程、不下线账号。
+`/panic`（owner）与控制台 `POST /api/admin/panic`（`reason='console'`）走同一个函数（`src/bridge-runtime.js`），一次做三件事：把 `config.permission.default` 改成目录里最严的条目（有 `read-only` 就用它，否则 `workspace-write`，再否则目录第一条）；把**每份会话档案**的 `permission` 都写成该条目，先前选过更高条的也会被按住；对正在跑的会话逐个重新下发。审计记 `panic`（`{ reason, permission, sessions }`）。它只收紧权限，不停止进程、不下线账号。
 
 ## 六、审计
 
-`state/admin/audit.jsonl` 追加写 JSONL，每条带前一条的 SHA-256，形成哈希链；单文件 5MB 滚动、保留 5 份（`src/admin/audit-log.js`）。`/audit` 与 `/status` 会报告「审计哈希链：完整」或「第 N 行起不一致」——它只能**发现**篡改，不能阻止本机直接改文件。
+`state/logs/audit/admin/audit.jsonl` 追加写 JSONL，每条带前一条的 SHA-256，形成哈希链；单文件 5MB 滚动、保留 5 份（`src/admin/audit-log.js`）。`/audit` 与 `/status` 会报告「审计哈希链：完整」或「第 N 行起不一致」——它只能**发现**篡改，不能阻止本机直接改文件。
 
 常见事件：`permission.change`、`permission.pin`、`permission.pin_failed`、`permission.fell_back`、`panic`、`slash.blocked`、`person.updated`、`person.deleted`、`person.note_added`、`person.share_reviewed`、`owner.say`。
 

@@ -380,7 +380,7 @@ ctx.actions.register({
 | 文件监听 | `config.json` 里 `plugins.watch: true`：只重载变更的那个插件，500 ms 内的连发合并成一次；只监听 `plugins/`，改 `builtin-plugins/` 仍需重启 |
 | 手动重载 | 控制台插件页「重载」（`POST /api/plugins/:id/reload`），或启用/停用 |
 | 日志 | `ctx.log(msg)` 带 `[plugin:<id>]` 前缀，进桥接日志 |
-| 审计 | `state/plugins/audit.jsonl`：`activate`、`error`、`timeout`、`inbound-denied`、`outbound-denied`、`observe-dropped`、`prepare-error`、`prepare-timeout`、`action-denied`、`agent-ask` 等闭集事件；5 MB 轮转、保留 3 份 |
+| 审计 | `state/logs/audit/plugins/audit.jsonl`：`activate`、`error`、`timeout`、`inbound-denied`、`outbound-denied`、`observe-dropped`、`prepare-error`、`prepare-timeout`、`action-denied`、`agent-ask` 等闭集事件；5 MB 轮转、保留 3 份 |
 | 提示词预览 | 控制台提示词页选 `wake` 档，看你的节点渲染成什么、字符数多少、是否被关掉 |
 | 契约回归 | `npm run test:plugin`：清单与提示词声明、内核装配与钩子、事件契约、契约 IO、市场、配置表单等 |
 | 状态核对 | 控制台插件页详情给出 `hooks`/`events`/`commands`/`blocks`/`actions`，与实际注册对不上就是清单写错了 |

@@ -265,7 +265,7 @@ builtin-plugins/<id>/          # 或 plugins/<id>/
 
 ## 11 审计
 
-`state/plugins/audit.jsonl`，事件闭集：
+`state/logs/audit/plugins/audit.jsonl`，事件闭集：
 
 - 生命周期与配置：`activate`、`deactivate`、`disable`、`enable`、`enable-failed`、`reload`、`reload-failed`、`config`。
 - 安装与卸载：`install`、`install-failed`、`uninstall`、`uninstall-failed`。

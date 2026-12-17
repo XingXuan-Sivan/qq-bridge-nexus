@@ -20,6 +20,12 @@
 下文中带 `platforms.users.<id>.` / `platforms.agents.<id>.` 前缀的路径都指这个段；写散在条目里
 （不在 `transport`/`options`/`endpoint` 下）的键会被自动归位，不会丢。
 
+## 模型故障与日志
+
+在「日志与运维 → 服务故障」调整首次等待（默认 5 分钟，范围 1 至 60 分钟）、欠费提前验证（默认 60 秒，范围 1 至 3600 秒）、管理员提醒和普通私聊提示。策略与未结故障保存在 `state/model-health.json`。外部充值后，其他用户合规的明确提问也可触发验证。静默时不产生额外模型调用。
+
+在「日志管理」按来源设置终端级别、格式、单流输出、保留天数和容量。控制中心还能设置第三方服务的采集、跟随、解析与编码。策略保存在 `state/logs/` 对应分区下的 `policy.json`，不需要编辑 `config.json`。首次切换、恢复时点和清理范围见[日志与运维](../spec/OPS_SPEC.md)。
+
 ## `platforms.agents.<id>` —— 多实例与默认 Agent 平台
 
 Agent 侧可以同时存多条平台的配置：`agents` 里每条都有自己的 `endpoint`（怎么连）与 `options`（模型与行为选项），
@@ -160,7 +166,7 @@ owner 与管理员名单（`owner` / `admins`）的字段与命令可用范围�
 | `prompt.personaInjectChars` | `8000` | 人格卡注入总量上限（1000–20000）；人格卡由树外 provider 提供，不是节点属性 |
 | `prompt.nodes.<id>.enabled` | `true` | 唯一的节点配置，只接受 `enabled`；节点 id 与结构见 [PROMPT_STRUCTURE.md](../spec/PROMPT_STRUCTURE.md) |
 
-- 两个状态文件：`state/prompt-structure.json`（会话 + 节点指纹与唤醒计数，只存指纹不存正文）、`state/prompt-budget.jsonl`（一行一唤醒的字符数与投递方式，4MB 轮转）。删掉前者等于让所有会话重新收一次全文。
+- 两个状态文件：`state/prompt-structure.json`（会话 + 节点指纹与唤醒计数，只存指纹不存正文）、`state/logs/traces/prompt-budget.jsonl`（一行一唤醒的字符数与投递方式，4MB 轮转）。删掉前者等于让所有会话重新收一次全文。
 - 插件不能改这些值：它们只管内置节点的开关与体量观测，插件自己的内容走各自注册的节点。
 
 ## 定时任务与定时静默
@@ -372,14 +378,14 @@ AI **收藏**群友的表情、**发送**收藏表情时，桥接会先自己下
 | --- | --- |
 | `state/workspaces.json` | 工作区登记表（默认项与三类工作区），见上一节 |
 | `state/plugins/people/people.json`（+ `backups/`） | 人物库（插件） |
-| `state/admin/audit.jsonl`（滚动 `.1`~`.5`） | 管理审计（哈希链） |
+| `state/logs/audit/admin/audit.jsonl`（滚动 `.1`~`.5`） | 管理审计（哈希链） |
 | `state/admin/approval-seq.json` | 审批编号游标（编号跨重启不复用） |
 | `state/admin/requests.jsonl` | 请求（审批 / 提问）终态记录：编号、会话、类型、标题、详情、结论、应答者、时间；挂起项不落盘 |
 | `state/scheduler.json` |定时任务：总开关、默认时区、安全限制、任务列表、执行记录；0600 |
 | `state/silence-schedule.json` |定时静默：时间段、时区、静默期间的行为选项；0600 |
 | `state/sticker-describe-session.json` | 一键补表情说明用的专用会话 ID 与 preset；删掉会在下次使用时重建 |
 | `state/prompt-block-state.json` |各会话上次完整拿到的表情块 / 平台话术 / 行为提示词指纹（只存指纹，不存正文）；删掉只会让下一次唤醒重新完整给 |
-| `state/prompt-budget.jsonl` | 唤醒提示词体量台账：一行一唤醒，记各段字符数与投递方式（`full` / `ref` / `omit`），4MB 轮转；控制台「注入块」页的统计行从这里读，可以随时删 |
+| `state/logs/traces/prompt-budget.jsonl` | 唤醒提示词体量台账：一行一唤醒，记各段字符数与投递方式（`full` / `ref` / `omit`），4MB 轮转；控制台「注入块」页的统计行从这里读，可以随时删 |
 | `state/upstream-seen.json` |最后一次收到 QQ 事件包的时间（每分钟最多写一次），桥接停过之后用来发现断档、补收错过的消息；可以随时删 |
 | `state/current-role.json` | 全局人格与静默状态。普通卡存于 `roles/`，会话覆盖见 `state/sessions/`。控制台或 `/role` 可指定一张卡、明确关闭或跟随默认。 |
 | `state/role-seen.json` |每个会话读到的角色卡版本（只存会话 ID 与指纹，不存内容）；删掉只会让各会话下一次唤醒再收到一次当前角色卡；**重置会话（`/reset`、`/new` 或控制台按钮）与自动压缩都会忘掉该记录**，所以重置之后的下一次唤醒会重新注入一次整张卡，而不是让新上下文裸奔；0600 |

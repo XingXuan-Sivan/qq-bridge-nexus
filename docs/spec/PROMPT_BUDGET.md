@@ -14,7 +14,7 @@
 - 平台机制说明（`profiles/platforms/<id>/mechanics.md`，只投 `resident` 层）
 - 语感提示词（`profiles/platforms/<id>/style.md`，`behavior.prompt` 指向、热读）
 - 这些块在会话内的复用判据（`full` / `ref` / `omit`）、失效条件
-- 块级字符上限、按块台账（`state/prompt-budget.jsonl`）与控制台可见性
+- 块级字符上限、按块台账（`state/logs/traces/prompt-budget.jsonl`）与控制台可见性
 
 ### 1.2 不覆盖
 
@@ -47,7 +47,7 @@
 1. `corePromptBlocks`（`src/plugins/prompt-blocks.mjs`）按 `profiles` / `timing` 挑出本轮要渲染的块。
 2. 每块渲染出部件，得到 `{ id, owner, tag, status, chars }`；空块 `status='empty'`。装配器再把同 `tag` 的部件合并成一段（见 `docs/design/PROMPT_STRUCTURE_SPEC.md` §5）。
 3. 机制说明与语感提示词另有一层投递判定（§2.3），决定本轮是全文、引用还是空。
-4. 汇总成一行台账写进 `state/prompt-budget.jsonl`（§4）；同一份数据供控制台读口与告警使用。
+4. 汇总成一行台账写进 `state/logs/traces/prompt-budget.jsonl`（§4）；同一份数据供控制台读口与告警使用。
 
 ### 2.2 块目录（节选）
 
@@ -104,7 +104,7 @@ B1–B5 是验收前提：任何一条被破坏，方案即为错误，不接受
 
 ### 4.1 行格式
 
-`state/prompt-budget.jsonl` 一行一次唤醒：
+`state/logs/traces/prompt-budget.jsonl` 一行一次唤醒：
 
 ```json
 {"at":"2026-11-24T12:00:00.000Z","k":"wake","key":"qq:group:123","reason":"private","sessionId":"…",
@@ -133,7 +133,7 @@ B1–B5 是验收前提：任何一条被破坏，方案即为错误，不接受
 
 | 项 | 值 |
 | --- | --- |
-| 文件 | `state/prompt-budget.jsonl`（`createPromptBudgetLog`） |
+| 文件 | `state/logs/traces/prompt-budget.jsonl`（`createPromptBudgetLog`） |
 | 单文件上限 | `PROMPT_BUDGET_MAX_BYTES` = 4 MB，超限轮转到 `prompt-budget.jsonl.1` |
 | 统计窗口 | `windowMs` 默认 24 小时 |
 | 写失败 | 只记日志，不影响投递 |

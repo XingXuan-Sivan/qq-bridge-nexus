@@ -1,6 +1,6 @@
 # 在场连续性（presence continuity）
 
-> **状态：已落地（2026-11-27，P3 批次）。** 调度器段状态、段内立即投递、`checkMs` 静默回看、`runMs`/`maxExchanges` 结账、增量提示词（`continuity.md`）与 `presence.jsonl` 段字段都已进代码；观测口径见 §5、§7。
+> **状态：已落地（2026-11-27，P3 批次）。** 调度器段状态、段内立即投递、`checkMs` 静默回看、`runMs`/`maxExchanges` 结账、增量提示词（`continuity.md`）与 `presence` 事件 段字段都已进代码；观测口径见 §5、§7。
 >
 > 2026-12-10 起在场窗口由 `qq_presence` 承载（`presence.{runMs,observeMs,quietMs,requestMs}`），本文的 `checkMs`/`maxExchanges` 描述属 2026-11-27 批次历史；现行口径见 `PRESENCE_WINDOW_SPEC.md`。
 >
@@ -13,7 +13,7 @@
 
 ## 1. 基准：v2 是怎么走的
 
-参数都在 `qq-bridge-main/src/bridge.js`，下面的行号是它当前的坐标。
+参数都在 `qq-bridge-main/src/bridge-runtime.js`，下面的行号是它当前的坐标。
 
 | 段 | v2 做什么 | 参数 | 观感 |
 | --- | --- | --- | --- |
@@ -60,7 +60,7 @@ nexus 不用"模型在回合里等"，用"回合在记账上开着"来实现同�
 | `presence.quietMs` | ms | 在场窗口的缺省静默：最后一条来信之后静这么久才叫醒（v2 = 10000） |
 | `presence.requestMs` | ms | 一次在场窗口的上限（v2 = 300000）；0 = 该预设不提供在场，`qq_presence` 能力位不出现 |
 
-观察段到期不会中断在途任务。窗口本身不占回合：模型用 `qq_presence(op=request, purpose=reply|observe, quietMs, windowMs)` 声明在场、`op=cancel` 撤回；窗口到期才叫醒它，并在 `scheduling.jsonl` 写一条 `presence_wake`。窗口状态每分钟采样一次，落在 `presence.jsonl`。`presence.runMs` 是段硬顶，v2 = 1800000。
+观察段到期不会中断在途任务。窗口本身不占回合：模型用 `qq_presence(op=request, purpose=reply|observe, quietMs, windowMs)` 声明在场、`op=cancel` 撤回；窗口到期才叫醒它，并在 `scheduling` 事件 写一条 `presence_wake`。窗口状态每分钟采样一次，落在 `presence` 事件。`presence.runMs` 是段硬顶，v2 = 1800000。
 
 ### 4.2 两档预设（同一套机制）
 
@@ -94,7 +94,7 @@ v1 的「冷场试探」是 `spin.idle`；v1 的「主动开口」是 `spin.proa
 - 段的寿命：`runCapAt`（`presence.runMs`）到点即结账；`observeMs` 到点结账 `silent`。
 - 结账：写 `turn-log` 的 `runId/runExchanges/continuity/runEndReason`，台账记 `run_start` / `run_end` 一对。
 - 提示词：段首用完整 `turn.md` + 快照；段内增量用 `continuity.md`（上一句 + 这段时间的新消息 + 第几次交接），不再重复规则、角色、机制。
-- 可观测：`presence.jsonl` 每行带段字段；`replay-scheduling.mjs --runs` 统计段数、交接次数、时长与结束原因。
+- 可观测：`presence` 事件 每行带段字段；`replay-scheduling.mjs --runs` 统计段数、交接次数、时长与结束原因。
 
 ## 6. 成本模型
 
@@ -123,7 +123,7 @@ v1 的「冷场试探」是 `spin.idle`；v1 的「主动开口」是 `spin.proa
 | 每段交互次数 | p50 1、p90 3 |
 | 每回合新输入 | ≤ 现状 110%（A4 不变） |
 
-`presence.jsonl` 记段：`{at,key,state,reason,tier,dueAt,observeUntil,holdUntil,deferred,runId,runStartAt,runCapAt,runExchanges,runPending,runEndReason}`；调度台账记 `run_start` / `run_end`（含 `endReason`、`runMs`、`exchanges`）。
+`presence` 事件 记段：`{at,key,state,reason,tier,dueAt,observeUntil,holdUntil,deferred,runId,runStartAt,runCapAt,runExchanges,runPending,runEndReason}`；调度台账记 `run_start` / `run_end`（含 `endReason`、`runMs`、`exchanges`）。
 
 ```bash
 node scripts/replay-scheduling.mjs --runs        # 段数、交接次数、时长、结束原因

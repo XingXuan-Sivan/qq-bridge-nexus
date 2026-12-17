@@ -22,7 +22,7 @@ node scripts/test-audit.mjs --list                # 看清单
 | 脚本 | 覆盖 |
 | --- | --- |
 | `scripts/test-continuity.mjs` | 同号多群识别、同名不同号不合并、改名历史、非法 QQ 号、名片清理、首次部署 listed、入群分类（陌生/熟人/回归/重复）、成员对账、持久化与重启恢复、文件损坏留证与备份恢复、版本过新拒绝、迁移步骤、真删除、私聊记忆不外流、三档共享策略、群级覆盖、recordable=false、冲突排序、注入字数上限、旧版 memberImpressions 迁移、notice 规整（ID 为 number、user_id=0 丢弃）、QQ 接口失败、退群/撤回、跨群协作授权与无内容统计 |
-| `scripts/test-integration-v030.mjs` | 在真实 `src/bridge.js`（VM 夹具 + 假 DSH + 假 OneBot）上：`/perm` 改本会话权限条目（只看不写、非法条目不落库）、管理员私聊同样生效而群友被拒、未命中的 `/` 文本不拦截而当聊天、群里的管理员（`config.admins`）能执行 admin 档命令而群友仍被拒、`/panic` 全部会话降为只读并记审计、特权斜杠不透传给执行体、审批并发编号 / 展示实际命令 / 旧编号无效 / 跨重启连续、多群同号识别与同名不同号、熟人入群唤醒且不带别处记忆、拍一拍、首次部署成员对账、人物工具按 QQ 号与会话作用域、跨群查询默认关闭且 AI 不可达管理接口、owner 人物命令与 `/say`、审计用例（会话失效后的审批回复作废、管理通道消息读不回模型、名片换行清理、控制台只认页面打开的令牌） |
+| `scripts/test-integration-v030.mjs` | 在真实 `src/bridge-runtime.js`（VM 夹具 + 假 DSH + 假 OneBot）上：`/perm` 改本会话权限条目（只看不写、非法条目不落库）、管理员私聊同样生效而群友被拒、未命中的 `/` 文本不拦截而当聊天、群里的管理员（`config.admins`）能执行 admin 档命令而群友仍被拒、`/panic` 全部会话降为只读并记审计、特权斜杠不透传给执行体、审批并发编号 / 展示实际命令 / 旧编号无效 / 跨重启连续、多群同号识别与同名不同号、熟人入群唤醒且不带别处记忆、拍一拍、首次部署成员对账、人物工具按 QQ 号与会话作用域、跨群查询默认关闭且 AI 不可达管理接口、owner 人物命令与 `/say`、审计用例（会话失效后的审批回复作废、管理通道消息读不回模型、名片换行清理、控制台只认页面打开的令牌） |
 | `scripts/test-media-registry.mjs` | 媒体注册表：kind 词表（开放，不认识的也照收）、段归一化（图片 / 商城表情 / 动画表情 / mface / face / 视频 / 文件）、重复注册与非法声明抛错、策略收敛与可用性过滤、`'*'` 回落、注销立即生效 |
 | `scripts/test-media-materialize.mjs` | 媒体物化：取不到数 / 没有解析器 / 体积超限的失败原因、字节与像素上限拒绝且不写缓存、非图片放行、缓存命中与读写异常不影响投递 |
 | `scripts/test-media-config.mjs` | 媒体配置校验：默认值、未知模态保留、未注册的处理器 / 取数器拒绝、处理器与模态不匹配拒绝、预算与存储天数越界逐字段报错 |
@@ -55,7 +55,7 @@ node scripts/test-audit.mjs --list                # 看清单
 | `scripts/test-web-image.mjs` | 搜图并发送：搜索词清洗、严格安全搜索、结果页解析（去重、丢 explicit 缩略图、只认 http/https）、给 AI 的列表不含网址、候选过期与「看过」标记、每小时上限；端到端（搜图 → 没看过不能发 → 预览 → 发送图片段）；闸门（默认关、只认管理员私聊 + 桥接预设会话 + 有效令牌、MCP 只在开关为 true 时注册）；网关回执超时按结果未知处理 |
 | `scripts/test-agent-token-guard.mjs` | 会话令牌抄错：近似令牌只认唯一命中、提示不含正确令牌、下次唤醒提醒并在送达后清掉、连错 3 次换新且旧令牌立即失效、手动换令牌只给控制台、二代里被拦的内部输出不往群里发通知 |
 | `scripts/test-prompt-blocks.mjs` | 不常变的大块只在变化时注入：第一次完整、没变一行、内容 / 会话变化与满 N 次 / M 小时 / forget 后重新完整、持久化不存内容；端到端群规则每次都在、引导唤醒总完整；两轮唤醒的 `mode` 与 `chars` 进体量台账、读口统计与台账一致 |
-| `scripts/test-prompt-budget.mjs` | 体量台账 `state/prompt-budget.jsonl`：窗口内统计（样本数 / 均值 / 峰值 / 超阈值 / 全文率）、窗口外与阈值为 0、坏行忽略、跨文件轮转保留上一份、空文件回落 |
+| `scripts/test-prompt-budget.mjs` | 体量台账 `state/logs/traces/prompt-budget.jsonl`：窗口内统计（样本数 / 均值 / 峰值 / 超阈值 / 全文率）、窗口外与阈值为 0、坏行忽略、跨文件轮转保留上一份、空文件回落 |
 | `scripts/test-platform-prompt.mjs` | 平台档案两段（常驻 / 按需）、出厂副本与生效文件一致、硬规则常驻；语感块的注入块（`core-style`）在 `test-console-ui` 的块表断言里钉住 |
 | `scripts/test-prompt-tree.mjs` | 提示词树的建树规则：顶层锚点序与插件区位置、前缀自动成组、`when` 过滤、插件只能 append 到锚点、插件顶层不得声明 `order`、重复 `id` / 跨来源 `parent` 报错、深度上限与顶层 `tag` 唯一 |
 | `scripts/test-prompt-api.mjs` | 控制面 DTO 与补丁校验：节点 / 父级 / 统计 / 生效状态、`required` 与插件内部不可启停、未知或越界补丁整批拒绕 |

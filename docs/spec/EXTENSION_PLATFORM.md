@@ -125,7 +125,6 @@ state/extensions/               # 运行态（不提交）
   skills-state.json             # 每个技能的启停（只读来源也记在这里）
   skill-sources.json            # 从仓库安装的来源与 sha
   skill-backups/                # 覆盖安装前的旧版本备份
-  logs/<server-id>.log          # stderr 环形日志
   staging/                      # 安装临时目录
 ```
 
@@ -256,7 +255,7 @@ running → stopping → stopped
 - **超时**：初始化 30s、动态启用 30s、单次调用 60s（可按 server 配置覆盖，硬上限 300s）。
 - **重连**：调用失败时有限重试；连接断开后标记 error，后台指数退避，不无限刷日志。
 - **刷新**：`refresh(server)` 重新 `tools/list`；上游 `tools/list_changed` 时自动刷新并通知 DSH。
-- **日志**：stdio stderr 进 `state/extensions/logs/<id>.log` 环形缓冲；控制台展示最近 200 行，敏感 env 脱敏。
+- **日志**由宿主将 stdio stderr 作为 `mcp.<id>` 事件送入 Nexus 运行分区，控制台按服务筛选并脱敏。
 - **测试**：临时 client 连接 → `tools/list` → 断开，返回工具数与耗时，不污染运行态。
 - **回滚**：新增 server 先测连再落盘；更新失败恢复旧配置；启动失败保留配置但标 error，不删用户数据。
 
@@ -533,7 +532,7 @@ P0 验收：`compress` 可被调用；`test-preset-local-tools.mjs` 把 `compres
 | DELETE | `/api/extensions/mcp/:id` | 删除（先停连接） |
 | POST | `/api/extensions/mcp/:id/test` | 临时连接测试 |
 | POST | `/api/extensions/mcp/:id/refresh` | 重新发现工具 |
-| GET | `/api/extensions/mcp/:id/logs` | stderr 环形日志 |
+| GET | `/api/extensions/mcp/:id/logs` | 该服务的运行日志 |
 | POST | `/api/extensions/skills/discover` | 按仓库地址发现技能（不落盘） |
 | POST | `/api/extensions/skills/install` | 从仓库安装选中的技能 |
 | POST | `/api/extensions/skills/check-updates` | 比对已装技能的来源 sha |

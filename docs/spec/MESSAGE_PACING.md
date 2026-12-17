@@ -1,6 +1,6 @@
 # 消息调度（唤醒 / 合批 / 预算 / 回合收尾）
 
-> 状态：✅ 现行（B0–B6 已落地）。参数解析在 `src/scheduling/policy.mjs`，决策在 `src/scheduling/scheduler.mjs`（会话调度状态机），接线在 `src/bridge.js` 的 `scheduleWakeV2` / `deliverPrompt`，回合在 `src/turn/index.mjs`。
+> 状态：✅ 现行（B0–B6 已落地）。参数解析在 `src/scheduling/policy.mjs`，决策在 `src/scheduling/scheduler.mjs`（会话调度状态机），接线在 `src/bridge-runtime.js` 的 `scheduleWakeV2` / `deliverPrompt`，回合在 `src/turn/index.mjs`。
 >
 > 本文是调度内核的**唯一真源**。窗口公式、预算规则、收敛判据只在这里写一遍，其它文档只引用。
 
@@ -32,7 +32,7 @@
 | --- | --- | --- |
 | 平台行为 | `profiles/platforms/<id>/platform.yml` 的 `behavior` 段 + 会话覆盖 | 回不回、延后区间、分条参数 |
 | 调度内核 | `src/scheduling/`（`scheduler` / `batching` / `pacing` / `policy` / `heat` / `steer` / `cursor`） | 何时叫、等多久、算不算额度、能不能插进当前回合 |
-| 接线 | `src/bridge.js` 的 `scheduleWakeV2` / `sendWakePromptV2` / `deliverPrompt` | 定时器、待唤醒队列、台账、投递 |
+| 接线 | `src/bridge-runtime.js` 的 `scheduleWakeV2` / `sendWakePromptV2` / `deliverPrompt` | 定时器、待唤醒队列、台账、投递 |
 | 回合 | `src/turn/index.mjs` + `src/observability/turn-log.mjs` | 一次投递怎么收尾、写哪行台账 |
 
 参数归属只有两条链：**行为**（`behavior.*`，可被会话覆盖，走 `src/session/behavior.mjs` 解析）与**调度**（平台档案的 `scheduling` 段，经 `resolveSchedulingConfig` / `toEnginePolicy` 解析成引擎策略）。两边不互相兜底。
@@ -175,7 +175,7 @@ ambient 这一档的量由 `budget.wakesPerHour` 一个数决定：回填间隔 
 | --- | --- | --- | --- | --- |
 | `deferred` | `turn_finish(terminal=deferred, until=…)` | 回合现在就结束，但到点要回来一趟 | — | — |
 | `resume` | 调度器收到 `finished(terminal='deferred', until)`：进 `held` 挂 `holdUntil`，到点以 `resume` 叫一次 | 到点回来这一趟 | `clock` | 否 |
-| `followup` | 语感层的 hold（`pace.retryAt`）到点后 `scheduleWakeV2(key,'followup')`（`src/bridge.js:13875`） | 回来补一次「还有没有落下的」检查 | `clock` | 否 |
+| `followup` | 语感层的 hold（`pace.retryAt`）到点后 `scheduleWakeV2(key,'followup')`（`src/bridge-runtime.js`） | 回来补一次「还有没有落下的」检查 | `clock` | 否 |
 
 延后回话的完整链路：
 
@@ -261,7 +261,7 @@ ambient 这一档的量由 `budget.wakesPerHour` 一个数决定：回填间隔 
 
 ## 10 台账与三条运维命令
 
-### 10.1 `state/scheduling.jsonl`
+### 10.1 `scheduling` 事件
 
 封顶 5000 行，行形 `{ at: ISO, kind, ...fields }`。`kind` 由调度器与接线两侧写，排障先看这几组：
 
@@ -281,9 +281,9 @@ ambient 这一档的量由 `budget.wakesPerHour` 一个数决定：回填间隔 
 
 | 命令 | 读什么 | 输出 | 退出码 |
 | --- | --- | --- | --- |
-| `node scripts/stat-turnlog.mjs [--since ISO] [--file path]` | `state/turn-log.jsonl` + `.1` | `via` / `terminal` 分布、步数与工具调用、时长与 `promptChars` 的 n/mean/p50/p90/max、按唤醒原因分组的步数 | 0 |
-| `node scripts/measure-message-link.mjs [--since ISO] [--sessions N] [--out path]` | `token-usage.jsonl`、`scheduling.jsonl`、`prompt-budget.jsonl`、`turn-log.jsonl`，外加 DSH 会话归档（zstd） | 基线 JSON（默认 `state/message-link-baseline.json`）+ 控制台摘要 | 0 |
-| `node scripts/audit-prompt-behavior.mjs [--days 7] [--json]` | `state/turn-archive.jsonl` + `.1` | 按叫醒原因的回不回率与步数、分条数与单条字数分布、总结腔/主持人腔命中、各类别提示词平均字数与折叠占比 | 0 |
+| `node scripts/stat-turnlog.mjs [--since ISO] [--file path]` | `state/logs/traces/turn-log.jsonl` + `.1` | `via` / `terminal` 分布、步数与工具调用、时长与 `promptChars` 的 n/mean/p50/p90/max、按唤醒原因分组的步数 | 0 |
+| `node scripts/measure-message-link.mjs [--since ISO] [--sessions N] [--out path]` | `token-usage.jsonl`、`scheduling` 事件、`prompt-budget.jsonl`、`turn-log.jsonl`，外加 DSH 会话归档（zstd） | 基线 JSON（默认 `state/message-link-baseline.json`）+ 控制台摘要 | 0 |
+| `node scripts/audit-prompt-behavior.mjs [--days 7] [--json]` | `state/logs/traces/turn-archive.jsonl` + `.1` | 按叫醒原因的回不回率与步数、分条数与单条字数分布、总结腔/主持人腔命中、各类别提示词平均字数与折叠占比 | 0 |
 | `node scripts/inbox-parity.mjs [--json] [--limit N]` | `state/session-runtime.json` 的 unread 与 `state/inbox/<key>/` 事件流 | 逐会话对账：缓冲末 seq / 事件流末 seq / 样本数 / 缺事件 / 摘要覆盖 / 正文不符 | 有差异 1 |
 
 `stat-turnlog` 只读，不改任何文件；`measure-message-link` 是唯一会写 `state/` 的那个，只写基线 JSON；`inbox-parity` 只读，差异用退出码表达，适合挂进巡检。
@@ -318,14 +318,14 @@ ambient 这一档的量由 `budget.wakesPerHour` 一个数决定：回填间隔 
 | 窗口公式或边界 | `src/scheduling/scheduler.mjs` 的 `windowDelay` | `scripts/test-scheduling.mjs`（公式）、`scripts/test-scheduling-engine.mjs`（状态机）、本文 §5 |
 | 预算规则 | `src/scheduling/pacing.mjs` | `scripts/test-scheduling.mjs`、本文 §6 |
 | 新增唤醒原因 | `src/scheduling/policy.mjs` 的两张集合 + `src/scheduling/heat.mjs` 的 `bucketTierOf` | 本文 §6.1 的表、`docs/spec/MESSAGE_LINK.md` 的原因表 |
-| 新增台账字段 | `src/bridge.js` 的 `noteSchedulingEvent` 调用点 | 本文 §10.1、`scripts/measure-message-link.mjs` |
+| 新增台账字段 | `src/bridge-runtime.js` 的 `noteSchedulingEvent` 调用点 | 本文 §10.1、`scripts/measure-message-link.mjs` |
 | 回合生命周期 | `src/turn/index.mjs` | `scripts/test-turn-contract.mjs`、`scripts/test-turn-log.mjs`、本文 §8 |
 
 三条硬约定：
 
 1. 窗口公式只在 `scheduler.mjs` 的 `windowDelay` 写一次，别在接线里再算一遍。
 2. 预算只在 `opening` 前由调度器的 `takeBudget` 预扣一次，投递口沿用 `st.wakeBudget`；被准入闸门拒掉要 `refundWakeBudgetV2` 退回，别在决策时重复扣。
-3. 台账只追加不重写；`state/scheduling.jsonl` 由 `createCappedLogger` 轮转，别手写这个文件。
+3. 调度器提交 `scheduling` 事件，由记录进程统一分段和轮转。
 
 ## 13 相关文档
 

@@ -40,7 +40,7 @@
 
 桥接不挂 DSH 内置 `tool-web`：联网统一走 `src/mcp/bridge.mjs` 的 `web_search` / `web_fetch`（已做 SSRF 加固）。
 
-桥接只认预设名：`src/bridge.js` 的 `BRIDGE_PRESET_NAME = 'bridge'`，读名单不读正文，也不改产物。
+桥接只认预设名：`src/bridge-runtime.js` 的 `BRIDGE_PRESET_NAME = 'bridge'`，读名单不读正文，也不改产物。
 
 ### 1.2 生成与安装
 
@@ -163,7 +163,7 @@
 4. 成功写 `permissionMirror`；失败保持旧值、记 `permissionError`，会话详情标红。
 5. 漂移：把镜像与 `readPermission()` 回读值比对，不一致就重钉（`reason: 'external-drift'`）。
 
-`/perm` 命令、控制台 PATCH、建会话与 `/panic` 走同一个函数，审计写 `state/admin/audit.jsonl`。
+`/perm` 命令、控制台 PATCH、建会话与 `/panic` 走同一个函数，审计写 `state/logs/audit/admin/audit.jsonl`。
 `/panic` 把全部会话钉到该执行体目录里最严的条目，并退役执行体会话。
 
 ---

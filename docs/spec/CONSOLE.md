@@ -63,7 +63,7 @@ public/console/
 - 全局层：`index.html` 里按 `tokens → base → layout → grid → 各组件样式 → utilities` 顺序 `<link>`（顺序不能改）。
 - 组件层：在 `index.html` 里逐个 `<link href="/console/components/<name>/<name>.css">`，放在全局层之后、页面片段之前。**不做 `@import` 聚合**。
 - 页面层：由 `router.hydratePage()` 动态插入 `pages/<name>/page.css`，天然最后生效。
-- 服务端：放行规则在 `src/bridge.js` 的 `GET /console/(css|components|js|img|fonts|pages|gate)/` 那一行（`src/http/static.mjs` 只校验前缀、穿越、符号链接与 MIME，没有目录白名单）。新增资源子目录时改这一处正则即可，安全边界不变。
+- 服务端：放行规则在 `src/bridge-runtime.js` 的 `GET /console/(css|components|js|img|fonts|pages|gate)/` 那一行（`src/http/static.mjs` 只校验前缀、穿越、符号链接与 MIME，没有目录白名单）。新增资源子目录时改这一处正则即可，安全边界不变。
 
 ### 2.2 数据新鲜度
 
@@ -359,6 +359,12 @@ tileHtml({ id, title, icon, badges, meta, description, tags, facts, error, actio
 - **失败写在块内**：写后回读不一致、写口拒绝（409）都在块内联报错，不弹全局 toast、不静默改回。
 
 ---
+
+### 日志与运维
+
+`operations` 的四个标签为「运行日志」「服务故障」「日志管理」「运维操作」。桥接与控制中心共用 `components/terminal/log-reader.js` 和终端样式，分别注入登录请求头、确认弹窗与可管理的来源。故障操作只在桥接提供。接口见[运维规范](OPS_SPEC.md)。
+
+进入运行日志时读最新一页，再用同一组条件和返回的游标订阅。上翻、选中和暂停时保留阅读位置。切换条件或离开页面时取消上一条流。输出和详情按纯文本渲染。清屏、导出、缩短保留期与物理清理的含义和确认分别处理。
 
 ## 10. 不做的事
 

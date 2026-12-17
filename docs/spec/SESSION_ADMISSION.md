@@ -52,7 +52,7 @@
 | 主动 | 被动 | 期望 | 实际 |
 | --- | --- | --- | --- |
 | 关 | 关 | 不回复 | ✅ 不回复 |
-| 关 | 开 | 只在有人直接找它时才回 | ❌ `qq:group:1073929920`、`qq:group:825557697` 会自己开口 |
+| 关 | 开 | 只在有人直接找它时才回 | ❌ `qq:group:1000000008`、`qq:group:825557697` 会自己开口 |
 | 关 | 开 | 同上 | ✅ 私聊正常 |
 
 ### 1.2 调度日志实证（`state/bridge.log`）
@@ -71,7 +71,7 @@
 同一份日志证明主动轴本身是生效的，排除「概率触发」：
 
 ```
-16:28:19 … 跳过计划唤醒 qq:group:1073929920（probability）：会话未授权主动行为
+16:28:19 … 跳过计划唤醒 qq:group:1000000008（probability）：会话未授权主动行为
 19:37:41 … 跳过计划唤醒 qq:group:685579953（probability）：会话未授权主动行为
 ```
 
@@ -87,8 +87,8 @@
 
 | 轴 | 模式 | 名单 |
 | --- | --- | --- |
-| `passive` | `deny` | `qq:group:1054824508`（黑名单，只拒这一个） |
-| `proactive` | `allow` | `qq:private:2897715886`、`qq:group:903621673`、`qq:private:3982565578`、`qq:group:1124197819`（白名单，只允许这四个） |
+| `passive` | `deny` | `qq:group:1000000005`（黑名单，只拒这一个） |
+| `proactive` | `allow` | `qq:private:1000000002`、`qq:group:100000006`、`qq:private:3982565578`、`qq:group:1000000011`（白名单，只允许这四个） |
 
 涉事两群正是「被动允许、主动拒绝」。会话档案里的 `wake.config.probability: 0.05` 由 AI 自己通过
 `conversation_state(op=set_wake_config)` 写入，与本问题无关——那条路径已被正确拦下。
@@ -305,7 +305,7 @@ checkSend(grant, target):
 
 ### 4.8 拒绝必须可见
 
-统一格式落 `state/bridge.log`：
+在 Nexus 运行日志中按准入事件查询。
 
 ```
 [admission] 拒绝本轮 qq:group:825557697 code=denied_directed reason=backlog
@@ -384,7 +384,7 @@ checkSend(grant, target):
 - [x] 操作者通道（`{operator:true}`）不受两档限制，但目标必须在范围内
 - [x] 只读端点用 `canEverRun`，不要求许可（`test-quote-forward`）
 
-行为（真机验证，`state/bridge.log`）：
+行为（真机验证，查看 Nexus 运行日志）：
 
 - [ ] 「主动关、被动开」的两个群：无人点名的消息只产生 `[admission] 拒绝本轮 … code=denied_directed`，
       **没有任何 `工具统一发送`**；没有新的 AI 内部输出（回合未启动）

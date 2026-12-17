@@ -1,6 +1,6 @@
 # HTTP 边界约定（docs/spec/HTTP_BOUNDARY.md）
 
-> 适用对象：所有改 `src/bridge.js` 请求处理、加静态资源、加插件 UI、动 CSP 的改动。
+> 适用对象：所有改 `src/bridge-runtime.js` 请求处理、加静态资源、加插件 UI、动 CSP 的改动。
 > 状态：✅ 现行约定（2026-11-04 起）。本文只写「必须怎样」和「为什么」，实现位置见每节末尾。
 
 ## 为什么要有这份文档
@@ -35,7 +35,7 @@
 
 - 控制台已是分层目录：`public/console/index.html`（结构）、`public/console/css/{tokens,base,layout,components}.css`（按加载顺序分层）、`public/console/js/*.js`（公用模块 + `pages/<id>/page.js`）；`GET /`、`GET /console/` 与 `GET /console` 返回 index（失败 404「控制台页面缺失」）。
 - 静态资源只放行 `^/console/(css|js|img|fonts|pages|gate)/` 这六个子目录，且**排在令牌校验之前**——浏览器取 `<link>`/`<script>` 不带请求头，Cookie 虽然会自动跟上，但静态资源不该依赖登录态（没登录也要拿得到门页的样式），放在鉴权之后页面会白屏（实测：拆分后不前置时 `/console/js/app.js` 返回 401）。页面本身（`/`、`/console/`、`/console`）仍要求令牌。`pages/` 是页面片段目录（`pages/<id>/page.html`、同目录 `page.css` 与页面模块 `page.js`），由路由器在进入该页时按需 fetch，扩展名仍受白名单约束（`.html/.css/.js`）；`gate/` 是 401 门页自己的 `index.html`、`gate.css`、`gate.js`——门页是**整页文档**，不能并入 `pages/`（那里会被 `console-source` 拼进控制台源码）。
-- 无令牌或令牌失效时，页面入口返回 **401 + `public/console/gate/index.html` 的原文**（`src/bridge.js` 读文件，缺文件 500 兜底）。门页不内联脚本/样式，URL 不变，因此 `location.hash` 天然保留；提交后回到 `/?token=<令牌>#<原页面>`，再由前端 `replaceState` 还原 hash。
+- 无令牌或令牌失效时，页面入口返回 **401 + `public/console/gate/index.html` 的原文**（`src/bridge-runtime.js` 读文件，缺文件 500 兜底）。门页不内联脚本/样式，URL 不变，因此 `location.hash` 天然保留；提交后回到 `/?token=<令牌>#<原页面>`，再由前端 `replaceState` 还原 hash。
 - 鉴权通过后服务端种 cookie（默认 `console_token`；`access.publicScheme: "https"` 时改用 `__Host-console_token` 并带 `Secure`，要求 `Secure + Path=/ + 无 Domain`；`Path=/; HttpOnly; SameSite=Strict; Max-Age=2592000`）：之后页面刷新导航由浏览器自动带上，直接 200，不再「401 → 门页 → 跳 `?token=`」闪一下。**同一个 cookie 也覆盖控制台自己的同源 API**（`api.js` 不存令牌），API 另外接受 `x-console-token` 请求头，供脚本、MCP 与控制中心内部转发使用；取值优先级 `?token=` > cookie > 头，而 `?token=` 只用于打开页面。名字不带平台名：bridge 与具体平台解耦。
 - 守卫实现：`src/http/static.mjs` 的 `resolveStaticPath` / `serveStaticFile` / `sendNotFound`；用例 `scripts/test-http-boundary.mjs`（7 pass / 1 skip，符号链接用例在无权限环境自动跳过）。
 - 新增静态目录（例如将来的 `public/console/img/`）只需在 `resolveStaticPath` 的调用里登记前缀，不要另写一套校验。
@@ -48,10 +48,10 @@
 
 | 情况 | 状态码 | 判据 | 备注 |
 | --- | --- | --- | --- |
-| 插件不存在 / 未安装 | 404 | `plugins.detail(id)` 为空 | 已有实现：`src/bridge.js:4794` |
+| 插件不存在 / 未安装 | 404 | `plugins.detail(id)` 为空 | 已有实现：`src/bridge-runtime.js` |
 | 插件存在但被禁用，且访问的是**它的路由/命令** | 404 | 运行态里 `enabled=false` | 等同于「这个能力当前不存在」 |
 | 插件被禁用，但访问的是**审计/历史** | 200 | 审计是宿主资产 | 禁用不等于抹掉痕迹 |
-| 未知 API 端点 | 404 | 落到兜底分支 | 已有实现：`src/bridge.js:9136` |
+| 未知 API 端点 | 404 | 落到兜底分支 | 已有实现：`src/bridge-runtime.js` |
 | 未知页面 hash | 200 + 首页 | `consolePages` 不含该 key | 见 §4，前端行为 |
 | 令牌缺失/错误 | 401 | 鉴权中间件 | 与「存在性」无关，**先鉴权后存在性** |
 | 请求参数不合法（未知索引源、非法 install url、缺必填参数） | 400 | 参数校验不通过 | `{ok:false, error, code}`，`code` 见 `PLUGIN_MARKET.md` §5 |
@@ -63,7 +63,7 @@
 
 ### 实现位置
 
-鉴权/路由都在 `src/bridge.js` 的请求处理段；抽 HTTP 层后统一由 `src/http/router.mjs` 的 `notFound()` 与 `requireEnabledPlugin()` 保证。
+鉴权/路由都在 `src/bridge-runtime.js` 的请求处理段；抽 HTTP 层后统一由 `src/http/router.mjs` 的 `notFound()` 与 `requireEnabledPlugin()` 保证。
 
 ---
 
@@ -189,14 +189,14 @@ export const SECURITY_HEADERS = {
 ```
 
 - **只放开 Host / Origin 白名单与绑定地址，鉴权逻辑不变**：仍然要令牌（页面用 `?token=` 换 cookie，脚本用 `x-console-token`）。
-- 判断逻辑唯一真源是 `src/http/access.mjs`：`hostAllowed` / `originAllowed` / `readAccessConfig` / `addressFor` / `publicOrigins` / `createAuthThrottle`，控制台（`src/bridge.js`）与控制中心（`src/launcher/control-center.mjs`）都调它，禁止各写一份。
+- 判断逻辑唯一真源是 `src/http/access.mjs`：`hostAllowed` / `originAllowed` / `readAccessConfig` / `addressFor` / `publicOrigins` / `createAuthThrottle`，控制台（`src/bridge-runtime.js`）与控制中心（`src/launcher/control-center.mjs`）都调它，禁止各写一份。
 - **Host 只认 hostname，回环不看端口**：`127.0.0.1` / `localhost` / `[::1]` 带任何端口都算本机（本地反代、端口转发、`localhost:3111` 都是正常用法，端口不是身份）；公网域名必须登记，允许空端口、绑定端口或 scheme 默认端口。DNS rebinding 用的是攻击者域名，仍在 hostname 层被拒。
 - 隧道映射到非标准端口时把端口写进条目（`"publicHosts": ["example.com:8443"]`）：只放行该域名的该端口，同域名其它端口仍拒。
 - `publicScheme: "https"` 时：cookie 带 `Secure`（且用 `__Host-` 前缀，浏览器强制要求）、响应带 `Strict-Transport-Security`、Origin 必须 `https://`。
 - **地址按「这次从哪进来」算**：`addressFor(hostHeader, …)` 命中登记域名就给 `${publicScheme}://${host}[:端口]`，否则给 `http://${回环主机名}:${boundPort}`。控制中心的「打开控制台」用它——本机打开就得到本机地址，经公网入口打开才得到公网地址。**没有「全局公网地址」这回事**，也就不会出现「本地点进去被送进已失效的隧道域名」。
 - 失败限流：连续失败超过 `failedAuthLimit` 后返回 `429 + Retry-After`，窗口滑出或鉴权成功即恢复。计数是全局的——穿透后来源 IP 全是 `127.0.0.1`，按 IP 计数无意义，`X-Forwarded-For` 默认可伪造，本设计**不信任**它。
-- 启动日志把地址打成一块：标题 `WebUI 地址：` 一行，下面每个入口一行、缩进一个制表符（`内网：http://…`，公网用 `publicOrigins` 逐条列成 `公网：https://…`，没有登记就不出现）。整块是一次 `log()` 输出。**地址里不带令牌**；令牌另起一行——首次给完整值并说明存放位置（`控制台令牌：<token>（保存在 state/console-token）`），之后只说存放位置（`控制台令牌：保存在 state/console-token`）。「首次」的判据是这个令牌第一次出现（标记存 `state/console-entry-shown`，只有 sha256 前缀）。控制中心日志页显示前会抹掉凭据，那里看不到令牌原文。
-- 非回环绑定时启动日志会打警告；控制中心启动也打同样形状的地址块（`内网：` / `公网：`），令牌同样另起一行（`state/control-center-token`），`docs/_internal/CONSOLE_PUBLIC_ACCESS_PLAN.md` 有完整的现状、风险与拓扑说明。
+- 启动日志展示入口与令牌位置，首次启动也不输出完整令牌。控制台和控制中心分别使用 `state/console-token` 与 `state/control-center-token`。
+- 日志接口只允许各自的管理身份。筛选和续读通过 JSON 请求体或请求头传递，调用方不能指定任意日志目录。参见[日志与运维](OPS_SPEC.md)。
 - 用例：`npm run test:access`（Host / Origin / 地址解析 / 配置归一化 / 限流，表驱动）。
 
 ---

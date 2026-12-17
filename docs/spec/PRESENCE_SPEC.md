@@ -7,8 +7,8 @@
 
 | 批次 | 内容 | 改哪里 |
 |---|---|---|
-| P0 | A 快照全文窗口、B 热度节拍与唤醒上限、提示词三条（分条固定句 / 删 `[SILENT]` / 语感机制去重） | `src/scheduling/**`、`src/bridge.js` 快照与投递口、`profiles/platforms/qq/{style,mechanics}.md`、`src/runtime/prompt-texts/notices/social.mjs` |
-| P1 | C 热会话注入 ambient、D 表情随机注入 + 意图点单 + 收藏、E 引用开关与节奏 | `src/bridge.js` 注入与 `say`、`src/sticker-lib.js`、`platform.yml`、`style.md` |
+| P0 | A 快照全文窗口、B 热度节拍与唤醒上限、提示词三条（分条固定句 / 删 `[SILENT]` / 语感机制去重） | `src/scheduling/**`、`src/bridge-runtime.js` 快照与投递口、`profiles/platforms/qq/{style,mechanics}.md`、`src/runtime/prompt-texts/notices/social.mjs` |
+| P1 | C 热会话注入 ambient、D 表情随机注入 + 意图点单 + 收藏、E 引用开关与节奏 | `src/bridge-runtime.js` 注入与 `say`、`src/sticker-lib.js`、`platform.yml`、`style.md` |
 
 不改：`turn` 契约、`outbox` 分条与投递、`inbox` 存储形状、`admission` 语义。
 
@@ -21,7 +21,7 @@
 | 会话内最近消息（含 `time` 毫秒） | `st.recentMessages`（上限 `context.recentLimit`，默认 100）与 `st.unread`（上限 `context.unreadLimit`，默认 30） | 热度只看 `[...recent, ...unread]` 去重后 `time >= now - windowMs` 的条数 |
 | 上次发言时刻 | `st.pace.lastSpokeAt`（`src/session/pace.mjs` 已有） | 判断「说过话 = 在这场对话里」 |
 | ambient 唤醒配额 | `st.wakePacing` 令牌桶（已有） | 热度只改桶参数，不新增计数器 |
-| 引用决策 | 新追加 `state/outbound.jsonl` | 一行一次出站：`{at,key,quote:'kept'|'dropped'}`，删掉不影响运行 |
+| 引用决策 | `outbound` 运行事件 | 一行一次出站：`{at,key,quote:'kept'|'dropped'}`，删掉不影响运行 |
 
 ## 2. 核心模块
 
@@ -83,7 +83,7 @@ export function effectivePolicy(policy, heatTier) { ... }
 
 `paceVerdict()` 增加入参 `cooldownFloorMs = 0`：冷却判定改为 `const cooldownMs = Math.max(floor(behavior.suppress.cooldownMs), cooldownFloorMs)`。热档传 `policy.heat.hotCooldownMs`。**不改平台档案里的 `suppress.cooldownMs`**（那是全局基线，热度只是临时抬高下限）。
 
-### 2.5 `src/bridge.js` · 投递口（约 `:16440-16480`）
+### 2.5 `src/bridge-runtime.js` · 投递口（约 `:16440-16480`）
 
 - 计算 `const heat = heatOf(st, { policy })`，`const policy = effectivePolicy(schedulingPolicyV2(), heat.tier)`；`paceVerdict` 与台账共用这一份，避免同一次唤醒算出两个档位。
 - `noteSchedulingEvent('deliver', { ..., heat: heat.tier })`。
@@ -91,7 +91,7 @@ export function effectivePolicy(policy, heatTier) { ... }
 
 `injectMidTurnV2` 本身不改：仍受 `MID_TURN_INJECT_GAP_MS`（3s）与 `MID_TURN_MAX_LINES`（5）约束，注入失败由调度器按指数退避重排。
 
-### 2.6 `src/bridge.js` · 快照（`buildWakeSnapshotV2`，约 `:15573`）
+### 2.6 `src/bridge-runtime.js` · 快照（`buildWakeSnapshotV2`，约 `:15573`）
 
 1. `wakeInjectSettings()` 的 `wakeMessageLimit` 兜底从 12 改为 20；`WAKE_INJECT_BOUNDS` 增加 `fullTextMessages: [0, 20]`。
 2. 详略改由位置决定，`brief` 字段保留（回执语义：本快照是否含摘要行）：
@@ -134,7 +134,7 @@ return found;
 
 挑不到返回 `null`（运行时记 `miss`，不向模型报错）；命中意图时把 `intent` 记进别名。
 
-### 2.9 `src/bridge.js` · `say` 的引用闸门（P1，约 `:9700-9795`）
+### 2.9 `src/bridge-runtime.js` · `say` 的引用闸门（P1，约 `:9700-9795`）
 
 在解析出 `replyTo`、准备 step 之前：
 
@@ -143,14 +143,14 @@ const allowQuote = behaviorOf(key).send.allowQuote !== false;
 const quoteDecision = allowQuote && replyTo ? 'kept' : replyTo ? 'dropped' : null;
 if (!allowQuote) replyTo = undefined;
 ...
-if (quoteDecision) noteOutboundQuote(key, quoteDecision);   // 追加 state/outbound.jsonl
+if (quoteDecision) noteOutboundQuote(key, quoteDecision);   // 提交 outbound 事件
 ```
 
 `media` 与 `reactions` 两条 step 也走同一个 `replyTo` 变量（现状已如此），因此关掉开关时它们一并失去引用；`mention`（@）不受影响。
 
 ### 2.10 台账
 
-新增 `noteOutboundQuote(key, decision)`：`fs.appendFile(state/outbound.jsonl, JSON.stringify({at:new Date().toISOString(), key, quote:decision})+'\n')`，失败只记日志（不阻断发送）。
+`noteOutboundQuote(key, decision)` 提交 `outbound` 事件，包含时间、会话摘要和引用决策。采集失败不阻断发送。
 
 ## 3. 平台档案与提示词
 
@@ -217,9 +217,9 @@ sticker:
 
 | 指标 | 口径 | 目标 |
 |---|---|---|
-| `heat` 分布 | `scheduling.jsonl` 的 deliver 行按 `heat` 计数 | hot ≥ 30% 的时段与实测热时段吻合 |
+| `heat` 分布 | `scheduling` 事件 的 deliver 行按 `heat` 计数 | hot ≥ 30% 的时段与实测热时段吻合 |
 | `wakes_per_hour`（per key） | deliver 行按小时分组，排除 `direct` 档 | 热档 ≤ 12，温 8，冷 4 |
-| `quote_ratio` | `state/outbound.jsonl` 的 kept/total（群聊） | ≤ 40% |
+| `quote_ratio` | `outbound` 事件 的 kept/total（群聊） | ≤ 40% |
 | `overflow_per_day` | 现有 overflow 行 | ≤ 165 |
 
 ## 7. 测试

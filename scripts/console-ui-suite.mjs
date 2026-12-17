@@ -297,6 +297,9 @@ try {
       await detail.locator('[data-act=close]').click();
       await page.click('#opsReader [data-act=filters]');
       await page.locator('#opsReader [type=datetime-local]').first().waitFor();
+      await page.fill('#log-search','__no_matching_log_record__');
+      await page.selectOption('#log-mode','terminal');
+      await page.waitForFunction(()=>document.querySelector('#opsReader .terminal-empty')?.textContent.includes('结构化'));
       await page.click('#opsReader [data-act=reset]');
       await page.waitForSelector('#opsReader .terminal .terminal-line');
       await page.click('#opsTabs [data-tab=actions]');
@@ -2055,6 +2058,7 @@ try {
       await tab.click('#slangConfigPanel button:has-text("取消")');
       assert.equal(saved, undefined);
       await config.click();
+      await tab.waitForSelector('#slangConfigPanel.open');
       assert.equal(await tab.inputValue('#slangExtractMin'), '10');
       await tab.fill('#slangExtractMin','15');
       await tab.click('#slangConfigSave');

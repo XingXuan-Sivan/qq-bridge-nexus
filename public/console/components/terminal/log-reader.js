@@ -1,6 +1,6 @@
 // 两个宿主只共享阅读和管理交互。凭证、可见分区与危险操作确认由宿主提供。
 import { esc } from '../../js/ui.js';
-import { terminalHtml, terminalLineHtml } from './terminal.js';
+import { terminalHtml, terminalLineHtml, renderTerminalLines } from './terminal.js';
 import { inlineActions, renderFields, getSwitch, setSwitch, bindSwitches, setSelectOptions } from '../form/form.js';
 import { tableToolbarHtml } from '../table/table.js';
 import { keyValueHtml } from '../key-value/key-value.js';
@@ -129,7 +129,6 @@ export function logViewer(host,{client, control = false, confirm}) {
   const form = $('form'), term = $('.terminal'), info = $('aside'), note = $('.log-note');
   const f = Object.fromEntries([...filters,...advanced,{name:'search'}].map(({name})=>[name,$('#log-'+name)]));
   $('#log-state').setAttribute('role','status');
-  term.dataset.empty = '暂无匹配的记录';
   let stop, filter, cursor, scope, paused = false, count = 0, font = 13, pending = [], runs = [], generation = 0;
   const ids = new Set();
   const error = err=>{ if (err.name!=='AbortError') note.textContent = err.message; };
@@ -217,6 +216,8 @@ export function logViewer(host,{client, control = false, confirm}) {
       ids.add(row.id);
       return true;
     });
+    if (!fresh.length) return;
+    term.querySelector('.terminal-empty')?.remove();
     const template = document.createElement('template');
     template.innerHTML = fresh.map(row=>{
       const tone = row.level === 'FATAL' ? 'error' : row.level.toLowerCase();
@@ -262,11 +263,11 @@ export function logViewer(host,{client, control = false, confirm}) {
     }
     button('bottom').textContent = count ? '新增 '+count+' 条 ↓' : '回到底部';
   }
-  function clear() {
+  function clear(placeholder = '已清屏，等待新记录…') {
     ids.clear();
     pending = [];
     count = 0;
-    term.replaceChildren();
+    renderTerminalLines(term, [], {placeholder});
     info.hidden = true;
     pause(false);
   }
@@ -276,7 +277,7 @@ export function logViewer(host,{client, control = false, confirm}) {
     try { next = readFilter(); } catch (err) { error(err); return; }
     leave();
     scope = new AbortController();
-    clear();
+    clear('正在读取日志…');
     note.textContent = '';
     filter = next;
     cursor = null;
@@ -287,6 +288,10 @@ export function logViewer(host,{client, control = false, confirm}) {
       if (first) {
         cursor = page.before;
         button('older').disabled = !page.more;
+        const placeholder = filter.terminal
+          ? '暂无匹配的终端输出。这里只显示实际打印或进程输出的内容，切换到「结构化」可查看完整记录。'
+          : '暂无匹配的记录';
+        renderTerminalLines(term, [], {placeholder});
       }
       if (!paused && !selected()) render(page.rows);
       else {
@@ -294,7 +299,12 @@ export function logViewer(host,{client, control = false, confirm}) {
         count += page.rows.length;
         pause(true);
       }
-    },message=>{ $('#log-state').textContent = message; });
+    },message=>{
+      $('#log-state').textContent = message;
+      if (!ids.size && message!=='连接中' && message!=='实时') {
+        renderTerminalLines(term, [], {placeholder:message});
+      }
+    });
   }
   form.onsubmit = e=>{ e.preventDefault(); open(); };
   form.onkeydown = e=>{ if (e.key==='Enter' && e.target.matches('input')) { e.preventDefault(); open(); } };

@@ -100,7 +100,6 @@
 .log-area .terminal { min-width: 0; overflow-anchor: none; }
 .terminal.is-nowrap .terminal-line { width: max-content; min-width: 100%; }
 .terminal.is-nowrap .terminal-text { white-space: pre; }
-.terminal:empty::before { content: attr(data-empty); color: var(--term-fg-dim); }
 .terminal-line[role=button] { padding-block: 2px; cursor: pointer; }
 .terminal-line[role=button]:is(:hover,:focus-visible) { background: color-mix(in srgb,var(--accent) 14%, transparent); }
 .terminal-line[role=button] .terminal-tag { flex: none; min-width: 5ch; }

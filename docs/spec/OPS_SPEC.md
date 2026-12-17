@@ -40,6 +40,7 @@
 
 每条记录有来源 `source`、运行批次 `runId`、批内序号 `seq`、唯一 `id` 和续读游标 `cursor`。`ts` 和 `observedAt` 是采集时间，`time` 是能识别出的源时间，`offset` 记录本地分钟偏移。`channel` 区分 `event`、`stdout`、`stderr`。`component`、`event`、`level`、`message` 和 `attributes` 供筛选与关联。`raw` 保留经过清洗的进程输出，`printed` 标记已提交终端打印的行。
 
+- 「结构化」显示已采集的记录。「终端输出」只显示实际打印或从进程标准流采集的内容。托管时关闭终端跟随，桥接通过专用通道写入的事件仍可在「结构化」中查看。
 - 默认打印 INFO 及以上。交互终端用本地日期、毫秒、时区、级别、来源、组件与消息，支持 `NO_COLOR`。重定向默认每行一个 JSON 对象。WARN 及以上走标准错误，可指定单流。业务诊断可只落盘。指定组件的临时调试持续 15 分钟。
 - 托管服务默认采集、不跟随打印。自动识别 JSON 和常见时间、级别前缀，也可选择文本或 JSON 解析。无法确定时保留 UNKNOWN。stderr 仅表示通道。每条流独立增量解码，支持 UTF-8、GB18030、Big5 和 Shift_JIS。合并回车进度，退出时冲洗无换行尾行。
 - 运行事件包含 `inbound.admission`、`scheduling`、`presence`、`turn.accepted`、`turn.first`、`tool`、`turn.settled`、`delivery.receipt`、`outbound`、`split-merges`、`outbox-failures`、`mcp.<id>`、`plugin.output` 和 `model.error`。在详情中切换「同一回合」「同一会话」或「前后文」。回合视图按已有标识列出各阶段时间，未记录的阶段不会推断为失败。尚未建立回合的准入和调度从会话视图查找。桥接控制台可从回合跳转到用量、提示词结构，从插件输出进入对应插件审计。业务事件的 `key` 和 `sessionId` 使用摘要。

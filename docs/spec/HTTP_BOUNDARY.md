@@ -150,9 +150,8 @@ export const SECURITY_HEADERS = {
 ### 共享令牌（控制台 / 控制中心）
 
 - 唯一来源是 `public/console/css/tokens.css`：两个页面都 `<link>` 同一份文件，不复制、不各自维护色板。
-- 控制中心由 launcher 在 `127.0.0.1:3099` 托管，读不到桥接的 `/console/*` 路由；`src/launcher/control-center.mjs` 用固定文件表暴露 `/shared/tokens.css` 与 `/shared/theme-boot.js`（只这两个文件，不走目录遍历），内容与磁盘上一模一样。
-- 令牌按语义命名，不按消费方命名：`--term-*`（终端面板）控制中心现在用、控制台以后也可以直接用于日志视图；字体 `--font-ui/--font-mono`、实心底色 `--on-solid`、危险实心 `--danger-solid` 同理。
-- 主题仍是 `:root` 浅色 + `[data-theme="dark"]`；终端配色只在 `:root` 定义、深色块不覆盖（终端恒深底）。
+- 控制中心在独立端口提供页面。`src/launcher/control-center.mjs` 用固定文件表将 `/shared/` 下的主题、终端、表单及依赖映射到公共组件。未列出的文件不开放。
+- `--term-*` 统一定义终端底色、文字、时间和级别色。`:root` 为浅色，`[data-theme="dark"]` 为深色。桥接控制台和控制中心共用同一套颜色。
 - `public/control-center/app.css` 不再有 `:root`、不再用 `prefers-color-scheme`；控制中心 `index.html` 先加载 `/shared/theme-boot.js` 与 `/shared/tokens.css`，再加载自己的 `app.css`。
 
 ### 插件 UI（现行契约）

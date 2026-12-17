@@ -57,7 +57,7 @@ qq-bridge-nexus/             ← 仓库根 = 项目根（QQ ↔ DSH 桥接）
 | `roles/` | 人格卡（`小鲸鱼.md` / `傲娇助手.md` / `README.md`）：控制台「人格与角色」页可编辑，保存即生效（二代仿真里是下一次唤醒或选「立即」时生效） | 用户内容，别乱动 |
 | `assets/` | 仓库用图片等资源（`deepseek娘.png`；`project-intro.mp4` 已改为 Release 附件、不入库） | 别加体积大的二进制 |
 | `audio/` | 默认只读音频素材库，实际位置由 `media.audio.dir` 指定 | 用户文件，不随媒体工件清理 |
-| `state/` | **运行时数据**。`inbox/` 保存事件，`extensions/` 保存扩展运行态，`model-health.json` 保存模型故障和策略。会话、角色、令牌、用量和审批独立管理 | 用户数据，禁止随运行日志清理 |
+| `state/` | **运行时数据**。`inbox/` 保存事件，`extensions/` 保存扩展运行态。会话、角色、令牌、用量和审批独立管理 | 用户数据，禁止随运行日志清理 |
 | `state/logs/` | `nexus/`、`control-center/`、`services/` 保存运行日志。`traces/` 保存追踪，`audit/` 保存审计，`archive/` 保存可选离线副本 | 只通过所属分区的管理入口清理 |
 | `docs/` | 全部文档，按用途分子目录（见第三节） | 见第三节 |
 | `node_modules/` `.npm-cache/` | 依赖与 npm 缓存 | 忽略 |

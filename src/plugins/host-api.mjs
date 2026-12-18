@@ -178,7 +178,7 @@ export function createHostApi({ id, version, permissions, config, stateDir, log,
     const allowed = key => !deps.allowConversation || deps.allowConversation(key);
     ctx.conversations = Object.freeze({
       read(key, options) {
-        if (!allowed(key)) throw Error('无权访问该会话');
+        if (!allowed(key)) throw Object.assign(Error('无权访问该会话'),{code:'conversation_denied'});
         return deps.conversations.read(key,options);
       },
       subscribe(handler) {

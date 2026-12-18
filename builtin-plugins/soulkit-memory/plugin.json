@@ -7,9 +7,8 @@
   "description": "让角色记住聊过的人和事。按角色查阅和整理记忆卡、编辑人设，在图谱中查看关联。",
   "tags": ["memory", "builtin"],
   "files": {"main": "index.mjs", "detail": "GUIDE.md", "console": "roles.html", "icon": "icon.svg"},
-  "permissions": ["state:store", "http:request", "prompt:provide", "events:observe", "action:register", "roles:read", "roles:write", "console:page"],
-  "hooks": ["onEvent", "onShutdown"],
-  "events": ["message.received", "message.delivery"],
+  "permissions": ["state:store", "http:request", "prompt:provide", "conversations:read", "action:register", "roles:read", "roles:write", "console:page"],
+  "hooks": ["onShutdown"],
   "prompt": {"blocks": [{"id": "soulkit-memory", "label": "Soulkit 记忆", "when": {"profiles": ["wake", "continuity"]}}]},
   "actions": {
     "key": "soulkit_memory", "label": "Soulkit 记忆",
@@ -49,14 +48,12 @@
       "bindings": {"visibleWhen":{"field":"serviceMode","value":"外部服务"},
         "type": "array", "title": "会话绑定", "maxItems": 500,
         "items": {
-          "type": "object", "additionalProperties": false, "required": ["key"],
+          "type": "object", "additionalProperties": false, "required": ["key", "bindingId"],
           "properties": {
             "key": {"type": "string", "title": "Nexus 会话键", "description": "填写 * 可匹配其余实际接入的会话，需要服务端动态来源和人格映射。"},
             "role": {"type": "string", "title": "限定角色（留空跟随当轮人格）"},
-            "scope": {"type": "string", "title": "首版 Soulkit 范围"},
-            "bindingId": {"type": "string", "title": "新版来源绑定"},
-            "instance": {"type": "string", "title": "新版来源实例（可覆盖顶层实例）"},
-            "legacyScope": {"type": "string", "title": "读取旧采集队列时使用的范围"}
+            "bindingId": {"type": "string", "title": "来源绑定"},
+            "instance": {"type": "string", "title": "来源实例（可覆盖顶层实例）"}
           }
         },
         "default": []

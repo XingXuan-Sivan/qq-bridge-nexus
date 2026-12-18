@@ -1,18 +1,14 @@
 import { embedded } from './embedded.mjs';
-import { createHash, createHmac, randomBytes, randomUUID } from 'node:crypto';
+import { createHash, createHmac, randomBytes } from 'node:crypto';
 
 const STORE = 'capture';
 const NODE = 'soulkit-memory';
-const MAX_PENDING = 250;
-const RECENT_DELIVERIES = 512;
 const MAX_STATE_BYTES = 4 * 1024 * 1024;
 const SOULKIT_LIMIT = 1024 * 1024;
-const LEGACY_SESSION_KEY = /^qq(?:@[A-Za-z0-9_-]{1,80})?:(?:group|private):[^\s:/\\]{1,128}$/;
 const SESSION_KEY = /^[a-z][a-z0-9_-]{0,63}(?:@[A-Za-z0-9_-]{1,80})?:[a-z][a-z0-9_-]{0,63}:[^\s:/\\]{1,128}$/;
 const ROLE = /^[a-z0-9][a-z0-9_-]{0,63}$/;
 const INSTANCE = /^[A-Za-z0-9._-]{1,80}$/;
 const TERMINAL_CAPTURE = new Set([400, 409, 410, 413]);
-const DELIVERY_STATUSES = new Set(['accepted', 'failed', 'unknown']);
 const PROMPT_WHEN = { profiles: ['wake', 'continuity'] };
 const EXPLICIT_LOOKUP = /^请查记忆\s*[:：]\s*/;
 const FOLLOW_UP = /^(?:好[的啊]?[,，。 ]*)?(?:继续(?:吧|聊|说)?|接着(?:来|说|聊)?|(?:那|再)?后来呢|那?然后呢|上次的呢|再后来怎么样了|那之后呢|还是那个.{0,10}|这次终于.{0,10}|那件事.{0,10}|那次.{0,10}|结果呢|接下来呢|之前那个.{0,10}|continue|go on|what happened next)[？?。.!！ ]*$/iu;
@@ -88,32 +84,23 @@ function configOf(ctx) {
   const literals = (config.redactLiterals ?? []).filter((value) => typeof value === 'string' && value.length > 0);
   const routes = (internal ? [] : config.bindings ?? []).flatMap((route) => {
     if (route.role !== undefined || !mapped.size) return [route];
-    if (route.legacyScope !== undefined) throw new Error('Legacy queues require an explicit role');
     return cards.map(({ role }) => ({ ...route, role }));
   });
   const explicit = new Set();
-  for (const { key, role, scope, bindingId, legacyScope, instance: source = instance } of routes) {
-    const slot = mapped.size ? JSON.stringify([key, role]) : key;
-    const v2 = bindingId !== undefined;
+  for (const { key, role, bindingId, instance: source = instance } of routes) {
+    const slot = JSON.stringify([key, role]);
     const dynamic = key === '*';
     if (!dynamic) explicit.add(key);
-    const validKey = dynamic ? mapped.size && v2 && legacyScope === undefined && /^[A-Za-z0-9_-]{1,100}$/.test(bindingId)
-      : typeof key === 'string' && (v2 ? SESSION_KEY : LEGACY_SESSION_KEY).test(key);
-    if (!validKey
-        || typeof role !== 'string' || !ROLE.test(role) || typeof source !== 'string' || !INSTANCE.test(source)
-        || bindings.has(slot) || mapped.size && (!v2 || !mapped.has(role)) || (v2 ? !identifier(bindingId) || scope !== undefined
-          || legacyScope !== undefined && !identifier(legacyScope) : !identifier(scope) || legacyScope !== undefined
-          || source !== instance)) {
-      throw new Error('Invalid or duplicate Soulkit session binding');
-    }
-    const address = v2 ? { role, binding_id: bindingId } : { role, scope };
-    const destination = hash(v2 ? [base, source, key, role, 'v2', bindingId, literals] : [base, source, key, role, scope, literals]);
-    const legacyDestination = legacyScope === undefined ? null : hash([base, source, key, role, legacyScope, literals]);
-    bindings.set(slot, { dynamic, address, instance: source, v2, destination, legacyDestination });
+    if (!(dynamic ? /^[A-Za-z0-9_-]{1,100}$/.test(bindingId) : typeof key === 'string' && SESSION_KEY.test(key))
+        || !mapped.has(role) || typeof source !== 'string' || !INSTANCE.test(source)
+        || bindings.has(slot) || !identifier(bindingId)) throw new Error('Soulkit 会话或角色绑定无效');
+    const address = { role, binding_id: bindingId };
+    const destination = hash([base, source, key, role, 'v2', bindingId, literals]);
+    bindings.set(slot, { dynamic, address, instance: source, destination });
   }
   function attach(card) {
     const destination = hash([base, instance, '*', card.role, 'v2', 'managed-live', literals]);
-    const binding = { dynamic:true, v2:true, instance, destination,
+    const binding = { dynamic:true, instance, destination,
       address:{role:card.role, binding_id:'managed-live'} };
     bindings.set(JSON.stringify(['*', card.role]), binding);
     cards.push(card);
@@ -124,7 +111,6 @@ function configOf(ctx) {
     if (!mapped.has(card.role) && !retired(ctx, base, card.role)) attach(card);
   }
   function select(sessionKey, current) {
-    if (!mapped.size) return ctx.roles ? undefined : { binding: bindings.get(sessionKey) };
     if (!current?.enabled || !current.ref || typeof sessionKey !== 'string' || !SESSION_KEY.test(sessionKey)) return;
     const matches = [];
     for (const card of cards) {
@@ -205,7 +191,7 @@ function registerMemoryActions(ctx, settings, request, ending) {
   // Identity always arrives out of band from the Nexus action dispatcher.
   const schema = ctx.actions.schema;
   const enabled = Boolean(settings?.tools && schema && ctx.actions.trustedInvocation === true
-    && (settings.creator || [...settings.bindings.values()].some((binding) => binding.v2)));
+    && (settings.creator || settings.bindings.size));
   const limitText = (value, maximum) => typeof value === 'string' ? value.slice(0, maximum) : '';
   const excerpt = (value, maximum) => {
     if (typeof value !== 'string') return '';
@@ -221,7 +207,7 @@ function registerMemoryActions(ctx, settings, request, ending) {
 
   const guarded = (handler) => async (args, invocation) => {
     const binding = settings?.select(invocation?.sessionKey, invocation?.role)?.binding;
-    if (!enabled || ending() || !binding?.v2 || !identifier(invocation?.callId) || invocation.signal?.aborted) {
+    if (!enabled || ending() || !binding || !identifier(invocation?.callId) || invocation.signal?.aborted) {
       return response('当前调用缺少 Nexus 已验证的活跃会话，或记忆工具未启用。', true);
     }
     let operation;
@@ -235,7 +221,7 @@ function registerMemoryActions(ctx, settings, request, ending) {
         const query = clean(args.quote.trim(), 500);
         const secret = ctx.state.read(STORE)?.aliasSecret;
         if (!query || !secret) return response('没有可核对的会话原文。', true);
-        const found = await request(binding, 'source-search', { ...binding.address, query, limit: 10 },
+        const found = await request('source-search', { ...binding.address, query, limit: 10 },
           settings.toolTimeout, invocation.signal);
         if (!found?.ok || ending() || invocation.signal?.aborted) return response('本轮未能核对原话。', true);
         const stream = `nexus-${alias(secret, invocation.sessionKey)}`;
@@ -256,7 +242,7 @@ function registerMemoryActions(ctx, settings, request, ending) {
       }
       const { route, fields, render } = handler(args, binding, invocation);
       operation = fields.operation;
-      const reply = await request(binding, route, { ...fields, ...binding.address }, settings.toolTimeout, invocation.signal);
+      const reply = await request(route, { ...fields, ...binding.address }, settings.toolTimeout, invocation.signal);
       if (ending() || invocation.signal?.aborted) return response('当前回合已取消。', true);
       if (!reply?.ok) {
         if (reply?.status === 404) return response('未找到可读取的记忆、证据或操作。', true);
@@ -374,7 +360,7 @@ function startSync(ctx, settings, request, ending, destinations) {
       ctx.state.write(settings.catalogKey, { cards:catalog.cards.filter(c => c.role !== role) });
     }
     const state = ctx.state.read(STORE);
-    if (state?.queue) ctx.state.write(STORE, { ...state, queue:state.queue.filter(item => item.envelope.role !== role) });
+    if (state?.queue) ctx.state.write(STORE, { ...state, queue:state.queue.filter(item => item.role !== role) });
   }
   const targets = settings?.cards.filter((c) => c.sync) ?? [];
   ctx.console?.route({ method: 'GET', path: '/roles', handler: () => {
@@ -403,11 +389,11 @@ function startSync(ctx, settings, request, ending, destinations) {
       return error(400, '卡片引用无效。');
     }
     // The console can choose a role, never an endpoint, grant or session.
-    const routes = [...settings.bindings.values()].filter(b => b.v2 && b.address.role === role);
+    const routes = [...settings.bindings.values()].filter(b => b.address.role === role);
     const ids = new Set(routes.sort((a, b) => Number(b.dynamic) - Number(a.dynamic)).map(b => b.address.binding_id));
     for (const binding_id of ids) {
       try {
-        const reply = await request({ v2: true }, 'graph', { role, binding_id, node }, 12000);
+        const reply = await request('graph', { role, binding_id, node }, 12000);
         if (reply.status === 403) continue;
         if (node && reply.status === 404) return error(404, '卡片已变更，请刷新记忆库。');
         if (reply.ok && reply.json?.role === role && (node
@@ -441,7 +427,7 @@ function startSync(ctx, settings, request, ending, destinations) {
     if (!before && (ref && !prior || ctx.roles.list().some((row) => row.name === name))) {
       throw new Error('target conflict');
     }
-    const reply = await request({ v2: true }, 'persona', { role: card.role, binding_id: card.bindingId },
+    const reply = await request('persona', { role: card.role, binding_id: card.bindingId },
       4000, controller.signal);
     if (ending()) return 'cancelled';
     if (reply.status === 410) { detach(card.role); return 'deleted'; }
@@ -505,7 +491,7 @@ function startSync(ctx, settings, request, ending, destinations) {
     const fail = (status, error) => ({ status, json: { error } });
     let reply;
     try {
-      reply = await request({ v2:true }, 'library', { ...values, action, role, binding_id:card.bindingId },
+      reply = await request('library', { ...values, action, role, binding_id:card.bindingId },
         30000, controller.signal);
     } catch { return fail(503, '无法确认结果，请刷新后再试。'); }
     if (ending()) return fail(503, '插件已重载，请刷新。');
@@ -554,7 +540,7 @@ function startSync(ctx, settings, request, ending, destinations) {
     const request_id = ctx.state.read(key)?.id ?? randomBytes(16).toString('hex');
     ctx.state.write(key, { id:request_id });
     pending = (async () => {
-      const reply = await request({v2:true}, 'libraries', {request_id, name, content, instance:settings.instance,
+      const reply = await request('libraries', {request_id, name, content, instance:settings.instance,
         client_sha256:createHash('sha256').update(settings.token).digest('hex')}, 15000, controller.signal);
       if (ending()) return fail(503,'插件已重载，请重试。');
       if (!reply.ok) return fail(503, [401,403,404].includes(reply.status)
@@ -604,29 +590,34 @@ export function activate(ctx) {
   const destinations = new Map();
   for (const binding of settings?.bindings.values() ?? []) {
     destinations.set(binding.destination, binding);
-    if (binding.legacyDestination) destinations.set(binding.legacyDestination, binding);
   }
 
-  // Nexus activates a replacement before disposing the old instance. Each write
-  // uses the latest persisted queue so either instance can finish an in-flight event.
+  // 无法从匿名请求反查会话授权，单独封存，避免错误投递。
+  const stored = ctx.state.read(STORE);
+  if (stored?.version === 1) {
+    if (stored.queue?.length) {
+      ctx.state.write('pending-' + ctx.now(),stored.queue);
+      ctx.log('已封存无法核验来源的待同步请求，共 ' + stored.queue.length + ' 条');
+    }
+    ctx.state.write(STORE,{ version:2,aliasSecret:stored.aliasSecret,sequence:stored.sequence,queue:[] });
+  }
   function readState() {
     const value = ctx.state.read(STORE);
     return {
-      version: 1,
+      version: 2,
       aliasSecret: typeof value?.aliasSecret === 'string' ? value.aliasSecret : randomBytes(32).toString('hex'),
       sequence: Number.isSafeInteger(value?.sequence) ? value.sequence : 0,
       queue: Array.isArray(value?.queue) ? value.queue : [],
-      sent: Array.isArray(value?.sent) ? value.sent.slice(-RECENT_DELIVERIES) : [],
     };
   }
 
-  function request(binding, route, body, timeoutMs = settings.timeout, signal) {
+  function request(route, body, timeoutMs = settings.timeout, signal) {
     const address = settings.local ? settings.local.status.url : settings.base;
     const admin = route === 'libraries' || body.binding_id === 'managed-persona' && ['library','persona'].includes(route)
       && settings.cards.some(c => c.created && c.role === body.role);
     const token = admin ? settings.creator : settings.token;
     if (!address || !token) return Promise.resolve({ ok:false, status:503 });
-    return ctx.http.request(`${address}/${binding.v2 ? 'v2' : 'v1'}/${route}`, {
+    return ctx.http.request(`${address}/v2/${route}`, {
       method: 'POST', json: true, redirect: 'manual', timeoutMs, signal,
       ...(['graph', 'library', 'persona'].includes(route) ? { maxBytes: 2 * 1024 * 1024 } : {}),
       headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
@@ -634,16 +625,13 @@ export function activate(ctx) {
     });
   }
 
-  function enqueue(event, binding, inbound, version) {
-    const { type, eventId, sessionKey, observedAt, data } = event;
-    const state = readState();
-    const { aliasSecret, sequence, queue } = state;
+  function captureBody(event, binding, entry, aliasSecret) {
+    const { type, sessionKey, observedAt, data } = event;
+    const { segment, version, sequence } = entry;
+    const inbound = type === 'message.received';
     const ref = (kind, value) => kind === 'actor' ? actorRef(settings, aliasSecret, sessionKey, value)
       : alias(aliasSecret, sessionKey, kind, String(value));
-    const segment = eventId.startsWith('evt-') ? ref(type, eventId) : randomUUID();
-    if (queue.some((entry) => entry.segment === segment && destinations.get(entry.destination)?.destination === binding.destination)) return;
     const segments = sanitizeSegments(data.segments, (value) => redact(value, settings.literals), ref);
-    const nextSequence = Math.max(sequence + 1, ctx.now());
     const text = inbound ? redact(data.text, settings.literals)
       : segments.filter(({ type }) => type === 'text').map(({ data }) => data.text ?? '').join('');
     const delivery = inbound ? 'observed' : data.status === 'accepted' ? 'sent' : data.status;
@@ -658,15 +646,6 @@ export function activate(ctx) {
     if (data.messageId) row.message_ref = ref('message', data.messageId);
     if (inbound) {
       row.source = data.source;
-      // A platform may replay the bot's own accepted send as a received history event.
-      // Preserve both source envelopes, but let only the delivery speak in the transcript.
-      const sent = row.message_ref && data.source === 'history'
-        && state.sent.find(item => item?.ref === row.message_ref);
-      if (sent) {
-        row.speaker = sent.speaker;
-        row.visibility = 'internal';
-        row.delivery_echo = true;
-      }
       row.occurred_at = data.occurredAt ?? null;
       row.at_self = data.atSelf === true;
       row.quote_target_is_self = data.quoteTargetIsSelf === true;
@@ -675,11 +654,6 @@ export function activate(ctx) {
         row.speaker_label = redact(String(data.author.name), settings.literals).trim().slice(0, 80);
       }
     } else {
-      if (row.message_ref && delivery === 'sent') {
-        state.sent = state.sent.filter(item => item?.ref !== row.message_ref);
-        state.sent.push({ ref: row.message_ref, speaker: row.speaker });
-        state.sent = state.sent.slice(-RECENT_DELIVERIES);
-      }
       row.status = data.status;
       row.origin = data.origin;
       if (data.attemptId) row.attempt_ref = ref('attempt', data.attemptId);
@@ -687,65 +661,86 @@ export function activate(ctx) {
         row.error_code = redact(data.error.code, settings.literals);
       }
     }
-    const envelope = { ...binding.address, ...(version ? { persona_revision: version } : {}), version: 1, instance: binding.instance,
-      stream: `nexus-${alias(aliasSecret, sessionKey)}`, segment, sequence: nextSequence, revision: 1,
+    return { ...binding.address, ...(version ? { persona_revision: version } : {}), version: 1, instance: binding.instance,
+      stream: `nexus-${alias(aliasSecret, sessionKey)}`, segment, sequence, revision: 1,
       format: 'conversation.v1', payload: { records: [row], capture: 'nexus-event-v1' } };
-    const next = [...queue, { segment, destination: binding.destination, envelope, attempts: 0, retryAt: 0 }];
-    if (queue.length >= MAX_PENDING || Buffer.byteLength(JSON.stringify(envelope)) > SOULKIT_LIMIT
-        || Buffer.byteLength(JSON.stringify({ ...state, queue: next })) > MAX_STATE_BYTES) {
-      if (!warned) ctx.log('Soulkit queue or capture size limit reached; new event is skipped');
+  }
+
+  function enqueue(event) {
+    if (ending || event.type === 'message.revoked') return;
+    const { binding, version } = settings.select(event.sessionKey,event.role) ?? {};
+    if (!binding) return;
+    const state = readState();
+    const { id, sessionKey:key, eventId } = event;
+    const segment = eventId.startsWith('evt-') ? alias(state.aliasSecret,key,event.type,eventId)
+      : alias(state.aliasSecret,key,event.type,eventId,id);
+    const sequence = Math.max(state.sequence + 1, ctx.now());
+    const item = { key, id, segment, sequence, version, role:binding.address.role,
+      destination:binding.destination, attempts:0, retryAt:0 };
+    state.sequence = sequence;
+    state.queue.push(item);
+    if (Buffer.byteLength(JSON.stringify(state)) > MAX_STATE_BYTES) {
+      if (!warned) ctx.log('记忆同步积压达到容量上限，请检查服务连接');
       warned = true;
       return;
     }
-    ctx.state.write(STORE, { ...state, sequence: nextSequence, queue: next });
+    ctx.state.write(STORE,state);
+    void flush();
   }
 
   async function drain() {
-    const ready = readState().queue.filter((entry) => destinations.has(entry.destination) && entry.retryAt <= ctx.now()).slice(0, 12);
+    const {queue,aliasSecret} = readState();
+    const ready = queue.filter(entry => entry.retryAt <= ctx.now()).slice(0,12);
     for (const entry of ready) {
       if (stopped) return;
       let acknowledged = false;
       try {
-        const binding = destinations.get(entry.destination);
-        const { scope, ...original } = entry.envelope;
-        if (binding.dynamic) {
-          const prefix = binding.address.binding_id + '.';
-          if (original.role !== binding.address.role || original.instance !== binding.instance
-              || !original.binding_id?.startsWith(prefix) || !/^[a-f0-9]{64}$/.test(original.binding_id.slice(prefix.length))) {
-            throw new Error('Invalid queued source');
-          }
+        const event = ctx.conversations.read(entry.key,{id:entry.id,changes:true}).messages[0];
+        const binding = event && settings.select(event.sessionKey,event.role)?.binding;
+        if (!event || !destinations.has(entry.destination) || binding?.destination !== entry.destination || binding.address.role !== entry.role) {
+          acknowledged = true;
+          continue;
         }
-        const body = binding.v2 && !binding.dynamic ? { ...original, ...binding.address } : entry.envelope;
-        const reply = await request(binding, 'capture', body);
+        const body = captureBody(event,binding,entry,aliasSecret);
+        if (Buffer.byteLength(JSON.stringify(body)) > SOULKIT_LIMIT) {
+          ctx.log('单条对话超过记忆服务接收上限，已跳过');
+          acknowledged = true;
+          continue;
+        }
+        const reply = await request('capture', body);
         acknowledged = reply?.ok && ['accepted', 'duplicate'].includes(reply.json?.status);
         if (TERMINAL_CAPTURE.has(reply?.status)) {
           acknowledged = true;
-          if (reply.status !== 409) ctx.log(`Soulkit capture rejected (HTTP ${reply.status}); removed from retry queue`);
+          if (reply.status !== 409) ctx.log(`记忆服务拒绝本条记录，已停止重试（HTTP ${reply.status}）`);
         }
-      } catch {
-        // A host or transport exception leaves this entry eligible for retry.
+      } catch (error) {
+        if (error?.code === 'conversation_denied') acknowledged = true;
+      } finally {
+        if (!stopped) settle(entry,acknowledged);
       }
-      if (stopped) return;
-      const state = readState();
-      const index = state.queue.findIndex((item) => item.segment === entry.segment
-        && item.destination === entry.destination && item.envelope.sequence === entry.envelope.sequence
-        && item.attempts === entry.attempts);
-      if (index === -1) continue;
-      if (acknowledged) {
-        state.queue.splice(index, 1);
-        warned = false;
-      } else {
-        const attempts = entry.attempts + 1;
-        const retryAt = ctx.now() + Math.min(60_000, 1000 * 2 ** Math.min(attempts, 6));
-        state.queue[index] = { ...entry, attempts, retryAt };
-      }
-      ctx.state.write(STORE, state);
     }
+  }
+
+  function settle(entry,acknowledged) {
+    const state = readState();
+    const index = state.queue.findIndex((item) => item.segment === entry.segment
+      && item.destination === entry.destination && item.sequence === entry.sequence
+      && item.attempts === entry.attempts);
+    if (index === -1) return;
+    if (acknowledged) {
+      state.queue.splice(index, 1);
+      warned = false;
+    } else {
+      const attempts = entry.attempts + 1;
+      const retryAt = ctx.now() + Math.min(60_000, 1000 * 2 ** Math.min(attempts, 6));
+      state.queue[index] = { ...entry, attempts, retryAt };
+    }
+    ctx.state.write(STORE, state);
   }
 
   function flush() {
     if (stopped || !settings?.capture) return Promise.resolve();
-    if (!running) running = drain().catch(() => ctx.log('Soulkit capture queue remains pending')).finally(() => { running = null; });
+    if (!running) running = drain().catch(() => ctx.log('记忆同步尚未完成，将自动重试')).finally(() => { running = null; });
     return running;
   }
 
@@ -774,17 +769,16 @@ export function activate(ctx) {
     const text = trigger?.kind === 'message' && typeof trigger.text === 'string'
       ? redact(trigger.text, settings.literals).trim() : '';
     const lookup = EXPLICIT_LOOKUP.test(text);
-    const writeHint = binding.v2 && settings.tools && ctx.actions?.trustedInvocation && !lookup && WRITE_REQUEST.test(text)
+    const writeHint = settings.tools && ctx.actions?.trustedInvocation && !lookup && WRITE_REQUEST.test(text)
       ? WRITE_HINT : '';
     const query = (lookup ? text.replace(EXPLICIT_LOOKUP, '') : text).replace(/\s+/gu, ' ').trim().slice(0, 2000).trim();
-    if (!query && (!binding.v2 || lookup)) { report?.('no-trigger'); return; }
+    if (!query && lookup) { report?.('no-trigger'); return; }
     try {
       const timeoutMs = Math.min(settings.timeout, budgetMs ?? settings.timeout);
       if (timeoutMs <= 0) { report?.('timeout'); return; }
       const payload = { ...binding.address, query };
-      if (!binding.v2 || lookup) payload.limit = 3;
-      if (!binding.v2) payload.budget = settings.budget;
-      if (binding.v2 && !lookup && trigger?.author?.id) {
+      if (lookup) payload.limit = 3;
+      if (!lookup && trigger?.author?.id) {
         const secret = ctx.state.read(STORE)?.aliasSecret;
         if (typeof secret === 'string' && secret) {
           const actor = actorRef(settings, secret, sessionKey, trigger.author.id);
@@ -800,9 +794,9 @@ export function activate(ctx) {
           }
         }
       }
-      const result = await request(binding, lookup ? 'search' : 'context', payload, timeoutMs, signal);
+      const result = await request(lookup ? 'search' : 'context', payload, timeoutMs, signal);
       if (!ending && !signal?.aborted && result?.ok) {
-        if (binding.v2 && !lookup) {
+        if (!lookup) {
           const memory = result.json?.status === 'found' && typeof result.json.text === 'string' ? result.json.text : '';
           if (!writeHint && !memory) report?.('no-match');
           return [writeHint, memory].filter(Boolean).join('\n');
@@ -821,10 +815,12 @@ export function activate(ctx) {
     render: ({ prepared }) => prepared?.[NODE] ?? '' });
   registerMemoryActions(ctx, settings, request, () => ending);
   const stopSync = startSync(ctx, settings, request, () => ending, destinations);
+  const unsubscribe = settings?.capture ? ctx.conversations.subscribe(enqueue) : null;
   const timer = settings?.capture ? setInterval(() => { void flush(); }, settings.period) : null;
   timer?.unref();
   function dispose() {
     stopped = ending = true;
+    unsubscribe?.();
     for (const key of topics.keys()) takeTopic(key);
     stopSync();
     settings?.local?.release();
@@ -832,16 +828,6 @@ export function activate(ctx) {
   }
 
   return { dispose, hooks: {
-    onEvent(event) {
-      if (ending || !settings?.capture || event?.version !== 1) return;
-      const { binding, version } = settings.select(event.sessionKey, event.role) ?? {};
-      if (!binding || !binding.v2 && event.address?.platform !== 'qq' || typeof event.eventId !== 'string') return;
-      const { type, data } = event;
-      const inbound = type === 'message.received' && typeof data?.text === 'string';
-      if (!inbound && !(type === 'message.delivery' && DELIVERY_STATUSES.has(data?.status))) return;
-      enqueue(event, binding, inbound, version);
-      void flush();
-    },
     async onShutdown() {
       ending = true;
       if (timer) clearInterval(timer);

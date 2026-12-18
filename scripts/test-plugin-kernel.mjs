@@ -21,6 +21,7 @@ import { createPluginKernel, pluginIdFromPath } from '../src/plugins/kernel.mjs'
 import { createPromptRegistry } from '../src/runtime/prompt-nodes.mjs';
 import { buildPromptTree } from '../src/runtime/prompt-tree.mjs';
 import { createHostApi } from '../src/plugins/host-api.mjs';
+import { createConversations } from '../src/observability/conversations.mjs';
 import { buildMessageReceived } from '../src/plugins/event-envelope.mjs';
 import { pluginGroupsOf, resetPluginGroups } from '../src/actions/registry.mjs';
 import { transportRegistry } from '../src/user-side/user-platform.mjs';
@@ -1608,4 +1609,30 @@ test('市场接缝（X2）：安装写 origin、状态下发 market 段、开关
     await kernel.shutdown();
     fs.rmSync(root, { recursive: true, force: true });
   }
+});
+
+test('对话订阅复用插件派发队列，遵守会话权限、重载和停用',async t=>{
+  const {root,pluginsDir,stateDir}=makeTempRoot();
+  writePlugin(pluginsDir,'reader',`
+    export function activate(ctx) {
+      ctx.conversations.subscribe(record=>{
+        const {messages}=ctx.conversations.read(record.sessionKey,{id:record.id});
+        ctx.state.write('seen',[...(ctx.state.read('seen') ?? []), messages[0].text]);
+      });
+    }`,{permissions:['state:store','conversations:read'],hooks:[]});
+  const conversations=createConversations(stateDir,{redact:s=>s,warn:assert.fail});
+  const kernel=await startKernel(root,{deps:{conversations,allowConversation:key=>key==='qq:group:1'}});
+  t.after(async()=>{await kernel.shutdown(); conversations.close(); fs.rmSync(root,{recursive:true,force:true});});
+  await kernel.init();
+  const publish=async(text,sessionKey)=>{
+    conversations.record(messageEnvelope({text,messageId:text,sessionKey}));
+    await new Promise(resolve=>setImmediate(resolve));
+  };
+  await publish('first');
+  await publish('denied','qq:group:2');
+  assert.ok((await kernel.reload('reader')).ok);
+  await publish('second');
+  await kernel.disable('reader');
+  await publish('omitted');
+  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(stateDir,'plugins','reader','seen.json'),'utf8')),['first','second']);
 });

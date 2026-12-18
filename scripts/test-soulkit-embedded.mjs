@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {setTimeout as wait} from 'node:timers/promises';
+import { createConversations } from '../src/observability/conversations.mjs';
 import { createHostApi } from '../src/plugins/host-api.mjs';
 import { normalizeConfigSchema, applyPluginConfig } from '../src/plugins/config-schema.mjs';
 import { activate } from '../builtin-plugins/soulkit-memory/index.mjs';
@@ -21,6 +22,8 @@ async function until(check) {
 
 test('新装随插件启动，建库、记忆、重载和停服（仅本机临时目录）', async t => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(),'soulkit-'));
+  const conversations = createConversations(dir,{redact:s=>s, warn:assert.fail});
+  let offline = true;
   const cards = [];
   let base, prompt, actions;
   const roles = {
@@ -36,12 +39,13 @@ test('新装随插件启动，建库、记忆、重载和停服（仅本机临�
     const config = applyPluginConfig(schema,settings).value;
     const routes = {};
     const ctx = createHostApi({id:manifest.id, permissions:manifest.permissions, config,
-      stateDir:dir, log:console.log, deps:{roles,
+      stateDir:dir, log:console.log, deps:{roles,conversations,
         registerConsoleRoute(d){routes[d.path]=d.handler;},
         registerPromptBlock(d){prompt=d;},
         registerPluginActions(d){actions=d;},
         fetch(url,opts) {
           assert.equal(new URL(url).hostname,'127.0.0.1');
+          if (offline && url.endsWith('/capture')) return new Response('',{status:503});
           base = new URL(url).origin;
           return fetch(url,opts);
         },
@@ -65,11 +69,15 @@ test('新装随插件启动，建库、记忆、重载和停服（仅本机临�
   const text='请记住，周四一起读第三章';
   const when=new Date().toISOString();
   const persona={...cards[0],enabled:true};
-  first.plugin.hooks.onEvent({version:1,type:'message.received',sessionKey,eventId:'evt-isolated-01',role:persona,
+  const delivered = conversations.record({version:1,type:'message.received',sessionKey,eventId:'evt-isolated-01',role:persona,
     address:{platform:'demo',account:'',conversation:{type:'group',id:'fixture'}},observedAt:when,
     data:{source:'live',occurredAt:when,author:{id:'u',name:'User'},messageId:'m',stable:true,text,
       segments:[{type:'text',data:{text}}]}});
   assert.equal((await first.call('/roles')).json.pending,1);
+  assert.equal(first.ctx.state.read('capture').queue[0].id,delivered.id);
+  assert.ok(!JSON.stringify(first.ctx.state.read('capture')).includes(text));
+  assert.equal(delivered.role.content,undefined);
+  offline = false;
   await until(async()=> (await first.call('/graph',{role})).json.nodes?.some(n=>n.type==='memory'));
   const recalled = await prompt.prepare({sessionKey,role:persona,trigger:{kind:'message',text:'请查记忆：周四'},budgetMs:1200});
   assert.match(recalled,/第三章/);
@@ -108,5 +116,6 @@ test('新装随插件启动，建库、记忆、重载和停服（仅本机临�
   await third.plugin.hooks.onShutdown();
   await until(async()=> fetch(thirdAddress+'/healthz').then(()=>false,()=>true));
   await wait(300);
+  conversations.close();
   fs.rmSync(dir,{recursive:true,force:true,maxRetries:4});
 });

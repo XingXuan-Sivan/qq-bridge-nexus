@@ -116,6 +116,7 @@ export async function showFilters({request,confirm,nameOf,filter,apply}) {
       const criteria = {...filter};
       for (const field of fields) delete criteria[field.name];
       Object.assign(criteria,read());
+      if (criteria.event || criteria.component) delete criteria.minLevel;
       criteria.end ||= Date.now();
       if (await confirm('导出日志','按当前条件导出 '+(criteria.source ? nameOf(criteria.source) : '全部可见来源')+
         ' 截至 '+time(criteria.end)+' 的最近 10000 条记录。第三方输出可能包含隐私信息，请妥善保管。','导出')) {

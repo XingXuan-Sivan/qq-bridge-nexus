@@ -617,7 +617,7 @@ test('启动日志：始终只给令牌文件位置', async () => {
   const token = cc1.token;
   await cc1.shutdown('test');
   const firstText = first.join('\n');
-  assert.match(firstText, /^WebUI 地址：\\n\t内网：http:\/\/127\.0\.0\.1:\d+$/m, '地址块只有地址行');
+  assert.match(firstText, /^WebUI 地址：\n\t内网：http:\/\/127\.0\.0\.1:\d+$/m, '地址块只有地址行');
   assert.ok(!firstText.includes('\t令牌：'), '令牌不得混进地址块');
   assert.ok(firstText.includes('控制台令牌保存在 state/control-center-token'));
   assert.ok(!firstText.includes(token));

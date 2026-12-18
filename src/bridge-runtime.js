@@ -1713,11 +1713,11 @@ function releaseLock() {
 // ── 工具 ────────────────────────────────────────────────────────────────────
 function noteSchedulingEvent(kind, fields = {}) {
   const { message, level } = schedulingLog(kind, fields);
-  runtimeLogs.record('scheduling.' + kind, { at: new Date().toISOString(), kind, ...fields }, message, level);
+  runtimeLogs.record('scheduling.' + kind, { at: new Date().toISOString(), kind, ...fields }, message, level, true, level === 'DEBUG');
 }
 
 function noteOutboundQuote(key, decision) {
-  runtimeLogs.record('outbound', { at: new Date().toISOString(), key, quote: decision }, '已选择消息引用方式', 'DEBUG');
+  runtimeLogs.record('outbound', { at: new Date().toISOString(), key, quote: decision }, '已选择消息引用方式', 'DEBUG', true, true);
 }
 
 /**
@@ -10383,7 +10383,7 @@ function pluginSessionKey(entry) {
     const at = new Date().toISOString();
     try {
       for (const merge of merges) {
-        runtimeLogs.record('split-merges', { at, key, ...merge }, '合并相邻消息分段', 'DEBUG');
+        runtimeLogs.record('split-merges', { at, key, ...merge }, '合并相邻消息分段', 'DEBUG', true, true);
       }
     } catch (error) {
       log(`[outbox] 拆句台账写入失败：${error?.message ?? error}`);
@@ -14269,7 +14269,7 @@ function pluginSessionKey(entry) {
       noteWakeBudget({ key, sessionId, reason, kind: 'midturn', outcomes, totalChars: text.length,
         nodes: assembled.report.nodes });
       turns.touch(key);
-      log(`[wake] 回合进行中，把 ${count} 条新消息直接注进去 ${key}（${reason}）`);
+      runtimeLogs.record('turn.append', {key,count,reason}, key + ' 已向当前回合追加 ' + count + ' 条消息');
       return true;
     } catch (error) {
       noteSchedulingEvent('inject', { key, reason, ok: false, error: String(error?.message ?? error) });

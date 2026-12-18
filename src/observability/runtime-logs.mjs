@@ -41,7 +41,7 @@ export function createRuntimeLogs(state, host = process) {
     run.append({ level:'WARN', component:'recorder', message:'使用本进程应急日志段' });
     return { store,run };
   } });
-  function record(event, fields, message, level = 'INFO', echo = true) {
+  function record(event, fields, message, level = 'INFO', echo = true, retain = false) {
     const attrs = { ...fields };
     if (attrs.key) {
       attrs.platform ??= String(attrs.key).split(/[:@]/)[0];
@@ -49,7 +49,7 @@ export function createRuntimeLogs(state, host = process) {
     }
     if (attrs.sessionId) attrs.sessionId = logRef(attrs.sessionId);
     if (attrs.error) attrs.error = String(attrs.error).slice(0,160);
-    channel.append({ event, level, component:event.split('.')[0], message, attributes:attrs, echo });
+    channel.append({ event, level, component:event.split('.')[0], message, attributes:attrs, echo, retain });
   }
   return { ...channel, record, ...incidentLog(record) };
 }

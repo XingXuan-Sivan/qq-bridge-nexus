@@ -64,13 +64,13 @@ await test('段内普通消息直达调度器，不再攒到 3 条', async () =>
 
     // 一条既没 @ 也没引用的普通群消息：段外会被 noteBacklogArrivalV2 攒着，段内必须直接进调度器。
     await h.handleIncoming('group', GROUP, groupMsg(5001, '随便聊一句'), h.cfg);
-    await waitFor(async () => (await h.logEvents('scheduling')).some((row) => row.kind === 'ambient'), { label: 'ambient 台账' });
+    await waitFor(async () => (await h.logEvents('scheduling.ambient')).some((row) => row.kind === 'ambient'), { label: 'ambient 台账' });
 
-    const rows = await h.logEvents('scheduling');
+    const rows = await h.logEvents('scheduling.ambient');
     const ambient = rows.find((row) => row.kind === 'ambient');
     assert.equal(ambient.key, h.logRef(KEY));
     assert.equal(ambient.runId, before.runId, 'ambient 要记在同一个段里');
-    assert.ok(!rows.some((row) => row.kind === 'backlog'), '段内不该再走积压攒批');
+    assert.ok(!(await h.logEvents('scheduling.backlog')).length, '段内不该再走积压攒批');
     // 段没有因为这条消息被丢掉（要么排队等续，要么已经开了增量回合）。
     const after = h.wakeScheduler.stateOf(KEY);
     assert.equal(after.runId, before.runId);

@@ -78,7 +78,7 @@ export function logViewer(host,{
   const filters = [];
   const {sources=control && !source,level=true,batch=true,advanced=true,search=true,settings=!!confirm,clear:canClear=true,screen=true,extra=[]} = toolbar;
   if (sources) filters.push({id:'source',label:'来源',options:options([['','全部来源']])});
-  if (level) filters.push({id:'level',label:'级别',options:options([['','全部级别'],...levels,'UNKNOWN'])});
+  if (level) filters.push({id:'level',label:'级别',options:options([['','常规级别'],['all','全部级别'],...levels,'UNKNOWN'])});
   const allRuns = ['','全部启动批次'];
   if (batch) filters.push({id:'runId',label:'启动批次',options:options([allRuns])});
   host.classList.add('log-desk');
@@ -117,11 +117,12 @@ export function logViewer(host,{
     const query = {...applied};
     if (searchBox?.value.trim()) query.search = searchBox.value.trim();
     for (const el of host.querySelectorAll('[data-filter]')) {
-      if (!el.value) continue;
+      if (!el.value || el.dataset.filter==='level' && el.value==='all') continue;
       const parse = extra.find(x=>x.id===el.dataset.filter)?.parse;
       if (parse) Object.assign(query,parse(el.value));
       else query[el.dataset.filter] = el.value;
     }
+    if (level && !$('[data-filter=level]')?.value && !query.event && !query.component && !query.search) query.minLevel = 'INFO';
     if (source) query.source = source;
     return query;
   }
@@ -313,7 +314,7 @@ export function logViewer(host,{
     const result = await command(text);
     if (!result) return false;
     if (result.clear) { clear(); return; }
-    if (Object.values(filter).some(Boolean)) { apply({},true); }
+    if (Object.keys(filter).some(key => key !== 'minLevel' && filter[key])) { apply({},true); }
     else pause(false);
     if (!result.ok) note.textContent = result.error || '命令执行失败，请查看日志。';
   },error);

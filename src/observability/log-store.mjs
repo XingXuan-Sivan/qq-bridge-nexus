@@ -291,7 +291,7 @@ export function createLogStore({ root, now = Date.now, output, redact = clean, c
       if (closed) return;
       const ts = now();
       const level = levels.includes(input.level) ? input.level : 'UNKNOWN';
-      if (input.raw == null && rank(level) < 2 && rank(level) < rank(p.level) &&
+      if (!input.retain && input.raw == null && rank(level) < 2 && rank(level) < rank(p.level) &&
           !(p.debugUntil > ts && input.component === p.debugComponent)) return;
       if (queued > (rank(level) >= 3 ? 4 : 3) * MB) { state.dropped++; return; }
       if (ts > lastTick) { lastTick = ts; tick = 0; }

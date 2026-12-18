@@ -70,7 +70,7 @@ export function logClient({ headers = {}, unauthorized = () => location.reload()
 // 宿主决定来源与权限。工具栏、历史加载、详情和命令输入可以独立启用。
 export function logViewer(host,{
   client, control = false, confirm, command, toolbar = {}, history = true, details = true,
-  fill = false, source = '', nameOf = id=>id==='nexus' ? 'Nexus' : id, formatMessage,
+  fill = false, source = '', nameOf = id=>id==='nexus' ? 'Nexus' : id, formatPrefix,
 }) {
   const {request,follow} = client;
   const $ = s=>host.querySelector(s);
@@ -139,8 +139,9 @@ export function logViewer(host,{
     template.innerHTML = fresh.map(row=>{
       const tone = row.level === 'FATAL' ? 'error' : row.level.toLowerCase();
       return terminalLineHtml({
-        tone,time:time(row.ts),tag:row.level,prefix:formatMessage ? '' : '['+nameOf(row.source)+' / '+row.component+']',
-        text:formatMessage?.(row) ?? row.message,
+        tone,time:time(row.ts),tag:row.level,
+        prefix:formatPrefix?.(row) ?? '['+nameOf(row.source)+' / '+row.component+']',
+        text:row.message,
       });
     }).join('');
     const nodes = template.content;

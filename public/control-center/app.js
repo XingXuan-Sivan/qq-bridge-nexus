@@ -180,8 +180,8 @@ import { logClient, logViewer } from '/shared/components/terminal/log-reader.js'
         return {attribute:raw.slice(0,at),value:raw.slice(at+1)};
       },
     },minLevel]},
-    formatMessage({attributes:{instance,scope,account},message}) {
-      return '['+[instance || scope || '接口平台',account].filter(Boolean).join(' ')+'] '+message;
+    formatPrefix({attributes:{instance,scope,account}}) {
+      return '['+[instance || scope || '接口平台',account].filter(Boolean).join(' ')+']';
     },
   });
 

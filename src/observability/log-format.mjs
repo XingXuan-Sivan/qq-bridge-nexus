@@ -94,6 +94,19 @@ export function createLineReader(emit, { encoding = 'utf-8', max = 16384 } = {})
   };
 }
 
+const graphemes = new Intl.Segmenter(undefined, { granularity:'grapheme' });
+const wideCell = /[\p{Script=Han}\p{Script=Hangul}\p{Script=Hiragana}\p{Script=Katakana}\p{Emoji_Presentation}\u3000-\u303f\uff01-\uff60\uffe0-\uffe6\ufe0f]/u;
+
+function prefixColumns(prefix) {
+  if (/^[\x20-\x7e]+$/.test(prefix)) return prefix.length;
+  let columns = 0;
+  for (const {segment} of graphemes.segment(prefix)) {
+    if (segment === '\t') columns += 8 - columns % 8;
+    else if (!/^[\p{Mark}\p{Cf}]+$/u.test(segment)) columns += wideCell.test(segment) ? 2 : 1;
+  }
+  return columns;
+}
+
 export function renderLine(row) {
   if (row.format === 'jsonl') return JSON.stringify(row);
   const date = new Date(row.observedAt);
@@ -105,7 +118,8 @@ export function renderLine(row) {
     .filter(k => row.attributes?.[k] != null).map(k => ' ' + k + '=' + row.attributes[k]).join('');
   const prefix = time + ' ' + (row.level === 'UNKNOWN' ? '-----' : row.level.padEnd(5)) +
     ' [' + (row.source === 'nexus' ? 'Nexus' : row.source) + ' / ' + row.component + '] ';
-  return prefix + row.message.replaceAll('\n', '\n' + ' '.repeat(prefix.length)) + tags;
+  if (!row.message.includes('\n')) return prefix + row.message + tags;
+  return prefix + row.message.replaceAll('\n', '\n' + ' '.repeat(prefixColumns(prefix))) + tags;
 }
 
 export function terminalWriter({ stdout = process.stdout, stderr = process.stderr } = {}) {

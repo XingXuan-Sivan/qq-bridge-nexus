@@ -46,7 +46,7 @@
 }
 .terminal-prefix {
   flex: none;
-  max-width: 40%;
+  max-width: calc(100% - 1ch);
   overflow-wrap: anywhere;
   margin-right: 1ch;
 }
@@ -96,10 +96,9 @@
 .terminal-line[role=button]:is(:hover,:focus-visible) { background: color-mix(in srgb,var(--accent) 14%, transparent); }
 .log-area .terminal-tag { flex: none; min-width: 5ch; }
 .log-json { white-space: pre-wrap; overflow-wrap: anywhere; }
-@media (max-width: 600px) {
-  .log-area .terminal-line { flex-wrap: wrap; }
-  .log-area .terminal-text { flex-basis: 100%; }
-}
+/* 前缀和正文放不下时，正文整列移到下一行，续行仍从正文起点开始。 */
+.log-area .terminal-line { flex-wrap: wrap; }
+.log-area .terminal-text { flex-basis: max(48ch, 50%); }
 
 .terminal-command { display: flex; align-items: center; gap: 8px; }
 .terminal-command input { flex: 1; min-width: 0; font-family: var(--font-mono); }

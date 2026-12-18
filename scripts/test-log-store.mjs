@@ -199,6 +199,15 @@ test('多行正文保留缩进和字面反斜杠，元数据不能伪造换行',
   assert.match(renderLine(row),/ui foo\] 地址\n +\t内网\n +\n +公网\\n$/);
 });
 
+test('文本终端按显示列对齐中文、组合字符和表情后的续行',()=>{
+  const row = { observedAt:'2026-01-01T00:00:00Z', source:'nexus', level:'INFO', message:'正文\n继续' };
+  for (const [component,width] of [['test',4],['测试',4],['e\u0301',1],['👩‍💻',2]]) {
+    const [,second] = renderLine({...row,component}).split('\n');
+    // 时间 29 列、级别 5 列、两处空格、来源及括号分隔符 11 列。
+    assert.equal(second,' '.repeat(47+width)+'继续',component);
+  }
+});
+
 test('空回看不刷屏，同类异常汇总，不同原因立即记录',()=>{
   assert.equal(schedulingLog('run_check',{open:false}).level,'TRACE');
   assert.match(schedulingLog('run_check',{open:true,pending:2}).message,/2 条/);

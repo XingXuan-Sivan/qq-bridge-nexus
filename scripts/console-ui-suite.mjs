@@ -113,6 +113,34 @@ try {
     assert.equal(await page.locator('#mainNav details').count(), 0, '导航不再用折叠分组');
     assert.equal(await page.locator('#mainNav [data-view]').count(), 12, '三组下共 12 个入口：注入块独立成页，导航为 11 页 + 注入块');
   });
+  if (!original) await test('终端按容器宽度排列实例前缀，自动折行与正文换行对齐', async () => {
+    const [wide,narrow] = await page.evaluate(async () => {
+      const {logViewer} = await import('/console/components/terminal/log-reader.js');
+      const host = document.body.appendChild(document.createElement('div'));
+      const row = { id:'1', source:'platform', ts:Date.now(), component:'stdout', level:'WARN',
+        message:'首行'+'消息正文'.repeat(36)+'\n换行' };
+      const viewer = logViewer(host,{ toolbar:false, history:false, details:false,
+        formatPrefix:()=>'[snowluma-main]',
+        client:{follow(filter,receive){ receive({rows:[row]},true); return ()=>{}; }} });
+      try {
+        viewer.open();
+        const line = host.querySelector('.terminal-line');
+        const text = line.querySelector('.terminal-text').firstChild;
+        const range = document.createRange();
+        return [940,460].map(width=>{
+          host.style.width = width+'px';
+          range.selectNodeContents(text);
+          const rects = [...range.getClientRects()].filter(r=>r.width>0);
+          return { prefix:line.textContent.includes('[snowluma-main]'), wrapped:rects.length>2,
+            aligned:rects.every(r=>Math.abs(r.left-rects[0].left)<1),
+            indent:Math.round(rects[0].left-line.getBoundingClientRect().left) };
+        });
+      } finally { viewer.leave(); host.remove(); }
+    });
+    assert.equal(narrow.indent,0);
+    assert.ok(wide.indent>0);
+    for (const result of [wide,narrow]) assert.ok(result.prefix && result.wrapped && result.aligned);
+  });
   async function hydrate(view) {
     await page.evaluate(v => { if (location.hash !== `#${v}`) location.hash = `#${v}`; }, view);
     // 片段 HTML 到位 ≠ 页面可用：字段由 fields.js 的规格在 init() 里渲染（router 在 init 之后打 pageReady）。

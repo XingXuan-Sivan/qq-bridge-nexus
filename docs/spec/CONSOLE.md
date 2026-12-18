@@ -362,7 +362,7 @@ tileHtml({ id, title, icon, badges, meta, description, tags, facts, error, actio
 
 ### 日志与运维
 
-`operations` 的标签依次为「日志」「对话」「运维操作」。日志设置通过工具栏按钮打开标准弹窗。两端共用 `components/terminal/log-reader.js`，由 `terminalHtml` 和 `terminalLineHtml` 渲染终端，表单、工具栏和状态摘要使用共用组件。桥接与控制中心分别提供鉴权与操作确认。接口见[运维规范](OPS_SPEC.md)。
+`operations` 的标签依次为「日志」「对话」「运维操作」。日志设置通过工具栏按钮打开标准弹窗。两端共用 `components/terminal/log-reader.js`，由 `terminalHtml` 和 `terminalLineHtml` 渲染终端，表单、工具栏和状态摘要使用共用组件。桥接与控制中心分别提供鉴权与操作确认。定制日志行前缀时通过 `formatPrefix(row)` 提供纯文本，正文单独取自 `row.message`。终端按容器可用宽度排版，换行保留正文自身的缩进。接口见[运维规范](OPS_SPEC.md)。
 
 工具栏使用 `tableToolbarHtml`，最左侧用 `leading` 放筛选按钮，接着排列来源、级别、启动批次和搜索框。切换来源后重置批次。右侧依次为日志设置、清屏和全屏。清屏仅清空当前显示，保留查询条件和日志订阅。搜索停顿 300 毫秒或按回车时提交。打开筛选弹窗时按来源和批次加载候选，组件与事件名联动，平台和插件合并登记项和实际记录值。共用选择控件，保留已选值。筛选弹窗使用独立草稿，取消保留查询，重置清除全部条件。设置和详情使用 `modalHtml`，内容区采用 `card-stack`、`surface` 卡片和折叠组。关联日志在展开后加载，使用自适应宽度的分页表格。
 

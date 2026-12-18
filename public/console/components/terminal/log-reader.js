@@ -76,20 +76,24 @@ export function logViewer(host,{
   const $ = s=>host.querySelector(s);
   const button = name=>$('[data-act="'+name+'"]');
   const filters = [];
-  const {sources=control && !source,level=true,advanced=true,search=true,settings=!!confirm,screen=true,extra=[]} = toolbar;
+  const {sources=control && !source,level=true,batch=true,advanced=true,search=true,settings=!!confirm,clear:canClear=true,screen=true,extra=[]} = toolbar;
   if (sources) filters.push({id:'source',label:'来源',options:options([['','全部来源']])});
   if (level) filters.push({id:'level',label:'级别',options:options([['','全部级别'],...levels,'UNKNOWN'])});
+  const allRuns = ['','全部启动批次'];
+  if (batch) filters.push({id:'runId',label:'启动批次',options:options([allRuns])});
   host.classList.add('log-desk');
   host.classList.toggle('log-desk--standalone',!fill);
   host.innerHTML = (toolbar ? tableToolbarHtml({
-    filters:[...filters,...extra],
-    beforeSearch:advanced ? actions(['filters','筛选']) : '',
+    leading:advanced ? actions(['filters','筛选']) : '',
+    filters:[...extra,...filters],
     search:search ? {id:host.id+'-search',placeholder:'搜索日志或回合编号'} : null,
-    actions:actions(settings && ['settings','日志设置'],screen && ['screen','全屏']),
+    actions:actions(settings && ['settings','日志设置'],canClear && ['clear','清屏'],screen && ['screen','全屏']),
   }) : '')+'<div class="log-area">'+terminalHtml({height:0,label:'日志内容'})+
     actions(['bottom','回到底部'])+'</div><div role="status" class="log-note"></div><div role="alert" class="log-note"></div>';
   const term = $('.terminal'), note = $('[role=alert]'), state = $('[role=status]');
   const searchBox = $('[data-table-search]'), partition = $('[data-filter=source]');
+  const runs = $('[data-filter=runId]');
+  let catalog;
   button('bottom').hidden = true;
   let stop, filter, cursor, scope, paused = false, count = 0, loading = false, trimmed = false, debounce, pending = [], generation = 0;
   let applied = {};
@@ -98,6 +102,16 @@ export function logViewer(host,{
   function action(id,fn) {
     const item = button(id);
     if (item) item.onclick = async () => { try { await fn(); } catch (e) { error(e); } };
+  }
+  function refreshRuns() {
+    if (!runs || !catalog) return;
+    const selectedSource = source || partition?.value;
+    const choices = catalog.filter(entry=>!selectedSource || entry.source===selectedSource)
+      .flatMap(entry=>entry.runs.map(id=>{
+        const prefix = !selectedSource && partition ? nameOf(entry.source)+' · ' : '';
+        return [id,prefix+time(Number(id.split('-')[0]))+' · '+id.slice(-5)];
+      })).sort(([a],[b])=>b.localeCompare(a));
+    pick(runs,[allRuns,...choices]);
   }
   function readFilter() {
     const query = {...applied};
@@ -171,6 +185,9 @@ export function logViewer(host,{
     button('bottom').textContent = count ? '回到底部 · '+count+' 条' : '回到底部';
   }
   function clear(placeholder = '已清屏，等待新记录…') {
+    // 清屏使尚未返回的历史查询失效，后续增量仍由当前订阅接收。
+    generation++;
+    loading = false;
     ids.clear();
     trimmed = false;
     cursor = null;
@@ -194,17 +211,34 @@ export function logViewer(host,{
     clear('正在读取日志…');
     note.textContent = '';
     filter = readFilter();
-    loading = false;
+    const initial = generation;
     const {signal} = scope;
-    if (partition && (entering || partition.options.length===1)) {
-      request('storage',{},signal).then(({sources})=>{
+    if ((partition || runs) && (entering || !catalog)) {
+      catalog = null;
+      if (runs) runs.disabled = true;
+      request('storage',source ? {source} : {},signal).then(({sources})=>{
         if (signal.aborted) return;
-        const current = partition.value;
-        pick(partition,[['','全部来源'],...sources.map(x=>[x.source,nameOf(x.source)])]);
-        if (current!==partition.value) partition.dispatchEvent(new Event('change'));
+        catalog = sources.map(({source,runs})=>({source,runs}));
+        if (partition) pick(partition,[['','全部来源'],...catalog.map(x=>[x.source,nameOf(x.source)])]);
+        refreshRuns();
+        if (runs) runs.disabled = false;
+        if (filter.source!==(source || partition?.value || undefined) || filter.runId!==(runs?.value || undefined)) open();
       }).catch(error);
     }
     stop = follow(filter,(page,first)=>{
+      if (signal.aborted || (first && initial!==generation)) return;
+      if (!first && catalog && runs) {
+        let changed = false;
+        for (const row of page.rows) {
+          const entry = catalog.find(x=>x.source===row.source);
+          if (entry && !entry.runs.includes(row.runId)) {
+            entry.runs.unshift(row.runId);
+            entry.runs.length = Math.min(entry.runs.length,200);
+            changed = true;
+          }
+        }
+        if (changed) refreshRuns();
+      }
       if (page.gap) note.textContent = '部分日志缺失或达到扫描上限，请缩小时间范围。';
       if (first) {
         cursor = page.more ? page.before : null;
@@ -226,13 +260,17 @@ export function logViewer(host,{
     if (reset) {
       if (searchBox) searchBox.value = '';
       for (const el of host.querySelectorAll('[data-filter]')) el.value = '';
+      refreshRuns();
     }
     const n = Object.keys(draft).length;
     if (button('filters')) button('filters').textContent = n ? '筛选 ('+n+')' : '筛选';
     open();
   }
   for (const el of host.querySelectorAll('[data-filter]')) el.onchange = ()=>{
-    if (el===partition) delete applied.runId;
+    if (el===partition && runs) {
+      runs.value = '';
+      refreshRuns();
+    }
     apply(applied);
   };
   if (searchBox) {
@@ -269,6 +307,7 @@ export function logViewer(host,{
   });
   action('settings',()=>showSettings({request,confirm,control,nameOf,source:filter.source}));
   action('bottom',()=>pause(false));
+  action('clear',clear);
   if (command) bindTerminalCommand($('.log-area'), async text=>{
     const result = await command(text);
     if (!result) return false;

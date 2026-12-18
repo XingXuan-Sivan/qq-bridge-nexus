@@ -270,6 +270,11 @@ try {
       await page.waitForFunction(()=>document.querySelector('#logSettings .log-stat')?.textContent.includes('state/logs/nexus'));
       assert.ok(await page.locator('#logSettings .modal-foot [data-act=save]').isVisible());
       assert.equal(await page.locator('#logSettings [data-table-refresh]').count(),0);
+      assert.deepEqual(await page.locator('#log-policy h4, #log-policy summary').allTextContents(),['日志策略','清理日志','高级设置']);
+      const cleanup = page.locator('#log-cleanup.card--surface [data-act=cleanup]');
+      assert.equal(await cleanup.innerText(),'清理');
+      await cleanup.click();
+      await page.locator('#logSettings .modal-status').filter({hasText:'请选择'}).waitFor();
       await page.click('#logSettings #log-policy summary');
       await page.locator('#logSettings [role=switch]').waitFor({timeout:3000});
       await page.click('#logSettings .modal-close');
@@ -294,6 +299,7 @@ try {
       assert.match(await page.locator('#opsReader .terminal').innerText(),/离线订阅测试/);
       await page.locator('#opsReader .terminal-line').filter({hasText:'离线订阅测试'}).click();
       const detail = page.locator('#logDetail');
+      assert.deepEqual(await detail.locator('summary').allTextContents(),['完整记录','关联日志']);
       await detail.locator('#logRelated summary').click();
       await detail.getByText('平台回执',{exact:true}).waitFor();
       assert.match(await detail.innerText(),/本次查询无记录/);
@@ -304,9 +310,31 @@ try {
       await detail.locator('tr').filter({hasText:'入站会话测试'}).locator('button').click();
       await detail.locator('[data-act=back]').click();
       await detail.locator('.modal-close').click();
-      assert.ok(await page.locator('#opsReader').evaluate(host=>
-        host.querySelector('[data-act=filters]').getBoundingClientRect().right <= host.querySelector('[data-table-search]').getBoundingClientRect().left));
+      const toolbar = page.locator('#opsReader .table-toolbar');
+      assert.deepEqual(await toolbar.locator('.table-toolbar-side button').allTextContents(),['日志设置','清屏','全屏']);
+      assert.ok(await toolbar.evaluate(host=>{
+        const first = host.querySelector('.table-toolbar-main').firstElementChild;
+        return first.contains(host.querySelector('[data-act=filters]')) &&
+          host.querySelector('[data-act=filters]').getBoundingClientRect().right <= host.querySelector('[data-table-search]').getBoundingClientRect().left &&
+          host.querySelector('[data-filter=level]').getBoundingClientRect().right <= host.querySelector('[data-filter=runId]').getBoundingClientRect().left &&
+          host.querySelector('[data-filter=runId]').getBoundingClientRect().right <= host.querySelector('[data-table-search]').getBoundingClientRect().left;
+      }));
+      const batch = toolbar.locator('[data-filter=runId]');
+      await batch.locator('option').nth(1).waitFor({state:'attached'});
+      await batch.selectOption({index:1});
+      assert.ok(await batch.inputValue());
+      await page.locator('#opsReader .terminal-line').filter({hasText:'离线订阅测试'}).waitFor();
+      await toolbar.locator('[data-act=clear]').click();
+      assert.equal(await page.locator('#opsReader .terminal-line').count(),0);
+      fixture.run.append({level:'INFO',message:'清屏后新记录',event:'test'});
+      await page.locator('#opsReader .terminal-line').filter({hasText:'清屏后新记录'}).waitFor();
+      assert.doesNotMatch(await page.locator('#opsReader .terminal').innerText(),/离线订阅测试/);
       await page.click('#opsReader [data-act=filters]');
+      await page.click('#logFilters [data-act=reset]');
+      await page.locator('#opsReader .terminal-line').filter({hasText:'离线订阅测试'}).waitFor();
+      await page.click('#opsReader [data-act=filters]');
+      assert.equal(await batch.inputValue(),'');
+      assert.equal(await page.locator('#logFilters #log-runId').count(),0);
       await page.locator('#logFilters [type=datetime-local]').first().waitFor();
       await page.fill('#log-component','__cancel__');
       await page.click('#logFilters .modal-close');

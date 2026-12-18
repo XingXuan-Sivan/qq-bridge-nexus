@@ -31,7 +31,7 @@ const actionItem = (id,label,variant='') => ({label,variant,attrs:{'data-act':id
 export const actions = (...items) => inlineActions({items:items.filter(Boolean).map(args=>actionItem(...args))});
 const select = (name,label,values) => ({name,label,type:'select',options:options(values)});
 
-const card = (title,body,description='') => cardHtml({title,body,description,variant:'surface',headLevel:4});
+const card = (title,body,description='',id='') => cardHtml({id,title,body,description,variant:'surface',headLevel:4});
 const closeItem = label => ({label,attrs:{'data-modal-close':''}});
 
 // 弹窗与一次打开周期绑定，关闭后中止读取、移除键盘监听并恢复焦点。
@@ -54,7 +54,6 @@ async function logDialog(id,title,body,items) {
 
 export async function showFilters({request,confirm,nameOf,filter,apply}) {
   const fields = [
-    select('runId','启动批次',[['','全部']]),
     select('channel','通道',[['','全部'],'stdout','stderr',['event','事件']]),
     {name:'component',label:'组件',type:'text'}, {name:'event',label:'事件名',type:'text'},
     {name:'platform',label:'平台',type:'text'}, {name:'plugin',label:'插件',type:'text'},
@@ -100,17 +99,6 @@ export async function showFilters({request,confirm,nameOf,filter,apply}) {
     } catch(e) { note.textContent = e.message; }
     finally { save.disabled = false; }
   };
-  const runs = input('runId');
-  runs.disabled = true;
-  setSelectOptions(runs,options([['','全部'],...(filter.runId?[[filter.runId,filter.runId]]:[])]),filter.runId || '');
-  try {
-    const {sources} = await request('storage',{},signal);
-    const choices = sources.filter(x=>!filter.source || filter.source===x.source)
-      .flatMap(x=>x.runs.map(id=>[id,nameOf(x.source)+' · '+time(Number(id.split('-')[0]))+' · '+id.slice(-5)]));
-    if (filter.runId && !choices.some(([id])=>id===filter.runId)) choices.unshift([filter.runId,filter.runId]);
-    pick(runs,[['','全部'],...choices]);
-    runs.disabled = false;
-  } catch(e) { note.textContent = e.message; }
 }
 
 export async function showDetail(row,{request,control,nameOf}) {
@@ -141,10 +129,10 @@ export async function showDetail(row,{request,control,nameOf}) {
       {wide:true,label:'内容',value:esc(row.message)},
     ]});
     stack.innerHTML = card('事件信息',summary+(jumps.length ? inlineActions({items:jumps}) : ''))+
+      collapseHtml({title:'完整记录',body:'<pre class="log-json">'+esc(JSON.stringify(row,null,2))+'</pre>'})+
       collapseHtml({title:'关联日志',elementId:'logRelated',body:
         '<div class="card-stack">'+tableToolbarHtml({filters:[{id:'range',label:'关联范围',options:options(modes),value:modes.at(-1)[0]}]})+
-        '<div class="card-stack" data-related></div></div>'})+
-      collapseHtml({title:'完整记录',body:'<pre class="log-json">'+esc(JSON.stringify(row,null,2))+'</pre>'});
+        '<div class="card-stack" data-related></div></div>'});
     $('.modal-body').scrollTop = 0;
     for (const jump of host.querySelectorAll('[data-view]')) jump.onclick = close;
     if (parent) $('[data-act=back]').onclick = ()=>display(parent);
@@ -197,10 +185,10 @@ export async function showSettings({request,confirm,control,nameOf,source}) {
     card('存储概况','<div class="log-stat">正在读取…</div>')+
     '<form id="log-policy" class="card-stack" hidden>'+
       card('日志策略','<div id="log-basic"></div>')+
-      collapseHtml({title:'高级设置',body:'<div id="log-extra"></div>'})+'</form>'+
-    collapseHtml({elementId:'log-cleanup',title:'清理日志',body:
-      '<div class="card-stack"><span class="meta">只清理截止时间前已结束写入的日志。当前写入的日志、追踪和审计均保留。</span>'+
-      '<div id="log-expiry"></div>'+actions(['preview','预览清理','danger'])+'</div>'}),
+      card('清理日志','<div class="card-stack"><div id="log-expiry"></div>'+
+        actions(['cleanup','清理','danger'])+'</div>',
+        '只清理截止时间前已结束写入的日志。当前写入的日志、追踪和审计均保留。','log-cleanup')+
+      collapseHtml({title:'高级设置',body:'<div id="log-extra"></div>'})+'</form>',
     [closeItem('取消'),actionItem('save','保存','primary')]);
   const { $, note, signal, close } = dialog;
   const form = $('#log-policy'), partition = $('#log-partition'), save = $('[data-act=save]');
@@ -219,7 +207,7 @@ export async function showSettings({request,confirm,control,nameOf,source}) {
   ];
   bindSwitches(form);
   renderFields($('#log-expiry'),[{name:'log-until',label:'截止时间',type:'datetime'}]);
-  const preview = $('[data-act=preview]');
+  const cleanup = $('[data-act=cleanup]');
   let entries, free, selected, fields, initial, busy = false;
   function values() {
     const patch = {};
@@ -235,13 +223,12 @@ export async function showSettings({request,confirm,control,nameOf,source}) {
   function lock(value) {
     busy = value;
     if (partition) partition.disabled = busy || !entries?.length;
-    save.disabled = preview.disabled = busy || !selected?.writable;
+    save.disabled = cleanup.disabled = busy || !selected?.writable;
     form.inert = busy || !selected?.writable;
   }
   function paint() {
     selected = partition ? entries.find(x=>x.source===partition.value) : entries[0];
     $('#log-cleanup').hidden = !selected?.writable;
-    $('#log-cleanup').open = false;
     $('#log-until').value = '';
     form.hidden = !selected;
     if (!selected) { $('.log-stat').textContent = '暂无可用日志分区'; return; }
@@ -312,7 +299,7 @@ export async function showSettings({request,confirm,control,nameOf,source}) {
       close();
     });
   };
-  preview.onclick = ()=>run(async ()=>{
+  cleanup.onclick = ()=>run(async ()=>{
     if (!selected?.writable) return;
     if (dirty()) throw Error('请先保存或放弃设置修改，再清理日志。');
     const value = $('#log-until').value;
@@ -327,7 +314,6 @@ export async function showSettings({request,confirm,control,nameOf,source}) {
     await load();
     note.textContent = '已清理 '+result.count+' 段，释放 '+size(result.bytes)+'，跳过 '+result.skipped+' 段。';
   });
-  $('#log-cleanup').hidden = true;
   await run(load);
   if (!entries) $('.log-stat').textContent = '读取失败';
 }

@@ -6,6 +6,34 @@ import { createHash } from 'node:crypto';
 
 export const logRef = value => createHash('sha256').update(String(value)).digest('hex').slice(0,12);
 
+// 同一对象的连续故障按原因汇总。每次真实失败仍由业务层处理。
+export function incidentLog(record, now = Date.now) {
+  const active = new Map();
+  function fail(event, fields, message) {
+    const key = JSON.stringify([event, fields.key, fields.serviceId, fields.pluginId]);
+    const cause = JSON.stringify([fields.code, fields.kind, message]);
+    const previous = active.get(key);
+    if (previous?.cause === cause) {
+      previous.count++;
+      if (now() - previous.at < 60000) return;
+      record(event, { ...fields, count: previous.count }, message + '（重复 ' + previous.count + ' 次）', 'WARN', true);
+    } else {
+      record(event, fields, message, 'ERROR', true);
+    }
+    if (active.size >= 1024 && !previous) active.delete(active.keys().next().value);
+    active.set(key, { cause, at:now(), count:0 });
+  }
+  function recover(event, fields, message) {
+    const key = JSON.stringify([event, fields.key, fields.serviceId, fields.pluginId]);
+    const prior = active.get(key);
+    if (!prior) return;
+    active.delete(key);
+    record(event.split('.')[0]+'.recovered', { ...fields, count:prior.count }, message +
+      (prior.count ? '（期间重复失败 ' + prior.count + ' 次）' : ''), 'INFO', true);
+  }
+  return { fail, recover };
+}
+
 export function createRuntimeLogs(state, host = process) {
   const channel = bridgeLogChannel({ host, fallback: () => {
     const store = createLogStore({ root:path.join(state,'logs') });
@@ -13,17 +41,17 @@ export function createRuntimeLogs(state, host = process) {
     run.append({ level:'WARN', component:'recorder', message:'使用本进程应急日志段' });
     return { store,run };
   } });
-  function record(event, fields = {}, message = event, level = 'INFO', echo = false) {
+  function record(event, fields, message, level = 'INFO', echo = true) {
     const attrs = { ...fields };
     if (attrs.key) {
-      attrs.platform ??= String(attrs.key).split(':')[0];
+      attrs.platform ??= String(attrs.key).split(/[:@]/)[0];
       attrs.key = logRef(attrs.key);
     }
     if (attrs.sessionId) attrs.sessionId = logRef(attrs.sessionId);
     if (attrs.error) attrs.error = String(attrs.error).slice(0,160);
     channel.append({ event, level, component:event.split('.')[0], message, attributes:attrs, echo });
   }
-  return { ...channel, record };
+  return { ...channel, record, ...incidentLog(record) };
 }
 
 // 停写后迁移专用记录。拒绝合并两条独立审计链。

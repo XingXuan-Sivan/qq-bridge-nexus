@@ -1,4 +1,6 @@
 import { inventory, archive } from './archive-runtime-logs.mjs';
+import { incidentLog } from '../src/observability/runtime-logs.mjs';
+import { schedulingLog } from '../src/scheduling/log.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -195,4 +197,19 @@ test('多行正文保留缩进和字面反斜杠，元数据不能伪造换行',
   assert.equal(raw.trim().split('\n').length,1);
   assert.equal(JSON.parse(raw).message,'地址\n\t内网\n\n公网\\n');
   assert.match(renderLine(row),/ui foo\] 地址\n +\t内网\n +\n +公网\\n$/);
+});
+
+test('空回看不刷屏，同类异常汇总，不同原因立即记录',()=>{
+  assert.equal(schedulingLog('run_check',{open:false}).level,'TRACE');
+  assert.match(schedulingLog('run_check',{open:true,pending:2}).message,/2 条/);
+  assert.match(schedulingLog('pace',{action:'hold',code:'pace_skip'}).message,/沉默/);
+  let time = 0;
+  const records = [];
+  const log = incidentLog((...args)=>records.push(args),()=>time);
+  const fail = code=>log.fail('model.error',{key:'a',code},'请求失败');
+  fail(1); fail(1); time+=60000; fail(1); fail(2);
+  log.recover('model.error',{key:'a'},'恢复');
+  log.recover('model.error',{key:'a'},'恢复');
+  assert.deepEqual(records.map(row=>row[3]),['ERROR','WARN','ERROR','INFO']);
+  assert.equal(records[1][1].count,2);
 });

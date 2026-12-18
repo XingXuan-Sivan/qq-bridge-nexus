@@ -184,6 +184,7 @@ import {
   resolveSelectModelParams,
   buildCatalogView,
 } from './dsh-model.js';
+import { schedulingLog } from './scheduling/log.mjs';
 import { createTokenLedger } from './token-ledger.js';
 import { createTurnLog } from './observability/turn-log.mjs';
 import { createTurnArchive } from './observability/turn-archive.mjs';
@@ -790,7 +791,7 @@ function unquoteJsonString(value) {
 }
 
 function appendActivity(line) {
-  runtimeLogs.record('activity', {}, redactSensitiveText(line));
+  runtimeLogs.record('activity', {}, redactSensitiveText(line), 'DEBUG');
 }
 
 // 读取角色/模式状态：{"role": "傲娇助手", "mode": "active"|"silent", "byKey"?: { "<平台>:<类型>:<id>": "名字" | null }}
@@ -1710,11 +1711,12 @@ function releaseLock() {
 
 // ── 工具 ────────────────────────────────────────────────────────────────────
 function noteSchedulingEvent(kind, fields = {}) {
-  runtimeLogs.record('scheduling', { at: new Date().toISOString(), kind, ...fields }, kind);
+  const { message, level } = schedulingLog(kind, fields);
+  runtimeLogs.record('scheduling.' + kind, { at: new Date().toISOString(), kind, ...fields }, message, level);
 }
 
 function noteOutboundQuote(key, decision) {
-  runtimeLogs.record('outbound', { at: new Date().toISOString(), key, quote: decision });
+  runtimeLogs.record('outbound', { at: new Date().toISOString(), key, quote: decision }, '已选择消息引用方式', 'DEBUG');
 }
 
 /**
@@ -1821,8 +1823,8 @@ function log(...args) {
   try {
     const text = args.map(a => redactSensitiveText(typeof a === 'string' ? a : JSON.stringify(a))).join(' ');
     const component = /^\[([\w.-]+)\]/.exec(text)?.[1] ?? 'bridge';
-    const level = /致命异常/.test(text) ? 'FATAL' : /失败|未处理异常/.test(text) ? 'ERROR' : /⚠|异常/.test(text) ? 'WARN' : 'INFO';
-    runtimeLogs.append({ event: 'runtime', component, message: text.slice(0,4096), level });
+    const level = /致命异常/.test(text) ? 'FATAL' : /失败|未处理异常|错误|事件流中断/.test(text) ? 'ERROR' : /⚠|异常/.test(text) ? 'WARN' : 'INFO';
+    runtimeLogs.append({ event: 'runtime', component, message: text.replace(/^\[[\w.-]+\]\s*/, '').slice(0,4096), level });
   } catch { /* 诊断失败不能影响业务。 */ }
 }
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -2936,7 +2938,7 @@ function pluginSessionKey(entry) {
 
   async function reportModelError(key, error, notify = false) {
     const detail = describeAgentError(error, { secrets: [...KNOWN_AGENT_TOKENS] });
-    runtimeLogs.record('model.error', { key, code: detail.code, kind: detail.kind }, detail.logText, 'ERROR', true);
+    runtimeLogs.fail('model.error', { key, code: detail.code, kind: detail.kind }, detail.logText);
     if (notify && !modelErrorNotified.has(key) && !shouldBlockSilentReply(key) && sendAllowed(key)) {
       modelErrorNotified.add(key);
       await sendToQQ(key, '暂时无法回复，请稍后再试。', { origin: 'notice' });
@@ -2946,7 +2948,10 @@ function pluginSessionKey(entry) {
 
   function noteModelEnd(key, reason, notify = false) {
     if (reason?.kind === 'error') return reportModelError(key, reason.error, notify);
-    if (reason?.kind === 'completed') modelErrorNotified.delete(key);
+    if (reason?.kind === 'completed') {
+      runtimeLogs.recover('model.error', { key }, '模型请求已恢复正常');
+      modelErrorNotified.delete(key);
+    }
   }
 
   const collectors = new Map(); // sessionId -> turn collector
@@ -3035,6 +3040,7 @@ function pluginSessionKey(entry) {
   const declaredCompactApprox = () => agentCatalogDeclared(String(cfg.platforms?.active?.agent ?? ''))?.compact?.approxTokens ?? null;
   const tokenLedger = createTokenLedger({
     file: TOKEN_USAGE_FILE,
+    debug: message => runtimeLogs.record('usage.prune', {}, message, 'DEBUG'),
     log: (...args) => log(...args),
     getPriceTable: () => priceTable,
     // 会话 → QQ 会话归属：学习会话单独记账，其余未知会话归入「未归属」。
@@ -4210,7 +4216,7 @@ function pluginSessionKey(entry) {
       runExchanges: wakeScheduler.stateOf(key).runExchanges,
     });
     if (settledRow) {
-      runtimeLogs.record('turn.settled', { key, sessionId, turnId:settledRow.turnId, terminal:turn.terminal, via }, '回合已结算');
+      runtimeLogs.record('turn.settled', { key, sessionId, turnId:settledRow.turnId, terminal:turn.terminal, via }, key + ' 回合结束' + ({ silent:'，保持沉默', deferred:'，已安排延后回复', replied:'，已回复' }[turn.terminal] ?? ''));
       const replyTexts = turnReplyTexts.get(key) ?? [];
       turnReplyTexts.delete(key);
       const wake = lastWakeBlocks.get(sessionId);
@@ -8888,7 +8894,7 @@ function pluginSessionKey(entry) {
             },
             onSettled: (outcome) => {
               runtimeLogs.record('delivery.receipt', { key, turnId:receiptTurn, count:outcome.sent.length,
-                planned:steps.length }, '平台投递完成', outcome.sent.length===steps.length ? 'INFO' : 'WARN');
+                planned:steps.length }, key + ' 平台已接收 ' + outcome.sent.length + ' / ' + steps.length + ' 项发送请求', outcome.sent.length===steps.length ? 'INFO' : 'WARN');
               const textRows = outcome.sent
                 .map((entry, index) => (steps[index]?.kind === 'text'
                   ? { messageId: entry.messageId ?? null, at: Date.now(), text: steps[index].text }
@@ -10062,7 +10068,7 @@ function pluginSessionKey(entry) {
     if (replyDelayedGrants.has(grant)) return 0;
     replyDelayedGrants.add(grant);
     const waitMs = replyDelayOf(schedulingPolicyV2());
-    if (waitMs > 0) log(`[pace] 本轮第一句前等待 ${waitMs}ms（${key}）`);
+    if (waitMs > 0) runtimeLogs.record('outbound.delay', { key, waitMs }, '首条消息发送前等待 ' + waitMs + ' 毫秒', 'DEBUG');
     return waitMs;
   }
 
@@ -10368,7 +10374,7 @@ function pluginSessionKey(entry) {
     const at = new Date().toISOString();
     try {
       for (const merge of merges) {
-        runtimeLogs.record('split-merges', { at, key, ...merge });
+        runtimeLogs.record('split-merges', { at, key, ...merge }, '合并相邻消息分段', 'DEBUG');
       }
     } catch (error) {
       log(`[outbox] 拆句台账写入失败：${error?.message ?? error}`);
@@ -11091,7 +11097,6 @@ function pluginSessionKey(entry) {
     st.wakeConfig.noActionCount = 0;
     ensureWakeableV2(st, { key });
     saveSocialV2State();
-    log(`[turn] ${key} 回合收尾：${record.terminal}${record.deferred ? `（延后 ${Math.max(0, Math.round((record.deferred.untilAt - Date.now()) / 1000))} 秒）` : ''}`);
     return {
       ok: true,
       key,
@@ -11162,7 +11167,7 @@ function pluginSessionKey(entry) {
           silentStreak: snap.silentStreak ?? 0,
           runPending: snap.runPending ?? 0,
           runEndReason: snap.runEndReason ?? '',
-        }, '在场采样 · ' + snap.state);
+        }, '在场状态采样', 'TRACE');
       } catch {}
     }
   }, 60_000);
@@ -12163,6 +12168,7 @@ function pluginSessionKey(entry) {
     return { sessionId: fresh, healed: true };
   }
 
+  let reconciliation;
   async function reconcileDshSessions() {
     let list;
     let archivedIds = null;
@@ -12172,7 +12178,7 @@ function pluginSessionKey(entry) {
       archivedIds = Array.isArray(listed?.archivedSessionIds) ? new Set(listed.archivedSessionIds.map(String)) : null;
     } catch (error) {
       for (const [key, sessionId] of sessions.entries()) markDshHealth(key, sessionId, 'unknown', error?.message);
-      log(`⚠️ DSH 会话对账失败：${error?.message ?? error}`);
+      runtimeLogs.fail('agent.reconcile', {}, '会话对账失败：' + (error?.message ?? error));
       return { ok: false, error: String(error?.message ?? error) };
     }
     const byId = new Map(list.map((item) => [item.sessionId, item]));
@@ -12205,7 +12211,13 @@ function pluginSessionKey(entry) {
       online += 1;
       markDshHealth(key, sessionId, 'online');
     }
-    log(`DSH 会话对账完成：在线 ${online}，缺失 ${missing}${moved ? `，目录变更退役 ${moved}` : ''}`);
+    runtimeLogs.recover('agent.reconcile', {}, '会话对账已恢复');
+    const snapshot = online + '/' + missing;
+    if (reconciliation !== snapshot || moved) {
+      runtimeLogs.record('agent.reconcile', { online, missing, moved },
+        `会话对账完成，在线 ${online}，缺失 ${missing}` + (moved ? '，因目录变更退役 ' + moved : ''), missing ? 'WARN' : 'INFO');
+      reconciliation = snapshot;
+    }
     return { ok: true, online, missing, moved };
   }
 
@@ -12317,10 +12329,9 @@ function pluginSessionKey(entry) {
       cooldownFloorMs: heatForPace.tier === 'hot' ? pacePolicy.pacing.hotCooldownMs : 0,
     });
     // 节奏判定的台账：校准「跳过率」时要有分母（说了几次 / 跳了几次 / 为什么跳）。
-    noteSchedulingEvent('pace', { key, action: pace.action, code: pace.code ?? '', reason: opts.wakeReason ?? '' });
+    noteSchedulingEvent('pace', { key, action: pace.action, retryAt: pace.retryAt, code: pace.code ?? '', reason: opts.wakeReason ?? '' });
     if (pace.action === 'hold') {
       releaseTurn(key);
-      log(`[pace] hold code=${pace.code} ${key}（${opts.wakeReason ?? 'deliver'}，next ${new Date(pace.retryAt || Date.now()).toISOString()}）`);
       // 段内冷却由原段在 retryAt 复查，选择跳过则继续旁听。段外才单独排 followup。
       if (opts.continuity && !pace.retryAt) wakeScheduler.finished(key, { terminal: 'silent' });
       else abortWake(pace.code, spinLogic.isSpin(opts.wakeReason) ? undefined : pace.retryAt);
@@ -12513,7 +12524,7 @@ function pluginSessionKey(entry) {
       runExchanges: wakeScheduler.stateOf(key).runExchanges,
       continuity: Boolean(opts.continuity),
     });
-    runtimeLogs.record('turn.accepted', { key, sessionId, turnId, reason:opts.wakeReason }, '模型已受理');
+    runtimeLogs.record('turn.accepted', { key, sessionId, turnId, reason:opts.wakeReason }, key + ' 模型已受理请求');
     if (behavior.delivery.ack && opts.wakeReason && !opts.silent && checkSend(turn.grant, key).ok) {
       try { await sendToQQ(key, String(behavior.delivery.ack)); }
       catch (error) { log(`⚠️ 回执发送失败 ${key}：${error?.message ?? error}`); }
@@ -13167,7 +13178,7 @@ function pluginSessionKey(entry) {
     if (entry?.key) turns.touch(entry.key);
     const { key, sessionId, tool, time, type, ok } = entry;
     runtimeLogs.record('tool', { key, sessionId, tool, time, type, ok, turnId:turnLog.turnIdOf(sessionId) },
-      String(tool || '工具调用'), ok === false ? 'WARN' : 'INFO');
+      (type === 'call' ? '调用工具' : ok === false ? '工具调用失败' : '工具调用完成') + (tool ? '：' + tool : ''), ok === false ? 'WARN' : 'DEBUG');
   }
 
   // 准入之后只读规范化信号，调度策略决定缓冲、积压、静默或立即递交。
@@ -13946,7 +13957,6 @@ function pluginSessionKey(entry) {
     // 否则投递期间新来的几条会被算进已经用掉的那一轮。
     st.backlogSinceWake = 0;
     saveSocialV2State();
-    log(`[wake] 唤醒 ${key}（${reason}）`);
     const refundBudget = () => {
       if (!budgetTier) return;
       st.wakePacing = refundToken(st.wakePacing, budgetTier, pacingPolicy.pacing, Date.now());
@@ -15338,7 +15348,7 @@ function pluginSessionKey(entry) {
             const collector = collectors.get(event.sessionId);
             if (collector && !firstResult.has(collector) && (event.kind==='text' || event.kind==='tool')) {
               firstResult.add(collector);
-              runtimeLogs.record('turn.first', { key, turnId:turnLog.turnIdOf(event.sessionId), kind:event.kind }, '模型首次输出');
+              runtimeLogs.record('turn.first', { key, turnId:turnLog.turnIdOf(event.sessionId), kind:event.kind }, '模型开始输出', 'DEBUG');
             }
             if (event.kind === 'tool') {
               if (event.phase === 'start') {
@@ -15519,9 +15529,6 @@ function pluginSessionKey(entry) {
               } else if (ended.reason.kind === 'aborted') {
                 log(`⏹️ 回合被中止 (${key})`);
                 await sendToQQ(key, '⏹️ 已停止');
-              } else if (ended.reason.kind === 'completed' && !ended.text.trim()) {
-                // completed 但没文本（纯工具调用回合）
-                log(`回合完成但无文本 (${key})`);
               }
             }
           } else if (learnerSessions.has(event.sessionId)) {
@@ -15762,10 +15769,8 @@ function pluginSessionKey(entry) {
           && actorForKey(key)?.role !== 'user';
         const admitted = privileged || canEverRun(key, state);
         runtimeLogs.record('inbound.admission', { key, platform:origin.platform, kind:event.kind, admitted },
-          admitted ? '已通过会话准入' : '未获会话授权');
+          admitted ? '已通过会话准入' : '未获会话授权', 'DEBUG');
         if (admitted) return true;
-        // 措辞与收口前保持一致：排障时还是搜这句话。
-        log(`忽略未授权会话 ${key}（来自 ${event.sender?.id ?? ''}）`);
         return false;
       },
       // 会话映射：拿不到 key 就没有「哪个会话」可言，后面全是按 key 记账。

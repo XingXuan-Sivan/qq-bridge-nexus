@@ -96,6 +96,7 @@ export function pickBucketMs(windowMs, maxBuckets) {
 export function createTokenLedger({
   file,
   log = () => {},
+  debug = () => {},
   getPriceTable = () => null,
   resolveKey,
   maxLines = 20000,
@@ -427,7 +428,7 @@ export function createTokenLedger({
   function maybeCompact() {
     if (journalLines <= maxLines && samples.size <= maxLines && !evictedDirty) return;
     const dropped = evictOldestSamples();
-    if (dropped > 0) log(`token 账本：逐轮明细超过 ${maxLines} 条，已淘汰最旧的 ${dropped} 条（累计总量不受影响）`);
+    if (dropped > 0) debug(`token 账本：逐轮明细超过 ${maxLines} 条，已淘汰最旧的 ${dropped} 条（累计总量不受影响）`);
     compact();
   }
 

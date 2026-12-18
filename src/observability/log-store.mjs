@@ -123,7 +123,7 @@ export function readEvents(root, type) {
       if (!line) continue;
       try {
         const row = JSON.parse(line);
-        if (row.event === type) rows.push(row.attributes);
+        if (row.event === type || row.event?.startsWith(type + '.')) rows.push(row.attributes);
       } catch { /* 不完整的尾记录不参与回放。 */ }
     }
   }
@@ -159,7 +159,6 @@ export function matches(row, q) {
     (!q.plugin || row.attributes.pluginId === q.plugin || row.attributes.plugin === q.plugin) &&
     (!q.key || row.attributes.key === q.key) && (!q.turnId || String(row.attributes.turnId) === String(q.turnId)) &&
     (!q.start || row.ts >= q.start) && (!q.end || row.ts <= q.end) &&
-    (row.event !== 'presence' || q.event === 'presence') &&
     (!q.search || JSON.stringify(row).toLowerCase().includes(String(q.search).toLowerCase().slice(0,256)));
 }
 

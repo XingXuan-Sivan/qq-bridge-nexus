@@ -4,7 +4,6 @@ import os from 'node:os';
 import path from 'node:path';
 import { createConversations } from '../src/observability/conversations.mjs';
 import { createHostApi } from '../src/plugins/host-api.mjs';
-import { matches } from '../src/observability/log-store.mjs';
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'conversation-test-'));
 let at = 1800000000000;
@@ -38,9 +37,7 @@ try {
   assert.equal(store.read('fixture:room:2').messages.length,1);
   at += 31 * 86400000;
   assert.deepEqual(store.list(),[]);
-  assert.equal(matches({event:'presence'},{}),false);
-  assert.equal(matches({event:'presence'},{event:'presence'}),true);
-  console.log('PASS 对话记录、跨会话隔离、回执、撤回、权限、过期及在场采样');
+  console.log('PASS 对话记录、跨会话隔离、回执、撤回、权限、过期');
 } finally {
   store.close();
   fs.rmSync(dir,{recursive:true,force:true,maxRetries:4});

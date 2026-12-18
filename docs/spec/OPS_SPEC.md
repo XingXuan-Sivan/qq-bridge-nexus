@@ -54,7 +54,7 @@
 - 运行事件与进程输出按时间合并。向上滚动时保留当前位置，到顶自动加载历史。点击「回到底部」接收积压记录。需要核查在场覆盖率时，在筛选中明确指定事件名 `presence`。
 - 默认打印 INFO 及以上。交互终端用本地日期、毫秒、时区、级别、来源、组件与消息，支持 `NO_COLOR`。重定向默认每行一个 JSON 对象。WARN 及以上走标准错误，可指定单流。业务诊断可只落盘。指定组件的临时调试持续 15 分钟。
 - 托管服务默认采集、不跟随打印。自动识别 JSON 和常见时间、级别前缀，也可选择文本或 JSON 解析。无法确定时保留 UNKNOWN。stderr 仅表示通道。每条流独立增量解码，支持 UTF-8、GB18030、Big5 和 Shift_JIS。合并回车进度，退出时冲洗无换行尾行。
-- 运行事件包含 `inbound.admission`、`scheduling`、`presence`、`turn.accepted`、`turn.first`、`tool`、`turn.settled`、`delivery.receipt`、`outbound`、`split-merges`、`outbox-failures`、`mcp.<id>`、`plugin.output` 和 `model.error`。在详情中切换「同一回合」「同一会话」或「前后文」。回合视图按已有标识列出各阶段时间，未记录的阶段不会推断为失败。尚未建立回合的准入和调度从会话视图查找。桥接控制台可从回合跳转到用量、提示词结构，从插件输出进入对应插件审计。业务事件的 `key` 和 `sessionId` 使用摘要。
+- 运行事件包含 `inbound.admission`、`scheduling`、`presence`、`turn.accepted`、`turn.first`、`tool`、`turn.settled`、`delivery.receipt`、`outbound`、`split-merges`、`outbox-failures`、`mcp.<id>`、`plugin.output` 和 `model.error`。点击日志行查看事件摘要。展开「关联日志」后可查前后 15 秒、同一会话前后 10 分钟或同一回合的记录，范围限于同一来源和启动批次。展开「完整记录」可查看 JSON。回合视图按已有标识列出各阶段时间，未记录的阶段不会推断为失败。尚未建立回合的准入和调度从会话视图查找。桥接控制台可从回合跳转到用量、提示词结构，从插件输出进入对应插件审计。业务事件的 `key` 和 `sessionId` 使用摘要。
 - 先移除控制序列并遮蔽已知凭据，再分发到文件、终端和网页。结构化字段剔除正文、请求参数和凭据。进程文本可能仍含私人内容，分享前请复核。二进制输出省略，超长行截断并标记。队列有上限，慢盘、断管或强制结束可能产生缺口，检查丢弃数、错过打印数、最后写入与写入错误。
 
 ## 查询与管理
@@ -66,10 +66,10 @@ Nexus 和控制中心各自鉴权。控制中心使用 `x-control-token`，桥�
 | 操作 | 输入和结果 |
 | --- | --- |
 | `storage` | 可选 `source`，返回可见来源、批次、策略、写入状态、可写性、分段、占用和可用空间 |
-| `query` | 可按 `source/runId/component/level/channel/event/platform/plugin/key/turnId` 及 `search`、毫秒时间 `start/end`筛选。默认最新 200 条，`limit` 最大 500。`before` 向前翻页，`cursor` 衔接实时流，`gap` 提醒缺口或扫描上限 |
+| `query` | 可按 `source/runId/component/level/channel/event/platform/plugin/key/turnId` 及 `search`、毫秒时间 `start/end` 筛选。`minLevel` 是最低级别，`attribute` 与字符串 `value` 精确匹配记录属性。默认最新 200 条，`limit` 最大 500。`before` 向前翻页，`cursor` 衔接实时流，`gap` 提醒缺口或扫描上限 |
 | `live` | 同一筛选条件加 `cursor`，或 `Last-Event-ID`。用带凭据的 fetch 读取 SSE，短连接到期后从最后游标续接 |
 | `export` | 同查询条件，最新优先，流式导出最多 10,000 条 JSONL |
-| `policy` | `source` 和 `policy`，带上读取时的 `revision`，冲突时刷新后重试 |
+| `policy` | `source` 和 `policy`，带上读取时的 `revision`，冲突时重新打开设置后重试 |
 | `cleanup/preview` | `source` 和毫秒截止时间 `until`，返回可清理的封段数、字节数和短期令牌 |
 | `cleanup/confirm` | 同一身份、来源、时间及 `token`。60 秒内确认，清单变化需重新预览，返回删除段数、字节和跳过数 |
 

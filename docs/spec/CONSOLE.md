@@ -364,7 +364,19 @@ tileHtml({ id, title, icon, badges, meta, description, tags, facts, error, actio
 
 `operations` 的标签依次为「日志」「对话」「运维操作」。日志设置通过工具栏按钮打开标准弹窗。两端共用 `components/terminal/log-reader.js`，由 `terminalHtml` 和 `terminalLineHtml` 渲染终端，表单、工具栏和状态摘要使用共用组件。桥接与控制中心分别提供鉴权与操作确认。接口见[运维规范](OPS_SPEC.md)。
 
-进入「日志」时查询最新一页并按游标订阅。选择文字或向上滚动时保留位置，到顶自动加载，回到底部恢复跟随。控制中心通过 `bindTerminalCommand` 启用命令输入，由宿主执行和确认。桥接使用只读终端。对话列表使用 `dataTableHtml`，预览使用 `transcriptPreview` 和标准弹窗，正文以纯文本展示。
+工具栏使用 `tableToolbarHtml`，来源和级别在左，`beforeSearch` 放筛选操作，搜索框紧随其后。搜索停顿 300 毫秒或按回车时提交。筛选弹窗使用独立草稿，取消保留查询，重置清除全部条件。设置和详情使用 `modalHtml`，内容区采用 `card-stack`、`surface` 卡片和折叠组。关联日志在展开后加载，使用自适应宽度的分页表格。
+
+`logViewer` 接受宿主提供的 `client` 和来源命名函数。进入日志视图时查询最新一页并按游标订阅。选中文字或上翻时保留位置，到顶自动加载，回到底部继续跟随。
+
+| 选项 | 用法 |
+| --- | --- |
+| `toolbar` | 传 `false` 隐藏工具栏，也可用对象选择 `sources`、`level`、`advanced`、`search`、`settings`、`screen`，通过 `extra` 提供额外筛选项 |
+| `source` | 限定来源，切换时调用 `open(source)`，隐藏时调用 `leave()` 释放订阅 |
+| `fill` | 在高度受限的容器内占满剩余空间，日志行在组件内部滚动 |
+| `details`、`history` | 分别控制点击详情和向上加载历史 |
+| `command` | 提供执行函数时通过 `bindTerminalCommand` 启用命令输入。执行权限和确认由宿主负责 |
+
+控制中心的服务详情使用无工具栏的只读模式，接口平台提供来源和最低级别筛选，命令输入仅在控制中心「日志」启用。对话列表使用 `dataTableHtml`，预览使用 `transcriptPreview` 和标准弹窗，正文以纯文本展示。
 
 ## 10. 不做的事
 

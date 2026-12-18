@@ -120,7 +120,9 @@ import { logClient, logViewer } from '/shared/components/terminal/log-reader.js'
       return ()=>{ reader = null; };
     },
   };
-  const viewer = logViewer($('ccViewer'),{ client:deskClient, confirm:confirmBox, control:true, async command(text) {
+  const names = { 'control-center':'控制中心', nexus:'Nexus', platform:'接口平台', snowluma:'SnowLuma', napcat:'NapCat' };
+  const nameOf = id => names[id] ?? id.replace(/^service-/,'');
+  const viewer = logViewer($('ccViewer'),{ client:deskClient, nameOf, confirm:confirmBox, control:true, async command(text) {
     if (/^(bridge|snowluma|napcat|platform)\s+(stop|restart)$|^panic$/i.test(text) &&
         !await confirmBox('确认命令', '确定执行「'+text+'」？', '执行')) return;
     const {result} = await api('/api/command', { text });

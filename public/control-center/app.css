@@ -47,12 +47,12 @@
 
   main { flex: 1; padding: 14px 18px; min-height: 0; overflow: auto; display: flex; flex-direction: column; }
   .tabpanel { flex: 1; display: flex; flex-direction: column; gap: 14px; min-height: 0; }
-  .card { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-sm); display: flex; flex-direction: column; min-width: 0; }
+  .cc-card { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-sm); display: flex; flex-direction: column; min-width: 0; }
   #ccViewer { padding: 14px; }
-  .card.tall { flex: 1; min-height: 460px; }
-  .card-head { display: flex; align-items: center; gap: 10px; padding: 12px 14px; border-bottom: 1px solid var(--border); flex-wrap: wrap; }
-  .card-head h2 { font-size: 15px; margin: 0; font-weight: 600; }
-  .card-head h3 { font-size: 14px; margin: 0; font-weight: 600; }
+  .cc-card.tall { flex: 1; min-height: 460px; }
+  .cc-card-head { display: flex; align-items: center; gap: 10px; padding: 12px 14px; border-bottom: 1px solid var(--border); flex-wrap: wrap; }
+  .cc-card-head h2 { font-size: 15px; margin: 0; font-weight: 600; }
+  .cc-card-head h3 { font-size: 14px; margin: 0; font-weight: 600; }
   .grow { flex: 1; }
   .dot { width: 9px; height: 9px; border-radius: 50%; background: var(--muted); display: inline-block; flex: none; }
   .dot.on { background: var(--ok); box-shadow: 0 0 0 3px color-mix(in srgb, var(--ok) 25%, transparent); }
@@ -139,7 +139,7 @@
   .note-block { padding: 10px 14px; margin: 0; }
   .section-pad { padding: 0 14px 12px; }
   .section-pad.scroll { overflow: auto; }
-  .card-head.divided { border-top: 1px solid var(--border); }
+  .cc-card-head.divided { border-top: 1px solid var(--border); }
   .terminal.h-360 { max-height: 360px; }
   .terminal.h-420 { max-height: 420px; }
   .qr-title { margin: 0 0 6px; }

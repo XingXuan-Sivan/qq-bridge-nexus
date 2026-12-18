@@ -76,25 +76,24 @@
   min-height: 200px;
 }
 
-.log-desk { display: grid; gap: 14px; min-width: 0; grid-template-columns: minmax(0,1fr); }
-.log-desk:fullscreen { background: var(--surface); padding: 20px; grid-template-rows: auto 1fr auto auto; overflow: auto; }
+.log-desk { display: flex; flex-direction: column; gap: 12px; min-width: 0; min-height: 0; flex: 1; }
+.log-desk--standalone .log-area { flex: 0 0 clamp(330px,56vh,900px); }
+.log-desk--standalone:fullscreen .log-area { flex: 1; }
+.log-desk:fullscreen { background: var(--surface); padding: 20px; overflow: auto; }
 .log-desk [hidden], .log-note:empty { display: none; }
 .log-note { color: var(--muted); overflow-wrap: anywhere; }
-.log-area { display: flex; gap: 12px; min-width: 0; height: clamp(330px,56vh,900px); }
-.log-desk:fullscreen .log-area { height: auto; min-height: 240px; }
-.log-area .terminal { min-width: 0; overflow-anchor: none; }
+.log-area { display: flex; position: relative; min-width: 0; min-height: 0; flex: 1; }
+.log-area > .form-actions { position: absolute; inset: auto 18px 12px auto; }
+.log-area .terminal { min-width: 0; min-height: 0; overflow-anchor: none; }
+.log-desk:fullscreen .log-area { min-height: 180px; }
 .terminal-line[role=button] { padding-block: 2px; cursor: pointer; }
 .terminal-line[role=button]:is(:hover,:focus-visible) { background: color-mix(in srgb,var(--accent) 14%, transparent); }
-.terminal-line[role=button] .terminal-tag { flex: none; min-width: 5ch; }
-.log-info { flex: 0 0 36%; min-width: 0; overflow: auto; padding: 8px 12px; }
-.log-info pre { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 12px; }
-.log-info [data-index] { text-align: left; width: 100%; overflow-wrap: anywhere; white-space: normal; height: auto; }
-@media (max-width: 760px) {
-  .log-area { flex-direction: column; height: auto; }
-  .log-area .terminal { flex: none; height: 55vh; }
-  .log-info { flex: none; max-height: 42vh; }
+.log-area .terminal-tag { flex: none; min-width: 5ch; }
+.log-json { white-space: pre-wrap; overflow-wrap: anywhere; }
+@media (max-width: 600px) {
+  .log-area .terminal-line { flex-wrap: wrap; }
+  .log-area .terminal-text { flex-basis: 100%; }
 }
 
 .terminal-command { display: flex; align-items: center; gap: 8px; }
 .terminal-command input { flex: 1; min-width: 0; font-family: var(--font-mono); }
-.log-options { margin-block: 12px; }

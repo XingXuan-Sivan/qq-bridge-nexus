@@ -196,11 +196,12 @@ export function pagerHtml(page, pages) {
  * @param {string} [options.meta] 右侧统计文案
  * @param {string} [options.metaId] 统计文案的 id（需要动态改文案时用）
  * @param {string} [options.actions] 右侧动作按钮 HTML
+ * @param {string} [options.beforeSearch] 紧跟筛选项的操作按钮 HTML
  * @param {string} [options.extra] 搜索框之后的行内附注（例如页内开关）
  * @param {string} [options.sideLeading] 统计文案之前的按钮 HTML（主操作想和统计同行时用）
  */
-export function tableToolbarHtml({ refresh = false, filters = [], search = null, meta = '', metaId = '', actions = '', extra = '', sideLeading = '' } = {}) {
-  const hasToolbar = Boolean(search || refresh || filters.length || meta || actions || extra || sideLeading);
+export function tableToolbarHtml({ refresh = false, filters = [], search = null, meta = '', metaId = '', actions = '', beforeSearch = '', extra = '', sideLeading = '' } = {}) {
+  const hasToolbar = Boolean(search || refresh || filters.length || meta || actions || beforeSearch || extra || sideLeading);
   if (!hasToolbar) return '';
   const filterHtml = filters.map((filter) => `<select class="table-filter"${filter.domId ? ` id="${esc(filter.domId)}"` : ''} data-filter="${esc(filter.id || filter.label)}"${filter.multi ? ' data-filter-multi="1"' : ''} aria-label="${esc(filter.label)}">`
     + filter.options.map((option) => `<option value="${esc(option.value)}"${String(option.value) === String(filter.value ?? '') ? ' selected' : ''}>${esc(option.label)}</option>`).join('')
@@ -221,6 +222,7 @@ export function tableToolbarHtml({ refresh = false, filters = [], search = null,
     <div class="table-toolbar-main">
       ${refreshHtml}
       ${filterHtml}
+      ${beforeSearch}
       ${searchHtml}
       ${extra}
     </div>

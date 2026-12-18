@@ -267,8 +267,11 @@ try {
     if (!original) {
       assert.deepEqual(await page.locator('#opsTabs [data-tab]').allTextContents(), ['日志','对话','运维操作']);
       await page.click('#opsReader [data-act=settings]');
-      await page.waitForFunction(()=>document.querySelector('#opsManager .log-stat')?.textContent.includes('state/logs/nexus'));
-      assert.ok(await page.locator('#opsManager [role=switch]').isVisible());
+      await page.waitForFunction(()=>document.querySelector('#logSettings .log-stat')?.textContent.includes('state/logs/nexus'));
+      assert.ok(await page.locator('#logSettings .modal-foot [data-act=save]').isVisible());
+      assert.equal(await page.locator('#logSettings [data-table-refresh]').count(),0);
+      await page.click('#logSettings #log-policy summary');
+      await page.locator('#logSettings [role=switch]').waitFor({timeout:3000});
       await page.click('#logSettings .modal-close');
       await page.waitForSelector('#opsReader .terminal .terminal-line .terminal-text');
       const colors = await page.locator('#opsReader .terminal').evaluate(el=>{
@@ -290,18 +293,25 @@ try {
       await page.click('#opsReader [data-act=bottom]');
       assert.match(await page.locator('#opsReader .terminal').innerText(),/离线订阅测试/);
       await page.locator('#opsReader .terminal-line').filter({hasText:'离线订阅测试'}).click();
-      const detail = page.locator('#opsReader .log-info');
-      await detail.locator('li').first().waitFor();
-      assert.match(await detail.innerText(),/平台回执 · 本次查询无记录/);
+      const detail = page.locator('#logDetail');
+      await detail.locator('#logRelated summary').click();
+      await detail.getByText('平台回执',{exact:true}).waitFor();
+      assert.match(await detail.innerText(),/本次查询无记录/);
       assert.doesNotMatch(await detail.innerText(),/入站会话测试/);
-      await detail.locator('[data-act=session]').click();
-      await detail.locator('button').filter({hasText:'入站会话测试'}).waitFor();
-      await detail.locator('[data-act=close]').click();
+      await detail.locator('[data-filter=range]').selectOption('session');
+      await detail.locator('td').filter({hasText:'入站会话测试'}).waitFor();
+      await detail.locator('.modal-close').click();
+      assert.ok(await page.locator('#opsReader').evaluate(host=>
+        host.querySelector('[data-act=filters]').getBoundingClientRect().right <= host.querySelector('[data-table-search]').getBoundingClientRect().left));
       await page.click('#opsReader [data-act=filters]');
-      await page.locator('#opsReader [type=datetime-local]').first().waitFor();
-      await page.fill('#log-search','__no_matching_log_record__');
+      await page.locator('#logFilters [type=datetime-local]').first().waitFor();
+      await page.fill('#log-component','__cancel__');
+      await page.click('#logFilters .modal-close');
+      assert.match(await page.locator('#opsReader .terminal').innerText(),/离线订阅测试/);
+      await page.fill('#opsReader [data-table-search]','__no_matching_log_record__');
       await page.waitForFunction(()=>document.querySelector('#opsReader .terminal-empty')?.textContent.includes('暂无匹配'));
-      await page.click('#opsReader [data-act=reset]');
+      await page.click('#opsReader [data-act=filters]');
+      await page.click('#logFilters [data-act=reset]');
       await page.waitForSelector('#opsReader .terminal .terminal-line');
       await page.click('#opsTabs [data-tab=conversations]');
       await page.click('#conversationList [data-preview]');

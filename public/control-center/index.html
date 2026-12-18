@@ -8,6 +8,8 @@
 <script src="/shared/theme-boot.js"></script>
 <link rel="stylesheet" href="/shared/tokens.css">
 <link rel="stylesheet" href="/shared/css/grid.css">
+<link rel="stylesheet" href="/shared/components/card/card.css">
+<link rel="stylesheet" href="/shared/components/collapse/collapse.css">
 <link rel="stylesheet" href="/shared/components/form/form.css">
 <link rel="stylesheet" href="/shared/components/key-value/key-value.css">
 <link rel="stylesheet" href="/shared/components/table/table.css">
@@ -46,8 +48,8 @@
 <main>
   <!-- ── 桥接 ─────────────────────────────────────────────── -->
   <section class="tabpanel" id="panel-bridge" role="tabpanel" aria-labelledby="tab-bridge">
-    <section class="card tall" aria-labelledby="bridgeTitle">
-      <div class="card-head">
+    <section class="cc-card tall" aria-labelledby="bridgeTitle">
+      <div class="cc-card-head">
         <span class="dot" id="bridgeDot"></span>
         <h2 id="bridgeTitle">桥接</h2>
         <span class="badge" id="bridgeState">未启动</span>
@@ -79,8 +81,8 @@
       <div class="backends" id="backendCards"></div>
       <p class="note backend-note">点「开启」：确保接口平台在运行 → 启动该后端程序（能启动时）→ 在接口平台里建好并连接它的实例。各后端互相独立，可以同时开启；「关闭」只断开该后端，并停止由控制中心启动的那个程序。</p>
     </section>
-    <div class="card">
-      <div class="card-head">
+    <div class="cc-card">
+      <div class="cc-card-head">
         <span class="dot" id="plDot"></span>
         <h2>接口平台核心</h2>
         <span class="badge" id="plState">未启动</span>
@@ -105,12 +107,12 @@
 
     <!-- 接入实例：列表 + 详情 -->
     <div id="pview-instances" role="tabpanel" aria-labelledby="ptab-instances" class="split" hidden>
-      <section class="card" aria-label="实例列表">
-        <div class="card-head"><h3>接入实例</h3><span class="grow"></span><button class="primary" id="instAddBtn">添加实例</button></div>
+      <section class="cc-card" aria-label="实例列表">
+        <div class="cc-card-head"><h3>接入实例</h3><span class="grow"></span><button class="primary" id="instAddBtn">添加实例</button></div>
         <ul class="list" id="instList"></ul>
         <div class="note note-pad" id="instProvidersNote"></div>
       </section>
-      <section class="card" aria-label="实例详情">
+      <section class="cc-card" aria-label="实例详情">
         <div class="panel-sub" id="instAddPanel">
           <h3>添加接入实例</h3>
           <div class="form">
@@ -125,7 +127,7 @@
         </div>
         <div id="instEmpty" class="empty-state"><p>选择左侧的实例查看详情。</p></div>
         <div id="instDetail" hidden>
-          <div class="card-head">
+          <div class="cc-card-head">
             <span class="dot" id="idDot"></span>
             <h2 id="idTitle">—</h2>
             <span class="badge" id="idProvider">—</span>
@@ -146,7 +148,7 @@
 
           <!-- SnowLuma 程序：只有用户亲手点击才启停（不经接口平台、不经桥接/AI） -->
           <div id="snowSection">
-            <div class="card-head divided">
+            <div class="cc-card-head divided">
               <span class="dot" id="snowDot"></span>
               <h3 id="snowTitle">SnowLuma 程序（由你亲手启停）</h3>
               <span class="badge" id="snowState">未选择目录</span>
@@ -212,7 +214,7 @@
 
           <!-- NapCat 程序：只有用户亲手点击才启停（不经接口平台、不经桥接/AI） -->
           <div id="napSection" hidden>
-            <div class="card-head divided">
+            <div class="cc-card-head divided">
               <span class="dot" id="napDot"></span>
               <h3>NapCat 程序（由你亲手启停）</h3>
               <span class="badge" id="napState">—</span>
@@ -288,8 +290,8 @@
     </div>
 
     <!-- 账号 -->
-    <div id="pview-accounts" role="tabpanel" aria-labelledby="ptab-accounts" class="card" hidden>
-      <div class="card-head"><h2>账号</h2><span class="grow"></span><span class="note">健康阶梯：核心运行 → 后端可连接 → 账号已登录 → 收发就绪 → 桥接已启用</span></div>
+    <div id="pview-accounts" role="tabpanel" aria-labelledby="ptab-accounts" class="cc-card" hidden>
+      <div class="cc-card-head"><h2>账号</h2><span class="grow"></span><span class="note">健康阶梯：核心运行 → 后端可连接 → 账号已登录 → 收发就绪 → 桥接已启用</span></div>
       <div class="section-pad scroll">
         <table aria-label="账号"><thead><tr><th>账号</th><th>昵称</th><th>实例</th><th>健康</th><th>原因</th><th>桥接</th><th>收 / 发</th><th>最近收发</th></tr></thead><tbody id="acctRows"></tbody></table>
         <p class="note" id="acctEmpty"></p>
@@ -297,7 +299,7 @@
     </div>
 
     <!-- 日志 -->
-    <div id="pview-logs" role="tabpanel" aria-labelledby="ptab-logs" class="card tall" hidden>
+    <div id="pview-logs" role="tabpanel" aria-labelledby="ptab-logs" class="cc-card tall" hidden>
       <div class="toolbar">
         <select id="plScope" aria-label="日志来源"><option value="">全部来源</option><option value="core">核心</option><option value="compat">兼容入口</option></select>
         <select id="plLevel" aria-label="最低级别"><option value="">全部级别</option><option value="info">信息及以上</option><option value="warn">警告及以上</option><option value="error">只看错误</option></select>
@@ -311,10 +313,10 @@
     </div>
 
     <!-- 设置 -->
-    <div id="pview-settings" role="tabpanel" aria-labelledby="ptab-settings" class="card" hidden>
-      <div class="card-head"><h2>桥接接入</h2><span class="badge" id="linkState">—</span><span class="grow"></span><button class="primary" id="linkOn">接入桥接</button><button id="linkOff">恢复直连</button></div>
+    <div id="pview-settings" role="tabpanel" aria-labelledby="ptab-settings" class="cc-card" hidden>
+      <div class="cc-card-head"><h2>桥接接入</h2><span class="badge" id="linkState">—</span><span class="grow"></span><button class="primary" id="linkOn">接入桥接</button><button id="linkOff">恢复直连</button></div>
       <p class="note note-block">「接入桥接」把桥接 <code>config.json</code> 的 SnowLuma 端点改为接口平台的 OneBot 兼容入口（原值备份在 <code>state\platform-link-backup.json</code>），重启桥接后生效。「恢复直连」按备份还原。两者都不会启停任何进程。</p>
-      <div class="card-head divided"><h2>平台信息</h2></div>
+      <div class="cc-card-head divided"><h2>平台信息</h2></div>
       <dl class="info">
         <dt>版本</dt><dd id="sVer">—</dd>
         <dt>平台目录</dt><dd id="sData">—</dd>
@@ -332,12 +334,12 @@
   <!-- ── 服务：内置四项 + 自定义进程 ───────────────────────── -->
   <section class="tabpanel" id="panel-services" role="tabpanel" aria-labelledby="tab-services" hidden>
     <div class="split">
-      <section class="card" aria-label="服务列表">
-        <div class="card-head"><h3>服务</h3><span class="grow"></span><button class="primary" id="svcAddBtn">添加服务</button></div>
+      <section class="cc-card" aria-label="服务列表">
+        <div class="cc-card-head"><h3>服务</h3><span class="grow"></span><button class="primary" id="svcAddBtn">添加服务</button></div>
         <ul class="list" id="svcList"></ul>
         <div class="note note-pad" id="svcNote">内置服务由控制中心托管；自定义服务按你填的命令启停，和内置服务共用一套状态、日志与自动重启。</div>
       </section>
-      <section class="card" aria-label="服务详情">
+      <section class="cc-card" aria-label="服务详情">
         <div class="panel-sub" id="svcFormPanel">
           <h3 id="svcFormTitle">添加服务</h3>
           <div class="form">
@@ -356,7 +358,7 @@
         </div>
         <div id="svcEmpty" class="empty-state"><p>选择左侧的服务查看详情，或添加一个自定义服务。</p></div>
         <div id="svcDetail" hidden>
-          <div class="card-head">
+          <div class="cc-card-head">
             <span class="dot" id="svcDot"></span>
             <h2 id="svcTitle">—</h2>
             <span class="badge" id="svcKind">—</span>

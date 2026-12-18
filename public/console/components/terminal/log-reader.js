@@ -138,7 +138,8 @@ export function logViewer(host,{
     template.innerHTML = fresh.map(row=>{
       const tone = row.level === 'FATAL' ? 'error' : row.level.toLowerCase();
       return terminalLineHtml({
-        tone,time:time(row.ts),tag:row.level,text:formatMessage?.(row) ?? '['+nameOf(row.source)+' / '+row.component+'] '+row.message,
+        tone,time:time(row.ts),tag:row.level,prefix:formatMessage ? '' : '['+nameOf(row.source)+' / '+row.component+']',
+        text:formatMessage?.(row) ?? row.message,
       });
     }).join('');
     const nodes = template.content;

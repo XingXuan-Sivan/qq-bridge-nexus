@@ -273,7 +273,8 @@ export function createLogStore({ root, now = Date.now, output, redact = clean, c
       });
       return work;
     }
-    const mask = value => clean(redact(String(value)));
+    const body = value => clean(redact(String(value)));
+    const mask = value => body(value).replace(/[\n\t]/g, ' ');
     function append(input) {
       if (closed) return;
       const ts = now();
@@ -286,10 +287,10 @@ export function createLogStore({ root, now = Date.now, output, redact = clean, c
       const row = { id: runId + ':' + seq, cursor: lastTick + ':' + String(++tick).padStart(9,'0') + ':' + runId,
         ts, runId, seq, source, level, observedAt: new Date(ts).toISOString(), offset: -new Date(ts).getTimezoneOffset(),
         channel: input.channel || 'event', component: mask(input.component || 'runtime').slice(0,80),
-        event: mask(input.event || 'log').slice(0,100), message: mask(input.message ?? ''),
+        event: mask(input.event || 'log').slice(0,100), message: body(input.message ?? ''),
         attributes: attributes(input.attributes, mask) };
       row.time = input.time || row.observedAt;
-      if (input.raw !== undefined) row.raw = mask(input.raw);
+      if (input.raw !== undefined) row.raw = body(input.raw);
       const print = input.echo !== false && (p.follow || !control || source === 'control-center') &&
         (rank(level) >= rank(p.level) || (p.debugUntil > ts && p.debugComponent === row.component));
       if (print && output) {

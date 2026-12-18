@@ -3,12 +3,11 @@ import { redactCredentials } from '../lib/redact.mjs';
 
 export const levels = ['TRACE', 'DEBUG', 'INFO', 'WARN', 'ERROR', 'FATAL'];
 export const rank = level => level === 'UNKNOWN' ? 2 : levels.indexOf(level);
-export const clean = value => redactCredentials(stripVTControlCharacters(String(value ?? ''))
+export const clean = value => redactCredentials(stripVTControlCharacters(String(value ?? '').replace(/\r\n?/g, '\n'))
   .replace(/\b(Bearer|Basic)\s+\S+/gi, '$1 ***')
   .replace(/((?:cookie|authorization|token|password|secret|api[_-]?key)["']?\s*[:=：]\s*["']?)[^"'\r\n,}]+/ig, '$1***')
   .replace(/(https?:\/\/)[^/\s@]+@/gi, '$1***@')
-  .replace(/[\x00-\x08\x0b-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]/g, '')
-  .replace(/\n/g, '\\n')).slice(0, 16384);
+  .replace(/[\x00-\x08\x0b-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]/g, '')).slice(0, 16384);
 
 export function attributes(input, mask = clean) {
   const out = {};
@@ -104,8 +103,9 @@ export function renderLine(row) {
     (offset < 0 ? '-' : '+') + pad(offset / 60) + ':' + pad(offset % 60);
   const tags = ['turnId','serviceId','count']
     .filter(k => row.attributes?.[k] != null).map(k => ' ' + k + '=' + row.attributes[k]).join('');
-  return time + ' ' + (row.level === 'UNKNOWN' ? '-----' : row.level.padEnd(5)) +
-    ' [' + row.source + '/' + row.component + '] ' + row.message + tags;
+  const prefix = time + ' ' + (row.level === 'UNKNOWN' ? '-----' : row.level.padEnd(5)) +
+    ' [' + (row.source === 'nexus' ? 'Nexus' : row.source) + ' / ' + row.component + '] ';
+  return prefix + row.message.replaceAll('\n', '\n' + ' '.repeat(prefix.length)) + tags;
 }
 
 export function terminalWriter({ stdout = process.stdout, stderr = process.stderr } = {}) {

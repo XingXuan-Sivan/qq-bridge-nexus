@@ -126,7 +126,7 @@ export async function showDetail(row,{request,control,nameOf}) {
       ['事件',esc(row.event)],['通道',esc(row.channel)],
       platform && ['平台',esc(platform)],pluginId && ['插件',esc(pluginId)],
       key && ['会话标识',esc(key)],turnId && ['回合',esc(turnId)],
-      {wide:true,label:'内容',value:esc(row.message)},
+      {wide:true,label:'内容',value:'<span class="log-json">'+esc(row.message)+'</span>'},
     ]});
     stack.innerHTML = card('事件信息',summary+(jumps.length ? inlineActions({items:jumps}) : ''))+
       collapseHtml({title:'完整记录',body:'<pre class="log-json">'+esc(JSON.stringify(row,null,2))+'</pre>'})+

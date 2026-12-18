@@ -16,7 +16,7 @@ export function terminalHtml({ id = '', height = 320, label = '日志输出', pl
 
 /**
  * 一行 HTML。line 可以是字符串，或 {time, tag, text, tone}。
- * @param {string|{time?:string, tag?:string, text:string, tone?:string}} line
+ * @param {string|{time?:string, tag?:string,prefix?:string, text:string, tone?:string}} line
  */
 export function terminalLineHtml(line) {
   if (typeof line === 'string' || typeof line === 'number') {
@@ -24,14 +24,15 @@ export function terminalLineHtml(line) {
   }
   const tone = TONES.has(line.tone) ? ` ${line.tone}` : '';
   const time = line.time ? `<span class="terminal-time">${esc(line.time)}</span>` : '';
+  const prefix = line.prefix ? `<span class="terminal-prefix">${esc(line.prefix)}</span>` : '';
   const tag = line.tag ? `<span class="terminal-tag">${esc(line.tag)}</span>` : '';
-  return `<span class="terminal-line${tone}">${time}${tag}<span class="terminal-text">${esc(line.text ?? '')}</span></span>`;
+  return `<span class="terminal-line${tone}">${time}${tag}${prefix}<span class="terminal-text">${esc(line.text ?? '')}</span></span>`;
 }
 
 /**
  * 用行数组重填终端；空数组时显示 placeholder。
  * @param {HTMLElement|null} root
- * @param {Array<string|{time?:string,tag?:string,text:string,tone?:string}>} lines
+ * @param {Array<string|{time?:string,tag?:string,prefix?:string,text:string,tone?:string}>} lines
  * @param {{placeholder?:string, scroll?:boolean}} [options]
  */
 export function renderTerminalLines(root, lines = [], { placeholder = '', scroll = true } = {}) {

@@ -7,7 +7,7 @@ import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { createLogStore, logSegments } from '../src/observability/log-store.mjs';
 import { collectProcess, operations } from '../src/observability/log-channel.mjs';
-import { createLineReader, parseLine, clean } from '../src/observability/log-format.mjs';
+import { createLineReader, parseLine, clean, renderLine } from '../src/observability/log-format.mjs';
 
 function fixture(t) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(),'test-log-book-'));
@@ -184,4 +184,15 @@ test('离线归档只认明确清单，原件不变，不复制私密工具参�
   assert.doesNotMatch(output,/凭据|private/);
   assert.equal(fs.readFileSync(path.join(root,'tool-calls.jsonl'),'utf8'),source);
   await assert.rejects(archive(root,plan.fingerprint));
+});
+
+test('多行正文保留缩进和字面反斜杠，元数据不能伪造换行',async t=>{
+  const {store,root} = fixture(t);
+  const run = store.run('nexus');
+  const row = run.append({message:'地址\r\n\t内网\n\n公网\\n',level:'INFO',component:'ui\nfoo'});
+  await run.close();
+  const raw = fs.readFileSync(logSegments(root,'nexus')[0].file,'utf8');
+  assert.equal(raw.trim().split('\n').length,1);
+  assert.equal(JSON.parse(raw).message,'地址\n\t内网\n\n公网\\n');
+  assert.match(renderLine(row),/ui foo\] 地址\n +\t内网\n +\n +公网\\n$/);
 });

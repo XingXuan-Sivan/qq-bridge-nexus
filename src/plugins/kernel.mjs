@@ -488,6 +488,8 @@ export async function createPluginKernel({ rootDir, builtinRoot = null, stateDir
   }
 
   async function disposeEntry(entry) {
+    entry.removeSubscriptions?.();
+    entry.removeSubscriptions = null;
     entry.removeMedia?.();
     entry.removeMedia = null;
     removeHookEntries(entry.id);
@@ -590,6 +592,8 @@ export async function createPluginKernel({ rootDir, builtinRoot = null, stateDir
       return { ok: false, error: '入口必须导出 activate(ctx)', manifest };
     }
 
+    const subscriptions = new Set();
+    let attached = true;
     const pending = { media: [], hooks: [], commands: [], blocks: [], taskTypes: [], memories: [], adapters: [], transports: [], agentProviders: [], consoleRoutes: [], actions: [] };
     const ctx = createHostApi({
       id: dirName,
@@ -599,7 +603,15 @@ export async function createPluginKernel({ rootDir, builtinRoot = null, stateDir
       stateDir,
       log: deps.pluginLog ? message=>deps.pluginLog(dirName,message) : logLine,
       deps: {
-        conversations: deps.conversations,
+        allowConversation: key => attached && (!deps.allowConversation || deps.allowConversation(key)),
+        conversations: deps.conversations && {
+          read:deps.conversations.read,
+          subscribe(handler) {
+            if (!building.has(dirName)) throw Error('请在插件激活时注册对话订阅');
+            subscriptions.add(handler);
+            return () => subscriptions.delete(handler);
+          },
+        },
         roles: deps.roles,
         registerMedia: (type, definition) => {
           if (!deps.mediaRegistry) throw new Error('宿主未提供媒体注册表');
@@ -725,7 +737,10 @@ export async function createPluginKernel({ rootDir, builtinRoot = null, stateDir
       }
     }
 
-    return { ok: true, status: 'active', builtin, dir: pluginDir, manifest, media: pending.media, hooks: pending.hooks, commands: pending.commands, blocks: pending.blocks, taskTypes: pending.taskTypes, memories: pending.memories, adapters: pending.adapters, transports: pending.transports, agentProviders: pending.agentProviders, consoleRoutes: pending.consoleRoutes, actions: pending.actions, dispose };
+    return { ok: true, status: 'active', builtin, dir: pluginDir, manifest, subscriptions, media: pending.media, hooks: pending.hooks, commands: pending.commands, blocks: pending.blocks, taskTypes: pending.taskTypes, memories: pending.memories, adapters: pending.adapters, transports: pending.transports, agentProviders: pending.agentProviders, consoleRoutes: pending.consoleRoutes, actions: pending.actions, dispose: () => {
+      attached = false;
+      return dispose?.();
+    } };
   }
 
   /** 提交实例：替换元数据、挂钩子、注册 provider。调用前必须已经 dispose 旧实例。 */
@@ -765,6 +780,13 @@ export async function createPluginKernel({ rootDir, builtinRoot = null, stateDir
           logLine('媒体组件注册失败 ' + entry.id + ' ' + entry.lastError);
           return;
         }
+      }
+      if (desc.subscriptions?.size) {
+        entry.removeSubscriptions = deps.conversations.subscribe(record => {
+          for (const handler of desc.subscriptions) {
+            void enqueueEvent(entry, entry.id, handler, record, 'conversations.subscribe');
+          }
+        });
       }
       for (const { name, handler } of desc.hooks) {
         hookIndex.get(name).push({ id: entry.id, handler });
@@ -1078,7 +1100,7 @@ export async function createPluginKernel({ rootDir, builtinRoot = null, stateDir
     return Promise.all(targets.map(({ entry, id, handler }) => enqueueEvent(entry, id, handler, envelope)));
   }
 
-  function enqueueEvent(entry, id, handler, envelope) {
+  function enqueueEvent(entry, id, handler, envelope, hook = 'onEvent') {
     const limit = config.limits.observeQueue;
     if (entry.eventQueue.length >= limit) {
       const dropped = entry.eventQueue.shift();
@@ -1095,7 +1117,7 @@ export async function createPluginKernel({ rootDir, builtinRoot = null, stateDir
         run: async () => {
           // 重载/停用之后，旧实例排队中的事件不再生效。
           if (entry.status !== 'active' || entry.generation !== generation) return;
-          await invokeHook('onEvent', id, handler, envelope);
+          await invokeHook(hook, id, handler, envelope);
         },
         resolve,
       });

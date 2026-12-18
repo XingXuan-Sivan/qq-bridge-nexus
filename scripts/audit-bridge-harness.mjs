@@ -206,6 +206,7 @@ import * as tokenLedger from '../src/token-ledger.js';
 import { createPricingStore } from '../src/pricing/store.mjs';
 import { withBuiltin } from '../src/pricing/builtins.mjs';
 import * as stateAcl from '../src/state-acl.mjs';
+import { schedulingLog } from '../src/scheduling/log.mjs';
 import { createRuntimeLogs, placeRecords, logRef } from '../src/observability/runtime-logs.mjs';
 import { createConversations } from '../src/observability/conversations.mjs';
 import { handleLogRequest } from '../src/observability/log-http.mjs';
@@ -741,6 +742,7 @@ export async function bridgeHarness({ config = {}, savedState, files = {}, globa
     ...modelPrices, ...dshModel, ...quoteForward, ...roleCard, ...tokenLedger,
     placeRecords, handleLogRequest,
     createConversations: (...args) => (transcripts = createConversations(...args)),
+    schedulingLog,
     createRuntimeLogs: (dir, host) => {
       recorder = createRuntimeLogs(dir, host);
       return recorder;

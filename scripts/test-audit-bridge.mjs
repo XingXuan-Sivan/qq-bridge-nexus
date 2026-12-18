@@ -9,7 +9,7 @@ async function test(name, run, options) {
   catch (error) { failures++; console.error('FAIL', name, error.message); }
   finally { await h.close(); }
 }
-await test('同一会话连续模型失败只提醒一次，每次请求仍照常提交和记日志', async h => {
+await test('同一会话连续模型失败只提醒一次，请求正常提交且重复日志汇总', async h => {
   h.setReady(true);
   const key='qq:private:123';
   let calls=0;
@@ -24,7 +24,7 @@ await test('同一会话连续模型失败只提醒一次，每次请求仍照�
   assert.equal(String(h.calls.outbound[0].id),'123');
   assert.doesNotMatch(h.calls.outbound[0].text,/余额|私钥|token|INSUFFICIENT/);
   const failed=await h.logRows('model.error');
-  assert.equal(failed.length,3);
+  assert.equal(failed.length,1);
   assert.doesNotMatch(JSON.stringify(failed),/privateValue/);
   h.api.sessions.prompt = async () => ({ result:{ok:true,value:{}} });
   assert.ok((await submit()).ok);
@@ -33,6 +33,7 @@ await test('同一会话连续模型失败只提醒一次，每次请求仍照�
   await h.noteModelEnd(key,{kind:'error',error:{code:'HTTP_429'}},true);
   assert.equal(h.calls.outbound.length,1,'仅受理不能算恢复');
   await h.noteModelEnd(key,{kind:'completed'});
+  assert.equal((await h.logRows('model.recovered')).length,1);
   await h.noteModelEnd(key,{kind:'error',error:{code:'HTTP_429'}},false);
   assert.equal(h.calls.outbound.length,1,'后台任务不发聊天提醒');
   await h.noteModelEnd(key,{kind:'error',error:{code:'HTTP_429'}},true);
@@ -362,7 +363,7 @@ await test('语音发送受素材开关与平台能力双重限制', async h => 
   const server = h.startConsoleServer();
   try {
     if (!server.listening) await new Promise((resolve) => server.once('listening', resolve));
-    lines.push(...(await h.logRows('runtime')).map(row=>row.message.replaceAll('\\n','\n')));
+    lines.push(...(await h.logRows('runtime')).map(row=>row.message));
     const text = lines.join('\n');
     // 地址是「一条记录」：标题行 + 制表符缩进的入口行，来自同一次输出。
     const addressBlocks = lines.filter((line) => line.includes('WebUI 地址：'));
@@ -386,7 +387,7 @@ await test('语音发送受素材开关与平台能力双重限制', async h => 
   const server = h.startConsoleServer();
   try {
     if (!server.listening) await new Promise((resolve) => server.once('listening', resolve));
-    lines.push(...(await h.logRows('runtime')).map(row=>row.message.replaceAll('\\n','\n')));
+    lines.push(...(await h.logRows('runtime')).map(row=>row.message));
     const text = lines.join('\n');
     assert.match(text, /WebUI 地址：\n\t内网：http:\/\/127\.0\.0\.1:\d+/, '地址块任何时候都要有');
     const tokenLines = lines.filter((line) => line.includes('控制台令牌保存在'));
@@ -428,7 +429,7 @@ await test('插件改造后注入的敏感文本仍被拦下', async (h) => {
   const server = h.startConsoleServer();
   try {
     if (!server.listening) await new Promise((resolve) => server.once('listening', resolve));
-    lines.push(...(await h.logRows('runtime')).map(row=>row.message.replaceAll('\\n','\n')));
+    lines.push(...(await h.logRows('runtime')).map(row=>row.message));
     const text = lines.join('\n');
     const blocks = lines.filter((line) => line.includes('WebUI 地址：'));
     assert.equal(blocks.length, 1, `地址块只该输出一次，实际 ${blocks.length} 次`);

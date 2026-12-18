@@ -325,6 +325,7 @@ const BRIDGE_VERSION = productVersion();
 // 插件内核实例：main() 里创建；初始化失败保持 null，主链按「没有插件」继续跑。
 // 放在模块级是为了让 SIGINT/SIGTERM 的退出钩子也能拿到它做 dispose。
 let plugins = null;
+let currentTurnId = () => null;
 let market = null;
 let roleCatalog = null;
 
@@ -347,8 +348,8 @@ function deliveryStatusOf(error) {
 }
 
 /** 把封套交给订阅了该事件的插件；生产链不等待，也不受它影响。 */
-function emitPluginEvent(envelope, messageSegments) {
-  conversations.record(envelope, messageSegments);
+function emitPluginEvent(envelope, messageSegments, media) {
+  if (envelope.sessionKey) conversations.record({ ...envelope, media, turnId:currentTurnId(envelope.sessionKey) }, messageSegments);
   if (!plugins) return;
   void plugins.emitEvent(envelope);
 }
@@ -2519,6 +2520,7 @@ let mediaSweepTimer = null;
       deps: {
         pluginLog: (pluginId, message) => runtimeLogs.record('plugin.output', { pluginId }, redactSensitiveText(message), 'INFO', true),
         conversations,
+        allowConversation:key => Boolean(parseKey(key)) && canEverRun(key,state),
         roles: roleCatalog,
         mediaRegistry: () => mediaRuntime().registry,
         commandRegistry,
@@ -4137,8 +4139,8 @@ function pluginSessionKey(entry) {
   const turnReplyTexts = new Map();
   /** sessionId → 这一轮唤醒的块报告，收尾时折成类别字数。 */
   const lastWakeBlocks = new Map();
-  // 入站事件真源（SPEC §3.1）。B1 阶段只做影子双写：与未读缓冲同源 seq，
-  // 投递仍然读 `st.unread`，所以这里写失败不能影响收消息。
+  currentTurnId = key => turnLog.turnIdOf(turns.get(key)?.sessionId) ?? null;
+  // 入站投递游标与媒体定位由调度运行时维护。
   const inboxLog = createInbox({
     dir: path.join(STATE_DIR, 'inbox'),
     onError: (e) => log(`⚠️ 入站事件流写入失败：${e?.message ?? e}`),
@@ -5749,7 +5751,12 @@ function pluginSessionKey(entry) {
           const body = await readBody();
           if (body.key !== undefined) {
             if (typeof body.key !== 'string' || !body.key) return sendJson({ ok:false, error:'缺少会话标识' }, 400);
-            sendJson({ ok:true, ...conversations.read(body.key, body) });
+            const {before,after,limit} = body;
+            try { sendJson({ ok:true, ...conversations.read(body.key, {before,after,limit}) }); }
+            catch (error) {
+              if (!(error instanceof TypeError)) throw error;
+              sendJson({ ok:false, error:error.message },400);
+            }
           } else {
             const rows = conversations.list().map(row => ({ ...row, name:state.profiles?.[row.key]?.displayName ?? '' }));
             sendJson({ ok:true, rows });
@@ -12503,7 +12510,7 @@ function pluginSessionKey(entry) {
       }
       const d = await reportModelError(key, accepted.error, notifyOnError());
       abortWake('model-rejected', undefined, { deny: true });
-      return { ok: false, error: `${d.code}: ${d.detail}` };
+      return { ok: false, reported:true, error: `${d.code}: ${d.detail}` };
     }
     if (!isCurrentSession(key, sessionId)) throw new Error('模型受理时会话已切换');
     const historyIntact = restoration === restoreContexts.get(key);
@@ -13077,6 +13084,7 @@ function pluginSessionKey(entry) {
     const lowerPlain = String(plainContent ?? textContent ?? '');
     // 有人直接找过来（点名 / @ / 引用自己）时，延后唤醒作废：人已经在眼前，不必再等定时器。
     saveSocialV2State();
+    return msg.media;
   }
 
   // 二代拍一拍事件写入最近/未读消息流，让 AI 能看到“谁拍了拍谁/拍了拍我”。
@@ -13982,7 +13990,7 @@ function pluginSessionKey(entry) {
         pendingWakeKeys.delete(key);
         refundBudget();
         restoreFiniteSleep();
-        log(`[wake] 唤醒投递被拒 ${key}: ${result.error || '未知错误'}`);
+        if (!result.reported) log(`[wake] 唤醒投递被拒 ${key}: ${result.error || '未知错误'}`);
       } else {
         saveSocialV2State();
       }
@@ -14998,13 +15006,13 @@ function pluginSessionKey(entry) {
     // 入站唯一的观察点：落记录与派发 `message.received` 必须同进同退 ——
     // 没被记账的消息（命令、审批、静默不记录）在插件看来也就不存在。
     const commitInbound = (extra = {}) => {
-      appendSocialV2Message(
+      const media = appendSocialV2Message(
         key, displaySenderName(event), textContent, plainContent, quoteTargetIsSelf,
         event.message?.id ?? null, mediaList, senderId || null,
         mergeForwardIds(extractForwardIds(segments), quotedForwardIds),
         { account: event.account, ...(kind === 'group' && event.sender?.role ? { groupRole: event.sender.role } : {}), ...extra },
       );
-      emitPluginEvent({ ...inboundEvent, role: receivedRole }, transcriptSegments);
+      emitPluginEvent({ ...inboundEvent, role: receivedRole }, transcriptSegments, media.filter(item=>!item.quoted).map(publicMedia));
     };
 
     // 补收的消息到这里为止只做记录类的事：命令、审批、挂起提问的回答、角色切换一律不处理

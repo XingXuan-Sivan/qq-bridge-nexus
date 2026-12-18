@@ -175,7 +175,19 @@ export function createHostApi({ id, version, permissions, config, stateDir, log,
   }
 
   if (deps.conversations && granted.has('conversations:read')) {
-    ctx.conversations = Object.freeze({ read: deps.conversations.read });
+    const allowed = key => !deps.allowConversation || deps.allowConversation(key);
+    ctx.conversations = Object.freeze({
+      read(key, options) {
+        if (!allowed(key)) throw Error('无权访问该会话');
+        return deps.conversations.read(key,options);
+      },
+      subscribe(handler) {
+        if (typeof handler !== 'function') throw TypeError('需要对话处理函数');
+        return deps.conversations.subscribe(record => {
+          if (allowed(record.sessionKey)) return handler(record);
+        });
+      },
+    });
   }
   if (deps.roles) {
     const roles = {};

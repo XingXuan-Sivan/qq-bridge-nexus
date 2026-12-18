@@ -199,6 +199,25 @@ export function activate(ctx) {
 - 每个插件一条有界队列、按到达顺序串行处理；积压超过 `plugins.limits.observeQueue`（默认 256）时丢**最旧**的一条并记 `observe-dropped`。
 - 重载/停用后旧实例队列里的事件按代际丢弃；生产链不等待 `onEvent`，插件慢或抛错只影响它自己。
 
+### 读取或持续消费对话
+
+查看某个已获授权会话的最近消息时，声明 `conversations:read` 并调用 `ctx.conversations.read(key, { limit: 20 })`。需要实时消费和稍后重试时，订阅同一份记录。以下例子只演示提交和读取，`allows` 和 `enqueue` 分别由插件实现业务授权和入队。
+
+```js
+const stop = ctx.conversations.subscribe(record => {
+  if (allows(record.sessionKey, record.role)) enqueue(record.sessionKey, record.id)
+})
+
+function readPending(key, id) {
+  const record = ctx.conversations.read(key, { id, changes: true }).messages[0]
+  if (record && allows(key, record.role)) return record
+}
+
+return { dispose: stop }
+```
+
+实际投递前核对去向并处理撤回、过期和授权取消。需要补读时见[对话游标契约](../spec/PLUGIN_KERNEL.md#读取对话记录)。仅观察成员、连接等瞬时事件使用 `events:observe`。
+
 ## 5 提示词节点：取数与渲染分开
 
 节点的两种时机：

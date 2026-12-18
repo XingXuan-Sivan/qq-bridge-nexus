@@ -1,6 +1,6 @@
 # 日志与运维验收清单
 
-在隔离目录验证日志采集、查询、保留与会话错误提示。接口和默认值见[运维规范](../spec/OPS_SPEC.md)。
+在隔离目录验证日志采集、查询、保留与会话错误提示。数据边界见[日志与对话设计](LOGS_AND_CONVERSATIONS.md)，接口和默认值见[运维规范](../spec/OPS_SPEC.md)。
 
 ## 可重复的隔离检查
 
@@ -8,9 +8,11 @@
 
 | 命令 | 复核点 |
 | --- | --- |
-| `node scripts/test-conversations.mjs` | 收发、去重、撤回、跨会话隔离、历史访问权限、到期清理与采样筛选 |
-| `node scripts/test-log-store.mjs` | 多字节文本、双流、进度、半行、分段查询、中断补索引、跨进程续读、同毫秒清理、版本冲突与只读归档原件 |
-| `node scripts/test-audit-bridge.mjs` | 同一会话连续三次失败，仍有三次请求、三条脱敏日志和一条用户提示。完成回合后再次失败可提醒。检查 HTTP 权限与审计 |
+| `node scripts/test-conversations.mjs` | 事务升级、收发、补收、去重、增量游标、撤回、跨会话隔离与到期清理 |
+| `node scripts/test-log-store.mjs` | 多行正文、筛选候选、重复故障汇总、多字节文本、双流、进度、半行、分段查询、中断补索引、跨进程续读、同毫秒清理、版本冲突与只读归档原件 |
+| `node scripts/test-audit-bridge.mjs` | 同一会话连续三次失败，仍有三次请求、一条首次错误和一条用户提示。完成回合后再次失败可提醒。检查 HTTP 权限与审计 |
+| `node scripts/test-plugin-kernel.mjs` | 会话读取授权、订阅、取消、重载与停用 |
+| `node scripts/test-soulkit-embedded.mjs` | 模拟记忆服务短暂不可用。核对待发队列只含引用和投递信息，再从对话库读取并重试 |
 | `node scripts/test-control-center.mjs` | 验证独立启动、子进程采集、日志访问与共享终端依赖是否齐备 |
 | `node scripts/console-ui-suite.mjs` | 使用隔离接口检查页面、表单、窄屏、深色模式和脚本错误。需要本机浏览器与 Playwright |
 | `node scripts/test-audit.mjs --jobs 5` | 项目回归，包括调度、审批、平台和插件入口 |

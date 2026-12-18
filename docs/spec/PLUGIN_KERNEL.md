@@ -101,7 +101,7 @@ builtin-plugins/<id>/          # 或 plugins/<id>/
 | `wake:request` | `ctx.wake.request` |
 | `prompt:provide` | `ctx.prompt.register` |
 | `media:provide` | `ctx.media.kind/locator/resolver/transformer/processor/renderer/generator`，见[媒体组件](../guides/PLUGIN_AUTHORING.md#媒体组件)。生成器还需管理员显式授权 |
-| `conversations:read` | `ctx.conversations.read(key, { before, limit })`，按完整会话标识读取本机对话，含正文 |
+| `conversations:read` | `ctx.conversations.read / subscribe`，按会话读取含正文的记录或订阅提交后的变更 |
 | `roles:read` | `ctx.roles.list/read/resolve` |
 | `roles:write` | `ctx.roles.create/update/rename` |
 | `roles:delete` | `ctx.roles.delete` |
@@ -290,6 +290,18 @@ builtin-plugins/<id>/          # 或 plugins/<id>/
 
 ## 读取对话记录
 
-仅在需要读取历史正文时声明 `conversations:read`。该权限可读取已知会话标识下的本机对话，授予前应确认插件可信。实时事件订阅和角色权限均不包含它。插件须另行核对当前业务的会话范围和用户授权，不能将任意键查询直接暴露给聊天工具。
+声明 `conversations:read` 后获得 `ctx.conversations`。该权限涉及聊天正文，宿主在读取和交付通知时检查会话准入，插件还须核对自身业务授权。禁止把任意会话查询暴露给聊天工具。实时事件和角色权限均不包含此能力。
 
-`ctx.conversations.read(key, options?)` 同步返回 `{ messages, before }`。默认从最近 50 条开始，每次最多 100 条，页内按记录顺序排列。将 `before` 传入下一次调用获取更早的消息，值为 `null` 时停止。消息含本地序号 `id`、平台标识 `ref`、毫秒时间 `at`、方向 `direction`（`in` 或 `out`）、`authorId`、`author` 和纯文本 `text`。范围与保留期见[对话记录](OPS_SPEC.md#按会话查看对话)。
+`ctx.conversations.read(key, options?)` 同步返回 `{ messages, before, after, more }`。传完整会话标识，超出范围抛出 `conversation_denied`。页内按本地递增序号排列，`limit` 默认 50，最多 100。游标限定在同一会话和同一读取范围内。
+
+| 调用选项 | 语义 |
+| --- | --- |
+| 无游标 | 最近一页。向前翻页使用返回的 `before`，为空即停止 |
+| `before` | 读取严格早于该序号的一页 |
+| `after` | 读取严格晚于该序号的一页，0 从最早开始。处理成功后保存返回的 `after`，`more` 为真时继续 |
+| `id` | 精确取一条，已移除或其他会话的记录返回空数组 |
+| `changes: true` | 在正常收发之外包含失败、未知回执和撤回标记，可与任一游标组合 |
+
+`before`、`after`、`id` 互斥，取非负安全整数。`ctx.conversations.subscribe(handler)` 返回取消函数，回调接收提交后的单条变更，不回放存量。通知受插件队列容量和生命周期约束。需要补读时按会话持久化游标，按 `id` 幂等处理，避免同时从 `onEvent` 收取相同对话。
+
+记录只读。`id` 是本机序号，`eventId` 标识事件，`ref` 是可用的平台消息标识。`sessionKey/address` 定位会话，`at/observedAt` 为记录时间的毫秒数和 ISO 表示。`role/turnId` 记录可用的角色快照和回合关联，`media` 只含描述。`direction/authorId/author/text` 供显示。业务处理读取 `type` 和 `data` 中的消息段、来源、时间、作者、引用或回执状态。`message.revoked` 只保留定位所需信息。允许缺失的字段不可用当前身份猜测。范围与保留期见[对话记录](OPS_SPEC.md#按会话查看对话)。

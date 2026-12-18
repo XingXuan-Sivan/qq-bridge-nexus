@@ -41,7 +41,7 @@
 
 | 文档 | 说明 | 更新 |
 | --- | --- | --- |
-| [在场连续性](<spec/PRESENCE_CONTINUITY.md>) | — | 2026-12-17 |
+| [在场连续性](<spec/PRESENCE_CONTINUITY.md>) | — | 2026-12-19 |
 | [在场与语感：参与感、拟人感的设计](<spec/PRESENCE_MODEL.md>) | 问题：同一条消息进来，为什么 social-v2 像「群友」、AstrBot 像「应答机」、现在的链路像「偶尔冒一句的人机」？ | 2026-12-16 |
 | [在场模型 · 实现规格](<spec/PRESENCE_SPEC.md>) | 约束（用户明示）：不留技术债与兼容层、旧方案同批删除、注释不写历史、核心保持平台中立、文档与代码同批更新。 | 2026-12-17 |
 | [在场窗口与增量读取](<spec/PRESENCE_WINDOW_SPEC.md>) | 角色可以声明想等谁、关注哪条回复以及愿意等多久，随后继续执行任务或结束当前回合。 | 2026-12-17 |
@@ -153,7 +153,7 @@
 | 文档 | 说明 | 更新 |
 | --- | --- | --- |
 | [控制台：结构、组件与门禁](<spec/CONSOLE.md>) | 改 public/console/ 前先读本文。 | 2026-12-19 |
-| [桥接插件内核](<spec/PLUGIN_KERNEL.md>) | 插件是跑在桥接进程里的 .mjs 模块，只能通过 ctx 触碰桥接，不能访问 MCP、DSH 或 src/ 里的内部对象。 | 2026-12-17 |
+| [桥接插件内核](<spec/PLUGIN_KERNEL.md>) | 插件是跑在桥接进程里的 .mjs 模块，只能通过 ctx 触碰桥接，不能访问 MCP、DSH 或 src/ 里的内部对象。 | 2026-12-19 |
 | [插件市场契约](<spec/PLUGIN_MARKET.md>) | 插件市场是「索引 + 安装」两件事：索引是一份静态 JSON，任何第三方都能自己生成、自己托管；控制台只负责把某个源的索引读出来给人看，并把选中的条目装成本… | 2026-12-15 |
 | [配置模型：三条轴与存储分层](<spec/PROFILES_MODEL.md>) | 文中的字段名与文件路径都可在仓库里核对，语义争议以代码为准。 | 2026-12-14 |
 | [提问：并入请求总线](<spec/QUESTIONS.md>) | 本文是「提问」子系统的规格，已按 §11 落地（2026-11-29）。 | 2026-12-01 |
@@ -164,14 +164,14 @@
 | --- | --- | --- |
 | [新增用户平台](<guides/ADD_USER_PLATFORM.md>) | 对称于 Agent 侧（profiles/agent-platforms/<id>/ + src/agent-side/）。 | 2026-12-01 |
 | [管理命令与审批通道](<guides/ADMIN_CHANNEL.md>) | 代码：src/commands/admin.mjs（管理命令声明）· src/commands/{registry,gate,help}.mjs（注册表、闸… | 2026-12-17 |
-| [配置说明](<guides/CONFIGURATION.md>) | 0.4.2 口径：行为预设层已整层删除（档案列表、克隆、usedBy、备份目录、条目级 defaultBehavior 都不存在了）。 | 2026-12-17 |
+| [配置说明](<guides/CONFIGURATION.md>) | 0.4.2 口径：行为预设层已整层删除（档案列表、克隆、usedBy、备份目录、条目级 defaultBehavior 都不存在了）。 | 2026-12-19 |
 | [控制台离线预览与回归测试](<guides/CONSOLE-UI-TESTING.md>) | 这些脚本只读取控制台 HTML，使用内存中的演示数据模拟 API。 | 2026-12-07 |
 | [人际连续性：跨群认人、人物记忆、入群感知、跨群协作](<guides/CONTINUITY.md>) | 历史文档　以下内容仅记录退役前的行为。 | 2026-12-15 |
 | [控制中心](<guides/CONTROL_CENTER.md>) | 顶部「日志」提供桥接控制、日志和命令输入。 | 2026-12-19 |
 | [DSH 0.2.0 适配改动记录](<guides/DSH_020_ADAPTATION.md>) | 现象 / 为什么必须改 / 证据 / 怎么验证。 | 2026-12-16 |
 | [DSH_DEPLOYMENT.md —— 给部署 agent 的完整部署说明](<guides/DSH_DEPLOYMENT.md>) | 约定：每一步都写明「在哪个目录执行 / 前置条件 / 预期结果」。 | 2026-12-17 |
 | [DSH 端安装说明](<guides/DSH_SETUP.md>) | Nexus 仓库本身包含桥接、控制台和插件，但 DSH 端的一份 agent preset（bridge）以及 MCP 挂载 不在仓库根目录，需要通过本说明… | 2026-12-15 |
-| [插件开发指南](<guides/PLUGIN_AUTHORING.md>) | 本文面向插件作者：从一个空目录写出能装、能跑、能发布的插件，并说明每条规则卡在哪。 | 2026-12-17 |
+| [插件开发指南](<guides/PLUGIN_AUTHORING.md>) | 本文面向插件作者：从一个空目录写出能装、能跑、能发布的插件，并说明每条规则卡在哪。 | 2026-12-19 |
 | [发布前隐私检查](<guides/PRIVACY.md>) | 这个项目在一台真实机器上运行过，工作树里天然散落着真实 QQ 号、群号、本机绝对路径、 | 2026-11-13 |
 | [注入块规范](<guides/PROMPT_BLOCKS.md>) | 已归档（2026-12-08）：注入块与标签已合并为「提示词结构」。 | 2026-12-08 |
 | [定时任务](<guides/SCHEDULER.md>) | 按时区和规则到点发消息，或者到点叫 AI 来说。 | 2026-12-01 |
@@ -269,7 +269,7 @@
 
 | 文档 | 说明 | 更新 |
 | --- | --- | --- |
-| [日志与运维验收清单](<design/OPS_TASKS.md>) | 在隔离目录验证日志采集、查询、保留与会话错误提示。 | 2026-12-17 |
+| [日志与运维验收清单](<design/OPS_TASKS.md>) | 在隔离目录验证日志采集、查询、保留与会话错误提示。 | 2026-12-19 |
 
 ### 档案
 
@@ -281,10 +281,11 @@
 
 | 文档 | 说明 | 更新 |
 | --- | --- | --- |
+| [日志与对话记录设计](<design/LOGS_AND_CONVERSATIONS.md>) | 桥接和控制中心共用运行日志读写契约。 | 2026-12-19 |
 | [人物库插件化：改动前基线](<design/PEOPLE_PLUGIN_BASELINE.md>) | 命令：npm run test:audit（jobs=4，175 个脚本） | 2026-12-15 |
 | [人物库从核心剥离：方案](<design/PEOPLE_PLUGIN_PLAN.md>) | 决议：提示词 A 方案（删核心 people 锚点，插件落插件区）；插件 id people；人物页 P3；配置项全部走插件 configSchema 自动… | 2026-12-10 |
 | [人物库插件化：接口与实施规格](<design/PEOPLE_PLUGIN_SPEC.md>) | 总方案见 PEOPLE_PLUGIN_PLAN.md；本文是当时的编码契约。 | 2026-12-12 |
-| [插件对外契约统一方案](<design/PLUGIN_CONTRACT_REFACTOR.md>) | 核对基准：dev @ ac0333d（工作区干净）。 | 2026-12-12 |
+| [插件对外契约统一方案](<design/PLUGIN_CONTRACT_REFACTOR.md>) | 核对基准：dev @ ac0333d（工作区干净）。 | 2026-12-19 |
 | [插件详情页：概览与「仓库」属性](<design/PLUGIN_DETAIL_PAGE.md>) | 插件详情页是给用户看的：这个人装了什么、能做什么、值不值得留。 | 2026-12-08 |
 | [阶段②：把记忆与黑话从内核剥离为插件](<design/PLUGIN_EXTRACTION.md>) | 0.5.0 路线第二段。 | 2026-12-05 |
 | [阶段② 实施规格：记忆与黑话插件化](<design/PLUGIN_EXTRACTION_SPEC.md>) | 本规格是实施时的唯一判据：实现与本文不一致时，先改文档再改码。 | 2026-12-05 |

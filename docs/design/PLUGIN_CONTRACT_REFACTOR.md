@@ -62,6 +62,7 @@
 
 | 钩子 | 权限 | 语义 |
 | --- | --- | --- |
+| `ctx.conversations.read / subscribe` | `conversations:read` | 对已提交的会话记录做分页、增量、精确读取或订阅。见[对话数据流](LOGS_AND_CONVERSATIONS.md) |
 | `onEvent` | `events:observe` | 只读观察。`events` 声明订阅哪些类型。 |
 | `onInboundFilter` | `inbound:filter` | 规定阶段改写入站正文，可整条丢弃。 |
 | `onOutboundTransform` | `outbound:transform` | 规定阶段改写出站段，可整条丢弃。 |

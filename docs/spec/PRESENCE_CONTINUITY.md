@@ -60,7 +60,7 @@ nexus 不用"模型在回合里等"，用"回合在记账上开着"来实现同�
 | `presence.quietMs` | ms | 在场窗口的缺省静默：最后一条来信之后静这么久才叫醒（v2 = 10000） |
 | `presence.requestMs` | ms | 一次在场窗口的上限（v2 = 300000）；0 = 该预设不提供在场，`qq_presence` 能力位不出现 |
 
-观察段到期不会中断在途任务。窗口本身不占回合：模型用 `qq_presence(op=request, purpose=reply|observe, quietMs, windowMs)` 声明在场、`op=cancel` 撤回；窗口到期才叫醒它，并在 `scheduling` 事件 写一条 `presence_wake`。窗口状态每分钟采样一次，落在 `presence` 事件。`presence.runMs` 是段硬顶，v2 = 1800000。
+观察段到期不会中断在途任务。窗口本身不占回合：模型用 `qq_presence(op=request, purpose=reply|observe, quietMs, windowMs)` 声明在场、`op=cancel` 撤回；窗口到期才叫醒它，并记录 `scheduling.presence_wake`。窗口状态每分钟采样一次，开启 TRACE 或临时调试 `presence` 时记录采样。`presence.runMs` 是段硬顶，v2 = 1800000。
 
 ### 4.2 两档预设（同一套机制）
 
@@ -94,7 +94,7 @@ v1 的「冷场试探」是 `spin.idle`；v1 的「主动开口」是 `spin.proa
 - 段的寿命：`runCapAt`（`presence.runMs`）到点即结账；`observeMs` 到点结账 `silent`。
 - 结账：写 `turn-log` 的 `runId/runExchanges/continuity/runEndReason`，台账记 `run_start` / `run_end` 一对。
 - 提示词：段首用完整 `turn.md` + 快照；段内增量用 `continuity.md`（上一句 + 这段时间的新消息 + 第几次交接），不再重复规则、角色、机制。
-- 可观测：`presence` 事件 每行带段字段；`replay-scheduling.mjs --runs` 统计段数、交接次数、时长与结束原因。
+- 可观测：开启采样记录后，`presence` 每行带段字段；`replay-scheduling.mjs --runs` 统计段数、交接次数、时长与结束原因。
 
 ## 6. 成本模型
 
@@ -123,7 +123,7 @@ v1 的「冷场试探」是 `spin.idle`；v1 的「主动开口」是 `spin.proa
 | 每段交互次数 | p50 1、p90 3 |
 | 每回合新输入 | ≤ 现状 110%（A4 不变） |
 
-`presence` 事件 记段：`{at,key,state,reason,tier,dueAt,observeUntil,holdUntil,deferred,runId,runStartAt,runCapAt,runExchanges,runPending,runEndReason}`；调度台账记 `run_start` / `run_end`（含 `endReason`、`runMs`、`exchanges`）。
+`presence` 的 TRACE 记录包含段字段：`{at,key,state,reason,tier,dueAt,observeUntil,holdUntil,deferred,runId,runStartAt,runCapAt,runExchanges,runPending,runEndReason}`；调度台账记 `run_start` / `run_end`（含 `endReason`、`runMs`、`exchanges`）。
 
 ```bash
 node scripts/replay-scheduling.mjs --runs        # 段数、交接次数、时长、结束原因

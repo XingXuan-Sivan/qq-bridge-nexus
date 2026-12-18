@@ -1,4 +1,3 @@
-import { terminalLineHtml, renderTerminalLines } from '/shared/components/terminal/terminal.js';
 import { logClient, logViewer } from '/shared/components/terminal/log-reader.js';
 
 (() => {
@@ -108,8 +107,8 @@ import { logClient, logViewer } from '/shared/components/terminal/log-reader.js'
     headers:{'x-control-token':token},
     unauthorized:()=>{ sessionStorage.removeItem('ccToken'); showTokenBox('令牌无效或已更换：'); },
   });
-  // 默认阅读器、服务摘要及后台告警共用一条全量订阅。筛选时单独向服务端检索。
-  let reader, snapshot, connection = '连接中';
+  // 汇总日志与页签告警共用全量订阅，指定来源和条件时仅订阅当前可见面板。
+  let reader, snapshot, connection = '';
   const deskClient = {
     request:client.request,
     follow(filter,receive,status) {
@@ -122,7 +121,7 @@ import { logClient, logViewer } from '/shared/components/terminal/log-reader.js'
   };
   const names = { 'control-center':'控制中心', nexus:'Nexus', platform:'接口平台', snowluma:'SnowLuma', napcat:'NapCat' };
   const nameOf = id => names[id] ?? id.replace(/^service-/,'');
-  const viewer = logViewer($('ccViewer'),{ client:deskClient, nameOf, confirm:confirmBox, control:true, async command(text) {
+  const viewer = logViewer($('ccViewer'),{ client:deskClient, nameOf, fill:true, confirm:confirmBox, control:true, async command(text) {
     if (/^(bridge|snowluma|napcat|platform)\s+(stop|restart)$|^panic$/i.test(text) &&
         !await confirmBox('确认命令', '确定执行「'+text+'」？', '执行')) return;
     const {result} = await api('/api/command', { text });
@@ -132,111 +131,12 @@ import { logClient, logViewer } from '/shared/components/terminal/log-reader.js'
   $('panel-bridge').addEventListener('cc-hide',viewer.leave);
   $('panel-bridge').addEventListener('cc-show',()=>{ if (!authFailed) viewer.open(); });
 
-  // ── 日志视图 ──
-  // 隐藏时保留滚动位置；未显示的模块出错时只累计提示，不抢占当前页面。
-  function makeLog(source, termId, { filterId, errorsId = null, bottomId, levelId = null, scopeId = null, structured = false, onError = null } = {}) {
-    const lines = []; let after = 0; let base = 0; let savedScroll = null;
-    const term = $(termId);
-    const levelOf = l=>l.level ?? 'unknown';
-    const isError = l=>['warn','error','fatal'].includes(levelOf(l));
-    const LV = { debug:10, info:20, warn:30, error:40, fatal:50 };
-    const visible = () => term.offsetParent !== null;
-    const render = () => {
-      if (!visible()) return;
-      const q = $(filterId).value.trim().toLowerCase();
-      const errs = errorsId ? $(errorsId).checked : false;
-      const minLv = levelId ? (LV[$(levelId).value] ?? 0) : 0;
-      const scope = scopeId ? $(scopeId).value : '';
-      const frag = document.createDocumentFragment();
-      const view = lines.filter((l) => {
-        if (l.seq <= base || l.cleared) return false;
-        if (errs && !isError(l)) return false;
-        if (minLv && (LV[levelOf(l)] ?? 20) < minLv) return false;
-        if (scope) {
-          const p = l.parsed;
-          if (!p) return false;
-          const [k, v] = scope.split('=');
-          if (k === 'scope' ? p.scope !== v : p[k] !== v) return false;
-        }
-        const txt = l.parsed ? l.parsed.msg : l.text;
-        return !q || txt.toLowerCase().includes(q);
-      });
-      if (!view.length) frag.appendChild(el('span', { className: 'terminal-empty', textContent: q || errs || minLv || scope ? '（没有匹配的日志）' : '（暂无输出）' }));
-      for (const l of view.slice(-2500)) {
-        if (l.kind === 'img') {
-          // 页面自己插入的图片条目（目前只有 NapCat 登录二维码）：小图 + 一行说明；过期后变灰
-          const row = el('span', { className: `terminal-line img${l.expired ? ' expired' : ''}` });
-          row.appendChild(el('span', { className: 'terminal-time', textContent: new Date(l.time).toLocaleTimeString() }));
-          row.appendChild(el('span', { className: 'terminal-tag', textContent: '[控制中心]' }));
-          row.appendChild(document.createTextNode(l.expired ? `${l.text}（${l.expired}）` : l.text));
-          row.appendChild(el('img', { src: l.src, alt: l.text, width: 132, height: 132 }));
-          frag.appendChild(row);
-          continue;
-        }
-        const p = l.parsed;
-        const template = document.createElement('template');
-        template.innerHTML = terminalLineHtml({
-          time:new Date(l.time).toLocaleTimeString(),
-          tag:p ? '['+(p.instance ?? p.scope)+(p.account ? ' '+p.account : '')+']' : '',
-          tone:levelOf(l), text:p ? p.msg : l.text,
-        });
-        frag.appendChild(template.content);
-      }
-      term.replaceChildren(frag);
-      if ($(bottomId).hidden) term.scrollTop = term.scrollHeight;
-    };
-    term.addEventListener('scroll',()=>{
-      if (!visible()) return;
-      const away = term.scrollHeight > term.clientHeight+term.scrollTop+6;
-      if (!away && !$(bottomId).hidden) { $(bottomId).hidden = true; render(); }
-      else $(bottomId).hidden = !away;
-    });
-    $(bottomId).onclick = ()=>{ $(bottomId).hidden = true; render(); };
-    function receive(rows,first) {
-      const fresh = rows.filter(row=>row.source===source).map(row=>{
-        const level = row.level.toLowerCase();
-        const parsed = structured ? { ...row.attributes,level,msg:row.message,time:row.time } : null;
-        return { level, parsed, seq:++after, time:row.time, stream:row.channel, text:row.message };
-      });
-      if (fresh.length) {
-        lines.push(...fresh);
-        if (lines.length>4000) lines.splice(0,lines.length-4000);
-        const n = fresh.filter(isError).length;
-        if (!first && n) onError?.(n,fresh);
-        if ($(bottomId).hidden && (getSelection()?.isCollapsed!==false || !term.contains(getSelection()?.anchorNode))) render();
-      }
-    }
-    for (const id of [filterId, errorsId, levelId, scopeId].filter(Boolean)) $(id).addEventListener('input', render);
-    return {
-      receive, render, lines,
-      saveScroll() { savedScroll = term.scrollTop; },
-      restoreScroll() { render(); if (!$(bottomId).hidden && savedScroll !== null) term.scrollTop = savedScroll; },
-      clear() { base = after; for (const l of lines) if (l.kind === 'img') l.cleared = true; render(); },
-      // 插入一条图片条目：排在当前最后一行之后（seq 取半格，「清屏」照常生效）；最多保留 5 张
-      addImage({ key, src, text }) {
-        if (lines.some((l) => l.kind === 'img' && l.key === key)) return;
-        lines.push({ kind: 'img', key, src, text, seq: after + 0.5, time: Date.now(), stream: 'stdout', expired: null });
-        const imgs = lines.filter((l) => l.kind === 'img');
-        for (const old of imgs.slice(0, Math.max(0, imgs.length - 5))) lines.splice(lines.indexOf(old), 1);
-        render();
-      },
-      // 把图片条目标成过期（除了 keepKey 那张）
-      expireImages(reason, keepKey = null) {
-        let changed = false;
-        for (const l of lines) if (l.kind === 'img' && l.key !== keepKey && !l.expired) { l.expired = reason; changed = true; }
-        if (changed) render();
-      },
-      download() {
-        const blob = new Blob([lines.map((l) => (l.kind === 'img' ? `[${new Date(l.time).toISOString()}] [控制中心] ${l.text}${l.expired ? `（${l.expired}）` : ''}（图片不写入日志文件）` : l.parsed ? `[${new Date(l.parsed.time).toISOString()}] ${l.parsed.level.toUpperCase()} [${l.parsed.instance ?? l.parsed.scope}${l.parsed.account ? ` ${l.parsed.account}` : ''}] ${l.parsed.msg}` : `[${new Date(l.time).toISOString()}] ${l.level} ${l.text}`)).join('\n')], { type: 'text/plain;charset=utf-8' });
-        const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = `${source}-${new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-')}.log`; a.click(); URL.revokeObjectURL(a.href);
-      },
-    };
-  }
 
   let mainTabs = null;
   let platformTabs = null;
   const tabVisible = (panelId) => !$(panelId).hidden;
   function bump(tab, n) {
+    if (!n) return;
     if (tab === 'bridge' && tabVisible('panel-bridge')) return;
     if (tab === 'platform' && tabVisible('panel-platform')) return;
     alerts[tab] += n;
@@ -249,24 +149,42 @@ import { logClient, logViewer } from '/shared/components/terminal/log-reader.js'
     $('plLogAlert').hidden = !plLogUnseen; $('plLogAlert').textContent = String(plLogUnseen);
   }
 
-  const snowLog = makeLog('snowluma', 'snowTerm', { filterId: 'snowFilter', errorsId: 'snowErrors', bottomId: 'snowBottom', onError: (n) => bump('platform', n) });
-  const napLog = makeLog('napcat', 'napTerm', { filterId: 'napFilter', errorsId: 'napErrors', bottomId: 'napBottom' });
-  $('napClear').onclick = () => napLog.clear();
-  $('napDownload').onclick = () => napLog.download();
-  const plLog = makeLog('platform', 'plTerm', { filterId: 'plFilter', bottomId: 'plBottom', levelId: 'plLevel', scopeId: 'plScope', structured: true, onError: (n, fresh) => {
-    const errs = fresh.filter((l) => ['error','fatal'].includes(l.level)).length;
-    if (!errs) return;
-    bump('platform', errs);
-    if (!tabVisible('pview-logs')) { plLogUnseen += errs; renderAlerts(); }
-  } });
-  $('snowClear').onclick = () => snowLog.clear();
-  $('plClear').onclick = () => plLog.clear();
-  $('snowDownload').onclick = () => snowLog.download();
-  $('plDownload').onclick = () => plLog.download();
-  for (const [panel, logs] of [['panel-platform', [snowLog, plLog]], ['pview-logs', [plLog]], ['pview-instances', [snowLog, napLog]]]) {
-    $(panel).addEventListener('cc-hide', () => logs.forEach((l) => l.saveScroll()));
-    $(panel).addEventListener('cc-show', () => requestAnimationFrame(() => logs.forEach((l) => l.restoreScroll())));
+  // 面板隐藏时释放订阅。服务切换与容器显隐走同一个入口。
+  function attachLog(id, getSource, options) {
+    const host = $(id);
+    const view = logViewer(host,{client,control:true,fill:true,nameOf,...options});
+    let active;
+    const sync = ()=>{
+      const source = !authFailed && host.clientHeight ? getSource() : '';
+      if (active===source) return;
+      active = source;
+      if (source) view.open(source);
+      else view.leave();
+    };
+    new ResizeObserver(sync).observe(host);
+    return sync;
   }
+  const minLevel = {id:'minLevel',label:'最低级别',options:[
+    {value:'',label:'全部级别'},{value:'INFO',label:'信息及以上'},
+    {value:'WARN',label:'警告及以上'},{value:'ERROR',label:'错误及以上'},
+  ]};
+  const instanceOptions = {confirm:confirmBox,toolbar:{sources:false,settings:false,level:false,extra:[minLevel]}};
+  attachLog('snowTerm',()=>'snowluma',instanceOptions);
+  attachLog('napTerm',()=>'napcat',instanceOptions);
+  attachLog('plTerm',()=>'platform',{
+    confirm:confirmBox,
+    toolbar:{sources:false,settings:false,level:false,extra:[{
+      id:'scope',domId:'plScope',label:'日志来源',options:[{value:'',label:'全部来源'}],
+      parse(raw) {
+        const at = raw.indexOf('=');
+        return {attribute:raw.slice(0,at),value:raw.slice(at+1)};
+      },
+    },minLevel]},
+    formatMessage({attributes:{instance,scope,account},message}) {
+      return '['+[instance || scope || '接口平台',account].filter(Boolean).join(' ')+'] '+message;
+    },
+  });
+
   mainTabs = makeTabs(['tab-bridge', 'tab-platform', 'tab-services'], 'tab', (id) => {
     const key = { 'tab-bridge': 'bridge', 'tab-platform': 'platform' }[id];
     if (key) { alerts[key] = 0; renderAlerts(); }
@@ -295,7 +213,6 @@ import { logClient, logViewer } from '/shared/components/terminal/log-reader.js'
     renderBackends();
     renderServices();
     renderFooter();
-    if (tabVisible('panel-services')) renderServiceLogs();
   }
 
   function renderBridge() {
@@ -463,6 +380,7 @@ import { logClient, logViewer } from '/shared/components/terminal/log-reader.js'
     if (sel.options.length !== want.length || want.some(([v], i) => sel.options[i]?.value !== v)) {
       sel.replaceChildren(...want.map(([v, t]) => el('option', { value: v, textContent: t })));
       sel.value = want.some(([v]) => v === cur) ? cur : '';
+      if (cur!==sel.value && sel.clientHeight) sel.dispatchEvent(new Event('change'));
     }
   }
 
@@ -630,7 +548,7 @@ import { logClient, logViewer } from '/shared/components/terminal/log-reader.js'
 
   // ─── 服务：内置四项（桥接 / 接口平台 / SnowLuma / NapCat）+ 自定义进程 ───
   let svcSel = '';
-  const serviceRows = new Map();
+  const syncServiceLog = attachLog('svcTerm',()=>svcSel ? serviceSource() : '',{toolbar:false,details:false});
   let svcFormMode = null; // 'add' | 'edit'
   const svcById = (id) => (S?.services ?? []).find((s) => s.id === id) ?? null;
 
@@ -647,7 +565,7 @@ import { logClient, logViewer } from '/shared/components/terminal/log-reader.js'
       const d = el('span', { className: 'dot' });
       setDot(d, s.health && s.health.ok === false ? 'warn' : s.running ? 'on' : '');
       btn.append(d, el('span', { textContent: s.name }), el('span', { className: 'meta', textContent: s.id }));
-      btn.onclick = () => { svcSel = s.id; closeSvcForm(); renderServices(); renderServiceLogs(); };
+      btn.onclick = () => { svcSel = s.id; closeSvcForm(); renderServices(); };
       return el('li', {}, btn);
     }));
 
@@ -655,6 +573,7 @@ import { logClient, logViewer } from '/shared/components/terminal/log-reader.js'
     $('svcEmpty').hidden = !!svc;
     $('svcDetail').hidden = !svc;
     if (svc) renderServiceDetail(svc);
+    syncServiceLog();
   }
 
   function renderServiceDetail(s) {
@@ -664,7 +583,6 @@ import { logClient, logViewer } from '/shared/components/terminal/log-reader.js'
     paintToggle($('svcToggle'), !!s.running, { start: '启动', stop: '停止' });
     $('svcRestart').disabled = !s.running;
     $('svcDelete').hidden = !!s.builtin;
-    $('svcLogNote').textContent = s.builtin ? '控制中心托管进程的日志（最近 800 行）' : '这个服务的标准输出与错误（最近 800 行）';
     const rows = [['类型', s.kindLabel]];
     if (!s.builtin) rows.push(['启动命令', [s.command, ...(s.args ?? [])].join(' ')]);
     rows.push(
@@ -682,20 +600,7 @@ import { logClient, logViewer } from '/shared/components/terminal/log-reader.js'
     const service = svcById(svcSel);
     return service?.builtin ? svcSel==='bridge' ? 'nexus' : svcSel : 'service-'+svcSel;
   }
-  function renderServiceLogs() {
-    const term = $('svcTerm');
-    const source = serviceSource();
-    const lines = serviceRows.get(source) || [];
-    const last = source+':'+(lines.at(-1)?.id || '');
-    if (term.dataset.last===last) return;
-    if (term.dataset.source===source && term.scrollHeight-term.scrollTop>term.clientHeight+8) return;
-    term.dataset.last = last;
-    term.dataset.source = source;
-    renderTerminalLines(term,lines.map(row=>({
-      time:new Date(row.time).toLocaleTimeString(), tone:row.level.toLowerCase(), text:row.message,
-    })));
-  }
-  $('panel-services').addEventListener('cc-show',()=>{if (S) renderServiceLogs();});
+
 
   function openSvcForm(mode, s) {
     svcFormMode = mode;
@@ -767,9 +672,8 @@ import { logClient, logViewer } from '/shared/components/terminal/log-reader.js'
     const s = svcById(svcSel);
     if (!s || !await confirmBox('删除服务', `删除「${s.name}」：只从控制中心的列表里移除，不删除它的文件。`, '删除')) return;
     const r = await act(() => api(`/api/services/${encodeURIComponent(s.id)}/delete`, {}), '已删除');
-    if (r) { svcSel = ''; $('svcTerm').replaceChildren(); }
+    if (r) { svcSel = ''; syncServiceLog(); }
   };
-  $('svcLogClear').onclick = () => { serviceRows.delete(serviceSource()); $('svcTerm').replaceChildren(); };
 
   function renderFooter() {
     const b = S.bridge; const h = S.health; const st = h.bridgeApi; const sl = S.snowluma; const pl = S.platform;
@@ -854,25 +758,23 @@ import { logClient, logViewer } from '/shared/components/terminal/log-reader.js'
   async function renderNapQr(q) {
     $('napQrPanel').hidden = !q?.waiting;
     if (!q?.waiting) {
-      if (napQrShown !== null) napLog.expireImages(S?.napcat?.running ? '已登录或已失效' : 'NapCat 已停止');
+      $('napQrImg').removeAttribute('src');
       napQrShown = null;
       return;
     }
     $('napQrTime').textContent = q.updatedAt ? `二维码生成于 ${new Date(q.updatedAt).toLocaleTimeString()}` : '';
     if (napQrShown === q.updatedAt) return;
     napQrShown = q.updatedAt;
+    $('napQrImg').removeAttribute('src');
     try {
       const res = await fetch('/api/napcat/qrcode', { headers: { 'x-control-token': token } });
-      if (!res.ok) return;
+      if (!res.ok) throw Error('二维码暂时不可用');
       const blob = await res.blob();
       const url = await new Promise((resolve) => { const fr = new FileReader(); fr.onload = () => resolve(fr.result); fr.readAsDataURL(blob); });
       if (napQrShown === q.updatedAt) {
         $('napQrImg').src = url;
-        // 日志里也插一张小图（只有最新这张能扫，旧的标成已过期）
-        napLog.addImage({ key: q.updatedAt, src: url, text: '已生成登录二维码（约 2 分钟有效）：用手机 QQ 扫码登录。日志上方的字符二维码可能扫不出来，扫这张' });
-        napLog.expireImages('已过期，已换新二维码', q.updatedAt);
       }
-    } catch { napQrShown = null; }
+    } catch { if (napQrShown===q.updatedAt) napQrShown = null; }
   }
 
   // NapCat：检查更新 / 下载页 / 设置
@@ -919,7 +821,7 @@ import { logClient, logViewer } from '/shared/components/terminal/log-reader.js'
       if (await confirmBox('停止 NapCat', '停止后机器人 QQ 会立刻下线，收不到也发不出消息。', '停止 NapCat')) act(() => api('/api/napcat/stop', {}), 'NapCat 已停止');
       return;
     }
-    act(() => api('/api/napcat/start', {}), 'NapCat 已启动。需要扫码时二维码在 NapCat 日志里');
+    act(() => api('/api/napcat/start', {}), 'NapCat 已启动。请在 NapCat 程序区顶部扫码登录');
   };
   $('plToggle').onclick = async () => {
     if (S.platform.running || S.platform.restartPending) {
@@ -1036,7 +938,6 @@ import { logClient, logViewer } from '/shared/components/terminal/log-reader.js'
     refresh();
   };
 
-  // ── 轮询：全页只有这一组定时器，切换标签不会新增请求或连接 ──
   refresh();
   setInterval(refresh, 2500);
   if (!authFailed) {
@@ -1049,15 +950,12 @@ import { logClient, logViewer } from '/shared/components/terminal/log-reader.js'
         snapshot.before = snapshot.rows[0]?.cursor;
       }
       reader?.receive(page,first);
-      if (!first) bump('bridge',page.rows.filter(row=>row.source==='nexus' && ['WARN','ERROR','FATAL'].includes(row.level)).length);
-      for (const log of [snowLog,napLog,plLog]) log.receive(page.rows,first);
-      for (const row of page.rows) {
-        if (!serviceRows.has(row.source)) serviceRows.set(row.source,[]);
-        const entries = serviceRows.get(row.source);
-        entries.push(row);
-        if (entries.length>800) entries.shift();
-      }
-      if (S && tabVisible('panel-services')) renderServiceLogs();
+      if (first) return;
+      const warnings = page.rows.filter(row=>['WARN','ERROR','FATAL'].includes(row.level));
+      const errors = warnings.filter(row=>row.source==='platform' && row.level!=='WARN').length;
+      bump('bridge',warnings.filter(row=>row.source==='nexus').length);
+      bump('platform',errors+warnings.filter(row=>row.source==='snowluma').length);
+      if (errors && !tabVisible('pview-logs')) { plLogUnseen += errors; renderAlerts(); }
     },status=>{ connection = status; reader?.status(status); });
     window.addEventListener('pagehide',stop,{once:true});
   }

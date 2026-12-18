@@ -31,7 +31,7 @@
   <button class="ghost" id="exitBtn" title="先停止由控制中心启动的桥接、接口平台与 SnowLuma，再退出控制中心">退出控制中心</button>
 </header>
 
-<!-- 顶部大标签：切换只改变显示，不启停、不重连任何模块 -->
+<!-- 顶部标签只切换视图，不改变服务运行状态。 -->
 <nav class="maintabs" role="tablist" aria-label="模块">
   <button class="bigtab" role="tab" id="tab-bridge" aria-controls="panel-bridge" aria-selected="true" tabindex="0">
     <span class="dot" id="tabBridgeDot"></span>日志 <span class="st" id="tabBridgeSt">—</span><span class="alert" id="tabBridgeAlert" hidden></span>
@@ -201,15 +201,7 @@
                 <div id="migrateResult" class="note"></div>
               </div>
             </div>
-            <div class="toolbar">
-              <input type="search" id="snowFilter" placeholder="过滤 SnowLuma 日志…" aria-label="过滤 SnowLuma 日志">
-              <label class="check"><input type="checkbox" id="snowErrors"> 只看错误</label>
-              <button id="snowBottom" hidden>回到底部</button>
-              <span class="grow"></span>
-              <button class="ghost" id="snowDownload">下载日志</button>
-              <button class="ghost" id="snowClear">清屏</button>
-            </div>
-            <div class="terminal h-360" id="snowTerm" role="log" aria-live="polite"></div>
+            <div id="snowTerm"></div>
           </div>
 
           <!-- NapCat 程序：只有用户亲手点击才启停（不经接口平台、不经桥接/AI） -->
@@ -275,15 +267,7 @@
               </div>
               <p class="note" id="napSetMsg"></p>
             </div>
-            <div class="toolbar">
-              <input type="search" id="napFilter" placeholder="过滤 NapCat 日志…" aria-label="过滤 NapCat 日志">
-              <label class="check"><input type="checkbox" id="napErrors"> 只看错误</label>
-              <button id="napBottom" hidden>回到底部</button>
-              <span class="grow"></span>
-              <button class="ghost" id="napDownload">下载日志</button>
-              <button class="ghost" id="napClear">清屏</button>
-            </div>
-            <div class="terminal h-420" id="napTerm" role="log" aria-live="polite"></div>
+            <div id="napTerm"></div>
           </div>
         </div>
       </section>
@@ -300,16 +284,7 @@
 
     <!-- 日志 -->
     <div id="pview-logs" role="tabpanel" aria-labelledby="ptab-logs" class="cc-card tall" hidden>
-      <div class="toolbar">
-        <select id="plScope" aria-label="日志来源"><option value="">全部来源</option><option value="core">核心</option><option value="compat">兼容入口</option></select>
-        <select id="plLevel" aria-label="最低级别"><option value="">全部级别</option><option value="info">信息及以上</option><option value="warn">警告及以上</option><option value="error">只看错误</option></select>
-        <input type="search" id="plFilter" placeholder="过滤日志…" aria-label="过滤接口平台日志">
-        <button id="plBottom" hidden>回到底部</button>
-        <span class="grow"></span>
-        <button class="ghost" id="plDownload">下载日志</button>
-        <button class="ghost" id="plClear" title="只清除显示，不删除日志文件">清屏</button>
-      </div>
-      <div class="terminal" id="plTerm" role="log" aria-live="polite"></div>
+      <div id="plTerm"></div>
     </div>
 
     <!-- 设置 -->
@@ -369,12 +344,7 @@
             <button class="danger" id="svcDelete">删除</button>
           </div>
           <dl class="info" id="svcInfo"></dl>
-          <div class="toolbar">
-            <span class="note" id="svcLogNote">最近日志</span>
-            <span class="grow"></span>
-            <button class="ghost" id="svcLogClear">清屏</button>
-          </div>
-          <div class="terminal" id="svcTerm" role="log" aria-live="polite"></div>
+          <div id="svcTerm"></div>
         </div>
       </section>
     </div>

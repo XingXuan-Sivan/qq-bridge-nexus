@@ -1,3 +1,4 @@
+import { levels } from './log-format.mjs';
 import { createHash } from 'node:crypto';
 import { once } from 'node:events';
 import { setTimeout as wait } from 'node:timers/promises';
@@ -19,8 +20,11 @@ export async function handleLogRequest({ req, res, pathname, body = {}, request,
     return send(404,{ ok:false,error:'无此日志操作' });
   }
   const owner = createHash('sha256').update(String(req.headers['x-control-token'] || req.headers['x-console-token'] || req.headers.cookie || req.headers.authorization || '')).digest('hex');
-  const { source, runId, component, level, channel, event, search, start, end, platform, plugin, key, turnId } = body;
-  const filter = { source, runId, component, level, channel, event, search, start, end, platform, plugin, key, turnId };
+  const { source, runId, component, level, minLevel, attribute, value, channel, event, search, start, end, platform, plugin, key, turnId } = body;
+  if ((minLevel && !levels.includes(minLevel)) || (attribute && (typeof attribute!=='string' || typeof value!=='string'))) {
+    return send(400,{ok:false,error:'无效的日志筛选条件'});
+  }
+  const filter = { source, runId, component, level, minLevel, attribute, value, channel, event, search, start, end, platform, plugin, key, turnId };
   try {
     if (['policy','cleanup/confirm','export'].includes(op)) requireAudit(audit, 'logs.'+op, { source, until:body.until });
     if (op === 'query') {

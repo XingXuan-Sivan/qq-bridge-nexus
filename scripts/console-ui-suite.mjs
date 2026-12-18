@@ -300,6 +300,9 @@ try {
       assert.doesNotMatch(await detail.innerText(),/入站会话测试/);
       await detail.locator('[data-filter=range]').selectOption('session');
       await detail.locator('td').filter({hasText:'入站会话测试'}).waitFor();
+      assert.ok(await detail.locator('.table-wrap').evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+      await detail.locator('tr').filter({hasText:'入站会话测试'}).locator('button').click();
+      await detail.locator('[data-act=back]').click();
       await detail.locator('.modal-close').click();
       assert.ok(await page.locator('#opsReader').evaluate(host=>
         host.querySelector('[data-act=filters]').getBoundingClientRect().right <= host.querySelector('[data-table-search]').getBoundingClientRect().left));
@@ -308,6 +311,11 @@ try {
       await page.fill('#log-component','__cancel__');
       await page.click('#logFilters .modal-close');
       assert.match(await page.locator('#opsReader .terminal').innerText(),/离线订阅测试/);
+      await page.click('#opsReader [data-act=filters]');
+      await page.fill('#log-event','turn.accepted');
+      await page.click('#logFilters [data-act=query]');
+      await page.locator('#opsReader .terminal-line').filter({hasText:'离线订阅测试'}).waitFor();
+      assert.doesNotMatch(await page.locator('#opsReader .terminal').innerText(),/入站会话测试/);
       await page.fill('#opsReader [data-table-search]','__no_matching_log_record__');
       await page.waitForFunction(()=>document.querySelector('#opsReader .terminal-empty')?.textContent.includes('暂无匹配'));
       await page.click('#opsReader [data-act=filters]');

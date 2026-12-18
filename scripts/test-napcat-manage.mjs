@@ -205,8 +205,6 @@ test('页面：NapCat 程序区始终找得到（本机占位项 + 开启卡上�
   assert.match(html, /fetch\('\/api\/napcat\/qrcode', \{ headers: \{ 'x-control-token': token \} \}\)/, '图片请求带令牌头，不把令牌放进图片地址');
   assert.ok(html.includes('readAsDataURL'), '转成 data: 地址（CSP 只允许 data: 图片）');
 });
-
-// ── NapCat 日志里的二维码小图：把页面里的 makeLog 取出来，用最小的假 DOM 跑 ─────────────
 function extractFn(html, name) {
   // 页面里的顶层函数缩进 2 格：从「function 名字(」到第一个缩进 2 格的「}」（函数体里有含 { 的字符串，不能数括号）
   const m = new RegExp(`\\n  (async )?function ${name}\\(`).exec(html);
@@ -216,66 +214,22 @@ function extractFn(html, name) {
   return html.slice(start, end + 4);
 }
 
-function fakeDom() {
-  class Node { constructor(tag) { this.tagName = tag; this.children = []; this.className = ''; this.textContent = ''; } append(...k) { this.children.push(...k); } appendChild(k) { this.children.push(k); return k; } replaceChildren(...k) { this.children = k.flatMap((x) => (x?.frag ? x.children : [x])); } }
-  const ids = {
-    napTerm: Object.assign(new Node('div'), { offsetParent: {}, scrollTop: 0, scrollHeight: 0, addEventListener() {}, contains() {return false;} }),
-    napFilter: { value: '', addEventListener() {} },
-    napErrors: { checked: false, addEventListener() {} },
-    napBottom: { hidden: true },
+test('登录面板仅展示当前二维码，登录结束立即清空',async ()=>{
+  const {default:vm} = await import('node:vm');
+  const html = fs.readFileSync(path.join(root,'public','control-center','app.js'),'utf8');
+  const ids = {napQrImg:{removeAttribute(name){delete this[name];}},napQrTime:{},napQrPanel:{}};
+  let calls = 0;
+  const ctx = { $:key=>ids[key], token:'mock',
+    fetch:async ()=>({ok:true,blob:async ()=>'data:image/png;base64,'+(++calls)}),
+    FileReader:class {readAsDataURL(data){this.result=data;this.onload();}},
   };
-  const document = {
-    createElement: (t) => new Node(t),
-    createDocumentFragment: () => Object.assign(new Node('#frag'), { frag: true }),
-    createTextNode: (t) => ({ text: t }),
-  };
-  let downloaded = null;
-  class Blob { constructor(parts) { downloaded = parts.join(''); } }
-  const URL = { createObjectURL: () => 'blob:x', revokeObjectURL() {} };
-  document.createElement = ((orig) => (t) => { const n = orig(t); if (t === 'a') n.click = () => {}; return n; })(document.createElement);
-  return { ids, document, Blob, URL, getDownloaded: () => downloaded };
-}
-
-test('NapCat 日志：二维码以小图条目插入；新图来了旧图标成已过期；清屏照常；下载日志只写文字不写图片数据', async () => {
-  const html = fs.readFileSync(path.join(root, 'public', 'control-center', 'index.html'), 'utf8') + '\n' + fs.readFileSync(path.join(root, 'public', 'control-center', 'app.js'), 'utf8');
-  const dom = fakeDom();
-  const ctx = {
-    document: dom.document, Blob: dom.Blob, URL: dom.URL, Date, terminalLineHtml,
-    $: (id) => dom.ids[id],
-    el: (tag, props = {}, ...kids) => { const e = dom.document.createElement(tag); Object.assign(e, props); for (const k of kids) e.append(k); return e; },
-    authFailed: false,
-    getSelection:()=>null,
-  };
-  const { default: vm } = await import('node:vm');
-  vm.runInNewContext(`${extractFn(html, 'makeLog')}\nthis.napLog = makeLog('napcat', 'napTerm', { filterId: 'napFilter', errorsId: 'napErrors', bottomId: 'napBottom' });`, ctx);
-  const log = ctx.napLog;
-  log.receive([{source:'napcat',time:1,channel:'stdout',message:'请扫描二维码',level:'UNKNOWN',attributes:{}}],true);
-  const rows = () => dom.ids.napTerm.children;
-  log.addImage({ key: 100, src: 'data:image/png;base64,AAAA', text: '已生成登录二维码' });
-  assert.equal(rows().length, 2);
-  const imgRow = rows()[1];
-  assert.match(imgRow.className, /\bimg\b/);
-  assert.equal(imgRow.children.find((c) => c.tagName === 'img').src, 'data:image/png;base64,AAAA');
-  log.addImage({ key: 100, src: 'data:dup', text: '重复' });
-  assert.equal(rows().length, 2, '同一张不重复插入');
-  log.addImage({ key: 200, src: 'data:image/png;base64,BBBB', text: '已生成登录二维码' });
-  log.expireImages('已过期，已换新二维码', 200);
-  assert.match(rows()[1].className, /expired/, '旧图过期');
-  assert.ok(!/expired/.test(rows()[2].className), '最新的不过期');
-  log.download();
-  assert.ok(!dom.getDownloaded().includes('base64'), '下载的日志里没有图片数据');
-  assert.match(dom.getDownloaded(), /已生成登录二维码（已过期，已换新二维码）（图片不写入日志文件）/);
-  for (let k = 0; k < 7; k++) log.addImage({ key: 300 + k, src: 'data:x', text: 't' });
-  assert.equal(log.lines.filter((l) => l.kind === 'img').length, 5, '最多保留 5 张');
-  log.clear();
-  assert.equal(rows().length, 1, '清屏后图片条目也清掉');
-  assert.equal(rows()[0].className, 'terminal-empty');
-});
-
-test('页面接线：拿到新二维码时同时更新顶部面板和日志小图，登录后 / 停止后把日志里的图标成过期', () => {
-  const html = fs.readFileSync(path.join(root, 'public', 'control-center', 'index.html'), 'utf8') + '\n' + fs.readFileSync(path.join(root, 'public', 'control-center', 'app.js'), 'utf8');
-  const fn = extractFn(html, 'renderNapQr');
-  assert.match(fn, /\$\('napQrImg'\)\.src = url;[\s\S]*napLog\.addImage\(/);
-  assert.match(fn, /napLog\.expireImages\('已过期，已换新二维码', q\.updatedAt\)/);
-  assert.match(fn, /napLog\.expireImages\(S\?\.napcat\?\.running \? '已登录或已失效' : 'NapCat 已停止'\)/);
+  vm.runInNewContext('let napQrShown = null;\n'+extractFn(html,'renderNapQr'),ctx);
+  for (const updatedAt of [1,1,2]) {
+    await ctx.renderNapQr({waiting:true,updatedAt});
+    assert.equal(ids.napQrImg.src,'data:image/png;base64,'+updatedAt);
+    assert.equal(ids.napQrPanel.hidden,false);
+  }
+  await ctx.renderNapQr(null);
+  assert.equal(ids.napQrPanel.hidden,true);
+  assert.equal(ids.napQrImg.src,undefined);
 });

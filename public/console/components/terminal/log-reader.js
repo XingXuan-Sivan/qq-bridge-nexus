@@ -179,8 +179,15 @@ export function logViewer(host,{
     renderTerminalLines(term, [], {placeholder});
     pause(false);
   }
-  function leave() { clearTimeout(debounce); generation++; stop?.(); scope?.abort(); stop = null; }
+  function leave() {
+    clearTimeout(debounce);
+    generation++;
+    stop?.();
+    scope?.abort();
+    stop = null;
+  }
   function open(nextSource = source) {
+    const entering = !stop;
     leave();
     source = nextSource;
     scope = new AbortController();
@@ -189,9 +196,12 @@ export function logViewer(host,{
     filter = readFilter();
     loading = false;
     const {signal} = scope;
-    if (partition && partition.options.length===1) {
+    if (partition && (entering || partition.options.length===1)) {
       request('storage',{},signal).then(({sources})=>{
-        if (!signal.aborted) pick(partition,[['','全部来源'],...sources.map(x=>[x.source,nameOf(x.source)])]);
+        if (signal.aborted) return;
+        const current = partition.value;
+        pick(partition,[['','全部来源'],...sources.map(x=>[x.source,nameOf(x.source)])]);
+        if (current!==partition.value) partition.dispatchEvent(new Event('change'));
       }).catch(error);
     }
     stop = follow(filter,(page,first)=>{

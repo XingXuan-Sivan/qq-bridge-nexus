@@ -151,6 +151,8 @@ export function validatePolicy(input) {
 
 export function matches(row, q) {
   return (!q.source || row.source === q.source) && (!q.runId || row.runId === q.runId) &&
+    (!q.minLevel || rank(row.level) >= rank(q.minLevel)) &&
+    (!q.attribute || (Object.hasOwn(row.attributes,q.attribute) && String(row.attributes[q.attribute])===q.value)) &&
     (!q.level || row.level === q.level) && (!q.channel || row.channel === q.channel) &&
     (!q.component || row.component === q.component) && (!q.event || row.event === q.event) &&
     (!q.platform || row.attributes.platform === q.platform || row.attributes.platformId === q.platform) &&

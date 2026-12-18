@@ -29,7 +29,6 @@
   align-items: baseline;
   min-width: 0;
 }
-.terminal-line.img { display: block; }
 .terminal-time {
   margin-right: 8px;
   color: var(--term-fg-dim);
@@ -79,6 +78,7 @@
 .log-desk { display: flex; flex-direction: column; gap: 12px; min-width: 0; min-height: 0; flex: 1; }
 .log-desk--standalone .log-area { flex: 0 0 clamp(330px,56vh,900px); }
 .log-desk--standalone:fullscreen .log-area { flex: 1; }
+.log-desk > .table-toolbar { margin-top: 0; }
 .log-desk:fullscreen { background: var(--surface); padding: 20px; overflow: auto; }
 .log-desk [hidden], .log-note:empty { display: none; }
 .log-note { color: var(--muted); overflow-wrap: anywhere; }

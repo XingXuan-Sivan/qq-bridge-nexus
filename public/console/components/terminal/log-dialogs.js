@@ -35,7 +35,7 @@ const card = (title,body,description='') => cardHtml({title,body,description,var
 const closeItem = label => ({label,attrs:{'data-modal-close':''}});
 
 // 弹窗与一次打开周期绑定，关闭后中止读取、移除键盘监听并恢复焦点。
-export async function logDialog(id,title,body,items) {
+async function logDialog(id,title,body,items) {
   if (document.fullscreenElement) await document.exitFullscreen();
   const scope = new AbortController();
   const template = document.createElement('template');
@@ -85,6 +85,7 @@ export async function showFilters({request,confirm,nameOf,filter,apply}) {
     try { apply(read()); close(); } catch(e) { note.textContent = e.message; }
   };
   const save = $('[data-act=download]');
+  save.hidden = !confirm;
   save.onclick = async ()=>{
     save.disabled = true;
     try {
@@ -141,8 +142,8 @@ export async function showDetail(row,{request,control,nameOf}) {
     ]});
     stack.innerHTML = card('事件信息',summary+(jumps.length ? inlineActions({items:jumps}) : ''))+
       collapseHtml({title:'关联日志',elementId:'logRelated',body:
-        tableToolbarHtml({filters:[{id:'range',label:'关联范围',options:options(modes),value:modes.at(-1)[0]}]})+
-        '<div class="card-stack" data-related></div>'})+
+        '<div class="card-stack">'+tableToolbarHtml({filters:[{id:'range',label:'关联范围',options:options(modes),value:modes.at(-1)[0]}]})+
+        '<div class="card-stack" data-related></div></div>'})+
       collapseHtml({title:'完整记录',body:'<pre class="log-json">'+esc(JSON.stringify(row,null,2))+'</pre>'});
     $('.modal-body').scrollTop = 0;
     for (const jump of host.querySelectorAll('[data-view]')) jump.onclick = close;
@@ -170,8 +171,9 @@ export async function showDetail(row,{request,control,nameOf}) {
           })});
         }
         container.innerHTML = stages+(page.more || page.gap ? '<span class="meta">仅显示部分记录</span>' : '')+
-          dataTableHtml({columns:[{label:'时间',width:'166px'},{label:'事件'},{label:'内容'},{label:'操作',width:'84px'}],
-            rows:page.rows.map((item,index)=>[time(item.ts),esc(item.event),esc(item.message.slice(0,160)),
+          dataTableHtml({fit:true,columns:[{label:'时间 / 事件',width:'32%'},{label:'内容'},{label:'操作',width:'84px'}],
+            rows:page.rows.map((item,index)=>[time(item.ts)+'<br><code>'+esc(item.event)+'</code>',
+              esc(item.message.length>160 ? item.message.slice(0,160)+'…' : item.message),
               item.id===row.id ? '当前' : inlineActions({items:[{label:'查看',small:true,attrs:{'data-index':index}}]})]),
             empty:'未采集到关联事件或记录已到期'});
         initDataTables(container);
@@ -197,8 +199,8 @@ export async function showSettings({request,confirm,control,nameOf,source}) {
       card('日志策略','<div id="log-basic"></div>')+
       collapseHtml({title:'高级设置',body:'<div id="log-extra"></div>'})+'</form>'+
     collapseHtml({elementId:'log-cleanup',title:'清理日志',body:
-      card('按时间清理','<div id="log-expiry"></div>'+actions(['preview','预览清理','danger']),
-        '只清理截止时间前已结束写入的日志。当前写入的日志、追踪和审计均保留。')}),
+      '<div class="card-stack"><span class="meta">只清理截止时间前已结束写入的日志。当前写入的日志、追踪和审计均保留。</span>'+
+      '<div id="log-expiry"></div>'+actions(['preview','预览清理','danger'])+'</div>'}),
     [closeItem('取消'),actionItem('save','保存','primary')]);
   const { $, note, signal, close } = dialog;
   const form = $('#log-policy'), partition = $('#log-partition'), save = $('[data-act=save]');

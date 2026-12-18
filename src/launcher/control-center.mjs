@@ -595,7 +595,7 @@ export async function startControlCenter({ open = true, port: portOverride = nul
       else {
         const info = inspectNapCat(settings);
         if (!info.ok) steps.push(`没有启动 NapCat：${info.error}`);
-        else { const r = napcat.start(); steps.push(r.ok ? '已启动 NapCat（首次需扫码登录：二维码在 NapCat 日志里）' : `NapCat 启动失败：${r.error}`); }
+        else { const r = napcat.start(); steps.push(r.ok ? '已启动 NapCat（首次登录请在 NapCat 程序区顶部扫码）' : `NapCat 启动失败：${r.error}`); }
       }
     } else {
       throw Object.assign(new Error(`未知后端：${provider}`), { status: 400 });

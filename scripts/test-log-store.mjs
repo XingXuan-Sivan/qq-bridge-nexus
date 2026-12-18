@@ -16,6 +16,17 @@ function fixture(t) {
   return { root, store };
 }
 
+test('服务日志按属性精确筛选，同时保留高于阈值的级别',async t=>{
+  const {store} = fixture(t);
+  const run = store.run('worker');
+  for (const level of ['INFO','WARN','ERROR']) {
+    for (const instance of ['one','two']) run.append({level,attributes:{instance}});
+  }
+  const page = await store.query({source:'worker',attribute:'instance',value:'one',minLevel:'WARN'});
+  assert.deepEqual(page.rows.map(r=>r.level),['WARN','ERROR']);
+  assert.ok(page.rows.every(r=>r.attributes.instance==='one'));
+});
+
 test('跨块中文、彩色输出、进度、双流和最后半行', async t => {
   const { store } = fixture(t);
   const proc = spawn(process.execPath, ['-e', `

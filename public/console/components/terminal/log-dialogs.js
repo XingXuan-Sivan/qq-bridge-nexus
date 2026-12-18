@@ -55,8 +55,8 @@ async function logDialog(id,title,body,items) {
 export async function showFilters({request,confirm,nameOf,filter,apply}) {
   const fields = [
     select('channel','通道',[['','全部'],'stdout','stderr',['event','事件']]),
-    {name:'component',label:'组件',type:'text'}, {name:'event',label:'事件名',type:'text'},
-    {name:'platform',label:'平台',type:'text'}, {name:'plugin',label:'插件',type:'text'},
+    select('component','组件',[]), select('event','事件名',[]),
+    select('platform','平台',[]), select('plugin','插件',[]),
     {name:'start',label:'开始时间',type:'datetime'}, {name:'end',label:'结束时间',type:'datetime'},
   ];
   const { $, note, close, signal } = await logDialog('logFilters','筛选日志',
@@ -66,6 +66,32 @@ export async function showFilters({request,confirm,nameOf,filter,apply}) {
   const mount = (target,items)=>renderFields($(target),items.map(x=>({...x,name:'log-'+x.name})));
   mount('#log-origin',fields.slice(0,-2));
   mount('#log-range',fields.slice(-2));
+  $('[data-act=reset]').onclick = ()=>{ apply({},true); close(); };
+  const query = $('[data-act=query]'), downloadButton = $('[data-act=download]');
+  query.disabled = downloadButton.disabled = true;
+  let entries = [], plugins = [], platforms = [];
+  try {
+    ({entries = [], plugins = [], platforms = []} = await request('choices',
+      { source:filter.source, runId:filter.runId },signal));
+  } catch (error) {
+    if (signal.aborted) return;
+    note.textContent = '日志选项读取失败：' + error.message;
+  }
+  if (signal.aborted) return;
+  const setChoices = (field,values,selected = '') => {
+    const list = [...new Set([...values,selected].filter(Boolean))].sort();
+    setSelectOptions(input(field),options([['','全部'],...list]),selected);
+  };
+  setChoices('component',entries.map(row=>row[0]),filter.component);
+  setChoices('plugin',[...plugins,...entries.map(row=>row[3])],filter.plugin);
+  setChoices('platform',[...platforms,...entries.map(row=>row[2])],filter.platform);
+  function events(selected) {
+    const component = input('component').value;
+    setChoices('event',entries.filter(row=>!component || row[0]===component).map(row=>row[1]),selected);
+  }
+  events(filter.event);
+  input('component').onchange = ()=>events('');
+  query.disabled = downloadButton.disabled = false;
   for (const {name,type} of fields) {
     const value = filter[name];
     if (value) input(name).value = type==='datetime' ? new Date(value+8*3600000).toISOString().slice(0,16) : value;
@@ -79,7 +105,6 @@ export async function showFilters({request,confirm,nameOf,filter,apply}) {
     if (draft.start > draft.end) throw Error('结束时间不能早于开始时间');
     return draft;
   }
-  $('[data-act=reset]').onclick = ()=>{ apply({},true); close(); };
   $('[data-act=query]').onclick = ()=>{
     try { apply(read()); close(); } catch(e) { note.textContent = e.message; }
   };

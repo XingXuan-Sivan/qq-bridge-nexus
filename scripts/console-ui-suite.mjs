@@ -293,7 +293,7 @@ try {
       await page.locator('#opsReader .terminal').evaluate(node=>{node.scrollTop=0;});
       await page.waitForFunction(()=>document.querySelector('#opsReader .terminal')?.textContent.includes('历史记录 0'));
       fixture.run.append({level:'INFO',message:'入站会话测试',event:'inbound.admission',attributes:{key:'mock'}});
-      fixture.run.append({level:'WARN',message:'离线订阅测试',event:'turn.accepted',attributes:{key:'mock',turnId:'turn01'}});
+      fixture.run.append({level:'WARN',message:'离线订阅测试\n\t第二行',component:'turn',event:'turn.accepted',attributes:{key:'mock',turnId:'turn01',pluginId:'fixture',platform:'example'}});
       await page.waitForFunction(()=>document.querySelector('#opsReader [data-act=bottom]')?.textContent.includes('条'));
       await page.click('#opsReader [data-act=bottom]');
       assert.match(await page.locator('#opsReader .terminal').innerText(),/离线订阅测试/);
@@ -336,11 +336,14 @@ try {
       assert.equal(await batch.inputValue(),'');
       assert.equal(await page.locator('#logFilters #log-runId').count(),0);
       await page.locator('#logFilters [type=datetime-local]').first().waitFor();
-      await page.fill('#log-component','__cancel__');
+      await page.selectOption('#log-component','turn');
+      assert.deepEqual(await page.locator('#log-event option').allTextContents(),['全部','turn.accepted']);
+      await page.selectOption('#log-platform','example');
+      await page.selectOption('#log-plugin','fixture');
       await page.click('#logFilters .modal-close');
       assert.match(await page.locator('#opsReader .terminal').innerText(),/离线订阅测试/);
       await page.click('#opsReader [data-act=filters]');
-      await page.fill('#log-event','turn.accepted');
+      await page.selectOption('#log-event','turn.accepted');
       await page.click('#logFilters [data-act=query]');
       await page.locator('#opsReader .terminal-line').filter({hasText:'离线订阅测试'}).waitFor();
       assert.doesNotMatch(await page.locator('#opsReader .terminal').innerText(),/入站会话测试/);

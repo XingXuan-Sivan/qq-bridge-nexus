@@ -213,3 +213,16 @@ test('空回看不刷屏，同类异常汇总，不同原因立即记录',()=>{
   assert.deepEqual(records.map(row=>row[3]),['ERROR','WARN','ERROR','INFO']);
   assert.equal(records[1][1].count,2);
 });
+
+test('选项覆盖活动段和封段，按批次、来源隔离',async t=>{
+  const {store}=fixture(t);
+  const run=store.run('nexus');
+  const {runId}=run.append({component:'turn',event:'turn.end',attributes:{platform:'demo',pluginId:'a'}});
+  const choices=()=>operations(store,true)('choices',{runId});
+  const expected={entries:[['turn','turn.end','demo','a']]};
+  assert.deepEqual(await choices(),expected);
+  await run.close();
+  store.run('nexus').append({component:'turn',event:'turn.start'});
+  store.run('other').append({component:'task',event:'task.end'});
+  assert.deepEqual(await choices(),expected);
+});

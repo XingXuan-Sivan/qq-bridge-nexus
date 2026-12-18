@@ -5,6 +5,7 @@ export function operations(store, nexusOnly = false) {
   return async (op, body = {}) => {
     const source = nexusOnly ? 'nexus' : body.source;
     switch (op) {
+      case 'choices': return store.choices({ ...body, source });
       case 'query': return store.query({ ...body, source });
       case 'storage': return { sources: store.storage(source), ...store.space() };
       case 'policy': return { policy: store.setPolicy(source, body.policy) };

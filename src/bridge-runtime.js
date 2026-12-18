@@ -5758,6 +5758,8 @@ function pluginSessionKey(entry) {
         }
         if (url.pathname.startsWith('/api/ops/logs/')) {
           await handleLogRequest({ req, res, pathname:url.pathname, body:req.method === 'POST' ? await readBody() : {},
+            registry: () => ({ platforms: listPlatforms({ root: PLATFORMS_ROOT }).map(p=>p.id),
+              plugins: plugins?.status().plugins.map(p=>p.id) ?? [] }),
             request: runtimeLogs.request, audit: ext.audit, send:(status,value)=>sendJson(value,status) });
           return;
         }

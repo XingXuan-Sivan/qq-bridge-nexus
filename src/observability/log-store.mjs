@@ -33,6 +33,13 @@ function directory(root, source) {
   return path.join(base, source);
 }
 
+function collect(target, row) {
+  const attrs = row.attributes ?? {};
+  const fields = [row.component, row.event, attrs.platform ?? attrs.platformId, attrs.pluginId ?? attrs.plugin];
+  const key = JSON.stringify(fields.map(v => typeof v === 'string' && v.length <= 128 ? v : ''));
+  if (target.size < 2048) target.add(key);
+}
+
 function summaryOf(meta) {
   try {
     const stat = fs.lstatSync(meta);
@@ -56,7 +63,7 @@ export function logSegments(root, source) {
       const index = summaryOf(meta);
       const sealed = index?.bytes===st.size;
       files.push({ source, runId, file, bytes: st.size, mtime: st.mtimeMs, sealed, meta,
-        start:sealed ? index.first : null, end:sealed ? index.last : null });
+        facets:sealed ? index.facets : null, start:sealed ? index.first : null, end:sealed ? index.last : null });
     }
   }
   return files.sort((a,b) => b.file.localeCompare(a.file));
@@ -74,6 +81,7 @@ function recoverInterrupted(root, source) {
       if (!Number.isSafeInteger(pid) || pid <= 0) continue;
       try { process.kill(pid,0); continue; }
       catch (e) { if (e.code!=='ESRCH') continue; }
+      const facets = new Set();
       const index = { recovered:true, bytes:item.bytes, levels:{}, count:0, lost:0, offsets:[] };
       let offset = 0;
       const content = fs.readFileSync(item.file,'utf8');
@@ -83,6 +91,7 @@ function recoverInterrupted(root, source) {
           const row = JSON.parse(line);
           if (row.runId!==item.runId || row.source!==source || !Number.isFinite(row.ts) ||
               ![...levels,'UNKNOWN'].includes(row.level)) throw Error();
+          collect(facets, row);
           if (index.count++ % 128 === 0) index.offsets.push(offset);
           index.first ??= row.ts;
           index.last = row.ts;
@@ -93,7 +102,7 @@ function recoverInterrupted(root, source) {
       index.first ??= item.mtime;
       index.last ??= item.mtime;
       const tmp = item.meta+'.'+randomUUID()+'.tmp';
-      fs.writeFileSync(tmp,JSON.stringify(index),{flag:'wx',mode:0o600});
+      fs.writeFileSync(tmp,JSON.stringify({...index, facets:[...facets]}),{flag:'wx',mode:0o600});
       fs.renameSync(tmp,item.meta);
     } catch { /* 修复失败的段仍受保护，管理页列入未封段统计。 */ }
   }
@@ -220,14 +229,16 @@ export function createLogStore({ root, now = Date.now, output, redact = clean, c
     }
     const state = { runId, source, seq: 0, dropped: 0, missedPrints: 0, warning, error: '', written: 0, lastWrite: 0 };
     let file, date, bytes = 0, serial = 0, queued = 0, batch = [], work = Promise.resolve(), scheduled, closed = false;
+    const facets = new Set();
     let index = { count: 0, first: 0, last: 0, offsets: [] };
     async function seal() {
       if (!file || !bytes) return;
       const tmp = file + '.' + randomUUID()+'.tmp';
-      await fs.promises.writeFile(tmp, JSON.stringify({...index,bytes}), { mode: 0o600, flag: 'wx' });
+      await fs.promises.writeFile(tmp, JSON.stringify({...index,bytes,facets:[...facets]}), { mode: 0o600, flag: 'wx' });
       await fs.promises.rename(tmp, file + '.index');
       file = null;
       bytes = 0;
+      facets.clear();
       index = { count: 0, first: 0, last: 0, offsets: [] };
     }
     function flush() {
@@ -250,6 +261,7 @@ export function createLogStore({ root, now = Date.now, output, redact = clean, c
         await fs.promises.appendFile(file, part.map(i=>i.line).join(''), { mode: 0o600, flag: bytes ? 'a' : 'wx' });
         for (const item of part) {
           item.file = file;
+          collect(facets, item.row);
           if (index.count++ % 128 === 0) index.offsets.push(bytes);
           index.levels ??= {};
           index.levels[item.row.level] = (index.levels[item.row.level] || 0)+1;
@@ -265,6 +277,7 @@ export function createLogStore({ root, now = Date.now, output, redact = clean, c
         state.dropped += part.length;
         file = null;
         bytes = 0;
+        facets.clear();
         index = { count: 0, first: 0, last: 0, offsets: [] };
       }).finally(() => {
         queued -= size;
@@ -314,13 +327,44 @@ export function createLogStore({ root, now = Date.now, output, redact = clean, c
       try { await seal(); } catch (error) { state.error = error.code || '封段失败'; }
       state.closed = true;
     }
-    const handle = { append, flush, close, state, policy: p };
+    const handle = { append, flush, close, state, policy: p, current: () => ({file, facets}) };
     streams.set(source, handle);
     return handle;
   }
 
   const list = source => source ? (check(source),[source]) : sources();
   const segments = source => list(source).flatMap(id => logSegments(root,id)).sort((a,b)=>b.mtime-a.mtime);
+  const scanned = new Map();
+  async function choices({ source, runId }) {
+    const values = new Set();
+    const add = row => { if (!runId || row.runId === runId) collect(values,row); };
+    for (const id of list(source)) {
+      const current = streams.get(id)?.current();
+      for (const item of logSegments(root,id)) {
+        if (runId && item.runId !== runId) continue;
+        let facets = item.file === current?.file ? current.facets : item.facets;
+        if (!facets) {
+          const key = item.file + ':' + item.bytes + ':' + item.mtime;
+          facets = scanned.get(key);
+          if (!facets) {
+            facets = new Set();
+            try {
+              const content = await readSegment(item);
+              for (const line of content.split('\n')) {
+                if (!line) continue;
+                try { collect(facets,JSON.parse(line)); } catch { /* 跳过未写完的记录。 */ }
+              }
+            } catch (error) { if (error.code !== 'ENOENT') throw error; }
+            if (scanned.size >= 256) scanned.delete(scanned.keys().next().value);
+            scanned.set(key,facets);
+          }
+        }
+        for (const tuple of facets) values.add(tuple);
+      }
+    }
+    for (const { row } of tail) if (!source || source === row.source) add(row);
+    return { entries:[...values].map(tuple=>JSON.parse(tuple)) };
+  }
   async function query(q = {}) {
     if (activeQueries >= 4) throw Error('检索繁忙，请稍后重试');
     activeQueries++;
@@ -470,5 +514,5 @@ export function createLogStore({ root, now = Date.now, output, redact = clean, c
       return { free:s.bavail*s.bsize };
     } catch { return { free:null }; }
   }
-  return { run, sources, query, storage, space, policy, setPolicy, cleanup, rotate, close, events };
+  return { run, sources, query, choices, storage, space, policy, setPolicy, cleanup, rotate, close, events };
 }

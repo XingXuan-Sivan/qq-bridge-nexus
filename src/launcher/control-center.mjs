@@ -841,7 +841,17 @@ export async function startControlCenter({ open = true, port: portOverride = nul
         return res.end(buf);
       }
       if (p.startsWith('/api/ops/logs/')) {
-        return await handleLogRequest({ req,res,pathname:p,body,request:requestLogs,audit,send });
+        const registry = () => {
+          const installed = (folder,manifest) => {
+            const dir = path.join(ROOT,folder);
+            if (!fs.existsSync(dir)) return [];
+            return fs.readdirSync(dir,{withFileTypes:true}).filter(entry=>entry.isDirectory() &&
+              fs.existsSync(path.join(dir,entry.name,manifest))).map(entry=>entry.name);
+          };
+          return { platforms:installed('profiles/platforms','platform.yml'),
+            plugins:[...installed('builtin-plugins','plugin.json'),...installed('plugins','plugin.json')] };
+        };
+        return await handleLogRequest({ req,res,pathname:p,body,request:requestLogs,audit,send,registry });
       }
       // 打开桥接控制台：把桥接控制台令牌交给（已通过控制中心令牌鉴权的）本页，由页面带 ?token= 打开一次；
       // 桥接收到后把它换成 HttpOnly cookie，令牌随即从地址栏抹掉。用 POST，令牌不进任何 GET 地址。

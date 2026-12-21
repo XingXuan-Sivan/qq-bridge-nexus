@@ -53,12 +53,14 @@ async function interpreter(root, signal) {
   return python;
 }
 
-function launch(root, keys, log) {
+function launch(root, grants, log, previous) {
   const control = new AbortController();
   let child, stopped = false, retry, failures = 0;
   const status = { message: '正在准备内置 Soulkit…', url: null };
   const start = async () => {
     try {
+      await previous;
+      if (stopped) return;
       const python = await interpreter(root, control.signal);
       if (stopped) return;
       const proc = child = spawn(python, ['-I','-S','-X','utf8','-u',archive],
@@ -97,30 +99,57 @@ function launch(root, keys, log) {
     retry.unref();
   }
   fs.mkdirSync(root, {recursive:true, mode:0o700});
-  const grants = { library_creators:[{ token_sha256:digest(keys.creator), client_sha256:digest(keys.token), instance:'nexus-local' }] };
   const temp = path.join(root, 'grants.tmp');
-  fs.writeFileSync(temp, JSON.stringify(grants), {mode:0o600});
+  fs.writeFileSync(temp, grants, {mode:0o600});
   fs.renameSync(temp, path.join(root, 'grants.json'));
   void start();
-  return { status, refs:0, stop() {
+  let closed;
+  return { status, grants, refs:0, stop() {
+    if (stopped) return closed;
     stopped = true;
+    status.url = null;
     control.abort();
     clearTimeout(retry);
+    closed = child ? new Promise(resolve => child.once('close', resolve)) : previous;
     child?.stdin.end();
+    return closed;
   } };
 }
 
-export function embedded(ctx) {
-  const root = path.resolve(ctx.state.directory, 'service');
-  let keys = ctx.state.read('local-service');
-  if (!keys) {
-    keys = { creator:randomBytes(32).toString('hex'), token:randomBytes(32).toString('hex') };
-    ctx.state.write('local-service', keys);
+export function localService(ctx, enabled, frequency) {
+  const saved = ctx.state.read('local-service');
+  const secret = () => randomBytes(32).toString('hex');
+  const keys = saved ? { ...saved } : { creator:secret(), token:secret() };
+  keys.executor ??= secret();
+  const credentials = [keys.token, keys.creator, keys.executor];
+  if (!credentials.every(x => typeof x === 'string' && /^[a-f0-9]{64}$/.test(x))
+      || new Set(credentials).size !== 3) throw Error('本地服务凭据不完整');
+  if (!enabled) delete keys.generation;
+  else if (!/^[a-f0-9]{32}$/.test(keys.generation)) keys.generation = randomBytes(16).toString('hex');
+  if (!saved || saved.executor !== keys.executor || saved.generation !== keys.generation) {
+    ctx.state.write('local-service',keys);
   }
-  if (![keys.token,keys.creator].every(x => /^[a-f0-9]{64}$/.test(x))) throw Error('本地服务凭据不完整');
+  const [quiet_seconds,max_seconds,messages] = frequency === '及时' ? [30,120,8]
+    : frequency === '节省' ? [60,300,12] : [45,180,8];
+  const grants = {
+    library_creators:[{token_sha256:digest(keys.creator), client_sha256:digest(keys.token), instance:'nexus-local'}],
+    task_hosts:enabled ? [{token_sha256:digest(keys.executor), creator_sha256:digest(keys.creator),
+      instance:'nexus-local', tasks:['extract','reflect','narrate','consolidate'], persona:true,
+      generation:keys.generation}] : [],
+    batching:{quiet_seconds,max_seconds,messages,characters:3500},
+  };
+  return {keys,grants};
+}
+
+export function embedded(ctx, enabled, frequency) {
+  const root = path.resolve(ctx.state.directory, 'service');
+  const { keys, grants } = localService(ctx,enabled,frequency);
+  const serialized = JSON.stringify(grants);
   let worker = children.get(root);
-  if (!worker) {
-    worker = launch(root, keys, ctx.log);
+  // Nexus activates a replacement before disposing the previous generation.
+  // Never hand out the old URL after the grants or batching policy change.
+  if (worker?.grants !== serialized) {
+    worker = launch(root, serialized, ctx.log, worker?.stop());
     children.set(root, worker);
   }
   worker.refs++;
@@ -129,7 +158,7 @@ export function embedded(ctx) {
     if (closed) return;
     closed = true;
     if (--worker.refs === 0) {
-      children.delete(root);
+      if (children.get(root) === worker) children.delete(root);
       worker.stop();
     }
   } };

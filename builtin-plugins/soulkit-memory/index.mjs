@@ -1,4 +1,5 @@
 import { embedded } from './embedded.mjs';
+import { startOrganization } from './organize.mjs';
 import { createHash, createHmac, randomBytes } from 'node:crypto';
 
 const STORE = 'capture';
@@ -58,7 +59,10 @@ function configOf(ctx) {
   const env = internal ? 'LOCAL' : config.tokenEnv ?? 'SOULKIT_NEXUS_TOKEN';
   if (!/^[A-Z_][A-Z0-9_]{0,63}$/.test(env)) throw new Error('Invalid token environment variable name');
   const fromState = config.tokenFromState === true;
-  const local = internal ? embedded(ctx) : null;
+  const organization = { enabled:config.organizeEnabled === true, executor:config.organizeExecutor ?? '跟随平台 Agent',
+    frequency:config.organizeFrequency ?? '均衡', reminder:config.organizeDailyReminder ?? 0 };
+  const delegated = organization.enabled && organization.executor === '跟随平台 Agent';
+  const local = internal ? embedded(ctx,delegated,organization.frequency) : null;
   const rawToken = local ? local.token : fromState ? ctx.state.read('credentials')?.token : process.env[env];
   const token = typeof rawToken === 'string' ? rawToken.trim() : '';
   if (!/^[\x21-\x7e]{1,256}$/.test(token)) {
@@ -67,6 +71,10 @@ function configOf(ctx) {
   }
   const admin = !internal && ctx.state.read('provision');
   const creator = local?.creator ?? (admin ? (admin.base === base ? admin.token : null) : process.env.SOULKIT_NEXUS_CREATOR_TOKEN);
+  const executor = delegated ? local?.executor ?? process.env.SOULKIT_NEXUS_EXECUTOR_TOKEN?.trim() : '';
+  const executorToken = executor && /^[\x21-\x7e]{1,256}$/.test(executor) && executor !== token && executor !== creator
+    ? executor : null;
+  const organizationKey = 'org-' + hash([base,instance,executorToken,local?.generation]).slice(0,32);
   const catalogKey = 'created-' + hash([base,instance]).slice(0,32);
   const created = ctx.state.read(catalogKey)?.cards ?? [];
   const cards = [...(internal ? [] : config.roleCards ?? [])];
@@ -128,7 +136,15 @@ function configOf(ctx) {
     }
     return matches.length === 1 ? matches[0] : undefined;
   }
-  return { capture, recall, tools, base, token, bindings, cards, select, literals, local, creator, instance, catalogKey, attach, retainActorIdentity: config.retainActorIdentity === true,
+  if (!internal) {
+    const saved = ctx.state.read('local-service');
+    if (saved?.generation) {
+      const {generation,...keys} = saved;
+      ctx.state.write('local-service',keys);
+    }
+  }
+  return { capture, recall, tools, base, token, bindings, cards, select, literals, local, creator, instance, catalogKey, attach,
+    organization, executorToken, organizationKey, retainActorIdentity: config.retainActorIdentity === true,
     period: config.flushIntervalMs ?? 1000, timeout: config.timeoutMs ?? 800,
     toolTimeout: config.toolTimeoutMs ?? 4000, budget: config.contextBudget ?? 800 };
 }
@@ -351,9 +367,10 @@ function retired(ctx, base, role) {
   return ctx.state.read(libraryKey(base, role))?.deleted === true;
 }
 
-function startSync(ctx, settings, request, ending, destinations) {
+function startSync(ctx, settings, request, ending, destinations, organization) {
   const active = card => !retired(ctx, settings.base, card.role);
   function detach(role) {
+    organization.retire(role);
     ctx.state.write(libraryKey(settings.base, role), { deleted: true });
     const catalog = ctx.state.read(settings.catalogKey);
     if (catalog?.cards.some(c => c.role === role)) {
@@ -363,10 +380,14 @@ function startSync(ctx, settings, request, ending, destinations) {
     if (state?.queue) ctx.state.write(STORE, { ...state, queue:state.queue.filter(item => item.role !== role) });
   }
   const targets = settings?.cards.filter((c) => c.sync) ?? [];
+  ctx.console?.route({ method:'GET', path:'/organization', handler:async ({query}={}) => ({
+    json:query?.preview==='1' ? await organization.preview() : organization.status(),
+  }) });
   ctx.console?.route({ method: 'GET', path: '/roles', handler: () => {
     const last = ctx.state.read('role-sync');
     const cards = ctx.roles?.list() ?? [];
     return { json: { internal:!!settings?.local, canCreate:!!settings?.creator,
+      organization:organization.status(),
       startup:settings?.local?.status.message || '', at: last?.at ?? null, capture: !!settings?.capture, recall: !!settings?.recall,
       pending: ctx.state.read(STORE)?.queue?.length ?? 0, mappings: (settings?.cards ?? []).filter(active).map((card) => {
       const pair = pairing(ctx, settings.base, card);
@@ -615,7 +636,7 @@ export function activate(ctx) {
     const address = settings.local ? settings.local.status.url : settings.base;
     const admin = route === 'libraries' || body.binding_id === 'managed-persona' && ['library','persona'].includes(route)
       && settings.cards.some(c => c.created && c.role === body.role);
-    const token = admin ? settings.creator : settings.token;
+    const token = route.startsWith('tasks/') ? settings.executorToken : admin ? settings.creator : settings.token;
     if (!address || !token) return Promise.resolve({ ok:false, status:503 });
     return ctx.http.request(`${address}/v2/${route}`, {
       method: 'POST', json: true, redirect: 'manual', timeoutMs, signal,
@@ -814,12 +835,14 @@ export function activate(ctx) {
   ctx.prompt.register({ id: NODE, label: 'Soulkit 记忆', when: PROMPT_WHEN, delivery: { fold: 'auto' }, prepare,
     render: ({ prepared }) => prepared?.[NODE] ?? '' });
   registerMemoryActions(ctx, settings, request, () => ending);
-  const stopSync = startSync(ctx, settings, request, () => ending, destinations);
+  const organization = startOrganization(ctx,settings,request,role => !retired(ctx,settings.base,role));
+  const stopSync = startSync(ctx, settings, request, () => ending, destinations, organization);
   const unsubscribe = settings?.capture ? ctx.conversations.subscribe(enqueue) : null;
   const timer = settings?.capture ? setInterval(() => { void flush(); }, settings.period) : null;
   timer?.unref();
   function dispose() {
     stopped = ending = true;
+    organization.stop();
     unsubscribe?.();
     for (const key of topics.keys()) takeTopic(key);
     stopSync();
@@ -830,6 +853,7 @@ export function activate(ctx) {
   return { dispose, hooks: {
     async onShutdown() {
       ending = true;
+      organization.stop();
       if (timer) clearInterval(timer);
       let deadline;
       try {

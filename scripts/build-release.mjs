@@ -81,7 +81,7 @@ if (bad.length) {
   process.exit(1);
 }
 for (const must of ['package.json', 'package-lock.json', 'src/bridge.js', 'config.example.json', 'README.md', 'LICENSE', 'NOTICE.md', 'CHANGELOG.md', 'docs/guides/DSH_DEPLOYMENT.md', 'start.bat', 'scripts/setup-dsh.mjs', 'scripts/test-audit.mjs', 'control-center-hidden.vbs', 'scripts/build-mac-app.mjs', 'interface-platform/package.json', 'interface-platform/src/index.mjs',
-  ...['plugin.json', 'index.mjs', 'roles.html', 'graph.js', 'icon.svg', 'GUIDE.md', 'embedded.mjs', 'runtime-lock.json', 'soulkit.pyz'].map((name) => 'builtin-plugins/soulkit-memory/' + name),
+  ...['plugin.json', 'index.mjs', 'roles.html', 'graph.js', 'icon.svg', 'GUIDE.md', 'embedded.mjs', 'organize.mjs', 'runtime-lock.json', 'soulkit.pyz'].map((name) => 'builtin-plugins/soulkit-memory/' + name),
   ...starterRoles]) {
   if (!files.includes(must) || !fs.existsSync(path.join(root, must))) { console.error(`❌ 打包清单缺少必需文件：${must}`); process.exit(1); }
 }

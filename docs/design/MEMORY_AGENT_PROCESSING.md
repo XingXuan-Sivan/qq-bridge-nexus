@@ -2,7 +2,7 @@
 
 让记忆插件通过核心的 Agent 契约在当前应用里建立可见工作区和整理对话，继承生效的 Agent 与模型，按任务计量，保持聊天与记忆整理相互隔离。
 
-2026-12-21 · 待评审。配套 [费用回放与验收预算](MEMORY_COST_REPLAY.md)。服务端的批次、证据、领取和发布规则以 Soulkit 仓库 `docs/spec/memory-processing.md` 为准。本文只定义宿主和插件分工。以下扩展尚未实现，不能当成当前插件 API 使用。
+2026-12-21 · 部分实施。配套 [费用回放与验收预算](MEMORY_COST_REPLAY.md)。服务端的批次、证据、领取和发布规则以 Soulkit 仓库 `docs/spec/memory-processing.md` 为准。本文只定义宿主和插件分工。任务契约、插件设置和内置服务已接入。自动整理默认关闭。当前 DSH 和 ACP 无法证明工具与历史上下文隔离，能力查询返回 `task:false`。成功链路仅通过隔离测试端口验证，费用及质量尚待真实验收。当前配置见[插件指南](../../builtin-plugins/soulkit-memory/GUIDE.md)。
 
 ## 1. 用户体验与选择
 

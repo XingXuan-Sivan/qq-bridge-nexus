@@ -15,10 +15,11 @@ const request = {pluginId:'indexer',key:'extract',mode:'conversation',text:'priv
   label:'private-label',...query,channel:'a'.repeat(64),signal:new AbortController().signal};
 const ok = (value = {}) => ({result:{ok:true,value}});
 
-function fixture(t, {capabilities = DSH_AGENT_CAPABILITIES} = {}) {
+function fixture(t, {capabilities = DSH_AGENT_CAPABILITIES,maxLines} = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(),'agent-conversation-'));
   const file = path.join(dir,'tasks.sqlite');
-  const ledger = createTokenLedger({file:path.join(dir,'usage.jsonl')});
+  const openLedger = ()=>createTokenLedger({file:path.join(dir,'usage.jsonl'),maxLines});
+  let ledger = openLedger();
   const pick = {instance:'one',ready:true,agentPreset:'verified',provider:'fixture',model:'small',generation:1};
   const creates = [], prompts = [], renames = [], responses = [], subscribed = new Set();
   const turns = new Map(), approvals = new Map();
@@ -52,8 +53,9 @@ function fixture(t, {capabilities = DSH_AGENT_CAPABILITIES} = {}) {
     follow:sid=>{subscribed.add(sid);client.onFollow?.(sid);},
     forget:sid=>subscribed.delete(sid),
   };
-  function restart() {
+  function restart({reloadLedger=false}={}) {
     tasks?.close();
+    if (reloadLedger) ledger=openLedger();
     tasks = createPluginAgentTasks({file,port,events,selection:()=>({...pick}),
       workspace:(id,title)=>({id,title,root:id}),occupied:id=>id==='chat',
       usage:(item,owner)=>ledger.ingestTaskSample(item,owner)});
@@ -79,7 +81,7 @@ function fixture(t, {capabilities = DSH_AGENT_CAPABILITIES} = {}) {
   }
   t.after(()=>{tasks?.close();fs.rmSync(dir,{recursive:true,force:true});});
   return {tasks:restart(),restart,pick,file,client,impl,plane,wire,dispatch,start,complete,message,
-    creates,prompts,renames,responses,ledger};
+    creates,prompts,renames,responses,get ledger(){return ledger;}};
 }
 
 test('DSH 无隔离证明时可查询普通会话能力，缺工作区、模型或预设均拒绝',async t=>{
@@ -262,6 +264,76 @@ test('断联、超时、取消后迟到结果不能交付，重启不自动重�
     delete client.onPrompt;
     assert.notEqual((await loaded.ask({...request,attempt:'2'})).sessionRef,'s1');
   }
+});
+
+test('两轮任务明细淘汰后重放快照和重启都不重复计量，迟到的新步骤各计一次',async t=>{
+  const env = fixture(t,{maxLines:1});
+  const {tasks,client,plane,start,wire,message,dispatch,restart} = env;
+  const records = [];
+  const sample = (turn,step,seq)=>({type:'assistant/message',seq,time:seq*100,
+    data:message(turn,'answer',{step,usage:{cacheMiss:10}})});
+  const charge = event=>{
+    for(const item of plane.sessionEvents('s1',event)) dispatch(item);
+  };
+  client.onPrompt=(body,turn)=>{
+    start(body,turn);
+    const record=sample(turn,3,turn*10);
+    records.push(record);
+    charge(record);
+    wire('s1','turn/end',{turn,reason:{kind:'completed'}});
+    return ok();
+  };
+  const first = await tasks.ask(request);
+  const second = await tasks.ask({...request,attempt:'2'});
+  assert.equal(first.sessionRef,second.sessionRef);
+  assert.notEqual(first.usageRef,second.usageRef);
+  const totals = ()=>env.ledger.coverage().map(row=>row.tokens);
+  const replay = ()=>dispatch(plane.snapshotEvent('s1',{records}));
+  assert.deepEqual(totals(),[20]);
+  replay();
+  assert.deepEqual(totals(),[20]);
+  replay();
+  assert.deepEqual(totals(),[20]);
+  restart({reloadLedger:true});
+  replay();
+  assert.deepEqual(totals(),[20]);
+  // 始终按原回合归属。较早的缺失步骤和较晚的新增步骤都不能被误当成重放。
+  records.push(sample(1,2,8),sample(1,4,14));
+  replay();
+  assert.deepEqual(totals(),[40]);
+  restart({reloadLedger:true});
+  replay();
+  assert.deepEqual(totals(),[40]);
+  assert.equal(env.ledger.stats().samples,1);
+});
+
+test('无事件序号的用量按任务、步骤与重试去重，独立聊天的迟到采样照常入账',t=>{
+  const {ledger} = fixture(t,{maxLines:1});
+  const owner = {key:'plugin:direct:indexer.extract',usageRef:'u-without-seq',model:'small'};
+  const event = {sessionId:'s1',turn:1,step:1,at:1,usage:{output:7}};
+  const post = retry=>ledger.ingestTaskSample({...event,retry},owner);
+  assert.equal(post(0),true);
+  const chat = {sessionId:'s1',turn:1,step:1,seq:100,at:100,model:'small',usage:{output:3}};
+  ledger.ingestSample(chat);
+  assert.equal(post(0),false);
+  assert.equal(post(1),true);
+  assert.equal(post(1),false);
+  ledger.ingestSample({...chat,turn:2,at:110,seq:120});
+  assert.equal(ledger.ingestSample({...chat,step:2,seq:90}),true);
+  assert.equal(ledger.coverage()[0].tokens,23);
+});
+
+test('旧任务淘汰记录保留最大序号，重放不增加总量，后续步骤仍可接收',t=>{
+  const {ledger} = fixture(t,{maxLines:1});
+  const key = 'plugin:direct:indexer.extract';
+  fs.writeFileSync(ledger.file,JSON.stringify({k:'evict',t:12,sid:'task:u-old',key,dropped:1,maxSeq:9,
+    b:{cacheMiss:10},pb:{small:{off:{cacheMiss:10}}}})+'\n');
+  const reloaded = createTokenLedger({file:ledger.file,maxLines:1});
+  const owner = {key,usageRef:'u-old',model:'small'};
+  const event = {turn:1,step:1,seq:9,usage:{cacheMiss:10}};
+  assert.equal(reloaded.ingestTaskSample(event,owner),false);
+  assert.equal(reloaded.ingestTaskSample({...event,step:2,seq:11},owner),true);
+  assert.equal(reloaded.coverage()[0].tokens,20);
 });
 
 test('重连时自动重放的开场快照早于下次订阅，复用会话无需等第二份快照',async()=>{

@@ -192,6 +192,7 @@ export function createTokenLedger({
           unpricedTokens: Number(record.unpricedTokens) || 0
         },
         dropped: Number(record.dropped) || 0,
+        ...(Array.isArray(record.taskSteps) ? {taskSteps:new Set(record.taskSteps)} : {}),
         maxSeq: Number.isFinite(Number(record.maxSeq)) ? Number(record.maxSeq) : -1
       });
       if (t > (sessionSeen.get(sid) ?? 0)) sessionSeen.set(sid, t);
@@ -319,6 +320,7 @@ export function createTokenLedger({
         pb: e.priceBuckets,
         // 旧格式的冻结金额只在没有模型维度时落盘；新记录一笔都不存。
         ...(e.legacy ?? {}),
+        ...(e.taskSteps ? {taskSteps:[...e.taskSteps]} : {}),
         dropped: e.dropped, maxSeq: Number(e.maxSeq) >= 0 ? Number(e.maxSeq) : -1
       });
     }
@@ -368,6 +370,11 @@ export function createTokenLedger({
         // 基线里了，再相加就是重复计费（见 evictionCovered()）。
         maxSeq: -1
       };
+      // 每个任务计量引用独占一个虚拟会话，没有可抵扣重放的投影基线。
+      // 淘汰明细后仅记下已结算的步骤与重试。旧汇总没有完整清单，继续按最大序号核对。
+      if (sample.usageRef && sample.sessionId === 'task:' + sample.usageRef && (!acc.dropped || acc.taskSteps)) {
+        (acc.taskSteps ??= new Set()).add(sampleKeyOf('',sample.turn,sample.step,sample.retry));
+      }
       acc.buckets = addBuckets(acc.buckets, sample.buckets);
       const sampleSeq = Number(sample.seq);
       if (Number.isFinite(sampleSeq) && sampleSeq >= 0) {
@@ -483,6 +490,12 @@ export function createTokenLedger({
     const sk = sampleKeyOf(sessionId, turnOf, stepOf, retryOf);
     const prev = samples.get(sk);
     if (prev && seqOf >= 0 && prev.seq >= seqOf) return false;
+    if (!prev && usageRef && sessionId === 'task:' + usageRef) {
+      // 快照会重复发送已经并入累计桶的用量。按原采样键核对，允许此前缺失的较早步骤迟到。
+      const past = evicted.get(sessionId);
+      if (past?.taskSteps ? past.taskSteps.has(sampleKeyOf('',turnOf,stepOf,retryOf))
+        : past && seqOf >= 0 && seqOf <= past.maxSeq) return false;
+    }
 
     // turnId 指回回合台账：跨会话维度看「这一轮花了多少」靠它把两本账串起来。
     const turnTag = typeof turnId === 'string' && turnId ? turnId : null;

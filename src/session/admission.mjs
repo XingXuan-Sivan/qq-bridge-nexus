@@ -1,23 +1,11 @@
-/**
- * 发言许可（admission）：一次唤醒要不要开回合、这一轮能不能发出去。
- *
- * 这里只看两类事实：
- *   1. 会话本身的状态（范围名单、主动名单、手动静默、AI 会话的行为限制）；
- *   2. 有没有「有人直接找过它、还没回应」的入站消息。
- *
- * 唤醒原因（`reason`）不参与判定：原因描述的是「谁触发了这次思考」，不是「该不该冒泡」。
- * 把原因当准入依据，结果是每加一条新的唤醒路径就要重新登记一次，漏一次就复发。
- *
- * 许可只活在内存里：一轮一个，回合结束且该会话的出站队列排空后作废（分条投递在后台跑）；
- * 投递未开始就失败则立即作废；名单一改就整批作废。
- */
+/** 调度只管唤醒。发言按会话范围和回复依据单独判断。 */
 import { parseAccessEntry, resolveAccess } from './access.mjs';
 
 /** 直接依据：只有这几种入站算「有人直接找它」 */
 export const DIRECT_KINDS = Object.freeze(['private', 'at', 'quote', 'keyword']);
 
-/** 尚未被执行体受理的临时许可有效期 */
-export const GRANT_TTL_MS = 20 * 60_000;
+/** 原路返回命令结果的最长等待。 */
+export const COMMAND_REPLY_TTL_MS = 20 * 60_000;
 /** 「有人找过」的依据有效期：太久以前的入站不再作为开口理由 */
 export const BASIS_TTL_MS = 30 * 60_000;
 
@@ -28,16 +16,9 @@ export const DENY_CODES = Object.freeze({
   initiative: 'denied_initiative',
   directed: 'denied_directed',
   invalid: 'denied_invalid_key',
-  noGrant: 'no_grant',
-  expired: 'expired',
-  superseded: 'superseded',
-  target: 'denied_target',
 });
 
-/** 会话 key → 当前这一轮的许可 */
-const grants = new Map();
 let generation = 0;
-let seq = 0;
 /** owner 私聊：范围层永久豁免（运维通道） */
 let ownerKey = null;
 
@@ -132,27 +113,26 @@ export function allowsInitiative(key, snapshot) {
   return !!session && resolveAccess('passive', session, snapshot) === 'allow' && canStartUnprompted(session, snapshot);
 }
 
-function issue(session, axis, basis, now, ttl) {
-  const grant = {
-    id: (seq += 1),
-    key: session,
-    axis,
-    basis: basis ?? null,
-    issuedAt: now,
-    ttl,
-    generation,
-    turnOpen: false,
-  };
-  grants.set(session, grant);
-  return grant;
+/** 只允许基于真实入站补充回复。超出近期范围必须指明仍保留的原始指向。 */
+export function speakingAccess({key, snapshot, st, replyTo, now = Date.now()} = {}) {
+  if (!canEverRun(key, snapshot)) return {ok:false, code:DENY_CODES.both};
+  if (canStartUnprompted(key, snapshot)) return {ok:true, axis:'active'};
+  // 由桥接实际受理的定时唤醒、控制台指令、管理员转达也属于明确请求。
+  const sinceRequest = now - Number(st?.operatorRequestAt);
+  if (sinceRequest >= 0 && sinceRequest <= BASIS_TTL_MS) return {ok:true, axis:'requested'};
+  const requested = replyTo != null && String(replyTo) !== '';
+  for (const row of [...(st?.recentMessages ?? []), ...(st?.unread ?? [])].reverse()) {
+    if (row.isSelf || !DIRECT_KINDS.includes(row.direct)) continue;
+    const at = Number(row.time ?? row.at ?? row.receivedAt ?? row.ts);
+    const quoted = requested && row.messageId != null && String(row.messageId) === String(replyTo);
+    if (quoted || (at > 0 && now >= at && now - at <= BASIS_TTL_MS)) {
+      return {ok:true, axis:'directed', basis:{seq:row.seq,kind:row.direct}};
+    }
+  }
+  return {ok:false,code:DENY_CODES.directed};
 }
 
-/**
- * 开一轮：唯一签发点。
- *
- * 判定顺序不可调换（先命中先返回）：AI 会话限制 → 手动静默 → 操作者通道 →
- * 两轴皆拒 → 主动名单 → 有人直接找过 → 拒绝（回合不启动）。
- */
+/** 唤醒判断没有副作用。主动机会不能借用历史指向。 */
 export function openTurn({
   key,
   st = null,
@@ -163,106 +143,41 @@ export function openTurn({
   silent = false,
   blocked = false,
   now = Date.now(),
-  ttl = GRANT_TTL_MS,
   basisTtl = BASIS_TTL_MS,
 } = {}) {
   const session = canonical(key);
   if (!session) return { ok: false, code: DENY_CODES.invalid };
   if (blocked === true) return { ok: false, code: DENY_CODES.behavior };
   if (silent === true) return { ok: false, code: DENY_CODES.silent };
-  if (operator === true && !unprompted) {
-    const activeGrant = grants.get(session);
-    if (activeGrant && activeGrant.generation === generation && (activeGrant.turnOpen || now <= activeGrant.issuedAt + activeGrant.ttl)) {
-      return { ok: true, grant: activeGrant, reused: true };
-    }
-    return { ok: true, grant: issue(session, 'operator', null, now, ttl) };
-  }
+  if (operator === true && !unprompted) return { ok:true, axis:'operator' };
   const passive = resolveAccess('passive', session, snapshot) === 'allow';
   const proactive = resolveAccess('proactive', session, snapshot) === 'allow';
   // 无来信的机会不能借用遗留的未读指向，且被动关闭时也不接管会话。
   if (unprompted && (!passive || !proactive)) return { ok: false, code: DENY_CODES.initiative };
   if (!passive && !proactive) return { ok: false, code: DENY_CODES.both };
-  if (proactive) return { ok: true, grant: issue(session, 'active', null, now, ttl) };
+  if (proactive) return { ok: true, axis: 'active' };
   const basis = pendingDirectedBasis(st, readThrough, now, basisTtl);
-  if (basis) return { ok: true, grant: issue(session, 'directed', basis, now, ttl) };
+  if (basis) return { ok: true, axis: 'directed', basis };
   return { ok: false, code: DENY_CODES.directed };
 }
 
-/** 标记这一轮正在进行：许可随回合收尾、换代或会话重置失效 */
-export function markTurnOpen(key, grantId) {
-  const session = canonical(key);
-  const activeGrant = session ? grants.get(session) : null;
-  if (!activeGrant) return false;
-  if (grantId != null && activeGrant.id !== grantId) return false;
-  activeGrant.turnOpen = true;
-  return true;
-}
+export function accessGeneration() { return generation; }
 
-/** 出站校验：唯一校验点 */
-export function checkSend(grant, target, now = Date.now()) {
-  if (!grant) return { ok: false, code: DENY_CODES.noGrant };
-  const destination = target === undefined || target === null || target === '' ? null : canonical(target);
-  if (target !== undefined && target !== null && target !== '' && !destination) {
-    return { ok: false, code: DENY_CODES.invalid };
-  }
-  if (grant.generation !== generation) return { ok: false, code: DENY_CODES.superseded };
-  const activeGrant = grants.get(grant.key);
-  if (!activeGrant || activeGrant.id !== grant.id) return { ok: false, code: DENY_CODES.superseded };
-  if (!grant.turnOpen && now > grant.issuedAt + grant.ttl) {
-    return { ok: false, code: DENY_CODES.expired };
-  }
-  if (destination && destination !== grant.key) return { ok: false, code: DENY_CODES.target };
-  return { ok: true, grant };
-}
-
-// 仅允许将已处理命令的结果原路返回，不能借用、签发或替换模型回合的许可。
-// 保留准入代际、有效期及调用方提供的实时权限检查，凭据只存在于本次回执闭包。
 export function commandReceiptGuard(key, authorized, now = Date.now()) {
   const destination = canonical(key);
   const epoch = generation;
   return (target, at = Date.now()) => {
     if (!destination || canonical(target) !== destination || epoch !== generation ||
-        at > now + GRANT_TTL_MS || !authorized()) {
+        at > now + COMMAND_REPLY_TTL_MS || !authorized()) {
       throw new Error('命令回执已取消：目标、权限或会话准入已变化');
     }
   };
 }
 
-/** 当前这一轮的许可（没有返回 null） */
-export function currentGrant(key) {
-  const session = canonical(key);
-  return session ? grants.get(session) ?? null : null;
-}
+/** 权限收紧后即使又放开，旧的排队请求也不可复活。 */
+export function bumpGeneration() { return ++generation; }
 
-/** 作废一轮的许可；`grantId` 给了就只作废那一张 */
-export function releaseTurn(key, grantId) {
-  const session = canonical(key) ?? (typeof key === 'string' ? key : null);
-  if (!session) return false;
-  const activeGrant = grants.get(session);
-  if (!activeGrant) return false;
-  if (grantId != null && activeGrant.id !== grantId) return false;
-  grants.delete(session);
-  return true;
-}
-
-/** 名单变了：作废全部在途许可（本轮剩下的出站一律拒绝，不中途换判据） */
-export function bumpGeneration() {
-  generation += 1;
-  grants.clear();
-  return generation;
-}
-
-/** 日志用的一句话 */
-export function describeGrant(grant) {
-  if (!grant) return 'grant=none';
-  const basis = grant.basis ? `${grant.basis.kind}@${grant.basis.seq}` : 'any';
-  return `axis=${grant.axis} basis=${basis} gen=${grant.generation}${grant.turnOpen ? ' open' : ''}`;
-}
-
-/** 测试用：清空内存状态 */
 export function resetAdmission() {
-  grants.clear();
   generation = 0;
-  seq = 0;
   ownerKey = null;
 }

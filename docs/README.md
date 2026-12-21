@@ -34,8 +34,8 @@
 
 | 文档 | 说明 | 更新 |
 | --- | --- | --- |
-| [唤醒准入模型：发言许可](<spec/SESSION_ADMISSION.md>) | 本方案的核心主张：准入不再按「唤醒原因」分类，而是**按会话状态签发一次「发言许可」， | 2026-12-17 |
-| [会话子系统](<spec/SESSION_SUBSYSTEM.md>) | 目标：把原先散在 state/sessions.json、state/current-role.json、state/initial-prompts.jso… | 2026-12-16 |
+| [唤醒、会话发言与投递回执](<spec/SESSION_ADMISSION.md>) | 桥接分别决定何时唤醒、谁能向哪个会话发送、平台接收了哪些步骤。 | 2026-12-22 |
+| [会话子系统](<spec/SESSION_SUBSYSTEM.md>) | 目标：把原先散在 state/sessions.json、state/current-role.json、state/initial-prompts.jso… | 2026-12-22 |
 
 ### 在场
 
@@ -50,7 +50,7 @@
 
 | 文档 | 说明 | 更新 |
 | --- | --- | --- |
-| [消息链路重构 Spec](<spec/MESSAGE_LINK.md>) | 三份文档分工：MESSAGE_LINK_REWORK.md 讲为什么改（取证、缺陷、架构、验收口径）；MESSAGE_LINK_PROMPT_DIFF.md… | 2026-12-17 |
+| [消息链路重构 Spec](<spec/MESSAGE_LINK.md>) | 三份文档分工：MESSAGE_LINK_REWORK.md 讲为什么改（取证、缺陷、架构、验收口径）；MESSAGE_LINK_PROMPT_DIFF.md… | 2026-12-22 |
 | [消息调度](<spec/MESSAGE_PACING.md>) | — | 2026-12-17 |
 | [消息可见性：图片、卡片与合并转发](<spec/MESSAGE_VISIBILITY.md>) | 本文保留消息段、卡片与转发的设计依据。 | 2026-12-16 |
 
@@ -122,7 +122,7 @@
 
 | 文档 | 说明 | 更新 |
 | --- | --- | --- |
-| [命令系统](<spec/COMMAND_REGISTRY.md>) | 桥接侧每条命令只在一处声明：注册即可列出、可判定权限、可启用停用。 | 2026-12-16 |
+| [命令系统](<spec/COMMAND_REGISTRY.md>) | 桥接侧每条命令只在一处声明：注册即可列出、可判定权限、可启用停用。 | 2026-12-22 |
 
 ### 接口
 
@@ -155,7 +155,7 @@
 | [控制台：结构、组件与门禁](<spec/CONSOLE.md>) | 改 public/console/ 前先读本文。 | 2026-12-19 |
 | [桥接插件内核](<spec/PLUGIN_KERNEL.md>) | 插件是跑在桥接进程里的 .mjs 模块，只能通过 ctx 触碰桥接，不能访问 MCP、DSH 或 src/ 里的内部对象。 | 2026-12-21 |
 | [插件市场契约](<spec/PLUGIN_MARKET.md>) | 插件市场是「索引 + 安装」两件事：索引是一份静态 JSON，任何第三方都能自己生成、自己托管；控制台只负责把某个源的索引读出来给人看，并把选中的条目装成本… | 2026-12-15 |
-| [配置模型：三条轴与存储分层](<spec/PROFILES_MODEL.md>) | 文中的字段名与文件路径都可在仓库里核对，语义争议以代码为准。 | 2026-12-14 |
+| [配置模型：三条轴与存储分层](<spec/PROFILES_MODEL.md>) | 文中的字段名与文件路径都可在仓库里核对，语义争议以代码为准。 | 2026-12-22 |
 | [提问：并入请求总线](<spec/QUESTIONS.md>) | 本文是「提问」子系统的规格，已按 §11 落地（2026-11-29）。 | 2026-12-01 |
 
 ## guides/
@@ -174,8 +174,8 @@
 | [插件开发指南](<guides/PLUGIN_AUTHORING.md>) | 本文面向插件作者：从一个空目录写出能装、能跑、能发布的插件，并说明每条规则卡在哪。 | 2026-12-21 |
 | [发布前隐私检查](<guides/PRIVACY.md>) | 这个项目在一台真实机器上运行过，工作树里天然散落着真实 QQ 号、群号、本机绝对路径、 | 2026-11-13 |
 | [注入块规范](<guides/PROMPT_BLOCKS.md>) | 已归档（2026-12-08）：注入块与标签已合并为「提示词结构」。 | 2026-12-08 |
-| [定时任务](<guides/SCHEDULER.md>) | 按时区和规则到点发消息，或者到点叫 AI 来说。 | 2026-12-01 |
-| [一套调度器里的两种对话节奏](<guides/SCHEDULING_CONVERSATION.md>) | 整体调度流程图展示两代预设如何处理连续来信、等待补充和长任务。 | 2026-12-16 |
+| [定时任务](<guides/SCHEDULER.md>) | 按时区和规则到点发消息，或者到点叫 AI 来说。 | 2026-12-22 |
+| [一套调度器里的两种对话节奏](<guides/SCHEDULING_CONVERSATION.md>) | 整体调度流程图展示两代预设如何处理连续来信、等待补充和长任务。 | 2026-12-22 |
 | [安全基线与威胁模型](<guides/SECURITY_BASELINE.md>) | 本文把项目里已经实现的安全边界、已知的残余风险、以及每次发布必须回归的 | 2026-12-14 |
 | [定时静默](<guides/SILENCE.md>) | 运行总览 →「静默开关」卡片里的「定时静默」：按时间段自动让 AI 停下来，用来避开高峰价、省 token。 | 2026-12-01 |
 | [测试说明](<guides/TESTING.md>) | 通过的只回一行 ok <脚本> (<ms>)，失败才整段回放并汇总到最后一行的「失败：…」。 | 2026-12-17 |
@@ -209,7 +209,7 @@
 
 | 文档 | 说明 | 更新 |
 | --- | --- | --- |
-| [会话模型统一：身份 · 准入 · 节奏](<design/SESSION_UNIFICATION.md>) | 一个会话只有三件东西：一个身份（qq:group:456）、一份行为配置（声明式字段）、两个判定（openTurn() 决定能不能说话，paceVerdic… | 2026-12-14 |
+| [会话模型统一：身份 · 准入 · 节奏](<design/SESSION_UNIFICATION.md>) | 一个会话只有三件东西：一个身份（qq:group:456）、一份行为配置（声明式字段）、两个判定（openTurn() 决定能不能说话，paceVerdic… | 2026-12-22 |
 
 ### 在场
 
@@ -229,7 +229,7 @@
 | [消息链路基线](<design/MESSAGE_LINK_BASELINE.md>) | 改造前把要对比的数固定下来。 | 2026-12-01 |
 | [提示词变更对照清单](<design/MESSAGE_LINK_PROMPT_DIFF.md>) | 所有「现状」数据来自真实渲染（POST /api/prompt-preview，qq:private:1000000002 / wake / bootstr… | 2026-12-01 |
 | [消息链路重构设计](<design/MESSAGE_LINK_REWORK.md>) | v0.1 → v0.2 的变化：新增 §4.6 核心/模型边界、§4.7 约束归属、§4.8 提示词变量化、§9 需求闭环矩阵、§11 复核结论；修正 v0… | 2026-12-01 |
-| [消息链路重构：任务清单与偏差记录](<design/MESSAGE_LINK_TASKS.md>) | 本文只管两件事：这一批做什么、什么算做完；实施时偏离了 spec 的每一处，都要先登记再合并。 | 2026-12-01 |
+| [消息链路重构：任务清单与偏差记录](<design/MESSAGE_LINK_TASKS.md>) | 本文只管两件事：这一批做什么、什么算做完；实施时偏离了 spec 的每一处，都要先登记再合并。 | 2026-12-22 |
 
 ### 调度
 
@@ -263,7 +263,7 @@
 
 | 文档 | 说明 | 更新 |
 | --- | --- | --- |
-| [媒体系统重构提案](<design/MEDIA_SYSTEM_REWORK.md>) | 让每个附件都有可按需取回的原件引用，让模型直投、自动处理和插件生成的媒体共用一套收发机制。 | 2026-12-16 |
+| [媒体系统重构提案](<design/MEDIA_SYSTEM_REWORK.md>) | 让每个附件都有可按需取回的原件引用，让模型直投、自动处理和插件生成的媒体共用一套收发机制。 | 2026-12-22 |
 
 ### 记忆
 
@@ -325,7 +325,7 @@
 | 加一个新的聊天平台 | [`guides/ADD_USER_PLATFORM.md`](<guides/ADD_USER_PLATFORM.md>) |
 | 写第一个插件 / 给插件加能力 | [`guides/PLUGIN_AUTHORING.md`](<guides/PLUGIN_AUTHORING.md>) |
 | 理解动作、工具与提示词的关系 | [`spec/ACTION_MODEL.md`](<spec/ACTION_MODEL.md>) |
-| 改会话标识、准入或发言许可 | [`spec/SESSION_ADMISSION.md`](<spec/SESSION_ADMISSION.md>) |
+| 改会话标识、发言准入或投递回执 | [`spec/SESSION_ADMISSION.md`](<spec/SESSION_ADMISSION.md>) |
 | 调度、唤醒、节奏 | [`spec/SCHEDULING_SPEC.md`](<spec/SCHEDULING_SPEC.md>) |
 | 阅读整体调度流程图与两代体验对照 | [`guides/SCHEDULING_CONVERSATION.md`](<guides/SCHEDULING_CONVERSATION.md>) |
 | 改提示词的分层与投递 | [`spec/PROMPT_BUDGET.md`](<spec/PROMPT_BUDGET.md>) |

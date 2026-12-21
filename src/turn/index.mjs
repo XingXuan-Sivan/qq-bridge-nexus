@@ -86,7 +86,7 @@ export function createTurns({
     const record = {
       key,
       sessionId: turn.sessionId,
-      grantId: turn.grantId,
+
       reason: turn.reason,
       tier: turn.tier,
       terminal: terminalOf(terminal),
@@ -112,7 +112,7 @@ export function createTurns({
    * 开账。同一会话若还有未结账的回合，先把它按「去向不明」结掉：宁可承认上一个回合没交代清楚，
    * 也不能让两个回合同时改同一份状态。
    */
-  function open(key, { sessionId = null, reason = '', tier = '', agentTurn = null, grantId = null } = {}) {
+  function open(key, { sessionId = null, reason = '', tier = '', agentTurn = null } = {}) {
     if (!key) return null;
     if (active.has(key)) settle(key, { terminal: 'unknown', via: 'superseded' });
     const openedAt = now();
@@ -124,7 +124,7 @@ export function createTurns({
       openedAt,
       lastActivityAt: openedAt,
       agentTurn,
-      grantId,
+      identity: Object.freeze({}),
     };
     active.set(key, turn);
     return turn;

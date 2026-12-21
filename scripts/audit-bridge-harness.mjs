@@ -105,7 +105,7 @@ import { loadSessionState, saveSessionState } from '../src/session/store.mjs';
 // 会话档案目录（P1）：bridge 直接 import，夹具剥 import 后按同名补回。
 import { applyPatch, createProfile, createSessionDirectoryWriter, loadSessionDirectory, normalizeProfile } from '../src/session/directory.mjs';
 import { createAccessConfig, normalizeAccessConfig, normalizeAccessEntries, resolveAccess, resolveAccessSummary } from '../src/session/access.mjs';
-import { commandReceiptGuard, bumpGeneration, canEverRun, canStartUnprompted, checkSend, classifyDirect, currentGrant, describeGrant, isOwnerKey, markTurnOpen, matchKeywordTrigger, openTurn, releaseTurn, resetAdmission, setOwnerKey } from '../src/session/admission.mjs';
+import { commandReceiptGuard, bumpGeneration, accessGeneration, speakingAccess, canEverRun, canStartUnprompted, classifyDirect, isOwnerKey, matchKeywordTrigger, openTurn, resetAdmission, setOwnerKey } from '../src/session/admission.mjs';
 import { behaviorFieldSpecs, capabilityAllows, capabilityIssues, listAgentPlatformDirs, listPlatforms, loadPlatform, readPlatformActions, readPlatformBehavior, readPlatformConversationTypes, readPlatformScheduling, readPlatformSegments, readAgentPlatformTools, readAgentPlatformSurface, restorePlatformBehavior, writePlatformBehavior, writePlatformScheduling } from '../src/platforms/index.mjs';
 // 调度配置的默认预设与翻译函数：夹具里平台档案缺省，直接用内核默认。
 import { toEnginePolicy, schedulingToFlat, schedulingFieldSpecs, presetOfScheduling, SCHEDULING_PRESET_CHOICES, SCHEDULING_PRESETS, SCHEDULING_PRESET_VALUES, behaviorSchedulingSpecs, behaviorSchedulingValues, schedulingPatchFromFlat, resolveSchedulingConfig, quoteAllowedFor, quoteDropReasonFor } from '../src/scheduling/config.mjs';
@@ -199,7 +199,8 @@ import { createTurnLog } from '../src/observability/turn-log.mjs';
 import { createTurnArchive } from '../src/observability/turn-archive.mjs';
 import { createInbox } from '../src/inbox/index.mjs';
 import { createTurns, parseUntil, DEFERRED_MAX_MS } from '../src/turn/index.mjs';
-import { createOutbox, planOutboundMessages } from '../src/outbox/index.mjs';
+import { createDeliveryJournal } from '../src/outbox/journal.mjs';
+import { createOutbox, planOutboundMessages, classifySendError } from '../src/outbox/index.mjs';
 import * as tokenLedger from '../src/token-ledger.js';
 // 价目表的本机覆盖层与内置官方价（S8）：bridge.js 直接 import，夹具剥掉 import 后按同名补回。
 // 目录由 bridge 自己拼（ROOT 在 VM 里已指向 temp），所以这里用真实现即可。
@@ -527,7 +528,7 @@ export async function bridgeHarness({ config = {}, savedState, files = {}, globa
   // 否则「夹具改 cfg 后引擎热生效」的语义会落到另一个对象上，测试改了等于没改。
   bridgeCfg = cfg;
   // 夹具直接落到 main() 尾部，不会经过 loadConfig；会话文法要在这里按平台声明登记一次，
-  // 否则 parseKey 一律返回 null（scope / 许可 / 发送都会被判非法）。
+  // 否则 parseKey 一律返回 null（范围 / 唤醒 / 发送都会被判非法）。
   configureKeys({
     platform: cfg?.platform?.id ?? 'qq',
     account: cfg?.platform?.account ?? '',
@@ -543,7 +544,7 @@ export async function bridgeHarness({ config = {}, savedState, files = {}, globa
     inboxLog,
     turns, injectMidTurnV2,
     buildWakePromptV2, buildWakeSnapshotV2, deliverWakeV2, scheduleWakeV2, socialV2, pendingWakeKeys, wakeScheduler,
-    trackTurnEvent, noteModelEnd, rebuildInFlightCollector, markTurnOpen,
+    trackTurnEvent, noteModelEnd, rebuildInFlightCollector,
     collectors, userInbound, schedulingPolicyV2, setupSleepTimerV2, armSpinTimer, sleepLeaseBlocksSpinV2, rescheduleWakeTimersAfterAccessChange, captureSendGuard,
     getInitialPrompt, setInitialPrompt, loadInitialPrompts, formatInitialPromptV2,
     initialPrompts, initialPromptMaxChars,
@@ -582,12 +583,8 @@ export async function bridgeHarness({ config = {}, savedState, files = {}, globa
     canStartUnprompted: (k) => canStartUnprompted(k, state),
     sendAllowed,
     openTurn: (k, extra = {}) => openTurn({ key: k, snapshot: state, ...extra }),
-    // 许可（admission）与回合（turns）是两本账：收尾语义的用例要先把回合那本开起来。
     openBridgeTurn: (k, extra = {}) => turns.open(k, extra),
     commandReceiptGuard,
-    checkSend,
-    currentGrant,
-    releaseTurn,
     bumpGeneration,
     isOwnerKey,
     setOwnerKey,
@@ -602,6 +599,12 @@ export async function bridgeHarness({ config = {}, savedState, files = {}, globa
     resourceDependencies, canUseAudio, prepareAudio, assertOutboundAuditOk,
     // 出站现在是队列入账：句柄先回、投递在后台。测试要断言「已经发出去」必须先排空队列，
     // 否则只是抢在微任务前面看一个空数组。
+    deliveryJournal, deliveryBinding,
+    restoreDeliveries: (platform) => {
+      startupDeliveries.push(...deliveryJournal.pending());
+      recoverDeliveries(platform);
+      recoverDeliveries(platform);
+    },
     flushOutbox: () => outbox.flush(),
     // 单管道之后没有「模式」：reserved2 就是平台默认行为；chat / reserved 是两个历史档位，
     // 用平台行为的字段表达它们的差别（任何消息都开回合、自动转发最终文字、回复不等延迟）。
@@ -777,13 +780,9 @@ export async function bridgeHarness({ config = {}, savedState, files = {}, globa
     canStartUnprompted,
     setOwnerKey,
     isOwnerKey,
-    markTurnOpen,
-    describeGrant,
+    accessGeneration, speakingAccess,
     resetAdmission,
     commandReceiptGuard,
-    checkSend,
-    currentGrant,
-    releaseTurn,
     bumpGeneration,
     openTurn,
     normalizePermissionConfig,
@@ -868,6 +867,8 @@ createInbox,
 createTurns,
 parseUntil,
 DEFERRED_MAX_MS,
+classifySendError,
+createDeliveryJournal,
 createOutbox,
 planOutboundMessages,
 createSkillIndex,
@@ -970,6 +971,8 @@ createExtensionCatalog,
     agentPort: agentPortStub,
     async close() {
       for (const timer of timers) clearTimeout(timer);
+      await bridge.flushOutbox();
+      bridge.deliveryJournal.close();
       transcripts?.close();
       await recorder?.close();
       fs.rmSync(temp, { recursive: true, force: true, maxRetries: 4 });

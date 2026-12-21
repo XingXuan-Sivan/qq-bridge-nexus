@@ -241,6 +241,13 @@ test('MCP validates/forwards read watermarks and turn finishing against an isola
     assert.deepEqual(requests.at(-1).body, { key: common.key, messages: ['a', 'b'] });
     assert.equal(requests.at(-1).token, common.token);
     assert.equal('plain' in JSON.parse(said.content[0].text).messages[0], false);
+    for (const op of ['status','retry']) {
+      const response = await call('say', op, { ...common, handle:'out_fixture' });
+      assert.ok(!response.isError, JSON.stringify(response));
+      assert.equal(requests.at(-1).url, '/api/outbox/' + op);
+      assert.equal(requests.at(-1).token, common.token);
+      assert.deepEqual(requests.at(-1).body, { key:common.key, handle:'out_fixture' });
+    }
     // 给了的段原样转发（引用 / @ / 顺手反应）。
     await call('say', 'send', { ...common, messages: '一句', replyTo: -7, mention: 42, reactions: ['poke:42'] });
     assert.deepEqual(requests.at(-1).body,

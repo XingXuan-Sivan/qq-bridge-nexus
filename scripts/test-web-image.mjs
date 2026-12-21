@@ -117,8 +117,6 @@ test('② 端到端：搜图 → 没看过不能发 → 预览 → 发送', asyn
     assert.equal(p.json.image.data, PNG.toString('base64'));
     assert.equal(fetched.images.at(-1), 'https://ts1.mm.bing.net/th?id=1', '预览先取缩略图');
 
-    // 统一会话模型：出站必须先有一轮许可（真实链路由唤醒 → openTurn 签发，这里手工签一张）。
-    assert.equal(h.openTurn(OWNER, { operator: true }).ok, true, '先签一张本轮许可');
     const sent = await call(port, '/api/socialV2/image-send', { method: 'POST', headers: tok(h, OWNER), body: { key: OWNER, n: 1 } });
     assert.equal(sent.status, 200, sent.body);
     assert.equal(sent.json.sent, 1);
@@ -175,7 +173,6 @@ test('④ 网关回执超时：结果未知，提示 AI 先问再重发', async 
   await withHarness(async (h, port) => {
     await call(port, `/api/socialV2/image-search?${q({ key: OWNER, query: '柯基' })}`, { headers: tok(h, OWNER) });
     await call(port, `/api/socialV2/image-preview?${q({ key: OWNER, n: 1 })}`, { headers: tok(h, OWNER) });
-    assert.equal(h.openTurn(OWNER, { operator: true }).ok, true, '先签一张本轮许可');
     const s = await call(port, '/api/socialV2/image-send', { method: 'POST', headers: tok(h, OWNER), body: { key: OWNER, n: 1 } });
     assert.equal(s.status, 504);
     assert.equal(s.json.unknown, true);

@@ -6,7 +6,22 @@ import { presenceIntent } from './presence.mjs';
 import { z } from '../schema.mjs';
 import { agentApi, serializeModelData } from '../execute.mjs';
 
-const RICH_TEXT = z.union([z.string(), z.number(), z.boolean()]);
+function receiptAction(op, label, summary) {
+  return {
+    op, label, summary, requires: ['say'],
+    params: { handle: z.string().min(1).describe('本会话发送时返回的句柄') },
+    async run({ key, token, handle }) {
+      try {
+        const data = await agentApi(`/api/outbox/${op}`, {
+          method: 'POST', body: JSON.stringify({key, handle}), headers: { 'x-agent-token': token },
+        });
+        return { content: [{ type:'text', text:serializeModelData(data) }] };
+      } catch (error) {
+        return { content: [{ type:'text', text:`${label}失败，${error?.message ?? error}` }], isError:true };
+      }
+    },
+  };
+}
 
 const media = z.object({
   id: z.string().optional().describe('当前会话的媒体引用'),
@@ -60,6 +75,8 @@ export default {
         }
       }
     },
+    receiptAction('status', '查回执', '查看本会话发送句柄的投递进度和平台回执'),
+    receiptAction('retry', '续发', '仅对明确失败的句柄续发剩余步骤，未知结果请先核对'),
     {
       op: 'search_images',
       label: '搜网图',

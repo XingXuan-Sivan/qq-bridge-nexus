@@ -269,13 +269,9 @@ stats(): {chains: number, queued: number, failed: number}
 - 注入成功写 `scheduling` 事件 的 `kind:'inject'`（`ok`/`count`），失败也写一行（`ok:false` + `error`），不静默；
 - 注入更新活动时间，不参与回合收尾判定。
 
-### 5.7 回合占用与出站许可
+### 5.7 回合占用与投递回执
 
-回合收敛只负责把这一轮记成结论（`replied`/`silent`/`deferred`），不负责撤掉平台侧已发出的出站许可。
-显式收尾与 `turn/end` 会撤许可，但**撤之前要等这个会话的出站队列排空**（`outbox.whenIdle()`）：
-分条投递是后台跑的（句柄先还给模型，条间 0.8–6 秒），回合往往在最后一条之前就收尾了；
-立刻撤会让第 2 条起在 `captureSendGuard` 处拿 `no_grant`，整条方案失败、只剩第一句。
-未受理的许可受 TTL 约束。受理后的许可在回合结束、会话重置或换代时回收。
+回合收尾释放调度占用，已受理的计划继续按会话顺序执行。平台接收后逐步记账，部分成功只能续发未成功的步骤。查询、重启恢复和未知结果处理见 [准入与投递](./SESSION_ADMISSION.md)。
 
 ## 6. 提示词规格（块表）
 
@@ -541,7 +537,7 @@ stats(): {chains: number, queued: number, failed: number}
 | 步 | 现状 | 目标 |
 |---|---|---|
 | 1-2 | `wakeBlocked()` / `agentReady` → `recordOfflineWake` | 保留 |
-| 3-4 | `openTurn` 签发许可；`paceVerdict` hold → 改期 | 归 `Turn.open` |
+| 3-4 | `openTurn` 判断唤醒，`paceVerdict` 可改期 | 归调度层 |
 | 5-7 | `ensureSession` → `healArchivedSessionV2` → 再判 `wakeBlocked` | 保留（自愈已在 `934fce6`） |
 | 8 | `settleIngestV2`（`REPLY_INGEST_WAIT_MS = 4000`） | 保留为 Inbox 落盘等待 |
 | 9-12 | `personaWarm`/`memoryWarm` → `blockPlan` → `renderProfileSync('wake')` | 归 §6 块表 |

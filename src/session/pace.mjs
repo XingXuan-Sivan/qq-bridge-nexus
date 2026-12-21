@@ -1,7 +1,7 @@
 // 节奏闸门：只回答「现在合不合适说」，不回答「能不能说」。
 //
-// 许可（admission.mjs）先签发，这里只会把 speak 降成 hold，永远不会把 denied_* 变成允许，
-// 也不读名单——名单与 operator 轴属于许可层。随机源可注入，测试不靠概率。
+// 唤醒先过准入判定，这里只会把 speak 降成 hold，永远不会把 denied_* 变成允许，
+// 也不读名单——名单与 operator 轴属于准入层。随机源可注入，测试不靠概率。
 // 所有时间参数都来自调度段（`policy`，见 src/scheduling/config.mjs）；行为段不参与判定。
 
 import { probability } from '../scheduling/spin.mjs';
@@ -67,7 +67,7 @@ function ensurePace(st) {
  * 判定这一轮现在该不该开口。
  *
  * 返回 `{ action: 'speak' }` 或 `{ action: 'hold', code, retryAt? }`；`hold` 时调用方负责
- * 释放许可、不启动回合。`retryAt` 取对应闸门的到期时刻，没有明确到期时刻就不给。
+ * 暂缓启动回合。`retryAt` 取对应闸门的到期时刻，没有明确到期时刻就不给。
  */
 export function paceVerdict({ key, policy, st, reason, directed = false, operator = false, now = Date.now(), rng = Math.random, cooldownFloorMs = 0 } = {}) {
   const pace = paceStateOf(st);

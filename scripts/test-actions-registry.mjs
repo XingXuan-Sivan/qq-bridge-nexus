@@ -36,7 +36,7 @@ const GROUPS = [
 const FULL = [
   'inbox_snapshot：读 since 之后的入站事件与已读水位',
   'media：取回、处理或生成媒体。遇到分享页，自行获取目标文件后用 process 处理工作区 path 或文件直链 url · catalog / generate / process / inspect / open / read / save',
-  'say：发文本/媒体/引用/@，返回发送句柄',
+  'say：发文本/媒体/引用/@，返回发送句柄 · send / status / retry',
   'turn_finish：交代去向（说了/不说/稍后说）',
   'admin：读当前规则正文 · get_prompt / report_feedback / get_self_image / cross_group_query / schedule_create / schedule_list / schedule_update / schedule_delete',
   'poke：戳一下、提醒、回应别人的拍一拍。',
@@ -72,7 +72,7 @@ function test(name, run) {
   }
 }
 
-test('qq 解析出 8 组，核心 6 组共 26 个 op，反应面为 poke/sticker', () => {
+test('qq 解析出 8 组，核心 6 组共 28 个 op，反应面为 poke/sticker', () => {
   const resolved = QQ();
   assert.equal(resolved.groups.length, 8, `组数应为 8，实际 ${resolved.groups.length}`);
   const core = resolved.groups.filter((group) => group.source === 'core');
@@ -82,12 +82,12 @@ test('qq 解析出 8 组，核心 6 组共 26 个 op，反应面为 poke/sticker
   assert.deepEqual(
     core.map((group) => [group.key, group.ops.length]),
     [
-      ['inbox_snapshot', 1], ['media', 8], ['say', 4], ['turn_finish', 1], ['presence', 2], ['admin', 10],
+      ['inbox_snapshot', 1], ['media', 8], ['say', 6], ['turn_finish', 1], ['presence', 2], ['admin', 10],
     ],
     '核心组 op 数不符合声明',
   );
   const total = core.reduce((sum, group) => sum + group.ops.length, 0);
-  assert.equal(total, 26, `核心 op 总数应为 26，实际 ${total}`);
+  assert.equal(total, 28, `核心 op 总数应为 28，实际 ${total}`);
   assert.deepEqual(resolved.reactions, ['poke', 'sticker'], '反应面应为 poke/sticker');
 });
 
@@ -169,8 +169,8 @@ test('toolSpecs 只保留有可见 op 的组，并裁掉不可用 op', () => {
   }
   assert.deepEqual(
     specs.find((spec) => spec.name === 'say').ops.map((op) => op.op),
-    ['send'],
-    'say 工具只能包含 send',
+    ['send', 'status', 'retry'],
+    'say 应同时提供发送、回执查询和续发',
   );
   assert.deepEqual(
     specs.find((spec) => spec.name === 'admin').ops.map((op) => op.op),

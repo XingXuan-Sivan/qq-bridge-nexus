@@ -142,7 +142,7 @@
 ### B7 · 收尾：迁移、删除、文档、回放
 
 - [x] 迁移脚本 `scripts/migrate-message-link.mjs`（`--dry-run`/`--root`）：按 `loadSocialV2State()` 实际读取的白名单键删多余字段（本机实跑改动 0 个键）、删 `wakeConfig.triggers`、顶层只留 `paused`/`conversations`；改动前写 `<file>.bak-<ts>`，幂等（4 用例覆盖）。
-- [x] 删除清单收尾（SPEC §9 全表逐条勾）：旧符号、旧路由、旧工具、旧文件名、旧测试断言。非豁免 grep 归零；保留项有据 —— `pendingWakeKeys`（唤醒租约）、`busyReasonV2`（诊断）、`markTurnOpen`（准入层 API，`src/session/admission.mjs:186`）、`replyText`（`src/bridge.js:1957-1972` 局部变量）。
+- [x] 删除清单收尾（SPEC §9 全表逐条勾）：旧符号、旧路由、旧工具、旧文件名、旧测试断言。非豁免 grep 归零；保留项有据 —— `pendingWakeKeys`（唤醒租约）、`busyReasonV2`（诊断）、`replyText`（`src/bridge.js:1957-1972` 局部变量）。
 - [x] 文档同步：`MESSAGE_PACING.md`（整篇重写为参数手册）、`PROFILES_MODEL.md`（文件名与 `deferred`）、`PROMPT_BUDGET.md`（按块记账）、`SESSION_UNIFICATION.md`、`FOLDER_MAP.md`、`docs/README.md` 索引、本三件套。剩余 10 份文档的旧文件名散点见 §4 跟踪项。
 - [x] 全量回放：`scripts/measure-message-link.mjs --since 2026-11-23T12:00:00Z` 与 `scripts/stat-turnlog.mjs` 已跑（结果入 §4 进度行）；三项硬指标里「未展示消息」尚未达标（当日 overflow 936），由 B2 剩余项（digest 唤醒）承接。
 
@@ -171,7 +171,7 @@
 | DEV-005 | B1 | SPEC §3.1 | `kind` 覆盖 `message/edit/recall/reaction/presence/member/digest` | 影子期只写 `message` 与 `reaction`（拍一拍） | 撤回/编辑/入群这类事件现在根本没进未读缓冲，双写点没有对应物；它们要在 B3 从平台适配层直接进事件流 | 对账只覆盖消息类；`recall` 的语义（改写既有事件、不唤醒）仍待 B3 落地 | B3 开工前先补一条 DEV 说明「recall 需要事件流支持改写」 | 跟踪中 |
 | DEV-006 | B2 | SPEC §4.2 | 预算判定在 Dispatcher 内（`queuedBecause:'budget'`） | 预算仍在投递口（`sendWakePromptV2`）扣，Dispatcher 只决定「现在叫还是等」 | token 只有真要开口时才知道该花哪个桶；两处都判会互相打架（调度放行、投递又拒），且「预算打空降级搭车」本来就要在投递失败时回填 | 调度内核里没有 budget 分支（也不会出现该排队原因） | 若 B6 把预算前移到调度，要同步删投递口的扣减与 `directOverflow` 记账 | 已处理 |
 | DEV-007 | B2 | SPEC §4.2 两级窗口 | 两级合批窗（quiet 自适应 + 追加重置） | 窗口算法保持 `batchDelayMs` 现状（自适应 gap + maxWait 上限） | 换窗口公式会同时改变全部会话的手感，必须和「切流量」分开评估；本批先把决策权收拢，参数留给下一批单独验证 | 合批行为与切换前一致，便于用基线对比延迟/唤醒次数 | 下一批改 `policy.quietAdaptive` 时补跑基线对比 | 跟踪中 |
-| DEV-008 | B3 | SPEC §5.3 三级收敛 | 回合结账时一并撤掉出站许可 | 只有显式收尾与 `turn/end` 撤许可；`inactivity`/`deadline` 超时只结算台账，不撤许可 | 台账超时说明「没动静」，不等于平台那一轮已经结束；此时撤许可会让模型下一次发言被拒（`发送已取消：本轮许可已失效`） | 超时后出站许可可能残留，直到平台 `turn-end` 或准入 TTL 到期 | 若出现「回合已收敛但会话仍显示占线」，先把 `releaseTurn` 前移到超时分支再评估误杀 | 已处理 |
+| DEV-008 | B3 | SPEC §5.7 | 回合与出站分别结算 | 按会话发言并记录回执 | 避免长任务换轮丢失分段 | 未知结果需人工核对 | 见 SESSION_ADMISSION.md | 已处理 |
 | DEV-009 | B3 | SPEC §4.7 约束归属 | 收尾语义只在模型工具面暴露，HTTP 端点随之下线 | 保留 `POST /api/socialV2/mark-read` 与 `/api/socialV2/wake-config` 供控制台使用，模型已无法调用 | 控制台会话详情与 `test-token-economy`/`test-audit-regressions` 仍依赖这两个端点；它们已不是模型入口，不构成新旧并存 | 控制台接口面比模型面多两次调用 | 控制台「标记已读」改走 `turn-finish` 时一并删除 | 已处理 |
 | DEV-010 | B3 | SPEC §4.8 提示词变量化 | 提示词模板不写死工具名与参数 | `TURN_FINISH_HINT` 与 `wakeTaskTextFor` 的 `idle` 分支仍直接写 `conversation_state（op=turn_finish）`、`mcp__web-search-safe__web_search` | 本批只做机制下线，模板系统（`src/runtime/prompt-texts/` + 注册表变量）在 B4 落地；此处先保证行为可用 | 换工具名要同时改这两处字符串 | B4 统一换 `{{act.*}}`/`{{tool.*}}`，并加 lint 断言 | 跟踪中 |
 | DEV-011 | B4a | SPEC §5.4 出站结果事件 | `say` 的后台投递失败立刻作为事件回到入站流 | B4a 只写 `state/outbox-failures.jsonl`；回合在工具成功时就记 `replied`，失败不回灌，模型下一回合看不见 | 后台投递与回合结账解耦（回合不该等上传），但「说出去的话没发成」必须让模型知道；回灌要等 B6 的 outbox 结果事件通道 | 不影响 B4a 验收；B6 必须落地回灌，否则失败静默 | B6 落地前不得宣称「出站闭环」 | 已闭环（B6） |

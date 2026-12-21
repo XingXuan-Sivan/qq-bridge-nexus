@@ -131,7 +131,6 @@ function patchWakeLease(h, patch) {
 async function withBridge(run) {
   const h = await bridgeHarness();
   h.state.profiles[KEY].agentPreset = 'agent-default';
-  assert.equal(h.openTurn(KEY, { operator: true }).ok, true, '先签一张本轮许可');
   const st = h.getSocialV2State(KEY);
   const server = h.startConsoleServer();
   if (!server.listening) await new Promise((resolve) => server.once('listening', resolve));

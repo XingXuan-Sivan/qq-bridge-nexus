@@ -191,7 +191,8 @@ import { createTurnLog } from './observability/turn-log.mjs';
 import { createTurnArchive } from './observability/turn-archive.mjs';
 import { createInbox } from './inbox/index.mjs';
 import { createTurns, parseUntil, DEFERRED_MIN_MS, DEFERRED_MAX_MS } from './turn/index.mjs';
-import { createOutbox, planOutboundMessages } from './outbox/index.mjs';
+import { createDeliveryJournal } from './outbox/journal.mjs';
+import { createOutbox, planOutboundMessages, classifySendError } from './outbox/index.mjs';
 // 表情库的读写、匹配、动作执行全在平台行为里（QQ: src/user-side/adapters/qq/sticker/behavior.mjs）；
 // 核心只在出站、动作、提示词、控制台四处按声明取用。
 // v0.3.0：人际连续性（人物库/成员事件/跨会话协作）与 owner 管理通道（模式切换/权限分级/审批增强）。
@@ -268,7 +269,7 @@ import { createMcpRuntime } from './extensions/mcp-runtime.mjs';
 import { createExtensionHub } from './extensions/hub.mjs';
 import { ensureHubToken, hubTokenMatches } from './extensions/hub-token.mjs';
 import { accountOfConfig, configureKeys, currentAddress, defaultAddress, directTypeOf, formatKey, groupTypeOf, key as buildKey, kindOfKey, parseKey, idOfKey, isGroupKey, isPrivateKey, platformOfKey, shapeOfKey, shapeOfType, withAddress } from './session/key.mjs';
-import { allowsInitiative, commandReceiptGuard, bumpGeneration, canEverRun, checkSend, classifyDirect, currentGrant, describeGrant, isOwnerKey, markTurnOpen, matchKeywordTrigger, openTurn, releaseTurn, setOwnerKey } from './session/admission.mjs';
+import { allowsInitiative, commandReceiptGuard, bumpGeneration, accessGeneration, speakingAccess, canEverRun, classifyDirect, isOwnerKey, matchKeywordTrigger, openTurn, setOwnerKey } from './session/admission.mjs';
 // 平台配置（`platforms` 段）：唯一真源。形状校验与派生视图都在这里，见 docs/design/PLATFORM_UNIFICATION.md §八。
 import { AGENT_ENDPOINT_KEYS, CONFIG_VERSION, USER_TRANSPORT_KEYS, flatPlatformEntry, flatPlatforms, patchPlatformConfig, resolveConfig, platformViews, platformsForWrite, readPlatforms, setActivePlatform, userInstances } from './config/platforms.mjs';
 // `platforms.active` 的落地（启动期切换运行期平台，两侧 fail-closed）。
@@ -343,9 +344,8 @@ function nextAttemptId() {
  */
 function deliveryStatusOf(error) {
   const code = String(error?.code ?? '');
-  if (code === 'outbound_dropped' || code === 'outbound_blocked') return null;
-  if (code === 'outbound_unknown' || code === 'ETIMEDOUT' || code === 'TIMEOUT' || error?.uncertain === true) return 'unknown';
-  return 'failed';
+  if (code === 'outbound_dropped' || code === 'outbound_blocked' || code === 'delivery_cancelled') return null;
+  return classifySendError(error);
 }
 
 /** 把封套交给订阅了该事件的插件；生产链不等待，也不受它影响。 */
@@ -691,7 +691,7 @@ function isSilentMarker(text) {
 // 桥接应跳过该回合的自动转发，避免「工具发一条 + 自动转发一条」的重复。
 // 发送落在 say 组，由 op 区分载体；拍一拍/表情不算「已发出文本」，但语音与网图是内容。
 const SEND_TOOL_NAME = 'mcp__snowluma__say';
-const SEND_TOOL_OPS = new Set(['send', 'send_web_image']);
+const SEND_TOOL_OPS = new Set(['send', 'retry', 'send_web_image']);
 function isSendToolName(name, args) {
   return String(name ?? '') === SEND_TOOL_NAME && SEND_TOOL_OPS.has(String(args?.op ?? ''));
 }
@@ -2006,6 +2006,7 @@ let bridgeCfg = null;
 // 再来一条消息，唤醒会撞上已经 dispose 的插件。
 let inboundStop = null;
 let disposeTurns = null;
+let closeOutbox = null;
 
 /**
  * owner 的私聊 key（按 owner 自己的地址拼，不用进程默认地址）。
@@ -2731,8 +2732,7 @@ let mediaSweepTimer = null;
   }
 
   /** 把一张已经校验过的图片按图片消息发出（顺序由会话链保证）。 */
-  async function sendImageBufferV2(key, buffer) {
-    const assertSendAllowed = captureSendGuard(key);
+  async function sendImageBufferV2(key, buffer, assertSendAllowed) {
     const segments = [{ type: 'image', data: { file: 'base64://' + buffer.toString('base64') } }];
     const sent = await outbox.sendSegments(key, segments, { timeoutMs: 20000, audit: false, guard: assertSendAllowed });
     // 回执原样传下去：调用方按平台字段（OneBot 的 message_id）读消息 id。
@@ -2975,7 +2975,7 @@ let mediaSweepTimer = null;
   }
 
   const collectors = new Map(); // sessionId -> turn collector
-  const sendToolSucceededSessions = new Set(); // sessionId：当前 turn 内 MCP 发送类工具至少成功一次
+  const sendToolSucceededSessions = new Set(); // sessionId：当前 turn 内 MCP 发送工具已受理，供自动转发去重
   const v2TurnStartAt = new Map(); // sessionId -> timestamp：唤醒回合开始时间，用于判断是否“无行动”
   const toolCallNames = new Map(); // sessionId -> Map<callId, toolName>：用于结果日志关联工具名
   const pendingSendToolCalls = new Map(); // sessionId -> Set<callId>：等待 tool/result 的发送类调用
@@ -3924,8 +3924,6 @@ let mediaSweepTimer = null;
   }
 
   /** 两态单源名单的生效值；不再有 owner/管理员豁免，也没有旧白名单兜底。 */
-  // 准入判定全部收进 src/session/admission.mjs：范围（canEverRun）、主动粗筛
-  // （canStartUnprompted）、许可（openTurn / checkSend）。这里只留控制台要的枚举。
   /** 当前生效的会话 key（供控制台下拉、定时目标、群成员对账等枚举用）。 */
   function accessKeys(axis = 'passive') {
     const cfgAxis = state.defaults?.[axis];
@@ -4066,7 +4064,7 @@ let mediaSweepTimer = null;
         await sendOwnerDirect(task.text);
       } else {
         if (!canEverRun(target, state)) return { status: 'skipped', reason: '目标会话不在白名单（会话详情 → 准入）' };
-        await sendToQQ(target, task.text, { origin: 'task' });
+        await sendOperatorReply(target, task.text, { origin: 'task' });
         if (!lastSendSucceeded(target)) return { status: 'failed', reason: 'QQ 发送失败' };
       }
       if (socialV2.conversations.has(target)) recordSentMessagesV2(target, [`（定时任务）${task.text}`], 'scheduled');
@@ -4183,6 +4181,12 @@ let mediaSweepTimer = null;
   });
   /** key → 这一轮发出去的文字：只活到回合收尾，算成指标后立刻丢掉。 */
   const turnReplyTexts = new Map();
+  // 指标只认与该次回合关联的实际回执。历史投递恢复不能替后来一轮结账。
+  const deliveredTurns = new WeakSet();
+  const pendingDeliveries = new WeakMap();
+  function hasDelivered(identity) {
+    return deliveredTurns.has(identity) && !pendingDeliveries.get(identity)?.size;
+  }
   /** sessionId → 这一轮唤醒的块报告，收尾时折成类别字数。 */
   const lastWakeBlocks = new Map();
   currentTurnId = key => turnLog.turnIdOf(turns.get(key)?.sessionId) ?? null;
@@ -4263,10 +4267,10 @@ let mediaSweepTimer = null;
       // 段里交接了几次要在收尾这一刻记下：下一行 `wakeScheduler.finished` 可能就把段结掉了。
       runExchanges: wakeScheduler.stateOf(key).runExchanges,
     });
+    const replyTexts = turnReplyTexts.get(key) ?? [];
+    turnReplyTexts.delete(key);
     if (settledRow) {
       runtimeLogs.record('turn.settled', { key, sessionId, turnId:settledRow.turnId, terminal:turn.terminal, via }, key + ' 回合结束' + ({ silent:'，保持沉默', deferred:'，已安排延后回复', replied:'，已回复' }[turn.terminal] ?? ''));
-      const replyTexts = turnReplyTexts.get(key) ?? [];
-      turnReplyTexts.delete(key);
       const wake = lastWakeBlocks.get(sessionId);
       lastWakeBlocks.delete(sessionId);
       turnArchive.record({
@@ -4284,11 +4288,10 @@ let mediaSweepTimer = null;
         log(`⚠️ 入站事件流推进水位失败（不影响收尾）：${error?.message ?? error}`);
       }
     }
-    // 丢弃旧生命周期时不再续谈，也不碰后继回合的许可或待办。
+    // 丢弃旧生命周期时不再续谈，也不碰后继回合的待办。
     if (via === 'superseded') return;
     if (via === 'retired' || via === 'shutdown') {
       pendingWakeKeys.delete(key);
-      releaseTurn(key, turn.grantId);
       return;
     }
     // 顺序要紧：先把「这一枪还在飞」的标记清掉，再通知调度器收尾。
@@ -4298,23 +4301,6 @@ let mediaSweepTimer = null;
     const settledState = socialV2.conversations.get(key);
     if (settledState) settledState.attentionSeq = 0;
     wakeScheduler.finished(key, { terminal: turn.terminal, until: turn.deferred?.untilAt, leave: turn.leave });
-    releaseTurnWhenDrained(key, turn.grantId);
-  }
-
-  /**
-   * 交出这一轮的出站许可——等这个会话的出站队列排空再交。
-   *
-   * 分条投递是后台跑的（句柄先回给模型，条间按 0.8–6 秒的人味间隔走），回合收尾
-   * 几乎总发生在最后一条之前。立刻删许可会让第 2 条起在 guard 处拿 `no_grant`，
-   * 整条方案判失败、只剩第一句。这里只按 grant id 释放：排队期间若已有新回合顶掉
-   * 许可，`releaseTurn(key, 旧 id)` 自然什么都不做。
-   */
-  function releaseTurnWhenDrained(key, expectedId = null) {
-    const session = apiKey(key);
-    const grant = currentGrant(session);
-    if (!grant || (expectedId != null && expectedId !== grant.id)) return;
-    const grantId = grant.id;
-    void outbox.whenIdle(session).then(() => { releaseTurn(session, grantId); }).catch(() => {});
   }
 
   /**
@@ -4522,6 +4508,7 @@ let mediaSweepTimer = null;
   function rotateAgentTokenV2(key, reason) {
     const st = socialV2.conversations.get(key);
     if (!st) return false;
+    st.operatorRequestAt = 0;
     st.agentToken = crypto.randomBytes(24).toString('hex');
     rememberAgentToken(key, st.agentToken);
     tokenMiss.rotated(key);
@@ -4708,7 +4695,6 @@ let mediaSweepTimer = null;
     modelErrorNotified.delete(key);
     for (const [id, ref] of forwardedMedia) if (ref.scope.conversation === key) forwardedMedia.delete(id);
     turns.settle(key, { terminal: 'unknown', via: 'retired' });
-    if (currentGrant(key)?.turnOpen) releaseTurn(key);
     lastSendFailed.delete(key);
     feedbackTimes.delete(key);
     wakeConfigUpdatedKeys.delete(key);
@@ -4741,6 +4727,15 @@ let mediaSweepTimer = null;
     // 但从未成功建过会话的 key 同样会留下限流时间戳与失败标记。
     forgetConversationCaches(key);
     restoreContexts.delete(key);
+    // 即使宿主尚未绑定 sessionId，HTTP 会话身份和排队的旧任务也必须作废。
+    const st = socialV2.conversations.get(key);
+    if (st) {
+      st.operatorRequestAt = 0;
+      st.agentToken = crypto.randomBytes(24).toString('hex');
+      rememberAgentToken(key, st.agentToken);
+      resetConversationIntro(st);
+      saveSocialV2State();
+    }
     if (!sessionId) return;
     reverse.delete(sessionId);
     collectors.delete(sessionId);
@@ -4763,14 +4758,6 @@ let mediaSweepTimer = null;
     ext.approvals.forgetSession(sessionId);
     clearSocialV2Timers(key);
     pendingWakeKeys.delete(key);
-    const st = socialV2.conversations.get(key);
-    if (st) {
-      // 保留旧 token 在脱敏集合中，但撤销它的调用权限。
-      st.agentToken = crypto.randomBytes(24).toString('hex');
-      rememberAgentToken(key, st.agentToken);
-      // 换新会话后模型没看过任何消息，重新引导一次。
-      resetConversationIntro(st);
-    }
     saveState();
     saveSocialV2State();
     if (foreign) {
@@ -8495,7 +8482,11 @@ let mediaSweepTimer = null;
           const st = getSocialV2State(key);
           const plan = planFinishV2(key, st, body);
           if (plan.error) { sendJson({ ok: false, ...plan }, plan.status); return; }
-          // 推迟时长受当前平台调度段的 turn.deferred 约束：平台没开 deferred 就不许开，
+          if (terminal === 'replied' && !hasDelivered(turns.get(key)?.identity)) {
+            sendJson({ok:false, code:'delivery_unconfirmed', error:'本轮发送尚未确认，请查询回执后再收尾'}, 409);
+            return;
+          }
+          // 延后唤醒受平台调度策略和租约上限约束。
           // 开了也要落进睡眠租约的 [min, max]，否则模型能凭一句 until 绕过节奏配置。
           const deferredPolicy = turnDeferredV2();
           let until = body.until ?? null;
@@ -8713,6 +8704,28 @@ let mediaSweepTimer = null;
           });
           return;
         }
+        if (req.method === 'POST' && ['/api/outbox/status', '/api/outbox/retry'].includes(url.pathname)) {
+          const { key: rawKey, handle } = await readBody();
+          const key = apiKey(rawKey);
+          if (!agentTokenOk(key, agentTokenOf(req)) || !v2SessionAllowed(key) || !v2ToolEnabled('say')) {
+            sendJson({ ok:false, error:'发送凭据无效或会话不可用' }, 403);
+            return;
+          }
+          const binding = deliveryBinding(key);
+          const receipt = typeof handle === 'string' && deliveryJournal.lookup(handle, key, binding);
+          if (!receipt) { sendJson({ ok:false, error:'当前会话无此回执' }, 404); return; }
+          if (url.pathname === '/api/outbox/status') { sendJson({ ok:true, ...receipt }); return; }
+          if (!receipt.retryable) { sendJson({ ok:false, error:'仅允许续发已确认失败的计划' }, 409); return; }
+          if (socialV2.paused || shouldBlockSilentReply(key)) {
+            sendJson({ ok:false, error:'暂停或静默期间不可续发' }, 403); return;
+          }
+          if (needsReviewV2(key, getSocialV2State(key))) return requestReviewV2(sendJson);
+          resumeDelivery(deliveryJournal.retry(handle, key, binding), turns.get(key)?.identity);
+          const next = deliveryJournal.lookup(handle, key, binding);
+          if (next.status !== 'queued') { sendJson({ok:false, error:'会话或权限已变化，发送已取消'}, 403); return; }
+          sendJson({ ok:true, queued:true, ...next });
+          return;
+        }
         if (req.method === 'POST' && url.pathname === '/api/outbox/say') {
           const body = await readBody();
           const key = apiKey(body.key);
@@ -8740,11 +8753,18 @@ let mediaSweepTimer = null;
           const texts = messages;
           const replyToMessageId = body.replyTo ?? body.replyToMessageId;
           const atUserId = body.mention ?? body.atUserId ?? null;
-          const media = body.media && typeof body.media === 'object' ? body.media : null;
+          const media = body.media && typeof body.media === 'object'
+            ? Object.fromEntries(['id','as','type','path','url','name'].filter(k => typeof body.media[k] === 'string').map(k => [k,body.media[k]]))
+            : null;
           const reactions = Array.isArray(body.reactions)
             ? body.reactions.map((r) => String(r ?? '').trim()).filter(Boolean)
             : [];
           if (!key) { sendJson({ ok: false, error: 'key 不能为空' }, 400); return; }
+          const input = JSON.stringify([texts, media, reactions, replyToMessageId, atUserId]);
+          if (redactKnownTokensOnly(input) !== input) {
+            sendJson({ok:false, error:'消息含会话令牌，已拒绝入队'}, 403);
+            return;
+          }
           if (!texts.length && !media && !reactions.length) {
             sendJson({ ok: false, error: 'say 需要至少一种内容：messages、media 或 reactions' }, 400);
             return;
@@ -8757,8 +8777,8 @@ let mediaSweepTimer = null;
           const keyMatch = parseKey(key);
           if (!keyMatch) { sendJson({ ok: false, error: 'key 格式应为 <平台>:<类型>:<id>，例如 qq:group:123456789' }, 400); return; }
           const kind = keyMatch.type;
-          const id = Number(keyMatch.id);
-          if (!Number.isFinite(id) || id <= 0 || !sendAllowed(key)) {
+          const id = keyMatch.idNum ?? keyMatch.id;
+          if ((keyMatch.idNum !== null && keyMatch.idNum <= 0) || !sendAllowed(key, replyToMessageId)) {
             sendJson({ ok: false, error: '目标不在当前模式允许范围内' }, 403);
             return;
           }
@@ -8769,7 +8789,9 @@ let mediaSweepTimer = null;
             sendJson({ ok: false, error: 'replyTo 必须是非零整数（消息 id 可能为负数）' }, 400);
             return;
           }
-          // 引用要平台能力 + 开关都在位：关掉后模型给了 replyTo 也会被丢掉（@ 不受影响 —— 那是点名）。
+          const guard = captureSendGuard(key, { replyTo: replyToMessageId, tool:'say' });
+          const identity = turns.get(key)?.identity;
+          // 引用要平台能力和开关同时允许。
           // 一对一没有「在回哪句」的歧义，私聊默认不带引用气泡。
           const quoteDelivery = schedulingPolicyV2().delivery;
           const quoteCapable = platformCapabilityV2('quote');
@@ -8842,7 +8864,7 @@ let mediaSweepTimer = null;
           }
           const isCurrent = finish && turns.currentCheck(key);
           const initialSeq = st.lastUnreadSeq;
-          if (finish) {
+          if (finish && identity) {
             const plan = planFinishV2(key, st, { ...body, terminal: 'replied' });
             if (plan.error) { sendJson({ ok: false, ...plan }, plan.status); return; }
           }
@@ -8859,119 +8881,16 @@ let mediaSweepTimer = null;
             noteOutboundQuote(key, 'kept');
           }
           if (needsReviewV2(key, st)) return requestReviewV2(sendJson);
-          if (finish && !isCurrent()) { sendJson({ ok: false, error: '回合已结束' }, 409); return; }
           // 引用与 @ 二选一：同时给时保留引用、静默丢弃 @。
           const effectiveAtUserId = quotedInfo && atUserId ? null : atUserId;
           const handle = `out_${now.toString(36)}_${crypto.randomBytes(4).toString('hex')}`;
-          // 先把方案拆成「一步一次平台调用」：会话链按顺序执行，平台链只管速率。
-          const steps = planned.items.map((item, index) => ({
-            kind: 'text',
-            text: item.text,
-            delayMs: item.delayMs,
-            segments: [{ type: 'text', data: { text: item.text } }],
-            // 只有第一条挂引用/@：每条都引用会变成刷屏。
-            ...(index === 0 ? { replyToMessageId: actualReplyToMessageId, atUserId: effectiveAtUserId } : {}),
-            audit: false,
-          }));
-          if (media) {
-            const check = () => {
-              if (!agentTokenOk(key, req.headers['x-agent-token']) || !v2SessionAllowed(key) || !sendAllowed(key) ||
-                  (/^m_[a-f0-9]{32}$/.test(media.id) && !mediaById(key, media.id)) ||
-                  !v2ToolEnabled('say') || (media.id && !v2ToolEnabled('inbox')) || (mediaType === 'voice' && !canUseAudio())) {
-                throw new Error('会话或媒体权限已变化');
-              }
-            };
-            steps.push({
-              kind: 'media',
-              prepare: async () => {
-                check();
-                const segment = await outputSegment(media, resourceDependencies(key));
-                if (segment.data.name) assertOutboundAuditOk(key, segment.data.name);
-                if (mediaType === 'voice') await prepareAudio(key, segment.data);
-                check();
-                return prepareOutboundSegments(key, [segment], { replyToMessageId: actualReplyToMessageId, atUserId: effectiveAtUserId });
-              },
-              run: async ({ prepared }) => {
-                check();
-                if (mediaType === 'voice') return withAudioQuota(key, cfg.media.audio, () => sendPreparedSegments(key, prepared, { timeoutMs: 60000 }));
-                return sendPreparedSegments(key, prepared, { timeoutMs: 60000 });
-              },
-            });
-          }
-          for (const reaction of reactions) {
-            const reactionArg = reaction.slice(reaction.indexOf(':') + 1);
-            steps.push({
-              kind: 'action',
-              run: async () => {
-                if (kind === 'group') {
-                  const memberError = await assertGroupMember(id, reactionArg);
-                  if (memberError) throw new Error(memberError);
-                }
-                await callPrimitive('poke.send', {
-                  conversation: { type: kind, id: String(id) },
-                  targetId: kind === 'group' ? reactionArg : undefined,
-                });
-                const pokeText = kind === 'group' ? `[拍一拍] 我拍了拍 ${reactionArg}` : '[拍一拍] 我拍了拍你';
-                st.recentMessages.push({
-                  messageId: null,
-                  sender: '我',
-                  text: pokeText,
-                  plain: pokeText,
-                  tail: pokeText,
-                  kind: 'poke',
-                  quoteTargetIsSelf: false,
-                  isOwner: true,
-                  ownerLabel: '我',
-                  isSelf: true,
-                  media: [],
-                  hasMedia: false,
-                  forwardIds: [],
-                  hasForward: false,
-                  poke: { targetId: reactionArg || String(id), targetIsSelf: false, groupId: kind === 'group' ? String(id) : null },
-                  time: Date.now()
-                });
-                const recentLimit = Number(cfg.socialV2?.context?.recentLimit) || 100;
-                if (st.recentMessages.length > recentLimit) st.recentMessages.splice(0, st.recentMessages.length - recentLimit);
-              },
-            });
-          }
-          // 默认先回句柄。显式合并收尾时，只有全部投递成功才能结账。
-          // 计划文本用于回合指标。续谈只看后台投递成功的文字。
-          turnReplyTexts.set(key, planned.items.map((item) => item.text).filter((text) => typeof text === 'string'));
-          const receiptTurn = turnLog.turnIdOf(turns.get(key)?.sessionId);
-          const rememberReply = wakeScheduler.captureReply(key, currentGrant(key)?.id);
-          const leaveEpoch = wakeScheduler.stateOf(key).leaveEpoch;
-          const options = {
-            handle,
-            guard: captureSendGuard(key),
-            plan: {
-              messages: planned.items.map((item) => item.text),
-              media: media ? { type: mediaType, source: media.id ?? (media.url ? 'url' : 'workspace') } : null,
-              reactions,
-            },
-            onSettled: (outcome) => {
-              runtimeLogs.record('delivery.receipt', { key, turnId:receiptTurn, count:outcome.sent.length,
-                planned:steps.length }, key + ' 平台已接收 ' + outcome.sent.length + ' / ' + steps.length + ' 项发送请求', outcome.sent.length===steps.length ? 'INFO' : 'WARN');
-              const textRows = outcome.sent
-                .map((entry, index) => (steps[index]?.kind === 'text'
-                  ? { messageId: entry.messageId ?? null, at: Date.now(), text: steps[index].text }
-                  : null))
-                .filter(Boolean);
-              if (!rememberReply(textRows.map(row => row.text))) return;
-              if (textRows.length) recordSentMessagesV2(key, textRows);
-              else if (outcome.sent.length) markSpokenV2(key, st);
-              if (!outcome.ok) return;
-              st.lastActionAt = Date.now();
-              st.wakeConfig.noActionCount = 0;
-              saveSocialV2State();
-              log(`[outbox] ${key} 句柄 ${handle} 投递完成：文本 ${planned.items.length} 条、媒体 ${media ? 1 : 0} 个、动作 ${reactions.length} 个`);
-              appendActivity(`${key} [outbox] 句柄 ${handle} 投递完成`);
-              if ((planned.items.length || media) && (!finish || isCurrent()) &&
-                  wakeScheduler.stateOf(key).leaveEpoch === leaveEpoch) {
-                wakeScheduler.spoke(key);
-              }
-            },
+          const deliveryPlan = {
+            version: 1, kind: 'say', items: planned.items, media, mediaType, reactions,
+            replyTo: replyToMessageId, actualReplyToMessageId, effectiveAtUserId,
           };
+          try { guard(); }
+          catch (error) { sendJson({ok:false, error:error.message}, 403); return; }
+          const { steps, options } = buildSayDelivery(key, deliveryPlan, handle, { guard, identity });
           const receipt = { ok: true, key, handle, messages: options.plan.messages, quote: quoteStatus, ...(quotedInfo ? { quoted: quotedInfo } : {}) };
           if (!finish) {
             outbox.say(key, { steps }, options);
@@ -8982,7 +8901,8 @@ let mediaSweepTimer = null;
             await outbox.enqueue(key, steps, options);
           } catch (error) {
             const sent = error.sent?.length ?? 0;
-            sendJson({ ok: false, handle, finished: false, sent, error: `已发出 ${sent}/${steps.length} 步，剩余投递失败。请勿重发成功的部分。` }, 502);
+            const status = deliveryJournal.lookup(handle, key, deliveryBinding(key))?.status ?? 'unknown';
+            sendJson({ ok: false, handle, status, finished: false, sent, error: `句柄 ${handle} 已确认 ${sent}/${steps.length} 步，状态 ${status}。请先查回执，勿重复发送。` }, 502);
             return;
           }
           const delivered = { ...receipt, queued: false, mediaPending: false };
@@ -8992,6 +8912,10 @@ let mediaSweepTimer = null;
           }
           if (needsReviewV2(key, st) || st.lastUnreadSeq !== initialSeq) {
             sendJson({ ...delivered, finished: false, code: 'new_input' });
+            return;
+          }
+          if (!hasDelivered(identity)) {
+            sendJson({ ...delivered, finished:false, code:'delivery_pending' });
             return;
           }
           const plan = planFinishV2(key, st, { ...body, terminal: 'replied' });
@@ -9030,16 +8954,15 @@ let mediaSweepTimer = null;
             sendJson({ ok: false, error: 'targetUserId 必须是正整数 QQ 号' }, 400);
             return;
           }
-          // 群聊必须确认目标确实是本群成员（私聊天然只有双方，无需校验）。
+          const sendGuard = captureSendGuard(key, {tool:'sendPoke'});
+          const identity = turns.get(key)?.identity;
+          // 成员查询期间也可能切换会话。
           if (shapeOfType(kind) === 'group') {
             const memberError = await assertGroupMember(id, targetUserId);
             if (memberError) { sendJson({ ok: false, error: memberError }, 403); return; }
           }
           const st = getSocialV2State(key);
           const now = Date.now();
-          // 成员校验是异步的（要问 OneBot）；期间操作者可能切模式/改白名单/开静默。
-          // 拍一拍此前完全没有发送守卫，这里补上：真正发之前再确认一次。
-          const sendGuard = captureSendGuard(key);
           try {
             sendGuard();
             if (shouldBlockSilentReply(key)) {
@@ -9051,6 +8974,7 @@ let mediaSweepTimer = null;
               conversation: { type: kind, id: String(id) },
               targetId: kind === 'group' ? String(targetUserId) : undefined,
             }) }], { guard: sendGuard });
+            if (identity) deliveredTurns.add(identity);
             st.lastActionAt = now;
             markSpokenV2(key, st);
             st.wakeConfig.noActionCount = 0;
@@ -9130,8 +9054,12 @@ let mediaSweepTimer = null;
           const limited = webImageSendLimiter.take(key);
           if (limited) { sendJson({ ok: false, error: `发图${limited}` }, 429); return; }
           try {
+            const guard = captureSendGuard(key, { tool:'webImage' });
+            const identity = turns.get(key)?.identity;
+            guard();
             const img = await fetchCandidateImage(c, { maxBytes: IMAGE_SEND_MAX_BYTES });
-            const data = await sendImageBufferV2(key, img.buffer);
+            const data = await sendImageBufferV2(key, img.buffer, guard);
+            if (identity) deliveredTurns.add(identity);
             const st = getSocialV2State(key);
             const text = `[图片:${c.title}]`;
             st.recentMessages.push({
@@ -9814,10 +9742,12 @@ let mediaSweepTimer = null;
           // 非数字 id 的平台（频道 / 帖子）照样能发，判定交给平台适配器。
           // 这里仍然拦住「数字但非正数」：`0` / `-1` 在任何平台上都不是会话。
           const id = keyMatch.idNum;
-          if ((id !== null && id <= 0) || !sendAllowed(key)) {
+          if ((id !== null && id <= 0) || !sendAllowed(key, replyToMessageId)) {
             sendJson({ ok: false, error: '目标不在准入范围内' }, 403);
             return;
           }
+          const requestGuard = captureSendGuard(key, { replyTo:replyToMessageId, tool:'say' });
+          const identity = turns.get(key)?.identity;
           if (replyToMessageId !== undefined && replyToMessageId !== null && String(replyToMessageId).trim() !== '' && !/^-?[1-9]\d*$/.test(String(replyToMessageId).trim())) {
             sendJson({ ok: false, error: 'replyToMessageId 必须是非零整数（消息 id 可能为负数）' }, 400);
             return;
@@ -9846,11 +9776,12 @@ let mediaSweepTimer = null;
           const now = Date.now();
           if (req.headers['x-agent-token'] && needsReviewV2(key, st)) return requestReviewV2(sendJson);
           try {
-            const rememberReply = wakeScheduler.captureReply(key, currentGrant(key)?.id);
+            requestGuard();
+            const rememberReply = wakeScheduler.captureReply(key, identity);
             let sentMessages = [];
             if (segments) {
               const delivered = await outbox.sendSegments(key, segments, {
-                guard: captureSendGuard(key),
+                guard: requestGuard,
                 replyToMessageId: actualReplyToMessageId,
                 atUserId,
                 timeoutMs: 60000,
@@ -9858,8 +9789,13 @@ let mediaSweepTimer = null;
               });
               sentMessages = [{ messageId: String(delivered?.raw?.message_id ?? delivered?.messageId ?? ''), at: now, text: message }];
             } else if (message) {
-              sentMessages = await sendMessagesV2(key, [message], [], actualReplyToMessageId, atUserId);
+              await outbox.enqueue(key, [{
+                kind: 'text',
+                run: () => sendTextByKey(key, message, actualReplyToMessageId, atUserId, () => requestGuard()),
+              }], { guard: requestGuard });
+              sentMessages = [message];
             }
+            if (identity) deliveredTurns.add(identity);
             recordSentMessagesV2(key, sentMessages);
             st.lastActionAt = now;
             st.wakeConfig.noActionCount = 0;
@@ -10054,13 +9990,18 @@ let mediaSweepTimer = null;
   // 两层共用一条链时，一个会话的慢发送（5MB 图、慢语音）会堵住所有会话。
   // 平台链的最小间隔只防并发压网关，不承担打字节奏（节奏在会话链的 behavior.send 里）。
   const PLATFORM_SEND_GAP_MS = 50;
+  const deliveryJournal = createDeliveryJournal(path.join(STATE_DIR, 'outbox.sqlite'));
+  closeOutbox = () => deliveryJournal.close();
+  const startupDeliveries = deliveryJournal.pending();
   const outbox = createOutbox({
+    journal: deliveryJournal,
     deliver: (job) => deliverSegments(job.key, job.step.segments, {
       replyToMessageId: job.replyToMessageId,
       atUserId: job.atUserId,
       timeoutMs: job.timeoutMs,
       audit: job.audit,
       prepared: job.prepared,
+      beforeDispatch: () => job.guard(),
     }),
     onFailure: notifyOutboxFailure,
     log,
@@ -10076,6 +10017,161 @@ let mediaSweepTimer = null;
     }),
   });
 
+  // 存储层只认识计划、步骤和回执。运行时根据版本重建动作，绝不序列化请求头或函数。
+  function buildSayDelivery(key, plan, handle, { resume, guard, identity } = {}) {
+    const { items, media, mediaType, reactions, actualReplyToMessageId, effectiveAtUserId } = plan;
+    const { type: kind, id } = parseKey(key);
+    const st = getSocialV2State(key);
+    const binding = resume?.binding ?? deliveryBinding(key);
+    guard ??= captureSendGuard(key, { binding, replyTo: plan.replyTo, tool: 'say' });
+    guard();
+    // 先把方案拆成「一步一次平台调用」：会话链按顺序执行，平台链只管速率。
+    const steps = items.map((item, index) => ({
+      kind: 'text',
+      text: item.text,
+      delayMs: item.delayMs,
+      segments: [{ type: 'text', data: { text: item.text } }],
+      // 只有第一条挂引用/@：每条都引用会变成刷屏。
+      ...(index === 0 ? { replyToMessageId: actualReplyToMessageId, atUserId: effectiveAtUserId } : {}),
+      audit: false,
+    }));
+    if (media) {
+      const check = () => {
+        guard();
+        if ((/^m_[a-f0-9]{32}$/.test(media.id) && !mediaById(key, media.id)) ||
+            !v2ToolEnabled('say') || (media.id && !v2ToolEnabled('inbox')) || (mediaType === 'voice' && !canUseAudio())) {
+          throw Object.assign(new Error('会话或媒体权限已变化'), {code:'delivery_cancelled'});
+        }
+      };
+      steps.push({
+        kind: 'media',
+        prepare: async () => {
+          check();
+          const segment = await outputSegment(media, resourceDependencies(key));
+          if (segment.data.name) assertOutboundAuditOk(key, segment.data.name);
+          if (mediaType === 'voice') await prepareAudio(key, segment.data);
+          check();
+          return prepareOutboundSegments(key, [segment], { replyToMessageId: actualReplyToMessageId, atUserId: effectiveAtUserId });
+        },
+        run: async ({ prepared }) => {
+          check();
+          if (mediaType === 'voice') return withAudioQuota(key, cfg.media.audio, () => sendPreparedSegments(key, prepared, { timeoutMs: 60000, beforeDispatch: () => check() }));
+          return sendPreparedSegments(key, prepared, { timeoutMs: 60000, beforeDispatch: () => check() });
+        },
+      });
+    }
+    for (const reaction of reactions) {
+      const reactionArg = reaction.slice(reaction.indexOf(':') + 1);
+      steps.push({
+        kind: 'action',
+        run: async () => {
+          if (kind === 'group') {
+            const memberError = await assertGroupMember(id, reactionArg);
+            if (memberError) throw new Error(memberError);
+          }
+          guard();
+          await callPrimitive('poke.send', {
+            conversation: { type: kind, id: String(id) },
+            targetId: kind === 'group' ? reactionArg : undefined,
+          });
+          const pokeText = kind === 'group' ? `[拍一拍] 我拍了拍 ${reactionArg}` : '[拍一拍] 我拍了拍你';
+          st.recentMessages.push({
+            messageId: null,
+            sender: '我',
+            text: pokeText,
+            plain: pokeText,
+            tail: pokeText,
+            kind: 'poke',
+            quoteTargetIsSelf: false,
+            isOwner: true,
+            ownerLabel: '我',
+            isSelf: true,
+            media: [],
+            hasMedia: false,
+            forwardIds: [],
+            hasForward: false,
+            poke: { targetId: reactionArg || String(id), targetIsSelf: false, groupId: kind === 'group' ? String(id) : null },
+            time: Date.now()
+          });
+          const recentLimit = Number(cfg.socialV2?.context?.recentLimit) || 100;
+          if (st.recentMessages.length > recentLimit) st.recentMessages.splice(0, st.recentMessages.length - recentLimit);
+        },
+      });
+    }
+    const receiptTurn = identity ? turnLog.turnIdOf(turns.get(key)?.sessionId) : null;
+    const rememberReply = wakeScheduler.captureReply(key, identity ?? handle);
+    const leaveEpoch = wakeScheduler.stateOf(key).leaveEpoch;
+    const options = {
+      handle,
+      guard, resume, delivery: { binding, plan },
+      onAccepted: () => {
+        if (!identity) return;
+        if (!pendingDeliveries.has(identity)) pendingDeliveries.set(identity, new Set());
+        pendingDeliveries.get(identity).add(handle);
+      },
+      plan: {
+        messages: items.map((item) => item.text),
+        media: media ? { type: mediaType, source: media.id ?? (media.url ? 'url' : 'workspace') } : null,
+        reactions,
+      },
+      onSettled: (outcome) => {
+        pendingDeliveries.get(identity)?.delete(handle);
+        const count = outcome.offset + outcome.sent.length;
+        runtimeLogs.record('delivery.receipt', { key, turnId:receiptTurn, count,
+          planned:steps.length }, key + ' 平台已接收 ' + count + ' / ' + steps.length + ' 项发送请求', count===steps.length ? 'INFO' : 'WARN');
+        const textRows = outcome.sent
+          .map((entry, index) => (steps[outcome.offset + index]?.kind === 'text'
+            ? { messageId: entry.messageId ?? null, at: Date.now(), text: steps[outcome.offset + index].text }
+            : null))
+          .filter(Boolean);
+        if (binding !== deliveryBinding(key)) return;
+        if (identity && turns.get(key)?.identity === identity) {
+          if (outcome.ok) deliveredTurns.add(identity);
+          turnReplyTexts.set(key, [...(turnReplyTexts.get(key) ?? []), ...textRows.map(row => row.text)]);
+        }
+        if (!rememberReply(textRows.map(row => row.text))) return;
+        if (textRows.length) recordSentMessagesV2(key, textRows);
+        else if (outcome.sent.length) markSpokenV2(key, st);
+        if (!outcome.ok) return;
+        st.lastActionAt = Date.now();
+        st.wakeConfig.noActionCount = 0;
+        saveSocialV2State();
+        log(`[outbox] ${key} 句柄 ${handle} 投递完成：文本 ${items.length} 条、媒体 ${media ? 1 : 0} 个、动作 ${reactions.length} 个`);
+        appendActivity(`${key} [outbox] 句柄 ${handle} 投递完成`);
+        if ((items.length || media) && (!identity || turns.get(key)?.identity === identity || !turns.get(key)) &&
+            wakeScheduler.stateOf(key).leaveEpoch === leaveEpoch) {
+          wakeScheduler.spoke(key);
+        }
+      },
+    };
+    return { steps, options };
+  }
+
+  function resumeDelivery(row, identity) {
+    const { key, handle, plan } = row;
+    try {
+      if (plan.version !== 1 || plan.kind !== 'say' || !socialV2.conversations.has(key) ||
+          row.binding !== deliveryBinding(key)) throw new Error('发送会话已变更或计划版本不受支持');
+      const { steps, options } = buildSayDelivery(key, plan, handle, { resume: row, identity });
+      outbox.say(key, { steps }, options);
+    } catch (error) {
+      deliveryJournal.fail(handle, 'cancelled');
+      if (row.binding === deliveryBinding(key)) {
+        notifyOutboxFailure({ key, handle, status:'cancelled', attempt:row.attempts, offset:row.sent, error });
+      } else {
+        log(`[outbox] 会话已变更，取消旧发送 ${handle}`);
+      }
+    }
+  }
+
+  // 在启动时截取一次队列，后续重连不能将进程内正在排队的任务再入队。
+  function recoverDeliveries(platform) {
+    for (const row of startupDeliveries.splice(0)) {
+      if (platformOfKey(row.key) !== platform) startupDeliveries.push(row);
+      else resumeDelivery(row);
+    }
+  }
+
   /**
    * 出站失败回灌（DEV-011）：模型看不见后台投递的异常，所以一条失败必须同时进台账
    * （管理员可查）和入站流（下一回合 inbox_snapshot 可见），否则「说了但没发出去」是静默的。
@@ -10084,8 +10180,9 @@ let mediaSweepTimer = null;
     const { key, handle, error } = failure;
     const plan = failure.plan ?? {};
     noteOutboxFailure(key, handle, error, {
-      status: 'failed',
-      attempt: 1,
+      status: failure.status,
+      attempt: failure.attempt,
+      sent: (failure.offset ?? 0) + (failure.sent?.length ?? 0),
       messages: plan.messages ?? [],
       media: plan.media ? { type: plan.media.type, source: plan.media.source } : null,
       reactions: plan.reactions ?? [],
@@ -10096,7 +10193,8 @@ let mediaSweepTimer = null;
         // 入站事件的时间戳统一是毫秒数（normalizeInboxEvent 用 Number 收）。
         at: Date.now(),
         actor: { id: 'bridge', name: '桥接' },
-        body: [{ type: 'notice', text: `刚才有一条消息没发出去（${error?.message ?? error}），如果要重发请说一遍` }],
+        body: [{ type: 'notice', text: `发送句柄 ${handle} 状态 ${failure.status}，已确认 ${(failure.offset ?? 0) + (failure.sent?.length ?? 0)} 步。` +
+          (failure.status === 'failed' ? '可查回执后续发未成功部分。' : '请核对结果，勿自动重发。') }],
       });
     } catch (inboxError) {
       log(`[outbox] 失败事件回灌失败：${inboxError?.message ?? inboxError}`);
@@ -10115,15 +10213,12 @@ let mediaSweepTimer = null;
   // 更新 lastAiReplyAt / 活跃调度，实际群里什么都没收到，而且只有一行滚动日志能看出问题。
   const lastSendFailed = new Map(); // key -> true（下一次成功即清除）
 
-  // 每个回合的「先说一句之前等一会儿」只做一次：按许可对象记账，回合结束许可释放即自动失效。
-  const replyDelayedGrants = new WeakSet();
-
-  /** 本轮第一句回复前的拟人等待；operator 通道与已有迟延标记的回合直接跳过。 */
+  // 首句等待只影响当前回合的发送节奏。
+  const delayedTurns = new WeakSet();
   function replyDelayOnce(key) {
-    const grant = currentGrant(key);
-    if (!grant || grant.axis === 'operator') return 0;
-    if (replyDelayedGrants.has(grant)) return 0;
-    replyDelayedGrants.add(grant);
+    const identity = turns.get(key)?.identity;
+    if (!identity || delayedTurns.has(identity)) return 0;
+    delayedTurns.add(identity);
     const waitMs = replyDelayOf(schedulingPolicyV2());
     if (waitMs > 0) runtimeLogs.record('outbound.delay', { key, waitMs }, '首条消息发送前等待 ' + waitMs + ' 毫秒', 'DEBUG');
     return waitMs;
@@ -10166,8 +10261,8 @@ let mediaSweepTimer = null;
             },
           });
         } catch (error) {
-          if (error?.code === 'outbound_blocked' || error?.code === 'outbound_dropped') return;
           lastSendFailed.set(key, true);
+          if (error?.code === 'outbound_blocked' || error?.code === 'outbound_dropped') return;
           log(`QQ 发送失败 (${key}):`, error?.message ?? error);
         }
       },
@@ -10238,7 +10333,7 @@ let mediaSweepTimer = null;
    * 于是「另一个平台的同号会话」会落到「当前默认平台的同号会话」—— 多平台并存时这是静默串号。
    * 地址只在这里拼一次，下游（插件 onOutboundTransform / 能力降级 / 适配器）只认 key。
    */
-  async function sendTextByKey(key, message, replyToMessageId, atUserId = null) {
+  async function sendTextByKey(key, message, replyToMessageId, atUserId = null, beforeDispatch) {
     const segments = [];
     if (replyToMessageId !== undefined && replyToMessageId !== null && String(replyToMessageId).trim() !== '') {
       const rid = String(replyToMessageId).trim();
@@ -10259,7 +10354,7 @@ let mediaSweepTimer = null;
       throw new Error('发送内容包含会话令牌，已阻止发送');
     }
     segments.push({ type: 'text', data: { text: rawMessage } });
-    const sent = await sendAction(key, segments, { timeoutMs: 15000 });
+    const sent = await sendAction(key, segments, { timeoutMs: 15000, beforeDispatch });
     return sent.raw;
   }
 
@@ -10402,16 +10497,16 @@ let mediaSweepTimer = null;
   }
 
   /** 真正把准备好的段交给平台 —— 平台链只包这一段。 */
-  async function sendPreparedSegments(key, bundle, { timeoutMs = 60000 } = {}) {
+  async function sendPreparedSegments(key, bundle, { timeoutMs = 60000, beforeDispatch } = {}) {
     const segments = bundle?.prepared ?? bundle;
-    const sent = await sendAction(key, segments, { timeoutMs });
+    const sent = await sendAction(key, segments, { timeoutMs, beforeDispatch });
     ext.audit.append('media.send', { key, types: segments.map((item) => item.type), bytes: bundle?.totalBytes ?? 0 });
     return sent;
   }
 
-  async function deliverSegments(key, segments, { replyToMessageId, atUserId, timeoutMs = 60000, audit = true, prepared = null } = {}) {
+  async function deliverSegments(key, segments, { replyToMessageId, atUserId, timeoutMs = 60000, audit = true, prepared = null, beforeDispatch } = {}) {
     const bundle = prepared ?? await prepareOutboundSegments(key, segments, { replyToMessageId, atUserId, audit });
-    return sendPreparedSegments(key, bundle, { timeoutMs });
+    return sendPreparedSegments(key, bundle, { timeoutMs, beforeDispatch });
   }
 
   /**
@@ -10591,76 +10686,50 @@ let mediaSweepTimer = null;
     return rows;
   }
 
-  function sendMessagesV2(key, messages, delays, replyToMessageId, atUserId = null) {
-    const assertSendAllowed = captureSendGuard(key);
-    if (!parseKey(key)) throw new Error(`无法解析会话 key：${key}`);
-    const sent = [];
-    const failed = [];
-    const steps = messages.map((msg, i) => ({
-      kind: 'text',
-      delayMs: i === 0 ? 0 : Math.max(0, Number(delays[i - 1]) || 0),
-      run: async () => {
-        assertSendAllowed();
-        try {
-          // 引用/@ 只挂第一条；后面的条数即使前一条失败也照发（旧行为）。
-          await sendTextByKey(key, msg, i === 0 ? replyToMessageId : null, i === 0 ? atUserId : null);
-          sent.push(msg);
-        } catch (error) {
-          log(`发送失败 (${key}):`, error?.message ?? error);
-          failed.push(error);
-        }
-      },
-    }));
-    return outbox.enqueue(key, steps).then(() => {
-      if (failed.length > 0) {
-        const err = new Error(`发送失败 ${failed.length}/${messages.length} 条：${failed[0]?.message ?? '未知错误'}`);
-        err.sent = sent.slice();
-        throw err;
-      }
-      return sent;
-    });
-  }
-
   // 审计范围：owner 私聊跳过（那里本来就在向管理员展示路径/凭据），其余会话一律审计。
   function shouldAuditKey(key) {
     return !ext.isOwnerPrivateKey(key);
   }
 
-  function sendAllowed(key, target = key) {
-    const session = apiKey(key);
-    const destination = apiKey(target);
-    if (!parseKey(session)) {
-      log(`[admission] 拒绝发送 ${key} code=denied_invalid_key（期望 <platform>[@<account>]:<type>:<id>）`);
-      return false;
-    }
-    const result = checkSend(currentGrant(session), destination);
-    if (!result.ok) {
-      log(`[admission] 拒绝发送 ${key} code=${result.code}${destination !== session ? ` target=${destination}` : ''}`);
-    }
+  function speakingDecision(key, replyTo) {
+    if (socialV2.paused || cfg.socialV2?.enabled === false) return {ok:false, code:'paused'};
+    if (shouldBlockSilentReply(key)) return {ok:false, code:'denied_silent'};
+    return speakingAccess({ key: apiKey(key), snapshot: state, st: socialV2.conversations.get(key), replyTo });
+  }
+
+  function sendAllowed(key, replyTo) {
+    const result = speakingDecision(key, replyTo);
+    if (!result.ok) log(`[admission] 拒绝发送 ${key} code=${result.code}`);
     return result.ok;
   }
 
-  // 桥自己的系统回执（权限提示、角色切换…）不算 AI 发言：单开一张操作者许可，发完立即释放。
-  async function withOperatorSend(key, task) {
-    const session = apiKey(key);
-    const turn = openTurn({ key: session, snapshot: state, operator: true });
-    try {
-      return await task();
-    } finally {
-      if (turn.ok && turn.reused !== true) releaseTurn(session, turn.grant.id);
-    }
+  // 系统回执只授权给本次调用，排队期间不能被模型或插件借用。
+  function sendOperatorReply(key, msg, opts = {}) {
+    return enqueueReply(key, msg, opts, commandReceiptGuard(key, () => canEverRun(key, state)));
   }
 
-  // 入队校验无法约束排队等待期间的权限变化，每条消息临近实际发送时再次校验。
-  function captureSendGuard(key) {
-    const policy = sessionPolicy(key);
-    const sessionId = sessions.get(key);
-    const grant = currentGrant(apiKey(key));
-    return () => {
-      if (!grant || grant !== currentGrant(apiKey(key)) || !sendAllowed(key) || policy !== sessionPolicy(key)
-          || (sessionId && !isCurrentSession(key, sessionId))
-          || (sessionId && sessions.get(key) !== sessionId)) {
-        throw new Error('发送已取消：本轮许可已失效，或会话、模式已变化');
+  function deliveryBinding(key) {
+    const token = socialV2.conversations.get(key)?.agentToken;
+    if (!token) return null;
+    return crypto.createHash('sha256').update(JSON.stringify([
+      key, cfg.platforms?.users?.[platformOfKey(key)]?.account ?? null, token,
+      sessionPolicy(key), sessions.get(key) ?? null, roleCatalog?.resolve(key)?.ref ?? null,
+    ])).digest('hex');
+  }
+
+  // 受理时确认回复依据。排队期间不受换轮、已读或等待时长影响，真正发送前重验可撤销条件。
+  function captureSendGuard(key, { replyTo, binding, tool } = {}) {
+    getSocialV2State(key);
+    const scope = binding ?? deliveryBinding(key);
+    const epoch = accessGeneration();
+    const decision = speakingDecision(key, replyTo);
+    return (target = key) => {
+      const sid = sessions.get(key);
+      if (!decision.ok || apiKey(target) !== key || !scope || deliveryBinding(key) !== scope ||
+          epoch !== accessGeneration() || !canEverRun(key, state) || socialV2.paused ||
+          cfg.socialV2?.enabled === false || shouldBlockSilentReply(key) ||
+          (tool && !v2ToolEnabled(tool)) || (sid && !isCurrentSession(key, sid))) {
+        throw Object.assign(new Error('发送已取消：会话、权限或静默状态已变化'), {code:'delivery_cancelled'});
       }
     };
   }
@@ -10695,7 +10764,8 @@ let mediaSweepTimer = null;
   // 先过与 sendToQQ 同一套准入（模式/白名单/发送守卫）与敏感信息拦截，再由 sendAction
   // 做段校验、能力降级与 onOutboundTransform。插件因此**拿不到**绕过准入的发送通道。
   async function sendPluginMessage(key, segments, opts = {}) {
-    captureSendGuard(key)();
+    const guard = captureSendGuard(key);
+    guard();
     const textual = (Array.isArray(segments) ? segments : [])
       .filter((segment) => segment?.type === 'text')
       .map((segment) => String(segment?.data?.text ?? ''))
@@ -10706,7 +10776,11 @@ let mediaSweepTimer = null;
       log(`⚠️ 插件出站被安全策略拦截 (${key})`);
       throw new Error('插件出站内容疑似包含敏感信息，已被安全策略拦截');
     }
-    return sendAction(key, segments, opts);
+    return sendAction(key, segments, { ...opts, beforeDispatch: async outbound => {
+      const verdict = await opts.beforeDispatch?.(outbound);
+      guard();
+      return verdict;
+    } });
   }
 
   // 会话模型应用去重：每个 DSH 会话在本进程内只 selectModel 一次；
@@ -11622,6 +11696,7 @@ let mediaSweepTimer = null;
             recentMessages: Array.isArray(val.recentMessages) ? val.recentMessages : [],
             unread: Array.isArray(val.unread) ? val.unread : [],
             lastWakeReason: String(val.lastWakeReason ?? ''),
+            operatorRequestAt: Number(val.operatorRequestAt) || 0,
             lastAiReplyAt: Number(val.lastAiReplyAt) || 0,
             lastProactiveAt: Number(val.lastProactiveAt) || 0,
             lastProbeAt: Number(val.lastProbeAt) || 0,
@@ -11719,6 +11794,7 @@ let mediaSweepTimer = null;
           recentMessages: st.recentMessages.slice(-200),
           unread: st.unread.slice(-100),
           lastWakeReason: st.lastWakeReason,
+          operatorRequestAt: st.operatorRequestAt || 0,
           lastAiReplyAt: st.lastAiReplyAt,
           lastProactiveAt: st.lastProactiveAt || 0,
           lastProbeAt: st.lastProbeAt || 0,
@@ -12358,7 +12434,7 @@ let mediaSweepTimer = null;
       if (opts.wakeReason) recordOfflineWake(key, opts);
       return opts.wakeReason ? { ok: true, queued: true } : { ok: false, error: 'agent_unavailable' };
     }
-    // 准入：这一轮能不能开口。能不能说只由 openTurn 判，说什么由后面的渲染决定。
+    const accessEpoch = accessGeneration();
     const behavior = behaviorOf(key);
     const turn = openTurn({
       key,
@@ -12390,7 +12466,6 @@ let mediaSweepTimer = null;
     // 节奏判定的台账：校准「跳过率」时要有分母（说了几次 / 跳了几次 / 为什么跳）。
     noteSchedulingEvent('pace', { key, action: pace.action, retryAt: pace.retryAt, code: pace.code ?? '', reason: opts.wakeReason ?? '' });
     if (pace.action === 'hold') {
-      releaseTurn(key);
       // 段内冷却由原段在 retryAt 复查，选择跳过则继续旁听。段外才单独排 followup。
       if (opts.continuity && !pace.retryAt) wakeScheduler.finished(key, { terminal: 'silent' });
       else abortWake(pace.code, spinLogic.isSpin(opts.wakeReason) ? undefined : pace.retryAt);
@@ -12405,7 +12480,6 @@ let mediaSweepTimer = null;
       sessionId = await ensureSession(key);
     } catch (error) {
       if (String(error?.message ?? error).includes('会话创建期间已重置')) {
-        releaseTurn(key);
         // 这一枪交给重试队列了，调度器这边也得撒手，不然新回合永远开不出来。
         abortWake('session_reset');
         if (spinLogic.isSpin(opts.wakeReason)) return skipWake();
@@ -12524,9 +12598,8 @@ let mediaSweepTimer = null;
     let mediaLearned = false;
     for (;;) {
       if (opts.farewell) social.exitingSessions.add(sessionId);
-      if (wakeBlocked() || !checkSend(turn.grant, key).ok) {
-        releaseTurn(key, turn.grant.id);
-        abortWake('grant_revoked', undefined, { deny: true });
+      if (wakeBlocked() || accessEpoch !== accessGeneration()) {
+        abortWake('access_changed', undefined, { deny: true });
         return skipWake();
       }
       try {
@@ -12566,10 +12639,13 @@ let mediaSweepTimer = null;
     const historyIntact = restoration === restoreContexts.get(key);
     if (historyIntact) assembled.commit();
     markDshHealth(key, sessionId, 'online');
-    markTurnOpen(key, turn.grant.id);
+    if (opts.operator === true) {
+      getSocialV2State(key).operatorRequestAt = Date.now();
+      saveSocialV2State();
+    }
     pendingWakeKeys.delete(key);
     // 先结掉上一轮，避免它把新台账一起关闭。
-    turns.open(key, { sessionId, grantId: turn.grant.id, agentTurn: collectorTurns.get(collectors.get(sessionId)),
+    turns.open(key, { sessionId, agentTurn: collectorTurns.get(collectors.get(sessionId)),
       reason: opts.wakeReason ?? '', tier: opts.wakeReason ? tierOf(opts.wakeReason) : '' });
     // 回合开账：只有真正被受理的投递才有回合。tier 只在唤醒类投递上有意义，
     // 提醒/回复这类内部投递留空，统计时不会混进唤醒档位。
@@ -12584,7 +12660,7 @@ let mediaSweepTimer = null;
       continuity: Boolean(opts.continuity),
     });
     runtimeLogs.record('turn.accepted', { key, sessionId, turnId, reason:opts.wakeReason }, key + ' 模型已受理请求');
-    if (behavior.delivery.ack && opts.wakeReason && !opts.silent && checkSend(turn.grant, key).ok) {
+    if (behavior.delivery.ack && opts.wakeReason && !opts.silent && sendAllowed(key)) {
       try { await sendToQQ(key, String(behavior.delivery.ack)); }
       catch (error) { log(`⚠️ 回执发送失败 ${key}：${error?.message ?? error}`); }
     }
@@ -12675,10 +12751,8 @@ let mediaSweepTimer = null;
     entry.running = true;
     try {
       const result = await deliverPromptNow(key, item.promptText, item.opts);
-      if (result && result.ok === false) releaseTurnWhenDrained(key);
       item.resolve(result);
     } catch (error) {
-      releaseTurnWhenDrained(key);
       item.reject(error);
     } finally {
       entry.running = false;
@@ -13924,7 +13998,7 @@ let mediaSweepTimer = null;
         return;
       }
     }
-    // 准入不在这里判：唤醒只是「请求开一轮」，真正的签发在 deliverPromptNow → openTurn。
+    // 这里只排唤醒请求，投递前由 deliverPromptNow 调用 openTurn 判断准入。
     // 「立即读卡」唤醒排队期间会话可能已经读到新卡（AI 自己调了 admin（op=get_prompt） / 别的唤醒带上了），不用再叫；
     // 人格卡关掉时根本没有卡要推，这类唤醒一律跳过。
     if (reason === 'roleRefresh'
@@ -14367,7 +14441,7 @@ let mediaSweepTimer = null;
   // 闸门是「任何路径都过一遍」）。
   function rescheduleWakeTimersAfterAccessChange() {
     initiativeEpoch++;
-    bumpGeneration(); // 名单变了：在途许可一律作废，本轮剩下的出站直接拒绝。
+    bumpGeneration();
     for (const key of [...socialV2.conversations.keys()]) {
       if (!spinAllowed(key)) {
         clearSpinTimer(key);
@@ -14660,9 +14734,7 @@ let mediaSweepTimer = null;
    * 返回 false 表示这句话不是请求回复，继续走普通聊天。
    */
   async function tryHandleApprovalReply(key, text, actor, senderName = '') {
-    // 请求回复在「不唤醒模型」的路径上完成，本轮没有模型输出许可——直接 sendToQQ 会被
-    // 发送校验判成 no_grant 丢掉（群里回「答 #N」时尤其明显），所以走操作者通道发。
-    const reply = (msg) => (ext.isOwnerPrivateKey(key) ? sendOwnerDirect(msg) : withOperatorSend(key, () => sendToQQ(key, msg)));
+    const reply = (msg) => (ext.isOwnerPrivateKey(key) ? sendOwnerDirect(msg) : sendOperatorReply(key, msg));
     const by = { kind: 'qq', address: key, name: senderName || actor?.name || '', role: actor?.role ?? 'user' };
     const parsed = parseApprovalReply(text);
     if (parsed === null) {
@@ -14718,7 +14790,7 @@ let mediaSweepTimer = null;
     const key = keyOfShape('group', gid);
     if (!canEverRun(key, state)) return `群 ${gid} 未授权被动行为（会话详情 → 准入，或全局准入的被动名单），未发送。`;
     if (SENSITIVE_RE.test(textToSay)) return '内容疑似含路径/凭据，未发送。';
-    await withOperatorSend(key, () => sendToQQ(key, textToSay));
+    await sendOperatorReply(key, textToSay);
     if (!lastSendSucceeded(key)) return `发送到群 ${gid} 失败（可能该群不在准入范围内，或 QQ 侧发送失败）。`;
     try {
       if (socialV2.conversations.has(key)) recordSentMessagesV2(key, [`（受管理员之托转述）${textToSay}`], 'scheduled');
@@ -14781,7 +14853,7 @@ let mediaSweepTimer = null;
       },
       saveSocialV2State,
       saveState,
-      send: (key, ...args) => withOperatorSend(key, () => sendToQQ(key, ...args)),
+      send: sendOperatorReply,
       // C5：注入给 src/session/reset.mjs 的也是中立动词（cancel / archiveSession）——
       // 清理序列不该知道平台把「取消回合」叫什么。
       api: {
@@ -15473,7 +15545,6 @@ let mediaSweepTimer = null;
             if (event.kind === 'turn-end' && (ended || active?.sessionId === event.sessionId)) {
               const notify = active?.sessionId === event.sessionId && active.tier === 'direct' &&
                 !social.silentTurns.get(event.sessionId)?.length && !sendToolSucceededSessions.has(event.sessionId);
-              // 通知在当前许可下入队，结算会等出站队列排空再释放许可。
               void noteModelEnd(key, event.reason, notify);
             }
             if (!ended && event.kind === 'turn-end' && active?.sessionId === event.sessionId && !collectors.has(event.sessionId)) {
@@ -15486,15 +15557,10 @@ let mediaSweepTimer = null;
               if (key) {
                 if (turns.get(key)) {
                   // 这一轮发过言就是 replied，从头到尾没出声就是 silent——模型没有显式收尾时按事实结账；
-                  // 台账、水位与出站许可都由 settleTurnV2 一并收口，这里不再重复释放。
                   turns.settleByEvent(key, {
                     terminal: ended.reason.kind === 'error' ? 'failed'
-                      : (sendToolSucceededSessions.has(event.sessionId) ? 'replied' : 'silent')
+                      : (hasDelivered(turns.get(key).identity) ? 'replied' : 'silent')
                   });
-                } else {
-                  // 模型自己收过尾了，平台 turn-end 只需要撤回剩下的出站许可——
-                  // 但还有分条在后台投递时得等它排空，否则后面几条会被判成 no_grant。
-                  releaseTurnWhenDrained(key);
                 }
               }
               // 无行动兜底：普通唤醒回合若既没发消息、也没有任何工具动作，
@@ -15558,9 +15624,9 @@ let mediaSweepTimer = null;
                   log(`社交模式：AI 选择静默（${SILENT_MARKER}）(${key})`);
                   continue;
                 }
-                // 本回合已经通过 MCP 发送工具成功发出消息：跳过自动转发，避免重复发送。
+                // 工具已受理，不再走自动转发。平台是否接收以投递回执为准。
                 if (sendToolSucceeded) {
-                  log(`工具已发送消息，跳过自动转发 (${key})`);
+                  log(`工具已受理，跳过自动转发 (${key})`);
                   continue;
                 }
                 // 审计（对完整文本执行，避免截断漏判；这里只判断，不发送，避免双重发送）
@@ -15586,7 +15652,7 @@ let mediaSweepTimer = null;
                   log(`agent 回复 (${key}) ${plain.length} 字`);
                   appendActivity(`${key} agent 回复：[已省略]`);
                   await sendToQQ(key, plain);
-                  recordSentMessagesV2(key, [plain]);
+                  if (lastSendSucceeded(key)) recordSentMessagesV2(key, [plain]);
                 }
               } else if (ended.reason.kind === 'aborted') {
                 log(`⏹️ 回合被中止 (${key})`);
@@ -15796,6 +15862,7 @@ let mediaSweepTimer = null;
   /** 装配结论写进启动早期就存在的 `userInbound`：注册表与详情页读同一份。 */
   const noteInbound = (id, state, detail = '') => {
     userInbound.set(id, { state, detail: String(detail ?? ''), at: new Date().toISOString() });
+    if (state === 'open' || state === 'send-only') recoverDeliveries(id);
   };
   const inboundHandles = [];
   for (const instance of userInstances(cfg.platforms)) {
@@ -16164,6 +16231,7 @@ async function finishExit(code) {
     conversations.close();
     await Promise.race([runtimeLogs.close(),sleep(1000)]);
   } catch { /* 通道中断也要允许进程退出。 */ }
+  try { closeOutbox?.(); } catch {}
   releaseLock();
   process.exit(code);
 }

@@ -20,7 +20,6 @@ function call(port, pathname, { method = 'GET', headers = {}, body } = {}) {
 }
 
 test('① 分钟阈值只减速，面板热更新后长任务超过 240 批仍全部送达', async () => {
-  // 出站统一由准入层的本轮许可把关（src/session/admission.mjs checkSend），所以这里先
   // 开一轮操作者回合：单测不能靠旧「模式放行」白名单，那层已随统一会话模型删除。
   const h = await bridgeHarness({
     scheduling: { pacing: { replyDelayMs: { min: 0, max: 0 } }, budget: { sendPerMinute: 3, sendDelayCapMs: 400 } },
@@ -32,7 +31,6 @@ test('① 分钟阈值只减速，面板热更新后长任务超过 240 批仍�
   try {
     await h.ensureSession(GROUP);
     const token = h.getSocialV2State(GROUP).agentToken;
-    assert.equal(h.openTurn(GROUP, { operator: true }).ok, true, '先签一张本轮许可');
     const send = (text) => call(port, '/api/outbox/say', { method: 'POST', headers: { 'x-agent-call': '1', 'x-agent-token': token }, body: { key: GROUP, token, messages: [text] } });
 
     assert.equal((await call(port, '/api/status')).json.sendLimit, undefined, '全局状态里不再有这份统计');

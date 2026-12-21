@@ -37,7 +37,8 @@ async function test(name, opts, run) {
     if (opts.slowMs) await sleep(opts.slowMs);
     completed.push(String(url));
     sent.push({ url: String(url), body });
-    if (opts.failFetch || (opts.failAfter != null && sent.filter(isSend).length > opts.failAfter)) return { ok: false, status: 500, json: async () => ({ status: 'failed', retcode: 100, wording: 'gateway down' }) };
+    if (opts.uncertain && isSend(sent.at(-1))) return {ok:true,status:200,json:async()=>({status:'failed',retcode:1504})};
+    if ((opts.rejectOnce && sent.filter(isSend).length === 2) || opts.failFetch || (opts.failAfter != null && sent.filter(isSend).length > opts.failAfter)) return { ok: false, status: 500, json: async () => ({ status: 'failed', retcode: 100, wording: 'gateway down' }) };
     if (String(url).endsWith('/get_msg')) {
       return { ok: true, status: 200, json: async () => ({ status: 'ok', retcode: 0, data: { message_id: 9001, message: [{ type: 'text', data: { text: '被引用的原话' } }] } }) };
     }
@@ -50,9 +51,7 @@ async function test(name, opts, run) {
     delivery: { longGapProbability: 0, ...(opts.scheduling?.delivery ?? {}) },
   };
   const h = await bridgeHarness({ globals: { fetch: fetchStub }, ...(opts.behavior ? { behavior: opts.behavior } : {}), scheduling });
-  // 发送工具只对 Agent 会话开放；写接口还要一张本轮许可（checkSend 的闸门）。
   h.state.profiles[KEY].agentPreset = 'agent-default';
-  assert.equal(h.openTurn(KEY, { operator: true }).ok, true, '先签一张本轮许可');
   const st = h.getSocialV2State(KEY);
   const server = h.startConsoleServer();
   if (!server.listening) await new Promise((resolve) => server.once('listening', resolve));
@@ -81,6 +80,96 @@ async function test(name, opts, run) {
   finally { await new Promise((resolve) => server.close(resolve)); await h.close(); }
 }
 
+await test('主动会话没有回合也能发送，回执独立，无法关闭不存在的回合', async ({ h, post, sent }) => {
+  const say = await post('/api/outbox/say', { key: KEY, messages: '稍后补充' });
+  assert.equal(say.status, 200);
+  await h.flushOutbox();
+  assert.equal(sent.filter(isSend).length, 1);
+  const status = await post('/api/outbox/status', {key:KEY, handle:say.json.handle});
+  assert.equal(status.json.status, 'delivered');
+  assert.equal(status.json.sent, 1);
+  assert.equal((await post('/api/outbox/status',{key:KEY,handle:say.json.handle},{token:'wrong'})).status,403);
+  const late = await post('/api/outbox/say',{key:KEY,messages:'补充说明',finish:true,readThroughSeq:42,presence:{purpose:'observe'}});
+  assert.equal(late.status,200);
+  assert.equal(late.json.finished,false);
+  assert.equal(late.json.code,'turn_changed');
+  assert.equal(h.turns.get(KEY),null);
+  assert.equal(h.getSocialV2State(KEY).lastReadThroughSeq ?? 0,0);
+  assert.ok(!h.getSocialV2State(KEY).presence);
+  assert.equal(sent.filter(isSend).length,2);
+});
+
+await test('仅被动会话可对已读的点名补充回复，普通聊天不授予发言权', async ({ h, post, st, sent }) => {
+  h.state.defaults.proactive = { mode:'allow', entries:[] };
+  const send = () => post('/api/outbox/say', {key:KEY,messages:'我想起来了'});
+  h.appendSocialV2Message(KEY,'A','普通聊天','普通聊天',false,1,[],'123');
+  assert.equal((await send()).status,403);
+  h.appendSocialV2Message(KEY,'A','@我','@我',false,2,[],'123',[],{direct:'at',time:Date.now()});
+  st.unread.length=0;
+  st.lastReadThroughSeq=st.lastUnreadSeq;
+  assert.equal((await send()).status,200);
+  await h.flushOutbox();
+  assert.equal(sent.filter(isSend).length,1);
+  h.state.defaults.passive = { mode:'allow', entries:[] };
+  assert.equal((await send()).status,403);
+});
+
+await test('明确拒收后只续发剩余步骤，旧句柄不能被其他会话使用', {rejectOnce:true}, async ({h, post, sent}) => {
+  const {json:{handle}} = await post('/api/outbox/say', {key:KEY,messages:['第一条完成。','第二条尚未完成。']});
+  await h.flushOutbox();
+  const request = {key:KEY,handle};
+  const receipt = (await post('/api/outbox/status',request)).json;
+  assert.equal(receipt.status,'failed');
+  assert.equal(receipt.sent,1);
+  assert.equal(receipt.retryable,true);
+  assert.ok(!JSON.stringify(receipt).includes('第一条'));
+  assert.equal((await post('/api/outbox/retry',{key:'qq:group:999',handle})).status,403);
+  assert.equal((await post('/api/outbox/retry',request)).status,200);
+  await h.flushOutbox();
+  assert.equal((await post('/api/outbox/retry',request)).status,409);
+  assert.equal((await post('/api/outbox/status',request)).json.sent,2);
+  assert.equal(sent.filter(isSend).length,3);
+  assert.deepEqual(sent.filter(isSend)[1].body,sent.filter(isSend)[2].body);
+});
+
+await test('重连只恢复启动时未开始的部分，换身份后不得续发', async ({h,post,sent}) => {
+  const db = h.deliveryJournal;
+  const plan = {version:1,kind:'say',items:[{text:'已送达'},{text:'尚未送达'}],reactions:[]};
+  for (const [handle,binding] of [['same',h.deliveryBinding(KEY)],['old','retired']]) {
+    db.accept({key:KEY,binding,handle,plan,total:2});
+    db.start(handle,0);
+    db.confirm(handle,0,'123');
+  }
+  h.restoreDeliveries('qq');
+  await h.flushOutbox();
+  assert.equal(sent.filter(isSend).length,1);
+  assert.match(JSON.stringify(sent.find(isSend).body),/尚未送达/);
+  assert.equal(db.lookup('old',KEY,'retired').status,'cancelled');
+  assert.equal((await post('/api/outbox/status',{key:KEY,handle:'old'})).status,404);
+  const result = (await post('/api/outbox/status',{key:KEY,handle:'same'})).json;
+  assert.equal(result.status,'delivered');
+  assert.deepEqual(result.messageIds,['123','9001']);
+});
+
+await test('网关没有明确回执时不能用句柄重放', {uncertain:true}, async ({h,post,sent}) => {
+  const {json:{handle}} = await post('/api/outbox/say',{key:KEY,messages:'避免重复。'});
+  await h.flushOutbox();
+  const request = {key:KEY,handle};
+  assert.equal((await post('/api/outbox/status',request)).json.status,'unknown');
+  assert.equal((await post('/api/outbox/retry',request)).status,409);
+  assert.equal(sent.filter(isSend).length,1);
+});
+
+await test('已经排队但尚未成功时不能声明已回复', {slowMs:300}, async ({h,post}) => {
+  h.openBridgeTurn(KEY);
+  await post('/api/outbox/say',{key:KEY,messages:'等回执。'});
+  const finish = () => post('/api/turn/finish',{key:KEY,terminal:'replied'});
+  assert.equal((await finish()).status,409);
+  assert.ok(h.turns.get(KEY));
+  await h.flushOutbox();
+  assert.equal((await finish()).status,200);
+});
+
 await test('显式收尾只在平台确认之后，参数不合法时不能先发送', async ({ h, st, post, sent }) => {
   h.openBridgeTurn(KEY);
   const send = extra => post('/api/outbox/say', { key: KEY, messages: '收到啦', finish: true, ...extra });
@@ -92,7 +181,7 @@ await test('显式收尾只在平台确认之后，参数不合法时不能先�
   assert.equal(sent.filter(isSend).length, 1);
   assert.equal(h.turns.get(KEY), null);
   assert.equal(st.presence.purpose, 'observe');
-  assert.equal((await send()).status, 403, '完成收尾后原许可失效');
+  assert.equal((await post('/api/turn/finish',{key:KEY,terminal:'replied'})).status, 409, '不能重复收尾');
   assert.equal(sent.filter(isSend).length, 1);
 });
 
@@ -130,20 +219,18 @@ await test('句柄先回，分条消息在后台按顺序投递', { slowMs: 120 
   assert.deepEqual(texts, ['第一句', '第二句'], '分条内容与顺序必须原样保留');
 });
 
-await test('回合结束时还有分条在后台：许可等队列排空才撤（否则第 2 条起被吞）', { slowMs: 30, scheduling: { delivery: { gapMs: { min: 40, max: 40 } } } }, async ({ h, post, sent }) => {
-  // 这一轮的形状：模型先排三条，然后立刻收尾。收尾只记下 grant id，等队列空了才真撤。
+await test('回合结束并开启新回合，前一批仍按序投递', { slowMs: 30, scheduling: { delivery: { gapMs: { min: 40, max: 40 } } } }, async ({ h, post, sent }) => {
   assert.ok(h.openBridgeTurn(KEY), '先把「回合」这本账开起来');
   const res = await post('/api/outbox/say', { key: KEY, messages: ['一', '二', '三'] });
   assert.equal(res.status, 200, JSON.stringify(res.json));
   h.turns.settle(KEY, { terminal: 'replied', via: 'explicit' });
-  assert.ok(h.currentGrant(KEY), '队列还没排空，许可不能被撤');
+  h.openBridgeTurn(KEY);
 
   await waitFor(() => sent.filter(isSend).length >= 3, { label: '三条都投出去' });
   const texts = sent.filter(isSend).map((call) => call.body.message.find((seg) => seg.type === 'text')?.data?.text);
   assert.deepEqual(texts, ['一', '二', '三'], '三条都要发出去，不能只剩第一句');
 
   await h.flushOutbox();
-  await waitFor(() => !h.currentGrant(KEY), { label: '排空之后才撤许可' });
   const rows = await h.logEvents('outbox-failures');
   assert.equal(rows.length, 0, `不该有投递失败：${JSON.stringify(rows.slice(-1))}`);
 });
@@ -162,8 +249,7 @@ await test('续谈按实际投递顺序保留同轮多批文字，媒体不覆�
   await say({ media: { type: 'image', url: 'https://public.invalid/a.png' } });
   assert.equal(h.wakeScheduler.stateOf(KEY).lastLine, '第一句\n第二句\n还有呢\n再补一句');
   h.turns.settle(KEY, { terminal: 'replied', via: 'explicit' });
-  await waitFor(() => !h.currentGrant(KEY));
-  assert.ok(h.openTurn(KEY, { operator: true }).ok);
+  h.openBridgeTurn(KEY);
   await say({ messages: ['新回合'] });
   assert.equal(h.wakeScheduler.stateOf(KEY).lastLine, '新回合');
   await say({ messages: ['😀'.repeat(89), '最后一句'] });
@@ -273,7 +359,7 @@ await test('投递失败会把一条回执写进入站流，下一回合的 snap
     notice = snap.json.messages.find((event) => event.kind === 'notice') ?? null;
     return notice;
   }, { label: '失败回执进入入站流' });
-  assert.match(String(notice.body?.[0]?.text), /没发出去（.+），如果要重发请说一遍/);
+  assert.match(String(notice.body?.[0]?.text), /发送句柄 out_.*状态 failed.*续发/);
 });
 
 await test('空内容与缺 token 在同步阶段就被拒，不产生句柄', async ({ post }) => {

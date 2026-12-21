@@ -1,4 +1,4 @@
-// 许可：谁签发、签发时看什么、出站凭什么放行。
+// 调度准入与发言范围共用名单，不相互签发凭据。
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
@@ -6,18 +6,15 @@ import {
   commandReceiptGuard,
   BASIS_TTL_MS,
   DIRECT_KINDS,
-  GRANT_TTL_MS,
+  COMMAND_REPLY_TTL_MS,
   canEverRun,
   canStartUnprompted,
-  checkSend,
+  speakingAccess,
   classifyDirect,
-  currentGrant,
   isOwnerKey,
-  markTurnOpen,
   matchKeywordTrigger,
   openTurn,
   pendingDirectedBasis,
-  releaseTurn,
   resetAdmission,
   setOwnerKey,
 } from '../src/session/admission.mjs';
@@ -38,13 +35,9 @@ test('回执只回原地址，独立于 Agent，撤权、换代或过期后拒�
   resetAdmission();
   let allowed = true;
   const guard = commandReceiptGuard(KEY, () => allowed, 10);
-  assert.equal(currentGrant(KEY), null);
-  const active = openTurn({ key: KEY, operator: true }).grant;
   guard(KEY, 12);
   assert.throws(() => guard(OWNER, 12));
-  assert.throws(() => guard(KEY, 11 + GRANT_TTL_MS));
-  assert.equal(currentGrant(KEY), active);
-  releaseTurn(KEY);
+  assert.throws(() => guard(KEY, 11 + COMMAND_REPLY_TTL_MS));
   guard(KEY, 20);
   allowed = false;
   assert.throws(() => guard(KEY, 30));
@@ -96,7 +89,7 @@ test('③ 范围：名单只管接管范围；owner 私聊永久豁免', () => {
   assert.equal(canEverRun('group:100', bothDeny()), false, '不合法标识直接拒绝');
 });
 
-test('④ 签发顺序：非法 → 关停 → 静默 → 操作者 → 两轴皆拒 → 主动 → 指向 → 拒绝', () => {
+test('④ 唤醒判定：非法 → 关停 → 静默 → 操作者 → 两轴皆拒 → 主动 → 指向 → 拒绝', () => {
   reset();
   const st = stateWithUnread([]);
   const base = { st, snapshot: bothDeny(), readThrough: 0 };
@@ -115,7 +108,7 @@ test('④ 签发顺序：非法 → 关停 → 静默 → 操作者 → 两轴�
 
   const active = openTurn({ ...base, key: KEY, snapshot: activeOnly() });
   assert.equal(active.ok, true);
-  assert.equal(active.grant.axis, 'active');
+  assert.equal(active.axis, 'active');
 
   // 只开被动：被动名单放行、主动名单拒绝 → 只有「指向」能开局。
   const directedState = stateWithUnread([{ seq: 1, direct: 'at', at: Date.now() }]);
@@ -127,8 +120,8 @@ test('④ 签发顺序：非法 → 关停 → 静默 → 操作者 → 两轴�
     readThrough: 0,
   });
   assert.equal(directed.ok, true);
-  assert.equal(directed.grant.axis, 'directed');
-  assert.deepEqual(directed.grant.basis, { seq: 1, kind: 'at' });
+  assert.equal(directed.axis, 'directed');
+  assert.deepEqual(directed.basis, { seq: 1, kind: 'at' });
 
   const none = openTurn({
     key: KEY,
@@ -152,54 +145,19 @@ test('⑤ 指向依据只来自「还没被读到」的入站，且会过期', (
   assert.equal(pendingDirectedBasis(st, 0, now + BASIS_TTL_MS + 1), null, '过了有效期不再算数');
 });
 
-test('⑥ 出站校验：无许可 / 换代 / 过期 / 越界 / 非法标识', () => {
+test('发言取决于会话权限和实际指向，开启或结束回合不改变范围', () => {
   reset();
-  assert.equal(checkSend(null, KEY).code, 'no_grant');
-
-  const turn = openTurn({ key: KEY, st: stateWithUnread([]), snapshot: activeOnly(), readThrough: 0 });
-  assert.equal(turn.ok, true);
-  const grant = turn.grant;
-  assert.equal(checkSend(grant, 'group:100').code, 'denied_invalid_key');
-  assert.equal(checkSend(grant, 'qq:group:200').code, 'denied_target', '一轮只对这一处开口');
-  assert.equal(checkSend(grant, KEY, grant.issuedAt + GRANT_TTL_MS + 1).code, 'expired');
-
-  // 开回合之后不受 TTL 限制，直到收尾。
-  markTurnOpen(KEY, grant.id);
-  assert.equal(checkSend(grant, KEY, grant.issuedAt + GRANT_TTL_MS + 1).ok, true);
-  const later = grant.issuedAt + 6 * 3600000;
-  assert.ok(checkSend(grant, KEY, later).ok);
-  assert.equal(openTurn({ key: KEY, operator: true, snapshot: activeOnly(), now: later }).grant.id, grant.id);
-  releaseTurn(KEY, grant.id);
-  assert.equal(checkSend(grant, KEY, later).ok, false);
-
-  resetAdmission();
-  setOwnerKey(OWNER);
-  const other = openTurn({ key: KEY, st: stateWithUnread([]), snapshot: activeOnly(), readThrough: 0 });
-  onGenerationBump(other.grant);
-});
-
-// 名单变化换代后，旧许可立刻失效（单独函数，避免测试里塞两条断言看不出因果）。
-function onGenerationBump(grant) {
-  bump();
-  assert.equal(checkSend(grant, KEY).code, 'superseded');
-}
-import { bumpGeneration as bump } from '../src/session/admission.mjs';
-
-test('⑦ 一轮一许可；操作者通道复用而不是顶替', () => {
-  reset();
-  const st = stateWithUnread([]);
-  const first = openTurn({ key: KEY, st, snapshot: activeOnly(), readThrough: 0 });
-  assert.equal(first.ok, true);
-  assert.equal(currentGrant(KEY)?.id, first.grant.id);
-
-  const reused = openTurn({ key: KEY, st, snapshot: bothDeny(), operator: true, readThrough: 0 });
-  assert.equal(reused.ok, true);
-  assert.equal(reused.reused, true, '操作者不能把正在进行的回合顶掉');
-  assert.equal(reused.grant.id, first.grant.id);
-
-  releaseTurn(KEY, first.grant.id);
-  assert.equal(currentGrant(KEY), null, '释放后没有残留许可');
-  const fresh = openTurn({ key: KEY, st, snapshot: bothDeny(), operator: true, readThrough: 0 });
-  assert.equal(fresh.grant.axis, 'operator');
-  assert.equal(fresh.reused, undefined);
+  const now = Date.now();
+  const st = {recentMessages:[{seq:1, direct:'at', messageId:'15', time:now}]};
+  const opts = {key:KEY, st, now, snapshot:snapshot(allow(KEY),allow())};
+  assert.equal(speakingAccess({...opts, snapshot:bothDeny()}).ok,false);
+  assert.equal(speakingAccess({...opts, snapshot:activeOnly()}).ok,false);
+  assert.equal(speakingAccess({...opts,st:{}}).ok,false);
+  assert.equal(speakingAccess(opts).axis,'directed');
+  assert.equal(speakingAccess({...opts,now:now+BASIS_TTL_MS+1}).ok,false);
+  assert.equal(speakingAccess({...opts,now:now+BASIS_TTL_MS+1,replyTo:'15'}).ok,true);
+  assert.equal(speakingAccess({...opts,now:now+BASIS_TTL_MS+1,replyTo:'16'}).ok,false);
+  assert.equal(speakingAccess({...opts,st:{recentMessages:[{...st.recentMessages[0],isSelf:true}]}}).ok,false);
+  assert.equal(speakingAccess({...opts,st:{recentMessages:[{...st.recentMessages[0],backfill:true,time:1}]}}).ok,false);
+  assert.equal(speakingAccess({...opts,st:{},snapshot:snapshot(allow(KEY),allow(KEY))}).axis,'active');
 });

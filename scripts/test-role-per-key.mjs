@@ -297,9 +297,8 @@ test('④ QQ 命令 /role 只改当前会话', async () => {
     const lastReply = () => String(h.calls.outbound.filter((x) => x.kind === 'group').at(-1)?.text ?? '');
 
     const original = await h.ensureSession(GROUP);
-    assert.ok(h.openTurn(GROUP, { operator: true }).ok);
     const stale = h.captureSendGuard(GROUP);
-    assert.doesNotThrow(stale, '换卡前旧回合的出站许可有效');
+    assert.doesNotThrow(stale, '换卡前当前会话仍可发送');
     await say(123, '/role 乙鱼');
     await settle();
     assert.equal(readRoleFile(h).byKey[GROUP], '乙鱼', '本群换卡');

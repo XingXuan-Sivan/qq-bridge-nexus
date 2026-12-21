@@ -13,7 +13,7 @@
 > **源码 vs 产物**：`profiles/` 是**权威源**（人写的 yml / md / mjs），`artifacts/<agent平台>/` 是**生成或打包产物**（DSH 加载用）。
 > 产物一律由该平台的适配器生成，不手改；二者的关系见 [AGENT_PLATFORM_EVOLUTION.md](./PLATFORM_AGENT_EVOLUTION.md)。
 > 权限条目、守卫与审批闸门的运行期语义见 [PRESET_PERMISSION_MODEL.md](./PERMISSION_PRESET_MODEL.md)；
-> 许可（一次一签）与节奏闸门的定性见 [SESSION_SUBSYSTEM.md](./SESSION_SUBSYSTEM.md) §4。
+> 会话发言与节奏闸门的定性见 [SESSION_SUBSYSTEM.md](./SESSION_SUBSYSTEM.md) §4。
 
 ---
 
@@ -291,7 +291,7 @@ configSchema: {}              # 扁平字段表，控制台画表单、注册表
 | 会话档案 | `src/session/directory.mjs`：`SESSION_DIR_VERSION` / `keyPath` / `createProfile` / `normalizeProfile` / `applyPatch` / `loadSessionDirectory` |
 | 运行态 | `src/session/store.mjs`：`loadSessionState` / `saveSessionState`（`state/session-runtime.json`，含每会话 `pace`） |
 | 节奏闸门 | `src/session/pace.mjs`：`paceVerdict` / `noteSpoken` / `noteSkipped` / `paceStateOf` |
-| 许可 | `src/session/admission.mjs`：`openTurn` / `checkSend` / `currentGrant` / `releaseTurn` / `bumpGeneration` |
+| 发言 | `src/session/admission.mjs` 中的 `speakingAccess` 和 `bumpGeneration` |
 | 执行指纹 | `src/session/policy.mjs`：`createSessionPolicy` / `policyOf` |
 | 权限条目 | `src/session/permission.mjs`：`INHERIT_PERMISSION` / `normalizePermissionConfig` / `normalizeSessionPermission` / `resolvePermission` / `pickPermission` / `pickPanicPermission` / `permissionText` |
 | 平台机制说明 | `src/user-side/prompt.mjs`：`readPlatformPrompt` / `writePlatformPrompt` / `restorePlatformPrompt` / `parsePlatformPrompt` / `promptSectionText` / `deliveredMechanicsText` / `PROMPT_SECTIONS` / `DELIVERED_PROMPT_SECTIONS` |
@@ -390,7 +390,7 @@ ACP 的声明面同形，`capabilities` 是 `['session', 'permission', 'models',
 
 ## 六、相关文档
 
-- [SESSION_SUBSYSTEM.md](./SESSION_SUBSYSTEM.md)：会话标识、准入（范围 / 许可 / 节奏）、行为解析与执行指纹
+- [SESSION_SUBSYSTEM.md](./SESSION_SUBSYSTEM.md)：会话标识、准入（范围 / 发言 / 节奏）、行为解析与执行指纹
 - [PRESET_PERMISSION_MODEL.md](./PERMISSION_PRESET_MODEL.md)：单预设产物、三条轴、权限条目透传、守卫与闸门
 - [MESSAGE_PACING.md](./MESSAGE_PACING.md)：唤醒时机、合批窗口、双桶预算、回合收尾与三条运维命令
 - [AGENT_PLATFORM_EVOLUTION.md](./PLATFORM_AGENT_EVOLUTION.md)：Agent 平台适配层的目录分工与渲染层不变式

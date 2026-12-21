@@ -152,7 +152,7 @@ function render() {
     ['加一个新的聊天平台', 'guides/ADD_USER_PLATFORM.md'],
     ['写第一个插件 / 给插件加能力', 'guides/PLUGIN_AUTHORING.md'],
     ['理解动作、工具与提示词的关系', 'spec/ACTION_MODEL.md'],
-    ['改会话标识、准入或发言许可', 'spec/SESSION_ADMISSION.md'],
+    ['改会话标识、发言准入或投递回执', 'spec/SESSION_ADMISSION.md'],
     ['调度、唤醒、节奏', 'spec/SCHEDULING_SPEC.md'],
     ['阅读整体调度流程图与两代体验对照', 'guides/SCHEDULING_CONVERSATION.md'],
     ['改提示词的分层与投递', 'spec/PROMPT_BUDGET.md'],

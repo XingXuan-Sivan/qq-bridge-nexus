@@ -87,7 +87,6 @@ async function test(name, opts, run) {
   });
   const act = (op, args = {}) => post('/api/socialV2/act', { key: KEY, group: 'sticker', op, args });
   try {
-    assert.equal(h.openTurn(KEY, { operator: true }).ok, true, '先签一张本轮许可');
     await run({ h, post, act, sent, st });
     console.log('PASS', name);
   } catch (error) {

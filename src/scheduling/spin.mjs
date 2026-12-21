@@ -1,4 +1,4 @@
-// 平台无关的主动机会。只计算下一次检查和候选原因，不签发许可，也不直接发消息。
+// 平台无关的主动机会。只计算下一次检查和候选原因，发言准入与实际发送由出站路径负责。
 export const isSpin = reason => reason === 'idle' || reason === 'proactive';
 export const needsInitiative = reason => isSpin(reason) || reason === 'timeout' || reason === 'followup' || reason === 'resume';
 

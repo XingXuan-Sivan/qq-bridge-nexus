@@ -205,7 +205,6 @@ await test('长任务中同一人补充，发旧答前要求先看新消息，�
   await withHarness(async ({ h, st, server }) => {
     st.bootstrapSent = true;
     const token = st.agentToken;
-    assert.ok(h.openTurn(KEY, { operator: true }).ok);
     h.openBridgeTurn(KEY, { reason: 'atMention' });
     st.currentSpeaker = '111';
     const send = async (id, text) => h.handleIncoming('group', GROUP, {
@@ -232,7 +231,6 @@ await test('短等一次，新入站提前返回，结束回合立即中断旧�
     const token = st.agentToken;
     const wait = (waitMs = 3000) => post(server, '/api/inbox/snapshot', { key: KEY, waitMs, onlyNew: true }, { token });
     assert.equal((await wait(5001)).status, 400);
-    assert.ok(h.openTurn(KEY, { operator: true }).ok);
     h.openBridgeTurn(KEY, { reason: 'atMention' });
     const waiting = wait();
     await new Promise(resolve => setTimeout(resolve, 100));
@@ -256,7 +254,7 @@ await test('短等一次，新入站提前返回，结束回合立即中断旧�
 await test('收尾同时申请在场或主动离段，拒绝无效意图不结账', async () => {
   await withHarness(async ({ h, st, server }) => {
     h.openBridgeTurn(KEY);
-    const finish = (purpose, terminal = 'replied') => post(server, '/api/turn/finish', {
+    const finish = (purpose, terminal = 'silent') => post(server, '/api/turn/finish', {
       key: KEY, terminal, presence: { purpose, actorId: 'guest' },
     }, { token: st.agentToken });
     assert.equal((await finish('unknown')).status, 400);

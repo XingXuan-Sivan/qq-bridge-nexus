@@ -26,7 +26,7 @@ const tests = [
   // 在场窗口（替掉回合内等待）：申请/取消、收尾闸门只拦一次、续窗上限、令牌门。
   'test-presence.mjs',
   // 出站分链（会话链保序 + 平台链限速 + 失败回灌）与回合契约（deferred 钳制）。
-  'test-outbox.mjs', 'test-turn-contract.mjs',
+  'test-outbox.mjs', 'test-delivery-journal.mjs', 'test-turn-contract.mjs',
   'test-role-card.mjs',
   // 体检修复回归：无令牌智能体调用面、发送失败记账、唤醒限频重试、
   // 定时器类暂存唤醒补发、collector 生命周期、owner 覆盖语义、预设名校验、
@@ -145,7 +145,7 @@ const tests = [
   'test-session-proactive.mjs',
   // 行为链路：三组字段的 schema 与扁平值契约（get→flat→patch→apply 往返、未知键报错）。
   'test-behavior.mjs',
-  // 发言许可：回合签发、出站校验、拒绝码、owner 私聊豁免、静默窗口与代次失效。
+  // 会话准入、回复依据和唤醒判定。
   'test-admission.mjs',
   // 节奏：冷却、选择性沉默、冷场冒泡与试探去重、拟人等待（全读调度段，等待只在区间内取一次）。
   'test-pace.mjs',

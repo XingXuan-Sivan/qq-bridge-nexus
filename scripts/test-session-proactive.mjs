@@ -83,23 +83,19 @@ test('③ 唤醒原因不再决定准入：没有分类表，也没有两轴函�
   assert.match(BRIDGE, /function triggerEventsV2\(\) \{/, '触发面只从平台调度读一处');
 });
 
-test('④ 投递点签发许可，出站只认许可；排程与投递不再各自判一次', () => {
-  assert.match(BRIDGE, /openTurn\(\{[\s\S]*?blocked: behaviorBlocks\(key\)/, '签发在投递点，且带范围判定');
-  assert.match(BRIDGE, /markTurnOpen\(key, turn\.grant\.id\)/, '回合开始要标记，长回合不受 TTL 误伤');
-  assert.match(BRIDGE, /function sendAllowed\(key, target = key\) \{[\s\S]*?checkSend\(currentGrant\(session\), destination\)/, '出站只看许可');
+test('④ 唤醒准入只在投递处判断，发言独立按会话判断', () => {
   const schedule = sliceBetween('function scheduleWakeV2(key, reason, promptOpts = {}) {', 'function setupSleepTimerV2(');
   const scheduleCode = schedule.split('\n').filter((line) => !line.trim().startsWith('//')).join('\n');
   assert.equal(/if \(!canEverRun\(|if \(!canStartUnprompted\(|wakeAccessAxis|openTurn\(/.test(scheduleCode), false, '排程不判准入，避免两套判据');
   // 投递入口是「地址上下文包装 + 实现」两层：key 里带着地址，多平台并存时也组装得出来。
-  // 两段都不该出现准入判定——准入只在投递点签发一次。
   const impl = sliceBetween('function deliverWakeV2(key, reason, promptOpts = {}) {', 'function busyBreakdownV2(key, st) {');
   const implCode = impl.split('\n').filter((line) => !line.trim().startsWith('//')).join('\n');
   assert.equal(/if \(!canEverRun\(|if \(!canStartUnprompted\(|wakeAccessAxis/.test(implCode), false, '投递函数自身不再判准入');
 });
 
-test('⑤ 名单变化立刻作废在途许可，并重排主动机会', () => {
+test('⑤ 名单变化立刻撤销在途请求，并重排主动机会', () => {
   const resched = sliceBetween('function rescheduleWakeTimersAfterAccessChange(', 'function clearSocialV2Timers(');
-  assert.match(resched, /bumpGeneration\(\)/, '在途许可必须立刻作废');
+  assert.match(resched, /bumpGeneration\(\)/, '在途请求必须立刻取消');
   assert.match(resched, /setupSleepTimerV2\(key\)/);
   assert.match(BRIDGE, /if \(accessChanged\) rescheduleWakeTimersAfterAccessChange\(\);/, '会话详情改名单后也要重排');
 });
@@ -117,7 +113,7 @@ test('⑥ 真实投递：关掉主动后无人点名的唤醒不开回合，直�
     h.state.defaults.proactive = DENY_ALL;
     const st = h.getSocialV2State(KEY);
     // 会话级 wakeConfig 的 mode/triggers 已随统一模型退出准入（只剩历史字段），
-    // 指向许可改由未读里的 direct 记录提供，这里不再改写它。
+    // 未读区的 direct 标记提供唤醒依据。
     assert.equal(typeof st, 'object');
 
     await h.deliverWakeV2(KEY, 'timeout');
@@ -127,11 +123,8 @@ test('⑥ 真实投递：关掉主动后无人点名的唤醒不开回合，直�
 
     h.appendSocialV2Message(KEY, '甲鱼', '@鲸鱼 在吗', '@鲸鱼 在吗', false, 1, [], '123', [], { direct: 'at', time: Date.now() });
     await h.deliverWakeV2(KEY, 'atMention');
-    assert.equal(h.calls.prompts.length, 1, '被 @ 的消息给一次指向许可');
+    assert.equal(h.calls.prompts.length, 1, '点名可以触发被动唤醒');
 
-    // 上一轮结束（回合关闭）之后，操作者通道才不会被繁忙判定挡回暂存。
-    const grant = h.currentGrant(KEY);
-    if (grant) h.releaseTurn(KEY, grant.id);
     // 操作者通道不受准入名单影响：要么直接投递，要么因「回合仍在忙」排进待投队列——
     // 两条都不算被名单拒绝（旧断言假设总线空闲，单管道下上一次投递还挂着待结束回合）。
     const before = h.calls.prompts.length;
@@ -141,10 +134,7 @@ test('⑥ 真实投递：关掉主动后无人点名的唤醒不开回合，直�
       h.calls.prompts.length === before + 1 || (sched.state === 'busy' && Number(sched.pending) > 0),
       '操作者通道照常，不受名单影响',
     );
-    // 准入层再直接验一次：operator 签发跳过两轴名单。
-    const operatorTurn = h.openTurn(KEY, { operator: true });
-    assert.equal(operatorTurn.ok, true, '操作者签发不受主动名单限制');
-    if (operatorTurn.ok) h.releaseTurn(KEY, operatorTurn.grant.id);
+    assert.ok(h.openTurn(KEY, {operator:true}).ok);
   } finally {
     await h.close();
   }
@@ -162,7 +152,7 @@ test('无限潜水不封锁主动机会，有限租约按 ISO 到期时间判断
   } finally { await h.close(); }
 });
 
-test('主动关闭后，定时唤醒不能借用未读点名或沿用撤权前的发送许可', async () => {
+test('主动关闭后，定时唤醒不能借用未读点名或复活撤权前的发送请求', async () => {
   const h = await bridgeHarness();
   const key = 'qq:group:456';
   try {
@@ -170,7 +160,6 @@ test('主动关闭后，定时唤醒不能借用未读点名或沿用撤权前�
     h.state.defaults.proactive = { mode: 'deny', entries: [] };
     const st = h.getSocialV2State(key);
     h.appendSocialV2Message(key, '甲', '在吗', '在吗', false, 1, [], '123', [], { direct: 'at', time: Date.now() });
-    assert.equal(h.openTurn(key, {}).ok, true);
     const guard = h.captureSendGuard(key);
     guard();
     h.state.defaults.proactive = { mode: 'allow', entries: [] };
@@ -181,7 +170,7 @@ test('主动关闭后，定时唤醒不能借用未读点名或沿用撤权前�
     assert.equal(h.calls.prompts.length, 0);
     await h.deliverWakeV2(key, 'atMention');
     assert.equal(h.calls.prompts.length, 1);
-    assert.throws(guard, '新一轮许可不能被旧队列借用');
+    assert.throws(guard, '重新开放不能复活旧请求');
   } finally { await h.close(); }
 });
 

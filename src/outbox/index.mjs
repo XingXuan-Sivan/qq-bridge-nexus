@@ -34,6 +34,12 @@ export function platformOfKey(key) {
   return head.split('@')[0] || '';
 }
 
+// 调用已发起后，只有平台明确拒收才可以重试。
+export function classifySendError(error) {
+  const rejected = error?.code === 'outbound_failed' && !error.uncertain && error.outcome !== 'unknown';
+  return rejected ? 'failed' : 'unknown';
+}
+
 function clamp(value, min, max) {
   return Math.min(Math.max(value, min), max);
 }
@@ -155,6 +161,7 @@ export function planOutboundMessages(messages, sendPolicy = {}, { random = Math.
  * @param {(job: object) => Promise<void>} [options.sendTyping]
  */
 export function createOutbox({
+  journal = null,
   deliver = async () => { throw new Error('outbox: 未配置 deliver'); },
   onFailure = null,
   onDone = null,
@@ -227,11 +234,19 @@ export function createOutbox({
     const sent = [];
     bump(key, 'inflight', 1);
     let outcome;
+    let dispatched = false;
+    let cancelled = false;
+    const offset = opts.resume?.sent ?? 0;
+    const storage = (opts.delivery || opts.resume) ? journal : null;
+    const guard = () => {
+      try { opts.guard?.(); }
+      catch (error) { cancelled = true; throw error; }
+    };
     try {
-      for (let index = 0; index < steps.length; index += 1) {
+      for (let index = offset; index < steps.length; index += 1) {
         const step = steps[index];
         if (Number(step?.delayMs) > 0) await sleep(Number(step.delayMs));
-        if (typeof opts.guard === 'function') opts.guard();
+        guard();
         // 媒体预处理（读文件、内联 base64）放在会话链、平台链之外：
         // 它再慢也只拖住这个会话，不占平台的发送窗口。
         const prepared = typeof step?.prepare === 'function'
@@ -244,9 +259,13 @@ export function createOutbox({
             log(`[outbox] ${key} 正在输入提示发送失败（不影响正文）：${error?.message ?? error}`);
           }
         }
-        const result = await physical(platform, () => (typeof step?.run === 'function'
-          ? step.run({ key, platform, handle, index, prepared })
-          : deliver({
+        const result = await physical(platform, () => {
+          guard();
+          storage?.start(handle, index);
+          dispatched = true;
+          if (typeof step?.run === 'function') return step.run({ key, platform, handle, index, prepared, guard });
+          return deliver({
+            guard,
             key,
             platform,
             handle,
@@ -257,16 +276,25 @@ export function createOutbox({
             atUserId: step?.atUserId ?? opts.atUserId,
             timeoutMs: step?.timeoutMs ?? opts.timeoutMs,
             audit: step?.audit ?? opts.audit,
-          })), key, opts.guard);
+          });
+        }, key, guard);
+        storage?.confirm(handle, index, result?.messageId);
+        dispatched = false;
         sent.push({ kind: step?.kind ?? 'send', messageId: result?.messageId ?? null, result });
       }
-      outcome = { ok: true, handle, sent };
+      outcome = { ok: true, handle, sent, offset, status: 'delivered' };
       bump(key, 'done', 1);
       try { onDone?.(outcome); } catch (error) { log(`[outbox] onDone 失败：${error?.message ?? error}`); }
     } catch (error) {
-      outcome = { ok: false, handle, sent, error };
+      // 发起调用之后，只有适配器明确确认未接收的失败才可重试。
+      const code = error?.code;
+      const blocked = cancelled || ['delivery_cancelled', 'outbound_blocked', 'outbound_dropped'].includes(code);
+      const status = blocked ? 'cancelled' : dispatched ? classifySendError(error) : 'failed';
+      try { storage?.fail(handle, status); }
+      catch (cause) { log(`[outbox] 回执写入失败 ${handle}：${cause.message}`); }
+      outcome = { ok: false, handle, sent, offset, status, error };
       bump(key, 'failed', 1);
-      const failure = { at: new Date(now()).toISOString(), key, handle, error, sent, plan: opts.plan ?? null };
+      const failure = { at: new Date(now()).toISOString(), key, handle, error, sent, offset, status, attempt: opts.resume?.attempts ?? 1, plan: opts.plan ?? null };
       try { onFailure?.(failure); } catch (hookError) { log(`[outbox] onFailure 失败：${hookError?.message ?? hookError}`); }
       log(`[outbox] ${key} 句柄 ${handle} 投递失败：${error?.message ?? error}`);
     } finally {
@@ -280,6 +308,17 @@ export function createOutbox({
     if (!key) return Promise.reject(new Error('outbox: 会话 key 不能为空'));
     if (!Array.isArray(steps) || steps.length === 0) return Promise.reject(new Error('outbox: 没有要发送的内容'));
     const handle = opts.handle ?? newHandle();
+    if (opts.delivery || opts.resume) {
+      if (!journal) throw new Error('持久化出站未配置');
+      const row = opts.resume;
+      if (row) {
+        if (row.key !== key || row.handle !== handle || row.total !== steps.length || row.sent >= steps.length ||
+            (opts.delivery && opts.delivery.binding !== row.binding)) throw new Error('出站计划与回执不一致');
+      } else {
+        journal.accept({ ...opts.delivery, handle, key, total: steps.length });
+      }
+    }
+    try { opts.onAccepted?.(handle); } catch (error) { log(`[outbox] onAccepted 失败：${error.message}`); }
     bump(key, 'queued', 1);
     chainSeq.set(key, (chainSeq.get(key) ?? 0) + 1);
     const previous = sessions.get(key) ?? Promise.resolve();
@@ -337,7 +376,7 @@ export function createOutbox({
     if (!steps.length) return { ok: false, handle, error: '没有可发送的内容' };
     // 后台方案必须自己吞掉 rejection：句柄已经回给模型了，这里再抛只会变成
     // unhandledRejection，把「没发出去」变成「进程报错」。
-    enqueue(key, steps, { ...opts, handle, plan }).catch(() => {});
+    enqueue(key, steps, { ...opts, handle, plan: opts.plan ?? plan }).catch(() => {});
     return { ok: true, handle, queued: true, steps: steps.length };
   }
 
@@ -356,8 +395,7 @@ export function createOutbox({
    * 这个会话的出站队列什么时候空？
    *
    * 兑现条件：此刻链上排的方案都已结束，且期间没有新方案入链。队列本来就空时
-   * 立刻兑现（下一个微任务）。分条投递是后台跑的（0.8–6 秒/条），回合收尾要等它，
-   * 否则第 2 条起就会在许可校验处拿 no_grant。
+   * 立刻兑现（下一个微任务）。
    */
   function whenIdle(key) {
     const wait = () => {

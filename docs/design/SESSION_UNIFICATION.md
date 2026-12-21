@@ -1,6 +1,6 @@
 # 会话模型统一：身份 · 准入 · 节奏
 
-> 状态：✅ 已实现（`src/session/` 的 `key` / `directory` / `behavior` / `pace` / `admission`，`src/inbox/`、`src/turn/`、`src/outbox/`、`src/scheduling/`）。行为只有「平台默认 + 会话覆盖」一条链（§5）；一轮的终点由回合契约收口（§13）；许可生命周期见 §12。
+> 状态：✅ 已实现（`src/session/` 的 `key` / `directory` / `behavior` / `pace` / `admission`，`src/inbox/`、`src/turn/`、`src/outbox/`、`src/scheduling/`）。行为只有「平台默认 + 会话覆盖」一条链（§5）；一轮的终点由回合契约收口（§13）；发言边界见 §12。
 
 ## 0. 一句话
 
@@ -25,9 +25,9 @@
 | --- | --- | --- |
 | 身份文法 | `src/session/key.mjs` | `<platform>[@<account>]:<type>:<id>`，只此一种；类型必须是平台声明过的；不合法即失败 |
 | 形状词汇 | 同上 | `group` / `direct` / `temp` 三个**内核语义**；类型→形状的映射由平台声明，核心不再写别名表 |
-| 名单与准入 | `src/session/access.mjs`、`admission.mjs` | 两轴名单 + 许可；判据只看会话状态与名单 |
+| 名单与准入 | `src/session/access.mjs`、`admission.mjs` | 两轴名单与回复依据；判据只看会话状态与名单 |
 | 节奏闸门 | `src/session/pace.mjs`（新） | 冷却、选择性沉默、在场窗口、试探冷却；只让 bot 更少说，不让它更多说 |
-| 管道 | `src/bridge.js` | 入站 → 标注 → 缓冲 → 触发 → 签发 → 节奏 → 渲染 → 回合 → 出站，各一步 |
+| 管道 | `src/bridge.js` | 入站 → 标注 → 缓冲 → 触发 → 唤醒判定 → 节奏 → 渲染 → 回合 → 出站，各一步 |
 | 出站 | `bridge.js` 的 `sendAllowed` / `captureSendGuard` | 唯一守卫，覆盖 9 个下层出口 + 工具发送入口 |
 | 入站 | `src/inbox/index.mjs` | 事件流 `state/inbox/<platform>/<type>/<id>/`：追加、折叠摘要、游标与 `inbox_snapshot` 读口；影子双写，`st.unread` 仍是「回不回」的真相 |
 | 回合 | `src/turn/index.mjs` | 一轮的打开 / 触碰 / 收尾：三级收敛、`deferred` 定时器、`turn_finish` 的准入判断（§13） |
@@ -59,11 +59,11 @@
  2 标注   classifyDirect               → directKind（private/at/quote/keyword 或 null）
  3 缓冲   写 unread                     → 唯一真相（不再有 recentMessages / silentContext）
  4 触发   wakeOf(st, event)             → reason（读调度段 trigger.events，只描述「谁在叫我」）
- 5 签发   openTurn                     → 能不能说（名单 + 静默 + operator）
+ 5 唤醒   openTurn                      → 是否调度
  6 节奏   paceVerdict                  → 现在合不合适说（冷却 / 选择性沉默 / 冷场 / 试探去重）
  7 渲染   buildTurnPrompt               → 上下文 + 人格 + 黑话 + 「看到但没回」
  8 回合   agentPort.prompt              → 一轮
- 9 出站   sendAllowed → checkSend        → 唯一守卫
+ 9 出站   speakingAccess                → 会话身份、权限与回复依据
 ```
 
 五个权威，各管一件事，互不越界：
@@ -75,7 +75,7 @@
 | `behaviorOf` | 这个会话按什么语感行动 | `platform.yml` 的 `behavior` 段（两组）+ 会话覆盖 + 内核兜底 |
 | `paceVerdict` | 现在该不该说 | 调度段 `pacing` / `spin` + 会话节奏状态 |
 | `buildTurnPrompt` | 说什么 | 行为 `delivery` + 人格 + 未读 |
-| `checkSend` | 这条能不能发出去 | 本轮许可 |
+| `speakingAccess` | 能否发言 | 名单和会话内的回复依据 |
 
 ## 4. 身份
 
@@ -213,7 +213,7 @@ deliverPromptNow:
   admission = openTurn(...)              // 5 能不能说
   if (!admission.ok) → 拒绝，不启动回合
   pace = paceVerdict(...)                // 6 现在该不该说
-  if (pace.action === 'hold') → 释放许可、不启动回合、不花 token
+  if (pace.action === 'hold') → 不启动回合、不花 token
   否则 → 渲染 → 回合
 ```
 
@@ -265,7 +265,7 @@ deliverPromptNow:
 | v1：上下文块 / 摘要投喂 | `buildTurnPrompt`（唯一渲染器） | 保留 |
 | v1：回复延迟 2–8s | `pacing.replyDelayMs` | 保留 |
 | v1：`isDirectAddress` / `isMustReplyText` | `classifyDirect` + `trigger.events.name`/`trigger.events.question` | 保留为可开字段 |
-| v2：唤醒管道（触发源 → 签发 → 渲染 → 预算） | 原样并入唯一管道，命名不再叫 `reserved2` | 保留 |
+| v2：唤醒管道（触发源 → 唤醒判定 → 渲染 → 预算） | 原样并入唯一管道，命名不再叫 `reserved2` | 保留 |
 | 三条路各自的准入前判断、三套队列、三套计时器 | 删除 | 不保留 |
 
 ## 8. 一次性改动清单
@@ -357,27 +357,13 @@ deliverPromptNow:
 | `state/` 大面积重写写坏 | 先整体复制到 `state.backup-<日期>/`（临时，验证后删），再重写 |
 | `qq:direct:*` 等历史 key 失效 | 属于本次目标；重写前先跑扫描清单并存到临时文件，核对条数 |
 | 删 v1 后「在场参与」手感差异 | 由 `pace` 的在场窗口与选择性沉默覆盖；手感参数写在该平台的 `behavior` 段里，可现场调 |
-| 慢回合（长工具链）里许可被 TTL 提前作废 | `turnOpen` 期间不看 TTL；回合结束、重置或换代时撤销许可 |
+| 长任务跨越多个回合 | 发送依据独立于调度，每步复核会话权限 |
 | `bridge.js` 大改回归 | 每完成一步跑 `node --check` + 关键套件；全量在合并前一次性跑 |
 | 平台声明改动影响第三方连接器 | 契约 §4 变更写进 `interface-platform/docs/CONTRACT.md`，并在 CHANGELOG 写明 |
 
-## 12. 许可生命周期与轮次边界
+## 12. 发言与回合边界
 
-**术语**：一轮（turn）＝从 `deliverPromptNow` 受理成功、签发许可起，到回合结束事件到达、且这个会话的出站队列排空为止。
-
-本节只记**与轮次边界有关**的部分；许可的形状、签发/校验的唯一性、拒绝码的完整定义见 `docs/spec/SESSION_ADMISSION.md` §4，两处不一致时以该文为准。
-
-- **L1 签发唯一**：只在 `deliverPromptNow` 里调用 `openTurn()`；签发前先过 `behaviorBlocks`（行为层阻断）与手动静默。许可形状 `{ id, key, axis, basis, issuedAt, ttl, generation }`。
-- **L2 校验唯一**：只在 `sendAllowed()`（内部 `checkSend()`）里校验，对每一次实际出站独立校验，不缓存结果、不在别处补判。
-- **L3 生命周期**：
-  1. 受理成功即签发；许可带 `turnOpen` 标记，回合进行中不受 TTL 约束（TTL 只约束「没有回合挂着」的许可）；重连时只依据同一回合的结束记录收尾。
-  2. 回合结束（mux 的 `ended`、模型显式收尾）→ **等这个会话的出站队列排空再释放**：分条投递是后台跑的（句柄先回，条间 0.8–6 秒），立刻撤许可会让第 2 条起被判 `no_grant`、整条方案失败。实现是 `releaseTurnWhenDrained(key)`（`outbox.whenIdle()` → `releaseTurn(key, grantId)`），只按 grant id 释放，排队期间被新回合顶掉就什么都不做。
-  3. 投递未开始（`result.ok === false`、抛错、被 `pace` hold）→ 立即释放，不留空许可。
-  4. 名单变更（`bumpGeneration`）→ 立刻作废所有在途许可，后续出站一律 `superseded`，不中途换判据。
-- **L4 操作者通道**：operator 请求遇到未过期的同会话许可时复用（`reused: true`），不顶掉进行中的回合；只有真正新签的那次在结束时释放。owner 私聊在**范围层**永久豁免（`canEverRun` 恒真），理由与边界见 `docs/spec/SESSION_ADMISSION.md` §4.6——它是运维通道，发什么仍受许可约束。
-- **L5 拒绝码**：签发侧 `denied_behavior` / `denied_silent` / `denied_both` / `denied_directed` / `denied_invalid_key`；出站侧 `no_grant` / `expired` / `superseded` / `denied_target`。每个码的日志都带 `reason` 与 `basis`。
-- **L6 一轮一许可**：不许用上一轮的许可授权下一轮，也不许一个许可覆盖多个回合（同会话串行）。
-- **L7 非法标识**：任何入口收到非规范 key 一律 `denied_invalid_key` 并拒绝，不猜测、不回退。
+按会话身份、当前权限和指向校验发言。回合结束不取消队列，停用和会话变更阻止旧发送。完整契约见 [准入与投递](../spec/SESSION_ADMISSION.md)。
 
 ## 13. 回合契约、台账与游标
 
@@ -393,7 +379,7 @@ deliverPromptNow:
 | 2 | 适配器回执 `turn/end` | `turn/end` | `silent` | 适配器报的结束，不是模型表态 |
 | 3 | 重连确认同一回合已结束 | `snapshot` | `unknown` 或 `failed` | 只收尾，不重发快照里的历史回复 |
 | — | 同会话开了新回合 | `superseded` | `unknown` | 旧回合作废，不推进游标 |
-| — | 会话重置或退役 | `retired` | `unknown` | 旧许可失效 |
+| — | 会话重置或退役 | `retired` | `unknown` | 旧会话身份失效 |
 | — | 正常退出 | `shutdown` | `unknown` | 结束本地记账 |
 
 `terminal` 全集是 `replied` / `silent` / `deferred` / `failed` / `timeout` / `unknown`；只有前三个算「有交代」。`via` 记录上表中实际发生的收尾来源。
@@ -415,7 +401,7 @@ deliverPromptNow:
 | `until` 解析不出或越界 | 夹到 `[minQuietMs, max(minQuietMs, maxQuietMs \|\| DEFERRED_MAX_MS)]`；彻底解析不出则 `silent` |
 | 没有在途回合 | 409「当前没有进行中的回合」 |
 
-成功后按顺序：`acknowledgeMessagesV2(st, readThroughSeq)` → 清 `pendingWakeKeys`、撤许可 → `noActionCount = 0` → `ensureWakeableV2()` → 落盘；响应 `{ok, key, terminal, readThroughSeq, deferred:{untilAt, onEvent}|null}`。
+成功后按顺序：`acknowledgeMessagesV2(st, readThroughSeq)` → 清 `pendingWakeKeys` → `noActionCount = 0` → `ensureWakeableV2()` → 落盘；响应 `{ok, key, terminal, readThroughSeq, deferred:{untilAt, onEvent}|null}`。
 
 ### 13.3 台账 `state/turn-log.jsonl`
 

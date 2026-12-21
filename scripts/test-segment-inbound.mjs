@@ -55,7 +55,6 @@ await test('段内普通消息直达调度器，不再攒到 3 条', async () =>
     // 第一条入站会被当成 bootstrap（只叫一次醒），这里先记成已发过，免得吃掉这条消息。
     h.getSocialV2State(KEY).bootstrapSent = true;
     // 造出「刚说完话、还在段里」的现场：开一轮 → 收尾成 replied（调度器起段）。
-    assert.equal(h.openTurn(KEY, { operator: true }).ok, true);
     h.turns.open(KEY, { reason: 'direct' });
     h.turns.finish(KEY, { terminal: 'replied' });
     const before = h.wakeScheduler.stateOf(KEY);
@@ -80,20 +79,18 @@ await test('段内普通消息直达调度器，不再攒到 3 条', async () =>
   }
 });
 
-await test('断线期间的同一回合结束才释放占用，旧快照不影响长任务，退役撤销发送许可', async () => {
+await test('断线期间的同一回合结束才释放占用，旧快照不影响长任务，退役取消旧发送', async () => {
   const h = await bridgeHarness();
   try {
     h.setMode('reserved2');
     await h.ensureSession(KEY);
     const sessionId = h.sessions.get(KEY);
     const begin = turn => {
-      const { grant } = h.openTurn(KEY, { operator: true });
-      h.markTurnOpen(KEY, grant.id);
-      h.turns.open(KEY, { sessionId, grantId: grant.id });
+      h.turns.open(KEY, {sessionId});
       h.trackTurnEvent(sessionId, { kind: 'turn-start', sessionId, turn });
-      return grant;
+      return h.captureSendGuard(KEY);
     };
-    const grant = begin(3);
+    const check = begin(3);
     const snapshot = turn => h.rebuildInFlightCollector({ sessionId, records: [
       { kind: 'turn-start', turn }, { kind: 'turn-end', turn, reason: { kind: 'completed' } },
     ] });
@@ -102,12 +99,12 @@ await test('断线期间的同一回合结束才释放占用，旧快照不影�
     snapshot(3);
     await h.flushOutbox();
     assert.equal(h.turns.get(KEY), null);
-    assert.equal(h.checkSend(grant, KEY).ok, false);
+    assert.doesNotThrow(check);
     assert.equal(h.calls.outbound.length, 0);
     const current = begin(4);
     h.retireSession(KEY);
     assert.equal(h.turns.get(KEY), null);
-    assert.equal(h.checkSend(current, KEY).ok, false);
+    assert.throws(current);
   } finally { await h.close(); }
 });
 

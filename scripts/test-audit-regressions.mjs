@@ -77,9 +77,7 @@ await test('R2 say 失败不阻塞回合：先回句柄，失败进台账并保�
     // 发送工具只对 Agent 会话开放；统一会话模型下判据是 agentPresetOf(key)==='agent-default'
     // （旧模型里靠 behavior:'none' 的等价物，见 src/bridge.js:4245 isAgentSession → :4240 passthroughOf）。
     h.state.profiles['qq:group:456'].agentPreset = 'agent-default';
-    // 写接口仍由 sendAllowed 把关（src/session/admission.mjs checkSend）：先签一张本轮许可，
     // 旧模型里靠「二代仿真模式」自动放行的那一层已经随模式概念删除。
-    assert.equal(h.openTurn('qq:group:456', { operator: true }).ok, true, '先签一张本轮许可');
     const st = h.getSocialV2State('qq:group:456');
     let handle = '';
     await withServer(h, async (port) => {
@@ -296,8 +294,6 @@ await test('R15 /api/send/* 失败时向调用方返回网关原因', async () =
     h.ensureSessionProfile('qq:private:123');
     h.state.profiles['qq:private:123'].agentPreset = 'agent-default';
     // /api/send/* 仍要求 agent token + sendAllowed（准入），不再有「模式」自动放行：
-    // 先签一张操作者许可，发送失败才会走到 500 的 catch 分支。
-    assert.equal(h.openTurn('qq:private:123', { operator: true }).ok, true, '先签一张本轮许可');
     const st = h.getSocialV2State('qq:private:123');
     await withServer(h, async (port) => {
       const res = await call(port, '/api/send/private', {

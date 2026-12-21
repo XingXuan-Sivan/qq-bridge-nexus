@@ -15,6 +15,7 @@ import { createAuditLog } from './audit.mjs';
 import { createPromptRegistry } from '../runtime/prompt-nodes.mjs';
 import { preparePrompt as runPreparePrompt } from '../runtime/prompt-prepare.mjs';
 import { createHostApi } from './host-api.mjs';
+import { CONVERSATION_MAX_INPUT } from './agent-tasks.mjs';
 import { registerPluginGroup, unregisterPlugin as unregisterPluginActions } from '../actions/registry.mjs';
 import { stageFromDirectory, stageFromZip, discardStaging, moveDirToTrash } from './install.mjs';
 // 段形状校验用中立段模块：插件 onOutboundTransform 返回的段必须过同一道校验，
@@ -449,9 +450,9 @@ export async function createPluginKernel({ rootDir, builtinRoot = null, stateDir
     return entry;
   }
 
-  function normalizeAgentText(text, exact = false) {
+  function normalizeAgentText(text, exact = false, limit = AGENT_TEXT_MAX) {
     if (typeof text !== 'string' || !text.trim()) throw new Error('Agent 文本不能为空');
-    if (text.length > AGENT_TEXT_MAX) throw new Error(`Agent 文本不超过 ${AGENT_TEXT_MAX} 字`);
+    if (text.length > limit) throw new Error(`Agent 文本不超过 ${limit} 字`);
     return exact ? text : text.trim();
   }
 
@@ -489,24 +490,31 @@ export async function createPluginKernel({ rootDir, builtinRoot = null, stateDir
     const attempt = query === undefined ? undefined : agentAttempt(query);
     const result = deps.agentInfo?.(pluginId, key, attempt);
     if (result?.then) return result.then(value => { lifetime.throwIfAborted(); return value; });
-    return result ?? (attempt ? null : {task:false, maxInput:AGENT_TEXT_MAX, reason:'Agent 尚未就绪'});
+    return result ?? (attempt ? null : {task:false, maxInput:AGENT_TEXT_MAX, reason:'Agent 尚未就绪',
+      conversation:false,conversationMaxInput:CONVERSATION_MAX_INPUT,conversationReason:'Agent 尚未就绪'});
   }
 
   function agentOptions(options, session = false) {
-    const task = options?.mode === 'task' && !session;
-    const allowed = task ? ['key','label','timeoutMs','mode','operation','attempt','title','signal']
+    const conversation = !session && options?.mode === 'conversation';
+    const tracked = conversation || (!session && options?.mode === 'task');
+    const allowed = tracked ? ['key','label','timeoutMs','mode','operation','attempt','title','signal',
+      ...(conversation ? ['channel'] : [])]
       : session ? ['key','label','preset'] : ['key','label','preset','timeoutMs'];
     agentFields(options, allowed);
-    const key = agentKey(task ? options.key : options.key ?? (session ? 'session' : 'ask'));
+    const key = agentKey(tracked ? options.key : options.key ?? (session ? 'session' : 'ask'));
     const label = agentDisplay(options.label ?? '',40);
     const {timeoutMs = 120000} = options;
     if (!Number.isInteger(timeoutMs) || timeoutMs < 1000 || timeoutMs > 300000) throw new Error('Agent 超时无效');
-    if (task) {
+    if (tracked) {
       const title = agentDisplay(options.title,80);
+      if (conversation && (typeof options.channel !== 'string' || !/^[a-f0-9]{64}$/.test(options.channel))) {
+        throw new Error('Agent 会话分区无效');
+      }
       if (!title || !label || (options.signal !== undefined && !(options.signal instanceof AbortSignal))) {
         throw new Error('Agent 任务选项无效');
       }
-      return {mode:'task',key,label,title,timeoutMs,...agentAttempt(options)};
+      return {mode:conversation ? 'conversation' : 'task', key,label,title,timeoutMs,
+        ...(conversation ? {channel:options.channel} : {}),...agentAttempt(options)};
     }
     const preset = agentDisplay(options.preset ?? '',80);
     return {key,label,preset,timeoutMs};
@@ -517,32 +525,33 @@ export async function createPluginKernel({ rootDir, builtinRoot = null, stateDir
     assertActivePlugin(pluginId, 'ctx.agent.ask');
     if (typeof deps.askAgent !== 'function') throw new Error('桥接没有提供 Agent 能力');
     const opts = agentOptions(options);
-    const task = opts.mode === 'task';
-    const prompt = normalizeAgentText(text, task);
+    const tracked = opts.mode === 'task' || opts.mode === 'conversation';
+    const prompt = normalizeAgentText(text, tracked, opts.mode === 'conversation' ? CONVERSATION_MAX_INPUT : AGENT_TEXT_MAX);
     const queued = agentBusy.has(pluginId);
     const startedAt = Date.now();
-    const timeout = task && AbortSignal.timeout(opts.timeoutMs);
-    const signal = task ? AbortSignal.any([lifetime,timeout,...(options.signal ? [options.signal] : [])]) : lifetime;
-    const trace = {plugin:pluginId,key:opts.key,mode:task ? 'task' : 'ask',chars:prompt.length,queued};
+    const timeout = tracked && AbortSignal.timeout(opts.timeoutMs);
+    const signal = tracked ? AbortSignal.any([lifetime,timeout,...(options.signal ? [options.signal] : [])]) : lifetime;
+    const trace = {plugin:pluginId,key:opts.key,mode:opts.mode ?? 'ask',chars:prompt.length,queued};
     try {
       // 只能由宿主冻结平台选择，插件选项不允许提供或覆盖该值。
-      const taskBinding = task ? deps.agentTaskBinding?.() : undefined;
-      if (task && !taskBinding) throw Error('Agent 任务绑定不可用');
+      const taskBinding = tracked ? deps.agentTaskBinding?.() : undefined;
+      if (tracked && !taskBinding) throw Error('Agent 任务绑定不可用');
       const result = await enqueueAgent(pluginId, () => {
-        if (task && taskBinding !== deps.agentTaskBinding()) throw Error('Agent 排队期间绑定已变更');
-        return deps.askAgent({ ...opts, pluginId, text:prompt, signal, ...(task ? {taskBinding} : {}) });
+        if (tracked && taskBinding !== deps.agentTaskBinding()) throw Error('Agent 排队期间绑定已变更');
+        return deps.askAgent({ ...opts, pluginId, text:prompt, signal, ...(tracked ? {taskBinding} : {}) });
       }, signal);
-      if (task && (!result?.executionRef || !result.usageRef || !result.model || result.finishReason !== 'stop'
-        || result.status !== 'completed' || !result.text?.trim())) throw new Error('Agent 未返回完整任务结果');
+      if (tracked && (!result?.executionRef || !result.usageRef || !result.model || result.finishReason !== 'stop'
+        || result.status !== 'completed' || !result.text?.trim()
+        || (opts.mode === 'conversation' && (!result.sessionRef || !result.workspaceRef)))) throw new Error('Agent 未返回完整任务结果');
       audit.append('agent-ask', { ...trace, ok:true, ms:Date.now()-startedAt,
-        ...(task ? {execution:result.executionRef.slice(-8), model:result.model} : {label:opts.label}) });
-      if (!task) return {text:String(result?.text ?? '')};
+        ...(tracked ? {execution:result.executionRef.slice(-8), model:result.model} : {label:opts.label}) });
+      if (!tracked) return {text:String(result?.text ?? '')};
       const {executionRef,usageRef,sessionRef,workspaceRef,model,finishReason,status} = result;
       return {text:result.text,executionRef,usageRef,sessionRef,workspaceRef,model,finishReason,status};
     } catch (error) {
       const reason = timeout?.aborted ? 'Agent 任务超时' : signal.aborted ? 'Agent 任务已取消' : 'Agent 调用失败';
       audit.append('agent-ask', {...trace,ok:false,ms:Date.now()-startedAt,reason});
-      if (task) throw new Error(reason);
+      if (tracked) throw new Error(reason);
       throw error;
     }
   }

@@ -534,7 +534,7 @@ export async function bridgeHarness({ config = {}, savedState, files = {}, globa
     types: readPlatformConversationTypes({ root: PLATFORMS_ROOT, id: cfg?.platform?.id ?? 'qq' }),
   });
   return {
-    ensureSession, resolvePresetName, deliverPrompt, drainPromptQueue,
+    ensureSession, resolvePresetName, refreshPresetList, deliverPrompt, drainPromptQueue,
     sendToQQ, callStickerAct, collectStickerV2: async (key, messageRef, options = {}) => {
       const result = await callStickerAct('sticker', 'collect_sticker', { messageId: messageRef, ...options }, { key });
       return { ...(result?.data ?? {}), ok: result?.ok, text: result?.text };

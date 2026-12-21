@@ -107,22 +107,25 @@ export const AGENT_EVENT_KINDS = Object.freeze([
  * 公共字段 `{ kind, sessionId }`；平台有回合编号时带上 `turn`（DSH 有，ACP 没有），
  * 收集器按 `turn` 分组、缺省按会话分组。其余字段按 kind：
  *
- *   turn-start  无附加字段。收到它才会建收集器 —— 其余事件不建，否则重连补发的
+ *   turn-start  `{ expectsInput?:true }` 表示输入事件会回显投递标识。收到它才会建收集器，
+ *               其余事件不建，否则重连补发的
  *               半截事件会留下永不收尾的收集器，而「会话是否繁忙」正是按它判断的。
- *   text        `{ delta }`：分片与整句都合法，收集器负责累加。
+ *   text        `{ delta, final?, interrupted?, model?, provider? }`。分片与整句都合法，收集器负责累加。
  *   reasoning   `{ delta }`。
  *   tool        `{ callId, name, phase:'start'|'update'|'end', args?, summary?, ok?, error? }`。
  *   permission  `{ requestId, callId, name, toolKind, reason, options }`：平台在等内核决定。
  *   question    `{ requestId, questions }`。
  *   usage       `{ turn, step, retry, seq, at, model, provider, usage }`：一次模型调用的用量样本。
  *               `retry` 由适配器按平台的重试信号算出，账本不再自己维护重试轴。
- *   notice      `{ notice, ... }`：平台说了件内核不一定关心的事（模型切换 / 流错误 / 模式变更）。
+ *   notice      `{ notice, ... }`。专用会话使用 `notice:'prompt-input'` 的 turn、requestId 核对输入。
+ *               其他通知包括模型切换、流错误与模式变更。
  *   compaction  `{ trigger:'agent'|'request', status?:'in_progress'|'completed', compactionId? }`：
  *               会话上下文被压缩（长历史被换成了摘要）。`agent` 是平台自己做的（适配器翻译
  *               平台通知，如 ACP 的 `compaction_update`），`request` 是桥接调 `compactSession`
  *               得到的回执。内核只认 `completed`：那时历史才真的被替换，长文本台账必须失效。
  *               平台没有这类通知时可以不产出 —— 能力差异由适配器声明，不伪造事件。
- *   turn-end    `{ reason: { kind:'completed'|'error'|'aborted', error? } }`。
+ *   turn-end    `{ reason: { kind:'completed'|'error'|'aborted', error? }, unconfirmed? }`。
+ *               只有明确完成且没有 unconfirmed 标志的回合可以交付专用会话答复。
  *   snapshot    `{ model?, baseline?: { tokenUsage, asOfSeq }, records }`：会话开场快照，
  *               `records` 是同形状的归一事件数组，只用于喂账本与重建进行中的回合。
  *

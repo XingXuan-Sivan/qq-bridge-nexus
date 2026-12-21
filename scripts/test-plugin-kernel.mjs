@@ -1741,3 +1741,57 @@ test('对话订阅复用插件派发队列，遵守会话权限、重载和停�
   await publish('omitted');
   assert.deepEqual(JSON.parse(fs.readFileSync(path.join(stateDir,'plugins','reader','seen.json'),'utf8')),['first','second']);
 });
+
+test('Agent 专用会话独立校验输入边界、路由、审计与队列选型',async()=>{
+  const {root,pluginsDir} = makeTempRoot();
+  writePlugin(pluginsDir,'demo', `
+export function activate(ctx) { globalThis.__conversationAgent = ctx.agent; }
+`,{permissions:['agent:ask'],hooks:[]});
+  let release, binding = 'original';
+  const sent = [];
+  const kernel = await startKernel(root,{deps:{
+    agentTaskBinding:()=>binding,
+    askAgent:async request=>{
+      sent.push(request);
+      if (!request.mode) return new Promise(resolve=>{release=()=>resolve({text:'done'});});
+      return {text:'private-answer',status:'completed',model:'tiny',executionRef:'e1',usageRef:'u1',
+        sessionRef:'s1',workspaceRef:'w1',finishReason:'stop',secret:'private-extra'};
+    },
+  }});
+  try {
+    await kernel.init();
+    const api=globalThis.__conversationAgent;
+    const opts={mode:'conversation',key:'extract',label:'private-label',title:'private-title',
+      operation:'private-op',attempt:'1',channel:'a'.repeat(64)};
+    for(const extra of [{channel:undefined},{channel:'A'.repeat(64)},{channel:'a'.repeat(63)},
+        {channel:['a'.repeat(64)]},{sessionId:'other'},{model:'other'},{preset:'other'},
+        {operation:''},{attempt:1},{key:undefined},{label:''},{title:''},{signal:{}},{mode:'task'}]) {
+      await assert.rejects(api.ask('private-input',{...opts,...extra}));
+    }
+    const long = ' 😀'.repeat(21845)+' ';
+    await assert.rejects(api.ask(long+'x',opts));
+    await assert.rejects(api.ask(long));
+    const {channel,...taskOpts}=opts;
+    await assert.rejects(api.ask(long,{...taskOpts,mode:'task'}));
+    const result=await api.ask(long,opts);
+    assert.equal(result.sessionRef,'s1');
+    assert.equal(result.text,'private-answer');
+    assert.equal(result.secret,undefined);
+    assert.equal(sent.length,1);
+    assert.equal(sent[0].text,long);
+    assert.equal(sent[0].channel,channel);
+    assert.equal(sent[0].mode,'conversation');
+    assert.equal(sent[0].taskBinding,'original');
+    const busy=api.ask('queue');
+    const queued=api.ask('private-queued',{...opts,attempt:'2'});
+    await new Promise(resolve=>setImmediate(resolve));
+    binding='changed';
+    release();
+    await busy;
+    await assert.rejects(queued);
+    assert.equal(sent.length,2);
+    const audit=fs.readFileSync(path.join(root,'state/logs/audit/plugins/audit.jsonl'),'utf8');
+    assert.doesNotMatch(audit,/private-|a{64}/);
+    assert.match(audit,/conversation/);
+  } finally {delete globalThis.__conversationAgent;await kernel.shutdown();fs.rmSync(root,{recursive:true,force:true});}
+});

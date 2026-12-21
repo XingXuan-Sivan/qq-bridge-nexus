@@ -44,6 +44,7 @@ function toPromptResult(response) {
       return {
         ok: true,
         accepted: result.value?.accepted === true,
+        ...(result.value?.accepted === false ? {rejected:true} : {}),
         isCommand: command !== undefined && command !== null,
         commandText: String(command?.text ?? ''),
         error: null,
@@ -184,13 +185,14 @@ export function createDshPort({ client, instance = 'dsh', approvals = new Map() 
     /**
      * 建会话（幂等由调用方保证，本方法只建一次）。
      *
-     * `params` 原样透传：`workspaceId` / `agentPreset` / `cwd` / `mcpServers` 都是
-     * 建会话时的合法输入，内核里没有哪一项是 DSH 专属的。
+     * 0.2.2 的 SessionCreateRequest 支持 workspaceId 或 cwd、agentPreset 与 sessionId。
+     * 不能指定 mcpServers，预设加载的工具由应用管理。
      */
     async ensureSession(params = {}) {
       const response = await client.sessions.create(params ?? {});
       const value = unwrap(response, 'sessions.create');
-      return { sessionId: String(value?.sessionId ?? ''), raw: response };
+      return { sessionId: String(value?.sessionId ?? ''),
+        ...(value?.agentPreset ? { agentPreset:value.agentPreset } : {}), raw: response };
     },
 
     /**
@@ -199,11 +201,11 @@ export function createDshPort({ client, instance = 'dsh', approvals = new Map() 
      * 传输级失败（401、网络、超时）照旧抛异常 —— 那不是「平台拒绝受理」，
      * 而是「这次调用根本没到」。两者的处理路径不同，不能混在同一个 `ok` 里。
      */
-    async prompt(ref, { content, mode = 'queue', requestId, task } = {}) {
+    async prompt(ref, { content, mode = 'queue', requestId, task, signal } = {}) {
       if (task) throw new AgentCapabilityError(agentId, 'task', 'prompt');
       const payload = { sessionId: sessionIdOf(ref), mode, content };
       if (requestId) payload.requestId = String(requestId);
-      return toPromptResult(await client.sessions.prompt(payload));
+      return toPromptResult(await client.sessions.prompt(payload,signal));
     },
 
     /** 取消当前回合并清空排队工作。 */
@@ -235,6 +237,7 @@ export function createDshPort({ client, instance = 'dsh', approvals = new Map() 
         sessionId: sessionIdOf(ref),
         title: String(title ?? ''),
       });
+      if (raw?.result?.ok === false) unwrap(raw, 'session.rename');
       return { raw };
     },
 

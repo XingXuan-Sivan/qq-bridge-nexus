@@ -331,7 +331,7 @@ const tests = [
   'test-platform-capabilities.mjs',
   // C5 AgentPort：中立动词 + 能力位 fail-closed（capability_unsupported 而不是 TypeError），
   // 以及 DSH 适配器把每个动词落到正确的 RPC（策略判定留在桥接）。
-  'test-agent-port.mjs', 'test-agent-tasks.mjs',
+  'test-agent-port.mjs', 'test-agent-tasks.mjs', 'test-agent-conversations.mjs',
   // S5 第二消费者：同一份能力档意图，DSH 编译成插件行、ACP 编译成 session/new 报文；
   // 两个执行体的认领差异（提示通道 / 对端权限档）必须可计算，不静默失真。
   // P1 Agent 侧插件化：owner 归属（同 owner 覆盖 / 换 owner 拒绝 / 按 owner 注销）、

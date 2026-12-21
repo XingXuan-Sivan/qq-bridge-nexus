@@ -59,6 +59,26 @@ export function createDshEventPlane({ getClient, approvals }) {
    */
   // 只有 DSH 知道 compress 对应历史替换。结果帧只带 callId，按会话匹配成功的调用。
   const compressions = new Map();
+  // user/message 只有 source.rpcId，没有 turn。按同一会话事件顺序归到最近打开的回合。
+  const openTurns = new Map();
+  // follow 只排队发送订阅请求。新专用会话等开场快照到达后才允许投递，
+  // 否则早回包可能全部落入历史。forget 只取消重连意愿，现有流仍然有效。
+  const ready = new Set();
+  const opening = new Map();
+  function follow(sessionId,{waitForSnapshot = false,signal} = {}) {
+    const stream = getClient().events;
+    if (!waitForSnapshot || ready.has(sessionId)) return stream.follow(sessionId);
+    signal.throwIfAborted();
+    const {promise,resolve,reject} = Promise.withResolvers();
+    const abort = ()=>reject(signal.reason);
+    signal.addEventListener('abort',abort,{once:true});
+    opening.set(sessionId,resolve);
+    try { stream.follow(sessionId); } catch (error) { reject(error); }
+    return promise.finally(()=>{
+      signal.removeEventListener('abort',abort);
+      opening.delete(sessionId);
+    });
+  }
   const retryAxis = new Map(); // sessionId -> { turn, step, retry, seq }
 
   /** 一条用量样本需要的全部字段（`turn/step` 缺失时返回 null：无从归属，记账会让实数失真）。 */
@@ -108,7 +128,16 @@ export function createDshEventPlane({ getClient, approvals }) {
     switch (event.type) {
       case 'turn/start':
         compressions.delete(sessionId);
-        return [{ kind: 'turn-start', sessionId, turn }];
+        openTurns.set(sessionId,turn);
+        return [{ kind: 'turn-start', sessionId, turn, expectsInput: true }];
+
+      case 'user/message': {
+        const source = event.data?.source;
+        if (!['user','retry'].includes(source?.kind)) return [];
+        // 不把用户正文转成聊天事件。专用会话仅用回显的标识校验输入归属。
+        return [{kind:'notice',sessionId,turn:openTurns.get(sessionId),notice:'prompt-input',
+          requestId:source.rpcId}];
+      }
 
       case 'assistant/chunk':
         // 流式分块与 assistant/message 是同一份内容的两种粒度，累加会让回复文本翻倍。
@@ -117,7 +146,11 @@ export function createDshEventPlane({ getClient, approvals }) {
       case 'assistant/message': {
         const out = [];
         const text = blocksToText(event.data?.message?.content);
-        if (text) out.push({ kind: 'text', sessionId, turn, delta: text });
+        const source = event.data?.message?.source;
+        if (text || event.data?.interrupted) out.push({ kind:'text',sessionId,turn,delta:text,final:true,
+          ...(source?.model ? {model:source.model} : {}),
+          ...(source?.provider ? {provider:source.provider} : {}),
+          ...(event.data?.interrupted ? {interrupted:true} : {}) });
         const usage = usageEvent(sessionId, event);
         if (usage) out.push(usage);
         return out;
@@ -131,10 +164,12 @@ export function createDshEventPlane({ getClient, approvals }) {
 
       case 'turn/end':
         compressions.delete(sessionId);
+        openTurns.delete(sessionId);
         return [{
           kind: 'turn-end',
           sessionId,
           turn,
+          ...(!event.data?.reason?.kind ? {unconfirmed:true} : {}),
           reason: event.data?.reason && typeof event.data.reason === 'object'
             ? event.data.reason
             : { kind: 'completed' },
@@ -215,12 +250,16 @@ export function createDshEventPlane({ getClient, approvals }) {
     const tokenUsage = values.tokenUsage;
     const records = [];
     compressions.delete(sessionId);
+    openTurns.delete(sessionId);
     // 记录按 seq 升序回放：重试轴与「进行中的回合」都依赖真实顺序。
     for (const entry of Array.isArray(snapshot.records) ? snapshot.records : []) {
       const wire = entry?.type === 'event' ? entry.event : entry;
       // 回放只恢复尚未完成的调用，历史压缩不能令已恢复的提示再次失效。
       records.push(...sessionEvents(sessionId, wire).filter(item => item.kind !== 'compaction'));
     }
+    // 自动重连可能先于下一次 follow。留一个事件循环让宿主先核对快照。
+    ready.add(sessionId);
+    if (opening.has(sessionId)) setImmediate(opening.get(sessionId));
     return {
       kind: 'snapshot',
       sessionId,
@@ -312,15 +351,18 @@ export function createDshEventPlane({ getClient, approvals }) {
       }
     } finally {
       approvals.clear();
+      ready.clear();
+      openTurns.clear();
     }
   }
 
   return {
     mux,
-    follow: (sessionId) => getClient().events.follow(sessionId),
+    follow,
     forget(sessionId) {
       compressions.delete(sessionId);
       retryAxis.delete(sessionId);
+      openTurns.delete(sessionId);
       return getClient().events.forget(sessionId);
     },
     sessionEvents,

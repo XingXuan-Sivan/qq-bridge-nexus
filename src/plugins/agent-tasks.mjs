@@ -1,8 +1,10 @@
-// ctx.agent 的一次性受限任务。共享工作区、端口、订阅和 Token 账本，绝不建立聊天映射。
-// SQLite 仅保存幂等索引与状态。候选始终按原请求号从应用读取，不把正文或凭据复制到本地。
+// ctx.agent 的受限任务和可复用专用会话。共享端口、订阅和 Token 账本，不建立聊天映射。
+// SQLite 只记幂等索引与状态。受限回执按请求号核验，普通回合的答复仅在内存短时保留。
 import fs from 'node:fs';
 import { createHash } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
+
+export const CONVERSATION_MAX_INPUT = 65536;
 
 // 旧记录只有 ask/session 槽位时无法证明用途或实例。保留待核对引用，不复用、也不按标签猜。
 export function migrateAgentBindings(store) {
@@ -46,16 +48,39 @@ function openIndex(file) {
     db.exec(`CREATE TABLE IF NOT EXISTS attempts(
       id TEXT PRIMARY KEY, scope TEXT NOT NULL, session TEXT, data TEXT NOT NULL,
       UNIQUE(scope,session))`);
+    // 严格任务的一会话一次尝试约束不变。专用会话的 attempts.session 留空，
+    // 独立维护归属与回合索引。退役只清除分区绑定，迟到事件仍能找到原调用。
+    db.exec(`CREATE TABLE IF NOT EXISTS conversations(
+        scope TEXT NOT NULL, session TEXT NOT NULL, partition TEXT UNIQUE, latest TEXT NOT NULL,
+        PRIMARY KEY(scope,session));
+      CREATE TABLE IF NOT EXISTS conversation_turns(
+        scope TEXT NOT NULL, session TEXT NOT NULL, turn INTEGER NOT NULL, attempt TEXT NOT NULL,
+        PRIMARY KEY(scope,session,turn))`);
     const get = db.prepare('SELECT data FROM attempts WHERE id=?');
+    const bySession = db.prepare('SELECT data FROM conversations c JOIN attempts a ON c.latest=a.id WHERE c.scope=? AND c.session=?');
+    const byPartition = db.prepare('SELECT data FROM conversations c JOIN attempts a ON c.latest=a.id WHERE c.partition=?');
+    const byTurn = db.prepare('SELECT data FROM conversation_turns t JOIN attempts a ON t.attempt=a.id WHERE t.scope=? AND t.session=? AND t.turn=?');
+    const newSession = db.prepare('INSERT INTO conversations VALUES (?,?,?,?)');
+    const advance = db.prepare('UPDATE conversations SET latest=? WHERE partition=? AND latest=?');
+    const retire = db.prepare('UPDATE conversations SET partition=NULL WHERE scope=? AND session=? AND latest=? AND partition IS NOT NULL');
+    const recordTurn = db.prepare('INSERT INTO conversation_turns VALUES (?,?,?,?)');
     const find = db.prepare('SELECT data FROM attempts WHERE scope=? AND session=?');
     const put = db.prepare('INSERT INTO attempts VALUES (?,?,?,?)');
     const update = db.prepare('UPDATE attempts SET session=?,data=? WHERE id=?');
     const decode = result => result ? JSON.parse(result.data) : null;
     return {
       get:id => decode(get.get(id)),
-      find:(scope,sid) => decode(find.get(scope,sid)),
+      find:(scope,sid) => decode(find.get(scope,sid) ?? bySession.get(scope,sid)),
+      previous:partition => decode(byPartition.get(partition)),
+      bind(row,partition,previous) {
+        if (!previous) newSession.run(row.scope,row.sessionRef,partition,row.id);
+        else if (!advance.run(row.id,partition,previous.id).changes) throw Error('会话绑定已变更');
+      },
+      retire:row => retire.run(row.scope,row.sessionRef,row.id),
+      recordTurn:row => recordTurn.run(row.scope,row.sessionRef,row.turn,row.id),
+      atTurn:(row,turn) => decode(byTurn.get(row.scope,row.sessionRef,turn)),
       insert:row => put.run(row.id,row.scope,null,JSON.stringify(row)),
-      save:row => update.run(row.sessionRef ?? null,JSON.stringify(row),row.id),
+      save:row => update.run(row.conversation ? null : row.sessionRef ?? null,JSON.stringify(row),row.id),
       close:() => db.close(),
     };
   } catch (error) { db.close(); throw error; }
@@ -88,6 +113,16 @@ export function createPluginAgentTasks({file,port,events,selection,workspace,occ
   const waiting = new Map();
   const releasing = new Map();
   const live = new Set();
+  const answers = new Map();
+  function forgetAnswer(id) {
+    clearTimeout(answers.get(id)?.timer);
+    answers.delete(id);
+  }
+  function keepAnswer(id,text) {
+    if (answers.size >= 128) forgetAnswer(answers.keys().next().value);
+    const timer = setTimeout(()=>forgetAnswer(id),600000).unref();
+    answers.set(id,{text,timer});
+  }
   let store = fs.existsSync(file) ? openIndex(file) : null;
   const scopeOf = pick => digest(file,port.id,pick.instance);
   const bindingOf = pick => digest(scopeOf(pick),pick.agentPreset,pick.provider,pick.model,
@@ -98,7 +133,8 @@ export function createPluginAgentTasks({file,port,events,selection,workspace,occ
 
   function capability() {
     const pick = selection();
-    const policy = port.taskPolicy();
+    let policy;
+    try { policy = port.taskPolicy?.(); } catch { policy = {reason:'平台隔离策略无法核实'}; }
     const limit = policy?.maxInput ?? 12000;
     const maxInput = Number.isInteger(limit) && limit > 0 ? Math.min(limit,12000) : 0;
     const supported = ['task','models','workspace','rename'].every(c=>port.supports(c)) && verified(policy);
@@ -106,7 +142,14 @@ export function createPluginAgentTasks({file,port,events,selection,workspace,occ
       : pick.ready === false ? 'Agent 尚未就绪'
       : !pick.instance || !pick.provider || !pick.model || !pick.agentPreset || !maxInput
         ? '平台预设、模型或输入上限无法核实' : '';
+    // 专用普通会话不要求 task 能力，也不承诺隔离。提供工作区及回合事件的应用即可使用。
+    const conversationReason = !port.supports('workspace') ? '当前平台不支持可见工作区'
+      : !port.supports('rename') || !port.supports('models') ? '平台不支持会话命名或模型选择'
+      : pick.ready !== true ? 'Agent 尚未就绪'
+      : !pick.instance || !pick.provider || !pick.model || !pick.agentPreset ? '平台预设或模型无法核实' : '';
     return {task:!reason,maxInput,model:pick.model,provider:pick.provider,priced:pick.priced === true,
+      conversation:!conversationReason,conversationMaxInput:CONVERSATION_MAX_INPUT,
+      ...(conversationReason ? {conversationReason} : {}),
       ...(reason ? {reason} : {})};
   }
 
@@ -131,12 +174,93 @@ export function createPluginAgentTasks({file,port,events,selection,workspace,occ
     return usageOwner(sessionRow(sessionId));
   }
 
+  // 专用会话没有强隔离保证。只把可核对的当次输入、文本和正常结束交给调用方。
+  // DSH 的人工输入与插件输入共用一条流，只有输入事件带请求号。
+  function conversationEvent(item,row,current) {
+    const sid = row.sessionRef;
+    const floor = current ? current.previousTurn : row.turn;
+    const drift = event => (event?.model && event.model !== row.model)
+      || (event?.provider && event.provider !== row.provider);
+    function invalidate(status = 'cancelled') {
+      store.retire(row);
+      if (current && row.status !== 'completed') {
+        row.violation = true;
+        transition(row,status);
+        current.resolve();
+      }
+    }
+    function charge(sample) {
+      if (!Number.isSafeInteger(sample.turn)) return;
+      const attempt = store.atTurn(row,sample.turn);
+      if (!attempt || (sample.requestId != null && sample.requestId !== attempt.executionRef)) return;
+      usage({...sample,sessionId:sid},usageOwner(attempt));
+    }
+
+    if (item.kind === 'snapshot') {
+      // 快照只补用量。出现尚未核对的活动回合时，既不从历史取答案也不再复用。
+      if (drift(item.model)) invalidate();
+      for (const record of item.records ?? []) {
+        if (record.kind === 'usage') charge(record);
+        if (record.turn != null && (floor == null || record.turn > floor)) invalidate();
+      }
+      return;
+    }
+    if (item.kind === 'permission' || item.kind === 'question') {
+      invalidate();
+      if (!occupied(sid) && port.supports('permission') && item.requestId) {
+        const decision = item.kind === 'permission' ? 'rejected'
+          : {answers:(item.questions ?? []).map(q=>({id:q.id,selected:[],custom:''}))};
+        void Promise.resolve().then(()=>port.respondPermission({sessionId:sid,requestId:item.requestId},decision)).catch(()=>{});
+      }
+      return;
+    }
+    if (item.kind === 'usage') charge(item);
+    if (floor != null && item.turn != null && item.turn <= floor) return;
+    if (['tool','compaction'].includes(item.kind) || item.interrupted || drift(item)) return invalidate();
+    const input = item.kind === 'notice' && item.notice === 'prompt-input';
+    if (!input && !['turn-start','text','turn-end','usage'].includes(item.kind)) return;
+    if (!current || row.status === 'preparing' || current.ended || !Number.isSafeInteger(item.turn)
+      || item.turn < 0 || (item.requestId != null && item.requestId !== row.executionRef)) return invalidate();
+    if (row.violation) return;
+    if (item.kind === 'turn-start') {
+      if (row.turn != null || (floor != null && item.turn !== floor+1)
+        || (item.expectsInput && floor == null && item.turn !== 1)) return invalidate();
+      row.turn = item.turn;
+      current.awaitInput = item.expectsInput === true;
+      if (!current.awaitInput) store.recordTurn(row);
+      transition(row,'running');
+      return;
+    }
+    if (row.turn !== item.turn) return invalidate();
+    if (input) {
+      if (!current.awaitInput || item.requestId !== row.executionRef) return invalidate();
+      current.awaitInput = false;
+      store.recordTurn(row);
+      return;
+    }
+    if (current.awaitInput) return invalidate();
+    if (item.kind === 'text') {
+      if (current.final || typeof item.delta !== 'string') return invalidate();
+      current.text += item.delta;
+      current.final = item.final === true;
+    }
+    if (item.kind === 'turn-end') {
+      if (item.unconfirmed || item.reason?.kind !== 'completed' || !current.text.trim()) return invalidate('failed');
+      current.ended = true;
+      current.resolve();
+    }
+  }
+
   // 即使请求回执丢失、等待者已经退出，违规仍使原尝试永久失效。
   // 所有这些事件都在进入聊天、审批与采集分支前截住。
   function event(item) {
     const sid = item?.sessionId;
     const row = sessionRow(sid);
     if (!row) return false;
+    if (row.conversation) {
+      conversationEvent(item,row,waiting.get(sid));
+      return true;
+    }
     if (item.kind === 'snapshot') {
       for (const record of item.records ?? []) event({...record,sessionId:sid});
       return true;
@@ -220,13 +344,26 @@ export function createPluginAgentTasks({file,port,events,selection,workspace,occ
     if (!row) return null;
     if (!valid(row)) return view({...row,status:'expired'});
     if (live.has(row.id)) return view(row);
+    if (row.conversation) {
+      if (terminal.has(row.status)) return view(row);
+      if (row.status === 'completed') {
+        const answer = answers.get(row.id);
+        return answer ? view(row,answer.text) : view({...row,status:'expired'});
+      }
+      // 重启后没有按请求号读取普通回合回执的能力。发送前崩溃可确定未投递。
+      return view({...row,status:row.status === 'preparing' ? 'failed' : 'unknown'});
+    }
     return reconcile(row);
   }
 
   async function ask(request) {
     const {pluginId,key,text,title,label,signal} = request;
     const id = identity(pluginId,key,request);
-    const fingerprint = digest(text,title,label);
+    const conversation = request.mode === 'conversation';
+    if (conversation && (typeof request.channel !== 'string' || !/^[a-f0-9]{64}$/.test(request.channel))) {
+      throw Error('Agent 会话分区无效');
+    }
+    const fingerprint = conversation ? digest(text,title,label,request.channel) : digest(text,title,label);
     const old = store?.get(id);
     if (old) {
       if (old.fingerprint !== fingerprint || !valid(old)) throw Error('任务内容或绑定不一致');
@@ -234,19 +371,23 @@ export function createPluginAgentTasks({file,port,events,selection,workspace,occ
       if (found.status === 'completed' && found.text) return found;
       throw Error('任务已登记，请核对执行状态');
     }
-    const cap = capability();
-    if (!cap.task || text.length > cap.maxInput) throw Error(cap.reason || '输入超过平台限额');
+    const checkCapacity = () => {
+      const cap = capability();
+      if (conversation ? !cap.conversation : !cap.task) throw Error(conversation ? cap.conversationReason : cap.reason);
+      if (text.length > (conversation ? cap.conversationMaxInput : cap.maxInput)) throw Error('输入超过平台限额');
+    };
     const pick = selection();
     const frozen = request.taskBinding ?? queueBinding(pick);
     const scope = scopeOf(pick);
     const ref = shortRef(digest(scope,id));
     const row = {id,scope,fingerprint,binding:bindingOf(pick),key:`plugin:direct:${pluginId}.${key}`,
       model:pick.model,provider:pick.provider,executionRef:'e-'+ref,usageRef:'u-'+ref,
-      started:Date.now(),status:'preparing'};
+      started:Date.now(),status:'preparing',...(conversation ? {conversation:true} : {})};
     const guard = () => {
       signal.throwIfAborted();
-      const current = capability();
-      if (row.violation || terminal.has(row.status) || frozen !== queueBinding() || !valid(row) || !current.task || text.length > current.maxInput) throw Error('任务绑定已变更');
+      checkCapacity();
+      if (row.violation || terminal.has(row.status) || frozen !== queueBinding() || !valid(row)
+        || (conversation && row.sessionRef && occupied(row.sessionRef))) throw Error('任务绑定已变更');
     };
     guard();
     store ??= openIndex(file);
@@ -264,13 +405,29 @@ export function createPluginAgentTasks({file,port,events,selection,workspace,occ
       if (!workspaceId) throw Error('缺少可见工作区');
       const {agentPreset,provider,model,reasoningEffort} = pick;
       const params = {provider,model,...(reasoningEffort ? {reasoningEffort} : {})};
-      const { sessionId:sid } = await port.ensureSession({workspaceId,agentPreset,task:true});
-      guard();
-      if (!sid || occupied(sid) || owner(sid)) throw Error('任务必须使用独立的新会话');
+      const partition = conversation && digest(pluginId,key,row.binding,request.channel);
+      let previous = conversation && store.previous(partition);
+      if (previous && (previous.status !== 'completed' || previous.workspaceRef !== workspaceId
+        || occupied(previous.sessionRef))) {
+        if (live.has(previous.id)) throw Error('会话仍有在途请求');
+        store.retire(previous);
+        previous = null;
+      }
+      let sid = previous?.sessionRef;
+      if (!sid) {
+        const created = await port.ensureSession({workspaceId,agentPreset,...(conversation ? {} : {task:true})});
+        guard();
+        sid = created.sessionId;
+        if (!sid || occupied(sid) || owner(sid)) throw Error('任务必须使用独立的新会话');
+        if (created.agentPreset && created.agentPreset !== agentPreset) throw Error('会话预设未生效');
+      }
       row.workspaceRef = workspaceId;
       row.sessionRef = sid;
+      if (conversation) store.bind(row,partition,previous);
       store.save(row);
-      const current = {row};
+      clearTimeout(releasing.get(sid));
+      releasing.delete(sid);
+      const current = {row,previousTurn:previous?.turn,text:''};
       const ended = new Promise(resolve => { current.resolve = resolve; });
       waiting.set(sid,current);
       await port.renameSession(sid,title);
@@ -278,23 +435,32 @@ export function createPluginAgentTasks({file,port,events,selection,workspace,occ
       const {selected} = await port.selectModel(sid,params);
       guard();
       if (!sameModel(selected,params)) throw Error('模型选择未生效');
-      const proof = await port.verifyTaskSession(sid,{workspaceId,agentPreset,...params,requestId:row.executionRef});
-      guard();
-      if (!verified(proof) || proof.sessionId !== sid || proof.workspaceId !== workspaceId
-        || proof.agentPreset !== agentPreset || !sameModel(proof,params) || occupied(sid)) throw Error('任务隔离核验失败');
-      await events.follow(sid);
+      if (!conversation) {
+        const proof = await port.verifyTaskSession(sid,{workspaceId,agentPreset,...params,requestId:row.executionRef});
+        guard();
+        if (!verified(proof) || proof.sessionId !== sid || proof.workspaceId !== workspaceId
+          || proof.agentPreset !== agentPreset || !sameModel(proof,params) || occupied(sid)) throw Error('任务隔离核验失败');
+      }
+      await events.follow(sid,conversation ? {waitForSnapshot:true,signal} : undefined);
       guard();
       if (row.turn != null) throw Error('会话并非空白');
       transition(row,'sending');
-      const result = await port.prompt(sid,{task:true,requestId:row.executionRef,signal,content:[{type:'text',text}]});
+      const result = await port.prompt(sid,{...(conversation ? {} : {task:true}),requestId:row.executionRef,signal,
+        content:[{type:'text',text}]});
       guard();
-      if (result?.ok !== true || result.accepted !== true || result.isCommand !== false) {
+      if (result?.ok !== true || result.isCommand !== false || result.rejected || (!conversation && result.accepted !== true)) {
         if (result?.accepted === false && result?.ok === false) transition(row,'failed');
         throw Error('平台受理未确认');
       }
       if (row.turn == null) transition(row,'accepted');
       await ended;
       guard();
+      if (conversation) {
+        if (!current.ended || !current.text.trim()) throw Error('未取得正常结束的会话回合');
+        transition(row,'completed');
+        keepAnswer(id,current.text);
+        return view(row,current.text);
+      }
       const found = await reconcile(row);
       guard();
       if (!found.text) throw Error('未取得匹配的任务回执');
@@ -307,7 +473,8 @@ export function createPluginAgentTasks({file,port,events,selection,workspace,occ
       else if (row.violation || signal.aborted || !valid(row) || frozen !== queueBinding()) {
         const timedOut = signal.reason?.name === 'TimeoutError';
         transition(row,timedOut && !row.violation && valid(row) && frozen === queueBinding() ? 'unknown' : 'cancelled');
-        const reply = await receipt(row);
+        // 普通可见会话无法按请求号取消。禁止误停用户随后在应用发起的回合。
+        const reply = conversation ? null : await receipt(row);
         if (['accepted','running'].includes(reply?.status) && !occupied(row.sessionRef)) {
           try { await bounded(port.cancel(row.sessionRef,{requestId:row.executionRef})); } catch {}
         }
@@ -317,7 +484,10 @@ export function createPluginAgentTasks({file,port,events,selection,workspace,occ
       signal.removeEventListener('abort',stop);
       live.delete(id);
       const sid = row.sessionRef;
-      if (sid && waiting.delete(sid)) {
+      if (sid && waiting.get(sid)?.row === row) {
+        if (conversation && row.status !== 'completed') store.retire(row);
+        waiting.get(sid).resolve();
+        waiting.delete(sid);
         // 保留短暂订阅以接收迟到用量。索引常驻，重放仍按原用途归属。
         const timer = setTimeout(() => {
           releasing.delete(sid);
@@ -331,6 +501,7 @@ export function createPluginAgentTasks({file,port,events,selection,workspace,occ
   return {ask,info,event,owner,queueBinding,close() {
     for (const [sid,timer] of releasing) { clearTimeout(timer); events.forget(sid); }
     releasing.clear();
+    for (const id of answers.keys()) forgetAnswer(id);
     store?.close();
     store = null;
   }};

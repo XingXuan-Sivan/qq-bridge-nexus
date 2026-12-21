@@ -377,11 +377,25 @@ ctx.actions.register({
 | --- | --- |
 | `ctx.agent.ask(text, { key, label, timeoutMs, preset })` | 一次性问答，返回 `{ text }`；文本 ≤12000 字，超时 1000–300000 ms（默认 120000） |
 | `ctx.agent.session({ key, label, preset })` | 多轮会话，返回 `{ sessionId, preset, workspace, prompt(text), close() }` |
-| `ctx.agent.info(key)` | 只读查询绑定和受限任务能力，返回 `task/maxInput/reason/model` |
+| `ctx.agent.info(key)` | 只读查询绑定与能力。专用会话看 `conversation/conversationMaxInput/conversationReason`，受限任务看 `task/maxInput/reason` |
+| `ctx.agent.ask(text, {mode:'conversation',key,channel,label,title,operation,attempt,timeoutMs,signal})` | 在专用可见会话内请求一轮，按分区复用历史，最多 65536 个 UTF-16 码元 |
 | `ctx.agent.ask(text, {mode:'task',key,label,title,operation,attempt,timeoutMs,signal})` | 请求一次隔离执行。只在 `task === true` 时使用 |
 | `ctx.agent.info(key, {operation,attempt})` | 只读核对同一尝试，未登记返回 `null`，成功返回原候选和计量引用 |
 
-`preset` 由桥接严格校验，未知即报错；每次调用写 `agent-ask` 审计。任务不能指定预设、真实会话或平台。禁止把不支持或未知状态降级成普通问答。详见[内核契约](../spec/PLUGIN_KERNEL.md)。
+专用会话适合允许在应用保留历史的插件处理。插件决定何时发问，用 `label` 命名插件工作区、`title` 命名会话。按来源和授权范围生成 64 位小写十六进制的 `channel` 摘要。授权范围变化时换分区。请勿在显示名或标识中写入私密材料。
+
+```js
+const key = 'extract';
+const info = await ctx.agent.info(key);
+if (!info.conversation) throw Error(info.conversationReason);
+if (text.length > info.conversationMaxInput) throw Error('输入过长');
+const answer = await ctx.agent.ask(text, {
+  mode: 'conversation', key, channel, label: '资料整理', title: '摘要提取',
+  operation, attempt, signal, timeoutMs: 120000,
+});
+```
+
+成功时取得 `answer.text`、`executionRef`、`usageRef`、`model`、`sessionRef` 与 `workspaceRef`。内部事件不转发到聊天。专用会话可能使用预设中的工具和上下文，要求强隔离时只能使用受限任务。两者均由宿主选择平台、模型和预设，不接受指定会话。每次调用写 `agent-ask` 审计。失败后先用原操作号与尝试号查询，`unknown` 可能已计费，`expired` 表示回执不可取。不要自动重发、降级或更换供应商。详见[内核契约](../spec/PLUGIN_KERNEL.md)。
 
 ## 10 自带页面
 

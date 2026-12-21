@@ -245,21 +245,28 @@ builtin-plugins/<id>/          # 或 plugins/<id>/
 
 **Agent 工具（`action:register`）**：插件在 `activate` 里调 `ctx.actions.register({ key, label, ops })` 声明一组工具，内核校验它与清单 `actions` 段完全一致后登记进 `src/actions/registry.mjs` 的插件表；工具和其它核心工具一样进提示词与 `/api/actions` 快照。一个插件最多一个组，`key` 不能与核心组或其他插件重名（冲突只拒绝该组、写 `action-denied` 审计，插件其余部分照常跑）。op 的 `params` 用项目同一份 zod 实例，`requires` 引用平台 `platform.yml` 声明的能力位。
 
-**Agent 调用（`agent:ask`）**：`ctx.agent` 三层，全部按插件串行（同一插件的调用排队，不同插件互不影响）：
+**Agent 调用（`agent:ask`）** 由 `ctx.agent` 按插件串行调度。同一插件的调用排队，不同插件互不影响。
 
 | API | 说明 |
 | --- | --- |
 | `ask(text, { key, label, timeoutMs, preset })` | 一次性问答，返回 `{ text }`；文本 ≤12000 字，超时 1000–300000 ms（默认 120000） |
 | `session({ key, label, preset })` | 多轮会话，返回 `{ sessionId, preset, workspace, prompt(text), close() }`；`sessionId` 只读（诊断用） |
-| `info(key)` | 只查当前能力与已有工作区，返回 `{task,maxInput,model?,provider?,priced?,reason?,workspace?}`，不创建应用会话 |
+| `info(key)` | 只查当前能力与已有工作区，返回 `{task,maxInput,reason?,conversation,conversationMaxInput,conversationReason?,model?,provider?,priced?,workspace?}`，不创建应用会话 |
+| `ask(text,{mode:'conversation',key,channel,label,title,operation,attempt,timeoutMs?,signal?})` | 在可见专用会话中执行一轮。成功时与下方受限任务返回相同字段 |
 | `ask(text,{mode:'task',key,label,title,operation,attempt,timeoutMs?,signal?})` | 受限一次请求。成功返回 `{status:'completed',text,executionRef,usageRef,model,finishReason:'stop',workspaceRef,sessionRef}` |
-| `info(key,{operation,attempt})` | 只按本插件、本用途核对，未登记返回 `null`。其余返回执行引用、计量引用、模型和状态，完成后可取回原结果 |
+| `info(key,{operation,attempt})` | 只按本插件、本用途核对，未登记返回 `null`。其余返回执行引用、计量引用、模型和状态。回执有效时可取回原结果 |
 
 `key` 是用途键，匹配 `^[a-z][a-z0-9_-]{0,31}$` 且不能与对象原型字段冲突。普通问答和多轮默认分别为 `ask`、`session`，同一用途复用同一实例的绑定。旧槽位缺用途或实例时保留为待核对。普通模式的 `preset` 由桥接严格校验。受限模式禁止传入预设、账号、平台或会话。标题和标签只供显示，分别最多 80、40 个 UTF-16 单元，不含控制符。操作号、尝试号均为字符串，匹配 `^[A-Za-z0-9._:-]{1,160}$`。完整输入最多 `maxInput` 个 UTF-16 单元且不超过 12000，不裁剪。超时 1000–300000 毫秒，涵盖队列，支持 AbortSignal。
 
-受限请求先登记再投递。状态为 `preparing/sending/accepted/running/completed/failed/unknown/cancelled/expired`。重复尝试只查证，不重新发问。相同身份不同内容一律拒绝。失败后先查状态，`unknown` 可能计费，不能自行重试。任务审计只含插件、用途、阶段、短号、模型、长度、排队、耗时和脱敏故障。索引 `state/plugin-agent-tasks.sqlite` 不存输入、候选或访问令牌。计量沿用 Token 账本，按 `plugin:direct:<pluginId>.<key>` 和 `usageRef` 关联步骤、重试与迟到用量。内部事件不进入聊天和对话订阅。
+**专用会话** 只在 `conversation === true` 时可用。需要当前应用就绪、有效预设、配置的供应商与模型，以及工作区、会话改名和模型选择能力。ACP 缺少可见工作区时由 `conversationReason` 给出原因。完整输入上限为 `conversationMaxInput`（65536 个 UTF-16 码元），传入的文本保持原样。标签、标题、用途、操作号、尝试号与超时规则和受限任务相同。两种模式均禁止指定会话 ID、预设和平台。
 
-端口必须显式声明 `task`、工作区、改名和模型能力。`taskPolicy()` 与 `verifyTaskSession(sessionId, expected)` 必须同时证明 `noTools/isolatedContext/visibleWorkspace/exclusive/acceptance`。隔离覆盖全部工具、记忆、人格、历史、工作区内容和衍生任务。独占要求这一执行发生时不能插入人工输入，平台必须在 `prompt({task:true})` 受理时持续强制执行条件。核验须返回实际会话、预设、工作区和模型。受理回执需 `ok:true,accepted:true,isCommand:false`。回合结束事件只唤醒核对，`readTask(sessionId,requestId)` 须按原请求返回不可编辑回执，含请求号、回合、实际模型和状态，成功还需 `finishReason:'stop'` 和正文。无法查证时保留待核对。取消前只查该请求，确认仍运行才可对独占会话取消。没有最终业务回执时不自动归档。
+插件决定首次请求的时机。宿主按插件建可见工作区，按插件、用途、实例、`channel`、预设及模型配置复用已正常完成的会话。`channel` 由插件提供，必须是 64 位小写十六进制摘要。来源或授权边界变化时必须更换摘要。此模式保留应用中的会话历史，应用可能保存输入、输出并加载工具或其他上下文。DSH 0.2.2-rc.2 的 `SessionCreateRequest` 没有 `mcpServers` 参数，无法靠空列表禁用工具。需要强隔离时只能选择声明并核验 `task` 的端口。
+
+宿主在投递前登记等待者和订阅。普通端口的 `ok:true,isCommand:false` 只代表投递回执，还要取得同一会话、同一编号回合的实时开始、非空输出和正常结束。DSH 还校验 `user/message` 回显的输入标识。快照仅补记已知回合的用量。人工插入、工具、审批、提问、模型不一致和未正常结束都会阻止交付。超时、取消或回合归属不明时停止复用该会话，无法按请求号取消的平台可能仍在运行。成功回执在本进程保留至多 10 分钟、最多 128 条，重启或淘汰后查询返回 `expired`，保留执行及计量引用。
+
+**幂等与计量** 适用于专用会话和受限任务。两者共用插件、用途、操作号和尝试号组成的幂等键，先登记再投递。状态为 `preparing/sending/accepted/running/completed/failed/unknown/cancelled/expired`。重复尝试只查证，不重新发问。相同身份不同内容一律拒绝。失败后先查状态，`unknown` 可能计费，不能自行重试。任务审计只含插件、用途、阶段、短号、模型、长度、排队、耗时和脱敏故障。索引 `state/plugin-agent-tasks.sqlite` 不存输入、候选或访问令牌。计量沿用 Token 账本，按 `plugin:direct:<pluginId>.<key>` 和 `usageRef` 关联步骤、重试与迟到用量。内部事件不进入聊天和对话订阅。
+
+**受限任务** 要求端口显式声明 `task`、工作区、改名和模型能力。`taskPolicy()` 与 `verifyTaskSession(sessionId, expected)` 必须同时证明 `noTools/isolatedContext/visibleWorkspace/exclusive/acceptance`。隔离覆盖全部工具、记忆、人格、历史、工作区内容和衍生任务。独占要求这一执行发生时不能插入人工输入，平台必须在 `prompt({task:true})` 受理时持续强制执行条件。核验须返回实际会话、预设、工作区和模型。受理回执需 `ok:true,accepted:true,isCommand:false`。回合结束事件只唤醒核对，`readTask(sessionId,requestId)` 须按原请求返回不可编辑回执，含请求号、回合、实际模型和状态，成功还需 `finishReason:'stop'` 和正文。无法查证时保留待核对。取消前只查该请求，确认仍运行才可对独占会话取消。没有最终业务回执时不自动归档。
 
 已核对 DSH 0.2.2-rc.2 安装包的 `dsh-api-session-controller/src/types.ts`、`dsh-agent-preset-registry/src/index.ts`、`dsh-tools/src/index.ts` 与 `dsh-permission-presets/src/index.ts`。创建和投递接口具有预设、请求号、受理回执，但没有可验证的上下文和工具隔离。读取预设只能查声明，权限目录控制沙箱和审批。工具限制和执行守卫需安装在应用进程内，不能靠远程预设名证明。当前适配返回 `task:false`，普通问答和研究工具保持原权限。
 

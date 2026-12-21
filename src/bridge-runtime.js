@@ -2544,12 +2544,14 @@ let mediaSweepTimer = null;
         fetch: globalThis.fetch,
         // 插件内核的 Agent 能力：内部会话开在桥接自己的工作区，不外发、不映射 QQ。
         agentTaskBinding: () => pluginTasks?.queueBinding(),
-        askAgent: request => request.mode === 'task' ? pluginTasks?.ask(request) : askPluginAgent(request),
+        askAgent: request => request.mode === 'task' || request.mode === 'conversation'
+          ? pluginTasks?.ask(request) : askPluginAgent(request),
         agentSession: (request) => openPluginAgentSession(request),
         agentInfo: (pluginId, key, query) => {
           if (!pluginTasks) {
             if (query) throw Error(pluginAgentUnavailable);
-            return {task:false,maxInput:12000,reason:pluginAgentUnavailable};
+            return {task:false,maxInput:12000,reason:pluginAgentUnavailable,
+              conversation:false,conversationMaxInput:65536,conversationReason:pluginAgentUnavailable};
           }
           if (query) return pluginTasks.info(pluginId,key,query);
           const info = pluginTasks.info(pluginId,key);
@@ -3270,6 +3272,10 @@ let mediaSweepTimer = null;
   let dshDefaultPreset = '';    // DSH settings `agent-presets.default`，取不到时用列表里的 isDefault
   const oldBindings = loadPluginAgentSessions();
   if (migrateAgentBindings(oldBindings)) savePluginAgentSessions(oldBindings);
+  // 尚未激活的普通插件绑定（包括待迁移的旧槽位）也不能被新请求认领。
+  const savedPluginSessions = new Set(Object.values(oldBindings).flatMap(bucket=>
+    [...Object.values(bucket ?? {}),...Object.values(bucket?.$pending ?? {})]
+      .map(binding=>binding?.sessionId).filter(Boolean)));
   try {
     pluginTasks = createPluginAgentTasks({
       file:path.join(STATE_DIR,'plugin-agent-tasks.sqlite'), port:agentPort, events:agentEvents, log,
@@ -3283,11 +3289,12 @@ let mediaSweepTimer = null;
           generation:modelSelectionEpoch,priced:Boolean(model && priceTable?.models?.[model.model])};
       },
       workspace:(id,title) => internalWorkspace(id,title,{hidden:false}),
-      occupied:sid => reverse.has(sid) || learnerSessions.has(sid) || internalAgentSessions.has(sid),
+      occupied:sid => reverse.has(sid) || learnerSessions.has(sid) || internalAgentSessions.has(sid)
+        || savedPluginSessions.has(sid),
       usage:(event,owner) => tokenLedger.ingestTaskSample(event,owner),
     });
   } catch {
-    pluginAgentUnavailable = '受限任务执行索引无法读取，已停止派发';
+    pluginAgentUnavailable = '插件 Agent 执行索引无法读取，已停止派发';
     log(pluginAgentUnavailable);
   }
   // owner 的私聊 key：结构化后必须带平台（与账号），否则多账号部署下会把别人的私聊当成 owner。
@@ -10836,6 +10843,7 @@ let mediaSweepTimer = null;
         const params = { ...(await workspaceBinding(agentPort, target)) };
         if (preset) params.agentPreset = preset;
         const value = await agentPort.ensureSession(params);
+        if (pluginTasks?.owner(value.sessionId)) throw Error('不能将插件专用会话绑定到聊天');
         sessionId = value.sessionId;
         markDshHealth(key, sessionId, 'online');
         if (target.fellBack) log(`会话 ${key} 记录的工作区已失效，已回落到「${target.title}」`);
@@ -10863,6 +10871,7 @@ let mediaSweepTimer = null;
         try { await withTimeout(agentPort.archiveSession(sessionId), DSH_CONTROL_TIMEOUT_MS, 'archiveSession'); } catch {}
         throw new Error('会话创建期间已重置，丢弃新会话');
       }
+      if (pluginTasks?.owner(sessionId)) throw Error('会话已由插件占用');
       sessions.bindSession(key, sessionId);
       sessions.setPolicy(key, policy);
       reverse.set(sessionId, key);
@@ -15334,7 +15343,7 @@ let mediaSweepTimer = null;
         log('连接 Agent 事件流…');
         for await (const event of agentEvents.mux({})) {
           framesThisStream += 1;
-          // 受限会话只接受按请求号核实的回执。包括重连快照和迟到事件，也绝不进入聊天分支。
+          // 插件专用会话和受限任务先认领所有事件，包括重连快照和审批，不进入聊天分支。
           if (pluginTasks?.event(event)) continue;
           // 会话开场快照：只喂 token 账本与在途回合恢复。它含**历史** turn-end，绝不能让它们
           // 走普通事件通道 —— 否则桥接会把早已结束的回合当成新回合去发 QQ 回复。

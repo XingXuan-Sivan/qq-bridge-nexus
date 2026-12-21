@@ -216,8 +216,11 @@ export function createHostApi({ id, version, permissions, config, stateDir, log,
 
   /**
    * @typedef {{operation:string,attempt:string}} AgentAttempt
-   * @typedef {AgentAttempt & {mode:'task',key:string,label:string,title:string,timeoutMs?:number,signal?:AbortSignal}} AgentTask
-   * @typedef {{task:boolean,maxInput:number,model?:string,reason?:string,priced?:boolean}} AgentCapability
+   * @typedef {AgentAttempt & {key:string,label:string,title:string,timeoutMs?:number,signal?:AbortSignal}} AgentRequest
+   * @typedef {AgentRequest & {mode:'task'}} AgentTask
+   * @typedef {AgentRequest & {mode:'conversation',channel:string}} AgentConversation
+   * @typedef {{task:boolean,maxInput:number,reason?:string,conversation:boolean,conversationMaxInput:number,
+   *    conversationReason?:string,model?:string,provider?:string,priced?:boolean}} AgentCapability
    * @typedef {{status:string,executionRef:string,usageRef:string,model:string,finishReason?:string,
    *    text?:string,workspaceRef?:string,sessionRef?:string}} AgentExecution
    */

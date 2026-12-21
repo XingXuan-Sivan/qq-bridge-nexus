@@ -270,6 +270,9 @@ export function createPluginAgentTasks({file,port,events,selection,workspace,occ
       row.workspaceRef = workspaceId;
       row.sessionRef = sid;
       store.save(row);
+      const current = {row};
+      const ended = new Promise(resolve => { current.resolve = resolve; });
+      waiting.set(sid,current);
       await port.renameSession(sid,title);
       guard();
       const {selected} = await port.selectModel(sid,params);
@@ -279,9 +282,6 @@ export function createPluginAgentTasks({file,port,events,selection,workspace,occ
       guard();
       if (!verified(proof) || proof.sessionId !== sid || proof.workspaceId !== workspaceId
         || proof.agentPreset !== agentPreset || !sameModel(proof,params) || occupied(sid)) throw Error('任务隔离核验失败');
-      const current = {row};
-      const ended = new Promise(resolve => { current.resolve = resolve; });
-      waiting.set(sid,current);
       await events.follow(sid);
       guard();
       if (row.turn != null) throw Error('会话并非空白');

@@ -318,3 +318,15 @@ test('任务用量按计量引用归属到步骤与重试，重放与账本重�
   assert.equal(detail.unpricedTokens,24);
   assert.equal(loaded.recent()[0].cost,null);
 });
+
+test('核验期间的工具事件使会话永久失效且不投递材料',async t=>{
+  const env = await fixture(t,{impl:{
+    async verifyTaskSession(sid,params) {
+      env.tasks.event({kind:'tool',sessionId:sid});
+      return {...params,...policy,sessionId:sid};
+    },
+  }});
+  await assert.rejects(env.tasks.ask(request));
+  assert.equal(env.requests.length,0);
+  assert.equal((await env.restart().info('demo','organize',query)).status,'cancelled');
+});

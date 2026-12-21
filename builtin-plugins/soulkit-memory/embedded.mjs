@@ -116,7 +116,7 @@ function launch(root, grants, log, previous) {
   } };
 }
 
-export function localService(ctx, enabled, frequency) {
+export function localService(ctx, enabled, frequency, conversation = false) {
   const saved = ctx.state.read('local-service');
   const secret = () => randomBytes(32).toString('hex');
   const keys = saved ? { ...saved } : { creator:secret(), token:secret() };
@@ -135,15 +135,15 @@ export function localService(ctx, enabled, frequency) {
     library_creators:[{token_sha256:digest(keys.creator), client_sha256:digest(keys.token), instance:'nexus-local'}],
     task_hosts:enabled ? [{token_sha256:digest(keys.executor), creator_sha256:digest(keys.creator),
       instance:'nexus-local', tasks:['extract','reflect','narrate','consolidate'], persona:true,
-      generation:keys.generation}] : [],
+      generation:keys.generation, ...(conversation ? {protocol:'completion.v1'} : {})}] : [],
     batching:{quiet_seconds,max_seconds,messages,characters:3500},
   };
   return {keys,grants};
 }
 
-export function embedded(ctx, enabled, frequency) {
+export function embedded(ctx, enabled, frequency, conversation = false) {
   const root = path.resolve(ctx.state.directory, 'service');
-  const { keys, grants } = localService(ctx,enabled,frequency);
+  const { keys, grants } = localService(ctx,enabled,frequency,conversation);
   const serialized = JSON.stringify(grants);
   let worker = children.get(root);
   // Nexus activates a replacement before disposing the previous generation.

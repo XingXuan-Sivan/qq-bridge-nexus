@@ -61,8 +61,9 @@ function configOf(ctx) {
   const fromState = config.tokenFromState === true;
   const organization = { enabled:config.organizeEnabled === true, executor:config.organizeExecutor ?? '跟随平台 Agent',
     frequency:config.organizeFrequency ?? '均衡', reminder:config.organizeDailyReminder ?? 0 };
-  const delegated = organization.enabled && organization.executor === '跟随平台 Agent';
-  const local = internal ? embedded(ctx,delegated,organization.frequency) : null;
+  const conversation = organization.executor === '专用整理会话';
+  const delegated = organization.enabled && (conversation || organization.executor === '跟随平台 Agent');
+  const local = internal ? embedded(ctx,delegated,organization.frequency,conversation) : null;
   const rawToken = local ? local.token : fromState ? ctx.state.read('credentials')?.token : process.env[env];
   const token = typeof rawToken === 'string' ? rawToken.trim() : '';
   if (!/^[\x21-\x7e]{1,256}$/.test(token)) {
@@ -74,7 +75,8 @@ function configOf(ctx) {
   const executor = delegated ? local?.executor ?? process.env.SOULKIT_NEXUS_EXECUTOR_TOKEN?.trim() : '';
   const executorToken = executor && /^[\x21-\x7e]{1,256}$/.test(executor) && executor !== token && executor !== creator
     ? executor : null;
-  const organizationKey = 'org-' + hash([base,instance,executorToken,local?.generation]).slice(0,32);
+  const organizationKey = 'org-' + hash([base,instance,executorToken,local?.generation,
+    ...(conversation ? ['completion.v1'] : [])]).slice(0,32);
   const catalogKey = 'created-' + hash([base,instance]).slice(0,32);
   const created = ctx.state.read(catalogKey)?.cards ?? [];
   const cards = [...(internal ? [] : config.roleCards ?? [])];

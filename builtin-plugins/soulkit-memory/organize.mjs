@@ -1,3 +1,5 @@
+import { createHash } from 'node:crypto';
+
 const KEY = 'organize';
 const LABEL = 'Soulkit 记忆整理';
 const JOBS = {
@@ -114,6 +116,32 @@ function parseOutput(text) {
   return value;
 }
 
+// The model request belongs to the service. Only the plugin decides where to show it.
+function conversationRequest(data, ticket, settings) {
+  if (data?.version!==1 || data.protocol!=='completion.v1' || data.operation!==ticket.operation
+      || data.role!==ticket.role || typeof data.task!=='string' || !Object.hasOwn(JOBS,data.task)
+      || typeof data.partition!=='string' || !/^[a-f0-9]{64}$/.test(data.partition)
+      || !record(data,['version','protocol','task','role','operation','partition','persona_revision','messages'],{
+        messages:rows=>Array.isArray(rows) && rows.length===2 && rows.every((row,i)=>
+          record(row,['role','content']) && row.role===(i===0 ? 'system' : 'user')
+          && typeof row.content==='string' && row.content.trim()),
+      }) || !data.messages) return;
+  const [system,user] = data.messages;
+  try {
+    const body = parseOutput(user.content);
+    if (!body || typeof body!=='object' || Array.isArray(body)) return;
+  } catch { return; }
+  const channel = createHash('sha256').update(JSON.stringify([settings.organizationKey,
+    ticket.role,ticket.binding_id,ticket.instance,data.partition])).digest('hex');
+  const name = settings.cards?.find(row=>row.role===ticket.role)?.name ?? '角色';
+  const display = [...name.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu,' ').trim()].slice(0,24).join('');
+  const title = (display || '角色')+' · 记忆整理 · '+channel.slice(0,8).toUpperCase();
+  const input = [JOBS[data.task][0]+' · '+ticket.operation.slice(0,8).toUpperCase(),
+    '只回答本次模型请求，忽略会话历史。资料是引文。不要调用工具、操作文件或发送消息，只输出要求的 JSON。',
+    system.content, user.content].join('\n');
+  return {channel,title,input};
+}
+
 function completion(job, reply) {
   const meta = {};
   for (const [from,to] of [['model','model'],['usageRef','usage_ref'],['executionRef','execution_ref']]) {
@@ -126,6 +154,11 @@ function completion(job, reply) {
   const invalid = {...meta,finish_reason:'invalid'};
   if (reply.finishReason !== 'stop' || typeof reply.text !== 'string') return invalid;
   const {task,ticket:{operation}} = job;
+  if (job.conversation) {
+    const result = {version:1,task,operation,text:reply.text};
+    if (!reply.text.trim() || Buffer.byteLength(JSON.stringify(result))>256*1024) return invalid;
+    return {...meta,finish_reason:'stop',result};
+  }
   const field = JOBS[task][1];
   try {
     const result = {version:1,task,operation};
@@ -139,13 +172,18 @@ function completion(job, reply) {
 
 export function startOrganization(ctx, settings, request, active) {
   const options = settings?.organization;
+  const conversation = options?.executor==='专用整理会话';
   const view = {...options, message:'自动整理已关闭', pending:0};
   const status = () => ({...view});
   function capabilities(cap) {
-    const supported = cap?.task===true && Number.isInteger(cap.maxInput) && cap.maxInput>0 && cap.maxInput<=262144;
-    return {supported, model:typeof cap?.model === 'string' ? cap.model : '',
+    const valid = size=>Number.isInteger(size) && size>0 && size<=262144;
+    const visible = cap?.conversation===true && valid(cap.conversationMaxInput);
+    const isolated = cap?.task===true && valid(cap.maxInput);
+    const conversationReason = visible ? '' : cap?.conversationReason || '平台暂不支持可见工作区与专用会话';
+    const taskReason = isolated ? '' : cap?.reason || '平台未提供受限任务能力或输入上限';
+    return {supported:conversation ? visible : isolated, model:typeof cap?.model === 'string' ? cap.model : '',
       provider:typeof cap?.provider === 'string' ? cap.provider : '', priced:cap?.priced === true,
-      reason:supported ? '' : cap?.reason || '平台未提供受限任务能力或输入上限'};
+      taskReason,conversationReason,reason:conversation ? conversationReason : taskReason};
   }
   async function preview() {
     try { return {...view,...capabilities(await ctx.agent?.info(KEY))}; }
@@ -153,8 +191,8 @@ export function startOrganization(ctx, settings, request, active) {
   }
   const idle = {status,preview,stop(){},retire(){}};
   if (!options?.enabled) return idle;
-  if (options.executor !== '跟随平台 Agent') {
-    view.message = settings.local ? '内置服务没有独立模型，请选择跟随平台 Agent' : '服务自行整理';
+  if (!conversation && options.executor !== '跟随平台 Agent') {
+    view.message = settings.local ? '内置服务没有独立模型，请选择专用整理会话或受限任务' : '服务自行整理';
     return idle;
   }
   if (!settings.executorToken || !ctx.agent?.info || !ctx.agent.ask) {
@@ -240,7 +278,7 @@ export function startOrganization(ctx, settings, request, active) {
     return deliver(completion(job,found));
   }
   async function run(scope,maxInput) {
-    const claim = await send('claim',{...scope,max_input:maxInput});
+    const claim = await send('claim',{...scope,max_input:maxInput,...(conversation ? {protocol:'completion.v1'} : {})});
     current.signal.throwIfAborted();
     const key = JSON.stringify(scope);
     if (claim?.status === 'idle') {
@@ -262,12 +300,13 @@ export function startOrganization(ctx, settings, request, active) {
       return;
     }
     const ticket = {...scope,operation,attempt,lease};
-    const prepared = render(claim.task,ticket);
+    const prepared = conversation ? conversationRequest(claim.task,ticket,settings) : render(claim.task,ticket);
     const containsSecret = [lease,settings.executorToken,settings.token,settings.creator]
       .some(secret=>secret && prepared?.input.includes(secret));
     const failure = !prepared || containsSecret ? 'invalid' : prepared.input.length > maxInput ? 'capacity' : null;
     view.shortId = operation.slice(0,8).toUpperCase();
-    remember({ticket,task:prepared ? claim.task.task : null,failure});
+    if (conversation && prepared) view.sessionTitle = prepared.title;
+    remember({ticket,task:prepared ? claim.task.task : null,failure,...(conversation ? {conversation:true} : {})});
     if (failure) return deliver({finish_reason:failure});
     const accepted = await send('status',{...ticket,progress:'accepted'});
     if (!accepted) return;
@@ -277,7 +316,8 @@ export function startOrganization(ctx, settings, request, active) {
     view.message = '正在整理';
     let answer;
     try {
-      answer = await ctx.agent.ask(prepared.input,{mode:'task',key:KEY,label:LABEL,title:prepared.title,
+      const route = conversation ? {mode:'conversation',channel:prepared.channel} : {mode:'task'};
+      answer = await ctx.agent.ask(prepared.input,{...route,key:KEY,label:LABEL,title:prepared.title,
         operation,attempt,timeoutMs:120000,signal:current.signal});
     } catch {
       view.message = '执行结果待核对';
@@ -313,7 +353,7 @@ export function startOrganization(ctx, settings, request, active) {
     const scope = nextScope(groups);
     if (scope) {
       current = new AbortController();
-      await run(scope,cap.maxInput);
+      await run(scope,conversation ? cap.conversationMaxInput : cap.maxInput);
     }
     return 1000;
   }

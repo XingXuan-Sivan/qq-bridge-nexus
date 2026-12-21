@@ -32,7 +32,7 @@
       "recallEnabled": {"type": "boolean", "title": "启用记忆预取", "default": true},
       "toolsEnabled": {"type": "boolean", "title": "启用主动记忆读写", "description": "需要支持工具调用的聊天平台。", "default": true},
       "organizeEnabled": {"type":"boolean", "title":"启用自动整理", "default":false, "description":"跟随平台时将使用平台 Agent 额度。获准的聊天原话、人设和候选会在 Agent 应用中可见并按应用规则留存。关闭后停止插件派发，外部服务自行安排的任务由管理员控制。"},
-      "organizeExecutor": {"type":"enum", "title":"整理执行方", "enum":["跟随平台 Agent","服务自行整理"], "default":"跟随平台 Agent", "description":"平台须支持工具和上下文隔离。选用外部服务时需额外授权。内置服务没有独立模型。"},
+      "organizeExecutor": {"type":"enum", "title":"整理方式", "enum":["专用整理会话","跟随平台 Agent","服务自行整理"], "default":"跟随平台 Agent", "description":"专用整理会话在应用中展示 Soulkit 的模型请求和回答，会沿用会话历史及平台权限。跟随平台 Agent 要求强制隔离。外部服务也可自行调用模型。"},
       "organizeFrequency": {"type":"enum", "title":"内置服务整理频率", "enum":["及时","均衡","节省"], "default":"均衡", "description":"均衡档在静默 45 秒、最长 180 秒、8 条或 3500 字符时合并处理。外部服务由管理员设置。"},
       "organizeDailyReminder": {"type":"number", "title":"每日整理费用提醒", "minimum":0, "default":0, "description":"按平台账本币种，在记忆页按本地日期核对已计价的整理用量。0 关闭提醒。仅提示，不限制派发。"},
       "roleCards": {"visibleWhen":{"field":"serviceMode","value":"外部服务"},

@@ -1,4 +1,8 @@
 import { test } from 'node:test';
+import { createAgentPort } from '../src/agent-side/port.mjs';
+import { createDshPort, DSH_AGENT_CAPABILITIES } from '../src/agent-side/adapters/dsh/port.mjs';
+import { createDshEventPlane } from '../src/agent-side/adapters/dsh/events-plane.mjs';
+import { createPluginAgentTasks } from '../src/plugins/agent-tasks.mjs';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -10,6 +14,45 @@ import { normalizeConfigSchema, applyPluginConfig } from '../src/plugins/config-
 import { activate } from '../builtin-plugins/soulkit-memory/index.mjs';
 const manifest = JSON.parse(fs.readFileSync(new URL('../builtin-plugins/soulkit-memory/plugin.json', import.meta.url)));
 const schema = normalizeConfigSchema(manifest.configSchema).schema;
+
+
+// 只有应用传输被替换。模型输出沿普通会话事件流交回插件，发布由临时服务完成。
+function displayPort(dir) {
+  const prompts = [], titles = [], created = [], approvals = new Map();
+  const ok = (value={}) => ({result:{ok:true,value}});
+  let runtime;
+  const client = {
+    workspace:{create:async({path})=>ok({workspace:{workspaceId:path},created:true}),
+      rename:async data=>titles.push(data.title)},
+    callUnary:async (_,data)=>{titles.push(data.title);return ok();},
+    sessions:{
+      create:async params=>{created.push(params);return ok({sessionId:'visible-'+created.length});},
+      selectModel:async params=>ok({selected:params}),
+      prompt:async body=>{
+        const turn=prompts.push(body);
+        const {sessionId:sid,requestId:rpcId}=body;
+        function wire(type,data) {
+          for (const item of plane.sessionEvents(sid,{type,data})) assert.ok(runtime.event(item));
+        }
+        wire('turn/start',{turn});
+        wire('user/message',{source:{kind:'user',rpcId}});
+        const text=JSON.stringify({candidates:[{key:'plan',kind:'memory',
+          subject:turn===1?'阅读清单':'糕点口味',title:turn===1?'书单调整':'茶点选择',
+          body:turn===1?'本周读山海经':'午后想吃桂花糕',evidence:['s8']}]});
+        wire('assistant/message',{turn,step:1,message:{content:[{type:'text',text}]}});
+        wire('turn/end',{turn,reason:{kind:'completed'}});
+        return ok();
+      },
+    },
+  };
+  const plane=createDshEventPlane({getClient:()=>client,approvals});
+  const port=createAgentPort({id:'demo',capabilities:DSH_AGENT_CAPABILITIES,impl:createDshPort({client,approvals})});
+  runtime=createPluginAgentTasks({file:path.join(dir,'steps.sqlite'),port,
+    events:{follow(){},forget(){}},occupied:()=>false,
+    workspace:(id,title)=>({id,title,root:id}),
+    selection:()=>({ready:true,instance:'test',agentPreset:'fixture',provider:'test',model:'small'})});
+  return {runtime,prompts,titles,created};
+}
 
 async function until(check) {
   for (let i=0; i<150; i++) {
@@ -36,7 +79,7 @@ test('新装随插件启动，建库、记忆、重载和停服（仅本机临�
     },
     update(ref,content) { const card = roles.read(ref); card.content = content; return card; },
   };
-  function boot(settings = {}, capable = true) {
+  function boot(settings = {}, capable = true, display = null) {
     const config = applyPluginConfig(schema,settings).value;
     const routes = {};
     const ctx = createHostApi({id:manifest.id, permissions:manifest.permissions, config,
@@ -44,8 +87,9 @@ test('新装随插件启动，建库、记忆、重载和停服（仅本机临�
         registerConsoleRoute(d){routes[d.path]=d.handler;},
         registerPromptBlock(d){prompt=d;},
         registerPluginActions(d){actions=d;},
-        agentInfo:()=>({task:capable,maxInput:24000,model:'isolated'}),
+        agentInfo:(...args)=>display ? display.info(...args) : {task:capable,maxInput:24000,model:'isolated'},
         askAgent(id,input,options) {
+          if (display) return display.ask({...options,pluginId:id,text:input});
           calls.push({id,input,options});
           return {status:'completed',finishReason:'stop',model:'isolated',usageRef:'fixture',
             text:JSON.stringify({candidates:[{key:'chapter',kind:'memory',subject:'读书计划',
@@ -160,6 +204,42 @@ test('新装随插件启动，建库、记忆、重载和停服（仅本机临�
   const pausedAddress=base;
   await paused.plugin.hooks.onShutdown();
   await until(async()=>fetch(pausedAddress+'/healthz').then(()=>false,()=>true));
+  const display=displayPort(dir);
+  const visible = boot({organizeEnabled:true,organizeExecutor:'专用整理会话'},false,display.runtime);
+  try {
+    await ready(visible);
+    const cap=display.runtime.info(manifest.id,'organize');
+    assert.equal(cap.task,false);
+    assert.equal(cap.conversation,true);
+    assert.equal(display.created.length,0);
+    for(const [turn,title] of [[1,'书单调整'],[2,'茶点选择']]) {
+      for (let i=1;i<=8;i++) {
+        const text=i===8 ? (turn===1?'本周读山海经':'午后想吃桂花糕') : (turn===1?'商量书单':'下午吃点什么')+i;
+        conversations.record({version:1,type:'message.received',sessionKey,
+          eventId:'evt-source-'+turn+'-'+i,role:persona,observedAt:new Date().toISOString(),
+          address:{platform:'demo',account:'',conversation:{type:'group',id:'fixture'}},
+          data:{source:'live',occurredAt:new Date().toISOString(),author:{id:'u',name:'User'},
+            messageId:'inc-'+turn+'-'+i,stable:true,text,segments:[{type:'text',data:{text}}]}});
+      }
+      await until(async()=> (await visible.call('/graph',{role})).json.nodes?.some(n=>n.title===title));
+      const input=display.prompts.at(-1).content[0].text;
+      const sources=JSON.parse(input.split('\n').at(-1)).sources;
+      assert.equal(sources.filter(r=>r.current).length,8);
+      assert.equal(display.prompts.length,turn);
+      assert.equal(display.created.length,1);
+      assert.equal(display.prompts.at(-1).sessionId,'visible-1');
+      assert.ok(input.includes('只能续接带 dialogue_title'));
+      for(const value of Object.values(visible.ctx.state.read('local-service'))) assert.ok(!input.includes(value));
+    }
+    assert.equal(display.titles[0],'Soulkit 记忆整理');
+    assert.match(display.titles[1],/新芽.*记忆整理/);
+    assert.equal(calls.length,1);
+  } finally {
+    const address=base;
+    await visible.plugin.hooks.onShutdown();
+    display.runtime.close();
+    await until(async()=>fetch(address+'/healthz').then(()=>false,()=>true));
+  }
   await wait(300);
   conversations.close();
   fs.rmSync(dir,{recursive:true,force:true,maxRetries:4});

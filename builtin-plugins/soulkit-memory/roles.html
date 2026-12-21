@@ -200,12 +200,12 @@
       organization = state;
       organize.disabled = !state;
       byId('organization').textContent = [state?.message,state?.shortId].filter(Boolean).join(' · ');
-      if (!state?.enabled || state.executor !== '跟随平台 Agent' || !state.reminder) byId('reminder').textContent = '';
+      if (!state?.enabled || state.executor === '服务自行整理' || !state.reminder) byId('reminder').textContent = '';
       else if (Date.now() >= nextReminder) {
         nextReminder = Date.now() + 60000;
         void checkReminder(state);
       }
-      if (state?.enabled && state.executor === '跟随平台 Agent') statusTimer = setTimeout(async () => {
+      if (state?.enabled && state.executor !== '服务自行整理') statusTimer = setTimeout(async () => {
         let latest;
         try { if (!document.hidden) latest = await api('/plugin-api/soulkit-memory/organization'); } catch {}
         if (organization === state) showOrganization(latest?.message ? latest : state);
@@ -312,7 +312,7 @@
           copy.textContent = '路径已选中';
         }
       };
-      byId('service').textContent = summary + (data.extractor_configured || organization?.enabled && organization.executor==='跟随平台 Agent'
+      byId('service').textContent = summary + (data.extractor_configured || organization?.enabled && organization.executor!=='服务自行整理'
         ? '' : ' · 未配置提炼器');
       const list = byId('overview');
       list.innerHTML = dataTableHtml({
@@ -529,25 +529,33 @@
       if (!state?.message) { panel.textContent = '无法读取整理设置，请刷新重试。'; return; }
       const options = values=>values.map(value=>({value,label:value}));
       const model = [state.provider,state.model].filter(Boolean).join(' / ') || '模型未确认';
+      const price = state.priced ? '已配置价格' : '价格未知';
+      const modes = [{value:'专用整理会话',label:'专用整理会话'},
+        {value:'跟随平台 Agent',label:'跟随平台 Agent（受限任务）'},
+        {value:'服务自行整理',label:'服务自行整理'}];
       panel.innerHTML = '<div class="form-stack">' +
         switchField({id:'organizeEnabled',label:'自动整理',checked:state.enabled,
           hint:'对当前服务下所有获准的角色和来源生效。关闭后停止插件派发，保留已有记忆。'}) +
-        selectField({id:'organizeExecutor',label:'整理执行方',value:state.executor,options:options(['跟随平台 Agent','服务自行整理']),
+        selectField({id:'organizeExecutor',label:'整理方式',value:state.executor,options:modes,
           hint:internal ? '内置服务没有独立模型。选择服务自行整理将停止平台派发。'
             : '外部服务的执行授权、整理频率和独立模型由管理员管理。切换前请核对在途任务。'}) +
-        readonlyField({id:'agentInfo',label:'平台 Agent',value:model,copy:false,
-          hint:(state.reason || '支持受限任务，工具和上下文已隔离') + ' · ' + (state.priced ? '已配置价格' : '价格未知'),
+        readonlyField({id:'conversationInfo',label:'专用会话模型',value:model,copy:false,
+          hint:(state.conversationReason || '可在「Soulkit 记忆整理」工作区查看请求与回答') + ' · ' + price,
+          warn:'使用平台额度。Soulkit 负责选材、校验和写库。普通会话沿用平台历史和工具权限，获准的原话、人设与旧卡会在应用中留存。只连接可信服务。'}) +
+        readonlyField({id:'agentInfo',label:'受限任务模型',value:model,copy:false,
+          hint:(state.taskReason || '支持受限任务，工具和上下文已隔离') + ' · ' + price,
           warn:'使用平台额度。获准的原话、人设、相关旧卡和候选将在「Soulkit 记忆整理」中可见并按应用规则留存。停用或删除本地库不会清除应用记录。'}) +
         (internal ? selectField({id:'organizeFrequency',label:'整理频率',value:state.frequency,
           options:options(['及时','均衡','节省']), hint:'及时、均衡、节省分别静默 30、45、60 秒，最长等待 120、180、300 秒。达到 8、8、12 条或 3500 字符会提前整理。'}) : '') +
         numberField({id:'organizeDailyReminder',label:'每日费用提醒',value:state.reminder,min:0,step:'any',
           hint:'按浏览器本地日期和平台账本币种提醒。只核对最近 1000 轮中的已计价整理任务。0 关闭，仅在记忆页提示，不限制派发。'}) +
-        readonlyField({id:'taskReceipt',label:'处理状态',value:[state.message,state.shortId].filter(Boolean).join(' · '),copy:false,
+        readonlyField({id:'taskReceipt',label:'处理状态',value:[state.message,state.sessionTitle,state.shortId].filter(Boolean).join(' · '),copy:false,
           hint:'插件正在跟进 ' + state.pending + ' 项。按短号在 Agent 应用中查找整理对话，最终结果以服务回执为准。'}) + '</div>';
       foot.innerHTML = '<span class="modal-status" role="status"></span><button class="btn" data-modal-close>取消</button>' +
         '<button class="btn primary" data-save>保存</button>';
-      const rule = {on:'organizeExecutor',equals:'跟随平台 Agent'};
-      settingsForm = createForm(panel,{depends:{agentInfo:rule,organizeFrequency:rule,organizeDailyReminder:rule},
+      const rule = {on:'organizeExecutor',notEquals:'服务自行整理'};
+      settingsForm = createForm(panel,{depends:{agentInfo:{on:'organizeExecutor',equals:'跟随平台 Agent'},
+        conversationInfo:{on:'organizeExecutor',equals:'专用整理会话'},organizeFrequency:rule,organizeDailyReminder:rule},
         rules:{organizeDailyReminder:{type:'number',required:true,min:0}}});
       const toggle = part('#organizeEnabled');
       toggle.setAttribute('aria-labelledby','organizeEnabled-label');
@@ -556,7 +564,7 @@
       save.onclick = async () => {
         if (busy || !settingsForm.validate().ok) return;
         const config = settingsForm.getValues();
-        if (config.organizeExecutor !== '跟随平台 Agent') {
+        if (config.organizeExecutor === '服务自行整理') {
           delete config.organizeDailyReminder;
           delete config.organizeFrequency;
         }

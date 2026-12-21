@@ -19,9 +19,6 @@ import {
 } from '../../port.mjs';
 import { unwrap } from './client.mjs';
 
-// 工作区缓存：同一根目录复用同一个执行体工作区（键是根目录，核心不认识 workspaceId）。
-const workspaceCache = new Map();
-
 function normalizeAgentError(error) {
   if (!error) return null;
   if (typeof error === 'string') return { code: '', message: error };
@@ -46,6 +43,7 @@ function toPromptResult(response) {
       const command = result.value?.command;
       return {
         ok: true,
+        accepted: result.value?.accepted === true,
         isCommand: command !== undefined && command !== null,
         commandText: String(command?.text ?? ''),
         error: null,
@@ -109,6 +107,8 @@ export function createDshPort({ client, instance = 'dsh', approvals = new Map() 
     throw new Error('createDshPort: 缺少 RPC 客户端');
   }
   if (!(approvals instanceof Map)) throw new Error('createDshPort: approvals 必须是 Map');
+  // 工作区 ID 只属于当前连接实例。
+  const workspaceCache = new Map();
   const agentId = String(instance ?? 'dsh');
   const sessionIdOf = (ref) => normalizeSessionRef(ref, agentId).sessionId;
   /** 斜杠命令通道缺失时的话术统一在这里，免得每个方法各写一遍。 */
@@ -119,6 +119,12 @@ export function createDshPort({ client, instance = 'dsh', approvals = new Map() 
   };
 
   return {
+    // 0.2.2-rc.2 session.create 仅可选预设，远程 read 只描述组成。
+    // 预设名、空 MCP 表及审批拒绝都不能证明没有继承的工具或上下文。
+    taskPolicy: () => ({
+      noTools:false, isolatedContext:false, visibleWorkspace:true, acceptance:true,
+      reason:'DSH 当前接口无法验证工具全部禁用和上下文隔离，受限任务已停用',
+    }),
     inputModalities: () => ['text', 'image'],
     // ── 核心（任何平台都必须有）────────────────────────────────────────────
 
@@ -193,7 +199,8 @@ export function createDshPort({ client, instance = 'dsh', approvals = new Map() 
      * 传输级失败（401、网络、超时）照旧抛异常 —— 那不是「平台拒绝受理」，
      * 而是「这次调用根本没到」。两者的处理路径不同，不能混在同一个 `ok` 里。
      */
-    async prompt(ref, { content, mode = 'queue', requestId } = {}) {
+    async prompt(ref, { content, mode = 'queue', requestId, task } = {}) {
+      if (task) throw new AgentCapabilityError(agentId, 'task', 'prompt');
       const payload = { sessionId: sessionIdOf(ref), mode, content };
       if (requestId) payload.requestId = String(requestId);
       return toPromptResult(await client.sessions.prompt(payload));

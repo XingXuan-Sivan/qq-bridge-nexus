@@ -30,6 +30,8 @@ export const AGENT_PORT_GROUPS = Object.freeze({
   workspace: Object.freeze(['ensureWorkspace']),
   compact: Object.freeze(['compactSession']),
   maintenance: Object.freeze(['rebuildSession', 'healSession']),
+  // 必须显式声明。投递前验证独占会话、模型、工作区和有效隔离，提交后按请求号查证。
+  task: Object.freeze(['verifyTaskSession', 'readTask']),
 });
 
 /** 所有能力位（顺序即控制台与诊断里的展示顺序）。 */
@@ -180,7 +182,7 @@ export function methodCapabilityOf(method) {
 /**
  * 把一份「实现」包成带能力闸门的 port。
  *
- * - `capabilities` 缺省 = 全部能力位（实现方可以只给子集，未给的那几组会自动变成抛错桩）；
+ * - `capabilities` 缺省 = 除受限任务外的能力位（实现方可以只给子集，未给的那几组会自动变成抛错桩）；
  * - 每个未声明的方法都**存在**，调用时抛 `AgentCapabilityError` —— 这样报错能说清「缺哪个能力」，
  *   而不是让调用方撞上 `TypeError: not a function`（那种错误无法区分平台不支持与写错名字）；
  * - 返回值冻结：port 是运行期共享对象，调用方改它等于改所有人的契约。
@@ -199,7 +201,7 @@ export function methodCapabilityOf(method) {
  *   ACP 的能力位来自 `initialize` 回执，进程启动时并不存在；用函数才能让同一份 port
  *   在「未连接 → 已连接」之间自然演进，而不是被冻结在构造时那一刻。
  */
-export function createAgentPort({ id, label = '', capabilities = AGENT_PORT_CAPABILITIES, impl } = {}) {
+export function createAgentPort({ id, label = '', capabilities = AGENT_PORT_CAPABILITIES.filter(c => c !== 'task'), impl } = {}) {
   const platformId = String(id ?? '').trim();
   if (!platformId) throw new Error('createAgentPort: 缺少 id');
   if (!impl || typeof impl !== 'object') throw new Error(`createAgentPort: ${platformId} 缺少实现`);
@@ -231,6 +233,8 @@ export function createAgentPort({ id, label = '', capabilities = AGENT_PORT_CAPA
   if (typeof capabilities !== 'function') declaredNow();
 
   const port = { id: platformId, label: label || platformId };
+  // 能力查询不建会话。即使平台不支持 task，也允许给出无法验证的具体原因。
+  port.taskPolicy = () => impl.taskPolicy?.() ?? { reason:'平台未提供受限任务隔离证明' };
   port.inputModalities = () => impl.inputModalities?.() ?? [];
   // 用 getter 而不是数据属性：能力位是活的，赋值时拿到的快照会立刻过期。
   Object.defineProperty(port, 'capabilities', {

@@ -523,7 +523,7 @@ function usageTierTag(tier) {
 // `platform@account:` 前缀里还带账号，手动拆容易把「账号为空的默认地址」和
 // 「账号叫 xxx」混在一起；拆错就会把私聊画成群聊。
 function usagePlatformText(platform) {
-  return platform ? platformLabel(platform) : '—';
+  return platform === 'plugin' ? '插件' : platform ? platformLabel(platform) : '—';
 }
 function usageKindTag(kind, valid) {
   if (!valid) return '<span class="tag tag--danger">未归属</span>';
@@ -532,6 +532,7 @@ function usageKindTag(kind, valid) {
 }
 function usageSessionLabel(meta, fallbackKey) {
   if (!meta || !meta.valid) return String(fallbackKey ?? '—');
+  if (meta.platform === 'plugin') return '插件 · ' + meta.id;
   return [platformLabel(meta.platform), conversationTypeLabel(meta.kind), meta.id].filter(Boolean).join(' · ');
 }
 
@@ -552,7 +553,8 @@ function usageKeyFilterOptions(selected) {
 
 // 平台下拉：登记过的平台 + 数据里出现过的（注册表还没加载完也不丢项）。
 function usagePlatformOptions() {
-  return platformFilterOptions(usageConversationsCache.map((c) => c.platform));
+  return platformFilterOptions(usageConversationsCache.map((c) => c.platform))
+    .map(item => item.value === 'plugin' ? {...item,label:'插件'} : item);
 }
 
 // 类型下拉：只列数据里出现过的类型；插件新增类型（channel / thread）也能直接筛。
@@ -631,7 +633,7 @@ function renderUsageConversations(r) {
     const key = String(c.key ?? '');
     const b = c.buckets || {};
     // 平台与类型是两列独立维度，ID 再单独一列：同一个群号出现在两个平台上不是同一个会话。
-    const name = c.valid
+    const name = c.platform === 'plugin' ? esc(c.id) : c.valid
       ? '<a class="usage-key-link" href="#sessions" data-open-session="' + esc(key) + '">' + esc(c.id) + '</a>'
       : '<span class="meta">' + esc(key) + '</span>';
     return {
@@ -646,7 +648,7 @@ function renderUsageConversations(r) {
         usageNum(b.cacheHit),
         usagePct(usageRate(b)),
         usageNum(b.output),
-        usageMoney(c.cost, sym),
+        usageMoney(c.unpriced && !c.cost ? null : c.cost, sym),
         usageBar(maxCost > 0 ? (Number(c.cost) || 0) / maxCost : 0),
       ],
     };
@@ -736,7 +738,10 @@ function renderUsageTurns(r) {
     return {
       attrs: key ? { 'data-filter-key': key } : {},
       cells: [
-        '#' + esc(t.turn),
+        t.usageRef ? '<span title="' + esc(t.usageRef) + '">任务 ' + esc(t.usageRef.slice(-8)) + '</span>' : '#' + esc(t.turn),
+        esc(t.model || '—'),
+        usageNum(t.attempts),
+        t.requestedAt && t.endedAt >= t.requestedAt ? usageNum(t.endedAt - t.requestedAt) + ' ms' : '—',
         esc(usageTime(t.endedAt)),
         usageNum(t.steps),
         usageNum(b.cacheMiss),
@@ -756,11 +761,13 @@ function renderUsageTurns(r) {
   const changed = usageTable(box, {
     sig,
     columns: [
-      { label: '轮次', width: 80 }, { label: '结束时间', width: 190 }, { label: '步数', width: 70 },
+      { label: '轮次 / 任务', width: 145 }, { label: '模型', width: 150 },
+      { label: '重试', width: 70 }, { label: '至末步用时', width: 120 }, { label: '结束时间', width: 190 }, { label: '步数', width: 70 },
       { label: '未命中输入', width: 110 }, { label: '命中输入', width: 110 }, { label: '命中率', width: 80 },
       { label: '输出', width: 90 }, { label: '花费', width: 130 }, { label: '时段', width: 90 },
     ],
     rows,
+    search: { placeholder: '搜索任务短号或模型…' },
     filters: [{ id: 'key', label: '会话', value: key, options: usageKeyFilterOptions(key) }],
     pageSize: 10,
     meta: '共 ' + rowsData.length + ' 轮',
@@ -792,7 +799,7 @@ function renderUsageRecent(r) {
       esc(usagePlatformText(e.platform)),
       usageKindTag(e.kind, e.valid),
       esc(e.valid ? e.id : (e.key || '—')),
-      '#' + usageNum(e.turn),
+      e.usageRef ? esc(e.usageRef.slice(-8)) : '#' + usageNum(e.turn),
       usageNum(e.step),
       usageNum(e.cacheMiss),
       usageNum(e.cacheHit),

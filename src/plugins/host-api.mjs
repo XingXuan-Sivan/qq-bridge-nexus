@@ -214,13 +214,20 @@ export function createHostApi({ id, version, permissions, config, stateDir, log,
     };
   }
 
+  /**
+   * @typedef {{operation:string,attempt:string}} AgentAttempt
+   * @typedef {AgentAttempt & {mode:'task',key:string,label:string,title:string,timeoutMs?:number,signal?:AbortSignal}} AgentTask
+   * @typedef {{task:boolean,maxInput:number,model?:string,reason?:string,priced?:boolean}} AgentCapability
+   * @typedef {{status:string,executionRef:string,usageRef:string,model:string,finishReason?:string,
+   *    text?:string,workspaceRef?:string,sessionRef?:string}} AgentExecution
+   */
   if (granted.has('agent:ask')) {
     // 通用 Agent 能力：一次性问答、多轮会话、只查不建。会话 id 只是诊断信息，
     // 插件不能把它当句柄传回内核；preset 由内核转交桥接校验。
     ctx.agent = {
       ask: (text, options = {}) => deps.askAgent?.(id, text, options),
       session: (options = {}) => deps.agentSession?.(id, options),
-      info: (key) => deps.agentInfo?.(id, key) ?? null,
+      info: (key, query) => deps.agentInfo?.(id, key, query) ?? null,
     };
   }
 

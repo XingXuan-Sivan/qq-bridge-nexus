@@ -19,6 +19,7 @@ import { SnowLumaWebSocketClient } from '@snowluma/sdk';
 // Agent 侧连接层（地址/凭据/客户端/事件/端口/收集器/健康度/探活/401 提示）只经
 // src/agent-side/runtime.mjs 的 agentRuntime()；具体实现见 src/agent-side/adapters/<id>/，
 // 由 builtin.mjs 装配。本文件不出现执行体专属的动词与连接细节。
+import { createPluginAgentTasks, migrateAgentBindings } from './plugins/agent-tasks.mjs';
 import { agentRuntime, agentRuntimeId } from './agent-side/runtime.mjs';
 // 插件提供的 Agent 平台（`agent:provide`）：注册表本身就是注入给插件内核的依赖，
 // 桥接不维护第二张表，也不在插件停用后再清另一份状态。
@@ -2500,6 +2501,8 @@ let mediaSweepTimer = null;
     }
   }
 
+  let pluginTasks = null;
+  let pluginAgentUnavailable = 'Agent 尚未就绪';
   try {
     roleCatalog = createRoleCatalog({
       index: path.join(STATE_DIR, 'role-refs.json'), save: atomicWriteText,
@@ -2539,11 +2542,23 @@ let mediaSweepTimer = null;
         platforms: () => pluginPlatformIds(),
         fetch: globalThis.fetch,
         // 插件内核的 Agent 能力：内部会话开在桥接自己的工作区，不外发、不映射 QQ。
-        askAgent: (request) => askPluginAgent(request),
+        askAgent: request => request.mode === 'task' ? pluginTasks?.ask(request) : askPluginAgent(request),
         agentSession: (request) => openPluginAgentSession(request),
-        agentInfo: (pluginId, key = 'ask') => {
+        agentInfo: (pluginId, key, query) => {
+          if (!pluginTasks) {
+            if (query) throw Error(pluginAgentUnavailable);
+            return {task:false,maxInput:12000,reason:pluginAgentUnavailable};
+          }
+          if (query) return pluginTasks.info(pluginId,key,query);
+          const info = pluginTasks.info(pluginId,key);
           const saved = loadPluginAgentSessions()[pluginId]?.[key];
-          return saved?.sessionId ? { sessionId: String(saved.sessionId), preset: String(saved.preset ?? '') } : null;
+          if (saved?.instance === pluginAgentInstance() && saved.key === key) {
+            info.sessionId = saved.sessionId;
+            info.preset = saved.preset;
+          }
+          const workspace = workspaceStore.get(`plugin-${pluginId}`);
+          if (workspace) info.workspace = {id:workspace.id,label:workspace.title};
+          return info;
         },
       },
     });
@@ -2795,7 +2810,11 @@ let mediaSweepTimer = null;
 
   // ── 插件内核的 Agent 能力（ctx.agent） ────────────────────────────────────
   // 插件不自建会话：这里用桥接自己的内部工作区开一个「不映射 QQ、不发送」的会话，
-  // 一轮结束取回文本。会话按 插件 + 用途（ask / session）分桶持久化，重启后复用。
+  // 普通会话按插件、用途和实例复用。受限任务只复用可见工作区。
+  function pluginAgentInstance() {
+    return crypto.createHash('sha256').update(JSON.stringify([agentPort.id, cfg.agentPlatform?.baseUrl,
+      cfg.agentPlatform?.instance,STATE_DIR])).digest('hex');
+  }
 
   function loadPluginAgentSessions() {
     const saved = readJsonSafe(PLUGIN_AGENT_FILE, {});
@@ -2810,40 +2829,37 @@ let mediaSweepTimer = null;
     return String(label || `插件 ${pluginId}`).slice(0, 40);
   }
 
-// 插件 Agent 会话的 key：plugin:direct:<插件 id>.<用途 slug>。
-// 用途从标签派生，只留小写字母数字与连字符，避免把中文标签写进目录名。
-function pluginSessionKey(entry) {
-  const slug = String(entry?.label ?? '')
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, '-')
-    .replace(/^-+|-+$/g, '')
-    .slice(0, 32);
-  return `plugin:direct:${entry?.pluginId ?? 'unknown'}${slug ? `.${slug}` : ''}`;
-}
+  function pluginSessionKey(entry) {
+    return `plugin:direct:${entry.pluginId}.${entry.key}`;
+  }
 
   async function ensurePluginAgentSession(pluginId, { key = 'ask', label = '', preset = '' } = {}) {
     const wanted = resolvePresetName(preset || BRIDGE_PRESET_NAME, { strict: true });
     if (!wanted) throw new Error('插件 Agent 会话缺少已验证的 preset，拒绝创建或复用会话');
     const store = loadPluginAgentSessions();
-    const bucket = store[pluginId] && typeof store[pluginId] === 'object' ? store[pluginId] : {};
+    const bucket = Object.hasOwn(store,pluginId) && store[pluginId] && typeof store[pluginId] === 'object' ? store[pluginId] : {};
     const saved = bucket[key];
+    const instance = pluginAgentInstance();
     // 工作区要可见：插件会话在 agent 侧与控制台工作区列表里都应当能被看到、被管理。
     internalWorkspace(`plugin-${pluginId}`, pluginAgentLabel(pluginId, label), { hidden: false });
     const attach = async (sessionId) => {
-      internalAgentSessions.set(sessionId, { pluginId: String(pluginId), label: pluginAgentLabel(pluginId, label) });
+      if (!sessionId || reverse.has(sessionId) || pluginTasks?.owner(sessionId)) throw Error('插件会话冲突');
+      internalAgentSessions.set(sessionId, {pluginId,key});
       learnerSessions.add(sessionId);
       agentEvents.follow(sessionId);
-      await ensureChatModel(sessionId);
+      if (await ensureChatModel(sessionId) !== 'applied') throw Error('插件会话模型未生效');
       return sessionId;
     };
-    if (saved?.sessionId && saved.preset === wanted) return attach(String(saved.sessionId));
+    if (saved?.sessionId && saved.instance === instance && saved.key === key && saved.preset === wanted) return attach(String(saved.sessionId));
     const title = pluginAgentLabel(pluginId, label);
     const target = internalWorkspace(`plugin-${pluginId}`, title, { hidden: false });
     const created = await agentPort.ensureSession({ ...(await workspaceBinding(agentPort, target)), agentPreset: wanted });
     const sessionId = String(created.sessionId);
-    bucket[key] = { sessionId, preset: wanted };
-    store[pluginId] = bucket;
-    savePluginAgentSessions(store);
+    const latest = loadPluginAgentSessions();
+    const current = Object.hasOwn(latest,pluginId) ? latest[pluginId] : {};
+    current[key] = {sessionId,preset:wanted,key,instance};
+    latest[pluginId] = current;
+    savePluginAgentSessions(latest);
     log(`插件 Agent 会话已创建：${pluginId}/${key} → ${sessionId}`);
     return attach(sessionId);
   }
@@ -2854,14 +2870,14 @@ function pluginSessionKey(entry) {
     return waitLearnerTurn(sessionId, Math.max(1000, Number(timeoutMs) || 120000));
   }
 
-  async function askPluginAgent({ pluginId, text, timeoutMs = 120000, preset = '', label = '' }) {
-    const sessionId = await ensurePluginAgentSession(pluginId, { key: 'ask', label, preset });
+  async function askPluginAgent({ pluginId, key = 'ask', text, timeoutMs = 120000, preset = '', label = '' }) {
+    const sessionId = await ensurePluginAgentSession(pluginId, { key, label, preset });
     return { text: await promptPluginAgentSession(sessionId, text, timeoutMs) };
   }
 
-  async function openPluginAgentSession({ pluginId, label = '', preset = '' }) {
+  async function openPluginAgentSession({ pluginId, key = 'session', label = '', preset = '' }) {
     const wanted = resolvePresetName(preset || BRIDGE_PRESET_NAME, { strict: true });
-    const sessionId = await ensurePluginAgentSession(pluginId, { key: 'session', label, preset });
+    const sessionId = await ensurePluginAgentSession(pluginId, { key, label, preset });
     return {
       sessionId,
       preset: wanted ?? '',
@@ -2869,8 +2885,8 @@ function pluginSessionKey(entry) {
       prompt: (text, options = {}) => promptPluginAgentSession(sessionId, text, options?.timeoutMs),
       close: () => {
         const store = loadPluginAgentSessions();
-        if (store[pluginId]?.session) {
-          delete store[pluginId].session;
+        if (store[pluginId]?.[key]?.sessionId === sessionId) {
+          delete store[pluginId][key];
           if (!Object.keys(store[pluginId]).length) delete store[pluginId];
           savePluginAgentSessions(store);
         }
@@ -3249,8 +3265,31 @@ function pluginSessionKey(entry) {
 
   // DSH 侧真实的 preset 清单与默认 preset：旧版本这里是硬编码的 'router-standard'，
   // 但 DSH 0.1.5 已不存在该 preset，硬编码会让会话永远挂不上 preset。
+  let taskPresetIds = new Set();
   let dshPresetIds = [];        // 当前 DSH 可用的 preset id 列表（agentPresets/list）
   let dshDefaultPreset = '';    // DSH settings `agent-presets.default`，取不到时用列表里的 isDefault
+  const oldBindings = loadPluginAgentSessions();
+  if (migrateAgentBindings(oldBindings)) savePluginAgentSessions(oldBindings);
+  try {
+    pluginTasks = createPluginAgentTasks({
+      file:path.join(STATE_DIR,'plugin-agent-tasks.sqlite'), port:agentPort, events:agentEvents, log,
+      selection:() => {
+        const model = platformModelView();
+        const preset = agentPlatformInjectsPreset() && normalizeAgentPresetMode(cfg.agentPreset?.default) === 'injected'
+          ? BRIDGE_PRESET_NAME : dshDefaultPreset;
+        return {instance:pluginAgentInstance(),ready:agentReady && activeAgentId() === agentPort.id,
+          provider:model?.provider,model:model?.model,reasoningEffort:model?.reasoning,
+          agentPreset:taskPresetIds.has(preset) ? preset : '',permission:cfg.permission?.default,
+          generation:modelSelectionEpoch,priced:Boolean(model && priceTable?.models?.[model.model])};
+      },
+      workspace:(id,title) => internalWorkspace(id,title,{hidden:false}),
+      occupied:sid => reverse.has(sid) || learnerSessions.has(sid) || internalAgentSessions.has(sid),
+      usage:(event,owner) => tokenLedger.ingestTaskSample(event,owner),
+    });
+  } catch {
+    pluginAgentUnavailable = '受限任务执行索引无法读取，已停止派发';
+    log(pluginAgentUnavailable);
+  }
   // owner 的私聊 key：结构化后必须带平台（与账号），否则多账号部署下会把别人的私聊当成 owner。
   const ownerPrivateKeyOf = () => (cfg.owner
     ? keyOfShape('direct', cfg.owner.id, { platform: cfg.owner.platform, account: cfg.owner.account })
@@ -4546,12 +4585,14 @@ function pluginSessionKey(entry) {
   async function refreshPresetList() {
     try {
       const { presets: list } = await agentPort.listPresets();
+      taskPresetIds = new Set(list.filter(p=>p?.id && !p.broken).map(p=>String(p.id)));
       dshPresetIds = list.map((p) => String(p.id));
       if (!dshDefaultPreset) {
         const marked = list.find((p) => p.isDefault === true);
         if (marked) dshDefaultPreset = String(marked.id);
       }
     } catch (error) {
+      taskPresetIds.clear();
       log(`获取 DSH preset 列表失败：${error?.message ?? error}（会话将按配置的 preset 尝试创建）`);
     }
   }
@@ -15293,6 +15334,8 @@ function pluginSessionKey(entry) {
         log('连接 Agent 事件流…');
         for await (const event of agentEvents.mux({})) {
           framesThisStream += 1;
+          // 受限会话只接受按请求号核实的回执。包括重连快照和迟到事件，也绝不进入聊天分支。
+          if (pluginTasks?.event(event)) continue;
           // 会话开场快照：只喂 token 账本与在途回合恢复。它含**历史** turn-end，绝不能让它们
           // 走普通事件通道 —— 否则桥接会把早已结束的回合当成新回合去发 QQ 回复。
           if (event.kind === 'snapshot') {

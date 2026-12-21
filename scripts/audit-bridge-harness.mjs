@@ -226,6 +226,7 @@ import * as schedulingCursor from '../src/scheduling/cursor.mjs';
 import * as schedulingPolicy from '../src/scheduling/policy.mjs';
 import * as schedulingHeat from '../src/scheduling/heat.mjs';
 import * as spinLogic from '../src/scheduling/spin.mjs';
+import { createPluginAgentTasks, migrateAgentBindings } from '../src/plugins/agent-tasks.mjs';
 import { allowsInitiative } from '../src/session/admission.mjs';
 import * as wakeSchedulerModule from '../src/scheduling/scheduler.mjs';
 import * as schedulingSendLimit from '../src/scheduling/send-limit.mjs';
@@ -906,6 +907,7 @@ createExtensionCatalog,
     isPrivateKey,
     idOfKey,
     kindOfKey,
+    createPluginAgentTasks, migrateAgentBindings,
     createPluginKernel: async () => ({
       init: async () => {},
       // 观察与改写都是「宿主已经成形的事实」，夹具里没有插件，所以总是什么都不改。

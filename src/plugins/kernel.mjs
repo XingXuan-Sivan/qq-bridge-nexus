@@ -424,11 +424,22 @@ export async function createPluginKernel({ rootDir, builtinRoot = null, stateDir
   // 动作表默认用核心注册表；测试与宿主都可以用 deps.actionRegistry 覆盖。
   const actionRegistry = deps.actionRegistry ?? { registerPluginGroup, unregisterPlugin: unregisterPluginActions };
 
-  function enqueueAgent(pluginId, task) {
+  function enqueueAgent(pluginId, task, signal) {
     const previous = agentBusy.get(pluginId) ?? Promise.resolve();
-    const run = previous.then(task, task);
-    agentBusy.set(pluginId, run.then(() => {}, () => {}));
-    return run;
+    const run = previous.then(() => {
+      signal.throwIfAborted();
+      return task();
+    });
+    const tail = run.then(() => {}, () => {});
+    agentBusy.set(pluginId, tail);
+    tail.then(() => { if (agentBusy.get(pluginId) === tail) agentBusy.delete(pluginId); });
+    // 排队也计入时限。保留队尾到运行层真正退出，避免上个任务尚未收尾就并发投递。
+    return new Promise((resolve, reject) => {
+      const stop = () => reject(signal.reason);
+      signal.addEventListener('abort', stop, {once:true});
+      if (signal.aborted) stop();
+      run.then(resolve, reject).finally(() => signal.removeEventListener('abort', stop));
+    });
   }
 
   function assertActivePlugin(pluginId, capability) {
@@ -438,52 +449,116 @@ export async function createPluginKernel({ rootDir, builtinRoot = null, stateDir
     return entry;
   }
 
-  function normalizeAgentText(text) {
-    const prompt = typeof text === 'string' ? text.trim() : '';
-    if (!prompt) throw new Error('Agent 文本不能为空');
-    if (prompt.length > AGENT_TEXT_MAX) throw new Error(`Agent 文本不超过 ${AGENT_TEXT_MAX} 字`);
-    return prompt;
+  function normalizeAgentText(text, exact = false) {
+    if (typeof text !== 'string' || !text.trim()) throw new Error('Agent 文本不能为空');
+    if (text.length > AGENT_TEXT_MAX) throw new Error(`Agent 文本不超过 ${AGENT_TEXT_MAX} 字`);
+    return exact ? text : text.trim();
   }
 
-  /**
-   * `ctx.agent.ask()`：一次性问答。preset 原样交给桥接校验，内核不认识 preset 名。
-   */
-  async function askAgent(pluginId, text, options = {}) {
+  function agentKey(key) {
+    if (typeof key !== 'string' || !/^[a-z][a-z0-9_-]{0,31}$/.test(key) || Object.hasOwn(Object.prototype,key)) {
+      throw new Error('Agent 用途键无效');
+    }
+    return key;
+  }
+
+  function agentFields(options, allowed) {
+    if (!isPlainObject(options) || ![Object.prototype,null].includes(Object.getPrototypeOf(options))
+      || Object.keys(options).some(k => !allowed.includes(k))) throw new Error('Agent 选项无效');
+  }
+
+  function agentAttempt({operation,attempt}) {
+    if (![operation,attempt].every(id => typeof id === 'string' && /^[a-zA-Z0-9._:-]{1,160}$/.test(id))) {
+      throw new Error('Agent 操作或尝试标识无效');
+    }
+    return {operation,attempt};
+  }
+
+  function agentDisplay(value, max) {
+    if (typeof value !== 'string' || value.length > max || /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(value)) {
+      throw new Error('Agent 显示名无效');
+    }
+    return value.trim();
+  }
+
+  function agentInfo(pluginId, key = 'ask', query, lifetime) {
+    lifetime.throwIfAborted();
+    assertActivePlugin(pluginId, 'ctx.agent.info');
+    agentKey(key);
+    if (query !== undefined) agentFields(query, ['operation','attempt']);
+    const attempt = query === undefined ? undefined : agentAttempt(query);
+    const result = deps.agentInfo?.(pluginId, key, attempt);
+    if (result?.then) return result.then(value => { lifetime.throwIfAborted(); return value; });
+    return result ?? (attempt ? null : {task:false, maxInput:AGENT_TEXT_MAX, reason:'Agent 尚未就绪'});
+  }
+
+  function agentOptions(options, session = false) {
+    const task = options?.mode === 'task' && !session;
+    const allowed = task ? ['key','label','timeoutMs','mode','operation','attempt','title','signal']
+      : session ? ['key','label','preset'] : ['key','label','preset','timeoutMs'];
+    agentFields(options, allowed);
+    const key = agentKey(task ? options.key : options.key ?? (session ? 'session' : 'ask'));
+    const label = agentDisplay(options.label ?? '',40);
+    const {timeoutMs = 120000} = options;
+    if (!Number.isInteger(timeoutMs) || timeoutMs < 1000 || timeoutMs > 300000) throw new Error('Agent 超时无效');
+    if (task) {
+      const title = agentDisplay(options.title,80);
+      if (!title || !label || (options.signal !== undefined && !(options.signal instanceof AbortSignal))) {
+        throw new Error('Agent 任务选项无效');
+      }
+      return {mode:'task',key,label,title,timeoutMs,...agentAttempt(options)};
+    }
+    const preset = agentDisplay(options.preset ?? '',80);
+    return {key,label,preset,timeoutMs};
+  }
+
+  async function askAgent(pluginId, text, options, lifetime) {
+    lifetime.throwIfAborted();
     assertActivePlugin(pluginId, 'ctx.agent.ask');
     if (typeof deps.askAgent !== 'function') throw new Error('桥接没有提供 Agent 能力');
-    const prompt = normalizeAgentText(text);
-    const label = typeof options?.label === 'string' ? options.label.trim().slice(0, 40) : '';
-    const timeoutMs = Math.max(1000, Math.min(300000, Number(options?.timeoutMs) || 120000));
+    const opts = agentOptions(options);
+    const task = opts.mode === 'task';
+    const prompt = normalizeAgentText(text, task);
     const queued = agentBusy.has(pluginId);
     const startedAt = Date.now();
+    const timeout = task && AbortSignal.timeout(opts.timeoutMs);
+    const signal = task ? AbortSignal.any([lifetime,timeout,...(options.signal ? [options.signal] : [])]) : lifetime;
+    const trace = {plugin:pluginId,key:opts.key,mode:task ? 'task' : 'ask',chars:prompt.length,queued};
     try {
-      const result = await enqueueAgent(pluginId, () => deps.askAgent({ pluginId, label, text: prompt, timeoutMs, preset: options?.preset }));
-      audit.append('agent-ask', { plugin: pluginId, ok: true, ms: Date.now() - startedAt, chars: prompt.length, label, queued });
-      return { text: String(result?.text ?? '') };
+      const result = await enqueueAgent(pluginId, () => deps.askAgent({ ...opts, pluginId, text:prompt, signal }), signal);
+      if (task && (!result?.executionRef || !result.usageRef || !result.model || result.finishReason !== 'stop'
+        || result.status !== 'completed' || !result.text?.trim())) throw new Error('Agent 未返回完整任务结果');
+      audit.append('agent-ask', { ...trace, ok:true, ms:Date.now()-startedAt,
+        ...(task ? {execution:result.executionRef.slice(-8), model:result.model} : {label:opts.label}) });
+      if (!task) return {text:String(result?.text ?? '')};
+      const {executionRef,usageRef,sessionRef,workspaceRef,model,finishReason,status} = result;
+      return {text:result.text,executionRef,usageRef,sessionRef,workspaceRef,model,finishReason,status};
     } catch (error) {
-      audit.append('agent-ask', { plugin: pluginId, ok: false, ms: Date.now() - startedAt, chars: prompt.length, label, queued, reason: String(error?.message ?? error) });
+      const reason = timeout?.aborted ? 'Agent 任务超时' : signal.aborted ? 'Agent 任务已取消' : 'Agent 调用失败';
+      audit.append('agent-ask', {...trace,ok:false,ms:Date.now()-startedAt,reason});
+      if (task) throw new Error(reason);
       throw error;
     }
   }
 
-  /**
-   * `ctx.agent.session()`：多轮会话。sessionId 只读（诊断 + 日志），插件不能拿它当句柄；
-   * 每轮 prompt 与 ask 共用同一个按插件串行的队列。
-   */
-  async function openAgentSession(pluginId, options = {}) {
+  async function openAgentSession(pluginId, options, lifetime) {
+    lifetime.throwIfAborted();
     assertActivePlugin(pluginId, 'ctx.agent.session');
     if (typeof deps.agentSession !== 'function') throw new Error('桥接没有提供 Agent 能力');
-    const label = typeof options?.label === 'string' ? options.label.trim().slice(0, 40) : '';
-    const handle = await deps.agentSession({ pluginId, label, preset: options?.preset });
+    const opts = agentOptions(options,true);
+    const handle = await enqueueAgent(pluginId, () => deps.agentSession({pluginId,...opts}), lifetime);
     return {
       sessionId: String(handle?.sessionId ?? ''),
       preset: String(handle?.preset ?? ''),
       workspace: handle?.workspace ?? null,
       prompt: async (text, promptOptions = {}) => {
+        lifetime.throwIfAborted();
+        agentFields(promptOptions,['timeoutMs']);
+        const {timeoutMs} = agentOptions(promptOptions);
         const prompt = normalizeAgentText(text);
-        return enqueueAgent(pluginId, () => handle.prompt(prompt, promptOptions));
+        return enqueueAgent(pluginId, () => handle.prompt(prompt, {timeoutMs}), lifetime);
       },
-      close: () => handle.close(),
+      close: () => { lifetime.throwIfAborted(); return handle.close(); },
     };
   }
 
@@ -594,6 +669,7 @@ export async function createPluginKernel({ rootDir, builtinRoot = null, stateDir
 
     const subscriptions = new Set();
     let attached = true;
+    const lifetime = new AbortController();
     const pending = { media: [], hooks: [], commands: [], blocks: [], taskTypes: [], memories: [], adapters: [], transports: [], agentProviders: [], consoleRoutes: [], actions: [] };
     const ctx = createHostApi({
       id: dirName,
@@ -649,9 +725,9 @@ export async function createPluginKernel({ rootDir, builtinRoot = null, stateDir
           pending.actions.push({ definition, pluginId });
           return true;
         },
-        askAgent: (pluginId, text, options) => askAgent(pluginId, text, options),
-        agentSession: (pluginId, options) => openAgentSession(pluginId, options),
-        agentInfo: (pluginId, key) => (typeof deps.agentInfo === 'function' ? deps.agentInfo(pluginId, key) : null),
+        askAgent: (pluginId, text, options) => askAgent(pluginId, text, options, lifetime.signal),
+        agentSession: (pluginId, options) => openAgentSession(pluginId, options, lifetime.signal),
+        agentInfo: (pluginId, key, query) => agentInfo(pluginId, key, query, lifetime.signal),
         // Agent 平台直接进注册表（不在这里建连接层）：`createRuntime` 只在它被选为
         // 当前执行体时由 runtime.mjs 调一次，拿的是 `platforms.agents.<id>` 的活配置。
         registerAgentProvider: (definition, pluginId) => {
@@ -675,6 +751,7 @@ export async function createPluginKernel({ rootDir, builtinRoot = null, stateDir
     try {
       result = await activate(ctx);
     } catch (error) {
+      lifetime.abort();
       return { ok: false, error: `activate 失败: ${error?.message ?? error}`, manifest };
     } finally {
       building.delete(dirName);
@@ -710,6 +787,7 @@ export async function createPluginKernel({ rootDir, builtinRoot = null, stateDir
       if (!declaredBlocks.has(id)) problems.push(`注册了未声明的节点 ${id}`);
     }
     if (problems.length) {
+      lifetime.abort();
       return { ok: false, error: `插件提示词声明与实际注册不一致：${problems.join('；')}`, manifest };
     }
 
@@ -718,9 +796,11 @@ export async function createPluginKernel({ rootDir, builtinRoot = null, stateDir
     const declaredActions = manifest.actions;
     const registeredAction = pending.actions[0]?.definition ?? null;
     if (declaredActions && !registeredAction) {
+      lifetime.abort();
       return { ok: false, error: '插件动作声明与实际注册不一致：清单声明了 actions 段但没注册', manifest };
     }
     if (!declaredActions && registeredAction) {
+      lifetime.abort();
       return { ok: false, error: '插件动作声明与实际注册不一致：注册了动作组但清单没有 actions 段', manifest };
     }
     if (declaredActions && registeredAction) {
@@ -733,12 +813,14 @@ export async function createPluginKernel({ rootDir, builtinRoot = null, stateDir
       for (const op of declaredOps) if (!registeredOps.has(op)) actionProblems.push(`声明了动作 ${op} 但没注册`);
       for (const op of registeredOps) if (!declaredOps.has(op)) actionProblems.push(`注册了未声明的动作 ${op}`);
       if (actionProblems.length) {
+        lifetime.abort();
         return { ok: false, error: `插件动作声明与实际注册不一致：${actionProblems.join('；')}`, manifest };
       }
     }
 
     return { ok: true, status: 'active', builtin, dir: pluginDir, manifest, subscriptions, media: pending.media, hooks: pending.hooks, commands: pending.commands, blocks: pending.blocks, taskTypes: pending.taskTypes, memories: pending.memories, adapters: pending.adapters, transports: pending.transports, agentProviders: pending.agentProviders, consoleRoutes: pending.consoleRoutes, actions: pending.actions, dispose: () => {
       attached = false;
+      lifetime.abort();
       return dispose?.();
     } };
   }

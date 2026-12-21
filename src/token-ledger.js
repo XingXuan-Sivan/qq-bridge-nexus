@@ -148,6 +148,8 @@ export function createTokenLedger({
   let droppedLines = 0;
 
   function keyOf(sessionId) {
+    // 受限任务的计量键按应用执行引用独占，不参与聊天会话反查。
+    if (sessionId.startsWith('task:') && sessionKeys.has(sessionId)) return sessionKeys.get(sessionId);
     let key;
     try {
       key = resolveKey?.(sessionId);
@@ -231,6 +233,8 @@ export function createTokenLedger({
         turn,
         step,
         retry,
+        requestedAt: record.requestedAt,
+        usageRef: typeof record.usageRef === 'string' ? record.usageRef : undefined,
         turnId: typeof record.turnId === 'string' && record.turnId ? record.turnId : null,
         model: record.model,
         provider: record.provider,
@@ -303,6 +307,7 @@ export function createTokenLedger({
       out.push({
         k: 'turn', t: s.t, sid: s.sessionId, key: s.key, seq: s.seq,
         turn: s.turn, step: s.step, retry: s.retry,
+        ...(s.usageRef ? { usageRef:s.usageRef, requestedAt:s.requestedAt } : {}),
         ...(s.turnId ? { turnId: s.turnId } : {}),
         model: s.model, provider: s.provider, b: s.buckets
       });
@@ -432,6 +437,14 @@ export function createTokenLedger({
     compact();
   }
 
+  // 仍按同一条 (会话、回合、步骤、重试) 路径去重。应用切换时原始会话号可能重用。
+  function ingestTaskSample(event, {key, usageRef, requestedAt, model, provider}) {
+    const sessionId = 'task:' + usageRef;
+    sessionKeys.set(sessionId,key);
+    return ingestSample({...event, sessionId, usageRef, requestedAt,
+      model:event.model ?? event.usage?.model ?? model, provider:event.provider ?? provider});
+  }
+
   // ── 摄入 ────────────────────────────────────────────────────────────────
 
   /**
@@ -453,7 +466,7 @@ export function createTokenLedger({
    * @param {object} args.usage         provider 返回的原始用量桶
    * @returns {boolean} 是否产生了新的账本记录
    */
-  function ingestSample({ sessionId, turn, step, retry = 0, seq, at, turnId = null, model, provider, usage } = {}) {
+  function ingestSample({ sessionId, turn, step, retry = 0, seq, at, turnId = null, usageRef, requestedAt, model, provider, usage } = {}) {
     if (typeof sessionId !== 'string' || !sessionId || !usage || typeof usage !== 'object') return false;
     // 时间优先取采样自带的时间（由平台写入），它决定峰谷档位；
     // 取不到才回落到「收到时间」，避免机器时钟/重放顺序影响计价。
@@ -476,6 +489,8 @@ export function createTokenLedger({
     const record = {
       k: 'turn', t, sid: sessionId, key, seq: seqOf,
       turn: turnOf, step: stepOf, retry: retryOf,
+      requestedAt: requestedAt ?? prev?.requestedAt,
+      usageRef: usageRef ?? prev?.usageRef,
       ...(turnTag ? { turnId: turnTag } : {}),
       model: model ?? prev?.model,
       provider: provider ?? prev?.provider,
@@ -483,7 +498,7 @@ export function createTokenLedger({
     };
     samples.set(sk, {
       sessionId, key, seq: seqOf, t, turn: turnOf, step: stepOf, retry: retryOf,
-      turnId: turnTag,
+      turnId: turnTag, usageRef: record.usageRef, requestedAt:record.requestedAt,
       model: record.model, provider: record.provider, buckets
     });
     if (t > (sessionSeen.get(sessionId) ?? 0)) sessionSeen.set(sessionId, t);
@@ -580,6 +595,7 @@ export function createTokenLedger({
           sessionId: s.sessionId,
           key: s.key,
           turn: s.turn,
+          ...(s.usageRef ? {usageRef:s.usageRef,requestedAt:s.requestedAt} : {}),
           steps: 0,
           attempts: 0,
           startedAt: s.t,
@@ -1128,6 +1144,7 @@ export function createTokenLedger({
         ...keyMeta(key),
         sessionId: s.sessionId,
         turn: s.turn,
+        ...(s.usageRef ? {usageRef:s.usageRef} : {}),
         step: s.step,
         retry: s.retry,
         model: s.model ?? null,
@@ -1185,6 +1202,7 @@ export function createTokenLedger({
 
   return {
     ingestSample,
+    ingestTaskSample,
     ingestBaseline,
     summary,
     conversation,

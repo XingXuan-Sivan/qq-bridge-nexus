@@ -375,11 +375,13 @@ ctx.actions.register({
 
 | API | 说明 |
 | --- | --- |
-| `ctx.agent.ask(text, { label, timeoutMs, preset })` | 一次性问答，返回 `{ text }`；文本 ≤12000 字，超时 1000–300000 ms（默认 120000） |
-| `ctx.agent.session({ label, preset })` | 多轮会话，返回 `{ sessionId, preset, workspace, prompt(text), close() }` |
-| `ctx.agent.info(key)` | 只查该会话当前绑定的信息，不建会话 |
+| `ctx.agent.ask(text, { key, label, timeoutMs, preset })` | 一次性问答，返回 `{ text }`；文本 ≤12000 字，超时 1000–300000 ms（默认 120000） |
+| `ctx.agent.session({ key, label, preset })` | 多轮会话，返回 `{ sessionId, preset, workspace, prompt(text), close() }` |
+| `ctx.agent.info(key)` | 只读查询绑定和受限任务能力，返回 `task/maxInput/reason/model` |
+| `ctx.agent.ask(text, {mode:'task',key,label,title,operation,attempt,timeoutMs,signal})` | 请求一次隔离执行。只在 `task === true` 时使用 |
+| `ctx.agent.info(key, {operation,attempt})` | 只读核对同一尝试，未登记返回 `null`，成功返回原候选和计量引用 |
 
-`preset` 由桥接严格校验，未知即报错；每次调用写 `agent-ask` 审计。
+`preset` 由桥接严格校验，未知即报错；每次调用写 `agent-ask` 审计。任务不能指定预设、真实会话或平台。禁止把不支持或未知状态降级成普通问答。详见[内核契约](../spec/PLUGIN_KERNEL.md)。
 
 ## 10 自带页面
 

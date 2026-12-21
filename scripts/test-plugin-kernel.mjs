@@ -1354,7 +1354,7 @@ export async function activate(ctx) {
   const first = ctx.agent.ask('第一条', { label: '测试' });
   const second = ctx.agent.ask('第二条', { label: '测试' });
   const [a, b] = await Promise.all([first, second]);
-  ctx.state.write('agent', { a: a.text, b: b.text, hasSession: typeof ctx.agent.session, hasInfo: ctx.agent.info('group:1') });
+  ctx.state.write('agent', { a: a.text, b: b.text, hasSession: typeof ctx.agent.session, hasInfo: ctx.agent.info('learn') });
   return {};
 }
 `, { permissions: ['agent:ask', 'state:store'], hooks: [] });
@@ -1398,6 +1398,80 @@ export function activate(ctx) {
     await kernel.shutdown();
     fs.rmSync(root, { recursive: true, force: true });
   }
+});
+
+test('Agent 受限任务校验所有边界，透传用途、执行身份和结果，审计不泄漏材料', async () => {
+  const { root, pluginsDir } = makeTempRoot();
+  writePlugin(pluginsDir, 'demo', `
+export async function activate(ctx) {
+  const query = { operation: 'op:42', attempt: 'v.1' };
+  const options = { ...query, mode:'task', key:'organize', label:'工作区', title:'私密题目', timeoutMs:1000 };
+  const failures = [];
+  for (const fields of [{key:'../other'}, {key:'group:1'}, {key:'constructor'}, {attempt: 1}, {operation:''},
+      {title:'A\\nB'}, {title:'a'.repeat(81)}, {mode:'typo'}, {sessionId:'steal'}, {preset:'admin'}, {timeoutMs: 1}]) {
+    try { await ctx.agent.ask('测试', {...options,...fields}); failures.push(fields); } catch {}
+  }
+  try { await ctx.agent.ask('😀'.repeat(6000)+' ', options); failures.push('UTF16'); } catch {}
+  try { await ctx.agent.info('session:id'); failures.push('bad key'); } catch {}
+  try { await ctx.agent.info('organize',{ ...query, instance:'other' }); failures.push('bad query'); } catch {}
+  const answer = await ctx.agent.ask(' 私密材料 ', options);
+  const info = await ctx.agent.info('organize', query);
+  const old = await ctx.agent.ask('旧用法',{key:'learn',label:'测试'});
+  ctx.state.write('results', {failures,answer,info,old});
+}
+`, { permissions: ['agent:ask','state:store'], hooks: [] });
+  const kernel = await startKernel(root, { deps:{
+    agentInfo: (pluginId,key,query) => ({pluginId,key,query}),
+    askAgent: async ({mode,key,pluginId,operation,attempt,text,signal}) => {
+      if (mode !== 'task') return {text:key};
+      assert.equal(pluginId, 'demo');
+      assert.equal(signal.aborted, false);
+      return { text: [key,operation,attempt,text].join('|'), executionRef:'ex', usageRef:'ux', finishReason:'stop',
+        model:'tiny', sessionRef:'s', workspaceRef:'w', status:'completed', raw:{secret:'hidden'} };
+    },
+  } });
+  try {
+    await kernel.init();
+    assert.equal(kernel.detail('demo').status,'active',kernel.detail('demo').error);
+    const saved = JSON.parse(fs.readFileSync(path.join(root,'state/plugins/demo/results.json'),'utf8'));
+    assert.deepEqual(saved.failures, []);
+    assert.deepEqual(saved.answer,{text:'organize|op:42|v.1| 私密材料 ',executionRef:'ex',usageRef:'ux',
+      finishReason:'stop',model:'tiny',sessionRef:'s',workspaceRef:'w',status:'completed'});
+    assert.deepEqual(saved.info, {pluginId:'demo',key:'organize',query:{operation:'op:42',attempt:'v.1'}});
+    assert.deepEqual(saved.old,{text:'learn'});
+    const audit = fs.readFileSync(path.join(root,'state/logs/audit/plugins/audit.jsonl'),'utf8');
+    assert.doesNotMatch(audit,/私密|op:42|hidden/);
+    assert.match(audit,/organize/);
+  } finally { await kernel.shutdown(); fs.rmSync(root,{recursive:true,force:true}); }
+});
+
+test('Agent 任务排队计时且停用后不能继续投递或查询', async () => {
+  const { root, pluginsDir } = makeTempRoot();
+  writePlugin(pluginsDir,'demo', `
+export function activate(ctx) { globalThis.__testAgent = ctx.agent; }
+`, { permissions:['agent:ask'],hooks:[] });
+  const sent = [];
+  const kernel = await startKernel(root,{deps:{
+    agentInfo: () => ({}),
+    askAgent: async ({text,signal}) => {
+      sent.push(text);
+      await new Promise(resolve => signal?.addEventListener('abort', resolve,{once:true}));
+      throw Error('私密错误');
+    },
+  }});
+  try {
+    await kernel.init();
+    const api = globalThis.__testAgent;
+    const opts = {mode:'task',key:'work',operation:'one',attempt:'1',title:'任务',label:'测试'};
+    const running = assert.rejects(api.ask('running',opts),e=>!e.message.includes('私密'));
+    const queued = api.ask('queued',{...opts,attempt:'2',timeoutMs:1000});
+    await assert.rejects(Promise.race([queued, sleep(1400).then(()=>{throw Error('queue stuck')})]),/超时/);
+    await kernel.disable('demo');
+    await running;
+    await assert.rejects(api.ask('late',opts));
+    await assert.rejects(async()=>api.info('work'));
+    assert.deepEqual(sent,['running']);
+  } finally { delete globalThis.__testAgent; await kernel.shutdown(); fs.rmSync(root,{recursive:true,force:true}); }
 });
 
 const PREPARE_INDEX = `

@@ -72,7 +72,10 @@ function configOf(ctx) {
   }
   const admin = !internal && ctx.state.read('provision');
   const creator = local?.creator ?? (admin ? (admin.base === base ? admin.token : null) : process.env.SOULKIT_NEXUS_CREATOR_TOKEN);
-  const executor = delegated ? local?.executor ?? process.env.SOULKIT_NEXUS_EXECUTOR_TOKEN?.trim() : '';
+  const grant = delegated && !internal && fromState ? ctx.state.read('task-executor') : null;
+  const pinned = grant?.base === base && grant.instance === instance && identifier(grant.bindingId)
+    && typeof grant.token === 'string' ? grant : null;
+  const executor = delegated ? local?.executor ?? (grant ? pinned?.token : process.env.SOULKIT_NEXUS_EXECUTOR_TOKEN?.trim()) : '';
   const executorToken = executor && /^[\x21-\x7e]{1,256}$/.test(executor) && executor !== token && executor !== creator
     ? executor : null;
   const organizationKey = 'org-' + hash([base,instance,executorToken,local?.generation,
@@ -146,7 +149,7 @@ function configOf(ctx) {
     }
   }
   return { capture, recall, tools, base, token, bindings, cards, select, literals, local, creator, instance, catalogKey, attach,
-    organization, executorToken, organizationKey, retainActorIdentity: config.retainActorIdentity === true,
+    organization, executorToken, executorBinding:pinned?.bindingId, organizationKey, retainActorIdentity: config.retainActorIdentity === true,
     period: config.flushIntervalMs ?? 1000, timeout: config.timeoutMs ?? 800,
     toolTimeout: config.toolTimeoutMs ?? 4000, budget: config.contextBudget ?? 800 };
 }

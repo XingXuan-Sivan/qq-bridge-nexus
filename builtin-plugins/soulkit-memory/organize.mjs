@@ -217,7 +217,7 @@ export function startOrganization(ctx, settings, request, active) {
   function eligible() {
     const groups = new Map();
     for (const {address,instance} of settings.bindings.values()) {
-      if (instance !== settings.instance) continue;
+      if (instance !== settings.instance || settings.executorBinding && address.binding_id !== settings.executorBinding) continue;
       if (!groups.has(address.role)) groups.set(address.role,new Map());
       groups.get(address.role).set(address.binding_id,{...address,instance});
     }

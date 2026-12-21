@@ -19,7 +19,7 @@ import { SnowLumaWebSocketClient } from '@snowluma/sdk';
 // Agent 侧连接层（地址/凭据/客户端/事件/端口/收集器/健康度/探活/401 提示）只经
 // src/agent-side/runtime.mjs 的 agentRuntime()；具体实现见 src/agent-side/adapters/<id>/，
 // 由 builtin.mjs 装配。本文件不出现执行体专属的动词与连接细节。
-import { createPluginAgentTasks, migrateAgentBindings } from './plugins/agent-tasks.mjs';
+import { createPluginAgentTasks, migrateAgentBindings, pluginWorkspaceId } from './plugins/agent-tasks.mjs';
 import { agentRuntime, agentRuntimeId } from './agent-side/runtime.mjs';
 // 插件提供的 Agent 平台（`agent:provide`）：注册表本身就是注入给插件内核的依赖，
 // 桥接不维护第二张表，也不在插件停用后再清另一份状态。
@@ -1554,12 +1554,13 @@ function workspaceFor(key) {
 /** 桥接自己用的工作区（表情整理、插件学习会话）：不进控制台列表，也不允许被删。 */
 function internalWorkspace(id, title, { hidden = true } = {}) {
   const existing = workspaceStore.get(id);
-  if (!existing) workspaceStore.upsert({ id, kind: 'shared', title, hidden });
-  // 已经建过的工作区也要跟上可见性：插件会话的工作区是给人看的，不能一直沿用旧的隐藏标记。
-  else if (hidden === false && existing.hidden !== false) {
-    workspaceStore.upsert({ id, kind: existing.kind ?? 'shared', title: existing.title ?? title, hidden: false });
+  if (!existing || (!hidden && existing.hidden === true)) {
+    const saved = workspaceStore.upsert(existing ? {...existing,hidden:false} : {id,kind:'shared',title,hidden});
+    if (!saved.ok) throw Error('内部工作区登记失败：' + (saved.errors[0]?.message ?? '工作区不可用'));
   }
-  const root = ensureWorkspaceRoot(workspaceStore.rootOf(id));
+  const location = workspaceStore.rootOf(id);
+  if (!location) throw Error('内部工作区缺少目录');
+  const root = ensureWorkspaceRoot(location);
   return { id, root, title };
 }
 
@@ -2542,6 +2543,7 @@ let mediaSweepTimer = null;
         platforms: () => pluginPlatformIds(),
         fetch: globalThis.fetch,
         // 插件内核的 Agent 能力：内部会话开在桥接自己的工作区，不外发、不映射 QQ。
+        agentTaskBinding: () => pluginTasks?.queueBinding(),
         askAgent: request => request.mode === 'task' ? pluginTasks?.ask(request) : askPluginAgent(request),
         agentSession: (request) => openPluginAgentSession(request),
         agentInfo: (pluginId, key, query) => {
@@ -2556,7 +2558,7 @@ let mediaSweepTimer = null;
             info.sessionId = saved.sessionId;
             info.preset = saved.preset;
           }
-          const workspace = workspaceStore.get(`plugin-${pluginId}`);
+          const workspace = workspaceStore.get(pluginWorkspaceId(pluginId));
           if (workspace) info.workspace = {id:workspace.id,label:workspace.title};
           return info;
         },
@@ -2841,7 +2843,7 @@ let mediaSweepTimer = null;
     const saved = bucket[key];
     const instance = pluginAgentInstance();
     // 工作区要可见：插件会话在 agent 侧与控制台工作区列表里都应当能被看到、被管理。
-    internalWorkspace(`plugin-${pluginId}`, pluginAgentLabel(pluginId, label), { hidden: false });
+    const target = internalWorkspace(pluginWorkspaceId(pluginId), pluginAgentLabel(pluginId, label), { hidden: false });
     const attach = async (sessionId) => {
       if (!sessionId || reverse.has(sessionId) || pluginTasks?.owner(sessionId)) throw Error('插件会话冲突');
       internalAgentSessions.set(sessionId, {pluginId,key});
@@ -2851,8 +2853,6 @@ let mediaSweepTimer = null;
       return sessionId;
     };
     if (saved?.sessionId && saved.instance === instance && saved.key === key && saved.preset === wanted) return attach(String(saved.sessionId));
-    const title = pluginAgentLabel(pluginId, label);
-    const target = internalWorkspace(`plugin-${pluginId}`, title, { hidden: false });
     const created = await agentPort.ensureSession({ ...(await workspaceBinding(agentPort, target)), agentPreset: wanted });
     const sessionId = String(created.sessionId);
     const latest = loadPluginAgentSessions();
@@ -2881,7 +2881,7 @@ let mediaSweepTimer = null;
     return {
       sessionId,
       preset: wanted ?? '',
-      workspace: { id: `plugin-${pluginId}`, label: pluginAgentLabel(pluginId, label) },
+      workspace: { id: pluginWorkspaceId(pluginId), label: pluginAgentLabel(pluginId, label) },
       prompt: (text, options = {}) => promptPluginAgentSession(sessionId, text, options?.timeoutMs),
       close: () => {
         const store = loadPluginAgentSessions();

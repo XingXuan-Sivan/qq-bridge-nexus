@@ -122,10 +122,10 @@ test('单次投递、精确回执、重启对账、旧模型和其他插件不�
   assert.equal(loaded.owner('s1').usageRef,first.usageRef);
   assert.equal(loaded.owner('s1').key,'plugin:direct:demo.organize');
   assert.doesNotMatch(fs.readFileSync(file).toString(),/private-input|private-answer|private-title|op:private/);
-  pick.generation++;
+  pick.model='other';
   assert.equal((await loaded.info('demo','organize',query)).text,undefined);
   await assert.rejects(loaded.ask(request));
-  pick.generation--;
+  pick.model='small';
   answers.delete(first.executionRef);
   assert.equal((await loaded.info('demo','organize',query)).text,undefined);
   assert.equal(requests.length,1);
@@ -205,6 +205,100 @@ test('用量接收器隔离实例和聊天同名会话，保留模型、时间�
   assert.equal(sample.model,'small');
   assert.ok(loaded.conversation(sample.key).turns[0].requestedAt > 0);
   assert.equal(sample.key,'plugin:direct:demo.organize');
+});
+
+test('取消核对中迟到的回合不能覆盖终态，重启后仍禁止交付',async t=>{
+  const stop = new AbortController();
+  let release, querying;
+  const started = new Promise(resolve => { querying=resolve; });
+  const {tasks,restart,requests} = await fixture(t,{
+    impl:{readTask:async()=>new Promise(resolve=>{ release=resolve;querying(); })},
+    send:()=>{setImmediate(()=>stop.abort());return {ok:true,accepted:true,isCommand:false};},
+  });
+  const rejected=assert.rejects(tasks.ask({...request,signal:stop.signal}));
+  await started;
+  const id=requests[0].body.requestId;
+  tasks.event({kind:'turn-start',sessionId:'s1',requestId:id,turn:1});
+  release({status:'running',requestId:id,turn:1});
+  await rejected;
+  const loaded=restart();
+  assert.equal((await loaded.info('demo','organize',query)).status,'cancelled');
+});
+
+test('受理回执丢失后，迟到违规事件在对账和重启后都不能复活',async t=>{
+  for (const pending of [false,true]) {
+    let release;
+    const {tasks,requests,restart}=await fixture(t,{
+      impl:{readTask:(_sid,id)=>new Promise(resolve=>{
+        release=()=>resolve({requestId:id,status:'completed',turn:1,model:'small',provider:'test',
+          finishReason:'stop',text:'must not deliver'});
+        if (!pending) release();
+      })},
+      send:()=>{throw Error('断线');},
+    });
+    await assert.rejects(tasks.ask(request));
+    const reading = pending && tasks.info('demo','organize',query);
+    assert.equal(tasks.event({kind:'tool',sessionId:'s1',turn:1,requestId:requests[0].body.requestId}),true);
+    if (pending) {
+      release();
+      assert.equal((await reading).text,undefined);
+    }
+    const loaded=restart();
+    const result=await loaded.info('demo','organize',query);
+    assert.equal(result.status,'cancelled');
+    assert.equal(result.text,undefined);
+    await assert.rejects(loaded.ask(request));
+    assert.equal(requests.length,1);
+  }
+});
+
+test('对账能从未知恢复到已受理和运行中，计量先校验请求号及回合归属',async t=>{
+  const billed=[];
+  const {tasks,requests,answers}=await fixture(t,{usage:item=>billed.push(item.step),send:()=>{throw Error('断线');}});
+  await assert.rejects(tasks.ask(request));
+  const id=requests[0].body.requestId;
+  const sample=(step,turn,requestId)=>tasks.event({kind:'usage',sessionId:'s1',turn,requestId,step});
+  sample(1,1);
+  sample(2,1,'elsewhere');
+  assert.deepEqual(billed,[]);
+  answers.set(id,{requestId:id,status:'accepted'});
+  assert.equal((await tasks.info('demo','organize',query)).status,'accepted');
+  answers.set(id,{requestId:id,turn:1,status:'running'});
+  assert.equal((await tasks.info('demo','organize',query)).status,'running');
+  sample(3,1,'elsewhere');
+  sample(4,2,id);
+  sample(5,1);
+  sample(6,1,id);
+  assert.deepEqual(billed,[5,6]);
+});
+
+test('进程重启后相同绑定可恢复，执行中切换后即使切回原模型也不能投递',async t=>{
+  const {tasks,pick,restart}=await fixture(t);
+  const first=await tasks.ask(request);
+  pick.generation=0;
+  assert.deepEqual(await restart().info('demo','organize',query),first);
+  let runtime;
+  runtime=await fixture(t,{impl:{selectModel:async(_sid,selected)=>{runtime.pick.generation++;return {selected};}}});
+  await assert.rejects(runtime.tasks.ask(request));
+  assert.equal(runtime.requests.length,0);
+});
+
+test('长插件 ID 的工作区稳定且不撞前缀，清单满时明确拒绝继续',async t=>{
+  const {tasks}=await fixture(t);
+  const long='p'.repeat(39);
+  const first=await tasks.ask({...request,pluginId:long+'a'});
+  const second=await tasks.ask({...request,pluginId:long+'b'});
+  const third=await tasks.ask({...request,pluginId:long+'a',attempt:'2'});
+  assert.match(first.workspaceRef,/^plugin-[a-z0-9-]{1,25}$/);
+  assert.notEqual(first.workspaceRef,second.workspaceRef);
+  assert.equal(first.workspaceRef,third.workspaceRef);
+  const {bridgeHarness}=await import('./audit-bridge-harness.mjs');
+  const bridge=await bridgeHarness();
+  try {
+    assert.equal(bridge.internalWorkspace(first.workspaceRef,'测试',{hidden:false}).id,first.workspaceRef);
+    for (let i=0;bridge.workspaceStore.list().length<20;i++) bridge.internalWorkspace('fixture-'+i,'测试');
+    assert.throws(()=>bridge.internalWorkspace('full','测试'),/工作区.*(失败|上限|最多)/);
+  } finally { await bridge.close(); }
 });
 
 test('任务用量按计量引用归属到步骤与重试，重放与账本重载不重复扣费',t=>{

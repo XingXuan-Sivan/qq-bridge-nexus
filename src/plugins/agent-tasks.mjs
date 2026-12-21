@@ -25,6 +25,11 @@ export function migrateAgentBindings(store) {
 }
 
 const digest = (...fields) => createHash('sha256').update(JSON.stringify(fields)).digest('hex');
+// 普通 ID 沿用已有名称。插件 ID 必须以字母开头，用数字前缀隔开长 ID 的摘要空间。
+export function pluginWorkspaceId(pluginId) {
+  return pluginId.length <= 25 ? 'plugin-' + pluginId : 'plugin-0' + digest(pluginId).slice(0,24);
+}
+
 const identity = (plugin, key, {operation,attempt}) => digest(plugin,key,operation,attempt);
 const verified = value => ['isolatedContext','noTools','visibleWorkspace','exclusive','acceptance']
   .every(field => value?.[field] === true);
@@ -86,7 +91,9 @@ export function createPluginAgentTasks({file,port,events,selection,workspace,occ
   let store = fs.existsSync(file) ? openIndex(file) : null;
   const scopeOf = pick => digest(file,port.id,pick.instance);
   const bindingOf = pick => digest(scopeOf(pick),pick.agentPreset,pick.provider,pick.model,
-    pick.reasoningEffort,pick.generation,pick.permission);
+    pick.reasoningEffort,pick.permission);
+  // 进程内代次只能比较排队与投递前后的选择，不能写入跨重启的绑定指纹。
+  const queueBinding = (pick = selection()) => digest(bindingOf(pick),pick.generation);
   const valid = row => row.binding === bindingOf(selection());
 
   function capability() {
@@ -104,38 +111,52 @@ export function createPluginAgentTasks({file,port,events,selection,workspace,occ
   }
 
   function transition(row, status) {
+    if (terminal.has(row.status)) return;
     row.status = status;
     store.save(row);
     log(`Agent 任务 ${row.executionRef.slice(-8)} ${status} ${row.model} ${Date.now()-row.started}ms`);
   }
 
-  function owner(sessionId) {
+  function sessionRow(sessionId) {
     if (!sessionId || !store) return null;
-    const row = waiting.get(sessionId)?.row ?? store.find(scopeOf(selection()),sessionId);
-    return row ? {key:row.key,usageRef:row.usageRef,requestedAt:row.started,turn:row.turn,model:row.model,provider:row.provider} : null;
+    return waiting.get(sessionId)?.row ?? store.find(scopeOf(selection()),sessionId);
   }
 
-  // 任何正文、审批和事件快照都在进入聊天采集器之前截住。仅允许归属明确的用量进入原账本。
+  function usageOwner(row) {
+    return row ? {key:row.key,usageRef:row.usageRef,requestedAt:row.started,turn:row.turn,
+      model:row.model,provider:row.provider} : null;
+  }
+
+  function owner(sessionId) {
+    return usageOwner(sessionRow(sessionId));
+  }
+
+  // 即使请求回执丢失、等待者已经退出，违规仍使原尝试永久失效。
+  // 所有这些事件都在进入聊天、审批与采集分支前截住。
   function event(item) {
     const sid = item?.sessionId;
-    const meta = owner(sid);
-    if (!meta) return false;
+    const row = sessionRow(sid);
+    if (!row) return false;
     if (item.kind === 'snapshot') {
       for (const record of item.records ?? []) event({...record,sessionId:sid});
       return true;
     }
     const current = waiting.get(sid);
-    const row = current?.row;
-    if (item.kind === 'usage' && (meta.turn == null || item.turn === meta.turn)) usage(item,meta);
-    if (!current) return true;
-    if (['tool','question','permission','compaction'].includes(item.kind)
-      || (item.model && item.model !== row.model) || (item.provider && item.provider !== row.provider)) {
-      current.violation = true;
-      current.resolve();
+    // 审批和提问的 requestId 是审批号。对独占会话，任何工具、审批或压缩都违反隔离。
+    const forbidden = ['tool','question','permission','compaction'].includes(item.kind);
+    if (!forbidden && item.requestId != null && item.requestId !== row.executionRef) return true;
+    if (item.kind === 'usage') {
+      if (item.turn == null || (row.turn == null ? item.requestId !== row.executionRef : item.turn !== row.turn)) return true;
+      usage(item,usageOwner(row));
+    }
+    if (terminal.has(row.status)) return true;
+    if (forbidden || (item.model && item.model !== row.model) || (item.provider && item.provider !== row.provider)) {
+      row.violation = true;
+      transition(row,'cancelled');
+      current?.resolve();
       return true;
     }
-    if ((item.requestId && item.requestId !== row.executionRef)
-      || (row.turn != null && item.turn !== row.turn)) return true;
+    if (!current || row.status === 'completed' || (row.turn != null && item.turn !== row.turn)) return true;
     if (item.kind === 'turn-start' && item.turn != null && row.turn == null) {
       row.turn = item.turn;
       transition(row,'running');
@@ -157,7 +178,10 @@ export function createPluginAgentTasks({file,port,events,selection,workspace,occ
   async function reconcile(row) {
     if (terminal.has(row.status)) return view(row);
     const reply = await receipt(row);
-    if (terminal.has(row.status)) return view(row);
+    // readTask 等待期间，事件通道或并行查询可能已把另一份行对象置为终态。
+    Object.assign(row,store.get(row.id));
+    if (terminal.has(row.status) || row.violation) return view(row);
+    if (reply && row.turn != null && reply.turn !== row.turn) return view({...row,status:'unknown'});
     if (!valid(row)) return view({...row,status:'expired'});
     if (row.status === 'preparing') {
       // 崩溃发生在 sending 落盘前，肯定没有发送。
@@ -177,8 +201,15 @@ export function createPluginAgentTasks({file,port,events,selection,workspace,occ
       return view(row,reply.text);
     } else if (reply && terminal.has(reply.status)) {
       transition(row,reply.status);
+    } else if (row.status === 'completed') {
+      // 已审定的回执暂时不可读，保留已确认的指纹和回合，不把终态改回在途。
+      return view({...row,status:'unknown'});
+    } else if (['running','accepted'].includes(reply?.status)) {
+      const learnedTurn = row.turn == null && reply.turn != null;
+      if (learnedTurn) row.turn = reply.turn;
+      if (learnedTurn || row.status !== reply.status) transition(row,reply.status);
     } else if (row.status !== 'unknown') {
-      transition(row, ['running','accepted'].includes(reply?.status) ? reply.status : 'unknown');
+      transition(row,'unknown');
     }
     return view(row);
   }
@@ -206,6 +237,7 @@ export function createPluginAgentTasks({file,port,events,selection,workspace,occ
     const cap = capability();
     if (!cap.task || text.length > cap.maxInput) throw Error(cap.reason || '输入超过平台限额');
     const pick = selection();
+    const frozen = request.taskBinding ?? queueBinding(pick);
     const scope = scopeOf(pick);
     const ref = shortRef(digest(scope,id));
     const row = {id,scope,fingerprint,binding:bindingOf(pick),key:`plugin:direct:${pluginId}.${key}`,
@@ -214,7 +246,7 @@ export function createPluginAgentTasks({file,port,events,selection,workspace,occ
     const guard = () => {
       signal.throwIfAborted();
       const current = capability();
-      if (!valid(row) || !current.task || text.length > current.maxInput) throw Error('任务绑定已变更');
+      if (row.violation || terminal.has(row.status) || frozen !== queueBinding() || !valid(row) || !current.task || text.length > current.maxInput) throw Error('任务绑定已变更');
     };
     guard();
     store ??= openIndex(file);
@@ -226,7 +258,7 @@ export function createPluginAgentTasks({file,port,events,selection,workspace,occ
       signal.addEventListener('abort',stop,{once:true});
     });
     const run = async () => {
-      const target = workspace(`plugin-${pluginId}`,label);
+      const target = workspace(pluginWorkspaceId(pluginId),label);
       const {workspaceId} = await port.ensureWorkspace(target);
       guard();
       if (!workspaceId) throw Error('缺少可见工作区');
@@ -252,7 +284,7 @@ export function createPluginAgentTasks({file,port,events,selection,workspace,occ
       waiting.set(sid,current);
       await events.follow(sid);
       guard();
-      if (current.violation || row.turn != null) throw Error('会话并非空白');
+      if (row.turn != null) throw Error('会话并非空白');
       transition(row,'sending');
       const result = await port.prompt(sid,{task:true,requestId:row.executionRef,signal,content:[{type:'text',text}]});
       guard();
@@ -263,20 +295,18 @@ export function createPluginAgentTasks({file,port,events,selection,workspace,occ
       if (row.turn == null) transition(row,'accepted');
       await ended;
       guard();
-      if (current.violation) throw Error('任务隔离已失效');
       const found = await reconcile(row);
       guard();
-      if (!found.text || current.violation) throw Error('未取得匹配的任务回执');
+      if (!found.text) throw Error('未取得匹配的任务回执');
       return found;
     };
     try {
       return await Promise.race([run(),cancelled]);
     } catch (error) {
-      const current = waiting.get(row.sessionRef);
       if (row.status === 'preparing') transition(row,'failed');
-      else if (current?.violation || signal.aborted || !valid(row)) {
+      else if (row.violation || signal.aborted || !valid(row) || frozen !== queueBinding()) {
         const timedOut = signal.reason?.name === 'TimeoutError';
-        transition(row,timedOut && !current?.violation && valid(row) ? 'unknown' : 'cancelled');
+        transition(row,timedOut && !row.violation && valid(row) && frozen === queueBinding() ? 'unknown' : 'cancelled');
         const reply = await receipt(row);
         if (['accepted','running'].includes(reply?.status) && !occupied(row.sessionRef)) {
           try { await bounded(port.cancel(row.sessionRef,{requestId:row.executionRef})); } catch {}
@@ -298,7 +328,7 @@ export function createPluginAgentTasks({file,port,events,selection,workspace,occ
     }
   }
 
-  return {ask,info,event,owner,close() {
+  return {ask,info,event,owner,queueBinding,close() {
     for (const [sid,timer] of releasing) { clearTimeout(timer); events.forget(sid); }
     releasing.clear();
     store?.close();

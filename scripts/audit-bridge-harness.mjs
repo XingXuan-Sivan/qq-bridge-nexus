@@ -226,7 +226,7 @@ import * as schedulingCursor from '../src/scheduling/cursor.mjs';
 import * as schedulingPolicy from '../src/scheduling/policy.mjs';
 import * as schedulingHeat from '../src/scheduling/heat.mjs';
 import * as spinLogic from '../src/scheduling/spin.mjs';
-import { createPluginAgentTasks, migrateAgentBindings } from '../src/plugins/agent-tasks.mjs';
+import { createPluginAgentTasks, migrateAgentBindings, pluginWorkspaceId } from '../src/plugins/agent-tasks.mjs';
 import { allowsInitiative } from '../src/session/admission.mjs';
 import * as wakeSchedulerModule from '../src/scheduling/scheduler.mjs';
 import * as schedulingSendLimit from '../src/scheduling/send-limit.mjs';
@@ -571,7 +571,7 @@ export async function bridgeHarness({ config = {}, savedState, files = {}, globa
       selfNickname = selfDisplayName.toLowerCase() || 'deepseek';
     },
     flushQueue: () => flushPromptQueues(), retireSession, sessions, getDshHealth, reconcileDshSessions, rebuildSession,
-    workspaceFor, normalizeOutboundSegments,
+    workspaceFor, internalWorkspace, workspaceStore, normalizeOutboundSegments,
     profileModelOf, profileModelSignature, modelLabelForKey, ensureChatModel,
     behaviorOf,
     // 触发面（什么消息能叫起回合）现在归平台调度，测试要能热读它。
@@ -907,7 +907,7 @@ createExtensionCatalog,
     isPrivateKey,
     idOfKey,
     kindOfKey,
-    createPluginAgentTasks, migrateAgentBindings,
+    createPluginAgentTasks, migrateAgentBindings, pluginWorkspaceId,
     createPluginKernel: async () => ({
       init: async () => {},
       // 观察与改写都是「宿主已经成形的事实」，夹具里没有插件，所以总是什么都不改。

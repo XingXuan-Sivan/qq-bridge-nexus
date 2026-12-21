@@ -892,7 +892,7 @@ ok(
   '唤醒投递按 key 的地址进上下文（多平台并存时也能组装 key）',
 );
 ok(
-  bridgeSrc.includes('internalWorkspace(`plugin-${pluginId}`, pluginAgentLabel(pluginId, label), { hidden: false })'),
+  bridgeSrc.includes('internalWorkspace(pluginWorkspaceId(pluginId), pluginAgentLabel(pluginId, label), { hidden: false })'),
   '插件 Agent 会话的工作区对用户可见',
 );
 

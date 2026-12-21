@@ -1421,6 +1421,7 @@ export async function activate(ctx) {
 }
 `, { permissions: ['agent:ask','state:store'], hooks: [] });
   const kernel = await startKernel(root, { deps:{
+    agentTaskBinding: () => 'app-model',
     agentInfo: (pluginId,key,query) => ({pluginId,key,query}),
     askAgent: async ({mode,key,pluginId,operation,attempt,text,signal}) => {
       if (mode !== 'task') return {text:key};
@@ -1452,6 +1453,7 @@ export function activate(ctx) { globalThis.__testAgent = ctx.agent; }
 `, { permissions:['agent:ask'],hooks:[] });
   const sent = [];
   const kernel = await startKernel(root,{deps:{
+    agentTaskBinding: () => 'app-model',
     agentInfo: () => ({}),
     askAgent: async ({text,signal}) => {
       sent.push(text);
@@ -1472,6 +1474,35 @@ export function activate(ctx) { globalThis.__testAgent = ctx.agent; }
     await assert.rejects(async()=>api.info('work'));
     assert.deepEqual(sent,['running']);
   } finally { delete globalThis.__testAgent; await kernel.shutdown(); fs.rmSync(root,{recursive:true,force:true}); }
+});
+
+test('Agent 受限任务在排队期间切换供应商，出队后不能向新绑定发送材料',async()=>{
+  const { root, pluginsDir } = makeTempRoot();
+  writePlugin(pluginsDir,'demo', `
+export function activate(ctx) { globalThis.__testAgent = ctx.agent; }
+`,{permissions:['agent:ask'],hooks:[]});
+  let binding='app1-model',release;
+  const busy = new Promise(resolve=>{release=resolve;});
+  const sent=[];
+  const kernel=await startKernel(root,{deps:{
+    agentTaskBinding:()=>binding,
+    askAgent:async({text})=>{
+      sent.push(text);
+      await busy;
+      return {text:'answer',executionRef:'ex',usageRef:'ux',finishReason:'stop',model:'m',status:'completed'};
+    },
+  }});
+  try {
+    await kernel.init();
+    const api=globalThis.__testAgent;
+    const first=api.ask('busy');
+    const queued=api.ask('blocked',{mode:'task',key:'work',operation:'op',attempt:'1',title:'单次',label:'演示'});
+    binding='app2-model';
+    release();
+    await first;
+    await assert.rejects(queued);
+    assert.deepEqual(sent,['busy']);
+  } finally {delete globalThis.__testAgent;await kernel.shutdown();fs.rmSync(root,{recursive:true,force:true});}
 });
 
 const PREPARE_INDEX = `

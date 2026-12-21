@@ -525,7 +525,13 @@ export async function createPluginKernel({ rootDir, builtinRoot = null, stateDir
     const signal = task ? AbortSignal.any([lifetime,timeout,...(options.signal ? [options.signal] : [])]) : lifetime;
     const trace = {plugin:pluginId,key:opts.key,mode:task ? 'task' : 'ask',chars:prompt.length,queued};
     try {
-      const result = await enqueueAgent(pluginId, () => deps.askAgent({ ...opts, pluginId, text:prompt, signal }), signal);
+      // 只能由宿主冻结平台选择，插件选项不允许提供或覆盖该值。
+      const taskBinding = task ? deps.agentTaskBinding?.() : undefined;
+      if (task && !taskBinding) throw Error('Agent 任务绑定不可用');
+      const result = await enqueueAgent(pluginId, () => {
+        if (task && taskBinding !== deps.agentTaskBinding()) throw Error('Agent 排队期间绑定已变更');
+        return deps.askAgent({ ...opts, pluginId, text:prompt, signal, ...(task ? {taskBinding} : {}) });
+      }, signal);
       if (task && (!result?.executionRef || !result.usageRef || !result.model || result.finishReason !== 'stop'
         || result.status !== 'completed' || !result.text?.trim())) throw new Error('Agent 未返回完整任务结果');
       audit.append('agent-ask', { ...trace, ok:true, ms:Date.now()-startedAt,

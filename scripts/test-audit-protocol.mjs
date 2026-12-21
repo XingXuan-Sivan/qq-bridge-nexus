@@ -1,6 +1,7 @@
 // Offline regression tests. No real DSH/QQ endpoints or local credentials are read.
 import assert from 'node:assert/strict';
 import { NodeApiClient } from '../src/agent-side/adapters/dsh/client.mjs';
+import { createDshEventPlane } from '../src/agent-side/adapters/dsh/events-plane.mjs';
 import { fileURLToPath } from 'node:url';
 
 const originalFetch = globalThis.fetch;
@@ -324,6 +325,60 @@ test('transient follow errors preserve subscriptions and close transport for ret
   assert.equal(ended.done, true);
   assert.equal(socket.readyState, FakeWebSocket.CLOSED);
 });
+
+for (const failure of ['end','forget-end','not-found','queued-snapshot']) {
+  test(`专用会话等待新订阅的快照，不能沿用已结束订阅的就绪状态 (${failure})`, async()=>{
+    globalThis.WebSocket = FakeWebSocket;
+    const api = client();
+    api.cookie = 'fixture=ok';
+    const plane = createDshEventPlane({getClient:()=>api,approvals:new Map()});
+    const stop = new AbortController();
+    const {signal} = stop;
+    const pump = (async()=>{ for await (const _ of plane.mux({},signal)) { /* 消费真实翻译流 */ } })();
+    const sid = 'private-session';
+    let ready = 0;
+    function follow() {
+      Promise.resolve(plane.follow(sid,{waitForSnapshot:true,signal})).then(()=>{ready++;},()=>{});
+    }
+    try {
+      await tick();
+      const socket = FakeWebSocket.sockets.at(-1);
+      socket.open();
+      const latest = ()=>socket.frames.findLast(f=>f.endpoint==='session/follow').streamId;
+      const snapshot = streamId=>socket.frame({type:'item',streamId,value:{type:'snapshot',records:[]}});
+      follow();
+      const old = latest();
+      snapshot(old);
+      await tick();
+      if (failure!=='queued-snapshot') {
+        await tick();
+        assert.equal(ready,1);
+        plane.forget(sid);
+        follow();
+        await tick();
+        assert.equal(ready,2,'仍存活的订阅无需再等快照');
+        assert.equal(latest(),old);
+      }
+      if (failure==='forget-end') plane.forget(sid);
+      if (failure==='not-found') socket.frame({type:'error',streamId:old,error:{code:'session/not-found'}});
+      else socket.frame({type:'end',streamId:old});
+      if (failure==='queued-snapshot') plane.follow(sid);
+      else follow();
+      assert.notEqual(latest(),old);
+      snapshot(old);
+      await tick();
+      await tick();
+      assert.equal(ready,failure==='queued-snapshot'?0:2,'旧快照不能放行新订阅');
+      snapshot(latest());
+      await tick();
+      await tick();
+      assert.equal(ready,failure==='queued-snapshot'?1:3,'新快照应当放行等待者');
+    } finally {
+      stop.abort();
+      await pump;
+    }
+  });
+}
 
 let failed = 0;
 try {

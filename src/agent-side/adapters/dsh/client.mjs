@@ -311,7 +311,7 @@ export class NodeApiClient extends AbstractApiClient {
     this.cookie = null;
     this.cookiePromise = null;
     this._authEpoch = 0;
-    this._muxSendOpen = null;
+    this._followMux = null;
     // 持久化签名密钥的探测缓存：undefined=未探测，null=不可用，Buffer=可用。
     // 探一次就够（文件在 DSH 生命周期内不变），避免每个请求都读一次磁盘。
     this._secret = undefined;
@@ -689,6 +689,8 @@ export class NodeApiClient extends AbstractApiClient {
     mux: (_payload, signal, onOpen) => this.openRemoteEventStream(signal, onOpen),
     host: (_payload, signal, onOpen) => this.openRemoteEventStream(signal, onOpen),
     follow: (sessionId) => this._followSession(sessionId),
+    // 单条流结束或报错会立即删除映射，即使同一连接仍在收其他会话的事件。
+    currentFollowId: (sessionId) => this._followMux?.sessionToStream.get(sessionId) ?? null,
     /**
      * 取消一个会话的订阅（会话被退役/重置时调用）。
      *
@@ -771,7 +773,7 @@ export class NodeApiClient extends AbstractApiClient {
     const sid = String(sessionId);
     // 先记账再发送：即使此刻没有连接（或正处在重连窗口内），重连时也会重放。
     this._desiredFollows.add(sid);
-    if (this._muxSendOpen) this._muxSendOpen(sid);
+    this._followMux?.sendOpen(sid);
   }
 
   async *_remoteMuxGenerator(signal, onOpen) {
@@ -800,7 +802,7 @@ export class NodeApiClient extends AbstractApiClient {
     const endStream = () => {
       if (ended) return;
       ended = true;
-      if (this._muxSendOpen === sendOpen) this._muxSendOpen = null;
+      if (this._followMux?.sendOpen === sendOpen) this._followMux = null;
       // 连接断开（含鉴权失败/DSH 重启）时丢弃旧 Cookie，重连会重新 token exchange。
       if (!sig.aborted) this.invalidateAuth();
       enqueue({ kind: 'end' });
@@ -856,7 +858,7 @@ export class NodeApiClient extends AbstractApiClient {
     const handleOpen = () => {
       if (ended || sig.aborted) return;
       socketOpen = true;
-      this._muxSendOpen = sendOpen;
+      this._followMux = {sendOpen,sessionToStream};
       // 重放**全部**期望 follow（跨重连保留），而不只是本次连接排队的那些。
       // 少了这一步，DSH 一重启，所有已存在的 QQ 会话就会静默失联。
       for (const sid of this._desiredFollows) sendOpen(sid);
@@ -1011,7 +1013,7 @@ export class NodeApiClient extends AbstractApiClient {
         await new Promise((resolve) => { wake = resolve; });
       }
     } finally {
-      if (this._muxSendOpen === sendOpen) this._muxSendOpen = null;
+      if (this._followMux?.sendOpen === sendOpen) this._followMux = null;
       sig.removeEventListener('abort', handleAbort);
       socket.removeEventListener('open', handleOpen);
       socket.removeEventListener('message', handleMessage);

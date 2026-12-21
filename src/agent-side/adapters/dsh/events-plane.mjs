@@ -63,16 +63,18 @@ export function createDshEventPlane({ getClient, approvals }) {
   const openTurns = new Map();
   // follow 只排队发送订阅请求。新专用会话等开场快照到达后才允许投递，
   // 否则早回包可能全部落入历史。forget 只取消重连意愿，现有流仍然有效。
-  const ready = new Set();
+  const ready = new Map(); // sessionId -> 实际收到开场快照的 streamId
   const opening = new Map();
   function follow(sessionId,{waitForSnapshot = false,signal} = {}) {
     const stream = getClient().events;
-    if (!waitForSnapshot || ready.has(sessionId)) return stream.follow(sessionId);
+    const isReady = () => ready.has(sessionId) && ready.get(sessionId) === stream.currentFollowId?.(sessionId);
+    if (!waitForSnapshot || isReady()) return stream.follow(sessionId);
     signal.throwIfAborted();
     const {promise,resolve,reject} = Promise.withResolvers();
     const abort = ()=>reject(signal.reason);
     signal.addEventListener('abort',abort,{once:true});
-    opening.set(sessionId,resolve);
+    // 快照交给宿主后、唤醒等待者前，原逻辑流也可能已经被回收。
+    opening.set(sessionId,()=>{ if (isReady()) resolve(); });
     try { stream.follow(sessionId); } catch (error) { reject(error); }
     return promise.finally(()=>{
       signal.removeEventListener('abort',abort);
@@ -243,7 +245,7 @@ export function createDshEventPlane({ getClient, approvals }) {
    * 「早已结束的回合被当成新回合发一条 QQ 回复」的直接成因。这里只保留内核需要的三样：
    * 当前模型、token 投影基线、可回放的历史记录。
    */
-  function snapshotEvent(sessionId, snapshot) {
+  function snapshotEvent(sessionId, snapshot, streamId) {
     if (!snapshot || typeof snapshot !== 'object' || !sessionId) return null;
     const values = snapshot.projections?.values ?? {};
     const selection = values.modelSelection?.lastUsed ?? values.modelSelection?.pending ?? null;
@@ -258,7 +260,7 @@ export function createDshEventPlane({ getClient, approvals }) {
       records.push(...sessionEvents(sessionId, wire).filter(item => item.kind !== 'compaction'));
     }
     // 自动重连可能先于下一次 follow。留一个事件循环让宿主先核对快照。
-    ready.add(sessionId);
+    ready.set(sessionId,streamId);
     if (opening.has(sessionId)) setImmediate(opening.get(sessionId));
     return {
       kind: 'snapshot',
@@ -335,7 +337,7 @@ export function createDshEventPlane({ getClient, approvals }) {
       for await (const envelope of stream) {
         const frame = envelope?.payload ?? {};
         if (frame.type === 'session/snapshot') {
-          const translated = snapshotEvent(frame.sessionId, frame.snapshot);
+          const translated = snapshotEvent(frame.sessionId, frame.snapshot, envelope.rpcId);
           if (translated) yield translated;
         } else if (frame.type === 'session/event') {
           for (const event of sessionEvents(frame.sessionId, frame.event)) yield event;

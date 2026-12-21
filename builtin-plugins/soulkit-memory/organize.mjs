@@ -150,8 +150,10 @@ function completion(job, reply) {
         && !/[\x00-\x1f\x7f]/.test(value)) meta[to] = value;
   }
   if (reply?.status === 'failed') return {...meta,finish_reason:'failed'};
-  if (reply?.status !== 'completed') return;
   const invalid = {...meta,finish_reason:'invalid'};
+  // Terminal receipts cannot yield an answer. Release the next batch without authorizing a retry.
+  if (job.conversation && ['cancelled','expired'].includes(reply?.status)) return invalid;
+  if (reply?.status !== 'completed') return;
   if (reply.finishReason !== 'stop' || typeof reply.text !== 'string') return invalid;
   const {task,ticket:{operation}} = job;
   if (job.conversation) {

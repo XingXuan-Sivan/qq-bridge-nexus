@@ -20,7 +20,8 @@ const ok = (value = {}) => ({result:{ok:true,value}});
 
 test('普通任务不刷常规日志，调试时能按插件和执行号查到阶段，不记录材料',async t=>{
   const dir = fs.mkdtempSync(path.join(os.tmpdir(),'task-logs-'));
-  const store = createLogStore({root:dir});
+  const printed = [];
+  const store = createLogStore({root:dir,output:row=>{printed.push(row.event);return true;}});
   t.after(async()=>{await store.close();fs.rmSync(dir,{recursive:true,force:true});});
   const run = store.run('nexus');
   const host = new EventEmitter();
@@ -36,12 +37,14 @@ test('普通任务不刷常规日志，调试时能按插件和执行号查到�
   for (let i=0;i<3;i++) await tasks.ask({...request,operation:'secret-'+i});
   assert.equal((await store.query({...filter,minLevel:'INFO'})).rows.length,0);
   assert.equal((await store.query(filter)).rows.length,0);
-  store.setPolicy('nexus',{...run.policy,level:'DEBUG'});
+  assert.deepEqual(printed,[]);
+  store.setPolicy('nexus',{...run.policy,debugComponent:'agent-task'});
   await tasks.ask({...request,operation:'secret-debug'});
   const {rows} = await store.query(filter);
   assert.deepEqual(rows.map(r=>r.event),['sending','accepted','running','completed'].map(s=>'agent-task.'+s));
   assert.ok(rows.every(r=>r.level==='DEBUG' && r.attributes.purpose==='extract' && r.attributes.model==='small'
     && r.attributes.taskRef && r.attributes.elapsedMs>=0));
+  assert.deepEqual(printed,rows.map(r=>r.event));
   assert.equal(new Set(rows.map(r=>r.attributes.taskRef)).size,1);
   assert.doesNotMatch(JSON.stringify(rows),/private-|secret-|sessionRef|requestId/);
 });

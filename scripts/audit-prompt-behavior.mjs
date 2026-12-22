@@ -13,35 +13,49 @@ const DEFAULT_FILE = path.join(ROOT, 'state', 'logs', 'traces', 'turn-archive.js
 const LONG_REPLY_CHARS = 80;
 
 function parseArgs(argv) {
-  const opts = { file: DEFAULT_FILE, days: 7, json: false };
+  const opts = { file: DEFAULT_FILE, json: false };
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i];
     if (arg === '--json') opts.json = true;
     else if (arg === '--file') opts.file = path.resolve(argv[++i]);
     else if (arg === '--days') opts.days = Number(argv[++i]);
+    else if (arg === '--compare-at') opts.compareAt = argv[++i] ?? '';
+    else if (arg === '--hours') opts.hours = Number(argv[++i]);
     else if (arg === '--help' || arg === '-h') opts.help = true;
     else throw new Error(`不认识的参数：${arg}`);
   }
+  if (opts.compareAt !== undefined && opts.days !== undefined) throw new Error('--compare-at 与 --days 不能同时使用');
+  if (opts.compareAt === undefined && opts.hours !== undefined) throw new Error('--hours 需要 --compare-at');
   return opts;
 }
 
 function readRows(file) {
+  let files = 0;
   const rows = [];
+  let invalidRows = 0;
   for (const candidate of [file, `${file}.1`]) {
-    if (!fs.existsSync(candidate)) continue;
-    const text = fs.readFileSync(candidate, 'utf8');
+    let text;
+    try {
+      text = fs.readFileSync(candidate, 'utf8');
+      files++;
+    } catch (error) {
+      if (error.code === 'ENOENT') continue;
+      throw error;
+    }
     for (const line of text.split('\n')) {
       const trimmed = line.trim();
       if (!trimmed) continue;
       try {
-        rows.push(JSON.parse(trimmed));
+        const row = JSON.parse(trimmed);
+        if (Number.isSafeInteger(row?.at)) rows.push(row);
+        else invalidRows += 1;
       } catch {
-        // 半行（进程被杀）跳过，不为了坏行否定整份台账。
+        invalidRows += 1;
       }
     }
   }
   rows.sort((a, b) => (a.at ?? 0) - (b.at ?? 0));
-  return rows;
+  return { rows, invalidRows, files };
 }
 
 function median(list) {
@@ -140,6 +154,77 @@ export function summarize(rows, { now = Date.now(), days = 7 } = {}) {
   };
 }
 
+// 终态与文本回执独立计数。媒体和动作也可能产生已回复终态。
+function outcomes(rows) {
+  const replied = rate(rows, r => r.terminal === 'replied');
+  const silent = rate(rows, r => r.terminal === 'silent');
+  const deferred = rate(rows, r => r.terminal === 'deferred');
+  const known = rows.filter(r => Number.isSafeInteger(r.reply?.segments) && r.reply.segments >= 0);
+  const lengths = rows.map(r => r.promptChars).filter(n => Number.isSafeInteger(n) && n > 0);
+  return {
+    turns: rows.length, replied, silent, deferred, other: rows.length - replied - silent - deferred,
+    sentText: rate(known, r => r.reply.segments > 0), missingTextStats: rows.length - known.length,
+    repliedWithoutText: rate(known, r => r.terminal === 'replied' && r.reply.segments === 0),
+    medianPromptChars: lengths.length ? median(lengths) : null, promptSamples: lengths.length,
+  };
+}
+
+function compareWindows({ rows, invalidRows, files }, { compareAt, hours = 2 }) {
+  if (!files) throw new Error('未找到回合归档文件，无法对照。请检查 --file 和读取权限。');
+  const at = Date.parse(compareAt);
+  const span = hours * 3600_000;
+  if (!/^\d{4}-\d\d-\d\dT\d\d:\d\d(?::\d\d(?:\.\d{1,3})?)?(?:Z|[+-]\d\d:\d\d)$/.test(compareAt) ||
+      !Number.isFinite(at) || new Date(compareAt.slice(0, 10)).toISOString().slice(0, 10) !== compareAt.slice(0, 10)) {
+    throw new Error('--compare-at 需要含时区的 ISO 时间，如 2026-12-22T12:00:00+08:00');
+  }
+  if (!Number.isSafeInteger(span) || span <= 0 || Math.abs(at) + span > 8.64e15) throw new Error('--hours 需要有效的正数');
+
+  function select(from, to) {
+    const all = rows.filter(r => r.at >= from && r.at < to);
+    const valid = all.filter(r => [r.key, r.reason].every(v => typeof v === 'string' && v.trim()));
+    const groups = Map.groupBy(valid, r => JSON.stringify([r.key, r.reason]));
+    return { from, to, turns: all.length, ungrouped: all.length - valid.length, groups };
+  }
+  const before = select(at - span, at);
+  const after = select(at, at + span);
+  const common = [...before.groups.keys()].filter(k => after.groups.has(k));
+  function describe({ from, to, turns, ungrouped, groups }) {
+    const matched = common.flatMap(k => groups.get(k));
+    // 完整原因参与匹配，输出只保留类型，去除昵称、关键词等后缀。
+    const reasonType = r => r.reason.match(/^[a-zA-Z][\w-]*(?=:|$)/)?.[0] ?? '其他';
+    const byReason = Map.groupBy(matched, reasonType);
+    const unmatched = [...groups].filter(([k]) => !before.groups.has(k) || !after.groups.has(k)).flatMap(([,v]) => v);
+    return {
+      from: new Date(from).toISOString(), to: new Date(to).toISOString(), turns, ungrouped,
+      unmatchedGroups: groups.size - common.length, unmatchedTurns: turns - ungrouped - matched.length,
+      unmatchedByReason: [...Map.groupBy(unmatched, reasonType)].map(([reason, sample]) => ({ reason, ...outcomes(sample) })),
+      matched: outcomes(matched),
+      byReason: [...byReason].map(([reason, sample]) => ({ reason, ...outcomes(sample) })),
+    };
+  }
+  const warnings = [];
+  if (!common.length) warnings.push('没有可对照的共同分组');
+  if (after.to > Date.now()) warnings.push('变更后的观察窗口尚未结束');
+  if (!rows.length || rows[0].at > before.from) warnings.push('无法确认窗口起点之前的归档覆盖情况');
+  if (invalidRows) warnings.push('归档存在坏行或时间缺失');
+  return { invalidRows, warnings, matchedGroups: common.length, before: describe(before), after: describe(after) };
+}
+
+function printComparison({ invalidRows, warnings, matchedGroups, before, after }) {
+  for (const warning of warnings) console.log('注意，'+warning+'。');
+  console.log(`按回合归档时间匹配，会话与触发原因相同的组共 ${matchedGroups} 个。整份台账无法解析或缺时间 ${invalidRows} 行。`);
+  for (const [name, side] of [['变更前', before], ['变更后', after]]) {
+    console.log(`${name} [${side.from}, ${side.to}) 共 ${side.turns} 回合，未匹配 ${side.unmatchedTurns} 回合（${side.unmatchedGroups} 组），缺会话或原因 ${side.ungrouped} 回合`);
+    for (const s of side.unmatchedByReason) {
+      console.log(`  未匹配 ${s.reason} ${s.turns} 回合，沉默 ${s.silent}，有文本回执 ${s.sentText}，缺文本统计 ${s.missingTextStats}`);
+    }
+    for (const s of [side.matched, ...side.byReason]) {
+      console.log(`  ${s.reason ?? '已匹配'} ${s.turns} 回合，回复 ${s.replied}，沉默 ${s.silent}，延后 ${s.deferred}，其他终态 ${s.other}，有文本回执 ${s.sentText}，回复无文本 ${s.repliedWithoutText}，缺文本统计 ${s.missingTextStats}，提示词字数中位 ${s.medianPromptChars ?? '—'}（${s.promptSamples} 回合）`);
+    }
+  }
+  console.log('对照仅统计两侧共有组内的全部回合，组内数量可不同。无文本可能是媒体或动作。归档无法判定漏答、质量或费用。');
+}
+
 function printReport(report, { file }) {
   const { window: win, reply, prompt, byReason } = report;
   console.log(`行为审计（${win.days > 0 ? `最近 ${win.days} 天` : '全部'}）：${win.turns} 个回合`);
@@ -174,10 +259,13 @@ function printReport(report, { file }) {
 if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) {
   const opts = parseArgs(process.argv.slice(2));
   if (opts.help) {
-    console.log('用法：node scripts/audit-prompt-behavior.mjs [--days 7] [--file <台账>] [--json]');
+    console.log('用法：node scripts/audit-prompt-behavior.mjs [--days 7 | --compare-at <含时区的 ISO 时间> --hours 2] [--file <台账>] [--json]');
     process.exit(0);
   }
-  const report = summarize(readRows(opts.file), { days: opts.days });
+  const data = readRows(opts.file);
+  const compare = opts.compareAt !== undefined;
+  const report = compare ? compareWindows(data, opts) : summarize(data.rows, opts);
   if (opts.json) console.log(JSON.stringify(report, null, 2));
+  else if (compare) printComparison(report);
   else printReport(report, { file: opts.file });
 }

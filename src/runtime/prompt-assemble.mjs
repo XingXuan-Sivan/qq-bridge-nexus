@@ -53,6 +53,8 @@ export function assemblePrompt({ tree, history = null, config = {}, fold, key = 
     fail('提示词树为空，拒绝发送空提示词', 'PROMPT_EMPTY');
   }
   const plans = [];
+  const referenced = new Set();
+  const renderCtx = { ...ctx, referenced };
   const reportNodes = [];
   const warnings = [];
 
@@ -93,7 +95,7 @@ export function assemblePrompt({ tree, history = null, config = {}, fold, key = 
     let own = '';
     if (node.sectionTag !== 'preset' && typeof node.render === 'function') {
       try {
-        own = node.render(ctx) ?? '';
+        own = node.render(renderCtx) ?? '';
         if (typeof own !== 'string') own = String(own);
       } catch (error) {
         warnings.push({ id: node.id, code: 'render-error', message: error?.message ?? String(error) });
@@ -102,59 +104,30 @@ export function assemblePrompt({ tree, history = null, config = {}, fold, key = 
       }
     }
 
-    const childBodies = [];
-    for (const child of node.children ?? []) {
-      const result = renderNode(child);
-      if (result.body) childBodies.push(result.body);
-    }
-
-    if (node.children?.length) {
-      const parts = [own, ...childBodies].filter((part) => part !== '');
-      const body = parts.join('\n\n');
-      if (!body && !node.required) {
-        reportNodes.push({ ...base, status: 'empty', chars: 0, reason: '' });
-        return { body: '', status: 'empty' };
-      }
-      if (!body && node.required) warnings.push({ id: node.id, code: 'required-empty' });
-      const wrapped = body ? `${sectionOpen(node, ctx)}\n${body}\n</${node.tag}>` : `${sectionOpen(node, ctx)}</${node.tag}>`;
-      reportNodes.push({ ...base, status: node.sectionTag === 'preset' ? 'preset' : 'full', chars: wrapped.length, reason: '' });
-      return { body: wrapped, status: 'full' };
-    }
-
-    if (node.sectionTag === 'preset') {
-      reportNodes.push({ ...base, status: 'preset', chars: 0, reason: '' });
-      return { body: '', status: 'preset' };
-    }
-
-    if (!own && node.required && node.sectionTag === 'section') {
-      warnings.push({ id: node.id, code: 'required-empty' });
-      const wrapped = `${sectionOpen(node, ctx)}\n</${node.tag}>`;
-      reportNodes.push({ ...base, status: 'empty', chars: wrapped.length, reason: 'required' });
-      return { body: wrapped, status: 'empty' };
-    }
-
-    // 只对上下文资料去重。必要规则、当前来信与自定义投递节点保留自身语义。
+    const rule = ctx.ruleNodes?.has(node.id) === true;
+    const refresh = ctx.refreshNodes?.has(node.id) === true;
     const reusable = node.owner?.startsWith('plugin:') || node.delivery?.fold === 'auto';
-    const refresh = ctx.refreshNodes?.has(node.id);
-    if (!refresh && own && reusable && !node.required && !node.deliver && history?.unchanged(node, own)) {
-      reportNodes.push({ ...base, status: 'unchanged', chars: 0, reason: 'same-content' });
-      return { body: '', status: 'unchanged' };
-    }
-    const plan = planForNode({ node, text: own, fold, config, sessionId, key, forceFull: forceFull || bootstrap || refresh });
-    const status = !own ? 'empty' : plan.mode;
-    if (plan.mode === 'omit' || !own) {
-      if (node.required) warnings.push({ id: node.id, code: 'required-empty' });
-      reportNodes.push({ ...base, status: node.required ? 'empty' : status, chars: 0, reason: '' });
-      return { body: '', status };
-    }
-
-    const body = plan.mode === 'ref' ? FOLD_TEXT : own;
-    const wrapped = node.sectionTag === 'section' ? `${sectionOpen(node, ctx)}\n${body}\n</${node.tag}>` : body;
-    if (plan.source !== 'full') {
-      plans.push({ ...plan, node, nodeId: node.id, fold: node.delivery?.fold });
-    }
-    reportNodes.push({ ...base, status: plan.mode, chars: wrapped.length, reason: '' });
-    return { body: wrapped, status: plan.mode };
+    const unchanged = !rule && !refresh && own && reusable && !node.required && !node.deliver && history?.unchanged(node, own);
+    const plan = unchanged ? { mode:'omit' } : planForNode({
+      node, text: own, fold, config, sessionId, key, forceFull: forceFull || bootstrap || refresh,
+      input: ctx.stepInput, incremental: ctx.incremental, rule,
+    });
+    if (plan.source && plan.source !== 'full') plans.push({ ...plan, node, nodeId: node.id });
+    if (plan.mode === 'ref') referenced.add(node.id);
+    const self = plan.mode === 'ref' ? FOLD_TEXT : plan.mode === 'full' ? own : '';
+    const parts = [self, ...(node.children ?? []).map(child => renderNode(child).body)].filter(Boolean);
+    const inner = parts.join('\n\n');
+    const empty = !inner && node.required && node.sectionTag === 'section';
+    if (!inner && node.required) warnings.push({ id: node.id, code: 'required-empty' });
+    const body = (inner || empty) && node.sectionTag === 'section'
+      ? `${sectionOpen(node, ctx)}\n${inner}${inner ? '\n' : ''}</${node.tag}>` : inner;
+    const status = node.sectionTag === 'preset' ? 'preset'
+      : unchanged || plan.mode === 'elapsed' ? 'unchanged'
+      : self ? plan.mode : inner ? 'full' : !own ? 'empty' : 'omit';
+    const childChars = parts.slice(self ? 1 : 0).reduce((sum, part) => sum + part.length, 0);
+    reportNodes.push({ ...base, status, chars: body.length - childChars,
+      reason: unchanged || plan.mode === 'elapsed' ? 'same-content' : empty ? 'required' : '' });
+    return { body, status };
   }
 
   const roots = [];

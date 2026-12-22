@@ -53,9 +53,9 @@ test('提示词指标：同类别的块字数相加，空块记进 omitted', () 
     { tag: 'identity', chars: 10, status: 'injected' },
     { tag: 'identity', chars: 5, status: 'injected' },
     { tag: 'memory', chars: 0, status: 'empty' },
-    { tag: 'style', chars: 100, status: 'collapsed' },
-    { tag: 'mechanics', chars: 200, status: 'truncated' },
-  ], { style: { mode: 'ref' }, mechanics: { mode: 'full' } });
+    { id: 'style', tag: 'style', chars: 100, status: 'ref', mode: 'ref' },
+    { id: 'mechanics', tag: 'mechanics', chars: 200, status: 'truncated', mode: 'full' },
+  ]);
   assert.equal(prompt.tags.identity, 15);
   assert.deepEqual(prompt.collapsed, ['style']);
   assert.deepEqual(prompt.truncated, ['mechanics']);
@@ -71,7 +71,6 @@ test('台账：一个回合一行，字段齐、且不含正文', () => {
     turn: { turnId: 't1', key: 'qq:group:1', reason: 'atMention', terminal: 'replied', via: 'explicit', steps: 3, toolCalls: 2, promptChars: 900 },
     replyTexts: ['在的', '刚看到'],
     promptBlocks: [{ tag: 'style', chars: 300, status: 'injected' }],
-    blockPlan: { style: { mode: 'full' } },
   });
   const rows = fs.readFileSync(file, 'utf8').trim().split('\n').map((line) => JSON.parse(line));
   assert.equal(rows.length, 1);

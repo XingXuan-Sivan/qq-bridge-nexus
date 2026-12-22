@@ -1,8 +1,8 @@
 import { fail } from './prompt-nodes.mjs';
-import { FOLD_TEXT } from './prompt-fold.mjs';
+import { assetFingerprint, FOLD_TEXT, FOLD_REFRESH_HOURS } from './prompt-fold.mjs';
 
 export { FOLD_TEXT };
-export const FOLD_REFRESH_HOURS = 12;
+export { FOLD_REFRESH_HOURS };
 
 function normalizeCustomPlan(value, nodeId) {
   const raw = typeof value === 'string' ? { mode: value } : value;
@@ -17,7 +17,7 @@ function normalizeCustomPlan(value, nodeId) {
  * @param {{ node, text, fold, config, sessionId, key, forceFull }} input
  * @returns {{ mode:'full'|'ref'|'omit', fp:string, source:'full'|'auto'|'custom' }}
  */
-export function planForNode({ node, text, fold, config, sessionId, key, forceFull = false }) {
+export function planForNode({ node, text, fold, config, sessionId, key, forceFull = false, input = 0, incremental = false, rule = false }) {
   const mode = node.delivery?.mode ?? 'inject';
   if (mode === 'pull') return { mode: 'omit', fp: '', source: 'auto', fold: 'auto' };
   if (!text) return { mode: 'omit', fp: '', source: 'auto', fold: 'auto' };
@@ -32,16 +32,19 @@ export function planForNode({ node, text, fold, config, sessionId, key, forceFul
   if (!fold?.decide) return { mode: 'full', fp: '', source: 'full', fold: 'full' };
   if (policy !== 'auto') fail(`节点 ${node.id} 的 fold 非法：${policy}`, 'PROMPT_DELIVERY_INVALID');
 
-  if (forceFull || config?.autoFold === false) return { mode: 'full', fp: '', source: 'auto', fold: 'auto' };
+  if (forceFull || !incremental && config?.autoFold === false) {
+    return { mode: 'full', fp: assetFingerprint(text), input, source: 'auto', fold: 'auto' };
+  }
   const decision = fold.decide({
     key,
     sessionId,
     nodeId: node.id,
-    text,
+    text, input, growth: rule ? 12_000 : Infinity,
     refreshWakes: config?.refreshWakes,
     refreshHours: FOLD_REFRESH_HOURS,
   });
-  return { mode: decision.mode, fp: decision.fp, source: 'auto', fold: 'auto' };
+  return { mode: incremental && rule && decision.mode === 'ref' ? 'elapsed' : decision.mode,
+    fp: decision.fp, input, source: 'auto', fold: 'auto' };
 }
 
 /**
@@ -54,7 +57,7 @@ export function commitPlans({ fold, key, sessionId, plans, ctx }) {
     fold.markRendered({
       key,
       sessionId,
-      plans: auto.map((plan) => ({ nodeId: plan.nodeId, mode: plan.mode, fp: plan.fp })),
+      plans: auto.map((plan) => ({ nodeId: plan.nodeId, mode: plan.mode, fp: plan.fp, input: plan.input })),
     });
   }
   for (const plan of plans) {

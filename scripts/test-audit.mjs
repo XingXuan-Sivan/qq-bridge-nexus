@@ -286,7 +286,8 @@ const tests = [
   'test-backfill.mjs',
   'test-role-per-key.mjs',
   'test-dsh-auth-hint.mjs',
-  'test-prompt-fold.mjs',
+  'test-prompt-fold.mjs', 'test-prompt-tree.mjs', 'test-prompt-assemble.mjs', 'test-prompt-api.mjs',
+  'test-prompt-vocab.mjs', 'test-turn-archive.mjs',
   // 表情库：合并/去重、按意图打分、参考名字与别名、收藏护栏、配置面与提示词接线。
   'test-stickers.mjs',
   // 平台行为契约：注册表查表、未注册时整套关闭、6 动词与四类声明、resolve 无副作用。

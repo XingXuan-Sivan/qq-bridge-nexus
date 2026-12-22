@@ -110,25 +110,15 @@ test('prefix 通道：仿真会话首轮带一次平台机制说明，重建会�
     h.state.profiles[PRIVATE] = { behavior: 'social-v2' };
     const sessionId = await h.ensureSession(PRIVATE);
 
-    // 没有 plan（引导唤醒 / 预览）时给全文，首轮靠它把机制说明带进历史。
-    const first = h.platformPromptTextFor(PRIVATE);
-    assert.ok(first.length > 0, '首轮要把平台机制说明带进去');
-
-    const plan = h.platformPromptDecide(PRIVATE, sessionId);
-    assert.equal(plan.mode, 'full', '没投递过就给全文');
-    assert.ok(plan.fp, '有指纹才记台账，不然下次还会重复给');
-    assert.equal(h.platformPromptTextFor(PRIVATE, plan), first);
-
-    h.foldLedger.markRendered({ key: PRIVATE, sessionId, plans: [{ nodeId: 'mechanics', mode: plan.mode, fp: plan.fp }] });
-    const later = h.platformPromptDecide(PRIVATE, sessionId);
-    assert.equal(later.mode, 'ref', 'prefix 通道：首轮已进历史，之后给一行引用');
-    assert.equal(h.platformPromptTextFor(PRIVATE, later), FOLD_TEXT);
-
-    // 对端会话换了（重建/自愈）：台账里的记录不适用于新会话，要再带一次。
+    const first = h.platformPromptFor(PRIVATE);
+    assert.ok(first.length > 0);
+    await h.deliverPrompt(PRIVATE, '', { wakeReason:'bootstrap' });
+    assert.ok(h.calls.prompts.at(-1).content[0].text.includes(first));
+    assert.ok(h.foldLedger.get(PRIVATE).nodes.mechanics.fp);
+    await h.deliverPrompt(PRIVATE, '', { wakeReason:'private' });
+    assert.ok(h.calls.prompts.at(-1).content[0].text.includes(FOLD_TEXT));
     h.sessions.bindSession(PRIVATE, 'fixture-rebuilt');
-    const again = h.platformPromptDecide(PRIVATE, 'fixture-rebuilt');
-    assert.equal(again.mode, 'full');
-    assert.equal(h.platformPromptTextFor(PRIVATE, again), first);
+    assert.ok(h.buildWakePromptV2(PRIVATE, 'private').includes(first));
   } finally {
     await h.close();
   }

@@ -79,7 +79,7 @@ import { normalizeBackfillConfig, createUpstreamGapTracker, createSeenMessageIds
 import { createRoleRefreshTracker, roleFingerprint, buildRoleRefreshBlock, buildRoleReinforcement, normalizeApplyMode } from './role-refresh.js';
 import { cleanImageQuery, searchBingImages, imageCandidatesText, createImageCandidateStore, createImageHourlyLimiter, IMAGE_SEARCH_PER_HOUR, IMAGE_SEND_PER_HOUR, IMAGE_PREVIEW_MAX_BYTES, IMAGE_SEND_MAX_BYTES } from './web-image.js';
 import { findNearToken, nearTokenError, tokenNoticeBlock, createTokenMissTracker } from './agent-token-guard.js';
-import { createFoldLedger, FOLD_TEXT, FOLD_REFRESH_EVERY_WAKES, FOLD_REFRESH_EVERY_MS } from './runtime/prompt-fold.mjs';
+import { createFoldLedger, FOLD_REFRESH_EVERY_WAKES } from './runtime/prompt-fold.mjs';
 import { buildSafetyPrompt } from './runtime/safety-prompt.mjs';
 // 提示词模板：核心文案住在 src/runtime/prompt-texts/*.md，动作名由变量传进去（见 promptVarsV2）。
 import { createPromptTexts } from './runtime/prompt-texts/registry.mjs';
@@ -211,7 +211,6 @@ import { createMarket } from './plugins/market.mjs';
 import { createPromptRegistry } from './runtime/prompt-nodes.mjs';
 import { coreNodeDefinitions } from './runtime/prompt-core-defs.mjs';
 import { promptTreeDocument, validatePromptPatch } from './runtime/prompt-api.mjs';
-import { CORE_BLOCK_NODE_MAP } from './runtime/prompt-core-map.mjs';
 import { buildPromptTree } from './runtime/prompt-tree.mjs';
 import { assemblePrompt, createPromptHistory } from './runtime/prompt-assemble.mjs';
 // 插件事件封套：入站消息、投递回执、成员变化、连接状态都走同一套外层结构。
@@ -543,13 +542,8 @@ function listRoles() {
 const ROLES_DIR = path.join(ROOT, 'roles');
 const ROLE_NAME_MAX = 40;
 const ROLE_CONTENT_MAX_BYTES = 64 * 1024;
-// 注入上限：**按模式筛完小节之后**再截断，避免另一模式的专属内容白白占掉预算。
-// 唯一配置来源是注入块 `core-persona` 的 maxChars（控制台「注入块」页可改）；
-// 旧键 limits.personaInjectChars / role.maxInjectChars 只在启动时迁移一次，迁完即删。
 const ROLE_INJECT_MAX_CHARS_DEFAULT = 8000;
-const PERSONA_BLOCK_ID = 'core-persona';
 let roleInjectMaxChars = ROLE_INJECT_MAX_CHARS_DEFAULT;
-// 人格正文总开关：注入块页关掉 `core-persona` 后，人格卡不再自动进提示词（读卡工具仍可用）。
 let roleInjectEnabled = true;
 // 保存人格卡后怎么生效：null/nextWake = 下次唤醒读卡；immediate = 立即唤醒读卡。
 // 这是全局默认值（config.json role.saveApply），编辑人格时不再逐次选择。
@@ -558,15 +552,6 @@ function applyRoleInjectLimit(value) {
   const n = Number(value);
   if (!Number.isFinite(n)) return ROLE_INJECT_MAX_CHARS_DEFAULT;
   return Math.min(20000, Math.max(1000, Math.round(n)));
-}
-/** 人格卡上限：只认 `promptBlocks['core-persona'].maxChars`，未配置时用默认 8000。 */
-function personaInjectCharsFromBlocks(promptBlocks) {
-  const value = Number(promptBlocks?.[PERSONA_BLOCK_ID]?.maxChars);
-  return Number.isInteger(value) && value > 0 ? applyRoleInjectLimit(value) : ROLE_INJECT_MAX_CHARS_DEFAULT;
-}
-/** 人格卡是否启用：只认 `promptBlocks['core-persona'].enabled`，没配过按启用处理。 */
-function personaInjectEnabledFromBlocks(promptBlocks) {
-  return promptBlocks?.[PERSONA_BLOCK_ID]?.enabled !== false;
 }
 // off / clear / default 是 /role 命令的关键字（本会话不挂卡 / 回到全局默认），不能当人格名
 const ROLE_RESERVED_NAMES = new Set(['README', 'off', 'clear', 'default']);
@@ -1142,56 +1127,6 @@ function normalizeIdList(value) {
 }
 
 // ── 配置 ────────────────────────────────────────────────────────────────────
-function normalizePromptBlocks(raw) {
-  const out = {};
-  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return out;
-  for (const [id, value] of Object.entries(raw)) {
-    if (!value || typeof value !== 'object' || Array.isArray(value)) continue;
-    const conf = {};
-    if (typeof value.enabled === 'boolean') conf.enabled = value.enabled;
-    const maxChars = Number(value.maxChars);
-    if (Number.isInteger(maxChars) && maxChars > 0 && maxChars <= 100000) conf.maxChars = maxChars;
-    out[id] = conf;
-  }
-  return out;
-}
-
-/** 行为提示词的注入模式：full（每轮全量）/ auto（按会话复用）/ off（不注入）。 */
-function normalizeBehaviorPrompt(raw) {
-  const mode = String(raw?.injection ?? '').trim();
-  return { injection: ['full', 'auto', 'off'].includes(mode) ? mode : 'auto' };
-}
-
-/**
- * 长文本投递（`config.promptDelivery`）：`auto` 交给台账按会话复用，`full` 每轮全量。
- * 刷新窗口只影响「多久强制完整给一次」，缺省与 `src/runtime/prompt-fold.mjs` 的常量一致。
- * 行为提示词的开/关与回滚由 `behaviorPrompt.injection` 单独控制，不在这里重复一个开关。
- */
-function normalizePromptDelivery(raw) {
-  const wakes = Math.round(Number(raw?.refreshWakes) || 0);
-  const hours = Number(raw?.refreshHours) || 0;
-  return {
-    platform: raw?.platform === 'full' ? 'full' : 'auto',
-    refreshWakes: wakes >= 1 && wakes <= 10000 ? wakes : FOLD_REFRESH_EVERY_WAKES,
-    refreshHours: hours >= 1 && hours <= 24 * 30 ? hours : FOLD_REFRESH_EVERY_MS / 3600_000,
-  };
-}
-
-/**
- * 注入预算（`config.limits.promptBlocks`）。
- *
- * `total` 是唤醒提示词总量的告警阈值：超过只写日志与台账，不裁任何块——
- * 按优先级裁块时，最先被牺牲的是排在尾部的消息快照，那等于这一轮什么都看不见。
- * `perBlockDefault` 只对「没有单独配 maxChars 的块」生效：单独配过的块以自己的值为准，
- * 这样改默认值不会悄悄改掉用户已经调好的块。
- */
-
-/**
- * 提示词配置：全局四项 + 节点开关。
- *
- * 旧键（promptBlocks / limits.promptBlocks / promptDelivery / behaviorPrompt）不再读、
- * 不再写；启动时只认这一段。数值越界一律夹到合法区间，避免一次手滑让告警阈值失效。
- */
 function normalizePromptConfig(raw) {
   const out = {
     totalWarn: PROMPT_TOTAL_WARN_CHARS,
@@ -1220,35 +1155,9 @@ function normalizePromptConfig(raw) {
   return out;
 }
 
-/** 把旧代码仍在读的派生字段从 target.prompt 推出来；文件里不再保存这些键。 */
 function applyPromptConfig(target) {
   roleInjectMaxChars = target.prompt.personaInjectChars;
   roleInjectEnabled = target.prompt.nodes.persona?.enabled !== false;
-  const reverse = Object.fromEntries(Object.entries(CORE_BLOCK_NODE_MAP).map(([blockId, nodeId]) => [nodeId, blockId]));
-  const blocks = {};
-  for (const [nodeId, conf] of Object.entries(target.prompt.nodes)) {
-    const blockId = reverse[nodeId] ?? (nodeId === 'persona' ? PERSONA_BLOCK_ID : nodeId);
-    blocks[blockId] = { ...(typeof conf.enabled === 'boolean' ? { enabled: conf.enabled } : {}) };
-  }
-  target.promptBlocks = blocks;
-  target.limits.promptBlocks = { total: target.prompt.totalWarn, perBlockDefault: 0 };
-  target.promptDelivery = {
-    platform: 'auto',
-    refreshWakes: target.prompt.refreshWakes,
-    refreshHours: FOLD_REFRESH_EVERY_MS / 3600_000,
-  };
-  const styleOff = target.prompt.nodes.style?.enabled === false;
-  target.behaviorPrompt = { injection: styleOff ? 'off' : (target.prompt.autoFold ? 'auto' : 'full') };
-}
-
-function normalizePromptBlockLimits(raw) {
-  const out = { total: PROMPT_TOTAL_WARN_CHARS, perBlockDefault: 0 };
-  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return out;
-  for (const key of ['total', 'perBlockDefault']) {
-    const value = Number(raw[key]);
-    if (Number.isInteger(value) && value >= 0 && value <= 200000) out[key] = value;
-  }
-  return out;
 }
 
 /**
@@ -1461,7 +1370,6 @@ function loadConfig() {
     initialPromptMaxChars: Number(file.limits?.initialPromptMaxChars ?? cfg.socialV2.initialPromptMaxChars) || 2000,
     // 消息详情与引用解析回给模型的正文上限。够长才读得懂公告/长消息，又不至于把唤醒 prompt 撑爆。
     messageDetailChars: boundedInt(file.limits?.messageDetailChars, 200, 8000, 1200),
-    promptBlocks: { total: cfg.prompt.totalWarn, perBlockDefault: 0 },
   };
   applyPromptConfig(cfg);
 
@@ -2251,18 +2159,14 @@ let mediaSweepTimer = null;
       label: '平台提示词',
       tag: 'mechanics',
       priority: 145,
-      render: (ctx) => (ctx.blockPlan?.mechanics?.mode === 'ref'
-        ? { text: FOLD_TEXT, collapsed: true }
-        : promptStripSeparator(ctx.mechanicsPrompt ?? '')),
+      render: (ctx) => promptStripSeparator(ctx.mechanicsPrompt ?? ''),
     });
     registerCoreBlock({
       id: 'core-style',
       label: '行为提示词',
       tag: 'style',
       priority: 148,
-      render: (ctx) => (ctx.blockPlan?.style?.mode === 'ref'
-        ? { text: FOLD_TEXT, collapsed: true }
-        : promptStripSeparator(ctx.stylePrompt ?? '')),
+      render: (ctx) => promptStripSeparator(ctx.stylePrompt ?? ''),
     });
     registerCoreBlock({
       id: 'core-proactivity', label: '积极性', tag: 'situation', priority: 150,
@@ -2292,9 +2196,7 @@ let mediaSweepTimer = null;
       id: 'core-stickers', label: '表情包', tag: 'resources', priority: 170,
       profiles: ['wake', 'continuity'], timing: 'every-wake',
       // 稳定部分（标题、发、收）按台账折叠成一行引用；参考名字每轮照给。
-      render: (ctx) => (ctx.blockPlan?.sticker?.mode === 'ref'
-        ? { text: FOLD_TEXT, collapsed: true }
-        : (ctx.stickerStableText || ''))
+      render: (ctx) => ctx.stickerStableText || ''
     });
     // 「这一轮要不要配一张」是这一轮的情境，跟参与度、唤醒条件放一起；放在末尾的行动槽里
     // 会让它读起来像一条动作说明。稳定部分折成引用后它仍然每轮可见，不跟着一起消失。
@@ -2302,7 +2204,7 @@ let mediaSweepTimer = null;
       id: 'core-sticker-nudge', label: '表情提醒', tag: 'situation', priority: 240,
       profiles: ['wake', 'continuity'], timing: 'every-wake',
       render: ({ stickerLiveText } = {}) => (
-        cfg.promptBlocks?.['core-stickers']?.enabled === false ? '' : (stickerLiveText || '')
+        cfg.prompt.nodes['resources.stickers']?.enabled === false ? '' : (stickerLiveText || '')
       )
     });
     // 段内续谈的正文：续期只带「上一句 + 这段时间的新消息」，所以它自己就是一个块——
@@ -2343,8 +2245,7 @@ let mediaSweepTimer = null;
         const vars = ctx.promptVars ?? {};
         if (!vars['act.list']) return '';
         const mode = vars['act.mode'] ?? 'full';
-        const folded = ['mechanics', 'style', 'sticker']
-          .filter((name) => ctx.blockPlan?.[name]?.mode === 'ref');
+        const folded = ['mechanics', 'style', 'resources.stickers'].filter(id => ctx.referenced.has(id));
         const tail = folded.length && vars['tool.admin_prompt']
           ? `\n\n有一段只写了「和上次一样」：想看全文用 ${vars['tool.admin_prompt']}(section=…) 现取。`
           : '';
@@ -3502,62 +3403,8 @@ let mediaSweepTimer = null;
     return passthroughOf(key);
   }
 
-  /**
-   * 长文本投递策略（`config.promptDelivery`）：`auto` 交给台账按会话复用，`full` 每轮全量。
-   * 刷新窗口只影响台账「多久强制完整给一次」。
-   */
-  function promptDeliveryPolicy() {
-    const raw = cfg.promptDelivery && typeof cfg.promptDelivery === 'object' ? cfg.promptDelivery : {};
-    return {
-      platform: raw.platform === 'full' ? 'full' : 'auto',
-      refreshWakes: Math.max(1, Math.round(Number(raw.refreshWakes) || FOLD_REFRESH_EVERY_WAKES)),
-      refreshHours: Math.max(1, Number(raw.refreshHours) || FOLD_REFRESH_EVERY_MS / 3600_000),
-    };
-  }
-
-  /** 当前生效的唤醒提示词总量告警阈值；0 = 不告警。 */
-  function promptBlockWarnThreshold() {
-    return Number(cfg.limits?.promptBlocks?.total) || 0;
-  }
-
-  /**
-   * 平台机制说明这次怎么进：统一走**首轮前缀**（`prefix`）。
-   *
-   * 会话第一轮把机制说明整份放进唤醒消息，之后靠会话历史；台账在同一条会话内做指纹比对，
-   * 内容没变时只给一行引用。执行体的 system prompt 不参与——那条通道只有部分执行体提供，
-   * 用它会让「同一份说明在两种执行体上生效位置不同」，人格与边界的落点也就跟着漂。
-   */
   function promptChannelOf() {
     return { channel: 'prefix', requested: 'prefix', degraded: false };
-  }
-
-  /**
-   * 平台机制说明这次怎么投。
-   *
-   * 通道是对端的事实（`none` / `prefix` / `system` / `tool`），强度是内核的策略：
-   * - `tool`：完全不投，模型自己拉；
-   * - `system`：已随建会话交给执行体，唤醒块不再带（否则同一份规则注入两次）；
-   * - `none` / `prefix`：进台账，内容没变时一律给一行引用。
-   *   `prefix` 不给空：首轮那份全文只是普通历史，平台压缩会把它整段换掉，空投等于
-   *   「规则看起来在、其实已经没了」——省下的 4,000 字远不够模型多走一步的代价。
-   *
-   * `forceFull` 用于引导和上下文恢复：不看台账、一律给全文，但照常带回指纹，让下一轮立即能用引用。
-   * 返回的 plan 同时决定本轮正文（`delivery`）与要不要记账（`track`）。
-   */
-  function platformPromptDecide(key, sessionId, { forceFull = false } = {}) {
-    const resolved = promptChannelOf();
-    const channel = resolved.channel;
-    const text = platformPromptFor(key);
-    if (!text) return { mode: 'omit', fp: '', channel };
-    if (promptDeliveryPolicy().platform === 'full') return { mode: 'full', fp: '', channel };
-    const decided = foldLedger.decide({ key, sessionId, nodeId: 'mechanics', text });
-    return forceFull ? { ...decided, mode: 'full', channel } : { ...decided, channel };
-  }
-
-  /** 本轮平台机制说明正文：由 plan 的 `delivery` 决定给全文、一行引用还是空。 */
-  function platformPromptTextFor(key, plan) {
-    if (!plan) return platformPromptFor(key);
-    return plan.mode === 'full' ? platformPromptFor(key) : (plan.mode === 'ref' ? FOLD_TEXT : '');
   }
 
   /**
@@ -3668,26 +3515,6 @@ let mediaSweepTimer = null;
     };
   }
 
-  /**
-   * 语感提示词这次怎么投：`off` 不投；`full` 每轮全量；`auto` 交给台账按会话复用。
-   * 软约束整段消失会让长会话退回客服腔，所以内容没变时也给一行引用，不给空。
-   * `forceFull` 用于引导和上下文恢复，语义与平台机制说明一致。
-   */
-  function stylePromptDecide(key, sessionId, { forceFull = false } = {}) {
-    const text = stylePromptFull(key);
-    const mode = behaviorPromptInjection();
-    if (!text || mode === 'off') return { mode: 'omit', fp: '' };
-    if (mode === 'full') return { mode: 'full', fp: '' };
-    const decided = foldLedger.decide({ key, sessionId, nodeId: 'style', text });
-    return forceFull ? { ...decided, mode: 'full' } : decided;
-  }
-
-  /** 本轮语感提示词正文：由 plan 的 `delivery` 决定给全文、一行引用还是空。 */
-  function stylePromptTextFor(key, plan) {
-    if (!plan) return stylePromptFull(key);
-    return plan.mode === 'full' ? stylePromptFull(key) : (plan.mode === 'ref' ? FOLD_TEXT : '');
-  }
-
   /** 唤醒提示里的语感提示词：只有 resident 层，ondemand 用 `section=style` 现取。 */
   function stylePromptFull(key) {
     return stylePromptSections(key).resident ?? '';
@@ -3697,11 +3524,6 @@ let mediaSweepTimer = null;
   function stylePromptAll(key) {
     const sections = stylePromptSections(key);
     return [sections.resident, sections.ondemand].map((item) => String(item ?? '').trim()).filter(Boolean).join('\n\n');
-  }
-
-  function behaviorPromptInjection() {
-    const mode = String(cfg.behaviorPrompt?.injection ?? '').trim();
-    return ['full', 'auto', 'off'].includes(mode) ? mode : 'auto';
   }
 
   // ---- 会话权限：执行体权限目录里的条目名 ----
@@ -4155,10 +3977,6 @@ let mediaSweepTimer = null;
   const promptHistory = createPromptHistory();
   const foldLedger = createFoldLedger({
     file: promptStructureFile,
-    refresh: () => {
-      const policy = promptDeliveryPolicy();
-      return { every: policy.refreshWakes, ms: policy.refreshHours * 3600_000 };
-    },
     onError: (e) => log(`⚠️ 提示块记录读写失败：${e?.message ?? e}`),
   });
   // ── 唤醒提示词体量台账（逻辑在 src/prompt-budget.mjs）：一行一唤醒，只记体量与投递方式。
@@ -4277,7 +4095,6 @@ let mediaSweepTimer = null;
         turn: settledRow,
         replyTexts,
         promptBlocks: wake?.blocks ?? [],
-        blockPlan: wake?.blockPlan ?? null,
         promptChars: settledRow.promptChars,
       });
     }
@@ -4341,13 +4158,6 @@ let mediaSweepTimer = null;
   /** 表情块的动态行（提醒、上次没配上）：每轮都可能变，不参与折叠指纹。 */
   function stickerLiveTextV2(key) {
     return behaviorBlockText('live', key);
-  }
-
-  /** 按台账结果渲染稳定部分：引用行替代整段，供 resources 槽的 core-stickers 使用。 */
-  function stickerStableRenderedV2(key, plan) {
-    const stable = stickerStableTextV2(key);
-    if (!stable) return '';
-    return plan && plan.mode === 'ref' ? FOLD_TEXT : stable;
   }
 
   /** 完整块文本：管理端预览、以及没有台账上下文时用。 */
@@ -7031,7 +6841,7 @@ let mediaSweepTimer = null;
             // 注入上限只读：唯一来源是注入块 core-persona，改它请走「注入块」页。
             sendJson({
               ok: true,
-              limits: { injectMaxChars: roleInjectMaxChars, source: `promptBlocks.${PERSONA_BLOCK_ID}.maxChars` },
+              limits: { injectMaxChars: roleInjectMaxChars, source: 'prompt.personaInjectChars' },
               persona: { saveApply: roleSaveApplyDefault },
             });
             return;
@@ -8233,7 +8043,7 @@ let mediaSweepTimer = null;
             rules: {
               mechanics: platformPromptSizesFor(key),
               style: stylePromptSizesFor(key),
-              hint: `正文不在本返回值里：平台机制说明用 section=${PROMPT_SECTIONS.join(' / ')} / full 取，语感用 section=style 取；唤醒提示每轮带 ${DELIVERED_PROMPT_SECTIONS.join(' + ')}。`,
+              hint: `正文不在本返回值里：平台机制说明用 section=${PROMPT_SECTIONS.join(' / ')} / full 取，语感用 section=style 取；需要时可按层读取。`,
             },
             recommended: cfg.socialV2?.provideRecommendations === false ? null : {
               wake: triggerEventsV2(),
@@ -12364,7 +12174,7 @@ let mediaSweepTimer = null;
    * 一轮唤醒的体量落账：块字符来自注册表报告，总量是模型真正收到的文本长度。
    * 越过总量阈值只写一条限频日志；规则层 full ↔ ref/omit 的切换写一次审计。
    */
-  function noteWakeBudget({ key, sessionId, reason, kind, nodes, outcomes = {}, totalChars, blockPlan }) {
+  function noteWakeBudget({ key, sessionId, reason, kind, nodes, outcomes = {}, totalChars }) {
     const blocks = nodes.map((node) => ({
       id: node.id,
       owner: node.source,
@@ -12378,10 +12188,10 @@ let mediaSweepTimer = null;
     // 增量不改变段首平台资产的投递判定，也不另开回合。
     if (kind === 'midturn') return;
     // 行为台账收尾时要用它折「这一轮提示词给了什么」，只留最近一次。
-    lastWakeBlocks.set(sessionId, { blocks: entry.blocks, blockPlan });
+    lastWakeBlocks.set(sessionId, { blocks: entry.blocks });
     if (kind === 'continuity') return;
-    const modeOfAsset = (asset) => blockPlan?.[asset]?.mode ?? 'omit';
-    const threshold = promptBlockWarnThreshold();
+    const modeOfAsset = (asset) => blocks.find(block => block.id === asset)?.mode ?? 'omit';
+    const threshold = cfg.prompt.totalWarn;
     if (threshold > 0 && totalChars > threshold) {
       const at = Date.now();
       if (at - (budgetWarnedAt.get(key) || 0) >= 3600_000) {
@@ -12498,7 +12308,6 @@ let mediaSweepTimer = null;
     let refresh = null;
     const restoration = restoreContexts.get(key);
     const inputAtBuild = sessionLastInput.get(sessionId) || 0;
-    let blockPlan = null;
     let assembled = null;
     let schedulingNotice = '';
     // 唤醒上下文留着：消息快照块要用同一份模板变量，重新算一遍会与提示词里的那一次不一致。
@@ -12519,10 +12328,6 @@ let mediaSweepTimer = null;
       // 指纹在每次唤醒都要算：连引导唤醒也算，这样刚刚投递过整张卡就被记为「已读」，
       // 不会在下一次唤醒重复给一遍（以前引导唤醒记为 null，导致提前被当成未读）。
       roleFpAtBuild = currentRoleFingerprintV2(key);
-      // 长块按台账决定给完整正文还是一行引用；引导唤醒不看台账、一律给全文，
-      // 但仍带回指纹去记账，下一轮立刻能用引用。平台机制与语感提示词另受
-      // 「通道 + 投递策略」约束，判定在各自的 decide 里。
-      const bootstrap = opts.wakeReason === 'bootstrap';
       refresh = roleRefresh.deliveryPlan(key, sessionId, roleFpAtBuild, inputAtBuild,
         roleInjectEnabled ? currentRoleName(key) : null);
       const restore = Boolean(restoration || refresh.full);
@@ -12534,17 +12339,11 @@ let mediaSweepTimer = null;
       if (roleInjectEnabled && (refresh.full || refresh.reminder || roleRefresh.needsRefresh(key, sessionId, roleFpAtBuild))) {
         refreshNodes.add('persona');
       }
-      const planFor = (name, text) => {
-        const decided = foldLedger.decide({ key, sessionId, nodeId: name, text });
-        return bootstrap && decided.mode !== 'omit' ? { ...decided, mode: 'full' } : decided;
-      };
-      blockPlan = {
-        sticker: planFor(behaviorBlockId('stable'), stickerStableTextV2(key)),
-        mechanics: platformPromptDecide(key, sessionId, { forceFull: bootstrap || restore }),
-        style: stylePromptDecide(key, sessionId, { forceFull: bootstrap || restore }),
-      };
-      wakeCtx = wakePromptCtx(key, opts.wakeReason, blockPlan);
+      wakeCtx = wakePromptCtx(key, opts.wakeReason);
       wakeCtx.refreshNodes = refreshNodes;
+      wakeCtx.ruleNodes = new Set(['mechanics', 'style']);
+      wakeCtx.stepInput = inputAtBuild;
+      wakeCtx.incremental = Boolean(opts.continuity);
       if (refresh.reminder) wakeCtx.roleRefreshText = refresh.reminder;
       if (refresh.full && !wakeCtx.roleRefreshText) {
         wakeCtx.roleRefreshText = buildRoleReinforcement(currentRoleName(key), currentRoleHintV2(key));
@@ -12685,17 +12484,8 @@ let mediaSweepTimer = null;
       }
     }
     if (opts.wakeReason) { tokenMiss.clearNotice(key); backfillNotices.delete(key); }
-    // 续谈只提交本轮确实恢复的长块，不能消费其余节点的折叠额度。
-    if (historyIntact && blockPlan) {
-      const plans = Object.entries(blockPlan)
-        .filter(([id, plan]) => plan && plan.mode && plan.mode !== 'omit' &&
-          (!opts.continuity || (wakeCtx.refreshNodes.has(id) &&
-            assembled.report.nodes.some(node => node.id === id && node.status === 'full'))))
-        .map(([nodeId, plan]) => ({ nodeId, mode: plan.mode, fp: plan.fp }));
-      if (plans.length) foldLedger.markRendered({ key, sessionId, plans });
-    }
     noteWakeBudget({ key, sessionId, reason: opts.wakeReason, kind: opts.continuity ? 'continuity' : 'wake',
-      nodes: assembled.report.nodes, outcomes, totalChars: modelText.length, blockPlan });
+      nodes: assembled.report.nodes, outcomes, totalChars: modelText.length });
     if (historyIntact && wakeSnapshot && isCurrentSession(key, sessionId)
         && socialV2.conversations.get(canonicalV2Key(key)) === wakeState
         && wakeState.agentToken === wakeToken) {
@@ -13640,8 +13430,8 @@ let mediaSweepTimer = null;
 
   // 唤醒提示词的唯一入口。部件由注入块注册表产出，成品由装配器按 tag 顺序拼出来，
   // 这里只负责把「此刻的状态」整理成上下文（见 wakePromptCtx）。
-  function buildWakePromptV2(key, reason, blockPlan = null) {
-    return buildWakePromptV2Core(key, reason, blockPlan);
+  function buildWakePromptV2(key, reason) {
+    return buildWakePromptV2Core(key, reason);
   }
 
   // r4：机器人自己的身份（昵称 + QQ 号）。**必须显式写进 prompt**（上游 issue #29）：
@@ -13784,7 +13574,7 @@ let mediaSweepTimer = null;
    * 唤醒上下文：一次取齐「此刻的状态」，块只读不用自己查。
    * 取数据与写文案分开，预览接口才能用同一份上下文渲染出真实会发出去的那段话。
    */
-  function wakePromptCtx(key, reason, blockPlan = null) {
+  function wakePromptCtx(key, reason) {
     const relays = ownerRelayStore.peek(key);
     // 托付过期了：按平常判断，别让提示词里出现「见文末」却什么都没有。
     if (reason === 'ownerRelay' && !relays.length) reason = '管理员托付已过期，按平常判断即可';
@@ -13833,16 +13623,15 @@ let mediaSweepTimer = null;
     return {
       key,
       reason,
-      blockPlan,
       safetyText,
-      mechanicsPrompt: platformPromptTextFor(key, blockPlan?.mechanics),
-      stylePrompt: stylePromptTextFor(key, blockPlan?.style),
+      mechanicsPrompt: platformPromptFor(key),
+      stylePrompt: stylePromptFull(key),
       roleName,
       identityText: selfIdentityTextV2(),
       agentToken: st.agentToken,
       // 操作者预写的「初始提示词」只在首次唤醒给（之后它已经在这条会话上下文里了）。
       initialPromptText: reason === 'bootstrap' ? formatInitialPromptV2(key) : '',
-      stickerStableText: stickerStableRenderedV2(key, blockPlan?.sticker),
+      stickerStableText: stickerStableTextV2(key),
       stickerLiveText: stickerLiveTextV2(key),
       participants: [...new Set(presentIds.map((id) => String(id)).filter(Boolean))],
       sessionKey: key,
@@ -13877,22 +13666,13 @@ let mediaSweepTimer = null;
     return { maxTotalChars: null, renders: 0, injected: 0, skipped: 0, blocks };
   }
 
-  // P0 过渡：旧 config 还写在 promptBlocks 里，新装配只认 prompt.nodes。等 T4 迁移完
-  // 这段映射就可以删；它只做键名转换，不改变「默认开」的语义。
   function promptEnabledMap() {
-    const legacy = {};
-    for (const [id, value] of Object.entries(cfg.promptBlocks ?? {})) {
-      const nodeId = CORE_BLOCK_NODE_MAP[id] ?? id;
-      if (typeof value?.enabled !== 'boolean') continue;
-      legacy[nodeId] = value.enabled;
-      if (nodeId === 'resources.stickers') legacy['resources.sticker-hint'] = value.enabled;
+    const enabled = {};
+    for (const [id, value] of Object.entries(cfg.prompt.nodes)) {
+      if (typeof value.enabled === 'boolean') enabled[id] = value.enabled;
     }
-    // config 里是 { enabled } 对象，树只认布尔；这里一并摊平，避免把对象当 true。
-    const configured = {};
-    for (const [id, value] of Object.entries(cfg.prompt?.nodes ?? {})) {
-      if (typeof value?.enabled === 'boolean') configured[id] = value.enabled;
-    }
-    return { ...legacy, ...configured };
+    if (enabled['resources.stickers'] === false) enabled['resources.sticker-hint'] = false;
+    return enabled;
   }
 
   function assembleNodesText({ key, profiles, reasons = [], ctx, bootstrap = false, fold = null }) {
@@ -13918,12 +13698,12 @@ let mediaSweepTimer = null;
     });
   }
 
-  function buildWakePromptV2Core(key, reason, blockPlan = null) {
+  function buildWakePromptV2Core(key, reason) {
     return assembleNodesText({
       key,
       profiles: ['wake', 'context'],
       reasons: reason ? [reason] : [],
-      ctx: wakePromptCtx(key, reason, blockPlan),
+      ctx: wakePromptCtx(key, reason),
       bootstrap: reason === 'bootstrap',
       fold: foldLedger,
     }).text;
@@ -14282,7 +14062,7 @@ let mediaSweepTimer = null;
   async function assembleDeliveryV2({ key, sessionId, reason, trigger, incremental, ctx }) {
     const tree = buildPromptTree({
       // 增量回合只额外选择本次需恢复的核心节点，保持其他插件原有的投递范围。
-      nodes: promptNodeRegistry.list().map(node => incremental && ctx.refreshNodes?.has(node.id)
+      nodes: promptNodeRegistry.list().map(node => incremental && (ctx.refreshNodes?.has(node.id) || ctx.ruleNodes?.has(node.id))
         ? { ...node, when: { ...node.when, profiles: ['continuity'] } } : node),
       enabled: promptEnabledMap(),
       profiles: incremental ? ['continuity'] : ['wake', 'context'], reasons: reason ? [reason] : [],

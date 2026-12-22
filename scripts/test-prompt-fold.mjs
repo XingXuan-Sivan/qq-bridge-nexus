@@ -86,7 +86,7 @@ test('装配 + 提交：首轮 full，提交后第二轮 ref，预览不写台�
   }
 });
 
-test('autoFold=false：auto 节点每轮全文，不读也不写台账', () => {
+test('autoFold=false：auto 节点每轮全文，恢复折叠时沿用已受理正文', () => {
   const { dir, file } = tempFile();
   try {
     const ledger = createFoldLedger({ file, now: () => 1000 });
@@ -97,8 +97,42 @@ test('autoFold=false：auto 节点每轮全文，不读也不写台账', () => {
       assert.ok(result.text.includes('参与'));
       result.commit();
     }
-    assert.equal(ledger.get(KEY), null);
+    assert.ok(assemblePrompt({ tree, config: {}, fold: ledger, key: KEY, sessionId: 's1' }).text.includes(FOLD_TEXT));
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
+});
+
+import { bridgeHarness } from './audit-bridge-harness.mjs';
+
+test('同一会话只按原文折叠一次，续谈与唤醒共用到期和增长基准', async () => {
+  const h = await bridgeHarness({config:{prompt:{refreshWakes:3, nodes:{persona:{enabled:false}}}}});
+  try {
+    h.setMode('reserved2');
+    const sid = await h.ensureSession(KEY);
+    const send = async (reason) => {
+      const continuity = reason === 'continuity' ? { lastLine:'在这' } : undefined;
+      await h.deliverPrompt(KEY, '', { wakeReason:reason, continuity });
+      const t = h.calls.prompts.at(-1).content[0].text;
+      return ['mechanics','style'].map(id => {
+        const body = t.split('<'+id+'>')[1]?.split('</'+id+'>')[0]?.trim();
+        return body ? body === FOLD_TEXT ? 'ref' : 'full' : 'omit';
+      });
+    };
+    h.sessionLastInput.set(sid, 1000);
+    const full = ['full','full'], ref = ['ref','ref'], omit = ['omit','omit'];
+    assert.deepEqual(await send('bootstrap'),full);
+    assert.deepEqual(await send('atMention'),ref);
+    assert.deepEqual(await send('atMention'),ref);
+    assert.deepEqual(await send('continuity'),omit);
+    assert.deepEqual(await send('continuity'),full);
+    h.sessionLastInput.set(sid, 12999);
+    assert.deepEqual(await send('continuity'),omit);
+    h.sessionLastInput.set(sid, 13000);
+    assert.deepEqual(await send('continuity'),full);
+    assert.deepEqual(await send('atMention'),ref);
+    h.noteCompaction(KEY,'request');
+    assert.deepEqual(await send('continuity'),full);
+    assert.deepEqual(await send('atMention'),ref);
+  } finally { await h.close(); }
 });

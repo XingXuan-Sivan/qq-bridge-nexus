@@ -36,7 +36,7 @@ export function coreNodeDefinitions(legacyDefinitions) {
       order: meta?.order ?? legacy.priority ?? 100,
       label: meta?.label ?? legacy.label ?? id,
       when: { profiles: meta?.profiles ?? legacy.profiles ?? ['wake'] },
-      delivery: { fold: custom ? 'custom' : (id === 'mechanics' || id === 'style' ? 'auto' : 'full') },
+      delivery: { fold: custom ? 'custom' : (['mechanics', 'style', 'resources.stickers'].includes(id) ? 'auto' : 'full') },
       deliver: custom ? ({ text }) => (String(text ?? '').trim() ? 'full' : 'omit') : undefined,
       render: normalizeRender(legacy.render),
       sectionAttrs: id === 'actions' ? (ctx) => ({ mode: ctx.promptVars?.['act.mode'] ?? 'full' }) : undefined,

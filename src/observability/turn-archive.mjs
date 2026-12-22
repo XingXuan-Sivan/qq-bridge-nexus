@@ -60,7 +60,7 @@ export function summarizeReply(texts = []) {
 /**
  * 把这一次唤醒的块报告折成指标：每个类别多少字、哪些被折叠/截断、机制与语感给的是全文还是一行。
  */
-export function summarizePrompt(blocks = [], blockPlan = null) {
+export function summarizePrompt(blocks = []) {
   const tags = {};
   const collapsed = [];
   const truncated = [];
@@ -70,12 +70,12 @@ export function summarizePrompt(blocks = [], blockPlan = null) {
     const chars = Number(block.chars) || 0;
     tags[tag] = (tags[tag] ?? 0) + chars;
     if (chars === 0) omitted.push(tag);
-    else if (block.status === 'collapsed') collapsed.push(tag);
+    else if (block.mode === 'ref') collapsed.push(tag);
     else if (block.status === 'truncated' || block.status === 'budget') truncated.push(tag);
   }
   const mode = {
-    mechanics: blockPlan?.mechanics?.mode ?? 'omit',
-    style: blockPlan?.style?.mode ?? 'omit',
+    mechanics: blocks.find(b => b.id === 'mechanics')?.mode ?? 'omit',
+    style: blocks.find(b => b.id === 'style')?.mode ?? 'omit',
   };
   return { tags, collapsed: [...new Set(collapsed)], truncated: [...new Set(truncated)], omitted: [...new Set(omitted)], mode };
 }
@@ -122,11 +122,10 @@ export function createTurnArchive({
     turn,
     replyTexts = [],
     promptBlocks = [],
-    blockPlan = null,
     promptChars = 0,
   } = {}) {
     if (!turn?.turnId) return null;
-    const prompt = summarizePrompt(promptBlocks, blockPlan);
+    const prompt = summarizePrompt(promptBlocks);
     return append({
       at: now(),
       turnId: turn.turnId,

@@ -25,7 +25,7 @@ function normalize(raw) {
     const nodes = {};
     for (const [id, item] of Object.entries(value.nodes)) {
       if (!item || !/^[0-9a-f]{16}$/.test(String(item.fp))) continue;
-      nodes[id] = { fp: item.fp, at: Number(item.at) || 0, wakes: Math.max(0, Number(item.wakes) || 0) };
+      nodes[id] = { fp: item.fp, at: Number(item.at) || 0, wakes: Math.max(0, Number(item.wakes) || 0), input: Math.max(0, Number(item.input) || 0) };
     }
     out[key] = { sessionId: String(value.sessionId), nodes };
   }
@@ -71,12 +71,12 @@ export function createFoldLedger({
      * @param {{ key, sessionId, nodeId, text, refreshWakes?, refreshHours? }} input
      * @returns {{ mode:'omit'|'full'|'ref', fp:string }}
      */
-    decide({ key, sessionId, nodeId, text, refreshWakes: wakes, refreshHours: hours }) {
+    decide({ key, sessionId, nodeId, text, refreshWakes: wakes, refreshHours: hours, input = 0, growth = Infinity }) {
       const fp = assetFingerprint(text);
       if (!String(text ?? '').trim()) return { mode: 'omit', fp };
       const rec = entries[key];
       const node = rec && rec.sessionId === String(sessionId) ? rec.nodes[nodeId] : null;
-      const full = !node || node.fp !== fp || node.wakes >= (wakes ?? refreshWakes) || now() - node.at >= (hours ?? refreshHours) * 3600_000;
+      const full = !node || (node.input > 0 && input - node.input >= growth) || node.fp !== fp || node.wakes >= (wakes ?? refreshWakes) || now() - node.at >= (hours ?? refreshHours) * 3600_000;
       return { mode: full ? 'full' : 'ref', fp };
     },
     /**
@@ -89,8 +89,13 @@ export function createFoldLedger({
       for (const plan of plans) {
         if (!plan || !plan.nodeId || typeof plan.fp !== 'string' || !plan.fp || !plan.mode || plan.mode === 'omit') continue;
         if (!rec) rec = entries[key] = { sessionId: String(sessionId), nodes: {} };
-        if (plan.mode === 'full') rec.nodes[plan.nodeId] = { fp: plan.fp, at: now(), wakes: 0 };
-        else if (rec.nodes[plan.nodeId]) rec.nodes[plan.nodeId].wakes += 1;
+        const input = plan.input > 0 ? plan.input : 0;
+        const prior = rec.nodes[plan.nodeId];
+        if (plan.mode === 'full') rec.nodes[plan.nodeId] = { fp: plan.fp, at: now(), wakes: 0, input };
+        else if (prior?.fp === plan.fp) {
+          prior.wakes += 1;
+          prior.input ||= input;
+        }
       }
       if (rec) save();
     },

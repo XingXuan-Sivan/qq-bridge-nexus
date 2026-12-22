@@ -52,7 +52,7 @@ test('a platform that only declares conversationTypes still renders a clean wake
     const text = h.buildWakePromptV2(KEY, 'atMention');
 
     // 1. 平台投递段：没有 mechanics，平台贡献必须是零。
-    assert.equal(h.platformPromptTextFor(KEY), '', '没有 mechanics.md 时平台投递段必须为空');
+    assert.equal(h.platformPromptFor(KEY), '', '没有 mechanics.md 时平台投递段必须为空');
     for (const marker of ['<platform-shape>', '<identity-rule>', '<content-shapes>', '<rare-shapes>']) {
       assert.ok(!text.includes(marker), `平台机制说明的标题不应出现在空平台渲染里: ${marker}`);
     }

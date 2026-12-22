@@ -179,7 +179,7 @@ export function buildPromptTree({ nodes, enabled = {}, profiles = ['wake'], reas
       || (node.owner === 'core' && depth <= 2)
       || (platformLine && (depth === 1 || (depth === 2 && (node.parent === 'mechanics' || node.parent === 'style'))))
       || pluginTop;
-    node.blocked = node.owner === 'core' && depth > 1 && enabled.persona === false ? 'persona-off' : '';
+    node.blocked = node.id === 'identity.role' && enabled.persona === false ? 'persona-off' : '';
     node.switchable = node.switches && !node.blocked;
     flat.push(node);
     node.children.sort(compareNodes);

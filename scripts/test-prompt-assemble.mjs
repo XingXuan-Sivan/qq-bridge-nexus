@@ -146,3 +146,16 @@ test('渲染抛错：记 error，不中断其他节点', () => {
   assert.ok(result.text.includes('<identity>'));
   assert.ok(result.report.warnings.some((item) => item.code === 'render-error'));
 });
+
+test('系统节点只携带自身，子节点独立走消息，插件不能声明系统权限', () => {
+  const tree = makeTree(r => {
+    r.register({ id:'style', render:() => '平台正文' });
+    r.register({ id:'demo', parent:'style', render:() => '扩展正文' }, 'plugin:demo');
+  });
+  const result = assemblePrompt({ tree, ctx:{systemNodes:new Set(['style','demo','identity'])} });
+  assert.equal(result.system.length, 1);
+  assert.equal(result.system[0].text, '<style>\n平台正文\n</style>');
+  assert.match(result.text, /扩展正文/);
+  assert.doesNotMatch(result.text, /平台正文/);
+  assert.match(result.text, /身份/);
+});

@@ -91,7 +91,7 @@ import {
 } from './runtime/prompt-texts/notices/core.mjs';
 import { createPromptBudgetLog, PROMPT_TOTAL_WARN_CHARS } from './prompt-budget.mjs';
 import { PLATFORMS_ROOT, AGENT_PLATFORMS_ROOT } from './profiles/paths.mjs';
-// 平台机制说明 = profiles/platforms/<id>/mechanics.md 的两层正文，读写与分层解析只经这一层（注入块 core-mechanics 用同一份）。
+// 平台机制说明 = profiles/platforms/<id>/mechanics.md 的两层正文，读写与分层解析只经这一层（节点 mechanics 用同一份）。
 import {
   readPlatformPrompt, listPlatformPrompts, writePlatformPrompt, restorePlatformPrompt,
   parsePlatformPrompt, platformPromptSkeleton, readPlatformPromptSpec, renderPlatformText, deliveredMechanicsText, promptSectionText,
@@ -209,7 +209,7 @@ import { createPluginKernel } from './plugins/kernel.mjs';
 import { createMarket } from './plugins/market.mjs';
 // 内置段落的块化（P4 第一批）：与插件块共用同一套注册表语义，但用自己的预算，避免改变现有 prompt 长度。
 import { createPromptRegistry } from './runtime/prompt-nodes.mjs';
-import { coreNodeDefinitions } from './runtime/prompt-core-defs.mjs';
+import { coreNodeDefinitions } from './runtime/prompt-core-nodes.mjs';
 import { promptTreeDocument, validatePromptPatch } from './runtime/prompt-api.mjs';
 import { buildPromptTree } from './runtime/prompt-tree.mjs';
 import { assemblePrompt, createPromptHistory } from './runtime/prompt-assemble.mjs';
@@ -2091,212 +2091,57 @@ let mediaSweepTimer = null;
     policyFor: () => GLOBAL_EXTENSION_POLICY,
     readSkill: (id) => readSkillText(id),
   });
-  // 列举类块的上限：在场人物、参与度随会话规模增长，必须有天花板。
-  // 截断由注册表统一做（status=truncated），不在这里各自 slice。
-  const CORE_PEOPLE_MAX_CHARS = 1600;
-  const CORE_PARTICIPATION_MAX_CHARS = 600;
-
-  // 注册/重注册抽成函数：控制台关掉或恢复某个内置块时，注册表按 'core' 整体重建。
-  //
-  // 「醒来时说什么」只由这里的块决定，没有第二处硬编码拼接：
-  // - 块只产出自己那段正文，不带分隔符；先后关系由 tag（见 PROMPT_TAGS）
-  //   加 priority 决定，分隔符由注册表统一补 '\n\n'；
-  // - 块读 ctx 里的字段，不自己查状态：状态在 wakePromptCtx() 里统一取一次，
-  //   这样同一份 ctx 既用于真实投递，也能给控制台的预览复用；
-  // - 关闭一个块 = 它那段整段消失，不会留下空行（拼接前会跳过空块）。
-  const registerCoreBlocks = () => {
-    promptNodeRegistry.unregisterOwner('core');
-    const legacyDefs = [];
-    const registerCoreBlock = (definition) => {
-      legacyDefs.push(definition);
-    };
-
-    // —— 前情提要（head）：这次唤醒之前发生、只该出现一次的事 ——
-    registerCoreBlock({
-      id: 'core-backfill-notice', label: '断线补收提示', tag: 'notice', timing: 'on-event', priority: 10,
-      render: (ctx) => ctx.backfillNoticeText || ''
-    });
-    registerCoreBlock({
-      id: 'core-token-notice', label: '令牌抄错提醒', tag: 'notice', timing: 'on-event', priority: 20,
-      render: (ctx) => ctx.tokenNoticeText || ''
-    });
-    // —— 身份与说话方式（core）——
-    // 能力边界与送达方式每条唤醒现算：权限条目与平台行为都可能在会话运行中改掉。
-    registerCoreBlock({
-      id: 'core-safety', label: '能力边界', tag: 'safety', priority: 95, profiles: ['wake'],
-      render: (ctx) => ctx.safetyText || ''
-    });
-    registerCoreBlock({
-      id: 'core-role', label: '当前角色', tag: 'identity', priority: 100, profiles: ['wake'],
-      render: ctx => ctx.roleName ? roleLine(ctx.roleName) : ''
-    });
-    registerCoreBlock({
-      id: 'core-identity', label: '你的身份', tag: 'identity', priority: 110, profiles: ['wake'],
-      render: (ctx) => promptStripSeparator(ctx.identityText)
-    });
-    registerCoreBlock({
-      id: 'core-token', label: '会话令牌', tag: 'identity', priority: 120, profiles: ['wake'],
-      render: (ctx) => tokenLine(ctx.agentToken)
-    });
-    registerCoreBlock({
-      id: 'core-initial-prompt', label: '初始提示词', tag: 'identity', priority: 130,
-      render: (ctx) => ctx.initialPromptText || ''
-    });
-    // 平台机制说明只来自平台目录的 mechanics.md（与 style.md 同级），不再额外注册一段硬编码的
-    // 「反AI味」，否则同一段内容会注入两次。
-    registerCoreBlock({
-      id: 'core-mechanics',
-      label: '平台提示词',
-      tag: 'mechanics',
-      priority: 145,
-      render: (ctx) => promptStripSeparator(ctx.mechanicsPrompt ?? ''),
-    });
-    registerCoreBlock({
-      id: 'core-style',
-      label: '行为提示词',
-      tag: 'style',
-      priority: 148,
-      render: (ctx) => promptStripSeparator(ctx.stylePrompt ?? ''),
-    });
-    registerCoreBlock({
-      id: 'core-outbox', label: '怎么说话', tag: 'actions', priority: 150,
-      profiles: ['wake'], timing: 'every-wake',
-      render: (ctx) => {
+  function registerCoreBlocks() {
+    const definitions = coreNodeDefinitions({
+      'notice.backfill': (ctx) => ctx.backfillNoticeText || '',
+      'notice.token-notice': (ctx) => ctx.tokenNoticeText || '',
+      'safety': (ctx) => ctx.safetyText || '',
+      'identity.role': ctx => ctx.roleName ? roleLine(ctx.roleName) : '',
+      'identity.who': (ctx) => promptStripSeparator(ctx.identityText),
+      'identity.session-token': (ctx) => tokenLine(ctx.agentToken),
+      'identity.initial-prompt': (ctx) => ctx.initialPromptText || '',
+      'mechanics': (ctx) => promptStripSeparator(ctx.mechanicsPrompt ?? ''),
+      'style': (ctx) => promptStripSeparator(ctx.stylePrompt ?? ''),
+      'actions.outbox': (ctx) => {
         const vars = ctx.promptVars ?? {};
         return vars['act.say'] ? promptTexts.render('outbox', vars) : '';
-      }
-    });
-    // 技能清单：只给「名字 + 一句说明」，全文让 AI 自己读 SKILL.md。
-    // 行数由 skills.maxEntries 固定，关掉后整段消失——不会因为技能变多把提示词撑长。
-    registerCoreBlock({
-      id: 'core-skills', label: '技能清单', tag: 'resources', priority: 160,
-      render: ({ key, skillText } = {}) => {
+      },
+      'resources.skills': ({ key, skillText } = {}) => {
         if (typeof skillText === 'string') return skillText;
         if (cfg.skills?.enabled === false) return '';
         return skillIndex.render({ maxChars: cfg.skills?.maxChars ?? 1200 });
-      }
-    });
-    registerCoreBlock({
-      id: 'core-stickers', label: '表情包', tag: 'resources', priority: 170,
-      profiles: ['wake', 'continuity'], timing: 'every-wake',
-      // 稳定部分（标题、发、收）按台账折叠成一行引用；参考名字每轮照给。
-      render: (ctx) => ctx.stickerStableText || ''
-    });
-    // 「这一轮要不要配一张」是这一轮的情境，跟参与度、唤醒条件放一起；放在末尾的行动槽里
-    // 会让它读起来像一条动作说明。稳定部分折成引用后它仍然每轮可见，不跟着一起消失。
-    registerCoreBlock({
-      id: 'core-sticker-nudge', label: '表情提醒', tag: 'situation', priority: 240,
-      profiles: ['wake', 'continuity'], timing: 'every-wake',
-      render: ({ stickerLiveText } = {}) => (
-        cfg.prompt.nodes['resources.stickers']?.enabled === false ? '' : (stickerLiveText || '')
-      )
-    });
-    // 段内续谈的正文：续期只带「上一句 + 这段时间的新消息」，所以它自己就是一个块——
-    // 这样续期和唤醒走同一条渲染链路，想跟着续期出现的块只要声明 continuity。
-    registerCoreBlock({
-      id: 'core-continuity', label: '段内续谈', tag: 'notice', priority: 10,
-      profiles: ['continuity'], timing: 'every-wake',
-      render: ({ continuityText } = {}) => continuityText || ''
-    });
-    registerCoreBlock({
-      id: 'core-state', label: '此刻状态', tag: 'situation', priority: 190,
-      render: (ctx) => ctx.statusText || ''
-    });
-    registerCoreBlock({
-      id: 'core-wake-info', label: '当前唤醒条件', tag: 'situation', priority: 200,
-      render: (ctx) => ctx.wakeText || ''
-    });
-    registerCoreBlock({
-      id: 'core-participation', label: '参与度', tag: 'situation', priority: 230, maxChars: CORE_PARTICIPATION_MAX_CHARS,
-      render: (ctx) => ctx.participationText || ''
-    });
-
-    // —— 这一轮怎么收尾、手上有哪些动作（action）——
-    // 两段都从模板来：原因只作为数据出现，不再按原因各写一段话术。
-    // 平台把某个动作裁掉时整段不渲染（空串 = 注册表的 empty），否则会剩下「收尾用 交去向」这种半句话。
-    registerCoreBlock({
-      id: 'core-turn', label: '本回合怎么收尾', tag: 'actions', priority: 90,
-      profiles: ['wake'], timing: 'every-wake',
-      render: (ctx) => {
+      },
+      'resources.stickers': (ctx) => ctx.stickerStableText || '',
+      'situation.sticker-nudge': ctx => ctx.stickerLiveText || '',
+      'notice.continuity': ({ continuityText } = {}) => continuityText || '',
+      'situation.state': (ctx) => ctx.statusText || '',
+      'situation.wake': (ctx) => ctx.wakeText || '',
+      'situation.participation': (ctx) => ctx.participationText || '',
+      'actions.turn': (ctx) => {
         const vars = ctx.promptVars ?? {};
         return promptTexts.render('turn', vars);
-      }
-    });
-    registerCoreBlock({
-      id: 'core-actions', label: '可用动作', tag: 'actions', priority: 95,
-      profiles: ['wake'], timing: 'every-wake',
-      render: (ctx) => {
+      },
+      'actions.list': (ctx) => {
         const vars = ctx.promptVars ?? {};
         if (!vars['act.list']) return '';
-        const mode = vars['act.mode'] ?? 'full';
         const folded = ['mechanics', 'style', 'resources.stickers'].filter(id => ctx.referenced.has(id));
         const tail = folded.length && vars['tool.admin_prompt']
           ? `\n\n有一段只写了「和上次一样」：想看全文用 ${vars['tool.admin_prompt']}(section=…) 现取。`
           : '';
-        return { text: promptTexts.render('actions', vars) + tail, attrs: { mode } };
-      }
-    });
-
-    // —— 操作者临时材料（tail）——
-    registerCoreBlock({
-      id: 'core-owner-relay', label: '管理员托付', tag: 'notice', timing: 'on-event', priority: 100,
-      render: (ctx) => (ctx.relays?.length ? ownerRelayPromptBlock(ctx.relays) : '')
-    });
-    registerCoreBlock({
-      id: 'core-scheduled', label: '定时任务说明', tag: 'notice', timing: 'on-event', priority: 110,
-      render: (ctx) => (ctx.notes?.length ? scheduledPromptBlock(ctx.notes) : '')
-    });
-    registerCoreBlock({
-      id: 'core-snapshot', label: '本次消息快照', tag: 'snapshot', timing: 'on-event', priority: 900,
-      render: (ctx) => (ctx.snapshot ? wakeSnapshotBlock(ctx.snapshot, ctx.promptVars) : '')
-    });
-
-    // —— 前导段（context）：当前时间，接在唤醒提示词最前面 ——
-    registerCoreBlock({
-      id: 'core-now', label: '当前时间', tag: 'situation', priority: 100, profiles: ['context'],
-      render: (ctx) => ctx.nowText || ''
-    });
-
-    for (const def of coreNodeDefinitions(legacyDefs)) {
-      try {
-        promptNodeRegistry.register(def, 'core');
-      } catch (error) {
-        log(`⚠️ [prompt] 节点 ${def?.id ?? '?'} 注册失败：${error?.message ?? error}`);
-      }
-    }
-    // 非块来源的三段：它们由装配前的手推产生，仍要作为节点出现在树里。
-    for (const def of [
-      {
-        id: 'persona', label: '人格卡', parent: null, order: 30,
-        when: { profiles: ['wake'] },
-        delivery: { fold: 'custom' },
-        deliver: ({ text }) => (String(text ?? '').trim() ? 'full' : 'omit'),
-        render: (ctx) => ctx?.roleRefreshText || '',
+        return promptTexts.render('actions', vars) + tail;
       },
-      {
-        id: 'actions', label: '动作', parent: null, order: 100,
-        when: { profiles: ['wake'] },
-        render: () => '',
-        sectionAttrs: (ctx) => ({ mode: ctx?.promptVars?.['act.mode'] ?? 'full' }),
-      },
-      {
-        id: 'snapshot.media', label: '媒体段', parent: 'snapshot', order: 1000,
-        when: { profiles: ['wake'] },
-        render: (ctx) => ctx?.mediaLines || '',
-      },
-      {
-        id: 'notice.scheduling', label: '调度交代', parent: 'notice', order: 500,
-        when: { profiles: ['wake'] },
-        render: (ctx) => ctx?.schedulingText || '',
-      },
-    ]) {
-      try {
-        promptNodeRegistry.register(def, 'core');
-      } catch (error) {
-        log(`⚠️ [prompt] 补充节点 ${def.id} 注册失败：${error?.message ?? error}`);
-      }
-    }
-  };
+      'notice.relay': (ctx) => (ctx.relays?.length ? ownerRelayPromptBlock(ctx.relays) : ''),
+      'notice.scheduled': (ctx) => (ctx.notes?.length ? scheduledPromptBlock(ctx.notes) : ''),
+      'snapshot.messages': (ctx) => (ctx.snapshot ? wakeSnapshotBlock(ctx.snapshot, ctx.promptVars) : ''),
+      'situation.now': (ctx) => ctx.nowText || '',
+      'persona': ctx => ctx.roleRefreshText || '',
+      'actions': () => '',
+      'snapshot.media': ctx => ctx.mediaLines || '',
+      'notice.scheduling': ctx => ctx.schedulingText || '',
+    });
+    promptNodeRegistry.unregisterOwner('core');
+    for (const def of definitions) promptNodeRegistry.register(def, 'core');
+  }
   registerCoreBlocks();
   // 内置平台（QQ）的后端配置来源：每次发送现取，config 热改后不必重启。
   // 地址与 token 属于平台实现，所以它们只经过适配器；内核不知道 httpUrl 长什么样。
@@ -2411,7 +2256,8 @@ let mediaSweepTimer = null;
         pluginLog: (pluginId, message) => runtimeLogs.record('plugin.output', { pluginId }, redactSensitiveText(message), 'INFO', true),
         conversations,
         allowConversation:key => Boolean(parseKey(key)) && canEverRun(key,state),
-        roles: roleCatalog,
+        roles: Object.fromEntries(['list','read','create','update','rename','delete','assign','resolve']
+          .map(method => [method, roleCatalog[method]])),
         mediaRegistry: () => mediaRuntime().registry,
         commandRegistry,
         adapterRegistry,
@@ -3387,8 +3233,9 @@ let mediaSweepTimer = null;
     return passthroughOf(key);
   }
 
-  function promptChannelOf() {
-    return { channel: 'prefix', requested: 'prefix', degraded: false };
+  function requestSystemRef(key) {
+    const ref = sessions.ref(key);
+    return ref && ref.instance === agentPort.id && !passthroughOf(key) && agentPort.requestSystem(ref) ? ref : null;
   }
 
   /**
@@ -3717,8 +3564,7 @@ let mediaSweepTimer = null;
       agentPlatform: { id: agentPort.id, label: impl?.label ?? agentPort.id },
       // 注入预设：用桥接预设还是执行体默认预设；三个轴互相独立，界面按轴渲染。
       agentPreset: agentPresetPayload(key),
-      // 话术怎么进：统一首轮前缀，没有降级分支。
-      promptChannel: promptChannelOf(),
+      requestSystem: Boolean(requestSystemRef(key)),
       permission,
     };
   }
@@ -6793,7 +6639,7 @@ let mediaSweepTimer = null;
             // 富信息放在 summaries 里，新老调用方互不影响。
             roles: summaries.map((role) => role.name),
             summaries,
-            cards: roleCatalog.list(), links,
+            cards: roleCatalog.list().map(card => ({...card, approved:roleCatalog.approved(card)})), links,
             current: rs.role ?? null,
             // 按会话设置：已知会话（有 DSH 会话的 + 单独设置过的）各用哪张卡；
             assignments: roleAssignments(rs, sessions.keys(), (n) => Boolean(roleCardFor(n))),
@@ -6848,7 +6694,7 @@ let mediaSweepTimer = null;
           try { name = validateRoleName(body.name); content = validateRoleContent(body.content); }
           catch (error) { sendJson({ ok: false, error: error.message }, 400); return; }
           if (fs.existsSync(roleFilePath(name))) { sendJson({ ok: false, error: `人格「${name}」已存在` }, 400); return; }
-          roleCatalog.create(name, content);
+          roleCatalog.approve(roleCatalog.create(name, content));
           log(`控制台：创建人格「${name}」（${content.length} 字符）`);
           sendJson({ ok: true, role: name, warnings: roleWarnings(content) });
           return;
@@ -6860,7 +6706,7 @@ let mediaSweepTimer = null;
           catch (error) { sendJson({ ok: false, error: error.message }, 400); return; }
           if (!fs.existsSync(roleFilePath(name))) { sendJson({ ok: false, error: `人格「${name}」不存在` }, 404); return; }
           const current = roleCatalog.list().find((item) => item.name === name);
-          roleCatalog.update(current.ref, content, body.revision ?? current.revision);
+          roleCatalog.approve(roleCatalog.update(current.ref, content, body.revision ?? current.revision));
           log(`控制台：更新人格「${name}」（${content.length} 字符）`);
           // 改的是有会话在用的人格（全局默认或某个会话单独指定）：按选的生效方式处理（默认下次唤醒；立即 = 现在就唤醒还没读到新卡的会话）。
           // 指纹按会话算，只有用这张卡的会话会被判为过期。没人用就不涉及。
@@ -7116,6 +6962,7 @@ let mediaSweepTimer = null;
               persona: {
                 mode: profile?.persona?.mode ?? 'inherit',
                 name: profile?.persona?.name ?? null,
+                delivery: personaDelivery(key, sessionId),
                 resolved: resolved ? { source: resolved.source ?? 'none', name: resolved.name ?? null } : null,
               },
               prompt: {
@@ -7756,14 +7603,13 @@ let mediaSweepTimer = null;
             sendJson({ ok: false, error: `${agentRuntime().label} 当前不可用，请稍后再试` }, 503);
             return;
           }
-          const roleName = currentRoleName(key);
+          const roleName = effectiveCard(key).name;
           // 动作名一律从动作注册表现算：平台裁掉某个动作时，这段话不能点名一个不存在的工具。
           const consoleVars = promptVarsV2(key, {});
-          const roleWhere = consoleVars['tool.admin_prompt'];
-          const roleLineText = roleName ? `${roleLine(roleName, roleWhere)}\n\n` : '';
+          const roleLineText = roleName ? `${roleLine(roleName)}\n\n` : '';
           // 必须带会话令牌，否则 AI 调用任何 MCP 状态/发送工具都会被拒。
           const tokenLineText = `${tokenLine(getSocialV2State(key).agentToken)}\n\n`;
-          const consoleHint = `${consoleVars['act.say'] ? `如果需要在群里发言，请使用发送工具（${consoleVars['act.say']}）；` : ''}${consoleVars['act.finish'] ? `不需要发言就用 ${consoleVars['act.finish']} 交代去向，terminal 写 "silent"。` : ''}`;
+          const consoleHint = `${consoleVars['act.say'] ? `如需在当前会话发言，请使用发送工具（${consoleVars['act.say']}）；` : ''}${consoleVars['act.finish'] ? `不需要发言就用 ${consoleVars['act.finish']} 交代去向，terminal 写 "silent"。` : ''}`;
           const promptText = `${roleLineText}${tokenLineText}${consoleReminder(message, consoleHint)}`;
           let sessionId = null;
           let popSilent = null;
@@ -8003,12 +7849,10 @@ let mediaSweepTimer = null;
             try { await stickerBehavior()?.sync(false); } catch {}
           }
           // 按这个会话取卡：会话可指定人格、停用人格或继承全局设置
-          const roleNameForPrompt = roleInjectEnabled ? currentRoleName(key) : null;
-          const roleHintForPrompt = !roleInjectEnabled ? ''
-            : currentRoleHintV2(key);
-          // AI 自己读了卡：记下这一版（只认带令牌的调用，控制台查看不算）
-          if (req.headers['x-agent-token'] && roleInjectEnabled && sessions.get(key)) {
-            roleRefresh.markSeen(key, sessions.get(key), currentRoleFingerprintV2(key));
+          const card = effectiveCard(key);
+          const sid = sessions.get(key);
+          if (req.headers['x-agent-token'] && roleInjectEnabled && sid && card.hint && !roleRefresh.get(key)?.system) {
+            roleRefresh.markSeen(key, sid, card.fp, sessionLastInput.get(sid));
           }
           // 动作面按组收敛：给模型的是「组（可用 op）」，具体参数由工具的 schema 说。
           const enabledTools = toolSpecs(actionResolved()).map((spec) => `${spec.name}（op=${spec.ops.map((item) => item.op).join(' / ')}）`);
@@ -8022,7 +7866,7 @@ let mediaSweepTimer = null;
               userId: selfUserId || null,
               line: selfIdentityTextV2().trim() || null
             },
-            role: { name: roleNameForPrompt, hint: roleHintForPrompt },
+            role: { name: card.name, hint: card.hint },
             // 规则正文不进这里（每轮都带着就不叫省 token 了）：只给各层体量，正文用 `section` 现取。
             rules: {
               mechanics: platformPromptSizesFor(key),
@@ -10699,7 +10543,6 @@ let mediaSweepTimer = null;
       let lastError = null;
       // 直通：不传 agentPreset，执行体用它自己的默认预设；注入模式下用桥接那一份。
       const passthrough = passthroughOf(key);
-      const promptChannel = promptChannelOf();
       const preset = modePreset(key);
       // 注入模式必须 fail-closed：桥接预设不在 DSH 清单里就拒绝建会话，绝不让执行体用默认预设顶上
       // ——那会把 shell / 文件读写暴露给 QQ 群里的任何人（见 RULES.md）。
@@ -12142,7 +11985,8 @@ let mediaSweepTimer = null;
       owner: node.source,
       tag: node.tag,
       status: !node.chars && node.status === 'empty' ? outcomes[node.id] ?? node.status : node.status,
-      mode: !node.chars ? 'omit' : node.status === 'ref' ? 'ref' : 'full',
+      mode: node.status === 'pending' ? 'omit' : node.form ?? (node.chars ? 'full' : 'omit'),
+      channel: node.channel ?? 'message', systemChars: node.status === 'confirmed' ? node.systemChars : 0,
       chars: Number(node.chars) || 0,
     }));
     const entry = { key, reason, sessionId, k: kind, total: totalChars, blocks };
@@ -12266,10 +12110,7 @@ let mediaSweepTimer = null;
     let wakeState;
     let wakeToken;
     let wakeSnapshot;
-    let roleFpAtBuild = null;
-    let refresh = null;
-    const restoration = restoreContexts.get(key);
-    const inputAtBuild = sessionLastInput.get(sessionId) || 0;
+    let restoration = restoreContexts.get(key);
     let assembled = null;
     let schedulingNotice = '';
     // 唤醒上下文留着：消息快照块要用同一份模板变量，重新算一遍会与提示词里的那一次不一致。
@@ -12287,28 +12128,7 @@ let mediaSweepTimer = null;
       // offline queue may have received more messages since this wake was queued.
       wakeState = getSocialV2State(key);
       wakeToken = wakeState.agentToken;
-      // 指纹在每次唤醒都要算：连引导唤醒也算，这样刚刚投递过整张卡就被记为「已读」，
-      // 不会在下一次唤醒重复给一遍（以前引导唤醒记为 null，导致提前被当成未读）。
-      wakeCtx = wakePromptCtx(key, opts.wakeReason);
-      roleFpAtBuild = wakeCtx.card.fp;
-      refresh = roleRefresh.deliveryPlan(key, sessionId, roleFpAtBuild, inputAtBuild,
-        wakeCtx.card.name);
-      const restore = Boolean(restoration || refresh.full);
-      const refreshNodes = new Set();
-      if (restore) {
-        refreshNodes.add('style');
-        refreshNodes.add('mechanics');
-      }
-      if (roleInjectEnabled && (refresh.full || refresh.reminder || roleRefresh.needsRefresh(key, sessionId, roleFpAtBuild))) {
-        refreshNodes.add('persona');
-      }
-      wakeCtx.refreshNodes = refreshNodes;
-      wakeCtx.ruleNodes = new Set(['mechanics', 'style']);
-      wakeCtx.stepInput = inputAtBuild;
-      wakeCtx.incremental = Boolean(opts.continuity);
-      if (refresh.reminder) wakeCtx.roleRefreshText = refresh.reminder;
-      if (refresh.full && !wakeCtx.roleRefreshText) wakeCtx.roleRefreshText = buildRoleRefreshBlock(wakeCtx.card);
-      wakeCtx.reminder = Boolean(refresh.reminder);
+      wakeCtx = planWake(key, sessionId, wakePromptCtx(key, opts.wakeReason), Boolean(opts.continuity));
       if (opts.continuity) {
         // 段内增量沿用续谈档案，仅在需要恢复上下文时补充指定规则。
         const cont = continuityPromptV2(key, opts.continuity);
@@ -12339,17 +12159,34 @@ let mediaSweepTimer = null;
     // 地址行在前（东西在哪），未投递说明在后（为什么没给）。
     const mediaLines = [...(media.lines ?? []), media.hintText].filter(Boolean).join('\n');
 
-    const delivery = await assembleDeliveryV2({
-      key, sessionId, reason: opts.wakeReason, trigger, incremental: Boolean(opts.continuity),
+    const build = (prepared) => assembleDeliveryV2({
+      key, sessionId, reason: opts.wakeReason, trigger, incremental: Boolean(opts.continuity), prepared,
       ctx: { ...wakeCtx, continuityText, snapshot: wakeSnapshot, schedulingText: schedulingNotice, mediaLines,
         nowText: nowLine(new Date().toLocaleString('zh-CN', { hour12: false }), Intl.DateTimeFormat().resolvedOptions().timeZone) },
     });
-    assembled = delivery.assembled;
+    const delivery = wakeCtx ? await build() : {
+      assembled:{ text:promptText, report:{ nodes:[] }, commit() {} },
+    };
     const { outcomes } = delivery;
-    promptText = assembled.text;
-    if (mediaLines && !promptText.includes(mediaLines)) promptText += '\n' + mediaLines;
-    const modelText = promptText;
-    let content = [{ type: 'text', text: modelText }, ...media.parts];
+    let modelText, content, request;
+    function useAssembly(result) {
+      assembled = result;
+      request = requestRules(wakeCtx, assembled);
+      modelText = assembled.text;
+      if (mediaLines && !modelText.includes(mediaLines)) modelText += '\n' + mediaLines;
+      content = [{ type: 'text', text: modelText }, ...media.parts];
+    }
+    useAssembly(delivery.assembled);
+    async function rebind(error) {
+      sessionId = await healDshSession(key, sessionId, error);
+      restoration = restoreContexts.get(key);
+      if (wakeCtx) {
+        wakeToken = wakeState.agentToken;
+        wakeCtx = planWake(key, sessionId, { ...wakeCtx, agentToken:wakeToken }, Boolean(opts.continuity));
+      }
+      if (wakeCtx) useAssembly((await build(delivery.preparation)).assembled);
+      if (mediaLearned) content = withoutImageParts(content, media);
+    }
     // 媒体解析成功后再标记退场，避免解析异常时残留退场标记。
     if (!isCurrentSession(key, sessionId)) throw new Error('投递前会话已重置或权限已变化');
     if (opts.farewell) social.exitingSessions.add(sessionId);
@@ -12362,8 +12199,11 @@ let mediaSweepTimer = null;
         abortWake('access_changed', undefined, { deny: true });
         return skipWake();
       }
+      if (!isCurrentSession(key, sessionId) || !wakePlanCurrent(key, wakeCtx) || restoration !== restoreContexts.get(key)) {
+        throw new Error('提交前会话、角色或提示词已变化');
+      }
       try {
-        accepted = await agentPort.prompt(sessionId, { content });
+        accepted = await agentPort.prompt(sessionId, { content, ...request });
       } catch (error) {
         if (opts.farewell) social.exitingSessions.delete(sessionId);
         if (!isSessionNotFoundError(error) || healAttempted || !allowSessionHeal(key)) {
@@ -12371,7 +12211,7 @@ let mediaSweepTimer = null;
           throw error;
         }
         healAttempted = true;
-        sessionId = await healDshSession(key, sessionId, error);
+        await rebind(error);
         continue;
       }
       if (accepted.ok) break;
@@ -12380,7 +12220,7 @@ let mediaSweepTimer = null;
       // 但 error 仍然是内核认识的 { code, message }，判据不用变。
       if (isSessionNotFoundError(accepted.error) && !healAttempted && allowSessionHeal(key)) {
         healAttempted = true;
-        sessionId = await healDshSession(key, sessionId, accepted.error);
+        await rebind(accepted.error);
         continue;
       }
       // 执行体说不收图：记下来（下次直接投占位），并把这一轮改成纯文本重投一次。
@@ -12396,7 +12236,8 @@ let mediaSweepTimer = null;
       return { ok: false, reported:true, error: `${d.code}: ${d.detail}` };
     }
     if (!isCurrentSession(key, sessionId)) throw new Error('模型受理时会话已切换');
-    const historyIntact = restoration === restoreContexts.get(key);
+    const confirmed = verifyRules(request, accepted, assembled);
+    const historyIntact = restoration === restoreContexts.get(key) && wakePlanCurrent(key, wakeCtx);
     if (historyIntact) assembled.commit();
     markDshHealth(key, sessionId, 'online');
     if (opts.operator === true) {
@@ -12431,17 +12272,16 @@ let mediaSweepTimer = null;
         tierOf(opts.wakeReason) === 'ambient' && opts.wakeReason && !opts.operator)) {
       wakeState.lastAmbientAt = Date.now();
     }
-    // 这次唤醒提示确实带着当前这一版角色卡，才记「已读」，下次不再重复给。
-    // 以前是无条件记账：只要指纹算得出来就记，于是「块被关掉 / 渲染失败 / 会话刚重建
-    // 取不到 sid」这些情况会变成「没投卡却记成已读」，之后永远不再补投 —— 这正是
-    // 「重建会话/切人格之后不重新投卡」的另一半原因。
-    const roleDelivered = assembled.report.nodes.some((node) => node.id === 'persona' && node.status === 'full');
-    if (historyIntact && refresh) {
-      if (restoration) restoreContexts.delete(key);
-      if (roleDelivered && !refresh.reminder) {
-        roleRefresh.markSeen(key, sessionId, roleFpAtBuild, inputAtBuild);
+    if (historyIntact && wakeCtx && wakePlanCurrent(key, wakeCtx) && restoration === restoreContexts.get(key)) {
+      if (restoration && confirmed) restoreContexts.delete(key);
+      const persona = assembled.report.nodes.find(node => node.id === 'persona');
+      const { fp } = wakeCtx.card;
+      if (persona?.status === 'confirmed' || persona?.form === 'full' && persona.channel === 'message') {
+        roleRefresh.markSeen(key, sessionId, fp, wakeCtx.stepInput, persona.channel === 'system');
+      } else if (persona?.status === 'pending') {
+        roleRefresh.forget(key);
       } else if (roleInjectEnabled) {
-        roleRefresh.advance(key, sessionId, roleFpAtBuild, inputAtBuild);
+        roleRefresh.advance(key, sessionId, fp, wakeCtx.stepInput);
       }
     }
     if (opts.wakeReason) { tokenMiss.clearNotice(key); backfillNotices.delete(key); }
@@ -12538,11 +12378,14 @@ let mediaSweepTimer = null;
   }
 
   function roleCardFor(name) {
-    const raw = roleRawByName(name);
+    let record;
+    try { record = roleCatalog?.readNamed(name); } catch { return null; }
+    const raw = roleCatalog ? record?.content : roleRawByName(name);
     if (!raw) return null;
     const text = sanitizeRoleTextV2(raw);
     if (!text) return null;
-    return { text, fingerprint: roleFingerprint(name, text) };
+    const role = record && { ref: record.ref, revision: record.revision, name, enabled:true };
+    return { text, role, fingerprint: roleFingerprint(name, text) };
   }
   // 按仿真模式取用：先用标题里的 〔一代〕/〔二代〕 标记筛掉另一模式的专属小节，
   // **再**按上限截断——这样另一模式的内容不会白白占掉本次的注入预算。
@@ -12640,7 +12483,7 @@ let mediaSweepTimer = null;
     const text = name ? resolved.text.trim() : '';
     const hint = text.length > roleInjectMaxChars ? truncateText(text, roleInjectMaxChars) : text;
     const body = hint ? buildRoleRefreshBlock({ name, hint }) : '';
-    return { name, hint, body, fp: roleFingerprint(name, body) };
+    return { name, hint, body, fp: roleFingerprint(name, body), role: resolved?.role ?? null };
   }
 
   function currentRoleHintV2(key) {
@@ -13217,7 +13060,6 @@ let mediaSweepTimer = null;
   function continuityPromptV2(key, { lastLine = '', directed = false } = {}) {
     const st = getSocialV2State(key);
     const settings = schedulingPolicyV2(key).messageInjection;
-    const unread = Array.isArray(st.unread) ? st.unread : [];
     const fresh = unseenMessages(st);
     const messages = injectionWindow(fresh, settings);
     const readThroughSeq = readThroughSeqV2(st, messages);
@@ -13240,7 +13082,7 @@ let mediaSweepTimer = null;
       snapshot: {
         messages,
         recent: [],
-        unreadCount: unread.length,
+        unreadCount: st.unread?.length ?? 0,
         includedUnreadCount: messages.length,
         readThroughSeq,
         partial: messages.length < fresh.length,
@@ -13249,7 +13091,7 @@ let mediaSweepTimer = null;
     };
   }
 
-  function buildWakeSnapshotV2(key, { tier = 'direct' } = {}) {
+  function buildWakeSnapshotV2(key, { tier = 'direct', preview = false } = {}) {
     const settings = schedulingPolicyV2(key).messageInjection;
     if (!settings.inlineWakeMessages || !v2ToolEnabled('inbox')) return null;
     const st = getSocialV2State(key);
@@ -13310,7 +13152,7 @@ let mediaSweepTimer = null;
       if (overflow) {
         packet.overflow = overflow;
         // 记一笔「这一版摘要已经给模型看过」，调度说明据此改口径（不重复说「从未展示」）。
-        st.wakeOverflow.foldedInSnapshot = true;
+        if (!preview) st.wakeOverflow.foldedInSnapshot = true;
       }
     }
     return packet;
@@ -13323,10 +13165,80 @@ let mediaSweepTimer = null;
     return effectiveCard(key).fp;
   }
 
-  function roleRefreshBlockV2(key, card = effectiveCard(key)) {
+  function roleRefreshBlockV2(key, card = effectiveCard(key), sid = sessions.get(key)) {
     if (!roleInjectEnabled) return '';
-    const reason = roleRefresh.refreshReason(key, sessions.get(key), card.fp);
+    const reason = roleRefresh.refreshReason(key, sid, card.fp);
     return reason ? buildRoleRefreshBlock({ ...card, reason }) : '';
+  }
+
+  // 每次独立请求重新选择落点。系统正文仅在本请求及其工具步骤中有效。
+  function planWake(key, sessionId, ctx, incremental) {
+    const { card } = ctx;
+    const ref = requestSystemRef(key);
+    const verified = ref && ref.sessionId === sessionId;
+    const systemNodes = new Set();
+    if (verified) {
+      systemNodes.add('mechanics');
+      if (behaviorOf(key)[BEHAVIOR_PROMPT_KEY] === platformBehaviorOf(key)[BEHAVIOR_PROMPT_KEY]) systemNodes.add('style');
+      if (card.body && roleCatalog?.approved(card.role)) systemNodes.add('persona');
+    }
+    const resident = systemNodes.has('persona');
+    const input = sessionLastInput.get(sessionId) || 0;
+    const prior = roleRefresh.get(key);
+    const fallback = prior?.system && prior.sessionId === sessionId;
+    const refresh = resident ? {} : fallback ? { full:true }
+      : roleRefresh.deliveryPlan(key, sessionId, card.fp, input, card.name);
+    const refreshNodes = new Set();
+    if (restoreContexts.has(key) || refresh.full) {
+      refreshNodes.add('mechanics');
+      refreshNodes.add('style');
+    }
+    const roleRefreshText = !roleInjectEnabled ? '' : resident ? card.body
+      : refresh.reminder || roleRefreshBlockV2(key, card, sessionId) || (refresh.full ? buildRoleRefreshBlock(card) : '');
+    if (roleRefreshText) refreshNodes.add('persona');
+    return { ...ctx, roleRefreshText, roleName: resident ? null : card.name,
+      reminder:Boolean(refresh.reminder), stepInput:input, incremental, refreshNodes,
+      ruleNodes:new Set(['mechanics','style']), systemNodes, systemRef:verified ? ref : null,
+      permission: permissionResolvedOf(key).name, switches: JSON.stringify(promptEnabledMap()) };
+  }
+
+  function wakePlanCurrent(key, ctx) {
+    if (!ctx?.card) return true;
+    const current = effectiveCard(key);
+    return current.fp === ctx.card.fp && current.role?.ref === ctx.card.role?.ref
+      && current.role?.revision === ctx.card.role?.revision && ctx.permission === permissionResolvedOf(key).name
+      && ctx.switches === JSON.stringify(promptEnabledMap())
+      && (!ctx.systemRef || agentPort.requestSystem(ctx.systemRef))
+      && (!ctx.systemNodes.has('persona') || roleCatalog?.approved(current.role));
+  }
+
+  function personaDelivery(key, sessionId) {
+    if (!roleInjectEnabled) return 'disabled';
+    const card = effectiveCard(key);
+    if (!card.body) return 'none';
+    if (!sessionId || roleRefresh.needsRefresh(key, sessionId, card.fp)) return 'pending';
+    const system = Boolean(requestSystemRef(key) && roleCatalog?.approved(card.role));
+    if (system !== Boolean(roleRefresh.get(key)?.system)) return 'pending';
+    return system ? 'system' : 'message';
+  }
+
+  function requestRules(ctx, assembled) {
+    if (!ctx?.systemRef) return {};
+    const nodes = assembled.system ?? [];
+    const version = crypto.createHash('sha256').update(JSON.stringify(nodes.map(n => [n.id,n.version]))).digest('hex');
+    return { requestId: crypto.randomUUID(), system: { ref:ctx.systemRef, version, nodes } };
+  }
+
+  function verifyRules(request, accepted, assembled) {
+    if (!request.system) return true;
+    const { ref, version } = request.system;
+    const receipt = accepted.systemReceipt;
+    const confirmed = receipt?.requestId === request.requestId && receipt.version === version
+      && receipt.ref?.instance === ref.instance && receipt.ref?.sessionId === ref.sessionId;
+    for (const node of assembled.report.nodes) {
+      if (node.channel === 'system') node.status = confirmed ? 'confirmed' : 'pending';
+    }
+    return confirmed;
   }
 
   /**
@@ -13488,7 +13400,7 @@ let mediaSweepTimer = null;
    * 唤醒上下文：一次取齐「此刻的状态」，块只读不用自己查。
    * 取数据与写文案分开，预览接口才能用同一份上下文渲染出真实会发出去的那段话。
    */
-  function wakePromptCtx(key, reason) {
+  function wakePromptCtx(key, reason, preview = false) {
     const relays = ownerRelayStore.peek(key);
     // 托付过期了：按平常判断，别让提示词里出现「见文末」却什么都没有。
     if (reason === 'ownerRelay' && !relays.length) reason = '管理员托付已过期，按平常判断即可';
@@ -13500,7 +13412,7 @@ let mediaSweepTimer = null;
     const roleName = card.name;
     const st = getSocialV2State(key);
     // 每轮的准备（掷骰缓存、提醒窗口）由平台行为自己做；核心只递一个会话键。
-    stickerBehavior()?.turn?.(key);
+    if (!preview) stickerBehavior()?.turn?.(key);
 
     // v0.3.0 在场人物：只注入本轮未读/最近消息里出现的人，并在注入时按共享策略过滤可见范围。
     const presentIds = [...(st.unread || []), ...(st.recentMessages || []).slice(-6)]
@@ -13543,7 +13455,7 @@ let mediaSweepTimer = null;
       stylePrompt: stylePromptFull(key),
       roleName,
       identityText: selfIdentityTextV2(),
-      agentToken: st.agentToken,
+      agentToken: preview ? '[已隐藏]' : st.agentToken,
       // 操作者预写的「初始提示词」只在首次唤醒给（之后它已经在这条会话上下文里了）。
       initialPromptText: reason === 'bootstrap' ? formatInitialPromptV2(key) : '',
       stickerStableText: stickerStableTextV2(key),
@@ -13556,7 +13468,7 @@ let mediaSweepTimer = null;
       // 提示词模板变量：块只读它，动作名与这一轮的原因都在这里一次算好。
       promptVars: promptVarsV2(key, { reason }),
       // 前情提要：角色卡换了 / 令牌抄错过 / 断线期间补收了消息。
-      card, roleRefreshText: roleRefreshBlockV2(key, card),
+      card,
       tokenNoticeText: tokenNotice ? tokenNoticeBlock(tokenNotice) : '',
       backfillNoticeText: bfNotice ? backfillNoticeBlock(bfNotice) : '',
       relays,
@@ -13586,68 +13498,32 @@ let mediaSweepTimer = null;
     for (const [id, value] of Object.entries(cfg.prompt.nodes)) {
       if (typeof value.enabled === 'boolean') enabled[id] = value.enabled;
     }
-    if (enabled['resources.stickers'] === false) enabled['resources.sticker-hint'] = false;
+    if (enabled['resources.stickers'] === false) enabled['situation.sticker-nudge'] = false;
     return enabled;
   }
 
-  function assembleNodesText({ key, profiles, reasons = [], ctx, bootstrap = false, fold = null }) {
-    const tree = buildPromptTree({
-      nodes: promptNodeRegistry.list(),
-      enabled: promptEnabledMap(),
-      profiles,
-      reasons,
-    });
-    return assemblePrompt({
-      tree,
-      // 静态拼装不走取数：预览、控制台展示读到的 prepared 恒为空对象，节点自行降级。
-      ctx: { prepared: {}, ...ctx, participants: Array.isArray(ctx?.participants) ? ctx.participants : [] },
-      config: {
-        totalWarn: cfg.prompt?.totalWarn ?? PROMPT_TOTAL_WARN_CHARS,
-        autoFold: cfg.prompt?.autoFold ?? true,
-        refreshWakes: cfg.prompt?.refreshWakes ?? 30,
-      },
-      fold,
-      key,
-      sessionId: sessions.get(key),
-      bootstrap,
-    });
-  }
-
   function buildWakePromptV2Core(key, reason) {
-    return assembleNodesText({
-      key,
-      profiles: ['wake', 'context'],
-      reasons: reason ? [reason] : [],
-      ctx: wakePromptCtx(key, reason),
-      bootstrap: reason === 'bootstrap',
-      fold: foldLedger,
-    }).text;
+    return renderWakePreview(key, 'wake', reason, false).text;
   }
 
-  /**
-   * 注入块页的「按某个会话、某个原因预览」：走真实 ctx 与真实拼装，但**只读**——
-   * 不取走托付/定时说明、不记账、不排队；折叠一律给全文，好让人看到完整拼装。
-   */
-  function promptPreview(key, profile, reason) {
-    const wakeCtx = wakePromptCtx(key, reason, null);
-    let ctx = wakeCtx;
-    let profiles = ['wake', 'context'];
-    if (profile === 'context') {
-      ctx = { nowText: nowLine(new Date().toLocaleString('zh-CN', { hour12: false }), Intl.DateTimeFormat().resolvedOptions().timeZone), key };
-      profiles = ['context'];
-    } else if (profile === 'continuity') {
-      ctx = { ...wakeCtx, continuityText: continuityPromptV2(key, { lastLine: '' }).text };
-      profiles = ['continuity'];
+  function renderWakePreview(key, profile, reason, preview) {
+    const sessionId = sessions.get(key);
+    const incremental = profile === 'continuity';
+    const profiles = profile === 'wake' ? ['wake','context'] : [profile];
+    const ctx = profile === 'context' ? {} : planWake(key, sessionId, wakePromptCtx(key, reason, preview), incremental);
+    ctx.nowText = nowLine(new Date().toLocaleString('zh-CN', { hour12:false }), Intl.DateTimeFormat().resolvedOptions().timeZone);
+    if (incremental) ctx.continuityText = continuityPromptV2(key).text;
+    else if (preview && profile === 'wake') {
+      ctx.snapshot = buildWakeSnapshotV2(key, { tier: tierOf(reason), preview:true });
+      ctx.schedulingText = schedulingNoticeV2(getSocialV2State(key), ctx.promptVars);
     }
-    const assembled = assembleNodesText({ key, profiles, reasons: reason ? [reason] : [], ctx });
-    return {
-      profile,
-      reason,
-      key,
-      text: assembled.text,
-      chars: assembled.report.totalChars,
-      blocks: assembled.report.nodes,
-    };
+    const tree = deliveryTree(profiles, reason ? [reason] : [], ctx);
+    return renderDelivery({ tree, key, sessionId, reason, ctx, prepared:{}, incremental });
+  }
+
+  function promptPreview(key, profile, reason) {
+    const {text, report, system} = renderWakePreview(key, profile, reason, true);
+    return { profile, reason, key, text, system:system ?? [], chars:report.totalChars, blocks:report.nodes };
   }
 
   /**
@@ -13974,22 +13850,18 @@ let mediaSweepTimer = null;
     return (st.unread ?? []).filter(msg => !st.modelSeenSeqs?.has(msg.seq));
   }
 
-  async function assembleDeliveryV2({ key, sessionId, reason, trigger, incremental, ctx }) {
-    const tree = buildPromptTree({
+  function deliveryTree(profiles, reasons, ctx) {
+    const incremental = profiles.includes('continuity');
+    return buildPromptTree({
       // 增量回合只额外选择本次需恢复的核心节点，保持其他插件原有的投递范围。
       nodes: promptNodeRegistry.list().map(node => incremental && (ctx.refreshNodes?.has(node.id) || ctx.ruleNodes?.has(node.id))
         ? { ...node, when: { ...node.when, profiles: ['continuity'] } } : node),
       enabled: promptEnabledMap(),
-      profiles: incremental ? ['continuity'] : ['wake', 'context'], reasons: reason ? [reason] : [],
+      profiles, reasons,
     });
-    const role = roleCatalog?.resolve(key) ?? null;
-    const permission = permissionResolvedOf(key).name;
-    const scope = JSON.stringify([sessionId, role?.ref, role?.revision, permission]);
-    const history = promptHistory.begin(key, scope, incremental);
-    const { prepared, outcomes } = await prepareTurnNodesV2(key, tree, reason ?? null, trigger, role);
-    if (!history.valid() || permission !== permissionResolvedOf(key).name) {
-      throw new Error('取数期间模型上下文已变化');
-    }
+  }
+
+  function renderDelivery({ tree, key, sessionId, history, reason, ctx, prepared, incremental }) {
     let assembled;
     try {
       assembled = assemblePrompt({
@@ -13998,16 +13870,32 @@ let mediaSweepTimer = null;
       });
     } catch (error) {
       if (error?.code !== 'PROMPT_EMPTY' || !incremental || !ctx.continuityText) throw error;
-      assembled = { text: '', report: { nodes: [] }, commit: () => history.commit() };
+      assembled = { text: '', report: { nodes: [] }, commit: () => history?.commit() };
     }
     // 即使控制台关闭了承载段内文本的节点，当前来信仍必须交付。
     if (incremental && ctx.continuityText && !assembled.text.includes(ctx.continuityText)) {
       assembled.text = [ctx.continuityText, assembled.text].filter(Boolean).join('\n');
       assembled.report.nodes = assembled.report.nodes.filter(node => node.id !== 'notice.continuity');
       assembled.report.nodes.push({ id: 'notice.continuity', source: 'core', tag: 'notice',
-        status: 'full', chars: ctx.continuityText.length });
+        status: 'full', channel: 'message', form: 'full', chars: ctx.continuityText.length });
+      assembled.report.totalChars = assembled.text.length;
     }
-    return { assembled, outcomes };
+    return assembled;
+  }
+
+  async function assembleDeliveryV2({ key, sessionId, reason, trigger, incremental, ctx, prepared: reuse }) {
+    if (!wakePlanCurrent(key, ctx)) throw new Error('准备前会话、角色或提示词已变化');
+    const tree = deliveryTree(incremental ? ['continuity'] : ['wake','context'], reason ? [reason] : [], ctx);
+    const role = ctx.card ? ctx.card.role : roleCatalog?.resolve(key) ?? null;
+    const permission = permissionResolvedOf(key).name;
+    const scope = JSON.stringify([sessionId, role?.ref, role?.revision, permission]);
+    const history = promptHistory.begin(key, scope, incremental);
+    const preparation = reuse ?? await prepareTurnNodesV2(key, tree, reason ?? null, trigger, role);
+    if (!history.valid() || permission !== permissionResolvedOf(key).name || !wakePlanCurrent(key, ctx)) {
+      throw new Error('取数期间模型上下文已变化');
+    }
+    const assembled = renderDelivery({ tree, key, sessionId, history, reason, ctx, prepared:preparation.prepared, incremental });
+    return { assembled, preparation, outcomes:preparation.outcomes };
   }
 
   // 唤醒、段内新回合和在途追加共享节点取数、角色核对与会话取消。

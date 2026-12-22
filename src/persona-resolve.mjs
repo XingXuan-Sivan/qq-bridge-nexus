@@ -6,7 +6,7 @@ export function createPersonaResolver({ roleSourceFor, roleNameFor, roleCardFor,
     const source = override === 'key' ? 'session' : 'global';
     const name = source === 'session' ? roleNameFor(key) : globalRoleName();
     const card = name && roleCardFor(name);
-    return card ? { kind: 'card', source, name, text: card.text, fingerprint: card.fingerprint }
+    return card ? { kind: 'card', source, name, text: card.text, fingerprint: card.fingerprint, ...(card.role && { role:card.role }) }
       : { kind: 'none', source: 'none' };
   }
   return { resolve };

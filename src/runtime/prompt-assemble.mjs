@@ -1,3 +1,4 @@
+import { supportsRequestSystem } from './prompt-core-nodes.mjs';
 import { createHash } from 'node:crypto';
 import { commitPlans, FOLD_TEXT, planForNode } from './prompt-delivery.mjs';
 import { fail } from './prompt-nodes.mjs';
@@ -52,6 +53,7 @@ export function assemblePrompt({ tree, history = null, config = {}, fold, key = 
   if (!tree || !Array.isArray(tree.roots) || tree.roots.length === 0) {
     fail('提示词树为空，拒绝发送空提示词', 'PROMPT_EMPTY');
   }
+  const system = [];
   const plans = [];
   const referenced = new Set();
   const renderCtx = { ...ctx, referenced };
@@ -70,6 +72,7 @@ export function assemblePrompt({ tree, history = null, config = {}, fold, key = 
 
   function renderNode(node) {
     const base = {
+      channel: 'none', form: 'omit', systemChars: 0,
       id: node.id,
       label: node.label,
       source: node.owner,
@@ -104,11 +107,20 @@ export function assemblePrompt({ tree, history = null, config = {}, fold, key = 
       }
     }
 
+    // 只移动宿主节点自身的正文。挂在其下的扩展仍在消息内单独渲染。
+    const resident = own && ctx.systemNodes?.has(node.id) && supportsRequestSystem(node);
+    if (resident) {
+      const text = `${sectionOpen(node, ctx)}\n${own}\n</${node.tag}>`;
+      system.push({ id: node.id, text, version: createHash('sha256').update(text).digest('hex') });
+      base.systemChars = text.length;
+      base.channel = 'system';
+      base.form = 'full';
+    }
     const rule = ctx.ruleNodes?.has(node.id) === true;
     const refresh = ctx.refreshNodes?.has(node.id) === true;
     const reusable = node.owner?.startsWith('plugin:') || node.delivery?.fold === 'auto';
-    const unchanged = !rule && !refresh && own && reusable && !node.required && !node.deliver && history?.unchanged(node, own);
-    const plan = unchanged ? { mode:'omit' } : planForNode({
+    const unchanged = !resident && !rule && !refresh && own && reusable && !node.required && !node.deliver && history?.unchanged(node, own);
+    const plan = resident ? { mode:'system', ...(rule && fold ? { source:'auto', fold:'auto' } : {}) } : unchanged ? { mode:'omit' } : planForNode({
       node, text: own, fold, config, sessionId, key, forceFull: forceFull || bootstrap || refresh,
       input: ctx.stepInput, incremental: ctx.incremental, rule,
     });
@@ -117,15 +129,19 @@ export function assemblePrompt({ tree, history = null, config = {}, fold, key = 
     const self = plan.mode === 'ref' ? FOLD_TEXT : plan.mode === 'full' ? own : '';
     const parts = [self, ...(node.children ?? []).map(child => renderNode(child).body)].filter(Boolean);
     const inner = parts.join('\n\n');
-    const empty = !inner && node.required && node.sectionTag === 'section';
-    if (!inner && node.required) warnings.push({ id: node.id, code: 'required-empty' });
+    const empty = !resident && !inner && node.required && node.sectionTag === 'section';
+    if (!resident && !inner && node.required) warnings.push({ id: node.id, code: 'required-empty' });
     const body = (inner || empty) && node.sectionTag === 'section'
       ? `${sectionOpen(node, ctx)}\n${inner}${inner ? '\n' : ''}</${node.tag}>` : inner;
-    const status = node.sectionTag === 'preset' ? 'preset'
+    const status = resident ? 'planned' : node.sectionTag === 'preset' ? 'preset'
       : unchanged || plan.mode === 'elapsed' ? 'unchanged'
       : self ? plan.mode : inner ? 'full' : !own ? 'empty' : 'omit';
     const childChars = parts.slice(self ? 1 : 0).reduce((sum, part) => sum + part.length, 0);
-    reportNodes.push({ ...base, status, chars: body.length - childChars,
+    if (!resident && body) {
+      base.channel = 'message';
+      base.form = node.id === 'persona' && ctx.reminder ? 'reminder' : status === 'ref' ? 'ref' : 'full';
+    }
+    reportNodes.push({ ...base, status: base.form === 'reminder' ? 'reminder' : status, chars: body.length - childChars,
       reason: unchanged || plan.mode === 'elapsed' ? 'same-content' : empty ? 'required' : '' });
     return { body, status };
   }
@@ -141,7 +157,7 @@ export function assemblePrompt({ tree, history = null, config = {}, fold, key = 
   const totalChars = text.length;
   let committed = false;
   return {
-    text,
+    text, system,
     report: {
       nodes: reportNodes,
       tags: tree.roots.filter((root) => root.tag).map((root) => root.tag),

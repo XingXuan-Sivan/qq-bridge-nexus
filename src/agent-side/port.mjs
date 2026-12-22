@@ -238,6 +238,11 @@ export function createAgentPort({ id, label = '', capabilities = AGENT_PORT_CAPA
   const port = { id: platformId, label: label || platformId };
   // 能力查询不建会话。即使平台不支持 task，也允许给出无法验证的具体原因。
   port.taskPolicy = () => impl.taskPolicy?.() ?? { reason:'平台未提供受限任务隔离证明' };
+  // 仅承诺按逻辑请求隔离、整组替换、请求结束自动撤销的执行体可开启。
+  port.requestSystem = (ref) => {
+    if (!ref?.instance || !ref.sessionId) return false;
+    try { return impl.requestSystem?.(ref) === true; } catch { return false; }
+  };
   port.inputModalities = () => impl.inputModalities?.() ?? [];
   // 用 getter 而不是数据属性：能力位是活的，赋值时拿到的快照会立刻过期。
   Object.defineProperty(port, 'capabilities', {

@@ -67,3 +67,16 @@ test('PATCH 校验：合法补丁归一化，未知/越界/不可关节点整批
   assert.throws(() => validatePromptPatch({ changes: [{ id: 'missing', enabled: false }] }, doc), /未知节点/);
   assert.throws(() => validatePromptPatch({ changes: [{ id: 'notice.backfill', enabled: 'no' }] }, doc), /布尔/);
 });
+
+test('续谈时可补齐核心规则，在途追加只选择已声明的档案', () => {
+  const r = fixture();
+  r.register({ id:'persona', render:() => '卡' });
+  r.register({ id:'style', render:() => '规则' });
+  r.register({ id:'notice.continuity', parent:'notice', when:{profiles:['continuity']}, render:() => '追加' });
+  const {nodes} = promptTreeDocument({nodes:r.list(), config});
+  const node = id => nodes.find(n => n.id === id);
+  assert.deepEqual(node('persona').paths, ['wake','continuity']);
+  assert.deepEqual(node('style').channels, ['message','system']);
+  assert.deepEqual(node('notice.continuity').paths, ['continuity','midturn']);
+  assert.deepEqual(node('demo').channels, ['message']);
+});

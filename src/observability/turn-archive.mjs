@@ -62,6 +62,7 @@ export function summarizeReply(texts = []) {
  */
 export function summarizePrompt(blocks = []) {
   const tags = {};
+  const system = {};
   const collapsed = [];
   const truncated = [];
   const omitted = [];
@@ -69,7 +70,8 @@ export function summarizePrompt(blocks = []) {
     const tag = block.tag ?? 'plugin';
     const chars = Number(block.chars) || 0;
     tags[tag] = (tags[tag] ?? 0) + chars;
-    if (chars === 0) omitted.push(tag);
+    if (block.channel === 'system') system[block.id] = { status: block.status, chars: block.systemChars };
+    else if (chars === 0) omitted.push(tag);
     else if (block.mode === 'ref') collapsed.push(tag);
     else if (block.status === 'truncated' || block.status === 'budget') truncated.push(tag);
   }
@@ -77,7 +79,7 @@ export function summarizePrompt(blocks = []) {
     mechanics: blocks.find(b => b.id === 'mechanics')?.mode ?? 'omit',
     style: blocks.find(b => b.id === 'style')?.mode ?? 'omit',
   };
-  return { tags, collapsed: [...new Set(collapsed)], truncated: [...new Set(truncated)], omitted: [...new Set(omitted)], mode };
+  return { tags, ...(Object.keys(system).length ? { system } : {}), collapsed: [...new Set(collapsed)], truncated: [...new Set(truncated)], omitted: [...new Set(omitted)], mode };
 }
 
 /**

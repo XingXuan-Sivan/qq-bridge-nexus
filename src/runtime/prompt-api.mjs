@@ -1,3 +1,4 @@
+import { supportsRequestSystem } from './prompt-core-nodes.mjs';
 import { buildPromptTree } from './prompt-tree.mjs';
 import { NODE_ID_RE } from './prompt-vocab.mjs';
 
@@ -13,6 +14,11 @@ export function promptTreeDocument({ nodes, enabled = {}, config = {}, stats = [
   const byId = tree.byId;
   const deliveries = new Map(stats.map((item) => [item.id, item.deliveries]));
   const rows = tree.flat.map((node) => {
+    const profiles = node.when?.profiles ?? ['wake'];
+    const eligible = supportsRequestSystem(node) && node.delivery?.mode !== 'pull';
+    const paths = new Set(profiles);
+    if (profiles.includes('continuity')) paths.add('midturn');
+    if (eligible) paths.add('continuity');
     let root = node;
     while (root.parent && byId.get(root.parent)) root = byId.get(root.parent);
     const switchReason = node.required
@@ -38,7 +44,8 @@ export function promptTreeDocument({ nodes, enabled = {}, config = {}, stats = [
       source: node.owner,
       dynamic: typeof node.prepare === 'function',
       deliveries: deliveries.get(node.id) ?? {},
-      profiles: node.when?.profiles ?? ['wake'],
+      profiles, paths: [...paths],
+      channels: node.delivery?.mode === 'pull' ? ['pull'] : eligible ? ['message','system'] : ['message'],
       reasons: node.when?.reasons ?? [],
       fold: node.delivery?.fold ?? 'full',
       required: Boolean(node.required),

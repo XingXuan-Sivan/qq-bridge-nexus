@@ -87,6 +87,10 @@ export function createFoldLedger({
       let rec = entries[key];
       if (rec && rec.sessionId !== String(sessionId)) rec = null;
       for (const plan of plans) {
+        if (plan?.mode === 'system') {
+          if (rec) delete rec.nodes[plan.nodeId];
+          continue;
+        }
         if (!plan || !plan.nodeId || typeof plan.fp !== 'string' || !plan.fp || !plan.mode || plan.mode === 'omit') continue;
         if (!rec) rec = entries[key] = { sessionId: String(sessionId), nodes: {} };
         const input = plan.input > 0 ? plan.input : 0;

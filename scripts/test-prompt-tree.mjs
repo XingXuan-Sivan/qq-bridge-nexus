@@ -12,7 +12,6 @@ function registerCoreNodes(registry) {
   for (const id of anchors) registry.register({ id, render: () => `body-${id}` }, 'core');
   registry.register({ id: 'persona', delivery: { channel: 'preset', mode: 'inject', fold: 'full' } }, 'core');
   registry.register({ id: 'notice.scheduling', parent: 'notice', order: 10, render: () => 'scheduling' }, 'core');
-  registry.register({ id: 'notice.persona-refresh', parent: 'notice', order: 30, delivery: { fold: 'custom' }, deliver: () => 'full', render: () => 'refresh' }, 'core');
   registry.register({ id: 'identity.role', parent: 'identity', order: 100, render: () => 'role' }, 'core');
   registry.register({ id: 'situation.wake-info', parent: 'situation', order: 200, render: () => 'wake' }, 'core');
   registry.register({ id: 'actions.list', parent: 'actions', order: 95, render: () => 'list' }, 'core');

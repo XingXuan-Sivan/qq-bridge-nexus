@@ -186,8 +186,7 @@ import { createSnowlumaHealth } from '../src/upstream/snowluma-health.mjs';
 import { resolveConnectionUpdate } from '../src/upstream/snowluma-conn-update.mjs';
 import { buildCommandsPayload } from '../src/commands/payload.mjs';
 import { createPromptRegistry } from '../src/runtime/prompt-nodes.mjs';
-import { coreNodeDefinitions } from '../src/runtime/prompt-core-defs.mjs';
-import { CORE_BLOCK_NODE_MAP } from '../src/runtime/prompt-core-map.mjs';
+import { coreNodeDefinitions } from '../src/runtime/prompt-core-nodes.mjs';
 import { buildPromptTree } from '../src/runtime/prompt-tree.mjs';
 import { assemblePrompt, createPromptHistory } from '../src/runtime/prompt-assemble.mjs';
 import { PROMPT_TAGS, TAG_ATTR_VALUES, PROMPT_PROFILES as PROMPT_BLOCK_PROFILES, NODE_ID_RE } from '../src/runtime/prompt-vocab.mjs';
@@ -236,7 +235,7 @@ import { oneBotToUnified } from '../src/user-side/adapters/qq/inbound.mjs';
 import { validateUnifiedEvent } from '../src/user-side/event.mjs';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
-export async function bridgeHarness({ config = {}, savedState, files = {}, globals = {}, botRequest = null, behavior = {}, actions = {}, scheduling = {}, schedulingPreset,
+export async function bridgeHarness({ agentOverrides = {}, config = {}, savedState, files = {}, globals = {}, botRequest = null, behavior = {}, actions = {}, scheduling = {}, schedulingPreset,
   // fetchDelay：按网关动作人为拖慢一条请求（目前只用于 get_msg），构造「入站还在解析」的窗口。
   fetchDelay = {},
   // outboundTransform：夹具默认没有插件，出站改造原样返回；要测「被改造后的段」时注入一个。
@@ -440,7 +439,7 @@ export async function bridgeHarness({ config = {}, savedState, files = {}, globa
     id: 'dsh',
     label: 'DeepSeek Harness',
     capabilities: DSH_AGENT_CAPABILITIES,
-    impl: createDshPort({ client: api, approvals }),
+    impl: { ...createDshPort({ client: api, approvals }), ...agentOverrides },
   });
   // 事件面用真实现：测试要模拟平台的审批请求，走的就是线上那条翻译路径
   // （`requestEvent()` 同时把回执键记进挂起表）。
@@ -553,7 +552,7 @@ export async function bridgeHarness({ config = {}, savedState, files = {}, globa
     resolveReplyInfo, seenForwardIds, forwardRawCache,
     reconcileSessionPolicies, recordSentMessagesV2,
     scheduler, scheduledNotes, silence, scheduledSilenceFor, silenceTick, shouldBlockSilentReply,
-    roleRefresh, currentRoleFingerprintV2, roleRefreshBlockV2, refreshRoleNowV2, currentRoleHintV2, currentRoleHint, roleNameForKey, readRoleState,
+    roleCatalog, promptPreview, promptBudget, foldLedger, roleRefresh, currentRoleFingerprintV2, roleRefreshBlockV2, refreshRoleNowV2, currentRoleHintV2, currentRoleHint, roleNameForKey, readRoleState,
     writeRoleStateFull,
     learnerWaiters,
     tokenMiss, rotateAgentTokenV2, foldLedger, stickerBlockTextV2,
@@ -590,7 +589,7 @@ export async function bridgeHarness({ config = {}, savedState, files = {}, globa
     setOwnerKey,
     agentPresetOf, agentPresetPayload, modePreset, passthroughOf,
     permissionPayload, permissionResolvedOf, pinSessionPermission, permissionDrifted, refreshPermissionCatalog,
-    promptChannelOf, readAgentPermission, sessionAgentPayload,
+    requestSystemRef, readAgentPermission, sessionAgentPayload,
     saveActiveAgentPlatform,
     // 提示注入四条：通道解析、每轮投递判定（平台机制说明 / 语感提示词）、档案写入。
     // 投递路径（deliverPrompt / ensureSession）在切片点之外，测试用它们直接钉语义。
@@ -850,7 +849,6 @@ export async function bridgeHarness({ config = {}, savedState, files = {}, globa
 createPromptRegistry,
 coreNodeDefinitions,
 NODE_ID_RE,
-CORE_BLOCK_NODE_MAP,
 buildPromptTree,
 assemblePrompt,
 PROMPT_BLOCK_PROFILES,

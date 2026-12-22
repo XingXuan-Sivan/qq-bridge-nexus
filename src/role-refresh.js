@@ -33,6 +33,7 @@ function normalizeEntries(raw) {
     const fp = String(v.fp ?? '');
     if (!sessionId || !/^[0-9a-f]{16}$/.test(fp)) continue;
     out[key] = { sessionId, fp, at: Number(v.at) || 0,
+      ...(v.system === true ? { system:true } : {}),
       ...(v.restorePending === true ? { restorePending: true } : {}),
       turns: Number.isSafeInteger(v.turns) && v.turns > 0 ? v.turns : 0,
       baseInput: Number(v.baseInput) > 0 ? Number(v.baseInput) : 0 };
@@ -41,7 +42,7 @@ function normalizeEntries(raw) {
 }
 
 /**
- * 每个 QQ 会话最后读到的角色卡版本（持久化，0600）。
+ * 每个会话最后读到的角色卡版本（持久化，0600）。
  * @param {{ file: string, now?: () => number, onError?: (e: Error) => void }} opts
  */
 export function createRoleRefreshTracker({ file, now = Date.now, onError = () => {} } = {}) {
@@ -100,9 +101,9 @@ export function createRoleRefreshTracker({ file, now = Date.now, onError = () =>
       save();
     },
     /** 记下：这个会话已经读到这一版卡。 */
-    markSeen(key, sessionId, fp, input = 0) {
+    markSeen(key, sessionId, fp, input = 0, system = false) {
       if (!parseKey(String(key)) || !sessionId || !/^[0-9a-f]{16}$/.test(String(fp))) return;
-      entries[key] = { sessionId: String(sessionId), fp, at: now(), turns: 0, baseInput: input };
+      entries[key] = { sessionId: String(sessionId), fp, at: now(), turns: 0, baseInput: input, ...(system ? { system:true } : {}) };
       save();
     },
     /**

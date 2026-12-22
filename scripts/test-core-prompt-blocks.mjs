@@ -59,7 +59,7 @@ test('core-stickers：一个块一个标题；许可常驻，提醒只是多一�
   assert.match(never, /- 收：/);
   assert.equal(never.includes('表情包发送提醒'), false, '概率 0 就不提醒');
 
-  const disabled = await capture({ prompt: { nodes: { 'resources.stickers': { enabled: false }, 'resources.sticker-hint': { enabled: false } } } }, { sticker: { enabled: true, nudgeChance: 1 } }, files);
+  const disabled = await capture({ prompt: { nodes: { 'resources.stickers': { enabled: false }, 'situation.sticker-nudge': { enabled: false } } } }, { sticker: { enabled: true, nudgeChance: 1 } }, files);
   assert.equal(markers.some((line) => disabled.includes(line)), false, '关掉后不应再出现表情块');
   assert.ok(disabled.length < always.length, '关掉一块后 prompt 应变短');
 });

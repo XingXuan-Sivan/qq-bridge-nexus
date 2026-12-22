@@ -1,4 +1,4 @@
-// 直通运行期：不装预设、提示只走首轮前缀、权限条目建会话时钉一次，
+// 直通运行期：不装预设、不提升系统权限、权限条目建会话时钉一次，
 // 以及「会话详情 › 执行体与权限」「会话档案保存」两个端点。
 //
 // 这里钉的是**直通与注入的边界**：直通只做追加（提示注入、会话编排），不装预设；
@@ -66,7 +66,7 @@ async function withServer(h, run) {
 
 const sessionPath = (suffix) => `/api/sessions/${encodeURIComponent(PRIVATE)}${suffix}`;
 
-test('直通建会话：不挂预设，提示只走首轮前缀', async () => {
+test('直通建会话：不挂预设，不提升系统权限', async () => {
   const h = await bridgeHarness({ files: PROMPT_FILE });
   try {
     h.state.profiles[PRIVATE] = { ...DIRECT };
@@ -79,11 +79,7 @@ test('直通建会话：不挂预设，提示只走首轮前缀', async () => {
     assert.equal(created.agentPreset, undefined, '直通不向执行体装预设');
     assert.equal(created.systemPrompt, undefined, '没有 system 通道，不能往 create 里塞');
 
-    // 通道是常量：前缀就是唯一通道，没有可降级的第二态。
-    const channel = h.promptChannelOf();
-    assert.equal(channel.channel, 'prefix');
-    assert.equal(channel.requested, 'prefix');
-    assert.equal(channel.degraded, false);
+    assert.equal(h.requestSystemRef(PRIVATE), null);
   } finally {
     await h.close();
   }
@@ -102,7 +98,7 @@ test('注入建会话：向执行体装桥接预设', async () => {
   }
 });
 
-test('prefix 通道：仿真会话首轮带一次平台机制说明，重建会话后重新带', async () => {
+test('消息投递：仿真会话首轮带一次平台机制说明，重建会话后重新带', async () => {
   const h = await bridgeHarness({ files: PROMPT_FILE });
   try {
     // 平台机制说明只给仿真会话：Agent 会话（behavior none）自己就是执行体，不需要桥接介绍平台。
@@ -151,7 +147,7 @@ test('权限条目：建会话时钉一次并记基线，回执不符就丢弃�
   }
 });
 
-test('GET /api/sessions/:key/agent：给预设轴与权限条目，通道恒为前缀', async () => {
+test('GET /api/sessions/:key/agent：给预设轴与权限条目，直通不附系统段', async () => {
   const h = await bridgeHarness();
   try {
     // 会话行为覆盖：统一会话模型里 override 是四组字段对象，不再是预设名（行为档案层已删除）。
@@ -174,7 +170,7 @@ test('GET /api/sessions/:key/agent：给预设轴与权限条目，通道恒为�
       assert.equal(payload.agentPreset.catalogDefault, 'injected');
       // 行为不再下发来源名：会话里没有行为入口，覆盖只在平台页改。
       assert.equal(payload.behavior, undefined);
-      assert.deepEqual(payload.promptChannel, { channel: 'prefix', requested: 'prefix', degraded: false });
+      assert.equal(payload.requestSystem, false);
 
       // 权限段：条目名原样存盘，生效值来自执行体目录，pin 是钉下的基线。
       const permission = payload.permission;

@@ -1,9 +1,4 @@
-// 核心节点的目录（P0）：旧 26 个块 → 28 个节点。
-//
-// 这里只放结构与声明，不放 render：render 仍在 bridge 里按上下文闭包生成。
-// 目的：把 id/parent/order/标签/档案/投递策略/required 固定成可测数据，
-// 避免 bridge 接线时再猜一遍；接线完成后由注册表消费这张表。
-
+// 注册、回合选择和控制台共用节点声明，正文由运行时提供。
 export const CORE_NODES = Object.freeze([
   // —— <notice> ——
   { id: 'notice.backfill', parent: 'notice', order: 10, label: '断线补收提示', profiles: ['wake'], fold: 'full' },
@@ -18,6 +13,10 @@ export const CORE_NODES = Object.freeze([
   { id: 'identity.who', parent: 'identity', order: 110, label: '你的身份', profiles: ['wake'], fold: 'full' },
   { id: 'identity.session-token', parent: 'identity', order: 120, label: '会话令牌', profiles: ['wake'], fold: 'full' },
   { id: 'identity.initial-prompt', parent: 'identity', order: 130, label: '初始提示词', profiles: ['wake'], fold: 'full' },
+
+  { id: 'persona', parent:null, order:30, label:'人格卡', profiles:['wake'], fold:'custom', requestSystem:true },
+  { id: 'mechanics', parent:null, order:145, label:'平台提示词', profiles:['wake'], fold:'auto', requestSystem:true },
+  { id: 'style', parent:null, order:148, label:'行为提示词', profiles:['wake'], fold:'auto', requestSystem:true },
 
   // —— <safety> ——
   { id: 'safety', parent: null, order: 100, label: '能力边界', profiles: ['wake'], fold: 'full', required: true },
@@ -36,7 +35,6 @@ export const CORE_NODES = Object.freeze([
   // —— <resources> ——
   { id: 'resources.skills', parent: 'resources', order: 160, label: '技能', profiles: ['wake'], fold: 'full' },
   { id: 'resources.stickers', parent: 'resources', order: 170, label: '表情包', profiles: ['wake', 'continuity'], fold: 'auto' },
-  { id: 'resources.sticker-hint', parent: 'resources', order: 171, label: '表情包实时提醒', profiles: ['wake', 'continuity'], fold: 'full' },
 
   // —— <actions> ——
   { id: 'actions', parent: null, order: 100, label: '动作', profiles: ['wake'], fold: 'full', required: true, sectionAttrs: true },
@@ -47,6 +45,18 @@ export const CORE_NODES = Object.freeze([
 
 export const CORE_NODE_IDS = Object.freeze(CORE_NODES.map((node) => node.id));
 
-export function coreNodeTable() {
-  return CORE_NODES;
+const systemIds = new Set(CORE_NODES.filter(n => n.requestSystem).map(n => n.id));
+export function supportsRequestSystem(node) {
+  return node.owner === 'core' && systemIds.has(node.id);
+}
+
+export function coreNodeDefinitions(renderers) {
+  return CORE_NODES.map(({id, parent, order, label, profiles, fold, required}) => {
+    const render = renderers[id];
+    if (typeof render !== 'function') throw new Error(`缺少核心节点正文 ${id}`);
+    return { id, parent, order, label, required, when:{ profiles }, delivery:{ fold }, render,
+      ...(id === 'persona' && { deliver:({text}) => text.trim() ? 'full' : 'omit' }),
+      ...(id === 'actions' && { sectionAttrs: ctx => ({mode:ctx.promptVars?.['act.mode'] ?? 'full'}) }),
+    };
+  });
 }

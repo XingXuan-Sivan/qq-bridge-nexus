@@ -662,7 +662,7 @@ function fixtureSessionAgent(state, key) {
       options: AGENT_PRESET_OPTIONS.map((item) => ({ ...item })),
       catalogDefault: 'injected',
     },
-    promptChannel: { channel: 'prefix', requested: 'prefix', degraded: false },
+    requestSystem: false,
     permission: { ...fixturePermissionState(state, key), peer },
   };
 }

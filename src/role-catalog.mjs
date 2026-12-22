@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import { createHash, randomUUID } from 'node:crypto';
 
-// 目录只记录文件身份。改名和宿主原子保存保留引用，离线替换产生新引用。
+// 系统授权只绑定管理员确认的文件修订。改名和宿主原子保存保留引用，离线替换产生新引用。
 export function createRoleCatalog({ index, save, names, file, validateName, validateContent,
   write, rename, remove, selected, assign, inUse }) {
   let entries = fs.existsSync(index) ? JSON.parse(fs.readFileSync(index, 'utf8')) : [];
@@ -65,6 +65,14 @@ export function createRoleCatalog({ index, save, names, file, validateName, vali
   return {
     list: () => names().map((name) => summary(read(byName(name)?.ref))).filter(Boolean),
     read, create, update, resolve,
+    readNamed(name) { return read(byName(name)?.ref); },
+    approve({ ref, revision }) {
+      checked(ref, revision);
+      persist(entries.map(item => item.ref === ref ? { ...item, approved: revision } : item));
+    },
+    approved(card) {
+      return Boolean(card?.revision && entries.some(item => item.ref === card.ref && item.approved === card.revision));
+    },
     rename(ref, name, revision) {
       const card = checked(ref, revision);
       if (validateName(name) !== name) conflict('人格名无效');

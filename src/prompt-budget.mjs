@@ -4,7 +4,7 @@
 //   { at, k:'wake'|'continuity'|'midturn', key, reason, sessionId, total,
 //     blocks: [{ id, owner, tag, status, mode, chars }, …] }
 //   · total  模型真正收到的总字符数（含快照与调度交代等不进块的部分）
-//   · mode   这一块本次是给了全文（full）、一行引用（ref），还是压根没渲染（omit）
+//   · mode   这一块本次是给了全文（full）、提醒（reminder）、一行引用（ref），还是压根没渲染（omit）
 //   · status 注册表报告的状态：injected / truncated / empty / skipped
 //
 // 为什么不按「平台/行为」两个汇总字段记：块会改名、会新增、会按平台不同，汇总字段一旦
@@ -20,8 +20,8 @@ export const PROMPT_TOTAL_WARN_CHARS = 20000;
 /** 单个台账文件的上限，超过就轮转到 `<file>.1`。 */
 export const PROMPT_BUDGET_MAX_BYTES = 4 * 1024 * 1024;
 
-const MODES = new Set(['full', 'ref', 'omit']);
-const STATUSES = new Set(['injected', 'truncated', 'empty', 'skipped', 'full', 'ref', 'omit', 'preset',
+const MODES = new Set(['full', 'ref', 'reminder', 'omit']);
+const STATUSES = new Set(['pending', 'confirmed', 'reminder', 'injected', 'truncated', 'empty', 'skipped', 'full', 'ref', 'omit', 'preset',
   'error', 'off', 'timing', 'unchanged', 'no-trigger', 'no-match', 'unbound', 'disabled', 'unavailable', 'timeout']);
 
 function toBlock(raw) {
@@ -33,6 +33,7 @@ function toBlock(raw) {
     tag: typeof raw.tag === 'string' ? raw.tag : '',
     status: STATUSES.has(raw.status) ? raw.status : 'skipped',
     mode: MODES.has(raw.mode) ? raw.mode : 'omit',
+    ...(raw.channel ? { channel: raw.channel, systemChars: Math.max(0, Number(raw.systemChars) || 0) } : {}),
     chars: Math.max(0, Math.round(Number(raw.chars) || 0)),
   };
 }
@@ -147,14 +148,15 @@ export function createPromptBudgetLog({
         if (block.status === 'timing') continue;
         let entry = table.get(block.id);
         if (!entry) {
-          entry = { id: block.id, owner: block.owner, tag: block.tag, samples: 0, chars: 0, maxChars: 0, full: 0, ref: 0, omit: 0, deliveries: {} };
+          entry = { id: block.id, owner: block.owner, tag: block.tag, samples: 0, chars: 0, maxChars: 0, full: 0, ref: 0, reminder: 0, omit: 0, deliveries: {} };
           table.set(block.id, entry);
         }
         const counts = entry.deliveries[row.k] ??= { attempts: 0, included: 0 };
         counts.attempts++;
-        if (block.chars && block.mode !== 'omit') counts.included++;
+        if ((block.chars || block.systemChars) && block.mode !== 'omit') counts.included++;
         if (!counts.last || row.at >= counts.last.at) {
-          counts.last = { at: row.at, status: block.status, mode: block.mode, chars: block.chars };
+          counts.last = { at: row.at, status: block.status, mode: block.mode, chars: block.chars,
+            ...(block.channel ? { channel:block.channel, systemChars:block.systemChars } : {}) };
         }
         entry.samples += 1;
         entry.chars += block.chars;
@@ -174,6 +176,7 @@ export function createPromptBudgetLog({
         maxChars: entry.maxChars,
         full: entry.full,
         ref: entry.ref,
+        reminder: entry.reminder,
         omit: entry.omit,
         deliveries: entry.deliveries,
         fullRate: entry.samples ? entry.full / entry.samples : 0,

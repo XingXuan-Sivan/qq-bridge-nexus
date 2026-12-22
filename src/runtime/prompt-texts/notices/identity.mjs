@@ -11,67 +11,28 @@ import { fill } from './format.mjs';
 /** 工具 schema 里 token 参数的说明。 */
 export const TOKEN_FIELD_HINT = '会话令牌（见唤醒提示里的令牌行）';
 
-/** 令牌抄错时返回给 AI 的拒绝理由（不含正确令牌）。 */
-export function nearTokenErrorText(dist) {
-  return fill(
-    'identity.nearTokenError',
-    '未授权：会话令牌抄错了（和本会话的令牌有 {{dist}} 位不一样）。请从最新一条唤醒提示里会话令牌那一行逐字复制，不要沿用之前对话里写过的令牌。',
-    { dist },
-  );
+export function nearTokenErrorText() {
+  return '未授权，令牌与当前会话不匹配。请核对最新会话令牌。';
 }
 
-/** 下一次唤醒最前面的提醒：桥接刚给这个会话换过新令牌。 */
 export function tokenNoticeRotatedText() {
-  return fill(
-    'identity.tokenNoticeRotated',
-    '令牌提醒：你之前调用工具时用的会话令牌抄错了，工具调用一直被拒绝；桥接已经给你换了一个**全新的**令牌，就在本条提示的会话令牌那一行里。以后只从最新一条唤醒提示里逐字复制，不要再用之前写过的任何令牌。',
-  );
+  return '会话令牌已更换，请原样使用本轮令牌。';
 }
 
-/** 下一次唤醒最前面的提醒：上次抄错一位，令牌没换。 */
 export function tokenNoticeRepeatText() {
-  return fill(
-    'identity.tokenNoticeRepeat',
-    '令牌提醒：你上次调用工具时用的会话令牌抄错了一位，所以被拒绝。正确的令牌就在本条提示的会话令牌那一行里，请逐字复制这一条，不要沿用之前对话里写过的令牌。',
-  );
+  return '上次令牌不匹配，请原样使用本轮会话令牌。';
 }
 
-/** 长对话中只引用当前配置，避免编造人格摘要或暗示发生了换卡。 */
 export function roleReminderText(name) {
-  return fill('identity.roleReminder', '当前角色是「{{name}}」。沿用已有的人设、语气和聊天节奏，按上下文决定是否接话。', { name });
+  return fill('identity.role', '【当前角色】{{name}}\n按角色卡的设定说话，不要复述这份卡。', { name });
 }
 
-/** 压缩只改变对话历史，保留当前身份和聊天节奏。 */
-export function roleRestoreText(name) {
-  return name
-    ? fill('identity.roleRestore', '你仍然是「{{name}}」。沿用下方的人设、语气和聊天节奏，结合前文判断是否接话。', { name })
-    : '当前会话未设置角色卡。沿用本会话的行为规则，结合前文判断是否接话。';
+export function noRoleText(restored) {
+  return restored ? '当前未设置角色。' : '当前未设置角色，不再使用此前的角色设定。';
 }
 
-/** 角色卡被清除后写在唤醒提示最前面的块。 */
-export function roleRefreshClearedText() {
-  return fill(
-    'identity.roleRefreshCleared',
-    '角色卡已更新：管理员清除了当前角色，从现在起不再扮演之前读到的角色卡，只按仿真提示词行动；群规则和你的记忆不变。不要在聊天里提起这件事。',
-  );
-}
-
-/** 角色卡更新后写在唤醒提示最前面的说明；卡片正文由调用方接在后面。 */
-export function roleRefreshUpdatedText(label, tool) {
-  return fill(
-    'identity.roleRefreshUpdated',
-    '角色卡已更新：管理员更新了你的角色卡{{label}}。下面是新的完整角色卡：从现在起说话以它为准，之前读到的旧版角色卡作废；群规则和你的记忆不变，本次不用再调用 {{tool}} 读卡。不要在聊天里提起换卡这件事。',
-    { label, tool },
-  );
-}
-
-/** 唤醒提示最前面的补收说明。 */
-export function backfillNoticeText({ gap, count, earliest }) {
-  return fill(
-    'identity.backfill',
-    '补收：桥接和 QQ 断开过{{gap}}，未读里带 backfill 标记的 {{count}} 条是那段时间错过、刚补收回来的（最早的{{earliest}}前）。看 time 判断它们过去多久了；回复时可以自然地说一句刚看到，不要假装是刚发的。',
-    { gap, count, earliest },
-  );
+export function backfillNoticeText({ count }) {
+  return fill('identity.backfill', '断线期间补收了 {{count}} 条消息，标记为 backfill，原始时间见 time。', { count });
 }
 
 /** 定时任务注入唤醒提示词末尾的块；lines 是逐条任务说明。 */

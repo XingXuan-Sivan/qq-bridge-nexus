@@ -88,7 +88,7 @@ test('② 快照按配置裁剪：0 条只报水位、关掉内联整块不出�
     const full = h.buildWakeSnapshotV2(GROUP);
     assert.equal(full.messages.length, 3, '默认 20 条足够装下三条未读');
     assert.equal(full.unreadCount, 3);
-    assert.match(full.timeSense, /时间感：现在 \d\d:\d\d，最新一条消息是 \d+ 秒 前/, '快照带时间感');
+    assert.match(full.timeSense, /最新消息距今 \d+ 秒/, '快照带时间感');
 
     h.injection().wakeMessageLimit = 2;
     const capped = h.buildWakeSnapshotV2(GROUP);

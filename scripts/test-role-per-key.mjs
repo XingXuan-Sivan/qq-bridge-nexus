@@ -221,7 +221,7 @@ test('③ 刷新只针对卡变了的会话；控制台接口；AI 调不了', a
       assert.equal(r.json.refresh.woke, 1, '只唤醒一个会话');
       assert.equal(h.wakeScheduler.stateOf(GROUP).reason, 'roleRefresh');
       assert.equal(h.wakeScheduler.stateOf(OWNER).state, 'idle', '私聊没被唤醒（它等自己的下次唤醒）');
-      assert.match(h.buildWakePromptV2(OWNER, 'timeout'), /<persona>\n角色卡已更新：/);
+      assert.match(h.buildWakePromptV2(OWNER, 'timeout'), /<persona>\n【当前角色】/);
       h.roleRefresh.markSeen(OWNER, osid, h.currentRoleFingerprintV2(OWNER));
       assert.equal(readRoleFile(h).role, '甲鱼', '全局不动');
       // 「立即」这一枪是当场投递的：新卡就在这次唤醒里，所以在投递记录里找，而不是等下一次唤醒。
@@ -232,7 +232,7 @@ test('③ 刷新只针对卡变了的会话；控制台接口；AI 调不了', a
         await new Promise(resolve => setTimeout(resolve, 20));
       const delivered = h.calls.prompts.filter(p => p.sessionId === gsid).map((p) => JSON.stringify(p)).join('\n');
       assert.ok(delivered.includes('乙鱼'), '群这次唤醒就带上了新卡');
-      assert.ok(!h.buildWakePromptV2(OWNER, 'timeout').includes('角色卡已更新：'), '私聊不带');
+      assert.ok(!h.buildWakePromptV2(OWNER, 'timeout').includes('【当前角色】'), '私聊不带');
       clearWake(GROUP);
       h.roleRefresh.markSeen(GROUP, gsid, h.currentRoleFingerprintV2(GROUP));
 

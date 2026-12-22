@@ -186,14 +186,13 @@ test('v1 的 15% 跳过真的按概率拦', () => {
   }
 });
 
-test('v1 的送达：forward 文案说清「直接转发、不要汇报」', () => {
+test('v1 的送达：forward 文案说清「自动转发、另发权限」', () => {
   const text = deliveryNotice('forward');
   assert.match(text, /自动转发/);
-  assert.match(text, /直接转发给会话里的人/);
-  assert.match(text, /不要输出「我已在会话里回复了」/);
+  assert.match(text, /仅在管理员从管理端明确指定另发的内容和目标时调用发送工具/);
   // 工具档与管理员通道的文案不能串味。
-  assert.match(deliveryNotice('tool'), /工具发送/);
-  assert.match(deliveryNotice(''), /管理员通道/);
+  assert.match(deliveryNotice('tool'), /文本输出不会自动发送.*发送工具/);
+  assert.match(deliveryNotice(''), /回复直接呈现给管理员/);
 
   // 回合结束的自动转发由调度段的 delivery.mode 决定：非 forward 只记日志，forward 才发出去。
   const src = fs.readFileSync(new URL('../src/bridge-runtime.js', import.meta.url), 'utf8');

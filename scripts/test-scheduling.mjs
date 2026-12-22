@@ -254,7 +254,7 @@ await test('接线：回合在跑时有人找它，消息直接注进这一轮�
     while (h.calls.prompts.length === before && Date.now() < deadline) await new Promise(resolve => setTimeout(resolve, 20));
 
     const fresh = h.calls.prompts.slice(before);
-    const injected = fresh.filter((params) => JSON.stringify(params).includes('回合进行中'));
+    const injected = fresh.filter((params) => JSON.stringify(params).includes('本回合新增'));
     assert.equal(injected.length, 1, '回合在跑时 @ 它，应该把消息注进当前回合');
     assert.ok(JSON.stringify(injected[0]).includes('补充一下条件'));
     assert.ok(!JSON.stringify(injected[0]).includes('在吗，帮我看个东西'), '首轮已递交的消息不能重复追加');
@@ -344,7 +344,7 @@ await test('接线：环境唤醒给最近几条全文，更早的只给一行�
     seed(st);
     await ambientH.deliverWakeV2('qq:group:456', 'backlog');
     const ambient = ambientH.calls.prompts[0].content.map((c) => String(c?.text ?? '')).join('\n');
-    assert.match(ambient, /较早的消息只给开头一行/, '有摘要行时必须说明');
+    assert.match(ambient, /较早消息只显示开头/, '有摘要行时必须说明');
     assert.ok(!ambient.includes('标记1尾巴'), '最早那条只该给开头一行');
     assert.ok(ambient.includes('标记8尾巴'), '最后一条必须给全文，否则等于没听见');
   } finally { await ambientH.close(); }
@@ -357,7 +357,7 @@ await test('接线：环境唤醒给最近几条全文，更早的只给一行�
     await directH.deliverWakeV2('qq:group:456', 'atMention');
     const direct = directH.calls.prompts[0].content.map((c) => String(c?.text ?? '')).join('\n');
     assert.ok(direct.includes('标记1尾巴'), '有人直接找你时，窗口内全部给全文');
-    assert.ok(!direct.includes('较早的消息只给开头一行'), '全是全文时不该有摘要提示');
+    assert.ok(!direct.includes('较早消息只显示开头'), '全是全文时不该有摘要提示');
   } finally { await directH.close(); }
 });
 
@@ -397,7 +397,7 @@ await test('接线：积压唤醒来由写进提示词，并允许不接话', as
     await h.deliverWakeV2('qq:group:456', 'backlog');
     assert.equal(h.calls.prompts.length, 1);
     const text = h.calls.prompts[0].content.map((c) => String(c?.text ?? '')).join('\n');
-    assert.match(text, /唤醒原因：ambient/, '积压唤醒按语义层报「环境」而不是内部原因名');
+    assert.doesNotMatch(text, /ambient|backlog|【主动机会】/, '积压不冒充主动机会，也不回显内部原因');
     // 积压是环境事实、不是有人点名：不能出现「有人直接找你」那种逼着接话的提示。
     assert.ok(!text.includes('有人直接找你'), '积压唤醒不逼着接话');
   } finally { await h.close(); }

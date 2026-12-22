@@ -1,20 +1,8 @@
-// 角色卡变更后让二代仿真会话重新读卡。
-//
-// 背景（用户反馈）：二代仿真的会话只在新建后的引导唤醒里调用一次 admin（op=get_prompt） 读完整角色卡，
-// 之后每次唤醒只有一行「当前角色」名字。控制台切换人格、或改了当前人格的内容以后，
-// 正在跑的会话一直按旧卡说话，直到会话重建 —— 看起来就像「切换失败」。
-//
-// 做法：按「会话 + 角色卡指纹」记下每个 QQ 会话最后读到的是哪一版卡。
-// - 读到的时机：AI 自己调用 admin（op=get_prompt） 成功；或者桥接把新卡写进唤醒提示并被 DSH 接受。
-// - 指纹对不上（换了人格、改了内容、清除了人格）或会话换了：下一次唤醒把新卡全文放在提示最前面。
-// - 控制台切换时选「立即」：桥接对还没读到新卡的会话各安排一次唤醒（roleRefresh），不用等下一条消息。
-// 压缩时保留上次受理的指纹，标记待恢复，不存卡片内容。
-
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { parseKey } from './session/key.mjs';
-import { roleReminderText, roleRestoreText, roleRefreshClearedText, roleRefreshUpdatedText } from './runtime/prompt-texts/notices/identity.mjs';
+import { roleReminderText, noRoleText } from './runtime/prompt-texts/notices/identity.mjs';
 
 /** 切换人格时的生效方式。 */
 export const ROLE_APPLY_MODES = ['nextWake', 'immediate'];
@@ -28,25 +16,9 @@ export function roleFingerprint(name, hint) {
   return crypto.createHash('sha256').update(`${String(name ?? '')}\n${String(hint ?? '')}`).digest('hex').slice(0, 16);
 }
 
-/** 只有压缩前后的卡片相同时才使用恢复文案。 */
 export function buildRoleRefreshBlock({ name = null, hint = '', reason = 'update' } = {}) {
   const card = String(hint ?? '').trim();
-  if (reason === 'restore') {
-    return card ? [roleRestoreText(name), card].join('\n\n') : roleRestoreText(null);
-  }
-  if (!card) {
-    return roleRefreshClearedText();
-  }
-  const label = name ? `（当前角色：${name}）` : '';
-  return [
-    roleRefreshUpdatedText(label, 'admin（op=get_prompt）'),
-    '',
-    card,
-  ].join('\n');
-}
-
-export function buildRoleReinforcement(name, hint) {
-  return name && hint ? [roleReminderText(name), String(hint).trim()].join('\n\n') : '';
+  return name && card ? [roleReminderText(name), card].join('\n\n') : noRoleText(reason === 'restore');
 }
 
 const REMIND_TURNS = 5;

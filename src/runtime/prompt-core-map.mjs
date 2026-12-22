@@ -4,7 +4,6 @@
 export const CORE_BLOCK_NODE_MAP = Object.freeze({
   'core-backfill-notice': 'notice.backfill',
   'core-token-notice': 'notice.token-notice',
-  'core-persona-refresh': 'notice.persona-refresh',
   'core-safety': 'safety',
   'core-role': 'identity.role',
   'core-identity': 'identity.who',
@@ -12,7 +11,6 @@ export const CORE_BLOCK_NODE_MAP = Object.freeze({
   'core-initial-prompt': 'identity.initial-prompt',
   'core-mechanics': 'mechanics',
   'core-style': 'style',
-  'core-proactivity': 'situation.proactivity',
   'core-outbox': 'actions.outbox',
   'core-skills': 'resources.skills',
   'core-stickers': 'resources.stickers',

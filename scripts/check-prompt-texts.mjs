@@ -78,18 +78,13 @@ const SAMPLE_VARS = {
   'act.hint': '参数以工具的 schema 为准，不要靠记忆猜。',
   'cap.reactions': true,
   'tool.admin_prompt': 'admin（op=get_prompt）',
-  'wake.reason': 'atMention',
-  'wake.batch': 3,
+  'wake.reason': '有人直接找你。',
+  'wake.summary': '新增 2 条。',
+  'wake.missing': '',
+  'wake.since': 42,
   'wake.directed': true,
-  'wake.ambient': '',
-  'wake.private': '',
-  'wake.private_poke': '',
-  'wake.steered': 2,
   'wake.last_line': '那我先看下日志',
-  'wake.has_messages': '1',
-  'wake.no_messages': '',
   'wake.messages': '{"messages":[],"unreadCount":2,"readThroughSeq":120}',
-  'wake.unread_count': '2',
   'sticker.total': 42,
   'sticker.sample': '吃瓜、摸鱼、笑死、盯——、大哭、诶嘿、原来如此、你继续编',
   'sticker.send': 'sticker（op=send_sticker）',
@@ -146,7 +141,7 @@ if (!texts.missing.length) {
   // 缺值必须抛：静默留白会让模型照一段缺了主语的规则做事。
   let threw = false;
   try {
-    texts.render('turn', { ...SAMPLE_VARS, 'act.finish': undefined });
+    texts.render('continuity', { ...SAMPLE_VARS, 'wake.summary': undefined });
   } catch (error) {
     threw = /未提供的变量/.test(String(error?.message ?? error));
   }

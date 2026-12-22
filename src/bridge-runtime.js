@@ -76,7 +76,7 @@ import { createSilenceSchedule, peakPresetRanges, describeRange, DIRECT_PASS_MS 
 import { normalizeRoleState, serializeRoleState, roleNameFor, roleSourceFor, withRoleForKey, renameRoleEverywhere, removeRoleEverywhere, roleInUse, roleAssignments, resolveRoleFile, canonicalConversationKey } from './role-per-key.js';
 import { normalizeManualSilence, normalizeManualSilencePolicy, manualSilenceOfState, manualSilenceStageForReason, silenceAllowsStage, silenceAllowsSend, manualSilenceSummary, audienceRole } from './manual-silence.mjs';
 import { normalizeBackfillConfig, createUpstreamGapTracker, createSeenMessageIds, selectBackfill, describeDuration, backfillNoticeBlock } from './backfill.js';
-import { createRoleRefreshTracker, roleFingerprint, buildRoleRefreshBlock, buildRoleReinforcement, normalizeApplyMode } from './role-refresh.js';
+import { createRoleRefreshTracker, roleFingerprint, buildRoleRefreshBlock, normalizeApplyMode } from './role-refresh.js';
 import { cleanImageQuery, searchBingImages, imageCandidatesText, createImageCandidateStore, createImageHourlyLimiter, IMAGE_SEARCH_PER_HOUR, IMAGE_SEND_PER_HOUR, IMAGE_PREVIEW_MAX_BYTES, IMAGE_SEND_MAX_BYTES } from './web-image.js';
 import { findNearToken, nearTokenError, tokenNoticeBlock, createTokenMissTracker } from './agent-token-guard.js';
 import { createFoldLedger, FOLD_REFRESH_EVERY_WAKES } from './runtime/prompt-fold.mjs';
@@ -86,8 +86,8 @@ import { createPromptTexts } from './runtime/prompt-texts/registry.mjs';
 // 桥接要说给模型的短句（段落标记、提醒、状态行）住在 notices/core.mjs，这里只传值。
 import {
   consoleReminder, foldedHistoryNotice, identityLine, initialPromptNotice,
-  midTurnInjection, nowLine, participationLine, proactivityLine, roleLine, schedulingMergedNotice,
-  schedulingOverflowNotice, snapshotNotice, snapshotTimeSense, snapshotUnreadNotice, statusLine, tokenLine, wakeLine,
+  midTurnInjection, nowLine, participationLine, wakePurpose, roleLine, schedulingMergedNotice,
+  schedulingOverflowNotice, snapshotNotice, snapshotTimeSense, statusLine, tokenLine, wakeLine,
 } from './runtime/prompt-texts/notices/core.mjs';
 import { createPromptBudgetLog, PROMPT_TOTAL_WARN_CHARS } from './prompt-budget.mjs';
 import { PLATFORMS_ROOT, AGENT_PLATFORMS_ROOT } from './profiles/paths.mjs';
@@ -231,7 +231,7 @@ import { createAccessConfig, normalizeAccessConfig, normalizeAccessEntries, reso
 import { tighterTier } from './scheduling/batching.mjs';
 import { createPacingState, normalizePacingState, takeToken, refundToken, pacingSnapshot } from './scheduling/pacing.mjs';
 import { clearAcknowledgedOverflow, noteOverflow } from './scheduling/cursor.mjs';
-import { tierOf, semanticWakeReason } from './scheduling/policy.mjs';
+import { tierOf } from './scheduling/policy.mjs';
 import { toEnginePolicy, schedulingToFlat, schedulingFieldSpecs, presetOfScheduling, SCHEDULING_PRESET_CHOICES, SCHEDULING_PRESETS, SCHEDULING_PRESET_VALUES, behaviorSchedulingSpecs, behaviorSchedulingValues, schedulingPatchFromFlat, resolveSchedulingConfig, quoteAllowedFor, quoteDropReasonFor } from './scheduling/config.mjs';
 import { planInbound } from './scheduling/policy.mjs';
 import { createScheduler as createWakeScheduler } from './scheduling/scheduler.mjs';
@@ -2120,11 +2120,6 @@ let mediaSweepTimer = null;
       id: 'core-token-notice', label: '令牌抄错提醒', tag: 'notice', timing: 'on-event', priority: 20,
       render: (ctx) => ctx.tokenNoticeText || ''
     });
-    registerCoreBlock({
-      id: 'core-persona-refresh', label: '人格卡已更新', tag: 'persona', timing: 'on-event', priority: 30,
-      render: (ctx) => ctx.roleRefreshText || ''
-    });
-
     // —— 身份与说话方式（core）——
     // 能力边界与送达方式每条唤醒现算：权限条目与平台行为都可能在会话运行中改掉。
     registerCoreBlock({
@@ -2133,12 +2128,7 @@ let mediaSweepTimer = null;
     });
     registerCoreBlock({
       id: 'core-role', label: '当前角色', tag: 'identity', priority: 100, profiles: ['wake'],
-      render: (ctx) => {
-        if (!ctx.roleName) return '';
-        // 读整卡的入口由 ACTIONS 现算：平台没声明 admin 时就不提这条路，不留一个空括注。
-        const where = ctx.promptVars?.['tool.admin_prompt'];
-        return roleLine(ctx.roleName, where);
-      }
+      render: ctx => ctx.roleName ? roleLine(ctx.roleName) : ''
     });
     registerCoreBlock({
       id: 'core-identity', label: '你的身份', tag: 'identity', priority: 110, profiles: ['wake'],
@@ -2168,12 +2158,6 @@ let mediaSweepTimer = null;
       priority: 148,
       render: (ctx) => promptStripSeparator(ctx.stylePrompt ?? ''),
     });
-    registerCoreBlock({
-      id: 'core-proactivity', label: '积极性', tag: 'situation', priority: 150,
-      render: () => proactivityLine()
-    });
-    // 怎么说：一次能发几条、怎么引用/点名/带媒体、媒体怎么不堵住回合。
-    // 与上面两条平台机制/语感分工：那边说「用什么语气」，这条说「话怎么送出去」。
     registerCoreBlock({
       id: 'core-outbox', label: '怎么说话', tag: 'actions', priority: 150,
       profiles: ['wake'], timing: 'every-wake',
@@ -2235,7 +2219,7 @@ let mediaSweepTimer = null;
       profiles: ['wake'], timing: 'every-wake',
       render: (ctx) => {
         const vars = ctx.promptVars ?? {};
-        return vars['act.finish'] ? promptTexts.render('turn', vars) : '';
+        return promptTexts.render('turn', vars);
       }
     });
     registerCoreBlock({
@@ -2283,7 +2267,7 @@ let mediaSweepTimer = null;
     // 非块来源的三段：它们由装配前的手推产生，仍要作为节点出现在树里。
     for (const def of [
       {
-        id: 'persona', label: '人格卡已更新', parent: null, order: 30,
+        id: 'persona', label: '人格卡', parent: null, order: 30,
         when: { profiles: ['wake'] },
         delivery: { fold: 'custom' },
         deliver: ({ text }) => (String(text ?? '').trim() ? 'full' : 'omit'),
@@ -11876,8 +11860,7 @@ let mediaSweepTimer = null;
     if (!entry?.text) return '';
     const max = initialPromptMaxChars();
     const body = entry.text.length > max ? `${truncateText(entry.text, max)}…（已按上限截断，完整内容见控制台）` : entry.text;
-    const label = isPrivateKey(key) ? '一对一环境' : '多人会话环境';
-    return initialPromptNotice(label, body);
+    return initialPromptNotice(body);
   }
 
   function formatParticipationV2(st) {
@@ -11890,30 +11873,9 @@ let mediaSweepTimer = null;
     const otherCount = recent.filter((m) => m && !m.isSelf && now - (Number(m.time) || 0) < hour).length;
     if (!aiCount && !otherCount) return '';
     const fiveMinOthers = recent.filter((m) => m && !m.isSelf && now - (Number(m.time) || 0) < fiveMin);
-    const activeSenders = new Set(fiveMinOthers.map((m) => m && (m.sender || m.user_id || '?'))).size;
-    const directUnread = (st.unread ?? []).filter(m => m && !st.modelSeenSeqs?.has(m.seq) && ['at', 'quote', 'private'].includes(m.direct)).length;
-    const lastAiGap = now - (Number(st.lastAiReplyAt) || 0);
-    const recentAi2m = recent.filter((m) => m && m.isSelf && now - (Number(m.time) || 0) < 2 * 60 * 1000).length;
-    let hint = '';
-    if (directUnread > 0) {
-      hint = '有人直接找你，优先回应；其余热闹可以挑着参与。';
-    } else if (recentAi2m >= 2) {
-      hint = '你刚刚已经连回过好几次了，这轮可以少说，但别直接消失；有值得接的仍要自然接一句。';
-    } else if (lastAiGap < 120000) {
-      hint = '你刚说过话，先听一会儿；有能接住的话再自然接，不用硬等点名。';
-    } else if (aiCount >= 5) {
-      hint = '你最近发言偏多，这轮可以少说，但遇到真正想说的仍主动说。';
-    } else if (fiveMinOthers.length >= 10 || (fiveMinOthers.length >= 6 && activeSenders >= 3)) {
-      hint = `群聊正热（近5分钟${fiveMinOthers.length}条${activeSenders ? `/${activeSenders}人` : ''}在聊），不用逐条关注；挑最值得接的一句主动参与，插不上再潜水。`;
-    } else if (otherCount >= 10 && aiCount === 0) {
-      hint = '群聊很热闹但没叫你，可以插一句有趣的，或只看不说。';
-    } else if (otherCount < 3 && aiCount > 0) {
-      hint = '群聊有点冷，不要一个人撑场；但有想法时仍可主动抛一句。';
-    } else if (aiCount <= 1 && otherCount >= 10) {
-      hint = '这轮可以简短接一句，别潜水；挑一个点参与。';
-    }
-    const burstText = fiveMinOthers.length ? `；近5分钟群聊 ${fiveMinOthers.length} 条${activeSenders ? `/${activeSenders}人` : ''}` : '';
-    return participationLine({ aiCount, otherCount, burst: burstText, hint });
+    const authors = fiveMinOthers.map(m => m.userId || m.user_id || m.sender);
+    return participationLine({ aiCount, otherCount, recent: authors.length,
+      senders: authors.every(Boolean) ? new Set(authors).size : 0 });
   }
 
   loadSocialV2State();
@@ -12327,9 +12289,10 @@ let mediaSweepTimer = null;
       wakeToken = wakeState.agentToken;
       // 指纹在每次唤醒都要算：连引导唤醒也算，这样刚刚投递过整张卡就被记为「已读」，
       // 不会在下一次唤醒重复给一遍（以前引导唤醒记为 null，导致提前被当成未读）。
-      roleFpAtBuild = currentRoleFingerprintV2(key);
+      wakeCtx = wakePromptCtx(key, opts.wakeReason);
+      roleFpAtBuild = wakeCtx.card.fp;
       refresh = roleRefresh.deliveryPlan(key, sessionId, roleFpAtBuild, inputAtBuild,
-        roleInjectEnabled ? currentRoleName(key) : null);
+        wakeCtx.card.name);
       const restore = Boolean(restoration || refresh.full);
       const refreshNodes = new Set();
       if (restore) {
@@ -12339,15 +12302,13 @@ let mediaSweepTimer = null;
       if (roleInjectEnabled && (refresh.full || refresh.reminder || roleRefresh.needsRefresh(key, sessionId, roleFpAtBuild))) {
         refreshNodes.add('persona');
       }
-      wakeCtx = wakePromptCtx(key, opts.wakeReason);
       wakeCtx.refreshNodes = refreshNodes;
       wakeCtx.ruleNodes = new Set(['mechanics', 'style']);
       wakeCtx.stepInput = inputAtBuild;
       wakeCtx.incremental = Boolean(opts.continuity);
       if (refresh.reminder) wakeCtx.roleRefreshText = refresh.reminder;
-      if (refresh.full && !wakeCtx.roleRefreshText) {
-        wakeCtx.roleRefreshText = buildRoleReinforcement(currentRoleName(key), currentRoleHintV2(key));
-      }
+      if (refresh.full && !wakeCtx.roleRefreshText) wakeCtx.roleRefreshText = buildRoleRefreshBlock(wakeCtx.card);
+      wakeCtx.reminder = Boolean(refresh.reminder);
       if (opts.continuity) {
         // 段内增量沿用续谈档案，仅在需要恢复上下文时补充指定规则。
         const cont = continuityPromptV2(key, opts.continuity);
@@ -12673,14 +12634,17 @@ let mediaSweepTimer = null;
     return resolved?.kind === 'card' ? resolved.name : null;
   }
 
+  function effectiveCard(key) {
+    const resolved = roleInjectEnabled ? personaResolver.resolve(key) : null;
+    const name = resolved?.kind === 'card' ? resolved.name : null;
+    const text = name ? resolved.text.trim() : '';
+    const hint = text.length > roleInjectMaxChars ? truncateText(text, roleInjectMaxChars) : text;
+    const body = hint ? buildRoleRefreshBlock({ name, hint }) : '';
+    return { name, hint, body, fp: roleFingerprint(name, body) };
+  }
+
   function currentRoleHintV2(key) {
-    if (!roleInjectEnabled) return '';
-    // 优先级与 off 的处理都在 persona-resolve 里；这里只负责清洗与截断。
-    const resolved = personaResolver.resolve(key);
-    if (resolved?.kind !== 'card' || !resolved.text) return '';
-    const text = resolved.text.trim();
-    if (!text) return '';
-    return text.length > roleInjectMaxChars ? truncateText(text, roleInjectMaxChars) : text;
+    return effectiveCard(key).hint;
   }
 
   // QQ 群成员名片/昵称缓存：@ 段解析用，避免每条消息都调一次 OneBot API。
@@ -13205,16 +13169,10 @@ let mediaSweepTimer = null;
    */
   function wakeTimeSenseV2(agoMs, settings = {}) {
     if (!Number.isFinite(agoMs)) return '';
-    const clockDate = new Date();
-    const clock = `${String(clockDate.getHours()).padStart(2, '0')}:${String(clockDate.getMinutes()).padStart(2, '0')}`;
     const chatMs = Math.max(1, Number(settings.staleChatMinutes) || 10) * 60000;
     const silentMs = Math.max(chatMs, (Number(settings.staleSilentMinutes) || 120) * 60000);
-    const hint = agoMs < chatMs
-      ? '这串是刚发生的，按实时对话接。'
-      : agoMs < silentMs
-        ? '已经隔了一段时间，别用「刚」这类实时语气，先确认话题还在不在。'
-        : '⚠️ 本次属于「旧账」：不要用秒回语气，也不要把别人的旧话题当现在的事接；拿不准就只回一句，或者直接收尾。';
-    return snapshotTimeSense({ clock, ago: agoText(agoMs), hint });
+    const hint = agoMs < chatMs ? '' : agoMs < silentMs ? '对话有间隔' : '属于历史消息';
+    return snapshotTimeSense({ ago: agoText(agoMs), hint });
   }
 
   function agoText(ms) {
@@ -13263,25 +13221,19 @@ let mediaSweepTimer = null;
     const fresh = unseenMessages(st);
     const messages = injectionWindow(fresh, settings);
     const readThroughSeq = readThroughSeqV2(st, messages);
-    // 文案在 continuity.md 里，动作名按平台能力现算（与唤醒提示同一套变量）。
-    // 调度优先级不能代表聊天场景，私聊拍一拍也可能走 ambient。
-    const privateChat = isPrivateKey(key);
-    const pokeOnly = privateChat && messages.length > 0 && messages.every(msg => msg.kind === 'poke');
+    const vars = promptVarsV2(key, { reason: 'continuity' });
+    const missing = messages.length < fresh.length;
+    const summary = !fresh.length ? '本轮没有新增消息。'
+      : !messages.length ? `新增 ${fresh.length} 条，本次未附正文。`
+      : missing ? `新增 ${fresh.length} 条，本次附最近 ${messages.length} 条。` : `新增 ${fresh.length} 条。`;
     const text = promptTexts.render('continuity', {
-      ...promptVarsV2(key, { reason: 'continuity' }),
+      ...vars,
       'wake.last_line': String(lastLine ?? '').split('\n').filter(Boolean).map(line => '- ' + line).join('\n'),
-      'wake.private_poke': pokeOnly ? '1' : '',
-      'wake.private': privateChat && !pokeOnly ? '1' : '',
-      'wake.ambient': !privateChat && !directed ? '1' : '',
-      'wake.directed': !privateChat && directed ? '1' : '',
-      'wake.has_messages': messages.length > 0 ? '1' : '',
-      'wake.no_messages': messages.length > 0 ? '' : '1',
-      'wake.messages': JSON.stringify({
-        messages,
-        readThroughSeq,
-        ...(messages.length < fresh.length ? { note: `只列最近 ${messages.length} 条` } : {}),
-      }),
-      'wake.unread_count': String(fresh.length),
+      'wake.directed': directed && fresh.length > 0,
+      'wake.summary': summary,
+      'wake.messages': messages.length ? JSON.stringify({ messages, readThroughSeq }) : '',
+      'wake.missing': missing && Boolean(vars['act.snapshot']),
+      'wake.since': String(readThroughSeq),
     });
     return {
       text,
@@ -13368,21 +13320,13 @@ let mediaSweepTimer = null;
   // 托付在最终投递时才取走（见 deliverPrompt 里的 ownerRelayStore.take）。
   /** 这个会话当前角色卡（二代注入的那份文字）的指纹。各会话可以用不同的卡，按会话各算各的。 */
   function currentRoleFingerprintV2(key) {
-    const resolved = personaResolver.resolve(key);
-    // 没卡时也要给一个稳定指纹：刷新记录器靠它判断「这一版已经读过」，
-    // 空字符串会被判非法而永远记不住，结果是每次唤醒都重复注入「角色卡已更新」。
-    if (resolved?.kind !== 'card' || !resolved.text) return roleFingerprint(null, '');
-    return resolved.fingerprint ?? roleFingerprint(resolved.name, currentRoleHintV2(key));
+    return effectiveCard(key).fp;
   }
 
-  /** 根据会话和卡片版本区分压缩恢复与换卡。长对话的定期提醒由投递计划决定。 */
-  function roleRefreshBlockV2(key) {
-    // 人格卡关掉时不推卡，也不发「已清除角色」这类文案（那不是关闭开关的意思）。
+  function roleRefreshBlockV2(key, card = effectiveCard(key)) {
     if (!roleInjectEnabled) return '';
-    const sid = sessions.get(key);
-    if (!sid) return '';
-    const reason = roleRefresh.refreshReason(key, sid, currentRoleFingerprintV2(key));
-    return reason ? buildRoleRefreshBlock({ reason, name: currentRoleName(key), hint: currentRoleHintV2(key) }) : '';
+    const reason = roleRefresh.refreshReason(key, sessions.get(key), card.fp);
+    return reason ? buildRoleRefreshBlock({ ...card, reason }) : '';
   }
 
   /**
@@ -13472,10 +13416,8 @@ let mediaSweepTimer = null;
   function wakeSnapshotBlock(snapshot, vars) {
     const finishName = vars?.['act.finish'];
     const snapshotName = vars?.['act.snapshot'];
-    if (!finishName || !snapshotName) throw new Error('消息快照缺少动作名变量');
-    const readTail = `收尾时把已处理到的 readThroughSeq（本地 seq，非平台消息 id）交给 ${finishName}；没处理完的消息留到下一轮。`;
     // 挤出缓冲的那段不丢内容：给开头几行摘要，模型才知道要不要回头翻。
-    const folded = snapshot.overflow
+    const folded = snapshot.overflow && snapshotName
       ? foldedHistoryNotice({
         count: snapshot.overflow.count,
         shown: snapshot.overflow.lines.length,
@@ -13485,14 +13427,7 @@ let mediaSweepTimer = null;
         rest: snapshot.overflow.count > snapshot.overflow.lines.length ? `\n其余 ${snapshot.overflow.count - snapshot.overflow.lines.length} 条在本机事件流里已无留底` : '',
       })
       : '';
-    // 只报条数与水位：正文内联被关掉时，模型按需自己取。
-    if (snapshot.messages.length === 0 && (snapshot.recent?.length ?? 0) === 0) {
-      return snapshotUnreadNotice(folded, { unreadCount: snapshot.unreadCount, snapshot: snapshotName, since: snapshot.readThroughSeq, tail: readTail, time: snapshot.timeSense });
-    }
-    // 更早的消息只给一行：说清「这部分是摘要」，并给出取全文的入口。
-    const briefHint = snapshot.brief ? `较早的消息只给开头一行，最近几条是全文；要完整内容用 ${snapshotName}(since=${snapshot.readThroughSeq}) 读。` : '';
-    const payload = JSON.stringify({ messages: snapshot.messages, recent: snapshot.recent, unreadCount: snapshot.unreadCount, includedUnreadCount: snapshot.includedUnreadCount, readThroughSeq: snapshot.readThroughSeq, partial: snapshot.partial });
-    return snapshotNotice(folded, { brief: briefHint, payload, snapshot: snapshotName, tail: readTail, time: snapshot.timeSense });
+    return snapshotNotice(snapshot, { folded, snapshotName, finishName });
   }
 
   /**
@@ -13500,22 +13435,6 @@ let mediaSweepTimer = null;
    * 免得三处各写一遍、漏掉一种原因。memberJoin 之类不算 —— 那是环境变化，不是有人点名。
    */
   const DIRECT_WAKE_REASONS = new Set(['atMention', 'quote', 'nameMention', 'question', 'poke', 'private', 'speaker', 'ownerRelay']);
-
-  /**
-   * 唤醒原因 → 数据。
-   *
-   * 提示词里只说「为什么醒了」这一件事，不再为每种原因写一段话术：话术一多，
-   * 模型会开始复述原因，而不是去做这一轮该做的事。模型只需要知道两件事：
-   * 是不是有人直接找它（`direct`），以及这次是「人来了」「环境热闹」「约定到点」
-   * 中的哪一种。平台侧的原因名（atMention / backlog / poke…）只进台账，不进提示词。
-   */
-  function wakePromptData(key, reason) {
-    return {
-      reason: semanticWakeReason(reason),
-      batch: getSocialV2State(key)?.unread?.length ?? 0,
-      directed: ['private', 'atMention', 'quote', 'nameMention', 'ownerRelay'].includes(String(reason ?? '').split(':')[0]),
-    };
-  }
 
   /**
    * 提示词模板变量：动作名一律按当前平台能力位现算（ACTIONS → actionsForPlatform），
@@ -13546,7 +13465,6 @@ let mediaSweepTimer = null;
     const mode = actionsMode();
     const projected = promptProjection(actionResolved(platformIdOf(key)), mode);
     const { nameOf, callShape, opName } = projected;
-    const data = wakePromptData(key, opts.reason);
     return {
       'act.say': nameOf('say'),
       'act.finish': callShape('turn_finish'),
@@ -13562,11 +13480,7 @@ let mediaSweepTimer = null;
       // 能不能挂反应由平台声明（actions.reactions）；没声明就一个字都不提。
       'cap.reactions': projected.reactions.length > 0,
       'tool.admin_prompt': opName('admin', 'get_prompt'),
-      'wake.reason': data.reason,
-      'wake.batch': data.batch,
-      'wake.directed': data.directed,
-      // 这一轮已经被塞进来的消息条数：告诉模型「有人在等」，别当没人。
-      'wake.steered': String(Math.max(0, Math.trunc(Number(wakeScheduler.stateOf(key).steered) || 0))),
+      'wake.reason': wakePurpose(opts.reason),
     };
   }
 
@@ -13582,7 +13496,8 @@ let mediaSweepTimer = null;
     const notes = scheduledNotes.peek(key);
     if (reason === 'scheduled' && !notes.length) reason = '定时任务的说明已过期，按平常判断即可';
 
-    const roleName = roleInjectEnabled ? currentRoleName(key) : null;
+    const card = effectiveCard(key);
+    const roleName = card.name;
     const st = getSocialV2State(key);
     // 每轮的准备（掷骰缓存、提醒窗口）由平台行为自己做；核心只递一个会话键。
     stickerBehavior()?.turn?.(key);
@@ -13593,13 +13508,13 @@ let mediaSweepTimer = null;
 
     const lastMsg = [...(Array.isArray(st.recentMessages) ? st.recentMessages : [])].reverse().find((m) => m && !m.isSelf);
     const lastAiMin = st.lastAiReplyAt ? Math.max(0, Math.round((Date.now() - Number(st.lastAiReplyAt)) / 60000)) : null;
-    const statusBits = [`未读 ${(st.unread || []).length} 条`];
+    const statusBits = [];
     if (lastMsg) statusBits.push(`最近一条来自 ${String(lastMsg.sender || '未知')}：${String(lastMsg.text || lastMsg.plain || '').slice(0, 30)}`);
-    if (lastMsg && looksLikeUnfinished(String(lastMsg.tail || lastMsg.plain || lastMsg.text || ''))) statusBits.push('对方可能没说完');
-    if (lastAiMin != null) statusBits.push(`你上次发言 ${lastAiMin} 分钟前`);
+    if (lastAiMin != null) statusBits.push(`你上次发言在 ${lastAiMin} 分钟前`);
 
     const wc = st.wakeConfig || {};
-    const wcTime = wc.infinite ? '无限' : (wc.sleepUntil && Number.isFinite(Date.parse(wc.sleepUntil)) ? `有限至 ${new Date(wc.sleepUntil).toLocaleString()}` : '未设时间');
+    const wcTime = wc.infinite ? '潜水未设截止时间。' : wc.sleepUntil && Number.isFinite(Date.parse(wc.sleepUntil))
+      ? `潜水至 ${new Date(wc.sleepUntil).toLocaleString()}。` : '';
     // 触发条件只有一份真相：行为链（会话覆盖 → platform.yml 的 behavior 段 → 内核默认）。
     // 这里只列出「实际为真」的项，睡眠租约（wakeConfig）不再参与。
     const wake = triggerEventsV2();
@@ -13636,12 +13551,12 @@ let mediaSweepTimer = null;
       participants: [...new Set(presentIds.map((id) => String(id)).filter(Boolean))],
       sessionKey: key,
       participationText: formatParticipationV2(st),
-      statusText: statusLine(statusBits.join('；')),
+      statusText: statusLine(statusBits.join('。')),
       wakeText: wakeLine(wcTime, wcTriggers.length ? wcTriggers.join('/') : ''),
       // 提示词模板变量：块只读它，动作名与这一轮的原因都在这里一次算好。
       promptVars: promptVarsV2(key, { reason }),
       // 前情提要：角色卡换了 / 令牌抄错过 / 断线期间补收了消息。
-      roleRefreshText: roleRefreshBlockV2(key),
+      card, roleRefreshText: roleRefreshBlockV2(key, card),
       tokenNoticeText: tokenNotice ? tokenNoticeBlock(tokenNotice) : '',
       backfillNoticeText: bfNotice ? backfillNoticeBlock(bfNotice) : '',
       relays,

@@ -54,18 +54,13 @@ export const KNOWN_VARIABLES = Object.freeze([
   'sticker.collect_message_id',
   'tool.admin_prompt',
   'wake.reason',
-  'wake.batch',
   'wake.directed',
-  'wake.ambient',
-  'wake.private',
-  'wake.private_poke',
-  'wake.steered',
   // 段内增量：已发消息、这段时间的新消息。
   'wake.last_line',
-  'wake.has_messages',
-  'wake.no_messages',
   'wake.messages',
-  'wake.unread_count',
+  'wake.summary',
+  'wake.missing',
+  'wake.since',
   // 交接次数拼进计数行的小尾巴（第 2 次及以后才有内容）。
 ]);
 

@@ -8,7 +8,6 @@ export const CORE_NODES = Object.freeze([
   // —— <notice> ——
   { id: 'notice.backfill', parent: 'notice', order: 10, label: '断线补收提示', profiles: ['wake'], fold: 'full' },
   { id: 'notice.token-notice', parent: 'notice', order: 20, label: '令牌抄错提醒', profiles: ['wake'], fold: 'full' },
-  { id: 'notice.persona-refresh', parent: 'notice', order: 30, label: '人格卡已更新', profiles: ['wake'], fold: 'custom', required: false },
   { id: 'notice.continuity', parent: 'notice', order: 10, label: '续接提示', profiles: ['continuity'], fold: 'full' },
   { id: 'notice.relay', parent: 'notice', order: 100, label: '管理员托付', profiles: ['wake'], fold: 'full' },
   { id: 'notice.scheduled', parent: 'notice', order: 110, label: '定时交代', profiles: ['wake'], fold: 'full' },
@@ -25,7 +24,6 @@ export const CORE_NODES = Object.freeze([
 
   // —— <situation> ——
   { id: 'situation.now', parent: 'situation', order: 100, label: '当前时间', profiles: ['context'], fold: 'full' },
-  { id: 'situation.proactivity', parent: 'situation', order: 150, label: '积极性', profiles: ['wake'], fold: 'full' },
   { id: 'situation.state', parent: 'situation', order: 190, label: '当前状态', profiles: ['wake'], fold: 'full' },
   { id: 'situation.wake', parent: 'situation', order: 200, label: '唤醒信息', profiles: ['wake'], fold: 'full' },
   { id: 'situation.participation', parent: 'situation', order: 230, label: '在场', profiles: ['wake'], fold: 'full' },

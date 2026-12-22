@@ -24,20 +24,17 @@ function normalizeRender(render) {
 export function coreNodeDefinitions(legacyDefinitions) {
   const defs = [];
   for (const legacy of legacyDefinitions) {
-    if (legacy.id === 'core-persona-refresh') continue;
     const id = CORE_BLOCK_NODE_MAP[legacy.id];
     if (!id) continue;
     const meta = CATALOG.get(id);
     const parent = parentOf(id);
-    const custom = id === 'notice.persona-refresh';
     defs.push({
       id,
       parent,
       order: meta?.order ?? legacy.priority ?? 100,
       label: meta?.label ?? legacy.label ?? id,
       when: { profiles: meta?.profiles ?? legacy.profiles ?? ['wake'] },
-      delivery: { fold: custom ? 'custom' : (['mechanics', 'style', 'resources.stickers'].includes(id) ? 'auto' : 'full') },
-      deliver: custom ? ({ text }) => (String(text ?? '').trim() ? 'full' : 'omit') : undefined,
+      delivery: { fold: (['mechanics', 'style', 'resources.stickers'].includes(id) ? 'auto' : 'full') },
       render: normalizeRender(legacy.render),
       sectionAttrs: id === 'actions' ? (ctx) => ({ mode: ctx.promptVars?.['act.mode'] ?? 'full' }) : undefined,
     });

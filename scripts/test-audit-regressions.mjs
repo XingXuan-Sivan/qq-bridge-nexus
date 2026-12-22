@@ -148,7 +148,7 @@ await test('R4 到期的有限潜水按定时器语义补发', async () => {
     assert.equal(h.calls.prompts.length, 1, '到期的有限潜水必须补发一次 timeout 唤醒');
     const text = h.calls.prompts[0].content.map((c) => String(c?.text ?? '')).join('\n');
     // 补发的那次唤醒，原因要如实写进提示词（timeout 而不是被合批成别的说法）。
-    assert.match(text, /唤醒原因：ambient/);
+    assert.match(text, /你设置的潜水时间到了/);
   } finally { await h.close(); }
 });
 

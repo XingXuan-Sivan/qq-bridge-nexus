@@ -121,6 +121,17 @@ test('失败走 onFailure 回灌，且不影响其它会话', async () => {
   assert.equal(stats.perKey['qq:group:good'].done, 1);
 });
 
+test('未配置失败回调时只打印一次句柄，不回显异常正文', async () => {
+  const logs = [];
+  const { deliver } = recordingDeliver({ failKeys: new Set(['test:group:bad']) });
+  const outbox = createOutbox({ deliver, log: line => logs.push(line) });
+  const { handle } = outbox.say('test:group:bad', { messages: ['私密内容'] });
+  await outbox.flush();
+  assert.equal(logs.length, 1);
+  assert.ok(logs[0].includes(handle));
+  assert.doesNotMatch(logs[0], /模拟失败|test:group:bad|私密内容/);
+});
+
 test('分条规划：换行分条、超长按句读切、半句合并（默认关）、条间按三种节奏计时', () => {
   const policy = { maxMessageChars: 10, gapMs: { min: 100, max: 1100 }, longGapProbability: 0 };
   const plan = planOutboundMessages(['第一行\n第二行'], policy, { random: () => 0 });

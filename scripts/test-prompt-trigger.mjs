@@ -250,6 +250,12 @@ test('⑤ 端到端：真内核里的插件节点收到同一份触发消息', a
       await h.handleIncoming('group', '456', groupEvent(7602, '追加一句'), h.cfg);
       const sent = await h.injectMidTurnV2(KEY, 'continuity', state);
       assert.equal(sent, true);
+      const [appended] = await h.logRows('turn.append');
+      const [accepted] = await h.logRows('turn.accepted');
+      assert.ok(accepted.attributes.turnId);
+      assert.equal(appended.attributes.turnId, accepted.attributes.turnId);
+      assert.equal(appended.attributes.key,h.logRef(KEY));
+      assert.ok(![accepted,appended].some(row=>row.message.includes(KEY)));
       const mid = globalThis.__NEXUS_TRIGGER_SEEN__.at(-1);
       assert.equal(mid.trigger?.messageId, '7602');
       assert.equal(mid.reason, 'continuity');

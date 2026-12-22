@@ -1,5 +1,8 @@
 // 只替换 DSH 的传输。端口、事件翻译、幂等索引与账本均走实际实现。
 import test from 'node:test';
+import { EventEmitter } from 'node:events';
+import { createRuntimeLogs, incidentLog } from '../src/observability/runtime-logs.mjs';
+import { createLogStore } from '../src/observability/log-store.mjs';
 import assert from 'node:assert/strict';
 import path from 'node:path';
 import os from 'node:os';
@@ -15,7 +18,68 @@ const request = {pluginId:'indexer',key:'extract',mode:'conversation',text:'priv
   label:'private-label',...query,channel:'a'.repeat(64),signal:new AbortController().signal};
 const ok = (value = {}) => ({result:{ok:true,value}});
 
-function fixture(t, {capabilities = DSH_AGENT_CAPABILITIES,maxLines} = {}) {
+test('普通任务不刷常规日志，调试时能按插件和执行号查到阶段，不记录材料',async t=>{
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(),'task-logs-'));
+  const store = createLogStore({root:dir});
+  t.after(async()=>{await store.close();fs.rmSync(dir,{recursive:true,force:true});});
+  const run = store.run('nexus');
+  const host = new EventEmitter();
+  host.connected = true;
+  host.send = ({event},done)=>{run.append(event);done();};
+  const logs = createRuntimeLogs(dir,host);
+  const {tasks,client,complete} = fixture(t,{logs});
+  client.onPrompt = (body,turn)=>{
+    setImmediate(()=>complete(body,turn));
+    return ok({accepted:true});
+  };
+  const filter = {source:'nexus',plugin:'indexer'};
+  for (let i=0;i<3;i++) await tasks.ask({...request,operation:'secret-'+i});
+  assert.equal((await store.query({...filter,minLevel:'INFO'})).rows.length,0);
+  assert.equal((await store.query(filter)).rows.length,0);
+  store.setPolicy('nexus',{...run.policy,level:'DEBUG'});
+  await tasks.ask({...request,operation:'secret-debug'});
+  const {rows} = await store.query(filter);
+  assert.deepEqual(rows.map(r=>r.event),['sending','accepted','running','completed'].map(s=>'agent-task.'+s));
+  assert.ok(rows.every(r=>r.level==='DEBUG' && r.attributes.purpose==='extract' && r.attributes.model==='small'
+    && r.attributes.taskRef && r.attributes.elapsedMs>=0));
+  assert.equal(new Set(rows.map(r=>r.attributes.taskRef)).size,1);
+  assert.doesNotMatch(JSON.stringify(rows),/private-|secret-|sessionRef|requestId/);
+});
+
+test('任务故障按插件和用途合并，成功只报告一次恢复，回执未知与正常取消分级',async t=>{
+  const records = [];
+  const record = (event,fields,message,level)=>records.push({event,fields,message,level});
+  const logs = {record,...incidentLog(record)};
+  const {tasks,client,wire,start} = fixture(t,{logs});
+  client.onPrompt = (body,turn)=>{
+    start(body,turn);
+    wire(body.sessionId,'turn/end',{turn,reason:{kind:'failed'}});
+    return ok();
+  };
+  for (const [i,extra] of [{},{},{key:'other'},{pluginId:'other'}].entries()) {
+    await assert.rejects(tasks.ask({...request,...extra,operation:'private-fail-'+i}));
+  }
+  const visible = ()=>records.filter(r=>r.level!=='DEBUG').map(r=>r.level);
+  assert.deepEqual(visible(),['ERROR','ERROR','ERROR']);
+  delete client.onPrompt;
+  await tasks.ask({...request,operation:'private-ok'});
+  await tasks.ask({...request,operation:'private-ok2'});
+  assert.deepEqual(visible(),['ERROR','ERROR','ERROR','INFO']);
+  assert.equal(records.find(r=>r.event==='agent-task.recovered').fields.count,1);
+  for (const name of ['AbortError','TimeoutError']) {
+    const controller = new AbortController();
+    client.onPrompt = ()=>{
+      setImmediate(()=>controller.abort(new DOMException('private-reason',name)));
+      return ok();
+    };
+    await assert.rejects(tasks.ask({...request,operation:name,signal:controller.signal}));
+  }
+  assert.deepEqual(visible(),['ERROR','ERROR','ERROR','INFO','WARN']);
+  assert.equal(records.at(-1).fields.kind,'unknown');
+  assert.doesNotMatch(JSON.stringify(records),/private-/);
+});
+
+function fixture(t, {capabilities = DSH_AGENT_CAPABILITIES,maxLines,logs} = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(),'agent-conversation-'));
   const file = path.join(dir,'tasks.sqlite');
   const openLedger = ()=>createTokenLedger({file:path.join(dir,'usage.jsonl'),maxLines});
@@ -56,7 +120,7 @@ function fixture(t, {capabilities = DSH_AGENT_CAPABILITIES,maxLines} = {}) {
   function restart({reloadLedger=false}={}) {
     tasks?.close();
     if (reloadLedger) ledger=openLedger();
-    tasks = createPluginAgentTasks({file,port,events,selection:()=>({...pick}),
+    tasks = createPluginAgentTasks({file,port,events,logs,selection:()=>({...pick}),
       workspace:(id,title)=>({id,title,root:id}),occupied:id=>id==='chat',
       usage:(item,owner)=>ledger.ingestTaskSample(item,owner)});
     return tasks;
@@ -385,6 +449,7 @@ test('桥接真实选择与派发使用独立会话，未就绪不提前建工�
   };
   const result = await deps.askAgent({...request,taskBinding:deps.agentTaskBinding(),signal:AbortSignal.timeout(1500)});
   assert.equal(result.text,'answer');
+  assert.ok(!(await bridge.logRows()).some(row=>row.message.includes('Agent 任务')));
   assert.ok(bridge.workspaceStore.list().some(item=>!item.hidden && item.id==='plugin-indexer' && item.title===request.label));
   assert.equal(info().sessionId,undefined);
   assert.equal(bridge.learnerWaiters.size,0);

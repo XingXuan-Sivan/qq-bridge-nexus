@@ -122,12 +122,18 @@ await test('明确拒收后只续发剩余步骤，旧句柄不能被其他会�
   assert.equal(receipt.status,'failed');
   assert.equal(receipt.sent,1);
   assert.equal(receipt.retryable,true);
+  const [failure] = await h.logEvents('outbox-failures');
+  assert.equal(failure.handle,handle);
+  assert.equal(failure.sent,1);
   assert.ok(!JSON.stringify(receipt).includes('第一条'));
   assert.equal((await post('/api/outbox/retry',{key:'qq:group:999',handle})).status,403);
   assert.equal((await post('/api/outbox/retry',request)).status,200);
   await h.flushOutbox();
   assert.equal((await post('/api/outbox/retry',request)).status,409);
   assert.equal((await post('/api/outbox/status',request)).json.sent,2);
+  const receipts = await h.logEvents('delivery.receipt');
+  assert.deepEqual(receipts.map(row => row.count).sort(),[1,2]);
+  assert.ok(receipts.every(row => row.planned === 2 && row.handle === handle));
   assert.equal(sent.filter(isSend).length,3);
   assert.deepEqual(sent.filter(isSend)[1].body,sent.filter(isSend)[2].body);
 });
@@ -156,6 +162,9 @@ await test('网关没有明确回执时不能用句柄重放', {uncertain:true},
   await h.flushOutbox();
   const request = {key:KEY,handle};
   assert.equal((await post('/api/outbox/status',request)).json.status,'unknown');
+  const [row] = await h.logRows('outbox-failures');
+  assert.equal(row.attributes.status,'unknown');
+  assert.match(row.message,/结果未知/);
   assert.equal((await post('/api/outbox/retry',request)).status,409);
   assert.equal(sent.filter(isSend).length,1);
 });
@@ -337,16 +346,58 @@ await test('引用开着时正常带引用，并记一条 kept', async ({ h, st,
   assert.ok(rows.some((row) => row.key === h.logRef(KEY) && row.quote === 'kept'), '台账记 kept');
 });
 
-await test('投递失败进台账，句柄仍然算已受理', { failFetch: true }, async ({ h, post }) => {  const res = await post('/api/outbox/say', { key: KEY, messages: ['发不出去'] });
+await test('合并分段只留长度，成功投递只有一条常规日志', { scheduling:{ delivery:{ mergeHalves:true } } }, async ({h,post,sent}) => {
+  const messages = ['仅供收件人的', '秘密短句？'];
+  const {json:{handle}} = await post('/api/outbox/say', {key:KEY,messages});
+  await h.flushOutbox();
+  assert.equal(sent.filter(isSend).length, 1);
+  assert.ok(JSON.stringify(sent.find(isSend).body).includes(messages.join('')));
+  const rows = await h.logRows();
+  const merges = rows.filter(row => row.event === 'split-merges');
+  assert.equal(merges.length, 1);
+  assert.equal(merges[0].level, 'DEBUG');
+  assert.equal(merges[0].attributes.prevChars, messages[0].length);
+  assert.equal(merges[0].attributes.nextChars, messages[1].length);
+  const receipts = rows.filter(row => row.event === 'delivery.receipt');
+  assert.equal(receipts.length, 1);
+  assert.equal(receipts[0].level, 'INFO');
+  assert.equal(receipts[0].attributes.handle, handle);
+  assert.equal(receipts[0].attributes.count, 1);
+  assert.equal(receipts[0].attributes.planned, 1);
+  assert.equal(rows.filter(row => ['outbox','delivery'].includes(row.component) && row.level === 'INFO').length, 1);
+  assert.doesNotMatch(JSON.stringify(rows), /仅供收件人|秘密短句/);
+  assert.ok(!receipts[0].message.includes(KEY));
+});
+
+await test('投递失败只告警一次，回执统计不包含平台报错原文', { failFetch: true }, async ({ h, post }) => {
+  const res = await post('/api/outbox/say', { key: KEY, messages: ['发不出去'] });
   assert.equal(res.status, 200, '失败必须发生在句柄之后');
   const handle = res.json.handle;
-  await waitFor(async () => (await h.logEvents('outbox-failures')).length, { label:'失败记录' });
+  await h.flushOutbox();
   const rows = await h.logEvents('outbox-failures');
   assert.equal(rows.length, 1);
   assert.equal(rows[0].handle, handle);
   assert.equal(rows[0].key, h.logRef(KEY));
   assert.equal(rows[0].status, 'failed');
-  assert.match(String(rows[0].error), /gateway down|OneBot/i);
+  assert.equal(rows[0].code, 'outbound_failed');
+  const all = await h.logRows();
+  const alerts = all.filter(row => ['ERROR','WARN'].includes(row.level) &&
+    ['outbox','outbox-failures','delivery'].includes(row.component));
+  assert.deepEqual(alerts.map(row => row.event), ['outbox-failures']);
+  const receipt = all.find(row => row.event === 'delivery.receipt');
+  assert.equal(receipt.level, 'DEBUG');
+  assert.equal(receipt.attributes.handle, handle);
+  assert.equal(receipt.attributes.count, 0);
+  assert.equal(receipt.attributes.planned, 1);
+  assert.doesNotMatch(JSON.stringify(all), /gateway down|发不出去/);
+});
+
+await test('普通回复的失败日志也仅记录安全原因码', { failFetch:true }, async ({ h }) => {
+  await h.sendToQQ(KEY, '私密回复');
+  const [row] = await h.logRows('outbox-failures');
+  assert.equal(row.attributes.code, 'outbound_failed');
+  assert.equal(row.attributes.key, h.logRef(KEY));
+  assert.doesNotMatch(JSON.stringify(row), /gateway down|私密回复|qq:group:456/);
 });
 
 await test('投递失败会把一条回执写进入站流，下一回合的 snapshot 能读到', { failFetch: true }, async ({ post }) => {

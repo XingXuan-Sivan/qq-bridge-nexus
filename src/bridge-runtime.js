@@ -3014,7 +3014,7 @@ let mediaSweepTimer = null;
       .map(binding=>binding?.sessionId).filter(Boolean)));
   try {
     pluginTasks = createPluginAgentTasks({
-      file:path.join(STATE_DIR,'plugin-agent-tasks.sqlite'), port:agentPort, events:agentEvents, log,
+      file:path.join(STATE_DIR,'plugin-agent-tasks.sqlite'), port:agentPort, events:agentEvents, logs:runtimeLogs,
       selection:() => {
         const model = platformModelView();
         const preset = agentPlatformInjectsPreset() && normalizeAgentPresetMode(cfg.agentPreset?.default) === 'injected'
@@ -3923,7 +3923,7 @@ let mediaSweepTimer = null;
     const replyTexts = turnReplyTexts.get(key) ?? [];
     turnReplyTexts.delete(key);
     if (settledRow) {
-      runtimeLogs.record('turn.settled', { key, sessionId, turnId:settledRow.turnId, terminal:turn.terminal, via }, key + ' 回合结束' + ({ silent:'，保持沉默', deferred:'，已安排延后回复', replied:'，已回复' }[turn.terminal] ?? ''));
+      runtimeLogs.record('turn.settled', { key, sessionId, turnId:settledRow.turnId, terminal:turn.terminal, via }, '回合结束' + ({ silent:'，保持沉默', deferred:'，已安排延后回复', replied:'，已回复' }[turn.terminal] ?? ''));
       const wake = lastWakeBlocks.get(sessionId);
       lastWakeBlocks.delete(sessionId);
       turnArchive.record({
@@ -9753,6 +9753,7 @@ let mediaSweepTimer = null;
         pendingDeliveries.get(identity).add(handle);
       },
       plan: {
+        turnId: receiptTurn,
         messages: items.map((item) => item.text),
         media: media ? { type: mediaType, source: media.id ?? (media.url ? 'url' : 'workspace') } : null,
         reactions,
@@ -9760,8 +9761,11 @@ let mediaSweepTimer = null;
       onSettled: (outcome) => {
         pendingDeliveries.get(identity)?.delete(handle);
         const count = outcome.offset + outcome.sent.length;
-        runtimeLogs.record('delivery.receipt', { key, turnId:receiptTurn, count,
-          planned:steps.length }, key + ' 平台已接收 ' + count + ' / ' + steps.length + ' 项发送请求', count===steps.length ? 'INFO' : 'WARN');
+        // 失败由队列回灌并告警，回执只留统计供回合追踪。
+        runtimeLogs.record('delivery.receipt', {
+          key, turnId:receiptTurn, handle, status:outcome.status, count, planned:steps.length,
+          textCount:items.length, mediaCount:media ? 1 : 0, actionCount:reactions.length,
+        }, `平台已接收 ${count} / ${steps.length} 项发送请求`, outcome.ok ? 'INFO' : 'DEBUG', outcome.ok, true);
         const textRows = outcome.sent
           .map((entry, index) => (steps[outcome.offset + index]?.kind === 'text'
             ? { messageId: entry.messageId ?? null, at: Date.now(), text: steps[outcome.offset + index].text }
@@ -9779,8 +9783,6 @@ let mediaSweepTimer = null;
         st.lastActionAt = Date.now();
         st.wakeConfig.noActionCount = 0;
         saveSocialV2State();
-        log(`[outbox] ${key} 句柄 ${handle} 投递完成：文本 ${items.length} 条、媒体 ${media ? 1 : 0} 个、动作 ${reactions.length} 个`);
-        appendActivity(`${key} [outbox] 句柄 ${handle} 投递完成`);
         if ((items.length || media) && (!identity || turns.get(key)?.identity === identity || !turns.get(key)) &&
             wakeScheduler.stateOf(key).leaveEpoch === leaveEpoch) {
           wakeScheduler.spoke(key);
@@ -9821,14 +9823,9 @@ let mediaSweepTimer = null;
    */
   function notifyOutboxFailure(failure) {
     const { key, handle, error } = failure;
-    const plan = failure.plan ?? {};
-    noteOutboxFailure(key, handle, error, {
-      status: failure.status,
-      attempt: failure.attempt,
-      sent: (failure.offset ?? 0) + (failure.sent?.length ?? 0),
-      messages: plan.messages ?? [],
-      media: plan.media ? { type: plan.media.type, source: plan.media.source } : null,
-      reactions: plan.reactions ?? [],
+    const sent = (failure.offset ?? 0) + (failure.sent?.length ?? 0);
+    noteOutboxFailure(key, '消息', error, {
+      handle, turnId:failure.plan?.turnId, status:failure.status, attempt:failure.attempt, sent,
     });
     try {
       inboxLog.append(key, {
@@ -9836,11 +9833,11 @@ let mediaSweepTimer = null;
         // 入站事件的时间戳统一是毫秒数（normalizeInboxEvent 用 Number 收）。
         at: Date.now(),
         actor: { id: 'bridge', name: '桥接' },
-        body: [{ type: 'notice', text: `发送句柄 ${handle} 状态 ${failure.status}，已确认 ${(failure.offset ?? 0) + (failure.sent?.length ?? 0)} 步。` +
+        body: [{ type: 'notice', text: `发送句柄 ${handle} 状态 ${failure.status}，已确认 ${sent} 步。` +
           (failure.status === 'failed' ? '可查回执后续发未成功部分。' : '请核对结果，勿自动重发。') }],
       });
-    } catch (inboxError) {
-      log(`[outbox] 失败事件回灌失败：${inboxError?.message ?? inboxError}`);
+    } catch {
+      log(`[outbox] 句柄 ${handle} 的失败通知未能写进入站流`);
     }
   }
   function redactKnownTokensOnly(text) {
@@ -9906,7 +9903,7 @@ let mediaSweepTimer = null;
         } catch (error) {
           lastSendFailed.set(key, true);
           if (error?.code === 'outbound_blocked' || error?.code === 'outbound_dropped') return;
-          log(`QQ 发送失败 (${key}):`, error?.message ?? error);
+          noteOutboxFailure(key, '回复', error);
         }
       },
     }));
@@ -9932,7 +9929,7 @@ let mediaSweepTimer = null;
       try {
         await sendAction(key, [{ type: 'text', data: { text: part } }], { timeoutMs: SEND_TIMEOUT_MS, origin: 'notice' });
       } catch (error) {
-        log(`系统通知发送失败 (${key}):`, error?.message ?? error);
+        noteOutboxFailure(key, '系统通知', error);
       }
     }
   }
@@ -9956,7 +9953,7 @@ let mediaSweepTimer = null;
           await sendAction(ownerKey, [{ type: 'text', data: { text: part } }], { timeoutMs: SEND_TIMEOUT_MS, origin: 'notice' });
         } catch (error) {
           sent = false;
-          log(`管理通道发送失败 (owner):`, error?.message ?? error);
+          noteOutboxFailure(ownerKey, '管理通知', error);
         }
       },
     }));
@@ -10152,13 +10149,16 @@ let mediaSweepTimer = null;
     return sendPreparedSegments(key, bundle, { timeoutMs, beforeDispatch });
   }
 
-  /**
-   * 出站失败台账：say 在投递前就把句柄返回给模型，媒体/文本的失败没有同步回包的通道，
-   * 所以落一条 JSONL 并打日志，让「说了但没发出去」可查（模型下回合看事件流时也能对上句柄）。
-   */
-  function noteOutboxFailure(key, handle, error, extra = {}) {
-    const record = { at: new Date().toISOString(), key, handle, error: error?.message ?? String(error), ...extra };
-    runtimeLogs.record('outbox-failures', record, '消息投递失败', 'ERROR', true);
+  // 平台错误可能回显聊天正文和附件地址，运行日志只记录已知错误码和投递进度。
+  function noteOutboxFailure(key, subject, error, details = {}) {
+    const status = details.status ?? deliveryStatusOf(error) ?? 'cancelled';
+    const code = ['outbound_failed','outbound_unknown','outbound_dropped','outbound_blocked',
+      'delivery_cancelled','ETIMEDOUT','ECONNRESET','ECONNREFUSED','ENOENT','EACCES'].includes(error?.code)
+      ? error.code : undefined;
+    const reason = status === 'cancelled' ? '已取消' : status === 'unknown' ? '结果未知，请核对回执后再发送'
+      : code === 'outbound_failed' ? '被平台拒绝' : '失败';
+    runtimeLogs.record('outbox-failures', { key, status, code, ...details },
+      subject + '投递' + reason, status === 'cancelled' ? 'WARN' : 'ERROR');
   }
 
   /**
@@ -10168,13 +10168,13 @@ let mediaSweepTimer = null;
   function noteSplitMergesV2(key, merges) {
     const at = new Date().toISOString();
     try {
-      for (const merge of merges) {
-        runtimeLogs.record('split-merges', { at, key, ...merge }, '合并相邻消息分段', 'DEBUG', true, true);
+      for (const { prev, next } of merges) {
+        runtimeLogs.record('split-merges', { at, key, prevChars:prev.length, nextChars:next.length },
+          '合并相邻消息分段', 'DEBUG', true, true);
       }
-    } catch (error) {
-      log(`[outbox] 拆句台账写入失败：${error?.message ?? error}`);
+    } catch {
+      log('[outbox] 拆句台账写入失败');
     }
-    log(`[outbox] ${key} 合并被拆开的半句 ${merges.length} 处：${merges.map((m) => `${m.prev}＋${m.next}`).join(' / ')}`);
   }
 
   function acceptImageBuffer(buf, label = '图片') {
@@ -12265,7 +12265,7 @@ let mediaSweepTimer = null;
       runExchanges: wakeScheduler.stateOf(key).runExchanges,
       continuity: Boolean(opts.continuity),
     });
-    runtimeLogs.record('turn.accepted', { key, sessionId, turnId, reason:opts.wakeReason }, key + ' 模型已受理请求');
+    runtimeLogs.record('turn.accepted', { key, sessionId, turnId, reason:opts.wakeReason }, '模型已受理请求');
     if (behavior.delivery.ack && opts.wakeReason && !opts.silent && sendAllowed(key)) {
       try { await sendToQQ(key, String(behavior.delivery.ack)); }
       catch (error) { log(`⚠️ 回执发送失败 ${key}：${error?.message ?? error}`); }
@@ -13973,7 +13973,7 @@ let mediaSweepTimer = null;
       noteWakeBudget({ key, sessionId, reason, kind: 'midturn', outcomes, totalChars: text.length,
         nodes: assembled.report.nodes });
       turns.touch(key);
-      runtimeLogs.record('turn.append', {key,count,reason}, key + ' 已向当前回合追加 ' + count + ' 条消息');
+      runtimeLogs.record('turn.append', {key,turnId:turnLog.turnIdOf(sessionId),count,reason}, '已向当前回合追加 ' + count + ' 条消息');
       return true;
     } catch (error) {
       noteSchedulingEvent('inject', { key, reason, ok: false, error: String(error?.message ?? error) });

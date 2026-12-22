@@ -38,6 +38,29 @@ const verified = value => ['isolatedContext','noTools','visibleWorkspace','exclu
 const terminal = new Set(['failed','cancelled','expired']);
 const shortRef = id => id.slice(0,24);
 
+const taskStages = {
+  sending:'正在发送', accepted:'已受理', running:'运行中', completed:'已完成', cancelled:'已取消',
+  failed:'执行失败', unknown:'暂时无法确认执行结果', expired:'回执已失效', violation:'会话状态异常，已取消任务',
+};
+
+function reportTransition(logs, row) {
+  // 用途名不含点，按末尾分隔符拆出插件标识。计费键不作为会话键传给日志。
+  const separator = row.key.lastIndexOf('.');
+  const pluginId = row.key.slice('plugin:direct:'.length,separator);
+  const purpose = row.key.slice(separator+1);
+  const kind = row.status === 'cancelled' && row.violation ? 'violation' : row.status;
+  const fields = { pluginId, purpose, kind, model:row.model, taskRef:row.executionRef.slice(-8),
+    elapsedMs:Math.max(0,Date.now()-row.started) };
+  const title = `插件 ${pluginId} 的 Agent 任务（${purpose}）`;
+  if (['failed','unknown','expired','violation'].includes(kind)) {
+    logs.fail('agent-task.error',fields,title+taskStages[kind],kind === 'failed' ? 'ERROR' : 'WARN');
+    return;
+  }
+  logs.record('agent-task.'+kind,fields,title+taskStages[kind],'DEBUG');
+  if (kind === 'completed') logs.recover('agent-task.error',fields,title+'已恢复正常');
+}
+
+
 // 不允许读取旧索引失败后建空索引重新付费。使用独立唯一约束阻断跨插件复用同一对话。
 function openIndex(file) {
   for (const suffix of ['', '-journal','-wal','-shm']) {
@@ -109,7 +132,7 @@ async function bounded(promise,ms = 3000) {
  * readTask 必须按 requestId 取原始回执，不能返回会话末条消息。
  */
 export function createPluginAgentTasks({file,port,events,selection,workspace,occupied,
-  usage = () => {}, log = () => {}}) {
+  usage = () => {}, logs}) {
   const waiting = new Map();
   const releasing = new Map();
   const live = new Set();
@@ -155,9 +178,12 @@ export function createPluginAgentTasks({file,port,events,selection,workspace,occ
 
   function transition(row, status) {
     if (terminal.has(row.status)) return;
+    const changed = row.status !== status;
     row.status = status;
     store.save(row);
-    log(`Agent 任务 ${row.executionRef.slice(-8)} ${status} ${row.model} ${Date.now()-row.started}ms`);
+    if (logs && changed) {
+      try { reportTransition(logs,row); } catch { /* 日志通道异常不能使已落盘的任务重试。 */ }
+    }
   }
 
   function sessionRow(sessionId) {

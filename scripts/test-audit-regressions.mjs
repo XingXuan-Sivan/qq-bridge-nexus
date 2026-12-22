@@ -66,7 +66,7 @@ async function withServer(h, run) {
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 // ── R2. 发送失败：先回句柄，失败落台账 ─────────────────────
-await test('R2 say 失败不阻塞回合：先回句柄，失败进台账并保留网关原因', async () => {
+await test('R2 say 失败不阻塞回合：先回句柄，失败进台账并保留拒收原因码', async () => {
   const h = await bridgeHarness({
     globals: {
       fetch: async () => ({ ok: false, status: 500, json: async () => ({ status: 'failed', retcode: 100, wording: 'gateway down' }) })
@@ -98,8 +98,8 @@ await test('R2 say 失败不阻塞回合：先回句柄，失败进台账并保�
     assert.equal(rows[0].handle, handle);
     assert.equal(rows[0].key, h.logRef('qq:group:456'));
     assert.equal(rows[0].status, 'failed');
-    assert.match(String(rows[0].error ?? ''), /gateway down|OneBot/i, `台账里的错误要可读，实际：${rows[0].error}`);
-    assert.ok(!/st is not defined/.test(String(rows[0].error ?? '')), '不得泄露作用域错误');
+    assert.equal(rows[0].code, 'outbound_failed');
+    assert.doesNotMatch(JSON.stringify(rows[0]), /gateway down|st is not defined/);
   } finally { await h.close(); }
 });
 

@@ -22,5 +22,5 @@ export function schedulingLog(kind, fields) {
   } else if (kind === 'deliver') {
     message = `准备唤醒模型，距最近一条消息 ${fields.latencyMs} 毫秒`;
   } else if (kind === 'inject' || kind === 'directOverflow') level = 'WARN';
-  return { level, message: fields.key ? fields.key + ' ' + message : message };
+  return { level, message };
 }

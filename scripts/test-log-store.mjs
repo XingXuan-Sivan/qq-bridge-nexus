@@ -210,6 +210,7 @@ test('文本终端按显示列对齐中文、组合字符和表情后的续行',
 
 test('空回看不刷屏，同类异常汇总，不同原因立即记录',()=>{
   assert.equal(schedulingLog('run_check',{open:false}).level,'TRACE');
+  assert.doesNotMatch(schedulingLog('deliver',{key:'secret',latencyMs:12}).message,/secret/);
   assert.match(schedulingLog('run_check',{open:true,pending:2}).message,/2 条/);
   assert.match(schedulingLog('pace',{action:'hold',code:'pace_skip'}).message,/沉默/);
   let time = 0;

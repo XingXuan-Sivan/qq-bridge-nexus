@@ -9,8 +9,10 @@ export const logRef = value => createHash('sha256').update(String(value)).digest
 // 同一对象的连续故障按原因汇总。每次真实失败仍由业务层处理。
 export function incidentLog(record, now = Date.now) {
   const active = new Map();
-  function fail(event, fields, message) {
-    const key = JSON.stringify([event, fields.key, fields.serviceId, fields.pluginId]);
+  const incidentKey = (event, fields) => JSON.stringify([event, fields.key, fields.serviceId,
+    fields.pluginId, fields.purpose, fields.model]);
+  function fail(event, fields, message, level = 'ERROR') {
+    const key = incidentKey(event,fields);
     const cause = JSON.stringify([fields.code, fields.kind, message]);
     const previous = active.get(key);
     if (previous?.cause === cause) {
@@ -18,13 +20,13 @@ export function incidentLog(record, now = Date.now) {
       if (now() - previous.at < 60000) return;
       record(event, { ...fields, count: previous.count }, message + '（重复 ' + previous.count + ' 次）', 'WARN', true);
     } else {
-      record(event, fields, message, 'ERROR', true);
+      record(event, fields, message, level, true);
     }
     if (active.size >= 1024 && !previous) active.delete(active.keys().next().value);
     active.set(key, { cause, at:now(), count:0 });
   }
   function recover(event, fields, message) {
-    const key = JSON.stringify([event, fields.key, fields.serviceId, fields.pluginId]);
+    const key = incidentKey(event,fields);
     const prior = active.get(key);
     if (!prior) return;
     active.delete(key);

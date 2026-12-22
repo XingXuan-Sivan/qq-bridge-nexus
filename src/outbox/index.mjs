@@ -255,8 +255,8 @@ export function createOutbox({
         if (step?.typing && typeof sendTyping === 'function' && typingOf?.(platform)) {
           try {
             await physical(platform, () => sendTyping({ key, platform, handle, index }));
-          } catch (error) {
-            log(`[outbox] ${key} 正在输入提示发送失败（不影响正文）：${error?.message ?? error}`);
+          } catch {
+            log(`[outbox] 句柄 ${handle} 的正在输入提示发送失败（不影响正文）`);
           }
         }
         const result = await physical(platform, () => {
@@ -284,23 +284,26 @@ export function createOutbox({
       }
       outcome = { ok: true, handle, sent, offset, status: 'delivered' };
       bump(key, 'done', 1);
-      try { onDone?.(outcome); } catch (error) { log(`[outbox] onDone 失败：${error?.message ?? error}`); }
+      try { onDone?.(outcome); } catch { log(`[outbox] 句柄 ${handle} 的成功回调失败`); }
     } catch (error) {
       // 发起调用之后，只有适配器明确确认未接收的失败才可重试。
       const code = error?.code;
       const blocked = cancelled || ['delivery_cancelled', 'outbound_blocked', 'outbound_dropped'].includes(code);
       const status = blocked ? 'cancelled' : dispatched ? classifySendError(error) : 'failed';
       try { storage?.fail(handle, status); }
-      catch (cause) { log(`[outbox] 回执写入失败 ${handle}：${cause.message}`); }
+      catch { log(`[outbox] 回执写入失败 ${handle}`); }
       outcome = { ok: false, handle, sent, offset, status, error };
       bump(key, 'failed', 1);
       const failure = { at: new Date(now()).toISOString(), key, handle, error, sent, offset, status, attempt: opts.resume?.attempts ?? 1, plan: opts.plan ?? null };
-      try { onFailure?.(failure); } catch (hookError) { log(`[outbox] onFailure 失败：${hookError?.message ?? hookError}`); }
-      log(`[outbox] ${key} 句柄 ${handle} 投递失败：${error?.message ?? error}`);
+      if (onFailure) {
+        try { onFailure(failure); } catch { log(`[outbox] 句柄 ${handle} 的投递失败回调异常`); }
+      } else {
+        log(`[outbox] 句柄 ${handle} 投递失败，已确认 ${offset + sent.length} 步`);
+      }
     } finally {
       bump(key, 'inflight', -1);
     }
-    try { opts.onSettled?.(outcome); } catch (error) { log(`[outbox] onSettled 失败：${error?.message ?? error}`); }
+    try { opts.onSettled?.(outcome); } catch { log(`[outbox] 句柄 ${handle} 的结算回调失败`); }
     return outcome;
   }
 
@@ -318,7 +321,7 @@ export function createOutbox({
         journal.accept({ ...opts.delivery, handle, key, total: steps.length });
       }
     }
-    try { opts.onAccepted?.(handle); } catch (error) { log(`[outbox] onAccepted 失败：${error.message}`); }
+    try { opts.onAccepted?.(handle); } catch { log(`[outbox] 句柄 ${handle} 的受理回调失败`); }
     bump(key, 'queued', 1);
     chainSeq.set(key, (chainSeq.get(key) ?? 0) + 1);
     const previous = sessions.get(key) ?? Promise.resolve();

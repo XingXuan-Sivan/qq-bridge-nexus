@@ -110,7 +110,7 @@
 
 | 文档 | 说明 | 更新 |
 | --- | --- | --- |
-| [日志与运维](<spec/OPS_SPEC.md>) | 「日志与运维」按顺序提供「日志」「对话」「运维操作」。 | 2026-12-19 |
+| [日志与运维](<spec/OPS_SPEC.md>) | 「日志与运维」按顺序提供「日志」「对话」「运维操作」。 | 2026-12-22 |
 
 ### 扩展
 
@@ -288,7 +288,7 @@
 
 | 文档 | 说明 | 更新 |
 | --- | --- | --- |
-| [日志与对话记录设计](<design/LOGS_AND_CONVERSATIONS.md>) | 桥接和控制中心共用运行日志读写契约。 | 2026-12-19 |
+| [日志与对话记录设计](<design/LOGS_AND_CONVERSATIONS.md>) | 桥接和控制中心共用运行日志读写契约。 | 2026-12-22 |
 | [人物库插件化：改动前基线](<design/PEOPLE_PLUGIN_BASELINE.md>) | 命令：npm run test:audit（jobs=4，175 个脚本） | 2026-12-15 |
 | [人物库从核心剥离：方案](<design/PEOPLE_PLUGIN_PLAN.md>) | 决议：提示词 A 方案（删核心 people 锚点，插件落插件区）；插件 id people；人物页 P3；配置项全部走插件 configSchema 自动… | 2026-12-10 |
 | [人物库插件化：接口与实施规格](<design/PEOPLE_PLUGIN_SPEC.md>) | 总方案见 PEOPLE_PLUGIN_PLAN.md；本文是当时的编码契约。 | 2026-12-12 |

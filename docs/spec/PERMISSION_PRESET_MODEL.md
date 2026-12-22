@@ -312,3 +312,11 @@
 
 > `scripts/check-profiles.mjs` 的断言清单仍是「行为引擎 / 行为类型 / 行为档案」三件套，0.4.2 删掉 `src/behaviors/`
 > 后该脚本无法运行（`ERR_MODULE_NOT_FOUND`），属代码侧待补项；预设与权限的契约以本文 §1 / §三 为准。
+
+## 请求级系统正文
+
+静态预设只存放可跨会话共用的规则。[AgentPort](../../src/agent-side/port.mjs) 的可选能力 `requestSystem({instance,sessionId})` 仅在同步明确返回 `true` 时可用。适配器须保证请求作用域、排队隔离、工具多步一致、结束或取消后自动失效，恢复、重连、重绑不能继承其他请求的版本。
+
+`prompt(sessionId, {content, requestId, system:{ref, version, nodes}})` 传入本次完整有序节点，每项为 `{id, version, text}`。空数组表示本次无系统正文。在途追加不更新系统段。执行体必须将文本按字面值装配，不覆盖基础指令、不跨请求累积。受理结果的 `systemReceipt:{requestId, ref, version}` 逐项匹配才确认系统装配。只返回 `ok` 不能确认系统段，也不能触发第二次发送。
+
+直通与插件任务不使用聊天系统正文。当前 DSH 不声明此能力，详见[实测边界](../design/WAKE_PROMPT_AND_RULE_REFRESH.md#93-本机-dsh-的判定)。

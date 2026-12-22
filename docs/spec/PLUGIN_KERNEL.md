@@ -321,3 +321,9 @@ builtin-plugins/<id>/          # 或 plugins/<id>/
 `before`、`after`、`id` 互斥，取非负安全整数。`ctx.conversations.subscribe(handler)` 返回取消函数，回调接收提交后的单条变更，不回放存量。通知受插件队列容量和生命周期约束。需要补读时按会话持久化游标，按 `id` 幂等处理，避免同时从 `onEvent` 收取相同对话。
 
 记录只读。`id` 是本机序号，`eventId` 标识事件，`ref` 是可用的平台消息标识。`sessionKey/address` 定位会话，`at/observedAt` 为记录时间的毫秒数和 ISO 表示。`role/turnId` 记录可用的角色快照和回合关联，`media` 只含描述。`direction/authorId/author/text` 供显示。业务处理读取 `type` 和 `data` 中的消息段、来源、时间、作者、引用或回执状态。`message.revoked` 只保留定位所需信息。允许缺失的字段不可用当前身份猜测。范围与保留期见[对话记录](OPS_SPEC.md#按会话查看对话)。
+
+## 提示词与人格的权限边界
+
+`prepare` 获得当前会话允许的角色引用、修订、名称与启用状态。宿主在媒体准备、插件取数和受理边界核对身份。正文由有权限的读取接口提供。插件写入人格后产生的修订不能自行获准进入系统层。
+
+插件的 `continuity` 声明同时参与独立续谈与在途追加。宿主补发独立规则不会扩大插件档案。插件挂接到平台节点时仍按自身的投递策略输出，不能把附带内容提升为系统指令。系统快照不向插件开放。详见[提示词结构](PROMPT_STRUCTURE.md)。

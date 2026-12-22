@@ -193,7 +193,7 @@ artifacts/                        # 各 Agent 平台的产物根（目录名 = a
 改完下一轮生效，不需要重启。文件里的 `<!-- section: … -->` 标记在读取时剥掉。
 
 两份正文分工固定：`mechanics.md` 讲「这是什么平台」（场景、认人、内容形态、平台限制），`style.md` 讲
-「用这个平台时怎么说话」（语感与策略）。注入时是两块独立的提示词（`core-mechanics` / `core-style`），互不覆盖。
+「用这个平台时怎么说话」（语感与策略）。注入时是两块独立的提示词（`mechanics` / `style`），互不覆盖。
 
 `behavior` 段与 `style.md` 在控制台「平台详情 › 行为与提示词」一处编辑
 （`GET/PUT /api/platforms/:id/behavior`），`writePlatformBehavior` 会同时写 `platform.yml` 的 `behavior`
@@ -246,7 +246,7 @@ configSchema: {}              # 扁平字段表，控制台画表单、注册表
 - 占位符：字符串值恰好等于 `${...}` 时整体替换（保留类型）；出现在句子中间时做文本插值。
   可用 `${compaction.thresholdChars}` / `${compaction.headChars}` / `${compaction.tailChars}` / `${persona}`。
 - `persona.header` 里**不得**出现「群聊 / 运维」「只读 / 完全访问」这类按会话变化的事实——那些由唤醒提示词的
-  `core-safety` 块在运行期按会话现值生成（`src/runtime/safety-prompt.mjs`）。
+  `safety` 块在运行期按会话现值生成（`src/runtime/safety-prompt.mjs`）。
 - 行里的 `persona` 与 `qq-tool-restrict` 不允许缺失，行 id 必须唯一，插件说明符必须是裸包名
   （`qq-agent-presets/qq-tool-restrict.mjs`；`./x.mjs` 会被按 profile 目录解析而装不上）。
 - ACP 侧没有这份文件：它不注入预设，`listPresets()` 动态读对端清单。
@@ -378,7 +378,6 @@ ACP 的声明面同形，`capabilities` 是 `['session', 'permission', 'models',
 | `config.json` 的 `behavior.default` | 已删除：没有全局默认行为，回落链的终点是内核 `DEFAULT_BEHAVIOR` |
 | `config.json` 的 `runtime.plans[]` | 已删除：三条轴直接记在会话档案里，不再有方案层 |
 | `config.json` 的 `tools`（38 键） | 平台声明 `profiles/platforms/<id>/platform.yml` 的 `actions` 段（`defaultOff` 里的能力位默认关闭） |
-| `config.json` 的 `role.maxInjectChars` / `limits.personaInjectChars` | `config.promptBlocks['core-persona'].maxChars`（注入块页） |
 | `state/social-v2.json` | `state/session-runtime.json`（会话运行态，含 `pace` 段） |
 | `profiles/plans/*.yml`（运行方案整层） | 已删除：行为进会话档案的 `behavior`，预设进 `agentPreset`，权限进 `permission` |
 
@@ -397,3 +396,7 @@ ACP 的声明面同形，`capabilities` 是 `['session', 'permission', 'models',
 - [FOLDER_MAP.md](./FOLDER_MAP.md)：目录地图
 - [INJECTION_PROFILE_CONFIG.md](../design/PROFILE_INJECTION_CONFIG.md)：注入块与提示词拼接
 - [archive/models/GLOBAL_CONFIG.md](../archive/models/GLOBAL_CONFIG.md)：三层配置与 `config.json` 键表（历史对照）
+
+## 会话规则配置
+
+平台提供机制与语感原文，核心按[节点契约](PROMPT_STRUCTURE.md)选择投递位置。全局 `prompt` 统一管理消息体量告警、自动折叠、刷新次数、人格上限与节点开关。每个会话重新核实执行体能力。会话单独覆盖的行为原文与平台默认不一致时通过消息提供。调度概率、名单及冷却仍归调度和会话策略管理。

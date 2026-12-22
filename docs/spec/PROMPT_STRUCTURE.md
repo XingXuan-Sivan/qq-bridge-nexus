@@ -1,8 +1,6 @@
-# 提示词结构契约（v3）
+# 提示词结构契约
 
-> 状态：**现行契约**（2026-12-08 起）。设计决策见 `docs/design/PROMPT_STRUCTURE_NODES.md`；可编码的字段/签名见 `docs/design/PROMPT_STRUCTURE_IMPLEMENTATION_SPEC.md`。两处与本文件冲突时，以本文件为准并同批修正。
->
-> 本文取代 2026-11 的旧实现稿 `docs/design/PROMPT_STRUCTURE_SPEC.md` 与旧方案 `PROMPT_STRUCTURE.md` 的设计部分；旧稿只作历史参考。
+[投递设计与隔离验证](../design/WAKE_PROMPT_AND_RULE_REFRESH.md) · [体量与回执](PROMPT_BUDGET.md) · [人格来源](PERSONA_PROVIDER.md)
 
 ## 1. 范围与术语
 
@@ -27,7 +25,7 @@
 | `deliver` | 否 | `custom` 时返回 `'full' \| 'ref' \| 'omit'`；非 `custom` 出现即报错。 |
 | `afterDeliver` | 否 | `custom` 投递成功后提交状态；非 `custom` 出现即报错。 |
 | `when` | 否 | `{ profiles?: Profile[], reasons?: string[] }`；缺省全档。 |
-| `delivery` | 否 | `{ channel?: 'auto'\|'system'\|'tool'\|'inject', mode?: 'full'\|'pull', fold?: 'auto'\|'full'\|'custom' }`。 |
+| `delivery` | 否 | `channel` 为 `context`、`tool`、`system` 或 `preset`，`mode` 为 `inject` 或 `pull`，`fold` 为 `auto`、`full` 或 `custom`。声明通道不授予系统权限。 |
 | `required` | 否 | 契约保留节点；注册时校验。 |
 
 节点注册只认上表字段；表外的键出现即注册失败。
@@ -63,7 +61,7 @@ notice → identity → persona → safety → mechanics → style → situation
 ```
 
 - 顶层顺序由锚点序列决定；`order` 只在同一父节点内生效。插件不分配顶层数字，统一进 `snapshot` 与 `resources` 之间的插件区，按 `pluginId` 排序；`after` 只能指向锚点或另一插件，未解析回落插件区并告警。
-- 节点必有归属：核心顶层节点即锚点；平台拥有自己的 `mechanics`/`style`；人格为 `preset`；插件顶层进插件区，或挂核心锚点 append（不能挂平台锚点/人格/其他插件）。
+- 核心注册 `persona`、`mechanics`、`style` 三个独立节点。平台声明机制和行为原文。插件顶层进插件区，挂接在宿主节点下时保留自身来源和投递约束。
 - 跨来源只能「并列」或「挂到锚点」，没有插进其他来源子树的语义。
 - `tag` 由路径决定：顶层节点 = `id`；子节点取祖先中 `section:true` 的最后一个；同层同名同 owner 才合并。节点 `id` 投影内唯一，跨来源重复直接报错。
 - 约束：深度 ≤ 3；`parent` 必须存在且同 owner（合法挂载除外）；成环/超深/重复 `id`/重复顶层 `tag` 由建树报错。
@@ -78,31 +76,20 @@ notice → identity → persona → safety → mechanics → style → situation
 
 ## 5. 装配
 
-`buildPromptTree` 选取本次档案的节点，取数后调用 `assemblePrompt({ tree, history, config, key, sessionId, ctx, fold, bootstrap, forceFull })`。装配器按树序渲染，计算投递计划并包装标签。返回 `text`、`report` 和 `commit()`，其中 `report.nodes` 是本轮明细。宿主受理成功才提交，预览不调用 `commit()`。
+`buildPromptTree` 选取本次档案的节点，取数后调用 `assemblePrompt({ tree, history, config, key, sessionId, ctx, fold, bootstrap, forceFull })`。装配器按树序渲染，计算投递计划并包装标签。返回 `text`、`system`、`report` 和 `commit()`，其中 `report.nodes` 是本轮明细。宿主受理成功才提交，预览不调用 `commit()`。
 
 正文分隔由装配器统一补 `\n\n`；节点不拼空行。空节点整段消失，不留空行。没有节点级长度上限、没有总量裁剪、没有按排序丢弃节点。
 
 ## 6. 投递与折叠
 
-普通唤醒选择 `wake` 和 `context`，段内新回合与在途追加共用 `continuity`。插件一次注册即可声明多个档案，取数阶段可以读取同一份角色和触发消息投影。计时器唤醒没有触发消息。`report` 可报告取数结果。
+[核心目录](../../src/runtime/prompt-core-nodes.mjs)定义节点和系统段的候选范围。[投递计划](../../src/runtime/prompt-delivery.mjs)与[装配器](../../src/runtime/prompt-assemble.mjs)一次生成消息、系统快照和报告。节点自身与子项分别决定位置，父节折叠不吞掉子项。子项不随父节提升到系统层。
 
-增量投递先核对会话、执行体上下文、人格版本、权限及节点渲染器。插件资料和自动折叠的叶节点与上次成功交付的正文相同时，报告标记 `unchanged`，字数为零。当前消息、必需节点和自定义投递逻辑保留。压缩和会话退役会清除增量记录。`empty` 表示无内容，排障时应与 `unchanged` 分开。其余节点接着执行以下折叠规则。
-
-- `fold` 三态：
-  - `full`：每轮全文，不记账；
-  - `auto`：系统台账按 `(key, sessionId, nodeId)` 记指纹与次数；指纹不变且未到强刷窗口 → `ref`；
-  - `custom`：节点 `deliver` 自判 `full/ref/omit`，系统只执行；`afterDeliver` 在投递成功后提交。
-- 强刷窗口：`prompt.refreshWakes` 次唤醒，或内部 12 小时兜底，或台账失效（压缩/清空）→ 下一次 `full`。
-- `autoFold=false` 只把 `auto` 节点强制为 `full`，`custom` 节点照旧（人格刷新不会被强制成每轮全文）。
-- 台账只存指纹，不存正文；旧 `prompt-block-state.json` 不迁移，启动时删除重建为 `prompt-structure.json`。
-
-### 长对话中的身份与规则恢复
-
-当前人格已投递后，按执行体受理的独立投递计数。第 5、10、15 次简短提醒角色名，第 20 次或最近单步输入相对基准增加至少 12,000 token 时，补充人格全文和启用的行为、平台规则。全文受理后重新计数。预览、失败重试和同轮分条均不增加次数。关闭人格注入时不发人格提醒。
-
-执行体确认上下文压缩完成后，下一次投递即使是续谈，也会尝试恢复上述核心内容。压缩时保留已读角色卡的指纹。若角色和正文未变，用「你仍然是……」提示延续身份。未设置角色时只说明当前状态。若角色或正文确有变化，优先通知换卡、修改或清除。恢复标记随会话保存，预览不消耗，读卡或成功投递后清除。
-
-节点开关和投递通道继续生效。续谈不会为此补发完整消息快照，也不会扩大插件参与的档案范围。旧上下文的迟到回执不能覆盖新台账。
+- 普通唤醒选择 `wake` 和 `context`。独立续谈选择 `continuity`，同时重新判断三项核心正文。回合内追加只选声明了 `continuity` 的节点，不推进独立投递次数。
+- 只对非直通、绑定有效、支持请求隔离的执行体考虑系统段。候选为 `mechanics`、`style` 和 `persona`。逐项检查开关、可见性、来源、权限与正文。会话覆盖的行为文本和未经确认的人格修订使用消息。执行体接口见[预设与权限](PERMISSION_PRESET_MODEL.md#请求级系统正文)。
+- 插件与可复用的动态内容在增量回合按执行会话、角色修订、权限、渲染器和正文去重。相同内容记为 `unchanged`。自定义投递由 `deliver` 返回 `full/ref/omit`，成功后只执行一次 `afterDeliver`。
+- 平台消息规则按原文指纹判断。首次、内容变化、恢复和到期时给全文。普通唤醒未变化时给短引用，独立续谈未变化时省略。已提供全文后，每次受理的独立投递推进窗口，满 `refreshWakes` 后下一次刷新。12 小时或单步输入较基准增长至少 12,000 token 也会触发刷新。关闭自动折叠只强制普通唤醒给全文。
+- 人格消息在首发、变化和恢复时带统一前言与有效正文。此后第 5、10、15 次只发前言，第 20 次或单步输入增长至少 12,000 token 时发整卡，并一同刷新启用的平台消息规则。平台节点单独到期不会触发发卡。人格在系统层时省略消息里的角色行与周期提醒。
+- 会话重建、确认压缩后重新核实规则。系统版本不能作为消息已读指纹。预览、拒绝受理、在途追加、迟到的旧修订回执均不能刷新当前人格。节点结果与用量定义见[体量契约](PROMPT_BUDGET.md)。
 
 ## 7. 全局配置
 
@@ -123,9 +110,9 @@ notice → identity → persona → safety → mechanics → style → situation
 | --- | --- | --- | --- |
 | `totalWarn` | 1000–100000 | 20000 | 装配后总量只告警，不裁剪。 |
 | `autoFold` | boolean | true | 自动折叠总开关。 |
-| `refreshWakes` | 1–10000 | 30 | 距上次全文的唤醒次数。 |
-| `personaInjectChars` | 1000–20000 | 8000 | 人格卡注入总量上限；人格卡由树外 provider 提供，不是节点属性。 |
-| `nodes.<id>.enabled` | boolean | true | 唯一节点配置；`required` 节点、`persona` 之外不接受其他键。 |
+| `refreshWakes` | 1–10000 | 30 | 距上次全文的独立投递次数。 |
+| `personaInjectChars` | 1000–20000 | 8000 | 两种投递位置共用的人格正文上限。 |
+| `nodes.<id>.enabled` | boolean | true | 仅可修改可切换节点的启用状态。 |
 
 平台资产由 `platform.yml` 的 `prompt.assets` 声明，不在 `config` 重复；`mechanics`/`style` 作为平台顶层节点，只写 `enabled`。
 
@@ -143,17 +130,16 @@ notice → identity → persona → safety → mechanics → style → situation
 ```text
 GET   /api/prompt/tree?profile=wake    → { profile, totalWarn, autoFold, refreshWakes, personaInjectChars, stats, nodes }
 PATCH /api/prompt/config               → { totalWarn?, autoFold?, refreshWakes?, personaInjectChars?, changes?: [{ id, enabled }] }
-GET   /api/prompt/preview?key=…&profile=… → { text, blocks, chars }
+GET   /api/prompt/preview?key=…&profile=… → { text, system, blocks, chars, key, profile, reason }
 ```
 
-- 节点 DTO 含 `id/parent/depth/source/label/tag/section/profiles/reasons/anchor/order/fold/required/enabled/switchable/switchReason/hasChildren`，不含本轮统计。
+- `profiles` 为声明档案，`paths` 为回合筛选范围，`channels` 为可用位置，`deliveries` 按路径汇总近期结果。预览通过 `system` 与 `text` 分开返回预计系统段和脱敏消息，不执行取数，不确认送达。
 - `switchable` 由后端按「深度 ≤2 且非插件内部且非 required」计算；前端不硬编码。
 - `PATCH` 原子：任一 `id` 未知、不可关、数值越界 → 422，整批不写；成功返回新树。
-- 旧 `/api/prompt-blocks`、`/api/prompt-preview` 已删除，不保留兼容路由。
 
 ## 10. 不变量与验收
 
-- 正文零 diff：核心与平台在同一输入下与 P0 前逐字节一致（golden 13 变体）；插件/people 差异另有 fixture 逐段核对。
+- `scripts/test-prompt-golden.mjs` 对时间与令牌归一化，再逐字核对 39 份输入的输出。
 - 标签：顶层 10 个框架节点出标签，插件顶层各一节；标签数不预设为 53。
 - 没有节点级上限、没有 `fit`/总量裁剪、没有因排序丢节点。
-- 人格 provider（`ctx.persona`）与提示词结构解耦：`persona.enabled` 只控注入开关，`personaInjectChars` 只控长度。
+- `prompt.nodes.persona.enabled` 控制人格注入，关掉它不改变会话分配或无关节点。

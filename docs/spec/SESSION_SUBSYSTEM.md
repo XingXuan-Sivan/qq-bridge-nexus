@@ -249,7 +249,7 @@ platform.yml 缺项 → 内核 DEFAULT_BEHAVIOR
 
 ### 5.3 执行指纹与重建
 
-指纹输入（顺序固定、可读）：`JSON.stringify(["session", preset, model?])`——会话的运行方式恒为 `session`，真正影响工具面的是挂的预设与模型；未指定会话级模型时不写空值进指纹，避免升级后旧绑定因数组长度变化被重建一次。
+[会话策略](../../src/session/policy.mjs)按运行模式、预设、可选模型和角色引用生成指纹。引用变化触发绑定隔离。相同引用的正文修订只影响下次规则投递，不单独重建会话。
 
 - `ensureChatModel` 的「已应用」缓存只用于省 RPC，**不再用于判断会话是否存活**。
 - 指纹变化 → 退役旧绑定 → 新建 DSH 会话 → 写入新指纹。
@@ -258,13 +258,11 @@ platform.yml 缺项 → 内核 DEFAULT_BEHAVIOR
 
 ### 5.4 平台话术与人格的落点
 
-平台话术只走**首轮前缀**，没有第二条通道：
+[提示词结构](PROMPT_STRUCTURE.md)在独立投递时为人格、机制和行为分别选取位置。执行体具备请求级隔离能力、当前绑定可核实且正文获准，才可使用系统段。直通会话不启用该能力，平台机制仍遵循直通可见性。当前 DSH 通过消息提供会话规则，预设不含动态角色正文。
 
-- `promptChannelOf()` 恒返回 `{ channel: 'prefix', requested: 'prefix', degraded: false }`。会话第一轮把平台话术整份放进唤醒消息，之后靠会话历史；台账在同一条对端会话内做指纹比对，内容没变时只给一行引用。
-- 执行体的 system prompt 不参与平台话术：那条通道只有部分执行体提供，用它会让同一份话术在两种执行体上落在不同位置，人格与边界的落点也会跟着漂。因此没有降级、没有 `degraded` 黄条。
-- 人格：注入模式下 `persona` 行（`@deepseek-ai/dsh-persona`，文本静态、与行为/权限无关）进系统提示词；直通模式不注入任何预设，人格与能力边界都走唤醒提示词块。
-- 能力边界：`buildSafetyPrompt({ permission, engine, chat, agentDefault })` 挂成唤醒块 `core-safety`（`slot: identity`、`priority: 95`）。文案按权限**条目名**给（`read-only` / `workspace-write` / `danger-full-access` / `auto` / `custom`），未知条目名只说「由执行体的沙箱与审批策略判定」——桥接拿不到目录项里的 sandbox/approval，这是刻意的取舍。
-- 送达方式：同一个块按 `平台调度的 `delivery.mode`` 追加「自动转发」（`true`：回合结束把最终文字发回去，工具已发过则跳过）/「工具发送」（`false`：只认发送工具）/ 会话内不提。
+- 消息内的规则以原文指纹判断，普通唤醒可用短引用，独立续谈只补到期或变化的内容。人格与平台彼此独立，时机见[刷新规则](PROMPT_BUDGET.md)。
+- 会话管理的 `persona.delivery` 区分无卡、停用、待核实、消息和已确认系统投递。管理员保存、安排刷新与执行体确认分别发生。
+- 能力边界由 `safety` 节点按权限与送达方式产生。工具发送、自动转发、管理员通道的权限与回执继续由实际发送链路执行。
 
 ### 5.5 Agent 平台与权限条目
 
@@ -272,7 +270,7 @@ platform.yml 缺项 → 内核 DEFAULT_BEHAVIOR
 
 | 端点 | 作用 |
 | --- | --- |
-| `GET /api/sessions/<key>/agent` | 会话详情「Agent 平台与执行体」块的唯一数据源：Agent 平台实例与 `instanceForeign`、`agentPreset`（`mode` / `value` / `options` / `catalogDefault`）、行为覆盖（有无会话级覆盖）、`promptChannel`、权限块。一条请求给全，页面不用为凑一块打四个接口；非 GET 一律 405 |
+| `GET /api/sessions/<key>/agent` | 会话详情「Agent 平台与执行体」块的唯一数据源：Agent 平台实例与 `instanceForeign`、`agentPreset`（`mode` / `value` / `options` / `catalogDefault`）、行为覆盖（有无会话级覆盖）、`requestSystem`、权限块。一条请求给全，页面不用为凑一块打四个接口；非 GET 一律 405 |
 
 **权限轴就是条目名透传**：值来自执行体权限目录（`permissionPresets.catalog()`），桥接不自建表、不映射等级。`/perm`、控制台 `PATCH /api/sessions/<key>/profile`、`/panic` 都会即时下发（`pinSessionPermission`），不再等下一次建会话。
 

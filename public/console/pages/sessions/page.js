@@ -1158,8 +1158,9 @@ function renderDetail(data) {
   const accessHint = `当前：被动行为 ${accessModeLabel(access?.passiveMode === 'deny' ? 'deny' : 'allow')}`
     + ` · 主动行为 ${accessModeLabel(access?.proactiveMode === 'deny' ? 'deny' : 'allow')}`
     + '。白名单默认拒绝、名单内允许；黑名单默认允许、名单内拒绝；名单内容在「配置 › 准入」里改。';
-  const personaHint = persona.resolved?.name && personaMode === 'inherit'
-    ? `当前实际使用：${persona.resolved.name}` : '';
+  const delivery = { disabled:'人格注入已关闭', pending:'下次投递时核实', message:'通过消息投递', system:'系统正文已确认' };
+  const personaHint = [persona.resolved?.name && `当前角色 ${persona.resolved.name}`, delivery[persona.delivery]]
+    .filter(Boolean).join(' · ');
 
   // 预设轴的选项：`inherit` 表示「跟随全局默认」，提示里把当前默认写清。
   const preset = data.agentPreset || {};

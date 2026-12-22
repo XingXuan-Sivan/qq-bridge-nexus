@@ -2532,8 +2532,11 @@ try {
       await memory.waitFor({ state: 'visible', timeout: 2000 });
     }
     assert.match(await memory.innerText(), /回合内追加 1\/2 · 未匹配/);
+    assert.equal(await page.locator('tr[data-id="persona"]').isVisible(), false);
     await page.click('#pbPreviewGo');
     await page.locator('#pbPreviewBody').getByText('未执行动态取数').waitFor({ timeout: 3000 });
+    assert.match(await page.locator('#pbPreviewBody').innerText(), /预计系统提示词[\s\S]*测试角色[\s\S]*本轮消息/);
+    assert.equal(await page.locator('#pbPreviewReason option[value="proactive"]').count(), 1);
     assert.equal(await page.locator('tr[data-id="notice.backfill"]').isVisible(), false, '不匹配的节点应隐藏');
     await page.selectOption('#pbProfileFilter', '');
   });

@@ -672,9 +672,9 @@ function fixturePromptTree(state) {
   const nodes = [
     { id: 'notice', parent: null, depth: 1, anchor: 'notice', order: 0, label: '前情提要', tag: 'notice', section: 'section', source: 'core', profiles: ['wake'], reasons: [], fold: 'full', required: false, enabled: enabled('notice'), switchable: true, switchReason: '', hasChildren: true },
     { id: 'notice.backfill', parent: 'notice', depth: 2, anchor: 'notice', order: 10, label: '补看消息', tag: 'notice', section: 'inline', source: 'core', profiles: ['wake'], reasons: [], fold: 'full', required: false, enabled: enabled('notice.backfill'), switchable: true, switchReason: '', hasChildren: false },
-    { id: 'persona', parent: null, depth: 1, anchor: 'persona', order: 0, label: '人格卡', tag: '', section: 'preset', source: 'persona', profiles: ['wake'], reasons: [], fold: 'custom', required: false, enabled: enabled('persona'), switchable: true, switchReason: '', hasChildren: false },
-    { id: 'mechanics', parent: null, depth: 1, anchor: 'mechanics', order: 0, label: '平台机制说明', tag: 'mechanics', section: 'section', source: 'platform:qq', profiles: ['wake'], reasons: [], fold: 'auto', required: false, enabled: enabled('mechanics'), switchable: true, switchReason: '', hasChildren: false },
-    { id: 'soulkit-memory', parent: null, depth: 1, anchor: 'plugin-zone', order: 0, label: 'Soulkit 记忆', tag: 'soulkit-memory', section: 'section', source: 'plugin:soulkit-memory', profiles: ['wake', 'continuity'], dynamic: true,
+    { id: 'persona', parent: null, depth: 1, anchor: 'persona', order: 0, label: '人格卡', tag: 'persona', section: 'section', source: 'core', profiles: ['wake'], paths:['wake','continuity'], channels:['message','system'], reasons: [], fold: 'custom', required: false, enabled: enabled('persona'), switchable: true, switchReason: '', hasChildren: false },
+    { id: 'mechanics', parent: null, depth: 1, anchor: 'mechanics', order: 0, label: '平台机制说明', tag: 'mechanics', section: 'section', source: 'core', profiles: ['wake'], paths:['wake','continuity'], channels:['message','system'], reasons: [], fold: 'auto', required: false, enabled: enabled('mechanics'), switchable: true, switchReason: '', hasChildren: false },
+    { id: 'soulkit-memory', parent: null, depth: 1, anchor: 'plugin-zone', order: 0, label: 'Soulkit 记忆', tag: 'soulkit-memory', section: 'section', source: 'plugin:soulkit-memory', profiles: ['wake', 'continuity'], paths:['wake','continuity','midturn'], dynamic: true,
       deliveries: { midturn: { attempts: 2, included: 1, last: { at: Date.now(), status: 'no-match', chars: 0 } } }, reasons: [], fold: 'full', required: false, enabled: enabled('soulkit-memory'), switchable: true, switchReason: '', hasChildren: false },
   ];
   return {
@@ -1129,6 +1129,7 @@ export async function startConsoleFixture({ port = 0, original = false, htmlPath
       if (path === '/api/prompt/tree' && method === 'GET') return json(fixturePromptTree(state));
       if (path === '/api/prompt/preview' && method === 'GET') {
         return json({ ok: true, key: url.searchParams.get('key') || '', profile: url.searchParams.get('profile') || 'wake',
+          system:[{ id:'persona', text:'<persona>测试角色</persona>' }],
           chars: 2880, text: '<bridge-context>\n<identity>\n会话令牌：<TOKEN>\n</identity>\n</bridge-context>',
           blocks: [{ id: 'soulkit-memory', tag: 'soulkit-memory', status: 'empty', chars: 0 }, { id: 'mechanics', tag: 'mechanics', status: 'full', chars: 88 }] });
       }

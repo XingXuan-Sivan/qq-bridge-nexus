@@ -66,6 +66,7 @@ function roleCardHtml(item) {
     icon: false,
     badges: [
       item.name === model.default && tag('默认', { type: 'success' }),
+      item.approved && tag('已确认修订', { title:'支持系统提示词的会话可使用这一版正文' }),
       ...item.sources.map(link => tag(link.label || link.plugin, { type: 'primary', title: '来源 · ' + (link.label || link.plugin) })),
     ],
     description: `${item.chars ?? '—'} 字符 · ${item.excerpt || '正文暂不可用。'}`,
@@ -104,7 +105,7 @@ async function refresh() {
       const links = card?.ref ? (data.links ?? []).filter((link) => link.ref === card.ref) : [];
       const sources = [...new Map(links.map(link => [link.plugin, link])).values()];
       return {
-        ...item, uid: item.name, ref: card?.ref, revision: card?.revision,
+        ...item, uid: item.name, ref: card?.ref, revision: card?.revision, approved:card?.approved,
         sources,
         // 多个来源都能筛到此卡，只有来源唯一时才提供同步操作。
         syncSource: links.length === 1 && links[0].sync ? links[0] : null,
@@ -152,7 +153,7 @@ function ensureEditor() {
       label: '人格提示词',
       className: 'field-block--stacked',
       html: '<textarea class="code-editor-field" id="personaText" rows="16"></textarea>',
-      hint: '定义人格的身份与说话方式，保存后生效。',
+      hint: '保存即确认这版正文。执行体支持时可用于系统提示词，其余会话通过消息接收。',
     },
   ], { columns: 1 });
   // 兼容既有测试与外部脚本：保留原来的块级 id（组件用 data-field-wrap 标记外层）。

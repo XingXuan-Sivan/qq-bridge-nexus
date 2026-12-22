@@ -7,6 +7,7 @@ import { esc, showConsoleToast } from '../../js/ui.js';
 import { dataTableHtml, initDataTables, tableHtml } from '../../components/table/table.js';
 import { bindSwitches, getSwitch, renderFields, setSwitch } from '../../components/form/form.js';
 import { onPageRefresh } from '../../js/router.js';
+import { tag } from '../../components/tag/tag.js';
 import { cardHtml } from '../../components/card/card.js';
 import { PROMPT_BLOCK_FIELDS } from './fields.js';
 
@@ -14,6 +15,8 @@ const SOURCE_LABEL = { core: '核心', persona: '人格', platform: '平台', pl
 const PROFILE_LABEL = { wake: '唤醒', context: '前置上下文', continuity: '段内续谈', midturn: '回合内追加' };
 const FOLD_LABEL = { auto: '自动折叠', full: '全量', custom: '自定义' };
 const STATUS_LABEL = {
+  planned: ['预计系统正文', 'tag tag--info'], pending: ['待确认', 'tag tag--warning'],
+  confirmed: ['系统已确认', 'tag tag--success'], reminder: ['短提醒', 'tag tag--info'],
   unchanged: ['内容未变'], 'no-trigger': ['无有效触发'], 'no-match': ['未匹配'], unbound: ['未绑定'],
   disabled: ['已停用'], unavailable: ['服务不可用'], timeout: ['超时'],
   injected: ['已带入'], truncated: ['已截断'], skipped: ['跳过'],
@@ -65,16 +68,15 @@ function enabledCell(row) {
 }
 
 function pathsOf(row) {
-  const profiles = row.profiles ?? ['wake'];
-  return profiles.includes('continuity') ? [...profiles, 'midturn'] : profiles;
+  return row.paths ?? row.profiles;
 }
 
 function recentCell(row) {
   return pathsOf(row).map((path) => {
     const counts = row.deliveries?.[path];
     if (!counts?.last) return '';
-    const { at, status, chars } = counts.last;
-    const tip = `${new Date(at).toLocaleString()} · ${Number(chars)} 字`;
+    const { at, status, chars, systemChars } = counts.last;
+    const tip = `${new Date(at).toLocaleString()} · 消息 ${Number(chars)} 字${systemChars ? ` · 系统 ${Number(systemChars)} 字` : ''}`;
     return `<div class="meta" title="${esc(tip)}">${esc(PROFILE_LABEL[path] || path)} ${Number(counts.included)}/${Number(counts.attempts)} · ${esc(STATUS_LABEL[status]?.[0] || status)}</div>`;
   }).join('') || '<span class="meta">暂无记录</span>';
 }
@@ -85,8 +87,10 @@ function profilesCell(row) {
 }
 
 function deliveryCell(row) {
-  const fold = FOLD_LABEL[row.fold] || row.fold || '全量';
-  return `<span class="tag">${esc(fold)}</span>`;
+  if (row.channels?.includes('pull')) return tag('按需读取');
+  const label = row.id === 'persona' ? '按角色刷新' : FOLD_LABEL[row.fold] || row.fold;
+  return tag(label, { title: row.channels?.includes('system')
+    ? '支持按请求提供系统正文，实际位置取决于会话能力与授权' : '消息投递' });
 }
 
 function rowHtml(row) {
@@ -302,12 +306,14 @@ function previewNodesTable(nodes) {
     dynamic.has(node.id) && node.status === 'empty'
       ? '<span class="tag">未执行动态取数</span>'
       : `<span class="${(STATUS_LABEL[node.status] || ['', 'tag'])[1]}">${esc((STATUS_LABEL[node.status] || [node.status || ''])[0])}</span>`,
-    `<span class="meta">${Number(node.chars) || 0}</span>`,
+    esc(node.channel === 'system' ? '系统' : node.chars ? '消息' : '—'),
+    Number(node.systemChars || node.chars) || 0,
   ]);
   return `<div class="u-mt-12">${tableHtml([
     { label: '节点', width: '260' },
     { label: '标签', width: '120' },
     { label: '状态', width: '110' },
+    { label: '预计位置', width: '96' },
     { label: '字数', width: '80' },
   ], rows)}</div>`;
 }
@@ -332,9 +338,13 @@ async function preview() {
     const tone = threshold > 0
       ? (chars > threshold ? '<span class="tag tag--warning">超过告警阈值</span>' : '<span class="tag tag--success">未超告警阈值</span>')
       : '';
-    if (msg) msg.textContent = `已生成：${chars} 字`;
-    body.innerHTML = `<div class="row"><span class="tag">${esc(PROFILE_LABEL[result.profile] || result.profile || profile)}</span><span class="tag">${chars} 字</span><span class="tag">阈值 ${threshold > 0 ? esc(`${threshold} 字`) : '不告警'}</span>${tone}<span class="tag">${esc(result.key || key)}</span></div>
-      <pre class="code-area pb-preview-text">${esc(result.text || '')}</pre>
+    const system = result.system.map(node => node.text).join('\n');
+    const pull = payload.nodes.filter(row => row.channels?.includes('pull') && row.effectiveEnabled);
+    if (msg) msg.textContent = `本轮消息 ${chars} 字`;
+    body.innerHTML = `<div class="row">${tag(PROFILE_LABEL[result.profile] || profile)}${tag(result.key || key)}${tone}</div>
+      ${system ? `<h4>预计系统提示词</h4><pre class="code-area pb-preview-text">${esc(system)}</pre>` : ''}
+      <h4>本轮消息</h4><pre class="code-area pb-preview-text">${esc(result.text)}</pre>
+      ${pull.length ? `<div class="row">可按需读取 ${pull.map(row => tag(row.label)).join('')}</div>` : ''}
       ${previewNodesTable(result.blocks)}`;
   } catch (error) {
     if (msg) msg.textContent = `生成失败：${error?.message || '未知错误'}`;
@@ -357,7 +367,7 @@ function renderCards() {
     }),
     cardHtml({
       title: '按会话预览',
-      description: '静态预览不会执行动态取数，也不会记账。记忆等动态内容请在上表核对实际投递。',
+      description: '按当前会话预计下一轮内容。令牌已隐藏，动态取数和媒体处理仅在实发时执行。最近投递结果见上表。',
       body: `<div data-prompt-blocks-fields="preview"></div>
       <div data-prompt-blocks-fields="previewOut"></div>`,
     }),

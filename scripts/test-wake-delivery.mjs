@@ -90,3 +90,68 @@ test('排队与其他请求的回执均不算生效，也不重发', async () =>
     assert.equal(h.promptBudget.stats().blocks.find(b => b.id === 'persona').deliveries.wake.last.status, 'pending');
   }, { requestSystem: () => true, prompt: async () => { count++; return { ok:true, systemReceipt: {requestId:'other'} }; } });
 });
+
+test('主动机会不重复快照已有的摘要，空窗口和未读数含义明确', () => run(async (h, sid, send) => {
+  const state = h.getSocialV2State(key);
+  const message = { seq: 1, time: Date.now(), userId: '99', sender: '测试用户', text:'本次快照的内容', kind:'message' };
+  state.unread.push(message);
+  state.recentMessages.push(message);
+  state.lastUnreadSeq = 1;
+  const text = h.promptPreview(key, 'wake', 'proactive').text;
+  assert.match(text, /【主动机会】/);
+  assert.match(text, /本次快照的内容/);
+  assert.doesNotMatch(text, /最近一条来自/);
+  state.modelSeenSeqs.clear();
+  h.injection().wakeMessageLimit = 0;
+  assert.match(h.continuityPromptV2(key).text, /新增 1 条，本次未附正文/);
+  assert.match(h.promptPreview(key,'wake','idle').text, /未读 1 条，本次未附正文/);
+}));
+
+test('模型受理期间改卡，迟到的回执不能记到新修订', async () => {
+  let update;
+  const requests = [];
+  await run(async (h, sid, send) => {
+    const card = h.roleCatalog.resolve(key);
+    h.roleCatalog.approve(card);
+    update = () => h.roleCatalog.update(card.ref, '另一个修订', card.revision);
+    await send('bootstrap');
+    assert.equal(h.roleRefresh.get(key), null);
+    await send('continuity');
+    assert.match(requests[1].content[0].text, /另一个修订/);
+    assert.equal(requests.length, 2);
+  }, {
+    requestSystem: () => true,
+    async prompt(id, request) {
+      requests.push(request);
+      if (requests.length === 1) update();
+      return {ok:true, systemReceipt:{ref:request.system.ref, requestId:request.requestId, version:request.system.version}};
+    },
+  });
+});
+
+test('同一会话编号跨实例不复用回执，插件准备期间切版不发送', async () => {
+  let sent = 0;
+  const h = await bridgeHarness({ files, agentOverrides:{
+    requestSystem: () => true,
+    async prompt(id, req) {
+      ++sent;
+      return {ok:true, systemReceipt:{requestId:req.requestId, ref:{instance:'other',sessionId:id}, version:req.system.version}};
+    },
+  }});
+  try {
+    h.setMode('reserved2');
+    await h.ensureSession(key);
+    const card = h.roleCatalog.resolve(key);
+    h.roleCatalog.approve(card);
+    await h.deliverPrompt(key, '', {wakeReason:'bootstrap'});
+    assert.equal(h.roleRefresh.get(key), null);
+    h.plugins.preparePrompt = async ({role}) => {
+      assert.equal(role.ref, card.ref);
+      assert.equal(role.content, undefined);
+      h.roleCatalog.update(card.ref, '修改后', card.revision);
+      return {prepared:{}};
+    };
+    await assert.rejects(h.deliverPromptNow(key, '', {wakeReason:'atMention'}), /人格已改变|角色或提示词已变化/);
+    assert.equal(sent, 1);
+  } finally { await h.close(); }
+});

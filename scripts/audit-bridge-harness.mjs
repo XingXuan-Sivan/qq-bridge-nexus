@@ -552,7 +552,7 @@ export async function bridgeHarness({ agentOverrides = {}, config = {}, savedSta
     resolveReplyInfo, seenForwardIds, forwardRawCache,
     reconcileSessionPolicies, recordSentMessagesV2,
     scheduler, scheduledNotes, silence, scheduledSilenceFor, silenceTick, shouldBlockSilentReply,
-    roleCatalog, promptPreview, promptBudget, foldLedger, roleRefresh, currentRoleFingerprintV2, roleRefreshBlockV2, refreshRoleNowV2, currentRoleHintV2, currentRoleHint, roleNameForKey, readRoleState,
+    plugins, roleCatalog, promptPreview, promptBudget, foldLedger, roleRefresh, currentRoleFingerprintV2, roleRefreshBlockV2, refreshRoleNowV2, currentRoleHintV2, currentRoleHint, roleNameForKey, readRoleState,
     writeRoleStateFull,
     learnerWaiters,
     tokenMiss, rotateAgentTokenV2, foldLedger, stickerBlockTextV2,

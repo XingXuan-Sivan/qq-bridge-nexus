@@ -2114,7 +2114,12 @@ let mediaSweepTimer = null;
       'resources.stickers': (ctx) => ctx.stickerStableText || '',
       'situation.sticker-nudge': ctx => ctx.stickerLiveText || '',
       'notice.continuity': ({ continuityText } = {}) => continuityText || '',
-      'situation.state': (ctx) => ctx.statusText || '',
+      'situation.state': (ctx) => {
+        const included = ctx.lastSeq && cfg.prompt.nodes.snapshot?.enabled !== false
+          && cfg.prompt.nodes['snapshot.messages']?.enabled !== false
+          && [ctx.snapshot?.messages, ctx.snapshot?.recent].some(list => list?.some(m => m.seq === ctx.lastSeq));
+        return statusLine([!included && ctx.lastMessage, ctx.lastReply].filter(Boolean).join('。'));
+      },
       'situation.wake': (ctx) => ctx.wakeText || '',
       'situation.participation': (ctx) => ctx.participationText || '',
       'actions.turn': (ctx) => {
@@ -12471,12 +12476,6 @@ let mediaSweepTimer = null;
     return kept.join('\n');
   }
 
-  /** 这个会话最终生效的人格名；显式 off 或没卡时返回 null。 */
-  function currentRoleName(key) {
-    const resolved = personaResolver.resolve(key);
-    return resolved?.kind === 'card' ? resolved.name : null;
-  }
-
   function effectiveCard(key) {
     const resolved = roleInjectEnabled ? personaResolver.resolve(key) : null;
     const name = resolved?.kind === 'card' ? resolved.name : null;
@@ -13025,7 +13024,8 @@ let mediaSweepTimer = null;
   }
 
   // 一行摘要：只留「谁、说了什么开头」，其余交给 snapshot(since=…) 现取。
-  const SNAPSHOT_BRIEF_CHARS = 60;  function briefModelMessage(msg) {
+  const SNAPSHOT_BRIEF_CHARS = 60;
+  function briefModelMessage(msg) {
     const compact = compactModelMessage(msg);
     const clip = (text) => {
       const value = String(text ?? '');
@@ -13113,6 +13113,7 @@ let mediaSweepTimer = null;
     };
     const packet = { messages: [], recent: [], unreadCount: st.unread.length, includedUnreadCount: 0, readThroughSeq: readThroughSeqV2(st), partial: st.unread.length > 0, brief: false, timeSense, newestAt: Number.isFinite(newestAt) ? newestAt : null };
     const tryAdd = (field, msg, brief) => {
+      const wasBrief = packet.brief;
       const previousThrough = packet.readThroughSeq;
       packet[field].push(brief ? briefModelMessage(msg) : compactModelMessage(msg));
       if (brief) packet.brief = true;
@@ -13121,6 +13122,7 @@ let mediaSweepTimer = null;
       packet.partial = packet.messages.length < st.unread.length;
       if (JSON.stringify(packet).length <= maxChars) return true;
       packet[field].pop();
+      packet.brief = wasBrief;
       packet.includedUnreadCount = packet.messages.length;
       packet.readThroughSeq = previousThrough;
       packet.partial = packet.messages.length < st.unread.length;
@@ -13402,11 +13404,8 @@ let mediaSweepTimer = null;
    */
   function wakePromptCtx(key, reason, preview = false) {
     const relays = ownerRelayStore.peek(key);
-    // 托付过期了：按平常判断，别让提示词里出现「见文末」却什么都没有。
-    if (reason === 'ownerRelay' && !relays.length) reason = '管理员托付已过期，按平常判断即可';
     // 定时任务的说明和托付一样：任何原因的唤醒都带上，最终投递时才取走（见 deliverPrompt 里的 scheduledNotes.take）
     const notes = scheduledNotes.peek(key);
-    if (reason === 'scheduled' && !notes.length) reason = '定时任务的说明已过期，按平常判断即可';
 
     const card = effectiveCard(key);
     const roleName = card.name;
@@ -13414,16 +13413,14 @@ let mediaSweepTimer = null;
     // 每轮的准备（掷骰缓存、提醒窗口）由平台行为自己做；核心只递一个会话键。
     if (!preview) stickerBehavior()?.turn?.(key);
 
-    // v0.3.0 在场人物：只注入本轮未读/最近消息里出现的人，并在注入时按共享策略过滤可见范围。
+    // 在场人物只使用当前会话中可见的消息。
     const presentIds = [...(st.unread || []), ...(st.recentMessages || []).slice(-6)]
       .filter((m) => m && !m.isSelf).map((m) => m.userId).filter(Boolean);
 
     const lastMsg = [...(Array.isArray(st.recentMessages) ? st.recentMessages : [])].reverse().find((m) => m && !m.isSelf);
     const lastAiMin = st.lastAiReplyAt ? Math.max(0, Math.round((Date.now() - Number(st.lastAiReplyAt)) / 60000)) : null;
-    const statusBits = [];
-    if (lastMsg) statusBits.push(`最近一条来自 ${String(lastMsg.sender || '未知')}：${String(lastMsg.text || lastMsg.plain || '').slice(0, 30)}`);
-    if (lastAiMin != null) statusBits.push(`你上次发言在 ${lastAiMin} 分钟前`);
-
+    const lastMessage = lastMsg && `最近一条来自 ${String(lastMsg.sender || '未知')}：${String(lastMsg.text || lastMsg.plain || '').slice(0, 30)}`;
+    const lastReply = lastAiMin != null ? `你上次发言在 ${lastAiMin} 分钟前` : '';
     const wc = st.wakeConfig || {};
     const wcTime = wc.infinite ? '潜水未设截止时间。' : wc.sleepUntil && Number.isFinite(Date.parse(wc.sleepUntil))
       ? `潜水至 ${new Date(wc.sleepUntil).toLocaleString()}。` : '';
@@ -13463,7 +13460,7 @@ let mediaSweepTimer = null;
       participants: [...new Set(presentIds.map((id) => String(id)).filter(Boolean))],
       sessionKey: key,
       participationText: formatParticipationV2(st),
-      statusText: statusLine(statusBits.join('。')),
+      lastMessage, lastReply, lastSeq:lastMsg?.seq,
       wakeText: wakeLine(wcTime, wcTriggers.length ? wcTriggers.join('/') : ''),
       // 提示词模板变量：块只读它，动作名与这一轮的原因都在这里一次算好。
       promptVars: promptVarsV2(key, { reason }),

@@ -64,4 +64,4 @@
 
 - 引用率、表情使用率：现在没有出站台账，P0-5 补 `state/outbound.jsonl` 之后才能量。
 - 话题连续性：没有客观指标，只能靠人工回看一段群聊；P0 后用「同一话题内被唤醒次数 / 间隔」近似。
-- 各群的差异：上面是全部会话的合计，主力群（`qq:group:903621673`）占绝大多数，单群口径见 `watch-message-link.mjs` 的 `latency.byKey`。
+- 各群的差异：上面是全部会话的合计，主力群（`qq:group:100000006`）占绝大多数，单群口径见 `watch-message-link.mjs` 的 `latency.byKey`。

@@ -235,7 +235,7 @@ Workspace（工作区）
   "default": "main",
   "items": [
     { "id": "main", "title": "桥接工作区", "kind": "shared" },
-    { "id": "repo", "title": "qq-bridge-nexus", "kind": "project", "root": "C:\\Users\\starl\\Desktop\\1_Tool\\AstrBot\\qq-bridge-nexus" }
+    { "id": "repo", "title": "qq-bridge-nexus", "kind": "project", "root": "C:\\projects\\qq-bridge-nexus" }
   ]
 }
 ```

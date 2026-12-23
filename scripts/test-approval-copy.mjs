@@ -52,7 +52,7 @@ test('agent 审批：非发起会话才多一行「会话：key」，且不写�
   const same = ext.renderApprovalRequest(entry, { targetKey: 'qq:group:456' });
   assert.ok(!same.includes('会话：'), '发起会话自己收到的通知不需要再说一遍');
 
-  const other = ext.renderApprovalRequest(entry, { targetKey: 'qq:private:2897715886' });
+  const other = ext.renderApprovalRequest(entry, { targetKey: 'qq:private:1000000002' });
   assert.match(other, /^会话：qq:group:456$/m);
   assert.ok(!/会话：[^\n]*(群|私聊)/.test(other), '会话行只放 key，不写平台无关的「群/私聊」');
   assert.match(other, /agent 请求使用工具「pwsh」/);

@@ -11,8 +11,8 @@ import { compactModelMessage } from '../src/model-view.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const RUNTIME = path.join(ROOT, 'state', 'session-runtime.json');
-const GROUP_KEY = 'qq:group:1134778904';
-const GROUP_OWNER_ID = '3311955545';
+const GROUP_KEY = 'qq:group:1000000012';
+const GROUP_OWNER_ID = '1000000013';
 
 test('whoOf：自己优先于任何角色，其余按 botRole 落档', () => {
   assert.deepEqual(WHO_VALUES, ['self', 'owner', 'admin', 'member', 'system']);

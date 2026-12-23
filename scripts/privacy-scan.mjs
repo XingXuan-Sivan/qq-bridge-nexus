@@ -32,7 +32,7 @@ const DEFAULT_RULES = {
   deny: [
     { name: '本机绝对路径（Windows 用户目录）', pattern: '[A-Za-z]:\\\\Users\\\\[^\\\\\\s"\'`]{2,}', flags: 'i' },
     { name: '本机绝对路径（非系统盘的顶层目录）', pattern: '(?<![A-Za-z0-9])(?!C:)[A-Za-z]:\\\\[^\\\\\\s"\'`|<>]{2,}\\\\', flags: 'i' },
-    { name: 'QQ 号/群号（9-10 位连续数字）', pattern: '(?<![0-9])[1-9][0-9]{8,9}(?![0-9])', flags: '' },
+    { name: 'QQ 号/群号（9-10 位连续数字）', pattern: '(?<![a-zA-Z0-9])[1-9][0-9]{8,9}(?![a-zA-Z0-9])', flags: '', accountId: true },
     // 真实凭据是**高熵**的；`dea3ce8c408a...` 这种 40 位全 hex 是 git commit SHA，
     // 报它属于纯粹的噪音（会让整个扫描被无视）。所以只报"含非 hex 字符的长串"。
     { name: '疑似令牌/密钥（高熵串）', pattern: '(?<![0-9a-zA-Z])[0-9a-zA-Z_-]{32,}(?![0-9a-zA-Z])', flags: '', requireNonHex: true },
@@ -235,7 +235,7 @@ for (const rel of files) {
       attempts += 1;
       const value = m[0];
       if (m.index === re.lastIndex) re.lastIndex += 1; // 空匹配保护
-      if (isNoise(value, rule) || isExample(normalized, value, rule)) continue;
+      if (isNoise(value, rule) || isExample(normalized, value, rule, text, m.index)) continue;
       hits += 1;
       const line = text.slice(0, m.index).split('\n').length;
       findings.push({ kind: 'content', rule: rule.name, file: normalized, line, masked: mask(value) });
@@ -257,8 +257,24 @@ for (const rel of files) {
  * 真凭据是**混合大小写 + 数字**的高熵串，因此下面要求"同时含小写与大写与数字"。
  */
 // 只排除已核对的示例、标识符和变量读取，文件中其余匹配仍需检查。
-function isExample(file, value, rule) {
+function isExample(file, value, rule, text, index) {
   if (!DEFAULT_RULES.deny.includes(rule)) return false;
+  if (rule.accountId) {
+    // 只在对应文件内识别构建清单字段、测试时间戳和代码常量。
+    switch (file) {
+      case 'builtin-plugins/media-av/builds.json':
+        return /"(?:size|assetId)"\s*:\s*$/.test(text.slice(Math.max(0, index - 30), index));
+      case 'interface-platform/test/e2e.test.mjs':
+      case 'interface-platform/test/units.test.mjs': return value === '1700000000';
+      case 'public/console/components/code-editor/vendor/codemirror.js':
+        return value === '999999999' || value === '4294967295';
+      case 'public/console/pages/config/media-section.js':
+        return ['200000000', '536870912', '268435456'].includes(value);
+      case 'src/scheduler/schedule.js': return value === '2166136261' || value === '4294967296';
+      case 'src/scheduling/config.mjs': return value === '129600000';
+      default: return false;
+    }
+  }
   switch (file) {
     case 'docs/spec/OPS_SPEC.md': return value === String.raw`C:\Users\<名字>`;
     case 'docs/spec/EXTENSION_PLATFORM.md': return value === 'secret:github-token' || value === 'secret:example-token';
@@ -276,6 +292,9 @@ function isExample(file, value, rule) {
 }
 
 function isNoise(value, rule) {
+  // 账号本身是纯数字，不能按环境变量或包名过滤。自定义规则也不走默认的示例过滤。
+  if (!DEFAULT_RULES.deny.includes(rule)) return false;
+  if (rule.accountId) return /^(?:1234567890?|9876543210?|10000000[369]|10000000(?:02|05|07|08|10|11|12|13))$/.test(value);
   if (rule.requireNonHex && /^[0-9a-f]+$/i.test(value)) return true;
   if (/^[A-Z0-9_]+$/.test(value)) return true;                       // 环境变量名/常量
   if (/^[a-z0-9._-]+$/.test(value)) return true;                     // 文件名/包名/路径片段

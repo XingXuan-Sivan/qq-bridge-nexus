@@ -7,9 +7,9 @@ const base = {
   fromKey: 'private:100000',
   tokenOk: true,
   isOwnerPrivateKey: (k) => k === 'private:100000',
-  isTargetAllowed: (k) => k.endsWith(':group:1047096216'),
+  isTargetAllowed: (k) => k.endsWith(':group:1000000007'),
   enabled: true,
-  targetConversationId: '1047096216',
+  targetConversationId: '1000000007',
 };
 
 // ① 没带令牌
@@ -21,7 +21,7 @@ assert.equal(disabled.status, 403);
 assert.match(disabled.error, /ownerGroupAccess/);
 
 // ③ 只有管理员本人的私聊能用
-const notOwner = validateOwnerConversationAccess({ ...base, fromKey: 'group:1047096216' });
+const notOwner = validateOwnerConversationAccess({ ...base, fromKey: 'group:1000000007' });
 assert.equal(notOwner.status, 403);
 assert.match(notOwner.error, /管理员本人/);
 
@@ -38,7 +38,7 @@ assert.match(outside.error, /白名单/);
 // ⑥ 通过时给回标准会话键
 const ok = validateOwnerConversationAccess(base);
 assert.equal(ok.ok, true);
-assert.ok(ok.targetKey.endsWith(':group:1047096216'), '返回标准会话键');
+assert.ok(ok.targetKey.endsWith(':group:1000000007'), '返回标准会话键');
 
 // ⑦ 只读视图：只有消息，没有规则与记忆字段
 const view = peekView({

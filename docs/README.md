@@ -50,7 +50,7 @@
 
 | 文档 | 说明 | 更新 |
 | --- | --- | --- |
-| [消息链路重构 Spec](<spec/MESSAGE_LINK.md>) | 三份文档分工：MESSAGE_LINK_REWORK.md 讲为什么改（取证、缺陷、架构、验收口径）；MESSAGE_LINK_PROMPT_DIFF.md… | 2026-12-22 |
+| [消息链路重构 Spec](<spec/MESSAGE_LINK.md>) | 三份文档分工：MESSAGE_LINK_REWORK.md 讲为什么改（取证、缺陷、架构、验收口径）；MESSAGE_LINK_PROMPT_DIFF.md… | 2026-12-23 |
 | [消息调度](<spec/MESSAGE_PACING.md>) | — | 2026-12-23 |
 | [消息可见性：图片、卡片与合并转发](<spec/MESSAGE_VISIBILITY.md>) | 本文保留消息段、卡片与转发的设计依据。 | 2026-12-16 |
 
@@ -71,9 +71,9 @@
 
 | 文档 | 说明 | 更新 |
 | --- | --- | --- |
-| [审批与请求：统一链路设计](<spec/PERMISSION_APPROVALS.md>) | 本文是「审批 / 请求」子系统的权威设计文档。 | 2026-12-09 |
+| [审批与请求：统一链路设计](<spec/PERMISSION_APPROVALS.md>) | 本文是「审批 / 请求」子系统的权威设计文档。 | 2026-12-23 |
 | [权限边界方案](<spec/PERMISSION_BOUNDARY.md>) | §5 的三个方向（P/A/B）已被 WORKSPACE_MODEL.md 整体取代——它们都以「一会话一目录」为前提，而该前提被否决。 | 2026-12-01 |
-| [身份、权限与审批模型](<spec/PERMISSION_IDENTITY_APPROVAL.md>) | 本文定义「谁在说话」「他能让执行体做什么」「越界时谁批准」三条链路的目标形态、现状缺陷与改动清单。 | 2026-12-16 |
+| [身份、权限与审批模型](<spec/PERMISSION_IDENTITY_APPROVAL.md>) | 本文定义「谁在说话」「他能让执行体做什么」「越界时谁批准」三条链路的目标形态、现状缺陷与改动清单。 | 2026-12-23 |
 | [预设与权限模型](<spec/PERMISSION_PRESET_MODEL.md>) | — | 2026-12-22 |
 
 ### 控制台
@@ -104,7 +104,7 @@
 
 | 文档 | 说明 | 更新 |
 | --- | --- | --- |
-| [工作区模型 —— 一套与平台无关的工作区体系](<spec/WORKSPACE_MODEL.md>) | 实施规格 / 任务清单 / 偏差记录：docs/_internal/WORKSPACE_SPEC.md、WORKSPACE_TASKS.md、WORKSPA… | 2026-12-01 |
+| [工作区模型 —— 一套与平台无关的工作区体系](<spec/WORKSPACE_MODEL.md>) | 实施规格 / 任务清单 / 偏差记录：docs/_internal/WORKSPACE_SPEC.md、WORKSPACE_TASKS.md、WORKSPA… | 2026-12-23 |
 
 ### 运维
 
@@ -211,17 +211,17 @@
 | --- | --- | --- |
 | [连发三句，AI 什么时候看到？换了角色，哪一轮生效？](<design/SESSION_DELIVERY_EXAMPLES.md>) | 用一次约电影的群聊，看看谁说了什么、AI 何时收到、DSH 里会多出哪些提示，以及哪些操作会多用一轮模型。 | 2026-12-23 |
 | [会话提示词如何投递与确认](<design/SESSION_PROMPT_DELIVERY.md>) | 用同一份计划处理系统提示词和对话投递，分别核验请求受理、模型实际输入与平台回执。 | 2026-12-23 |
-| [会话模型统一：身份 · 准入 · 节奏](<design/SESSION_UNIFICATION.md>) | 一个会话只有三件东西：一个身份（qq:group:456）、一份行为配置（声明式字段）、两个判定（openTurn() 决定能不能说话，paceVerdic… | 2026-12-22 |
+| [会话模型统一：身份 · 准入 · 节奏](<design/SESSION_UNIFICATION.md>) | 一个会话只有三件东西：一个身份（qq:group:456）、一份行为配置（声明式字段）、两个判定（openTurn() 决定能不能说话，paceVerdic… | 2026-12-23 |
 
 ### 在场
 
 | 文档 | 说明 | 更新 |
 | --- | --- | --- |
-| [在场模型改造：基线](<design/PRESENCE_BASELINE.md>) | 这份文件固定的是动手前的实测数字。 | 2026-12-01 |
+| [在场模型改造：基线](<design/PRESENCE_BASELINE.md>) | 这份文件固定的是动手前的实测数字。 | 2026-12-23 |
 | [复核：在场连续性与平台两页](<design/PRESENCE_PAGES_REVIEW.md>) | 复核对象：PRESENCE_CONTINUITY.md（下称 C）与 PLATFORM_PAGES_SPEC.md（下称 P）。 | 2026-12-06 |
 | [在场模型 · 任务清单与偏差记录](<design/PRESENCE_TASKS.md>) | 用法：一次只做一批，做完就把状态改成 已验；任何偏离规格的改动都先登记到 §3 再合并。 | 2026-12-01 |
 | [回到 v2 的手感：调度对照、social-v2 默认值与机制补充](<design/PRESENCE_V2_LIKE.md>) | 1. social-v2 和现在的 nexus 在「什么时候开口」上到底差在哪，为什么 nexus 的群聊表现更差、token 反而更高。 | 2026-12-10 |
-| [在场窗口 · 实施前基线](<design/PRESENCE_WINDOW_BASELINE.md>) | 记录开始实施时的仓库状态与观测数据。 | 2026-12-10 |
+| [在场窗口 · 实施前基线](<design/PRESENCE_WINDOW_BASELINE.md>) | 记录开始实施时的仓库状态与观测数据。 | 2026-12-23 |
 | [在场窗口 · 任务清单与偏差记录](<design/PRESENCE_WINDOW_TASKS.md>) | 规格 docs/spec/PRESENCE_WINDOW_SPEC.md；方案 docs/_internal/PRESENCE_PLAN.md；实施前基线 … | 2026-12-06 |
 
 ### 消息
@@ -229,8 +229,8 @@
 | 文档 | 说明 | 更新 |
 | --- | --- | --- |
 | [消息链路基线](<design/MESSAGE_LINK_BASELINE.md>) | 改造前把要对比的数固定下来。 | 2026-12-01 |
-| [提示词变更对照清单](<design/MESSAGE_LINK_PROMPT_DIFF.md>) | 所有「现状」数据来自真实渲染（POST /api/prompt-preview，qq:private:1000000002 / wake / bootstr… | 2026-12-01 |
-| [消息链路重构设计](<design/MESSAGE_LINK_REWORK.md>) | v0.1 → v0.2 的变化：新增 §4.6 核心/模型边界、§4.7 约束归属、§4.8 提示词变量化、§9 需求闭环矩阵、§11 复核结论；修正 v0… | 2026-12-01 |
+| [提示词变更对照清单](<design/MESSAGE_LINK_PROMPT_DIFF.md>) | 所有「现状」数据来自真实渲染（POST /api/prompt-preview，qq:private:1000000002 / wake / bootstr… | 2026-12-23 |
+| [消息链路重构设计](<design/MESSAGE_LINK_REWORK.md>) | v0.1 → v0.2 的变化：新增 §4.6 核心/模型边界、§4.7 约束归属、§4.8 提示词变量化、§9 需求闭环矩阵、§11 复核结论；修正 v0… | 2026-12-23 |
 | [消息链路重构：任务清单与偏差记录](<design/MESSAGE_LINK_TASKS.md>) | 本文只管两件事：这一批做什么、什么算做完；实施时偏离了 spec 的每一处，都要先登记再合并。 | 2026-12-22 |
 
 ### 调度
@@ -239,7 +239,7 @@
 | --- | --- | --- |
 | [调度系统评估：nexus 与 v2 的机制对比，以及「机制 / 策略」分离的简化方案](<design/SCHEDULING_AUDIT.md>) | 审计对象：rework/message-link@3b3e558 的调度链路（入站 → 唤醒 → 回合 → 投递）。 | 2026-12-06 |
 | [调度配置面复核：触发器去了哪、还差什么、从哪改](<design/SCHEDULING_CONFIG_AUDIT.md>) | 目标态与机制契约以 SCHEDULING_SPEC.md 为准；分批实施与偏差记录在 SCHEDULING_TASKS.md。 | 2026-12-10 |
-| [SCHEDULING_TASKS — 分批实施计划与偏差记录](<design/SCHEDULING_TASKS.md>) | 原则：批次粗、验收硬、偏差留痕。 | 2026-12-06 |
+| [SCHEDULING_TASKS — 分批实施计划与偏差记录](<design/SCHEDULING_TASKS.md>) | 原则：批次粗、验收硬、偏差留痕。 | 2026-12-23 |
 
 ### 提示词
 
@@ -259,7 +259,7 @@
 | 文档 | 说明 | 更新 |
 | --- | --- | --- |
 | [控制台表单迁移踩坑与检查清单](<design/CONSOLE_FORM_LESSONS.md>) | 来源：social-v2 从手写表单迁到「字段规格 + renderFields」的整个过程（2026-11-06，返工 4 次、回退 1 次），以及随后「… | 2026-12-01 |
-| [控制台 IA 重构与平台配置归一](<design/CONSOLE_IA_REWORK.md>) | 批次记录：本文记的是控制台 IA 重构各批次的落地过程；其中「运行方案层」等运行选项随后被三条轴（behavior / agentPreset / perm… | 2026-12-01 |
+| [控制台 IA 重构与平台配置归一](<design/CONSOLE_IA_REWORK.md>) | 批次记录：本文记的是控制台 IA 重构各批次的落地过程；其中「运行方案层」等运行选项随后被三条轴（behavior / agentPreset / perm… | 2026-12-23 |
 
 ### 媒体
 

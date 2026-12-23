@@ -282,7 +282,7 @@ modelCatalog:
     → 内置常量 DEFAULT_PLAN_ID（'social-v2'）
 ```
 
-- 会话 key 形如 `qq:group:1054824508`，首段即用户平台 id，因此「按平台」不需要额外索引：`planOf(key)` 取 `sessionPlanOf(key)`，落空再取 `defaultPlanFor(platformIdOf(key))`。
+- 会话 key 形如 `qq:group:1000000005`，首段即用户平台 id，因此「按平台」不需要额外索引：`planOf(key)` 取 `sessionPlanOf(key)`，落空再取 `defaultPlanFor(platformIdOf(key))`。
 - 条目上申报的方案文件被删时依次回退内置方案、目录首项——不能因为手删一个 yml 就变成「新建会话没有方案」。
 - 只影响**新建会话**；已有会话的 `planId` 覆盖行为不变。
 
